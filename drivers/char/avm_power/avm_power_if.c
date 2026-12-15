@@ -33,6 +33,9 @@
 #include <linux/sched.h>
 #include <avm/power/power.h>
 #include <linux/sched.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/loadavg.h>
+#endif
 #if __has_include(<avm/sammel/simple_proc.h>)
 #include <avm/sammel/simple_proc.h>
 #else
@@ -137,6 +140,30 @@ static struct _power_managment_dest_entry default_min_freq[] =  {
 	{ "speedstep",       AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x80 }, /*--- JZ-33133: wieder minimale CPU-Frequenz ---*/
 	{ NULL, 0, 0 }
 };
+
+/**
+ * bei puma7 müssen bei laufenden pcmlink unabhängig von Telefonieaktivität div. PowerStates verboten werden.
+ * Ansonsten wird der netss_irq verschluckt.
+ */
+static struct _power_managment_dest_entry telefon_profile_4ms[] =  {
+	{ "pm_qos_latency_invariable",  AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 4 },
+	{ NULL, 0, 0 }
+};
+
+/**
+ */
+static struct _power_managment_dest_entry telefon_profile_8ms[] =  {
+	{ "pm_qos_latency_invariable",  AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 8 },
+	{ NULL, 0, 0 }
+};
+
+/**
+ */
+static struct _power_managment_dest_entry telefon_profile_exit[] =  {
+	{ "pm_qos_latency_invariable",  AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0 },
+	{ NULL, 0, 0 }
+};
+
 
 /**
  */
@@ -302,6 +329,9 @@ static struct _power_managment power[] = {
 	{ powermode:"update",                dests:updatemode_entries,        Access:PM_ACCESS_ALL},
 	{ powermode:"dect_trace_on",         dests:dect_trace_on,             Access:PM_ACCESS_ALL},   /*--- DECT-Trace Ports bereitstellen ---*/
 	{ powermode:"dect_trace_off",        dests:dect_trace_off,            Access:PM_ACCESS_ALL},   /*--- DECT-Trace Ports schliessen ---*/
+	{ powermode:"telefon_profile_4ms",   dests:telefon_profile_4ms,       Access:PM_ACCESS_ALL},   /*--- PM-QOS für 4 ms pcmlink-Irq ---*/
+	{ powermode:"telefon_profile_8ms",   dests:telefon_profile_8ms,       Access:PM_ACCESS_ALL},   /*--- PM-QOS für 8 ms pcmlink-Irq ---*/
+	{ powermode:"telefon_profile_exit",  dests:telefon_profile_exit,      Access:PM_ACCESS_ALL},   /*--- PM-QOS aus (pcmlink entladen) ---*/
 	{ powermode:"telefon_profile_on",    dests:telefon_profile_on,        Access:PM_ACCESS_ALL},   /*--- Speedkick ---*/
 	{ powermode:"telefon_profile_off",   dests:telefon_profile_off,       Access:PM_ACCESS_ALL},   /*--- vorhergehendes Profil ---*/
 	{ powermode:"multicast_profile_on",  dests:multicast_profile_on,      Access:PM_ACCESS_ALL},   /*--- signalisiert das Multicast an ---*/
@@ -327,7 +357,7 @@ static struct _power_managment power[] = {
 /**
  * access: Zugriff vom Treiber/Applikation PM_ACESS_DRIVER oder PM_ACESS_APPL
  */
-const struct _power_managment_dest_entry *find_powermode(char *powermode_name, unsigned int access)
+const struct _power_managment_dest_entry *find_powermode(const char *powermode_name, unsigned int access)
 {
 	struct _power_managment *powertab = power;
 
@@ -363,7 +393,7 @@ static inline int put_pwclient(struct _power_managment_clients *client)
 
 /**
  */
-struct _power_managment_clients *get_pwclient_by_name(char *client_name)
+struct _power_managment_clients *get_pwclient_by_name(const char *client_name)
 {
 	struct _power_managment_clients *client;
 	unsigned long flags;
@@ -384,7 +414,7 @@ struct _power_managment_clients *get_pwclient_by_name(char *client_name)
 
 /**
  */
-static struct _power_managment_clients *add_pwclient(char *client_name, int (*CallBackPowerManagmentControl)(int state))
+static struct _power_managment_clients *add_pwclient(const char *client_name, int (*CallBackPowerManagmentControl)(int state))
 {
 	struct _power_managment_clients *new;
 	unsigned long flags;
@@ -438,7 +468,7 @@ static int del_pwclient(struct _power_managment_clients *delclient)
  * beide Parameter NULL : dying gasp
  * state: kontextbezogen - siehe (linux_)avm_power.h
  */
-void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentControl)(int state))
+void *PowerManagmentRegister(const char *client_name, int (*CallBackPowerManagmentControl)(int state))
 {
 	struct _power_managment_clients *client;
 
@@ -577,7 +607,7 @@ int powermode_action(const struct _power_managment_dest_entry *powermodetab, uns
  * ret 0: alles ok, 1: Callback-Fehler, 2: Client nicht registriert
  *
  */
-int powermode_action_nolist(char *client_name, int State)
+int powermode_action_nolist(const char *client_name, int State)
 {
 	struct _power_managment_clients *registered_client;
 	int ret;
@@ -593,7 +623,7 @@ int powermode_action_nolist(char *client_name, int State)
 
 /**
  */
-void avm_power_writeformaterror(char *text)
+void avm_power_writeformaterror(const char *text)
 {
 	char TextBuf[512], *p;
 	int writesize = sizeof(TextBuf);
@@ -619,7 +649,7 @@ void avm_power_writeformaterror(char *text)
  * vom Kernel den Powermode ändern
  * Returnwert: 0 ok sonst Abbruch mit Fehler
  */
-int PowerManagmentActivatePowerMode(char *powermode_name)
+int PowerManagmentActivatePowerMode(const char *powermode_name)
 {
 	const struct _power_managment_dest_entry *powermodetab = find_powermode(powermode_name, PM_ACCESS_DRIVER);
 #if defined(DEBUG_TRACE_POWERTAB)
@@ -771,7 +801,6 @@ static struct _pmri_proc_list {
 	pmri_proc_entry(powerdevice_plc,         FMODE_READ | FMODE_WRITE, "%u %% "),
 };
 
-
 /**
  */
 static void lproc_pmri_read(struct seq_file *seq, void *priv)
@@ -784,7 +813,6 @@ static void lproc_pmri_read(struct seq_file *seq, void *priv)
 	}
 }
 #define SKIP_SPACES(p) { while ((p) && *(p) && ((*(p) == ' ') || (*(p) == '\t'))) p++; }
-
 
 /**
  */

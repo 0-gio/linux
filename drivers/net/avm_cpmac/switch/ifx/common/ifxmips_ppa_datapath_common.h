@@ -3,11 +3,7 @@
 
 #define ENABLE_THIS_PROC_FILE 1
 
-#if __has_include(<avm/sammel/simple_proc.h>)
-#include <avm/sammel/simple_proc.h>
-#else
 #include <linux/simple_proc.h>
-#endif
 
 /*------------------------------------------------------------------------------------------*\
  * Constraint Checks

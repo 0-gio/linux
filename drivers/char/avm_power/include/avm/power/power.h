@@ -158,7 +158,7 @@ void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
  *   * 0x400:  Protrace aus
  *   * 0x401:  Protrace an
  */
-void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentControl)(int state));
+void *PowerManagmentRegister(const char *client_name, int (*CallBackPowerManagmentControl)(int state));
 
 /*!
  * \brief
@@ -225,13 +225,13 @@ union  _powermanagment_ethernet_state {
  * * "e1_active"
  * * "e1_inactive"
  */
-int PowerManagmentActivatePowerMode(char *powermodename);
+int PowerManagmentActivatePowerMode(const char *powermodename);
 #else /*--- CONFIG_AVM_POWER ---*/
-static inline int PowerManagmentActivatePowerMode(char *powermodename)
+static inline int PowerManagmentActivatePowerMode(const char *powermodename)
 {
 	return -ENODEV;
 }
-static inline void *PowerManagmentRegister(char *client_name __maybe_unused,
+static inline void *PowerManagmentRegister(const char *client_name __maybe_unused,
 					   int (*CallBackPowerManagmentControl)(int state) __maybe_unused)
 {
 	return NULL;
@@ -471,12 +471,13 @@ struct _runtime_stat {
  * some lifetime tasklet-statistic
  */
 struct _softirq_stat {
-	unsigned int reset_flag;
-	unsigned long last_reset_jiffies;
+	unsigned long reset_req_on_jiffies;
+	unsigned long measure_ts_start_jiffies;
 	struct _runtime_stat sum_softirq;
 	struct _runtime_stat softirq[NR_SOFTIRQS];
 	struct _runtime_stat func[MAX_TASKLET_TRACE_FUNCS];
 	unsigned int func_array_full;
+	seqcount_t seq; /* the last element - do not clear with memset */
 };
 /**
  * \private
@@ -506,9 +507,16 @@ static inline void avm_sum_softirq_enter(void)
 {
 	struct _softirq_stat *pss = this_cpu_ptr(&avm_softirqstat);
 
-	if (unlikely(pss->reset_flag)) {
-		memset(pss, 0, sizeof(*pss));
-		pss->last_reset_jiffies = jiffies;
+	if (unlikely(pss->reset_req_on_jiffies)) {
+		unsigned long flags;
+
+		/* protect against system-load-analysis */
+		local_irq_save(flags);
+		write_seqcount_begin(&pss->seq);
+		memset(pss, 0, offsetof(struct _softirq_stat, seq));
+		pss->measure_ts_start_jiffies = jiffies;
+		write_seqcount_end(&pss->seq);
+		local_irq_restore(flags);
 	}
 	pss->sum_softirq.start_time = avm_get_cycles();
 }

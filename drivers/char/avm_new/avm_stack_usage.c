@@ -13,13 +13,19 @@
 #include <linux/uaccess.h>
 #include <linux/magic.h>
 #include <linux/seq_file.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/task_stack.h>
+#endif
 #pragma GCC pop_options
 
 #include <avm/sammel/simple_proc.h>
+#include <avm/sammel/helpers.h>
 #include <linux/mm.h>
 #include "avm_sammel.h"
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0) && \
+	!LINUX_STABLE_VERSION_HAS_SUBLEVEL(4, 4, 207)
 static inline void *try_get_task_stack(struct task_struct *tsk)
 {
 	return task_stack_page(tsk);

@@ -22,20 +22,16 @@
 
 #include "avm_sammel.h"
 #include <avm/event/event.h>
-#include "avm_event_intern.h"
-#include "avm_dist_event/endian.h"
-#include "avm_dist_event/avm_event_gen_types.h"
-#include "avm_event_remote.h"
 
 #if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 #include <linux/interrupt.h>
 #endif
-#if defined(CONFIG_X86)
+#if defined(CONFIG_X86_PUMA6) || defined(CONFIG_X86_PUMA7)
 #include <linux/ce_mailbox.h>
-#elif defined(REMOTE_EVENT_PUMA7_ARM)
+#elif defined(CONFIG_MACH_PUMA7)
 #include <asm-arm/arch-avalanche/generic/arm_atom_mbx.h>
 #include <asm-arm/arch-avalanche/puma7/puma7_bootcfg_ctrl.h>
-#elif defined(REMOTE_EVENT_PUMA6_ARM)
+#elif defined(CONFIG_MACH_PUMA6)
 #include <arch-avalanche/puma6/arm_atom_mbx.h>
 #include <arch-avalanche/puma6/puma6_bootcfg_ctrl.h>
 #endif
@@ -240,15 +236,17 @@ trigger_remotecpu_from_wq_context(struct work_struct *wq)
 	for (irq = 0; irq < hweight32(INT_HOSTCPU_TO_REMOTECPU_MASK); irq++) {
 		if (test_and_clear_bit(irq, &irq_bits)) {
 			val = VAL_ENDIAN16(1U << (irq)) << shift;
-#if defined(REMOTE_EVENT_PUMA7_X86)
+#if defined(CONFIG_X86_PUMA7)
 			//send the irq as normal event-> hw mailbox will take care of irq
 			/*--- pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
 			npcpu_appcpu_mbx_send_notification(
 				BOOTCFG_REG_SW_INT_SET, &val);
-#elif defined(REMOTE_EVENT_PUMA7_ARM)
+#elif defined(CONFIG_MACH_PUMA7)
 			/*--- pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
 			arm_atom_mbx_send_notification_over_hw_mbox(
 				BOOTCFG_REG_SW_INT1_SET, &val);
+#else
+#  error Unknown platform.
 #endif
 		}
 	}
@@ -263,10 +261,7 @@ static DECLARE_WORK(wq_trigger_remotecpu, trigger_remotecpu_from_wq_context);
 void trigger_remotecpuirq(unsigned int irq)
 {
 	unsigned int shift, val;
-
-#if !defined(CONFIG_AVM_EVENTNODE_PUMA7)
-	unsigned long flags;
-#endif
+	unsigned long flags __maybe_unused;
 
 	if (irq >= hweight32(INT_HOSTCPU_TO_REMOTECPU_MASK)) {
 		pr_err("%s remote-irq %d exceed range\n", __func__, irq);
@@ -283,27 +278,29 @@ void trigger_remotecpuirq(unsigned int irq)
 		}
 		return;
 	}
-#if defined(REMOTE_EVENT_PUMA7_X86)
+#if defined(CONFIG_X86_PUMA7)
 	/*---pr_err("[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift);---*/
 	//send the irq as normal event-> hw mailbox will take care of irq
 	npcpu_appcpu_mbx_send_notification(BOOTCFG_REG_SW_INT_SET, &val);
-#elif defined(REMOTE_EVENT_PUMA7_ARM)
+#elif defined(CONFIG_MACH_PUMA7)
 	arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET,
 						    &val);
+#else
+#  error Unknown platform.
 #endif
 #else
 	spin_lock_irqsave(&trigger_lock, flags);
 /*--- pr_err("%s: irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
-#if defined(REMOTE_EVENT_PUMA6_X86)
+#if defined(CONFIG_X86_PUMA6)
 	npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_CLR, val);
 	wmb();
 	npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_SET, val);
-#elif defined(REMOTE_EVENT_PUMA6_ARM)
+#elif defined(CONFIG_MACH_PUMA6)
 	PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_CLR, val);
 	wmb();
 	PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_SET, val);
 #else
-#warning REMOTE_... not defined
+#error REMOTE_... not defined
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_X86) ---*/
 	spin_unlock_irqrestore(&trigger_lock, flags);
 #endif

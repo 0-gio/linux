@@ -1,7 +1,7 @@
 #ifndef _UAPI__LINUX_NETLINK_H
 #define _UAPI__LINUX_NETLINK_H
 
-#include <linux/kernel.h>
+#include <linux/const.h>
 #include <linux/socket.h> /* for __kernel_sa_family_t */
 #include <linux/types.h>
 
@@ -29,6 +29,9 @@
 #define NETLINK_CRYPTO		21	/* Crypto layer */
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
+
+/* Added definition for netlink socket to notify about defensive states switching. */
+#define NETLINK_DDH_NOTIFICATIONS 22
 
 #define MAX_LINKS 32		
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0+ */
 #ifndef _local_capi_h_
 #define _local_capi_h_
 
@@ -11,8 +12,6 @@
 
 #define B3_DATA_ALLOC_SIZE  1024
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 struct _local_capi_appl {
 	atomic_t		InUse;
 	atomic_t		ref_count;
@@ -34,7 +33,8 @@ struct _adr_b3_ind_data {
 };
 /**
  */
-static inline void init_local_capi_appl(struct _local_capi_appl *lca) {
+static inline void init_local_capi_appl(struct _local_capi_appl *lca)
+{
 	memset((unsigned char *)lca + offsetof(struct _local_capi_appl, Pipe), 0,
 				sizeof(struct _local_capi_appl)
 				- offsetof(struct _local_capi_appl, Pipe));
@@ -42,22 +42,26 @@ static inline void init_local_capi_appl(struct _local_capi_appl *lca) {
 }
 /**
  */
-static inline const char *name_entry_in_use(enum _entry_use use) {
-	if(use == _entry_not_used_)			return "entry_not_used_";
-	if(use == _entry_in_use_)			return "entry_in_use_";
-	if(use == _entry_register_pending)	return "entry_register_pending";
-	if(use == _entry_release_pending)	return "entry_release_pending";
+static inline const char *name_entry_in_use(enum _entry_use use)
+{
+	if (use == _entry_not_used_)
+		return "entry_not_used_";
+	if (use == _entry_in_use_)
+		return "entry_in_use_";
+	if (use == _entry_register_pending)
+		return "entry_register_pending";
+	if (use == _entry_release_pending)
+		return "entry_release_pending";
 	return "entry_?";
 }
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
+
 #define CA_IS_DATA_B3_REQ(Msg)    ((Msg[4] == 0x86) && (Msg[5] == 0x80))  /*--- nur CAPI 2.0 ---*/
 #define CA_IS_DATA_B3_CONF(Msg)   ((Msg[4] == 0x86) && (Msg[5] == 0x81))  /*--- nur CAPI 2.0 ---*/
 #define CA_IS_DATA_B3_IND(Msg)    ((Msg[4] == 0x86) && (Msg[5] == 0x82))  /*--- nur CAPI 2.0 ---*/
 #define CA_IS_DATA_B3_RESP(Msg)   ((Msg[4] == 0x86) && (Msg[5] == 0x83))  /*--- nur CAPI 2.0 ---*/
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+/**
+ */
 void LOCAL_CAPI_INIT(enum _capi_source capi_source);
 void LOCAL_CAPI_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsigned char *Msg, unsigned int MsgLen);
 unsigned char *LOCAL_CAPI_GET_VERSION_WORD(unsigned int Controller, unsigned int Word);

@@ -82,8 +82,6 @@
 #define ATHR_GMAC_CFG1_TX_EN           (1 << 0)
 #define ATHR_GMAC_CFG1_RX_FCTL         (1 << 5)
 #define ATHR_GMAC_CFG1_TX_FCTL         (1 << 4)
-#define ATHR_GMAC_CFG1_RX_SYNC_EN      (1 << 1)
-#define ATHR_GMAC_CFG1_TX_SYNC_EN      (1 << 3)
 
 
 #define ATHR_GMAC_CFG2_FDX             (1 << 0)
@@ -139,9 +137,6 @@
 #define ATHR_GMAC_TX_QOS_WGT_2(x)	    ((x & 0x3F) << 20)
 #define ATHR_GMAC_TX_QOS_WGT_3(x)	    ((x & 0x3F) << 26)
 
-#define ATHR_GMAC_REG_IG_ACL	            0x23c
-#define ATHR_GMAC_IG_ACL_FRA_DISABLE	    0x60000000
-
 /*------------------------------------------------------------------------------------------*\
  * tx/rx ctrl and status bits
 \*------------------------------------------------------------------------------------------*/
@@ -154,7 +149,6 @@
 #define ATHR_GMAC_RXE                       (1 << 0)
 
 #define ATHR_GMAC_RX_STATUS_PKTCNT_MASK     0xff0000
-#define ATHR_GMAC_RX_STATUS_PKTCNT_SHIFT    16
 #define ATHR_GMAC_RX_STATUS_PKT_RCVD        (1 << 0)
 #define ATHR_GMAC_RX_STATUS_OVF             (1 << 2)
 #define ATHR_GMAC_RX_STATUS_BUS_ERROR       (1 << 3)

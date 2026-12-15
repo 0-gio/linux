@@ -16,10 +16,8 @@
 #include <net/ip_tunnels.h>
 #include <net/ip6_tunnel.h>
 
-#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-static struct avm_pa_dev_info xfrm_in_dev_info;
-#endif
+static struct avm_pa_dev_info xfrm_in_dev_info __read_mostly;
 
 static struct kmem_cache *secpath_cachep __read_mostly;
 
@@ -159,8 +157,8 @@ int xfrm_parse_spi(struct sk_buff *skb, u8 nexthdr, __be32 *spi, __be32 *seq)
 	if (!pskb_may_pull(skb, hlen))
 		return -EINVAL;
 
-	*spi = net_hdr_word(skb_transport_header(skb) + offset);
-	*seq = net_hdr_word(skb_transport_header(skb) + offset_seq);
+	*spi = *(__be32 *)(skb_transport_header(skb) + offset);
+	*seq = *(__be32 *)(skb_transport_header(skb) + offset_seq);
 	return 0;
 }
 
@@ -212,15 +210,15 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 	family = XFRM_SPI_SKB_CB(skb)->family;
 
 	/* if tunnel is present override skb->mark value with tunnel i_key */
-	if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4) {
-		switch (family) {
-		case AF_INET:
+	switch (family) {
+	case AF_INET:
+		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4)
 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4->parms.i_key);
-			break;
-		case AF_INET6:
+		break;
+	case AF_INET6:
+		if (XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6)
 			mark = be32_to_cpu(XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6->parms.i_key);
-			break;
-		}
+		break;
 	}
 
 	/* Allocate new secpath or COW existing one. */
@@ -239,18 +237,21 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 
 	seq = 0;
 	if (!spi && (err = xfrm_parse_spi(skb, nexthdr, &spi, &seq)) != 0) {
+		secpath_reset(skb);
 		XFRM_INC_STATS(net, LINUX_MIB_XFRMINHDRERROR);
 		goto drop;
 	}
 
 	do {
 		if (skb->sp->len == XFRM_MAX_DEPTH) {
+			secpath_reset(skb);
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINBUFFERERROR);
 			goto drop;
 		}
 
 		x = xfrm_state_lookup(net, mark, daddr, spi, nexthdr, family);
 		if (x == NULL) {
+			secpath_reset(skb);
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINNOSTATES);
 			xfrm_audit_state_notfound(skb, family, spi, seq);
 			goto drop;
@@ -299,11 +300,8 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 		skb_dst_force(skb);
 		dev_hold(skb->dev);
 
-#ifdef CONFIG_AVM_PA
-		avm_pa_add_local_session(skb, NULL);
 		/* xfrm session is better, allow to take over (if pid is registered) */
 		avm_pa_add_xfrm_session(&xfrm_in_dev_info, skb, x);
-#endif
 
 		nexthdr = x->type->input(x, skb);
 
@@ -313,7 +311,7 @@ resume:
 		dev_put(skb->dev);
 
 		spin_lock(&x->lock);
-		if (nexthdr <= 0) {
+		if (nexthdr < 0) {
 			if (nexthdr == -EBADMSG) {
 				xfrm_audit_state_icvfail(x, skb,
 							 x->type->proto);
@@ -326,7 +324,7 @@ resume:
 		/* only the first xfrm gets the encap type */
 		encap_type = 0;
 
-		if (async && x->repl->recheck(x, skb, seq)) {
+		if (x->repl->recheck(x, skb, seq)) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMINSTATESEQERROR);
 			goto drop_unlock;
 		}
@@ -355,22 +353,9 @@ resume:
 			goto drop;
 		}
 
-#ifdef CONFIG_AVM_PA
-		/* Now decrypted and past inner_mode->input() which fixes up
-		 * skb offsets for the inner headers. Try to accelerate the
-		 * other half. Reset ingress_pid_handle to allow for a second
-		 * session.
-		 */
-		AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
-		/* The packet is wildy different now and we are going to
-		 * open a separate session for the decrypted packet. Retry
-		 * acceleration even someone said to not accelerate
-		 * the encrypted packet.
-		 */
-		AVM_PKT_INFO(skb)->do_not_accelerate = 0;
-		if (avm_pa_dev_receive(&xfrm_in_dev_info, skb) == AVM_PA_RX_STOLEN)
+		avm_pa_reset_skb(skb);
+		if (avm_pa_dev_local_out(&xfrm_in_dev_info, skb) == AVM_PA_RX_STOLEN)
 			return 0;
-#endif
 
 		if (x->outer_mode->flags & XFRM_MODE_FLAG_TUNNEL) {
 			decaps = 1;
@@ -420,7 +405,6 @@ int xfrm_input_resume(struct sk_buff *skb, int nexthdr)
 }
 EXPORT_SYMBOL(xfrm_input_resume);
 
-#ifdef CONFIG_AVM_PA
 static void xfrm_in_transmit(void *arg, struct sk_buff *skb)
 {
 	int ret;
@@ -465,7 +449,6 @@ static void __init xfrm_input_avm_pa_register(void)
 		pr_err("%s: failed to register avm_pa pid %s: %d\n",
 		       __func__, cfg.name, ret);
 }
-#endif
 
 void __init xfrm_input_init(void)
 {
@@ -473,7 +456,5 @@ void __init xfrm_input_init(void)
 					   sizeof(struct sec_path),
 					   0, SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 					   NULL);
-#ifdef CONFIG_AVM_PA
 	xfrm_input_avm_pa_register();
-#endif
 }

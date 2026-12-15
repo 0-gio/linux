@@ -21,7 +21,10 @@
 #include <linux/oom.h>
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/debug.h>
+#include <avm/sammel/helpers.h>
 #pragma GCC pop_options
+
+#include <avm/enh/semi_seq.h>
 
 #include "avm_sammel.h"
 
@@ -32,7 +35,8 @@ static inline bool pgdat_is_empty(pg_data_t *pgdat)
 }
 #endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0) && \
+	!LINUX_STABLE_VERSION_HAS_SUBLEVEL(4, 4, 216)
 static inline int page_ref_count(struct page *page)
 {
 	return atomic_read(&page->_count);
@@ -79,7 +83,7 @@ static atomic_t lock_memstat;
 struct _avm_pagealloc_score {
 	unsigned long current_pc;
 	unsigned short sum;
-	unsigned short reserved;
+	unsigned short refcnt_more_than_one; /* ... refcnt ist groesser 1 */
 };
 struct _avm_pagealloc_score_table {
 	struct _avm_pagealloc_score pagealloc_score[MAX_ORDER + 1][MAX_SCORELIST_ENRIES + 1];
@@ -216,11 +220,23 @@ struct _avm_memory_statistic {
 	mem_count_t flag_statistic[32];
 };
 static struct _avm_memory_statistic avm_memory_statistic;
+
+
+/**
+ */
+static inline void increase_page_sum(struct _avm_pagealloc_score *pscore, unsigned int refcount)
+{
+	pscore->sum++;
+	if (refcount > 1)
+		pscore->refcnt_more_than_one++;
+}
+
 /**
  * Eintrag 0 fuer current_pc = 0;
  */
 static void add_to_page_scorelist(struct _avm_pagealloc_score_table *score_table,
-				  unsigned long current_pc, unsigned int order)
+				  unsigned long current_pc, unsigned int order,
+				  unsigned int refcnt)
 {
 	unsigned long i;
 
@@ -230,38 +246,39 @@ static void add_to_page_scorelist(struct _avm_pagealloc_score_table *score_table
 	}
 	if ((current_pc == 0)) {
 		/*--- pr_err("warning: no current_pc order=%u\n", order); ---*/
-		score_table->pagealloc_score[order][0].sum++;
+		increase_page_sum(&score_table->pagealloc_score[order][0], refcnt);
 		return;
 	}
 	for (i = 1; i < ARRAY_SIZE(score_table->pagealloc_score[0]); i++) {
-		if (score_table->pagealloc_score[order][i].current_pc == 0) {
-			score_table->pagealloc_score[order][i].current_pc =
-				current_pc;
-			score_table->pagealloc_score[order][i].sum++;
+		struct _avm_pagealloc_score *pscore = &score_table->pagealloc_score[order][i];
+
+		if (pscore->current_pc == 0) {
+			pscore->current_pc = current_pc;
+			increase_page_sum(pscore, refcnt);
 			return;
 		}
-		if (score_table->pagealloc_score[order][i].current_pc ==
-		    current_pc) {
-			score_table->pagealloc_score[order][i].sum++;
+		if (pscore->current_pc == current_pc) {
+			increase_page_sum(pscore, refcnt);
 			return;
 		}
 	}
 	printk_ratelimited(KERN_ERR
 			   "warning: no alloc %pS order =%u -> add to [0]\n",
 			   (void *)current_pc, order);
-	score_table->pagealloc_score[order][0].sum++;
+	increase_page_sum(&score_table->pagealloc_score[order][0], refcnt);
 }
 /**
  */
 static void add_to_page_all_scorelist(unsigned long current_pc,
 				      unsigned int order,
+				      unsigned int refcnt,
 				      unsigned int page_flag)
 {
 	struct _scorelist *pscore = scorelist;
 
 	while (pscore->table) {
 		if ((page_flag & pscore->mask) == pscore->result) {
-			add_to_page_scorelist(pscore->table, current_pc, order);
+			add_to_page_scorelist(pscore->table, current_pc, order, refcnt);
 			return;
 		}
 		pscore++;
@@ -328,7 +345,6 @@ static char *name_pgflag(char *txt, unsigned int txt_len, unsigned int pg_flag)
 }
 // clang-format on
 #endif
-#define local_print(info, args...) info->printf(info, args)
 /**
  */
 static inline unsigned int __mark_continues_free(unsigned int free,
@@ -349,19 +365,20 @@ static inline unsigned int __mark_continues_free(unsigned int free,
 
 /**
  */
-static void dislay_page_scorelist(struct avm_oom_info_data *info,
+static void display_page_scorelist(struct seq_file *file,
 				  const char *prefix,
 				  struct _avm_pagealloc_score_table *score_table)
 {
 	struct _avm_pagealloc_score *score;
 	unsigned int i, order, sum = 0;
+	char txt[64];
 
 	for (order = 0; order < (MAX_ORDER + 1); order++) {
 		score = &score_table->pagealloc_score[order][0];
 		if ((score[0].sum == 0) && (score[1].sum == 0)) {
 			continue;
 		}
-		local_print(info, "%s%s-Pages order=%u  (%u KiB):\n", prefix,
+		sseq_printf(file, "%s%s-Pages order=%u  (%u KiB):\n", prefix,
 			    order ? "Head" : "Single", order, 4 << order);
 		for (i = 0; i < ARRAY_SIZE(score_table->pagealloc_score[0]);
 		     i++) {
@@ -375,35 +392,44 @@ static void dislay_page_scorelist(struct avm_oom_info_data *info,
 			}
 			sum += (unsigned int)score->sum << order;
 
+			if (score->refcnt_more_than_one) {
+				snprintf(txt, sizeof(txt), " [refcnt>1: pages=%5u (%6u KiB)]",
+					 (unsigned int)score->refcnt_more_than_one << order,
+					 ((unsigned int)score->refcnt_more_than_one << order) * 4);
+			} else
+				txt[0] = 0;
+
 			if (order == 0) {
-				local_print(info, "[%3u] %5u (%6u KiB) %pS\n", i,
+				sseq_printf(file, "[%3u] %5u (%6u KiB)%s %pS\n", i,
 					    score->sum,
 					    score->sum * 4,
+					    txt,
 					    (void *)score->current_pc);
 			} else {
-				local_print(info,
-					    "[%3u] %5u - pages=%5u (%6u KiB) %pS\n",
+				sseq_printf(file,
+					    "[%3u] %5u - pages=%5u (%6u KiB)%s %pS\n",
 					    i,
 					    score->sum,
 					    (unsigned int)score->sum << order,
 					    ((unsigned int)score->sum << order) * 4,
+					    txt,
 					    (void *)score->current_pc);
 			}
 		}
 	}
 	if (sum) {
-		local_print(info, "Sum of %sPages: %u (%6u KiB)\n", prefix, sum,
+		sseq_printf(file, "Sum of %sPages: %u (%6u KiB)\n", prefix, sum,
 			    sum * 4);
 	}
 }
 /**
  */
-static void dislay_page_all_scorelist(struct avm_oom_info_data *info)
+static void dislay_page_all_scorelist(struct seq_file *file)
 {
 	struct _scorelist *pscore = scorelist;
 
 	while (pscore->table) {
-		dislay_page_scorelist(info, pscore->prefix, pscore->table);
+		display_page_scorelist(file, pscore->prefix, pscore->table);
 		pscore++;
 	}
 }
@@ -514,7 +540,7 @@ static int check_memmap_page_reserved(void)
 
 /**
  */
-static void avm_page_statistic_print(struct avm_oom_info_data *info,
+static void avm_page_statistic_print(struct seq_file *file,
 				     void *_complete)
 {
 	struct _avm_memory_statistic *pmemstat = &avm_memory_statistic;
@@ -552,7 +578,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info,
 			__func__, pgdat->node_start_pfn,
 			pgdat_page_nr(pgdat, 0), pgdat->node_present_pages,
 			pgdat->node_spanned_pages);
-		local_print(info,
+		sseq_printf(file,
 			    "scan pgdat: start 0x%lx(mem_map=0x%p) present 0x%lx spanned 0x%lx\n",
 			    pgdat->node_start_pfn, pgdat_page_nr(pgdat, 0),
 			    pgdat->node_present_pages, pgdat->node_spanned_pages);
@@ -641,6 +667,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info,
 					point_flag++;
 				}
 				add_to_page_all_scorelist(current_pc, order,
+							  _count,
 							  page_flags);
 			}
 			if (PageReserved(page)) {
@@ -717,10 +744,10 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info,
 	}
 	/*------------ Ausgabe -------------*/
 	if (_complete) {
-		local_print(info, "Free pages statistic\n");
+		sseq_printf(file, "Free pages statistic\n");
 	}
 	if (_complete) {
-		local_print(info, "Count([KiB]): on-LRU   free    Buddy Sum( max)\n");
+		sseq_printf(file, "Count([KiB]): on-LRU   free    Buddy Sum( max)\n");
 	}
 	buddy_pages = 0;
 	for (i = 1; i < MAX_MEMORY_FREE_STATISTIC; i++) {
@@ -731,7 +758,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info,
 				pmemstat->buddy_free_statistic[n_order - 1] : 0;
 
 			if (_complete) {
-				local_print(info,
+				sseq_printf(file,
 					    "%4u (%5u): %5u   %5u   %5u    %5u%s\n",
 					     i, i * 4,
 					    pmemstat->lru_free_statistic[i],
@@ -744,68 +771,68 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info,
 			buddy_pages += buddy * i;
 		}
 	}
-	dislay_page_all_scorelist(info);
+	dislay_page_all_scorelist(file);
 #if 0
-	local_print(info, "Free Buddy-List statistic\n");
-	local_print(info, "Count([KiB]):\n");
+	sseq_printf(file, "Free Buddy-List statistic\n");
+	sseq_printf(file, "Count([KiB]):\n");
 	for (i = 0; i < ARRAY_SIZE(pmemstat->buddy_free_statistic); i++) {
 		if (pmemstat->buddy_free_statistic[i]) {
-			local_print(info, "%4u (%5u): %5u\n", (1U << i), (1U << i) * 4,
+			sseq_printf(file, "%4u (%5u): %5u\n", (1U << i), (1U << i) * 4,
 				    pmemstat->buddy_free_statistic[i]);
 		}
 	}
 #endif
-	local_print(info, "%5u (%6u KiB) total pages\n", sum_pages,
+	sseq_printf(file, "%5u (%6u KiB) total pages\n", sum_pages,
 		    sum_pages * 4);
-	local_print(info, "%5u (%6u KiB) free pages\n", free_pages,
+	sseq_printf(file, "%5u (%6u KiB) free pages\n", free_pages,
 		    free_pages * 4);
-	local_print(info, "%5u (%6u KiB) free pages on Buddy\n", buddy_pages,
+	sseq_printf(file, "%5u (%6u KiB) free pages on Buddy\n", buddy_pages,
 		    buddy_pages * 4);
-	local_print(info, "%5u (%6u KiB) pages on LRU (%u freeable pages)\n",
+	sseq_printf(file, "%5u (%6u KiB) pages on LRU (%u freeable pages)\n",
 		    pmemstat->flag_statistic[PG_lru],
 		    pmemstat->flag_statistic[PG_lru] * 4, lru_free_pages);
-	local_print(info, "%5u (%6u KiB) pages allocated on-disc\n",
+	sseq_printf(file, "%5u (%6u KiB) pages allocated on-disc\n",
 		    pmemstat->flag_statistic[PG_mappedtodisk],
 		    pmemstat->flag_statistic[PG_mappedtodisk] * 4);
-	local_print(info, "%5u (%6u KiB) pages for slab\n",
+	sseq_printf(file, "%5u (%6u KiB) pages for slab\n",
 		    pmemstat->flag_statistic[PG_slab],
 		    pmemstat->flag_statistic[PG_slab] * 4);
-	local_print(info, "%5u (%6u KiB) pages to be reclaimed asap\n",
+	sseq_printf(file, "%5u (%6u KiB) pages to be reclaimed asap\n",
 		    pmemstat->flag_statistic[PG_reclaim],
 		    pmemstat->flag_statistic[PG_reclaim] * 4);
-	local_print(info, "%5u (%6u KiB) pages are reserved\n",
+	sseq_printf(file, "%5u (%6u KiB) pages are reserved\n",
 		    pmemstat->flag_statistic[PG_reserved],
 		    pmemstat->flag_statistic[PG_reserved] * 4);
 
 #ifdef PAGEFLAGS_TAILEXIST
-	local_print(info, "%5u (%6u KiB) pages as tail\n",
+	sseq_printf(file, "%5u (%6u KiB) pages as tail\n",
 		    pmemstat->flag_statistic[PG_tail],
 		    pmemstat->flag_statistic[PG_tail] * 4);
 #endif
 #ifdef PAGEFLAGS_HEADEXIST
-	local_print(info, "%5u (%6u KiB) pages as head\n",
+	sseq_printf(file, "%5u (%6u KiB) pages as head\n",
 		    pmemstat->flag_statistic[PG_head],
 		    pmemstat->flag_statistic[PG_head] * 4);
 #endif
 #ifdef PAGEFLAGS_COMPOUNDEXIST
-	local_print(info, "%5u (%6u KiB) pages as compound\n",
+	sseq_printf(file, "%5u (%6u KiB) pages as compound\n",
 		    pmemstat->flag_statistic[PG_compound],
 		    pmemstat->flag_statistic[PG_compound] * 4);
 #endif
 
 	if (pmemstat->flag_statistic[PG_mlocked]) {
-		local_print(info, "%5u (%6u KiB) pages are mlocked\n",
+		sseq_printf(file, "%5u (%6u KiB) pages are mlocked\n",
 			    pmemstat->flag_statistic[PG_mlocked],
 			    pmemstat->flag_statistic[PG_mlocked] * 4);
 	}
 	if (pmemstat->flag_statistic[PG_swapcache]) {
-		local_print(info, "%5u (%6u KiB) pages are swap pages\n",
+		sseq_printf(file, "%5u (%6u KiB) pages are swap pages\n",
 			    pmemstat->flag_statistic[PG_swapcache],
 			    pmemstat->flag_statistic[PG_swapcache] * 4);
 	}
 #if 0
 	if (pmemstat->flag_statistic[PG_swapbacked]) {
-		local_print(info, "%5u (%6u KiB) pages are swapbacked\n",
+		sseq_printf(file, "%5u (%6u KiB) pages are swapbacked\n",
 			    pmemstat->flag_statistic[PG_swapbacked],
 			    pmemstat->flag_statistic[PG_swapbacked] * 4);
 	}
@@ -814,28 +841,15 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info,
 }
 /**
  */
-static int oom_printf(struct avm_oom_info_data *data, const char *f, ...)
-{
-	int ret;
-	va_list args;
-	struct va_format fmt;
-
-	va_start(args, f);
-	fmt.fmt = f;
-	fmt.va = &args;
-	ret = pr_err("%pV", &fmt);
-	va_end(args);
-	return ret;
-}
-/**
- */
 void show_avm_page_statistic(int complete)
 {
-	struct avm_oom_info_data data = {
-		.printf = oom_printf,
-	};
+	char buf[128];
+	struct semi_seq sseq;
+	struct seq_file *seq;
 
-	avm_page_statistic_print(&data, (void *)complete);
+	seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
+
+	avm_page_statistic_print(seq, (void *)complete);
 }
 /**
  */
@@ -857,40 +871,11 @@ static void __init init_scorelist(void)
 	}
 }
 
-struct avm_oom_file_info_data {
-	struct avm_oom_info_data data;
-	struct seq_file *file;
-};
-
-/**
- */
-static int file_printf(struct avm_oom_info_data *_data, const char *f, ...)
-{
-	struct avm_oom_file_info_data *data =
-		(struct avm_oom_file_info_data *)_data;
-	va_list args;
-	struct va_format fmt;
-
-	va_start(args, f);
-
-	fmt.fmt = f;
-	fmt.va = &args;
-	seq_printf(data->file, "%pV", &fmt);
-	va_end(args);
-
-	return 0;
-}
-
 /**
  */
 static void avm_proc_page_statistic(struct seq_file *file, void *priv)
 {
-	struct avm_oom_file_info_data data = {
-		.data.printf = file_printf,
-		.file = file
-	};
-
-	avm_page_statistic_print(&data.data, (void *)1);
+	avm_page_statistic_print(file, (void *)1);
 }
 
 /**
@@ -898,9 +883,9 @@ static void avm_proc_page_statistic(struct seq_file *file, void *priv)
 static int dump_task_memory(struct notifier_block *block,
 			    unsigned long event, void *_data)
 {
-	struct avm_oom_info_data *oom_data = _data;
+	struct seq_file *file = _data;
 
-	avm_page_statistic_print(oom_data, (void *)0);
+	avm_page_statistic_print(file, (void *)0);
 
 	return NOTIFY_DONE;
 }

@@ -70,6 +70,12 @@ static struct _fake {
 	((addr) ? ((unsigned long)(addr) -                                     \
 		   (unsigned long)(pmp->memlist_anchor)) :                     \
 		  0)
+
+static void no_printk(const char *format __attribute__((unused)), ...)
+{
+}
+
+
 /**
  * Offline-Test-Tool - EOF
  */
@@ -802,7 +808,7 @@ static struct _memory_pool *alloc_pool(unsigned int alloc_size)
 /**
  * ret: Handle auf den Memory-Pool
  */
-void *simplemempool_alloc_init(char *name, unsigned int pool_size)
+void *simplemempool_alloc_init(const char *name, unsigned int pool_size)
 {
 	unsigned int header_len;
 	unsigned int name_len = 1;
@@ -1466,13 +1472,15 @@ static const struct file_operations mempoolstat_fops = {
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 
 #endif /*--- #if defined(__KERNEL__) ---*/
+
 /**
- * gcc simple_mempool.c -Wall -g -m32 -DCONFIG_AVM_IPI_YIELD -o testmemorypool
+ * gcc simple_mempool.c -Wall -g -m32 -DCONFIG_AVM_IPI_YIELD -Dno_printk=no_printf -o testmemorypool
  */
 #if !defined(__KERNEL__)
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/time.h>
+
 /**
  * time in msec
  */
@@ -1501,11 +1509,14 @@ int main(int arc, char **argv)
 	struct timeval ta, te;
 	void *pmp;
 	unsigned int i, idx, size, cnt;
+	unsigned long ops;
 
 	pmp = simplemempool_alloc_init("TestPool", 1 << 18);
 	simplemempool_dump(pmp);
 
-	for (i = 0; i < 1000000; i++) {
+	gettimeofday(&ta, NULL);
+	tta = (ta.tv_sec * 1000) + ta.tv_usec / 1000;
+	for (i = 0; i < 500000; i++) {
 		idx = rand() % (ARRAY_SIZE(p) - 1);
 		size = rand() % 200;
 		if (size == 0) {
@@ -1513,15 +1524,23 @@ int main(int arc, char **argv)
 		}
 		if (p[idx]) {
 			simplemempool_free(pmp, p[idx], NULL);
+			ops++;
 			p[idx] = NULL;
 			/*--- continue; ---*/
 		}
 		p[idx] = simplemempool_alloc(pmp, size, 1, NULL);
+		ops++;
 		if (p[idx]) {
 			memset(p[idx], size & 0xFF, size);
 		}
 	}
+	gettimeofday(&te, NULL);
 	simplemempool_dump(pmp);
+
+	tte = (te.tv_sec * 1000) + te.tv_usec / 1000;
+	printf("time for operations %s/op ops=%lu\n",
+	       human_time(buf, (double)(tte - tta) / (double)ops),  ops);
+
 
 	gettimeofday(&ta, NULL);
 	tta = (ta.tv_sec * 1000) + ta.tv_usec / 1000;

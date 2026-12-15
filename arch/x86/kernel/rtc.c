@@ -1,6 +1,12 @@
 /*
  * RTC related functions
  */
+
+ /*
+ * Includes Intel Corporation's changes dated: 2020.
+ * Changed portions - Copyright 2020, Intel Corporation.
+ */
+
 #include <linux/platform_device.h>
 #include <linux/mc146818rtc.h>
 #include <linux/acpi.h>
@@ -13,7 +19,7 @@
 #include <asm/x86_init.h>
 #include <asm/time.h>
 #include <asm/intel-mid.h>
-#include <asm/rtc.h>
+#include <asm/setup.h>
 
 #ifdef CONFIG_X86_32
 /*
@@ -46,7 +52,7 @@ int mach_set_rtc_mmss(const struct timespec *now)
 
 	rtc_time_to_tm(nowtime, &tm);
 	if (!rtc_valid_tm(&tm)) {
-		retval = set_rtc_time(&tm);
+		retval = mc146818_set_time(&tm);
 		if (retval)
 			printk(KERN_ERR "%s: RTC write failed with error %d\n",
 			       __func__, retval);
@@ -61,7 +67,8 @@ int mach_set_rtc_mmss(const struct timespec *now)
 
 void mach_get_cmos_time(struct timespec *now)
 {
-	unsigned int status, year, mon, day, hour, min, sec, century = 0;
+	unsigned int year, mon, day, hour, min, sec, century = 0;
+	unsigned char status;
 	unsigned long flags;
 
 	spin_lock_irqsave(&rtc_lock, flags);
@@ -74,6 +81,16 @@ void mach_get_cmos_time(struct timespec *now)
 	 */
 	while ((CMOS_READ(RTC_FREQ_SELECT) & RTC_UIP))
 		cpu_relax();
+
+#ifdef CONFIG_INTEL_FORCE_RTC_BCD_ENCODING
+	if (RTC_ALWAYS_BCD) {
+		status = CMOS_READ(RTC_CONTROL);
+		if (status & RTC_DM_BINARY) {
+			CMOS_WRITE((status ^ RTC_DM_BINARY), RTC_CONTROL);
+			pr_info("BCD encoding mode was forced for RTC\n");
+		}
+	}
+#endif
 
 	sec = CMOS_READ(RTC_SECONDS);
 	min = CMOS_READ(RTC_MINUTES);
@@ -185,22 +202,7 @@ static __init int add_rtc_cmos(void)
 		}
 	}
 #endif
-	if (of_have_populated_dt())
-		return 0;
-
-	/* Intel MID platforms don't have ioport rtc */
-	if (intel_mid_identify_cpu())
-		return -ENODEV;
-
-#ifdef CONFIG_ACPI
-	if (acpi_gbl_FADT.boot_flags & ACPI_FADT_NO_CMOS_RTC) {
-		/* This warning can likely go away again in a year or two. */
-		pr_info("ACPI: not registering RTC platform device\n");
-		return -ENODEV;
-	}
-#endif
-
-	if (paravirt_enabled() && !paravirt_has(RTC))
+	if (!x86_platform.legacy.rtc)
 		return -ENODEV;
 
 	platform_device_register(&rtc_device);

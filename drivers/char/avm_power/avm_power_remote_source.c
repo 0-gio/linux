@@ -214,7 +214,7 @@ EXPORT_SYMBOL(PowerManagmentRessourceInfo);
 
 /**
  */
-int PowerManagmentActivatePowerMode(char *powermode_name)
+int PowerManagmentActivatePowerMode(const char *powermode_name)
 {
 #if IS_ENABLED(CONFIG_AVM_EVENT)
 	struct _avm_event_powermanagment_remote *event;
@@ -243,8 +243,8 @@ EXPORT_SYMBOL(PowerManagmentActivatePowerMode);
 /**
  * dummy
  */
-void *PowerManagmentRegister(char *client_name __attribute__((unused)),
-				int (*CallBackPowerManagmentControl)(int state) __attribute__((unused)))
+void *PowerManagmentRegister(const char *client_name __attribute__((unused)),
+			     int (*CallBackPowerManagmentControl)(int state) __attribute__((unused)))
 {
 	pr_warn("%s(%s) (remote) not implemented\n", __func__, client_name);
 	return NULL;

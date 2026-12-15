@@ -11,6 +11,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/list.h>
+#include <linux/uaccess.h>
 #include <asm/uaccess.h>
 #include <linux/mm.h>
 #pragma GCC pop_options

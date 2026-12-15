@@ -7,7 +7,6 @@
 #include <linux/spinlock.h>
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
-#include <linux/bootmem.h>
 #include <linux/of.h>
 #include <linux/ioport.h>
 #include <linux/env.h>
@@ -21,14 +20,36 @@
 #include <asm/mach/map.h>
 #endif
 
+/*
+ *  Choose an early bootmem allocator to use.
+ *
+ *  In theory, all allocators being available on a system should work.  This
+ *  is true for systems where nobootmem is available, where both the boomem
+ *  and the memblock API should work.  It's also true for kernels >= 4.20,
+ *  where only memblock is available, and on legacy bootmem-only platforms.
+ *
+ *  For archs where both proper memblock and proper bootmem are available, the
+ *  arch setup code has to keep the two in sync.  One arch falling into this
+ *  category is MIPS, before it was converted to nobootmen.
+ *
+ *  Looking at the mainline history of this, I think we better do not trust
+ *  the arch code on such platforms, and use memblock in the Sammeltreiber
+ *  only if nobootmem is available, or with kernels >= 4.20 where bootmem has
+ *  been removed entirely.
+ */
+#define HAVE_BOOTMEM \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
+#define USE_MEMBLOCK \
+	(!HAVE_BOOTMEM || IS_ENABLED(CONFIG_NO_BOOTMEM))
+
+#if HAVE_BOOTMEM
+#  include <linux/bootmem.h>
+#endif
+
 #include <avm/sammel/simple_proc.h>
 
 #include <avm/enh/fw_info.h>
 #include <avm/enh/module_mem.h>
-
-#define USE_MEMBLOCK                         \
-	(IS_ENABLED(CONFIG_HAVE_MEMBLOCK) && \
-	 !IS_ENABLED(CONFIG_ARCH_DISCARD_MEMBLOCK))
 
 /*
  * Module mem basically consists of five main parts.
@@ -501,6 +522,11 @@ void __init avm_module_mem_init(void)
 
 	// Allocate mem for module_spaces
 	module_spaces = module_mem_alloc(array_size);
+	// No more space in module memory
+	if (!module_spaces) {
+		pr_err("module memory exhausted.\n");
+		goto out_fail;
+	}
 	memset(module_spaces, 0, array_size);
 
 	/*
