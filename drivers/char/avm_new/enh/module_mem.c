@@ -569,12 +569,11 @@ void __init avm_module_mem_init(void)
 	 * requires the use of module_mem. Otherwise hard to debug crashes will
 	 * occur later on.
 	 *
-	 * Therefore simply set strict_mode to one, to disallow loading
-	 * whitelisted modules in non-module_mem memory.
+	 * Therefore simply panic the kernel, to fail early when the can not be used.
 	 */
 	if (module_mem_has_whitelist()) {
-		pr_info("Using whitelist, set default strict_mode=1\n");
-		strict_mode = 1;
+		strict_mode = 2;
+		pr_info("Using whitelist, set default strict_mode=%d\n", strict_mode);
 	}
 
 	return;

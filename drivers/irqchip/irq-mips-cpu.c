@@ -39,10 +39,6 @@
 #include <asm/mipsmtregs.h>
 #include <asm/setup.h>
 
-#if defined(CONFIG_AVM_POWER)
-#include <avm/power/power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
-
 static inline void unmask_mips_irq(struct irq_data *d)
 {
 	set_c0_status(0x100 << (d->irq - MIPS_CPU_IRQ_BASE));
@@ -104,14 +100,10 @@ static struct irq_chip mips_mt_cpu_irq_controller = {
 	.irq_enable	= unmask_mips_irq,
 };
 
-asmlinkage void __weak plat_irq_dispatch(void)
+asmlinkage void __weak plat_irq_dispatch(struct pt_regs *regs __maybe_unused)
 {
 	unsigned long pending = read_c0_cause() & read_c0_status() & ST0_IM;
 	int irq;
-
-#if defined(CONFIG_AVM_POWER)
-	avm_cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
-#endif /*--- #if defined(CONFIG_AVM_POWER)  ---*/
 
 	if (!pending) {
 		spurious_interrupt();
@@ -139,7 +131,7 @@ static int mips_cpu_intc_map(struct irq_domain *d, unsigned int irq,
 	}
 
 	if (cpu_has_vint)
-		set_vi_handler(hw, plat_irq_dispatch);
+		set_vi_handler(hw, (vi_handler_t)plat_irq_dispatch);
 
 	irq_set_chip_and_handler(irq, chip, handle_percpu_irq);
 

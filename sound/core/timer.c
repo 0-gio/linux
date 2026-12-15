@@ -40,6 +40,8 @@
 
 #if IS_ENABLED(CONFIG_SND_HRTIMER)
 #define DEFAULT_TIMER_LIMIT 4
+#elif IS_ENABLED(CONFIG_SND_RTCTIMER)
+#define DEFAULT_TIMER_LIMIT 2
 #else
 #define DEFAULT_TIMER_LIMIT 1
 #endif
@@ -86,9 +88,6 @@ static LIST_HEAD(snd_timer_slave_list);
 
 /* lock for slave active lists */
 static DEFINE_SPINLOCK(slave_active_lock);
-
-#define MAX_SLAVE_INSTANCES	1000
-static int num_slaves;
 
 static DEFINE_MUTEX(register_mutex);
 
@@ -182,7 +181,7 @@ static void snd_timer_request(struct snd_timer_id *tid)
  *
  * call this with register_mutex down.
  */
-static int snd_timer_check_slave(struct snd_timer_instance *slave)
+static void snd_timer_check_slave(struct snd_timer_instance *slave)
 {
 	struct snd_timer *timer;
 	struct snd_timer_instance *master;
@@ -192,21 +191,16 @@ static int snd_timer_check_slave(struct snd_timer_instance *slave)
 		list_for_each_entry(master, &timer->open_list_head, open_list) {
 			if (slave->slave_class == master->slave_class &&
 			    slave->slave_id == master->slave_id) {
-				if (master->timer->num_instances >=
-				    master->timer->max_instances)
-					return -EBUSY;
 				list_move_tail(&slave->open_list,
 					       &master->slave_list_head);
-				master->timer->num_instances++;
 				spin_lock_irq(&slave_active_lock);
 				slave->master = master;
 				slave->timer = master->timer;
 				spin_unlock_irq(&slave_active_lock);
-				return 0;
+				return;
 			}
 		}
 	}
-	return 0;
 }
 
 /*
@@ -215,7 +209,7 @@ static int snd_timer_check_slave(struct snd_timer_instance *slave)
  *
  * call this with register_mutex down.
  */
-static int snd_timer_check_master(struct snd_timer_instance *master)
+static void snd_timer_check_master(struct snd_timer_instance *master)
 {
 	struct snd_timer_instance *slave, *tmp;
 
@@ -223,11 +217,7 @@ static int snd_timer_check_master(struct snd_timer_instance *master)
 	list_for_each_entry_safe(slave, tmp, &snd_timer_slave_list, open_list) {
 		if (slave->slave_class == master->slave_class &&
 		    slave->slave_id == master->slave_id) {
-			if (master->timer->num_instances >=
-			    master->timer->max_instances)
-				return -EBUSY;
 			list_move_tail(&slave->open_list, &master->slave_list_head);
-			master->timer->num_instances++;
 			spin_lock_irq(&slave_active_lock);
 			spin_lock(&master->timer->lock);
 			slave->master = master;
@@ -239,11 +229,7 @@ static int snd_timer_check_master(struct snd_timer_instance *master)
 			spin_unlock_irq(&slave_active_lock);
 		}
 	}
-	return 0;
 }
-
-static int snd_timer_close_locked(struct snd_timer_instance *timeri,
-				  struct device **card_devp_to_put);
 
 /*
  * open a timer instance
@@ -255,42 +241,33 @@ int snd_timer_open(struct snd_timer_instance **ti,
 {
 	struct snd_timer *timer;
 	struct snd_timer_instance *timeri = NULL;
-	struct device *card_dev_to_put = NULL;
-	int err;
 
-	mutex_lock(&register_mutex);
 	if (tid->dev_class == SNDRV_TIMER_CLASS_SLAVE) {
 		/* open a slave instance */
 		if (tid->dev_sclass <= SNDRV_TIMER_SCLASS_NONE ||
 		    tid->dev_sclass > SNDRV_TIMER_SCLASS_OSS_SEQUENCER) {
 			pr_debug("ALSA: timer: invalid slave class %i\n",
 				 tid->dev_sclass);
-			err = -EINVAL;
-			goto unlock;
+			return -EINVAL;
 		}
-		if (num_slaves >= MAX_SLAVE_INSTANCES) {
-			err = -EBUSY;
-			goto unlock;
-		}
+		mutex_lock(&register_mutex);
 		timeri = snd_timer_instance_new(owner, NULL);
 		if (!timeri) {
-			err = -ENOMEM;
-			goto unlock;
+			mutex_unlock(&register_mutex);
+			return -ENOMEM;
 		}
 		timeri->slave_class = tid->dev_sclass;
 		timeri->slave_id = tid->device;
 		timeri->flags |= SNDRV_TIMER_IFLG_SLAVE;
 		list_add_tail(&timeri->open_list, &snd_timer_slave_list);
-		num_slaves++;
-		err = snd_timer_check_slave(timeri);
-		if (err < 0) {
-			snd_timer_close_locked(timeri, &card_dev_to_put);
-			timeri = NULL;
-		}
-		goto unlock;
+		snd_timer_check_slave(timeri);
+		mutex_unlock(&register_mutex);
+		*ti = timeri;
+		return 0;
 	}
 
 	/* open a master instance */
+	mutex_lock(&register_mutex);
 	timer = snd_timer_find(tid);
 #ifdef CONFIG_MODULES
 	if (!timer) {
@@ -301,26 +278,21 @@ int snd_timer_open(struct snd_timer_instance **ti,
 	}
 #endif
 	if (!timer) {
-		err = -ENODEV;
-		goto unlock;
+		mutex_unlock(&register_mutex);
+		return -ENODEV;
 	}
 	if (!list_empty(&timer->open_list_head)) {
-		struct snd_timer_instance *t =
-			list_entry(timer->open_list_head.next,
+		timeri = list_entry(timer->open_list_head.next,
 				    struct snd_timer_instance, open_list);
-		if (t->flags & SNDRV_TIMER_IFLG_EXCLUSIVE) {
-			err = -EBUSY;
-			goto unlock;
+		if (timeri->flags & SNDRV_TIMER_IFLG_EXCLUSIVE) {
+			mutex_unlock(&register_mutex);
+			return -EBUSY;
 		}
-	}
-	if (timer->num_instances >= timer->max_instances) {
-		err = -EBUSY;
-		goto unlock;
 	}
 	timeri = snd_timer_instance_new(owner, timer);
 	if (!timeri) {
-		err = -ENOMEM;
-		goto unlock;
+		mutex_unlock(&register_mutex);
+		return -ENOMEM;
 	}
 	/* take a card refcount for safe disconnection */
 	if (timer->card)
@@ -329,100 +301,23 @@ int snd_timer_open(struct snd_timer_instance **ti,
 	timeri->slave_id = slave_id;
 
 	if (list_empty(&timer->open_list_head) && timer->hw.open) {
-		err = timer->hw.open(timer);
+		int err = timer->hw.open(timer);
 		if (err) {
 			kfree(timeri->owner);
 			kfree(timeri);
-			timeri = NULL;
 
 			if (timer->card)
-				card_dev_to_put = &timer->card->card_dev;
+				put_device(&timer->card->card_dev);
 			module_put(timer->module);
-			goto unlock;
+			mutex_unlock(&register_mutex);
+			return err;
 		}
 	}
 
 	list_add_tail(&timeri->open_list, &timer->open_list_head);
-	timer->num_instances++;
-	err = snd_timer_check_master(timeri);
-	if (err < 0) {
-		snd_timer_close_locked(timeri, &card_dev_to_put);
-		timeri = NULL;
-	}
-
- unlock:
+	snd_timer_check_master(timeri);
 	mutex_unlock(&register_mutex);
-	/* put_device() is called after unlock for avoiding deadlock */
-	if (card_dev_to_put)
-		put_device(card_dev_to_put);
 	*ti = timeri;
-	return err;
-}
-EXPORT_SYMBOL(snd_timer_open);
-
-/*
- * close a timer instance
- * call this with register_mutex down.
- */
-static int snd_timer_close_locked(struct snd_timer_instance *timeri,
-				  struct device **card_devp_to_put)
-{
-	struct snd_timer *timer = NULL;
-	struct snd_timer_instance *slave, *tmp;
-
-	list_del(&timeri->open_list);
-	if (timeri->flags & SNDRV_TIMER_IFLG_SLAVE)
-		num_slaves--;
-
-	/* force to stop the timer */
-	snd_timer_stop(timeri);
-
-	timer = timeri->timer;
-	if (timer) {
-		timer->num_instances--;
-		/* wait, until the active callback is finished */
-		spin_lock_irq(&timer->lock);
-		while (timeri->flags & SNDRV_TIMER_IFLG_CALLBACK) {
-			spin_unlock_irq(&timer->lock);
-			udelay(10);
-			spin_lock_irq(&timer->lock);
-		}
-		spin_unlock_irq(&timer->lock);
-
-		/* remove slave links */
-		spin_lock_irq(&slave_active_lock);
-		spin_lock(&timer->lock);
-		list_for_each_entry_safe(slave, tmp, &timeri->slave_list_head,
-					 open_list) {
-			list_move_tail(&slave->open_list, &snd_timer_slave_list);
-			timer->num_instances--;
-			slave->master = NULL;
-			slave->timer = NULL;
-			list_del_init(&slave->ack_list);
-			list_del_init(&slave->active_list);
-		}
-		spin_unlock(&timer->lock);
-		spin_unlock_irq(&slave_active_lock);
-
-		/* slave doesn't need to release timer resources below */
-		if (timeri->flags & SNDRV_TIMER_IFLG_SLAVE)
-			timer = NULL;
-	}
-
-	if (timeri->private_free)
-		timeri->private_free(timeri);
-	kfree(timeri->owner);
-	kfree(timeri);
-
-	if (timer) {
-		if (list_empty(&timer->open_list_head) && timer->hw.close)
-			timer->hw.close(timer);
-		/* release a card refcount for safe disconnection */
-		if (timer->card)
-			*card_devp_to_put = &timer->card->card_dev;
-		module_put(timer->module);
-	}
-
 	return 0;
 }
 
@@ -431,21 +326,71 @@ static int snd_timer_close_locked(struct snd_timer_instance *timeri,
  */
 int snd_timer_close(struct snd_timer_instance *timeri)
 {
-	struct device *card_dev_to_put = NULL;
-	int err;
+	struct snd_timer *timer = NULL;
+	struct snd_timer_instance *slave, *tmp;
 
 	if (snd_BUG_ON(!timeri))
 		return -ENXIO;
 
-	mutex_lock(&register_mutex);
-	err = snd_timer_close_locked(timeri, &card_dev_to_put);
-	mutex_unlock(&register_mutex);
-	/* put_device() is called after unlock for avoiding deadlock */
-	if (card_dev_to_put)
-		put_device(card_dev_to_put);
-	return err;
+	/* force to stop the timer */
+	snd_timer_stop(timeri);
+
+	if (timeri->flags & SNDRV_TIMER_IFLG_SLAVE) {
+		/* wait, until the active callback is finished */
+		spin_lock_irq(&slave_active_lock);
+		while (timeri->flags & SNDRV_TIMER_IFLG_CALLBACK) {
+			spin_unlock_irq(&slave_active_lock);
+			udelay(10);
+			spin_lock_irq(&slave_active_lock);
+		}
+		spin_unlock_irq(&slave_active_lock);
+		mutex_lock(&register_mutex);
+		list_del(&timeri->open_list);
+		mutex_unlock(&register_mutex);
+	} else {
+		timer = timeri->timer;
+		if (snd_BUG_ON(!timer))
+			goto out;
+		/* wait, until the active callback is finished */
+		spin_lock_irq(&timer->lock);
+		while (timeri->flags & SNDRV_TIMER_IFLG_CALLBACK) {
+			spin_unlock_irq(&timer->lock);
+			udelay(10);
+			spin_lock_irq(&timer->lock);
+		}
+		spin_unlock_irq(&timer->lock);
+		mutex_lock(&register_mutex);
+		list_del(&timeri->open_list);
+		if (list_empty(&timer->open_list_head) &&
+		    timer->hw.close)
+			timer->hw.close(timer);
+		/* remove slave links */
+		spin_lock_irq(&slave_active_lock);
+		spin_lock(&timer->lock);
+		list_for_each_entry_safe(slave, tmp, &timeri->slave_list_head,
+					 open_list) {
+			list_move_tail(&slave->open_list, &snd_timer_slave_list);
+			slave->master = NULL;
+			slave->timer = NULL;
+			list_del_init(&slave->ack_list);
+			list_del_init(&slave->active_list);
+		}
+		spin_unlock(&timer->lock);
+		spin_unlock_irq(&slave_active_lock);
+		/* release a card refcount for safe disconnection */
+		if (timer->card)
+			put_device(&timer->card->card_dev);
+		mutex_unlock(&register_mutex);
+	}
+ out:
+	if (timeri->private_free)
+		timeri->private_free(timeri);
+	kfree(timeri->owner);
+	kfree(timeri);
+	if (timer)
+		module_put(timer->module);
+	return 0;
 }
-EXPORT_SYMBOL(snd_timer_close);
 
 unsigned long snd_timer_resolution(struct snd_timer_instance *timeri)
 {
@@ -460,7 +405,6 @@ unsigned long snd_timer_resolution(struct snd_timer_instance *timeri)
 	}
 	return 0;
 }
-EXPORT_SYMBOL(snd_timer_resolution);
 
 static void snd_timer_notify1(struct snd_timer_instance *ti, int event)
 {
@@ -488,10 +432,9 @@ static void snd_timer_notify1(struct snd_timer_instance *ti, int event)
 		return;
 	if (timer->hw.flags & SNDRV_TIMER_HW_SLAVE)
 		return;
-	event += 10; /* convert to SNDRV_TIMER_EVENT_MXXX */
 	list_for_each_entry(ts, &ti->slave_active_head, active_list)
 		if (ts->ccallback)
-			ts->ccallback(ts, event, &tstamp, resolution);
+			ts->ccallback(ts, event + 100, &tstamp, resolution);
 }
 
 /* start/continue a master timer */
@@ -581,13 +524,13 @@ static int snd_timer_stop1(struct snd_timer_instance *timeri, bool stop)
 	if (!timer)
 		return -EINVAL;
 	spin_lock_irqsave(&timer->lock, flags);
-	list_del_init(&timeri->ack_list);
-	list_del_init(&timeri->active_list);
 	if (!(timeri->flags & (SNDRV_TIMER_IFLG_RUNNING |
 			       SNDRV_TIMER_IFLG_START))) {
 		result = -EBUSY;
 		goto unlock;
 	}
+	list_del_init(&timeri->ack_list);
+	list_del_init(&timeri->active_list);
 	if (timer->card && timer->card->shutdown)
 		goto unlock;
 	if (stop) {
@@ -622,22 +565,23 @@ static int snd_timer_stop1(struct snd_timer_instance *timeri, bool stop)
 static int snd_timer_stop_slave(struct snd_timer_instance *timeri, bool stop)
 {
 	unsigned long flags;
-	bool running;
 
 	spin_lock_irqsave(&slave_active_lock, flags);
-	running = timeri->flags & SNDRV_TIMER_IFLG_RUNNING;
+	if (!(timeri->flags & SNDRV_TIMER_IFLG_RUNNING)) {
+		spin_unlock_irqrestore(&slave_active_lock, flags);
+		return -EBUSY;
+	}
 	timeri->flags &= ~SNDRV_TIMER_IFLG_RUNNING;
 	if (timeri->timer) {
 		spin_lock(&timeri->timer->lock);
 		list_del_init(&timeri->ack_list);
 		list_del_init(&timeri->active_list);
-		if (running)
-			snd_timer_notify1(timeri, stop ? SNDRV_TIMER_EVENT_STOP :
-					  SNDRV_TIMER_EVENT_PAUSE);
+		snd_timer_notify1(timeri, stop ? SNDRV_TIMER_EVENT_STOP :
+				  SNDRV_TIMER_EVENT_PAUSE);
 		spin_unlock(&timeri->timer->lock);
 	}
 	spin_unlock_irqrestore(&slave_active_lock, flags);
-	return running ? 0 : -EBUSY;
+	return 0;
 }
 
 /*
@@ -652,7 +596,6 @@ int snd_timer_start(struct snd_timer_instance *timeri, unsigned int ticks)
 	else
 		return snd_timer_start1(timeri, true, ticks);
 }
-EXPORT_SYMBOL(snd_timer_start);
 
 /*
  * stop the timer instance.
@@ -666,7 +609,6 @@ int snd_timer_stop(struct snd_timer_instance *timeri)
 	else
 		return snd_timer_stop1(timeri, true);
 }
-EXPORT_SYMBOL(snd_timer_stop);
 
 /*
  * start again..  the tick is kept.
@@ -682,7 +624,6 @@ int snd_timer_continue(struct snd_timer_instance *timeri)
 	else
 		return snd_timer_start1(timeri, false, 0);
 }
-EXPORT_SYMBOL(snd_timer_continue);
 
 /*
  * pause.. remember the ticks left
@@ -694,7 +635,6 @@ int snd_timer_pause(struct snd_timer_instance * timeri)
 	else
 		return snd_timer_stop1(timeri, false);
 }
-EXPORT_SYMBOL(snd_timer_pause);
 
 /*
  * reschedule the timer
@@ -876,7 +816,6 @@ void snd_timer_interrupt(struct snd_timer * timer, unsigned long ticks_left)
 	if (use_tasklet)
 		tasklet_schedule(&timer->task_queue);
 }
-EXPORT_SYMBOL(snd_timer_interrupt);
 
 /*
 
@@ -915,7 +854,6 @@ int snd_timer_new(struct snd_card *card, char *id, struct snd_timer_id *tid,
 	spin_lock_init(&timer->lock);
 	tasklet_init(&timer->task_queue, snd_timer_tasklet,
 		     (unsigned long)timer);
-	timer->max_instances = 1000; /* default limit per timer */
 	if (card != NULL) {
 		timer->module = card->module;
 		err = snd_device_new(card, SNDRV_DEV_TIMER, timer, &ops);
@@ -928,7 +866,6 @@ int snd_timer_new(struct snd_card *card, char *id, struct snd_timer_id *tid,
 		*rtimer = timer;
 	return 0;
 }
-EXPORT_SYMBOL(snd_timer_new);
 
 static int snd_timer_free(struct snd_timer *timer)
 {
@@ -1001,6 +938,11 @@ static int snd_timer_dev_register(struct snd_device *dev)
 	return 0;
 }
 
+/* just for reference in snd_timer_dev_disconnect() below */
+static void snd_timer_user_ccallback(struct snd_timer_instance *timeri,
+				     int event, struct timespec *tstamp,
+				     unsigned long resolution);
+
 static int snd_timer_dev_disconnect(struct snd_device *device)
 {
 	struct snd_timer *timer = device->device_data;
@@ -1010,8 +952,13 @@ static int snd_timer_dev_disconnect(struct snd_device *device)
 	list_del_init(&timer->device_list);
 	/* wake up pending sleepers */
 	list_for_each_entry(ti, &timer->open_list_head, open_list) {
-		if (ti->disconnect)
-			ti->disconnect(ti);
+		/* FIXME: better to have a ti.disconnect() op */
+		if (ti->ccallback == snd_timer_user_ccallback) {
+			struct snd_timer_user *tu = ti->callback_data;
+
+			tu->disconnected = true;
+			wake_up(&tu->qchange_sleep);
+		}
 	}
 	mutex_unlock(&register_mutex);
 	return 0;
@@ -1048,7 +995,6 @@ void snd_timer_notify(struct snd_timer *timer, int event, struct timespec *tstam
 	}
 	spin_unlock_irqrestore(&timer->lock, flags);
 }
-EXPORT_SYMBOL(snd_timer_notify);
 
 /*
  * exported functions for global timers
@@ -1064,13 +1010,11 @@ int snd_timer_global_new(char *id, int device, struct snd_timer **rtimer)
 	tid.subdevice = 0;
 	return snd_timer_new(NULL, id, &tid, rtimer);
 }
-EXPORT_SYMBOL(snd_timer_global_new);
 
 int snd_timer_global_free(struct snd_timer *timer)
 {
 	return snd_timer_free(timer);
 }
-EXPORT_SYMBOL(snd_timer_global_free);
 
 int snd_timer_global_register(struct snd_timer *timer)
 {
@@ -1080,7 +1024,6 @@ int snd_timer_global_register(struct snd_timer *timer)
 	dev.device_data = timer;
 	return snd_timer_dev_register(&dev);
 }
-EXPORT_SYMBOL(snd_timer_global_register);
 
 /*
  *  System timer
@@ -1138,21 +1081,11 @@ static int snd_timer_s_stop(struct snd_timer * timer)
 	return 0;
 }
 
-static int snd_timer_s_close(struct snd_timer *timer)
-{
-	struct snd_timer_system_private *priv;
-
-	priv = (struct snd_timer_system_private *)timer->private_data;
-	del_timer_sync(&priv->tlist);
-	return 0;
-}
-
 static struct snd_timer_hardware snd_timer_system =
 {
 	.flags =	SNDRV_TIMER_HW_FIRST | SNDRV_TIMER_HW_TASKLET,
 	.resolution =	1000000000L / HZ,
 	.ticks =	10000000L,
-	.close =	snd_timer_s_close,
 	.start =	snd_timer_s_start,
 	.stop =		snd_timer_s_stop
 };
@@ -1331,14 +1264,6 @@ static void snd_timer_user_ccallback(struct snd_timer_instance *timeri,
 	snd_timer_user_append_to_tqueue(tu, &r1);
 	spin_unlock_irqrestore(&tu->qlock, flags);
 	kill_fasync(&tu->fasync, SIGIO, POLL_IN);
-	wake_up(&tu->qchange_sleep);
-}
-
-static void snd_timer_user_disconnect(struct snd_timer_instance *timeri)
-{
-	struct snd_timer_user *tu = timeri->callback_data;
-
-	tu->disconnected = true;
 	wake_up(&tu->qchange_sleep);
 }
 
@@ -1602,13 +1527,17 @@ static int snd_timer_user_ginfo(struct file *file,
 	return err;
 }
 
-static int timer_set_gparams(struct snd_timer_gparams *gparams)
+static int snd_timer_user_gparams(struct file *file,
+				  struct snd_timer_gparams __user *_gparams)
 {
+	struct snd_timer_gparams gparams;
 	struct snd_timer *t;
 	int err;
 
+	if (copy_from_user(&gparams, _gparams, sizeof(gparams)))
+		return -EFAULT;
 	mutex_lock(&register_mutex);
-	t = snd_timer_find(&gparams->tid);
+	t = snd_timer_find(&gparams.tid);
 	if (!t) {
 		err = -ENODEV;
 		goto _error;
@@ -1621,20 +1550,10 @@ static int timer_set_gparams(struct snd_timer_gparams *gparams)
 		err = -ENOSYS;
 		goto _error;
 	}
-	err = t->hw.set_period(t, gparams->period_num, gparams->period_den);
+	err = t->hw.set_period(t, gparams.period_num, gparams.period_den);
 _error:
 	mutex_unlock(&register_mutex);
 	return err;
-}
-
-static int snd_timer_user_gparams(struct file *file,
-				  struct snd_timer_gparams __user *_gparams)
-{
-	struct snd_timer_gparams gparams;
-
-	if (copy_from_user(&gparams, _gparams, sizeof(gparams)))
-		return -EFAULT;
-	return timer_set_gparams(&gparams);
 }
 
 static int snd_timer_user_gstatus(struct file *file,
@@ -1723,7 +1642,6 @@ static int snd_timer_user_tselect(struct file *file,
 			? snd_timer_user_tinterrupt : snd_timer_user_interrupt;
 		tu->timeri->ccallback = snd_timer_user_ccallback;
 		tu->timeri->callback_data = (void *)tu;
-		tu->timeri->disconnect = snd_timer_user_disconnect;
 	}
 
       __err:
@@ -2196,3 +2114,17 @@ static void __exit alsa_timer_exit(void)
 
 module_init(alsa_timer_init)
 module_exit(alsa_timer_exit)
+
+EXPORT_SYMBOL(snd_timer_open);
+EXPORT_SYMBOL(snd_timer_close);
+EXPORT_SYMBOL(snd_timer_resolution);
+EXPORT_SYMBOL(snd_timer_start);
+EXPORT_SYMBOL(snd_timer_stop);
+EXPORT_SYMBOL(snd_timer_continue);
+EXPORT_SYMBOL(snd_timer_pause);
+EXPORT_SYMBOL(snd_timer_new);
+EXPORT_SYMBOL(snd_timer_notify);
+EXPORT_SYMBOL(snd_timer_global_new);
+EXPORT_SYMBOL(snd_timer_global_free);
+EXPORT_SYMBOL(snd_timer_global_register);
+EXPORT_SYMBOL(snd_timer_interrupt);

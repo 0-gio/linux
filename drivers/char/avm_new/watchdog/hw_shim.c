@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
+#include <linux/version.h>
 #include <linux/watchdog.h>
 #include <linux/module.h>
 #include <avm/watchdog/watchdog.h>
@@ -12,6 +13,10 @@
 #ifdef CONFIG_X86
 #include <asm/nmi.h>
 #endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/debug.h>
+#endif
+
 
 #include <asm/avm_enh/avm_enh.h>
 #include <avm/enh/reboot_status.h>
@@ -67,7 +72,7 @@ static void hit_watchdog_snooze_button(void)
 	preempt_enable();
 }
 
-static void watchdog_nmi_configure_bark(unsigned long nmi_delay)
+static void ar7wdt_hw_shim_nmi_configure_bark(unsigned long nmi_delay)
 {
 	atomic64_set(&watchdog_touch_ts, cpu_clock(watchdog_cpu));
 	watchdog_bark_delay = (u64)nmi_delay * NSEC_PER_SEC;
@@ -119,7 +124,7 @@ static int nmi_timer_handler(unsigned int cmd, struct pt_regs *regs)
 	return NMI_DONE;
 }
 
-static int watchdog_nmi_enable(void)
+static int ar7wdt_hw_shim_nmi_enable(void)
 {
 	int result, nmi_delay;
 
@@ -137,7 +142,7 @@ static int watchdog_nmi_enable(void)
 	 * cpu going offline.
 	 */
 	watchdog_cpu = smp_processor_id();
-	watchdog_nmi_configure_bark(nmi_delay);
+	ar7wdt_hw_shim_nmi_configure_bark(nmi_delay);
 
 	result = avm_nmi_timer_start(nmi_delay, cpumask_of(watchdog_cpu));
 	if (result != 0) {
@@ -148,7 +153,7 @@ static int watchdog_nmi_enable(void)
 	return result;
 }
 
-static void watchdog_nmi_disable(void)
+static void ar7wdt_hw_shim_nmi_disable(void)
 {
 	avm_nmi_timer_stop();
 	unregister_nmi_handler(NMI_LOCAL, "nmi_wd");
@@ -195,8 +200,8 @@ static void backtrace_all_cpus(void)
 }
 #else /* !CONFIG_AVM_LOCKUP_DETECTOR */
 static void hit_watchdog_snooze_button(void) { }
-static void watchdog_nmi_enable(void) { }
-static void watchdog_nmi_disable(void) { }
+static void ar7wdt_hw_shim_nmi_enable(void) { }
+static void ar7wdt_hw_shim_nmi_disable(void) { }
 #endif
 
 /* avm_tick_jiffies_update() is not present in all F!B kernels */
@@ -216,8 +221,8 @@ static int nmi_notify_first(struct notifier_block *self,
 	if (atomic_xchg(&oneshot_lock, 1))
 		cpu_self_stop();
 
-	printk_avm_console_bend(0);
 	bust_spinlocks(1);
+	printk_avm_console_bend(0);
 	console_verbose();
 
 	avm_set_reset_status(RS_NMIWATCHDOG);
@@ -299,7 +304,7 @@ static int ar7wdt_hw_shim_start_watchdog(struct ar7wdt_shim_info *shim)
 		}
 	}
 
-	watchdog_nmi_enable();
+	ar7wdt_hw_shim_nmi_enable();
 
 	return 0;
 }
@@ -323,7 +328,7 @@ static int ar7wdt_hw_shim_stop_watchdog(struct ar7wdt_shim_info *shim)
 		}
 	}
 
-	watchdog_nmi_disable();
+	ar7wdt_hw_shim_nmi_disable();
 
 	return 0;
 }
@@ -460,11 +465,6 @@ void ar7wdt_hw_reboot(void)
 {
 	panic("%s: soft reboot\n", __func__);
 }
-
-/* Handle LINUX_VERSION_CODE < KERNEL_VERSION(3,16,0) */
-#ifndef smp_mb__before_atomic
-#  define smp_mb__before_atomic smp_mb__before_atomic_inc
-#endif
 
 void ar7wdt_hw_trigger(void)
 {

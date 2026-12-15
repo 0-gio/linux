@@ -135,6 +135,19 @@ rdev_set_default_mgmt_key(struct cfg80211_registered_device *rdev,
 	return ret;
 }
 
+static inline int
+rdev_set_default_beacon_key(struct cfg80211_registered_device *rdev,
+			    struct net_device *netdev, u8 key_index)
+{
+	int ret;
+
+	trace_rdev_set_default_beacon_key(&rdev->wiphy, netdev, key_index);
+	ret = rdev->ops->set_default_beacon_key(&rdev->wiphy, netdev,
+						key_index);
+	trace_rdev_return_int(&rdev->wiphy, ret);
+	return ret;
+}
+
 static inline int rdev_start_ap(struct cfg80211_registered_device *rdev,
 				struct net_device *dev,
 				struct cfg80211_ap_settings *settings)
@@ -762,14 +775,6 @@ static inline int rdev_set_antenna(struct cfg80211_registered_device *rdev,
 	return ret;
 }
 
-static inline bool rdev_is_all_iface_idle(struct cfg80211_registered_device *rdev)
-{
-	if (!rdev->ops->is_all_iface_idle)
-		return true;
-
-	return rdev->ops->is_all_iface_idle(&rdev->wiphy);
-}
-
 static inline int rdev_get_antenna(struct cfg80211_registered_device *rdev,
 				   u32 *tx_ant, u32 *rx_ant)
 {
@@ -897,64 +902,6 @@ static inline void rdev_stop_p2p_device(struct cfg80211_registered_device *rdev,
 	trace_rdev_stop_p2p_device(&rdev->wiphy, wdev);
 	rdev->ops->stop_p2p_device(&rdev->wiphy, wdev);
 	trace_rdev_return_void(&rdev->wiphy);
-}
-
-static inline int rdev_start_nan(struct cfg80211_registered_device *rdev,
-				 struct wireless_dev *wdev,
-				 struct cfg80211_nan_conf *conf)
-{
-	int ret;
-
-	trace_rdev_start_nan(&rdev->wiphy, wdev, conf);
-	ret = rdev->ops->start_nan(&rdev->wiphy, wdev, conf);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
-static inline void rdev_stop_nan(struct cfg80211_registered_device *rdev,
-				 struct wireless_dev *wdev)
-{
-	trace_rdev_stop_nan(&rdev->wiphy, wdev);
-	rdev->ops->stop_nan(&rdev->wiphy, wdev);
-	trace_rdev_return_void(&rdev->wiphy);
-}
-
-static inline int
-rdev_add_nan_func(struct cfg80211_registered_device *rdev,
-		  struct wireless_dev *wdev,
-		  struct cfg80211_nan_func *nan_func)
-{
-	int ret;
-
-	trace_rdev_add_nan_func(&rdev->wiphy, wdev, nan_func);
-	ret = rdev->ops->add_nan_func(&rdev->wiphy, wdev, nan_func);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
-
-static inline void rdev_del_nan_func(struct cfg80211_registered_device *rdev,
-				    struct wireless_dev *wdev, u64 cookie)
-{
-	trace_rdev_del_nan_func(&rdev->wiphy, wdev, cookie);
-	rdev->ops->del_nan_func(&rdev->wiphy, wdev, cookie);
-	trace_rdev_return_void(&rdev->wiphy);
-}
-
-static inline int
-rdev_nan_change_conf(struct cfg80211_registered_device *rdev,
-		     struct wireless_dev *wdev,
-		     struct cfg80211_nan_conf *conf, u32 changes)
-{
-	int ret;
-
-	trace_rdev_nan_change_conf(&rdev->wiphy, wdev, conf, changes);
-	if (rdev->ops->nan_change_conf)
-		ret = rdev->ops->nan_change_conf(&rdev->wiphy, wdev, conf,
-						 changes);
-	else
-		ret = -ENOTSUPP;
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
 }
 
 static inline int rdev_set_mac_acl(struct cfg80211_registered_device *rdev,
@@ -1099,46 +1046,32 @@ rdev_tdls_cancel_channel_switch(struct cfg80211_registered_device *rdev,
 }
 
 static inline int
-rdev_start_radar_detection(struct cfg80211_registered_device *rdev,
-			   struct net_device *dev,
-			   struct cfg80211_chan_def *chandef,
-			   u32 cac_time_ms)
+rdev_external_auth(struct cfg80211_registered_device *rdev,
+		   struct net_device *dev,
+		   struct cfg80211_external_auth_params *params)
 {
-	int ret = -ENOTSUPP;
+	int ret = -EOPNOTSUPP;
 
-	trace_rdev_start_radar_detection(&rdev->wiphy, dev, chandef,
-					 cac_time_ms);
-	if (rdev->ops->start_radar_detection)
-		ret = rdev->ops->start_radar_detection(&rdev->wiphy, dev,
-						       chandef, cac_time_ms);
+	trace_rdev_external_auth(&rdev->wiphy, dev, params);
+	if (rdev->ops->external_auth)
+		ret = rdev->ops->external_auth(&rdev->wiphy, dev, params);
 	trace_rdev_return_int(&rdev->wiphy, ret);
+
 	return ret;
 }
 
 static inline int
-rdev_set_mcast_rate(struct cfg80211_registered_device *rdev,
-		    struct net_device *dev,
-		    int mcast_rate[NUM_NL80211_BANDS])
+rdev_set_fils_aad(struct cfg80211_registered_device *rdev,
+		  struct net_device *dev, struct cfg80211_fils_aad *fils_aad)
 {
-	int ret = -ENOTSUPP;
+	int ret = -EOPNOTSUPP;
 
-	trace_rdev_set_mcast_rate(&rdev->wiphy, dev, mcast_rate);
-	if (rdev->ops->set_mcast_rate)
-		ret = rdev->ops->set_mcast_rate(&rdev->wiphy, dev, mcast_rate);
+	trace_rdev_set_fils_aad(&rdev->wiphy, dev, fils_aad);
+	if (rdev->ops->set_fils_aad)
+		ret = rdev->ops->set_fils_aad(&rdev->wiphy, dev, fils_aad);
 	trace_rdev_return_int(&rdev->wiphy, ret);
+
 	return ret;
 }
 
-static inline int
-rdev_set_coalesce(struct cfg80211_registered_device *rdev,
-		  struct cfg80211_coalesce *coalesce)
-{
-	int ret = -ENOTSUPP;
-
-	trace_rdev_set_coalesce(&rdev->wiphy, coalesce);
-	if (rdev->ops->set_coalesce)
-		ret = rdev->ops->set_coalesce(&rdev->wiphy, coalesce);
-	trace_rdev_return_int(&rdev->wiphy, ret);
-	return ret;
-}
 #endif /* __CFG80211_RDEV_OPS */

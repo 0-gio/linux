@@ -5,6 +5,7 @@
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
 #include <avm/tffs/tffs.h>
+#include <avm/enh/proc_compat.h>
 #include <linux/seq_file.h>
 #include <linux/sched.h>
 
@@ -306,17 +307,8 @@ static int tffsstat_release(struct inode *inode, struct file *file)
 	return single_release(inode, file);
 }
 
-/**
- */
-static const struct file_operations tffsstat_fops = {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
-	.owner = THIS_MODULE,
-#endif
-	.open	 = tffsstat_open,
-	.read	 = seq_read,
-	.llseek	 = seq_lseek,
-	.release = tffsstat_release,
-};
+static const PROC_COMPAT_FOPS(tffsstat_fops,
+	tffsstat_open, seq_read, NULL, seq_lseek, tffsstat_release);
 
 /**
  */

@@ -435,12 +435,8 @@ static int
 avmnet_netdev_event_handler(struct notifier_block *ev_block,
 			    unsigned long event, void *ptr)
 {
-#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
-	struct net_device *dev = ptr;
-#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
-#endif
 
 	if (!dev)
 		return NOTIFY_DONE;
@@ -474,12 +470,8 @@ static int
 avmnet_netdev_plc_event_handler(struct notifier_block *ev_block,
 				unsigned long event, void *ptr)
 {
-#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
-	struct net_device *dev = ptr;
-#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
-#endif
 
 	if (!dev)
 		return NOTIFY_DONE;

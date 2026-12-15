@@ -23,7 +23,7 @@ void set_watchdog_in_progress(void);
 /**
  * avm_page_statistic.c
  */
-void show_avm_page_statistic(int complete);
+void show_avm_page_statistic(bool complete);
 
 /**
  * avm_oom_status.c
@@ -52,13 +52,13 @@ void mmput_avm_context(struct mm_struct *mm);
  */
 void avm_stack_check(struct task_struct *task);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+#define _oom_score(task, totalpages) oom_badness(task, totalpages)
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
 #define _oom_score(task, totalpages) oom_badness(task, NULL, NULL, totalpages)
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
+#else
 #define _oom_score(task, totalpages)                                           \
 	((oom_badness(task, NULL, NULL, totalpages) * 1000) / totalpages)
-#else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
-#define _oom_score(task, totalpages) oom_badness(task, NULL, NULL, totalpages)
-#endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
+#endif /* --- else */ /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0) ---*/
 
 #endif /*--- #ifmdef _AVM_SAMMEL_H_ ---*/

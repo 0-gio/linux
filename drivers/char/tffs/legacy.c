@@ -301,33 +301,11 @@ static int TFFS3_LGCY_Close(struct tffs_module *this, void *handle)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static void TFFS3_LGCY_Format_Callback(struct erase_info *instr)
-{
-	switch (instr->state) {
-	case MTD_ERASE_PENDING:
-		break;
-	case MTD_ERASING:
-		break;
-	case MTD_ERASE_SUSPEND:
-		break;
-	case MTD_ERASE_FAILED:
-	case MTD_ERASE_DONE:
-		wake_up((wait_queue_head_t *)instr->priv);
-		break;
-	}
-
-	return;
-}
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
 static int TFFS3_LGCY_Format(struct tffs_mtd *tffs_mtd)
 {
+	struct mtd_erase_waiter erase_waiter;
 	struct erase_info *erase;
 	int result;
-	wait_queue_head_t wait_q;
-
-	init_waitqueue_head(&wait_q);
 
 	erase = (struct erase_info *)kzalloc(sizeof(struct erase_info), GFP_KERNEL);
 	if (erase == NULL) {
@@ -336,17 +314,13 @@ static int TFFS3_LGCY_Format(struct tffs_mtd *tffs_mtd)
 		goto err_out;
 	}
 
-	erase->mtd	= tffs_mtd->mtd;
+	mtd_prepare_erase_compat(erase, tffs_mtd->mtd, &erase_waiter);
 	erase->addr	= 0;
 	erase->len	= tffs_mtd->mtd->size;
-	erase->callback = TFFS3_LGCY_Format_Callback;
-	erase->priv	= (u_long)&wait_q;
-	erase->next	= NULL;
 
 	//pr_err("[%s] erase: addr %llx len %llx\n", __func__, erase->addr, erase->len);
 
-	result = mtd_erase(tffs_mtd->mtd, erase);
-
+	result = mtd_erase_compat(tffs_mtd->mtd, erase, &erase_waiter);
 	if (result != 0) {
 		pr_err("[%s] Failed to erase mtd, region [0x%llx, 0x%llx]\n", __func__, erase->addr,
 		       erase->len);
@@ -355,13 +329,6 @@ static int TFFS3_LGCY_Format(struct tffs_mtd *tffs_mtd)
 
 	/* reset bad entry marker */
 	tffs_mtd->start_bad = -1;
-	wait_event(wait_q, (erase->state == MTD_ERASE_DONE) || (erase->state == MTD_ERASE_FAILED));
-
-	if (erase->state == MTD_ERASE_FAILED) {
-		pr_err("[%s] Failed (callback) to erase mtd, region [0x%llx, 0x%llx]\n", __func__,
-		       erase->addr, erase->len);
-		result = -EIO;
-	}
 
 err_out:
 	if (erase != NULL) {
@@ -1226,7 +1193,7 @@ static int do_cleanup(struct tffs_module *this)
 	}
 
 	/*------------------------------------------------------------------------------------------*\
-	 * collect valid entries 
+	 * collect valid entries
 	\*------------------------------------------------------------------------------------------*/
 	/* Save old segment entry so we can write it back later. */
 	result = MTD_READ_SEGMENT(ctx->active_mtd, 0, &hdr);

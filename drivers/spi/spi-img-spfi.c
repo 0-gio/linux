@@ -722,6 +722,8 @@ static int img_spfi_remove(struct platform_device *pdev)
 		clk_disable_unprepare(spfi->sys_clk);
 	}
 
+	spi_master_put(master);
+
 	return 0;
 }
 
@@ -771,7 +773,7 @@ static int img_spfi_resume(struct device *dev)
 	int ret;
 
 	ret = pm_runtime_get_sync(dev);
-	if (ret < 0) {
+	if (ret) {
 		pm_runtime_put_noidle(dev);
 		return ret;
 	}

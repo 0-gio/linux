@@ -54,9 +54,6 @@ config COMPAT_NETLINK_MESSAGES
 config NET_INGRESS
 	bool
 
-config NET_EGRESS
-	bool
-
 menu "Networking options"
 
 source "net/avm_pa/Kconfig"
@@ -64,16 +61,26 @@ source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-source "net/mcast_helper/Kconfig"
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 config AVM_RECV_HOOKS
 	bool "Module hooks in for received packets (AVM)"
 	depends on AVM_ENHANCED
+
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
+	depends on AVM_ENHANCED
 	default y
-	help
-	  This option enables the receive and early receive hooks for incoming
-	  packets (in netif_receive_skb()). These are required for kdsldsmod to
-	  do anything useful.
+	---help---
+	  AVM extension
+
+	  Stores the lowest-level input device in skb, because iif gets overwritten as
+	  the skb travels through the networking stack
 
 config INET
 	bool "TCP/IP networking"
@@ -99,55 +106,15 @@ config INET
 
 	  Short answer: say Y.
 
-config UDP_REDIRECT
-	bool "Kernel Packet Interface for UDP re-direction"
-	help
-	  You can say Y here if you want to use hooks from kernel for
-	  UDP re-direction (KPI2UDP redirection)
-
-config INTEL_IPQOS
-	bool "IPQOS support"
-	help
-	  Intel IPQOS support
-
-config INTEL_IPQOS_MARK_SKBPRIO
-	bool "Will derive skb prio from nfmark(0-31) bits 6-9"
-	depends on INTEL_IPQOS
-	help
-	  Select this to to derive skb priority from nfmark.
-
-	  If unsure, say N.
-
-config INTEL_IPQOS_ACCEL_DISABLE
-	bool "IPQOS Accelration Disable Support"
-	depends on INTEL_IPQOS
-	help
-	  Enable/Disable 'PPA session learning' using bit 13 in EXTMARK
-
-	  If unsure  say N
-
-config INTEL_IPQOS_MPE_DS_ACCEL
-	bool "Support for DS Ingress QOS with MPE Acceleration"
-	depends on INTEL_IPQOS
-	help
-	  QOS Downstream MPE Acceleration Support
-
-	  If unsure, say N.
-
-config VLAN_8021Q_COPY_TO_EXTMARK
-	bool "Will copy 8021Q vlan-id and vlan-prio into extmark"
-	depends on VLAN_8021Q && NETWORK_EXTMARK
-	help
-	  Select this to copy 8021Q valn-id and vlan-prio into extmark.
-
-	  If unsure, say N.
-
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
 
 endif # if INET
+
+config SOCK_DIAG
+	bool
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -159,13 +126,6 @@ config NETWORK_SECMARK
 config NET_PTP_CLASSIFY
 	def_bool n
 
-config NETWORK_EXTMARK
-	bool "Extended Marking"
-	help
-	  This enables extended marking in sk_buff strucure. This is
-	  extension of nfmark.
-	  If you are unsure how to answer this question, answer N.
-
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
 	select NET_PTP_CLASSIFY
@@ -175,6 +135,7 @@ config NETWORK_PHY_TIMESTAMPING
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
+
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -303,9 +264,8 @@ source "net/mpls/Kconfig"
 source "net/hsr/Kconfig"
 source "net/switchdev/Kconfig"
 source "net/l3mdev/Kconfig"
+source "net/rmnet_data/Kconfig"
 source "net/qrtr/Kconfig"
-source "net/ncsi/Kconfig"
-source "net/l2nat/Kconfig"
 
 config RPS
 	bool
@@ -323,17 +283,9 @@ config XPS
 	depends on SMP
 	default y
 
-config HWBM
-       bool
-
-config SOCK_CGROUP_DATA
-	bool
-	default n
-
 config CGROUP_NET_PRIO
 	bool "Network priority cgroup"
 	depends on CGROUPS
-	select SOCK_CGROUP_DATA
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
 	  a per-interface basis.
@@ -341,7 +293,6 @@ config CGROUP_NET_PRIO
 config CGROUP_NET_CLASSID
 	bool "Network classid cgroup"
 	depends on CGROUPS
-	select SOCK_CGROUP_DATA
 	---help---
 	  Cgroup subsystem for use as general purpose socket classid marker that is
 	  being used in cls_cgroup and for netfilter matching.
@@ -358,17 +309,14 @@ config BQL
 
 config BPF_JIT
 	bool "enable BPF Just In Time compiler"
-	depends on HAVE_CBPF_JIT || HAVE_EBPF_JIT
+	depends on HAVE_BPF_JIT
 	depends on MODULES
 	---help---
 	  Berkeley Packet Filter filtering capabilities are normally handled
 	  by an interpreter. This option allows kernel to generate a native
 	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump).
-
-	  Note, admin should enable this feature changing:
-	  /proc/sys/net/core/bpf_jit_enable
-	  /proc/sys/net/core/bpf_jit_harden (optional)
+	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
+	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
 config NET_FLOW_LIMIT
 	bool
@@ -381,6 +329,45 @@ config NET_FLOW_LIMIT
 	  maintain capacity for the other flows. This feature provides servers
 	  with many clients some protection against DoS by a single (spoofed)
 	  flow that greatly exceeds average workload.
+
+config SKB_RECYCLER
+	bool "Generic skb recycling"
+	default y
+	---help---
+	  SKB_RECYCLER is used to implement RX-to-RX skb recycling.
+	  This config enables the recycling scheme for bridging and
+	  routing workloads. It can reduce skbuff freeing or
+	  reallocation overhead.
+
+config SKB_RECYCLER_MULTI_CPU
+	bool "Cross-CPU recycling for CPU-locked workloads"
+	depends on SMP && SKB_RECYCLER
+	default n
+
+config SKB_RECYCLER_PREALLOC
+	bool "Enable preallocation of SKBs"
+	depends on SKB_RECYCLER
+	default n
+	---help---
+	 Preallocates SKBs in recycling lists and the number of
+	 SKBs are configured through CONFIG_SKB_RECYCLE_MAX_PREALLOC_SKBS.
+	 This needs SKB_RECYCLER to be enabled.
+	 The number of preallocated SKBs can be passed using
+	 SKB_RECYCLE_MAX_PREALLOC_SKBS.
+
+config SKB_RECYCLE_MAX_PREALLOC_SKBS
+	int "Number of SKBs to be preallocated"
+	depends on SKB_RECYCLER_PREALLOC
+	default 16384
+	---help---
+	 Number of SKBs each of 4K size to be preallocated for recycling
+
+config ALLOC_SKB_PAGE_FRAG_DISABLE
+	bool "Disable page fragment based skbuff payload allocations"
+	depends on !SKB_RECYCLER
+	default n
+	---help---
+	 Disable page fragment based allocations for skbuff payloads.
 
 menu "Network testing"
 
@@ -436,8 +423,6 @@ source "net/can/Kconfig"
 source "net/irda/Kconfig"
 source "net/bluetooth/Kconfig"
 source "net/rxrpc/Kconfig"
-source "net/kcm/Kconfig"
-source "net/strparser/Kconfig"
 
 config FIB_RULES
 	bool
@@ -470,48 +455,28 @@ config LWTUNNEL
 	  weight tunnel endpoint. Tunnel encapsulation parameters are stored
 	  with light weight tunnel state associated with fib routes.
 
-config DST_CACHE
-	bool
-	default n
-
-config NET_DEVLINK
-	tristate "Network physical/parent device Netlink interface"
-	help
-	  Network physical/parent device Netlink interface provides
-	  infrastructure to support access to physical chip-wide config and
-	  monitoring.
-
-config MAY_USE_DEVLINK
-	tristate
-	default m if NET_DEVLINK=m
-	default y if NET_DEVLINK=y || NET_DEVLINK=n
-	help
-	  Drivers using the devlink infrastructure should have a dependency
-	  on MAY_USE_DEVLINK to ensure they do not cause link errors when
-	  devlink is a loadable module and the driver using it is built-in.
+source "drivers/soc/qcom/ipc_router/Kconfig"
 
 config AVM_SK_TC_INDEX
 	bool "Store tc_index in struct sock"
 	depends on AVM_ENHANCED
-	depends on NET_SCHED
 	default y
-	help
-	  This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	  Skbs arriving on this socket will inherit this.
-	  We need this to automatically give voice traffic better priority.
+	---help---
+	This allows applications to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	SKBs arriving on this socket will inherit this.
+	We need this to automatically give voice traffic better priority.
 
-	  Say y
+	Say y
+
+config DST_CACHE
+	bool
+	default n
 
 endif   # if NET
 
-# Used by archs to tell that they support BPF JIT compiler plus which flavour.
-# Only one of the two can be selected for a specific arch since eBPF JIT supersedes
-# the cBPF JIT.
-
-# Classic BPF JIT (cBPF)
-config HAVE_CBPF_JIT
+# Used by archs to tell that they support BPF_JIT
+config HAVE_BPF_JIT
 	bool
 
-# Extended BPF JIT (eBPF)
 config HAVE_EBPF_JIT
 	bool

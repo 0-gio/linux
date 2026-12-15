@@ -19,17 +19,11 @@
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/debug.h>
 #include <avm/sammel/helpers.h>
+#include <avm/sammel/page_statistics.h>
 
 #include <avm/enh/semi_seq.h>
 
 #include "avm_sammel.h"
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)
-static inline bool pgdat_is_empty(pg_data_t *pgdat)
-{
-	return !pgdat->node_start_pfn && !pgdat->node_spanned_pages;
-}
-#endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0) && \
 	!LINUX_STABLE_VERSION_HAS_SUBLEVEL(4, 4, 216)
@@ -114,7 +108,7 @@ static struct _node_extension_table {
 
 /**
  */
-int __init avm_alloc_page_extension(void)
+static int __init avm_alloc_page_extension(void)
 {
 	pg_data_t *pgdat;
 	struct _page_extension *pg_ext;
@@ -198,8 +192,6 @@ unsigned long avm_get_page_current_pc(struct page *page)
 	}
 	return 0;
 }
-#else /*--- #if defined(CONFIG_AVM_PAGE_TRACE)  ---*/
-#define avm_get_page_current_pc(page) 0
 #endif /*--- #if defined(CONFIG_AVM_PAGE_TRACE)  ---*/
 
 #if defined(CONFIG_MIPS) && !defined(CONFIG_SOC_GRX500)
@@ -458,7 +450,7 @@ static void add_pagetype_field(unsigned int page_flags,
 /**
  * ret: 0 in relevanten parts identisch
  */
-int save_page_cmp(struct page *dst, unsigned long *last_pc, struct page *act)
+static int save_page_cmp(struct page *dst, unsigned long *last_pc, struct page *act)
 {
 	int ret = 1;
 #if defined(DEBUG_PAGE_STATISTIC)
@@ -536,8 +528,7 @@ static int check_memmap_page_reserved(void)
 
 /**
  */
-static void avm_page_statistic_print(struct seq_file *file,
-				     void *_complete)
+static void avm_page_statistic_print(struct seq_file *file, bool _complete)
 {
 	struct _avm_memory_statistic *pmemstat = &avm_memory_statistic;
 	char txt[256];
@@ -837,7 +828,7 @@ static void avm_page_statistic_print(struct seq_file *file,
 }
 /**
  */
-void show_avm_page_statistic(int complete)
+void show_avm_page_statistic(bool complete)
 {
 	char buf[128];
 	struct semi_seq sseq;
@@ -845,7 +836,7 @@ void show_avm_page_statistic(int complete)
 
 	seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
 
-	avm_page_statistic_print(seq, (void *)complete);
+	avm_page_statistic_print(seq, complete);
 }
 /**
  */
@@ -871,7 +862,7 @@ static void __init init_scorelist(void)
  */
 static void avm_proc_page_statistic(struct seq_file *file, void *priv)
 {
-	avm_page_statistic_print(file, (void *)1);
+	avm_page_statistic_print(file, true);
 }
 
 /**
@@ -881,7 +872,7 @@ static int dump_task_memory(struct notifier_block *block,
 {
 	struct seq_file *file = _data;
 
-	avm_page_statistic_print(file, (void *)0);
+	avm_page_statistic_print(file, false);
 
 	return NOTIFY_DONE;
 }
@@ -893,7 +884,7 @@ static struct notifier_block page_statistic_block = {
 /**
  * registrieren:
  */
-int __init init_avm_page_statistic(void)
+static int __init init_avm_page_statistic(void)
 {
 	DBG_TRC("%s: memory-sizes: avm_memory_statistic=%u pagealloc_score_table=%u page-size=%u\n",
 		__func__, sizeof(struct _avm_memory_statistic),
@@ -905,7 +896,7 @@ int __init init_avm_page_statistic(void)
 
 #if defined(DEBUG_PAGE_STATISTIC)
 	check_memmap_page_reserved();
-	show_avm_page_statistic(1);
+	show_avm_page_statistic(true);
 #endif /*--- #if defined(DEBUG_PAGE_STATISTIC) ---*/
 
 	return 0;

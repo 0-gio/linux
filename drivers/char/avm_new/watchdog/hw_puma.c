@@ -105,6 +105,7 @@ static irqreturn_t avm_wdt_bark (int irq, void *ref)
 		// stop timer
 		PAL_sysTimer16Ctrl(AVALANCHE_TIMER1_BASE, TIMER16_CTRL_STOP);
 
+		bust_spinlocks(1);
 		avm_set_reset_status(RS_NMIWATCHDOG);
 		str = "HardwareWatchDog - NMI taken";
 

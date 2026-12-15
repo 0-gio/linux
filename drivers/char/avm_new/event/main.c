@@ -31,6 +31,7 @@
 #include "struct/endian.h"
 
 #include <avm/enh/fw_info.h>
+#include <avm/enh/proc_compat.h>
 
 static unsigned int avm_check_event_msg;
 
@@ -1289,48 +1290,21 @@ static int stats_open(struct inode *inode, struct file *file)
 	return single_open(file, stats_show, NULL);
 }
 
-static const struct file_operations stats_fops = {
-	.open = stats_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
-/**
- */
-static const struct file_operations source_fops = {
-	.open = source_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
-static const struct file_operations sink_fops = {
-	.open = sink_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
-static const struct file_operations events_fops = {
-	.open = events_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
+static const PROC_COMPAT_FOPS(stats_fops,
+	stats_open, seq_read, NULL, seq_lseek, single_release);
+static const PROC_COMPAT_FOPS(source_fops,
+	source_open, seq_read, NULL, seq_lseek, single_release);
+static const PROC_COMPAT_FOPS(sink_fops,
+	sink_open, seq_read, NULL, seq_lseek, single_release);
+static const PROC_COMPAT_FOPS(events_fops,
+	events_open, seq_read, NULL, seq_lseek, single_release);
 
 /**
  */
 static struct proc_dir_entry *event_dir;
 void avm_event_proc_init(void)
 {
-	if (IS_ENABLED(CONFIG_MIPS) && avm_fw_is_internal()) {
-		avm_check_event_msg = 1; /*--- nur bei der Entwicklerversion checken ---*/
-	}
-
-#if defined(DEBUG_AVM_EVENT_MAIN)
-	avm_check_event_msg = 1;
-#endif /*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
+	avm_check_event_msg = 0; // Checks are disabled -- see JZ-111023 comment 30
 	event_dir = proc_mkdir("avm/event", NULL);
 	proc_create("source", 0, event_dir, &source_fops);
 	proc_create("sink", 0, event_dir, &sink_fops);

@@ -205,11 +205,11 @@ enum _tffs_id {
 	FLASH_FS_ID_MOVETRACE = 0xDD, /* /var/flash/movetrace.cfg, Boxwechsel-Reporting */
 
 	/*-------------------------------------------------------------------------------------*\
-	 * Home automation, 
+	 * Home automation,
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_SMART_METER_CFG = 0xE0, /* /var/flash/SmartMeterCfg, Konfiguration fuer EWTEL Projekt */
 	/*-------------------------------------------------------------------------------------*\
-	 * Home automation, AHA 
+	 * Home automation, AHA
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_AHACFG         = 0xE1, /* /var/flash/aha.cfg, Allgemeine Konfig fuer AHA -Basis- */
 	FLASH_FS_ID_AHAUSRCFG      = 0xE2, /* /var/flash/ahausr.cfg, Konfig fuer Google-Kalender, Benutzerdaten -Networking- */
@@ -367,7 +367,7 @@ enum _tffs_id {
 	FLASH_FS_VERSION_COUNTER  = 0x0407,
 
 	/*-------------------------------------------------------------------------------------*\
-	 * AVM dropable data 
+	 * AVM dropable data
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_DROPABLE_DATA = 0x4000,
 

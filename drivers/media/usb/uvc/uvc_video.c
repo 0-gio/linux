@@ -89,36 +89,9 @@ int uvc_query_ctrl(struct uvc_device *dev, __u8 query, __u8 unit,
 static void uvc_fixup_video_ctrl(struct uvc_streaming *stream,
 	struct uvc_streaming_control *ctrl)
 {
-	static const struct usb_device_id elgato_cam_link_4k = {
-		USB_DEVICE(0x0fd9, 0x0066)
-	};
 	struct uvc_format *format = NULL;
 	struct uvc_frame *frame = NULL;
 	unsigned int i;
-
-	/*
-	 * The response of the Elgato Cam Link 4K is incorrect: The second byte
-	 * contains bFormatIndex (instead of being the second byte of bmHint).
-	 * The first byte is always zero. The third byte is always 1.
-	 *
-	 * The UVC 1.5 class specification defines the first five bits in the
-	 * bmHint bitfield. The remaining bits are reserved and should be zero.
-	 * Therefore a valid bmHint will be less than 32.
-	 *
-	 * Latest Elgato Cam Link 4K firmware as of 2021-03-23 needs this fix.
-	 * MCU: 20.02.19, FPGA: 67
-	 */
-	if (usb_match_one_id(stream->dev->intf, &elgato_cam_link_4k) &&
-	    ctrl->bmHint > 255) {
-		u8 corrected_format_index = ctrl->bmHint >> 8;
-
-		/* uvc_dbg(stream->dev, VIDEO,
-			"Correct USB video probe response from {bmHint: 0x%04x, bFormatIndex: %u} to {bmHint: 0x%04x, bFormatIndex: %u}\n",
-			ctrl->bmHint, ctrl->bFormatIndex,
-			1, corrected_format_index); */
-		ctrl->bmHint = 1;
-		ctrl->bFormatIndex = corrected_format_index;
-	}
 
 	for (i = 0; i < stream->nformats; ++i) {
 		if (stream->format[i].index == ctrl->bFormatIndex) {
@@ -741,19 +714,22 @@ void uvc_video_clock_update(struct uvc_streaming *stream,
 		ts.tv_nsec -= NSEC_PER_SEC;
 	}
 
-	uvc_trace(UVC_TRACE_CLOCK, "%s: SOF %u.%06llu y %llu ts %llu "
-		  "buf ts %llu (x1 %u/%u/%u x2 %u/%u/%u y1 %u y2 %u)\n",
+	uvc_trace(UVC_TRACE_CLOCK, "%s: SOF %u.%06llu y %llu ts %lu.%06lu "
+		  "buf ts %lu.%06lu (x1 %u/%u/%u x2 %u/%u/%u y1 %u y2 %u)\n",
 		  stream->dev->name,
 		  sof >> 16, div_u64(((u64)sof & 0xffff) * 1000000LLU, 65536),
-		  y, timespec_to_ns(&ts), vbuf->vb2_buf.timestamp,
+		  y, ts.tv_sec, ts.tv_nsec / NSEC_PER_USEC,
+		  vbuf->timestamp.tv_sec,
+		  (unsigned long)vbuf->timestamp.tv_usec,
 		  x1, first->host_sof, first->dev_sof,
 		  x2, last->host_sof, last->dev_sof, y1, y2);
 
 	/* Update the V4L2 buffer. */
-	vbuf->vb2_buf.timestamp = timespec_to_ns(&ts);
+	vbuf->timestamp.tv_sec = ts.tv_sec;
+	vbuf->timestamp.tv_usec = ts.tv_nsec / NSEC_PER_USEC;
 
 done:
-	spin_unlock_irqrestore(&clock->lock, flags);
+	spin_unlock_irqrestore(&stream->clock.lock, flags);
 }
 
 /* ------------------------------------------------------------------------
@@ -1078,7 +1054,9 @@ static int uvc_video_decode_start(struct uvc_streaming *stream,
 
 		buf->buf.field = V4L2_FIELD_NONE;
 		buf->buf.sequence = stream->sequence;
-		buf->buf.vb2_buf.timestamp = timespec_to_ns(&ts);
+		buf->buf.timestamp.tv_sec = ts.tv_sec;
+		buf->buf.timestamp.tv_usec =
+			ts.tv_nsec / NSEC_PER_USEC;
 
 		/* TODO: Handle PTS and SCR. */
 		buf->state = UVC_BUF_STATE_ACTIVE;
@@ -1517,7 +1495,6 @@ static unsigned int uvc_endpoint_max_bpi(struct usb_device *dev,
 
 	switch (dev->speed) {
 	case USB_SPEED_SUPER:
-	case USB_SPEED_SUPER_PLUS:
 		return le16_to_cpu(ep->ss_ep_comp.wBytesPerInterval);
 	case USB_SPEED_HIGH:
 		psize = usb_endpoint_maxp(&ep->desc);
@@ -1714,10 +1691,6 @@ static int uvc_init_video(struct uvc_streaming *stream, gfp_t gfp_flags)
 		ep = uvc_find_endpoint(&intf->altsetting[0],
 				stream->header.bEndpointAddress);
 		if (ep == NULL)
-			return -EIO;
-
-		/* Reject broken descriptors. */
-		if (usb_endpoint_maxp(&ep->desc) == 0)
 			return -EIO;
 
 		ret = uvc_init_video_bulk(stream, ep, gfp_flags);

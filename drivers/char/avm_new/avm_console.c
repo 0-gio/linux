@@ -4,6 +4,7 @@
 #include <linux/module.h>
 #include <linux/console.h>
 #include <linux/kmsg_dump.h>
+#include <avm/rte/rte.h>
 
 #include <avm/sammel/debug.h>
 
@@ -33,28 +34,40 @@ postcore_initcall(avm_console_init);
 
 int printk_avm_console_bend(unsigned int activate)
 {
-	static int is_bend;
+	static int is_bent;
 
 	struct console *con;
-	int ret = is_bend;
+	int ret = is_bent;
 	int locked = 1;
 
 	if (activate == ret)
 		return ret;
 
 	/*
+	 * In normal context we can simply take the console_lock and be safe in
+	 * when working on console_drivers and the flags.
+	 *
 	 * However during panic we're inside an avm_rte context and may not be
 	 * able to take this lock. But it is crucial that we "unbend" the
 	 * console in this case to make output appear on the serial for
 	 * debugging.
 	 */
-	if (!console_trylock())
-		locked = 0;
-
-	if (locked == 0) {
-		if (!oops_in_progress)
-			return ret;
-		pr_warn("Could not get console log, bend anyway...\n");
+	if (oops_in_progress) {
+		/*
+		 * In RTE context, printk does not call the console drivers,
+		 * so neither should we.  This implies we cannot take the
+		 * console lock, even if we might succeed.  For one, calling
+		 * console_unlock() here after muting the console would force
+		 * the buffered messages out and effectively discard them.
+		 */
+		if (__raw_is_rte_context() || !console_trylock()) {
+			pr_warn("Bending console without lock...\n");
+			locked = 0;
+		}
+	} else if (__raw_is_rte_context()) {
+		return ret;
+	} else {
+		console_lock();
 	}
 
 	/*
@@ -83,7 +96,7 @@ int printk_avm_console_bend(unsigned int activate)
 	else
 		console_mute_nolock(&avm_console);
 
-	is_bend = activate;
+	is_bent = activate;
 
 	if (locked)
 		console_unlock();
@@ -100,7 +113,7 @@ asmlinkage int printk_linux(const char *fmt, ...)
 	old = printk_avm_console_bend(0);
 
 	va_start(args, fmt);
-	r = vprintk_emit(0, -1, NULL, 0, fmt, args);
+	r = vprintk_emit_nodict(0, -1, fmt, args);
 	va_end(args);
 
 	printk_avm_console_bend(old);

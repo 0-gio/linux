@@ -9,6 +9,7 @@
 #include <avm/tffs/tffs.h>
 #include <linux/version.h>
 #include <linux/completion.h>
+#include <linux/wait.h>
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -104,6 +105,7 @@ struct tffs_cdev {
 	volatile struct task_struct *kthread;
 	enum _tffs3_thread_state     thread_state;
 	unsigned int                 request_count;
+	struct class                *osclass;
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -127,7 +129,7 @@ extern int TFFS3_Write(struct tffs_core_handle *, const uint8_t *, unsigned int,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern struct file_operations tffs_fops;
+extern const struct file_operations tffs_fops;
 
 struct tffs_fops_handle;
 ssize_t tffs_write_kern(struct tffs_fops_handle *handle, const char *write_buffer,
@@ -260,8 +262,10 @@ extern int TFFS3_BDEV_Configure(struct tffs_module *this, char *path);
 extern int TFFS3_CACHE_Configure(struct tffs_module *this, struct tffs_module *backend);
 #endif
 
-#if defined(CONFIG_TFFS_DEV_REMOTE)
+#if defined(CONFIG_TFFS_DEV_CLIENT)
 extern int TFFS3_REMOTE_Configure(struct tffs_module *this, unsigned int node_id);
+#endif
+#if defined(CONFIG_TFFS_DEV_SERVER)
 extern int TFFS3_SERVER_Configure(struct tffs_server *this, unsigned int node_id);
 #endif
 
@@ -277,7 +281,7 @@ extern int TFFS3_EFI_Configure(struct tffs_module *this);
 extern int TFFS3_EFI_SYNC_Configure(struct tffs_module *backend);
 #endif
 
-#ifdef CONFIG_TFFS_DEV_REMOTE /* Puma only */
+#if defined(CONFIG_TFFS_DEV_SERVER) || defined(CONFIG_TFFS_DEV_CLIENT) /* Puma only */
 #  define AVM_EVENT_TFFS_NODE_PRIMARY   AVM_EVENT_TFFS_NODE_ATOM
 #  define AVM_EVENT_TFFS_NODE_SECONDARY AVM_EVENT_TFFS_NODE_ARM
 #  if defined(TFFS_X86_PUMA7) || defined(TFFS_X86_PUMA6)
@@ -301,24 +305,39 @@ extern int TFFS3_EFI_SYNC_Configure(struct tffs_module *backend);
 #  define _FLASH_FS_ID_USER_LOG FLASH_FS_ID_USER2_LOG
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 1, 0)
-#define mtd_read(mtd, from, len, retlen, buf) (mtd)->read((mtd), (from), (len), (retlen), (buf))
-#define mtd_write(mtd, to, len, retlen, buf)  (mtd)->write((mtd), (to), (len), (retlen), (buf))
-#define mtd_read_oob(mtd, from, ops)          (mtd)->read_oob((mtd), (from), (ops))
-#define mtd_write_oob(mtd, to, ops)           (mtd)->write_oob((mtd), (to), (ops))
-#define mtd_block_isbad(mtd, addr)            (mtd)->block_isbad((mtd), (addr))
-#define mtd_block_markbad(mtd, addr)          (mtd)->block_markbad((mtd), (addr))
-#define mtd_erase(mtd, erase)                 (mtd)->erase((mtd), (erase))
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
+/* Upstream has renamed the old wait_queue_t to wait_queue_entry_t */
+typedef wait_queue_t wait_queue_entry_t;
+#endif
 
-static inline void mtd_sync(struct mtd_info *mtd)
+struct mtd_erase_waiter {
+	wait_queue_head_t wait_q;
+};
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+void mtd_prepare_erase_compat(struct erase_info *instr,
+				     struct mtd_info *mtd,
+				     struct mtd_erase_waiter *waiter);
+
+int mtd_erase_compat(struct mtd_info *mtd,
+		     struct erase_info *instr,
+		     struct mtd_erase_waiter *waiter);
+
+#else /* Linux >= v4.17 */
+
+static inline void mtd_prepare_erase_compat(struct erase_info *instr,
+					    struct mtd_info *mtd,
+					    struct mtd_erase_waiter *waiter)
+{ }
+
+static inline int mtd_erase_compat(struct mtd_info *mtd,
+				   struct erase_info *instr,
+				   struct mtd_erase_waiter *waiter)
 {
-	if (mtd->sync)
-		mtd->sync(mtd);
+	return mtd_erase(mtd, instr);
 }
+#endif
 
-#endif // LINUX_VERSION_CODE < KERNEL_VERSION(3,1,0)
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
 static inline void smp_mb__before_clear_bit(void)
 {
 	smp_mb__before_atomic();
@@ -328,6 +347,5 @@ static inline void smp_mb__after_clear_bit(void)
 {
 	smp_mb__after_atomic();
 }
-#endif // LINUX_VERSION_CODE >= KERNEL_VERSION(3,18,0)
 
 #endif /*--- #ifndef _local.h_ ---*/

@@ -8,13 +8,9 @@
 struct seq_file;
 extern void dump_event_node_stats(struct seq_file *s);
 
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6)
-#define ARM_MEM_OFFSET 0x40000000
-#else
 #define ARM_MEM_OFFSET 0x0
-#endif
 
 int avm_event_node_established(
 	void (*event_established_cb)(void *context, unsigned int param1,
@@ -54,7 +50,7 @@ void disable_remotecpu_irqhandler(int irq);
  * Remote-CPU triggern
  */
 void trigger_remotecpuirq(unsigned int irq);
-#else /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
+#else /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
 /**
  */
 static inline int avm_event_node_established(

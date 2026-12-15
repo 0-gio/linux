@@ -821,26 +821,13 @@ static int fsi_clk_enable(struct device *dev,
 			return ret;
 		}
 
-		ret = clk_enable(clock->xck);
-		if (ret)
-			goto err;
-		ret = clk_enable(clock->ick);
-		if (ret)
-			goto disable_xck;
-		ret = clk_enable(clock->div);
-		if (ret)
-			goto disable_ick;
+		clk_enable(clock->xck);
+		clk_enable(clock->ick);
+		clk_enable(clock->div);
 
 		clock->count++;
 	}
 
-	return ret;
-
-disable_ick:
-	clk_disable(clock->ick);
-disable_xck:
-	clk_disable(clock->xck);
-err:
 	return ret;
 }
 
@@ -1375,18 +1362,15 @@ static int fsi_dma_push_start_stop(struct fsi_priv *fsi, struct fsi_stream *io,
 
 static int fsi_dma_probe(struct fsi_priv *fsi, struct fsi_stream *io, struct device *dev)
 {
+	dma_cap_mask_t mask;
 	int is_play = fsi_stream_is_play(fsi, io);
 
-#ifdef CONFIG_SUPERH
-	dma_cap_mask_t mask;
 	dma_cap_zero(mask);
 	dma_cap_set(DMA_SLAVE, mask);
 
-	io->chan = dma_request_channel(mask, shdma_chan_filter,
-				       (void *)io->dma_id);
-#else
-	io->chan = dma_request_slave_channel(dev, is_play ? "tx" : "rx");
-#endif
+	io->chan = dma_request_slave_channel_compat(mask,
+				shdma_chan_filter, (void *)io->dma_id,
+				dev, is_play ? "tx" : "rx");
 	if (io->chan) {
 		struct dma_slave_config cfg = {};
 		int ret;

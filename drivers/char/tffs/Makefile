@@ -7,6 +7,7 @@ obj-$(CONFIG_TFFS)	+= init.o   \
                        fops.o   \
                        core.o   \
                        intern.o \
+                       common.o \
                        proc.o   \
                        stat.o
 
@@ -17,7 +18,8 @@ else
 	obj-$(CONFIG_TFFS_DEV_MTDNAND)      += nand.o
 endif
 obj-$(CONFIG_TFFS_DEV_LEGACY)       += legacy.o
-obj-$(CONFIG_TFFS_DEV_REMOTE)       += remote_client.o remote_srv.o
+obj-$(CONFIG_TFFS_DEV_CLIENT)       += remote_client.o
+obj-$(CONFIG_TFFS_DEV_SERVER)       += remote_srv.o
 obj-$(CONFIG_TFFS_DEV_CACHE)        += cache.o
 obj-$(CONFIG_TFFS_DEV_EFI)          += efi.o
 obj-$(CONFIG_TFFS_EFI_SYNC)         += efi_sync.o

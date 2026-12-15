@@ -15,19 +15,18 @@
 #include <linux/kmsg_dump.h>
 #include <linux/pm.h>
 #include <linux/notifier.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
+#include <linux/panic_notifier.h>
+#endif
 #include <linux/reboot.h>
 #include <linux/kdebug.h>
 #include <linux/signal.h>
 #include <linux/interrupt.h>
 #include <linux/nmi.h>
 #include <linux/proc_fs.h>
-#include <linux/env.h>
 #include <linux/rtc.h>
 #include <avm/tffs/tffs.h>
-#include <linux/avm_hw_config.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #include <uapi/avm/enh/fw_info.h>
-#endif
 #include <avm/enh/reboot_status.h>
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/helpers.h>
@@ -49,16 +48,7 @@
 #include "arch_grx.h"
 #endif /*--- #if defined(CONFIG_SOC_GRX500) ---*/
 
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-#include "arch_ifx.h"
-#endif /*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
-
-#if defined(CONFIG_MACH_PUMA6)
-#include "arch_puma6a.h"
-#elif defined(CONFIG_X86) && !defined(CONFIG_X86_PUMA7)
-#include "arch_puma6x.h"
-#elif defined(CONFIG_MACH_PUMA7)
-
+#if defined(CONFIG_MACH_PUMA7)
 #if defined(CONFIG_X86_PUMA7)
 #include "arch_puma7x.h"
 #else
@@ -71,13 +61,12 @@
 #include "arch_brcma.h"
 #endif /*--- #if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) ---*/
 
-#if defined(CONFIG_ARCH_IPQ40XX)
-#include "arch_ipq40xx.h"
-#endif /*--- #if defined(CONFIG_ARCH_IPQ40XX)  ---*/
-
-#if defined(CONFIG_ARCH_IPQ5018)
-#include "arch_ipq5018.h"
+#if defined(CONFIG_ARCH_IPQ9574) || defined(CONFIG_ARCH_IPQ5018) \
+	|| defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5332) \
+	|| defined(CONFIG_ARCH_IPQ8074)
+#include "arch_ipq.h"
 #endif
+
 
 #if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) ||                \
 	defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) ||          \
@@ -109,45 +98,157 @@ enum _avm_reset_status avm_next_reset_status(void)
 }
 EXPORT_SYMBOL(avm_next_reset_status);
 
+/*
+ * Mailbox string helpers
+ */
+#define __repeat3x(s) s s s
+/*
+ * "Simple" mailbox strings are zero-terminated. The AVM Urlader knows about
+ * these, so we cannot change these strings.
+ */
+#define __mbx_string_simple(s) __repeat3x(s)
+/*
+ * "Extended" mailbox strings extend beyond the first NUL character.
+ * The Urlader stops parsing at the first NUL; so, everything after that is
+ * internal to the kernel.
+ */
+#define __mbx_string_ext(s, x) \
+	__mbx_string_simple(s) "\0(" x ")"
+
+struct mailbox_strings {
+	const u8 *str;
+	size_t strlen;
+	const char *cntr;
+};
+#define _mbx_str_init(s, c) { s, sizeof(s), c }
+
+/* Header file for target box must define MAILBOX_STRING_YEAR */
+#ifndef MAILBOX_STRING_YEAR
+#error MAILBOX_STRING_YEAR not defined for target box!
+#endif
+
+#define mbx_str_init(_mbs, _mbcntr) _mbx_str_init(						\
+	__mbx_string_simple("(c) AVM " MAILBOX_STRING_YEAR ", Reboot Status is: " _mbs),	\
+	_mbcntr)
+#define mbx_str_init_ext(_mbs, _mbs_ext, _mbcntr) _mbx_str_init(				\
+	__mbx_string_ext("(c) AVM " MAILBOX_STRING_YEAR ", Reboot Status is: " _mbs, _mbs_ext),	\
+	_mbcntr)
+
 struct _reboot_info {
 	const enum _avm_reset_status status;
-	const char *matchtext;
-	int matchlen;
-	const char *printouttext;
-	const char *shortprintouttext;
+	const char *status_name;
+	const struct mailbox_strings mbs;
+	/* Historical sysctl status names for reads and writes can differ. */
+	const char *sysctl_name_read;
+	const char *sysctl_name_write;	/* NULL if status is r/o */
 	unsigned int reboot_count;
+	unsigned int live_count;	/* for other events, reset on each boot */
+#define RI_FOLLOWS_PANIC	BIT(0)
+#define RI_CLEARALL_ON_BOOTUP	BIT(1)
+#define RI_PROVISIONAL		BIT(2)
+#define RI_CNT_ON_BOOTUP	BIT(3)
+#define RI_OTHER_EVENT		BIT(4)
+#define RI_RESET_ON_BOOTUP	BIT(5)
+	unsigned int flags;
 };
 
-#define REBOOT_INFO_ENTRY(_status, user_txt, mbox_txt, mbox_counter) {	\
-	.status = (_status),						\
-	.matchtext = (mbox_txt),					\
-	.matchlen  = (mbox_txt) ? sizeof(mbox_txt) : 0,			\
-	.printouttext = (user_txt),					\
-	.shortprintouttext = (mbox_counter),				\
+enum reboot_array_format {
+	mailbox_format,
+	irregularreboot_format,	/* format for "Irregular-Reboots" */
+	line_format		/* format for "Line by Line", the keyword is sysctl_name_read */
+};
+
+#define REBOOT_INFO(_status, _status_name, _sysctl_rd, _sysctl_wr, \
+		    _mbs, _mbcntr, _flags) {	\
+	.status = _status,			\
+	.status_name = _status_name,		\
+	.sysctl_name_read = _sysctl_rd,		\
+	.sysctl_name_write = _sysctl_wr,	\
+	.mbs = mbx_str_init(_mbs, _mbcntr),	\
+	.flags = (_flags),						\
+}
+
+#define REBOOT_INFO_EXT(_status, _status_name, _sysctl_rd, _sysctl_wr,	\
+			_mbs, _mbs_ext, _mbcntr, _flags) {		\
+	.status = _status,						\
+	.status_name = _status_name,					\
+	.sysctl_name_read = _sysctl_rd,					\
+	.sysctl_name_write = _sysctl_wr,				\
+	.mbs = mbx_str_init_ext(_mbs, _mbs_ext, _mbcntr),		\
+	.flags = (_flags),						\
+}
+
+#define REBOOT_INFO_NOMBX(_status, _status_name, _sysctl_rd, _sysctl_wr, _flags) {	\
+	.status = _status,								\
+	.status_name = _status_name,							\
+	.sysctl_name_read = _sysctl_rd,							\
+	.sysctl_name_write = _sysctl_wr,						\
+	.flags = (_flags),								\
 }
 
 // clang-format off
 static struct _reboot_info reboot_info[] = {
-	REBOOT_INFO_ENTRY(RS_SOFTWATCHDOG,      "Softwatchdog-Reboot",      SOFTWATCHDOG_REBOOT_STATUS_TEXT,         "WD"),
-	REBOOT_INFO_ENTRY(RS_NMIWATCHDOG,       "NMI-Watchdog-Reset",       NMI_REBOOT_STATUS_TEXT,                  "NMI"),
-	REBOOT_INFO_ENTRY(RS_FIRMWAREUPDATE,    "Fw-Update",                UPDATE_REBOOT_STATUS_TEXT,               NULL),
-	REBOOT_INFO_ENTRY(RS_SHORTREBOOT,       "Short-PowerOff-Reboot",    POWERON_REBOOT_STATUS_TEXT,              "SHORTPOWERCUT"),
-	REBOOT_INFO_ENTRY(RS_TEMP_REBOOT,       "Temperature-Reboot",       TEMP_REBOOT_STATUS_TEXT,                 "TEMPERATURE"),
-	REBOOT_INFO_ENTRY(RS_REBOOT_FOR_UPDATE,	"Update-Reboot",            SOFT_REBOOT_STATUS_TEXT_UPDATE,          "UPDATE"),
-	REBOOT_INFO_ENTRY(RS_PANIC,             "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_PANIC,           "PANIC"),
-	REBOOT_INFO_ENTRY(RS_OOM,               "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_OOM,             "OOM"),
-	REBOOT_INFO_ENTRY(RS_OOPS,              "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_OOPS,            "KCRASH"),
-	REBOOT_INFO_ENTRY(RS_BUSERROR,          "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_BE,              "BE"),
-	REBOOT_INFO_ENTRY(RS_DOCSIS_LOCAL,      "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_DOCSIS_LOCAL,    "DOCSIS_LOCAL"),
-	REBOOT_INFO_ENTRY(RS_DOCSIS_OPERATOR,   "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_DOCSIS_OPERATOR, "DOCSIS_OPERATOR"),
-	REBOOT_INFO_ENTRY(RS_BOXCHANGE,         "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_BOXCHANGE,       "BOXCHANGE"),
-	REBOOT_INFO_ENTRY(RS_OPERATOR,          "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT_OPERATOR,        "OPERATOR"),
+	/*              status                status_name              sysctl_name_read,     sysctl_name_write,  mbx_status_name,     mbx_status_ext,      mbx_cntr,           flags */
+	REBOOT_INFO_EXT(RS_PANIC,	      "Soft-Reboot",           "panic",              NULL,               "Software-Reboot",    "PANIC",             "PANIC",           RI_FOLLOWS_PANIC),
+	REBOOT_INFO_EXT(RS_OOM,               "Soft-Reboot",           "oom",                NULL,               "Software-Reboot",    "OOM",               "OOM",             RI_FOLLOWS_PANIC),
+	REBOOT_INFO_EXT(RS_OOPS,              "Soft-Reboot",           "oops",               NULL,               "Software-Reboot",    "OOPS",              "KCRASH",          RI_FOLLOWS_PANIC),
+	REBOOT_INFO_EXT(RS_BUSERROR,          "Soft-Reboot",           "buserror-reboot",    "buserror",         "Software-Reboot",    "BE",                "BE",              0),
+	REBOOT_INFO_EXT(RS_DOCSIS_LOCAL,      "Soft-Reboot",           "docsis-local",       "docsis-local",     "Software-Reboot",    "DOCSIS_LOCAL",      "DOCSIS_LOCAL",    0),
+	REBOOT_INFO_EXT(RS_DOCSIS_OPERATOR,   "Soft-Reboot",           "docsis-operator",    "docsis-operator",  "Software-Reboot",    "DOCSIS_OPERATOR",   "DOCSIS_OPERATOR", 0),
+	REBOOT_INFO_EXT(RS_BOXCHANGE,         "Soft-Reboot",           "boxchange",          "boxchange",        "Software-Reboot",    "BOXCHANGE",         "BOXCHANGE",       0),
+	REBOOT_INFO_EXT(RS_OPERATOR,          "Soft-Reboot",           "operator",           "operator",         "Software-Reboot",    "OPERATOR",          "OPERATOR",        0),
+	/*              status                status_name              sysctl_name_read,     sysctl_name_write,  mbx_status_name,      mbx_cntr,            flags */
+	REBOOT_INFO    (RS_SOFTWATCHDOG,      "Softwatchdog-Reboot",   "software",           NULL,               "Software-Watchdog",  "WD",                RI_FOLLOWS_PANIC),
+	REBOOT_INFO    (RS_NMIWATCHDOG,       "NMI-Watchdog-Reset",    "watchdog",           NULL,               "NMI-Watchdog",       "NMI",               RI_FOLLOWS_PANIC),
+	REBOOT_INFO    (RS_SHORTREBOOT,       "Short-PowerOff-Reboot", "short-reboot",       NULL,               "Power-On-Reboot",    "SHORTPOWERCUT",     RI_PROVISIONAL | RI_CNT_ON_BOOTUP),
+	REBOOT_INFO    (RS_TEMP_REBOOT,       "Temperature-Reboot",    "temperature-reboot", "temperature",      "Temperature-Reboot", "TEMPERATURE",       0),
+	REBOOT_INFO    (RS_FIRMWAREUPDATE,    "Fw-Update",             "firmware_update",    "FW-Update",        "Firmware-Update",    NULL,                RI_CLEARALL_ON_BOOTUP),
+	/*              status                status_name              sysctl_name_read,     sysctl_name_write,  mbx_status_name,      mbx_cntr,	    flags */
+	REBOOT_INFO    (RS_DYING_GASP,        "Soft-Reboot",           "dying-gasp",         NULL,               "Software-Reboot",    "DG",		    RI_PROVISIONAL | RI_OTHER_EVENT | RI_RESET_ON_BOOTUP),
 	/*--- als vorletzter Eintrag, da dieser Untermenge von RS_PANIC/RS_OOM/RS_OOPS ---*/
-	REBOOT_INFO_ENTRY(RS_REBOOT,            "Soft-Reboot",              SOFT_REBOOT_STATUS_TEXT,                 NULL),
+	REBOOT_INFO    (RS_REBOOT,            "Soft-Reboot",           "reboot",             "reboot",           "Software-Reboot",    NULL,                RI_CLEARALL_ON_BOOTUP),
+	/*                status              status_name              sysctl_name_read,     sysctl_name_write,  flags */
 	/*--- definition: have to be last entry: ---*/
-	REBOOT_INFO_ENTRY(RS_POWERON,           "Power-On",                 NULL,                                    NULL),
+	REBOOT_INFO_NOMBX(RS_POWERON,         "Power-On",              "poweron",            NULL,		 RI_PROVISIONAL),
 };
 // clang-format on
+
+int avm_sysctl_set_reset_status(const char *status)
+{
+	const struct _reboot_info *ri;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(reboot_info); ++i) {
+		ri = &reboot_info[i];
+
+		if (!ri->sysctl_name_write)
+			continue;
+		if (!strcmp(status, ri->sysctl_name_write))
+			goto found;
+	}
+	return -EINVAL;
+found:
+	avm_set_reset_status(ri->status);
+	return 0;
+}
+
+const char *avm_sysctl_reset_status(void)
+{
+	const struct _reboot_info *ri;
+	enum _avm_reset_status status;
+	int i;
+
+	status = avm_reset_status();
+	for (i = 0; i < ARRAY_SIZE(reboot_info); ++i) {
+		ri = &reboot_info[i];
+
+		if (status == ri->status)
+			goto found;
+	}
+	BUG();
+found:
+	return ri->sysctl_name_read;
+}
 
 static int mailbox_get_value(const char *mbox, const char *mbkey,
 			     char *buf, size_t bufsiz)
@@ -180,17 +281,15 @@ static int mailbox_get_value(const char *mbox, const char *mbkey,
  */
 static void read_reboot_counters(const char *mbox)
 {
-	unsigned int i, control, sum = 0;
-	unsigned int counter[ARRAY_SIZE(reboot_info)];
+	unsigned int i;
 	char val[32];
 	int err;
 
 	for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
+		unsigned int counter = 0;
 		const char *mbkey;
 
-		counter[i] = 0;
-
-		mbkey = reboot_info[i].shortprintouttext;
+		mbkey = reboot_info[i].mbs.cntr;
 		if (!mbkey)
 			continue;
 
@@ -198,18 +297,14 @@ static void read_reboot_counters(const char *mbox)
 		if (err)
 			continue;
 
-		sscanf(val, "%u", &counter[i]);
-		sum += counter[i];
+		sscanf(val, "%u", &counter);
+		reboot_info[i].reboot_count = counter;
+
+		if ((reboot_info[i].flags & RI_OTHER_EVENT) &&
+		    (reboot_info[i].flags & RI_RESET_ON_BOOTUP) == 0)
+			reboot_info[i].live_count = counter;
 	}
 
-	err = mailbox_get_value(mbox, "SUM", val, sizeof(val));
-	if (!err) {
-		sscanf(val, "%u", &control);
-		if (control == sum) {
-			for (i = 0; i < ARRAY_SIZE(reboot_info); i++)
-				reboot_info[i].reboot_count = counter[i];
-		}
-	}
 }
 
 /**
@@ -303,43 +398,58 @@ static void clear_reboot_counters(void)
 	}
 }
 
-/**
- */
-static unsigned int sum_reboot_counters(void)
-{
-	unsigned int i, sum = 0;
-
-	for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
-		if (reboot_info[i].shortprintouttext) {
-			sum += reboot_info[i].reboot_count;
-		}
-	}
-	return sum;
-}
-
-
-static size_t write_reboot_counters_array(char *str, size_t size)
+static size_t write_reboot_counters_array(char *str, size_t size, enum reboot_array_format mbs_format)
 {
 	struct _reboot_info *rinfo;
 	size_t i, len;
-	int ret;
+	unsigned int count;
 
 	len = 0;
 	for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
+		int ret = 0;
+
 		rinfo = &reboot_info[i];
-		if (!rinfo->shortprintouttext || !rinfo->reboot_count)
+
+		if (!rinfo->mbs.cntr)
 			continue;
-		ret = snprintf(&str[len], size, "%s(%u) ",
-				rinfo->shortprintouttext,
-				rinfo->reboot_count);
+
+		switch (mbs_format) {
+		case mailbox_format:
+			/* parsable reboot-mailbox-format */
+			count = (rinfo->flags & RI_OTHER_EVENT) ? rinfo->live_count : rinfo->reboot_count;
+			if (!count)
+				break;
+			ret = snprintf(&str[len], size, "%s(%u) ",
+				       rinfo->mbs.cntr,
+				       count);
+			break;
+		case irregularreboot_format:
+			/* Irregular-Reboots: <format> (/proc/avm/reboot/info) */
+			if ((rinfo->flags & RI_OTHER_EVENT) || !rinfo->reboot_count)
+				break;
+			ret = snprintf(&str[len], size, "%s(%u) ",
+				       rinfo->mbs.cntr,
+				       rinfo->reboot_count);
+			break;
+		case line_format:
+			/* line by line format (/proc/avm/reboot/info) */
+			if (!rinfo->reboot_count)
+				break;
+			ret = snprintf(&str[len], size, "Reboots: %s %u\n",
+				       rinfo->sysctl_name_read,
+				       rinfo->reboot_count);
+			break;
+		}
 		if (ret < 0)
 			return len;
 		len += ret;
 		if (len >= size)
 			return len;
 	}
-	if (len)
+	if (len && str[len-1] == ' ')
 		str[--len] = '\0'; /* Strip final space */
+	else if (!len && size)
+		str[len] = '\0';
 
 	return len;
 }
@@ -355,16 +465,11 @@ static size_t write_reboot_counters(char *mbox, int maxlen)
 {
 	struct avm_firmware_build_info *bi;
 	struct avm_reboot_info *info;
-	unsigned int sum;
 	size_t len;
 
-	len = write_reboot_counters_array(mbox, maxlen);
+	len = write_reboot_counters_array(mbox, maxlen, mailbox_format);
 	if (len >= (size_t)maxlen)
 		return len;
-
-	sum = sum_reboot_counters();
-	if (sum)
-		len += snprintf(&mbox[len], maxlen - len, "SUM(%u)", sum);
 
 	info = &avm_reboot_info[AVM_REBOOT_INFO_NEXT];
 	avm_get_firmware_uptime(&info->tm);
@@ -402,25 +507,6 @@ static int get_fieldindex_by_status(enum _avm_reset_status status)
 		}
 	}
 	return -1;
-}
-
-static char *avm_rebootcounter_string(char *txt, unsigned int maxlen)
-{
-	unsigned int len, sum;
-
-	txt[0] = 0;
-
-	sum = sum_reboot_counters();
-	if (sum == 0)
-		return txt;
-
-	len = snprintf(txt, maxlen, "SUM(%u) - ", sum);
-	if (len >= maxlen)
-		return txt;
-
-	write_reboot_counters_array(&txt[len], maxlen - len);
-
-	return txt;
 }
 
 static void debug_mailbox_dump(const char *prefix, const char *mbox, size_t len)
@@ -522,15 +608,19 @@ static __init int read_mailbox(char *mbox, size_t size)
 #endif
 
 /**
+ * \brief set actual reboot-status once - following settings will be ignored.
+ * special case: status = RS_POWERON - it happens as a cold-start
+ * (PCMCR-workarround for GRX)
+ * \param status reboot-status
  */
-static void set_reboot_status(int nofix, enum _avm_reset_status status)
+void avm_set_reset_status(enum _avm_reset_status status)
 {
 	int idx, ret;
 	const char *text = "-----";
 	unsigned int len = strlen(text) + 1;
 	static const char *reboot_cause_written;
 	char *mailbox;
-	char *reboot_counters_str;
+	char *reboot_counters_str = "";
 
 	/*--- only if not valid set before: ---*/
 	if (reboot_cause_written != NULL) {
@@ -555,35 +645,32 @@ static void set_reboot_status(int nofix, enum _avm_reset_status status)
 		goto out;
 	}
 
-	if (reboot_info[idx].matchtext) {
-		text = reboot_info[idx].matchtext;
-		len = reboot_info[idx].matchlen;
-	}
-	if (nofix == 0) {
-		reboot_cause_written = text;
-		/**
-		 * Reboot-Counter updaten/loeschen
-		 */
-		switch (status) {
-		case RS_REBOOT:
-			clear_reboot_counters();
-			break;
-		case RS_FIRMWAREUPDATE:
-			clear_reboot_counters();
-			break;
-		default:
-			if (reboot_info[idx].shortprintouttext) {
-				reboot_info[idx].reboot_count++;
-			}
-			break;
-		}
+	if (reboot_info[idx].mbs.str) {
+		text = reboot_info[idx].mbs.str;
+		len = reboot_info[idx].mbs.strlen;
 	}
 
-	avm_reboot_info[AVM_REBOOT_INFO_NEXT].reboot_status = status;
+	/**
+	 * Reboot-Counter updaten/loeschen
+	 */
+	if (reboot_info[idx].flags & RI_CLEARALL_ON_BOOTUP)
+		clear_reboot_counters();
+
+	if (reboot_info[idx].flags & RI_OTHER_EVENT)
+		reboot_info[idx].live_count++;
+	else if ((reboot_info[idx].flags & RI_CNT_ON_BOOTUP) == 0 &&
+		 reboot_info[idx].mbs.cntr)
+		reboot_info[idx].reboot_count++;
+
+	if ((reboot_info[idx].flags & RI_PROVISIONAL) == 0)
+		reboot_cause_written = text;
+
+	if ((reboot_info[idx].flags & RI_OTHER_EVENT) == 0)
+		avm_reboot_info[AVM_REBOOT_INFO_NEXT].reboot_status = status;
 
 	/* Without a mailbox, that's all we can do */
 	if (!mailbox)
-		goto out;
+		goto print_status;
 
 	memset(mailbox, 0, MAILBOX_SIZE);
 	memcpy(mailbox, text, len);
@@ -602,35 +689,40 @@ static void set_reboot_status(int nofix, enum _avm_reset_status status)
 
 	debug_mailbox_dump("Writing mailbox: ", mailbox, len);
 
-	if (nofix == 0) {
-		pr_err("%s: %s%s%s%s%s%s\n", __func__,
-		       reboot_info[idx].printouttext,
-		       reboot_info[idx].shortprintouttext ? "(" : "",
-		       reboot_info[idx].shortprintouttext ?
-			       reboot_info[idx].shortprintouttext :
+print_status:
+	if ((reboot_info[idx].flags & RI_PROVISIONAL) == 0) {
+		/* Note, Hochsee parses this and expects __func__ */
+		printk_linux(KERN_ERR "%s: %s%s%s%s%s%s\n", __func__,
+		       reboot_info[idx].status_name,
+		       reboot_info[idx].mbs.cntr ? "(" : "",
+		       reboot_info[idx].mbs.cntr ?
+			       reboot_info[idx].mbs.cntr :
 			       "",
-		       reboot_info[idx].shortprintouttext ? ") " : " ",
+		       reboot_info[idx].mbs.cntr ? ") " : " ",
 		       *reboot_counters_str ? " - " : "",
 		       reboot_counters_str);
 	}
 out:
 	put_mailbox();
 }
-/**
- * \brief set actual reboot-status once - following settings will be ignored.
- * special case: status = RS_POWERON - it happens as a cold-start
- * (PCMCR-workarround for GRX)
- * \param status reboot-status
- */
-void avm_set_reset_status(enum _avm_reset_status status)
-{
-	if (status == RS_POWERON) {
-		set_reboot_status(1, RS_POWERON);
-		return;
-	}
-	set_reboot_status(0, status);
-}
 EXPORT_SYMBOL(avm_set_reset_status);
+
+bool rebooting_after_panic(void)
+{
+	enum _avm_reset_status status = avm_reset_status();
+	const struct _reboot_info *ri;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(reboot_info); ++i) {
+		ri = &reboot_info[i];
+
+		if (ri->status == status)
+			return ri->flags & RI_FOLLOWS_PANIC;
+	}
+
+	pr_err("Unknown reboot_status=%d\n", (int)status);
+	return false;
+}
 
 /**
  */
@@ -749,12 +841,13 @@ static __init int get_reboot_status(void)
 	debug_mailbox_dump("Found mailbox: ", Buffer, MAILBOX_SIZE);
 
 	for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
-		if (reboot_info[i].matchtext == NULL) {
+		if (reboot_info[i].flags & RI_OTHER_EVENT)
+			continue;
+		if (reboot_info[i].mbs.str == NULL)
 			break;
-		}
-		len = reboot_info[i].matchlen;
+		len = reboot_info[i].mbs.strlen;
 		BUG_ON(len > MAILBOX_SIZE - 1);
-		if (memcmp(Buffer, reboot_info[i].matchtext, len) == 0) {
+		if (memcmp(Buffer, reboot_info[i].mbs.str, len) == 0) {
 			mailbox_get_reboot_info(&Buffer[len],
 				&avm_reboot_info[AVM_REBOOT_INFO_CURRENT]);
 
@@ -781,21 +874,21 @@ static __init int get_reboot_status(void)
 				}
 			}
 #endif
-			if (reboot_info[i].status == RS_SHORTREBOOT) {
+			if (reboot_info[i].flags & RI_CNT_ON_BOOTUP)
 				reboot_info[i].reboot_count++;
-			}
 			break;
 		}
 	}
 	avm_reboot_info[AVM_REBOOT_INFO_CURRENT].reboot_status = reboot_info[i].status;
+	write_reboot_counters_array(Buffer, sizeof(Buffer), mailbox_format);
 	pr_err("Reboot Status is: %s%s%s%s%s\n",
-	       reboot_info[i].printouttext,
-	       reboot_info[i].shortprintouttext ? "(" : "",
-	       reboot_info[i].shortprintouttext ?
-		       reboot_info[i].shortprintouttext :
+	       reboot_info[i].status_name,
+	       reboot_info[i].mbs.cntr ? "(" : "",
+	       reboot_info[i].mbs.cntr ?
+		       reboot_info[i].mbs.cntr :
 		       "",
-	       reboot_info[i].shortprintouttext ? ") " : " ",
-	       avm_rebootcounter_string(Buffer, sizeof(Buffer)));
+	       reboot_info[i].mbs.cntr ? ") " : " ",
+	       Buffer);
 #if defined(CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET)
 	write_c0_errorepc(0x0);
 #endif
@@ -803,7 +896,7 @@ no_mailbox:
 	avm_get_firmware_info(&avm_reboot_info[AVM_REBOOT_INFO_NEXT].fw,
 			AVM_FWINFO_VERSION(3, 0));
 	fixup_fwinfo_from_mailbox(avm_reboot_info);
-	set_reboot_status(1, RS_SHORTREBOOT);
+	avm_set_reset_status(RS_SHORTREBOOT);
 	register_die_notifier(&die_nb);
 
 	for (i = 0; i < ARRAY_SIZE(panic_notifier); i++)
@@ -841,7 +934,7 @@ size_t avm_snprint_reboot_info(const struct avm_reboot_info *reboot_info,
 {
 	const struct avm_firmware_info *fwinfo = &reboot_info->fw;
 	const struct avm_firmware_uptime *tm = &reboot_info->tm;
-	char reboot_counter_str[128] = "";
+	char reboot_counter_str[256] = "";
 	size_t len = 0;
 
 	if (!bufsiz)
@@ -864,7 +957,8 @@ size_t avm_snprint_reboot_info(const struct avm_reboot_info *reboot_info,
 	}
 
 	if (fwinfo->fwinfo_version >= AVM_FWINFO_VERSION(2, 1)) {
-		avm_rebootcounter_string(reboot_counter_str, sizeof(reboot_counter_str));
+		/* compat: we need counter BE(x) for WLAN: JZ-111763 */
+		write_reboot_counters_array(reboot_counter_str, sizeof(reboot_counter_str), irregularreboot_format);
 		if (!strempty(reboot_counter_str)) {
 			len += scnprintf(&buf[len], bufsiz - len,
 					"%s: %s %s\n",
@@ -872,6 +966,8 @@ size_t avm_snprint_reboot_info(const struct avm_reboot_info *reboot_info,
 					reboot_counter_str,
 					"(since last regular reboot/power-cut)");
 		}
+		/* display counter line by line */
+		len += write_reboot_counters_array(&buf[len], bufsiz - len, line_format);
 	}
 
 	len += avm_snprint_firmware_info_kernel(fwinfo, &buf[len], bufsiz - len);
