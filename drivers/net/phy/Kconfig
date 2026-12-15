@@ -13,12 +13,6 @@ menuconfig PHYLIB
 
 if PHYLIB
 
-config SWCONFIG
-	tristate "Switch configuration API"
-	---help---
-	  Switch configuration API using netlink. This allows
-	  you to configure the VLAN features of certain switches.
-
 comment "MII PHY device drivers"
 
 config MARVELL_PHY
@@ -62,12 +56,6 @@ config BROADCOM_PHY
 	  Currently supports the BCM5411, BCM5421, BCM5461, BCM5464, BCM5481
 	  and BCM5482 PHYs.
 
-config BCM63XX_PHY
-	tristate "Drivers for Broadcom 63xx SOCs internal PHY"
-	depends on BCM63XX
-	---help---
-	  Currently supports the 6348 and 6358 PHYs.
-
 config ICPLUS_PHY
 	tristate "Drivers for ICPlus PHYs"
 	---help---
@@ -77,42 +65,6 @@ config REALTEK_PHY
 	tristate "Drivers for Realtek PHYs"
 	---help---
 	  Supports the Realtek 821x PHY.
-
-config NATIONAL_PHY
-	tristate "Drivers for National Semiconductor PHYs"
-	---help---
-	  Currently supports the DP83865 PHY.
-
-config STE10XP
-	depends on PHYLIB
-	tristate "Driver for STMicroelectronics STe10Xp PHYs"
-	---help---
-	  This is the driver for the STe100p and STe101p PHYs.
-
-config LSI_ET1011C_PHY
-	tristate "Driver for LSI ET1011C PHY"
-	---help---
-	  Supports the LSI ET1011C PHY.
-
-config ADM6996_PHY
-	tristate "Driver for ADM6996 switches"
-	---help---
-	  Currently supports the ADM6996F switch
-
-config MVSWITCH_PHY
-	tristate "Driver for Marvell 88E6060 switches"
-
-config IP175C_PHY
-	tristate "Driver for IC+ IP175C/IP178C switches"
-	select SWCONFIG
-
-config AR8216_PHY
-	tristate "Driver for Atheros AR8216 switches"
-	select SWCONFIG
-
-config RTL8306_PHY
-	tristate "Driver for Realtek RTL8306S switches"
-	select SWCONFIG
 
 config FIXED_PHY
 	bool "Driver for MDIO Bus/PHY emulation with fixed speed/link PHYs"
@@ -132,38 +84,10 @@ config MDIO_BITBANG
 
 	  If in doubt, say N.
 
-config MDIO_GPIO
+config MDIO_OF_GPIO
 	tristate "Support for GPIO lib-based bitbanged MDIO buses"
-	depends on MDIO_BITBANG && GENERIC_GPIO
+	depends on MDIO_BITBANG && OF_GPIO
 	---help---
 	  Supports GPIO lib-based MDIO busses.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called mdio-gpio.
-
-config RTL8366_SMI
-	tristate "Driver for the RTL8366 SMI interface"
-	depends on GENERIC_GPIO
-	---help---
-	  This module implements the SMI interface protocol which is used
-	  by some RTL8366 ethernet switch devices via the generic GPIO API.
-
-if RTL8366_SMI
-
-config RTL8366S_PHY
-	tristate "Driver for the Realtek RTL8366S switch"
-	select SWCONFIG
-
-config RTL8366RB_PHY
-	tristate "Driver for the Realtek RTL8366RB switch"
-	select SWCONFIG
-
-config RTL8366S_PHY_DEBUG_FS
-	bool "RTL8366 switch driver DEBUG_FS support"
-	depends on RTL8366S_PHY || RTL8366RB_PHY
-	depends on DEBUG_FS
-	default n
-
-endif # RTL8366_SMI
 
 endif # PHYLIB

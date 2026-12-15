@@ -215,7 +215,6 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 		(void) skb_pull(skb, 1);
 	switch (pvcc->encaps) {		/* LLC encapsulation needed */
 	case e_llc:
-#if !defined(CONFIG_MACH_FUSIV)
 		if (skb_headroom(skb) < LLC_LEN) {
 			struct sk_buff *n;
 			n = skb_realloc_headroom(skb, LLC_LEN);
@@ -230,7 +229,6 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 		} else if (!atm_may_send(pvcc->atmvcc, skb->truesize))
 			goto nospace;
 		memcpy(skb_push(skb, LLC_LEN), pppllc, LLC_LEN);
-#endif /*--- #if !defined(CONFIG_MACH_FUSIV) ---*/
 		break;
 	case e_vc:
 		if (!atm_may_send(pvcc->atmvcc, skb->truesize))
@@ -276,12 +274,21 @@ static int pppoatm_devppp_ioctl(struct ppp_channel *chan, unsigned int cmd,
 	return -ENOTTY;
 }
 
+int getInfaceUnit(void* atmVCC)
+{
+        int unit = -1;
+        struct atm_vcc *atmvcc = (struct atm_vcc *)atmVCC;
+        struct pppoatm_vcc *pvcc = atmvcc_to_pvcc(atmvcc);
+        unit = ppp_unit_number(&(pvcc->chan));
+        return unit;
+}
+
 static /*const*/ struct ppp_channel_ops pppoatm_ops = {
 	.start_xmit = pppoatm_send,
 	.ioctl = pppoatm_devppp_ioctl,
 };
 
-#if defined(CONFIG_IFX_PPA_A6) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_IFX_PPA_DATAPATH_MODULE)
+#if defined(CONFIG_IFX_PPA_A6) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4)
   extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
 #endif
 static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
@@ -319,11 +326,10 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	atmvcc->user_back = pvcc;
 	atmvcc->push = pppoatm_push;
 	atmvcc->pop = pppoatm_pop;
-#if defined(CONFIG_IFX_PPA_A6) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_IFX_PPA_DATAPATH_MODULE)
-	if ( ppa_hook_mpoa_setup ){
-        printk(KERN_ERR "[%s] %d ppa_hook_mpoa_setup=%pF\n", __func__, __LINE__, ppa_hook_mpoa_setup);
+	__module_get(THIS_MODULE);
+#if defined(CONFIG_IFX_PPA_A6) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4)
+	if ( ppa_hook_mpoa_setup )
 		ppa_hook_mpoa_setup(atmvcc, 2, pvcc->encaps == e_llc ? 1 : 0);  //  PPPoA
-    }
 #endif
 #if defined(CONFIG_MACH_FUSIV)
         (*AtmUpdateNewVCInfo_ptr)(be.encaps, atmvcc, ADI_PPPOA_MODULE, "ppp0");
@@ -381,6 +387,16 @@ static int pppoatm_ioctl(struct socket *sock, unsigned int cmd,
 	return -ENOIOCTLCMD;
 }
 
+int isPPPModTypePPPoA(struct ppp_channel *pppchan)
+{
+    if ((pppchan->ops) &&
+        (pppchan->ops->start_xmit) &&
+        (pppchan->ops->start_xmit == pppoatm_send))
+        return 1;
+
+    return 0;
+}
+
 #if defined(CONFIG_MACH_FUSIV)
 int get_PPPOAOverhead(struct ppp_channel *pppchan)
 {
@@ -412,76 +428,59 @@ static void __exit pppoatm_exit(void)
 	deregister_atm_ioctl(&pppoatm_ioctl_ops);
 }
 
+module_init(pppoatm_init);
+module_exit(pppoatm_exit);
+
 #if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+extern int32_t ppa_ppp_get_chan(struct net_device *netif, struct ppp_channel **chan);
 
-enum{
-	PPA_PPPOA_GET_VCC = 1,
-	PPA_PPPOA_CHECK_IFACE,
-};
-
-int32_t ppa_get_pppoa_info(struct net_device *dev, void *pvcc, uint32_t pppoa_id, void *value)
+int32_t ppa_pppoa_get_vcc(struct net_device *netif, struct atm_vcc **patmvcc)
 {
-	struct atm_vcc **patmvcc = (struct atm_vcc **)value;
-    struct pppoatm_vcc *p_atm_vcc = (struct pppoatm_vcc *)pvcc;
+    struct ppp_channel *chan;
+    struct pppoatm_vcc *pvcc;
 
-	if(!p_atm_vcc){
-		return -1;
-	}
-
-	if(p_atm_vcc->chan.private != pvcc){
-		return -1;
-	}
-	
-	switch(pppoa_id){
-		case PPA_PPPOA_GET_VCC:
-			* patmvcc = p_atm_vcc->atmvcc;
-			break;
-
-		case PPA_PPPOA_CHECK_IFACE:
-			break;
-
-		default:
-			break;
-	}
-
-	return 0;
-}
-
-int32_t ppa_pppoa_get_vcc(struct net_device *dev, struct atm_vcc **patmvcc)
-{
-    uint32_t id = (PPA_PPPOA_GET_VCC << PPA_PPP_MASK_LEN) | PPA_PPPOA_ID;
-
-	return ppa_ppp_get_info(dev, id, (void *) patmvcc);
-
-}
-
-int32_t ppa_if_is_pppoa(struct net_device *dev, char *ifname)
-{
-    uint32_t id = (PPA_PPPOA_CHECK_IFACE << PPA_PPP_MASK_LEN) | PPA_PPPOA_ID;
-
-    if ( !dev )
+    if ( ppa_ppp_get_chan(netif, &chan) >= 0 )
     {
-        dev = dev_get_by_name(&init_net,ifname);
-        if ( dev )
-            dev_put(dev);
-        else{
-            return 0;   //  can not get
+        pvcc = (struct pppoatm_vcc *)chan->private;
+        if ( (unsigned int)pvcc >= KSEG0 && &pvcc->chan == chan && pvcc->atmvcc )
+        {
+            *patmvcc = pvcc->atmvcc;
+            return 0;
         }
     }
 
-    if(ppa_ppp_get_info(dev, id, &id) >= 0){
-		return 1;
-    }
-
-	return 0;
+    return -1;
 }
 
-EXPORT_SYMBOL(ppa_get_pppoa_info);
+int32_t ppa_if_is_pppoa(struct net_device *netif, char *ifname)
+{
+    struct ppp_channel *chan;
+    struct pppoatm_vcc *pvcc;
+
+    if ( !netif )
+    {
+        netif = dev_get_by_name(ifname);
+        if ( netif )
+            dev_put(netif);
+        else
+            return 0;   //  can not get
+    }
+
+    if ( ppa_ppp_get_chan(netif, &chan) >= 0 )
+    {
+        pvcc = (struct pppoatm_vcc *)chan->private;
+        return (unsigned int)pvcc >= KSEG0 && &pvcc->chan == chan ? 1 : 0;
+    }
+
+    return 0;
+}
+
 EXPORT_SYMBOL(ppa_pppoa_get_vcc);
 EXPORT_SYMBOL(ppa_if_is_pppoa);
 #endif
-module_init(pppoatm_init);
-module_exit(pppoatm_exit);
+
+EXPORT_SYMBOL(isPPPModTypePPPoA);
+EXPORT_SYMBOL(getInfaceUnit);
 #if defined(CONFIG_MACH_FUSIV)
 EXPORT_SYMBOL(get_PPPOAOverhead);
 #endif

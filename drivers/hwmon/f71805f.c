@@ -39,8 +39,7 @@
 #include <linux/mutex.h>
 #include <linux/sysfs.h>
 #include <linux/ioport.h>
-#include <linux/acpi.h>
-#include <linux/io.h>
+#include <asm/io.h>
 
 static unsigned short force_id;
 module_param(force_id, ushort, 0);
@@ -281,11 +280,11 @@ static inline long temp_from_reg(u8 reg)
 
 static inline u8 temp_to_reg(long val)
 {
-	if (val <= 0)
-		return 0;
-	if (val >= 1000 * 0xff)
-		return 0xff;
-	return (val + 500) / 1000;
+	if (val < 0)
+		val = 0;
+	else if (val > 1000 * 0xff)
+		val = 0xff;
+	return ((val + 500) / 1000);
 }
 
 /*
@@ -1456,10 +1455,6 @@ static int __init f71805f_device_add(unsigned short address,
 	}
 
 	res.name = pdev->name;
-	err = acpi_check_resource_conflict(&res);
-	if (err)
-		goto exit_device_put;
-
 	err = platform_device_add_resources(pdev, &res, 1);
 	if (err) {
 		printk(KERN_ERR DRVNAME ": Device resource addition failed "

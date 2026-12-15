@@ -584,12 +584,18 @@ static int avm_pa_fusiv_add_session_v4(struct avm_pa_session *avm_session)
    priority = (priority & TC_H_MIN_MASK);
    if (priority > 7)
       priority = 7;
-   flow.egressList[0].pFlowID = (void *) priority;
+   
+   if (egress_hw->apId == PERI_ID || egress_hw->apId == ATM_ID)
+      flow.egressList[0].pFlowID = (void *) (priority << 16);
+   else
+      flow.egressList[0].pFlowID = (void *) (priority);
 
-   mtu = avm_session->egress[0].mtu;
-   flow.egressList[0].pFlowID = (void *) ((UINT32) flow.egressList[0].pFlowID |
-                                          (UINT32) (mtu) <<
-                                          MTU_SIZE_OFFSET_INSIDE_FLOW_ID);
+   if (egress_hw->apId != PERI_ID) {
+      mtu = avm_session->egress[0].mtu;
+      flow.egressList[0].pFlowID = (void *) ((UINT32) flow.egressList[0].pFlowID |
+                                             (UINT32) (mtu) <<
+                                             MTU_SIZE_OFFSET_INSIDE_FLOW_ID);
+   }
 
    if (egress_hw->apId == PERI_ID) {
       flow.egressList[0].pEgress = (void *) 0xFFFFFFFF;
@@ -851,7 +857,10 @@ static int avm_pa_fusiv_add_session_v6(struct avm_pa_session *avm_session)
       (unsigned int) &fusiv_session_array[avm_session->session_handle];
    flow.egressList[0].pEgress =
       (void *) (K1_TO_PHYS(apArray[egress_hw->apId].apTxFifo));
-   flow.egressList[0].pFlowID = (void *) priority;
+   if (egress_hw->apId == PERI_ID || egress_hw->apId == ATM_ID)
+      flow.egressList[0].pFlowID = (void *) (priority << 16);
+   else
+      flow.egressList[0].pFlowID = (void *) (priority);
    flow.operations |= (0x1 << AP_ROUTE_VALID_BIT);
 
    flowhash = apIpv6CalculateHash(ingress_hw->apId, &flow);

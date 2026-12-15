@@ -48,7 +48,7 @@
 
 /*-Debugging--------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #define AVM_BMASTER_DBG ---*/
+#define AVM_BMASTER_DBG
 
 #define AVM_BMASTER_DBG_ERROR(...)      printk(KERN_ERR "E[%s:%u]: ", __FUNCTION__, __LINE__); printk(__VA_ARGS__); printk("\n");
 #ifdef AVM_BMASTER_DBG
@@ -150,9 +150,10 @@ void avm_release_busmaster(char *name) {
     }
 
     if(bm) {
-        busmaster_key_t *prev;
+        busmaster_key_t *prev, *next;
 
         prev = bm->prev;
+        next = bm->next;
 
         if(prev == NULL) {
             prev = first_registered_busmaster;

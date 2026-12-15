@@ -63,90 +63,33 @@
  * ####################################
  */
 
-#if defined(CONFIG_HN1)
-
-enum {
-    IFX_RCU_DOMAIN_HRST  = 0,   //  HRST output              (0: RD0)
-    IFX_RCU_DOMAIN_CPU0,        //  Main CPU                 (1: RD1)
-    IFX_RCU_DOMAIN_FPI,         //  FPI bus                  (2: RD2)
-    IFX_RCU_DOMAIN_DLLCORE,     //  HN DLL Core              (3: RD3)
-    IFX_RCU_DOMAIN_I2C,         //  I2C                      (4: RD4)
-    IFX_RCU_DOMAIN_AHB,         //  AHB bus                  (5: RD6)
-    IFX_RCU_DOMAIN_BULKSRAM,    //  BULK SRAM                (6: RD7)
-    IFX_RCU_DOMAIN_I2S,         //  I2S module               (7: RD8)
-    IFX_RCU_DOMAIN_DMA,         //  DMA module               (8: RD9)
-    IFX_RCU_DOMAIN_SDIO,        //  SDIO module              (9: RD10)
-    IFX_RCU_DOMAIN_PHYCORE,     //  PHY CORE                 (10:RD11)
-    IFX_RCU_DOMAIN_PCIEPHY,     //  PCIE PHY                 (12:RD12)
-    IFX_RCU_DOMAIN_MC,          //  Memory Controller module (13:RD14)
-    IFX_RCU_DOMAIN_HSNAND,      //  HSNAND                   (14:RD16)
-    IFX_RCU_DOMAIN_TDM,         //  TDM interface (Voice)    (15:RD19)
-    IFX_RCU_DOMAIN_SW,          //  ETHERNET SWITCH          (16:RD21)
-    IFX_RCU_DOMAIN_PCIE,        //  PCIE PART                (17:RD22)
-    IFX_RCU_DOMAIN_AHBDLL,      //  AHB DLL                  (18:RD23)
-    IFX_RCU_DOMAIN_GPHY0,       //  GPHY0                    (19: RD31)
-    //  add more component in the future
-    IFX_RCU_DOMAIN_MAX,
-};
-
-#define IFX_RCU_DECLARE_DOMAIN_NAME(var)    \
-    char *var[] = {                         \
-        "HRST",                             \
-        "Main CPU",                         \
-        "FPI bus",                          \
-        "DLL Core",                         \
-        "I2C",                              \
-        "AHB bus",                          \
-        "BULK SRAM",                        \
-        "I2S",                              \
-        "DMA",                              \
-        "SDIO",                             \
-        "PHY CORE",                         \
-        "PCIE PHY",                         \
-        "Memory Controller",                \
-        "High Speed NAND",                  \
-        "TDM interface",                    \
-        "Internal Switch",                  \
-        "PCIE",                             \
-        "AHB DLL",                          \
-        "GPHY0",                            \
-     }
-
-#else
-
 enum {
     IFX_RCU_DOMAIN_HRST  = 0,
-    IFX_RCU_DOMAIN_CPU0,        // 1 Main CPU                                            
-    IFX_RCU_DOMAIN_FPI,         // 2 FPI bus
-    IFX_RCU_DOMAIN_DSLDSP,      // 3 DSL DSP
-    IFX_RCU_DOMAIN_USB1,        // 4 USB1 & PHY
-    IFX_RCU_DOMAIN_USB0,        // 5 USB0 & PHY
-    IFX_RCU_DOMAIN_ETHMAC1,     // 6 2nd Ethernet MAC (Danube Only)
-    IFX_RCU_DOMAIN_AHB,         // 7 AHB bus
-    IFX_RCU_DOMAIN_DSLDFE,      // 8 DSL DFE
-    IFX_RCU_DOMAIN_PPE,         // 9 PPE module
-    IFX_RCU_DOMAIN_DMA,         // 10 DMA module
-    IFX_RCU_DOMAIN_SDIO,        // 11 SDIO module
-    IFX_RCU_DOMAIN_DSLAFE,      // 12 DSL AFE
-    IFX_RCU_DOMAIN_VOICE,       // 13 Voice DFE/AFE
-    IFX_RCU_DOMAIN_PCI,         // 14 PCI bus
-    IFX_RCU_DOMAIN_MC,          // 15 Memory Controller module
-    IFX_RCU_DOMAIN_SW,          // 16 Internal Switch
-    IFX_RCU_DOMAIN_TDM,         // 17 TDM interface (Voice)
-    IFX_RCU_DOMAIN_DSLTC,       // 18 (ATM) TC module in PPE
-    IFX_RCU_DOMAIN_CPU1,        // 19 2nd CPU (Danube only)
-    IFX_RCU_DOMAIN_EPHY,        // 20 EPHY (Amazon-SE only)
-    IFX_RCU_DOMAIN_GPHY0,       // 21 GPHY0 (VR9 only)
-    IFX_RCU_DOMAIN_GPHY1,       // 22 GPHY1 (VR9 only)
-    IFX_RCU_DOMAIN_ARC,         // 23 ARC (DSL DSP)
-    IFX_RCU_DOMAIN_PCIE_PHY,    // 24 PCIexpress PHY (VR9 only)
-    IFX_RCU_DOMAIN_PCIE,        // 25 PCIexpress core (VR9 only)
-    IFX_RCU_DOMAIN_HSNAND,      // 26 High Speed NAND Flash Interface (VR9 only)
-    IFX_RCU_DOMAIN_LDO,         // 27 LDOIFX_RCU_DOMAIN_GPHY2
-    IFX_RCU_DOMAIN_GPHY2,       // 28 GPHY2 (AR10 only)
-#if ! defined(CONFIG_AR9)
-    IFX_RCU_DOMAIN_GPHY3,       // 29 GPHY2 (GRX4380 only)
-#endif
+    IFX_RCU_DOMAIN_CPU0,        //  Main CPU
+    IFX_RCU_DOMAIN_FPI,         //  FPI bus
+    IFX_RCU_DOMAIN_USB1,        //  USB1 & PHY
+    IFX_RCU_DOMAIN_USB0,        //  USB0 & PHY
+    IFX_RCU_DOMAIN_ETHMAC1,     //  2nd Ethernet MAC (Danube Only)
+    IFX_RCU_DOMAIN_AHB,         //  AHB bus
+    IFX_RCU_DOMAIN_DSLDFE,      //  DSL DFE
+    IFX_RCU_DOMAIN_PPE,         //  PPE module
+    IFX_RCU_DOMAIN_DMA,         //  DMA module
+    IFX_RCU_DOMAIN_SDIO,        //  SDIO module
+    IFX_RCU_DOMAIN_DSLAFE,      //  DSL AFE
+    IFX_RCU_DOMAIN_VOICE,       //  Voice DFE/AFE
+    IFX_RCU_DOMAIN_PCI,         //  PCI bus
+    IFX_RCU_DOMAIN_MC,          //  Memory Controller module
+    IFX_RCU_DOMAIN_SW,          //  Internal Switch
+    IFX_RCU_DOMAIN_TDM,         //  TDM interface (Voice)
+    IFX_RCU_DOMAIN_DSLTC,       //  (ATM) TC module in PPE
+    IFX_RCU_DOMAIN_CPU1,        //  2nd CPU (Danube only)
+    IFX_RCU_DOMAIN_EPHY,        //  EPHY (Amazon-SE only)
+    IFX_RCU_DOMAIN_GPHY0,       //  GPHY0 (VR9 only)
+    IFX_RCU_DOMAIN_GPHY1,       //  GPHY1 (VR9 only)
+    IFX_RCU_DOMAIN_ARC,         //  ARC (DSL DSP)
+    IFX_RCU_DOMAIN_PCIE_PHY,    //  PCIexpress PHY (VR9 only)
+    IFX_RCU_DOMAIN_PCIE,        //  PCIexpress core (VR9 only)
+    IFX_RCU_DOMAIN_HSNAND,      //  High Speed NAND Flash Interface (VR9 only)
     //  add more component in the future
     IFX_RCU_DOMAIN_MAX,
 };
@@ -156,7 +99,6 @@ enum {
         "HRST",                             \
         "Main CPU",                         \
         "FPI bus",                          \
-        "DSL DSP",                          \
         "USB1 & PHY",                       \
         "USB0 & PHY",                       \
         "2nd MAC",                          \
@@ -180,10 +122,7 @@ enum {
         "PCIe PHY",                         \
         "PCIe core",                        \
         "High Speed NAND",                  \
-        "LDO",                              \
     }
-
-#endif
 
 enum {
     IFX_RCU_MODULE_USB,
@@ -297,9 +236,6 @@ struct ifx_rcu_ioctl_query_rst_domain {
   int ifx_rcu_free(unsigned int reset_domain_id, unsigned int module_id);
   int ifx_rcu_stat_get(unsigned int reset_domain_id);
   int ifx_rcu_rst(unsigned int reset_domain_id, unsigned int module_id);
-
-  unsigned int ifx_rcu_slic_usb_rst_req_read(void);
-  void ifx_rcu_slic_usb_rst_req_write(unsigned int value, unsigned int mask);
 #endif
 
 

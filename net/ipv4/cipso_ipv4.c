@@ -3,15 +3,10 @@
  *
  * This is an implementation of the CIPSO 2.2 protocol as specified in
  * draft-ietf-cipso-ipsecurity-01.txt with additional tag types as found in
- * FIPS-188.  While CIPSO never became a full IETF RFC standard many vendors
+ * FIPS-188, copies of both documents can be found in the Documentation
+ * directory.  While CIPSO never became a full IETF RFC standard many vendors
  * have chosen to adopt the protocol and over the years it has become a
  * de-facto standard for labeled networking.
- *
- * The CIPSO draft specification can be found in the kernel's Documentation
- * directory as well as the following URL:
- *   http://netlabel.sourceforge.net/files/draft-ietf-cipso-ipsecurity-01.txt
- * The FIPS-188 specification can be found at the following URL:
- *   http://www.itl.nist.gov/fipspubs/fip188.htm
  *
  * Author: Paul Moore <paul.moore@hp.com>
  *
@@ -43,7 +38,6 @@
 #include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/jhash.h>
-#include <linux/audit.h>
 #include <net/ip.h>
 #include <net/icmp.h>
 #include <net/tcp.h>
@@ -455,7 +449,6 @@ static struct cipso_v4_doi *cipso_v4_doi_search(u32 doi)
 /**
  * cipso_v4_doi_add - Add a new DOI to the CIPSO protocol engine
  * @doi_def: the DOI structure
- * @audit_info: NetLabel audit information
  *
  * Description:
  * The caller defines a new DOI for use by the CIPSO engine and calls this
@@ -465,78 +458,51 @@ static struct cipso_v4_doi *cipso_v4_doi_search(u32 doi)
  * zero on success and non-zero on failure.
  *
  */
-int cipso_v4_doi_add(struct cipso_v4_doi *doi_def,
-		     struct netlbl_audit *audit_info)
+int cipso_v4_doi_add(struct cipso_v4_doi *doi_def)
 {
-	int ret_val = -EINVAL;
 	u32 iter;
-	u32 doi;
-	u32 doi_type;
-	struct audit_buffer *audit_buf;
-
-	doi = doi_def->doi;
-	doi_type = doi_def->type;
 
 	if (doi_def == NULL || doi_def->doi == CIPSO_V4_DOI_UNKNOWN)
-		goto doi_add_return;
+		return -EINVAL;
 	for (iter = 0; iter < CIPSO_V4_TAG_MAXCNT; iter++) {
 		switch (doi_def->tags[iter]) {
 		case CIPSO_V4_TAG_RBITMAP:
 			break;
 		case CIPSO_V4_TAG_RANGE:
-		case CIPSO_V4_TAG_ENUM:
 			if (doi_def->type != CIPSO_V4_MAP_PASS)
-				goto doi_add_return;
-			break;
-		case CIPSO_V4_TAG_LOCAL:
-			if (doi_def->type != CIPSO_V4_MAP_LOCAL)
-				goto doi_add_return;
+				return -EINVAL;
 			break;
 		case CIPSO_V4_TAG_INVALID:
 			if (iter == 0)
-				goto doi_add_return;
+				return -EINVAL;
+			break;
+		case CIPSO_V4_TAG_ENUM:
+			if (doi_def->type != CIPSO_V4_MAP_PASS)
+				return -EINVAL;
+			break;
+		case CIPSO_V4_TAG_LOCAL:
+			if (doi_def->type != CIPSO_V4_MAP_LOCAL)
+				return -EINVAL;
 			break;
 		default:
-			goto doi_add_return;
+			return -EINVAL;
 		}
 	}
 
 	atomic_set(&doi_def->refcount, 1);
+	INIT_RCU_HEAD(&doi_def->rcu);
 
 	spin_lock(&cipso_v4_doi_list_lock);
-	if (cipso_v4_doi_search(doi_def->doi) != NULL) {
-		spin_unlock(&cipso_v4_doi_list_lock);
-		ret_val = -EEXIST;
-		goto doi_add_return;
-	}
+	if (cipso_v4_doi_search(doi_def->doi) != NULL)
+		goto doi_add_failure;
 	list_add_tail_rcu(&doi_def->list, &cipso_v4_doi_list);
 	spin_unlock(&cipso_v4_doi_list_lock);
-	ret_val = 0;
 
-doi_add_return:
-	audit_buf = netlbl_audit_start(AUDIT_MAC_CIPSOV4_ADD, audit_info);
-	if (audit_buf != NULL) {
-		const char *type_str;
-		switch (doi_type) {
-		case CIPSO_V4_MAP_TRANS:
-			type_str = "trans";
-			break;
-		case CIPSO_V4_MAP_PASS:
-			type_str = "pass";
-			break;
-		case CIPSO_V4_MAP_LOCAL:
-			type_str = "local";
-			break;
-		default:
-			type_str = "(unknown)";
-		}
-		audit_log_format(audit_buf,
-				 " cipso_doi=%u cipso_type=%s res=%u",
-				 doi, type_str, ret_val == 0 ? 1 : 0);
-		audit_log_end(audit_buf);
-	}
+	return 0;
 
-	return ret_val;
+doi_add_failure:
+	spin_unlock(&cipso_v4_doi_list_lock);
+	return -EEXIST;
 }
 
 /**
@@ -594,39 +560,25 @@ static void cipso_v4_doi_free_rcu(struct rcu_head *entry)
  */
 int cipso_v4_doi_remove(u32 doi, struct netlbl_audit *audit_info)
 {
-	int ret_val;
 	struct cipso_v4_doi *doi_def;
-	struct audit_buffer *audit_buf;
 
 	spin_lock(&cipso_v4_doi_list_lock);
 	doi_def = cipso_v4_doi_search(doi);
 	if (doi_def == NULL) {
 		spin_unlock(&cipso_v4_doi_list_lock);
-		ret_val = -ENOENT;
-		goto doi_remove_return;
+		return -ENOENT;
 	}
 	if (!atomic_dec_and_test(&doi_def->refcount)) {
 		spin_unlock(&cipso_v4_doi_list_lock);
-		ret_val = -EBUSY;
-		goto doi_remove_return;
+		return -EBUSY;
 	}
 	list_del_rcu(&doi_def->list);
 	spin_unlock(&cipso_v4_doi_list_lock);
 
 	cipso_v4_cache_invalidate();
 	call_rcu(&doi_def->rcu, cipso_v4_doi_free_rcu);
-	ret_val = 0;
 
-doi_remove_return:
-	audit_buf = netlbl_audit_start(AUDIT_MAC_CIPSOV4_DEL, audit_info);
-	if (audit_buf != NULL) {
-		audit_log_format(audit_buf,
-				 " cipso_doi=%u res=%u",
-				 doi, ret_val == 0 ? 1 : 0);
-		audit_log_end(audit_buf);
-	}
-
-	return ret_val;
+	return 0;
 }
 
 /**
@@ -1726,10 +1678,8 @@ int cipso_v4_validate(const struct sk_buff *skb, unsigned char **option)
 		case CIPSO_V4_TAG_LOCAL:
 			/* This is a non-standard tag that we only allow for
 			 * local connections, so if the incoming interface is
-			 * not the loopback device drop the packet. Further,
-			 * there is no legitimate reason for setting this from
-			 * userspace so reject it if skb is NULL. */
-			if (skb == NULL || !(skb->dev->flags & IFF_LOOPBACK)) {
+			 * not the loopback device drop the packet. */
+			if (!(skb->dev->flags & IFF_LOOPBACK)) {
 				err_offset = opt_iter;
 				goto validate_return_locked;
 			}
@@ -1860,11 +1810,6 @@ static int cipso_v4_genopt(unsigned char *buf, u32 buf_len,
 	return CIPSO_V4_HDR_LEN + ret_val;
 }
 
-static void opt_kfree_rcu(struct rcu_head *head)
-{
-	kfree(container_of(head, struct ip_options_rcu, rcu));
-}
-
 /**
  * cipso_v4_sock_setattr - Add a CIPSO option to a socket
  * @sk: the socket
@@ -1887,7 +1832,7 @@ int cipso_v4_sock_setattr(struct sock *sk,
 	unsigned char *buf = NULL;
 	u32 buf_len;
 	u32 opt_len;
-	struct ip_options_rcu *old, *opt = NULL;
+	struct ip_options *opt = NULL;
 	struct inet_sock *sk_inet;
 	struct inet_connection_sock *sk_conn;
 
@@ -1923,25 +1868,22 @@ int cipso_v4_sock_setattr(struct sock *sk,
 		ret_val = -ENOMEM;
 		goto socket_setattr_failure;
 	}
-	memcpy(opt->opt.__data, buf, buf_len);
-	opt->opt.optlen = opt_len;
-	opt->opt.cipso = sizeof(struct iphdr);
+	memcpy(opt->__data, buf, buf_len);
+	opt->optlen = opt_len;
+	opt->cipso = sizeof(struct iphdr);
 	kfree(buf);
 	buf = NULL;
 
 	sk_inet = inet_sk(sk);
-
-	old = sk_inet->inet_opt;
 	if (sk_inet->is_icsk) {
 		sk_conn = inet_csk(sk);
-		if (old)
-			sk_conn->icsk_ext_hdr_len -= old->opt.optlen;
-		sk_conn->icsk_ext_hdr_len += opt->opt.optlen;
+		if (sk_inet->opt)
+			sk_conn->icsk_ext_hdr_len -= sk_inet->opt->optlen;
+		sk_conn->icsk_ext_hdr_len += opt->optlen;
 		sk_conn->icsk_sync_mss(sk, sk_conn->icsk_pmtu_cookie);
 	}
-	rcu_assign_pointer(sk_inet->inet_opt, opt);
-	if (old)
-		call_rcu(&old->rcu, opt_kfree_rcu);
+	opt = xchg(&sk_inet->opt, opt);
+	kfree(opt);
 
 	return 0;
 
@@ -1949,139 +1891,6 @@ socket_setattr_failure:
 	kfree(buf);
 	kfree(opt);
 	return ret_val;
-}
-
-/**
- * cipso_v4_req_setattr - Add a CIPSO option to a connection request socket
- * @req: the connection request socket
- * @doi_def: the CIPSO DOI to use
- * @secattr: the specific security attributes of the socket
- *
- * Description:
- * Set the CIPSO option on the given socket using the DOI definition and
- * security attributes passed to the function.  Returns zero on success and
- * negative values on failure.
- *
- */
-int cipso_v4_req_setattr(struct request_sock *req,
-			 const struct cipso_v4_doi *doi_def,
-			 const struct netlbl_lsm_secattr *secattr)
-{
-	int ret_val = -EPERM;
-	unsigned char *buf = NULL;
-	u32 buf_len;
-	u32 opt_len;
-	struct ip_options_rcu *opt = NULL;
-	struct inet_request_sock *req_inet;
-
-	/* We allocate the maximum CIPSO option size here so we are probably
-	 * being a little wasteful, but it makes our life _much_ easier later
-	 * on and after all we are only talking about 40 bytes. */
-	buf_len = CIPSO_V4_OPT_LEN_MAX;
-	buf = kmalloc(buf_len, GFP_ATOMIC);
-	if (buf == NULL) {
-		ret_val = -ENOMEM;
-		goto req_setattr_failure;
-	}
-
-	ret_val = cipso_v4_genopt(buf, buf_len, doi_def, secattr);
-	if (ret_val < 0)
-		goto req_setattr_failure;
-	buf_len = ret_val;
-
-	/* We can't use ip_options_get() directly because it makes a call to
-	 * ip_options_get_alloc() which allocates memory with GFP_KERNEL and
-	 * we won't always have CAP_NET_RAW even though we _always_ want to
-	 * set the IPOPT_CIPSO option. */
-	opt_len = (buf_len + 3) & ~3;
-	opt = kzalloc(sizeof(*opt) + opt_len, GFP_ATOMIC);
-	if (opt == NULL) {
-		ret_val = -ENOMEM;
-		goto req_setattr_failure;
-	}
-	memcpy(opt->opt.__data, buf, buf_len);
-	opt->opt.optlen = opt_len;
-	opt->opt.cipso = sizeof(struct iphdr);
-	kfree(buf);
-	buf = NULL;
-
-	req_inet = inet_rsk(req);
-	opt = xchg(&req_inet->opt, opt);
-	if (opt)
-		call_rcu(&opt->rcu, opt_kfree_rcu);
-
-	return 0;
-
-req_setattr_failure:
-	kfree(buf);
-	kfree(opt);
-	return ret_val;
-}
-
-/**
- * cipso_v4_delopt - Delete the CIPSO option from a set of IP options
- * @opt_ptr: IP option pointer
- *
- * Description:
- * Deletes the CIPSO IP option from a set of IP options and makes the necessary
- * adjustments to the IP option structure.  Returns zero on success, negative
- * values on failure.
- *
- */
-int cipso_v4_delopt(struct ip_options_rcu **opt_ptr)
-{
-	int hdr_delta = 0;
-	struct ip_options_rcu *opt = *opt_ptr;
-
-	if (opt->opt.srr || opt->opt.rr || opt->opt.ts || opt->opt.router_alert) {
-		u8 cipso_len;
-		u8 cipso_off;
-		unsigned char *cipso_ptr;
-		int iter;
-		int optlen_new;
-
-		cipso_off = opt->opt.cipso - sizeof(struct iphdr);
-		cipso_ptr = &opt->opt.__data[cipso_off];
-		cipso_len = cipso_ptr[1];
-
-		if (opt->opt.srr > opt->opt.cipso)
-			opt->opt.srr -= cipso_len;
-		if (opt->opt.rr > opt->opt.cipso)
-			opt->opt.rr -= cipso_len;
-		if (opt->opt.ts > opt->opt.cipso)
-			opt->opt.ts -= cipso_len;
-		if (opt->opt.router_alert > opt->opt.cipso)
-			opt->opt.router_alert -= cipso_len;
-		opt->opt.cipso = 0;
-
-		memmove(cipso_ptr, cipso_ptr + cipso_len,
-			opt->opt.optlen - cipso_off - cipso_len);
-
-		/* determining the new total option length is tricky because of
-		 * the padding necessary, the only thing i can think to do at
-		 * this point is walk the options one-by-one, skipping the
-		 * padding at the end to determine the actual option size and
-		 * from there we can determine the new total option length */
-		iter = 0;
-		optlen_new = 0;
-		while (iter < opt->opt.optlen)
-			if (opt->opt.__data[iter] != IPOPT_NOP) {
-				iter += opt->opt.__data[iter + 1];
-				optlen_new = iter;
-			} else
-				iter++;
-		hdr_delta = opt->opt.optlen;
-		opt->opt.optlen = (optlen_new + 3) & ~3;
-		hdr_delta -= opt->opt.optlen;
-	} else {
-		/* only the cipso option was present on the socket so we can
-		 * remove the entire option struct */
-		*opt_ptr = NULL;
-		hdr_delta = opt->opt.optlen;
-		call_rcu(&opt->rcu, opt_kfree_rcu);
-	}
-
-	return hdr_delta;
 }
 
 /**
@@ -2094,42 +1903,68 @@ int cipso_v4_delopt(struct ip_options_rcu **opt_ptr)
  */
 void cipso_v4_sock_delattr(struct sock *sk)
 {
-	int hdr_delta;
-	struct ip_options_rcu *opt;
+	u8 hdr_delta;
+	struct ip_options *opt;
 	struct inet_sock *sk_inet;
 
 	sk_inet = inet_sk(sk);
-	opt = sk_inet->inet_opt;
-	if (opt == NULL || opt->opt.cipso == 0)
+	opt = sk_inet->opt;
+	if (opt == NULL || opt->cipso == 0)
 		return;
 
-	hdr_delta = cipso_v4_delopt(&sk_inet->inet_opt);
+	if (opt->srr || opt->rr || opt->ts || opt->router_alert) {
+		u8 cipso_len;
+		u8 cipso_off;
+		unsigned char *cipso_ptr;
+		int iter;
+		int optlen_new;
+
+		cipso_off = opt->cipso - sizeof(struct iphdr);
+		cipso_ptr = &opt->__data[cipso_off];
+		cipso_len = cipso_ptr[1];
+
+		if (opt->srr > opt->cipso)
+			opt->srr -= cipso_len;
+		if (opt->rr > opt->cipso)
+			opt->rr -= cipso_len;
+		if (opt->ts > opt->cipso)
+			opt->ts -= cipso_len;
+		if (opt->router_alert > opt->cipso)
+			opt->router_alert -= cipso_len;
+		opt->cipso = 0;
+
+		memmove(cipso_ptr, cipso_ptr + cipso_len,
+			opt->optlen - cipso_off - cipso_len);
+
+		/* determining the new total option length is tricky because of
+		 * the padding necessary, the only thing i can think to do at
+		 * this point is walk the options one-by-one, skipping the
+		 * padding at the end to determine the actual option size and
+		 * from there we can determine the new total option length */
+		iter = 0;
+		optlen_new = 0;
+		while (iter < opt->optlen)
+			if (opt->__data[iter] != IPOPT_NOP) {
+				iter += opt->__data[iter + 1];
+				optlen_new = iter;
+			} else
+				iter++;
+		hdr_delta = opt->optlen;
+		opt->optlen = (optlen_new + 3) & ~3;
+		hdr_delta -= opt->optlen;
+	} else {
+		/* only the cipso option was present on the socket so we can
+		 * remove the entire option struct */
+		sk_inet->opt = NULL;
+		hdr_delta = opt->optlen;
+		kfree(opt);
+	}
+
 	if (sk_inet->is_icsk && hdr_delta > 0) {
 		struct inet_connection_sock *sk_conn = inet_csk(sk);
 		sk_conn->icsk_ext_hdr_len -= hdr_delta;
 		sk_conn->icsk_sync_mss(sk, sk_conn->icsk_pmtu_cookie);
 	}
-}
-
-/**
- * cipso_v4_req_delattr - Delete the CIPSO option from a request socket
- * @reg: the request socket
- *
- * Description:
- * Removes the CIPSO option from a request socket, if present.
- *
- */
-void cipso_v4_req_delattr(struct request_sock *req)
-{
-	struct ip_options_rcu *opt;
-	struct inet_request_sock *req_inet;
-
-	req_inet = inet_rsk(req);
-	opt = req_inet->opt;
-	if (opt == NULL || opt->opt.cipso == 0)
-		return;
-
-	cipso_v4_delopt(&req_inet->opt);
 }
 
 /**
@@ -2196,18 +2031,14 @@ getattr_return:
  */
 int cipso_v4_sock_getattr(struct sock *sk, struct netlbl_lsm_secattr *secattr)
 {
-	struct ip_options_rcu *opt;
-	int res = -ENOMSG;
+	struct ip_options *opt;
 
-	rcu_read_lock();
-	opt = rcu_dereference(inet_sk(sk)->inet_opt);
-	if (opt && opt->opt.cipso)
-		res = cipso_v4_getattr(opt->opt.__data +
-						opt->opt.cipso -
-						sizeof(struct iphdr),
-				       secattr);
-	rcu_read_unlock();
-	return res;
+	opt = inet_sk(sk)->opt;
+	if (opt == NULL || opt->cipso == 0)
+		return -ENOMSG;
+
+	return cipso_v4_getattr(opt->__data + opt->cipso - sizeof(struct iphdr),
+				secattr);
 }
 
 /**

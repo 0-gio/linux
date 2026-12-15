@@ -35,7 +35,12 @@
 #include <asm/irq.h>
 #include <asm/time.h>
 #include <asm/mach_avm.h>
+
+#if defined(CONFIG_FUSIV_VX180)
 #include <vx180.h>
+#elif defined(CONFIG_FUSIV_VX185)
+#include <vx185.h>
+#endif
 
 #ifdef CONFIG_AVM_POWERMETER
 #include <linux/avm_power.h>
@@ -57,11 +62,6 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int __init ikan_clk_switch_init(void);
-static unsigned int ikan_get_mips_clock(void);
-static unsigned int ikan_get_usb_clock(void);
-static unsigned int ikan_get_ephy_clock(void);
-static unsigned int ikan_get_pci_clock(void);
-static unsigned int ikan_get_tdm_clock(void);
 static inline unsigned int ikan_norm_clock(unsigned int clk, int flag);
 unsigned int ikan_get_clock(enum _avm_clock_id clock_id);
 
@@ -258,6 +258,7 @@ static unsigned int ikan_compute_clock(unsigned int xtal, unsigned int pre_div, 
     return clk;
 }
 
+#if defined(CONFIG_FUSIV_VX180)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ikan_get_clock(enum _avm_clock_id clock_id) {
@@ -391,6 +392,76 @@ unsigned int ikan_get_clock(enum _avm_clock_id clock_id) {
     DBG_TRC("ikan_get_clock: %s %u %cHz\n", ikan_name_clock_id(clock_id), ikan_norm_clock(clk, 0), ikan_norm_clock(clk, 1));
     return clk;
 }
+#elif defined(CONFIG_FUSIV_VX185)
+extern struct clock_values fusiv_718x_clks;
+unsigned int ikan_get_clock(enum _avm_clock_id clock_id) {
+    unsigned int clk = 0;
 
+    switch(clock_id) {
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        case avm_clock_id_21xx:
+            clk = (PLL_PD1_DSP_DIV128 * default_ikan_lan_xtal) / (PLL_PD2_DSP_PD1_DIV * PLL_PD2_DSP_PD2);
+            break;
+
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        case avm_clock_id_cpu:
+            clk = (PLL_PD1_GW_DIV128 * 1 * default_ikan_lan_xtal) / (PLL_PD2_HOST_PD1_DIV * PLL_PD2_HOST_PD2);
+            break;
+
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        case avm_clock_id_ephy:
+            clk = 125000000; /* fester Wert */
+            break;
+
+        case avm_clock_id_pci:
+            clk = 12000000;
+            break;
+
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        case avm_clock_id_system:
+            clk = (PLL_PD1_GW_DIV128 * default_ikan_lan_xtal) / (PLL_PD2_SYS_PD1_DIV * PLL_PD2_SYS_PD2 * 2);
+            break;
+
+        case avm_clock_id_ap:
+            clk = ikan_get_clock(avm_clock_id_system) * 2;
+            break;
+
+        case avm_clock_id_ddr:
+            // 2 * system clock
+            clk = 2 * (PLL_PD1_GW_DIV128 * default_ikan_lan_xtal) / (PLL_PD2_SYS_PD1_DIV * PLL_PD2_SYS_PD2 * 2);
+            break;
+
+        case avm_clock_id_bme:
+            clk = (PLL_PD1_BME_DIV128 * default_ikan_lan_xtal) / (PLL_PD2_BME_PD1_DIV * PLL_PD2_BME_PD2);
+            break;
+
+        case avm_clock_id_fd:
+            clk = (PLL_PD1_BME_DIV128 * default_ikan_lan_xtal) / (PLL_PD2_FD_PD1_DIV * PLL_PD2_FD_PD2);
+            break;
+
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        case avm_clock_id_usb:
+            clk = 12000000;
+            break;
+
+        case avm_clock_id_usb2:
+            clk = 48000000;
+            break;
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+
+        default:
+            PRINTK(KERN_ERR"ikan_get_clock: unknown id=%d\n", clock_id);
+            break;
+    }
+    DBG_TRC("ikan_get_clock: %s %u %cHz\n", ikan_name_clock_id(clock_id), ikan_norm_clock(clk, 0), ikan_norm_clock(clk, 1));
+    return clk;
+}
+#endif
 EXPORT_SYMBOL(ikan_get_clock);
 

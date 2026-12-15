@@ -49,8 +49,16 @@
 #include <asm/mipsregs.h>
 #include <asm/system.h>
 #include <ikan6850.h>
+#include <asm/traps.h>
+#include <asm/cacheflush.h>
 
 #include <linux/kernel_stat.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+#if defined(CONFIG_AVM_POWER) 
+#include <linux/avm_power.h>
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 #undef DEBUG_IRQ
 #ifdef DEBUG_IRQ
@@ -73,8 +81,8 @@
 static unsigned char ikan6850_prio[38] = {
         0,      /* DMA = 0 */
         0,      /* ARB1 */
-        0,      /* SCU */
-        1,      /* MIPS_TIMER */
+        6,      /* SCU */
+        PERIODIC_TIMER_INT_PRIORITY,	/* MIPS_TIMER */
         0,      /* GPIO2 */
         3,      /* DBUSA_ARB  */
         2,      /* UART1 = 6 */
@@ -88,7 +96,7 @@ static unsigned char ikan6850_prio[38] = {
         3,      /* GIGE1 */
         0,      /* VDSP_IDMA2 = 15 */
         0,      /* VDSP_IDMA1 */
-        3,      /* DSP0_FL0 */
+        4,      /* DSP0_FL0 */
 #if defined(CONFIG_FUSIV_DSP_BASED_VOICE_V1_ARCH) && CONFIG_FUSIV_DSP_BASED_VOICE_V1_ARCH
         0,      /* DSP0_FL1 */
 #else
@@ -127,7 +135,6 @@ extern void breakpoint(void);
 
 extern void set_debug_traps(void);
 extern irq_cpustat_t irq_stat [NR_CPUS];
-// extern asmlinkage void adi_6843_irq(void);
 unsigned int local_bh_count[NR_CPUS];
 unsigned int local_irq_count[NR_CPUS];
 
@@ -141,6 +148,19 @@ static inline void mask_irq(unsigned int irq_nr);
 static inline void mask_ack_irq(unsigned int irq_nr);
 static inline void unmask_irq(unsigned int irq_nr);
 static inline void eoi_irq(unsigned int irq_nr);
+
+void fusiv_set_irq_prio(unsigned int irq_nr, unsigned int prio) {
+    if(irq_nr >= sizeof(ikan6850_prio) / sizeof(ikan6850_prio[0])) 
+        return;
+    ikan6850_prio[irq_nr] = prio;
+    /*--- irq is disabled ---*/
+    if((ipc->cpe_prio[irq_nr >> 2] & (0xff << ((irq_nr & 0x3) * 8))) != (0xff << ((irq_nr & 0x3) * 8)))
+        return;
+    /*--- change prio of enabled irq ---*/
+	ipc->cpe_prio[irq_nr >> 2] &= ~(0xff << ((irq_nr & 0x3) * 8));
+	ipc->cpe_prio[irq_nr >> 2] |= (ikan6850_prio[irq_nr] << 
+					((irq_nr & 0x3) * 8));
+}
 
 static inline void local_enable_irq(unsigned int irq_nr)
 {
@@ -165,30 +185,35 @@ static inline void ack_irq(unsigned int irq_nr)
 	   nothing to do when kernel calls this . */
 	//local_disable_irq(irq_nr);
 }
+
 static inline void mask_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void mask_ack_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void unmask_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void eoi_irq(unsigned int irq_nr)
 {
         /* We have already done it from our dispatcher code so
            nothing to do when kernel calls this . */
         //local_disable_irq(irq_nr);
 }
+
 static inline void end_irq(unsigned int irq_nr)
 {
 	if (!(irq_desc[irq_nr].status & (IRQ_DISABLED|IRQ_INPROGRESS)))
@@ -207,26 +232,28 @@ static void shutdown_irq(unsigned int irq_nr)
 	return;
 }
 
-
-static struct hw_interrupt_type adi_6843 = {
-	"ADI fusiv",
-	startup_irq,
-	shutdown_irq,
-	local_enable_irq,
-	local_disable_irq,
-	ack_irq,
-        mask_irq,
-        mask_ack_irq,
-        unmask_irq,
-        eoi_irq,
-	end_irq,
-	NULL
+static struct hw_interrupt_type vx180_ipc = {
+	.name     = "ADI fusiv",
+	.startup  = startup_irq,
+	.shutdown = shutdown_irq,
+	.enable   = local_enable_irq,
+	.disable  = local_disable_irq,
+	.ack      = ack_irq,
+    .mask     = mask_irq,
+    .mask_ack = mask_ack_irq,
+    .unmask   = unmask_irq,
+    .eoi      = eoi_irq,
+	.end      = end_irq,
+	.set_affinity = NULL,
+	.retrigger    = NULL,
+	.set_type     = NULL,
+	.set_wake     = NULL,
 };
 
-void adi_6843_dispatch_irq(int prio, struct pt_regs *regs)
+static spinlock_t irq_spinlock;
+
+void fusiv_dispatch_irq(int prio, struct pt_regs *regs)
 {
-	/* This is over lovely dispatcher, which gets called from 
-	   Interrupt specific code */
 
 	/* Let us put some memory rather then few clocks. Memory is always 
 	   cheaper then CPU time . */
@@ -237,91 +264,118 @@ void adi_6843_dispatch_irq(int prio, struct pt_regs *regs)
 	unsigned char IRQSet2[32];
 	unsigned long stat;
 	int irq;
+    /*--- unsigned long flags; ---*/
+
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_end();
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_enter_irqcontext((unsigned int)regs->cp0_epc);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+
+	/* 
+	 * Check if the interrupt line is owned by the periodic timer.
+	 * We dont expect this line to be shared.
+	 */
+	if (prio == PERIODIC_TIMER_INT_PRIORITY) {
+		local_disable_irq(MIPS_TIMER_INT);
+		do_IRQ(MIPS_TIMER_INT);
+		return;
+	}
+
+	/* Process interrupts on other interrupt lines */
 	stat = ipc->cpe_stat[prio].l;
-	if(likely(stat != 0))
-        {
-	  /* Very first thing to check if there is some thing to do */
-	  while (stat) 
-	  {
-	 	irq = ffs(stat) - 1;
-		stat &= ~(1 << irq);
-		IRQSet1[IRQCnt1++] = irq;
-          }
+	if(likely(stat != 0)) {
+	/* Very first thing to check if there is some thing to do */
+        while (stat) {
+            irq = ffs(stat) - 1;
+            stat &= ~(1 << irq);
+            if(irq == DSP0_FL0_INT) {
+                /*--- exklusive sofortige Behandlung von pcmlink: ---*/
+                /*--- spin_lock_irqsave(&irq_spinlock, flags); ---*/
+                do_IRQ(irq);
+                /*--- spin_unlock_irqrestore(&irq_spinlock, flags); ---*/
+            } else {
+                IRQSet1[IRQCnt1++] = irq;
+            }
         }
+    }
 	stat = ipc->cpe_stat[prio].h;
-        if(likely(stat != 0))
-        {
-          /* Very first thing to check if there is some thing to do */
-          while (stat)
-          {
-                irq = ffs(stat) - 1;
-                stat &= ~(1 << irq);
-                IRQSet2[IRQCnt2++] = irq + 32;
-          }
+    if(likely(stat != 0)) {
+        /* Very first thing to check if there is some thing to do */
+        while (stat) {
+            irq = ffs(stat) - 1;
+            stat &= ~(1 << irq);
+            IRQSet2[IRQCnt2++] = irq + 32;
         }
-        
-	  /* 
-	     We should not call do_IRQ before we acknowldege the 
-             Interupt Controller , one or more IRQ handler may not 
-             have SA_INTERRUPT bit set and kernel will enable the 
-             interrupts (which was set by processor ), which will 
-             again drag some body here . 
-	  */
-
-	  /* Let us acknowldege Interupt Controller that we got the message */
-	  for(i = 0; i<IRQCnt1; i++)
-  	  {
-            local_disable_irq(IRQSet1[i]);
-          }
-
-	  /* Let us acknowldege Interupt Controller that we got the message */
-	  for(i = 0; i<IRQCnt2; i++)
-  	  {
-            local_disable_irq(IRQSet2[i]);
-          }
-	
-	  /* 
-	     Now we are safe to enable the interrupts becauase we have 
-	     told Interupt Controller that we are all set to go. 
-          */
-	  for(i = 0; i<IRQCnt1; i++)
-          {
-	    do_IRQ(IRQSet1[i]);
-	  }
-
-	  /* 
-             Now we are safe to enable the interrupts becauase we have 
-	     told Interupt Controller that we are all set to go. 
-          */
-	  for(i = 0; i<IRQCnt2; i++)
-          {
-	    do_IRQ(IRQSet2[i]);
-	  }
+    }
+    /* 
+     We should not call do_IRQ before we acknowldege the 
+         Interupt Controller , one or more IRQ handler may not 
+         have SA_INTERRUPT bit set and kernel will enable the 
+         interrupts (which was set by processor ), which will 
+         again drag some body here . 
+    */
+    /* Let us acknowldege Interupt Controller that we got the message */
+    for(i = 0; i < IRQCnt1; i++) {
+        local_disable_irq(IRQSet1[i]);
+    }
+    /* Let us acknowldege Interupt Controller that we got the message */
+    for(i = 0; i < IRQCnt2; i++) {
+        local_disable_irq(IRQSet2[i]);
+    }
+    /* 
+     Now we are safe to enable the interrupts becauase we have 
+     told Interupt Controller that we are all set to go. 
+      */
+    for(i = 0; i < IRQCnt1; i++) {
+        do_IRQ(IRQSet1[i]);
+    }
+    /* 
+         Now we are safe to enable the interrupts becauase we have 
+     told Interupt Controller that we are all set to go. 
+      */
+    for(i = 0; i < IRQCnt2; i++) {
+        do_IRQ(IRQSet2[i]);
+    }
 }
 
-void __init fusiv_init_IRQ(void)
+static void __init mips_nmi_setup(void)
 {
-	int i;
-	unsigned long cp0_status;
+	void *base;
+	extern char except_vec_nmi;
 
-	cp0_status = read_c0_status();
+	base = cpu_has_veic ?
+		(void *)(CAC_BASE + 0xa80) :
+		(void *)(CAC_BASE + 0x380);
+	memcpy(base, &except_vec_nmi, 0x80);
+    printk(KERN_ERR "[%s] setup NMI vector to base 0x%p\n", __FUNCTION__, base);
+	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
+}
+
+void __init fusiv_init_IRQ(void) {
+	int i;
+
+    spin_lock_init(&irq_spinlock);
 
 	/* Set all interrupt priorities to 0x1f so that they are not routed 
 	 * anywhere.
 	 */
+
 #if defined(CONFIG_FUSIV_VX200) && CONFIG_FUSIV_VX200
-	for (i = 0; i < 8; i++)
-	{
+	for (i = 0; i < 8; i++) {
 		ipc->cpe_prio[i] = 0x1f1f1f1f;
     }
 	ipc->ap_prio = 0x1f1f1f1f;
 #endif
+
 	for (i = 0; i < 10; i++)
 		ipc->cpe_prio[i] = 0x0f0f0f0f;
+
 	/* let us initialize all the IRQs Descriptors. */
 	for (i = 0; i <= ADI_6843_MAX_INTS; i++)
 	{
-		irq_desc[i].chip     = &adi_6843;
+		irq_desc[i].chip    = &vx180_ipc;
 		irq_desc[i].status	= IRQ_DISABLED;
 		irq_desc[i].action	= 0;
 		irq_desc[i].depth	= 1;
@@ -339,5 +393,24 @@ void __init fusiv_init_IRQ(void)
 	breakpoint();
 #endif
 	
+	board_nmi_handler_setup = mips_nmi_setup;
 	
+}
+
+void unmask_mips_timer_irq(unsigned int irq)
+{
+    if(irq == MIPS_TIMER_INT){
+        local_enable_irq(irq);
+    } else {
+        printk(KERN_ERR "[%s] ignoring request, irq %d != MIPS_TIMER_INT\n", __func__, irq);
+    }
+}
+
+void mask_mips_timer_irq(unsigned int irq)
+{
+    if(irq == MIPS_TIMER_INT){
+        local_disable_irq(irq);
+    } else {
+        printk(KERN_ERR "[%s] ignoring request, irq %d != MIPS_TIMER_INT\n", __func__, irq);
+    }
 }

@@ -27,15 +27,8 @@ struct _infineon_irq_index {
     [INT_NUM_IM0_IRL8   ] = { .cpu_used = 1, .name = "MPS Global", .second = 0, .func = NULL, .cpu_mask = 2 },
     [INT_NUM_IM0_IRL9   ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM0_IRL10  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
-
-#if defined(CONFIG_SMP)
-    [INT_NUM_IM0_IRL11  ] = { .cpu_used = 1, .name = "USB0-soft", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM0_IRL12  ] = { .cpu_used = 1, .name = "USB1-soft", .second = 0, .func = NULL, .cpu_mask = 3 },
-#else    
     [INT_NUM_IM0_IRL11  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM0_IRL12  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
-#endif
-
     [INT_NUM_IM0_IRL13  ] = { .cpu_used = 1, .name = "DMA FCC", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL14  ] = { .cpu_used = 1, .name = "SPI Rx", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL15  ] = { .cpu_used = 1, .name = "SPI Tx", .second = 0, .func = NULL, .cpu_mask = 3 },
@@ -63,7 +56,7 @@ struct _infineon_irq_index {
     [INT_NUM_IM1_IRL5   ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM1_IRL6   ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM1_IRL7   ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
-    [INT_NUM_IM1_IRL8   ] = { .cpu_used = 2, .name = "PCMLINK_SMP", .second = 0, .func = NULL, .cpu_mask = 2 },
+    [INT_NUM_IM1_IRL8   ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM1_IRL9   ] = { .cpu_used = 1, .name = "MPS Status 0", .second = 1, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL10  ] = { .cpu_used = 1, .name = "MPS Status 1", .second = 1, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL11  ] = { .cpu_used = 1, .name = "MPS Status 2", .second = 1, .func = NULL, .cpu_mask = 3 },
@@ -74,8 +67,8 @@ struct _infineon_irq_index {
     [INT_NUM_IM1_IRL16  ] = { .cpu_used = 1, .name = "GETH Switch", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL17  ] = { .cpu_used = 1, .name = "PCI", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL18  ] = { .cpu_used = 1, .name = "PCI Power change", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM1_IRL19  ] = { .cpu_used = 2, .name = "PCM Tx", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM1_IRL20  ] = { .cpu_used = 2, .name = "PCM Rx", .second = 0, .func = NULL, .cpu_mask = 2 },
+    [INT_NUM_IM1_IRL19  ] = { .cpu_used = 1, .name = "PCM Tx", .second = 0, .func = NULL, .cpu_mask = 3 },
+    [INT_NUM_IM1_IRL20  ] = { .cpu_used = 1, .name = "PCM Rx", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL21  ] = { .cpu_used = 1, .name = "DSL Dying Gasp", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL22  ] = { .cpu_used = 1, .name = "USB0", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL23  ] = { .cpu_used = 1, .name = "Digital frontend mailbox", .second = 0, .func = NULL, .cpu_mask = 3 },
@@ -133,7 +126,7 @@ struct _infineon_irq_index {
     [INT_NUM_IM3_IRL11  ] = { .cpu_used = 1, .name = "ASC1 Autobaud start", .second = 0, .func = NULL, .cpu_mask = 1 },
     [INT_NUM_IM3_IRL12  ] = { .cpu_used = 1, .name = "ASC1 Autobaud detect", .second = 0, .func = NULL, .cpu_mask = 1 },
     [INT_NUM_IM3_IRL13  ] = { .cpu_used = 1, .name = "ASC1 Software flow control", .second = 0, .func = NULL, .cpu_mask = 1 },
-    [INT_NUM_IM3_IRL14  ] = { .cpu_used = 0, .name = "PCMLINK_OLD", .second = 0, .func = NULL, .cpu_mask = 0 },
+    [INT_NUM_IM3_IRL14  ] = { .cpu_used = 0, .name = "PCMLINK", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM3_IRL15  ] = { .cpu_used = 1, .name = "Over voltage", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM3_IRL16  ] = { .cpu_used = 1, .name = "PCIe L3 ind", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM3_IRL17  ] = { .cpu_used = 1, .name = "GPHY1", .second = 0, .func = NULL, .cpu_mask = 3 },
@@ -163,7 +156,7 @@ struct _infineon_irq_index {
     [INT_NUM_IM4_IRL9   ] = { .cpu_used = 1, .name = "PCIe B", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM4_IRL10  ] = { .cpu_used = 1, .name = "PCIe C", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM4_IRL11  ] = { .cpu_used = 1, .name = "PCIe D", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM4_IRL12  ] = { .cpu_used = 1, .name = "PCMLINK", .second = 0, .func = NULL, .cpu_mask = 1 },
+    [INT_NUM_IM4_IRL12  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM4_IRL13  ] = { .cpu_used = 0, .name = "", .second = 0, .func = NULL, .cpu_mask = 0 },
     [INT_NUM_IM4_IRL14  ] = { .cpu_used = 1, .name = "MPS Status 0", .second = 0, .func = NULL, .cpu_mask = 1 },
     [INT_NUM_IM4_IRL15  ] = { .cpu_used = 1, .name = "MPS Status 1", .second = 0, .func = NULL, .cpu_mask = 1 },

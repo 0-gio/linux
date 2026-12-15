@@ -63,8 +63,6 @@
 #define TIMER3A                         TIMER(3, 0)
 #define TIMER3B                         TIMER(3, 1)
 
-#define FIRST_TIMER			TIMER1A
-
 /*
  *  Flag of Timer/Counter
  *  These flags specify the way in which timer is configured.
@@ -94,36 +92,15 @@
 #define TIMER_FLAG_NO_HANDLE            0x0000
 #if defined(__KERNEL__)
     #define TIMER_FLAG_CALLBACK_IN_IRQ  0x0100
-    #define TIMER_FLAG_CALLBACK_IN_HB	 0x0200
-    #define TIMER_FLAG_YIELD_MODE   	 0x0400
-    #define TIMER_FLAG_MASK_HANDLE(x)	(x & 0x0700)
 #endif  //  defined(__KERNEL__)
 #define TIMER_FLAG_SIGNAL               0x0300
 /*  Internal clock source or external clock source  */
 #define TIMER_FLAG_INT_SRC              0x0000
 #define TIMER_FLAG_EXT_SRC              0x1000
 
-#define IFX_GPTU_VER_MAJOR              2
-#define IFX_GPTU_VER_MID                0
-#define IFX_GPTU_VER_MINOR              1
-
-/*
- *  GPTU Register Mapping
- */
-#define IFXMIPS_GPTU			(KSEG1 + 0x1E100A00)
-#define IFXMIPS_GPTU_IRNEN		((volatile u32 *)(IFXMIPS_GPTU + 0x00F4))
-#define IFXMIPS_GPTU_IRNICR		((volatile u32 *)(IFXMIPS_GPTU + 0x00F8))
-#define IFXMIPS_GPTU_IRNCR		((volatile u32 *)(IFXMIPS_GPTU + 0x00FC))
-
-/*
- *  Control Register of Timer/Counter nX
- *    n is the index of block (1 based index)
- *    X is either A or B
- */
-#define IFXMIPS_GPTU_CON(n, X)          ((volatile u32 *)(IFXMIPS_GPTU + 0x0010 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
-#define IFXMIPS_GPTU_RUN(n, X)          ((volatile u32 *)(IFXMIPS_GPTU + 0x0018 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
-#define IFXMIPS_GPTU_RELOAD(n, X)       ((volatile u32 *)(IFXMIPS_GPTU + 0x0020 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
-#define IFXMIPS_GPTU_COUNT(n, X)        ((volatile u32 *)(IFXMIPS_GPTU + 0x0028 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
+#define IFX_GPTU_VER_MAJOR              0
+#define IFX_GPTU_VER_MID                1
+#define IFX_GPTU_VER_MINOR              6
 
 /*!
   \addtogroup IFX_GPTU_STRUCT
@@ -258,8 +235,5 @@ extern u32 ifx_gptu_divider_cal(unsigned long);
 extern int ifx_gptu_timer_set(unsigned int, unsigned int, int, int, unsigned int, unsigned long, unsigned long);
 extern int ifx_gptu_counter_set(unsigned int timer, unsigned int flag,
 	u32 reload, unsigned long arg1, unsigned long arg2);
-
-extern unsigned int ifx_gptu_timer_yield_ack( unsigned int timer, unsigned int reload_random_percent);
-extern void ifx_gptu_timer_yield_set_reload(unsigned int timer, unsigned int reload_val, unsigned int restart_timer);
 
 #endif /* IFX_GPTU_H */

@@ -32,7 +32,6 @@
 #include <linux/zugriff.h>
 #include <linux/spinlock.h>
 #include <asm/pgtable.h>	/* MODULE_START */
-#include <linux/avm_kernel_config.h>
 
 #define CONFIG_INSMOD_KSEG0 1
 
@@ -47,6 +46,7 @@ static struct mips_hi16 *mips_hi16_list;
 static LIST_HEAD(dbe_list);
 static DEFINE_SPINLOCK(dbe_lock);
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _module_alloc_size_list {
@@ -59,28 +59,6 @@ struct _module_alloc_size_list {
 
 unsigned long module_alloc_size_list_base;
 unsigned int module_alloc_size_list_size;
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr) {
-    unsigned int i;
-    unsigned int len;
-    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
-        if(module_alloc_size_list[i].alloc == 0)
-            continue;
-        if(addr < module_alloc_size_list[i].addr)
-            continue;
-        if(addr > module_alloc_size_list[i].size + module_alloc_size_list[i].addr)
-            continue;
-        len = snprintf(buff, end - buff, "0x%08lx (%s + 0x%lx)   [%s]", addr, 
-                    module_alloc_size_list[i].name,
-                    addr - module_alloc_size_list[i].addr,
-                    module_alloc_size_list[i].name);
-        return buff + len;
-    }
-    len = snprintf(buff, end - buff, "0x%08lx", addr);
-    return buff + len;
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -100,30 +78,6 @@ void module_alloc_size_list_free(unsigned long addr) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE)
-int module_alloc_check_pointer(unsigned long addr, char **name) {
-    unsigned int i;
-    *name = NULL;
-    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
-        if(module_alloc_size_list[i].addr > addr) {
-            continue;
-        }
-        if(module_alloc_size_list[i].addr + module_alloc_size_list[i].size <= addr) {
-            continue;
-        }
-        if(module_alloc_size_list[i].alloc == 1) {
-            return 0;
-        }
-        *name = module_alloc_size_list[i].name;
-        return -1;
-    }
-    /*--- printk(KERN_ERR "[module-alloc-by-name] pointer 0x%lx isn't in kseg0-module-list\n", addr); ---*/
-    return 1;
-}
-#endif /*--- #if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE) ---*/
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 char *module_load_black_list[] = { 
     /*--- "pcmlink", "isdn_fbox_fon5", "capi_codec", "usbcore", "ifxusb_host", NULL ---*/
     NULL
@@ -134,9 +88,6 @@ char *module_load_black_list[] = {
 unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum _module_alloc_type_ type) {
     unsigned int i;
     char **p;
-
-    if((module_alloc_size_list_size == 0) || (module_alloc_size_list_base == 0))
-        return 0L;
 
     /*--- printk(KERN_ERR "[module-alloc-by-name] module '%s' size 0x%lx type %s\n", name, size, type == module_alloc_type_core ? "core" : "init"); ---*/
     p = module_load_black_list;
@@ -188,31 +139,17 @@ unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum 
             return 0UL;
         }
         module_alloc_size_list[i].addr = module_alloc_size_list_base;
+        printk(KERN_ERR "[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s'\n", 
+            module_alloc_size_list[i].size, module_alloc_size_list[i].addr, module_alloc_size_list[i].name);
 
         module_alloc_size_list_size -= size;
         module_alloc_size_list_base += size;
         module_alloc_size_list[i].alloc = 1;
-
-        printk(KERN_ERR "[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s' (0x%x bytes left)\n", 
-            module_alloc_size_list[i].size, module_alloc_size_list[i].addr, module_alloc_size_list[i].name,
-            module_alloc_size_list_size 
-            );
-        if(kernel_modulmemory_config) {
-            struct _kernel_modulmemory_config *C = kernel_modulmemory_config;
-            while(C->name) {
-                if(!strcmp(C->name, module_alloc_size_list[i].name)) {
-                    printk(KERN_ERR "[module-alloc-by-name] 0x%lx bytes used, 0x%x bytes expected\n", 
-                        module_alloc_size_list[i].size, C->size);
-                    break;
-                }
-                C++;
-            }
-        }
     }
 
     /*--- segment groesse überprüfen ---*/
-    if(module_alloc_size_list[i].size < size) {
-        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes < 0x%lx bytes (module '%s')\n", 
+    if(module_alloc_size_list[i].size != size) {
+        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes != 0x%lx bytes (module '%s')\n", 
             module_alloc_size_list[i].size, size, module_alloc_size_list[i].name);
 
         if(module_alloc_size_list[i].size < size) {
@@ -256,6 +193,8 @@ void module_free(struct module *mod, void *module_region) {
     return;
 }
 
+
+
 int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
 			      char *secstrings, struct module *mod)
 {
@@ -293,8 +232,7 @@ static int apply_r_mips_32_rela(struct module *me, u32 *location, Elf_Addr v)
 static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 {
 	if (v % 4) {
-		pr_err("module %s: dangerous R_MIPS_26 REL relocation\n",
-		       me->name);
+		printk(KERN_ERR "module %s: dangerous relocation\n", me->name);
 		return -ENOEXEC;
 	}
 
@@ -314,8 +252,7 @@ static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 static int apply_r_mips_26_rela(struct module *me, u32 *location, Elf_Addr v)
 {
 	if (v % 4) {
-		pr_err("module %s: dangerous R_MIPS_26 RELArelocation\n",
-		       me->name);
+		printk(KERN_ERR "module %s: dangerous relocation\n", me->name);
 		return -ENOEXEC;
 	}
 
@@ -419,7 +356,7 @@ static int apply_r_mips_lo16_rel(struct module *me, u32 *location, Elf_Addr v)
 	return 0;
 
 out_danger:
-	pr_err("module %s: dangerous R_MIPS_LO16 REL relocation\n", me->name);
+	printk(KERN_ERR "module %s: dangerous " "relocation\n", me->name);
 
 	return -ENOEXEC;
 }
@@ -498,7 +435,7 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		/* This is the symbol it is referring to */
 		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
 			+ ELF_MIPS_R_SYM(rel[i]);
-		if (IS_ERR_VALUE(sym->st_value)) {
+		if (!sym->st_value) {
 			/* Ignore unresolved weak symbol */
 			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
 				continue;
@@ -538,7 +475,7 @@ int apply_relocate_add(Elf_Shdr *sechdrs, const char *strtab,
 		/* This is the symbol it is referring to */
 		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
 			+ ELF_MIPS_R_SYM(rel[i]);
-		if (IS_ERR_VALUE(sym->st_value)) {
+		if (!sym->st_value) {
 			/* Ignore unresolved weak symbol */
 			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
 				continue;

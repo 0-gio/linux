@@ -26,28 +26,35 @@
  \ingroup IFX_PCIE  
  \brief header file for PCIe module register definition
 */
-
-#define PCIE_CFG_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.cfg_base) 
-#define PCIE_MEM_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.mem_base) 
-#define PCIE_IO_PORT_TO_BASE(X)       (g_pcie_port_defs[(X)].port_to_addr.io_base) 
-#define PCIE_MEM_PHY_PORT_TO_BASE(X)  (g_pcie_port_defs[(X)].port_to_addr.mem_phy_base) 
-#define PCIE_MEM_PHY_PORT_TO_END(X)   (g_pcie_port_defs[(X)].port_to_addr.mem_phy_end) 
-#define PCIE_IO_PHY_PORT_TO_BASE(X)   (g_pcie_port_defs[(X)].port_to_addr.io_phy_base) 
-#define PCIE_IO_PHY_PORT_TO_END(X)    (g_pcie_port_defs[(X)].port_to_addr.io_phy_end) 
-#define PCIE_APP_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.app_logic_base) 
-#define PCIE_RC_PORT_TO_BASE(X)       (g_pcie_port_defs[(X)].port_to_addr.rc_addr_base) 
-#define PCIE_PHY_PORT_TO_BASE(X)      (g_pcie_port_defs[(X)].port_to_addr.phy_base) 
+/* PCIe Address Mapping Base */
+#define PCIE_CFG_BASE           (KSEG1 + 0x1D000000)
+#define PCIE_CFG_PHY_BASE        0x1D000000
+#define PCIE_CFG_SIZE           (8 * 1024 * 1024)
+#define PCIE_MEM_BASE           (KSEG1 + 0x1C000000)
+#define PCIE_MEM_PHY_BASE        0x1C000000
+#define PCIE_MEM_SIZE           (16 * 1024 * 1024)
+#define PCIE_MEM_PHY_END        (PCIE_MEM_PHY_BASE + PCIE_MEM_SIZE - 1)
+#define PCIE_IO_BASE            (KSEG1+0x1D800000)
+#define PCIE_IO_PHY_BASE         0x1D800000
+#define PCIE_IO_SIZE            (1 * 1024 * 1024)
+#define PCIE_IO_PHY_END         (PCIE_IO_PHY_BASE + PCIE_IO_SIZE - 1)
+#define PCIE_RC_CFG_BASE        (KSEG1 + 0x1D900000)
+#define PCIE_APP_LOGIC_REG      (KSEG1 + 0x1E100900)
+#define PCIE_MSI_PHY_BASE        0x1F600000
+#define PCIE_PDI_BASE           (KSEG1 + 0x1F106800)
+#define PCIE_PDI_PHY_BASE        0x1F106800
+#define PCIE_PDI_SIZE            0x400
 
 /* PCIe Application Logic Register */
 /* RC Core Control Register */
-#define PCIE_RC_CCR(X)                      (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x10)
+#define PCIE_RC_CCR                         (volatile u32*)(PCIE_APP_LOGIC_REG + 0x10)
 /* This should be enabled after initializing configuratin registers
  * Also should check link status retraining bit
  */
 #define PCIE_RC_CCR_LTSSM_ENABLE             0x00000001    /* Enable LTSSM to continue link establishment */
 
 /* RC Core Debug Register */
-#define PCIE_RC_DR(X)                       (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x14)
+#define PCIE_RC_DR                          (volatile u32*)(PCIE_APP_LOGIC_REG + 0x14)
 #define PCIE_RC_DR_DLL_UP                    0x00000001  /* Data Link Layer Up */
 #define PCIE_RC_DR_CURRENT_POWER_STATE       0x0000000E  /* Current Power State */
 #define PCIE_RC_DR_CURRENT_POWER_STATE_S     1
@@ -71,11 +78,11 @@ enum {
 };
 
 /* PHY Link Status Register */
-#define PCIE_PHY_SR(X)                      (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x18)
+#define PCIE_PHY_SR                         (volatile u32*)(PCIE_APP_LOGIC_REG + 0x18)
 #define PCIE_PHY_SR_PHY_LINK_UP              0x00000001   /* PHY Link Up/Down Indicator */
 
 /* Electromechanical Control Register */
-#define PCIE_EM_CR(X)                       (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x1C)
+#define PCIE_EM_CR                          (volatile u32*)(PCIE_APP_LOGIC_REG + 0x1C)
 #define PCIE_EM_CR_CARD_IS_PRESENT           0x00000001  /* Card Presence Detect State */
 #define PCIE_EM_CR_MRL_OPEN                  0x00000002  /* MRL Sensor State */
 #define PCIE_EM_CR_POWER_FAULT_SET           0x00000004  /* Power Fault Detected */
@@ -86,7 +93,7 @@ enum {
 #define PCIE_EM_CR_ATTENTION_BUTTON_SET      0x00000080  /* Attention Button Pressed */
 
 /* Interrupt Status Register */
-#define PCIE_IR_SR(X)                       (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x20)
+#define PCIE_IR_SR                          (volatile u32*)(PCIE_APP_LOGIC_REG + 0x20)
 #define PCIE_IR_SR_PME_CAUSE_MSI             0x00000002  /* MSI caused by PME */
 #define PCIE_IR_SR_HP_PME_WAKE_GEN           0x00000004  /* Hotplug PME Wake Generation */
 #define PCIE_IR_SR_HP_MSI                    0x00000008  /* Hotplug MSI */
@@ -98,25 +105,25 @@ enum {
 #define PCIE_IR_SR_AER_INT_MSG_NUM_S         27
 
 /* Message Control Register */
-#define PCIE_MSG_CR(X)                      (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x30)
+#define PCIE_MSG_CR                         (volatile u32*)(PCIE_APP_LOGIC_REG + 0x30)
 #define PCIE_MSG_CR_GEN_PME_TURN_OFF_MSG     0x00000001  /* Generate PME Turn Off Message */
 #define PCIE_MSG_CR_GEN_UNLOCK_MSG           0x00000002  /* Generate Unlock Message */
 
-#define PCIE_VDM_DR(X)                      (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x34)
+#define PCIE_VDM_DR                        (volatile u32*) (PCIE_APP_LOGIC_REG + 0x34)
 
 /* Vendor-Defined Message Requester ID Register */
-#define PCIE_VDM_RID(X)                     (PCIE_APP_PORT_TO_BASE (X) + 0x38)
+#define PCIE_VDM_RID                        (PCIE_APP_LOGIC_REG + 0x38)
 #define PCIE_VDM_RID_VENROR_MSG_REQ_ID       0x0000FFFF
 #define PCIE_VDM_RID_VDMRID_S                0
 
 /* ASPM Control Register */
-#define PCIE_ASPM_CR(X)                     (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x40)
+#define PCIE_ASPM_CR                        (volatile u32*)(PCIE_APP_LOGIC_REG + 0x40)
 #define PCIE_ASPM_CR_HOT_RST                 0x00000001  /* Hot Reset Request to the downstream device */
 #define PCIE_ASPM_CR_REQ_EXIT_L1             0x00000002  /* Request to Exit L1 */
 #define PCIE_ASPM_CR_REQ_ENTER_L1            0x00000004  /* Request to Enter L1 */
 
 /* Vendor Message DW0 Register */
-#define PCIE_VM_MSG_DW0(X)                  (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x50)
+#define PCIE_VM_MSG_DW0                     (volatile u32*)(PCIE_APP_LOGIC_REG + 0x50
 #define PCIE_VM_MSG_DW0_TYPE                 0x0000001F  /* Message type */
 #define PCIE_VM_MSG_DW0_TYPE_S               0
 #define PCIE_VM_MSG_DW0_FORMAT               0x00000060  /* Format */
@@ -163,7 +170,7 @@ enum {
 #define PCIE_VM_MSG_LEN_MAX  1024
 
 /* Vendor Message DW1 Register */
-#define PCIE_VM_MSG_DW1(X)                 (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x54)
+#define PCIE_VM_MSG_DW1                     (volatile u32*)(PCIE_APP_LOGIC_REG + 0x54)
 #define PCIE_VM_MSG_DW1_FUNC_NUM            0x00000070  /* Function Number */
 #define PCIE_VM_MSG_DW1_FUNC_NUM_S          8
 #define PCIE_VM_MSG_DW1_CODE                0x00FF0000  /* Message Code */
@@ -171,16 +178,16 @@ enum {
 #define PCIE_VM_MSG_DW1_TAG                 0xFF000000  /* Tag */
 #define PCIE_VM_MSG_DW1_TAG_S               24
 
-#define PCIE_VM_MSG_DW2(X)                  (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x58)
-#define PCIE_VM_MSG_DW3(X)                  (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x5C)
+#define PCIE_VM_MSG_DW2                     (volatile u32*)(PCIE_APP_LOGIC_REG + 0x58)
+#define PCIE_VM_MSG_DW3                     (volatile u32*)(PCIE_APP_LOGIC_REG + 0x5C)
 
 /* Vendor Message Request Register */
-#define PCIE_VM_MSG_REQR(X)                 (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x60)
+#define PCIE_VM_MSG_REQR                    (volatile u32*)(PCIE_APP_LOGIC_REG + 0x60)
 #define PCIE_VM_MSG_REQR_REQ                 0x00000001  /* Vendor Message Request */
 
 
 /* AHB Slave Side Band Control Register */
-#define PCIE_AHB_SSB(X)                     (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x70)
+#define PCIE_AHB_SSB                        (volatile u32*)(PCIE_APP_LOGIC_REG + 0x70)
 #define PCIE_AHB_SSB_REQ_BCM                0x00000001 /* Slave Reques BCM filed */
 #define PCIE_AHB_SSB_REQ_EP                 0x00000002 /* Slave Reques EP filed */
 #define PCIE_AHB_SSB_REQ_TD                 0x00000004 /* Slave Reques TD filed */
@@ -190,7 +197,7 @@ enum {
 #define PCIE_AHB_SSB_REQ_TC_S               5
 
 /* AHB Master SideBand Ctrl Register */
-#define PCIE_AHB_MSB(X)                     (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x74)
+#define PCIE_AHB_MSB                        (volatile u32*)(PCIE_APP_LOGIC_REG + 0x74)
 #define PCIE_AHB_MSB_RESP_ATTR               0x00000003 /* Master Response Attribute number */
 #define PCIE_AHB_MSB_RESP_ATTR_S             0
 #define PCIE_AHB_MSB_RESP_BAD_EOT            0x00000004 /* Master Response Badeot filed */
@@ -201,13 +208,13 @@ enum {
 #define PCIE_AHB_MSB_RESP_FUN_NUM_S          6
 
 /* AHB Control Register, fixed bus enumeration exception */
-#define PCIE_AHB_CTRL(X)                     (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0x78)
+#define PCIE_AHB_CTRL                       (volatile u32*)(PCIE_APP_LOGIC_REG + 0x78)
 #define PCIE_AHB_CTRL_BUS_ERROR_SUPPRESS     0x00000001 
 
 /* Interrupt Enalbe Register */
-#define PCIE_IRNEN(X)                        (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0xF4)
-#define PCIE_IRNCR(X)                        (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0xF8)
-#define PCIE_IRNICR(X)                       (volatile u32*)(PCIE_APP_PORT_TO_BASE(X) + 0xFC)
+#define PCIE_IRNEN                          (volatile u32*)(PCIE_APP_LOGIC_REG + 0xF4)
+#define PCIE_IRNCR                          (volatile u32*)(PCIE_APP_LOGIC_REG + 0xF8)
+#define PCIE_IRNICR                         (volatile u32*)(PCIE_APP_LOGIC_REG + 0xFC)
 
 /* PCIe interrupt enable/control/capture register definition */
 #define PCIE_IRN_AER_REPORT                 0x00000001  /* AER Interrupt */
@@ -234,19 +241,18 @@ enum {
                                       PCIE_IRN_RX_NON_FATAL_ERR_MSG | PCIE_IRN_RX_FATAL_ERR_MSG | \
                                       PCIE_IRN_RX_PME_MSG | PCIE_IRN_RX_PME_TURNOFF_ACK | PCIE_IRN_AHB_BR_FATAL_ERR | \
                                       PCIE_IRN_LINK_AUTO_BW_STATUS | PCIE_IRN_BW_MGT)
-
 /* PCIe RC Configuration Register */
-#define PCIE_VDID(X)                (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x00)
+#define PCIE_VDID                (volatile u32*)(PCIE_RC_CFG_BASE + 0)
 
 /* Bit definition from pci_reg.h */
-#define PCIE_PCICMDSTS(X)           (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x04)
-#define PCIE_CCRID(X)               (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x08)
-#define PCIE_CLSLTHTBR(X)           (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x0C) /* EP only */
+#define PCIE_PCICMDSTS           (volatile u32*)(PCIE_RC_CFG_BASE + 4)
+#define PCIE_CCRID               (volatile u32*)(PCIE_RC_CFG_BASE + 8)
+#define PCIE_CLSLTHTBR           (volatile u32*)(PCIE_RC_CFG_BASE + 0x0C) /* EP only */
 /* BAR0, BAR1,Only necessary if the bridges implements a device-specific register set or memory buffer */
-#define PCIE_BAR0(X)                (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x10) /* Not used*/
-#define PCIE_BAR1(X)                (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x14) /* Not used */
+#define PCIE_BAR0                (volatile u32*)(PCIE_RC_CFG_BASE + 0x10) /* Not used*/
+#define PCIE_BAR1                (volatile u32*)(PCIE_RC_CFG_BASE + 0x14) /* Not used */
 
-#define PCIE_BNR(X)                 (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x18) /* Mandatory */
+#define PCIE_BNR                            (volatile u32*)(PCIE_RC_CFG_BASE + 0x18) /* Mandatory */
 /* Bus Number Register bits */
 #define PCIE_BNR_PRIMARY_BUS_NUM             0x000000FF
 #define PCIE_BNR_PRIMARY_BUS_NUM_S           0
@@ -256,7 +262,7 @@ enum {
 #define PCIE_PNR_SUB_BUS_NUM_S               16
 
 /* IO Base/Limit Register bits */
-#define PCIE_IOBLSECS(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x1C)  /* RC only */
+#define PCIE_IOBLSECS                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x1C)  /* RC only */
 #define PCIE_IOBLSECS_32BIT_IO_ADDR             0x00000001
 #define PCIE_IOBLSECS_IO_BASE_ADDR              0x000000F0
 #define PCIE_IOBLSECS_IO_BASE_ADDR_S            4
@@ -265,35 +271,35 @@ enum {
 #define PCIE_IOBLSECS_IO_LIMIT_ADDR_S           12
 
 /* Non-prefetchable Memory Base/Limit Register bit */
-#define PCIE_MBML(X)                           (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x20)  /* RC only */
+#define PCIE_MBML                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x20)  /* RC only */
 #define PCIE_MBML_MEM_BASE_ADDR                 0x0000FFF0
 #define PCIE_MBML_MEM_BASE_ADDR_S               4
 #define PCIE_MBML_MEM_LIMIT_ADDR                0xFFF00000
 #define PCIE_MBML_MEM_LIMIT_ADDR_S              20
 
 /* Prefetchable Memory Base/Limit Register bit */
-#define PCIE_PMBL(X)                           (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x24)  /* RC only */
+#define PCIE_PMBL                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x24)  /* RC only */
 #define PCIE_PMBL_64BIT_ADDR                    0x00000001
 #define PCIE_PMBL_UPPER_12BIT                   0x0000FFF0
 #define PCIE_PMBL_UPPER_12BIT_S                 4
 #define PCIE_PMBL_E64MA                         0x00010000
 #define PCIE_PMBL_END_ADDR                      0xFFF00000
 #define PCIE_PMBL_END_ADDR_S                    20
-#define PCIE_PMBU32(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x28)  /* RC only */
-#define PCIE_PMLU32(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x2C)  /* RC only */
+#define PCIE_PMBU32                             (volatile u32*)(PCIE_RC_CFG_BASE + 0x28)  /* RC only */
+#define PCIE_PMLU32                             (volatile u32*)(PCIE_RC_CFG_BASE + 0x2C)  /* RC only */
 
 /* I/O Base/Limit Upper 16 bits register */
-#define PCIE_IO_BANDL(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x30)  /* RC only */
+#define PCIE_IO_BANDL                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x30)  /* RC only */
 #define PCIE_IO_BANDL_UPPER_16BIT_IO_BASE        0x0000FFFF
 #define PCIE_IO_BANDL_UPPER_16BIT_IO_BASE_S      0
 #define PCIE_IO_BANDL_UPPER_16BIT_IO_LIMIT       0xFFFF0000
 #define PCIE_IO_BANDL_UPPER_16BIT_IO_LIMIT_S     16
 
-#define PCIE_CPR(X)                            (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x34)
-#define PCIE_EBBAR(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x38)
+#define PCIE_CPR                 (volatile u32*)(PCIE_RC_CFG_BASE + 0x34)
+#define PCIE_EBBAR               (volatile u32*)(PCIE_RC_CFG_BASE + 0x38)
 
 /* Interrupt and Secondary Bridge Control Register */
-#define PCIE_INTRBCTRL(X)                      (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x3C)
+#define PCIE_INTRBCTRL                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x3C)
 
 #define PCIE_INTRBCTRL_INT_LINE                 0x000000FF
 #define PCIE_INTRBCTRL_INT_LINE_S               0
@@ -314,10 +320,10 @@ enum {
     PCIE_INTRBCTRL_INTD,
 };
 
-#define PCIE_PM_CAPR(X)                  (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x40)
+#define PCIE_PM_CAPR                      (volatile u32*)(PCIE_RC_CFG_BASE + 0x40)
 
 /* Power Management Control and Status Register */
-#define PCIE_PM_CSR(X)                   (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x44)
+#define PCIE_PM_CSR                       (volatile u32*)(PCIE_RC_CFG_BASE + 0x44)
 
 #define PCIE_PM_CSR_POWER_STATE           0x00000003   /* Power State */
 #define PCIE_PM_CSR_POWER_STATE_S         0
@@ -326,7 +332,7 @@ enum {
 #define PCIE_PM_CSR_PME_STATUS            0x00008000   /* PME status */
 
 /* MSI Capability Register for EP */
-#define PCIE_MCAPR(X)                    (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x50)
+#define PCIE_MCAPR                       (volatile u32*)(PCIE_RC_CFG_BASE + 0x50)
 
 #define PCIE_MCAPR_MSI_CAP_ID             0x000000FF  /* MSI Capability ID */
 #define PCIE_MCAPR_MSI_CAP_ID_S           0
@@ -340,21 +346,21 @@ enum {
 #define PCIE_MCAPR_ADDR64_CAP             0X00800000  /* 64-bit Address Capable */
 
 /* MSI Message Address Register */
-#define PCIE_MA(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x54)
+#define PCIE_MA                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x54)
 
 #define PCIE_MA_ADDR_MASK                 0xFFFFFFFC  /* Message Address */
 
 /* MSI Message Upper Address Register */
-#define PCIE_MUA(X)                      (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x58)
+#define PCIE_MUA                         (volatile u32*)(PCIE_RC_CFG_BASE + 0x58)
 
 /* MSI Message Data Register */
-#define PCIE_MD(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x5C)
+#define PCIE_MD                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x5C)
 
 #define PCIE_MD_DATA                      0x0000FFFF  /* Message Data */
 #define PCIE_MD_DATA_S                    0
 
 /* PCI Express Capability Register */
-#define PCIE_XCAP(X)                     (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x70)
+#define PCIE_XCAP                        (volatile u32*)(PCIE_RC_CFG_BASE + 0x70)
 
 #define PCIE_XCAP_ID                      0x000000FF  /* PCI Express Capability ID */
 #define PCIE_XCAP_ID_S                    0
@@ -369,7 +375,7 @@ enum {
 #define PCIE_XCAP_MSG_INT_NUM_S           25
 
 /* Device Capability Register */
-#define PCIE_DCAP(X)                     (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x74)
+#define PCIE_DCAP                        (volatile u32*)(PCIE_RC_CFG_BASE + 0x74)
 
 #define PCIE_DCAP_MAX_PAYLOAD_SIZE        0x00000007   /* Max Payload size */
 #define PCIE_DCAP_MAX_PAYLOAD_SIZE_S      0
@@ -393,7 +399,7 @@ enum {
 };
 
 /* Device Control and Status Register */
-#define PCIE_DCTLSTS(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x78)
+#define PCIE_DCTLSTS                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x78)
 
 #define PCIE_DCTLSTS_CORRECTABLE_ERR_EN        0x00000001   /* COR-ERR */
 #define PCIE_DCTLSTS_NONFATAL_ERR_EN           0x00000002   /* Non-fatal ERR */
@@ -420,7 +426,7 @@ enum {
                                   PCIE_DCTLSYS_UR_REQ_EN)
 
 /* Link Capability Register */
-#define PCIE_LCAP(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x7C)
+#define PCIE_LCAP                             (volatile u32*)(PCIE_RC_CFG_BASE + 0x7C)
 #define PCIE_LCAP_MAX_LINK_SPEED               0x0000000F  /* Max link speed, 0x1 by default */
 #define PCIE_LCAP_MAX_LINK_SPEED_S             0
 #define PCIE_LCAP_MAX_LENGTH_WIDTH             0x000003F0  /* Maxium Length Width */
@@ -480,7 +486,7 @@ enum {
 };
 
 /* Link Control and Status Register */
-#define PCIE_LCTLSTS(X)                     (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x80)
+#define PCIE_LCTLSTS                        (volatile u32*)(PCIE_RC_CFG_BASE + 0x80)
 #define PCIE_LCTLSTS_ASPM_ENABLE            0x00000003  /* Active State Link PM Control */
 #define PCIE_LCTLSTS_ASPM_ENABLE_S          0
 #define PCIE_LCTLSTS_RCB128                 0x00000008  /* Read Completion Boundary 128*/
@@ -498,13 +504,13 @@ enum {
 #define PCIE_LCTLSTS_DLL_ACTIVE             0x20000000  /* Data Link Layer Active */
 
 /* Slot Capabilities Register */
-#define PCIE_SLCAP(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x84)
+#define PCIE_SLCAP                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x84)
 
 /* Slot Capabilities */
-#define PCIE_SLCTLSTS(X)                    (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x88)
+#define PCIE_SLCTLSTS                       (volatile u32*)(PCIE_RC_CFG_BASE + 0x88)
 
 /* Root Control and Capability Register */
-#define PCIE_RCTLCAP(X)                     (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x8C)
+#define PCIE_RCTLCAP                         (volatile u32*)(PCIE_RC_CFG_BASE + 0x8C)
 #define PCIE_RCTLCAP_SERR_ON_CORRECTABLE_ERR  0x00000001   /* #SERR on COR-ERR */
 #define PCIE_RCTLCAP_SERR_ON_NONFATAL_ERR     0x00000002   /* #SERR on Non-Fatal ERR */
 #define PCIE_RCTLCAP_SERR_ON_FATAL_ERR        0x00000004   /* #SERR on Fatal ERR */
@@ -512,14 +518,14 @@ enum {
 #define PCIE_RCTLCAP_SERR_ENABLE    (PCIE_RCTLCAP_SERR_ON_CORRECTABLE_ERR | \
                                      PCIE_RCTLCAP_SERR_ON_NONFATAL_ERR | PCIE_RCTLCAP_SERR_ON_FATAL_ERR)
 /* Root Status Register */
-#define PCIE_RSTS(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x90)
+#define PCIE_RSTS                             (volatile u32*)(PCIE_RC_CFG_BASE + 0x90)
 #define PCIE_RSTS_PME_REQ_ID                   0x0000FFFF   /* PME Request ID */
 #define PCIE_RSTS_PME_REQ_ID_S                 0
 #define PCIE_RSTS_PME_STATUS                   0x00010000   /* PME Status */
 #define PCIE_RSTS_PME_PENDING                  0x00020000   /* PME Pending */
 
 /* PCI Express Enhanced Capability Header */
-#define PCIE_ENHANCED_CAP(X)                (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x100)
+#define PCIE_ENHANCED_CAP                   (volatile u32*)(PCIE_RC_CFG_BASE + 0x100)
 #define PCIE_ENHANCED_CAP_ID                 0x0000FFFF  /* PCI Express Extended Capability ID */
 #define PCIE_ENHANCED_CAP_ID_S               0
 #define PCIE_ENHANCED_CAP_VER                0x000F0000  /* Capability Version */
@@ -528,7 +534,7 @@ enum {
 #define PCIE_ENHANCED_CAP_NEXT_OFFSET_S      20
 
 /* Uncorrectable Error Status Register */
-#define PCIE_UES_R(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x104)
+#define PCIE_UES_R                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x104)
 #define PCIE_DATA_LINK_PROTOCOL_ERR          0x00000010  /* Data Link Protocol Error Status */
 #define PCIE_SURPRISE_DOWN_ERROR             0x00000020  /* Surprise Down Error Status */
 #define PCIE_POISONED_TLP                    0x00001000  /* Poisoned TLP Status */
@@ -546,13 +552,13 @@ enum {
                          PCIE_MALFORNED_TLP | PCIE_ECRC_ERR | PCIE_UR_REQ)
 
 /* Uncorrectable Error Mask Register, Mask means no report */
-#define PCIE_UEMR(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x108)
+#define PCIE_UEMR                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x108)
 
 /* Uncorrectable Error Severity Register */
-#define PCIE_UESR(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x10C)
+#define PCIE_UESR                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x10C)
 
 /* Correctable Error Status Register */
-#define PCIE_CESR(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x110)
+#define PCIE_CESR                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x110)
 #define PCIE_RX_ERR                          0x00000001  /* Receive Error Status */
 #define PCIE_BAD_TLP                         0x00000040  /* Bad TLP Status */
 #define PCIE_BAD_DLLP                        0x00000080  /* Bad DLLP Status */
@@ -563,10 +569,10 @@ enum {
                                      PCIE_REPLAY_TIMER_TIMEOUT_ERR | PCIE_ADVISORY_NONFTAL_ERR)
 
 /* Correctable Error Mask Register */
-#define PCIE_CEMR(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x114)
+#define PCIE_CEMR                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x114)
 
 /* Advanced Error Capabilities and Control Register */
-#define PCIE_AECCR(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x118)
+#define PCIE_AECCR                         (volatile u32*)(PCIE_RC_CFG_BASE + 0x118)
 #define PCIE_AECCR_FIRST_ERR_PTR            0x0000001F  /* First Error Pointer */
 #define PCIE_AECCR_FIRST_ERR_PTR_S          0
 #define PCIE_AECCR_ECRC_GEN_CAP             0x00000020  /* ECRC Generation Capable */
@@ -575,19 +581,19 @@ enum {
 #define PCIE_AECCR_ECRC_CHECK_EN            0x00000100  /* ECRC Check Enable */
 
 /* Header Log Register 1 */
-#define PCIE_HLR1(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x11C)
+#define PCIE_HLR1                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x11C)
 
 /* Header Log Register 2 */
-#define PCIE_HLR2(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x120)
+#define PCIE_HLR2                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x120)
 
 /* Header Log Register 3 */
-#define PCIE_HLR3(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x124)
+#define PCIE_HLR3                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x124)
 
 /* Header Log Register 4 */
-#define PCIE_HLR4(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x128)
+#define PCIE_HLR4                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x128)
 
 /* Root Error Command Register */
-#define PCIE_RECR(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x12C)
+#define PCIE_RECR                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x12C)
 #define PCIE_RECR_CORRECTABLE_ERR_REPORT_EN  0x00000001 /* COR-ERR */
 #define PCIE_RECR_NONFATAL_ERR_REPORT_EN     0x00000002 /* Non-Fatal ERR */
 #define PCIE_RECR_FATAL_ERR_REPORT_EN        0x00000004 /* Fatal ERR */
@@ -595,7 +601,7 @@ enum {
                 PCIE_RECR_NONFATAL_ERR_REPORT_EN | PCIE_RECR_FATAL_ERR_REPORT_EN)
 
 /* Root Error Status Register */
-#define PCIE_RESR(X)                            (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x130)
+#define PCIE_RESR                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x130)
 #define PCIE_RESR_CORRECTABLE_ERR                0x00000001   /* COR-ERR Receveid */
 #define PCIE_RESR_MULTI_CORRECTABLE_ERR          0x00000002   /* Multiple COR-ERR Received */
 #define PCIE_RESR_FATAL_NOFATAL_ERR              0x00000004   /* ERR Fatal/Non-Fatal Received */
@@ -607,17 +613,17 @@ enum {
 #define PCIE_RESR_AER_INT_MSG_NUM_S              27
 
 /* Error Source Indentification Register */
-#define PCIE_ESIR(X)                            (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x134)
+#define PCIE_ESIR                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x134)
 #define PCIE_ESIR_CORRECTABLE_ERR_SRC_ID         0x0000FFFF
 #define PCIE_ESIR_CORRECTABLE_ERR_SRC_ID_S       0
 #define PCIE_ESIR_FATAL_NON_FATAL_SRC_ID         0xFFFF0000
 #define PCIE_ESIR_FATAL_NON_FATAL_SRC_ID_S       16
 
 /* VC Enhanced Capability Header */
-#define PCIE_VC_ECH(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x140)
+#define PCIE_VC_ECH                             (volatile u32*)(PCIE_RC_CFG_BASE + 0x140)
 
 /* Port VC Capability Register */
-#define PCIE_PVC1(X)                            (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x144)
+#define PCIE_PVC1                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x144)
 #define PCIE_PVC1_EXT_VC_CNT                    0x00000007  /* Extended VC Count */
 #define PCIE_PVC1_EXT_VC_CNT_S                  0
 #define PCIE_PVC1_LOW_PRI_EXT_VC_CNT            0x00000070  /* Low Priority Extended VC Count */
@@ -640,7 +646,7 @@ enum {
 };
 
 /* Port VC Capability Register 2 */
-#define PCIE_PVC2(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x148)
+#define PCIE_PVC2                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x148)
 #define PCIE_PVC2_VC_ARB_16P_FIXED_WRR      0x00000001  /* HW Fixed arbitration, 16 phase WRR */
 #define PCIE_PVC2_VC_ARB_32P_WRR            0x00000002  /* 32 phase WRR */
 #define PCIE_PVC2_VC_ARB_64P_WRR            0x00000004  /* 64 phase WRR */
@@ -650,14 +656,14 @@ enum {
 #define PCIE_PVC2_VC_ARB_TAB_OFFSET_S       24
 
 /* Port VC Control and Status Register */     
-#define PCIE_PVCCRSR(X)                     (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x14C)
+#define PCIE_PVCCRSR                        (volatile u32*)(PCIE_RC_CFG_BASE + 0x14C)
 #define PCIE_PVCCRSR_LOAD_VC_ARB_TAB         0x00000001  /* Load VC Arbitration Table */
 #define PCIE_PVCCRSR_VC_ARB_SEL              0x0000000E  /* VC Arbitration Select */
 #define PCIE_PVCCRSR_VC_ARB_SEL_S            1
 #define PCIE_PVCCRSR_VC_ARB_TAB_STATUS       0x00010000  /* Arbitration Status */
 
 /* VC0 Resource Capability Register */
-#define PCIE_VC0_RC(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x150)
+#define PCIE_VC0_RC                         (volatile u32*)(PCIE_RC_CFG_BASE + 0x150)
 #define PCIE_VC0_RC_PORT_ARB_HW_FIXED        0x00000001  /* HW Fixed arbitration */
 #define PCIE_VC0_RC_PORT_ARB_32P_WRR         0x00000002  /* 32 phase WRR */
 #define PCIE_VC0_RC_PORT_ARB_64P_WRR         0x00000004  /* 64 phase WRR */
@@ -675,7 +681,7 @@ enum {
 #define PCIE_VC0_RC_PORT_ARB_TAB_OFFSET_S    24
 
 /* VC0 Resource Control Register */
-#define PCIE_VC0_RC0(X)                      (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x154)
+#define PCIE_VC0_RC0                        (volatile u32*)(PCIE_RC_CFG_BASE + 0x154)
 #define PCIE_VC0_RC0_TVM0                    0x00000001  /* TC0 and VC0 */
 #define PCIE_VC0_RC0_TVM1                    0x00000002  /* TC1 and VC1 */
 #define PCIE_VC0_RC0_TVM2                    0x00000004  /* TC2 and VC2 */
@@ -694,22 +700,22 @@ enum {
 #define PCIE_VC0_RC0_VC_EN                   0x80000000  /* VC Enable */
 
 /* VC0 Resource Status Register */
-#define PCIE_VC0_RSR0(X)                     (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x158)
+#define PCIE_VC0_RSR0                       (volatile u32*)(PCIE_RC_CFG_BASE + 0x158)
 #define PCIE_VC0_RSR0_PORT_ARB_TAB_STATUS    0x00010000  /* Port Arbitration Table Status,not used */
 #define PCIE_VC0_RSR0_VC_NEG_PENDING         0x00020000  /* VC Negotiation Pending */
 
 /* Ack Latency Timer and Replay Timer Register */
-#define PCIE_ALTRT(X)                         (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x700)
+#define PCIE_ALTRT                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x700)
 #define PCIE_ALTRT_ROUND_TRIP_LATENCY_LIMIT   0x0000FFFF  /* Round Trip Latency Time Limit */
 #define PCIE_ALTRT_ROUND_TRIP_LATENCY_LIMIT_S 0
 #define PCIE_ALTRT_REPLAY_TIME_LIMIT          0xFFFF0000  /* Replay Time Limit */
 #define PCIE_ALTRT_REPLAY_TIME_LIMIT_S        16
 
 /* Other Message Register */
-#define PCIE_OMR(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x704)
+#define PCIE_OMR                            (volatile u32*)(PCIE_RC_CFG_BASE + 0x704)
 
 /* Port Force Link Register */
-#define PCIE_PFLR(X)                         (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x708)
+#define PCIE_PFLR                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x708)
 #define PCIE_PFLR_LINK_NUM                   0x000000FF  /* Link Number */
 #define PCIE_PFLR_LINK_NUM_S                 0
 #define PCIE_PFLR_FORCE_LINK                 0x00008000  /* Force link */
@@ -719,7 +725,7 @@ enum {
 #define PCIE_PFLR_LOW_POWER_ENTRY_CNT_S      24
 
 /* Ack Frequency Register */
-#define PCIE_AFR(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x70C)
+#define PCIE_AFR                            (volatile u32*)(PCIE_RC_CFG_BASE + 0x70C)
 #define PCIE_AFR_AF                          0x000000FF  /* Ack Frequency */
 #define PCIE_AFR_AF_S                        0
 #define PCIE_AFR_FTS_NUM                     0x0000FF00  /* The number of Fast Training Sequence from L0S to L0 */
@@ -735,7 +741,7 @@ enum {
 #define PCIE_AFR_L1_ENTRY_LATENCY_DEFAULT    5
 
 /* Port Link Control Register */
-#define PCIE_PLCR(X)                         (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x710)
+#define PCIE_PLCR                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x710)
 #define PCIE_PLCR_OTHER_MSG_REQ              0x00000001  /* Other Message Request */
 #define PCIE_PLCR_SCRAMBLE_DISABLE           0x00000002  /* Scramble Disable */  
 #define PCIE_PLCR_LOOPBACK_EN                0x00000004  /* Loopback Enable */
@@ -747,7 +753,7 @@ enum {
 #define PCIE_PLCR_CORRUPTED_CRC_EN           0x02000000  /* Enabled Corrupt CRC */
 
 /* Lane Skew Register */
-#define PCIE_LSR(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x714)
+#define PCIE_LSR                            (volatile u32*)(PCIE_RC_CFG_BASE + 0x714)
 #define PCIE_LSR_LANE_SKEW_NUM               0x00FFFFFF  /* Insert Lane Skew for Transmit, not applicable */
 #define PCIE_LSR_LANE_SKEW_NUM_S             0
 #define PCIE_LSR_FC_DISABLE                  0x01000000  /* Disable of Flow Control */
@@ -755,7 +761,7 @@ enum {
 #define PCIE_LSR_LANE_DESKEW_DISABLE         0x80000000  /* Disable of Lane-to-Lane Skew */
 
 /* Symbol Number Register */
-#define PCIE_SNR(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x718)
+#define PCIE_SNR                            (volatile u32*)(PCIE_RC_CFG_BASE + 0x718)
 #define PCIE_SNR_TS                          0x0000000F  /* Number of TS Symbol */
 #define PCIE_SNR_TS_S                        0
 #define PCIE_SNR_SKP                         0x00000700  /* Number of SKP Symbol */
@@ -768,7 +774,7 @@ enum {
 #define PCIE_SNR_FC_TIMER_S                  28
 
 /* Symbol Timer Register and Filter Mask Register 1 */
-#define PCIE_STRFMR(X)                      (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x71C)
+#define PCIE_STRFMR                         (volatile u32*)(PCIE_RC_CFG_BASE + 0x71C)
 #define PCIE_STRFMR_SKP_INTERVAL            0x000007FF  /* SKP lnterval Value */
 #define PCIE_STRFMR_SKP_INTERVAL_S          0
 #define PCIE_STRFMR_FC_WDT_DISABLE          0x00008000  /* Disable of FC Watchdog Timer */
@@ -792,59 +798,59 @@ enum {
 #define PCIE_DEF_SKP_INTERVAL    700             /* 1180 ~1538 , 125MHz * 2, 250MHz * 1 */
 
 /* Filter Masker Register 2 */
-#define PCIE_FMR2(X)                             (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x720)
+#define PCIE_FMR2                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x720)
 #define PCIE_FMR2_VENDOR_MSG0_PASSED_TO_TRGT1    0x00000001  /* Mask RADM Filtering and Error Handling Rules */
 #define PCIE_FMR2_VENDOR_MSG1_PASSED_TO_TRGT1    0x00000002  /* Mask RADM Filtering and Error Handling Rules */
 
 /* Debug Register 0 */
-#define PCIE_DBR0(X)                              (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x728)
+#define PCIE_DBR0                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x728)
 
 /* Debug Register 1 */
-#define PCIE_DBR1(X)                              (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x72C)
+#define PCIE_DBR1                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x72C)
 
 /* Transmit Posted FC Credit Status Register */
-#define PCIE_TPFCS(X)                             (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x730)
+#define PCIE_TPFCS                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x730)
 #define PCIE_TPFCS_TX_P_DATA_FC_CREDITS           0x00000FFF /* Transmit Posted Data FC Credits */
 #define PCIE_TPFCS_TX_P_DATA_FC_CREDITS_S         0
 #define PCIE_TPFCS_TX_P_HDR_FC_CREDITS            0x000FF000 /* Transmit Posted Header FC Credits */
 #define PCIE_TPFCS_TX_P_HDR_FC_CREDITS_S          12
 
 /* Transmit Non-Posted FC Credit Status */
-#define PCIE_TNPFCS(X)                            (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x734)
+#define PCIE_TNPFCS                              (volatile u32*)(PCIE_RC_CFG_BASE + 0x734)
 #define PCIE_TNPFCS_TX_NP_DATA_FC_CREDITS         0x00000FFF /* Transmit Non-Posted Data FC Credits */
 #define PCIE_TNPFCS_TX_NP_DATA_FC_CREDITS_S       0
 #define PCIE_TNPFCS_TX_NP_HDR_FC_CREDITS          0x000FF000 /* Transmit Non-Posted Header FC Credits */
 #define PCIE_TNPFCS_TX_NP_HDR_FC_CREDITS_S        12
 
 /* Transmit Complete FC Credit Status Register */
-#define PCIE_TCFCS(X)                             (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x738)
+#define PCIE_TCFCS                               (volatile u32*)(PCIE_RC_CFG_BASE + 0x738)
 #define PCIE_TCFCS_TX_CPL_DATA_FC_CREDITS         0x00000FFF /* Transmit Completion Data FC Credits */
 #define PCIE_TCFCS_TX_CPL_DATA_FC_CREDITS_S       0
 #define PCIE_TCFCS_TX_CPL_HDR_FC_CREDITS          0x000FF000 /* Transmit Completion Header FC Credits */
 #define PCIE_TCFCS_TX_CPL_HDR_FC_CREDITS_S        12
 
 /* Queue Status Register */
-#define PCIE_QSR(X)                              (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x73C)
+#define PCIE_QSR                                 (volatile u32*)(PCIE_RC_CFG_BASE + 0x73C)
 #define PCIE_QSR_WAIT_UPDATE_FC_DLL               0x00000001 /* Received TLP FC Credits Not Returned */
 #define PCIE_QSR_TX_RETRY_BUF_NOT_EMPTY           0x00000002 /* Transmit Retry Buffer Not Empty */
 #define PCIE_QSR_RX_QUEUE_NOT_EMPTY               0x00000004 /* Received Queue Not Empty */
 
 /* VC Transmit Arbitration Register 1 */
-#define PCIE_VCTAR1(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x740)
+#define PCIE_VCTAR1                              (volatile u32*)(PCIE_RC_CFG_BASE + 0x740)
 #define PCIE_VCTAR1_WRR_WEIGHT_VC0               0x000000FF /* WRR Weight for VC0 */
 #define PCIE_VCTAR1_WRR_WEIGHT_VC1               0x0000FF00 /* WRR Weight for VC1 */
 #define PCIE_VCTAR1_WRR_WEIGHT_VC2               0x00FF0000 /* WRR Weight for VC2 */
 #define PCIE_VCTAR1_WRR_WEIGHT_VC3               0xFF000000 /* WRR Weight for VC3 */
 
 /* VC Transmit Arbitration Register 2 */
-#define PCIE_VCTAR2(X)                          (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x744)
+#define PCIE_VCTAR2                              (volatile u32*)(PCIE_RC_CFG_BASE + 0x744)
 #define PCIE_VCTAR2_WRR_WEIGHT_VC4               0x000000FF /* WRR Weight for VC4 */
 #define PCIE_VCTAR2_WRR_WEIGHT_VC5               0x0000FF00 /* WRR Weight for VC5 */
 #define PCIE_VCTAR2_WRR_WEIGHT_VC6               0x00FF0000 /* WRR Weight for VC6 */
 #define PCIE_VCTAR2_WRR_WEIGHT_VC7               0xFF000000 /* WRR Weight for VC7 */
 
 /* VC0 Posted Receive Queue Control Register */
-#define PCIE_VC0_PRQCR(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x748)
+#define PCIE_VC0_PRQCR                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x748)
 #define PCIE_VC0_PRQCR_P_DATA_CREDITS            0x00000FFF /* VC0 Posted Data Credits */
 #define PCIE_VC0_PRQCR_P_DATA_CREDITS_S          0
 #define PCIE_VC0_PRQCR_P_HDR_CREDITS             0x000FF000 /* VC0 Posted Header Credits */
@@ -855,7 +861,7 @@ enum {
 #define PCIE_VC0_PRQCR_VC_STRICT_ORDER           0x80000000 /* VC0 Ordering for Receive Queues */
 
 /* VC0 Non-Posted Receive Queue Control */
-#define PCIE_VC0_NPRQCR(X)                      (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x74C)
+#define PCIE_VC0_NPRQCR                         (volatile u32*)(PCIE_RC_CFG_BASE + 0x74C)
 #define PCIE_VC0_NPRQCR_NP_DATA_CREDITS          0x00000FFF /* VC0 Non-Posted Data Credits */
 #define PCIE_VC0_NPRQCR_NP_DATA_CREDITS_S        0
 #define PCIE_VC0_NPRQCR_NP_HDR_CREDITS           0x000FF000 /* VC0 Non-Posted Header Credits */
@@ -864,7 +870,7 @@ enum {
 #define PCIE_VC0_NPRQCR_NP_TLP_QUEUE_MODE_S      20
 
 /* VC0 Completion Receive Queue Control */
-#define PCIE_VC0_CRQCR(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x750)
+#define PCIE_VC0_CRQCR                          (volatile u32*)(PCIE_RC_CFG_BASE + 0x750)
 #define PCIE_VC0_CRQCR_CPL_DATA_CREDITS          0x00000FFF /* VC0 Completion TLP Queue Mode */
 #define PCIE_VC0_CRQCR_CPL_DATA_CREDITS_S        0
 #define PCIE_VC0_CRQCR_CPL_HDR_CREDITS           0x000FF000 /* VC0 Completion Header Credits */
@@ -880,71 +886,71 @@ enum {
 };
 
 /* VC0 Posted Buffer Depth Register */
-#define PCIE_VC0_PBD(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x7A8)
+#define PCIE_VC0_PBD                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x7A8)
 #define PCIE_VC0_PBD_P_DATA_QUEUE_ENTRIES       0x00003FFF /* VC0 Posted Data Queue Depth */
 #define PCIE_VC0_PBD_P_DATA_QUEUE_ENTRIES_S     0
 #define PCIE_VC0_PBD_P_HDR_QUEUE_ENTRIES        0x03FF0000 /* VC0 Posted Header Queue Depth */
 #define PCIE_VC0_PBD_P_HDR_QUEUE_ENTRIES_S      16
 
 /* VC0 Non-Posted Buffer Depth Register */
-#define PCIE_VC0_NPBD(X)                       (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x7AC)
+#define PCIE_VC0_NPBD                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x7AC)
 #define PCIE_VC0_NPBD_NP_DATA_QUEUE_ENTRIES     0x00003FFF /* VC0 Non-Posted Data Queue Depth */
 #define PCIE_VC0_NPBD_NP_DATA_QUEUE_ENTRIES_S   0
 #define PCIE_VC0_NPBD_NP_HDR_QUEUE_ENTRIES      0x03FF0000 /* VC0 Non-Posted Header Queue Depth */
 #define PCIE_VC0_NPBD_NP_HDR_QUEUE_ENTRIES_S    16
 
 /* VC0 Completion Buffer Depth Register */
-#define PCIE_VC0_CBD(X)                        (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x7B0)
+#define PCIE_VC0_CBD                           (volatile u32*)(PCIE_RC_CFG_BASE + 0x7B0)
 #define PCIE_VC0_CBD_CPL_DATA_QUEUE_ENTRIES     0x00003FFF /* C0 Completion Data Queue Depth */
 #define PCIE_VC0_CBD_CPL_DATA_QUEUE_ENTRIES_S   0
 #define PCIE_VC0_CBD_CPL_HDR_QUEUE_ENTRIES      0x03FF0000 /* VC0 Completion Header Queue Depth */
 #define PCIE_VC0_CBD_CPL_HDR_QUEUE_ENTRIES_S    16
 
 /* PHY Status Register, all zeros in VR9 */
-#define PCIE_PHYSR(X)                           (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x810)
+#define PCIE_PHYSR                              (volatile u32*)(PCIE_RC_CFG_BASE + 0x810)
 
 /* PHY Control Register, all zeros in VR9 */
-#define PCIE_PHYCR(X)                           (volatile u32*)(PCIE_RC_PORT_TO_BASE(X) + 0x814)
+#define PCIE_PHYCR                              (volatile u32*)(PCIE_RC_CFG_BASE + 0x814)
 
 /* 
  * PCIe PDI PHY register definition, suppose all the following 
  * stuff is confidential. 
  * XXX, detailed bit definition
  */
-#define	PCIE_PHY_PLL_CTRL1(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x22 << 1))
-#define	PCIE_PHY_PLL_CTRL2(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x23 << 1))
-#define	PCIE_PHY_PLL_CTRL3(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x24 << 1))
-#define	PCIE_PHY_PLL_CTRL4(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x25 << 1))
-#define	PCIE_PHY_PLL_CTRL5(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x26 << 1))
-#define	PCIE_PHY_PLL_CTRL6(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x27 << 1))
-#define	PCIE_PHY_PLL_CTRL7(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x28 << 1))
-#define	PCIE_PHY_PLL_A_CTRL1(X)     (PCIE_PHY_PORT_TO_BASE(X) + (0x29 << 1))
-#define	PCIE_PHY_PLL_A_CTRL2(X)     (PCIE_PHY_PORT_TO_BASE(X) + (0x2A << 1))
-#define	PCIE_PHY_PLL_A_CTRL3(X)     (PCIE_PHY_PORT_TO_BASE(X) + (0x2B << 1))
-#define	PCIE_PHY_PLL_STATUS(X)      (PCIE_PHY_PORT_TO_BASE(X) + (0x2C << 1))
+#define	PCIE_PHY_PLL_CTRL1	     (PCIE_PDI_BASE + (0x22 << 1))
+#define	PCIE_PHY_PLL_CTRL2       (PCIE_PDI_BASE + (0x23 << 1))
+#define	PCIE_PHY_PLL_CTRL3	     (PCIE_PDI_BASE + (0x24 << 1))
+#define	PCIE_PHY_PLL_CTRL4	     (PCIE_PDI_BASE + (0x25 << 1))
+#define	PCIE_PHY_PLL_CTRL5	     (PCIE_PDI_BASE + (0x26 << 1))
+#define	PCIE_PHY_PLL_CTRL6	     (PCIE_PDI_BASE + (0x27 << 1))
+#define	PCIE_PHY_PLL_CTRL7	     (PCIE_PDI_BASE + (0x28 << 1))
+#define	PCIE_PHY_PLL_A_CTRL1	 (PCIE_PDI_BASE + (0x29 << 1))
+#define	PCIE_PHY_PLL_A_CTRL2	 (PCIE_PDI_BASE + (0x2A << 1))
+#define	PCIE_PHY_PLL_A_CTRL3	 (PCIE_PDI_BASE + (0x2B << 1))
+#define	PCIE_PHY_PLL_STATUS      (PCIE_PDI_BASE + (0x2C << 1))
  
-#define PCIE_PHY_TX1_CTRL1(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x30 << 1))
-#define PCIE_PHY_TX1_CTRL2(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x31 << 1))
-#define PCIE_PHY_TX1_CTRL3(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x32 << 1))
-#define PCIE_PHY_TX1_A_CTRL1(X)     (PCIE_PHY_PORT_TO_BASE(X) + (0x33 << 1))
-#define PCIE_PHY_TX1_A_CTRL2(X)     (PCIE_PHY_PORT_TO_BASE(X) + (0x34 << 1))
-#define PCIE_PHY_TX1_MOD1(X)        (PCIE_PHY_PORT_TO_BASE(X) + (0x35 << 1))
-#define PCIE_PHY_TX1_MOD2(X)        (PCIE_PHY_PORT_TO_BASE(X) + (0x36 << 1))
-#define PCIE_PHY_TX1_MOD3(X)        (PCIE_PHY_PORT_TO_BASE(X) + (0x37 << 1))
+#define PCIE_PHY_TX1_CTRL1       (PCIE_PDI_BASE + (0x30 << 1))
+#define PCIE_PHY_TX1_CTRL2       (PCIE_PDI_BASE + (0x31 << 1))
+#define PCIE_PHY_TX1_CTRL3       (PCIE_PDI_BASE + (0x32 << 1))
+#define PCIE_PHY_TX1_A_CTRL1     (PCIE_PDI_BASE + (0x33 << 1))
+#define PCIE_PHY_TX1_A_CTRL2     (PCIE_PDI_BASE + (0x34 << 1))
+#define PCIE_PHY_TX1_MOD1        (PCIE_PDI_BASE + (0x35 << 1))
+#define PCIE_PHY_TX1_MOD2        (PCIE_PDI_BASE + (0x36 << 1))
+#define PCIE_PHY_TX1_MOD3        (PCIE_PDI_BASE + (0x37 << 1))
 
-#define PCIE_PHY_TX2_CTRL1(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x38 << 1))
-#define PCIE_PHY_TX2_CTRL2(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x39 << 1))
-#define PCIE_PHY_TX2_A_CTRL1(X)     (PCIE_PHY_PORT_TO_BASE(X) + (0x3B << 1))
-#define PCIE_PHY_TX2_A_CTRL2(X)     (PCIE_PHY_PORT_TO_BASE(X) + (0x3C << 1))
-#define PCIE_PHY_TX2_MOD1(X)        (PCIE_PHY_PORT_TO_BASE(X) + (0x3D << 1))
-#define PCIE_PHY_TX2_MOD2(X)        (PCIE_PHY_PORT_TO_BASE(X) + (0x3E << 1))
-#define PCIE_PHY_TX2_MOD3(X)        (PCIE_PHY_PORT_TO_BASE(X) + (0x3F << 1))
+#define PCIE_PHY_TX2_CTRL1       (PCIE_PDI_BASE + (0x38 << 1))
+#define PCIE_PHY_TX2_CTRL2       (PCIE_PDI_BASE + (0x39 << 1))
+#define PCIE_PHY_TX2_A_CTRL1     (PCIE_PDI_BASE + (0x3B << 1))
+#define PCIE_PHY_TX2_A_CTRL2     (PCIE_PDI_BASE + (0x3C << 1))
+#define PCIE_PHY_TX2_MOD1        (PCIE_PDI_BASE + (0x3D << 1))
+#define PCIE_PHY_TX2_MOD2        (PCIE_PDI_BASE + (0x3E << 1))
+#define PCIE_PHY_TX2_MOD3        (PCIE_PDI_BASE + (0x3F << 1))
 
-#define PCIE_PHY_RX1_CTRL1(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x50 << 1))
-#define PCIE_PHY_RX1_CTRL2(X)       (PCIE_PHY_PORT_TO_BASE(X) + (0x51 << 1))
-#define PCIE_PHY_RX1_CDR(X)         (PCIE_PHY_PORT_TO_BASE(X) + (0x52 << 1))
-#define PCIE_PHY_RX1_EI(X)          (PCIE_PHY_PORT_TO_BASE(X) + (0x53 << 1))
-#define PCIE_PHY_RX1_A_CTRL(X)      (PCIE_PHY_PORT_TO_BASE(X) + (0x55 << 1))
+#define PCIE_PHY_RX1_CTRL1       (PCIE_PDI_BASE + (0x50 << 1))
+#define PCIE_PHY_RX1_CTRL2       (PCIE_PDI_BASE + (0x51 << 1))
+#define PCIE_PHY_RX1_CDR         (PCIE_PDI_BASE + (0x52 << 1))
+#define PCIE_PHY_RX1_EI          (PCIE_PDI_BASE + (0x53 << 1))
+#define PCIE_PHY_RX1_A_CTRL      (PCIE_PDI_BASE + (0x55 << 1))
 
 /* Interrupt related stuff */
 #define PCIE_LEGACY_DISABLE 0

@@ -34,6 +34,7 @@
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
+#include <linux/delay.h>
 #include <linux/vmalloc.h>
 #include <linux/rtc.h>
 #if defined(CONFIG_PROC_FS)
@@ -43,18 +44,18 @@
 #include <linux/seq_file.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include "tffs_local.h"
+#include <linux/mtd/cfi.h>
+
 #if defined(CONFIG_AVM_WATCHDOG)
 #include <linux/ar7wdt.h>
-#endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+#endif
+
 
 #define ARRAY_EL(a) (sizeof(a) / sizeof(a[0]))
 
-#if defined(CONFIG_MACH_AR934x)
-extern int ath_restore_log_from_ram(char *txtbuf, unsigned int txtlen);
-extern void ath_inval_log_from_ram(void);
-#endif/*--- #if defined(CONFIG_MACH_AR934x) ---*/
-
 unsigned int tffs_spi_mode = 0;
+unsigned int tffs_direct_nor_mode = 0;
+
 unsigned int tffs_panic_log_suppress = 0;
 EXPORT_SYMBOL(tffs_panic_log_suppress);
 
@@ -63,9 +64,23 @@ static struct file tffs_panic_file;
 static struct inode tffs_panic_inode;
 #endif/*--- #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 static unsigned int tffs_panic_open_flag;
+
+#if 1
+void my_udelay(unsigned int usec) {
+    udelay(usec);
+}
+EXPORT_SYMBOL(my_udelay);
+
+void my_cfi_udelay(unsigned int usec) {
+    cfi_udelay(usec);
+}
+EXPORT_SYMBOL(my_cfi_udelay);
+#endif
+
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
+
 static void tffs_panic_log_open(void) {
     int ret __attribute__((unused));
     if(tffs_panic_open_flag == 1)
@@ -84,6 +99,7 @@ static void tffs_panic_log_open(void) {
 #endif/*--- #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
     tffs_panic_open_flag = 1;
 }
+
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
@@ -91,12 +107,15 @@ static void tffs_panic_log_write(char *buffer, unsigned int len) {
     static loff_t off __attribute__((unused));
     if(tffs_panic_open_flag == 0)
         return;
+
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
     avm_event_send_log(remote_panic, FLAG_REMOTELOG_APPEND, buffer, len);
 #else /*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
     tffs_write(&tffs_panic_file, buffer, len, &off);
 #endif/*--- #else  ---*//*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 }
+
+
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
@@ -189,6 +208,9 @@ void tffs_panic_log_register_spi(void) {
     tffs_spi_mode = 1;
 }
 
+void tffs_panic_log_register_nor(void) {
+    tffs_direct_nor_mode = 1;
+}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static unsigned int calc_sum_and_correct(unsigned char *buf, int buf_len, int correct) {
@@ -203,6 +225,7 @@ static unsigned int calc_sum_and_correct(unsigned char *buf, int buf_len, int co
     }
     return sum ^ (buf_len << 16);
 }
+
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK)
 static void *remote_log_event_sink_handle;
 
@@ -329,6 +352,7 @@ static int map_log_id_to_index(unsigned int id) {
     return MAX_LOG_IDS;
 }
 static unsigned int log_read_multiple[MAX_LOG_IDS];
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int tffs_panic_log_read(unsigned char *buf, int buf_len, unsigned int id) {
@@ -404,7 +428,7 @@ void parse_crash_env(const char *crashp, struct _time_checksum checksum[]) {
 				checksum[id].ts	      = val1;
 				if(count >= 1) {
 					checksum[id].ts	      = val1;
-            }
+				}
 				if(count >= 2) {
 					checksum[id].readmask = val2;
 				}

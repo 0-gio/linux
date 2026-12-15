@@ -2932,7 +2932,7 @@ static void pa_show_session(struct avm_pa_session *session,
          snprintf(buf, sizeof(buf), "%u", (unsigned)egress->output.cpmac_prio);
          (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
          if (pid->prioack_enabled) {
-            /*--- prompt = "ack prio pkts"; ---*/
+            prompt = "ack prio pkts";
             snprintf(buf, sizeof(buf), "%u (accl acks %u)", pid->prioack_acks, pid->prioack_accl_acks);
          }
       } else {

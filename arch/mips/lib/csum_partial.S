@@ -15,7 +15,6 @@
 #include <asm/regdef.h>
 #include <linux/autoconf.h>
 
-
 #ifdef CONFIG_MACH_FUSIV_MIPS1
 #define ADDC(sum,reg)			\
 	addu	sum, reg;		\
