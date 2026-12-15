@@ -61,8 +61,8 @@ struct qcom_ipq806x_sata_phy {
 #define SATA_PHY_P0_PARAM4		0x210
 #define SATA_PHY_REF_SSP_EN		0x2
 #define SATA_PHY_RESET			0x1
-#define SATA_PHY_MPLL                   0x0C0
-#define SATA_PHY_TX_DRIV_CTRL2          0x10C
+#define SATA_PHY_MPLL			0x0C0
+#define SATA_PHY_TX_DRIV_CTRL2		0x10C
 
 #define SATA_PHY_TX_PREEMPH_GEN3	0x0F
 #define SATA_PHY_RX_EQ_VALUE		0x03
@@ -155,7 +155,7 @@ static int qcom_ipq806x_sata_phy_exit(struct phy *generic_phy)
 	return 0;
 }
 
-static struct phy_ops qcom_ipq806x_sata_phy_ops = {
+static const struct phy_ops qcom_ipq806x_sata_phy_ops = {
 	.init		= qcom_ipq806x_sata_phy_init,
 	.exit		= qcom_ipq806x_sata_phy_exit,
 	.owner		= THIS_MODULE,
@@ -180,7 +180,7 @@ static int qcom_ipq806x_sata_phy_probe(struct platform_device *pdev)
 	if (IS_ERR(phy->mmio))
 		return PTR_ERR(phy->mmio);
 
-	generic_phy = devm_phy_create(dev, &qcom_ipq806x_sata_phy_ops, NULL);
+	generic_phy = devm_phy_create(dev, NULL, &qcom_ipq806x_sata_phy_ops);
 	if (IS_ERR(generic_phy)) {
 		dev_err(dev, "%s: failed to create phy\n", __func__);
 		return PTR_ERR(generic_phy);
@@ -246,7 +246,6 @@ static struct platform_driver qcom_ipq806x_sata_phy_driver = {
 	.remove	= qcom_ipq806x_sata_phy_remove,
 	.driver = {
 		.name	= "qcom-ipq806x-sata-phy",
-		.owner	= THIS_MODULE,
 		.of_match_table	= qcom_ipq806x_sata_phy_of_match,
 	}
 };

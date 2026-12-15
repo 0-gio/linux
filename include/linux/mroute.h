@@ -53,8 +53,8 @@ static inline int ip_mr_init(void)
 
 struct vif_device {
 	struct net_device 	*dev;			/* Device we are using */
-	unsigned long	bytes_in,bytes_out;
-	unsigned long	pkt_in,pkt_out;		/* Statistics 			*/
+	unsigned long long    bytes_in,bytes_out;
+	unsigned long long    pkt_in,pkt_out;		/* Statistics 		*/
 	unsigned long	rate_limit;		/* Traffic shaping (NI) 	*/
 	unsigned char	threshold;		/* TTL threshold 		*/
 	unsigned short	flags;			/* Control flags 		*/
@@ -98,12 +98,12 @@ struct mfc_cache {
 #define MFC_HASH(a,b)	(((((__force u32)(__be32)a)>>24)^(((__force u32)(__be32)b)>>26))&(MFC_LINES-1))
 #else
 #define MFC_HASH(a,b)	((((__force u32)(__be32)a)^(((__force u32)(__be32)b)>>2))&(MFC_LINES-1))
-#endif		
+#endif
 
 struct rtmsg;
 extern int ipmr_get_route(struct net *net, struct sk_buff *skb,
 			  __be32 saddr, __be32 daddr,
-			  struct rtmsg *rtm, int nowait);
+			  struct rtmsg *rtm, int nowait, u32 portid);
 
 #define IPMR_MFC_EVENT_UPDATE   1
 #define IPMR_MFC_EVENT_DELETE   2
@@ -112,15 +112,16 @@ extern int ipmr_get_route(struct net *net, struct sk_buff *skb,
  * Callback to registered modules in the event of updates to a multicast group
  */
 typedef void (*ipmr_mfc_event_offload_callback_t)(__be32 origin, __be32 group,
-						  uint32_t max_dest_dev,
-						  uint32_t dest_dev_idx[],
-						  uint8_t op);
+						  u32 max_dest_dev,
+						  u32 dest_dev_idx[],
+						  u8 op);
 
 /*
  * Register the callback used to inform offload modules when updates occur to
  * MFC. The callback is registered by offload modules
  */
-extern bool ipmr_register_mfc_event_offload_callback(ipmr_mfc_event_offload_callback_t mfc_offload_cb);
+extern bool ipmr_register_mfc_event_offload_callback(
+			ipmr_mfc_event_offload_callback_t mfc_offload_cb);
 
 /*
  * De-Register the callback used to inform offload modules when updates occur
@@ -132,13 +133,13 @@ extern void ipmr_unregister_mfc_event_offload_callback(void);
  * Find the destination interface list, given a multicast group and source
  */
 extern int ipmr_find_mfc_entry(struct net *net, __be32 origin, __be32 group,
-				 uint32_t max_dst_cnt, uint32_t dest_dev[]);
+				 u32 max_dst_cnt, u32 dest_dev[]);
 
 /*
  * Out-of-band multicast statistics update for flows that are offloaded from
  * Linux
  */
 extern int ipmr_mfc_stats_update(struct net *net, __be32 origin, __be32 group,
-				 uint64_t pkts_in, uint64_t bytes_in,
-				 uint64_t pkts_out, uint64_t bytes_out);
+				 u64 pkts_in, u64 bytes_in,
+				 u64 pkts_out, u64 bytes_out);
 #endif

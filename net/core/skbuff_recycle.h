@@ -1,4 +1,4 @@
-/* Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2013-2017, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -13,9 +13,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  *
  */
-/*
- * Definitions for the skb recycler functions
- */
+/* Definitions for the skb recycler functions */
 #ifndef _LINUX_SKBUFF_RECYCLE_H
 #define _LINUX_SKBUFF_RECYCLE_H
 
@@ -45,7 +43,7 @@
 #define SKB_RECYCLE_SIZE	2304
 #define SKB_RECYCLE_MIN_SIZE	SKB_RECYCLE_SIZE
 #define SKB_RECYCLE_MAX_SIZE	(3904 - NET_SKB_PAD)
-#define SKB_RECYCLE_MAX_SKBS	2048
+#define SKB_RECYCLE_MAX_SKBS	1024
 
 #define SKB_RECYCLE_SPARE_MAX_SKBS		256
 
@@ -58,27 +56,27 @@
 #define SKB_RECYCLE_MAX_SHARED_POOLS            8
 #endif
 
-#define SKB_RECYCLE_MAX_SHARED_POOLS_MASK	(SKB_RECYCLE_MAX_SHARED_POOLS - 1)
+#define SKB_RECYCLE_MAX_SHARED_POOLS_MASK \
+	(SKB_RECYCLE_MAX_SHARED_POOLS - 1)
 
 #ifdef CONFIG_SKB_RECYCLER_MULTI_CPU
 struct global_recycler {
 	/* Global circular list which holds the shared skb pools */
 	struct sk_buff_head pool[SKB_RECYCLE_MAX_SHARED_POOLS];
-	uint8_t head;		/* head of the circular list */
-	uint8_t tail;		/* tail of the circular list */
+	u8 head;		/* head of the circular list */
+	u8 tail;		/* tail of the circular list */
 	spinlock_t lock;
 };
 #endif
 
-static inline void zero_struct(void *v, int size)
+static __always_inline void zero_struct(void *v, int size)
 {
-	uint32_t *s = (uint32_t *)v;
+	u32 *s = (u32 *)v;
 
 	/* We assume that size is word aligned; in fact, it's constant */
-	BUG_ON((size & 3) != 0);
+	WARN_ON((size & 3) != 0);
 
-	/*
-	 * This looks odd but we "know" size is a constant, and so the
+	/* This looks odd but we "know" size is a constant, and so the
 	 * compiler can fold away all of the conditionals.  The compiler is
 	 * pretty smart here, and can fold away the loop, too!
 	 */
@@ -132,6 +130,12 @@ static inline bool consume_skb_can_recycle(const struct sk_buff *skb,
 	if (unlikely(skb_is_nonlinear(skb)))
 		return false;
 
+	if (unlikely(skb_shinfo(skb)->frag_list))
+		return false;
+
+	if (unlikely(skb_shinfo(skb)->nr_frags))
+		return false;
+
 	if (unlikely(skb->fclone != SKB_FCLONE_UNAVAILABLE))
 		return false;
 
@@ -146,20 +150,21 @@ static inline bool consume_skb_can_recycle(const struct sk_buff *skb,
 	if (unlikely(skb_cloned(skb)))
 		return false;
 
+	if (unlikely(skb_pfmemalloc(skb)))
+		return false;
+
 	return true;
 }
 
 #ifdef CONFIG_SKB_RECYCLER
-
 void __init skb_recycler_init(void);
 struct sk_buff *skb_recycler_alloc(struct net_device *dev, unsigned int length);
 bool skb_recycler_consume(struct sk_buff *skb);
-
+void skb_recycler_print_all_lists(void);
 #else
-
 #define skb_recycler_init()  {}
 #define skb_recycler_alloc(dev, len) NULL
 #define skb_recycler_consume(skb) false
-
+#define skb_recycler_print_all_lists() false
 #endif
 #endif

@@ -52,7 +52,7 @@ union nf_conntrack_expect_proto {
 struct nf_conntrack_helper;
 
 /* Must be kept in sync with the classes defined by helpers */
-#define NF_CT_MAX_EXPECT_CLASSES	5
+#define NF_CT_MAX_EXPECT_CLASSES	4
 
 /* nf_conn feature for connections that have a helper */
 struct nf_conn_help {
@@ -71,35 +71,63 @@ struct nf_conn_help {
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
-#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
-struct nf_conn_lan
-{
-	__u32 addr;
 
-	int count;
-
-	struct list_head list;
-
-	/* Linked to 'struct nf_conn', as NETGEAR SPEC v2.0 said about high
-	 * priority: its outbound refresh idle time is less than or equal to
-	 * 10 minutes. We ignore this for simple in real world.
-	 * (1). UDP stream expired time is 5min;
-	 * (2). TCP established time is 30min, but it is Send-ACK, its idle
-	 * time should be small.
-	 * (3). GRE is 180s, Other is 10min in our code.
-	 * So our high priority is a static value for Optimization!
-	 */
-	struct list_head low_prio_lru;
-	struct list_head hig_prio;
-};
+/* added by CCy for wportal modules. When you remove hw and sw accelarator, 
+   that is when this flag is used. This flag prevent you from handle every packet of a conntract. 
+   With this flag, you can only handle the first packet of a conntract, so you won't cause  
+   throughput to decrease dramatically. */
+#if defined(CONFIG_TP_IMAGE)
+#define WPORTAL_FLAG_HANDLED	(1 << 0)
+#define WPORTAL_FLAG_CACHE_ALL	(1 << 1)
+#define WPORTAL_FLAG_NOT_ACCEL	(1 << 2)
 #endif
+
+/*added by Gkw for hw/sw-accel use*/
+#if defined(CONFIG_TP_QCA_NSS_SFE_OPT)
+/*below is for priv_mark bit*/
+#define CT_SPT_MARK_BIT (0)
+#define CT_SNIFFER_MARK_BIT (1)
+#define CT_NSS_ACCEL_BIT (2)
+#define CT_SFE_ACCEL_BIT (3)
+#define CT_NSS_2_SFE_BIT (4)
+#define CT_SFE_2_NSS_BIT (5)
+#define CT_NSS_TIMER_SEEN_BIT (6)
+#define CT_TUNNEL_EXTERNAL_HEADER_MARK_BIT (7)
+
+#define CT_CHECK_PRIV_MARK(ct, flag) ((ct)->priv_mark & (1<<(flag)))
+#define CT_SET_PRIV_MARK(ct, flag) ((ct)->priv_mark |= (1<<(flag)))
+#define CT_CLEAR_PRIV_MARK(ct, flag) ((ct)->priv_mark &= (~(1<<(flag))))
+/*below is for nss_tires*/
+#define NSS_TRIED_TO_LEARN (1<<7)
+#endif
+
 
 struct nf_conn {
 	/* Usage count in here is 1 for hash table/destruct timer, 1 per skb,
-           plus 1 for any connection(s) we are `master' for */
+	 * plus 1 for any connection(s) we are `master' for
+	 *
+	 * Hint, SKB address this struct and refcnt via skb->nfct and
+	 * helpers nf_conntrack_get() and nf_conntrack_put().
+	 * Helper nf_ct_put() equals nf_conntrack_put() by dec refcnt,
+	 * beware nf_ct_get() is different and don't inc refcnt.
+	 */
 	struct nf_conntrack ct_general;
 
-	spinlock_t lock;
+	spinlock_t	lock;
+	u16		cpu;
+
+#ifdef CONFIG_TP_IMAGE
+	u_int8_t wportal_flag;
+#endif
+#ifdef CONFIG_TP_QCA_NSS_SFE_OPT 
+	u_int8_t priv_mark; /*to mark ct for private hw/sw-accel control, bit clear or set*/
+	u_int8_t nss_tries;
+	unsigned long int rec_start_time;
+	unsigned long int rec_start_count;
+	atomic64_t sfe_pkts_count;
+	atomic64_t nss_pkts_count;
+	unsigned long int accel_rec_start_time;
+#endif
 
 	/* XXX should I move this to the tail ? - Y.K */
 	/* These are my tuples; original and reply */
@@ -108,27 +136,16 @@ struct nf_conn {
 	/* Have we seen traffic both ways yet? (bitset) */
 	unsigned long status;
 
-#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
-#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
-	/* Used for single UDP conntrack for lan-wan sessions */
-	struct hlist_nulls_node sudp_hashnode;
-#endif
-#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
-	/* Used for conenat fash searching */
-	struct hlist_nulls_node conenat_hashnode;
-#endif
-#endif
+	/* Timer function; drops refcnt when it goes off. */
+	struct timer_list timeout;
 
-#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
-	struct list_head lan_hash;
-	struct nf_conn_lan *lan_nat;
-#endif
+	possible_net_t ct_net;
+
+	/* all members below initialized via memset */
+	u8 __nfct_init_offset[0];
 
 	/* If we were expected by an expectation, this will be it */
 	struct nf_conn *master;
-
-	/* Timer function; drops refcnt when it goes off. */
-	struct timer_list timeout;
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	u_int32_t mark;
@@ -140,25 +157,6 @@ struct nf_conn {
 
 	/* Extensions */
 	struct nf_ct_ext *ext;
-#ifdef CONFIG_NET_NS
-	struct net *ct_net;
-#endif
-
-#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || \
-    defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
-	struct {
-		/*
-		 * e.g. "http". NULL before decision. "unknown" after decision
-		 * if no match.
-		 */
-		char *app_proto;
-		/*
-		 * application layer data so far. NULL after match decision.
-		 */
-		char *app_data;
-		unsigned int app_data_len;
-	} layer7;
-#endif
 
 	/* Storage reserved for other modules, must be the last member */
 	union nf_conntrack_proto proto;
@@ -227,21 +225,14 @@ void nf_ct_l3proto_module_put(unsigned short l3proto);
  */
 void *nf_ct_alloc_hashtable(unsigned int *sizep, int nulls);
 
-extern void do_flush_conntrack_table(void);
-
 void nf_ct_free_hashtable(void *hash, unsigned int size);
-
-struct nf_conntrack_tuple_hash *
-__nf_conntrack_find(struct net *net, u16 zone,
-		    const struct nf_conntrack_tuple *tuple);
 
 int nf_conntrack_hash_check_insert(struct nf_conn *ct);
 bool nf_ct_delete(struct nf_conn *ct, u32 pid, int report);
 
-void nf_conntrack_flush_report(struct net *net, u32 portid, int report);
-
 bool nf_ct_get_tuplepr(const struct sk_buff *skb, unsigned int nhoff,
-		       u_int16_t l3num, struct nf_conntrack_tuple *tuple);
+		       u_int16_t l3num, struct net *net,
+		       struct nf_conntrack_tuple *tuple);
 bool nf_ct_invert_tuplepr(struct nf_conntrack_tuple *inverse,
 			  const struct nf_conntrack_tuple *orig);
 
@@ -292,7 +283,7 @@ extern s32 (*nf_ct_nat_offset)(const struct nf_conn *ct,
 DECLARE_PER_CPU(struct nf_conn, nf_conntrack_untracked);
 static inline struct nf_conn *nf_ct_untracked_get(void)
 {
-	return &__raw_get_cpu_var(nf_conntrack_untracked);
+	return raw_cpu_ptr(&nf_conntrack_untracked);
 }
 void nf_ct_untracked_status_or(unsigned long bits);
 
@@ -300,8 +291,12 @@ void nf_ct_untracked_status_or(unsigned long bits);
 void nf_ct_iterate_cleanup(struct net *net,
 			   int (*iter)(struct nf_conn *i, void *data),
 			   void *data, u32 portid, int report);
+
+struct nf_conntrack_zone;
+
 void nf_conntrack_free(struct nf_conn *ct);
-struct nf_conn *nf_conntrack_alloc(struct net *net, u16 zone,
+struct nf_conn *nf_conntrack_alloc(struct net *net,
+				   const struct nf_conntrack_zone *zone,
 				   const struct nf_conntrack_tuple *orig,
 				   const struct nf_conntrack_tuple *repl,
 				   gfp_t gfp);
@@ -341,20 +336,10 @@ extern unsigned int nf_conntrack_max;
 extern unsigned int nf_conntrack_hash_rnd;
 void init_nf_conntrack_hash_rnd(void);
 
-void nf_conntrack_tmpl_insert(struct net *net, struct nf_conn *tmpl);
-
-#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
-#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
-extern struct hlist_nulls_head *single_udp_ct_hash;
-extern u_int32_t single_udp_hash_conntrack(const struct nf_conntrack_tuple *tuple,
-					   const int nat_filtering_behavior);
-#endif
-
-#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
-extern struct hlist_nulls_head *conenat_ct_hash;
-extern u_int32_t conenat_hash_conntrack(const struct nf_conntrack_tuple *tuple);
-#endif
-#endif
+struct nf_conn *nf_ct_tmpl_alloc(struct net *net,
+				 const struct nf_conntrack_zone *zone,
+				 gfp_t flags);
+void nf_ct_tmpl_free(struct nf_conn *tmpl);
 
 #define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
 #define NF_CT_STAT_INC_ATOMIC(net, count) this_cpu_inc((net)->ct.stat->count)

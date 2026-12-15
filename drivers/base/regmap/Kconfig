@@ -8,14 +8,20 @@ config REGMAP
 	select IRQ_DOMAIN if REGMAP_IRQ
 	tristate "Regmap"
 
-config REGMAP_I2C
+config REGMAP_AC97
 	select REGMAP
+	tristate
+
+config REGMAP_I2C
 	tristate "Regmap I2C"
+	select REGMAP
+	depends on I2C
 
 config REGMAP_SPI
+	tristate "Regmap SPI"
 	select REGMAP
 	depends on SPI_MASTER
-	tristate "Regmap SPI"
+	depends on SPI
 
 config REGMAP_SPMI
 	select REGMAP
@@ -23,9 +29,13 @@ config REGMAP_SPMI
 	depends on SPMI
 
 config REGMAP_MMIO
+	tristate "Regmap MMIO"
 	select REGMAP
-	tristate
 
 config REGMAP_IRQ
 	select REGMAP
 	bool
+
+config REGMAP_ALLOW_WRITE_DEBUGFS
+	depends on REGMAP && DEBUG_FS
+	bool "Allow REGMAP debugfs write"

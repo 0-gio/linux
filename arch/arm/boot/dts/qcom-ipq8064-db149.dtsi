@@ -1,5 +1,4 @@
-/*
- * Copyright (c) 2015, 2016 The Linux Foundation. All rights reserved.
+/* Copyright (c) 2015-2017, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -20,7 +19,7 @@
 #include <dt-bindings/gpio/gpio.h>
 
 / {
-	model = "Qualcomm Atheros IPQ8064/DB149";
+	model = "QCA IPQ8064/DB149";
 	compatible = "qcom,ipq8064-db149", "qcom,ipq8064";
 
 	reserved-memory {
@@ -34,6 +33,7 @@
 	};
 
 	aliases {
+		serial0 = &uart2;
 		mdio-gpio0 = &mdio0;
 		/*
 		 * U-Boot searches for these entries and patches
@@ -45,39 +45,12 @@
 		ethernet3 = &gmac3;
 	};
 
+	chosen {
+		linux,stdout-path = "serial0:115200n8";
+	};
+
 	soc {
 		pinmux@800000 {
-			pinctrl-0 = <&mdio0_pins_default &rgmii2_pins_default>;
-			pinctrl-names = "default";
-
-			i2c4_pins: i2c4_pinmux {
-				pins = "gpio12", "gpio13";
-				function = "gsbi4";
-				bias-disable;
-			};
-
-			uart2_pins: uart2_pinmux {
-				pins = "gpio22", "gpio23";
-				function = "gsbi2";
-				bias-disable;
-			};
-
-			pcie1_pins: pcie1_pinmux {
-				mux {
-					pins = "gpio3";
-					drive-strength = <2>;
-					bias-disable;
-				};
-			};
-
-			pcie2_pins: pcie2_pinmux {
-				mux {
-					pins = "gpio48";
-					drive-strength = <2>;
-					bias-disable;
-				};
-			};
-
 			spi_pins: spi_pins {
 				mux {
 					pins = "gpio18", "gpio19", "gpio21";
@@ -85,18 +58,15 @@
 					drive-strength = <10>;
 					bias-none;
 				};
-				cs {
-					pins = "gpio20";
-					drive-strength = <12>;
-				};
 			};
+
 			nand_pins: nand_pins {
 				mux {
 					pins = "gpio34", "gpio35", "gpio36",
-						"gpio37", "gpio38", "gpio39",
-						"gpio40", "gpio41", "gpio42",
-						"gpio43", "gpio44", "gpio45",
-						"gpio46", "gpio47";
+					       "gpio37", "gpio38", "gpio39",
+					       "gpio40", "gpio41", "gpio42",
+					       "gpio43", "gpio44", "gpio45",
+					       "gpio46", "gpio47";
 					function = "nand";
 					drive-strength = <10>;
 					bias-disable;
@@ -107,34 +77,27 @@
 				};
 				hold {
 					pins = "gpio40", "gpio41", "gpio42",
-						"gpio43", "gpio44", "gpio45",
-						"gpio46", "gpio47";
+					       "gpio43", "gpio44", "gpio45",
+					       "gpio46", "gpio47";
 					bias-bus-hold;
 				};
 			};
 
-			mdio0_pins_default: mdio0_pins_default {
+			mdio0_pins: mdio0_pins {
 				mux {
 					pins = "gpio0", "gpio1";
-					function = "mdio";
+					function = "gpio";
 					drive-strength = <8>;
 					bias-disable;
 				};
-
-				clk {
-					pins = "gpio1";
-					input-disable;
-				};
 			};
 
-			rgmii2_pins_default: rgmii2_pins_default {
+			rgmii0_pins: rgmii0_pins {
 				mux {
-					pins = "gpio66";
-					function = "rgmii2";
-					drive-strength = <16>;
+					pins = "gpio2", "gpio66";
+					drive-strength = <8>;
 					bias-disable;
 				};
-
 			};
 
 			sdcc1_pins: sdcc1_pinmux {
@@ -181,30 +144,21 @@
 					bias-pull-none;
 				};
 			};
-		};
 
-		gsbi@12480000 {
-			qcom,mode = <GSBI_PROT_I2C_UART>;
-			status = "ok";
-
-			serial@12490000 {
-				status = "ok";
-				pinctrl-0 = <&uart2_pins>;
-				pinctrl-names = "default";
+			buttons_pins: buttons_pinmux {
+				mux {
+					pins = "gpio26";
+					drive-strength = <2>;
+					bias-pull-up;
+				};
 			};
 		};
 
-		gsbi4: gsbi@16300000 {
-			qcom,mode = <GSBI_PROT_I2C>;
+		gsbi2: gsbi@12480000 {
+			qcom,mode = <GSBI_PROT_I2C_UART>;
 			status = "ok";
-
-			i2c4: i2c@16380000 {
+			uart2: serial@12490000 {
 				status = "ok";
-
-				clock-frequency = <200000>;
-
-				pinctrl-0 = <&i2c4_pins>;
-				pinctrl-names = "default";
 			};
 		};
 
@@ -221,10 +175,6 @@
 
 				cs-gpios = <&qcom_pinmux 20 0>;
 
-				dmas = <&adm_dma 6 9>,
-					<&adm_dma 5 10>;
-				dma-names = "rx", "tx";
-
 				flash: m25p80@0 {
 					compatible = "s25fl256s1";
 					#address-cells = <1>;
@@ -232,6 +182,31 @@
 					spi-max-frequency = <50000000>;
 					reg = <0>;
 					m25p,fast-read;
+
+					partition@0 {
+						label = "lowlevel_init";
+						reg = <0x0 0x1b0000>;
+					};
+
+					partition@1 {
+						label = "u-boot";
+						reg = <0x1b0000 0x80000>;
+					};
+
+					partition@2 {
+						label = "u-boot-env";
+						reg = <0x230000 0x40000>;
+					};
+
+					partition@3 {
+						label = "caldata";
+						reg = <0x270000 0x40000>;
+					};
+
+					partition@4 {
+						label = "firmware";
+						reg = <0x2b0000 0x1d50000>;
+					};
 				};
 			};
 		};
@@ -240,47 +215,8 @@
 			status = "ok";
 		};
 
-		pci@1b500000 {
+		sata@29000000 {
 			status = "ok";
-			reset-gpio = <&qcom_pinmux 3 0>;
-			pinctrl-0 = <&pcie1_pins>;
-			pinctrl-names = "default";
-
-			ranges = <0x00000000 0 0x00000000 0x0ff00000 0 0x00100000   /* configuration space */
-				  0x81000000 0 0	  0x0fe00000 0 0x00100000   /* downstream I/O */
-				  0x82000000 0 0x00000000 0x08000000 0 0x07e00000>; /* non-prefetchable memory */
-		};
-
-		pci@1b700000 {
-			status = "ok";
-			reset-gpio = <&qcom_pinmux 48 0>;
-			pinctrl-0 = <&pcie2_pins>;
-			pinctrl-names = "default";
-
-			ranges = <0x00000000 0 0x00000000 0x31f00000 0 0x00100000   /* configuration space */
-				  0x81000000 0 0	  0x31e00000 0 0x00100000   /* downstream I/O */
-				  0x82000000 0 0x00000000 0x2e000000 0 0x03e00000>; /* non-prefetchable memory */
-
-		};
-
-			sata@29000000 {
-			status = "ok";
-		};
-
-		dma@18300000 {
-			status = "ok";
-		};
-
-		nand@0x1ac00000 {
-			status = "ok";
-
-			pinctrl-0 = <&nand_pins>;
-			pinctrl-names = "default";
-		};
-
-		tcsr@1a400000 {
-			status = "ok";
-			qcom,usb-ctrl-select = <TCSR_USB_SELECT_USB3_DUAL>;
 		};
 
 		phy@100f8800 {		/* USB3 port 1 HS phy */
@@ -307,9 +243,32 @@
 			status = "ok";
 		};
 
+		pcie0: pci@1b500000 {
+			status = "ok";
+		};
+
+		pcie1: pci@1b700000 {
+			status = "ok";
+		};
+
+		pcie2: pci@1b900000 {
+			status = "ok";
+		};
+
+		nand@1ac00000 {
+			status = "ok";
+
+			pinctrl-0 = <&nand_pins>;
+			pinctrl-names = "default";
+
+			nand-ecc-strength = <4>;
+			nand-bus-width = <8>;
+		};
+
 		gpio_keys {
 			compatible = "gpio-keys";
-
+			pinctrl-0 = <&buttons_pins>;
+			pinctrl-names = "default";
 			button@1 {
 				label = "wps";
 				linux,code = <KEY_WPS_BUTTON>;
@@ -331,31 +290,14 @@
 			enable-active-high;
 		};
 
-		amba {
-			/* eMMC */
-			sdcc1: sdcc@12400000 {
-				status = "disabled";
-				pinctrl-0 = <&sdcc1_pins>;
-				pinctrl-names = "default";
-			};
-
-			/* External micro SD card */
-			sdcc3: sdcc@12180000 {
-				status = "ok";
-				pinctrl-0 = <&sdcc3_pins>;
-				pinctrl-names = "default";
-				vmmc-supply = <&vcc_sdc3>;
-				cd-gpios  = <&qcom_pinmux 52 0>;
-				cd-inverted;
-				qcom-uhs-gpio = <61>;
-			};
-		};
-
 		mdio0: mdio {
 			compatible = "virtual,mdio-gpio";
 			#address-cells = <1>;
 			#size-cells = <0>;
 			gpios = <&qcom_pinmux 1 0 &qcom_pinmux 0 0>;
+
+			pinctrl-0 = <&mdio0_pins>;
+			pinctrl-names = "default";
 
 			phy0: ethernet-phy@0 {
 				device_type = "ethernet-phy";
@@ -388,106 +330,78 @@
 		};
 
 		nss0: nss@40000000 {
-			interrupts = <GIC_SPI 213 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 232 IRQ_TYPE_LEVEL_HIGH>;
-			reg = <0x36000000 0x1000 0x39000000 0x20000>;
+			compatible = "qcom,nss";
+			interrupts = <GIC_SPI 213 IRQ_TYPE_LEVEL_HIGH
+				      GIC_SPI 232 IRQ_TYPE_LEVEL_HIGH>;
+			reg = <0x36000000 0x1000 0x39000000 0x10000>;
 			reg-names = "nphys", "vphys";
-			clocks = <&gcc NSS_CORE_CLK>, <&gcc NSSTCM_CLK_SRC>, <&gcc NSSTCM_CLK>, <&nss_fabric0_clk>, <&nss_fabric1_clk>;
-			clock-names = "nss_core_clk", "nss_tcm_src", "nss_tcm_clk", "nss-fab0-clk", "nss-fab1-clk";
+			clocks = <&gcc NSS_CORE_CLK>, <&gcc NSSTCM_CLK_SRC>,
+				 <&gcc NSSTCM_CLK>, <&nss_fabric0_clk>,
+				 <&nss_fabric1_clk>;
+			clock-names = "nss-core-clk", "nss-tcm-src",
+				      "nss-tcm-clk", "nss-fab0-clk",
+				      "nss-fab1-clk";
 			resets = <&gcc UBI32_CORE1_CLKRST_CLAMP_RESET>,
 				 <&gcc UBI32_CORE1_CLAMP_RESET>,
 				 <&gcc UBI32_CORE1_AHB_RESET>,
 				 <&gcc UBI32_CORE1_AXI_RESET>;
-			reset-names = "clkrst_clamp", "clamp", "ahb", "axi";
+			reset-names = "clkrst-clamp", "clamp", "ahb", "axi";
 			qcom,id = <0>;
-			qcom,num_irq = <2>;
-			qcom,rst_addr = <0x40000000>;
-			qcom,load_addr = <0x40000000>;
-			qcom,turbo_frequency = <0>;
-			qcom,low_frequency = <110000000>;
-			qcom,mid_frequency = <275000000>;
-			qcom,max_frequency = <550000000>;
-			qcom,ipv4_enabled = <1>;
-			qcom,ipv6_enabled = <1>;
-			qcom,l2switch_enabled = <1>;
-			qcom,crypto_enabled = <0>;
-			qcom,ipsec_enabled = <0>;
-			qcom,wlanredirect_enabled = <0>;
-			qcom,tun6rd_enabled = <1>;
-			qcom,map_t_enabled = <1>;
-			qcom,l2tpv2_enabled = <1>;
-			qcom,pptp_enabled = <1>;
-			qcom,portid_enabled = <1>;
-			qcom,tunipip6_enabled = <1>;
-			qcom,shaping_enabled = <1>;
-			qcom,gmac0_enabled = <1>;
-			qcom,gmac1_enabled = <1>;
-			qcom,gmac2_enabled = <1>;
-			qcom,gmac3_enabled = <1>;
-			qcom,wlan_dataplane_offload_enabled = <0>;
+			qcom,num-irq = <2>;
+			qcom,num-queue = <2>;
+			qcom,load-addr = <0x40000000>;
+			qcom,turbo-frequency;
+
+			qcom,ipv4-enabled;
+			qcom,ipv6-enabled;
+			qcom,wlanredirect-enabled;
+			qcom,tun6rd-enabled;
+			qcom,l2tpv2-enabled;
+			qcom,gre-enabled;
+			qcom,map-t-enabled;
+			qcom,portid-enabled;
+			qcom,pppoe-enabled;
+			qcom,pptp-enabled;
+			qcom,tunipip6-enabled;
+			qcom,shaping-enabled;
+			qcom,vxlan-enabled;
+			qcom,wlan-dataplane-offload-enabled;
+			qcom,mirror-enabled;
 		};
 
 		nss1: nss@40800000 {
-			compatible = "qcom,nss1";
-			interrupts = <GIC_SPI 214 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 233 IRQ_TYPE_LEVEL_HIGH>;
+			compatible = "qcom,nss";
+			interrupts = <GIC_SPI 214 IRQ_TYPE_LEVEL_HIGH
+				      GIC_SPI 233 IRQ_TYPE_LEVEL_HIGH>;
 			reg = <0x36400000 0x1000 0x39010000 0x10000>;
 			reg-names = "nphys", "vphys";
-			clocks = <&gcc NSS_CORE_CLK>, <&gcc NSSTCM_CLK_SRC>, <&gcc NSSTCM_CLK>;
-			clock-names = "nss_core_clk", "nss_tcm_src", "nss_tcm_clk";
 			resets = <&gcc UBI32_CORE2_CLKRST_CLAMP_RESET>,
 				 <&gcc UBI32_CORE2_CLAMP_RESET>,
 				 <&gcc UBI32_CORE2_AHB_RESET>,
 				 <&gcc UBI32_CORE2_AXI_RESET>;
-			reset-names = "clkrst_clamp", "clamp", "ahb", "axi";
+			reset-names = "clkrst-clamp", "clamp", "ahb", "axi";
 			qcom,id = <1>;
-			qcom,num_irq = <2>;
-			qcom,rst_addr = <0x40800000>;
-			qcom,load_addr = <0x40800000>;
-			qcom,turbo_frequency = <0>;
-			qcom,low_frequency = <110000000>;
-			qcom,mid_frequency = <275000000>;
-			qcom,max_frequency = <550000000>;
-			qcom,ipv4_enabled = <0>;
-			qcom,ipv6_enabled = <0>;
-			qcom,l2switch_enabled = <0>;
-			qcom,crypto_enabled = <1>;
-			qcom,ipsec_enabled = <1>;
-			qcom,wlanredirect_enabled = <0>;
-			qcom,tun6rd_enabled = <0>;
-			qcom,map_t_enabled = <0>;
-			qcom,l2tpv2_enabled = <0>;
-			qcom,portid_enabled = <0>;
-			qcom,tunipip6_enabled = <0>;
-			qcom,shaping_enabled = <0>;
-			qcom,gmac0_enabled = <0>;
-			qcom,gmac1_enabled = <0>;
-			qcom,gmac2_enabled = <0>;
-			qcom,gmac3_enabled = <0>;
-			qcom,wlan_dataplane_offload_enabled = <0>;
+			qcom,num-irq = <2>;
+			qcom,num-queue = <2>;
+			qcom,load-addr = <0x40800000>;
+			qcom,turbo-frequency;
+
+			qcom,capwap-enabled;
+			qcom,crypto-enabled;
+			qcom,dtls-enabled;
+			qcom,ipsec-enabled;
 		};
 
-		nss-gmac-common {
+		nss-gmac-common@03000000 {
 			compatible = "qcom,nss-gmac-common";
-			reg = <0x03000000 0x0000FFFF 0x1bb00000 0x0000FFFF 0x00900000 0x00004000>;
-			reg-names = "nss_reg_base" , "qsgmii_reg_base", "clk_ctl_base";
+			reg = <0x03000000 0x0000FFFF 0x1bb00000
+			       0x0000FFFF 0x00900000 0x00004000>;
+			reg-names = "nss_reg_base" , "qsgmii_reg_base",
+				    "clk_ctl_base";
 		};
 
-		nss-macsec0@37800000{
-			compatible = "qcom,nss-macsec";
-			reg = <0x37800000 0x00200000>;
-		};
-
-		nss-macsec1@37a00000{
-			compatible = "qcom,nss-macsec";
-			reg = <0x37A00000 0x00200000>;
-		};
-
-		nss-macsec2@37c00000{
-			compatible = "qcom,nss-macsec";
-			reg = <0x37C00000 0x00200000>;
-		};
 		gmac0: ethernet@37000000 {
+			status = "ok";
 			device_type = "network";
 			compatible = "qcom,nss-gmac";
 			reg = <0x37000000 0x200000>;
@@ -508,6 +422,7 @@
 		};
 
 		gmac1: ethernet@37200000 {
+			status = "ok";
 			device_type = "network";
 			compatible = "qcom,nss-gmac";
 			reg = <0x37200000 0x200000>;
@@ -528,6 +443,7 @@
 		};
 
 		gmac2: ethernet@37400000 {
+			status = "ok";
 			device_type = "network";
 			compatible = "qcom,nss-gmac";
 			reg = <0x37400000 0x200000>;
@@ -548,6 +464,7 @@
 		};
 
 		gmac3: ethernet@37600000 {
+			status = "ok";
 			device_type = "network";
 			compatible = "qcom,nss-gmac";
 			reg = <0x37600000 0x200000>;
@@ -572,10 +489,11 @@
 			reg-names = "crypto_pbase", "bam_base";
 			reg = <0x38000000 0x20000>,
 			    <0x38004000 0x22000>;
-                        resets = <&gcc CRYPTO_ENG1_RESET>,
-                                 <&gcc CRYPTO_AHB_RESET>;
-                        reset-names = "rst_eng", "rst_ahb";
-			clocks = <&gcc CE5_CORE_CLK>, <&gcc CE5_A_CLK>, <&gcc CE5_H_CLK>;
+			resets = <&gcc CRYPTO_ENG1_RESET>,
+				 <&gcc CRYPTO_AHB_RESET>;
+			reset-names = "rst_eng", "rst_ahb";
+			clocks = <&gcc CE5_CORE_CLK>, <&gcc CE5_A_CLK>,
+				<&gcc CE5_H_CLK>;
 			clock-names = "ce5_core", "ce5_aclk", "ce5_hclk";
 			qcom,ee = <0>;
 		};
@@ -585,8 +503,8 @@
 			reg-names = "crypto_pbase", "bam_base";
 			reg = <0x38400000 0x20000>,
 			    <0x38404000 0x22000>;
-                        resets = <&gcc CRYPTO_ENG2_RESET>;
-                        reset-names = "rst_eng";
+			resets = <&gcc CRYPTO_ENG2_RESET>;
+			reset-names = "rst_eng";
 			qcom,ee = <0>;
 		};
 
@@ -595,8 +513,8 @@
 			reg-names = "crypto_pbase", "bam_base";
 			reg = <0x38800000 0x20000>,
 			    <0x38804000 0x22000>;
-                        resets = <&gcc CRYPTO_ENG3_RESET>;
-                        reset-names = "rst_eng";
+			resets = <&gcc CRYPTO_ENG3_RESET>;
+			reset-names = "rst_eng";
 			qcom,ee = <0>;
 		};
 
@@ -605,10 +523,33 @@
 			reg-names = "crypto_pbase", "bam_base";
 			reg = <0x38C00000 0x20000>,
 			    <0x38C04000 0x22000>;
-                        resets = <&gcc CRYPTO_ENG4_RESET>;
-                        reset-names = "rst_eng";
+			resets = <&gcc CRYPTO_ENG4_RESET>;
+			reset-names = "rst_eng";
 			qcom,ee = <0>;
+		};
+	};
+
+	amba {
+		/* eMMC */
+		sdcc@12400000 {
+			status = "disabled";
+			pinctrl-0 = <&sdcc1_pins>;
+			pinctrl-names = "default";
+		};
+
+		/* External micro SD card */
+		sdcc@12180000 {
+			status = "ok";
+			pinctrl-0 = <&sdcc3_pins>;
+			pinctrl-names = "default";
+			vmmc-supply = <&vcc_sdc3>;
+			cd-gpios  = <&qcom_pinmux 52 0>;
+			cd-inverted;
+			qcom-uhs-gpio = <61>;
 		};
 	};
 };
 
+&adm_dma {
+	status = "ok";
+};

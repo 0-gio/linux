@@ -1,19 +1,3 @@
-/*
- **************************************************************************
- * Copyright (c) 2015, The Linux Foundation. All rights reserved.
- * Permission to use, copy, modify, and/or distribute this software for
- * any purpose with or without fee is hereby granted, provided that the
- * above copyright notice and this permission notice appear in all copies.
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
- * OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- **************************************************************************
- */
-
 #ifndef __LINUX_PKT_SCHED_H
 #define __LINUX_PKT_SCHED_H
 
@@ -128,6 +112,12 @@ enum {
 
 #define TCA_STAB_MAX (__TCA_STAB_MAX - 1)
 
+enum {
+	TCA_NSS_ACCEL_MODE_NSS_FW,
+	TCA_NSS_ACCEL_MODE_PPE,
+	TCA_NSS_ACCEL_MODE_MAX
+};
+
 /* NSSFIFO section */
 
 enum {
@@ -141,6 +131,7 @@ enum {
 struct tc_nssfifo_qopt {
 	__u32	limit;		/* Queue length: bytes for bfifo, packets for pfifo */
 	__u8	set_default;	/* Sets qdisc to be the default qdisc for enqueue */
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 /* NSSWRED section */
@@ -154,10 +145,10 @@ enum {
 #define TCA_NSSWRED_MAX (__TCA_NSSWRED_MAX - 1)
 #define NSSWRED_CLASS_MAX 6
 struct tc_red_alg_parameter {
-	__u32	min;			/* qlen_avg < min: pkts are all enqueued */
-	__u32	max;			/* qlen_avg > max: pkts are all dropped */
-	__u32	probability;		/* Drop probability at qlen_avg = max */
-	__u32	exp_weight_factor;	/* exp_weight_factor for calculate qlen_avg */
+	__u32	min;	/* qlen_avg < min: pkts are all enqueued */
+	__u32	max;	/* qlen_avg > max: pkts are all dropped */
+	__u32	probability;/* Drop probability at qlen_avg = max */
+	__u32	exp_weight_factor;/* exp_weight_factor for calculate qlen_avg */
 };
 
 struct tc_nsswred_traffic_class {
@@ -173,20 +164,21 @@ enum tc_nsswred_weight_modes {
 	TC_NSSWRED_WEIGHT_MODE_DSCP = 0,/* Weight mode is DSCP */
 	TC_NSSWRED_WEIGHT_MODES,	/* Must be last */
 };
-typedef enum tc_nsswred_weight_modes tc_nsswred_weight_mode_t;
 
 struct tc_nsswred_qopt {
-	__u32	limit;				/* Queue length */
-	tc_nsswred_weight_mode_t weight_mode;	/* Weight mode */
-	__u32	traffic_classes;		/* How many traffic classes: DPs */
-	__u32	def_traffic_class;		/* Default traffic if no match: def_DP */
-	__u32	traffic_id;			/* The traffic id to be configured: DP */
-	__u32	weight_mode_value;		/* Weight mode value */
-	struct tc_red_alg_parameter rap;	/* RED algorithm parameters */
+	__u32	limit;			/* Queue length */
+	enum tc_nsswred_weight_modes weight_mode;
+					/* Weight mode */
+	__u32	traffic_classes;	/* How many traffic classes: DPs */
+	__u32	def_traffic_class;	/* Default traffic if no match: def_DP */
+	__u32	traffic_id;		/* The traffic id to be configured: DP */
+	__u32	weight_mode_value;	/* Weight mode value */
+	struct tc_red_alg_parameter rap;/* RED algorithm parameters */
 	struct tc_nsswred_traffic_class tntc[NSSWRED_CLASS_MAX];
-						/* Traffic settings for dumpping */
-	__u8	ecn;				/* Setting ECN bit or dropping */
-	__u8	set_default;			/* Sets qdisc to be the default for enqueue */
+					/* Traffic settings for dumpping */
+	__u8	ecn;			/* Setting ECN bit or dropping */
+	__u8	set_default;		/* Sets qdisc to be the default for enqueue */
+	__u8	accel_mode;		/* Dictates which data plane offloads the qdisc */
 };
 
 /* NSSCODEL section */
@@ -201,14 +193,29 @@ enum {
 
 struct tc_nsscodel_qopt {
 	__u32	target;		/* Acceptable queueing delay */
-	__u32	limit;		/* Maximum number of packets that can be held in the queue */
+	__u32	limit;		/* Max number of packets that can be held in the queue */
 	__u32	interval;	/* Monitoring interval */
+	__u32	flows;		/* Number of flow buckets */
+	__u32	quantum;	/* Weight (in bytes) used for DRR of flow buckets */
+	__u8	ecn;		/* 0 - disable ECN, 1 - enable ECN */
 	__u8	set_default;	/* Sets qdisc to be the default qdisc for enqueue */
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 struct tc_nsscodel_xstats {
 	__u32 peak_queue_delay;	/* Peak delay experienced by a dequeued packet */
 	__u32 peak_drop_delay;	/* Peak delay experienced by a dropped packet */
+};
+
+/* NSSFQ_CODEL section */
+
+struct tc_nssfq_codel_xstats {
+	__u32 new_flow_count;	/* Total number of new flows seen */
+	__u32 new_flows_len;	/* Current number of new flows */
+	__u32 old_flows_len;	/* Current number of old flows */
+	__u32 ecn_mark;		/* Number of packets marked with ECN */
+	__u32 drop_overlimit;	/* Number of packets dropped due to overlimit */
+	__u32 maxpacket;	/* The largest packet seen so far in the queue */
 };
 
 /* NSSTBL section */
@@ -226,6 +233,7 @@ struct tc_nsstbl_qopt {
 	__u32	rate;		/* Limiting rate of TBF */
 	__u32	peakrate;	/* Maximum rate at which TBF is allowed to send */
 	__u32	mtu;		/* Max size of packet, or minumim burst size */
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 /* NSSPRIO section */
@@ -241,7 +249,8 @@ enum {
 #define TCA_NSSPRIO_MAX	(__TCA_NSSPRIO_MAX - 1)
 
 struct tc_nssprio_qopt {
-	int	bands;				/* Number of bands */
+	__u32	bands;		/* Number of bands */
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 /* NSSBF section */
@@ -264,6 +273,7 @@ struct tc_nssbf_class_qopt {
 
 struct tc_nssbf_qopt {
 	__u16	defcls;		/* Default class value */
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 /* NSSWRR section */
@@ -271,6 +281,7 @@ struct tc_nssbf_qopt {
 enum {
 	TCA_NSSWRR_UNSPEC,
 	TCA_NSSWRR_CLASS_PARMS,
+	TCA_NSSWRR_QDISC_PARMS,
 	__TCA_NSSWRR_MAX
 };
 
@@ -280,11 +291,16 @@ struct tc_nsswrr_class_qopt {
 	__u32	quantum;	/* Weight associated to this class */
 };
 
+struct tc_nsswrr_qopt {
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
+};
+
 /* NSSWFQ section */
 
 enum {
 	TCA_NSSWFQ_UNSPEC,
 	TCA_NSSWFQ_CLASS_PARMS,
+	TCA_NSSWFQ_QDISC_PARMS,
 	__TCA_NSSWFQ_MAX
 };
 
@@ -292,6 +308,10 @@ enum {
 
 struct tc_nsswfq_class_qopt {
 	__u32	quantum;	/* Weight associated to this class */
+};
+
+struct tc_nsswfq_qopt {
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 /* NSSHTB section */
@@ -317,6 +337,7 @@ struct tc_nsshtb_class_qopt {
 
 struct tc_nsshtb_qopt {
 	__u32	r2q;		/* Rate to quantum ratio */
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 /* NSSBLACKHOLE section */
@@ -331,6 +352,7 @@ enum {
 
 struct tc_nssblackhole_qopt {
 	__u8	set_default;	/* Sets qdisc to be the default qdisc for enqueue */
+	__u8	accel_mode;	/* Dictates which data plane offloads the qdisc */
 };
 
 /* FIFO section */
@@ -516,7 +538,8 @@ enum {
        TCA_GRED_STAB,
        TCA_GRED_DPS,
        TCA_GRED_MAX_P,
-	   __TCA_GRED_MAX,
+       TCA_GRED_LIMIT,
+       __TCA_GRED_MAX,
 };
 
 #define TCA_GRED_MAX (__TCA_GRED_MAX - 1)
@@ -927,6 +950,7 @@ enum {
 	TCA_CODEL_LIMIT,
 	TCA_CODEL_INTERVAL,
 	TCA_CODEL_ECN,
+	TCA_CODEL_CE_THRESHOLD,
 	__TCA_CODEL_MAX
 };
 
@@ -943,6 +967,7 @@ struct tc_codel_xstats {
 	__u32	drop_overlimit; /* number of time max qdisc packet limit was hit */
 	__u32	ecn_mark;  /* number of packets we ECN marked instead of dropped */
 	__u32	dropping;  /* are we in dropping state ? */
+	__u32	ce_mark;   /* number of CE marked packets because of ce_threshold */
 };
 
 /* FQ_CODEL */
@@ -955,6 +980,7 @@ enum {
 	TCA_FQ_CODEL_ECN,
 	TCA_FQ_CODEL_FLOWS,
 	TCA_FQ_CODEL_QUANTUM,
+	TCA_FQ_CODEL_CE_THRESHOLD,
 	__TCA_FQ_CODEL_MAX
 };
 
@@ -978,6 +1004,7 @@ struct tc_fq_codel_qd_stats {
 				 */
 	__u32	new_flows_len;	/* count of flows in new list */
 	__u32	old_flows_len;	/* count of flows in old list */
+	__u32	ce_mark;	/* packets above ce_threshold */
 };
 
 struct tc_fq_codel_cl_stats {
@@ -1021,6 +1048,8 @@ enum {
 	TCA_FQ_BUCKETS_LOG,	/* log2(number of buckets) */
 
 	TCA_FQ_FLOW_REFILL_DELAY,	/* flow credit refill delay in usec */
+
+	TCA_FQ_ORPHAN_MASK,	/* mask applied to orphaned skb hashes */
 
 	__TCA_FQ_MAX
 };

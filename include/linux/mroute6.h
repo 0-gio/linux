@@ -63,8 +63,8 @@ static inline void ip6_mr_cleanup(void)
 
 struct mif_device {
 	struct net_device 	*dev;			/* Device we are using */
-	unsigned long	bytes_in,bytes_out;
-	unsigned long	pkt_in,pkt_out;		/* Statistics 			*/
+	unsigned long long   bytes_in,bytes_out;
+	unsigned long long   pkt_in,pkt_out;		/* Statistics 		*/
 	unsigned long	rate_limit;		/* Traffic shaping (NI) 	*/
 	unsigned char	threshold;		/* TTL threshold 		*/
 	unsigned short	flags;			/* Control flags 		*/
@@ -118,22 +118,23 @@ struct mfc6_cache {
 
 struct rtmsg;
 extern int ip6mr_get_route(struct net *net, struct sk_buff *skb,
-			   struct rtmsg *rtm, int nowait);
+			   struct rtmsg *rtm, int nowait, u32 portid);
 
 /*
  * Callback to registered modules in the event of updates to a multicast group
  */
 typedef void (*ip6mr_mfc_event_offload_callback_t)(struct in6_addr *origin,
 						   struct in6_addr *group,
-						   uint32_t max_dest_dev,
-						   uint32_t dest_dev_idx[],
+						   u32 max_dest_dev,
+						   u32 dest_dev_idx[],
 						   uint8_t op);
 
 /*
  * Register the callback used to inform offload modules when updates occur
  * to MFC. The callback is registered by offload modules
  */
-extern bool ip6mr_register_mfc_event_offload_callback(ip6mr_mfc_event_offload_callback_t mfc_offload_cb);
+extern bool ip6mr_register_mfc_event_offload_callback(
+			ip6mr_mfc_event_offload_callback_t mfc_offload_cb);
 
 /*
  * De-Register the callback used to inform offload modules when updates occur
@@ -145,8 +146,8 @@ extern void ip6mr_unregister_mfc_event_offload_callback(void);
  * Find the destination interface list given a multicast group and source
  */
 extern int ip6mr_find_mfc_entry(struct net *net, struct in6_addr *origin,
-				struct in6_addr *group, uint32_t max_dst_cnt,
-				uint32_t dest_dev[]);
+				struct in6_addr *group, u32 max_dst_cnt,
+				u32 dest_dev[]);
 
 /*
  * Out-of-band multicast statistics update for flows that are offloaded from

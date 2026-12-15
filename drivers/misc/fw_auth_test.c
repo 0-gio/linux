@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015-2017, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -34,7 +34,8 @@
  *
  * echo 1 > /sys/firmware/auth_enable
  *
- * */
+ *
+ */
 
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -88,6 +89,7 @@ static ssize_t cert_write(struct file *filp, struct kobject *kobj,
 	char *buf, loff_t pos, size_t count)
 {
 	uint8_t *tmp;
+
 	if (pos == 0) {
 		kfree(cert_data);
 		cert_data = kzalloc((count) * sizeof(uint8_t), GFP_KERNEL);
@@ -110,6 +112,7 @@ static ssize_t signature_write(struct file *filp, struct kobject *kobj,
 	char *buf, loff_t pos, size_t count)
 {
 	uint8_t *tmp;
+
 	if (pos == 0) {
 		kfree(sign_data);
 		sign_data = kzalloc((count) * sizeof(uint8_t), GFP_KERNEL);
@@ -196,7 +199,7 @@ err_free:
 }
 
 static ssize_t
-store_auth_enable(struct device *dev, struct attribute *attr,
+store_auth_enable(struct device *dev, struct device_attribute *attr,
 				const char *buf, size_t count)
 {
 	int err;
@@ -220,7 +223,7 @@ store_auth_enable(struct device *dev, struct attribute *attr,
 }
 
 static ssize_t
-show_auth_enable(struct device *dev, struct attribute *attr,
+show_auth_enable(struct device *dev, struct device_attribute *attr,
 				char *buf)
 {
 	return snprintf(buf, sizeof(auth_enable), "%d", auth_enable);

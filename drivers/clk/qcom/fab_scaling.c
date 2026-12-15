@@ -24,7 +24,6 @@
 #include <linux/of_device.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
-#include <linux/clk-private.h>
 #include <linux/fab_scaling.h>
 
 #define MAX_CLK_COUNT	5

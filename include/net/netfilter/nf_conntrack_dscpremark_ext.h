@@ -1,6 +1,6 @@
 /*
  **************************************************************************
- * Copyright (c) 2014-2015, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2015, 2019, The Linux Foundation. All rights reserved.
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
  * above copyright notice and this permission notice appear in all copies.
@@ -34,6 +34,8 @@
 struct nf_ct_dscpremark_ext {
 	__u32 flow_priority;	/* Original direction packet priority */
 	__u32 reply_priority;	/* Reply direction packet priority */
+	__u16 igs_flow_qos_tag;	/* Original direction ingress packet priority */
+	__u16 igs_reply_qos_tag;	/* Reply direction ingress packet priority */
 	__u8 flow_dscp;		/* IP DSCP value for original direction */
 	__u8 reply_dscp;	/* IP DSCP value for reply direction */
 	__u16 rule_flags;	/* Rule Validity flags */
@@ -43,7 +45,8 @@ struct nf_ct_dscpremark_ext {
  * nf_ct_dscpremark_ext_find()
  *	Finds the extension data of the conntrack entry if it exists.
  */
-static inline struct nf_ct_dscpremark_ext *nf_ct_dscpremark_ext_find(const struct nf_conn *ct)
+static inline struct nf_ct_dscpremark_ext *
+nf_ct_dscpremark_ext_find(const struct nf_conn *ct)
 {
 #ifdef CONFIG_NF_CONNTRACK_DSCPREMARK_EXT
 	return nf_ct_ext_find(ct, NF_CT_EXT_DSCPREMARK);
@@ -56,7 +59,9 @@ static inline struct nf_ct_dscpremark_ext *nf_ct_dscpremark_ext_find(const struc
  * nf_ct_dscpremark_ext_add()
  *	Adds the extension data to the conntrack entry.
  */
-static inline struct nf_ct_dscpremark_ext *nf_ct_dscpremark_ext_add(struct nf_conn *ct, gfp_t gfp)
+static inline
+struct nf_ct_dscpremark_ext *nf_ct_dscpremark_ext_add(struct nf_conn *ct,
+						      gfp_t gfp)
 {
 #ifdef CONFIG_NF_CONNTRACK_DSCPREMARK_EXT
 	struct nf_ct_dscpremark_ext *ncde;
@@ -75,7 +80,8 @@ static inline struct nf_ct_dscpremark_ext *nf_ct_dscpremark_ext_add(struct nf_co
 extern int nf_conntrack_dscpremark_ext_init(void);
 extern void nf_conntrack_dscpremark_ext_fini(void);
 extern int nf_conntrack_dscpremark_ext_set_dscp_rule_valid(struct nf_conn *ct);
-extern int nf_conntrack_dscpremark_ext_get_dscp_rule_validity(struct nf_conn *ct);
+extern int
+nf_conntrack_dscpremark_ext_get_dscp_rule_validity(struct nf_conn *ct);
 #else
 /*
  * nf_conntrack_dscpremark_ext_init()
@@ -90,7 +96,6 @@ static inline int nf_conntrack_dscpremark_ext_init(void)
  */
 static inline void nf_conntrack_dscpremark_ext_fini(void)
 {
-	return;
 }
 #endif /* CONFIG_NF_CONNTRACK_DSCPREMARK_EXT */
 #endif /* _NF_CONNTRACK_DSCPREMARK_H */

@@ -113,21 +113,18 @@
 #include <net/arp.h>
 #include <net/ax25.h>
 #include <net/netrom.h>
+#include <net/dst_metadata.h>
+#include <net/ip_tunnels.h>
 
 #include <linux/uaccess.h>
 
 #include <linux/netfilter_arp.h>
 
-static int arp_attack_count = 0;
-static __be32 s_ip = 0;
-static __be32 t_ip = 0;
-static struct timer_list expire_timer;
-static int ctl_arp_attack_protect = 0;
-
 /*
  *	Interface to generic neighbour cache.
  */
 static u32 arp_hash(const void *pkey, const struct net_device *dev, __u32 *hash_rnd);
+static bool arp_key_eq(const struct neighbour *n, const void *pkey);
 static int arp_constructor(struct neighbour *neigh);
 static void arp_solicit(struct neighbour *neigh, struct sk_buff *skb);
 static void arp_error_report(struct neighbour *neigh, struct sk_buff *skb);
@@ -155,18 +152,12 @@ static const struct neigh_ops arp_direct_ops = {
 	.connected_output =	neigh_direct_output,
 };
 
-static const struct neigh_ops arp_broken_ops = {
-	.family =		AF_INET,
-	.solicit =		arp_solicit,
-	.error_report =		arp_error_report,
-	.output =		neigh_compat_output,
-	.connected_output =	neigh_compat_output,
-};
-
 struct neigh_table arp_tbl = {
 	.family		= AF_INET,
 	.key_len	= 4,
+	.protocol	= cpu_to_be16(ETH_P_IP),
 	.hash		= arp_hash,
+	.key_eq		= arp_key_eq,
 	.constructor	= arp_constructor,
 	.proxy_redo	= parp_redo,
 	.id		= "arp_cache",
@@ -194,143 +185,54 @@ struct neigh_table arp_tbl = {
 };
 EXPORT_SYMBOL(arp_tbl);
 
-#include <linux/proc_fs.h>
-#define IPMAC_PROC_NAME "ipmac"
+#ifdef CONFIG_TP_IMAGE
 
-unsigned long a2ln(char *addr)
+#include <linux/timer.h>	/* Add by yangnaijun, 25Jan2013 */
+/* Add by yangnaijun, 25Jan2013 
+ * Limit the number of replies to bellow arp packets per seconds:
+ * 1. IP conflict garp packets.
+ * When receive such arp packets(in arp_process), we start a timer. The timer 
+ * reset the replay count(int arp_count) every ARP_RESP_INTERVAL. 
+ */
+#define ARP_COUNT_LIMIT 10		/* Limit in every interval. */
+#define ARP_RESP_INTERVAL (HZ * 2)	/* Interval to reset arp_count. */
+
+static struct timer_list arp_timer;
+static int arp_timer_on = 0;
+static int arp_count = 0;
+
+static void arp_timer_handle(unsigned long data)
 {
-      int i1 = 0, i2 = 0, i3 = 0, i4 = 0;
-      sscanf(addr,"%d.%d.%d.%d", &i1, &i2, &i3, &i4);
-      return (unsigned long)( (i1<<24) | (i2<<16) | (i3<<8) | (i4));
+	arp_count = 0;
+	mod_timer(&arp_timer, jiffies + ARP_RESP_INTERVAL);
 }
 
-struct __ipmac_list
+static void arp_timer_start(void)
 {
-       unsigned long sip;
-       unsigned char mac[32];
-       struct __ipmac_list *prev;
-       struct __ipmac_list *next;
-};
-static struct __ipmac_list m_head;
+	if (arp_timer_on)
+	{
+		return;
+	}
 
-int insert_list(struct __ipmac_list *member)
-{
-       struct __ipmac_list *pos;
-       pos = &m_head;
-       member->prev = pos;
-       member->next = pos->next;
-       if(pos->next != NULL)
-               pos->next->prev = member;
-       pos->next = member;
-       return 0;
+	init_timer(&arp_timer);
+	arp_timer.function = (void *)arp_timer_handle;
+	arp_timer.expires = jiffies + ARP_COUNT_LIMIT;
+	add_timer(&arp_timer);
 
+	arp_timer_on = 1;
 }
-
-void remove_list(struct __ipmac_list *member)
+static int ip_belong_to_dev(__be32 ip, struct in_device* in_dev)
 {
-       if(member == NULL || member == &m_head)
-               return;
-       if(member->next != NULL)
-               member->next->prev = member->prev;
-       member->prev->next = member->next;
-       kfree(member);
+	struct in_ifaddr *ifa_list = in_dev->ifa_list;
+	for (;ifa_list != NULL;ifa_list = ifa_list->ifa_next)
+	{
+		if (ifa_list->ifa_address == ip)
+			return 1;
+	}
+	return 0;
 }
+#endif/*CONFIG_TP_IMAGE*/
 
-void clear_list(void)
-{
-       struct __ipmac_list *pos = m_head.next;
-        while(pos != NULL) {
-       //      struct __ipmac_list *next_pos = pos->next;
-        //     kfree(pos);
-               remove_list(pos);
-               pos = pos->next;
-       }
-}
-
-void add_ipmac_table(unsigned long sip, unsigned char mac[32])
-{
-       struct __ipmac_list *ptr = NULL;
-       ptr = (struct __ipmac_list *)kmalloc( sizeof(struct __ipmac_list), GFP_ATOMIC);
-       if (likely(ptr))
-       {
-               strcpy(ptr->mac, mac);
-               ptr->sip = sip;
-               ptr->prev = NULL;
-               ptr->next = NULL;
-       }
-       insert_list(ptr);
-}
-
-int ipmac_member(unsigned long sip, unsigned char mac[6])
-{
-       struct __ipmac_list *ptr = m_head.next;
-       char s_mac[32]="0";
-       int i = 0;
-       sprintf(s_mac, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1],mac[2],mac[3],mac[4],mac[5]);
-       while(s_mac[i] != '\0') {
-               if(s_mac[i] > ('a'-1) && s_mac[i] < ('z'+1))
-                       s_mac[i] -= 32;
-               i++;
-       }
-       while(ptr != NULL && sip != 0 && s_mac != NULL) {
-               if((sip == ptr->sip) && (strncmp(s_mac, ptr->mac, i) == 0)) {
-                       //printk("is one member\n");
-                       return 1;
-               }
-               ptr = ptr->next;
-       }
-       return 0;
-}
-
-int ipmac_read(char *page, char **start, off_t off,
-                                int count, int *eof, void *data)
-{
-       struct __ipmac_list *pos = m_head.next;
-       while(pos != NULL && pos->sip != 0) {
-               printk("ip mac entry:%u.%u.%u.%u %s", NIPQUAD(pos->sip), pos->mac);
-               pos=pos->next;
-       }
-       return 0;
-}
-
-int ipmac_write( struct file *filp, const char __user *buff,
-                                         unsigned long len, void *data )
-{
-       char line[64];
-       char *ptr =NULL, *mac =NULL ,*tmp = line;
-       unsigned long ip = 0;
-       if (copy_from_user( line, buff, len ))
-               return -EFAULT;
-       line[len] = 0;
-       if(tmp != NULL) {
-               ptr = strsep(&tmp, " ");
-               ip = a2ln(ptr);
-       }
-       if(tmp != NULL)
-               mac = strsep(&tmp, " ");
-       /* echo "0" > /proc/ipmac */
-       if(ip == 0 && mac == NULL) {
-               printk("clear list\n");
-               clear_list();
-       } else if(ip != 0 && mac != NULL) {
-               add_ipmac_table(ip, mac);
-               printk("add ip:%u.%u.%u.%u mac:%s\n", NIPQUAD(ip), mac);
-       } else
-               printk("error info\n");
-       return len;
-}
-
-static const struct file_operations ipmac_proc_fops = {
-	.owner          =       THIS_MODULE,
-	.read           =       ipmac_read,
-	.write          =       ipmac_write,
-};
-void create_ipmac_proc_entry(void)
-{
-	proc_create(IPMAC_PROC_NAME, 0666, NULL, &ipmac_proc_fops);
-       memset(&m_head, 0, sizeof(struct __ipmac_list));
-       printk("create ipmac proc\n");
-}
 
 int arp_mc_map(__be32 addr, u8 *haddr, struct net_device *dev, int dir)
 {
@@ -360,7 +262,12 @@ static u32 arp_hash(const void *pkey,
 		    const struct net_device *dev,
 		    __u32 *hash_rnd)
 {
-	return arp_hashfn(*(u32 *)pkey, dev, *hash_rnd);
+	return arp_hashfn(pkey, dev, hash_rnd);
+}
+
+static bool arp_key_eq(const struct neighbour *neigh, const void *pkey)
+{
+	return neigh_key_eq32(neigh, pkey);
 }
 
 static int arp_constructor(struct neighbour *neigh)
@@ -372,12 +279,12 @@ static int arp_constructor(struct neighbour *neigh)
 
 	rcu_read_lock();
 	in_dev = __in_dev_get_rcu(dev);
-	if (in_dev == NULL) {
+	if (!in_dev) {
 		rcu_read_unlock();
 		return -EINVAL;
 	}
 
-	neigh->type = inet_addr_type(dev_net(dev), addr);
+	neigh->type = inet_addr_type_dev_table(dev_net(dev), dev, addr);
 
 	parms = in_dev->arp_parms;
 	__neigh_parms_put(neigh->parms);
@@ -404,35 +311,6 @@ static int arp_constructor(struct neighbour *neigh)
 		   in old paradigm.
 		 */
 
-#if 1
-		/* So... these "amateur" devices are hopeless.
-		   The only thing, that I can say now:
-		   It is very sad that we need to keep ugly obsolete
-		   code to make them happy.
-
-		   They should be moved to more reasonable state, now
-		   they use rebuild_header INSTEAD OF hard_start_xmit!!!
-		   Besides that, they are sort of out of date
-		   (a lot of redundant clones/copies, useless in 2.1),
-		   I wonder why people believe that they work.
-		 */
-		switch (dev->type) {
-		default:
-			break;
-		case ARPHRD_ROSE:
-#if IS_ENABLED(CONFIG_AX25)
-		case ARPHRD_AX25:
-#if IS_ENABLED(CONFIG_NETROM)
-		case ARPHRD_NETROM:
-#endif
-			neigh->ops = &arp_broken_ops;
-			neigh->output = neigh->ops->output;
-			return 0;
-#else
-			break;
-#endif
-		}
-#endif
 		if (neigh->type == RTN_MULTICAST) {
 			neigh->nud_state = NUD_NOARP;
 			arp_mc_map(addr, neigh->ha, dev, 1);
@@ -464,6 +342,39 @@ static void arp_error_report(struct neighbour *neigh, struct sk_buff *skb)
 	kfree_skb(skb);
 }
 
+/* Create and send an arp packet. */
+static void arp_send_dst(int type, int ptype, __be32 dest_ip,
+			 struct net_device *dev, __be32 src_ip,
+			 const unsigned char *dest_hw,
+			 const unsigned char *src_hw,
+			 const unsigned char *target_hw,
+			 struct dst_entry *dst)
+{
+	struct sk_buff *skb;
+
+	/* arp on this interface. */
+	if (dev->flags & IFF_NOARP)
+		return;
+
+	skb = arp_create(type, ptype, dest_ip, dev, src_ip,
+			 dest_hw, src_hw, target_hw);
+	if (!skb)
+		return;
+
+	skb_dst_set(skb, dst_clone(dst));
+	arp_xmit(skb);
+}
+
+void arp_send(int type, int ptype, __be32 dest_ip,
+	      struct net_device *dev, __be32 src_ip,
+	      const unsigned char *dest_hw, const unsigned char *src_hw,
+	      const unsigned char *target_hw)
+{
+	arp_send_dst(type, ptype, dest_ip, dev, src_ip, dest_hw, src_hw,
+		     target_hw, NULL);
+}
+EXPORT_SYMBOL(arp_send);
+
 static void arp_solicit(struct neighbour *neigh, struct sk_buff *skb)
 {
 	__be32 saddr = 0;
@@ -472,6 +383,7 @@ static void arp_solicit(struct neighbour *neigh, struct sk_buff *skb)
 	__be32 target = *(__be32 *)neigh->primary_key;
 	int probes = atomic_read(&neigh->probes);
 	struct in_device *in_dev;
+	struct dst_entry *dst = NULL;
 
 	rcu_read_lock();
 	in_dev = __in_dev_get_rcu(dev);
@@ -482,7 +394,7 @@ static void arp_solicit(struct neighbour *neigh, struct sk_buff *skb)
 	switch (IN_DEV_ARP_ANNOUNCE(in_dev)) {
 	default:
 	case 0:		/* By default announce any local IP */
-		if (skb && inet_addr_type(dev_net(dev),
+		if (skb && inet_addr_type_dev_table(dev_net(dev), dev,
 					  ip_hdr(skb)->saddr) == RTN_LOCAL)
 			saddr = ip_hdr(skb)->saddr;
 		break;
@@ -490,7 +402,8 @@ static void arp_solicit(struct neighbour *neigh, struct sk_buff *skb)
 		if (!skb)
 			break;
 		saddr = ip_hdr(skb)->saddr;
-		if (inet_addr_type(dev_net(dev), saddr) == RTN_LOCAL) {
+		if (inet_addr_type_dev_table(dev_net(dev), dev,
+					     saddr) == RTN_LOCAL) {
 			/* saddr should be known to target */
 			if (inet_addr_onlink(in_dev, target, saddr))
 				break;
@@ -519,8 +432,10 @@ static void arp_solicit(struct neighbour *neigh, struct sk_buff *skb)
 		}
 	}
 
-	arp_send(ARPOP_REQUEST, ETH_P_ARP, target, dev, saddr,
-		 dst_hw, dev->dev_addr, NULL);
+	if (skb && !(dev->priv_flags & IFF_XMIT_DST_RELEASE))
+		dst = skb_dst(skb);
+	arp_send_dst(ARPOP_REQUEST, ETH_P_ARP, target, dev, saddr,
+		     dst_hw, dev->dev_addr, NULL, dst);
 }
 
 static int arp_ignore(struct in_device *in_dev, __be32 sip, __be32 tip)
@@ -576,71 +491,6 @@ static int arp_filter(__be32 sip, __be32 tip, struct net_device *dev)
 	ip_rt_put(rt);
 	return flag;
 }
-
-/* OBSOLETE FUNCTIONS */
-
-/*
- *	Find an arp mapping in the cache. If not found, post a request.
- *
- *	It is very UGLY routine: it DOES NOT use skb->dst->neighbour,
- *	even if it exists. It is supposed that skb->dev was mangled
- *	by a virtual device (eql, shaper). Nobody but broken devices
- *	is allowed to use this function, it is scheduled to be removed. --ANK
- */
-
-static int arp_set_predefined(int addr_hint, unsigned char *haddr,
-			      __be32 paddr, struct net_device *dev)
-{
-	switch (addr_hint) {
-	case RTN_LOCAL:
-		pr_debug("arp called for own IP address\n");
-		memcpy(haddr, dev->dev_addr, dev->addr_len);
-		return 1;
-	case RTN_MULTICAST:
-		arp_mc_map(paddr, haddr, dev, 1);
-		return 1;
-	case RTN_BROADCAST:
-		memcpy(haddr, dev->broadcast, dev->addr_len);
-		return 1;
-	}
-	return 0;
-}
-
-
-int arp_find(unsigned char *haddr, struct sk_buff *skb)
-{
-	struct net_device *dev = skb->dev;
-	__be32 paddr;
-	struct neighbour *n;
-
-	if (!skb_dst(skb)) {
-		pr_debug("arp_find is called with dst==NULL\n");
-		kfree_skb(skb);
-		return 1;
-	}
-
-	paddr = rt_nexthop(skb_rtable(skb), ip_hdr(skb)->daddr);
-	if (arp_set_predefined(inet_addr_type(dev_net(dev), paddr), haddr,
-			       paddr, dev))
-		return 0;
-
-	n = __neigh_lookup(&arp_tbl, &paddr, dev, 1);
-
-	if (n) {
-		n->used = jiffies;
-		if (n->nud_state & NUD_VALID || neigh_event_send(n, skb) == 0) {
-			neigh_ha_snapshot(haddr, n, dev);
-			neigh_release(n);
-			return 0;
-		}
-		neigh_release(n);
-	} else
-		kfree_skb(skb);
-	return 1;
-}
-EXPORT_SYMBOL(arp_find);
-
-/* END OF OBSOLETE FUNCTIONS */
 
 /*
  * Check if we can use proxy ARP for this path
@@ -713,7 +563,7 @@ static inline int arp_fwd_pvlan(struct in_device *in_dev,
  */
 
 /*
- *	Create an arp packet. If (dest_hw == NULL), we create a broadcast
+ *	Create an arp packet. If dest_hw is not set, we create a broadcast
  *	message.
  */
 struct sk_buff *arp_create(int type, int ptype, __be32 dest_ip,
@@ -733,7 +583,7 @@ struct sk_buff *arp_create(int type, int ptype, __be32 dest_ip,
 	 */
 
 	skb = alloc_skb(arp_hdr_len(dev) + hlen + tlen, GFP_ATOMIC);
-	if (skb == NULL)
+	if (!skb)
 		return NULL;
 
 	skb_reserve(skb, hlen);
@@ -741,9 +591,9 @@ struct sk_buff *arp_create(int type, int ptype, __be32 dest_ip,
 	arp = (struct arphdr *) skb_put(skb, arp_hdr_len(dev));
 	skb->dev = dev;
 	skb->protocol = htons(ETH_P_ARP);
-	if (src_hw == NULL)
+	if (!src_hw)
 		src_hw = dev->dev_addr;
-	if (dest_hw == NULL)
+	if (!dest_hw)
 		dest_hw = dev->broadcast;
 
 	/*
@@ -807,7 +657,7 @@ struct sk_buff *arp_create(int type, int ptype, __be32 dest_ip,
 		break;
 #endif
 	default:
-		if (target_hw != NULL)
+		if (target_hw)
 			memcpy(arp_ptr, target_hw, dev->addr_len);
 		else
 			memset(arp_ptr, 0, dev->addr_len);
@@ -823,62 +673,28 @@ out:
 }
 EXPORT_SYMBOL(arp_create);
 
+static int arp_xmit_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
+{
+	return dev_queue_xmit(skb);
+}
+
 /*
  *	Send an arp packet.
  */
 void arp_xmit(struct sk_buff *skb)
 {
 	/* Send it off, maybe filter it using firewalling first.  */
-	NF_HOOK(NFPROTO_ARP, NF_ARP_OUT, skb, NULL, skb->dev, dev_queue_xmit);
+	NF_HOOK(NFPROTO_ARP, NF_ARP_OUT,
+		dev_net(skb->dev), NULL, skb, NULL, skb->dev,
+		arp_xmit_finish);
 }
 EXPORT_SYMBOL(arp_xmit);
-
-/*     timeout process to check if the event is arp attack
- *     if yes, printk the log
- */
-static void expire_process(unsigned long dummy)
-{
-       if(arp_attack_count > 10 && ctl_arp_attack_protect == 1) {
-               printk("[DoS Attack: ARP Attack] from source: %u.%u.%u.%u,\n", NIPQUAD(s_ip));
-       }
-       /* empty the data calculate */
-       s_ip = 0;
-       t_ip = 0;
-       arp_attack_count = 0;
-       del_timer(&expire_timer);
-}
-
-/*
- *	Create and send an arp packet.
- */
-void arp_send(int type, int ptype, __be32 dest_ip,
-	      struct net_device *dev, __be32 src_ip,
-	      const unsigned char *dest_hw, const unsigned char *src_hw,
-	      const unsigned char *target_hw)
-{
-	struct sk_buff *skb;
-
-	/*
-	 *	No arp on this interface.
-	 */
-
-	if (dev->flags&IFF_NOARP)
-		return;
-
-	skb = arp_create(type, ptype, dest_ip, dev, src_ip,
-			 dest_hw, src_hw, target_hw);
-	if (skb == NULL)
-		return;
-
-	arp_xmit(skb);
-}
-EXPORT_SYMBOL(arp_send);
 
 /*
  *	Process an arp request.
  */
 
-static int arp_process(struct sk_buff *skb)
+static int arp_process(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	struct net_device *dev = skb->dev;
 	struct in_device *in_dev = __in_dev_get_rcu(dev);
@@ -890,15 +706,14 @@ static int arp_process(struct sk_buff *skb)
 	u16 dev_type = dev->type;
 	int addr_type;
 	struct neighbour *n;
-	struct net *net = dev_net(dev);
+	struct dst_entry *reply_dst = NULL;
 	bool is_garp = false;
-        struct ethhdr *ethernet = (struct ethhdr *)skb_mac_header(skb);
-        unsigned char *src_mac = ethernet->h_source;
+
 	/* arp_rcv below verifies the ARP header and verifies the device
 	 * is ARP'able.
 	 */
 
-	if (in_dev == NULL)
+	if (!in_dev)
 		goto out;
 
 	arp = arp_hdr(skb);
@@ -992,36 +807,40 @@ static int arp_process(struct sk_buff *skb)
  *  cache.
  */
 
+	if (arp->ar_op == htons(ARPOP_REQUEST) && skb_metadata_dst(skb))
+		reply_dst = (struct dst_entry *)
+			    iptunnel_metadata_reply(skb_metadata_dst(skb),
+						    GFP_ATOMIC);
+
 	/* Special case: IPv4 duplicate address detection packet (RFC2131) */
+#ifdef CONFIG_TP_IMAGE
+	if (ip_belong_to_dev(sip, in_dev) == 1) 		/* sender ip is our IP */							
+	{			
+		if (arp->ar_op == htons(ARPOP_REQUEST)){	
+			printk(" sender ip is our IP!!!\n");
+			arp_timer_start();		
+			if (arp_count < ARP_COUNT_LIMIT)
+			{
+				arp_count++;
+				/* reply to this bad boy */
+				arp_send(ARPOP_REPLY,ETH_P_ARP,sip,dev,sip,sha,dev->dev_addr,sha);
+				/* tell everyone I am the owner of this IP */
+				arp_send(ARPOP_REQUEST,ETH_P_ARP,sip,dev,sip,NULL,dev->dev_addr,NULL);
+				goto out;	
+			}		
+		}
+		goto out;				
+	}
+#endif/*CONFIG_TP_IMAGE*/
+
 	if (sip == 0) {
 		if (arp->ar_op == htons(ARPOP_REQUEST) &&
-		    inet_addr_type(net, tip) == RTN_LOCAL &&
+		    inet_addr_type_dev_table(net, dev, tip) == RTN_LOCAL &&
 		    !arp_ignore(in_dev, sip, tip))
-			arp_send(ARPOP_REPLY, ETH_P_ARP, sip, dev, tip, sha,
-				 dev->dev_addr, sha);
+			arp_send_dst(ARPOP_REPLY, ETH_P_ARP, sip, dev, tip,
+				     sha, dev->dev_addr, sha, reply_dst);
 		goto out;
 	}
-
-       /* Implement ip-mac binding to drop lan arp reply */
-       if (IN_DEV_ARP_DROP_REPLY(in_dev)) {
-               if(!ipmac_member(sip, src_mac))
-                       goto out;
-       }
-
-       /* Check arp attack and log this event:
-        * Note that we have not concluded arp attack specific definition.
-        * Assume arp attack action like this:
-        * quickly && almost 10 per second && almost has not gap.
-        */
-       if(s_ip == 0 && t_ip == 0) {
-               s_ip = sip;
-               t_ip = tip;
-               ctl_arp_attack_protect = net->ipv4.sysctl_arp_attack_protect;
-               setup_timer(&expire_timer, expire_process, (unsigned long)dev);
-               mod_timer(&expire_timer, jiffies + msecs_to_jiffies(1000));
-       } else if(s_ip == sip && t_ip == tip) {
-               arp_attack_count++;
-       }
 
 	if (arp->ar_op == htons(ARPOP_REQUEST) &&
 	    ip_route_input_noref(skb, tip, sip, 0, dev) == 0) {
@@ -1038,13 +857,16 @@ static int arp_process(struct sk_buff *skb)
 			if (!dont_send) {
 				n = neigh_event_ns(&arp_tbl, sha, &sip, dev);
 				if (n) {
-					arp_send(ARPOP_REPLY, ETH_P_ARP, sip,
-						 dev, tip, sha, dev->dev_addr,
-						 sha);
+					arp_send_dst(ARPOP_REPLY, ETH_P_ARP,
+						     sip, dev, tip, sha,
+						     dev->dev_addr, sha,
+						     reply_dst);
 					neigh_release(n);
 				}
 			}
+#ifndef CONFIG_TP_IMAGE			
 			goto out;
+#endif
 		} else if (IN_DEV_FORWARD(in_dev)) {
 			if (addr_type == RTN_UNICAST  &&
 			    (arp_fwd_proxy(in_dev, dev, rt) ||
@@ -1058,13 +880,14 @@ static int arp_process(struct sk_buff *skb)
 				if (NEIGH_CB(skb)->flags & LOCALLY_ENQUEUED ||
 				    skb->pkt_type == PACKET_HOST ||
 				    NEIGH_VAR(in_dev->arp_parms, PROXY_DELAY) == 0) {
-					arp_send(ARPOP_REPLY, ETH_P_ARP, sip,
-						 dev, tip, sha, dev->dev_addr,
-						 sha);
+					arp_send_dst(ARPOP_REPLY, ETH_P_ARP,
+						     sip, dev, tip, sha,
+						     dev->dev_addr, sha,
+						     reply_dst);
 				} else {
 					pneigh_enqueue(&arp_tbl,
 						       in_dev->arp_parms, skb);
-					return 0;
+					goto out_free_dst;
 				}
 				goto out;
 			}
@@ -1076,22 +899,50 @@ static int arp_process(struct sk_buff *skb)
 	n = __neigh_lookup(&arp_tbl, &sip, dev, 0);
 
 	if (IN_DEV_ARP_ACCEPT(in_dev)) {
+		unsigned int addr_type = inet_addr_type_dev_table(net, dev, sip);
+
 		/* Unsolicited ARP is not accepted by default.
 		   It is possible, that this option should be enabled for some
 		   devices (strip is candidate)
 		 */
 		is_garp = arp->ar_op == htons(ARPOP_REQUEST) && tip == sip &&
-			  inet_addr_type(net, sip) == RTN_UNICAST;
+			  addr_type == RTN_UNICAST;
 
-		if (n == NULL &&
+		if (!n &&
 		    ((arp->ar_op == htons(ARPOP_REPLY)  &&
-		      inet_addr_type(net, sip) == RTN_UNICAST) || is_garp))
+				addr_type == RTN_UNICAST) || is_garp))
 			n = __neigh_lookup(&arp_tbl, &sip, dev, 1);
 	}
 
 	if (n) {
 		int state = NUD_REACHABLE;
 		int override;
+
+#ifdef CONFIG_TP_IMAGE
+		
+		/* If we find arp request source mac has be conflicted with permanent
+		 * entry in arp table, then we need to send garp anyway.
+		 * Add by Jason Guo<guodongxian@tp-link.net>, 20140801
+		 */
+		struct timeval now;
+
+		#define GARP_INTERVAL 1 /* 1 second */
+		
+		if ((n->nud_state & NUD_PERMANENT) && memcmp(sha, n->ha, dev->addr_len))
+		{
+			do_gettimeofday(&now);
+			if ((now.tv_sec - n->time_record.tv_sec) > GARP_INTERVAL || !n->time_record.tv_sec)
+			{
+				arp_send(ARPOP_REPLY, ETH_P_ARP, sip, dev, sip, sha, n->ha, sha);
+		
+				arp_send(ARPOP_REQUEST, ETH_P_ARP, sip, dev, sip, NULL, n->ha, NULL);
+		
+				n->time_record = now;
+			}
+			neigh_release(n);
+			goto out;
+		}
+#endif /*CONFIG_TP_IMAGE*/
 
 		/* If several different ARP replies follows back-to-back,
 		   use the FIRST one. It is possible, if several proxy
@@ -1116,12 +967,14 @@ static int arp_process(struct sk_buff *skb)
 
 out:
 	consume_skb(skb);
+out_free_dst:
+	dst_release(reply_dst);
 	return 0;
 }
 
 static void parp_redo(struct sk_buff *skb)
 {
-	arp_process(skb);
+	arp_process(dev_net(skb->dev), NULL, skb);
 }
 
 
@@ -1134,10 +987,11 @@ static int arp_rcv(struct sk_buff *skb, struct net_device *dev,
 {
 	const struct arphdr *arp;
 
+	/* do not tweak dropwatch on an ARP we will ignore */
 	if (dev->flags & IFF_NOARP ||
 	    skb->pkt_type == PACKET_OTHERHOST ||
 	    skb->pkt_type == PACKET_LOOPBACK)
-		goto freeskb;
+		goto consumeskb;
 
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
@@ -1153,8 +1007,13 @@ static int arp_rcv(struct sk_buff *skb, struct net_device *dev,
 
 	memset(NEIGH_CB(skb), 0, sizeof(struct neighbour_cb));
 
-	return NF_HOOK(NFPROTO_ARP, NF_ARP_IN, skb, dev, NULL, arp_process);
+	return NF_HOOK(NFPROTO_ARP, NF_ARP_IN,
+		       dev_net(dev), NULL, skb, dev, NULL,
+		       arp_process);
 
+consumeskb:
+	consume_skb(skb);
+	return 0;
 freeskb:
 	kfree_skb(skb);
 out_of_mem:
@@ -1171,7 +1030,7 @@ out_of_mem:
 
 static int arp_req_set_proxy(struct net *net, struct net_device *dev, int on)
 {
-	if (dev == NULL) {
+	if (!dev) {
 		IPV4_DEVCONF_ALL(net, PROXY_ARP) = on;
 		return 0;
 	}
@@ -1197,7 +1056,7 @@ static int arp_req_set_public(struct net *net, struct arpreq *r,
 			return -ENODEV;
 	}
 	if (mask) {
-		if (pneigh_lookup(&arp_tbl, net, &ip, dev, 1) == NULL)
+		if (!pneigh_lookup(&arp_tbl, net, &ip, dev, 1))
 			return -ENOBUFS;
 		return 0;
 	}
@@ -1218,7 +1077,7 @@ static int arp_req_set(struct net *net, struct arpreq *r,
 	ip = ((struct sockaddr_in *)&r->arp_pa)->sin_addr.s_addr;
 	if (r->arp_flags & ATF_PERM)
 		r->arp_flags |= ATF_COM;
-	if (dev == NULL) {
+	if (!dev) {
 		struct rtable *rt = ip_route_output(net, ip, 0, RTO_ONLINK, 0);
 
 		if (IS_ERR(rt))
@@ -1286,14 +1145,16 @@ static int arp_req_get(struct arpreq *r, struct net_device *dev)
 
 	neigh = neigh_lookup(&arp_tbl, &ip, dev);
 	if (neigh) {
-		read_lock_bh(&neigh->lock);
-		memcpy(r->arp_ha.sa_data, neigh->ha, dev->addr_len);
-		r->arp_flags = arp_state_to_flags(neigh);
-		read_unlock_bh(&neigh->lock);
-		r->arp_ha.sa_family = dev->type;
-		strlcpy(r->arp_dev, dev->name, sizeof(r->arp_dev));
+		if (!(neigh->nud_state & NUD_NOARP)) {
+			read_lock_bh(&neigh->lock);
+			memcpy(r->arp_ha.sa_data, neigh->ha, dev->addr_len);
+			r->arp_flags = arp_state_to_flags(neigh);
+			read_unlock_bh(&neigh->lock);
+			r->arp_ha.sa_family = dev->type;
+			strlcpy(r->arp_dev, dev->name, sizeof(r->arp_dev));
+			err = 0;
+		}
 		neigh_release(neigh);
-		err = 0;
 	}
 	return err;
 }
@@ -1338,7 +1199,7 @@ static int arp_req_delete(struct net *net, struct arpreq *r,
 		return arp_req_delete_public(net, r, dev);
 
 	ip = ((struct sockaddr_in *)&r->arp_pa)->sin_addr.s_addr;
-	if (dev == NULL) {
+	if (!dev) {
 		struct rtable *rt = ip_route_output(net, ip, 0, RTO_ONLINK, 0);
 		if (IS_ERR(rt))
 			return PTR_ERR(rt);
@@ -1387,7 +1248,7 @@ int arp_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	if (r.arp_dev[0]) {
 		err = -ENODEV;
 		dev = __dev_get_by_name(net, r.arp_dev);
-		if (dev == NULL)
+		if (!dev)
 			goto out;
 
 		/* Mmmm... It is wrong... ARPHRD_NETROM==0 */
@@ -1469,7 +1330,7 @@ static int arp_proc_init(void);
 
 void __init arp_init(void)
 {
-	neigh_table_init(&arp_tbl);
+	neigh_table_init(NEIGH_ARP_TABLE, &arp_tbl);
 
 	dev_add_pack(&arp_packet_type);
 	arp_proc_init();
@@ -1477,7 +1338,6 @@ void __init arp_init(void)
 	neigh_sysctl_register(NULL, &arp_tbl.parms, NULL);
 #endif
 	register_netdevice_notifier(&arp_netdev_notifier);
-	create_ipmac_proc_entry();
 }
 
 #ifdef CONFIG_PROC_FS

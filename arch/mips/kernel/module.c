@@ -134,6 +134,10 @@ static void *alloc_phys(unsigned long size)
 
 	split_page(page, order);
 
+	/* mark all pages except for the last one */
+	for (p = page; p + 1 < page + (size >> PAGE_SHIFT); ++p)
+		set_bit(PG_owner_priv_1, &p->flags);
+
 	for (p = page + (size >> PAGE_SHIFT); p < page + (1 << order); ++p)
 		__free_page(p);
 
@@ -141,16 +145,17 @@ static void *alloc_phys(unsigned long size)
 }
 #endif
 
-static void free_phys(void *ptr, unsigned long size)
+static void free_phys(void *ptr)
 {
 	struct page *page;
-	struct page *end;
+	bool free;
 
 	page = virt_to_page(ptr);
-	end = page + (PAGE_ALIGN(size) >> PAGE_SHIFT);
-
-	for (; page < end; ++page)
+	do {
+		free = test_and_clear_bit(PG_owner_priv_1, &page->flags);
 		__free_page(page);
+		page++;
+	} while (free);
 }
 
 
@@ -158,7 +163,7 @@ void *module_alloc(unsigned long size)
 {
 #ifdef MODULE_START
 	return __vmalloc_node_range(size, 1, MODULE_START, MODULE_END,
-				GFP_KERNEL, PAGE_KERNEL, NUMA_NO_NODE,
+				GFP_KERNEL, PAGE_KERNEL, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 #else
 	void *ptr;
@@ -188,18 +193,12 @@ static inline bool is_phys_addr(void *ptr)
 }
 
 /* Free memory returned from module_alloc */
-void module_free(struct module *mod, void *module_region)
+void module_memfree(void *module_region)
 {
-	if (is_phys_addr(module_region)) {
-		if (mod->module_init == module_region)
-			free_phys(module_region, mod->init_size);
-		else if (mod->module_core == module_region)
-			free_phys(module_region, mod->core_size);
-		else
-			BUG();
-	} else {
+	if (is_phys_addr(module_region))
+		free_phys(module_region);
+	else
 		vfree(module_region);
-	}
 }
 
 static void *__module_alloc(int size, bool phys)
@@ -544,8 +543,11 @@ int module_finalize(const Elf_Ehdr *hdr,
 	return 0;
 }
 
-void module_arch_cleanup(struct module *mod)
+void module_arch_freeing_init(struct module *mod)
 {
+	if (mod->state == MODULE_STATE_LIVE)
+		return;
+
 	if (mod->arch.phys_plt_tbl) {
 		__module_free(mod->arch.phys_plt_tbl);
 		mod->arch.phys_plt_tbl = NULL;
@@ -554,7 +556,10 @@ void module_arch_cleanup(struct module *mod)
 		__module_free(mod->arch.virt_plt_tbl);
 		mod->arch.virt_plt_tbl = NULL;
 	}
+}
 
+void module_arch_cleanup(struct module *mod)
+{
 	spin_lock_irq(&dbe_lock);
 	list_del(&mod->arch.dbe_list);
 	spin_unlock_irq(&dbe_lock);

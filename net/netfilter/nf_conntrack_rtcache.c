@@ -125,11 +125,9 @@ static void nf_conn_rtcache_dst_obsolete(struct nf_conn_rtcache *rtc,
 	rtc->cached_dst[dir].iif = -1;
 }
 
-static unsigned int nf_rtcache_in(const struct nf_hook_ops *ops,
+static unsigned int nf_rtcache_in(u_int8_t pf,
 				  struct sk_buff *skb,
-				  const struct net_device *in,
-				  const struct net_device *out,
-				  int (*okfn)(struct sk_buff *))
+				  const struct nf_hook_state *state)
 {
 	struct nf_conn_rtcache *rtc;
 	enum ip_conntrack_info ctinfo;
@@ -158,45 +156,50 @@ static unsigned int nf_rtcache_in(const struct nf_hook_ops *ops,
 	 */
 	dir = CTINFO2DIR(ctinfo);
 	iif = nf_conn_rtcache_iif_get(rtc, dir);
-	if (in->ifindex != iif) {
+	if (state->in->ifindex != iif) {
 		pr_debug("ct %p, iif %d, cached iif %d, skip cached entry\n",
-			 ct, iif, in->ifindex);
+			 ct, iif, state->in->ifindex);
 		return NF_ACCEPT;
 	}
 	dst = nf_conn_rtcache_dst_get(rtc, dir);
 	if (dst == NULL)
 		return NF_ACCEPT;
 
-	cookie = nf_rtcache_get_cookie(ops->pf, dst);
+	cookie = nf_rtcache_get_cookie(pf, dst);
 
 	dst = dst_check(dst, cookie);
 	pr_debug("obtained dst %p for skb %p, cookie %d\n", dst, skb, cookie);
 	if (likely(dst))
-		skb_dst_set_noref_force(skb, dst);
+		skb_dst_set_noref(skb, dst);
 	else
 		nf_conn_rtcache_dst_obsolete(rtc, dir);
 
 	return NF_ACCEPT;
 }
 
-static unsigned int nf_rtcache_forward(const struct nf_hook_ops *ops,
+static unsigned int nf_rtcache_forward(u_int8_t pf,
 				       struct sk_buff *skb,
-				       const struct net_device *in,
-				       const struct net_device *out,
-				       int (*okfn)(struct sk_buff *))
+				       const struct nf_hook_state *state)
 {
 	struct nf_conn_rtcache *rtc;
 	enum ip_conntrack_info ctinfo;
 	enum ip_conntrack_dir dir;
 	struct nf_conn *ct;
+	struct dst_entry *dst = skb_dst(skb);
 	int iif;
 
 	ct = nf_ct_get(skb, &ctinfo);
 	if (!ct)
 		return NF_ACCEPT;
 
+	if (dst && dst_xfrm(dst))
+		return NF_ACCEPT;
+
+	if (dst && (dst->flags & DST_FAKE_RTABLE))
+		return NF_ACCEPT;
+
 	if (!nf_ct_is_confirmed(ct)) {
-		if (WARN_ON(nf_ct_rtcache_find(ct)))
+		if (nf_ct_rtcache_find(ct))
 			return NF_ACCEPT;
 		nf_ct_rtcache_ext_add(ct);
 		return NF_ACCEPT;
@@ -209,13 +212,43 @@ static unsigned int nf_rtcache_forward(const struct nf_hook_ops *ops,
 	dir = CTINFO2DIR(ctinfo);
 	iif = nf_conn_rtcache_iif_get(rtc, dir);
 	pr_debug("ct %p, skb %p, dir %d, iif %d, cached iif %d\n",
-		 ct, skb, dir, iif, in->ifindex);
-	if (likely(in->ifindex == iif))
+		 ct, skb, dir, iif, state->in->ifindex);
+	if (likely(state->in->ifindex == iif))
 		return NF_ACCEPT;
 
-	nf_conn_rtcache_dst_set(ops->pf, rtc, skb_dst(skb), dir, in->ifindex);
+	nf_conn_rtcache_dst_set(pf, rtc, skb_dst(skb), dir, state->in->ifindex);
 	return NF_ACCEPT;
 }
+
+static unsigned int nf_rtcache_in4(void *priv,
+				  struct sk_buff *skb,
+				  const struct nf_hook_state *state)
+{
+	return nf_rtcache_in(NFPROTO_IPV4, skb, state);
+}
+
+static unsigned int nf_rtcache_forward4(void *priv,
+				       struct sk_buff *skb,
+				       const struct nf_hook_state *state)
+{
+	return nf_rtcache_forward(NFPROTO_IPV4, skb, state);
+}
+
+#if IS_ENABLED(CONFIG_NF_CONNTRACK_IPV6)
+static unsigned int nf_rtcache_in6(void *priv,
+				  struct sk_buff *skb,
+				  const struct nf_hook_state *state)
+{
+	return nf_rtcache_in(NFPROTO_IPV6, skb, state);
+}
+
+static unsigned int nf_rtcache_forward6(void *priv,
+				       struct sk_buff *skb,
+				       const struct nf_hook_state *state)
+{
+ 	return nf_rtcache_forward(NFPROTO_IPV6, skb, state);
+}
+#endif
 
 static int nf_rtcache_dst_remove(struct nf_conn *ct, void *data)
 {
@@ -252,30 +285,26 @@ static struct notifier_block nf_rtcache_notifier = {
 
 static struct nf_hook_ops rtcache_ops[] = {
 	{
-		.hook		= nf_rtcache_in,
-		.owner		= THIS_MODULE,
+		.hook		= nf_rtcache_in4,
 		.pf		= NFPROTO_IPV4,
 		.hooknum	= NF_INET_PRE_ROUTING,
 		.priority       = NF_IP_PRI_LAST,
 	},
 	{
-		.hook           = nf_rtcache_forward,
-		.owner          = THIS_MODULE,
+		.hook           = nf_rtcache_forward4,
 		.pf             = NFPROTO_IPV4,
 		.hooknum        = NF_INET_FORWARD,
 		.priority       = NF_IP_PRI_LAST,
 	},
 #if IS_ENABLED(CONFIG_NF_CONNTRACK_IPV6)
 	{
-		.hook		= nf_rtcache_in,
-		.owner		= THIS_MODULE,
+		.hook		= nf_rtcache_in6,
 		.pf		= NFPROTO_IPV6,
 		.hooknum	= NF_INET_PRE_ROUTING,
 		.priority       = NF_IP_PRI_LAST,
 	},
 	{
-		.hook           = nf_rtcache_forward,
-		.owner          = THIS_MODULE,
+		.hook           = nf_rtcache_forward6,
 		.pf             = NFPROTO_IPV6,
 		.hooknum        = NF_INET_FORWARD,
 		.priority       = NF_IP_PRI_LAST,
@@ -330,18 +359,19 @@ static bool __exit nf_conntrack_rtcache_wait_for_dying(struct net *net)
 		struct nf_conntrack_tuple_hash *h;
 		struct hlist_nulls_node *n;
 		struct nf_conn *ct;
+		struct ct_pcpu *pcpu = per_cpu_ptr(net->ct.pcpu_lists, cpu);
 
 		rcu_read_lock();
-		spin_lock_bh(&nf_conntrack_lock);
+		spin_lock_bh(&pcpu->lock);
 
-		hlist_nulls_for_each_entry(h, n, &net->ct.dying, hnnode) {
+		hlist_nulls_for_each_entry(h, n, &pcpu->dying, hnnode) {
 			ct = nf_ct_tuplehash_to_ctrack(h);
 			if (nf_ct_rtcache_find(ct) != NULL) {
 				wait = true;
 				break;
 			}
 		}
-		spin_unlock_bh(&nf_conntrack_lock);
+		spin_unlock_bh(&pcpu->lock);
 		rcu_read_unlock();
 	}
 

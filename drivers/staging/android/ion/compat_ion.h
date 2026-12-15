@@ -1,5 +1,4 @@
 /*
-
  * drivers/staging/android/ion/compat_ion.h
  *
  * Copyright (C) 2013 Google, Inc.
@@ -21,6 +20,8 @@
 #if IS_ENABLED(CONFIG_COMPAT)
 
 long compat_ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
+
+#define compat_ion_user_handle_t compat_int_t
 
 #else
 

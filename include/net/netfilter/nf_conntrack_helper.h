@@ -62,9 +62,6 @@ struct nf_conntrack_helper *nf_conntrack_helper_try_module_get(const char *name,
 int nf_conntrack_helper_register(struct nf_conntrack_helper *);
 void nf_conntrack_helper_unregister(struct nf_conntrack_helper *);
 
-extern int ip_conntrack_helper_register(struct nf_conntrack_helper *);
-extern void ip_conntrack_helper_unregister(struct nf_conntrack_helper *);
-
 struct nf_conn_help *nf_ct_helper_ext_add(struct nf_conn *ct,
 					  struct nf_conntrack_helper *helper,
 					  gfp_t gfp);

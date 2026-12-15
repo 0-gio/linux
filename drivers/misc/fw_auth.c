@@ -1,17 +1,13 @@
 /*
- * Copyright (c) 2015, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015-2017 The Linux Foundation. All rights reserved.
  *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted, provided that the above
- * copyright notice and this permission notice appear in all copies.
+ * Copyright (C) 2012 Red Hat, Inc. All Rights Reserved.
+ * Written by David Howells (dhowells@redhat.com)
  *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public Licence
+ * as published by the Free Software Foundation; either version 2
+ * of the Licence, or (at your option) any later version.
  */
 
 #include <linux/kernel.h>
@@ -104,6 +100,7 @@ static int extract_mpi_array(const void *data, size_t len,
 				struct public_key_signature *pks)
 {
 	MPI mpi;
+
 	if (len < 1 || !data)
 		return -EBADMSG;
 	mpi = mpi_read_raw_data(data, len);
@@ -137,9 +134,10 @@ static struct x509_certificate *parse_validate_cert(struct auth_input *ai)
 	cert->pub->id_type = PKEY_ID_X509;
 
 	/* Check the signature on the key if it appears to be self-signed */
-	if (!cert->authority ||
-		strcmp(cert->fingerprint, cert->authority) == 0) {
-		ret = x509_check_signature(cert->pub, cert);
+	if ((!cert->akid_skid && !cert->akid_id) ||
+		asymmetric_key_id_same(cert->skid, cert->akid_skid) ||
+		asymmetric_key_id_same(cert->id, cert->akid_id)) {
+		ret = x509_check_signature(cert->pub, cert); /* self-signed*/
 		if (ret < 0)
 			goto err_free_cert;
 	}

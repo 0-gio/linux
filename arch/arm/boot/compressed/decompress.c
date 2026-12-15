@@ -46,9 +46,10 @@ extern char * strstr(const char * s1, const char *s2);
 #endif
 
 #ifdef CONFIG_KERNEL_XZ
+#if !defined(CONFIG_KASAN) || defined(__SANITIZE_ADDRESS__)
 #define memmove memmove
 #define memcpy memcpy
-extern char * strstr(const char *, const char *);
+#endif
 #include "../../../../lib/decompress_unxz.c"
 #endif
 
@@ -58,5 +59,5 @@ extern char * strstr(const char *, const char *);
 
 int do_decompress(u8 *input, int len, u8 *output, void (*error)(char *x))
 {
-	return decompress(input, len, NULL, NULL, output, NULL, error);
+	return __decompress(input, len, NULL, NULL, output, 0, NULL, error);
 }

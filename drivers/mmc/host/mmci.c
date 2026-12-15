@@ -22,6 +22,7 @@
 #include <linux/highmem.h>
 #include <linux/log2.h>
 #include <linux/mmc/pm.h>
+#include <linux/mmc/mmc.h>
 #include <linux/mmc/host.h>
 #include <linux/mmc/card.h>
 #include <linux/mmc/slot-gpio.h>
@@ -49,6 +50,10 @@
 #endif
 
 #define DRIVER_NAME "mmci-pl18x"
+
+#define MMCI_DMA_CTRL_NONE	0x00
+#define MMCI_DMA_CTRL_RELEASE	0x01
+#define MMCI_DMA_CTRL_RESET	0x02
 
 static unsigned int fmax = 515633;
 
@@ -84,7 +89,8 @@ static struct variant_data variant_u300 = {
 	.clkreg_enable		= MCI_ST_U300_HWFCEN,
 	.clkreg_8bit_bus_enable = MCI_ST_8BIT_BUS,
 	.datalength_bits	= 16,
-	.sdio			= true,
+	.datactrl_mask_sdio	= MCI_ST_DPSM_SDIOEN,
+	.st_sdio			= true,
 	.pwrreg_powerup		= MCI_PWR_ON,
 	.f_max			= 100000000,
 	.signal_direction	= true,
@@ -97,7 +103,8 @@ static struct variant_data variant_nomadik = {
 	.fifohalfsize		= 8 * 4,
 	.clkreg			= MCI_CLK_ENABLE,
 	.datalength_bits	= 24,
-	.sdio			= true,
+	.datactrl_mask_sdio	= MCI_ST_DPSM_SDIOEN,
+	.st_sdio		= true,
 	.st_clkdiv		= true,
 	.pwrreg_powerup		= MCI_PWR_ON,
 	.f_max			= 100000000,
@@ -114,7 +121,8 @@ static struct variant_data variant_ux500 = {
 	.clkreg_8bit_bus_enable = MCI_ST_8BIT_BUS,
 	.clkreg_neg_edge_enable	= MCI_ST_UX500_NEG_EDGE,
 	.datalength_bits	= 24,
-	.sdio			= true,
+	.datactrl_mask_sdio	= MCI_ST_DPSM_SDIOEN,
+	.st_sdio		= true,
 	.st_clkdiv		= true,
 	.pwrreg_powerup		= MCI_PWR_ON,
 	.f_max			= 100000000,
@@ -133,7 +141,8 @@ static struct variant_data variant_ux500v2 = {
 	.clkreg_neg_edge_enable	= MCI_ST_UX500_NEG_EDGE,
 	.datactrl_mask_ddrmode	= MCI_ST_DPSM_DDRMODE,
 	.datalength_bits	= 24,
-	.sdio			= true,
+	.datactrl_mask_sdio	= MCI_ST_DPSM_SDIOEN,
+	.st_sdio		= true,
 	.st_clkdiv		= true,
 	.blksz_datactrl16	= true,
 	.pwrreg_powerup		= MCI_PWR_ON,
@@ -296,8 +305,8 @@ static void mmci_set_clkreg(struct mmci_host *host, unsigned int desired)
 
 		clk |= variant->clkreg_enable;
 		clk |= MCI_CLK_ENABLE;
-		/* Enable power save mode (needed for UHS card support) */
-		clk |= MCI_CLK_PWRSAVE;
+		/* This hasn't proven to be worthwhile */
+		/* clk |= MCI_CLK_PWRSAVE; */
 	}
 
 	/* Set actual clock for debug */
@@ -319,6 +328,21 @@ static void mmci_set_clkreg(struct mmci_host *host, unsigned int desired)
 	}
 
 #ifdef CONFIG_MMC_QCOM_TUNING
+	/*
+	 * Select the controller timing mode according
+	 * to current bus speed mode
+	 */
+	if ((desired > (100 * 1000 * 1000)) &&
+	     (host->mmc->ios.timing == MMC_TIMING_UHS_SDR104)) {
+		/* Card clock frequency must be > 100MHz to enable tuning */
+		clk &= (~(MCI_QCOM_CLK_SELECT_IN_MASK));
+		clk |= MCI_QCOM_CLK_SELECT_IN_UHS;
+	}
+
+	/* Select free running MCLK as input clock of cm_dll_sdc4 */
+	clk &= (~(MCI_QCOM_CLK_SDC4_MCLK_SEL_MASK));
+	clk |= MCI_QCOM_CLK_SDC4_MCLK_SEL_FMCLK;
+
 	if (variant->qcom_uhs_gpio >= 0)
 		clk |= MCI_QCOM_IO_PAD_PWR_SWITCH;
 #endif /* CONFIG_MMC_QCOM_TUNING */
@@ -332,6 +356,8 @@ mmci_request_end(struct mmci_host *host, struct mmc_request *mrq)
 	writel(0, host->base + MMCICOMMAND);
 
 	BUG_ON(host->data);
+
+	del_timer(&host->timer);
 
 	host->mrq = NULL;
 	host->cmd = NULL;
@@ -386,7 +412,6 @@ static void mmci_init_sg(struct mmci_host *host, struct mmc_data *data)
 static void mmci_dma_setup(struct mmci_host *host)
 {
 	const char *rxname, *txname;
-	dma_cap_mask_t mask;
 	struct variant_data *variant = host->variant;
 
 	host->dma_rx_channel = dma_request_slave_channel(mmc_dev(host->mmc), "rx");
@@ -394,10 +419,6 @@ static void mmci_dma_setup(struct mmci_host *host)
 
 	/* initialize pre request cookie */
 	host->next_data.cookie = 1;
-
-	/* Try to acquire a generic DMA engine slave channel */
-	dma_cap_zero(mask);
-	dma_cap_set(DMA_SLAVE, mask);
 
 	/*
 	 * If only an RX channel is specified, the driver will
@@ -482,6 +503,28 @@ static void mmci_dma_unmap(struct mmci_host *host, struct mmc_data *data)
 	dma_unmap_sg(chan->device->dev, data->sg, data->sg_len, dir);
 }
 
+/**
+ *
+ * This function resets & restores DMA.
+ *
+ * This function should be called to recover from error
+ * conditions encountered during CMD/DATA tranfsers with card.
+ *
+ * @host - Pointer to driver's host structure
+ *
+ */
+static void mmci_dma_reset_and_restore(struct mmci_host *host)
+{
+	dev_dbg(mmc_dev(host->mmc), "Trying to reset & restore dma.\n");
+
+	if (host->dma_control)
+		mmci_dma_release(host);
+	if (host->dma_control == MMCI_DMA_CTRL_RESET)
+		mmci_dma_setup(host);
+
+	host->dma_control = MMCI_DMA_CTRL_NONE;
+}
+
 static void mmci_dma_finalize(struct mmci_host *host, struct mmc_data *data)
 {
 	u32 status;
@@ -516,7 +559,7 @@ static void mmci_dma_finalize(struct mmci_host *host, struct mmc_data *data)
 	 */
 	if (status & MCI_RXDATAAVLBLMASK) {
 		dev_err(mmc_dev(host->mmc), "buggy DMA detected. Taking evasive action.\n");
-		mmci_dma_release(host);
+		host->dma_control = MMCI_DMA_CTRL_RELEASE;
 	}
 
 	host->dma_current = NULL;
@@ -692,8 +735,15 @@ static void mmci_post_request(struct mmc_host *mmc, struct mmc_request *mrq,
 			chan = host->dma_tx_channel;
 		dmaengine_terminate_all(chan);
 
+		if (host->dma_desc_current == next->dma_desc)
+			host->dma_desc_current = NULL;
+
+		if (host->dma_current == next->dma_chan)
+			host->dma_current = NULL;
+
 		next->dma_desc = NULL;
 		next->dma_chan = NULL;
+		data->host_cookie = 0;
 	}
 }
 
@@ -749,7 +799,8 @@ static void mmci_start_data(struct mmci_host *host, struct mmc_data *data)
 	data->bytes_xfered = 0;
 
 #ifdef CONFIG_MMC_QCOM_TUNING
-	if (host->mmc->ios.timing == MMC_TIMING_UHS_DDR50)
+	if ((host->mmc->ios.timing == MMC_TIMING_UHS_DDR50) ||
+		(host->mmc->ios.timing == MMC_TIMING_MMC_DDR52))
 		clks = (unsigned long long)data->timeout_ns *
 			(host->cclk / 2);
 	else
@@ -779,32 +830,27 @@ static void mmci_start_data(struct mmci_host *host, struct mmc_data *data)
 	if (data->flags & MMC_DATA_READ)
 		datactrl |= MCI_DPSM_DIRECTION;
 
-	/* The ST Micro variants has a special bit to enable SDIO */
-	if (variant->sdio && host->mmc->card)
-		if (mmc_card_sdio(host->mmc->card)) {
-			/*
-			 * The ST Micro variants has a special bit
-			 * to enable SDIO.
-			 */
-			u32 clk;
+	if (host->mmc->card && mmc_card_sdio(host->mmc->card)) {
+		u32 clk;
 
-			datactrl |= MCI_ST_DPSM_SDIOEN;
+		datactrl |= variant->datactrl_mask_sdio;
 
-			/*
-			 * The ST Micro variant for SDIO small write transfers
-			 * needs to have clock H/W flow control disabled,
-			 * otherwise the transfer will not start. The threshold
-			 * depends on the rate of MCLK.
-			 */
-			if (data->flags & MMC_DATA_WRITE &&
-			    (host->size < 8 ||
-			     (host->size <= 8 && host->mclk > 50000000)))
-				clk = host->clk_reg & ~variant->clkreg_enable;
-			else
-				clk = host->clk_reg | variant->clkreg_enable;
+		/*
+		 * The ST Micro variant for SDIO small write transfers
+		 * needs to have clock H/W flow control disabled,
+		 * otherwise the transfer will not start. The threshold
+		 * depends on the rate of MCLK.
+		 */
+		if (variant->st_sdio && data->flags & MMC_DATA_WRITE &&
+		    (host->size < 8 ||
+		     (host->size <= 8 && host->mclk > 50000000)))
+			clk = host->clk_reg & ~variant->clkreg_enable;
+		else
+			clk = host->clk_reg | variant->clkreg_enable;
 
-			mmci_write_clkreg(host, clk);
-		}
+		mmci_write_clkreg(host, clk);
+	}
+
 #ifndef CONFIG_MMC_QCOM_TUNING
 	if (host->mmc->ios.timing == MMC_TIMING_UHS_DDR50 ||
 	    host->mmc->ios.timing == MMC_TIMING_MMC_DDR52)
@@ -848,14 +894,50 @@ static void
 mmci_start_command(struct mmci_host *host, struct mmc_command *cmd, u32 c)
 {
 	void __iomem *base = host->base;
+	unsigned long timeout;
 
 	dev_dbg(mmc_dev(host->mmc), "op %02x arg %08x flags %08x\n",
 	    cmd->opcode, cmd->arg, cmd->flags);
+
+	/* start s/w timer for cases where we don't get any h/w interrupts */
+	timeout = jiffies;
+	if (!cmd->data && cmd->busy_timeout > 9000)
+		timeout += DIV_ROUND_UP(cmd->busy_timeout, 1000) * HZ + HZ;
+	else
+		timeout += 10 * HZ;
+	mod_timer(&host->timer, timeout);
 
 	if (readl(base + MMCICOMMAND) & MCI_CPSM_ENABLE) {
 		writel(0, base + MMCICOMMAND);
 		mmci_reg_delay(host);
 	}
+
+#ifdef CONFIG_MMC_QCOM_TUNING
+	/*
+	 * For open ended block read operation (without CMD23),
+	 * AUTO_CMD19 bit should be set while sending the READ command.
+	 * For close ended block read operation (with CMD23),
+	 * AUTO_CMD19 bit should be set while sending CMD23.
+	 */
+	if (host->mmc->ios.timing == MMC_TIMING_UHS_SDR104) {
+		if ((cmd->opcode == MMC_SET_BLOCK_COUNT &&
+		   host->mrq->cmd->opcode == MMC_READ_MULTIPLE_BLOCK) ||
+		   (!host->mrq->sbc && (cmd->opcode == MMC_READ_SINGLE_BLOCK ||
+		   cmd->opcode == MMC_READ_MULTIPLE_BLOCK))) {
+			mmci_enable_cdr_cm_sdc4_dll(host);
+			c |= cmd->opcode | MCI_CSPM_AUTO_CMD19;
+		}
+	}
+	if (cmd->mrq && cmd->mrq->data &&
+	    (cmd->mrq->data->flags & MMC_DATA_READ))
+		writel((readl(base + MCIDLL_CONFIG) | MCI_CDR_EN),
+		       base + MCIDLL_CONFIG);
+	else
+		/* Clear CDR_EN bit for non read operations */
+		writel((readl(base + MCIDLL_CONFIG) & ~MCI_CDR_EN),
+		       base + MCIDLL_CONFIG);
+	mmci_reg_delay(host);
+#endif
 
 	c |= cmd->opcode | MCI_CPSM_ENABLE;
 	if (cmd->flags & MMC_RSP_PRESENT) {
@@ -875,6 +957,38 @@ mmci_start_command(struct mmci_host *host, struct mmc_command *cmd, u32 c)
 	writel(c, base + MMCICOMMAND);
 }
 
+static void mmci_timeout_timer(unsigned long timer_data)
+{
+	struct mmci_host *host = (struct mmci_host *)timer_data;
+	unsigned long flags;
+
+	spin_lock_irqsave(&host->lock, flags);
+
+	if (host->mrq) {
+		pr_err("%s: Timeout waiting for hardware interrupt.\n",
+				mmc_hostname(host->mmc));
+
+		if (host->data) {
+			host->data->error = -ETIMEDOUT;
+			if (dma_inprogress(host)) {
+				mmci_dma_data_error(host);
+				mmci_dma_unmap(host, host->data);
+				host->dma_control = MMCI_DMA_CTRL_RESET;
+			}
+			mmci_stop_data(host);
+		} else {
+			if (host->cmd)
+				host->cmd->error = -ETIMEDOUT;
+			else
+				host->mrq->cmd->error = -ETIMEDOUT;
+		}
+		mmci_request_end(host, host->mrq);
+	}
+
+	mmiowb();
+	spin_unlock_irqrestore(&host->lock, flags);
+}
+
 static void
 mmci_data_irq(struct mmci_host *host, struct mmc_data *data,
 	      unsigned int status)
@@ -892,6 +1006,13 @@ mmci_data_irq(struct mmci_host *host, struct mmc_data *data,
 		if (dma_inprogress(host)) {
 			mmci_dma_data_error(host);
 			mmci_dma_unmap(host, data);
+
+			/*
+			 * Delay the dma reset in thread context as
+			 * dma channel release APIs can be called
+			 * only from non-atomic context.
+			 */
+			host->dma_control = MMCI_DMA_CTRL_RESET;
 		}
 
 		/*
@@ -1003,6 +1124,7 @@ mmci_cmd_irq(struct mmci_host *host, struct mmc_command *cmd,
 			if (dma_inprogress(host)) {
 				mmci_dma_data_error(host);
 				mmci_dma_unmap(host, host->data);
+				host->dma_control = MMCI_DMA_CTRL_RESET;
 			}
 			mmci_stop_data(host);
 		}
@@ -1254,6 +1376,10 @@ static void mmci_request(struct mmc_host *mmc, struct mmc_request *mrq)
 
 	WARN_ON(host->mrq != NULL);
 
+	/* check if dma needs to be reset */
+	if (host->dma_control)
+		mmci_dma_reset_and_restore(host);
+
 	mrq->cmd->error = mmci_validate_data(host, mrq->data);
 	if (mrq->cmd->error) {
 		mmc_request_done(mmc, mrq);
@@ -1366,6 +1492,18 @@ static void mmci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	if (!ios->clock && variant->pwrreg_clkgate)
 		pwr &= ~MCI_PWR_ON;
 
+	if (host->mmc->ios.timing == MMC_TIMING_UHS_DDR50 ||
+			host->mmc->ios.timing == MMC_TIMING_MMC_DDR52) {
+		u32 clk;
+
+		clk = readl(host->base + MMCICLOCK);
+		clk &= ~(0x7 << 14); /* clear SELECT_IN field */
+		clk |= (3 << 14); /* set DDR timing mode */
+		writel_relaxed(clk, host->base + MMCICLOCK);
+		mmci_reg_delay(host);
+		if (mmc->f_max < (ios->clock * 2))
+			ios->clock = mmc->f_max;
+	}
 	if (host->variant->explicit_mclk_control &&
 	    ios->clock != host->clock_cache) {
 		ret = clk_set_rate(host->clk, ios->clock);
@@ -1478,6 +1616,10 @@ static int mmci_of_parse(struct device_node *np, struct mmc_host *mmc)
 		mmc->caps |= MMC_CAP_MMC_HIGHSPEED;
 	if (of_get_property(np, "mmc-cap-sd-highspeed", NULL))
 		mmc->caps |= MMC_CAP_SD_HIGHSPEED;
+	if (of_get_property(np, "sd-uhs-sdr104", NULL))
+		mmc->caps |= MMC_CAP_UHS_SDR104;
+	if (of_get_property(np, "mmc-ddr-1_8v", NULL))
+		mmc->caps |= MMC_CAP_1_8V_DDR;
 
 	return 0;
 }
@@ -1525,6 +1667,12 @@ static int mmci_probe(struct amba_device *dev,
 		ret = PTR_ERR(host->clk);
 		goto host_free;
 	}
+
+	/*
+	 * Set clock to zero. This is to avoid garbage values in MND counters
+	 * when enabling the clocks
+	 */
+	clk_set_rate(host->clk, 0);
 
 	ret = clk_prepare_enable(host->clk);
 	if (ret)
@@ -1588,8 +1736,13 @@ static int mmci_probe(struct amba_device *dev,
 
 	dev_dbg(mmc_dev(mmc), "clocking block at %u Hz\n", mmc->f_max);
 
+	setup_timer(&host->timer, mmci_timeout_timer, (unsigned long)host);
+
 	/* Get regulators and the supported OCR mask */
-	mmc_regulator_get_supply(mmc);
+	ret = mmc_regulator_get_supply(mmc);
+	if (ret == -EPROBE_DEFER)
+		goto clk_disable;
+
 	if (!mmc->ocr_avail)
 		mmc->ocr_avail = plat->ocr_mask;
 	else if (plat->ocr_mask)
@@ -1609,7 +1762,7 @@ static int mmci_probe(struct amba_device *dev,
 		mmci_ops.card_busy = mmci_card_busy;
 		mmci_write_datactrlreg(host, MCI_ST_DPSM_BUSYMODE);
 		mmc->caps |= MMC_CAP_WAIT_WHILE_BUSY;
-		mmc->max_discard_to = 0;
+		mmc->max_busy_timeout = 0;
 	}
 
 	mmc->ops = &mmci_ops;
@@ -1659,16 +1812,35 @@ static int mmci_probe(struct amba_device *dev,
 	writel(0, host->base + MMCIMASK1);
 	writel(0xfff, host->base + MMCICLEAR);
 
-	/* If DT, cd/wp gpios must be supplied through it. */
-	if (!np && gpio_is_valid(plat->gpio_cd)) {
-		ret = mmc_gpio_request_cd(mmc, plat->gpio_cd, 0);
-		if (ret)
-			goto clk_disable;
-	}
-	if (!np && gpio_is_valid(plat->gpio_wp)) {
-		ret = mmc_gpio_request_ro(mmc, plat->gpio_wp);
-		if (ret)
-			goto clk_disable;
+	/*
+	 * If:
+	 * - not using DT but using a descriptor table, or
+	 * - using a table of descriptors ALONGSIDE DT, or
+	 * look up these descriptors named "cd" and "wp" right here, fail
+	 * silently of these do not exist and proceed to try platform data
+	 */
+	if (!np) {
+		ret = mmc_gpiod_request_cd(mmc, "cd", 0, false, 0, NULL);
+		if (ret < 0) {
+			if (ret == -EPROBE_DEFER)
+				goto clk_disable;
+			else if (gpio_is_valid(plat->gpio_cd)) {
+				ret = mmc_gpio_request_cd(mmc, plat->gpio_cd, 0);
+				if (ret)
+					goto clk_disable;
+			}
+		}
+
+		ret = mmc_gpiod_request_ro(mmc, "wp", 0, false, 0, NULL);
+		if (ret < 0) {
+			if (ret == -EPROBE_DEFER)
+				goto clk_disable;
+			else if (gpio_is_valid(plat->gpio_wp)) {
+				ret = mmc_gpio_request_ro(mmc, plat->gpio_wp);
+				if (ret)
+					goto clk_disable;
+			}
+		}
 	}
 
 	ret = devm_request_irq(&dev->dev, dev->irq[0], mmci_irq, IRQF_SHARED,
@@ -1698,10 +1870,10 @@ static int mmci_probe(struct amba_device *dev,
 
 	pm_runtime_set_autosuspend_delay(&dev->dev, 50);
 	pm_runtime_use_autosuspend(&dev->dev);
-	pm_runtime_put(&dev->dev);
 
 	mmc_add_host(mmc);
 
+	pm_runtime_put(&dev->dev);
 	return 0;
 
  clk_disable:
@@ -1724,6 +1896,8 @@ static int mmci_remove(struct amba_device *dev)
 		 */
 		pm_runtime_get_sync(&dev->dev);
 
+		del_timer_sync(&host->timer);
+
 		mmc_remove_host(mmc);
 
 		writel(0, host->base + MMCIMASK0);
@@ -1739,36 +1913,6 @@ static int mmci_remove(struct amba_device *dev)
 
 	return 0;
 }
-
-#ifdef CONFIG_SUSPEND
-static int mmci_suspend(struct device *dev)
-{
-	struct amba_device *adev = to_amba_device(dev);
-	struct mmc_host *mmc = amba_get_drvdata(adev);
-
-	if (mmc) {
-		struct mmci_host *host = mmc_priv(mmc);
-		pm_runtime_get_sync(dev);
-		writel(0, host->base + MMCIMASK0);
-	}
-
-	return 0;
-}
-
-static int mmci_resume(struct device *dev)
-{
-	struct amba_device *adev = to_amba_device(dev);
-	struct mmc_host *mmc = amba_get_drvdata(adev);
-
-	if (mmc) {
-		struct mmci_host *host = mmc_priv(mmc);
-		writel(MCI_IRQENABLE, host->base + MMCIMASK0);
-		pm_runtime_put(dev);
-	}
-
-	return 0;
-}
-#endif
 
 #ifdef CONFIG_PM
 static void mmci_save(struct mmci_host *host)
@@ -1837,8 +1981,9 @@ static int mmci_runtime_resume(struct device *dev)
 #endif
 
 static const struct dev_pm_ops mmci_dev_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(mmci_suspend, mmci_resume)
-	SET_PM_RUNTIME_PM_OPS(mmci_runtime_suspend, mmci_runtime_resume, NULL)
+	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				pm_runtime_force_resume)
+	SET_RUNTIME_PM_OPS(mmci_runtime_suspend, mmci_runtime_resume, NULL)
 };
 
 static struct amba_id mmci_ids[] = {
@@ -1876,7 +2021,7 @@ static struct amba_id mmci_ids[] = {
 	{
 		.id     = 0x00280180,
 		.mask   = 0x00ffffff,
-		.data	= &variant_u300,
+		.data	= &variant_nomadik,
 	},
 	{
 		.id     = 0x00480180,

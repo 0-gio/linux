@@ -30,7 +30,13 @@
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_nat.h>
 
+#ifdef CONFIG_TP_IMAGE
+/* share lock to xtables-addons. xt_V6PORTS.c */
+DEFINE_SPINLOCK(nf_nat_lock);
+EXPORT_SYMBOL(nf_nat_lock);
+#else
 static DEFINE_SPINLOCK(nf_nat_lock);
+#endif
 
 static DEFINE_MUTEX(nf_nat_proto_mutex);
 static const struct nf_nat_l3proto __rcu *nf_nat_l3protos[NFPROTO_NUMPROTO]
@@ -44,6 +50,10 @@ __nf_nat_l3proto_find(u8 family)
 {
 	return rcu_dereference(nf_nat_l3protos[family]);
 }
+
+#ifdef CONFIG_TP_IMAGE
+EXPORT_SYMBOL(__nf_nat_l3proto_find);
+#endif
 
 inline const struct nf_nat_l4proto *
 __nf_nat_l4proto_find(u8 family, u8 protonum)
@@ -83,7 +93,7 @@ out:
 	rcu_read_unlock();
 }
 
-int nf_xfrm_me_harder(struct sk_buff *skb, unsigned int family)
+int nf_xfrm_me_harder(struct net *net, struct sk_buff *skb, unsigned int family)
 {
 	struct flowi fl;
 	unsigned int hh_len;
@@ -102,7 +112,7 @@ int nf_xfrm_me_harder(struct sk_buff *skb, unsigned int family)
 		dst = ((struct xfrm_dst *)dst)->route;
 	dst_hold(dst);
 
-	dst = xfrm_lookup(dev_net(dst->dev), dst, &fl, skb->sk, 0);
+	dst = xfrm_lookup(net, dst, &fl, skb->sk, 0);
 	if (IS_ERR(dst))
 		return PTR_ERR(dst);
 
@@ -121,30 +131,15 @@ EXPORT_SYMBOL(nf_xfrm_me_harder);
 
 /* We keep an extra hash for each conntrack, for fast searching. */
 static inline unsigned int
-hash_by_src(const struct net *net, u16 zone,
-	    const struct nf_conntrack_tuple *tuple)
+hash_by_src(const struct net *net, const struct nf_conntrack_tuple *tuple)
 {
 	unsigned int hash;
 
 	/* Original src, to ensure we map it consistently if poss. */
 	hash = jhash2((u32 *)&tuple->src, sizeof(tuple->src) / sizeof(u32),
-		      tuple->dst.protonum ^ zone ^ nf_conntrack_hash_rnd);
-	return ((u64)hash * net->ct.nat_htable_size) >> 32;
-}
+		      tuple->dst.protonum ^ nf_conntrack_hash_rnd);
 
-static int modified_src_occupied(const struct nf_conntrack_tuple *tuple,
-				 const struct nf_conn *conntrack);
-
-static inline unsigned int
-hash_by_dst(const struct net *net, u16 zone,
-	    const struct nf_conntrack_tuple *tuple)
-{
-	unsigned int hash;
-
-	/* Reply dst, to ensure we map it consistently if poss. */
-	hash = jhash2((u32 *)&tuple->dst, sizeof(tuple->dst) / sizeof(u32),
-		      tuple->dst.protonum ^ zone ^ nf_conntrack_hash_rnd);
-	return ((u64)hash * net->ct.nat_htable_size) >> 32;
+	return reciprocal_scale(hash, net->ct.nat_htable_size);
 }
 
 /* Is this tuple already taken? (not by us) */
@@ -159,13 +154,6 @@ nf_nat_used_tuple(const struct nf_conntrack_tuple *tuple,
 	 * We could keep a separate hash if this proves too slow.
 	 */
 	struct nf_conntrack_tuple reply;
-
-#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
-	if ((ignored_conntrack->status & IPS_SNATP2P_SRC) &&
-	    !(ignored_conntrack->status & IPS_SNATP2P_SRC_DONE))
-		if (modified_src_occupied(tuple, ignored_conntrack))
-			return 1;
-#endif
 
 	nf_ct_invert_tuplepr(&reply, tuple);
 	return nf_conntrack_tuple_taken(&reply, ignored_conntrack);
@@ -209,25 +197,22 @@ same_src(const struct nf_conn *ct,
 
 /* Only called for SRC manip */
 static int
-find_appropriate_src(struct net *net, u16 zone,
+find_appropriate_src(struct net *net,
+		     const struct nf_conntrack_zone *zone,
 		     const struct nf_nat_l3proto *l3proto,
 		     const struct nf_nat_l4proto *l4proto,
 		     const struct nf_conntrack_tuple *tuple,
 		     struct nf_conntrack_tuple *result,
 		     const struct nf_nat_range *range)
 {
-	unsigned int h = hash_by_src(net, zone, tuple);
+	unsigned int h = hash_by_src(net, tuple);
 	const struct nf_conn_nat *nat;
 	const struct nf_conn *ct;
 
 	hlist_for_each_entry_rcu(nat, &net->ct.nat_bysource[h], bysource) {
 		ct = nat->ct;
-		if (!ct) {
-			printk("***find_appropriate_src: ct is NULL!\n");
-			continue;
-		}
-
-		if (same_src(ct, tuple) && nf_ct_zone(ct) == zone) {
+		if (same_src(ct, tuple) &&
+		    nf_ct_zone_equal(ct, zone, IP_CT_DIR_ORIGINAL)) {
 			/* Copy source part from reply tuple. */
 			nf_ct_invert_tuplepr(result,
 				       &ct->tuplehash[IP_CT_DIR_REPLY].tuple);
@@ -240,80 +225,6 @@ find_appropriate_src(struct net *net, u16 zone,
 	return 0;
 }
 
-static inline int
-same_modified_src(const struct nf_conn *ct,
-		  const struct nf_conntrack_tuple *tuple)
-{
-	const struct nf_conntrack_tuple *t;
-
-	if (ct->status & IPS_SNATP2P_DST)
-		t = &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
-	else
-		t = &ct->tuplehash[IP_CT_DIR_REPLY].tuple;
-
-	return (t->dst.protonum == tuple->dst.protonum &&
-		nf_inet_addr_cmp(&t->dst.u3, &tuple->src.u3) &&
-		t->dst.u.all == tuple->src.u.all);
-}
-
-#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
-static int
-modified_src_occupied(const struct nf_conntrack_tuple *tuple,
-		      const struct nf_conn *conntrack)
-{
-	struct net *net = nf_ct_net(conntrack);
-	unsigned int h = hash_by_src(net, 0, tuple);
-	const struct nf_conn_nat *nat;
-	const struct nf_conn *ct;
-
-	hlist_for_each_entry_rcu(nat, &net->ct.nat_by_modified_source[h], by_modified_source) {
-		ct = nat->ct;
-		if (!ct) {
-			printk("***modified_src_occupied: ct is NULL!\n");
-			continue;
-		}
-
-		if (same_modified_src(ct, tuple)) {
-			if (same_src(ct, &conntrack->tuplehash[IP_CT_DIR_ORIGINAL].tuple))
-				/*that's an appropriate source*/
-				continue;
-
-			return 1;
-		}
-	}
-
-	return 0;
-}
-
-int
-find_appropriate_p2p_dst(struct net *net,
-			 const struct nf_conntrack_tuple *tuple,
-			 struct nf_conntrack_tuple *result)
-{
-	unsigned int h = hash_by_src(net, 0, tuple);
-	const struct nf_conn_nat *nat;
-	const struct nf_conn *ct;
-
-	rcu_read_lock();
-	hlist_for_each_entry_rcu(nat, &net->ct.nat_by_modified_source[h], by_modified_source) {
-		ct = nat->ct;
-		if (same_modified_src(ct, tuple)) {
-			nf_ct_invert_tuplepr(result, ct->status & IPS_SNATP2P_DST
-					     ? &ct->tuplehash[IP_CT_DIR_REPLY].tuple
-					     : &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
-			result->src = tuple->src;
-
-			rcu_read_unlock();
-			return 1;
-		}
-	}
-	rcu_read_unlock();
-
-	return 0;
-}
-EXPORT_SYMBOL(find_appropriate_p2p_dst);
-#endif
-
 /* For [FUTURE] fragmentation handling, we want the least-used
  * src-ip/dst-ip/proto triple.  Fairness doesn't come into it.  Thus
  * if the range specifies 1.2.3.4 ports 10000-10005 and 1.2.3.5 ports
@@ -321,7 +232,8 @@ EXPORT_SYMBOL(find_appropriate_p2p_dst);
  * the ip with the lowest src-ip/dst-ip/proto usage.
  */
 static void
-find_best_ips_proto(u16 zone, struct nf_conntrack_tuple *tuple,
+find_best_ips_proto(const struct nf_conntrack_zone *zone,
+		    struct nf_conntrack_tuple *tuple,
 		    const struct nf_nat_range *range,
 		    const struct nf_conn *ct,
 		    enum nf_nat_manip_type maniptype)
@@ -361,7 +273,7 @@ find_best_ips_proto(u16 zone, struct nf_conntrack_tuple *tuple,
 	 */
 	j = jhash2((u32 *)&tuple->src.u3, sizeof(tuple->src.u3) / sizeof(u32),
 		   range->flags & NF_NAT_RANGE_PERSISTENT ?
-			0 : (__force u32)tuple->dst.u3.all[max] ^ zone);
+			0 : (__force u32)tuple->dst.u3.all[max] ^ zone->id);
 
 	full_range = false;
 	for (i = 0; i <= max; i++) {
@@ -378,7 +290,7 @@ find_best_ips_proto(u16 zone, struct nf_conntrack_tuple *tuple,
 		}
 
 		var_ipp->all[i] = (__force __u32)
-			htonl(minip + (((u64)j * dist) >> 32));
+			htonl(minip + reciprocal_scale(j, dist));
 		if (var_ipp->all[i] != range->max_addr.all[i])
 			full_range = true;
 
@@ -400,10 +312,12 @@ get_unique_tuple(struct nf_conntrack_tuple *tuple,
 		 struct nf_conn *ct,
 		 enum nf_nat_manip_type maniptype)
 {
+	const struct nf_conntrack_zone *zone;
 	const struct nf_nat_l3proto *l3proto;
 	const struct nf_nat_l4proto *l4proto;
 	struct net *net = nf_ct_net(ct);
-	u16 zone = nf_ct_zone(ct);
+
+	zone = nf_ct_zone(ct);
 
 	rcu_read_lock();
 	l3proto = __nf_nat_l3proto_find(orig_tuple->src.l3num);
@@ -462,6 +376,19 @@ out:
 	rcu_read_unlock();
 }
 
+struct nf_conn_nat *nf_ct_nat_ext_add(struct nf_conn *ct)
+{
+	struct nf_conn_nat *nat = nfct_nat(ct);
+	if (nat)
+		return nat;
+
+	if (!nf_ct_is_confirmed(ct))
+		nat = nf_ct_ext_add(ct, NF_CT_EXT_NAT, GFP_ATOMIC);
+
+	return nat;
+}
+EXPORT_SYMBOL_GPL(nf_ct_nat_ext_add);
+
 unsigned int
 nf_nat_setup_info(struct nf_conn *ct,
 		  const struct nf_nat_range *range,
@@ -470,17 +397,11 @@ nf_nat_setup_info(struct nf_conn *ct,
 	struct net *net = nf_ct_net(ct);
 	struct nf_conntrack_tuple curr_tuple, new_tuple;
 	struct nf_conn_nat *nat;
-	int have_to_hash_modified = (ct->status & IPS_SNATP2P_MASK) && !(ct->status & IPS_SNATP2P_DONE_MASK);
 
 	/* nat helper or nfctnetlink also setup binding */
-	nat = nfct_nat(ct);
-	if (!nat) {
-		nat = nf_ct_ext_add(ct, NF_CT_EXT_NAT, GFP_ATOMIC);
-		if (nat == NULL) {
-			pr_debug("failed to add NAT extension\n");
-			return NF_ACCEPT;
-		}
-	}
+	nat = nf_ct_nat_ext_add(ct);
+	if (nat == NULL)
+		return NF_ACCEPT;
 
 	NF_CT_ASSERT(maniptype == NF_NAT_MANIP_SRC ||
 		     maniptype == NF_NAT_MANIP_DST);
@@ -495,6 +416,13 @@ nf_nat_setup_info(struct nf_conn *ct,
 			     &ct->tuplehash[IP_CT_DIR_REPLY].tuple);
 
 	get_unique_tuple(&new_tuple, &curr_tuple, range, ct, maniptype);
+
+#if IS_ENABLED(CONFIG_NF_NAT_TRY_NEXT_RULE)
+	if (curr_tuple.src.u.all != 0 && curr_tuple.dst.u.all != 0 &&
+		new_tuple.src.u.all != 0 && new_tuple.dst.u.all != 0 &&
+		nf_nat_used_tuple(&new_tuple, ct))
+		return XT_CONTINUE;
+#endif
 
 	if (!nf_ct_tuple_equal(&new_tuple, &curr_tuple)) {
 		struct nf_conntrack_tuple reply;
@@ -516,7 +444,7 @@ nf_nat_setup_info(struct nf_conn *ct,
 	if (maniptype == NF_NAT_MANIP_SRC) {
 		unsigned int srchash;
 
-		srchash = hash_by_src(net, nf_ct_zone(ct),
+		srchash = hash_by_src(net,
 				      &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
 		spin_lock_bh(&nf_nat_lock);
 		/* nf_conntrack_alter_reply might re-allocate extension aera */
@@ -527,36 +455,11 @@ nf_nat_setup_info(struct nf_conn *ct,
 		spin_unlock_bh(&nf_nat_lock);
 	}
 
-#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
-	if (have_to_hash_modified) {
-		unsigned int dsthash;
-
-		dsthash = hash_by_dst(net, 0,
-				      ct->status & IPS_SNATP2P_SRC
-				      ? &ct->tuplehash[IP_CT_DIR_REPLY].tuple
-				      : &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
-		spin_lock_bh(&nf_nat_lock);
-		nat = nfct_nat(ct);
-		if (maniptype == NF_NAT_MANIP_DST)
-			nat->ct = ct;
-		hlist_add_head_rcu(&nat->by_modified_source,
-				   &net->ct.nat_by_modified_source[dsthash]);
-		spin_unlock_bh(&nf_nat_lock);
-	}
-#endif
-
 	/* It's done. */
-	if (maniptype == NF_NAT_MANIP_DST) {
-		if (ct->status & IPS_SNATP2P_DST)
-			ct->status |= IPS_SNATP2P_DST_DONE;
-
+	if (maniptype == NF_NAT_MANIP_DST)
 		ct->status |= IPS_DST_NAT_DONE;
-	} else {
-		if (ct->status & IPS_SNATP2P_SRC)
-			ct->status |= IPS_SNATP2P_SRC_DONE;
-
+	else
 		ct->status |= IPS_SRC_NAT_DONE;
-	}
 
 	return NF_ACCEPT;
 }
@@ -802,87 +705,10 @@ static void nf_nat_cleanup_conntrack(struct nf_conn *ct)
 	if (nat == NULL || nat->ct == NULL)
 		return;
 
-#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
-	NF_CT_ASSERT(nat->ct->status & IPS_SRC_NAT_DONE ||
-		     nat->ct->status & IPS_SNATP2P_DONE_MASK);
-
-	spin_lock_bh(&nf_nat_lock);
-	if (nat->ct->status & IPS_SRC_NAT_DONE)
-		hlist_del_rcu(&nat->bysource);
-	if (nat->ct->status & IPS_SNATP2P_DONE_MASK)
-		hlist_del_rcu(&nat->by_modified_source);
-
-	if (sysctl_snatp2p_range_port_full_control && !(nat->ct->status & IPS_RANGE_PORT_FULL)) {
-		unsigned int dport;
-
-		if (nat->ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_UDP) {
-			if (nat->ct->status & IPS_SRC_NAT) {
-				dport = ntohs(nat->ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.all);
-
-				/* dport in the range of 49152 ~ 65535 ? */
-				if (0xC000 == (dport & 0xC000)) {
-					if (dport & 0x1) {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_UDP_ODD_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_UDP_ODD_PORT_FULL;
-					} else {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_UDP_EVEN_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_UDP_EVEN_PORT_FULL;
-					}
-				}
-			}
-
-			if (nat->ct->status & IPS_DST_NAT) {
-				dport = ntohs(nat->ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.all);
-
-				/* dport in the range of 49152 ~ 65535 ? */
-				if (0xC000 == (dport & 0xC000)) {
-					if (dport & 0x1) {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_UDP_ODD_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_UDP_ODD_PORT_FULL;
-					} else {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_UDP_EVEN_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_UDP_EVEN_PORT_FULL;
-					}
-				}
-			}
-		} else if (nat->ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_TCP) {
-			if (nat->ct->status & IPS_SRC_NAT) {
-				dport = ntohs(nat->ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.all);
-
-				/* dport in the range of 49152 ~ 65535 ? */
-				if (0xC000 == (dport & 0xC000)) {
-					if (dport & 0x1) {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_TCP_ODD_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_TCP_ODD_PORT_FULL;
-					} else {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_TCP_EVEN_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_TCP_EVEN_PORT_FULL;
-					}
-				}
-			}
-
-			if (nat->ct->status & IPS_DST_NAT) {
-				dport = ntohs(nat->ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.all);
-
-				/* dport in the range of 49152 ~ 65535 ? */
-				if (0xC000 == (dport & 0xC000)) {
-					if (dport & 0x1) {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_TCP_ODD_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_TCP_ODD_PORT_FULL;
-					} else {
-						if (range_udp_tcp_port_status & NF_NAT_RANGE_TCP_EVEN_PORT_FULL)
-							range_udp_tcp_port_status &= ~NF_NAT_RANGE_TCP_EVEN_PORT_FULL;
-					}
-				}
-			}
-		}
-	}
-#else
 	NF_CT_ASSERT(nat->ct->status & IPS_SRC_NAT_DONE);
 
 	spin_lock_bh(&nf_nat_lock);
 	hlist_del_rcu(&nat->bysource);
-#endif
 	spin_unlock_bh(&nf_nat_lock);
 }
 
@@ -897,10 +723,6 @@ static void nf_nat_move_storage(void *new, void *old)
 
 	spin_lock_bh(&nf_nat_lock);
 	hlist_replace_rcu(&old_nat->bysource, &new_nat->bysource);
-#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
-	if ((ct->status & IPS_SNATP2P_MASK) && (ct->status & IPS_SNATP2P_DONE_MASK))
-		hlist_replace_rcu(&old_nat->by_modified_source, &new_nat->by_modified_source);
-#endif
 	spin_unlock_bh(&nf_nat_lock);
 }
 
@@ -913,7 +735,7 @@ static struct nf_ct_ext_type nat_extend __read_mostly = {
 	.flags		= NF_CT_EXT_F_PREALLOC,
 };
 
-#if defined(CONFIG_NF_CT_NETLINK) || defined(CONFIG_NF_CT_NETLINK_MODULE)
+#if IS_ENABLED(CONFIG_NF_CT_NETLINK)
 
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
@@ -1019,22 +841,11 @@ nfnetlink_parse_nat_setup(struct nf_conn *ct,
 
 static int __net_init nf_nat_net_init(struct net *net)
 {
-	unsigned int nat_htable_size;
-
 	/* Leave them the same for the moment. */
 	net->ct.nat_htable_size = net->ct.htable_size;
 	net->ct.nat_bysource = nf_ct_alloc_hashtable(&net->ct.nat_htable_size, 0);
 	if (!net->ct.nat_bysource)
 		return -ENOMEM;
-
-#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
-	nat_htable_size = net->ct.nat_htable_size;
-	net->ct.nat_by_modified_source = nf_ct_alloc_hashtable(&net->ct.nat_htable_size, 0);
-	BUG_ON(nat_htable_size != net->ct.nat_htable_size);
-	if (!net->ct.nat_by_modified_source)
-		return -ENOMEM;
-#endif
-
 	return 0;
 }
 
@@ -1045,9 +856,6 @@ static void __net_exit nf_nat_net_exit(struct net *net)
 	nf_ct_iterate_cleanup(net, nf_nat_proto_clean, &clean, 0, 0);
 	synchronize_rcu();
 	nf_ct_free_hashtable(net->ct.nat_bysource, net->ct.nat_htable_size);
-#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
-	nf_ct_free_hashtable(net->ct.nat_by_modified_source, net->ct.nat_htable_size);
-#endif
 }
 
 static struct pernet_operations nf_nat_net_ops = {

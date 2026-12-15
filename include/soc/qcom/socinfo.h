@@ -1,4 +1,4 @@
-/* Copyright (c) 2009-2014, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2009-2014, 2016 The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -27,68 +27,98 @@
  *   1.0 -> 0x00010000
  *   2.3 -> 0x00020003
  */
-#define SOCINFO_VERSION_MAJOR(ver) ((ver & 0xffff0000) >> 16)
-#define SOCINFO_VERSION_MINOR(ver) (ver & 0x0000ffff)
-
-#define CPU_IPQ8062 201
-#define CPU_IPQ8064 202
-#define CPU_IPQ8066 203
-#define CPU_IPQ8065 280
-#define CPU_IPQ8068 204
-#define CPU_IPQ8069 281
+#define SOCINFO_VERSION_MAJOR(ver) (((ver) & 0xffff0000) >> 16)
+#define SOCINFO_VERSION_MINOR(ver) ((ver) & 0x0000ffff)
+#define SOCINFO_VERSION(maj, min)  ((((maj) & 0xffff) << 16)|((min) & 0xffff))
 
 #ifdef CONFIG_OF
-#define of_board_is_cdp()	of_machine_is_compatible("qcom,cdp")
-#define of_board_is_sim()	of_machine_is_compatible("qcom,sim")
-#define of_board_is_rumi()	of_machine_is_compatible("qcom,rumi")
-#define of_board_is_fluid()	of_machine_is_compatible("qcom,fluid")
-#define of_board_is_liquid()	of_machine_is_compatible("qcom,liquid")
+#define of_board_is_cdp()	of_machine_is_compatible("qti,cdp")
+#define of_board_is_sim()	of_machine_is_compatible("qti,sim")
+#define of_board_is_rumi()	of_machine_is_compatible("qti,rumi")
+#define of_board_is_fluid()	of_machine_is_compatible("qti,fluid")
+#define of_board_is_liquid()	of_machine_is_compatible("qti,liquid")
 #define of_board_is_dragonboard()	\
-	of_machine_is_compatible("qcom,dragonboard")
-#define of_board_is_cdp()	of_machine_is_compatible("qcom,cdp")
-#define of_board_is_mtp()	of_machine_is_compatible("qcom,mtp")
-#define of_board_is_qrd()	of_machine_is_compatible("qcom,qrd")
-#define of_board_is_xpm()	of_machine_is_compatible("qcom,xpm")
-#define of_board_is_skuf()	of_machine_is_compatible("qcom,skuf")
-#define of_board_is_sbc()	of_machine_is_compatible("qcom,sbc")
+	of_machine_is_compatible("qti,dragonboard")
+#define of_board_is_cdp()	of_machine_is_compatible("qti,cdp")
+#define of_board_is_mtp()	of_machine_is_compatible("qti,mtp")
+#define of_board_is_qrd()	of_machine_is_compatible("qti,qrd")
+#define of_board_is_xpm()	of_machine_is_compatible("qti,xpm")
+#define of_board_is_skuf()	of_machine_is_compatible("qti,skuf")
+#define of_board_is_sbc()	of_machine_is_compatible("qti,sbc")
 
-#define machine_is_msm8974()	of_machine_is_compatible("qcom,msm8974")
-#define machine_is_msm9625()	of_machine_is_compatible("qcom,msm9625")
-#define machine_is_msm8610()	of_machine_is_compatible("qcom,msm8610")
-#define machine_is_msm8226()	of_machine_is_compatible("qcom,msm8226")
-#define machine_is_apq8074()	of_machine_is_compatible("qcom,apq8074")
-#define machine_is_msm8926()	of_machine_is_compatible("qcom,msm8926")
+#define machine_is_msm8974()	of_machine_is_compatible("qti,msm8974")
+#define machine_is_msm9625()	of_machine_is_compatible("qti,msm9625")
+#define machine_is_msm8610()	of_machine_is_compatible("qti,msm8610")
+#define machine_is_msm8226()	of_machine_is_compatible("qti,msm8226")
+#define machine_is_apq8074()	of_machine_is_compatible("qti,apq8074")
+#define machine_is_msm8926()	of_machine_is_compatible("qti,msm8926")
 
 #define early_machine_is_msm8610()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msm8610")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8610")
 #define early_machine_is_msm8909()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msm8909")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8909")
 #define early_machine_is_msm8916()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msm8916")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8916")
 #define early_machine_is_msm8936()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msm8936")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8936")
 #define early_machine_is_msm8939()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msm8939")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8939")
 #define early_machine_is_apq8084()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,apq8084")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,apq8084")
 #define early_machine_is_mdm9630()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,mdm9630")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,mdm9630")
 #define early_machine_is_msmzirc()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msmzirc")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msmzirc")
 #define early_machine_is_fsm9900()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,fsm9900")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,fsm9900")
 #define early_machine_is_msm8994()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msm8994")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8994")
 #define early_machine_is_msm8992()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msm8992")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8992")
 #define early_machine_is_fsm9010()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,fsm9010")
-#define early_machine_is_msmterbium()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msmterbium")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,fsm9010")
+#define early_machine_is_msm8976()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8976")
 #define early_machine_is_msmtellurium()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msmtellurium")
-#define early_machine_is_msmthulium()	\
-	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,msmthulium")
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msmtellurium")
+#define early_machine_is_msm8996()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8996")
+#define early_machine_is_msm8929()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8929")
+#define early_machine_is_msm8998()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msm8998")
+#define early_machine_is_apq8098()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,apq8098")
+#define early_machine_is_msmhamster()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,msmhamster")
+#define early_machine_is_sdm660()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sdm660")
+#define early_machine_is_sda660()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sda660")
+#define early_machine_is_sdm455()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sdm455")
+#define early_machine_is_sdm636()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sdm636")
+#define early_machine_is_sda636()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sda636")
+#define early_machine_is_sdm658()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sdm658")
+#define early_machine_is_sda658()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sda658")
+#define early_machine_is_sdm630()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sdm630")
+#define early_machine_is_sda630()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qti,sda630")
+#define early_machine_is_ipq6018()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,ipq6018")
+#define early_machine_is_ipq6028()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,ipq6028")
+#define early_machine_is_ipq6000()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,ipq6000")
+#define early_machine_is_ipq6010()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,ipq6010")
+#define early_machine_is_ipq6005()	\
+	of_flat_dt_is_compatible(of_get_flat_dt_root(), "qcom,ipq6005")
 #else
 #define of_board_is_sim()		0
 #define of_board_is_rumi()		0
@@ -119,8 +149,26 @@
 #define early_machine_is_fsm9900()	0
 #define early_machine_is_fsm9010()	0
 #define early_machine_is_msmtellurium()	0
-#define early_machine_is_msmthulium()	0
-#define early_machine_is_msmterbium() 0
+#define early_machine_is_msm8996()	0
+#define early_machine_is_msm8976() 0
+#define early_machine_is_msm8929()	0
+#define early_machine_is_msm8998()	0
+#define early_machine_is_apq8098()	0
+#define early_machine_is_msmhamster()	0
+#define early_machine_is_sdm660()	0
+#define early_machine_is_sda660()	0
+#define early_machine_is_sdm455()	0
+#define early_machine_is_sdm636()	0
+#define early_machine_is_sda636()	0
+#define early_machine_is_sdm658()	0
+#define early_machine_is_sda658()	0
+#define early_machine_is_sdm630()	0
+#define early_machine_is_sda630()	0
+#define early_machine_is_ipq6018()	0
+#define early_machine_is_ipq6028()	0
+#define early_machine_is_ipq6000()	0
+#define early_machine_is_ipq6010()	0
+#define early_machine_is_ipq6005()	0
 #endif
 
 #define PLATFORM_SUBTYPE_MDM	1
@@ -174,8 +222,20 @@ enum msm_cpu {
 	MSM_CPU_8992,
 	FSM_CPU_9010,
 	MSM_CPU_TELLURIUM,
-	MSM_CPU_THULIUM,
-	MSM_CPU_TERBIUM,
+	MSM_CPU_8996,
+	MSM_CPU_8976,
+	MSM_CPU_8929,
+	MSM_CPU_8998,
+	MSM_CPU_HAMSTER,
+	MSM_CPU_660,
+	MSM_CPU_455,
+	MSM_CPU_630,
+	MSM_CPU_636,
+	IPQ_CPU_6018,
+	IPQ_CPU_6028,
+	IPQ_CPU_6000,
+	IPQ_CPU_6010,
+	IPQ_CPU_6005,
 };
 
 struct msm_soc_info {
@@ -208,399 +268,58 @@ char *socinfo_get_build_id(void);
 uint32_t socinfo_get_platform_type(void);
 uint32_t socinfo_get_platform_subtype(void);
 uint32_t socinfo_get_platform_version(void);
+uint32_t socinfo_get_serial_number(void);
 enum pmic_model socinfo_get_pmic_model(void);
 uint32_t socinfo_get_pmic_die_revision(void);
 int __init socinfo_init(void) __must_check;
-const int read_msm_cpu_type(void);
-const int get_core_count(void);
-const int cpu_is_krait(void);
-const int cpu_is_krait_v1(void);
-const int cpu_is_krait_v2(void);
-const int cpu_is_krait_v3(void);
 
-static inline int cpu_is_msm7x01(void)
+#define CPU_IPQ4018 272
+#define CPU_IPQ4019 273
+#define CPU_IPQ4028 287
+#define CPU_IPQ4029 288
+
+#define CPU_IPQ8062 201
+#define CPU_IPQ8064 202
+#define CPU_IPQ8066 203
+#define CPU_IPQ8065 280
+#define CPU_IPQ8068 204
+#define CPU_IPQ8069 281
+
+#define CPU_IPQ8074 323
+#define CPU_IPQ8072 342
+#define CPU_IPQ8076 343
+#define CPU_IPQ8078 344
+#define CPU_IPQ8070 375
+#define CPU_IPQ8071 376
+
+#define CPU_IPQ8072A 389
+#define CPU_IPQ8074A 390
+#define CPU_IPQ8076A 391
+#define CPU_IPQ8078A 392
+#define CPU_IPQ8070A 395
+#define CPU_IPQ8071A 396
+
+#define CPU_IPQ8172  397
+#define CPU_IPQ8173  398
+#define CPU_IPQ8174  399
+
+#define CPU_IPQ6018 402
+#define CPU_IPQ6028 403
+#define CPU_IPQ6000 421
+#define CPU_IPQ6010 422
+#define CPU_IPQ6005 453
+
+#define CPU_IPQ5010 446
+#define CPU_IPQ5018 447
+#define CPU_IPQ5028 448
+
+static inline const int* read_ipq_soc_version_major(void)
 {
-#ifdef CONFIG_ARCH_MSM7X01A
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
+	const int *prop;
+	prop = of_get_property(of_find_node_by_path("/"), "soc_version_major",
+				NULL);
 
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X01;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x25(void)
-{
-#ifdef CONFIG_ARCH_MSM7X25
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X25;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x27(void)
-{
-#if defined(CONFIG_ARCH_MSM7X27) && !defined(CONFIG_ARCH_MSM7X27A)
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X27;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x27a(void)
-{
-#ifdef CONFIG_ARCH_MSM7X27A
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X27A;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x27aa(void)
-{
-#ifdef CONFIG_ARCH_MSM7X27A
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X27AA;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x25a(void)
-{
-#ifdef CONFIG_ARCH_MSM7X27A
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X25A;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x25aa(void)
-{
-#ifdef CONFIG_ARCH_MSM7X27A
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X25AA;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x25ab(void)
-{
-#ifdef CONFIG_ARCH_MSM7X27A
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X25AB;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm7x30(void)
-{
-#ifdef CONFIG_ARCH_MSM7X30
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_7X30;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_qsd8x50(void)
-{
-#ifdef CONFIG_ARCH_QSD8X50
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8X50;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8x55(void)
-{
-#ifdef CONFIG_ARCH_MSM7X30
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8X55;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8x60(void)
-{
-#ifdef CONFIG_ARCH_MSM8X60
-	return read_msm_cpu_type() == MSM_CPU_8X60;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8960(void)
-{
-	return 0;
-}
-
-static inline int cpu_is_msm8960ab(void)
-{
-	return 0;
-}
-
-static inline int cpu_is_apq8064(void)
-{
-#ifdef CONFIG_ARCH_APQ8064
-	return read_msm_cpu_type() == MSM_CPU_8064;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_apq8064ab(void)
-{
-#ifdef CONFIG_ARCH_APQ8064
-	return read_msm_cpu_type() == MSM_CPU_8064AB;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_apq8064aa(void)
-{
-#ifdef CONFIG_ARCH_APQ8064
-	return read_msm_cpu_type() == MSM_CPU_8064AA;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8930(void)
-{
-#ifdef CONFIG_ARCH_MSM8930
-	return read_msm_cpu_type() == MSM_CPU_8930;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8930aa(void)
-{
-#ifdef CONFIG_ARCH_MSM8930
-	return read_msm_cpu_type() == MSM_CPU_8930AA;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8930ab(void)
-{
-#ifdef CONFIG_ARCH_MSM8930
-	return read_msm_cpu_type() == MSM_CPU_8930AB;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8627(void)
-{
-/* 8930 and 8627 will share the same CONFIG_ARCH type unless otherwise needed */
-#ifdef CONFIG_ARCH_MSM8930
-	return read_msm_cpu_type() == MSM_CPU_8627;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_fsm9xxx(void)
-{
-#ifdef CONFIG_ARCH_FSM9XXX
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == FSM_CPU_9XXX;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm9615(void)
-{
-#ifdef CONFIG_ARCH_MSM9615
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_9615;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8625(void)
-{
-#ifdef CONFIG_ARCH_MSM8625
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8625;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8974(void)
-{
-#ifdef CONFIG_ARCH_MSM8974
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8974;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8974pro_aa(void)
-{
-#ifdef CONFIG_ARCH_MSM8974
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8974PRO_AA;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8974pro_ab(void)
-{
-#ifdef CONFIG_ARCH_MSM8974
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8974PRO_AB;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8974pro_ac(void)
-{
-#ifdef CONFIG_ARCH_MSM8974
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8974PRO_AC;
-#else
-	return 0;
-#endif
-}
-
-static inline int cpu_is_msm8916(void)
-{
-#ifdef CONFIG_ARCH_MSM8916
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8916;
-#else
-	return 0;
-#endif
-
-}
-
-static inline int cpu_is_msm8936(void)
-{
-#ifdef CONFIG_ARCH_MSM8916
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8936;
-#else
-	return 0;
-#endif
-
-}
-
-static inline int cpu_is_msm8939(void)
-{
-#ifdef CONFIG_ARCH_MSM8916
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8939;
-#else
-	return 0;
-#endif
-
-}
-
-static inline int cpu_is_msmtellurium(void)
-{
-#ifdef CONFIG_ARCH_MSM8916
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_TELLURIUM;
-#else
-	return 0;
-#endif
-
-}
-
-static inline int cpu_is_msm8625q(void)
-{
-#ifdef CONFIG_ARCH_MSM8625
-	enum msm_cpu cpu = socinfo_get_msm_cpu();
-
-	BUG_ON(cpu == MSM_CPU_UNKNOWN);
-	return cpu == MSM_CPU_8625Q;
-#else
-	return 0;
-#endif
-}
-
-static inline int soc_class_is_msm8960(void)
-{
-	return cpu_is_msm8960() || cpu_is_msm8960ab();
-}
-
-static inline int soc_class_is_apq8064(void)
-{
-	return cpu_is_apq8064() || cpu_is_apq8064ab() || cpu_is_apq8064aa();
-}
-
-static inline int soc_class_is_msm8930(void)
-{
-	return cpu_is_msm8930() || cpu_is_msm8930aa() || cpu_is_msm8930ab() ||
-	       cpu_is_msm8627();
-}
-
-static inline int soc_class_is_msm8974(void)
-{
-	return cpu_is_msm8974() || cpu_is_msm8974pro_aa() ||
-	       cpu_is_msm8974pro_ab() || cpu_is_msm8974pro_ac();
+	return prop;
 }
 
 static inline int read_ipq_cpu_type(void)
@@ -613,6 +332,52 @@ static inline int read_ipq_cpu_type(void)
 	if (!prop)
 		return CPU_IPQ8064;
 	return *prop;
+}
+
+static inline int cpu_is_ipq4018(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ4018;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq4019(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ4019;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq4028(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ4028;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq4029(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ4029;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq40xx(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return  cpu_is_ipq4018() || cpu_is_ipq4019() ||
+		cpu_is_ipq4028() || cpu_is_ipq4029();
+#else
+	return 0;
+#endif
 }
 
 static inline int cpu_is_ipq8062(void)
@@ -668,7 +433,6 @@ static inline int cpu_is_ipq8069(void)
 	return 0;
 #endif
 }
-
 static inline int cpu_is_ipq806x(void)
 {
 #ifdef CONFIG_ARCH_QCOM
@@ -680,4 +444,248 @@ static inline int cpu_is_ipq806x(void)
 #endif
 }
 
+static inline int cpu_is_ipq8070(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8070;
+#else
+	return 0;
 #endif
+}
+
+static inline int cpu_is_ipq8071(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8071;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8072(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8072;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8074(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8074;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8076(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8076;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8078(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8078;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8072a(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8072A;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8074a(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8074A;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8076a(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8076A;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8078a(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8078A;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8070a(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8070A;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8071a(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8071A;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8172(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8172;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8173(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8173;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq8174(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ8174;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq6018(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ6018;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq6028(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ6028;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq6000(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ6000;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq6010(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ6010;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq6005(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ6005;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq5010(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ5010;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq5018(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ5018;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq5028(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return read_ipq_cpu_type() == CPU_IPQ5028;
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq807x(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return  cpu_is_ipq8072() || cpu_is_ipq8074() ||
+		cpu_is_ipq8076() || cpu_is_ipq8078() ||
+		cpu_is_ipq8070() || cpu_is_ipq8071() ||
+		cpu_is_ipq8072a() || cpu_is_ipq8074a() ||
+		cpu_is_ipq8076a() || cpu_is_ipq8078a() ||
+		cpu_is_ipq8070a() || cpu_is_ipq8071a() ||
+		cpu_is_ipq8172() || cpu_is_ipq8173() ||
+		cpu_is_ipq8174();
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq60xx(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return  cpu_is_ipq6018() || cpu_is_ipq6028() ||
+		cpu_is_ipq6000() || cpu_is_ipq6010() ||
+		cpu_is_ipq6005();
+#else
+	return 0;
+#endif
+}
+
+static inline int cpu_is_ipq50xx(void)
+{
+#ifdef CONFIG_ARCH_QCOM
+	return  cpu_is_ipq5010() || cpu_is_ipq5018() ||
+		cpu_is_ipq5028();
+#else
+	return 0;
+#endif
+}
+
+#endif /* _ARCH_ARM_MACH_MSM_SOCINFO_H_ */

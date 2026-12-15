@@ -25,7 +25,7 @@ struct  pppol2tp_common_addr {
 	int tunnel_version;				/* v2 or v3 */
 	__u32 local_tunnel_id, remote_tunnel_id;	/* tunnel id */
 	__u32 local_session_id, remote_session_id;	/* session id */
-	struct sockaddr_in local_addr, remote_addr;	/* ip address and port */
+	struct sockaddr_in local_addr, remote_addr; /* ip address and port */
 };
 
 /*
@@ -39,6 +39,6 @@ struct pppol2tp_channel_ops {
  * exported function which calls pppol2tp channel's get addressing
  * function
  */
-extern int pppol2tp_channel_addressing_get(struct ppp_channel *, struct pppol2tp_common_addr *);
-
+extern int pppol2tp_channel_addressing_get(struct ppp_channel *,
+					   struct pppol2tp_common_addr *);
 #endif

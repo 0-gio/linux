@@ -7,7 +7,6 @@
 #include <linux/dma-debug.h>
 #include <linux/dma-attrs.h>
 
-#include <asm/scatterlist.h>
 #include <asm/dma-coherence.h>
 #include <asm/cache.h>
 #include <asm/cpu-type.h>
@@ -40,16 +39,21 @@ static inline struct dma_map_ops *get_dma_ops(struct device *dev)
 }
 
 /*
+ * The affected CPUs below in 'cpu_needs_post_dma_flush()' can
+ * speculatively fill random cachelines with stale data at any time,
+ * requiring an extra flush post-DMA.
+ *
  * Warning on the terminology - Linux calls an uncached area coherent;
  * MIPS terminology calls memory areas with hardware maintained coherency
  * coherent.
+ *
+ * Note that the R14000 and R16000 should also be checked for in this
+ * condition.  However this function is only called on non-I/O-coherent
+ * systems and only the R10000 and R12000 are used in such systems, the
+ * SGI IP28 Indigo² rsp. SGI IP32 aka O2.
  */
-
 static inline int cpu_needs_post_dma_flush(struct device *dev)
 {
-#ifndef CONFIG_SYS_HAS_CPU_R10000
-	return 0;
-#endif
 	return !plat_device_is_coherent(dev) &&
 	       (boot_cpu_type() == CPU_R10000 ||
 		boot_cpu_type() == CPU_R12000 ||
@@ -66,7 +70,7 @@ static inline struct page *dma_addr_to_page(struct device *dev,
 static inline bool dma_capable(struct device *dev, dma_addr_t addr, size_t size)
 {
 	if (!dev->dma_mask)
-		return 0;
+		return false;
 
 	return addr + size <= *dev->dma_mask;
 }
@@ -111,12 +115,16 @@ static inline void dma_unmap_single_attrs(struct device *dev, dma_addr_t addr,
 		if (cpu_needs_post_dma_flush(dev))
 			__dma_sync(dma_addr_to_page(dev, addr),
 				   addr & ~PAGE_MASK, size, dir);
-
+		plat_post_dma_flush(dev);
 		plat_unmap_dma_mem(dev, addr, size, dir);
 	}
 	debug_dma_unmap_page(dev, addr, size, dir, true);
 }
 
+/*
+ * dma_maps_sg_attrs returns 0 on error and > 0 on success.
+ * It should never return a value < 0.
+ */
 static inline int dma_map_sg_attrs(struct device *dev, struct scatterlist *sg,
 				   int nents, enum dma_data_direction dir,
 				   struct dma_attrs *attrs)
@@ -144,6 +152,7 @@ static inline int dma_map_sg_attrs(struct device *dev, struct scatterlist *sg,
 		}
 		ents = nents;
 	}
+	BUG_ON(ents < 0);
 	debug_dma_map_sg(dev, sg, nents, ents, dir);
 
 	return ents;
@@ -163,7 +172,6 @@ static inline void dma_unmap_sg_attrs(struct device *dev, struct scatterlist *sg
 		ops->unmap_sg(dev, sg, nents, dir, attrs);
 		return;
 	}
-
 	for_each_sg(sg, s, nents, i) {
 		if (!plat_device_is_coherent(dev) && dir != DMA_TO_DEVICE)
 			__dma_sync(sg_page(s), s->offset, s->length, dir);
@@ -205,7 +213,7 @@ static inline void dma_unmap_page(struct device *dev, dma_addr_t addr,
 		if (cpu_needs_post_dma_flush(dev))
 			__dma_sync(dma_addr_to_page(dev, addr),
 				   addr & ~PAGE_MASK, size, dir);
-
+		plat_post_dma_flush(dev);
 		plat_unmap_dma_mem(dev, addr, size, dir);
 	}
 	debug_dma_unmap_page(dev, addr, size, dir, false);
@@ -218,11 +226,14 @@ static inline void dma_sync_single_for_cpu(struct device *dev, dma_addr_t addr,
 	struct dma_map_ops *ops = get_dma_ops(dev);
 
 	BUG_ON(!valid_dma_direction(dir));
-	if (ops)
+	if (ops) {
 		ops->sync_single_for_cpu(dev, addr, size, dir);
-	else if (cpu_needs_post_dma_flush(dev))
-		__dma_sync(dma_addr_to_page(dev, addr),
-			   addr & ~PAGE_MASK, size, dir);
+	} else {
+		if (cpu_needs_post_dma_flush(dev))
+			__dma_sync(dma_addr_to_page(dev, addr),
+				   addr & ~PAGE_MASK, size, dir);
+		plat_post_dma_flush(dev);
+	}
 	debug_dma_sync_single_for_cpu(dev, addr, size, dir);
 }
 
@@ -250,11 +261,15 @@ static inline void dma_sync_single_range_for_cpu(struct device *dev,
 	const struct dma_map_ops *ops = get_dma_ops(dev);
 
 	BUG_ON(!valid_dma_direction(dir));
-	if (ops)
+	if (ops) {
 		ops->sync_single_for_cpu(dev, addr + offset, size, dir);
-	else if (cpu_needs_post_dma_flush(dev))
-		__dma_sync(dma_addr_to_page(dev, addr + offset),
-			   (addr + offset) & ~PAGE_MASK, size, dir);
+	} else {
+		if (cpu_needs_post_dma_flush(dev))
+			__dma_sync(dma_addr_to_page(dev, addr + offset),
+				   (addr + offset) & ~PAGE_MASK, size, dir);
+		plat_post_dma_flush(dev);
+	}
+
 	debug_dma_sync_single_range_for_cpu(dev, addr, offset, size, dir);
 }
 
@@ -284,12 +299,13 @@ dma_sync_sg_for_cpu(struct device *dev, struct scatterlist *sg,
 	int i;
 
 	BUG_ON(!valid_dma_direction(dir));
-	if (ops)
+	if (ops) {
 		ops->sync_sg_for_cpu(dev, sg, nelems, dir);
-	else if (cpu_needs_post_dma_flush(dev)) {
+	} else if (cpu_needs_post_dma_flush(dev)) {
 		for_each_sg(sg, s, nelems, i)
 			__dma_sync(sg_page(s), s->offset, s->length, dir);
 	}
+	plat_post_dma_flush(dev);
 	debug_dma_sync_sg_for_cpu(dev, sg, nelems, dir);
 }
 
@@ -302,9 +318,9 @@ dma_sync_sg_for_device(struct device *dev, struct scatterlist *sg,
 	int i;
 
 	BUG_ON(!valid_dma_direction(dir));
-	if (ops)
+	if (ops) {
 		ops->sync_sg_for_device(dev, sg, nelems, dir);
-	else if (!plat_device_is_coherent(dev)) {
+	} else if (!plat_device_is_coherent(dev)) {
 		for_each_sg(sg, s, nelems, i)
 			__dma_sync(sg_page(s), s->offset, s->length, dir);
 	}
@@ -346,14 +362,6 @@ dma_mmap_attrs(struct device *dev, struct vm_area_struct *vma, void *cpu_addr,
 
 #define dma_mmap_coherent(d, v, c, h, s) dma_mmap_attrs(d, v, c, h, s, NULL)
 
-static inline int dma_mmap_writecombine(struct device *dev, struct vm_area_struct *vma,
-		      void *cpu_addr, dma_addr_t dma_addr, size_t size)
-{
-	DEFINE_DMA_ATTRS(attrs);
-	dma_set_attr(DMA_ATTR_WRITE_COMBINE, &attrs);
-	return dma_mmap_attrs(dev, vma, cpu_addr, dma_addr, size, &attrs);
-}
-
 int
 dma_common_get_sgtable(struct device *dev, struct sg_table *sgt,
 		       void *cpu_addr, dma_addr_t dma_addr, size_t size);
@@ -371,7 +379,6 @@ dma_get_sgtable_attrs(struct device *dev, struct sg_table *sgt, void *cpu_addr,
 }
 
 #define dma_get_sgtable(d, t, v, h, s) dma_get_sgtable_attrs(d, t, v, h, s, NULL)
-
 
 static inline int dma_supported(struct device *dev, u64 mask)
 {
@@ -394,8 +401,13 @@ static inline int dma_mapping_error(struct device *dev, u64 mask)
 static inline int
 dma_set_mask(struct device *dev, u64 mask)
 {
+	struct dma_map_ops *ops = get_dma_ops(dev);
+
 	if(!dev->dma_mask || !dma_supported(dev, mask))
 		return -EIO;
+
+	if (ops && ops->set_dma_mask)
+		return ops->set_dma_mask(dev, mask);
 
 	*dev->dma_mask = mask;
 
@@ -441,11 +453,23 @@ static inline void dma_free_attrs(struct device *dev, size_t size,
 	debug_dma_free_coherent(dev, size, vaddr, dma_handle);
 }
 
+static inline void *dma_alloc_noncoherent(struct device *dev, size_t size,
+		dma_addr_t *dma_handle, gfp_t gfp)
+{
+	DEFINE_DMA_ATTRS(attrs);
 
-void *dma_alloc_noncoherent(struct device *dev, size_t size,
-			   dma_addr_t *dma_handle, gfp_t flag);
+	dma_set_attr(DMA_ATTR_NON_CONSISTENT, &attrs);
+	return dma_alloc_attrs(dev, size, dma_handle, gfp, &attrs);
+}
 
-void dma_free_noncoherent(struct device *dev, size_t size,
-			 void *vaddr, dma_addr_t dma_handle);
+static inline void dma_free_noncoherent(struct device *dev, size_t size,
+		void *cpu_addr, dma_addr_t dma_handle)
+{
+	DEFINE_DMA_ATTRS(attrs);
+
+	dma_set_attr(DMA_ATTR_NON_CONSISTENT, &attrs);
+	dma_free_attrs(dev, size, cpu_addr, dma_handle, &attrs);
+}
+
 
 #endif /* _ASM_DMA_MAPPING_H */

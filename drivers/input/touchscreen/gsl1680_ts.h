@@ -16,7 +16,7 @@
 
 /* touch coordinate range */
 #define TP_WIDTH		480
-#define TP_LENTH		800
+#define TP_LENGTH		800
 
 /* coordinate direction */
 #define TP_DIREC		1
@@ -42,7 +42,7 @@
 #define DIS_MIN_X		0
 #define DIS_MAX_X		TP_WIDTH
 #define DIS_MIN_Y		0
-#define DIS_MAX_Y		TP_LENTH
+#define DIS_MAX_Y		TP_LENGTH
 
 #define MIN_TOUCH		0
 #define MAX_TOUCH		1
@@ -65,7 +65,7 @@ union gsl_point_data {
 union gsl_touch_info {
 	struct {
 		u32 finger_num:8;
-		u32 :0;
+		u32: 0;
 		union gsl_point_data point[5];
 	};
 	u8 all[24];
@@ -89,7 +89,7 @@ struct gsl_avoid_jit {
 /* Fixme mem Alig */
 struct fw_data {
 	u32 offset:8;
-	u32 :0;
+	u32: 0;
 	u32 val;
 };
 

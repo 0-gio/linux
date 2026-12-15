@@ -57,6 +57,7 @@ static u32 gsl_read_interface(struct i2c_client *client,
 						u8 reg, u8 *buf, u32 num)
 {
 	struct i2c_msg xfer_msg[2];
+
 	xfer_msg[0].addr = client->addr;
 	xfer_msg[0].flags = client->flags & I2C_M_TEN;
 	xfer_msg[0].len = 1;
@@ -133,18 +134,18 @@ static void gsl_load_fw(struct i2c_client *client)
 
 	for (; source_line < source_len; source_line++) {
 		/* init page trans, set the page val */
-		if (GSL_PAGE_REG == GSL1680_D0_FW[source_line].offset) {
+		if (GSL1680_D0_FW[source_line].offset == GSL_PAGE_REG) {
 			fw2buf(cur, &GSL1680_D0_FW[source_line].val);
 			gsl_write_interface(client, GSL_PAGE_REG, buf, 4);
 			send_flag = 1;
 		} else {
-			if (1 == send_flag % DMA_TRANS_LEN)
+			if (send_flag % DMA_TRANS_LEN == 1)
 				buf[0] = (u8)GSL1680_D0_FW[source_line].offset;
 
 			fw2buf(cur, &GSL1680_D0_FW[source_line].val);
 			cur += 4;
 
-			if (0 == send_flag % DMA_TRANS_LEN) {
+			if (send_flag % DMA_TRANS_LEN == 0) {
 				gsl_write_interface(client, buf[0], buf,
 							cur - buf - 1);
 				cur = buf + 1;
@@ -221,7 +222,7 @@ static void gsl_report_work(struct work_struct *work)
 		pre_delta = 0;
 		return;
 	}
-	if (0 == ddata->ti->finger_num) {
+	if (ddata->ti->finger_num == 0) {
 		pr_info("gsl_report_work,finger_num==0\n");
 		move_flag = 0;
 		gsl1680_touch_up(ddata);
@@ -421,14 +422,11 @@ static int gsl1680_probe(struct i2c_client *client,
 #endif
 
 	ddata = kzalloc(sizeof(struct gsl_ts_data), GFP_KERNEL);
-	if (!ddata) {
-		pr_info("failed to alloc ddata memoryi!");
+	if (!ddata)
 		return -ENOMEM;
-	}
 
 	ddata->ti = kzalloc(sizeof(union gsl_touch_info), GFP_KERNEL);
 	if (!ddata->ti) {
-		pr_info("failed to alloc ddata->ti memoryi!");
 		ret = -ENOMEM;
 		goto error_alloc_mem;
 	}

@@ -20,7 +20,7 @@
 
 #define pr_fmt(fmt) "%s: " fmt, __func__
 
-#if defined(CONFIG_SERIAL_MSM_HSL_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
+#if defined(CONFIG_SERIAL_MSM_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
 #define SUPPORT_SYSRQ
 #endif
 
@@ -51,7 +51,6 @@
 #include <linux/platform_data/qcom-serial_hs_lite.h>
 #include <linux/msm-bus.h>
 #include "msm_serial_hs_hwreg.h"
-#include "8250/8250.h"
 
 /*
  * There are 3 different kind of UART Core available on MSM.
@@ -94,6 +93,7 @@ struct msm_hsl_port {
 	u32			bus_perf_client;
 	/* BLSP UART required BUS Scaling data */
 	struct msm_bus_scale_pdata *bus_scale_table;
+	bool			break_detected;
 };
 
 #define UARTDM_VERSION_11_13	0
@@ -149,22 +149,22 @@ static const unsigned int regmap[][UARTDM_LAST] = {
 };
 
 static struct of_device_id msm_hsl_match_table[] = {
-	{	.compatible = "qcom,msm-uartdm-v1.1",
+	{	.compatible = "qcom,msm-hsl-uartdm-v1.1",
 		.data = (void *)UARTDM_VERSION_11_13,
 	},
-	{	.compatible = "qcom,msm-uartdm-v1.2",
+	{	.compatible = "qcom,msm-hsl-uartdm-v1.2",
 		.data = (void *)UARTDM_VERSION_11_13,
 	},
-	{	.compatible = "qcom,msm-uartdm-v1.3",
+	{	.compatible = "qcom,msm-hsl-uartdm-v1.3",
 		.data = (void *)UARTDM_VERSION_11_13,
 	},
-	{	.compatible = "qcom,msm-uartdm-v1.4",
+	{	.compatible = "qcom,msm-hsl-uartdm-v1.4",
 		.data = (void *)UARTDM_VERSION_14,
 	},
 	{}
 };
 
-#ifdef CONFIG_SERIAL_MSM_HSL_CONSOLE
+#ifdef CONFIG_SERIAL_MSM_CONSOLE
 static int get_console_state(struct uart_port *port);
 #else
 static inline int get_console_state(struct uart_port *port) { return -ENODEV; };
@@ -584,39 +584,42 @@ static void handle_rx(struct uart_port *port, unsigned int misr)
 		msm_hsl_port->old_snap_state += count;
 	}
 
+	port->icount.rx += count;
+
 	/* and now the main RX loop */
 	while (count > 0) {
-		unsigned int c;
-		char flag = TTY_NORMAL;
+		unsigned char buf[4];
+		int sysrq, r_count, i;
 
 		sr = msm_hsl_read(port, regmap[vid][UARTDM_SR]);
 		if ((sr & UARTDM_SR_RXRDY_BMSK) == 0) {
 			msm_hsl_port->old_snap_state -= count;
 			break;
 		}
-		c = msm_hsl_read(port, regmap[vid][UARTDM_RF]);
-		if (sr & UARTDM_SR_RX_BREAK_BMSK) {
-			port->icount.brk++;
-			if (uart_handle_break(port))
-				continue;
-		} else if (sr & UARTDM_SR_PAR_FRAME_BMSK) {
-			port->icount.frame++;
-		} else {
-			port->icount.rx++;
+
+		ioread32_rep(port->membase + regmap[vid][UARTDM_RF], buf, 1);
+		r_count = min_t(int, count, sizeof(buf));
+
+		for (i = 0; i < r_count; i++) {
+			char flag = TTY_NORMAL;
+
+			if (msm_hsl_port->break_detected && buf[i] == 0) {
+				port->icount.brk++;
+				flag = TTY_BREAK;
+				msm_hsl_port->break_detected = false;
+				if (uart_handle_break(port))
+					continue;
+			}
+
+			if (!(port->read_status_mask & UARTDM_SR_RX_BREAK_BMSK))
+				flag = TTY_NORMAL;
+
+			sysrq = uart_handle_sysrq_char(port, buf[i]);
+			if (!sysrq)
+				tty_insert_flip_char(tty->port, buf[i], flag);
 		}
 
-		/* Mask conditions we're ignorning. */
-		sr &= port->read_status_mask;
-		if (sr & UARTDM_SR_RX_BREAK_BMSK)
-			flag = TTY_BREAK;
-		else if (sr & UARTDM_SR_PAR_FRAME_BMSK)
-			flag = TTY_FRAME;
-
-		/* TODO: handle sysrq */
-		/* if (!uart_handle_sysrq_char(port, c)) */
-		tty_insert_flip_string(tty->port, (char *) &c,
-				       (count > 4) ? 4 : count);
-		count -= 4;
+		count -= r_count;
 	}
 
 	tty_flip_buffer_push(tty->port);
@@ -724,6 +727,11 @@ static irqreturn_t msm_hsl_irq(int irq, void *dev_id)
 	misr = msm_hsl_read(port, regmap[vid][UARTDM_MISR]);
 	/* disable interrupt */
 	msm_hsl_write(port, 0, regmap[vid][UARTDM_IMR]);
+
+	if (misr & UARTDM_ISR_RXBREAK_BMSK) {
+		msm_hsl_port->break_detected = true;
+		msm_hsl_write(port, UARTDM_CR_CMD_RESET_RXBREAK_START, regmap[vid][UARTDM_CR]);
+	}
 
 	if (misr & (UARTDM_ISR_RXSTALE_BMSK | UARTDM_ISR_RXLEV_BMSK)) {
 		handle_rx(port, misr);
@@ -938,7 +946,7 @@ static void msm_hsl_set_baud_rate(struct uart_port *port,
 	msm_hsl_write(port, RESET_STALE_INT, regmap[vid][UARTDM_CR]);
 	/* turn on RX and CTS interrupts */
 	msm_hsl_port->imr = UARTDM_ISR_RXSTALE_BMSK
-		| UARTDM_ISR_DELTA_CTS_BMSK | UARTDM_ISR_RXLEV_BMSK;
+		| UARTDM_ISR_DELTA_CTS_BMSK | UARTDM_ISR_RXLEV_BMSK | UARTDM_ISR_RXBREAK_BMSK;
 	msm_hsl_write(port, msm_hsl_port->imr, regmap[vid][UARTDM_IMR]);
 	msm_hsl_write(port, 6500, regmap[vid][UARTDM_DMRX]);
 	msm_hsl_write(port, STALE_EVENT_ENABLE, regmap[vid][UARTDM_CR]);
@@ -1131,7 +1139,7 @@ static void msm_hsl_set_termios(struct uart_port *port,
 	port->read_status_mask = 0;
 	if (termios->c_iflag & INPCK)
 		port->read_status_mask |= UARTDM_SR_PAR_FRAME_BMSK;
-	if (termios->c_iflag & (BRKINT | PARMRK))
+	if (termios->c_iflag & (IGNBRK | BRKINT | PARMRK))
 		port->read_status_mask |= UARTDM_SR_RX_BREAK_BMSK;
 
 	uart_update_timeout(port, termios->c_cflag, baud);
@@ -1410,7 +1418,7 @@ static inline void wait_for_xmitr(struct uart_port *port)
 	}
 }
 
-#ifdef CONFIG_SERIAL_MSM_HSL_CONSOLE
+#ifdef CONFIG_SERIAL_MSM_CONSOLE
 static void msm_hsl_console_putchar(struct uart_port *port, int ch)
 {
 	unsigned int vid = UART_TO_MSM(port)->ver_id;
@@ -1433,11 +1441,6 @@ static void msm_hsl_console_write(struct console *co, const char *s,
 	struct msm_hsl_port *msm_hsl_port;
 	unsigned int vid;
 	int locked;
-
-	if (count + console_index < 4090) {
-		memcpy(console_buf + console_index, s, count);
-		console_index += count;
-	}
 
 	BUG_ON(co->index < 0 || co->index >= UART_NR);
 
@@ -1463,7 +1466,7 @@ static int msm_hsl_console_setup(struct console *co, char *options)
 {
 	struct uart_port *port;
 	unsigned int vid;
-	int baud = 0, flow, bits, parity, mr2;
+	int baud = 0, flow, bits, parity;
 	int ret;
 
 	if (unlikely(co->index >= UART_NR || co->index < 0))
@@ -1498,11 +1501,6 @@ static int msm_hsl_console_setup(struct console *co, char *options)
 	msm_hsl_set_baud_rate(port, baud);
 
 	ret = uart_set_options(port, co, baud, parity, bits, flow);
-
-	mr2 = msm_hsl_read(port, regmap[vid][UARTDM_MR2]);
-	mr2 |= UARTDM_MR2_RX_ERROR_CHAR_OFF;
-	mr2 |= UARTDM_MR2_RX_BREAK_ZERO_CHAR_OFF;
-	msm_hsl_write(port, mr2, regmap[vid][UARTDM_MR2]);
 
 	msm_hsl_reset(port);
 	/* Enable transmitter */
@@ -1813,7 +1811,7 @@ static int msm_serial_hsl_probe(struct platform_device *pdev)
 	device_set_wakeup_capable(&pdev->dev, 1);
 	platform_set_drvdata(pdev, port);
 	pm_runtime_enable(port->dev);
-#ifdef CONFIG_SERIAL_MSM_HSL_CONSOLE
+#ifdef CONFIG_SERIAL_MSM_CONSOLE
 	ret = device_create_file(&pdev->dev, &dev_attr_console);
 	if (unlikely(ret))
 		pr_err("Can't create console attribute\n");
@@ -1845,7 +1843,7 @@ static int msm_serial_hsl_remove(struct platform_device *pdev)
 	struct uart_port *port;
 
 	port = get_port_from_line(get_line(pdev));
-#ifdef CONFIG_SERIAL_MSM_HSL_CONSOLE
+#ifdef CONFIG_SERIAL_MSM_CONSOLE
 	device_remove_file(&pdev->dev, &dev_attr_console);
 #endif
 	pm_runtime_put_sync(&pdev->dev);
@@ -1973,7 +1971,7 @@ static int __init msm_serial_hsl_init(void)
 static void __exit msm_serial_hsl_exit(void)
 {
 	debugfs_remove_recursive(debug_base);
-#ifdef CONFIG_SERIAL_MSM_HSL_CONSOLE
+#ifdef CONFIG_SERIAL_MSM_CONSOLE
 	unregister_console(&msm_hsl_console);
 #endif
 	platform_driver_unregister(&msm_hsl_platform_driver);

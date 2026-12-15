@@ -110,6 +110,8 @@
  * the partition tables happens after init too.
  */
 static int force_gpt;
+static char saved_rootfs_name[64];
+
 static int __init
 force_gpt_fn(char *str)
 {
@@ -118,11 +120,17 @@ force_gpt_fn(char *str)
 }
 __setup("gpt", force_gpt_fn);
 
+static int __init rootfs_name_setup(char *line)
+{
+	strlcpy(saved_rootfs_name, line, sizeof(saved_rootfs_name));
+	return 1;
+}
+__setup("rootfsname=", rootfs_name_setup);
 
 /**
  * efi_crc32() - EFI version of crc32 function
  * @buf: buffer to calculate crc32 of
- * @len - length of buf
+ * @len: length of buf
  *
  * Description: Returns EFI-style CRC32 value for @buf
  * 
@@ -241,10 +249,10 @@ done:
 
 /**
  * read_lba(): Read bytes from disk, starting at given LBA
- * @state
- * @lba
- * @buffer
- * @size_t
+ * @state: disk parsed partitions
+ * @lba: the Logical Block Address of the partition table
+ * @buffer: destination buffer
+ * @count: bytes to read
  *
  * Description: Reads @count bytes from @state->bdev into @buffer.
  * Returns number of bytes read on success, 0 on error.
@@ -278,8 +286,8 @@ static size_t read_lba(struct parsed_partitions *state,
 
 /**
  * alloc_read_gpt_entries(): reads partition entries from disk
- * @state
- * @gpt - GPT header
+ * @state: disk parsed partitions
+ * @gpt: GPT header
  * 
  * Description: Returns ptes on success,  NULL on error.
  * Allocates space for PTEs based on information found in @gpt.
@@ -313,8 +321,8 @@ static gpt_entry *alloc_read_gpt_entries(struct parsed_partitions *state,
 
 /**
  * alloc_read_gpt_header(): Allocates GPT header, reads into it from disk
- * @state
- * @lba is the Logical Block Address of the partition table
+ * @state: disk parsed partitions
+ * @lba: the Logical Block Address of the partition table
  * 
  * Description: returns GPT header on success, NULL on error.   Allocates
  * and fills a GPT header starting at @ from @state->bdev.
@@ -341,10 +349,10 @@ static gpt_header *alloc_read_gpt_header(struct parsed_partitions *state,
 
 /**
  * is_gpt_valid() - tests one GPT header and PTEs for validity
- * @state
- * @lba is the logical block address of the GPT header to test
- * @gpt is a GPT header ptr, filled on return.
- * @ptes is a PTEs ptr, filled on return.
+ * @state: disk parsed partitions
+ * @lba: logical block address of the GPT header to test
+ * @gpt: GPT header ptr, filled on return.
+ * @ptes: PTEs ptr, filled on return.
  *
  * Description: returns 1 if valid,  0 on error.
  * If valid, returns pointers to newly allocated GPT header and PTEs.
@@ -462,8 +470,8 @@ static int is_gpt_valid(struct parsed_partitions *state, u64 lba,
 
 /**
  * is_pte_valid() - tests one PTE for validity
- * @pte is the pte to check
- * @lastlba is last lba of the disk
+ * @pte:pte to check
+ * @lastlba: last lba of the disk
  *
  * Description: returns 1 if valid,  0 on error.
  */
@@ -479,9 +487,10 @@ is_pte_valid(const gpt_entry *pte, const u64 lastlba)
 
 /**
  * compare_gpts() - Search disk for valid GPT headers and PTEs
- * @pgpt is the primary GPT header
- * @agpt is the alternate GPT header
- * @lastlba is the last LBA number
+ * @pgpt: primary GPT header
+ * @agpt: alternate GPT header
+ * @lastlba: last LBA number
+ *
  * Description: Returns nothing.  Sanity checks pgpt and agpt fields
  * and prints warnings on discrepancies.
  * 
@@ -573,9 +582,10 @@ compare_gpts(gpt_header *pgpt, gpt_header *agpt, u64 lastlba)
 
 /**
  * find_valid_gpt() - Search disk for valid GPT headers and PTEs
- * @state
- * @gpt is a GPT header ptr, filled on return.
- * @ptes is a PTEs ptr, filled on return.
+ * @state: disk parsed partitions
+ * @gpt: GPT header ptr, filled on return.
+ * @ptes: PTEs ptr, filled on return.
+ *
  * Description: Returns 1 if valid, 0 on error.
  * If valid, returns pointers to newly allocated GPT header and PTEs.
  * Validity depends on PMBR being valid (or being overridden by the
@@ -664,7 +674,7 @@ static int find_valid_gpt(struct parsed_partitions *state, gpt_header **gpt,
 
 /**
  * efi_partition(struct parsed_partitions *state)
- * @state
+ * @state: disk parsed partitions
  *
  * Description: called from check.c, if the disk contains GPT
  * partitions, sets up partition entries in the kernel.
@@ -681,64 +691,15 @@ static int find_valid_gpt(struct parsed_partitions *state, gpt_header **gpt,
  *  1 if successful
  *
  */
-
-struct dni_partition
-{
-	char name[32];
-	u32 start_r; /* Offset */
-	u32 size_r;  /* Size */
-};
-
-struct dni_partition dni_custom_part[] = {
-{"ARTMTD", 0x2A22, 0x200},
-{"language",0x2C22, 0x1000},
-{"config",  0x3C22, 0x200},
-{"pot",     0x3E22, 0x200},
-{"traffic_meter", 0x4022, 0x200},
-{"pot_bak", 0x4222, 0x200},
-{"traffic_meter.bak", 0x4422, 0x200},
-{"kernel",  0x4622, 0x1E00},
-{"rootfs",  0x6422, 0xF600},
-{"firmware",0x4622, 0x11400},
-{"mtdoops", 0x15A22, 0x200},
-{"cert", 0x15C22, 0x080},
-{"kernel-2",  0x15CA2, 0x1E00},
-{"rootfs-2",  0x17AA2, 0xF600},
-{"firmware-2",0x15CA2, 0x11400},
-{"reserved",0x270A2, 0x2A5CFF},
-};
-
-/* read the rootfs partition number from ART.
- * the parameter root= should be not set, otherwise this ROOT_DEV wil be covered.
- */
-extern int mmc_dni_art_read_boot_part(char *part_no);
-static void read_boot_part_from_art(struct parsed_partitions *state)
-{
-	char boot_part_num[3] = {0};
-	unsigned root_part;
-	/* read the boot partition number from mmc ART partition */
-	mmc_dni_art_read_boot_part(boot_part_num);
-	pr_notice("%s: the rootfs part num is #%s\n", __func__, boot_part_num);
-
-	if (strncmp(boot_part_num, "02", 2) == 0)
-		root_part = 25; /* boot from the second rootfs */
-	else
-		root_part = 20;
-
-	if (ROOT_DEV == 0 && config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV)) {
-		ROOT_DEV = MKDEV(MAJOR(state->bdev->bd_dev), root_part);
-		pr_notice("ART part: device [%d:%d] mmcblk0p%d set to be root filesystem\n",
-				MAJOR(ROOT_DEV), MINOR(ROOT_DEV),
-				root_part);
-	}
-}
-
 int efi_partition(struct parsed_partitions *state)
 {
 	gpt_header *gpt = NULL;
 	gpt_entry *ptes = NULL;
 	u32 i;
 	unsigned ssz = bdev_logical_block_size(state->bdev) / 512;
+
+	if (!saved_rootfs_name[0])
+		strlcpy(saved_rootfs_name, "rootfs", sizeof("rootfs"));
 
 	if (!find_valid_gpt(state, &gpt, &ptes) || !gpt || !ptes) {
 		kfree(gpt);
@@ -748,8 +709,6 @@ int efi_partition(struct parsed_partitions *state)
 
 	pr_debug("GUID Partition Table is valid!  Yea!\n");
 
-	read_boot_part_from_art(state);
-
 	for (i = 0; i < le32_to_cpu(gpt->num_partition_entries) && i < state->limit-1; i++) {
 		struct partition_meta_info *info;
 		unsigned label_count = 0;
@@ -758,7 +717,7 @@ int efi_partition(struct parsed_partitions *state)
 		u64 size = le64_to_cpu(ptes[i].ending_lba) -
 			   le64_to_cpu(ptes[i].starting_lba) + 1ULL;
 
-		if (!is_pte_valid(&ptes[i], last_lba(state->bdev)) || i >= 11)
+		if (!is_pte_valid(&ptes[i], last_lba(state->bdev)))
 			continue;
 
 		put_partition(state, i+1, start * ssz, size * ssz);
@@ -768,7 +727,7 @@ int efi_partition(struct parsed_partitions *state)
 			state->parts[i + 1].flags = ADDPART_FLAG_RAID;
 
 		info = &state->parts[i + 1].info;
-		efi_guid_unparse(&ptes[i].unique_partition_guid, info->uuid);
+		efi_guid_to_str(&ptes[i].unique_partition_guid, info->uuid);
 
 		/* Naively convert UTF16-LE to 7 bits. */
 		label_max = min(ARRAY_SIZE(info->volname) - 1,
@@ -782,9 +741,8 @@ int efi_partition(struct parsed_partitions *state)
 			label_count++;
 		}
 
-		pr_notice("#: vol name is %s, start is 0x%llx, size is 0x%llx, ssz is 0x%x\n", info->volname, start, size, ssz);
-
-		if (ROOT_DEV == 0 && !strcmp(info->volname, "rootfs") &&
+		if (ROOT_DEV == 0 &&
+		    !strcmp(info->volname, saved_rootfs_name) &&
 		    config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV)) {
 			ROOT_DEV = MKDEV(MAJOR(state->bdev->bd_dev), i + 1);
 			pr_notice("GPT: device [%d:%d] (%s) set to be root filesystem\n",
@@ -793,34 +751,6 @@ int efi_partition(struct parsed_partitions *state)
 		}
 		state->parts[i + 1].has_info = true;
 	}
-
-	/* Append Define the partition by DNI */
-	int j = 0, k = 0;
-	k = ((i >= 5) ? (i - 5) : 0); /* decide the partition number */
-	for (j = 0; j < (sizeof(dni_custom_part) / sizeof(struct dni_partition)); j++){
-		struct partition_meta_info info_r;
-		u64 start_r, size_r;
-
-		start_r = dni_custom_part[j].start_r;
-		size_r = dni_custom_part[j].size_r;
-
-		put_partition(state, k+1, start_r * ssz, size_r * ssz);
-		strcpy(info_r.volname, dni_custom_part[j].name);
-
-		pr_notice("#: vol name is %s, start is 0x%llx, size is 0x%llx, ssz is 0x%x\n", info_r.volname, start_r, size_r, ssz);
-
-		if (ROOT_DEV == 0 && !strcmp(info_r.volname, "rootfs") &&
-			config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV)) {
-				ROOT_DEV = MKDEV(MAJOR(state->bdev->bd_dev), k + 1);
-				pr_notice("GPT: device [%d:%d] (%s) set to be root filesystem\n",
-					MAJOR(ROOT_DEV), MINOR(ROOT_DEV),
-					info_r.volname);
-		}
-		state->parts[k + 1].has_info = true;
-
-		k++;
-	}
-
 	kfree(ptes);
 	kfree(gpt);
 	strlcat(state->pp_buf, "\n", PAGE_SIZE);

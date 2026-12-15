@@ -1,4 +1,4 @@
-/* Copyright (c) 2015, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2015 - 2017, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -18,11 +18,16 @@
 #include <linux/module.h>
 #include <linux/pm.h>
 #include <linux/device.h>
+#include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/libata.h>
 #include <linux/ahci_platform.h>
+#include <linux/acpi.h>
+#include <linux/pci_ids.h>
 #include "libata.h"
 #include "ahci.h"
+
+#define IPQ_DRV_NAME "ahci-ipq"
 
 struct ipq_ahci_priv {
 	struct platform_device *ahci_pdev;
@@ -37,6 +42,10 @@ static const struct ata_port_info ipq_ahci_port_info = {
 	.pio_mask	= ATA_PIO4,
 	.udma_mask	= ATA_UDMA6,
 	.port_ops	= &ahci_platform_ops,
+};
+
+static struct scsi_host_template ahci_platform_sht = {
+	AHCI_SHT(IPQ_DRV_NAME),
 };
 
 #define SATA_PWR_STATE_DOWN	0x1
@@ -84,9 +93,12 @@ static int ipq_ahci_suspend(struct device *dev)
 			return ret;
 		}
 
-		if (ipqpriv->hpriv->phy) {
-			phy_power_off(ipqpriv->hpriv->phy);
-			phy_exit(ipqpriv->hpriv->phy);
+		for (i = 0; i < ipqpriv->hpriv->nports; i++) {
+			if (!ipqpriv->hpriv->phys[i])
+				continue;
+
+			phy_power_off(ipqpriv->hpriv->phys[i]);
+			phy_exit(ipqpriv->hpriv->phys[i]);
 		}
 
 		ahci_platform_disable_clks(ipqpriv->hpriv);
@@ -113,9 +125,12 @@ static int ipq_ahci_resume(struct device *dev)
 		/* Issue SATA clock hard reset */
 		ipq_ahci_hard_reset(dev);
 
-		if (ipqpriv->hpriv->phy) {
-			phy_init(ipqpriv->hpriv->phy);
-			phy_power_on(ipqpriv->hpriv->phy);
+		for (i = 0; i < ipqpriv->hpriv->nports; i++) {
+			if (!ipqpriv->hpriv->phys[i])
+				continue;
+
+			phy_init(ipqpriv->hpriv->phys[i]);
+			phy_power_on(ipqpriv->hpriv->phys[i]);
 		}
 
 		/* Issue Contoller PM Resume */
@@ -169,7 +184,6 @@ static DEVICE_ATTR(ipq_ahci_suspend, S_IRUGO | S_IWUSR,
 static int ipq_ahci_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct ahci_platform_data *pdata = dev_get_platdata(dev);
 	struct ahci_host_priv *hpriv;
 	int rc;
 
@@ -181,21 +195,19 @@ static int ipq_ahci_probe(struct platform_device *pdev)
 	if (rc)
 		return rc;
 
-	if (pdata && pdata->init) {
-		rc = pdata->init(dev, hpriv->mmio);
-		if (rc)
-			goto disable_resources;
-	}
+	of_property_read_u32(dev->of_node,
+			     "ports-implemented", &hpriv->force_port_map);
 
-	rc = ahci_platform_init_host(pdev, hpriv, &ipq_ahci_port_info, 0, 0);
+	rc = ahci_platform_init_host(pdev, hpriv, &ipq_ahci_port_info,
+				     &ahci_platform_sht);
 	if (rc)
-		goto pdata_exit;
+		goto disable_resources;
 
 	ipqpriv = devm_kzalloc(dev, sizeof(*ipqpriv), GFP_KERNEL);
 	if (!ipqpriv) {
 		dev_err(dev, "can't alloc ahci_host_priv\n");
 		rc =  -ENOMEM;
-		goto pdata_exit;
+		goto disable_resources;
 	}
 
 	ipqpriv->ahci_pdev = pdev;
@@ -203,11 +215,11 @@ static int ipq_ahci_probe(struct platform_device *pdev)
 	ipqpriv->pstate = SATA_PWR_STATE_UP;
 
 	ipqpriv->preg_reset = devm_ioremap(dev, SATA_RESET,
-						sizeof(*(ipqpriv->preg_reset)));
+					   sizeof(*(ipqpriv->preg_reset)));
 	if (IS_ERR(ipqpriv->preg_reset)) {
 		dev_err(dev, "can't ioremap for preg_reset\n");
 		rc =  -ENOMEM;
-		goto pdata_exit;
+		goto disable_resources;
 	}
 
 	rc = device_create_file(dev, &dev_attr_ipq_ahci_suspend);
@@ -216,9 +228,6 @@ static int ipq_ahci_probe(struct platform_device *pdev)
 	}
 
 	return 0;
-pdata_exit:
-	if (pdata && pdata->exit)
-		pdata->exit(dev);
 disable_resources:
 	ahci_platform_disable_resources(hpriv);
 	return rc;
@@ -239,13 +248,19 @@ static const struct of_device_id ipq_ahci_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, ipq_ahci_of_match);
 
+static const struct acpi_device_id ahci_acpi_match[] = {
+	{ ACPI_DEVICE_CLASS(PCI_CLASS_STORAGE_SATA_AHCI, 0xffffff) },
+	{},
+};
+MODULE_DEVICE_TABLE(acpi, ahci_acpi_match);
+
 static struct platform_driver ipq_ahci_driver = {
 	.probe = ipq_ahci_probe,
 	.remove = ipq_ahci_remove,
 	.driver = {
-		.name = "ahci-ipq",
-		.owner = THIS_MODULE,
+		.name = IPQ_DRV_NAME,
 		.of_match_table = ipq_ahci_of_match,
+		.acpi_match_table = ahci_acpi_match,
 		.pm = &ipq_ahci_pm_ops,
 	},
 };

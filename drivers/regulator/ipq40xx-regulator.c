@@ -121,7 +121,7 @@ of_get_ipq40xx_regulator_data(struct device *dev, struct device_node *np)
 	if (!config)
 		return ERR_PTR(-ENOMEM);
 
-	config->init_data = of_get_regulator_init_data(dev, np);
+	config->init_data = of_get_regulator_init_data(dev, np, NULL);
 	if (!config->init_data)
 		return ERR_PTR(-EINVAL);
 
@@ -170,7 +170,7 @@ static int ipq40xx_regulator_probe(struct platform_device *pdev)
 	struct device_node *np = pdev->dev.of_node;
 	struct ipq40xx_regulator_data *drvdata;
 	struct regulator_config cfg = { };
-	int ret = -1;
+	int ret;
 	struct resource *res;
 
 	if (np) {
@@ -205,6 +205,7 @@ static int ipq40xx_regulator_probe(struct platform_device *pdev)
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	drvdata->config->base = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(drvdata->config->base)) {
+		dev_err(&pdev->dev, "Failed to ioremap resource\n");
 		ret = PTR_ERR(drvdata->config->base);
 		goto err_state;
 	}

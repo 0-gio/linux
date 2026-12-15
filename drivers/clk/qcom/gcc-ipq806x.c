@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014, 2016, The Linux Foundation. All rights reserved.
  *
  * This software is licensed under the terms of the GNU General Public
  * License version 2, as published by the Free Software Foundation, and
@@ -34,6 +34,8 @@
 #include "reset.h"
 #include "nss-volt-ipq806x.h"
 
+/* NSS safe parent index which will be used during NSS PLL rate change */
+static int gcc_ipq806x_nss_safe_parent;
 static struct clk_pll pll0 = {
 	.l_reg = 0x30c4,
 	.m_reg = 0x30c8,
@@ -74,6 +76,18 @@ static struct clk_pll pll3 = {
 		.parent_names = (const char *[]){ "pxo" },
 		.num_parents = 1,
 		.ops = &clk_pll_ops,
+		.flags = CLK_IS_CRITICAL,
+	},
+};
+
+static struct clk_regmap pll4_vote = {
+	.enable_reg = 0x34c0,
+	.enable_mask = BIT(4),
+	.hw.init = &(struct clk_init_data){
+		.name = "pll4_vote",
+		.parent_names = (const char *[]){ "pll4" },
+		.num_parents = 1,
+		.ops = &clk_pll_vote_ops,
 	},
 };
 
@@ -111,9 +125,9 @@ static struct hfpll_data hfpll0_data = {
 	.n_reg = 0x3210,
 	.config_reg = 0x3204,
 	.status_reg = 0x321c,
-        .config_val = 0x7845c665,
-        .droop_reg = 0x3214,
-        .droop_val = 0x0108c000,
+	.config_val = 0x7845c665,
+	.droop_reg = 0x3214,
+	.droop_val = 0x0108c000,
 	.min_rate = 600000000UL,
 	.max_rate = 1800000000UL,
 };
@@ -137,9 +151,9 @@ static struct hfpll_data hfpll1_data = {
 	.n_reg = 0x3250,
 	.config_reg = 0x3244,
 	.status_reg = 0x325c,
-        .config_val = 0x7845c665,
-        .droop_reg = 0x3314,
-        .droop_val = 0x0108c000,
+	.config_val = 0x7845c665,
+	.droop_reg = 0x3314,
+	.droop_val = 0x0108c000,
 	.min_rate = 600000000UL,
 	.max_rate = 1800000000UL,
 };
@@ -163,9 +177,9 @@ static struct hfpll_data hfpll_l2_data = {
 	.n_reg = 0x3310,
 	.config_reg = 0x3304,
 	.status_reg = 0x331c,
-        .config_val = 0x7845c665,
-        .droop_reg = 0x3314,
-        .droop_val = 0x0108c000,
+	.config_val = 0x7845c665,
+	.droop_reg = 0x3314,
+	.droop_val = 0x0108c000,
 	.min_rate = 600000000UL,
 	.max_rate = 1800000000UL,
 };
@@ -181,7 +195,6 @@ static struct clk_hfpll hfpll_l2 = {
 	},
 	.lock = __SPIN_LOCK_UNLOCKED(hfpll_l2.lock),
 };
-
 
 static struct clk_pll pll14 = {
 	.l_reg = 0x31c4,
@@ -261,73 +274,75 @@ static struct clk_pll pll11 = {
 	},
 };
 
-#define P_PXO	0
-#define P_PLL8	1
-#define P_PLL3	1
-#define P_PLL0	2
-#define P_CXO	2
-#define P_PLL14	3
-#define P_PLL18	4
-#define P_PLL11	5
-
-static const u8 gcc_pxo_pll8_map[] = {
-	[P_PXO]		= 0,
-	[P_PLL8]	= 3,
+enum {
+	P_PXO,
+	P_PLL8,
+	P_PLL3,
+	P_PLL0,
+	P_CXO,
+	P_PLL14,
+	P_PLL18,
+	P_PLL11,
 };
 
-static const char *gcc_pxo_pll8[] = {
+static const struct parent_map gcc_pxo_pll8_map[] = {
+	{ P_PXO, 0 },
+	{ P_PLL8, 3 }
+};
+
+static const char * const gcc_pxo_pll8[] = {
 	"pxo",
 	"pll8_vote",
 };
 
-static const u8 gcc_pxo_pll8_cxo_map[] = {
-	[P_PXO]		= 0,
-	[P_PLL8]	= 3,
-	[P_CXO]		= 5,
+static const struct parent_map gcc_pxo_pll8_cxo_map[] = {
+	{ P_PXO, 0 },
+	{ P_PLL8, 3 },
+	{ P_CXO, 5 }
 };
 
-static const char *gcc_pxo_pll8_cxo[] = {
+static const char * const gcc_pxo_pll8_cxo[] = {
 	"pxo",
 	"pll8_vote",
 	"cxo",
 };
 
-static const u8 gcc_pxo_pll3_map[] = {
-	[P_PXO]		= 0,
-	[P_PLL3]	= 1,
+static const struct parent_map gcc_pxo_pll3_map[] = {
+	{ P_PXO, 0 },
+	{ P_PLL3, 1 }
 };
 
-static const u8 gcc_pxo_pll3_sata_map[] = {
-	[P_PXO]		= 0,
-	[P_PLL3]	= 6,
+static const struct parent_map gcc_pxo_pll3_sata_map[] = {
+	{ P_PXO, 0 },
+	{ P_PLL3, 6 }
 };
 
-static const char *gcc_pxo_pll3[] = {
+static const char * const gcc_pxo_pll3[] = {
 	"pxo",
 	"pll3",
 };
 
-static const u8 gcc_pxo_pll8_pll0[] = {
-	[P_PXO]		= 0,
-	[P_PLL8]	= 3,
-	[P_PLL0]	= 2,
+static const struct parent_map gcc_pxo_pll8_pll0[] = {
+	{ P_PXO, 0 },
+	{ P_PLL8, 3 },
+	{ P_PLL0, 2 }
 };
 
-static const char *gcc_pxo_pll8_pll0_map[] = {
+static const char * const gcc_pxo_pll8_pll0_map[] = {
 	"pxo",
 	"pll8_vote",
 	"pll0_vote",
 };
 
-static const u8 gcc_pxo_pll8_pll14_pll18_pll0_map[] = {
-	[P_PXO]		= 0,
-	[P_PLL8]	= 4,
-	[P_PLL0]	= 2,
-	[P_PLL14]	= 5,
-	[P_PLL18]	= 1,
+static const struct parent_map gcc_pxo_pll8_pll14_pll18_pll0_map[] = {
+	{ P_PXO, 0 },
+	{ P_PLL8, 4 },
+	{ P_PLL0, 2 },
+	{ P_PLL14, 5 },
+	{ P_PLL18, 1 }
 };
 
-static const char *gcc_pxo_pll8_pll14_pll18_pll0[] = {
+static const char * const gcc_pxo_pll8_pll14_pll18_pll0[] = {
 	"pxo",
 	"pll8_vote",
 	"pll0_vote",
@@ -335,13 +350,13 @@ static const char *gcc_pxo_pll8_pll14_pll18_pll0[] = {
 	"pll18",
 };
 
-static const u8 gcc_pxo_pll8_pll0_pll14_pll18_pll11_map[] = {
-	[P_PXO]		= 0,
-	[P_PLL8]	= 4,
-	[P_PLL0]	= 2,
-	[P_PLL14]	= 5,
-	[P_PLL18]	= 1,
-	[P_PLL11]	= 3,
+static const struct parent_map gcc_pxo_pll8_pll0_pll14_pll18_pll11_map[] = {
+	{ P_PXO, 0 },
+	{ P_PLL8, 4 },
+	{ P_PLL0, 2 },
+	{ P_PLL14, 5 },
+	{ P_PLL18, 1 },
+	{ P_PLL11, 3 },
 };
 
 static const char *gcc_pxo_pll8_pll0_pll14_pll18_pll11[] = {
@@ -353,13 +368,13 @@ static const char *gcc_pxo_pll8_pll0_pll14_pll18_pll11[] = {
 	"pll11"
 };
 
-static const u8 gcc_pxo_pll3_pll0_pll14_pll18_pll11_map[] = {
-	[P_PXO]		= 0,
-	[P_PLL3]	= 6,
-	[P_PLL0]	= 2,
-	[P_PLL14]	= 5,
-	[P_PLL18]	= 1,
-	[P_PLL11]	= 3,
+static const struct parent_map gcc_pxo_pll3_pll0_pll14_pll18_pll11_map[] = {
+	{ P_PXO, 0 },
+	{ P_PLL3, 6 },
+	{ P_PLL0, 2 },
+	{ P_PLL14, 5 },
+	{ P_PLL18, 1 },
+	{ P_PLL11, 3 },
 };
 
 static const char *gcc_pxo_pll3_pll0_pll14_pll18_pll11[] = {
@@ -701,8 +716,8 @@ static struct freq_tbl clk_tbl_gsbi_qup[] = {
 	{ 10800000, P_PXO,  1, 2,  5 },
 	{ 15060000, P_PLL8, 1, 2, 51 },
 	{ 24000000, P_PLL8, 4, 1,  4 },
+	{ 25000000, P_PXO,  1, 0,  0 },
 	{ 25600000, P_PLL8, 1, 1, 15 },
-	{ 27000000, P_PXO,  1, 0,  0 },
 	{ 48000000, P_PLL8, 4, 1,  2 },
 	{ 51200000, P_PLL8, 1, 2, 15 },
 	{ }
@@ -932,7 +947,7 @@ static struct clk_rcg gsbi6_qup_src = {
 			.parent_names = gcc_pxo_pll8,
 			.num_parents = 2,
 			.ops = &clk_rcg_ops,
-			.flags = CLK_SET_PARENT_GATE,
+			.flags = CLK_SET_PARENT_GATE | CLK_IGNORE_UNUSED,
 		},
 	},
 };
@@ -997,7 +1012,7 @@ static struct clk_branch gsbi7_qup_clk = {
 			.parent_names = (const char *[]){ "gsbi7_qup_src" },
 			.num_parents = 1,
 			.ops = &clk_branch_ops,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_IGNORE_UNUSED,
 		},
 	},
 };
@@ -1318,6 +1333,7 @@ static const struct freq_tbl clk_tbl_sdc[] = {
 	{  20210000, P_PLL8,  1, 1,  19 },
 	{  24000000, P_PLL8,  4, 1,   4 },
 	{  48000000, P_PLL8,  4, 1,   2 },
+	{  52000000, P_PLL8,  1, 2,  15 }, /* 51.2 Mhz */
 	{  64000000, P_PLL8,  3, 1,   2 },
 	{  96000000, P_PLL8,  4, 0,   0 },
 	{ 192000000, P_PLL8,  2, 0,   0 },
@@ -2099,9 +2115,9 @@ static struct clk_rcg usb30_master_clk_src = {
 
 static struct clk_branch usb30_0_branch_clk = {
 	.halt_reg = 0x2fc4,
-	.halt_bit = 22,
+	.halt_bit = 17,
 	.clkr = {
-		.enable_reg = 0x3b24,
+		.enable_reg = 0x3b34,
 		.enable_mask = BIT(4),
 		.hw.init = &(struct clk_init_data){
 			.name = "usb30_0_branch_clk",
@@ -2115,9 +2131,9 @@ static struct clk_branch usb30_0_branch_clk = {
 
 static struct clk_branch usb30_1_branch_clk = {
 	.halt_reg = 0x2fc4,
-	.halt_bit = 17,
+	.halt_bit = 22,
 	.clkr = {
-		.enable_reg = 0x3b34,
+		.enable_reg = 0x3b24,
 		.enable_mask = BIT(4),
 		.hw.init = &(struct clk_init_data){
 			.name = "usb30_1_branch_clk",
@@ -2169,9 +2185,9 @@ static struct clk_rcg usb30_utmi_clk = {
 
 static struct clk_branch usb30_0_utmi_clk_ctl = {
 	.halt_reg = 0x2fc4,
-	.halt_bit = 21,
+	.halt_bit = 15,
 	.clkr = {
-		.enable_reg = 0x3b48,
+		.enable_reg = 0x3b4c,
 		.enable_mask = BIT(4),
 		.hw.init = &(struct clk_init_data){
 			.name = "usb30_0_utmi_clk_ctl",
@@ -2185,9 +2201,9 @@ static struct clk_branch usb30_0_utmi_clk_ctl = {
 
 static struct clk_branch usb30_1_utmi_clk_ctl = {
 	.halt_reg = 0x2fc4,
-	.halt_bit = 15,
+	.halt_bit = 21,
 	.clkr = {
-		.enable_reg = 0x3b4c,
+		.enable_reg = 0x3b48,
 		.enable_mask = BIT(4),
 		.hw.init = &(struct clk_init_data){
 			.name = "usb30_1_utmi_clk_ctl",
@@ -2225,7 +2241,7 @@ static struct clk_rcg usb_hs1_xcvr_clk_src = {
 	},
 	.freq_tbl = clk_tbl_usb,
 	.clkr = {
-		.enable_reg = 0x2968,
+		.enable_reg = 0x290c,
 		.enable_mask = BIT(11),
 		.hw.init = &(struct clk_init_data){
 			.name = "usb_hs1_xcvr_src",
@@ -2238,8 +2254,8 @@ static struct clk_rcg usb_hs1_xcvr_clk_src = {
 };
 
 static struct clk_branch usb_hs1_xcvr_clk = {
-	.halt_reg = 0x2fcc,
-	.halt_bit = 17,
+	.halt_reg = 0x2fc8,
+	.halt_bit = 0,
 	.clkr = {
 		.enable_reg = 0x290c,
 		.enable_mask = BIT(9),
@@ -2348,8 +2364,39 @@ static struct clk_branch usb_fs1_h_clk = {
 	},
 };
 
+static struct clk_branch ebi2_clk = {
+	.hwcg_reg = 0x3b00,
+	.hwcg_bit = 6,
+	.halt_reg = 0x2fcc,
+	.halt_bit = 1,
+	.clkr = {
+		.enable_reg = 0x3b00,
+		.enable_mask = BIT(4),
+		.hw.init = &(struct clk_init_data){
+			.name = "ebi2_clk",
+			.ops = &clk_branch_ops,
+			.flags = CLK_IS_ROOT,
+		},
+	},
+};
+
+static struct clk_branch ebi2_aon_clk = {
+	.halt_reg = 0x2fcc,
+	.halt_bit = 0,
+	.clkr = {
+		.enable_reg = 0x3b00,
+		.enable_mask = BIT(8),
+		.hw.init = &(struct clk_init_data){
+			.name = "ebi2_always_on_clk",
+			.ops = &clk_branch_ops,
+			.flags = CLK_IS_ROOT,
+		},
+	},
+};
+
 static const struct freq_tbl clk_tbl_gmac[] = {
-	{ 133000000, P_PLL0, 1, 50, 301 },
+	{ 133000000, P_PLL0, 1,  50, 301 },
+	{ 266000000, P_PLL0, 1, 127, 382 },
 	{ }
 };
 
@@ -2757,7 +2804,8 @@ static struct clk_dyn_rcg ubi32_core1_src_clk = {
 			.parent_names = gcc_pxo_pll8_pll14_pll18_pll0,
 			.num_parents = 5,
 			.ops = &clk_dyn_rcg_ops,
-			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE | CLK_IGNORE_UNUSED,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE |
+				 CLK_IGNORE_UNUSED,
 		},
 	},
 };
@@ -2810,7 +2858,8 @@ static struct clk_dyn_rcg ubi32_core2_src_clk = {
 			.parent_names = gcc_pxo_pll8_pll14_pll18_pll0,
 			.num_parents = 5,
 			.ops = &clk_dyn_rcg_ops,
-			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE | CLK_IGNORE_UNUSED,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE |
+				 CLK_IGNORE_UNUSED,
 		},
 	},
 };
@@ -3001,9 +3050,9 @@ static int nss_core_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 	int ret;
 
 	/*
-	When ramping up voltage, it needs to be done first. This ensures that
-	the volt required will be available when you step up the frequency.
-	*/
+	 * When ramping up voltage, it needs to be done first. This ensures that
+	 * the volt required will be available when you step up the frequency.
+	 */
 	ret = nss_ramp_voltage(rate, true);
 	if (ret)
 		return ret;
@@ -3020,9 +3069,10 @@ static int nss_core_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 		return ret;
 
 	/*
-	When ramping down voltage, it needs to be set first. This ensures that
-	the volt required will be available until you step down the frequency.
-	*/
+	 * When ramping down voltage, it needs to be set first. This ensures
+	 * that the volt required will be available until you step down the
+	 * frequency.
+	 */
 	ret = nss_ramp_voltage(rate, false);
 
 	return ret;
@@ -3035,9 +3085,10 @@ nss_core_clk_set_rate_and_parent(struct clk_hw *hw, unsigned long rate,
 	int ret;
 
 	/*
-	When ramping up voltage needs to be done first. This ensures that
-	the voltage required will be available when you step up the frequency.
-	*/
+	 * When ramping up voltage needs to be done first. This ensures that
+	 * the voltage required will be available when you step up the
+	 * frequency.
+	 */
 	ret = nss_ramp_voltage(rate, true);
 	if (ret)
 		return ret;
@@ -3054,19 +3105,20 @@ nss_core_clk_set_rate_and_parent(struct clk_hw *hw, unsigned long rate,
 		return ret;
 
 	/*
-	When ramping down voltage needs to be done last. This ensures that
-	the voltage required will be available when you step down the frequency.
-	*/
+	 * When ramping down voltage needs to be done last. This ensures that
+	 * the voltage required will be available when you step down the
+	 * frequency.
+	 */
 	ret = nss_ramp_voltage(rate, false);
 
 	return ret;
 }
 
-static long nss_core_clk_determine_rate(struct clk_hw *hw, unsigned long rate,
-				 unsigned long *p_rate, struct clk **p)
+static int nss_core_clk_determine_rate(struct clk_hw *hw,
+					struct clk_rate_request *req)
 {
 	return clk_dyn_rcg_ops.determine_rate(&ubi32_core1_src_clk.clkr.hw,
-						 rate, p_rate, p);
+						req);
 }
 
 static unsigned long
@@ -3088,7 +3140,7 @@ static int nss_core_clk_set_parent(struct clk_hw *hw, u8 i)
 	struct freq_tbl f = {  200000000, P_PLL0, 2,  1, 2 };
 
 	/* P_PLL0 is 800 Mhz which needs to be divided for 200 Mhz */
-	if (i == P_PLL0) {
+	if (i == gcc_ipq806x_nss_safe_parent) {
 		rcg = to_clk_dyn_rcg(&ubi32_core1_src_clk.clkr.hw);
 		clk_dyn_configure_bank(rcg, &f);
 
@@ -3105,9 +3157,9 @@ static int nss_core_clk_set_parent(struct clk_hw *hw, u8 i)
 	return clk_dyn_rcg_ops.set_parent(&ubi32_core2_src_clk.clkr.hw, i);
 }
 
-static struct clk *nss_core_clk_get_safe_parent(struct clk_hw *hw)
+static struct clk_hw *nss_core_clk_get_safe_parent(struct clk_hw *hw)
 {
-	return clk_get_parent_by_index(hw->clk, P_PLL0);
+	return clk_hw_get_parent_by_index(hw, gcc_ipq806x_nss_safe_parent);
 }
 
 static const struct clk_ops clk_ops_nss_core = {
@@ -3135,6 +3187,7 @@ static struct clk_regmap *gcc_ipq806x_clks[] = {
 	[PLL0] = &pll0.clkr,
 	[PLL0_VOTE] = &pll0_vote,
 	[PLL3] = &pll3.clkr,
+	[PLL4_VOTE] = &pll4_vote,
 	[PLL8] = &pll8.clkr,
 	[PLL8_VOTE] = &pll8_vote,
 	[PLL11] = &pll11.clkr,
@@ -3235,6 +3288,8 @@ static struct clk_regmap *gcc_ipq806x_clks[] = {
 	[USB_FS1_XCVR_SRC] = &usb_fs1_xcvr_clk_src.clkr,
 	[USB_FS1_XCVR_CLK] = &usb_fs1_xcvr_clk.clkr,
 	[USB_FS1_SYSTEM_CLK] = &usb_fs1_sys_clk.clkr,
+	[EBI2_CLK] = &ebi2_clk.clkr,
+	[EBI2_AON_CLK] = &ebi2_aon_clk.clkr,
 	[GMAC_CORE1_CLK_SRC] = &gmac_core1_src.clkr,
 	[GMAC_CORE1_CLK] = &gmac_core1_clk.clkr,
 	[GMAC_CORE2_CLK_SRC] = &gmac_core2_src.clkr,
@@ -3460,6 +3515,12 @@ static int gcc_ipq806x_probe(struct platform_device *pdev)
 	if (!regmap)
 		return -ENODEV;
 
+	gcc_ipq806x_nss_safe_parent = qcom_find_src_index(&nss_core_clk.hw,
+					gcc_pxo_pll8_pll14_pll18_pll0_map,
+					P_PLL0);
+	if (gcc_ipq806x_nss_safe_parent < 0)
+		return gcc_ipq806x_nss_safe_parent;
+
 	/* Setup PLL18 static bits */
 	regmap_update_bits(regmap, 0x31a4, 0xffffffc0, 0x40000400);
 	regmap_write(regmap, 0x31b0, 0x3080);
@@ -3473,18 +3534,10 @@ static int gcc_ipq806x_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int gcc_ipq806x_remove(struct platform_device *pdev)
-{
-	qcom_cc_remove(pdev);
-	return 0;
-}
-
 static struct platform_driver gcc_ipq806x_driver = {
 	.probe		= gcc_ipq806x_probe,
-	.remove		= gcc_ipq806x_remove,
 	.driver		= {
 		.name	= "gcc-ipq806x",
-		.owner	= THIS_MODULE,
 		.of_match_table = gcc_ipq806x_match_table,
 	},
 };

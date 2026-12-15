@@ -20,32 +20,53 @@
 #include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/reboot.h>
-
+#include <linux/pm.h>
+#include <linux/qcom_scm.h>
 #include <asm/system_misc.h>
 
 static void __iomem *msm_ps_hold;
-
-static void do_msm_restart(enum reboot_mode reboot_mode, const char *cmd)
+static int secure;
+static int do_msm_restart(struct notifier_block *nb, unsigned long action,
+			   void *data)
 {
-	writel(0, msm_ps_hold);
-	mdelay(10000);
+
+	int ret;
+	if (secure) {
+		ret = qcom_scm_pshold();
+		printk("Resetting using secure PSHOLD : returned %d\n", ret);
+	} else {
+		writel(0, msm_ps_hold);
+		mdelay(10000);
+	}
+
+	return NOTIFY_DONE;
 }
+
+static void msm_poweroff(enum reboot_mode reboot_mode, const char *cmd)
+{
+	do_msm_restart(0, 0, 0);
+}
+
+static struct notifier_block restart_nb = {
+	.notifier_call = do_msm_restart,
+	.priority = 128,
+};
 
 static void do_msm_poweroff(void)
 {
 	/* TODO: Add poweroff capability */
-	do_msm_restart(REBOOT_HARD, NULL);
+	do_msm_restart(&restart_nb, 0, NULL);
 }
 
 static int do_msm_reboot_notifier(struct notifier_block *nb,
 				unsigned long action, void *data)
 {
 	/* Normal Reboot Enable PS HOLD reset sequence */
-	arm_pm_restart = do_msm_restart;
+	arm_pm_restart = msm_poweroff;
 	return NOTIFY_DONE;
 }
 
-static struct notifier_block reboot_nb = {
+static struct notifier_block reboot_nb1 = {
 	.notifier_call = do_msm_reboot_notifier,
 };
 
@@ -53,7 +74,6 @@ static int msm_restart_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct resource *mem;
-	int ret;
 
 	mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	msm_ps_hold = devm_ioremap_resource(dev, mem);
@@ -62,9 +82,11 @@ static int msm_restart_probe(struct platform_device *pdev)
 
 	pm_power_off = do_msm_poweroff;
 
-	ret = register_reboot_notifier(&reboot_nb);
+	secure = of_property_read_bool(pdev->dev.of_node, "qcom,secure");
 
-	return ret;
+	register_reboot_notifier(&reboot_nb1);
+
+	return 0;
 }
 
 static const struct of_device_id of_msm_restart_match[] = {

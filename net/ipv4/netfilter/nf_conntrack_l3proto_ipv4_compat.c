@@ -94,7 +94,7 @@ static void ct_seq_stop(struct seq_file *s, void *v)
 }
 
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
-static int ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
+static void ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
 {
 	int ret;
 	u32 len;
@@ -102,17 +102,15 @@ static int ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
 
 	ret = security_secid_to_secctx(ct->secmark, &secctx, &len);
 	if (ret)
-		return 0;
+		return;
 
-	ret = seq_printf(s, "secctx=%s ", secctx);
+	seq_printf(s, "secctx=%s ", secctx);
 
 	security_release_secctx(secctx, len);
-	return ret;
 }
 #else
-static inline int ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
+static inline void ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
 {
-	return 0;
 }
 #endif
 
@@ -141,55 +139,52 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	NF_CT_ASSERT(l4proto);
 
 	ret = -ENOSPC;
-	if (seq_printf(s, "%-8s %u %ld ",
-		      l4proto->name, nf_ct_protonum(ct),
-		      timer_pending(&ct->timeout)
-		      ? (long)(ct->timeout.expires - jiffies)/HZ : 0) != 0)
+	seq_printf(s, "%-8s %u %ld ",
+		   l4proto->name, nf_ct_protonum(ct),
+		   timer_pending(&ct->timeout)
+		   ? (long)(ct->timeout.expires - jiffies)/HZ : 0);
+
+	if (l4proto->print_conntrack)
+		l4proto->print_conntrack(s, ct);
+
+	if (seq_has_overflowed(s))
 		goto release;
 
-	if (l4proto->print_conntrack && l4proto->print_conntrack(s, ct))
-		goto release;
+	print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+		    l3proto, l4proto);
 
-	if (print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
-			l3proto, l4proto))
+	if (seq_has_overflowed(s))
 		goto release;
 
 	if (seq_print_acct(s, ct, IP_CT_DIR_ORIGINAL))
 		goto release;
 
 	if (!(test_bit(IPS_SEEN_REPLY_BIT, &ct->status)))
-		if (seq_printf(s, "[UNREPLIED] "))
-			goto release;
+		seq_printf(s, "[UNREPLIED] ");
 
-	if (print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
-			l3proto, l4proto))
+	print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
+		    l3proto, l4proto);
+
+	if (seq_has_overflowed(s))
 		goto release;
 
 	if (seq_print_acct(s, ct, IP_CT_DIR_REPLY))
 		goto release;
 
 	if (test_bit(IPS_ASSURED_BIT, &ct->status))
-		if (seq_printf(s, "[ASSURED] "))
-			goto release;
+		seq_printf(s, "[ASSURED] ");
 
 #ifdef CONFIG_NF_CONNTRACK_MARK
-	if (seq_printf(s, "mark=%u ", ct->mark))
-		goto release;
+	seq_printf(s, "mark=%u ", ct->mark);
 #endif
 
-	if (ct_show_secctx(s, ct))
+	ct_show_secctx(s, ct);
+
+	seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use));
+
+	if (seq_has_overflowed(s))
 		goto release;
 
-	if (seq_printf(s, (ct->status & IPS_NAT_MASK) ? "[NATed] " : "[Local] "))
-		goto release;
-
-#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
-	if (seq_printf(s, (ct->status & IPS_NAT_STATIC_HIGH_PRIORITY) ? "[High] " : "[Low] "))
-		goto release;
-#endif
-
-	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
-		goto release;
 	ret = 0;
 release:
 	nf_ct_put(ct);
@@ -201,93 +196,6 @@ static const struct seq_operations ct_seq_ops = {
 	.next  = ct_seq_next,
 	.stop  = ct_seq_stop,
 	.show  = ct_seq_show
-};
-
-/* show `public TCP/UDP port' and `private IP' are used by an existing NAPT mapping */
-static int internet_seq_show(struct seq_file *s, void *v)
-{
-	char *proto;
-	__u16 pub_port;
-	__u32 pri_ipaddr;
-
-	struct nf_conn *ct;
-	struct nf_conntrack_tuple *otuple;
-	struct nf_conntrack_tuple *rtuple;
-	struct nf_conntrack_tuple_hash *hash = v;
-
-	if (NF_CT_DIRECTION(hash) != IP_CT_DIR_ORIGINAL)
-		return 0;
-
-	ct = nf_ct_tuplehash_to_ctrack(hash);
-	if (!(ct->status & IPS_NAT_MASK))
-		return 0;
-
-	otuple = &hash->tuple;
-	if (otuple->dst.protonum == IPPROTO_TCP)
-		proto = "TCP";
-	else if (otuple->dst.protonum == IPPROTO_UDP)
-		proto = "UDP";
-	else
-		return 0;
-
-	rtuple = &ct->tuplehash[IP_CT_DIR_REPLY].tuple;
-
-	if (ct->status & IPS_SRC_NAT) {
-		/*
-		 * LAN -> [ Router ] -> WAN
-		 * O: src={@10.0.0.2@} dst=219.229.115.188 sport=1930 dport=7360 ...
-		 * R: src=219.229.115.188 dst=218.81.136.62 sport=7360 dport={@49786@} ...
-		 */
-		pub_port = rtuple->dst.u.all;
-		pri_ipaddr = otuple->src.u3.ip;
-	} else {
-		/*
-		 * For `REDIRECT` target on `NF_IP_PRE_ROUTING`, It also do 'IPS_DST_NAT' to
-		 * change its destination port, NOT include destination IP address:
-		 *
-		 * tcp 6 88 TIME_WAIT
-		 * O: src=172.17.145.45 dst={@172.17.144.103@} sport=3622 dport=3333
-		 * R: src={@172.17.144.103@} dst=172.17.145.45 sport=80 dport=3622 ... [NATed] ...
-		 *
-		 * This conntrack is not be treated as an Internet session.
-		 */
-		if (otuple->dst.u3.ip == rtuple->src.u3.ip)
-			return 0;
-
-		/*
-		 * WAN -> [ Router ] -> LAN
-		 * O: src=117.101.128.148 dst=218.81.136.62 sport=20575 dport={@6666@} ...
-		 * R: src={@10.0.0.2@} dst=117.101.128.148 sport=1930 dport=20575 ...
-		 */
-		pub_port = otuple->dst.u.all;
-		pri_ipaddr = rtuple->src.u3.ip;
-	}
-
-	return seq_printf(s, "%s %hu %pI4\n",
-			proto,
-			ntohs(pub_port),
-			&pri_ipaddr) ? -ENOSPC : 0;
-}
-
-static struct seq_operations internet_seq_ops = {
-	.start  = ct_seq_start,
-	.next   = ct_seq_next,
-	.stop   = ct_seq_stop,
-	.show   = internet_seq_show
-};
-
-static int internet_open(struct inode *inode, struct file *file)
-{
-	return seq_open_net(inode, file, &internet_seq_ops,
-			sizeof(struct ct_iter_state));
-}
-
-static struct file_operations internet_file_ops = {
-	.owner  = THIS_MODULE,
-	.open   = internet_open,
-	.read   = seq_read,
-	.llseek = seq_lseek,
-	.release= seq_release_private
 };
 
 static int ct_open(struct inode *inode, struct file *file)
@@ -392,7 +300,9 @@ static int exp_seq_show(struct seq_file *s, void *v)
 		    __nf_ct_l3proto_find(exp->tuple.src.l3num),
 		    __nf_ct_l4proto_find(exp->tuple.src.l3num,
 					 exp->tuple.dst.protonum));
-	return seq_putc(s, '\n');
+	seq_putc(s, '\n');
+
+	return 0;
 }
 
 static const struct seq_operations exp_seq_ops = {
@@ -511,7 +421,7 @@ static const struct file_operations ct_cpu_seq_fops = {
 
 static int __net_init ip_conntrack_net_init(struct net *net)
 {
-	struct proc_dir_entry *proc, *proc_exp, *proc_stat, *proc_scan;
+	struct proc_dir_entry *proc, *proc_exp, *proc_stat;
 
 	proc = proc_create("ip_conntrack", 0440, net->proc_net, &ct_file_ops);
 	if (!proc)
@@ -521,11 +431,6 @@ static int __net_init ip_conntrack_net_init(struct net *net)
 			       &ip_exp_file_ops);
 	if (!proc_exp)
 		goto err2;
-
-	proc_scan = proc_create("ip_conntrack_scan", 0440, net->proc_net,
-			       &internet_file_ops);
-	if (!proc_scan)
-		printk(KERN_WARNING "ip_conntrack: can't create ip_conntrack_scan.\n");
 
 	proc_stat = proc_create("ip_conntrack", S_IRUGO,
 				net->proc_net_stat, &ct_cpu_seq_fops);
@@ -546,7 +451,6 @@ static void __net_exit ip_conntrack_net_exit(struct net *net)
 	remove_proc_entry("ip_conntrack", net->proc_net_stat);
 	remove_proc_entry("ip_conntrack_expect", net->proc_net);
 	remove_proc_entry("ip_conntrack", net->proc_net);
-	remove_proc_entry("ip_conntrack_scan", net->proc_net);
 }
 
 static struct pernet_operations ip_conntrack_net_ops = {
