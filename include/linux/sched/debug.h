@@ -14,7 +14,7 @@ extern void dump_cpu_task(int cpu);
 /*
  * Only dump TASK_* tasks. (0 for all tasks)
  */
-extern void show_state_filter(unsigned long state_filter);
+extern void show_state_filter(unsigned int state_filter);
 
 static inline void show_state(void)
 {
@@ -24,6 +24,7 @@ static inline void show_state(void)
 struct pt_regs;
 
 extern void show_regs(struct pt_regs *);
+extern void show_task_regs(struct task_struct *, struct pt_regs *);
 
 /*
  * TASK is a pointer to the task whose backtrace we want to see (or NULL for current

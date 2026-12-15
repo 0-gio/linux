@@ -5,7 +5,7 @@
 #include <asm/cpu.h>
 #include <asm/cpu-info.h>
 
-#if defined(CONFIG_MIPS_FP_SUPPORT) && !defined(CONFIG_CPU_HAS_EMU)
+#ifdef CONFIG_MIPS_FP_SUPPORT
 
 extern int mips_fpu_disabled;
 

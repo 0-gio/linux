@@ -360,7 +360,7 @@
  * Return: -1 on no match, bit position on 'match_only', 0 otherwise.
  */
 int pipapo_refill(unsigned long *map, int len, int rules, unsigned long *dst,
-		  union nft_pipapo_map_bucket *mt, bool match_only)
+		  const union nft_pipapo_map_bucket *mt, bool match_only)
 {
 	unsigned long bitset;
 	int k, ret = -1;
@@ -412,9 +412,9 @@ bool nft_pipapo_lookup(const struct net *net, const struct nft_set *set,
 	struct nft_pipapo_scratch *scratch;
 	unsigned long *res_map, *fill_map;
 	u8 genmask = nft_genmask_cur(net);
+	const struct nft_pipapo_match *m;
+	const struct nft_pipapo_field *f;
 	const u8 *rp = (const u8 *)key;
-	struct nft_pipapo_match *m;
-	struct nft_pipapo_field *f;
 	bool map_index;
 	int i;
 
@@ -519,11 +519,12 @@ static struct nft_pipapo_elem *pipapo_get(const struct net *net,
 {
 	struct nft_pipapo_elem *ret = ERR_PTR(-ENOENT);
 	struct nft_pipapo *priv = nft_set_priv(set);
-	struct nft_pipapo_match *m = priv->clone;
 	unsigned long *res_map, *fill_map = NULL;
-	struct nft_pipapo_field *f;
+	const struct nft_pipapo_match *m;
+	const struct nft_pipapo_field *f;
 	int i;
 
+	m = priv->clone;
 	if (m->bsize_max == 0)
 		return ret;
 
@@ -608,7 +609,7 @@ static void *nft_pipapo_get(const struct net *net, const struct nft_set *set,
 			    const struct nft_set_elem *elem, unsigned int flags)
 {
 	return pipapo_get(net, set, (const u8 *)elem->key.val.data,
-			  nft_genmask_cur(net), get_jiffies_64());
+			 nft_genmask_cur(net), get_jiffies_64());
 }
 
 /**
@@ -1583,9 +1584,10 @@ static void pipapo_drop(struct nft_pipapo_match *m,
 
 static void nft_pipapo_gc_deactivate(struct net *net, struct nft_set *set,
 				     struct nft_pipapo_elem *e)
+
 {
 	struct nft_set_elem elem = {
-		.priv   = e,
+		.priv	= e,
 	};
 
 	nft_setelem_data_deactivate(net, set, &elem);
@@ -1593,16 +1595,16 @@ static void nft_pipapo_gc_deactivate(struct net *net, struct nft_set *set,
 
 /**
  * pipapo_gc_scan() - Drop expired entries from set and link them to gc list
- * @_set:	nftables API set representation
+ * @set:	nftables API set representation
  * @m:		Matching data
  */
-static void pipapo_gc_scan(const struct nft_set *_set, struct nft_pipapo_match *m)
+static void pipapo_gc_scan(struct nft_set *set, struct nft_pipapo_match *m)
 {
-	struct nft_set *set = (struct nft_set *) _set;
 	struct nft_pipapo *priv = nft_set_priv(set);
 	struct net *net = read_pnet(&set->net);
 	u64 tstamp = nft_net_tstamp(net);
 	int rules_f0, first_rule = 0;
+	struct nft_pipapo_elem *e;
 	struct nft_trans_gc *gc;
 
 	gc = nft_trans_gc_alloc(set, 0, GFP_KERNEL);
@@ -1613,8 +1615,7 @@ static void pipapo_gc_scan(const struct nft_set *_set, struct nft_pipapo_match *
 
 	while ((rules_f0 = pipapo_rules_same_key(m->f, first_rule))) {
 		union nft_pipapo_map_bucket rulemap[NFT_PIPAPO_MAX_FIELDS];
-		struct nft_pipapo_field *f;
-		struct nft_pipapo_elem *e;
+		const struct nft_pipapo_field *f;
 		int i, start, rules_fx;
 
 		start = first_rule;
@@ -1634,6 +1635,7 @@ static void pipapo_gc_scan(const struct nft_set *_set, struct nft_pipapo_match *
 		f--;
 		i--;
 		e = f->mt[rulemap[i].to].e;
+
 		/* synchronous gc never fails, there is no need to set on
 		 * NFT_SET_ELEM_DEAD_BIT.
 		 */
@@ -1664,14 +1666,23 @@ static void pipapo_gc_scan(const struct nft_set *_set, struct nft_pipapo_match *
 }
 
 /**
- * pipapo_gc_queue() - Free expired elements after pointer swap
- * @_set:	nftables API set representation
+ * pipapo_gc_queue() - Free expired elements
+ * @set:	nftables API set representation
  */
-static void pipapo_gc_queue(const struct nft_set *_set)
+static void pipapo_gc_queue(struct nft_set *set)
 {
-	struct nft_pipapo *priv = nft_set_priv(_set);
+	struct nft_pipapo *priv = nft_set_priv(set);
 	struct nft_trans_gc *gc, *next;
 
+	/* always do a catchall cycle: */
+	gc = nft_trans_gc_alloc(set, 0, GFP_KERNEL);
+	if (gc) {
+		gc = nft_trans_gc_catchall_sync(gc);
+		if (gc)
+			nft_trans_gc_queue_sync_done(gc);
+	}
+
+	/* always purge queued gc elements. */
 	list_for_each_entry_safe(gc, next, &priv->gc_head, list) {
 		list_del(&gc->list);
 		nft_trans_gc_queue_sync_done(gc);
@@ -1728,8 +1739,12 @@ static void pipapo_reclaim_match(struct rcu_head *rcu)
  *
  * We also need to create a new working copy for subsequent insertions and
  * deletions.
+ *
+ * After the live copy has been replaced by the clone, we can safely queue
+ * expired elements that have been collected by pipapo_gc_scan() for
+ * memory reclaim.
  */
-static void nft_pipapo_commit(const struct nft_set *set)
+static void nft_pipapo_commit(struct nft_set *set)
 {
 	struct nft_pipapo *priv = nft_set_priv(set);
 	struct nft_pipapo_match *new_clone, *old;
@@ -1738,11 +1753,11 @@ static void nft_pipapo_commit(const struct nft_set *set)
 		pipapo_gc_scan(set, priv->clone);
 
 	if (!priv->dirty)
-		goto out;
+		return;
 
 	new_clone = pipapo_clone(priv->clone);
 	if (IS_ERR(new_clone))
-		goto out;
+		return;
 
 	priv->dirty = false;
 
@@ -1752,8 +1767,19 @@ static void nft_pipapo_commit(const struct nft_set *set)
 		call_rcu(&old->rcu, pipapo_reclaim_match);
 
 	priv->clone = new_clone;
-out:
+
 	pipapo_gc_queue(set);
+}
+
+static bool nft_pipapo_transaction_mutex_held(const struct nft_set *set)
+{
+#ifdef CONFIG_PROVE_LOCKING
+	const struct net *net = read_pnet(&set->net);
+
+	return lockdep_is_held(&nft_pernet(net)->commit_mutex);
+#else
+	return true;
+#endif
 }
 
 static void nft_pipapo_abort(const struct nft_set *set)
@@ -1764,7 +1790,7 @@ static void nft_pipapo_abort(const struct nft_set *set)
 	if (!priv->dirty)
 		return;
 
-	m = rcu_dereference(priv->match);
+	m = rcu_dereference_protected(priv->match, nft_pipapo_transaction_mutex_held(set));
 
 	new_clone = pipapo_clone(m);
 	if (IS_ERR(new_clone))
@@ -1793,7 +1819,7 @@ static void nft_pipapo_activate(const struct net *net,
 {
 	struct nft_pipapo_elem *e = elem->priv;
 
-	nft_set_elem_change_active(net, set, &e->ext);
+	nft_clear(net, &e->ext);
 }
 
 /**
@@ -2064,8 +2090,8 @@ static void nft_pipapo_walk(const struct nft_ctx *ctx, struct nft_set *set,
 			    struct nft_set_iter *iter)
 {
 	struct nft_pipapo *priv = nft_set_priv(set);
-	struct nft_pipapo_match *m;
-	struct nft_pipapo_field *f;
+	const struct nft_pipapo_match *m;
+	const struct nft_pipapo_field *f;
 	int i, r;
 
 	WARN_ON_ONCE(iter->type != NFT_ITER_READ &&
@@ -2094,9 +2120,6 @@ static void nft_pipapo_walk(const struct nft_ctx *ctx, struct nft_set *set,
 			goto cont;
 
 		e = f->mt[r].e;
-
-		if (!nft_set_elem_active(&e->ext, iter->genmask))
-			goto cont;
 
 		elem.priv = e;
 

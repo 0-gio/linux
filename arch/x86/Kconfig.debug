@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 
-config TRACE_IRQFLAGS_SUPPORT
-	def_bool y
-
-config TRACE_IRQFLAGS_NMI_SUPPORT
-	def_bool y
-
 config EARLY_PRINTK_USB
 	bool
 
@@ -61,9 +55,6 @@ config EARLY_PRINTK_USB_XDBC
 
 	  You should normally say N here, unless you want to debug early
 	  crashes or need a very simple printk logging facility.
-
-config COPY_MC_TEST
-	def_bool n
 
 config EFI_PGT_DUMP
 	bool "Dump the EFI pagetable"
@@ -282,3 +273,13 @@ config UNWINDER_GUESS
 	  overhead.
 
 endchoice
+
+config AVM_X86_STACKTRACE_RAW_ADDR
+	bool "Print absolute stack addresses"
+	depends on STACKTRACE
+	help
+	  This option enables printing absolute addresses in all stacktraces.
+
+	  WARNING! Enabling this is a security risk!
+	  It undermines the kernels address randomization.
+

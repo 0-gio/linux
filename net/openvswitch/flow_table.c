@@ -3,6 +3,17 @@
  * Copyright (c) 2007-2014 Nicira, Inc.
  */
 
+/*
+ * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
+ * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
+ */
+
+/*
+  Includes MaxLinear's changes dated: 2021, 2022.
+  Changed portions - Copyright 2021, 2022 MaxLinear, Inc.
+*/
+
+#include "am_pp.h"
 #include "flow.h"
 #include "datapath.h"
 #include "flow_netlink.h"
@@ -491,6 +502,7 @@ void table_instance_flow_flush(struct flow_table *table,
 
 			table_instance_flow_free(table, ti, ufid_ti,
 						 flow);
+			am_remove_session(flow);
 			ovs_flow_free(flow, true);
 		}
 	}
@@ -670,13 +682,13 @@ static bool cmp_key(const struct sw_flow_key *key1,
 {
 	const long *cp1 = (const long *)((const u8 *)key1 + key_start);
 	const long *cp2 = (const long *)((const u8 *)key2 + key_start);
-	long diffs = 0;
 	int i;
 
 	for (i = key_start; i < key_end; i += sizeof(long))
-		diffs |= *cp1++ ^ *cp2++;
+		if (*cp1++ ^ *cp2++)
+			return false;
 
-	return diffs == 0;
+	return true;
 }
 
 static bool flow_cmp_masked_key(const struct sw_flow *flow,

@@ -2244,6 +2244,7 @@ int pci_do_resource_release_and_resize(struct pci_dev *pdev, int resno, int size
 	unsigned long flags = res->flags;
 	struct pci_dev_resource *dev_res;
 	struct pci_bus *bus = pdev->bus;
+	struct resource *r;
 	LIST_HEAD(saved);
 	unsigned int i;
 	int ret = 0;
@@ -2251,7 +2252,7 @@ int pci_do_resource_release_and_resize(struct pci_dev *pdev, int resno, int size
 	down_read(&pci_bus_sem);
 
 	for (i = 0; i < PCI_BRIDGE_RESOURCES; i++) {
-		struct resource *r = &pdev->resource[i];
+		r = pdev->resource + i;
 
 		if (exclude_bars & BIT(i))
 			continue;
@@ -2301,7 +2302,7 @@ restore:
 
 		if (i < PCI_BRIDGE_RESOURCES) {
 			pci_update_resource(dev, i);
-			pci_info(dev, "BAR %d: old value restored %pR\n",
+			pci_info(dev, "BAR %d %pR: old value restored\n",
 				 i, res);
 		}
 		if (dev->subordinate)

@@ -32,16 +32,11 @@ extern unsigned int vced_count, vcei_count;
 extern int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src);
 
 #ifdef CONFIG_32BIT
-#ifdef CONFIG_KVM_GUEST
-/* User space process size is limited to 1GB in KVM Guest Mode */
-#define TASK_SIZE	0x3fff8000UL
-#else
 /*
  * User space process size: 2GB. This is hardcoded into a few places,
  * so don't change it unless you know what you are doing.
  */
 #define TASK_SIZE	0x80000000UL
-#endif
 
 #define STACK_TOP_MAX	TASK_SIZE
 
@@ -144,14 +139,6 @@ struct mips_dsp_state {
 	{0,} \
 }
 
-#define NUM_RADIAX_REGS    26
-
-typedef __u32 radiaxreg_t;
-
-struct mips_radiax_struct {
-	radiaxreg_t radiaxr[NUM_RADIAX_REGS];
-};
-
 struct mips3264_watch_reg_state {
 	/* The width of watchlo is 32 in a 32 bit kernel and 64 in a
 	   64 bit kernel.  We use unsigned long as it has the same
@@ -159,10 +146,6 @@ struct mips3264_watch_reg_state {
 	unsigned long watchlo[NUM_WATCH_REGS];
 	/* Only the mask and IRW bits from watchhi. */
 	u16 watchhi[NUM_WATCH_REGS];
-#if defined(CONFIG_CPU_RLX)
-	unsigned long wmpxmask[NUM_WATCH_REGS];
-	unsigned long wmpvaddr;
-#endif
 };
 
 union mips_watch_reg_state {
@@ -238,10 +221,6 @@ struct nlm_cop2_state {
 #define COP2_INIT
 #endif
 
-typedef struct {
-	unsigned long seg;
-} mm_segment_t;
-
 #ifdef CONFIG_CPU_HAS_MSA
 # define ARCH_MIN_TASKALIGN	16
 # define FPU_ALIGN		__aligned(16)
@@ -287,9 +266,6 @@ struct thread_struct {
 	/* Saved watch register state, if available. */
 	union mips_watch_reg_state watch;
 
-	/* Saved radiax register state, if available. */
-	struct mips_radiax_struct radiax;
-
 	/* Other stuff associated with the thread. */
 	unsigned long cp0_badvaddr;	/* Last user fault */
 	unsigned long cp0_baduaddr;	/* Last kernel fault accessing USEG */
@@ -326,12 +302,6 @@ struct thread_struct {
 	.bd_emu_cont_pc = 0,
 #else
 # define FPU_INIT
-#endif
-
-#ifdef CONFIG_CPU_HAS_RADIAX
-#define RADIAX_INIT	.radiax = {{0,},},
-#else
-#define RADIAX_INIT
 #endif
 
 #define INIT_THREAD  {						\
@@ -372,7 +342,6 @@ struct thread_struct {
 	 * saved watch register stuff				\
 	 */							\
 	.watch = {{{0,},},},					\
-	RADIAX_INIT						\
 	/*							\
 	 * Other stuff associated with the process		\
 	 */							\
@@ -400,7 +369,7 @@ static inline void flush_thread(void)
 {
 }
 
-unsigned long get_wchan(struct task_struct *p);
+unsigned long __get_wchan(struct task_struct *p);
 
 #define __KSTK_TOS(tsk) ((unsigned long)task_stack_page(tsk) + \
 			 THREAD_SIZE - 32 - sizeof(struct pt_regs))

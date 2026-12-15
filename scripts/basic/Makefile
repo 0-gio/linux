@@ -2,5 +2,4 @@
 #
 # fixdep: used to generate dependency information during build process
 
-quiet=silent_
 hostprogs-always-y	+= fixdep

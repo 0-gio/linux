@@ -13,6 +13,10 @@
  *	      "serial8250" platform devices
  *	      serial8250_register_8250_port() ports
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2019.
+ * Changed/modified portions - Copyright (c) 2017-2019, Intel Corporation.
+ */
 
 #include <linux/acpi.h>
 #include <linux/module.h>
@@ -42,6 +46,8 @@
 #include <asm/irq.h>
 
 #include "8250.h"
+
+#include <asm/intel-ce2700.h>
 
 /*
  * Configuration:
@@ -173,7 +179,6 @@ static void serial_do_unlink(struct irq_info *i, struct uart_8250_port *up)
 static int serial_link_irq_chain(struct uart_8250_port *up)
 {
 	struct hlist_head *h;
-	struct hlist_node *n;
 	struct irq_info *i;
 	int ret;
 
@@ -181,13 +186,11 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 
 	h = &irq_lists[up->port.irq % NR_IRQ_HASH];
 
-	hlist_for_each(n, h) {
-		i = hlist_entry(n, struct irq_info, node);
+	hlist_for_each_entry(i, h, node)
 		if (i->irq == up->port.irq)
 			break;
-	}
 
-	if (n == NULL) {
+	if (i == NULL) {
 		i = kzalloc(sizeof(struct irq_info), GFP_KERNEL);
 		if (i == NULL) {
 			mutex_unlock(&hash_mutex);
@@ -221,25 +224,18 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 
 static void serial_unlink_irq_chain(struct uart_8250_port *up)
 {
-	/*
-	 * yes, some broken gcc emit "warning: 'i' may be used uninitialized"
-	 * but no, we are not going to take a patch that assigns NULL below.
-	 */
 	struct irq_info *i;
-	struct hlist_node *n;
 	struct hlist_head *h;
 
 	mutex_lock(&hash_mutex);
 
 	h = &irq_lists[up->port.irq % NR_IRQ_HASH];
 
-	hlist_for_each(n, h) {
-		i = hlist_entry(n, struct irq_info, node);
+	hlist_for_each_entry(i, h, node)
 		if (i->irq == up->port.irq)
 			break;
-	}
 
-	BUG_ON(n == NULL);
+	BUG_ON(i == NULL);
 	BUG_ON(i->head == NULL);
 
 	if (list_empty(i->head))
@@ -525,8 +521,6 @@ static void __init serial8250_isa_init_ports(void)
 		timer_setup(&up->timer, serial8250_timeout, 0);
 
 		up->ops = &univ8250_driver_ops;
-		if (!(up->port.flags & UPF_SKIP_TEST))
-			up->cur_iotype = 0xFF;
 
 		/*
 		 * ALPHA_KLUDGE_MCR needs to be killed.
@@ -928,7 +922,7 @@ static struct platform_device *serial8250_isa_devs;
  */
 static DEFINE_MUTEX(serial_mutex);
 
-static struct uart_8250_port *serial8250_find_match_or_unused(struct uart_port *port)
+static struct uart_8250_port *serial8250_find_match_or_unused(const struct uart_port *port)
 {
 	int i;
 
@@ -993,7 +987,7 @@ static void serial_8250_overrun_backoff_work(struct work_struct *work)
  *
  *	On success the port is ready to use and the line number is returned.
  */
-int serial8250_register_8250_port(struct uart_8250_port *up)
+int serial8250_register_8250_port(const struct uart_8250_port *up)
 {
 	struct uart_8250_port *uart;
 	int ret = -ENOSPC;
@@ -1194,6 +1188,13 @@ static int __init serial8250_init(void)
 	ret = sunserial_register_minors(&serial8250_reg, UART_NR);
 #else
 	serial8250_reg.nr = UART_NR;
+
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+	if (uart_sysfs_create_uart_enable_ctrl()) {
+		ret = -ENOMEM;
+		goto out;
+	}
+#endif
 	ret = uart_register_driver(&serial8250_reg);
 #endif
 	if (ret)
@@ -1232,6 +1233,9 @@ unreg_uart_drv:
 	uart_unregister_driver(&serial8250_reg);
 #endif
 out:
+#ifndef CONFIG_INTEL_UART_ENABLE
+	intel_ce2700_config_atom_uartctrl(0);
+#endif
 	return ret;
 }
 

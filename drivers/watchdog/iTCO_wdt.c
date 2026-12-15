@@ -2,7 +2,7 @@
 /*
  *	intel TCO Watchdog Driver
  *
- *	(c) Copyright 2006-2011 Wim Van Sebroeck <wim@iguana.be>.
+ *	(c) Copyright 2006-2016 Wim Van Sebroeck <wim@iguana.be>.
  *
  *	Neither Wim Van Sebroeck nor Iguana vzw. admit liability nor
  *	provide warranty for any of this software. This material is
@@ -40,8 +40,6 @@
  *	Includes, defines, variables, module parameters, ...
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 /* Module and version information */
 #define DRV_NAME	"iTCO_wdt"
 #define DRV_VERSION	"1.11"
@@ -65,6 +63,7 @@
 #include <linux/io.h>			/* For inb/outb/... */
 #include <linux/platform_data/itco_wdt.h>
 #include <linux/mfd/intel_pmc_bxt.h>
+#include <linux/atomic.h>
 
 #include "iTCO_vendor.h"
 
@@ -90,6 +89,9 @@
  * This bit is implemented as RW but has no effect on HW.
  */
 #define NMI_NOW		BIT(8)
+#define TCO1_CNT_OS_POLICY_MASK ((1<<20) | (1<<21))
+#define TCO_TVAL_MASK   0x3ff /* Current count of the timer mask */
+#define TCO_TVAL_RELOAD 0x1   /* Writing any value reloads the timer */
 
 /* internal variables */
 struct iTCO_wdt_private {
@@ -115,10 +117,12 @@ struct iTCO_wdt_private {
 	void *no_reboot_priv;
 	/* no reboot update function pointer */
 	int (*update_no_reboot_bit)(void *p, bool set);
+	/* total alive time in seconds */
+	unsigned long alive_time;
 };
 
 /* module parameters */
-#define WATCHDOG_TIMEOUT 30	/* 30 sec default heartbeat */
+#define WATCHDOG_TIMEOUT 180	/* AVM: 180 sec default heartbeat */
 static int heartbeat = WATCHDOG_TIMEOUT;  /* in seconds */
 module_param(heartbeat, int, 0);
 MODULE_PARM_DESC(heartbeat, "Watchdog timeout in seconds. "
@@ -135,6 +139,10 @@ static int turn_SMI_watchdog_clear_off = 1;
 module_param(turn_SMI_watchdog_clear_off, int, 0);
 MODULE_PARM_DESC(turn_SMI_watchdog_clear_off,
 	"Turn off SMI clearing watchdog (depends on TCO-version)(default=1)");
+
+static int first_ping_by_wd_daemon = 1;
+
+static atomic_t itco_ready = ATOMIC_INIT(0);
 
 /*
  * Some TCO specific functions
@@ -296,7 +304,7 @@ static int iTCO_wdt_start(struct watchdog_device *wd_dev)
 	/* disable chipset's NO_REBOOT bit */
 	if (p->update_no_reboot_bit(p->no_reboot_priv, false)) {
 		spin_unlock(&p->io_lock);
-		pr_err("failed to reset NO_REBOOT flag, reboot disabled by hardware/BIOS\n");
+		dev_err(wd_dev->parent, "failed to reset NO_REBOOT flag, reboot disabled by hardware/BIOS\n");
 		return -EIO;
 	}
 
@@ -344,21 +352,80 @@ static int iTCO_wdt_stop(struct watchdog_device *wd_dev)
 	return 0;
 }
 
+/* The AVM lockless ping variant */
+static int iTCO_wdt_hw_ping(struct watchdog_device *wd_dev)
+{
+	struct iTCO_wdt_private *p = watchdog_get_drvdata(wd_dev);
+	static atomic_t lock = ATOMIC_INIT(0);
+	static bool first_ping = true;
+
+	if (!atomic_read(&itco_ready))
+		return -ENODEV;
+
+	rmb();
+	if (atomic_xchg(&lock, 1))
+		return -EBUSY;
+
+	/* We are targeting the puma7-atom, which has an iTCO version 3 */
+
+	rmb();
+	if (first_ping) {
+		u32 val32;
+
+		/* Clear the OS_POLICY bits to indicate that the
+		 * kernel booted fine. */
+		val32 = inl(TCO1_CNT(p));
+		val32 &= ~TCO1_CNT_OS_POLICY_MASK;
+		outl(val32, TCO1_CNT(p));
+
+		first_ping = false;
+	}
+
+	/* Not sure if all the barriers are needed... */
+	wmb();
+	outw(TCO_TVAL_RELOAD, TCO_RLD(p));
+	wmb();
+
+	atomic_set(&lock, 0);
+	wmb();
+
+	return 0;
+}
+
 static int iTCO_wdt_ping(struct watchdog_device *wd_dev)
 {
 	struct iTCO_wdt_private *p = watchdog_get_drvdata(wd_dev);
+	unsigned int time_left = 0;
 
 	spin_lock(&p->io_lock);
 
-	/* Reload the timer by writing to the TCO Timer Counter register */
-	if (p->iTCO_version >= 2) {
-		outw(0x01, TCO_RLD(p));
+	if (p->iTCO_version >= 3) {
+		/* read the time left */
+		time_left = inw(TCO_RLD(p));
+		/* reload the timer */
+		outw(TCO_TVAL_RELOAD, TCO_RLD(p));
+		time_left &= TCO_TVAL_MASK;
+		p->alive_time +=
+				(wd_dev->timeout - ticks_to_seconds(p, time_left));
+		if(first_ping_by_wd_daemon) {
+			u32 val32;
+			/* Clear the OS_POLICY bits to indicate that the 
+			 * kernel booted fine. */
+			val32 = inl(TCO1_CNT(p));
+			val32 &= ~TCO1_CNT_OS_POLICY_MASK;
+			outl(val32, TCO1_CNT(p));
+			first_ping_by_wd_daemon = 0;
+		}
+	} else if (p->iTCO_version == 2) {
+		/* Reload the timer by writing to the TCO
+				Timer Counter register */
+		outw(TCO_TVAL_RELOAD, TCO_RLD(p));
 	} else if (p->iTCO_version == 1) {
 		/* Reset the timeout status bit so that the timer
 		 * needs to count down twice again before rebooting */
 		outw(0x0008, TCO1_STS(p));	/* write 1 to clear bit */
 
-		outb(0x01, TCO_RLD(p));
+		outb(TCO_TVAL_RELOAD, TCO_RLD(p));
 	}
 
 	spin_unlock(&p->io_lock);
@@ -457,6 +524,50 @@ static bool iTCO_wdt_set_running(struct iTCO_wdt_private *p)
 	return false;
 }
 
+static long iTCO_wdt_ioctl(struct watchdog_device *wd_dev, unsigned int cmd,
+				unsigned long arg)
+{
+	struct iTCO_wdt_private *p = watchdog_get_drvdata(wd_dev);
+	int ret = -ENOIOCTLCMD;
+	unsigned int time_left = 0;
+	unsigned long total_time_alive = 0;
+
+	switch (cmd) {
+	case WDIOC_GETALIVETIME: /* Get the total alive duration */
+		if (p->iTCO_version >= 3) {
+			spin_lock(&p->io_lock);
+			/* read the time left */
+			time_left = inw(TCO_RLD(p));
+			time_left &= TCO_TVAL_MASK;
+			total_time_alive = p->alive_time +
+				(wd_dev->timeout - ticks_to_seconds(p, time_left));
+			spin_unlock(&p->io_lock);
+			ret = put_user(total_time_alive,
+						(unsigned long __user *)arg);
+		}
+	break;
+	case WDIOC_PINGGETALIVETIME:
+		/* Ping the WD and get the total alive duration */
+		if (p->iTCO_version >= 3) {
+			spin_lock(&p->io_lock);
+			/* read the time left */
+			time_left = inw(TCO_RLD(p));
+			/* reload the timer */
+			outw(TCO_TVAL_RELOAD, TCO_RLD(p));
+			time_left &= TCO_TVAL_MASK;
+			total_time_alive = p->alive_time +
+				(wd_dev->timeout - ticks_to_seconds(p, time_left));
+			p->alive_time = total_time_alive;
+			spin_unlock(&p->io_lock);
+			ret = put_user(total_time_alive,
+						(unsigned long __user *)arg);
+		}
+	break;
+	}
+
+	return ret;
+}
+
 /*
  *	Kernel Interfaces
  */
@@ -474,8 +585,10 @@ static const struct watchdog_ops iTCO_wdt_ops = {
 	.start =		iTCO_wdt_start,
 	.stop =			iTCO_wdt_stop,
 	.ping =			iTCO_wdt_ping,
-	.set_timeout =		iTCO_wdt_set_timeout,
-	.get_timeleft =		iTCO_wdt_get_timeleft,
+	.avm_hw_ping =  iTCO_wdt_hw_ping,
+	.set_timeout =	iTCO_wdt_set_timeout,
+	.get_timeleft =	iTCO_wdt_get_timeleft,
+	.ioctl =		iTCO_wdt_ioctl,
 };
 
 /*
@@ -487,11 +600,14 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct itco_wdt_platform_data *pdata = dev_get_platdata(dev);
 	struct iTCO_wdt_private *p;
-	unsigned long val32;
+	u32 val32;
 	int ret;
 
 	if (!pdata)
 		return -ENODEV;
+
+	/* AVM: In .avm_hw_ping, we're currently supporting version 3 only. */
+	BUG_ON(pdata->version != 3);
 
 	p = devm_kzalloc(dev, sizeof(*p), GFP_KERNEL);
 	if (!p)
@@ -512,17 +628,19 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 		if (!devm_request_region(dev, p->smi_res->start,
 					 resource_size(p->smi_res),
 					 pdev->name)) {
-			pr_err("I/O address 0x%04llx already in use, device disabled\n",
+			dev_err(dev, "I/O address 0x%04llx already in use, device disabled\n",
 			       (u64)SMI_EN(p));
 			return -EBUSY;
 		}
 	} else if (iTCO_vendorsupport ||
 		   turn_SMI_watchdog_clear_off >= p->iTCO_version) {
-		pr_err("SMI I/O resource is missing\n");
+		dev_err(dev, "SMI I/O resource is missing\n");
 		return -ENODEV;
 	}
 
 	iTCO_wdt_no_reboot_bit_setup(p, pdev, pdata);
+
+	p->alive_time = 0;
 
 	/*
 	 * Get the Memory-Mapped GCS or PMC register, we need it for the
@@ -541,7 +659,7 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 	/* Check chipset's NO_REBOOT bit */
 	if (p->update_no_reboot_bit(p->no_reboot_priv, false) &&
 	    iTCO_vendor_check_noreboot_on()) {
-		pr_info("unable to reset NO_REBOOT flag, device disabled by hardware/BIOS\n");
+		dev_info(dev, "unable to reset NO_REBOOT flag, device disabled by hardware/BIOS\n");
 		return -ENODEV;	/* Cannot reset NO_REBOOT bit */
 	}
 
@@ -558,12 +676,12 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 	if (!devm_request_region(dev, p->tco_res->start,
 				 resource_size(p->tco_res),
 				 pdev->name)) {
-		pr_err("I/O address 0x%04llx already in use, device disabled\n",
+		dev_err(dev, "I/O address 0x%04llx already in use, device disabled\n",
 		       (u64)TCOBASE(p));
 		return -EBUSY;
 	}
 
-	pr_info("Found a %s TCO device (Version=%d, TCOBASE=0x%04llx)\n",
+	dev_info(dev, "Found a %s TCO device (Version=%d, TCOBASE=0x%04llx)\n",
 		pdata->name, pdata->version, (u64)TCOBASE(p));
 
 	/* Clear out the (probably old) status */
@@ -573,6 +691,7 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 	case 4:
 		outw(0x0008, TCO1_STS(p)); /* Clear the Time Out Status bit */
 		outw(0x0002, TCO2_STS(p)); /* Clear SECOND_TO_STS bit */
+		outw(0x0004, TCO2_STS(p)); /* Clear BOOT_STS bit */
 		break;
 	case 3:
 		outl(0x20008, TCO1_STS(p));
@@ -586,7 +705,7 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 		break;
 	}
 
-	p->wddev.info =	&ident,
+	p->wddev.info = &ident,
 	p->wddev.ops = &iTCO_wdt_ops,
 	p->wddev.bootstatus = 0;
 	p->wddev.timeout = WATCHDOG_TIMEOUT;
@@ -607,8 +726,12 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 	/* Check that the heartbeat value is within it's range;
 	   if not reset to the default */
 	if (iTCO_wdt_set_timeout(&p->wddev, heartbeat)) {
-		iTCO_wdt_set_timeout(&p->wddev, WATCHDOG_TIMEOUT);
-		pr_info("timeout value out of range, using %d\n",
+		ret = iTCO_wdt_set_timeout(&p->wddev, WATCHDOG_TIMEOUT);
+		if (ret != 0) {
+			dev_err(dev, "Failed to set watchdog timeout (%d)\n", WATCHDOG_TIMEOUT);
+			return ret;
+		}
+		dev_info(dev, "timeout value out of range, using %d\n",
 			WATCHDOG_TIMEOUT);
 	}
 
@@ -616,11 +739,14 @@ static int iTCO_wdt_probe(struct platform_device *pdev)
 	watchdog_stop_on_unregister(&p->wddev);
 	ret = devm_watchdog_register_device(dev, &p->wddev);
 	if (ret != 0) {
-		pr_err("cannot register watchdog device (err=%d)\n", ret);
+		dev_err(dev, "cannot register watchdog device (err=%d)\n", ret);
 		return ret;
 	}
 
-	pr_info("initialized. heartbeat=%d sec (nowayout=%d)\n",
+	smp_mb__before_atomic();
+	atomic_inc(&itco_ready);
+
+	dev_info(dev, "initialized. heartbeat=%d sec (nowayout=%d)\n",
 		heartbeat, nowayout);
 
 	return 0;
@@ -684,21 +810,7 @@ static struct platform_driver iTCO_wdt_driver = {
 	},
 };
 
-static int __init iTCO_wdt_init_module(void)
-{
-	pr_info("Intel TCO WatchDog Timer Driver v%s\n", DRV_VERSION);
-
-	return platform_driver_register(&iTCO_wdt_driver);
-}
-
-static void __exit iTCO_wdt_cleanup_module(void)
-{
-	platform_driver_unregister(&iTCO_wdt_driver);
-	pr_info("Watchdog Module Unloaded\n");
-}
-
-module_init(iTCO_wdt_init_module);
-module_exit(iTCO_wdt_cleanup_module);
+module_platform_driver(iTCO_wdt_driver);
 
 MODULE_AUTHOR("Wim Van Sebroeck <wim@iguana.be>");
 MODULE_DESCRIPTION("Intel TCO WatchDog Timer Driver");

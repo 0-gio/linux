@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
+
+# Includes Intel Corporation's changes/modifications dated: 2014.
+# Changed/modified portions - Copyright © 2014, Intel Corporation.
+
 #
 # IP netfilter configuration
 #
@@ -76,12 +80,18 @@ config NF_DUP_IPV4
 config NF_LOG_ARP
 	tristate "ARP packet logging"
 	default m if NETFILTER_ADVANCED=n
-	select NF_LOG_COMMON
+	select NF_LOG_SYSLOG
+	help
+	This is a backwards-compat option for the user's convenience
+	(e.g. when running oldconfig). It selects CONFIG_NF_LOG_SYSLOG.
 
 config NF_LOG_IPV4
 	tristate "IPv4 packet logging"
 	default m if NETFILTER_ADVANCED=n
-	select NF_LOG_COMMON
+	select NF_LOG_SYSLOG
+	help
+	This is a backwards-compat option for the user's convenience
+	(e.g. when running oldconfig). It selects CONFIG_NF_LOG_SYSLOG.
 
 config NF_REJECT_IPV4
 	tristate "IPv4 packet rejection"
@@ -206,6 +216,14 @@ config IP_NF_TARGET_SYNPROXY
 	  during SYN-flood attacks.
 
 	  To compile it as a module, choose M here. If unsure, say N.
+
+config IP_NF_TARGET_TRIGGER
+	tristate "TRIGGER target support"
+	depends on INTEL_NF_TRIGGER_SUPPORT
+	default m if NETFILTER_ADVANCED=n
+	help
+	  Implemenets  port trigger action which occur on any matching packet.
+	  To compile it as a module, choose M here.  If unsure, say N.
 
 # NAT + specific targets: nf_conntrack
 config IP_NF_NAT

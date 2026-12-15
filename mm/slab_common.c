@@ -12,12 +12,14 @@
 #include <linux/memory.h>
 #include <linux/cache.h>
 #include <linux/compiler.h>
+#include <linux/kfence.h>
 #include <linux/module.h>
 #include <linux/cpu.h>
 #include <linux/uaccess.h>
 #include <linux/seq_file.h>
 #include <linux/proc_fs.h>
 #include <linux/debugfs.h>
+#include <linux/kasan.h>
 #include <asm/cacheflush.h>
 #include <asm/tlbflush.h>
 #include <asm/page.h>
@@ -26,11 +28,17 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/kmem.h>
 
-#include <avm/enh/semi_seq.h>
-
 #include "internal.h"
 
 #include "slab.h"
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+#include <linux/proc_fs.h>
+#include <linux/sizes.h>
+#include <avm/sammel/simple_proc.h>
+
+static unsigned int flag_debug_slab_avm_lite;
+static void show_debug_slab_avm_lite(void);
+#endif
 
 enum slab_state slab_state;
 LIST_HEAD(slab_caches);
@@ -55,7 +63,7 @@ static DECLARE_WORK(slab_caches_to_rcu_destroy_work,
  */
 #define SLAB_NEVER_MERGE (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER | \
 		SLAB_TRACE | SLAB_TYPESAFE_BY_RCU | SLAB_NOLEAKTRACE | \
-		SLAB_FAILSLAB | SLAB_KASAN)
+		SLAB_FAILSLAB | kasan_never_merge())
 
 #define SLAB_MERGE_SAME (SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | \
 			 SLAB_CACHE_DMA32 | SLAB_ACCOUNT)
@@ -71,11 +79,19 @@ static int __init setup_slab_nomerge(char *str)
 	return 1;
 }
 
+static int __init setup_slab_merge(char *str)
+{
+	slab_nomerge = false;
+	return 1;
+}
+
 #ifdef CONFIG_SLUB
 __setup_param("slub_nomerge", slub_nomerge, setup_slab_nomerge, 0);
+__setup_param("slub_merge", slub_merge, setup_slab_merge, 0);
 #endif
 
 __setup("slab_nomerge", setup_slab_nomerge);
+__setup("slab_merge", setup_slab_merge);
 
 /*
  * Determine the size of a slab object
@@ -309,8 +325,19 @@ kmem_cache_create_usercopy(const char *name,
 	const char *cache_name;
 	int err;
 
-	get_online_cpus();
-	get_online_mems();
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+	flags |= flag_debug_slab_avm_lite;
+#endif
+
+#ifdef CONFIG_SLUB_DEBUG
+	/*
+	 * If no slub_debug was enabled globally, the static key is not yet
+	 * enabled by setup_slub_debug(). Enable it if the cache is being
+	 * created with any of the debugging flags passed explicitly.
+	 */
+	if (flags & SLAB_DEBUG_FLAGS)
+		static_branch_enable(&slub_debug_enabled);
+#endif
 
 	mutex_lock(&slab_mutex);
 
@@ -360,16 +387,13 @@ kmem_cache_create_usercopy(const char *name,
 out_unlock:
 	mutex_unlock(&slab_mutex);
 
-	put_online_mems();
-	put_online_cpus();
-
 	if (err) {
 		if (flags & SLAB_PANIC)
-			panic("kmem_cache_create: Failed to create slab '%s'. Error %d\n",
-				name, err);
+			panic("%s: Failed to create slab '%s'. Error %d\n",
+				__func__, name, err);
 		else {
-			pr_warn("kmem_cache_create(%s) failed with error %d\n",
-				name, err);
+			pr_warn("%s(%s) failed with error %d\n",
+				__func__, name, err);
 			dump_stack();
 		}
 		return NULL;
@@ -436,6 +460,8 @@ static void slab_caches_to_rcu_destroy_workfn(struct work_struct *work)
 	rcu_barrier();
 
 	list_for_each_entry_safe(s, s2, &to_destroy, list) {
+		debugfs_slab_release(s);
+		kfence_shutdown_cache(s);
 #ifdef SLAB_SUPPORTS_SYSFS
 		sysfs_slab_release(s);
 #else
@@ -461,6 +487,8 @@ static int shutdown_cache(struct kmem_cache *s)
 		list_add_tail(&s->list, &slab_caches_to_rcu_destroy);
 		schedule_work(&slab_caches_to_rcu_destroy_work);
 	} else {
+		kfence_shutdown_cache(s);
+		debugfs_slab_release(s);
 #ifdef SLAB_SUPPORTS_SYSFS
 		sysfs_slab_unlink(s);
 		sysfs_slab_release(s);
@@ -486,9 +514,7 @@ void kmem_cache_destroy(struct kmem_cache *s)
 	if (unlikely(!s))
 		return;
 
-	get_online_cpus();
-	get_online_mems();
-
+	cpus_read_lock();
 	mutex_lock(&slab_mutex);
 
 	s->refcount--;
@@ -497,15 +523,13 @@ void kmem_cache_destroy(struct kmem_cache *s)
 
 	err = shutdown_cache(s);
 	if (err) {
-		pr_err("kmem_cache_destroy %s: Slab cache still has objects\n",
-		       s->name);
+		pr_err("%s %s: Slab cache still has objects\n",
+		       __func__, s->name);
 		dump_stack();
 	}
 out_unlock:
 	mutex_unlock(&slab_mutex);
-
-	put_online_mems();
-	put_online_cpus();
+	cpus_read_unlock();
 }
 EXPORT_SYMBOL(kmem_cache_destroy);
 
@@ -522,12 +546,10 @@ int kmem_cache_shrink(struct kmem_cache *cachep)
 {
 	int ret;
 
-	get_online_cpus();
-	get_online_mems();
+
 	kasan_cache_shrink(cachep);
 	ret = __kmem_cache_shrink(cachep);
-	put_online_mems();
-	put_online_cpus();
+
 	return ret;
 }
 EXPORT_SYMBOL(kmem_cache_shrink);
@@ -536,6 +558,104 @@ bool slab_is_available(void)
 {
 	return slab_state >= UP;
 }
+
+#ifdef CONFIG_PRINTK
+/**
+ * kmem_valid_obj - does the pointer reference a valid slab object?
+ * @object: pointer to query.
+ *
+ * Return: %true if the pointer is to a not-yet-freed object from
+ * kmalloc() or kmem_cache_alloc(), either %true or %false if the pointer
+ * is to an already-freed object, and %false otherwise.
+ */
+bool kmem_valid_obj(void *object)
+{
+	struct page *page;
+
+	/* Some arches consider ZERO_SIZE_PTR to be a valid address. */
+	if (object < (void *)PAGE_SIZE || !virt_addr_valid(object))
+		return false;
+	page = virt_to_head_page(object);
+	return PageSlab(page);
+}
+EXPORT_SYMBOL_GPL(kmem_valid_obj);
+
+static void kmem_obj_info(struct kmem_obj_info *kpp, void *object, struct page *page)
+{
+	if (__kfence_obj_info(kpp, object, page))
+		return;
+	__kmem_obj_info(kpp, object, page);
+}
+
+/**
+ * kmem_dump_obj - Print available slab provenance information
+ * @object: slab object for which to find provenance information.
+ *
+ * This function uses pr_cont(), so that the caller is expected to have
+ * printed out whatever preamble is appropriate.  The provenance information
+ * depends on the type of object and on how much debugging is enabled.
+ * For a slab-cache object, the fact that it is a slab object is printed,
+ * and, if available, the slab name, return address, and stack trace from
+ * the allocation and last free path of that object.
+ *
+ * This function will splat if passed a pointer to a non-slab object.
+ * If you are not sure what type of object you have, you should instead
+ * use mem_dump_obj().
+ */
+void kmem_dump_obj(void *object)
+{
+	char *cp = IS_ENABLED(CONFIG_MMU) ? "" : "/vmalloc";
+	int i;
+	struct page *page;
+	unsigned long ptroffset;
+	struct kmem_obj_info kp = { };
+
+	if (WARN_ON_ONCE(!virt_addr_valid(object)))
+		return;
+	page = virt_to_head_page(object);
+	if (WARN_ON_ONCE(!PageSlab(page))) {
+		pr_cont(" non-slab memory.\n");
+		return;
+	}
+	kmem_obj_info(&kp, object, page);
+	if (kp.kp_slab_cache)
+		pr_cont(" slab%s %s", cp, kp.kp_slab_cache->name);
+	else
+		pr_cont(" slab%s", cp);
+	if (is_kfence_address(object))
+		pr_cont(" (kfence)");
+	if (kp.kp_objp)
+		pr_cont(" start %px", kp.kp_objp);
+	if (kp.kp_data_offset)
+		pr_cont(" data offset %lu", kp.kp_data_offset);
+	if (kp.kp_objp) {
+		ptroffset = ((char *)object - (char *)kp.kp_objp) - kp.kp_data_offset;
+		pr_cont(" pointer offset %lu", ptroffset);
+	}
+	if (kp.kp_slab_cache && kp.kp_slab_cache->usersize)
+		pr_cont(" size %u", kp.kp_slab_cache->usersize);
+	if (kp.kp_ret)
+		pr_cont(" allocated at %pS\n", kp.kp_ret);
+	else
+		pr_cont("\n");
+	for (i = 0; i < ARRAY_SIZE(kp.kp_stack); i++) {
+		if (!kp.kp_stack[i])
+			break;
+		pr_info("    %pS\n", kp.kp_stack[i]);
+	}
+
+	if (kp.kp_free_stack[0])
+		pr_cont(" Free path:\n");
+
+	for (i = 0; i < ARRAY_SIZE(kp.kp_free_stack); i++) {
+		if (!kp.kp_free_stack[i])
+			break;
+		pr_info("    %pS\n", kp.kp_free_stack[i]);
+	}
+
+}
+EXPORT_SYMBOL_GPL(kmem_dump_obj);
+#endif
 
 #ifndef CONFIG_SLOB
 /* Create a cache during boot when no slab services are available yet */
@@ -579,6 +699,7 @@ struct kmem_cache *__init create_kmalloc_cache(const char *name,
 		panic("Out of memory when creating slab %s\n", name);
 
 	create_boot_cache(s, name, size, flags, useroffset, usersize);
+	kasan_cache_create_kmalloc(s);
 	list_add(&s->list, &slab_caches);
 	s->refcount = 1;
 	return s;
@@ -649,27 +770,51 @@ struct kmem_cache *kmalloc_slab(size_t size, gfp_t flags)
 	return kmalloc_caches[kmalloc_type(flags)][index];
 }
 
+size_t kmalloc_size_roundup(size_t size)
+{
+	struct kmem_cache *c;
+
+	/* Short-circuit the 0 size case. */
+	if (unlikely(size == 0))
+		return 0;
+	/* Short-circuit saturated "too-large" case. */
+	if (unlikely(size == SIZE_MAX))
+		return SIZE_MAX;
+	/* Above the smaller buckets, size is a multiple of page size. */
+	if (size > KMALLOC_MAX_CACHE_SIZE)
+		return PAGE_SIZE << get_order(size);
+
+	/* The flags don't matter since size_index is common to all. */
+	c = kmalloc_slab(size, GFP_KERNEL);
+	return c ? c->object_size : 0;
+}
+EXPORT_SYMBOL(kmalloc_size_roundup);
+
 #ifdef CONFIG_ZONE_DMA
-#define INIT_KMALLOC_INFO(__size, __short_size)			\
-{								\
-	.name[KMALLOC_NORMAL]  = "kmalloc-" #__short_size,	\
-	.name[KMALLOC_RECLAIM] = "kmalloc-rcl-" #__short_size,	\
-	.name[KMALLOC_DMA]     = "dma-kmalloc-" #__short_size,	\
-	.size = __size,						\
-}
+#define KMALLOC_DMA_NAME(sz)	.name[KMALLOC_DMA] = "dma-kmalloc-" #sz,
 #else
+#define KMALLOC_DMA_NAME(sz)
+#endif
+
+#ifdef CONFIG_MEMCG_KMEM
+#define KMALLOC_CGROUP_NAME(sz)	.name[KMALLOC_CGROUP] = "kmalloc-cg-" #sz,
+#else
+#define KMALLOC_CGROUP_NAME(sz)
+#endif
+
 #define INIT_KMALLOC_INFO(__size, __short_size)			\
 {								\
 	.name[KMALLOC_NORMAL]  = "kmalloc-" #__short_size,	\
 	.name[KMALLOC_RECLAIM] = "kmalloc-rcl-" #__short_size,	\
+	KMALLOC_CGROUP_NAME(__short_size)			\
+	KMALLOC_DMA_NAME(__short_size)				\
 	.size = __size,						\
 }
-#endif
 
 /*
  * kmalloc_info[] is to make slub_debug=,kmalloc-xx option work at boot time.
- * kmalloc_index() supports up to 2^26=64MB, so the final entry of the table is
- * kmalloc-67108864.
+ * kmalloc_index() supports up to 2^25=32MB, so the final entry of the table is
+ * kmalloc-32M.
  */
 const struct kmalloc_info_struct kmalloc_info[] __initconst = {
 	INIT_KMALLOC_INFO(0, 0),
@@ -697,8 +842,7 @@ const struct kmalloc_info_struct kmalloc_info[] __initconst = {
 	INIT_KMALLOC_INFO(4194304, 4M),
 	INIT_KMALLOC_INFO(8388608, 8M),
 	INIT_KMALLOC_INFO(16777216, 16M),
-	INIT_KMALLOC_INFO(33554432, 32M),
-	INIT_KMALLOC_INFO(67108864, 64M)
+	INIT_KMALLOC_INFO(33554432, 32M)
 };
 
 /*
@@ -751,13 +895,27 @@ void __init setup_kmalloc_cache_index_table(void)
 static void __init
 new_kmalloc_cache(int idx, enum kmalloc_cache_type type, slab_flags_t flags)
 {
-	if (type == KMALLOC_RECLAIM)
+	if (type == KMALLOC_RECLAIM) {
 		flags |= SLAB_RECLAIM_ACCOUNT;
+	} else if (IS_ENABLED(CONFIG_MEMCG_KMEM) && (type == KMALLOC_CGROUP)) {
+		if (cgroup_memory_nokmem) {
+			kmalloc_caches[type][idx] = kmalloc_caches[KMALLOC_NORMAL][idx];
+			return;
+		}
+		flags |= SLAB_ACCOUNT;
+	}
 
 	kmalloc_caches[type][idx] = create_kmalloc_cache(
 					kmalloc_info[idx].name[type],
 					kmalloc_info[idx].size, flags, 0,
 					kmalloc_info[idx].size);
+
+	/*
+	 * If CONFIG_MEMCG_KMEM is enabled, disable cache merging for
+	 * KMALLOC_NORMAL caches.
+	 */
+	if (IS_ENABLED(CONFIG_MEMCG_KMEM) && (type == KMALLOC_NORMAL))
+		kmalloc_caches[type][idx]->refcount = -1;
 }
 
 /*
@@ -770,6 +928,9 @@ void __init create_kmalloc_caches(slab_flags_t flags)
 	int i;
 	enum kmalloc_cache_type type;
 
+	/*
+	 * Including KMALLOC_CGROUP if CONFIG_MEMCG_KMEM defined
+	 */
 	for (type = KMALLOC_NORMAL; type <= KMALLOC_RECLAIM; type++) {
 		for (i = KMALLOC_SHIFT_LOW; i <= KMALLOC_SHIFT_HIGH; i++) {
 			if (!kmalloc_caches[type][i])
@@ -979,7 +1140,7 @@ static int slab_show(struct seq_file *m, void *p)
 
 void dump_unreclaimable_slab(void)
 {
-	struct kmem_cache *s, *s2;
+	struct kmem_cache *s;
 	struct slabinfo sinfo;
 
 	/*
@@ -994,17 +1155,26 @@ void dump_unreclaimable_slab(void)
 		return;
 	}
 
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	pr_warn("Unreclaimable slab info:\n");
+	pr_warn("Name                      Used          Total\n");
+#else
 	pr_info("Unreclaimable slab info:\n");
 	pr_info("Name                      Used          Total\n");
+#endif
 
-	list_for_each_entry_safe(s, s2, &slab_caches, list) {
+	list_for_each_entry(s, &slab_caches, list) {
 		if (s->flags & SLAB_RECLAIM_ACCOUNT)
 			continue;
 
 		get_slabinfo(s, &sinfo);
 
 		if (sinfo.num_objs > 0)
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+			pr_warn("%-17s %10luKB %10luKB\n", s->name,
+#else
 			pr_info("%-17s %10luKB %10luKB\n", s->name,
+#endif
 				(sinfo.active_objs * s->size) / 1024,
 				(sinfo.num_objs * s->size) / 1024);
 	}
@@ -1063,7 +1233,226 @@ static int __init slab_proc_init(void)
 }
 module_init(slab_proc_init);
 
+#if defined(CONFIG_AVM_ENHANCED)
+#define SKIP_SPACES(p)	  while((*p == ' ') || (*p == '\t')) p++
+#define SKIP_NONSPACES(p) while(*p && (*p != ' ') && (*p != '\t')) p++
+/*--------------------------------------------------------------------------------*\
+ * kernel-printk-show for slabinfo
+ * any context allowed
+\*--------------------------------------------------------------------------------*/
+void show_slab(void) {
+	unsigned int active_objs;
+	char *ptxt;
+	void *p;
+	loff_t pos;
+	char buf[512 + 1];
+	struct seq_file seq;
+
+	memset(&seq, 0, sizeof(seq));
+	seq.size = sizeof(buf) - 1;
+	seq.buf  = buf;
+	pos = 0;
+
+	if (!mutex_trylock(&slab_mutex)) {
+		return;
+	}
+	print_slabinfo_header(&seq);
+	p = seq_list_start(&slab_caches, pos);
+
+	seq.buf[seq.count] = 0;
+	printk(KERN_ERR"%s", seq.buf), seq.count = 0;
+	for(;;) {
+		struct kmem_cache *s;
+		if (!p || IS_ERR(p)) {
+			break;
+		}
+		s = list_entry(p, struct kmem_cache, list);
+		cache_show(s, &seq);
+		seq.buf[seq.count] = 0;
+		/*--- only if active_objs exist: ---*/
+		ptxt = seq.buf;
+		SKIP_NONSPACES(ptxt);
+		SKIP_SPACES(ptxt);
+		sscanf(ptxt, "%u", &active_objs);
+		if(active_objs) {
+			printk(KERN_CONT"%s", seq.buf);
+		}
+		seq.count = 0;
+		p = seq_list_next(p, &slab_caches, &pos);
+	}
+	mutex_unlock(&slab_mutex);
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+	show_debug_slab_avm_lite();
+#endif
+}
+#endif /* CONFIG_AVM_ENHANCED */
 #endif /* CONFIG_SLAB || CONFIG_SLUB_DEBUG */
+
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+/**
+ */
+static char *human_time(char *buf, int len, unsigned long secs) {
+	unsigned long seconds, minutes, hours;
+
+	seconds = secs % 60; secs /= 60;
+	minutes = secs % 60; secs /= 60; 
+	hours	= secs % 24;
+	if(hours) {
+		snprintf(buf, len, "%lu h %2lu min %2lu s", hours, minutes, seconds);
+	} else if(minutes) {
+		snprintf(buf, len, "%2lu min %2lu s", minutes, seconds);
+	} else {
+		snprintf(buf, len, "%2lu s", seconds);
+	}
+	return buf;
+}
+
+/**
+ * @brief show memory-usage-caller for cachepool
+ * @param cachep cachepool
+ * @param m seq-pointer
+ * @param threshsize only cache-pool-memory-usage greater this 
+ * return void
+ */
+#define local_print(seq, args ...) if(seq) { seq_printf(seq, args); } else { pr_err(args); }
+static void get_slab_toplist(struct kmem_cache *cachep, struct seq_file *m, unsigned long threshsize) {
+	struct _slab_avm_enh_toplist toplist;
+	unsigned int i;
+	char tmp[128];
+	
+	debug_slab_avm_lite_toplist(&toplist, cachep, 0);
+	if((toplist.sum_count == 0) || ((toplist.sum_count * cachep->object_size) < threshsize)) {
+		return;
+	}
+	for(i = 0; i < ARRAY_SIZE(toplist.entry); i++) {
+		struct _slab_avm_top_entry *p = &toplist.entry[i];
+		unsigned long long avg = p->sum_time;
+		if((i == 0) || (p->count * cachep->object_size) > threshsize / 4) {
+			if(i == 0) {
+				local_print(m, "%s: %5lu KiB\n", cachep->name, (cachep->object_size * toplist.sum_count) >> 10);
+			}
+			do_div(avg, (p->count * HZ));
+			local_print(m, " \t%6u entries (%5u KiB - avg-time %s) %pS\n", p->count, 
+															 (cachep->object_size * p->count) >> 10, 
+															 human_time(tmp, sizeof(tmp), (unsigned long)avg),
+															 (void *)p->caller);
+		} else {
+			break;
+		}
+	}
+	if(toplist.ignored) {
+		if(i) {
+			local_print(m, "... but %d callers ignored (too much different callers)\n", toplist.ignored);
+		}
+	}
+}
+static unsigned int thresh_allocsize = SZ_1M;
+
+/**
+ * @brief switch on avm-specific  memory-usage-feature
+ * (the original linux-code switched off if aligment > 8)
+ * @param on 0/1
+ * @return void
+ */
+void slab_debug_avm_lite_on(unsigned int on) {
+	struct kmem_cache *cachep = NULL;
+
+	flag_debug_slab_avm_lite = on ? SLAB_STORE_USER_AND_TIME : 0; /*--- trace on/off for future pools ---*/
+	list_for_each_entry(cachep, &slab_caches, list) {
+		if(on)  {
+			/*--- pr_err("%s: %s trace on\n", __func__, cachep->name); ---*/
+			cachep->flags |= SLAB_STORE_USER_AND_TIME;
+		} else {
+			/*--- pr_err("%s: %s trace off\n", __func__, cachep->name); ---*/
+			cachep->flags &= ~SLAB_STORE_USER_AND_TIME;
+		}
+	}
+}
+/**
+ * @brief show all memory-usage-caller
+ * @param m seq-pointer
+ * @param threshsize only cachep greater this 
+ * return void
+ */
+static void proc_show_debug_slab_avm_lite(struct seq_file *m, unsigned long threshsize) {
+	struct kmem_cache *cachep = NULL;
+	struct slabinfo sinfo;
+
+	list_for_each_entry(cachep, &slab_caches, list) {
+		memset(&sinfo, 0, sizeof(sinfo));
+		get_slabinfo(cachep, &sinfo);
+		memcg_accumulate_slabinfo(cachep, &sinfo);
+		if(sinfo.active_objs * cachep->object_size >= threshsize) {
+			get_slab_toplist(cachep, m, threshsize);
+		}
+	}
+}
+/**
+ * @brief show all heavy memory-usage-caller
+ * use kernel-printk
+ */
+static void show_debug_slab_avm_lite(void) {
+	if (!mutex_trylock(&slab_mutex)) {
+		return;
+	}
+	proc_show_debug_slab_avm_lite(NULL, thresh_allocsize);
+	mutex_unlock(&slab_mutex);
+}
+/**
+ * @brief show allocator-statistic
+ * @param m seq-pointer
+ * @param priv
+ * return void
+ */
+static void lproc_slab_allocators(struct seq_file *m, void *priv){
+/*--- 	unsigned int threshsize = *((unsigned int *)priv); ---*/
+	mutex_lock(&slab_mutex);
+	proc_show_debug_slab_avm_lite(m, 0);
+	mutex_unlock(&slab_mutex);
+}
+/**
+ */
+static int lproc_slab_allocator_on(char *txt, void *priv) {
+
+    SKIP_SPACES(txt);
+	if(strstr(txt, "on")) {
+		pr_err("slab_allocator: trace on\n");
+		slab_debug_avm_lite_on(1);
+	} else if(strstr(txt, "off")) {
+		pr_err("slab_allocator: trace off\n");
+		slab_debug_avm_lite_on(0);
+	} else if(strstr(txt, "thresh")) {
+		txt += sizeof("thresh") - 1;
+		SKIP_SPACES(txt);
+		sscanf(txt, "%d", &thresh_allocsize);
+		pr_err("slab_allocator: new thresh_allocsize=%u\n", thresh_allocsize);
+	} else {
+		pr_err("slab_allocator - invalid param: use on, off, thresh <size> (only oom)\n");
+	}
+    return 0;
+}
+/**
+ * @brief delayed slab_allocator-trace on timer-context
+ */
+static void slab_allocator_on(unsigned long data){
+	pr_err("start slab_allocator-trace now  (use cat /proc/slab_allocators)\n");
+	slab_debug_avm_lite_on(1);
+}
+/**
+ */
+static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
+/**
+ * @brief install /proc/slab_allocators
+ * return 0 
+ */
+int __init avm_proc_debug_slab_avm_lite_init(void) {
+/*--- 	pr_err("%s()\n", __func__); ---*/
+	mod_timer(&slab_allocator_timer, jiffies + 45 * HZ);
+    add_simple_proc_file( "slab_allocators", lproc_slab_allocator_on, lproc_slab_allocators, &thresh_allocsize);
+	return 0;
+}
+late_initcall(avm_proc_debug_slab_avm_lite_init);
+#endif /* CONFIG_DEBUG_SLAB_AVM_LITE */
 
 static __always_inline void *__do_krealloc(const void *p, size_t new_size,
 					   gfp_t flags)
@@ -1071,8 +1460,15 @@ static __always_inline void *__do_krealloc(const void *p, size_t new_size,
 	void *ret;
 	size_t ks;
 
-	ks = ksize(p);
+	/* Don't use instrumented ksize to allow precise KASAN poisoning. */
+	if (likely(!ZERO_OR_NULL_PTR(p))) {
+		if (!kasan_check_byte(p))
+			return NULL;
+		ks = kfence_ksize(p) ?: __ksize(p);
+	} else
+		ks = 0;
 
+	/* If the object still fits, repoison it precisely. */
 	if (ks >= new_size) {
 		/* Zero out spare memory. */
 		if (want_init_on_alloc(flags)) {
@@ -1086,8 +1482,12 @@ static __always_inline void *__do_krealloc(const void *p, size_t new_size,
 	}
 
 	ret = kmalloc_track_caller(new_size, flags);
-	if (ret && p)
-		memcpy(ret, p, ks);
+	if (ret && p) {
+		/* Disable KASAN checks as the object's redzone is accessed. */
+		kasan_disable_current();
+		memcpy(ret, kasan_reset_tag(p), ks);
+		kasan_enable_current();
+	}
 
 	return ret;
 }
@@ -1099,9 +1499,9 @@ static __always_inline void *__do_krealloc(const void *p, size_t new_size,
  * @flags: the type of memory to allocate.
  *
  * The contents of the object pointed to are preserved up to the
- * lesser of the new and old sizes.  If @p is %NULL, krealloc()
- * behaves exactly like kmalloc().  If @new_size is 0 and @p is not a
- * %NULL pointer, the object pointed to is freed.
+ * lesser of the new and old sizes (__GFP_ZERO flag is effectively ignored).
+ * If @p is %NULL, krealloc() behaves exactly like kmalloc().  If @new_size
+ * is 0 and @p is not a %NULL pointer, the object pointed to is freed.
  *
  * Return: pointer to the allocated memory or %NULL in case of error
  */
@@ -1145,46 +1545,34 @@ void kfree_sensitive(const void *p)
 }
 EXPORT_SYMBOL(kfree_sensitive);
 
-/**
- * ksize - get the actual amount of memory allocated for a given object
- * @objp: Pointer to the object
- *
- * kmalloc may internally round up allocations and return more memory
- * than requested. ksize() can be used to determine the actual amount of
- * memory allocated. The caller may use this additional memory, even though
- * a smaller amount of memory was initially specified with the kmalloc call.
- * The caller must guarantee that objp points to a valid object previously
- * allocated with either kmalloc() or kmem_cache_alloc(). The object
- * must not be freed during the duration of the call.
- *
- * Return: size of the actual memory used by @objp in bytes
- */
 size_t ksize(const void *objp)
 {
 	size_t size;
 
 	/*
-	 * We need to check that the pointed to object is valid, and only then
-	 * unpoison the shadow memory below. We use __kasan_check_read(), to
-	 * generate a more useful report at the time ksize() is called (rather
-	 * than later where behaviour is undefined due to potential
-	 * use-after-free or double-free).
+	 * We need to first check that the pointer to the object is valid, and
+	 * only then unpoison the memory. The report printed from ksize() is
+	 * more useful, then when it's printed later when the behaviour could
+	 * be undefined due to a potential use-after-free or double-free.
 	 *
-	 * If the pointed to memory is invalid we return 0, to avoid users of
+	 * We use kasan_check_byte(), which is supported for the hardware
+	 * tag-based KASAN mode, unlike kasan_check_read/write().
+	 *
+	 * If the pointed to memory is invalid, we return 0 to avoid users of
 	 * ksize() writing to and potentially corrupting the memory region.
 	 *
 	 * We want to perform the check before __ksize(), to avoid potentially
 	 * crashing in __ksize() due to accessing invalid metadata.
 	 */
-	if (unlikely(ZERO_OR_NULL_PTR(objp)) || !__kasan_check_read(objp, 1))
+	if (unlikely(ZERO_OR_NULL_PTR(objp)) || !kasan_check_byte(objp))
 		return 0;
 
-	size = __ksize(objp);
+	size = kfence_ksize(objp) ?: __ksize(objp);
 	/*
 	 * We assume that ksize callers could use whole allocated area,
 	 * so we need to unpoison this area.
 	 */
-	kasan_unpoison_shadow(objp, size);
+	kasan_unpoison_range(objp, size);
 	return size;
 }
 EXPORT_SYMBOL(ksize);
@@ -1204,78 +1592,3 @@ int should_failslab(struct kmem_cache *s, gfp_t gfpflags)
 	return 0;
 }
 ALLOW_ERROR_INJECTION(should_failslab, ERRNO);
-
-unsigned int slab_track_time;
-
-#ifdef CONFIG_SLABINFO
-
-#define SKIP_SPACES(p)	  { while ((*p == ' ') || (*p == '\t')) p++; }
-#define SKIP_NONSPACES(p) { while (*p && (*p != ' ') && (*p != '\t')) p++; }
-
-/**
- * print out /proc/slabinfo per printk
- */
-static void __show_slab(void)
-{
-	unsigned int active_objs;
-	char *ptxt;
-	void *p;
-	loff_t pos;
-	char buf[512 + 1];
-	struct seq_file seq;
-
-	memset(&seq, 0, sizeof(seq));
-	seq.size = sizeof(buf) - 1;
-	seq.buf  = buf;
-	pos = 0;
-
-	print_slabinfo_header(&seq);
-	p = seq_list_start(&slab_caches, pos);
-
-	seq.buf[seq.count] = 0;
-	pr_err("%s", seq.buf), seq.count = 0;
-	for (;;) {
-		struct kmem_cache *s;
-
-		if (!p || IS_ERR(p)) {
-			break;
-		}
-		s = list_entry(p, struct kmem_cache, list);
-		if (is_root_cache(s)) {
-			cache_show(s, &seq);
-			seq.buf[seq.count] = 0;
-			/*--- only if active_objs exist: ---*/
-			ptxt = seq.buf;
-			SKIP_NONSPACES(ptxt);
-			SKIP_SPACES(ptxt);
-			sscanf(ptxt, "%u", &active_objs);
-			if (active_objs) {
-				pr_err("%s", seq.buf);
-			}
-		}
-		seq.count = 0;
-		p = seq_list_next(p, &slab_caches, &pos);
-	}
-}
-#endif /* CONFIG_SLABINFO */
-
-/**
- * @brief show slabinfo and all heavy memory-usage-caller
- * use kernel-printk
- * used in oom-notifier
- */
-void show_slab(void)
-{
-	char buf[256];
-	struct semi_seq sseq;
-	struct seq_file *seq;
-
-	if (!mutex_trylock(&slab_mutex)) {
-		return;
-	}
-	seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
-#ifdef CONFIG_SLABINFO
-	__show_slab();
-#endif /* CONFIG_SLABINFO */
-	mutex_unlock(&slab_mutex);
-}

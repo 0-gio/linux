@@ -129,6 +129,15 @@ static inline int __must_check kstrtos32_from_user(const char __user *s, size_t 
 	return kstrtoint_from_user(s, count, base, res);
 }
 
+/* kstrtox_from_user_strip_whitespaces version */
+
+int __must_check kstrtouint_from_user_strip_whitespaces(const char __user *s, size_t count, unsigned int *res);
+int __must_check kstrtoint_from_user_strip_whitespaces(const char __user *s, size_t count, int *res);
+int __must_check kstrtos32_from_user_strip_whitespaces(const char __user *s, size_t count, s32 *res);
+int __must_check kstrtou32_from_user_strip_whitespaces(const char __user *s, size_t count, u32 *res);
+int __must_check kstrtou16_from_user_strip_whitespaces(const char __user *s, size_t count, u16 *res);
+int __must_check kstrtou8_from_user_strip_whitespaces(const char __user *s, size_t count, u8 *res);
+
 /*
  * Use kstrto<foo> instead.
  *

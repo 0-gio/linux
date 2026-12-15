@@ -33,6 +33,7 @@
 #include <asm/trace/irq_vectors.h>
 #include <asm/kexec.h>
 #include <asm/reboot.h>
+#include <avm/profile/profile.h>
 
 /*
  *	Some notes on x86 processor bugs affecting SMP operation:
@@ -67,7 +68,7 @@
  *	5AP.	symmetric IO mode (normal Linux operation) not affected.
  *		'noapic' mode has vector 0xf filled out properly.
  *	6AP.	'noapic' mode might be affected - fixed in later steppings
- *	7AP.	We do not assume writes to the LVT deassering IRQs
+ *	7AP.	We do not assume writes to the LVT deasserting IRQs
  *	8AP.	We do not enable low power mode (deep sleep) during MP bootup
  *	9AP.	We do not use mixed mode
  *
@@ -204,7 +205,7 @@ static void native_stop_other_cpus(int wait)
 		}
 		/*
 		 * Don't wait longer than 10 ms if the caller didn't
-		 * reqeust it. If wait is true, the machine hangs here if
+		 * request it. If wait is true, the machine hangs here if
 		 * one or more CPUs do not reach shutdown state.
 		 */
 		timeout = USEC_PER_MSEC * 10;
@@ -227,7 +228,9 @@ DEFINE_IDTENTRY_SYSVEC_SIMPLE(sysvec_reschedule_ipi)
 	ack_APIC_irq();
 	trace_reschedule_entry(RESCHEDULE_VECTOR);
 	inc_irq_stat(irq_resched_count);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_reschedule_ipi, 0x101);
 	scheduler_ipi();
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_reschedule_ipi, 0x101);
 	trace_reschedule_exit(RESCHEDULE_VECTOR);
 }
 
@@ -236,7 +239,9 @@ DEFINE_IDTENTRY_SYSVEC(sysvec_call_function)
 	ack_APIC_irq();
 	trace_call_function_entry(CALL_FUNCTION_VECTOR);
 	inc_irq_stat(irq_call_count);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_call_function, 0x102);
 	generic_smp_call_function_interrupt();
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_call_function, 0x102);
 	trace_call_function_exit(CALL_FUNCTION_VECTOR);
 }
 
@@ -245,7 +250,9 @@ DEFINE_IDTENTRY_SYSVEC(sysvec_call_function_single)
 	ack_APIC_irq();
 	trace_call_function_single_entry(CALL_FUNCTION_SINGLE_VECTOR);
 	inc_irq_stat(irq_call_count);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_call_function_single, 0x103);
 	generic_smp_call_function_single_interrupt();
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_call_function_single, 0x103);
 	trace_call_function_single_exit(CALL_FUNCTION_SINGLE_VECTOR);
 }
 

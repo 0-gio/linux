@@ -25,6 +25,8 @@
 #include <net/ip_tunnels.h>
 #include <net/addrconf.h>
 
+#include <avm/pa/avm_pa.h>
+
 static LIST_HEAD(device_list);
 
 static int wg_open(struct net_device *dev)
@@ -153,6 +155,8 @@ static netdev_tx_t wg_xmit(struct sk_buff *skb, struct net_device *dev)
 		goto err_peer;
 	}
 
+	avm_pa_add_local_session(&wg->pa_pid, skb, NULL);
+
 	mtu = skb_valid_dst(skb) ? dst_mtu(skb_dst(skb)) : dev->mtu;
 
 	__skb_queue_head_init(&packets);
@@ -161,7 +165,7 @@ static netdev_tx_t wg_xmit(struct sk_buff *skb, struct net_device *dev)
 	} else {
 		struct sk_buff *segs = skb_gso_segment(skb, 0);
 
-		if (unlikely(IS_ERR(segs))) {
+		if (IS_ERR(segs)) {
 			ret = PTR_ERR(segs);
 			goto err_peer;
 		}
@@ -216,16 +220,28 @@ err:
 	return ret;
 }
 
+static void wg_pa_xmit(void *arg, struct sk_buff *skb)
+{
+	struct wg_device *wg = arg;
+	int ret;
+
+	ret = wg_xmit(skb, wg->dev);
+	if (unlikely(ret < 0))
+		net_err_ratelimited("%s: failed to send packet: %d\n", __func__, ret);
+}
+
 static const struct net_device_ops netdev_ops = {
 	.ndo_open		= wg_open,
 	.ndo_stop		= wg_stop,
 	.ndo_start_xmit		= wg_xmit,
-	.ndo_get_stats64	= ip_tunnel_get_stats64
+	.ndo_get_stats64	= dev_get_tstats64
 };
 
 static void wg_destruct(struct net_device *dev)
 {
 	struct wg_device *wg = netdev_priv(dev);
+
+	avm_pa_dev_unregister_sync(&wg->pa_pid);
 
 	rtnl_lock();
 	list_del(&wg->device_list);
@@ -295,6 +311,7 @@ static int wg_newlink(struct net *src_net, struct net_device *dev,
 		      struct netlink_ext_ack *extack)
 {
 	struct wg_device *wg = netdev_priv(dev);
+	struct avm_pa_pid_cfg pa_cfg = {};
 	int ret = -ENOMEM;
 
 	rcu_assign_pointer(wg->creating_net, src_net);
@@ -357,6 +374,14 @@ static int wg_newlink(struct net *src_net, struct net_device *dev,
 		goto err_uninit_ratelimiter;
 
 	list_add(&wg->device_list, &device_list);
+
+	strlcpy(pa_cfg.name, dev->name, sizeof(pa_cfg.name));
+	pa_cfg.default_mtu = 0xffff;
+	pa_cfg.framing = avm_pa_framing_ip;
+	pa_cfg.tx_func = wg_pa_xmit;
+	pa_cfg.tx_arg = wg;
+	if (avm_pa_dev_pid_register(&wg->pa_pid, &pa_cfg) < 0)
+		pr_err("failed to register avm_pa pid\n");
 
 	/* We wait until the end to assign priv_destructor, so that
 	 * register_netdevice doesn't call it for us if it fails.

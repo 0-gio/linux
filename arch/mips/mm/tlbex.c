@@ -11,9 +11,6 @@
  * Copyright (C) 2008, 2009 Cavium Networks, Inc.
  * Copyright (C) 2011  MIPS Technologies, Inc.
  *
- * Modified for RLX processors
- * Copyright (C) 2008-2012 Tony Wu (tonywu@realtek.com)
- *
  * ... and the days got worse and worse and now you see
  * I've gone completely out of my mind.
  *
@@ -324,7 +321,7 @@ static struct uasm_reloc relocs[128];
 static int check_for_high_segbits;
 static bool fill_includes_sw_bits;
 
-static unsigned int kscratch_used_mask __maybe_unused;
+static unsigned int kscratch_used_mask;
 
 static inline int __maybe_unused c0_kscratch(void)
 {
@@ -339,9 +336,6 @@ static inline int __maybe_unused c0_kscratch(void)
 
 static int allocate_kscratch(void)
 {
-#ifdef CONFIG_CPU_RLX
-	return -1;
-#else
 	int r;
 	unsigned int a = cpu_data[0].kscratch_mask & ~kscratch_used_mask;
 
@@ -355,7 +349,6 @@ static int allocate_kscratch(void)
 	kscratch_used_mask |= (1 << r);
 
 	return r;
-#endif
 }
 
 static int scratch_reg;
@@ -414,39 +407,6 @@ static void build_restore_work_registers(u32 **p)
 #ifndef CONFIG_MIPS_PGD_C0_CONTEXT
 
 /*
- * TMP and PTR are scratch.
- * TMP will be clobbered, PTR will hold the pgd entry.
- */
-static void __maybe_unused
-build_get_pgde32_r3000(u32 **p, unsigned int tmp, unsigned int ptr)
-{
-	long pgdc = (long)pgd_current;
-
-#ifdef CONFIG_SMP
-	/*
-	 * 32 bit SMP has smp_processor_id() stored in CONTEXT.
-	 *
-	 * smp_processor_id() << (PTEBASE_SHIFT + 2) is stored in CONTEXT.
-	 *
-	 * If CONTEXT >> PTEBASE_SHIFT, we get smp_processor_id() << 2,
-	 * which equals to (smp_processor_id() * 4), add this to pgdc to
-	 * get faulting cpu's pgd_current.
-         */
-	uasm_i_mfc0(p, ptr, SMP_CPUID_REG);
-	UASM_i_LA_mostly(p, tmp, pgdc); /* lui %hi(pgdc) */
-	uasm_i_srl(p, ptr, ptr, SMP_CPUID_PTRSHIFT); /* pgd_current + ix4 */
-	uasm_i_addu(p, ptr, tmp, ptr);
-#else
-	UASM_i_LA_mostly(p, ptr, pgdc);
-#endif
-	uasm_i_mfc0(p, tmp, C0_BADVADDR); /* get faulting address */
-	uasm_i_lw(p, ptr, uasm_rel_lo(pgdc), ptr);
-	uasm_i_srl(p, tmp, tmp, PGDIR_SHIFT); /* get pgd only bits */
-	uasm_i_sll(p, tmp, tmp, PGD_T_LOG2);
-	uasm_i_addu(p, ptr, ptr, tmp); /* add in pgd offset */
-}
-
-/*
  * CONFIG_MIPS_PGD_C0_CONTEXT implies 64 bit and lack of pgd_current,
  * we cannot do r3000 under these circumstances.
  *
@@ -454,13 +414,18 @@ build_get_pgde32_r3000(u32 **p, unsigned int tmp, unsigned int ptr)
  */
 static void build_r3000_tlb_refill_handler(void)
 {
+	long pgdc = (long)pgd_current;
 	u32 *p;
 
 	memset(tlb_handler, 0, sizeof(tlb_handler));
 	p = tlb_handler;
 
-	build_get_pgde32_r3000(&p, K0, K1); /* get pgd in K1 */
-
+	uasm_i_mfc0(&p, K0, C0_BADVADDR);
+	uasm_i_lui(&p, K1, uasm_rel_hi(pgdc)); /* cp0 delay */
+	uasm_i_lw(&p, K1, uasm_rel_lo(pgdc), K1);
+	uasm_i_srl(&p, K0, K0, 22); /* load delay */
+	uasm_i_sll(&p, K0, K0, 2);
+	uasm_i_addu(&p, K1, K1, K0);
 	uasm_i_mfc0(&p, K0, C0_CONTEXT);
 	uasm_i_lw(&p, K1, 0, K1); /* cp0 delay */
 	uasm_i_andi(&p, K0, K0, 0xffc); /* load delay */
@@ -584,6 +549,7 @@ void build_tlb_write_entry(u32 **p, struct uasm_label **l,
 		tlbw(p);
 		break;
 
+	case CPU_R4300:
 	case CPU_5KC:
 	case CPU_TX49XX:
 	case CPU_PR4450:
@@ -883,8 +849,8 @@ void build_get_pmde64(u32 **p, struct uasm_label **l, struct uasm_reloc **r,
 		/* Clear lower 23 bits of context. */
 		uasm_i_dins(p, ptr, 0, 0, 23);
 
-		/* 1 0	1 0 1  << 6  xkphys cached */
-		uasm_i_ori(p, ptr, ptr, 0x540);
+		/* insert bit[63:59] of CAC_BASE into bit[11:6] of ptr */
+		uasm_i_ori(p, ptr, ptr, ((u64)(CAC_BASE) >> 53));
 		uasm_i_drotr(p, ptr, ptr, 11);
 #elif defined(CONFIG_SMP)
 		UASM_i_CPUID_MFC0(p, ptr, SMP_CPUID_REG);
@@ -1199,8 +1165,9 @@ build_fast_tlb_refill_handler (u32 **p, struct uasm_label **l,
 
 	if (pgd_reg == -1) {
 		vmalloc_branch_delay_filled = 1;
-		/* 1 0	1 0 1  << 6  xkphys cached */
-		uasm_i_ori(p, ptr, ptr, 0x540);
+		/* insert bit[63:59] of CAC_BASE into bit[11:6] of ptr */
+		uasm_i_ori(p, ptr, ptr, ((u64)(CAC_BASE) >> 53));
+
 		uasm_i_drotr(p, ptr, ptr, 11);
 	}
 
@@ -1416,6 +1383,7 @@ static void build_r4000_tlb_refill_handler(void)
 	switch (boot_cpu_type()) {
 	default:
 		if (sizeof(long) == 4) {
+		fallthrough;
 	case CPU_LOONGSON2EF:
 		/* Loongson2 ebase is different than r4k, we have more space */
 			if ((p - tlb_handler) > 64)
@@ -1917,11 +1885,8 @@ build_pte_modifiable(u32 **p, struct uasm_reloc **r,
 static void
 build_r3000_pte_reload_tlbwi(u32 **p, unsigned int pte, unsigned int tmp)
 {
-#ifdef CONFIG_SMP
-	UASM_i_LW(p, pte, 0, tmp);
-#endif
-	uasm_i_mfc0(p, tmp, C0_EPC); /* cp0 delay */
 	uasm_i_mtc0(p, pte, C0_ENTRYLO0); /* cp0 delay */
+	uasm_i_mfc0(p, tmp, C0_EPC); /* cp0 delay */
 	uasm_i_tlbwi(p);
 	uasm_i_jr(p, tmp);
 	uasm_i_rfe(p); /* branch delay */
@@ -1938,9 +1903,6 @@ build_r3000_tlb_reload_write(u32 **p, struct uasm_label **l,
 			     struct uasm_reloc **r, unsigned int pte,
 			     unsigned int tmp)
 {
-#ifdef CONFIG_SMP
-	UASM_i_LW(p, pte, 0, tmp);
-#endif
 	uasm_i_mfc0(p, tmp, C0_INDEX);
 	uasm_i_mtc0(p, pte, C0_ENTRYLO0); /* cp0 delay */
 	uasm_il_bltz(p, r, tmp, label_r3000_write_probe_fail); /* cp0 delay */
@@ -1955,18 +1917,21 @@ build_r3000_tlb_reload_write(u32 **p, struct uasm_label **l,
 }
 
 static void
-build_r3000_tlbchange_handler_head(u32 **p, struct uasm_label **l,
-				   unsigned int pte, unsigned int ptr)
+build_r3000_tlbchange_handler_head(u32 **p, unsigned int pte,
+				   unsigned int ptr)
 {
-	build_get_pgde32_r3000(p, pte, ptr); /* get pgd in ptr */
+	long pgdc = (long)pgd_current;
 
+	uasm_i_mfc0(p, pte, C0_BADVADDR);
+	uasm_i_lui(p, ptr, uasm_rel_hi(pgdc)); /* cp0 delay */
+	uasm_i_lw(p, ptr, uasm_rel_lo(pgdc), ptr);
+	uasm_i_srl(p, pte, pte, 22); /* load delay */
+	uasm_i_sll(p, pte, pte, 2);
+	uasm_i_addu(p, ptr, ptr, pte);
 	uasm_i_mfc0(p, pte, C0_CONTEXT);
 	uasm_i_lw(p, ptr, 0, ptr); /* cp0 delay */
 	uasm_i_andi(p, pte, pte, 0xffc); /* load delay */
 	uasm_i_addu(p, ptr, ptr, pte);
-#ifdef CONFIG_SMP
-	uasm_l_smp_pgtable_change(l, *p);
-#endif
 	uasm_i_lw(p, pte, 0, ptr);
 	uasm_i_tlbp(p); /* load delay */
 }
@@ -1981,7 +1946,7 @@ static void build_r3000_tlb_load_handler(void)
 	memset(labels, 0, sizeof(labels));
 	memset(relocs, 0, sizeof(relocs));
 
-	build_r3000_tlbchange_handler_head(&p, &l, K0, K1);
+	build_r3000_tlbchange_handler_head(&p, K0, K1);
 	build_pte_present(&p, &r, K0, K1, -1, label_nopage_tlbl);
 	uasm_i_nop(&p); /* load delay */
 	build_make_valid(&p, &r, K0, K1, -1);
@@ -2011,7 +1976,7 @@ static void build_r3000_tlb_store_handler(void)
 	memset(labels, 0, sizeof(labels));
 	memset(relocs, 0, sizeof(relocs));
 
-	build_r3000_tlbchange_handler_head(&p, &l, K0, K1);
+	build_r3000_tlbchange_handler_head(&p, K0, K1);
 	build_pte_writable(&p, &r, K0, K1, -1, label_nopage_tlbs);
 	uasm_i_nop(&p); /* load delay */
 	build_make_write(&p, &r, K0, K1, -1);
@@ -2041,7 +2006,7 @@ static void build_r3000_tlb_modify_handler(void)
 	memset(labels, 0, sizeof(labels));
 	memset(relocs, 0, sizeof(relocs));
 
-	build_r3000_tlbchange_handler_head(&p, &l, K0, K1);
+	build_r3000_tlbchange_handler_head(&p, K0, K1);
 	build_pte_modifiable(&p, &r, K0, K1,  -1, label_nopage_tlbm);
 	uasm_i_nop(&p); /* load delay */
 	build_make_write(&p, &r, K0, K1, -1);
@@ -2202,15 +2167,14 @@ static void build_r4000_tlb_load_handler(void)
 		uasm_i_tlbr(&p);
 
 		switch (current_cpu_type()) {
-		default:
-			if (cpu_has_mips_r2_exec_hazard) {
-				uasm_i_ehb(&p);
-
 		case CPU_CAVIUM_OCTEON:
 		case CPU_CAVIUM_OCTEON_PLUS:
 		case CPU_CAVIUM_OCTEON2:
-				break;
-			}
+			break;
+		default:
+			if (cpu_has_mips_r2_exec_hazard)
+				uasm_i_ehb(&p);
+			break;
 		}
 
 		/* Examine  entrylo 0 or 1 based on ptr. */
@@ -2277,15 +2241,14 @@ static void build_r4000_tlb_load_handler(void)
 		uasm_i_tlbr(&p);
 
 		switch (current_cpu_type()) {
-		default:
-			if (cpu_has_mips_r2_exec_hazard) {
-				uasm_i_ehb(&p);
-
 		case CPU_CAVIUM_OCTEON:
 		case CPU_CAVIUM_OCTEON_PLUS:
 		case CPU_CAVIUM_OCTEON2:
-				break;
-			}
+			break;
+		default:
+			if (cpu_has_mips_r2_exec_hazard)
+				uasm_i_ehb(&p);
+			break;
 		}
 
 		/* Examine  entrylo 0 or 1 based on ptr. */
@@ -2660,6 +2623,7 @@ void build_tlb_refill_handler(void)
 #endif
 
 	if (cpu_has_3kex) {
+#ifndef CONFIG_MIPS_PGD_C0_CONTEXT
 		if (!run_once) {
 			build_setup_pgd();
 			build_r3000_tlb_refill_handler();
@@ -2669,7 +2633,9 @@ void build_tlb_refill_handler(void)
 			flush_tlb_handlers();
 			run_once++;
 		}
-
+#else
+		panic("No R3000 TLB refill handler");
+#endif
 		return;
 	}
 

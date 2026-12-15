@@ -11,14 +11,10 @@
 #include <asm/addrspace.h>
 #include <asm/sync.h>
 
-#ifdef CONFIG_CPU_HAS_SYNC
 static inline void __sync(void)
 {
 	asm volatile(__SYNC(full, always) ::: "memory");
 }
-#else
-#define __sync()	__asm__ __volatile__("" : : : "memory")
-#endif
 
 static inline void rmb(void)
 {

@@ -938,9 +938,3 @@ struct nfsd4_cb_recall_any {
 };
 
 #endif
-
-/*
- * Local variables:
- *  c-basic-offset: 8
- * End:
- */

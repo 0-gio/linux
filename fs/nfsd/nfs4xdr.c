@@ -2440,6 +2440,7 @@ nfsd4_decode_compound(struct nfsd4_compoundargs *argp)
 		return false;
 	if (xdr_stream_decode_u32(argp->xdr, &argp->client_opcnt) < 0)
 		return false;
+
 	argp->opcnt = min_t(u32, argp->client_opcnt,
 			    NFSD_MAX_OPS_PER_COMPOUND);
 
@@ -5548,9 +5549,3 @@ nfs4svc_encode_compoundres(struct svc_rqst *rqstp, struct xdr_stream *xdr)
 	nfsd4_sequence_done(resp);
 	return true;
 }
-
-/*
- * Local variables:
- *  c-basic-offset: 8
- * End:
- */

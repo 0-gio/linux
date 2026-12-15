@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
+
+/*
+* Includes MaxLinear's changes dated: 2023.
+* Changed portions - Copyright 2023, MaxLinear, Inc.
+*/
 #include <linux/skbuff.h>
 #include <linux/netdevice.h>
 #include <linux/if_vlan.h>
 #include <linux/netpoll.h>
 #include <linux/export.h>
+#include <net/gro.h>
 #include "vlan.h"
 
 bool vlan_do_receive(struct sk_buff **skbp)
@@ -57,6 +63,16 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	}
 
 	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	/*
+	 * Need to save the vpid vlan_tci before it will erased
+	 * We will use it later in the ingress hook to reproduce 
+	 * the vlan_tci of the real internal vpid's Vlan. 
+	 */
+	if (IS_VLAN_VALID(skb->vpid_vlan_tci & VLAN_VID_MASK))
+		skb->parent_vpid_vlan_tci = skb->vpid_vlan_tci;
+	skb->vpid_vlan_tci = skb_vlan_tag_get(skb);
+#endif
 	__vlan_hwaccel_clear_tag(skb);
 
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
@@ -501,7 +517,10 @@ static struct sk_buff *vlan_gro_receive(struct list_head *head,
 
 	skb_gro_pull(skb, sizeof(*vhdr));
 	skb_gro_postpull_rcsum(skb, vhdr, sizeof(*vhdr));
-	pp = call_gro_receive(ptype->callbacks.gro_receive, head, skb);
+
+	pp = indirect_call_gro_receive_inet(ptype->callbacks.gro_receive,
+					    ipv6_gro_receive, inet_gro_receive,
+					    head, skb);
 
 out:
 	skb_gro_flush_final(skb, pp, flush);
@@ -518,7 +537,9 @@ static int vlan_gro_complete(struct sk_buff *skb, int nhoff)
 
 	ptype = gro_find_complete_by_type(type);
 	if (ptype)
-		err = ptype->callbacks.gro_complete(skb, nhoff + sizeof(*vhdr));
+		err = INDIRECT_CALL_INET(ptype->callbacks.gro_complete,
+					 ipv6_gro_complete, inet_gro_complete,
+					 skb, nhoff + sizeof(*vhdr));
 
 	return err;
 }

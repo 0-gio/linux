@@ -3,7 +3,7 @@
  *
  * Module Name: utxfinit - External interfaces for ACPICA initialization
  *
- * Copyright (C) 2000 - 2020, Intel Corp.
+ * Copyright (C) 2000 - 2021, Intel Corp.
  *
  *****************************************************************************/
 
@@ -211,7 +211,7 @@ acpi_status ACPI_INIT_FUNCTION acpi_initialize_objects(u32 flags)
 
 	ACPI_FUNCTION_TRACE(acpi_initialize_objects);
 
-#ifdef ACPI_OBSOLETE_BEHAVIOR
+#if defined(CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT) || defined (ACPI_OBSOLETE_BEHAVIOR)
 	/*
 	 * 05/2019: Removed, initialization now happens at both object
 	 * creation and table load time

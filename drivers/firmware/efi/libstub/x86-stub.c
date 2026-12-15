@@ -362,6 +362,8 @@ efi_status_t __efiapi efi_pe_entry(efi_handle_t handle,
 	int options_size = 0;
 	efi_status_t status;
 	char *cmdline_ptr;
+	struct setup_data *fdt_data;
+	unsigned long fdt_data_size;
 
 	efi_system_table = sys_table_arg;
 
@@ -421,6 +423,17 @@ efi_status_t __efiapi efi_pe_entry(efi_handle_t handle,
 	 */
 	hdr->setup_data = 0;
 
+	status = avm_get_dtb_setup_data(image, &fdt_data);
+	if (status != EFI_SUCCESS) {
+		efi_err("Failed to load DTB: %d\n", status);
+		goto out;
+	}
+
+	efi_info("DTB successfully loaded\n");
+
+	fdt_data->next = hdr->setup_data;
+	hdr->setup_data = (unsigned long)fdt_data;
+out:
 	efi_stub_entry(handle, sys_table_arg, boot_params);
 	/* not reached */
 
@@ -722,8 +735,11 @@ unsigned long efi_main(efi_handle_t handle,
 	    (IS_ENABLED(CONFIG_X86_32) && buffer_end > KERNEL_IMAGE_SIZE)    ||
 	    (IS_ENABLED(CONFIG_X86_64) && buffer_end > MAXMEM_X86_64_4LEVEL) ||
 	    (image_offset == 0)) {
+		extern char _bss[];
+
 		status = efi_relocate_kernel(&bzimage_addr,
-					     hdr->init_size, hdr->init_size,
+					     (unsigned long)_bss - bzimage_addr,
+					     hdr->init_size,
 					     hdr->pref_address,
 					     hdr->kernel_alignment,
 					     LOAD_PHYSICAL_ADDR);
@@ -782,6 +798,8 @@ unsigned long efi_main(efi_handle_t handle,
 					  &boot_params->ext_ramdisk_size);
 		}
 	}
+
+	avm_load_dtb_overlay(boot_params);
 
 	/*
 	 * If the boot loader gave us a value for secure_boot then we use that,

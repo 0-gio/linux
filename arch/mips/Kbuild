@@ -24,5 +24,4 @@ obj-y += vdso/
 
 ifdef CONFIG_KVM
 obj-y += kvm/
-
 endif

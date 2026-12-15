@@ -10,6 +10,11 @@
  * Derived from include/linux/netfiter_ipv4/ip_conntrack.h
  */
 
+/*
+* Includes MaxLinear's changes dated: 2021,202.
+* Changed portions - Copyright 2021-2021, MaxLinear, Inc.
+*/
+
 #ifndef _NF_CONNTRACK_H
 #define _NF_CONNTRACK_H
 
@@ -21,8 +26,34 @@
 #include <linux/netfilter/nf_conntrack_dccp.h>
 #include <linux/netfilter/nf_conntrack_sctp.h>
 #include <linux/netfilter/nf_conntrack_proto_gre.h>
-
 #include <net/netfilter/nf_conntrack_tuple.h>
+
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
+/* Flag definitions that are carried in the PP status flag in the connection tracking
+ *  * structure. */
+
+/* Set the flag to indicate that the connection tacking timeout code should execute as
+ *  * such and the entry will be deleted. */
+#define TI_PP_KILL_CONNTRACK       0x1
+
+/* Set the flag to 1 indicates that all packets flowing through the box matching the
+ *  * connection will have their BYPASS flag set. */
+#define TI_PP_BYPASS               0x2
+
+/* Set the flag to 1 indicates that this conntrack connection is upstream */
+#define TI_PP_US_CONNECTION             0x4
+
+/* Set the flag to PP_APPCPU_KILL_CONNTRACK indicates the conntrack_server module to 
+ * inform appcpu to kill the connection tracking record.*/
+#define PP_APPCPU_KILL_CONNTRACK	0x8
+
+/* Set the flag to 1 indicates that all packets flowing through the box matching the
+ * connection will have their BYPASS flag set. */
+#define TI_PP_DS_RESPONSE_HASH_VALID    0x10
+
+/* Set the flag to 1 to block the timer update when session close event occur */
+#define TI_PP_DONT_ALLOW_TIMER_UPDATE    0x20
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE */ /*CONFIG_TI_PACKET_PROCESSOR */
 
 struct nf_ct_udp {
 	unsigned long	stream_ts;
@@ -44,9 +75,23 @@ union nf_conntrack_expect_proto {
 };
 
 struct nf_conntrack_net {
+	/* only used when new connection is allocated: */
+	atomic_t count;
+	unsigned int expect_count;
+	u8 sysctl_auto_assign_helper;
+	bool auto_assign_helper_warned;
+
+	/* only used from work queues, configuration plane, and so on: */
 	unsigned int users4;
 	unsigned int users6;
 	unsigned int users_bridge;
+#ifdef CONFIG_SYSCTL
+	struct ctl_table_header	*sysctl_header;
+#endif
+#ifdef CONFIG_NF_CONNTRACK_EVENTS
+	struct delayed_work ecache_dwork;
+	struct netns_ct *ct_net;
+#endif
 };
 
 #include <linux/types.h>
@@ -62,6 +107,8 @@ struct nf_conn {
 	 * Hint, SKB address this struct and refcnt via skb->_nfct and
 	 * helpers nf_conntrack_get() and nf_conntrack_put().
 	 * Helper nf_ct_put() equals nf_conntrack_put() by dec refcnt,
+	 * except that the latter uses internal indirection and does not
+	 * result in a conntrack module dependency.
 	 * beware nf_ct_get() is different and don't inc refcnt.
 	 */
 	struct nf_conntrack ct_general;
@@ -103,9 +150,27 @@ struct nf_conn {
 	/* Extensions */
 	struct nf_ct_ext *ext;
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	int ti_pp_status_flag;
+	int pp_appcpu_status_flag;
+    u_int16_t       ti_pp_ds_response_hash;
+	u_int16_t       ti_reserved;
+#endif
+
+#ifdef CONFIG_APPCPU_GW_PP_HANDLE
+	/*flag used to indicate ct client mrpc call in progress b/w ATOM/ARM */
+	int ct_tuple_arm_sync_wait;
+#endif
+
 	/* Storage reserved for other modules, must be the last member */
 	union nf_conntrack_proto proto;
 };
+
+static inline struct nf_conn *
+nf_ct_to_nf_conn(const struct nf_conntrack *nfct)
+{
+	return container_of(nfct, struct nf_conn, ct_general);
+}
 
 static inline struct nf_conn *
 nf_ct_tuplehash_to_ctrack(const struct nf_conntrack_tuple_hash *hash)
@@ -155,11 +220,15 @@ nf_ct_get(const struct sk_buff *skb, enum ip_conntrack_info *ctinfo)
 	return (struct nf_conn *)(nfct & NFCT_PTRMASK);
 }
 
+void nf_ct_destroy(struct nf_conntrack *nfct);
+
+void nf_conntrack_tcp_set_closing(struct nf_conn *ct);
+
 /* decrement reference count on a conntrack */
 static inline void nf_ct_put(struct nf_conn *ct)
 {
-	WARN_ON(!ct);
-	nf_conntrack_put(&ct->ct_general);
+	if (ct && refcount_dec_and_test(&ct->ct_general.use))
+		nf_ct_destroy(&ct->ct_general);
 }
 
 /* Protocol module loading */
@@ -324,11 +393,19 @@ struct nf_conn *nf_ct_tmpl_alloc(struct net *net,
 void nf_ct_tmpl_free(struct nf_conn *tmpl);
 
 u32 nf_ct_get_id(const struct nf_conn *ct);
+u32 nf_conntrack_count(const struct net *net);
 
 static inline void
 nf_ct_set(struct sk_buff *skb, struct nf_conn *ct, enum ip_conntrack_info info)
 {
 	skb_set_nfct(skb, (unsigned long)ct | info);
+}
+
+extern unsigned int nf_conntrack_net_id;
+
+static inline struct nf_conntrack_net *nf_ct_pernet(const struct net *net)
+{
+	return net_generic(net, nf_conntrack_net_id);
 }
 
 #define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
