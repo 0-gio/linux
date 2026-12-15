@@ -3,7 +3,7 @@
 #include <arm64/qcom/Fritz_Box_HW319.dts>
 
 / {
-	model = "FRITZ!Box 7630 Typ B";
+	model = "FRITZ!Box 7630 v2";
 
 	avm-hw-revision {
 		compatible = "avm,avm_hw_revision";
