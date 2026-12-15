@@ -4,6 +4,11 @@
 #include <linux/pkt_cls.h>
 
 /*
+ * Type of nss mirred action.
+ */
+#define TCA_ACT_MIRRED_NSS 17
+
+/*
  * Types of parameters for nss mirred action.
  */
 enum {

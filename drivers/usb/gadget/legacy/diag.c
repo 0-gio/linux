@@ -1,7 +1,7 @@
 /*
  * diag.c -- Diag Gadget driver
  *
- * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -17,7 +17,6 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/of.h>
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/device.h>
@@ -156,7 +155,7 @@ static int diag_gadget_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id diag_gadget_table[] = {
-	{.compatible = "qti,gadget-diag"},
+	{.compatible = "qcom,gadget-diag"},
 	{},
 };
 MODULE_DEVICE_TABLE(of, diag_gadget_table);

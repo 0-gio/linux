@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _LINUX_FS_NOTIFY_H
 #define _LINUX_FS_NOTIFY_H
 
@@ -18,101 +17,73 @@
 #include <linux/bug.h>
 
 /*
- * Notify this @dir inode about a change in a child directory entry.
- * The directory entry may have turned positive or negative or its inode may
- * have changed (i.e. renamed over).
- *
- * Unlike fsnotify_parent(), the event will be reported regardless of the
- * FS_EVENT_ON_CHILD mask on the parent inode and will not be reported if only
- * the child is interested and not the parent.
+ * fsnotify_d_instantiate - instantiate a dentry for inode
  */
-static inline void fsnotify_name(struct inode *dir, __u32 mask,
-				 struct inode *child,
-				 const struct qstr *name, u32 cookie)
+static inline void fsnotify_d_instantiate(struct dentry *dentry,
+					  struct inode *inode)
 {
-	fsnotify(mask, child, FSNOTIFY_EVENT_INODE, dir, name, NULL, cookie);
-}
-
-static inline void fsnotify_dirent(struct inode *dir, struct dentry *dentry,
-				   __u32 mask)
-{
-	fsnotify_name(dir, mask, d_inode(dentry), &dentry->d_name, 0);
-}
-
-static inline void fsnotify_inode(struct inode *inode, __u32 mask)
-{
-	if (S_ISDIR(inode->i_mode))
-		mask |= FS_ISDIR;
-
-	fsnotify(mask, inode, FSNOTIFY_EVENT_INODE, NULL, NULL, inode, 0);
+	__fsnotify_d_instantiate(dentry, inode);
 }
 
 /* Notify this dentry's parent about a child's events. */
-static inline int fsnotify_parent(struct dentry *dentry, __u32 mask,
-				  const void *data, int data_type)
+static inline int fsnotify_parent(struct path *path, struct dentry *dentry, __u32 mask)
 {
-	struct inode *inode = d_inode(dentry);
+	if (!dentry)
+		dentry = path->dentry;
 
-	if (S_ISDIR(inode->i_mode)) {
-		mask |= FS_ISDIR;
-
-		/* sb/mount marks are not interested in name of directory */
-		if (!(dentry->d_flags & DCACHE_FSNOTIFY_PARENT_WATCHED))
-			goto notify_child;
-	}
-
-	/* disconnected dentry cannot notify parent */
-	if (IS_ROOT(dentry))
-		goto notify_child;
-
-	return __fsnotify_parent(dentry, mask, data, data_type);
-
-notify_child:
-	return fsnotify(mask, data, data_type, NULL, NULL, inode, 0);
+	return __fsnotify_parent(path, dentry, mask);
 }
 
-/*
- * Simple wrappers to consolidate calls to fsnotify_parent() when an event
- * is on a file/dentry.
- */
-static inline void fsnotify_dentry(struct dentry *dentry, __u32 mask)
+
+/* Notify this dentry's parent about a child's events. */
+static inline int fsnotify_parent_recursive(struct path *path, struct dentry *dentry, struct dentry *first_parent, const char *name, __u32 mask, u32 fs_cookie)
 {
-	fsnotify_parent(dentry, mask, d_inode(dentry), FSNOTIFY_EVENT_INODE);
+	if (!dentry)
+		dentry = path->dentry;
+
+	return __fsnotify_parent_recursive(path, dentry, first_parent, name, mask, fs_cookie);
 }
 
-static inline int fsnotify_file(struct file *file, __u32 mask)
+/* simple call site for access decisions */
+static inline int fsnotify_perm(struct file *file, int mask)
 {
-	const struct path *path = &file->f_path;
+	struct path *path = &file->f_path;
+	struct inode *inode = file_inode(file);
+	__u32 fsnotify_mask = 0;
+	int ret;
 
 	if (file->f_mode & FMODE_NONOTIFY)
 		return 0;
-
-	return fsnotify_parent(path->dentry, mask, path, FSNOTIFY_EVENT_PATH);
-}
-
-/* Simple call site for access decisions */
-static inline int fsnotify_perm(struct file *file, int mask)
-{
-	int ret;
-	__u32 fsnotify_mask = 0;
-
 	if (!(mask & (MAY_READ | MAY_OPEN)))
 		return 0;
-
-	if (mask & MAY_OPEN) {
+	if (mask & MAY_OPEN)
 		fsnotify_mask = FS_OPEN_PERM;
-
-		if (file->f_flags & __FMODE_EXEC) {
-			ret = fsnotify_file(file, FS_OPEN_EXEC_PERM);
-
-			if (ret)
-				return ret;
-		}
-	} else if (mask & MAY_READ) {
+	else if (mask & MAY_READ)
 		fsnotify_mask = FS_ACCESS_PERM;
-	}
+	else
+		BUG();
 
-	return fsnotify_file(file, fsnotify_mask);
+	ret = fsnotify_parent(path, NULL, fsnotify_mask);
+	if (ret)
+		return ret;
+
+	ret = fsnotify_parent_recursive(path, NULL, NULL, NULL, fsnotify_mask, 0);
+	if (ret)
+		return ret;
+
+	return fsnotify(inode, fsnotify_mask, path, FSNOTIFY_EVENT_PATH, NULL, 0);
+}
+
+/*
+ * fsnotify_d_move - dentry has been moved
+ */
+static inline void fsnotify_d_move(struct dentry *dentry)
+{
+	/*
+	 * On move we need to update dentry->d_flags to indicate if the new parent
+	 * cares about events from this dentry.
+	 */
+	__fsnotify_update_dcache_flags(dentry);
 }
 
 /*
@@ -120,38 +91,53 @@ static inline int fsnotify_perm(struct file *file, int mask)
  */
 static inline void fsnotify_link_count(struct inode *inode)
 {
-	fsnotify_inode(inode, FS_ATTRIB);
+	fsnotify(inode, FS_ATTRIB, inode, FSNOTIFY_EVENT_INODE, NULL, 0);
 }
 
+extern void __fsnotify_update_child_dentry_flags(struct inode *inode);
 /*
  * fsnotify_move - file old_name at old_dir was moved to new_name at new_dir
  */
 static inline void fsnotify_move(struct inode *old_dir, struct inode *new_dir,
-				 const struct qstr *old_name,
-				 int isdir, struct inode *target,
-				 struct dentry *moved)
+				 const unsigned char *old_name,
+				 int isdir, struct inode *target, struct dentry *moved)
 {
 	struct inode *source = moved->d_inode;
 	u32 fs_cookie = fsnotify_get_cookie();
-	__u32 old_dir_mask = FS_MOVED_FROM;
-	__u32 new_dir_mask = FS_MOVED_TO;
-	const struct qstr *new_name = &moved->d_name;
+	__u32 old_dir_mask = (FS_EVENT_ON_CHILD | FS_MOVED_FROM);
+	__u32 new_dir_mask = (FS_EVENT_ON_CHILD | FS_MOVED_TO);
+	const unsigned char *new_name = moved->d_name.name;
+	struct dentry *old_dir_dentry;
 
-	if (old_dir == new_dir)
+	if (old_dir == new_dir) {
 		old_dir_mask |= FS_DN_RENAME;
+		old_dir_dentry = NULL;
+	} else {
+		old_dir_dentry = d_find_any_alias(old_dir);
+	}
 
 	if (isdir) {
 		old_dir_mask |= FS_ISDIR;
 		new_dir_mask |= FS_ISDIR;
 	}
 
-	fsnotify_name(old_dir, old_dir_mask, source, old_name, fs_cookie);
-	fsnotify_name(new_dir, new_dir_mask, source, new_name, fs_cookie);
+	fsnotify_parent_recursive(NULL, moved, old_dir_dentry, old_name, old_dir_mask, fs_cookie);
+	fsnotify(old_dir, old_dir_mask, source, FSNOTIFY_EVENT_INODE, old_name,
+		 fs_cookie);
+	fsnotify_parent_recursive(NULL, moved, NULL, new_name, new_dir_mask, fs_cookie);
+	fsnotify(new_dir, new_dir_mask, source, FSNOTIFY_EVENT_INODE, new_name,
+		 fs_cookie);
+	__fsnotify_update_child_dentry_flags(new_dir);
 
 	if (target)
 		fsnotify_link_count(target);
-	fsnotify_inode(source, FS_MOVE_SELF);
+
+	if (source)
+		fsnotify(source, FS_MOVE_SELF, moved->d_inode, FSNOTIFY_EVENT_INODE, NULL, 0);
 	audit_inode_child(new_dir, moved, AUDIT_TYPE_CHILD_CREATE);
+
+	if (old_dir_dentry)
+		dput(old_dir_dentry);
 }
 
 /*
@@ -171,11 +157,25 @@ static inline void fsnotify_vfsmount_delete(struct vfsmount *mnt)
 }
 
 /*
+ * fsnotify_nameremove - a filename was removed from a directory
+ */
+static inline void fsnotify_nameremove(struct dentry *dentry, int isdir)
+{
+	__u32 mask = FS_DELETE;
+
+	if (isdir)
+		mask |= FS_ISDIR;
+
+	fsnotify_parent(NULL, dentry, mask);
+	fsnotify_parent_recursive(NULL, dentry, NULL, NULL, mask, 0);
+}
+
+/*
  * fsnotify_inoderemove - an inode is going away
  */
 static inline void fsnotify_inoderemove(struct inode *inode)
 {
-	fsnotify_inode(inode, FS_DELETE_SELF);
+	fsnotify(inode, FS_DELETE_SELF, inode, FSNOTIFY_EVENT_INODE, NULL, 0);
 	__fsnotify_inode_delete(inode);
 }
 
@@ -186,7 +186,8 @@ static inline void fsnotify_create(struct inode *inode, struct dentry *dentry)
 {
 	audit_inode_child(inode, dentry, AUDIT_TYPE_CHILD_CREATE);
 
-	fsnotify_dirent(inode, dentry, FS_CREATE);
+	fsnotify_parent_recursive(NULL, dentry, NULL, NULL, FS_CREATE, 0);
+	fsnotify(inode, FS_CREATE, dentry->d_inode, FSNOTIFY_EVENT_INODE, dentry->d_name.name, 0);
 }
 
 /*
@@ -194,62 +195,13 @@ static inline void fsnotify_create(struct inode *inode, struct dentry *dentry)
  * Note: We have to pass also the linked inode ptr as some filesystems leave
  *   new_dentry->d_inode NULL and instantiate inode pointer later
  */
-static inline void fsnotify_link(struct inode *dir, struct inode *inode,
-				 struct dentry *new_dentry)
+static inline void fsnotify_link(struct inode *dir, struct inode *inode, struct dentry *new_dentry)
 {
 	fsnotify_link_count(inode);
 	audit_inode_child(dir, new_dentry, AUDIT_TYPE_CHILD_CREATE);
 
-	fsnotify_name(dir, FS_CREATE, inode, &new_dentry->d_name, 0);
-}
-
-/*
- * fsnotify_delete - @dentry was unlinked and unhashed
- *
- * Caller must make sure that dentry->d_name is stable.
- *
- * Note: unlike fsnotify_unlink(), we have to pass also the unlinked inode
- * as this may be called after d_delete() and old_dentry may be negative.
- */
-static inline void fsnotify_delete(struct inode *dir, struct inode *inode,
-				   struct dentry *dentry)
-{
-	__u32 mask = FS_DELETE;
-
-	if (S_ISDIR(inode->i_mode))
-		mask |= FS_ISDIR;
-
-	fsnotify_name(dir, mask, inode, &dentry->d_name, 0);
-}
-
-/**
- * d_delete_notify - delete a dentry and call fsnotify_delete()
- * @dentry: The dentry to delete
- *
- * This helper is used to guaranty that the unlinked inode cannot be found
- * by lookup of this name after fsnotify_delete() event has been delivered.
- */
-static inline void d_delete_notify(struct inode *dir, struct dentry *dentry)
-{
-	struct inode *inode = d_inode(dentry);
-
-	ihold(inode);
-	d_delete(dentry);
-	fsnotify_delete(dir, inode, dentry);
-	iput(inode);
-}
-
-/*
- * fsnotify_unlink - 'name' was unlinked
- *
- * Caller must make sure that dentry->d_name is stable.
- */
-static inline void fsnotify_unlink(struct inode *dir, struct dentry *dentry)
-{
-	if (WARN_ON_ONCE(d_is_negative(dentry)))
-		return;
-
-	fsnotify_delete(dir, d_inode(dentry), dentry);
+	fsnotify_parent_recursive(NULL, new_dentry, NULL, NULL, FS_CREATE, 0);
+	fsnotify(dir, FS_CREATE, inode, FSNOTIFY_EVENT_INODE, new_dentry->d_name.name, 0);
 }
 
 /*
@@ -257,22 +209,13 @@ static inline void fsnotify_unlink(struct inode *dir, struct dentry *dentry)
  */
 static inline void fsnotify_mkdir(struct inode *inode, struct dentry *dentry)
 {
+	__u32 mask = (FS_CREATE | FS_ISDIR);
+	struct inode *d_inode = dentry->d_inode;
+
 	audit_inode_child(inode, dentry, AUDIT_TYPE_CHILD_CREATE);
 
-	fsnotify_dirent(inode, dentry, FS_CREATE | FS_ISDIR);
-}
-
-/*
- * fsnotify_rmdir - directory 'name' was removed
- *
- * Caller must make sure that dentry->d_name is stable.
- */
-static inline void fsnotify_rmdir(struct inode *dir, struct dentry *dentry)
-{
-	if (WARN_ON_ONCE(d_is_negative(dentry)))
-		return;
-
-	fsnotify_delete(dir, d_inode(dentry), dentry);
+	fsnotify_parent_recursive(NULL, dentry, NULL, NULL, mask, 0);
+	fsnotify(inode, mask, d_inode, FSNOTIFY_EVENT_INODE, dentry->d_name.name, 0);
 }
 
 /*
@@ -280,7 +223,18 @@ static inline void fsnotify_rmdir(struct inode *dir, struct dentry *dentry)
  */
 static inline void fsnotify_access(struct file *file)
 {
-	fsnotify_file(file, FS_ACCESS);
+	struct path *path = &file->f_path;
+	struct inode *inode = file_inode(file);
+	__u32 mask = FS_ACCESS;
+
+	if (S_ISDIR(inode->i_mode))
+		mask |= FS_ISDIR;
+
+	if (!(file->f_mode & FMODE_NONOTIFY)) {
+		fsnotify_parent(path, NULL, mask);
+		fsnotify_parent_recursive(path, NULL, NULL, NULL, mask, 0);
+		fsnotify(inode, mask, path, FSNOTIFY_EVENT_PATH, NULL, 0);
+	}
 }
 
 /*
@@ -288,7 +242,18 @@ static inline void fsnotify_access(struct file *file)
  */
 static inline void fsnotify_modify(struct file *file)
 {
-	fsnotify_file(file, FS_MODIFY);
+	struct path *path = &file->f_path;
+	struct inode *inode = file_inode(file);
+	__u32 mask = FS_MODIFY;
+
+	if (S_ISDIR(inode->i_mode))
+		mask |= FS_ISDIR;
+
+	if (!(file->f_mode & FMODE_NONOTIFY)) {
+		fsnotify_parent(path, NULL, mask);
+		fsnotify_parent_recursive(path, NULL, NULL, NULL, mask, 0);
+		fsnotify(inode, mask, path, FSNOTIFY_EVENT_PATH, NULL, 0);
+	}
 }
 
 /*
@@ -296,12 +261,16 @@ static inline void fsnotify_modify(struct file *file)
  */
 static inline void fsnotify_open(struct file *file)
 {
+	struct path *path = &file->f_path;
+	struct inode *inode = file_inode(file);
 	__u32 mask = FS_OPEN;
 
-	if (file->f_flags & __FMODE_EXEC)
-		mask |= FS_OPEN_EXEC;
+	if (S_ISDIR(inode->i_mode))
+		mask |= FS_ISDIR;
 
-	fsnotify_file(file, mask);
+	fsnotify_parent(path, NULL, mask);
+	fsnotify_parent_recursive(path, NULL, NULL, NULL, mask, 0);
+	fsnotify(inode, mask, path, FSNOTIFY_EVENT_PATH, NULL, 0);
 }
 
 /*
@@ -309,10 +278,19 @@ static inline void fsnotify_open(struct file *file)
  */
 static inline void fsnotify_close(struct file *file)
 {
-	__u32 mask = (file->f_mode & FMODE_WRITE) ? FS_CLOSE_WRITE :
-						    FS_CLOSE_NOWRITE;
+	struct path *path = &file->f_path;
+	struct inode *inode = file_inode(file);
+	fmode_t mode = file->f_mode;
+	__u32 mask = (mode & FMODE_WRITE) ? FS_CLOSE_WRITE : FS_CLOSE_NOWRITE;
 
-	fsnotify_file(file, mask);
+	if (S_ISDIR(inode->i_mode))
+		mask |= FS_ISDIR;
+
+	if (!(file->f_mode & FMODE_NONOTIFY)) {
+		fsnotify_parent(path, NULL, mask);
+		fsnotify_parent_recursive(path, NULL, NULL, NULL, mask, 0);
+		fsnotify(inode, mask, path, FSNOTIFY_EVENT_PATH, NULL, 0);
+	}
 }
 
 /*
@@ -320,7 +298,15 @@ static inline void fsnotify_close(struct file *file)
  */
 static inline void fsnotify_xattr(struct dentry *dentry)
 {
-	fsnotify_dentry(dentry, FS_ATTRIB);
+	struct inode *inode = dentry->d_inode;
+	__u32 mask = FS_ATTRIB;
+
+	if (S_ISDIR(inode->i_mode))
+		mask |= FS_ISDIR;
+
+	fsnotify_parent(NULL, dentry, mask);
+	fsnotify_parent_recursive(NULL, dentry, NULL, NULL, mask, 0);
+	fsnotify(inode, mask, inode, FSNOTIFY_EVENT_INODE, NULL, 0);
 }
 
 /*
@@ -329,6 +315,7 @@ static inline void fsnotify_xattr(struct dentry *dentry)
  */
 static inline void fsnotify_change(struct dentry *dentry, unsigned int ia_valid)
 {
+	struct inode *inode = dentry->d_inode;
 	__u32 mask = 0;
 
 	if (ia_valid & ATTR_UID)
@@ -349,8 +336,14 @@ static inline void fsnotify_change(struct dentry *dentry, unsigned int ia_valid)
 	if (ia_valid & ATTR_MODE)
 		mask |= FS_ATTRIB;
 
-	if (mask)
-		fsnotify_dentry(dentry, mask);
+	if (mask) {
+		if (S_ISDIR(inode->i_mode))
+			mask |= FS_ISDIR;
+
+		fsnotify_parent(NULL, dentry, mask);
+		fsnotify_parent_recursive(NULL, dentry, NULL, NULL, mask, 0);
+		fsnotify(inode, mask, inode, FSNOTIFY_EVENT_INODE, NULL, 0);
+	}
 }
 
 #endif	/* _LINUX_FS_NOTIFY_H */

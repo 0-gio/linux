@@ -11,242 +11,29 @@
  * GNU General Public License for more details.
  */
 
+/*
+ *
+ * PCI MHI BHI related stuffs
+ *
+ *
+ */
 #include <linux/memblock.h>
 #include <linux/pm_runtime.h>
 #include <linux/of.h>
 #include <linux/spinlock.h>
 #include <linux/of_device.h>
 #include <soc/qcom/ramdump.h>
+#include <soc/qcom/subsystem_restart.h>
 #include "commonmhitest.h"
 
-#define PCIE_PCIE_LOCAL_REG_PCIE_LOCAL_RSV0	0x3164
-#define PCIE_REG_FOR_QRTR_NODE_INSTANCE_ID	\
-	PCIE_PCIE_LOCAL_REG_PCIE_LOCAL_RSV0
-#define QCN90XX_QRTR_INSTANCE_ID_BASE		0x20
-#define QCN92XX_QRTR_INSTANCE_ID_BASE		0x30
-
-#define MHITEST_MHI_SEG_LEN			SZ_512K
-#define MHITEST_DUMP_DESC_TOLERANCE		64
-#define MAX_RAMDUMP_TABLE_SIZE			6
-#define COREDUMP_DESC				"Q6-COREDUMP"
-#define Q6_SFR_DESC				"Q6-SFR"
-
-
-static struct mhi_channel_config mhitest_mhi_channels[] = {
-	{
-		.num = 0,
-		.name = "LOOPBACK",
-		.num_elements = 32,
-		.event_ring = 0,
-		.dir = DMA_TO_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 1,
-		.name = "LOOPBACK",
-		.num_elements = 32,
-		.event_ring = 0,
-		.dir = DMA_FROM_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 4,
-		.name = "DIAG",
-		.num_elements = 32,
-		.event_ring = 1,
-		.dir = DMA_TO_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 5,
-		.name = "DIAG",
-		.num_elements = 32,
-		.event_ring = 1,
-		.dir = DMA_FROM_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 20,
-		.name = "IPCR",
-		.num_elements = 64,
-		.event_ring = 1,
-		.dir = DMA_TO_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = true,
-	},
-	{
-		.num = 21,
-		.name = "IPCR",
-		.num_elements = 64,
-		.event_ring = 1,
-		.dir = DMA_FROM_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = true,
-		.auto_start = true,
-	},
-};
-
-static struct mhi_event_config mhitest_mhi_events[] = {
-	{
-		.num_elements = 32,
-		.irq_moderation_ms = 0,
-		.irq = 1,
-		.mode = MHI_DB_BRST_DISABLE,
-		.data_type = MHI_ER_CTRL,
-		.hardware_event = false,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 256,
-		.irq_moderation_ms = 1,
-		.irq = 2,
-		.mode = MHI_DB_BRST_DISABLE,
-		.priority = 1,
-		.hardware_event = false,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-};
-
-static struct mhi_controller_config mhitest_mhi_config = {
-	.max_channels = 128,
-	.timeout_ms = 2000,
-	.use_bounce_buf = false,
-	.buf_len = 0,
-	.num_channels = ARRAY_SIZE(mhitest_mhi_channels),
-	.ch_cfg = mhitest_mhi_channels,
-	.num_events = ARRAY_SIZE(mhitest_mhi_events),
-	.event_cfg = mhitest_mhi_events,
-};
 
 static struct mhitest_msi_config msi_config = {
-	.total_vectors = 16,
+	.total_vectors = 3,
 	.total_users = 1,
 	.users = (struct mhitest_msi_user[]) {
-		{ .name = "MHI-TEST", .num_vectors = 16, .base_vector = 0 },
+		{ .name = "MHI-TEST", .num_vectors = 3, .base_vector = 0 },
 	},
 };
-
-struct ramdump_entry {
-	__le64 base_address;
-	__le64 actual_phys_address;
-	__le64 size;
-	char description[20];
-	char file_name[20];
-};
-
-struct ramdump_header {
-	__le32 version;
-	__le32 header_size;
-	struct ramdump_entry ramdump_table[MAX_RAMDUMP_TABLE_SIZE];
-};
-
-irqreturn_t mhitest_msi_handlr(int irq_number, void *dev)
-{
-	printk("mhitest_msi_handlr irq_number==%d\n",irq_number);
-	return IRQ_HANDLED;
-}
-
-void mhitest_get_crash_reason(struct mhi_controller *mhi_cntrl)
-{
-	struct ramdump_header *ramdump_header;
-	struct ramdump_entry *ramdump_table;
-	char *msg = ERR_PTR(-EPROBE_DEFER);
-	struct image_info *rddm_image;
-	u64 coredump_offset = 0;
-	struct mhi_buf *mhi_buf;
-	struct pci_dev *pdev;
-	struct device *dev;
-	int i;
-
-	rddm_image = mhi_cntrl->rddm_image;
-	mhi_buf = rddm_image->mhi_buf;
-
-	dev = &mhi_cntrl->mhi_dev->dev;
-	pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
-	dev_err(dev, "CRASHED - [DID:DOMAIN:BUS:SLOT] - %x:%04u:%02u:%02u\n",
-		pdev->device, pdev->bus->domain_nr, pdev->bus->number,
-		PCI_SLOT(pdev->devfn));
-
-	/* Get RDDM header size */
-	ramdump_header = (struct ramdump_header *)mhi_buf[0].buf;
-	ramdump_table = ramdump_header->ramdump_table;
-	coredump_offset += le32_to_cpu(ramdump_header->header_size);
-
-	/* Traverse ramdump table to get coredump offset */
-	i = 0;
-	while (i < MAX_RAMDUMP_TABLE_SIZE) {
-		if (!strncmp(ramdump_table->description, COREDUMP_DESC,
-			     sizeof(COREDUMP_DESC)) ||
-			!strncmp(ramdump_table->description, Q6_SFR_DESC,
-			     sizeof(Q6_SFR_DESC))) {
-			break;
-		}
-		coredump_offset += cpu_to_le64(ramdump_table->size);
-		ramdump_table++;
-		i++;
-	}
-
-	if (i == MAX_RAMDUMP_TABLE_SIZE) {
-		dev_err(dev, "Cannot find '%s' entry in ramdump\n",
-			COREDUMP_DESC);
-		return;
-	}
-
-	/* Locate coredump data from the ramdump segments */
-	for (i = 0; i < rddm_image->entries; i++) {
-		if (coredump_offset < mhi_buf[i].len) {
-			msg = mhi_buf[i].buf + coredump_offset;
-			break;
-		}
-
-		coredump_offset -= mhi_buf[i].len;
-	}
-
-	if (!IS_ERR(msg) && msg && msg[0])
-		dev_err(dev, "Fatal error received from wcss software!\n%s\n",
-			msg);
-}
 
 int mhitest_dump_info(struct mhitest_platform *mplat, bool in_panic)
 {
@@ -259,23 +46,24 @@ int mhitest_dump_info(struct mhitest_platform *mplat, bool in_panic)
 
 	mhi_ctrl = mplat->mhi_ctrl;
 	pci_read_config_word(mplat->pci_dev, PCI_DEVICE_ID, &device_id);
-	MHITEST_VERB("Read config space again, Device_id:0x%x\n", device_id);
+	MHITEST_EMERG("Read config space again, Device_id:0x%x\n", device_id);
 	if (device_id != mplat->pci_dev_id->device) {
-		MHITEST_VERB("Device Id does not match with Probe ID..\n");
+		MHITEST_ERR("Device Id does not match with Probe ID..\n");
 		return -EIO;
 	}
 
-	ret = mhi_download_rddm_image(mhi_ctrl, in_panic);
+	ret = mhi_download_rddm_img(mhi_ctrl, in_panic);
 	if (ret) {
-		MHITEST_VERB("Error .. not able to dload rddm img ret:%d\n",
+		MHITEST_ERR("Error .. not able to dload rddm img ret:%d\n",
 									ret);
 		return ret;
 	}
-
-	mhitest_get_crash_reason(mhi_ctrl);
-
-	MHITEST_VERB("Let's dump some more things...\n");
+	MHITEST_LOG("Let's dump some more things...\n");
 	mhi_debug_reg_dump(mhi_ctrl);
+	/*
+	 * pr_mhitest2("fbc_img?:%p - rddm_img?:%p\n",mhi_ctrl->fbc_image,
+	 *				mhi_ctrl->rddm_image);
+	 */
 
 	rddm_img = mhi_ctrl->rddm_image;
 	fw_img = mhi_ctrl->fbc_image;
@@ -283,9 +71,9 @@ int mhitest_dump_info(struct mhitest_platform *mplat, bool in_panic)
 	dump_seg = mplat->mhitest_rdinfo.dump_data_vaddr;
 
 	dump_data->nentries = 0;
-	MHITEST_VERB("dump_dname:%s entries:%d\n", dump_data->name,
+	MHITEST_EMERG("dump_dname:%s entries:%d\n", dump_data->name,
 						dump_data->nentries);
-	MHITEST_VERB("----Collect FW image dump segment, nentries %d----\n",
+	MHITEST_EMERG("----Collect FW image dump segment, nentries %d----\n",
 		    fw_img->entries);
 
 	for (i = 0; i < fw_img->entries; i++) {
@@ -293,14 +81,14 @@ int mhitest_dump_info(struct mhitest_platform *mplat, bool in_panic)
 		dump_seg->v_address = fw_img->mhi_buf[i].buf;
 		dump_seg->size = fw_img->mhi_buf[i].len;
 		dump_seg->type = FW_IMAGE;
-		MHITEST_VERB("seg-%d:Address:0x%lx,v_Address %pK, size 0x%lx\n",
+		MHITEST_EMERG("seg-%d:Address:0x%lx,v_Address %pK, size 0x%lx\n",
 				i, dump_seg->address, dump_seg->v_address,
 							dump_seg->size);
 		dump_seg++;
 	}
 	dump_data->nentries += fw_img->entries;
 
-	MHITEST_VERB("----Collect RDDM image dump segment, nentries %d----\n",
+	MHITEST_EMERG("----Collect RDDM image dump segment, nentries %d----\n",
 		    rddm_img->entries);
 
 	for (i = 0; i < rddm_img->entries; i++) {
@@ -308,104 +96,17 @@ int mhitest_dump_info(struct mhitest_platform *mplat, bool in_panic)
 		dump_seg->v_address = rddm_img->mhi_buf[i].buf;
 		dump_seg->size = rddm_img->mhi_buf[i].len;
 		dump_seg->type = FW_RDDM;
-		MHITEST_VERB("seg-%d: address:0x%lx,v_address %pK,size 0x%lx\n",
+		MHITEST_EMERG("seg-%d: address:0x%lx,v_address %pK,size 0x%lx\n",
 				i, dump_seg->address, dump_seg->v_address,
 								dump_seg->size);
 		dump_seg++;
 	}
 	dump_data->nentries += rddm_img->entries;
-	MHITEST_VERB("----TODO/not need to Collect remote heap dump segment--\n");
+	MHITEST_EMERG("----TODO/not need to Collect remote heap dump segment--\n");
 	if (dump_data->nentries > 0)
 		mplat->mhitest_rdinfo.dump_data_valid = true;
 
 	return 0;
-}
-
-int mhitest_dev_ramdump(struct mhitest_platform *mplat)
-{
-	struct mhitest_ramdump_info *rdinfo = &mplat->mhitest_rdinfo;
-	struct mhitest_dump_data *dump_data = &rdinfo->dump_data;
-	struct mhitest_dump_seg *dump_seg = rdinfo->dump_data_vaddr;
-	struct ramdump_segment *ramdump_segs, *s;
-	struct mhitest_dump_meta_info *meta_info;
-	int i, ret = 0, idx = 0;
-
-	if (!rdinfo->dump_data_valid ||
-	    dump_data->nentries == 0)
-		return 0;
-
-	/* First segment of the dump_data will have meta info in
-	 * cnss_dump_meta_info structure format.
-	 * Allocate extra segment for meta info and start filling the dump_seg
-	 * entries from ramdump_segs + NUM_META_INFO_SEGMENTS.
-	 */
-	ramdump_segs = kcalloc(dump_data->nentries +
-			       MHITEST_NUM_META_INFO_SEGMENTS,
-			       sizeof(*ramdump_segs),
-			       GFP_KERNEL);
-	if (!ramdump_segs)
-		return -ENOMEM;
-
-	meta_info = kzalloc(PAGE_SIZE, GFP_KERNEL);
-	if (!meta_info) {
-		kfree(ramdump_segs);
-		return -ENOMEM;
-	}
-
-	meta_info->magic = MHITEST_RAMDUMP_MAGIC;
-	meta_info->version = MHITEST_RAMDUMP_VERSION_V2;
-	meta_info->chipset = mplat->device_id;
-
-	ramdump_segs->v_address = meta_info;
-	ramdump_segs->size = sizeof(*meta_info);
-
-	s = ramdump_segs + MHITEST_NUM_META_INFO_SEGMENTS;
-	for (i = 0; i < dump_data->nentries; i++) {
-		if (dump_seg->type >= FW_DUMP_TYPE_MAX) {
-			MHITEST_ERR("Unsupported dump type: %d\n",
-				    dump_seg->type);
-			continue;
-		}
-
-		if (dump_seg->type != meta_info->entry[idx].type)
-			idx++;
-
-		if (meta_info->entry[idx].entry_start == 0) {
-			meta_info->entry[idx].type = dump_seg->type;
-			meta_info->entry[idx].entry_start =
-						i + MHITEST_NUM_META_INFO_SEGMENTS;
-		}
-		meta_info->entry[idx].entry_num++;
-
-		s->address = dump_seg->address;
-		s->v_address = dump_seg->v_address;
-		s->size = dump_seg->size;
-		s++;
-		dump_seg++;
-	}
-
-	meta_info->total_entries = idx + 1;
-
-	MHITEST_LOG("Dumping meta_info: total_entries: %d",
-		    meta_info->total_entries);
-	for (i = 0; i < meta_info->total_entries; i++)
-		MHITEST_LOG("entry %d type %d entry_start %d entry_num %d",
-			    i, meta_info->entry[i].type,
-			    meta_info->entry[i].entry_start,
-			    meta_info->entry[i].entry_num);
-
-	ret = create_ramdump_device_file(rdinfo->ramdump_dev);
-	if (ret)
-		goto clear_dump_info;
-
-	ret = do_elf_ramdump(rdinfo->ramdump_dev, ramdump_segs,
-			     dump_data->nentries + MHITEST_NUM_META_INFO_SEGMENTS);
-
-clear_dump_info:
-	kfree(meta_info);
-	kfree(ramdump_segs);
-
-	return ret;
 }
 
 static int mhitest_get_msi_user(struct mhitest_platform *mplat, char *u_name,
@@ -432,7 +133,7 @@ static int mhitest_get_msi_user(struct mhitest_platform *mplat, char *u_name,
 			return 0;
 		}
 	}
-	return -ENODEV;
+return -ENODEV;
 }
 
 static int mhitest_get_msi_irq(struct device  *device, unsigned int vector)
@@ -448,18 +149,14 @@ static int mhitest_get_msi_irq(struct device  *device, unsigned int vector)
 
 int mhitest_suspend_pci_link(struct mhitest_platform *mplat)
 {
-	/*
-	 * no suspend resume as of now, return 0
-	 */
+	/* no suspend resume now return 0*/
 	MHITEST_LOG("No suspend resume now return 0\n");
 	return 0;
 }
 
 int mhitest_resume_pci_link(struct mhitest_platform *mplat)
 {
-	/*
-	 * no suspend resume as of now, return 0
-	 */
+	/* no suspend resume now return 0*/
 	MHITEST_LOG("No suspend resume now return 0\n");
 	return 0;
 }
@@ -467,8 +164,8 @@ int mhitest_resume_pci_link(struct mhitest_platform *mplat)
 int  mhitest_power_off_device(struct mhitest_platform *mplat)
 {
 	/*
-	 * add pinctrl code here if needed !
-	 */
+	*	Added pinctrl code here if needed !
+	*/
 	MHITEST_LOG("Powering OFF dummy!\n");
 	return 0;
 }
@@ -477,8 +174,8 @@ int  mhitest_power_on_device(struct mhitest_platform *mplat)
 {
 
 	/*
-	 * add pinctrl code here if needed !
-	 */
+	*	Added pinctrl code here if needed !
+	*/
 	MHITEST_LOG("Powering ON dummy!\n");
 	return 0;
 }
@@ -511,9 +208,7 @@ int mhitest_pci_get_mhi_msi(struct mhitest_platform *mplat)
 	int ret, *irq, num_vectors, i;
 	u32 user_base_data, base_vector;
 
-	/*
-	 * right now we have only one user in mhitest i.e MHI
-	 */
+	/*right now we have only one user i.e MHI */
 	ret = mhitest_get_msi_user(mplat, "MHI-TEST", &num_vectors,
 					&user_base_data, &base_vector);
 	if (ret) {
@@ -521,12 +216,12 @@ int mhitest_pci_get_mhi_msi(struct mhitest_platform *mplat)
 		return ret;
 	}
 
-	MHITEST_LOG("MSI user:%s has num_vectors:%d and base_vector:%d\n",
+	MHITEST_LOG("MSI user:%s has num_vectore:%d and bas_vectore:%d\n",
 					"MHI-TEST", num_vectors, base_vector);
 
 	irq = kcalloc(num_vectors, sizeof(int), GFP_KERNEL);
 	if (!irq) {
-		MHITEST_ERR("Error not able to allocate vectors\n");
+		MHITEST_ERR("Error not able to allocate vectores\n");
 		return -ENOMEM;
 	}
 	for (i = 0; i < num_vectors; i++)
@@ -534,31 +229,29 @@ int mhitest_pci_get_mhi_msi(struct mhitest_platform *mplat)
 							base_vector + i);
 
 	mplat->mhi_ctrl->irq = irq;
-	mplat->mhi_ctrl->nr_irqs = num_vectors;
+	mplat->mhi_ctrl->msi_allocated = num_vectors;
 
 	MHITEST_VERB("irq:[%p] msi_allocated :%d\n", mplat->mhi_ctrl->irq,
-				mplat->mhi_ctrl->nr_irqs);
+				mplat->mhi_ctrl->msi_allocated);
 
 	return 0;
 }
 
 char *mhitest_get_reson_str(enum mhi_callback reason)
 {
+
 	switch (reason) {
 	case MHI_CB_IDLE:
 		return "IDLE";
 	case MHI_CB_EE_RDDM:
 		return "RDDM";
-	case MHI_CB_EE_MISSION_MODE:
-		return "EE_MISSION_MODE";
-	case MHI_CB_BW_REQ:
-		return "BW_REQ";
 	case MHI_CB_SYS_ERROR:
 		return "SYS_ERROR";
 	case MHI_CB_FATAL_ERROR:
 		return "FATAL_ERROR";
 	default:
 		return "UNKNOWN";
+
 	}
 }
 
@@ -571,11 +264,9 @@ char *mhitest_event_to_str(enum mhitest_event_type etype)
 		return "UNKNOWN EVENT";
 	}
 }
-
 int mhitest_post_event(struct mhitest_platform *mplat,
-		       struct mhitest_recovery_data *data,
-		       enum mhitest_event_type etype,
-		       u32 flags)
+	struct mhitest_recovery_data *data, enum mhitest_event_type etype,
+							u32 flags)
 {
 	struct mhitest_driver_event *event;
 	int gfp = GFP_KERNEL;
@@ -611,7 +302,7 @@ int mhitest_post_event(struct mhitest_platform *mplat,
 }
 
 void mhitest_sch_do_recovery(struct mhitest_platform *mplat,
-					enum mhitest_recovery_reason reason)
+				enum mhitest_recovery_reason reason)
 {
 	int gfp = GFP_KERNEL;
 	struct mhitest_recovery_data *data;
@@ -628,32 +319,18 @@ void mhitest_sch_do_recovery(struct mhitest_platform *mplat,
 	mhitest_post_event(mplat, data, MHITEST_RECOVERY_EVENT, 0);
 }
 
-int __must_check mhitest_read_reg(struct mhi_controller *mhi_cntrl,
-				  void __iomem *addr, u32 *out)
+int mhitest_mhi_link_status(struct mhi_controller *mhi_ctrl)
 {
-	u32 tmp = readl(addr);
 
-	/* If the value is invalid, the link is down */
-	if (PCI_INVALID_READ(tmp))
-		return -EIO;
-
-	*out = tmp;
-
-	return 0;
-}
-
-void mhitest_write_reg(struct mhi_controller *mhi_cntrl, void __iomem *addr,
-		       u32 val)
-{
-	writel(val, addr);
+	MHITEST_LOG("Link status..return with 1\n");
+	return 1;
 }
 
 void mhitest_mhi_notify_status(struct mhi_controller *mhi_cntrl,
 						enum mhi_callback reason)
 {
-	struct mhitest_platform *temp;
 
-	temp = dev_get_drvdata(mhi_cntrl->cntrl_dev);
+	struct mhitest_platform *temp = mhi_cntrl->priv_data;
 
 	MHITEST_VERB("Enter\n");
 	if (reason > MHI_CB_FATAL_ERROR) {
@@ -666,22 +343,13 @@ void mhitest_mhi_notify_status(struct mhi_controller *mhi_cntrl,
 	case MHI_CB_IDLE:
 	case MHI_CB_SYS_ERROR:
 		return;
+
 	case MHI_CB_FATAL_ERROR:
 		reason = MHI_DEFAULT;
 		return;
 	case MHI_CB_EE_RDDM:
 		reason = MHI_RDDM;
-		if (temp->soc_reset_request) {
-			MHITEST_LOG("Ignoring RDDM CB for SOC_RESET_REQUEST\n");
-			return;
-		}
 		break;
-	case MHI_CB_EE_MISSION_MODE:
-		MHITEST_VERB("MHI_CB_EE_MISSION_MODE\n");
-		return;
-	case MHI_CB_BW_REQ:
-		MHITEST_VERB("MHI_CB_BW_REQ\n");
-		return;
 	default:
 		MHITEST_ERR("Unsupported reason --reason:[%s]-(%d)\n",
 				mhitest_get_reson_str(reason), reason);
@@ -693,11 +361,33 @@ void mhitest_mhi_notify_status(struct mhi_controller *mhi_cntrl,
 
 int mhitest_mhi_pm_runtime_get(struct mhi_controller *mhi_cntrl)
 {
-	return 0;
+
+	struct mhitest_platform *temp2 = mhi_cntrl->priv_data;
+
+	if (!temp2)
+		return -ENODEV;
+	if (!temp2->pci_dev)
+		return -ENODEV;
+	if (!&temp2->pci_dev->dev)
+		return -ENODEV;
+
+	MHITEST_VERB("\n");
+	return pm_runtime_get(&temp2->pci_dev->dev);
 }
 
 void mhitest_mhi_pm_runtime_put_noidle(struct mhi_controller *mhi_cntrl)
 {
+	struct mhitest_platform *temp2 = mhi_cntrl->priv_data;
+
+	if (!temp2)
+		return;
+	if (!temp2->pci_dev)
+		return;
+	if (!&temp2->pci_dev->dev)
+		return;
+
+	MHITEST_VERB("\n");
+	pm_runtime_put_noidle(&temp2->pci_dev->dev);
 }
 
 int mhitest_pci_register_mhi(struct mhitest_platform *mplat)
@@ -709,24 +399,29 @@ int mhitest_pci_register_mhi(struct mhitest_platform *mplat)
 	unsigned int *reg, *reg_end;
 	unsigned long start, size;
 
-	mhi_ctrl = mhi_alloc_controller();
+	mhi_ctrl = mhi_alloc_controller(0);
 	if (!mhi_ctrl) {
 		MHITEST_ERR("Error: not able to allocate mhi_ctrl\n");
-		return -ENOMEM;
+		return -EINVAL;
 	}
 	MHITEST_LOG("MHI CTRL :%p\n", mhi_ctrl);
 
 	mplat->mhi_ctrl = mhi_ctrl;
+	mhi_ctrl->priv_data = mplat;
+	mhi_ctrl->dev = &pci_dev->dev;
+	mhi_ctrl->of_node = (&mplat->plat_dev->dev)->of_node;
 	mhi_ctrl->dev_id = mplat->device_id;
-	dev_set_drvdata(&pci_dev->dev, mplat);
-	mhi_ctrl->cntrl_dev = &pci_dev->dev;
+	mhi_ctrl->domain = pci_domain_nr(pci_dev->bus);
+	mhi_ctrl->bus = pci_dev->bus->number;
+	mhi_ctrl->slot = PCI_SLOT(pci_dev->devfn);
 
-	if (!mplat->fw_name[0]) {
+	if (!mplat->fw_name) {
 		MHITEST_ERR("fw_name is NULLL\n");
 		return -EINVAL;
 	}
+	MHITEST_LOG("mhi_ctrl->of_node-name;%s\n",
+						mhi_ctrl->of_node->name);
 	mhi_ctrl->fw_image = mplat->fw_name;
-
 	mhi_ctrl->regs = mplat->bar;
 	MHITEST_EMERG("BAR start at :%pa\n", &pci_resource_start(pci_dev,
 								PCI_BAR_NUM));
@@ -760,25 +455,30 @@ int mhitest_pci_register_mhi(struct mhitest_platform *mplat)
 	} while (reg < reg_end);
 
 
-	mhi_ctrl->iova_start = (dma_addr_t)start;
-	mhi_ctrl->iova_stop = (dma_addr_t)(start + size - 1);
+	mhi_ctrl->iova_start = (dma_addr_t)(start + 0x1000000);
+	mhi_ctrl->iova_stop = (dma_addr_t)(start + size);
 
 	MHITEST_VERB("iova_start:%x iova_stop:%x\n",
 			(unsigned int)mhi_ctrl->iova_start,
-			(unsigned int)mhi_ctrl->iova_stop);
-
-	mhi_ctrl->status_cb = mhitest_mhi_notify_status;
-	mhi_ctrl->runtime_get = mhitest_mhi_pm_runtime_get;
+				(unsigned int)mhi_ctrl->iova_stop);
+	mhi_ctrl->link_status = mhitest_mhi_link_status;
+	mhi_ctrl->status_cb =	mhitest_mhi_notify_status;
+	mhi_ctrl->runtime_get =	mhitest_mhi_pm_runtime_get;
 	mhi_ctrl->runtime_put = mhitest_mhi_pm_runtime_put_noidle;
-	mhi_ctrl->read_reg = mhitest_read_reg;
-	mhi_ctrl->write_reg = mhitest_write_reg;
 
 	mhi_ctrl->rddm_size = mplat->mhitest_rdinfo.ramdump_size;
 	mhi_ctrl->sbl_size = SZ_512K;
 	mhi_ctrl->seg_len = SZ_512K;
 	mhi_ctrl->fbc_download = true;
 
-	ret = mhi_register_controller(mhi_ctrl, &mhitest_mhi_config);
+	/*
+	* let's decide log level for mhi controller
+	* MHI_MSG_LVL_VERBOSE/MHI_MSG_LVL_INFO
+	*
+	* mhi_ctrl->klog_lvl = MHI_MSG_LVL_INFO;
+	*/
+
+	ret = of_register_mhi_controller(mhi_ctrl);
 	if (ret) {
 		MHITEST_ERR("Failed to register mhi controller ret:%d\n", ret);
 		goto out;
@@ -787,7 +487,6 @@ int mhitest_pci_register_mhi(struct mhitest_platform *mplat)
 	return  0;
 
 out:
-	mhi_free_controller(mhi_ctrl);
 	return ret;
 }
 
@@ -798,15 +497,15 @@ int mhitest_pci_en_msi(struct mhitest_platform *temp)
 	struct msi_desc *msi_desc;
 
 	temp->msi_config = &msi_config;
+
 	if (!temp->msi_config) {
 		MHITEST_ERR("MSI config is NULL\n");
 		return -EINVAL;
 	}
 
 	num_vectors = pci_alloc_irq_vectors(pci_dev,
-					   temp->msi_config->total_vectors,
-					   temp->msi_config->total_vectors,
-					   PCI_IRQ_MSI | PCI_IRQ_LEGACY);
+		temp->msi_config->total_vectors,
+			temp->msi_config->total_vectors, PCI_IRQ_NOMSIX);
 	if (num_vectors != temp->msi_config->total_vectors) {
 		MHITEST_ERR("No Enough MSI vectors req:%d and allocated:%d\n",
 				temp->msi_config->total_vectors, num_vectors);
@@ -814,16 +513,23 @@ int mhitest_pci_en_msi(struct mhitest_platform *temp)
 			ret = -EINVAL;
 		temp->msi_config = NULL;
 		goto out;
-	}
-
+}
 	msi_desc = irq_get_msi_desc(pci_dev->irq);
 	if (!msi_desc) {
 		MHITEST_ERR("MSI desc is NULL\n");
 		goto free_irq_vectors;
 	}
-
+	/*
+	*comment this for now
+	*temp->msi_ep_base_data = msi_desc->msg.data;
+	*if (!temp->msi_ep_base_data) {
+	*	pr_mhitest2("Got 0 msi base data, Not good\n");
+	*	ret = -EINVAL;
+	*	goto out;
+	*}
+	*pr_mhitest2("MSI base data is %d\n", temp->msi_ep_base_data);
+	*/
 	return 0;
-
 free_irq_vectors:
 	pci_free_irq_vectors(pci_dev);
 out:
@@ -841,6 +547,7 @@ int mhitest_pci_enable_bus(struct mhitest_platform *temp)
 	pci_read_config_word(pci_dev, PCI_DEVICE_ID, &device_id);
 	MHITEST_EMERG("Read config space, Device_id:0x%x\n", device_id);
 
+	/*check for probe ID is same as config same read ID ?*/
 	if (device_id != temp->pci_dev_id->device) {
 		MHITEST_ERR("Device Id does not match with Probe ID..\n");
 		return -EIO;
@@ -851,12 +558,14 @@ int mhitest_pci_enable_bus(struct mhitest_platform *temp)
 		MHITEST_ERR("Failed to assign PCI resource  Error:%d\n", ret);
 		goto out;
 	}
+	/*VERIFY_ME(ret,"PCI BAR assigned?");*/
 
 	ret = pci_enable_device(pci_dev);
 	if (ret) {
 		MHITEST_ERR("Failed to Enable PCI device  Error:%d\n", ret);
 		goto out;
 	}
+	/*VERIFY_ME(ret,"PCI device enabled?");*/
 
 	ret = pci_request_region(pci_dev, PCI_BAR_NUM, "mhitest_region");
 	if (ret) {
@@ -879,7 +588,12 @@ int mhitest_pci_enable_bus(struct mhitest_platform *temp)
 		ret = -EIO;
 		goto out4;
 	}
-
+	/* do we need this after bus enable...I think yes lets keep to reminder
+	*         pci_save_state(pci_dev);
+	*              pci_priv->default_state = pci_store_saved_state(pci_dev);
+	*
+	*/
+	/*Let save this pci config space before suspend */
 	pci_save_state(pci_dev);
 	temp->pci_dev_default_state = pci_store_saved_state(pci_dev);
 
@@ -894,7 +608,6 @@ out2:
 out:
 	return ret;
 }
-
 void mhitest_global_soc_reset(struct mhitest_platform *mplat)
 {
 	u32 current_ee;
@@ -970,33 +683,19 @@ int mhitest_unregister_ramdump(struct mhitest_platform *mplat)
 	mhitest_rdinfo->dump_data_vaddr = NULL;
 	mhitest_rdinfo->dump_data_valid = false;
 
-	return 0;
-}
-
-static u32 mhitest_get_dump_desc_size(struct mhitest_platform *mplat)
-{
-	u32 descriptor_size = 0;
-	u32 segment_len = MHITEST_MHI_SEG_LEN;
-	u32 wlan_sram_size = mplat->mhitest_rdinfo.ramdump_size;
-
-	of_property_read_u32(mplat->pci_dev->dev.of_node, "qti,rddm-seg-len",
-			     &segment_len);
-
-	descriptor_size = (((wlan_sram_size / segment_len) +
-			    MHITEST_DUMP_DESC_TOLERANCE) *
-			    sizeof(struct mhitest_dump_seg));
-
-	return descriptor_size;
+return 0;
 }
 
 int mhitest_register_ramdump(struct mhitest_platform *mplat)
 {
+	struct subsys_desc *mhitest_ss_desc;
 	struct mhitest_ramdump_info *mhitest_rdinfo;
 	struct mhitest_dump_data *dump_data;
 	struct device *dev = &mplat->plat_dev->dev;
 	u32 ramdump_size = 0;
 	int ret;
 
+	mhitest_ss_desc = &mplat->mhitest_ss_desc;
 	mhitest_rdinfo = &mplat->mhitest_rdinfo;
 	dump_data = &mhitest_rdinfo->dump_data;
 	if (!dev->of_node) {
@@ -1013,24 +712,21 @@ int mhitest_register_ramdump(struct mhitest_platform *mplat)
 	if (ret == 0)
 		mhitest_rdinfo->ramdump_size = ramdump_size;
 
-	mhitest_rdinfo->dump_data_vaddr = kzalloc(
-			mhitest_get_dump_desc_size(mplat), GFP_KERNEL);
+	mhitest_rdinfo->dump_data_vaddr = kzalloc(0x1000, GFP_KERNEL);
 	if (!mhitest_rdinfo->dump_data_vaddr)
 		return -ENOMEM;
 
 	dump_data->paddr = virt_to_phys(mhitest_rdinfo->dump_data_vaddr);
 
-	/*
-	 * TODO: used ramdom version and magic..etc check and correct it.
-	 */
+	/*TODO: used ramdom version and magic..etc check and correct it.*/
 	dump_data->version = 0x00;
 	dump_data->magic = 0xAA55AA55;
 	dump_data->seg_version = 0x1;
 	strlcpy(dump_data->name, "mhitest_mod",
 		sizeof(dump_data->name));
 	mhitest_rdinfo->ramdump_dev =
-		create_ramdump_device(mplat->mhitest_ss_desc_name,
-				      mplat->subsys_handle->dev.parent);
+		create_ramdump_device(mhitest_ss_desc->name,
+				      mhitest_ss_desc->dev);
 	if (!mhitest_rdinfo->ramdump_dev) {
 		MHITEST_ERR("Failed to create ramdump device!\n");
 		ret = -ENOMEM;
@@ -1040,12 +736,11 @@ int mhitest_register_ramdump(struct mhitest_platform *mplat)
 	MHITEST_LOG("Ramdump registered ramdump_size:0x%x\n", ramdump_size);
 
 	return 0;
-
 free_ramdump:
 	kfree(mhitest_rdinfo->dump_data_vaddr);
 	mhitest_rdinfo->dump_data_vaddr = NULL;
-
 	return ret;
+
 }
 
 int mhitest_prepare_pci_mhi_msi(struct mhitest_platform *temp)
@@ -1057,35 +752,28 @@ int mhitest_prepare_pci_mhi_msi(struct mhitest_platform *temp)
 		MHITEST_ERR("pci_dev is NULLL\n");
 		return -EINVAL;
 	}
-
 	ret = mhitest_register_ramdump(temp);
 	if (ret) {
 		MHITEST_ERR("Error not able to reg ramdump. ret :%d\n", ret);
 		goto unreg_rdump;
 	}
-
-	/*
-	 * 1. pci enable bus
-	 */
+#if 1
+	/* 1. pci enable bus*/
 	ret = mhitest_pci_enable_bus(temp);
 	if (ret) {
 		MHITEST_ERR("Error mhitest_pci_enable. ret :%d\n", ret);
 		goto out;
 	}
 
-	/*
-	 * go with some condition for specific device for msi en
-	 * 2. pci enable msi
-	 */
+	/*go with some condition for specific device for msi en*/
+	/* 2. pci enable msi*/
 	ret = mhitest_pci_en_msi(temp);
 	if (ret) {
 		MHITEST_ERR("Error mhitest_pci_enable_msi. ret :%d\n", ret);
 		goto disable_bus;
 	}
 
-	/*
-	 * 3. pci register mhi -of_controller
-	 */
+	/* 3. pci register mhi -of_controller*/
 	ret = mhitest_pci_register_mhi(temp);
 	if (ret) {
 		MHITEST_ERR("Error pci register mhi. ret :%d\n", ret);
@@ -1097,7 +785,6 @@ int mhitest_prepare_pci_mhi_msi(struct mhitest_platform *temp)
 		MHITEST_ERR("Error not able to get pci link status:%d\n", ret);
 		goto out;
 	}
-
 	ret = mhitest_suspend_pci_link(temp);
 	if (ret) {
 		MHITEST_ERR("Error not able to suspend pci:%d\n", ret);
@@ -1106,9 +793,8 @@ int mhitest_prepare_pci_mhi_msi(struct mhitest_platform *temp)
 
 	mhitest_power_off_device(temp);
 	MHITEST_VERB("Exit\n");
-
 	return 0;
-
+#endif
 disable_bus:
 	mhitest_pci_disable_bus(temp);
 unreg_rdump:
@@ -1136,68 +822,32 @@ char *mhitest_get_mhi_state_str(enum mhi_state state)
 }
 
 int mhitest_pci_set_mhi_state(struct mhitest_platform *mplat,
-						enum MHI_STATE state)
+						enum mhi_state state)
 {
 	int ret = 0;
-	int i = 0;
 
 	if (state < 0) {
 		MHITEST_ERR("Invalid MHI state : %d\n", state);
 		return -EINVAL;
 	}
-
 	MHITEST_EMERG("Set MHI_STATE- [%s]-(%d)\n",
 				mhitest_get_mhi_state_str(state), state);
-
 	switch (state) {
 	case MHI_INIT:
 		ret = mhi_prepare_for_power_up(mplat->mhi_ctrl);
-
-		/* Registering dummy interrupt handler for vectors
-		 * 3 to 16 to demonstrate the usage of multiple
-		 * GIC-MSI interrupts
-		 */
-		if (!ret && mplat->msi_config->total_vectors > 3) {
-			for (i = 3; i < mplat->msi_config->total_vectors; i++) {
-				ret = request_irq(mplat->mhi_ctrl->irq[i],
-						  mhitest_msi_handlr,
-						  IRQF_SHARED,
-						  "mhi_rem_vec",
-						  mplat->mhi_ctrl);
-				if (ret) {
-					MHITEST_ERR("Error requesting irq:%d for vector:%d----error_code-%d\n",
-						    mplat->mhi_ctrl->irq[i], i, ret);
-				}
-			}
-
-			/* Updating ret to 0.
-			 * Since vectors 3 t0 16 are unused any failure
-			 * in registering interrupt handler should not
-			 * affect the flow of FBC.
-			 */
-			ret = 0;
-		}
 		break;
 	case MHI_POWER_ON:
 		ret = mhi_sync_power_up(mplat->mhi_ctrl);
 		break;
 	case MHI_DEINIT:
 		mhi_unprepare_after_power_down(mplat->mhi_ctrl);
-		if (mplat->msi_config->total_vectors > 3) {
-			for (i = 3; i < mplat->msi_config->total_vectors; i++) {
-				free_irq(mplat->mhi_ctrl->irq[i], mplat->mhi_ctrl);
-			}
-		}
 		ret = 0;
 		break;
 	case MHI_POWER_OFF:
 		mhi_power_down(mplat->mhi_ctrl, true);
 		ret = 0;
 		break;
-	case MHI_FORCE_POWER_OFF:
-		mhi_power_down(mplat->mhi_ctrl, false);
-		ret = 0;
-		break;
+
 	default:
 		MHITEST_ERR("I dont know the state:%d!!\n", state);
 		ret = -EINVAL;
@@ -1205,82 +855,48 @@ int mhitest_pci_set_mhi_state(struct mhitest_platform *mplat,
 	return ret;
 }
 
-extern int timeout_ms;
 int mhitest_pci_start_mhi(struct mhitest_platform *mplat)
 {
 	int ret;
-
 	MHITEST_VERB("Enter\n");
 
 	if (!mplat->mhi_ctrl) {
-		MHITEST_ERR("mhi_ctrl is NULL .. returning..\n");
+		MHITEST_ERR("mhit_ctrl is NULL .. returning..\n");
 		return -EINVAL;
 	}
 
-	mplat->mhi_ctrl->timeout_ms = timeout_ms;
+	mplat->mhi_ctrl->timeout_ms = MHI_TIMEOUT_DEFAULT;
 
 	ret = mhitest_pci_set_mhi_state(mplat, MHI_INIT);
 	if (ret) {
 		MHITEST_ERR("Error not able to set mhi init. returning..\n");
 		goto out1;
 	}
-	/**
-	 * in the single wlan chipset case, plat_priv->qrtr_node_id always is 0,
-	 * wlan fw will use the hardcode 7 as the qrtr node id.
-	 * in the dual Hastings case, we will read qrtr node id
-	 * from device tree and pass to get plat_priv->qrtr_node_id,
-	 * which always is not zero. And then store this new value
-	 * to pcie register, wlan fw will read out this qrtr node id
-	 * from this register and overwrite to the hardcode one
-	 * while do initialization for ipc router.
-	 * without this change, two Hastings will use the same
-	 * qrtr node instance id, which will mess up qmi message
-	 * exchange. According to qrtr spec, every node should
-	 * have unique qrtr node id
-	 */
-	if (mplat->device_id == QCN90xx_DEVICE_ID || mplat->device_id == QCN92XX_DEVICE_ID) {
-		u32 val;
-		u32 qrtr_id;
-
-		qrtr_id = (mplat->device_id == QCN90xx_DEVICE_ID)? QCN90XX_QRTR_INSTANCE_ID_BASE:QCN92XX_QRTR_INSTANCE_ID_BASE;
-		qrtr_id += mplat->d_instance;
-
-		MHITEST_VERB("write 0x%x to PCIE_REG_FOR_QRTR_NODE_INSTANCE_ID\n", qrtr_id);
-		writel(qrtr_id, mplat->bar + PCIE_REG_FOR_QRTR_NODE_INSTANCE_ID);
-		if (ret) {
-			MHITEST_ERR("Failed to write register offset 0x%x, err = %d\n",
-				    PCIE_REG_FOR_QRTR_NODE_INSTANCE_ID, ret);
-			goto out1;
-		}
-		val = readl(mplat->bar + PCIE_REG_FOR_QRTR_NODE_INSTANCE_ID);
-
-		if (val != qrtr_id) {
-			MHITEST_ERR("qrtr node id write to register doesn't match with readout value 0x%x", val);
-			goto out1;
-		}
-	}
-
 	ret = mhitest_pci_set_mhi_state(mplat, MHI_POWER_ON);
 	if (ret) {
 		MHITEST_ERR("Error not able to POWER ON\n");
+		if (ret == -ETIMEDOUT) {
+		/* Thought it is ETIMEOUT we are returning 0 here so that
+		 * we should be able to do rcremove and rmmod.
+		 * rcremove api are not exported so mhitest driver can not call
+		 * them. Printing Error message here to know the user.
+		 */
+			MHITEST_ERR("###### -ETIMEDOUT ERRRORR, do rcremove and rmmod to clean-up\n");
+			ret = 0;
+		}
 		goto out1;
 	}
-
-	MHITEST_VERB("Exit\n");
 	return ret;
-
+	MHITEST_VERB("Exit\n");
 out1:
 	MHITEST_VERB("Exit-Error\n");
 	return ret;
 }
-
 int mhitest_prepare_start_mhi(struct mhitest_platform *mplat)
 {
 	int ret;
 
-	/*
-	 * 1. power on, resume link if needed
-	 */
+	/* 1. power on , resume link if?*/
 	ret = mhitest_power_on_device(mplat);
 	if (ret) {
 		MHITEST_ERR("Error ret:%d\n", ret);
@@ -1292,9 +908,7 @@ int mhitest_prepare_start_mhi(struct mhitest_platform *mplat)
 		goto out;
 	}
 
-	/*
-	 * 2. start mhi
-	 */
+	/* 2. start mhi*/
 	ret = mhitest_pci_start_mhi(mplat);
 	if (ret) {
 		MHITEST_ERR("Error ret: %d\n", ret);
@@ -1305,18 +919,39 @@ out:
 	return ret;
 }
 
+int mhitest_pci_probe(struct pci_dev *pci_dev, const struct pci_device_id *id)
+{
+	struct mhitest_platform *temp = get_mhitest_mplat(id->device);
+
+	MHITEST_VERB("Enter\n");
+
+	if (!temp) {
+		MHITEST_ERR("temp is null..\n");
+		return -ENOMEM;
+	}
+	MHITEST_LOG("Vendor:0x%x Device:0x%x probe d id:0x%x d_instance:%d\n",
+			pci_dev->vendor, pci_dev->device, id->device,
+					temp->d_instance);
+	/* store this tho main struct*/
+	temp->pci_dev = pci_dev;
+	temp->device_id = pci_dev->device;
+	temp->pci_dev_id = id;
+	MHITEST_VERB("Exit\n");
+	return 0;
+}
 extern int debug_lvl;
 extern int domain;
-int mhitest_pci_probe(struct pci_dev *pci_dev, const struct pci_device_id *id)
+int mhitest_pci_probe2(struct pci_dev *pci_dev, const struct pci_device_id *id)
 {
 	struct mhitest_platform *mplat;
 	struct platform_device *plat_dev = get_plat_device();
 	int ret;
+	struct device_node *np;
 
 	if ((domain != -1) && pci_domain_nr(pci_dev->bus) != domain) {
 		MHITEST_LOG("Skipping MHI Device on: %04x:%02x:%02x\n",
-				pci_domain_nr(pci_dev->bus),
-				pci_dev->bus->number, PCI_SLOT(pci_dev->devfn));
+			    pci_domain_nr(pci_dev->bus),
+			    pci_dev->bus->number, PCI_SLOT(pci_dev->devfn));
 		return 0;
 	}
 
@@ -1328,91 +963,109 @@ int mhitest_pci_probe(struct pci_dev *pci_dev, const struct pci_device_id *id)
 		goto fail_probe;
 	}
 
+	np = of_find_compatible_node(NULL, NULL, "qcom,cnss-qcn9000");
+	if (!np) {
+		MHITEST_ERR("Couldn't find necessary node\n");
+		return -ENODEV;
+	}
+#ifdef CONFIG_CNSS2
+	/* let's reuse the same !!*/
+	plat_dev->dev.of_node = np;
+#else
+	plat_dev->dev.of_node = pci_dev->dev.of_node;
+#endif
+
 	mplat->mhitest_klog_lvl = debug_lvl;
 
-	if (plat_dev != NULL)
-		mplat->plat_dev = plat_dev;
-	else
-		MHITEST_ERR("Error: platform dev is broken\n");
-
+	mplat->plat_dev = plat_dev;
 	platform_set_drvdata(plat_dev, mplat);
-
 	mplat->pci_dev = pci_dev;
 	mplat->device_id = pci_dev->device;
 	mplat->pci_dev_id = id;
-	mplat->d_instance = pci_domain_nr(pci_dev->bus);
-
-	MHITEST_LOG("Vendor ID:0x%x Device ID:0x%x Probed Device ID:0x%x Instance ID:0x%x\n",
-		    pci_dev->vendor, pci_dev->device,
-		    id->device, mplat->d_instance);
-
+	MHITEST_LOG("Vendor ID:0x%x Device ID:0x%x Probed Device ID:0x%x\n",
+			pci_dev->vendor, pci_dev->device, id->device);
 	ret = mhitest_event_work_init(mplat);
 	if (ret)
-		goto free_mplat;
+		goto out1;
 
-	mhitest_store_mplat(mplat);
-
+	ret = mhitest_store_mplat(mplat);
+	if (ret) {
+		MHITEST_ERR("Error ret:%d\n", ret);
+		goto out1;
+	}
 	ret = mhitest_subsystem_register(mplat);
 	if (ret) {
 		MHITEST_ERR("Error subsystem register: ret:%d\n", ret);
-		goto pci_deinit;
+		goto out1;
 	}
 
 	MHITEST_EMERG("<---done\n");
 	return 0;
-
-pci_deinit:
-	mhitest_pci_set_mhi_state(mplat, MHI_DEINIT);
-	mhitest_pci_remove_all(mplat);
-	pci_load_and_free_saved_state(pci_dev, &mplat->pci_dev_default_state);
-	mhitest_remove_mplat(mplat);
-	mhitest_event_work_deinit(mplat);
-free_mplat:
-	devm_kfree(&mplat->plat_dev->dev, mplat);
+out1:
+	kfree(mplat);
 fail_probe:
 	return ret;
 }
-
 void mhitest_pci_remove(struct pci_dev *pci_dev)
 {
 	struct mhitest_platform *mplat;
+	struct platform_device *plat_dev = get_plat_device();
+	struct device_node *np;
+	static int index = 0;
 
 	if ((domain != -1) && pci_domain_nr(pci_dev->bus) != domain) {
 		MHITEST_LOG("Skipping MHI Device on: %04x:%02x:%02x\n",
-				pci_domain_nr(pci_dev->bus),
-				pci_dev->bus->number, PCI_SLOT(pci_dev->devfn));
+			    pci_domain_nr(pci_dev->bus),
+			    pci_dev->bus->number, PCI_SLOT(pci_dev->devfn));
 		return;
 	}
 	MHITEST_LOG("mhitest PCI removing\n");
 
-	mplat = get_mhitest_mplat_by_pcidev(pci_dev);
-	if (mplat) {
-		mplat->soc_reset_request = true;
-		mhi_soc_reset(mplat->mhi_ctrl);
-		mhitest_subsystem_unregister(mplat);
-		mhitest_event_work_deinit(mplat);
-		pci_load_and_free_saved_state(pci_dev, &mplat->pci_dev_default_state);
-		mhitest_free_mplat(mplat);
+	np = of_find_compatible_node(NULL, NULL, "qcom,testmhi");
+	if (!np) {
+		MHITEST_ERR("Couldn't find necessary node\n");
+		return;
 	}
+	/* Revert back */
+	plat_dev->dev.of_node = np;
+
+	mplat = get_mhitest_mplat(index++);
+/*
+	mhitest_pci_set_mhi_state(mplat, MHI_POWER_OFF);
+	msleep(1000);
+	mhitest_pci_set_mhi_state(mplat, MHI_DEINIT);
+	mhitest_pci_remove_all(mplat);
+*/
+	mhitest_subsystem_unregister(mplat);
+	mhitest_event_work_deinit(mplat);
+	pci_load_and_free_saved_state(pci_dev, &mplat->pci_dev_default_state);
+	kfree(mplat->mhi_ctrl);
+	mhitest_free_mplat(mplat);
 }
-
 static const struct pci_device_id mhitest_pci_id_table[] = {
-	{QTI_PCI_VENDOR_ID, QCN90xx_DEVICE_ID, PCI_ANY_ID, PCI_ANY_ID},
-	{QTI_PCI_VENDOR_ID, QCN92XX_DEVICE_ID, PCI_ANY_ID, PCI_ANY_ID},
+		/*
+		* dummy used for testing probe etc
+		* {0x17cb, 0x1002, PCI_ANY_ID, PCI_ANY_ID},
+		* {0x168c, 0x0056, PCI_ANY_ID, PCI_ANY_ID},
+		*/
+/*Hasting*/	{QCA6390_VENDOR_ID, QCA6390_DEVICE_ID, PCI_ANY_ID, PCI_ANY_ID},
+/*Pine*/	{QCN90xx_VENDOR_ID, QCN90xx_DEVICE_ID, PCI_ANY_ID, PCI_ANY_ID},
+};
+struct pci_driver mhitest_pci_driver = {
+	.name	= "mhitest_pci",
+	/*.probe	= mhitest_pci_probe,*/
+	.probe	= mhitest_pci_probe2,
+	.remove	= mhitest_pci_remove,
+	.id_table	= mhitest_pci_id_table,
 };
 
-struct pci_driver mhitest_pci_driver = {
-	.name	  = "mhitest_pci",
-	.probe	  = mhitest_pci_probe,
-	.remove	  = mhitest_pci_remove,
-	.id_table = mhitest_pci_id_table,
-};
 
 int mhitest_pci_register(void)
 {
 	int ret;
 
 	ret = pci_register_driver(&mhitest_pci_driver);
+	/*VERIFY_ME(ret,"PCI device registered ?\n");*/
 	if (ret) {
 		MHITEST_ERR("Error ret:%d\n", ret);
 		goto out;
@@ -1420,7 +1073,6 @@ int mhitest_pci_register(void)
 out:
 	return ret;
 }
-
 void mhitest_pci_unregister(void)
 {
 	MHITEST_VERB("\n");

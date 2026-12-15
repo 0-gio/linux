@@ -1,4 +1,4 @@
-/* Copyright (c) 2015-2016, 2020 The Linux Foundation. All rights reserved.
+/* Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -241,18 +241,18 @@ static int __init ipq_led_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
-	ret = of_property_read_u32_array(of_node, "qti,tcsr_ledc_values",
+	ret = of_property_read_u32_array(of_node, "qcom,tcsr_ledc_values",
 		val_arr, LEDC_MAX_OFFSET);
 	if (ret) {
 		dev_err(&pdev->dev,
-		"invalid or missing property: qti,tcsr_ledc_values\n");
+		"invalid or missing property: qcom,tcsr_ledc_values\n");
 		return -ENODEV;
 	};
 
 	for (i = 0; i < LEDC_MAX_OFFSET; i++)
 		writel(val_arr[i], LEDC_ADDR(i));
 
-	ret = of_property_read_u32(of_node, "qti,ledc_blink_indices_cnt",
+	ret = of_property_read_u32(of_node, "qcom,ledc_blink_indices_cnt",
 					&blink_idx_cnt);
 	if (ret) {
 		dev_err(&pdev->dev, "missing blink idx count.\n");
@@ -261,7 +261,7 @@ static int __init ipq_led_probe(struct platform_device *pdev)
 	if (blink_idx_cnt > MAX_BLINK_IDX)
 		blink_idx_cnt = MAX_BLINK_IDX;
 
-	ret = of_property_read_u32_array(of_node, "qti,ledc_blink_indices",
+	ret = of_property_read_u32_array(of_node, "qcom,ledc_blink_indices",
 		led_blink_array, blink_idx_cnt);
 	if (ret) {
 		dev_err(&pdev->dev,
@@ -272,11 +272,11 @@ static int __init ipq_led_probe(struct platform_device *pdev)
 	memset(led_blink_src, -1, MAX_BLINK_IDX * sizeof(int));
 	/* Optional - Required when there is limited blink sources */
 	blink_src = of_get_property(of_node,
-				  "qti,ledc_blink_idx_src_pair", &lenp);
+				  "qcom,ledc_blink_idx_src_pair", &lenp);
 
 	if (blink_src) {
 		if (!lenp || lenp / sizeof(int) > MAX_BLINK_IDX * 2) {
-			dev_err(&pdev->dev, "empty/exceeded range for qti,ledc_blink_idx_src_pair");
+			dev_err(&pdev->dev, "empty/exceeded range for qcom,ledc_blink_idx_src_pair");
 			return -ENODEV;
 		}
 
@@ -293,7 +293,7 @@ static int __init ipq_led_probe(struct platform_device *pdev)
 						be32_to_cpu(blink_src[i + 1]));
 			} else {
 				dev_err(&pdev->dev,
-					 "invalid property qti,ledc_blink_idx_src_pair");
+					 "invalid property qcom,ledc_blink_idx_src_pair");
 				return -ENODEV;
 			}
 		}
@@ -374,11 +374,12 @@ static int __exit ipq_led_remove(struct platform_device *pdev)
 }
 
 static struct of_device_id ipq_match_table[] = {
-	{.compatible = "qti,ledc"},
+	{.compatible = "qca,ledc"},
 	{},
 };
 
 static struct platform_driver ipq_led_driver = {
+	.probe  = ipq_led_probe,
 	.remove = ipq_led_remove,
 	.driver = {
 		.name   = LEDC_DRV_NAME,
@@ -387,7 +388,7 @@ static struct platform_driver ipq_led_driver = {
 	},
 };
 
-module_platform_driver_probe(ipq_led_driver, ipq_led_probe);
+module_platform_driver(ipq_led_driver);
 
 MODULE_LICENSE("GPL v2");
 MODULE_VERSION("0.1");

@@ -1,5 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-
 /* LzHash.h -- HASH functions for LZ algorithms
 2009-02-07 : Igor Pavlov : Public domain */
 

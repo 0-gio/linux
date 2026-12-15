@@ -1,5 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-
 /* Types.h -- Basic types
 2009-11-23 : Igor Pavlov : Public domain */
 

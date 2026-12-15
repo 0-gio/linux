@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * PAV alias management for the DASD ECKD discipline
  *
@@ -186,11 +185,13 @@ static void _free_lcu(struct alias_lcu *lcu)
  */
 int dasd_alias_make_device_known_to_lcu(struct dasd_device *device)
 {
-	struct dasd_eckd_private *private = device->private;
+	struct dasd_eckd_private *private;
 	unsigned long flags;
 	struct alias_server *server, *newserver;
 	struct alias_lcu *lcu, *newlcu;
 	struct dasd_uid uid;
+
+	private = (struct dasd_eckd_private *) device->private;
 
 	device->discipline->get_uid(device, &uid);
 	spin_lock_irqsave(&aliastree.lock, flags);
@@ -243,13 +244,14 @@ int dasd_alias_make_device_known_to_lcu(struct dasd_device *device)
  */
 void dasd_alias_disconnect_device_from_lcu(struct dasd_device *device)
 {
-	struct dasd_eckd_private *private = device->private;
+	struct dasd_eckd_private *private;
 	unsigned long flags;
 	struct alias_lcu *lcu;
 	struct alias_server *server;
 	int was_pending;
 	struct dasd_uid uid;
 
+	private = (struct dasd_eckd_private *) device->private;
 	lcu = private->lcu;
 	/* nothing to do if already disconnected */
 	if (!lcu)
@@ -314,21 +316,31 @@ static int _add_device_to_lcu(struct alias_lcu *lcu,
 			      struct dasd_device *pos)
 {
 
-	struct dasd_eckd_private *private = device->private;
+	struct dasd_eckd_private *private;
 	struct alias_pav_group *group;
 	struct dasd_uid uid;
+	unsigned long flags;
 
-	spin_lock(get_ccwdev_lock(device->cdev));
+	private = (struct dasd_eckd_private *) device->private;
+
+	/* only lock if not already locked */
+	if (device != pos)
+		spin_lock_irqsave_nested(get_ccwdev_lock(device->cdev), flags,
+					 CDEV_NESTED_SECOND);
 	private->uid.type = lcu->uac->unit[private->uid.real_unit_addr].ua_type;
 	private->uid.base_unit_addr =
 		lcu->uac->unit[private->uid.real_unit_addr].base_ua;
 	uid = private->uid;
-	spin_unlock(get_ccwdev_lock(device->cdev));
+
+	if (device != pos)
+		spin_unlock_irqrestore(get_ccwdev_lock(device->cdev), flags);
+
 	/* if we have no PAV anyway, we don't need to bother with PAV groups */
 	if (lcu->pav == NO_PAV) {
 		list_move(&device->alias_list, &lcu->active_devices);
 		return 0;
 	}
+
 	group = _find_group(lcu, &uid);
 	if (!group) {
 		group = kzalloc(sizeof(*group), GFP_ATOMIC);
@@ -358,9 +370,10 @@ static int _add_device_to_lcu(struct alias_lcu *lcu,
 static void _remove_device_from_lcu(struct alias_lcu *lcu,
 				    struct dasd_device *device)
 {
-	struct dasd_eckd_private *private = device->private;
+	struct dasd_eckd_private *private;
 	struct alias_pav_group *group;
 
+	private = (struct dasd_eckd_private *) device->private;
 	list_move(&device->alias_list, &lcu->inactive_devices);
 	group = private->pavgroup;
 	if (!group)
@@ -421,9 +434,9 @@ static int read_unit_address_configuration(struct dasd_device *device,
 	int rc;
 	unsigned long flags;
 
-	cqr = dasd_smalloc_request(DASD_ECKD_MAGIC, 1 /* PSF */	+ 1 /* RSSD */,
+	cqr = dasd_kmalloc_request(DASD_ECKD_MAGIC, 1 /* PSF */	+ 1 /* RSSD */,
 				   (sizeof(struct dasd_psf_prssd_data)),
-				   device, NULL);
+				   device);
 	if (IS_ERR(cqr))
 		return PTR_ERR(cqr);
 	cqr->startdev = device;
@@ -475,7 +488,7 @@ static int read_unit_address_configuration(struct dasd_device *device,
 		spin_unlock_irqrestore(&lcu->lock, flags);
 	}
 out:
-	dasd_sfree_request(cqr, cqr->memdev);
+	dasd_kfree_request(cqr, cqr->memdev);
 	return rc;
 }
 
@@ -492,13 +505,13 @@ static int _lcu_update(struct dasd_device *refdev, struct alias_lcu *lcu)
 		list_for_each_entry_safe(device, tempdev, &pavgroup->baselist,
 					 alias_list) {
 			list_move(&device->alias_list, &lcu->active_devices);
-			private = device->private;
+			private = (struct dasd_eckd_private *) device->private;
 			private->pavgroup = NULL;
 		}
 		list_for_each_entry_safe(device, tempdev, &pavgroup->aliaslist,
 					 alias_list) {
 			list_move(&device->alias_list, &lcu->active_devices);
-			private = device->private;
+			private = (struct dasd_eckd_private *) device->private;
 			private->pavgroup = NULL;
 		}
 		list_del(&pavgroup->group);
@@ -510,15 +523,10 @@ static int _lcu_update(struct dasd_device *refdev, struct alias_lcu *lcu)
 	if (rc)
 		return rc;
 
-	spin_lock_irqsave(&lcu->lock, flags);
-	/*
-	 * there is another update needed skip the remaining handling
-	 * the data might already be outdated
-	 * but especially do not add the device to an LCU with pending
-	 * update
-	 */
-	if (lcu->flags & NEED_UAC_UPDATE)
-		goto out;
+	/* need to take cdev lock before lcu lock */
+	spin_lock_irqsave_nested(get_ccwdev_lock(refdev->cdev), flags,
+				 CDEV_NESTED_FIRST);
+	spin_lock(&lcu->lock);
 	lcu->pav = NO_PAV;
 	for (i = 0; i < MAX_DEVICES_PER_LCU; ++i) {
 		switch (lcu->uac->unit[i].ua_type) {
@@ -537,8 +545,8 @@ static int _lcu_update(struct dasd_device *refdev, struct alias_lcu *lcu)
 				 alias_list) {
 		_add_device_to_lcu(lcu, device, refdev);
 	}
-out:
-	spin_unlock_irqrestore(&lcu->lock, flags);
+	spin_unlock(&lcu->lock);
+	spin_unlock_irqrestore(get_ccwdev_lock(refdev->cdev), flags);
 	return 0;
 }
 
@@ -618,23 +626,18 @@ static int _schedule_lcu_update(struct alias_lcu *lcu,
 
 int dasd_alias_add_device(struct dasd_device *device)
 {
-	struct dasd_eckd_private *private = device->private;
-	__u8 uaddr = private->uid.real_unit_addr;
-	struct alias_lcu *lcu = private->lcu;
+	struct dasd_eckd_private *private;
+	struct alias_lcu *lcu;
 	unsigned long flags;
 	int rc;
 
+	private = (struct dasd_eckd_private *) device->private;
+	lcu = private->lcu;
 	rc = 0;
-	spin_lock_irqsave(&lcu->lock, flags);
-	/*
-	 * Check if device and lcu type differ. If so, the uac data may be
-	 * outdated and needs to be updated.
-	 */
-	if (private->uid.type !=  lcu->uac->unit[uaddr].ua_type) {
-		lcu->flags |= UPDATE_PENDING;
-		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
-			      "uid type mismatch - trigger rescan");
-	}
+
+	/* need to take cdev lock before lcu lock */
+	spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
+	spin_lock(&lcu->lock);
 	if (!(lcu->flags & UPDATE_PENDING)) {
 		rc = _add_device_to_lcu(lcu, device, device);
 		if (rc)
@@ -645,24 +648,27 @@ int dasd_alias_add_device(struct dasd_device *device)
 		private->pavgroup = NULL;
 		_schedule_lcu_update(lcu, device);
 	}
-	spin_unlock_irqrestore(&lcu->lock, flags);
+	spin_unlock(&lcu->lock);
+	spin_unlock_irqrestore(get_ccwdev_lock(device->cdev), flags);
 	return rc;
 }
 
 int dasd_alias_update_add_device(struct dasd_device *device)
 {
-	struct dasd_eckd_private *private = device->private;
-
+	struct dasd_eckd_private *private;
+	private = (struct dasd_eckd_private *) device->private;
 	private->lcu->flags |= UPDATE_PENDING;
 	return dasd_alias_add_device(device);
 }
 
 int dasd_alias_remove_device(struct dasd_device *device)
 {
-	struct dasd_eckd_private *private = device->private;
-	struct alias_lcu *lcu = private->lcu;
+	struct dasd_eckd_private *private;
+	struct alias_lcu *lcu;
 	unsigned long flags;
 
+	private = (struct dasd_eckd_private *) device->private;
+	lcu = private->lcu;
 	/* nothing to do if already removed */
 	if (!lcu)
 		return 0;
@@ -674,12 +680,16 @@ int dasd_alias_remove_device(struct dasd_device *device)
 
 struct dasd_device *dasd_alias_get_start_dev(struct dasd_device *base_device)
 {
-	struct dasd_eckd_private *alias_priv, *private = base_device->private;
-	struct alias_pav_group *group = private->pavgroup;
-	struct alias_lcu *lcu = private->lcu;
+
 	struct dasd_device *alias_device;
+	struct alias_pav_group *group;
+	struct alias_lcu *lcu;
+	struct dasd_eckd_private *private, *alias_priv;
 	unsigned long flags;
 
+	private = (struct dasd_eckd_private *) base_device->private;
+	group = private->pavgroup;
+	lcu = private->lcu;
 	if (!group || !lcu)
 		return NULL;
 	if (lcu->pav == NO_PAV ||
@@ -715,7 +725,7 @@ struct dasd_device *dasd_alias_get_start_dev(struct dasd_device *base_device)
 		group->next = list_first_entry(&alias_device->alias_list,
 					       struct dasd_device, alias_list);
 	spin_unlock_irqrestore(&lcu->lock, flags);
-	alias_priv = alias_device->private;
+	alias_priv = (struct dasd_eckd_private *) alias_device->private;
 	if ((alias_priv->count < private->count) && !alias_device->stopped &&
 	    !test_bit(DASD_FLAG_OFFLINE, &alias_device->flags))
 		return alias_device;
@@ -736,7 +746,7 @@ static int reset_summary_unit_check(struct alias_lcu *lcu,
 	struct ccw1 *ccw;
 
 	cqr = lcu->rsu_cqr;
-	memcpy((char *) &cqr->magic, "ECKD", 4);
+	strncpy((char *) &cqr->magic, "ECKD", 4);
 	ASCEBC((char *) &cqr->magic, 4);
 	ccw = cqr->cpaddr;
 	ccw->cmd_code = DASD_ECKD_CCW_RSCK;
@@ -763,19 +773,30 @@ static void _restart_all_base_devices_on_lcu(struct alias_lcu *lcu)
 	struct alias_pav_group *pavgroup;
 	struct dasd_device *device;
 	struct dasd_eckd_private *private;
+	unsigned long flags;
 
 	/* active and inactive list can contain alias as well as base devices */
 	list_for_each_entry(device, &lcu->active_devices, alias_list) {
-		private = device->private;
-		if (private->uid.type != UA_BASE_DEVICE)
+		private = (struct dasd_eckd_private *) device->private;
+		spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
+		if (private->uid.type != UA_BASE_DEVICE) {
+			spin_unlock_irqrestore(get_ccwdev_lock(device->cdev),
+					       flags);
 			continue;
+		}
+		spin_unlock_irqrestore(get_ccwdev_lock(device->cdev), flags);
 		dasd_schedule_block_bh(device->block);
 		dasd_schedule_device_bh(device);
 	}
 	list_for_each_entry(device, &lcu->inactive_devices, alias_list) {
-		private = device->private;
-		if (private->uid.type != UA_BASE_DEVICE)
+		private = (struct dasd_eckd_private *) device->private;
+		spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
+		if (private->uid.type != UA_BASE_DEVICE) {
+			spin_unlock_irqrestore(get_ccwdev_lock(device->cdev),
+					       flags);
 			continue;
+		}
+		spin_unlock_irqrestore(get_ccwdev_lock(device->cdev), flags);
 		dasd_schedule_block_bh(device->block);
 		dasd_schedule_device_bh(device);
 	}
@@ -792,6 +813,7 @@ static void flush_all_alias_devices_on_lcu(struct alias_lcu *lcu)
 	struct alias_pav_group *pavgroup;
 	struct dasd_device *device, *temp;
 	struct dasd_eckd_private *private;
+	int rc;
 	unsigned long flags;
 	LIST_HEAD(active);
 
@@ -809,7 +831,7 @@ static void flush_all_alias_devices_on_lcu(struct alias_lcu *lcu)
 	spin_lock_irqsave(&lcu->lock, flags);
 	list_for_each_entry_safe(device, temp, &lcu->active_devices,
 				 alias_list) {
-		private = device->private;
+		private = (struct dasd_eckd_private *) device->private;
 		if (private->uid.type == UA_BASE_DEVICE)
 			continue;
 		list_move(&device->alias_list, &active);
@@ -822,7 +844,7 @@ static void flush_all_alias_devices_on_lcu(struct alias_lcu *lcu)
 		device = list_first_entry(&active, struct dasd_device,
 					  alias_list);
 		spin_unlock_irqrestore(&lcu->lock, flags);
-		dasd_flush_device_queue(device);
+		rc = dasd_flush_device_queue(device);
 		spin_lock_irqsave(&lcu->lock, flags);
 		/*
 		 * only move device around if it wasn't moved away while we
@@ -831,39 +853,45 @@ static void flush_all_alias_devices_on_lcu(struct alias_lcu *lcu)
 		if (device == list_first_entry(&active,
 					       struct dasd_device, alias_list)) {
 			list_move(&device->alias_list, &lcu->active_devices);
-			private = device->private;
+			private = (struct dasd_eckd_private *) device->private;
 			private->pavgroup = NULL;
 		}
 	}
 	spin_unlock_irqrestore(&lcu->lock, flags);
 }
 
-static void _stop_all_devices_on_lcu(struct alias_lcu *lcu)
+static void __stop_device_on_lcu(struct dasd_device *device,
+				 struct dasd_device *pos)
+{
+	/* If pos == device then device is already locked! */
+	if (pos == device) {
+		dasd_device_set_stop_bits(pos, DASD_STOPPED_SU);
+		return;
+	}
+	spin_lock(get_ccwdev_lock(pos->cdev));
+	dasd_device_set_stop_bits(pos, DASD_STOPPED_SU);
+	spin_unlock(get_ccwdev_lock(pos->cdev));
+}
+
+/*
+ * This function is called in interrupt context, so the
+ * cdev lock for device is already locked!
+ */
+static void _stop_all_devices_on_lcu(struct alias_lcu *lcu,
+				     struct dasd_device *device)
 {
 	struct alias_pav_group *pavgroup;
-	struct dasd_device *device;
+	struct dasd_device *pos;
 
-	list_for_each_entry(device, &lcu->active_devices, alias_list) {
-		spin_lock(get_ccwdev_lock(device->cdev));
-		dasd_device_set_stop_bits(device, DASD_STOPPED_SU);
-		spin_unlock(get_ccwdev_lock(device->cdev));
-	}
-	list_for_each_entry(device, &lcu->inactive_devices, alias_list) {
-		spin_lock(get_ccwdev_lock(device->cdev));
-		dasd_device_set_stop_bits(device, DASD_STOPPED_SU);
-		spin_unlock(get_ccwdev_lock(device->cdev));
-	}
+	list_for_each_entry(pos, &lcu->active_devices, alias_list)
+		__stop_device_on_lcu(device, pos);
+	list_for_each_entry(pos, &lcu->inactive_devices, alias_list)
+		__stop_device_on_lcu(device, pos);
 	list_for_each_entry(pavgroup, &lcu->grouplist, group) {
-		list_for_each_entry(device, &pavgroup->baselist, alias_list) {
-			spin_lock(get_ccwdev_lock(device->cdev));
-			dasd_device_set_stop_bits(device, DASD_STOPPED_SU);
-			spin_unlock(get_ccwdev_lock(device->cdev));
-		}
-		list_for_each_entry(device, &pavgroup->aliaslist, alias_list) {
-			spin_lock(get_ccwdev_lock(device->cdev));
-			dasd_device_set_stop_bits(device, DASD_STOPPED_SU);
-			spin_unlock(get_ccwdev_lock(device->cdev));
-		}
+		list_for_each_entry(pos, &pavgroup->baselist, alias_list)
+			__stop_device_on_lcu(device, pos);
+		list_for_each_entry(pos, &pavgroup->aliaslist, alias_list)
+			__stop_device_on_lcu(device, pos);
 	}
 }
 
@@ -871,27 +899,32 @@ static void _unstop_all_devices_on_lcu(struct alias_lcu *lcu)
 {
 	struct alias_pav_group *pavgroup;
 	struct dasd_device *device;
+	unsigned long flags;
 
 	list_for_each_entry(device, &lcu->active_devices, alias_list) {
-		spin_lock(get_ccwdev_lock(device->cdev));
+		spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
 		dasd_device_remove_stop_bits(device, DASD_STOPPED_SU);
-		spin_unlock(get_ccwdev_lock(device->cdev));
+		spin_unlock_irqrestore(get_ccwdev_lock(device->cdev), flags);
 	}
+
 	list_for_each_entry(device, &lcu->inactive_devices, alias_list) {
-		spin_lock(get_ccwdev_lock(device->cdev));
+		spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
 		dasd_device_remove_stop_bits(device, DASD_STOPPED_SU);
-		spin_unlock(get_ccwdev_lock(device->cdev));
+		spin_unlock_irqrestore(get_ccwdev_lock(device->cdev), flags);
 	}
+
 	list_for_each_entry(pavgroup, &lcu->grouplist, group) {
 		list_for_each_entry(device, &pavgroup->baselist, alias_list) {
-			spin_lock(get_ccwdev_lock(device->cdev));
+			spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
 			dasd_device_remove_stop_bits(device, DASD_STOPPED_SU);
-			spin_unlock(get_ccwdev_lock(device->cdev));
+			spin_unlock_irqrestore(get_ccwdev_lock(device->cdev),
+					       flags);
 		}
 		list_for_each_entry(device, &pavgroup->aliaslist, alias_list) {
-			spin_lock(get_ccwdev_lock(device->cdev));
+			spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
 			dasd_device_remove_stop_bits(device, DASD_STOPPED_SU);
-			spin_unlock(get_ccwdev_lock(device->cdev));
+			spin_unlock_irqrestore(get_ccwdev_lock(device->cdev),
+					       flags);
 		}
 	}
 }
@@ -928,22 +961,42 @@ static void summary_unit_check_handling_work(struct work_struct *work)
 	spin_unlock_irqrestore(&lcu->lock, flags);
 }
 
-void dasd_alias_handle_summary_unit_check(struct work_struct *work)
+/*
+ * note: this will be called from int handler context (cdev locked)
+ */
+void dasd_alias_handle_summary_unit_check(struct dasd_device *device,
+					  struct irb *irb)
 {
-	struct dasd_device *device = container_of(work, struct dasd_device,
-						  suc_work);
-	struct dasd_eckd_private *private = device->private;
 	struct alias_lcu *lcu;
-	unsigned long flags;
+	char reason;
+	struct dasd_eckd_private *private;
+	char *sense;
+
+	private = (struct dasd_eckd_private *) device->private;
+
+	sense = dasd_get_sense(irb);
+	if (sense) {
+		reason = sense[8];
+		DBF_DEV_EVENT(DBF_NOTICE, device, "%s %x",
+			    "eckd handle summary unit check: reason", reason);
+	} else {
+		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
+			    "eckd handle summary unit check:"
+			    " no reason code available");
+		return;
+	}
 
 	lcu = private->lcu;
 	if (!lcu) {
 		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
 			    "device not ready to handle summary"
 			    " unit check (no lcu structure)");
-		goto out;
+		return;
 	}
-	spin_lock_irqsave(&lcu->lock, flags);
+	spin_lock(&lcu->lock);
+	_stop_all_devices_on_lcu(lcu, device);
+	/* prepare for lcu_update */
+	private->lcu->flags |= NEED_UAC_UPDATE | UPDATE_PENDING;
 	/* If this device is about to be removed just return and wait for
 	 * the next interrupt on a different device
 	 */
@@ -951,26 +1004,21 @@ void dasd_alias_handle_summary_unit_check(struct work_struct *work)
 		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
 			    "device is in offline processing,"
 			    " don't do summary unit check handling");
-		goto out_unlock;
+		spin_unlock(&lcu->lock);
+		return;
 	}
 	if (lcu->suc_data.device) {
 		/* already scheduled or running */
 		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
 			    "previous instance of summary unit check worker"
 			    " still pending");
-		goto out_unlock;
+		spin_unlock(&lcu->lock);
+		return ;
 	}
-	_stop_all_devices_on_lcu(lcu);
-	/* prepare for lcu_update */
-	lcu->flags |= NEED_UAC_UPDATE | UPDATE_PENDING;
-	lcu->suc_data.reason = private->suc_reason;
+	lcu->suc_data.reason = reason;
 	lcu->suc_data.device = device;
 	dasd_get_device(device);
+	spin_unlock(&lcu->lock);
 	if (!schedule_work(&lcu->suc_data.worker))
 		dasd_put_device(device);
-out_unlock:
-	spin_unlock_irqrestore(&lcu->lock, flags);
-out:
-	clear_bit(DASD_FLAG_SUC, &device->flags);
-	dasd_put_device(device);
 };
