@@ -18,12 +18,6 @@
  *
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */
-
 /* This driver handles only L2TP data frames; control frames are handled by a
  * userspace application.
  *
@@ -138,13 +132,6 @@ struct pppol2tp_session {
 
 static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb);
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-extern void (*buildL2TPFastPathInfo_ptr)(struct sk_buff *skb, struct l2tp_session *session,__u8 direction);
-#endif
-#endif
-
-
 static const struct ppp_channel_ops pppol2tp_chan_ops = {
 	.start_xmit =  pppol2tp_xmit,
 };
@@ -248,13 +235,6 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 			 "%s: recv %d byte data frame, passing to ppp\n",
 			 session->name, data_len);
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if IS_ENABLED(CONFIG_L2TP_AP_SUPPORT) && !IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
-               if(skb->sp) {
-                  skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-               }
-#endif
-#endif
 		/* We need to forget all info related to the L2TP packet
 		 * gathered in the skb as we are going to reuse the same
 		 * skb for the inner packet.
@@ -272,21 +252,6 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 		nf_reset(skb);
 
 		po = pppox_sk(sk);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-		//printk("\r\n %s %d \n",__func__,__LINE__);
-		if(buildL2TPFastPathInfo_ptr) {
-                   if (skb->apFlowData.encap_protocol != PROCESS_L2TP_SLOW_PATH) {
-	                buildL2TPFastPathInfo_ptr(skb,session,PROCESS_L2TP_DECAP);
-                   }
-                } else {
-                    skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-                }
-#else
-                /* Don't add fast path entry when fast path l2tp disabled */
-		skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-#endif
-#endif
 		ppp_input(&po->chan, skb);
 	} else {
 		l2tp_info(session, PPPOL2TP_MSG_DATA, "%s: socket not bound\n",
@@ -791,8 +756,7 @@ static int pppol2tp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	/* If PMTU discovery was enabled, use the MTU that was discovered */
 	dst = sk_dst_get(tunnel->sock);
 	if (dst != NULL) {
-		u32 pmtu = dst_mtu(dst);
-
+		u32 pmtu = dst_mtu(__sk_dst_get(tunnel->sock));
 		if (pmtu != 0)
 			session->mtu = session->mru = pmtu -
 				PPPOL2TP_HEADER_OVERHEAD;

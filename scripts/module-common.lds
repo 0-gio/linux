@@ -17,13 +17,3 @@ SECTIONS {
 	__kcrctab_unused_gpl	: { *(SORT(___kcrctab_unused_gpl+*)) }
 	__kcrctab_gpl_future	: { *(SORT(___kcrctab_gpl_future+*)) }
 }
-
-SECTIONS {
-	/* Bug table for data bus errors */
-	__bug_debug_table : {
-		__start___module_bug_debug_table = .;
-		*(__bug_debug_table)
-		__stop___module_bug_debug_table = .;
-	}
-	/DISCARD/ : { *(.discard) }
-}

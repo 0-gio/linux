@@ -11,7 +11,6 @@
  * as published by the Free Software Foundation; either version
  * 2 of the License, or (at your option) any later version.
  */
-#include <linux/cpuidle.h>
 #include <linux/export.h>
 #include <linux/init.h>
 #include <linux/irqflags.h>
@@ -21,9 +20,6 @@
 #include <asm/cpu-info.h>
 #include <asm/idle.h>
 #include <asm/mipsregs.h>
-#ifdef CONFIG_AVM_POWER
-#include <linux/avm_power.h>
-#endif/*--- #ifdef CONFIG_AVM_POWER ---*/
 
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
@@ -52,9 +48,6 @@ static void r39xx_wait(void)
 void r4k_wait(void)
 {
 	local_irq_enable();
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_start();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	__r4k_wait();
 }
 
@@ -67,28 +60,16 @@ void r4k_wait(void)
  */
 void r4k_wait_irqoff(void)
 {
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_start();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
-
 	if (!need_resched())
 		__asm__(
 		"	.set	push		\n"
 		"	.set	mips3		\n"
 		"	wait			\n"
 		"	.set	pop		\n");
-
-#if defined(CONFIG_AVM_POWER)
-     avm_cpu_wait_end();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
-
 	local_irq_enable();
 	__asm__(
 	"	.globl __pastwait	\n"
 	"__pastwait:			\n");
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_info();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 }
 
 /*
@@ -201,11 +182,6 @@ void __init check_wait(void)
 	case CPU_24K:
 	case CPU_34K:
 	case CPU_1004K:
-	case CPU_1074K:
-	case CPU_PROAPTIV:
-	case CPU_P5600:
-	case CPU_INTERAPTIV:
-	case CPU_M5150:
 		cpu_wait = r4k_wait;
 		if (read_c0_config7() & MIPS_CONF7_WII)
 			cpu_wait = r4k_wait_irqoff;
@@ -259,7 +235,7 @@ static void smtc_idle_hook(void)
 #endif
 }
 
-static void mips_cpu_idle(void)
+void arch_cpu_idle(void)
 {
 	smtc_idle_hook();
 	if (cpu_wait)
@@ -267,20 +243,3 @@ static void mips_cpu_idle(void)
 	else
 		local_irq_enable();
 }
-
-void arch_cpu_idle(void)
-{
-	if (cpuidle_idle_call())
-		mips_cpu_idle();
-}
-
-#ifdef CONFIG_CPU_IDLE
-
-int mips_cpuidle_wait_enter(struct cpuidle_device *dev,
-			    struct cpuidle_driver *drv, int index)
-{
-	mips_cpu_idle();
-	return index;
-}
-
-#endif

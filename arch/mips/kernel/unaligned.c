@@ -89,9 +89,6 @@
 #include <asm/uaccess.h>
 #include <asm/fpu.h>
 #include <asm/fpu_emulator.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #define STR(x)	__STR(x)
 #define __STR(x)  #x
@@ -108,293 +105,6 @@ static u32 unaligned_action;
 #define unaligned_action UNALIGNED_ACTION_QUIET
 #endif
 extern void show_registers(struct pt_regs *regs);
-asmlinkage void do_cpu(struct pt_regs *regs);
-
-#ifdef CONFIG_EVA
-/* EVA variant */
-
-#ifdef __BIG_ENDIAN
-#define     LoadHW(addr, value, res)  \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			".set\tnoat\n"                      \
-			"1:\tlbe\t%0, 0(%2)\n"               \
-			"2:\tlbue\t$1, 1(%2)\n\t"            \
-			"sll\t%0, 0x8\n\t"                  \
-			"or\t%0, $1\n\t"                    \
-			"li\t%1, 0\n"                       \
-			"3:\t.set\tat\n\t"                  \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     LoadW(addr, value, res)   \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			"1:\tlwle\t%0, (%2)\n"               \
-			"2:\tlwre\t%0, 3(%2)\n\t"            \
-			"li\t%1, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     LoadHWU(addr, value, res) \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			".set\tnoat\n"                      \
-			"1:\tlbue\t%0, 0(%2)\n"              \
-			"2:\tlbue\t$1, 1(%2)\n\t"            \
-			"sll\t%0, 0x8\n\t"                  \
-			"or\t%0, $1\n\t"                    \
-			"li\t%1, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".set\tat\n\t"                      \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     LoadWU(addr, value, res)  \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			"1:\tlwle\t%0, (%2)\n"               \
-			"2:\tlwre\t%0, 3(%2)\n\t"            \
-			"dsll\t%0, %0, 32\n\t"              \
-			"dsrl\t%0, %0, 32\n\t"              \
-			"li\t%1, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			"\t.section\t.fixup,\"ax\"\n\t"     \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     StoreHW(addr, value, res) \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			".set\tnoat\n"                      \
-			"1:\tsbe\t%1, 1(%2)\n\t"             \
-			"srl\t$1, %1, 0x8\n"                \
-			"2:\tsbe\t$1, 0(%2)\n\t"             \
-			".set\tat\n\t"                      \
-			"li\t%0, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%0, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=r" (res)                        \
-			: "r" (value), "r" (addr), "i" (-EFAULT));
-
-#define     StoreW(addr, value, res)  \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			"1:\tswle\t%1,(%2)\n"                \
-			"2:\tswre\t%1, 3(%2)\n\t"            \
-			"li\t%0, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%0, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-		: "=r" (res)                                \
-		: "r" (value), "r" (addr), "i" (-EFAULT));
-#endif
-
-#ifdef __LITTLE_ENDIAN
-#define     LoadHW(addr, value, res)  \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			".set\tnoat\n"                      \
-			"1:\tlbe\t%0, 1(%2)\n"               \
-			"2:\tlbue\t$1, 0(%2)\n\t"            \
-			"sll\t%0, 0x8\n\t"                  \
-			"or\t%0, $1\n\t"                    \
-			"li\t%1, 0\n"                       \
-			"3:\t.set\tat\n\t"                  \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     LoadW(addr, value, res)   \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			"1:\tlwle\t%0, 3(%2)\n"              \
-			"2:\tlwre\t%0, (%2)\n\t"             \
-			"li\t%1, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     LoadHWU(addr, value, res) \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			".set\tnoat\n"                      \
-			"1:\tlbue\t%0, 1(%2)\n"              \
-			"2:\tlbue\t$1, 0(%2)\n\t"            \
-			"sll\t%0, 0x8\n\t"                  \
-			"or\t%0, $1\n\t"                    \
-			"li\t%1, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".set\tat\n\t"                      \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     LoadWU(addr, value, res)  \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			"1:\tlwle\t%0, 3(%2)\n"              \
-			"2:\tlwre\t%0, (%2)\n\t"             \
-			"dsll\t%0, %0, 32\n\t"              \
-			"dsrl\t%0, %0, 32\n\t"              \
-			"li\t%1, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			"\t.section\t.fixup,\"ax\"\n\t"     \
-			"4:\tli\t%1, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=&r" (value), "=r" (res)         \
-			: "r" (addr), "i" (-EFAULT));
-
-#define     StoreHW(addr, value, res) \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			".set\tnoat\n"                      \
-			"1:\tsbe\t%1, 0(%2)\n\t"             \
-			"srl\t$1,%1, 0x8\n"                 \
-			"2:\tsbe\t$1, 1(%2)\n\t"             \
-			".set\tat\n\t"                      \
-			"li\t%0, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%0, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-			: "=r" (res)                        \
-			: "r" (value), "r" (addr), "i" (-EFAULT));
-
-#define     StoreW(addr, value, res)  \
-		__asm__ __volatile__ (                      \
-			".set\tpush\n"                      \
-			".set\teva\n"                       \
-			"1:\tswle\t%1, 3(%2)\n"              \
-			"2:\tswre\t%1, (%2)\n\t"             \
-			"li\t%0, 0\n"                       \
-			"3:\n\t"                            \
-			".insn\n\t"                         \
-			".section\t.fixup,\"ax\"\n\t"       \
-			"4:\tli\t%0, %3\n\t"                \
-			"j\t3b\n\t"                         \
-			".previous\n\t"                     \
-			".section\t__ex_table,\"a\"\n\t"    \
-			STR(PTR)"\t1b, 4b\n\t"              \
-			STR(PTR)"\t2b, 4b\n\t"              \
-			".previous\n"                       \
-			".set\tpop\n"                       \
-		: "=r" (res)                                \
-		: "r" (value), "r" (addr), "i" (-EFAULT));
-#endif
-
-#else
-/* non-EVA variant */
 
 #ifdef __BIG_ENDIAN
 #define     LoadHW(addr, value, res)  \
@@ -710,8 +420,6 @@ asmlinkage void do_cpu(struct pt_regs *regs);
 		: "r" (value), "r" (addr), "i" (-EFAULT));
 #endif
 
-#endif
-
 static void emulate_load_store_insn(struct pt_regs *regs,
 	void __user *addr, unsigned int __user *pc)
 {
@@ -721,12 +429,6 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	unsigned long origpc;
 	unsigned long orig31;
 	void __user *fault_addr = NULL;
-#ifdef CONFIG_EVA
-	mm_segment_t seg;
-#endif
-#if defined(CONFIG_AVM_ENHANCED)
-	siginfo_t info;
-#endif
 
 	origpc = (unsigned long)pc;
 	orig31 = regs->regs[31];
@@ -772,168 +474,6 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		 * The remaining opcodes are the ones that are really of
 		 * interest.
 		 */
-	case spec3_op:
-
-#ifdef CONFIG_EVA
-#if defined(CONFIG_AVM_ENHANCED)
-		if((enum spec3_op )insn.spec3_format.ls_func != lx_op) {
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-            /* we can land here only from kernel accessing USER,
-               so - set user space, temporary for verification */
-            seg = get_fs();
-            set_fs(USER_DS);
-#if defined(CONFIG_AVM_ENHANCED)
-        }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-#endif/*--- #ifdef CONFIG_EVA ---*/
-
-		switch ((enum spec3_op )insn.spec3_format.ls_func) {
-#if defined(CONFIG_AVM_ENHANCED)
-            case lx_op: 
-#if defined(CONFIG_CPU_HAS_DSP_ASE)
-                addr  = (unsigned char *)(regs->regs[insn.lx_format.base]) + regs->regs[insn.lx_format.index];
-
-                switch ((enum lx_func )insn.lx_format.lx_opcode) {
-                    case lwx_op: 
-                    case lwux_op: 
-                        if (!access_ok(VERIFY_READ, addr, 4)) {
-                            goto sigbus;
-                        }
-                        LoadW(addr, value, res);
-                        if (res) {
-                            goto fault;
-                        }
-                        compute_return_epc(regs);
-                        regs->regs[insn.lx_format.rd] = value;
-                        break;
-                    case lhx_op:
-                    case lhux_op:       /* only OCTEON2 */ 
-                        if (!access_ok(VERIFY_READ, addr, 2)) {
-                            goto sigbus;
-                        }
-                        if(insn.lx_format.lx_opcode == lhux_op) {
-                            LoadHWU(addr, value, res);
-                        } else {
-                            LoadHW(addr, value, res);
-                        }
-                        if (res) {
-                            goto fault;
-                        }
-                        compute_return_epc(regs);
-                        regs->regs[insn.lx_format.rd] = value;
-                        break;
-                    case ldx_op:
-                    case lbx_op:
-                    case lbux_op:
-                        pr_err("[%s] opcode group LX found, unknown element 0x%x.\n", __func__, insn.lx_format.lx_opcode);
-                        goto sigill;
-                }
-                break;
-#endif/*--- #if defined(CONFIG_CPU_HAS_DSP_ASE) ---*/
-            case ext_op:
-            case dextm_op:
-            case dextu_op:
-            case dext_op:
-            case ins_op:
-            case dinsm_op:
-            case dinsu_op:
-            case dins_op:
-            case bshfl_op:
-            case dbshfl_op:
-            case rdhwr_op:
-            default:
-                goto sigill;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-#ifdef CONFIG_EVA
-            case lhe_op:
-                if (!access_ok(VERIFY_READ, addr, 2)) {
-                    set_fs(seg);
-                    goto sigbus;
-                }
-
-                LoadHW(addr, value, res);
-                if (res) {
-                    set_fs(seg);
-                    goto fault;
-                }
-                compute_return_epc(regs);
-                regs->regs[insn.spec3_format.rt] = value;
-                break;
-
-            case lwe_op:
-                if (!access_ok(VERIFY_READ, addr, 4)) {
-                    set_fs(seg);
-                    goto sigbus;
-                }
-
-                LoadW(addr, value, res);
-                if (res) {
-                    set_fs(seg);
-                    goto fault;
-                }
-                compute_return_epc(regs);
-                regs->regs[insn.spec3_format.rt] = value;
-                break;
-
-            case lhue_op:
-                if (!access_ok(VERIFY_READ, addr, 2)) {
-                    set_fs(seg);
-                    goto sigbus;
-                }
-
-                LoadHWU(addr, value, res);
-                if (res) {
-                    set_fs(seg);
-                    goto fault;
-                }
-                compute_return_epc(regs);
-                regs->regs[insn.spec3_format.rt] = value;
-                break;
-
-            case she_op:
-                if (!access_ok(VERIFY_WRITE, addr, 2)) {
-                    set_fs(seg);
-                    goto sigbus;
-                }
-
-                compute_return_epc(regs);
-                value = regs->regs[insn.spec3_format.rt];
-                StoreHW(addr, value, res);
-                if (res) {
-                    set_fs(seg);
-                    goto fault;
-                }
-                break;
-
-            case swe_op:
-                if (!access_ok(VERIFY_WRITE, addr, 4)) {
-                    set_fs(seg);
-                    goto sigbus;
-                }
-
-                compute_return_epc(regs);
-                value = regs->regs[insn.spec3_format.rt];
-                StoreW(addr, value, res);
-                if (res) {
-                    set_fs(seg);
-                    goto fault;
-                }
-                break;
-
-            default:
-                set_fs(seg);
-                goto sigill;
-            set_fs(seg);
-#else/*--- #ifdef CONFIG_EVA ---*/
-            case swe_op:
-            case she_op:
-            case lhue_op:
-            case lwe_op:
-            case lhe_op:
-                goto sigill;
-# endif/*--- #ifdef CONFIG_EVA ---*/
-        }
-        break;
 	case lh_op:
 		if (!access_ok(VERIFY_READ, addr, 2))
 			goto sigbus;
@@ -1062,15 +602,9 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	case ldc1_op:
 	case swc1_op:
 	case sdc1_op:
-#if 0
-		/* temporary fix for mixing AdEL and CpU exceptions in Impresa */
-		if (!(regs->cp0_status & ST0_CU1)) {
-			do_cpu(regs);
-			return;
-		}
-#endif
 		die_if_kernel("Unaligned FP access in kernel code", regs);
 		BUG_ON(!used_math());
+		BUG_ON(!is_fpu_owner());
 
 		lose_fpu(1);	/* Save FPU state for the emulator. */
 		res = fpu_emulator_cop1Handler(regs, &current->thread.fpu, 1,
@@ -1128,44 +662,20 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = SEGV_ACCERR;
-    info.si_signo = SIGSEGV;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGSEGV, &info, current);
-#else
-    force_sig(SIGSEGV, current);
-#endif
+	force_sig(SIGSEGV, current);
 
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = BUS_ADRERR;
-    info.si_signo = SIGBUS;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGBUS, &info, current);
-#else
-    force_sig(SIGBUS, current);
-#endif
+	force_sig(SIGBUS, current);
 
 	return;
 
 sigill:
 	die_if_kernel
 	    ("Unhandled kernel unaligned access or invalid instruction", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = ILL_ILLOPC;
-    info.si_signo = SIGILL;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGILL, &info, current);
-#else
-    force_sig(SIGILL, current);
-#endif
+	force_sig(SIGILL, current);
 }
 
 /* Recode table from 16-bit register notation to 32-bit GPR. */
@@ -1174,8 +684,7 @@ const int reg16to32[] = { 16, 17, 2, 3, 4, 5, 6, 7 };
 /* Recode table from 16-bit STORE register notation to 32-bit GPR. */
 const int reg16to32st[] = { 0, 17, 2, 3, 4, 5, 6, 7 };
 
-static void emulate_load_store_microMIPS(struct pt_regs *regs,
-					 void __user *addr)
+void emulate_load_store_microMIPS(struct pt_regs *regs, void __user * addr)
 {
 	unsigned long value;
 	unsigned int res;
@@ -1189,9 +698,6 @@ static void emulate_load_store_microMIPS(struct pt_regs *regs,
 	union mips_instruction insn;
 	struct mm_decoded_insn mminsn;
 	void __user *fault_addr = NULL;
-#if defined(CONFIG_AVM_ENHANCED)
-	siginfo_t info;
-#endif
 
 	origpc = regs->cp0_epc;
 	orig31 = regs->regs[31];
@@ -1782,44 +1288,20 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = SEGV_ACCERR;
-    info.si_signo = SIGSEGV;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGSEGV, &info, current);
-#else
-    force_sig(SIGSEGV, current);
-#endif
+	force_sig(SIGSEGV, current);
 
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = BUS_ADRERR;
-    info.si_signo = SIGBUS;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGBUS, &info, current);
-#else
-    force_sig(SIGBUS, current);
-#endif
+	force_sig(SIGBUS, current);
 
 	return;
 
 sigill:
 	die_if_kernel
 	    ("Unhandled kernel unaligned access or invalid instruction", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = ILL_ILLOPC;
-    info.si_signo = SIGILL;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGILL, &info, current);
-#else
-    force_sig(SIGILL, current);
-#endif
+	force_sig(SIGILL, current);
 }
 
 static void emulate_load_store_MIPS16e(struct pt_regs *regs, void __user * addr)
@@ -1831,9 +1313,6 @@ static void emulate_load_store_MIPS16e(struct pt_regs *regs, void __user * addr)
 	u16 __user *pc16;
 	unsigned long origpc;
 	union mips16e_instruction mips16inst, oldinst;
-#if defined(CONFIG_AVM_ENHANCED)
-	siginfo_t info;
-#endif
 
 	origpc = regs->cp0_epc;
 	orig31 = regs->regs[31];
@@ -2054,52 +1533,25 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = SEGV_ACCERR;
-    info.si_signo = SIGSEGV;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGSEGV, &info, current);
-#else
-    force_sig(SIGSEGV, current);
-#endif
+	force_sig(SIGSEGV, current);
 
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = BUS_ADRERR;
-    info.si_signo = SIGBUS;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGBUS, &info, current);
-#else
-    force_sig(SIGBUS, current);
-#endif
+	force_sig(SIGBUS, current);
 
 	return;
 
 sigill:
 	die_if_kernel
 	    ("Unhandled kernel unaligned access or invalid instruction", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = ILL_ILLOPC;
-    info.si_signo = SIGILL;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGILL, &info, current);
-#else
-    force_sig(SIGILL, current);
-#endif
+	force_sig(SIGILL, current);
 }
 asmlinkage void do_ade(struct pt_regs *regs)
 {
 	unsigned int __user *pc;
 	mm_segment_t seg;
-#if defined(CONFIG_AVM_ENHANCED)
-	siginfo_t info;
-#endif
 
 	perf_sw_event(PERF_COUNT_SW_ALIGNMENT_FAULTS,
 			1, regs, regs->cp0_badvaddr);
@@ -2108,11 +1560,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	 */
 	if (regs->cp0_badvaddr == regs->cp0_epc)
 		goto sigbus;
-#if defined(CONFIG_AVM_ENHANCED)
-	if(show_unaligned_position(regs)) {
-		goto sigbus;
-	}
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 	if (user_mode(regs) && !test_thread_flag(TIF_FIXADE))
 		goto sigbus;
 	if (unaligned_action == UNALIGNED_ACTION_SIGNAL)
@@ -2175,15 +1623,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
 
 sigbus:
 	die_if_kernel("Kernel unaligned instruction access", regs);
-#if defined(CONFIG_AVM_ENHANCED)
-	info.si_code = BUS_ADRERR;
-    info.si_signo = SIGBUS;
-    info.si_errno = 0;
-    info.si_addr = (void __user *) regs->cp0_badvaddr;
-    force_sig_info(SIGBUS, &info, current);
-#else
-    force_sig(SIGBUS, current);
-#endif
+	force_sig(SIGBUS, current);
 
 	/*
 	 * XXX On return from the signal handler we should advance the epc

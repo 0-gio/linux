@@ -33,7 +33,3 @@ inftl-objs		:= inftlcore.o inftlmount.o
 obj-y		+= chips/ lpddr/ maps/ devices/ nand/ onenand/ tests/
 
 obj-$(CONFIG_MTD_UBI)		+= ubi/
-
-ifeq ($(CONFIG_LANTIQ),y)
-include $(srctree)/drivers/mtd/Makefile.ifx
-endif #ifeq ($(CONFIG_LANTIQ),y)

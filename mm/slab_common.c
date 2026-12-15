@@ -628,63 +628,15 @@ static int slabinfo_open(struct inode *inode, struct file *file)
 static const struct file_operations proc_slabinfo_operations = {
 	.open		= slabinfo_open,
 	.read		= seq_read,
-	.write      = slabinfo_write,
+	.write          = slabinfo_write,
 	.llseek		= seq_lseek,
 	.release	= seq_release,
 };
 
 static int __init slab_proc_init(void)
 {
-	proc_create("slabinfo", S_IRUSR | S_IWUSR, NULL, &proc_slabinfo_operations);
+	proc_create("slabinfo", S_IRUSR, NULL, &proc_slabinfo_operations);
 	return 0;
 }
 module_init(slab_proc_init);
-
-#if defined(CONFIG_AVM_ENHANCED)
-#define SKIP_SPACE(p)	  while((*p == ' ') || (*p == '\t')) p++
-#define SKIP_NONSPACE(p)  while(*p && (*p != ' ') && (*p != '\t')) p++
-/*--------------------------------------------------------------------------------*\
- * kernel-printk-show for slabinfo
- * use only with enabled irqs!
-\*--------------------------------------------------------------------------------*/
-void show_slab(void) {
-	unsigned int active_objs;
-	int err = 0;
-	char *ptxt;
-	void *p;
-	loff_t pos;
-	char buf[512 + 1];
-	struct seq_file seq;
-
-	memset(&seq, 0, sizeof(seq));
-	seq.size = sizeof(buf) - 1;
-	seq.buf  = buf;
-	pos = 0;
-
-	p = s_start(&seq, &pos);
-	seq.buf[seq.count] = 0;
-	printk(KERN_ERR"%s", seq.buf), seq.count = 0;
-	for(;;) {
-		if (!p || IS_ERR(p)) {
-			break;
-		}
-		err = s_show(&seq, p);
-		if (err < 0) {
-			break;
-		}
-		seq.buf[seq.count] = 0;
-		/*--- only if active_objs exist: ---*/
-		ptxt = seq.buf;
-		SKIP_NONSPACE(ptxt);
-		SKIP_SPACE(ptxt);
-		sscanf(ptxt, "%u", &active_objs);
-		if(active_objs) {
-			printk(KERN_CONT"%s", seq.buf);
-		}
-		seq.count = 0;
-		p = s_next(&seq, p, &pos);
-	}
-	s_stop(&seq, p);
-}
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 #endif /* CONFIG_SLABINFO */

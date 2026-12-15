@@ -134,7 +134,8 @@ static int squashfs_xz_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 			offset = 0;
 		}
 
-		if (stream->buf.out_pos == stream->buf.out_size && page < pages) {
+		if (stream->buf.out_pos == stream->buf.out_size
+							&& page < pages) {
 			stream->buf.out = buffer[page++];
 			stream->buf.out_pos = 0;
 			total += PAGE_CACHE_SIZE;

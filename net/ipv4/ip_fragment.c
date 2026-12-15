@@ -20,12 +20,6 @@
  *		Patrick McHardy :	LRU queue of frag heads for evictor.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #define pr_fmt(fmt) "IPv4: " fmt
 
 #include <linux/compiler.h>
@@ -619,14 +613,6 @@ static int ip_frag_reasm(struct ipq *qp, struct sk_buff *prev,
 			head->len += fp->len;
 			head->truesize += fp->truesize;
 		}
-#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
-        /* Sum up all fragments usReceivedLength and store in head SKB and set
-           all fragments usReceivedLength to zero. Please refer to ip_fragment
-           in ip_output.c file .
-         */
-         head->apFlowData.bwmonInfo.usReceivedLength += fp->apFlowData.bwmonInfo.usReceivedLength;
-         fp->apFlowData.bwmonInfo.usReceivedLength = 0 ;
-#endif
 		fp = next;
 	}
 	sub_frag_mem_limit(&qp->q, sum_truesize);
@@ -692,30 +678,27 @@ EXPORT_SYMBOL(ip_defrag);
 struct sk_buff *ip_check_defrag(struct sk_buff *skb, u32 user)
 {
 	struct iphdr iph;
-	int netoff;
 	u32 len;
 
 	if (skb->protocol != htons(ETH_P_IP))
 		return skb;
 
-	netoff = skb_network_offset(skb);
-
-	if (skb_copy_bits(skb, netoff, &iph, sizeof(iph)) < 0)
+	if (!skb_copy_bits(skb, 0, &iph, sizeof(iph)))
 		return skb;
 
 	if (iph.ihl < 5 || iph.version != 4)
 		return skb;
 
 	len = ntohs(iph.tot_len);
-	if (skb->len < netoff + len || len < (iph.ihl * 4))
+	if (skb->len < len || len < (iph.ihl * 4))
 		return skb;
 
 	if (ip_is_fragment(&iph)) {
 		skb = skb_share_check(skb, GFP_ATOMIC);
 		if (skb) {
-			if (!pskb_may_pull(skb, netoff + iph.ihl * 4))
+			if (!pskb_may_pull(skb, iph.ihl*4))
 				return skb;
-			if (pskb_trim_rcsum(skb, netoff + len))
+			if (pskb_trim_rcsum(skb, len))
 				return skb;
 			memset(IPCB(skb), 0, sizeof(struct inet_skb_parm));
 			if (ip_defrag(skb, user))

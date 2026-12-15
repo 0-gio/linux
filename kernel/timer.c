@@ -42,9 +42,6 @@
 #include <linux/sched/sysctl.h>
 #include <linux/slab.h>
 #include <linux/compat.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/traps.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
@@ -54,9 +51,6 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/timer.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 u64 jiffies_64 __cacheline_aligned_in_smp = INITIAL_JIFFIES;
 
@@ -87,11 +81,6 @@ struct tvec_base {
 	unsigned long timer_jiffies;
 	unsigned long next_timer;
 	unsigned long active_timers;
-#if defined(CONFIG_AVM_ENHANCED)
-	void *last_fn;
-	void *next_fn;
-	unsigned long last_expire;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	struct tvec_root tv1;
 	struct tvec tv2;
 	struct tvec tv3;
@@ -1125,13 +1114,7 @@ static void call_timer_fn(struct timer_list *timer, void (*fn)(unsigned long),
 	lock_map_acquire(&lockdep_map);
 
 	trace_timer_expire_entry(timer);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-    avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)data);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	fn(data);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-    avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)data);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	trace_timer_expire_exit(timer);
 
 	lock_map_release(&lockdep_map);
@@ -1202,10 +1185,6 @@ static inline void __run_timers(struct tvec_base *base)
 				call_timer_fn(timer, fn, data);
 				spin_lock_irq(&base->lock);
 			}
-#if defined(CONFIG_AVM_ENHANCED)
-            base->last_fn     = fn;
-            base->last_expire = jiffies;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 		}
 	}
 	base->running_timer = NULL;
@@ -1238,9 +1217,6 @@ static unsigned long __next_timer_interrupt(struct tvec_base *base)
 			/* Look at the cascade bucket(s)? */
 			if (!index || slot < index)
 				goto cascade;
-#if defined(CONFIG_AVM_ENHANCED)
-            base->next_fn = nte->function;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 			return expires;
 		}
 		slot = (slot + 1) & TVR_MASK;
@@ -1279,9 +1255,6 @@ cascade:
 				/* Look at the cascade bucket(s)? */
 				if (!index || slot < index)
 					break;
-#if defined(CONFIG_AVM_ENHANCED)
-                base->next_fn = nte->function;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 				return expires;
 			}
 			slot = (slot + 1) & TVN_MASK;
@@ -1291,9 +1264,6 @@ cascade:
 			timer_jiffies += TVN_SIZE - index;
 		timer_jiffies >>= TVN_BITS;
 	}
-#if defined(CONFIG_AVM_ENHANCED)
-    base->next_fn = NULL;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	return expires;
 }
 
@@ -1736,50 +1706,3 @@ void usleep_range(unsigned long min, unsigned long max)
 	do_usleep_range(min, max);
 }
 EXPORT_SYMBOL(usleep_range);
-
-#if defined(CONFIG_AVM_ENHANCED)
-static int nmi_timer_notify(struct notifier_block *self, unsigned long dummy, void *param);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct notifier_block nmi_timer_nb = {
-	.notifier_call = nmi_timer_notify,
-    .priority	   = INT_MAX,
-};
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void small_timer_statistic(void) {
-	struct tvec_base *base;
-	unsigned long flags, ts;
-	int cpu;
-    
-    ts = jiffies;
-    for_each_online_cpu(cpu) {
-        base = per_cpu(tvec_bases, cpu);
-        if(spin_trylock_irqsave(&base->lock, flags)) {
-            unsigned long next_timer = __next_timer_interrupt(base);
-            printk(KERN_ERR"CPU%u: active_timers: %lu\n"
-                            "      last:    %pS before %d ms\n"
-                            "      running: %pS\n"
-                            "      next:    %pS in %d ms\n",  
-                                cpu, base->active_timers, 
-                                base->last_fn, jiffies_to_msecs(ts - base->last_expire), 
-                                base->running_timer ? base->running_timer->function : NULL,
-                                base->next_fn, jiffies_to_msecs(next_timer - ts));
-            spin_unlock_irqrestore(&base->lock, flags);
-        }
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int nmi_timer_notify(struct notifier_block *self __maybe_unused, unsigned long dummy __maybe_unused, void *param __maybe_unused) {
-    small_timer_statistic();
-	return NOTIFY_OK;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int __init small_timer_statistic_init(void) {
-    register_nmi_notifier(&nmi_timer_nb);
-    return 0;
-}
-late_initcall(small_timer_statistic_init);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/

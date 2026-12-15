@@ -872,23 +872,21 @@ struct cgroup_subsys_state *cgroup_css_from_dir(struct file *f, int id);
 
 static inline int cgroup_init_early(void) { return 0; }
 static inline int cgroup_init(void) { return 0; }
-static inline void cgroup_fork(struct task_struct *p __maybe_unused) {}
-static inline void cgroup_post_fork(struct task_struct *p __maybe_unused) {}
-static inline void cgroup_exit(struct task_struct *p __maybe_unused,
-			       int callbacks __maybe_unused) {}
+static inline void cgroup_fork(struct task_struct *p) {}
+static inline void cgroup_post_fork(struct task_struct *p) {}
+static inline void cgroup_exit(struct task_struct *p, int callbacks) {}
 
 static inline void cgroup_lock(void) {}
 static inline void cgroup_unlock(void) {}
-static inline int cgroupstats_build(struct cgroupstats *stats __maybe_unused,
-				    struct dentry *dentry __maybe_unused)
+static inline int cgroupstats_build(struct cgroupstats *stats,
+					struct dentry *dentry)
 {
 	return -EINVAL;
 }
 
 /* No cgroups - nothing to do */
-static inline int cgroup_attach_task_all(struct task_struct *from
-					 __maybe_unused,
-					 struct task_struct *t __maybe_unused)
+static inline int cgroup_attach_task_all(struct task_struct *from,
+					 struct task_struct *t)
 {
 	return 0;
 }
