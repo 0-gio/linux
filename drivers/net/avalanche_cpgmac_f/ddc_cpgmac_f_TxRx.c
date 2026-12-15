@@ -33,22 +33,50 @@
 
 /* Must define this to get the right header contents */
 #define CPMAC_DDC
-
-
-#include <arch-avalanche/generic/pal.h> /* PAL SYS/OS services required */
+#include "pal.h"                /* PAL SYS services required */
 #include "ddc_netdev.h"         /* DDC Network Device Interface header */
 #include "ddc_cpgmac_f_Drv.h"   /* CPMAC Driver DDC Internal Data Structures */
 
+#include <mach/puma5_cppi.h>
 #ifdef CONFIG_PSP_TRACE
 #include <linux/psp_trace.h>
 #endif
+#include <linux/skbuff.h>
+#include <linux/interrupt.h>
 
 #define cpmac_min_val(a,b) ((a > b) ? b : a)
 
+#ifdef CPMAC_DDC_DEBUG
+extern Uint32 CpmacDDCDebug;
+#endif /*--- #ifdef CPMAC_DDC_DEBUG ---*/
+
+/* BD management */
+/* Number of BDs should be a number 2^x */
+#define NUM_OF_BDS 128
+#define NUM_OF_TXBDS 512
+#define BD_REALLOC_THRESHHOLD 10
+#define BD_MAX_SKBS_IN_USE 6000
+#define BD_MAX_SKBS_WAIT 50
+#define BD_CACHE_SIZE (2 * NUM_OF_BDS)
+/* Debug output about waiting time in max_skbs_reached condition */
+#undef BD_CACHE_WAIT_DEBUG 1
+unsigned int BD_Cache_refill_wait_situations = 0;
+static struct {
+    volatile CpmacDDCObj *hDDC;
+    volatile CpmacHostDesc *BD;
+} BD_Cache_List[BD_CACHE_SIZE];
+static atomic_t BD_Cache_List_Write;
+static atomic_t BD_Cache_List_Read;
+static volatile unsigned int BD_Cache_Items_exist = 0;
+static wait_queue_head_t BD_Cache_waitqueue;
+static void Alloc_BDs_work(struct work_struct *work);
+DECLARE_WORK(Alloc_BDs_work_struct, Alloc_BDs_work);
+Ptr DDA_cpmac_net_alloc_rx_buf2(void *hDDA_void, Int bufSize,
+                                DDC_NetDataToken *dataToken,
+                                unsigned int wait);
 
 CpmacHostDesc *cpmacGetFreeTxBDList(CpmacTxCppiCh * txCppi, int numBDs);
 inline CpmacHostDesc *cpmacGetRxBD(CpmacRxCppiCh * rxCppi);
-inline CpmacHostDesc *cpmacGetTxBD(CpmacTxCppiCh * txCppi);
 
 /**
  *  cpmacTick
@@ -259,30 +287,28 @@ cpmacRxBDProc(CpmacDDCObj * hDDC, Uint32 * handlePktsAndStatus,
             __FUNCTION__, __LINE__, pktsToBeProcessed);    
 
     while (pktsToBeProcessed && (sopBD = cpmacGetRxBD(rxCppi))) {
-#ifdef CONFIG_PSP_TRACE
+#       ifdef CONFIG_PSP_TRACE
         psp_trace_par(ETH_DRV_PKT_RX_ENTER, sopBD->bufToken);
-#endif
+#       endif
 
-	/* validate the rx descriptor */
+        /* validate the rx descriptor */
         pkt_type = sopBD->hwDesc.pktInfo >> PAL_CPPI4_HOSTDESC_PKT_TYPE_SHIFT;
         if( pkt_type != PAL_CPPI4_HOSTDESC_PKT_TYPE_ETH ){
-		printk("WARN: %s : unknown desriptor (%p),pkt_type=%d\n",__FUNCTION__,sopBD,pkt_type);
-		continue;	
-	}
+            printk("WARN: %s : unknown desriptor (%p),pkt_type=%d\n",__FUNCTION__,sopBD,pkt_type);
+            continue;	
+        }
 
         recycle_pkt = 0;
 
-#ifdef CPGMAC_PP_DEBUG
-        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: TAG => %#x\n", 
+        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_PP, "%s %d: TAG => %#x\n", 
                 __FUNCTION__, __LINE__, sopBD->hwDesc.tagInfo);
-        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: EPI0 => %#x\n", 
+        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_PP, "%s %d: EPI0 => %#x\n", 
                 __FUNCTION__, __LINE__, sopBD->hwDesc.netInfoWord0);
-        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: EPI1 => %#x\n", 
+        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_PP, "%s %d: EPI1 => %#x\n", 
                 __FUNCTION__, __LINE__, sopBD->hwDesc.netInfoWord1);
-        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: Org Buff : Buff = %x : %x\n", 
+        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_PP, "%s %d: Org Buff : Buff = %x : %x\n", 
                 __FUNCTION__, __LINE__, sopBD->hwDesc.orgBufPtr, sopBD->hwDesc.bufPtr);
-#endif
-        
+
         /* get subChannelNumber and pass it up */
         subChannelNumber = (sopBD->hwDesc.tagInfo /*!@@*/ & 0x000f0000) >> 16;
 
@@ -290,72 +316,76 @@ cpmacRxBDProc(CpmacDDCObj * hDDC, Uint32 * handlePktsAndStatus,
         rxBufObj = &currPkt->bufList[0];
         rxBufObj->dataPtr = PAL_CPPI4_PHYS_2_VIRT ((Char *) sopBD->hwDesc.bufPtr);
         rxBufObj->length = sopBD->hwDesc.buffLen;
-#ifndef CONFIG_TI_PACKET_PROCESSOR
+#       ifndef CONFIG_TI_PACKET_PROCESSOR
         rxBufObj->bufToken = sopBD->bufToken;
-#else
+#       else
         rxBufObj->bufToken = (void *)&(sopBD->hwDesc.netInfoWord0);
-#endif
+#       endif
         CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: newBuffer = %x\n", 
                 __FUNCTION__, __LINE__, rxBufObj->dataPtr);
         CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: BD : SKB = %x : %x\n", 
                 __FUNCTION__, __LINE__, sopBD, rxBufObj->bufToken);
 
-#ifndef CONFIG_TI_PACKET_PROCESSOR
+#       ifndef CONFIG_TI_PACKET_PROCESSOR
         currPkt->pktToken = currPkt->bufList->bufToken;
-#else
-	currPkt->pktToken = sopBD->bufToken;
-#endif
+#       else
+        currPkt->pktToken = sopBD->bufToken;
+#       endif
         currPkt->numBufs = 1;
         currPkt->pktLength = (sopBD->hwDesc.descInfo & CPPI4_BD_PKT_LENGTH_MASK);
         currPkt->pktLength -= 4;    /* !@@ ??? */
 
         pktsToBeProcessed--;
-        
+
         CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s - %d: pktsToBeProcessed = %d\n", 
                 __FUNCTION__, __LINE__, pktsToBeProcessed);    
-        
-        newBuffer =
-            hDDC->ddaIf->ddaNetIf.ddaNetAllocRxBufCb(hDDC->ddcObj.hDDA,
-                                                     rxCppi->chInfo.
-                                                     bufSize, &newBufToken,
-                                                     NULL);
-        if (newBuffer == NULL) {
+
+        if(atomic_read(&skbs_in_use) < BD_MAX_SKBS_IN_USE) {
+            newBuffer = DDA_cpmac_net_alloc_rx_buf2(hDDC->ddcObj.hDDA,
+                                                    rxCppi->chInfo.bufSize,
+                                                    &(newBufToken),
+                                                    0);
+        } else {
+            newBuffer = NULL;
+        }
+        if(newBuffer == NULL) {
             CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: recycle BD\n", 
                     __FUNCTION__, __LINE__);
             recycle_pkt = 1;
-            goto Recycle_CpmacRxBDProc;
 
-#ifdef CPMAC_DDC_GETSTATS
+#           ifdef CPMAC_DDC_GETSTATS
             ++rxCppi->outOfRxBuffers;
-#endif
+#           endif
         }
+
         /* Send packet to DDA.  Assuming that the NetPktObj that is sent can be
          * reused upon return of this call. */
         hDDC->ddaIf->ddaNetIf.ddaNetrxCb(hDDC->ddcObj.hDDA,
-                                         &rxCppi->pktQueue[0],
-                                         (Ptr) subChannelNumber,
-                                         (Ptr) sopBD);
+                &rxCppi->pktQueue[0],
+                (Ptr) subChannelNumber,
+                (Ptr) sopBD);
 
-        sopBD->hwDesc.orgBufPtr = PAL_CPPI4_VIRT_2_PHYS(newBuffer);
-        sopBD->dataPtr = (Ptr) newBuffer;
-        sopBD->bufToken = newBufToken;
-        /* !@1 sopBD->orgBuffLen = rxCppi->chInfo.bufSize; */
+        if(recycle_pkt == 1) {
+            /* Enqueue BD to allocate a new buffer */
+            Alloc_BD_List_Add(hDDC, sopBD);
+        } else {
+            sopBD->hwDesc.orgBufPtr = PAL_CPPI4_VIRT_2_PHYS(newBuffer);
+            sopBD->dataPtr = (Ptr) newBuffer;
+            sopBD->bufToken = newBufToken;
+            /* !@1 sopBD->orgBuffLen = rxCppi->chInfo.bufSize; */
 
-        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: newBuffer = %x\n", 
-                            __FUNCTION__, __LINE__, newBuffer);
-        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: BD : new SKB = %x : %x\n", 
-                            __FUNCTION__, __LINE__, sopBD, newBufToken);
-      
-Recycle_CpmacRxBDProc:
-        PAL_CPPI4_CACHE_WRITEBACK(sopBD, CPPI4_BD_LENGTH_FOR_CACHE);
-        {
-            Ptr temp = (Ptr) sopBD;                
-            PAL_cppi4QueuePush(rxCppi->fdbQueueHnd [0], (Uint32 *) PAL_CPPI4_VIRT_2_PHYS(temp),
-                            CPPI41_QM_HDESC_SIZE_VAL, 0);
+            CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: newBuffer = %x\n", 
+                                __FUNCTION__, __LINE__, newBuffer);
+            CPMAC_DDC_LOGMSG(CPMAC_DEBUG_RX, "%s %d: BD : new SKB = %x : %x\n", 
+                                __FUNCTION__, __LINE__, sopBD, newBufToken);
+          
+            PAL_CPPI4_CACHE_WRITEBACK(sopBD, CPPI4_BD_LENGTH_FOR_CACHE);
+            {
+                Ptr temp = (Ptr) sopBD;                
+                PAL_cppi4QueuePush(rxCppi->fdbQueueHnd [0], (Uint32 *) PAL_CPPI4_VIRT_2_PHYS(temp),
+                                CPPI41_QM_HDESC_SIZE_VAL, 0);
+            }
         }
-        if (recycle_pkt)
-            break;
-
     }   /* End of while receive packet processing loop */
 
 #ifdef CPGMAC_USE_ACC_LIST
@@ -390,25 +420,25 @@ Recycle_CpmacRxBDProc:
     return (pktsProcessed);
 }
 
-CpmacHostDesc *cpmacGetFreeTxBDList(CpmacTxCppiCh * txCppi, int numBDs)
-{
-    CpmacHostDesc *currBD, *tempBD;
 
-    if (numBDs > txCppi->numBD)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+CpmacHostDesc *cpmacGetFreeTxBDList(CpmacTxCppiCh * txCppi, int numBDs) {
+    CpmacHostDesc *currBD;
+
+    /* TODO: This works only for single fragment packets, but cpmac_dev_tx uses only one *\
+    \*       anyway.                                                                     */
+    if (numBDs > 1)
         return NULL;
 
-    txCppi->numBD -= numBDs;
+    if(txCppi->bdListHead == txCppi->bdListTail)
+        return NULL;
 
-    currBD = txCppi->bdPoolHead;
-    tempBD = currBD;
+    currBD = txCppi->bdListArray + txCppi->bdListHead;
+    txCppi->bdListHead = (txCppi->bdListHead + 1) & (NUM_OF_TXBDS - 1);
 
-    while (--numBDs) {
-        tempBD = tempBD->nextSwBDPtr;
-    }
-
-    txCppi->bdPoolHead = tempBD->nextSwBDPtr;
-    tempBD->nextSwBDPtr = 0;
-    currBD->txEopBD = (Ptr) tempBD;
+    currBD->nextSwBDPtr = 0;
+    currBD->txEopBD = (Ptr) currBD;
 
     return (currBD);
 }
@@ -441,8 +471,8 @@ DDC_cpmacSend(CpmacDDCObj * hDDC, DDC_NetPktObj * pkt, Int channel,
     CpmacHostDesc *currBD, *sopBD;
     CpmacTxCppiCh *txCppi;
     DDC_NetBufObj *bufList;
-    Uint32 lockKey;
-    Uint32 outputQueue;
+    unsigned long lockKey;
+	Uint32 outputQueue;
 
     /* Check ethernet link state. If not linked, return error */
     if (!hDDC->status.PhyLinked)
@@ -554,32 +584,6 @@ DDC_cpmacSend(CpmacDDCObj * hDDC, DDC_NetPktObj * pkt, Int channel,
     return (retVal);
 }
 
-inline CpmacHostDesc *cpmacGetTxBD(CpmacTxCppiCh * txCppi)
-{
-    CpmacHostDesc *currBD;
-
-#ifdef CPGMAC_USE_ACC_LIST
-    assert (txCppi, (txCppi->listEntryPtr != NULL));
-
-    currBD = (CpmacHostDesc *) (*txCppi->listEntryPtr);
-    currBD = (CpmacHostDesc *)((Uint32) currBD & QMGR_QUEUE_N_REG_D_DESC_ADDR_MASK);
-#else
-    currBD = (CpmacHostDesc *) PAL_cppi4QueuePop (txCppi->txCmplQueueHnd);
-#endif
-    
-    if (currBD) {
-#ifdef CPGMAC_USE_ACC_LIST        
-        txCppi->listEntryPtr = (Uint32 *)((Uint32)txCppi->listEntryPtr 
-                                        + CPGMAC_ACC_ENTRY_SIZE); 
-#endif
-        currBD = PAL_CPPI4_PHYS_2_VIRT(currBD);
-        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TX, "processed BD %x\n", currBD); 
-        PAL_CPPI4_CACHE_INVALIDATE(currBD, CPPI4_BD_LENGTH_FOR_CACHE);
-    }
-    
-    return (currBD);
-}
-
 /**
  *  cpmacTxBDProc
  *    - CPMAC DDC TX Buffer Descriptor processing
@@ -596,8 +600,11 @@ cpmacTxBDProc(CpmacDDCObj * hDDC, Uint32 * handlePktsAndStatus,
 {
     CpmacHostDesc *currBD, *eopBD;
     CpmacTxCppiCh *txCppi;
-    Uint32 pktsProcessed = *handlePktsAndStatus, lockKey;
+    Uint32 pktsProcessed = *handlePktsAndStatus;
     Uint32 pktsToProcess = *handlePktsAndStatus;
+    Uint32 *listEntryPtr;
+    DDC_NetDataToken token;
+
     *handlePktsAndStatus = 0;   /* Status. */
     *isEOQ = True;
 
@@ -605,9 +612,8 @@ cpmacTxBDProc(CpmacDDCObj * hDDC, Uint32 * handlePktsAndStatus,
     psp_trace(ETH_DRV_TX_COMPLETE_ENTER);
 #endif
 
-    PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
-
     txCppi = hDDC->txCppi;
+    listEntryPtr = txCppi->listEntryPtr;
 
 #ifdef CPGMAC_DEBUG
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TX, "%s %d: pagebase = %x\n", 
@@ -619,7 +625,23 @@ cpmacTxBDProc(CpmacDDCObj * hDDC, Uint32 * handlePktsAndStatus,
                         __FUNCTION__, __LINE__, txCppi->listEntryPtr); 
 #endif
 
-    while (pktsToProcess && (currBD = cpmacGetTxBD(txCppi))) {
+    while (pktsToProcess) {
+#ifdef CPGMAC_USE_ACC_LIST
+        currBD = (CpmacHostDesc *) (*listEntryPtr);
+        currBD = (CpmacHostDesc *)((Uint32) currBD & QMGR_QUEUE_N_REG_D_DESC_ADDR_MASK);
+#else
+        currBD = (CpmacHostDesc *) PAL_cppi4QueuePop (txCppi->txCmplQueueHnd);
+#endif
+
+        if (currBD == NULL) {
+            break;
+        }
+#ifdef CPGMAC_USE_ACC_LIST        
+        listEntryPtr = (Uint32 *)((Uint32)listEntryPtr + CPGMAC_ACC_ENTRY_SIZE); 
+#endif
+        currBD = PAL_CPPI4_PHYS_2_VIRT(currBD);
+        CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TX, "processed BD %x\n", currBD); 
+        PAL_CPPI4_CACHE_INVALIDATE(currBD, CPPI4_BD_LENGTH_FOR_CACHE);
 
 #ifdef CONFIG_PSP_TRACE
         psp_trace_par(ETH_DRV_PKT_TX_COMPLETE_ENTER, currBD->bufToken);
@@ -629,21 +651,16 @@ cpmacTxBDProc(CpmacDDCObj * hDDC, Uint32 * handlePktsAndStatus,
         eopBD = currBD->txEopBD;
         txCppi->numBD += currBD->numFrags;
 
+        token = currBD->pktToken;
 
-        hDDC->ddaIf->ddaNetIf.ddaNettxCompleteCb(hDDC->ddcObj.hDDA,
-                                                 (DDC_NetDataToken) &
-                                                 currBD->pktToken, 1, 0);
+        txCppi->bdListTail = (txCppi->bdListTail + 1) & (NUM_OF_TXBDS - 1);
+        hDDC->ddaIf->ddaNetIf.ddaNettxCompleteCb(hDDC->ddcObj.hDDA, &token, 1, 0);
 
-        /* Return TX BD's to the software list - this is protected by critical
-           section */
-        eopBD->nextSwBDPtr = (Ptr) txCppi->bdPoolHead;
-        txCppi->bdPoolHead = currBD;
         pktsToProcess--;
-
     }                   /* End of while loop */
 
 #ifdef CPGMAC_USE_ACC_LIST
-    if (*txCppi->listEntryPtr) {
+    if (*listEntryPtr) {
         *isEOQ = False;
         *handlePktsAndStatus = 1;
         CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TX, "%s %d: list not emptied\n", 
@@ -666,8 +683,6 @@ cpmacTxBDProc(CpmacDDCObj * hDDC, Uint32 * handlePktsAndStatus,
     if (pktsProcessed == 0)
         hDDC->txEmptyIntCount[queue]++;
 #endif
-
-    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
 #ifdef CONFIG_PSP_TRACE
     psp_trace_par(ETH_DRV_TX_COMPLETE_EXIT, pktsProcessed);;
@@ -744,3 +759,148 @@ Int cpmacTxPktProcessEnd(CpmacDDCObj * hDDC, Ptr procArgs)
     doTxEOI (txCppi);
     return (CPMAC_SUCCESS);
 }
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void init_Alloc_BDs(void) {
+    struct workqueue_struct *workqueue;
+
+    atomic_set(&BD_Cache_List_Read, 0);
+    atomic_set(&BD_Cache_List_Write, 0);
+    BD_Cache_Items_exist = 0;
+    workqueue = create_singlethread_workqueue("Puma_CPMAC_Alloc_BD");
+    if(workqueue == NULL) {
+        printk(KERN_ERR "[%s] Creating workqueue failed!\n", __FUNCTION__);
+        return;
+    }
+    init_waitqueue_head(&BD_Cache_waitqueue);
+    queue_work(workqueue, &Alloc_BDs_work_struct);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void Alloc_BDs_work(struct work_struct *work) {
+    CpmacDDCObj *hDDC;
+    CpmacHostDesc *BD;
+    static struct {
+        char *newBuffer;
+        DDC_NetDataToken newBufToken;
+    } new_alloced[BD_CACHE_SIZE];
+    unsigned int count, alloc_num, i, BD_Cache_Items_exist_compare;
+
+    do {
+        unsigned int read, write, wait;
+
+        read = atomic_read(&BD_Cache_List_Read);
+        write = atomic_read(&BD_Cache_List_Write);
+        BD_Cache_Items_exist_compare = (unsigned int) BD_Cache_Items_exist;
+        count = 0;
+        alloc_num = (write + BD_CACHE_SIZE - read) & (BD_CACHE_SIZE - 1);
+        wait = 0;
+        while(alloc_num != 0) {
+#           if defined(BD_CACHE_WAIT_DEBUG)
+            unsigned long start_wait_for_skbs = jiffies;
+            unsigned int waiting_for_skbs_in_seconds = 0;
+#           endif /*--- #if defined(BD_CACHE_WAIT_DEBUG) ---*/
+            unsigned int refill_wait = 0;
+            while(atomic_read(&skbs_in_use) >= BD_MAX_SKBS_IN_USE) {
+                /*--- printk(KERN_ERR "[BD_Test %s] max skbs in use\n", __FUNCTION__); ---*/
+#               if defined(BD_CACHE_WAIT_DEBUG)
+                if(time_after(jiffies, start_wait_for_skbs + HZ)) {
+                    waiting_for_skbs_in_seconds++;
+                    printk(KERN_ERR "[%s] Could not allocate new buffers for ethernet rx for %u second(s)!\n", 
+                           __FUNCTION__, waiting_for_skbs_in_seconds);
+                    start_wait_for_skbs = jiffies;
+                }
+#               endif /*--- #if defined(BD_CACHE_WAIT_DEBUG) ---*/
+                schedule_timeout_interruptible(BD_MAX_SKBS_WAIT);
+                refill_wait = 1;
+            }
+            if(refill_wait) {
+                BD_Cache_refill_wait_situations++;
+            }
+            for(i = 0; i < alloc_num; i++) {
+                if(atomic_read(&skbs_in_use) >= BD_MAX_SKBS_IN_USE) {
+                    alloc_num = i;
+                    continue;
+                }
+                hDDC = (CpmacDDCObj *) BD_Cache_List[(read + i) & (BD_CACHE_SIZE - 1)].hDDC;
+                new_alloced[i].newBuffer = DDA_cpmac_net_alloc_rx_buf2(hDDC->ddcObj.hDDA,
+                                                                       hDDC->rxCppi->chInfo.bufSize,
+                                                                       &(new_alloced[i].newBufToken),
+                                                                       wait);
+                if(new_alloced[i].newBuffer == NULL) {
+                    alloc_num = i;
+                    continue;
+                }
+            }
+
+            for(i = 0; i < alloc_num; i++) {
+                count++;
+                hDDC = (CpmacDDCObj *) BD_Cache_List[read].hDDC;
+                BD = (CpmacHostDesc *) BD_Cache_List[read].BD;
+#if 0
+                if(hDDC->rxCppi != rxCppi) {
+                    if(rxCppi != NULL) {
+                        /*--- printk("BD_test %s] enable irq channel %u\n", __FUNCTION__, rxCppi->accChNum); ---*/
+                        avalanche_intd_enable_interrupt(CPGMAC_INTD_HOST_NUM, rxCppi->accChNum);
+                    }
+                    rxCppi = hDDC->rxCppi;
+                    avalanche_intd_disable_interrupt(CPGMAC_INTD_HOST_NUM, rxCppi->accChNum);
+                    /*--- printk("BD_test %s] disable irq channel %u\n", __FUNCTION__, rxCppi->accChNum); ---*/
+                }
+#endif /*--- #if 0 ---*/
+
+                BD->hwDesc.orgBufPtr = PAL_CPPI4_VIRT_2_PHYS(new_alloced[i].newBuffer);
+                BD->dataPtr = (Ptr) new_alloced[i].newBuffer;
+                BD->bufToken = new_alloced[i].newBufToken;
+
+                PAL_CPPI4_CACHE_WRITEBACK(BD, CPPI4_BD_LENGTH_FOR_CACHE);
+                {
+                    Ptr temp = (Ptr) BD;                
+                    PAL_cppi4QueuePush(hDDC->rxCppi->fdbQueueHnd [0],
+                                       (Uint32 *) PAL_CPPI4_VIRT_2_PHYS(temp),
+                                       CPPI41_QM_HDESC_SIZE_VAL,
+                                       0);
+                }
+
+                read = (read + 1) & (BD_CACHE_SIZE - 1);
+            }
+            alloc_num = (write + BD_CACHE_SIZE - read) & (BD_CACHE_SIZE - 1);
+            if(alloc_num && (wait == 0)) {
+                wait = 1;
+                alloc_num = 1;
+            } else {
+                wait = 0;
+            }
+        }
+        atomic_set(&BD_Cache_List_Read, read);
+        wait_event_interruptible_timeout(BD_Cache_waitqueue, (BD_Cache_Items_exist_compare != (unsigned int) BD_Cache_Items_exist), (1 * HZ));
+    } while(1);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Add a BD to the realloc list
+ *
+ * The use of local variables for write works, because this function is used only in two
+ * cases:
+ *   - at initialization time
+ *   - when receiving packets
+\*------------------------------------------------------------------------------------------*/
+void Alloc_BD_List_Add(CpmacDDCObj *hDDC, CpmacHostDesc *BD) {
+    unsigned int write = atomic_read(&BD_Cache_List_Write);
+
+    /* Enqueue BD to allocate a new buffer */
+    BD_Cache_List[write].hDDC = hDDC;
+    BD_Cache_List[write].BD = BD;
+    write = (write + 1) & (BD_CACHE_SIZE - 1);
+    atomic_set(&BD_Cache_List_Write, write);
+    BD_Cache_Items_exist++;
+    if(((write + BD_CACHE_SIZE - atomic_read(&BD_Cache_List_Read)) & (BD_CACHE_SIZE - 1)) > BD_REALLOC_THRESHHOLD) {
+        wake_up_interruptible_sync(&BD_Cache_waitqueue);
+    }
+}
+

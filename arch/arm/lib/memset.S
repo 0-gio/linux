@@ -25,10 +25,10 @@
 	add	r2, r2, r3		@ 1 (r2 = r2 - (4 - r3))
 /*
  * The pointer is now aligned and the length is adjusted.  Try doing the
- * memset again.
+ * memzero again.
  */
 
-ENTRY(internal_arm_memset)
+ENTRY(arm_memset)
 	ands	r3, r0, #3		@ 1 unaligned?
 	bne	1b			@ 1
 /*
@@ -124,4 +124,4 @@ ENTRY(internal_arm_memset)
 	tst	r2, #1
 	strneb	r1, [r0], #1
 	mov	pc, lr
-ENDPROC(internal_arm_memset)
+ENDPROC(arm_memset)

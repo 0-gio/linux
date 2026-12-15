@@ -41,10 +41,36 @@ static void print_name_offset(struct seq_file *m, void *sym)
 	char symname[KSYM_NAME_LEN];
 
 	if (lookup_symbol_name((unsigned long)sym, symname) < 0)
-		SEQ_printf(m, "<%pK>", sym);
+		SEQ_printf(m, "<%p>", sym);
 	else
 		SEQ_printf(m, "%s", symname);
 }
+#ifdef CONFIG_PUMA_DEBUG_TIMER
+void puma_timer_debug_print(struct seq_file *m){
+	unsigned int *timer0_base			= 0xd8610b00;
+	unsigned int *timer0_load_tim_rg	= 0xd8610b04;
+	unsigned int *timer0_value_rg		= 0xd8610b08;
+	unsigned int *timer0_interrupt_rg	= 0xd8610b0c;
+	
+	unsigned int *timer1_base			= 0xd8610c00;
+	unsigned int *timer1_load_tim_rg	= 0xd8610c04;
+	unsigned int *timer1_value_rg		= 0xd8610c08;
+	unsigned int *timer1_interrupt_rg	= 0xd8610c0c;
+
+	
+	unsigned int *timer2_base			= 0xd8610d00;
+	unsigned int *timer2_load_tim_rg	= 0xd8610d04;
+	unsigned int *timer2_value_rg		= 0xd8610d08;
+	unsigned int *timer2_interrupt_rg	= 0xd8610b0c;
+
+	SEQ_printf(m, "[%s] timer0: base=%#x, load_tim_rg=%#x, value_rg=%d, interrupt_rg=%#x \n", __FUNCTION__, *timer0_base, *timer0_load_tim_rg, *timer0_value_rg, *timer0_interrupt_rg);
+	SEQ_printf(m, "[%s] timer0: prescale=%d\n", __FUNCTION__, (*timer0_base >> 2) & 0x0000000F);
+	SEQ_printf(m, "[%s] timer1: base=%#x, load_tim_rg=%#x, value_rg=%d, interrupt_rg=%#x \n", __FUNCTION__, *timer1_base, *timer1_load_tim_rg, *timer1_value_rg, *timer1_interrupt_rg);
+	SEQ_printf(m, "[%s] timer1: prescale=%d\n", __FUNCTION__, (*timer1_base >> 2) & 0x0000000F);
+	SEQ_printf(m, "[%s] timer2: base=%#x, load_tim_rg=%#x, value_rg=%d, interrupt_rg=%#x \n", __FUNCTION__, *timer2_base, *timer2_load_tim_rg, *timer2_value_rg, *timer2_interrupt_rg);
+	SEQ_printf(m, "[%s] timer2: prescale=%d\n", __FUNCTION__, (*timer2_base >> 2) & 0x0000000F);
+}
+#endif /*--- #ifdef CONFIG_PUMA_DEBUG_TIMER ---*/
 
 static void
 print_timer(struct seq_file *m, struct hrtimer *taddr, struct hrtimer *timer,
@@ -79,40 +105,40 @@ print_active_timers(struct seq_file *m, struct hrtimer_clock_base *base,
 {
 	struct hrtimer *timer, tmp;
 	unsigned long next = 0, i;
-	struct timerqueue_node *curr;
+	struct rb_node *curr;
 	unsigned long flags;
 
 next_one:
 	i = 0;
-	raw_spin_lock_irqsave(&base->cpu_base->lock, flags);
+	spin_lock_irqsave(&base->cpu_base->lock, flags);
 
-	curr = timerqueue_getnext(&base->active);
+	curr = base->first;
 	/*
 	 * Crude but we have to do this O(N*N) thing, because
 	 * we have to unlock the base when printing:
 	 */
 	while (curr && i < next) {
-		curr = timerqueue_iterate_next(curr);
+		curr = rb_next(curr);
 		i++;
 	}
 
 	if (curr) {
 
-		timer = container_of(curr, struct hrtimer, node);
+		timer = rb_entry(curr, struct hrtimer, node);
 		tmp = *timer;
-		raw_spin_unlock_irqrestore(&base->cpu_base->lock, flags);
+		spin_unlock_irqrestore(&base->cpu_base->lock, flags);
 
 		print_timer(m, timer, &tmp, i, now);
 		next++;
 		goto next_one;
 	}
-	raw_spin_unlock_irqrestore(&base->cpu_base->lock, flags);
+	spin_unlock_irqrestore(&base->cpu_base->lock, flags);
 }
 
 static void
 print_base(struct seq_file *m, struct hrtimer_clock_base *base, u64 now)
 {
-	SEQ_printf(m, "  .base:       %pK\n", base);
+	SEQ_printf(m, "  .base:       %p\n", base);
 	SEQ_printf(m, "  .index:      %d\n",
 			base->index);
 	SEQ_printf(m, "  .resolution: %Lu nsecs\n",
@@ -150,9 +176,6 @@ static void print_cpu(struct seq_file *m, int cpu, u64 now)
 	P_ns(expires_next);
 	P(hres_active);
 	P(nr_events);
-	P(nr_retries);
-	P(nr_hangs);
-	P_ns(max_hang_time);
 #endif
 #undef P
 #undef P_ns
@@ -176,13 +199,15 @@ static void print_cpu(struct seq_file *m, int cpu, u64 now)
 		P_ns(idle_waketime);
 		P_ns(idle_exittime);
 		P_ns(idle_sleeptime);
-		P_ns(iowait_sleeptime);
 		P(last_jiffies);
 		P(next_jiffies);
 		P_ns(idle_expires);
 		SEQ_printf(m, "jiffies: %Lu\n",
 			   (unsigned long long)jiffies);
 	}
+#endif
+#ifdef CONFIG_PUMA_DEBUG_TIMER
+	puma_timer_debug_print(m);
 #endif
 
 #undef P
@@ -208,12 +233,10 @@ print_tickdevice(struct seq_file *m, struct tick_device *td, int cpu)
 		return;
 	}
 	SEQ_printf(m, "%s\n", dev->name);
-	SEQ_printf(m, " max_delta_ns:   %llu\n",
-		   (unsigned long long) dev->max_delta_ns);
-	SEQ_printf(m, " min_delta_ns:   %llu\n",
-		   (unsigned long long) dev->min_delta_ns);
-	SEQ_printf(m, " mult:           %u\n", dev->mult);
-	SEQ_printf(m, " shift:          %u\n", dev->shift);
+	SEQ_printf(m, " max_delta_ns:   %lu\n", dev->max_delta_ns);
+	SEQ_printf(m, " min_delta_ns:   %lu\n", dev->min_delta_ns);
+	SEQ_printf(m, " mult:           %lu\n", dev->mult);
+	SEQ_printf(m, " shift:          %d\n", dev->shift);
 	SEQ_printf(m, " mode:           %d\n", dev->mode);
 	SEQ_printf(m, " next_event:     %Ld nsecs\n",
 		   (unsigned long long) ktime_to_ns(dev->next_event));
@@ -229,7 +252,6 @@ print_tickdevice(struct seq_file *m, struct tick_device *td, int cpu)
 	SEQ_printf(m, " event_handler:  ");
 	print_name_offset(m, dev->event_handler);
 	SEQ_printf(m, "\n");
-	SEQ_printf(m, " retries:        %lu\n", dev->retries);
 }
 
 static void timer_list_show_tickdevices(struct seq_file *m)
@@ -239,10 +261,10 @@ static void timer_list_show_tickdevices(struct seq_file *m)
 #ifdef CONFIG_GENERIC_CLOCKEVENTS_BROADCAST
 	print_tickdevice(m, tick_get_broadcast_device(), -1);
 	SEQ_printf(m, "tick_broadcast_mask: %08lx\n",
-		   cpumask_bits(tick_get_broadcast_mask())[0]);
+		   tick_get_broadcast_mask()->bits[0]);
 #ifdef CONFIG_TICK_ONESHOT
 	SEQ_printf(m, "tick_broadcast_oneshot_mask: %08lx\n",
-		   cpumask_bits(tick_get_broadcast_oneshot_mask())[0]);
+		   tick_get_broadcast_oneshot_mask()->bits[0]);
 #endif
 	SEQ_printf(m, "\n");
 #endif
@@ -259,7 +281,7 @@ static int timer_list_show(struct seq_file *m, void *v)
 	u64 now = ktime_to_ns(ktime_get());
 	int cpu;
 
-	SEQ_printf(m, "Timer List Version: v0.6\n");
+	SEQ_printf(m, "Timer List Version: v0.4\n");
 	SEQ_printf(m, "HRTIMER_MAX_CLOCK_BASES: %d\n", HRTIMER_MAX_CLOCK_BASES);
 	SEQ_printf(m, "now at %Ld nsecs\n", (unsigned long long)now);
 
@@ -282,7 +304,7 @@ static int timer_list_open(struct inode *inode, struct file *filp)
 	return single_open(filp, timer_list_show, NULL);
 }
 
-static const struct file_operations timer_list_fops = {
+static struct file_operations timer_list_fops = {
 	.open		= timer_list_open,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
@@ -293,7 +315,7 @@ static int __init init_timer_list_procfs(void)
 {
 	struct proc_dir_entry *pe;
 
-	pe = proc_create("timer_list", 0444, NULL, &timer_list_fops);
+	pe = proc_create("timer_list", 0644, NULL, &timer_list_fops);
 	if (!pe)
 		return -ENOMEM;
 	return 0;

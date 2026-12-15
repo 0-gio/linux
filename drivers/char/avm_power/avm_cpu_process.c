@@ -17,9 +17,6 @@
 #include <linux/avm_profile.h>
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #include <asm/mach_avm.h>
-#if defined(CONFIG_AVM_ENHANCED) 
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
 /**
@@ -57,7 +54,6 @@ static unsigned long vmevents[NR_VM_EVENT_ITEMS];
 static unsigned long last_pgalloc_normal;
 static unsigned long last_pg_fault_cnt;
 
-
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
 static struct _cpu_idlecount {
@@ -73,57 +69,6 @@ static struct _cpu_idlecount {
     unsigned int fulldisp_jiffies;
 } cpu_idlecount[NR_CPUS];
 
-/**--------------------------------------------------------------------------------**\
- * die Normierung erfolgt entsprechend des Zeitfensters
-\**--------------------------------------------------------------------------------**/
-#if defined(__get_last_unaligned_info)
-static const char *norm_ai(unsigned long *ai, unsigned int sec) {
-    if(sec >= 60 * 60) {
-        *ai *= 60 * 60;
-        return "h";
-    }
-    if(sec >= 60) {
-        *ai *= 60;
-        return "min";
-    }
-    return "s";
-}
-#endif
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static char *print_ai_info(char *txt, int txtlen __maybe_unused, unsigned long sec __maybe_unused, int user __maybe_unused) {
-#if defined(__get_last_unaligned_info)
-    static unsigned long last_ai_user;
-    static unsigned long last_ai_sys;
-    const char *comm, *post_fix;
-    unsigned long ai_diff;
-    unsigned long ai_count;
-    unsigned long last_pc;
-    unsigned long *last_ai_count = user ? &last_ai_user : &last_ai_sys;
-
-    comm = get_last_unaligned_info(&ai_count,  &last_pc, user);
-    ai_diff = ai_count - *last_ai_count;
-    if(ai_diff == 0) {
-        txt[0] = 0;
-        return txt;
-    }
-    *last_ai_count = ai_count;
-    post_fix = norm_ai(&ai_diff, sec);
-    if(sec == 0) sec = 1;
-    if(user) {
-        snprintf(txt, txtlen, " ai_user:%lu.%02lu/%s 0x%08lx %s", 
-                              ai_diff / sec, ((ai_diff * 100) / sec) % 100, post_fix,
-                                                                 last_pc, comm);
-    } else {
-        snprintf(txt, txtlen, " ai_sys:%lu.%02lu/%s %pS %s", 
-                              ai_diff / sec, ((ai_diff * 100) / sec) % 100, post_fix,
-                              (void *)last_pc, comm);
-    }
-#else
-    txt[0] = 0;
-#endif/*--- #if defined(__get_last_unaligned_info) ---*/
-    return txt;
-}
 #define COUNT_DIFF(act, last)   ((act) - (last))
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -146,10 +91,9 @@ unsigned int avm_cpu_idle_state(int vpe) {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void avm_cpu_wait_start(void) {
-    unsigned long count, tmp;
-    unsigned int cpu = get_cpu();
-    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
-    put_cpu();
+    unsigned int count, tmp;
+    struct _cpu_idlecount *pcpuidle = &cpu_idlecount[raw_smp_processor_id()];
+
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     avm_simple_profiling_enter_idle((unsigned int)avm_cpu_wait_start);
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
@@ -271,13 +215,12 @@ static void accumulate_time(struct _accumulate_output *ao) {
  * call at the end of idle in wait_irq_off-function or direct in the irq-function
 \*--------------------------------------------------------------------------------------*/
 int avm_cpu_wait_end(void) {
-    unsigned int cpu =  get_cpu();
+    unsigned int cpu =  raw_smp_processor_id();
     unsigned int cpu_run = 0;
     struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
-    char txt[2][64];
-    put_cpu();
+
     if(test_and_set_bit(0, &pcpuidle->last_value_done) == 0) {
-        unsigned long count, tmp;
+        int count, tmp;
         count = avm_get_cycles();
         tmp = COUNT_DIFF(count, pcpuidle->last_value) >> CPU_COUNT_SHIFT;
         pcpuidle->wait_count += tmp;
@@ -357,11 +300,9 @@ int avm_cpu_wait_end(void) {
                         global_page_state(NR_PAGETABLE)+
                         global_page_state(NR_BOUNCE);
 
-            printk(KERN_WARNING"[%x]system-load %d%s loadavg %lu.%lu %lu.%lu %lu.%lu - %d tasks:%lu %% curr:%s(%lu %%)"
-                               "max:%s(%lu %%, pid:%d) "
-                               "pgstat: sum=%lu free=%lu slab=%lu alloc=%lu/s fault=%lu/s%s%s (sleep %lu)"
-                    "\n",
-                    cpu,
+            printk(KERN_WARNING"system-load %d%s loadavg %lu.%lu %lu.%lu %lu.%lu - %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d) "
+                               "pgstat: sum=%lu free=%lu slab=%lu alloc=%lu/s fault=%lu/s (sleep %lu)"
+                    "\n", 
                     pcpuidle->fullrun >= 10 ? 100 : pcpuidle->fullrun,
                     pcpuidle->fullrun >= 10 ? "%" : "",
                     LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
@@ -376,13 +317,12 @@ int avm_cpu_wait_end(void) {
                     ao.maxrun_task->pid,
                     sum_pages,
                     global_page_state(NR_FREE_PAGES),
-                    global_page_state(NR_SLAB_RECLAIMABLE) + global_page_state(NR_SLAB_UNRECLAIMABLE),
+                    global_page_state(NR_SLAB_UNRECLAIMABLE) + global_page_state(NR_SLAB_UNRECLAIMABLE),
                     pg_alloc_diff / (j_diff / HZ),
                     (pg_fault_cnt - last_pg_fault_cnt) / (j_diff / HZ),
-                    print_ai_info(txt[0], sizeof(txt[0]), j_diff / HZ, 0),
-                    print_ai_info(txt[1], sizeof(txt[1]), j_diff / HZ, 1),
                     pg_fault_max
                     );
+
             last_pgalloc_normal = pgalloc_normal;
             last_pg_fault_cnt   = pg_fault_cnt;
 
@@ -398,11 +338,10 @@ int avm_cpu_wait_end(void) {
  * trigger powermanagment to inform about idle-rate
 \*--------------------------------------------------------------------------------*/
 void avm_cpu_wait_info(void) {
-    unsigned int cpu =  get_cpu();
+    unsigned int cpu =  raw_smp_processor_id();
     struct _cpu_idlecount *pcpuidle = &cpu_idlecount[cpu];
     register unsigned int sum_count =  pcpuidle->sum_count;
     unsigned int cpu_run = 0;
-    put_cpu();
     if(sum_count > (1 << 29)) {
 #if defined(CONFIG_AVM_POWERMETER)
         unsigned int i;

@@ -19,7 +19,6 @@
  */
 #define SD_TIMEOUT		(30 * HZ)
 #define SD_MOD_TIMEOUT		(75 * HZ)
-#define SD_FLUSH_TIMEOUT	(60 * HZ)
 
 /*
  * Number of allowed retries
@@ -38,48 +37,22 @@
  */
 #define SD_LAST_BUGGY_SECTORS	8
 
-enum {
-	SD_EXT_CDB_SIZE = 32,	/* Extended CDB size */
-	SD_MEMPOOL_SIZE = 2,	/* CDB pool size */
-};
-
-enum {
-	SD_LBP_FULL = 0,	/* Full logical block provisioning */
-	SD_LBP_UNMAP,		/* Use UNMAP command */
-	SD_LBP_WS16,		/* Use WRITE SAME(16) with UNMAP bit */
-	SD_LBP_WS10,		/* Use WRITE SAME(10) with UNMAP bit */
-	SD_LBP_ZERO,		/* Use WRITE SAME(10) with zero payload */
-	SD_LBP_DISABLE,		/* Discard disabled due to failed cmd */
-};
-
 struct scsi_disk {
 	struct scsi_driver *driver;	/* always &sd_template */
 	struct scsi_device *device;
 	struct device	dev;
 	struct gendisk	*disk;
-	atomic_t	openers;
+	unsigned int	openers;	/* protected by BKL for now, yuck */
 	sector_t	capacity;	/* size in 512-byte sectors */
-	u32		max_ws_blocks;
-	u32		max_unmap_blocks;
-	u32		unmap_granularity;
-	u32		unmap_alignment;
 	u32		index;
-	unsigned int	physical_block_size;
 	u8		media_present;
 	u8		write_prot;
 	u8		protection_type;/* Data Integrity Field */
-	u8		provisioning_mode;
+	unsigned	previous_state : 1;
 	unsigned	ATO : 1;	/* state of disk ATO bit */
 	unsigned	WCE : 1;	/* state of disk WCE bit */
 	unsigned	RCD : 1;	/* state of disk RCD bit, unused */
 	unsigned	DPOFUA : 1;	/* state of disk DPOFUA bit */
-	unsigned	first_scan : 1;
-	unsigned	lbpme : 1;
-	unsigned	lbprz : 1;
-	unsigned	lbpu : 1;
-	unsigned	lbpws : 1;
-	unsigned	lbpws10 : 1;
-	unsigned	lbpvpd : 1;
 };
 #define to_scsi_disk(obj) container_of(obj,struct scsi_disk,dev)
 
@@ -126,12 +99,16 @@ struct sd_dif_tuple {
 
 #ifdef CONFIG_BLK_DEV_INTEGRITY
 
+extern void sd_dif_op(struct scsi_cmnd *, unsigned int, unsigned int, unsigned int);
 extern void sd_dif_config_host(struct scsi_disk *);
 extern int sd_dif_prepare(struct request *rq, sector_t, unsigned int);
 extern void sd_dif_complete(struct scsi_cmnd *, unsigned int);
 
 #else /* CONFIG_BLK_DEV_INTEGRITY */
 
+static inline void sd_dif_op(struct scsi_cmnd *cmd, unsigned int a, unsigned int b, unsigned int c)
+{
+}
 static inline void sd_dif_config_host(struct scsi_disk *disk)
 {
 }

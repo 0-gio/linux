@@ -44,7 +44,7 @@
 #ifndef _CPMAC_LX_DDA_CFG_H_
 #define _CPMAC_LX_DDA_CFG_H_
 
-#include <arch-avalanche/puma5/puma5.h>
+#include <mach/puma5.h>
 
 #if defined(CONFIG_ARM_AVALANCHE_MARVELL_6063) || defined(CONFIG_ARM_AVALANCHE_MARVELL_6060)
 #define EGRESS_TRAILOR_LEN                  4
@@ -79,8 +79,9 @@
 #define		CPMAC_DEFAULT_HI_PRI_THRESHOLD			0
 #define		CPMAC_DEFAULT_VLAN_ENABLE			FALSE
 #define		CPMAC_DEFAULT_EXT_ENABLE			FALSE
-#define		CPMAC_DEFAULT_GIG_FORCE				FALSE
-#define		CPMAC_DEFAULT_RX_FIFO_FLOW_ENABLE		FALSE
+#define		CPMAC_DEFAULT_GIG_FORCE				 TRUE
+#define     CPMAC_DEFAULT_RX_FIFO_FLOW_ENABLE       TRUE
+#define     CPMAC_DEFAULT_RX_FIFO_FLOW_THRESHHOLD   33
 #define		CPMAC_DEFAULT_TX_SHORT_GAP_ENABLE		FALSE
 #define 	LOW_CPMAC_DEFAULT_TX_PACING_ENABLE     	        FALSE
 #define 	HIGH_CPMAC_DEFAULT_TX_PACING_ENABLE    	        FALSE
@@ -88,7 +89,7 @@
 #define CPMAC_DEFAULT_TX_PACING_ENABLE(inst)        \
     ((inst == 0) ? LOW_CPMAC_DEFAULT_TX_PACING_ENABLE : HIGH_CPMAC_DEFAULT_TX_PACING_ENABLE)
 
-#define		CPMAC_DEFAULT_TX_FLOW_ENABLE			FALSE
+#define		CPMAC_DEFAULT_TX_FLOW_ENABLE			TRUE
 #define		CPMAC_DEFAULT_RX_FLOW_ENABLE			FALSE
 #define		CPMAC_DEFAULT_LOOPBACK_ENABLE			FALSE
 #define		CPMAC_DEFAULT_CMD_IDLE			        FALSE
@@ -118,11 +119,19 @@
 #define		CPMAC_DEFAULT_CPPI4_SOP_OFFSET			0
 
 #ifdef CONFIG_ARM_AVALANCHE_PPD
+#ifdef CONFIG_ARM_AVALANCHE_USB_ON_OWN_DMA_SCHEDULER
+#define         PP_DMA_BLOCK_NUM                                1
+#else
 #define         PP_DMA_BLOCK_NUM                                0
+#endif
 #define         CPMAC_INFRA_CH_DMA_BLOCK_NUM                    1
 #endif
 #define         CPMAC_RX_DMA_BLOCK_NUM                          1
+#ifdef CONFIG_ARM_AVALANCHE_USB_ON_OWN_DMA_SCHEDULER
+#define         CPMAC_TX_DMA_BLOCK_NUM                          1
+#else
 #define         CPMAC_TX_DMA_BLOCK_NUM                          0
+#endif
 #define         LOW_CPMAC_DEFAULT_CPPI4_TX_CH_NUM               CPGMAC_CPPI41_TX_DMA_CHNUM
 #define 	LOW_CPMAC_DEFAULT_CPPI4_RX_CH_NUM               CPGMAC_CPPI41_RX_DMA_CHNUM
 #define 	LOW_CPMAC_DEFAULT_CPPI4_CQ_INDEX    	        0x0
@@ -189,6 +198,10 @@
 /* System value for ticks per seconds */
 #define CPMAC_DDA_TICKS_PER_SEC             HZ
 
+/* For the AVM CPMAC generic ioctl */
+/* defined in the source file to prevent double declaration in avm_cpmac */
+/*--- #define AVM_CPMAC_IOCTL_GENERIC             (SIOCDEVPRIVATE + 15) ---*/
+
 /* CPMAC new Ioctl's created - using a value with a base that can be adjusted as per needs */
 #define CPMAC_DDA_IOCTL_BASE                0
 
@@ -217,14 +230,12 @@
 
 /* Default max frame size = 1522 = 1500 byte data + 14 byte eth header + 4 byte checksum + 4 byte Vlan tag  + Feature */
 /* In case of WAN<->LAN mode we use the EGRESS_TRAILOR_LEN to the header */
-#ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT  // Support 1800 MTU
-#define CPMAC_DDA_DEFAULT_MAX_FRAME_SIZE    (1800 + 14 + 4 + 4 + EGRESS_TRAILOR_LEN)
-#else
-#define CPMAC_DDA_DEFAULT_MAX_FRAME_SIZE    (1500 + 14 + 4 + 4 + EGRESS_TRAILOR_LEN)
-#endif
+/*--- #define CPMAC_DDA_DEFAULT_MAX_FRAME_SIZE    (1500 + 14 + 4 + 4 + EGRESS_TRAILOR_LEN) ---*/
+/* Changed for bigger Magpie packets and INTEL_PP_TUNNEL_SUPPORT */
+#define CPMAC_DDA_DEFAULT_MAX_FRAME_SIZE    (1860)
 
 /* Default extra bytes allocated for each RX buffer */
-#define CPMAC_DDA_DEFAULT_EXTRA_RXBUF_SIZE      0
+#define CPMAC_DDA_DEFAULT_EXTRA_RXBUF_SIZE      128
 
 /* Default number of TX channels */
 #define CPMAC_DDA_DEFAULT_NUM_TX_CHANNELS       1

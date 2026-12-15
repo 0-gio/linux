@@ -20,11 +20,9 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
 
-/*#include <pal_cppi41.h> Needed for header pointer ops like cache, phys */
+#include <pal_cppi41.h> /* Needed for header pointer ops like cache, phys */
 
-#include <arch-avalanche/generic/pal_cppi41.h>
-
-#include <arch-avalanche/generic/ti_ppd.h>
+#include <ti_ppd.h>
 #include "ppd_pvt.h"
 #include "ppd_os.h"
 
@@ -39,8 +37,9 @@
 
 void  ppd_pdsp_poll_timer (unsigned long data)
 {
-    Uint32 cycle_sec_cnt_hi, cycle_sec_cnt_lo, cookie, cycle_count, stall_count,
+    Uint32 cycle_sec_cnt_hi, cycle_sec_cnt_lo, cycle_count, stall_count,
            cycle_cnt_hi, cycle_cnt_lo, stall_cnt_hi, stall_cnt_lo;
+    unsigned long cookie;
     ppd_pdsp_poll_cfg* pdsp_poll_cfg = (ppd_pdsp_poll_cfg*)data;
     int i;
 
@@ -162,7 +161,8 @@ static void ppd_uptime_from_pdsp_cnt (Uint32 hi_cnt, Uint32 lo_cnt,
 Int32 ti_ppd_get_pdsp_status (Uint8 pdsp_id, TI_PP_PDSP_STATUS *status)
 {
     Uint32 cycle_sec_cnt_hi, cycle_sec_cnt_lo;
-    Uint32 control, cookie;
+    Uint32 control;
+    unsigned long cookie;
     ppd_uptime_t uptime;
 
     if (!g_ppd_init_done || (pdsp_id >= PP_NUM_PDSP)) return -1;
@@ -207,7 +207,8 @@ Int32 ti_ppd_get_pdsp_status (Uint8 pdsp_id, TI_PP_PDSP_STATUS *status)
 Int32 ti_ppd_get_ses_age (Uint8 session_handle, Uint16* p_days, 
                           Uint16* p_hrs, Uint16* p_mins, Uint16* p_secs)
 {
-    Uint32 cookie, hi_cnt, lo_cnt, diff_hi_cnt, diff_lo_cnt;
+    Uint32 hi_cnt, lo_cnt, diff_hi_cnt, diff_lo_cnt;
+    unsigned long cookie;
     ppd_uptime_t uptime;
     
     PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &cookie);
@@ -333,16 +334,3 @@ Int32 ti_ppd_pdsp_control (Uint8 pdsp_id, Uint32 ctl_op, Ptr ctl_data)
     return 0;
 }
 
-Int32 ti_ppd_set_Timer (Uint8 StartStop)
-{
-    if (!StartStop)
-    {
-        PAL_osTimerStop (g_pdsp_poll_cfg.hTimer);
-        PAL_osTimerStop (g_ppd_event_hdlr_cfg.hTimer);
-    }
-    else
-    {
-        PAL_osTimerStart (g_ppd_event_hdlr_cfg.hTimer, g_ppd_event_hdlr_cfg.polltime_msecs);
-        PAL_osTimerStart (g_pdsp_poll_cfg.hTimer, g_pdsp_poll_cfg.polltime_msecs);
-    }
-}

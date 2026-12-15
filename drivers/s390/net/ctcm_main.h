@@ -16,6 +16,7 @@
 #include <linux/netdevice.h>
 
 #include "fsm.h"
+#include "cu3088.h"
 #include "ctcm_dbug.h"
 #include "ctcm_mpc.h"
 
@@ -40,6 +41,12 @@
 #define LOG_FLAG_NOMEM		8
 
 #define ctcm_pr_debug(fmt, arg...) printk(KERN_DEBUG fmt, ##arg)
+#define ctcm_pr_info(fmt, arg...) printk(KERN_INFO fmt, ##arg)
+#define ctcm_pr_notice(fmt, arg...) printk(KERN_NOTICE fmt, ##arg)
+#define ctcm_pr_warn(fmt, arg...) printk(KERN_WARNING fmt, ##arg)
+#define ctcm_pr_emerg(fmt, arg...) printk(KERN_EMERG fmt, ##arg)
+#define ctcm_pr_err(fmt, arg...) printk(KERN_ERR fmt, ##arg)
+#define ctcm_pr_crit(fmt, arg...) printk(KERN_CRIT fmt, ##arg)
 
 #define CTCM_PR_DEBUG(fmt, arg...) \
 	do { \
@@ -64,23 +71,6 @@
 		if (do_debug_ccw) \
 			ctcmpc_dumpit(buf, len); \
 	} while (0)
-
-/**
- * Enum for classifying detected devices
- */
-enum ctcm_channel_types {
-	/* Device is not a channel  */
-	ctcm_channel_type_none,
-
-	/* Device is a CTC/A */
-	ctcm_channel_type_parallel,
-
-	/* Device is a FICON channel */
-	ctcm_channel_type_ficon,
-
-	/* Device is a ESCON channel */
-	ctcm_channel_type_escon
-};
 
 /*
  * CCW commands, used in this driver.
@@ -111,8 +101,8 @@ enum ctcm_channel_types {
 
 #define CTCM_INITIAL_BLOCKLEN	2
 
-#define CTCM_READ		0
-#define CTCM_WRITE		1
+#define READ			0
+#define WRITE			1
 
 #define CTCM_ID_SIZE		20+3
 
@@ -137,7 +127,7 @@ struct channel {
 	 * Type of this channel.
 	 * CTC/A or Escon for valid channels.
 	 */
-	enum ctcm_channel_types type;
+	enum channel_types type;
 	/*
 	 * Misc. flags. See CHANNEL_FLAGS_... below
 	 */

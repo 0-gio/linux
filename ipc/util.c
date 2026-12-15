@@ -47,6 +47,15 @@ struct ipc_proc_iface {
 	int (*show)(struct seq_file *, void *);
 };
 
+struct ipc_namespace init_ipc_ns = {
+	.kref = {
+		.refcount	= ATOMIC_INIT(2),
+	},
+};
+
+atomic_t nr_ipc_ns = ATOMIC_INIT(1);
+
+
 #ifdef CONFIG_MEMORY_HOTPLUG
 
 static void ipc_memory_notifier(struct work_struct *work)
@@ -124,8 +133,8 @@ void ipc_init_ids(struct ipc_ids *ids)
 	ids->seq = 1;
 	{
 		int seq_limit = INT_MAX/SEQ_MULTIPLIER;
-		if (seq_limit > USHRT_MAX)
-			ids->seq_max = USHRT_MAX;
+		if (seq_limit > USHORT_MAX)
+			ids->seq_max = USHORT_MAX;
 		 else
 		 	ids->seq_max = seq_limit;
 	}
@@ -249,8 +258,6 @@ int ipc_get_maxid(struct ipc_ids *ids)
  
 int ipc_addid(struct ipc_ids* ids, struct kern_ipc_perm* new, int size)
 {
-	uid_t euid;
-	gid_t egid;
 	int id, err;
 
 	if (size > IPCMNI)
@@ -273,9 +280,8 @@ int ipc_addid(struct ipc_ids* ids, struct kern_ipc_perm* new, int size)
 
 	ids->in_use++;
 
-	current_euid_egid(&euid, &egid);
-	new->cuid = new->uid = euid;
-	new->gid = new->cgid = egid;
+	new->cuid = new->uid = current->euid;
+	new->gid = new->cgid = current->egid;
 
 	new->seq = ids->seq++;
 	if(ids->seq > ids->seq_max)
@@ -317,7 +323,6 @@ retry:
 
 /**
  *	ipc_check_perms	-	check security and permissions for an IPC
- *	@ns: IPC namespace
  *	@ipcp: ipc permission set
  *	@ops: the actual security routine to call
  *	@params: its parameters
@@ -330,14 +335,12 @@ retry:
  *
  *	It is called with ipc_ids.rw_mutex and ipcp->lock held.
  */
-static int ipc_check_perms(struct ipc_namespace *ns,
-			   struct kern_ipc_perm *ipcp,
-			   struct ipc_ops *ops,
-			   struct ipc_params *params)
+static int ipc_check_perms(struct kern_ipc_perm *ipcp, struct ipc_ops *ops,
+			struct ipc_params *params)
 {
 	int err;
 
-	if (ipcperms(ns, ipcp, params->flg))
+	if (ipcperms(ipcp, params->flg))
 		err = -EACCES;
 	else {
 		err = ops->associate(ipcp, params->flg);
@@ -399,7 +402,7 @@ retry:
 				 * ipc_check_perms returns the IPC id on
 				 * success
 				 */
-				err = ipc_check_perms(ns, ipcp, ops, params);
+				err = ipc_check_perms(ipcp, ops, params);
 		}
 		ipc_unlock(ipcp);
 	}
@@ -608,32 +611,28 @@ void ipc_rcu_putref(void *ptr)
 
 /**
  *	ipcperms	-	check IPC permissions
- *	@ns: IPC namespace
  *	@ipcp: IPC permission set
  *	@flag: desired permission set.
  *
  *	Check user, group, other permissions for access
  *	to ipc resources. return 0 if allowed
- *
- * 	@flag will most probably be 0 or S_...UGO from <linux/stat.h>
  */
  
-int ipcperms(struct ipc_namespace *ns, struct kern_ipc_perm *ipcp, short flag)
-{
-	uid_t euid = current_euid();
-	int requested_mode, granted_mode;
+int ipcperms (struct kern_ipc_perm *ipcp, short flag)
+{	/* flag will most probably be 0 or S_...UGO from <linux/stat.h> */
+	int requested_mode, granted_mode, err;
 
-	audit_ipc_obj(ipcp);
+	if (unlikely((err = audit_ipc_obj(ipcp))))
+		return err;
 	requested_mode = (flag >> 6) | (flag >> 3) | flag;
 	granted_mode = ipcp->mode;
-	if (euid == ipcp->cuid ||
-	    euid == ipcp->uid)
+	if (current->euid == ipcp->cuid || current->euid == ipcp->uid)
 		granted_mode >>= 6;
 	else if (in_group_p(ipcp->cgid) || in_group_p(ipcp->gid))
 		granted_mode >>= 3;
 	/* is there some bit set in requested_mode but not in granted_mode? */
 	if ((requested_mode & ~granted_mode & 0007) && 
-	    !ns_capable(ns->user_ns, CAP_IPC_OWNER))
+	    !capable(CAP_IPC_OWNER))
 		return -1;
 
 	return security_ipc_permission(ipcp, flag);
@@ -771,7 +770,6 @@ void ipc_update_perm(struct ipc64_perm *in, struct kern_ipc_perm *out)
 
 /**
  * ipcctl_pre_down - retrieve an ipc and check permissions for some IPC_XXX cmd
- * @ns:  the ipc namespace
  * @ids:  the table of ids where to look for the ipc
  * @id:   the id of the ipc to retrieve
  * @cmd:  the cmd to check
@@ -786,12 +784,10 @@ void ipc_update_perm(struct ipc64_perm *in, struct kern_ipc_perm *out)
  *  - returns the ipc with both ipc and rw_mutex locks held in case of success
  *    or an err-code without any lock held otherwise.
  */
-struct kern_ipc_perm *ipcctl_pre_down(struct ipc_namespace *ns,
-				      struct ipc_ids *ids, int id, int cmd,
+struct kern_ipc_perm *ipcctl_pre_down(struct ipc_ids *ids, int id, int cmd,
 				      struct ipc64_perm *perm, int extra_perm)
 {
 	struct kern_ipc_perm *ipcp;
-	uid_t euid;
 	int err;
 
 	down_write(&ids->rw_mutex);
@@ -801,17 +797,22 @@ struct kern_ipc_perm *ipcctl_pre_down(struct ipc_namespace *ns,
 		goto out_up;
 	}
 
-	audit_ipc_obj(ipcp);
-	if (cmd == IPC_SET)
-		audit_ipc_set_perm(extra_perm, perm->uid,
-					 perm->gid, perm->mode);
+	err = audit_ipc_obj(ipcp);
+	if (err)
+		goto out_unlock;
 
-	euid = current_euid();
-	if (euid == ipcp->cuid || euid == ipcp->uid  ||
-	    ns_capable(ns->user_ns, CAP_SYS_ADMIN))
+	if (cmd == IPC_SET) {
+		err = audit_ipc_set_perm(extra_perm, perm->uid,
+					 perm->gid, perm->mode);
+		if (err)
+			goto out_unlock;
+	}
+	if (current->euid == ipcp->cuid ||
+	    current->euid == ipcp->uid || capable(CAP_SYS_ADMIN))
 		return ipcp;
 
 	err = -EPERM;
+out_unlock:
 	ipc_unlock(ipcp);
 out_up:
 	up_write(&ids->rw_mutex);
@@ -950,7 +951,7 @@ static int sysvipc_proc_show(struct seq_file *s, void *it)
 	return iface->show(s, it);
 }
 
-static const struct seq_operations sysvipc_proc_seqops = {
+static struct seq_operations sysvipc_proc_seqops = {
 	.start = sysvipc_proc_start,
 	.stop  = sysvipc_proc_stop,
 	.next  = sysvipc_proc_next,

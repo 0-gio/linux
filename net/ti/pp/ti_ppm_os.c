@@ -20,7 +20,6 @@
  *************************** Include Files ********************************
  **************************************************************************/
 
-
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
@@ -40,7 +39,7 @@
 #include <linux/ppp_defs.h>
 #include <linux/spinlock.h>
 #include <linux/ti_hil.h>
-#include "linux/ti_ppm.h"
+#include <linux/ti_ppm.h>
 
 /**************************************************************************
  ************************************ Local Definitions *******************
@@ -142,7 +141,7 @@ int ti_ppm_os_memcmp (void* arg1, void* arg2, unsigned int size)
  **************************************************************************/
 void ti_ppm_os_critical_start (PPM_OS_CONTEXT* ptr_context)
 {
-    unsigned long flags;
+    int flags;
 
     local_irq_save(flags);
 
@@ -170,7 +169,7 @@ void ti_ppm_os_critical_stop (PPM_OS_CONTEXT* ptr_context)
  *  0   - Success.
  *  <0  - Error
  **************************************************************************/
-int ti_pp_sys_initialize (void)
+int ti_pp_sys_initialize (unsigned int num_of_fw, TI_PP_FIRMWARE *firmware, TI_PPD_CONFIG *cfg)
 {
     TI_PPM_OS_FUNC_TABLE    os_table;
 
@@ -184,7 +183,7 @@ int ti_pp_sys_initialize (void)
     os_table.critical_section_end   = (OS_CRITICAL_SECTION_END)ti_ppm_os_critical_stop;
 
     /* Initialize the PPM, PPD and the PDSP. */
-    if (ti_ppm_initialize (&os_table) < 0)
+    if (ti_ppm_initialize (&os_table, num_of_fw, firmware, cfg) < 0)
     {
         printk ("Error: Failed to initialize the PPM\n");
         return -1;
@@ -194,9 +193,43 @@ int ti_pp_sys_initialize (void)
     return 0;
 }
 
+/**************************************************************************
+ * FUNCTION NAME : ti_pp_sys_deinit
+ **************************************************************************
+ * DESCRIPTION   :
+ *  DeInitialization function called to deinitialize the PPM OS layer.
+ *
+ * RETURNS       :
+ *  0   - Success.
+ *  <0  - Error
+ **************************************************************************/
+int ti_pp_sys_deinit (void)
+{
+    /* Deinitialize the HIL Core Layer. */
+    ti_hil_deinitialize ();
+
+    /* Deinitialize PPM which in turn closes the PPD/PDSP */
+    if(ti_ppm_deinitialize() < 0)
+    {
+        printk("PPM deinitialize failed \n");
+        return -1;
+    }
+
+#ifdef TI_PPM_OS_DEBUG
+    /* Basic Testing for memory leaks. */
+    if (num_allocations != num_free)
+        printk ("Error: Memory leak detected\n");
+    else
+        printk ("Success: No memory leak\n");
+#endif /* TI_PPM_OS_DEBUG */
+
+    /* Succesfully cleaned up the OS Layer. */
+    return 0;
+}
 
 /* Export all the Symbols for Linux; so that these can be called from modules. */
 EXPORT_SYMBOL(ti_ppm_initialize);
+EXPORT_SYMBOL(ti_ppm_deinitialize);
 
 /* PID and VPID Management API */
 EXPORT_SYMBOL(ti_ppm_create_pid);
@@ -214,6 +247,7 @@ EXPORT_SYMBOL(ti_ppm_get_vpid);
 EXPORT_SYMBOL(ti_ppm_flush_sessions);
 EXPORT_SYMBOL(ti_ppm_create_session);
 EXPORT_SYMBOL(ti_ppm_delete_session);
+EXPORT_SYMBOL(ti_ppm_modify_session);
 EXPORT_SYMBOL(ti_ppm_check_session);
 EXPORT_SYMBOL(ti_ppm_lookup_session);
 EXPORT_SYMBOL(ti_ppm_get_session);
@@ -224,12 +258,7 @@ EXPORT_SYMBOL(ti_ppm_clear_session_stats);
 EXPORT_SYMBOL(ti_ppm_get_vpid_stats);
 EXPORT_SYMBOL(ti_ppm_clear_vpid_stats);
 EXPORT_SYMBOL(ti_ppm_get_global_stats);
-#if defined (CONFIG_MACH_PUMA5)
 EXPORT_SYMBOL(ti_ppm_clear_global_stats);
-#endif
-#ifdef CONFIG_AVM_PP_PRIO_SUPPORT
-EXPORT_SYMBOL(ti_ppm_get_hw_stats);
-#endif
 
 /* Generic API. */
 EXPORT_SYMBOL(ti_ppm_get_version);

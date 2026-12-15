@@ -28,7 +28,9 @@
 
 #if 0
 extern char *prom_getcmdline(void);
+extern char *prom_getenv(char *name);
 extern void setup_prom_printf(int tty_no);
+extern void prom_printf(char *fmt, ...);
 extern void prom_init_cmdline(void);
 extern void prom_meminit(void);
 extern void prom_fixup_mem_map(unsigned long start_mem, unsigned long end_mem);
@@ -37,13 +39,6 @@ extern void mips_display_message(const char *str);
 extern void mips_display_word(unsigned int num);
 extern int get_ethernet_addr(char *ethernet_addr);
 #endif
-#if defined(CONFIG_EARLY_PRINTK)
-extern int prom_printf(const char *fmt, ...);
-#else/*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
-#define prom_printf(arg...)
-#endif/*--- #else ---*//*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
-
-extern char *prom_getenv(char *name);
 
 /* Memory descriptor management. */
 #define PROM_MAX_PMEMBLOCKS    32
@@ -61,17 +56,12 @@ struct prom_pmemblock {
 #define PUMA_MAX_CONFIG_ENTRIES  8
 
 enum wlan_dect_type {
-    WLAN,                /*--- 0 ---*/
-    DECT,                /*--- 1 ---*/
-    WLAN2,               /*--- 2 ---*/
-    ZERTIFIKATE,         /*--- 3 ---*/
-    DOCSIS,              /*--- 4 ---*/
-    DSL,                 /*--- 5 ---*/
-    PROLIFIC,            /*--- 6 ---*/
-    WLAN_ZIP,            /*--- 7 ---*/
-    WLAN2_ZIP,           /*--- 8 ---*/
-    MAX_TYPE,            /*--- 9 ---*/
-    EMPTY = 0xFF
+    WLAN,
+    DECT,
+    WLAN2,
+    ZERTIFIKATE,
+    DOCSIS,
+    MAX_TYPE
 };
 
 struct __attribute__ ((packed)) wlan_dect_config {

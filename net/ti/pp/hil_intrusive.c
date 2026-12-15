@@ -29,16 +29,13 @@
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2015.
-Changed/modified portions - Copyright 2015, Intel Corporation.
-*/
 
 /**************************************************************************
  *************************** Include Files ********************************
  **************************************************************************/
 
-#include <linux/ctype.h>
+#define HIL_DEBUG_GENERIC_CONNTRACK 0
+
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
@@ -50,14 +47,21 @@ Changed/modified portions - Copyright 2015, Intel Corporation.
 #include <linux/inetdevice.h>
 #include <linux/in.h>
 #include <linux/if_ether.h>
-#include "../../8021q/vlan.h"
+#include <linux/if_vlan.h>
 #include <linux/if_pppox.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <linux/tcp.h>
 #include <linux/udp.h>
 #include <linux/ppp_defs.h>
-#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
+#if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
+#include <linux/netfilter.h>
+#include <linux/netfilter_ipv4/ip_conntrack.h>
+#include <linux/netfilter_ipv4/ip_conntrack_protocol.h>
+#include <linux/netfilter_ipv4/ip_conntrack_helper.h>
+#include <linux/netfilter_ipv4/ip_conntrack_core.h>
+#include <linux/netfilter_ipv4/ip_tables.h>
+#endif
 #include <linux/ti_hil.h>
 #include <linux/mroute.h>
 #include <net/ip.h>
@@ -65,37 +69,15 @@ Changed/modified portions - Copyright 2015, Intel Corporation.
 #include "linux/ti_ppm.h"
 #include "../../bridge/br_private.h"
 #include <linux/proc_fs.h>
+#include "pal.h"
+#include <linux/ti_pp_path.h>
 
-#include <arch-avalanche/generic/pal.h>
-#include "linux/ti_pp_path.h"
+#include <asm/arch/puma5_hardware.h>
+#include <asm/arch/puma5.h>
+#include <puma5_pp.h>
+#include <ti_ppd.h>
 
-#include <mach/puma.h>
-#include <mach/hardware.h>
-
-#include <arch-avalanche/generic/ti_ppd.h>
-
-#include <arch-avalanche/puma5/puma5_pp.h>
-
-#ifndef TI_MAX_DEVICE_INDEX
-#define TI_MAX_DEVICE_INDEX 64
-#endif
-
-
-#define HIL_DEBUG_GENERIC_CONNTRACK	0
-
-
-#if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
-#include <linux/netfilter.h>
-#include <net/netfilter/nf_conntrack.h>
-#include <net/netfilter/nf_conntrack_helper.h>
-#include <linux/netfilter_ipv4/ip_tables.h>
-#endif
-
-#if (CONFIG_MACH_PUMA6)
-#undef  CONFIG_WLANNI_TX_ACCELERATION
-#else
 #define CONFIG_WLANNI_TX_ACCELERATION
-#endif
 
 #ifdef CONFIG_WLANNI_TX_ACCELERATION
 #include <linux/wlanni.h>
@@ -110,11 +92,7 @@ Changed/modified portions - Copyright 2015, Intel Corporation.
 #define HIL_MAX_NUM_BUCKETS               TI_PP_MAX_ACCLERABLE_SESSIONS / HIL_SESSION_STAT_BUCKET
 
 /* PDSP Health Timer; to periodically check if the PDSP are executing properly or not. */
-#define PDSP_HEALTH_TIMER_SEC             60
-
-#ifdef TI_PPM_HW_STATS
-#define POLL_SESSION_STAT_TIMER           1
-#endif
+#define PDSP_HEALTH_TIMER                 60
 
 #define DUMMY_FOR_TUNNEL_1                1
 #define DUMMY_FOR_TUNNEL_0                2
@@ -124,12 +102,11 @@ Changed/modified portions - Copyright 2015, Intel Corporation.
  **************************************************************************/
 
 /* Debug Dumping Functions */
-static void ti_hil_intrusive_display_l2         (TI_PP_ETH_DESC* sessionInfo);
+static void ti_hil_intrusive_display_l2         (TI_PP_ETH_DESC*    ptr_eth_desc);
 static void ti_hil_intrusive_display_ipv4       (TI_PP_IPV4_DESC*   ptr_ipv4_lut_entry);
 static void ti_hil_intrusive_display_ipv6       (TI_PP_IPV6_DESC*   ptr_ipv6_lut_entry);
 static const char* ti_hil_intrusive_display_ipv6_addr(const void *cp, char *buf, size_t len);
 static void ti_hil_intrusive_display_session    (int session_handle);
-static void _ti_hil_intrusive_display_session (TI_PP_SESSION *session);
 
 /* Profile Initialization/Deinitialization and networking event handlers. */
 static int ti_hil_intrusive_init (void);
@@ -137,44 +114,16 @@ static int ti_hil_netsubsystem_event_handler(unsigned int module_id, unsigned lo
 static int ti_hil_intrusive_deinit(void);
 
 #ifdef CONFIG_IP_MULTICAST
-static int hil_mfc_delete_session_by_mc_group(int mc_group);
+extern struct vif_device vif_table[MAXVIFS];
 static int hil_mfc_check_entry (unsigned int mcast_group);
 static int hil_mfc_add_entry (unsigned int mcast_group, unsigned char session_handle);
 static int hil_mfc_del_entry (unsigned int mcast_group);
-static int hil_mfc_to_session(struct pp_mr_param* ptr_mr_param, TI_PP_SESSION* ptrsession);
+static int hil_mfc_to_session(struct mfc_cache* ptr_mfc_cache, TI_PP_SESSION* ptrsession);
 #endif /* CONFIG_IP_MULTICAST */
 
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
 int ti_hil_delete_tunnel(void);
 #endif
-
-//extern char * qMNGRname[];
-
-#ifdef TI_HIL_TEST_SESSION_CREATION
-void ti_hil_test_session_creation(void);
-#endif
-
-
-inline Bool IsTdoxCandidate(TI_PP_SESSION* ptr_session)
-{
-    if ((((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)         &&
-        (ptr_session->egress[0].l3l4_packet.u.ipv6_desc.next_header == IPPROTO_IPIP) &&
-        (ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE)            &&
-        (ptr_session->ingress.l3l4_packet.u.ipv4_desc.protocol == IPPROTO_TCP))      ||
-        /* Populate the ack suppression - Tdox check and enable for IPv6 */
-        ((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)         &&
-        (ptr_session->egress[0].l3l4_packet.u.ipv6_desc.next_header == IPPROTO_TCP)) ||
-        /* Populate the ack suppression - Tdox check and enable for IPv4 */
-        ((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE) &&
-        (ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol == IPPROTO_TCP)))
-       /* Only if Qos cluster is SF cluster */
-       && (ptr_session->cluster < PAL_CPPI41_SR_DOCSIS_TX_QOS_CLUSTER_COUNT) )
-
-    {
-        return True;
-    }
-    return False;
-}
 
 /**************************************************************************
  ********************************* Globals ********************************
@@ -194,19 +143,14 @@ unsigned int        ppsubsystem_event_handler;
 /* PP PDSP Health Timer to verify if the PP is running correctly. */
 struct timer_list   pdsp_health_timer;
 
-#ifdef TI_PPM_HW_STATS
-/* PP Poll Session Statistics Timer */
-struct timer_list   poll_session_stat_timer;
-#endif
-
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+#ifdef CONFIG_GENERIC_CONNTRACK
 struct generic_ct *hil_session_generic_ct_mapper[TI_PP_MAX_ACCLERABLE_SESSIONS];
 enum generic_ct_dir hil_session_generic_ct_dir[TI_PP_MAX_ACCLERABLE_SESSIONS];
 #endif
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
 /* This is a global data structure which maps the session handle to corresponding
  * connection tracking entries. */
-struct nf_conn* hil_session_ct_mapper [TI_PP_MAX_ACCLERABLE_SESSIONS];
+struct ip_conntrack* hil_session_ct_mapper [TI_PP_MAX_ACCLERABLE_SESSIONS];
 #endif /* CONFIG_NETFILTER */
 
 
@@ -215,16 +159,15 @@ unsigned int hil_mfc_session_mapper[TI_PP_MAX_ACCLERABLE_SESSIONS];
 #endif /* CONFIG_IP_MULTICAST */
 
 /* This is the default session IDLE timeout in microseconds. */
-#define DEFAULT_SESSION_TIMEOUT_SEC    3
-int ti_session_timeout_sec = DEFAULT_SESSION_TIMEOUT_SEC;
-#define DEFAULT_SESSION_UDP_TIMEOUT_SEC    1
-int ti_udp_session_timeout_sec = DEFAULT_SESSION_UDP_TIMEOUT_SEC;
-
-
-#define PRIOACK_PRIORITY 4
+#define DEFAULT_TI_SESSION_TIMEOUT	(30 * HZ * 1000)
+#define DEFAULT_TI_UDP_SESSION_TIMEOUT	(10 * HZ * 1000)
+static int ti_session_timeout = DEFAULT_TI_SESSION_TIMEOUT;
+static int ti_udp_session_timeout = DEFAULT_TI_UDP_SESSION_TIMEOUT;
 
 #define DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY    (1 << 10)
 
+/* cable_pp: disable/enable capability */
+#define MAX_RTT_THRESHOLD    (5*1000)
 struct
 {
     int                 hil_disabled;
@@ -232,11 +175,7 @@ struct
 	int                 dbg_session_disabled;
     int                 tdox_disabled;
     int                 qos_disabled;
-    Uint32              tdoxEvalMinTimeMsec;
-    Uint32              tdoxEvalAvgPktSizeThresh;
-    Uint32              tdoxEvalAvgBPTunnelPktSizeThresh;
-    Uint32              tdoxEvalPpsThresh;
-    bool                tdoxDbg;
+    int                 tdox_RTT_threshold_ms;
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
     int                 tunnelMode;
 #endif
@@ -257,29 +196,25 @@ struct
 global_ti_hil_db =
 {
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
-    .hil_disabled       =   1,
+    .hil_disabled         =   1,
 #else
-    .hil_disabled       =   0,
+    .hil_disabled         =   0,
 #endif
-    .dbg_disabled       =   1,
-    .dbg_session_disabled =   1,
-    .tdox_disabled      =   0,
-    .qos_disabled       =   0,
-    .tdoxEvalMinTimeMsec        = 3000,
-    .tdoxEvalAvgPktSizeThresh   = 128,
-    .tdoxEvalAvgBPTunnelPktSizeThresh = 200,
-    .tdoxEvalPpsThresh          = 100,
-    .tdoxDbg                    = 0,
+    .dbg_disabled         =   0, // 1,
+	.dbg_session_disabled =   1,
+    .tdox_disabled        =   0,
+    .qos_disabled         =   0,
+    .tdox_RTT_threshold_ms  =   50, // To be fine tuned (!). Currently 20 msec threshold
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
     .tunnelMode         =   1,
 #endif
-    .num_bypassed_pkts  =   0,
-    .num_other_pkts     =   0,
-    .num_ingress_pkts   =   0,
-    .num_egress_pkts    =   0,
-    .num_null_drop_pkts =   0,
-    .num_total_sessions =   0,
-    .num_error          =   0
+    .num_bypassed_pkts   =   0,
+    .num_other_pkts      =   0,
+    .num_ingress_pkts    =   0,
+    .num_egress_pkts     =   0,
+    .num_null_drop_pkts  =   0,
+    .num_total_sessions  =   0,
+    .num_error           =   0
 };
 
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
@@ -291,19 +226,8 @@ static int gTunnel1Handle = -1;
 static int  docsis_null_vpid_handle = -1;
 static int  netfilter_null_vpid_handle = -1;
 
-/* GEN PP dropped packest, used with TI_CT_GEN_DISCARD_PKT */
-/* This is a bitmap.
- * User sets bits according to protocol : IPv4/IPv6
- */
-/* Macros for handling */
-#define DROPPED_PACKETS_BITMAP_SET(__n) do { dropped_packets_bit_map |= (1 << (__n)); } while (0)
-#define DROPPED_PACKETS_BITMAP_UNSET(__n) do { dropped_packets_bit_map &= ~(1 << (__n)); } while (0)
-#define DROPPED_PACKETS_BITMAP_IS_SET(__n) ((dropped_packets_bit_map & (1 << (__n))) != 0)
-
-static int dropped_packets_bit_map = 0;
 /* get IPv6 traffic class */
 #define IPV6TCLASS(h) (((h->priority&0x0F)<<4) | ((h->flow_lbl[0]&0xF0)>>4))
-#define IPV6FLOWLABEL(h)    ((h->flow_lbl[0] & 0x0F << 16) | (h->flow_lbl[1] << 8) | h->flow_lbl[2])
 
 
 /************************************************************************/
@@ -320,6 +244,8 @@ typedef struct tdox_db_entry_t
     struct tdox_db_entry_t *    next;
     int                         pp_session_handle;
     int                         tdox_session_handle;
+    int                         createTime;
+    int                         estimated_RTT_ms;
 }
 tdox_db_entry_t;
 
@@ -335,34 +261,8 @@ typedef struct
 tdox_db_ctrl_t;
 
 static tdox_db_ctrl_t   tdox_db;
-
-typedef struct
-{
-    Uint32  pktForward;
-    Uint32  byteForward;
-    Int32   tdoxHandle;
-    Int32   lastUpdateTime;
-    Uint32  pktDelta;
-    Uint32  bytesDelta;
-    Uint32  timeDelta;
-    Uint32  tdoxSwaps;
-}hil_session_entry_t;
-
-hil_session_entry_t hilSessionDb[TI_PP_MAX_ACCLERABLE_SESSIONS];
-
 /************************************************************************/
 
-#ifdef TI_HIL_TEST_SESSION_CREATION
-/* GRE stuff */
-Uint8   *usPktDataIngressP = NULL;
-Uint16   usPktDataIngressSize = 0;
-Uint8   *usPktDataEgressP = NULL;
-Uint16   usPktDataEgressSize = 0;
-Uint8   *dsPktDataIngressP = NULL;
-Uint16   dsPktDataIngressSize = 0;
-Uint8   *dsPktDataEgressP = NULL;
-Uint16   dsPktDataEgressSize = 0;
-#endif
 
 /**************************************************************************
  *************************** Extern Definitions ***************************
@@ -382,36 +282,14 @@ extern TI_HIL_DELETE_SESSION ti_hil_delete_session_notification_cb;
  ******************************* Functions  *******************************
  **************************************************************************/
 
-#define TDOX_LOCK(lockKey)      PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
-#define TDOX_UNLOCK(lockKey)    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_session_db_reset_entry
- **************************************************************************
- * DESCRIPTION   :
- *
- * RETURNS:
- *   0  -  OK
- *  -1  -  ERROR
- **************************************************************************/
-static int ti_hil_session_db_reset_entry(int pp_session_handle)
-{
-    unsigned int lockKey;
-
-    if ((pp_session_handle < 0) || (pp_session_handle >= TI_PP_MAX_ACCLERABLE_SESSIONS))
-    {
-        return -1;
-    }
-
-    TDOX_LOCK(lockKey);
-
-    memset((void *)&hilSessionDb[pp_session_handle], 0, sizeof(hil_session_entry_t));
-    hilSessionDb[pp_session_handle].tdoxHandle = -1;
-
-    TDOX_UNLOCK(lockKey);
-
-    return 0;
-}
+#if 0
+static DEFINE_SPINLOCK(tdox_lock);
+#define TDOX_LOCK(context) spin_lock_bh(&tdox_lock)
+#define TDOX_UNLOCK(context) spin_unlock_bh(&tdox_lock)
+#else
+#define TDOX_LOCK(context)
+#define TDOX_UNLOCK(context)
+#endif
 
 /**************************************************************************
  * FUNCTION NAME : ti_hil_tdox_alloc_session
@@ -426,13 +304,12 @@ static int ti_hil_session_db_reset_entry(int pp_session_handle)
 static int ti_hil_tdox_alloc_session (void)
 {
     struct tdox_db_entry_t * tmp;
-    unsigned int lockKey;
 
-    TDOX_LOCK(lockKey);
+    TDOX_LOCK(os_context);
 
     if (0 == tdox_db.freeNum)
     {
-        TDOX_UNLOCK(lockKey);
+        TDOX_UNLOCK(os_context);
         return -1;
     }
 
@@ -442,10 +319,12 @@ static int ti_hil_tdox_alloc_session (void)
     tdox_db.freeList =      tdox_db.freeList->next;
     tmp->next =             tdox_db.activeList;
     tdox_db.activeList =    tmp;
+    tdox_db.activeList->createTime = (int)AVALANCHE_PERF_MON_COUNTER_L_GET();
+
 
     tdox_db.activeNum++;
 
-    TDOX_UNLOCK(lockKey);
+    TDOX_UNLOCK(os_context);
 
 #ifdef CONFIG_TI_HIL_DEBUG
 #ifdef TDOX_DEBUG
@@ -492,7 +371,6 @@ static int ti_hil_tdox_associate_session (unsigned char tdox_handle, int pp_sess
 #endif
 
     tdox_db_repository[tdox_handle].pp_session_handle = pp_session_handle;
-    hilSessionDb[pp_session_handle].tdoxHandle = tdox_handle;
     return 0;
 }
 
@@ -514,13 +392,12 @@ static int ti_hil_tdox_free_session (int pp_session_handle, int tdox_session_han
     tdox_db_entry_t *   curr;
     tdox_db_entry_t *   prev;
     tdox_db_entry_t *   tmp;
-    unsigned int        lockKey;
 
-    TDOX_LOCK(lockKey);
+    TDOX_LOCK(os_context);
 
     if (0 == tdox_db.activeNum)
     {
-        TDOX_UNLOCK(lockKey);
+        TDOX_UNLOCK(os_context);
         return -1;
     }
 
@@ -557,17 +434,10 @@ static int ti_hil_tdox_free_session (int pp_session_handle, int tdox_session_han
             tmp =                    tdox_db.freeList;
             tdox_db.freeList =       curr;
             tdox_db.freeList->next = tmp;
-
-            if (curr->pp_session_handle != -1)
-            {
-                hilSessionDb[curr->pp_session_handle].tdoxHandle = -1;
-            }
-
             tdox_db.freeList->pp_session_handle = -1;
 
             tdox_db.freeNum++;
-
-            TDOX_UNLOCK(lockKey);
+            TDOX_UNLOCK(os_context);
 
 #ifdef CONFIG_TI_HIL_DEBUG
 #ifdef TDOX_DEBUG
@@ -585,7 +455,7 @@ static int ti_hil_tdox_free_session (int pp_session_handle, int tdox_session_han
     }
     while (NULL != curr);
 
-    TDOX_UNLOCK(lockKey);
+    TDOX_UNLOCK(os_context);
 
 #ifdef CONFIG_TI_HIL_DEBUG
     if (0 == global_ti_hil_db.dbg_disabled)
@@ -674,18 +544,19 @@ static int ti_hil_tdox_print (void)
     printk ("  Act  [%08X], num [%d]\n", (unsigned int)tdox_db.activeList, tdox_db.activeNum);
 
     printk ("\n==== TDOX RECORDS ====\n");
-    printk ("+-----+------+------------+------------+------+\n");
-    printk ("| idx | sess |    addr    |    next    |  PP  |\n");
-    printk ("+-----+------+------------+------------+------+\n");
+    printk ("+-----+------+------------+------------+------+---------------+\n");
+    printk ("| idx | sess |    addr    |    next    |  PP  | Estimated RTT |\n");
+    printk ("+-----+------+------------+------------+------+---------------+\n");
 
     for (idx=0; idx < TI_HIL_TDOX_MAX_SESSIONS; idx++)
     {
-        printk("| %3d | %4d | 0x%08X | 0x%08X | %4d |\n",
+        printk("| %3d | %4d | 0x%08X | 0x%08X | %4d | %10d ms |\n",
                     idx,
                     tdox_db_repository[idx].tdox_session_handle,
                     (unsigned int)&tdox_db_repository[idx],
                     (unsigned int)tdox_db_repository[idx].next,
-                    tdox_db_repository[idx].pp_session_handle
+                    tdox_db_repository[idx].pp_session_handle,
+                    tdox_db_repository[idx].estimated_RTT_ms
                     );
     }
     printk ("+-----+------+------------+------------+------+---------------+\n");
@@ -754,997 +625,100 @@ static inline int ti_hil_is_device_routed (struct net_device* dev)
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_hil_ipv4_checksum
- **************************************************************************
- * DESCRIPTION   :
- *  Utility function to calculate IPv4 checksum field
- *
- * RETURNS       :
- *  ... the checksum
- **************************************************************************/
-Uint16 ti_hil_ipv4_checksum(Uint8 *ipv4Header, u16 ipv4HeaderLen)
-{
-    Uint32 checksum;
-    Uint16 i;
-    
-    for (i = 0, checksum = 0; i < ipv4HeaderLen ; i += 2)
-    {
-        checksum += (Uint32)((ipv4Header[i] << 8) & 0xFF00) + (ipv4Header[i+1] & 0xFF);
-    }
-    
-    while (checksum & 0xFFFF0000)
-    {
-        checksum = (checksum >> 16) + (checksum & 0xFFFF);
-    }
-
-    return ((Uint16)~checksum);
-}
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_get_l2_l3_pointers
- **************************************************************************
- * DESCRIPTION   :
- *  extracts HIL relevant fields from the L2 header 
- *
- * RETURNS       :
- *  0 for success
- **************************************************************************/
-inline static int ti_hil_get_layers_pointers(char* ptr_data, struct ethhdr** ptr_ethhdr, struct pppoe_hdr** ptr_pppoe, struct iphdr** ptr_iphdr, struct ipv6hdr** ptr_ipv6hdr, TI_PP_SESSION_PROPERTY* ptr_ses_property)
-{
-    unsigned short protocol_type;
-
-    /* Get the pointer to the Ethernet header */
-    *ptr_ethhdr = (struct ethhdr *)ptr_data;
-
-    /* Skip the Ethernet header. */
-    ptr_data = ptr_data + sizeof(struct ethhdr);
-
-    /* Get the protocol type. */
-    protocol_type = (*ptr_ethhdr)->h_proto;
-
-    /* Check the protocol field. If the protocol is VLAN or not?  */
-    if (protocol_type == __constant_htons(ETH_P_8021Q))
-    {
-        /* Get the VLAN header. */
-        struct vlan_hdr* ptr_vlanheader = (struct vlan_hdr *)ptr_data;
-
-        /* The new protocol is encapsulated into the VLAN header. */
-        protocol_type = ptr_vlanheader->h_vlan_encapsulated_proto;
-
-        ptr_ses_property->l2_packet.u.eth_desc.enables  |= TI_PP_SESSION_L2_VLAN_VALID;
-        ptr_ses_property->l2_packet.u.eth_desc.vlan_tag  = ptr_vlanheader->h_vlan_TCI;
-
-        /* Skip the 4 bytes VLAN header. We have already accounted for the Ethernet header. */
-        ptr_data = ptr_data + sizeof(struct vlan_hdr);
-    }
-    else
-    {
-        ptr_ses_property->l2_packet.u.eth_desc.vlan_tag  = 0;
-    }
-
-    /* We have skipped the layer2 information; so try and get the layer3 information. */
-	*ptr_ipv6hdr = NULL;
-    *ptr_iphdr = NULL;
-    *ptr_pppoe = NULL;
-    switch (protocol_type)
-    {
-        case __constant_htons(ETH_P_IP):
-        {
-            /* Get the pointer to the IPv4 Header. */
-            *ptr_iphdr = (struct iphdr *)ptr_data;
-            *ptr_ipv6hdr = NULL;
-            break;
-        }
-        case __constant_htons(ETH_P_IPV6):
-        {
-            /* Get the pointer to the IPv6 Header. */
-            *ptr_ipv6hdr = (struct ipv6hdr *)ptr_data;
-            *ptr_iphdr = NULL;
-            break;
-        }
-        case __constant_htons(ETH_P_PPP_DISC):
-        case __constant_htons(ETH_P_PPP_SES):
-        {
-            /* PPP Packet: Skip the PPP header. */
-            ptr_data = ptr_data + 6;
-
-            /* Get the PPP Protocol Information*/
-            protocol_type = *((unsigned short *)ptr_data);
-            if ((protocol_type == __constant_htons(PPP_IP)) || (protocol_type == __constant_htons(PPP_IPV6)))
-            {
-            	*ptr_pppoe = (struct pppoe_hdr*) (ptr_data - 6);
-            if (protocol_type == __constant_htons(PPP_IP))
-            {
-                /* IP Packet. */
-                *ptr_iphdr = (struct iphdr *)(ptr_data + 2);
-            }
-            	else
-            	{
-            		*ptr_ipv6hdr = (struct ipv6hdr *)(ptr_data + 2);
-            	}
-            break;
-        }
-       /* Fall throught to default case */
-       }
-        default:
-        {
-            /* This is a default condition to handle any packet type which is not understood. These packets are currently not accelerated by the PP. Example ARP Packets etc. */
-            return -1;
-        }
-    }
-
-    return 0;
-}
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_extract_l2
- **************************************************************************
- * DESCRIPTION   :
- *  Extract L2 fields
- *
- * RETURNS       :
- *  0 for success
- **************************************************************************/
-inline static int ti_hil_extract_l2(struct ethhdr* ptr_ethhdr, TI_PP_SESSION_PROPERTY* ptr_ses_property)
-{
-    TI_PP_PACKET_DESC* ptr_pkt_desc;
-
-    ptr_pkt_desc = &ptr_ses_property->l2_packet;
-
-    /* Check did we have an Ethernet header. */
-    if (ptr_ethhdr != NULL)
-    {
-        /* YES. Ethernet header was detected. Initialize the various fields. */
-        ptr_pkt_desc->packet_type = TI_PP_ETH_TYPE;
-
-        /* Populate the destination MAC address. */
-        memcpy(ptr_pkt_desc->u.eth_desc.dstmac, (void *)&ptr_ethhdr->h_dest, 6);
-        ptr_pkt_desc->u.eth_desc.enables  |= TI_PP_SESSION_L2_DSTMAC_VALID;
-
-        /* Populate the source MAC address. */
-        memcpy(ptr_pkt_desc->u.eth_desc.srcmac, (void *)&ptr_ethhdr->h_source, 6);
-        ptr_pkt_desc->u.eth_desc.enables  |= TI_PP_SESSION_L2_SRCMAC_VALID;
-    }
-    else
-    {
-        /* No Ethernet header was present. Reset all the fields in the packet descriptor */
-        memset ((void *)ptr_pkt_desc, 0, sizeof(TI_PP_PACKET_DESC));
-    }
-
-    return 0;
-}
-
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_scan_ipv6
- **************************************************************************
- * DESCRIPTION   :
- *  Scan IPv6 header till reaching one of our supported protocols
- *
- * RETURNS       :
- *  0 for success
- **************************************************************************/
-inline static int ti_hil_scan_ipv6(struct ipv6hdr* ptr_ipv6hdr, Uint8* ipv6HeaderLen, Uint8* nexthdr)
-{
-    struct ipv6_opt_hdr* hdr = NULL;
-    unsigned int hdrlen;
-    unsigned int nextOffset;
-
-    *nexthdr = ptr_ipv6hdr->nexthdr;
-    *ipv6HeaderLen = sizeof(struct ipv6hdr);
-
-    /* Stop at one of the supported protocols */
-    /* Iterate through well-known extenstion headers till we reach a supported protocol */
-    while ((*nexthdr != IPPROTO_TCP) && (*nexthdr != IPPROTO_UDP) && (*nexthdr != IPPROTO_IPIP) && (*nexthdr != IPPROTO_GRE) && (*nexthdr != IPPROTO_ESP) && (*nexthdr != IPPROTO_AH))
-    {
-        /* If this is the last next header */
-        if (*nexthdr == NEXTHDR_NONE) 
-        {
-            return -1;
-        }
-
-        hdr = (struct ipv6_opt_hdr*)((unsigned char *)ptr_ipv6hdr + *ipv6HeaderLen);
-
-        if (*nexthdr == NEXTHDR_FRAGMENT)
-        {
-            hdrlen = 8;
-        }
-        else
-        {
-            hdrlen = ipv6_optlen(hdr);
-        }
-
-        nextOffset = (unsigned int)*ipv6HeaderLen + hdrlen;
-
-        /* preventing a wrap - if the offset exceeds 255 bytes we exit the loop. */
-        if (nextOffset > 0xFF)
-        {
-            return -1;
-        }
-        else
-        {
-            *ipv6HeaderLen = (unsigned char)nextOffset;
-        }
-
-        *nexthdr = hdr->nexthdr;
-    }
-
-    return 0;
-}
-
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_extract_ipv4
- **************************************************************************
- * DESCRIPTION   :
- *  Extract IPv4 fields
- *
- * RETURNS       :
- *  0 for success
- **************************************************************************/
-inline static int ti_hil_extract_ipv4(struct ethhdr* ptr_ethhdr, struct iphdr* ptr_iphdr, struct tcphdr** ptr_tcphdr, TI_PP_SESSION_PROPERTY* ptr_ses_property, Bool is_ingress, unsigned char pid_type, char* is_ingress_tunnel)
-{
-    char* ptr_data;
-    struct iphdr* gre_inner_ipv4hdr = NULL;
-    struct ipv6hdr* gre_inner_ipv6hdr = NULL;
-
-    TI_PP_PACKET_DESC*  ptr_pkt_desc;
-	Bool    greByPass = False;
-
-    ptr_pkt_desc = &ptr_ses_property->l3l4_packet;
-
-    /* Currently we support only TCP & UDP. For both these protocols the PORT information lies at the same location. */
-    if ((ptr_iphdr->protocol == IPPROTO_TCP) || (ptr_iphdr->protocol == IPPROTO_UDP))
-    {
-        /* L4 will be valid only within non fragmented packet or first fragment (both have offset = 0) */
-        if ((ptr_iphdr->frag_off & IP_OFFSET) == 0)
-        {
-            *ptr_tcphdr = (struct tcphdr *)((char *)ptr_iphdr + ptr_iphdr->ihl*4);
-        }
-        else
-        {
-            return -1;
-        }
-    }
-
-    /* For IPSEC packets set LUT entry type */
-    if ((is_ingress) &&
-		((ptr_iphdr->protocol == IPPROTO_AH) || (ptr_iphdr->protocol == IPPROTO_ESP)))
-    {
-        *is_ingress_tunnel |= TI_PP_INGRESS_L2_IPSEC_VALID;
-    }
-
-
-	/* If this is egress pkt with GRE header */
-    if ((!is_ingress) && (ptr_iphdr->protocol == IPPROTO_GRE) )
-    {
-
-        /* Check if we support this type of US GRE by looking at the GRE protocol type field */
-        ptr_data = (Uint8*)ptr_iphdr + (ptr_iphdr->ihl * 4);    /* Go to GRE header */
-        if (*(Uint32*)ptr_data != ETH_P_TEB)  /* 0x6558 - Transparent Ethernet Bridging */
-        {
-            /* unsupported GRE */
-            return -1;
-        }
-
-    	/* Check if  this is egress GRE and the flag ingress DS GRE is also enabled then this is GRE BP*/
-        if ((*is_ingress_tunnel) & TI_PP_INGRESS_L2_GRE_VALID)
-		{
-			greByPass = True;
-			ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_GRE_BP_VALID;			
-    	}
-		
-	   /* support only for US */
-		// if GRE by Pass contains TCP or UDP ports , we want to print them in session informatation.
-       if (greByPass) 
-	   {
-	 		/* Check if this is GRE BP US, then set the tcp header for tdox */              
-            struct ethhdr* encap_ptr_ethhdr;
-            unsigned short encap_prortocol_type;
-			
-            /* Skip GRE header */
-            ptr_data += 4; 
-
-            /* Get the pointer to the encapsulated Ethernet header */
-            encap_ptr_ethhdr = (struct ethhdr *)(ptr_data);
-            /* Get the protocol type. */  
-            encap_prortocol_type = encap_ptr_ethhdr->h_proto;   
-            /* Skip the Ethernet header. */
-            ptr_data = ptr_data + sizeof(struct ethhdr);
-
-            if (encap_prortocol_type == __constant_htons(ETH_P_8021Q))
-            {    
-				struct vlan_hdr* ptr_vlanheader_gre = (struct vlan_hdr *)((Uint8*)encap_ptr_ethhdr + ETH_HLEN);
-               
-				if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IP))
-                {	
-                	gre_inner_ipv4hdr = (struct iphdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-                }
-                else if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IPV6))
-                {
-                	gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-                }
-                else
-                {
-                    return -1;
-                }
-            }  /* Get the pointer to the IPv4 or IPv6 encapsulated Header. */
-			else if (encap_prortocol_type == __constant_htons(ETH_P_IP))
-            {
-        		gre_inner_ipv4hdr = (struct iphdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-        	}
-        	else if (encap_prortocol_type == __constant_htons(ETH_P_IPV6))
-        	{
-        		gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-        	}
-			else
-			{
-				return -1;
-			}
-
-			if (gre_inner_ipv6hdr)
-		    {
-		        Uint8  ipv6HeaderLen;
-		        Uint8  nexthdr;
-
-		        if (ti_hil_scan_ipv6(gre_inner_ipv6hdr, &ipv6HeaderLen, &nexthdr) != 0)
-		        {
-		            return -1;
-		        }
-
-		        if (nexthdr == IPPROTO_TCP || nexthdr == IPPROTO_UDP)
-		        {
-		            *ptr_tcphdr = (struct tcphdr *)((Uint8 *)gre_inner_ipv6hdr + ipv6HeaderLen);
-		        }
-    
-			}
-			/* in case of GRE, use encapsulated ip info */
-		    if (gre_inner_ipv4hdr)
-		    {
-		    	ptr_iphdr = gre_inner_ipv4hdr;
-
-			    /* Currently we support only TCP & UDP. For both these protocols the PORT information lies at the same location. */
-			    if (ptr_iphdr->protocol == IPPROTO_TCP || ptr_iphdr->protocol == IPPROTO_UDP)
-			    {
-			    	*ptr_tcphdr = (struct tcphdr *)((Int8 *)ptr_iphdr + ptr_iphdr->ihl*4);
-			    }
-			}
-		} 
-		else if (pid_type == TI_PP_PID_TYPE_DOCSIS) // GRE US
-        {
-	        __sum16 savedCheck; 
-	        __be16  savedTotLen;
-	        __be16  savedId;
-	        Bool    err = False;
-
-        /* Supported US GRE */
-        ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_GRE_US_VALID;
-
-        /* Now need to calculate checksum with payload length=0 and identification is incremented by =0x100
-           (we start with Identification high number so that host and PP packets will not have same Identification at session start) */
-        /* Save the origianl values */
-        savedCheck = ptr_iphdr->check;
-        savedTotLen = ptr_iphdr->tot_len;
-        savedId = ptr_iphdr->id;
-        /* Change them to allow better PP utilization */
-        ptr_iphdr->check = 0;
-        ptr_iphdr->tot_len = 0;
-        ptr_iphdr->id = 0xFFF;
-        ptr_iphdr->check = ti_hil_ipv4_checksum((Uint8*)ptr_iphdr, ptr_iphdr->ihl * 4);
-
-        /* Setup ipv4HdrRaw parameters - Save encapsulating L2, L3, GRE and encapsulated L2 */
-        ptr_pkt_desc->u.ipv4_desc.ipv4HdrRawOffset = (Uint8*)ptr_iphdr - (Uint8*)ptr_ethhdr;
-        ptr_pkt_desc->u.ipv4_desc.ipv4HdrRawLen = (ptr_iphdr->ihl * 4) + 4 + sizeof(struct ethhdr); /* 4 is for the GRE header */
-        if (ptr_pkt_desc->u.ipv4_desc.ipv4HdrRawLen <= TI_PP_IPV4_HEADER_RAW_SIZE_MAX)
-        {
-            struct ethhdr* encap_ptr_ethhdr;
-            unsigned short encap_prortocol_type;
-
-            /* Save encapsulating L2, L3, GRE and encapsulated L2 */
-            memcpy(ptr_pkt_desc->u.ipv4_desc.ipv4HdrRaw, ptr_iphdr, ptr_pkt_desc->u.ipv4_desc.ipv4HdrRawLen);
-
-            /* If the encapsulated packet contains VLAN then add it to the template */
-            encap_ptr_ethhdr = (struct ethhdr *)(ptr_data + 4); /* Get the pointer to the encapsulated Ethernet header */
-            encap_prortocol_type = encap_ptr_ethhdr->h_proto;   /* Get the protocol type. */
-
-            /* Check the protocol field. If the protocol is VLAN or not?  */
-            if (encap_prortocol_type == __constant_htons(ETH_P_8021Q))
-            {
-                if (ptr_pkt_desc->u.ipv4_desc.ipv4HdrRawLen + sizeof(struct vlan_hdr) <= TI_PP_IPV4_HEADER_RAW_SIZE_MAX)
-                {
-                    /* Get the VLAN header. */
-                    struct vlan_hdr* ptr_vlanheader_gre = (struct vlan_hdr *)((Uint8*)encap_ptr_ethhdr + sizeof(struct ethhdr));
-
-                    /* Add the VLAN header to the template */
-                    memcpy(ptr_pkt_desc->u.ipv4_desc.ipv4HdrRaw + ptr_pkt_desc->u.ipv4_desc.ipv4HdrRawLen, ptr_vlanheader_gre, sizeof(struct vlan_hdr));
-                    ptr_pkt_desc->u.ipv4_desc.ipv4HdrRawLen += sizeof(struct vlan_hdr);
-						if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IP))
-	                    {	
-	                    	gre_inner_ipv4hdr = (struct iphdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-	                    }
-	                    else if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IPV6))
-	                    {
-	                    	gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-	                    }
-	                    else
-	                    {
-	                        err = True;
-	                    }	                    
-                }
-                else
-                {
-                    /* There is not enough space to save the US GRE Encapsulation Header */
-                    err = True;
-                }
-            }
-				else if (encap_prortocol_type == __constant_htons(ETH_P_IP))
-                {
-	        		gre_inner_ipv4hdr = (struct iphdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-    	    	}
-        		else if (encap_prortocol_type == __constant_htons(ETH_P_IPV6))
-        		{
-        			gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-        		}
-	            else
-	            {
-    		        err = True;
-	            }					
-        }
-        else
-        {
-            /* There is not enough space to save the US GRE Encapsulation Header */
-            err = True;
-        }
-        /* Restore the origianl values */
-        ptr_iphdr->check = savedCheck;
-        ptr_iphdr->tot_len = savedTotLen;
-        ptr_iphdr->id = savedId;
-
-			if (gre_inner_ipv6hdr)
-		    {
-		        Uint8  ipv6HeaderLen;
-		        Uint8  nexthdr;
-
-		        if (ti_hil_scan_ipv6(gre_inner_ipv6hdr, &ipv6HeaderLen, &nexthdr) != 0)
-        {
-            return -1;
-        }
-
-		        if (nexthdr == IPPROTO_TCP || nexthdr == IPPROTO_UDP)
-        {
-		            *ptr_tcphdr = (struct tcphdr *)((Uint8 *)gre_inner_ipv6hdr + ipv6HeaderLen);
-        }
-    }
-		    else if (gre_inner_ipv4hdr)
-		    {
-		    	ptr_iphdr = gre_inner_ipv4hdr;
-
-    /* Yes. IPv4 header was detected. Initialize the various fields. */
-    ptr_pkt_desc->packet_type = TI_PP_IPV4_TYPE;
-
-			    if (ptr_iphdr->protocol == IPPROTO_TCP || ptr_iphdr->protocol == IPPROTO_UDP)
-			    {
-			    	*ptr_tcphdr = (struct tcphdr *)((Int8 *)ptr_iphdr + ptr_iphdr->ihl*4);
-			    }
-				
-    /* Populate the Destination IP Address. */
-    ptr_pkt_desc->u.ipv4_desc.dst_ip = ptr_iphdr->daddr;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_DSTIP_VALID;
-
-    /* Populate the Source IP Address. */
-    ptr_pkt_desc->u.ipv4_desc.src_ip = ptr_iphdr->saddr;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_SRCIP_VALID;
-
-    /* Populate the TOS Byte */
-    ptr_pkt_desc->u.ipv4_desc.tos = ptr_iphdr->tos;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_TOS_VALID;
-
-    /* Populate the Protocol */
-    ptr_pkt_desc->u.ipv4_desc.protocol = ptr_iphdr->protocol;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_PROTOCOL_VALID;
-
-    return 0;
-}
-
-            if (err)
-        {
-            return -1;
-        }
-		}
-    }
-	else if (!is_ingress)
-        {
-		if ((*is_ingress_tunnel) & TI_PP_INGRESS_L2_GRE_VALID)
-		{	 // will use the bypass flag
-		   ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_GRE_DS_VALID; 		 
-        }
-
-	    else if (((ptr_iphdr->protocol == IPPROTO_AH)|| (ptr_iphdr->protocol == IPPROTO_ESP)) &&
-		     (*is_ingress_tunnel) & TI_PP_INGRESS_L2_IPSEC_VALID)
-        {
-	      // will use the bypass flag
-		  ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_IPSEC_BP_VALID;				
-        }
-        }
-
-    /* Yes. IPv4 header was detected. Initialize the various fields. */
-    ptr_pkt_desc->packet_type = TI_PP_IPV4_TYPE;
-
-    /* Populate the Destination IP Address. */
-    ptr_pkt_desc->u.ipv4_desc.dst_ip = ptr_iphdr->daddr;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_DSTIP_VALID;
-
-    /* Populate the Source IP Address. */
-    ptr_pkt_desc->u.ipv4_desc.src_ip = ptr_iphdr->saddr;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_SRCIP_VALID;
-
-    /* Populate the TOS Byte */
-    ptr_pkt_desc->u.ipv4_desc.tos = ptr_iphdr->tos;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_TOS_VALID;
-
-    /* Populate the Protocol */
-    ptr_pkt_desc->u.ipv4_desc.protocol = ptr_iphdr->protocol;
-    ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_PROTOCOL_VALID;
-
-
-    return 0;
-}
-
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_extract_ipv6
- **************************************************************************
- * DESCRIPTION   :
- *  extracts HIL relevant fields from the IPv6 header
- *
- * RETURNS       :
- *  0 for success
- **************************************************************************/
-inline static int ti_hil_extract_ipv6(struct ethhdr* ptr_ethhdr, struct ipv6hdr* ptr_ipv6hdr, struct tcphdr** ptr_tcphdr, struct iphdr** ptr_dsLiteIphdr, TI_PP_SESSION_PROPERTY* ptr_ses_property, Bool is_ingress, Uint8* ipv6HeaderLen, Uint8* nexthdr,unsigned char pid_type, char* is_ingress_tunnel)
-{
-    TI_PP_PACKET_DESC* ptr_pkt_desc;
-	Bool    greByPass = False;
-    struct iphdr* gre_inner_ipv4hdr = NULL;
-    struct ipv6hdr* gre_inner_ipv6hdr = NULL;
-	struct iphdr* ptr_iphdr = NULL;
-	Bool    err = False;
-
-    if (ti_hil_scan_ipv6(ptr_ipv6hdr, ipv6HeaderLen, nexthdr) != 0)
-    {
-        return -1;
-    }
-
-    ptr_pkt_desc = &ptr_ses_property->l3l4_packet;
-    
-    if (*nexthdr == IPPROTO_IPIP)
-    {
-        *ptr_dsLiteIphdr = (struct iphdr *)((unsigned char *)ptr_ipv6hdr + *ipv6HeaderLen);
-        if (is_ingress == True)
-        {
-            /* DSLite DS */
-            if (((*ptr_dsLiteIphdr)->protocol == IPPROTO_TCP) || ((*ptr_dsLiteIphdr)->protocol == IPPROTO_UDP))
-            {
-                /* We take only non fragmented packets or first fragment since only these packets holds the layer 4 */
-                if ( ( (*ptr_dsLiteIphdr)->frag_off & IP_OFFSET ) == 0 )
-                {
-                    *ptr_tcphdr = (struct tcphdr *)((unsigned char *)(*ptr_dsLiteIphdr) + (*ptr_dsLiteIphdr)->ihl * 4);
-                }
-                else
-                {
-                    return -1;
-                }
-            }
-            else if (!(((*ptr_dsLiteIphdr)->protocol == IPPROTO_AH) || ((*ptr_dsLiteIphdr)->protocol == IPPROTO_ESP)))
-            {
-                /* Currently we support only TCP & UDP or IPSEC */
-                return -1;
-            }
-
-        }
-        else if (!(((*ptr_dsLiteIphdr)->protocol == IPPROTO_AH) || ((*ptr_dsLiteIphdr)->protocol == IPPROTO_ESP)))
-        {
-            /* DSLite US - Layer 4 is neglected */
-            *ptr_tcphdr = (struct tcphdr *)((unsigned char *)(*ptr_dsLiteIphdr) + (*ptr_dsLiteIphdr)->ihl * 4);
-        }
-    }
-    else if ((!is_ingress) && (*nexthdr == IPPROTO_GRE))
-    {
-        /* Check if we support this type of US GRE by looking at the GRE protocol type field */
-        Uint8* ptr_data = (Uint8*)ptr_ipv6hdr + *ipv6HeaderLen;         /* Go to GRE header */
-
-        if (*(Uint32*)ptr_data != ETH_P_TEB)  /* 0x6558 - Transparent Ethernet Bridging */
-        {
-            /* unsupported GRE */
-            return -1;
-        }
-		/* GRE by Pass, there is GRE Header in Ingress and Egress */
-    	/* Check if  this is egress GRE and the flag ingress DS GRE is also enabled then this is GRE BP*/
-        if ((*is_ingress_tunnel) & TI_PP_INGRESS_L2_GRE_VALID)
-		{
-			greByPass = True;
-			ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_GRE_BP_VALID;			
-    	}
- 
-       if (greByPass)
-	   {
-	 		/* Check if this is GRE BP US, then set the tcp header for tdox */              
-            struct ethhdr* encap_ptr_ethhdr;
-            unsigned short encap_prortocol_type;
-			
-            /* Skip GRE header */
-            ptr_data += 4; 
-
-            /* Get the pointer to the encapsulated Ethernet header */
-            encap_ptr_ethhdr = (struct ethhdr *)(ptr_data);
-            /* Get the protocol type. */  
-            encap_prortocol_type = encap_ptr_ethhdr->h_proto;   
-
-            /* Skip the Ethernet header. */
-            ptr_data = ptr_data + sizeof(struct ethhdr);
-			
-            if (encap_prortocol_type == __constant_htons(ETH_P_8021Q))
-            {    
-				struct vlan_hdr* ptr_vlanheader_gre = (struct vlan_hdr *)((Uint8*)encap_ptr_ethhdr + ETH_HLEN);
-                if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IP))
-                {
-                	gre_inner_ipv4hdr = (struct iphdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-                }
-                else if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IPV6))
-                {
-                	gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-                }
-                else
-                {
-                    return -1;
-                }
-            }  /* Get the pointer to the IPv4 or IPv6 encapsulated Header. */
-			else if (encap_prortocol_type == __constant_htons(ETH_P_IP))
-            {
-        		gre_inner_ipv4hdr = (struct iphdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-        	}
-        	else if (encap_prortocol_type == __constant_htons(ETH_P_IPV6))
-        	{
-        		gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-        	}
-			else
-			{
-				return -1;
-			}
-			/* if inner L3 is IPv6 */
-			if (gre_inner_ipv6hdr)
-		    {
-		        Uint8  ipv6HeaderLen;
-		        Uint8  nexthdr;
-
-		        if (ti_hil_scan_ipv6(gre_inner_ipv6hdr, &ipv6HeaderLen, &nexthdr) != 0)
-		        {
-		            return -1;
-		        }
-				
-		        if (nexthdr == IPPROTO_TCP || nexthdr == IPPROTO_UDP)
-		        {
-		            *ptr_tcphdr = (struct tcphdr *)((Uint8 *)gre_inner_ipv6hdr + ipv6HeaderLen);
-		        }
-			}
-			/* if inner L3 is IPv4 */
-		 	if (gre_inner_ipv4hdr)
-			 {
-                if ((gre_inner_ipv4hdr->protocol == IPPROTO_TCP) || (gre_inner_ipv4hdr->protocol == IPPROTO_UDP))
-				{
-			        *ptr_tcphdr = (struct tcphdr *)((Int8 *)gre_inner_ipv4hdr + gre_inner_ipv4hdr->ihl*4);
-				}
-
-			}
-		} 
-		else if (pid_type == TI_PP_PID_TYPE_DOCSIS )
-        {
-        /* Supported US GRE */
-        ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_GRE_US_VALID;
-
-        /* Setup ipv4HdrRaw parameters - Save encapsulating L2, L3, GRE and encapsulated L2 */
-        ptr_pkt_desc->u.ipv6_desc.ipv6HdrRawOffset = (Uint8*)ptr_ipv6hdr - (Uint8*)ptr_ethhdr;
-        ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize = *ipv6HeaderLen + 4 + sizeof(struct ethhdr); /* 4 is for the GRE header */
-        if (ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize <= TI_PP_IPV6_HEADER_RAW_SIZE_MAX)
-        {
-            struct ethhdr* encap_ptr_ethhdr;
-            unsigned short encap_prortocol_type;
-
-            /* Save encapsulating L2, L3, GRE and encapsulated L2 */
-            memcpy(ptr_pkt_desc->u.ipv6_desc.ipv6HdrRaw, ptr_ipv6hdr, ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize);
-
-            /* If the encapsulated packet contains VLAN then add it to the template */
-            encap_ptr_ethhdr = (struct ethhdr *)(ptr_data + 4); /* Get the pointer to the encapsulated Ethernet header */
-            encap_prortocol_type = encap_ptr_ethhdr->h_proto;   /* Get the protocol type. */
-
-            /* Check the protocol field. If the protocol is VLAN or not?  */
-            if (encap_prortocol_type == __constant_htons(ETH_P_8021Q))
-            {
-                if (ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize + sizeof(struct vlan_hdr) <= TI_PP_IPV6_HEADER_RAW_SIZE_MAX)
-                {
-                    /* Get the VLAN header. */
-                    struct vlan_hdr* ptr_vlanheader_gre = (struct vlan_hdr *)((Uint8*)encap_ptr_ethhdr + sizeof(struct ethhdr));
-
-                    /* Add the VLAN header to the template */
-                    memcpy(ptr_pkt_desc->u.ipv6_desc.ipv6HdrRaw + ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize, ptr_vlanheader_gre, sizeof(struct vlan_hdr));
-                    ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize += sizeof(struct vlan_hdr);
-		                if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IP))
-	                    {
-	                    	gre_inner_ipv4hdr = (struct iphdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-	                    }
-	                    else if (ptr_vlanheader_gre->h_vlan_encapsulated_proto == __constant_htons(ETH_P_IPV6))
-	                    {
-	                    	gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) ptr_vlanheader_gre) + VLAN_HLEN);
-	                    }
-                }
-                else
-                {
-                    /* There is not enough space to save the US GRE Encapsulation Header */
-                    err = True;
-                }
-            }
-				else if (encap_prortocol_type == __constant_htons(ETH_P_IP))
-				{
-					gre_inner_ipv4hdr = (struct iphdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-				}
-				else if (encap_prortocol_type == __constant_htons(ETH_P_IPV6))
-				{
-					gre_inner_ipv6hdr = (struct ipv6hdr*) (((char*) encap_ptr_ethhdr) + ETH_HLEN);
-				}
-				else
-				{
-					return -1;
-				}
-			 	
-			 	if (gre_inner_ipv4hdr)
-				 {
-	                if ((gre_inner_ipv4hdr->protocol == IPPROTO_TCP) || (gre_inner_ipv4hdr->protocol == IPPROTO_UDP))
-					{
-				        *ptr_tcphdr = (struct tcphdr *)((Int8 *)gre_inner_ipv4hdr + gre_inner_ipv4hdr->ihl*4);
-					}
-
-				}
-				else if (gre_inner_ipv6hdr)
-				{
-					Uint8  ipv6HeaderLen;
-					Uint8  nexthdr;
-
-			        if (ti_hil_scan_ipv6(gre_inner_ipv6hdr, &ipv6HeaderLen, &nexthdr) != 0)
-			        {
-			            return -1;
-			        }
-
-					
-					if (nexthdr == IPPROTO_TCP || nexthdr == IPPROTO_UDP)
-					{
-						*ptr_tcphdr = (struct tcphdr *)((Uint8 *)gre_inner_ipv6hdr + ipv6HeaderLen);
-					}
-	            }
-
-
-        }
-        else
-        {
-            err = True;
-        }
-
-        if (err)
-        {
-            printk("US GRE: not enough space for the header\n");
-            return -1;
-        }
-    }
-    }
-	else if ((!is_ingress) && 
-		    (((*is_ingress_tunnel) & TI_PP_INGRESS_L2_GRE_VALID) || 
-		     ((*is_ingress_tunnel) & TI_PP_INGRESS_L2_IPSEC_VALID)))
-    {
-		if ((*is_ingress_tunnel) & TI_PP_INGRESS_L2_GRE_VALID)
-		{	 // will use the bypass flag
-		   ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_GRE_DS_VALID; 		 
-        }
-        
-	    else if (((*nexthdr == IPPROTO_AH)|| (*nexthdr == IPPROTO_ESP)) &&
-		     (*is_ingress_tunnel) & TI_PP_INGRESS_L2_IPSEC_VALID)
-	    {
-	      // will use the bypass flag
-		  ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_IPSEC_BP_VALID;				
-	    }		
-	}	
-	else if ((is_ingress) && 
-			 ((*nexthdr == IPPROTO_AH) || (*nexthdr == IPPROTO_ESP)))
-    {
-		*is_ingress_tunnel |= TI_PP_INGRESS_L2_IPSEC_VALID;
-    }
-    else
-    {
-        *ptr_tcphdr = (struct tcphdr *)((unsigned char *)ptr_ipv6hdr + *ipv6HeaderLen);
-    }
-
-    ptr_pkt_desc->packet_type = TI_PP_IPV6_TYPE;
-
-    if (*ptr_dsLiteIphdr != NULL)
-    {
-        if (is_ingress == True)
-        {
-            // We would like to have the dsLite_dst_ip only for the ingress, to be able to classify according to it
-            ptr_pkt_desc->u.ipv6_desc.dsLite_dst_ip = (*ptr_dsLiteIphdr)->daddr;
-            ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_DSLITE_DSTIP_VALID;
-        }
-        else
-        {
-            if (*ipv6HeaderLen > TI_PP_IPV6_HEADER_RAW_SIZE_MAX)
-            {
-                *ipv6HeaderLen = TI_PP_IPV6_HEADER_RAW_SIZE_MAX;
-            }
-
-            // We would like to have the whole IPv6 header only for US DsLite
-            ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize = *ipv6HeaderLen;
-            memcpy(ptr_pkt_desc->u.ipv6_desc.ipv6HdrRaw, ptr_ipv6hdr, *ipv6HeaderLen);
-            ((struct ipv6hdr*)ptr_pkt_desc->u.ipv6_desc.ipv6HdrRaw)->payload_len = 0; // reset the payload length value as it is irrelevant for the session creation and the DsLite template
-        }
-    }
-
-    /* Populate the Destination IP Address. */
-    memcpy(ptr_pkt_desc->u.ipv6_desc.dst_ip, ptr_ipv6hdr->daddr.s6_addr32, sizeof(ptr_pkt_desc->u.ipv6_desc.dst_ip));
-    ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_DSTIP_VALID;
-
-    /* Populate the Source IP Address. */
-    memcpy(ptr_pkt_desc->u.ipv6_desc.src_ip, ptr_ipv6hdr->saddr.s6_addr32, sizeof(ptr_pkt_desc->u.ipv6_desc.src_ip));
-    ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_SRCIP_VALID;
-
-    /* Populate the Traffic Class Byte */
-    ptr_pkt_desc->u.ipv6_desc.traffic_class = IPV6TCLASS(ptr_ipv6hdr);
-    ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_TRCLASS_VALID;
-
-    /* Populate the Next Header */
-    ptr_pkt_desc->u.ipv6_desc.next_header = ptr_ipv6hdr->nexthdr;
-    ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_NEXTHDR_VALID;
-
-    return 0;
-}
-
-/**************************************************************************
  * FUNCTION NAME : ti_hil_TurboDox_Check_And_Enable
  **************************************************************************
  * DESCRIPTION   : This function is called only for TCP protocol.
- * It set the Tdox Enable Flag If set of condition are filled.
+ * It set the Tdox Enable Flag If set of condition are filled. 
  * RETURNS:
  *  0 = OK, -1 = error.
  **************************************************************************/
-int ti_hil_TurboDox_Check_And_Enable(struct tcphdr* ptr_tcphdr, TI_PP_SESSION_PROPERTY* ptr_ses_property, struct net_device* dev)
+int ti_hil_TurboDox_Check_And_Enable(struct tcphdr* ptr_tcphdr,char *  ptr_data_tail,TI_PP_SESSION_PROPERTY* ptr_ses_property)
 {
-    TI_PP_PID   pid;
-
-    ti_ppm_get_pid_info(dev->pid_handle, &pid);
-    if (TI_PP_PID_TYPE_DOCSIS != pid.type)
-    {
-        /* TCP acceleration is done only on traffic toward the RF */
-        return 0;
-    }
-
+           
     if (ptr_tcphdr->syn)
     {
-        ptr_ses_property->app_specific_data.u.app_desc.enables |= TI_HIL_TCP_SYN;
+      ptr_ses_property->app_specific_data.u.app_desc.enables |= TI_HIL_TCP_SYN;
     }
     else if (!global_ti_hil_db.tdox_disabled) /* if TDOX is enabled */
     {
-        /* extract ack number */
-        if (ptr_tcphdr->ack)
-        {
-            char *  ptr_data_head   = (char *)ptr_tcphdr + ptr_tcphdr->doff*4;
-            char *  ptr_tcp_options = (char *)ptr_tcphdr + sizeof(struct tcphdr);
+      /* extract ack number */
+      if (ptr_tcphdr->ack)
+      {
+          int     tcp_opt_timestamp_found = 0;
+          char *  ptr_data_head   = (char *)ptr_tcphdr + ptr_tcphdr->doff*4;
+          char *  ptr_tcp_options = (char *)ptr_tcphdr + sizeof(struct tcphdr);
 
-            if (ptr_data_head > ptr_tcp_options)
+          if (ptr_data_head > ptr_tcp_options)
+          {
+          /********************************************************/
+          /* Go over the options and look for timestamp option    */
+          /********************************************************/
+            while (ptr_tcp_options < ptr_data_head)
             {
-                /********************************************************/
-                /* Go over the options and look for timestamp option    */
-                /********************************************************/
-                while (ptr_tcp_options < ptr_data_head)
+                char tcp_opt_type;
+                char tcp_opt_len;
+
+                tcp_opt_type = *(ptr_tcp_options);
+
+                if (tcp_opt_type > TCP_OPTION_CODE_NOP)
                 {
-                    char tcp_opt_type;
-                    char tcp_opt_len;
+                    /************************************************/
+                    /* T.L.V. styled option                         */
+                    /************************************************/
+                    tcp_opt_len =  *(ptr_tcp_options + 1);
 
-                    tcp_opt_type = *(ptr_tcp_options);
-
-                    if (tcp_opt_type > TCP_OPTION_CODE_NOP)
+                    if (TCP_OPTION_CODE_TIMESTAMP == tcp_opt_type)
                     {
-                        /************************************************/
-                        /* T.L.V. styled option                         */
-                        /************************************************/
-                        tcp_opt_len =  *(ptr_tcp_options + 1);
+                        tcp_opt_timestamp_found = 1;
+                    }
 
-                        if (TCP_OPTION_CODE_TIMESTAMP == tcp_opt_type)
-                        {
-                            ptr_ses_property->app_specific_data.u.app_desc.enables |= TI_HIL_TDOX_SKIP_TIMESTAMP;
-                        }
-
-                        if(tcp_opt_len != 0)
-                        {
-                            ptr_tcp_options += tcp_opt_len;
-                        }
-                        else
-                        {
-                            /* an illegal option length - don't accelerate this session. Probably the server will reset the connection */
-                            return -1;
-                        }
+                    if(tcp_opt_len != 0)
+                    {
+                        ptr_tcp_options += tcp_opt_len;
                     }
                     else
                     {
-                        /************************************************/
-                        /* Options EOL and NOP are without parameters   */
-                        /************************************************/
-                        ptr_tcp_options++;
+                        /* an illegal option length - don't accelerate this session */
+                        /* Probably the server will reset the connection */
+                        return -1;
                     }
                 }
+                else
+                {
+                    /************************************************/
+                    /* Options EOL and NOP are without parameters   */
+                    /************************************************/
+                    ptr_tcp_options++;
+                }
+             }
+             /********************************************************/
+           }
+           /************************************************/
+           /* Options pointer ponts to the end of data -   */
+           /* means NO data present in this packet.        */
+           /* This packet is a potential TURBO candidate.  */
+           /************************************************/
+           if ((ptr_data_tail - ptr_tcp_options) < 200)
+           {
+               ptr_ses_property->app_specific_data.u.app_desc.raw_app_info2 = ptr_tcphdr->ack_seq;
+               ptr_ses_property->app_specific_data.u.app_desc.enables |= TI_HIL_TDOX_ENABLED;
+               if (tcp_opt_timestamp_found)
+               {
+                   ptr_ses_property->app_specific_data.u.app_desc.enables |= TI_HIL_TDOX_SKIP_TIMESTAMP;
+               }
             }
+            /************************************************/
+           }
+           else
+           {
+                /**************************************************/
+                /* TCP with NO ACK flag set - do not accelerate   */
+                /**************************************************/
+                return -1;
+            }
+           
 
-            ptr_ses_property->app_specific_data.u.app_desc.raw_app_info2 = ptr_tcphdr->ack_seq;
-            ptr_ses_property->app_specific_data.u.app_desc.enables |= TI_HIL_TDOX_ENABLED;
-        }
-        else
-        {
-            /**************************************************/
-            /* TCP with NO ACK flag set - do not accelerate   */
-            /**************************************************/
-            return -1;
-        }
-    }
-    return 0;
-}
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_extract_l4
- **************************************************************************
- * DESCRIPTION   :
- *  extracts HIL relevant fields from the L4 header
- *
- * RETURNS       :
- *  0 for success
- **************************************************************************/
-inline static int ti_hil_extract_l4(struct ethhdr* ptr_ethhdr, struct iphdr* ptr_iphdr, struct ipv6hdr* ptr_ipv6hdr, struct tcphdr* ptr_tcphdr, struct iphdr* ptr_dsLiteIphdr, TI_PP_SESSION_PROPERTY* ptr_ses_property, Bool is_ingress, struct net_device* dev)
-{
-    Uint8 protocol = 0;
-    TI_PP_PACKET_DESC* ptr_pkt_desc;
-
-    ptr_pkt_desc = &ptr_ses_property->l3l4_packet;
-
-    if (ptr_ipv6hdr != NULL)
-    {
-        if((ptr_dsLiteIphdr == NULL) || ((ptr_dsLiteIphdr != NULL) && (is_ingress == True)))
-        {
-            ptr_pkt_desc->u.ipv6_desc.dst_port = ptr_tcphdr->dest;
-            ptr_pkt_desc->u.ipv6_desc.enables |= TI_PP_SESSION_IPV6_DST_PORT_VALID;
-            ptr_pkt_desc->u.ipv6_desc.src_port = ptr_tcphdr->source;
-            ptr_pkt_desc->u.ipv6_desc.enables |= TI_PP_SESSION_IPV6_SRC_PORT_VALID;
-        }
-
-        if (ptr_dsLiteIphdr != NULL)
-        {
-            protocol = ptr_dsLiteIphdr->protocol;
-        }
-        else
-        {
-            protocol = ptr_ipv6hdr->nexthdr;
-        }
-    }
-    else if (ptr_iphdr != NULL)
-    {
-        ptr_pkt_desc->u.ipv4_desc.dst_port = ptr_tcphdr->dest;
-        ptr_pkt_desc->u.ipv4_desc.enables |= TI_PP_SESSION_IPV4_DST_PORT_VALID;
-        ptr_pkt_desc->u.ipv4_desc.src_port = ptr_tcphdr->source;
-        ptr_pkt_desc->u.ipv4_desc.enables |= TI_PP_SESSION_IPV4_SRC_PORT_VALID;
-
-        protocol = ptr_iphdr->protocol;
-    }
-
-    if ((protocol == IPPROTO_TCP) && !is_ingress)
-    {
-        if( ti_hil_TurboDox_Check_And_Enable(ptr_tcphdr, ptr_ses_property, dev) < 0)
-        {
-            return -1;
-        }
-    }
-
+     }
     return 0;
 }
 
@@ -1759,27 +733,41 @@ inline static int ti_hil_extract_l4(struct ethhdr* ptr_ethhdr, struct iphdr* ptr
  *  0   -   Success
  *  <0  -   Error
  **************************************************************************/
-static int ti_hil_extract_packet_desc(char* ptr_data, struct net_device* dev, TI_PP_SESSION_PROPERTY* ptr_ses_property, Bool is_ingress, char* is_ingress_tunnel)
+static int ti_hil_extract_packet_desc
+(
+    char*                   ptr_data,
+    struct net_device*      dev,
+    TI_PP_SESSION_PROPERTY* ptr_ses_property,
+    Bool is_ingress
+)
 {
     struct ethhdr*      ptr_ethhdr = NULL;
-    struct pppoe_hdr*	ptr_pppoehdr = NULL;
+    struct vlan_hdr*    ptr_vlanheader = NULL;
+    struct pppoe_hdr*   ptr_ppp_header = NULL;
     struct iphdr*       ptr_iphdr = NULL;
     struct iphdr*       ptr_dsLiteIphdr = NULL;
     struct tcphdr*      ptr_tcphdr = NULL;
     TI_PP_PACKET_DESC*  ptr_pkt_desc;
-    TI_PP_PID           pid;
-    Bool                foundGre = False;
+    unsigned short      protocol_type;
 
     /* IPv6 params */
-    struct ipv6hdr*     ptr_ipv6hdr = NULL;
-    Uint8               ipv6HeaderLen;
-    Uint8               nexthdr;
-    
+    struct ipv6hdr* ptr_ipv6hdr = NULL;
+    struct ipv6_opt_hdr* hdr = NULL;
+    unsigned char offset = sizeof(struct ipv6hdr);
+    unsigned char nexthdr;
+    unsigned int nextOffset;
+    unsigned int hdrlen;
+    /* raw l2 header */
+    char *ptr_l2prehdr = NULL;
+    unsigned ptr_l2prehdrlen = 0;
+	int check_for_tdox = 0;
 
     /* Check if the device is a PID or not? */
     if (dev->pid_handle != -1)
     {
-        /* Valid PID Handle: Packet has been received at the lowest level; at this point in time we can extract all the L2/L3/L4 information from the packet */
+        /* Valid PID Handle: Packet has been received at the lowest level; at
+         * this point  in time we can extract all the L2/L3/L4 information from
+         * the packet. */
 
         if( !ptr_data )
         {
@@ -1787,117 +775,433 @@ static int ti_hil_extract_packet_desc(char* ptr_data, struct net_device* dev, TI
             return -1;
         }
 
-        if (ti_hil_get_layers_pointers(ptr_data, &ptr_ethhdr, &ptr_pppoehdr, &ptr_iphdr, &ptr_ipv6hdr, ptr_ses_property) != 0)
-        {
-            return -1;
-        }
 
+		if (!is_ingress && dev->pid_handle != PP_WLAN_PID_BASE) {
+		   TI_PP_PID   pid;
+		   ti_ppm_get_pid_info(dev->pid_handle, &pid);
+		   if (pid.type == TI_PP_PID_TYPE_DOCSIS)
+		      check_for_tdox = 1;
+		}
 
-        ti_ppm_get_pid_info(dev->pid_handle, &pid);
-   
-        /* Check for GRE - in such case we need to extract the encapsulated packet fields */
-        if (is_ingress)
+#ifdef CONFIG_WLANNI_TX_ACCELERATION
+		 if (   dev->pid_handle == PP_WLAN_PID_BASE
+			 && !is_ingress
+			 && (ptr_ses_property->app_specific_data.u.app_desc.enables & TI_PP_SESSION_APP_RAW_INFO1_VALID)
+			 && wlanni_pktinfo_get_local(ptr_ses_property->app_specific_data.u.app_desc.u.raw_app_info1) == 0) 
+		 {
+			 ptr_vlanheader = NULL;
+			 ptr_l2prehdr = (char *)ptr_data;
+			 ptr_l2prehdrlen = wlanni_pktinfo_get_l2hlen(ptr_ses_property->app_specific_data.u.app_desc.u.raw_app_info1);
+			 ptr_data += ptr_l2prehdrlen; /* skip magie/k2usb headers */
+			 ptr_ethhdr = (struct ethhdr *)ptr_data;
+			 ptr_l2prehdrlen += sizeof(struct ethhdr); /* include eth header */
+			 ptr_data = ptr_data + sizeof(struct ethhdr);
+			 protocol_type = ptr_ethhdr->h_proto;
+		 }
+		 else
+#endif
+		 {
+			/* Get the pointer to the Ethernet header */
+			ptr_ethhdr = (struct ethhdr *)ptr_data;
+
+			/* Skip the Ethernet header. */
+			ptr_data = ptr_data + sizeof(struct ethhdr);
+
+			/* Get the protocol type. */
+			protocol_type = ptr_ethhdr->h_proto;
+
+			/* Check the protocol field. If the protocol is VLAN or not?  */
+			if (protocol_type == __constant_htons(ETH_P_8021Q))
+			{
+				/* Get the VLAN header. */
+				ptr_vlanheader = (struct vlan_hdr *)ptr_data;
+
+				/* The new protocol is encapsulated into the VLAN header. */
+				protocol_type = ptr_vlanheader->h_vlan_encapsulated_proto;
+				
+				ptr_ses_property->l2_packet.u.eth_desc.enables  |= TI_PP_SESSION_L2_VLAN_VALID;
+				ptr_ses_property->l2_packet.u.eth_desc.vlan_tag  = ptr_vlanheader->h_vlan_TCI;
+				/* Skip the 4 bytes VLAN header. We have already accounted for the Ethernet header. */
+				ptr_data = ptr_data + sizeof(struct vlan_hdr);
+			}
+			else
+			{
+				ptr_ses_property->l2_packet.u.eth_desc.vlan_tag  = 0;
+			}
+		}
+
+        /* We have skipped the layer2 information; so try and get the layer3 information. */
+        switch (protocol_type)
         {
-            if (ptr_ipv6hdr != NULL)
+            case __constant_htons(ETH_P_IP):
             {
-                if (ti_hil_scan_ipv6(ptr_ipv6hdr, &ipv6HeaderLen, &nexthdr) != 0)
-                {
-                    return -1;
-                }
-                if (nexthdr == IPPROTO_GRE)
-                {
-                    foundGre = True;
-                    ptr_data = (Uint8*)ptr_ipv6hdr + ipv6HeaderLen;         /* Go to GRE header */
-                }
+                /* Get the pointer to the IPv4 Header. */
+                ptr_iphdr = (struct iphdr *)ptr_data;
+                break;
             }
-            else if (ptr_iphdr != NULL)
+            case __constant_htons(ETH_P_IPV6):
             {
-                if (ptr_iphdr->protocol == IPPROTO_GRE)
-                {
-                    foundGre = True;
-                    ptr_data = (Uint8*)ptr_iphdr + (ptr_iphdr->ihl * 4);    /* Go to GRE header */
-                }
+                /* Get the pointer to the IPv6 Header. */
+                ptr_ipv6hdr = (struct ipv6hdr *)ptr_data;
+                break;
             }
-            if (foundGre)
+            case __constant_htons(ETH_P_PPP_SES):
             {
-                if (*(Uint32*)ptr_data != ETH_P_TEB)  /* 0x6558 - Transparent Ethernet Bridging */
-                {
-                    /* unsupported GRE */
-                    return -1;
-                }
+                /* Get the pointer to the PPPoE Header. */
+                ptr_ppp_header = (struct pppoe_hdr *)ptr_data;
 
-		         ptr_ses_property->l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_GRE_VALID;
-				 *is_ingress_tunnel |= TI_PP_INGRESS_L2_GRE_VALID;
+                /* PPP Packet: Skip the PPP header. */
+                ptr_data = ptr_data + sizeof(struct pppoe_hdr);
 
-                ptr_data += 4; /* Skip GRE header */
-                if (ti_hil_get_layers_pointers(ptr_data, &ptr_ethhdr, &ptr_pppoehdr, &ptr_iphdr, &ptr_ipv6hdr, ptr_ses_property) != 0)
+                /* Get the PPP Protocol Information*/
+                protocol_type = *((unsigned short *)ptr_data);
+                if (protocol_type == __constant_htons(PPP_IP))
                 {
-                    return -1;
+                    /* IP Packet. */
+                    ptr_iphdr = (struct iphdr *)(ptr_data + 2);
                 }
+                else if (protocol_type == __constant_htons(PPP_IPV6))
+                {
+                    ptr_ipv6hdr = (struct ipv6hdr *)(ptr_data + 2);
+                }
+                else
+                {
+                    ptr_ppp_header = 0;
+                }
+                break;
+            }
+            default:
+            {
+                /* This is a default condition to handle any packet type which is not
+                 * understood. These packets are currently not accelerated by the PP. Example
+                 * ARP Packets etc. */
+                return -1;
             }
         }
 
-        /* At this stage all the headers have been located and are pointing at the correct locations. Time to start populating the Packet Properties */
-
-        /* Extract Layer2 information */
-        if (ti_hil_extract_l2(ptr_ethhdr, ptr_ses_property) != 0)
-        {
-            return -1;
-        }
-
-        if (ptr_pppoehdr != NULL)
-        {
-        	ptr_ses_property->l2_packet.u.eth_desc.pppoe_sid = __constant_ntohs(ptr_pppoehdr->sid);
-        }
-        else
-        {
-			/* No session Id */
-        	ptr_ses_property->l2_packet.u.eth_desc.pppoe_sid = TI_PP_SESSION_PPPOE_INVALID;
-        }
-
-        /* Extract Layer3 information */
-        ptr_pkt_desc = &ptr_ses_property->l3l4_packet;
-
+        /* Step4: Extract the Layer 4 information only if the packet was an IP Packet. */
         if (ptr_iphdr != NULL)
         {
-            if (ti_hil_extract_ipv4(ptr_ethhdr, ptr_iphdr, &ptr_tcphdr, ptr_ses_property, is_ingress, pid.type, is_ingress_tunnel) != 0)
+            /* Currently we support only TCP & UDP. For both these protocols the PORT
+             * information lies at the same location. */
+            if ((ptr_iphdr->protocol == IPPROTO_TCP) || (ptr_iphdr->protocol == IPPROTO_UDP))
             {
-                return -1;
-            }
-        }
-        else if (ptr_ipv6hdr != NULL)
+                /* In case of IP Fragmentation - the first fragment has an offset of zero
+                If this is the first fragment - the TCP/UDP header exists.
+                The flags field uses one bit as the "more fragments" bit.
+                This bit is turned on for each fragment comprising a datagram except the final fragment.
+                frag_off field includes 3 bit flags and bit fragmant offset - Check if frag offset fiels set to zero
+				this packet can be excelrated. Note that fragment offset field is 13 bits wide and we must mask the rest of the bits */
+                if ( ( ptr_iphdr->frag_off & ( IP_OFFSET | IP_MF ) ) == 0 )
+                {
+                    ptr_tcphdr = (struct tcphdr *)((char *)ptr_iphdr + ptr_iphdr->ihl*4);
+                }
+                else
+                {
+                    return -1;
+                }
+           }
+       }
+
+        /* Step4: Extract the Layer 4 information only if the packet was an IPv6 Packet. */
+        if (ptr_ipv6hdr != NULL)
         {
-            if (ti_hil_extract_ipv6(ptr_ethhdr, ptr_ipv6hdr, &ptr_tcphdr, &ptr_dsLiteIphdr, ptr_ses_property, is_ingress, &ipv6HeaderLen, &nexthdr,pid.type, is_ingress_tunnel) != 0)
+            nexthdr = ptr_ipv6hdr->nexthdr;
+
+            /* Currently we support only TCP & UDP. For both these protocols the PORT
+             * information lies at the same location. */
+
+            /* Iterate through well-known extenstion headers till we reach the TCP/UDP header */
+            while ((nexthdr != IPPROTO_TCP) && (nexthdr != IPPROTO_UDP) && (nexthdr != IPPROTO_IPIP))
             {
-                return -1;
+                /* If this is the last next header */
+                if (nexthdr == NEXTHDR_NONE)
+                {
+                    return -1;
+                }
+
+                /* Encrypted header - cannot parse it, treat as uknown header */
+                if (nexthdr == NEXTHDR_ESP)
+                {
+                    return -1;
+                }
+
+                hdr = (struct ipv6_opt_hdr*)((unsigned char *)ptr_ipv6hdr + offset);
+
+                /* Calculate the extension header length */
+                /* RFC 2460: Each extension header is an integer multiple of 8 octets long, in
+                   order to retain 8-octet alignment for subsequent headers.  Multi-
+                   octet fields within each extension header are aligned on their
+                   natural boundaries, i.e., fields of width n octets are placed at an
+                   integer multiple of n octets from the start of the header, for n = 1,
+                   2, 4, or 8.
+                */
+                if (nexthdr == NEXTHDR_FRAGMENT)
+                {
+                    hdrlen = 8;
+                }
+                else if (nexthdr == NEXTHDR_AUTH)
+                {
+                    hdrlen = (hdr->hdrlen + 2) << 2;
+                }
+                else
+                {
+                    hdrlen = ipv6_optlen(hdr);
+                }
+
+                nextOffset = (unsigned int)offset + hdrlen;
+
+                /* preventing a wrap - if the offset exceeds 255 bytes we exit the loop. */
+                if (nextOffset > 0xFF)
+                {
+                    return -1;
+                }
+                else
+                {
+                    offset = (unsigned char)nextOffset;
+                }
+
+                nexthdr = hdr->nexthdr;
             }
+            if (nexthdr == IPPROTO_IPIP)
+            {
+                ptr_dsLiteIphdr = (struct iphdr *)((unsigned char *)ptr_ipv6hdr + offset);
+                if (is_ingress == TRUE)
+                {
+                    /* DSLite DS */
+                    if ((ptr_dsLiteIphdr->protocol == IPPROTO_TCP) || (ptr_dsLiteIphdr->protocol == IPPROTO_UDP))
+                    {
+                        /* We take only non fragmented packets or first fragment since only these packets holds the layer 4 */
+                        if ( ( ptr_dsLiteIphdr->frag_off & IP_OFFSET ) == 0 )
+                        {
+                            ptr_tcphdr = (struct tcphdr *)((unsigned char *)ptr_dsLiteIphdr + ptr_dsLiteIphdr->ihl * 4);
+                        }
+                        else
+                        {
+                            return -1;
+                        }
+                    }
+                    else
+                    {
+                        /* Currently we support only TCP & UDP */
+                        return -1;
+                    }
+                    
+                }
+                else
+                {
+                    /* DSLite US - Layer 4 is neglected */
+                    ptr_tcphdr = (struct tcphdr *)((unsigned char *)ptr_dsLiteIphdr + ptr_dsLiteIphdr->ihl * 4);
+                }
+            }
+            else
+            {
+                ptr_tcphdr = (struct tcphdr *)((unsigned char *)ptr_ipv6hdr + offset);
+            }
+         }
+
+        /* At this stage all the headers have been located and are pointing at the correct
+         * locations. Time to start populating the Packet Properties.
+         *
+         * Step 1: Start with the Layer2 Header. */
+        ptr_pkt_desc = &ptr_ses_property->l2_packet;
+
+        /* Check did we have an Magpie header. */
+        if (ptr_l2prehdr != NULL)
+        {
+            ptr_pkt_desc->packet_type = TI_PP_L2_RAW_TYPE;
+            ptr_pkt_desc->u.eth_desc.enables = 0;
+            ptr_pkt_desc = &ptr_ses_property->l2_raw_packet;
+            ptr_pkt_desc->packet_type = TI_PP_L2_RAW_TYPE;
+            ptr_pkt_desc->u.l2raw_desc.enables = TI_PP_SESSION_L2_RAW_VALID;
+            memcpy(ptr_pkt_desc->u.l2raw_desc.tx_buff, ptr_l2prehdr, ptr_l2prehdrlen);
+            ptr_pkt_desc->u.l2raw_desc.tx_buff_len = ptr_l2prehdrlen;
+        }
+		/* Check did we have an Ethernet header. */
+        else if (ptr_ethhdr != NULL)
+        {
+            /* YES. Ethernet header was detected. Initialize the various fields. */
+            ptr_pkt_desc->packet_type = TI_PP_ETH_TYPE;
+
+            if (ptr_ppp_header)
+            { 
+                ptr_pkt_desc->u.eth_desc.ppp_session_id = ptr_ppp_header->sid;
+                ptr_pkt_desc->u.eth_desc.enables |= TI_PP_SESSION_L2_PPPOESID_VALID;
+            }
+            else
+            { 
+                ptr_pkt_desc->u.eth_desc.ppp_session_id = 0;
+            }
+
+            /* Populate the destination MAC address. */
+            memcpy(ptr_pkt_desc->u.eth_desc.dstmac, (void *)&ptr_ethhdr->h_dest, 6);
+            ptr_pkt_desc->u.eth_desc.enables  |= TI_PP_SESSION_L2_DSTMAC_VALID;
+
+            /* Populate the source MAC address. */
+            memcpy(ptr_pkt_desc->u.eth_desc.srcmac, (void *)&ptr_ethhdr->h_source, 6);
+            ptr_pkt_desc->u.eth_desc.enables  |= TI_PP_SESSION_L2_SRCMAC_VALID;
+
         }
         else
         {
-            /* No IPv4 or IPv6 header was present. Reset all the fields in the packet descriptor */
+            /* No Ethernet header was present. Reset all the fields in the packet descriptor */
             memset ((void *)ptr_pkt_desc, 0, sizeof(TI_PP_PACKET_DESC));
         }
 
-        /* Extract Layer4 information */
-        if (ptr_tcphdr != NULL)
+        /* Step 2: Start with the Layer3 header. */
+        ptr_pkt_desc = &ptr_ses_property->l3l4_packet;
+
+        /*  Check if an IPv4 header was detected or not? */
+        if (ptr_iphdr != NULL)
         {
-            if (ti_hil_extract_l4(ptr_ethhdr, ptr_iphdr, ptr_ipv6hdr, ptr_tcphdr, ptr_dsLiteIphdr, ptr_ses_property, is_ingress, dev) != 0)
+            /* Yes. IPv4 header was detected. Initialize the various fields. */
+            ptr_pkt_desc->packet_type = TI_PP_IPV4_TYPE;
+
+            /* Populate the Destination IP Address. */
+            ptr_pkt_desc->u.ipv4_desc.dst_ip = ptr_iphdr->daddr;
+            ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_DSTIP_VALID;
+
+            /* Populate the Source IP Address. */
+            ptr_pkt_desc->u.ipv4_desc.src_ip = ptr_iphdr->saddr;
+            ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_SRCIP_VALID;
+
+            /* Populate the TOS Byte */
+            ptr_pkt_desc->u.ipv4_desc.tos = ptr_iphdr->tos;
+            ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_TOS_VALID;
+
+            /* Populate the Protocol */
+            ptr_pkt_desc->u.ipv4_desc.protocol = ptr_iphdr->protocol;
+            ptr_pkt_desc->u.ipv4_desc.enables  |= TI_PP_SESSION_IPV4_PROTOCOL_VALID;
+
+            /* Step3: Check if a Layer4 header was detected or not? */
+            if (ptr_tcphdr != NULL)
             {
-                return -1;
+                /* YES. Layer4 header was present. Populate the Dst Port */
+                ptr_pkt_desc->u.ipv4_desc.dst_port = ptr_tcphdr->dest;
+                ptr_pkt_desc->u.ipv4_desc.enables |= TI_PP_SESSION_IPV4_DST_PORT_VALID;
+
+                /* Populate the Source Port. */
+                ptr_pkt_desc->u.ipv4_desc.src_port = ptr_tcphdr->source;
+                ptr_pkt_desc->u.ipv4_desc.enables |= TI_PP_SESSION_IPV4_SRC_PORT_VALID;
+				/* if this is TCP check if to enable Tdox */
+				if (ptr_iphdr->protocol == IPPROTO_TCP && check_for_tdox)
+                {
+                    char *  ptr_data_tail   = (char *)ptr_iphdr  + ptr_iphdr->tot_len;
+                    if(ti_hil_TurboDox_Check_And_Enable (ptr_tcphdr,ptr_data_tail ,ptr_ses_property) < 0)
+                    {
+                        return -1;
+                    }
+                }                
             }
+        }
+        /*  Check if an IPv6 header was detected or not? */
+        else if (ptr_ipv6hdr != NULL)
+        {
+            /* Yes. IPv6 header was detected. Initialize the various fields. */
+            ptr_pkt_desc->packet_type = TI_PP_IPV6_TYPE;
+            if (ptr_dsLiteIphdr != NULL)
+            {
+                if (is_ingress == TRUE)
+                {
+                    // We would like to have the dsLite_dst_ip only for the ingress, to be able to classify according to it
+                    ptr_pkt_desc->u.ipv6_desc.dsLite_dst_ip = ptr_dsLiteIphdr->daddr;
+                    ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_DSLITE_DSTIP_VALID;
+                }
+                else
+                {
+
+                    if (offset > TI_PP_IPV6_HEADER_RAW_SIZE_MAX)
+                    {
+                        offset = TI_PP_IPV6_HEADER_RAW_SIZE_MAX;
+                    }
+
+                    // We would like to have the whole IPv6 header only for US DsLite
+                    ptr_pkt_desc->u.ipv6_desc.ipv6HdrTotalSize = offset;
+                    memcpy(ptr_pkt_desc->u.ipv6_desc.ipv6HdrRaw, ptr_ipv6hdr, offset);
+                    ((struct ipv6hdr*)ptr_pkt_desc->u.ipv6_desc.ipv6HdrRaw)->payload_len = 0; // reset the payload length value as it is irrelevant for the session creation and the DsLite template
+                }
+            }
+
+            /* Populate the Destination IP Address. */
+            memcpy(ptr_pkt_desc->u.ipv6_desc.dst_ip,
+                   ptr_ipv6hdr->daddr.s6_addr32,
+                   sizeof(ptr_pkt_desc->u.ipv6_desc.dst_ip));
+            ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_DSTIP_VALID;
+
+            /* Populate the Source IP Address. */
+            memcpy(ptr_pkt_desc->u.ipv6_desc.src_ip,
+                   ptr_ipv6hdr->saddr.s6_addr32,
+                   sizeof(ptr_pkt_desc->u.ipv6_desc.src_ip));
+            ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_SRCIP_VALID;
+
+            /* Populate the Traffic Class Byte */
+            ptr_pkt_desc->u.ipv6_desc.traffic_class = IPV6TCLASS(ptr_ipv6hdr);
+            ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_TRCLASS_VALID;
+
+            /* Populate the Next Header */
+            ptr_pkt_desc->u.ipv6_desc.next_header = ptr_ipv6hdr->nexthdr;
+            ptr_pkt_desc->u.ipv6_desc.enables  |= TI_PP_SESSION_IPV6_NEXTHDR_VALID;
+
+            /* Step3: Check if a Layer4 header was detected or not? */
+            if (ptr_tcphdr != NULL)
+            {
+				//if not DsLite US
+                if((ptr_dsLiteIphdr == NULL) || ((ptr_dsLiteIphdr != NULL) && (is_ingress == TRUE)))
+                {
+                    /* YES. Layer4 header was present. Populate the Dst Port */
+                    ptr_pkt_desc->u.ipv6_desc.dst_port = ptr_tcphdr->dest;
+                    ptr_pkt_desc->u.ipv6_desc.enables |= TI_PP_SESSION_IPV6_DST_PORT_VALID;
+
+                    /* Populate the Source Port. */
+                    ptr_pkt_desc->u.ipv6_desc.src_port = ptr_tcphdr->source;
+                    ptr_pkt_desc->u.ipv6_desc.enables |= TI_PP_SESSION_IPV6_SRC_PORT_VALID; 
+                }
+
+
+                if (ptr_dsLiteIphdr != NULL)/* DSLite */
+                {
+                    if (ptr_dsLiteIphdr->protocol == IPPROTO_TCP && check_for_tdox)/* if this is TCP check if to enable Tdox */
+                    {
+                        char *ptr_data_tail = (char *)ptr_dsLiteIphdr + ptr_dsLiteIphdr->tot_len;
+                        if( ti_hil_TurboDox_Check_And_Enable (ptr_tcphdr, ptr_data_tail, ptr_ses_property)< 0)
+                        {
+                            return -1;
+                        }
+                    } 
+                }
+                else /* Ipv6 */
+                {
+                    if (ptr_ipv6hdr->nexthdr == IPPROTO_TCP && check_for_tdox)/* if this is TCP check if to enable Tdox */
+                    {
+                        char *ptr_data_tail = (char *)ptr_ipv6hdr + ptr_ipv6hdr->payload_len;
+                        if( ti_hil_TurboDox_Check_And_Enable (ptr_tcphdr, ptr_data_tail, ptr_ses_property)< 0)
+                        {
+                            return -1;
+                        }
+                    }  
+                }  
+            }
+        }
+        else
+        {
+            /* No IPv4 or IPv6 header was present. Reset all the fields in the packet descriptor. */
+            memset ((void *)ptr_pkt_desc, 0, sizeof(TI_PP_PACKET_DESC));
         }
     }
 
     /* Check if the device is a VPID handle or not? */
     if (dev->vpid_handle != -1)
     {
-        /* The only missing information not available at the PID layer is the VPID handle on which the packet was actually received/transmitted */
-        ptr_ses_property->vpid_handle = dev->vpid_handle;
+        /* The only missing information not available at the PID layer is the VPID handle
+         * on which the packet was actually received/transmitted. */
+		if (is_ingress || ptr_ses_property->vpid_handle <= 0)
+           ptr_ses_property->vpid_handle = dev->vpid_handle;
     }
 
     /* All the fields have been extracted. */
     return 0;
 }
+
 /**************************************************************************
  * FUNCTION NAME : ti_hil_ingress_hook
  **************************************************************************
@@ -1913,23 +1217,18 @@ static int ti_hil_extract_packet_desc(char* ptr_data, struct net_device* dev, TI
 int ti_hil_ingress_hook(struct sk_buff* skb)
 {
 
-    if (global_ti_hil_db.hil_disabled || (ti_pp_get_status() != ACTIVE))
-    {
+    if (global_ti_hil_db.hil_disabled)
         return 0;
-    }
 
     /* Extract all the fields from the packet and populate the Ingress Packet Descriptor. */
-    if (ti_hil_extract_packet_desc((char *)skb_mac_header(skb), skb->dev, &skb->pp_packet_info.ti_session.ingress, True, &(skb->pp_packet_info.ti_session.is_ingress_Tunnel)) < 0)
-    {
+    if (ti_hil_extract_packet_desc ((char *)skb_mac_header(skb), skb->dev, &skb->pp_packet_info.ti_session.ingress, TRUE) < 0)
         return 0;
-    }
 
     global_ti_hil_db.num_ingress_pkts++;
 
     /* Packet has passed through the Ingress Hooks. */
-    skb->pp_packet_info.flags |= TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED;
-    skb->pp_packet_info.ti_session.priority_orig =
-        skb->pp_packet_info.ti_session.priority = skb->ti_meta_info & 0x7;
+    skb->pp_packet_info.ti_pp_flags = skb->pp_packet_info.ti_pp_flags | TI_PPM_SESSION_INGRESS_RECORDED;
+    skb->pp_packet_info.ti_session.priority = skb->ti_meta_info & 0x7;
     skb->pp_packet_info.ti_session.cluster = 0;
 
     return 0;
@@ -2015,111 +1314,87 @@ static int ti_hil_session_routed (TI_PP_SESSION* ptr_session)
  **************************************************************************/
 static int ti_hil_session_intelligence (TI_PP_SESSION* ptr_session)
 {
+    TI_PP_SESSION_PROPERTY *ingress = &ptr_session->ingress;
+    TI_PP_SESSION_PROPERTY *egress;
+    u8 protocol;
+
     /* Acclerate only IPv4 or IPv6 traffic. */
-    if ((ptr_session->ingress.l3l4_packet.packet_type & (TI_PP_IPV4_TYPE | TI_PP_IPV6_TYPE)) == 0)
+    if ((ingress->l3l4_packet.packet_type & (TI_PP_IPV4_TYPE | TI_PP_IPV6_TYPE)) == 0)
         return 0;
 
     /* Dont accelerate MAC Broadcast Packets.
      *  - Check the Ingress Properties and ensure that the DST MAC Valid Bit is set.
      *  - Destination MAC Address is not a Broadcast */
-    if ((ptr_session->ingress.l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_DSTMAC_VALID) &&
-        (ptr_session->ingress.l2_packet.u.eth_desc.dstmac[0] == 0xFF))
+    if ((ingress->l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_DSTMAC_VALID) &&
+        (ingress->l2_packet.u.eth_desc.dstmac[0] == 0xFF))
         return 0;
 
-    /* Accelerate only TCP and UDP. */
-    /* IPv4 */
-    if ((ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv4_desc.protocol != IPPROTO_UDP) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv4_desc.protocol != IPPROTO_TCP) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv4_desc.protocol != IPPROTO_GRE) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv4_desc.protocol != IPPROTO_ESP) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv4_desc.protocol != IPPROTO_AH))
-        return 0;
+    /*
+     * Accelerate only:
+     *      ingress             egress
+     * a)   IPv4 TCP/UDP      IPv4 TCP/UDP
+     * b)   IPv4 TCP/UDP      IPv6 IPIP-TCP/UDP
+     * c)   IPv6 TCP/UDP      IPv6 TCP/UDP
+     * d)   IPv6 IPIP-TCP/UDP IPv4 TCP/UDP
+     * Do not accelerate: (6to4)
+     *   IPv4 IPv6-TCP/UDP IPv6 TCP/UDP         
+     */
+    egress = &ptr_session->egress[0];
 
-    /* IPv6 */
-    else if ((ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV6_TYPE) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv6_desc.next_header != IPPROTO_UDP) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv6_desc.next_header != IPPROTO_TCP) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv6_desc.next_header != IPPROTO_GRE) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv6_desc.next_header != IPPROTO_ESP) &&
-        (ptr_session->ingress.l3l4_packet.u.ipv6_desc.next_header != IPPROTO_AH)  &&
-        (ptr_session->ingress.l3l4_packet.u.ipv6_desc.next_header != IPPROTO_IPIP))
-        return 0;
-
-	// Tunnel support  - is_ingress_tunnel is used for Tunnels 
-	if (ptr_session->is_ingress_Tunnel)
-	{
-
-		Bool DSliteValid = False;
-
-		// check if we have DS Lite
-		if ((ptr_session->ingress.l3l4_packet.packet_type != ptr_session->egress[0].l3l4_packet.packet_type) && 
-			!(ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID) &&
-			!(ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_US_VALID)) // If ((in->packet_type != out->packet_type) && !gre)
-		{
-			// we have a DS-Lite packet
-			if ((ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE && ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE) ||
-			    (ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV6_TYPE && ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE))
-			{
-				DSliteValid = True;
-			 }
-			 }
-
-
-	    /* Dont Support IPSEC Termination - in this case we check GRE US -IPSEC,  IPSEC by Pass, DS lite on IPSEC*/
-	    if( (ptr_session->is_ingress_Tunnel & TI_PP_INGRESS_L2_IPSEC_VALID) &&
-	        !((ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_IPSEC_BP_VALID) || 
-	          (ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_US_VALID) ||
-			   DSliteValid || 
-			   ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID
-			  ))
-	    {
-			// if Ingress was IPSEC than Egress (Internal) should be IPSEC
-			if (ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE)
-			{	// verify inner protocol is IPSEC	
-				if ((ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol != IPPROTO_ESP) ||
-				    (ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol != IPPROTO_AH))
-				{
-		     return 0;
-	   }
-			 }
-			else if (ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
-			{
-				if ((ptr_session->egress[0].l3l4_packet.u.ipv6_desc.next_header != IPPROTO_ESP) ||
-					(ptr_session->egress[0].l3l4_packet.u.ipv6_desc.next_header != IPPROTO_AH))
-				{
-				   return 0;
-			 }
-		     }
-	    }		
-
-	    /* Accept GRE By Pass only in case there is  L4 (e.g. TCP / UDP) - all other types insdide IPSEC/ DS LITE would not accelarate */
-	    if ((ptr_session->is_ingress_Tunnel & TI_PP_INGRESS_L2_GRE_VALID) && 
-	        (ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_BP_VALID))
-	    {	// GRE by Pass should have L4 - otherwise illegal
-			if (ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE)
-			{	// check that we have L4 in GRE by Pass	
-				if (!((ptr_session->ingress.l3l4_packet.u.ipv4_desc.enables & TI_PP_SESSION_IPV4_SRC_PORT_VALID) &&
-				   (ptr_session->ingress.l3l4_packet.u.ipv4_desc.enables & TI_PP_SESSION_IPV4_DST_PORT_VALID)))
-				{
-					return 0;
-			 }
-			 }
-			else if (ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
-			{
-				if (!((ptr_session->ingress.l3l4_packet.u.ipv6_desc.enables & TI_PP_SESSION_IPV6_SRC_PORT_VALID) &&
-				   (ptr_session->ingress.l3l4_packet.u.ipv6_desc.enables & TI_PP_SESSION_IPV6_DST_PORT_VALID)))
-				{
-		     return 0;
-	   }
+    /* case a) and b) */
+    if (ingress->l3l4_packet.packet_type == TI_PP_IPV4_TYPE) {
+       protocol = ingress->l3l4_packet.u.ipv4_desc.protocol;
+       if (protocol == IPPROTO_UDP || protocol == IPPROTO_TCP || protocol == IPPROTO_ESP) {
+          /*
+           * a) IPv4 TCP/UDP => IPv4 TCP/UDP
+           */
+          if (egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE) {
+             if (egress->l3l4_packet.u.ipv4_desc.protocol == protocol)
+                return 1;
+             return 0;
+          }
+          /*
+           * b) IPv4 TCP/UDP => IPv6 IPIP
+           */
+          if (egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE) {
+             if (egress->l3l4_packet.u.ipv6_desc.next_header == IPPROTO_IPIP)
+                return 1;
+             return 0;
+          }
+       }
+       /* eg. IPv4 IPv6 => IPv6 TCP/UDP (6to4 packets from WAN) */
+       return 0;
     }
-		}
 
 
-	}
+    if (ingress->l3l4_packet.packet_type == TI_PP_IPV6_TYPE) {
+       protocol = ingress->l3l4_packet.u.ipv6_desc.next_header;
+       /*
+        * c) IPv6 TCP/UDP => IPv6 TCP/UDP
+        */
+       if (protocol == IPPROTO_UDP || protocol == IPPROTO_TCP || protocol == IPPROTO_ESP) {
+          if (egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE) {
+             if (egress->l3l4_packet.u.ipv6_desc.next_header == protocol)
+                return 1;
+          }
+          /* e.g. IPv6 TCP/UDP => IPv4 IPv6 (6to4 packets to WAN) */
+          return 0;
+       }
+       /*
+        * d) IPv6 IPIP => IPv4 TCP/UDP
+        */
+       if (protocol == IPPROTO_IPIP) {
+          if (egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE) {
+             protocol = egress->l3l4_packet.u.ipv4_desc.protocol;
+             if (protocol == IPPROTO_UDP || protocol == IPPROTO_TCP || protocol == IPPROTO_ESP)
+                return 1;
+          }
+       }
+       return 0;
+    }
 
-   /* Accelerate the session. */
-    return 1;
+    /* do not accelerate the session. */
+    return 0;
 }
 
 
@@ -2138,25 +1413,21 @@ int ti_hil_null_hook(struct sk_buff* skb, int null_vpid)
 {
     TI_PP_SESSION*      ptr_session;
     int                 session_handle;
-    struct net_device*    input_dev;
-    int isNew;
 
-    if (global_ti_hil_db.hil_disabled || (ti_pp_get_status() != ACTIVE))
-    {
+    if (global_ti_hil_db.hil_disabled)
         return 0;
-    }
 
     /* These checks have the following purpose:-
      *  a) If the Packet has not HIT the ingress hook there is no point in creating the session
      *     since the packet is locally generated and these sessions cannot be acclerated.
      *  b) The Host Intelligence layers have decided not to "acclerate" this session. */
-    if ((skb->pp_packet_info.flags & TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED) == 0)
+    if ((skb->pp_packet_info.ti_pp_flags & TI_PPM_SESSION_INGRESS_RECORDED) == 0)
     {
         global_ti_hil_db.num_other_pkts++;
         return 0;
     }
 
-    if  (skb->pp_packet_info.flags & TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS)
+    if  (skb->pp_packet_info.ti_pp_flags & TI_PPM_SESSION_BYPASS)
     {
         global_ti_hil_db.num_bypassed_pkts++;
         return 0;
@@ -2175,90 +1446,46 @@ int ti_hil_null_hook(struct sk_buff* skb, int null_vpid)
     ptr_session->ingress.app_specific_data.u.app_desc.enables = 0;
  /* ptr_session->ingress.app_specific_data.u.app_desc.u.raw_app_info1 = -1; */
 #endif
-    input_dev = dev_get_by_index(&init_net,skb->skb_iif);
-    if(input_dev == NULL)
-    {
-         return 0;
-    }
 
-    /* Extract all the fields from the packet and populate the Egress Packet Descriptor. */
-#if 0
-	/* 
-	 * AVMGRM:
+
+	/* AVM_GRM:
 	 * Egress not needed, because packet gets dropped anyway
 	 * However some information must be set, so a session can get created properly
 	 * With kspeedtest we don't have a mac_header, so simply copy ingress packet data
-	 */
-	if (ti_hil_extract_packet_desc ((char *)skb_mac_header(skb), input_dev, &ptr_session->egress[0], FALSE) < 0)
-    {
-        dev_put(input_dev);
+     *  
+	//  Extract all the fields from the packet and populate the Egress Packet Descriptor. 
+    if (ti_hil_extract_packet_desc ((char *)skb_mac_header(skb), skb->input_dev, &ptr_session->egress[0], FALSE) < 0)
         return 0;
-    }
-#endif
+
+	*/
 	ptr_session->egress[0].l3l4_packet = ptr_session->ingress.l3l4_packet;
-    ptr_session->egress[0].l2_packet = ptr_session->ingress.l2_packet;
+	ptr_session->egress[0].l2_packet = ptr_session->ingress.l2_packet;
 
 
     /* We can only proceed to the next step if all the information has been extracted. This implies
      * that the Egress Hook has hit the Egress Hook on both the PID and VPID. */
-    if (input_dev->pid_handle == -1)
-    {
-        dev_put(input_dev);
+    if (skb->input_dev->pid_handle == -1)
         return 0;
-    }
-    dev_put(input_dev);
+
     /* Override the VPID */
     ptr_session->egress[0].vpid_handle = null_vpid;
 
-    /* Check if the session is ROUTABLE or not? One way of doing this is to compare the L2 destination
-     * MAC Address at the Ingress and Egress and if they are not the same it is safe to assume that
-     * the session was routed. There are other system wide optimizations that could be done here. For
-     * example if the box is a layer2 bridge then this check is not required. Similarly if the box
-     * operates only in ROUTED mode then the value can always be set. The check here is the most fail
-     * proof as it handles conditions where both Bridging and Routing can coexist. */
-    if (ptr_session->ingress.l2_packet.packet_type & TI_PP_ETH_TYPE)
-    {
-        /* OK. Ingress had recorded Layer2 properties. Does the Egress have the same */
-        if (ptr_session->egress[0].l2_packet.packet_type & TI_PP_ETH_TYPE)
-        {
-            /* OK. Egress had also got recorded Layer2 properties. So compare the same. */
-            if (memcmp ((void *)&ptr_session->ingress.l2_packet.u.eth_desc.dstmac,
-                        (void *)&ptr_session->egress[0].l2_packet.u.eth_desc.dstmac, 6) != 0)
-            {
-                /* The destination MAC address are not the same; most definately a routed session. */
+    if  (skb->pp_packet_info.ti_pp_flags & TI_PPM_SESSION_ROUTED)
 	    ptr_session->is_routable_session = 1;
-            }
-            else
-            {
-                /* The destination MAC address are the same. This is bridged for sure. */
-                ptr_session->is_routable_session = 0;
-            }
-        }
-        else
-        {
-            /* No Egress information at layer2. We cannot take a decision now as all the information is not present.
-             * Setting the flag is not correct because the framing in the PDSP will not work. So default to bridged */
-            ptr_session->is_routable_session = 0;
-        }
-    }
 	else
-    {
-        /* No Ingress information at layer2. We cannot take a decision now as all the information is not present.
-         * Setting the flag is not correct because the framing in the PDSP will not work. So default to bridged */
-        ptr_session->is_routable_session = 0;
-    }
+	    ptr_session->is_routable_session = ti_hil_session_routed(ptr_session);
 
     /* Once all the fields have been extracted. Check if the session can be created or not? */
     if (ti_hil_session_intelligence (ptr_session) == 0)
         return 0;
 
     /* All sessions created here have a standard session timeout. */
-    ptr_session->session_timeout = ti_session_timeout_sec * 1000000;
-    ptr_session->priority_orig = ptr_session->priority = 0;
+    ptr_session->session_timeout = ti_session_timeout;
+    ptr_session->priority = 0;
     ptr_session->cluster  = 0;
 
     /* Create the session in the Packet Processor. */
-    session_handle = ti_ppm_create_session (ptr_session, (void*)skb, 0, 0, &isNew);
+    session_handle = ti_ppm_create_session (ptr_session, (void*)skb, 0);
     if (session_handle < 0)
     {
         /* Session Creation Failed. Increment the error counter. */
@@ -2279,7 +1506,7 @@ int ti_hil_null_hook(struct sk_buff* skb, int null_vpid)
 }
 
 
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+#ifdef CONFIG_GENERIC_CONNTRACK
 
 #define GEN_CT_FLAG	0x1000
 
@@ -2336,61 +1563,34 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 {
     TI_PP_SESSION*      ptr_session;
     int                 i;
-	int                 isNew = 0;
-
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+	int                 is_new = 0;
+#ifdef CONFIG_GENERIC_CONNTRACK
 	struct generic_ct *ct;
 #endif
 
-    /* Get the pointer to the session information block. */
-    ptr_session = &skb->pp_packet_info.ti_session;
-
-    if (TI_PPM_EGRESS_QUEUE_INVALID == skb->pp_packet_info.egress_queue)
-    {
-        /************************************************************************/
-        /*  Scale down the priority of the egress queue                         */
-        /************************************************************************/
-        if ((skb->dev->vpid_block.qos_clusters_count) && (0 == global_ti_hil_db.qos_disabled))
-        {
-            if (NULL != skb->dev->qos_select_hook)
-            {
-                skb->pp_packet_info.egress_queue = skb->dev->qos_select_hook(skb);
-            }
-        }
-        else 
-        {
-            ptr_session->cluster  = 0xFF;
-            ptr_session->priority = 0;
-        }
-        /************************************************************************/
-    }
-
-    /* Store original priority for prio-ack handling (so it can be restored later
-     * on if/when prio-ack turns out inappropriate) -- t.martitz@avm.de */
-    ptr_session->priority_orig = ptr_session->priority;
-
-    if (global_ti_hil_db.hil_disabled || (ti_pp_get_status() != ACTIVE))
-    {
+    if (global_ti_hil_db.hil_disabled)
         return 0;
-    }
 
     /* These checks have the following purpose:-
      *  a) If the Packet has not HIT the ingress hook there is no point in creating the session
      *     since the packet is locally generated and these sessions cannot be acclerated.
      *  b) The Host Intelligence layers have decided not to "acclerate" this session. */
-    if ((skb->pp_packet_info.flags & TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED) == 0)
+    if ((skb->pp_packet_info.ti_pp_flags & TI_PPM_SESSION_INGRESS_RECORDED) == 0)
     {
         global_ti_hil_db.num_other_pkts++;
         return 0;
     }
 
-    if  (skb->pp_packet_info.flags & TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS)
+    if  (skb->pp_packet_info.ti_pp_flags & TI_PPM_SESSION_BYPASS)
     {
         global_ti_hil_db.num_bypassed_pkts++;
         return 0;
     }
 
     global_ti_hil_db.num_egress_pkts++;
+
+    /* Get the pointer to the session information block. */
+    ptr_session = &skb->pp_packet_info.ti_session;
 
     /* There can be only one egress record at this stage. */
     ptr_session->num_egress = 1;
@@ -2407,60 +1607,19 @@ int ti_hil_egress_hook(struct sk_buff* skb)
  /* ptr_session->ingress.app_specific_data.u.app_desc.u.raw_app_info1 = -1; */
 #endif
 
-    if (vlan_tx_tag_present(skb)) {
-	   ptr_session->egress[0].l2_packet.u.eth_desc.enables |= TI_PP_SESSION_L2_VLAN_VALID;
-	   ptr_session->egress[0].l2_packet.u.eth_desc.vlan_tag  = vlan_tx_tag_get(skb);
-	}
-
     /* Extract all the fields from the packet and populate the Egress Packet Descriptor. */
-    if (ti_hil_extract_packet_desc ((char *)skb->data, skb->dev, &ptr_session->egress[0], False, &(ptr_session->is_ingress_Tunnel)) < 0)
-    {
+    if (ti_hil_extract_packet_desc ((char *)skb->data, skb->dev, &ptr_session->egress[0], FALSE) < 0)
         return 0;
-    }
 
     /* We can only proceed to the next step if all the information has been extracted. This implies
      * that the Egress Hook has hit the Egress Hook on both the PID and VPID. */
     if (skb->dev->pid_handle == -1)
         return 0;
 
-    /* Check if the session is ROUTABLE or not? One way of doing this is to compare the L2 destination
-     * MAC Address at the Ingress and Egress and if they are not the same it is safe to assume that
-     * the session was routed. There are other system wide optimizations that could be done here. For
-     * example if the box is a layer2 bridge then this check is not required. Similarly if the box
-     * operates only in ROUTED mode then the value can always be set. The check here is the most fail
-     * proof as it handles conditions where both Bridging and Routing can coexist. */
-    if (ptr_session->ingress.l2_packet.packet_type & TI_PP_ETH_TYPE)
-    {
-        /* OK. Ingress had recorded Layer2 properties. Does the Egress have the same */
-        if( (ptr_session->egress[0].l2_packet.packet_type & TI_PP_ETH_TYPE) && 
-            ( !(ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_BP_VALID)) )
-        {
-            /* OK. Egress had also got recorded Layer2 properties. So compare the same. */
-            if (memcmp ((void *)&ptr_session->ingress.l2_packet.u.eth_desc.dstmac,
-                        (void *)&ptr_session->egress[0].l2_packet.u.eth_desc.dstmac, 6) != 0)
-            {
-                /* The destination MAC address are not the same; most definately a routed session. */
+    if  (skb->pp_packet_info.ti_pp_flags & TI_PPM_SESSION_ROUTED)
 	    ptr_session->is_routable_session = 1;
-            }
-            else
-            {
-                /* The destination MAC address are the same. This is bridged for sure. */
-                ptr_session->is_routable_session = 0;
-            }
-        }
-        else
-        {
-            /* No Egress information at layer2. We cannot take a decision now as all the information is not present.
-             * Setting the flag is not correct because the framing in the PDSP will not work. So default to bridged */
-            ptr_session->is_routable_session = 0;
-        }
-    }
 	else
-    {
-        /* No Ingress information at layer2. We cannot take a decision now as all the information is not present.
-         * Setting the flag is not correct because the framing in the PDSP will not work. So default to bridged */
-        ptr_session->is_routable_session = 0;
-    }
+	    ptr_session->is_routable_session = ti_hil_session_routed(ptr_session);
 
     /* Once all the fields have been extracted. Check if the session can be created or not? */
     if (ti_hil_session_intelligence (ptr_session) == 0)
@@ -2471,232 +1630,225 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 	     (ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)) &&
         (ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol == IPPROTO_UDP))
 	{
-	   ptr_session->session_timeout = ti_udp_session_timeout_sec * 1000000;
+	   ptr_session->session_timeout = ti_udp_session_timeout;
 	}
     else
 	{
-	   ptr_session->session_timeout = ti_session_timeout_sec * 1000000;
+	   ptr_session->session_timeout = ti_session_timeout;
 	}
 
     /************************************************************/
     /*                  CRITICAL SECTION START                  */
     /************************************************************/
     {
-        Uint32          lockKey;
+        long unsigned int    lockKey;
         int             session_handle;
         int             tdox_ID = -1;
 
         PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 		
-    /* Populate the ack suppression - Tdox check and enable for DSLite */
-    if (IsTdoxCandidate(ptr_session))
+    /************************************************************************/
+    /*  Scale down the priority of the egress queue                         */
+    /************************************************************************/
+    if ((skb->dev->vpid_block.qos_clusters_count) && (0 == global_ti_hil_db.qos_disabled))
     {
-		TI_PP_VPID vpid;
+        if (NULL != skb->dev->qos_select_hook)
+        {
+            skb->dev->qos_select_hook(skb);
+        }
+        else
+        {
+            ptr_session->priority = 0;
+        }
+    }
+    else
+    {
+        ptr_session->cluster  = 0xFF;
+        ptr_session->priority = 0;
+    }
+    /************************************************************************/
+    /* Populate the ack suppression - Tdox check and enable for DSLite */
+    if (((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)         &&
+        (ptr_session->egress[0].l3l4_packet.u.ipv6_desc.next_header == IPPROTO_IPIP) &&
+        (ptr_session->ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE)            &&
+        (ptr_session->ingress.l3l4_packet.u.ipv4_desc.protocol == IPPROTO_TCP))      ||
+    /* Populate the ack suppression - Tdox check and enable for IPv6 */
+        ((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)         &&
+        (ptr_session->egress[0].l3l4_packet.u.ipv6_desc.next_header == IPPROTO_TCP)) ||
+    /* Populate the ack suppression - Tdox check and enable for IPv4 */
+    ((ptr_session->egress[0].l3l4_packet.packet_type == TI_PP_IPV4_TYPE) &&
+    (ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol == IPPROTO_TCP)))
+   {
 		TI_PP_PID   pid;
 
-		ti_ppm_get_vpid_info (ptr_session->egress[0].vpid_handle, &vpid);
-		ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid);
+		ti_ppm_get_pid_info(skb->dev->pid_handle, &pid);
 
         if (ptr_session->egress[0].app_specific_data.u.app_desc.enables & TI_HIL_TCP_SYN)
         {
             /* In case it's a SYN packet - do not open the session yet, but make it expedited in DOCSIS Upstream */
-#ifdef CONFIG_WLANNI_TX_ACCELERATION
-			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != vpid.parent_pid_handle)
-#else
-			if (TI_PP_PID_TYPE_DOCSIS == pid.type)
-#endif
+			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != skb->dev->pid_handle)
 			   skb->ti_meta_info |= DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY;
 			PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
             return 0;
         }
         else
 		{
-#ifdef CONFIG_WLANNI_TX_ACCELERATION
-			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != vpid.parent_pid_handle)
-#else
-			if (TI_PP_PID_TYPE_DOCSIS == pid.type)
-#endif
+			if (TI_PP_PID_TYPE_DOCSIS == pid.type && PP_WLAN_PID_BASE != skb->dev->pid_handle)
 			{
-                /************************************************************************/
-                /* DOCSIS Upstream flow case only.                                      */
-                /* The following code handles TURBO DOX feature case.                   */
-                /************************************************************************/
-                /* TDOX session receive also receive a priority boost, to implement
-                 * prio-ack. If the session turns out to be mostly-upstream then TDOX
-                 * (and prio-ack) will be deactivated for this session. See
-                 * ti_hil_pp_ppd_event_handler() -- t.martitz@avm.de */
+			  /************************************************************************/
+			  /* DOCSIS Upstream flow case only.                                      */
+			  /* The following code handles TURBO DOX feature case.                   */
+			  /************************************************************************/
 				if (-1 == (session_handle = ti_ppm_check_session(ptr_session)))
 				{
 					if (ptr_session->egress[0].app_specific_data.u.app_desc.enables & TI_HIL_TDOX_ENABLED)
 					{
-                        /* This is a first packet - make it expedited in DOCSIS Upstream in order to get response quickly */
-                        skb->ti_meta_info |= DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY;
+							/* This is a first packet - make it expedited in DOCSIS Upstream in order to get response quickly */
+							skb->ti_meta_info |= DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY;
 						tdox_ID = ti_hil_tdox_alloc_session();
 						ptr_session->egress[0].app_specific_data.u.app_desc.u.raw_app_info1_b3 = tdox_ID;
-                        ptr_session->priority = PRIOACK_PRIORITY; /* prio-ack */
+                        ptr_session->priority = 0;
 					}
 				}
 				else
 				{
-                    tdox_db_entry_t *tdox_Entry_p = ti_hil_tdox_get_session_entry(session_handle);
+					tdox_db_entry_t *     tdox_Entry_p
+						= ti_hil_tdox_get_session_entry(session_handle);
 
 					if (tdox_Entry_p)
 					{
                         skb->ti_meta_info |= DOCSIS_FW_PACKET_API_TCP_HIGH_PRIORITY;
-                        ptr_session->priority = PRIOACK_PRIORITY; /* prio-ack */
+                        ptr_session->priority = 0;
+
+						if (tdox_Entry_p->createTime)
+						{
+							int delta = ( (int)AVALANCHE_PERF_MON_COUNTER_L_GET() - tdox_Entry_p->createTime );
+
+							delta /= 100000;  // Scale down the delta to milliseconds
+
+							tdox_Entry_p->estimated_RTT_ms = delta;
+
+							if (((delta              < global_ti_hil_db.tdox_RTT_threshold_ms) ||
+								 (MAX_RTT_THRESHOLD == global_ti_hil_db.tdox_RTT_threshold_ms)) &&
+										(ptr_session->egress[0].app_specific_data.u.app_desc.enables & TI_HIL_TDOX_ENABLED))
+									{
+										tdox_Entry_p->createTime = 0;
+									}
+									else
+									{
+										ti_hil_tdox_free_session( session_handle, -1 );
+                                        ptr_session->egress[0].app_specific_data.u.app_desc.enables &= ~TI_HIL_TDOX_ENABLED;
+                                        ti_ppd_session_tdox_change( session_handle, ptr_session->egress[0].app_specific_data.u.app_desc.enables );
+									}
+						}
+
+                        /* In case any of the packets coming to the host does not match the criteria for TDOX - we unset TDOX and move to low priority queue */
+                       if (!(ptr_session->egress[0].app_specific_data.u.app_desc.enables & TI_HIL_TDOX_ENABLED))
+                       {
+                             ti_hil_tdox_free_session( session_handle, -1 );
+                             ptr_session->egress[0].app_specific_data.u.app_desc.enables &= ~TI_HIL_TDOX_ENABLED;
+                             ti_ppd_session_tdox_change( session_handle, ptr_session->egress[0].app_specific_data.u.app_desc.enables );
+                       }
 					}
 
 				}
 			  /************************************************************************/
 			}
-        }
-    }
+		}
+	}
 
-/*
- * We don't need any special priority handling for external switch
- * 2014-03-14 c.paeth@avm.de
- */
-#if defined(CONFIG_TI_PACKET_PROCESSOR_EXT_SWITCH) && 0
-       /************************************************************************/
-        /*  The following is an application specific code sample that need      */
-        /*  to be changed according to the external switch type and chosen      */
-        /*  priority maintenance technique.                                     */
-        /*  This case shows the sample of priority insertion using VLAN tagging */
-        /*                                                                      */
-        /*  Add VLAN tag with corresponding priority to the outgoing packet     */
-        /*  Note that priority appears in 0(high) to 3(low) values range        */
-        /************************************************************************/
-#if (CONFIG_MACH_PUMA6)
-        if (NULL != strstr(skb->dev->name, L2SW_NETDEV_DATA0))
-#else    
-        if (0 == strcmp(skb->dev->name, "eth0"))
-#endif
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR_EXT_SWITCH
+    /************************************************************************/
+    /*  The following is an application specific code sample that need      */
+    /*  to be changed according to the external switch type and chosen      */
+    /*  priority maintenance technique.                                     */
+    /*  This case shows the sample of priority insertion using VLAN tagging */
+    /*                                                                      */
+    /*  Add VLAN tag with corresponding priority to the outgoing packet     */
+    /*  Note that priority appears in 0(high) to 3(low) values range        */
+    /************************************************************************/
+
+    if (0 == strcmp(skb->dev->name, "eth0"))
+    {
+        if (ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_VLAN_VALID)
         {
-            if (ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_VLAN_VALID)
-            {
-                PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
+	            PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
-                /*  The double encapsulation of VLAN tag is NOT currently supported. */
-                return 0;
-            }
-
-            /* First, disable existing L2 header (assumes it was found earlier) */
-            ptr_session->egress[0].l2_packet.packet_type        = TI_PP_L2_RAW_TYPE;
-            ptr_session->egress[0].l2_packet.u.eth_desc.enables = 0;
-
-            /* Second, enable raw L2 header to be inserted */
-            ptr_session->egress[0].l2_raw_packet.packet_type    = TI_PP_L2_RAW_TYPE;
-            ptr_session->egress[0].l2_raw_packet.u.l2raw_desc.enables = TI_PP_SESSION_L2_RAW_VALID;
-
-            /* Third, build the L2 header that includes VLAN tag */
-            {
-                struct ethhdr*          ptr_ethhdr   = (struct ethhdr *)skb->data;
-                struct vlan_ethhdr *    ptr_l2header = (struct vlan_ethhdr *)&ptr_session->egress[0].l2_raw_packet.u.l2raw_desc.tx_buff[0];
-
-                memcpy( ptr_l2header->h_dest    ,ptr_ethhdr->h_dest,    ETH_ALEN );
-                memcpy( ptr_l2header->h_source  ,ptr_ethhdr->h_source,  ETH_ALEN );
-                ptr_l2header->h_vlan_proto = __constant_htons(ETH_P_8021Q);
-                /* Insert the VLAN ID 1 together with the priority that came from DOCSIS DS (ti_meta_info) */
-                ptr_l2header->h_vlan_TCI   = ( VLAN_PRIO_MASK & (((u16)(skb->ti_meta_info)) << VLAN_PRIO_SHIFT) ) | 0x01 ;
-
-                ptr_l2header->h_vlan_encapsulated_proto = ptr_ethhdr->h_proto;
-            }
-
-            /* Finally update the length of newly built L2 header */
-            ptr_session->egress[0].l2_raw_packet.u.l2raw_desc.tx_buff_len = VLAN_ETH_HLEN;
-        }
-        /************************************************************************/
-#else
-    #if (CONFIG_MACH_PUMA6)
-        if (skb->dev->vpid_handle != -1) {
-            TI_PP_VPID vpid;
-            ti_ppm_get_vpid_info(skb->dev->vpid_handle, &vpid);
-
-            /* Check if the seesion or the egress VPID has a VLAN, and if so, then update only the VLAN priority */
-            if ((ptr_session->egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_VLAN_VALID) || (vpid.type == TI_PP_VLAN))
-        {
-            ptr_session->egress[0].l2_packet.u.eth_desc.vlan_tag |=  VLAN_PRIO_MASK & (((u16)(skb->ti_meta_info)) << VLAN_PRIO_SHIFT);
-        }
-            
-        }
-    #endif
-#endif  // CONFIG_TI_PACKET_PROCESSOR_EXT_SWITCH
-
-        /* Create the session in the Packet Processor. */
-        {
-            unsigned char isVoice = false;
-#if 0
-            TI_PP_VPID  vpid;
-            TI_PP_PID   pid;
-
-            ti_ppm_get_vpid_info (ptr_session->ingress.vpid_handle, &vpid);
-            ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid);
-            if (pid.pid_handle >= PP_C55_PID_BASE && pid.pid_handle < PP_C55_PID_BASE + PP_C55_PID_COUNT)
-            {
-                isVoice = true;
-            }
-    		else
-            {
-                ti_ppm_get_vpid_info (ptr_session->egress[0].vpid_handle, &vpid);
-                ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid);
-                if (pid.pid_handle >= PP_C55_PID_BASE && pid.pid_handle < PP_C55_PID_BASE + PP_C55_PID_COUNT)
-                {
-                    isVoice = true;
-                }
-            }
-#endif
-
-            session_handle = ti_ppm_create_session(ptr_session, (void*)skb, 0, isVoice, &isNew);
-        }
-
-        if (global_ti_hil_db.tdoxDbg && isNew)
-        {
-            printk("TDOX-DBG CreateSession: jiffies=%ld, ses=%d, vpid=%d, protocol=%d, src=%d, dst=%d\n", jiffies, session_handle, ptr_session->egress[0].vpid_handle, ptr_session->egress[0].l3l4_packet.u.ipv4_desc.protocol, ptr_session->egress[0].l3l4_packet.u.ipv4_desc.src_port, ptr_session->egress[0].l3l4_packet.u.ipv4_desc.dst_port);
-        }
-
-        if (session_handle < 0)
-        {
-            if (tdox_ID != -1)
-            {
-                if (global_ti_hil_db.tdoxDbg)
-                {
-                    printk("TDOX-DBG TdoxFree (CreateSession failed): jiffies=%ld, tdox=%d\n", jiffies, tdox_ID);
-                }
-                ti_hil_tdox_free_session( -1, tdox_ID );
-            }
-
-            /* Session Creation Failed. Increment the error counter. */
-            global_ti_hil_db.num_error++;
-            PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-
+            /*  The double encapsulation of VLAN tag is NOT currently supported. */
             return 0;
         }
 
-#ifdef CONFIG_TI_HIL_DEBUG
-        if (0 == global_ti_hil_db.dbg_disabled)
+        /* First, disable existing L2 header (assumes it was found earlier) */
+        ptr_session->egress[0].l2_packet.packet_type        = TI_PP_L2_RAW_TYPE;
+        ptr_session->egress[0].l2_packet.u.eth_desc.enables = 0;
+        
+        /* Second, enable raw L2 header to be inserted */
+        ptr_session->egress[0].l2_raw_packet.packet_type    = TI_PP_L2_RAW_TYPE;
+        ptr_session->egress[0].l2_raw_packet.u.l2raw_desc.enables = TI_PP_SESSION_L2_RAW_VALID;
+        
+        /* Third, build the L2 header that includes VLAN tag */
         {
-            printk("\n ---- Session [%3d] has been created ----\n", session_handle);
-            ti_hil_intrusive_display_ipv4(&ptr_session->egress[0].l3l4_packet.u.ipv4_desc);
-            printk(" ----------------------------------------\n");
+            struct ethhdr*          ptr_ethhdr   = (struct ethhdr *)skb->data;
+            struct vlan_ethhdr *    ptr_l2header = (struct vlan_ethhdr *)&ptr_session->egress[0].l2_raw_packet.u.l2raw_desc.tx_buff[0];
+            
+            memcpy( ptr_l2header->h_dest    ,ptr_ethhdr->h_dest,    ETH_ALEN );
+            memcpy( ptr_l2header->h_source  ,ptr_ethhdr->h_source,  ETH_ALEN );
+            ptr_l2header->h_vlan_proto = __constant_htons(ETH_P_8021Q);
+            ptr_l2header->h_vlan_TCI   = (((unsigned short)(3 - (ptr_session->priority & 0x3))) << 13);
+            
+            ptr_l2header->h_vlan_encapsulated_proto = ptr_ethhdr->h_proto;
         }
-#endif
+        
+        /* Finally update the length of newly built L2 header */
+        ptr_session->egress[0].l2_raw_packet.u.l2raw_desc.tx_buff_len = VLAN_ETH_HLEN;
+    }
+    /************************************************************************/
+#endif // CONFIG_TI_PACKET_PROCESSOR_EXT_SWITCH
 
+	if (ti_ppm_check_session(ptr_session) < 0)
+	   is_new = 1;
+    else
+	   global_ti_hil_db.num_not_accelerated++;
+
+    /* Create the session in the Packet Processor. */
+    session_handle = ti_ppm_create_session (ptr_session, (void*)skb, 0);
+
+    if (session_handle < 0)
+    {
         if (tdox_ID != -1)
         {
-            if (global_ti_hil_db.tdoxDbg)
-            {
-                printk("TDOX-DBG AssociateTdox (Start): jiffies=%ld, ses=%d, tdox=%d\n", jiffies, session_handle, tdox_ID);
-            }
-            ti_hil_tdox_associate_session(tdox_ID, session_handle);
+            ti_hil_tdox_free_session( -1, tdox_ID );
         }
 
-    if (isNew && 0 == global_ti_hil_db.dbg_session_disabled) 
+        /* Session Creation Failed. Increment the error counter. */
+        global_ti_hil_db.num_error++;
+	    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
+
+        return 0;
+    }
+
+#ifdef CONFIG_TI_HIL_DEBUG
+	    if (0 == global_ti_hil_db.dbg_disabled)
+	    {
+	        printk("\n ---- Session [%3d] has been created ----\n", session_handle);
+	        ti_hil_intrusive_display_ipv4(&ptr_session->egress[0].l3l4_packet.u.ipv4_desc);
+	        printk(" ----------------------------------------\n");
+	    }
+#endif
+
+    if (tdox_ID != -1)
+    {
+        ti_hil_tdox_associate_session(tdox_ID, session_handle);
+    }
+
+    if (is_new && 0 == global_ti_hil_db.dbg_session_disabled) 
 	{
 	    printk(KERN_DEBUG "PP: session %d added:\n", session_handle);
         ti_hil_intrusive_display_session (session_handle);
 	}
 
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+#ifdef CONFIG_GENERIC_CONNTRACK
 
 #if HIL_DEBUG_GENERIC_CONNTRACK
 	printk(KERN_INFO "PP: add session %d (skb->generic_ct %p)\n",
@@ -2748,58 +1900,57 @@ int ti_hil_egress_hook(struct sk_buff* skb)
 #endif
 
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
-        /* Once the session has been created; check if the packet had passed through the
-         * connection tracking hooks and pass the session handle to that layer. */
-        if (skb->nfct != NULL)
+    /* Once the session has been created; check if the packet had passed through the
+     * connection tracking hooks and pass the session handle to that layer. */
+    if (skb->nfct != NULL)
+    {
+        /* Session has passed through the connection tracking hooks.
+         * Now get the connection tracking entry and set the hooks correctly. */
+        struct ip_conntrack* conntrack  = (struct ip_conntrack *)skb->nfct;
+        int*                 ct_session_handle;
+
+        /* Check the direction of the connection tracking entry. */
+        if (CTINFO2DIR(skb->nfctinfo) == IP_CT_DIR_REPLY)
+            ct_session_handle = &conntrack->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle;
+        else
+            ct_session_handle = &conntrack->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle;
+
+        /* Check if the current session handle is valid or not? */
+        if (!IS_TI_PP_SESSION_CT_INVALID(*ct_session_handle))
         {
-            /* Session has passed through the connection tracking hooks.
-             * Now get the connection tracking entry and set the hooks correctly. */
-
-            struct nf_conn* conntrack  = (struct nf_conn *)skb->nfct;
-            int*                 ct_session_handle;
-
-            /* Check the direction of the connection tracking entry. */
-            if (CTINFO2DIR(skb->nfctinfo) == IP_CT_DIR_REPLY)
-                ct_session_handle = &conntrack->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle;
-            else
-                ct_session_handle = &conntrack->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle;
-
-            /* Check if the current session handle is valid or not? */
-            if (!IS_TI_PP_SESSION_CT_INVALID(*ct_session_handle))
+            /* Handle was valid. Now we need to ensure that the current session handle matches the
+             * one we just created. */
+            if (*ct_session_handle != session_handle)
             {
-                /* Handle was valid. Now we need to ensure that the current session handle matches the
-                 * one we just created. */
-                if (*ct_session_handle != session_handle)
-                {
-                    /* The existing session handle does not match the one we had.
-                     *
-                     * This should typically not happen because the PPM has an inbuilt duplicate session
-                     * detection logic which will detect this and return the same session handle. (Example
-                     * of this is the TCP Control Packets will have the same session handle passed to them
-                     * at this stage so this code will never get executed)
-                     *
-                     * The fact that the control came here is that the PPM duplicate session detection logic
-                     * failed or because there was something in the packet different which the conntrack
-                     * did not care about. One of the known occurrences is the TOS Byte difference. Anyway
-                     * in this case we need to handle the condition gracefully. So currently we ignore the
-                     * new session handle and dont link it with the connection tracking entry.
-                     *
-                     * One more technique that can be used to solve this problem is to ignore the TOS byte in
-                     * the LUT configuration. */
-                    printk ("INFO --> Existing session %d new session %d.\n", *ct_session_handle, session_handle);
+                /* The existing session handle does not match the one we had.
+                 *
+                 * This should typically not happen because the PPM has an inbuilt duplicate session
+                 * detection logic which will detect this and return the same session handle. (Example
+                 * of this is the TCP Control Packets will have the same session handle passed to them
+                 * at this stage so this code will never get executed)
+                 *
+                 * The fact that the control came here is that the PPM duplicate session detection logic
+                 * failed or because there was something in the packet different which the conntrack
+                 * did not care about. One of the known occurrences is the TOS Byte difference. Anyway
+                 * in this case we need to handle the condition gracefully. So currently we ignore the
+                 * new session handle and dont link it with the connection tracking entry.
+                 *
+                 * One more technique that can be used to solve this problem is to ignore the TOS byte in
+                 * the LUT configuration. */
+                printk (KERN_INFO "INFO --> Existing session %d new session %d.\n", *ct_session_handle, session_handle);
 
-                    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
+                PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
-                    return 0;
-                }
+                return 0;
             }
-
-            /* Remember the new session handle */
-            *ct_session_handle = session_handle;
-
-            /* Map the session handle and connection tracking entry together. */
-            hil_session_ct_mapper[session_handle] = conntrack;
         }
+
+        /* Remember the new session handle */
+        *ct_session_handle = session_handle;
+
+        /* Map the session handle and connection tracking entry together. */
+        hil_session_ct_mapper[session_handle] = conntrack;
+    }
 #endif /* CONFIG_NETFILTER */
 
         PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
@@ -2809,11 +1960,6 @@ int ti_hil_egress_hook(struct sk_buff* skb)
     /************************************************************/
 
     return 0;
-}
-
-int ti_hil_set_mta_mac_address(unsigned char *mtaAddress)
-{
-    return ti_ppm_set_mta_mac_address(mtaAddress);
 }
 
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
@@ -2878,7 +2024,6 @@ int ti_hil_create_tunnel(char *tunnelHeader, unsigned char tunnelHeaderLen, unsi
     int tunnelConfig =
         (tunnelHeaderLen | (l2L3HeaderLen << 8) | (tunnelType << 16) | (udpMode << 24));
     char ipVersion;
-    int isNew;
 
     if (global_ti_hil_db.tunnelMode == 0)
     {
@@ -2955,22 +2100,16 @@ int ti_hil_create_tunnel(char *tunnelHeader, unsigned char tunnelHeaderLen, unsi
 
     /************************************************************************/
 
-    if(skb && cniDev)
-    {
-        skb->skb_iif = cniDev->ifindex;
-    }
-
-
+    skb->input_dev = cniDev;
     skb->dev = ethDev;
 
     skb->pp_packet_info.ti_match_llc_filter = NULL;
     skb->pp_packet_info.ti_match_inbound_ip_filter = NULL;
     skb->pp_packet_info.ti_match_outbound_ip_filter = NULL;
     skb->pp_packet_info.ti_match_qos_classifier = NULL;
-	skb->pp_packet_info.ti_match_dsg_filter = NULL;
 
     /* Create the WAN-->LAN tunnel in the Packet Processor. */
-    gTunnel1Handle = ti_ppm_create_session (ptr_session, (void*)skb, 1, 0, &isNew);
+    gTunnel1Handle = ti_ppm_create_session (ptr_session, (void*)skb, 1);
     if (gTunnel1Handle < 0)
     {
         printk("ti_hil_create_tunnel: ti_ppm_create_session failed\n");
@@ -3006,18 +2145,15 @@ int ti_hil_create_tunnel(char *tunnelHeader, unsigned char tunnelHeaderLen, unsi
     ptr_session->ingress.l2_packet.u.ipv4_desc.enables = TI_PP_SESSION_IPV4_SRC_PORT_VALID;
 
     /* Create the LAN-->WAN tunnel in the Packet Processor. */
-
-    skb->skb_iif = ethDev->ifindex;
-
+    skb->input_dev = ethDev;
     skb->dev = cniDev;
 
     skb->pp_packet_info.ti_match_llc_filter = NULL;
     skb->pp_packet_info.ti_match_inbound_ip_filter = NULL;
     skb->pp_packet_info.ti_match_outbound_ip_filter = NULL;
     skb->pp_packet_info.ti_match_qos_classifier = NULL;
-	skb->pp_packet_info.ti_match_dsg_filter = NULL;
 
-    gTunnel0Handle = ti_ppm_create_session (ptr_session, (void*)skb, 1, 0, &isNew);
+    gTunnel0Handle = ti_ppm_create_session (ptr_session, (void*)skb, 1);
     if (gTunnel0Handle < 0)
     {
         printk("ti_hil_create_tunnel: ti_ppm_create_session failed\n");
@@ -3074,7 +2210,7 @@ int ti_hil_delete_tunnel(void)
  **************************************************************************/
 static int ti_hil_device_handler(unsigned long event_id, void* ptr)
 {
-    struct net_device *dev = (struct net_device *)ptr;
+	struct net_device *dev = (struct net_device *)ptr;
 
     /* Dont do anything for Loopback devices; since the interface cannot participate
      * in the packet processor. */
@@ -3087,15 +2223,12 @@ static int ti_hil_device_handler(unsigned long event_id, void* ptr)
     }
 
     /* Processing is based on the Event. */
-    switch (event_id)
+	switch (event_id)
     {
         case NETDEV_UP:
         {
             /* Network device is going UP. */
             printk (KERN_INFO "PP: Device %s is going UP!\n", dev->name);
-
-		    if (dev->vpid_block.parent_pid_handle >= TI_PP_MAX_PID)
-			   break;
 
             /* VPID needs to be created only if either of the following conditions are met:-
              *  a) Device is connected to the bridge.
@@ -3108,7 +2241,8 @@ static int ti_hil_device_handler(unsigned long event_id, void* ptr)
 			    || strcmp(dev->name, "wlanni0") == 0)
             {
                 /* Check if the device had a valid VPID handle. */
-                if (dev->vpid_handle == -1) {
+                if (dev->vpid_handle == -1)
+                {
                     /* NO. The device needs to be created as a VPID in the packet processor. */
                     dev->vpid_handle = ti_ppm_create_vpid (&dev->vpid_block);
                     if (dev->vpid_handle < 0)
@@ -3228,15 +2362,12 @@ static int ti_hil_inet_handler(unsigned long event_id, void* ptr)
     }
 
     /* Processing is based on the Event. */
-    switch (event_id)
+	switch (event_id)
     {
         case NETDEV_UP:
         {
             /* Network device is going UP. */
             printk (KERN_INFO "PP: InetDevice %s is going UP!\n", dev->name);
-
-		    if (dev->vpid_block.parent_pid_handle >= TI_PP_MAX_PID)
-			   break;
 
             /* VPID needs to be created only if either of the following conditions are met:-
              *  a) Device is connected to the bridge.
@@ -3277,7 +2408,7 @@ static int ti_hil_inet_handler(unsigned long event_id, void* ptr)
             }
             break;
         }
-        case NETDEV_DOWN:
+	    case NETDEV_DOWN:
         {
             /* Network device is going DOWN. */
             printk (KERN_INFO "PP: InetDevice %s with VPID: %d is going DOWN!\n", dev->name, dev->vpid_handle);
@@ -3324,17 +2455,17 @@ static int ti_hil_inet_handler(unsigned long event_id, void* ptr)
  **************************************************************************/
 static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
 {
-    struct net_device*           dev,*input_dev;
+    struct net_device*           dev;
     struct net_bridge_fdb_entry* fdb;
-    struct sk_buff*              skb;
+    struct sk_buff*              skb = 0;
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
-    struct nf_conn*             conntrack;
+    struct ip_conntrack*         conntrack;
 #endif
 #ifdef CONFIG_IP_MULTICAST
     struct mfc_cache*            ptr_mfc_cache;
 #endif
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
-    struct xt_table*            t;
+    struct ipt_table*            t;
 #endif
 
     /* Process the events. */
@@ -3342,26 +2473,26 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
     {
         case TI_DOCSIS_FLTR_DISCARD_PKT:
         {
-            Uint32 lockKey;
+            long unsigned int lockKey;
 
             PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
             skb = (struct sk_buff*) ptr;
-            input_dev = dev_get_by_index(&init_net,skb->skb_iif);
-            if ((docsis_null_vpid_handle == -1) && (input_dev && input_dev->vpid_handle != -1))
+
+            if ((docsis_null_vpid_handle == -1) && (skb->input_dev->vpid_handle != -1))
             {
-                docsis_null_vpid_handle = ti_ppm_create_vpid(&input_dev->vpid_block);
+                docsis_null_vpid_handle = ti_ppm_create_vpid(&skb->input_dev->vpid_block);
 
                 if (docsis_null_vpid_handle < 0)
                 {
-                    printk (KERN_ERR "PP: Error: Unable to create Null VPID %d PID %d Device %s\n", docsis_null_vpid_handle, 9, input_dev->name);
+                    printk (KERN_ERR "PP: Error: Unable to create Null VPID %d PID %d Device %s\n", docsis_null_vpid_handle, 9, skb->input_dev->name);
                 }
                 else
                 {
 #ifdef CONFIG_TI_HIL_DEBUG
                     if (0 == global_ti_hil_db.dbg_disabled)
                     {
-                        printk (KERN_DEBUG "PP: Successfully created Null VPID %d PID %d Device %s\n",  docsis_null_vpid_handle, 9, input_dev->name);
+                        printk (KERN_DEBUG "PP: Successfully created Null VPID %d PID %d Device %s\n",  docsis_null_vpid_handle, 9, skb->input_dev->name);
                     }
 #endif /* CONFIG_TI_HIL_DEBUG */
 
@@ -3370,13 +2501,8 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
                 }
             }
 
-            if (!WARN(input_dev == NULL, "%s - %d: dev_get_by_index(&init_net,skb->skb_iif %d); returned NULL", 
-                     __func__, __LINE__, skb->skb_iif))
-            {
-            dev_put(input_dev);
-            }
-
             ti_hil_null_hook(skb, docsis_null_vpid_handle);
+
             PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
             break;
@@ -3397,29 +2523,12 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
         case TI_DOCSIS_CLASSIFY_ADD:
         case TI_DOCSIS_CLASSIFY_DEL:
         case TI_DOCSIS_CLASSIFY_CHG:
-        case TI_DOCSIS_MCAST_DEL:
+	    case TI_DOCSIS_MCAST_DEL:
         {
             ti_ppm_flush_sessions(-1);
             break;
         }
 
-        case TI_DOCSIS_SESSIONS_DEL:
-        {
-            Uint32 numSessions = ((Uint32*)ptr)[0];
-            Uint32 *sessList = &(((Uint32*)ptr)[1]);
-            Uint32 i;
-            for (i = 0; i < numSessions; i++)
-            {
-                ti_ppm_delete_session(sessList[i], NULL);
-
-                if (global_ti_hil_db.tdoxDbg)
-                {
-                    printk("TDOX-DBG DeleteSession: jiffies=%ld, ses=%d\n", jiffies, sessList[i]);
-                }
-            }
-            break;
-        }
-            
         case TI_DOCSIS_DSID_CHG:
         {
             /* Flush existing sessions in case of any change in DSID configuration */
@@ -3465,8 +2574,6 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
             ti_deregister_egress_hook_handler (dev);
             break;
         }
-        case TI_PP_ADD_VPID:
-            /* Event to add vpid, for example when GW add vlan to LSD */
         case TI_BRIDGE_PORT_FORWARD:
         {
             /* Event indicates that a port attached to the bridge has moved to the FORWARDING state.
@@ -3482,21 +2589,13 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
 
             if (dev->vpid_handle == -1)
             {
-			   if (0 == global_ti_hil_db.qos_disabled)
-			   {
-				  if (NULL != dev->qos_setup_hook)
-				  {
-#ifndef CONFIG_AVM_PP_QOS_SUPPORT
-					 if (NETDEV_PP_QOS_PROFILE_DEFAULT != dev->qos_virtual_scheme_idx)
-					 {
-						dev->qos_setup_hook( dev );
-					 }
-#else
-					 /* AVMGRM: Always call qos_setup_hook to set up HW QoS and shaping */
-					 dev->qos_setup_hook( dev );
-#endif
-				  }
-			   }
+                if (0 == global_ti_hil_db.qos_disabled)
+                {
+                    if (NULL != dev->qos_setup_hook)
+                    {
+                        dev->qos_setup_hook( dev );
+                    }
+                }
 
                 /* Create the VPID. */
                 dev->vpid_handle = ti_ppm_create_vpid (&dev->vpid_block);
@@ -3543,8 +2642,6 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
             }
             break;
         }
-        case TI_PP_REMOVE_VPID:
-            /* Event to remove vpid, for example when GW add vlan to LSD */
         case TI_BRIDGE_PORT_DISABLED:
         {
             /* Event indicates that a port attached to the bridge has been moved to the disabled state.
@@ -3575,20 +2672,38 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
                     ti_ppm_get_pid_info (dev->vpid_block.parent_pid_handle, &ptr_pid);
                     if (ptr_pid.type == TI_PP_PID_TYPE_ETHERNET)
                     {
+                        PAL_Cppi4QueueHnd qHandlePop;
+                        PAL_Cppi4QueueHnd qHandlePush;
+                        PAL_Cppi4BD *desc; 
                         Uint32 queueIndex;
-                        Uint32 divertCommand;
-                        Uint32 qmgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
-                        PAL_Handle handle = PAL_cppi4Init (NULL,(Ptr)PAL_CPPI41_QUEUE_MGR_PARTITION_SR);
+                        PAL_Handle handle = PAL_cppi4Init (NULL,NULL);
 
-                        for (queueIndex = 0; queueIndex < 1; queueIndex++)
+                        qHandlePush = PAL_cppi4QueueOpen(handle, (Cppi4Queue){RECYCLE_INFRA_RX_QMGR, RECYCLE_INFRA_RX_Q(0)});
+                        if (qHandlePush != NULL)
                         {
-                            divertCommand =  (PAL_CPPI41_RECYCLE_INFRA_INPUT_LOW_Q_NUM << 16);     // Setup destination Queue
-                            divertCommand += ptr_pid.tx_pri_q_map[queueIndex];  // Setup source Queue
-
-                            PAL_cppi4Control( handle, PAL_CPPI41_IOCTL_QUEUE_DIVERT, (Ptr)divertCommand, &qmgr );
+                            for (queueIndex = 0; queueIndex < ptr_pid.pri_mapping; queueIndex++)
+                            {
+                                qHandlePop = PAL_cppi4QueueOpen(handle, (Cppi4Queue){CPMAC_CPPI4x_TX_QMGR, ptr_pid.tx_pri_q_map[queueIndex]});
+                                if (qHandlePop != NULL)
+                                {
+                                    while (1)    
+                                    {
+                                        desc = PAL_cppi4QueuePop(qHandlePop);
+                                        if (desc)
+                                        {
+                                            PAL_cppi4QueuePush(qHandlePush, (Uint32 *)PAL_CPPI4_VIRT_2_PHYS(desc), 
+                                                               (CPMAC_CPPI4x_RX_EMB_BD_SIZE-24)/4, 0);
+                                        }
+                                        else
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    PAL_cppi4QueueClose(handle, qHandlePop);
+                                }
+                            }
+                            PAL_cppi4QueueClose(handle, qHandlePush);
                         }
-
-                        PAL_cppi4Exit(handle, NULL);
                     }
                 }
 
@@ -3614,7 +2729,7 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
             fdb = (struct net_bridge_fdb_entry *)ptr;
 
 #ifdef CONFIG_TI_HIL_DEBUG
-            if (0 == global_ti_hil_db.dbg_disabled && fdb->ti_pp_fdb_status == TI_PP_FDB_INACTIVE)
+            if (0 == global_ti_hil_db.dbg_disabled)
             {
                 /* Debug Message: To indicate how to access all the information? */
                 printk (KERN_DEBUG "PP: Intrusive -> Create Session MAC=0x%02x-0x%02x-0x%02x-0x%02x-0x%02x-0x%02x on %s VPID:%d\n",
@@ -3660,7 +2775,7 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
 
             /* In the intrusive mode profile these packets are not considered as candidates for acceleration.
              * So mark the packet BYPASS mode so that the egress hook is bypassed. */
-            skb->pp_packet_info.flags |= TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS;
+            skb->pp_packet_info.ti_pp_flags |= TI_PPM_SESSION_BYPASS;
             break;
         }
 
@@ -3695,7 +2810,7 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
              * mode. This will ensure that all packets matching the connection will also have the BYPASS mode
              * set. This can be used for performance optimizations as the Egress Hook and Session Intelligence
              * will be less burdened. */
-            conntrack = (struct nf_conn *)ptr;
+            conntrack = (struct ip_conntrack *)ptr;
 
 #ifdef CONFIG_TI_HIL_DEBUG
             if (0 == global_ti_hil_db.dbg_disabled)
@@ -3706,11 +2821,8 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
 
             /* Check if the conntrack was associated with an ALG? In our profile we dont want these sessions
              * to be accelerated so set the connection tracking entry to operate in BYPASS mode. */
-            if ((nfct_help(conntrack)) != NULL)
-            {
+            if (conntrack->helper != NULL)
                 conntrack->ti_pp_status_flag |= TI_PP_BYPASS;
-            }
-
             break;
         }
         case TI_CT_DEATH_BY_TIMEOUT:
@@ -3723,7 +2835,7 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
              * of cleaning it.
              * This event needs to be handled only if CONFIG_NETFILTER is enabled else this event can
              * be safetly ignored. */
-            conntrack = (struct nf_conn *)ptr;
+            conntrack = (struct ip_conntrack *)ptr;
 
 #ifdef CONFIG_TI_HIL_DEBUG
             if (0 == global_ti_hil_db.dbg_disabled)
@@ -3742,15 +2854,15 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
             else
             {
                 /* The flows are still being accelerated; so keep the connection tracking timer alive */
-                conntrack->timeout.expires = (ti_session_timeout_sec * HZ) + jiffies;
-                add_timer(&conntrack->timeout);
+        		conntrack->timeout.expires = ti_session_timeout + jiffies;
+		        add_timer(&conntrack->timeout);
             }
             break;
         }
         case TI_CT_NETFILTER_TABLE_UPDATE:
         {
             /* Get the netfilter table */
-            t = (struct xt_table *)ptr;
+            t = (struct ipt_table *)ptr;
 
 #ifdef CONFIG_TI_HIL_DEBUG
             if (0 == global_ti_hil_db.dbg_disabled)
@@ -3760,123 +2872,63 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
 #endif /* CONFIG_TI_HIL_DEBUG */
 
             /* Flush all sessions only for NAT... No need to do anything for Mangle and Firewall */
-            if (strcmp (t->name, "nat") == 0 || strcmp (t->name, "filter") == 0)
+            if (strcmp (t->name, "nat") == 0)
             {
                 if (ti_ppm_flush_sessions(-1) < 0 )
                 {
                     printk ("Error: Unable to flush all sessions\n");
                     return 0;
                 }
-                printk ("NAT Table update all sessions flushed\n");
+                printk (KERN_INFO "NAT Table update all sessions flushed\n");
             }
             break;
         }
 
-        case TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION:
-        {
-            __be32      src_ip;
-            __be32      dst_ip;
-            __be16      src_port;
-            __be16      dst_port;
-
-            conntrack = (struct nf_conn *)ptr;
-
-            src_ip      = conntrack->tuplehash[IP_CT_DIR_REPLY].tuple.src.u3.ip;
-            dst_ip      = conntrack->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u3.ip;
-            src_port    = conntrack->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all;
-            dst_port    = conntrack->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.all;
-
-            ti_ppm_delete_drop_sessions( &netfilter_null_vpid_handle, &docsis_null_vpid_handle, 
-                                         src_ip, dst_ip, src_port, dst_port );
-
-            break ;
-        }
-
-#endif /* CONFIG_NETFILTER */
-
-        /********************************************/
-        /*                                          */
-        /* This case falls through into the next    */
-        /*                                          */
-        case TI_IP_DISCARD_PKT_IPV4:
-        case TI_IP_DISCARD_PKT_IPV6:
-            if (((event_id == TI_IP_DISCARD_PKT_IPV4) && DROPPED_PACKETS_BITMAP_IS_SET(4)) ||
-                ((event_id == TI_IP_DISCARD_PKT_IPV6) && DROPPED_PACKETS_BITMAP_IS_SET(6)))
-            {
-                /* Hanlde event, fallthru */
-            }
-            else
-            {
-			    /* Appropriate bit is not set, discard event */
-                break;
-            }
-        /*                                          */
-        /* fallthrogh                               */
-        /*                                          */
-#ifdef CONFIG_NETFILTER
         case TI_CT_NETFILTER_DISCARD_PKT:
-#endif /* CONFIG_NETFILTER */
-        /*                                          */
-        /********************************************/
         {
-            Uint32 lockKey;
+            long unsigned int lockKey;
 
             PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
             skb = (struct sk_buff*) ptr;
-
-            if (!(skb->skb_iif))
-            {
+            
+			if (!(skb->input_dev))
+			{
                 PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-                break;
-            }
-            input_dev = dev_get_by_index(&init_net,skb->skb_iif);
-            if ((netfilter_null_vpid_handle == -1) && (input_dev && input_dev->vpid_handle != -1) && (ti_pp_get_status() != PPM_PSM))
+			    break;
+			}
+			
+            if ((netfilter_null_vpid_handle == -1) && (skb->input_dev->vpid_handle != -1))
             {
-                netfilter_null_vpid_handle = ti_ppm_create_vpid(&input_dev->vpid_block);
-
+                netfilter_null_vpid_handle = ti_ppm_create_vpid(&skb->input_dev->vpid_block);
+                
                 if (netfilter_null_vpid_handle < 0)
                 {
-                    printk (KERN_ERR "Error: Unable to create Null VPID %d Device %s\n", netfilter_null_vpid_handle, input_dev->name);
+                    printk ("Error: Unable to create Null VPID %d Device %s\n", netfilter_null_vpid_handle, skb->input_dev->name);
                 }
                 else
                 {
 #ifdef CONFIG_TI_HIL_DEBUG
                     if (0 == global_ti_hil_db.dbg_disabled)
                     {
-                        printk (KERN_DEBUG "Successfully created Null VPID %d Device %s\n",  netfilter_null_vpid_handle, input_dev->name);
+                        printk ("Successfully created Null VPID %d Device %s\n",  netfilter_null_vpid_handle, skb->input_dev->name);
                     }
 #endif /* CONFIG_TI_HIL_DEBUG */
-
+                    
                     ti_ppm_set_vpid_flags( netfilter_null_vpid_handle,
                         TI_PP_VPID_FLG_TX_DISBL | TI_PP_VPID_FLG_RX_DISBL );
                 }
             }
-
+            
             ti_hil_null_hook(skb, netfilter_null_vpid_handle);
-            if (!WARN(input_dev == NULL, "%s - %d: dev_get_by_index(&init_net,skb->skb_iif %d); returned NULL", 
-                     __func__, __LINE__, skb->skb_iif))
-            {
-                dev_put(input_dev);
-            }
+            
             PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
             break;
         }
 
+#endif /* CONFIG_NETFILTER */
 #ifdef CONFIG_IP_MULTICAST
-    case TI_MC_SESSION_DELETED:
-        {
-            
-            if(NULL == ptr)
-                {
-                printk ("FATAL Error: Multicast params is NULL\n");
-                break;
-                }
-            ptr_mfc_cache = (struct mfc_cache* )ptr;
-            hil_mfc_delete_session_by_mc_group(ptr_mfc_cache->mfc_mcastgrp);
-            break;
-        }
         case TI_MFC_ENTRY_CREATED:
         {
             /* Event indicates that a Multicast Forwarding Cache Entry has been created. This is typically
@@ -3885,28 +2937,14 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
              * The parameter passed to the event is the Multicast Forwarding Cache Entry.
              *
              * This event can be ignored if the System does not support Multicast Routing. */
+            TI_PP_SESSION    session;
             int              session_handle;
-            unsigned int     lockKey;
-            TI_PP_SESSION    *session = (TI_PP_SESSION *)kmalloc(sizeof(TI_PP_SESSION), GFP_KERNEL);
-
-            if (session == NULL)
-            {
-                printk(KERN_ERR "%s kmalloc failed\n",__FUNCTION__);
-                break;
-            }
-
-            if(NULL == ptr)
-            {
-                printk ("FATAL Error: Multicast params is NULL\n");
-                kfree(session);
-                break;
-            }
+            long unsigned int     lockKey;
 
             PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
             /* Get the MFC Cache Entry. */
-
-            ptr_mfc_cache =  ((struct pp_mr_param *)(ptr))->cache;
+            ptr_mfc_cache = (struct mfc_cache *)ptr;
 
 #ifdef CONFIG_TI_HIL_DEBUG
             if (0 == global_ti_hil_db.dbg_disabled)
@@ -3916,20 +2954,14 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
 #endif /* CONFIG_TI_HIL_DEBUG */
 
             /* Convert the MFC Cache to a session structure */
-            if (hil_mfc_to_session((struct pp_mr_param *)ptr, session) == 0)
+            if (hil_mfc_to_session(ptr_mfc_cache, &session) == 0)
             {
-                int isNew;
                 /* Conversion was successful; so lets try and create a session */
-
+				
                 // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! //
                 // !!!!!!!!!!!!! TBD: skb is not initialized here !!!!!!!!!!!!! //
-                // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! //
-                session_handle = ti_ppm_create_session(session, (void*)skb, 0, 0, &isNew);
-
-                if (global_ti_hil_db.tdoxDbg)
-                {
-                    printk("TDOX-DBG CreateSession: jiffies=%ld, ses=%d\n", jiffies, session_handle);
-                }
+                // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! //				
+                session_handle = ti_ppm_create_session(&session, (void*)skb, 0);
                 if (session_handle < 0)
                 {
                     printk (KERN_ERR "FATAL Error: Multicast session creation failed\n");
@@ -3946,9 +2978,8 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
                 /* Conversion was not successful. */
                 printk (KERN_ERR "Error: MFC to session conversion failed\n");
             }
-
+			
             PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-            kfree(session);
             break;
         }
         case TI_MFC_ENTRY_DELETED:
@@ -3959,12 +2990,12 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
              *
              * This event can be ignored if the System does not support Multicast Routing. */
             int session_handle;
-            Uint32 lockKey;
+            long unsigned int     lockKey;
 
             PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
             /* Get the MFC cache entry which needs to be deleted. */
-            ptr_mfc_cache = (struct mfc_cache* )ptr;
+            ptr_mfc_cache = (struct mfc_cache *)ptr;
 
 #ifdef CONFIG_TI_HIL_DEBUG
             if (0 == global_ti_hil_db.dbg_disabled)
@@ -3980,13 +3011,8 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
                 /* Timer has expired for a session; time to delete the session. */
                 if (ti_ppm_delete_session (session_handle, NULL) < 0)
                     printk (KERN_ERR "Error: Unable to delete session %d\n", session_handle);
-
-                if (global_ti_hil_db.tdoxDbg)
-                {
-                    printk(KERN_DEBUG "TDOX-DBG DeleteSession: jiffies=%ld, ses=%d\n", jiffies, session_handle);
-                }
             }
-
+			
             PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
             break;
         }
@@ -4010,7 +3036,7 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
              * MTU of the interface needs to be correctly handled to account for
              * the VLAN Header. */
             dev->vpid_block.type            = TI_PP_VLAN;
-            dev->vpid_block.vlan_identifier = (vlan_dev_info(dev))->vlan_id;
+            dev->vpid_block.vlan_identifier = VLAN_DEV_INFO(dev)->vlan_id;
             dev->vpid_block.egress_mtu      = dev->vpid_block.egress_mtu - VLAN_HLEN;
             break;
         }
@@ -4064,7 +3090,6 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
             break;
         }
 #endif /* CONFIG_PPPOE */
-
         default:
         {
             printk (KERN_ERR "Intrusive -> Does not handle event 0x%lx\n", event_id);
@@ -4127,7 +3152,7 @@ static int ti_hil_netsubsystem_event_handler(unsigned int module_id, unsigned lo
 static void ti_hil_pp_ppm_event_handler (int event, unsigned int param1, unsigned int param2)
 {
 	static unsigned long suppress_count = 0;
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+#ifdef CONFIG_GENERIC_CONNTRACK
 	struct generic_ct *ct;
 #endif
 
@@ -4136,34 +3161,12 @@ static void ti_hil_pp_ppm_event_handler (int event, unsigned int param1, unsigne
     {
         case TI_PPM_OUT_OF_MEMORY:
         {
-            printk(KERN_ERR "FATAL Error: PPM is OUT of memory\n");
+            printk (KERN_ERR "FATAL Error: PPM is OUT of memory\n");
             break;
         }
         case TI_PPM_INTERNAL_ERROR:
         {
-            printk(KERN_ERR "FATAL Error: PPM Internal Error\n");
-            break;
-        }
-        case TI_PPM_CREATE_PID_FAILED:
-        {
-            struct net_device *dev = (struct net_device *) param2;
-
-            printk(KERN_ERR "FATAL Error: PP Operation TI_PPM_CREATE_PID_FAILED, pid_handle=%d @ %s device\n", param1, param2 ? dev->name : "NULL");
-            break;
-        }
-        case TI_PPM_DELETE_PID_FAILED:
-        {
-            printk(KERN_ERR "FATAL Error: PP Operation TI_PPM_DELETE_PID_FAILED, pid_handle=%d\n", param1);
-            break;
-        }
-        case TI_PPM_CREATE_VPID_FAILED:
-        {
-            printk(KERN_ERR "FATAL Error: PP Operation TI_PPM_CREATE_VPID_FAILED, vpid_handle=%d\n", param1);
-            break;
-        }
-        case TI_PPM_DELETE_VPID_FAILED:
-        {
-            printk(KERN_ERR "FATAL Error: PP Operation TI_PPM_DELETE_VPID_FAILED, vpid_handle=%d\n", param1);
+            printk (KERN_ERR "FATAL Error: PPM Internal Error\n");
             break;
         }
         case TI_PPM_CREATE_SESSION_FAILED:
@@ -4177,7 +3180,7 @@ static void ti_hil_pp_ppm_event_handler (int event, unsigned int param1, unsigne
 				}
 				else
 				{
-					printk (KERN_ERR "Error: PP Operation TI_PPM_CREATE_SESSION_FAILED, session_handle=%d\n", param1);
+					printk (KERN_ERR "PP: create session failed\n");
 				}
 			}
 			else
@@ -4186,52 +3189,26 @@ static void ti_hil_pp_ppm_event_handler (int event, unsigned int param1, unsigne
 			}
             break;
 		}
+        case TI_PPM_CREATE_PID_FAILED:
+        case TI_PPM_DELETE_PID_FAILED:
+        case TI_PPM_CREATE_VPID_FAILED:
+        case TI_PPM_DELETE_VPID_FAILED:
         case TI_PPM_DELETE_SESSION_FAILED:
-        {
-            printk(KERN_ERR "Error: PP Operation TI_PPM_DELETE_SESSION_FAILED, session_handle=%d\n", param1);
-            break;
-        }
         case TI_PPM_MODIFY_SESSION_FAILED:
         {
-            printk (KERN_ERR "Error: PP Operation TI_PPM_MODIFY_SESSION_FAILED, session_handle=%d\n", param1);
+            printk (KERN_ERR "FATAL Error: PP Operation 0x%x Failed\n", event);
             break;
         }
         case TI_PPM_PID_CREATED:
-        {
-            struct net_device *dev = (struct net_device *) param2;
-
-            if (0 == global_ti_hil_db.qos_disabled)
-            {
-                if ((NULL != dev) && (NULL != dev->qos_setup_hook))
-                {
-                    dev->qos_setup_hook( dev );
-                }
-            }
-            printk ("PP Operation TI_PPM_PID_CREATED, pid_handle=%d @ %s device\n", param1, param2 ? dev->name : "NULL" );
-            break;
-        }
         case TI_PPM_PID_DELETED:
-        {
-            printk (KERN_ERR "PP Operation TI_PPM_PID_DELETED, pid_handle=%d\n", param1);
-            break;
-        }
         case TI_PPM_VPID_CREATED:
-        {
-            printk (KERN_ERR "PP Operation TI_PPM_VPID_CREATED, vpid_handle=%d\n", param1);
-            break;
-        }
         case TI_PPM_VPID_DELETED:
-        {
-            printk (KERN_ERR "PP Operation TI_PPM_VPID_DELETED, vpid_handle=%d\n", param1);
-            break;
-        }
         case TI_PPM_SESSION_MODIFIED:
         {
             break;
         }
         case TI_PPM_SESSION_CREATED:
         {
-			ti_hil_session_db_reset_entry(param1);			
 			if (suppress_count && net_ratelimit())
 			{
                printk (KERN_ERR "PP: create session ok, after %lu fail messages suppressed\n", suppress_count);
@@ -4240,7 +3217,7 @@ static void ti_hil_pp_ppm_event_handler (int event, unsigned int param1, unsigne
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
             if (ti_hil_start_session_notification_cb)
             {
-                if (((struct sk_buff*)param2)->pp_packet_info.session.egress[0].vpid_handle ==
+                if (((struct sk_buff*)param2)->pp_packet_info.ti_session.egress[0].vpid_handle ==
                     docsis_null_vpid_handle)
                 {
                     ti_hil_start_session_notification_cb(param1, TI_DOCSIS_PP_SESSION_TYPE_DISCARDING,
@@ -4273,111 +3250,28 @@ static void ti_hil_pp_ppm_event_handler (int event, unsigned int param1, unsigne
                     bucket--;
                 global_ti_hil_db.session_bucket[bucket]++;
             }
-
-#if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
-            {
-                struct sk_buff * skb = (struct sk_buff *)param2;
-
-                /* Once the session has been created; check if the packet had passed through the connection tracking hooks and pass the session handle to that layer */
-                if (skb->nfct != NULL)
-                {
-                    /* Session has passed through the connection tracking hooks. Now get the connection tracking entry and set the hooks correctly */
-                    struct nf_conn*     conntrack   = (struct nf_conn *)skb->nfct;
-                    Uint8               dir         = CTINFO2DIR(skb->nfctinfo);  // enum ip_conntrack_dir
-                    Uint16              ct_session  = conntrack->tuplehash[ dir ].ti_pp_session_handle;
-                    Uint16 new_session_handle;
-                    Uint16 prev_new_session_handle;
-		    Uint32 lockKey;
-
-                    /* Check if the current session handle is valid or not? */
-                    if (!IS_TI_PP_SESSION_CT_INVALID( ct_session ))
-                    {
-                        /* Handle was valid. Now we need to ensure that the current session handle matches the one we just created */
-                        if ( ct_session != (Uint16)param1 )
-                        {
-                            /* The existing session handle does not match the one we had.
-                             *
-                             * This should typically not happen because the PPM has an inbuilt duplicate session detection logic which will detect this and return the same session handle.
-                             * (Example * of this is the TCP Control Packets will have the same session handle passed to them at this stage so this code will never get executed)
-                             *
-                             * The fact that the control came here is that the PPM duplicate session detection logic failed or because there was something in the packet different which the conntrack
-                             * did not care about. One of the known occurrences is the TOS Byte difference. Anyway in this case we need to handle the condition gracefully.
-                             * So currently we ignore the new session handle and dont link it with the connection tracking entry.
-                             *
-                             * One more technique that can be used to solve this problem is to ignore the TOS byte in the LUT configuration */
-
-
-                            /*if the ti_pp_sessions_count is 0 then something went wrong. 
-                              it means that the connection tracking entry is mapped to a session
-                              but the refrence count which should reflect the number of sessions that this connection tracking entry is mapped to does not match*/
-                            if (conntrack->tuplehash[ dir ].ti_pp_sessions_count == 0)
-                                printk ("ERROR--> Existing session %d new session %d.\n", ct_session, param1);
-                        }
-                    }
-                    PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
-
-                    /*add the new_session_handle to the ct mapper list 
-                      the mapper's list is a bidirectional list containg sessions that belong to the same connection tracking entry */
-					  
-                    new_session_handle = (Uint16)param1;
-                    prev_new_session_handle = conntrack->tuplehash[ dir ].ti_pp_session_handle;
-
-                   
-                    hil_add_session_handle_to_ct_mapper_list (new_session_handle,prev_new_session_handle);
-
-                    /*update the session handle in the conntrack. the 4 upper bits represent the validity of the session- 
-                      0 means session is valid, any other value - session is not valid .
-                      the 12 lower bits represent the session number. the bit operation & guarantee .                        
-                      that the ti_pp_session_handle is saved as a valid session in the conntrack */
-                    conntrack->tuplehash[ dir ].ti_pp_session_handle = (new_session_handle & 0x0fff);  
-                    conntrack->tuplehash[ dir ].ti_pp_sessions_count++;  
-					 /* Map the session handle and connection tracking entry together */		
-                    hil_session_ct_mapper[ new_session_handle ].conntrack = conntrack;  
-                    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-                }
-            }
-#endif
-
             break;
         }
         case TI_PPM_SESSION_DELETED:
         {
 		    if (0 == global_ti_hil_db.dbg_session_disabled) 
 		    {
-			     printk(KERN_DEBUG "PP: session %d deleted (pkt %u)\n",
-								   param1,
-                                   ((TI_PP_SESSION_STATS*)param2)->packets_forwarded);
+			     printk(KERN_DEBUG "PP: session %d deleted\n", param1);
 			}
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
             if (ti_hil_delete_session_notification_cb)
             {
-				unsigned long long bytes_forworded = 0;
-
-				/* Bytes forwarded */
-				bytes_forworded = ((TI_PP_SESSION_STATS*)param2)->bytes_forwarded_hi;
-				bytes_forworded <<= 32;
-				bytes_forworded += ((TI_PP_SESSION_STATS*)param2)->bytes_forwarded_lo;
-
-                /* add the 4 bytes the PP is ignoring for each packet */
-                bytes_forworded += (4 * ((TI_PP_SESSION_STATS*)param2)->packets_forwarded);
-
-
-                ti_hil_delete_session_notification_cb(param1, ((TI_PP_SESSION_STATS*)param2)->packets_forwarded, bytes_forworded);
+                ti_hil_delete_session_notification_cb(param1, ((TI_PP_SESSION_STATS*)param2)->packets_forwarded);
             }
 #endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
            {
-                Uint32 lockKey;
+               long unsigned int lockKey;
 
-                PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
+               PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
-                if (global_ti_hil_db.tdoxDbg)
-                {
-                    printk(KERN_DEBUG "TDOX-DBG FreeTdox (DeleteSession): jiffies=%ld, ses=%d, tdox=%d\n", jiffies, param1, hilSessionDb[param1].tdoxHandle);
-				}
-                ti_hil_tdox_free_session(param1, -1);
-                ti_hil_session_db_reset_entry(param1);
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+               ti_hil_tdox_free_session(param1, -1);
+#ifdef CONFIG_GENERIC_CONNTRACK
 
 #if HIL_DEBUG_GENERIC_CONNTRACK
 	        printk(KERN_INFO "PP: del session %d (ct %p)\n",
@@ -4398,149 +3292,47 @@ static void ti_hil_pp_ppm_event_handler (int event, unsigned int param1, unsigne
 #endif
 
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
+            {
+            struct ip_conntrack* ct = hil_session_ct_mapper[param1];
+
+            /* Once the session has been removed; check if the session handle was present in the mapper
+             * this implies that the session handle and connection tracking entry were connected to
+             * each other. */
+            if (ct != NULL)
+            {
+                if (ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle == param1)
                 {
-
-                    struct nf_conn* ct = hil_session_ct_mapper[param1];
-
-                    /* Once the session has been removed; check if the session handle was present in the mapper
-                     * this implies that the session handle and connection tracking entry were connected to
-                     * each other. */
-                    if (ct != NULL)
+                    ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
+                    if (IS_TI_PP_SESSION_CT_INVALID(ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle))
                     {
-
-                        if (ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_session_handle == param1)
-                        {
-                            ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
-                            if (IS_TI_PP_SESSION_CT_INVALID(ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle))
-                            {
-                                ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
-                            }
-                        }
-
-                        if (ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle == param1)
-                        {
-                            ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
-                            if (IS_TI_PP_SESSION_CT_INVALID(ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle))
-                            {
-                                ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
-                            }
-                        }
-
-                        /* The mapper slot is free now! */
-                        hil_session_ct_mapper[param1] = NULL;
+                        ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
                     }
                 }
+
+                if (ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle == param1)
+                {
+                    ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
+                    if (IS_TI_PP_SESSION_CT_INVALID(ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle))
+                    {
+                        ct->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle = TI_PP_SESSION_CT_TCP_UPDATE;
+                    }
+                }
+
+                /* The mapper slot is free now! */
+                hil_session_ct_mapper[param1] = NULL;
+            }
+            }
 #endif /* CONFIG_NETFILTER */
                 PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-                break;
-            }
+            break;
         }
+    }
     }
 
     /* Work is done! */
     return;
 }
 
-#if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
-/**************************************************************************
- * FUNCTION NAME : hil_find_session_handle_in_ct_mapper_list
- **************************************************************************
- * DESCRIPTION   :
- * param - ct_session_handle - the session handle held in the connection tracking entry
- * session_handle - the session_handle needed to be searched
- * return- true if session_handle was found in the list , otherwise false
- **************************************************************************/
-static Bool hil_find_session_handle_in_ct_mapper_list (Uint16 ct_session_handle,Uint16 session_handle)
-{
-    Bool rc = false;
-	
-    if ((IS_TI_PP_SESSION_CT_INVALID(ct_session_handle)) || (IS_TI_PP_SESSION_CT_INVALID(session_handle)))
-    {
-        rc = false;
-    }
-    else if (ct_session_handle == session_handle)
-    {
-        rc = true;
-    }
-    else
-	{
-		Uint16 cur_session = ct_session_handle;
-    	while (hil_session_ct_mapper[cur_session].previous != ct_session_handle)
-    	{
-        	if (hil_session_ct_mapper[cur_session].previous == session_handle)
-            {
-            	rc = true;
-                break;
-            }	
-        	cur_session = hil_session_ct_mapper[cur_session].previous;
-        }
-    }
-    return rc;
-}
-
-/**************************************************************************
- * FUNCTION NAME : hil_add_session_handle_to_ct_mapper_list
- **************************************************************************
- * DESCRIPTION   : the function adds the session handle to the ct_mapper's list
- * param - new_session_handle - the new session handle to add to the ct_mapper's list
- * param - prev_new_session_handle - the last session handle that was inserted to the list
- * return - void
- **************************************************************************/
-
-static void  hil_add_session_handle_to_ct_mapper_list (Uint16 new_session_handle,Uint16 prev_new_session_handle)
-{
-    Uint16 post_new_session;
-    
-    if (IS_TI_PP_SESSION_CT_INVALID( prev_new_session_handle ))
-    {
-        prev_new_session_handle = new_session_handle;
-        post_new_session = new_session_handle;
-    }
-	else
-	{
-        post_new_session = hil_session_ct_mapper[prev_new_session_handle ].next;
-	}
-
-    /*update the ct_mapper*/
-    hil_session_ct_mapper[new_session_handle].next = post_new_session;
-    hil_session_ct_mapper[new_session_handle].previous = prev_new_session_handle;
-    hil_session_ct_mapper[post_new_session].previous = new_session_handle;
-    hil_session_ct_mapper[prev_new_session_handle].next = new_session_handle;
-}
-
-/**************************************************************************
- * FUNCTION NAME : hil_delete_session_handle_in_ct_mapper_list
- **************************************************************************
- * DESCRIPTION   : the function deletes the session handle from the ct_mapper's list
- * param - del_session_handle - the session handle to delete from the ct_mapper
- * dir - the connection tracking tuple's direction (could be either IP_CT_ORIGINAL/REPLY)
- * return - void
- **************************************************************************/
-static void hil_delete_session_handle_in_ct_mapper_list (Uint16 del_session_handle,enum ip_conntrack_dir dir)
-{
-    Uint16 next_session;
-    Uint16 previous_session;
-    
-    /*if the current ti_pp_session_handle of the conntrack points to session_handle then we need to change its value to a different session handle 
-      since the current session_handle will be removed from the list shortly*/
-    if(hil_session_ct_mapper[del_session_handle].conntrack->tuplehash[dir].ti_pp_session_handle == del_session_handle)
-           hil_session_ct_mapper[del_session_handle].conntrack->tuplehash[dir].ti_pp_session_handle = hil_session_ct_mapper[del_session_handle].next;
-
-    /*update the list */
-    next_session = hil_session_ct_mapper[del_session_handle].next;
-    previous_session = hil_session_ct_mapper[del_session_handle].previous;
-    hil_session_ct_mapper[next_session].previous = previous_session;
-    hil_session_ct_mapper[previous_session].next = next_session;
-	
-    /*update current entry*/
-    hil_session_ct_mapper[del_session_handle].next = TI_PP_SESSION_CT_IDLE;
-	hil_session_ct_mapper[del_session_handle].previous = TI_PP_SESSION_CT_IDLE;
-    hil_session_ct_mapper[del_session_handle].conntrack = NULL;
-
-    return;
-}
-
-#endif /*CONFIG_NETFILTER*/
 /**************************************************************************
  * FUNCTION NAME : ti_hil_pp_event_handler
  **************************************************************************
@@ -4562,11 +3354,6 @@ static void ti_hil_pp_event_handler (int event, unsigned int param1, unsigned in
             {
                 printk (KERN_ERR "PP: Error: Unable to delete session %d\n", param1);
                 return;
-            }
-
-            if (global_ti_hil_db.tdoxDbg)
-            {
-                printk("TDOX-DBG DeleteSession: jiffies=%ld, ses=%d\n", jiffies, param1);
             }
 
 #ifdef CONFIG_TI_HIL_DEBUG
@@ -4592,203 +3379,6 @@ static void ti_hil_pp_event_handler (int event, unsigned int param1, unsigned in
     /* Work is done! */
     return;
 }
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_pp_ppd_event_handler
- **************************************************************************
- * DESCRIPTION   :
- *  The function handles all the events generated by the PPD part of the
- *  Packet Processor Subsystem.
- **************************************************************************/
-static void ti_hil_pp_ppd_event_handler (int event, unsigned int param1, unsigned int param2)
-{
-    switch (event)
-    {
-        case TI_PPD_TDOX_EVALUATION:
-        {
-            Uint32 sessHandle;
-            TI_PP_SESSION session;
-
-            if (global_ti_hil_db.tdox_disabled == 1)
-            {
-                return;
-            }
-
-            for (sessHandle = 0; sessHandle < TI_PP_MAX_ACCLERABLE_SESSIONS; sessHandle++)
-            {
-                if (ti_ppm_get_session_info(sessHandle, &session))
-                {
-                    continue;
-                }
-
-                if (IsTdoxCandidate(&session))
-                {
-                    TI_PP_VPID      vpid;
-                    TI_PP_PID       pid;
-                    Int32  currentTime;
-                    Int32  deltaTimeMsec;
-                    TI_PP_SESSION_STATS   sessionStats;
-                    Uint32 averagePktSize;
-					Uint32 tdoxEvalAvgPktSizeThresh;
-                    Uint32 packetsPerSecond;
-
-                    ti_ppm_get_vpid_info (session.egress[0].vpid_handle, &vpid);
-                    ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid);
-                    if (TI_PP_PID_TYPE_DOCSIS != pid.type)
-                    {
-                        /* TDOX can be assigned only for US traffic */
-                        continue;
-                    }
-
-                    if (hilSessionDb[sessHandle].tdoxHandle != -1)
-                    {
-                        if (0 == ti_ppd_session_is_tdox_set(sessHandle))
-                        {
-                            /* This is TDOX session that has been deprecated by the PP FW. The associated TDOX ID need to be freed */
-                            ti_hil_tdox_free_session(sessHandle, hilSessionDb[sessHandle].tdoxHandle);
-                            session.egress[0].app_specific_data.u.app_desc.enables &= ~TI_HIL_TDOX_ENABLED;
-                            hilSessionDb[sessHandle].tdoxSwaps++;
-
-                            /* When disabling TDOX also revert to the session's original
-                             * prio -- t.martitz@avm.de */
-                            session.priority = session.priority_orig;
- 
-                            continue;
-                        }
-                    }
-
-                    currentTime = jiffies;
-                    deltaTimeMsec = ((currentTime - hilSessionDb[sessHandle].lastUpdateTime) * 1000) / HZ;  /* Scale down the delta to milliseconds */
-
-                    if ((hilSessionDb[sessHandle].lastUpdateTime != 0) && (deltaTimeMsec < global_ti_hil_db.tdoxEvalMinTimeMsec))
-                    {
-                        /* Resolution for checking the traffic is at least tdoxEvalMinTime */
-                        continue;
-                    }
-
-                    /* Get the session statistics */
-                    if (ti_ppm_get_session_stats(sessHandle, &sessionStats) != 0)
-                    {
-                        /* Could not get the statistics for this session */
-                        continue;
-                    }
-
-                    hilSessionDb[sessHandle].pktDelta = sessionStats.packets_forwarded - hilSessionDb[sessHandle].pktForward;
-                    hilSessionDb[sessHandle].bytesDelta = sessionStats.bytes_forwarded_lo - hilSessionDb[sessHandle].byteForward;
-                    hilSessionDb[sessHandle].timeDelta = deltaTimeMsec;
-                    hilSessionDb[sessHandle].pktForward = sessionStats.packets_forwarded;
-                    hilSessionDb[sessHandle].byteForward = sessionStats.bytes_forwarded_lo;
-
-                    if (hilSessionDb[sessHandle].lastUpdateTime == 0)
-                    {
-                        if (global_ti_hil_db.tdoxDbg)
-                        {
-                            printk("TDOX-DBG Update: ses=%d, lastUpdateTime=%d, currentTime=%d, deltaTimeMsec=%d, packets_forwarded=%d, pktDelta=%d, byteForward=%d, bytesDelta=%d\n",
-                               sessHandle, hilSessionDb[sessHandle].lastUpdateTime, currentTime, 0, sessionStats.packets_forwarded, hilSessionDb[sessHandle].pktDelta, sessionStats.bytes_forwarded_lo, hilSessionDb[sessHandle].bytesDelta);
-                        }
-                        /* If this is the first time, just update current time and wait to next iteration */
-                        hilSessionDb[sessHandle].lastUpdateTime = currentTime;
-                        continue;
-                    }
-                    if (global_ti_hil_db.tdoxDbg)
-                    {
-                        printk("TDOX-DBG Update: ses=%d, lastUpdateTime=%d, currentTime=%d, deltaTimeMsec=%d, packets_forwarded=%d, pktDelta=%d, byteForward=%d, bytesDelta=%d\n",
-                               sessHandle, hilSessionDb[sessHandle].lastUpdateTime, currentTime, deltaTimeMsec, sessionStats.packets_forwarded, hilSessionDb[sessHandle].pktDelta, sessionStats.bytes_forwarded_lo, hilSessionDb[sessHandle].bytesDelta);
-                    }
-                    hilSessionDb[sessHandle].lastUpdateTime = currentTime;
-
-                    if (sessionStats.packets_forwarded < 100)
-                    {
-                        /* Do not do any logic on the session if it is only established */
-                        continue;
-                    }
-
-					/* Set the tdox avrage packet size according to the session  */ 
-					if (session.egress[0].l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_BP_VALID)
-					{
-					   /* If Session is tunnel by pass - the threshold is bigger since more layers headers are part of the pkt	*/
-					   tdoxEvalAvgPktSizeThresh = global_ti_hil_db.tdoxEvalAvgBPTunnelPktSizeThresh;
-					}
-					else
-					{
-					   tdoxEvalAvgPktSizeThresh = global_ti_hil_db.tdoxEvalAvgPktSizeThresh;
-					}
-
-                    averagePktSize = hilSessionDb[sessHandle].pktDelta ? (hilSessionDb[sessHandle].bytesDelta / hilSessionDb[sessHandle].pktDelta) : 0;
-                    if (hilSessionDb[sessHandle].pktDelta < 0xFFFFFFFF / 1000)
-                    {
-                        packetsPerSecond = (hilSessionDb[sessHandle].pktDelta * 1000) / deltaTimeMsec;
-                    }
-                    else
-                    {
-                        packetsPerSecond = (hilSessionDb[sessHandle].pktDelta / deltaTimeMsec) * 1000;
-                    }
-
-                    if (hilSessionDb[sessHandle].tdoxHandle != -1)
-                    {
-                        /* This is a TDOX session - check for conditions to disable TDOX on this session */
-                        if ((packetsPerSecond < global_ti_hil_db.tdoxEvalPpsThresh) || (averagePktSize > tdoxEvalAvgPktSizeThresh))
-                        {
-                            if (global_ti_hil_db.tdoxDbg)
-                            {
-                                printk("TDOX-DBG FreeTdox (Evaluation): jiffies=%ld, ses=%d, tdox=%d, PPS=%d, PktSize=%d\n", jiffies, sessHandle, hilSessionDb[sessHandle].tdoxHandle, packetsPerSecond, averagePktSize);
-                            }
-
-                            ti_hil_tdox_free_session(sessHandle, hilSessionDb[sessHandle].tdoxHandle);
-                            session.egress[0].app_specific_data.u.app_desc.enables &= ~TI_HIL_TDOX_ENABLED;
-                            ti_ppd_session_tdox_change(sessHandle, hilSessionDb[sessHandle].tdoxHandle, session.egress[0].app_specific_data.u.app_desc.enables);
-                            hilSessionDb[sessHandle].tdoxSwaps++;
-
-                            /* When disabling TDOX also revert to the session's original
-                             * prio -- t.martitz@avm.de */
-                            session.priority = session.priority_orig;
-                        }
-                    }
-                    else
-                    {
-                        /* This is not a TDOX session - check for conditions to enable TDOX on this session */
-                        if ((packetsPerSecond >= global_ti_hil_db.tdoxEvalPpsThresh) && (averagePktSize <= tdoxEvalAvgPktSizeThresh))
-                        {
-                            Int32 tdox_ID = -1;
-
-                            tdox_ID = ti_hil_tdox_alloc_session();
-
-                            if (tdox_ID != -1)
-                            {
-                                session.egress[0].app_specific_data.u.app_desc.enables |= TI_HIL_TDOX_ENABLED;
-                                session.egress[0].app_specific_data.u.app_desc.u.raw_app_info1_b3 = tdox_ID;
-                                if (global_ti_hil_db.tdoxDbg)
-                                {
-                                    printk("TDOX-DBG AssociateTdox (Evaluation): jiffies=%ld, ses=%d, tdox=%d, PPS=%d, PktSize=%d\n", jiffies, sessHandle, tdox_ID, packetsPerSecond, averagePktSize);
-                                }
-                                ti_hil_tdox_associate_session(tdox_ID, sessHandle);
-                                ti_ppd_session_tdox_change(sessHandle, tdox_ID, session.egress[0].app_specific_data.u.app_desc.enables);
-                                hilSessionDb[sessHandle].tdoxSwaps++;
-
-                                /* When enabling TDOX also increase the session's original
-                                 * priority to realtime (prio-ack) -- t.martitz@avm.de */
-                                session.priority = PRIOACK_PRIORITY;
-
-                            }
-                        }
-                    }
-                }
-            }
-            break;
-        }
-
-        default:
-        {
-            /* Unknown PPD Event Generated! */
-            printk ("PPD Generated Event 0x%x which is UNHANDLED\n", event);
-            break;
-        }
-    }
-    /* Work is done! */
-
-    return;
-}
-
 
 /**************************************************************************
  * FUNCTION NAME : ti_hil_ppsubsystem_event_handler
@@ -4831,7 +3421,7 @@ static void ti_hil_ppsubsystem_event_handler(unsigned int event_id, unsigned int
         case TI_PPD_MODULE:
         {
             /* Packet Processor Driver Event. */
-            ti_hil_pp_ppd_event_handler (event_id, param1, param2);
+            printk (KERN_INFO "PPD Event 0x%x Param1: 0x%x Param2: 0x%x\n", event_id, param1, param2);
             break;
         }
         default:
@@ -4945,7 +3535,7 @@ static int hil_mfc_del_entry (unsigned int mcast_group)
  *  -1      - Error.
  *  0       - Success.
  ***************************************************************************/
-static int hil_mfc_to_session(struct pp_mr_param * ptr_mr_param, TI_PP_SESSION* ptr_session)
+static int hil_mfc_to_session(struct mfc_cache* ptr_mfc_cache, TI_PP_SESSION* ptr_session)
 {
     int downstream_vif_index;
 
@@ -4962,21 +3552,21 @@ static int hil_mfc_to_session(struct pp_mr_param * ptr_mr_param, TI_PP_SESSION* 
     /* Configure the Ingress Session Properties. We need to know from which VPID the packet will
      * be arriving. This can be retrieved from the UPSTREAM VIF Index.But we would need to convert
      * the VIF Index to VPID before we can do this. */
-    if (ptr_mr_param->vif_table[ptr_mr_param->cache->mfc_parent].dev != NULL)
+    if (vif_table[ptr_mfc_cache->mfc_parent].dev != NULL)
     {
         /* Check if the VPID has a VPID handle or not? If not then we cannot create a session in the PP
          * since the device does not belong to the Packet processor subsystem. */
-        if (ptr_mr_param->vif_table[ptr_mr_param->cache->mfc_parent].dev->vpid_handle == -1)
+        if (vif_table[ptr_mfc_cache->mfc_parent].dev->vpid_handle == -1)
             return -1;
     }
     else
     {
-        printk(KERN_ERR "PP: FATAL Error: VIF Index %d does not map to a device\n", ptr_mr_param->cache->mfc_parent);
+        printk(KERN_ERR "PP: FATAL Error: VIF Index %d does not map to a device\n", ptr_mfc_cache->mfc_parent);
         return -1;
     }
 
     /* Configure the Ingress Session Properties. */
-    ptr_session->ingress.vpid_handle           = ptr_mr_param->vif_table[ptr_mr_param->cache->mfc_parent].dev->vpid_handle;
+    ptr_session->ingress.vpid_handle           = vif_table[ptr_mfc_cache->mfc_parent].dev->vpid_handle;
     ptr_session->ingress.l2_packet.packet_type = TI_PP_ETH_TYPE;
 
     /* Configuration of the Destination MAC Address; we could take two approaches here!
@@ -4985,7 +3575,7 @@ static int hil_mfc_to_session(struct pp_mr_param * ptr_mr_param, TI_PP_SESSION* 
      * Approach (b) seems to be a more robust solution.
      * We make sure that the SOURCE MAC Address is WILDCARDED! Since at this time we dont
      * know from where the packet is arriving. */
-    ip_eth_mc_map (ptr_mr_param->cache->mfc_mcastgrp, &ptr_session->ingress.l2_packet.u.eth_desc.dstmac[0]);
+    ip_eth_mc_map (ptr_mfc_cache->mfc_mcastgrp, &ptr_session->ingress.l2_packet.u.eth_desc.dstmac[0]);
     ptr_session->ingress.l2_packet.u.eth_desc.enables = TI_PP_SESSION_L2_DSTMAC_VALID;
 
     /* Configure the LUT Entry for Layer3 Classification.
@@ -4997,7 +3587,7 @@ static int hil_mfc_to_session(struct pp_mr_param * ptr_mr_param, TI_PP_SESSION* 
      *  g) Destination Port
      * This information is not known @ the time the MFC entry is created. */
     ptr_session->ingress.l3l4_packet.packet_type        = TI_PP_IPV4_TYPE;
-    ptr_session->ingress.l3l4_packet.u.ipv4_desc.dst_ip = ptr_mr_param->cache->mfc_mcastgrp;
+    ptr_session->ingress.l3l4_packet.u.ipv4_desc.dst_ip = ptr_mfc_cache->mfc_mcastgrp;
     ptr_session->ingress.l3l4_packet.u.eth_desc.enables = TI_PP_SESSION_IPV4_DSTIP_VALID;
 
     /* Configure the Egress Session Properties.
@@ -5007,19 +3597,19 @@ static int hil_mfc_to_session(struct pp_mr_param * ptr_mr_param, TI_PP_SESSION* 
     for (downstream_vif_index=0; downstream_vif_index < MAXVIFS; downstream_vif_index++)
     {
         /* Check if a valid VIF is present or not? */
-        if (ptr_mr_param->cache->mfc_un.res.ttls[downstream_vif_index] != 0xFF)
+        if (ptr_mfc_cache->mfc_un.res.ttls[downstream_vif_index] != 0xFF)
         {
             /* Found it! Get the device information from the VIF. */
-            if (ptr_mr_param->vif_table[downstream_vif_index].dev != NULL)
+            if (vif_table[downstream_vif_index].dev != NULL)
             {
                 /* Now we need to get the VPID handle. If the VPID handle does not exist then the packet
                  * is being transmitted on an interface which does not support the packet processor and
                  * thus this session is not capable of being accelerated! */
-                if (ptr_mr_param->vif_table[downstream_vif_index].dev->vpid_handle == -1)
+                if (vif_table[downstream_vif_index].dev->vpid_handle == -1)
                     return -1;
 
                 /* Remember the Egress VPID handle. */
-                ptr_session->egress[ptr_session->num_egress++].vpid_handle = ptr_mr_param->vif_table[downstream_vif_index].dev->vpid_handle;
+                ptr_session->egress[ptr_session->num_egress++].vpid_handle = vif_table[downstream_vif_index].dev->vpid_handle;
             }
             else
             {
@@ -5032,7 +3622,7 @@ static int hil_mfc_to_session(struct pp_mr_param * ptr_mr_param, TI_PP_SESSION* 
     /* Once we come out of the loop we should have at least one egress record. */
     if (ptr_session->num_egress == 0)
     {
-        printk(KERN_ERR "PP: No downstream interface for group 0x%x\n", ptr_mr_param->cache->mfc_mcastgrp);
+        printk(KERN_ERR "PP: No downstream interface for group 0x%x\n", ptr_mfc_cache->mfc_mcastgrp);
         return -1;
     }
 
@@ -5048,61 +3638,51 @@ static int hil_mfc_to_session(struct pp_mr_param * ptr_mr_param, TI_PP_SESSION* 
  * DESCRIPTION   :
  *  The function prints the Layer2 Information
  **************************************************************************/
-static void ti_hil_intrusive_display_l2(TI_PP_SESSION_PROPERTY* sessionInfo, Bool isIngress)
+static void ti_hil_intrusive_display_l2 (TI_PP_ETH_DESC* ptr_eth_desc)
 {
-    TI_PP_ETH_DESC* ptr_eth_desc = &sessionInfo->l2_packet.u.eth_desc;
-    TI_PP_VPID      vpid;
-    Bool doClassify = False;
+    /* Check if VLAN ID has been specified. */
+    if (ptr_eth_desc->enables & TI_PP_SESSION_L2_VLAN_VALID)
+        printk ("VLAN TAG     = %04x\n", ntohs(ptr_eth_desc->vlan_tag) );
+    if (ptr_eth_desc->enables & TI_PP_SESSION_L2_PPPOESID_VALID)
+        printk ("PPPoE SID    = 0x%hx\n", ptr_eth_desc->ppp_session_id);
 
     /* Check if the Destination MAC Address has been specified. */
     if (ptr_eth_desc->enables & TI_PP_SESSION_L2_DSTMAC_VALID)
-    {
         printk ("Dst. MAC     = %02x:%02x:%02x:%02x:%02x:%02x\n", ptr_eth_desc->dstmac[0], ptr_eth_desc->dstmac[1],
                 ptr_eth_desc->dstmac[2], ptr_eth_desc->dstmac[3], ptr_eth_desc->dstmac[4], ptr_eth_desc->dstmac[5]);
-    }
     else
-    {
         printk ("Dst. MAC     = XXX\n");
-    }
 
     /* Check if the Source MAC Address has been specified. */
     if (ptr_eth_desc->enables & TI_PP_SESSION_L2_SRCMAC_VALID)
-    {
         printk ("Src. MAC     = %02x:%02x:%02x:%02x:%02x:%02x\n", ptr_eth_desc->srcmac[0], ptr_eth_desc->srcmac[1],
                 ptr_eth_desc->srcmac[2], ptr_eth_desc->srcmac[3], ptr_eth_desc->srcmac[4], ptr_eth_desc->srcmac[5]);
-    }
     else
-    {
         printk ("Src. MAC     = XXX\n");
-    }
 
-
-    ti_ppm_get_vpid_info (sessionInfo->vpid_handle, &vpid);
-
-    if (vpid.type == TI_PP_VLAN)
-    {
-        if (isIngress)
-        {
-            if (!(ptr_eth_desc->enables & TI_PP_SESSION_L2_VLAN_VALID))
-            {
-                doClassify = True;
-            }
-        }
-        printk ("VLAN (VPID)  = 0x%04x %s\n", vpid.vlan_identifier, doClassify ? "[Clsf]" : "");
-    }
     if (ptr_eth_desc->enables & TI_PP_SESSION_L2_VLAN_VALID)
-    {
-        if (isIngress)
-        {
-            doClassify = True;
-        }
-        printk ("VLAN (PKT)   = 0x%04x %s\n", ptr_eth_desc->vlan_tag, doClassify ? "[Clsf]" : "");
+        printk ("VLAN TAG     = %04x\n", ptr_eth_desc->vlan_tag );
+
+    /* Work is completed. */
+    return;
 }
 
-    /* Display PPPoE info */
-    if (ptr_eth_desc->pppoe_sid != TI_PP_SESSION_PPPOE_INVALID)
+/**************************************************************************
+ * FUNCTION NAME : ti_hil_intrusive_display_l2raw
+ **************************************************************************
+ * DESCRIPTION   :
+ *  The function prints the Layer2 Raw Information
+ **************************************************************************/
+static void ti_hil_intrusive_display_l2raw (TI_PP_L2_RAW_DESC* ptr_raw_desc)
 {
-        printk ("PPPoE SId    = 0x%04x [%u]\n", ptr_eth_desc->pppoe_sid, ptr_eth_desc->pppoe_sid);
+	if (ptr_raw_desc->enables & TI_PP_SESSION_L2_RAW_VALID) {
+		int i;
+        printk ("L2 Raw len   = %d", ptr_raw_desc->tx_buff_len);
+		for (i=0; i < ptr_raw_desc->tx_buff_len; i++) {
+			if ((i % 16) == 0) printk ("\nL2 Raw data  = ");
+		    printk("%02x", ptr_raw_desc->tx_buff[i]);
+	    }
+		printk("\n");
 	}
 
     /* Work is completed. */
@@ -5121,7 +3701,7 @@ static void ti_hil_intrusive_display_ipv4 (TI_PP_IPV4_DESC* ptr_ipv4_lut_entry)
     if (ptr_ipv4_lut_entry->enables & TI_PP_SESSION_IPV4_DSTIP_VALID)
     {
         unsigned char * ipPtr = (unsigned char *)&ptr_ipv4_lut_entry->dst_ip;
-        printk ("Dst IP       = 0x%08X [ %d.%d.%d.%d ]\n", ptr_ipv4_lut_entry->dst_ip, ipPtr[0], ipPtr[1], ipPtr[2], ipPtr[3]);
+        printk ("Dst IP       = 0x%08x [ %d.%d.%d.%d ]\n", ptr_ipv4_lut_entry->dst_ip, ipPtr[0], ipPtr[1], ipPtr[2], ipPtr[3]);
     }
     else
         printk ("Dst IP       = XXX\n");
@@ -5130,61 +3710,32 @@ static void ti_hil_intrusive_display_ipv4 (TI_PP_IPV4_DESC* ptr_ipv4_lut_entry)
     if (ptr_ipv4_lut_entry->enables & TI_PP_SESSION_IPV4_SRCIP_VALID)
     {
         unsigned char * ipPtr = (unsigned char *)&ptr_ipv4_lut_entry->src_ip;
-        printk ("Src IP       = 0x%08X [ %d.%d.%d.%d ]\n", ptr_ipv4_lut_entry->src_ip, ipPtr[0], ipPtr[1], ipPtr[2], ipPtr[3]);
+        printk ("Src IP       = 0x%08x [ %d.%d.%d.%d ]\n", ptr_ipv4_lut_entry->src_ip, ipPtr[0], ipPtr[1], ipPtr[2], ipPtr[3]);
     }
     else
         printk ("Src IP       = XXX\n");
 
     /* Check if the protocol has been specified. */
     if (ptr_ipv4_lut_entry->enables & TI_PP_SESSION_IPV4_PROTOCOL_VALID)
-    {
-        printk ("Protocol     = 0x%02X ", ptr_ipv4_lut_entry->protocol);
-        switch (ptr_ipv4_lut_entry->protocol)
-        {
-        case IPPROTO_IPIP:
-            printk("[IPinIP]\n");
-            break;
-        case IPPROTO_TCP:
-            printk("[TCP]\n");
-            break;
-        case IPPROTO_UDP:
-            printk("[UDP]\n");
-            break;
-        case IPPROTO_GRE:
-            printk("[GRE]\n");
-            break;
-       case IPPROTO_AH:
-	   case IPPROTO_ESP:
-            printk("[IPSEC]\n");
-            break;
-        case IPPROTO_IPV6:
-            printk("[IPv6-in-IPv4 tunnelling]\n");
-            break;
-        default:
-            printk("[???]\n");
-            break;
-        }
-    }
+        printk ("Protocol     = 0x%x\n", ptr_ipv4_lut_entry->protocol);
     else
-    {
         printk ("Protocol     = XXX\n");
-    }
 
     /* Check if the TOS Byte has been specified. */
     if (ptr_ipv4_lut_entry->enables & TI_PP_SESSION_IPV4_TOS_VALID)
-        printk ("TOS          = 0x%02X\n", ptr_ipv4_lut_entry->tos);
+        printk ("TOS          = 0x%x\n", ptr_ipv4_lut_entry->tos);
     else
         printk ("TOS          = XXX\n");
 
     /* Check if the Destination Port has been specified. */
     if (ptr_ipv4_lut_entry->enables & TI_PP_SESSION_IPV4_DST_PORT_VALID)
-        printk ("Dst Port     = 0x%04X [%d]\n", ptr_ipv4_lut_entry->dst_port, ptr_ipv4_lut_entry->dst_port);
+        printk ("Dst Port     = %d\n", ptr_ipv4_lut_entry->dst_port);
     else
         printk ("Dst Port     = XXX\n");
 
     /* Check if the Source Port has been specified. */
     if (ptr_ipv4_lut_entry->enables & TI_PP_SESSION_IPV4_SRC_PORT_VALID)
-        printk ("Src Port     = 0x%04X [%d]\n", ptr_ipv4_lut_entry->src_port, ptr_ipv4_lut_entry->src_port);
+        printk ("Src Port     = %d\n", ptr_ipv4_lut_entry->src_port);
     else
         printk ("Src Port     = XXX\n");
 
@@ -5200,7 +3751,7 @@ static void ti_hil_intrusive_display_ipv4 (TI_PP_IPV4_DESC* ptr_ipv4_lut_entry)
  **************************************************************************/
 static void ti_hil_intrusive_display_ipv6 (TI_PP_IPV6_DESC*   ptr_ipv6_lut_entry)
 {
-    char ipv6addr[64];
+	char ipv6addr[64];
     const char* buf;
 
     /* Check if the Destination IP has been specified. */
@@ -5241,54 +3792,25 @@ static void ti_hil_intrusive_display_ipv6 (TI_PP_IPV6_DESC*   ptr_ipv6_lut_entry
 
     /* Check if the next header has been specified. */
     if (ptr_ipv6_lut_entry->enables & TI_PP_SESSION_IPV6_NEXTHDR_VALID)
-    {
-        printk ("Protocol     = 0x%02X ", ptr_ipv6_lut_entry->next_header);
-        switch (ptr_ipv6_lut_entry->next_header)
-        {
-        case IPPROTO_IPIP:
-            printk("[IPinIP]\n");
-            break;
-        case IPPROTO_TCP:
-            printk("[TCP]\n");
-            break;
-        case IPPROTO_UDP:
-            printk("[UDP]\n");
-            break;
-        case IPPROTO_GRE:
-            printk("[GRE]\n");
-            break;
-       case IPPROTO_AH:
-	   case IPPROTO_ESP:
-            printk("[IPSEC]\n");
-            break;
-        case IPPROTO_IPV6:
-            printk("[IPv6-in-IPv4 tunnelling]\n");
-            break;
-        default:
-            printk("[???]\n");
-            break;
-        }
-    }
+        printk ("Protocol     = 0x%x\n", ptr_ipv6_lut_entry->next_header);
     else
-    {
         printk ("Protocol     = XXX\n");
-    }
 
     /* Check if the Traffic Class Byte has been specified. */
     if (ptr_ipv6_lut_entry->enables & TI_PP_SESSION_IPV6_TRCLASS_VALID)
-        printk ("TOS          = 0x%02X\n", ptr_ipv6_lut_entry->traffic_class);
+        printk ("TOS          = 0x%x\n", ptr_ipv6_lut_entry->traffic_class);
     else
         printk ("TOS          = XXX\n");
 
     /* Check if the Destination Port has been specified. */
     if (ptr_ipv6_lut_entry->enables & TI_PP_SESSION_IPV6_DST_PORT_VALID)
-        printk ("Dst Port     = 0x%04X [%d]\n", ptr_ipv6_lut_entry->dst_port, ptr_ipv6_lut_entry->dst_port);
+        printk ("Dst Port     = %d\n", ptr_ipv6_lut_entry->dst_port);
     else
         printk ("Dst Port     = XXX\n");
 
     /* Check if the Source Port has been specified. */
     if (ptr_ipv6_lut_entry->enables & TI_PP_SESSION_IPV6_SRC_PORT_VALID)
-        printk ("Src Port     = 0x%04X [%d]\n", ptr_ipv6_lut_entry->src_port, ptr_ipv6_lut_entry->src_port);
+        printk ("Src Port     = %d\n", ptr_ipv6_lut_entry->src_port);
     else
         printk ("Src Port     = XXX\n");
 
@@ -5297,8 +3819,6 @@ static void ti_hil_intrusive_display_ipv6 (TI_PP_IPV6_DESC*   ptr_ipv6_lut_entry
         unsigned char * ipPtr = (unsigned char *)&ptr_ipv6_lut_entry->dsLite_dst_ip;
         printk ("DsLite DstIP = 0x%08x [ %d.%d.%d.%d ]\n", ptr_ipv6_lut_entry->dsLite_dst_ip, ipPtr[0], ipPtr[1], ipPtr[2], ipPtr[3]);
     }
-
-    printk ("ipv6HdrSize  = %u\n", (unsigned)ptr_ipv6_lut_entry->ipv6HdrTotalSize);
 
     /* Work is completed. */
     return;
@@ -5331,188 +3851,122 @@ static const char* ti_hil_intrusive_display_ipv6_addr (const void *cp, char *buf
 }
 
 /**************************************************************************
- * FUNCTION NAME : hil_mfc_delete_session_by_mc_group
- **************************************************************************
- * DESCRIPTION   :
- *  The function deletes a session by a multicast group identifier
- **************************************************************************/
-
-static int hil_mfc_delete_session_by_mc_group(int mc_group)
-{
-    int session_handle ;
-    TI_PP_SESSION    *session = (TI_PP_SESSION *)kmalloc(sizeof(TI_PP_SESSION), GFP_KERNEL);
-    if (session == NULL)
-    {
-        printk(KERN_ERR "%s kmalloc failed\n",__FUNCTION__);
-        return -1;
-    }
-    /* Cycle through all the entries */
-    for (session_handle = TI_PP_MAX_ACCLERABLE_SESSIONS-1; session_handle > -1; session_handle--)
-    {
-        /* Get the pointer to the Session Information. */
-        if (ti_ppm_get_session_info(session_handle, session) < 0)
-            {
-            continue;
-            }
-        if (session->ingress.l3l4_packet.u.ipv4_desc.dst_ip == mc_group)
-        {
-            ti_ppm_delete_session(session_handle, NULL);
-
-            if (global_ti_hil_db.tdoxDbg)
-            {
-                printk("TDOX-DBG DeleteSession: jiffies=%ld, ses=%d\n", jiffies, session_handle);
-            }
-            kfree(session);
-            return 0;
-        }
-       
-    }
-
-    kfree(session);
-
-    return -1;
-   
-}
-
-/**************************************************************************
  * FUNCTION NAME : ti_hil_intrusive_display_session
  **************************************************************************
  * DESCRIPTION   :
  *  The function displays the session properties.
  **************************************************************************/
-static void _ti_hil_intrusive_display_session (TI_PP_SESSION *session)
+static void ti_hil_intrusive_display_session (int session_handle)
 {
+    TI_PP_SESSION    session;
     int              index;
     TI_PP_VPID      vpid;
     TI_PP_PID       pid;
 
+    /* Get the pointer to the Session Information. */
+    if (ti_ppm_get_session_info(session_handle, &session) < 0)
+        return;
+
     /* Print the Session Parameters. */
-    printk ("Property : %s\n", session->is_routable_session ? "Routed": "Bridged");
-    printk ("Timeout  : %d sec\n", session->session_timeout / 1000000);
-    printk ("Priority : %d\n", session->priority);
+    printk ("Property : %s\n", session.is_routable_session ? "Routed": "Bridged");
+    printk ("Timeout  : %d\n", session.session_timeout);
+    printk ("Priority : %d\n", session.priority);
 
     /* Print the Ingress Session Properties; which include the L2/L3 and L4 properties. */
-    printk ("\nIngress Properties");
-    if (session->ingress.l2_packet.u.eth_desc.enables & TI_PP_SESSION_L2_GRE_DS_VALID)
-    {
-        printk(" (DS GRE - The ingress properties are of the encapsulated packet)");
-    }
-    printk ("\n------------------\n");
+    printk ("**** Ingress Properties ****\n");
 
-    ti_ppm_get_vpid_info (session->ingress.vpid_handle, &vpid);
+    ti_ppm_get_vpid_info (session.ingress.vpid_handle, &vpid);
     ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid);
     if (TI_PP_PID_TYPE_DOCSIS == pid.type)
     {
-#ifdef CONFIG_WLANNI_TX_ACCELERATION
         if (vpid.parent_pid_handle != PP_WLAN_PID_BASE)
         {
-           printk ("Ingress VPID = %d [CNI]\n", session->ingress.vpid_handle);
+           printk ("Ingress VPID = %d [CNI]\n", session.ingress.vpid_handle);
         }
         else
         {
-           printk ("Ingress VPID = %d [WLAN]\n", session->ingress.vpid_handle);
+           printk ("Ingress VPID = %d [WLAN]\n", session.ingress.vpid_handle);
         }
-#else
-		printk ("Ingress VPID = %d [CNI]\n", session->ingress.vpid_handle);
-#endif
     }
     else if (TI_PP_PID_TYPE_ETHERNET == pid.type)
     {
-        printk ("Ingress VPID = %d [ETH]\n", session->ingress.vpid_handle);
+        printk ("Ingress VPID = %d [ETH]\n", session.ingress.vpid_handle);
     }
     else if (TI_PP_PID_TYPE_ETHERNETSWITCH == pid.type)
     {
-        printk ("Ingress VPID = %d [ETH Switch]\n", session->ingress.vpid_handle);
-    }
-    else if (TI_PP_PID_TYPE_INFRASTRUCTURE == pid.type)
-    {
-        printk ("Ingress VPID = %d [VOICE DSP]\n", session->ingress.vpid_handle);
+        printk ("Ingress VPID = %d [ETH Switch]\n", session.ingress.vpid_handle);
     }
     else
     {
-        printk ("Ingress VPID = %d\n", session->ingress.vpid_handle);
+        printk ("Ingress VPID = %d\n", session.ingress.vpid_handle);
     }
-
-    if (session->ingress.l2_packet.packet_type == TI_PP_ETH_TYPE)
-    {
-        ti_hil_intrusive_display_l2(&session->ingress.l2_packet.u.eth_desc);
-    }
-    else if (session->ingress.l2_packet.packet_type == TI_PP_L2_RAW_TYPE)
-    {
-        ti_hil_intrusive_display_l2raw (&session->ingress.l2_raw_packet.u.l2raw_desc);
-    }
+    
+    if (session.ingress.l2_packet.packet_type == TI_PP_ETH_TYPE)
+        ti_hil_intrusive_display_l2 (&session.ingress.l2_packet.u.eth_desc);
+    else if (session.ingress.l2_packet.packet_type == TI_PP_L2_RAW_TYPE)
+        ti_hil_intrusive_display_l2raw (&session.ingress.l2_raw_packet.u.l2raw_desc);
     else
-    {
         printk ("No L2 Properties\n");
-    }
-    if (session->ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE)
+    if (session.ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE)
     {
         printk ("IP Version   = IPv4\n");
-        ti_hil_intrusive_display_ipv4 (&session->ingress.l3l4_packet.u.ipv4_desc);
+        ti_hil_intrusive_display_ipv4 (&session.ingress.l3l4_packet.u.ipv4_desc);
     }
-    else if (session->ingress.l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
+    else if (session.ingress.l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
     {
         printk ("IP Version   = IPv6\n");
-        ti_hil_intrusive_display_ipv6 (&session->ingress.l3l4_packet.u.ipv6_desc);
+        ti_hil_intrusive_display_ipv6 (&session.ingress.l3l4_packet.u.ipv6_desc);
     }
     else
         printk ("No L3/L4 Properties\n");
 
     /* Cycle through all the Egress Session Properties. */
-    for (index = 0; index < session->num_egress; index++)
+    for (index = 0; index < session.num_egress; index++)
     {
         printk ("**** Egress Properties %d ****\n", index+1);
 
         /* Print the Ingress Session Properties; which include the L2/L3 and L4 properties. */
-        ti_ppm_get_vpid_info (session->egress[index].vpid_handle, &vpid);
+        ti_ppm_get_vpid_info (session.egress[index].vpid_handle, &vpid);
         ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid);
         if (TI_PP_PID_TYPE_DOCSIS == pid.type)
         {
-#ifdef CONFIG_WLANNI_TX_ACCELERATION
              if (vpid.parent_pid_handle != PP_WLAN_PID_BASE)
              {
-                 printk ("Egress VPID  = %d [CNI]\n", session->egress[index].vpid_handle);
+                 printk ("Egress VPID  = %d [CNI]\n", session.egress[index].vpid_handle);
              }
              else
              {
-                 printk ("Egress VPID  = %d [WLAN]\n", session->egress[index].vpid_handle);
+                 printk ("Egress VPID  = %d [WLAN]\n", session.egress[index].vpid_handle);
              }
-#else
-			 printk ("Egress VPID  = %d [CNI]\n", session->egress[index].vpid_handle);
-#endif
         }
         else if (TI_PP_PID_TYPE_ETHERNET == pid.type)
         {
-            printk ("Egress VPID  = %d [ETH]\n", session->egress[index].vpid_handle);
+            printk ("Egress VPID  = %d [ETH]\n", session.egress[index].vpid_handle);
         }
         else if (TI_PP_PID_TYPE_ETHERNETSWITCH == pid.type)
         {
-            printk ("Egress VPID  = %d [ETH Switch]\n", session->egress[index].vpid_handle);
-        }
-        else if (TI_PP_PID_TYPE_INFRASTRUCTURE == pid.type)
-        {
-            printk ("Egress VPID  = %d [VOICE DSP]\n", session->egress[index].vpid_handle);
+            printk ("Egress VPID  = %d [ETH Switch]\n", session.egress[index].vpid_handle);
         }
         else
         {
-            printk ("Egress VPID  = %d\n", session->egress[index].vpid_handle);
+            printk ("Egress VPID  = %d\n", session.egress[index].vpid_handle);
         }
 
-        if (session->egress[index].l2_packet.packet_type == TI_PP_ETH_TYPE)
-            ti_hil_intrusive_display_l2 (&session->egress[index].l2_packet.u.eth_desc);
-	    else if (session->egress[index].l2_packet.packet_type == TI_PP_L2_RAW_TYPE)
-		    ti_hil_intrusive_display_l2raw (&session->egress[index].l2_raw_packet.u.l2raw_desc);
+        if (session.egress[index].l2_packet.packet_type == TI_PP_ETH_TYPE)
+            ti_hil_intrusive_display_l2 (&session.egress[index].l2_packet.u.eth_desc);
+	    else if (session.egress[index].l2_packet.packet_type == TI_PP_L2_RAW_TYPE)
+		    ti_hil_intrusive_display_l2raw (&session.egress[index].l2_raw_packet.u.l2raw_desc);
         else
             printk ("No L2 Properties\n");
-        if (session->egress[index].l3l4_packet.packet_type == TI_PP_IPV4_TYPE)
+        if (session.egress[index].l3l4_packet.packet_type == TI_PP_IPV4_TYPE)
         {
             printk ("IP Version   = IPv4\n");
-            ti_hil_intrusive_display_ipv4 (&session->egress[index].l3l4_packet.u.ipv4_desc);
+            ti_hil_intrusive_display_ipv4 (&session.egress[index].l3l4_packet.u.ipv4_desc);
         }
-        else if (session->egress[index].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
+        else if (session.egress[index].l3l4_packet.packet_type == TI_PP_IPV6_TYPE)
         {
             printk ("IP Version   = IPv6\n");
-            ti_hil_intrusive_display_ipv6 (&session->egress[index].l3l4_packet.u.ipv6_desc);
+            ti_hil_intrusive_display_ipv6 (&session.egress[index].l3l4_packet.u.ipv6_desc);
         }
         else
             printk ("No L3/L4 Properties\n");
@@ -5520,18 +3974,6 @@ static void _ti_hil_intrusive_display_session (TI_PP_SESSION *session)
 
     /* Work has been completed. */
     return;
-}
-
-static void ti_hil_intrusive_display_session (int session_handle)
-{
-    TI_PP_SESSION    session;
-
-    /* Get the pointer to the Session Information. */
-    if (ti_ppm_get_session_info(session_handle, &session) < 0)
-    {
-        return;
-    }
-	_ti_hil_intrusive_display_session(&session);
 }
 
 /**************************************************************************
@@ -5549,11 +3991,12 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
     /****************************** VALIDATIONS ***************************/
 
     /* Validate the number of arguments that have been passed. */
-    if (argc != 2 && argc != 3 && argc != 4)
+    if (argc != 2)
     {
-        printk (KERN_ERR "ERROR: Incorrect Number of parameters passed. (%d)\n", argc);
+        printk (KERN_ERR "ERROR: Incorrect Number of parameters passed.\n");
         return -1;
     }
+
     /**************************** End of VALIDATIONS ***********************/
 
     if (strcmp(argv[1], "ver") == 0)
@@ -5603,20 +4046,12 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
     /* Check if VPID statistics were requested? */
     if (strcmp(argv[1], "vpid") == 0)
     {
-
+        TI_PP_VPID  vpid[TI_PP_MAX_PID + 1];
         int         num_vpid;
         int         index = 0;
-        int         size = (sizeof(TI_PP_VPID))*(TI_PP_MAX_PID + 1);
-        TI_PP_VPID  *vpid = (TI_PP_VPID *)kmalloc(size, GFP_KERNEL);
-        
-        if (vpid == NULL)
-        {
-            printk(KERN_ERR "%s kmalloc failed\n", __FUNCTION__); 
-            return 0;
-        }
 
         /* Get a list of all VPID that exist in the System */
-        num_vpid = ti_ppm_get_vpid (-1, TI_PP_MAX_PID, vpid);
+        num_vpid = ti_ppm_get_vpid (-1, TI_PP_MAX_PID, &vpid[0]);
 
             printk ("-----------------------------------------\n");
             printk ("    HIL State is  : %s\n", (global_ti_hil_db.hil_disabled)?"Disabled":"Enabled" );
@@ -5632,6 +4067,8 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
             {
                 case TI_PP_ETHERNET     : vpid_type = "ETHERNET   " ; break;
                 case TI_PP_VLAN         : vpid_type = "VLAN       " ; break;
+                case TI_PP_PPPoE        : vpid_type = "PPPoE      " ; break;
+                case TI_PP_VLAN_PPPoE   : vpid_type = "VLAN_PPPoE " ; break;
                 default:                  vpid_type = "UNKNOWN"     ; break;
             }
             /* Get the VPID statistics. */
@@ -5658,112 +4095,29 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
             /* Goto the next VPID. */
             index = index + 1;
         }
-        /* Free the vpid array */
-        kfree(vpid);
         /* Work is completed. */
         return 0;
     }
-
-#ifdef TI_PPM_HW_STATS
-    if (strcmp(argv[1], "xVpid") == 0)
-    {
-        unsigned char vpid_handle = (Uint8)simple_strtol(argv[2], NULL, 0);
-	    struct ti_ppm_hw_stats hw_stats;
-		int i;
-
-		printk("###########\n");
-		printk("# VPID %02d #\n", vpid_handle);
-		printk("###########\n\n");
-
-        for (i = 0; i < TI_PPM_MAX_PRIOS; i++) {
-		   if (ti_ppm_get_hw_stats(vpid_handle, &hw_stats, i) == 0) {
-              printk("%02d: TX %lu pkts %llu bytes\n",
-                      i, hw_stats.tx_pkts, hw_stats.tx_bytes);
-           }
-        }
-        /* Work is completed. */
-        return 0;
-    }
-#endif
 
     /* Check if PID needs to be displayed? */
     if (strcmp(argv[1], "pid") == 0)
     {
         int         num_pid;
+        TI_PP_PID   pid[TI_PP_MAX_PID+1];
         int         index = 0;
-        int         temp;
-        int         size = (sizeof(TI_PP_PID))*(TI_PP_MAX_PID + 1);
-        TI_PP_PID  *pid = (TI_PP_PID *)kmalloc(size, GFP_KERNEL);
-
-        if (pid == NULL)
-        {
-            printk(KERN_ERR "%s kmalloc failed\n", __FUNCTION__); 
-            return 0;
-        }
 
         /* Get the PID Information. */
-        num_pid = ti_ppm_get_pid (TI_PP_MAX_PID, pid);
+        num_pid = ti_ppm_get_pid (TI_PP_MAX_PID, &pid[0]);
 
         /* Cycle through all the VPID and get the stats */
         while (index < num_pid)
         {
             /* Print the PID Information on the console. */
-            printk("##########\n");
-            printk("# PID %02d #\n", pid[index].pid_handle);
-            printk("##########\n\n");
-            printk("Type                = %d [", pid[index].type);
-            switch (pid[index].type)
-            {
-            case TI_PP_PID_TYPE_UNDEFINED:      printk("Undefined");        break;
-            case TI_PP_PID_TYPE_ETHERNET:       printk("Ethernet");         break;
-            case TI_PP_PID_TYPE_INFRASTRUCTURE: printk("Infrastructure");   break;
-            case TI_PP_PID_TYPE_USBBULK:        printk("USB Bulk");         break;
-            case TI_PP_PID_TYPE_CDC:            printk("CDC");              break;
-            case TI_PP_PID_TYPE_DOCSIS:         printk("DOCSIS");           break;
-            case TI_PP_PID_TYPE_ETHERNETSWITCH: printk("Ethernet Switch");  break;
-            default:                            printk("???");              break;
-            }
-            printk("]\n");
-            printk("PriMapping          = %d\n", pid[index].pri_mapping);
-            temp = pid[index].dflt_pri_drp;
-            printk("Priority            = 0x%02X [Priority=%d, DropPrecedence=%d]\n", temp, temp&0x7, (temp>>3)&0x3);
-            temp = pid[index].ingress_framing;
-            printk("Framing             = 0x%02X ", temp);
-            if (temp)
-            {
-                printk("[ ");
-                if (temp & TI_PP_PID_INGRESS_ETHERNET)  {printk("ETHERNET ");}
-                if (temp & TI_PP_PID_INGRESS_IPV4)      {printk("IPV4 ");}
-                if (temp & TI_PP_PID_INGRESS_IPV6)      {printk("IPV6 ");}
-                if (temp & TI_PP_PID_INGRESS_IPOE)      {printk("IPOE ");}
-                if (temp & TI_PP_PID_INGRESS_IPOA)      {printk("IPOA ");}
-                if (temp & TI_PP_PID_INGRESS_PPPOE)     {printk("PPPOE ");}
-                if (temp & TI_PP_PID_INGRESS_PPPOA)     {printk("PPPOA ");}
-                printk("]");
-            }
-            printk("\n");
-            temp = pid[index].priv_flags;
-            printk("Flags               = 0x%02X ", temp);
-            if (temp)
-            {
-                printk("[ ");
-                if (temp & TI_PP_PID_VLAN_PRIO_MAP)         {printk("fMapVLAN ");}
-                if (temp & TI_PP_PID_DIFFSRV_PRIO_MAP)      {printk("fMapDIFSRV ");}
-                if (temp & TI_PP_PID_PRIO_OFF_TX_DST_TAG)   {printk("fUseDestTag ");}
-                if (temp & TI_PP_PID_CLASSIFY_BYPASS)       {printk("fRxDisable ");}
-                if (temp & TI_PP_PID_DISCARD_ALL_RX)        {printk("fDiscardRx ");}
-                printk("]");
-            }
-            printk("\n");
-            printk("TxDestTag           = 0x%04X\n", pid[index].dflt_dst_tag);
-            printk("TxQueueBase         = %d [%s]\n\n", pid[index].dflt_fwd_q, PAL_CPPI41_GET_QNAME( pid[index].dflt_fwd_q ) );
+            printk ("PID %d\n", pid[index].pid_handle);
 
-      
             /* Goto the next PID. */
             index = index + 1;
         }
-        /* Free the pids array */
-        kfree(pid);
 
         /* Work is completed. */
         return 0;
@@ -5774,19 +4128,13 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
     {
         int index;
         TI_PP_QOS_QUEUE_STATS   qos_stats;
-        PPM_STATUS pp_status;
 
         /* Print the HIL Analysis report. */
-        printk (" HIL  State is : %s\n", (global_ti_hil_db.hil_disabled)? "Disabled":"Enabled" );
-        pp_status = ti_pp_get_status();
-        printk (" PPM  State is : %s\n", (pp_status == INACTIVE) ? "Inactive" : ((pp_status == ACTIVE) ? "Active" : ((pp_status == PPM_PSM) ? "Power Save" : "Unknown")));
-        printk (" DBG  State is : %s\n", (global_ti_hil_db.dbg_disabled)? "Disabled":"Enabled" );
+        printk (" HIL State is  : %s\n", (global_ti_hil_db.hil_disabled)? "Disabled":"Enabled" );
+        printk (" DBG State is  : %s\n", (global_ti_hil_db.dbg_disabled)? "Disabled":"Enabled" );
         printk (" TDOX State is : %s\n", (global_ti_hil_db.tdox_disabled)? "Disabled":"Enabled" );
         printk (" QoS  State is : %s\n", (global_ti_hil_db.qos_disabled)? "Disabled":"Enabled" );
-        printk (" TDOX Evaluation Time                      : %u ms\n", global_ti_hil_db.tdoxEvalMinTimeMsec);
-        printk (" TDOX Evaluation Average PktSize Threshold : %u bytes\n", global_ti_hil_db.tdoxEvalAvgPktSizeThresh);
-        printk (" TDOX Evaluation TunnelBP PktSize Threshold: %u bytes\n", global_ti_hil_db.tdoxEvalAvgBPTunnelPktSizeThresh);
-        printk (" TDOX Evaluation PPS Threshold             : %u PPS\n", global_ti_hil_db.tdoxEvalPpsThresh);
+        printk (" TDOX Threshold : %d ms\n", global_ti_hil_db.tdox_RTT_threshold_ms );
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
         printk (" Tunnel Mode   : %s\n", (global_ti_hil_db.tunnelMode)? "Enabled":"Disabled" );
 #endif
@@ -5795,33 +4143,23 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
         printk (" Ingress  pkts : %u\n", global_ti_hil_db.num_ingress_pkts  );
         printk (" Egress   pkts : %u\n", global_ti_hil_db.num_egress_pkts   );
         printk (" Null     pkts : %u\n", global_ti_hil_db.num_null_drop_pkts );
-        printk (" Total Sessions: %u\n", global_ti_hil_db.num_total_sessions);
-        printk (" Total Errors  : %u\n", global_ti_hil_db.num_error);
-        printk (" Global Timeout                            : %u sec\n", ti_session_timeout_sec);
+        printk (" Not acc  pkts : %u\n", global_ti_hil_db.num_not_accelerated );
+        printk (" Total Sessions: %d\n", global_ti_hil_db.num_total_sessions);
+        printk (" Total Errors  : %d\n", global_ti_hil_db.num_error);
+        printk (" Global Timeout: %d\n", ti_session_timeout);
         for(index = 0; index < HIL_MAX_NUM_BUCKETS; index++)
+            printk("Bucket/No.Sessions %d / %d \n", index, global_ti_hil_db.session_bucket[index]);
+
+        printk ("\n QoS queues statistics:\n");
+        printk (" queue | forwarded  | discarded  \n");
+        printk ("-------+------------+------------\n");
+        for(index = 0; index < 32; index++)
         {
-            printk(" Bucket %d numbers sessions                 : %d\n", index, global_ti_hil_db.session_bucket[index]);
+            ti_ppm_get_qos_q_stats (index, &qos_stats);
+            printk (" %5d | %10d | %10d \n",index, qos_stats.fwd_pkts, qos_stats.drp_cnt);
         }
-
-        if (pp_status == ACTIVE)
-        {
-            printk ("\n QoS queues statistics:\n");
-            printk (" queue | forwarded  | discarded  | owner\n");
-            printk ("-------+------------+------------+--------------\n");
-            for(index = 0; index <= (PAL_CPPI41_SR_QPDSP_QOS_Q_LAST - PAL_CPPI41_SR_QPDSP_QOS_Q_BASE); index++)
-            {
-                ti_ppm_get_qos_q_stats (index, &qos_stats);
-                // if (qos_stats.fwd_pkts | qos_stats.drp_cnt)
-                {
-
-                    printk (" %5u | %10u | %10u | %s\n",index, qos_stats.fwd_pkts, qos_stats.drp_cnt, PAL_CPPI41_GET_QNAME( index + PAL_CPPI41_SR_QPDSP_QOS_Q_BASE ));
-
-                }
-            }
-            printk ("-------+------------+------------+--------------\n");
-
-        }
-
+        printk ("-------+------------+------------\n");
+            
         /* Work is completed. */
         return 0;
     }
@@ -5832,18 +4170,12 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
         int               num_session;
         unsigned char*    session;
         int               index = 0;
-        Uint32            lockKey;
+        long unsigned int    lockKey;
 
         PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
         /* Get the number of sessions that are available. */
         num_session = ti_ppm_get_session (-1, 0, NULL);
-
-        if (num_session == 0)
-        {
-            printk ("Detected %d sessions in packet processor\n", num_session);
-            PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-            return 0;
-        }
+        printk ("Detected %d sessions in packet processor\n", num_session);
 
         /* Allocate memory for the sessions. */
         session = (unsigned char *)kmalloc(sizeof(unsigned char)*num_session, GFP_KERNEL);
@@ -5860,17 +4192,12 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
         while (index < num_session)
         {
             /* Print the Session Information on the console. */
-            printk("\n");
-            printk("####################\n");
-            printk("# Session %03d info #\n", session[index]);
-            printk("####################\n\n");
+            printk ("---------------- Session %d ----------------\n", session[index]);
             ti_hil_intrusive_display_session(session[index]);
 
             /* Goto the next Session */
             index = index + 1;
         }
-
-        printk ("\nDetected %d sessions in packet processor\n\n", num_session);
 
         PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
@@ -5881,223 +4208,96 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
         return 0;
     }
 
-    if (strcmp(argv[1], "xSession") == 0)
-    {
-        Uint32 session = (Uint8)simple_strtol(argv[2], NULL, 0);
-
-        printk("\n");
-        printk("#############################\n");
-        printk("# Session %03d extended info #\n", session);
-        printk("#############################\n\n");
-
-       ti_ppm_dispaly_session_info(session);
-       if (hilSessionDb[session].lastUpdateTime)
-       {
-           Uint32 pps, bandwidth;
-           printk("tdoxHandle = %d\n", hilSessionDb[session].tdoxHandle);
-           printk("timeDelta = %d\n", hilSessionDb[session].timeDelta);
-           if (hilSessionDb[session].pktDelta < 0xFFFFFFFF / 1000)
-           {
-               pps = (hilSessionDb[session].pktDelta * 1000) / hilSessionDb[session].timeDelta;
-           }
-           else
-           {
-               pps = (hilSessionDb[session].pktDelta / hilSessionDb[session].timeDelta) * 1000;
-           }
-           printk("PPS = %d\n", pps);
-           if (hilSessionDb[session].bytesDelta < 0xFFFFFFFF / 8000)
-           {
-               bandwidth = (hilSessionDb[session].bytesDelta * 8000) / hilSessionDb[session].timeDelta;
-           }
-           else
-           {
-               bandwidth = (hilSessionDb[session].bytesDelta / hilSessionDb[session].timeDelta) * 8000;
-           }
-           printk("Bandwidth = %d bps\n", bandwidth);
-       }
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    if (strcmp(argv[1], "xQQ") == 0)
-    {
-        Uint32 queue = (Uint8)simple_strtol(argv[2], NULL, 0);
-
-        printk("\n");
-        printk("###############################\n");
-        printk("# QoS Queue %03d extended info #\n", queue);
-        printk("###############################\n\n");
-
-       ti_ppm_dispaly_qos_queue_info(queue);
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    if (strcmp(argv[1], "xQC") == 0)
-    {
-        Uint32 cluster = (Uint8)simple_strtol(argv[2], NULL, 0);
-
-        printk("\n");
-        printk("################################\n");
-        printk("# QoS Cluster %02d extended info #\n", cluster);
-        printk("################################\n\n");
-
-       ti_ppm_dispaly_qos_cluster_info(cluster);
-
-        /* Work is completed. */
-        return 0;
-    }
-#if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
-        if (strcmp(argv[1], "mapper") == 0)
-            {
-			unsigned int    lockKey;
-
-        PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
-            printk("\n");
-            printk("###############################\n");
-            printk("# mapper info #\n");
-            printk("###############################\n\n");
-            int i;
-            Uint16 num_displayed_sessions = (Uint16)simple_strtol(argv[2], NULL, 0);
-            if (num_displayed_sessions == 0) 
-            {
-                num_displayed_sessions = TI_PP_MAX_ACCLERABLE_SESSIONS;
-            }
-            for (i = (TI_PP_MAX_ACCLERABLE_SESSIONS - 1); i >= (TI_PP_MAX_ACCLERABLE_SESSIONS - num_displayed_sessions); i--) 
-                {
-                printk("# session [%d] ",i);
-                if (IS_TI_PP_SESSION_CT_INVALID(hil_session_ct_mapper[i].previous )) 
-                    {
-                    printk("# previous [invalid] ");
-                    }
-                else
-                    {
-                    printk("# previous [%d] ",hil_session_ct_mapper[i].previous);
-                    }
-                if (IS_TI_PP_SESSION_CT_INVALID(hil_session_ct_mapper[i].next)) 
-                    {
-                    printk("# next [invalid] ");
-                    }
-                else
-                    {
-                    printk("# next [%d] ",hil_session_ct_mapper[i].next);
-                    }
-                if (hil_session_ct_mapper[i].conntrack != NULL) 
-                    {
-                    if (hil_find_session_handle_in_ct_mapper_list(hil_session_ct_mapper[i].conntrack->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle,i) == true)
-                        {
-                        printk("# conntrack_session [%d] \n",hil_session_ct_mapper[i].conntrack->tuplehash[IP_CT_DIR_REPLY].ti_pp_session_handle);
-                        }
-                   else if (hil_find_session_handle_in_ct_mapper_list(hil_session_ct_mapper[i].conntrack->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle,i) == true)
-                        {
-                        printk("# conntrack_session [%d] \n",hil_session_ct_mapper[i].conntrack->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle);
-                        }
-                   else 
-                       {
-                       printk("\n");
-                       }
-                   }
-                else
-                    {
-                    printk("conntrack is null\n");
-                    }
-                }
-			 PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-             return 0;
-         }
-#endif
     /* cable_pp: add brief summary printing */
     if (strcmp(argv[1], "brief") == 0)
-    {
-        /* GLOBAL */
-        {
-            TI_PP_GLOBAL_STATS  pp_stats;
+	{
+		/* GLOBAL */
+		{
+			TI_PP_GLOBAL_STATS  pp_stats;
 
-            /* YES. Get the global stats through the PPM */
-            ti_ppm_get_global_stats(&pp_stats);
+			/* YES. Get the global stats through the PPM */
+			ti_ppm_get_global_stats(&pp_stats);
 
-            /* Print the stats on the console. */
-            printk ("Packets received in the PP   : %u\n", pp_stats.packets_rxed);
-            printk ("Number of search attemps     : %u\n", pp_stats.packets_searched);
-            printk ("Number of matched searches   : %u\n", pp_stats.search_matched);
-            printk ("Number of Synch Delays       : %u\n", pp_stats.sync_delay);
-            printk ("Packet forwarded by the PP   : %u\n", pp_stats.packets_fwd);
-            printk ("IPv4 Packets Forwarded       : %u\n", pp_stats.ipv4_packets_fwd);
-        }
-        /* VPIDs */
-        {
-            TI_PP_VPID  vpid[TI_PP_MAX_PID + 1];
-            int         num_vpid;
-            int         index = 0;
-            unsigned int lockKey;
+			/* Print the stats on the console. */
+			printk ("Packets received in the PP   : %u\n", pp_stats.packets_rxed);
+			printk ("Number of search attemps     : %u\n", pp_stats.packets_searched);
+			printk ("Number of matched searches   : %u\n", pp_stats.search_matched);
+			printk ("Number of Synch Delays       : %u\n", pp_stats.sync_delay);
+			printk ("Packet forwarded by the PP   : %u\n", pp_stats.packets_fwd);
+			printk ("IPv4 Packets Forwarded       : %u\n", pp_stats.ipv4_packets_fwd);
+		}
+		/* VPIDs */
+		{
+			TI_PP_VPID  vpid[TI_PP_MAX_PID + 1];
+			int         num_vpid;
+			int         index = 0;
+        	long unsigned int lockKey;
 
+        	PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
+
+			/* Get a list of all VPID that exist in the System */
+			num_vpid = ti_ppm_get_vpid (-1, TI_PP_MAX_PID, &vpid[0]);
+
+			/* Cycle through all the VPID and get the stats */
+			while (index < num_vpid)
+			{
+				TI_PP_VPID_STATS   vpid_stats;
+
+				/* Get the VPID statistics. */
+				ti_ppm_get_vpid_stats(vpid[index].vpid_handle, &vpid_stats);
+				printk ("VPID index=%02d, handle=%02d: Rx=%10d, Tx=%10d\n", index, vpid[index].vpid_handle,
+					vpid_stats.rx_unicast_pkt+vpid_stats.rx_broadcast_pkt+vpid_stats.rx_multicast_pkt,
+					vpid_stats.tx_unicast_pkt+vpid_stats.tx_broadcast_pkt+vpid_stats.tx_multicast_pkt);
+
+				/* Goto the next VPID. */
+				index = index + 1;
+			}
+        	PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
+		}
+		/* SESSIONs */
+		{
+			int               num_session;
+			unsigned char*    session;
+			int               index = 0;
+            long unsigned int lockKey;
+ 
             PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
+			/* Get the number of sessions that are available. */
+			num_session = ti_ppm_get_session (-1, 0, NULL);
 
-            /* Get a list of all VPID that exist in the System */
-            num_vpid = ti_ppm_get_vpid (-1, TI_PP_MAX_PID, &vpid[0]);
-
-            /* Cycle through all the VPID and get the stats */
-            while (index < num_vpid)
-            {
-                TI_PP_VPID_STATS   vpid_stats;
-
-                /* Get the VPID statistics. */
-                ti_ppm_get_vpid_stats(vpid[index].vpid_handle, &vpid_stats);
-                printk ("VPID index=%02d, handle=%02d: Rx=%10d, Tx=%10d\n", index, vpid[index].vpid_handle,
-                    vpid_stats.rx_unicast_pkt+vpid_stats.rx_broadcast_pkt+vpid_stats.rx_multicast_pkt,
-                    vpid_stats.tx_unicast_pkt+vpid_stats.tx_broadcast_pkt+vpid_stats.tx_multicast_pkt);
-
-                /* Goto the next VPID. */
-                index = index + 1;
-            }
-            PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-        }
-        /* SESSIONs */
-        {
-            int               num_session;
-            unsigned char*    session;
-            int               index = 0;
-            unsigned int lockKey;
-
-            PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
-            /* Get the number of sessions that are available. */
-            num_session = ti_ppm_get_session (-1, 0, NULL);
-
-            /* Allocate memory for the sessions. */
-            session = (unsigned char *)kmalloc(sizeof(unsigned char)*num_session, GFP_KERNEL);
-            if (session == NULL)
+			/* Allocate memory for the sessions. */
+			session = (unsigned char *)kmalloc(sizeof(unsigned char)*num_session, GFP_KERNEL);
+			if (session == NULL)
             {
                 PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
                 return -1;
             }
 
-            /* Get the Session Information - array of all the session indices */
-            num_session = ti_ppm_get_session (-1, num_session, session);
+			/* Get the Session Information - array of all the session indices */
+			num_session = ti_ppm_get_session (-1, num_session, session);
 
-            /* Cycle through all the VPID and get the stats */
-            while (index < num_session)
-            {
+			/* Cycle through all the VPID and get the stats */
+			while (index < num_session)
+			{
 
-                TI_PP_SESSION_STATS   session_stats;
+				TI_PP_SESSION_STATS   session_stats;
 
-                /* Get the VPID statistics. */
-                ti_ppm_get_session_stats(session[index], &session_stats);
+				/* Get the VPID statistics. */
+				ti_ppm_get_session_stats(session[index], &session_stats);
 
-                printk ("SESSION index=%02d, handle=%02d: Fwd=%10d\n", index, session[index],
-                    session_stats.packets_forwarded);
-                /* Goto the next Session */
-                index = index + 1;
-            }
+				printk ("SESSION index=%02d, handle=%02d: Fwd=%10d\n", index, session[index],
+					session_stats.packets_forwarded);
+				/* Goto the next Session */
+				index = index + 1;
+			}
 
             PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
-            /* Free the session buffer memory */
-            kfree(session);
-        }
+			/* Free the session buffer memory */
+			kfree(session);
+		}
         return 0;
-    }
+	}
 
     if (strcmp(argv[1], "sz") == 0)
     {
@@ -6109,7 +4309,6 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
         printk (" TI_PP_PACKET_DESC:    %d \n", sizeof(TI_PP_PACKET_DESC));
         return 0;
     }
-
 
     /* Control comes here if the scope was not understood. */
     return -1;
@@ -6127,106 +4326,54 @@ static int ti_hil_show_cmd_handler(int argc, char* argv[])
  ***************************************************************************/
 static int ti_hil_set_cmd_handler(int argc, char* argv[])
 {
-    Uint32 i;
-#ifdef TI_HIL_TEST_SESSION_CREATION
-    Uint8   **grePktP = NULL;
-    Uint16  *grePktSizeP = NULL;
-#endif
+    /* Validate the number of arguments that have been passed. */
+    if (argc != 3)
+    {
+        printk ("ERROR: Incorrect Number of parameters passed.\n");
+        return -1;
+    }
 
     if (strcmp(argv[1], "timeout") == 0)
     {
         int tmp = (int) simple_strtol(argv[2], NULL, 0);
-
         if (tmp < 0)
             return -1;
 
-        ti_session_timeout_sec = tmp;
+        /* Convert the session timeout to usec units */
+        ti_session_timeout = tmp * HZ * 1000;
 
         /* Work is completed. */
         return 0;
     }
-    else if (strcmp(argv[1], "udp_timeout") == 0)
+
+    if (strcmp(argv[1], "udptimeout") == 0)
     {
         int tmp = (int) simple_strtol(argv[2], NULL, 0);
-
         if (tmp < 0)
             return -1;
 
-        ti_udp_session_timeout_sec = tmp;
-
-        /* Work is completed. */
-        return 0;
-    }
-    else if (strcmp(argv[1], "tdoxDbg") == 0)
-    {
-        int enDis = (int)simple_strtol(argv[2], NULL, 0);
-
-        if (enDis < 0 || enDis > 1)
-            return -1;
-
-        global_ti_hil_db.tdoxDbg = enDis;
+        /* Convert the session timeout to usec units */
+        ti_udp_session_timeout = tmp * HZ * 1000;
 
         /* Work is completed. */
         return 0;
     }
 
-    else if (strcmp(argv[1], "tdoxEvalAvgPktSize") == 0)
+    if (strcmp(argv[1], "threshold") == 0)
     {
         int threshold = (int) simple_strtol(argv[2], NULL, 0);
 
         if (threshold < 0)
             return -1;
 
-        global_ti_hil_db.tdoxEvalAvgPktSizeThresh = threshold;
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    else if (strcmp(argv[1], "tdoxEvalPPS") == 0)
-    {
-        int threshold = (int) simple_strtol(argv[2], NULL, 0);
-
-        if (threshold < 0)
-            return -1;
-
-        global_ti_hil_db.tdoxEvalPpsThresh = threshold;
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    else if (strcmp(argv[1], "tdoxEvalTime") == 0)
-    {
-        int threshold = (int) simple_strtol(argv[2], NULL, 0);
-
-        if (threshold < 0)
-            return -1;
-
-        global_ti_hil_db.tdoxEvalMinTimeMsec = threshold * 1000;
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    else if (strcmp(argv[1], "mtaAddress") == 0)
-    {
-        char    mtaAddress[6];
-
-        for (i = 0; i < 6; i++)
-        {
-            mtaAddress[i] = (int) simple_strtol(argv[2], NULL, 16);
-            argv[2] += 3;
-        }
-
-        ti_ppm_set_mta_mac_address(mtaAddress);
+        global_ti_hil_db.tdox_RTT_threshold_ms = threshold;
 
         /* Work is completed. */
         return 0;
     }
 
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
-    else if (strcmp(argv[1], "tunnelMode") == 0)
+    if (strcmp(argv[1], "tunnelMode") == 0)
     {
         int tunnelMode = (int) simple_strtol(argv[2], NULL, 0);
 
@@ -6238,9 +4385,10 @@ static int ti_hil_set_cmd_handler(int argc, char* argv[])
         return 0;
     }
 
-    else if (strcmp(argv[1], "cmAddress") == 0)
+    if (strcmp(argv[1], "cmAddress") == 0)
     {
         char    cmAddress[6];
+        int     i;
 
         for (i = 0; i < 6; i++)
         {
@@ -6255,244 +4403,8 @@ static int ti_hil_set_cmd_handler(int argc, char* argv[])
     }
 #endif
 
-    else if (strcmp(argv[1], "vpid") == 0)
-    {
-        struct net_device * dev = dev_get_by_name (&init_net, argv[2]);     
-        if(dev)
-        {
-            if (argc == 5)
-            {
-                dev->qos_virtual_scheme_idx = simple_strtol(argv[3], NULL, 0);
-            }
-            else
-            {
-                dev->qos_virtual_scheme_idx = NETDEV_PP_QOS_PROFILE_DEFAULT;
-            }
-            ti_hil_pp_event (TI_PP_ADD_VPID, (void *)dev);
-            dev_put(dev);
-        }
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    else if (strcmp(argv[1], "setClusterMaxCredit") == 0)
-    {
-        Uint32 clusterId = (Uint32) simple_strtol(argv[3], NULL, 0);
-        Uint32 maxGlobalCredit = (Uint32) simple_strtol(argv[4], NULL, 0);
-
-        if ((clusterId < 0)|| (clusterId > 32))
-        {
-            return -1;
-        }
-        if (maxGlobalCredit < 0)
-        {
-           return -1;
-        }
-        printk("setting cluster %d with max %d\n",clusterId, maxGlobalCredit);
-
-        if (strcmp(argv[2], "Byte") == 0)
-        {
-            ti_ppm_set_qos_cluster_max_global_credit(1, clusterId, maxGlobalCredit);
-        }
-        else
-        {
-            ti_ppm_set_qos_cluster_max_global_credit(0, clusterId, maxGlobalCredit);
-        }
-
-        /* Work is completed. */
-
-        return 0;
-    }
-
-    else if (strcmp(argv[1], "setQueueMaxCredit") == 0)
-    {
-        Uint32 queueId = (Uint32) simple_strtol(argv[3], NULL, 0);
-        Uint32 maxCredit = (Uint32) simple_strtol(argv[4], NULL, 0);
-
-        if ((queueId < 0)|| (queueId > 128))
-        {
-            return -1;
-        }
-
-        if (maxCredit < 0)
-        {
-    return -1;
-}
-
-        printk("setting queue %d with max %d\n", queueId, maxCredit);
-
-        if (strcmp(argv[2], "Byte") == 0)
-        {
-            ti_ppm_set_qos_queue_max_credit(1, queueId, maxCredit);
-        }
-        else
-        {
-            ti_ppm_set_qos_queue_max_credit(0, queueId, maxCredit);
-        }
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    else if (strcmp(argv[1], "setQueueItCredit") == 0)
-    {
-        Uint32 queueId = (Uint32) simple_strtol(argv[3], NULL, 0);
-        Uint32 itCredit = (Uint32) simple_strtol(argv[4], NULL, 0);
-
-        if ((queueId < 0)|| (queueId > 128))
-        {
-            return -1;
-        }
-
-        if (itCredit < 0)
-        {
-           return -1;
-        }
-
-        printk("setting queue %d with iteration credit %d\n", queueId, itCredit);
-
-        if (strcmp(argv[2], "Byte") == 0)
-        {
-            ti_ppm_set_qos_queue_iteration_credit(1, queueId, itCredit);
-        }
-        else
-        {
-            ti_ppm_set_qos_queue_iteration_credit(0, queueId, itCredit);
-        }
-
-        /* Work is completed. */
-        return 0;
-    }
-
-    else if (strcmp(argv[1], "dropped_packets_bit_map") == 0)
-    {
-        int cmd;
-        int val;
- 
-        /* Check for bug of last arg */ 
-        if (!isalnum(*argv[argc-1]))
-        {
-            /* Ignore last */
-            argc--;
-        }
-
-        if (argc == 2) 
-        {
-            /* Show */
-            printk("dropped_packets_bit_map 0x%X\n", dropped_packets_bit_map);
-            return 0;
-        }
-        else if (argc < 4)
-        {
-            /* Message. Silenty ignore argc > 4 due to bug(??) in caller when providing argc/argv */
-            printk("ERROR: dropped_packets_bit_map 0x%X - %d parameters: argv[0] %s, argv[1] %s, argv[2] %s, argv[3] %s",
-                   dropped_packets_bit_map, argc
-                   ,argc > 0 ? argv[0] : NULL       /* Print agrv[i] if it exists */
-                   ,argc > 1 ? argv[1] : NULL
-                   ,argc > 2 ? argv[2] : NULL
-                   ,argc > 3 ? argv[3] : NULL
-                   );
-            return -1;
-        }
-
-        cmd = (int) simple_strtol(argv[2], NULL, 0);
-        val = (int) simple_strtol(argv[3], NULL, 0);
-        if (cmd == 0)
-        {
-            /* Unset, remove appropriate bit */
-            DROPPED_PACKETS_BITMAP_UNSET(val);
-        }
-        else
-        {
-            /* Set, set appropriate bit */
-            DROPPED_PACKETS_BITMAP_SET(val);
-        }
-        /* Work is completed. */
-        return 0;
-    }
-
-#ifdef TI_HIL_TEST_SESSION_CREATION
-    else if (strcmp(argv[1], "usPktDataIngress") == 0)
-    {
-        testPktP = &usPktDataIngressP;
-        testPktSizeP = &usPktDataIngressSize;
-    }
-    else if (strcmp(argv[1], "usPktDataEgress") == 0)
-    {
-        testPktP = &usPktDataEgressP;
-        testPktSizeP = &usPktDataEgressSize;
-    }
-    else if (strcmp(argv[1], "dsPktDataIngress") == 0)
-    {
-        testPktP = &dsPktDataIngressP;
-        testPktSizeP = &dsPktDataIngressSize;
-    }
-    else if (strcmp(argv[1], "dsPktDataEgress") == 0)
-    {
-        testPktP = &dsPktDataEgressP;
-        testPktSizeP = &dsPktDataEgressSize;
-    }
-
-    if (testPktSizeP != NULL)
-    {
-        unsigned int templateSize = 0;
-        Char *endptr;
-
-        if (argc != 4)
-        {
-            printk("Test commands format: set **PktData*gress PktString PktLength\n");
-            return -EINVAL;
-        }
-
-        /* if testPktP is already allocated - make sure to free it before reallocating */
-        if (*testPktP)
-        {
-            kfree(*testPktP);
-        }
-
-        /* Allocate *testPktP and reset it */
-        *testPktSizeP = (Uint32)simple_strtol(argv[3], NULL, 0);
-        *testPktP = kmalloc(*testPktSizeP, GFP_KERNEL);
-        if (*testPktP == NULL)
-        {
-            printk("Could not allocate %d bytes for testPktP\n", *testPktSizeP);
-            return -ENOMEM;
-        }
-        memset(*testPktP, 0, *testPktSizeP);
-
-        /* Copy the packet */
-        endptr = argv[2];
-        while (true)
-        {
-            long val;
-            val = (Int32)simple_strtol(endptr, &endptr, 16);
-            if ((val < 0) || (val > 0xFF) || ((*endptr != ':') && (*endptr != '-') && (*endptr != '\0')))
-            {
-                printk("\nError found\n");
-                kfree(*testPktP);
-                return -EINVAL;
-            }
-            (*testPktP)[templateSize++] = (Char)val;
-            if (*endptr == '\0')
-            {
-                break;
-            }
-            if (templateSize > *testPktSizeP)
-            {
-                printk("Warning: packet size received is shorter than the template - truncating packet\n");
-                break;
-            }
-            endptr++;
-        }
-
-        /* Work is completed. */
-        return 0;
-    }
-#endif
-
     /* Control comes here if the command was not understood. */
-    return -EINVAL;
+    return -1;
 }
 
 /**************************************************************************
@@ -6516,10 +4428,11 @@ static int ti_hil_reset_cmd_handler(int argc, char* argv[])
         return -1;
     }
 
-    /* Reset the session timeout to default, i.e., 3 seconds. */
+    /* Reset the session timeout to default, i.e., 30 seconds. */
     if (strcmp(argv[1], "timeout") == 0)
     {
-        ti_session_timeout_sec = DEFAULT_SESSION_TIMEOUT_SEC;
+        ti_session_timeout = DEFAULT_TI_SESSION_TIMEOUT;
+        ti_udp_session_timeout = DEFAULT_TI_UDP_SESSION_TIMEOUT;
 
         /* Work is completed. */
         return 0;
@@ -6544,18 +4457,6 @@ static int ti_hil_reset_cmd_handler(int argc, char* argv[])
         /* Work is completed. */
         return 0;
     }
-    if (strcmp(argv[1], "vpid") == 0)
-    {
-        struct net_device * dev = dev_get_by_name (&init_net, argv[2]);     
-        if(dev)
-        {
-            ti_hil_pp_event (TI_PP_REMOVE_VPID, (void *)dev);
-            dev_put(dev);
-        }
-
-        /* Work is completed. */
-        return 0;
-    }
 
     /* Control comes here if the command was not understood. */
     return -1;
@@ -6574,70 +4475,52 @@ static int ti_hil_reset_cmd_handler(int argc, char* argv[])
  ***************************************************************************/
 static int ti_hil_write_cmds (struct file *file, const char *buffer, unsigned long count, void *data)
 {
-    char*   pp_cmd;
-    char*   argv[10];
-    int     argc = 0;
-    char*   ptr_cmd;
+	char    pp_cmd[100];
+	char*	argv[10];
+	int		argc = 0;
+	char*	ptr_cmd;
     char*   delimitters = " \n\t";
     char*   ptr_next_tok;
 
-#ifdef TI_HIL_TEST_SESSION_CREATION
-    Uint8   **grePktP = NULL;
-    Uint16  *grePktSizeP = NULL;
-#endif
+	/* Validate the length of data passed. */
+	if (count > 100)
+		count = 100;
 
-    pp_cmd = kmalloc(count+1, GFP_KERNEL);
-    if (pp_cmd == 0)
-    {
-        printk(KERN_ERR "Could not allocate %lu bytes for pp_cmd\n", count);
-        return -ENOMEM;
-    }
-
-    /* Initialize the buffer before using it. count+1 in order to put null at the end of the buffer after it will be copy from user*/
-    memset ((void *)&pp_cmd[0], 0, count+1);
+    /* Initialize the buffer before using it. */
+    memset ((void *)&pp_cmd[0], 0, sizeof(pp_cmd));
     memset ((void *)&argv[0], 0, sizeof(argv));
 
-    /* Copy from user space. */
-    if (copy_from_user (pp_cmd, buffer, count))
-    {
-        kfree(pp_cmd);
-        return -EFAULT;
-    }
+	/* Copy from user space. */
+	if (copy_from_user (&pp_cmd, buffer, count))
+		return -EFAULT;
 
-    if (pp_cmd[0] == 0)
-    {
-         kfree(pp_cmd);
-         return -EINVAL;
-    }
+    ptr_next_tok = &pp_cmd[0];
 
-    /* Extract the first command. */
-    ptr_next_tok = pp_cmd;
+	/* Tokenize the command. Check if there was a NULL entry. If so be the case the
+     * user did not know how to use the entry. Print the help screen. */
+	ptr_cmd = strsep(&ptr_next_tok, delimitters);
+    if (ptr_cmd == NULL)
+        return -1;
 
     /* Parse all the commands typed. */
-    while (1)
-    {
-    ptr_cmd = strsep(&ptr_next_tok, delimitters);
-    if (ptr_cmd == NULL)
-    {
-            /* 'strsep' returns null if there was no tok when it gets to '\0' */
-            break;
-        }
-        argv[argc++] = ptr_cmd;
+	do
+	{
+        /* Extract the first command. */
+		argv[argc++] = ptr_cmd;
 
-        if (ptr_next_tok == NULL)
-        {
-            /* no next tok*/
-            break;
-        }
         /* Validate if the user entered more commands.*/
-        if (argc >=10)
-        {
-            printk ("ERROR: Incorrect too many parameters dropping the command\n");
-            kfree(pp_cmd);
-            return -EFAULT;
-        }
-    }
+		if (argc >=10)
+		{
+			printk ("ERROR: Incorrect too many parameters dropping the command\n");
+			return -EFAULT;
+		}
 
+        /* Get the next valid command. */
+		ptr_cmd = strsep(&ptr_next_tok, delimitters);
+	} while (ptr_cmd != NULL);
+
+	/* We have an extra argument when strsep is used instead of strtok */
+	argc--;
 
     /******************************* Command Handlers *******************************/
 
@@ -6646,9 +4529,17 @@ static int ti_hil_write_cmds (struct file *file, const char *buffer, unsigned lo
     {
         /* Call the Show Command Handler. */
         if (ti_hil_show_cmd_handler (argc, argv) < 0)
+            return -1;
+    }
+
+    /* Deinitialize Command Handlers */
+    else if (strncmp(argv[0], "deinit", strlen("deinit")) == 0)
+    {
+        /* Deinitialize all the packet processor components. */
+        if (ti_ppm_deinitialize() < 0)
         {
-            kfree(pp_cmd);
-            return -EFAULT;
+            printk ("Error: Packet Processor Deinitialization Failed\n");
+            return -1;
         }
     }
 
@@ -6657,10 +4548,7 @@ static int ti_hil_write_cmds (struct file *file, const char *buffer, unsigned lo
     {
         /* Call the Set Command Handler. */
         if (ti_hil_set_cmd_handler (argc, argv) < 0)
-        {
-            kfree(pp_cmd);
-            return -EFAULT;
-        }
+            return -1;
     }
 
     /* Deinitialize Command Handlers */
@@ -6668,27 +4556,24 @@ static int ti_hil_write_cmds (struct file *file, const char *buffer, unsigned lo
     {
         /* Call the Reset Command Handler. */
         if (ti_hil_reset_cmd_handler (argc, argv) < 0)
-        {
-            kfree(pp_cmd);
-            return -EFAULT;
-        }
+            return -1;
     }
 
     /* cable_pp: disable/enable capability */
     else if (strcmp(argv[0], "enable") == 0)
     {
-        global_ti_hil_db.hil_disabled = 0;
+	    global_ti_hil_db.hil_disabled = 0;
     }
 
     else if (strcmp(argv[0], "disable") == 0)
     {
-        global_ti_hil_db.hil_disabled = 1;
-        ti_ppm_flush_sessions(-1);
+	    global_ti_hil_db.hil_disabled = 1;
+	    ti_ppm_flush_sessions(-1);
     }
 
     else if (strcmp(argv[0], "dbg") == 0)
     {
-        global_ti_hil_db.dbg_disabled = 0;
+	    global_ti_hil_db.dbg_disabled = 0;
     }
 
     else if (strcmp(argv[0], "nodbg") == 0)
@@ -6708,98 +4593,107 @@ static int ti_hil_write_cmds (struct file *file, const char *buffer, unsigned lo
 
     else if (strcmp(argv[0], "tdox") == 0)
     {
-        global_ti_hil_db.tdox_disabled = 0;
+	    global_ti_hil_db.tdox_disabled = 0;
     }
 
     else if (strcmp(argv[0], "notdox") == 0)
     {
-        global_ti_hil_db.tdox_disabled = 1;
+	    global_ti_hil_db.tdox_disabled = 1;
     }
-    else if (strcmp(argv[0], "ackSupp") == 0)
-    {  
-        char pram = *(argv[1]);
-        int enDis = 0;
-        if(pram == '1') 
-        {
-            enDis = 1;
-        }
-        ti_ppm_set_ack_suppression(enDis);
-    }
+
     else if ((strcmp(argv[0], "qos") == 0) && (1 == global_ti_hil_db.qos_disabled) )
     {
         unsigned int i;
-        unsigned int lockKey = 0;
-
+        int curr_hil_state;
+        unsigned long lockKey = 0;
+        
         PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
-
+        
+        curr_hil_state = global_ti_hil_db.hil_disabled;
+        global_ti_hil_db.hil_disabled = 1;
         ti_ppm_flush_sessions(-1);
+        
         // go over all devices and setup QoS
         for( i = 0; i < TI_MAX_DEVICE_INDEX; i++ )
         {
-            struct net_device *cur_dev = 0;
+            struct net_device *cur_dev;
+            
             cur_dev = dev_get_by_index(&init_net, i);
+            
             if( !cur_dev )
                 continue;
-
+            
             if (-1 == cur_dev->vpid_handle)
-            {
-                dev_put(cur_dev);
+			{
+				dev_put(cur_dev);
                 continue;
-            }
+			}
 
             if (NULL != cur_dev->qos_setup_hook)
             {
                 cur_dev->qos_setup_hook( cur_dev );
             }
-            dev_put(cur_dev);
+			dev_put(cur_dev);
         }
 
+        global_ti_hil_db.qos_disabled = 0;
+        global_ti_hil_db.hil_disabled = curr_hil_state;
+        
         PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
     }
-
+    
     else if ((strcmp(argv[0], "noqos") == 0) && (0 == global_ti_hil_db.qos_disabled) )
     {
         unsigned int i;
-        unsigned int lockKey = 0;
-
+        int curr_hil_state;
+        unsigned long lockKey = 0;
+        
         PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
+        curr_hil_state = global_ti_hil_db.hil_disabled;
+        global_ti_hil_db.hil_disabled = 1;
         ti_ppm_flush_sessions(-1);
+        
         // go over all devices and shutdown QoS
         for( i = 0; i < TI_MAX_DEVICE_INDEX; i++ )
         {
-            struct net_device *cur_dev = 0;
+            struct net_device *cur_dev;
+            
             cur_dev = dev_get_by_index(&init_net, i);
+            
             if( !cur_dev )
                 continue;
-
+            
             if (-1 == cur_dev->vpid_handle)
-            {
-                dev_put(cur_dev);
+			{
+				dev_put(cur_dev);
                 continue;
-            }
-
+			}
+            
             if (NULL != cur_dev->qos_shutdown_hook)
             {
                 cur_dev->qos_shutdown_hook( cur_dev );
             }
-            dev_put(cur_dev);
+			dev_put(cur_dev);
         }
+        
+        global_ti_hil_db.qos_disabled = 1;
+        global_ti_hil_db.hil_disabled = curr_hil_state;
 
         PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
     }
 
     else if (strcmp(argv[0], "psm") == 0)
     {
-        ti_ppm_flush_sessions(-1);
         ti_ppm_enable_psm();
     }
 
     else if (strcmp(argv[0], "nopsm") == 0)
     {
         ti_ppm_disable_psm();
-    }
 
+        /* Call flush sessions API with -1 */
+    }
 
     else if (strcmp(argv[0], "flush_all_sessions") == 0)
     {
@@ -6807,113 +4701,9 @@ static int ti_hil_write_cmds (struct file *file, const char *buffer, unsigned lo
         ti_ppm_flush_sessions(-1);
     }
 
-#ifdef TI_HIL_TEST_SESSION_CREATION
-    else if (strcmp(argv[0], "greCreateSession") == 0)
-    {
-        ti_hil_test_gre_session_creation();
-    }
-    else if (strcmp(argv[0], "printUsPktDataIngress") == 0)
-    {
-        grePktP = &usPktDataIngressP;
-        grePktSizeP = &usPktDataIngressSize;
-    }
-    else if (strcmp(argv[0], "printUsPktDataEgress") == 0)
-    {
-        grePktP = &usPktDataEgressP;
-        grePktSizeP = &usPktDataEgressSize;
-    }
-    else if (strcmp(argv[0], "printDsPktDataIngress") == 0)
-    {
-        grePktP = &dsPktDataIngressP;
-        grePktSizeP = &dsPktDataIngressSize;
-    }
-    else if (strcmp(argv[0], "printDsPktDataEgress") == 0)
-    {
-        grePktP = &dsPktDataEgressP;
-        grePktSizeP = &dsPktDataEgressSize;
-    }
-
-    if (grePktSizeP != NULL)
-    {
-        Uint32 i;
-
-        if (*grePktP)
-        {
-            Bool backspaceNeeded = false;
-            for (i = 0; i < *grePktSizeP; i++)
-            {
-                backspaceNeeded = true;
-                printk("%02X:", (*grePktP)[i]);
-                if ((i & 0x7) == 0x7)
-                {
-                    printk("\b \b\n");
-                    backspaceNeeded = false;
-                }
-            }
-            if (backspaceNeeded)
-            {
-                printk("\b \b");
-            }
-            printk("\n");
-        }
-        else
-        {
-            printk("Was not set!!!\n");
-        }
-    }
-#endif
-
-    kfree(pp_cmd);
     return count;
 }
 
-#ifdef TI_PPM_HW_STATS
-/*
- * Poll Session Statistics to get statistics for different priorities
- */
-static void poll_session_stat_timer_expired (unsigned long data)
-{
-   int               num_session;
-   unsigned char*    sessions;
-   int               index = 0;
-   Uint32            lockKey;
-
-   PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
-   /* Get the number of sessions that are available. */
-   num_session = ti_ppm_get_session (-1, 0, NULL);
-
-   /* Allocate memory for the sessions. */
-   sessions = (unsigned char *)kmalloc(sizeof(unsigned char)*num_session, GFP_KERNEL);
-   if (sessions == NULL)
-   {
-	  PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-	  return;
-   }
-
-   /* Get the Session Information - array of all the session indices */
-   num_session = ti_ppm_get_session (-1, num_session, sessions);
-
-   /* Cycle through all the VPID and get the stats */
-   while (index < num_session)
-   {
-	  /* Get the pointer to the Session Information. */
- 	  ti_ppm_update_hw_stats(sessions[index]);
-	  /* Goto the next Session */
-	  index = index + 1;
-   }
-
-   PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
-
-   /* Free the session buffer memory */
-   kfree(sessions);
-
-   /* The PDSP passed the health check; restart the timer */
-   poll_session_stat_timer.expires = jiffies + POLL_SESSION_STAT_TIMER*HZ;
-   add_timer (&poll_session_stat_timer);
-   return;
-}
-
-#endif
 /**************************************************************************
  * FUNCTION NAME : ti_hil_health_timer_expired
  **************************************************************************
@@ -6936,7 +4726,7 @@ static void ti_hil_health_timer_expired (unsigned long data)
     }
 
     /* The PDSP passed the health check; restart the timer */
-    pdsp_health_timer.expires = jiffies + (PDSP_HEALTH_TIMER_SEC * HZ);
+    pdsp_health_timer.expires = jiffies + PDSP_HEALTH_TIMER*HZ;
     add_timer (&pdsp_health_timer);
     return;
 }
@@ -6948,21 +4738,19 @@ int ti_hil_read_devs(char* buf, char **start, off_t offset, int count,
     int len=0;
     unsigned int limit = count - 80;
 
+#ifndef TI_MAX_DEVICE_INDEX
+#define TI_MAX_DEVICE_INDEX 32
+#endif
+
     for( i = 0; i < TI_MAX_DEVICE_INDEX; i++ )
     {
-         struct net_device *cur_dev = 0;
+         struct net_device *cur_dev;
          TI_PP_VPID_STATS   vpid_stats;
 
          cur_dev = dev_get_by_index(&init_net, i);
+
          if( !cur_dev )
-         {
               continue;
-         }
-         if (cur_dev->vpid_handle >= TI_PP_MAX_VPID || cur_dev->vpid_handle < 0)
-         {
-             dev_put(cur_dev);
-              continue;
-         }
 
          /* Get the VPID statistics. */
          if( ti_ppm_get_vpid_stats( cur_dev->vpid_handle , &vpid_stats) < 0 )
@@ -6974,6 +4762,9 @@ int ti_hil_read_devs(char* buf, char **start, off_t offset, int count,
          /* Print the statistics on the console. */
          if( len < limit )
              len += sprintf(buf + len, "   /dev/%s: vpid=%d pid=%d \n", cur_dev->name, cur_dev->vpid_handle, cur_dev->pid_handle );
+
+		 dev_put(cur_dev);
+
          if( len < limit )
              len += sprintf(buf + len, "-----------------------------------------\n");
          if( len < limit )
@@ -7002,7 +4793,6 @@ int ti_hil_read_devs(char* buf, char **start, off_t offset, int count,
              len += sprintf(buf + len, "Tx Errors           : %u\n", vpid_stats.tx_error);
          if( len < limit )
              len += sprintf(buf + len, "Tx Discards         : %u\n\n", vpid_stats.tx_discard);
-         dev_put(cur_dev);
     }
 
     return len;
@@ -7020,8 +4810,8 @@ int ti_hil_read_devs(char* buf, char **start, off_t offset, int count,
  **************************************************************************/
 static int ti_hil_intrusive_init (void)
 {
-    struct proc_dir_entry*  ptr_dir_entry;
-    struct proc_dir_entry*  ptr_dev_entry;
+    struct proc_dir_entry*	ptr_dir_entry;
+    struct proc_dir_entry*	ptr_dev_entry;
     int                     index = 0;
 
     /* Register an event handler to listen to events. */
@@ -7033,22 +4823,25 @@ static int ti_hil_intrusive_init (void)
     }
 
     /* Create the PROC Entry used by the TCA Configuration Engine. */
-    ptr_dir_entry = create_proc_entry("ti_pp" ,0644, init_net.proc_net);
-    ptr_dev_entry = create_proc_entry("ti_pp_dev" ,0644, init_net.proc_net);
+    ptr_dir_entry = create_proc_entry("ti_pp", S_IFREG|S_IWUSR,
+                                               init_net.proc_net);
+    ptr_dev_entry = create_proc_entry("ti_pp_dev", S_IFREG|S_IRUGO,
+                                                   init_net.proc_net);
 
     if( (ptr_dir_entry == NULL) || (ptr_dev_entry == NULL ) )
 	{
         printk (KERN_ERR "PP: Error: Unable to create Packet Processor proc entry.\n");
     	return -1;
     }
-    ptr_dir_entry->data      = NULL;
-    ptr_dir_entry->read_proc  = NULL;
+    ptr_dir_entry->data 	 = NULL;
+	ptr_dir_entry->read_proc  = NULL;
     ptr_dir_entry->write_proc = ti_hil_write_cmds;
+	ptr_dir_entry->owner 	 = THIS_MODULE;
 
-
-    ptr_dev_entry->data      = NULL;
-    ptr_dev_entry->read_proc  = ti_hil_read_devs;
+    ptr_dev_entry->data 	 = NULL;
+	ptr_dev_entry->read_proc  = ti_hil_read_devs;
     ptr_dev_entry->write_proc = NULL;;
+	ptr_dev_entry->owner 	 = THIS_MODULE;
 
     /* Create a timer to poll for the health */
     init_timer (&pdsp_health_timer);
@@ -7056,26 +4849,17 @@ static int ti_hil_intrusive_init (void)
     pdsp_health_timer.data     = 0;
 
     /* Start the timer. */
-    pdsp_health_timer.expires = jiffies + (PDSP_HEALTH_TIMER_SEC * HZ);
+    pdsp_health_timer.expires = jiffies + PDSP_HEALTH_TIMER*HZ;
     add_timer (&pdsp_health_timer);
 
-#ifdef TI_PPM_HW_STATS
-    /* Create a timer to poll session statistics */
-    init_timer (&poll_session_stat_timer);
-    poll_session_stat_timer.function = poll_session_stat_timer_expired;
-    poll_session_stat_timer.data     = 0;
-
-    /* Start the timer. */
-    poll_session_stat_timer.expires = jiffies + POLL_SESSION_STAT_TIMER*HZ;
-    add_timer (&poll_session_stat_timer);
-
-#endif
     /* Initialize the counters for the HIL Analysis. */
     for(index = 0; index < HIL_MAX_NUM_BUCKETS; index++)
-    {
         global_ti_hil_db.session_bucket[index] = 0;
-    }
 
+#ifdef CONFIG_GENERIC_CONNTRACK
+    /* Initialize the HIL Session to Connection Tracking Mapper. */
+    memset ((void *)&hil_session_generic_ct_mapper[0], 0, sizeof(hil_session_generic_ct_mapper));
+#endif
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_NF_CONNTRACK_IPV4)
     /* Initialize the HIL Session to Connection Tracking Mapper. */
     memset ((void *)&hil_session_ct_mapper[0], 0, sizeof(hil_session_ct_mapper));
@@ -7086,20 +4870,15 @@ static int ti_hil_intrusive_init (void)
     memset ((void *)&hil_mfc_session_mapper[0], 0, sizeof(hil_mfc_session_mapper));;
 #endif /* CONFIG_IP_MULTICAST */
 
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
-    /* Initialize the HIL Session to Connection Tracking Mapper. */
-    memset ((void *)&hil_session_generic_ct_mapper[0], 0, sizeof(hil_session_generic_ct_mapper));
-#endif
-
     ti_hil_tdox_init();
 
     /* Initialize PP Path */
     PPP_Init();
 
-    FREE_RUNNING_COUNTER_ENABLE();
+    AVALANCHE_PERF_MON_COUNTER_ENABLE();
 
     /* Profile has been successfully initialized. */
-    return 0;
+	return 0;
 }
 
 /**************************************************************************
@@ -7123,7 +4902,7 @@ static int ti_hil_intrusive_deinit(void)
  * FUNCTION NAME : ti_hil_enable_psm
  **************************************************************************
  * DESCRIPTION   :
- *  Enable Power Saving Mode (PSM) API
+ *  Enable Power Saving Mode (PSM) API 
  *
  * RETURNS       :
  *  0   -   Success
@@ -7131,6 +4910,13 @@ static int ti_hil_intrusive_deinit(void)
  **************************************************************************/
 int ti_hil_enable_psm (void)
 {
+    printk(KERN_DEBUG "%s: Start Enable PP PSM\n", __FUNCTION__);
+
+    /* Turn off acceleration: */
+    /* Disable new sessions - HIL disable */
+    printk(KERN_INFO "%s: Disable new sessions - HIL disabled\n", __FUNCTION__);
+    global_ti_hil_db.hil_disabled = 1; 
+    
     /* Delete old sessions in the system */
     printk(KERN_INFO "%s: Flush all old sessions\n", __FUNCTION__);
     if (ti_ppm_flush_sessions(-1) < 0)
@@ -7138,17 +4924,16 @@ int ti_hil_enable_psm (void)
         printk ("Error: Unable to flush all sessions\n");
         return -1;
     }
-
+    
     /* Call PPM enable PSM */
     return ti_ppm_enable_psm();
-       
 }
 
 /**************************************************************************
  * FUNCTION NAME : ti_hil_disable_psm
  **************************************************************************
  * DESCRIPTION   :
- *  Disable Power Saving Mode (PSM) API
+ *  Disable Power Saving Mode (PSM) API 
  *
  * RETURNS       :
  *  0   -   Success
@@ -7156,6 +4941,8 @@ int ti_hil_enable_psm (void)
  **************************************************************************/
 int ti_hil_disable_psm (void)
 {
+    printk(KERN_DEBUG "%s: Start Disable PP PSM\n", __FUNCTION__);
+
     /* Call PPM disable PSM */
     if (ti_ppm_disable_psm() < 0)
     {
@@ -7163,272 +4950,16 @@ int ti_hil_disable_psm (void)
         return -1;
     }
 
+    /* Turn on acceleration: */
+    /* Enable new sessions - HIL enable */
+    global_ti_hil_db.hil_disabled = 0; 
+    printk(KERN_INFO "%s: Enable new sessions - HIL enabled\n", __FUNCTION__);
+
     return 0;
-}
-
-#if 0
-Uint8 usPktDataIngress[] =
-{
-    0x00, 0x14, 0xF1, 0xE5, 0x4C, 0x32, // ETH DA
-    0x00, 0x0D, 0xBC, 0x20, 0xB1, 0x0E, // ETH SA
-    0x81, 0x00,                         // VLAN Header 0x8100
-    0x00, 0x37,                         // VLAN Identifier - 55
-    0x08, 0x00,                         // ETH Type
-    0x45, 0x00,                         // IP Version/Header Length, IP TOS
-    0x03, 0xEE,                         // IP Total Length - updated per packet
-    0x00, 0x00, 0x00, 0x00,             // IP Identification, IP Fragment
-    0x40,                               // IP TTL
-    0x11,                               // IP Protocol - UDP
-    0xFA, 0xA8,                         // IP Checksum
-    0x0A, 0x64, 0x34, 0xC7,             // IP SA - 10.100.52.199
-    0x0A, 0x64, 0x32, 0xC8,             // IP DA - 10.100.50.200
-    0x00, 0x40, 0x07, 0xD0,             // UDP SRC Port (64), UDP DST Port (2000)
-    0x03, 0xDA,                         // UDP Length
-    0x00, 0x00,                         // UDP Checksum
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Payload  
-};
-
-Uint8 usPktDataEgress[] =
-{
-    0x00, 0x14, 0xF1, 0xE5, 0x4C, 0x32, // ETH DA
-    0x00, 0x0D, 0xBC, 0x20, 0xB1, 0x0E, // ETH SA
-    0x08, 0x00,                         // ETH Type
-    0x45, 0x00,                         // IP Version/Header Length, IP TOS
-    0x05, 0xDC,                         // IP Total Length - updated per packet
-    0x00, 0x00, 0x00, 0x00,             // IP Identification, IP Fragment
-    0x40,                               // IP TTL
-    0x2F,                               // IP Protocol - UDP
-    0xF8, 0x9C,                         // IP Checksum
-    0x0A, 0x64, 0x34, 0xC7,             // IP SA - 10.100.52.199
-    0x0A, 0x64, 0x32, 0xC8,             // IP DA - 10.100.50.200
-    0x00, 0x00, 0x65, 0x58,             // GRE header
-                                        
-    0x00, 0x14, 0xF1, 0xE5, 0x4C, 0x32, // ETH DA
-    0x00, 0x0D, 0xBC, 0x20, 0xB1, 0x0E, // ETH SA
-    0x08, 0x00,                         // ETH Type
-    0x45, 0x00,                         // IP Version/Header Length, IP TOS
-    0x03, 0xD6,                         // IP Total Length - updated per packet
-    0x00, 0x00, 0x00, 0x00,             // IP Identification, IP Fragment
-    0x40,                               // IP TTL
-    0x11,                               // IP Protocol - UDP
-    0xFA, 0xC0,                         // IP Checksum
-    0x0A, 0x64, 0x34, 0xC7,             // IP SA - 10.100.52.199
-    0x0A, 0x64, 0x32, 0xC8,             // IP DA - 10.100.50.200
-    0x00, 0x40, 0x07, 0xD0,             // UDP SRC Port (64), UDP DST Port (2000)
-    0x03, 0xDA,                         // UDP Length
-    0x00, 0x00,                         // UDP Checksum
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Payload  
-};
-
-Uint8 dsPktDataIngress[] =
-{
-    0x00, 0x0D, 0xBC, 0x20, 0xB1, 0x0E, // ETH DA
-    0x00, 0x00, 0x00, 0x06, 0x16, 0x01, // ETH SA
-    0x08, 0x00,                         // ETH Type
-    0x45, 0x00,                         // IP Version/Header Length, IP TOS
-    0x05, 0xDC,                         // IP Total Length - updated per packet
-    0x00, 0x00, 0x00, 0x00,             // IP Identification, IP Fragment
-    0x40,                               // IP TTL
-    0x2F,                               // IP Protocol - GRE
-    0xF8, 0x9C,                         // IP Checksum
-    0x0A, 0x64, 0x32, 0xC8,             // IP SA - 10.100.50.200
-    0x0A, 0x64, 0x34, 0xC7,             // IP DA - 10.100.52.199
-    0x00, 0x00, 0x65, 0x58,             // GRE header
-
-    0x00, 0x0D, 0xBC, 0x20, 0xB1, 0x0E, // ETH DA
-    0x00, 0x00, 0x00, 0x06, 0x16, 0x01, // ETH SA
-    0x08, 0x00,                         // ETH Type
-    0x45, 0x00,                         // IP Version/Header Length, IP TOS
-    0x03, 0xD6,                         // IP Total Length - updated per packet
-    0x00, 0x00, 0x00, 0x00,             // IP Identification, IP Fragment
-    0x40,                               // IP TTL
-    0x11,                               // IP Protocol - UDP
-    0xFA, 0xC0,                         // IP Checksum
-    0x0A, 0x64, 0x32, 0xC8,             // IP SA - 10.100.50.200
-    0x0A, 0x64, 0x34, 0xC7,             // IP DA - 10.100.52.199
-    0x00, 0x64, 0x00, 0x64,             // UDP SRC Port (100), UDP DST Port (100)
-    0x03, 0xC2,                         // UDP Length
-    0x00, 0x00,                         // UDP Checksum
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Payload  
-};
-
-Uint8 dsPktDataEgress[] =
-{
-    0x00, 0x0D, 0xBC, 0x20, 0xB1, 0x0E, // ETH DA
-    0x00, 0x00, 0x00, 0x06, 0x16, 0x01, // ETH SA
-    0x81, 0x00,                         // VLAN Header 0x8100
-    0x00, 0x37,                         // VLAN Identifier - 55
-    0x08, 0x00,                         // ETH Type
-    0x45, 0x00,                         // IP Version/Header Length, IP TOS
-    0x03, 0xD6,                         // IP Total Length - updated per packet
-    0x00, 0x00, 0x00, 0x00,             // IP Identification, IP Fragment
-    0x40,                               // IP TTL
-    0x11,                               // IP Protocol - UDP
-    0xFA, 0xC0,                         // IP Checksum
-    0x0A, 0x64, 0x32, 0xC8,             // IP SA - 10.100.50.200
-    0x0A, 0x64, 0x34, 0xC7,             // IP DA - 10.100.52.199
-    0x00, 0x64, 0x00, 0x64,             // UDP SRC Port (100), UDP DST Port (100)
-    0x03, 0xC2,                         // UDP Length
-    0x00, 0x00,                         // UDP Checksum
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // Payload  
-};
-#endif
-
-#ifdef TI_HIL_TEST_SESSION_CREATION
-void ti_hil_test_session_creation(void)
-{
-    struct sk_buff *skb;
-    struct net_device *cniDev;
-    struct net_device *ethDev;
-    char cniVpid;
-    char ethVpid;
-    char tempVpid;
-    TI_PP_VPID vpid;
-    TI_PP_PID   pid;
-    TI_PP_SESSION       *ptr_session;
-    Bool    usSession = False;
-    Bool    dsSession = False;
-
-    if ((usPktDataIngressP != NULL) && (usPktDataEgressP != NULL))
-    {
-        usSession = True;
-    }
-    if ((dsPktDataIngressP != NULL) && (dsPktDataEgressP != NULL))
-    {
-        dsSession = True;
-    }
-    if ((usSession == False) && (dsSession == False))
-    {
-        printk("ti_hil_test_session_creation: Cannot create session since one of the packets was not configured\n");
-        return;
-    }
-    else if (usSession == False)
-    {
-        printk("ti_hil_test_session_creation: Cannot create US session since one of the packets was not configured\n");
-    }
-    else if (dsSession == False)
-    {
-        printk("ti_hil_test_session_creation: Cannot create DS session since one of the packets was not configured\n");
-    }
-
-    cniVpid = -1;
-    ethVpid = -1;
-    for (tempVpid = TI_PP_MAX_VPID-1; ((signed char) tempVpid) >= 0; tempVpid--)
-    {
-        if (ti_ppm_get_vpid_info (tempVpid, &vpid) == 0)
-        {
-            if (ti_ppm_get_pid_info  (vpid.parent_pid_handle, &pid) == 0)
-    {
-        if (TI_PP_PID_TYPE_DOCSIS == pid.type)
-        {
-            cniVpid = tempVpid;
-            if (ethVpid != 0xFF)
-            {
-                break;
-            }
-        }
-        // TBD: when several ethernet VPID will be configured, need to know which is relevant
-        if (TI_PP_PID_TYPE_ETHERNET == pid.type)
-        {
-            ethVpid = tempVpid;
-            if (cniVpid != 0xFF)
-            {
-                break;
-            }
-        }
-    }
-        }
-    }
-    if ((ethVpid == -1) || (cniVpid == -1))
-    {
-        printk("ti_hil_test_session_creation: Failed to acquire ethVpid or cniVpid\n");
-        return;
-    }
-
-    cniVpid = ethVpid;
-    cniDev = __dev_get_by_name(&init_net, "cni0");
-    ethDev = __dev_get_by_name(&init_net, "eth0");
-
-    if(!(skb = dev_alloc_skb(2048)))
-    {
-        printk("ti_hil_test_session_creation: Failed to allocate skb\n");
-        return;
-    }
-
-    skb->mac_header = skb->data;
-    skb->pp_packet_info.egress_queue = TI_PPM_EGRESS_QUEUE_INVALID;
-
-    /********************/
-    /* US ingress packet*/
-    /********************/
-    ptr_session = &skb->pp_packet_info.ti_session;
-    ptr_session->ingress.vpid_handle = ethVpid;
-    ptr_session->egress[0].vpid_handle = cniVpid;
-    memcpy(skb->data, usPktDataIngressP, usPktDataIngressSize);
-    skb->skb_iif = ethDev->ifindex;
-	skb->dev = ethDev;
-
-    if (usSession)
-    {
-    ti_hil_ingress_hook(skb);
-    }
-    
-
-    /*******************/
-    /* US egress packet*/
-    /*******************/
-    skb->skb_iif = cniDev->ifindex;
-    skb->dev = cniDev;
-    memcpy(skb->data, usPktDataEgressP, usPktDataEgressSize);
-    if (usSession)
-    {
-    ti_hil_egress_hook(skb);
-    }
-
-    /********************/
-    /* DS ingress packet*/
-    /********************/
-    skb->skb_iif = cniDev->ifindex;
-    skb->dev = cniDev;
-    memset((Uint8*)&skb->pp_packet_info.ti_session, 0, sizeof(skb->pp_packet_info.ti_session));
-    ptr_session = &skb->pp_packet_info.ti_session;
-    ptr_session->ingress.vpid_handle = cniVpid;
-    ptr_session->egress[0].vpid_handle = ethVpid;
-    memcpy(skb->data, dsPktDataIngressP, dsPktDataIngressSize);
-    if (dsSession)
-    {
-    ti_hil_ingress_hook(skb);
-    }
-
-    /*******************/
-    /* DS egress packet*/
-    /*******************/
-    memcpy(skb->data, dsPktDataEgressP, dsPktDataEgressSize);
-    //ethDev = __dev_get_by_name(&init_net, "eth0");
-    skb->skb_iif = ethDev->ifindex;
-	skb->dev = ethDev;
-    if (dsSession)
-    {
-    ti_hil_egress_hook(skb);
-    }
-
-    /* Change sessions state to forwarding and set session serial number */
-    *(Uint16*)((Uint32)(((Uint32)IO_ADDRESS(0x03100900)) + (255 * 2))) = 0x40;
-    if (usSession && dsSession)
-    {
-    *(Uint16*)((Uint32)(((Uint32)IO_ADDRESS(0x03100900)) + (254 * 2))) = 0x41;
-    }
-}
-#endif
- 
-void ti_hil_delete_drop_session(unsigned int src_ip,unsigned int dst_ip,unsigned short src_port, unsigned short dst_port) 
-{
-    ti_ppm_delete_drop_sessions(&netfilter_null_vpid_handle,&docsis_null_vpid_handle, src_ip, dst_ip,src_port, dst_port);
 }
 
 EXPORT_SYMBOL(ti_hil_enable_psm);
 EXPORT_SYMBOL(ti_hil_disable_psm);
-EXPORT_SYMBOL(ti_hil_set_mta_mac_address);
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
 EXPORT_SYMBOL(ti_hil_create_tunnel);
 EXPORT_SYMBOL(ti_hil_delete_tunnel);

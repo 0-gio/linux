@@ -19,7 +19,6 @@
  * See also Documentation/block/ioprio.txt
  *
  */
-#include <linux/gfp.h>
 #include <linux/kernel.h>
 #include <linux/ioprio.h>
 #include <linux/blkdev.h>
@@ -28,20 +27,14 @@
 #include <linux/security.h>
 #include <linux/pid_namespace.h>
 
-int set_task_ioprio(struct task_struct *task, int ioprio)
+static int set_task_ioprio(struct task_struct *task, int ioprio)
 {
 	int err;
 	struct io_context *ioc;
-	const struct cred *cred = current_cred(), *tcred;
 
-	rcu_read_lock();
-	tcred = __task_cred(task);
-	if (tcred->uid != cred->euid &&
-	    tcred->uid != cred->uid && !capable(CAP_SYS_NICE)) {
-		rcu_read_unlock();
+	if (task->uid != current->euid &&
+	    task->uid != current->uid && !capable(CAP_SYS_NICE))
 		return -EPERM;
-	}
-	rcu_read_unlock();
 
 	err = security_task_setioprio(task, ioprio);
 	if (err)
@@ -71,7 +64,6 @@ int set_task_ioprio(struct task_struct *task, int ioprio)
 	task_unlock(task);
 	return err;
 }
-EXPORT_SYMBOL_GPL(set_task_ioprio);
 
 SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
 {
@@ -103,7 +95,12 @@ SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
 	}
 
 	ret = -ESRCH;
-	rcu_read_lock();
+	/*
+	 * We want IOPRIO_WHO_PGRP/IOPRIO_WHO_USER to be "atomic",
+	 * so we can't use rcu_read_lock(). See re-copy of ->ioprio
+	 * in copy_process().
+	 */
+	read_lock(&tasklist_lock);
 	switch (which) {
 		case IOPRIO_WHO_PROCESS:
 			if (!who)
@@ -126,7 +123,7 @@ SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
 			break;
 		case IOPRIO_WHO_USER:
 			if (!who)
-				user = current_user();
+				user = current->user;
 			else
 				user = find_user(who);
 
@@ -134,7 +131,7 @@ SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
 				break;
 
 			do_each_thread(g, p) {
-				if (__task_cred(p)->uid != who)
+				if (p->uid != who)
 					continue;
 				ret = set_task_ioprio(p, ioprio);
 				if (ret)
@@ -148,7 +145,7 @@ free_uid:
 			ret = -EINVAL;
 	}
 
-	rcu_read_unlock();
+	read_unlock(&tasklist_lock);
 	return ret;
 }
 
@@ -192,7 +189,7 @@ SYSCALL_DEFINE2(ioprio_get, int, which, int, who)
 	int ret = -ESRCH;
 	int tmpio;
 
-	rcu_read_lock();
+	read_lock(&tasklist_lock);
 	switch (which) {
 		case IOPRIO_WHO_PROCESS:
 			if (!who)
@@ -219,7 +216,7 @@ SYSCALL_DEFINE2(ioprio_get, int, which, int, who)
 			break;
 		case IOPRIO_WHO_USER:
 			if (!who)
-				user = current_user();
+				user = current->user;
 			else
 				user = find_user(who);
 
@@ -227,7 +224,7 @@ SYSCALL_DEFINE2(ioprio_get, int, which, int, who)
 				break;
 
 			do_each_thread(g, p) {
-				if (__task_cred(p)->uid != user->uid)
+				if (p->uid != user->uid)
 					continue;
 				tmpio = get_task_ioprio(p);
 				if (tmpio < 0)
@@ -245,6 +242,6 @@ SYSCALL_DEFINE2(ioprio_get, int, which, int, who)
 			ret = -EINVAL;
 	}
 
-	rcu_read_unlock();
+	read_unlock(&tasklist_lock);
 	return ret;
 }

@@ -191,7 +191,7 @@ static int __devinit snd_gusmax_mixer(struct snd_wss *chip)
 
 static void snd_gusmax_free(struct snd_card *card)
 {
-	struct snd_gusmax *maxcard = card->private_data;
+	struct snd_gusmax *maxcard = (struct snd_gusmax *)card->private_data;
 	
 	if (maxcard == NULL)
 		return;
@@ -214,12 +214,12 @@ static int __devinit snd_gusmax_probe(struct device *pdev, unsigned int dev)
 	struct snd_wss *wss;
 	struct snd_gusmax *maxcard;
 
-	err = snd_card_create(index[dev], id[dev], THIS_MODULE,
-			      sizeof(struct snd_gusmax), &card);
-	if (err < 0)
-		return err;
+	card = snd_card_new(index[dev], id[dev], THIS_MODULE,
+			    sizeof(struct snd_gusmax));
+	if (card == NULL)
+		return -ENOMEM;
 	card->private_free = snd_gusmax_free;
-	maxcard = card->private_data;
+	maxcard = (struct snd_gusmax *)card->private_data;
 	maxcard->card = card;
 	maxcard->irq = -1;
 	

@@ -24,6 +24,7 @@
    ##################################################################### */
 
 #include <linux/module.h>
+#include <linux/slab.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
 #include <asm/io.h>
@@ -183,7 +184,7 @@ void cleanup_oct5066(void)
 	release_region(PAGE_IO, 1);
 }
 
-static int __init init_oct5066(void)
+int __init init_oct5066(void)
 {
 	int i;
 	int ret = 0;

@@ -42,6 +42,9 @@ enum {
 #define ND_REACHABLE_TIME		(30*HZ)
 #define ND_RETRANS_TIMER		HZ
 
+#define ND_MIN_RANDOM_FACTOR		(1/2)
+#define ND_MAX_RANDOM_FACTOR		(3/2)
+
 #ifdef __KERNEL__
 
 #include <linux/compiler.h>
@@ -52,6 +55,7 @@ enum {
 #include <net/neighbour.h>
 
 struct ctl_table;
+struct file;
 struct inet6_dev;
 struct net_device;
 struct net_proto_family;
@@ -79,7 +83,7 @@ struct ra_msg {
 struct nd_opt_hdr {
 	__u8		nd_opt_type;
 	__u8		nd_opt_len;
-} __packed;
+} __attribute__((__packed__));
 
 
 extern int			ndisc_init(void);
@@ -104,20 +108,6 @@ extern void			ndisc_send_redirect(struct sk_buff *skb,
 
 extern int			ndisc_mc_map(struct in6_addr *addr, char *buf, struct net_device *dev, int dir);
 
-extern struct sk_buff		*ndisc_build_skb(struct net_device *dev,
-						 const struct in6_addr *daddr,
-						 const struct in6_addr *saddr,
-						 struct icmp6hdr *icmp6h,
-						 const struct in6_addr *target,
-						 int llinfo);
-
-extern void			ndisc_send_skb(struct sk_buff *skb,
-					       struct net_device *dev,
-					       struct neighbour *neigh,
-					       const struct in6_addr *daddr,
-					       const struct in6_addr *saddr,
-					       struct icmp6hdr *icmp6h);
-
 
 
 /*
@@ -135,6 +125,7 @@ extern int			igmp6_event_report(struct sk_buff *skb);
 #ifdef CONFIG_SYSCTL
 extern int 			ndisc_ifinfo_sysctl_change(struct ctl_table *ctl,
 							   int write,
+							   struct file * filp,
 							   void __user *buffer,
 							   size_t *lenp,
 							   loff_t *ppos);
@@ -150,9 +141,9 @@ static inline struct neighbour * ndisc_get_neigh(struct net_device *dev, const s
 {
 
 	if (dev)
-		return __neigh_lookup_errno(&nd_tbl, addr, dev);
+		return __neigh_lookup(&nd_tbl, addr, dev, 1);
 
-	return ERR_PTR(-ENODEV);
+	return NULL;
 }
 
 

@@ -61,9 +61,10 @@
 #include <net/ip6_checksum.h>
 
 #include <asm/byteorder.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #include "l2tp_core.h"
+
 
 #define L2TP_DRV_VERSION	"V2.0"
 
@@ -122,6 +123,7 @@ static inline struct l2tp_net *l2tp_pernet(struct net *net)
 	return net_generic(net, l2tp_net_id);
 }
 
+
 /* Tunnel reference counts. Incremented per session that is added to
  * the tunnel.
  */
@@ -141,15 +143,15 @@ do {									\
 	pr_debug("l2tp_tunnel_inc_refcount: %s:%d %s: cnt=%d\n",	\
 		 __func__, __LINE__, (_t)->name,			\
 		 atomic_read(&_t->ref_count));				\
-	l2tp_tunnel_inc_refcount_1(_t);					\
-} while (0)
-#define l2tp_tunnel_dec_refcount(_t)
+		l2tp_tunnel_inc_refcount_1(_t);				\
+	} while (0)
+#define l2tp_tunnel_dec_refcount(_t)	\
 do {									\
 	pr_debug("l2tp_tunnel_dec_refcount: %s:%d %s: cnt=%d\n",	\
 		 __func__, __LINE__, (_t)->name,			\
 		 atomic_read(&_t->ref_count));				\
-	l2tp_tunnel_dec_refcount_1(_t);					\
-} while (0)
+		l2tp_tunnel_dec_refcount_1(_t);				\
+	} while (0)
 #else
 #define l2tp_tunnel_inc_refcount(t) l2tp_tunnel_inc_refcount_1(t)
 #define l2tp_tunnel_dec_refcount(t) l2tp_tunnel_dec_refcount_1(t)
@@ -384,9 +386,9 @@ static void l2tp_recv_queue_skb(struct l2tp_session *session, struct sk_buff *sk
 		if (L2TP_SKB_CB(skbp)->ns > ns) {
 			__skb_queue_before(&session->reorder_q, skbp, skb);
 			l2tp_dbg(session, L2TP_MSG_SEQ,
-				 "%s: pkt %hu, inserted before %hu, reorder_q len=%d\n",
-				 session->name, ns, L2TP_SKB_CB(skbp)->ns,
-				 skb_queue_len(&session->reorder_q));
+			       "%s: pkt %hu, inserted before %hu, reorder_q len=%d\n",
+			       session->name, ns, L2TP_SKB_CB(skbp)->ns,
+			       skb_queue_len(&session->reorder_q));
 			atomic_long_inc(&session->stats.rx_oos_packets);
 			goto out;
 		}
@@ -457,9 +459,9 @@ start:
 			atomic_long_inc(&session->stats.rx_errors);
 			l2tp_dbg(session, L2TP_MSG_SEQ,
 				 "%s: oos pkt %u len %d discarded (too old), waiting for %u, reorder_q_len=%d\n",
-				 session->name, L2TP_SKB_CB(skb)->ns,
-				 L2TP_SKB_CB(skb)->length, session->nr,
-				 skb_queue_len(&session->reorder_q));
+			       session->name, L2TP_SKB_CB(skb)->ns,
+			       L2TP_SKB_CB(skb)->length, session->nr,
+			       skb_queue_len(&session->reorder_q));
 			session->reorder_skip = 1;
 			__skb_unlink(skb, &session->reorder_q);
 			kfree_skb(skb);
@@ -480,9 +482,9 @@ start:
 			if (L2TP_SKB_CB(skb)->ns != session->nr) {
 				l2tp_dbg(session, L2TP_MSG_SEQ,
 					 "%s: holding oos pkt %u len %d, waiting for %u, reorder_q_len=%d\n",
-					 session->name, L2TP_SKB_CB(skb)->ns,
-					 L2TP_SKB_CB(skb)->length, session->nr,
-					 skb_queue_len(&session->reorder_q));
+				       session->name, L2TP_SKB_CB(skb)->ns,
+				       L2TP_SKB_CB(skb)->length, session->nr,
+				       skb_queue_len(&session->reorder_q));
 				goto out;
 			}
 		}
@@ -534,7 +536,7 @@ static inline int l2tp_verify_udp_checksum(struct sock *sk,
 		if (!uh->check)
 			return 0;
 		inet = inet_sk(sk);
-		psum = csum_tcpudp_nofold(inet->inet_saddr, inet->inet_daddr,
+		psum = csum_tcpudp_nofold(inet->saddr, inet->daddr,
 					  ulen, IPPROTO_UDP, 0);
 
 		if ((skb->ip_summed == CHECKSUM_COMPLETE) &&
@@ -626,7 +628,7 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 	if (session->peer_cookie_len > 0) {
 		if (memcmp(ptr, &session->peer_cookie[0], session->peer_cookie_len)) {
 			l2tp_info(tunnel, L2TP_MSG_DATA,
-				  "%s: cookie mismatch (%u/%u). Discarding.\n",
+			       "%s: cookie mismatch (%u/%u). Discarding.\n",
 				  tunnel->name, tunnel->tunnel_id,
 				  session->session_id);
 			atomic_long_inc(&session->stats.rx_cookie_discards);
@@ -656,8 +658,8 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 			L2TP_SKB_CB(skb)->has_seq = 1;
 
 			l2tp_dbg(session, L2TP_MSG_SEQ,
-				 "%s: recv data ns=%u, nr=%u, session nr=%u\n",
-				 session->name, ns, nr, session->nr);
+			       "%s: recv data ns=%u, nr=%u, session nr=%u\n",
+			       session->name, ns, nr, session->nr);
 		}
 	} else if (session->l2specific_type == L2TP_L2SPECTYPE_DEFAULT) {
 		u32 l2h = ntohl(*(__be32 *) ptr);
@@ -670,8 +672,8 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 			L2TP_SKB_CB(skb)->has_seq = 1;
 
 			l2tp_dbg(session, L2TP_MSG_SEQ,
-				 "%s: recv data ns=%u, session nr=%u\n",
-				 session->name, ns, session->nr);
+			       "%s: recv data ns=%u, session nr=%u\n",
+			       session->name, ns, session->nr);
 		}
 	}
 
@@ -685,8 +687,8 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 		 */
 		if ((!session->lns_mode) && (!session->send_seq)) {
 			l2tp_info(session, L2TP_MSG_SEQ,
-				  "%s: requested to enable seq numbers by LNS\n",
-				  session->name);
+			       "%s: requested to enable seq numbers by LNS\n",
+			       session->name);
 			session->send_seq = -1;
 			l2tp_session_set_header_len(session, tunnel->version);
 		}
@@ -709,8 +711,8 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 		 */
 		if ((!session->lns_mode) && (session->send_seq)) {
 			l2tp_info(session, L2TP_MSG_SEQ,
-				  "%s: requested to disable seq numbers by LNS\n",
-				  session->name);
+			       "%s: requested to disable seq numbers by LNS\n",
+			       session->name);
 			session->send_seq = 0;
 			l2tp_session_set_header_len(session, tunnel->version);
 		} else if (session->send_seq) {
@@ -774,9 +776,9 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 				atomic_long_inc(&session->stats.rx_seq_discards);
 				l2tp_dbg(session, L2TP_MSG_SEQ,
 					 "%s: oos pkt %u len %d discarded, waiting for %u, reorder_q_len=%d\n",
-					 session->name, L2TP_SKB_CB(skb)->ns,
-					 L2TP_SKB_CB(skb)->length, session->nr,
-					 skb_queue_len(&session->reorder_q));
+				       session->name, L2TP_SKB_CB(skb)->ns,
+				       L2TP_SKB_CB(skb)->length, session->nr,
+				       skb_queue_len(&session->reorder_q));
 				goto discard;
 			}
 			skb_queue_tail(&session->reorder_q, skb);
@@ -874,8 +876,8 @@ static int l2tp_udp_recv_core(struct l2tp_tunnel *tunnel, struct sk_buff *skb,
 	version = hdrflags & L2TP_HDR_VER_MASK;
 	if (version != tunnel->version) {
 		l2tp_info(tunnel, L2TP_MSG_DATA,
-			  "%s: recv protocol version mismatch: got %d expected %d\n",
-			  tunnel->name, version, tunnel->version);
+		       "%s: recv protocol version mismatch: got %d expected %d\n",
+		       tunnel->name, version, tunnel->version);
 		goto error;
 	}
 
@@ -915,8 +917,8 @@ static int l2tp_udp_recv_core(struct l2tp_tunnel *tunnel, struct sk_buff *skb,
 	if (!session || !session->recv_skb) {
 		/* Not found? Pass to userspace to deal with */
 		l2tp_info(tunnel, L2TP_MSG_DATA,
-			  "%s: no session found (%u/%u). Passing up.\n",
-			  tunnel->name, tunnel_id, session_id);
+		       "%s: no session found (%u/%u). Passing up.\n",
+		       tunnel->name, tunnel_id, session_id);
 		goto error;
 	}
 
@@ -1049,7 +1051,7 @@ static int l2tp_build_l2tpv3_header(struct l2tp_session *session, void *buf)
 }
 
 static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb,
-			              size_t data_len)
+			  size_t data_len)
 {
 	struct l2tp_tunnel *tunnel = session->tunnel;
 	unsigned int len = skb->len;
@@ -1076,10 +1078,10 @@ static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb,
 	skb->local_df = 1;
 #ifdef CONFIG_IPV6
 	if (skb->sk->sk_family == PF_INET6)
-		error = inet6_csk_xmit(skb);
+		error = inet6_csk_xmit(skb, 0);
 	else
 #endif
-		error = ip_queue_xmit(skb);
+		error = ip_queue_xmit(skb, 0);
 
 	/* Update stats */
 	if (error >= 0) {
@@ -1197,8 +1199,8 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 		__skb_push(skb, sizeof(*uh));
 		skb_reset_transport_header(skb);
 		uh = udp_hdr(skb);
-		uh->source = inet->inet_sport;
-		uh->dest = inet->inet_dport;
+		uh->source = inet->sport;
+		uh->dest = inet->dport;
 		udp_len = uhlen + hdr_len + data_len;
 		uh->len = htons(udp_len);
 		uh->check = 0;
@@ -1215,8 +1217,8 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 			 (!(skb_dst(skb)->dev->features & NETIF_F_V4_CSUM))) {
 			skb->ip_summed = CHECKSUM_COMPLETE;
 			csum = skb_checksum(skb, 0, udp_len, 0);
-			uh->check = csum_tcpudp_magic(inet->inet_saddr,
-						      inet->inet_daddr,
+			uh->check = csum_tcpudp_magic(inet->saddr,
+						      inet->daddr,
 						      udp_len, IPPROTO_UDP, csum);
 			if (uh->check == 0)
 				uh->check = CSUM_MANGLED_0;
@@ -1224,8 +1226,8 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 			skb->ip_summed = CHECKSUM_PARTIAL;
 			skb->csum_start = skb_transport_header(skb) - skb->head;
 			skb->csum_offset = offsetof(struct udphdr, check);
-			uh->check = ~csum_tcpudp_magic(inet->inet_saddr,
-						       inet->inet_daddr,
+			uh->check = ~csum_tcpudp_magic(inet->saddr,
+						       inet->daddr,
 						       udp_len, IPPROTO_UDP, 0);
 		}
 		break;
@@ -1293,6 +1295,7 @@ static void l2tp_tunnel_destruct(struct sock *sk)
 	/* Call the original destructor */
 	if (sk->sk_destruct)
 		(*sk->sk_destruct)(sk);
+
 end:
 	return;
 }
@@ -1318,7 +1321,7 @@ again:
 			session = hlist_entry(walk, struct l2tp_session, hlist);
 
 			l2tp_info(session, L2TP_MSG_CONTROL,
-				  "%s: closing session\n", session->name);
+			       "%s: closing session\n", session->name);
 
 			hlist_del_init(&session->hlist);
 
@@ -1359,12 +1362,12 @@ static void l2tp_tunnel_kfree_rcu(struct rcu_head *head)
 	kfree(tunnel);
 }
 
+
 /* Really kill the tunnel.
  * Come here only when all sessions have been cleared from the tunnel.
  */
 static void l2tp_tunnel_free(struct l2tp_tunnel *tunnel)
 {
-
 	BUG_ON(atomic_read(&tunnel->ref_count) != 0);
 	BUG_ON(tunnel->sock != NULL);
 	l2tp_info(tunnel, L2TP_MSG_CONTROL, "%s: free...\n", tunnel->name);
@@ -1381,7 +1384,7 @@ static void l2tp_tunnel_del_work(struct work_struct *work)
 	tunnel = container_of(work, struct l2tp_tunnel, del_work);
 	sk = l2tp_tunnel_sock_lookup(tunnel);
 	if (!sk)
-		return;
+		goto out;
 
 	sock = sk->sk_socket;
 
@@ -1402,22 +1405,20 @@ static void l2tp_tunnel_del_work(struct work_struct *work)
 	}
 
 	l2tp_tunnel_sock_put(sk);
+out:
+	l2tp_info(tunnel, L2TP_MSG_CONTROL, "%s: del work done...\n", tunnel->name);
+	l2tp_tunnel_dec_refcount(tunnel); /* work */
 }
 
 /* Create a socket for the tunnel, if one isn't set up by
  * userspace. This is used for static tunnels where there is no
  * managing L2TP daemon.
- *
- * Since we don't want these sockets to keep a namespace alive by
- * themselves, we drop the socket's namespace refcount after creation.
- * These sockets are freed when the namespace exits using the pernet
- * exit hook.
  */
 static int l2tp_tunnel_sock_create(struct net *net,
-				u32 tunnel_id,
-				u32 peer_tunnel_id,
-				struct l2tp_tunnel_cfg *cfg,
-				struct socket **sockp)
+                                   u32 tunnel_id,
+								   u32 peer_tunnel_id,
+								   struct l2tp_tunnel_cfg *cfg,
+								   struct socket **sockp)
 {
 	int err = -EINVAL;
 	struct socket *sock = NULL;
@@ -1464,7 +1465,7 @@ static int l2tp_tunnel_sock_create(struct net *net,
 				goto out;
 
 			sk_change_net(sock->sk, net);
-
+	
 			udp_addr.sin_family = AF_INET;
 			udp_addr.sin_addr = cfg->local_ip;
 			udp_addr.sin_port = htons(cfg->local_udp_port);
@@ -1523,7 +1524,7 @@ static int l2tp_tunnel_sock_create(struct net *net,
 					  IPPROTO_L2TP, &sock);
 			if (err < 0)
 				goto out;
-
+	
 			sk_change_net(sock->sk, net);
 
 			ip_addr.l2tp_family = AF_INET;
@@ -1533,7 +1534,7 @@ static int l2tp_tunnel_sock_create(struct net *net,
 					  sizeof(ip_addr));
 			if (err < 0)
 				goto out;
-
+	
 			ip_addr.l2tp_family = AF_INET;
 			ip_addr.l2tp_addr = cfg->peer_ip;
 			ip_addr.l2tp_conn_id = peer_tunnel_id;
@@ -1576,7 +1577,7 @@ int l2tp_tunnel_create(struct net *net, int fd, int version, u32 tunnel_id, u32 
 	 */
 	if (fd < 0) {
 		err = l2tp_tunnel_sock_create(net, tunnel_id, peer_tunnel_id,
-				cfg, &sock);
+						cfg, &sock);
 		if (err < 0)
 			goto err;
 	} else {
@@ -1687,6 +1688,7 @@ int l2tp_tunnel_create(struct net *net, int fd, int version, u32 tunnel_id, u32 
 	list_add_rcu(&tunnel->list, &pn->l2tp_tunnel_list);
 	spin_unlock_bh(&pn->l2tp_tunnel_list_lock);
 
+	l2tp_info(tunnel, L2TP_MSG_CONTROL, "%s: alloc...\n", tunnel->name);
 	err = 0;
 err:
 	if (tunnelp)
@@ -1708,8 +1710,13 @@ int l2tp_tunnel_delete(struct l2tp_tunnel *tunnel)
 {
 	if (tunnel->deleted == 0) {
 		tunnel->deleted = 1;
+		l2tp_tunnel_inc_refcount(tunnel); /* work */
 		l2tp_tunnel_closeall(tunnel);
-		return (false == queue_work(l2tp_wq, &tunnel->del_work));
+		if (queue_work(l2tp_wq, &tunnel->del_work) == false) {
+			l2tp_tunnel_dec_refcount(tunnel); /* work */
+			return 1;
+	    }
+	    l2tp_info(tunnel, L2TP_MSG_CONTROL, "%s: del work queued...\n", tunnel->name);
 	}
 	return 0;
 }
@@ -1757,6 +1764,7 @@ void __l2tp_session_unhash(struct l2tp_session *session)
 		/* For L2TPv3 we have a per-net hash: remove from there, too */
 		if (tunnel->version != L2TP_HDR_VER_2) {
 			struct l2tp_net *pn = l2tp_pernet(tunnel->l2tp_net);
+
 			spin_lock_bh(&pn->l2tp_session_hlist_lock);
 			hlist_del_init_rcu(&session->global_hlist);
 			spin_unlock_bh(&pn->l2tp_session_hlist_lock);
@@ -1780,9 +1788,11 @@ int l2tp_session_delete(struct l2tp_session *session)
 	if (session->deref)
 		(*session->deref)(session);
 	l2tp_session_dec_refcount(session);
+
 	return 0;
 }
 EXPORT_SYMBOL_GPL(l2tp_session_delete);
+
 
 /* We come here whenever a session's send_seq, cookie_len or
  * l2specific_len parameters are set.
@@ -1890,8 +1900,17 @@ EXPORT_SYMBOL_GPL(l2tp_session_create);
 
 static __net_init int l2tp_init_net(struct net *net)
 {
-	struct l2tp_net *pn = net_generic(net, l2tp_net_id);
+	struct l2tp_net *pn;
 	int hash;
+	int err;
+
+	pn = kzalloc(sizeof(*pn), GFP_KERNEL);
+	if (!pn)
+		return -ENOMEM;
+
+	err = net_assign_generic(net, l2tp_net_id, pn);
+	if (err)
+		goto out;
 
 	INIT_LIST_HEAD(&pn->l2tp_tunnel_list);
 	spin_lock_init(&pn->l2tp_tunnel_list_lock);
@@ -1902,6 +1921,9 @@ static __net_init int l2tp_init_net(struct net *net)
 	spin_lock_init(&pn->l2tp_session_hlist_lock);
 
 	return 0;
+out:
+    kfree(pn);
+	return err;
 }
 
 static __net_exit void l2tp_exit_net(struct net *net)
@@ -1919,19 +1941,17 @@ static __net_exit void l2tp_exit_net(struct net *net)
 static struct pernet_operations l2tp_net_ops = {
 	.init = l2tp_init_net,
 	.exit = l2tp_exit_net,
-	.id   = &l2tp_net_id,
-	.size = sizeof(struct l2tp_net),
 };
 
 static int __init l2tp_init(void)
 {
 	int rc = 0;
 
-	rc = register_pernet_device(&l2tp_net_ops);
+	rc = register_pernet_gen_device(&l2tp_net_id, &l2tp_net_ops);
 	if (rc)
 		goto out;
 
-	l2tp_wq = alloc_workqueue("l2tp", WQ_NON_REENTRANT | WQ_UNBOUND, 0);
+	l2tp_wq = create_singlethread_workqueue("l2tp");
 	if (!l2tp_wq) {
 		pr_err("alloc_workqueue failed\n");
 		rc = -ENOMEM;
@@ -1946,7 +1966,7 @@ out:
 
 static void __exit l2tp_exit(void)
 {
-	unregister_pernet_device(&l2tp_net_ops);
+	unregister_pernet_gen_device(l2tp_net_id, &l2tp_net_ops);
 	if (l2tp_wq) {
 		destroy_workqueue(l2tp_wq);
 		l2tp_wq = NULL;

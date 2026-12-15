@@ -18,8 +18,8 @@
 #ifndef __LINUX_USB_GADGETFS_H
 #define __LINUX_USB_GADGETFS_H
 
-#include <linux/types.h>
-#include <linux/ioctl.h>
+#include <asm/types.h>
+#include <asm/ioctl.h>
 
 #include <linux/usb/ch9.h>
 

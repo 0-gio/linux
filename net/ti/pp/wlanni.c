@@ -28,13 +28,10 @@
 #include <asm/uaccess.h>
 #include <asm/irq.h>
 
-#include <arch-avalanche/generic/pal.h>
-#include <arch-avalanche/generic/pal_cppi41.h>
-#if defined(CONFIG_MACH_PUMA5)
-#include <arch-avalanche/puma5/puma5_pp.h>
-#elif defined(CONFIG_MACH_PUMA6)
-#include <arch-avalanche/puma6/puma6_pp.h>
-#endif/*--- #elif defined(CONFIG_MACH_PUMA6) ---*/
+#include "pal.h"
+#include "pal_cppi41.h"
+#include "puma5_cppi.h"
+#include "puma5_pp.h"
 #include <linux/kernel.h>
 #include <linux/wlanni.h>
 
@@ -42,6 +39,10 @@
 
 #define WLANNI_ACC_USE_QUEUE_FOR_TX	0
 #define WLANNI_USE_QOS     			0
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 28)
+#define NEW_NAPI
+#endif
 
 #if !defined(CONFIG_NET_DEBUG_SKBUFF_LEAK) && !defined(skb_track_caller)
 #define skb_track_caller(skb)   do { } while (0)
@@ -270,13 +271,16 @@ typedef struct wlanid_private_t {
    wlanid_emb_desc_queue_t        drv_queue[WLANNI_ENDPOINT_MAX];
    struct wlanni_ep_stats         ep_stats[WLANNI_ENDPOINT_MAX];
    int                            nqueued;
+   unsigned long                  nnoproxydesc;
    unsigned long                  nqueuefull;
    unsigned long                  nnotxdecs;
    unsigned long                  txcount_high;
    unsigned long                  txcount_low;
    unsigned long                  txcount_accelerated;
 
+#ifdef NEW_NAPI
    struct napi_struct napi;
+#endif
 } wlanid_private_t;
 
 /************************************************************************/
@@ -291,14 +295,27 @@ static int __devexit wlanid_remove(struct device *dev);
 static int wlanid_open(struct net_device *dev);
 static int wlanid_start_xmit(struct sk_buff *skb, struct net_device *dev);
 
+#ifdef NEW_NAPI
 static int wlanid_poll(struct napi_struct *napi, int budget);
+#else
+static int wlanid_poll(struct net_device *dev, int *budget);
+#endif
 static int wlanid_close(struct net_device *dev);
 static struct net_device_stats *wlanid_get_stats(struct net_device *dev);
+static void wlanid_set_multicast(struct net_device *dev);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+static irqreturn_t wlanid_tx_interrupt(int irq, void *dev,
+                                       struct pt_regs *regs);
+static irqreturn_t wlanid_rx_interrupt(int irq, void *dev,
+                                       struct pt_regs *regs);
+static irqreturn_t wlanid_txcmpl_interrupt(int irq, void *dev,
+                                           struct pt_regs *regs);
+#else
 static irqreturn_t wlanid_tx_interrupt(int irq, void *dev);
 static irqreturn_t wlanid_rx_interrupt(int irq, void *dev);
 static irqreturn_t wlanid_txcmpl_interrupt(int irq, void *dev);
-
+#endif
 static void wlanid_do_tx_complete(unsigned long data);
 
 static int wlanid_close_rx_prep(struct net_device *dev);
@@ -325,7 +342,7 @@ static DRIVER_ATTR(version, S_IRUGO, wlanid_show_version, NULL);
 /* ======== Queue handles ================================================= */
 /* ======================================================================== */
 
-#include <arch-avalanche/generic/pal_cppi41pvt.h>
+#include <pal_cppi41pvt.h>
 
 static inline Uint32 qMgr_of_handle(PAL_Cppi4QueueHnd hnd)
 {
@@ -589,6 +606,23 @@ embdescqueue_dequeue(wlanid_private_t *priv, unsigned char ep)
    return bd;
 }
 
+static inline void
+embdescqueue_remove(wlanid_private_t *priv,
+                    wlanid_emb_desc_queue_t *queue,
+                    wlanid_emb_desc_t *prev,
+					wlanid_emb_desc_t *p)
+{
+   if (p == queue->head) 
+      queue->head = p->next;
+   if (p == queue->tail)
+      queue->tail = prev;
+   if (prev)
+      prev->next = p->next;
+   queue->count--;
+   priv->nqueued--;
+}
+
+
 static inline int
 embdescqueue_is_empty(wlanid_private_t *priv, unsigned char ep)
 {
@@ -842,8 +876,13 @@ int wlanni_packet_received(struct sk_buff *skb)
    if (skb->dev == 0) /* send by cpmac for testing */
       skb->dev = priv->netdev;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+   if (skb->dev->hard_header)
+	  skb_push(skb, skb->data - skb->mac.raw);
+#else
    if (skb->dev->hard_header_len)
 	  skb_push(skb, skb->data - skb_mac_header(skb));
+#endif
 
    if (priv->ethernet_framing && skb->len < ETH_ZLEN)
       len = ETH_ZLEN;
@@ -1232,7 +1271,7 @@ embddesc_copy_for_tx(wlanid_private_t *priv,
 
 static void setup_tx_packet_info(wlanni_tx_packet_info_t *p,
 						         wlanid_emb_desc_t *bd,
-                                 int invalidate_cache)
+								 enum wlanni_tx_reason reason)
 {
    unsigned int ti_meta_data;
    int total_len;
@@ -1248,7 +1287,8 @@ static void setup_tx_packet_info(wlanni_tx_packet_info_t *p,
    p->hdr = (unsigned char *)bd->hw.Buf[0].BufPtr;
    p->hlen = buf0len;
    p->accelerated = bd->accelerated;
-   if (invalidate_cache)
+   p->reason = reason;
+   if (reason == wlanni_tx_reason_firsttime)
       PAL_CPPI4_CACHE_INVALIDATE(p->hdr, p->hlen);
 }
 
@@ -1263,7 +1303,7 @@ static void wlanni_check_queue(wlanid_private_t *priv, unsigned ep)
 
    while ((bd = embdescqueue_dequeue(priv, ep)) != 0) {
 
-      setup_tx_packet_info(&txinfo, bd, 0);
+      setup_tx_packet_info(&txinfo, bd, wlanni_tx_reason_fromqueue);
 
       if (unlikely(priv->drv == 0)) {
          if (testmode) {
@@ -1408,6 +1448,64 @@ int wlanni_tx_sw_queue_len_for_ep(unsigned ep)
 }
 EXPORT_SYMBOL(wlanni_tx_sw_queue_len_for_ep);
 
+/*
+ * interate sw queue and call function for each element.
+ * if function returns:
+ *       0 - keep packet in queue
+ *   >=  1 - return packet to WLAN driver for queueing there
+ *           with callback "packet_return"
+ *   <= -1 - Error, drop packet
+ */
+int wlanni_tx_sw_queue_iterate(unsigned ep, u32 pktinfo,
+                                int (*walkfunc)(wlanni_tx_packet_info_t *p,
+								                u32 pktinfo))
+{
+   wlanid_private_t *priv = g_wlanid_private;
+   wlanid_emb_desc_queue_t *queue = &priv->drv_queue[ep%WLANNI_ENDPOINT_MAX];
+   wlanid_emb_desc_t *bd;
+   wlanid_emb_desc_t *next;
+   wlanid_emb_desc_t *prev = 0;
+   wlanni_tx_packet_info_t txinfo;
+   int count = 0;
+   int rc;
+
+   for (bd = queue->head; bd; bd = next) {
+	  next = bd->next;
+
+      setup_tx_packet_info(&txinfo, bd, wlanni_tx_reason_checkqueue);
+	  /* just pass through pktinfo (never ever read from or write to it!!!) */
+      rc = (*walkfunc)(&txinfo, pktinfo);
+
+      if (unlikely(rc < 0)) {
+         /* error, drop packet */
+		 embdescqueue_remove(priv, queue, prev, bd);
+         embddesc_push_to_queue(priv->recycler_queue,
+               (Cppi4EmbdDesc *)bd,
+               0,
+               0);
+         ep_stats(priv, ep)->tx_drop++;
+         continue;
+      }
+
+      if (unlikely(rc > 0)) {
+         /* return packet to WLAN driver for queueing */
+		 embdescqueue_remove(priv, queue, prev, bd);
+		 count++;
+         bd->hw.tagInfo = TI_PP_PID_NO_DST_TAG;
+         embddesc_push_to_queue(priv->rxProxy_input_queue,
+               (Cppi4EmbdDesc *)bd,
+               0,
+               txinfo.pktlen);
+         ep_stats(priv, ep)->tx_return++;
+         continue;
+      }
+	  prev = bd;
+   }
+   return count;
+}
+EXPORT_SYMBOL(wlanni_tx_sw_queue_iterate);
+
+
 /**************************************************************************/
 /*! \fn         wlanid_do_tx
  **************************************************************************
@@ -1487,7 +1585,7 @@ static void wlanid_do_tx(unsigned long data)
                wlanid_embdesc_show("WLANNI: TX: LOW", bd);
             }
 
-            setup_tx_packet_info(&txinfo, bd, 1);
+            setup_tx_packet_info(&txinfo, bd, wlanni_tx_reason_firsttime);
 		 ep = wlanni_pktinfo_get_ep(txinfo.pktinfo);
 
 		 if (unlikely(priv->drv == 0)) {
@@ -1615,7 +1713,7 @@ out:
 /**************************************************************************/
 /*! \fn         wlanid_start_xmit
  **************************************************************************
- *
+ 
  *  \brief      Transmit Function
  *
  *  \param[in]  SK buff
@@ -1639,9 +1737,8 @@ static int wlanid_start_xmit(struct sk_buff *skb, struct net_device *dev)
        * This should not occur in this driver (because of what is done later
        * in this function) 
        */
-      priv->stats.tx_dropped++;
-      dev_kfree_skb_any(skb);
-      return NETDEV_TX_OK;
+      priv->nnoproxydesc++;
+      return NETDEV_TX_BUSY;
    }
    bd = PAL_CPPI4_PHYS_2_VIRT(bd);
    PAL_CPPI4_CACHE_INVALIDATE(bd, CPPI4_BD_LENGTH_FOR_CACHE);
@@ -1708,7 +1805,11 @@ EXPORT_SYMBOL(wlanni_packet_send);
  *  \param[in]  regs
  *  \return     OK or error
  **************************************************************************/
-static irqreturn_t wlanid_txcmpl_interrupt(int irq, void *dev)
+static irqreturn_t wlanid_txcmpl_interrupt(int irq, void *dev
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+                                           , struct pt_regs *regs
+#endif
+   )
 {
    wlanid_private_t *priv = netdev_priv((struct net_device *) dev);
 
@@ -1731,7 +1832,11 @@ static irqreturn_t wlanid_txcmpl_interrupt(int irq, void *dev)
  *  \param[in]  regs
  *  \return     OK or error
  **************************************************************************/
-static irqreturn_t wlanid_tx_interrupt(int irq, void *dev)
+static irqreturn_t wlanid_tx_interrupt(int irq, void *dev
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+                                       , struct pt_regs *regs
+#endif
+   )
 {
    wlanid_private_t *priv = netdev_priv((struct net_device *) dev);
 
@@ -1792,8 +1897,12 @@ static int wlanid_do_rx_complete(struct net_device *dev, int budget)
          if (!test_bit(0, &priv->state)) {
 		    /* if not cleaning up .. */
             if ((newskb = dev_alloc_skb(RX_BUF_SIZE))) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+			   struct net_device *dev = __dev_get_by_index(bd->psi[0]);
+#else
 			   struct net_device *dev =
 								  __dev_get_by_index(&init_net, bd->psi[0]);
+#endif
 			   /* .. and able to get a new buffer */
                struct sk_buff *xskb;
 
@@ -1903,7 +2012,7 @@ static int wlanid_do_rx_complete(struct net_device *dev, int budget)
  *  \param[in]  Processed packets budget
  *  \return     Number of processed packets
  **************************************************************************/
-
+#ifdef NEW_NAPI
 static int wlanid_poll(struct napi_struct *napi, int budget)
 {
    wlanid_private_t *priv = container_of(napi, wlanid_private_t, napi);
@@ -1916,11 +2025,47 @@ static int wlanid_poll(struct napi_struct *napi, int budget)
    work_done = wlanid_do_rx_complete(dev, budget);
 
    if (work_done < budget) {
-	  napi_complete(napi);
+      netif_rx_complete(dev, &priv->napi);
       avalanche_intd_write_eoi(WLAN_ACC_RX_INTV);
    }
+   /*
+    * poll should return 0 if finished, 1 if not 
+    */
    return work_done;
 }
+#else
+static int wlanid_poll(struct net_device *dev, int *budget)
+{
+   int orig_budget = min(*budget, dev->quota);
+   int done = 1;
+   int work_done;
+
+   if (debug_rxhigh_flag)
+	  printk(KERN_DEBUG "WLANNI: RX: HIGH: poll\n");
+
+   work_done = wlanid_do_rx_complete(dev, orig_budget);
+
+   if (likely(work_done > 0)) {
+      *budget -= work_done;
+      dev->quota -= work_done;
+      done = (work_done < orig_budget); /* "done" would be zero if we hit
+                                         * budget */
+   }
+
+   /*
+    * order is important here. If we do EOI before calling netif_rx_complete,
+    * an interrupt can occur just before we take ourselves out of the poll
+    * list; we will not schedule NAPI thread on that interrupt, no further Rx
+    * interrupts and Rx will stall forever. Scary... 
+    */
+   if (done) {
+      netif_rx_complete(dev);
+      avalanche_intd_write_eoi(WLAN_ACC_RX_INTV);
+   }
+
+   return !done;                /* poll should return 0 if finished, 1 if not */
+}
+#endif
 
 /**************************************************************************/
 /*! \fn         wlanid_rx_interrupt
@@ -1933,15 +2078,28 @@ static int wlanid_poll(struct napi_struct *napi, int budget)
  *  \param[in]  regs
  *  \return     OK or error
  **************************************************************************/
-static irqreturn_t wlanid_rx_interrupt(int irq, void *dev_instance)
+static irqreturn_t wlanid_rx_interrupt(int irq, void *dev_instance
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+                                       , struct pt_regs *regs
+#endif
+   )
 {
    struct net_device *dev = (struct net_device *) dev_instance;
-   wlanid_private_t *priv = netdev_priv(dev);
 
    if (debug_rxhigh_flag)
 	  printk(KERN_DEBUG "WLANNI: RX: HIGH: got irq\n");
 
-   napi_schedule(&priv->napi);
+#ifdef NEW_NAPI
+   {
+      wlanid_private_t *priv = netdev_priv(dev);
+      netif_rx_schedule(dev, &priv->napi);
+   }
+#else
+   /*
+    * if poll routine is not running, start it now. 
+    */
+   netif_rx_schedule(dev);
+#endif
 
    return IRQ_RETVAL(1);
 }
@@ -2219,8 +2377,8 @@ static int wlanid_open_tx(struct net_device *dev)
       /*
        */
         /************************************************/
-      queue.qMgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
-      queue.qNum = PAL_CPPI41_SR_HOST_TO_PP_INFRA_INPUT_Q_NUM(PAL_CPPI4x_PRTY_LOW); /* 196 */
+      queue.qMgr = PPFW_CPPI4x_HOST_TO_PP_PRTY_QMGR;
+      queue.qNum = PPFW_CPPI4x_HOST_TO_PP_PRTY_QNUM(PAL_CPPI4x_PRTY_LOW); /* 196 */
       // queue.qNum = PPFW_CPPI4x_TX_EGRESS_HOST_QNUM(0);
 
       if (!(priv->tx_qos_queue = PAL_cppi4QueueOpen(priv->pal_hnd, queue))) {
@@ -2589,7 +2747,9 @@ static int wlanid_open(struct net_device *dev)
       return -1;
 
    netif_start_queue(dev);
+#ifdef NEW_NAPI
    napi_enable(&priv->napi);
+#endif
    priv->is_open = 1;
 
    return 0;
@@ -2741,7 +2901,9 @@ static int wlanid_close(struct net_device *dev)
    priv->is_open = 0;
 
    netif_stop_queue(dev);
+#ifdef NEW_NAPI
    napi_disable(&priv->napi);
+#endif
 
 #ifdef CONFIG_ARM_AVALANCHE_PPD
    wlani_pp_set_pid_flags(dev, TI_PP_PID_DISCARD_ALL_RX);
@@ -2756,8 +2918,13 @@ static int wlanid_close(struct net_device *dev)
    spin_lock_irqsave(&priv->devlock, flags);
    set_bit(0, &priv->state);
 
+#ifdef NEW_NAPI
    if (wlanid_do_rx_complete(dev, WLAN_RX_HOST_BD_NUM) == WLAN_RX_HOST_BD_NUM)
       avalanche_intd_write_eoi(WLAN_ACC_RX_INTV);
+#else
+   if (wlanid_do_rx_complete(dev, WLAN_RX_HOST_BD_NUM))
+      avalanche_intd_write_eoi(WLAN_ACC_RX_INTV);
+#endif
 
    wlanid_do_tx_complete((unsigned long) dev);
    wlanni_purge_queues(priv);
@@ -2781,6 +2948,11 @@ static struct net_device_stats *wlanid_get_stats(struct net_device *dev)
    return &priv->stats;
 }
 
+static void wlanid_set_multicast(struct net_device *dev)
+{
+
+}
+
 /* TODO: Hack this function to setup device address according to taste */
 static void wlanid_hard_addr_setup(struct net_device *dev)
 {
@@ -2788,15 +2960,25 @@ static void wlanid_hard_addr_setup(struct net_device *dev)
    memcpy(dev->perm_addr, dev->dev_addr, dev->addr_len);
 }
 
-static const struct net_device_ops wlanni_netdev_ops = {
-   .ndo_open = wlanid_open,
-   .ndo_stop = wlanid_close,
-   .ndo_start_xmit	= wlanid_start_xmit,
-   .ndo_get_stats = wlanid_get_stats
-};
-
 static void wlanid_netdev_setup(struct net_device *dev)
 {
+   dev->open = wlanid_open;
+   dev->hard_start_xmit = wlanid_start_xmit;
+#ifndef NEW_NAPI
+   dev->poll = wlanid_poll;
+   dev->weight = WLAN_RX_SERVICE_MAX;
+#endif
+   dev->stop = wlanid_close;
+   dev->get_stats = wlanid_get_stats;
+   dev->set_multicast_list = wlanid_set_multicast;
+
+#ifdef NEW_NAPI
+   {
+      wlanid_private_t *priv = netdev_priv(dev);
+
+      netif_napi_add(dev, &priv->napi, wlanid_poll, WLAN_RX_SERVICE_MAX);
+   }
+#endif
    /*
     * TODO: study the effects of these features 
     */
@@ -2955,14 +3137,15 @@ static int __devinit wlanid_probe(struct device *dev)
       printk("wlani0: Unable to alloc new net device\n");
       return -ENOMEM;
    }
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+   SET_MODULE_OWNER(netdev);
+#endif
    SET_NETDEV_DEV(netdev, dev);
    platform_set_drvdata(to_platform_device(dev), netdev);
 
    g_wlanid_private = priv = netdev_priv(netdev);
 
    priv->netdev = netdev;
-   netdev->netdev_ops = &wlanni_netdev_ops;
-   netif_napi_add(netdev, &priv->napi, wlanid_poll, WLAN_RX_SERVICE_MAX);
 
    ret = register_netdev(netdev);
    if (ret) {
@@ -3176,6 +3359,7 @@ static int stats_show(struct seq_file *m, void *v)
    wlanid_private_t *priv = g_wlanid_private;
    unsigned ep;
 
+   seq_printf(m,  "no proxy descs counter %lu\n", priv->nnoproxydesc);
    seq_printf(m,  "queue full counter %lu\n", priv->nqueuefull);
    seq_printf(m,  "no tx descs counter %lu\n", priv->nnotxdecs);
    seq_printf(m,  "no tx descs counter %lu\n", priv->nnotxdecs);
@@ -3271,6 +3455,7 @@ static int __init wlanid_init_module(void)
 	  file_entry->data  	  = NULL;
 	  file_entry->read_proc  = NULL;
 	  file_entry->write_proc = wlanni_write_cmds;
+	  file_entry->owner      = THIS_MODULE;
    } 
 
    file_entry = proc_create("status", S_IRUGO, dir_entry, &status_fops);

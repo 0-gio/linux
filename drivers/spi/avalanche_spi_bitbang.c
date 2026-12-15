@@ -26,7 +26,7 @@
 
 #include <linux/init.h>
 #include <linux/spinlock.h>
-#include <linux/kthread.h>
+#include <linux/workqueue.h>
 #include <linux/interrupt.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
@@ -34,8 +34,6 @@
 #include <linux/spi/spi.h>
 #include <linux/spi/avalanche_spi.h>
 #include <linux/spi/avalanche_spi_bitbang.h>
-
-#define SLAB_KERNEL GFP_KERNEL
 
 #if defined(CONFIG_SPI_DEBUG)
 #define DEBUG(fmt,arg...)  printk(KERN_EMERG fmt , ##arg);
@@ -209,7 +207,7 @@ int avalanche_spi_bitbang_setup(struct spi_device *spi)
 		return -EINVAL;
 
 	if (!cs) {
-		cs = kzalloc(sizeof *cs, SLAB_KERNEL);
+		cs = kzalloc(sizeof *cs, GFP_KERNEL);
 		if (!cs)
 			return -ENOMEM;
 		spi->controller_state = cs;
@@ -279,8 +277,14 @@ static int avalanche_spi_bitbang_bufs( struct spi_device *spi,
  * Drivers can provide word-at-a-time i/o primitives, or provide
  * transfer-at-a-time ones to leverage dma or fifo hardware.
  */
-static void avalanche_bitbang_work(struct spi_bitbang *bitbang)
+
+/*--- static void avalanche_bitbang_work(void *_bitbang) ---*/
+static void avalanche_bitbang_work(struct work_struct *work)
 {
+	/*--- struct spi_bitbang *bitbang = _bitbang; ---*/
+    /*--- neues WORKQUEUE-Interface ab Kernel 2.6.20 ---*/
+	struct spi_bitbang *bitbang = container_of(work, struct spi_bitbang, work);
+
 	unsigned long flags;
 
 	spin_lock_irqsave(&bitbang->lock, flags);
@@ -292,6 +296,7 @@ static void avalanche_bitbang_work(struct spi_bitbang *bitbang)
 		struct spi_transfer	*t = NULL;
 		struct spi_transfer	*new_t = NULL;
 		struct spi_transfer *temp_t = NULL, *prev_t = NULL;
+		unsigned tmp;
 		unsigned major_flen, minor_flen;
 		u8 bits_per_word;
 		unsigned len, cs_change;
@@ -306,6 +311,7 @@ static void avalanche_bitbang_work(struct spi_bitbang *bitbang)
 
 		spi = m->spi;
 		sfi = (struct avalanche_sfi_dev_info_t*)(spi->controller_data);
+		tmp = 0;
 		cs_change = 1;
 		status = 0;
 		setup_transfer = NULL;
@@ -495,6 +501,9 @@ static void avalanche_bitbang_work(struct spi_bitbang *bitbang)
 		
 		// free newly created message
 		spi_message_free(new_m);
+		
+		m->status = status;
+		m->complete(m->context);
 
 		/* restore speed and wordsize */
 		if (setup_transfer)
@@ -507,9 +516,6 @@ static void avalanche_bitbang_work(struct spi_bitbang *bitbang)
 		if (!(status == 0 && cs_change)) {
 			bitbang->chipselect(spi, BITBANG_CS_INACTIVE);
 		}
-
-        m->status = status;
-        m->complete(m->context);
 
 		spin_lock_irqsave(&bitbang->lock, flags);
 	}
@@ -539,11 +545,11 @@ int avalanche_spi_bitbang_transfer( struct spi_device *spi,
 		return -ESHUTDOWN;
 
 	spin_lock_irqsave(&bitbang->lock, flags);
-	if (!spi->max_speed_hz) {
+	if (!spi->max_speed_hz)
 		status = -ENETDOWN;
-	} else {
+	else {
 		list_add_tail(&m->queue, &bitbang->queue);
-		wake_up_process(bitbang->task);
+		queue_work(bitbang->workqueue, &bitbang->work);
 	}
 	spin_unlock_irqrestore(&bitbang->lock, flags);
 
@@ -552,35 +558,6 @@ int avalanche_spi_bitbang_transfer( struct spi_device *spi,
 }
 EXPORT_SYMBOL_GPL(avalanche_spi_bitbang_transfer);
 
-/**                                                                                                
- * avalanche_spi_bitbang_thread                                                                    
- * @data: Pointer to structure spi_bitbang, passed as a void pointer.                              
- *                                                                                                 
- * This thread invokes avalanche_bitbang_work to process the queue                                 
- * of SPI transfers, and goes back to sleep until a new transfer is queued,                        
- * or when requested to stop.                                                                      
- */                                                                                                
-static int avalanche_spi_bitbang_thread(void* data)                                                
-{                                                                                                  
-	   struct spi_bitbang *bitbang = (struct spi_bitbang*)data;                                    
-																								   
-	   while (!kthread_should_stop())                                                              
-	   {                                                                                           
-			   unsigned long flags;                                                                
-			   spin_lock_irqsave(&bitbang->lock, flags);                                           
-			   if (list_empty(&bitbang->queue) && !kthread_should_stop())                          
-			   {                                                                                   
-					   set_current_state(TASK_INTERRUPTIBLE);                                      
-					   spin_unlock_irqrestore(&bitbang->lock, flags);                              
-					   schedule();                                                                 
-					   spin_lock_irqsave(&bitbang->lock, flags);                                   
-			   }                                                                                   
-			   spin_unlock_irqrestore(&bitbang->lock, flags);                                      
-			   avalanche_bitbang_work(bitbang);                                                    
-	   }                                                                                           
-	   return 0;                                                                                   
-}                                                                                                  
-																								   
 /*----------------------------------------------------------------------*/
 
 /**
@@ -612,6 +589,9 @@ int avalanche_spi_bitbang_start(struct spi_bitbang *bitbang)
 	if (!bitbang->master || !bitbang->chipselect)
 		return -EINVAL;
 
+	INIT_WORK(&bitbang->work, avalanche_bitbang_work);
+	/*--- INIT_WORK(&bitbang->work, avalanche_bitbang_work, bitbang); ---*/
+
 	spin_lock_init(&bitbang->lock);
 	INIT_LIST_HEAD(&bitbang->queue);
 
@@ -633,22 +613,14 @@ int avalanche_spi_bitbang_start(struct spi_bitbang *bitbang)
 	/* this task is the only thing to touch the SPI bits */
 	bitbang->busy = 0;
 
-	DEBUG("bus_id = %s\n", bitbang->master->bus_num);
+	DEBUG("bus_id = %s\n", bitbang->master->dev.bus_id);
+	/*--- DEBUG("bus_id = %s\n", bitbang->master->cdev.dev->bus_id); ---*/
 
-	bitbang->task = kthread_create(avalanche_spi_bitbang_thread, (void*)bitbang, "kspi_bitbang_%d", bitbang->master->bus_num);
-	if (IS_ERR(bitbang->task))
-    {
-		status = PTR_ERR(bitbang->task);
-		bitbang->task = NULL;
+	/*--- bitbang->workqueue = create_singlethread_workqueue(bitbang->master->cdev.dev->bus_id); ---*/
+	bitbang->workqueue = create_singlethread_workqueue(bitbang->master->dev.bus_id);
+	if (bitbang->workqueue == NULL) {
+		status = -EBUSY;
 		goto err1;
-	}
-	else
-	{
-		struct sched_param param = { 95 };
-		sched_setscheduler(bitbang->task, SCHED_RR, &param);
-
-		kthread_bind(bitbang->task, 0);
-		wake_up_process(bitbang->task);
 	}
 
 	/* driver may get busy before register() returns, especially
@@ -661,8 +633,7 @@ int avalanche_spi_bitbang_start(struct spi_bitbang *bitbang)
 	return status;
 
 err2:
-	kthread_stop(bitbang->task);
-	bitbang->task = NULL;
+	destroy_workqueue(bitbang->workqueue);
 err1:
 	return status;
 }
@@ -671,31 +642,28 @@ EXPORT_SYMBOL_GPL(avalanche_spi_bitbang_start);
 /**
  * spi_bitbang_stop - stops the task providing spi communication
  */
-int avalanche_spi_bitbang_stop(struct spi_bitbang *bitbang)
-{
+int avalanche_spi_bitbang_stop(struct spi_bitbang *bitbang) {
 	unsigned	limit = 500;
-
-	if (bitbang->task) {
-		kthread_stop(bitbang->task);
-		bitbang->task = NULL;
-	}
 
 	spin_lock_irq(&bitbang->lock);
 	bitbang->shutdown = 0;
 	while (!list_empty(&bitbang->queue) && limit--) {
 		spin_unlock_irq(&bitbang->lock);
-        dev_dbg(&bitbang->master->dev, "wait for queue\n");
+
+		/*--- dev_dbg(bitbang->master->cdev.dev, "wait for queue\n"); ---*/
+		dev_dbg(&(bitbang->master->dev), "wait for queue\n");
 		msleep(10);
 
 		spin_lock_irq(&bitbang->lock);
 	}
 	spin_unlock_irq(&bitbang->lock);
 	if (!list_empty(&bitbang->queue)) {
-        dev_err(&bitbang->master->dev, "queue didn't empty\n");
+		/*--- dev_err(bitbang->master->cdev.dev, "queue didn't empty\n"); ---*/
+		dev_err(&(bitbang->master->dev), "queue didn't empty\n");
 		return -EBUSY;
 	}
 
-	
+	destroy_workqueue(bitbang->workqueue);
 
 	spi_unregister_master(bitbang->master);
 

@@ -1,6 +1,6 @@
 /*
  *
- * ddc_switch.h
+ * ddc_switch.h 
  * Description:
  * see below
  *
@@ -26,19 +26,18 @@
 #ifndef __SWITCH_INTERFACE_H__
 #define __SWITCH_INTERFACE_H__
 
-#include <pal_defs.h>
+#include "pal_defs.h"
 
 /****************************************************************************************/
 /* eswitchInterface.h - External  Switch Interface                                                                              */
 /*
    DESCRIPTION
 
-   This file contains the interface to the basic Switch functionality.
+   This file contains the interface to the basic Switch functionality. 
 
    SWITCH MANAGEMENT
 
-   switch_reset()       -   Reset the switch
-   switch_getVersion()  -   Returns the switch Vendor ID / Version
+   switch_getVersion()   -   Returns the switch Vendor ID / Version
    SwitchDrvCreate()    -   Creates instance of the switch driver. After the call the driver is inactive state.
    SwitchDrvStart()     -   Starts the driver. After the call the driver is in working state.
    SwitchDrvStop()      -   Stops the driver. Move the driver into inactive state.
@@ -50,14 +49,14 @@
    switch_specCapsSet()   -   Passes a special configuration of the port
    switch_specCapsGet()   -   Retreives a special configuration of the port
    switch_portStatusSet()   -   Sets the port status ,- disable/listening/learning/forwarding (if possible)
-   switch_portStatusGet()   -   Gets the port status ,- disable/listening/learning/forwarding
+   switch_portStatusGet()   -   Gets the port status ,- disable/listening/learning/forwarding 
    switch_portLinkGet()     -   Gets port link status(Up/down)
    switch_portFCGet()       -   Gets flow control status(On/off)
    switch_portFCSet()       -   Sets flow control (On/off)
    switch_portDuplexGet()   -   Gets port duplex status (Full/Half)
    switch_portDuplexSet()   -   Sets port duplex (Full/Half)
    switch_portSpeedGet()    -   Gets port speed status(10/100)
-   switch_portSpeedSet()    -   Sets port speed (10/100)
+   switch_portSpeedSet()    -   Sets port speed (10/100)     
    switch_portAutoGet()     -   Gets port auto status (ENABLE/DISABLE/RESTART)
    switch_portAutoSet()     -   Sets port auto (ENABLE/DISABLE/RESTART)
 
@@ -114,20 +113,6 @@ typedef enum {
     SWITCH_RTL_8335
 } SUPPORTED_SWITCHES_E;
 
-extern int ext_switch_reset_gpio;
-
-/*************************************************************************************************
-* switch_reset
-*
-* DESCRIPTION:
-*       Reset 
-*
-* INPUTS:
-*       init - For startup, only release, cannot sleep (too early and not necessary)
-*
-*
-***************************************************************************************************/
-PAL_Result switch_reset(int init);
 
 /*******************************************************************************
 * switch_getVersion
@@ -143,14 +128,14 @@ PAL_Result switch_getVersion(PSW_VER_INFO pSwitchInfo);
 
 
 /*******************************************************************************
-* switch_init
+* switch_init    
 *
 * DESCRIPTION: Initialize the switch.- The internal Port Num,mii Base address and the channel Number.
 *
 * INPUTS:
-*      [IN] PHY_DEVICE   - switchInit
+*      [IN] PHY_DEVICE   - switchInit     
 *
-* RETURNS:
+* RETURNS: 
 *       handle to the switch driver.
 *
 *******************************************************************************/
@@ -163,7 +148,7 @@ PAL_Result switch_init(PHY_DEVICE * pSetSwitchInfo);
 *       Clean up memory
 *
 * INPUTS:
-*
+*       
 *
 ***************************************************************************************************/
 PAL_Result switch_exit(void);
@@ -237,7 +222,7 @@ typedef enum {
 
 /* Ingress VLAN behaviour */
 typedef enum {
-    /* VLAN check is on (VLAN must exist). Ingress check is on (ingress port must be part of the VLAN).
+    /* VLAN check is on (VLAN must exist). Ingress check is on (ingress port must be part of the VLAN). 
        If not both drop the packet
      */
     INGRESS_VLN_MODE_8021Q_SECURE,
@@ -275,13 +260,13 @@ typedef struct switch_special_caps {
 
 /*******************************************************************************
 *
-* switch_specCapsGet -
+* switch_specCapsGet - 
 *
 * INPUTS:
-*     [Out]   PSWITCH_SPECIAL_CAPS    PortCfg
+*     [Out]   PSWITCH_SPECIAL_CAPS    PortCfg  
+* 
 *
-*
-* RETURNS:
+* RETURNS: 
 *       Int32 - Ok/Error
 *
 *
@@ -295,9 +280,9 @@ Int32 switch_specCapsGet(PSWITCH_SPECIAL_CAPS PortCfg   /* the port configuratio
 *
 *
 * INPUTS:
-*     [In]    PSWITCH_SPECIAL_CAPS    PortCfg
+*     [In]    PSWITCH_SPECIAL_CAPS    PortCfg  
 *
-* RETURNS:
+* RETURNS: 
 *       Int32 - Ok/Error
 *
 *
@@ -316,7 +301,7 @@ Int32 switch_specCapsSet(PSWITCH_SPECIAL_CAPS PortCfg   /* the port configuratio
 *     [In]    Uint8                   portId ( 1-6 )
 *     [In]    Uint8                   mask (see user manual)
 *
-* RETURNS:
+* RETURNS: 
 *       Int32 - Ok/Error
 *
 *
@@ -331,7 +316,7 @@ Int32 switch_setPortBasedVlanTable(Uint8 portId, Uint8 mask);
 * INPUTS:
 *     [In]    Bool                   TrailerMode
 *
-* RETURNS:
+* RETURNS: 
 *       Int32 - Ok/Error
 *
 *
@@ -342,19 +327,19 @@ Int32 switch_trailerSet(Bool TrailerMode        /* trailer mode */
 
 /*******************************************************************************
 *
-* switch_disableLearning
+* switch_disableLearning 
 *
 *
 * INPUTS:
+*     
 *
-*
-* RETURNS:
+* RETURNS: 
 *       Int32 - Ok/Error
 *
 *
 */
 
-Int32 switch_learningDisable(void);
+Int32 switch_learningDisable(void); 
 
 /*******************************************************************************
 *
@@ -363,17 +348,17 @@ Int32 switch_learningDisable(void);
 * Enable/Disable a selected port
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
-*     [In]    PORT_Int32     PortCfg
+*     [In]    Uint32         PortNum 
+*     [In]    PORT_Int32     PortCfg  
+* 
 *
-*
-* The status can be:
-*  PORT_ENABLE
+* The status can be: 
+*  PORT_ENABLE 
 *  PORT_DISABLE
-*  PORT_BLOCK
+*  PORT_BLOCK   
 *  PORT_LEARNING
 *
-* RETURNS:
+* RETURNS: 
 *       Int32 - Ok/Error
 *
 *
@@ -387,10 +372,10 @@ Int32 switch_portStatusSet(Uint32 PortNum,      /* port number */
 *
 * switch_portStatusGet - Returns the port status
 *
-* The API gets the port status On/Off.
+* The API gets the port status On/Off. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
 *
 * RETURNS: PORT_ENABLE/PORT_DISABLE
@@ -404,12 +389,12 @@ PORT_STATUS switch_portStatusGet(Uint32 PortNum /* logical port number */
 *
 * switch_portLinkGet - get port link status(Up/down)
 *
-* The function retrieves port link status.
+* The function retrieves port link status. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
-* RETURNS: PORT_LINK - link up/down
+* RETURNS: PORT_LINK - link up/down 
 *
 */
 
@@ -418,19 +403,19 @@ PORT_LINK switch_portLinkGet(Uint32 portNum     /* logical port number */
 
 /****************************************************************************
 * switch_portFCSet - set flow control (On/off)
-*
+*  
 * Set flow control to on/off. all the ports in this trunk will be switched in this mode.
 *
 * * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *     [In]    PORT_FC         FCStatus
-*
+*  
 * The FCStatus can be:
-*  PORT_FC_AUTO
-*  PORT_FC_YES
+*  PORT_FC_AUTO 
+*  PORT_FC_YES 
 *  PORT_FC_NO
 *
-* RETURNS: Int32 - Ok/Error
+* RETURNS: Int32 - Ok/Error    
 *
 */
 
@@ -438,32 +423,32 @@ Int32 switch_portFCSet(Uint32 portNum,  /* logical port number */
                        PORT_FC FCStatus /* flow control On/Off */
     );
 
-/****************************************************************************
+/****************************************************************************    
 * switch_portFCGet - get flow control status(On/off)
 *
 * The function retrieves Flow Control status of the given port.
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
-* RETURNS: PORT_FC -  Flow control On / Flow control Off
+* RETURNS: PORT_FC -  Flow control On / Flow control Off 
 *
 */
 
 PORT_FC switch_portFCGet(Uint32 portNum /* logical port number */
     );
 
-/****************************************************************************
+/****************************************************************************    
 * switch_portDuplexSet - set port duplex (Full/Half)
 *
-* Set the duplex state of the port to Full/Half.
+* Set the duplex state of the port to Full/Half. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *     [In]    PORT_DUPLEX duplexStatus
 *
 * The duplexStatus can be:
-*  PORT_DUPLEX_HALF
+*  PORT_DUPLEX_HALF 
 *  PORT_DUPLEX_FULL
 *
 * RETURNS: Int32 - Ok/Error
@@ -472,33 +457,33 @@ PORT_FC switch_portFCGet(Uint32 portNum /* logical port number */
 
 Int32 switch_portDuplexSet(Uint32 portNum, PORT_DUPLEX duplexStatus);
 
-/****************************************************************************
+/****************************************************************************    
 * switch_portDuplexGet - get port duplex status (Full/Half)
 *
-* Retrieves Duplex status (half/full).
+* Retrieves Duplex status (half/full). 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
 * RETURNS: UND_PORT_DUPLEX - half/full
 *
-*
+*  
 */
 
 PORT_DUPLEX switch_portDuplexGet(Uint32 portNum);
 
-/****************************************************************************
+/****************************************************************************    
 * switch_portSpeedSet - set port speed (10/100)
 *
-* Set the current port to work in the given speed.
+* Set the current port to work in the given speed. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *     [In]    PORT_SPEED  speedStatus
 *
 * The speedStatus can be:
-*  PORT_SPEED_10
-*  PORT_SPEED_100
+*  PORT_SPEED_10 
+*  PORT_SPEED_100 
 *
 * RETURNS: Int32 - Ok/Error
 *
@@ -506,33 +491,33 @@ PORT_DUPLEX switch_portDuplexGet(Uint32 portNum);
 
 Int32 switch_portSpeedSet(Uint32 portNum, PORT_SPEED speedStatus);
 
-/****************************************************************************
+/****************************************************************************    
 * switch_portSpeedGet - get port speed status(10/100)
 *
 * Retrieves current speed parameter for the given port.
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
-* RETURNS: PORT_SPEED - 10/100
+* RETURNS: PORT_SPEED - 10/100 
 *
 */
 
 PORT_SPEED switch_portSpeedGet(Uint32 portNum);
 
 
-/****************************************************************************
+/****************************************************************************    
 * switch_portAutoSet - set port auto (ENABLE/DISABLE/RESTART)
 *
-* Set autonegotiation status for the given port, which is Yes/No/Restart.
+* Set autonegotiation status for the given port, which is Yes/No/Restart. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *     [In]    PORT_AUTO       autoStatus
 *
 * autoStatus can be:
-*  PORT_AUTO_YES
-*  PORT_AUTO_NO
+*  PORT_AUTO_YES 
+*  PORT_AUTO_NO  
 *  PORT_AUTO_RESTART
 *
 * RETURNS: Int32 - Ok/Error
@@ -541,13 +526,13 @@ PORT_SPEED switch_portSpeedGet(Uint32 portNum);
 
 Int32 switch_portAutoSet(Uint32 portNum, PORT_AUTO autoStatus);
 
-/****************************************************************************
+/****************************************************************************    
 * switch_portAutoGet - get port auto status (ENABLE/DISABLE/RESTART)
-*
-* Get the autonegotaiation for "speed/duplex" status, which is Yes/No.
+*   
+* Get the autonegotaiation for "speed/duplex" status, which is Yes/No. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
 * RETURNS: PORT_AUTO - YES/NO
 *
@@ -614,14 +599,14 @@ typedef struct {
 * Retreives the statistic from the given port.
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
 * RETURNS: Int32 - Ok/Error
 *
 */
 
 Int32 switch_statPortGet(Uint32 PortNum,        /* logical port number */
-                         PMIB2_COUNTER counters /* output structure with all the
+                         PMIB2_COUNTER counters /* output structure with all the 
                                                    relevant counters for the given port  */
     );
 
@@ -632,7 +617,7 @@ Int32 switch_statPortGet(Uint32 PortNum,        /* logical port number */
 * Resets the statistic on given port.
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *
 * RETURNS: Int32 - Ok/Error
 *
@@ -652,18 +637,13 @@ typedef Int32 VLN_GROUP_ID;
 
 
 /* VLAN Tagging */
-typedef enum
-{
+typedef enum {
     VLN_PORT_UNTAG,
-    VLN_PORT_TAG,
-    VLN_PORT_UNMODIFIED,
-    VLN_PORT_HYBRID,
-}
-VLN_TAG;
-
+    VLN_PORT_TAG
+} VLN_TAG;
 
 /**************************************************************************************
-*
+* 
 * switch_vlanCreate - Create VLAN.
 *
 * Create logical VLAN. No real updates are performed.\
@@ -697,10 +677,10 @@ Int32 switch_vlanDelete(Uint32 vlnId);
 *
 * switch_vlanPortAdd - add port to VLAN.
 *
-* Adds port to the existing VLAN.
+* Adds port to the existing VLAN. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *     [In]    Uint32         tag
 *
 * RETURNS: Int32 - Ok/Error
@@ -716,10 +696,10 @@ Int32 switch_vlanPortAdd(Uint32 vlnId,  /* VLAN Id */
 *
 * switch_vlanPortDelete - remove port from VLAN.
 *
-* Remove port from the existing VLAN.
+* Remove port from the existing VLAN. 
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *     [In]    Uint32         vlnId
 *
 * RETURNS: Int32 - Ok/Error
@@ -737,7 +717,7 @@ Int32 switch_vlanPortDelete(Uint32 portNum,     /* port number */
 * Updates port to tagged/untagged in VLAN.
 *
 * INPUTS:
-*     [In]    Uint32         PortNum
+*     [In]    Uint32         PortNum 
 *     [In]    Uint32         vlnId
 *     [In]    VLN_TAG         tag
 *
@@ -758,7 +738,7 @@ Int32 switch_vlanPortUpdate(Uint32 PortNum,     /* logical port number */
 *
 * INPUTS:
 *     [In]    Uint32       PortNum
-*     [In]    Uint32         vlnId
+*     [In]    Uint32         vlnId 
 *
 * RETURNS: Int32 - Ok/Error
 *
@@ -777,7 +757,7 @@ Int32 switch_vlanDefaultSet(Uint32 PortNum,     /* logical port number */
 *
 * INPUTS:
 *     [In]    Uint32       priority
-*     [In]    Uint32         vlnId
+*     [In]    Uint32         vlnId 
 *
 * RETURNS: OK OR ERROR
 *
@@ -792,7 +772,7 @@ Int32 switch_vlanUpdate(Uint32 priority,        /* 0 ..7 */
 * switch_vlanSetPortPriority -  Set the priority of a port
 *
 * INPUTS:
-*     [In]    Uint32         portNum
+*     [In]    Uint32         portNum 
 *     [In]    Uint32         priority
 *
 * RETURNS: OK OR ERROR
@@ -808,7 +788,7 @@ Int32 switch_vlanSetPortPriority(Uint32 PortNum,        /* Port Number */
 * switch_vlanGetPortPriority -  Get the priority of a port
 *
 * INPUTS:
-*     [In]    Uint32         portNum
+*     [In]    Uint32         portNum 
 *
 * RETURNS: OK OR ERROR
 *
@@ -822,16 +802,5 @@ Int32 switch_deleteMacAddrFromAtu(unsigned char MacAdd[6]       /* Mac Address  
     );
 
 Int32 switch_trailerSet(Bool mode);
-
-/*******************************************************************************
-* switch_dbgRegRead
-*******************************************************************************/
-PAL_Result switch_dbgRegRead( Uint32 addr, Uint32 * data );
-
-/*******************************************************************************
-* switch_dbgRegWrite
-*******************************************************************************/
-PAL_Result switch_dbgRegWrite( Uint32 addr, Uint32 * data );
-
 
 #endif /*__SWITCH_INTERFACE_H__*/

@@ -23,7 +23,6 @@
 #include <linux/list.h>
 #include <linux/delay.h>
 #include <linux/kthread.h>
-#include <linux/slab.h>
 
 #include "w1.h"
 #include "w1_log.h"
@@ -76,7 +75,8 @@ static struct w1_master * w1_alloc_dev(u32 id, int slave_count, int slave_ttl,
 	mutex_init(&dev->mutex);
 
 	memcpy(&dev->dev, device, sizeof(struct device));
-	dev_set_name(&dev->dev, "w1_bus_master%u", dev->id);
+	snprintf(dev->dev.bus_id, sizeof(dev->dev.bus_id),
+		  "w1_bus_master%u", dev->id);
 	snprintf(dev->name, sizeof(dev->name), "w1_bus_master%u", dev->id);
 
 	dev->driver = driver;

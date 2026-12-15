@@ -14,7 +14,6 @@
 #include <linux/platform_device.h>
 #include <linux/input.h>
 #include <linux/clk.h>
-#include <linux/omapfb.h>
 
 #include <linux/spi/spi.h>
 #include <linux/spi/ads7846.h>
@@ -27,15 +26,15 @@
 #include <asm/mach/map.h>
 
 #include <mach/gpio.h>
-#include <plat/mux.h>
-#include <plat/usb.h>
-#include <plat/board.h>
-#include <plat/keypad.h>
-#include <plat/common.h>
-#include <plat/hwa742.h>
-#include <plat/lcd_mipid.h>
-#include <plat/mmc.h>
-#include <plat/clock.h>
+#include <mach/mux.h>
+#include <mach/usb.h>
+#include <mach/board.h>
+#include <mach/keypad.h>
+#include <mach/common.h>
+#include <mach/dsp_common.h>
+#include <mach/aic23.h>
+#include <mach/omapfb.h>
+#include <mach/lcd_mipid.h>
 
 #define ADS7846_PENDOWN_GPIO	15
 
@@ -54,18 +53,19 @@ static void __init omap_nokia770_init_irq(void)
 	omap_init_irq();
 }
 
-static const unsigned int nokia770_keymap[] = {
-	KEY(1, 0, GROUP_0 | KEY_UP),
-	KEY(2, 0, GROUP_1 | KEY_F5),
-	KEY(0, 1, GROUP_0 | KEY_LEFT),
+static int nokia770_keymap[] = {
+	KEY(0, 1, GROUP_0 | KEY_UP),
+	KEY(0, 2, GROUP_1 | KEY_F5),
+	KEY(1, 0, GROUP_0 | KEY_LEFT),
 	KEY(1, 1, GROUP_0 | KEY_ENTER),
-	KEY(2, 1, GROUP_0 | KEY_RIGHT),
-	KEY(0, 2, GROUP_1 | KEY_ESC),
-	KEY(1, 2, GROUP_0 | KEY_DOWN),
+	KEY(1, 2, GROUP_0 | KEY_RIGHT),
+	KEY(2, 0, GROUP_1 | KEY_ESC),
+	KEY(2, 1, GROUP_0 | KEY_DOWN),
 	KEY(2, 2, GROUP_1 | KEY_F4),
-	KEY(0, 3, GROUP_2 | KEY_F7),
-	KEY(1, 3, GROUP_2 | KEY_F8),
-	KEY(2, 3, GROUP_2 | KEY_F6),
+	KEY(3, 0, GROUP_2 | KEY_F7),
+	KEY(3, 1, GROUP_2 | KEY_F8),
+	KEY(3, 2, GROUP_2 | KEY_F6),
+	0
 };
 
 static struct resource nokia770_kp_resources[] = {
@@ -76,15 +76,11 @@ static struct resource nokia770_kp_resources[] = {
 	},
 };
 
-static const struct matrix_keymap_data nokia770_keymap_data = {
-	.keymap		= nokia770_keymap,
-	.keymap_size	= ARRAY_SIZE(nokia770_keymap),
-};
-
 static struct omap_kp_platform_data nokia770_kp_data = {
 	.rows		= 8,
 	.cols		= 8,
-	.keymap_data	= &nokia770_keymap_data,
+	.keymap		= nokia770_keymap,
+	.keymapsize	= ARRAY_SIZE(nokia770_keymap),
 	.delay		= 4,
 };
 
@@ -106,7 +102,7 @@ static void mipid_shutdown(struct mipid_platform_data *pdata)
 {
 	if (pdata->nreset_gpio != -1) {
 		printk(KERN_INFO "shutdown LCD\n");
-		gpio_set_value(pdata->nreset_gpio, 0);
+		omap_set_gpio_dataout(pdata->nreset_gpio, 0);
 		msleep(120);
 	}
 }
@@ -115,7 +111,7 @@ static struct mipid_platform_data nokia770_mipid_platform_data = {
 	.shutdown = mipid_shutdown,
 };
 
-static void __init mipid_dev_init(void)
+static void mipid_dev_init(void)
 {
 	const struct omap_lcd_config *conf;
 
@@ -126,15 +122,15 @@ static void __init mipid_dev_init(void)
 	}
 }
 
-static void __init ads7846_dev_init(void)
+static void ads7846_dev_init(void)
 {
-	if (gpio_request(ADS7846_PENDOWN_GPIO, "ADS7846 pendown") < 0)
+	if (omap_request_gpio(ADS7846_PENDOWN_GPIO) < 0)
 		printk(KERN_ERR "can't get ads7846 pen down GPIO\n");
 }
 
 static int ads7846_get_pendown_state(void)
 {
-	return !gpio_get_value(ADS7846_PENDOWN_GPIO);
+	return !omap_get_gpio_datain(ADS7846_PENDOWN_GPIO);
 }
 
 static struct ads7846_platform_data nokia770_ads7846_platform_data __initdata = {
@@ -166,15 +162,6 @@ static struct spi_board_info nokia770_spi_board_info[] __initdata = {
 	},
 };
 
-static struct hwa742_platform_data nokia770_hwa742_platform_data = {
-	.te_connected		= 1,
-};
-
-static void __init hwa742_dev_init(void)
-{
-	clk_add_alias("hwa_sys_ck", NULL, "bclk", NULL);
-	omapfb_set_ctrl_platform_data(&nokia770_hwa742_platform_data);
-}
 
 /* assume no Mini-AB port */
 
@@ -186,76 +173,168 @@ static struct omap_usb_config nokia770_usb_config __initdata = {
 	.pins[0]	= 6,
 };
 
-#if defined(CONFIG_MMC_OMAP) || defined(CONFIG_MMC_OMAP_MODULE)
-
-#define NOKIA770_GPIO_MMC_POWER		41
-#define NOKIA770_GPIO_MMC_SWITCH	23
-
-static int nokia770_mmc_set_power(struct device *dev, int slot, int power_on,
-				int vdd)
-{
-	gpio_set_value(NOKIA770_GPIO_MMC_POWER, power_on);
-	return 0;
-}
-
-static int nokia770_mmc_get_cover_state(struct device *dev, int slot)
-{
-	return gpio_get_value(NOKIA770_GPIO_MMC_SWITCH);
-}
-
-static struct omap_mmc_platform_data nokia770_mmc2_data = {
-	.nr_slots                       = 1,
-	.dma_mask			= 0xffffffff,
-	.max_freq                       = 12000000,
-	.slots[0]       = {
-		.set_power		= nokia770_mmc_set_power,
-		.get_cover_state	= nokia770_mmc_get_cover_state,
-		.ocr_mask               = MMC_VDD_32_33|MMC_VDD_33_34,
-		.name                   = "mmcblk",
+static struct omap_mmc_config nokia770_mmc_config __initdata = {
+	.mmc[0] = {
+		.enabled	= 0,
+		.wire4		= 0,
+		.wp_pin		= -1,
+		.power_pin	= -1,
+		.switch_pin	= -1,
+	},
+	.mmc[1] = {
+		.enabled	= 0,
+		.wire4		= 0,
+		.wp_pin		= -1,
+		.power_pin	= -1,
+		.switch_pin	= -1,
 	},
 };
 
-static struct omap_mmc_platform_data *nokia770_mmc_data[OMAP16XX_NR_MMC];
+static struct omap_board_config_kernel nokia770_config[] __initdata = {
+	{ OMAP_TAG_USB,		NULL },
+	{ OMAP_TAG_MMC,		&nokia770_mmc_config },
+};
 
-static void __init nokia770_mmc_init(void)
+#if	defined(CONFIG_OMAP_DSP)
+/*
+ * audio power control
+ */
+#define	HEADPHONE_GPIO		14
+#define	AMPLIFIER_CTRL_GPIO	58
+
+static struct clk *dspxor_ck;
+static DEFINE_MUTEX(audio_pwr_lock);
+/*
+ * audio_pwr_state
+ * +--+-------------------------+---------------------------------------+
+ * |-1|down			|power-up request -> 0			|
+ * +--+-------------------------+---------------------------------------+
+ * | 0|up			|power-down(1) request -> 1		|
+ * |  |				|power-down(2) request -> (ignore)	|
+ * +--+-------------------------+---------------------------------------+
+ * | 1|up,			|power-up request -> 0			|
+ * |  |received down(1) request	|power-down(2) request -> -1		|
+ * +--+-------------------------+---------------------------------------+
+ */
+static int audio_pwr_state = -1;
+
+/*
+ * audio_pwr_up / down should be called under audio_pwr_lock
+ */
+static void nokia770_audio_pwr_up(void)
+{
+	clk_enable(dspxor_ck);
+
+	/* Turn on codec */
+	aic23_power_up();
+
+	if (omap_get_gpio_datain(HEADPHONE_GPIO))
+		/* HP not connected, turn on amplifier */
+		omap_set_gpio_dataout(AMPLIFIER_CTRL_GPIO, 1);
+	else
+		/* HP connected, do not turn on amplifier */
+		printk("HP connected\n");
+}
+
+static void codec_delayed_power_down(struct work_struct *work)
+{
+	mutex_lock(&audio_pwr_lock);
+	if (audio_pwr_state == -1)
+		aic23_power_down();
+	clk_disable(dspxor_ck);
+	mutex_unlock(&audio_pwr_lock);
+}
+
+static DECLARE_DELAYED_WORK(codec_power_down_work, codec_delayed_power_down);
+
+static void nokia770_audio_pwr_down(void)
+{
+	/* Turn off amplifier */
+	omap_set_gpio_dataout(AMPLIFIER_CTRL_GPIO, 0);
+
+	/* Turn off codec: schedule delayed work */
+	schedule_delayed_work(&codec_power_down_work, HZ / 20);	/* 50ms */
+}
+
+static int
+nokia770_audio_pwr_up_request(struct dsp_kfunc_device *kdev, int stage)
+{
+	mutex_lock(&audio_pwr_lock);
+	if (audio_pwr_state == -1)
+		nokia770_audio_pwr_up();
+	/* force audio_pwr_state = 0, even if it was 1. */
+	audio_pwr_state = 0;
+	mutex_unlock(&audio_pwr_lock);
+	return 0;
+}
+
+static int
+nokia770_audio_pwr_down_request(struct dsp_kfunc_device *kdev, int stage)
+{
+	mutex_lock(&audio_pwr_lock);
+	switch (stage) {
+	case 1:
+		if (audio_pwr_state == 0)
+			audio_pwr_state = 1;
+		break;
+	case 2:
+		if (audio_pwr_state == 1) {
+			nokia770_audio_pwr_down();
+			audio_pwr_state = -1;
+		}
+		break;
+	}
+	mutex_unlock(&audio_pwr_lock);
+	return 0;
+}
+
+static struct dsp_kfunc_device nokia770_audio_device = {
+	.name	 = "audio",
+	.type	 = DSP_KFUNC_DEV_TYPE_AUDIO,
+	.enable  = nokia770_audio_pwr_up_request,
+	.disable = nokia770_audio_pwr_down_request,
+};
+
+static __init int omap_dsp_init(void)
 {
 	int ret;
 
-	ret = gpio_request(NOKIA770_GPIO_MMC_POWER, "MMC power");
-	if (ret < 0)
-		return;
-	gpio_direction_output(NOKIA770_GPIO_MMC_POWER, 0);
-
-	ret = gpio_request(NOKIA770_GPIO_MMC_SWITCH, "MMC cover");
-	if (ret < 0) {
-		gpio_free(NOKIA770_GPIO_MMC_POWER);
-		return;
+	dspxor_ck = clk_get(0, "dspxor_ck");
+	if (IS_ERR(dspxor_ck)) {
+		printk(KERN_ERR "couldn't acquire dspxor_ck\n");
+		return PTR_ERR(dspxor_ck);
 	}
-	gpio_direction_input(NOKIA770_GPIO_MMC_SWITCH);
 
-	/* Only the second MMC controller is used */
-	nokia770_mmc_data[1] = &nokia770_mmc2_data;
-	omap1_init_mmc(nokia770_mmc_data, OMAP16XX_NR_MMC);
+	ret = dsp_kfunc_device_register(&nokia770_audio_device);
+	if (ret) {
+		printk(KERN_ERR
+		       "KFUNC device registration faild: %s\n",
+		       nokia770_audio_device.name);
+		goto out;
+	}
+	return 0;
+ out:
+	return ret;
 }
-
 #else
-static inline void nokia770_mmc_init(void)
-{
-}
-#endif
+#define omap_dsp_init()		do {} while (0)
+#endif	/* CONFIG_OMAP_DSP */
 
 static void __init omap_nokia770_init(void)
 {
+	nokia770_config[0].data = &nokia770_usb_config;
+
 	platform_add_devices(nokia770_devices, ARRAY_SIZE(nokia770_devices));
 	spi_register_board_info(nokia770_spi_board_info,
 				ARRAY_SIZE(nokia770_spi_board_info));
+	omap_board_config = nokia770_config;
+	omap_board_config_size = ARRAY_SIZE(nokia770_config);
+	omap_gpio_init();
 	omap_serial_init();
 	omap_register_i2c_bus(1, 100, NULL, 0);
-	hwa742_dev_init();
+	omap_dsp_init();
 	ads7846_dev_init();
 	mipid_dev_init();
-	omap1_usb_init(&nokia770_usb_config);
-	nokia770_mmc_init();
 }
 
 static void __init omap_nokia770_map_io(void)
@@ -264,9 +343,10 @@ static void __init omap_nokia770_map_io(void)
 }
 
 MACHINE_START(NOKIA770, "Nokia 770")
+	.phys_io	= 0xfff00000,
+	.io_pg_offst	= ((0xfef00000) >> 18) & 0xfffc,
 	.boot_params	= 0x10000100,
 	.map_io		= omap_nokia770_map_io,
-	.reserve	= omap_reserve,
 	.init_irq	= omap_nokia770_init_irq,
 	.init_machine	= omap_nokia770_init,
 	.timer		= &omap_timer,

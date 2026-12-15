@@ -207,7 +207,7 @@ Uint32 cslMarvell6063PortNum2PHYAddr(OPER_TYPE_E type, Uint32 portNum);
 *
 */
 
-Int32 cslMarvell6063VlanUpdate(CSL_SWITCH_VLAN_ENTRY * pVlnEntry);
+Int32 cslMarvell6063VlanUpdate(PCSL_SWITCH_VLAN_TABLE pVlnEntry);
 
 
 /*******************************************************************************
@@ -228,7 +228,7 @@ Int32 cslMarvell6063VlanUpdate(CSL_SWITCH_VLAN_ENTRY * pVlnEntry);
 */
 
 
-Int32 cslMarvell6063VlanDefaultSet(Uint32 portNum,CSL_SWITCH_VLAN_ENTRY * pVlnEntry);
+Int32 cslMarvell6063VlanDefaultSet(Uint32 portNum,PCSL_SWITCH_VLAN_TABLE pVlnEntry);
 
 
 

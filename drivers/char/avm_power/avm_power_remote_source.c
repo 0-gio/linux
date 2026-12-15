@@ -132,6 +132,23 @@ int avm_power_remote_source_temperature_init(void) {
     return -1;
 #endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_EVENT) ---*/
 }
+#ifdef CONFIG_AVM_POWER_MODULE
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void avm_power_remote_source_exit(void) {
+    if(pw_remote_source.remote_event_handle) {
+        avm_event_source_release(pw_remote_source.remote_event_handle);
+        pw_remote_source.remote_event_handle = NULL;
+    }
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void avm_power_temperature_remote_source_exit(void) {
+    if(pw_remote_source.kthread) {
+        kthread_stop((struct task_struct *)pw_remote_source.kthread);
+    }
+}
+#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
 \*--------------------------------------------------------------------------------*/
@@ -139,23 +156,6 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
 #if defined(CONFIG_AVM_EVENT)
     struct _avm_event_powermanagment_remote *event;
     /*--- auf Remote-Seite lokal speichern z.B. fuer cpuidle-Event: ---*/
-    if(pm_ressourceinfo.deviceinfo[device].power_rate == power_rate) {
-        return 0;
-    }
-    if((avm_power_disp_loadrate & 1) && (device == powerdevice_loadrate)) {
-            char txt[64];
-            unsigned long avnrun[3];
-            get_avenrun(avnrun, FIXED_1/200, 0);
-            printk(KERN_ERR"%s loadavg %lu.%lu %lu.%lu %lu.%lu\n", 
-                                   display_per_cpurate(txt, sizeof(txt), power_rate),
-                                   LOAD_INT(avnrun[0]), LOAD_FRAC(avnrun[0]),
-                                   LOAD_INT(avnrun[1]), LOAD_FRAC(avnrun[1]),
-                                   LOAD_INT(avnrun[2]), LOAD_FRAC(avnrun[2]));
-    }
-    if((avm_power_disp_loadrate & 2) && (device != powerdevice_loadrate)) {
-        printk(KERN_ERR"[avm_power]%s: device: %s value=(0x%x)%d \n", __func__,
-                                        pm_name_device(device), power_rate, power_rate);
-    }
     pm_ressourceinfo.deviceinfo[device].power_rate = power_rate;
     if(device == powerdevice_loadrate) {
         /*--- damit kein Konflikt mit Host-CPU ---*/

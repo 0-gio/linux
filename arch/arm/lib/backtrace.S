@@ -38,9 +38,7 @@ ENDPROC(c_backtrace)
 		beq	no_frame		@ we have no stack frames
 
 		tst	r1, #0x10		@ 26 or 32-bit mode?
- ARM(		moveq	mask, #0xfc000003	)
- THUMB(		moveq	mask, #0xfc000000	)
- THUMB(		orreq	mask, #0x03		)
+		moveq	mask, #0xfc000003	@ mask for 26-bit
 		movne	mask, #0		@ mask for 32-bit
 
 1:		stmfd	sp!, {pc}		@ calculate offset of PC stored
@@ -105,18 +103,18 @@ for_each_frame:	tst	frame, mask		@ Check for address exceptions
 
 1006:		adr	r0, .Lbad
 		mov	r1, frame
-		bl	asm_printk
+		bl	printk
 no_frame:	ldmfd	sp!, {r4 - r8, pc}
 ENDPROC(__backtrace)
 ENDPROC(c_backtrace)
 		
-		.pushsection __ex_table,"a"
+		.section __ex_table,"a"
 		.align	3
 		.long	1001b, 1006b
 		.long	1002b, 1006b
 		.long	1003b, 1006b
 		.long	1004b, 1006b
-		.popsection
+		.previous
 
 #define instr r4
 #define reg   r5
@@ -128,9 +126,7 @@ ENDPROC(c_backtrace)
 		mov	reg, #10
 		mov	r7, #0
 1:		mov	r3, #1
- ARM(		tst	instr, r3, lsl reg	)
- THUMB(		lsl	r3, reg			)
- THUMB(		tst	instr, r3		)
+		tst	instr, r3, lsl reg
 		beq	2f
 		add	r7, r7, #1
 		teq	r7, #6
@@ -140,12 +136,12 @@ ENDPROC(c_backtrace)
 		ldr	r3, [stack], #-4
 		mov	r2, reg
 		adr	r0, .Lfp
-		bl	asm_printk
+		bl	printk
 2:		subs	reg, reg, #1
 		bpl	1b
 		teq	r7, #0
 		adrne	r0, .Lcr
-		blne	asm_printk
+		blne	printk
 		ldmfd	sp!, {instr, reg, stack, r7, pc}
 
 .Lfp:		.asciz	"%cr%d:%08x"

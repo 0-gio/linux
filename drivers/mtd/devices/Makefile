@@ -1,5 +1,5 @@
 #
-# linux/drivers/mtd/devices/Makefile
+# linux/drivers/devices/Makefile
 #
 
 obj-$(CONFIG_MTD_DOC2000)	+= doc2000.o
@@ -16,7 +16,7 @@ obj-$(CONFIG_MTD_LART)		+= lart.o
 obj-$(CONFIG_MTD_BLOCK2MTD)	+= block2mtd.o
 obj-$(CONFIG_MTD_DATAFLASH)	+= mtd_dataflash.o
 obj-$(CONFIG_MTD_M25P80)	+= m25p80.o
-obj-$(CONFIG_MTD_SST25L)	+= sst25l.o
-obj-$(CONFIG_MTD_NMYX25)	+= nmyx25.o
 obj-$(CONFIG_MTD_WINBOND)   += winbond.o
 obj-$(CONFIG_MTD_SFL)  		+= sfl.o 
+obj-$(CONFIG_MTD_AR7240_SPI_FLASH)	+= ar7240_flash.o
+obj-$(CONFIG_MTD_VX185_SNOR) += vx185_snor.o

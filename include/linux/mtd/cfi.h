@@ -1,20 +1,6 @@
-/*
- * Copyright © 2000-2010 David Woodhouse <dwmw2@infradead.org> et al.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
- *
+
+/* Common Flash Interface structures
+ * See http://support.intel.com/design/flash/technote/index.htm
  */
 
 #ifndef __MTD_CFI_H__
@@ -267,7 +253,6 @@ struct cfi_bri_query {
 #define P_ID_MITSUBISHI_STD     0x0100
 #define P_ID_MITSUBISHI_EXT     0x0101
 #define P_ID_SST_PAGE           0x0102
-#define P_ID_SST_OLD            0x0701
 #define P_ID_INTEL_PERFORMANCE  0x0200
 #define P_ID_INTEL_DATA         0x0210
 #define P_ID_RESERVED           0xffff
@@ -289,7 +274,6 @@ struct cfi_private {
 				  must be of the same type. */
 	int mfr, id;
 	int numchips;
-	map_word sector_erase_cmd;
 	unsigned long chipshift; /* Because they're of the same type */
 	const char *im_name;	 /* inter_module name for cmdset_setup */
 	struct flchip chips[0];  /* per-chip data structure for each chip */
@@ -308,14 +292,15 @@ static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs,
 	
 	addr = (cmd_ofs * type) * interleave;
 
-	/* Modify the unlock address if we are in compatibility mode.
+	/* Modify the unlock address if we are in compatiblity mode.
 	 * For 16bit devices on 8 bit busses
 	 * and 32bit devices on 16 bit busses
 	 * set the low bit of the alternating bit sequence of the address.
 	 */
-	if (((type * interleave) > bankwidth) && ((cmd_ofs & 0xff) == 0xaa))
+	if (((type * interleave) > bankwidth) && ((uint8_t)cmd_ofs == 0xaa))
 		addr |= (type >> 1)*interleave;
 
+	/*--- printk("[%s], addr=%#x, cmd_ofs=%#x, type=%#x, interleave=%#x \n", __FUNCTION__, addr, cmd_ofs, type, interleave); ---*/
 	return  addr;
 }
 
@@ -466,16 +451,17 @@ static inline uint32_t cfi_send_gen_cmd(u_char cmd, uint32_t cmd_addr, uint32_t 
 	val = cfi_build_cmd(cmd, map, cfi);
 
 	if (prev_val)
-		*prev_val = map_read(map, addr);
+		*prev_val = map_cmd_read(map, addr);
 
-	map_write(map, val, addr);
+	/*--- printk("[%s], addr=%#x, val=%#x map_cmd_write %pF\n", __FUNCTION__, addr, val, map->cmd_write); ---*/
+	map_cmd_write(map, val, addr);
 
 	return addr - base;
 }
 
 static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
 {
-	map_word val = map_read(map, addr);
+	map_word val = map_cmd_read(map, addr);
 
 	if (map_bankwidth_is_1(map)) {
 		return val.x[0];
@@ -491,7 +477,7 @@ static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
 
 static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
 {
-	map_word val = map_read(map, addr);
+	map_word val = map_cmd_read(map, addr);
 
 	if (map_bankwidth_is_1(map)) {
 		return val.x[0] & 0xff;
@@ -505,8 +491,22 @@ static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
 	}
 }
 
+
+#if defined(CONFIG_TFFS)
+extern unsigned int tffs_panic_mode;
+#endif
+
 static inline void cfi_udelay(int us)
 {
+#if defined(CONFIG_TFFS)
+    if(tffs_panic_mode) {
+        for(; us > 1000; us -= 1000) {
+		    udelay(1000);
+        }
+		udelay(us);
+        return;
+    }
+#endif
 	if (us >= 1000) {
 		msleep((us+999)/1000);
 	} else {
@@ -527,29 +527,16 @@ struct cfi_extquery *cfi_read_pri(struct map_info *map, uint16_t adr, uint16_t s
 struct cfi_fixup {
 	uint16_t mfr;
 	uint16_t id;
-	void (*fixup)(struct mtd_info *mtd);
+	void (*fixup)(struct mtd_info *mtd, void* param);
+	void* param;
 };
 
-#define CFI_MFR_ANY		0xFFFF
-#define CFI_ID_ANY		0xFFFF
-#define CFI_MFR_CONTINUATION	0x007F
+#define CFI_MFR_ANY 0xffff
+#define CFI_ID_ANY  0xffff
 
-#define CFI_MFR_AMD		0x0001
-#define CFI_MFR_AMIC		0x0037
-#define CFI_MFR_ATMEL		0x001F
-#define CFI_MFR_EON		0x001C
-#define CFI_MFR_FUJITSU		0x0004
-#define CFI_MFR_HYUNDAI		0x00AD
-#define CFI_MFR_INTEL		0x0089
-#define CFI_MFR_MACRONIX	0x00C2
-#define CFI_MFR_NEC		0x0010
-#define CFI_MFR_PMC		0x009D
-#define CFI_MFR_SAMSUNG		0x00EC
-#define CFI_MFR_SHARP		0x00B0
-#define CFI_MFR_SST		0x00BF
-#define CFI_MFR_ST		0x0020 /* STMicroelectronics */
-#define CFI_MFR_TOSHIBA		0x0098
-#define CFI_MFR_WINBOND		0x00DA
+#define CFI_MFR_AMD 0x0001
+#define CFI_MFR_ATMEL 0x001F
+#define CFI_MFR_ST  0x0020 	/* STMicroelectronics */
 
 void cfi_fixup(struct mtd_info *mtd, struct cfi_fixup* fixups);
 
@@ -561,3 +548,4 @@ int cfi_varsize_frob(struct mtd_info *mtd, varsize_frob_t frob,
 
 
 #endif /* __MTD_CFI_H__ */
+

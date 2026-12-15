@@ -94,7 +94,6 @@
     
  */
 
-
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -113,109 +112,145 @@
 #include <linux/highmem.h>
 #include <linux/proc_fs.h>
 #include <linux/ctype.h>
+#include <linux/avm_profile.h>
 #include <asm/irq.h>            /* For NR_IRQS only. */
 #include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
-#include <mach/semaphore.h>
+#include <linux/semaphore.h>
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
-#include <arch-avalanche/generic/led_manager.h>
+#include <led_manager.h>
 #endif
+
+#ifdef CONFIG_INET_LRO 
 #include <linux/inet_lro.h>
-#include <arch-avalanche/generic/ti_linux_porting.h>
-#include <arch-avalanche/generic/if_port.h>
+#endif
+#include <ti_linux_porting.h>
+#include <if_port.h>
 
 #ifdef CONFIG_PSP_TRACE
 #include <linux/psp_trace.h>
 #endif
 
-#include <arch-avalanche/generic/pal.h>
+#include "pal.h"
 #include "cpgmac_f_NetLx.h"     /* This will include required DDC headers */
 #include "cpgmac_f_NetLxCfg.h"
+#if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+#include "../avm_cpmac/cpmac_puma_if.h"
+#endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
 
+#define CPMAC_DDA_CACHE_INVALIDATE_FIX
 
 #if defined (CONFIG_ARM_AVALANCHE_STATIC_SKB)
 struct sk_buff *ti_alloc_skb(unsigned int size, int gfp_mask);
 #endif
 void cpmac_stats(void);
 
+#ifdef NEW_NAPI
 int cpmac_poll(struct napi_struct *napi, int budget)
 {
-    CpmacNetDevice *hDDA = container_of(napi, CpmacNetDevice, napi);
-    struct net_device *p_dev = (struct net_device*)hDDA->owner;
-    unsigned int rx_pkts_pending = 0; 
-    unsigned int work_done = 0;
+	CpmacNetDevice *hDDA = container_of(napi, CpmacNetDevice, napi);
+	struct net_device *dev = (struct net_device*)hDDA->owner;
+    unsigned int rx_pkts_pending = 0;
+    unsigned int work = 0;
 
     /* This is used to pass the rx packets to be processed and return
      * the number of rx packets processed */
     RxTxParams *napi_params = &hDDA->napiRxTx;
 
+	napi_params->rxPkts = budget;
+	napi_params->txPkts = napi_params->txMaxService;
+
+	hDDA->ddcIf->rxPktProcess(hDDA->hDDC, &rx_pkts_pending,
+						   (Ptr) napi_params);
+
+	work = napi_params->retRxPkts;
+
+    /*
+     * order is important here. If we do EOI before calling netif_rx_complete,
+     * an interrupt can occur just before we take ourselves out of the
+     * poll list; we will not schedule NAPI thread on that interrupt,
+     * no further Rx interrupts and Rx will stall forever. Scary...
+     */
+    if (work != budget)
+    {
+#ifdef CONFIG_INET_LRO 
+        if(dev->features & NETIF_F_LRO)
+            lro_flush_all(&hDDA->lro_mgr);
+#endif
+    	netif_rx_complete(dev,&hDDA->napi);
+    	hDDA->ddcIf->pktProcessEnd(hDDA->hDDC, NULL);
+	}
+
+	return work;
+}
+
+
+#else /* NEW_NAPI */
+int cpmac_poll(struct net_device *p_dev, int *budget)
+{
+    CpmacNetDevice *hDDA = netdev_priv(p_dev);
+    unsigned int work = min(p_dev->quota, *budget);
+    unsigned int rx_pkts_pending = 0;
+
+    /* This is used to pass the rx packets to be processed and return
+     * the number of rx packets processed */
+    RxTxParams *napi_params = &hDDA->napiRxTx;
 
     if (netif_running(p_dev)) {
-        napi_params->rxPkts = budget;
+        napi_params->rxPkts = work;
         napi_params->txPkts = napi_params->txMaxService;
 
 
         /* Process packets - Call the DDC packet processing function */
         /* napi_params->rxPkts returns the number of rx packets processed */
 
-#ifdef CPGMAC_DEBUG
+#       ifdef CPGMAC_DEBUG
         printk ("%s: start rx proc\n", __FUNCTION__);
-#endif
+#       endif
         hDDA->ddcIf->rxPktProcess(hDDA->hDDC, &rx_pkts_pending,
                                   (Ptr) napi_params);
 
-        work_done = napi_params->retRxPkts;
+        *budget -= napi_params->retRxPkts;
+        p_dev->quota -= napi_params->retRxPkts;
 
         if (rx_pkts_pending) {
-#ifdef CPGMAC_DEBUG
+#           ifdef CPGMAC_DEBUG
             printk ("%s: packets pending....\n", __FUNCTION__);    
-#endif    
-            return  work_done; //or 0 ????
+#           endif
+            return 1;
         }
-
-
-        /*
-         * order is important here. If we do EOI before calling napi_complete,
-         * an interrupt can occur just before we take ourselves out of the
-         * poll list; we will not schedule NAPI thread on that interrupt,
-         * no further Rx interrupts and Rx will stall forever. Scary...
-         */
-        if (work_done < budget)
-        {
 #ifdef CONFIG_INET_LRO 
-            if( p_dev->features & NETIF_F_LRO ) {
-                lro_flush_all(&hDDA->lro_mgr);
-            }
+        if(p_dev->features & NETIF_F_LRO)
+            lro_flush_all(&hDDA->lro_mgr);
 #endif
-        	napi_complete(napi);
-            hDDA->ddcIf->pktProcessEnd(hDDA->hDDC, NULL);    
-        }
-    }
-    else
-    {
-        napi_complete(napi);
-        hDDA->ddcIf->pktProcessEnd(hDDA->hDDC, NULL);    
     }
 
-    return work_done;
+    netif_rx_complete(p_dev);
+    hDDA->ddcIf->pktProcessEnd(hDDA->hDDC, NULL);
+    return 0;
 }
 
+#endif /* NEW_NAPI */
 
+
+/* DDA_cpmac_net_alloc_rx_buf is used only for initialization and adding of
+ * TxBD (which we have not seen done yet) */
 
 /* Allocate RX buffer */
 Ptr DDA_cpmac_net_alloc_rx_buf(CpmacNetDevice * hDDA, Int bufSize,
-                           DDC_NetDataToken * dataToken, Uint32 channel,
-                           Ptr allocArgs)
+                               DDC_NetDataToken * dataToken,
+                               Ptr allocArgs)
 {
     struct net_device *p_dev = hDDA->owner;
     struct sk_buff *p_skb;
 
 
 #if defined (CONFIG_ARM_AVALANCHE_STATIC_SKB)
-    p_skb = ti_alloc_skb(hDDA->rxBufSize, GFP_ATOMIC);
+    p_skb = ti_alloc_skb(hDDA->rxBufSize, GFP_ATOMIC | __GFP_NOWARN);
 #else
-    p_skb = dev_alloc_skb(hDDA->rxBufSize);
+    /*--- p_skb = dev_alloc_skb_nowarn(hDDA->rxBufSize); ---*/
+    p_skb = alloc_skb(hDDA->rxBufSize + NET_SKB_PAD, GFP_NOWAIT | __GFP_NOWARN);
 #endif
 
     if (p_skb != NULL) {
@@ -226,10 +261,15 @@ Ptr DDA_cpmac_net_alloc_rx_buf(CpmacNetDevice * hDDA, Int bufSize,
         /* Set the data token */
         *dataToken = (DDC_NetDataToken) p_skb;
 
-#ifdef CPMAC_DDA_CACHE_INVALIDATE_FIX
+#       if defined(CPMAC_DDA_CACHE_INVALIDATE_FIX)
         /* Invalidate buffer */
-        CPMAC_DDA_CACHE_INVALIDATE((unsigned long) ret_ptr, bufSize);
-#endif
+#       if defined(CONFIG_DEBUG_SLAB)
+        CPMAC_DDA_CACHE_WRITEBACK((unsigned long) p_skb->head, hDDA->rxBufSize + NET_SKB_PAD);
+        CPMAC_DDA_CACHE_INVALIDATE((unsigned long) p_skb->head, hDDA->rxBufSize + NET_SKB_PAD);
+#       else /*--- #if defined(CONFIG_DEBUG_SLAB) ---*/
+        CPMAC_DDA_CACHE_INVALIDATE((unsigned long) p_skb->head, hDDA->rxBufSize + NET_SKB_PAD);
+#       endif /*--- #else ---*/ /*--- #if defined(CONFIG_DEBUG_SLAB) ---*/
+#       endif /*--- #if defined(CPMAC_DDA_CACHE_INVALIDATE_FIX) ---*/
     } else {
 #ifdef CPMAC_DDA_DEBUG          /* We dont want the error printf to appear on screen as it clogs the serial port */
         /* errPrint("Failed to allocate skb for %s.\n", p_dev->name); */
@@ -237,6 +277,47 @@ Ptr DDA_cpmac_net_alloc_rx_buf(CpmacNetDevice * hDDA, Int bufSize,
         return (NULL);
     }
 
+    return p_skb->data;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+Ptr DDA_cpmac_net_alloc_rx_buf2(void *hDDA_void, Int bufSize,
+                                DDC_NetDataToken *dataToken,
+                                unsigned int wait) {
+    CpmacNetDevice *hDDA = (CpmacNetDevice *) hDDA_void;
+    struct net_device *p_dev = hDDA->owner;
+    struct sk_buff *p_skb;
+
+    if(wait) {
+        p_skb = alloc_skb(hDDA->rxBufSize + NET_SKB_PAD, GFP_KERNEL | __GFP_NOWARN);
+    } else {
+        p_skb = alloc_skb(hDDA->rxBufSize + NET_SKB_PAD, GFP_NOWAIT | __GFP_NOWARN);
+    }
+
+    if (p_skb != NULL) {
+        /* Set device pointer in skb and reserve space for extra bytes */
+        p_skb->dev = p_dev;
+        skb_reserve(p_skb, hDDA->rxBufOffset);
+
+        /* Set the data token */
+        *dataToken = (DDC_NetDataToken) p_skb;
+        /* TODO For finding a problem with the tx tasklet */
+        /*--- p_skb->tail = NULL; ---*/
+        /*--- p_skb->end = NULL; ---*/
+#       if defined(CPMAC_DDA_CACHE_INVALIDATE_FIX)
+        /* Invalidate buffer */
+#       if defined(CONFIG_DEBUG_SLAB)
+        CPMAC_DDA_CACHE_WRITEBACK((unsigned long) p_skb->head, hDDA->rxBufSize + NET_SKB_PAD);
+        CPMAC_DDA_CACHE_INVALIDATE((unsigned long) p_skb->head, hDDA->rxBufSize + NET_SKB_PAD);
+#       else /*--- #if defined(CONFIG_DEBUG_SLAB) ---*/
+        CPMAC_DDA_CACHE_INVALIDATE((unsigned long) p_skb->head, hDDA->rxBufSize + NET_SKB_PAD);
+#       endif /*--- #else ---*/ /*--- #if defined(CONFIG_DEBUG_SLAB) ---*/
+#       endif /*--- #if defined(CPMAC_DDA_CACHE_INVALIDATE_FIX) ---*/
+    } else {
+        return (NULL);
+    }
     return p_skb->data;
 }
 
@@ -297,18 +378,24 @@ PAL_Result DDA_cpmac_net_rx(CpmacNetDevice * hDDA, DDC_NetPktObj * pkt, Ptr rxAr
 #ifdef CONFIG_TI_PACKET_PROCESSOR
     struct EPI * epi;
 #endif
-		
+
 #if defined(CONFIG_ARM_AVALANCHE_MARVELL_6063) || defined(CONFIG_ARM_AVALANCHE_MARVELL_6060)
     struct net_device *p_cpmac_net_device =
         (struct net_device *) hDDA->owner;
 #endif
 
+    /* TODO For finding a problem with the tx tasklet */
+    /*--- p_skb->tail = (struct sk_buff_data_t *) (((unsigned int) p_skb->data & 0xfffff000) + 0x082); ---*/
+    /*--- p_skb->end = (struct sk_buff_data_t *) (((unsigned int) p_skb->data & 0xfffff000) + 0x7e0); ---*/
     skb_put(p_skb, pkt->pktLength);
+    /*--- printk("[%s] %u %:40B ... \n", __FUNCTION__, p_skb->len, p_skb->data); ---*/
 
-#ifndef CPMAC_DDA_CACHE_INVALIDATE_FIX
+/*--- #   if !defined(CPMAC_DDA_CACHE_INVALIDATE_FIX) ---*/
     /* Invalidate cache */
     CPMAC_DDA_CACHE_INVALIDATE(p_skb->data, pkt->pktLength);
-#endif
+/*--- #   endif ---*/ /*--- #if !defined(CPMAC_DDA_CACHE_INVALIDATE_FIX) ---*/
+
+    avm_simple_profiling_skb(0 /* not used */,  pkt->pktLength, p_skb);
 #ifdef CONFIG_TI_PACKET_PROCESSOR
     epi = (struct EPI *)pkt->bufList[0].bufToken;
     if(epi->word1)
@@ -317,7 +404,7 @@ PAL_Result DDA_cpmac_net_rx(CpmacNetDevice * hDDA, DDC_NetPktObj * pkt, Ptr rxAr
         printk("\n\n\n\n\nPTID RECEIVED\n");
 #endif
         memcpy(p_skb->pp_packet_info.ti_epi_header,epi,sizeof(struct EPI));
-        p_skb->pp_packet_info.flags = TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED;
+        p_skb->pp_packet_info.ti_pp_flags = TI_PPM_SESSION_INGRESS_RECORDED;
     }
 #endif
 
@@ -332,6 +419,7 @@ PAL_Result DDA_cpmac_net_rx(CpmacNetDevice * hDDA, DDC_NetPktObj * pkt, Ptr rxAr
 #if defined(CONFIG_ARM_AVALANCHE_FAST_BRIDGE)
     if (p_skb->dev->br_port == NULL)
 #endif
+
     /* Remove the header or trailer from the frame if coming from a Ethernet Switch */
     p_skb->protocol = eth_type_trans(p_skb, hDDA->owner);
 
@@ -350,16 +438,19 @@ PAL_Result DDA_cpmac_net_rx(CpmacNetDevice * hDDA, DDC_NetPktObj * pkt, Ptr rxAr
 
     p_skb->dev->last_rx = jiffies;
 	skb_track_caller(p_skb);
-
+#   if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+    cpmac_puma_if_rx(p_skb);
+#   else /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
 #ifdef CONFIG_INET_LRO 
-  if( p_skb->dev->features & NETIF_F_LRO ) {
-        lro_receive_skb(&hDDA->lro_mgr, p_skb, (void *)hDDA);
+    if (p_skb->dev->features & NETIF_F_LRO) {
+       lro_receive_skb(&hDDA->lro_mgr, p_skb, (void *)hDDA);
     } else {
-        netif_receive_skb(p_skb);
+       netif_receive_skb(p_skb);
     }
 #else
-        netif_receive_skb(p_skb);
+    netif_receive_skb(p_skb);
 #endif
+#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
 
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
     led_manager_led_action(hDDA->ledHandle, CPMAC_RX_ACTIVITY);
@@ -388,13 +479,12 @@ PAL_Result DDA_cpmac_net_tx_complete(CpmacNetDevice * hDDA,
         netif_start_queue(hDDA->owner);
 
     for (cnt = 0; cnt < numTokens; cnt++) {
-
         struct sk_buff *skb = (struct sk_buff *) netDataTokens[cnt];
-
         struct net_device_stats *stat = &hDDA->netDevStats;
 
         if (skb == NULL)
             continue;
+
         stat->tx_packets++;
         stat->tx_bytes += skb->len;
         dev_kfree_skb_any(skb);
@@ -468,17 +558,26 @@ irqreturn_t cpmac_hal_rx_isr(int irq, void *dev_id)
    
 #ifdef RX_TASKLET_MODE
       tasklet_schedule (&hDDA->rx_tasklet);
-#else
-        if (napi_schedule_prep(&hDDA->napi))
-		{
-            __napi_schedule(&hDDA->napi); 
+#else /*--- #ifdef RX_TASKLET_MODE ---*/
+
+#ifdef NEW_NAPI 
+       if (netif_rx_schedule_prep( hDDA->owner,&hDDA->napi)) {
+            __netif_rx_schedule(hDDA->owner, &hDDA->napi);
+        } else {
+            /* The interface has been pulled down.
+             * Indicate that the EOI is set to trigger interrupts next time. */
+            hDDA->Clear_EOI++;
         }
-		else {           
-                /* The interface has been pulled down.
-                 * Indicate that the EOI is set to trigger interrupts next time. */
-                hDDA->Clear_EOI++;
-    	}
-#endif
+#else /*--- #ifdef NEW_NAPI ---*/ 
+       if (netif_rx_schedule_prep( hDDA->owner)) {
+            __netif_rx_schedule(hDDA->owner);
+        } else {
+            /* The interface has been pulled down.
+             * Indicate that the EOI is set to trigger interrupts next time. */
+            hDDA->Clear_EOI++;
+        }
+#endif /*--- #else ---*/ /*--- #ifdef NEW_NAPI ---*/ 
+#endif /*--- #else ---*/  /*--- #ifdef RX_TASKLET_MODE ---*/
     } else {
         /* We are closing down, so dont process anything */
     }
@@ -509,16 +608,17 @@ irqreturn_t cpmac_hal_rx_isr(int irq, void *dev_id)
  *        2     No VLAN Bit.  Remove VLAN tag if set.
  *        1-0   Reserved.
  */
-int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev)
-{
+int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev) {
     Uint32 sendArgs = 0;
     PAL_Result retCode = CPMAC_SUCCESS;
     DDC_NetBufObj txBuf;        /* Buffer object - Only single frame support */
     DDC_NetPktObj txPacket;     /* Packet object */
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);    
-#ifdef CONFIG_PSP_TRACE
+#   ifdef CONFIG_PSP_TRACE
     psp_trace_par(ETH_DRV_PKT_TX_ENTER, skb);
-#endif
+#   endif
+
+    /*--- printk("[%s] %u %:40B ... \n", __FUNCTION__, skb->len, skb->data); ---*/
 
     /* Build the sendArgs to pass it to ddc layer DDC_cpmacSend function 
      * Descriptor type set to 0 host mode. Additional buffer count 0 for host 
@@ -526,17 +626,16 @@ int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev)
      */
     sendArgs |= (CPMAC_DEFAULT_CPPI4_ETHERNET_PKT_TYPE_BD << 12);
 
-     if (skb->len < CPMAC_MIN_ETHERNET_PKT_SIZE)
-     { 
-		int pad = CPMAC_MIN_ETHERNET_PKT_SIZE - skb->len;
-       	if (skb_tailroom(skb) >= pad) {
-        	memset(skb->data+skb->len, 0, pad);
-        	skb_put(skb,pad);     	   
-       	} 
-     }
+    if(skb->len < CPMAC_MIN_ETHERNET_PKT_SIZE) { 
+        int pad = CPMAC_MIN_ETHERNET_PKT_SIZE - skb->len;
+        if(skb_tailroom(skb) >= pad) {
+            memset(skb->data+skb->len, 0, pad);
+            skb_put(skb,pad);     	   
+        } 
+    }
 
     /* Build the buffer and packet objects - Since only single fragment is supported,
-      need not set length and token in both packet & object. Doing so for completeness sake & to
+     * need not set length and token in both packet & object. Doing so for completeness sake & to
      * show that this needs to be done in multifragment case
      */
     txPacket.bufList = &txBuf;
@@ -544,21 +643,19 @@ int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev)
     txPacket.pktLength = skb->len;
     txPacket.pktToken = (DDC_NetDataToken) skb;
     txBuf.length = skb->len;
-#ifdef CONFIG_TI_PACKET_PROCESSOR 
-    if(skb->pp_packet_info.flags == TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED)
+#   ifdef CONFIG_TI_PACKET_PROCESSOR 
+    if(skb->pp_packet_info.ti_pp_flags == TI_PPM_SESSION_INGRESS_RECORDED)
         txBuf.bufToken = (DDC_NetDataToken)skb->pp_packet_info.ti_epi_header;
     else
-#endif		
-	skb_track_caller(skb);
-    txBuf.bufToken = (DDC_NetDataToken) skb;
+#   endif		
+    	txBuf.bufToken = (DDC_NetDataToken) skb;
     txBuf.dataPtr = skb->data;
 
-    /****************************************************************/
-    /* Chose to place packet on QoS queues or directly to the ETH   */
-    /* ... of cause according to the desired priority.              */
-    /****************************************************************/
-    if (skb->dev->vpid_block.qos_clusters_count)
-    {
+	/****************************************************************/
+	/* Chose to place packet on QoS queues or directly to the ETH   */
+	/* ... of cause according to the desired priority.              */
+	/****************************************************************/
+    if(skb->dev->vpid_block.qos_clusters_count) {
         sendArgs |= CPMAC_QOS_ACTIVE;
         /*==================================*/
         /*  The following is a mapping of   */
@@ -571,9 +668,7 @@ int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev)
         /*     6,7       0 (High)           */
         /*==================================*/   
         sendArgs |= ((3 - ((skb->ti_meta_info & 0x7) >> 1)) << 16);
-    }
-    else
-    {
+    } else {
         /*==================================*/
         /*  The following is a mapping of   */
         /*  priorities according to DOCSIS  */
@@ -591,32 +686,32 @@ int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev)
 
     p_dev->trans_start = jiffies;
 
+    avm_simple_profiling_skb(0 /* not used */,  skb->len, skb);
+
     retCode =
         hDDA->ddcIf->ddcNetIf.ddcNetSend(hDDA->hDDC, &txPacket,
                                          CPMAC_DDA_DEFAULT_TX_CHANNEL,
                                          (Ptr) sendArgs);
 
-    if (retCode == CPMAC_SUCCESS) {
-#if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
+    if(retCode == CPMAC_SUCCESS) {
+#       if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
         led_manager_led_action(hDDA->ledHandle, CPMAC_TX_ACTIVITY);
-#endif
-#ifdef CONFIG_PSP_TRACE
+#       endif
+#       ifdef CONFIG_PSP_TRACE
         psp_trace_par(ETH_DRV_PKT_TX_EXIT, skb);
-#endif
-
-        return NETDEV_TX_OK;
+#       endif
+        return (0);
     } else {
-        if (retCode == CPMAC_ERR_TX_OUT_OF_BD)
+        if(retCode == CPMAC_ERR_TX_OUT_OF_BD) {
             netif_stop_queue(hDDA->owner);
-
-        hDDA->netDevStats.tx_errors++;
-        hDDA->netDevStats.tx_dropped++;
-#ifdef CONFIG_PSP_TRACE
+        }
+#       ifdef CONFIG_PSP_TRACE
         psp_trace_2_par(ETH_DRV_PKT_TX_EXIT, skb, retCode);
-#endif
-        return NETDEV_TX_BUSY;
+#       endif
+        return (-1);
     }
 }
+
 
 #ifdef TX_TASKLET_MODE
 

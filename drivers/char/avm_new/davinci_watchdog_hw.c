@@ -43,7 +43,6 @@
 #include <asm/arch/hw_timer.h>
 
 volatile struct timer *TIMER2 = (struct timer *)io_p2v(DAVINCI_TIMER2_BASE);
-static atomic_t wdt_active;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -63,25 +62,14 @@ void ar7wdt_hw_init(void) {
     TIMER2->wdtcr.Register = 0x4000;
     TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
 
-    atomic_set(&wdt_active, 1);
     return;
 }
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-int ar7wdt_hw_is_wdt_running(void) {
-    return atomic_read(&wdt_active);
-}
-/**--------------------------------------------------------------------------------**\
- * dummy
-\**--------------------------------------------------------------------------------**/
-void ar7wdt_hw_secure_wdt_disable(void) {
-}
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
     TIMER2->prd12         = (unsigned int)-1;
     TIMER2->prd34         = (unsigned int)-1;
-    atomic_set(&wdt_active, 0);
     DBG("stopping WDT (wait for long)\n");
     return;
 }
@@ -105,11 +93,7 @@ void ar7wdt_hw_reboot(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
-    if(!ar7wdt_hw_is_wdt_running()) {
-        return;
-    }
     TIMER2->wdtcr.Register = 0xA5C64000;        /*--- watchdog to pre-activate state ---*/
     TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
 }
-EXPORT_SYMBOL(ar7wdt_hw_trigger);
 

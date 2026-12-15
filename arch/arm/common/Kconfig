@@ -4,20 +4,10 @@ config ARM_GIC
 config ARM_VIC
 	bool
 
-config ARM_VIC_NR
-	int
-	default 4 if ARCH_S5PV210
-	default 3 if ARCH_S5P6442 || ARCH_S5PC100
-	default 2
-	depends on ARM_VIC
-	help
-	  The maximum number of VICs available in the system, for
-	  power management.
-
-config ICST
+config ICST525
 	bool
 
-config PL330
+config ICST307
 	bool
 
 config SA1111
@@ -36,6 +26,10 @@ config SHARP_LOCOMO
 
 config SHARP_PARAM
 	bool
+
+config SHARPSL_PM
+	bool
+	select APM_EMULATION
 
 config SHARP_SCOOP
 	bool

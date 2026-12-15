@@ -7,7 +7,7 @@
 #include "consts.h"
 
 /*-------------------------------------------------------------------------------------*\
-	ca.c
+    ca.c
 \*-------------------------------------------------------------------------------------*/
 unsigned int CA_DATA_B3_IND_DATA_LENGTH (unsigned char *Msg);
 unsigned char *CA_DATA_B3_IND_DATA (unsigned char *Msg);
@@ -47,7 +47,7 @@ void CA_SEND_CONFIG(void);
 void CA_Wakeup(void);
 
 /*-------------------------------------------------------------------------------------*\
-	ca_debug.c
+    ca_debug.c
 \*-------------------------------------------------------------------------------------*/
 void CA_DEBUG_INIT(void);
 void CA_DEBUG_START(void);
@@ -56,7 +56,7 @@ void CA_DEBUG_PUTS (char *Buffer);
 void CA_DEBUG_PUT_MESSAGE (char *msg);
 
 /*-------------------------------------------------------------------------------------*\
-	ca_poll.c
+    ca_poll.c
 \*-------------------------------------------------------------------------------------*/
 void CA_POLL(void);
 void CA_POLL_STOP(void);
@@ -64,14 +64,14 @@ void CA_POLL_START(void);
 void CA_WATCHDOG_POLL(void);
 
 /*-------------------------------------------------------------------------------------*\
-	ca_sched.c
+    ca_sched.c
 \*-------------------------------------------------------------------------------------*/
 struct _ScheduleWakeEvents {
-	unsigned int WakeEvent_Timer           : 1;
-	unsigned int WakeEvent_MessageFrom_Os  : 1;
-	unsigned int WakeEvent_MessageFrom_Blk : 1;
+    unsigned int WakeEvent_Timer           : 1;
+    unsigned int WakeEvent_MessageFrom_Os  : 1;
+    unsigned int WakeEvent_MessageFrom_Blk : 1;
 
-	unsigned int WakeEvent_Unused          : 29;
+    unsigned int WakeEvent_Unused          : 29;
 };
 
 void CA_Schedule_Init(void);
@@ -79,18 +79,18 @@ void CA_Schedule_Event(struct _ScheduleWakeEvents Event);
 struct _ScheduleWakeEvents CA_Schedule_Wait(void);
 
 /*-------------------------------------------------------------------------------------*\
-	ca_timer.c
+    ca_timer.c
 \*-------------------------------------------------------------------------------------*/
 enum CA_RESTARTTIMER {
-	CA_TIMER_END = 0,
-	CA_TIMER_RESTART = 1
+    CA_TIMER_END = 0,
+    CA_TIMER_RESTART = 1
 };
 
 struct capi_timer {
-	unsigned int  Start;
-	unsigned int  Tics;
-	unsigned int  Param;
-	enum CA_RESTARTTIMER (*Func)(unsigned int param);
+    unsigned int  Start;
+    unsigned int  Tics;
+    unsigned int  Param;
+    enum CA_RESTARTTIMER (*Func)(unsigned int param);
 };
 
 void CA_TIMER_POLL (void);

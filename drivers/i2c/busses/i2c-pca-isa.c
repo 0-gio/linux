@@ -23,15 +23,14 @@
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/delay.h>
-#include <linux/jiffies.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/wait.h>
 #include <linux/isa.h>
 #include <linux/i2c.h>
 #include <linux/i2c-algo-pca.h>
-#include <linux/io.h>
 
+#include <asm/io.h>
 #include <asm/irq.h>
 
 #define DRIVER "i2c-pca-isa"
@@ -42,17 +41,15 @@ static int irq = -1;
 
 /* Data sheet recommends 59kHz for 100kHz operation due to variation
  * in the actual clock rate */
-static int clock  = 59000;
+static int clock  = I2C_PCA_CON_59kHz;
 
-static struct i2c_adapter pca_isa_ops;
 static wait_queue_head_t pca_wait;
 
 static void pca_isa_writebyte(void *pd, int reg, int val)
 {
 #ifdef DEBUG_IO
 	static char *names[] = { "T/O", "DAT", "ADR", "CON" };
-	printk(KERN_DEBUG "*** write %s at %#lx <= %#04x\n", names[reg],
-	       base+reg, val);
+	printk("*** write %s at %#lx <= %#04x\n", names[reg], base+reg, val);
 #endif
 	outb(val, base+reg);
 }
@@ -63,7 +60,7 @@ static int pca_isa_readbyte(void *pd, int reg)
 #ifdef DEBUG_IO
 	{
 		static char *names[] = { "STA", "DAT", "ADR", "CON" };
-		printk(KERN_DEBUG "*** read  %s => %#04x\n", names[reg], res);
+		printk("*** read  %s => %#04x\n", names[reg], res);
 	}
 #endif
 	return res;
@@ -71,26 +68,16 @@ static int pca_isa_readbyte(void *pd, int reg)
 
 static int pca_isa_waitforcompletion(void *pd)
 {
-	unsigned long timeout;
-	long ret;
+	int ret = 0;
 
 	if (irq > -1) {
-		ret = wait_event_timeout(pca_wait,
-				pca_isa_readbyte(pd, I2C_PCA_CON)
-				& I2C_PCA_CON_SI, pca_isa_ops.timeout);
+		ret = wait_event_interruptible(pca_wait,
+					       pca_isa_readbyte(pd, I2C_PCA_CON) & I2C_PCA_CON_SI);
 	} else {
-		/* Do polling */
-		timeout = jiffies + pca_isa_ops.timeout;
-		do {
-			ret = time_before(jiffies, timeout);
-			if (pca_isa_readbyte(pd, I2C_PCA_CON)
-					& I2C_PCA_CON_SI)
-				break;
+		while ((pca_isa_readbyte(pd, I2C_PCA_CON) & I2C_PCA_CON_SI) == 0)
 			udelay(100);
-		} while (ret);
 	}
-
-	return ret > 0;
+	return ret;
 }
 
 static void pca_isa_resetchip(void *pd)
@@ -100,7 +87,7 @@ static void pca_isa_resetchip(void *pd)
 }
 
 static irqreturn_t pca_handler(int this_irq, void *dev_id) {
-	wake_up(&pca_wait);
+	wake_up_interruptible(&pca_wait);
 	return IRQ_HANDLED;
 }
 
@@ -114,9 +101,10 @@ static struct i2c_algo_pca_data pca_isa_data = {
 
 static struct i2c_adapter pca_isa_ops = {
 	.owner          = THIS_MODULE,
+	.id		= I2C_HW_A_ISA,
 	.algo_data	= &pca_isa_data,
-	.name		= "PCA9564/PCA9665 ISA Adapter",
-	.timeout	= HZ,
+	.name		= "PCA9564 ISA Adapter",
+	.timeout	= 100,
 };
 
 static int __devinit pca_isa_match(struct device *dev, unsigned int id)
@@ -208,7 +196,7 @@ static void __exit pca_isa_exit(void)
 }
 
 MODULE_AUTHOR("Ian Campbell <icampbell@arcom.com>");
-MODULE_DESCRIPTION("ISA base PCA9564/PCA9665 driver");
+MODULE_DESCRIPTION("ISA base PCA9564 driver");
 MODULE_LICENSE("GPL");
 
 module_param(base, ulong, 0);
@@ -217,13 +205,7 @@ MODULE_PARM_DESC(base, "I/O base address");
 module_param(irq, int, 0);
 MODULE_PARM_DESC(irq, "IRQ");
 module_param(clock, int, 0);
-MODULE_PARM_DESC(clock, "Clock rate in hertz.\n\t\t"
-		"For PCA9564: 330000,288000,217000,146000,"
-		"88000,59000,44000,36000\n"
-		"\t\tFor PCA9665:\tStandard: 60300 - 100099\n"
-		"\t\t\t\tFast: 100100 - 400099\n"
-		"\t\t\t\tFast+: 400100 - 10000099\n"
-		"\t\t\t\tTurbo: Up to 1265800");
+MODULE_PARM_DESC(clock, "Clock rate as described in table 1 of PCA9564 datasheet");
 
 module_init(pca_isa_init);
 module_exit(pca_isa_exit);

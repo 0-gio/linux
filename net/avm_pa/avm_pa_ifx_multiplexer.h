@@ -5,6 +5,7 @@
 #include <linux/list.h>
 #include <linux/kernel.h>
 #include <linux/avm_pa.h>
+#include <linux/avm_pa_intern.h>
 #include <linux/avm_pa_hw.h>
 
 #define MAX_HW_PA_INSTANCES 2

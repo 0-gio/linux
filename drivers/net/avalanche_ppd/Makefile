@@ -1,10 +1,7 @@
 ################################################################################
 #
-# Makefile
-#  Description:
-#  Makefile for the Packet processor driver.
 # 
-# Copyright(c) 2007-2012 Texas Instruments, Inc. All rights reserved.
+# Copyright(c) 2007 Texas Instruments, Inc. All rights reserved.
 # 
 # This program is free software; you can redistribute it and/or modify it 
 # under the terms of the GNU General Public License as published by the Free 
@@ -25,11 +22,15 @@
 # 
 ################################################################################
 
-EXTRA_CFLAGS        += -I$(srctree)/include/asm/arch/generic -I$(srctree)/include/linux
+#
+# Makefile for the Packet processor driver
+#
+#
+EXTRA_CFLAGS        += -I$(TOPDIR)/include/asm/arch/generic -I$(TOPDIR)/include/linux
 
 obj-$(CONFIG_ARM_AVALANCHE_PPD) += avalanche_ppd.o
 
-avalanche_ppd-objs :=  ti_ppd.o ti_ppd_pmon.o
+avalanche_ppd-objs :=  ti_ppd.o  ti_ppd_pmon.o ti_ppd_debug.o
 
 obj-$(CONFIG_ARM_AVALANCHE_PPD_TEST) += ppd_test.o
 

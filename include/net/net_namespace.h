@@ -19,19 +19,12 @@
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 #include <net/netns/conntrack.h>
 #endif
-#include <net/netns/xfrm.h>
 
 struct proc_dir_entry;
 struct net_device;
 struct sock;
 struct ctl_table_header;
 struct net_generic;
-struct sock;
-struct netns_ipvs;
-
-
-#define NETDEV_HASHBITS    8
-#define NETDEV_HASHENTRIES (1 << NETDEV_HASHBITS)
 
 struct net {
 	atomic_t		count;		/* To decided when the network
@@ -42,11 +35,8 @@ struct net {
 						 * destroy on demand
 						 */
 #endif
-	spinlock_t		rules_mod_lock;
-
 	struct list_head	list;		/* list of network namespaces */
-	struct list_head	cleanup_list;	/* namespaces on death row */
-	struct list_head	exit_list;	/* Use only net_mutex */
+	struct work_struct	work;		/* work struct for freeing */
 
 	struct proc_dir_entry 	*proc_net;
 	struct proc_dir_entry 	*proc_net_stat;
@@ -55,8 +45,7 @@ struct net {
 	struct ctl_table_set	sysctls;
 #endif
 
-	struct sock 		*rtnl;			/* rtnetlink socket */
-	struct sock		*genl_sock;
+	struct net_device       *loopback_dev;          /* The loopback */
 
 	struct list_head 	dev_base_head;
 	struct hlist_head 	*dev_name_head;
@@ -64,9 +53,10 @@ struct net {
 
 	/* core fib_rules */
 	struct list_head	rules_ops;
+	spinlock_t		rules_mod_lock;
 
+	struct sock 		*rtnl;			/* rtnetlink socket */
 
-	struct net_device       *loopback_dev;          /* The loopback */
 	struct netns_core	core;
 	struct netns_mib	mib;
 	struct netns_packet	packet;
@@ -83,19 +73,8 @@ struct net {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct netns_ct		ct;
 #endif
-	struct sock		*nfnl;
-	struct sock		*nfnl_stash;
 #endif
-#ifdef CONFIG_WEXT_CORE
-	struct sk_buff_head	wext_nlevents;
-#endif
-	struct net_generic __rcu	*gen;
-
-	/* Note : following structs are cache line aligned */
-#ifdef CONFIG_XFRM
-	struct netns_xfrm	xfrm;
-#endif
-	struct netns_ipvs	*ipvs;
+	struct net_generic	*gen;
 };
 
 
@@ -105,9 +84,14 @@ struct net {
 extern struct net init_net;
 
 #ifdef CONFIG_NET
+#define INIT_NET_NS(net_ns) .net_ns = &init_net,
+
 extern struct net *copy_net_ns(unsigned long flags, struct net *net_ns);
 
 #else /* CONFIG_NET */
+
+#define INIT_NET_NS(net_ns)
+
 static inline struct net *copy_net_ns(unsigned long flags, struct net *net_ns)
 {
 	/* There is nothing to copy so this is a noop */
@@ -118,10 +102,13 @@ static inline struct net *copy_net_ns(unsigned long flags, struct net *net_ns)
 
 extern struct list_head net_namespace_list;
 
-extern struct net *get_net_ns_by_pid(pid_t pid);
-
 #ifdef CONFIG_NET_NS
 extern void __put_net(struct net *net);
+
+static inline int net_alive(struct net *net)
+{
+	return net && atomic_read(&net->count);
+}
 
 static inline struct net *get_net(struct net *net)
 {
@@ -154,12 +141,17 @@ int net_eq(const struct net *net1, const struct net *net2)
 }
 #else
 
+static inline int net_alive(struct net *net __attribute__ ((unused)))
+{
+	return 1;
+}
+
 static inline struct net *get_net(struct net *net)
 {
 	return net;
 }
 
-static inline void put_net(struct net *net __attribute__((unused)))
+static inline void put_net(struct net *net __attribute__ ((unused)))
 {
 }
 
@@ -169,7 +161,8 @@ static inline struct net *maybe_get_net(struct net *net)
 }
 
 static inline
-int net_eq(const struct net *net1 __attribute__((unused)), const struct net *net2 __attribute__((unused)))
+int net_eq(const struct net *net1 __attribute__ ((unused)),
+           const struct net *net2 __attribute__ ((unused)))
 {
 	return 1;
 }
@@ -195,35 +188,14 @@ static inline struct net *hold_net(struct net *net)
 	return net;
 }
 
-static inline void release_net(struct net *net __attribute__((unused)))
+static inline void release_net(struct net *net __attribute__ ((unused)))
 {
 }
 #endif
 
-#ifdef CONFIG_NET_NS
-
-static inline void write_pnet(struct net **pnet, struct net *net)
-{
-	*pnet = net;
-}
-
-static inline struct net *read_pnet(struct net * const *pnet)
-{
-	return *pnet;
-}
-
-#else
-
-#define write_pnet(pnet, net)	do { (void)(net);} while (0)
-#define read_pnet(pnet)		(&init_net)
-
-#endif
 
 #define for_each_net(VAR)				\
 	list_for_each_entry(VAR, &net_namespace_list, list)
-
-#define for_each_net_rcu(VAR)				\
-	list_for_each_entry_rcu(VAR, &net_namespace_list, list)
 
 #ifdef CONFIG_NET_NS
 #define __net_init
@@ -239,34 +211,16 @@ struct pernet_operations {
 	struct list_head list;
 	int (*init)(struct net *net);
 	void (*exit)(struct net *net);
-	void (*exit_batch)(struct list_head *net_exit_list);
-	int *id;
-	size_t size;
 };
 
-/*
- * Use these carefully.  If you implement a network device and it
- * needs per network namespace operations use device pernet operations,
- * otherwise use pernet subsys operations.
- *
- * Network interfaces need to be removed from a dying netns _before_
- * subsys notifiers can be called, as most of the network code cleanup
- * (which is done from subsys notifiers) runs with the assumption that
- * dev_remove_pack has been called so no new packets will arrive during
- * and after the cleanup functions have been called.  dev_remove_pack
- * is not per namespace so instead the guarantee of no more packets
- * arriving in a network namespace is provided by ensuring that all
- * network devices and all sockets have left the network namespace
- * before the cleanup methods are called.
- *
- * For the longest time the ipv4 icmp code was registered as a pernet
- * device which caused kernel oops, and panics during network
- * namespace cleanup.   So please don't get this wrong.
- */
 extern int register_pernet_subsys(struct pernet_operations *);
 extern void unregister_pernet_subsys(struct pernet_operations *);
+extern int register_pernet_gen_subsys(int *id, struct pernet_operations *);
+extern void unregister_pernet_gen_subsys(int id, struct pernet_operations *);
 extern int register_pernet_device(struct pernet_operations *);
 extern void unregister_pernet_device(struct pernet_operations *);
+extern int register_pernet_gen_device(int *id, struct pernet_operations *);
+extern void unregister_pernet_gen_device(int id, struct pernet_operations *);
 
 struct ctl_path;
 struct ctl_table;

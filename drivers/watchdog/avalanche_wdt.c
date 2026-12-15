@@ -38,13 +38,15 @@
 #include <linux/miscdevice.h>
 #include <linux/watchdog.h>
 #include <linux/reboot.h>
+#include <linux/smp_lock.h>
 #include <linux/init.h>
 #include <linux/err.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
 #include <asm/bitops.h>
 #include <linux/moduleparam.h>
-#include <arch-avalanche/generic/pal.h>
+#include <asm/arch/generic/pal.h>
+#include <hardware.h>
 
 static int timer_margin = AVALANCHE_WDT_MARGIN_DEF_VAL;	/* in seconds */
 static unsigned long avalanche_wdt_users;
@@ -71,7 +73,7 @@ static int avalanche_wdt_set_timeout(int timeout)
     timer_margin = timeout;
 
     /* enable watchdog timer */
-//    if((ret = PAL_sysWdtimerCtrl(AVALANCHE_WDT_ENABLE_VALUE)))
+    if((ret = PAL_sysWdtimerCtrl(AVALANCHE_WDT_ENABLE_VALUE)))
 		goto wdt_set_err;
 
 	/* kick is required to reload the new timeout margin */
@@ -142,8 +144,8 @@ avalanche_wdt_write(struct file *file, const char *data, size_t len,
 
 
 
-static long
-avalanche_wdt_compat_ioctl(struct file *file,
+static int
+avalanche_wdt_ioctl(struct inode *inode, struct file *file,
 		  unsigned int cmd, unsigned long arg)
 {
 	static struct watchdog_info ident = {
@@ -180,9 +182,10 @@ wdt_ioctl_err:
 }
 
 static struct file_operations avalanche_wdt_fops = {
+	.owner	= THIS_MODULE,
 	.llseek	= avalanche_wdt_llseek,
 	.write	= avalanche_wdt_write,
-	.compat_ioctl	= avalanche_wdt_compat_ioctl,
+	.ioctl	= avalanche_wdt_ioctl,
 	.open	= avalanche_wdt_open,
 	.release = avalanche_wdt_release,
 };
@@ -201,10 +204,11 @@ static int __init avalanche_wdt_init(void)
 		goto wdt_err;
 
 	/* get the Watchdog timer module out of reset */
-	PAL_sysResetCtrl(AVALANCHE_WDT_RESET, OUT_OF_RESET);
+	PAL_sysResetCtrl(AVALANCHE_WDT_RESET_BIT, OUT_OF_RESET);
 
 	/* Initialize watchdog timer */
-	PAL_sysWdtimerInit(AVALANCHE_WATCHDOG_TIMER_BASE,PAL_sysClkcGetFreq(PAL_SYS_CLKC_WDT));
+	PAL_sysWdtimerInit(AVALANCHE_WATCHDOG_TIMER_BASE, 
+							PAL_sysClkcGetFreq(CLKC_VBUS));
 
 
 	if((ret = avalanche_wdt_set_timeout(timer_margin)))

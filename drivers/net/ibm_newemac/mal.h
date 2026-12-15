@@ -210,11 +210,9 @@ struct mal_instance {
 	dma_addr_t		bd_dma;
 	struct mal_descriptor	*bd_virt;
 
-	struct platform_device	*ofdev;
+	struct of_device	*ofdev;
 	int			index;
 	spinlock_t		lock;
-
-	struct net_device	dummy_dev;
 
 	unsigned int features;
 };

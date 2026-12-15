@@ -26,7 +26,7 @@
 /** \file   cpgmac_f_NetLx.c
     \brief  CPMAC Linux DDA Source file
 
-    This file contains the device driver adaptation for Linux for CPMAC/CPGMAC
+    This file contains the device driver adaptation for Linux for CPMAC/CPGMAC 
     device based upon PSP Framework architecture.
 
     Acknowledgements: This DDA implementation for CP(G)MAC device is based upon
@@ -40,13 +40,13 @@
     (1) CPMAC_CACHE_WRITEBACK_MODE to support write back cache mode.
 
     (2) NOTE: THIS DRIVER DOES NOT SUPPORT MULTIFRAGMENTS AS OF NOW
-        For future support - define CPMAC_MULTIFRAGMENT to support multifragments.
+        For future support - define CPMAC_MULTIFRAGMENT to support multifragments. 
 
-
+    
     DDA specific features:
 
-    (3) CPMAC_USE_CONFIG_SERVICE - to use configuration service to obtain configuration
-        information for the instance. The configuration information is string based and
+    (3) CPMAC_USE_CONFIG_SERVICE - to use configuration service to obtain configuration 
+        information for the instance. The configuration information is string based and 
         the parsing functions from the config service are used. The config string is as follows:
 
         "instId=,BaseAddr=,TxIntrLine=,RxIntrLine=,BusFreq=,speed=,duplex=,promEn=,BroadEn=,MultiEn=,maxRxPktLen=,
@@ -57,20 +57,20 @@
         NWSS_DMA_BASE=,NWSS_RESET_BIT="
 
         Example: "instId=0,BaseAddr=a304e000,TxIntrLine=15,RxIntrLine=32,
-            BusFreq=12000000,speed=0,duplex=0,promEn=0,BroadEn=1,MultiEn=1,
-            maxRxPktLen=1522,txNumBD=64,txServiceMax=5,rxNumBD=64,rxServiceMax=5,
-            rxBufExtra=0,mdioBaseAddr=a8611e00,mdioResetLine=22,mdioBusFreq=12000000,
-            mdioClkFreq=0,mdioPhyMask=2,mdioTickMsec=10,MaxRxFrags=1,
-            CPPI4TxChNum=16,CPPI4RxChNum=16,CPPI4CqIndex=0,CPPI4FbqIndex[0]=0,
+        	BusFreq=12000000,speed=0,duplex=0,promEn=0,BroadEn=1,MultiEn=1,
+        	maxRxPktLen=1522,txNumBD=64,txServiceMax=5,rxNumBD=64,rxServiceMax=5,
+        	rxBufExtra=0,mdioBaseAddr=a8611e00,mdioResetLine=22,mdioBusFreq=12000000,
+        	mdioClkFreq=0,mdioPhyMask=2,mdioTickMsec=10,MaxRxFrags=1,
+        	CPPI4TxChNum=16,CPPI4RxChNum=16,CPPI4CqIndex=0,CPPI4FbqIndex[0]=0,
           CPPI4FbqIndex[1]=0,CPPI4FbqIndex[2]=0,CPPI4FbqIndex[3]=0,
           CPPI4RqIndex=0,NWSS_QMGR_BASE=a3068000,
           NWSS_DMA_BASE=a300a000,NWSS_RESET_BIT=9"
 
         Note: If speed = 9999 NO PHY mode selected
 
-    (4) CPMAC_USE_ENV - to use ENV variables to get configuration information.
-        When config service is not being used, either hardcoded (static) values can be used for
-        unit testing or ENV variables can be used. The configuration information should be in
+    (4) CPMAC_USE_ENV - to use ENV variables to get configuration information. 
+        When config service is not being used, either hardcoded (static) values can be used for 
+        unit testing or ENV variables can be used. The configuration information should be in 
         the following string format (without the string names):
 
         "instId=,BaseAddr=,TxIntrLine=,RxIntrLine=,BusFreq=,speed=,duplex=,promEn=,BroadEn=,MultiEn=,maxRxPktLen=,
@@ -84,7 +84,7 @@
                  "1:a304e800:16:33:12000000:0:0:0:1:1:1522:64:5:64:5:0:a8611e00:22:12000000:0:4:10:1:17:17:1:1:1:1:1:1:a3068000:a300a000:9"
 
         Note: If speed = 9999 NO PHY mode selected
-
+    
  */
 
 #include <linux/module.h>
@@ -111,9 +111,10 @@
 #include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
-#include <mach/semaphore.h>
-#include <linux/ethtool.h>
+#include <asm/setup.h>
+#include <linux/semaphore.h>
 
+#ifdef CONFIG_INET_LRO 
 #include <linux/in.h>
 #include <linux/skbuff.h>
 
@@ -121,19 +122,25 @@
 #include <linux/tcp.h>
 #include <net/checksum.h>
 #include <linux/inet_lro.h>
+#endif
+
+#if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+#include "../avm_cpmac/cpmac_puma_if.h"
+#include "../avm_cpmac/linux_avm_cpmac.h"
+#endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
 
 #ifdef CONFIG_ARM_AVALANCHE_PPD
-#include <arch-avalanche/generic/ti_ppd.h>
+#include <asm/arch/generic/ti_ppd.h>
 #include <linux/ti_ppm.h>
 #endif
 
-#include <arch-avalanche/generic/ti_linux_porting.h>
+//#include <asm/mips-boards/prom.h>
+#include <ti_linux_porting.h>
 
-#include <arch-avalanche/generic/pal.h>
-
+#include "pal.h"
 
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
-#include <arch-avalanche/generic/led_manager.h>
+#include <led_manager.h>
 #endif
 
 #ifdef CONFIG_PSP_TRACE
@@ -145,10 +152,10 @@
 #include "ddc_switch.h"
 #endif
 
+#include "ddc_cpgmac_f_Drv.h"
 #include "cpgmac_f_NetLx.h"     /* This will include required DDC headers */
 #include "mib_ioctl.h"
-
-#include <arch-avalanche/generic/pal_cppi41.h>
+#include "pal_cppi41.h"
 
 
 #define CONFIG_CPMAC_NOPHY                                    9999
@@ -169,7 +176,7 @@ MODULE_PARM_DESC(cfg_link_mode, "Fixed mode of the Link: <fd/hd>");
 
 int debug_mode = 0;
 //MODULE_PARM(debug_mode, "i");
-module_param(debug_mode, int, 1);
+module_param(debug_mode, int, 0);
 MODULE_PARM_DESC(debug_mode,
                  "Turn on the debug info: <0/1>. Default is 0 (off)");
 
@@ -195,7 +202,7 @@ static int g_init_enable_flag = 0;
 #ifdef CONFIG_ARM_AVALANCHE_PPD
 /* Delay for SR */
 #define DDA_CPMAC_SR_DELAY 200
-#include <arch-avalanche/puma5/puma5_pp.h> /* For PID base config */
+#include <mach/puma5_pp.h> /* For PID base config */
 #ifndef CONFIG_TI_PACKET_PROCESSOR
 static TI_PP_PID        pid_eth[PP_ETH_PID_COUNT];
 #endif
@@ -204,27 +211,26 @@ static TI_PP_PID        pid_eth[PP_ETH_PID_COUNT];
 /* Global device array */
 static struct net_device *cpmac_net_dev[CPMAC_MAX_INSTANCES] =
     { NULL, NULL };
+static int cpmac_close_prevented[CPMAC_MAX_INSTANCES] = {0};
 #ifndef MODULE
 static char* cpmac_mac_string[CPMAC_MAX_INSTANCES];
-static char* eth_mdio_num;
 #endif
 /* Last cpmac device accessed */
 static struct net_device *last_cpmac_device = NULL;
 /* Number of CPMAC instances */
 static int cpmac_devices_installed = 0;
-#ifdef CONFIG_PM
-/*PM eth status*/
-static int cpmac_power_status = 0;
-#endif
+
 
 /* forward declarations */
-//extern int cpmac_poll(struct net_device *p_dev, int *budget);
+#ifdef NEW_NAPI
 extern int cpmac_poll(struct napi_struct *napi, int budget);
-
+#else /*--- #ifdef NEW_NAPI ---*/
+extern int cpmac_poll(struct net_device *p_dev, int *budget);
+#endif /*--- #ifdef NEW_NAPI ---*/
 
 /* Net device related private function prototypes */
 static int cpmac_dev_init(struct net_device *p_dev);
-extern int cpmac_dev_open(struct net_device *dev);
+static int cpmac_dev_open(struct net_device *dev);
 static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq,
                        int cmd);
 static int cpmac_dev_close(struct net_device *p_dev);
@@ -232,7 +238,9 @@ static void cpmac_dev_mcast_set(struct net_device *p_dev);
 static void cpmac_tx_timeout(struct net_device *p_dev);
 static struct net_device_stats *cpmac_dev_get_net_stats(struct net_device
                                                         *dev);
+#ifdef CONFIG_INET_LRO 
 static void cpmac_set_ethtool_ops(struct net_device *dev);
+#endif
 
 /* Internal Function prototypes */
 static int __init cpmac_p_detect_manual_cfg(int, char *, int);
@@ -248,10 +256,8 @@ static int cpmac_p_dev_enable(CpmacNetDevice * hDDA);
 static int cpmac_p_dev_disable(CpmacNetDevice * hDDA);
 static void cpmac_p_tick_timer_expiry(CpmacNetDevice * hDDA);
 static int cpmac_dev_set_mac_addr(struct net_device *p_dev, void *addr);
-static int cpgmac_shutdown_qos (struct net_device *dev);
 #ifdef CONFIG_ARM_AVALANCHE_PPD
-static int cpgmac_add_pid (int indx, struct net_device *dev);
-static int cpgmac_del_pid(struct net_device *dev);
+static int cpgmac_add_pid (unsigned int indx);
 static int cpgmac_setup_qos(struct net_device *dev);
 static int cpgmac_select_qos(struct sk_buff *skb);
 #endif
@@ -262,7 +268,6 @@ static void cpmac_p_rxpoll (unsigned long data);
 
 /* Proc entries */
 static struct proc_dir_entry *gp_stats_file = NULL;
-static struct proc_dir_entry *cpmacctl      = NULL;
 
 /* The real device and driver matching will be done by the
  * match routine of the platform bus. It is necessary
@@ -275,29 +280,28 @@ static int __devinit cpmac_probe(struct device *dev)
     return 0;
 }
 
-static int eth_rst_gpio;
-
 static int cpmac_suspend (struct device * dev, pm_message_t state)
 {
-    printk("%s\n",__FUNCTION__);
     /* Put the External phy in reset
+     * GPIO pin 14 is used to get it out of reset
      */
     /* Set the pin as GPIO pin */
-    PAL_sysGpioCtrl(eth_rst_gpio, GPIO_PIN, GPIO_OUTPUT_PIN);
+    PAL_sysGpioCtrl(14, GPIO_PIN, GPIO_OUTPUT_PIN);
     /* Assert the reset pin by bringing it low */
-    PAL_sysGpioOutBit(eth_rst_gpio, 0);
+    PAL_sysGpioOutBit(14, 0);
     /* According to datasheet minimum delay required is 20us put 1000us to be on safer side */
     udelay(1000);
-
+   	
     PAL_sysPowerCtrl((INT32)PSC_SR_CLK6, PSC_SW_RST_DISABLE);
     return 0;
 }
 
-static int cpmac_resume(struct device * dev)
-{
-    printk("%s\n",__FUNCTION__);
+static int eth_rst_gpio;
 
-    PAL_sysPowerCtrl((INT32)PSC_SR_CLK6, PSC_ENABLE);
+static int cpmac_resume(struct device * dev) 
+{
+       	
+    PAL_sysPowerCtrl((INT32)PSC_SR_CLK6, PSC_ENABLE);    
 
     PAL_sysGpioCtrl(eth_rst_gpio, GPIO_PIN, GPIO_OUTPUT_PIN);
     /* Assert the reset pin by bringing it low */
@@ -328,28 +332,6 @@ static char cpmac_cfg[CPMAC_MAX_INSTANCES][400];
 #define HIGH_CPMAC  0x00002
 #define EXT_SWITCH  0x10000
 
-int eth_mdio_phy_addr = -1;
-
-static int __init set_mdio_phy_addr(char *str)
-{
-    if (!str)
-    {
-        return 0;
-    }
-
-    printk(" CPGMAC PHY MDIO ADDRESS [%s]\n", str);
-
-    if (*str != '\0')
-    {
-        eth_mdio_phy_addr = simple_strtoul(str,NULL,0);
-    }
-    return 1;
-}
-
-__setup("eth0_mdio_phy_addr=", set_mdio_phy_addr);
-
-
-
 static int cpmac_cfg_build(int connect, int external_switch)
 {
     unsigned int BaseAddr = 0;
@@ -365,20 +347,19 @@ static int cpmac_cfg_build(int connect, int external_switch)
     static int cfg_instance = 0;
     int duplex = 0;
     int mdioClockFreq = 0;
-    unsigned int extra = 0;
+    unsigned int extra = CPMAC_DDA_DEFAULT_EXTRA_RXBUF_SIZE;
     unsigned int mdiotick = 0;
-
 
     /* CPPI4 Configuration */
     unsigned int CPPI4TxChNum = 0;
     unsigned int CPPI4RxChNum = 0;
-    unsigned int CPPI4DefRxDesc;
+    unsigned int CPPI4DefRxDesc; 
     unsigned int CPPI4DefTxDesc;
-    unsigned int CPPI4NumTxQs;
-    unsigned int CPPI4TxQMgr0;
-    unsigned int CPPI4TxQNum0;
-    unsigned int CPPI4TxQMgr1;
-    unsigned int CPPI4TxQNum1;
+    unsigned int CPPI4NumTxQs;  
+    unsigned int CPPI4TxQMgr0;   
+    unsigned int CPPI4TxQNum0;   
+    unsigned int CPPI4TxQMgr1;   
+    unsigned int CPPI4TxQNum1;   
     unsigned int CPPI4TxCmplQMgr;
     unsigned int CPPI4TxCmplQNum;
     unsigned int CPPI4CqIndex = 0;
@@ -391,49 +372,26 @@ static int cpmac_cfg_build(int connect, int external_switch)
     unsigned int accTxVecNum;
     unsigned int accRxVecNum;
 
-    if (-1 != eth_mdio_phy_addr)
-    {
-        mdioPhyMask = 1 << eth_mdio_phy_addr;
-    }
-    else
-    {
-        switch (connect)
-        {
-        case LOW_CPMAC:
-            mdioPhyMask = AVALANCHE_LOW_CPMAC_PHY_MASK;
-            break;
-#if defined (CONFIG_AVALANCHE_HIGH_CPMAC)
-        case HIGH_CPMAC:
-            mdioPhyMask = AVALANCHE_HIGH_CPMAC_PHY_MASK;
-            break;
-#endif
-        default:
-            return (-1);
-        }
-    }
-
-    printk ("   Rudek %08X \n", mdioPhyMask);
-
-    switch (connect)
-    {
+    switch (connect) {
 
     case LOW_CPMAC:
-
+        
         BaseAddr = AVALANCHE_LOW_CPMAC_BASE;
         TxIntrLine = AVALANCHE_NWSS_TX0;
         RxIntrLine = AVALANCHE_NWSS_RX0;
         BusFreq = PAL_sysClkcGetFreq(AVALANCHE_CPGMAC_REF_CLOCK);
         #if defined (CONFIG_MACH_PUMA5EVM)
-        speed = external_switch ? CONFIG_CPMAC_NOPHY : 0;
-        #else
+		speed = external_switch ? CONFIG_CPMAC_NOPHY : 0;
+        #else		
         speed = external_switch ? CONFIG_CPMAC_NOPHY : 10;
-       #endif
+       #endif	
         /*speed = CONFIG_CPMAC_NOPHY;*/
         duplex = 0;
         TxNumBD = LOW_CPMAC_DDA_DEFAULT_TX_NUM_BD;
         TxServiceMax = LOW_CPMAC_DDA_DEFAULT_TX_MAX_SERVICE;
         RxNumBD = LOW_CPMAC_DDA_DEFAULT_RX_NUM_BD;
         RxServiceMax = LOW_CPMAC_DDA_DEFAULT_RX_MAX_SERVICE;
+        mdioPhyMask = AVALANCHE_LOW_CPMAC_PHY_MASK;
         CPPI4TxChNum = LOW_CPMAC_DEFAULT_CPPI4_TX_CH_NUM;
         CPPI4RxChNum = LOW_CPMAC_DEFAULT_CPPI4_RX_CH_NUM;
         CPPI4CqIndex = LOW_CPMAC_DEFAULT_CPPI4_CQ_INDEX;
@@ -443,26 +401,26 @@ static int cpmac_cfg_build(int connect, int external_switch)
         CPPI4FbqIndex[3] = LOW_CPMAC_DEFAULT_CPPI4_FBQ_INDEX3;
         CPPI4RqIndex = LOW_CPMAC_DEFAULT_CPPI4_RQ_INDEX;
         mdioClockFreq = CPMAC_MDIO_CLOCK_FREQUENCY;
-        extra = 0;
-        mdiotick = 10;
-
+        extra += 0;
+        mdiotick = 1000;
+        
         /* !@1 NEW configs ***/
         CPPI4DefRxDesc  = CPMAC_CPPI41_DEF_RXDESC;
         CPPI4DefTxDesc  = CPMAC_CPPI41_DEF_TXDESC;
         CPPI4NumTxQs    = CPMAC_CPPI41_NUM_TXQS;
 #ifdef CONFIG_ARM_AVALANCHE_PPD
-        CPPI4TxQMgr0    = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
+        CPPI4TxQMgr0    = PPFW_CPPI4x_TX_EGRESS_QMGR; 
         CPPI4TxQNum0    = PPFW_CPPI4x_TX_EGRESS_HOST_QNUM(0);
-        CPPI4TxQMgr1    = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
+        CPPI4TxQMgr1    = PPFW_CPPI4x_TX_EGRESS_QMGR;
         CPPI4TxQNum1    = PPFW_CPPI4x_TX_EGRESS_HOST_QNUM(1);
 #else
-        CPPI4TxQMgr0    = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
-        CPPI4TxQNum0    = CPMAC_CPPI4x_TX_QNUM(0);
-        CPPI4TxQMgr1    = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
+        CPPI4TxQMgr0    = CPMAC_CPPI4x_TX_QMGR;
+        CPPI4TxQNum0    = CPMAC_CPPI4x_TX_QNUM(0); 
+        CPPI4TxQMgr1    = CPMAC_CPPI4x_TX_QMGR;
         CPPI4TxQNum1    = CPMAC_CPPI4x_TX_QNUM(1);
 #endif
 
-        CPPI4TxCmplQMgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
+        CPPI4TxCmplQMgr = CPMAC_CPPI4x_TX_COMP_QMGR;
         CPPI4TxCmplQNum = CPMAC_CPPI4x_TX_COMP_QNUM(0);
         CPPI4FbqmgrIndex[0] = CPMAC_CPPI4x_FBD_QMGR;
         CPPI4FbqmgrIndex[1] = CPMAC_CPPI4x_FBD_QMGR;
@@ -495,6 +453,7 @@ static int cpmac_cfg_build(int connect, int external_switch)
         RxNumBD = HIGH_CPMAC_DDA_DEFAULT_RX_NUM_BD;
         TxServiceMax = HIGH_CPMAC_DDA_DEFAULT_TX_MAX_SERVICE;
         RxServiceMax = HIGH_CPMAC_DDA_DEFAULT_RX_MAX_SERVICE;
+        mdioPhyMask = AVALANCHE_HIGH_CPMAC_PHY_MASK;
         CPPI4TxChNum = CPMAC_CPPI4x_TX_DMA_CHNUM(0);
         CPPI4RxChNum = CPMAC_CPPI4x_RX_DMA_CHNUM(0);
         CPPI4CqIndex = HIGH_CPMAC_DEFAULT_CPPI4_CQ_INDEX;
@@ -504,11 +463,11 @@ static int cpmac_cfg_build(int connect, int external_switch)
         CPPI4FbqIndex[3] = HIGH_CPMAC_DEFAULT_CPPI4_FBQ_INDEX3;
         CPPI4RqIndex = HIGH_CPMAC_DEFAULT_CPPI4_RQ_INDEX;
         mdioClockFreq = CPMAC_MDIO_CLOCK_FREQUENCY;
-        extra = 0;
-        mdiotick = 10;
+        extra += 0;
+        mdiotick = 1000;
 
         break;
-#endif
+#endif        
     default:
         return (-1);
     }
@@ -523,12 +482,12 @@ static int cpmac_cfg_build(int connect, int external_switch)
             AVALANCHE_MDIO_RESET_BIT, PAL_sysClkcGetFreq(AVALANCHE_MDIO_REF_CLOCK),
             mdioClockFreq, mdioPhyMask, mdiotick,
             CPMAC_DDA_DEFAULT_MAX_RX_FRAGS, CPPI4TxChNum, CPPI4RxChNum,
-            CPPI4DefRxDesc, CPPI4DefTxDesc,CPPI4NumTxQs, CPPI4TxQMgr0, CPPI4TxQNum0,
-            CPPI4TxQMgr1, CPPI4TxQNum1, CPPI4TxCmplQMgr, CPPI4TxCmplQNum,
-            CPPI4FbqmgrIndex[0], CPPI4FbqIndex[0],
-            CPPI4FbqmgrIndex[1], CPPI4FbqIndex[1],
+            CPPI4DefRxDesc, CPPI4DefTxDesc,CPPI4NumTxQs, CPPI4TxQMgr0, CPPI4TxQNum0, 
+            CPPI4TxQMgr1, CPPI4TxQNum1, CPPI4TxCmplQMgr, CPPI4TxCmplQNum,  
+            CPPI4FbqmgrIndex[0], CPPI4FbqIndex[0], 
+            CPPI4FbqmgrIndex[1], CPPI4FbqIndex[1], 
             CPPI4FbqmgrIndex[2], CPPI4FbqIndex[2],
-            CPPI4FbqmgrIndex[3], CPPI4FbqIndex[3],
+            CPPI4FbqmgrIndex[3], CPPI4FbqIndex[3], 
             CPPI4RqmgrIndex, CPPI4RqIndex,
             accTxChNum, accRxChNum,
             accTxVecNum, accRxVecNum,
@@ -546,7 +505,6 @@ static int cpmac_cfg_probe(void)
 {
     int external_switch = 0;
 
-
 #if defined (CONFIG_AVALANCHE_LOW_CPMAC)
     external_switch = AVALANCHE_LOW_CPMAC_HAS_EXT_SWITCH;
     if (cpmac_cfg_build(LOW_CPMAC, external_switch))
@@ -554,7 +512,6 @@ static int cpmac_cfg_probe(void)
 #endif
 
 #if defined (CONFIG_AVALANCHE_HIGH_CPMAC)
-    sdfsdf
     external_switch = AVALANCHE_HIGH_CPMAC_HAS_EXT_SWITCH;
     if (cpmac_cfg_build(HIGH_CPMAC, external_switch))
         return (-1);
@@ -605,8 +562,8 @@ static CpmacDDACbIf cpmac_DDA_cb_interface = {
      NULL,                      /*   DDA_NetRxMultipleCb */
      (DDA_NetTxCompleteCb) DDA_cpmac_net_tx_complete    /*   DDA_NetTxCompleteCb function */
      },
-    (DDA_Printf)printk,        /* DDA printf function */
-    (DDA_ErrLog)printk,        /* DDA error log function */
+    (DDA_Printf) dda_printf,        /* DDA printf function */
+    (DDA_ErrLog) dda_printf,        /* DDA error log function */
 };
 
 /******************************************************************************
@@ -630,8 +587,7 @@ static void cpmac_str_to_ethaddr(unsigned char *ea, unsigned char *str)
 {
     int i;
     unsigned char num;
-    for ( i = 0; i < 6; i++ )
-    {
+    for (i = 0; i < 6; i++) {
         if ((*str == '.') || (*str == ':'))
             str++;
         num = cpmac_str_to_hexnum(*str++) << 4;
@@ -649,8 +605,7 @@ static void cpmac_str_to_ethaddr(unsigned char *ea, unsigned char *str)
 static PAL_Result
 DDA_cpmac_control_cb(CpmacNetDevice * hDDA, Int cmd, Ptr cmdArg, Ptr param)
 {
-    switch (cmd)
-    {
+    switch (cmd) {
 
     case CPMAC_DDA_IOCTL_TIMER_START:
         {
@@ -670,8 +625,7 @@ DDA_cpmac_control_cb(CpmacNetDevice * hDDA, Int cmd, Ptr cmdArg, Ptr param)
     case CPMAC_DDA_IOCTL_TIMER_STOP:
         {
             /* cmdArg and param not used */
-            if ( hDDA->timerActive == TRUE )
-            {
+            if (hDDA->timerActive == TRUE) {
                 del_timer_sync(&hDDA->periodicTimer);
                 hDDA->timerActive = FALSE;
             }
@@ -679,82 +633,59 @@ DDA_cpmac_control_cb(CpmacNetDevice * hDDA, Int cmd, Ptr cmdArg, Ptr param)
         break;
 
     case CPMAC_DDA_IOCTL_STATUS_UPDATE:
-        {
-            /* cmdArg will point to CpmacDDCStatus structure, param not used */
+        {                       /* cmdArg will point to CpmacDDCStatus structure, param not
+                                 * used
+                                 */
             struct net_device *p_dev = hDDA->owner;
             CpmacDDCStatus *status = &hDDA->ddcStatus;
-
             hDDA->ddcStatus = *((CpmacDDCStatus *) cmdArg);
-
-            if ( (status->hwStatus & CPMAC_DDC_TX_HOST_ERROR) == CPMAC_DDC_TX_HOST_ERROR )
-            {
+            if ((status->hwStatus & CPMAC_DDC_TX_HOST_ERROR) ==
+                CPMAC_DDC_TX_HOST_ERROR) {
                 errPrint("DDA_cpmac_control_cb: TX Host Error. Transmit Stopped %s\n", p_dev->name);
             }
-
-            if ( (status->hwStatus & CPMAC_DDC_RX_HOST_ERROR) == CPMAC_DDC_RX_HOST_ERROR )
-            {
+            if ((status->hwStatus & CPMAC_DDC_RX_HOST_ERROR) ==
+                CPMAC_DDC_RX_HOST_ERROR) {
                 errPrint("DDA_cpmac_control_cb: RX Host Error. Receive Stopped %s\n", p_dev->name);
             }
-
-            if ( status->PhyLinked )
-            {   /* Link ON */
-                unsigned int prevLinkSpeed = hDDA->linkSpeed;
-
-                if ( !netif_carrier_ok(p_dev) )
-                {
+            if (status->PhyLinked) {
+                /* Link ON */
+                if (!netif_carrier_ok(p_dev)) 	{
                     netif_carrier_on(p_dev);
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
                     led_manager_led_action(hDDA->ledHandle, CPMAC_LINK_ON);
 #endif
+
+
                 }
-
-#if defined(CONFIG_MACH_PUMA5EVM)
-                hDDA->linkSpeed =   (status->PhySpeed == 2) ? 1000 * 1000 * 1000 : ((status->PhySpeed) ? 100 * 1000 * 1000 : 10 * 1000 * 1000);
+#if defined(CONFIG_MACH_PUMA5EVM)				
+                hDDA->linkSpeed = 
+				    (status->PhySpeed == 2) ? 1000000000 : ((status->PhySpeed) ? 100000000 : 10000000 );
 #else
-                hDDA->linkSpeed =   ((status->PhySpeed) ? 100 * 1000 * 1000 : 10 * 1000 * 1000);
-#endif
+				hDDA->linkSpeed = 
+                    ((status->PhySpeed) ? 100000000 : 10000000);
+                
+#endif			
                 hDDA->linkMode = ((status->PhyDuplex) ? 3 : 2);
-
 #if defined(CONFIG_MACH_PUMA5EVM)
+                   
                 //hDDA->initCfg.macInitCfg.macCfg.fullduplex = status->PhyDuplex;
                 cpmacSetMacHwCfg(hDDA->hDDC);
-#endif
+#endif                
                 /* Reactivate the transmit queue if it is stopped */
-                if ( netif_running(p_dev) && netif_queue_stopped(p_dev) )
-                {
+                if (netif_running(p_dev) && netif_queue_stopped(p_dev)) {
                     netif_wake_queue(p_dev);
                 }
-
-#ifdef CONFIG_ARM_AVALANCHE_PPD
-                if ( prevLinkSpeed != hDDA->linkSpeed )
-                {
-                    if ( -1 != p_dev->pid_handle )
-                    {
-                        cpgmac_del_pid(p_dev);
-                    }
-
-                    p_dev->pid_handle                    = cpgmac_add_pid(0, p_dev);
-
-                    p_dev->vpid_block.type               = TI_PP_ETHERNET;
-                    p_dev->vpid_block.parent_pid_handle  = p_dev->pid_handle;
-                    p_dev->vpid_block.egress_mtu         = 0;
-                    p_dev->vpid_block.priv_tx_data_len   = 0;
-                }
-#endif
-
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
                 led_manager_led_action(hDDA->ledHandle, (status->PhySpeed) ? CPMAC_SPEED_100 : CPMAC_SPEED_10);
                 led_manager_led_action(hDDA->ledHandle, (status->PhyDuplex) ? CPMAC_FULL_DPLX : CPMAC_HALF_DPLX);
 #endif
-            }
-            else
-            {   /* Link OFF */
-                if ( netif_carrier_ok(p_dev) )
-                {
-                    /* do we need to register synchronization issues with stats here. */
-                    hDDA->linkSpeed = 10 * 1000 * 1000;
-                    hDDA->linkMode = 1;
 
+            } else {
+                /* Link OFF */
+                if (netif_carrier_ok(p_dev)) {
+                    /* do we need to register synchronization issues with stats here. */
+                    hDDA->linkSpeed = 100000000;
+                    hDDA->linkMode = 1;
                     netif_carrier_off(p_dev);
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
                     led_manager_led_action(hDDA->ledHandle, CPMAC_SPEED_100);
@@ -763,22 +694,21 @@ DDA_cpmac_control_cb(CpmacNetDevice * hDDA, Int cmd, Ptr cmdArg, Ptr param)
 #endif
                 }
 
-                if ( !netif_queue_stopped(p_dev) )
-                {
+                if (!netif_queue_stopped(p_dev)) {
                     netif_stop_queue(p_dev);    /*So that kernel does not keep on xmiting pkts. */
                 }
+
+
             }
 
             if (cpmac_link_status)
-            {
                 dbgPrint("\n%s, Inst %d, PhyNum %d,  %s, %s, %s",
                          ((struct net_device *) hDDA->owner)->name,
-                         hDDA->initCfg.instId,
-                         status->PhyNum,
-                         ((status->PhyDuplex) ? "Full Duplex"   : "Half Duplex"),
+                         hDDA->initCfg.instId, status->PhyNum,
+                         ((status->
+                           PhyDuplex) ? "Full Duplex" : "Half Duplex"),
                          ((status->PhySpeed) ? "100 Mbps" : "10 Mbps"),
                          ((status->PhyLinked) ? "Linked" : "NO LINK"));
-        }
         }
         break;
 
@@ -800,8 +730,7 @@ DDA_cpmac_control_cb(CpmacNetDevice * hDDA, Int cmd, Ptr cmdArg, Ptr param)
     case CPMAC_DDA_IOCTL_MIB64_CNT_TIMER_STOP:
         {
             /* cmdArg and param not used */
-            if ( hDDA->mibTimerActive == TRUE )
-            {
+            if (hDDA->mibTimerActive == TRUE) {
                 del_timer_sync(&hDDA->mibTimer);
                 hDDA->mibTimerActive = FALSE;
             }
@@ -850,15 +779,14 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
         CpmacChInfo *rxChCfg = &hDDA->rxChInfo;
         int indx;
         int speed, duplex, extra;
-        char localStringVal[400];
+        char *localStringVal;
         char *localString = NULL;
         char *tok;
         char *pHolder = NULL;
 
 #ifdef CPMAC_USE_ENV            /* Env string configuration */
         char *instanceName = NULL;
-        switch (hDDA->instanceNum)
-        {
+        switch (hDDA->instanceNum) {
         case 0:
             instanceName = CPMAC_DDA_CONFIG_A;
             break;
@@ -883,15 +811,13 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
         }
         localString = (char *) prom_getenv(instanceName);
 
-        if ( localString == NULL )
-        {
+        if (localString == NULL) {
             printk("Error getting CPMAC Configuration params for instance:%d\n", hDDA->instanceNum);
             printk("Environment Variable:%s not set in bootloader\n",
                    instanceName);
             printk("Setting Default configuration params for CPMAC instance:%d\n", hDDA->instanceNum);
 
-            switch (hDDA->instanceNum)
-            {
+            switch (hDDA->instanceNum) {
             case 0:
                 localString = cpmac_cfg[0];
                 break;
@@ -906,8 +832,7 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
 
 
 #else /* Use static config string */
-        switch (hDDA->instanceNum)
-        {
+        switch (hDDA->instanceNum) {
         case 0:
             localString = cpmac_cfg[0];
             break;
@@ -919,14 +844,18 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
             break;
         }
 #endif
+        localStringVal = kzalloc(400, GFP_KERNEL);
+        if(localStringVal == NULL) {
+            printk("[%s] Out of memory!\n", __FUNCTION__);
+            return (-1);
+        }
         strcpy(&localStringVal[0], localString);
         localString = &localStringVal[0];
         pHolder = NULL;
         tok = (char *) strsep(&localString, ":");
 
-        if ( tok == NULL )
-        {
-
+        if (tok == NULL) {
+            kfree(localStringVal);
             return (-1);
         }
 
@@ -1050,23 +979,22 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
         CPMAC_TOKEN_PARSE(&localString);
         dbgPrint("\nrx_ch_cfg->cppi4RxChInfo.defDescType=%d", rxChCfg->cppi4RxChInfo.defDescType);
         dbgPrint("\n");
-
+ 
 
         txChCfg->numTxQs = CPMAC_TOKEN_GET_INTEGER;
         CPMAC_TOKEN_PARSE(&localString);
         dbgPrint("\ntx_ch_cfg->numTxQs=%d", txChCfg->numTxQs);
         dbgPrint("\n");
-
-        for ( indx = 0; indx < txChCfg->numTxQs; indx++ )
-        {
-            txChCfg->cppi4TxChInfo.txInQueue [indx].qMgr
+                
+        for (indx = 0; indx < txChCfg->numTxQs; indx++) {
+            txChCfg->cppi4TxChInfo.txInQueue [indx].qMgr 
                 = CPMAC_TOKEN_GET_INTEGER;
             CPMAC_TOKEN_PARSE(&localString);
             dbgPrint("\ntx_ch_cfg->cppi4TxChInfo.txInQueue [%d].qMgr=%d",
                      indx, txChCfg->cppi4TxChInfo.txInQueue [indx].qMgr);
             dbgPrint("\n");
 
-            txChCfg->cppi4TxChInfo.txInQueue [indx].qNum
+            txChCfg->cppi4TxChInfo.txInQueue [indx].qNum 
                 = CPMAC_TOKEN_GET_INTEGER;
             CPMAC_TOKEN_PARSE(&localString);
             dbgPrint("\ntx_ch_cfg->cppi4TxChInfo.txInQueue [%d].qNum=%d",
@@ -1086,29 +1014,28 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
                  txChCfg->cppi4TxChInfo.txCompQueue.qNum);
         dbgPrint("\n");
 
-        for ( indx = 0; indx < 4; indx++ )
-        {
-            rxChCfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [indx].qMgr
+        for (indx = 0; indx < 4; indx++) {
+            rxChCfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [indx].qMgr 
                = CPMAC_TOKEN_GET_INTEGER;
             CPMAC_TOKEN_PARSE(&localString);
             dbgPrint("\nrx_ch_cfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [%d]"
-                    ".qMgr=%d", indx,
+                    ".qMgr=%d", indx, 
                     rxChCfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [indx].qMgr);
 
-            rxChCfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [indx].qNum
+            rxChCfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [indx].qNum 
                = CPMAC_TOKEN_GET_INTEGER;
             CPMAC_TOKEN_PARSE(&localString);
             dbgPrint("\nrx_ch_cfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [%d]"
-                    ".qNum=%d", indx,
+                    ".qNum=%d", indx, 
                     rxChCfg->cppi4RxChInfo.u.hostPktCfg.fdbQueue [indx].qNum);
         }
-
+       
         rxChCfg->cppi4RxChInfo.rxCompQueue.qMgr = CPMAC_TOKEN_GET_INTEGER;
         CPMAC_TOKEN_PARSE(&localString);
         dbgPrint("\nrx_ch_cfg->cppi4RxChInfo.rxCompQueue.qMgr=%d",
                  rxChCfg->cppi4RxChInfo.rxCompQueue.qMgr);
-        dbgPrint("\n");
-
+		dbgPrint("\n");
+		
         rxChCfg->cppi4RxChInfo.rxCompQueue.qNum = CPMAC_TOKEN_GET_INTEGER;
         CPMAC_TOKEN_PARSE(&localString);
         dbgPrint("\nrx_ch_cfg->cppi4RxChInfo.rxCompQueue.qNum=%d",
@@ -1117,28 +1044,28 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
 
         txChCfg->txAccChInfo.accChanNum = CPMAC_TOKEN_GET_INTEGER;
         CPMAC_TOKEN_PARSE(&localString);
-        dbgPrint("\ntxChCfg->cppi4TxChInfo.accuCfg.accChanNum=%d",
+        dbgPrint("\ntxChCfg->cppi4TxChInfo.accuCfg.accChanNum=%d", 
                 txChCfg->txAccChInfo.accChanNum);
         dbgPrint("\n");
 
         rxChCfg->rxAccChInfo.accChanNum = CPMAC_TOKEN_GET_INTEGER;
         CPMAC_TOKEN_PARSE(&localString);
-        dbgPrint("\nrxChCfg->cppi4RxChInfo.accuCfg.accChanNum=%d",
+        dbgPrint("\nrxChCfg->cppi4RxChInfo.accuCfg.accChanNum=%d", 
                 rxChCfg->rxAccChInfo.accChanNum);
         dbgPrint("\n");
 
         txChCfg->accVecNum = CPMAC_TOKEN_GET_INTEGER;
         CPMAC_TOKEN_PARSE(&localString);
-        dbgPrint("\ntxChCfg->accVecNum=%d",
+        dbgPrint("\ntxChCfg->accVecNum=%d", 
                 txChCfg->accVecNum);
         dbgPrint("\n");
 
         rxChCfg->accVecNum = CPMAC_TOKEN_GET_INTEGER;
         CPMAC_TOKEN_PARSE(&localString);
-        dbgPrint("\nrxChCfg->accVecNum=%d",
+        dbgPrint("\nrxChCfg->accVecNum=%d", 
                 rxChCfg->accVecNum);
         dbgPrint("\n");
-
+                
         iCfg->cppi4InitCfg.resetLine = CPMAC_TOKEN_GET_INTEGER;
         dbgPrint("\niCfg.cppi4InitCfg.resetLine=%d", iCfg->cppi4InitCfg.resetLine);
 
@@ -1146,17 +1073,17 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
         rxChCfg->cppi4RxChInfo.dmaNum = CPMAC_RX_DMA_BLOCK_NUM;
         dbgPrint("\nrx_ch_cfg->cppi4RxChInfo.dmaNum=%d",
                  rxChCfg->cppi4RxChInfo.dmaNum);
-        dbgPrint("\n");
+        dbgPrint("\n");        
 
         txChCfg->cppi4TxChInfo.dmaNum = CPMAC_TX_DMA_BLOCK_NUM;
         dbgPrint("\ntx_ch_cfg->cppi4TxChInfo.dmaNum=%d",
                  txChCfg->cppi4TxChInfo.dmaNum);
-        dbgPrint("\n");
-
+        dbgPrint("\n");        
+        
         iCfg->Mib64CntMsec = CONFIG_CPMAC_MIB_TIMER_TIMEOUT;
 
         rxChCfg->bufSize = iCfg->rxCfg.maxRxPktLength;
-        hDDA->rxBufOffset = CPMAC_L3_ALIGN(extra);
+        hDDA->rxBufOffset = extra + CPMAC_L3_ALIGN(extra);
         hDDA->rxBufSize = (rxChCfg->bufSize + hDDA->rxBufOffset);
         /* align skb's on 4 byte boundry - no hard requirement currently - done for future use */
         hDDA->rxBufSize += CPMAC_4BYTE_ALIGN(hDDA->rxBufSize);
@@ -1168,54 +1095,31 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
 
         /* determine phy speed/duplex mode - to be built as per MDIO
          * module requirements */
-        if ( speed == CONFIG_CPMAC_NOPHY )
-        {
+        if (speed == CONFIG_CPMAC_NOPHY) {
             iCfg->phyMode = SNWAY_NOPHY;
-        }
-        else
-        {
-            if ( (speed == 0) && (duplex == 0) )
-            {
+        } else {
+            if ((speed == 0) && (duplex == 0)) {
                 iCfg->phyMode = SNWAY_AUTOALL;  /* Auto detection */
-            }
-            else if ( speed == 10 )
-            {
-                if ( duplex == 1 )
-                {
+            } else if (speed == 10) {
+                if (duplex == 1) {
                     iCfg->phyMode = SNWAY_HD10;
-                }
-                else if ( duplex == 2 )
-                {
+                } else if (duplex == 2) {
                     iCfg->phyMode = SNWAY_FD10;
-                }
-                else
-                {
+                } else {
                     iCfg->phyMode = SNWAY_AUTO| SNWAY_HD10 | SNWAY_FD10;
                 }
-            }
-            else if ( speed == 100 )
-            {
-                if ( duplex == 1 )
-                {
+            } else if (speed == 100) {
+                if (duplex == 1) {
                     iCfg->phyMode = SNWAY_HD100;
-                }
-                else if ( duplex == 2 )
-                {
+                } else if (duplex == 2) {
                     iCfg->phyMode = SNWAY_FD100;
-                }
-                else
-                {
+                } else {
                     iCfg->phyMode = SNWAY_AUTO | SNWAY_HD100 | SNWAY_FD100;
                 }
-            }
-            else
-            {
-                if ( duplex == 1 )
-                {
+            } else {
+                if (duplex == 1) {
                     iCfg->phyMode = SNWAY_AUTO | SNWAY_HD10 | SNWAY_HD100;
-                }
-                else
-                {
+                } else {
                     iCfg->phyMode = SNWAY_AUTO | SNWAY_FD10 | SNWAY_FD100;
                 }
             }
@@ -1250,10 +1154,11 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
         iCfg->macCfg.gigForce = CPMAC_DEFAULT_GIG_FORCE;
 
         iCfg->macCfg.rxFifoFlowEnable = CPMAC_DEFAULT_RX_FIFO_FLOW_ENABLE;
+        iCfg->macCfg.rxFifoFlowThreshhold = CPMAC_DEFAULT_RX_FIFO_FLOW_THRESHHOLD;
 
 
         iCfg->macCfg.txShortGapEnable = CPMAC_DEFAULT_TX_SHORT_GAP_ENABLE;
-
+		
         iCfg->macCfg.txPacingEnable =
             CPMAC_DEFAULT_TX_PACING_ENABLE(hDDA->instanceNum);
 
@@ -1276,18 +1181,19 @@ static int cpmac_net_get_config(CpmacNetDevice * hDDA)
         rxChCfg->chNum = CPMAC_DDA_DEFAULT_RX_CHANNEL;
         rxChCfg->chDir = DDC_NET_CH_DIR_RX;
         rxChCfg->chState = DDC_NET_CH_UNINITIALIZED;
-
-    /* Set the DMA mode and Decriptor type for the channel */
+		
+		/* Set the DMA mode and Decriptor type for the channel */
         txChCfg->dmaMode = CPPI41_DMA_MODE_ENDPOINT;
+
         rxChCfg->dmaMode = CPPI41_DMA_MODE_ENDPOINT;
-
-
-
+		
+		
 
         /* Set to 0 */
-        rxChCfg->cppi4RxChInfo.sopOffset = CPMAC_DEFAULT_CPPI4_SOP_OFFSET;
+        rxChCfg->cppi4RxChInfo.sopOffset = CPMAC_DEFAULT_CPPI4_SOP_OFFSET;    
         //rxChCfg->cppi4RxChInfo.retryOnStarvation = 0x1;
 
+        kfree(localStringVal);
     }
 
 #endif /* Config service or other mechanism */
@@ -1301,59 +1207,46 @@ static int __init
 cpmac_p_detect_manual_cfg(int linkSpeed, char *linkMode, int debug)
 {
     char *pSpeed = NULL;
-    if ( debug == 1 )
-    {
+    if (debug == 1) {
         cpmac_debug_mode = 1;
         dbgPrint("Cpmac: Enabled the debug print.\n");
     }
 
-    if ( !linkSpeed && !linkMode )
-    {
+    if (!linkSpeed && !linkMode) {
         dbgPrint
             ("Cpmac: No manual link params, defaulting to auto negotiation.\n");
         return (0);
     }
 
-    if ( !linkSpeed || (linkSpeed != 10 && linkSpeed != 100) )
-    {
+    if (!linkSpeed || (linkSpeed != 10 && linkSpeed != 100)) {
         dbgPrint
             ("Cpmac: Invalid or No value of link speed specified, defaulting to auto speed.\n");
         pSpeed = "auto";
     }
 
-    if (!linkMode || (!strcmp(linkMode, "fd") && !strcmp(linkMode, "hd")))
+    if (!linkMode || (!strcmp(linkMode, "fd") && !strcmp(linkMode, "hd"))) {
         dbgPrint
             ("Cpmac: Invalid or No value of link mode specified, defaulting to auto mode.\n");
-
-    if ( (linkSpeed == 10) && (strcmp(linkMode, "fd")) )
-    {
-        g_cfg_start_link_params = SNWAY_FD10;
-        pSpeed = "10";
-    }
-    else if ( (linkSpeed == 10) && (strcmp(linkMode, "hd")) )
-    {
-        g_cfg_start_link_params = SNWAY_HD10;
-        pSpeed = "10";
-    }
-    else if ( (linkSpeed == 100) && (strcmp(linkMode, "hd")) )
-    {
-        g_cfg_start_link_params = SNWAY_HD100;
-        pSpeed = "100";
-    }
-    else if ( (linkSpeed == 100) && (strcmp(linkMode, "fd")) )
-    {
-        g_cfg_start_link_params = SNWAY_FD100;
-        pSpeed = "100";
-    }
-    else if ( (linkSpeed == 1000) && (strcmp(linkMode, "fd")) )
-    {
-        g_cfg_start_link_params = SNWAY_FD1000;
-        pSpeed = "1000";
-    }
-    else if ( (linkSpeed == 1000) && (!strcmp(linkMode, "hd")) )
-    {
-        g_cfg_start_link_params = SNWAY_HD1000;
-        pSpeed = "1000";
+    } else {
+        if ((linkSpeed == 10) && (strcmp(linkMode, "fd"))) {
+            g_cfg_start_link_params = SNWAY_FD10;
+            pSpeed = "10";
+        } else if ((linkSpeed == 10) && (strcmp(linkMode, "hd"))) {
+            g_cfg_start_link_params = SNWAY_HD10;
+            pSpeed = "10";
+        } else if ((linkSpeed == 100) && (strcmp(linkMode, "hd"))) {
+            g_cfg_start_link_params = SNWAY_HD100;
+            pSpeed = "100";
+        } else if ((linkSpeed == 100) && (strcmp(linkMode, "fd"))) {
+            g_cfg_start_link_params = SNWAY_FD100;
+            pSpeed = "100";
+        } else if ((linkSpeed == 1000) && (strcmp(linkMode, "fd"))) {
+            g_cfg_start_link_params = SNWAY_FD1000;
+            pSpeed = "1000";
+        } else if ((linkSpeed == 1000) && (!strcmp(linkMode, "hd"))) {
+            g_cfg_start_link_params = SNWAY_HD1000;
+            pSpeed = "1000";
+        }
     }
 
     dbgPrint("Link is manually set to the speed of %s speed and %s mode.\n", pSpeed, linkMode ? linkMode : "auto");
@@ -1378,32 +1271,27 @@ cpmac_p_read_link(char *buf, char **start, off_t offset, int count,
     p_dev = last_cpmac_device;
 
     /* Reverse the the device link list to list eth0,eth1...in correct order */
-    for ( i = 0; i < cpmac_devices_installed; i++ )
-    {
+    for (i = 0; i < cpmac_devices_installed; i++) {
         cpmac_dev_list[cpmac_devices_installed - (i + 1)] = p_dev;
         hDDA = NETDEV_PRIV(p_dev);
         p_dev = hDDA->nextDevice;
     }
 
-    for ( i = 0; i < cpmac_devices_installed; i++ )
-    {
+    for (i = 0; i < cpmac_devices_installed; i++) {
         p_dev = cpmac_dev_list[i];
         hDDA = NETDEV_PRIV(p_dev);
 
 
         /*  This prints them out from high to low because of how the devices are linked */
-        if ( netif_carrier_ok(p_dev) )
-        {
-            char linkspeed[10];
-            sprintf(linkspeed, "%d", hDDA->linkSpeed / (1000 * 1000));
+        if (netif_carrier_ok(p_dev)) {
+            char linkspeed[10];                
+            snprintf(linkspeed, 10, "%d", hDDA->linkSpeed / 1000000);
             len +=sprintf(buf + len,
                         "eth%d: Link State: %s    Phy %d, Speed = %s, Duplex = %s\n",
                         hDDA->instanceNum, "UP", hDDA->ddcStatus.PhyNum, linkspeed,
                         (hDDA->linkMode == 2) ? "Half" : "Full");
-
-        }
-        else
-        {
+                   
+        } else {
             len += sprintf(buf + len, "eth%d: Link State: DOWN\n", hDDA->instanceNum);
         }
         p_dev = hDDA->nextDevice;
@@ -1415,6 +1303,94 @@ cpmac_p_read_link(char *buf, char **start, off_t offset, int count,
 
 
 /* Dump Configuration information for debug purposes */
+/* FIXME Move these declarations */
+#if 0
+extern void ath_mdio_write(unsigned short address, unsigned int value);
+extern unsigned int ath_mdio_read(unsigned short address);
+static int
+cpmac_dump_switch(char *buf, char **start, off_t offset, int count,
+                  int *eof, void *data)
+{
+    int len = 0;
+    int regs[] = {0, 0x8, 0x10, 0x14, 0x20, 0x24, 0x30, 0x40, 0x44, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x6C, 0x70, 0x78, 0x80, 0x94, 0x98, -1}; 
+    int i = 0, port, control_reg;
+    struct net_device *p_dev;
+    CpmacNetDevice *hDDA;
+    struct net_device *cpmac_dev_list[cpmac_devices_installed];
+
+    len += sprintf(buf + len, "CPMAC devices = %d\n", cpmac_devices_installed);
+    p_dev = last_cpmac_device;
+
+    /* Reverse the the device link list to list eth0,eth1...in correct order */
+    for (i = 0; i < cpmac_devices_installed; i++) {
+        cpmac_dev_list[cpmac_devices_installed - (i + 1)] = p_dev;
+        hDDA = NETDEV_PRIV(p_dev);
+        p_dev = hDDA->nextDevice;
+    }
+
+    for (i = 0; i < cpmac_devices_installed; i++) {
+        p_dev = cpmac_dev_list[i];
+        hDDA = NETDEV_PRIV(p_dev);
+
+        len += sprintf(buf + len, "\nEMAC Driver Switch Dump for Unit %d\n", hDDA->instanceNum);
+        len += sprintf(buf + len, "Port control registers\n");
+        len += sprintf(buf + len, "          CPU port    Port 1    Port 2    Port 3    Port 4    Port 5\n");
+        for(control_reg = 0; control_reg < 0x14; control_reg += 4) {
+            len += sprintf(buf + len, "  (0x%02x)  %8x  %8x  %8x  %8x  %8x  %8x\n",
+                     control_reg,
+                     ath_mdio_read(0x100 + control_reg),
+                     ath_mdio_read(0x200 + control_reg),
+                     ath_mdio_read(0x300 + control_reg),
+                     ath_mdio_read(0x400 + control_reg),
+                     ath_mdio_read(0x500 + control_reg),
+                     ath_mdio_read(0x600 + control_reg));
+        }
+        len += sprintf(buf + len, "Global control registers\n");
+        while (regs[i] != -1) {
+            len += sprintf(buf + len, "  0x%2.x  0x%8.x\n", regs[i], ath_mdio_read(regs[i]));
+            i++;
+        }
+
+        len += sprintf(buf + len, "MII registers\n");
+        len += sprintf(buf + len, "                      Port 1    Port 2    Port 3    Port 4    Port 5\n");
+        for(i = 0; i <= 0x1D; i++) {
+            if(((i > 6) && (i < 0x10)) || ((i > 0x19) && (i < 0x1C)) || (i == 0x17))
+                continue;
+            len += sprintf(buf + len, "  (0x%02x)            %8.x  %8.x  %8.x  %8.x  %8.x\n", 
+                     i,
+                     mdio_read(0, i),
+                     mdio_read(1, i),
+                     mdio_read(2, i),
+                     mdio_read(3, i),
+                     mdio_read(4, i)
+                    );
+        }
+        len += sprintf(buf + len, "MDIO Debug registers\n");
+        len += sprintf(buf + len, "                      Port 1    Port 2    Port 3    Port 4    Port 5\n");
+        for(i = 0; i < 0x13; i++) {
+            if(i == 0x11)
+                continue;
+            for(port = 0; port < 5; port++) {
+                mdio_write(port, 0x1d, i);
+            }
+            len += sprintf(buf + len, "  (0x%02x)            %8.x  %8.x  %8.x  %8.x  %8.x\n", 
+                     i,
+                     mdio_read(0, 0x1e),
+                     mdio_read(1, 0x1e),
+                     mdio_read(2, 0x1e),
+                     mdio_read(3, 0x1e),
+                     mdio_read(4, 0x1e)
+                    );
+            if(i == 3)
+                i = 0x10 - 1;
+        }
+
+        p_dev = hDDA->nextDevice;
+    }
+    return len;
+}
+#endif /*--- #if 0 ---*/
+
 static int
 cpmac_dump_config(char *buf, char **start, off_t offset, int count,
                   int *eof, void *data)
@@ -1429,15 +1405,13 @@ cpmac_dump_config(char *buf, char **start, off_t offset, int count,
     p_dev = last_cpmac_device;
 
     /* Reverse the the device link list to list eth0,eth1...in correct order */
-    for ( i = 0; i < cpmac_devices_installed; i++ )
-    {
+    for (i = 0; i < cpmac_devices_installed; i++) {
         cpmac_dev_list[cpmac_devices_installed - (i + 1)] = p_dev;
         hDDA = NETDEV_PRIV(p_dev);
         p_dev = hDDA->nextDevice;
     }
 
-    for ( i = 0; i < cpmac_devices_installed; i++ )
-    {
+    for (i = 0; i < cpmac_devices_installed; i++) {
         p_dev = cpmac_dev_list[i];
         hDDA = NETDEV_PRIV(p_dev);
 
@@ -1468,6 +1442,7 @@ cpmac_dump_config(char *buf, char **start, off_t offset, int count,
         len += sprintf(buf + len, "IfCtlb             = %d\n", hDDA->initCfg.macCfg.ifCtlB);
         len += sprintf(buf + len, "IfCtla             = %d\n", hDDA->initCfg.macCfg.ifCtlA);
         len += sprintf(buf + len, "RxFifoFlowEn       = %d\n", hDDA->initCfg.macCfg.rxFifoFlowEnable);
+        len += sprintf(buf + len, "RxFifoFlowThreshh  = %d\n", hDDA->initCfg.macCfg.rxFifoFlowThreshhold);
         len += sprintf(buf + len, "CmdIdle            = %d\n", hDDA->initCfg.macCfg.cmdIdle);
         len += sprintf(buf + len, "txShortGapEnable   = %d\n", hDDA->initCfg.macCfg.txShortGapEnable);
         len += sprintf(buf + len, "txPacingEnable     = %d\n", hDDA->initCfg.macCfg.txPacingEnable);
@@ -1488,9 +1463,75 @@ cpmac_dump_config(char *buf, char **start, off_t offset, int count,
         len += sprintf(buf + len, "maxRxPktLength     = %d\n", hDDA->initCfg.rxCfg.maxRxPktLength);
         len += sprintf(buf + len, "RxFlowThres        = %d\n", hDDA->initCfg.rxCfg.rxFlowThreshold);
 
-
         /* CPPI4.0 based configuration */
         len += sprintf(buf + len, "cppi4InitCfg.resetLine        = %0d\n",  hDDA->initCfg.cppi4InitCfg.resetLine);
+
+        len += sprintf(buf + len, "IdVer                  = %#x\n", hDDA->hDDC->regs->IdVer);
+        len += sprintf(buf + len, "Mac_In_Vector          = %#x\n", hDDA->hDDC->regs->Mac_In_Vector);
+        len += sprintf(buf + len, "Mac_EOI_Vector         = %#x\n", hDDA->hDDC->regs->Mac_EOI_Vector);
+        len += sprintf(buf + len, "Mac_IntStat_Raw        = %#x\n", hDDA->hDDC->regs->Mac_IntStat_Raw);
+        len += sprintf(buf + len, "Mac_IntStat_Masked     = %#x\n", hDDA->hDDC->regs->Mac_IntStat_Masked);
+        len += sprintf(buf + len, "Mac_IntMask_Set        = %#x\n", hDDA->hDDC->regs->Mac_IntMask_Set);
+        len += sprintf(buf + len, "Mac_IntMask_Clear      = %#x\n", hDDA->hDDC->regs->Mac_IntMask_Clear);
+        len += sprintf(buf + len, "Rx_MBP_Enable          = %#x\n", hDDA->hDDC->regs->Rx_MBP_Enable);
+        len += sprintf(buf + len, "Rx_Unicast_Set         = %#x\n", hDDA->hDDC->regs->Rx_Unicast_Set);
+        len += sprintf(buf + len, "Rx_Unicast_Clear       = %#x\n", hDDA->hDDC->regs->Rx_Unicast_Clear);
+        len += sprintf(buf + len, "Rx_Maxlen              = %#x\n", hDDA->hDDC->regs->Rx_Maxlen);
+        len += sprintf(buf + len, "MacControl             = %#x\n", hDDA->hDDC->regs->MacControl);
+        len += sprintf(buf + len, "MacStatus              = %#x\n", hDDA->hDDC->regs->MacStatus);
+        len += sprintf(buf + len, "EMControl              = %#x\n", hDDA->hDDC->regs->EMControl);
+        len += sprintf(buf + len, "FifoControl            = %#x\n", hDDA->hDDC->regs->FifoControl);
+        len += sprintf(buf + len, "Mac_Cfig               = %#x\n", hDDA->hDDC->regs->Mac_Cfig);
+        len += sprintf(buf + len, "Soft_Reset             = %#x\n", hDDA->hDDC->regs->Soft_Reset);
+        len += sprintf(buf + len, "MacSrcAddr_Lo          = %#x\n", hDDA->hDDC->regs->MacSrcAddr_Lo);
+        len += sprintf(buf + len, "MacSrcAddr_Hi          = %#x\n", hDDA->hDDC->regs->MacSrcAddr_Hi);
+        len += sprintf(buf + len, "MacHash1               = %#x\n", hDDA->hDDC->regs->MacHash1);
+        len += sprintf(buf + len, "MacHash2               = %#x\n", hDDA->hDDC->regs->MacHash2);
+        len += sprintf(buf + len, "BoffTest               = %#x\n", hDDA->hDDC->regs->BoffTest);
+        len += sprintf(buf + len, "Tpace_Test             = %#x\n", hDDA->hDDC->regs->Tpace_Test);
+        len += sprintf(buf + len, "Rx_Pause               = %#x\n", hDDA->hDDC->regs->Rx_Pause);
+        len += sprintf(buf + len, "Tx_Pause               = %#x\n", hDDA->hDDC->regs->Tx_Pause);
+        len += sprintf(buf + len, "Port_VLAN              = %#x\n", hDDA->hDDC->regs->Port_VLAN);
+        len += sprintf(buf + len, "Rx_Flowthresh          = %#x\n", hDDA->hDDC->regs->Rx_Flowthresh);
+        len += sprintf(buf + len, "RxGoodFrames           = %#x\n", hDDA->hDDC->regs->RxGoodFrames);
+        len += sprintf(buf + len, "RxBroadcastFrames      = %#x\n", hDDA->hDDC->regs->RxBroadcastFrames);
+        len += sprintf(buf + len, "RxMulticastFrames      = %#x\n", hDDA->hDDC->regs->RxMulticastFrames);
+        len += sprintf(buf + len, "RxPauseFrames          = %#x\n", hDDA->hDDC->regs->RxPauseFrames);
+        len += sprintf(buf + len, "RxCRCErrors            = %#x\n", hDDA->hDDC->regs->RxCRCErrors);
+        len += sprintf(buf + len, "RxAlignCodeErrors      = %#x\n", hDDA->hDDC->regs->RxAlignCodeErrors);
+        len += sprintf(buf + len, "RxOversizedFrames      = %#x\n", hDDA->hDDC->regs->RxOversizedFrames);
+        len += sprintf(buf + len, "RxJabberFrames         = %#x\n", hDDA->hDDC->regs->RxJabberFrames);
+        len += sprintf(buf + len, "RxUndersizedFrames     = %#x\n", hDDA->hDDC->regs->RxUndersizedFrames);
+        len += sprintf(buf + len, "RxFragments            = %#x\n", hDDA->hDDC->regs->RxFragments);
+        len += sprintf(buf + len, "RxFilteredFrames       = %#x\n", hDDA->hDDC->regs->RxFilteredFrames);
+        len += sprintf(buf + len, "RxOctets               = %#x\n", hDDA->hDDC->regs->RxOctets);
+        len += sprintf(buf + len, "TxGoodFrames           = %#x\n", hDDA->hDDC->regs->TxGoodFrames);
+        len += sprintf(buf + len, "TxBroadcastFrames      = %#x\n", hDDA->hDDC->regs->TxBroadcastFrames);
+        len += sprintf(buf + len, "TxMulticastFrames      = %#x\n", hDDA->hDDC->regs->TxMulticastFrames);
+        len += sprintf(buf + len, "TxPauseFrames          = %#x\n", hDDA->hDDC->regs->TxPauseFrames);
+        len += sprintf(buf + len, "TxDeferredFrames       = %#x\n", hDDA->hDDC->regs->TxDeferredFrames);
+        len += sprintf(buf + len, "TxCollisionFrames      = %#x\n", hDDA->hDDC->regs->TxCollisionFrames);
+        len += sprintf(buf + len, "TxSingleCollFrames     = %#x\n", hDDA->hDDC->regs->TxSingleCollFrames);
+        len += sprintf(buf + len, "TxMultCollFrames       = %#x\n", hDDA->hDDC->regs->TxMultCollFrames);
+        len += sprintf(buf + len, "TxExcessiveCollisions  = %#x\n", hDDA->hDDC->regs->TxExcessiveCollisions);
+        len += sprintf(buf + len, "TxLateCollisions       = %#x\n", hDDA->hDDC->regs->TxLateCollisions);
+        len += sprintf(buf + len, "TxUnderrun             = %#x\n", hDDA->hDDC->regs->TxUnderrun);
+        len += sprintf(buf + len, "TxCarrierSenseErrors   = %#x\n", hDDA->hDDC->regs->TxCarrierSenseErrors);
+        len += sprintf(buf + len, "TxOctets               = %#x\n", hDDA->hDDC->regs->TxOctets);
+        len += sprintf(buf + len, "Reg64octetFrames       = %#x\n", hDDA->hDDC->regs->Reg64octetFrames);
+        len += sprintf(buf + len, "Reg65t127octetFrames   = %#x\n", hDDA->hDDC->regs->Reg65t127octetFrames);
+        len += sprintf(buf + len, "Reg128t255octetFrames  = %#x\n", hDDA->hDDC->regs->Reg128t255octetFrames);
+        len += sprintf(buf + len, "Reg256t511octetFrames  = %#x\n", hDDA->hDDC->regs->Reg256t511octetFrames);
+        len += sprintf(buf + len, "Reg512t1023octetFrames = %#x\n", hDDA->hDDC->regs->Reg512t1023octetFrames);
+        len += sprintf(buf + len, "Reg1024tUPoctetFrames  = %#x\n", hDDA->hDDC->regs->Reg1024tUPoctetFrames);
+        len += sprintf(buf + len, "NetOctets              = %#x\n", hDDA->hDDC->regs->NetOctets);
+        len += sprintf(buf + len, "RxSofOverruns          = %#x\n", hDDA->hDDC->regs->RxSofOverruns);
+        len += sprintf(buf + len, "RxMofOverruns          = %#x\n", hDDA->hDDC->regs->RxMofOverruns);
+        len += sprintf(buf + len, "RxDmaOverruns          = %#x\n", hDDA->hDDC->regs->RxDmaOverruns);
+        len += sprintf(buf + len, "MacAddr_Lo             = %#x\n", hDDA->hDDC->regs->MacAddr_Lo);
+        len += sprintf(buf + len, "MacAddr_Hi             = %#x\n", hDDA->hDDC->regs->MacAddr_Hi);
+        len += sprintf(buf + len, "QueueInfo              = %#x\n", hDDA->hDDC->regs->QueueInfo);
+        len += sprintf(buf + len, "MacIndex               = %#x\n", hDDA->hDDC->regs->MacIndex);
 
         p_dev = hDDA->nextDevice;
     }
@@ -1511,15 +1552,13 @@ cpmac_p_read_stats(char *buf, char **start, off_t offset, int count,
     CpmacHwStatistics *p_deviceMib;
 
     /* Reverse the the device link list to list eth0,eth1...in correct order */
-    for ( i = 0; i < cpmac_devices_installed; i++ )
-    {
+    for (i = 0; i < cpmac_devices_installed; i++) {
         cpmac_dev_list[cpmac_devices_installed - (i + 1)] = p_dev;
         hDDA = NETDEV_PRIV(p_dev);
         p_dev = hDDA->nextDevice;
     }
 
-    for ( i = 0; i < cpmac_devices_installed; i++ )
-    {
+    for (i = 0; i < cpmac_devices_installed; i++) {
         p_dev = cpmac_dev_list[i];
 
         if (!p_dev)
@@ -1590,7 +1629,7 @@ cpmac_p_read_stats(char *buf, char **start, off_t offset, int count,
             len += sprintf(buf + len, "   Rx Overruns                :%u\n", p_deviceMib->ifRxDMAOverruns);
         if (len <= limit)
             len += sprintf(buf + len, "   Rx Unknown Protocols       :%u\n", hDDA->unknownProtPkts);
-
+        
     }
     return len;
 
@@ -1607,8 +1646,7 @@ cpmac_p_write_stats(struct file *fp, const char *buf, unsigned long count,
     char local_buf[31];
     int ret_val = 0;
 
-    if ( count > 30 )
-    {
+    if (count > 30) {
         printk("Error : Buffer Overflow\n");
         printk("Use \"echo 0 > cpmac_stat\" to reset the statistics\n");
         return -EFAULT;
@@ -1618,8 +1656,7 @@ cpmac_p_write_stats(struct file *fp, const char *buf, unsigned long count,
     local_buf[count - 1] = '\0';        /* Ignoring last \n char */
     ret_val = count;
 
-    if ( strcmp("0", local_buf) == 0 )
-    {
+    if (strcmp("0", local_buf) == 0) {
         struct net_device *p_dev = last_cpmac_device;
         int i;
         struct net_device *cpmac_dev_list[cpmac_devices_installed];
@@ -1629,26 +1666,21 @@ cpmac_p_write_stats(struct file *fp, const char *buf, unsigned long count,
         printk("Resetting statistics for CPMAC interface.\n");
 
         /* Reverse the the device link list to list eth0,eth1...in correct order */
-        for ( i = 0; i < cpmac_devices_installed; i++ )
-        {
+        for (i = 0; i < cpmac_devices_installed; i++) {
             cpmac_dev_list[cpmac_devices_installed - (i + 1)] = p_dev;
             hDDA = NETDEV_PRIV(p_dev);
             p_dev = hDDA->nextDevice;
         }
 
-        for ( i = 0; i < cpmac_devices_installed; i++ )
-        {
+        for (i = 0; i < cpmac_devices_installed; i++) {
             p_dev = cpmac_dev_list[i];
-            if ( !p_dev )
-            {
+            if (!p_dev) {
                 ret_val = -EFAULT;
                 break;
             }
             cpmac_p_reset_statistics(p_dev);
         }
-    }
-    else
-    {
+    }else{
         printk("Error: Unknown operation on cpmac statistics\n");
         printk("Use \"echo 0 > cpmac_stats\" to reset the statistics\n");
         return -EFAULT;
@@ -1690,8 +1722,7 @@ static int cpmac_p_reset_statistics(struct net_device *p_dev)
 
     /* Clear statistics */
     if (hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_CLR_STATISTICS, NULL,
-                                                       NULL) != CPMAC_SUCCESS )
-    {
+                   NULL) != CPMAC_SUCCESS) {
         errPrint("cpmac_p_reset_statistics: Error clearing statistics in DDC for %s\n", p_dev->name);
         return (-1);
     }
@@ -1724,14 +1755,12 @@ cpmac_p_update_statistics(struct net_device *p_dev, char *buf, int limit,
     int dev_mib_elem_count = 0;
 
     /* do not access the hardware if it is in the reset state. */
-    if ( !test_bit(0, &hDDA->setToClose) )
-    {
+    if (!test_bit(0, &hDDA->setToClose)) {
 
         /* Get hardware statistics from DDC */
         if (hDDA->ddcIf->ddcNetIf.ddcFuncTable.
             ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_GET_STATISTICS,
-                        (Ptr)p_local_mib, NULL) != CPMAC_SUCCESS )
-        {
+                       (Ptr) p_local_mib, NULL) != CPMAC_SUCCESS) {
             errPrint("Error getting statistics from DDC for %s\n",
                      p_dev->name);
             return (-1);
@@ -1743,8 +1772,7 @@ cpmac_p_update_statistics(struct net_device *p_dev, char *buf, int limit,
          * device and stats that might have taken place during the life time of
          * the driver.
          */
-        while (dev_mib_elem_count--)
-        {
+        while (dev_mib_elem_count--) {
             *((unsigned long *) p_deviceMib + dev_mib_elem_count) =
                 *((unsigned long *) p_local_mib + dev_mib_elem_count);
         }
@@ -1773,8 +1801,7 @@ cpmac_p_update_statistics(struct net_device *p_dev, char *buf, int limit,
 
     /* if not in promiscous, then non addr matching frames are discarded */
     /* CPMAC 2.0 Manual Section 2.8.1.14 */
-    if ( hDDA->initCfg.rxCfg.promiscousEnable == FALSE )
-    {
+    if (hDDA->initCfg.rxCfg.promiscousEnable == FALSE) {
         ifInDiscards += p_deviceMib->ifInFilteredFrames;
     }
 
@@ -1789,8 +1816,7 @@ cpmac_p_update_statistics(struct net_device *p_dev, char *buf, int limit,
     hDDA->netDevStats.rx_errors = ifInErrors;
     hDDA->netDevStats.collisions = p_deviceMib->ifCollisionFrames;
 
-    if ( buf == NULL || limit == 0 )
-    {
+    if (buf == NULL || limit == 0) {
         return (0);
     }
 
@@ -1808,11 +1834,11 @@ cpmac_p_update_statistics(struct net_device *p_dev, char *buf, int limit,
     if (len <= limit)
         len += sprintf(buf + len, "%-35s: %lu\n", "ifInDiscards", ifInDiscards);
     if (len <= limit)
-        len += sprintf(buf + len, "%-35s: %lu\n", "ifInErrors", ifInErrors);
+        len += sprintf(buf + len, "%-35s: %lu\n", "ifInErrors", ifInErrors); 
     if (len <= limit)
         len += sprintf(buf + len, "%-35s: %lu\n", "ifOutDiscards", ifOutDiscards);
     if (len <= limit)
-        len += sprintf(buf + len, "%-35s: %lu\n", "ifOutErrors", ifOutErrors);
+        len += sprintf(buf + len, "%-35s: %lu\n", "ifOutErrors", ifOutErrors); 
     if (len <= limit)
         len += sprintf(buf + len, "%-35s: %u\n", "ifInGoodFrames", p_deviceMib->ifInGoodFrames);
     if (len <= limit)
@@ -1922,13 +1948,11 @@ static void cpmac_p_tick_timer_expiry(CpmacNetDevice * hDDA)
 
 
     /* do not recharge the timer if we are closing down and know that DDCOpen will be called again */
-    if ( test_bit(0, &hDDA->setToClose) && !g_init_enable_flag )
-    {
+    if (test_bit(0, &hDDA->setToClose) && !g_init_enable_flag) {
         return;
     }
 
-    if ( hDDA->timerActive == TRUE )
-    {
+    if (hDDA->timerActive == TRUE) {
         hDDA->ddcIf->ddctick(hDDA->hDDC, NULL);
 
         /* Restart the timer */
@@ -1947,13 +1971,11 @@ static void cpmac_p_mib_timer_expiry(CpmacNetDevice * hDDA)
     struct timer_list *p_timer = &hDDA->mibTimer;
 
     /* do not recharge the timer if we are closing down and know that DDCOpen will be called again */
-    if ( test_bit(0, &hDDA->setToClose) && !g_init_enable_flag )
-    {
+    if (test_bit(0, &hDDA->setToClose) && !g_init_enable_flag) {
         return;
     }
 
-    if ( hDDA->mibTimerActive == TRUE )
-    {
+    if (hDDA->mibTimerActive == TRUE) {
         hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_IF_PARAMS_UPDT, NULL, NULL);
 
         /* Restart the timer */
@@ -1971,23 +1993,23 @@ static void cpmac_p_txpoll (unsigned long data)
     int len;
 #if defined CPMAC_POLL_MODE && defined CPGMAC_USE_ACC_LIST
     RxTxParams txParams;
-#endif
+#endif    
 
 #ifdef CONFIG_PSP_TRACE
     psp_trace(ETH_DRV_TMR_ENTER);
 #endif
 
-    if (hDDA->setToClose)
+    if (hDDA->setToClose) 
         goto txpoll_exit;
-
+    
     /* printk ("x polling routine called...\n"); */
     /* Process packets - Call the DDC packet processing function */
 
-/*
+/*    
     cpmac_p_update_statistics(hDDA->owner, p_buf, 4096, &len);
     p_buf[len] = 0;
     printk(p_buf);
-*/
+*/    
 
 #if defined CPMAC_POLL_MODE && defined CPGMAC_USE_ACC_LIST
     txParams.txPkts = hDDA->txChInfo.serviceMax;
@@ -1996,7 +2018,7 @@ static void cpmac_p_txpoll (unsigned long data)
 #else
     hDDA->ddcIf->txPktProcess(hDDA->hDDC, &pkts_pending, NULL);
     hDDA->ddcIf->txPktProcessEnd(hDDA->hDDC, NULL);
-#endif
+#endif    
     hDDA->cpmac_txpoll_timer.expires    = jiffies + HZ*10;
     add_timer (&hDDA->cpmac_txpoll_timer);
 
@@ -2013,15 +2035,15 @@ static void cpmac_p_rxpoll (unsigned long data)
     int pkts_pending = 0;
 #if defined CPMAC_POLL_MODE && defined CPGMAC_USE_ACC_LIST
     RxTxParams rxParams;
-#endif
+#endif    
 
 #ifdef CONFIG_PSP_TRACE
     psp_trace(ETH_DRV_TMR_ENTER);
 #endif
-
-    if (hDDA->setToClose)
+    
+    if (hDDA->setToClose) 
         goto rxpoll_exit;
-
+    
     /* Process packets - Call the DDC packet processing function */
 #if defined CPMAC_POLL_MODE && defined CPGMAC_USE_ACC_LIST
     rxParams.rxPkts = hDDA->rxChInfo.serviceMax;
@@ -2030,10 +2052,10 @@ static void cpmac_p_rxpoll (unsigned long data)
 #else
     hDDA->ddcIf->rxPktProcess (hDDA->hDDC, &pkts_pending, NULL);
     hDDA->ddcIf->pktProcessEnd (hDDA->hDDC, NULL);
-#endif
+#endif    
 
     hDDA->cpmac_rxpoll_timer.expires    = jiffies + HZ;
-    add_timer (&hDDA->cpmac_rxpoll_timer);
+    add_timer (&hDDA->cpmac_rxpoll_timer); 
 
 rxpoll_exit:
 #ifdef CONFIG_PSP_TRACE
@@ -2051,16 +2073,13 @@ static int cpmac_p_dev_enable(CpmacNetDevice * hDDA)
 {
     PAL_Result retCode;
     struct net_device *p_dev = hDDA->owner;
-
+	
 #ifdef CONFIG_ARM_AVALANCHE_PPD
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-    if ( -1 != p_dev->pid_handle )
-    {
     ti_ppm_set_pid_flags (p_dev->pid_handle, 0);
-    }
 #else
     ti_ppd_set_pid_flags (&pid_eth[0], 0);
-#endif
+#endif	
 #endif
 
 #ifdef CPMAC_POLL_MODE
@@ -2081,10 +2100,8 @@ static int cpmac_p_dev_enable(CpmacNetDevice * hDDA)
     /* Create a TX channel */
     retCode =
         hDDA->ddcIf->ddcNetIf.ddcNetChOpen((DDC_Handle *) hDDA->hDDC,
-                                           (DDC_NetChInfo *) & hDDA->
-                                           txChInfo, NULL);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+                                           (DDC_NetChInfo *) & hDDA->txChInfo, NULL);
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("%s error: Error %08X from CPMAC DDC TX Channel Open(())\n", p_dev->name, retCode);
         return (-1);
     }
@@ -2095,59 +2112,54 @@ static int cpmac_p_dev_enable(CpmacNetDevice * hDDA)
     hDDA->infraTxChInfo.cppi4TxChInfo.chNum = CPGMAC_TX_INFRA_CHNUM;
     hDDA->infraTxChInfo.cppi4TxChInfo.dmaNum = CPMAC_INFRA_CH_DMA_BLOCK_NUM;
     hDDA->infraTxChInfo.cppi4TxChInfo.tdQueue.qMgr = DMA0_CPPI4x_FTD_QMGR;
-    hDDA->infraTxChInfo.cppi4TxChInfo.tdQueue.qNum = DMA0_CPPI4x_FTD_QNUM;
+    hDDA->infraTxChInfo.cppi4TxChInfo.tdQueue.qNum = DMA0_CPPI4x_FTD_QNUM;	
     hDDA->infraTxChInfo.cppi4TxChInfo.defDescType = CPPI41_DESC_TYPE_EMBEDDED;
     hDDA->infraTxChInfo.chDir = DDC_NET_CH_DIR_TX;
     hDDA->infraTxChInfo.dmaMode = CPPI41_DMA_MODE_INFRA;
     retCode =
         hDDA->ddcIf->ddcNetIf.ddcNetChOpen((DDC_Handle *) hDDA->hDDC,
                                            (DDC_NetChInfo *) & hDDA->
-                                           infraTxChInfo, NULL);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+                                           infraTxChInfo, NULL);                    
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("%s error: Error %08X from CPMAC DDC TX Inframode Channel Open(())\n", p_dev->name, retCode);
         return (-1);
     }
-    retCode =
+    retCode = 
     hDDA->ddcIf->ddcNetIf.ddcNetChOpen((DDC_Handle *) hDDA->hDDC,
                                            (DDC_NetChInfo *) & hDDA->
-                                           rxChInfo,
-                                           (Ptr) & hDDA->macAddr[0]);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+                                           rxChInfo, 
+                                           (Ptr) & hDDA->macAddr[0]);                    
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("%s error: Error %08X from CPMAC DDC RX Inframode Channel Open(())\n", p_dev->name, retCode);
         return (-1);
     }
-#else
+#else	
     /* Else open normal Rx endpoint channel */
     retCode = hDDA->ddcIf->ddcNetIf.ddcNetChOpen((DDC_Handle *) hDDA->hDDC,
                                            (DDC_NetChInfo *) & hDDA->
                                            rxChInfo,
                                            (Ptr) & hDDA->macAddr[0]);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("%s error: Error %08X from CPMAC DDC RX Channel Open()\n", p_dev->name, retCode);
         return (-1);
     }
 #endif
-#ifdef CONFIG_ARM_AVALANCHE_PPD
-        /* Open Rx endpoint channel in embedded mode if Packet processor
+#ifdef CONFIG_ARM_AVALANCHE_PPD	
+        /* Open Rx endpoint channel in embedded mode if Packet processor 
          * is defined
          */
-    hDDA->epRxChInfo.cppi4RxChInfo.chNum = CDMA_CH_EMAC0;
+    hDDA->epRxChInfo.cppi4RxChInfo.chNum = CDMA_CH_EMAC0; 
     hDDA->epRxChInfo.cppi4RxChInfo.dmaNum = PP_DMA_BLOCK_NUM;
     hDDA->epRxChInfo.cppi4RxChInfo.defDescType = CPPI41_DESC_TYPE_EMBEDDED;          /* Embedded */
     hDDA->epRxChInfo.cppi4RxChInfo.sopOffset = 0;
-    hDDA->epRxChInfo.cppi4RxChInfo.rxCompQueue.qMgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
-    hDDA->epRxChInfo.cppi4RxChInfo.rxCompQueue.qNum = PAL_CPPI41_SR_PPDSP_LOW_Q_NUM;
+    hDDA->epRxChInfo.cppi4RxChInfo.rxCompQueue.qMgr = PPFW_CPPI4x_RX_INGRESS_QMGR;
+    hDDA->epRxChInfo.cppi4RxChInfo.rxCompQueue.qNum = PPFW_CPPI4x_RX_INGRESS_QNUM( PAL_CPPI4x_PRTY_LOW );
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fdQueue.qMgr = CPMAC_CPPI4x_FD_QMGR;
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fdQueue.qNum = CPMAC_CPPI4x_FD_QNUM(0);
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.numBufSlot = (EMSLOTCNT-1);
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.sopSlotNum = 1;
-
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fBufPool[0].bMgr = BUF_POOL_MGR0;
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fBufPool[0].bPool = CPMAC_CPPI4x_POOL_NUM(0);
-
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fBufPool[1].bMgr = BUF_POOL_MGR0;
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fBufPool[1].bPool = CPMAC_CPPI4x_POOL_NUM(0);
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fBufPool[2].bMgr = BUF_POOL_MGR0;
@@ -2155,24 +2167,21 @@ static int cpmac_p_dev_enable(CpmacNetDevice * hDDA)
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fBufPool[3].bMgr = BUF_POOL_MGR0;
     hDDA->epRxChInfo.cppi4RxChInfo.u.embeddedPktCfg.fBufPool[3].bPool = CPMAC_CPPI4x_POOL_NUM(0);
     hDDA->epRxChInfo.numBD = CPMAC_RX_EMBEDDED_BD_NUM;
-    hDDA->epRxChInfo.descAlignment = 64;
+    hDDA->epRxChInfo.descAlignment = PPFW_CPPI4x_BD_SIZE;
     hDDA->epRxChInfo.chDir = DDC_NET_CH_DIR_RX;
     hDDA->epRxChInfo.dmaMode = CPPI41_DMA_MODE_ENDPOINT;
     retCode =
         hDDA->ddcIf->ddcNetIf.ddcNetChOpen((DDC_Handle *) hDDA->hDDC,
                                            (DDC_NetChInfo *) & hDDA->
-                                           epRxChInfo, NULL);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+                                           epRxChInfo, NULL);                    
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("%s error: Error %08X from CPMAC DDC RX Channel Open(())\n", p_dev->name, retCode);
         return (-1);
     }
-#endif
-
+#endif	
     /* Open DDC instance */
     retCode = hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcOpen(hDDA->hDDC, NULL);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("%s error: Error %08X from CPMAC DDC Open()\n", p_dev->name, retCode);
         return (-1);
     }
@@ -2182,7 +2191,7 @@ static int cpmac_p_dev_enable(CpmacNetDevice * hDDA)
     tasklet_init(&hDDA->tx_tasklet, cpmac_handle_tx_tasklet,
                  (unsigned long) hDDA);
 #endif
-#ifdef RX_TASKLET_MODE
+#ifdef RX_TASKLET_MODE 
     tasklet_init (&hDDA->rx_tasklet, cpmac_handle_rx_tasklet, (unsigned long) hDDA);
 #endif
 
@@ -2197,13 +2206,10 @@ static int cpmac_p_dev_disable(CpmacNetDevice * hDDA)
 
     /* inform the upper layers. */
     netif_stop_queue(hDDA->owner);
-
+	
 #ifdef CONFIG_ARM_AVALANCHE_PPD
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-    if ( -1 != p_dev->pid_handle )
-    {
     ti_ppm_set_pid_flags (p_dev->pid_handle, TI_PP_PID_DISCARD_ALL_RX);
-    }
 #else
     ti_ppd_set_pid_flags (&pid_eth[0], TI_PP_PID_DISCARD_ALL_RX);
 #endif
@@ -2216,33 +2222,28 @@ static int cpmac_p_dev_disable(CpmacNetDevice * hDDA)
 
     /* Closing the DDC instance will close all channels also */
     retCode = hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcClose(hDDA->hDDC, NULL);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("%s error: Error %08X from CPMAC DDC Close()\n", p_dev->name, retCode);
         return (-1);
-    }
-    else
-    {
+    } else {
 
 #ifdef TX_TASKLET_MODE
         tasklet_kill(&hDDA->tx_tasklet);
 #endif
-#ifdef RX_TASKLET_MODE
+#ifdef RX_TASKLET_MODE  
         tasklet_kill (&hDDA->rx_tasklet);
 #endif
-
+        
         /* DDC should turn off the timer, but just in case */
-        if ( hDDA->timerActive != FALSE )
-        {
+        if (hDDA->timerActive != FALSE) {
             del_timer_sync(&hDDA->periodicTimer);
             hDDA->timerActive = FALSE;
         }
 
         dbgPrint("Device %s Closed.\n", p_dev->name);
         hDDA->deviceStats.start_tick = jiffies;
-        hDDA->linkSpeed = 100 * 1000 * 1000;
+        hDDA->linkSpeed = 100000000;
         hDDA->linkMode = 1;
-
         netif_carrier_off(p_dev);
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
         led_manager_led_action(hDDA->ledHandle, CPMAC_SPEED_100);
@@ -2275,20 +2276,16 @@ static void cpmac_dev_mcast_set(struct net_device *p_dev)
 {
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);
 
-    if ( p_dev->flags & IFF_PROMISC )
-    {
+    if (p_dev->flags & IFF_PROMISC) {
         /* Enable promiscous mode */
         hDDA->initCfg.rxCfg.promiscousEnable = TRUE;
         hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC,
                                                       CPMAC_DDC_IOCTL_SET_RXCFG,
                                                       (Ptr) & hDDA->
                                                       initCfg.rxCfg, NULL);
-    }
-    else if ( (p_dev->flags & IFF_ALLMULTI)
-               || (p_dev->mc.count >
-                   CPMAC_DDA_DEFAULT_MAX_MULTICAST_ADDRESSES) 
-             )
-    {
+    } else if ((p_dev->flags & IFF_ALLMULTI)
+               || (p_dev->mc_count >
+                   CPMAC_DDA_DEFAULT_MAX_MULTICAST_ADDRESSES)) {
         /* Enable multicast - disable promiscous */
         hDDA->initCfg.rxCfg.promiscousEnable = FALSE;
         hDDA->initCfg.rxCfg.multicastEnable = TRUE;
@@ -2303,9 +2300,7 @@ static void cpmac_dev_mcast_set(struct net_device *p_dev)
                                                       (Ptr)
                                                       CPMAC_ALL_MULTI_SET,
                                                       NULL);
-    }
-    else if ( p_dev->mc.count == 0 )
-    {
+    } else if (p_dev->mc_count == 0) {
         /* Only unicast mode to be set - clear promiscous and clear multicast modes */
         hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC,
                                                       CPMAC_DDC_IOCTL_ALL_MULTI,
@@ -2319,10 +2314,8 @@ static void cpmac_dev_mcast_set(struct net_device *p_dev)
                                                       CPMAC_DDC_IOCTL_SET_RXCFG,
                                                       (Ptr) & hDDA->
                                                       initCfg.rxCfg, NULL);
-    }
-    else if ( p_dev->mc.count )
-    {
-        struct netdev_hw_addr  *mc_ptr;
+    } else if (p_dev->mc_count) {
+        struct dev_mc_list *mc_ptr;
 
         /* Clear multicast list first */
         hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC,
@@ -2340,17 +2333,16 @@ static void cpmac_dev_mcast_set(struct net_device *p_dev)
                                                       initCfg.rxCfg, NULL);
 
         /* Program multicast address list into CPMAC hardware using DDC */
-	 
-        netdev_for_each_mc_addr(mc_ptr, (p_dev))
-        {
+        for (mc_ptr = p_dev->mc_list; mc_ptr; mc_ptr = mc_ptr->next) {
             /* Add ethernet address to hardware list via DDC ioctl */
-            hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC,CPMAC_DDC_IOCTL_MULTICAST_ADDR,
-                                                          (Ptr)CPMAC_MULTICAST_ADD,
-                                                          (Ptr)mc_ptr->addr);
+            hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC,
+                                                          CPMAC_DDC_IOCTL_MULTICAST_ADDR,
+                                                          (Ptr)
+                                                          CPMAC_MULTICAST_ADD,
+                                                          (Ptr) mc_ptr->
+                                                          dmi_addr);
         }
-    }
-    else
-    {
+    } else {
         dbgPrint("%s:No Multicast address to set.\n", p_dev->name);
     }
 }
@@ -2363,18 +2355,17 @@ static int cpmac_dev_set_mac_addr(struct net_device *p_dev, void *addr)
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);
 
     AddressParams.channel = CPMAC_DDA_DEFAULT_RX_CHANNEL;
-    AddressParams.macAddress = sa->sa_data;
+    AddressParams.macAddress = sa->sa_data; 
 
     {
         CpmacDDCStatus status;
         /* Use DDC Status IOCTL to see is DDC is open or not :) */
         retCode  = hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_GET_STATUS,
                                                             &status, NULL);
-        if ( retCode == CPMAC_ERR_DEV_NOT_OPEN )
-        {
-            /* just remember the change and exit. When the DDC opens next time, the
+        if (retCode == CPMAC_ERR_DEV_NOT_OPEN) {
+            /* just remember the change and exit. When the DDC opens next time, the 
              * values are updated to the hardware. */
-            goto  cpmac_set_mac_success;
+            goto  cpmac_set_mac_success;               
         }
     }
 
@@ -2384,9 +2375,8 @@ static int cpmac_dev_set_mac_addr(struct net_device *p_dev, void *addr)
                                                             (CpmacAddressParams *) & AddressParams,
                                                             NULL);
 
-    if ( retCode != CPMAC_SUCCESS )
-    {
-        errPrint("%s error: Error %08X from CPMAC DDC TX Channel Open()\n", p_dev->name, retCode);
+    if (retCode != CPMAC_SUCCESS) {
+        errPrint("%s error: Error %08X from CPMAC DDC IOCTL SET MAC ADDRESS()\n", p_dev->name, retCode);
         goto cpmac_set_mac_err;
     }
     retCode =
@@ -2396,13 +2386,12 @@ static int cpmac_dev_set_mac_addr(struct net_device *p_dev, void *addr)
                                                        *) & AddressParams,
                                                       NULL);
 
-    if ( retCode != CPMAC_SUCCESS )
-    {
-        errPrint("%s error: Error %08X from CPMAC DDC TX Channel Open()\n", p_dev->name, retCode);
+    if (retCode != CPMAC_SUCCESS) {
+        errPrint("%s error: Error %08X from CPMAC DDC IOCTL SET SRC MAC ADDRESS()\n", p_dev->name, retCode);
         goto cpmac_set_mac_err;
     }
 
-cpmac_set_mac_success:
+cpmac_set_mac_success:    
 
     memcpy(hDDA->macAddr, sa->sa_data, p_dev->addr_len);
     memcpy(p_dev->dev_addr, sa->sa_data, p_dev->addr_len);
@@ -2426,70 +2415,65 @@ static void cpmac_tx_timeout(struct net_device *p_dev)
         hDDA->ddcIf->ddcNetIf.ddcNetChOpen((DDC_Handle *) hDDA->hDDC,
                                            (DDC_NetChInfo *) & hDDA->
                                            txChInfo, NULL);
-    if ( retCode != CPMAC_SUCCESS )
-    {
-        errPrint("%s error: Error %08X from CPMAC DDC TX Channel Open()\n", p_dev->name, retCode);
+    if (retCode != CPMAC_SUCCESS) {
+        errPrint("%s error: Error %08X from CPMAC DDC TX Channel Open() after tx_timeout\n", p_dev->name, retCode);
     }
 
 }
 
 #ifndef MODULE
 
-
-
-
-
 static int __init cpmac_set_macstring(char *str)
 {
-    cpmac_mac_string[str[0] - '0'] = &str[2];
+    /*--- cpmac_mac_string[str[0] - '0'] = &str[2]; ---*/            
     return 1;
 }
 
 static char* cpmac_get_macstring(int instance)
-{
-    return cpmac_mac_string[instance];
+{        
+    return cpmac_mac_string[instance] = prom_getenv("maca");
 }
 
 __setup("ethaddr", cpmac_set_macstring);
 
 #endif
 
+#ifdef CONFIG_INET_LRO 
 static int get_skb_hdr(struct sk_buff *skb, void **iphdr,
-               void **tcph, u64 *hdr_flags, void *data)
+		       void **tcph, u64 *hdr_flags, void *data)
 {
-/* Check that this is an ethernet packet */
+	struct iphdr *iph;
+
+    /* Check that this is an ethernet packet */
     if(skb->protocol != ntohs(ETH_P_IP) )
     {
         return -1;
     }
 
-    if( !(struct iphdr*)skb_network_header(skb) )
-    {
-        if( !skb_mac_header_was_set(skb))
-        {
-            return -1;
-        }
-        /* In case the pointers are not initialized */
-        skb_set_network_header(skb,ETH_HLEN);
-        skb_set_transport_header(skb,((struct iphdr*)skb_network_header(skb))->ihl*4);
-    }
+	if (!skb_mac_header_was_set(skb))
+	{
+		return -1;
+	}
+	skb_set_network_header(skb, ETH_HLEN);
+	iph = (struct iphdr *)skb_network_header(skb);
+	skb_set_transport_header(skb, skb_network_offset(skb)+(iph->ihl<<2));
 
     /* Continue only if its TCP */
-    if( ((struct iphdr*)skb_network_header(skb))->protocol != IPPROTO_TCP )
+    if(iph->protocol != IPPROTO_TCP)
     {
         return -1;
     }
 
-    if(((struct iphdr*)skb_network_header(skb))->version == 4)
+    if(iph->version == 4)
         *hdr_flags = LRO_IPV4;
 
     *tcph = (void *)skb_transport_header(skb);
-    *iphdr = (struct iphdr*)skb_network_header(skb);
+    *iphdr = (void *)skb_network_header(skb);
     *hdr_flags |= LRO_TCP;
 
-    return 0;
+	return 0;
 }
-
+#endif
 
 /***************************************************************
  *  cpmac_dev_init
@@ -2515,17 +2499,16 @@ static int cpmac_dev_init(struct net_device *p_dev)
     int instanceNum = hDDA->instanceNum;
     extern int eth_reset_gpio_num;
 
-    sprintf(default_mac_string, "08.00.28.32.06.0%d", instanceNum + 2);
+    snprintf(default_mac_string, 20, "08.00.28.32.06.0%d", instanceNum + 2); 
 
 #ifndef MODULE
     mac_string = cpmac_get_macstring(instanceNum);
 #endif
 
     /* Obtain mac address and set in device structure */
-    if ( !mac_string )
-    {
+    if (!mac_string) {
         mac_string = default_mac_string;
-#ifndef MODULE
+#ifndef MODULE        
         printk("Cpmac: Error getting mac from Boot enviroment for %s\n", p_dev->name);
         printk("Cpmac: Using default mac address: %s\n", mac_string);
         printk("Pass kernel parameter ethaddr%d=xx.xx.xx.xx.xx.xx\n", instanceNum);
@@ -2541,16 +2524,14 @@ static int cpmac_dev_init(struct net_device *p_dev)
     /* Clear device address */
     memset( p_dev->dev_addr, 0, MAX_ADDR_LEN );
 
-    for ( cnt = 0; cnt < ETH_ALEN; cnt++ )
-    {
+    for (cnt = 0; cnt < ETH_ALEN; cnt++) {
         p_dev->dev_addr[cnt] = hDDA->macAddr[cnt];      /* This sets the hardware address */
     }
-
+	
     hDDA->setToClose = 1;
 
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
-    if ( (hDDA->ledHandle = led_manager_register_module("cpmac", instanceNum)) == NULL )
-    {
+    if ((hDDA->ledHandle = led_manager_register_module("cpmac", instanceNum)) == NULL) {
         errPrint("Cpmac: Could not allocate handle for CPMAC[%d] LED.\n", instanceNum);
         goto cpmac_dev_init_exit;
     }
@@ -2559,8 +2540,7 @@ static int cpmac_dev_init(struct net_device *p_dev)
 
     /* Get configuration information for this instance */
     /* When Config service is available, use it */
-    if ( cpmac_net_get_config(hDDA) != 0 )
-    {
+    if (cpmac_net_get_config(hDDA) != 0) {
         errPrint("Cpmac: Could not fetch configuration information for instance %d\n", instanceNum);
         goto cpmac_dev_init_exit;
     }
@@ -2572,8 +2552,7 @@ static int cpmac_dev_init(struct net_device *p_dev)
                                       (DDC_Handle **) & hDDA->hDDC,     /* Address of pointer to DDC Handle */
                                       &hDDA->ddcIf,     /* Address of pointer to DDC function table */
                                       NULL);    /* Param not used */
-    if ( retCode != CPMAC_SUCCESS )
-    {
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("Cpmac: cpmac_dev_init:%d: Error %08X from DDC_cpmacCreateInstance()\n", instanceNum, retCode);
         goto cpmac_dev_init_exit;
     }
@@ -2584,8 +2563,7 @@ static int cpmac_dev_init(struct net_device *p_dev)
     retCode =
         hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcInit(hDDA->hDDC,
                                                    &hDDA->initCfg);
-    if ( retCode != CPMAC_SUCCESS )
-    {
+    if (retCode != CPMAC_SUCCESS) {
         errPrint("Cpmac: cpmac_dev_init:%d: Error %08X from DDC Init()\n",
                  instanceNum, retCode);
         goto cpmac_dev_init_exit;
@@ -2594,7 +2572,7 @@ static int cpmac_dev_init(struct net_device *p_dev)
     ddcInitStatus = 2;          /* Instance initialized */
 
     /* Set as per RFC 2665 */
-    hDDA->linkSpeed = 100 * 1000 * 1000;
+    hDDA->linkSpeed = 100000000;
     hDDA->linkMode = 1;
 
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
@@ -2624,11 +2602,19 @@ static int cpmac_dev_init(struct net_device *p_dev)
 
     /* Populate the device structure */
     p_dev->addr_len = 6;
+    p_dev->open = cpmac_dev_open;       /*  i.e. Start Device  */
+    p_dev->do_ioctl = cpmac_ioctl;
+    p_dev->hard_start_xmit = cpmac_dev_tx;
+    p_dev->stop = cpmac_dev_close;
+    p_dev->get_stats = cpmac_dev_get_net_stats;
+    p_dev->set_multicast_list = cpmac_dev_mcast_set;
+    p_dev->tx_timeout = cpmac_tx_timeout;
+    p_dev->set_mac_address = cpmac_dev_set_mac_addr;
 
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,0)
-    netif_napi_add(p_dev, &hDDA->napi, cpmac_poll, hDDA->napiRxTx.rxMaxService);
-#endif
+#ifndef NEW_NAPI
+    p_dev->poll = cpmac_poll;
+    p_dev->weight = hDDA->napiRxTx.rxMaxService;
+#endif /*--- #ifndef NEW_NAPI ---*/
 
     /* Reset the broadcast and multicast flags and enable them based upon configuration of driver */
     p_dev->flags &= ~(IFF_PROMISC | IFF_BROADCAST | IFF_MULTICAST);
@@ -2651,16 +2637,41 @@ static int cpmac_dev_init(struct net_device *p_dev)
                        p_dev->name);
 
     /* If following flag ON then Open DDC */
-    if ( g_init_enable_flag )
-    {
-        if ( cpmac_p_dev_enable(hDDA) )
-        {
+    if (g_init_enable_flag) {
+        if (cpmac_p_dev_enable(hDDA)) {
             errPrint("%s error: cpmac_dev_init: device could not OPEN DDC\n", p_dev->name);
             goto cpmac_dev_init_exit;
         }
 
     }
+#ifdef CONFIG_ARM_EXTERNAL_SWITCH
+    {
+        /* Note: Initialization of the switch requires MDIO to be initialized. 
+         * MDIO is initialized with in the cpmac_p_dev_enable( ), but cpmac_p_dev_enable()
+         * is being called ahead of normal and standard sequence at the behest of NSP. 
+         * In cases where g_init_enable_flag is false, the following initialization shall
+         * fail. So, we are warning developers.....
+         */
+#if !defined(CONFIG_ARM_CPMAC_INIT_BUF_MALLOC)
+#error "The switch initialization routine is misplaced. Please revisit code..."
+#endif
 
+        PHY_DEVICE *phy_info =
+            (PHY_DEVICE *) DDC_cpmacGetPhyDev(hDDA->hDDC);
+
+        switch_init(phy_info);
+
+        /* create proc entries for the matvell ports */
+        switch_create_proc_entry();
+
+#ifdef CONFIG_ARM_AVALANCHE_MARVELL_6063
+        /* NSP need the ability to add the port Id to the packet itself */
+        switch_trailerSet(TRUE);
+#endif
+    }
+#endif
+
+#ifdef CONFIG_INET_LRO 
     /* LRO Setup */
     hDDA->lro_mgr.dev = p_dev;
     memset(&hDDA->lro_mgr.stats, 0, sizeof(hDDA->lro_mgr.stats));
@@ -2676,13 +2687,13 @@ static int cpmac_dev_init(struct net_device *p_dev)
 
     /* Disable LRO by default */
     p_dev->features &= ~NETIF_F_LRO;
+#endif
 
     return (0);
 
   cpmac_dev_init_exit:
     /* All resources allocated are freed - call the un-init sequence on DDC */
-    switch (ddcInitStatus)
-    {
+    switch (ddcInitStatus) {
     case 2:                    /* Deinit DDC */
         retCode = hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcDeinit(hDDA->hDDC, NULL);
         if (retCode != CPMAC_SUCCESS)
@@ -2707,84 +2718,50 @@ static int cpmac_dev_init(struct net_device *p_dev)
 
 /* Open the Adapter */
 
-int cpmac_dev_open(struct net_device *p_dev)
-{
+extern void hw_setup(void);
+
+static int cpmac_dev_open(struct net_device *p_dev) {
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);
 
-#ifdef CONFIG_ARM_AVALANCHE_PPD
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /*
-     * Prepare interface for QoS settings - MUST be done before create PID is called!
-     *
-     */
-        p_dev->qos_setup_hook                = cpgmac_setup_qos;
-        p_dev->qos_shutdown_hook             = cpgmac_shutdown_qos;
-        p_dev->qos_select_hook               = cpgmac_select_qos;
-
-        p_dev->pid_handle   = cpgmac_add_pid (0, p_dev);
-        p_dev->vpid_block.type               = TI_PP_ETHERNET;
-        p_dev->vpid_block.parent_pid_handle  = p_dev->pid_handle;
-        p_dev->vpid_block.egress_mtu         = 0;
-        p_dev->vpid_block.priv_tx_data_len   = 0;
-#endif
-#endif
+    if(cpmac_close_prevented[hDDA->instanceNum]) {
+       cpmac_close_prevented[hDDA->instanceNum] = 0;
+       return 0;
+    }
     /* clear the setToClose bit. We are getting opened */
     clear_bit(0, &hDDA->setToClose);
 
-    if ( !g_init_enable_flag )
-    {
-        if ( cpmac_p_dev_enable(hDDA) )
-        {
+    if (!g_init_enable_flag) {
+        if (cpmac_p_dev_enable(hDDA)) {
             errPrint("%s error: cpmac_dev_open: device could not OPEN DDC\n", p_dev->name);
             return (-1);
         }
     }
-#ifdef CONFIG_ARM_EXTERNAL_SWITCH
-    if (ext_switch_reset_gpio != -1)
-    {
-        /* Note: Initialization of the switch requires MDIO to be initialized.
-         * MDIO is initialized with in the cpmac_p_dev_enable( ), but cpmac_p_dev_enable()
-         * is being called ahead of normal and standard sequence at the behest of NSP.
-         * In cases where g_init_enable_flag is false, the following initialization shall
-         * fail. So, we are warning developers.....
-         */
-
-        PHY_DEVICE *phy_info =
-        (PHY_DEVICE *) DDC_cpmacGetPhyDev(hDDA->hDDC);
-
-        switch_init(phy_info);
-
-        /* create proc entries for the matvell ports */
-        switch_create_proc_entry();
-
-#ifdef CONFIG_ARM_AVALANCHE_MARVELL_6063
-        /* NSP need the ability to add the port Id to the packet itself */
-        switch_trailerSet(TRUE);
-#endif
-    }
-#endif
-
 
 #ifndef CPMAC_POLL_MODE
-    napi_enable(&hDDA->napi);
-    if ( request_irq(LNXINTNUM(hDDA->initCfg.TxIntrLine), cpmac_hal_tx_isr, SA_INTERRUPT, "Cpmac Driver", hDDA) )
-    {
+     /*--- request_irq(unsigned int, irq_handler_t handler, unsigned long, const char *, void *); ---*/
+    if (request_irq(LNXINTNUM(hDDA->initCfg.TxIntrLine), cpmac_hal_tx_isr, IRQF_DISABLED, "Cpmac Driver Tx", hDDA)) {
         errPrint("Failed to register the irq %d for Cpmac %s.\n", hDDA->initCfg.TxIntrLine, p_dev->name);
         return (-1);
     }
 
-    if ( request_irq(LNXINTNUM(hDDA->initCfg.RxIntrLine), cpmac_hal_rx_isr, SA_INTERRUPT, "Cpmac Driver", hDDA) )
-    {
+    if (request_irq(LNXINTNUM(hDDA->initCfg.RxIntrLine), cpmac_hal_rx_isr, IRQF_DISABLED, "Cpmac Driver Rx", hDDA)) {
         errPrint("Failed to register the irq %d for Cpmac %s.\n", hDDA->initCfg.RxIntrLine, p_dev->name);
         return (-1);
     }
 #endif
+
+#   if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+    cpmac_puma_set_dev(p_dev);
+#   endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
 
     if (netif_carrier_ok(p_dev))
         netif_start_queue(p_dev);
     else
         netif_stop_queue(p_dev);
 
+#ifdef NEW_NAPI
+    napi_enable(&hDDA->napi);
+#endif /*--- #ifdef NEW_NAPI ---*/
 #ifdef CPMAC_POLL_MODE
     dbgPrint("Cpmac: cpmac_dev_open: Starting txpoll and rxpoll timers...\n");
     hDDA->cpmac_txpoll_timer.expires    = jiffies + HZ*10;
@@ -2795,13 +2772,25 @@ int cpmac_dev_open(struct net_device *p_dev)
 
     hDDA->deviceStats.start_tick = jiffies;
     dbgPrint("Started the network queue for %s.\n", p_dev->name);
+
+#   if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+    cpmac_puma_open();
+#   endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
     return (0);
 }
 
-static int cpmac_dev_close(struct net_device *p_dev)
-{
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_dev_close(struct net_device *p_dev) {
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);
 
+    cpmac_close_prevented[hDDA->instanceNum] = 1;
+    printk(KERN_WARNING "Cpmac: cpmac_dev_close: would have closed instance %u now\n", hDDA->instanceNum);
+    return (0);
+#   if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+    cpmac_puma_close();
+#   endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
 
 #ifdef CPMAC_POLL_MODE
     dbgPrint("Cpmac: cpmac_dev_close: Stopping txpoll and rxpoll timers...\n");
@@ -2812,20 +2801,20 @@ static int cpmac_dev_close(struct net_device *p_dev)
     /* inform the upper layers. */
     netif_stop_queue(hDDA->owner);
 
-    if (!g_init_enable_flag)
-    {
-        cpmac_p_dev_disable(netdev_priv(p_dev));
-    }
+#ifdef NEW_NAPI
+    napi_disable(&hDDA->napi);
+#endif /*--- #ifdef NEW_NAPI ---*/
 
-#ifndef CPMAC_POLL_MODE
-    napi_disable(&hDDA->napi);    
+    if (!g_init_enable_flag)
+        cpmac_p_dev_disable(p_dev->priv);
+
+#ifndef CPMAC_POLL_MODE 
     free_irq(LNXINTNUM(hDDA->initCfg.TxIntrLine), hDDA);
     free_irq(LNXINTNUM(hDDA->initCfg.RxIntrLine), hDDA);
 #endif
 
 #if 0
-    if (hDDA->Clear_EOI)
-    {
+    if (hDDA->Clear_EOI) {
         hDDA->ddcIf->pktProcessEnd(hDDA->hDDC, NULL);
         hDDA->Clear_EOI = 0;
     }
@@ -2834,15 +2823,6 @@ static int cpmac_dev_close(struct net_device *p_dev)
     /* Prepare to close */
     set_bit(0, &hDDA->setToClose);
     netif_carrier_off(p_dev);
-
-
-#ifdef CONFIG_ARM_AVALANCHE_PPD
-    cpgmac_del_pid(p_dev);
-        memset(&p_dev->vpid_block, 0, sizeof(p_dev->vpid_block));
-        p_dev->vpid_block.parent_pid_handle = -1;
-
-#endif
-
     return (0);
 }
 
@@ -2859,16 +2839,14 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
     CpmacDrvPrivIoctl privIoctl;
     CpmacNetDevice *hDDA = NETDEV_PRIV(p_dev);
 
-    if ( cmd == SIOCDEVPRIVATE )
-    {
+    if (cmd == SIOCDEVPRIVATE) {
         /* Copy user data */
         if (copy_from_user
             ((char *) &privIoctl, (char *) rq->ifr_data,
              sizeof(CpmacDrvPrivIoctl)))
             return -EFAULT;
 
-        switch (privIoctl.cmd)
-        {
+        switch (privIoctl.cmd) {
             /* Program Type 2/3 Address Filter */
         case CPMAC_DDA_PRIV_FILTERING:
             {
@@ -2882,8 +2860,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                     ddcControl(hDDA->hDDC,
                                CPMAC_DDC_IOCTL_TYPE2_3_FILTERING,
                                (CpmacType2_3_AddrFilterParams *) &
-                                filterParams, NULL) != CPMAC_SUCCESS )
-                {
+                               filterParams, NULL) != CPMAC_SUCCESS) {
                     errPrint
                         ("Failed to read params (CPMAC_DDA_PRIV_FILTERING) from DDC for  %s.\n",
                          p_dev->name);
@@ -2910,17 +2887,15 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                 spin_lock_irqsave(&mii_lock, flag);
 
                 if (hDDA->ddcIf->ddcNetIf.ddcFuncTable.  ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_READ_PHY_REG,
-                                                                   (Ptr)&phyParams, NULL) != CPMAC_SUCCESS )
-                {
+                               (Ptr) & phyParams, NULL) != CPMAC_SUCCESS) {
                     errPrint ("Failed to read params (CPMAC_DDA_PRIV_MII_READ) from DDC for  %s.\n", p_dev->name);
                     spin_unlock_irqrestore(&mii_lock, flag);
                     return -EFAULT;
                 }
 
                 /* Copy the local data to user space */
-                if ( copy_to_user((char *)privIoctl.data, (char *)&phyParams, sizeof(CpmacPhyParams)) )
-                {
-                    spin_unlock_irqrestore(&mii_lock, flag);
+                if (copy_to_user ((char *) privIoctl.data, (char *) &phyParams, sizeof(CpmacPhyParams))) {
+                    spin_unlock_irqrestore(&mii_lock, flag);                        
                     return -EFAULT;
                 }
 
@@ -2936,7 +2911,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                 unsigned long flag;
 
                 spin_lock_init(&mii_lock);
-
+                
                 /* Copy user data into local variable */
                 if (copy_from_user
                     ((char *) &phyParams, (char *) privIoctl.data,
@@ -2947,8 +2922,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                 spin_lock_irqsave(&mii_lock, flag);
 
                 if (hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_WRITE_PHY_REG,
-                                                                   (Ptr)&phyParams, NULL) != CPMAC_SUCCESS )
-                {
+                               (Ptr) & phyParams, NULL) != CPMAC_SUCCESS) {
                     errPrint ("Failed to read params (CPMAC_DDA_PRIV_MII_READ) from DDC for  %s.\n", p_dev->name);
                     spin_unlock_irqrestore(&mii_lock, flag);
                     return -EFAULT;
@@ -2967,8 +2941,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                 /* Caller provides memory for CpmacHwStatistics structure via "data" pointer */
                 if (hDDA->ddcIf->ddcNetIf.ddcFuncTable.
                     ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_GET_STATISTICS,
-                                (Ptr)&stats, NULL) != CPMAC_SUCCESS )
-                {
+                               (Ptr) & stats, NULL) != CPMAC_SUCCESS) {
                     errPrint("Failed to get statistics (CPMAC_DDA_PRIV_GET_STATS) from DDC for  %s.\n", p_dev->name);
                     return (CPMAC_DDA_INTERNAL_FAILURE);
                 }
@@ -2987,8 +2960,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
             {
                 if (hDDA->ddcIf->ddcNetIf.ddcFuncTable.
                     ddcControl(hDDA->hDDC, CPMAC_DDC_IOCTL_CLR_STATISTICS,
-                                NULL, NULL) != CPMAC_SUCCESS )
-                {
+                               NULL, NULL) != CPMAC_SUCCESS) {
                     errPrint("Failed to clear statistics (CPMAC_DDA_PRIV_CLR_STATS) in DDC for  %s.\n", p_dev->name);
                     return (CPMAC_DDA_INTERNAL_FAILURE);
                 }
@@ -3006,16 +2978,13 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                      sizeof(SwitchIoctlType)))
                     return -EFAULT;
 
-                if ( external_switch_ioctl(&switchParams) == CPMAC_SUCCESS )
-                {
+                if (external_switch_ioctl(&switchParams) == CPMAC_SUCCESS) {
                     copy_to_user((char *) privIoctl.data,
                                  (char *) &switchParams,
                                  sizeof(SwitchIoctlType));
 
 
-                }
-                else
-                {
+                } else {
                     errPrint("Failed to  read params (CPMAC_DDA_EXTERNAL_SWITCH) in DDC for  %s.\n", p_dev->name);
                     return (CPMAC_DDA_INTERNAL_FAILURE);
                 }
@@ -3028,8 +2997,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
             {
                 unsigned int numOfRxBd = (unsigned int) privIoctl.data;
 
-                if ( numOfRxBd <= hDDA->rxChInfo.numBD )
-                {
+                if (numOfRxBd <= hDDA->rxChInfo.numBD) {
                     errPrint("%s CPMAC_DDA_ADD_RX_BD Capable only to add RX buffer\n", __FUNCTION__);
                     return -EFAULT;
                 }
@@ -3040,8 +3008,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                 if (hDDA->ddcIf->
                     AddRxBd((CpmacDDCObj *) hDDA->hDDC,
                             (CpmacChInfo *) & hDDA->rxChInfo,
-                             numOfRxBd) != CPMAC_SUCCESS )
-                {
+                            numOfRxBd) != CPMAC_SUCCESS) {
                     errPrint("%s CPMAC_DDA_ADD_RX_BD Failed to add RX buffer\n", __FUNCTION__);
                     return -EFAULT;
                 }
@@ -3049,12 +3016,9 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
                 break;
             }
         default:
-            return -EFAULT;
-            break;
+            return -EINVAL;
         }                       /* End of switch for CpmacDrvPrivIoctl command */
-    }
-    else if ( cmd == SIOTIMIB2 )
-    {
+    } else if (cmd == SIOTIMIB2) {
         TI_SNMP_CMD_T ti_snmp_cmd;
 
         /* Now copy the user data */
@@ -3063,8 +3027,7 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
              sizeof(TI_SNMP_CMD_T)))
             return -EFAULT;
 
-        switch (ti_snmp_cmd.cmd)
-        {
+        switch (ti_snmp_cmd.cmd) {
         case TI_SIOCGINTFCOUNTERS:
             {
                 struct mib2_ifCounters mib_counter;
@@ -3149,15 +3112,21 @@ static int cpmac_ioctl(struct net_device *p_dev, struct ifreq *rq, int cmd)
             }
 
         default:
-            return -EFAULT;
+            return -EINVAL;
 
         }
 
-
-    }
-    else
-    {
-        return -EFAULT;
+#   if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+    } else if (cmd == AVM_CPMAC_IOCTL_GENERIC) {
+        /* If the ioctl is not defined, fall through to the error message */
+        if(!IS_ERR(&cpmac_puma_ioctl) && &cpmac_puma_ioctl) {
+            return cpmac_puma_ioctl(p_dev, rq, cmd);
+        } else {
+            return -ENOIOCTLCMD;
+        }
+#   endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
+    } else {
+        return -ENOIOCTLCMD;
     }
 
     return (0);
@@ -3176,177 +3145,118 @@ static ssize_t cpmac_show_version(struct device_driver *drv, char *buf)
 }
 
 static DRIVER_ATTR(version, S_IRUGO, cpmac_show_version, NULL);
-#ifdef CONFIG_PM
-static ssize_t cpmac_store_macpower(struct device_driver *drv, char *buf, size_t count)
-{
-    unsigned short   val;
-    if ( sscanf(buf, "%hu", &val) < 1 )
-    {
-        printk(KERN_ERR "Invalid power value\n");
-        return -1;
-    }
 
-    if ( val == 0 )
-    {
-        cpmac_resume((struct device *)NULL);
-    }
-    else if ( val == 3 )
-    {
-        cpmac_suspend((struct device *)NULL, PMSG_SUSPEND);
-    }
-    else
-    {
-        printk(KERN_ERR "Wrong power value\n");
-        return -1;
-    }
-    cpmac_power_status = val;
-
-    return count;
-}
-static ssize_t cpmac_show_macpower(struct device_driver *drv, char *buf)
-{
-
-    int status;
-    status = cpmac_power_status;
-    return sprintf(buf, "%d\n", status);
-}
-static DRIVER_ATTR(macpower, 0666, cpmac_show_macpower, cpmac_store_macpower);
-#endif
 
 #ifdef CONFIG_ARM_AVALANCHE_PPD
 static int cpgmac_select_qos(struct sk_buff *skb)
 {
-    skb->pp_packet_info.ti_session.cluster = 0;
-    skb->pp_packet_info.ti_session.priority = 3 - (skb->pp_packet_info.ti_session.priority >> 1);
-    return CPMAC_CPPI4x_QoS_HIGH_TX_QNUM + skb->pp_packet_info.ti_session.priority;
+	skb->pp_packet_info.ti_session.cluster = 0;
+	skb->pp_packet_info.ti_session.priority = 3 - (skb->pp_packet_info.ti_session.priority >> 1);
+	return 0;
 }
 
 static TI_PP_QOS_CLST_CFG  cpgmac_qos_cluster_db;
 
 
+#define MAX_IP_PACKET_SIZE  1514
 static int cpgmac_setup_qos (struct net_device *dev)
 {
-    int rc;
-    TI_PP_QOS_QUEUE     *qcfg;
-    CpmacNetDevice      *hDDA = NETDEV_PRIV(dev);
+	int rc;
+	TI_PP_QOS_QUEUE     *qcfg;
+	CpmacNetDevice      *hDDA = NETDEV_PRIV(dev);
 
-    //
-    // Cluster 0
-    //
-    // Setup 4 QOS queues, one that gets line speed and then trickles down to the other.
-    //
-    cpgmac_qos_cluster_db.qos_q_cnt  = 4;
+	//
+	// Cluster 0
+	//
+	// Setup 4 QOS queues, one that gets line speed and then trickles down to the other.
+	//
+	cpgmac_qos_cluster_db.qos_q_cnt  = 4;
 
-    // Queue 0
-    qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[0];
-    qcfg->q_num         = CPMAC_CPPI4x_QoS_HIGH_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
-    qcfg->flags         = 0;
-    qcfg->egr_q         = CPMAC_CPPI4x_TX_QNUM(1);
-    qcfg->it_credit_bytes      = hDDA->linkSpeed/40000/8; /* <link speed> / <PP ticks per sec> / <8 bits in byte> */
-    qcfg->it_credit_packets    = 125;                    /* Rate=500KPPS, TicksPerSec=40000(25usec)*/
-    qcfg->max_credit_bytes     = MAX_IP_PACKET_SIZE * 2;
-    qcfg->max_credit_packets   = 64;
-    qcfg->congst_thrsh_bytes   = MAX_IP_PACKET_SIZE * 32;
-    qcfg->congst_thrsh_packets = 64;
+	// Queue 0
+	qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[0];
+	qcfg->q_num         = CPMAC_CPPI4x_QoS_HIGH_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
+	qcfg->flags         = 0;
+	qcfg->egr_q         = CPMAC_CPPI4x_TX_QNUM(1);
+	//qcfg->it_credit     = hDDA->linkSpeed/40000/8; /* <link speed> / <PP ticks per sec> / <8 bits in byte> */
+	qcfg->it_credit     = 1000*1024*1024/40000/8; /* <link speed> / <PP ticks per sec> / <8 bits in byte> */
+	qcfg->max_credit    = MAX_IP_PACKET_SIZE * 2;
+	qcfg->congst_thrsh  = MAX_IP_PACKET_SIZE * 32;
+    qcfg->congst_thrsh_packets = 0;
 
-    // Queue 1
-    qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[1];
-    qcfg->q_num         = CPMAC_CPPI4x_QoS_HIGH_MED_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
-    qcfg->flags         = 0;
-    qcfg->egr_q                = CPMAC_CPPI4x_TX_QNUM(1);
-    ;
-    qcfg->it_credit_bytes      = 0;
-    qcfg->it_credit_packets    = 0;
-    qcfg->max_credit_bytes     = MAX_IP_PACKET_SIZE * 2;
-    qcfg->max_credit_packets   = 64;
-    qcfg->congst_thrsh_bytes   = MAX_IP_PACKET_SIZE * 32;
-    qcfg->congst_thrsh_packets = 64;
+	// Queue 1
+	qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[1];
+	qcfg->q_num         = CPMAC_CPPI4x_QoS_HIGH_MED_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
+	qcfg->flags         = 0;
+	qcfg->egr_q         = CPMAC_CPPI4x_TX_QNUM(1);;
+	qcfg->it_credit     = 0;
+	qcfg->max_credit    = MAX_IP_PACKET_SIZE * 2;
+	qcfg->congst_thrsh  = MAX_IP_PACKET_SIZE * 32;
+    qcfg->congst_thrsh_packets = 0;
 
-    // Queue 2
-    qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[2];
-    qcfg->q_num         = CPMAC_CPPI4x_QoS_LOW_MED_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
-    qcfg->flags         = 0;
-    qcfg->egr_q                = CPMAC_CPPI4x_TX_QNUM(1);
-    ;
-    qcfg->it_credit_bytes      = 0;
-    qcfg->it_credit_packets    = 0;
-    qcfg->max_credit_bytes     = MAX_IP_PACKET_SIZE * 2;
-    qcfg->max_credit_packets   = 64;
-    qcfg->congst_thrsh_bytes   = MAX_IP_PACKET_SIZE * 43;
-    qcfg->congst_thrsh_packets = 64;
-
-    // Queue 3
-    qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[3];
-    qcfg->q_num         = CPMAC_CPPI4x_QoS_LOW_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
-    qcfg->flags         = 0;
-    qcfg->egr_q                = CPMAC_CPPI4x_TX_QNUM(1);
-    ;
-    qcfg->it_credit_bytes      = 0;
-    qcfg->it_credit_packets    = 0;
-    qcfg->max_credit_bytes     = MAX_IP_PACKET_SIZE * 2;
-    qcfg->max_credit_packets   = 64;
-    qcfg->congst_thrsh_bytes   = 0;
-    qcfg->congst_thrsh_packets = 128;
+	// Queue 2
+	qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[2];
+	qcfg->q_num         = CPMAC_CPPI4x_QoS_LOW_MED_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
+	qcfg->flags         = 0;
+	qcfg->egr_q         = CPMAC_CPPI4x_TX_QNUM(1);;
+	qcfg->it_credit     = 0;
+	qcfg->max_credit    = MAX_IP_PACKET_SIZE * 2;
+	qcfg->congst_thrsh  = MAX_IP_PACKET_SIZE * 64;
+    qcfg->congst_thrsh_packets = 0;
+ 
+	// Queue 3
+	qcfg = &cpgmac_qos_cluster_db.qos_q_cfg[3];
+	qcfg->q_num         = CPMAC_CPPI4x_QoS_LOW_TX_QNUM - PAL_CPPI41_QPDSP_FW_Q_BASE;
+	qcfg->flags         = 0;
+	qcfg->egr_q         = CPMAC_CPPI4x_TX_QNUM(1);;
+	qcfg->it_credit     = 0;
+	qcfg->max_credit    = MAX_IP_PACKET_SIZE * 2;
+	qcfg->congst_thrsh  = MAX_IP_PACKET_SIZE * 300;
+    qcfg->congst_thrsh_packets = 0;
 
 
-    // Cluster 0
-    cpgmac_qos_cluster_db.global_credit_bytes       = 0;
-    cpgmac_qos_cluster_db.global_credit_packets     = 0;
-    cpgmac_qos_cluster_db.max_global_credit_bytes   = MAX_IP_PACKET_SIZE * 2;
-    cpgmac_qos_cluster_db.max_global_credit_packets = 32;
-    cpgmac_qos_cluster_db.egr_congst_thrsh_bytes1   = (MAX_IP_PACKET_SIZE * 43);  /* Max cong thrsh bytes (Resolution: 8137 bytes)*/
-    cpgmac_qos_cluster_db.egr_congst_thrsh_bytes2   = ((MAX_IP_PACKET_SIZE * 28) / 64); /* (Resolution: 662 bytes)*/
-    cpgmac_qos_cluster_db.egr_congst_thrsh_bytes3   = ((MAX_IP_PACKET_SIZE * 32) / 64); /* (Resolution: 752 bytes)*/
-    cpgmac_qos_cluster_db.egr_congst_thrsh_bytes4   = ((MAX_IP_PACKET_SIZE * 48) / 64); /* (Resolution: 1135 bytes)*/
-    cpgmac_qos_cluster_db.egr_congst_thrsh_packets1 = (96 / 16);       /* (Resolution: 6 pkts)*/
-    cpgmac_qos_cluster_db.egr_congst_thrsh_packets2 = (128 / 16);      /* (Resolution: 8 pkts)*/
-    cpgmac_qos_cluster_db.egr_congst_thrsh_packets3 = (192 / 16);      /* (Resolution: 12 pkts)*/
-    cpgmac_qos_cluster_db.egr_congst_thrsh_packets4 = ( 256 / 16);      /* (Resolution: 16 pkts)*/
+	// Cluster 0
+	cpgmac_qos_cluster_db.global_credit      = 0;
+	cpgmac_qos_cluster_db.max_global_credit  = MAX_IP_PACKET_SIZE * 2;
+	cpgmac_qos_cluster_db.egr_congst_thrsh1  = MAX_IP_PACKET_SIZE * 4;
+	cpgmac_qos_cluster_db.egr_congst_thrsh2  = MAX_IP_PACKET_SIZE * 28;
+	cpgmac_qos_cluster_db.egr_congst_thrsh3  = MAX_IP_PACKET_SIZE * 32;
+	cpgmac_qos_cluster_db.egr_congst_thrsh4  = MAX_IP_PACKET_SIZE * 48;
+    cpgmac_qos_cluster_db.egr_congst_thrsh_packets = 0;
 
-    rc = ti_ppm_qos_cluster_disable (CPMAC_CPPI4x_QoS_CLUSTER_IDX);
-    rc = ti_ppm_qos_cluster_setup   (CPMAC_CPPI4x_QoS_CLUSTER_IDX, &cpgmac_qos_cluster_db);
-    rc = ti_ppm_qos_cluster_enable  (CPMAC_CPPI4x_QoS_CLUSTER_IDX);
+	rc = ti_ppm_qos_cluster_disable (CPMAC_CPPI4x_QoS_CLUSTER_IDX);
+	rc = ti_ppm_qos_cluster_setup   (CPMAC_CPPI4x_QoS_CLUSTER_IDX, &cpgmac_qos_cluster_db);
+	rc = ti_ppm_qos_cluster_enable  (CPMAC_CPPI4x_QoS_CLUSTER_IDX);
 
-    dev->vpid_block.qos_cluster[0]  = &cpgmac_qos_cluster_db;
-    dev->vpid_block.qos_clusters_count = 1;
+	dev->vpid_block.qos_cluster[0]  = &cpgmac_qos_cluster_db;
+	dev->vpid_block.qos_clusters_count = 1;
 
-    return rc;
+	return rc;
 }
-
-
+ 
+ 
 static int cpgmac_shutdown_qos (struct net_device *dev)
 {
-    int rc;
+	int rc;
 
-    rc = ti_ppm_qos_cluster_disable (CPMAC_CPPI4x_QoS_CLUSTER_IDX);
+	rc = ti_ppm_qos_cluster_disable (CPMAC_CPPI4x_QoS_CLUSTER_IDX);
 
-    dev->vpid_block.qos_clusters_count = 0;
+	dev->vpid_block.qos_clusters_count = 0;
 
-    return rc;
+	return rc;
 }
 
-
-static int cpgmac_add_pid (int indx, struct net_device *dev)
+ 
+static int cpgmac_add_pid (unsigned int indx)
 {
-    TI_PP_PID_RANGE  pid_range_eth;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
     TI_PP_PID        pid_eth[PP_ETH_PID_COUNT];
+#endif
     int ret_val;
 
-    /* Install Ethernet PID */
-    pid_range_eth.type        = TI_PP_PID_TYPE_ETHERNET;
-    pid_range_eth.port_num    = CPPI41_SRCPORT_CPMAC0;
-    pid_range_eth.count       = PP_ETH_PID_COUNT;
-    pid_range_eth.base_index  = PP_ETH_PID_BASE;
-
-    if ( ti_ppm_config_pid_range(&pid_range_eth) )
-    {
-        printk("%s: config_pid_range failed with error code %d.\n", __FUNCTION__);
-        return -1;
-    }
-
     /* Add Ethernet PIDs */
-
-    pid_eth[indx].type            = TI_PP_PID_TYPE_ETHERNET;
+    BUG_ON(indx >= PP_ETH_PID_COUNT);
+    
+    pid_eth[indx].type            = TI_PP_PID_TYPE_ETHERNET;    
     pid_eth[indx].ingress_framing   = TI_PP_PID_INGRESS_ETHERNET
                                     | TI_PP_PID_INGRESS_PPPOE
                                     | TI_PP_PID_INGRESS_IPV6
@@ -3361,72 +3271,40 @@ static int cpgmac_add_pid (int indx, struct net_device *dev)
 
     pid_eth[indx].pid_handle      = PP_ETH_PID_BASE+indx;
 
-    if ((ret_val = ti_ppm_create_pid (&pid_eth[indx], dev)) < 0)
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    if ((ret_val = ti_ppm_create_pid (&pid_eth[indx])) < 0)
+#else
+    if ((ret_val = ti_ppd_create_pid (&pid_eth[indx])))
+#endif
     {
-        errPrint("%s: create_pid failed with error code %d.\n", __FUNCTION__, ret_val);
+        errPrint ("%s: create_pid failed with error code %d.\n", 
+                    __FUNCTION__, ret_val);
         pid_eth[indx].pid_handle = -1;
     }
-
+    
     return pid_eth[indx].pid_handle;
 }
-
-static int cpgmac_del_pid(struct net_device *p_dev)
-{
-    int rc;
-
-    if ( rc = ti_ppm_delete_pid(p_dev->pid_handle) )
-    {
-        printk("%s: remove_pid failed with error code %d.\n", __FUNCTION__, rc);
-        return -1;
-    }
-
-    p_dev->pid_handle = -1;
-    p_dev->vpid_handle = -1;
-    p_dev->vpid_block.parent_pid_handle = -1;
-
-    if ( rc = ti_ppm_remove_pid_range(CPPI41_SRCPORT_CPMAC0) )
-    {
-        printk("%s: remove_pid_range failed with error code %d.\n", __FUNCTION__, rc);
-        return -1;
-    }
-}
-
-
 #endif
-
-static const struct net_device_ops cpmac_netdev_ops = {
-        .ndo_init               = cpmac_dev_init,
-        .ndo_open               = cpmac_dev_open,
-        .ndo_do_ioctl           = cpmac_ioctl,
-        .ndo_start_xmit         = cpmac_dev_tx,
-        .ndo_stop               = cpmac_dev_close,
-        .ndo_get_stats          = cpmac_dev_get_net_stats,
-        .ndo_set_multicast_list = cpmac_dev_mcast_set,
-        .ndo_tx_timeout         = cpmac_tx_timeout,
-       . ndo_set_mac_address    = cpmac_dev_set_mac_addr,
-};
-
 /* Probe number of CPMAC instances and register net_device structure */
 static int __init cpmac_dev_probe(void)
 {
     int retVal = 0;
     int unit;
     int instance_count = CONFIG_ARM_CPMAC_PORTS;
-
-
-    printk("Loading cpgmac driver for puma5 \n");
-    if ( cpmac_cfg_probe() )
-    {
+#ifdef CONFIG_ARM_AVALANCHE_PPD
+    TI_PP_PID_RANGE  pid_range_eth;
+#endif
+    printk("Loading cpgmac driver for puma5\n");
+    if (cpmac_cfg_probe()) {
         printk("Failed to probe for CPMAC configuration, Exiting.\n");
         return (-1);
     }
 
-#if 0
+#if 0    
     /*FIXME This is not there in base port.
      */
          PAL_sysProbeAndPrep(AVALANCHE_CPMAC_HW_MODULE_REV,
-                        AVALANCHE_HIGH_CPMAC_BASE, 0)) != 0)
-{
+                             AVALANCHE_HIGH_CPMAC_BASE, 0)) != 0) {
         printk("CPMAC1 support not available\n");
         instance_count = 1;
     }
@@ -3434,58 +3312,81 @@ static int __init cpmac_dev_probe(void)
 
     cpmac_dev = platform_device_register_simple("cpmac", -1, NULL, 0);
 
-    if ( IS_ERR(cpmac_dev) )
-    {
+    if (IS_ERR(cpmac_dev)) {
         return -1;
     }
 
-    if ( driver_register(&cpmac_driver) )
-    {
+    if (driver_register(&cpmac_driver)) {
         platform_device_unregister(cpmac_dev);
         return -1;
     }
 
-    retVal = driver_create_file(&cpmac_driver, &driver_attr_version);
-    if ( retVal )
-    {
-        printk("Cpmac: Could not create sysfs file\n");
-    }
-#ifdef CONFIG_PM
-    retVal = driver_create_file(&cpmac_driver, &driver_attr_macpower);
-    if ( retVal )
-    {
-        printk("Cpmac: Could not create sysfs file\n");
-    }
-#endif
-/* CONFIG_ARM_AVALANCHE_PPD */
+    driver_create_file(&cpmac_driver, &driver_attr_version);
+#ifdef CONFIG_ARM_AVALANCHE_PPD
+    /* Install Ethernet PID */
+    pid_range_eth.type        = TI_PP_PID_TYPE_ETHERNET;
+    pid_range_eth.port_num    = CPPI41_SRCPORT_CPMAC0;
+    pid_range_eth.count       = PP_ETH_PID_COUNT;
+    pid_range_eth.base_index  = PP_ETH_PID_BASE;
 
-    for ( unit = 0; unit < instance_count; unit++ )
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    if (ti_ppm_config_pid_range (&pid_range_eth))
+#else
+    if (ti_ppd_config_pid_range (&pid_range_eth))
+#endif
     {
+        errPrint ("%s: config_pid_range failed with error code %d.\n", 
+                    __FUNCTION__, retVal);
+    }
+#endif /* CONFIG_ARM_AVALANCHE_PPD */
+
+    for (unit = 0; unit < instance_count; unit++) {
         struct net_device *p_dev;
         CpmacNetDevice *hDDA;
         int failed;
 
-        if (!
-            (p_dev =
-              alloc_netdev(sizeof(CpmacNetDevice), "eth%d", ether_setup)) )
-        {
+#       if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+        if(!IS_ERR(&cpmac_device_name_get) && &cpmac_device_name_get) {
+            p_dev = alloc_netdev(sizeof(CpmacNetDevice), cpmac_device_name_get(unit), ether_setup);
+        } else {
+            p_dev = alloc_netdev(sizeof(CpmacNetDevice), "cpmac%d", ether_setup);
+        }
+#       else /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
+        p_dev = alloc_netdev(sizeof(CpmacNetDevice), "eth%d", ether_setup);
+#       endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
+        if (!p_dev) {
             printk("CPMAC: Etherdev alloc failed for device inst %d.\n", unit);
             retVal = -ENOMEM;
             break;
         }
+
 
         hDDA = NETDEV_PRIV(p_dev);
         hDDA->owner = p_dev;
 
         hDDA->instanceNum = unit;
 
-        p_dev->netdev_ops = &cpmac_netdev_ops; /* Set initialization functions */
-
- /* CONFIG_ARM_AVALANCHE_PPD */
+        p_dev->init = cpmac_dev_init;   /* Set the initialization function */
+		
+#ifdef CONFIG_ARM_AVALANCHE_PPD
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+        p_dev->pid_handle   = cpgmac_add_pid (0);
+        p_dev->vpid_block.type               = TI_PP_ETHERNET;   
+        p_dev->vpid_block.parent_pid_handle  = p_dev->pid_handle;
+        p_dev->vpid_block.egress_mtu         = 0;
+        p_dev->vpid_block.priv_tx_data_len   = 0;
+        p_dev->qos_setup_hook                = cpgmac_setup_qos;
+        p_dev->qos_shutdown_hook             = cpgmac_shutdown_qos;
+        p_dev->qos_select_hook               = cpgmac_select_qos;
+#else /* !CONFIG_TI_PACKET_PROCESSOR */
+        cpgmac_add_pid (0);
+#endif
+#endif /* CONFIG_ARM_AVALANCHE_PPD */
 
 
         SET_NETDEV_DEV(p_dev, &(cpmac_dev->dev));
         platform_set_drvdata(cpmac_dev, p_dev);
+
 
         cpmac_net_dev[hDDA->instanceNum] = p_dev;
 
@@ -3493,18 +3394,23 @@ static int __init cpmac_dev_probe(void)
         g_init_enable_flag = 1;
 #endif
 
+#ifdef NEW_NAPI
+		netif_napi_add(p_dev, &hDDA->napi, cpmac_poll,
+		                                   LOW_CPMAC_DDA_DEFAULT_RX_MAX_SERVICE);
+#endif
 
-        cpmac_p_detect_manual_cfg(cfg_link_speed, cfg_link_mode,
-                                  debug_mode);
+        cpmac_p_detect_manual_cfg(cfg_link_speed, cfg_link_mode, debug_mode);
 
+#ifdef CONFIG_INET_LRO 
         /* Enable ethtool support */
         cpmac_set_ethtool_ops( p_dev );
+#endif
 
         /* Register the network device with Linux */
+
         failed = register_netdev(p_dev);
 
-        if ( failed )
-        {
+        if (failed) {
             printk("Cpmac: Could not register device for inst %d because of reason code %d.\n", unit, failed);
             retVal = -1;
             FREE_NETDEV(p_dev);
@@ -3515,53 +3421,45 @@ static int __init cpmac_dev_probe(void)
 
             driver_remove_file(&cpmac_driver, &driver_attr_version);
             printk("driver file removed.\n");
-#ifdef CONFIG_PM
-            driver_remove_file(&cpmac_driver, &driver_attr_macpower);
-            printk("driver power file removed.\n");
-#endif
 
             driver_unregister(&cpmac_driver);
             printk("driver unregistered.\n");
 
             break;
-        }
-        else
-        {
+        } else {
             char proc_name[100];
             int proc_category_name_len = 0;
-            /* create base directory for cpmacctl */
-            cpmacctl = proc_mkdir("avalanche", init_net.proc_net);
-            if ( !cpmacctl )
-            {
-                errPrint("Unable to proc dir entry\n");
-                remove_proc_entry("avalanche", init_net.proc_net);
-                retVal = -ENOMEM;
-            }
 
             hDDA->nextDevice = last_cpmac_device;
             last_cpmac_device = p_dev;
             dbgPrint("Cpmac: %s io=%04x\n", p_dev->name,
                      (int) p_dev->base_addr);
-            strcpy(proc_name, p_dev->name);
+            strcpy(proc_name, "avalanche/");
+            strcat(proc_name, p_dev->name);
             proc_category_name_len = strlen(proc_name);
             strcpy(proc_name + proc_category_name_len, "_rfc2665_stats");
-            create_proc_read_entry(proc_name, 0, cpmacctl, cpmac_p_read_rfc2665_stats, p_dev);
+            create_proc_read_entry(proc_name, 0, NULL, cpmac_p_read_rfc2665_stats, p_dev);
+
+#           if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC
+            cpmac_puma_init(p_dev, (void *) DDC_cpmacGetPhyDev(hDDA->hDDC));
+#           endif /*--- #if defined(CONFIG_AVM_CPMAC) && CONFIG_AVM_CPMAC ---*/
+
+            p_dev->tx_queue_len = 128;
         }
     }
 
-    if ( retVal == 0 )
-    {
+    if (retVal == 0) {
         /* To maintain backward compatibility with NSP. */
         gp_stats_file =
-            create_proc_entry("cpmac_stats", 0644, cpmacctl);
-        if ( gp_stats_file )
-        {
+            create_proc_entry("avalanche/cpmac_stats", 0644, NULL);
+        if (gp_stats_file) {
             gp_stats_file->read_proc = cpmac_p_read_stats;
             gp_stats_file->write_proc = cpmac_p_write_stats;
         }
-        create_proc_read_entry("cpmac_link", 0, cpmacctl, cpmac_p_read_link, NULL);
-        create_proc_read_entry("cpmac_ver", 0, cpmacctl, cpmac_p_get_version, NULL);
-        create_proc_read_entry("cpmac_config", 0, cpmacctl, cpmac_dump_config, NULL);
+        create_proc_read_entry("avalanche/cpmac_link", 0, NULL, cpmac_p_read_link, NULL);
+        create_proc_read_entry("avalanche/cpmac_ver", 0, NULL, cpmac_p_get_version, NULL);
+        create_proc_read_entry("avalanche/cpmac_config", 0, NULL, cpmac_dump_config, NULL);
+        /*--- create_proc_read_entry("avalanche/cpmac_switch", 0, NULL, cpmac_dump_switch, NULL); ---*/
     }
 
     cpmac_devices_installed = unit;
@@ -3583,46 +3481,46 @@ void cpmac_exit(void)
     PAL_Result retCode;
 
 
-    while (cpmac_devices_installed)
-    {
+    while (cpmac_devices_installed) {
         char proc_name[100];
         int proc_category_name_len = 0;
 
         p_dev = last_cpmac_device;
-        hDDA = NETDEV_PRIV(p_dev);
-        if ( p_dev )
-        {
-            dbgPrint("Cpmac: Unloading %s io=%04x\n", p_dev->name, (int) p_dev->base_addr);
+
+        if(p_dev == NULL) {
+            /* Below this point nothing makes sense without a p_dev, therefore break */
+            dbgPrint("Cpmac: Error while unloading ethernet device. p_dev is NULL!\n");
+            cpmac_devices_installed = 0;
+            break;
         }
-        if ( g_init_enable_flag )
-        {
+        hDDA = NETDEV_PRIV(p_dev);
+        dbgPrint("Cpmac: Unloading %s io=%04x\n", p_dev->name, (int) p_dev->base_addr);
+        if (g_init_enable_flag) {
             cpmac_p_dev_disable(hDDA);
         }
 
 #ifdef CONFIG_ARM_AVALANCHE_PPD
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    ti_ppm_delete_pid (p_dev->pid_handle);
-#else
-    ti_ppd_delete_pid(PP_ETH_PID_BASE+0);
-#endif
-    /* this delay is to make sure all the packets with the PID successfully egress throgh the respective ports.*/
-    mdelay(DDA_CPMAC_SR_DELAY);
+#       ifdef CONFIG_TI_PACKET_PROCESSOR
+        ti_ppm_delete_pid (p_dev->pid_handle);
+#       else /*--- #ifdef CONFIG_TI_PACKET_PROCESSOR ---*/
+        ti_ppd_delete_pid(PP_ETH_PID_BASE+0);
+#       endif /*--- #else ---*/ /*--- #ifdef CONFIG_TI_PACKET_PROCESSOR ---*/
+        /* this delay is to make sure all the packets with the PID successfully egress throgh the respective ports.*/
+        mdelay(DDA_CPMAC_SR_DELAY);
 #endif
 
-
+		
         /* Deinit DDC */
         retCode =
             hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcDeinit(hDDA->hDDC, NULL);
-        if ( retCode != CPMAC_SUCCESS )
-        {
+        if (retCode != CPMAC_SUCCESS) {
             errPrint("Cpmac: cpmac_exit:%s: Error %08X from DDC Deinit()\n", p_dev->name, retCode);
             /* We dont want to quit from here, lets delete the instance also */
         }
 
         /* Delete DDC Instance */
         retCode = hDDA->ddcIf->ddcNetIf.ddcFuncTable.ddcDelInst(hDDA->hDDC, NULL);
-        if ( retCode != CPMAC_SUCCESS )
-        {
+        if (retCode != CPMAC_SUCCESS) {
             errPrint("Cpmac: cpmac_exit:%s: Error %08X from DDC Delete Instance()\n", p_dev->name, retCode);
             /* We dont want to quit from here, lets continue the exit procedure for the driver */
         }
@@ -3630,39 +3528,32 @@ void cpmac_exit(void)
         led_manager_unregister_module(hDDA->ledHandle);
 #endif
 
-        if ( cpmacctl != NULL )
-        {
-        
-            /* Delete the proc entry */
-            strcpy(proc_name, p_dev->name);
-            proc_category_name_len = strlen(proc_name);
-            strcpy(proc_name + proc_category_name_len, "_rfc2665_stats");
-            remove_proc_entry(proc_name, NULL);        
-        }       
+
+        /* Delete the proc entry */
+        strcpy(proc_name, "avalanche/");
+        strcat(proc_name, p_dev->name);
+        proc_category_name_len = strlen(proc_name);
+        strcpy(proc_name + proc_category_name_len, "_rfc2665_stats");
+        remove_proc_entry(proc_name, NULL);
 
         /* Release memory region and unregister the device */
         release_mem_region(p_dev->base_addr, CPMAC_DDA_DEFAULT_CPMAC_SIZE);
         unregister_netdev(p_dev);
         last_cpmac_device = hDDA->nextDevice;
 
-        if (p_dev)
-            FREE_NETDEV(p_dev);
+        FREE_NETDEV(p_dev);
 
         cpmac_devices_installed--;
     }
 
-    if ( cpmacctl != NULL )
-    {
-        if (gp_stats_file)
-            remove_proc_entry("cpmac_stats", cpmacctl);
+    if (gp_stats_file)
+        remove_proc_entry("avalanche/cpmac_stats", NULL);
 
+    remove_proc_entry("avalanche/cpmac_link", NULL);
+    remove_proc_entry("avalanche/cpmac_ver", NULL);
+    remove_proc_entry("avalanche/cpmac_config", NULL);
+    remove_proc_entry("avalanche/cpmac_switch", NULL);
 
-        remove_proc_entry("cpmac_link", cpmacctl);
-        remove_proc_entry("cpmac_ver", cpmacctl);
-        remove_proc_entry("cpmac_config", cpmacctl);
-    }
-
-    remove_proc_entry("avalanche", init_net.proc_net);
 
     platform_device_unregister(cpmac_dev);
     printk("platform device unregistered.\n");
@@ -3680,6 +3571,7 @@ void cpmac_exit(void)
 
 }
 
+#ifdef CONFIG_INET_LRO 
 /* Very minimal ethtool support for LRO */
 static const struct ethtool_ops cpmac_ethtool_ops = {
         .get_flags              = ethtool_op_get_flags,
@@ -3690,8 +3582,7 @@ static void cpmac_set_ethtool_ops(struct net_device *dev)
 {
         SET_ETHTOOL_OPS(dev, (struct ethtool_ops *)&cpmac_ethtool_ops);
 }
-
+#endif
 
 module_init(cpmac_dev_probe);
 module_exit(cpmac_exit);
-

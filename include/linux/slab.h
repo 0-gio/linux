@@ -62,28 +62,6 @@
 # define SLAB_DEBUG_OBJECTS	0x00000000UL
 #endif
 
-#define SLAB_NOLEAKTRACE	0x00800000UL	/* Avoid kmemleak tracing */
-
-/* Don't track use of uninitialized memory */
-#ifdef CONFIG_KMEMCHECK
-# define SLAB_NOTRACK		0x01000000UL
-#else
-# define SLAB_NOTRACK		0x00000000UL
-#endif
-#ifdef CONFIG_FAILSLAB
-# define SLAB_FAILSLAB		0x02000000UL	/* Fault injection mark */
-#else
-# define SLAB_FAILSLAB		0x00000000UL
-#endif
-
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-#define SLAB_STORE_USER_AND_TIME		0x00020000UL	/* DEBUG_SLAB_AVM_LITE: Store the last owner for oom-analyzing */
-
-#if defined(CONFIG_DEBUG_SLAB)
-#error conflict DEBUG_SLAB versus DEBUG_SLAB_AVM_LITE
-#endif
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-
 /* The following flags affect the page allocator grouping pages by mobility */
 #define SLAB_RECLAIM_ACCOUNT	0x00020000UL		/* Objects are reclaimable */
 #define SLAB_TEMPORARY		SLAB_RECLAIM_ACCOUNT	/* Objects are short-lived */
@@ -113,6 +91,8 @@ void kmem_cache_destroy(struct kmem_cache *);
 int kmem_cache_shrink(struct kmem_cache *);
 void kmem_cache_free(struct kmem_cache *, void *);
 unsigned int kmem_cache_size(struct kmem_cache *);
+const char *kmem_cache_name(struct kmem_cache *);
+int kmem_ptr_validate(struct kmem_cache *cachep, const void *ptr);
 
 /*
  * Please use this macro to create slab caches. Simply specify the
@@ -147,7 +127,6 @@ unsigned int kmem_cache_size(struct kmem_cache *);
 void * __must_check __krealloc(const void *, size_t, gfp_t);
 void * __must_check krealloc(const void *, size_t, gfp_t);
 void kfree(const void *);
-void kzfree(const void *);
 size_t ksize(const void *);
 
 /*
@@ -246,12 +225,12 @@ static inline void *kcalloc(size_t n, size_t size, gfp_t flags)
  * if available. Equivalent to kmalloc() in the non-NUMA single-node
  * case.
  */
-static inline void *kmalloc_node(size_t size, gfp_t flags, int node __attribute__((unused)))
+static inline void *kmalloc_node(size_t size, gfp_t flags, int node __attribute__ ((unused)))
 {
 	return kmalloc(size, flags);
 }
 
-static inline void *__kmalloc_node(size_t size, gfp_t flags, int node __attribute__((unused)))
+static inline void *__kmalloc_node(size_t size, gfp_t flags, int node __attribute__ ((unused)))
 {
 	return __kmalloc(size, flags);
 }
@@ -259,7 +238,7 @@ static inline void *__kmalloc_node(size_t size, gfp_t flags, int node __attribut
 void *kmem_cache_alloc(struct kmem_cache *, gfp_t);
 
 static inline void *kmem_cache_alloc_node(struct kmem_cache *cachep,
-					gfp_t flags, int node __attribute__((unused)))
+					gfp_t flags, int node __attribute__ ((unused)))
 {
 	return kmem_cache_alloc(cachep, flags);
 }
@@ -273,11 +252,10 @@ static inline void *kmem_cache_alloc_node(struct kmem_cache *cachep,
  * allocator where we care about the real place the memory allocation
  * request comes from.
  */
-#if defined(CONFIG_DEBUG_SLAB) || defined(CONFIG_SLUB) || \
-	(defined(CONFIG_SLAB) && defined(CONFIG_TRACING))
-extern void *__kmalloc_track_caller(size_t, gfp_t, unsigned long);
+#if defined(CONFIG_DEBUG_SLAB) || defined(CONFIG_SLUB)
+extern void *__kmalloc_track_caller(size_t, gfp_t, void*);
 #define kmalloc_track_caller(size, flags) \
-	__kmalloc_track_caller(size, flags, _RET_IP_)
+	__kmalloc_track_caller(size, flags, __builtin_return_address(0))
 #else
 #define kmalloc_track_caller(size, flags) \
 	__kmalloc(size, flags)
@@ -292,12 +270,11 @@ extern void *__kmalloc_track_caller(size_t, gfp_t, unsigned long);
  * standard allocator where we care about the real place the memory
  * allocation request comes from.
  */
-#if defined(CONFIG_DEBUG_SLAB) || defined(CONFIG_SLUB) || \
-	(defined(CONFIG_SLAB) && defined(CONFIG_TRACING))
-extern void *__kmalloc_node_track_caller(size_t, gfp_t, int, unsigned long);
+#if defined(CONFIG_DEBUG_SLAB) || defined(CONFIG_SLUB)
+extern void *__kmalloc_node_track_caller(size_t, gfp_t, int, void *);
 #define kmalloc_node_track_caller(size, flags, node) \
 	__kmalloc_node_track_caller(size, flags, node, \
-			_RET_IP_)
+			__builtin_return_address(0))
 #else
 #define kmalloc_node_track_caller(size, flags, node) \
 	__kmalloc_node(size, flags, node)
@@ -308,7 +285,7 @@ extern void *__kmalloc_node_track_caller(size_t, gfp_t, int, unsigned long);
 #define kmalloc_node_track_caller(size, flags, node) \
 	kmalloc_track_caller(size, flags)
 
-#endif /* CONFIG_NUMA */
+#endif /* DEBUG_SLAB */
 
 /*
  * Shortcuts
@@ -338,7 +315,5 @@ static inline void *kzalloc_node(size_t size, gfp_t flags, int node)
 {
 	return kmalloc_node(size, flags | __GFP_ZERO, node);
 }
-
-void __init kmem_cache_init_late(void);
 
 #endif	/* _LINUX_SLAB_H */

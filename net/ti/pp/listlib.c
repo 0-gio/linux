@@ -29,12 +29,12 @@
 #define NULL (void *)0
 
 /**************************************************************************
- * FUNCTION NAME : listlib_add
+ * FUNCTION NAME : list_add
  **************************************************************************
  * DESCRIPTION   :
  * 	The function is called to add a node 'ptr_node' to the 'ptr_list'.
  ***************************************************************************/
-void listlib_add (LIST_NODE **ptr_list, LIST_NODE *ptr_node)
+void list_add (LIST_NODE **ptr_list, LIST_NODE *ptr_node)
 {
 	LIST_NODE*	ptr_head;
 

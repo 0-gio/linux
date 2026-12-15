@@ -369,8 +369,10 @@ if ($hz eq '--can') {
 		die "Usage: $0 HZ\n";
 	}
 
-	@val = @{$canned_values{$hz}};
-	if (!@val) {
+	if (exists($canned_values{$hz})) {
+		@val = @{$canned_values{$hz}};
+	}
+	else {
 		@val = compute_values($hz);
 	}
 	output($hz, @val);

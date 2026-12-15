@@ -14,9 +14,15 @@
 #include <linux/module.h>
 #include <linux/suspend.h>
 #include <linux/errno.h>
-#include <linux/slab.h>
+#include <linux/time.h>
 
+#include <mach/hardware.h>
+#include <asm/memory.h>
+#include <asm/system.h>
 #include <mach/pm.h>
+#include <mach/pxa-regs.h>
+#include <mach/lubbock.h>
+#include <asm/mach/time.h>
 
 struct pxa_cpu_pm_fns *pxa_cpu_pm_fns;
 static unsigned long *sleep_save;
@@ -33,7 +39,7 @@ int pxa_pm_enter(suspend_state_t state)
 #endif
 
 	/* skip registers saving for standby */
-	if (state != PM_SUSPEND_STANDBY && pxa_cpu_pm_fns->save) {
+	if (state != PM_SUSPEND_STANDBY) {
 		pxa_cpu_pm_fns->save(sleep_save);
 		/* before sleeping, calculate and save a checksum */
 		for (i = 0; i < pxa_cpu_pm_fns->save_count - 1; i++)
@@ -44,16 +50,16 @@ int pxa_pm_enter(suspend_state_t state)
 	pxa_cpu_pm_fns->enter(state);
 	cpu_init();
 
-	if (state != PM_SUSPEND_STANDBY && pxa_cpu_pm_fns->restore) {
+	if (state != PM_SUSPEND_STANDBY) {
 		/* after sleeping, validate the checksum */
 		for (i = 0; i < pxa_cpu_pm_fns->save_count - 1; i++)
 			checksum += sleep_save[i];
 
 		/* if invalid, display message and wait for a hardware reset */
 		if (checksum != sleep_save_checksum) {
-
-			lubbock_set_hexled(0xbadbadc5);
-
+#ifdef CONFIG_ARCH_LUBBOCK
+			LUB_HEXLED = 0xbadbadc5;
+#endif
 			while (1)
 				pxa_cpu_pm_fns->enter(state);
 		}
@@ -67,6 +73,11 @@ int pxa_pm_enter(suspend_state_t state)
 
 EXPORT_SYMBOL_GPL(pxa_pm_enter);
 
+unsigned long sleep_phys_sp(void *sp)
+{
+	return virt_to_phys(sp);
+}
+
 static int pxa_pm_valid(suspend_state_t state)
 {
 	if (pxa_cpu_pm_fns)
@@ -75,7 +86,7 @@ static int pxa_pm_valid(suspend_state_t state)
 	return -EINVAL;
 }
 
-int pxa_pm_prepare(void)
+static int pxa_pm_prepare(void)
 {
 	int ret = 0;
 
@@ -85,13 +96,13 @@ int pxa_pm_prepare(void)
 	return ret;
 }
 
-void pxa_pm_finish(void)
+static void pxa_pm_finish(void)
 {
 	if (pxa_cpu_pm_fns && pxa_cpu_pm_fns->finish)
 		pxa_cpu_pm_fns->finish();
 }
 
-static const struct platform_suspend_ops pxa_pm_ops = {
+static struct platform_suspend_ops pxa_pm_ops = {
 	.valid		= pxa_pm_valid,
 	.enter		= pxa_pm_enter,
 	.prepare	= pxa_pm_prepare,

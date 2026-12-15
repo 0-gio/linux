@@ -66,7 +66,7 @@ static int sharpsl_pcmcia_hw_init(struct soc_pcmcia_socket *skt)
 		}
 	}
 
-	skt->socket.pci_irq = SCOOP_DEV[skt->nr].irq;
+	skt->irq = SCOOP_DEV[skt->nr].irq;
 
 	return 0;
 }
@@ -237,7 +237,7 @@ static struct pcmcia_low_level sharpsl_pcmcia_ops __initdata = {
 #ifdef CONFIG_SA1100_COLLIE
 #include "sa11xx_base.h"
 
-int __devinit pcmcia_collie_init(struct device *dev)
+int __init pcmcia_collie_init(struct device *dev)
 {
        int ret = -ENODEV;
 
@@ -254,9 +254,6 @@ static struct platform_device *sharpsl_pcmcia_device;
 static int __init sharpsl_pcmcia_init(void)
 {
 	int ret;
-
-	if (!platform_scoop_config)
-		return -ENODEV;
 
 	sharpsl_pcmcia_ops.nr = platform_scoop_config->num_devs;
 	sharpsl_pcmcia_device = platform_device_alloc("pxa2xx-pcmcia", -1);

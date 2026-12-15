@@ -8,11 +8,9 @@
 */
 #ifndef _IPT_ECN_H
 #define _IPT_ECN_H
+#include <linux/netfilter_ipv4/ipt_dscp.h>
 
-#include <linux/types.h>
-#include <linux/netfilter/xt_dscp.h>
-
-#define IPT_ECN_IP_MASK	(~XT_DSCP_MASK)
+#define IPT_ECN_IP_MASK	(~IPT_DSCP_MASK)
 
 #define IPT_ECN_OP_MATCH_IP	0x01
 #define IPT_ECN_OP_MATCH_ECE	0x10
@@ -22,12 +20,12 @@
 
 /* match info */
 struct ipt_ecn_info {
-	__u8 operation;
-	__u8 invert;
-	__u8 ip_ect;
+	u_int8_t operation;
+	u_int8_t invert;
+	u_int8_t ip_ect;
 	union {
 		struct {
-			__u8 ect;
+			u_int8_t ect;
 		} tcp;
 	} proto;
 };

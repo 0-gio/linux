@@ -1,8 +1,8 @@
 /*
  *      uvc_status.c  --  USB Video Class driver - Status endpoint
  *
- *      Copyright (C) 2005-2009
- *          Laurent Pinchart (laurent.pinchart@ideasonboard.com)
+ *      Copyright (C) 2007-2008
+ *          Laurent Pinchart (laurent.pinchart@skynet.be)
  *
  *      This program is free software; you can redistribute it and/or modify
  *      it under the terms of the GNU General Public License as published by
@@ -12,8 +12,8 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/version.h>
 #include <linux/input.h>
-#include <linux/slab.h>
 #include <linux/usb.h>
 #include <linux/usb/input.h>
 
@@ -25,23 +25,30 @@
 #ifdef CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV
 static int uvc_input_init(struct uvc_device *dev)
 {
+	struct usb_device *udev = dev->udev;
 	struct input_dev *input;
+	char *phys = NULL;
 	int ret;
 
 	input = input_allocate_device();
 	if (input == NULL)
 		return -ENOMEM;
 
-	usb_make_path(dev->udev, dev->input_phys, sizeof(dev->input_phys));
-	strlcat(dev->input_phys, "/button", sizeof(dev->input_phys));
+	phys = kmalloc(6 + strlen(udev->bus->bus_name) + strlen(udev->devpath),
+			GFP_KERNEL);
+	if (phys == NULL) {
+		ret = -ENOMEM;
+		goto error;
+	}
+	sprintf(phys, "usb-%s-%s", udev->bus->bus_name, udev->devpath);
 
 	input->name = dev->name;
-	input->phys = dev->input_phys;
-	usb_to_input_id(dev->udev, &input->id);
+	input->phys = phys;
+	usb_to_input_id(udev, &input->id);
 	input->dev.parent = &dev->intf->dev;
 
-	__set_bit(EV_KEY, input->evbit);
-	__set_bit(KEY_CAMERA, input->keybit);
+	set_bit(EV_KEY, input->evbit);
+	set_bit(BTN_0, input->keybit);
 
 	if ((ret = input_register_device(input)) < 0)
 		goto error;
@@ -51,6 +58,7 @@ static int uvc_input_init(struct uvc_device *dev)
 
 error:
 	input_free_device(input);
+	kfree(phys);
 	return ret;
 }
 
@@ -63,10 +71,8 @@ static void uvc_input_cleanup(struct uvc_device *dev)
 static void uvc_input_report_key(struct uvc_device *dev, unsigned int code,
 	int value)
 {
-	if (dev->input) {
+	if (dev->input)
 		input_report_key(dev->input, code, value);
-		input_sync(dev->input);
-	}
 }
 
 #else
@@ -91,7 +97,7 @@ static void uvc_event_streaming(struct uvc_device *dev, __u8 *data, int len)
 			return;
 		uvc_trace(UVC_TRACE_STATUS, "Button (intf %u) %s len %d\n",
 			data[1], data[3] ? "pressed" : "released", len);
-		uvc_input_report_key(dev, KEY_CAMERA, data[3]);
+		uvc_input_report_key(dev, BTN_0, data[3]);
 	} else {
 		uvc_trace(UVC_TRACE_STATUS, "Stream %u error event %02x %02x "
 			"len %d.\n", data[1], data[2], data[3], len);
@@ -146,8 +152,8 @@ static void uvc_status_complete(struct urb *urb)
 			break;
 
 		default:
-			uvc_trace(UVC_TRACE_STATUS, "Unknown status event "
-				"type %u.\n", dev->status[0]);
+			uvc_printk(KERN_INFO, "unknown event type %u.\n",
+				dev->status[0]);
 			break;
 		}
 	}
@@ -195,7 +201,7 @@ int uvc_status_init(struct uvc_device *dev)
 		dev->status, UVC_MAX_STATUS_SIZE, uvc_status_complete,
 		dev, interval);
 
-	return 0;
+	return usb_submit_urb(dev->int_urb, GFP_KERNEL);
 }
 
 void uvc_status_cleanup(struct uvc_device *dev)
@@ -206,30 +212,15 @@ void uvc_status_cleanup(struct uvc_device *dev)
 	uvc_input_cleanup(dev);
 }
 
-int uvc_status_start(struct uvc_device *dev)
-{
-	if (dev->int_urb == NULL)
-		return 0;
-
-	return usb_submit_urb(dev->int_urb, GFP_KERNEL);
-}
-
-void uvc_status_stop(struct uvc_device *dev)
-{
-	usb_kill_urb(dev->int_urb);
-}
-
 int uvc_status_suspend(struct uvc_device *dev)
 {
-	if (atomic_read(&dev->users))
-		usb_kill_urb(dev->int_urb);
-
+	usb_kill_urb(dev->int_urb);
 	return 0;
 }
 
 int uvc_status_resume(struct uvc_device *dev)
 {
-	if (dev->int_urb == NULL || atomic_read(&dev->users) == 0)
+	if (dev->int_urb == NULL)
 		return 0;
 
 	return usb_submit_urb(dev->int_urb, GFP_NOIO);

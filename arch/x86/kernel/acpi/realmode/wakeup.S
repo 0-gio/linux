@@ -3,20 +3,14 @@
  */
 #include <asm/segment.h>
 #include <asm/msr-index.h>
-#include <asm/page_types.h>
-#include <asm/pgtable_types.h>
+#include <asm/page.h>
+#include <asm/pgtable.h>
 #include <asm/processor-flags.h>
-#include "wakeup.h"
 
 	.code16
-	.section ".jump", "ax"
-	.globl	_start
-_start:
-	cli
-	jmp	wakeup_code
+	.section ".header", "a"
 
 /* This should match the structure in wakeup.h */
-		.section ".header", "a"
 		.globl	wakeup_header
 wakeup_header:
 video_mode:	.short	0	/* Video mode number */
@@ -36,11 +30,14 @@ wakeup_jmp:	.byte	0xea	/* ljmpw */
 wakeup_jmp_off:	.word	3f
 wakeup_jmp_seg:	.word	0
 wakeup_gdt:	.quad	0, 0, 0
-signature:	.long	WAKEUP_HEADER_SIGNATURE
+signature:	.long	0x51ee1111
 
 	.text
+	.globl	_start
 	.code16
 wakeup_code:
+_start:
+	cli
 	cld
 
 	/* Apparently some dimwit BIOS programmers don't know how to
@@ -80,12 +77,12 @@ wakeup_code:
 
 	/* Check header signature... */
 	movl	signature, %eax
-	cmpl	$WAKEUP_HEADER_SIGNATURE, %eax
+	cmpl	$0x51ee1111, %eax
 	jne	bogus_real_magic
 
 	/* Check we really have everything... */
 	movl	end_signature, %eax
-	cmpl	$WAKEUP_END_SIGNATURE, %eax
+	cmpl	$0x65a22c82, %eax
 	jne	bogus_real_magic
 
 	/* Call the C code */
@@ -107,7 +104,7 @@ wakeup_code:
 	movl	%eax, %ecx
 	orl	%edx, %ecx
 	jz	1f
-	movl	$MSR_EFER, %ecx
+	movl	$0xc0000080, %ecx
 	wrmsr
 1:
 
@@ -150,7 +147,3 @@ wakeup_heap:
 wakeup_stack:
 	.space	2048
 wakeup_stack_end:
-
-	.section ".signature","a"
-end_signature:
-	.long	WAKEUP_END_SIGNATURE

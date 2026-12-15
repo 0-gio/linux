@@ -843,7 +843,7 @@ Uint32 cslMarvell6063PortNum2PHYAddr(OPER_TYPE_E type, Uint32 portNum)
 */
 
 
-Int32 cslMarvell6063VlanDefaultSet(Uint32 portNum, CSL_SWITCH_VLAN_ENTRY * pVlnEntry)
+Int32 cslMarvell6063VlanDefaultSet(Uint32 portNum,PCSL_SWITCH_VLAN_TABLE pVlnEntry)
 {
     Uint32 regaddr,phyaddr,data;
 
@@ -853,7 +853,7 @@ Int32 cslMarvell6063VlanDefaultSet(Uint32 portNum, CSL_SWITCH_VLAN_ENTRY * pVlnE
 
      data = _cpswHalCommonMiiMdioUserAccessRead(pSwitchInfo,regaddr, phyaddr);
 
-    data = (data & (~(VLN_DEFAULT_MASK << VLN_DEFAULT_MASK_SHIFT))) | (pVlnEntry->vid & (VLN_DEFAULT_MASK << VLN_DEFAULT_MASK_SHIFT));
+    data = (data & (~(VLN_DEFAULT_MASK << VLN_DEFAULT_MASK_SHIFT))) | (pVlnEntry->vlanId & (VLN_DEFAULT_MASK << VLN_DEFAULT_MASK_SHIFT));
 
     _cpswHalCommonMiiMdioUserAccessWrite(pSwitchInfo,regaddr, phyaddr,data);
 
@@ -878,7 +878,7 @@ Int32 cslMarvell6063VlanDefaultSet(Uint32 portNum, CSL_SWITCH_VLAN_ENTRY * pVlnE
 *
 */
 
-Int32 cslMarvell6063VlanUpdate(CSL_SWITCH_VLAN_ENTRY * pVlnEntry)
+Int32 cslMarvell6063VlanUpdate(PCSL_SWITCH_VLAN_TABLE pVlnEntry)
 {
     Uint32 regaddr,phyaddr,portMask,idx,dbNum = 0;
     Uint32 data = 0;
@@ -889,9 +889,9 @@ Int32 cslMarvell6063VlanUpdate(CSL_SWITCH_VLAN_ENTRY * pVlnEntry)
     {
         /*  update the port mask register 0*/
    
-        for(portMask = pVlnEntry->mem_ports,idx=0;idx < 4; idx++,portMask >>= 1) 
+        for(portMask = pVlnEntry->portMask,idx=0;idx < 4; idx++,portMask >>= 1) 
         {
-            data |= ((PORT_MEMBER_MASK(portMask,pVlnEntry->tagged_ports >> idx) ) << (idx*4));
+            data |= ((PORT_MEMBER_MASK(portMask,pVlnEntry->portTagMask >> idx) ) << (idx*4));
         }
         
         regaddr = 7;
@@ -902,7 +902,7 @@ Int32 cslMarvell6063VlanUpdate(CSL_SWITCH_VLAN_ENTRY * pVlnEntry)
     
         for(data = 0;idx < 7; idx++,portMask >>= 1)
         {
-            data |= (PORT_MEMBER_MASK(portMask,pVlnEntry->tagged_ports >> idx) ) << ((idx - 4)*4);
+            data |= (PORT_MEMBER_MASK(portMask,pVlnEntry->portTagMask >> idx) ) << ((idx - 4)*4);
         }
         
         regaddr = 8;
@@ -913,7 +913,7 @@ Int32 cslMarvell6063VlanUpdate(CSL_SWITCH_VLAN_ENTRY * pVlnEntry)
 
     /* update VLAN id*/
         
-    data = pVlnEntry->vid | (pVlnEntry->valid << 12);
+    data = pVlnEntry->vlanId | (pVlnEntry->valid << 12);
     
     regaddr = 6;
     

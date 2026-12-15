@@ -35,6 +35,11 @@
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
 
+#ifndef CONFIG_BT_HCIBPA10X_DEBUG
+#undef  BT_DBG
+#define BT_DBG(D...)
+#endif
+
 #define VERSION "0.10"
 
 static struct usb_device_id bpa10x_table[] = {
@@ -62,7 +67,7 @@ struct hci_vendor_hdr {
 	__u8    type;
 	__le16  snum;
 	__le16  dlen;
-} __packed;
+} __attribute__ ((packed));
 
 static int bpa10x_recv(struct hci_dev *hdev, int queue, void *buf, int count)
 {
@@ -469,7 +474,7 @@ static int bpa10x_probe(struct usb_interface *intf, const struct usb_device_id *
 		return -ENOMEM;
 	}
 
-	hdev->bus = HCI_USB;
+	hdev->type = HCI_USB;
 	hdev->driver_data = data;
 
 	data->hdev = hdev;
@@ -483,8 +488,6 @@ static int bpa10x_probe(struct usb_interface *intf, const struct usb_device_id *
 	hdev->destruct = bpa10x_destruct;
 
 	hdev->owner = THIS_MODULE;
-
-	set_bit(HCI_QUIRK_NO_RESET, &hdev->quirks);
 
 	err = hci_register_dev(hdev);
 	if (err < 0) {

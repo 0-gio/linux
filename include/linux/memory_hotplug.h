@@ -13,16 +13,12 @@ struct mem_section;
 #ifdef CONFIG_MEMORY_HOTPLUG
 
 /*
- * Types for free bootmem stored in page->lru.next. These have to be in
- * some random range in unsigned long space for debugging purposes.
+ * Types for free bootmem.
+ * The normal smallest mapcount is -1. Here is smaller value than it.
  */
-enum {
-	MEMORY_HOTPLUG_MIN_BOOTMEM_TYPE = 12,
-	SECTION_INFO = MEMORY_HOTPLUG_MIN_BOOTMEM_TYPE,
-	MIX_SECTION_INFO,
-	NODE_INFO,
-	MEMORY_HOTPLUG_MAX_BOOTMEM_TYPE = NODE_INFO,
-};
+#define SECTION_INFO		(-1 - 1)
+#define MIX_SECTION_INFO	(-1 - 2)
+#define NODE_INFO		(-1 - 3)
 
 /*
  * pgdat resizing functions
@@ -73,13 +69,10 @@ extern void online_page(struct page *page);
 /* VM interface that may be used by firmware interface */
 extern int online_pages(unsigned long, unsigned long);
 extern void __offline_isolated_pages(unsigned long, unsigned long);
-
-#ifdef CONFIG_MEMORY_HOTREMOVE
-extern bool is_pageblock_removable_nolock(struct page *page);
-#endif /* CONFIG_MEMORY_HOTREMOVE */
+extern int offline_pages(unsigned long, unsigned long, unsigned long);
 
 /* reasonably generic interface to expand the physical pages in a zone  */
-extern int __add_pages(int nid, struct zone *zone, unsigned long start_pfn,
+extern int __add_pages(struct zone *zone, unsigned long start_pfn,
 	unsigned long nr_pages);
 extern int __remove_pages(struct zone *zone, unsigned long start_pfn,
 	unsigned long nr_pages);
@@ -87,7 +80,7 @@ extern int __remove_pages(struct zone *zone, unsigned long start_pfn,
 #ifdef CONFIG_NUMA
 extern int memory_add_physaddr_to_nid(u64 start);
 #else
-static inline int memory_add_physaddr_to_nid(u64 start)
+static inline int memory_add_physaddr_to_nid(u64 start __attribute__ ((unused)))
 {
 	return 0;
 }
@@ -139,25 +132,25 @@ static inline void arch_refresh_nodedata(int nid, pg_data_t *pgdat)
 #else /* !CONFIG_NUMA */
 
 /* never called */
-static inline pg_data_t *generic_alloc_nodedata(int nid)
+static inline pg_data_t *generic_alloc_nodedata(int nid __attribute__ ((unused)))
 {
 	BUG();
 	return NULL;
 }
-static inline void generic_free_nodedata(pg_data_t *pgdat)
+static inline void generic_free_nodedata(pg_data_t *pgdat __attribute__ ((unused)))
 {
 }
-static inline void arch_refresh_nodedata(int nid, pg_data_t *pgdat)
+static inline void arch_refresh_nodedata(int nid, pg_data_t *pgdat __attribute__ ((unused)))
 {
 }
 #endif /* CONFIG_NUMA */
 #endif /* CONFIG_HAVE_ARCH_NODEDATA_EXTENSION */
 
 #ifdef CONFIG_SPARSEMEM_VMEMMAP
-static inline void register_page_bootmem_info_node(struct pglist_data *pgdat)
+static inline void register_page_bootmem_info_node(struct pglist_data *pgdat __attribute__ ((unused)))
 {
 }
-static inline void put_page_bootmem(struct page *page)
+static inline void put_page_bootmem(struct page *page __attribute__ ((unused)))
 {
 }
 #else
@@ -165,34 +158,25 @@ extern void register_page_bootmem_info_node(struct pglist_data *pgdat);
 extern void put_page_bootmem(struct page *page);
 #endif
 
-/*
- * Lock for memory hotplug guarantees 1) all callbacks for memory hotplug
- * notifier will be called under this. 2) offline/online/add/remove memory
- * will not run simultaneously.
- */
-
-void lock_memory_hotplug(void);
-void unlock_memory_hotplug(void);
-
 #else /* ! CONFIG_MEMORY_HOTPLUG */
 /*
  * Stub functions for when hotplug is off
  */
-static inline void pgdat_resize_lock(struct pglist_data *p __attribute__((unused)), unsigned long *f __attribute__((unused))) {}
-static inline void pgdat_resize_unlock(struct pglist_data *p __attribute__((unused)), unsigned long *f __attribute__((unused))) {}
-static inline void pgdat_resize_init(struct pglist_data *pgdat __attribute__((unused))) {}
+static inline void pgdat_resize_lock(struct pglist_data *p __attribute__ ((unused)), unsigned long *f __attribute__ ((unused))) {}
+static inline void pgdat_resize_unlock(struct pglist_data *p __attribute__ ((unused)), unsigned long *f __attribute__ ((unused))) {}
+static inline void pgdat_resize_init(struct pglist_data *pgdat __attribute__ ((unused))) {}
 
-static inline unsigned zone_span_seqbegin(struct zone *zone __attribute__((unused)))
+static inline unsigned zone_span_seqbegin(struct zone *zone __attribute__ ((unused)))
 {
 	return 0;
 }
-static inline int zone_span_seqretry(struct zone *zone __attribute__((unused)), unsigned iv __attribute__((unused)))
+static inline int zone_span_seqretry(struct zone *zone __attribute__ ((unused)), unsigned iv __attribute__ ((unused)))
 {
 	return 0;
 }
-static inline void zone_span_writelock(struct zone *zone __attribute__((unused))) {}
-static inline void zone_span_writeunlock(struct zone *zone __attribute__((unused))) {}
-static inline void zone_seqlock_init(struct zone *zone __attribute__((unused))) {}
+static inline void zone_span_writelock(struct zone *zone __attribute__ ((unused))) {}
+static inline void zone_span_writeunlock(struct zone *zone __attribute__ ((unused))) {}
+static inline void zone_seqlock_init(struct zone *zone __attribute__ ((unused))) {}
 
 static inline int mhp_notimplemented(const char *func)
 {
@@ -201,28 +185,32 @@ static inline int mhp_notimplemented(const char *func)
 	return -ENOSYS;
 }
 
-static inline void register_page_bootmem_info_node(struct pglist_data *pgdat __attribute__((unused)))
+static inline void register_page_bootmem_info_node(struct pglist_data *pgdat __attribute__ ((unused)))
 {
 }
 
-static inline void lock_memory_hotplug(void) {}
-static inline void unlock_memory_hotplug(void) {}
-
 #endif /* ! CONFIG_MEMORY_HOTPLUG */
+
+/*
+ * Walk through all memory which is registered as resource.
+ * arg is (start_pfn, nr_pages, private_arg_pointer)
+ */
+extern int walk_memory_resource(unsigned long start_pfn,
+			unsigned long nr_pages, void *arg,
+			int (*func)(unsigned long, unsigned long, void *));
 
 #ifdef CONFIG_MEMORY_HOTREMOVE
 
-extern int is_mem_section_removable(unsigned long pfn __attribute__((unused)), unsigned long nr_pages __attribute__((unused)));
+extern int is_mem_section_removable(unsigned long pfn, unsigned long nr_pages);
 
 #else
-static inline int is_mem_section_removable(unsigned long pfn __attribute__((unused)),
-					unsigned long nr_pages __attribute__((unused)))
+static inline int is_mem_section_removable(unsigned long pfn __attribute__ ((unused)),
+					unsigned long nr_pages __attribute__ ((unused)))
 {
 	return 0;
 }
 #endif /* CONFIG_MEMORY_HOTREMOVE */
 
-extern int mem_online_node(int nid);
 extern int add_memory(int nid, u64 start, u64 size);
 extern int arch_add_memory(int nid, u64 start, u64 size);
 extern int remove_memory(u64 start, u64 size);

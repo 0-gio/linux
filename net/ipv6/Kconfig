@@ -21,18 +21,32 @@ menuconfig IPV6
 
 if IPV6
 
+config IPV6_CPE_RFC_6204
+	bool "IPv6: Basic Requirements for IPv6 Customer Edge Routers"
+	default n
+	---help---
+	  Implementation of to be RFC 6204 on top of Linux stack to enable both
+	  Router Advertisement on Local Network and Learning IPV6 address on 
+	  WAN interface.  Further information can be found in following link:
+
+	
+	  By default this feature is disabled, to enable choose Y here: If not sure
+	  choose N.
+
+	  see <http://www.rfc-editor.org/in-notes/authors/rfc6204.txt> for more details. 
+
 config IPV6_PRIVACY
-	bool "IPv6: Privacy Extensions (RFC 3041) support"
+	bool "IPv6: Privacy Extensions support"
 	---help---
 	  Privacy Extensions for Stateless Address Autoconfiguration in IPv6
-	  support.  With this option, additional periodically-altered
-	  pseudo-random global-scope unicast address(es) will be assigned to
+	  support.  With this option, additional periodically-alter 
+	  pseudo-random global-scope unicast address(es) will assigned to
 	  your interface(s).
 	
-	  We use our standard pseudo-random algorithm to generate the
-          randomized interface identifier, instead of one described in RFC 3041.
+	  We use our standard pseudo random algorithm to generate randomized
+	  interface identifier, instead of one described in RFC 3041.
 
-	  By default the kernel does not generate temporary addresses.
+	  By default, kernel do not generate temporary addresses.
 	  To use temporary addresses, do
 	
 	        echo 2 >/proc/sys/net/ipv6/conf/all/use_tempaddr 
@@ -43,9 +57,9 @@ config IPV6_ROUTER_PREF
 	bool "IPv6: Router Preference (RFC 4191) support"
 	---help---
 	  Router Preference is an optional extension to the Router
-	  Advertisement message which improves the ability of hosts
-	  to pick an appropriate router, especially when the hosts
-	  are placed in a multi-homed network.
+	  Advertisement message to improve the ability of hosts
+	  to pick more appropriate router, especially when the hosts
+	  is placed in a multi-homed network.
 
 	  If unsure, say N.
 
@@ -69,7 +83,7 @@ config IPV6_OPTIMISTIC_DAD
 
 config INET6_AH
 	tristate "IPv6: AH transformation"
-	select XFRM_ALGO
+	select XFRM
 	select CRYPTO
 	select CRYPTO_HMAC
 	select CRYPTO_MD5
@@ -81,7 +95,7 @@ config INET6_AH
 
 config INET6_ESP
 	tristate "IPv6: ESP transformation"
-	select XFRM_ALGO
+	select XFRM
 	select CRYPTO
 	select CRYPTO_AUTHENC
 	select CRYPTO_HMAC
@@ -201,22 +215,6 @@ config IPV6_TUNNEL
 
 	  If unsure, say N.
 
-config IPV6_GRE
-	tristate "IPv6: GRE tunnel"
-	select IPV6_TUNNEL
-	---help---
-	  Tunneling means encapsulating data of one protocol type within
-	  another protocol and sending it over a channel that understands the
-	  encapsulating protocol. This particular tunneling driver implements
-	  GRE (Generic Routing Encapsulation) and at this time allows
-	  encapsulating of IPv4 or IPv6 over existing IPv6 infrastructure.
-	  This driver is useful if the other endpoint is a Cisco router: Cisco
-	  likes GRE much better than the other Linux tunneling driver ("IP
-	  tunneling" above). In addition, GRE allows multicast redistribution
-	  through the tunnel.
-
-	  Saying M here will produce a module called ip6_gre. If unsure, say N.
-
 config IPV6_MULTIPLE_TABLES
 	bool "IPv6: Multiple Routing Tables"
 	depends on EXPERIMENTAL
@@ -238,25 +236,19 @@ config IPV6_SUBTREES
 
 	  If unsure, say N.
 
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/ipv6/Kconfig.ifx"
+endif
+
 config IPV6_MROUTE
 	bool "IPv6: multicast routing (EXPERIMENTAL)"
 	depends on IPV6 && EXPERIMENTAL
 	---help---
 	  Experimental support for IPv6 multicast forwarding.
-	  If unsure, say N.
-
-config IPV6_MROUTE_MULTIPLE_TABLES
-	bool "IPv6: multicast policy routing"
-	depends on IPV6_MROUTE
-	select FIB_RULES
-	help
-	  Normally, a multicast router runs a userspace daemon and decides
-	  what to do with a multicast packet based on the source and
-	  destination addresses. If you say Y here, the multicast router
-	  will also be able to take interfaces and packet marks into
-	  account and run multiple instances of userspace daemons
-	  simultaneously, each one handling a single table.
-
 	  If unsure, say N.
 
 config IPV6_PIMSM_V2

@@ -17,7 +17,6 @@
 #include <linux/rtnetlink.h>
 #include <linux/interrupt.h>
 #include <linux/spinlock.h>
-#include <linux/gfp.h>
 
 #include <crypto/ctr.h>
 #include <crypto/des.h>
@@ -97,13 +96,8 @@
 
 struct buffer_desc {
 	u32 phys_next;
-#ifdef __ARMEB__
 	u16 buf_len;
 	u16 pkt_len;
-#else
-	u16 pkt_len;
-	u16 buf_len;
-#endif
 	u32 phys_addr;
 	u32 __reserved[4];
 	struct buffer_desc *next;
@@ -111,30 +105,17 @@ struct buffer_desc {
 };
 
 struct crypt_ctl {
-#ifdef __ARMEB__
 	u8 mode;		/* NPE_OP_*  operation mode */
 	u8 init_len;
 	u16 reserved;
-#else
-	u16 reserved;
-	u8 init_len;
-	u8 mode;		/* NPE_OP_*  operation mode */
-#endif
 	u8 iv[MAX_IVLEN];	/* IV for CBC mode or CTR IV for CTR mode */
 	u32 icv_rev_aes;	/* icv or rev aes */
 	u32 src_buf;
 	u32 dst_buf;
-#ifdef __ARMEB__
 	u16 auth_offs;		/* Authentication start offset */
 	u16 auth_len;		/* Authentication data length */
 	u16 crypt_offs;		/* Cryption start offset */
 	u16 crypt_len;		/* Cryption data length */
-#else
-	u16 auth_len;		/* Authentication data length */
-	u16 auth_offs;		/* Authentication start offset */
-	u16 crypt_len;		/* Cryption data length */
-	u16 crypt_offs;		/* Cryption start offset */
-#endif
 	u32 aadAddr;		/* Additional Auth Data Addr for CCM mode */
 	u32 crypto_ctx;		/* NPE Crypto Param structure address */
 
@@ -228,7 +209,7 @@ static struct platform_device pseudo_dev = {
 	.id   = 0,
 	.num_resources = 0,
 	.dev  = {
-		.coherent_dma_mask = DMA_BIT_MASK(32),
+		.coherent_dma_mask = DMA_32BIT_MASK,
 		.release = dev_release,
 	}
 };
@@ -434,7 +415,6 @@ static void crypto_done_action(unsigned long arg)
 static int init_ixp_crypto(void)
 {
 	int ret = -ENODEV;
-	u32 msg[2] = { 0, 0 };
 
 	if (! ( ~(*IXP4XX_EXP_CFG2) & (IXP4XX_FEATURE_HASH |
 				IXP4XX_FEATURE_AES | IXP4XX_FEATURE_DES))) {
@@ -446,35 +426,9 @@ static int init_ixp_crypto(void)
 		return ret;
 
 	if (!npe_running(npe_c)) {
-		ret = npe_load_firmware(npe_c, npe_name(npe_c), dev);
-		if (ret) {
-			return ret;
-		}
-		if (npe_recv_message(npe_c, msg, "STATUS_MSG"))
-			goto npe_error;
-	} else {
-		if (npe_send_message(npe_c, msg, "STATUS_MSG"))
-			goto npe_error;
-
-		if (npe_recv_message(npe_c, msg, "STATUS_MSG"))
-			goto npe_error;
+		npe_load_firmware(npe_c, npe_name(npe_c), dev);
 	}
 
-	switch ((msg[1]>>16) & 0xff) {
-	case 3:
-		printk(KERN_WARNING "Firmware of %s lacks AES support\n",
-				npe_name(npe_c));
-		support_aes = 0;
-		break;
-	case 4:
-	case 5:
-		support_aes = 1;
-		break;
-	default:
-		printk(KERN_ERR "Firmware of %s lacks crypto support\n",
-			npe_name(npe_c));
-		return -ENODEV;
-	}
 	/* buffer_pool will also be used to sometimes store the hmac,
 	 * so assure it is large enough
 	 */
@@ -490,12 +444,10 @@ static int init_ixp_crypto(void)
 	if (!ctx_pool) {
 		goto err;
 	}
-	ret = qmgr_request_queue(SEND_QID, NPE_QLEN_TOTAL, 0, 0,
-				 "ixp_crypto:out", NULL);
+	ret = qmgr_request_queue(SEND_QID, NPE_QLEN_TOTAL, 0, 0);
 	if (ret)
 		goto err;
-	ret = qmgr_request_queue(RECV_QID, NPE_QLEN, 0, 0,
-				 "ixp_crypto:in", NULL);
+	ret = qmgr_request_queue(RECV_QID, NPE_QLEN, 0, 0);
 	if (ret) {
 		qmgr_release_queue(SEND_QID);
 		goto err;
@@ -505,10 +457,6 @@ static int init_ixp_crypto(void)
 
 	qmgr_enable_irq(RECV_QID);
 	return 0;
-
-npe_error:
-	printk(KERN_ERR "%s not responding\n", npe_name(npe_c));
-	ret = -EIO;
 err:
 	if (ctx_pool)
 		dma_pool_destroy(ctx_pool);
@@ -670,9 +618,6 @@ static int setup_auth(struct crypto_tfm *tfm, int encrypt, unsigned authsize,
 
 	/* write cfg word to cryptinfo */
 	cfgword = algo->cfgword | ( authsize << 6); /* (authsize/4) << 8 */
-#ifndef __ARMEB__
-	cfgword ^= 0xAA000000; /* change the "byte swap" flags */
-#endif
 	*(u32*)cinfo = cpu_to_be32(cfgword);
 	cinfo += sizeof(cfgword);
 
@@ -1044,7 +989,7 @@ static int aead_perform(struct aead_request *req, int encrypt,
 	memcpy(crypt->iv, req->iv, ivsize);
 
 	if (req->src != req->dst) {
-		BUG(); /* -ENOTSUP because of my laziness */
+		BUG(); /* -ENOTSUP because of my lazyness */
 	}
 
 	/* ASSOC data */

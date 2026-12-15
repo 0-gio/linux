@@ -44,7 +44,6 @@
 #endif/*--- #else  ---*//*--- #if defined(CONFIG_FUSIV_VX185) ---*/
 #include "avm_sammel.h"
 
-static atomic_t wdt_active;
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
@@ -138,19 +137,9 @@ void ar7wdt_hw_init(void) {
 #else
 #error unknown platform
 #endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-    atomic_set(&wdt_active, 1);
     return;
 }
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-int ar7wdt_hw_is_wdt_running(void) {
-    return atomic_read(&wdt_active);
-}
-/**--------------------------------------------------------------------------------**\
- * dummy
-\**--------------------------------------------------------------------------------**/
-void ar7wdt_hw_secure_wdt_disable(void) {
-}
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
@@ -164,7 +153,6 @@ void ar7wdt_hw_deinit(void) {
 #else
 #error unknown platform
 #endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-    atomic_set(&wdt_active, 0);
     return;
 }
 
@@ -178,12 +166,8 @@ void ar7wdt_hw_reboot(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
-    if(atomic_read(&wdt_active) == 0) {
-    	return;
-    }
 #if defined(WATCHDOG_USE_TIMER3)
 #elif !defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-    {
     unsigned int status;
     status = *(volatile unsigned int *)FUSIV_WDT_STAT;
     *FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_SERVICE; 
@@ -203,7 +187,6 @@ void ar7wdt_hw_trigger(void) {
             status & (1 << 1) ? "disabled " : "",
             status & (1 << 2) ? "overflow" : "",
             (status >> 3) & 0x3);
-    }
 #elif defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
     /*--- printk(KERN_ERR"%s: %p %x %x %x\n", __func__, VX185_CONTROL_WDT_BASE, *VX185_CONTROL_WDT_BASE, *VX185_TOP_COUNT_BASE, *VX185_PET_WDT_BASE); ---*/
     *VX185_PET_WDT_BASE = VX185_WDT_LOCKVALUE;
@@ -212,7 +195,7 @@ void ar7wdt_hw_trigger(void) {
 #endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
 
 }
-EXPORT_SYMBOL(ar7wdt_hw_trigger);
+
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 
 

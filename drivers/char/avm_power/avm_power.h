@@ -58,7 +58,7 @@ struct _power_managment_dest_entry {
     /*--- 8: ab hier asynchron ausfuehren (im Workerthread)  ---*/
 #define AVM_PM_ASYNC                           8
     int  mandatory;     
-    int  state;         /*--- Ãœbergabeparameter der fuer CallBackPowerManagmentControl ---*/
+    int  state;         /*--- Übergabeparameter der fuer CallBackPowerManagmentControl ---*/
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -192,9 +192,6 @@ struct _power_managment_clients *find_pwclient_by_name(char *client_name);
 int powermode_action(const struct _power_managment_dest_entry *powermodetab, unsigned int async_context);
 int powermode_action_nolist(char *client_name, int State);
 void avm_power_writeformaterror(char *text);
-int PowerManagmentRessourceInfo_Init(void);
-#define LOAD_INT(x) ((x) >> FSHIFT)
-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
 
 #define MODULE_NAME     "avm_power"
 /*--------------------------------------------------------------------------------*\
@@ -209,7 +206,7 @@ void avm_power_remote_sink_exit(void);
 extern unsigned int avm_power_disp_loadrate; 
 extern int avm_power_file_init(void);
 extern void avm_power_file_exit(void);
-char *display_per_cpurate(char *txt, int txt_len, unsigned int cpuspowerrate);
+unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen);
 
 /*--------------------------------------------------------------------------------*\
  * pm_info-Thread
@@ -239,14 +236,9 @@ extern enum _avm_cpu_mode avm_power_cpu_mode(void);
 /*--------------------------------------------------------------------------------*\
  * notifier for avm_power_speedstep.c
 \*--------------------------------------------------------------------------------*/
+void avm_power_speedstep_mode(void);
 int avm_power_speedstep_init(void);
 void avm_power_speedstep_exit(void);
-
-/**--------------------------------------------------------------------------------**\
- * avm_power_pm_qos.c
-\**--------------------------------------------------------------------------------**/
-int avm_power_pm_qos_init(void);
-void avm_power_pm_qos_exit(void);
 
 /*--------------------------------------------------------------------------------*\
  * notifier for avm_power_temperature.c
@@ -338,5 +330,18 @@ static inline int avm_power_write_find_special_char(char **p, char check_char) {
         return 1;
     (*p)++;
     return 0;
+}
+extern spinlock_t avmpower_lock;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline unsigned long avm_power_lock(void) {
+    unsigned long flags;
+    spin_lock_irqsave(&avmpower_lock, flags);
+    return flags;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline void avm_power_unlock(unsigned long flags) {
+	spin_unlock_irqrestore(&avmpower_lock, flags);
 }
 #endif /*--- #ifndef _AVM_POWER_H_ ---*/

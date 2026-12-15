@@ -29,17 +29,11 @@
 #include "viosrp.h"
 
 #define IBMVFC_NAME	"ibmvfc"
-#define IBMVFC_DRIVER_VERSION		"1.0.9"
-#define IBMVFC_DRIVER_DATE		"(August 5, 2010)"
+#define IBMVFC_DRIVER_VERSION		"1.0.2"
+#define IBMVFC_DRIVER_DATE		"(August 14, 2008)"
 
-#define IBMVFC_DEFAULT_TIMEOUT	60
-#define IBMVFC_ADISC_CANCEL_TIMEOUT	45
-#define IBMVFC_ADISC_TIMEOUT		15
-#define IBMVFC_ADISC_PLUS_CANCEL_TIMEOUT	\
-		(IBMVFC_ADISC_TIMEOUT + IBMVFC_ADISC_CANCEL_TIMEOUT)
+#define IBMVFC_DEFAULT_TIMEOUT	15
 #define IBMVFC_INIT_TIMEOUT		120
-#define IBMVFC_ABORT_TIMEOUT		8
-#define IBMVFC_ABORT_WAIT_TIMEOUT	40
 #define IBMVFC_MAX_REQUESTS_DEFAULT	100
 
 #define IBMVFC_DEBUG			0
@@ -59,11 +53,9 @@
  * Ensure we have resources for ERP and initialization:
  * 1 for ERP
  * 1 for initialization
- * 1 for NPIV Logout
- * 2 for BSG passthru
- * 2 for each discovery thread
+ * 1 for each discovery thread
  */
-#define IBMVFC_NUM_INTERNAL_REQ	(1 + 1 + 1 + 2 + (disc_threads * 2))
+#define IBMVFC_NUM_INTERNAL_REQ	(1 + 1 + disc_threads)
 
 #define IBMVFC_MAD_SUCCESS		0x00
 #define IBMVFC_MAD_NOT_SUPPORTED	0xF1
@@ -118,7 +110,6 @@ enum ibmvfc_vios_errors {
 	IBMVFC_TRANS_CANCELLED			= 0x0006,
 	IBMVFC_TRANS_CANCELLED_IMPLICIT	= 0x0007,
 	IBMVFC_INSUFFICIENT_RESOURCE		= 0x0008,
-	IBMVFC_PLOGI_REQUIRED			= 0x0010,
 	IBMVFC_COMMAND_FAILED			= 0x8000,
 };
 
@@ -131,7 +122,6 @@ enum ibmvfc_mad_types {
 	IBMVFC_IMPLICIT_LOGOUT	= 0x0040,
 	IBMVFC_PASSTHRU		= 0x0200,
 	IBMVFC_TMF_MAD		= 0x0100,
-	IBMVFC_NPIV_LOGOUT	= 0x0800,
 };
 
 struct ibmvfc_mad_common {
@@ -146,10 +136,6 @@ struct ibmvfc_mad_common {
 struct ibmvfc_npiv_login_mad {
 	struct ibmvfc_mad_common common;
 	struct srp_direct_buf buffer;
-}__attribute__((packed, aligned (8)));
-
-struct ibmvfc_npiv_logout_mad {
-	struct ibmvfc_mad_common common;
 }__attribute__((packed, aligned (8)));
 
 #define IBMVFC_MAX_NAME 256
@@ -210,8 +196,7 @@ struct ibmvfc_npiv_login_resp {
 #define IBMVFC_NATIVE_FC		0x01
 #define IBMVFC_CAN_FLUSH_ON_HALT	0x08
 	u32 reserved;
-	u64 capabilities;
-#define IBMVFC_CAN_FLUSH_ON_HALT	0x08
+	u64 capabilites;
 	u32 max_cmds;
 	u32 scsi_id_sz;
 	u64 max_dma_len;
@@ -353,6 +338,7 @@ struct ibmvfc_tmf {
 #define IBMVFC_TMF_LUA_VALID		0x40
 	u32 cancel_key;
 	u32 my_cancel_key;
+#define IBMVFC_TMF_CANCEL_KEY		0x80000000
 	u32 pad;
 	u64 reserved[2];
 }__attribute__((packed, aligned (8)));
@@ -469,10 +455,7 @@ struct ibmvfc_passthru_iu {
 	u16 error;
 	u32 flags;
 #define IBMVFC_FC_ELS		0x01
-#define IBMVFC_FC_CT_IU		0x02
 	u32 cancel_key;
-#define IBMVFC_PASSTHRU_CANCEL_KEY	0x80000000
-#define IBMVFC_INTERNAL_CANCEL_KEY	0x80000001
 	u32 reserved;
 	struct srp_direct_buf cmd;
 	struct srp_direct_buf rsp;
@@ -541,17 +524,11 @@ enum ibmvfc_async_event {
 	IBMVFC_AE_ADAPTER_FAILED	= 0x1000,
 };
 
-struct ibmvfc_async_desc {
-	const char *desc;
-	enum ibmvfc_async_event ae;
-	int log_level;
-};
-
 struct ibmvfc_crq {
-	volatile u8 valid;
-	volatile u8 format;
+	u8 valid;
+	u8 format;
 	u8 reserved[6];
-	volatile u64 ioba;
+	u64 ioba;
 }__attribute__((packed, aligned (8)));
 
 struct ibmvfc_crq_queue {
@@ -560,22 +537,14 @@ struct ibmvfc_crq_queue {
 	dma_addr_t msg_token;
 };
 
-enum ibmvfc_ae_link_state {
-	IBMVFC_AE_LS_LINK_UP		= 0x01,
-	IBMVFC_AE_LS_LINK_BOUNCED	= 0x02,
-	IBMVFC_AE_LS_LINK_DOWN		= 0x04,
-	IBMVFC_AE_LS_LINK_DEAD		= 0x08,
-};
-
 struct ibmvfc_async_crq {
-	volatile u8 valid;
-	u8 link_state;
-	u8 pad[2];
+	u8 valid;
+	u8 pad[3];
 	u32 pad2;
-	volatile u64 event;
-	volatile u64 scsi_id;
-	volatile u64 wwpn;
-	volatile u64 node_name;
+	u64 event;
+	u64 scsi_id;
+	u64 wwpn;
+	u64 node_name;
 	u64 reserved;
 }__attribute__((packed, aligned (8)));
 
@@ -588,7 +557,6 @@ struct ibmvfc_async_crq_queue {
 union ibmvfc_iu {
 	struct ibmvfc_mad_common mad_common;
 	struct ibmvfc_npiv_login_mad npiv_login;
-	struct ibmvfc_npiv_logout_mad npiv_logout;
 	struct ibmvfc_discover_targets discover_targets;
 	struct ibmvfc_port_login plogi;
 	struct ibmvfc_process_login prli;
@@ -603,8 +571,8 @@ enum ibmvfc_target_action {
 	IBMVFC_TGT_ACTION_NONE = 0,
 	IBMVFC_TGT_ACTION_INIT,
 	IBMVFC_TGT_ACTION_INIT_WAIT,
+	IBMVFC_TGT_ACTION_ADD_RPORT,
 	IBMVFC_TGT_ACTION_DEL_RPORT,
-	IBMVFC_TGT_ACTION_DELETED_RPORT,
 };
 
 struct ibmvfc_target {
@@ -616,15 +584,11 @@ struct ibmvfc_target {
 	int target_id;
 	enum ibmvfc_target_action action;
 	int need_login;
-	int add_rport;
 	int init_retries;
-	int logo_rcvd;
-	u32 cancel_key;
 	struct ibmvfc_service_parms service_parms;
 	struct ibmvfc_service_parms service_parms_change;
 	struct fc_rport_identifiers ids;
 	void (*job_step) (struct ibmvfc_target *);
-	struct timer_list timer;
 	struct kref kref;
 };
 
@@ -643,7 +607,6 @@ struct ibmvfc_event {
 	struct srp_direct_buf *ext_list;
 	dma_addr_t ext_list_token;
 	struct completion comp;
-	struct completion *eh_comp;
 	struct timer_list timer;
 };
 
@@ -657,10 +620,6 @@ struct ibmvfc_event_pool {
 
 enum ibmvfc_host_action {
 	IBMVFC_HOST_ACTION_NONE = 0,
-	IBMVFC_HOST_ACTION_RESET,
-	IBMVFC_HOST_ACTION_REENABLE,
-	IBMVFC_HOST_ACTION_LOGO,
-	IBMVFC_HOST_ACTION_LOGO_WAIT,
 	IBMVFC_HOST_ACTION_INIT,
 	IBMVFC_HOST_ACTION_INIT_WAIT,
 	IBMVFC_HOST_ACTION_QUERY,
@@ -668,7 +627,7 @@ enum ibmvfc_host_action {
 	IBMVFC_HOST_ACTION_TGT_DEL,
 	IBMVFC_HOST_ACTION_ALLOC_TGTS,
 	IBMVFC_HOST_ACTION_TGT_INIT,
-	IBMVFC_HOST_ACTION_TGT_DEL_FAILED,
+	IBMVFC_HOST_ACTION_TGT_ADD,
 };
 
 enum ibmvfc_host_state {
@@ -708,17 +667,12 @@ struct ibmvfc_host {
 	int disc_buf_sz;
 	int log_level;
 	struct ibmvfc_discover_targets_buf *disc_buf;
-	struct mutex passthru_mutex;
 	int task_set;
 	int init_retries;
 	int discovery_threads;
-	int abort_threads;
 	int client_migrated;
 	int reinit;
 	int delay_init;
-	int scan_complete;
-	int logged_in;
-	int aborting_passthru;
 	int events_to_log;
 #define IBMVFC_AE_LINKUP	0x0001
 #define IBMVFC_AE_LINKDOWN	0x0002
@@ -728,8 +682,6 @@ struct ibmvfc_host {
 	char partition_name[97];
 	void (*job_step) (struct ibmvfc_host *);
 	struct task_struct *work_thread;
-	struct tasklet_struct tasklet;
-	struct work_struct rport_add_work_q;
 	wait_queue_head_t init_wait_q;
 	wait_queue_head_t work_wait_q;
 };
@@ -737,26 +689,20 @@ struct ibmvfc_host {
 #define DBG_CMD(CMD) do { if (ibmvfc_debug) CMD; } while (0)
 
 #define tgt_dbg(t, fmt, ...)			\
-	DBG_CMD(dev_info((t)->vhost->dev, "%llX: " fmt, (t)->scsi_id, ##__VA_ARGS__))
+	DBG_CMD(dev_info((t)->vhost->dev, "%lX: " fmt, (t)->scsi_id, ##__VA_ARGS__))
 
 #define tgt_info(t, fmt, ...)		\
-	dev_info((t)->vhost->dev, "%llX: " fmt, (t)->scsi_id, ##__VA_ARGS__)
+	dev_info((t)->vhost->dev, "%lX: " fmt, (t)->scsi_id, ##__VA_ARGS__)
 
 #define tgt_err(t, fmt, ...)		\
-	dev_err((t)->vhost->dev, "%llX: " fmt, (t)->scsi_id, ##__VA_ARGS__)
-
-#define tgt_log(t, level, fmt, ...) \
-	do { \
-		if ((t)->vhost->log_level >= level) \
-			tgt_err(t, fmt, ##__VA_ARGS__); \
-	} while (0)
+	dev_err((t)->vhost->dev, "%lX: " fmt, (t)->scsi_id, ##__VA_ARGS__)
 
 #define ibmvfc_dbg(vhost, ...) \
 	DBG_CMD(dev_info((vhost)->dev, ##__VA_ARGS__))
 
 #define ibmvfc_log(vhost, level, ...) \
 	do { \
-		if ((vhost)->log_level >= level) \
+		if (level >= (vhost)->log_level) \
 			dev_err((vhost)->dev, ##__VA_ARGS__); \
 	} while (0)
 

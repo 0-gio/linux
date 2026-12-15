@@ -25,17 +25,23 @@
 #include <linux/pm.h>
 #include <linux/i2c.h>
 #include <linux/platform_device.h>
-#include <linux/slab.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
+#include <sound/soc-dapm.h>
 #include <sound/tlv.h>
 #include <sound/initval.h>
 
 #include "tlv320aic23.h"
 
 #define AIC23_VERSION "0.1"
+
+struct tlv320aic23_srate_reg_info {
+	u32 sample_rate;
+	u8 control;		/* SR3, SR2, SR1, SR0 and BOSR */
+	u8 divider;		/* if 0 CLKIN = MCLK, if 1 CLKIN = MCLK/2 */
+};
 
 /*
  * AIC23 register cache
@@ -85,8 +91,8 @@ static int tlv320aic23_write(struct snd_soc_codec *codec, unsigned int reg,
 	 * of data into val
 	 */
 
-	if (reg > 9 && reg != 15) {
-		printk(KERN_WARNING "%s Invalid register R%u\n", __func__, reg);
+	if ((reg < 0 || reg > 9) && (reg != 15)) {
+		printk(KERN_WARNING "%s Invalid register R%d\n", __func__, reg);
 		return -1;
 	}
 
@@ -98,7 +104,7 @@ static int tlv320aic23_write(struct snd_soc_codec *codec, unsigned int reg,
 	if (codec->hw_write(codec->control_data, data, 2) == 2)
 		return 0;
 
-	printk(KERN_ERR "%s cannot write %03x to register R%u\n", __func__,
+	printk(KERN_ERR "%s cannot write %03x to register R%d\n", __func__,
 	       value, reg);
 
 	return -EIO;
@@ -183,6 +189,24 @@ static const struct snd_kcontrol_new tlv320aic23_snd_controls[] = {
 	SOC_ENUM("Playback De-emphasis", tlv320aic23_deemph),
 };
 
+/* add non dapm controls */
+static int tlv320aic23_add_controls(struct snd_soc_codec *codec)
+{
+
+	int err, i;
+
+	for (i = 0; i < ARRAY_SIZE(tlv320aic23_snd_controls); i++) {
+		err = snd_ctl_add(codec->card,
+				  snd_soc_cnew(&tlv320aic23_snd_controls[i],
+					       codec, NULL));
+		if (err < 0)
+			return err;
+	}
+
+	return 0;
+
+}
+
 /* PGA Mixer controls for Line and Mic switch */
 static const struct snd_kcontrol_new tlv320aic23_output_mixer_controls[] = {
 	SOC_DAPM_SINGLE("Line Bypass Switch", TLV320AIC23_ANLG, 3, 1, 0),
@@ -237,199 +261,59 @@ static const struct snd_soc_dapm_route intercon[] = {
 
 };
 
-/* AIC23 driver data */
-struct aic23 {
-	enum snd_soc_control_type control_type;
-	void *control_data;
-	int mclk;
-	int requested_adc;
-	int requested_dac;
+/* tlv320aic23 related */
+static const struct tlv320aic23_srate_reg_info srate_reg_info[] = {
+	{4000, 0x06, 1},	/*  4000 */
+	{8000, 0x06, 0},	/*  8000 */
+	{16000, 0x0C, 1},	/* 16000 */
+	{22050, 0x11, 1},	/* 22050 */
+	{24000, 0x00, 1},	/* 24000 */
+	{32000, 0x0C, 0},	/* 32000 */
+	{44100, 0x11, 0},	/* 44100 */
+	{48000, 0x00, 0},	/* 48000 */
+	{88200, 0x1F, 0},	/* 88200 */
+	{96000, 0x0E, 0},	/* 96000 */
 };
-
-/*
- * Common Crystals used
- * 11.2896 Mhz /128 = *88.2k  /192 = 58.8k
- * 12.0000 Mhz /125 = *96k    /136 = 88.235K
- * 12.2880 Mhz /128 = *96k    /192 = 64k
- * 16.9344 Mhz /128 = 132.3k /192 = *88.2k
- * 18.4320 Mhz /128 = 144k   /192 = *96k
- */
-
-/*
- * Normal BOSR 0-256/2 = 128, 1-384/2 = 192
- * USB BOSR 0-250/2 = 125, 1-272/2 = 136
- */
-static const int bosr_usb_divisor_table[] = {
-	128, 125, 192, 136
-};
-#define LOWER_GROUP ((1<<0) | (1<<1) | (1<<2) | (1<<3) | (1<<6) | (1<<7))
-#define UPPER_GROUP ((1<<8) | (1<<9) | (1<<10) | (1<<11)        | (1<<15))
-static const unsigned short sr_valid_mask[] = {
-	LOWER_GROUP|UPPER_GROUP,	/* Normal, bosr - 0*/
-	LOWER_GROUP,			/* Usb, bosr - 0*/
-	LOWER_GROUP|UPPER_GROUP,	/* Normal, bosr - 1*/
-	UPPER_GROUP,			/* Usb, bosr - 1*/
-};
-/*
- * Every divisor is a factor of 11*12
- */
-#define SR_MULT (11*12)
-#define A(x) (SR_MULT/x)
-static const unsigned char sr_adc_mult_table[] = {
-	A(2), A(2), A(12), A(12),  0, 0, A(3), A(1),
-	A(2), A(2), A(11), A(11),  0, 0, 0, A(1)
-};
-static const unsigned char sr_dac_mult_table[] = {
-	A(2), A(12), A(2), A(12),  0, 0, A(3), A(1),
-	A(2), A(11), A(2), A(11),  0, 0, 0, A(1)
-};
-
-static unsigned get_score(int adc, int adc_l, int adc_h, int need_adc,
-		int dac, int dac_l, int dac_h, int need_dac)
-{
-	if ((adc >= adc_l) && (adc <= adc_h) &&
-			(dac >= dac_l) && (dac <= dac_h)) {
-		int diff_adc = need_adc - adc;
-		int diff_dac = need_dac - dac;
-		return abs(diff_adc) + abs(diff_dac);
-	}
-	return UINT_MAX;
-}
-
-static int find_rate(int mclk, u32 need_adc, u32 need_dac)
-{
-	int i, j;
-	int best_i = -1;
-	int best_j = -1;
-	int best_div = 0;
-	unsigned best_score = UINT_MAX;
-	int adc_l, adc_h, dac_l, dac_h;
-
-	need_adc *= SR_MULT;
-	need_dac *= SR_MULT;
-	/*
-	 * rates given are +/- 1/32
-	 */
-	adc_l = need_adc - (need_adc >> 5);
-	adc_h = need_adc + (need_adc >> 5);
-	dac_l = need_dac - (need_dac >> 5);
-	dac_h = need_dac + (need_dac >> 5);
-	for (i = 0; i < ARRAY_SIZE(bosr_usb_divisor_table); i++) {
-		int base = mclk / bosr_usb_divisor_table[i];
-		int mask = sr_valid_mask[i];
-		for (j = 0; j < ARRAY_SIZE(sr_adc_mult_table);
-				j++, mask >>= 1) {
-			int adc;
-			int dac;
-			int score;
-			if ((mask & 1) == 0)
-				continue;
-			adc = base * sr_adc_mult_table[j];
-			dac = base * sr_dac_mult_table[j];
-			score = get_score(adc, adc_l, adc_h, need_adc,
-					dac, dac_l, dac_h, need_dac);
-			if (best_score > score) {
-				best_score = score;
-				best_i = i;
-				best_j = j;
-				best_div = 0;
-			}
-			score = get_score((adc >> 1), adc_l, adc_h, need_adc,
-					(dac >> 1), dac_l, dac_h, need_dac);
-			/* prefer to have a /2 */
-			if ((score != UINT_MAX) && (best_score >= score)) {
-				best_score = score;
-				best_i = i;
-				best_j = j;
-				best_div = 1;
-			}
-		}
-	}
-	return (best_j << 2) | best_i | (best_div << TLV320AIC23_CLKIN_SHIFT);
-}
-
-#ifdef DEBUG
-static void get_current_sample_rates(struct snd_soc_codec *codec, int mclk,
-		u32 *sample_rate_adc, u32 *sample_rate_dac)
-{
-	int src = tlv320aic23_read_reg_cache(codec, TLV320AIC23_SRATE);
-	int sr = (src >> 2) & 0x0f;
-	int val = (mclk / bosr_usb_divisor_table[src & 3]);
-	int adc = (val * sr_adc_mult_table[sr]) / SR_MULT;
-	int dac = (val * sr_dac_mult_table[sr]) / SR_MULT;
-	if (src & TLV320AIC23_CLKIN_HALF) {
-		adc >>= 1;
-		dac >>= 1;
-	}
-	*sample_rate_adc = adc;
-	*sample_rate_dac = dac;
-}
-#endif
-
-static int set_sample_rate_control(struct snd_soc_codec *codec, int mclk,
-		u32 sample_rate_adc, u32 sample_rate_dac)
-{
-	/* Search for the right sample rate */
-	int data = find_rate(mclk, sample_rate_adc, sample_rate_dac);
-	if (data < 0) {
-		printk(KERN_ERR "%s:Invalid rate %u,%u requested\n",
-				__func__, sample_rate_adc, sample_rate_dac);
-		return -EINVAL;
-	}
-	tlv320aic23_write(codec, TLV320AIC23_SRATE, data);
-#ifdef DEBUG
-	{
-		u32 adc, dac;
-		get_current_sample_rates(codec, mclk, &adc, &dac);
-		printk(KERN_DEBUG "actual samplerate = %u,%u reg=%x\n",
-			adc, dac, data);
-	}
-#endif
-	return 0;
-}
 
 static int tlv320aic23_add_widgets(struct snd_soc_codec *codec)
 {
-	struct snd_soc_dapm_context *dapm = &codec->dapm;
-
-	snd_soc_dapm_new_controls(dapm, tlv320aic23_dapm_widgets,
+	snd_soc_dapm_new_controls(codec, tlv320aic23_dapm_widgets,
 				  ARRAY_SIZE(tlv320aic23_dapm_widgets));
-	/* set up audio path interconnects */
-	snd_soc_dapm_add_routes(dapm, intercon, ARRAY_SIZE(intercon));
 
+	/* set up audio path interconnects */
+	snd_soc_dapm_add_routes(codec, intercon, ARRAY_SIZE(intercon));
+
+	snd_soc_dapm_new_widgets(codec);
 	return 0;
 }
 
 static int tlv320aic23_hw_params(struct snd_pcm_substream *substream,
-				 struct snd_pcm_hw_params *params,
-				 struct snd_soc_dai *dai)
+				 struct snd_pcm_hw_params *params)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_codec *codec = rtd->codec;
-	u16 iface_reg;
-	int ret;
-	struct aic23 *aic23 = snd_soc_codec_get_drvdata(codec);
-	u32 sample_rate_adc = aic23->requested_adc;
-	u32 sample_rate_dac = aic23->requested_dac;
-	u32 sample_rate = params_rate(params);
-
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
-		aic23->requested_dac = sample_rate_dac = sample_rate;
-		if (!sample_rate_adc)
-			sample_rate_adc = sample_rate;
-	} else {
-		aic23->requested_adc = sample_rate_adc = sample_rate;
-		if (!sample_rate_dac)
-			sample_rate_dac = sample_rate;
-	}
-	ret = set_sample_rate_control(codec, aic23->mclk, sample_rate_adc,
-			sample_rate_dac);
-	if (ret < 0)
-		return ret;
+	struct snd_soc_device *socdev = rtd->socdev;
+	struct snd_soc_codec *codec = socdev->codec;
+	u16 iface_reg, data;
+	u8 count = 0;
 
 	iface_reg =
 	    tlv320aic23_read_reg_cache(codec,
 				       TLV320AIC23_DIGT_FMT) & ~(0x03 << 2);
+
+	/* Search for the right sample rate */
+	/* Verify what happens if the rate is not supported
+	 * now it goes to 96Khz */
+	while ((srate_reg_info[count].sample_rate != params_rate(params)) &&
+	       (count < ARRAY_SIZE(srate_reg_info))) {
+		count++;
+	}
+
+	data =  (srate_reg_info[count].divider << TLV320AIC23_CLKIN_SHIFT) |
+		(srate_reg_info[count]. control << TLV320AIC23_BOSR_SHIFT) |
+		TLV320AIC23_USB_CLK_ON;
+
+	tlv320aic23_write(codec, TLV320AIC23_SRATE, data);
+
 	switch (params_format(params)) {
 	case SNDRV_PCM_FORMAT_S16_LE:
 		break;
@@ -448,11 +332,11 @@ static int tlv320aic23_hw_params(struct snd_pcm_substream *substream,
 	return 0;
 }
 
-static int tlv320aic23_pcm_prepare(struct snd_pcm_substream *substream,
-				   struct snd_soc_dai *dai)
+static int tlv320aic23_pcm_prepare(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_codec *codec = rtd->codec;
+	struct snd_soc_device *socdev = rtd->socdev;
+	struct snd_soc_codec *codec = socdev->codec;
 
 	/* set active */
 	tlv320aic23_write(codec, TLV320AIC23_ACTIVE, 0x0001);
@@ -460,22 +344,17 @@ static int tlv320aic23_pcm_prepare(struct snd_pcm_substream *substream,
 	return 0;
 }
 
-static void tlv320aic23_shutdown(struct snd_pcm_substream *substream,
-				 struct snd_soc_dai *dai)
+static void tlv320aic23_shutdown(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_codec *codec = rtd->codec;
-	struct aic23 *aic23 = snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_device *socdev = rtd->socdev;
+	struct snd_soc_codec *codec = socdev->codec;
 
 	/* deactivate */
 	if (!codec->active) {
 		udelay(50);
 		tlv320aic23_write(codec, TLV320AIC23_ACTIVE, 0x0);
 	}
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-		aic23->requested_dac = 0;
-	else
-		aic23->requested_adc = 0;
 }
 
 static int tlv320aic23_mute(struct snd_soc_dai *dai, int mute)
@@ -522,8 +401,6 @@ static int tlv320aic23_set_dai_fmt(struct snd_soc_dai *codec_dai,
 		iface_reg |= TLV320AIC23_FOR_I2S;
 		break;
 	case SND_SOC_DAIFMT_DSP_A:
-		iface_reg |= TLV320AIC23_LRP_ON;
-	case SND_SOC_DAIFMT_DSP_B:
 		iface_reg |= TLV320AIC23_FOR_DSP;
 		break;
 	case SND_SOC_DAIFMT_RIGHT_J:
@@ -544,9 +421,13 @@ static int tlv320aic23_set_dai_fmt(struct snd_soc_dai *codec_dai,
 static int tlv320aic23_set_dai_sysclk(struct snd_soc_dai *codec_dai,
 				      int clk_id, unsigned int freq, int dir)
 {
-	struct aic23 *aic23 = snd_soc_dai_get_drvdata(codec_dai);
-	aic23->mclk = freq;
-	return 0;
+	struct snd_soc_codec *codec = codec_dai->codec;
+
+	switch (freq) {
+	case 12000000:
+		return 0;
+	}
+	return -EINVAL;
 }
 
 static int tlv320aic23_set_bias_level(struct snd_soc_codec *codec,
@@ -557,16 +438,13 @@ static int tlv320aic23_set_bias_level(struct snd_soc_codec *codec,
 	switch (level) {
 	case SND_SOC_BIAS_ON:
 		/* vref/mid, osc on, dac unmute */
-		reg &= ~(TLV320AIC23_DEVICE_PWR_OFF | TLV320AIC23_OSC_OFF | \
-			TLV320AIC23_DAC_OFF);
 		tlv320aic23_write(codec, TLV320AIC23_PWR, reg);
 		break;
 	case SND_SOC_BIAS_PREPARE:
 		break;
 	case SND_SOC_BIAS_STANDBY:
 		/* everything off except vref/vmid, */
-		tlv320aic23_write(codec, TLV320AIC23_PWR, reg | \
-			TLV320AIC23_CLK_OFF);
+		tlv320aic23_write(codec, TLV320AIC23_PWR, reg | 0x0040);
 		break;
 	case SND_SOC_BIAS_OFF:
 		/* everything off, dac mute, inactive */
@@ -574,7 +452,7 @@ static int tlv320aic23_set_bias_level(struct snd_soc_codec *codec,
 		tlv320aic23_write(codec, TLV320AIC23_PWR, 0xffff);
 		break;
 	}
-	codec->dapm.bias_level = level;
+	codec->bias_level = level;
 	return 0;
 }
 
@@ -582,17 +460,8 @@ static int tlv320aic23_set_bias_level(struct snd_soc_codec *codec,
 #define AIC23_FORMATS	(SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S20_3LE | \
 			 SNDRV_PCM_FMTBIT_S24_3LE | SNDRV_PCM_FMTBIT_S32_LE)
 
-static struct snd_soc_dai_ops tlv320aic23_dai_ops = {
-	.prepare	= tlv320aic23_pcm_prepare,
-	.hw_params	= tlv320aic23_hw_params,
-	.shutdown	= tlv320aic23_shutdown,
-	.digital_mute	= tlv320aic23_mute,
-	.set_fmt	= tlv320aic23_set_dai_fmt,
-	.set_sysclk	= tlv320aic23_set_dai_sysclk,
-};
-
-static struct snd_soc_dai_driver tlv320aic23_dai = {
-	.name = "tlv320aic23-hifi",
+struct snd_soc_dai tlv320aic23_dai = {
+	.name = "tlv320aic23",
 	.playback = {
 		     .stream_name = "Playback",
 		     .channels_min = 2,
@@ -605,43 +474,82 @@ static struct snd_soc_dai_driver tlv320aic23_dai = {
 		    .channels_max = 2,
 		    .rates = AIC23_RATES,
 		    .formats = AIC23_FORMATS,},
-	.ops = &tlv320aic23_dai_ops,
+	.ops = {
+		.prepare = tlv320aic23_pcm_prepare,
+		.hw_params = tlv320aic23_hw_params,
+		.shutdown = tlv320aic23_shutdown,
+		},
+	.dai_ops = {
+		    .digital_mute = tlv320aic23_mute,
+		    .set_fmt = tlv320aic23_set_dai_fmt,
+		    .set_sysclk = tlv320aic23_set_dai_sysclk,
+		    }
 };
+EXPORT_SYMBOL_GPL(tlv320aic23_dai);
 
-static int tlv320aic23_suspend(struct snd_soc_codec *codec,
+static int tlv320aic23_suspend(struct platform_device *pdev,
 			       pm_message_t state)
 {
+	struct snd_soc_device *socdev = platform_get_drvdata(pdev);
+	struct snd_soc_codec *codec = socdev->codec;
+
+	tlv320aic23_write(codec, TLV320AIC23_ACTIVE, 0x0);
 	tlv320aic23_set_bias_level(codec, SND_SOC_BIAS_OFF);
 
 	return 0;
 }
 
-static int tlv320aic23_resume(struct snd_soc_codec *codec)
+static int tlv320aic23_resume(struct platform_device *pdev)
 {
+	struct snd_soc_device *socdev = platform_get_drvdata(pdev);
+	struct snd_soc_codec *codec = socdev->codec;
+	int i;
 	u16 reg;
 
 	/* Sync reg_cache with the hardware */
-	for (reg = 0; reg <= TLV320AIC23_ACTIVE; reg++) {
+	for (reg = 0; reg < ARRAY_SIZE(tlv320aic23_reg); i++) {
 		u16 val = tlv320aic23_read_reg_cache(codec, reg);
 		tlv320aic23_write(codec, reg, val);
 	}
+
 	tlv320aic23_set_bias_level(codec, SND_SOC_BIAS_STANDBY);
+	tlv320aic23_set_bias_level(codec, codec->suspend_bias_level);
 
 	return 0;
 }
 
-static int tlv320aic23_probe(struct snd_soc_codec *codec)
+/*
+ * initialise the AIC23 driver
+ * register the mixer and dsp interfaces with the kernel
+ */
+static int tlv320aic23_init(struct snd_soc_device *socdev)
 {
-	struct aic23 *aic23 = snd_soc_codec_get_drvdata(codec);
-	int reg;
+	struct snd_soc_codec *codec = socdev->codec;
+	int ret = 0;
+	u16 reg;
 
-	printk(KERN_INFO "AIC23 Audio Codec %s\n", AIC23_VERSION);
-	codec->control_data = aic23->control_data;
-	codec->hw_write = (hw_write_t)i2c_master_send;
-	codec->hw_read = NULL;
+	codec->name = "tlv320aic23";
+	codec->owner = THIS_MODULE;
+	codec->read = tlv320aic23_read_reg_cache;
+	codec->write = tlv320aic23_write;
+	codec->set_bias_level = tlv320aic23_set_bias_level;
+	codec->dai = &tlv320aic23_dai;
+	codec->num_dai = 1;
+	codec->reg_cache_size = ARRAY_SIZE(tlv320aic23_reg);
+	codec->reg_cache =
+	    kmemdup(tlv320aic23_reg, sizeof(tlv320aic23_reg), GFP_KERNEL);
+	if (codec->reg_cache == NULL)
+		return -ENOMEM;
 
 	/* Reset codec */
 	tlv320aic23_write(codec, TLV320AIC23_RESET, 0);
+
+	/* register pcms */
+	ret = snd_soc_new_pcms(socdev, SNDRV_DEFAULT_IDX1, SNDRV_DEFAULT_STR1);
+	if (ret < 0) {
+		printk(KERN_ERR "tlv320aic23: failed to create pcms\n");
+		goto pcm_err;
+	}
 
 	/* power on device */
 	tlv320aic23_set_bias_level(codec, SND_SOC_BIAS_STANDBY);
@@ -674,31 +582,24 @@ static int tlv320aic23_probe(struct snd_soc_codec *codec)
 
 	tlv320aic23_write(codec, TLV320AIC23_ACTIVE, 0x1);
 
-	snd_soc_add_controls(codec, tlv320aic23_snd_controls,
-				ARRAY_SIZE(tlv320aic23_snd_controls));
+	tlv320aic23_add_controls(codec);
 	tlv320aic23_add_widgets(codec);
+	ret = snd_soc_register_card(socdev);
+	if (ret < 0) {
+		printk(KERN_ERR "tlv320aic23: failed to register card\n");
+		goto card_err;
+	}
 
-	return 0;
+	return ret;
+
+card_err:
+	snd_soc_free_pcms(socdev);
+	snd_soc_dapm_free(socdev);
+pcm_err:
+	kfree(codec->reg_cache);
+	return ret;
 }
-
-static int tlv320aic23_remove(struct snd_soc_codec *codec)
-{
-	tlv320aic23_set_bias_level(codec, SND_SOC_BIAS_OFF);
-	return 0;
-}
-
-static struct snd_soc_codec_driver soc_codec_dev_tlv320aic23 = {
-	.reg_cache_size = ARRAY_SIZE(tlv320aic23_reg),
-	.reg_word_size = sizeof(u16),
-	.reg_cache_default = tlv320aic23_reg,
-	.probe = tlv320aic23_probe,
-	.remove = tlv320aic23_remove,
-	.suspend = tlv320aic23_suspend,
-	.resume = tlv320aic23_resume,
-	.read = tlv320aic23_read_reg_cache,
-	.write = tlv320aic23_write,
-	.set_bias_level = tlv320aic23_set_bias_level,
-};
+static struct snd_soc_device *tlv320aic23_socdev;
 
 #if defined(CONFIG_I2C) || defined(CONFIG_I2C_MODULE)
 /*
@@ -708,30 +609,31 @@ static struct snd_soc_codec_driver soc_codec_dev_tlv320aic23 = {
 static int tlv320aic23_codec_probe(struct i2c_client *i2c,
 				   const struct i2c_device_id *i2c_id)
 {
-	struct aic23 *aic23;
+	struct snd_soc_device *socdev = tlv320aic23_socdev;
+	struct snd_soc_codec *codec = socdev->codec;
 	int ret;
 
 	if (!i2c_check_functionality(i2c->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
 		return -EINVAL;
 
-	aic23 = kzalloc(sizeof(struct aic23), GFP_KERNEL);
-	if (aic23 == NULL)
-		return -ENOMEM;
+	i2c_set_clientdata(i2c, codec);
+	codec->control_data = i2c;
 
-	i2c_set_clientdata(i2c, aic23);
-	aic23->control_data = i2c;
-	aic23->control_type = SND_SOC_I2C;
+	ret = tlv320aic23_init(socdev);
+	if (ret < 0) {
+		printk(KERN_ERR "tlv320aic23: failed to initialise AIC23\n");
+		goto err;
+	}
+	return ret;
 
-	ret =  snd_soc_register_codec(&i2c->dev,
-			&soc_codec_dev_tlv320aic23, &tlv320aic23_dai, 1);
-	if (ret < 0)
-		kfree(aic23);
+err:
+	kfree(codec);
+	kfree(i2c);
 	return ret;
 }
 static int __exit tlv320aic23_i2c_remove(struct i2c_client *i2c)
 {
-	snd_soc_unregister_codec(&i2c->dev);
-	kfree(i2c_get_clientdata(i2c));
+	put_device(&i2c->dev);
 	return 0;
 }
 
@@ -744,7 +646,7 @@ MODULE_DEVICE_TABLE(i2c, tlv320aic23_id);
 
 static struct i2c_driver tlv320aic23_i2c_driver = {
 	.driver = {
-		   .name = "tlv320aic23-codec",
+		   .name = "tlv320aic23",
 		   },
 	.probe = tlv320aic23_codec_probe,
 	.remove = __exit_p(tlv320aic23_i2c_remove),
@@ -753,27 +655,59 @@ static struct i2c_driver tlv320aic23_i2c_driver = {
 
 #endif
 
-static int __init tlv320aic23_modinit(void)
+static int tlv320aic23_probe(struct platform_device *pdev)
 {
-	int ret;
+	struct snd_soc_device *socdev = platform_get_drvdata(pdev);
+	struct snd_soc_codec *codec;
+	int ret = 0;
+
+	printk(KERN_INFO "AIC23 Audio Codec %s\n", AIC23_VERSION);
+
+	codec = kzalloc(sizeof(struct snd_soc_codec), GFP_KERNEL);
+	if (codec == NULL)
+		return -ENOMEM;
+
+	socdev->codec = codec;
+	mutex_init(&codec->mutex);
+	INIT_LIST_HEAD(&codec->dapm_widgets);
+	INIT_LIST_HEAD(&codec->dapm_paths);
+
+	tlv320aic23_socdev = socdev;
 #if defined(CONFIG_I2C) || defined(CONFIG_I2C_MODULE)
+	codec->hw_write = (hw_write_t) i2c_master_send;
+	codec->hw_read = NULL;
 	ret = i2c_add_driver(&tlv320aic23_i2c_driver);
-	if (ret != 0) {
-		printk(KERN_ERR "Failed to register TLV320AIC23 I2C driver: %d\n",
-		       ret);
-	}
+	if (ret != 0)
+		printk(KERN_ERR "can't add i2c driver");
 #endif
 	return ret;
 }
-module_init(tlv320aic23_modinit);
 
-static void __exit tlv320aic23_exit(void)
+static int tlv320aic23_remove(struct platform_device *pdev)
 {
+	struct snd_soc_device *socdev = platform_get_drvdata(pdev);
+	struct snd_soc_codec *codec = socdev->codec;
+
+	if (codec->control_data)
+		tlv320aic23_set_bias_level(codec, SND_SOC_BIAS_OFF);
+
+	snd_soc_free_pcms(socdev);
+	snd_soc_dapm_free(socdev);
 #if defined(CONFIG_I2C) || defined(CONFIG_I2C_MODULE)
 	i2c_del_driver(&tlv320aic23_i2c_driver);
 #endif
+	kfree(codec->reg_cache);
+	kfree(codec);
+
+	return 0;
 }
-module_exit(tlv320aic23_exit);
+struct snd_soc_codec_device soc_codec_dev_tlv320aic23 = {
+	.probe = tlv320aic23_probe,
+	.remove = tlv320aic23_remove,
+	.suspend = tlv320aic23_suspend,
+	.resume = tlv320aic23_resume,
+};
+EXPORT_SYMBOL_GPL(soc_codec_dev_tlv320aic23);
 
 MODULE_DESCRIPTION("ASoC TLV320AIC23 codec driver");
 MODULE_AUTHOR("Arun KS <arunks@mistralsolutions.com>");

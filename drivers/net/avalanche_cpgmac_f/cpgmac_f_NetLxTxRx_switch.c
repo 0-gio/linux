@@ -116,7 +116,7 @@
 #include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 #if defined (CONFIG_MIPS_AVALANCHE_COLORED_LED)
 #include <led_manager.h>
 #endif
@@ -136,7 +136,7 @@
 #include <linux/psp_trace.h>
 #endif
 
-#include <mach/generic/pal.h>
+#include "pal.h"
 #include "cpgmac_f_NetLx_switch.h"      /* This will include required DDC headers */
 #include "cpgmac_f_NetLxCfg.h"
 

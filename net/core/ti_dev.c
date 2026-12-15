@@ -1,10 +1,11 @@
 /*
+ *
  * ti_dev.c
  * Description:
  * TI network device implementation
  *
- *  Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/
- *
+ * Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/ 
+ * 
  *  This program is free software; you can distribute it and/or modify it
  *  under the terms of the GNU General Public License (Version 2) as
  *  published by the Free Software Foundation.
@@ -73,7 +74,7 @@ int ti_register_protocol_handler (struct net_device* dev, int (*packet_handler)(
 {
     if (dev->packet_handler != NULL)
     {
-        printk ("Info: Device %s already has a packet handler 0x%p installed\n", dev->name, dev->packet_handler);
+        printk ("Error: Device %s has a packet handler 0x%p installed\n", dev->name, dev->packet_handler);
         return -1;
     }
 
@@ -96,7 +97,7 @@ int ti_deregister_protocol_handler (struct net_device* dev)
 {
     if (dev->packet_handler == NULL)
     {
-        printk ("Info: Device %s has no packet handler installed\n", dev->name);
+        //printk ("Error: Device %s has no packet handler installed\n", dev->name);
         return -1;
     }
 
@@ -111,82 +112,6 @@ EXPORT_SYMBOL(ti_deregister_protocol_handler);
 #endif /* CONFIG_TI_DEVICE_PROTOCOL_HANDLING */
 
 
-#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
-/**************************************************************************
- * FUNCTION NAME : intel_ns_handler
- **************************************************************************
- * DESCRIPTION   :
- *  The function calls the ns_handler function of the device
- *
- * RETURNS       :
- *  0   -   drop
- *  1  -   accept
- ***************************************************************************/
- 
-int intel_ns_handler (struct net_device *dev,struct	in6_addr* dst_addr,unsigned char banned_flags)
-{
-    if (dev->ns_handler == NULL)
-        return 1;
-
-    return dev->ns_handler(dev,dst_addr,banned_flags);
-}
-
-
-/**************************************************************************
- * FUNCTION NAME : intel_register_ns_handler
- **************************************************************************
- * DESCRIPTION   :
- *  The function registers a neighbour solicitation handler which passes all the received
- *  packets to the ns handler for the device.
- *
- * RETURNS       :
- *  0   -   Success
- *  <0  -   Error
- ***************************************************************************/
-int intel_register_ns_handler (struct net_device* dev, int (*ns_handler)(struct net_device *dev,struct	in6_addr* dst_addr,unsigned char banned_flags))
-{
-    if (dev->ns_handler != NULL)
-    {
-        printk ("Info: Device %s already has a packet handler 0x%p installed\n", dev->name, dev->ns_handler);
-        return -1;
-    }
-
-    /* Register the packet handler. */
-    dev->ns_handler = ns_handler;
-    return 0;
-}
-
-/**************************************************************************
- * FUNCTION NAME : intel_deregister_ns_handler
- **************************************************************************
- * DESCRIPTION   :
- *  The function deregisters the ns handler
- *
- * RETURNS       :
- *  0   -   Success
- *  <0  -   Error
- ***************************************************************************/
-int intel_deregister_ns_handler (struct net_device* dev)
-{
-    if (dev->ns_handler == NULL)
-    {
-        printk ("KERN_INFO : Device %s has no packet handler installed\n", dev->name);
-        return -1;
-    }
-
-    /* Register the packet handler. */
-    dev->ns_handler = NULL;
-    return 0;
-}
-
-EXPORT_SYMBOL(intel_register_ns_handler); 
-EXPORT_SYMBOL(intel_deregister_ns_handler);
-EXPORT_SYMBOL(intel_ns_handler);
-#endif
-
-
-
-
 #ifdef CONFIG_TI_DEVICE_INDEX_REUSE
 
 /**************************************************************************
@@ -194,7 +119,7 @@ EXPORT_SYMBOL(intel_ns_handler);
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to allocate a new unique device index. The maximum 
- *  number of device index is 64
+ *  number of device index is 32
  *  stacks so that any custom protocol handling can be done. 
  *
  * RETURNS       :
@@ -211,7 +136,7 @@ int ti_dev_new_index(struct net *net)
 
     while (ifindex++ < TI_MAX_DEVICE_INDEX)
     {
-		if (!__dev_get_by_index(net,ifindex))
+		if (!__dev_get_by_index(net, ifindex))
 			return ifindex;
 	}
     printk ("Error: Failed to allocate netdevice index\n");
@@ -312,7 +237,7 @@ int ti_register_egress_hook_handler (struct net_device* dev, int (*egress_hook)(
     /* Check if an egress hook is already attached. */
     if (dev->egress_hook != NULL)
     {
-        printk ("Info: Device %s already has an egress hook 0x%p installed\n", dev->name, dev->egress_hook);
+        printk ("Error: Device %s has an egress hook 0x%p installed\n", dev->name, dev->egress_hook);
         return -1;
     }
 
@@ -335,7 +260,7 @@ int ti_deregister_egress_hook_handler (struct net_device* dev)
 {
     if (dev->egress_hook == NULL)
     {
-        printk ("Info: Device %s has no egress hook installed\n", dev->name);
+        //printk ("Error: Device %s has no egress hook installed\n", dev->name);
         return -1;
     }
 
@@ -346,7 +271,6 @@ int ti_deregister_egress_hook_handler (struct net_device* dev)
 
 EXPORT_SYMBOL(ti_register_egress_hook_handler); 
 EXPORT_SYMBOL(ti_deregister_egress_hook_handler);
-EXPORT_SYMBOL(ti_egress_hook_handler);
 EXPORT_SYMBOL(ti_protocol_handler); 
 
 #endif /* CONFIG_TI_EGRESS_HOOK */
@@ -417,7 +341,7 @@ int ti_deregister_docsis_egress_hook_handler (struct net_device* dev)
 {
     if (dev->docsis_egress_hook == NULL)
     {
-        printk ("Error: Device %s has no egress hook installed\n", dev->name);
+        //printk ("Error: Device %s has no egress hook installed\n", dev->name);
         return -1;
     }
 
@@ -430,84 +354,3 @@ EXPORT_SYMBOL(ti_register_docsis_egress_hook_handler);
 EXPORT_SYMBOL(ti_deregister_docsis_egress_hook_handler);
 
 #endif /* CONFIG_TI_DOCSIS_EGRESS_HOOK */
-
-#ifdef CONFIG_TI_GW_EGRESS_HOOK
-
-/**************************************************************************
- * FUNCTION NAME : ti_gw_egress_hook_handler
- **************************************************************************
- * DESCRIPTION   :
- *  The function is called before the packet is passed to the driver for
- *  transmission. 
- *
- * RETURNS       :
- *  0   -   Packet can be passed to the driver.
- *  <0  -   The packet should NOT be passed to the driver.
- *
- * NOTES         :
- *  If the hook does not want the packet to be passed to the driver it
- *  is the responsibility of the hook to clean the packet memory.
- ***************************************************************************/
-int ti_gw_egress_hook_handler (struct net_device* dev, struct sk_buff *skb)
-{
-    /* Check if there is an egress hook installed on the device or not? */
-    if (dev->gw_egress_hook == NULL)
-        return 0;
-
-    /* Pass the control to the egress hook */
-    return dev->gw_egress_hook(skb);
-}
-
-/**************************************************************************
- * FUNCTION NAME : ti_register_gw_egress_hook_handler
- **************************************************************************
- * DESCRIPTION   :
- *  The function registers an egress hook which is attached to a networking
- *  device. 
- *
- * RETURNS       :
- *  0   -   Success
- *  <0  -   Error
- ***************************************************************************/
-int ti_register_gw_egress_hook_handler (struct net_device* dev, int (*gw_egress_hook)(struct sk_buff *skb))
-{
-    /* Check if an egress hook is already attached. */
-    if (dev->gw_egress_hook != NULL)
-    {
-        printk ("Error: Device %s has an egress hook 0x%p installed\n", dev->name, dev->gw_egress_hook);
-        return -1;
-    }
-	
-    /* Register the egress hook. */
-    dev->gw_egress_hook = gw_egress_hook;
-    return 0;
-}
-
-/**************************************************************************
- * FUNCTION NAME : ti_deregister_gw_egress_hook_handler
- **************************************************************************
- * DESCRIPTION   :
- *  The function deregisters the egress hook.
- *
- * RETURNS       :
- *  0   -   Success
- *  <0  -   Error
- ***************************************************************************/
-int ti_deregister_gw_egress_hook_handler (struct net_device* dev)
-{
-    if (dev->gw_egress_hook == NULL)
-    {
-        printk ("Error: Device %s has no egress hook installed\n", dev->name);
-        return -1;
-    }
-
-    /* De-register the egress hook. */
-    dev->gw_egress_hook = NULL;
-    return 0;
-}
-
-EXPORT_SYMBOL(ti_register_gw_egress_hook_handler); 
-EXPORT_SYMBOL(ti_deregister_gw_egress_hook_handler);
-
-#endif /* CONFIG_TI_GW_EGRESS_HOOK */
-

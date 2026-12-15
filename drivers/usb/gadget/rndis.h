@@ -33,7 +33,7 @@
  * These changes are covered under version 2 of the GNU General Public License,
  * dated June 1991.
  */
- 
+
 #ifndef _LINUX_RNDIS_H
 #define _LINUX_RNDIS_H
 
@@ -245,7 +245,6 @@ typedef struct rndis_resp_t
 #ifdef CONFIG_MACH_PUMA5
 #define RNDIS_MAX_MULTICAST_SIZE        32
 #endif
-
 typedef struct rndis_params
 {
 	u8			confignr;
@@ -255,33 +254,32 @@ typedef struct rndis_params
 	u32			medium;
 	u32			speed;
 	u32			media_state;
+
 #ifdef CONFIG_MACH_PUMA5
 	u8			perm_mac[6];
 	u8			*host_mac;
 #else
-	const u8         *host_mac;
+	const u8		*host_mac;
 #endif
 	u16			*filter;
 	struct net_device	*dev;
-	struct net_device_stats *stats;
 
 	u32			vendorID;
 	const char		*vendorDescr;
-    int			(*ack) (struct net_device *);
 	void			(*resp_avail)(void *v);
 	void			*v;
 	struct list_head	resp_queue;
 #ifdef CONFIG_MACH_PUMA5
 	u8                      mcast_addr [RNDIS_MAX_MULTICAST_SIZE] [6];
-#endif	
+#endif
+
 } rndis_params;
 
 /* RNDIS Message parser and other useless functions */
 int  rndis_msg_parser (u8 configNr, u8 *buf);
-int  rndis_register (int (*rndis_control_ack) (struct net_device *));
+int  rndis_register(void (*resp_avail)(void *v), void *v);
 void rndis_deregister (int configNr);
 int  rndis_set_param_dev (u8 configNr, struct net_device *dev,
-			 struct net_device_stats *stats,
 			 u16 *cdc_filter);
 int  rndis_set_param_vendor (u8 configNr, u32 vendorID,
 			    const char *vendorDescr);

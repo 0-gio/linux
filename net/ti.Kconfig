@@ -32,16 +32,7 @@ config TI_UNMANAGED_BRIDGE
 	help
         This feature enables the bridged interfaces to be unmanaged i.e. there is no
         connectivity from a bridged interface to the local stack. 
-config INTEL_KERNEL_DOCSIS_SUPPORT
-	bool "INTEL DOCSIS support in kernel"
-        default y
-	help
-	This feature is available for DOCSIS support in kernel. 
-config INTEL_KERNEL_BBU_SUPPORT
-	bool "INTEL BBU support in kernel"
-        default n
-	help
-	This feature is available for BBU support in kernel. 
+
 config TI_META_DATA
 	bool "TI Meta Data"
     default y
@@ -51,23 +42,6 @@ config TI_META_DATA
         is available for all networking layers. The feature does not define the format of 
         meta data but 4 bytes are available for storing information.
          
-config INTEL_NF_TRIGGER_SUPPORT
-	bool "Intel Netfilter Port Trigger"
-    default y
-	help
-        This feature allows to use Port Trigger module of iptables/Netfilter 
-
-config INTEL_NF_GWMETA_SUPPORT
-	bool "Intel Gateway Packet Meta Data"
-    default y
-	help
-        This feature allows to label skb data of ip packets (GWMETA module of iptables/Netfilter )
-config INTEL_NF_WEBSTR_SUPPORT
-         bool "WEBSTR match support"
-    default y
-	help
-        This option allows to match string in http web header
-
 config TI_IP_PKTINFO_SOCKOPT
 	bool "TI IP level socket options <TI_IP_PKTINFO>/<TI_IPV6_PKTINFO>"
     default y
@@ -95,14 +69,7 @@ config TI_DOCSIS_INPUT_DEV
 	bool "TI Docsis Input Device"
     default y
 	help
-        This feature is an extension to SKB to support docsis specific requirement.
-
-config INTEL_DOCSIS_ICMP_IIF
-	bool "Intel  Docsis ICMP Interface Index"
-    default y
-	help
-        This feature is an extension to ICMP to support docsis specific requirement
-	We use the docsis_icmp_iif to support ICMP when wan0, mta0 or erouter0 are on the same subnet
+        This feature is an extension to the input dev field to support docsis specific requirement
 
 config TI_L2_SELECTIVE_FORWARDER
 	bool "TI Layer2 Selective Forwarder"
@@ -120,13 +87,6 @@ config TI_L2_SELECTIVE_FORWARDER_TEST
 	help
         This feature tests the Layer 2 Selective Forwarder feature. This feature is for debug and 
         testing purposes only and SHOULD be turned OFF in production version
-
-config INTEL_L2VPN_L2CP_FORWARD
-        bool "Intel L2VPN L2 Control Protocol Forward"
-    default y
-        help
-        This feature enables L2VPN L2 Control Protocol handling according to L2VPN specification
-
 
 config TI_DEVICE_INDEX_REUSE
 	bool "TI Device Index Reuse"
@@ -152,20 +112,6 @@ config TI_DOCSIS_EGRESS_HOOK
         basis. The hooks are installed just before the packet is passed to the 
 	driver for transmission.
 
-config TI_DDH_GW
-        bool "TI DDH GW"
-        default n
-        help
-        This flag indicates that DDH should operate under GW condition 
-
-config TI_GW_EGRESS_HOOK
-	bool "TI GW Egress Hook"
-	default n
-	help
-        This feature inteand for GW it allows user specified hooks to be installed 
-	on a per device basis. The hooks are installed just before the packet is passed 
-	to the driver for transmission.
-
 config TI_EGRESS_HOOK
 	bool "TI Egress Hook"
 	default n
@@ -174,22 +120,6 @@ config TI_EGRESS_HOOK
         basis. The hooks are installed just before the packet is passed to the 
         driver for transmission. The hook is the "Egress" counterpoint for the 
         Device protocol handling.
-
-config TI_ICMP_ECHO_REPLY_NETFILTER_BYPASS
-	bool "TI ICMP echo reply netfilter bypass"
-	default n
-	help
-		Hack to bypass the Netfilter logic for ICMP echo reply. This bypass may be 
-		necessary when the Netfilter logic change the ICMP echo reply source MAC addres.
-
-config INTEL_NS_DEVICE_FILTER
-	bool "INTEL neighbour solicit device filter"
-	default y
-	help
-		This feature allows a neighbour solicit handler to be installed on a 
-		per device basis to do neighbour solicit filtering to neighbour solicit packets not destined
-		to the device.
-
 menu "TI Packet Processor Subsystem"
 
 config TI_PACKET_PROCESSOR
@@ -199,26 +129,12 @@ config TI_PACKET_PROCESSOR
         The TI packet processor is a hardware acclerator which can be used to acclerate
         sessions and can improve the throughput of the system. 
 
-config AVM_WLANNI
-	bool "AVM Packet Processor acceleration for WLAN"
-    	default y
-    	depends on TI_PACKET_PROCESSOR
-	help
-        Enable AVM packet processor acceleration for WLAN mechanism. 
-
 config TI_PACKET_PROCESSOR_STATS
 	bool "TI Packet Processor statistics"
-    	default y
-    	depends on TI_PACKET_PROCESSOR
+    default y
+    depends on TI_PACKET_PROCESSOR
 	help
         Enable TI packet processor statistics mechanism. 
-
-config TI_MAC_COUNT_FEATURE
-	bool "Mac Count Element statistics"
-    	default y
-    	depends on TI_PACKET_PROCESSOR_STATS
-	help
-        Enable Mac Count Element Satistics mechanism. 
 
 config TI_PACKET_PROCESSOR_EXT_SWITCH
     bool "TI Packet Processor external switch support"
@@ -229,6 +145,19 @@ config TI_PACKET_PROCESSOR_EXT_SWITCH
         prioritization by the external ethernet switch hardware. The VLAN tagging technique
         might be used.
     
+config TI_PACKET_PROCESSOR_SIMULATION
+	bool "TI Packet Processor Simulation Code"
+    default y
+    depends on TI_PACKET_PROCESSOR
+    select TI_DEVICE_PROTOCOL_HANDLING
+	help
+        This is a packet processor simulation code used for testing the PPM. The simulation
+        code is provided as a template to understand and analyze system behavior after the
+        packet processor has been introduced. This is considered as pure test code and 
+        should be turned OFF for all production builds. The code uses the device specific
+        protocol handling feature to attach itself before the networking stack so that it can
+        capture packets and bypass the networking stack functionality.
+
 config TI_HIL_DEBUG
 	bool "Enable HIL Debug"
     default y
@@ -255,14 +184,6 @@ config TI_HIL_PROFILE_STATIC
       The HIL static profile demonstrates the creation of the PP session data 
       structure, i.e LUT and modification record based on user input from the console.
 
-config TI_HIL_PROFILE_INTRUSIVE_PP2K
-	bool "HIL Intrusive Profile PP2K"
-    select TI_EGRESS_HOOK
-    select TI_DEVICE_PROTOCOL_HANDLING
-	help
-      The HIL Intrusive mode profile hooks into the data path to capture necessary 
-      information for session creation. 
-
 endchoice
 
 config INTEL_PP_TUNNEL_SUPPORT
@@ -275,55 +196,6 @@ config INTEL_PP_TUNNEL_SUPPORT
 
       
 endmenu
-config INTEL_IRQ_THREAD_CHANGE_PRIORITY
-	bool "Change scheduler policy and priority "
-        default y
-        depends on IRQ_FORCED_THREADING
-	help
-      Enable to change scheduler policy and priority
-
-config INTEL_DEFAULT_IPV6_AUTOCONF_DISABLES_IPV6_AUTOCONF
-	bool "Disable IPv6 Autoconf if the default Autoconf is False"
-        default y
-	help
-      Enable to allow the default Autoconf (set to False) to disable IPv6 Autoconf for newly created interfaces
-
-config INTEL_MAX_BRIDGE_MACS_LIMIT
-	bool "Enable limitation upon max briged CPE macs"
-	default y
-	help
-       Enable limitaion upon maximun number of CPE MAC addresses that can be saved in bridge DB. this is to eliminate memory leak
-
-config INTEL_MAX_BRIDGE_MACS
-        int "INTEL maximum bridge macs"
-	depends on INTEL_MAX_BRIDGE_MACS_LIMIT
-        default 1024
-        range 1 65536
-        help
-       Maximun number of CEPs MACs connected to bridge.
-
-config INTEL_KERNEL_VOICE_SUPPORT
-	bool "INTEL VOICE support in kernel"
-        default n
-	help
-	This feature is available for VOICE support in kernel. 
-
-config AVM_PP_PRIO_SUPPORT
-	bool "Count traffic per priority (AVM)"
-        default y
-        depends on TI_PACKET_PROCESSOR
-	help
-	Count traffic per priority.
-	(Recompile NETWORK_SOURCE if changed)
-
-config AVM_PP_QOS_SUPPORT
-	bool "PP DOCSIS Upstream AVM Qos support."
-        default y
-        depends on TI_PACKET_PROCESSOR
-        depends on AVM_PP_PRIO_SUPPORT
-	help
-	Use different Queues for DOCSIS Upstream QOS.
-	(Recompile DOCSIS if changed)
 
 endmenu
 

@@ -5,13 +5,10 @@
  *		    Carsten Otte <Cotte@de.ibm.com>
  *		    Martin Schwidefsky <schwidefsky@de.ibm.com>
  * Bugreports.to..: <Linux390@de.ibm.com>
- * Copyright IBM Corp. 1999, 2009
+ * (C) IBM Corporation, IBM Deutschland Entwicklung GmbH, 1999-2001
+ *
  */
 
-#define KMSG_COMPONENT "dasd"
-#define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
-
-#include <linux/kernel_stat.h>
 #include <linux/kmod.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -20,14 +17,11 @@
 #include <linux/slab.h>
 #include <linux/buffer_head.h>
 #include <linux/hdreg.h>
-#include <linux/async.h>
-#include <linux/mutex.h>
 
 #include <asm/ccwdev.h>
 #include <asm/ebcdic.h>
 #include <asm/idals.h>
-#include <asm/itcw.h>
-#include <asm/diag.h>
+#include <asm/todclk.h>
 
 /* This is ugly... */
 #define PRINTK_HEADER "dasd:"
@@ -37,9 +31,6 @@
  * SECTION: Constant definitions to be used within this file
  */
 #define DASD_CHANQ_MAX_SIZE 4
-
-#define DASD_SLEEPON_START_TAG	(void *) 1
-#define DASD_SLEEPON_END_TAG	(void *) 2
 
 /*
  * SECTION: exported variables of dasd.c
@@ -65,12 +56,7 @@ static int dasd_flush_block_queue(struct dasd_block *);
 static void dasd_device_tasklet(struct dasd_device *);
 static void dasd_block_tasklet(struct dasd_block *);
 static void do_kick_device(struct work_struct *);
-static void do_restore_device(struct work_struct *);
-static void do_reload_device(struct work_struct *);
 static void dasd_return_cqr_cb(struct dasd_ccw_req *, void *);
-static void dasd_device_timeout(unsigned long);
-static void dasd_block_timeout(unsigned long);
-static void __dasd_process_erp(struct dasd_device *, struct dasd_ccw_req *);
 
 /*
  * SECTION: Operations on the device structure.
@@ -113,14 +99,9 @@ struct dasd_device *dasd_alloc_device(void)
 		     (unsigned long) device);
 	INIT_LIST_HEAD(&device->ccw_queue);
 	init_timer(&device->timer);
-	device->timer.function = dasd_device_timeout;
-	device->timer.data = (unsigned long) device;
 	INIT_WORK(&device->kick_work, do_kick_device);
-	INIT_WORK(&device->restore_device, do_restore_device);
-	INIT_WORK(&device->reload_device, do_reload_device);
 	device->state = DASD_STATE_NEW;
 	device->target = DASD_STATE_NEW;
-	mutex_init(&device->state_mutex);
 
 	return device;
 }
@@ -157,8 +138,6 @@ struct dasd_block *dasd_alloc_block(void)
 	INIT_LIST_HEAD(&block->ccw_queue);
 	spin_lock_init(&block->queue_lock);
 	init_timer(&block->timer);
-	block->timer.function = dasd_block_timeout;
-	block->timer.data = (unsigned long) block;
 
 	return block;
 }
@@ -236,7 +215,7 @@ static int dasd_state_known_to_basic(struct dasd_device *device)
 			return rc;
 	}
 	/* register 'device' debug area, used for all DBF_DEV_XXX calls */
-	device->debug_area = debug_register(dev_name(&device->cdev->dev), 4, 1,
+	device->debug_area = debug_register(dev_name(&device->cdev->dev), 1, 1,
 					    8 * sizeof(long));
 	debug_register_view(device->debug_area, &debug_sprintf_view);
 	debug_set_level(device->debug_area, DBF_WARNING);
@@ -330,8 +309,8 @@ static int dasd_state_ready_to_basic(struct dasd_device *device)
 			device->state = DASD_STATE_READY;
 			return rc;
 		}
-		dasd_flush_request_queue(block);
 		dasd_destroy_partitions(block);
+		dasd_flush_request_queue(block);
 		block->blocks = 0;
 		block->bp_block = 0;
 		block->s2b_shift = 0;
@@ -357,9 +336,6 @@ static int
 dasd_state_ready_to_online(struct dasd_device * device)
 {
 	int rc;
-	struct gendisk *disk;
-	struct disk_part_iter piter;
-	struct hd_struct *part;
 
 	if (device->discipline->ready_to_online) {
 		rc = device->discipline->ready_to_online(device);
@@ -367,19 +343,8 @@ dasd_state_ready_to_online(struct dasd_device * device)
 			return rc;
 	}
 	device->state = DASD_STATE_ONLINE;
-	if (device->block) {
+	if (device->block)
 		dasd_schedule_block_bh(device->block);
-		if ((device->features & DASD_FEATURE_USERAW)) {
-			disk = device->block->gdp;
-			kobject_uevent(&disk_to_dev(disk)->kobj, KOBJ_CHANGE);
-			return 0;
-		}
-		disk = device->block->bdev->bd_disk;
-		disk_part_iter_init(&piter, disk, DISK_PITER_INCL_PART0);
-		while ((part = disk_part_iter_next(&piter)))
-			kobject_uevent(&part_to_dev(part)->kobj, KOBJ_CHANGE);
-		disk_part_iter_exit(&piter);
-	}
 	return 0;
 }
 
@@ -389,9 +354,6 @@ dasd_state_ready_to_online(struct dasd_device * device)
 static int dasd_state_online_to_ready(struct dasd_device *device)
 {
 	int rc;
-	struct gendisk *disk;
-	struct disk_part_iter piter;
-	struct hd_struct *part;
 
 	if (device->discipline->online_to_ready) {
 		rc = device->discipline->online_to_ready(device);
@@ -399,13 +361,6 @@ static int dasd_state_online_to_ready(struct dasd_device *device)
 			return rc;
 	}
 	device->state = DASD_STATE_READY;
-	if (device->block && !(device->features & DASD_FEATURE_USERAW)) {
-		disk = device->block->bdev->bd_disk;
-		disk_part_iter_init(&piter, disk, DISK_PITER_INCL_PART0);
-		while ((part = disk_part_iter_next(&piter)))
-			kobject_uevent(&part_to_dev(part)->kobj, KOBJ_CHANGE);
-		disk_part_iter_exit(&piter);
-	}
 	return 0;
 }
 
@@ -484,7 +439,7 @@ static int dasd_decrease_state(struct dasd_device *device)
  */
 static void dasd_change_state(struct dasd_device *device)
 {
-	int rc;
+        int rc;
 
 	if (device->state == device->target)
 		/* Already where we want to go today... */
@@ -493,10 +448,8 @@ static void dasd_change_state(struct dasd_device *device)
 		rc = dasd_increase_state(device);
 	else
 		rc = dasd_decrease_state(device);
-	if (rc == -EAGAIN)
-		return;
-	if (rc)
-		device->target = device->state;
+        if (rc && rc != -EAGAIN)
+                device->target = device->state;
 
 	if (device->state == device->target)
 		wake_up(&dasd_init_waitq);
@@ -514,9 +467,7 @@ static void dasd_change_state(struct dasd_device *device)
 static void do_kick_device(struct work_struct *work)
 {
 	struct dasd_device *device = container_of(work, struct dasd_device, kick_work);
-	mutex_lock(&device->state_mutex);
 	dasd_change_state(device);
-	mutex_unlock(&device->state_mutex);
 	dasd_schedule_device_bh(device);
 	dasd_put_device(device);
 }
@@ -529,63 +480,20 @@ void dasd_kick_device(struct dasd_device *device)
 }
 
 /*
- * dasd_reload_device will schedule a call do do_reload_device to the kernel
- * event daemon.
- */
-static void do_reload_device(struct work_struct *work)
-{
-	struct dasd_device *device = container_of(work, struct dasd_device,
-						  reload_device);
-	device->discipline->reload(device);
-	dasd_put_device(device);
-}
-
-void dasd_reload_device(struct dasd_device *device)
-{
-	dasd_get_device(device);
-	/* queue call to dasd_reload_device to the kernel event daemon. */
-	schedule_work(&device->reload_device);
-}
-EXPORT_SYMBOL(dasd_reload_device);
-
-/*
- * dasd_restore_device will schedule a call do do_restore_device to the kernel
- * event daemon.
- */
-static void do_restore_device(struct work_struct *work)
-{
-	struct dasd_device *device = container_of(work, struct dasd_device,
-						  restore_device);
-	device->cdev->drv->restore(device->cdev);
-	dasd_put_device(device);
-}
-
-void dasd_restore_device(struct dasd_device *device)
-{
-	dasd_get_device(device);
-	/* queue call to dasd_restore_device to the kernel event daemon. */
-	schedule_work(&device->restore_device);
-}
-
-/*
  * Set the target state for a device and starts the state change.
  */
 void dasd_set_target_state(struct dasd_device *device, int target)
 {
-	dasd_get_device(device);
-	mutex_lock(&device->state_mutex);
 	/* If we are in probeonly mode stop at DASD_STATE_READY. */
 	if (dasd_probeonly && target > DASD_STATE_READY)
 		target = DASD_STATE_READY;
 	if (device->target != target) {
-		if (device->state == target)
+                if (device->state == target)
 			wake_up(&dasd_init_waitq);
 		device->target = target;
 	}
 	if (device->state != device->target)
 		dasd_change_state(device);
-	mutex_unlock(&device->state_mutex);
-	dasd_put_device(device);
 }
 
 /*
@@ -660,7 +568,7 @@ static void dasd_profile_end(struct dasd_block *block,
 	if (dasd_profile_level != DASD_PROFILE_ON)
 		return;
 
-	sectors = blk_rq_sectors(req);
+	sectors = req->nr_sectors;
 	if (!cqr->buildclk || !cqr->startclk ||
 	    !cqr->stopclk || !cqr->endclk ||
 	    !sectors)
@@ -704,14 +612,14 @@ static void dasd_profile_end(struct dasd_block *block,
  * memory and 2) dasd_smalloc_request uses the static ccw memory
  * that gets allocated for each device.
  */
-struct dasd_ccw_req *dasd_kmalloc_request(int magic, int cplength,
+struct dasd_ccw_req *dasd_kmalloc_request(char *magic, int cplength,
 					  int datasize,
 					  struct dasd_device *device)
 {
 	struct dasd_ccw_req *cqr;
 
 	/* Sanity checks */
-	BUG_ON(datasize > PAGE_SIZE ||
+	BUG_ON( magic == NULL || datasize > PAGE_SIZE ||
 	     (cplength*sizeof(struct ccw1)) > PAGE_SIZE);
 
 	cqr = kzalloc(sizeof(struct dasd_ccw_req), GFP_ATOMIC);
@@ -735,13 +643,14 @@ struct dasd_ccw_req *dasd_kmalloc_request(int magic, int cplength,
 			return ERR_PTR(-ENOMEM);
 		}
 	}
-	cqr->magic =  magic;
+	strncpy((char *) &cqr->magic, magic, 4);
+	ASCEBC((char *) &cqr->magic, 4);
 	set_bit(DASD_CQR_FLAGS_USE_ERP, &cqr->flags);
 	dasd_get_device(device);
 	return cqr;
 }
 
-struct dasd_ccw_req *dasd_smalloc_request(int magic, int cplength,
+struct dasd_ccw_req *dasd_smalloc_request(char *magic, int cplength,
 					  int datasize,
 					  struct dasd_device *device)
 {
@@ -749,6 +658,10 @@ struct dasd_ccw_req *dasd_smalloc_request(int magic, int cplength,
 	struct dasd_ccw_req *cqr;
 	char *data;
 	int size;
+
+	/* Sanity checks */
+	BUG_ON( magic == NULL || datasize > PAGE_SIZE ||
+	     (cplength*sizeof(struct ccw1)) > PAGE_SIZE);
 
 	size = (sizeof(struct dasd_ccw_req) + 7L) & -8L;
 	if (cplength > 0)
@@ -774,7 +687,8 @@ struct dasd_ccw_req *dasd_smalloc_request(int magic, int cplength,
 		cqr->data = data;
  		memset(cqr->data, 0, datasize);
 	}
-	cqr->magic = magic;
+	strncpy((char *) &cqr->magic, magic, 4);
+	ASCEBC((char *) &cqr->magic, 4);
 	set_bit(DASD_CQR_FLAGS_USE_ERP, &cqr->flags);
 	dasd_get_device(device);
 	return cqr;
@@ -823,7 +737,7 @@ static inline int dasd_check_cqr(struct dasd_ccw_req *cqr)
 		return -EINVAL;
 	device = cqr->startdev;
 	if (strncmp((char *) &cqr->magic, device->discipline->ebcname, 4)) {
-		DBF_DEV_EVENT(DBF_WARNING, device,
+		DEV_MESSAGE(KERN_WARNING, device,
 			    " dasd_ccw_req 0x%08x magic doesn't match"
 			    " discipline 0x%08x",
 			    cqr->magic,
@@ -843,7 +757,6 @@ int dasd_term_IO(struct dasd_ccw_req *cqr)
 {
 	struct dasd_device *device;
 	int retries, rc;
-	char errorstring[ERRORLENGTH];
 
 	/* Check the cqr */
 	rc = dasd_check_cqr(cqr);
@@ -855,6 +768,7 @@ int dasd_term_IO(struct dasd_ccw_req *cqr)
 		rc = ccw_device_clear(device->cdev, (long) cqr);
 		switch (rc) {
 		case 0:	/* termination successful */
+			cqr->retries--;
 			cqr->status = DASD_CQR_CLEAR_PENDING;
 			cqr->stopclk = get_clock();
 			cqr->starttime = 0;
@@ -876,10 +790,10 @@ int dasd_term_IO(struct dasd_ccw_req *cqr)
 				      "device busy, retry later");
 			break;
 		default:
-			/* internal error 10 - unknown rc*/
-			snprintf(errorstring, ERRORLENGTH, "10 %d", rc);
-			dev_err(&device->cdev->dev, "An error occurred in the "
-				"DASD device driver, reason=%s\n", errorstring);
+			DEV_MESSAGE(KERN_ERR, device,
+				    "line %d unknown RC=%d, please "
+				    "report to linux390@de.ibm.com",
+				    __LINE__, rc);
 			BUG();
 			break;
 		}
@@ -897,113 +811,62 @@ int dasd_start_IO(struct dasd_ccw_req *cqr)
 {
 	struct dasd_device *device;
 	int rc;
-	char errorstring[ERRORLENGTH];
 
 	/* Check the cqr */
 	rc = dasd_check_cqr(cqr);
-	if (rc) {
-		cqr->intrc = rc;
+	if (rc)
 		return rc;
-	}
 	device = (struct dasd_device *) cqr->startdev;
-	if (((cqr->block &&
-	      test_bit(DASD_FLAG_LOCK_STOLEN, &cqr->block->base->flags)) ||
-	     test_bit(DASD_FLAG_LOCK_STOLEN, &device->flags)) &&
-	    !test_bit(DASD_CQR_ALLOW_SLOCK, &cqr->flags)) {
-		DBF_DEV_EVENT(DBF_DEBUG, device, "start_IO: return request %p "
-			      "because of stolen lock", cqr);
-		cqr->status = DASD_CQR_ERROR;
-		cqr->intrc = -EPERM;
-		return -EPERM;
-	}
 	if (cqr->retries < 0) {
-		/* internal error 14 - start_IO run out of retries */
-		sprintf(errorstring, "14 %p", cqr);
-		dev_err(&device->cdev->dev, "An error occurred in the DASD "
-			"device driver, reason=%s\n", errorstring);
+		DEV_MESSAGE(KERN_DEBUG, device,
+			    "start_IO: request %p (%02x/%i) - no retry left.",
+			    cqr, cqr->status, cqr->retries);
 		cqr->status = DASD_CQR_ERROR;
 		return -EIO;
 	}
 	cqr->startclk = get_clock();
 	cqr->starttime = jiffies;
 	cqr->retries--;
-	if (!test_bit(DASD_CQR_VERIFY_PATH, &cqr->flags)) {
-		cqr->lpm &= device->path_data.opm;
-		if (!cqr->lpm)
-			cqr->lpm = device->path_data.opm;
-	}
-	if (cqr->cpmode == 1) {
-		rc = ccw_device_tm_start(device->cdev, cqr->cpaddr,
-					 (long) cqr, cqr->lpm);
-	} else {
-		rc = ccw_device_start(device->cdev, cqr->cpaddr,
-				      (long) cqr, cqr->lpm, 0);
-	}
+	rc = ccw_device_start(device->cdev, cqr->cpaddr, (long) cqr,
+			      cqr->lpm, 0);
 	switch (rc) {
 	case 0:
 		cqr->status = DASD_CQR_IN_IO;
+		DBF_DEV_EVENT(DBF_DEBUG, device,
+			      "start_IO: request %p started successful",
+			      cqr);
 		break;
 	case -EBUSY:
-		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
+		DBF_DEV_EVENT(DBF_ERR, device, "%s",
 			      "start_IO: device busy, retry later");
 		break;
 	case -ETIMEDOUT:
-		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
+		DBF_DEV_EVENT(DBF_ERR, device, "%s",
 			      "start_IO: request timeout, retry later");
 		break;
 	case -EACCES:
-		/* -EACCES indicates that the request used only a subset of the
-		 * available paths and all these paths are gone. If the lpm of
-		 * this request was only a subset of the opm (e.g. the ppm) then
-		 * we just do a retry with all available paths.
-		 * If we already use the full opm, something is amiss, and we
-		 * need a full path verification.
+		/* -EACCES indicates that the request used only a
+		 * subset of the available pathes and all these
+		 * pathes are gone.
+		 * Do a retry with all available pathes.
 		 */
-		if (test_bit(DASD_CQR_VERIFY_PATH, &cqr->flags)) {
-			DBF_DEV_EVENT(DBF_WARNING, device,
-				      "start_IO: selected paths gone (%x)",
-				      cqr->lpm);
-		} else if (cqr->lpm != device->path_data.opm) {
-			cqr->lpm = device->path_data.opm;
-			DBF_DEV_EVENT(DBF_DEBUG, device, "%s",
-				      "start_IO: selected paths gone,"
-				      " retry on all paths");
-		} else {
-			DBF_DEV_EVENT(DBF_WARNING, device, "%s",
-				      "start_IO: all paths in opm gone,"
-				      " do path verification");
-			dasd_generic_last_path_gone(device);
-			device->path_data.opm = 0;
-			device->path_data.ppm = 0;
-			device->path_data.npm = 0;
-			device->path_data.tbvpm =
-				ccw_device_get_path_mask(device->cdev);
-		}
+		cqr->lpm = LPM_ANYPATH;
+		DBF_DEV_EVENT(DBF_ERR, device, "%s",
+			      "start_IO: selected pathes gone,"
+			      " retry on all pathes");
 		break;
 	case -ENODEV:
-		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
-			      "start_IO: -ENODEV device gone, retry");
-		break;
 	case -EIO:
-		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
-			      "start_IO: -EIO device gone, retry");
-		break;
-	case -EINVAL:
-		/* most likely caused in power management context */
-		DBF_DEV_EVENT(DBF_WARNING, device, "%s",
-			      "start_IO: -EINVAL device currently "
-			      "not accessible");
+		DBF_DEV_EVENT(DBF_ERR, device, "%s",
+			      "start_IO: device gone, retry");
 		break;
 	default:
-		/* internal error 11 - unknown rc */
-		snprintf(errorstring, ERRORLENGTH, "11 %d", rc);
-		dev_err(&device->cdev->dev,
-			"An error occurred in the DASD device driver, "
-			"reason=%s\n", errorstring);
+		DEV_MESSAGE(KERN_ERR, device,
+			    "line %d unknown RC=%d, please report"
+			    " to linux390@de.ibm.com", __LINE__, rc);
 		BUG();
 		break;
 	}
-	cqr->intrc = rc;
 	return rc;
 }
 
@@ -1023,7 +886,7 @@ static void dasd_device_timeout(unsigned long ptr)
 	device = (struct dasd_device *) ptr;
 	spin_lock_irqsave(get_ccwdev_lock(device->cdev), flags);
 	/* re-activate request queue */
-	dasd_device_remove_stop_bits(device, DASD_STOPPED_PENDING);
+        device->stopped &= ~DASD_STOPPED_PENDING;
 	spin_unlock_irqrestore(get_ccwdev_lock(device->cdev), flags);
 	dasd_schedule_device_bh(device);
 }
@@ -1033,10 +896,19 @@ static void dasd_device_timeout(unsigned long ptr)
  */
 void dasd_device_set_timer(struct dasd_device *device, int expires)
 {
-	if (expires == 0)
-		del_timer(&device->timer);
-	else
-		mod_timer(&device->timer, jiffies + expires);
+	if (expires == 0) {
+		if (timer_pending(&device->timer))
+			del_timer(&device->timer);
+		return;
+	}
+	if (timer_pending(&device->timer)) {
+		if (mod_timer(&device->timer, jiffies + expires))
+			return;
+	}
+	device->timer.function = dasd_device_timeout;
+	device->timer.data = (unsigned long) device;
+	device->timer.expires = jiffies + expires;
+	add_timer(&device->timer);
 }
 
 /*
@@ -1044,7 +916,8 @@ void dasd_device_set_timer(struct dasd_device *device, int expires)
  */
 void dasd_device_clear_timer(struct dasd_device *device)
 {
-	del_timer(&device->timer);
+	if (timer_pending(&device->timer))
+		del_timer(&device->timer);
 }
 
 static void dasd_handle_killed_request(struct ccw_device *cdev,
@@ -1057,26 +930,19 @@ static void dasd_handle_killed_request(struct ccw_device *cdev,
 		return;
 	cqr = (struct dasd_ccw_req *) intparm;
 	if (cqr->status != DASD_CQR_IN_IO) {
-		DBF_EVENT_DEVID(DBF_DEBUG, cdev,
-				"invalid status in handle_killed_request: "
-				"%02x", cqr->status);
+		MESSAGE(KERN_DEBUG,
+			"invalid status in handle_killed_request: "
+			"bus_id %s, status %02x",
+			dev_name(&cdev->dev), cqr->status);
 		return;
 	}
 
-	device = dasd_device_from_cdev_locked(cdev);
-	if (IS_ERR(device)) {
-		DBF_EVENT_DEVID(DBF_DEBUG, cdev, "%s",
-				"unable to get device from cdev");
-		return;
-	}
-
-	if (!cqr->startdev ||
-	    device != cqr->startdev ||
-	    strncmp(cqr->startdev->discipline->ebcname,
-		    (char *) &cqr->magic, 4)) {
-		DBF_EVENT_DEVID(DBF_DEBUG, cdev, "%s",
-				"invalid device in request");
-		dasd_put_device(device);
+	device = (struct dasd_device *) cqr->startdev;
+	if (device == NULL ||
+	    device != dasd_device_from_cdev_locked(cdev) ||
+	    strncmp(device->discipline->ebcname, (char *) &cqr->magic, 4)) {
+		MESSAGE(KERN_DEBUG, "invalid device in request: bus_id %s",
+			dev_name(&cdev->dev));
 		return;
 	}
 
@@ -1093,7 +959,7 @@ void dasd_generic_handle_state_change(struct dasd_device *device)
 	/* First of all start sense subsystem status request. */
 	dasd_eer_snss(device);
 
-	dasd_device_remove_stop_bits(device, DASD_STOPPED_PENDING);
+	device->stopped &= ~DASD_STOPPED_PENDING;
 	dasd_schedule_device_bh(device);
 	if (device->block)
 		dasd_schedule_block_bh(device->block);
@@ -1110,60 +976,56 @@ void dasd_int_handler(struct ccw_device *cdev, unsigned long intparm,
 	unsigned long long now;
 	int expires;
 
-	kstat_cpu(smp_processor_id()).irqs[IOINT_DAS]++;
 	if (IS_ERR(irb)) {
 		switch (PTR_ERR(irb)) {
 		case -EIO:
 			break;
 		case -ETIMEDOUT:
-			DBF_EVENT_DEVID(DBF_WARNING, cdev, "%s: "
-					"request timed out\n", __func__);
+			printk(KERN_WARNING"%s(%s): request timed out\n",
+			       __func__, dev_name(&cdev->dev));
 			break;
 		default:
-			DBF_EVENT_DEVID(DBF_WARNING, cdev, "%s: "
-					"unknown error %ld\n", __func__,
-					PTR_ERR(irb));
+			printk(KERN_WARNING"%s(%s): unknown error %ld\n",
+			       __func__, dev_name(&cdev->dev), PTR_ERR(irb));
 		}
 		dasd_handle_killed_request(cdev, intparm);
 		return;
 	}
 
 	now = get_clock();
+
+	DBF_EVENT(DBF_ERR, "Interrupt: bus_id %s CS/DS %04x ip %08x",
+		  dev_name(&cdev->dev), ((irb->scsw.cmd.cstat << 8) |
+		  irb->scsw.cmd.dstat), (unsigned int) intparm);
+
+	/* check for unsolicited interrupts */
 	cqr = (struct dasd_ccw_req *) intparm;
-	/* check for conditions that should be handled immediately */
-	if (!cqr ||
-	    !(scsw_dstat(&irb->scsw) == (DEV_STAT_CHN_END | DEV_STAT_DEV_END) &&
-	      scsw_cstat(&irb->scsw) == 0)) {
-		if (cqr)
-			memcpy(&cqr->irb, irb, sizeof(*irb));
+	if (!cqr || ((irb->scsw.cmd.cc == 1) &&
+		     (irb->scsw.cmd.fctl & SCSW_FCTL_START_FUNC) &&
+		     (irb->scsw.cmd.stctl & SCSW_STCTL_STATUS_PEND))) {
+		if (cqr && cqr->status == DASD_CQR_IN_IO)
+			cqr->status = DASD_CQR_QUEUED;
 		device = dasd_device_from_cdev_locked(cdev);
-		if (IS_ERR(device))
-			return;
-		/* ignore unsolicited interrupts for DIAG discipline */
-		if (device->discipline == dasd_diag_discipline_pointer) {
+		if (!IS_ERR(device)) {
+			dasd_device_clear_timer(device);
+			device->discipline->handle_unsolicited_interrupt(device,
+									 irb);
 			dasd_put_device(device);
-			return;
 		}
-		device->discipline->dump_sense_dbf(device, irb, "int");
-		if (device->features & DASD_FEATURE_ERPLOG)
-			device->discipline->dump_sense(device, cqr, irb);
-		device->discipline->check_for_device_change(device, cqr, irb);
-		dasd_put_device(device);
-	}
-	if (!cqr)
 		return;
+	}
 
 	device = (struct dasd_device *) cqr->startdev;
 	if (!device ||
 	    strncmp(device->discipline->ebcname, (char *) &cqr->magic, 4)) {
-		DBF_EVENT_DEVID(DBF_DEBUG, cdev, "%s",
-				"invalid device in request");
+		MESSAGE(KERN_DEBUG, "invalid device in request: bus_id %s",
+			dev_name(&cdev->dev));
 		return;
 	}
 
 	/* Check for clear pending */
 	if (cqr->status == DASD_CQR_CLEAR_PENDING &&
-	    scsw_fctl(&irb->scsw) & SCSW_FCTL_CLEAR_FUNC) {
+	    irb->scsw.cmd.fctl & SCSW_FCTL_CLEAR_FUNC) {
 		cqr->status = DASD_CQR_CLEARED;
 		dasd_device_clear_timer(device);
 		wake_up(&dasd_flush_wq);
@@ -1171,17 +1033,19 @@ void dasd_int_handler(struct ccw_device *cdev, unsigned long intparm,
 		return;
 	}
 
-	/* check status - the request might have been killed by dyn detach */
+ 	/* check status - the request might have been killed by dyn detach */
 	if (cqr->status != DASD_CQR_IN_IO) {
-		DBF_DEV_EVENT(DBF_DEBUG, device, "invalid status: bus_id %s, "
-			      "status %02x", dev_name(&cdev->dev), cqr->status);
+		MESSAGE(KERN_DEBUG,
+			"invalid status: bus_id %s, status %02x",
+			dev_name(&cdev->dev), cqr->status);
 		return;
 	}
-
+	DBF_DEV_EVENT(DBF_DEBUG, device, "Int: CS/DS 0x%04x for cqr %p",
+		      ((irb->scsw.cmd.cstat << 8) | irb->scsw.cmd.dstat), cqr);
 	next = NULL;
 	expires = 0;
-	if (scsw_dstat(&irb->scsw) == (DEV_STAT_CHN_END | DEV_STAT_DEV_END) &&
-	    scsw_cstat(&irb->scsw) == 0) {
+	if (irb->scsw.cmd.dstat == (DEV_STAT_CHN_END | DEV_STAT_DEV_END) &&
+	    irb->scsw.cmd.cstat == 0 && !irb->esw.esw0.erw.cons) {
 		/* request was completed successfully */
 		cqr->status = DASD_CQR_SUCCESS;
 		cqr->stopclk = now;
@@ -1191,19 +1055,20 @@ void dasd_int_handler(struct ccw_device *cdev, unsigned long intparm,
 					  struct dasd_ccw_req, devlist);
 		}
 	} else {  /* error */
+		memcpy(&cqr->irb, irb, sizeof(struct irb));
+		if (device->features & DASD_FEATURE_ERPLOG) {
+			dasd_log_sense(cqr, irb);
+		}
 		/*
 		 * If we don't want complex ERP for this request, then just
 		 * reset this and retry it in the fastpath
 		 */
 		if (!test_bit(DASD_CQR_FLAGS_USE_ERP, &cqr->flags) &&
 		    cqr->retries > 0) {
-			if (cqr->lpm == device->path_data.opm)
-				DBF_DEV_EVENT(DBF_DEBUG, device,
-					      "default ERP in fastpath "
-					      "(%i retries left)",
-					      cqr->retries);
-			if (!test_bit(DASD_CQR_VERIFY_PATH, &cqr->flags))
-				cqr->lpm = device->path_data.opm;
+			DEV_MESSAGE(KERN_DEBUG, device,
+				    "default ERP in fastpath (%i retries left)",
+				    cqr->retries);
+			cqr->lpm    = LPM_ANYPATH;
 			cqr->status = DASD_CQR_QUEUED;
 			next = cqr;
 		} else
@@ -1213,6 +1078,10 @@ void dasd_int_handler(struct ccw_device *cdev, unsigned long intparm,
 	    (!device->stopped)) {
 		if (device->discipline->start_IO(next) == 0)
 			expires = next->expires;
+		else
+			DEV_MESSAGE(KERN_DEBUG, device, "%s",
+				    "Interrupt fastpath "
+				    "failed!");
 	}
 	if (expires != 0)
 		dasd_device_set_timer(device, expires);
@@ -1220,29 +1089,6 @@ void dasd_int_handler(struct ccw_device *cdev, unsigned long intparm,
 		dasd_device_clear_timer(device);
 	dasd_schedule_device_bh(device);
 }
-
-enum uc_todo dasd_generic_uc_handler(struct ccw_device *cdev, struct irb *irb)
-{
-	struct dasd_device *device;
-
-	device = dasd_device_from_cdev_locked(cdev);
-
-	if (IS_ERR(device))
-		goto out;
-	if (test_bit(DASD_FLAG_OFFLINE, &device->flags) ||
-	   device->state != device->target ||
-	   !device->discipline->check_for_device_change){
-		dasd_put_device(device);
-		goto out;
-	}
-	if (device->discipline->dump_sense_dbf)
-		device->discipline->dump_sense_dbf(device, irb, "uc");
-	device->discipline->check_for_device_change(device, NULL, irb);
-	dasd_put_device(device);
-out:
-	return UC_TODO_RETRY;
-}
-EXPORT_SYMBOL_GPL(dasd_generic_uc_handler);
 
 /*
  * If we have an error on a dasd_block layer request then we cancel
@@ -1308,7 +1154,6 @@ static void __dasd_device_process_final_queue(struct dasd_device *device,
 	struct dasd_block *block;
 	void (*callback)(struct dasd_ccw_req *, void *data);
 	void *callback_data;
-	char errorstring[ERRORLENGTH];
 
 	list_for_each_safe(l, n, final_queue) {
 		cqr = list_entry(l, struct dasd_ccw_req, devlist);
@@ -1329,11 +1174,10 @@ static void __dasd_device_process_final_queue(struct dasd_device *device,
 			cqr->status = DASD_CQR_TERMINATED;
 			break;
 		default:
-			/* internal error 12 - wrong cqr status*/
-			snprintf(errorstring, ERRORLENGTH, "12 %p %x02", cqr, cqr->status);
-			dev_err(&device->cdev->dev,
-				"An error occurred in the DASD device driver, "
-				"reason=%s\n", errorstring);
+			DEV_MESSAGE(KERN_ERR, device,
+				    "wrong cqr status in __dasd_process_final_queue "
+				    "for cqr %p, status %x",
+				    cqr, cqr->status);
 			BUG();
 		}
 		if (cqr->callback != NULL)
@@ -1358,17 +1202,18 @@ static void __dasd_device_check_expire(struct dasd_device *device)
 	    (time_after_eq(jiffies, cqr->expires + cqr->starttime))) {
 		if (device->discipline->term_IO(cqr) != 0) {
 			/* Hmpf, try again in 5 sec */
-			dev_err(&device->cdev->dev,
-				"cqr %p timed out (%lus) but cannot be "
-				"ended, retrying in 5 s\n",
-				cqr, (cqr->expires/HZ));
+			DEV_MESSAGE(KERN_ERR, device,
+				    "internal error - timeout (%is) expired "
+				    "for cqr %p, termination failed, "
+				    "retrying in 5s",
+				    (cqr->expires/HZ), cqr);
 			cqr->expires += 5*HZ;
 			dasd_device_set_timer(device, 5*HZ);
 		} else {
-			dev_err(&device->cdev->dev,
-				"cqr %p timed out (%lus), %i retries "
-				"remaining\n", cqr, (cqr->expires/HZ),
-				cqr->retries);
+			DEV_MESSAGE(KERN_ERR, device,
+				    "internal error - timeout (%is) expired "
+				    "for cqr %p (%i retries left)",
+				    (cqr->expires/HZ), cqr, cqr->retries);
 		}
 	}
 }
@@ -1387,14 +1232,8 @@ static void __dasd_device_start_head(struct dasd_device *device)
 	cqr = list_entry(device->ccw_queue.next, struct dasd_ccw_req, devlist);
 	if (cqr->status != DASD_CQR_QUEUED)
 		return;
-	/* when device is stopped, return request to previous layer
-	 * exception: only the disconnect or unresumed bits are set and the
-	 * cqr is a path verification request
-	 */
-	if (device->stopped &&
-	    !(!(device->stopped & ~(DASD_STOPPED_DC_WAIT | DASD_UNRESUMED_PM))
-	      && test_bit(DASD_CQR_VERIFY_PATH, &cqr->flags))) {
-		cqr->intrc = -EAGAIN;
+	/* when device is stopped, return request to previous layer */
+	if (device->stopped) {
 		cqr->status = DASD_CQR_CLEARED;
 		dasd_schedule_device_bh(device);
 		return;
@@ -1409,23 +1248,6 @@ static void __dasd_device_start_head(struct dasd_device *device)
 		/* Hmpf, try again in 1/2 sec */
 		dasd_device_set_timer(device, 50);
 }
-
-static void __dasd_device_check_path_events(struct dasd_device *device)
-{
-	int rc;
-
-	if (device->path_data.tbvpm) {
-		if (device->stopped & ~(DASD_STOPPED_DC_WAIT |
-					DASD_UNRESUMED_PM))
-			return;
-		rc = device->discipline->verify_path(
-			device, device->path_data.tbvpm);
-		if (rc)
-			dasd_device_set_timer(device, 50);
-		else
-			device->path_data.tbvpm = 0;
-	}
-};
 
 /*
  * Go through all request on the dasd_device request queue,
@@ -1453,9 +1275,10 @@ int dasd_flush_device_queue(struct dasd_device *device)
 			rc = device->discipline->term_IO(cqr);
 			if (rc) {
 				/* unable to terminate requeust */
-				dev_err(&device->cdev->dev,
-					"Flushing the DASD request queue "
-					"failed for request %p\n", cqr);
+				DEV_MESSAGE(KERN_ERR, device,
+					    "dasd flush ccw_queue is unable "
+					    " to terminate request %p",
+					    cqr);
 				/* stop flush processing */
 				goto finished;
 			}
@@ -1501,7 +1324,6 @@ static void dasd_device_tasklet(struct dasd_device *device)
 	__dasd_device_check_expire(device);
 	/* find final requests on ccw queue */
 	__dasd_device_process_ccw_queue(device, &final_queue);
-	__dasd_device_check_path_events(device);
 	spin_unlock_irq(get_ccwdev_lock(device->cdev));
 	/* Now call the callback function of requests with final status */
 	__dasd_device_process_final_queue(device, &final_queue);
@@ -1523,20 +1345,6 @@ void dasd_schedule_device_bh(struct dasd_device *device)
 	dasd_get_device(device);
 	tasklet_hi_schedule(&device->tasklet);
 }
-
-void dasd_device_set_stop_bits(struct dasd_device *device, int bits)
-{
-	device->stopped |= bits;
-}
-EXPORT_SYMBOL_GPL(dasd_device_set_stop_bits);
-
-void dasd_device_remove_stop_bits(struct dasd_device *device, int bits)
-{
-	device->stopped &= ~bits;
-	if (!device->stopped)
-		wake_up(&generic_waitq);
-}
-EXPORT_SYMBOL_GPL(dasd_device_remove_stop_bits);
 
 /*
  * Queue a request to the head of the device ccw_queue.
@@ -1579,10 +1387,7 @@ void dasd_add_request_tail(struct dasd_ccw_req *cqr)
  */
 static void dasd_wakeup_cb(struct dasd_ccw_req *cqr, void *data)
 {
-	spin_lock_irq(get_ccwdev_lock(cqr->startdev->cdev));
-	cqr->callback_data = DASD_SLEEPON_END_TAG;
-	spin_unlock_irq(get_ccwdev_lock(cqr->startdev->cdev));
-	wake_up(&generic_waitq);
+	wake_up((wait_queue_head_t *) data);
 }
 
 static inline int _wait_for_wakeup(struct dasd_ccw_req *cqr)
@@ -1592,126 +1397,11 @@ static inline int _wait_for_wakeup(struct dasd_ccw_req *cqr)
 
 	device = cqr->startdev;
 	spin_lock_irq(get_ccwdev_lock(device->cdev));
-	rc = (cqr->callback_data == DASD_SLEEPON_END_TAG);
+	rc = ((cqr->status == DASD_CQR_DONE ||
+	       cqr->status == DASD_CQR_NEED_ERP ||
+	       cqr->status == DASD_CQR_TERMINATED) &&
+	      list_empty(&cqr->devlist));
 	spin_unlock_irq(get_ccwdev_lock(device->cdev));
-	return rc;
-}
-
-/*
- * checks if error recovery is necessary, returns 1 if yes, 0 otherwise.
- */
-static int __dasd_sleep_on_erp(struct dasd_ccw_req *cqr)
-{
-	struct dasd_device *device;
-	dasd_erp_fn_t erp_fn;
-
-	if (cqr->status == DASD_CQR_FILLED)
-		return 0;
-	device = cqr->startdev;
-	if (test_bit(DASD_CQR_FLAGS_USE_ERP, &cqr->flags)) {
-		if (cqr->status == DASD_CQR_TERMINATED) {
-			device->discipline->handle_terminated_request(cqr);
-			return 1;
-		}
-		if (cqr->status == DASD_CQR_NEED_ERP) {
-			erp_fn = device->discipline->erp_action(cqr);
-			erp_fn(cqr);
-			return 1;
-		}
-		if (cqr->status == DASD_CQR_FAILED)
-			dasd_log_sense(cqr, &cqr->irb);
-		if (cqr->refers) {
-			__dasd_process_erp(device, cqr);
-			return 1;
-		}
-	}
-	return 0;
-}
-
-static int __dasd_sleep_on_loop_condition(struct dasd_ccw_req *cqr)
-{
-	if (test_bit(DASD_CQR_FLAGS_USE_ERP, &cqr->flags)) {
-		if (cqr->refers) /* erp is not done yet */
-			return 1;
-		return ((cqr->status != DASD_CQR_DONE) &&
-			(cqr->status != DASD_CQR_FAILED));
-	} else
-		return (cqr->status == DASD_CQR_FILLED);
-}
-
-static int _dasd_sleep_on(struct dasd_ccw_req *maincqr, int interruptible)
-{
-	struct dasd_device *device;
-	int rc;
-	struct list_head ccw_queue;
-	struct dasd_ccw_req *cqr;
-
-	INIT_LIST_HEAD(&ccw_queue);
-	maincqr->status = DASD_CQR_FILLED;
-	device = maincqr->startdev;
-	list_add(&maincqr->blocklist, &ccw_queue);
-	for (cqr = maincqr;  __dasd_sleep_on_loop_condition(cqr);
-	     cqr = list_first_entry(&ccw_queue,
-				    struct dasd_ccw_req, blocklist)) {
-
-		if (__dasd_sleep_on_erp(cqr))
-			continue;
-		if (cqr->status != DASD_CQR_FILLED) /* could be failed */
-			continue;
-		if (test_bit(DASD_FLAG_LOCK_STOLEN, &device->flags) &&
-		    !test_bit(DASD_CQR_ALLOW_SLOCK, &cqr->flags)) {
-			cqr->status = DASD_CQR_FAILED;
-			cqr->intrc = -EPERM;
-			continue;
-		}
-		/* Non-temporary stop condition will trigger fail fast */
-		if (device->stopped & ~DASD_STOPPED_PENDING &&
-		    test_bit(DASD_CQR_FLAGS_FAILFAST, &cqr->flags) &&
-		    (!dasd_eer_enabled(device))) {
-			cqr->status = DASD_CQR_FAILED;
-			continue;
-		}
-		/* Don't try to start requests if device is stopped */
-		if (interruptible) {
-			rc = wait_event_interruptible(
-				generic_waitq, !(device->stopped));
-			if (rc == -ERESTARTSYS) {
-				cqr->status = DASD_CQR_FAILED;
-				maincqr->intrc = rc;
-				continue;
-			}
-		} else
-			wait_event(generic_waitq, !(device->stopped));
-
-		cqr->callback = dasd_wakeup_cb;
-		cqr->callback_data = DASD_SLEEPON_START_TAG;
-		dasd_add_request_tail(cqr);
-		if (interruptible) {
-			rc = wait_event_interruptible(
-				generic_waitq, _wait_for_wakeup(cqr));
-			if (rc == -ERESTARTSYS) {
-				dasd_cancel_req(cqr);
-				/* wait (non-interruptible) for final status */
-				wait_event(generic_waitq,
-					   _wait_for_wakeup(cqr));
-				cqr->status = DASD_CQR_FAILED;
-				maincqr->intrc = rc;
-				continue;
-			}
-		} else
-			wait_event(generic_waitq, _wait_for_wakeup(cqr));
-	}
-
-	maincqr->endclk = get_clock();
-	if ((maincqr->status != DASD_CQR_DONE) &&
-	    (maincqr->intrc != -ERESTARTSYS))
-		dasd_log_sense(maincqr, &maincqr->irb);
-	if (maincqr->status == DASD_CQR_DONE)
-		rc = 0;
-	else if (maincqr->intrc)
-		rc = maincqr->intrc;
-	else
-		rc = -EIO;
 	return rc;
 }
 
@@ -1721,7 +1411,19 @@ static int _dasd_sleep_on(struct dasd_ccw_req *maincqr, int interruptible)
  */
 int dasd_sleep_on(struct dasd_ccw_req *cqr)
 {
-	return _dasd_sleep_on(cqr, 0);
+	struct dasd_device *device;
+	int rc;
+
+	device = cqr->startdev;
+
+	cqr->callback = dasd_wakeup_cb;
+	cqr->callback_data = (void *) &generic_waitq;
+	dasd_add_request_tail(cqr);
+	wait_event(generic_waitq, _wait_for_wakeup(cqr));
+
+	/* Request status is either done or failed. */
+	rc = (cqr->status == DASD_CQR_DONE) ? 0 : -EIO;
+	return rc;
 }
 
 /*
@@ -1730,7 +1432,21 @@ int dasd_sleep_on(struct dasd_ccw_req *cqr)
  */
 int dasd_sleep_on_interruptible(struct dasd_ccw_req *cqr)
 {
-	return _dasd_sleep_on(cqr, 1);
+	struct dasd_device *device;
+	int rc;
+
+	device = cqr->startdev;
+	cqr->callback = dasd_wakeup_cb;
+	cqr->callback_data = (void *) &generic_waitq;
+	dasd_add_request_tail(cqr);
+	rc = wait_event_interruptible(generic_waitq, _wait_for_wakeup(cqr));
+	if (rc == -ERESTARTSYS) {
+		dasd_cancel_req(cqr);
+		/* wait (non-interruptible) for final status */
+		wait_event(generic_waitq, _wait_for_wakeup(cqr));
+	}
+	rc = (cqr->status == DASD_CQR_DONE) ? 0 : -EIO;
+	return rc;
 }
 
 /*
@@ -1742,20 +1458,11 @@ int dasd_sleep_on_interruptible(struct dasd_ccw_req *cqr)
 static inline int _dasd_term_running_cqr(struct dasd_device *device)
 {
 	struct dasd_ccw_req *cqr;
-	int rc;
 
 	if (list_empty(&device->ccw_queue))
 		return 0;
 	cqr = list_entry(device->ccw_queue.next, struct dasd_ccw_req, devlist);
-	rc = device->discipline->term_IO(cqr);
-	if (!rc)
-		/*
-		 * CQR terminated because a more important request is pending.
-		 * Undo decreasing of retry counter because this is
-		 * not an error case.
-		 */
-		cqr->retries++;
-	return rc;
+	return device->discipline->term_IO(cqr);
 }
 
 int dasd_sleep_on_immediatly(struct dasd_ccw_req *cqr)
@@ -1764,20 +1471,15 @@ int dasd_sleep_on_immediatly(struct dasd_ccw_req *cqr)
 	int rc;
 
 	device = cqr->startdev;
-	if (test_bit(DASD_FLAG_LOCK_STOLEN, &device->flags) &&
-	    !test_bit(DASD_CQR_ALLOW_SLOCK, &cqr->flags)) {
-		cqr->status = DASD_CQR_FAILED;
-		cqr->intrc = -EPERM;
-		return -EIO;
-	}
 	spin_lock_irq(get_ccwdev_lock(device->cdev));
 	rc = _dasd_term_running_cqr(device);
 	if (rc) {
 		spin_unlock_irq(get_ccwdev_lock(device->cdev));
 		return rc;
 	}
+
 	cqr->callback = dasd_wakeup_cb;
-	cqr->callback_data = DASD_SLEEPON_START_TAG;
+	cqr->callback_data = (void *) &generic_waitq;
 	cqr->status = DASD_CQR_QUEUED;
 	list_add(&cqr->devlist, &device->ccw_queue);
 
@@ -1788,12 +1490,8 @@ int dasd_sleep_on_immediatly(struct dasd_ccw_req *cqr)
 
 	wait_event(generic_waitq, _wait_for_wakeup(cqr));
 
-	if (cqr->status == DASD_CQR_DONE)
-		rc = 0;
-	else if (cqr->intrc)
-		rc = cqr->intrc;
-	else
-		rc = -EIO;
+	/* Request status is either done or failed. */
+	rc = (cqr->status == DASD_CQR_DONE) ? 0 : -EIO;
 	return rc;
 }
 
@@ -1824,11 +1522,13 @@ int dasd_cancel_req(struct dasd_ccw_req *cqr)
 		/* request in IO - terminate IO and release again */
 		rc = device->discipline->term_IO(cqr);
 		if (rc) {
-			dev_err(&device->cdev->dev,
-				"Cancelling request %p failed with rc=%d\n",
-				cqr, rc);
+			DEV_MESSAGE(KERN_ERR, device,
+				    "dasd_cancel_req is unable "
+				    " to terminate request %p, rc = %d",
+				    cqr, rc);
 		} else {
 			cqr->stopclk = get_clock();
+			rc = 1;
 		}
 		break;
 	default: /* already finished or clear pending - do nothing */
@@ -1857,7 +1557,7 @@ static void dasd_block_timeout(unsigned long ptr)
 	block = (struct dasd_block *) ptr;
 	spin_lock_irqsave(get_ccwdev_lock(block->base->cdev), flags);
 	/* re-activate request queue */
-	dasd_device_remove_stop_bits(block->base, DASD_STOPPED_PENDING);
+	block->base->stopped &= ~DASD_STOPPED_PENDING;
 	spin_unlock_irqrestore(get_ccwdev_lock(block->base->cdev), flags);
 	dasd_schedule_block_bh(block);
 }
@@ -1867,10 +1567,19 @@ static void dasd_block_timeout(unsigned long ptr)
  */
 void dasd_block_set_timer(struct dasd_block *block, int expires)
 {
-	if (expires == 0)
-		del_timer(&block->timer);
-	else
-		mod_timer(&block->timer, jiffies + expires);
+	if (expires == 0) {
+		if (timer_pending(&block->timer))
+			del_timer(&block->timer);
+		return;
+	}
+	if (timer_pending(&block->timer)) {
+		if (mod_timer(&block->timer, jiffies + expires))
+			return;
+	}
+	block->timer.function = dasd_block_timeout;
+	block->timer.data = (unsigned long) block;
+	block->timer.expires = jiffies + expires;
+	add_timer(&block->timer);
 }
 
 /*
@@ -1878,21 +1587,32 @@ void dasd_block_set_timer(struct dasd_block *block, int expires)
  */
 void dasd_block_clear_timer(struct dasd_block *block)
 {
-	del_timer(&block->timer);
+	if (timer_pending(&block->timer))
+		del_timer(&block->timer);
+}
+
+/*
+ * posts the buffer_cache about a finalized request
+ */
+static inline void dasd_end_request(struct request *req, int error)
+{
+	if (__blk_end_request(req, error, blk_rq_bytes(req)))
+		BUG();
 }
 
 /*
  * Process finished error recovery ccw.
  */
-static void __dasd_process_erp(struct dasd_device *device,
-			       struct dasd_ccw_req *cqr)
+static inline void __dasd_block_process_erp(struct dasd_block *block,
+					    struct dasd_ccw_req *cqr)
 {
 	dasd_erp_fn_t erp_fn;
+	struct dasd_device *device = block->base;
 
 	if (cqr->status == DASD_CQR_DONE)
 		DBF_DEV_EVENT(DBF_NOTICE, device, "%s", "ERP successful");
 	else
-		dev_err(&device->cdev->dev, "ERP failed for the DASD\n");
+		DEV_MESSAGE(KERN_ERR, device, "%s", "ERP unsuccessful");
 	erp_fn = device->discipline->erp_postaction(cqr);
 	erp_fn(cqr);
 }
@@ -1920,20 +1640,21 @@ static void __dasd_process_request_queue(struct dasd_block *block)
 	 * for that. State DASD_STATE_ONLINE is normal block device
 	 * operation.
 	 */
-	if (basedev->state < DASD_STATE_READY) {
-		while ((req = blk_fetch_request(block->request_queue)))
-			__blk_end_request_all(req, -EIO);
+	if (basedev->state < DASD_STATE_READY)
 		return;
-	}
 	/* Now we try to fetch requests from the request queue */
-	while ((req = blk_peek_request(queue))) {
+	while (!blk_queue_plugged(queue) &&
+	       elv_next_request(queue)) {
+
+		req = elv_next_request(queue);
+
 		if (basedev->features & DASD_FEATURE_READONLY &&
 		    rq_data_dir(req) == WRITE) {
 			DBF_DEV_EVENT(DBF_ERR, basedev,
 				      "Rejecting write request %p",
 				      req);
-			blk_start_request(req);
-			__blk_end_request_all(req, -EIO);
+			blkdev_dequeue_request(req);
+			dasd_end_request(req, -EIO);
 			continue;
 		}
 		cqr = basedev->discipline->build_cp(basedev, block, req);
@@ -1951,12 +1672,9 @@ static void __dasd_process_request_queue(struct dasd_block *block)
 				 */
 				if (!list_empty(&block->ccw_queue))
 					break;
-				spin_lock_irqsave(
-					get_ccwdev_lock(basedev->cdev), flags);
-				dasd_device_set_stop_bits(basedev,
-							  DASD_STOPPED_PENDING);
-				spin_unlock_irqrestore(
-					get_ccwdev_lock(basedev->cdev), flags);
+				spin_lock_irqsave(get_ccwdev_lock(basedev->cdev), flags);
+				basedev->stopped |= DASD_STOPPED_PENDING;
+				spin_unlock_irqrestore(get_ccwdev_lock(basedev->cdev), flags);
 				dasd_block_set_timer(block, HZ/2);
 				break;
 			}
@@ -1964,8 +1682,8 @@ static void __dasd_process_request_queue(struct dasd_block *block)
 				      "CCW creation failed (rc=%ld) "
 				      "on request %p",
 				      PTR_ERR(cqr), req);
-			blk_start_request(req);
-			__blk_end_request_all(req, -EIO);
+			blkdev_dequeue_request(req);
+			dasd_end_request(req, -EIO);
 			continue;
 		}
 		/*
@@ -1974,7 +1692,7 @@ static void __dasd_process_request_queue(struct dasd_block *block)
 		 */
 		cqr->callback_data = (void *) req;
 		cqr->status = DASD_CQR_FILLED;
-		blk_start_request(req);
+		blkdev_dequeue_request(req);
 		list_add_tail(&cqr->blocklist, &block->ccw_queue);
 		dasd_profile_start(block, cqr, req);
 	}
@@ -1991,7 +1709,7 @@ static void __dasd_cleanup_cqr(struct dasd_ccw_req *cqr)
 	status = cqr->block->base->discipline->free_cp(cqr, req);
 	if (status <= 0)
 		error = status ? status : -EIO;
-	__blk_end_request_all(req, error);
+	dasd_end_request(req, error);
 }
 
 /*
@@ -2024,8 +1742,7 @@ restart:
 		/*  Process requests that may be recovered */
 		if (cqr->status == DASD_CQR_NEED_ERP) {
 			erp_fn = base->discipline->erp_action(cqr);
-			if (IS_ERR(erp_fn(cqr)))
-				continue;
+			erp_fn(cqr);
 			goto restart;
 		}
 
@@ -2043,7 +1760,7 @@ restart:
 			cqr->status = DASD_CQR_FILLED;
 			cqr->retries = 255;
 			spin_lock_irqsave(get_ccwdev_lock(base->cdev), flags);
-			dasd_device_set_stop_bits(base, DASD_STOPPED_QUIESCE);
+			base->stopped |= DASD_STOPPED_QUIESCE;
 			spin_unlock_irqrestore(get_ccwdev_lock(base->cdev),
 					       flags);
 			goto restart;
@@ -2051,7 +1768,7 @@ restart:
 
 		/* Process finished ERP request. */
 		if (cqr->refers) {
-			__dasd_process_erp(base, cqr);
+			__dasd_block_process_erp(block, cqr);
 			goto restart;
 		}
 
@@ -2079,13 +1796,6 @@ static void __dasd_block_start_head(struct dasd_block *block)
 	list_for_each_entry(cqr, &block->ccw_queue, blocklist) {
 		if (cqr->status != DASD_CQR_FILLED)
 			continue;
-		if (test_bit(DASD_FLAG_LOCK_STOLEN, &block->base->flags) &&
-		    !test_bit(DASD_CQR_ALLOW_SLOCK, &cqr->flags)) {
-			cqr->status = DASD_CQR_FAILED;
-			cqr->intrc = -EPERM;
-			dasd_schedule_block_bh(block);
-			continue;
-		}
 		/* Non-temporary stop condition will trigger fail fast */
 		if (block->base->stopped & ~DASD_STOPPED_PENDING &&
 		    test_bit(DASD_CQR_FLAGS_FAILFAST, &cqr->flags) &&
@@ -2188,19 +1898,15 @@ restart_cb:
 		wait_event(dasd_flush_wq, (cqr->status < DASD_CQR_QUEUED));
 		/* Process finished ERP request. */
 		if (cqr->refers) {
-			spin_lock_bh(&block->queue_lock);
-			__dasd_process_erp(block->base, cqr);
-			spin_unlock_bh(&block->queue_lock);
+			__dasd_block_process_erp(block, cqr);
 			/* restart list_for_xx loop since dasd_process_erp
 			 * might remove multiple elements */
 			goto restart_cb;
 		}
 		/* call the callback function */
-		spin_lock_irq(&block->request_queue_lock);
 		cqr->endclk = get_clock();
 		list_del_init(&cqr->blocklist);
 		__dasd_cleanup_cqr(cqr);
-		spin_unlock_irq(&block->request_queue_lock);
 	}
 	return rc;
 }
@@ -2271,27 +1977,14 @@ static void dasd_setup_queue(struct dasd_block *block)
 {
 	int max;
 
-	if (block->base->features & DASD_FEATURE_USERAW) {
-		/*
-		 * the max_blocks value for raw_track access is 256
-		 * it is higher than the native ECKD value because we
-		 * only need one ccw per track
-		 * so the max_hw_sectors are
-		 * 2048 x 512B = 1024kB = 16 tracks
-		 */
-		max = 2048;
-	} else {
-		max = block->base->discipline->max_blocks << block->s2b_shift;
-	}
-	blk_queue_logical_block_size(block->request_queue,
-				     block->bp_block);
-	blk_queue_max_hw_sectors(block->request_queue, max);
-	blk_queue_max_segments(block->request_queue, -1L);
-	/* with page sized segments we can translate each segement into
-	 * one idaw/tidaw
-	 */
-	blk_queue_max_segment_size(block->request_queue, PAGE_SIZE);
-	blk_queue_segment_boundary(block->request_queue, PAGE_SIZE - 1);
+	blk_queue_hardsect_size(block->request_queue, block->bp_block);
+	max = block->base->discipline->max_blocks << block->s2b_shift;
+	blk_queue_max_sectors(block->request_queue, max);
+	blk_queue_max_phys_segments(block->request_queue, -1L);
+	blk_queue_max_hw_segments(block->request_queue, -1L);
+	blk_queue_max_segment_size(block->request_queue, -1L);
+	blk_queue_segment_boundary(block->request_queue, -1L);
+	blk_queue_ordered(block->request_queue, QUEUE_ORDERED_DRAIN, NULL);
 }
 
 /*
@@ -2316,21 +2009,20 @@ static void dasd_flush_request_queue(struct dasd_block *block)
 		return;
 
 	spin_lock_irq(&block->request_queue_lock);
-	while ((req = blk_fetch_request(block->request_queue)))
-		__blk_end_request_all(req, -EIO);
+	while ((req = elv_next_request(block->request_queue))) {
+		blkdev_dequeue_request(req);
+		dasd_end_request(req, -EIO);
+	}
 	spin_unlock_irq(&block->request_queue_lock);
 }
 
 static int dasd_open(struct block_device *bdev, fmode_t mode)
 {
-	struct dasd_device *base;
+	struct dasd_block *block = bdev->bd_disk->private_data;
+	struct dasd_device *base = block->base;
 	int rc;
 
-	base = dasd_device_from_gendisk(bdev->bd_disk);
-	if (!base)
-		return -ENODEV;
-
-	atomic_inc(&base->block->open_count);
+	atomic_inc(&block->open_count);
 	if (test_bit(DASD_FLAG_OFFLINE, &base->flags)) {
 		rc = -ENODEV;
 		goto unlock;
@@ -2342,9 +2034,8 @@ static int dasd_open(struct block_device *bdev, fmode_t mode)
 	}
 
 	if (dasd_probeonly) {
-		dev_info(&base->cdev->dev,
-			 "Accessing the DASD failed because it is in "
-			 "probeonly mode\n");
+		DEV_MESSAGE(KERN_INFO, base, "%s",
+			    "No access to device due to probeonly mode");
 		rc = -EPERM;
 		goto out;
 	}
@@ -2356,35 +2047,21 @@ static int dasd_open(struct block_device *bdev, fmode_t mode)
 		goto out;
 	}
 
-	if ((mode & FMODE_WRITE) &&
-	    (test_bit(DASD_FLAG_DEVICE_RO, &base->flags) ||
-	     (base->features & DASD_FEATURE_READONLY))) {
-		rc = -EROFS;
-		goto out;
-	}
-
-	dasd_put_device(base);
 	return 0;
 
 out:
 	module_put(base->discipline->owner);
 unlock:
-	atomic_dec(&base->block->open_count);
-	dasd_put_device(base);
+	atomic_dec(&block->open_count);
 	return rc;
 }
 
 static int dasd_release(struct gendisk *disk, fmode_t mode)
 {
-	struct dasd_device *base;
+	struct dasd_block *block = disk->private_data;
 
-	base = dasd_device_from_gendisk(disk);
-	if (!base)
-		return -ENODEV;
-
-	atomic_dec(&base->block->open_count);
-	module_put(base->discipline->owner);
-	dasd_put_device(base);
+	atomic_dec(&block->open_count);
+	module_put(block->base->discipline->owner);
 	return 0;
 }
 
@@ -2393,30 +2070,29 @@ static int dasd_release(struct gendisk *disk, fmode_t mode)
  */
 static int dasd_getgeo(struct block_device *bdev, struct hd_geometry *geo)
 {
+	struct dasd_block *block;
 	struct dasd_device *base;
 
-	base = dasd_device_from_gendisk(bdev->bd_disk);
-	if (!base)
+	block = bdev->bd_disk->private_data;
+	base = block->base;
+	if (!block)
 		return -ENODEV;
 
 	if (!base->discipline ||
-	    !base->discipline->fill_geometry) {
-		dasd_put_device(base);
+	    !base->discipline->fill_geometry)
 		return -EINVAL;
-	}
-	base->discipline->fill_geometry(base->block, geo);
-	geo->start = get_start_sect(bdev) >> base->block->s2b_shift;
-	dasd_put_device(base);
+
+	base->discipline->fill_geometry(block, geo);
+	geo->start = get_start_sect(bdev) >> block->s2b_shift;
 	return 0;
 }
 
-const struct block_device_operations
+struct block_device_operations
 dasd_device_operations = {
 	.owner		= THIS_MODULE,
 	.open		= dasd_open,
 	.release	= dasd_release,
-	.ioctl		= dasd_ioctl,
-	.compat_ioctl	= dasd_ioctl,
+	.locked_ioctl	= dasd_ioctl,
 	.getgeo		= dasd_getgeo,
 };
 
@@ -2448,45 +2124,6 @@ dasd_exit(void)
  */
 
 /*
- * Is the device read-only?
- * Note that this function does not report the setting of the
- * readonly device attribute, but how it is configured in z/VM.
- */
-int dasd_device_is_ro(struct dasd_device *device)
-{
-	struct ccw_dev_id dev_id;
-	struct diag210 diag_data;
-	int rc;
-
-	if (!MACHINE_IS_VM)
-		return 0;
-	ccw_device_get_id(device->cdev, &dev_id);
-	memset(&diag_data, 0, sizeof(diag_data));
-	diag_data.vrdcdvno = dev_id.devno;
-	diag_data.vrdclen = sizeof(diag_data);
-	rc = diag210(&diag_data);
-	if (rc == 0 || rc == 2) {
-		return diag_data.vrdcvfla & 0x80;
-	} else {
-		DBF_EVENT(DBF_WARNING, "diag210 failed for dev=%04x with rc=%d",
-			  dev_id.devno, rc);
-		return 0;
-	}
-}
-EXPORT_SYMBOL_GPL(dasd_device_is_ro);
-
-static void dasd_generic_auto_online(void *data, async_cookie_t cookie)
-{
-	struct ccw_device *cdev = data;
-	int ret;
-
-	ret = ccw_device_set_online(cdev);
-	if (ret)
-		pr_warning("%s: Setting the DASD online failed with rc=%d\n",
-			   dev_name(&cdev->dev), ret);
-}
-
-/*
  * Initial attempt at a probe function. this can be simplified once
  * the other detection code is gone.
  */
@@ -2495,11 +2132,18 @@ int dasd_generic_probe(struct ccw_device *cdev,
 {
 	int ret;
 
+	ret = ccw_device_set_options(cdev, CCWDEV_DO_PATHGROUP);
+	if (ret) {
+		printk(KERN_WARNING
+		       "dasd_generic_probe: could not set ccw-device options "
+		       "for %s\n", dev_name(&cdev->dev));
+		return ret;
+	}
 	ret = dasd_add_sysfs_files(cdev);
 	if (ret) {
-		DBF_EVENT_DEVID(DBF_WARNING, cdev, "%s",
-				"dasd_generic_probe: could not add "
-				"sysfs entries");
+		printk(KERN_WARNING
+		       "dasd_generic_probe: could not add sysfs entries "
+		       "for %s\n", dev_name(&cdev->dev));
 		return ret;
 	}
 	cdev->handler = &dasd_int_handler;
@@ -2511,7 +2155,12 @@ int dasd_generic_probe(struct ccw_device *cdev,
 	 */
 	if ((dasd_get_feature(cdev, DASD_FEATURE_INITIAL_ONLINE) > 0 ) ||
 	    (dasd_autodetect && dasd_busid_known(dev_name(&cdev->dev)) != 0))
-		async_schedule(dasd_generic_auto_online, cdev);
+		ret = ccw_device_set_online(cdev);
+	if (ret)
+		printk(KERN_WARNING
+		       "dasd_generic_probe: could not initially "
+		       "online ccw-device %s; return code: %d\n",
+		       dev_name(&cdev->dev), ret);
 	return 0;
 }
 
@@ -2543,6 +2192,7 @@ void dasd_generic_remove(struct ccw_device *cdev)
 	dasd_set_target_state(device, DASD_STATE_NEW);
 	/* dasd_delete_device destroys the device reference. */
 	block = device->block;
+	device->block = NULL;
 	dasd_delete_device(device);
 	/*
 	 * life cycle of block is bound to device, so delete it after
@@ -2573,9 +2223,10 @@ int dasd_generic_set_online(struct ccw_device *cdev,
 	discipline = base_discipline;
 	if (device->features & DASD_FEATURE_USEDIAG) {
 	  	if (!dasd_diag_discipline_pointer) {
-			pr_warning("%s Setting the DASD online failed because "
-				   "of missing DIAG discipline\n",
-				   dev_name(&cdev->dev));
+		        printk (KERN_WARNING
+				"dasd_generic couldn't online device %s "
+				"- discipline DIAG not available\n",
+				dev_name(&cdev->dev));
 			dasd_delete_device(device);
 			return -ENODEV;
 		}
@@ -2596,9 +2247,10 @@ int dasd_generic_set_online(struct ccw_device *cdev,
 	/* check_device will allocate block device if necessary */
 	rc = discipline->check_device(device);
 	if (rc) {
-		pr_warning("%s Setting the DASD online with discipline %s "
-			   "failed with rc=%i\n",
-			   dev_name(&cdev->dev), discipline->name, rc);
+		printk (KERN_WARNING
+			"dasd_generic couldn't online device %s "
+			"with discipline %s rc=%i\n",
+			dev_name(&cdev->dev), discipline->name, rc);
 		module_put(discipline->owner);
 		module_put(base_discipline->owner);
 		dasd_delete_device(device);
@@ -2607,8 +2259,9 @@ int dasd_generic_set_online(struct ccw_device *cdev,
 
 	dasd_set_target_state(device, DASD_STATE_ONLINE);
 	if (device->state <= DASD_STATE_KNOWN) {
-		pr_warning("%s Setting the DASD online failed because of a "
-			   "missing discipline\n", dev_name(&cdev->dev));
+		printk (KERN_WARNING
+			"dasd_generic discipline not found for %s\n",
+			dev_name(&cdev->dev));
 		rc = -ENODEV;
 		dasd_set_target_state(device, DASD_STATE_NEW);
 		if (device->block)
@@ -2618,9 +2271,12 @@ int dasd_generic_set_online(struct ccw_device *cdev,
 		pr_debug("dasd_generic device %s found\n",
 				dev_name(&cdev->dev));
 
+	/* FIXME: we have to wait for the root device but we don't want
+	 * to wait for each single device but for all at once. */
 	wait_event(dasd_init_waitq, _wait_for_device(device));
 
 	dasd_put_device(device);
+
 	return rc;
 }
 
@@ -2649,13 +2305,13 @@ int dasd_generic_set_offline(struct ccw_device *cdev)
 		open_count = atomic_read(&device->block->open_count);
 		if (open_count > max_count) {
 			if (open_count > 0)
-				pr_warning("%s: The DASD cannot be set offline "
-					   "with open count %i\n",
-					   dev_name(&cdev->dev), open_count);
+				printk(KERN_WARNING "Can't offline dasd "
+				       "device with open count = %i.\n",
+				       open_count);
 			else
-				pr_warning("%s: The DASD cannot be set offline "
-					   "while it is in use\n",
-					   dev_name(&cdev->dev));
+				printk(KERN_WARNING "%s",
+				       "Can't offline dasd device due "
+				       "to internal use\n");
 			clear_bit(DASD_FLAG_OFFLINE, &device->flags);
 			dasd_put_device(device);
 			return -EBUSY;
@@ -2664,6 +2320,7 @@ int dasd_generic_set_offline(struct ccw_device *cdev)
 	dasd_set_target_state(device, DASD_STATE_NEW);
 	/* dasd_delete_device destroys the device reference. */
 	block = device->block;
+	device->block = NULL;
 	dasd_delete_device(device);
 	/*
 	 * life cycle of block is bound to device, so delete it after
@@ -2674,53 +2331,10 @@ int dasd_generic_set_offline(struct ccw_device *cdev)
 	return 0;
 }
 
-int dasd_generic_last_path_gone(struct dasd_device *device)
-{
-	struct dasd_ccw_req *cqr;
-
-	dev_warn(&device->cdev->dev, "No operational channel path is left "
-		 "for the device\n");
-	DBF_DEV_EVENT(DBF_WARNING, device, "%s", "last path gone");
-	/* First of all call extended error reporting. */
-	dasd_eer_write(device, NULL, DASD_EER_NOPATH);
-
-	if (device->state < DASD_STATE_BASIC)
-		return 0;
-	/* Device is active. We want to keep it. */
-	list_for_each_entry(cqr, &device->ccw_queue, devlist)
-		if ((cqr->status == DASD_CQR_IN_IO) ||
-		    (cqr->status == DASD_CQR_CLEAR_PENDING)) {
-			cqr->status = DASD_CQR_QUEUED;
-			cqr->retries++;
-		}
-	dasd_device_set_stop_bits(device, DASD_STOPPED_DC_WAIT);
-	dasd_device_clear_timer(device);
-	dasd_schedule_device_bh(device);
-	return 1;
-}
-EXPORT_SYMBOL_GPL(dasd_generic_last_path_gone);
-
-int dasd_generic_path_operational(struct dasd_device *device)
-{
-	dev_info(&device->cdev->dev, "A channel path to the device has become "
-		 "operational\n");
-	DBF_DEV_EVENT(DBF_WARNING, device, "%s", "path operational");
-	dasd_device_remove_stop_bits(device, DASD_STOPPED_DC_WAIT);
-	if (device->stopped & DASD_UNRESUMED_PM) {
-		dasd_device_remove_stop_bits(device, DASD_UNRESUMED_PM);
-		dasd_restore_device(device);
-		return 1;
-	}
-	dasd_schedule_device_bh(device);
-	if (device->block)
-		dasd_schedule_block_bh(device->block);
-	return 1;
-}
-EXPORT_SYMBOL_GPL(dasd_generic_path_operational);
-
 int dasd_generic_notify(struct ccw_device *cdev, int event)
 {
 	struct dasd_device *device;
+	struct dasd_ccw_req *cqr;
 	int ret;
 
 	device = dasd_device_from_cdev_locked(cdev);
@@ -2729,204 +2343,75 @@ int dasd_generic_notify(struct ccw_device *cdev, int event)
 	ret = 0;
 	switch (event) {
 	case CIO_GONE:
-	case CIO_BOXED:
 	case CIO_NO_PATH:
-		device->path_data.opm = 0;
-		device->path_data.ppm = 0;
-		device->path_data.npm = 0;
-		ret = dasd_generic_last_path_gone(device);
+		/* First of all call extended error reporting. */
+		dasd_eer_write(device, NULL, DASD_EER_NOPATH);
+
+		if (device->state < DASD_STATE_BASIC)
+			break;
+		/* Device is active. We want to keep it. */
+		list_for_each_entry(cqr, &device->ccw_queue, devlist)
+			if (cqr->status == DASD_CQR_IN_IO) {
+				cqr->status = DASD_CQR_QUEUED;
+				cqr->retries++;
+			}
+		device->stopped |= DASD_STOPPED_DC_WAIT;
+		dasd_device_clear_timer(device);
+		dasd_schedule_device_bh(device);
+		ret = 1;
 		break;
 	case CIO_OPER:
+		/* FIXME: add a sanity check. */
+		device->stopped &= ~DASD_STOPPED_DC_WAIT;
+		dasd_schedule_device_bh(device);
+		if (device->block)
+			dasd_schedule_block_bh(device->block);
 		ret = 1;
-		if (device->path_data.opm)
-			ret = dasd_generic_path_operational(device);
 		break;
 	}
 	dasd_put_device(device);
 	return ret;
 }
 
-void dasd_generic_path_event(struct ccw_device *cdev, int *path_event)
-{
-	int chp;
-	__u8 oldopm, eventlpm;
-	struct dasd_device *device;
-
-	device = dasd_device_from_cdev_locked(cdev);
-	if (IS_ERR(device))
-		return;
-	for (chp = 0; chp < 8; chp++) {
-		eventlpm = 0x80 >> chp;
-		if (path_event[chp] & PE_PATH_GONE) {
-			oldopm = device->path_data.opm;
-			device->path_data.opm &= ~eventlpm;
-			device->path_data.ppm &= ~eventlpm;
-			device->path_data.npm &= ~eventlpm;
-			if (oldopm && !device->path_data.opm)
-				dasd_generic_last_path_gone(device);
-		}
-		if (path_event[chp] & PE_PATH_AVAILABLE) {
-			device->path_data.opm &= ~eventlpm;
-			device->path_data.ppm &= ~eventlpm;
-			device->path_data.npm &= ~eventlpm;
-			device->path_data.tbvpm |= eventlpm;
-			dasd_schedule_device_bh(device);
-		}
-	}
-	dasd_put_device(device);
-}
-EXPORT_SYMBOL_GPL(dasd_generic_path_event);
-
-int dasd_generic_verify_path(struct dasd_device *device, __u8 lpm)
-{
-	if (!device->path_data.opm && lpm) {
-		device->path_data.opm = lpm;
-		dasd_generic_path_operational(device);
-	} else
-		device->path_data.opm |= lpm;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(dasd_generic_verify_path);
-
-
-int dasd_generic_pm_freeze(struct ccw_device *cdev)
-{
-	struct dasd_ccw_req *cqr, *n;
-	int rc;
-	struct list_head freeze_queue;
-	struct dasd_device *device = dasd_device_from_cdev(cdev);
-
-	if (IS_ERR(device))
-		return PTR_ERR(device);
-
-	if (device->discipline->freeze)
-		rc = device->discipline->freeze(device);
-
-	/* disallow new I/O  */
-	dasd_device_set_stop_bits(device, DASD_STOPPED_PM);
-	/* clear active requests */
-	INIT_LIST_HEAD(&freeze_queue);
-	spin_lock_irq(get_ccwdev_lock(cdev));
-	rc = 0;
-	list_for_each_entry_safe(cqr, n, &device->ccw_queue, devlist) {
-		/* Check status and move request to flush_queue */
-		if (cqr->status == DASD_CQR_IN_IO) {
-			rc = device->discipline->term_IO(cqr);
-			if (rc) {
-				/* unable to terminate requeust */
-				dev_err(&device->cdev->dev,
-					"Unable to terminate request %p "
-					"on suspend\n", cqr);
-				spin_unlock_irq(get_ccwdev_lock(cdev));
-				dasd_put_device(device);
-				return rc;
-			}
-		}
-		list_move_tail(&cqr->devlist, &freeze_queue);
-	}
-
-	spin_unlock_irq(get_ccwdev_lock(cdev));
-
-	list_for_each_entry_safe(cqr, n, &freeze_queue, devlist) {
-		wait_event(dasd_flush_wq,
-			   (cqr->status != DASD_CQR_CLEAR_PENDING));
-		if (cqr->status == DASD_CQR_CLEARED)
-			cqr->status = DASD_CQR_QUEUED;
-	}
-	/* move freeze_queue to start of the ccw_queue */
-	spin_lock_irq(get_ccwdev_lock(cdev));
-	list_splice_tail(&freeze_queue, &device->ccw_queue);
-	spin_unlock_irq(get_ccwdev_lock(cdev));
-
-	dasd_put_device(device);
-	return rc;
-}
-EXPORT_SYMBOL_GPL(dasd_generic_pm_freeze);
-
-int dasd_generic_restore_device(struct ccw_device *cdev)
-{
-	struct dasd_device *device = dasd_device_from_cdev(cdev);
-	int rc = 0;
-
-	if (IS_ERR(device))
-		return PTR_ERR(device);
-
-	/* allow new IO again */
-	dasd_device_remove_stop_bits(device,
-				     (DASD_STOPPED_PM | DASD_UNRESUMED_PM));
-
-	dasd_schedule_device_bh(device);
-
-	/*
-	 * call discipline restore function
-	 * if device is stopped do nothing e.g. for disconnected devices
-	 */
-	if (device->discipline->restore && !(device->stopped))
-		rc = device->discipline->restore(device);
-	if (rc || device->stopped)
-		/*
-		 * if the resume failed for the DASD we put it in
-		 * an UNRESUMED stop state
-		 */
-		device->stopped |= DASD_UNRESUMED_PM;
-
-	if (device->block)
-		dasd_schedule_block_bh(device->block);
-
-	dasd_put_device(device);
-	return 0;
-}
-EXPORT_SYMBOL_GPL(dasd_generic_restore_device);
-
 static struct dasd_ccw_req *dasd_generic_build_rdc(struct dasd_device *device,
 						   void *rdc_buffer,
 						   int rdc_buffer_size,
-						   int magic)
+						   char *magic)
 {
 	struct dasd_ccw_req *cqr;
 	struct ccw1 *ccw;
-	unsigned long *idaw;
 
 	cqr = dasd_smalloc_request(magic, 1 /* RDC */, rdc_buffer_size, device);
 
 	if (IS_ERR(cqr)) {
-		/* internal error 13 - Allocating the RDC request failed*/
-		dev_err(&device->cdev->dev,
-			 "An error occurred in the DASD device driver, "
-			 "reason=%s\n", "13");
+		DEV_MESSAGE(KERN_WARNING, device, "%s",
+			    "Could not allocate RDC request");
 		return cqr;
 	}
 
 	ccw = cqr->cpaddr;
 	ccw->cmd_code = CCW_CMD_RDC;
-	if (idal_is_needed(rdc_buffer, rdc_buffer_size)) {
-		idaw = (unsigned long *) (cqr->data);
-		ccw->cda = (__u32)(addr_t) idaw;
-		ccw->flags = CCW_FLAG_IDA;
-		idaw = idal_create_words(idaw, rdc_buffer, rdc_buffer_size);
-	} else {
-		ccw->cda = (__u32)(addr_t) rdc_buffer;
-		ccw->flags = 0;
-	}
-
+	ccw->cda = (__u32)(addr_t)rdc_buffer;
 	ccw->count = rdc_buffer_size;
+
 	cqr->startdev = device;
 	cqr->memdev = device;
 	cqr->expires = 10*HZ;
-	cqr->retries = 256;
+	clear_bit(DASD_CQR_FLAGS_USE_ERP, &cqr->flags);
+	cqr->retries = 2;
 	cqr->buildclk = get_clock();
 	cqr->status = DASD_CQR_FILLED;
 	return cqr;
 }
 
 
-int dasd_generic_read_dev_chars(struct dasd_device *device, int magic,
-				void *rdc_buffer, int rdc_buffer_size)
+int dasd_generic_read_dev_chars(struct dasd_device *device, char *magic,
+				void **rdc_buffer, int rdc_buffer_size)
 {
 	int ret;
 	struct dasd_ccw_req *cqr;
 
-	cqr = dasd_generic_build_rdc(device, rdc_buffer, rdc_buffer_size,
+	cqr = dasd_generic_build_rdc(device, *rdc_buffer, rdc_buffer_size,
 				     magic);
 	if (IS_ERR(cqr))
 		return PTR_ERR(cqr);
@@ -2936,40 +2421,6 @@ int dasd_generic_read_dev_chars(struct dasd_device *device, int magic,
 	return ret;
 }
 EXPORT_SYMBOL_GPL(dasd_generic_read_dev_chars);
-
-/*
- *   In command mode and transport mode we need to look for sense
- *   data in different places. The sense data itself is allways
- *   an array of 32 bytes, so we can unify the sense data access
- *   for both modes.
- */
-char *dasd_get_sense(struct irb *irb)
-{
-	struct tsb *tsb = NULL;
-	char *sense = NULL;
-
-	if (scsw_is_tm(&irb->scsw) && (irb->scsw.tm.fcxs == 0x01)) {
-		if (irb->scsw.tm.tcw)
-			tsb = tcw_get_tsb((struct tcw *)(unsigned long)
-					  irb->scsw.tm.tcw);
-		if (tsb && tsb->length == 64 && tsb->flags)
-			switch (tsb->flags & 0x07) {
-			case 1:	/* tsa_iostat */
-				sense = tsb->tsa.iostat.sense;
-				break;
-			case 2: /* tsa_ddpc */
-				sense = tsb->tsa.ddpc.sense;
-				break;
-			default:
-				/* currently we don't use interrogate data */
-				break;
-			}
-	} else if (irb->esw.esw0.erw.cons) {
-		sense = irb->ecw;
-	}
-	return sense;
-}
-EXPORT_SYMBOL_GPL(dasd_get_sense);
 
 static int __init dasd_init(void)
 {
@@ -3012,7 +2463,7 @@ static int __init dasd_init(void)
 
 	return 0;
 failed:
-	pr_info("The DASD device driver could not be initialized\n");
+	MESSAGE(KERN_INFO, "%s", "initialization not performed due to errors");
 	dasd_exit();
 	return rc;
 }

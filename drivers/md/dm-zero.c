@@ -22,11 +22,6 @@ static int zero_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 		return -EINVAL;
 	}
 
-	/*
-	 * Silently drop discards, avoiding -EOPNOTSUPP.
-	 */
-	ti->num_discard_requests = 1;
-
 	return 0;
 }
 
@@ -74,7 +69,10 @@ static int __init dm_zero_init(void)
 
 static void __exit dm_zero_exit(void)
 {
-	dm_unregister_target(&zero_target);
+	int r = dm_unregister_target(&zero_target);
+
+	if (r < 0)
+		DMERR("unregister failed %d", r);
 }
 
 module_init(dm_zero_init)

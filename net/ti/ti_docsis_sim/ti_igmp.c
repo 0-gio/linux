@@ -483,7 +483,7 @@ static void process_igmp_membership_report(struct igmphdr *igmp_hdr,
     struct ethhdr           *eth_header;
 
     /* Get the Ethernet header */
-    eth_header = (struct ethhdr *)skb->mac.raw;
+    eth_header = (struct ethhdr *)skb->mac_header;
     if (eth_header == NULL)
     {
         /* No Ethernet header. Drop the packet */

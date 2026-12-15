@@ -13,16 +13,24 @@
 /* -------- tx packet info ------------------------------------------ */
 /* ------------------------------------------------------------------ */
 
-#define WLANNI_TX_PACKET_INFO_VERSION	1
+/* 2: added member reason */
+#define WLANNI_TX_PACKET_INFO_VERSION	2
+
+enum wlanni_tx_reason {
+   wlanni_tx_reason_firsttime = 0,
+   wlanni_tx_reason_fromqueue,
+   wlanni_tx_reason_checkqueue
+};
 
 typedef struct wlanni_tx_packet_info {
-   int            version;
+   int                   version;
    /* input */
-   u32            pktinfo;     /* from ti_meta_info */
-   unsigned int   pktlen;      /* total size of packet to transmit */
-   unsigned char *hdr;         /* pointer to header data */
-   unsigned int   hlen;        /* bytes of header data available */
-   int            accelerated; /* accelerated through PP */
+   u32                   pktinfo;     /* from ti_meta_info */
+   unsigned int          pktlen;      /* total size of packet to transmit */
+   unsigned char        *hdr;         /* pointer to header data */
+   unsigned int          hlen;        /* bytes of header data available */
+   int                   accelerated; /* accelerated through PP */
+   enum wlanni_tx_reason reason;
 } wlanni_tx_packet_info_t;
 
 /* 4 Bit */
@@ -184,6 +192,20 @@ int wlanni_tx_hw_queue_len_for_ep(unsigned ep);
  * return number of descriptors in ep (software) tx queue
  */
 int wlanni_tx_sw_queue_len_for_ep(unsigned ep);
+
+/*
+ * return number of descriptors returned to WLAN driver
+ *
+ * interate sw queue and call function for each element.
+ * if function returns:
+ *       0 - keep packet in queue
+ *   >=  1 - return packet to WLAN driver for queueing there
+ *           with callback "packet_return"
+ *   <= -1 - Error, drop packet
+ */
+#define WLANNI_TX_SW_QUEUE_ITERATE_IMPLEMENTED
+int wlanni_tx_sw_queue_iterate(unsigned ep, u32 pktinfo,
+                                int (*walkfunc)(wlanni_tx_packet_info_t *p, u32 pktinfo));
 
 /* ------------------------------------------------------------------ */
 

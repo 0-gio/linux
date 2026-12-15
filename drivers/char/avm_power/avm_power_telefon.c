@@ -120,3 +120,22 @@ int avm_power_telefon_init(void){
 	}
     return ret;
 }
+#ifdef CONFIG_AVM_POWER_MODULE
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void avm_power_telefon_exit(void){
+#if defined(DECTSYNC_PATCH)
+        release_resource(&dectsync_gpioressource);
+#endif/*--- #if defined(DECTSYNC_PATCH) ---*/
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
+    if(telefonevent.handle) { 
+      avm_event_source_release(telefonevent.handle);
+      telefonevent.handle = NULL;
+    }
+#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
+    if(telefonevent.powerhandle) {
+        PowerManagmentRelease(telefonevent.powerhandle);
+        telefonevent.powerhandle = NULL;
+    }
+}
+#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/

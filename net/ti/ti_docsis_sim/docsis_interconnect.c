@@ -103,7 +103,7 @@ static int ti_docsis_interconnect_xmit(struct sk_buff *skb, struct net_device *p
 
     /* Initialize the data pointers before passing the packet down to the
      * DOCSIS Bridge. */
-    skb->mac.raw = skb->data;
+    skb->mac_header = skb->data;
 
     /* Push the packet to the DOCSIS Bridge. */
     ti_docsis_receive (skb);

@@ -52,6 +52,8 @@
 #include "cpswhalcommon_support.h"
 #endif
 
+extern void cpmac_puma_printk(const char *text, unsigned int line);
+
 /* 
  * R A N D O M  N U M B E R  S U P P O R T
  */
@@ -1104,6 +1106,7 @@ void _cpswHalCommonMiiMdioSetPhyTrim(PHY_DEVICE *PhyDev,bit32u PhyNum)
 bit32u _cpswHalCommonMiiMdioUserAccessRead(PHY_DEVICE *PhyDev, bit32u regadr, bit32u phyadr)
   {
 
+  /*--- cpmac_puma_printk(__FUNCTION__, __LINE__); ---*/ /* FIXME */
   _cpswHalCommonMiiMdioWaitForAccessComplete(PhyDev);  /* Wait until UserAccess ready */
   _cpswHalCommonMiiMdioUserAccess(PhyDev, MDIO_USERACCESS_READ, regadr, phyadr, 0);
   _cpswHalCommonMiiMdioWaitForAccessComplete(PhyDev);  /* Wait for Read to complete */
@@ -1119,6 +1122,7 @@ bit32u _cpswHalCommonMiiMdioUserAccessRead(PHY_DEVICE *PhyDev, bit32u regadr, bi
 **************************************/
 void _cpswHalCommonMiiMdioUserAccessWrite(PHY_DEVICE *PhyDev, bit32u regadr, bit32u phyadr, bit32u data)
   {
+  /*--- cpmac_puma_printk(__FUNCTION__, __LINE__); ---*/ /* FIXME */
   _cpswHalCommonMiiMdioWaitForAccessComplete(PhyDev);  /* Wait until UserAccess ready */
   _cpswHalCommonMiiMdioUserAccess(PhyDev, MDIO_USERACCESS_WRITE, regadr, phyadr, data);
   }

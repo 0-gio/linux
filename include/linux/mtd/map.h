@@ -1,21 +1,3 @@
-/*
- * Copyright © 2000-2010 David Woodhouse <dwmw2@infradead.org> et al.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
- *
- */
 
 /* Overhauled routines for dealing with different mmap regions of flash */
 
@@ -25,8 +7,8 @@
 #include <linux/types.h>
 #include <linux/list.h>
 #include <linux/string.h>
-#include <linux/bug.h>
 
+#include <linux/mtd/compatmac.h>
 
 #include <asm/unaligned.h>
 #include <asm/system.h>
@@ -221,9 +203,11 @@ struct map_info {
 
 #ifdef CONFIG_MTD_COMPLEX_MAPPINGS
 	map_word (*read)(struct map_info *, unsigned long);
+	map_word (*cmd_read)(struct map_info *, unsigned long);
 	void (*copy_from)(struct map_info *, void *, unsigned long, ssize_t);
 
 	void (*write)(struct map_info *, const map_word, unsigned long);
+	void (*cmd_write)(struct map_info *, const map_word, unsigned long);
 	void (*copy_to)(struct map_info *, unsigned long, const void *, ssize_t);
 
 	/* We can perhaps put in 'point' and 'unpoint' methods, if we really
@@ -241,7 +225,6 @@ struct map_info {
 	   must leave it enabled. */
 	void (*set_vpp)(struct map_info *, int);
 
-	unsigned long pfow_base;
 	unsigned long map_priv_1;
 	unsigned long map_priv_2;
 	void *fldrv_priv;
@@ -327,7 +310,7 @@ static inline int map_word_bitsset(struct map_info *map, map_word val1, map_word
 
 static inline map_word map_word_load(struct map_info *map, const void *ptr)
 {
-	map_word r = { };
+	map_word r;
 
 	if (map_bankwidth_is_1(map))
 		r.x[0] = *(unsigned char *)ptr;
@@ -392,6 +375,8 @@ static inline map_word inline_map_read(struct map_info *map, unsigned long ofs)
 {
 	map_word r;
 
+	/*--- printk("   [%s], mapbankwidth:%u, map->virt=%#x, ofs:%#lx :", __func__, map_bankwidth(map), (unsigned int)map->virt, ofs); ---*/
+
 	if (map_bankwidth_is_1(map))
 		r.x[0] = __raw_readb(map->virt + ofs);
 	else if (map_bankwidth_is_2(map))
@@ -404,14 +389,15 @@ static inline map_word inline_map_read(struct map_info *map, unsigned long ofs)
 #endif
 	else if (map_bankwidth_is_large(map))
 		memcpy_fromio(r.x, map->virt+ofs, map->bankwidth);
-	else
-		BUG();
 
+	/*--- printk("'%#x'\n",(unsigned int)r.x[0]); ---*/
 	return r;
 }
 
 static inline void inline_map_write(struct map_info *map, const map_word datum, unsigned long ofs)
 {
+	/*--- printk("   [%s], mapbankwidth:%u, datum:%#lx, map->virt=%#x ofs:%#lx\n", __func__, map_bankwidth(map), datum.x[0], (unsigned int)map->virt, ofs); ---*/
+
 	if (map_bankwidth_is_1(map))
 		__raw_writeb(datum.x[0], map->virt + ofs);
 	else if (map_bankwidth_is_2(map))
@@ -441,18 +427,22 @@ static inline void inline_map_copy_to(struct map_info *map, unsigned long to, co
 }
 
 #ifdef CONFIG_MTD_COMPLEX_MAPPINGS
-#define map_read(map, ofs) (map)->read(map, ofs)
-#define map_copy_from(map, to, from, len) (map)->copy_from(map, to, from, len)
-#define map_write(map, datum, ofs) (map)->write(map, datum, ofs)
-#define map_copy_to(map, to, from, len) (map)->copy_to(map, to, from, len)
+#define map_read(map, ofs)						(map)->read(map, ofs)
+#define map_cmd_read(map, ofs)					((map)->cmd_read ? (map)->cmd_read(map, ofs) : (map)->read(map, ofs))
+#define map_copy_from(map, to, from, len)		(map)->copy_from(map, to, from, len)
+#define map_write(map, datum, ofs)				(map)->write(map, datum, ofs)
+#define map_cmd_write(map, datum, ofs)			((map)->cmd_write ? (map)->cmd_write(map, datum, ofs) : (map)->write(map, datum, ofs))
+#define map_copy_to(map, to, from, len)			(map)->copy_to(map, to, from, len)
 
 extern void simple_map_init(struct map_info *);
 #define map_is_linear(map) (map->phys != NO_XIP)
 
 #else
 #define map_read(map, ofs) inline_map_read(map, ofs)
+#define map_cmd_read(map, ofs) inline_map_read(map, ofs)
 #define map_copy_from(map, to, from, len) inline_map_copy_from(map, to, from, len)
 #define map_write(map, datum, ofs) inline_map_write(map, datum, ofs)
+#define map_cmd_write(map, datum, ofs) inline_map_write(map, datum, ofs)
 #define map_copy_to(map, to, from, len) inline_map_copy_to(map, to, from, len)
 
 
@@ -462,3 +452,4 @@ extern void simple_map_init(struct map_info *);
 #endif /* !CONFIG_MTD_COMPLEX_MAPPINGS */
 
 #endif /* __LINUX_MTD_MAP_H__ */
+

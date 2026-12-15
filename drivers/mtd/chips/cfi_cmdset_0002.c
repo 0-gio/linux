@@ -32,17 +32,28 @@
 #include <linux/slab.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
-#include <linux/reboot.h>
+#include <linux/mtd/compatmac.h>
 #include <linux/mtd/map.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/cfi.h>
 #include <linux/mtd/xip.h>
 
 #define AMD_BOOTLOC_BUG
-#define FORCE_WORD_WRITE 0
+
+
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+/* Disabling Buffer write for VX185 A1 as part of workaround for AMC issue */
+#define FORCE_WORD_WRITE 1 //Disable Buffer-Write
+#else
+#define FORCE_WORD_WRITE 0 //Enable Buffer-Write
+#endif
 
 #define MAX_WORD_RETRIES 3
 
+#define MANUFACTURER_AMD	0x0001
+#define MANUFACTURER_ATMEL	0x001F
+#define MANUFACTURER_MACRONIX	0x00C2
+#define MANUFACTURER_SST	0x00BF
 #define SST49LF004B	        0x0060
 #define SST49LF040B	        0x0050
 #define SST49LF008A		0x005a
@@ -56,7 +67,6 @@ static int cfi_amdstd_erase_varsize(struct mtd_info *, struct erase_info *);
 static void cfi_amdstd_sync (struct mtd_info *);
 static int cfi_amdstd_suspend (struct mtd_info *);
 static void cfi_amdstd_resume (struct mtd_info *);
-static int cfi_amdstd_reboot(struct notifier_block *, unsigned long, void *);
 static int cfi_amdstd_secsi_read (struct mtd_info *, loff_t, size_t, size_t *, u_char *);
 
 static void cfi_amdstd_destroy(struct mtd_info *);
@@ -68,8 +78,8 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 static void put_chip(struct map_info *map, struct flchip *chip, unsigned long adr);
 #include "fwh_lock.h"
 
-static int cfi_atmel_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len);
-static int cfi_atmel_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len);
+static int cfi_atmel_lock(struct mtd_info *mtd, loff_t ofs, size_t len);
+static int cfi_atmel_unlock(struct mtd_info *mtd, loff_t ofs, size_t len);
 
 static struct mtd_chip_driver cfi_amdstd_chipdrv = {
 	.probe		= NULL, /* Not usable directly */
@@ -77,6 +87,38 @@ static struct mtd_chip_driver cfi_amdstd_chipdrv = {
 	.name		= "cfi_cmdset_0002",
 	.module		= THIS_MODULE
 };
+
+
+/*------------------------------------------------------------------------------------------*\
+ * No scheduling in panic mode
+\*------------------------------------------------------------------------------------------*/
+
+#if defined(CONFIG_TFFS)
+extern unsigned int tffs_panic_mode;
+#endif
+
+static inline void cfi_add_wait_queue(wait_queue_head_t *q, wait_queue_t *wait) {
+#if defined(CONFIG_TFFS)
+    if(!tffs_panic_mode)
+#endif
+        add_wait_queue(q, wait);
+}
+static inline void cfi_remove_wait_queue(wait_queue_head_t *q, wait_queue_t *wait) {
+#if defined(CONFIG_TFFS)
+    if(!tffs_panic_mode)
+#endif
+        remove_wait_queue(q, wait);
+}
+
+static inline void cfi_schedule(void) {
+#if defined(CONFIG_TFFS)
+    if(tffs_panic_mode){
+        cfi_udelay(10000);
+        return;
+    }else
+#endif
+        schedule();
+}
 
 
 /* #define DEBUG_CFI_FEATURES */
@@ -134,7 +176,7 @@ static void cfi_tell_features(struct cfi_pri_amdstd *extp)
 
 #ifdef AMD_BOOTLOC_BUG
 /* Wheee. Bring me the head of someone at AMD. */
-static void fixup_amd_bootblock(struct mtd_info *mtd)
+static void fixup_amd_bootblock(struct mtd_info *mtd, void* param)
 {
 	struct map_info *map = mtd->priv;
 	struct cfi_private *cfi = map->fldrv_priv;
@@ -165,7 +207,7 @@ static void fixup_amd_bootblock(struct mtd_info *mtd)
 			 * This reduces the risk of false detection due to
 			 * the 8-bit device ID.
 			 */
-			(cfi->mfr == CFI_MFR_MACRONIX)) {
+			(cfi->mfr == MANUFACTURER_MACRONIX)) {
 			DEBUG(MTD_DEBUG_LEVEL1,
 				"%s: Macronix MX29LV400C with bottom boot block"
 				" detected\n", map->name);
@@ -186,7 +228,7 @@ static void fixup_amd_bootblock(struct mtd_info *mtd)
 }
 #endif
 
-static void fixup_use_write_buffers(struct mtd_info *mtd)
+static void fixup_use_write_buffers(struct mtd_info *mtd, void *param)
 {
 	struct map_info *map = mtd->priv;
 	struct cfi_private *cfi = map->fldrv_priv;
@@ -197,7 +239,7 @@ static void fixup_use_write_buffers(struct mtd_info *mtd)
 }
 
 /* Atmel chips don't use the same PRI format as AMD chips */
-static void fixup_convert_atmel_pri(struct mtd_info *mtd)
+static void fixup_convert_atmel_pri(struct mtd_info *mtd, void *param)
 {
 	struct map_info *map = mtd->priv;
 	struct cfi_private *cfi = map->fldrv_priv;
@@ -228,14 +270,14 @@ static void fixup_convert_atmel_pri(struct mtd_info *mtd)
 	cfi->cfiq->BufWriteTimeoutMax = 0;
 }
 
-static void fixup_use_secsi(struct mtd_info *mtd)
+static void fixup_use_secsi(struct mtd_info *mtd, void *param)
 {
 	/* Setup for chips with a secsi area */
 	mtd->read_user_prot_reg = cfi_amdstd_secsi_read;
 	mtd->read_fact_prot_reg = cfi_amdstd_secsi_read;
 }
 
-static void fixup_use_erase_chip(struct mtd_info *mtd)
+static void fixup_use_erase_chip(struct mtd_info *mtd, void *param)
 {
 	struct map_info *map = mtd->priv;
 	struct cfi_private *cfi = map->fldrv_priv;
@@ -250,67 +292,14 @@ static void fixup_use_erase_chip(struct mtd_info *mtd)
  * Some Atmel chips (e.g. the AT49BV6416) power-up with all sectors
  * locked by default.
  */
-static void fixup_use_atmel_lock(struct mtd_info *mtd)
+static void fixup_use_atmel_lock(struct mtd_info *mtd, void *param)
 {
 	mtd->lock = cfi_atmel_lock;
 	mtd->unlock = cfi_atmel_unlock;
 	mtd->flags |= MTD_POWERUP_LOCK;
 }
 
-static void fixup_old_sst_eraseregion(struct mtd_info *mtd)
-{
-	struct map_info *map = mtd->priv;
-	struct cfi_private *cfi = map->fldrv_priv;
-
-	/*
-	 * These flashes report two separate eraseblock regions based on the
-	 * sector_erase-size and block_erase-size, although they both operate on the
-	 * same memory. This is not allowed according to CFI, so we just pick the
-	 * sector_erase-size.
-	 */
-	cfi->cfiq->NumEraseRegions = 1;
-}
-
-static void fixup_sst39vf(struct mtd_info *mtd)
-{
-	struct map_info *map = mtd->priv;
-	struct cfi_private *cfi = map->fldrv_priv;
-
-	fixup_old_sst_eraseregion(mtd);
-
-	cfi->addr_unlock1 = 0x5555;
-	cfi->addr_unlock2 = 0x2AAA;
-}
-
-static void fixup_sst39vf_rev_b(struct mtd_info *mtd)
-{
-	struct map_info *map = mtd->priv;
-	struct cfi_private *cfi = map->fldrv_priv;
-
-	fixup_old_sst_eraseregion(mtd);
-
-	cfi->addr_unlock1 = 0x555;
-	cfi->addr_unlock2 = 0x2AA;
-
-	cfi->sector_erase_cmd = CMD(0x50);
-}
-
-static void fixup_sst38vf640x_sectorsize(struct mtd_info *mtd)
-{
-	struct map_info *map = mtd->priv;
-	struct cfi_private *cfi = map->fldrv_priv;
-
-	fixup_sst39vf_rev_b(mtd);
-
-	/*
-	 * CFI reports 1024 sectors (0x03ff+1) of 64KBytes (0x0100*256) where
-	 * it should report a size of 8KBytes (0x0020*256).
-	 */
-	cfi->cfiq->EraseRegionInfo[0] = 0x002003ff;
-	pr_warning("%s: Bad 38VF640x CFI data; adjusting sector size from 64 to 8KiB\n", mtd->name);
-}
-
-static void fixup_s29gl064n_sectors(struct mtd_info *mtd)
+static void fixup_s29gl064n_sectors(struct mtd_info *mtd, void *param)
 {
 	struct map_info *map = mtd->priv;
 	struct cfi_private *cfi = map->fldrv_priv;
@@ -321,7 +310,7 @@ static void fixup_s29gl064n_sectors(struct mtd_info *mtd)
 	}
 }
 
-static void fixup_s29gl032n_sectors(struct mtd_info *mtd)
+static void fixup_s29gl032n_sectors(struct mtd_info *mtd, void *param)
 {
 	struct map_info *map = mtd->priv;
 	struct cfi_private *cfi = map->fldrv_priv;
@@ -332,50 +321,32 @@ static void fixup_s29gl032n_sectors(struct mtd_info *mtd)
 	}
 }
 
-/* Used to fix CFI-Tables of chips without Extended Query Tables */
-static struct cfi_fixup cfi_nopri_fixup_table[] = {
-	{ CFI_MFR_SST, 0x234a, fixup_sst39vf }, /* SST39VF1602 */
-	{ CFI_MFR_SST, 0x234b, fixup_sst39vf }, /* SST39VF1601 */
-	{ CFI_MFR_SST, 0x235a, fixup_sst39vf }, /* SST39VF3202 */
-	{ CFI_MFR_SST, 0x235b, fixup_sst39vf }, /* SST39VF3201 */
-	{ CFI_MFR_SST, 0x235c, fixup_sst39vf_rev_b }, /* SST39VF3202B */
-	{ CFI_MFR_SST, 0x235d, fixup_sst39vf_rev_b }, /* SST39VF3201B */
-	{ CFI_MFR_SST, 0x236c, fixup_sst39vf_rev_b }, /* SST39VF6402B */
-	{ CFI_MFR_SST, 0x236d, fixup_sst39vf_rev_b }, /* SST39VF6401B */
-	{ 0, 0, NULL }
-};
-
 static struct cfi_fixup cfi_fixup_table[] = {
-	{ CFI_MFR_ATMEL, CFI_ID_ANY, fixup_convert_atmel_pri },
+	{ CFI_MFR_ATMEL, CFI_ID_ANY, fixup_convert_atmel_pri, NULL },
 #ifdef AMD_BOOTLOC_BUG
-	{ CFI_MFR_AMD, CFI_ID_ANY, fixup_amd_bootblock },
-	{ CFI_MFR_AMIC, CFI_ID_ANY, fixup_amd_bootblock },
-	{ CFI_MFR_MACRONIX, CFI_ID_ANY, fixup_amd_bootblock },
+	{ CFI_MFR_AMD, CFI_ID_ANY, fixup_amd_bootblock, NULL },
+	{ MANUFACTURER_MACRONIX, CFI_ID_ANY, fixup_amd_bootblock, NULL },
 #endif
-	{ CFI_MFR_AMD, 0x0050, fixup_use_secsi },
-	{ CFI_MFR_AMD, 0x0053, fixup_use_secsi },
-	{ CFI_MFR_AMD, 0x0055, fixup_use_secsi },
-	{ CFI_MFR_AMD, 0x0056, fixup_use_secsi },
-	{ CFI_MFR_AMD, 0x005C, fixup_use_secsi },
-	{ CFI_MFR_AMD, 0x005F, fixup_use_secsi },
-	{ CFI_MFR_AMD, 0x0c01, fixup_s29gl064n_sectors },
-	{ CFI_MFR_AMD, 0x1301, fixup_s29gl064n_sectors },
-	{ CFI_MFR_AMD, 0x1a00, fixup_s29gl032n_sectors },
-	{ CFI_MFR_AMD, 0x1a01, fixup_s29gl032n_sectors },
-	{ CFI_MFR_SST, 0x536a, fixup_sst38vf640x_sectorsize }, /* SST38VF6402 */
-	{ CFI_MFR_SST, 0x536b, fixup_sst38vf640x_sectorsize }, /* SST38VF6401 */
-	{ CFI_MFR_SST, 0x536c, fixup_sst38vf640x_sectorsize }, /* SST38VF6404 */
-	{ CFI_MFR_SST, 0x536d, fixup_sst38vf640x_sectorsize }, /* SST38VF6403 */
+	{ CFI_MFR_AMD, 0x0050, fixup_use_secsi, NULL, },
+	{ CFI_MFR_AMD, 0x0053, fixup_use_secsi, NULL, },
+	{ CFI_MFR_AMD, 0x0055, fixup_use_secsi, NULL, },
+	{ CFI_MFR_AMD, 0x0056, fixup_use_secsi, NULL, },
+	{ CFI_MFR_AMD, 0x005C, fixup_use_secsi, NULL, },
+	{ CFI_MFR_AMD, 0x005F, fixup_use_secsi, NULL, },
+	{ CFI_MFR_AMD, 0x0c01, fixup_s29gl064n_sectors, NULL, },
+	{ CFI_MFR_AMD, 0x1301, fixup_s29gl064n_sectors, NULL, },
+	{ CFI_MFR_AMD, 0x1a00, fixup_s29gl032n_sectors, NULL, },
+	{ CFI_MFR_AMD, 0x1a01, fixup_s29gl032n_sectors, NULL, },
 #if !FORCE_WORD_WRITE
-	{ CFI_MFR_ANY, CFI_ID_ANY, fixup_use_write_buffers },
+	{ CFI_MFR_ANY, CFI_ID_ANY, fixup_use_write_buffers, NULL, },
 #endif
-	{ 0, 0, NULL }
+	{ 0, 0, NULL, NULL }
 };
 static struct cfi_fixup jedec_fixup_table[] = {
-	{ CFI_MFR_SST, SST49LF004B, fixup_use_fwh_lock },
-	{ CFI_MFR_SST, SST49LF040B, fixup_use_fwh_lock },
-	{ CFI_MFR_SST, SST49LF008A, fixup_use_fwh_lock },
-	{ 0, 0, NULL }
+	{ MANUFACTURER_SST, SST49LF004B, fixup_use_fwh_lock, NULL, },
+	{ MANUFACTURER_SST, SST49LF040B, fixup_use_fwh_lock, NULL, },
+	{ MANUFACTURER_SST, SST49LF008A, fixup_use_fwh_lock, NULL, },
+	{ 0, 0, NULL, NULL }
 };
 
 static struct cfi_fixup fixup_table[] = {
@@ -384,38 +355,11 @@ static struct cfi_fixup fixup_table[] = {
 	 * well.  This table is to pick all cases where
 	 * we know that is the case.
 	 */
-	{ CFI_MFR_ANY, CFI_ID_ANY, fixup_use_erase_chip },
-	{ CFI_MFR_ATMEL, AT49BV6416, fixup_use_atmel_lock },
-	{ 0, 0, NULL }
+	{ CFI_MFR_ANY, CFI_ID_ANY, fixup_use_erase_chip, NULL },
+	{ CFI_MFR_ATMEL, AT49BV6416, fixup_use_atmel_lock, NULL },
+	{ 0, 0, NULL, NULL }
 };
 
-
-static void cfi_fixup_major_minor(struct cfi_private *cfi,
-				  struct cfi_pri_amdstd *extp)
-{
-	if (cfi->mfr == CFI_MFR_SAMSUNG) {
-		if ((extp->MajorVersion == '0' && extp->MinorVersion == '0') ||
-		    (extp->MajorVersion == '3' && extp->MinorVersion == '3')) {
-			/*
-			 * Samsung K8P2815UQB and K8D6x16UxM chips
-			 * report major=0 / minor=0.
-			 * K8D3x16UxC chips report major=3 / minor=3.
-			 */
-			printk(KERN_NOTICE "  Fixing Samsung's Amd/Fujitsu"
-			       " Extended Query version to 1.%c\n",
-			       extp->MinorVersion);
-			extp->MajorVersion = '1';
-		}
-	}
-
-	/*
-	 * SST 38VF640x chips report major=0xFF / minor=0xFF.
-	 */
-	if (cfi->mfr == CFI_MFR_SST && (cfi->id >> 4) == 0x0536) {
-		extp->MajorVersion = '1';
-		extp->MinorVersion = '0';
-	}
-}
 
 struct mtd_info *cfi_cmdset_0002(struct map_info *map, int primary)
 {
@@ -441,87 +385,67 @@ struct mtd_info *cfi_cmdset_0002(struct map_info *map, int primary)
 	mtd->flags   = MTD_CAP_NORFLASH;
 	mtd->name    = map->name;
 	mtd->writesize = 1;
-	mtd->writebufsize = cfi_interleave(cfi) << cfi->cfiq->MaxBufWriteSize;
-
-	DEBUG(MTD_DEBUG_LEVEL3, "MTD %s(): write buffer size %d\n",
-		__func__, mtd->writebufsize);
-
-	mtd->reboot_notifier.notifier_call = cfi_amdstd_reboot;
 
 	if (cfi->cfi_mode==CFI_MODE_CFI){
 		unsigned char bootloc;
+		/*
+		 * It's a real CFI chip, not one for which the probe
+		 * routine faked a CFI structure. So we read the feature
+		 * table from it.
+		 */
 		__u16 adr = primary?cfi->cfiq->P_ADR:cfi->cfiq->A_ADR;
 		struct cfi_pri_amdstd *extp;
 
 		extp = (struct cfi_pri_amdstd*)cfi_read_pri(map, adr, sizeof(*extp), "Amd/Fujitsu");
-		if (extp) {
-			/*
-			 * It's a real CFI chip, not one for which the probe
-			 * routine faked a CFI structure.
-			 */
-			cfi_fixup_major_minor(cfi, extp);
-
-			/*
-			 * Valid primary extension versions are: 1.0, 1.1, 1.2, 1.3, 1.4
-			 * see: http://cs.ozerki.net/zap/pub/axim-x5/docs/cfi_r20.pdf, page 19 
-			 *      http://www.spansion.com/Support/AppNotes/cfi_100_20011201.pdf
-			 *      http://www.spansion.com/Support/Datasheets/s29ws-p_00_a12_e.pdf
-			 */
-			if (extp->MajorVersion != '1' ||
-			    (extp->MajorVersion == '1' && (extp->MinorVersion < '0' || extp->MinorVersion > '4'))) {
-				printk(KERN_ERR "  Unknown Amd/Fujitsu Extended Query "
-				       "version %c.%c (%#02x/%#02x).\n",
-				       extp->MajorVersion, extp->MinorVersion,
-				       extp->MajorVersion, extp->MinorVersion);
-				kfree(extp);
-				kfree(mtd);
-				return NULL;
-			}
-
-			printk(KERN_INFO "  Amd/Fujitsu Extended Query version %c.%c.\n",
-			       extp->MajorVersion, extp->MinorVersion);
-
-			/* Install our own private info structure */
-			cfi->cmdset_priv = extp;
-
-			/* Apply cfi device specific fixups */
-			cfi_fixup(mtd, cfi_fixup_table);
-
-#ifdef DEBUG_CFI_FEATURES
-			/* Tell the user about it in lots of lovely detail */
-			cfi_tell_features(extp);
-#endif
-
-			bootloc = extp->TopBottom;
-			if ((bootloc < 2) || (bootloc > 5)) {
-				printk(KERN_WARNING "%s: CFI contains unrecognised boot "
-				       "bank location (%d). Assuming bottom.\n",
-				       map->name, bootloc);
-				bootloc = 2;
-			}
-
-			if (bootloc == 3 && cfi->cfiq->NumEraseRegions > 1) {
-				printk(KERN_WARNING "%s: Swapping erase regions for top-boot CFI table.\n", map->name);
-
-				for (i=0; i<cfi->cfiq->NumEraseRegions / 2; i++) {
-					int j = (cfi->cfiq->NumEraseRegions-1)-i;
-					__u32 swap;
-
-					swap = cfi->cfiq->EraseRegionInfo[i];
-					cfi->cfiq->EraseRegionInfo[i] = cfi->cfiq->EraseRegionInfo[j];
-					cfi->cfiq->EraseRegionInfo[j] = swap;
-				}
-			}
-			/* Set the default CFI lock/unlock addresses */
-			cfi->addr_unlock1 = 0x555;
-			cfi->addr_unlock2 = 0x2aa;
-		}
-		cfi_fixup(mtd, cfi_nopri_fixup_table);
-
-		if (!cfi->addr_unlock1 || !cfi->addr_unlock2) {
+		if (!extp) {
+			printk(KERN_ERR "[%s:%d] Cannot read chip feature table... Probe failure!\n", __func__, __LINE__);
 			kfree(mtd);
 			return NULL;
 		}
+
+		if (extp->MajorVersion != '1' ||
+		    (extp->MinorVersion < '0' || extp->MinorVersion > '4')) {
+			printk(KERN_ERR "  Unknown Amd/Fujitsu Extended Query "
+			       "version %c.%c.\n",  extp->MajorVersion,
+			       extp->MinorVersion);
+			kfree(extp);
+			kfree(mtd);
+			return NULL;
+		}
+
+		/* Install our own private info structure */
+		cfi->cmdset_priv = extp;
+
+		/* Apply cfi device specific fixups */
+		cfi_fixup(mtd, cfi_fixup_table);
+
+#ifdef DEBUG_CFI_FEATURES
+		/* Tell the user about it in lots of lovely detail */
+		cfi_tell_features(extp);
+#endif
+
+		bootloc = extp->TopBottom;
+		if ((bootloc != 2) && (bootloc != 3)) {
+			printk(KERN_WARNING "%s: CFI does not contain boot "
+			       "bank location. Assuming top.\n", map->name);
+			bootloc = 2;
+		}
+
+		if (bootloc == 3 && cfi->cfiq->NumEraseRegions > 1) {
+			printk(KERN_WARNING "%s: Swapping erase regions for broken CFI table.\n", map->name);
+
+			for (i=0; i<cfi->cfiq->NumEraseRegions / 2; i++) {
+				int j = (cfi->cfiq->NumEraseRegions-1)-i;
+				__u32 swap;
+
+				swap = cfi->cfiq->EraseRegionInfo[i];
+				cfi->cfiq->EraseRegionInfo[i] = cfi->cfiq->EraseRegionInfo[j];
+				cfi->cfiq->EraseRegionInfo[j] = swap;
+			}
+		}
+		/* Set the default CFI lock/unlock addresses */
+		cfi->addr_unlock1 = 0x555;
+		cfi->addr_unlock2 = 0x2aa;
 
 	} /* CFI mode */
 	else if (cfi->cfi_mode == CFI_MODE_JEDEC) {
@@ -543,11 +467,7 @@ struct mtd_info *cfi_cmdset_0002(struct map_info *map, int primary)
 
 	return cfi_amdstd_setup(mtd);
 }
-struct mtd_info *cfi_cmdset_0006(struct map_info *map, int primary) __attribute__((alias("cfi_cmdset_0002")));
-struct mtd_info *cfi_cmdset_0701(struct map_info *map, int primary) __attribute__((alias("cfi_cmdset_0002")));
 EXPORT_SYMBOL_GPL(cfi_cmdset_0002);
-EXPORT_SYMBOL_GPL(cfi_cmdset_0006);
-EXPORT_SYMBOL_GPL(cfi_cmdset_0701);
 
 static struct mtd_info *cfi_amdstd_setup(struct mtd_info *mtd)
 {
@@ -590,14 +510,28 @@ static struct mtd_info *cfi_amdstd_setup(struct mtd_info *mtd)
 		printk(KERN_WARNING "Sum of regions (%lx) != total size of set of interleaved chips (%lx)\n", offset, devsize);
 		goto setup_err;
 	}
+#if 0
+	// debug
+	for (i=0; i<mtd->numeraseregions;i++){
+		printk("%d: offset=0x%x,size=0x%x,blocks=%d\n",
+		       i,mtd->eraseregions[i].offset,
+		       mtd->eraseregions[i].erasesize,
+		       mtd->eraseregions[i].numblocks);
+	}
+#endif
+
+	/* FIXME: erase-suspend-program is broken.  See
+	   http://lists.infradead.org/pipermail/linux-mtd/2003-December/009001.html */
+	printk(KERN_NOTICE "cfi_cmdset_0002: Disabling erase-suspend-program due to code brokenness.\n");
 
 	__module_get(THIS_MODULE);
-	register_reboot_notifier(&mtd->reboot_notifier);
 	return mtd;
 
  setup_err:
-	kfree(mtd->eraseregions);
-	kfree(mtd);
+	if(mtd) {
+		kfree(mtd->eraseregions);
+		kfree(mtd);
+	}
 	kfree(cfi->cmdset_priv);
 	kfree(cfi->cfiq);
 	return NULL;
@@ -611,8 +545,8 @@ static struct mtd_info *cfi_amdstd_setup(struct mtd_info *mtd)
  *
  * Note that anything more complicated than checking if no bits are toggling
  * (including checking DQ5 for an error status) is tricky to get working
- * correctly and is therefore not done	(particularly with interleaved chips
- * as each chip must be checked independently of the others).
+ * correctly and is therefore not done	(particulary with interleaved chips
+ * as each chip must be checked independantly of the others).
  */
 static int __xipram chip_ready(struct map_info *map, unsigned long addr)
 {
@@ -635,8 +569,8 @@ static int __xipram chip_ready(struct map_info *map, unsigned long addr)
  *
  * Note that anything more complicated than checking if no bits are toggling
  * (including checking DQ5 for an error status) is tricky to get working
- * correctly and is therefore not done	(particularly with interleaved chips
- * as each chip must be checked independently of the others).
+ * correctly and is therefore not done	(particulary with interleaved chips
+ * as each chip must be checked independantly of the others).
  *
  */
 static int __xipram chip_good(struct map_info *map, unsigned long addr, map_word expected)
@@ -669,11 +603,12 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 
 			if (time_after(jiffies, timeo)) {
 				printk(KERN_ERR "Waiting for chip to be ready timed out.\n");
+				spin_unlock(chip->mutex);
 				return -EIO;
 			}
-			mutex_unlock(&chip->mutex);
+			spin_unlock(chip->mutex);
 			cfi_udelay(1);
-			mutex_lock(&chip->mutex);
+			spin_lock(chip->mutex);
 			/* Someone else might have been playing with it. */
 			goto retry;
 		}
@@ -684,9 +619,15 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 		return 0;
 
 	case FL_ERASING:
-		if (!cfip || !(cfip->EraseSuspend & (0x1|0x2)) ||
-		    !(mode == FL_READY || mode == FL_POINT ||
-		    (mode == FL_WRITING && (cfip->EraseSuspend & 0x2))))
+		if (mode == FL_WRITING) /* FIXME: Erase-suspend-program appears broken. */
+			goto sleep;
+
+		if (!(   mode == FL_READY
+		      || mode == FL_POINT
+		      || !cfip
+		      || (mode == FL_WRITING && (cfip->EraseSuspend & 0x2))
+		      || (mode == FL_WRITING && (cfip->EraseSuspend & 0x1)
+		    )))
 			goto sleep;
 
 		/* We could check to see if we're trying to access the sector
@@ -696,7 +637,7 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 		/* Erase suspend */
 		/* It's harmless to issue the Erase-Suspend and Erase-Resume
 		 * commands when the erase algorithm isn't in progress. */
-		map_write(map, CMD(0xB0), chip->in_progress_block_addr);
+		map_cmd_write(map, CMD(0xB0), chip->in_progress_block_addr);
 		chip->oldstate = FL_ERASING;
 		chip->state = FL_ERASE_SUSPENDING;
 		chip->erase_suspended = 1;
@@ -710,16 +651,16 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 				 * there was an error (so leave the erase
 				 * routine to recover from it) or we trying to
 				 * use the erase-in-progress sector. */
-				map_write(map, cfi->sector_erase_cmd, chip->in_progress_block_addr);
+				map_cmd_write(map, CMD(0x30), chip->in_progress_block_addr);
 				chip->state = FL_ERASING;
 				chip->oldstate = FL_READY;
 				printk(KERN_ERR "MTD %s(): chip not ready after erase suspend\n", __func__);
 				return -EIO;
 			}
 
-			mutex_unlock(&chip->mutex);
+			spin_unlock(chip->mutex);
 			cfi_udelay(1);
-			mutex_lock(&chip->mutex);
+			spin_lock(chip->mutex);
 			/* Nobody will touch it while it's in state FL_ERASE_SUSPENDING.
 			   So we can just loop here. */
 		}
@@ -734,10 +675,6 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 		chip->state = FL_READY;
 		return 0;
 
-	case FL_SHUTDOWN:
-		/* The machine is rebooting */
-		return -EIO;
-
 	case FL_POINT:
 		/* Only if there's no operation suspended... */
 		if (mode == FL_READY && chip->oldstate == FL_READY)
@@ -746,11 +683,11 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 	default:
 	sleep:
 		set_current_state(TASK_UNINTERRUPTIBLE);
-		add_wait_queue(&chip->wq, &wait);
-		mutex_unlock(&chip->mutex);
-		schedule();
-		remove_wait_queue(&chip->wq, &wait);
-		mutex_lock(&chip->mutex);
+		cfi_add_wait_queue(&chip->wq, &wait);
+		spin_unlock(chip->mutex);
+		cfi_schedule();
+		cfi_remove_wait_queue(&chip->wq, &wait);
+		spin_lock(chip->mutex);
 		goto resettime;
 	}
 }
@@ -763,7 +700,7 @@ static void put_chip(struct map_info *map, struct flchip *chip, unsigned long ad
 	switch(chip->oldstate) {
 	case FL_ERASING:
 		chip->state = chip->oldstate;
-		map_write(map, cfi->sector_erase_cmd, chip->in_progress_block_addr);
+		map_cmd_write(map, CMD(0x30), chip->in_progress_block_addr);
 		chip->oldstate = FL_READY;
 		chip->state = FL_ERASING;
 		break;
@@ -811,7 +748,7 @@ static void __xipram xip_enable(struct map_info *map, struct flchip *chip,
 	struct cfi_private *cfi = map->fldrv_priv;
 
 	if (chip->state != FL_POINT && chip->state != FL_READY) {
-		map_write(map, CMD(0xf0), adr);
+		map_cmd_write(map, CMD(0xf0), adr);
 		chip->state = FL_READY;
 	}
 	(void) map_read(map, adr);
@@ -856,7 +793,7 @@ static void __xipram xip_udelay(struct map_info *map, struct flchip *chip,
 			 * we resume the whole thing at once).  Yes, it
 			 * can happen!
 			 */
-			map_write(map, CMD(0xb0), adr);
+			map_cmd_write(map, CMD(0xb0), adr);
 			usec -= xip_elapsed_since(start);
 			suspended = xip_currtime();
 			do {
@@ -878,11 +815,11 @@ static void __xipram xip_udelay(struct map_info *map, struct flchip *chip,
 				break;
 			chip->state = FL_XIP_WHILE_ERASING;
 			chip->erase_suspended = 1;
-			map_write(map, CMD(0xf0), adr);
+			map_cmd_write(map, CMD(0xf0), adr);
 			(void) map_read(map, adr);
 			xip_iprefetch();
 			local_irq_enable();
-			mutex_unlock(&chip->mutex);
+			spin_unlock(chip->mutex);
 			xip_iprefetch();
 			cond_resched();
 
@@ -892,21 +829,21 @@ static void __xipram xip_udelay(struct map_info *map, struct flchip *chip,
 			 * a suspended erase state.  If so let's wait
 			 * until it's done.
 			 */
-			mutex_lock(&chip->mutex);
+			spin_lock(chip->mutex);
 			while (chip->state != FL_XIP_WHILE_ERASING) {
 				DECLARE_WAITQUEUE(wait, current);
 				set_current_state(TASK_UNINTERRUPTIBLE);
-				add_wait_queue(&chip->wq, &wait);
-				mutex_unlock(&chip->mutex);
-				schedule();
-				remove_wait_queue(&chip->wq, &wait);
-				mutex_lock(&chip->mutex);
+				cfi_add_wait_queue(&chip->wq, &wait);
+				spin_unlock(chip->mutex);
+				cfi_schedule();
+				cfi_remove_wait_queue(&chip->wq, &wait);
+				spin_lock(chip->mutex);
 			}
 			/* Disallow XIP again */
 			local_irq_disable();
 
 			/* Resume the write or erase operation */
-			map_write(map, cfi->sector_erase_cmd, adr);
+			map_cmd_write(map, CMD(0x30), adr);
 			chip->state = oldstate;
 			start = xip_currtime();
 		} else if (usec >= 1000000/HZ) {
@@ -962,19 +899,43 @@ static void __xipram xip_udelay(struct map_info *map, struct flchip *chip,
 
 #define UDELAY(map, chip, adr, usec)  \
 do {  \
-	mutex_unlock(&chip->mutex);  \
+	spin_unlock(chip->mutex);  \
 	cfi_udelay(usec);  \
-	mutex_lock(&chip->mutex);  \
+	spin_lock(chip->mutex);  \
 } while (0)
 
 #define INVALIDATE_CACHE_UDELAY(map, chip, adr, len, usec)  \
 do {  \
-	mutex_unlock(&chip->mutex);  \
+	spin_unlock(chip->mutex);  \
 	INVALIDATE_CACHED_RANGE(map, adr, len);  \
 	cfi_udelay(usec);  \
-	mutex_lock(&chip->mutex);  \
+	spin_lock(chip->mutex);  \
 } while (0)
 
+#endif
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MACH_FUSIV)
+struct _nmi_vector_gap {
+    unsigned int in_use;
+    unsigned long long start;
+    unsigned long long gap_size;
+    unsigned long long end;
+};
+
+struct _nmi_vector_gap nmi_vector_gap;
+
+void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned int gap_size) {
+    nmi_vector_gap.start     = (unsigned long long)start & ((16ULL << 20) - 1ULL);   /*--- funktioniert bis zur Flashgröße von 16 MByte ---*/
+    nmi_vector_gap.gap_size  = gap_size;
+    nmi_vector_gap.end       = (unsigned long long)firmware_size; 
+    nmi_vector_gap.in_use    = 1;
+}
+#endif /*--- #if defined(CONFIG_MACH_FUSIV) ---*/
+
+#if defined(CONFIG_TFFS)
+extern unsigned int tffs_spi_mode;
 #endif
 
 static inline int do_read_onechip(struct map_info *map, struct flchip *chip, loff_t adr, size_t len, u_char *buf)
@@ -988,23 +949,64 @@ static inline int do_read_onechip(struct map_info *map, struct flchip *chip, lof
 	/* Ensure cmd read/writes are aligned. */
 	cmd_addr = adr & ~(map_bankwidth(map)-1);
 
-	mutex_lock(&chip->mutex);
+#if defined(CONFIG_TFFS)
+    if(!tffs_spi_mode)
+#endif
+        spin_lock(chip->mutex);
+
 	ret = get_chip(map, chip, cmd_addr, FL_READY);
 	if (ret) {
-		mutex_unlock(&chip->mutex);
+#if defined(CONFIG_TFFS)
+        if(!tffs_spi_mode)
+#endif
+            spin_unlock(chip->mutex);
 		return ret;
 	}
 
 	if (chip->state != FL_POINT && chip->state != FL_READY) {
-		map_write(map, CMD(0xf0), cmd_addr);
+		map_cmd_write(map, CMD(0xf0), cmd_addr);
 		chip->state = FL_READY;
 	}
 
+#if defined(CONFIG_MACH_FUSIV)
+
+    /*--- wir sind jenseites/höher als der nmi vector gap aber unterhalb des JFFS ---*/
+    if (nmi_vector_gap.in_use && (adr > nmi_vector_gap.start) && (adr < nmi_vector_gap.end)) {
+        /*--- printk(KERN_ERR "[%s] adr 0x%llx (groesser gap start, kleiner end: %llx)\n", __FUNCTION__, adr, nmi_vector_gap.end); ---*/
+	    map_copy_from(map, buf, adr + nmi_vector_gap.gap_size, len);
+
+    /*--- wir sind unterhalb des nmi vector gaps, die länge kann aber hineinreichen ---*/
+    } else if (nmi_vector_gap.in_use && (adr <= nmi_vector_gap.start)) {
+
+        /*--- eine Aufteilung ist nötig ---*/
+        if(adr + len > nmi_vector_gap.start) {
+            unsigned int len_part = nmi_vector_gap.start - adr;
+            /*--- printk(KERN_ERR "[%s] adr 0x%llx (kleiner gap start, aufteilung noetig, part 0x%x und 0x%x)\n", __FUNCTION__, adr, len_part, len - len_part); ---*/
+            if(len_part)
+	            map_copy_from(map, buf, adr, len_part);
+	        map_copy_from(map, buf + len_part, adr + nmi_vector_gap.gap_size + len_part, len - len_part);
+
+        /*--- eine Aufteilung ist nicht nötig ---*/
+        } else {
+            /*--- printk(KERN_ERR "[%s] adr 0x%llx (kleiner gap start)\n", __FUNCTION__, adr); ---*/
+	        map_copy_from(map, buf, adr, len);
+        }
+    } else {
+        /*--- printk(KERN_ERR "[%s] adr 0x%llx (groesser end 0x%llx)\n", __FUNCTION__, adr, nmi_vector_gap.end); ---*/
+	    map_copy_from(map, buf, adr, len);
+    }
+
+#else
 	map_copy_from(map, buf, adr, len);
+#endif
 
 	put_chip(map, chip, cmd_addr);
 
-	mutex_unlock(&chip->mutex);
+
+#if defined(CONFIG_TFFS)
+    if(!tffs_spi_mode)
+#endif
+        spin_unlock(chip->mutex);
 	return 0;
 }
 
@@ -1021,7 +1023,6 @@ static int cfi_amdstd_read (struct mtd_info *mtd, loff_t from, size_t len, size_
 
 	chipnum = (from >> cfi->chipshift);
 	ofs = from - (chipnum <<  cfi->chipshift);
-
 
 	*retlen = 0;
 
@@ -1047,6 +1048,9 @@ static int cfi_amdstd_read (struct mtd_info *mtd, loff_t from, size_t len, size_
 		ofs = 0;
 		chipnum++;
 	}
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5);
+#endif
 	return ret;
 }
 
@@ -1054,19 +1058,28 @@ static int cfi_amdstd_read (struct mtd_info *mtd, loff_t from, size_t len, size_
 static inline int do_read_secsi_onechip(struct map_info *map, struct flchip *chip, loff_t adr, size_t len, u_char *buf)
 {
 	DECLARE_WAITQUEUE(wait, current);
+	unsigned long timeo = jiffies + HZ;
 	struct cfi_private *cfi = map->fldrv_priv;
 
  retry:
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 
 	if (chip->state != FL_READY){
+#if 0
+		printk(KERN_DEBUG "Waiting for chip to read, status = %d\n", chip->state);
+#endif
 		set_current_state(TASK_UNINTERRUPTIBLE);
-		add_wait_queue(&chip->wq, &wait);
+		cfi_add_wait_queue(&chip->wq, &wait);
 
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 
-		schedule();
-		remove_wait_queue(&chip->wq, &wait);
+		cfi_schedule();
+		cfi_remove_wait_queue(&chip->wq, &wait);
+#if 0
+		if(signal_pending(current))
+			return -EINTR;
+#endif
+		timeo = jiffies + HZ;
 
 		goto retry;
 	}
@@ -1087,7 +1100,7 @@ static inline int do_read_secsi_onechip(struct map_info *map, struct flchip *chi
 	cfi_send_gen_cmd(0x00, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
 
 	wake_up(&chip->wq);
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
 
 	return 0;
 }
@@ -1106,7 +1119,6 @@ static int cfi_amdstd_secsi_read (struct mtd_info *mtd, loff_t from, size_t len,
 	/* 8 secsi bytes per chip */
 	chipnum=from>>3;
 	ofs=from & 7;
-
 
 	*retlen = 0;
 
@@ -1156,10 +1168,10 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 
 	adr += chip->start;
 
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 	ret = get_chip(map, chip, adr, FL_WRITING);
 	if (ret) {
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 		return ret;
 	}
 
@@ -1184,8 +1196,17 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 	xip_disable(map, chip, adr);
  retry:
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xA0, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	map_write(map, datum, adr);
 	chip->state = FL_WRITING;
 
@@ -1193,6 +1214,9 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 				adr, map_bankwidth(map),
 				chip->word_write_time);
 
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	/* See comment above for timeout value. */
 	timeo = jiffies + uWriteTimeout;
 	for (;;) {
@@ -1201,12 +1225,12 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 			DECLARE_WAITQUEUE(wait, current);
 
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
-			mutex_unlock(&chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
+			spin_unlock(chip->mutex);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
 			timeo = jiffies + (HZ / 2); /* FIXME */
-			mutex_lock(&chip->mutex);
+			spin_lock(chip->mutex);
 			continue;
 		}
 
@@ -1226,6 +1250,9 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 	/* Did we succeed? */
 	if (!chip_good(map, adr, datum)) {
 		/* reset on all failures. */
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+		udelay(5); 
+#endif
 		map_write( map, CMD(0xF0), chip->start );
 		/* FIXME - should have reset delay before continuing */
 
@@ -1238,8 +1265,11 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
  op_done:
 	chip->state = FL_READY;
 	put_chip(map, chip, adr);
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
 
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5);
+#endif
 	return ret;
 }
 
@@ -1270,23 +1300,30 @@ static int cfi_amdstd_write_words(struct mtd_info *mtd, loff_t to, size_t len,
 		map_word tmp_buf;
 
  retry:
-		mutex_lock(&cfi->chips[chipnum].mutex);
+		spin_lock(cfi->chips[chipnum].mutex);
 
 		if (cfi->chips[chipnum].state != FL_READY) {
+#if 0
+			printk(KERN_DEBUG "Waiting for chip to write, status = %d\n", cfi->chips[chipnum].state);
+#endif
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_add_wait_queue(&cfi->chips[chipnum].wq, &wait);
 
-			mutex_unlock(&cfi->chips[chipnum].mutex);
+			spin_unlock(cfi->chips[chipnum].mutex);
 
-			schedule();
-			remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
+#if 0
+			if(signal_pending(current))
+				return -EINTR;
+#endif
 			goto retry;
 		}
 
 		/* Load 'tmp_buf' with old contents of flash */
 		tmp_buf = map_read(map, bus_ofs+chipstart);
 
-		mutex_unlock(&cfi->chips[chipnum].mutex);
+		spin_unlock(cfi->chips[chipnum].mutex);
 
 		/* Number of bytes to copy from buffer */
 		n = min_t(int, len, map_bankwidth(map)-i);
@@ -1341,22 +1378,29 @@ static int cfi_amdstd_write_words(struct mtd_info *mtd, loff_t to, size_t len,
 		map_word tmp_buf;
 
  retry1:
-		mutex_lock(&cfi->chips[chipnum].mutex);
+		spin_lock(cfi->chips[chipnum].mutex);
 
 		if (cfi->chips[chipnum].state != FL_READY) {
+#if 0
+			printk(KERN_DEBUG "Waiting for chip to write, status = %d\n", cfi->chips[chipnum].state);
+#endif
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_add_wait_queue(&cfi->chips[chipnum].wq, &wait);
 
-			mutex_unlock(&cfi->chips[chipnum].mutex);
+			spin_unlock(cfi->chips[chipnum].mutex);
 
-			schedule();
-			remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
+#if 0
+			if(signal_pending(current))
+				return -EINTR;
+#endif
 			goto retry1;
 		}
 
 		tmp_buf = map_read(map, ofs + chipstart);
 
-		mutex_unlock(&cfi->chips[chipnum].mutex);
+		spin_unlock(cfi->chips[chipnum].mutex);
 
 		tmp_buf = map_word_load_partial(map, tmp_buf, buf, 0, len);
 
@@ -1391,10 +1435,10 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 	adr += chip->start;
 	cmd_adr = adr;
 
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 	ret = get_chip(map, chip, adr, FL_WRITING);
 	if (ret) {
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 		return ret;
 	}
 
@@ -1408,21 +1452,32 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 	xip_disable(map, chip, cmd_adr);
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
+	//cfi_send_gen_cmd(0xA0, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
 
 	/* Write Buffer Load */
 	map_write(map, CMD(0x25), cmd_adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_WRITING_TO_BUFFER;
 
 	/* Write length of data to come */
 	words = len / map_bankwidth(map);
-	map_write(map, CMD(words - 1), cmd_adr);
+	map_cmd_write(map, CMD(words - 1), cmd_adr);
 	/* Write data */
 	z = 0;
 	while(z < words * map_bankwidth(map)) {
 		datum = map_word_load(map, buf);
 		map_write(map, datum, adr + z);
+		udelay(5);
 
 		z += map_bankwidth(map);
 		buf += map_bankwidth(map);
@@ -1432,7 +1487,7 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 	adr += z;
 
 	/* Write Buffer Program Confirm: GO GO GO */
-	map_write(map, CMD(0x29), cmd_adr);
+	map_cmd_write(map, CMD(0x29), cmd_adr);
 	chip->state = FL_WRITING;
 
 	INVALIDATE_CACHE_UDELAY(map, chip,
@@ -1447,12 +1502,12 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 			DECLARE_WAITQUEUE(wait, current);
 
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
-			mutex_unlock(&chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
+			spin_unlock(chip->mutex);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
 			timeo = jiffies + (HZ / 2); /* FIXME */
-			mutex_lock(&chip->mutex);
+			spin_lock(chip->mutex);
 			continue;
 		}
 
@@ -1469,7 +1524,7 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 	}
 
 	/* reset on all failures. */
-	map_write( map, CMD(0xF0), chip->start );
+	map_cmd_write( map, CMD(0xF0), chip->start );
 	xip_enable(map, chip, adr);
 	/* FIXME - should have reset delay before continuing */
 
@@ -1480,7 +1535,11 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
  op_done:
 	chip->state = FL_READY;
 	put_chip(map, chip, adr);
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
+
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5);
+#endif
 
 	return ret;
 }
@@ -1580,10 +1639,10 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 
 	adr = cfi->addr_unlock1;
 
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 	ret = get_chip(map, chip, adr, FL_WRITING);
 	if (ret) {
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 		return ret;
 	}
 
@@ -1595,11 +1654,29 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 	xip_disable(map, chip, adr);
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x80, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x10, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_ERASING;
 	chip->erase_suspended = 0;
@@ -1615,11 +1692,11 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 		if (chip->state != FL_ERASING) {
 			/* Someone's suspended the erase. Sleep */
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
-			mutex_unlock(&chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
-			mutex_lock(&chip->mutex);
+			cfi_add_wait_queue(&chip->wq, &wait);
+			spin_unlock(chip->mutex);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
+			spin_lock(chip->mutex);
 			continue;
 		}
 		if (chip->erase_suspended) {
@@ -1644,7 +1721,7 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 	/* Did we succeed? */
 	if (!chip_good(map, adr, map_word_ff(map))) {
 		/* reset on all failures. */
-		map_write( map, CMD(0xF0), chip->start );
+		map_cmd_write( map, CMD(0xF0), chip->start );
 		/* FIXME - should have reset delay before continuing */
 
 		ret = -EIO;
@@ -1653,7 +1730,10 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 	chip->state = FL_READY;
 	xip_enable(map, chip, adr);
 	put_chip(map, chip, adr);
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	return ret;
 }
@@ -1668,10 +1748,10 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 
 	adr += chip->start;
 
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 	ret = get_chip(map, chip, adr, FL_ERASING);
 	if (ret) {
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 		return ret;
 	}
 
@@ -1683,11 +1763,29 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 	xip_disable(map, chip, adr);
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x80, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
-	map_write(map, cfi->sector_erase_cmd, adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
+	map_cmd_write(map, CMD(0x30), adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_ERASING;
 	chip->erase_suspended = 0;
@@ -1703,11 +1801,11 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 		if (chip->state != FL_ERASING) {
 			/* Someone's suspended the erase. Sleep */
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
-			mutex_unlock(&chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
-			mutex_lock(&chip->mutex);
+			cfi_add_wait_queue(&chip->wq, &wait);
+			spin_unlock(chip->mutex);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
+			spin_lock(chip->mutex);
 			continue;
 		}
 		if (chip->erase_suspended) {
@@ -1735,7 +1833,7 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 	/* Did we succeed? */
 	if (!chip_good(map, adr, map_word_ff(map))) {
 		/* reset on all failures. */
-		map_write( map, CMD(0xF0), chip->start );
+		map_cmd_write( map, CMD(0xF0), chip->start );
 		/* FIXME - should have reset delay before continuing */
 
 		ret = -EIO;
@@ -1743,7 +1841,10 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 
 	chip->state = FL_READY;
 	put_chip(map, chip, adr);
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	return ret;
 }
 
@@ -1762,6 +1863,9 @@ static int cfi_amdstd_erase_varsize(struct mtd_info *mtd, struct erase_info *ins
 
 	instr->state = MTD_ERASE_DONE;
 	mtd_erase_callback(instr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	return 0;
 }
@@ -1785,6 +1889,9 @@ static int cfi_amdstd_erase_chip(struct mtd_info *mtd, struct erase_info *instr)
 
 	instr->state = MTD_ERASE_DONE;
 	mtd_erase_callback(instr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	return 0;
 }
@@ -1795,7 +1902,7 @@ static int do_atmel_lock(struct map_info *map, struct flchip *chip,
 	struct cfi_private *cfi = map->fldrv_priv;
 	int ret;
 
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 	ret = get_chip(map, chip, adr + chip->start, FL_LOCKING);
 	if (ret)
 		goto out_unlock;
@@ -1806,22 +1913,40 @@ static int do_atmel_lock(struct map_info *map, struct flchip *chip,
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x80, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 	cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi,
 			 cfi->device_type, NULL);
-	map_write(map, CMD(0x40), chip->start + adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
+	map_cmd_write(map, CMD(0x40), chip->start + adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
 
 	chip->state = FL_READY;
 	put_chip(map, chip, adr + chip->start);
 	ret = 0;
 
 out_unlock:
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
 	return ret;
 }
 
@@ -1831,7 +1956,7 @@ static int do_atmel_unlock(struct map_info *map, struct flchip *chip,
 	struct cfi_private *cfi = map->fldrv_priv;
 	int ret;
 
-	mutex_lock(&chip->mutex);
+	spin_lock(chip->mutex);
 	ret = get_chip(map, chip, adr + chip->start, FL_UNLOCKING);
 	if (ret)
 		goto out_unlock;
@@ -1842,23 +1967,26 @@ static int do_atmel_unlock(struct map_info *map, struct flchip *chip,
 
 	cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi,
 			 cfi->device_type, NULL);
-	map_write(map, CMD(0x70), adr);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+	udelay(5); 
+#endif
+	map_cmd_write(map, CMD(0x70), adr);
 
 	chip->state = FL_READY;
 	put_chip(map, chip, adr + chip->start);
 	ret = 0;
 
 out_unlock:
-	mutex_unlock(&chip->mutex);
+	spin_unlock(chip->mutex);
 	return ret;
 }
 
-static int cfi_atmel_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
+static int cfi_atmel_lock(struct mtd_info *mtd, loff_t ofs, size_t len)
 {
 	return cfi_varsize_frob(mtd, do_atmel_lock, ofs, len, NULL);
 }
 
-static int cfi_atmel_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
+static int cfi_atmel_unlock(struct mtd_info *mtd, loff_t ofs, size_t len)
 {
 	return cfi_varsize_frob(mtd, do_atmel_unlock, ofs, len, NULL);
 }
@@ -1877,7 +2005,7 @@ static void cfi_amdstd_sync (struct mtd_info *mtd)
 		chip = &cfi->chips[i];
 
 	retry:
-		mutex_lock(&chip->mutex);
+		spin_lock(chip->mutex);
 
 		switch(chip->state) {
 		case FL_READY:
@@ -1891,19 +2019,19 @@ static void cfi_amdstd_sync (struct mtd_info *mtd)
 			 * with the chip now anyway.
 			 */
 		case FL_SYNCING:
-			mutex_unlock(&chip->mutex);
+			spin_unlock(chip->mutex);
 			break;
 
 		default:
 			/* Not an idle state */
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
 
-			mutex_unlock(&chip->mutex);
+			spin_unlock(chip->mutex);
 
-			schedule();
+			cfi_schedule();
 
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_remove_wait_queue(&chip->wq, &wait);
 
 			goto retry;
 		}
@@ -1914,13 +2042,13 @@ static void cfi_amdstd_sync (struct mtd_info *mtd)
 	for (i--; i >=0; i--) {
 		chip = &cfi->chips[i];
 
-		mutex_lock(&chip->mutex);
+		spin_lock(chip->mutex);
 
 		if (chip->state == FL_SYNCING) {
 			chip->state = chip->oldstate;
 			wake_up(&chip->wq);
 		}
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 	}
 }
 
@@ -1936,7 +2064,7 @@ static int cfi_amdstd_suspend(struct mtd_info *mtd)
 	for (i=0; !ret && i<cfi->numchips; i++) {
 		chip = &cfi->chips[i];
 
-		mutex_lock(&chip->mutex);
+		spin_lock(chip->mutex);
 
 		switch(chip->state) {
 		case FL_READY:
@@ -1956,7 +2084,7 @@ static int cfi_amdstd_suspend(struct mtd_info *mtd)
 			ret = -EAGAIN;
 			break;
 		}
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 	}
 
 	/* Unlock the chips again */
@@ -1965,13 +2093,13 @@ static int cfi_amdstd_suspend(struct mtd_info *mtd)
 		for (i--; i >=0; i--) {
 			chip = &cfi->chips[i];
 
-			mutex_lock(&chip->mutex);
+			spin_lock(chip->mutex);
 
 			if (chip->state == FL_PM_SUSPENDED) {
 				chip->state = chip->oldstate;
 				wake_up(&chip->wq);
 			}
-			mutex_unlock(&chip->mutex);
+			spin_unlock(chip->mutex);
 		}
 	}
 
@@ -1990,72 +2118,28 @@ static void cfi_amdstd_resume(struct mtd_info *mtd)
 
 		chip = &cfi->chips[i];
 
-		mutex_lock(&chip->mutex);
+		spin_lock(chip->mutex);
 
 		if (chip->state == FL_PM_SUSPENDED) {
 			chip->state = FL_READY;
-			map_write(map, CMD(0xF0), chip->start);
+			map_cmd_write(map, CMD(0xF0), chip->start);
+#ifdef CONFIG_FUSIV_VX185_A1_AMC_WAR
+			udelay(5); 
+#endif
 			wake_up(&chip->wq);
 		}
 		else
 			printk(KERN_ERR "Argh. Chip not in PM_SUSPENDED state upon resume()\n");
 
-		mutex_unlock(&chip->mutex);
+		spin_unlock(chip->mutex);
 	}
 }
-
-
-/*
- * Ensure that the flash device is put back into read array mode before
- * unloading the driver or rebooting.  On some systems, rebooting while
- * the flash is in query/program/erase mode will prevent the CPU from
- * fetching the bootloader code, requiring a hard reset or power cycle.
- */
-static int cfi_amdstd_reset(struct mtd_info *mtd)
-{
-	struct map_info *map = mtd->priv;
-	struct cfi_private *cfi = map->fldrv_priv;
-	int i, ret;
-	struct flchip *chip;
-
-	for (i = 0; i < cfi->numchips; i++) {
-
-		chip = &cfi->chips[i];
-
-		mutex_lock(&chip->mutex);
-
-		ret = get_chip(map, chip, chip->start, FL_SHUTDOWN);
-		if (!ret) {
-			map_write(map, CMD(0xF0), chip->start);
-			chip->state = FL_SHUTDOWN;
-			put_chip(map, chip, chip->start);
-		}
-
-		mutex_unlock(&chip->mutex);
-	}
-
-	return 0;
-}
-
-
-static int cfi_amdstd_reboot(struct notifier_block *nb, unsigned long val,
-			       void *v)
-{
-	struct mtd_info *mtd;
-
-	mtd = container_of(nb, struct mtd_info, reboot_notifier);
-	cfi_amdstd_reset(mtd);
-	return NOTIFY_DONE;
-}
-
 
 static void cfi_amdstd_destroy(struct mtd_info *mtd)
 {
 	struct map_info *map = mtd->priv;
 	struct cfi_private *cfi = map->fldrv_priv;
 
-	cfi_amdstd_reset(mtd);
-	unregister_reboot_notifier(&mtd->reboot_notifier);
 	kfree(cfi->cmdset_priv);
 	kfree(cfi->cfiq);
 	kfree(cfi);
@@ -2065,5 +2149,3 @@ static void cfi_amdstd_destroy(struct mtd_info *mtd)
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Crossnet Co. <info@crossnet.co.jp> et al.");
 MODULE_DESCRIPTION("MTD chip driver for AMD/Fujitsu flash chips");
-MODULE_ALIAS("cfi_cmdset_0006");
-MODULE_ALIAS("cfi_cmdset_0701");

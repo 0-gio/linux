@@ -78,7 +78,6 @@ static int l2tp_eth_dev_init(struct net_device *dev)
 	priv->dev = dev;
 	eth_hw_addr_random(dev);
 	memset(&dev->broadcast[0], 0xff, 6);
-
 	return 0;
 }
 
@@ -223,6 +222,11 @@ static int l2tp_eth_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	unsigned int len = skb->len;
 	int ret;
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+    /* no AP2AP speedup */
+    memset(&skb->apFlowData, 0, sizeof(struct apFlowInfo));
+#endif
+
     if (likely((skb = patchmss(session, skb)) != 0))
 	   ret = l2tp_xmit_skb(session, skb, session->hdr_len);
     else 
@@ -231,41 +235,34 @@ static int l2tp_eth_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	if (likely(ret == NET_XMIT_SUCCESS)) {
 		atomic_long_add(len, &priv->tx_bytes);
 		atomic_long_inc(&priv->tx_packets);
-	} else {
+    } else {
 		atomic_long_inc(&priv->tx_dropped);
 	}
 	return NETDEV_TX_OK;
 }
 
-static struct rtnl_link_stats64 *l2tp_eth_get_stats64(struct net_device *dev,
-						      struct rtnl_link_stats64 *stats)
+static struct net_device_stats *l2tp_eth_get_stats(struct net_device *dev)
 {
 	struct l2tp_eth *priv = netdev_priv(dev);
 
-	stats->tx_bytes   = atomic_long_read(&priv->tx_bytes);
-	stats->tx_packets = atomic_long_read(&priv->tx_packets);
-	stats->tx_dropped = atomic_long_read(&priv->tx_dropped);
-	stats->rx_bytes   = atomic_long_read(&priv->rx_bytes);
-	stats->rx_packets = atomic_long_read(&priv->rx_packets);
-	stats->rx_errors  = atomic_long_read(&priv->rx_errors);
-	stats->rx_dropped  = atomic_long_read(&priv->rx_dropped);
-	return stats;
+	dev->stats.tx_bytes   = atomic_long_read(&priv->tx_bytes);
+	dev->stats.tx_packets = atomic_long_read(&priv->tx_packets);
+	dev->stats.tx_dropped = atomic_long_read(&priv->tx_dropped);
+	dev->stats.rx_bytes   = atomic_long_read(&priv->rx_bytes);
+	dev->stats.rx_packets = atomic_long_read(&priv->rx_packets);
+	dev->stats.rx_errors  = atomic_long_read(&priv->rx_errors);
+	dev->stats.rx_dropped  = atomic_long_read(&priv->rx_dropped);
+	return &dev->stats;
 }
-
-
-static struct net_device_ops l2tp_eth_netdev_ops = {
-	.ndo_init		= l2tp_eth_dev_init,
-	.ndo_uninit		= l2tp_eth_dev_uninit,
-	.ndo_start_xmit		= l2tp_eth_dev_xmit,
-	.ndo_get_stats64	= l2tp_eth_get_stats64,
-};
 
 static void l2tp_eth_dev_setup(struct net_device *dev)
 {
 	ether_setup(dev);
-	dev->features		|= NETIF_F_LLTX;
-	dev->netdev_ops		= &l2tp_eth_netdev_ops;
-	dev->destructor		= free_netdev;
+    dev->init = l2tp_eth_dev_init;
+    dev->uninit = l2tp_eth_dev_uninit;
+    dev->hard_start_xmit = l2tp_eth_dev_xmit;
+	dev->get_stats      = l2tp_eth_get_stats;
+	dev->destructor     = free_netdev;
 }
 
 static void l2tp_eth_dev_recv(struct l2tp_session *session, struct sk_buff *skb, int data_len)
@@ -299,16 +296,26 @@ static void l2tp_eth_dev_recv(struct l2tp_session *session, struct sk_buff *skb,
 	skb_dst_drop(skb);
 	nf_reset(skb);
 
+    skb_orphan(skb);
+	skb->dev = dev;
+    skb->tstamp.tv64 = 0;
+	skb->pkt_type = PACKET_HOST;
 	/*
 	 * overwrite input device, 2013-07-30 calle@avm.de
 	 */
-	skb->skb_iif = dev->ifindex;
+	skb->input_dev = skb->dev;
+	skb->iif = skb->dev->ifindex;
     if (unlikely((skb = patchmss(session, skb)) == 0)) {
 		atomic_long_inc(&priv->rx_errors);
 		return;
     }
+	skb->protocol = eth_type_trans(skb, dev);
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+    /* no AP2AP speedup */
+    memset(&skb->apFlowData, 0, sizeof(struct apFlowInfo));
+#endif
 
-	if (dev_forward_skb(dev, skb) == NET_RX_SUCCESS) {
+    if (netif_rx(skb) == NET_RX_SUCCESS) {
 		atomic_long_inc(&priv->rx_packets);
 		atomic_long_add(data_len, &priv->rx_bytes);
 	} else {
@@ -449,18 +456,43 @@ out:
 
 static __net_init int l2tp_eth_init_net(struct net *net)
 {
-	struct l2tp_eth_net *pn = net_generic(net, l2tp_eth_net_id);
+
+	struct l2tp_eth_net *pn;
+	int err;
+
+	pn = kzalloc(sizeof(*pn), GFP_KERNEL);
+	if (!pn)
+		return -ENOMEM;
+
+	err = net_assign_generic(net, l2tp_eth_net_id, pn);
+	if (err)
+		goto out;
 
 	INIT_LIST_HEAD(&pn->l2tp_eth_dev_list);
 	spin_lock_init(&pn->l2tp_eth_lock);
 
 	return 0;
+out:
+    kfree(pn);
+	return err;
+}
+
+static __net_exit void l2tp_eth_exit_net(struct net *net)
+{
+	struct l2tp_eth_net *pn;
+
+	pn = net_generic(net, l2tp_eth_net_id);
+	/*
+	 * if someone has cached our net then
+	 * further net_generic call will return NULL
+	 */
+	net_assign_generic(net, l2tp_eth_net_id, NULL);
+	kfree(pn);
 }
 
 static struct pernet_operations l2tp_eth_net_ops = {
 	.init = l2tp_eth_init_net,
-	.id   = &l2tp_eth_net_id,
-	.size = sizeof(struct l2tp_eth_net),
+	.exit = l2tp_eth_exit_net,
 };
 
 
@@ -478,7 +510,7 @@ static int __init l2tp_eth_init(void)
 	if (err)
 		goto out;
 
-	err = register_pernet_device(&l2tp_eth_net_ops);
+	err = register_pernet_gen_device(&l2tp_eth_net_id, &l2tp_eth_net_ops);
 	if (err)
 		goto out_unreg;
 
@@ -494,7 +526,7 @@ out:
 
 static void __exit l2tp_eth_exit(void)
 {
-	unregister_pernet_device(&l2tp_eth_net_ops);
+	unregister_pernet_gen_device(l2tp_eth_net_id, &l2tp_eth_net_ops);
 	l2tp_nl_unregister_ops(L2TP_PWTYPE_ETH);
 }
 

@@ -30,15 +30,14 @@
 #include <linux/timer.h>
 #include <linux/fs.h>
 #include <linux/proc_fs.h>
-#include <linux/threads.h>  // für NR_CPUS
 /*--- #include <asm/semaphore.h> ---*/
-
 
 /*------------------------------------------------------------------------------------------*\
  *  2.6 Kernel H-Files
 \*------------------------------------------------------------------------------------------*/
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
 #include <linux/cdev.h>
+#include <asm/mach_avm.h>
 #endif 
 
 /*------------------------------------------------------------------------------------------*\
@@ -53,9 +52,9 @@
 #include <asm/smplock.h>
 #endif 
 
+#define AVM_EVENT_INTERNAL
 #include <linux/ar7wdt.h>
 #include <linux/avm_event.h>
-#include "avm_event_intern.h"
 
 #if defined(CONFIG_MIPS)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
@@ -64,6 +63,7 @@
 #include <asm/prom.h>
 #endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
 #else
+#include <linux/env.h>
 #include <asm/setup.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include "avm_sammel.h"
@@ -72,21 +72,43 @@
 #include "ar7wdt.h"
 
 #define MODULE_NAME     "avm"
-MODULE_DESCRIPTION("AR7 Watchdog Timer + AVM Central Event distribution");
+MODULE_DESCRIPTION("AR7 Watchdog Timer + LED Driver + AVM Central Event distribution");
 MODULE_LICENSE("GPL");
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int ar7wdt_no_reboot = 0;
-module_param(ar7wdt_no_reboot, int,  0644);
-EXPORT_SYMBOL(ar7wdt_no_reboot);
+module_param(ar7wdt_no_reboot, int,  0744);
+
+int avm_event_enable_push_button = 0;
+module_param(avm_event_enable_push_button, int, 0744);
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern void avm_checkpoint_init(void);
 int __init avm_sammel_init(void) {
-    int ret __maybe_unused;
+    int ret;
+    char *hwrev;
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+    hwrev = prom_getenv("HWRevision");
+    /*--- printk("HWRevision=\"%s\"\n", hwrev); ---*/
+    if(hwrev) {
+        char buff[20];
+        char *p;
+
+        snprintf(buff, sizeof(buff), "%s ", hwrev);
+        /*----------------------------------------------------------------------------------*\
+         * aus "94.0.0.1 "  -->   "94 " erzeugen
+        \*----------------------------------------------------------------------------------*/
+        p = strchr(buff, '.');
+        if(p) {
+            *p++ = ' ';
+            *p   = '\0';
+        }
+    }
+
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     printk("[avm] configured: "
@@ -131,55 +153,24 @@ int __init avm_sammel_init(void) {
         return ret;
     }
 #endif /*--- #if (CONFIG_AVM_DEBUG == 1) || (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
-    avm_checkpoint_init();
-#endif /*--- defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 module_init(avm_sammel_init);
-
-#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_ARCH_IPQ40XX)
-// Dakota: Funktioniert nicht - cycle counter werden irgendwo wieder ausgeschaltet?
-/*--------------------------------------------------------------------------------*\
- * actually used for get_cycles()
-\*--------------------------------------------------------------------------------*/
-static void initialize_perfcounter(void *dummy __attribute__((unused))) {
-	unsigned int val;
-	/*---  initialize c9, Performance Monitor Control Register ---*/
-	asm volatile("mrc p15, 0, %0, c9, c12, 0" : "=r"(val)); /* PMNC-read */
-	val |= 1;	   /* Enable all counters */
-	val |= (1 << 3);   /* counts every 64th processor clock cycle */
-	val &= ~(1 << 5);  /* count is enabled in regions where non-invasive debug is prohibited */
-	isb();
-	asm volatile("mcr p15, 0, %0, c9, c12, 0" : : "r"(val)); /* PMNC-write */
-
-	/* Count Enable Set Register */
-	/*--- asm volatile("mrc p15, 0, %0, c9, c12, 1" : "=r"(val)); ---*/
-	val = 1 << 31;	   /* Enable cycle counter */
-	asm volatile("mcr p15, 0, %0, c9, c12, 1" : : "r"(val)); /* write */
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int __init avm_cycle_count_enable(void) {
-	on_each_cpu(initialize_perfcounter, NULL, 0);
-    return 0;
-}
-arch_initcall(avm_cycle_count_enable);
-#endif/*--- #if defined(CONFIG_ARCH_IPQ806X_DT) ---*/
-
 /*--------------------------------------------------------------------------------*\
  * neccessary: early install the '/proc/avm' directory 
 \*--------------------------------------------------------------------------------*/
+
 struct proc_dir_entry *proc_avm __attribute__((weak));
 
 static int __init early_avm_proc_init(void)
 {
 	if (!proc_avm)
 		proc_avm = proc_mkdir("avm", NULL);
-    return 0;
+
+	return 0;
 }
 fs_initcall(early_avm_proc_init);
 

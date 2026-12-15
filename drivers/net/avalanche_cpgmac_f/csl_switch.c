@@ -24,7 +24,7 @@
 
 
 #include "_tistdtypes.h"
-#include <arch-avalanche/generic/pal.h>
+#include "pal.h"
 
 #include "ddc_cpgmac_f_Drv.h"
 #include "ddc_switch.h"
@@ -38,8 +38,7 @@
 #endif
 
 static int VlanCounter=0;
-static CSL_SWITCH_VLAN_ENTRY * pVlanTable = NULL;
-
+PCSL_SWITCH_VLAN_TABLE pVlanTable = NULL;
 /*******************************************************************************
 * cslConnectSwitch - switch initialization
 *
@@ -52,89 +51,116 @@ static CSL_SWITCH_VLAN_ENTRY * pVlanTable = NULL;
 
 Int32 cslConnectSwitch(PCSL_SWITCH_CLBKS pCslSwitchClbks)
 {
-
+   
 #if defined(CONFIG_MIPS_AVALANCHE_MARVELL_6063)
-
+   
+   if(PAL_osMemAlloc(0,sizeof(CSL_SWITCH_VLAN_TABLE),0,(Ptr *) &pVlanTable) != PAL_SOK)
+      return PAL_False;
 #if 0
   printk("IN 6063\n");
 #endif
 
+   pVlanTable->next = NULL;
+   
    pCslSwitchClbks->cslGetPreparedCounters      = cslMarvell6063GetPreparedCounters;
-
+   
    pCslSwitchClbks->cslRegVal2operStatus        = cslMarvell6063RegVal2OperStatus;
-
+   
    pCslSwitchClbks->cslOperStatus2regVal        = cslMarvell6063OperStatus2RegVal;
-
+   
    pCslSwitchClbks->cslSwitchGetVersion         = cslMarvell6063SwitchGetVersion;
-
+   
    pCslSwitchClbks->cslPrepareReadStatSequence  = cslMarvell6063PrepareReadStatSequence;
-
+   
    pCslSwitchClbks->cslPortNum2RegAddr          = cslMarvell6063PortNum2RegAddr;
-
+   
    pCslSwitchClbks->cslPortNum2PhyAddr          = cslMarvell6063PortNum2PHYAddr;
-
+   
    pCslSwitchClbks->cslSwitchStart              = cslMarvell6063Start;
-
-   pCslSwitchClbks->cslVlnCapsSet               = cslMarvell6063SpecialCapsSet;
-
+   
+   pCslSwitchClbks->cslVlnCapsSet               = cslMarvell6063SpecialCapsSet; 
+   
    pCslSwitchClbks->cslVlnDefaultSet            = cslMarvell6063VlanDefaultSet;
-
+   
    pCslSwitchClbks->cslVlnUpdate                = cslMarvell6063VlanUpdate;
-
+   
    pCslSwitchClbks->cslVlnPriorityGet           = cslMarvell6063PriorityGet;
-
+   
    pCslSwitchClbks->cslVlnPrioritySet           = cslMarvell6063PrioritySet;
-
+   
    pCslSwitchClbks->cslDeleteMacAddEntry        = cslMarvell6063PurgeAtuEntry;
 
    pCslSwitchClbks->cslSwitchLearningDisable    = cslMarvell6063LearningDisable;
 
    return PAL_True;
 #endif
-#if defined(CONFIG_MIPS_AVALANCHE_MARVELL_6060)
-
+#if defined(CONFIG_MIPS_AVALANCHE_MARVELL_6060) 
+   
    pCslSwitchClbks->cslGetPreparedCounters      = NULL;
-
+   
    pCslSwitchClbks->cslRegVal2operStatus        = cslMarvell6063RegVal2OperStatus;
-
+   
    pCslSwitchClbks->cslOperStatus2regVal        = cslMarvell6063OperStatus2RegVal;
-
+   
    pCslSwitchClbks->cslSwitchGetVersion         = cslMarvell6060SwitchGetVersion;
-
+   
    pCslSwitchClbks->cslPrepareReadStatSequence  = NULL;
-
+   
    pCslSwitchClbks->cslPortNum2RegAddr          = cslMarvell6063PortNum2RegAddr;
-
+   
    pCslSwitchClbks->cslPortNum2PhyAddr          = cslMarvell6063PortNum2PHYAddr;
-
+   
    pCslSwitchClbks->cslSwitchStart              = cslMarvell6060Start;
-
-   pCslSwitchClbks->cslVlnCapsSet               = cslMarvell6060SpecialCapsSet;
-
+   
+   pCslSwitchClbks->cslVlnCapsSet               = cslMarvell6060SpecialCapsSet; 
+   
    pCslSwitchClbks->cslVlnDefaultSet            = NULL;
-
+   
    pCslSwitchClbks->cslVlnUpdate                = NULL;
-
+   
    pCslSwitchClbks->cslVlnPriorityGet           = NULL;
-
+   
    pCslSwitchClbks->cslVlnPrioritySet           = NULL;
-
+   
    pCslSwitchClbks->cslDeleteMacAddEntry        = cslMarvell6063PurgeAtuEntry;
-
+   
    return PAL_True;
 #endif
-#ifdef CONFIG_ARM_AVALANCHE_ATHEROS_8328N
-
-   cslAtheros8328N_global_init( pCslSwitchClbks );
-   cslAtheros8328N_vlan_init  ( pCslSwitchClbks );
-   cslAtheros8328N_portvlan_init( pCslSwitchClbks );
-
+#ifdef CONFIG_MIPS_AVALANCHE_KENDIN
+   pCslSwitchClbks->cslGetPreparedCounters      = cslKendin8995xGetPreparedCounters;
+   
+   pCslSwitchClbks->cslRegVal2operStatus        = cslKendin8995xRegVal2OperStatus;
+   
+   pCslSwitchClbks->cslOperStatus2regVal        = cslKendin8995xOperStatus2RegVal;
+   
+   pCslSwitchClbks->cslSwitchGetVersion         = cslKendin8995xSwitchGetVersion;
+   
+   pCslSwitchClbks->cslPrepareReadStatSequence  = NULL;
+   
+   pCslSwitchClbks->cslPortNum2RegAddr          = cslKendin8995xPortNum2RegAddr;
+   
+   pCslSwitchClbks->cslPortNum2PhyAddr          = cslKendin8995xPortNum2PHYAddr;
+   
+   pCslSwitchClbks->cslSwitchStart              = cslKendin8995xStart;
+   
+   pCslSwitchClbks->cslVlnCapsSet               = cslKendin8995xSpecialCapsSet ;
+   
+   pCslSwitchClbks->cslVlnDefaultSet            = NULL;
+   
+   pCslSwitchClbks->cslVlnUpdate                = NULL;
+   
+   pCslSwitchClbks->cslVlnPriorityGet           = NULL;
+   
+   pCslSwitchClbks->cslVlnPrioritySet           = NULL;
+   
+   pCslSwitchClbks->cslDeleteMacAddEntry        = NULL;
+   
+   
    return PAL_True;
-
+   
 #endif
-
    return PAL_False;
-
+   
 }
 
 
@@ -147,33 +173,26 @@ Int32 cslConnectSwitch(PCSL_SWITCH_CLBKS pCslSwitchClbks)
 *
 *******************************************************************************/
 
-CSL_SWITCH_VLAN_ENTRY * cslCreateVLANEntry(void)
+PCSL_SWITCH_VLAN_TABLE cslCreateVLANEntry(void)
 {
-    CSL_SWITCH_VLAN_ENTRY * tmp;
-    CSL_SWITCH_VLAN_ENTRY * elem;
+    PCSL_SWITCH_VLAN_TABLE tmp,elem;
     VlanCounter++;
-
+    
     /* The 6063 support up to 64 different VLAN Identifier */
     if(VlanCounter > 64)
        return NULL;
 
     /*elem = (PCSL_SWITCH_VLAN_TABLE) */
-    if(PAL_osMemAlloc(0,sizeof(CSL_SWITCH_VLAN_ENTRY),0,(Ptr *) &elem) != PAL_SOK)
+    if(PAL_osMemAlloc(0,sizeof(CSL_SWITCH_VLAN_TABLE),0,(Ptr *) &elem) != PAL_SOK)
          return NULL;
 
-    PAL_osMemSet(elem, 0, sizeof(CSL_SWITCH_VLAN_ENTRY));
-
-    if (NULL != pVlanTable)
-    {
-        tmp = pVlanTable->next;
-        pVlanTable->next = elem;
-        elem->next = tmp;
-    }
-    else
-    {
-        pVlanTable = elem;
-    }
-
+    tmp = pVlanTable->next;
+    pVlanTable->next = elem;
+    elem->next = tmp;
+    elem->portMask = 0;
+    elem->portTagMask = 0;
+    elem->valid = 0;
+    elem->vlanId = 0;
     return elem;
 }
 
@@ -187,29 +206,20 @@ CSL_SWITCH_VLAN_ENTRY * cslCreateVLANEntry(void)
 *
 *******************************************************************************/
 
-Int32 cslDestroyVLANEntry(CSL_SWITCH_VLAN_ENTRY * elem)
+Int32 cslDestroyVLANEntry(PCSL_SWITCH_VLAN_TABLE elem)
 {
-    CSL_SWITCH_VLAN_ENTRY * tmp;
-    CSL_SWITCH_VLAN_ENTRY * prev;
-
-    for (tmp = pVlanTable, prev = NULL; tmp != NULL; tmp = tmp->next)
+    PCSL_SWITCH_VLAN_TABLE tmp;
+    for (tmp = pVlanTable;tmp != NULL; tmp = tmp->next)
     {
+
         /* elem is not NULL!!*/
-        if(elem == tmp)
+        if(elem == tmp->next)
         {
+            tmp->next = tmp->next->next;
             VlanCounter--;
-            if (prev)
-            {
-                prev->next = elem->next;
-            }
-            else
-            {
-                pVlanTable = elem->next;
-            }
-            PAL_osMemFree(0,elem,sizeof(CSL_SWITCH_VLAN_ENTRY));
+            PAL_osMemFree(0,elem,sizeof(CSL_SWITCH_VLAN_TABLE));
             return PAL_True;
         }
-        prev = tmp;
     }
 
     return PAL_False;
@@ -226,28 +236,13 @@ Int32 cslDestroyVLANEntry(CSL_SWITCH_VLAN_ENTRY * elem)
 *
 *******************************************************************************/
 
-CSL_SWITCH_VLAN_ENTRY * cslGetVLANtable(void)
+PCSL_SWITCH_VLAN_TABLE cslGetVLANEntry(Uint32 vlnId)
 {
-    return pVlanTable;
-}
 
-
-/*******************************************************************************
-* cslGetVLANEntry - gets VLAN entry
-*
-*  Retreives vlnId entry from VLAN table. List manager.
-*
-* INPUTS:
-*       [In] Uint32 vlnId
-*
-*******************************************************************************/
-CSL_SWITCH_VLAN_ENTRY * cslGetVLANEntry(Uint32 vlnId)
-{
-    CSL_SWITCH_VLAN_ENTRY * tmp;
-
+    PCSL_SWITCH_VLAN_TABLE tmp;
     for (tmp = pVlanTable;tmp != NULL; tmp = tmp->next)
     {
-        if(tmp->vid == vlnId)
+        if(tmp->vlanId == vlnId)
         {
             return tmp;
         }
@@ -256,3 +251,15 @@ CSL_SWITCH_VLAN_ENTRY * cslGetVLANEntry(Uint32 vlnId)
     return NULL;
 }
 
+/*******************************************************************************
+* cslCleanMem - Clean up VLAN entry
+*
+*
+* INPUTS:
+*
+*******************************************************************************/
+PAL_Result cslCleanMem(void)
+{
+   PAL_osMemFree(0,(Ptr *)pVlanTable,sizeof(CSL_SWITCH_VLAN_TABLE));
+   return PAL_True;
+}

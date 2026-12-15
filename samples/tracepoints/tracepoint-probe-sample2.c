@@ -12,18 +12,17 @@
  * Here the caller only guarantees locking for struct file and struct inode.
  * Locking must therefore be done in the probe to use the dentry.
  */
-static void probe_subsys_event(void *ignore,
-			       struct inode *inode, struct file *file)
+static void probe_subsys_event(struct inode *inode, struct file *file)
 {
 	printk(KERN_INFO "Event is encountered with inode number %lu\n",
 		inode->i_ino);
 }
 
-static int __init tp_sample_trace_init(void)
+int __init tp_sample_trace_init(void)
 {
 	int ret;
 
-	ret = register_trace_subsys_event(probe_subsys_event, NULL);
+	ret = register_trace_subsys_event(probe_subsys_event);
 	WARN_ON(ret);
 
 	return 0;
@@ -31,10 +30,9 @@ static int __init tp_sample_trace_init(void)
 
 module_init(tp_sample_trace_init);
 
-static void __exit tp_sample_trace_exit(void)
+void __exit tp_sample_trace_exit(void)
 {
-	unregister_trace_subsys_event(probe_subsys_event, NULL);
-	tracepoint_synchronize_unregister();
+	unregister_trace_subsys_event(probe_subsys_event);
 }
 
 module_exit(tp_sample_trace_exit);

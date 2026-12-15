@@ -25,22 +25,19 @@
 /**************************************************************************
  *************************** Include Files ********************************
  **************************************************************************/
-#include <linux/ctype.h>
-#include <linux/kernel.h>
+
+#include "linux/ctype.h"
+#include "linux/kernel.h"
 #include "linux/ti_ppm.h"
 #include "listlib.h"
-
-
-#include <arch-avalanche/generic/ti_ppd.h>
+#include "mach/generic/ti_ppd.h"
 
 /**************************************************************************
  *************************** Local Definitions ****************************
  **************************************************************************/
 
 /* Definition for NULL */
-#ifndef NULL
 #define NULL (void *)0
-#endif
 
 /* Size of the LUT Entry. */
 #define LUT_SIZE        sizeof(TI_PP_PACKET_DESC)*2
@@ -48,6 +45,19 @@
 /**************************************************************************
  *************************** Local Structures *****************************
  **************************************************************************/
+
+/**************************************************************************
+ * STRUCTURE NAME : PPM_STATUS
+ **************************************************************************
+ * DESCRIPTION   :
+ *  Defines the status of the various internal structures.
+ **************************************************************************/
+typedef enum PPM_STATUS
+{
+    INACTIVE = 0x0,
+    ACTIVE   = 0x1,
+    PPM_PSM  = 0x2
+}PPM_STATUS;
 
 /**************************************************************************
  * STRUCTURE NAME : PPM_HANDLE
@@ -58,18 +68,18 @@
 typedef struct PPM_HANDLE
 {
     LIST_NODE       links;      /* List of Handles */
-    unsigned char   handle;     /* Handle */
+    unsigned char   handle;     /* Handle */    
 }PPM_HANDLE;
 
 /**************************************************************************
  * STRUCTURE NAME : PPM_EVENT_HANDLER
  **************************************************************************
  * DESCRIPTION   :
- *  The structure defines the event handler structure used internally by
+ *  The structure defines the event handler structure used internally by 
  *  the PPM.
  **************************************************************************/
 typedef struct PPM_EVENT_HANDLER
-{
+{    
     /* List of Event Handlers. */
     LIST_NODE   links;
     void        (*event_handler)(unsigned int event_id, unsigned int param1, unsigned int param2);
@@ -97,28 +107,21 @@ typedef struct PPM_SESSION_VPID_INFO
  * STRUCTURE NAME : PPM_SESSION
  **************************************************************************
  * DESCRIPTION   :
- *  Internal structure that for storing the session.
+ *  Internal structure that for storing the session. 
  **************************************************************************/
 typedef struct PPM_SESSION
 {
     /* Session Information as passed by the callee */
-    TI_PP_SESSION           session;
-
+    TI_PP_SESSION           session; 
+    
     /* Session Hash Code used to identify in which bucket the session resides. */
     unsigned int            hash_code;
-
-#ifdef TI_PPM_HW_STATS
-	unsigned long long		prev_bytes;
-	unsigned long			prev_packets;
-#endif
-
+    
     /* The Session Handle associated with the session. */
     PPM_HANDLE*             session_handle;
 
     /* Session --> VPID Mapping */
     PPM_SESSION_VPID_INFO*  session_vpid_mapping[TI_PP_MAX_VPID];
-
-    unsigned char           isVoice;
 }PPM_SESSION;
 
 /**************************************************************************
@@ -146,10 +149,6 @@ typedef struct PPM_VPID
 
     /* VPID --> Session Mapping.  */
     PPM_SESSION_VPID_INFO*  vpid_session_mapping;
-
-#ifdef TI_PPM_HW_STATS
-	struct ti_ppm_hw_stats  hw_stats[TI_PPM_MAX_PRIOS];
-#endif
 }PPM_VPID;
 
 /**************************************************************************
@@ -174,7 +173,7 @@ typedef struct PPM_PID
  * STRUCTURE NAME : PPM_SESSION_HASH
  **************************************************************************
  * DESCRIPTION   :
- *  Internal structure that is used for keeping track of all sessions that
+ *  Internal structure that is used for keeping track of all sessions that 
  *  exist in the PP Subsystem. The Hash bucket is required so that sessions
  *  can easily be identified by their "ingress" properties and are useful
  *  for checking for duplicate sessions.
@@ -184,7 +183,7 @@ typedef struct PPM_SESSION_HASH
     /* To keep track of collisions. */
     LIST_NODE               links;
 
-    /* Store the session handle. Session Properites can be accessed from
+    /* Store the session handle. Session Properites can be accessed from 
      * the global session database using this handle. */
     int                     session_handle;
 }PPM_SESSION_HASH;
@@ -193,11 +192,11 @@ typedef struct PPM_SESSION_HASH
  * STRUCTURE NAME : TI_PPM_MCB
  **************************************************************************
  * DESCRIPTION   :
- *  The structure is the MCB block that contains all the information
+ *  The structure is the MCB block that contains all the information 
  *  regarding the PPM entities.
  **************************************************************************/
 typedef struct TI_PPM_MCB
-{
+{   
     /* PPM Configuration information */
     TI_PPM_OS_FUNC_TABLE    os_table;
 
@@ -215,7 +214,7 @@ typedef struct TI_PPM_MCB
 
     /* Hash bucket which keeps track of all sessions. */
     PPM_SESSION_HASH*       session_hash[TI_PP_MAX_ACCLERABLE_SESSIONS];
-
+    
     /* Lists which keep track of free and available handles.
      * These lists have been created so that the time taken
      * to get a free handle while creating a PID, VPID or
@@ -224,11 +223,8 @@ typedef struct TI_PPM_MCB
      * sequential arrays. */
 
     /* Session Handle Maintainance */
-    PPM_HANDLE*             session_nonvoice_free_list;
-    PPM_HANDLE*             session_nonvoice_occupied_list;
-
-    PPM_HANDLE*             session_voice_free_list;
-    PPM_HANDLE*             session_voice_occupied_list;
+    PPM_HANDLE*             session_free_list;
+    PPM_HANDLE*             session_occupied_list;
 
     /* PID Handle Maintainance */
     PPM_HANDLE*             pid_free_list;
@@ -239,11 +235,11 @@ typedef struct TI_PPM_MCB
     PPM_HANDLE*             vpid_occupied_list;
 
     /* Number of sessions that are active in the PDSP as per the PPM. */
-    int                     ppm_num_session;
-
+    int                     ppm_num_session;                              
+    
     /* This keeps track of all the event handlers that are registered with the
      * Packet Processor Manager. */
-    PPM_EVENT_HANDLER       event_info;
+    PPM_EVENT_HANDLER       event_info;    
 }TI_PPM_MCB;
 
 /**************************************************************************
@@ -261,13 +257,8 @@ TI_PPM_MCB   ppm_mcb;
 extern unsigned int hash(unsigned char* k, unsigned int len, unsigned int init_val);
 
 /* PSM Functions. */
-extern int ti_pp_enable_psm(void);
-extern int ti_pp_disable_psm(void);
-extern PPM_STATUS ti_pp_get_status(void);
-
-#ifdef TI_PPM_HW_STATS
-extern int ti_pp_update_hw_stats (unsigned char session_handle);
-#endif
+extern int ti_pp_enable_psm (void);
+extern int ti_pp_disable_psm (void);
 
 /* Internal Functions */
 static void ti_ppm_event_handler (unsigned int event_id, unsigned int param1, unsigned int param2);
@@ -275,8 +266,7 @@ static int ti_ppm_lookup_hash_table (TI_PP_SESSION* ptr_session, unsigned int* h
 static int ti_ppm_add_hash_table    (int session_handle,         unsigned int  hash_code);
 static int ti_ppm_delete_hash_table (int session_handle,         unsigned int  hash_code);
 static int ti_ppm_session_vpid_match (PPM_SESSION* ptr_session, int vpid_handle);
-static void ti_ppm_find_and_delete_drop_sessions (int *null_vpid_handle,unsigned int src_ip,unsigned int dst_ip,
-                                             unsigned short src_port, unsigned short dst_port);
+
 /**************************************************************************
  *************************** Functions ************************************
  **************************************************************************/
@@ -286,8 +276,8 @@ static void ti_ppm_find_and_delete_drop_sessions (int *null_vpid_handle,unsigned
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to generate PID, VPID and Session handles which
- *  are unique in the system. The
- *
+ *  are unique in the system. The 
+ * 
  * RETURNS       :
  *  Pointer to a handle - Success
  *  NULL                - No space available.
@@ -303,9 +293,7 @@ static PPM_HANDLE* ti_ppm_get_handle (PPM_HANDLE** free_list, PPM_HANDLE** occup
     /* Get a handle from the free list and add it to the occupied list. */
     ptr_handle = (PPM_HANDLE *)list_remove((LIST_NODE**)free_list);
     if (ptr_handle != NULL)
-    {
-        listlib_add ((LIST_NODE**)occupied_list, (LIST_NODE*)ptr_handle);
-    }
+        list_add ((LIST_NODE**)occupied_list, (LIST_NODE*)ptr_handle);
 
     /* Critical Section End. */
     ppm_mcb.os_table.critical_section_end(&os_context);
@@ -318,17 +306,17 @@ static PPM_HANDLE* ti_ppm_get_handle (PPM_HANDLE** free_list, PPM_HANDLE** occup
  * FUNCTION NAME : ti_ppm_release_handle
  **************************************************************************
  * DESCRIPTION   :
- *  The function is called to release a "previously" generated PID, VPID
+ *  The function is called to release a "previously" generated PID, VPID 
  *  and Session handles.
- *
+ * 
  * RETURNS       :
  *  >=0     - Success
- *  <0      - Error
+ *  <0      - Error                   
  **************************************************************************/
-static void ti_ppm_release_handle
+static void ti_ppm_release_handle 
 (
-    PPM_HANDLE*  ptr_handle,
-    PPM_HANDLE** free_list,
+    PPM_HANDLE*  ptr_handle, 
+    PPM_HANDLE** free_list, 
     PPM_HANDLE** occupied_list
 )
 {
@@ -341,13 +329,55 @@ static void ti_ppm_release_handle
     list_remove_node ((LIST_NODE**)occupied_list, (LIST_NODE*)ptr_handle);
 
     /* Add the element to the free list */
-    listlib_add ((LIST_NODE**)free_list, (LIST_NODE*)ptr_handle);
+    list_add ((LIST_NODE**)free_list, (LIST_NODE*)ptr_handle);
 
     /* Critical Section End. */
     ppm_mcb.os_table.critical_section_end(&os_context);
 
     /* Work is done. */
     return;
+}
+
+void ti_ppm_dump_bin(char *pstart, unsigned int len)
+{
+    char *pstop = pstart + len;
+    char *pcurr;
+    char printable[17];
+    char *ppr;
+
+    /* Print the start address, in case it is not on a line boundary */
+    printk("\t%p", pstart);
+    ppr = printable;
+    *ppr = '\0';
+    for (pcurr = pstart; pcurr < pstop; pcurr++, ppr++)
+    {
+        /* Start a new line when address is on 16 byte boundary */
+        if (((unsigned long)pcurr & 0xF) == 0)
+        {
+            /* Prev line printables */
+            /* New line */
+            /* New address */
+            *ppr = '\0'; /* Terminate, will either be 16 or less for 1st line */
+            printk("  %s\n\t%p", printable, pcurr);
+            ppr = printable;
+            *ppr = '\0';
+        }
+        /* hex */
+        printk(" %02X", (unsigned char)*pcurr);
+        /* printable */
+        if (isprint(*pcurr))
+        {
+            *ppr = *pcurr;
+        }
+        else
+        {
+            *ppr = '.';
+        }
+    }
+    /* Prev line printables */
+    /* New line */
+    *ppr = '\0'; /* Terminate, will either be 16 or less for 1st line */
+    printk("  %s\n\n", printable);
 }
 
 void ti_ppm_dump_hash( void )
@@ -380,12 +410,64 @@ void ti_ppm_dump_hash( void )
     printk(" ================================\n");
 }
 
+void ti_ppm_dump_sessions( void )
+{
+    int i;
+    PPM_HANDLE*  tmp;
+    printk(" =========== SESSIONS FREE LIST =============\n");
+    tmp = ppm_mcb.session_free_list;
+
+    while(tmp)
+    {
+        printk(" %p: session [%10d], next:%p prev:%p \n",
+                tmp,
+                tmp->handle,
+                tmp->links.p_next,
+                tmp->links.p_prev );
+
+        tmp = tmp->links.p_next;
+    }
+
+    printk(" =========== SESSIONS OCCUPIED LIST =========\n");
+    tmp = ppm_mcb.session_occupied_list;
+
+    while(tmp)
+    {
+        printk(" %p: session [%10d], next:%p prev:%p \n",
+                tmp,
+                tmp->handle,
+                tmp->links.p_next,
+                tmp->links.p_prev );
+
+        tmp = tmp->links.p_next;
+    }
+
+    printk(" =========== SESSIONS DATABASE ==============\n");
+
+    for (i=0; i<256; i++)
+    {
+        if (ppm_mcb.session_database[i])
+        {
+            printk(" [%3d]:%p: session [%10d], session_handle_p:%p \n",
+                    i,
+                    ppm_mcb.session_database[i],
+                    ppm_mcb.session_database[i]->session.session_handle,
+                    ppm_mcb.session_database[i]->session_handle );
+        }
+        else
+        {
+            printk(" [%3d]: NULL \n", i );
+        }
+    }
+
+    printk(" ============================================\n");
+}
 /**************************************************************************
  * FUNCTION NAME : ti_ppm_lookup_hash_table
  **************************************************************************
  * DESCRIPTION   :
  *  The function is used to lookup the session in the session hash table.
- *
+ *   
  * RETURNS       :
  *      Session Handle  -   Success
  *      <0              -   No Matching session exists.
@@ -400,9 +482,9 @@ static int ti_ppm_lookup_hash_table (TI_PP_SESSION* ptr_session, unsigned int* h
     /* Get the hash code for the session information. */
     *hash_code = hash ((unsigned char *)&ptr_session->ingress.l2_packet, LUT_SIZE, 0);
 
-    /* CRITICAL SECTION STARTS:-
+    /* CRITICAL SECTION STARTS:-  
      *  This falls into the critical section because the add/delete calls to the Session HASH bucket can be
-     *  executed from different contexts which can cause the hash bucket iteration to get corrupted.
+     *  executed from different contexts which can cause the hash bucket iteration to get corrupted. 
      *  Calculation of the HASH Function is done outside the critical section. */
     ppm_mcb.os_table.critical_section_start(&os_context);
 
@@ -415,12 +497,11 @@ static int ti_ppm_lookup_hash_table (TI_PP_SESSION* ptr_session, unsigned int* h
     {
         /* Get the pointer to the internal session. */
         ptr_internal_session = ppm_mcb.session_database[ptr_session_hash->session_handle];
-
         if (ptr_internal_session == NULL)
             break;
 
         /* Compare the contents */
-        if (ppm_mcb.os_table.memcmp ((void *)&ptr_internal_session->session.ingress.l2_packet,
+        if (ppm_mcb.os_table.memcmp ((void *)&ptr_internal_session->session.ingress.l2_packet, 
                                      (void *)&ptr_session->ingress.l2_packet, LUT_SIZE) == 0)
         {
             handle_found = ptr_session_hash->session_handle;
@@ -435,7 +516,7 @@ static int ti_ppm_lookup_hash_table (TI_PP_SESSION* ptr_session, unsigned int* h
         /* Move to the next element. */
         ptr_session_hash = (PPM_SESSION_HASH*)list_get_next ((LIST_NODE*)ptr_session_hash);
     }
-
+    
     /* Critical Section Stop */
     ppm_mcb.os_table.critical_section_end(&os_context);
 
@@ -449,12 +530,12 @@ static int ti_ppm_lookup_hash_table (TI_PP_SESSION* ptr_session, unsigned int* h
  * DESCRIPTION   :
  *  The function is used to add a session to the Session HASH Table at the
  *  location specified by "hash_code"
- *
+ *   
  * RETURNS       :
  *      0  -   Success
  *      <0 -   Error
  *
- *  NOTES:
+ *  NOTES: 
  *      The function should always be protected by a critical section.
  **************************************************************************/
 static int ti_ppm_add_hash_table (int session_handle, unsigned int hash_code)
@@ -465,10 +546,7 @@ static int ti_ppm_add_hash_table (int session_handle, unsigned int hash_code)
     /* Allocate memory for the Session HASH */
     ptr_session_hash = ppm_mcb.os_table.malloc (sizeof(PPM_SESSION_HASH));
     if (ptr_session_hash == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of memory\n", __FUNCTION__);
         return -1;
-    }
 
     /* CRITICAL SECTION STARTS:-
      *  This falls into the critical section because the add/delete calls to the Session HASH bucket can be
@@ -479,7 +557,7 @@ static int ti_ppm_add_hash_table (int session_handle, unsigned int hash_code)
     ptr_session_hash->session_handle = session_handle;
 
     /* Add to the HASH Bucket */
-    listlib_add((LIST_NODE**)&ppm_mcb.session_hash[hash_code], (LIST_NODE*)ptr_session_hash);
+    list_add((LIST_NODE**)&ppm_mcb.session_hash[hash_code], (LIST_NODE*)ptr_session_hash);
 
     /* Critical Section Stop */
     ppm_mcb.os_table.critical_section_end(&os_context);
@@ -491,14 +569,14 @@ static int ti_ppm_add_hash_table (int session_handle, unsigned int hash_code)
  * FUNCTION NAME : ti_ppm_delete_hash_table
  **************************************************************************
  * DESCRIPTION   :
- *  The function is used to delete a session from the Session HASH Table at
+ *  The function is used to delete a session from the Session HASH Table at 
  *  the location specified by "hash_code"
- *
+ *   
  * RETURNS       :
  *      0  -   Success
  *      <0 -   Error
  *
- *  NOTES:
+ *  NOTES: 
  *      The function should always be protected by a critical section.
  **************************************************************************/
 static int ti_ppm_delete_hash_table (int session_handle, unsigned int hash_code)
@@ -546,20 +624,20 @@ static int ti_ppm_delete_hash_table (int session_handle, unsigned int hash_code)
  **************************************************************************
  * DESCRIPTION   :
  *  The function is used to create the association between the VPID and
- *  Session.
- *
+ *  Session. 
+ *   
  * RETURNS       :
  *      0   -   Success
- *      0x1 -   Out of memory error;
+ *      0x1 -   Out of memory error; 
  *      0x2 -   Invalid VPID or VPID is going DOWN
  *
  * NOTES         :
  *  This function is called from within the Critical Section.
  **************************************************************************/
-static int ti_ppm_session_vpid_association
+static int ti_ppm_session_vpid_association 
 (
-    int          vpid_index,
-    PPM_SESSION* ptr_session,
+    int          vpid_index, 
+    PPM_SESSION* ptr_session, 
     int          session_vpid_mapping_index
 )
 {
@@ -587,7 +665,7 @@ static int ti_ppm_session_vpid_association
             ptr_session_vpid->session = ptr_session;
 
             /* Add the association to the VPID */
-            listlib_add ((LIST_NODE**)&ptr_vpid->vpid_session_mapping, (LIST_NODE*)ptr_session_vpid);
+            list_add ((LIST_NODE**)&ptr_vpid->vpid_session_mapping, (LIST_NODE*)ptr_session_vpid);
 
             /* Add the association to the Session. */
             ptr_session->session_vpid_mapping[session_vpid_mapping_index] = ptr_session_vpid;
@@ -609,12 +687,12 @@ static int ti_ppm_session_vpid_association
  **************************************************************************
  * DESCRIPTION   :
  *  The function uses the information passed to create a PID in the PDSP.
- *
+ * 
  * RETURNS       :
  *  Handle to the created VPID - Success
- *  <0                         - Error
+ *  <0                         - Error                   
  **************************************************************************/
-int ti_ppm_create_pid (TI_PP_PID* ptr_pid, void * netdevPtr)
+int ti_ppm_create_pid (TI_PP_PID* ptr_pid)
 {
     PPM_PID*        ptr_internal_pid;
 
@@ -622,29 +700,11 @@ int ti_ppm_create_pid (TI_PP_PID* ptr_pid, void * netdevPtr)
 
     /* Ensure that the PDSP is up and running. */
     if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
         return -1;
-    }
-
-    if (ppm_mcb.pdsp_status == PPM_PSM)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
 
     /* Validate the arguments. */
     if (ptr_pid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of input parameter\n", __FUNCTION__);
         return -1;
-    }
-
-    if (ptr_pid->pid_handle >= TI_PP_MAX_PID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (pid_handle=%d, range:%d-%d)\n", __FUNCTION__, ptr_pid->pid_handle, 0, TI_PP_MAX_PID-1);
-        return -1;
-    }
 
     /*********************** End of Validation ***********************/
     if(!ppm_mcb.pid_database[ptr_pid->pid_handle])
@@ -669,7 +729,7 @@ int ti_ppm_create_pid (TI_PP_PID* ptr_pid, void * netdevPtr)
                 ppm_mcb.pid_database[ptr_pid->pid_handle] = ptr_internal_pid;
 
                 /* Generate an Event indicating that the PID has been created. */
-                ti_ppm_event_handler (TI_PPM_PID_CREATED, (unsigned int)ptr_pid->pid_handle, (unsigned int)netdevPtr);
+                ti_ppm_event_handler (TI_PPM_PID_CREATED, (unsigned int)ptr_pid->pid_handle, 0);
 
                 /* Return the handle of the PID */
                 return ptr_pid->pid_handle;
@@ -677,20 +737,17 @@ int ti_ppm_create_pid (TI_PP_PID* ptr_pid, void * netdevPtr)
             else
             {
                 /* No memory available: PID is in PDSP but we cannot keep track of it in the Host... */
-                printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of memory\n", __FUNCTION__);
                 ti_ppm_event_handler (TI_PPM_OUT_OF_MEMORY, 0, 0);
             }
         }
         else
         {
             /* PDSP was unable to create a PID; generate the event and also release the handle. */
-            printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_create_pid operation has failed\n", __FUNCTION__);
-            ti_ppm_event_handler (TI_PPM_CREATE_PID_FAILED, (unsigned int)ptr_pid->pid_handle, (unsigned int)netdevPtr);
+            ti_ppm_event_handler (TI_PPM_CREATE_PID_FAILED, (unsigned int)ptr_pid->pid_handle, 0);
         }
     }
 
     /* PID was not created. */
-    printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since this pid_handle=%d was already created\n", __FUNCTION__, ptr_pid->pid_handle);
     return -1;
 }
 
@@ -699,35 +756,28 @@ int ti_ppm_create_pid (TI_PP_PID* ptr_pid, void * netdevPtr)
  **************************************************************************
  * DESCRIPTION   :
  *  The function uses the information passed to config PID range in the PDSP.
- *
+ * 
  * RETURNS       :
  *  0   - Success
- *  <0  - Error
+ *  <0  - Error                   
  **************************************************************************/
 int ti_ppm_config_pid_range(TI_PP_PID_RANGE *pid_range)
 {
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Validate the arguments. */
     if (pid_range == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of input parameter\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
     if(ti_ppd_config_pid_range(pid_range) != 0)
     {
         /* Error: PDSP was unable to configure the PID range. */
-        printk(KERN_ERR "ERROR: PP Operation %s failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -740,26 +790,25 @@ int ti_ppm_config_pid_range(TI_PP_PID_RANGE *pid_range)
  **************************************************************************
  * DESCRIPTION   :
  *  The function uses the information passed to remove PID range in the PDSP.
- *
+ * 
  * RETURNS       :
  *  0   - Success
- *  <0  - Error
+ *  <0  - Error                   
  **************************************************************************/
 int ti_ppm_remove_pid_range(unsigned int port_num)
 {
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
+    /* Validate the arguments. */
+
+    /* End of validation */
     if(ti_ppd_remove_pid_range(port_num) != 0)
     {
         /* Error: PDSP was unable to delete the PID range. */
-        printk(KERN_ERR "ERROR: PP Operation %s failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -771,11 +820,11 @@ int ti_ppm_remove_pid_range(unsigned int port_num)
  * FUNCTION NAME : ti_ppm_delete_pid
  **************************************************************************
  * DESCRIPTION   :
- *  The function deletes the PID in the PDSP.
- *
+ *  The function deletes the PID in the PDSP. 
+ * 
  * RETURNS       :
  *  0   - Success
- *  <0  - Error
+ *  <0  - Error                   
  **************************************************************************/
 int ti_ppm_delete_pid (unsigned char pid_handle)
 {
@@ -785,18 +834,12 @@ int ti_ppm_delete_pid (unsigned char pid_handle)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Validate the arguments. */
     if (pid_handle >= TI_PP_MAX_PID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (pid_handle=%d, range:%d-%d)\n", __FUNCTION__, pid_handle, 0, TI_PP_MAX_PID-1);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -805,7 +848,7 @@ int ti_ppm_delete_pid (unsigned char pid_handle)
     if (ptr_internal_pid != NULL)
     {
         /* The PID is going DOWN. */
-        ptr_internal_pid->pid_status = INACTIVE;
+        ptr_internal_pid->pid_status = INACTIVE;        
 
         /* Get the VPID */
         ptr_vpid = (PPM_VPID*)list_get_head ((LIST_NODE**)&ptr_internal_pid->vpid_list);
@@ -824,7 +867,6 @@ int ti_ppm_delete_pid (unsigned char pid_handle)
         if (ti_ppd_delete_pid(pid_handle) < 0)
         {
             /* Error: PDSP was unable to delete the PID. */
-            printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_delete_pid operation has failed\n", __FUNCTION__);
             ti_ppm_event_handler (TI_PPM_DELETE_PID_FAILED, (unsigned int)pid_handle, 0);
             return -1;
         }
@@ -843,7 +885,6 @@ int ti_ppm_delete_pid (unsigned char pid_handle)
     }
 
     /* PID was not registered in the System */
-    printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since this pid_handle=%d is already deleted\n", __FUNCTION__, pid_handle);
     return -1;
 }
 
@@ -851,12 +892,12 @@ int ti_ppm_delete_pid (unsigned char pid_handle)
  * FUNCTION NAME : ti_ppm_set_pid_flags
  **************************************************************************
  * DESCRIPTION   :
- *  The function uses the information passed to modify the PID flags in the
+ *  The function uses the information passed to modify the PID flags in the 
  *  PDSP.
- *
+ * 
  * RETURNS       :
  *  0   - Success
- *  <0  - Error
+ *  <0  - Error                   
  **************************************************************************/
 int ti_ppm_set_pid_flags (unsigned char pid_handle, unsigned int new_flags)
 {
@@ -865,26 +906,17 @@ int ti_ppm_set_pid_flags (unsigned char pid_handle, unsigned int new_flags)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Validate the arguments. */
     if (pid_handle >= TI_PP_MAX_PID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (pid_handle=%d, range:%d-%d)\n", __FUNCTION__, pid_handle, 0, TI_PP_MAX_PID-1);
         return -1;
-    }
 
     /* Make sure that the PID has been created and exists in the System. */
     ptr_internal_pid = ppm_mcb.pid_database[pid_handle];
     if(ptr_internal_pid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since pid_handle=%d does not exist\n", __FUNCTION__, pid_handle);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -892,7 +924,6 @@ int ti_ppm_set_pid_flags (unsigned char pid_handle, unsigned int new_flags)
     if (ti_ppd_set_pid_flags(&ptr_internal_pid->pid, new_flags) < 0)
     {
         /* PPD set PID flags failed */
-        printk(KERN_ERR "ERROR: PP Operation %s for pid_handle=%d failed\n", __FUNCTION__, pid_handle);
         return -1;
     }
 
@@ -905,10 +936,10 @@ int ti_ppm_set_pid_flags (unsigned char pid_handle, unsigned int new_flags)
  **************************************************************************
  * DESCRIPTION   :
  *  The function uses the information passed to create a VPID in the PDSP.
- *
+ * 
  * RETURNS       :
  *  Handle to the created VPID - Success
- *  <0                         - Error
+ *  <0                         - Error                   
  **************************************************************************/
 int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
 {
@@ -923,29 +954,11 @@ int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
 
     /* Ensure that the PDSP is up and running. */
     if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
         return -1;
-    }
-
-    if (ppm_mcb.pdsp_status == PPM_PSM)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
 
     /* Validate the parameters that have been passed. */
-    if (ptr_vpid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of input parameter\n", __FUNCTION__);
+    if ((ptr_vpid == NULL) || (ptr_vpid->parent_pid_handle >= TI_PP_MAX_PID))
         return -1;
-    }
-
-    if (ptr_vpid->parent_pid_handle >= TI_PP_MAX_PID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (parent_pid_handle=%d, range:%d-%d)\n", __FUNCTION__, ptr_vpid->parent_pid_handle, 0, TI_PP_MAX_PID-1);
-        return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -961,7 +974,6 @@ int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
     {
         /* Critical Section Stop. */
         ppm_mcb.os_table.critical_section_end (&os_context);
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppm_get_handle operation has failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -977,17 +989,12 @@ int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
 
         /* Critical Section Stop. */
         ppm_mcb.os_table.critical_section_end (&os_context);
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of memory\n", __FUNCTION__);
         return -1;
     }
 
-#ifdef TI_PPM_HW_STATS
-	ppm_mcb.os_table.memset(&ptr_internal_vpid->hw_stats, 0, sizeof(struct ti_ppm_hw_stats)*TI_PPM_MAX_PRIOS);
-#endif
-
     /* Initialize the VPID structure. */
     ptr_internal_vpid->vpid_status          = ACTIVE;
-    ptr_internal_vpid->vpid_handle          = ptr_handle;
+    ptr_internal_vpid->vpid_handle          = ptr_handle;    
     ptr_internal_vpid->vpid_session_mapping = NULL;
     ppm_mcb.os_table.memcpy ((void *)&ptr_internal_vpid->vpid, (void *)ptr_vpid, sizeof(TI_PP_VPID));
 
@@ -1009,13 +1016,12 @@ int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
             if (ti_ppd_create_vpid(ptr_vpid) < 0)
             {
                 /* PDSP was unable to create a VPID; Error was detected */
-                printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_create_vpid operation has failed\n", __FUNCTION__);
                 error = 0x1;
             }
             else
             {
                 /* The VPID belongs to the PID; so create the association. */
-                listlib_add ((LIST_NODE**)&ptr_internal_pid->vpid_list, (LIST_NODE*)ptr_internal_vpid);
+                list_add ((LIST_NODE**)&ptr_internal_pid->vpid_list, (LIST_NODE*)ptr_internal_vpid);
 
                 /* Store the pointer into the global VPID database. */
                 ppm_mcb.vpid_database[vpid_handle] = ptr_internal_vpid;
@@ -1026,16 +1032,16 @@ int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
         }
         else
         {
-            /* Error: PID was going DOWN. This is an error condition but not enough to warrant an event being generated */
+            /* Error: PID was going DOWN. This is an error condition but not enough to warrant an 
+             * event being generated */
             error = 0x2;
-            printk(KERN_WARNING "WARNING: PP Operation ti_ppm_create_vpid cannot be accomplished since parent parent_pid_handle=%d status is not ACTIVE\n", ptr_vpid->parent_pid_handle);
         }
     }
     else
     {
-        /* Error: Creating a VPID on a non-existent PID. This is an error condition but not enough to warrant an event being generated. */
+        /* Error: Creating a VPID on a non-existent PID. This is an error condition but not enough 
+         * to warrant an event being generated. */
         error = 0x2;
-        printk(KERN_WARNING "WARNING: PP Operation ti_ppm_create_vpid cannot be accomplished since parent parent_pid_handle=%d status is not set\n", ptr_vpid->parent_pid_handle);
     }
 
     if (error)
@@ -1059,14 +1065,14 @@ int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
         return vpid_handle;
     }
 
-    /* Error was detected! Send an event only if the PDSP returned an error. */
-    if (error & 1)
+        /* Error was detected! Send an event only if the PDSP returned an error. */
+        if (error & 1)
     {
         ti_ppm_event_handler (TI_PPM_CREATE_VPID_FAILED, (unsigned int)vpid_handle, 0);
     }
 
-    /* Return an error; VPID creation failed */
-    return -1;
+        /* Return an error; VPID creation failed */
+        return -1;
 
 }
 
@@ -1074,11 +1080,11 @@ int ti_ppm_create_vpid (TI_PP_VPID* ptr_vpid)
  * FUNCTION NAME : ti_ppm_delete_vpid
  **************************************************************************
  * DESCRIPTION   :
- *  The function deletes the VPID in the PDSP.
- *
+ *  The function deletes the VPID in the PDSP. 
+ * 
  * RETURNS       :
  *  0   - Success
- *  <0  - Error
+ *  <0  - Error                   
  **************************************************************************/
 int ti_ppm_delete_vpid (unsigned char vpid_handle)
 {
@@ -1089,18 +1095,12 @@ int ti_ppm_delete_vpid (unsigned char vpid_handle)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Validate the parameters that have been passed. */
     if (vpid_handle >= TI_PP_MAX_VPID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (vpid_handle=%d, range:%d-%d)\n", __FUNCTION__, vpid_handle, 0, TI_PP_MAX_VPID-1);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -1114,10 +1114,6 @@ int ti_ppm_delete_vpid (unsigned char vpid_handle)
     ptr_vpid = ppm_mcb.vpid_database[vpid_handle];
     if (ptr_vpid != NULL)
     {
-#ifdef TI_PPM_HW_STATS
-	    ppm_mcb.os_table.memset(&ptr_vpid->hw_stats, 0, sizeof(struct ti_ppm_hw_stats)*TI_PPM_MAX_PRIOS);
-#endif
-
         /* The VPID is going DOWN. */
         ptr_vpid->vpid_status = INACTIVE;
 
@@ -1139,7 +1135,6 @@ int ti_ppm_delete_vpid (unsigned char vpid_handle)
             ppm_mcb.os_table.critical_section_end (&os_context);
 
             /* Error: PDSP was unable to delete the VPID. */
-            printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_delete_vpid operation failed for vpid_handle=%d\n", __FUNCTION__, vpid_handle);
             ti_ppm_event_handler (TI_PPM_DELETE_VPID_FAILED, (unsigned int)vpid_handle, 0);
             return -1;
         }
@@ -1167,7 +1162,6 @@ int ti_ppm_delete_vpid (unsigned char vpid_handle)
     }
 
     /* Error: Deleting a non-existent VPID.*/
-    printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since vpid_handle=%d does not exist\n", __FUNCTION__, vpid_handle);
     return -1;
 }
 
@@ -1175,9 +1169,9 @@ int ti_ppm_delete_vpid (unsigned char vpid_handle)
  * FUNCTION NAME : ti_ppm_set_vpid_flags
  **************************************************************************
  * DESCRIPTION   :
- *  The function is called to modify the VPID flags. The VPID should have been
+ *  The function is called to modify the VPID flags. The VPID should have been 
  *  created before this call is made.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -1189,35 +1183,23 @@ int ti_ppm_set_vpid_flags (unsigned char vpid_handle, unsigned int new_flags)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Validate the arguments. */
     if (vpid_handle >= TI_PP_MAX_VPID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (vpid_handle=%d, range:%d-%d)\n", __FUNCTION__, vpid_handle, 0, TI_PP_MAX_VPID-1);
         return -1;
-    }
 
     /* Make sure that the VPID has been created and exists in the System. */
     ptr_internal_vpid = ppm_mcb.vpid_database[vpid_handle];
     if (ptr_internal_vpid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since vpid_handle=%d does not exist\n", __FUNCTION__, vpid_handle);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
     /* Enable the VPID. */
     if (ti_ppd_set_vpid_flags (&ptr_internal_vpid->vpid, new_flags) < 0)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_set_vpid_flags operation has failed for vpid_handle=%d\n", __FUNCTION__, vpid_handle);
         return -1;
-    }
 
     /* VPID has been enabled succesfully. */
     return 0;
@@ -1228,7 +1210,7 @@ int ti_ppm_set_vpid_flags (unsigned char vpid_handle, unsigned int new_flags)
  **************************************************************************
  * DESCRIPTION   :
  *  The function is used to check if the session matches an existing session
- *
+ *   
  * RETURNS       :
  *      Session Handle   -   Success
  *      <0               -   No matching session exists
@@ -1240,16 +1222,12 @@ int ti_ppm_check_session(TI_PP_SESSION* ptr_session)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Validate the arguments. */
     if (ptr_session == NULL)
-    {
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -1261,17 +1239,13 @@ int ti_ppm_check_session(TI_PP_SESSION* ptr_session)
  * FUNCTION NAME : ti_ppm_create_session
  **************************************************************************
  * DESCRIPTION   :
- *  The function is used to create a session.
- *  param[in] ptr_session - pointer to the session descriptor
- *  param[in] prt - pointer to an skb
- *  param[in] isTunnel - flag that indicates if this is a tunneled session or not
- *  param[out] isNew - 1=new session created, 0=session already exist
- *
+ *  The function is used to create a session. 
+ *   
  * RETURNS       :
  *      Session Handle  -   Success
  *      <0              -   Error
  **************************************************************************/
-int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, unsigned char isVoice, int *isNew)
+int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel)
 {
     PPM_OS_CONTEXT      os_context;
     PPM_HANDLE*         ptr_handle;
@@ -1282,80 +1256,47 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
     unsigned int        hash_code;
     TI_PPD_IF           ingress;
     TI_PPD_IF           egress[TI_PP_MAX_EGRESS_PROPERTY];
-    PPM_HANDLE**        session_free_list;
-    PPM_HANDLE**        session_occupied_list;
 
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session database cannot be accessed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Make sure a valid session was passed. */
     if (ptr_session == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lacking input parameter\n", __FUNCTION__);
         return -1;
-    }
 
     /* The number of egress records should be within the correct range. */
     if ((ptr_session->num_egress == 0) || (ptr_session->num_egress > TI_PP_MAX_EGRESS_PROPERTY))
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (num_egress=%d, range:%d-%d)\n", __FUNCTION__, ptr_session->num_egress, 1, TI_PP_MAX_EGRESS_PROPERTY);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
-    /* Check for duplicate sessions; If this is a duplicate session then return the existing
+    /* Check for duplicate sessions; If this is a duplicate session then return the existing 
      * session handle immediately. */
     sess_handle = ti_ppm_lookup_hash_table (ptr_session, &hash_code);
 
     if (sess_handle >= 0)
     {
-        *isNew = 0;
         return sess_handle;
     }
-
-    *isNew = 1;
 
     /* CRITICAL SECTION STARTS:-
      * This code falls into the critical section because we need to associate the VPID and Session together
      * We cannot afford to have the VPID be deleted while this association is being created. */
     ppm_mcb.os_table.critical_section_start(&os_context);
 
-    /* Initialize the session's free and occupied list according to the PID used */
-    {
-        if (isVoice)
-        {
-            session_free_list = &ppm_mcb.session_voice_free_list;
-            session_occupied_list = &ppm_mcb.session_voice_occupied_list;
-        }
-
-        else
-        {
-            session_free_list = &ppm_mcb.session_nonvoice_free_list;
-            session_occupied_list = &ppm_mcb.session_nonvoice_occupied_list;
-        }
-    }
-
     /* Generate a handle for the Session. */
-    ptr_handle = ti_ppm_get_handle (session_free_list, session_occupied_list);
+    ptr_handle = ti_ppm_get_handle (&ppm_mcb.session_free_list, &ppm_mcb.session_occupied_list);
     if (ptr_handle == NULL)
     {
         /* Critical Section Stop */
         ppm_mcb.os_table.critical_section_end (&os_context);
-        // printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppm_get_handle operation failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -1367,22 +1308,16 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
     {
         /* Error: No memory available; generate the OOM event. */
         ti_ppm_event_handler (TI_PPM_OUT_OF_MEMORY, 0, 0);
-        ti_ppm_release_handle (ptr_handle, session_free_list, session_occupied_list);
+        ti_ppm_release_handle (ptr_handle, &ppm_mcb.session_free_list, &ppm_mcb.session_occupied_list);
         /* Critical Section Stop */
         ppm_mcb.os_table.critical_section_end (&os_context);
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of memory\n", __FUNCTION__);
         return -1;
     }
-#ifdef TI_PPM_HW_STATS
-    ptr_internal_session->prev_bytes = 0;
-    ptr_internal_session->prev_packets = 0;
-#endif
 
     /* Initialize the Session structure. */
     ptr_internal_session->session_handle = ptr_handle;
     ptr_internal_session->hash_code      = hash_code;
-    ptr_internal_session->isVoice        = isVoice;
-    ppm_mcb.os_table.memset ((void *)&ptr_internal_session->session_vpid_mapping, 0,
+    ppm_mcb.os_table.memset ((void *)&ptr_internal_session->session_vpid_mapping, 0, 
                              sizeof(ptr_internal_session->session_vpid_mapping));
     ppm_mcb.os_table.memcpy ((void *)&ptr_internal_session->session, (void *)ptr_session, sizeof(TI_PP_SESSION));
 
@@ -1398,11 +1333,11 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
         if (error != 0)
             break;
 
-        /* Remember the Egress PID and VPID Information. This information needs to be passed down to the PPD.
+        /* Remember the Egress PID and VPID Information. This information needs to be passed down to the PPD. 
          * We know for sure the VPID is correct because the association function has not returned an error. */
         ptr_vpid = ppm_mcb.vpid_database[ptr_session->egress[index].vpid_handle];
         ptr_pid  = ppm_mcb.pid_database[ptr_vpid->vpid.parent_pid_handle];
-        egress[index].vpid = &ptr_vpid->vpid;
+        egress[index].vpid = &ptr_vpid->vpid; 
         egress[index].pid  = &ptr_pid->pid;
     }
 
@@ -1439,10 +1374,7 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
     {
         /* Hook the session into the Session HASH Bucket. */
         if (ti_ppm_add_hash_table (sess_handle, hash_code) < 0)
-        {
-            printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppm_add_hash_table operation failed\n", __FUNCTION__);
             error = 0x1;
-        }
     }
 
     /* If no error has been detected; create the session in the PDSP. */
@@ -1466,13 +1398,12 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
         else
         {
             /* PDSP Create Session Failed. */
-            printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_create_session operation failed\n", __FUNCTION__);
             error = 0x3;
         }
     }
 
-    /* Was there an Error detected at any stage? Error handling should be done outside the scope
-     * of the critical sections. No point in locking the system while we try and recover from the
+    /* Was there an Error detected at any stage? Error handling should be done outside the scope 
+     * of the critical sections. No point in locking the system while we try and recover from the 
      * error. */
     if (error != 0x0)
     {
@@ -1498,7 +1429,7 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
         ti_ppm_delete_hash_table (sess_handle, hash_code);
 
         /* Release the session handle. */
-        ti_ppm_release_handle (ptr_handle, session_free_list, session_occupied_list);
+        ti_ppm_release_handle (ptr_handle, &ppm_mcb.session_free_list, &ppm_mcb.session_occupied_list);
     }
 
     /* Critical Section Stop */
@@ -1513,7 +1444,7 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
         if (error == 0x1)
             ti_ppm_event_handler (TI_PPM_OUT_OF_MEMORY, 0, 0);
         else if (error == 0x3)
-            ti_ppm_event_handler (TI_PPM_CREATE_SESSION_FAILED, sess_handle, 0);
+            ti_ppm_event_handler (TI_PPM_CREATE_SESSION_FAILED, 0, 0);
 
         /* Return an error! */
         return -1;
@@ -1531,8 +1462,8 @@ int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is used to modify the session properties of an existing
- *  session
- *
+ *  session 
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -1550,32 +1481,20 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session database cannot be accessed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Make sure a valid session was passed. */
     if (ptr_session == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lacking input parameter\n", __FUNCTION__);
         return -1;
-    }
 
     /* The number of egress records should be within the correct range. */
     if ((ptr_session->num_egress == 0) || (ptr_session->num_egress > TI_PP_MAX_EGRESS_PROPERTY))
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (num_egress=%d, range:%d-%d)\n", __FUNCTION__, ptr_session->num_egress, 1, TI_PP_MAX_EGRESS_PROPERTY);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -1584,25 +1503,24 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
     if (ptr_internal_session == NULL)
     {
         /* Error: No memory available; generate the OOM event. */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to lack of memory\n", __FUNCTION__);
         ti_ppm_event_handler (TI_PPM_OUT_OF_MEMORY, 0, 0);
         return -1;
     }
 
     /* Initialize the Session structure. */
-    ppm_mcb.os_table.memset ((void *)&ptr_internal_session->session_vpid_mapping, 0,
+    ppm_mcb.os_table.memset ((void *)&ptr_internal_session->session_vpid_mapping, 0, 
                              sizeof(ptr_internal_session->session_vpid_mapping));
     ppm_mcb.os_table.memcpy ((void *)&ptr_internal_session->session, (void *)ptr_session, sizeof(TI_PP_SESSION));
 
     /* Calculate the hash code for the new session being created. */
     ptr_internal_session->hash_code = hash ((unsigned char *)&ptr_session->ingress.l2_packet, LUT_SIZE, 0);
 
-    /* CRITICAL SECTION STARTS:-
+    /* CRITICAL SECTION STARTS:-  
      * This code falls into the critical section because we need to associate the VPID and Sessions together
      * We cannot afford to have the VPID be deleted while this association is being created. */
     ppm_mcb.os_table.critical_section_start(&os_context);
 
-    /* Get the pointer to the original session. This check is being done in the critical section because there
+    /* Get the pointer to the original session. This check is being done in the critical section because there 
      * is a possibility that the session gets deleted while it is being modified. */
     ptr_original_session = ppm_mcb.session_database[session_handle];
     if (ptr_original_session != NULL)
@@ -1621,11 +1539,11 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
             if (error != 0)
                 break;
 
-            /* Remember the Egress PID and VPID Information. This information needs to be passed down to the PPD.
+            /* Remember the Egress PID and VPID Information. This information needs to be passed down to the PPD. 
              * We know for sure the VPID is correct because the association function has not returned an error. */
             ptr_vpid = ppm_mcb.vpid_database[ptr_session->egress[index].vpid_handle];
             ptr_pid  = ppm_mcb.pid_database[ptr_vpid->vpid.parent_pid_handle];
-            egress[index].vpid = &ptr_vpid->vpid;
+            egress[index].vpid = &ptr_vpid->vpid; 
             egress[index].pid  = &ptr_pid->pid;
         }
 
@@ -1648,10 +1566,6 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
                     ingress.vpid = &ptr_vpid->vpid;
                     ingress.pid  = &ptr_pid->pid;
                 }
-                else
-                {
-                    printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ingress ti_ppm_session_vpid_association operation failed\n", __FUNCTION__);
-                }
             }
             else
             {
@@ -1659,10 +1573,6 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
                 ingress.pid  = NULL;
                 ingress.vpid = NULL;
             }
-        }
-        else
-        {
-            printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since egress ti_ppm_session_vpid_association operation failed\n", __FUNCTION__);
         }
 
         /* If no error has been detected; create the session in the PDSP. */
@@ -1674,7 +1584,6 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
             if (ti_ppd_modify_session (ptr_session, &ingress, &egress[0]) < 0)
             {
                 /* PDSP Modify Session Failed. */
-                printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_modify_session operation failed\n", __FUNCTION__);
                 error = 0x3;
             }
             else
@@ -1695,7 +1604,6 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
     else
     {
         /* Session does not exist and so it cannot be modified. */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session_handle=%d does not exist\n", __FUNCTION__, session_handle);
         error = 0x4;
     }
 
@@ -1730,7 +1638,7 @@ int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_han
         return 0;
     }
 
-    /* Error was detected; use the error code to determine if the severity is enough to warrant an
+    /* Error was detected; use the error code to determine if the severity is enough to warrant an 
      * Event being generated. */
     if (error == 0x3)
         ti_ppm_event_handler (TI_PPM_MODIFY_SESSION_FAILED, (unsigned int)session_handle, 0);
@@ -1797,17 +1705,14 @@ int ti_ppm_delete_session (unsigned char session_handle, TI_PP_SESSION_STATS* pt
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
-    /* CRITICAL SECTION STARTS:-
+    /* CRITICAL SECTION STARTS:-  
      *  This code falls into the critical section because the VPID-Session Association
-     *  mapping in the VPID can be altered in the context of other PPM calls as
+     *  mapping in the VPID can be altered in the context of other PPM calls as 
      *  delete_vpid etc. */
     ppm_mcb.os_table.critical_section_start(&os_context);
 
@@ -1815,16 +1720,10 @@ int ti_ppm_delete_session (unsigned char session_handle, TI_PP_SESSION_STATS* pt
     ptr_internal_session = ppm_mcb.session_database[session_handle];
     if (ptr_internal_session != NULL)
     {
-#ifdef TI_PPM_HW_STATS
-        ti_ppm_update_hw_stats (session_handle);
-
-	    ptr_internal_session->prev_bytes = 0;
-	    ptr_internal_session->prev_packets = 0;
-#endif
         /* Delete the session in the PDSP. */
         if (ti_ppd_delete_session (session_handle) == 0)
         {
-            /* Session has been succesfully deleted in the PDSP so now cycle through all the
+            /* Session has been succesfully deleted in the PDSP so now cycle through all the 
              * session-vpid mapping and remove it also. */
             for (index = 0; index < TI_PP_MAX_VPID; index++)
             {
@@ -1846,14 +1745,10 @@ int ti_ppm_delete_session (unsigned char session_handle, TI_PP_SESSION_STATS* pt
             /* Unhook the session from the HASH Table also. */
             if (ti_ppm_delete_hash_table (session_handle, ptr_internal_session->hash_code) < 0)
             {
-                printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppm_delete_hash_table operation has failed\n", __FUNCTION__);
                 error = 0x3;
             }
             else
             {
-                PPM_HANDLE** session_free_list;
-                PPM_HANDLE** session_occupied_list;
-
                 /* Get the session stats from the PDSP if requested to be retreived. The stats are valid in the
                  * PDSP till the session handle is allocated to another session. This is not possible till we
                  * release the handle. */
@@ -1865,20 +1760,8 @@ int ti_ppm_delete_session (unsigned char session_handle, TI_PP_SESSION_STATS* pt
                     ppm_mcb.os_table.memcpy(ptr_stats, &stats, sizeof(TI_PP_SESSION_STATS));
                 }
 
-                /* Initialize the session's free and occupied list according to the PID used */
-                if (ptr_internal_session->isVoice)
-                {
-                    session_free_list = &ppm_mcb.session_voice_free_list;
-                    session_occupied_list = &ppm_mcb.session_voice_occupied_list;
-                }
-                else
-                {
-                    session_free_list = &ppm_mcb.session_nonvoice_free_list;
-                    session_occupied_list = &ppm_mcb.session_nonvoice_occupied_list;
-                }
-
                 /* Release the session handle. */
-                ti_ppm_release_handle (ptr_internal_session->session_handle, session_free_list, session_occupied_list);
+                ti_ppm_release_handle (ptr_internal_session->session_handle, &ppm_mcb.session_free_list, &ppm_mcb.session_occupied_list);
 
                 /* Clean up the memory allocated for the session.  */
                 ppm_mcb.os_table.free(ptr_internal_session);
@@ -1890,14 +1773,12 @@ int ti_ppm_delete_session (unsigned char session_handle, TI_PP_SESSION_STATS* pt
         else
         {
             /* PDSP Failed to delete the session. */
-            printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_delete_session operation has failed\n", __FUNCTION__);
             error = 0x1;
         }
     }
     else
     {
         /* No existing session. */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session_handle=%d does not exist\n", __FUNCTION__, session_handle);
         error = 0x2;
     }
 
@@ -1911,7 +1792,7 @@ int ti_ppm_delete_session (unsigned char session_handle, TI_PP_SESSION_STATS* pt
         ti_ppm_event_handler (TI_PPM_SESSION_DELETED, (unsigned int)session_handle, (unsigned int)&stats);
 
         /* Session has been succesfully deleted. */
-        return 0;
+        return 0;        
     }
 
     /* Delete session failed; since the PDSP was unable to delete the session */
@@ -1945,25 +1826,19 @@ int ti_ppm_flush_sessions (int vpid_handle)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Basic validation: Make sure the function is called with a valid VPID/-1 */
     if ((vpid_handle != -1) && ((vpid_handle < 0) || (vpid_handle > TI_PP_MAX_VPID)))
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (vpid_handle=%d, range:%d-%d)\n", __FUNCTION__, vpid_handle, -1, TI_PP_MAX_VPID-1);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
     /* Lock the session db for the duration of session deletion, so that other
        PPM APIs do not access the ppm_mcb.session_database meanwhile.
-       The actual locks are held only in the ti_ppm_delete_session, this extra
-       variable lock helps us ensure that no other API gets an inconsistent
+       The actual locks are held only in the ti_ppm_delete_session, this extra 
+       variable lock helps us ensure that no other API gets an inconsistent 
        snapshot of the session db meanwhile.
     */
     ppm_mcb.os_table.critical_section_start(&os_context);
@@ -1976,9 +1851,9 @@ int ti_ppm_flush_sessions (int vpid_handle)
         if (ppm_mcb.session_database[index] != NULL)
         {
             /* Copy the Session information only if the following conditions are met:-
-             *  i)  VPID handle is -1 i.e. dont care; flush all active sessions
+             *  i)  VPID handle is -1 i.e. dont care; flush all active sessions 
              *  ii) The VPID handle of the session matches the one specified.*/
-            if ((vpid_handle == -1) || (ti_ppm_session_vpid_match(ppm_mcb.session_database[index], vpid_handle) == 1))
+            if ((vpid_handle == -1) || (ti_ppm_session_vpid_match(ppm_mcb.session_database[index], vpid_handle) == 1)) 
             {
                 /* Delete the Session. */
                 ti_ppm_delete_session(ppm_mcb.session_database[index]->session.session_handle, NULL);
@@ -1991,54 +1866,6 @@ int ti_ppm_flush_sessions (int vpid_handle)
     ppm_mcb.os_table.critical_section_end (&os_context);
 
     /* Return success  */
-    return 0;
-}
-/**************************************************************************
- * FUNCTION NAME : ti_ppm_set_ack_suppression
- **************************************************************************
- * DESCRIPTION   :
- *  The function sets the packet processor to do Ack Suppression or not to
- *  do in case Tdox is Enabled.
- *
- * RETURNS       :
- *  0                   -   Success
- *  <0                  -   Error
- **************************************************************************/
-int ti_ppm_set_ack_suppression(int enDis)
-{
-    PPM_OS_CONTEXT          os_context;
-    int ret;
-
-    ppm_mcb.os_table.critical_section_start(&os_context);
-
-    ret = ti_ppd_set_ack_suppression(enDis);
-
-    /* Critical Section Stop */
-    ppm_mcb.os_table.critical_section_end (&os_context);
-
-    return ret;
-}
-
-/**************************************************************************
- * FUNCTION NAME : ti_ppm_set_mta_mac_address
- **************************************************************************
- * DESCRIPTION   :
- *  The function sets MTA MAC address for the packet processor
- *
- * RETURNS       :
- *  0                   -   Success
- *  <0                  -   Error
- **************************************************************************/
-int ti_ppm_set_mta_mac_address (unsigned char* mtaAddress)
-{
-    if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk("ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
-        return -1;
-    }
-
-    ti_ppd_set_mta_mac_address(mtaAddress);
-
     return 0;
 }
 
@@ -2058,18 +1885,12 @@ int ti_ppm_set_tunnel_mode(int tunnelMode)
     PPM_OS_CONTEXT          os_context;
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session database cannot be accessed\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -2098,18 +1919,12 @@ int ti_ppm_set_cm_mac_address (Uint8* cmAddress)
     PPM_OS_CONTEXT          os_context;
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
     
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-	{
-	    printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since sessiondb_status is INACTIVE\n", __FUNCTION__);
         return -1;
-	}
     
     /*********************** End of Validation ***********************/
     
@@ -2131,7 +1946,7 @@ int ti_ppm_set_cm_mac_address (Uint8* cmAddress)
  *  The function is used to get all the VPID associated with a PID. The
  *  function is overloaded and can be used to retreive a list of all VPID
  *  that are active in the PP Sub-System by passing the pid_handle as -1; if
- *  a valid "pid_handle" is passed the function returns a list of VPID
+ *  a valid "pid_handle" is passed the function returns a list of VPID 
  *  created on that "pid_handle" ONLY
  *
  * RETURNS       :
@@ -2147,31 +1962,22 @@ int ti_ppm_get_vpid (int pid_handle, int num_vpid, TI_PP_VPID* ptr_vpid)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Is there space allocated for the VPID? */
     if (num_vpid == 0)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (num_vpid=0)\n", __FUNCTION__);
         return counter;
-    }
 
     /* Basic validation: Make sure the function is called with a valid pointer */
     if (ptr_vpid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (ptr_vpid=NULL)\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
-    /* CRITICAL SECTION STARTS:-
+    /* CRITICAL SECTION STARTS:-  
      *  This code falls into the critical section because while retreiving the VPID
-     *  information we cannot have have the delete VPID call execute on the global database;
+     *  information we cannot have have the delete VPID call execute on the global database; 
      *  since this can cause inconsistencies. */
     ppm_mcb.os_table.critical_section_start(&os_context);
 
@@ -2182,7 +1988,7 @@ int ti_ppm_get_vpid (int pid_handle, int num_vpid, TI_PP_VPID* ptr_vpid)
         if (ppm_mcb.vpid_database[index] != NULL)
         {
             /* Copy the VPID information only if the following conditions are met
-             *  a) PID handle is -1 i.e. dont care; return a list of all active VPID
+             *  a) PID handle is -1 i.e. dont care; return a list of all active VPID 
              *  b) PID Handle for the VPID matches the "pid_handle" argument passed. */
             if ((pid_handle == -1) || (ppm_mcb.vpid_database[index]->ptr_pid->pid.pid_handle == pid_handle))
             {
@@ -2211,7 +2017,7 @@ int ti_ppm_get_vpid (int pid_handle, int num_vpid, TI_PP_VPID* ptr_vpid)
  **************************************************************************
  * DESCRIPTION   :
  *  The function is used to get all the PID that exist in the PDSP. The
- *  function populates only "num_pid" entries at the location pointed by
+ *  function populates only "num_pid" entries at the location pointed by 
  *  "ptr_pid"
  *
  * RETURNS       :
@@ -2227,31 +2033,22 @@ int ti_ppm_get_pid (int num_pid, TI_PP_PID* ptr_pid)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Is there space allocated for the PID? */
     if (num_pid == 0)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (num_pid=0)\n", __FUNCTION__);
         return counter;
-    }
 
     /* Basic validation: Make sure the function is called with a valid pointer */
     if (ptr_pid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (ptr_pid=NULL)\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
-    /* CRITICAL SECTION STARTS:-
+    /* CRITICAL SECTION STARTS:-  
      *  This code falls into the critical section because while retreiving the PID
-     *  information we cannot have have the delete PID call execute on the global database;
+     *  information we cannot have have the delete PID call execute on the global database; 
      *  since this can cause inconsistencies. */
     ppm_mcb.os_table.critical_section_start(&os_context);
 
@@ -2285,7 +2082,7 @@ int ti_ppm_get_pid (int num_pid, TI_PP_PID* ptr_pid)
  **************************************************************************
  * DESCRIPTION   :
  *  The function matches the "vpid_handle" with the session_vpid_mapping that
- *  exists in "ptr_session".
+ *  exists in "ptr_session". 
  *
  * RETURNS       :
  *  1   -   Session exists on the VPID handle
@@ -2299,7 +2096,7 @@ static int ti_ppm_session_vpid_match (PPM_SESSION* ptr_session, int vpid_handle)
     for (index =0; index < TI_PP_MAX_VPID; index++)
     {
         PPM_SESSION_VPID_INFO* ptr_session_vpid_info;
-
+        
         /* Get the session VPID mapping information */
         ptr_session_vpid_info = ptr_session->session_vpid_mapping[index];
 
@@ -2340,25 +2137,16 @@ int ti_ppm_get_session (int vpid_handle, int num_sessions, unsigned char* sessio
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session database cannot be accessed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Basic validation: Make sure the function is called with a valid pointer */
     if ((num_sessions != 0) && (session_handle == NULL))
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (session_handle=NULL)\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -2366,9 +2154,9 @@ int ti_ppm_get_session (int vpid_handle, int num_sessions, unsigned char* sessio
     if ((vpid_handle == -1) && (session_handle == NULL) && (num_sessions == 0))
         return ppm_mcb.ppm_num_session;
 
-    /* CRITICAL SECTION STARTS:-
+    /* CRITICAL SECTION STARTS:-  
      *  This code falls into the critical section because while retreiving the Session
-     *  information we cannot have have the delete Session call execute on the global database;
+     *  information we cannot have have the delete Session call execute on the global database; 
      *  since this can cause inconsistencies. */
     ppm_mcb.os_table.critical_section_start(&os_context);
 
@@ -2379,9 +2167,9 @@ int ti_ppm_get_session (int vpid_handle, int num_sessions, unsigned char* sessio
         if (ppm_mcb.session_database[index] != NULL)
         {
             /* Copy the Session information only if the following conditions are met:-
-             *  i)  VPID handle is -1 i.e. dont care; return a list of all active session
+             *  i)  VPID handle is -1 i.e. dont care; return a list of all active session 
              *  ii) The VPID handle of the session matches the one specified.*/
-            if ((vpid_handle == -1) || (ti_ppm_session_vpid_match(ppm_mcb.session_database[index], vpid_handle) == 1))
+            if ((vpid_handle == -1) || (ti_ppm_session_vpid_match(ppm_mcb.session_database[index], vpid_handle) == 1)) 
             {
                 /* Copy the Session Handle. */
                 if (session_handle != NULL)
@@ -2408,7 +2196,7 @@ int ti_ppm_get_session (int vpid_handle, int num_sessions, unsigned char* sessio
  * FUNCTION NAME : ti_ppm_get_session_info
  **************************************************************************
  * DESCRIPTION   :
- *  The function is used to get the session information from a session
+ *  The function is used to get the session information from a session 
  *  handle.
  *
  * RETURNS       :
@@ -2423,25 +2211,16 @@ int ti_ppm_get_session_info (int session_handle, TI_PP_SESSION* ptr_session)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session database cannot be accessed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Basic validation: Make sure the function is called with a valid pointer */
     if (ptr_session == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (ptr_session=NULL)\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -2478,26 +2257,23 @@ int ti_ppm_get_vpid_info (int vpid_handle, TI_PP_VPID* ptr_vpid)
 
     /*********************** Parameter Validation ***********************/
 
+    /* Ensure that the PDSP is up and running. */
+    if (ppm_mcb.pdsp_status == INACTIVE)
+        return -1;
+
     /* Basic validation: Make sure the function is called with a valid pointer */
     if (ptr_vpid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (ptr_vpid=NULL)\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
     ppm_mcb.os_table.critical_section_start(&os_context);
 
-    /* Make sure that the vpid exists. */
+    /* Make sure that the session exists. */
     if (ppm_mcb.vpid_database[vpid_handle] != NULL)
     {
         /* Copy the session information. */
         ppm_mcb.os_table.memcpy((void*)ptr_vpid, (void*)&ppm_mcb.vpid_database[vpid_handle]->vpid, sizeof(TI_PP_VPID));
         rc = 0;
-    }
-    else
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since vpid_handle=%d does not exist\n", __FUNCTION__, vpid_handle);
     }
     ppm_mcb.os_table.critical_section_end (&os_context);
 
@@ -2522,12 +2298,13 @@ int ti_ppm_get_pid_info (int pid_handle, TI_PP_PID* ptr_pid)
 
     /*********************** Parameter Validation ***********************/
 
+    /* Ensure that the PDSP is up and running. */
+    if (ppm_mcb.pdsp_status == INACTIVE)
+        return -1;
+
     /* Basic validation: Make sure the function is called with a valid pointer */
     if (ptr_pid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (ptr_pid=NULL)\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
     ppm_mcb.os_table.critical_section_start(&os_context);
@@ -2538,10 +2315,6 @@ int ti_ppm_get_pid_info (int pid_handle, TI_PP_PID* ptr_pid)
         /* Copy the session information. */
         ppm_mcb.os_table.memcpy((void*)ptr_pid, (void*)&ppm_mcb.pid_database[pid_handle]->pid, sizeof(TI_PP_PID));
         rc = 0;
-    }
-    else
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since pid_handle=%d does not exist\n", __FUNCTION__, pid_handle);
     }
 
     ppm_mcb.os_table.critical_section_end (&os_context);
@@ -2555,7 +2328,7 @@ int ti_ppm_get_pid_info (int pid_handle, TI_PP_PID* ptr_pid)
  **************************************************************************
  * DESCRIPTION   :
  *  The function is used to register an event handler.
- *
+ *   
  * RETURNS       :
  *      Handle to the event handler   -   Success
  *      0                             -   Error
@@ -2574,108 +2347,25 @@ unsigned int ti_ppm_register_event_handler (void (*event_handler)(unsigned int e
         return 0;
 
     /* Initialize the allocated block of memory. */
-    ppm_mcb.os_table.memset ((void *)ptr_internal_event_handler, 0,
+    ppm_mcb.os_table.memset ((void *)ptr_internal_event_handler, 0, 
                        sizeof(PPM_EVENT_HANDLER));
 
     /* Copy the contents of the event handler into the internal structure. */
     ptr_internal_event_handler->event_handler = event_handler;
 
     /* Add the event handler to the list of event handlers in the System. */
-    listlib_add ((LIST_NODE **)&ppm_mcb.event_info, (LIST_NODE *)ptr_internal_event_handler);
+    list_add ((LIST_NODE **)&ppm_mcb.event_info, (LIST_NODE *)ptr_internal_event_handler);
 
     /* Return the handle of the event information */
     return (unsigned int)ptr_internal_event_handler;
 }
 
-#ifdef TI_PPM_HW_STATS
-int ti_ppm_update_hw_stats (unsigned char session_handle) 
-{
-   PPM_SESSION* ptr_internal_session;
-   TI_PP_SESSION_STATS  ppd_session_stats;
-   TI_PP_SESSION session;
-   unsigned long long bytes;
-   unsigned long long current_bytes;
-   unsigned long packets;
-   int index;
-
-   if ((ptr_internal_session = ppm_mcb.session_database[session_handle]) == NULL)
-	  return -1;
-   if (ti_ppd_get_session_pkt_stats (session_handle, &ppd_session_stats) < 0)
-  	  return -1;
-   if (ti_ppm_get_session_info (session_handle, &session) < 0)
-	  return -1;
-
-   current_bytes = ppd_session_stats.bytes_forwarded_hi;
-   current_bytes <<= 32;
-   current_bytes += ppd_session_stats.bytes_forwarded_lo;
-
-   if (current_bytes > ptr_internal_session->prev_bytes)
-	  bytes = current_bytes - ptr_internal_session->prev_bytes;
-   else
-	  bytes = 0;
-
-   if (ppd_session_stats.packets_forwarded > ptr_internal_session->prev_packets)
-	  packets = ppd_session_stats.packets_forwarded - ptr_internal_session->prev_packets;
-   else
-	  packets = 0;
-
-   ptr_internal_session->prev_bytes = current_bytes;
-   ptr_internal_session->prev_packets = ppd_session_stats.packets_forwarded;
-
-   for (index = 0; index < TI_PP_MAX_VPID; index++)
-   {
-	   /* Get the session-vpid association. */
-       PPM_VPID*    ptr_vpid;
-	   PPM_SESSION_VPID_INFO* ptr_session_vpid = ptr_internal_session->session_vpid_mapping[index];
-	   if (ptr_session_vpid) {
-		  ptr_vpid = ptr_session_vpid->vpid;
-		  
-		  //only count on ACTIVE egress VPID
-		  if (ptr_vpid->vpid_status == ACTIVE
-				&& ptr_internal_session->session.ingress.vpid_handle != ptr_vpid->vpid.vpid_handle) {
-			 int prio = session.priority < TI_PPM_MAX_PRIOS ? session.priority : TI_PPM_MAX_PRIOS-1;
-			 ptr_vpid->hw_stats[prio].tx_bytes += bytes;
-			 ptr_vpid->hw_stats[prio].tx_pkts  += packets;
-
-			 break;
-		  }
-	   }
-   }
-   return 0;
-}
-
-int ti_ppm_get_hw_stats (unsigned char vpid_handle, 
-	                     struct ti_ppm_hw_stats *hw_stats, 
-						 unsigned int prio)
-{
-   PPM_VPID *ptr_internal_vpid;
-
-   /* Validate the arguments. */
-   if (vpid_handle >= TI_PP_MAX_VPID)
-      return -1;
-
-   /* Make sure that the VPID has been created and exists in the System. */
-   ptr_internal_vpid = ppm_mcb.vpid_database[vpid_handle];
-   if (ptr_internal_vpid == NULL)
-      return -1;
-
-   if (prio >= TI_PPM_MAX_PRIOS) 
-      return -1;
-
-   /* AVM system queues: these can not be seen in hardware */
-
-   hw_stats->tx_pkts = ptr_internal_vpid->hw_stats[prio].tx_pkts;
-   hw_stats->tx_bytes = ptr_internal_vpid->hw_stats[prio].tx_bytes;
-   return 0;
-}
-
-#endif
 /**************************************************************************
  * FUNCTION NAME : ti_ppm_unregister_event_handler
  **************************************************************************
  * DESCRIPTION   :
  *  The function is used to unregister an event handler.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -2713,7 +2403,7 @@ int ti_ppm_unregister_event_handler (unsigned int handle_event_handler)
  * FUNCTION NAME : ti_ppm_event_handler
  **************************************************************************
  * DESCRIPTION   :
- *  The function is the dispatcher code that passes events from PPM
+ *  The function is the dispatcher code that passes events from PPM 
  *  entities to the registered event handler.
  **************************************************************************/
 void ti_ppm_event_handler (unsigned int event_id, unsigned int param1, unsigned int param2)
@@ -2736,11 +2426,11 @@ void ti_ppm_event_handler (unsigned int event_id, unsigned int param1, unsigned 
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_get_session_stats
+ * FUNCTION NAME : ti_ppm_get_session_stats 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to get the statistics of a particular session.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -2754,39 +2444,20 @@ int ti_ppm_get_session_stats (unsigned char session_handle, TI_PP_SESSION_STATS*
 
     /* Ensure that the PDSP is up and running. */
     if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
         return -1;
-    }
-
-    /* In case of PSM, do not fail the opration - just return all 0 */
-    if (ppm_mcb.pdsp_status == PPM_PSM)
-    {
-        ppm_mcb.os_table.memset((void *)ptr_stats, 0, sizeof(TI_PP_SESSION_STATS));
-        return 0;
-    }
 
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session database cannot be accessed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Validate the arguments */
     if (ptr_stats == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (ptr_stats=NULL)\n", __FUNCTION__);
         return -1;
-    }
 
     /* Make sure that the session is alive */
     ptr_internal_session = ppm_mcb.session_database[session_handle];
     if (ptr_internal_session == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session does not exist\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -2800,11 +2471,11 @@ int ti_ppm_get_session_stats (unsigned char session_handle, TI_PP_SESSION_STATS*
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_clear_session_stats
+ * FUNCTION NAME : ti_ppm_clear_session_stats 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to clear the statistics of a particular session.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -2816,26 +2487,17 @@ int ti_ppm_clear_session_stats (unsigned char session_handle)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /* Ensure that the Session database is open to access. */
     if (ppm_mcb.sessiondb_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session database cannot be accessed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Make sure that the session is alive */
     ptr_internal_session = ppm_mcb.session_database[session_handle];
     if (ptr_internal_session == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since session does not exist\n", __FUNCTION__);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
@@ -2848,11 +2510,11 @@ int ti_ppm_clear_session_stats (unsigned char session_handle)
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_get_vpid_stats
+ * FUNCTION NAME : ti_ppm_get_vpid_stats 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to get the statistics of a VPID.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -2865,51 +2527,39 @@ int ti_ppm_get_vpid_stats (unsigned char vpid_handle, TI_PP_VPID_STATS* ptr_stat
 
     /* Ensure that the PDSP is up and running. */
     if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
         return -1;
-    }
 
     /* In PSM mode we do not fail the operation but do not inquire the PP since it is down */
     if (ppm_mcb.pdsp_status == PPM_PSM)
-    {
-        ppm_mcb.os_table.memset((void *)ptr_stats, 0, sizeof(TI_PP_VPID_STATS));
+	{
+		ppm_mcb.os_table.memset(ptr_stats, 0, sizeof(TI_PP_VPID_STATS));
         return 0;
     }
-
+        
     /* Validate the arguments. */
     if (vpid_handle >= TI_PP_MAX_VPID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (vpid_handle=%d, range:%d-%d)\n", __FUNCTION__, vpid_handle, 0, TI_PP_MAX_VPID-1);
         return -1;
-    }
 
     /* Make sure that the VPID has been created and exists in the System. */
     ptr_internal_vpid = ppm_mcb.vpid_database[vpid_handle];
     if (ptr_internal_vpid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since vpid_handle=%d does not exist\n", __FUNCTION__, vpid_handle);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
     /* Get the VPID statistics from the Packet Processor */
     if (ti_ppd_get_vpid_stats (vpid_handle, ptr_stats) < 0)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_get_vpid_stats operation has failed\n", __FUNCTION__);
         return -1;
-    }
 
     return 0;
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_clear_vpid_stats
+ * FUNCTION NAME : ti_ppm_clear_vpid_stats 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to clear the statistics of a particular vpid.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -2923,49 +2573,33 @@ int ti_ppm_clear_vpid_stats (unsigned char vpid_handle)
 
     /* Ensure that the PDSP is up and running. */
     if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
         return -1;
-    }
 
     /* Validate the arguments. */
     if (vpid_handle >= TI_PP_MAX_VPID)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished due to bad input parameter (vpid_handle=%d, range:%d-%d)\n", __FUNCTION__, vpid_handle, 0, TI_PP_MAX_VPID-1);
         return -1;
-    }
 
     /* Make sure that the VPID has been created and exists in the System. */
     ptr_internal_vpid = ppm_mcb.vpid_database[vpid_handle];
     if (ptr_internal_vpid == NULL)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since vpid_handle=%d does not exist\n", __FUNCTION__, vpid_handle);
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
-#ifdef TI_PPM_HW_STATS
-	ppm_mcb.os_table.memset(&ptr_internal_vpid->hw_stats, 0, sizeof(struct ti_ppm_hw_stats)*TI_PPM_MAX_PRIOS);
-#endif
-
     /* Clear the VPID statistics from the Packet Processor */
     if (ti_ppd_get_n_clear_vpid_stats (vpid_handle, &stats) < 0)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_get_n_clear_vpid_stats operation has failed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Successfully cleared the VPID statistics */
     return 0;
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_get_global_stats
+ * FUNCTION NAME : ti_ppm_get_global_stats 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to get the statistics of the packet processor
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -2976,35 +2610,24 @@ int ti_ppm_get_global_stats (TI_PP_GLOBAL_STATS* ptr_stats)
 
     /* Ensure that the PDSP is up and running. */
     if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
         return -1;
-    }
 
-    /* In PSM mode we do not fail the operation but do not inquire the PP since it is down */
-    if (ppm_mcb.pdsp_status == PPM_PSM)
-    {
-        ppm_mcb.os_table.memset((void *)ptr_stats, 0, sizeof(TI_PP_GLOBAL_STATS));
-        return 0;
-    }
+    /*********************** End of Validation ***********************/
 
     /* Get the Global stats from the Packet Processor */
     if (ti_ppd_get_srl_pkt_stats (ptr_stats) < 0)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_get_srl_pkt_stats operation has failed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Successfully retreived the global statistics. */
     return 0;
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_clear_global_stats
+ * FUNCTION NAME : ti_ppm_clear_global_stats 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to clear the statistics of the packet processor
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -3016,32 +2639,26 @@ int ti_ppm_clear_global_stats (void)
     /*********************** Parameter Validation ***********************/
 
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     /*********************** End of Validation ***********************/
 
     /* Clear the Global stats from the Packet Processor */
     if (ti_ppd_get_n_clear_srl_pkt_stats (&stats) < 0)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_get_n_clear_srl_pkt_stats operation has failed\n", __FUNCTION__);
         return -1;
-    }
 
     /* Successfully cleared the global statistics */
     return 0;
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_get_version
+ * FUNCTION NAME : ti_ppm_get_version 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to get the version information from the packet
  *  processor.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
@@ -3049,16 +2666,12 @@ int ti_ppm_clear_global_stats (void)
 int ti_ppm_get_version ( TI_PP_VERSION *version )
 {
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     if(ti_ppd_get_version( version ) != 0)
     {
         /* Error: couldn't retrieve version */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_get_version operation has failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -3066,32 +2679,30 @@ int ti_ppm_get_version ( TI_PP_VERSION *version )
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_health_check
+ * FUNCTION NAME : ti_ppm_health_check 
  **************************************************************************
  * DESCRIPTION   :
  *  The function is called to determine the status of the Packet Processor
  *  PDSP.
- *
+ *   
  * RETURNS       :
  *      0   -   Packet Processor PDSP is running perfectly.
  *      -1  -   Packet Processor PDSP has run into problems
  **************************************************************************/
 int ti_ppm_health_check (void)
 {
-#ifdef SUPPORT_HEALTH_CHECK
+    /*********************** Parameter Validation ***********************/
+
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
+
+    /*********************** End of Validation ***********************/
 
     /* Ask the PPD if the PDSP are operational or not */
+#ifdef SUPPORT_HEALTH_CHECK
     if (ti_ppd_health_check () == 0)
-    {
         return 0;
-    }
-
     /* PDSP is not healthy */
     return -1;
 #else
@@ -3105,7 +2716,7 @@ int ti_ppm_health_check (void)
  **************************************************************************
  * DESCRIPTION   :
  *  This function is called to setup a QoS cluster in PDSP.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      -1  -   Error
@@ -3113,16 +2724,12 @@ int ti_ppm_health_check (void)
 int ti_ppm_qos_cluster_setup (unsigned char clst_indx, TI_PP_QOS_CLST_CFG* clst_cfg)
 {
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     if(ti_ppd_qos_cluster_setup(clst_indx, clst_cfg) != 0)
     {
         /* Error: PDSP was unable to configure the QoS cluster. */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_qos_cluster_setup operation has failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -3135,7 +2742,7 @@ int ti_ppm_qos_cluster_setup (unsigned char clst_indx, TI_PP_QOS_CLST_CFG* clst_
  **************************************************************************
  * DESCRIPTION   :
  *  This function enables specified QoS cluster.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      -1  -   Error
@@ -3143,16 +2750,12 @@ int ti_ppm_qos_cluster_setup (unsigned char clst_indx, TI_PP_QOS_CLST_CFG* clst_
 int ti_ppm_qos_cluster_enable (unsigned char clst_indx)
 {
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     if(ti_ppd_qos_cluster_enable(clst_indx) != 0)
     {
         /* Error: PDSP was unable to enable the QoS cluster. */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_qos_cluster_enable operation has failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -3165,7 +2768,7 @@ int ti_ppm_qos_cluster_enable (unsigned char clst_indx)
  **************************************************************************
  * DESCRIPTION   :
  *  This function disables specified QoS cluster.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      -1  -   Error
@@ -3173,16 +2776,12 @@ int ti_ppm_qos_cluster_enable (unsigned char clst_indx)
 int ti_ppm_qos_cluster_disable (unsigned char clst_indx)
 {
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     if(ti_ppd_qos_cluster_disable(clst_indx) != 0)
     {
         /* Error: PDSP was unable to disable the QoS cluster. */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_qos_cluster_disable operation has failed\n", __FUNCTION__);
         return -1;
     }
 
@@ -3196,7 +2795,7 @@ int ti_ppm_qos_cluster_disable (unsigned char clst_indx)
  * DESCRIPTION   :
  *  This function retrieves the QoS statistics for the queue specified from
  *  the PDSP.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      -1  -   Error
@@ -3205,22 +2804,17 @@ int ti_ppm_get_qos_q_stats (unsigned char qos_qnum, TI_PP_QOS_QUEUE_STATS *stats
 {
     /* Ensure that the PDSP is up and running. */
     if (ppm_mcb.pdsp_status == INACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is INACTIVE\n", __FUNCTION__);
         return -1;
-    }
 
     /* In PSM mode we do not fail the operation but do not inquire the PP since it is down */
     if (ppm_mcb.pdsp_status == PPM_PSM)
-    {
-        ppm_mcb.os_table.memset ((void *)stats, 0, sizeof(TI_PP_QOS_QUEUE_STATS));
         return 0;
-    }
-
+        
     if(ti_ppd_get_qos_q_stats(qos_qnum, stats) != 0)
     {
-        /* Error: PDSP was unable to get the QoS statistics for the specified queue */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_get_qos_q_stats operation has failed\n", __FUNCTION__);
+        /* Error: PDSP was unable to get the QoS statistics for 
+         * the specified queue.
+         */
         return -1;
     }
 
@@ -3234,7 +2828,7 @@ int ti_ppm_get_qos_q_stats (unsigned char qos_qnum, TI_PP_QOS_QUEUE_STATS *stats
  * DESCRIPTION   :
  *  This function retrieves the QoS statistics for the queue specified from
  *  the PDSP. It also resets the statistics block in the PDSP.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      -1  -   Error
@@ -3242,16 +2836,14 @@ int ti_ppm_get_qos_q_stats (unsigned char qos_qnum, TI_PP_QOS_QUEUE_STATS *stats
 int ti_ppm_get_n_clear_qos_q_stats (unsigned char qos_qnum, TI_PP_QOS_QUEUE_STATS *stats)
 {
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
 
     if(ti_ppd_get_n_clear_qos_q_stats(qos_qnum, stats) != 0)
     {
-        /* Error: PDSP was unable to perform the specified operation for this queue */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_ppd_get_n_clear_qos_q_stats operation has failed\n", __FUNCTION__);
+        /* Error: PDSP was unable to perform the specified operation 
+         * for this queue.
+         */
         return -1;
     }
 
@@ -3265,39 +2857,24 @@ int ti_ppm_get_n_clear_qos_q_stats (unsigned char qos_qnum, TI_PP_QOS_QUEUE_STAT
  * DESCRIPTION   :
  *  This function is called to enable Power Saving mode (PSM) of the
  *  PP prefetcher.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      -1  -   Error
  **************************************************************************/
 int ti_ppm_enable_psm (void)
 {
-    PPM_OS_CONTEXT      os_context;
-
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
-
-    /* Critical Section Start. */
-    ppm_mcb.os_table.critical_section_start(&os_context);
-
-    ppm_mcb.pdsp_status = PPM_PSM;
 
     if(ti_pp_enable_psm() != 0)
     {
-        /* Critical Section End. */
-        ppm_mcb.os_table.critical_section_end(&os_context);
-
         /* Error: PSM couldnt be enabled by PDSP */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_pp_enable_psm operation has failed\n", __FUNCTION__);
         return -1;
     }
 
-    /* Critical Section End. */
-    ppm_mcb.os_table.critical_section_end(&os_context);
+    ppm_mcb.pdsp_status = PPM_PSM;
 
     /* PSM enabled successfully */
     return 0;
@@ -3309,135 +2886,58 @@ int ti_ppm_enable_psm (void)
  * DESCRIPTION   :
  *  This function is called to disable the Power Saving mode (PSM) of the
  *  PP prefetcher.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      -1  -   Error
  **************************************************************************/
 int ti_ppm_disable_psm (void)
 {
-    PPM_OS_CONTEXT      os_context;
-
     /* Ensure that the PDSP is up and running. */
-    if (ppm_mcb.pdsp_status != PPM_PSM)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "ACTIVE");
+    if (ppm_mcb.pdsp_status == INACTIVE)
         return -1;
-    }
-
-    /* Critical Section Start. */
-    ppm_mcb.os_table.critical_section_start(&os_context);
-
-    if(ti_pp_disable_psm() != 0)
-    {
-        /* Critical Section End. */
-        ppm_mcb.os_table.critical_section_end(&os_context);
-
-        /* Error: PSM couldnt be disabled by PDSP */
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished since ti_pp_disable_psm operation has failed\n", __FUNCTION__);
-        return -1;
-    }
 
     ppm_mcb.pdsp_status = ACTIVE;
 
-    /* Critical Section End. */
-    ppm_mcb.os_table.critical_section_end(&os_context);
+    if(ti_pp_disable_psm() != 0)
+    {
+        /* Error: PSM couldnt be disabled by PDSP */
+        return -1;
+    }
 
     /* PSM disabled successfully */
     return 0;
 }
 
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_enable_proxy_pdsp
- **************************************************************************
- * DESCRIPTION   :
- *  This function is called to enable the Proxy PDSP
- *
- * RETURNS       :
- *      0   -   Success
- *      -1  -   Error
- **************************************************************************/
-int ti_ppm_enable_proxy_pdsp (void)
-{
-    if(ti_pp_enable_proxy_pdsp() != 0)
-    {
-        /* Error: Proxy PDSP couldnt be enabled*/
-        printk("ERROR: PP Operation %s cannot be accomplished since ti_pp_enable_proxy operation has failed\n", __FUNCTION__);
-        return -1;
-    }
-    /* Proxy PDSP enabled successfully */
-    return 0;
-}
-/**************************************************************************
- * FUNCTION NAME : ti_ppm_disable_psm
- **************************************************************************
- * DESCRIPTION   :
- *  This function is called to disable the Proxy PDSP
- *
- * RETURNS       :
- *      0   -   Success
- *      -1  -   Error
- **************************************************************************/
-int ti_ppm_disable_proxy_pdsp (void)
-{
-    if(ti_pp_disable_proxy_pdsp() != 0)
-    {
-        /* Error: Proxy PDSP couldnt be disabled*/
-        printk("ERROR: PP Operation %s cannot be accomplished since ti_pp_disable_proxy operation has failed\n", __FUNCTION__);
-        return -1;
-    }
-    /* Proxy PDSP disabled successfully */
-    return 0;
-}
-#endif
-/**************************************************************************
- * FUNCTION NAME : ti_pp_get_status
- **************************************************************************
- * DESCRIPTION   :
- *  This function is called to get the status of the PP
- *
- * RETURNS       :
- *      pdsp_status (ACTIVE, INACTIVE, PPM_PSM)
- **************************************************************************/
-PPM_STATUS ti_pp_get_status(void)
-{
-    return ppm_mcb.pdsp_status;
-}
-
-/**************************************************************************
  * FUNCTION NAME : ti_ppm_init_handles
  **************************************************************************
  * DESCRIPTION   :
- *  The function initializes the handle lists. The PPM is responsible for
+ *  The function initializes the handle lists. The PPM is responsible for 
  *  the handle generation for PID, VPID and Sessions.
- *  param[in/out] ptr_list - pointer to the free list to initialize
- *  param[in] first_element - first element index. Usually 0, but for sessions we have 2 lists - voice(0-7) & non-voice (8-256/2048)
- *  param[in] num_elements - number of elements to put in the list
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
  **************************************************************************/
-static int ti_ppm_init_handles (LIST_NODE** ptr_list, int first_element, int num_elements)
+static int ti_ppm_init_handles (LIST_NODE** ptr_list, int num_elements)
 {
     int           index;
     PPM_HANDLE*   ptr_handle;
 
     /* Create and Initialize the list with "num_elements" */
     for (index = 0; index < num_elements; index++)
-    {
+    {           
         /* Allocate memory for the handle. */
         ptr_handle = (PPM_HANDLE*)ppm_mcb.os_table.malloc(sizeof(PPM_HANDLE));
         if (ptr_handle == NULL)
-        {
             return -1;
-        }
 
         /* Initialize the handle */
-        ptr_handle->handle = (unsigned char)(index + first_element);
+        ptr_handle->handle = (unsigned char) index;
 
         /* Add the handle to the free list. */
-        listlib_add (ptr_list, (LIST_NODE*)ptr_handle);
+        list_add (ptr_list, (LIST_NODE*)ptr_handle);
     }
 
     /* Successfully initialized the handles. */
@@ -3448,7 +2948,7 @@ static int ti_ppm_init_handles (LIST_NODE** ptr_list, int first_element, int num
  * FUNCTION NAME : ti_ppm_deinit_handles
  **************************************************************************
  * DESCRIPTION   :
- *  The function de-initializes the handle lists.
+ *  The function de-initializes the handle lists. 
  **************************************************************************/
 static void ti_ppm_deinit_handles (LIST_NODE** ptr_list)
 {
@@ -3465,7 +2965,7 @@ static void ti_ppm_deinit_handles (LIST_NODE** ptr_list)
         ptr_handle = (PPM_HANDLE *)list_remove (ptr_list);
     }
 
-    /* Work is completed. */
+    /* Work is completed. */ 
     return;
 }
 
@@ -3477,7 +2977,7 @@ static void ti_ppm_deinit_handles (LIST_NODE** ptr_list)
  *  The function handles the PP Firmware events.
  *  It introduces the corresponding PPM events accordingly.
  *  Currently only session timeout is handled.
- *
+ *   
  * RETURNS       :None
  **************************************************************************/
 void ti_ppm_pp_event_handler (unsigned short event_id, unsigned int param1, unsigned int param2)
@@ -3489,12 +2989,6 @@ void ti_ppm_pp_event_handler (unsigned short event_id, unsigned int param1, unsi
             ti_ppm_event_handler( TI_PP_SESSION_EXPIRATION,param1,param2 );
             break;
         }
-
-       case TI_PPD_INTERNAL_EVENT_TDOX_EVALUATION:
-       {
-           ti_ppm_event_handler(TI_PPD_TDOX_EVALUATION, param1, param2);
-           break;
-       }
         default:
             break;
     }
@@ -3509,22 +3003,20 @@ void ti_ppm_pp_event_handler (unsigned short event_id, unsigned int param1, unsi
  * DESCRIPTION   :
  *  The function is the initialization function that needs to be called to
  *  start and initialize the PDSP, PPM and SRD interfaces.
- *
+ *   
  * RETURNS       :
  *      0   -   Success
  *      <0  -   Error
  **************************************************************************/
-int ti_ppm_initialize (TI_PPM_OS_FUNC_TABLE* ptr_os_table)
+int ti_ppm_initialize (TI_PPM_OS_FUNC_TABLE* ptr_os_table, unsigned int num_of_fw, 
+                       TI_PP_FIRMWARE *firmware, TI_PPD_CONFIG *cfg)
 {
-    /* Basic Validations: Ensure that the OS abstraction function table is correctly initialized.
+    /* Basic Validations: Ensure that the OS abstraction function table is correctly initialized. 
      * All the functions are correctly initialized. */
-    if((ptr_os_table->memcpy == NULL) || (ptr_os_table->memset == NULL) || (ptr_os_table->memcmp == NULL) ||
-       (ptr_os_table->malloc == NULL) || (ptr_os_table->free   == NULL) ||
+    if((ptr_os_table->memcpy == NULL) || (ptr_os_table->memset == NULL) || (ptr_os_table->memcmp == NULL) || 
+       (ptr_os_table->malloc == NULL) || (ptr_os_table->free   == NULL) || 
        (ptr_os_table->critical_section_start == NULL) || (ptr_os_table->critical_section_end == NULL))
-    {
-        printk(KERN_ERR "FATAL ERROR: PP Operation %s cannot be accomplished since ptr_os_table operations are not set correctly\n", __FUNCTION__);
-        return -1;
-    }
+       return -1;
 
     /* Initialize the PPM Master Control Block. */
     ptr_os_table->memset ((void *)&ppm_mcb, 0, sizeof(TI_PPM_MCB));
@@ -3532,61 +3024,39 @@ int ti_ppm_initialize (TI_PPM_OS_FUNC_TABLE* ptr_os_table)
     /* Copy the OS Table into the PPM Master control block. */
     ptr_os_table->memcpy ((void *)&ppm_mcb.os_table, (void *)ptr_os_table, sizeof(TI_PPM_OS_FUNC_TABLE));
 
-    /* Initialize the Packet Processor PDSP and PPD. */
-    if (ti_ppd_sram_test() < 0)
-    {
-        printk(KERN_ERR "FATAL ERROR: PP Operation %s cannot be accomplished since ti_ppd_sram_test operation has failed\n", __FUNCTION__);
+    /* Initialize the Packet Processor PDSP and PPD. */ 
+    if (ti_ppd_init (num_of_fw, firmware, cfg) < 0)
         return -1;
-    }
 
     if (0 != ti_ppd_register_event_handler (ti_ppm_pp_event_handler))
     {
-        printk(KERN_ERR "FATAL ERROR: PP Operation %s cannot be accomplished since ti_ppd_register_event_handler operation has failed\n", __FUNCTION__);
         return -1;
     }
 
     /* Initialize the PID Handles */
-    if (ti_ppm_init_handles ((LIST_NODE**)&ppm_mcb.pid_free_list, 0, TI_PP_MAX_PID) < 0)
+    if (ti_ppm_init_handles ((LIST_NODE**)&ppm_mcb.pid_free_list, TI_PP_MAX_PID) < 0)
     {
         /* Memory Allocation Failed: Cleanup the allocated PID handles if any */
         ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.pid_free_list);
-        printk(KERN_ERR "FATAL ERROR: PP Operation %s cannot be accomplished since ti_ppm_init_handles for PIDs operation has failed\n", __FUNCTION__);
         return -1;
     }
 
     /* Initialize the VPID Handles. */
-    if (ti_ppm_init_handles ((LIST_NODE**)&ppm_mcb.vpid_free_list, 0, TI_PP_MAX_VPID) < 0)
+    if (ti_ppm_init_handles ((LIST_NODE**)&ppm_mcb.vpid_free_list, TI_PP_MAX_VPID) < 0)
     {
         /* Memory Allocation Failed: Cleanup the PID handles and any VPID handles */
         ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.pid_free_list);
         ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.vpid_free_list);
-        printk(KERN_ERR "FATAL ERROR: PP Operation %s cannot be accomplished since ti_ppm_init_handles for VPIDs operation has failed\n", __FUNCTION__);
         return -1;
     }
 
-    /* Initialize the Voice Session Handles. */
-    if (TI_PP_MAX_ACCLERABLE_VOICE_SESSIONS)
-    {
-        if (ti_ppm_init_handles ((LIST_NODE**)&ppm_mcb.session_voice_free_list, 0, TI_PP_MAX_ACCLERABLE_VOICE_SESSIONS) < 0)
-        {
-            /* Memory Allocation Failed: Cleanup the PID/VPID handles and any Session handles */
-            ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.pid_free_list);
-            ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.vpid_free_list);
-            ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.session_voice_free_list);
-            printk(KERN_ERR "FATAL ERROR: PP Operation %s cannot be accomplished since ti_ppm_init_handles for sessions operation has failed\n", __FUNCTION__);
-            return -1;
-        }
-    }
-
-    /* Initialize the Non Voice Session Handles. */
-    if (ti_ppm_init_handles ((LIST_NODE**)&ppm_mcb.session_nonvoice_free_list, TI_PP_MAX_ACCLERABLE_VOICE_SESSIONS, TI_PP_MAX_ACCLERABLE_NONVOICE_SESSIONS) < 0)
+    /* Initialize the Session Handles. */
+    if (ti_ppm_init_handles ((LIST_NODE**)&ppm_mcb.session_free_list, TI_PP_MAX_ACCLERABLE_SESSIONS) < 0)
     {
         /* Memory Allocation Failed: Cleanup the PID/VPID handles and any Session handles */
         ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.pid_free_list);
         ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.vpid_free_list);
-        ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.session_voice_free_list);
-        ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.session_nonvoice_free_list);
-        printk(KERN_ERR "FATAL ERROR: PP Operation %s cannot be accomplished since ti_ppm_init_handles for sessions operation has failed\n", __FUNCTION__);
+        ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.session_free_list);
         return -1;
     }
 
@@ -3601,165 +3071,63 @@ int ti_ppm_initialize (TI_PPM_OS_FUNC_TABLE* ptr_os_table)
     return 0;
 }
 
-int ti_ppm_dispaly_session_info(int session_id)
-{
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
-
-    if (ppm_mcb.session_database[session_id] == NULL)
-    {
-        printk("Session %d inactive\n", session_id);
-        return -1;
-    }
-
-    ti_ppd_dispaly_session_info(session_id);
-    return 0;
-}
-
-int ti_ppm_dispaly_qos_queue_info(int queue_id)
-{
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
-
-    ti_ppd_dispaly_qos_queue_info(queue_id);
-    return 0;
-}
-
-int ti_ppm_dispaly_qos_cluster_info(int cluster_id)
-{
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk(KERN_ERR "ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
-
-    ti_ppd_dispaly_qos_cluster_info(cluster_id);
-    return 0;
-}
-
-int ti_ppm_set_qos_cluster_max_global_credit(int byteCredit, int cluster_id,int max_global_credit)
-{
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk("ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
-
-    ti_ppd_set_qos_cluster_max_global_credit(byteCredit, cluster_id, max_global_credit);
-
-    return 0;
-}
-
-int ti_ppm_set_qos_queue_iteration_credit(int byteCredit, int queue_id,int it_credit)
-{
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk("ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
-
-    ti_ppd_set_qos_queue_iteration_credit(byteCredit, queue_id, it_credit);
-
-    return 0;
-}
-
-int ti_ppm_set_qos_queue_max_credit(int byteCredit, int queue_id,int max_credit)
-{
-    if (ppm_mcb.pdsp_status != ACTIVE)
-    {
-        printk("ERROR: PP Operation %s cannot be accomplished while PP status is %s\n", __FUNCTION__, ppm_mcb.pdsp_status == INACTIVE ? "INACTIVE" : "PPM_PSM");
-        return -1;
-    }
-
-    ti_ppd_set_qos_queue_max_credit(byteCredit, queue_id, max_credit);
-
-    printk(" ti_ppm setting queue %d with max %d\n",queue_id,max_credit);
-    return 0;
-}
-
-
-
-
 /**************************************************************************
- * FUNCTION NAME : ti_ppm_delete_drop_sessions
+ * FUNCTION NAME : ti_ppm_deinitialize
  **************************************************************************
  * DESCRIPTION   :
- *  The function is used to delete drop sessions created by docsis and netfilter
- * params -
- * netfilter_null_vpid_handle - the netfilter vpid handle
- * docsis_null_vpid_handle - the docsis vpid handle
- * src_ip - the source ip of the ingress session
- * dst_ip - the destination ip of the ingress session
- * src_port - the source port of the ingress session
- * dst_port - the destination port of the ingress session
- * NOTES         :
- *  This function is called from within the Critical Section.
+ *  The function is the close & shutdown the PPM, PPD and the PDSP.
+ *   
+ * RETURNS       :
+ *      0   -   Success
+ *      <0  -   Error
  **************************************************************************/
-void ti_ppm_delete_drop_sessions(int *netfilter_null_vpid_handle,int *docsis_null_vpid_handle,unsigned int src_ip,unsigned int dst_ip,
-                            unsigned short src_port, unsigned short dst_port)
+int ti_ppm_deinitialize (void)
 {
-    /* Validate the VPID range before proceeding. */
-    
-    PPM_OS_CONTEXT   os_context;
-    
-    /* Critical Section Start. */
-    ppm_mcb.os_table.critical_section_start(&os_context);
+    int                 index;
+    PPM_PID*            ptr_internal_pid;
+    PPM_EVENT_HANDLER*  ptr_internal_event_handler;
 
-    /* Get the pointer to the VPID. */
-    if (!((*netfilter_null_vpid_handle < 0) || (*netfilter_null_vpid_handle >= TI_PP_MAX_VPID)))
-        {
-        ti_ppm_find_and_delete_drop_sessions(netfilter_null_vpid_handle,src_ip,dst_ip,src_port,dst_port);
-        }
-    /* check for docsis drop sessions*/
-    if (!((*docsis_null_vpid_handle < 0) || (*docsis_null_vpid_handle >= TI_PP_MAX_VPID)))
-        {
-        ti_ppm_find_and_delete_drop_sessions(docsis_null_vpid_handle,src_ip,dst_ip,src_port,dst_port);
-        }
-     ppm_mcb.os_table.critical_section_end(&os_context);
-}
-    
+    /* Cycle through all the PID and delete them. Deleting a PID internally implies 
+     * that the VPID and all sessions for the VPID are also deleted. */
+    for (index = 0; index < TI_PP_MAX_PID; index++)
+    {
+        /* Get the PID Information. */
+        ptr_internal_pid = ppm_mcb.pid_database[index];
 
+        /* Is this a valid PID and if so delete it... */
+        if (ptr_internal_pid != NULL)
+            ti_ppm_delete_pid (ptr_internal_pid->pid.pid_handle);
+    }
 
-static void ti_ppm_find_and_delete_drop_sessions(int *null_vpid_handle, unsigned int src_ip, unsigned int dst_ip,
-                            unsigned short src_port, unsigned short dst_port)
-{
-    PPM_VPID*               ptr_vpid;
-    ptr_vpid = ppm_mcb.vpid_database[*null_vpid_handle];
-    unsigned int session_src_ip,session_dst_ip;
-    unsigned short session_src_port,session_dst_port;
-    PPM_SESSION_VPID_INFO *temp;
-    int session_handle;
-    if (ptr_vpid != NULL)
-        {
-        temp =(PPM_SESSION_VPID_INFO *)list_get_head((LIST_NODE**)&ptr_vpid->vpid_session_mapping);
-        while (temp!=NULL)
-            {
-            if (temp->session->session.ingress.l3l4_packet.packet_type == TI_PP_IPV4_TYPE) 
-            { 
-            session_src_ip = temp->session->session.ingress.l3l4_packet.u.ipv4_desc.src_ip;
-            session_dst_ip = temp->session->session.ingress.l3l4_packet.u.ipv4_desc.dst_ip;
-            session_src_port = temp->session->session.ingress.l3l4_packet.u.ipv4_desc.src_port;
-            session_dst_port = temp->session->session.ingress.l3l4_packet.u.ipv4_desc.dst_port;
-			
-                session_handle = temp->session->session_handle->handle;
-                temp = (PPM_SESSION_VPID_INFO *)list_get_next((LIST_NODE *)temp);
+    /* Cycle through all the event handler and clear them */    
+    ptr_internal_event_handler = (PPM_EVENT_HANDLER*)list_get_head ((LIST_NODE**)&ppm_mcb.event_info);
+    while (ptr_internal_event_handler != NULL)
+    {
+        /* Unregister the event handler. */
+        ti_ppm_unregister_event_handler ((unsigned int)ptr_internal_event_handler);
 
-            if (session_src_ip == src_ip && session_dst_ip == dst_ip && session_src_port == src_port && session_dst_port == dst_port)
-                {
-                ti_ppm_delete_session(session_handle, NULL);
-                }
-            }
-            else 
-            {
-            temp = (PPM_SESSION_VPID_INFO*)list_get_next((LIST_NODE*)temp);
-            }
-        }
-}
+        /* Get the next event handler. */
+        ptr_internal_event_handler = (PPM_EVENT_HANDLER*)list_get_head((LIST_NODE**)&ppm_mcb.event_info);
+    }
+
+    /* Lets make sure none of the PPM calls get executed from this point onwards... */
+    ppm_mcb.pdsp_status = INACTIVE;
+
+    /* Concatenate the Free and Occupied Lists for handles. */
+    list_cat ((LIST_NODE**)&ppm_mcb.session_free_list, (LIST_NODE**)&ppm_mcb.session_occupied_list);
+    list_cat ((LIST_NODE**)&ppm_mcb.vpid_free_list, (LIST_NODE**)&ppm_mcb.vpid_occupied_list);
+    list_cat ((LIST_NODE**)&ppm_mcb.pid_free_list, (LIST_NODE**)&ppm_mcb.pid_occupied_list);
+
+    /* Once the lists are concatenated free all the elements in the list. */
+    ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.session_free_list);
+    ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.vpid_free_list);
+    ti_ppm_deinit_handles ((LIST_NODE**)&ppm_mcb.pid_free_list);
+
+    /* Close the PPD and PDSP */
+    if (ti_ppd_exit() < 0)
+        return -1;
+
+    /* Deinitialization was successful. */
+    return 0;
 }
 

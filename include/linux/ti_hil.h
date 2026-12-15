@@ -24,12 +24,9 @@
 #ifndef __TI_HIL_H__
 #define __TI_HIL_H__
 
-#define TI_HIL_PACKET_FLAG_PP_SESSION_INGRESS_RECORDED          0x00000001
-#define TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS                    0x00000002
-#define TI_HIL_PACKET_FLAG_PP_SCB_VALID                         0x00000004
-#define TI_HIL_PACKET_FLAG_PP_SCB_CONNTRACK_ATTACHED            0x00000008
-#define TI_HIL_PACKET_FLAG_PP_SESSION_ROUTED                    0x00000010
-
+#ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
+#include <linux/skbuff.h>
+#endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
 
 /**************************************************************************
  ****************************** Module Identifers *************************
@@ -123,17 +120,6 @@
 /* Event generated when a Netfilter table is being updated. */
 #define TI_CT_NETFILTER_TABLE_UPDATE (TI_CT_EVENT + 0x3)
 
-/* Event generated once Netfilter decides to drop the packet */
-#define TI_CT_NETFILTER_DISCARD_PKT  (TI_CT_EVENT + 0x4)
-
-/* Event generated once Netfilter decides to cancel drop acceleration */
-#define TI_CT_NETFILTER_CANCEL_DISCARD_ACCELERATION     (TI_CT_EVENT + 0x5)
-
-struct ct_entry_created_t {
-    struct sk_buff* skb;
-    struct nf_conn *ct;
-};
-
 /**************************************************************************
  ********************* PP Multicast Routing Event Identifiers *************
  **************************************************************************/
@@ -146,8 +132,6 @@ struct ct_entry_created_t {
 
 /* Event generated when a multicast routing entry is deleted. */
 #define TI_MFC_ENTRY_DELETED          (TI_MFC_EVENT + 0x2)
-
-#define TI_MC_SESSION_DELETED         (TI_MFC_EVENT + 0x3)
 
 /**************************************************************************
  **************************** PP PPP Event Identifiers *****************
@@ -197,26 +181,6 @@ struct ct_entry_created_t {
 /* Event generated when MCAST filter is deleted */
 #define TI_DOCSIS_MCAST_DEL                 (TI_DOCSIS_EVENT + 0x9)
 
-/* Event generated when need to delete sessions from PP */
-#define TI_DOCSIS_SESSIONS_DEL              (TI_DOCSIS_EVENT + 0xA)
-
-/* Event generated when need to delete voice sessions from PP */
-#define TI_DOCSIS_VOICE_SESSIONS_DEL        (TI_DOCSIS_EVENT + 0xB)
-
-
-
-/**************************************************************************
- ************************* PP General Event Identifiers *******************
- **************************************************************************/
-
-/* Base for all general PP Event identifiers. */
-#define TI_PP_GENERAL_EVENT         0x70
-/* Event generated when create vpid */
-#define TI_PP_ADD_VPID          (TI_PP_GENERAL_EVENT + 0x1)
-
-/* Event generated when remove vpid */
-#define TI_PP_REMOVE_VPID       (TI_PP_GENERAL_EVENT + 0x2)
-
 /* DOCSIS Packet processor start/delete session notification defines */
 #define TI_DOCSIS_PP_SESSION_TYPE_FORWARDING                    0x1
 #define TI_DOCSIS_PP_SESSION_TYPE_DISCARDING                    0x2
@@ -226,31 +190,6 @@ typedef enum
     TUNNEL_TYPE_L2TPv3 = 0,
     TUNNEL_TYPE_GRE_MPLS = 1
 } TUNNEL_TYPE_E;
-
-/**************************************************************************
- ************************* PP IP Event Identifiers ************************
- **************************************************************************/
-
-/* Base for all IP PP Event identifiers. */
-#define TI_IP_EVENT                 0x80
-
-/* Event generated for general packet drop */
-#define TI_IP_DISCARD_PKT_IPV4   (TI_IP_EVENT + 0x1)
-#define TI_IP_DISCARD_PKT_IPV6   (TI_IP_EVENT + 0x2)
-/* Event generated for martian source/destination packet drop */
-#define IP_DISCARD_MARTIAN_PKT_IPV4       (TI_IP_EVENT + 0x3)
-#define IP_DISCARD_MARTIAN_PKT_IPV6       (TI_IP_EVENT + 0x4)
-
-/***************************************************************************
- ************************* PP DDH Event Identifiers ************************
- **************************************************************************/
-
-/* Base for all GW PP Event identifiers. */
-#define TI_DDH_EVENT                 0x90
-
-/* Event generated when GW changes routed mode */
-#define TI_DDH_CHANGE_L2CLASSIFICATION_DEFAULT_MODE    (TI_DDH_EVENT + 0x1)
-
 
 /**************************************************************************
  **************************** HIL Profile Structures **********************
@@ -276,22 +215,16 @@ typedef struct TI_HIL_PROFILE
 }TI_HIL_PROFILE;
 
 /**************************************************************************
- ********************* PP Multicast Routing Event param *************
- **************************************************************************/
-struct pp_mr_param {
-	struct vif_device *vif_table;
-    struct mfc_cache *cache;
-};
-
-/**************************************************************************
  **************************** HIL Core Exported API ***********************
  **************************************************************************/
-#if defined(__KERNEL__)
+
 /* Initialization and Cleanup API */
 extern int ti_hil_initialize (void);
+extern int ti_hil_deinitialize (void);
 
 /* Profile Management API */
 extern int ti_hil_register_profile (TI_HIL_PROFILE* ptr_profile);
+extern int ti_hil_unregister_profile (void);
 
 /* This is the API which is used for the event generation to the PP chain.
  * This should only be used in the networking subsystem to generate events 
@@ -299,43 +232,9 @@ extern int ti_hil_register_profile (TI_HIL_PROFILE* ptr_profile);
  * This is needed only if the packet processor has been built into the system. */
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 extern int ti_hil_pp_event(unsigned long val, void *v);
-#ifdef CONFIG_ARM_AVALANCHE_PPD
 extern int ti_hil_null_hook(struct sk_buff* skb, int null_vpid);
 #else
-
-// BEGIN AVM Extension (VPID without struct net_device
-struct sk_buff;
-struct ti_pa_dev_info;
-extern int hil_null_hook(struct sk_buff* skb, int null_vpid);
-extern int hil_ingress_hook_devinfo(struct sk_buff* skb, struct ti_pa_dev_info* pa);
-extern int hil_egress_hook_devinfo(struct sk_buff* skb, struct ti_pa_dev_info* pa);
-
-#ifdef CONFIG_AVM_PP_PRIO_SUPPORT
-/* avalanche_pp_api.h included later ... */
-struct avalanche_queue_stats;
-
-extern int avalanche_get_queue_stats(unsigned char vpid_handle, 
-	                                 struct avalanche_queue_stats *stats, 
-						             unsigned int queue);
-int avalanche_create_drop_session(struct sk_buff* skb,
-                                  int null_vpid,
-                                  void (*statsfunc)(void *arg,
-								                    unsigned long packets,
-													unsigned long long bytes),
-								  void *arg);
-void avalanche_pp_clr_statsfunc(void (*statsfunc)(void *arg,
-                                                  unsigned long packets,
-										          unsigned long long bytes),
-                                void *arg);
-#endif
-#endif
-// END AVM Extension
-struct net_device; // w--
-extern void ti_hil_clone_netdev_pp_info(struct net_device *newDev, struct net_device *origDev);
-void ti_hil_delete_drop_session(unsigned int src_ip,unsigned int dst_ip,unsigned short src_port, unsigned short dst_port);
-#else
 #define ti_hil_pp_event(val, v)
-#define ti_hil_clone_netdev_pp_info(newDev, origDev)
 #endif /* CONFIG_TI_PACKET_PROCESSOR */
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
@@ -345,8 +244,7 @@ typedef int (*TI_HIL_START_SESSION)(unsigned int sessionHandle,
                                     struct sk_buff* skb);
 /* DOCSIS Packet processor delete session notification Callback */
 typedef int (*TI_HIL_DELETE_SESSION)(unsigned int sessionHandle, 
-                                     unsigned int sessionPacketsFw,
-									 unsigned long long sessionOcttestsFw);
+                                     unsigned int sessionPacketsFw);
 
 extern int ti_hil_register_start_session_notification(TI_HIL_START_SESSION ti_hil_start_session_notification);
 extern int ti_hil_unregister_start_session_notification(void);
@@ -354,22 +252,10 @@ extern int ti_hil_register_delete_session_notification(TI_HIL_DELETE_SESSION ti_
 extern int ti_hil_unregister_delete_session_notification(void);
 #endif /* CONFIG_TI_PACKET_PROCESSOR_STATS */
 
-#ifdef CONFIG_MACH_PUMA5
 /* Power Saving Mode (PSM) API */
 extern int ti_hil_enable_psm (void);
 extern int ti_hil_disable_psm (void);
-#endif /* CONFIG_MACH_PUMA5 */
-#ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
-extern int ti_hil_set_tunnel_mode(unsigned char tunnelMode);
-extern int ti_hil_set_cm_mac_address(unsigned char *cmAddress);
-extern int ti_hil_create_tunnel(char *tunnelHeader, unsigned char tunnelHeaderLen, unsigned char l2L3HeaderLen,
-                         TUNNEL_TYPE_E tunnelType, unsigned char udpMode);
-extern int ti_hil_delete_tunnel(void);
-#endif /*CONFIG_INTEL_PP_TUNNEL_SUPPORT*/
-#ifdef CONFIG_MACH_PUMA6
-extern int HIL_get_qos_discard_ooo_state(void);
-#endif /*CONFIG_MACH_PUMA6*/
-#endif /*KERNEL*/
+
 #endif /* __TI_HIL_H__ */
 
 

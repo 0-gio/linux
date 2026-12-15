@@ -60,8 +60,7 @@ typedef struct _phy_device PHY_DEVICE;
 #include "cpswhalcommon_stddef.h"       /* Required for MII module defns */
 #include "cpswhalcommon_miimdio.h"
 #if defined CPGMAC_USE_ACC_LIST || !defined CPMAC_POLL_MODE
-
-#include <arch-avalanche/generic/avalanche_intd.h>
+#include <mach/generic/avalanche_intd.h>
 #endif
 
 /**
@@ -72,23 +71,25 @@ typedef struct _phy_device PHY_DEVICE;
  *  flood the console/sink point of the debug traces and also affect the
  *  functionality of the overall system
  */
-#define CPMAC_DEBUG_FUNCTION_ENTRY          (0x1 << 1)
-#define CPMAC_DEBUG_FUNCTION_EXIT           (0x1 << 2)
-#define CPMAC_DEBUG_BUSY_FUNCTION_ENTRY     (0x1 << 3)
-#define CPMAC_DEBUG_BUSY_FUNCTION_EXIT      (0x1 << 4)
-#define CPMAC_DEBUG_TX                      (0x1 << 5)
-#define CPMAC_DEBUG_RX                      (0x1 << 6)
-#define CPMAC_DEBUG_PORT_UPDATE             (0x1 << 7)
-#define CPMAC_DEBUG_MII                     (0x1 << 8)
-#define CPMAC_DEBUG_TEARDOWN                (0x1 << 9)
-#define CPMAC_DEBUG_GENERAL                 (0x1 << 10)
+#define CPMAC_DEBUG_FUNCTION_ENTRY          (0x1 << 1)		// 0x001
+#define CPMAC_DEBUG_FUNCTION_EXIT           (0x1 << 2)		// 0x002
+#define CPMAC_DEBUG_BUSY_FUNCTION_ENTRY     (0x1 << 3)		// 0x004
+#define CPMAC_DEBUG_BUSY_FUNCTION_EXIT      (0x1 << 4)		// 0x008
+#define CPMAC_DEBUG_TX                      (0x1 << 5)		// 0x010
+#define CPMAC_DEBUG_RX                      (0x1 << 6)		// 0x020
+#define CPMAC_DEBUG_PORT_UPDATE             (0x1 << 7)		// 0x040
+#define CPMAC_DEBUG_MII                     (0x1 << 8)		// 0x080
+#define CPMAC_DEBUG_TEARDOWN                (0x1 << 9)		// 0x100
+#define CPMAC_DEBUG_GENERAL                 (0x1 << 10)		// 0x200
+#define CPMAC_DEBUG_PP		                (0x1 << 11)		// 0x400
 
 #ifdef CPMAC_DDC_DEBUG
+extern Uint32 CpmacDDCDebug;
 #define CPMAC_DDC_LOGERR(format, args...)         hDDC->ddaIf->ddaErrLog(format, ##args);
 #define CPMAC_DDC_LOGMSG(flag, format, args... )  { if (flag & CpmacDDCDebug) hDDC->ddaIf->ddaPrintf(format, ## args); }
 #else
-#define CPMAC_DDC_LOGERR(format, args...)
-#define CPMAC_DDC_LOGMSG(flag, format, args... )
+#define CPMAC_DDC_LOGERR(format, args...) {}
+#define CPMAC_DDC_LOGMSG(flag, format, args... ) {}
 #endif
 
 #ifdef CPMAC_INCLUDE_ASSERT
@@ -151,6 +152,9 @@ typedef struct {
     Uint32 allocSize;                 /**< Tx BD pool allocated memory size */
     Char *bdMem;                      /**< Tx BD Memory pointer */
     CpmacHostDesc* bdPoolHead;        /**< Free BD Pool Head */
+    CpmacHostDesc *bdListArray;       /**< Identical to bdMem with correct type */
+    unsigned int bdListSize;
+    volatile unsigned int bdListHead, bdListTail;
    
     Ptr palCppi4Hnd;                  /**< Holds CPPI4 handle needed for push
                                         pop APIs */ 
@@ -400,5 +404,8 @@ static inline int doRxEOI (CpmacRxCppiCh* rxCppi)
 
 
 /*@} */
+
+/* BD management */
+void Alloc_BD_List_Add(CpmacDDCObj *hDDC, CpmacHostDesc *BD);
 
 #endif /* __DDC_CPGMAC_F_DRV_H__ */

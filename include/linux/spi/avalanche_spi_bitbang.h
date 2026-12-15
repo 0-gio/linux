@@ -45,13 +45,13 @@
  *	and custom setup()/cleanup() methods.
  */
 struct spi_bitbang {
-	struct task_struct	*task;
+	struct workqueue_struct	*workqueue;
+	struct work_struct	work;
 	spinlock_t		lock;
 	struct list_head	queue;
 	u8			busy;
 	u8			shutdown;
 	u8			use_dma;
-        u8			flags;		/* extra spi->mode support */
 	struct spi_master	*master;
 	/* setup_transfer() changes clock and/or wordsize to match settings
 	 * for this transfer; zeroes restore defaults from spi_device.
@@ -65,10 +65,8 @@ struct spi_bitbang {
 	 */
 	int	(*txrx_bufs)(struct spi_device *spi, struct spi_transfer *t);
 	/* txrx_word[SPI_MODE_*]() just looks like a shift register */
-	u32	(*txrx_word[4])( struct spi_device *spi, 
-                                 unsigned nsecs, 
-                                 u32 word,
-                                 u8 bits);
+	u32	(*txrx_word[4])( struct spi_device *spi, unsigned nsecs, u32 word,
+                         u8 bits);
 	void (*set_flen)(struct spi_device *spi, u32 flen);
 };
 
@@ -112,11 +110,8 @@ extern int avalanche_spi_bitbang_stop(struct spi_bitbang *spi);
  * particular CPU clock rate.
  */
 
-static inline u32 
-bitbang_txrx_be_cpha0(struct spi_device *spi,	
-                      unsigned nsecs, 
-                                        unsigned cpol,	
-                        u32 word, u8 bits)
+static inline u32 bitbang_txrx_be_cpha0(struct spi_device *spi,	unsigned nsecs, 
+                                        unsigned cpol,	u32 word, u8 bits)
 {
 	/* if (cpol == 0) this is SPI_MODE_0; else this is SPI_MODE_2 
 	 * clock starts at inactive polarity 

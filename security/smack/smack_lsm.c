@@ -3,14 +3,10 @@
  *
  *  This file contains the smack hook function implementations.
  *
- *  Authors:
+ *  Author:
  *	Casey Schaufler <casey@schaufler-ca.com>
- *	Jarkko Sakkinen <ext-jarkko.2.sakkinen@nokia.com>
  *
  *  Copyright (C) 2007 Casey Schaufler <casey@schaufler-ca.com>
- *  Copyright (C) 2009 Hewlett-Packard Development Company, L.P.
- *                Paul Moore <paul.moore@hp.com>
- *  Copyright (C) 2010 Nokia Corporation
  *
  *	This program is free software; you can redistribute it and/or modify
  *	it under the terms of the GNU General Public License version 2,
@@ -21,25 +17,25 @@
 #include <linux/pagemap.h>
 #include <linux/mount.h>
 #include <linux/stat.h>
+#include <linux/ext2_fs.h>
 #include <linux/kd.h>
 #include <asm/ioctls.h>
-#include <linux/ip.h>
 #include <linux/tcp.h>
 #include <linux/udp.h>
-#include <linux/slab.h>
 #include <linux/mutex.h>
 #include <linux/pipe_fs_i.h>
 #include <net/netlabel.h>
 #include <net/cipso_ipv4.h>
 #include <linux/audit.h>
-#include <linux/magic.h>
-#include <linux/dcache.h>
+
 #include "smack.h"
 
-#define task_security(task)	(task_cred_xxx((task), security))
-
-#define TRANS_TRUE	"TRUE"
-#define TRANS_TRUE_SIZE	4
+/*
+ * I hope these are the hokeyist lines of code in the module. Casey.
+ */
+#define DEVPTS_SUPER_MAGIC	0x1cd1
+#define SOCKFS_MAGIC		0x534F434B
+#define TMPFS_MAGIC		0x01021994
 
 /**
  * smk_fetch - Fetch the smack label from a file.
@@ -49,7 +45,7 @@
  * Returns a pointer to the master list entry for the Smack label
  * or NULL if there was no label to fetch.
  */
-static char *smk_fetch(const char *name, struct inode *ip, struct dentry *dp)
+static char *smk_fetch(struct inode *ip, struct dentry *dp)
 {
 	int rc;
 	char in[SMK_LABELLEN];
@@ -57,7 +53,7 @@ static char *smk_fetch(const char *name, struct inode *ip, struct dentry *dp)
 	if (ip->i_op->getxattr == NULL)
 		return NULL;
 
-	rc = ip->i_op->getxattr(dp, name, in, SMK_LABELLEN);
+	rc = ip->i_op->getxattr(dp, XATTR_NAME_SMACK, in, SMK_LABELLEN);
 	if (rc < 0)
 		return NULL;
 
@@ -85,85 +81,30 @@ struct inode_smack *new_inode_smack(char *smack)
 	return isp;
 }
 
-/**
- * new_task_smack - allocate a task security blob
- * @smack: a pointer to the Smack label to use in the blob
- *
- * Returns the new blob or NULL if there's no memory available
- */
-static struct task_smack *new_task_smack(char *task, char *forked, gfp_t gfp)
-{
-	struct task_smack *tsp;
-
-	tsp = kzalloc(sizeof(struct task_smack), gfp);
-	if (tsp == NULL)
-		return NULL;
-
-	tsp->smk_task = task;
-	tsp->smk_forked = forked;
-	INIT_LIST_HEAD(&tsp->smk_rules);
-	mutex_init(&tsp->smk_rules_lock);
-
-	return tsp;
-}
-
-/**
- * smk_copy_rules - copy a rule set
- * @nhead - new rules header pointer
- * @ohead - old rules header pointer
- *
- * Returns 0 on success, -ENOMEM on error
- */
-static int smk_copy_rules(struct list_head *nhead, struct list_head *ohead,
-				gfp_t gfp)
-{
-	struct smack_rule *nrp;
-	struct smack_rule *orp;
-	int rc = 0;
-
-	INIT_LIST_HEAD(nhead);
-
-	list_for_each_entry_rcu(orp, ohead, list) {
-		nrp = kzalloc(sizeof(struct smack_rule), gfp);
-		if (nrp == NULL) {
-			rc = -ENOMEM;
-			break;
-		}
-		*nrp = *orp;
-		list_add_rcu(&nrp->list, nhead);
-	}
-	return rc;
-}
-
 /*
  * LSM hooks.
  * We he, that is fun!
  */
 
 /**
- * smack_ptrace_access_check - Smack approval on PTRACE_ATTACH
+ * smack_ptrace_may_access - Smack approval on PTRACE_ATTACH
  * @ctp: child task pointer
- * @mode: ptrace attachment mode
  *
  * Returns 0 if access is OK, an error code otherwise
  *
  * Do the capability checks, and require read and write.
  */
-static int smack_ptrace_access_check(struct task_struct *ctp, unsigned int mode)
+static int smack_ptrace_may_access(struct task_struct *ctp, unsigned int mode)
 {
 	int rc;
-	struct smk_audit_info ad;
-	char *tsp;
 
-	rc = cap_ptrace_access_check(ctp, mode);
+	rc = cap_ptrace_may_access(ctp, mode);
 	if (rc != 0)
 		return rc;
 
-	tsp = smk_of_task(task_security(ctp));
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_TASK);
-	smk_ad_setfield_u_tsk(&ad, ctp);
-
-	rc = smk_curacc(tsp, MAY_READWRITE, &ad);
+	rc = smk_access(current->security, ctp->security, MAY_READWRITE);
+	if (rc != 0 && capable(CAP_MAC_OVERRIDE))
+		return 0;
 	return rc;
 }
 
@@ -178,18 +119,14 @@ static int smack_ptrace_access_check(struct task_struct *ctp, unsigned int mode)
 static int smack_ptrace_traceme(struct task_struct *ptp)
 {
 	int rc;
-	struct smk_audit_info ad;
-	char *tsp;
 
 	rc = cap_ptrace_traceme(ptp);
 	if (rc != 0)
 		return rc;
 
-	tsp = smk_of_task(task_security(ptp));
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_TASK);
-	smk_ad_setfield_u_tsk(&ad, ptp);
-
-	rc = smk_curacc(tsp, MAY_READWRITE, &ad);
+	rc = smk_access(ptp->security, current->security, MAY_READWRITE);
+	if (rc != 0 && has_capability(ptp, CAP_MAC_OVERRIDE))
+		return 0;
 	return rc;
 }
 
@@ -201,10 +138,14 @@ static int smack_ptrace_traceme(struct task_struct *ptp)
  *
  * Returns 0 on success, error code otherwise.
  */
-static int smack_syslog(int typefrom_file)
+static int smack_syslog(int type)
 {
-	int rc = 0;
-	char *sp = smk_of_current();
+	int rc;
+	char *sp = current->security;
+
+	rc = cap_syslog(type);
+	if (rc != 0)
+		return rc;
 
 	if (capable(CAP_MAC_OVERRIDE))
 		return 0;
@@ -260,8 +201,9 @@ static void smack_sb_free_security(struct super_block *sb)
 
 /**
  * smack_sb_copy_data - copy mount options data for processing
+ * @type: file system type
  * @orig: where to start
- * @smackopts: mount options string
+ * @smackopts
  *
  * Returns 0 on success or -ENOMEM on error.
  *
@@ -306,12 +248,11 @@ static int smack_sb_copy_data(char *orig, char *smackopts)
 /**
  * smack_sb_kern_mount - Smack specific mount processing
  * @sb: the file system superblock
- * @flags: the mount flags
  * @data: the smack mount options
  *
  * Returns 0 on success, an error code on failure
  */
-static int smack_sb_kern_mount(struct super_block *sb, int flags, void *data)
+static int smack_sb_kern_mount(struct super_block *sb, void *data)
 {
 	struct dentry *root = sb->s_root;
 	struct inode *inode = root->d_inode;
@@ -380,20 +321,14 @@ static int smack_sb_kern_mount(struct super_block *sb, int flags, void *data)
 static int smack_sb_statfs(struct dentry *dentry)
 {
 	struct superblock_smack *sbp = dentry->d_sb->s_security;
-	int rc;
-	struct smk_audit_info ad;
 
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
-
-	rc = smk_curacc(sbp->smk_floor, MAY_READ, &ad);
-	return rc;
+	return smk_curacc(sbp->smk_floor, MAY_READ);
 }
 
 /**
  * smack_sb_mount - Smack check for mounting
  * @dev_name: unused
- * @path: mount point
+ * @nd: mount point
  * @type: unused
  * @flags: unused
  * @data: unused
@@ -405,12 +340,8 @@ static int smack_sb_mount(char *dev_name, struct path *path,
 			  char *type, unsigned long flags, void *data)
 {
 	struct superblock_smack *sbp = path->mnt->mnt_sb->s_security;
-	struct smk_audit_info ad;
 
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path(&ad, *path);
-
-	return smk_curacc(sbp->smk_floor, MAY_WRITE, &ad);
+	return smk_curacc(sbp->smk_floor, MAY_WRITE);
 }
 
 /**
@@ -424,48 +355,10 @@ static int smack_sb_mount(char *dev_name, struct path *path,
 static int smack_sb_umount(struct vfsmount *mnt, int flags)
 {
 	struct superblock_smack *sbp;
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, mnt->mnt_root);
-	smk_ad_setfield_u_fs_path_mnt(&ad, mnt);
 
 	sbp = mnt->mnt_sb->s_security;
-	return smk_curacc(sbp->smk_floor, MAY_WRITE, &ad);
-}
 
-/*
- * BPRM hooks
- */
-
-static int smack_bprm_set_creds(struct linux_binprm *bprm)
-{
-	struct task_smack *tsp = bprm->cred->security;
-	struct inode_smack *isp;
-	struct dentry *dp;
-	int rc;
-
-	rc = cap_bprm_set_creds(bprm);
-	if (rc != 0)
-		return rc;
-
-	if (bprm->cred_prepared)
-		return 0;
-
-	if (bprm->file == NULL || bprm->file->f_dentry == NULL)
-		return 0;
-
-	dp = bprm->file->f_dentry;
-
-	if (dp->d_inode == NULL)
-		return 0;
-
-	isp = dp->d_inode->i_security;
-
-	if (isp->smk_task != NULL)
-		tsp->smk_task = isp->smk_task;
-
-	return 0;
+	return smk_curacc(sbp->smk_floor, MAY_WRITE);
 }
 
 /*
@@ -474,13 +367,13 @@ static int smack_bprm_set_creds(struct linux_binprm *bprm)
 
 /**
  * smack_inode_alloc_security - allocate an inode blob
- * @inode: the inode in need of a blob
+ * @inode - the inode in need of a blob
  *
  * Returns 0 if it gets a blob, -ENOMEM otherwise
  */
 static int smack_inode_alloc_security(struct inode *inode)
 {
-	inode->i_security = new_inode_smack(smk_of_current());
+	inode->i_security = new_inode_smack(current->security);
 	if (inode->i_security == NULL)
 		return -ENOMEM;
 	return 0;
@@ -488,7 +381,7 @@ static int smack_inode_alloc_security(struct inode *inode)
 
 /**
  * smack_inode_free_security - free an inode blob
- * @inode: the inode with a blob
+ * @inode - the inode with a blob
  *
  * Clears the blob pointer in inode
  */
@@ -502,7 +395,6 @@ static void smack_inode_free_security(struct inode *inode)
  * smack_inode_init_security - copy out the smack from an inode
  * @inode: the inode
  * @dir: unused
- * @qstr: unused
  * @name: where to put the attribute name
  * @value: where to put the attribute value
  * @len: where to put the length of the attribute
@@ -510,12 +402,9 @@ static void smack_inode_free_security(struct inode *inode)
  * Returns 0 if it all works out, -ENOMEM if there's no memory
  */
 static int smack_inode_init_security(struct inode *inode, struct inode *dir,
-				     const struct qstr *qstr, char **name,
-				     void **value, size_t *len)
+				     char **name, void **value, size_t *len)
 {
 	char *isp = smk_of_inode(inode);
-	char *dsp = smk_of_inode(dir);
-	int may;
 
 	if (name) {
 		*name = kstrdup(XATTR_SMACK_SUFFIX, GFP_KERNEL);
@@ -524,19 +413,6 @@ static int smack_inode_init_security(struct inode *inode, struct inode *dir,
 	}
 
 	if (value) {
-		rcu_read_lock();
-		may = smk_access_entry(smk_of_current(), dsp, &smack_rule_list);
-		rcu_read_unlock();
-
-		/*
-		 * If the access rule allows transmutation and
-		 * the directory requests transmutation then
-		 * by all means transmute.
-		 */
-		if (may > 0 && ((may & MAY_TRANSMUTE) != 0) &&
-		    smk_inode_transmutable(dir))
-			isp = dsp;
-
 		*value = kstrdup(isp, GFP_KERNEL);
 		if (*value == NULL)
 			return -ENOMEM;
@@ -559,20 +435,15 @@ static int smack_inode_init_security(struct inode *inode, struct inode *dir,
 static int smack_inode_link(struct dentry *old_dentry, struct inode *dir,
 			    struct dentry *new_dentry)
 {
-	char *isp;
-	struct smk_audit_info ad;
 	int rc;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, old_dentry);
+	char *isp;
 
 	isp = smk_of_inode(old_dentry->d_inode);
-	rc = smk_curacc(isp, MAY_WRITE, &ad);
+	rc = smk_curacc(isp, MAY_WRITE);
 
 	if (rc == 0 && new_dentry->d_inode != NULL) {
 		isp = smk_of_inode(new_dentry->d_inode);
-		smk_ad_setfield_u_fs_path_dentry(&ad, new_dentry);
-		rc = smk_curacc(isp, MAY_WRITE, &ad);
+		rc = smk_curacc(isp, MAY_WRITE);
 	}
 
 	return rc;
@@ -589,24 +460,18 @@ static int smack_inode_link(struct dentry *old_dentry, struct inode *dir,
 static int smack_inode_unlink(struct inode *dir, struct dentry *dentry)
 {
 	struct inode *ip = dentry->d_inode;
-	struct smk_audit_info ad;
 	int rc;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
 
 	/*
 	 * You need write access to the thing you're unlinking
 	 */
-	rc = smk_curacc(smk_of_inode(ip), MAY_WRITE, &ad);
-	if (rc == 0) {
+	rc = smk_curacc(smk_of_inode(ip), MAY_WRITE);
+	if (rc == 0)
 		/*
 		 * You also need write access to the containing directory
 		 */
-		smk_ad_setfield_u_fs_path_dentry(&ad, NULL);
-		smk_ad_setfield_u_fs_inode(&ad, dir);
-		rc = smk_curacc(smk_of_inode(dir), MAY_WRITE, &ad);
-	}
+		rc = smk_curacc(smk_of_inode(dir), MAY_WRITE);
+
 	return rc;
 }
 
@@ -620,24 +485,17 @@ static int smack_inode_unlink(struct inode *dir, struct dentry *dentry)
  */
 static int smack_inode_rmdir(struct inode *dir, struct dentry *dentry)
 {
-	struct smk_audit_info ad;
 	int rc;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
 
 	/*
 	 * You need write access to the thing you're removing
 	 */
-	rc = smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE, &ad);
-	if (rc == 0) {
+	rc = smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE);
+	if (rc == 0)
 		/*
 		 * You also need write access to the containing directory
 		 */
-		smk_ad_setfield_u_fs_path_dentry(&ad, NULL);
-		smk_ad_setfield_u_fs_inode(&ad, dir);
-		rc = smk_curacc(smk_of_inode(dir), MAY_WRITE, &ad);
-	}
+		rc = smk_curacc(smk_of_inode(dir), MAY_WRITE);
 
 	return rc;
 }
@@ -661,19 +519,15 @@ static int smack_inode_rename(struct inode *old_inode,
 {
 	int rc;
 	char *isp;
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, old_dentry);
 
 	isp = smk_of_inode(old_dentry->d_inode);
-	rc = smk_curacc(isp, MAY_READWRITE, &ad);
+	rc = smk_curacc(isp, MAY_READWRITE);
 
 	if (rc == 0 && new_dentry->d_inode != NULL) {
 		isp = smk_of_inode(new_dentry->d_inode);
-		smk_ad_setfield_u_fs_path_dentry(&ad, new_dentry);
-		rc = smk_curacc(isp, MAY_READWRITE, &ad);
+		rc = smk_curacc(isp, MAY_READWRITE);
 	}
+
 	return rc;
 }
 
@@ -681,28 +535,21 @@ static int smack_inode_rename(struct inode *old_inode,
  * smack_inode_permission - Smack version of permission()
  * @inode: the inode in question
  * @mask: the access requested
+ * @nd: unused
  *
  * This is the important Smack hook.
  *
  * Returns 0 if access is permitted, -EACCES otherwise
  */
-static int smack_inode_permission(struct inode *inode, int mask, unsigned flags)
+static int smack_inode_permission(struct inode *inode, int mask)
 {
-	struct smk_audit_info ad;
-
-	mask &= (MAY_READ|MAY_WRITE|MAY_EXEC|MAY_APPEND);
 	/*
 	 * No permission to check. Existence test. Yup, it's there.
 	 */
 	if (mask == 0)
 		return 0;
 
-	/* May be droppable after audit */
-	if (flags & IPERM_FLAG_RCU)
-		return -ECHILD;
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_inode(&ad, inode);
-	return smk_curacc(smk_of_inode(inode), mask, &ad);
+	return smk_curacc(smk_of_inode(inode), mask);
 }
 
 /**
@@ -714,16 +561,13 @@ static int smack_inode_permission(struct inode *inode, int mask, unsigned flags)
  */
 static int smack_inode_setattr(struct dentry *dentry, struct iattr *iattr)
 {
-	struct smk_audit_info ad;
 	/*
 	 * Need to allow for clearing the setuid bit.
 	 */
 	if (iattr->ia_valid & ATTR_FORCE)
 		return 0;
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
 
-	return smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE, &ad);
+	return smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE);
 }
 
 /**
@@ -735,12 +579,7 @@ static int smack_inode_setattr(struct dentry *dentry, struct iattr *iattr)
  */
 static int smack_inode_getattr(struct vfsmount *mnt, struct dentry *dentry)
 {
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
-	smk_ad_setfield_u_fs_path_mnt(&ad, mnt);
-	return smk_curacc(smk_of_inode(dentry->d_inode), MAY_READ, &ad);
+	return smk_curacc(smk_of_inode(dentry->d_inode), MAY_READ);
 }
 
 /**
@@ -758,37 +597,20 @@ static int smack_inode_getattr(struct vfsmount *mnt, struct dentry *dentry)
 static int smack_inode_setxattr(struct dentry *dentry, const char *name,
 				const void *value, size_t size, int flags)
 {
-	struct smk_audit_info ad;
 	int rc = 0;
 
 	if (strcmp(name, XATTR_NAME_SMACK) == 0 ||
 	    strcmp(name, XATTR_NAME_SMACKIPIN) == 0 ||
-	    strcmp(name, XATTR_NAME_SMACKIPOUT) == 0 ||
-	    strcmp(name, XATTR_NAME_SMACKEXEC) == 0 ||
-	    strcmp(name, XATTR_NAME_SMACKMMAP) == 0) {
+	    strcmp(name, XATTR_NAME_SMACKIPOUT) == 0) {
 		if (!capable(CAP_MAC_ADMIN))
 			rc = -EPERM;
-		/*
-		 * check label validity here so import wont fail on
-		 * post_setxattr
-		 */
-		if (size == 0 || size >= SMK_LABELLEN ||
-		    smk_import(value, size) == NULL)
-			rc = -EINVAL;
-	} else if (strcmp(name, XATTR_NAME_SMACKTRANSMUTE) == 0) {
-		if (!capable(CAP_MAC_ADMIN))
-			rc = -EPERM;
-		if (size != TRANS_TRUE_SIZE ||
-		    strncmp(value, TRANS_TRUE, TRANS_TRUE_SIZE) != 0)
+		if (size == 0)
 			rc = -EINVAL;
 	} else
 		rc = cap_inode_setxattr(dentry, name, value, size, flags);
 
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
-
 	if (rc == 0)
-		rc = smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE, &ad);
+		rc = smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE);
 
 	return rc;
 }
@@ -807,29 +629,29 @@ static int smack_inode_setxattr(struct dentry *dentry, const char *name,
 static void smack_inode_post_setxattr(struct dentry *dentry, const char *name,
 				      const void *value, size_t size, int flags)
 {
+	struct inode_smack *isp;
 	char *nsp;
-	struct inode_smack *isp = dentry->d_inode->i_security;
 
-	if (strcmp(name, XATTR_NAME_SMACK) == 0) {
-		nsp = smk_import(value, size);
-		if (nsp != NULL)
-			isp->smk_inode = nsp;
-		else
-			isp->smk_inode = smack_known_invalid.smk_known;
-	} else if (strcmp(name, XATTR_NAME_SMACKEXEC) == 0) {
-		nsp = smk_import(value, size);
-		if (nsp != NULL)
-			isp->smk_task = nsp;
-		else
-			isp->smk_task = smack_known_invalid.smk_known;
-	} else if (strcmp(name, XATTR_NAME_SMACKMMAP) == 0) {
-		nsp = smk_import(value, size);
-		if (nsp != NULL)
-			isp->smk_mmap = nsp;
-		else
-			isp->smk_mmap = smack_known_invalid.smk_known;
-	} else if (strcmp(name, XATTR_NAME_SMACKTRANSMUTE) == 0)
-		isp->smk_flags |= SMK_INODE_TRANSMUTE;
+	/*
+	 * Not SMACK
+	 */
+	if (strcmp(name, XATTR_NAME_SMACK))
+		return;
+
+	if (size >= SMK_LABELLEN)
+		return;
+
+	isp = dentry->d_inode->i_security;
+
+	/*
+	 * No locking is done here. This is a pointer
+	 * assignment.
+	 */
+	nsp = smk_import(value, size);
+	if (nsp != NULL)
+		isp->smk_inode = nsp;
+	else
+		isp->smk_inode = smack_known_invalid.smk_known;
 
 	return;
 }
@@ -843,12 +665,7 @@ static void smack_inode_post_setxattr(struct dentry *dentry, const char *name,
  */
 static int smack_inode_getxattr(struct dentry *dentry, const char *name)
 {
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
-
-	return smk_curacc(smk_of_inode(dentry->d_inode), MAY_READ, &ad);
+	return smk_curacc(smk_of_inode(dentry->d_inode), MAY_READ);
 }
 
 /*
@@ -862,31 +679,18 @@ static int smack_inode_getxattr(struct dentry *dentry, const char *name)
  */
 static int smack_inode_removexattr(struct dentry *dentry, const char *name)
 {
-	struct inode_smack *isp;
-	struct smk_audit_info ad;
 	int rc = 0;
 
 	if (strcmp(name, XATTR_NAME_SMACK) == 0 ||
 	    strcmp(name, XATTR_NAME_SMACKIPIN) == 0 ||
-	    strcmp(name, XATTR_NAME_SMACKIPOUT) == 0 ||
-	    strcmp(name, XATTR_NAME_SMACKEXEC) == 0 ||
-	    strcmp(name, XATTR_NAME_SMACKTRANSMUTE) == 0 ||
-	    strcmp(name, XATTR_NAME_SMACKMMAP)) {
+	    strcmp(name, XATTR_NAME_SMACKIPOUT) == 0) {
 		if (!capable(CAP_MAC_ADMIN))
 			rc = -EPERM;
 	} else
 		rc = cap_inode_removexattr(dentry, name);
 
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, dentry);
 	if (rc == 0)
-		rc = smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE, &ad);
-
-	if (rc == 0) {
-		isp = dentry->d_inode->i_security;
-		isp->smk_task = NULL;
-		isp->smk_mmap = NULL;
-	}
+		rc = smk_curacc(smk_of_inode(dentry->d_inode), MAY_WRITE);
 
 	return rc;
 }
@@ -896,7 +700,8 @@ static int smack_inode_removexattr(struct dentry *dentry, const char *name)
  * @inode: the object
  * @name: attribute name
  * @buffer: where to put the result
- * @alloc: unused
+ * @size: size of the buffer
+ * @err: unused
  *
  * Returns the size of the attribute or an error code
  */
@@ -1015,7 +820,7 @@ static int smack_file_permission(struct file *file, int mask)
  */
 static int smack_file_alloc_security(struct file *file)
 {
-	file->f_security = smk_of_current();
+	file->f_security = current->security;
 	return 0;
 }
 
@@ -1045,16 +850,12 @@ static int smack_file_ioctl(struct file *file, unsigned int cmd,
 			    unsigned long arg)
 {
 	int rc = 0;
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path(&ad, file->f_path);
 
 	if (_IOC_DIR(cmd) & _IOC_WRITE)
-		rc = smk_curacc(file->f_security, MAY_WRITE, &ad);
+		rc = smk_curacc(file->f_security, MAY_WRITE);
 
 	if (rc == 0 && (_IOC_DIR(cmd) & _IOC_READ))
-		rc = smk_curacc(file->f_security, MAY_READ, &ad);
+		rc = smk_curacc(file->f_security, MAY_READ);
 
 	return rc;
 }
@@ -1062,17 +863,13 @@ static int smack_file_ioctl(struct file *file, unsigned int cmd,
 /**
  * smack_file_lock - Smack check on file locking
  * @file: the object
- * @cmd: unused
+ * @cmd unused
  *
  * Returns 0 if current has write access, error code otherwise
  */
 static int smack_file_lock(struct file *file, unsigned int cmd)
 {
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path_dentry(&ad, file->f_path.dentry);
-	return smk_curacc(file->f_security, MAY_WRITE, &ad);
+	return smk_curacc(file->f_security, MAY_WRITE);
 }
 
 /**
@@ -1086,11 +883,7 @@ static int smack_file_lock(struct file *file, unsigned int cmd)
 static int smack_file_fcntl(struct file *file, unsigned int cmd,
 			    unsigned long arg)
 {
-	struct smk_audit_info ad;
 	int rc;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_FS);
-	smk_ad_setfield_u_fs_path(&ad, file->f_path);
 
 	switch (cmd) {
 	case F_DUPFD:
@@ -1099,7 +892,7 @@ static int smack_file_fcntl(struct file *file, unsigned int cmd,
 	case F_GETLK:
 	case F_GETOWN:
 	case F_GETSIG:
-		rc = smk_curacc(file->f_security, MAY_READ, &ad);
+		rc = smk_curacc(file->f_security, MAY_READ);
 		break;
 	case F_SETFD:
 	case F_SETFL:
@@ -1107,131 +900,11 @@ static int smack_file_fcntl(struct file *file, unsigned int cmd,
 	case F_SETLKW:
 	case F_SETOWN:
 	case F_SETSIG:
-		rc = smk_curacc(file->f_security, MAY_WRITE, &ad);
+		rc = smk_curacc(file->f_security, MAY_WRITE);
 		break;
 	default:
-		rc = smk_curacc(file->f_security, MAY_READWRITE, &ad);
+		rc = smk_curacc(file->f_security, MAY_READWRITE);
 	}
-
-	return rc;
-}
-
-/**
- * smack_file_mmap :
- * Check permissions for a mmap operation.  The @file may be NULL, e.g.
- * if mapping anonymous memory.
- * @file contains the file structure for file to map (may be NULL).
- * @reqprot contains the protection requested by the application.
- * @prot contains the protection that will be applied by the kernel.
- * @flags contains the operational flags.
- * Return 0 if permission is granted.
- */
-static int smack_file_mmap(struct file *file,
-			   unsigned long reqprot, unsigned long prot,
-			   unsigned long flags, unsigned long addr,
-			   unsigned long addr_only)
-{
-	struct smack_rule *srp;
-	struct task_smack *tsp;
-	char *sp;
-	char *msmack;
-	char *osmack;
-	struct inode_smack *isp;
-	struct dentry *dp;
-	int may;
-	int mmay;
-	int tmay;
-	int rc;
-
-	/* do DAC check on address space usage */
-	rc = cap_file_mmap(file, reqprot, prot, flags, addr, addr_only);
-	if (rc || addr_only)
-		return rc;
-
-	if (file == NULL || file->f_dentry == NULL)
-		return 0;
-
-	dp = file->f_dentry;
-
-	if (dp->d_inode == NULL)
-		return 0;
-
-	isp = dp->d_inode->i_security;
-	if (isp->smk_mmap == NULL)
-		return 0;
-	msmack = isp->smk_mmap;
-
-	tsp = current_security();
-	sp = smk_of_current();
-	rc = 0;
-
-	rcu_read_lock();
-	/*
-	 * For each Smack rule associated with the subject
-	 * label verify that the SMACK64MMAP also has access
-	 * to that rule's object label.
-	 *
-	 * Because neither of the labels comes
-	 * from the networking code it is sufficient
-	 * to compare pointers.
-	 */
-	list_for_each_entry_rcu(srp, &smack_rule_list, list) {
-		if (srp->smk_subject != sp)
-			continue;
-
-		osmack = srp->smk_object;
-		/*
-		 * Matching labels always allows access.
-		 */
-		if (msmack == osmack)
-			continue;
-		/*
-		 * If there is a matching local rule take
-		 * that into account as well.
-		 */
-		may = smk_access_entry(srp->smk_subject, osmack,
-					&tsp->smk_rules);
-		if (may == -ENOENT)
-			may = srp->smk_access;
-		else
-			may &= srp->smk_access;
-		/*
-		 * If may is zero the SMACK64MMAP subject can't
-		 * possibly have less access.
-		 */
-		if (may == 0)
-			continue;
-
-		/*
-		 * Fetch the global list entry.
-		 * If there isn't one a SMACK64MMAP subject
-		 * can't have as much access as current.
-		 */
-		mmay = smk_access_entry(msmack, osmack, &smack_rule_list);
-		if (mmay == -ENOENT) {
-			rc = -EACCES;
-			break;
-		}
-		/*
-		 * If there is a local entry it modifies the
-		 * potential access, too.
-		 */
-		tmay = smk_access_entry(msmack, osmack, &tsp->smk_rules);
-		if (tmay != -ENOENT)
-			mmay &= tmay;
-
-		/*
-		 * If there is any access available to current that is
-		 * not available to a SMACK64MMAP subject
-		 * deny access.
-		 */
-		if ((may | mmay) != mmay) {
-			rc = -EACCES;
-			break;
-		}
-	}
-
-	rcu_read_unlock();
 
 	return rc;
 }
@@ -1245,7 +918,7 @@ static int smack_file_mmap(struct file *file,
  */
 static int smack_file_set_fowner(struct file *file)
 {
-	file->f_security = smk_of_current();
+	file->f_security = current->security;
 	return 0;
 }
 
@@ -1265,22 +938,14 @@ static int smack_file_send_sigiotask(struct task_struct *tsk,
 {
 	struct file *file;
 	int rc;
-	char *tsp = smk_of_task(tsk->cred->security);
-	struct smk_audit_info ad;
 
 	/*
 	 * struct fown_struct is never outside the context of a struct file
 	 */
 	file = container_of(fown, struct file, f_owner);
-
-	/* we don't log here as rc can be overriden */
-	rc = smk_access(file->f_security, tsp, MAY_WRITE, NULL);
+	rc = smk_access(file->f_security, tsk->security, MAY_WRITE);
 	if (rc != 0 && has_capability(tsk, CAP_MAC_OVERRIDE))
-		rc = 0;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_TASK);
-	smk_ad_setfield_u_tsk(&ad, tsk);
-	smack_log(file->f_security, tsp, MAY_WRITE, rc, &ad);
+		return 0;
 	return rc;
 }
 
@@ -1293,10 +958,7 @@ static int smack_file_send_sigiotask(struct task_struct *tsk,
 static int smack_file_receive(struct file *file)
 {
 	int may = 0;
-	struct smk_audit_info ad;
 
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_TASK);
-	smk_ad_setfield_u_fs_path(&ad, file->f_path);
 	/*
 	 * This code relies on bitmasks.
 	 */
@@ -1305,7 +967,7 @@ static int smack_file_receive(struct file *file)
 	if (file->f_mode & FMODE_WRITE)
 		may |= MAY_WRITE;
 
-	return smk_curacc(file->f_security, may, &ad);
+	return smk_curacc(file->f_security, may);
 }
 
 /*
@@ -1313,152 +975,33 @@ static int smack_file_receive(struct file *file)
  */
 
 /**
- * smack_cred_alloc_blank - "allocate" blank task-level security credentials
- * @new: the new credentials
- * @gfp: the atomicity of any memory allocations
+ * smack_task_alloc_security - "allocate" a task blob
+ * @tsk: the task in need of a blob
  *
- * Prepare a blank set of credentials for modification.  This must allocate all
- * the memory the LSM module might require such that cred_transfer() can
- * complete without error.
+ * Smack isn't using copies of blobs. Everyone
+ * points to an immutable list. No alloc required.
+ * No data copy required.
+ *
+ * Always returns 0
  */
-static int smack_cred_alloc_blank(struct cred *cred, gfp_t gfp)
+static int smack_task_alloc_security(struct task_struct *tsk)
 {
-	struct task_smack *tsp;
-
-	tsp = new_task_smack(NULL, NULL, gfp);
-	if (tsp == NULL)
-		return -ENOMEM;
-
-	cred->security = tsp;
+	tsk->security = current->security;
 
 	return 0;
 }
 
-
 /**
- * smack_cred_free - "free" task-level security credentials
- * @cred: the credentials in question
+ * smack_task_free_security - "free" a task blob
+ * @task: the task with the blob
  *
+ * Smack isn't using copies of blobs. Everyone
+ * points to an immutable list. The blobs never go away.
+ * There is no leak here.
  */
-static void smack_cred_free(struct cred *cred)
+static void smack_task_free_security(struct task_struct *task)
 {
-	struct task_smack *tsp = cred->security;
-	struct smack_rule *rp;
-	struct list_head *l;
-	struct list_head *n;
-
-	if (tsp == NULL)
-		return;
-	cred->security = NULL;
-
-	list_for_each_safe(l, n, &tsp->smk_rules) {
-		rp = list_entry(l, struct smack_rule, list);
-		list_del(&rp->list);
-		kfree(rp);
-	}
-	kfree(tsp);
-}
-
-/**
- * smack_cred_prepare - prepare new set of credentials for modification
- * @new: the new credentials
- * @old: the original credentials
- * @gfp: the atomicity of any memory allocations
- *
- * Prepare a new set of credentials for modification.
- */
-static int smack_cred_prepare(struct cred *new, const struct cred *old,
-			      gfp_t gfp)
-{
-	struct task_smack *old_tsp = old->security;
-	struct task_smack *new_tsp;
-	int rc;
-
-	new_tsp = new_task_smack(old_tsp->smk_task, old_tsp->smk_task, gfp);
-	if (new_tsp == NULL)
-		return -ENOMEM;
-
-	rc = smk_copy_rules(&new_tsp->smk_rules, &old_tsp->smk_rules, gfp);
-	if (rc != 0)
-		return rc;
-
-	new->security = new_tsp;
-	return 0;
-}
-
-/**
- * smack_cred_transfer - Transfer the old credentials to the new credentials
- * @new: the new credentials
- * @old: the original credentials
- *
- * Fill in a set of blank credentials from another set of credentials.
- */
-static void smack_cred_transfer(struct cred *new, const struct cred *old)
-{
-	struct task_smack *old_tsp = old->security;
-	struct task_smack *new_tsp = new->security;
-
-	new_tsp->smk_task = old_tsp->smk_task;
-	new_tsp->smk_forked = old_tsp->smk_task;
-	mutex_init(&new_tsp->smk_rules_lock);
-	INIT_LIST_HEAD(&new_tsp->smk_rules);
-
-
-	/* cbs copy rule list */
-}
-
-/**
- * smack_kernel_act_as - Set the subjective context in a set of credentials
- * @new: points to the set of credentials to be modified.
- * @secid: specifies the security ID to be set
- *
- * Set the security data for a kernel service.
- */
-static int smack_kernel_act_as(struct cred *new, u32 secid)
-{
-	struct task_smack *new_tsp = new->security;
-	char *smack = smack_from_secid(secid);
-
-	if (smack == NULL)
-		return -EINVAL;
-
-	new_tsp->smk_task = smack;
-	return 0;
-}
-
-/**
- * smack_kernel_create_files_as - Set the file creation label in a set of creds
- * @new: points to the set of credentials to be modified
- * @inode: points to the inode to use as a reference
- *
- * Set the file creation context in a set of credentials to the same
- * as the objective context of the specified inode
- */
-static int smack_kernel_create_files_as(struct cred *new,
-					struct inode *inode)
-{
-	struct inode_smack *isp = inode->i_security;
-	struct task_smack *tsp = new->security;
-
-	tsp->smk_forked = isp->smk_inode;
-	tsp->smk_task = isp->smk_inode;
-	return 0;
-}
-
-/**
- * smk_curacc_on_task - helper to log task related access
- * @p: the task object
- * @access : the access requested
- *
- * Return 0 if access is permitted
- */
-static int smk_curacc_on_task(struct task_struct *p, int access)
-{
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_TASK);
-	smk_ad_setfield_u_tsk(&ad, p);
-	return smk_curacc(smk_of_task(task_security(p)), access, &ad);
+	task->security = NULL;
 }
 
 /**
@@ -1470,7 +1013,7 @@ static int smk_curacc_on_task(struct task_struct *p, int access)
  */
 static int smack_task_setpgid(struct task_struct *p, pid_t pgid)
 {
-	return smk_curacc_on_task(p, MAY_WRITE);
+	return smk_curacc(p->security, MAY_WRITE);
 }
 
 /**
@@ -1481,7 +1024,7 @@ static int smack_task_setpgid(struct task_struct *p, pid_t pgid)
  */
 static int smack_task_getpgid(struct task_struct *p)
 {
-	return smk_curacc_on_task(p, MAY_READ);
+	return smk_curacc(p->security, MAY_READ);
 }
 
 /**
@@ -1492,7 +1035,7 @@ static int smack_task_getpgid(struct task_struct *p)
  */
 static int smack_task_getsid(struct task_struct *p)
 {
-	return smk_curacc_on_task(p, MAY_READ);
+	return smk_curacc(p->security, MAY_READ);
 }
 
 /**
@@ -1504,7 +1047,7 @@ static int smack_task_getsid(struct task_struct *p)
  */
 static void smack_task_getsecid(struct task_struct *p, u32 *secid)
 {
-	*secid = smack_to_secid(smk_of_task(task_security(p)));
+	*secid = smack_to_secid(p->security);
 }
 
 /**
@@ -1520,7 +1063,7 @@ static int smack_task_setnice(struct task_struct *p, int nice)
 
 	rc = cap_task_setnice(p, nice);
 	if (rc == 0)
-		rc = smk_curacc_on_task(p, MAY_WRITE);
+		rc = smk_curacc(p->security, MAY_WRITE);
 	return rc;
 }
 
@@ -1537,7 +1080,7 @@ static int smack_task_setioprio(struct task_struct *p, int ioprio)
 
 	rc = cap_task_setioprio(p, ioprio);
 	if (rc == 0)
-		rc = smk_curacc_on_task(p, MAY_WRITE);
+		rc = smk_curacc(p->security, MAY_WRITE);
 	return rc;
 }
 
@@ -1549,7 +1092,7 @@ static int smack_task_setioprio(struct task_struct *p, int ioprio)
  */
 static int smack_task_getioprio(struct task_struct *p)
 {
-	return smk_curacc_on_task(p, MAY_READ);
+	return smk_curacc(p->security, MAY_READ);
 }
 
 /**
@@ -1560,13 +1103,14 @@ static int smack_task_getioprio(struct task_struct *p)
  *
  * Return 0 if read access is permitted
  */
-static int smack_task_setscheduler(struct task_struct *p)
+static int smack_task_setscheduler(struct task_struct *p, int policy,
+				   struct sched_param *lp)
 {
 	int rc;
 
-	rc = cap_task_setscheduler(p);
+	rc = cap_task_setscheduler(p, policy, lp);
 	if (rc == 0)
-		rc = smk_curacc_on_task(p, MAY_WRITE);
+		rc = smk_curacc(p->security, MAY_WRITE);
 	return rc;
 }
 
@@ -1578,7 +1122,7 @@ static int smack_task_setscheduler(struct task_struct *p)
  */
 static int smack_task_getscheduler(struct task_struct *p)
 {
-	return smk_curacc_on_task(p, MAY_READ);
+	return smk_curacc(p->security, MAY_READ);
 }
 
 /**
@@ -1589,7 +1133,7 @@ static int smack_task_getscheduler(struct task_struct *p)
  */
 static int smack_task_movememory(struct task_struct *p)
 {
-	return smk_curacc_on_task(p, MAY_WRITE);
+	return smk_curacc(p->security, MAY_WRITE);
 }
 
 /**
@@ -1607,24 +1151,18 @@ static int smack_task_movememory(struct task_struct *p)
 static int smack_task_kill(struct task_struct *p, struct siginfo *info,
 			   int sig, u32 secid)
 {
-	struct smk_audit_info ad;
-
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_TASK);
-	smk_ad_setfield_u_tsk(&ad, p);
 	/*
 	 * Sending a signal requires that the sender
 	 * can write the receiver.
 	 */
 	if (secid == 0)
-		return smk_curacc(smk_of_task(task_security(p)), MAY_WRITE,
-				  &ad);
+		return smk_curacc(p->security, MAY_WRITE);
 	/*
 	 * If the secid isn't 0 we're dealing with some USB IO
 	 * specific behavior. This is not clean. For one thing
 	 * we can't take privilege into account.
 	 */
-	return smk_access(smack_from_secid(secid),
-			  smk_of_task(task_security(p)), MAY_WRITE, &ad);
+	return smk_access(smack_from_secid(secid), p->security, MAY_WRITE);
 }
 
 /**
@@ -1635,15 +1173,11 @@ static int smack_task_kill(struct task_struct *p, struct siginfo *info,
  */
 static int smack_task_wait(struct task_struct *p)
 {
-	struct smk_audit_info ad;
-	char *sp = smk_of_current();
-	char *tsp = smk_of_forked(task_security(p));
 	int rc;
 
-	/* we don't log here, we can be overriden */
-	rc = smk_access(tsp, sp, MAY_WRITE, NULL);
+	rc = smk_access(current->security, p->security, MAY_WRITE);
 	if (rc == 0)
-		goto out_log;
+		return 0;
 
 	/*
 	 * Allow the operation to succeed if either task
@@ -1657,26 +1191,22 @@ static int smack_task_wait(struct task_struct *p)
 	 * the smack value.
 	 */
 	if (capable(CAP_MAC_OVERRIDE) || has_capability(p, CAP_MAC_OVERRIDE))
-		rc = 0;
-	/* we log only if we didn't get overriden */
- out_log:
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_TASK);
-	smk_ad_setfield_u_tsk(&ad, p);
-	smack_log(tsp, sp, MAY_WRITE, rc, &ad);
+		return 0;
+
 	return rc;
 }
 
 /**
  * smack_task_to_inode - copy task smack into the inode blob
  * @p: task to copy from
- * @inode: inode to copy to
+ * inode: inode to copy to
  *
  * Sets the smack pointer in the inode security blob
  */
 static void smack_task_to_inode(struct task_struct *p, struct inode *inode)
 {
 	struct inode_smack *isp = inode->i_security;
-	isp->smk_inode = smk_of_task(task_security(p));
+	isp->smk_inode = p->security;
 }
 
 /*
@@ -1687,7 +1217,7 @@ static void smack_task_to_inode(struct task_struct *p, struct inode *inode)
  * smack_sk_alloc_security - Allocate a socket blob
  * @sk: the socket
  * @family: unused
- * @gfp_flags: memory allocation flags
+ * @priority: memory allocation priority
  *
  * Assign Smack pointers to current
  *
@@ -1695,7 +1225,7 @@ static void smack_task_to_inode(struct task_struct *p, struct inode *inode)
  */
 static int smack_sk_alloc_security(struct sock *sk, int family, gfp_t gfp_flags)
 {
-	char *csp = smk_of_current();
+	char *csp = current->security;
 	struct socket_smack *ssp;
 
 	ssp = kzalloc(sizeof(struct socket_smack), gfp_flags);
@@ -1720,43 +1250,6 @@ static int smack_sk_alloc_security(struct sock *sk, int family, gfp_t gfp_flags)
 static void smack_sk_free_security(struct sock *sk)
 {
 	kfree(sk->sk_security);
-}
-
-/**
-* smack_host_label - check host based restrictions
-* @sip: the object end
-*
-* looks for host based access restrictions
-*
-* This version will only be appropriate for really small sets of single label
-* hosts.  The caller is responsible for ensuring that the RCU read lock is
-* taken before calling this function.
-*
-* Returns the label of the far end or NULL if it's not special.
-*/
-static char *smack_host_label(struct sockaddr_in *sip)
-{
-	struct smk_netlbladdr *snp;
-	struct in_addr *siap = &sip->sin_addr;
-
-	if (siap->s_addr == 0)
-		return NULL;
-
-	list_for_each_entry_rcu(snp, &smk_netlbladdr_list, list)
-		/*
-		* we break after finding the first match because
-		* the list is sorted from longest to shortest mask
-		* so we have found the most specific match
-		*/
-		if ((&snp->smk_host.sin_addr)->s_addr ==
-		    (siap->s_addr & (&snp->smk_mask)->s_addr)) {
-			/* we have found the special CIPSO option */
-			if (snp->smk_label == smack_cipso_option)
-				return NULL;
-			return snp->smk_label;
-		}
-
-	return NULL;
 }
 
 /**
@@ -1798,108 +1291,54 @@ static void smack_set_catset(char *catset, struct netlbl_lsm_secattr *sap)
  * Casey says that CIPSO is good enough for now.
  * It can be used to effect.
  * It can also be abused to effect when necessary.
- * Apologies to the TSIG group in general and GW in particular.
+ * Appologies to the TSIG group in general and GW in particular.
  */
 static void smack_to_secattr(char *smack, struct netlbl_lsm_secattr *nlsp)
 {
 	struct smack_cipso cipso;
 	int rc;
 
-	nlsp->domain = smack;
-	nlsp->flags = NETLBL_SECATTR_DOMAIN | NETLBL_SECATTR_MLS_LVL;
+	switch (smack_net_nltype) {
+	case NETLBL_NLTYPE_CIPSOV4:
+		nlsp->domain = smack;
+		nlsp->flags = NETLBL_SECATTR_DOMAIN | NETLBL_SECATTR_MLS_LVL;
 
-	rc = smack_to_cipso(smack, &cipso);
-	if (rc == 0) {
-		nlsp->attr.mls.lvl = cipso.smk_level;
-		smack_set_catset(cipso.smk_catset, nlsp);
-	} else {
-		nlsp->attr.mls.lvl = smack_cipso_direct;
-		smack_set_catset(smack, nlsp);
+		rc = smack_to_cipso(smack, &cipso);
+		if (rc == 0) {
+			nlsp->attr.mls.lvl = cipso.smk_level;
+			smack_set_catset(cipso.smk_catset, nlsp);
+		} else {
+			nlsp->attr.mls.lvl = smack_cipso_direct;
+			smack_set_catset(smack, nlsp);
+		}
+		break;
+	default:
+		break;
 	}
 }
 
 /**
  * smack_netlabel - Set the secattr on a socket
  * @sk: the socket
- * @labeled: socket label scheme
  *
  * Convert the outbound smack value (smk_out) to a
  * secattr and attach it to the socket.
  *
  * Returns 0 on success or an error code
  */
-static int smack_netlabel(struct sock *sk, int labeled)
+static int smack_netlabel(struct sock *sk)
 {
-	struct socket_smack *ssp = sk->sk_security;
+	struct socket_smack *ssp;
 	struct netlbl_lsm_secattr secattr;
-	int rc = 0;
+	int rc;
 
-	/*
-	 * Usually the netlabel code will handle changing the
-	 * packet labeling based on the label.
-	 * The case of a single label host is different, because
-	 * a single label host should never get a labeled packet
-	 * even though the label is usually associated with a packet
-	 * label.
-	 */
-	local_bh_disable();
-	bh_lock_sock_nested(sk);
-
-	if (ssp->smk_out == smack_net_ambient ||
-	    labeled == SMACK_UNLABELED_SOCKET)
-		netlbl_sock_delattr(sk);
-	else {
-		netlbl_secattr_init(&secattr);
-		smack_to_secattr(ssp->smk_out, &secattr);
-		rc = netlbl_sock_setattr(sk, sk->sk_family, &secattr);
-		netlbl_secattr_destroy(&secattr);
-	}
-
-	bh_unlock_sock(sk);
-	local_bh_enable();
+	ssp = sk->sk_security;
+	netlbl_secattr_init(&secattr);
+	smack_to_secattr(ssp->smk_out, &secattr);
+	rc = netlbl_sock_setattr(sk, &secattr);
+	netlbl_secattr_destroy(&secattr);
 
 	return rc;
-}
-
-/**
- * smack_netlbel_send - Set the secattr on a socket and perform access checks
- * @sk: the socket
- * @sap: the destination address
- *
- * Set the correct secattr for the given socket based on the destination
- * address and perform any outbound access checks needed.
- *
- * Returns 0 on success or an error code.
- *
- */
-static int smack_netlabel_send(struct sock *sk, struct sockaddr_in *sap)
-{
-	int rc;
-	int sk_lbl;
-	char *hostsp;
-	struct socket_smack *ssp = sk->sk_security;
-	struct smk_audit_info ad;
-
-	rcu_read_lock();
-	hostsp = smack_host_label(sap);
-	if (hostsp != NULL) {
-		sk_lbl = SMACK_UNLABELED_SOCKET;
-#ifdef CONFIG_AUDIT
-		smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_NET);
-		ad.a.u.net.family = sap->sin_family;
-		ad.a.u.net.dport = sap->sin_port;
-		ad.a.u.net.v4info.daddr = sap->sin_addr.s_addr;
-#endif
-		rc = smk_access(ssp->smk_out, hostsp, MAY_WRITE, &ad);
-	} else {
-		sk_lbl = SMACK_CIPSO_SOCKET;
-		rc = 0;
-	}
-	rcu_read_unlock();
-	if (rc != 0)
-		return rc;
-
-	return smack_netlabel(sk, sk_lbl);
 }
 
 /**
@@ -1932,7 +1371,6 @@ static int smack_inode_setsecurity(struct inode *inode, const char *name,
 
 	if (strcmp(name, XATTR_SMACK_SUFFIX) == 0) {
 		nsp->smk_inode = sp;
-		nsp->smk_flags |= SMK_INODE_INSTANT;
 		return 0;
 	}
 	/*
@@ -1951,13 +1389,10 @@ static int smack_inode_setsecurity(struct inode *inode, const char *name,
 		ssp->smk_in = sp;
 	else if (strcmp(name, XATTR_SMACK_IPOUT) == 0) {
 		ssp->smk_out = sp;
-		if (sock->sk->sk_family != PF_UNIX) {
-			rc = smack_netlabel(sock->sk, SMACK_CIPSO_SOCKET);
-			if (rc != 0)
-				printk(KERN_WARNING
-					"Smack: \"%s\" netlbl error %d.\n",
-					__func__, -rc);
-		}
+		rc = smack_netlabel(sock->sk);
+		if (rc != 0)
+			printk(KERN_WARNING "Smack: \"%s\" netlbl error %d.\n",
+			       __func__, -rc);
 	} else
 		return -EOPNOTSUPP;
 
@@ -1984,28 +1419,7 @@ static int smack_socket_post_create(struct socket *sock, int family,
 	/*
 	 * Set the outbound netlbl.
 	 */
-	return smack_netlabel(sock->sk, SMACK_CIPSO_SOCKET);
-}
-
-/**
- * smack_socket_connect - connect access check
- * @sock: the socket
- * @sap: the other end
- * @addrlen: size of sap
- *
- * Verifies that a connection may be possible
- *
- * Returns 0 on success, and error code otherwise
- */
-static int smack_socket_connect(struct socket *sock, struct sockaddr *sap,
-				int addrlen)
-{
-	if (sock->sk == NULL || sock->sk->sk_family != PF_INET)
-		return 0;
-	if (addrlen < sizeof(struct sockaddr_in))
-		return -EINVAL;
-
-	return smack_netlabel_send(sock->sk, (struct sockaddr_in *)sap);
+	return smack_netlabel(sock->sk);
 }
 
 /**
@@ -2036,7 +1450,7 @@ static int smack_flags_to_may(int flags)
  */
 static int smack_msg_msg_alloc_security(struct msg_msg *msg)
 {
-	msg->security = smk_of_current();
+	msg->security = current->security;
 	return 0;
 }
 
@@ -2072,7 +1486,7 @@ static int smack_shm_alloc_security(struct shmid_kernel *shp)
 {
 	struct kern_ipc_perm *isp = &shp->shm_perm;
 
-	isp->security = smk_of_current();
+	isp->security = current->security;
 	return 0;
 }
 
@@ -2090,25 +1504,6 @@ static void smack_shm_free_security(struct shmid_kernel *shp)
 }
 
 /**
- * smk_curacc_shm : check if current has access on shm
- * @shp : the object
- * @access : access requested
- *
- * Returns 0 if current has the requested access, error code otherwise
- */
-static int smk_curacc_shm(struct shmid_kernel *shp, int access)
-{
-	char *ssp = smack_of_shm(shp);
-	struct smk_audit_info ad;
-
-#ifdef CONFIG_AUDIT
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_IPC);
-	ad.a.u.ipc_id = shp->shm_perm.id;
-#endif
-	return smk_curacc(ssp, access, &ad);
-}
-
-/**
  * smack_shm_associate - Smack access check for shm
  * @shp: the object
  * @shmflg: access requested
@@ -2117,10 +1512,11 @@ static int smk_curacc_shm(struct shmid_kernel *shp, int access)
  */
 static int smack_shm_associate(struct shmid_kernel *shp, int shmflg)
 {
+	char *ssp = smack_of_shm(shp);
 	int may;
 
 	may = smack_flags_to_may(shmflg);
-	return smk_curacc_shm(shp, may);
+	return smk_curacc(ssp, may);
 }
 
 /**
@@ -2132,6 +1528,7 @@ static int smack_shm_associate(struct shmid_kernel *shp, int shmflg)
  */
 static int smack_shm_shmctl(struct shmid_kernel *shp, int cmd)
 {
+	char *ssp;
 	int may;
 
 	switch (cmd) {
@@ -2154,7 +1551,9 @@ static int smack_shm_shmctl(struct shmid_kernel *shp, int cmd)
 	default:
 		return -EINVAL;
 	}
-	return smk_curacc_shm(shp, may);
+
+	ssp = smack_of_shm(shp);
+	return smk_curacc(ssp, may);
 }
 
 /**
@@ -2168,10 +1567,11 @@ static int smack_shm_shmctl(struct shmid_kernel *shp, int cmd)
 static int smack_shm_shmat(struct shmid_kernel *shp, char __user *shmaddr,
 			   int shmflg)
 {
+	char *ssp = smack_of_shm(shp);
 	int may;
 
 	may = smack_flags_to_may(shmflg);
-	return smk_curacc_shm(shp, may);
+	return smk_curacc(ssp, may);
 }
 
 /**
@@ -2195,7 +1595,7 @@ static int smack_sem_alloc_security(struct sem_array *sma)
 {
 	struct kern_ipc_perm *isp = &sma->sem_perm;
 
-	isp->security = smk_of_current();
+	isp->security = current->security;
 	return 0;
 }
 
@@ -2213,25 +1613,6 @@ static void smack_sem_free_security(struct sem_array *sma)
 }
 
 /**
- * smk_curacc_sem : check if current has access on sem
- * @sma : the object
- * @access : access requested
- *
- * Returns 0 if current has the requested access, error code otherwise
- */
-static int smk_curacc_sem(struct sem_array *sma, int access)
-{
-	char *ssp = smack_of_sem(sma);
-	struct smk_audit_info ad;
-
-#ifdef CONFIG_AUDIT
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_IPC);
-	ad.a.u.ipc_id = sma->sem_perm.id;
-#endif
-	return smk_curacc(ssp, access, &ad);
-}
-
-/**
  * smack_sem_associate - Smack access check for sem
  * @sma: the object
  * @semflg: access requested
@@ -2240,10 +1621,11 @@ static int smk_curacc_sem(struct sem_array *sma, int access)
  */
 static int smack_sem_associate(struct sem_array *sma, int semflg)
 {
+	char *ssp = smack_of_sem(sma);
 	int may;
 
 	may = smack_flags_to_may(semflg);
-	return smk_curacc_sem(sma, may);
+	return smk_curacc(ssp, may);
 }
 
 /**
@@ -2255,6 +1637,7 @@ static int smack_sem_associate(struct sem_array *sma, int semflg)
  */
 static int smack_sem_semctl(struct sem_array *sma, int cmd)
 {
+	char *ssp;
 	int may;
 
 	switch (cmd) {
@@ -2283,7 +1666,8 @@ static int smack_sem_semctl(struct sem_array *sma, int cmd)
 		return -EINVAL;
 	}
 
-	return smk_curacc_sem(sma, may);
+	ssp = smack_of_sem(sma);
+	return smk_curacc(ssp, may);
 }
 
 /**
@@ -2300,7 +1684,9 @@ static int smack_sem_semctl(struct sem_array *sma, int cmd)
 static int smack_sem_semop(struct sem_array *sma, struct sembuf *sops,
 			   unsigned nsops, int alter)
 {
-	return smk_curacc_sem(sma, MAY_READWRITE);
+	char *ssp = smack_of_sem(sma);
+
+	return smk_curacc(ssp, MAY_READWRITE);
 }
 
 /**
@@ -2313,7 +1699,7 @@ static int smack_msg_queue_alloc_security(struct msg_queue *msq)
 {
 	struct kern_ipc_perm *kisp = &msq->q_perm;
 
-	kisp->security = smk_of_current();
+	kisp->security = current->security;
 	return 0;
 }
 
@@ -2342,25 +1728,6 @@ static char *smack_of_msq(struct msg_queue *msq)
 }
 
 /**
- * smk_curacc_msq : helper to check if current has access on msq
- * @msq : the msq
- * @access : access requested
- *
- * return 0 if current has access, error otherwise
- */
-static int smk_curacc_msq(struct msg_queue *msq, int access)
-{
-	char *msp = smack_of_msq(msq);
-	struct smk_audit_info ad;
-
-#ifdef CONFIG_AUDIT
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_IPC);
-	ad.a.u.ipc_id = msq->q_perm.id;
-#endif
-	return smk_curacc(msp, access, &ad);
-}
-
-/**
  * smack_msg_queue_associate - Smack access check for msg_queue
  * @msq: the object
  * @msqflg: access requested
@@ -2369,10 +1736,11 @@ static int smk_curacc_msq(struct msg_queue *msq, int access)
  */
 static int smack_msg_queue_associate(struct msg_queue *msq, int msqflg)
 {
+	char *msp = smack_of_msq(msq);
 	int may;
 
 	may = smack_flags_to_may(msqflg);
-	return smk_curacc_msq(msq, may);
+	return smk_curacc(msp, may);
 }
 
 /**
@@ -2384,6 +1752,7 @@ static int smack_msg_queue_associate(struct msg_queue *msq, int msqflg)
  */
 static int smack_msg_queue_msgctl(struct msg_queue *msq, int cmd)
 {
+	char *msp;
 	int may;
 
 	switch (cmd) {
@@ -2405,7 +1774,8 @@ static int smack_msg_queue_msgctl(struct msg_queue *msq, int cmd)
 		return -EINVAL;
 	}
 
-	return smk_curacc_msq(msq, may);
+	msp = smack_of_msq(msq);
+	return smk_curacc(msp, may);
 }
 
 /**
@@ -2419,10 +1789,11 @@ static int smack_msg_queue_msgctl(struct msg_queue *msq, int cmd)
 static int smack_msg_queue_msgsnd(struct msg_queue *msq, struct msg_msg *msg,
 				  int msqflg)
 {
-	int may;
+	char *msp = smack_of_msq(msq);
+	int rc;
 
-	may = smack_flags_to_may(msqflg);
-	return smk_curacc_msq(msq, may);
+	rc = smack_flags_to_may(msqflg);
+	return smk_curacc(msp, rc);
 }
 
 /**
@@ -2438,7 +1809,9 @@ static int smack_msg_queue_msgsnd(struct msg_queue *msq, struct msg_msg *msg,
 static int smack_msg_queue_msgrcv(struct msg_queue *msq, struct msg_msg *msg,
 			struct task_struct *target, long type, int mode)
 {
-	return smk_curacc_msq(msq, MAY_READWRITE);
+	char *msp = smack_of_msq(msq);
+
+	return smk_curacc(msp, MAY_READWRITE);
 }
 
 /**
@@ -2451,19 +1824,15 @@ static int smack_msg_queue_msgrcv(struct msg_queue *msq, struct msg_msg *msg,
 static int smack_ipc_permission(struct kern_ipc_perm *ipp, short flag)
 {
 	char *isp = ipp->security;
-	int may = smack_flags_to_may(flag);
-	struct smk_audit_info ad;
+	int may;
 
-#ifdef CONFIG_AUDIT
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_IPC);
-	ad.a.u.ipc_id = ipp->id;
-#endif
-	return smk_curacc(isp, may, &ad);
+	may = smack_flags_to_may(flag);
+	return smk_curacc(isp, may);
 }
 
 /**
  * smack_ipc_getsecid - Extract smack security id
- * @ipp: the object permissions
+ * @ipcp: the object permissions
  * @secid: where result will be saved
  */
 static void smack_ipc_getsecid(struct kern_ipc_perm *ipp, u32 *secid)
@@ -2475,7 +1844,7 @@ static void smack_ipc_getsecid(struct kern_ipc_perm *ipp, u32 *secid)
 
 /**
  * smack_d_instantiate - Make sure the blob is correct on an inode
- * @opt_dentry: dentry where inode will be attached
+ * @opt_dentry: unused
  * @inode: the object
  *
  * Set the inode's security blob if it hasn't been done already.
@@ -2485,11 +1854,9 @@ static void smack_d_instantiate(struct dentry *opt_dentry, struct inode *inode)
 	struct super_block *sbp;
 	struct superblock_smack *sbsp;
 	struct inode_smack *isp;
-	char *csp = smk_of_current();
+	char *csp = current->security;
 	char *fetched;
 	char *final;
-	char trattr[TRANS_TRUE_SIZE];
-	int transflag = 0;
 	struct dentry *dp;
 
 	if (inode == NULL)
@@ -2534,7 +1901,7 @@ static void smack_d_instantiate(struct dentry *opt_dentry, struct inode *inode)
 	switch (sbp->s_magic) {
 	case SMACK_MAGIC:
 		/*
-		 * Casey says that it's a little embarrassing
+		 * Casey says that it's a little embarassing
 		 * that the smack file system doesn't do
 		 * extended attributes.
 		 */
@@ -2556,10 +1923,9 @@ static void smack_d_instantiate(struct dentry *opt_dentry, struct inode *inode)
 		break;
 	case SOCKFS_MAGIC:
 		/*
-		 * Socket access is controlled by the socket
-		 * structures associated with the task involved.
+		 * Casey says sockets get the smack of the task.
 		 */
-		final = smack_known_star.smk_known;
+		final = csp;
 		break;
 	case PROC_SUPER_MAGIC:
 		/*
@@ -2586,16 +1952,7 @@ static void smack_d_instantiate(struct dentry *opt_dentry, struct inode *inode)
 		/*
 		 * This isn't an understood special case.
 		 * Get the value from the xattr.
-		 */
-
-		/*
-		 * UNIX domain sockets use lower level socket data.
-		 */
-		if (S_ISSOCK(inode->i_mode)) {
-			final = smack_known_star.smk_known;
-			break;
-		}
-		/*
+		 *
 		 * No xattr support means, alas, no SMACK label.
 		 * Use the aforeapplied default.
 		 * It would be curious if the label of the task
@@ -2606,22 +1963,19 @@ static void smack_d_instantiate(struct dentry *opt_dentry, struct inode *inode)
 		/*
 		 * Get the dentry for xattr.
 		 */
-		dp = dget(opt_dentry);
-		fetched = smk_fetch(XATTR_NAME_SMACK, inode, dp);
-		if (fetched != NULL) {
-			final = fetched;
-			if (S_ISDIR(inode->i_mode)) {
-				trattr[0] = '\0';
-				inode->i_op->getxattr(dp,
-					XATTR_NAME_SMACKTRANSMUTE,
-					trattr, TRANS_TRUE_SIZE);
-				if (strncmp(trattr, TRANS_TRUE,
-					    TRANS_TRUE_SIZE) == 0)
-					transflag = SMK_INODE_TRANSMUTE;
-			}
+		if (opt_dentry == NULL) {
+			dp = d_find_alias(inode);
+			if (dp == NULL)
+				break;
+		} else {
+			dp = dget(opt_dentry);
+			if (dp == NULL)
+				break;
 		}
-		isp->smk_task = smk_fetch(XATTR_NAME_SMACKEXEC, inode, dp);
-		isp->smk_mmap = smk_fetch(XATTR_NAME_SMACKMMAP, inode, dp);
+
+		fetched = smk_fetch(inode, dp);
+		if (fetched != NULL)
+			final = fetched;
 
 		dput(dp);
 		break;
@@ -2632,7 +1986,7 @@ static void smack_d_instantiate(struct dentry *opt_dentry, struct inode *inode)
 	else
 		isp->smk_inode = final;
 
-	isp->smk_flags |= (SMK_INODE_INSTANT | transflag);
+	isp->smk_flags |= SMK_INODE_INSTANT;
 
 unlockandout:
 	mutex_unlock(&isp->smk_lock);
@@ -2657,7 +2011,7 @@ static int smack_getprocattr(struct task_struct *p, char *name, char **value)
 	if (strcmp(name, "current") != 0)
 		return -EINVAL;
 
-	cp = kstrdup(smk_of_task(task_security(p)), GFP_KERNEL);
+	cp = kstrdup(p->security, GFP_KERNEL);
 	if (cp == NULL)
 		return -ENOMEM;
 
@@ -2681,10 +2035,6 @@ static int smack_getprocattr(struct task_struct *p, char *name, char **value)
 static int smack_setprocattr(struct task_struct *p, char *name,
 			     void *value, size_t size)
 {
-	int rc;
-	struct task_smack *tsp;
-	struct task_smack *oldtsp;
-	struct cred *new;
 	char *newsmack;
 
 	/*
@@ -2707,55 +2057,26 @@ static int smack_setprocattr(struct task_struct *p, char *name,
 	if (newsmack == NULL)
 		return -EINVAL;
 
-	/*
-	 * No process is ever allowed the web ("@") label.
-	 */
-	if (newsmack == smack_known_web.smk_known)
-		return -EPERM;
-
-	oldtsp = p->cred->security;
-	new = prepare_creds();
-	if (new == NULL)
-		return -ENOMEM;
-
-	tsp = new_task_smack(newsmack, oldtsp->smk_forked, GFP_KERNEL);
-	if (tsp == NULL) {
-		kfree(new);
-		return -ENOMEM;
-	}
-	rc = smk_copy_rules(&tsp->smk_rules, &oldtsp->smk_rules, GFP_KERNEL);
-	if (rc != 0)
-		return rc;
-
-	new->security = tsp;
-	commit_creds(new);
+	p->security = newsmack;
 	return size;
 }
 
 /**
  * smack_unix_stream_connect - Smack access on UDS
- * @sock: one sock
- * @other: the other sock
+ * @sock: one socket
+ * @other: the other socket
  * @newsk: unused
  *
  * Return 0 if a subject with the smack of sock could access
  * an object with the smack of other, otherwise an error code
  */
-static int smack_unix_stream_connect(struct sock *sock,
-				     struct sock *other, struct sock *newsk)
+static int smack_unix_stream_connect(struct socket *sock,
+				     struct socket *other, struct sock *newsk)
 {
-	struct socket_smack *ssp = sock->sk_security;
-	struct socket_smack *osp = other->sk_security;
-	struct smk_audit_info ad;
-	int rc = 0;
+	struct inode *sp = SOCK_INODE(sock);
+	struct inode *op = SOCK_INODE(other);
 
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_NET);
-	smk_ad_setfield_u_net_sk(&ad, other);
-
-	if (!capable(CAP_MAC_OVERRIDE))
-		rc = smk_access(ssp->smk_out, osp->smk_in, MAY_WRITE, &ad);
-
-	return rc;
+	return smk_access(smk_of_inode(sp), smk_of_inode(op), MAY_READWRITE);
 }
 
 /**
@@ -2768,47 +2089,15 @@ static int smack_unix_stream_connect(struct sock *sock,
  */
 static int smack_unix_may_send(struct socket *sock, struct socket *other)
 {
-	struct socket_smack *ssp = sock->sk->sk_security;
-	struct socket_smack *osp = other->sk->sk_security;
-	struct smk_audit_info ad;
-	int rc = 0;
+	struct inode *sp = SOCK_INODE(sock);
+	struct inode *op = SOCK_INODE(other);
 
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_NET);
-	smk_ad_setfield_u_net_sk(&ad, other->sk);
-
-	if (!capable(CAP_MAC_OVERRIDE))
-		rc = smk_access(ssp->smk_out, osp->smk_in, MAY_WRITE, &ad);
-
-	return rc;
+	return smk_access(smk_of_inode(sp), smk_of_inode(op), MAY_WRITE);
 }
 
 /**
- * smack_socket_sendmsg - Smack check based on destination host
- * @sock: the socket
- * @msg: the message
- * @size: the size of the message
- *
- * Return 0 if the current subject can write to the destination
- * host. This is only a question if the destination is a single
- * label host.
- */
-static int smack_socket_sendmsg(struct socket *sock, struct msghdr *msg,
-				int size)
-{
-	struct sockaddr_in *sip = (struct sockaddr_in *) msg->msg_name;
-
-	/*
-	 * Perfectly reasonable for this to be NULL
-	 */
-	if (sip == NULL || sip->sin_family != AF_INET)
-		return 0;
-
-	return smack_netlabel_send(sock->sk, sip);
-}
-
-
-/**
- * smack_from_secattr - Convert a netlabel attr.mls.lvl/attr.mls.cat pair to smack
+ * smack_from_secattr - Convert a netlabel attr.mls.lvl/attr.mls.cat
+ * 	pair to smack
  * @sap: netlabel secattr
  * @sip: where to put the result
  *
@@ -2817,66 +2106,44 @@ static int smack_socket_sendmsg(struct socket *sock, struct msghdr *msg,
 static void smack_from_secattr(struct netlbl_lsm_secattr *sap, char *sip)
 {
 	char smack[SMK_LABELLEN];
-	char *sp;
 	int pcat;
 
-	if ((sap->flags & NETLBL_SECATTR_MLS_LVL) != 0) {
+	if ((sap->flags & NETLBL_SECATTR_MLS_LVL) == 0) {
 		/*
-		 * Looks like a CIPSO packet.
 		 * If there are flags but no level netlabel isn't
 		 * behaving the way we expect it to.
 		 *
-		 * Get the categories, if any
 		 * Without guidance regarding the smack value
 		 * for the packet fall back on the network
 		 * ambient value.
 		 */
-		memset(smack, '\0', SMK_LABELLEN);
-		if ((sap->flags & NETLBL_SECATTR_MLS_CAT) != 0)
-			for (pcat = -1;;) {
-				pcat = netlbl_secattr_catmap_walk(
-					sap->attr.mls.cat, pcat + 1);
-				if (pcat < 0)
-					break;
-				smack_catset_bit(pcat, smack);
-			}
-		/*
-		 * If it is CIPSO using smack direct mapping
-		 * we are already done. WeeHee.
-		 */
-		if (sap->attr.mls.lvl == smack_cipso_direct) {
-			memcpy(sip, smack, SMK_MAXLEN);
-			return;
-		}
-		/*
-		 * Look it up in the supplied table if it is not
-		 * a direct mapping.
-		 */
-		smack_from_cipso(sap->attr.mls.lvl, smack, sip);
-		return;
-	}
-	if ((sap->flags & NETLBL_SECATTR_SECID) != 0) {
-		/*
-		 * Looks like a fallback, which gives us a secid.
-		 */
-		sp = smack_from_secid(sap->attr.secid);
-		/*
-		 * This has got to be a bug because it is
-		 * impossible to specify a fallback without
-		 * specifying the label, which will ensure
-		 * it has a secid, and the only way to get a
-		 * secid is from a fallback.
-		 */
-		BUG_ON(sp == NULL);
-		strncpy(sip, sp, SMK_MAXLEN);
+		strncpy(sip, smack_net_ambient, SMK_MAXLEN);
 		return;
 	}
 	/*
-	 * Without guidance regarding the smack value
-	 * for the packet fall back on the network
-	 * ambient value.
+	 * Get the categories, if any
 	 */
-	strncpy(sip, smack_net_ambient, SMK_MAXLEN);
+	memset(smack, '\0', SMK_LABELLEN);
+	if ((sap->flags & NETLBL_SECATTR_MLS_CAT) != 0)
+		for (pcat = -1;;) {
+			pcat = netlbl_secattr_catmap_walk(sap->attr.mls.cat,
+							  pcat + 1);
+			if (pcat < 0)
+				break;
+			smack_catset_bit(pcat, smack);
+		}
+	/*
+	 * If it is CIPSO using smack direct mapping
+	 * we are already done. WeeHee.
+	 */
+	if (sap->attr.mls.lvl == smack_cipso_direct) {
+		memcpy(sip, smack, SMK_MAXLEN);
+		return;
+	}
+	/*
+	 * Look it up in the supplied table if it is not a direct mapping.
+	 */
+	smack_from_cipso(sap->attr.mls.lvl, smack, sip);
 	return;
 }
 
@@ -2892,39 +2159,29 @@ static int smack_socket_sock_rcv_skb(struct sock *sk, struct sk_buff *skb)
 	struct netlbl_lsm_secattr secattr;
 	struct socket_smack *ssp = sk->sk_security;
 	char smack[SMK_LABELLEN];
-	char *csp;
 	int rc;
-	struct smk_audit_info ad;
+
 	if (sk->sk_family != PF_INET && sk->sk_family != PF_INET6)
 		return 0;
 
 	/*
 	 * Translate what netlabel gave us.
 	 */
+	memset(smack, '\0', SMK_LABELLEN);
 	netlbl_secattr_init(&secattr);
-
 	rc = netlbl_skbuff_getattr(skb, sk->sk_family, &secattr);
-	if (rc == 0) {
+	if (rc == 0)
 		smack_from_secattr(&secattr, smack);
-		csp = smack;
-	} else
-		csp = smack_net_ambient;
-
+	else
+		strncpy(smack, smack_net_ambient, SMK_MAXLEN);
 	netlbl_secattr_destroy(&secattr);
-
-#ifdef CONFIG_AUDIT
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_NET);
-	ad.a.u.net.family = sk->sk_family;
-	ad.a.u.net.netif = skb->skb_iif;
-	ipv4_skb_to_auditdata(skb, &ad.a, NULL);
-#endif
 	/*
 	 * Receiving a packet requires that the other end
 	 * be able to write here. Read access is not required.
 	 * This is the simplist possible security model
 	 * for networking.
 	 */
-	rc = smk_access(csp, ssp->smk_in, MAY_WRITE, &ad);
+	rc = smk_access(smack, ssp->smk_in, MAY_WRITE);
 	if (rc != 0)
 		netlbl_skbuff_err(skb, rc, 0);
 	return rc;
@@ -2935,7 +2192,7 @@ static int smack_socket_sock_rcv_skb(struct sock *sk, struct sk_buff *skb)
  * @sock: the socket
  * @optval: user's destination
  * @optlen: size thereof
- * @len: max thereof
+ * @len: max thereoe
  *
  * returns zero on success, an error code otherwise
  */
@@ -2964,7 +2221,7 @@ static int smack_socket_getpeersec_stream(struct socket *sock,
 
 /**
  * smack_socket_getpeersec_dgram - pull in packet label
- * @sock: the peer socket
+ * @sock: the socket
  * @skb: packet data
  * @secid: pointer to where to put the secid of the packet
  *
@@ -2975,61 +2232,72 @@ static int smack_socket_getpeersec_dgram(struct socket *sock,
 
 {
 	struct netlbl_lsm_secattr secattr;
-	struct socket_smack *sp;
+	struct sock *sk;
 	char smack[SMK_LABELLEN];
-	int family = PF_UNSPEC;
-	u32 s = 0;	/* 0 is the invalid secid */
+	int family = PF_INET;
+	u32 s;
 	int rc;
 
-	if (skb != NULL) {
-		if (skb->protocol == htons(ETH_P_IP))
-			family = PF_INET;
-		else if (skb->protocol == htons(ETH_P_IPV6))
-			family = PF_INET6;
+	/*
+	 * Only works for families with packets.
+	 */
+	if (sock != NULL) {
+		sk = sock->sk;
+		if (sk->sk_family != PF_INET && sk->sk_family != PF_INET6)
+			return 0;
+		family = sk->sk_family;
 	}
-	if (family == PF_UNSPEC && sock != NULL)
-		family = sock->sk->sk_family;
+	/*
+	 * Translate what netlabel gave us.
+	 */
+	memset(smack, '\0', SMK_LABELLEN);
+	netlbl_secattr_init(&secattr);
+	rc = netlbl_skbuff_getattr(skb, family, &secattr);
+	if (rc == 0)
+		smack_from_secattr(&secattr, smack);
+	netlbl_secattr_destroy(&secattr);
 
-	if (family == PF_UNIX) {
-		sp = sock->sk->sk_security;
-		s = smack_to_secid(sp->smk_out);
-	} else if (family == PF_INET || family == PF_INET6) {
-		/*
-		 * Translate what netlabel gave us.
-		 */
-		netlbl_secattr_init(&secattr);
-		rc = netlbl_skbuff_getattr(skb, family, &secattr);
-		if (rc == 0) {
-			smack_from_secattr(&secattr, smack);
-			s = smack_to_secid(smack);
-		}
-		netlbl_secattr_destroy(&secattr);
-	}
-	*secid = s;
+	/*
+	 * Give up if we couldn't get anything
+	 */
+	if (rc != 0)
+		return rc;
+
+	s = smack_to_secid(smack);
 	if (s == 0)
 		return -EINVAL;
+
+	*secid = s;
 	return 0;
 }
 
 /**
- * smack_sock_graft - Initialize a newly created socket with an existing sock
- * @sk: child sock
- * @parent: parent socket
+ * smack_sock_graft - graft access state between two sockets
+ * @sk: fresh sock
+ * @parent: donor socket
  *
- * Set the smk_{in,out} state of an existing sock based on the process that
- * is creating the new socket.
+ * Sets the netlabel socket state on sk from parent
  */
 static void smack_sock_graft(struct sock *sk, struct socket *parent)
 {
 	struct socket_smack *ssp;
+	int rc;
 
-	if (sk == NULL ||
-	    (sk->sk_family != PF_INET && sk->sk_family != PF_INET6))
+	if (sk == NULL)
+		return;
+
+	if (sk->sk_family != PF_INET && sk->sk_family != PF_INET6)
 		return;
 
 	ssp = sk->sk_security;
-	ssp->smk_in = ssp->smk_out = smk_of_current();
-	/* cssp->smk_packet is already set in smack_inet_csk_clone() */
+	ssp->smk_in = current->security;
+	ssp->smk_out = current->security;
+	ssp->smk_packet[0] = '\0';
+
+	rc = smack_netlabel(sk);
+	if (rc != 0)
+		printk(KERN_WARNING "Smack: \"%s\" netlbl error %d.\n",
+		       __func__, -rc);
 }
 
 /**
@@ -3044,87 +2312,34 @@ static void smack_sock_graft(struct sock *sk, struct socket *parent)
 static int smack_inet_conn_request(struct sock *sk, struct sk_buff *skb,
 				   struct request_sock *req)
 {
-	u16 family = sk->sk_family;
+	struct netlbl_lsm_secattr skb_secattr;
 	struct socket_smack *ssp = sk->sk_security;
-	struct netlbl_lsm_secattr secattr;
-	struct sockaddr_in addr;
-	struct iphdr *hdr;
 	char smack[SMK_LABELLEN];
 	int rc;
-	struct smk_audit_info ad;
 
-	/* handle mapped IPv4 packets arriving via IPv6 sockets */
-	if (family == PF_INET6 && skb->protocol == htons(ETH_P_IP))
-		family = PF_INET;
+	if (skb == NULL)
+		return -EACCES;
 
-	netlbl_secattr_init(&secattr);
-	rc = netlbl_skbuff_getattr(skb, family, &secattr);
+	memset(smack, '\0', SMK_LABELLEN);
+	netlbl_secattr_init(&skb_secattr);
+	rc = netlbl_skbuff_getattr(skb, sk->sk_family, &skb_secattr);
 	if (rc == 0)
-		smack_from_secattr(&secattr, smack);
+		smack_from_secattr(&skb_secattr, smack);
 	else
 		strncpy(smack, smack_known_huh.smk_known, SMK_MAXLEN);
-	netlbl_secattr_destroy(&secattr);
-
-#ifdef CONFIG_AUDIT
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_NET);
-	ad.a.u.net.family = family;
-	ad.a.u.net.netif = skb->skb_iif;
-	ipv4_skb_to_auditdata(skb, &ad.a, NULL);
-#endif
+	netlbl_secattr_destroy(&skb_secattr);
 	/*
-	 * Receiving a packet requires that the other end be able to write
-	 * here. Read access is not required.
+	 * Receiving a packet requires that the other end
+	 * be able to write here. Read access is not required.
+	 *
+	 * If the request is successful save the peer's label
+	 * so that SO_PEERCRED can report it.
 	 */
-	rc = smk_access(smack, ssp->smk_in, MAY_WRITE, &ad);
-	if (rc != 0)
-		return rc;
-
-	/*
-	 * Save the peer's label in the request_sock so we can later setup
-	 * smk_packet in the child socket so that SO_PEERCRED can report it.
-	 */
-	req->peer_secid = smack_to_secid(smack);
-
-	/*
-	 * We need to decide if we want to label the incoming connection here
-	 * if we do we only need to label the request_sock and the stack will
-	 * propagate the wire-label to the sock when it is created.
-	 */
-	hdr = ip_hdr(skb);
-	addr.sin_addr.s_addr = hdr->saddr;
-	rcu_read_lock();
-	if (smack_host_label(&addr) == NULL) {
-		rcu_read_unlock();
-		netlbl_secattr_init(&secattr);
-		smack_to_secattr(smack, &secattr);
-		rc = netlbl_req_setattr(req, &secattr);
-		netlbl_secattr_destroy(&secattr);
-	} else {
-		rcu_read_unlock();
-		netlbl_req_delattr(req);
-	}
+	rc = smk_access(smack, ssp->smk_in, MAY_WRITE);
+	if (rc == 0)
+		strncpy(ssp->smk_packet, smack, SMK_MAXLEN);
 
 	return rc;
-}
-
-/**
- * smack_inet_csk_clone - Copy the connection information to the new socket
- * @sk: the new socket
- * @req: the connection's request_sock
- *
- * Transfer the connection's peer label to the newly created socket.
- */
-static void smack_inet_csk_clone(struct sock *sk,
-				 const struct request_sock *req)
-{
-	struct socket_smack *ssp = sk->sk_security;
-	char *smack;
-
-	if (req->peer_secid != 0) {
-		smack = smack_from_secid(req->peer_secid);
-		strncpy(ssp->smk_packet, smack, SMK_MAXLEN);
-	} else
-		ssp->smk_packet[0] = '\0';
 }
 
 /*
@@ -3139,17 +2354,17 @@ static void smack_inet_csk_clone(struct sock *sk,
 /**
  * smack_key_alloc - Set the key security blob
  * @key: object
- * @cred: the credentials to use
+ * @tsk: the task associated with the key
  * @flags: unused
  *
  * No allocation required
  *
  * Returns 0
  */
-static int smack_key_alloc(struct key *key, const struct cred *cred,
+static int smack_key_alloc(struct key *key, struct task_struct *tsk,
 			   unsigned long flags)
 {
-	key->security = smk_of_task(cred->security);
+	key->security = tsk->security;
 	return 0;
 }
 
@@ -3167,18 +2382,16 @@ static void smack_key_free(struct key *key)
 /*
  * smack_key_permission - Smack access on a key
  * @key_ref: gets to the object
- * @cred: the credentials to use
+ * @context: task involved
  * @perm: unused
  *
  * Return 0 if the task has read and write to the object,
  * an error code otherwise
  */
 static int smack_key_permission(key_ref_t key_ref,
-				const struct cred *cred, key_perm_t perm)
+				struct task_struct *context, key_perm_t perm)
 {
 	struct key *keyp;
-	struct smk_audit_info ad;
-	char *tsp = smk_of_task(cred->security);
 
 	keyp = key_ref_to_ptr(key_ref);
 	if (keyp == NULL)
@@ -3192,15 +2405,10 @@ static int smack_key_permission(key_ref_t key_ref,
 	/*
 	 * This should not occur
 	 */
-	if (tsp == NULL)
+	if (context->security == NULL)
 		return -EACCES;
-#ifdef CONFIG_AUDIT
-	smk_ad_init(&ad, __func__, LSM_AUDIT_DATA_KEY);
-	ad.a.u.key_struct.key = keyp->serial;
-	ad.a.u.key_struct.key_desc = keyp->description;
-#endif
-	return smk_access(tsp, keyp->security,
-				 MAY_READWRITE, &ad);
+
+	return smk_access(context->security, keyp->security, MAY_READWRITE);
 }
 #endif /* CONFIG_KEYS */
 
@@ -3237,7 +2445,7 @@ static int smack_audit_rule_init(u32 field, u32 op, char *rulestr, void **vrule)
 	if (field != AUDIT_SUBJ_USER && field != AUDIT_OBJ_USER)
 		return -EINVAL;
 
-	if (op != Audit_equal && op != Audit_not_equal)
+	if (op != AUDIT_EQUAL && op != AUDIT_NOT_EQUAL)
 		return -EINVAL;
 
 	*rule = smk_import(rulestr, 0);
@@ -3301,9 +2509,9 @@ static int smack_audit_rule_match(u32 secid, u32 field, u32 op, void *vrule,
 	 * both pointers will point to the same smack_known
 	 * label.
 	 */
-	if (op == Audit_equal)
+	if (op == AUDIT_EQUAL)
 		return (rule == smack);
-	if (op == Audit_not_equal)
+	if (op == AUDIT_NOT_EQUAL)
 		return (rule != smack);
 
 	return 0;
@@ -3322,7 +2530,7 @@ static void smack_audit_rule_free(void *vrule)
 
 #endif /* CONFIG_AUDIT */
 
-/**
+/*
  * smack_secid_to_secctx - return the smack label for a secid
  * @secid: incoming integer
  * @secdata: destination
@@ -3334,13 +2542,12 @@ static int smack_secid_to_secctx(u32 secid, char **secdata, u32 *seclen)
 {
 	char *sp = smack_from_secid(secid);
 
-	if (secdata)
-		*secdata = sp;
+	*secdata = sp;
 	*seclen = strlen(sp);
 	return 0;
 }
 
-/**
+/*
  * smack_secctx_to_secid - return the secid for a smack label
  * @secdata: smack label
  * @seclen: how long result is
@@ -3354,10 +2561,11 @@ static int smack_secctx_to_secid(const char *secdata, u32 seclen, u32 *secid)
 	return 0;
 }
 
-/**
+/*
  * smack_release_secctx - don't do anything.
- * @secdata: unused
- * @seclen: unused
+ * @key_ref: unused
+ * @context: unused
+ * @perm: unused
  *
  * Exists to make sure nothing gets done, and properly
  */
@@ -3365,33 +2573,22 @@ static void smack_release_secctx(char *secdata, u32 seclen)
 {
 }
 
-static int smack_inode_notifysecctx(struct inode *inode, void *ctx, u32 ctxlen)
-{
-	return smack_inode_setsecurity(inode, XATTR_SMACK_SUFFIX, ctx, ctxlen, 0);
-}
-
-static int smack_inode_setsecctx(struct dentry *dentry, void *ctx, u32 ctxlen)
-{
-	return __vfs_setxattr_noperm(dentry, XATTR_NAME_SMACK, ctx, ctxlen, 0);
-}
-
-static int smack_inode_getsecctx(struct inode *inode, void **ctx, u32 *ctxlen)
-{
-	int len = 0;
-	len = smack_inode_getsecurity(inode, XATTR_SMACK_SUFFIX, ctx, true);
-
-	if (len < 0)
-		return len;
-	*ctxlen = len;
-	return 0;
-}
-
 struct security_operations smack_ops = {
 	.name =				"smack",
 
-	.ptrace_access_check =		smack_ptrace_access_check,
+	.ptrace_may_access =		smack_ptrace_may_access,
 	.ptrace_traceme =		smack_ptrace_traceme,
+	.capget = 			cap_capget,
+	.capset_check = 		cap_capset_check,
+	.capset_set = 			cap_capset_set,
+	.capable = 			cap_capable,
 	.syslog = 			smack_syslog,
+	.settime = 			cap_settime,
+	.vm_enough_memory = 		cap_vm_enough_memory,
+
+	.bprm_apply_creds = 		cap_bprm_apply_creds,
+	.bprm_set_security = 		cap_bprm_set_security,
+	.bprm_secureexec = 		cap_bprm_secureexec,
 
 	.sb_alloc_security = 		smack_sb_alloc_security,
 	.sb_free_security = 		smack_sb_free_security,
@@ -3400,8 +2597,6 @@ struct security_operations smack_ops = {
 	.sb_statfs = 			smack_sb_statfs,
 	.sb_mount = 			smack_sb_mount,
 	.sb_umount = 			smack_sb_umount,
-
-	.bprm_set_creds =		smack_bprm_set_creds,
 
 	.inode_alloc_security = 	smack_inode_alloc_security,
 	.inode_free_security = 		smack_inode_free_security,
@@ -3417,6 +2612,8 @@ struct security_operations smack_ops = {
 	.inode_post_setxattr = 		smack_inode_post_setxattr,
 	.inode_getxattr = 		smack_inode_getxattr,
 	.inode_removexattr = 		smack_inode_removexattr,
+	.inode_need_killpriv =		cap_inode_need_killpriv,
+	.inode_killpriv =		cap_inode_killpriv,
 	.inode_getsecurity = 		smack_inode_getsecurity,
 	.inode_setsecurity = 		smack_inode_setsecurity,
 	.inode_listsecurity = 		smack_inode_listsecurity,
@@ -3428,17 +2625,13 @@ struct security_operations smack_ops = {
 	.file_ioctl = 			smack_file_ioctl,
 	.file_lock = 			smack_file_lock,
 	.file_fcntl = 			smack_file_fcntl,
-	.file_mmap =			smack_file_mmap,
 	.file_set_fowner = 		smack_file_set_fowner,
 	.file_send_sigiotask = 		smack_file_send_sigiotask,
 	.file_receive = 		smack_file_receive,
 
-	.cred_alloc_blank =		smack_cred_alloc_blank,
-	.cred_free =			smack_cred_free,
-	.cred_prepare =			smack_cred_prepare,
-	.cred_transfer =		smack_cred_transfer,
-	.kernel_act_as =		smack_kernel_act_as,
-	.kernel_create_files_as =	smack_kernel_create_files_as,
+	.task_alloc_security = 		smack_task_alloc_security,
+	.task_free_security = 		smack_task_free_security,
+	.task_post_setuid =		cap_task_post_setuid,
 	.task_setpgid = 		smack_task_setpgid,
 	.task_getpgid = 		smack_task_getpgid,
 	.task_getsid = 			smack_task_getsid,
@@ -3451,7 +2644,9 @@ struct security_operations smack_ops = {
 	.task_movememory = 		smack_task_movememory,
 	.task_kill = 			smack_task_kill,
 	.task_wait = 			smack_task_wait,
+	.task_reparent_to_init =	cap_task_reparent_to_init,
 	.task_to_inode = 		smack_task_to_inode,
+	.task_prctl =			cap_task_prctl,
 
 	.ipc_permission = 		smack_ipc_permission,
 	.ipc_getsecid =			smack_ipc_getsecid,
@@ -3478,6 +2673,9 @@ struct security_operations smack_ops = {
 	.sem_semctl = 			smack_sem_semctl,
 	.sem_semop = 			smack_sem_semop,
 
+	.netlink_send =			cap_netlink_send,
+	.netlink_recv = 		cap_netlink_recv,
+
 	.d_instantiate = 		smack_d_instantiate,
 
 	.getprocattr = 			smack_getprocattr,
@@ -3487,8 +2685,6 @@ struct security_operations smack_ops = {
 	.unix_may_send = 		smack_unix_may_send,
 
 	.socket_post_create = 		smack_socket_post_create,
-	.socket_connect =		smack_socket_connect,
-	.socket_sendmsg =		smack_socket_sendmsg,
 	.socket_sock_rcv_skb = 		smack_socket_sock_rcv_skb,
 	.socket_getpeersec_stream =	smack_socket_getpeersec_stream,
 	.socket_getpeersec_dgram =	smack_socket_getpeersec_dgram,
@@ -3496,7 +2692,6 @@ struct security_operations smack_ops = {
 	.sk_free_security = 		smack_sk_free_security,
 	.sock_graft = 			smack_sock_graft,
 	.inet_conn_request = 		smack_inet_conn_request,
-	.inet_csk_clone =		smack_inet_csk_clone,
 
  /* key management security hooks */
 #ifdef CONFIG_KEYS
@@ -3516,21 +2711,7 @@ struct security_operations smack_ops = {
 	.secid_to_secctx = 		smack_secid_to_secctx,
 	.secctx_to_secid = 		smack_secctx_to_secid,
 	.release_secctx = 		smack_release_secctx,
-	.inode_notifysecctx =		smack_inode_notifysecctx,
-	.inode_setsecctx =		smack_inode_setsecctx,
-	.inode_getsecctx =		smack_inode_getsecctx,
 };
-
-
-static __init void init_smack_know_list(void)
-{
-	list_add(&smack_known_huh.list, &smack_known_list);
-	list_add(&smack_known_hat.list, &smack_known_list);
-	list_add(&smack_known_star.list, &smack_known_list);
-	list_add(&smack_known_floor.list, &smack_known_list);
-	list_add(&smack_known_invalid.list, &smack_known_list);
-	list_add(&smack_known_web.list, &smack_known_list);
-}
 
 /**
  * smack_init - initialize the smack system
@@ -3539,30 +2720,20 @@ static __init void init_smack_know_list(void)
  */
 static __init int smack_init(void)
 {
-	struct cred *cred;
-	struct task_smack *tsp;
-
 	if (!security_module_enable(&smack_ops))
 		return 0;
-
-	tsp = new_task_smack(smack_known_floor.smk_known,
-				smack_known_floor.smk_known, GFP_KERNEL);
-	if (tsp == NULL)
-		return -ENOMEM;
 
 	printk(KERN_INFO "Smack:  Initializing.\n");
 
 	/*
 	 * Set the security state for the initial task.
 	 */
-	cred = (struct cred *) current->cred;
-	cred->security = tsp;
+	current->security = &smack_known_floor.smk_known;
 
-	/* initialize the smack_know_list */
-	init_smack_know_list();
 	/*
 	 * Initialize locks
 	 */
+	spin_lock_init(&smack_known_unset.smk_cipsolock);
 	spin_lock_init(&smack_known_huh.smk_cipsolock);
 	spin_lock_init(&smack_known_hat.smk_cipsolock);
 	spin_lock_init(&smack_known_star.smk_cipsolock);

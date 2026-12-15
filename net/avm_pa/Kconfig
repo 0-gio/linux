@@ -11,57 +11,35 @@ config AVM_PA
 
 	  If unsure, say N.
 
-config AVM_PA_RPS
-	bool "AVM PA Receive Packet Steering"
-	depends on AVM_PA
-	---help---
-	  The AVM Packet acceleration can be used to let packets travel
-	  directly from input device to output device.
-
-	  If unsure, say N.
-
-config AVM_PA_RPS_QUEUES
-	int "Number of queues for RPS"
-	range 2 32
-	default 4
-	depends on AVM_PA_RPS
-	---help---
-	  The number of queues for RPS. Should be larger or equal to the number of CPUs for
-	  best packet distribution. Must be a power of 2. If less then the number of CPUs,
-	  then higher-numbered CPUs will not be considered for RPS.
-
-	  4 seems to be a good value for our routers. The hash function used has yet to
-	  show that it gives a good distribution for larger amounts of RPS queues.
-
 config AVM_PA_MAX_PID
 	int "AVM Packet acceleration max PIDs"
 	depends on AVM_PA
-	range 8 256
+	range 32 256
 	default 32
 	---help---
 	  Max number of interfaces supported by AVM_PA
-	  allowed range:     8 - 256
-	  reasonable range:  8 -  64
+	  allowed range:     32 - 256
+	  reasonable range:  32 -  64
 
 config AVM_PA_MAX_VPID
 	int "AVM Packet acceleration max VPIDs"
 	depends on AVM_PA
-	range 8 256
+	range 32 256
 	default 32
 	---help---
 	  Max number of virtual interfaces supported by AVM_PA
-	  allowed range:     8 - 256
-	  reasonable range:  8 -  64
+	  allowed range:     32 - 256
+	  reasonable range:  32 -  64
 
 config AVM_PA_MAX_SESSION
 	int "AVM Packet acceleration max Sessions"
 	depends on AVM_PA
-	range 16 32678
+	range 256 32678
 	default 256
 	---help---
 	  Max number of sessions supported by AVM_PA
-	  allowed range:     16 - 32678
-	  reasonable range:  64 -  4096
+	  allowed range:     256 - 32678
+	  reasonable range:  256 -  4096
 
 config AVM_PA_TX_NAPI
 	bool "Call tx_func via NAPI"

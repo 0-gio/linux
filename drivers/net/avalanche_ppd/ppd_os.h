@@ -1,6 +1,6 @@
 /*
  *  OS abstraction (non PAL OS) for PPD driver
- *
+ * 
  * Copyright (C) 2008, Texas Instruments, Incorporated
  *
  * Copyright (C) 2007, Texas Instruments, Inc.
@@ -44,5 +44,5 @@
 #define printEvn(x,...)
 #endif
 
-#define ppd_os_get_io_virt(addr)    ((void *)IO_ADDRESS((void *)(addr)))
-#define ppd_os_get_io_phys(addr)    ((void *)IO_VIRT2PHY((void *)(addr)))
+#define ppd_os_get_io_virt(addr)    IO_ADDRESS(addr)
+#define ppd_os_get_io_phys(addr)    IO_VIRT2PHY(addr)

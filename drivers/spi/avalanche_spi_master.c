@@ -39,26 +39,30 @@
 #include <linux/spinlock.h>
 #include <asm/irq.h>
 #include <asm/io.h>
-#include <arch-avalanche/generic/pal.h>
-#include <linux/device.h>
-#include <linux/platform_device.h>
+/*--- #include <asm/arch/generic/pal.h> ---*/
+#include <mach/generic/pal_os.h>
+#include <mach/generic/pal_sys.h>
+#include<linux/device.h>
+#include<linux/platform_device.h>
 #include <linux/spi/spi.h>
 #include <linux/spi/avalanche_spi.h>
 #include <linux/spi/avalanche_spi_bitbang.h>
+
+#include <mach/puma5_spi.h>
 
 //#define CONFIG_SPI_DEBUG 1
 
 #if defined(CONFIG_SPI_DEBUG)
 #define DEBUG(fmt,arg...)  printk(KERN_EMERG fmt , ##arg);
 #else
-#define DEBUG(fmt,arg...)
+#define DEBUG(fmt,arg...) 
 #endif
 
 #define ENTER DEBUG(">>>>> [ENTR %s-%d] \n", __FUNCTION__, __LINE__);
 #define EXIT  DEBUG("<<<<< [EXIT %s-%d] \n", __FUNCTION__, __LINE__);
 
 
-#define FLEN_MASK       0x00000FFF
+#define FLEN_MASK       0x00000FFF 
 #define SPI_BITS_PER_WORD(cmd) ((cmd &0x00F80000) >> 19)
 #define ERROR			-1
 
@@ -66,15 +70,15 @@
 * CONTROLLER REG FLAGS *
 ************************************************/
 /* SPI clk Control Reg FLags */
-#define SPI_FREQ 				(2000000)
+#define SPI_FREQ 				(2000000) 
 /* Default 2 MHz according to "UR8 EVM Spec 0.1.pdf". */
 #define SPI_CLK_EN				(1 << 31)
 
 /* SPI Device control Reg Flags */
-#define SET_DD0 				 0x00
-#define SET_DD1 				 0x00
-#define SET_DD2 				 0x00
-#define SET_DD3 				 0x00
+#define SET_DD0 				 0x00	
+#define SET_DD1 				 0x00	
+#define SET_DD2 				 0x00	
+#define SET_DD3 				 0x00	
 #define SET_CKPOL_SLAVE_0 	    (0x01)
 #define SET_CKPHA_SLAVE_0 		(0x01 << 2)
 #define SET_CKPOL_SLAVE_1 		(0x01 << 8)
@@ -127,15 +131,15 @@
 #endif
 
 /* SPI Controller registers */
-struct avalanche_spi_reg {
+struct avalanche_spi_reg {		
 	volatile u32 rev_id;    /* MODULE ADDRESS + 0x00 */
-	volatile u32 clk_ctrl;	/* MODULE ADDRESS + 0x04 */
+	volatile u32 clk_ctrl;	/* MODULE ADDRESS + 0x04 */ 
 	volatile u32 dev_cfg;	/* MODULE ADDRESS + 0x08 */
 	volatile u32 cmd;		/* MODULE ADDRESS + 0x0C */
 	volatile u32 status;	/* MODULE ADDRESS + 0x10 */
 	volatile u32 data;		/* MODULE ADDRESS + 0x14 */
 	volatile u32 mm_spi_setup[NUM_MMSPI_REGS];
-							/* MODULE ADDRESS + 0x18,0x1c,0x20,x024 */
+							/* MODULE ADDRESS + 0x18,0x1c,0x20,x024 */ 
 	volatile u32 mm_spi_switch; /* MODULE ADDRESS + 0x28 */
 };
 
@@ -232,8 +236,8 @@ static int spi_master_reg_dump(unsigned long spi_master)
 };
 #endif
 
-/*
- * Bitbang layer uses this interface to set the framelength
+/* 
+ * Bitbang layer uses this interface to set the framelength 
  * for the slave device for current transfer in progress
  */
 void avalanche_spi_set_flen(struct spi_device *spi, u32 flen)
@@ -247,8 +251,8 @@ void avalanche_spi_set_flen(struct spi_device *spi, u32 flen)
         udelay(10);
     }
 
-    avalanche_spi->slave[spi->chip_select].frame_len = ((flen-1) & FLEN_MASK);
-	DEBUG("flen = %d, frame_len = %d\n", flen,
+	avalanche_spi->slave[spi->chip_select].frame_len = ((flen-1) & FLEN_MASK);
+	DEBUG("flen = %d, frame_len = %d\n", flen, 
 		  avalanche_spi->slave[spi->chip_select].frame_len);
 	EXIT
 }
@@ -260,7 +264,7 @@ static void avalanche_spi_chipselect(struct spi_device *spi, int value)
 {
 	struct avalanche_spi *avalanche_spi;
     /* determine - active high or active low */
-	u8 pol = spi->mode & SPI_CS_HIGH ? 1 : 0;
+	u8 pol = spi->mode & SPI_CS_HIGH ? 1 : 0; 
 	u32 regval = 0;
 	struct ctlr_cs_sel_t ctlr_cs_sel;
 	u8 cs;
@@ -277,11 +281,11 @@ static void avalanche_spi_chipselect(struct spi_device *spi, int value)
 	avalanche_spi->slave[spi->chip_select].active_cs = ctlr_cs_sel.cs;
 	ctlr_cs_sel.pol = pol;
 
-	/* board specific chip select logic decides the polarity and cs line for
-     * the controller
+	/* board specific chip select logic decides the polarity and cs line for 
+     * the controller 
      */
 	if ( value == BITBANG_CS_ACTIVE) {
-		if (avalanche_spi->activate_cs)
+		if (avalanche_spi->activate_cs) 
             /* Activate the chip select signal in the board */
 			avalanche_spi->activate_cs(spi->chip_select, pol , &ctlr_cs_sel);
 	}
@@ -298,9 +302,9 @@ static void avalanche_spi_chipselect(struct spi_device *spi, int value)
 	/*Read the value from device configuration (SPIDC) register*/
 	regval = avalanche_spi->base->dev_cfg;
 
-	/* Mask out bits in regval which we are going to set.
-	 * (bits 0 to 2, 8 to 10, 16 to 18 and 24 to 26).
-	 * These bits will determine the chip select polarity, clock polarity and
+	/* Mask out bits in regval which we are going to set. 
+	 * (bits 0 to 2, 8 to 10, 16 to 18 and 24 to 26). 
+	 * These bits will determine the chip select polarity, clock polarity and 
 	 * clock phase for 1st, 2nd, 3rd and 4th slave devices.
      */
 	switch(cs)
@@ -315,7 +319,7 @@ static void avalanche_spi_chipselect(struct spi_device *spi, int value)
 			if(pol)
 				regval |= (1<<1);
 
-			regval |= SET_DD0;
+			regval |= SET_DD0; 
             /* only required if operating at higher freq than SPI controller */
 			break;
 
@@ -364,7 +368,7 @@ static void avalanche_spi_chipselect(struct spi_device *spi, int value)
 		default:
 			break;
 	}
-	/* Write the configuration parameter to the device config register (SPIDC)
+	/* Write the configuration parameter to the device config register (SPIDC) 
      */
 	avalanche_spi->base->dev_cfg = regval;
 	DEBUG("[DC=%x , CS=%x, pol=%x\n] ",regval, cs, pol);
@@ -379,10 +383,10 @@ static void avalanche_spi_chipselect(struct spi_device *spi, int value)
  * @t: spi transfer in which transfer info is filled
  *
  * This function determines data transfer method (8/16/32 bit transfer).
- * It will also set the SPI Clock Control register according to
+ * It will also set the SPI Clock Control register according to 
  * SPI slave device freq.
  */
-static int avalanche_spi_setup_transfer( struct spi_device *spi,
+static int avalanche_spi_setup_transfer( struct spi_device *spi, 
                                          struct spi_transfer *t )
 {
 	struct avalanche_spi *avalanche_spi;
@@ -401,13 +405,13 @@ static int avalanche_spi_setup_transfer( struct spi_device *spi,
 	}
 
 	/* if bits_per_word is not set then set it default */
-	if (!bits_per_word)
+	if (!bits_per_word) 
 		bits_per_word = spi->bits_per_word;
 
-	/* Assign function pointer to appropriate transfer method 8bit/16bit or
-     * 32bit transfer
+	/* Assign function pointer to appropriate transfer method 8bit/16bit or 
+     * 32bit transfer 
      */
-	if (bits_per_word <= 8)
+	if (bits_per_word <= 8) 
 	{
 		avalanche_spi->get_rx = avalanche_spi_rx_buf_u8;
 		avalanche_spi->get_tx = avalanche_spi_tx_buf_u8;
@@ -428,7 +432,7 @@ static int avalanche_spi_setup_transfer( struct spi_device *spi,
 	if(t && !hz) {
 		goto no_freq;
 	}
-
+		
 	if(!hz)  {
 		hz = spi->max_speed_hz;
 		if(!hz)  {
@@ -450,26 +454,26 @@ static int avalanche_spi_setup_transfer( struct spi_device *spi,
 /**************************************************************************/
 no_freq:
 	regval = 0;
-	/*SPMOD_LEN macro will shift the bits_per_word value to bits number
+	/*SPMOD_LEN macro will shift the bits_per_word value to bits number 
 	19 to 23 of SPI command register.*/
 	regval |= SPMODE_LEN(bits_per_word-1);
 	/* Determine the slave device to operate on */
- 	if (avalanche_spi->activate_cs)
+ 	if (avalanche_spi->activate_cs) 
 		/* Activate the chip select signal in the board */
-		avalanche_spi->activate_cs(spi->chip_select,
+		avalanche_spi->activate_cs(spi->chip_select, 
 							((spi->mode & SPI_CS_HIGH) ? 1 : 0), &ctlr_cs_sel);
 
- 	regval |= (ctlr_cs_sel.cs << 28);
+ 	regval |= (ctlr_cs_sel.cs << 28);  
 
 #ifdef SPI_INTERRUPT_MODE
 	/* We are using the interrupt mode
-	 * enable interrupt for WC and FC
+	 * enable interrupt for WC and FC 
 	 */
-	regval |= SPI_INT_ENABLE;
+	regval |= SPI_INT_ENABLE; 
 #endif
 
-	/* write command to the SPI command register (SPICR)
-	 * We can't write partial command to SPI command register bcoz if we do
+	/* write command to the SPI command register (SPICR) 
+	 * We can't write partial command to SPI command register bcoz if we do 
      * that then CS will be low and command will be executed. So we need to
      * store this command into the SPI controller structure and write into
 	 * SPI command register in avalanche_spi_bufs function.
@@ -504,7 +508,7 @@ static int avalanche_spi_setup(struct spi_device *spi)
         udelay(10);
     }
 
-    /*if bits per word length is zero then set it default 8*/
+	/*if bits per word length is zero then set it default 8*/
 	if (!spi->bits_per_word)
 		spi->bits_per_word = 8;
 
@@ -575,6 +579,7 @@ unsigned int spi_get_avg_latency()
 }
 #endif /* SPI_PROFILE */
 
+
 static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 {
 	struct avalanche_spi *avalanche_spi;
@@ -589,7 +594,7 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 	int actual_length = 0;
 
 /*------------------------- SFI START  -------------------------------------*/
-	struct avalanche_sfi_dev_info_t *sfi =
+	struct avalanche_sfi_dev_info_t *sfi = 
 			(struct avalanche_sfi_dev_info_t*)(spi->controller_data);
 	avalanche_spi = spi_master_get_devdata(spi->master);
 
@@ -603,22 +608,22 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 		old_mode = avalanche_spi->base->mm_spi_switch;
 		DEBUG("Initializing the SFI mode Registers \n");
 		/* fill mm spi setup registers */
-		if( sfi->initialized == 0 )
+		if( sfi->initialized == 0 ) 
 		{
-            avalanche_spi->base->mm_spi_setup[spi->chip_select] =
+			avalanche_spi->base->mm_spi_setup[spi->chip_select] = 
 #ifdef SPI_ENABLE_MMSPI_WRITE
-                sfi->write_cmd << MMSPI_WRITE_CMD_POS;
+							sfi->write_cmd << MMSPI_WRITE_CMD_POS;	
 #else
-                0 << MMSPI_WRITE_CMD_POS;
+							0 << MMSPI_WRITE_CMD_POS;	
 #endif
-			avalanche_spi->base->mm_spi_setup[spi->chip_select] |=
-							sfi->dual_read<< MMSPI_DUAL_READ_POS;
-			avalanche_spi->base->mm_spi_setup[spi->chip_select] |=
-							sfi->num_dummy_bytes << MMSPI_NUM_DUMMY_BYTES_POS;
-			avalanche_spi->base->mm_spi_setup[spi->chip_select] |=
-						sfi->num_addr_bytes << MMSPI_NUM_ADDR_BYTES_POS;
-			avalanche_spi->base->mm_spi_setup[spi->chip_select] |=
-						sfi->read_cmd << MMSPI_READ_CMD_POS;
+			avalanche_spi->base->mm_spi_setup[spi->chip_select] |= 
+							sfi->dual_read<< MMSPI_DUAL_READ_POS;	
+			avalanche_spi->base->mm_spi_setup[spi->chip_select] |= 
+							sfi->num_dummy_bytes << MMSPI_NUM_DUMMY_BYTES_POS;	
+			avalanche_spi->base->mm_spi_setup[spi->chip_select] |= 
+						sfi->num_addr_bytes << MMSPI_NUM_ADDR_BYTES_POS;	
+			avalanche_spi->base->mm_spi_setup[spi->chip_select] |= 
+						sfi->read_cmd << MMSPI_READ_CMD_POS;	
 
 			DEBUG("MMSPI REG %d contains spi->chip_select0x%x\n",
 					spi->chip_select,(unsigned int)
@@ -629,23 +634,23 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 		DEBUG("Before calling Client Transfer Function in \
 			  avalanche_spi_bufs \n");
 		if(t->rx_buf == NULL)
-		{
+		{	
 			DEBUG("in function %s t->rx_buff  is NULL 0x%x\n", __FUNCTION__,
 				   (unsigned)t->rx_buf);
 		}
-		DEBUG("Before calling Client Transfer in func %s t->rx_buff is 0x%x\n",
+		DEBUG("Before calling Client Transfer in func %s t->rx_buff is 0x%x\n", 
 				__FUNCTION__, (unsigned)t->rx_buf);
 
 		actual_length = sfi->sfi_transfer(spi,t);
 		DEBUG("After calling Client Transfer Fun in avalanche_spi_bufs\n");
 		avalanche_spi->base->mm_spi_switch = old_mode;
-		/* Do we need to revert the sfi->mode here ? */
+		/* Do we need to revert the sfi->mode here ? */ 
 		DEBUG("Actual Length in %s : %d\n", __FUNCTION__, actual_length);
 		return actual_length;
 	}
-	else
+	else 
 	{
-		DEBUG(" IN CORE SPI MODE\n");
+		DEBUG(" IN CORE SPI MODE\n");	
 		avalanche_spi->base->mm_spi_switch = AVALANCHE_CORE_SPI_MODE;
 
 	}
@@ -668,11 +673,11 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 		bits_per_word = t->bits_per_word;
 	}
 	/* if bits_per_word is not set then set it default */
-	if (!bits_per_word)
+	if (!bits_per_word) 
 		bits_per_word = spi->bits_per_word;
 
-	/* Assign function pointer to appropriate transfer method 8bit/16bit or
-     * 32bit transfer
+	/* Assign function pointer to appropriate transfer method 8bit/16bit or 
+     * 32bit transfer 
      */
 	if( bits_per_word <= 8 ){
 		avalanche_spi->slave[spi->chip_select].bytes_per_word = 1;
@@ -687,27 +692,25 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 		return ERROR;
     }
 	
-	/*
-	 * update spi frequency - this is done for every transer becoz previous
+	/* 
+	 * update spi frequency - this is done for every transer becoz previous 
 	 * might have been for some other slave device and it would have operated
 	 * in a different frequency
 	 */
 #ifndef CONFIG_MACH_PUMA5
-#ifndef CONFIG_MACH_PUMA6
-	avalanche_spi->base->clk_ctrl =
+	avalanche_spi->base->clk_ctrl = 
 		avalanche_spi->slave[spi->chip_select].clk_ctrl_to_write;
-#endif
 #endif
 
 	avalanche_spi->count = t->len >> conv;
-	DEBUG("chipselect=%d, bytes_per_word=%d, t->len=%d, conv=%d\n",
+	DEBUG("chipselect=%d, bytes_per_word=%d, t->len=%d, conv=%d\n", 
 	spi->chip_select, avalanche_spi->slave[spi->chip_select].bytes_per_word,
 	t->len, conv);
 
 	INIT_COMPLETION(avalanche_spi->done);
 
 	/* Determine the command to execute READ or WRITE */
-	if( t->tx_buf ){
+	if( t->tx_buf ){	
 		regval = SPI_CMD_WRITE;
 		DEBUG("Settng WRITE cmd\n");
 	}
@@ -717,18 +720,18 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 		DEBUG("Settng READ cmd\n");
 	}
 
-#ifdef SPI_INTERRUPT_MODE
-	/* clean the bits */
-	avalanche_spi->slave[spi->chip_select].cmd_to_write &= ~(0x30FFF);
+#ifdef SPI_INTERRUPT_MODE 
+	/* clean the bits */	
+	avalanche_spi->slave[spi->chip_select].cmd_to_write &= ~(0x30FFF); 
 
 	/* update command to write with frame length and the read/write command */
-	avalanche_spi->slave[spi->chip_select].cmd_to_write |= regval |
+	avalanche_spi->slave[spi->chip_select].cmd_to_write |= regval | 
 						(avalanche_spi->slave[spi->chip_select].frame_len);
 
 	DEBUG("avalanche_spi->count=%d \n",avalanche_spi->count);
 
-	/* The ISR needs the information about current slave device whose
-     * transmission is in progress
+	/* The ISR needs the information about current slave device whose 
+     * transmission is in progress 
      */
 	avalanche_spi->spi = spi;
 	/* Are we going to write data to the slave device? */
@@ -740,11 +743,11 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 		#endif
 		avalanche_spi->base->data = word;
 	}
-
+			
 	/* Start the transfer */
-	avalanche_spi->base->cmd =
+	avalanche_spi->base->cmd = 
 		avalanche_spi->slave[spi->chip_select].cmd_to_write;
-	enable_irq(LNXINTNUM(avalanche_spi->irq));
+	enable_irq(LNXINTNUM(avalanche_spi->irq)); 
 
 	DEBUG("[C_WRITTEN=%x]\n",
 		avalanche_spi->slave[spi->chip_select].cmd_to_write);
@@ -754,15 +757,15 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 	wait_for_completion(&avalanche_spi->done);
 
 	/* If we are working in polling mode */
-#else
-	/* clean the bits */
-	avalanche_spi->slave[spi->chip_select].cmd_to_write &= ~(0x30FFF);
+#else	
+	/* clean the bits */	
+	avalanche_spi->slave[spi->chip_select].cmd_to_write &= ~(0x30FFF); 
 	/* update command to write with frame length and the read/write command */
-	avalanche_spi->slave[spi->chip_select].cmd_to_write |=
-		regval | avalanche_spi->slave[spi->chip_select].frame_len;
+	avalanche_spi->slave[spi->chip_select].cmd_to_write |= 
+		regval | avalanche_spi->slave[spi->chip_select].frame_len;	
 
 	DEBUG("reg_val = %x, frm_len=%d, c2w=%x\n", regval, 
-	avalanche_spi->slave[spi->chip_select].frame_len,
+	avalanche_spi->slave[spi->chip_select].frame_len, 
 	avalanche_spi->slave[spi->chip_select].cmd_to_write);
 
 	DEBUG("avalanche_spi->count=%d \n",avalanche_spi->count);
@@ -770,7 +773,7 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 	/* start dispatching the words */
  	while(avalanche_spi->count > 0)
 	{
-        if (avalanche_spi->tx)
+		if (avalanche_spi->tx)
        	{
 			/* write the word to be transmitted into the data register */
 			word = avalanche_spi->get_tx(avalanche_spi);
@@ -780,29 +783,28 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 			avalanche_spi->base->data = word;
 			DEBUG("[D=%x]\n", word);
 		}
-
+		
 		/* issue the command */
 		DEBUG("[C=%x]\n",avalanche_spi->slave[spi->chip_select].cmd_to_write);
-		avalanche_spi->base->cmd =
+		avalanche_spi->base->cmd = 
                           avalanche_spi->slave[spi->chip_select].cmd_to_write;
-
 
 		/* Wait for busy bit/word complete to clear */
 		timeout = jiffies + AVALANCHE_SPI_DELAY;
-		do
-		{
+		do 
+		{   
 			event = avalanche_spi->base->status;
 			/* Mask off all bits except word complete */
 			if(((event & 0x3) == 0x2)){
         	    break;
-            }          
-            if(time_after(jiffies, timeout))
+			}
+			if(time_after(jiffies, timeout))
     	        printk(KERN_ERR "[SPI] -> Word complete not set for a long time even \
 						after busy bit is cleared, status=%x\n", event);
 		}while(time_after(timeout, jiffies));
-
+	
 		DEBUG("SPI status_reg_val=%x\n", event);
-    	/* do we have something to read from the slave device */
+		/* do we have something to read from the slave device */
 		if (avalanche_spi->rx)
 		{
            	rx_data = avalanche_spi->base->data;
@@ -814,8 +816,8 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 	}
 #endif
 
-	/* SPI Framework maintains the count only in bytes so convert
-     * back to bytes
+	/* SPI Framework maintains the count only in bytes so convert 
+     * back to bytes 
      */
 
 	avalanche_spi->count <<= conv;
@@ -824,7 +826,7 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 	#ifdef SPI_PROFILE
 	spi_end_profile();
 	printk("Finished Profiling\n");
-	printk("Bytes Transfered = %d, Bytes Pending = %d\n",
+	printk("Bytes Transfered = %d, Bytes Pending = %d\n", 
            (t->len-avalanche_spi->count), avalanche_spi->count);
 	#endif
 	avalanche_spi->base->mm_spi_switch = old_mode;
@@ -837,10 +839,10 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
  * avalanche_spi_irq - probe function for SPI Master Controller
  * @irq: IRQ number for this SPI Master
  * @context_data: structure for SPI Master controller avalanche_spi
- * @ptregs:
+ * @ptregs: 
  *
  * ISR will determine that interrupt arrives either for READ or WRITE command.
- * According to command it will do the appropriate action. It will check
+ * According to command it will do the appropriate action. It will check 
  * transfer length and if it is not zero then dispatch transfer command again.
  * If transfer length is zero then it will indicate the COMPLETION so that
  * avalanche_spi_bufs function can go ahead.
@@ -850,7 +852,7 @@ irqreturn_t avalanche_spi_irq( s32 irq, void *context_data,
 {
 
 	struct avalanche_spi *avalanche_spi = context_data;
-#ifdef SPI_INTERRUPT_MODE
+#ifdef SPI_INTERRUPT_MODE	
 	volatile u32 event = 0x1,word_complete, cmd;
 	u32 bits_per_word;
 	u32 rx_data;
@@ -863,9 +865,9 @@ irqreturn_t avalanche_spi_irq( s32 irq, void *context_data,
 #ifdef SPI_INT_TASKLET
 	DEBUG("IN_IRQ\n");
 	avalanche_spi->have_interrupt = 1;
-	disable_irq(LNXINTNUM(avalanche_spi->irq));
+	disable_irq(LNXINTNUM(avalanche_spi->irq));	
 
-	DEBUG("Further SPI interrupts disabled\n");
+	DEBUG("Further SPI interrupts disabled\n");	
 	/* invoke the tasklet */
 	tasklet_hi_schedule(&(avalanche_spi->tasklet));
 	DEBUG("SPI tasklet re-scheduled\n");
@@ -877,8 +879,8 @@ irqreturn_t avalanche_spi_irq( s32 irq, void *context_data,
 
     /* Busy bit should not be set */
 	timeout = jiffies + AVALANCHE_SPI_DELAY;
-	do
-	{
+	do 
+	{   
 		event = avalanche_spi->base->status;
 		/* Mask off all other bits except busy bit */
 		if(!( (event & 0x01) & 0x1) ){
@@ -892,7 +894,7 @@ irqreturn_t avalanche_spi_irq( s32 irq, void *context_data,
 
 	word_complete = event & WC_INT;
 
-	ret = IRQ_HANDLED;
+	ret = IRQ_HANDLED; 
 	/* IRQ_HANDLED = 1 defined in linux_interrupt.h */
 
 	if( word_complete )
@@ -911,16 +913,16 @@ irqreturn_t avalanche_spi_irq( s32 irq, void *context_data,
 		}
 		avalanche_spi->count -= 1;
 
-		/* If the number of words to be transmitted is not zero
-    	 * then dispatch transfer command again
+		/* If the number of words to be transmitted is not zero 
+    	 * then dispatch transfer command again 
          */
 		if( avalanche_spi->count > 0 )
 		{
 			if( avalanche_spi->tx )
 			{
 				u32 word = avalanche_spi->get_tx(avalanche_spi);
-
-				#ifdef AVALANCHE_SPI_IP_FIX
+			
+				#ifdef AVALANCHE_SPI_IP_FIX	
 				word <<= (32- bits_per_word);
 				#endif
 				avalanche_spi->base->data = word;
@@ -928,22 +930,22 @@ irqreturn_t avalanche_spi_irq( s32 irq, void *context_data,
 				DEBUG("DIRQ=%x\n", word);
 
 			}
-			DEBUG("CONT_IRQ = %x\n",
+			DEBUG("CONT_IRQ = %x\n", 
                   avalanche_spi->slave[spi->chip_select].cmd_to_write);
 
-			/* issue the continue command */
-			avalanche_spi->base->cmd =
-                   avalanche_spi->slave[spi->chip_select].cmd_to_write;
+			/* issue the continue command */	
+			avalanche_spi->base->cmd = 
+                   avalanche_spi->slave[spi->chip_select].cmd_to_write; 
 		}
 		else
 		{
 			/* disab?le interrupt after frame completion */
-			disable_irq(LNXINTNUM(avalanche_spi->irq));
+			disable_irq(LNXINTNUM(avalanche_spi->irq));		
 			/* Notify the completion. avalanche_spi_bufs can now go ahead*/
-			complete (&avalanche_spi->done);
+			complete (&avalanche_spi->done); 
 		}
 	}
-
+	
 	return ret;
 #endif
 }
@@ -986,8 +988,8 @@ spi_tasklet_soft_schedule:
             EXIT
             return;
 		}
-        /* don't waste any time in checking for busy, instead reschedule
-		 * ourself
+        /* don't waste any time in checking for busy, instead reschedule 
+		 * ourself 
          */
         tasklet_hi_schedule(&(avalanche_spi->tasklet));
         EXIT
@@ -1011,15 +1013,15 @@ spi_tasklet_soft_schedule:
 
 	avalanche_spi->count -= 1;
 	/* If the number of words to be transmitted is not zero  then dispatch
-     * transfer command again
+     * transfer command again 
      */
 	if (avalanche_spi->count > 0)
 	{
 		if (avalanche_spi->tx)
 		{
 			u32 word = avalanche_spi->get_tx(avalanche_spi);
-
-			#ifdef AVALANCHE_SPI_IP_FIX
+	
+			#ifdef AVALANCHE_SPI_IP_FIX	
 			word <<= (32- bits_per_word);
 			#endif
 			avalanche_spi->base->data = word;
@@ -1028,12 +1030,12 @@ spi_tasklet_soft_schedule:
 
 		}
 
-		DEBUG("CONT_IRQ = %x\n",
+		DEBUG("CONT_IRQ = %x\n", 
                avalanche_spi->slave[spi->chip_select].cmd_to_write);
 
-		/* issue the continue command */
-		avalanche_spi->base->cmd =
-                avalanche_spi->slave[spi->chip_select].cmd_to_write;
+		/* issue the continue command */	
+		avalanche_spi->base->cmd = 
+                avalanche_spi->slave[spi->chip_select].cmd_to_write; 
 		goto spi_tasklet_soft_schedule;
 	}
 	else
@@ -1041,7 +1043,7 @@ spi_tasklet_soft_schedule:
 		avalanche_spi->have_interrupt = 0;
 		DEBUG("Sending Completion notification to spi_bufs\n");
 		/* Notify the completion. avalanche_spi_bufs can now go ahead */
-		complete (&avalanche_spi->done);
+		complete (&avalanche_spi->done); 
 	}
 	EXIT
 	return;
@@ -1063,7 +1065,7 @@ spi_tasklet_soft_schedule:
  * with plateform_device struct which contains the device specific info
  * like bus_num, max_chipselect (how many slave devices can be connected),
  * clock freq. of SPI controller, SPI controller's memory range, IRQ number etc.
- * This info will be provided by board specific code which will reside in
+ * This info will be provided by board specific code which will reside in 
  * linux-2.6.10/arch/mips/mips-boards/avalanche_avalanche/avalanche_yamuna code.
  * This function will map the SPI controller's memory, register IRQ,
  * Reset SPI controller and setting its registers to default value.
@@ -1071,7 +1073,7 @@ spi_tasklet_soft_schedule:
  * can register transfer method to work queue.
  */
 
-static int avalanche_spi_probe(struct platform_device *pdev)
+int __init avalanche_spi_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct spi_master *master;
@@ -1154,14 +1156,14 @@ static int avalanche_spi_probe(struct platform_device *pdev)
 	/* Register for SPI Interrupt */
 	ret = request_irq(LNXINTNUM( avalanche_spi->irq), avalanche_spi_irq,
 								 SA_INTERRUPT , "ti_spi", avalanche_spi );
-
+	
 	if( ret != 0 )
 	{
 		DEBUG("request_irq fails\n");
 		goto unmap_io;
 	}
-
-	disable_irq(LNXINTNUM(avalanche_spi->irq));
+	
+	disable_irq(LNXINTNUM(avalanche_spi->irq));		
 #endif /* SPI_INTERRUPT_MODE */
 
 	master->bus_num = pdata->bus_num;
@@ -1169,9 +1171,7 @@ static int avalanche_spi_probe(struct platform_device *pdev)
 
 	/* SPI controller initializations */
 #ifndef CONFIG_MACH_PUMA5
-#ifndef CONFIG_MACH_PUMA6
 	avalanche_spi->base->clk_ctrl 	= 0;
-#endif
 #endif
 	avalanche_spi->base->dev_cfg 	= 0;
 	avalanche_spi->base->data		= 0;
@@ -1181,9 +1181,13 @@ static int avalanche_spi_probe(struct platform_device *pdev)
 
 	if (ret != 0)
 		goto free_irq;
-	printk(KERN_INFO "%u: AVALANCHE SPI Controller driver at 0x%p \
-          (irq = %d)\n",pdata->bus_num, avalanche_spi->base, avalanche_spi->irq);
 
+	printk(KERN_INFO "%s: AVALANCHE SPI Controller driver at base=0x%p, phys=%#lx, virt=0x%p, irq=%d\n",
+          dev->bus_id, 
+		  (void *)avalanche_spi->base, 
+          virt_to_phys((void *)avalanche_spi->base), 
+          phys_to_virt((unsigned long)avalanche_spi->base), 
+          avalanche_spi->irq);
 	return ret;
 
 free_irq:
@@ -1218,7 +1222,7 @@ void avalanche_spi_unlock_flash_busy_state( struct spi_device *spi )
  * @dev: platform_device structure which contains plateform specific data
  *
  * This function will do the reverse action of avalanche_spi_probe function
- * It will free the IRQ and SPI controller's memory region.
+ * It will free the IRQ and SPI controller's memory region. 
  * It will also call spi_bitbang_stop to destroy the work queue which was
  * created by spi_bitbang_start.
  */
@@ -1254,7 +1258,7 @@ static struct platform_driver avalanche_spi_driver = {
 	.suspend   = NULL,
 	.resume    = NULL,
 };
-
+   
 
 static int __init avalanche_spi_init(void)
 {
@@ -1267,6 +1271,8 @@ static void __exit avalanche_spi_exit(void)
 {
 	platform_driver_unregister(&avalanche_spi_driver);
 }
+
+/*--- subsys_initcall(avalanche_spi_init); ---*/
 
 module_init(avalanche_spi_init);
 module_exit(avalanche_spi_exit);

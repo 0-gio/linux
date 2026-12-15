@@ -7,7 +7,9 @@
 #define irq_canonicalize(i)	(i)
 #endif
 
-#define NR_IRQS_LEGACY	16
+#ifndef NR_IRQS
+#define NR_IRQS	128u
+#endif
 
 /*
  * Use this value to indicate lack of interrupt
@@ -19,7 +21,6 @@
 
 #ifndef __ASSEMBLY__
 struct irqaction;
-struct pt_regs;
 extern void migrate_irqs(void);
 
 extern void asm_do_IRQ(unsigned int, struct pt_regs *);

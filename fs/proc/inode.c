@@ -16,35 +16,62 @@
 #include <linux/limits.h>
 #include <linux/init.h>
 #include <linux/module.h>
+#include <linux/smp_lock.h>
 #include <linux/sysctl.h>
-#include <linux/slab.h>
 
 #include <asm/system.h>
 #include <asm/uaccess.h>
 
 #include "internal.h"
 
-static void proc_evict_inode(struct inode *inode)
+struct proc_dir_entry *de_get(struct proc_dir_entry *de)
+{
+	atomic_inc(&de->count);
+	return de;
+}
+
+/*
+ * Decrements the use count and checks for deferred deletion.
+ */
+void de_put(struct proc_dir_entry *de)
+{
+	lock_kernel();
+	if (!atomic_read(&de->count)) {
+		printk("de_put: entry %s already free!\n", de->name);
+		unlock_kernel();
+		return;
+	}
+
+	if (atomic_dec_and_test(&de->count))
+		free_proc_entry(de);
+	unlock_kernel();
+}
+
+/*
+ * Decrement the use count of the proc_dir_entry.
+ */
+static void proc_delete_inode(struct inode *inode)
 {
 	struct proc_dir_entry *de;
-	struct ctl_table_header *head;
 
 	truncate_inode_pages(&inode->i_data, 0);
-	end_writeback(inode);
 
 	/* Stop tracking associated processes */
 	put_pid(PROC_I(inode)->pid);
 
 	/* Let go of any associated proc directory entry */
 	de = PROC_I(inode)->pde;
-	if (de)
-		pde_put(de);
-	head = PROC_I(inode)->sysctl;
-	if (head) {
-		rcu_assign_pointer(PROC_I(inode)->sysctl, NULL);
-		sysctl_head_put(head);
+	if (de) {
+		if (de->owner)
+			module_put(de->owner);
+		de_put(de);
 	}
+	if (PROC_I(inode)->sysctl)
+		sysctl_head_put(PROC_I(inode)->sysctl);
+	clear_inode(inode);
 }
+
+struct vfsmount *proc_mnt;
 
 static struct kmem_cache * proc_inode_cachep;
 
@@ -67,16 +94,9 @@ static struct inode *proc_alloc_inode(struct super_block *sb)
 	return inode;
 }
 
-static void proc_i_callback(struct rcu_head *head)
-{
-	struct inode *inode = container_of(head, struct inode, i_rcu);
-	INIT_LIST_HEAD(&inode->i_dentry);
-	kmem_cache_free(proc_inode_cachep, PROC_I(inode));
-}
-
 static void proc_destroy_inode(struct inode *inode)
 {
-	call_rcu(&inode->i_rcu, proc_i_callback);
+	kmem_cache_free(proc_inode_cachep, PROC_I(inode));
 }
 
 static void init_once(void *foo)
@@ -99,7 +119,7 @@ static const struct super_operations proc_sops = {
 	.alloc_inode	= proc_alloc_inode,
 	.destroy_inode	= proc_destroy_inode,
 	.drop_inode	= generic_delete_inode,
-	.evict_inode	= proc_evict_inode,
+	.delete_inode	= proc_delete_inode,
 	.statfs		= simple_statfs,
 };
 
@@ -110,7 +130,7 @@ static void __pde_users_dec(struct proc_dir_entry *pde)
 		complete(pde->pde_unload_completion);
 }
 
-void pde_users_dec(struct proc_dir_entry *pde)
+static void pde_users_dec(struct proc_dir_entry *pde)
 {
 	spin_lock(&pde->pde_unload_lock);
 	__pde_users_dec(pde);
@@ -222,7 +242,8 @@ static long proc_reg_unlocked_ioctl(struct file *file, unsigned int cmd, unsigne
 {
 	struct proc_dir_entry *pde = PDE(file->f_path.dentry->d_inode);
 	long rv = -ENOTTY;
-	long (*ioctl)(struct file *, unsigned int, unsigned long);
+	long (*unlocked_ioctl)(struct file *, unsigned int, unsigned long);
+	int (*ioctl)(struct inode *, struct file *, unsigned int, unsigned long);
 
 	spin_lock(&pde->pde_unload_lock);
 	if (!pde->proc_fops) {
@@ -230,11 +251,19 @@ static long proc_reg_unlocked_ioctl(struct file *file, unsigned int cmd, unsigne
 		return rv;
 	}
 	pde->pde_users++;
-	ioctl = pde->proc_fops->unlocked_ioctl;
+	unlocked_ioctl = pde->proc_fops->unlocked_ioctl;
+	ioctl = pde->proc_fops->ioctl;
 	spin_unlock(&pde->pde_unload_lock);
 
-	if (ioctl)
-		rv = ioctl(file, cmd, arg);
+	if (unlocked_ioctl) {
+		rv = unlocked_ioctl(file, cmd, arg);
+		if (rv == -ENOIOCTLCMD)
+			rv = -EINVAL;
+	} else if (ioctl) {
+		lock_kernel();
+		rv = ioctl(file->f_path.dentry->d_inode, file, cmd, arg);
+		unlock_kernel();
+	}
 
 	pde_users_dec(pde);
 	return rv;
@@ -418,13 +447,17 @@ static const struct file_operations proc_reg_file_ops_no_compat = {
 };
 #endif
 
-struct inode *proc_get_inode(struct super_block *sb, struct proc_dir_entry *de)
+struct inode *proc_get_inode(struct super_block *sb, unsigned int ino,
+				struct proc_dir_entry *de)
 {
 	struct inode * inode;
 
-	inode = iget_locked(sb, de->low_ino);
+	if (!try_module_get(de->owner))
+		goto out_mod;
+
+	inode = iget_locked(sb, ino);
 	if (!inode)
-		return NULL;
+		goto out_ino;
 	if (inode->i_state & I_NEW) {
 		inode->i_mtime = inode->i_atime = inode->i_ctime = CURRENT_TIME;
 		PROC_I(inode)->fd = 0;
@@ -456,8 +489,13 @@ struct inode *proc_get_inode(struct super_block *sb, struct proc_dir_entry *de)
 		}
 		unlock_new_inode(inode);
 	} else
-	       pde_put(de);
+	       module_put(de->owner);
 	return inode;
+
+out_ino:
+	module_put(de->owner);
+out_mod:
+	return NULL;
 }			
 
 int proc_fill_super(struct super_block *s)
@@ -471,8 +509,8 @@ int proc_fill_super(struct super_block *s)
 	s->s_op = &proc_sops;
 	s->s_time_gran = 1;
 	
-	pde_get(&proc_root);
-	root_inode = proc_get_inode(s, &proc_root);
+	de_get(&proc_root);
+	root_inode = proc_get_inode(s, PROC_ROOT_INO, &proc_root);
 	if (!root_inode)
 		goto out_no_root;
 	root_inode->i_uid = 0;
@@ -485,6 +523,6 @@ int proc_fill_super(struct super_block *s)
 out_no_root:
 	printk("proc_read_super: get root inode failed\n");
 	iput(root_inode);
-	pde_put(&proc_root);
+	de_put(&proc_root);
 	return -ENOMEM;
 }

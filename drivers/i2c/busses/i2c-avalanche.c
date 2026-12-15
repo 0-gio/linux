@@ -1,36 +1,49 @@
 /*
  *
- * i2c-avalanche.h
+ * i2c-avalanche.c
  * Description:
- * see below
+ * IIC driver for TI IIC adaptors implementation
  *
+ * Copyright (C) 2008 Texas Instruments Incorporated - http://www.ti.com/ 
+ * 
+ * 
+ *  Redistribution and use in source and binary forms, with or without 
+ *  modification, are permitted provided that the following conditions 
+ *  are met:
  *
- * Copyright (C) 2008-2014, Texas Instruments, Incorporated
+ *    Redistributions of source code must retain the above copyright 
+ *    notice, this list of conditions and the following disclaimer.
  *
- *  This program is free software; you can distribute it and/or modify it
- *  under the terms of the GNU General Public License (Version 2) as
- *  published by the Free Software Foundation.
+ *    Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the 
+ *    documentation and/or other materials provided with the   
+ *    distribution.
  *
- *  This program is distributed in the hope it will be useful, but WITHOUT
- *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
- *  for more details.
+ *    Neither the name of Texas Instruments Incorporated nor the names of
+ *    its contributors may be used to endorse or promote products derived
+ *    from this software without specific prior written permission.
  *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
+ *  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS 
+ *  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT 
+ *  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ *  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT 
+ *  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, 
+ *  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT 
+ *  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ *  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ *  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT 
+ *  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE 
+ *  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
- */
-
+*/
 
 /** \file   i2c-avalanche.c
-    \brief  i2c driver for TI IIC adaptiors
+    \brief  IIC driver for TI IIC adaptors
 
     FOR DOCUMENTATION OF FUNCTIONS: Refer file i2c-avalanche.h
     \author     PSP TII
     \version    0.1
  */
-
 #include <linux/kernel.h>
 #include <linux/ioport.h>
 #include <linux/module.h>
@@ -44,8 +57,8 @@
 #include <asm/irq.h>
 #include <asm/io.h>
 #include <linux/i2c.h>
-#include<linux/i2c-algo-avalanche.h>
 #include "i2c-avalanche.h"
+#include "../algos/i2c-algo-avalanche.h"
 
 #if defined(CONFIG_I2C_DEBUG_BUS)
 #define DEBUG_IIC_BUS(fmt,arg...)  printk(fmt , ##arg)
@@ -53,15 +66,13 @@
 #define DEBUG_IIC_BUS(fmt,arg...)
 #endif
 
-#if defined (CONFIG_MACH_PUMA5)
 /* global defines */
 extern unsigned int avalanche_get_vbus_freq(void);
-#endif
 
 static int clock = CONFIG_I2C_AVALANCHE_CLOCK;
 static int polling_mode = CONFIG_I2C_AVALANCHE_FORCE_POLLED_MODE;
 static int spike_filter = CONFIG_I2C_AVALANCHE_SPIKE_FILTER;
-
+static unsigned int iic_base = AVALANCHE_IIC_REGS_BASE;
 
 static struct iic_avalanche iic_avalanche_priv_data =  
 {
@@ -102,18 +113,19 @@ static int iic_avalanche_getclock(void *data )
     return( avalanche_priv_data->clock);
 }
 
-static irqreturn_t iic_avalanche_handler( int this_irq, void *dev_id)
+static inline int iic_avalanche_cmd_complete(void)
 {
-	volatile unsigned int status = 0;
-
-    /* Read any I2C master register to clear the interrupt*/
+	volatile unsigned int status;
     status = iic_avalanche_getiic((unsigned long )
     		 (iic_avalanche_priv_data.iic_base + 0xc ));	
+    return !(status & 0x4000);
+}
 
-	if(!( status & 0x4000 ) )
-	{
-		wake_up_interruptible(iic_avalanche_priv_data.iic_wait);
-	}
+
+static irqreturn_t iic_avalanche_handler( int this_irq, void *dev_id)
+{
+    if (iic_avalanche_cmd_complete())
+		wake_up_interruptible(&iic_avalanche_priv_data.iic_wait);
 
     return IRQ_HANDLED;
 }
@@ -125,8 +137,9 @@ static void iic_avalanche_waitforpin( void *data )
      * sleep.  This process will be awakened by two events -- either the
      * the I2C peripheral interrupts or the timeout expires. (timeout is set to 50msec)
      */
-	timeout = interruptible_sleep_on_timeout(iic_avalanche_priv_data.iic_wait,
-                                             (5 * (HZ/100)));
+    timeout = wait_event_interruptible_timeout(iic_avalanche_priv_data.iic_wait,
+	                                           iic_avalanche_cmd_complete(),
+											   (5 * HZ) /100);
 	if(timeout == 0)
 	{
 		DEBUG_IIC_BUS("No I2C interrupt for a long period (timeout \
@@ -146,7 +159,7 @@ static int iic_hw_resrc_init(void)
 	       if( request_irq( iic_avalanche_priv_data.iic_irq,
                            iic_avalanche_handler, flags, "TI IIC", NULL ) < 0 )
 	       {
-				printk("ERROR request_irq failed in iic_hw_resrc_init\n" );
+				printk(KERN_ERR "request_irq failed in iic_hw_resrc_init\n" );
 				return AVALANCHE_I2C_ERROR;
 		   }
     	   else 
@@ -158,6 +171,7 @@ static int iic_hw_resrc_init(void)
 	}
 	return 0;
 }
+
 void iic_avalanche_release(void)
 {
     if(!iic_avalanche_priv_data.polling_mode)
@@ -183,7 +197,8 @@ static struct i2c_algo_iic_data iic_avalanche_data = {
 
 
 static struct i2c_adapter iic_avalanche_adapter = {
-	.owner     = THIS_MODULE,
+    .owner     = THIS_MODULE,
+    .id        = I2C_HW_AVALANCHE_ID,
 	.class     = I2C_CLASS_ALL, 
 	.algo      = NULL,           
 	.algo_data = &iic_avalanche_data,
@@ -199,51 +214,41 @@ static int iic_avalanche_init( void )
 {
 	int ret = 0;
 
-    DEBUG_IIC_BUS("Initialize Avalanche IIC adapter module\n");
+    printk(KERN_INFO "Initialize Avalanche IIC-over-VLYNQ adapter module\n");
 
 	iic_avalanche_priv_data.clock			= clock;
 	iic_avalanche_priv_data.polling_mode	= polling_mode;
 	iic_avalanche_priv_data.spike_filter	= spike_filter;
+    iic_avalanche_priv_data.iic_base    = iic_base;
 
-	DEBUG_IIC_BUS("values of the parameters is \n clock = %d\n  \ polling_mode \
-				 = %d\n spike_filter = %d\n",iic_avalanche_priv_data.clock,
-     			iic_avalanche_priv_data.polling_mode,
-                iic_avalanche_priv_data.spike_filter);
+    DEBUG_IIC_BUS("values of the parameters is \n clock = %d\n polling_mode = %d\n spike_filter = %d\n iic_base = 0x%x\n",
+                iic_avalanche_priv_data.clock, iic_avalanche_priv_data.polling_mode,
+                iic_avalanche_priv_data.spike_filter,(unsigned int)iic_avalanche_priv_data.iic_base );
 
-	/* Validate mode of the Driver */
+	/* Valodate mode of the Driver */
 	if( iic_avalanche_priv_data. polling_mode != 0 && 
 		iic_avalanche_priv_data.polling_mode != 1 )
 	{
-        printk("Invalid mode defaulting to Interrupt mode\n");
+        printk(KERN_ERR "Invalid mode defaulting to Interrupt mode\n");
  	    iic_avalanche_priv_data.polling_mode = 0; 
 	}
     /* Validate clock frequency */ 
    	if( iic_avalanche_priv_data.clock < AVALANCHE_I2C_MIN_CLOCK || 
         iic_avalanche_priv_data.clock > AVALANCHE_I2C_MAX_CLOCK )  
     {
-        printk("Invalid clock defaulting to 400KHz\n");
+        printk(KERN_ERR "Invalid clock defaulting to 400KHz\n");
         iic_avalanche_priv_data.clock = AVALANCHE_I2C_MAX_CLOCK;
     }
     /* Validate spike_filter */ 
    	if(	iic_avalanche_priv_data.spike_filter < 0 ||
 		iic_avalanche_priv_data.spike_filter > 7  )
 	{
-        printk("Invalid spike filter defaulting to 0\n");
+        printk(KERN_ERR "Invalid spike filter defaulting to 0\n");
  	    iic_avalanche_priv_data.spike_filter = 0; 
 	}
-	iic_avalanche_priv_data.iic_wait = kmalloc( sizeof(wait_queue_head_t),
-												GFP_KERNEL);
+	init_waitqueue_head(&iic_avalanche_priv_data.iic_wait);
 
-	if(iic_avalanche_priv_data.iic_wait == NULL) 
-	{
-		printk("TI I2C Bus : kmalloc failed\n");
-		return -ENOMEM;	
-	}
-	else
-	{
-	    init_waitqueue_head(iic_avalanche_priv_data.iic_wait);
-	}
-	/*initialize the data lock */
+	/*initilise the data lock */
 	mutex_init(&(iic_avalanche_priv_data.avalanche_i2c_lock));
 
 	iic_avalanche_data.data = (void *)&iic_avalanche_priv_data;
@@ -251,7 +256,7 @@ static int iic_avalanche_init( void )
     if( iic_hw_resrc_init() == 0 )
     {
         DEBUG_IIC_BUS("calling add bus\n");
-        if( i2c_avalanche_add_bus(&iic_avalanche_adapter) < 0)
+        if( iov_avalanche_add_bus(&iic_avalanche_adapter) < 0)
         {
 			ret = -ENODEV;
 			goto i2c_avalanche_bus_fail;
@@ -262,13 +267,14 @@ static int iic_avalanche_init( void )
 		ret = -ENODEV;
 		goto i2c_avalanche_bus_fail;
 	}
-  //  DEBUG_IIC_BUS("Found device at %#x irq %d.\n",
-   //          (unsigned int)piic->iic_base,(unsigned int)piic->iic_irq);
+    DEBUG_IIC_BUS("Found device at %#x irq %d.\n",
+             (unsigned int)iic_avalanche_priv_data.iic_base,
+			 (unsigned int)iic_avalanche_priv_data.iic_irq);
 	return ret;
 
 i2c_avalanche_bus_fail:
+	printk(KERN_ERR "TI I2C Bus :i2c_avalanche_bus_fail\n");
 	iic_avalanche_release();
-	kfree(iic_avalanche_priv_data.iic_wait);
 	return ret;
 }
 
@@ -276,7 +282,6 @@ static void iic_avalanche_exit( void )
 {
     i2c_del_adapter(&iic_avalanche_adapter);
     iic_avalanche_release();
-	kfree(iic_avalanche_priv_data.iic_wait);
 }
 
 module_init(iic_avalanche_init);
@@ -298,3 +303,7 @@ MODULE_PARM_DESC(clock,
 module_param(clock,int,S_IRUSR | S_IRGRP | S_IROTH);
 MODULE_PARM_DESC(polling_mode,
                  "\n\t\tSet Polling_mode=1 for  polling mode, for interrupt mode set polling_mode=0 <Range:0/1> ");
+
+module_param(iic_base,uint,S_IRUSR | S_IRGRP | S_IROTH);
+MODULE_PARM_DESC(iic_base,
+                 "\n\t\tSet remote I2C base address ");

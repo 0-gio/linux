@@ -5,30 +5,21 @@
  * see below
  *
  *
- * GPL LICENSE SUMMARY
+ * Copyright (C) 2008, Texas Instruments, Incorporated
  *
- *  Copyright(c) 2008-2013 Intel Corporation.
- *
- *  This program is free software; you can redistribute it and/or modify 
- *  it under the terms of version 2 of the GNU General Public License as
+ *  This program is free software; you can distribute it and/or modify it
+ *  under the terms of the GNU General Public License (Version 2) as
  *  published by the Free Software Foundation.
  *
- *  This program is distributed in the hope that it will be useful, but 
- *  WITHOUT ANY WARRANTY; without even the implied warranty of 
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU 
- *  General Public License for more details.
+ *  This program is distributed in the hope it will be useful, but WITHOUT
+ *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ *  for more details.
  *
+ *  You should have received a copy of the GNU General Public License along
+ *  with this program; if not, write to the Free Software Foundation, Inc.,
+ *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
- *  You should have received a copy of the GNU General Public License 
- *  along with this program; if not, write to the Free Software 
- *  Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
- *  The full GNU General Public License is included in this distribution 
- *  in the file called LICENSE.GPL.
- *
- *  Contact Information:
- *  Intel Corporation
- *  2200 Mission College Blvd.
- *  Santa Clara, CA  97052
  */
 
 
@@ -44,8 +35,18 @@
 #include "ddc_cpgmac_f_Drv.h"
 #ifdef CONFIG_ARM_AVALANCHE_PPD
 
-#include <arch-avalanche/puma5/puma5_pp.h>
+#ifdef CONFIG_ARCH_PUMA5
+#include <mach/puma5_pp.h>
+#else /* #ifdef CONFIG_ARCH_PUMA5 */
+#include <asm/arch/puma5/puma5_pp.h>
+#endif /* #ifdef CONFIG_ARCH_PUMA5 */
+
 #endif
+
+#include <mach/hw_gpio.h>
+#include <asm/mach_avm.h>
+
+#define AVM_6312_PHY_RESET_GPIO 28
 /* Version macro */
 #define CPMAC_DDC_MAJOR_VERSION         0
 #define CPMAC_DDC_MINOR_VERSION         2
@@ -64,7 +65,11 @@ const PRIVATE Char CpmacDDCVersionString[] = "CPGMAC_F DDC version 0.2";
 PRIVATE Bool CpmacDDCInstCreated[CPMAC_MAX_INSTANCES] = { False, False };
 PRIVATE CpmacDDCObj *CpmacDDCObject[CPMAC_MAX_INSTANCES] = { NULL, NULL };
 PRIVATE Uint32 CpmacDDCNumInst = 0;
+#ifdef CPMAC_DDC_DEBUG
+Uint32 CpmacDDCDebug = CPMAC_DDC_DEBUG_DEFAULT_FLAG;
+#else
 Uint32 CpmacDDCDebug = 1;
+#endif
 
 /* Internal functions */
 PRIVATE PAL_Result DDC_cpmacInit(CpmacDDCObj * hDDC, CpmacInitConfig * initCfg);
@@ -279,6 +284,8 @@ Int cpmacUpdatePhyStatus(CpmacDDCObj * hDDC)
 
     setPhyMode = hDDC->initCfg.phyMode;
 
+    hDDC->MacControl = hDDC->regs->MacControl;
+
     /* No Phy Condition */
     if (setPhyMode & SNWAY_NOPHY) {
         /* No Phy condition, always linked */
@@ -305,6 +312,7 @@ Int cpmacUpdatePhyStatus(CpmacDDCObj * hDDC)
     }
 
     if (hDDC->status.PhyLinked) {
+        hDDC->MacControl |= (1 << 5);  /* enable gmii */
         /*  Retreive Duplex and Speed and the Phy Number  */
         if (setPhyMode & SNWAY_LPBK) {
             hDDC->status.PhyDuplex = 1;
@@ -322,16 +330,30 @@ Int cpmacUpdatePhyStatus(CpmacDDCObj * hDDC)
 #endif		
         hDDC->status.PhySpeed = hDDC->status.PhySpeed >> 10;
         
+        if(hDDC->status.PhySpeed == 2) {
+            printk(KERN_ERR "[%s] PhySpeed = 2 (1000 MBit Mode)\n", __FUNCTION__);
+            hDDC->MacControl |= 1 << CSL_CPMAC_MACCONTROL_GIGABITEN_SHIFT;  /* Gigabit Mode voll duplex only */
+            hDDC->MacControl |= 1 << CSL_CPMAC_MACCONTROL_GIGFORCE_SHIFT;  /* Force Gigabit */
+            hDDC->status.PhyDuplex = 1;
+        } else {
+            printk(KERN_ERR "[%s] PhySpeed = %d (10/100 MBit Mode)\n", __FUNCTION__, hDDC->status.PhySpeed);
+            hDDC->MacControl &= ~(1 << CSL_CPMAC_MACCONTROL_GIGFORCE_SHIFT);  /* Disable Force of GBit Mode */
+            hDDC->MacControl &= ~(1 << CSL_CPMAC_MACCONTROL_GIGABITEN_SHIFT);  /* 100/10 Mode half and full duplex */
+        }
+        
         hDDC->status.PhyNum = cpswHalCommonMiiMdioGetPhyNum(PhyDev);
 
         /* Set the duplex bit in maccontrol */
         if (hDDC->status.PhyDuplex) {
-            hDDC->MacControl |=
-                (1 << CSL_CPMAC_MACCONTROL_FULLDUPLEXEN_SHIFT);
+            hDDC->MacControl |= (1 << CSL_CPMAC_MACCONTROL_FULLDUPLEXEN_SHIFT);
         } else {
-            hDDC->MacControl &=
-                ~(1 << CSL_CPMAC_MACCONTROL_FULLDUPLEXEN_SHIFT);
+            hDDC->MacControl &= ~(1 << CSL_CPMAC_MACCONTROL_FULLDUPLEXEN_SHIFT);
         }
+    } else {
+        hDDC->MacControl &= ~(1 << CSL_CPMAC_MACCONTROL_FULLDUPLEXEN_SHIFT);
+        hDDC->MacControl &= ~(1 << CSL_CPMAC_MACCONTROL_GIGFORCE_SHIFT);  /* Disable Force of GBit Mode */
+        hDDC->MacControl &= ~(1 << CSL_CPMAC_MACCONTROL_GIGABITEN_SHIFT);  /* 100/10 Mode half and full duplex */
+        hDDC->MacControl &= ~(1 << 5);  /* disable gmii */
     }
 
     /* Write mac control register from stored value */
@@ -339,10 +361,12 @@ Int cpmacUpdatePhyStatus(CpmacDDCObj * hDDC)
 
   cpmacUpdatePhyStatus_Exit:
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_PORT_UPDATE,
-                     "\ncpmacUpdatePhyStatus:%d: MacControl=%08X, Status: Phy=%d, Speed=%s, Duplex=%s",
-                     hDDC->ddcObj.instId, hDDC->MacControl,
+                     "\ncpmacUpdatePhyStatus:%d: MacControl(0x%p)=%08X, Status: Phy=%d, Speed=%s, Duplex=%s",
+                     hDDC->ddcObj.instId, 
+                     &hDDC->regs->MacControl,
+                     hDDC->regs->MacControl,
                      hDDC->status.PhyNum,
-                     (hDDC->status.PhySpeed) ? "100" : "10",
+                     (hDDC->status.PhySpeed) ? ((hDDC->status.PhySpeed == 2) ? "1000" : "100") : "10",
                      (hDDC->status.PhyDuplex) ? "Full" : "Half");
 
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_BUSY_FUNCTION_EXIT, "\n- cpmacUpdatePhyStatus:%d:", hDDC->ddcObj.instId);
@@ -663,15 +687,20 @@ void cpmacSetMacHwCfg(CpmacDDCObj * hDDC)
 
     macCfg = &hDDC->initCfg.macCfg;
 
+#ifdef CONFIG_AVM_CPMAC_SWITCH
+    hDDC->status.PhySpeed = 2;
+	macCfg->gigForce = 1;
+#endif
+
     macControl =
         CSL_FMK(CPMAC_MACCONTROL_RXVLANEN, macCfg->rxVlanEn) |
         CSL_FMK(CPMAC_MACCONTROL_EXTEN, macCfg->extEn) |
-        CSL_FMK(CPMAC_MACCONTROL_GIGFORCE, ((hDDC->status.PhySpeed == 2)?1:0)) |
+        CSL_FMK(CPMAC_MACCONTROL_GIGFORCE, (hDDC->status.PhySpeed == 2) ? macCfg->gigForce : 0) |
         CSL_FMK(CPMAC_MACCONTROL_IFCTLA, macCfg->ifCtlA) |
         CSL_FMK(CPMAC_MACCONTROL_IFCTLB, macCfg->ifCtlB) |
         CSL_FMK(CPMAC_MACCONTROL_CMDIDLE, macCfg->cmdIdle) |
         CSL_FMK(CPMAC_MACCONTROL_TXSHORTGAPEN, macCfg->txShortGapEnable) |
-        CSL_FMK(CPMAC_MACCONTROL_GIGABITEN, ((hDDC->status.PhySpeed == 2)?1:0)) |
+        CSL_FMK(CPMAC_MACCONTROL_GIGABITEN, (hDDC->status.PhySpeed == 2) ? 1 : 0) |
         CSL_FMK(CPMAC_MACCONTROL_TXPACEEN, macCfg->txPacingEnable) |
         (hDDC->MacControl & CSL_CPMAC_MACCONTROL_MIIEN_MASK) |
         CSL_FMK(CPMAC_MACCONTROL_TXFLOWEN, macCfg->txFlowEnable) |
@@ -809,7 +838,12 @@ PAL_Result DDC_cpmacCreateInstance(Uint32 instId, DDA_Handle hDDA,
 PRIVATE PAL_Result DDC_cpmacDeleteInstance(CpmacDDCObj * hDDC, Ptr param)
 {
     PAL_Result retCode = CPMAC_SUCCESS;
-    Uint32 instId = hDDC->initCfg.instId;
+    Uint32 instId;
+
+    if(hDDC == NULL) {
+        return (CPMAC_ERR_DEV_NOT_INSTANTIATED);
+    }
+    instId = hDDC->initCfg.instId;
 
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_FUNCTION_ENTRY,"\n+ DDC_cpmacDeleteInstance %d", instId);
 
@@ -935,7 +969,13 @@ PRIVATE PAL_Result DDC_cpmacOpen(CpmacDDCObj * hDDC, Ptr param)
 
     /* If not already out of reset, bring MII out of reset */
     PAL_sysResetCtrl(hDDC->initCfg.mdioResetLine, OUT_OF_RESET);
+
+#ifndef CONFIG_AVM_CPMAC_SWITCH  /* 6312 */
+    /* Bring the PHY out of reset */
+    avm_gpio_ctrl(AVM_6312_PHY_RESET_GPIO, GPIO_PIN, GPIO_OUTPUT_PIN);
+    avm_gpio_out_bit(AVM_6312_PHY_RESET_GPIO, 1);
     PAL_osWaitMsecs(1);
+#endif
 
     /* Get init config info structure pointer for easy access */
     initCfg = &hDDC->initCfg;
@@ -1921,6 +1961,10 @@ PRIVATE PAL_Result cpmacInitTxChannel(CpmacDDCObj * hDDC,
     }
 
     currBD = (CpmacHostDesc *) txCppi->bdMem;
+    txCppi->bdListArray = (CpmacHostDesc *) txCppi->bdMem;
+    txCppi->bdListSize = chInfo->numBD;
+    txCppi->bdListHead = 0;
+    txCppi->bdListTail = txCppi->bdListSize - 1;
     txCppi->bdPoolHead = 0;
     for (cnt = 0; cnt < chInfo->numBD; cnt++) {
         currBD->hwDesc.descInfo    = PAL_CPPI4_HOSTDESC_DESC_TYPE_HOST << PAL_CPPI4_HOSTDESC_DESC_TYPE_SHIFT;
@@ -1936,8 +1980,6 @@ PRIVATE PAL_Result cpmacInitTxChannel(CpmacDDCObj * hDDC,
         currBD->hwDesc.orgBuffLen  = 0;
         currBD->hwDesc.orgBufPtr   = 0;
        
-        currBD->nextSwBDPtr = (Ptr) txCppi->bdPoolHead;
-        txCppi->bdPoolHead = currBD;
         currBD = (CpmacHostDesc*) ((Uint32)currBD + txCppi->chInfo.descAlignment);
     }
 
@@ -2127,7 +2169,7 @@ PRIVATE PAL_Result cpmacSetupTxChannel(CpmacDDCObj * hDDC,
         if (retVal != CPMAC_SUCCESS) {
             CPMAC_DDC_LOGERR
                 ("\nERROR:cpmacSetupTxChannel:%d: Error in initializing TX ch %d",
-                hDDC->ddcObj.instId, txChInfo->chNum);
+                hDDC->ddcObj.instId, chInfo->chNum);
             return (retVal);
         }
         /* If device is opened already, enable this channel for use */
@@ -2316,6 +2358,7 @@ allocRxCppiFail:
  *        should be validated as per the specs during init time (eg. in
  *        cpmac_net_get_config).
  */
+void init_Alloc_BDs(void); /* TODO */
 PRIVATE PAL_Result cpmacInitRxChannel(CpmacDDCObj * hDDC,
                                       CpmacChInfo * chInfo, Ptr chOpenArgs)
 {
@@ -2325,8 +2368,10 @@ PRIVATE PAL_Result cpmacInitRxChannel(CpmacDDCObj * hDDC,
     CpmacHostDesc *currBD;
     Cppi4AccumulatorCfg* accChCfg;
     BdMemChunk *MemChunk;
-    Uint32 cnt, lockKey;
+    Uint32 cnt;
+    unsigned long lockKey;
 
+    init_Alloc_BDs();
 
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_FUNCTION_ENTRY,
                      "\n+ cpmacInitRxChannel:%d: Ch=%d",
@@ -2479,6 +2524,7 @@ PRIVATE PAL_Result cpmacInitRxChannel(CpmacDDCObj * hDDC,
             CPMAC_DDC_LOGERR
                 ("\nERROR:DDC: cpmacInitRxChannel: Error in RX Buffer allocation for channel %d",
                  chInfo->chNum);
+            PAL_osMemFree(0, MemChunk, 0);
             return (CPMAC_ERR_RX_BUFFER_ALLOC_FAIL);
         }
 
@@ -2594,7 +2640,7 @@ PRIVATE PAL_Result cpmacDeInitRxChannel(CpmacDDCObj * hDDC, Uint32 channel,
     PAL_Result retCode;
     CpmacRxCppiCh *rxCppi;
     BdMemChunk *currMemChunk;
-    Uint32 lockKey;
+    unsigned long lockKey;
 
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_FUNCTION_ENTRY,
                      "\n+ cpmacDeInitRxChannel:%d: Ch=%d",
@@ -2708,7 +2754,8 @@ PRIVATE PAL_Result cpmacAddRxBd(CpmacDDCObj * hDDC, CpmacChInfo * chInfo,
                                 unsigned int numOfBd2Add)
 {
     PAL_Result retCode;
-    Uint32 cnt, lockKey;
+    Uint32 cnt;
+    unsigned long lockKey;
     CpmacHostDesc *currBD;
     BdMemChunk *MemChunk;
     CpmacRxCppiCh *rxCppi;
@@ -2746,21 +2793,6 @@ PRIVATE PAL_Result cpmacAddRxBd(CpmacDDCObj * hDDC, CpmacChInfo * chInfo,
         Char *newBuffer;
         DDC_NetDataToken newBufToken;
 
-        /* Allocate a buffer from the buffer pool indicated by 'queue' */
-        newBuffer =
-            (Ptr) (hDDC->ddaIf->ddaNetIf.
-                   ddaNetAllocRxBufCb(hDDC->ddcObj.hDDA, chInfo->bufSize,
-                                      (DDC_NetDataToken *) & newBufToken,
-                                      (Ptr) currBD));
-        if (newBuffer == NULL) {
-            CPMAC_DDC_LOGERR
-                ("\nERROR:cpmacAddRxBd: cnt = %d Error in RX Buffer allocation for queue ",
-                 cnt);
-            /* If this happens, we can't free the buffer descriptor block or mem
-               chunk if we have already committed one or more BDs to the HW */
-                goto errorOut;
-        }
-
         /* Update the hardware descriptor */
         currBD->hwDesc.descInfo    = PAL_CPPI4_HOSTDESC_DESC_TYPE_HOST << PAL_CPPI4_HOSTDESC_DESC_TYPE_SHIFT;
         currBD->hwDesc.tagInfo     = 0;
@@ -2773,9 +2805,20 @@ PRIVATE PAL_Result cpmacAddRxBd(CpmacDDCObj * hDDC, CpmacChInfo * chInfo,
         currBD->hwDesc.bufPtr      = 0;
         currBD->hwDesc.nextBDPtr   = 0;
 
-        /* Put descriptor on hardware Rx free queue */
-        cpmacAddBDToRxQueue(hDDC, rxCppi, currBD, (char *) newBuffer,
-                            newBufToken);
+        /* Allocate a buffer from the buffer pool indicated by 'queue' */
+        newBuffer =
+            (Ptr) (hDDC->ddaIf->ddaNetIf.
+                   ddaNetAllocRxBufCb(hDDC->ddcObj.hDDA, chInfo->bufSize,
+                                      (DDC_NetDataToken *) & newBufToken,
+                                      (Ptr) currBD));
+
+        if (newBuffer == NULL) {
+            Alloc_BD_List_Add(hDDC, currBD);
+        } else {
+            /* Put descriptor on hardware Rx free queue */
+            cpmacAddBDToRxQueue(hDDC, rxCppi, currBD, (char *) newBuffer,
+                                newBufToken);
+        }
 
         currBD = (CpmacHostDesc*) ((Uint32)currBD + rxCppi->chInfo.descAlignment);
     }
@@ -3060,8 +3103,10 @@ PRIVATE PAL_Result cpmacEnableChannel(CpmacDDCObj * hDDC, Uint32 channel,
 
         currBD = (CpmacHostDesc *) MemChunk->bdMemPtr;
         for (cnt = 0; cnt < (MemChunk->numBd); cnt++) {
+            currBD = PAL_CPPI4_PHYS_2_VIRT(currBD);
             PAL_CPPI4_CACHE_WRITEBACK(currBD, CPPI4_BD_LENGTH_FOR_CACHE);
-            PAL_cppi4QueuePush(rxCppi->fdbQueueHnd[0], (Ptr) PAL_CPPI4_VIRT_2_PHYS(currBD),
+            currBD = (CpmacHostDesc *) PAL_CPPI4_VIRT_2_PHYS((Uint32) currBD);
+            PAL_cppi4QueuePush(rxCppi->fdbQueueHnd[0], (Ptr) currBD, 
                                 CPPI41_QM_HDESC_SIZE_VAL/*rxCppi->chInfo.descAlignment*/, 
                                 0/*!@@*/);
             currBD = (CpmacHostDesc*) ((Uint32)currBD + rxCppi->chInfo.descAlignment);
@@ -3113,7 +3158,7 @@ PRIVATE PAL_Result cpmacDisableEth2HostProxyChannel(CpmacDDCObj * hDDC, Uint32 c
     Uint32 ret = False;
     Uint32 indx;
 #ifdef CPGMAC_USE_ACC_LIST
-    Uint32 lockKey;
+    unsigned long lockKey;
 #endif
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_FUNCTION_ENTRY,
                      "\n+ cpmacDisableEth2HostProxyChannel:%d: Ch=%d, Dir=%s",
@@ -3464,7 +3509,7 @@ PRIVATE PAL_Result cpmacDisableChannel(CpmacDDCObj * hDDC, Uint32 channel,
     Uint32 ret = False;
     Uint32 indx;
 #ifdef CPGMAC_USE_ACC_LIST
-    Uint32 lockKey;
+    unsigned long lockKey;
 #endif
     CPMAC_DDC_LOGMSG(CPMAC_DEBUG_FUNCTION_ENTRY,
                      "\n+ cpmacDisableChannel:%d: Ch=%d, Dir=%s",
@@ -3577,9 +3622,9 @@ PRIVATE PAL_Result cpmacDisableChannel(CpmacDDCObj * hDDC, Uint32 channel,
             {
                 CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TEARDOWN,"Popped BD(%x) is not TD\n", currBD);
                 CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TEARDOWN,"raw descInfo = %x\n",
-                    currBD->descInfo);
-                CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TEARDOWN,"descInfo = %d\n", 
-                    ((currBD->descInfo & CPPI4_DESC_TYPE_MASK_TD) >> CPPI4_DESC_TYPE_SHIFT_TD));
+                    currBD->hwDesc.descInfo);
+                /*--- CPMAC_DDC_LOGMSG(CPMAC_DEBUG_TEARDOWN,"descInfo = %d\n", ---*/ 
+                    /*--- ((currBD->hwDesc.descInfo & CPPI4_DESC_TYPE_MASK_TD) >> CPPI4_DESC_TYPE_SHIFT_TD)); ---*/
             }
 
         }

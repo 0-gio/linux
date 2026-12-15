@@ -31,13 +31,14 @@
 #include "l2tp_core.h"
 
 
+#define genl_info_net(info) &init_net
+
 static struct genl_family l2tp_nl_family = {
 	.id		= GENL_ID_GENERATE,
 	.name		= L2TP_GENL_NAME,
 	.version	= L2TP_GENL_VERSION,
 	.hdrsize	= 0,
 	.maxattr	= L2TP_ATTR_MAX,
-	.netnsok	= true,
 };
 
 /* Accessed under genl lock */
@@ -88,7 +89,7 @@ static int l2tp_nl_cmd_noop(struct sk_buff *skb, struct genl_info *info)
 
 	genlmsg_end(msg, hdr);
 
-	return genlmsg_unicast(genl_info_net(info), msg, info->snd_pid);
+	return genlmsg_unicast(msg, info->snd_pid);
 
 err_out:
 	nlmsg_free(msg);
@@ -295,8 +296,8 @@ static int l2tp_nl_tunnel_send(struct sk_buff *skb, u32 portid, u32 seq, int fla
 
 	switch (tunnel->encap) {
 	case L2TP_ENCAPTYPE_UDP:
-		if (nla_put_u16(skb, L2TP_ATTR_UDP_SPORT, ntohs(inet->inet_sport)) ||
-		    nla_put_u16(skb, L2TP_ATTR_UDP_DPORT, ntohs(inet->inet_dport)) ||
+		if (nla_put_u16(skb, L2TP_ATTR_UDP_SPORT, ntohs(inet->sport)) ||
+		    nla_put_u16(skb, L2TP_ATTR_UDP_DPORT, ntohs(inet->dport)) ||
 		    nla_put_u8(skb, L2TP_ATTR_UDP_CSUM,
 			       (sk->sk_no_check != UDP_CSUM_NOXMIT)))
 			goto nla_put_failure;
@@ -311,8 +312,8 @@ static int l2tp_nl_tunnel_send(struct sk_buff *skb, u32 portid, u32 seq, int fla
 				goto nla_put_failure;
 		} else
 #endif
-		if (nla_put_be32(skb, L2TP_ATTR_IP_SADDR, inet->inet_saddr) ||
-		    nla_put_be32(skb, L2TP_ATTR_IP_DADDR, inet->inet_daddr))
+		if (nla_put_be32(skb, L2TP_ATTR_IP_SADDR, inet->saddr) ||
+		    nla_put_be32(skb, L2TP_ATTR_IP_DADDR, inet->daddr))
 			goto nla_put_failure;
 		break;
 	}
@@ -357,7 +358,7 @@ static int l2tp_nl_cmd_tunnel_get(struct sk_buff *skb, struct genl_info *info)
 	if (ret < 0)
 		goto err_out;
 
-	return genlmsg_unicast(net, msg, info->snd_pid);
+	return genlmsg_unicast(msg, info->snd_pid);
 
 err_out:
 	nlmsg_free(msg);
@@ -603,7 +604,7 @@ static int l2tp_nl_session_send(struct sk_buff *skb, u32 portid, u32 seq, int fl
 	void *hdr;
 	struct nlattr *nest;
 	struct l2tp_tunnel *tunnel = session->tunnel;
-	struct sock *sk __maybe_unused = NULL;
+	struct sock *sk = NULL;
 
 	sk = tunnel->sock;
 
@@ -695,7 +696,7 @@ static int l2tp_nl_cmd_session_get(struct sk_buff *skb, struct genl_info *info)
 	if (ret < 0)
 		goto err_out;
 
-	return genlmsg_unicast(genl_info_net(info), msg, info->snd_pid);
+	return genlmsg_unicast(msg, info->snd_pid);
 
 err_out:
 	nlmsg_free(msg);

@@ -9,7 +9,7 @@
  *
  * Author: Pavel Emelianov <xemul@openvz.org>
  *
- * See Documentation/cgroups/resource_counter.txt for more
+ * See Documentation/controllers/resource_counter.txt for more
  * info about what this counter is.
  */
 
@@ -35,10 +35,6 @@ struct res_counter {
 	 */
 	unsigned long long limit;
 	/*
-	 * the limit that usage can be exceed
-	 */
-	unsigned long long soft_limit;
-	/*
 	 * the number of unsuccessful attempts to consume the resource
 	 */
 	unsigned long long failcnt;
@@ -47,13 +43,7 @@ struct res_counter {
 	 * the routines below consider this to be IRQ-safe
 	 */
 	spinlock_t lock;
-	/*
-	 * Parent counter, used for hierarchial resource accounting
-	 */
-	struct res_counter *parent;
 };
-
-#define RESOURCE_MAX (unsigned long long)LLONG_MAX
 
 /**
  * Helpers to interact with userspace
@@ -91,14 +81,13 @@ enum {
 	RES_MAX_USAGE,
 	RES_LIMIT,
 	RES_FAILCNT,
-	RES_SOFT_LIMIT,
 };
 
 /*
  * helpers for accounting
  */
 
-void res_counter_init(struct res_counter *counter, struct res_counter *parent);
+void res_counter_init(struct res_counter *counter);
 
 /*
  * charge - try to consume more resource.
@@ -114,7 +103,7 @@ void res_counter_init(struct res_counter *counter, struct res_counter *parent);
 int __must_check res_counter_charge_locked(struct res_counter *counter,
 		unsigned long val);
 int __must_check res_counter_charge(struct res_counter *counter,
-		unsigned long val, struct res_counter **limit_fail_at);
+		unsigned long val);
 
 /*
  * uncharge - tell that some portion of the resource is released
@@ -129,44 +118,27 @@ int __must_check res_counter_charge(struct res_counter *counter,
 void res_counter_uncharge_locked(struct res_counter *counter, unsigned long val);
 void res_counter_uncharge(struct res_counter *counter, unsigned long val);
 
-/**
- * res_counter_margin - calculate chargeable space of a counter
- * @cnt: the counter
- *
- * Returns the difference between the hard limit and the current usage
- * of resource counter @cnt.
- */
-static inline unsigned long long res_counter_margin(struct res_counter *cnt)
+static inline bool res_counter_limit_check_locked(struct res_counter *cnt)
 {
-	unsigned long long margin;
-	unsigned long flags;
+	if (cnt->usage < cnt->limit)
+		return true;
 
-	spin_lock_irqsave(&cnt->lock, flags);
-	margin = cnt->limit - cnt->usage;
-	spin_unlock_irqrestore(&cnt->lock, flags);
-	return margin;
+	return false;
 }
 
-/**
- * Get the difference between the usage and the soft limit
- * @cnt: The counter
- *
- * Returns 0 if usage is less than or equal to soft limit
- * The difference between usage and soft limit, otherwise.
+/*
+ * Helper function to detect if the cgroup is within it's limit or
+ * not. It's currently called from cgroup_rss_prepare()
  */
-static inline unsigned long long
-res_counter_soft_limit_excess(struct res_counter *cnt)
+static inline bool res_counter_check_under_limit(struct res_counter *cnt)
 {
-	unsigned long long excess;
+	bool ret;
 	unsigned long flags;
 
 	spin_lock_irqsave(&cnt->lock, flags);
-	if (cnt->usage <= cnt->soft_limit)
-		excess = 0;
-	else
-		excess = cnt->usage - cnt->soft_limit;
+	ret = res_counter_limit_check_locked(cnt);
 	spin_unlock_irqrestore(&cnt->lock, flags);
-	return excess;
+	return ret;
 }
 
 static inline void res_counter_reset_max(struct res_counter *cnt)
@@ -200,18 +172,6 @@ static inline int res_counter_set_limit(struct res_counter *cnt,
 	}
 	spin_unlock_irqrestore(&cnt->lock, flags);
 	return ret;
-}
-
-static inline int
-res_counter_set_soft_limit(struct res_counter *cnt,
-				unsigned long long soft_limit)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&cnt->lock, flags);
-	cnt->soft_limit = soft_limit;
-	spin_unlock_irqrestore(&cnt->lock, flags);
-	return 0;
 }
 
 #endif

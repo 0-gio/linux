@@ -26,8 +26,6 @@
     Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/ioport.h>
@@ -38,8 +36,7 @@
 #include <linux/err.h>
 #include <linux/init.h>
 #include <linux/mutex.h>
-#include <linux/acpi.h>
-#include <linux/io.h>
+#include <asm/io.h>
 
 static unsigned short force_id;
 module_param(force_id, ushort, 0);
@@ -306,26 +303,24 @@ static int __init smsc47b397_device_add(unsigned short address)
 	};
 	int err;
 
-	err = acpi_check_resource_conflict(&res);
-	if (err)
-		goto exit;
-
 	pdev = platform_device_alloc(DRVNAME, address);
 	if (!pdev) {
 		err = -ENOMEM;
-		pr_err("Device allocation failed\n");
+		printk(KERN_ERR DRVNAME ": Device allocation failed\n");
 		goto exit;
 	}
 
 	err = platform_device_add_resources(pdev, &res, 1);
 	if (err) {
-		pr_err("Device resource addition failed (%d)\n", err);
+		printk(KERN_ERR DRVNAME ": Device resource addition failed "
+		       "(%d)\n", err);
 		goto exit_device_put;
 	}
 
 	err = platform_device_add(pdev);
 	if (err) {
-		pr_err("Device addition failed (%d)\n", err);
+		printk(KERN_ERR DRVNAME ": Device addition failed (%d)\n",
+		       err);
 		goto exit_device_put;
 	}
 
@@ -367,7 +362,8 @@ static int __init smsc47b397_find(unsigned short *addr)
 	*addr = (superio_inb(SUPERIO_REG_BASE_MSB) << 8)
 		 |  superio_inb(SUPERIO_REG_BASE_LSB);
 
-	pr_info("found SMSC %s (base address 0x%04x, revision %u)\n",
+	printk(KERN_INFO DRVNAME ": found SMSC %s "
+		"(base address 0x%04x, revision %u)\n",
 		name, *addr, rev);
 
 	superio_exit();

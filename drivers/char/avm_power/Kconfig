@@ -20,14 +20,14 @@ config AVM_POWERMETER
 
 config AVM_POWER_REMOTE_SOURCE
 	bool "Powermanagment Remote-Source"
-    depends on AVM_POWER && ( AVM_EVENTNODE_PUMA6 || AVM_EVENTNODE_PUMA7)
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
 	default y
 	help
 	  This powermanager service send messages to other cpu
 
 config AVM_POWER_REMOTE_SINK
 	bool "Powermanagment Remote-Sink"
-    depends on AVM_POWER && ( AVM_EVENTNODE_PUMA6 || AVM_EVENTNODE_PUMA7)
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
 	default y
 	help
 	  This powermanager service receive messages from other cpu

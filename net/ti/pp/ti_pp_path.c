@@ -1,4 +1,4 @@
-    /*
+/*
  * Copyright (C) <2008>, Texas Instruments, Incorporated
  *
  *  This program is free software; you can distribute it and/or modify it
@@ -18,7 +18,7 @@
 #define _HIL_PP_PATH_C_
 
 /*! \file ti_pp_path.c
-    \brief
+    \brief 
         This file contains the implementation of the PP Path counters (PPP).
         The PPP provides a service targeted at virtual network drives.
         It provides counters (In/Out Packets/Octets) for a virtual network
@@ -36,17 +36,12 @@
 #include <linux/string.h>
 #include <linux/if.h>
 #include <linux/proc_fs.h>
-#include <arch-avalanche/generic/_tistdtypes.h>
-#include <arch-avalanche/generic/pal.h>
-#include "linux/ti_pp_path.h"
 
-#ifdef CONFIG_MACH_PUMA6
-#include <arch-avalanche/generic/avalanche_pp_api.h>
-#else
-#include "linux/ti_ppm.h"
-#endif
+#include "_tistdtypes.h"
 
-
+#include "pal.h"
+#include <linux/ti_pp_path.h>
+#include <linux/ti_ppm.h>
 
 /**************************************************************************/
 /*      EXTERNS Declaration:                                              */
@@ -56,18 +51,12 @@
 /*      DEFINES:                                                          */
 /**************************************************************************/
 
-#define DLOG(fmt, ...) if (PPP_enableDebug) printk(KERN_NOTICE "PPP: %s - %d: " fmt "\n", __func__, __LINE__, ## __VA_ARGS__)
-#define WLOG(fmt, ...) printk(KERN_WARNING "PPP: %s - %d: " fmt "\n", __func__, __LINE__, ## __VA_ARGS__)
-#define ELOG(fmt, ...) printk(KERN_ERR "PPP: %s - %d: "  fmt "\n", __func__, __LINE__, ## __VA_ARGS__)
+#define DLOG(fmt, ...) if (PPP_enableDebug) printk(KERN_NOTICE "PPP: " fmt "\n", ## __VA_ARGS__) 
+//#define DLOG(fmt, ...) printk("PPP_DBG: " fmt "\n", ## __VA_ARGS__) 
+#define WLOG(fmt, ...) printk(KERN_WARNING "PPP: " fmt "\n", ## __VA_ARGS__) 
+#define ELOG(fmt, ...) printk(KERN_ERR "PPP: "  fmt "\n", ## __VA_ARGS__) 
 
-#ifdef CONFIG_MACH_PUMA6
-    #define PPP_MAX_SESSIONS    AVALANCHE_PP_MAX_ACCELERATED_SESSIONS
-#else
-    #define PPP_MAX_SESSIONS    TI_PP_MAX_ACCLERABLE_SESSIONS
-#endif 
-
-#define PPP_IS_LEGAL_SESSION_HANDLE(s) ((s) < PPP_MAX_SESSIONS)
-
+#define PPP_IS_LEGAL_SESSION_HANDLE(s) ((s) < TI_PP_MAX_ACCLERABLE_SESSIONS)
 #define PPP_IS_LEGAL_PATHDIR(p) (((p) == PPP_PATHDIR_IN) || ((p) == PPP_PATHDIR_OUT))
 #define PPP_SESSION_HANDLE_FROM_PTR(p) ((p) - PPP_sessions)
 
@@ -87,40 +76,25 @@
     *endP = '\0';                                \
     DLOG("param : \"%s\"", varN);
 
-/*! \var define PPP_PROT_DCL(_sav)
-    \brief Declare a variable to hold context for multitasking protection
-    \param[in] _sav: Name of context variable
-*/
-#define PPP_PROT_DCL(_sav) Uint32 _sav
-
-/*! \var define PPP_PROT_ON(_sav)
-    \brief Start DBR ALT multitasking protection
-    \param[out] _sav: Place to save context to restore, must be declared using PPP_PROT_DCL
-*/
-#define PPP_PROT_ON(_sav) \
-	PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &(_sav))
-
-/*! \var define PPP_PROT_OFF(_sav)
-    \brief End DBR ALT multitasking protection
-    \param[in] _sav: Same variable used by the previous PPP_PROT_ON
-*/
-#define PPP_PROT_OFF(_sav) \
-    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, _sav)
-
 /**************************************************************************/
 /*      LOCAL DECLARATIONS:                                               */
 /**************************************************************************/
 
 typedef unsigned int sessionHandle_t;
 
-/*! \var typedef struct PPP_session_t
-    \brief Session
+/*! \var typedef struct PPP_path_t
+    \brief DB of paths
 */
-typedef struct
+typedef struct 
 {
-    PPP_pathDir_e dir;
-    Bool multicast;
-} PPP_session_t;
+    char rxFromDev[IFNAMSIZ];
+    char txToDev[IFNAMSIZ];
+    PPP_pathDir_e pathDir;
+    PPP_uniCounetrs_t deadSessionCtr;
+    struct list_head headSessionsOnPath;        /* Head */
+    struct list_head headPathPathsOnVirtDev;    /* Head */
+    struct list_head listPaths;                 /* Element */
+} PPP_path_t;
 
 /*! \var typedef struct PPP_virtualDev_t
     \brief DB of (via) virtual devices
@@ -128,24 +102,29 @@ typedef struct
 typedef struct
 {
     char virtualDev[IFNAMSIZ];
-    struct net_device *viaDev;
-    PPP_counters_t deadSessionCtr;
-    PPP_session_t sessions[ PPP_MAX_SESSIONS ];
+    struct list_head headVirtDevPathsOnVirtDev;  /* Head */
     struct list_head listVirtualDevs;           /* Element */
 } PPP_virtualDev_t;
 
-/*! \var typedef struct PPP_path_t
-    \brief DB of paths
+/*! \var typedef struct PPP_pathOnVirtualDev_t
+    \brief Path on virtual device
 */
 typedef struct
 {
-    char rxFromDev[IFNAMSIZ];
-    char txToDev[IFNAMSIZ];
-    PPP_pathDir_e pathDir;
-    PPP_session_t sessions[ PPP_MAX_SESSIONS ];
-    PPP_virtualDev_t *virtualDev;
-    struct list_head listPaths;                 /* Element */
-} PPP_path_t;
+    PPP_path_t *path;
+    struct list_head listVirtDevPathsOnVirtDev;  /* Element */
+    struct list_head listPathPathsOnVirtDev;    /* Element */
+} PPP_pathOnVirtualDev_t;
+
+
+/*! \var typedef struct PPP_session_t
+    \brief Session
+*/
+typedef struct
+{
+    PPP_path_t *path;
+    struct list_head listSessionsOnPath;        /* Element */
+} PPP_session_t;
 
 /**************************************************************************/
 /*      LOCAL VARIABLES:                                                  */
@@ -156,6 +135,9 @@ static LIST_HEAD(PPP_headPaths);
 
 /* Root of list of virtual devices */
 static LIST_HEAD(PPP_headVirtualDevs);
+
+/* Sessions */
+static PPP_session_t PPP_sessions[TI_PP_MAX_ACCLERABLE_SESSIONS];
 
 /* PP event CB */
 static unsigned int PPP_event_handler_handle;
@@ -168,19 +150,18 @@ static struct proc_dir_entry *pppProcDbg;
 static Bool PPP_enableDebug = False;
 
 /* Local functions */
-static PPP_path_t * PPP_GetPath(char *rxFrom, char *txTo, char *via);
+static PPP_path_t * PPP_GetPath(char *rxFrom, char *txTo);
 static PPP_virtualDev_t * PPP_GetVirtDev(char *viaVirtualDev);
+static int PPP_DelSessionEntry(Uint32 sessionHandle);
 static int PPP_AddSession(sessionHandle_t sessionHandle, struct sk_buff *skb);
-static int PPP_DelSession(sessionHandle_t sessionHandle, Uint64 sessionBytes, Uint32 sessionPkts);
+static int PPP_DelSession(sessionHandle_t sessionHandle, TI_PP_SESSION_STATS *sessionCounters);
+static PPP_pathOnVirtualDev_t *PPP_GetVirtPathConnector(PPP_virtualDev_t *virtDev, PPP_path_t *path);
 static void PPP_event_handler(unsigned int event_id, unsigned int param1, unsigned int param2);
 static int PPP_Show(char* buf, char **start, off_t offset, int count, int *eof, void *data);
 static int PPP_WrProc (struct file *file, const char *buffer, unsigned long count, void *data);
 static int PPP_TraverseVirtDev(char *viaVirtualDev, PPP_counters_t *outPppCtrs, int limitLen, char *outBuf);
 static int PPP_WrProcDbg (struct file *file, const char *buffer, unsigned long count, void *data);
 static int PPP_RdProcDbg(char* page, char **start, off_t offset, int count, int *eof, void *data);
-static PPP_virtualDev_t *PPP_AddVirtDev(char *viaVirtualDev);
-static int PPP_DelVirtDev(PPP_virtualDev_t *virtDev);
-static int PPP_SumSession(Uint32 currSessionHandle, PPP_pathDir_e dir, Bool mcast, PPP_counters_t *localPppCtrs, int limitLen, char *outBuf, int *inLen);
 
 /**************************************************************************/
 /*      INTERFACE FUNCTIONS Implementation:                               */
@@ -194,11 +175,23 @@ static int PPP_SumSession(Uint32 currSessionHandle, PPP_pathDir_e dir, Bool mcas
  **************************************************************************/
 int PPP_Init(void)
 {
+    Uint32 i;
+
     /* Disable debug */
     PPP_enableDebug = False;
 
+    /* Init DB */
+    memset(PPP_sessions, 0, sizeof(PPP_sessions));
+    for (i = 0; i < TI_PP_MAX_ACCLERABLE_SESSIONS; i++)
+    {
+        /* Initialize list */
+        INIT_LIST_HEAD(&PPP_sessions[i].listSessionsOnPath);
+    }
+
     /* Create procs */
-    pppProc = create_proc_entry("ti_pp_path" ,0644, init_net.proc_net);
+    pppProc = create_proc_entry("ti_pp_path", 
+		  S_IFREG|S_IRUGO|S_IWUSR, init_net.proc_net);
+
     if (pppProc == NULL)
     {
         ELOG("Unable to create the PPP proc entries");
@@ -207,9 +200,11 @@ int PPP_Init(void)
     pppProc->data = NULL;
     pppProc->read_proc = PPP_Show;
     pppProc->write_proc = PPP_WrProc;
+    pppProc->owner   = THIS_MODULE;
 
+    pppProcDbg = create_proc_entry("ti_pp_path_dbg", 
+		  S_IFREG|S_IRUGO|S_IWUSR, init_net.proc_net);
 
-    pppProcDbg = create_proc_entry("ti_pp_path_dbg" ,0644, init_net.proc_net);
     if (pppProcDbg == NULL)
     {
         ELOG("Unable to create the PPP DBG proc entries");
@@ -218,14 +213,11 @@ int PPP_Init(void)
     pppProcDbg->data = NULL;
     pppProcDbg->read_proc = PPP_RdProcDbg;
     pppProcDbg->write_proc = PPP_WrProcDbg;
+    pppProcDbg->owner   = THIS_MODULE;
 
     /* Register event */
-#ifdef CONFIG_MACH_PUMA6
-    if ( PP_RC_SUCCESS != avalanche_pp_event_handler_register( &PPP_event_handler_handle, PPP_event_handler ) )
-#else
     PPP_event_handler_handle = ti_ppm_register_event_handler (PPP_event_handler);
     if (PPP_event_handler_handle == 0)
-#endif
     {
         ELOG("Could not register PP event handler");
         return -1;
@@ -238,17 +230,18 @@ int PPP_Init(void)
 /*! \fn int PPP_AddPath(char *rxFrom, char *txTo, char *viaVirtualDev, PPP_pathDir_e pathDir)
  **************************************************************************
  *  \brief Add a path
- *  \param[in] rxFrom - input device
- *  \param[in] txTo - output device
+ *  \param[in] rxFrom - input device 
+ *  \param[in] txTo - output device 
  *  \param[in] viaVirtualDev - virtual device through which the traffic flows
  *  \param[in] pathDir - does the count belong to the IN (to the box) or OUT (of the box)
  *  \return 0 (OK) / err (NOK)
  **************************************************************************/
 int PPP_AddPath(char *rxFrom, char *txTo, char *viaVirtualDev, PPP_pathDir_e pathDir)
 {
-    PPP_PROT_DCL(lockKey);
+    Uint32 lockKey;
     PPP_path_t *currPath;
     PPP_virtualDev_t *currVirtDev;
+    PPP_pathOnVirtualDev_t *currPathOnVirtdev;
     Bool newPath = False;
     Bool newVirtDev = False;
 
@@ -259,53 +252,26 @@ int PPP_AddPath(char *rxFrom, char *txTo, char *viaVirtualDev, PPP_pathDir_e pat
         return -1;
     }
 
-    DLOG("Add path %s -> %s -> %s (%s)",
+    DLOG("Add path %s -(%s)-> %s (%s)", 
          rxFrom, viaVirtualDev, txTo,
          pathDir == PPP_PATHDIR_OUT ? "OUT" : "IN");
 
-    PPP_PROT_ON(lockKey);
-
-    /* Does the virtual device exist? */
-    currVirtDev = PPP_GetVirtDev(viaVirtualDev);
-    if (currVirtDev == NULL)
-    {
-        /* Virtual device does not exist, add */
-        DLOG("virtDev does not exist, creating...");
-
-        currVirtDev = PPP_AddVirtDev(viaVirtualDev);
-        if (currVirtDev == NULL)
-        {
-            /* If created the path here, remove it */
-            if (newPath)
-            {
-                /* Could not create complete path, cleanup */
-                PPP_DelPath(rxFrom, txTo, viaVirtualDev);
-            }
-            PPP_PROT_OFF(lockKey);
-            WLOG("Could not create virtual dev : rxFrom %s, txTo %s, virtDev %s", rxFrom, txTo, viaVirtualDev);
-            return ENOMEM;
-        }
-
-        newVirtDev = True;
-    }
+    PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
     /* Does the path exist? */
-    currPath = PPP_GetPath(rxFrom, txTo, viaVirtualDev);
+    currPath = PPP_GetPath(rxFrom, txTo);
     if (currPath == NULL)
     {
         /* Path does not exist, add a new path */
+
         DLOG("Path does not exist, creating...");
 
         currPath = kmalloc(sizeof(*currPath), GFP_KERNEL);
         if (currPath == NULL)
-            {
-            if (newVirtDev)
-            {
-                PPP_DelVirtDev(currVirtDev);
-            }
-            PPP_PROT_OFF(lockKey); 
+        {
+            PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
             /* Cannot alloc mem, reject */
-            WLOG("Cannot kmalloc(%d, GPF_KERNEL) for path : rxFrom %s, txTo %s, virtDev %s",
+            WLOG("Cannot kmalloc(%d, GPF_KERNEL) for path : rxFrom %s, txTo %s, virtDev %s", 
                  sizeof(*currPath), rxFrom, txTo, viaVirtualDev);
             return ENOMEM;
         }
@@ -314,8 +280,10 @@ int PPP_AddPath(char *rxFrom, char *txTo, char *viaVirtualDev, PPP_pathDir_e pat
         strncpy(currPath->rxFromDev, rxFrom, sizeof(currPath->rxFromDev));
         strncpy(currPath->txToDev, txTo, sizeof(currPath->txToDev));
         currPath->pathDir = pathDir;
-        memset(currPath->sessions, 0, sizeof(currPath->sessions));
-        currPath->virtualDev = currVirtDev;
+        currPath->deadSessionCtr.octets = 0;
+        currPath->deadSessionCtr.packets = 0;
+        INIT_LIST_HEAD(&currPath->headSessionsOnPath);
+        INIT_LIST_HEAD(&currPath->headPathPathsOnVirtDev);
 
         /* Connect path to path list */
         list_add(&currPath->listPaths, &PPP_headPaths);
@@ -323,12 +291,80 @@ int PPP_AddPath(char *rxFrom, char *txTo, char *viaVirtualDev, PPP_pathDir_e pat
         newPath = True;
     }
 
-    PPP_PROT_OFF(lockKey);
+    /* Does the virtual device exist? */
+    currVirtDev = PPP_GetVirtDev(viaVirtualDev);
+    if (currVirtDev == NULL)
+    {
+        /* Virtual device does not exist, add */
+
+        DLOG("virtDev does not exist, creating...");
+
+        currVirtDev = kmalloc(sizeof(*currVirtDev), GFP_KERNEL);
+        if (currVirtDev == NULL)
+        {
+            /* If created the path here, remove it */
+            if (newPath)
+            {
+                /* Could not create complete path, cleanup */
+                PPP_DelPath(rxFrom, txTo, viaVirtualDev);
+            }
+            PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
+            /* Cannot alloc mem, reject */
+            WLOG("Cannot kmalloc(%d, GPF_KERNEL) for virtual device : rxFrom %s, txTo %s, virtDev %s", 
+                 sizeof(*currVirtDev), rxFrom, txTo, viaVirtualDev);
+            return ENOMEM;
+        }
+
+        /* Created virtual device, init and connect */
+        strncpy(currVirtDev->virtualDev, viaVirtualDev, sizeof(currVirtDev->virtualDev));
+        INIT_LIST_HEAD(&currVirtDev->headVirtDevPathsOnVirtDev);
+
+        /* Add to list of virtual devices */
+        list_add(&currVirtDev->listVirtualDevs, &PPP_headVirtualDevs);
+
+        newVirtDev = True;
+    }
+
+    currPathOnVirtdev = PPP_GetVirtPathConnector(currVirtDev, currPath);
+    if (currPathOnVirtdev == NULL)
+    {
+        /* Create connector */
+
+        DLOG("Connector does not exist, creating...");
+
+        currPathOnVirtdev = kmalloc(sizeof(*currPathOnVirtdev), GFP_KERNEL);
+        if (currPathOnVirtdev == NULL)
+        {
+            /* If created the path here, remove it */
+            if (newPath)
+            {
+                /* Could not create complete path, cleanup */
+                PPP_DelPath(rxFrom, txTo, viaVirtualDev);
+            }
+            if (newVirtDev)
+            {
+                list_del(&currVirtDev->listVirtualDevs);
+                kfree(currVirtDev);
+            }
+            PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
+            /* Cannot alloc mem, reject */
+            WLOG("Cannot kmalloc(%d, GPF_KERNEL) for virtual device : rxFrom %s, txTo %s, virtDev %s", 
+                 sizeof(*currPathOnVirtdev), rxFrom, txTo, viaVirtualDev);
+            return ENOMEM;
+        }
+        /* Connect connector to path */
+        list_add(&currPathOnVirtdev->listPathPathsOnVirtDev, &currPath->headPathPathsOnVirtDev);
+        /* Connect connector to virtual device */
+        list_add(&currPathOnVirtdev->listVirtDevPathsOnVirtDev, &currVirtDev->headVirtDevPathsOnVirtDev);
+        /* Point from connector to path */
+        currPathOnVirtdev->path = currPath;
+    }
+
+    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
     /* Add path to virtual device */
-    DLOG("Added path %s -> %s -> %s (%s)",
-         rxFrom, viaVirtualDev, txTo,
-         pathDir == PPP_PATHDIR_OUT ? "OUT" : "IN");
+    DLOG("Added path %s --> %s to list of paths on virtDev %s",
+         currPath->rxFromDev, currPath->txToDev, viaVirtualDev);
 
     return 0;
 }
@@ -344,11 +380,13 @@ int PPP_AddPath(char *rxFrom, char *txTo, char *viaVirtualDev, PPP_pathDir_e pat
  **************************************************************************/
 int PPP_DelPath(char *rxFrom, char *txTo, char *viaVirtualDev)
 {
-    PPP_PROT_DCL(lockKey);
+    Uint32 lockKey;
     PPP_path_t *currPath;
+    PPP_session_t *currSession;
+    PPP_session_t *safeNextSession;
     Uint32 currSessionHandle;
     PPP_virtualDev_t *currVirtDev;
-    Bool used = False;
+    PPP_pathOnVirtualDev_t *currPathOnVirtdev;
 
     if ((rxFrom == NULL) || (txTo == NULL) || (viaVirtualDev == NULL))
     {
@@ -357,35 +395,36 @@ int PPP_DelPath(char *rxFrom, char *txTo, char *viaVirtualDev)
         return -1;
     }
 
-    DLOG("Del path %s -> %s -> %s", rxFrom, viaVirtualDev, txTo);
+    DLOG("Del path %s -> (%s) --> %s", rxFrom, viaVirtualDev, txTo);
 
-    PPP_PROT_ON(lockKey);
+    PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
     /* Does the path exist? */
-    currPath = PPP_GetPath(rxFrom, txTo, viaVirtualDev);
+    currPath = PPP_GetPath(rxFrom, txTo);
     if (currPath != NULL)
     {
         /* Get virtual dev */
-        currVirtDev = currPath->virtualDev; /* PPP_GetVirtDev(viaVirtualDev); */
+        currVirtDev = PPP_GetVirtDev(viaVirtualDev);
         if (currVirtDev != NULL)
         {
-            /* Go over all sessions in the path:
-                - Sum into dead ctr
-                - Remove from virtDev.
-                    This assumes a session going thru a virtDev cannot belong to more than a single path going thru this virt device
-                    This is true since a session's endpoints + the virtDev define the path
-            */
-            for (currSessionHandle = 0; currSessionHandle < ARRAY_SIZE(currPath->sessions); currSessionHandle++)
+            /* Find connector */
+            currPathOnVirtdev = PPP_GetVirtPathConnector(currVirtDev, currPath);
+            if (currPathOnVirtdev != NULL)
             {
-                if (currPath->sessions[currSessionHandle].dir != PPP_PATHDIR_NONE)
-            {
-                    /* Sum */
-                    PPP_SumSession(currSessionHandle, currVirtDev->sessions[currSessionHandle].dir, currVirtDev->sessions[currSessionHandle].multicast, &currVirtDev->deadSessionCtr, 0, NULL, NULL);
-                    /* Remove from virtDev */
-                    currVirtDev->sessions[currSessionHandle].dir = PPP_PATHDIR_NONE;
+                /* Found */
+                DLOG("Disconnecting path from virtDev");
                 /* Remove from path */
-                    currPath->sessions[currSessionHandle].dir = PPP_PATHDIR_NONE;
+                list_del(&currPathOnVirtdev->listPathPathsOnVirtDev);
+                /* Remove from virtual dev */
+                list_del(&currPathOnVirtdev->listVirtDevPathsOnVirtDev);
+                /* Release memory */
+                kfree(currPathOnVirtdev);
             }
+            else
+            {
+                ELOG("%s(%s, %s, %s) --> No connector found: Virtual device %s, path %s - %s",
+                     __func__, rxFrom, txTo, viaVirtualDev, viaVirtualDev, rxFrom, txTo);
+                /* Continue anyway, since the rest is only cleanup */
             }
         }
         else
@@ -395,37 +434,45 @@ int PPP_DelPath(char *rxFrom, char *txTo, char *viaVirtualDev)
             /* Continue anyway, since the rest is only cleanup */
         }
 
-        /* Remove the path */
-        /* DisConnect path from path list */
-            list_del(&currPath->listPaths);
-        /* Remove memory */
-            kfree(currPath);
-
-        /* Check if we can del the virt dev */
-        list_for_each_entry(currPath, &PPP_headPaths, listPaths)
+        /* If there are no more virtDevs that pass through this path, remove the      */
+        /* path and all sessions from the path.                                       */
+        /* Note: If sessions knew the virtDev they go through, we would remove these  */
+        /* here.                                                                      */
+        if (list_empty(&currPath->headPathPathsOnVirtDev))
         {
-            if ((currPath->virtualDev != NULL) && (strncmp(currPath->virtualDev->virtualDev, viaVirtualDev, sizeof(currPath->virtualDev->virtualDev)) == 0))
+            /* No other virtDev going through currPath, remove all sessions */
+            DLOG("No other virtDevs on this path, removing all sessions from the path");
+            list_for_each_entry_safe(currSession, safeNextSession, &currPath->headSessionsOnPath, listSessionsOnPath)
             {
-                /* Cannot delete virt dev, still exists on path */
-                DLOG("Cannot delete virt dev, still exists on path %s -> %s -> %s", currPath->rxFromDev, currPath->txToDev, currPath->virtualDev->virtualDev);
-                used = True;
-                break;
+                /* Del session */
+                currSessionHandle = PPP_SESSION_HANDLE_FROM_PTR(currSession);
+                DLOG("Del session %d on path", currSessionHandle);
+                PPP_DelSessionEntry(currSessionHandle);
             }
+
+            /* Remove path */
+            list_del(&currPath->listPaths);
+            /* Free mem */
+            kfree(currPath);
         }
-        if (!used)
+
+        /* If no more paths on dev, remove dev */
+        if ((currVirtDev != NULL) && list_empty(&currVirtDev->headVirtDevPathsOnVirtDev))
         {
-            /* No more paths via this dev, it can be removed */
-            DLOG("No more paths via %s, delete", viaVirtualDev);
-            PPP_DelVirtDev(currVirtDev);
+            DLOG("No more paths on virtDev, remove virtDev %s", viaVirtualDev);
+            /* Remove from list of devs */
+            list_del(&currVirtDev->listVirtualDevs);
+            /* Free mem */
+            kfree(currVirtDev);
         }
 
     }
     else
     {
-        DLOG("Path does not exist: %s -> %s -> %s", rxFrom, viaVirtualDev, txTo);
+        DLOG("Path does not exist: %s --> %s", rxFrom, txTo);
     }
 
-    PPP_PROT_OFF(lockKey);
+    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
     return 0;
 }
@@ -442,7 +489,7 @@ int PPP_DelPath(char *rxFrom, char *txTo, char *viaVirtualDev)
  **************************************************************************/
 int PPP_ReadCounters(char *viaVirtualDev, PPP_counters_t *pppCtrs)
 {
-    PPP_PROT_DCL(lockKey);
+    Uint32 lockKey;
     Bool savEnableDebug;
 
     if ((viaVirtualDev == NULL) || (pppCtrs == NULL))
@@ -451,128 +498,19 @@ int PPP_ReadCounters(char *viaVirtualDev, PPP_counters_t *pppCtrs)
         return -1;
     }
 
-    PPP_PROT_ON(lockKey);
-
     /* Temporarily stop standard logs */
     savEnableDebug = PPP_enableDebug;
     PPP_enableDebug = False;
 
+    PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
+
     PPP_TraverseVirtDev(viaVirtualDev, pppCtrs, 0, NULL);
+
+    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
 
     /* Restore logs */
     PPP_enableDebug = savEnableDebug;
 
-    PPP_PROT_OFF(lockKey);
-
-    return 0;
-}
-
-/**************************************************************************/
-/*! \fn static int PPP_MarkPacket(struct sk_buff *skb, int dev)
- **************************************************************************
- *  \brief Mark (in the skb) that the packet flowed via the device
- *          Handles skb, no protection required
- *  \param[in] skb - skb that started the session
- *  \param[in] dev - the device index through which the packet is flowing
- *  \return 0 (OK) / !=1 (NOK)
- **************************************************************************/
-
-int PPP_MarkPacket(struct sk_buff *skb, int dev)
-{
-    int currDevId = dev;
-    struct net_device *currDev;
-
-    if (skb == NULL)
-    {
-        ELOG("Illegal param: skb == NULL");
-        return -1;
-    }
-
-    if (skb->pp_packet_info.ppp_packet_info.num_devs >= ARRAY_SIZE(skb->pp_packet_info.ppp_packet_info.devices))
-    {
-        /* No room for additional device */
-        currDevId = dev;
-        currDev = dev_get_by_index(&init_net, currDevId);
-        ELOG("cannot add dev %d (%s) to skb (%p), ppp_packet_info.num_devs == %d would exceed max %d", 
-             currDevId, currDev ? currDev->name : NULL, skb,
-             skb->pp_packet_info.ppp_packet_info.num_devs, ARRAY_SIZE(skb->pp_packet_info.ppp_packet_info.devices));
-        dev_put(currDev);
-#ifdef PPP_DEBUG
-        {
-            int i;
-            unsigned long long markTime = 0;
-            unsigned long markTimeSec = 0;
-            unsigned long markTimeUSec = 0;
-
-            if (skb->pp_packet_info.ppp_packet_info.num_devs == ARRAY_SIZE(skb->pp_packet_info.ppp_packet_info.devices))
-            {
-                if (PPP_LogPacketCb)
-                {
-                    PPP_LogPacketCb(skb);
-                }
-                ELOG("ppp_packet_info.num_clones == %d", skb->pp_packet_info.ppp_packet_info.num_clones); 
-                ELOG("ppp_packet_info.num_copies == %d", skb->pp_packet_info.ppp_packet_info.num_copies);
-                #ifdef CONFIG_FTRACE
-                    markTime = skb->pp_packet_info.ppp_packet_info.allocTime;
-                #else
-                    markTime = 0;
-                #endif
-                markTimeSec = markTime;
-                markTimeUSec = do_div(markTimeSec, NSEC_PER_SEC);
-                markTimeUSec /= 1000;
-                ELOG("ppp_packet_info.allocTime == %lu.%06lu", markTimeSec, markTimeUSec);
-                for (i = 0; i < ARRAY_SIZE(skb->pp_packet_info.ppp_packet_info.devices); i++)
-                {
-                    currDevId = skb->pp_packet_info.ppp_packet_info.devices[i];
-                    currDev = dev_get_by_index(&init_net, currDevId);
-                    {
-                        #ifdef CONFIG_FTRACE
-                            markTime = skb->pp_packet_info.ppp_packet_info.markTime[i];
-                        #else
-                            markTime = 0;
-                        #endif
-                        markTimeSec = markTime;
-                        markTimeUSec = do_div(markTimeSec, NSEC_PER_SEC);
-                        markTimeUSec /= 1000;
-                        ELOG("Device[%d]: id %d, name %s, time %lu.%06lu", 
-                             i, currDevId, currDev ? currDev->name : NULL,
-                             markTimeSec, markTimeUSec);
-                    }
-                    dev_put(currDev);
-                }
-            }
-        }
-        /* See how many times we actually go thru here */
-        skb->pp_packet_info.ppp_packet_info.num_devs++;
-#endif
-        return -1; 
-    }
-
-    /* Add device */
-    /* Workaround for problem of MTA DHCP packets looping thru the system, ignore identical device  */
-    if ((skb->pp_packet_info.ppp_packet_info.num_devs == 0) ||
-        (skb->pp_packet_info.ppp_packet_info.devices[skb->pp_packet_info.ppp_packet_info.num_devs - 1] != dev))
-    {
-        /* New device --> add */
-        skb->pp_packet_info.ppp_packet_info.devices[skb->pp_packet_info.ppp_packet_info.num_devs] = dev;
-    #ifdef PPP_DEBUG
-        skb->pp_packet_info.ppp_packet_info.clones[skb->pp_packet_info.ppp_packet_info.num_devs] = skb->pp_packet_info.ppp_packet_info.num_clones;
-        skb->pp_packet_info.ppp_packet_info.copies[skb->pp_packet_info.ppp_packet_info.num_devs] = skb->pp_packet_info.ppp_packet_info.num_copies;
-    #ifdef CONFIG_FTRACE
-        skb->pp_packet_info.ppp_packet_info.markTime[skb->pp_packet_info.ppp_packet_info.num_devs] = sched_clock();
-    #endif
-        skb->pp_packet_info.ppp_packet_info.num_devs++;
-        DLOG("Added dev %d to skb (%p), ppp_packet_info.num_devs == %d, ppp_packet_info.num_clones == %d, copies == %d", 
-             currDevId, skb, skb->pp_packet_info.ppp_packet_info.num_devs, 
-             skb->pp_packet_info.ppp_packet_info.num_clones,
-             skb->pp_packet_info.ppp_packet_info.num_copies);
-    #else
-        skb->pp_packet_info.ppp_packet_info.num_devs++;
-        DLOG("Added dev %d to skb (%p), ppp_packet_info.num_devs == %d", 
-             currDevId, skb, skb->pp_packet_info.ppp_packet_info.num_devs);
-    #endif
-                                                                                                                        
-    }
     return 0;
 }
 
@@ -581,141 +519,58 @@ int PPP_MarkPacket(struct sk_buff *skb, int dev)
 /**************************************************************************/
 
 /**************************************************************************/
-/*! \fn static Bool PPP_IsExistPath(char *rxFrom, char *txTo, char *via)
+/*! \fn static Bool PPP_IsExistPath(char *rxFrom, char *txTo)
  **************************************************************************
  *  \brief Get the requested path
- *
- *      MUST BE CALLED WITH PROTECTION ON
- *
- *  \param[in] rxFrom - input device
- *  \param[in] txTo - output device
- *  \param[in] via - (virtual) device through which the path passes
+ *  \param[in] rxFrom - input device 
+ *  \param[in] txTo - output device 
  *  \return PPP_path_t*, NULL when not exist
  **************************************************************************/
-static PPP_path_t * PPP_GetPath(char *rxFrom, char *txTo, char *via)
+static PPP_path_t * PPP_GetPath(char *rxFrom, char *txTo)
 {
     PPP_path_t *candPath; /* Candidate */
 
-    if ((rxFrom == NULL) || (txTo == NULL) || (via == NULL))
+    if ((rxFrom == NULL) || (txTo == NULL))
     {
-        ELOG("Illegal param: rxFrom %p, txTo %p, via %p", rxFrom, txTo, via);
+        ELOG("Illegal param: rxFrom %p, txTo %p", rxFrom, txTo);
         return NULL;
     }
 
-    DLOG("Get path %s -> %s -> %s", rxFrom, via, txTo);
+    DLOG("Get path %s --> %s", rxFrom, txTo);
 
     /* Does the path exist? */
     list_for_each_entry(candPath, &PPP_headPaths, listPaths)
     {
-        if ((candPath->rxFromDev[0] == '\0') || (candPath->txToDev[0] == '\0') || (candPath->virtualDev == NULL) || (candPath->virtualDev->virtualDev[0] == '\0'))
+        if ((candPath->rxFromDev[0] == '\0') || (candPath->txToDev[0] == '\0'))
         {
             /* NULL device, error */
-            ELOG("NULL device name on path %p : rxFrom \"%s\", txTo \"%s\", via_dev %p, via \"%s\"",
-                 candPath, candPath->rxFromDev, candPath->txToDev, candPath->virtualDev, candPath->virtualDev ? candPath->virtualDev->virtualDev : NULL);
+            ELOG("NULL device name on path %p : rxFrom \"%s\", txTo \"%s\"",
+                 candPath, candPath->rxFromDev, candPath->txToDev);
             /* Next */
             continue;
         }
 
-        DLOG("Trying %s -> %s -> %s", candPath->rxFromDev, candPath->virtualDev->virtualDev, candPath->txToDev);
+        DLOG("Trying %s --> %s", candPath->rxFromDev, candPath->txToDev);
 
         /* Names seem OK */
-        if ((strncmp(rxFrom, candPath->rxFromDev, sizeof(candPath->rxFromDev)) == 0) &&
-            (strncmp(via, candPath->virtualDev->virtualDev, sizeof(candPath->virtualDev->virtualDev)) == 0) && 
+        if ((strncmp(rxFrom, candPath->rxFromDev, sizeof(candPath->rxFromDev)) == 0) && 
             (strncmp(txTo, candPath->txToDev, sizeof(candPath->txToDev)) == 0))
         {
             /* Found existing path */
-            DLOG("Found path %s -> %s -> %s : %p", candPath->rxFromDev, candPath->virtualDev->virtualDev, candPath->txToDev, candPath);
+            DLOG("Found path %s --> %s : %p", candPath->rxFromDev, candPath->txToDev, candPath);
             return candPath;
         }
     }
 
     /* Path does not exist */
-    DLOG("No such path %s -> %s -> %s", rxFrom, via, txTo);
+    DLOG("No such path %s --> %s", rxFrom, txTo);
     return NULL;
-}
-
-/**************************************************************************/
-/*! \fn static PPP_virtualDev_t * PPP_AddVirtDev(char *viaVirtualDev)
- **************************************************************************
- *  \brief Create new virtual dev
- *
- *      MUST BE CALLED WITH PROTECTION ON
- *
- *  \param[in] viaVirtualDev - virtual device name
- *  \return PPP_virtualDev_t*, NULL when not exist
- **************************************************************************/
-static PPP_virtualDev_t *PPP_AddVirtDev(char *viaVirtualDev)
-{
-    PPP_virtualDev_t *currVirtDev;
-    struct net_device *viaDev;
-
-    currVirtDev = kmalloc(sizeof(*currVirtDev), GFP_KERNEL);
-    if (currVirtDev == NULL)
-    {
-        /* Cannot alloc mem, reject */
-        WLOG("Cannot kmalloc(%d, GPF_KERNEL) for virtual device %s", sizeof(*currVirtDev), viaVirtualDev);
-        return NULL;
-    }
-    viaDev = dev_get_by_name(&init_net, viaVirtualDev);
-    if (viaDev == NULL)
-    {
-        WLOG("Virtual dev %s does not exist", viaVirtualDev);
-        kfree(currVirtDev);
-        return NULL;
-    }
-
-    /* Created virtual device, init and connect */
-    strncpy(currVirtDev->virtualDev, viaVirtualDev, sizeof(currVirtDev->virtualDev));
-    currVirtDev->viaDev = viaDev;
-    PPP_ZERO_CTR(&currVirtDev->deadSessionCtr);
-    memset(currVirtDev->sessions, 0, sizeof(currVirtDev->sessions));
-
-    /* Add to list of virtual devices */
-    list_add(&currVirtDev->listVirtualDevs, &PPP_headVirtualDevs);
-
-    DLOG("Added virtual dev %s", viaVirtualDev);
-
-    return currVirtDev;
-}
-
-/**************************************************************************/
-/*! \fn static int PPP_DelVirtDev(PPP_virtualDev_t *virtDev)
- **************************************************************************
- *  \brief Delete virtual dev
- *
- *      MUST BE CALLED WITH PROTECTION ON
- *
- *  \param[in] virtDev - virtual device 
- *  \return PPP_virtualDev_t*, NULL when not exist
- **************************************************************************/
-static int PPP_DelVirtDev(PPP_virtualDev_t *virtDev)
-{
-    if (virtDev == NULL)
-    {
-        WLOG("Illegal param: vrtDev == NULL");
-        return -1;
-    }
-
-    DLOG("Deleting virtual dev %s", virtDev->virtualDev);
-
-    /* Remove from list of virtual devs */
-    list_del(&virtDev->listVirtualDevs);
-
-    dev_put(virtDev->viaDev);
-
-    /* Free element */
-    kfree(virtDev);
-
-    return 0;
 }
 
 /**************************************************************************/
 /*! \fn static PPP_virtualDev_t * PPP_GetVirtDev(char *viaVirtualDev)
  **************************************************************************
- *  \brief Get the requested virtual dev
- *
- *      MUST BE CALLED WITH PROTECTION ON
- *
+ *  \brief Get the requested virtual dev 
  *  \param[in] viaVirtualDev - virtual device name
  *  \return PPP_virtualDev_t*, NULL when not exist
  **************************************************************************/
@@ -759,6 +614,71 @@ static PPP_virtualDev_t * PPP_GetVirtDev(char *viaVirtualDev)
 }
 
 /**************************************************************************/
+/*! \fn static PPP_pathOnVirtualDev_t *PPP_GetVirtPathConnector(PPP_path_t *path, PPP_virtualDev_t *virtDev)
+ **************************************************************************
+ *  \brief Get connector object of Virtual device to Path
+ *  \param[in] virtDev - Virtual device
+ *  \param[in] path - path
+ *  \return PPP_pathOnVirtualDev_t*, NULL when not exist
+ **************************************************************************/
+static PPP_pathOnVirtualDev_t *PPP_GetVirtPathConnector(PPP_virtualDev_t *virtDev, PPP_path_t *path)
+{
+    PPP_pathOnVirtualDev_t *currPathOnVirtdev;
+
+    if ((virtDev == NULL) || (path == NULL))
+    {
+        ELOG("Illegal param: virtDev %p, path %p", virtDev, path);
+        return NULL;
+    }
+
+    /* Find connector */
+    DLOG("Searching for connector: Virtual device %s to Path %s->%s", virtDev->virtualDev, path->rxFromDev, path->txToDev);
+
+    /* list_for_each_entry_safe is not necessary here, since once we find a           */
+    /* match, we return.                                                              */
+    list_for_each_entry(currPathOnVirtdev, &virtDev->headVirtDevPathsOnVirtDev, listVirtDevPathsOnVirtDev)
+    {
+        if (path == currPathOnVirtdev->path)
+        {
+            /* Found */
+            DLOG("Found connector (%p) Virtual device %s to Path %s->%s", 
+                 currPathOnVirtdev, virtDev->virtualDev, path->rxFromDev, path->txToDev);
+            return currPathOnVirtdev;
+        }
+    }
+
+    DLOG("Connector not found: Virtual device %s to Path %s->%s", virtDev->virtualDev, path->rxFromDev, path->txToDev);
+
+    return NULL;
+}
+
+/**************************************************************************/
+/*! \fn static int PPP_DelSessionEntry(Uint32 sessionHandle)
+ **************************************************************************
+ *  \brief Delete session entry 
+ *  \param[in] sessionHandle - Handle to the created session
+ *  \return 0 - OK, -1, NOK
+ **************************************************************************/
+static int PPP_DelSessionEntry(Uint32 sessionHandle)
+{
+    if (!PPP_IS_LEGAL_SESSION_HANDLE(sessionHandle))
+    {
+        ELOG("Illegal param: sessionHandle %d", sessionHandle);
+        return -1;
+    }
+
+    DLOG("Deleting session %d", sessionHandle);
+
+    /* Remove session from  list of sessions on path */
+    list_del(&PPP_sessions[sessionHandle].listSessionsOnPath);
+    
+    /* Mark session as unused */
+    PPP_sessions[sessionHandle].path = NULL;
+
+    return 0;
+}
+
+/**************************************************************************/
 /*! \fn static int PPP_AddSession(sessionHandle, skb)
  **************************************************************************
  *  \brief Add a session
@@ -768,13 +688,7 @@ static PPP_virtualDev_t * PPP_GetVirtDev(char *viaVirtualDev)
  **************************************************************************/
 static int PPP_AddSession(sessionHandle_t sessionHandle, struct sk_buff *skb)
 {
-    PPP_PROT_DCL(lockKey);
-    PPP_path_t *currPath = NULL;
-    struct net_device *input_dev = NULL;
-    Bool multicast;
-    int ret_val;
-    int i;
-    struct net_device *curr_virt_dev;
+    PPP_path_t *currPath;
 
     if (!PPP_IS_LEGAL_SESSION_HANDLE(sessionHandle) || (skb == NULL))
     {
@@ -782,148 +696,72 @@ static int PPP_AddSession(sessionHandle_t sessionHandle, struct sk_buff *skb)
         return -1;
     }
 
-    if (skb->skb_iif == 0)
+    if ((skb->input_dev == NULL) || (skb->dev == NULL))
     {
-        ELOG("Session %d not added: Missing info in skb: skb->iif is NULL", sessionHandle);
+        ELOG("Missing info in skb: skb->input_dev %p, skb->dev %p", skb->input_dev, skb->dev);
         return -1;
     }
 
-    DLOG("Add session %d skb %p", sessionHandle, skb);
-
-    PPP_PROT_ON(lockKey);
-
-#ifdef CONFIG_MACH_PUMA6
-    if (skb->pp_packet_info.pp_session.ingress.lookup.LUT1.u.fields.L2.entry_type != AVALANCHE_PP_LUT_ENTRY_L2_ETHERNET)
-{
-        PPP_PROT_OFF(lockKey);
-        ELOG("Session %d not added : Ingress packet type (%d) is not AVALANCHE_PP_LUT_ENTRY_L2_ETHERNET (%d), cannot determine Multicast", 
-             sessionHandle, skb->pp_packet_info.pp_session.ingress.lookup.LUT1.u.fields.L2.entry_type, AVALANCHE_PP_LUT_ENTRY_L2_ETHERNET);
-        return -1;
-    }
-#else
-    if (skb->pp_packet_info.ti_session.ingress.l2_packet.packet_type != TI_PP_ETH_TYPE)
-    {
-        PPP_PROT_OFF(lockKey);
-        ELOG("Session %d not added : Ingress packet type (%d) is not TI_PP_ETH_TYPE (%d), cannot determine Multicast", 
-             sessionHandle, skb->pp_packet_info.ti_session.ingress.l2_packet.packet_type, TI_PP_ETH_TYPE);
-        return -1;
-    }
-#endif
-
-    input_dev = dev_get_by_index(&init_net, skb->skb_iif);
+    DLOG("Add session %d on path %s --> %s", sessionHandle, skb->input_dev->name, skb->dev->name);
 
     /* Is there a path that matches this session? */
-    if (input_dev)
-{
-        /* Multicast? */
-#ifdef CONFIG_MACH_PUMA6
-        if ((skb->pp_packet_info.pp_session.ingress.lookup.LUT1.u.fields.L2.dstmac[0] & 0x01) != 0)
-#else
-        if ((skb->pp_packet_info.ti_session.ingress.l2_packet.u.eth_desc.dstmac[0]    & 0x01) != 0)
-#endif 
-    {
-            /* Multicast! */
-            multicast = True;
-    }
-        else
-    {
-            /* Unicast! */
-            multicast = False;
-    }
-
-        /* Get paths through all devices in the skb */
-        for (i = 0; i < skb->pp_packet_info.ppp_packet_info.num_devs; i++)
-        {
-            curr_virt_dev = dev_get_by_index(&init_net, skb->pp_packet_info.ppp_packet_info.devices[i]);
-            if (curr_virt_dev == NULL)
-    {
-                ELOG("Net device %d marked in skb but does not exist", skb->pp_packet_info.ppp_packet_info.devices[i]);
-                continue;
-    }
-
-            /* Get path */
-            currPath = PPP_GetPath(input_dev->name, skb->dev->name, curr_virt_dev->name);
+    currPath = PPP_GetPath(skb->input_dev->name, skb->dev->name);
     if (currPath != NULL)
     {
         /* Path exists */
-
-                /* Add session to lists */
-                currPath->sessions[sessionHandle].dir = currPath->pathDir;
-                currPath->sessions[sessionHandle].multicast = multicast;
-                currPath->virtualDev->sessions[sessionHandle].dir = currPath->pathDir;
-                currPath->virtualDev->sessions[sessionHandle].multicast = multicast; 
-
-                DLOG("Added session %d on path %s --> %s --> %s dir %d", sessionHandle, input_dev->name, curr_virt_dev->name, skb->dev->name, currPath->pathDir);
+        /* Point the session to the path */
+        PPP_sessions[sessionHandle].path = currPath;
+        /* Add the session to the list of sessions on the path */
+        list_add(&PPP_sessions[sessionHandle].listSessionsOnPath, &currPath->headSessionsOnPath);
     }
     else
     {
-                DLOG("Session %d (skb %p, devid %d) not added on path, no such path: %s --> %s --> %s", 
-                     sessionHandle, skb, skb->pp_packet_info.ppp_packet_info.devices[i], input_dev->name, curr_virt_dev->name, skb->dev->name);
-            }
-
-            dev_put(curr_virt_dev);
-        }
+        DLOG("Session %d not added, no such path", sessionHandle);
     }
-
-    if (input_dev)
-    {
-        dev_put(input_dev);
-    }
-
-    PPP_PROT_OFF(lockKey);
 
     return 0;
 }
 
 /**************************************************************************/
-/*! \fn static int PPP_DelSession(sessionHandle, sessionBytes, sessionPkts)
+/*! \fn static int PPP_DelSession(sessionHandle, sessionCounters)
  **************************************************************************
  *  \brief Add a session
  *  \param[in] sessionHandle - Handle to the created session
- *  \param[in] sessionBytes, sessionPkts - counetrs of deleted session
+ *  \param[in] sessionCounters - counetrs of deleted session
  *  \return 0 (OK) / 1 (NOK)
  **************************************************************************/
-static int PPP_DelSession(sessionHandle_t sessionHandle, Uint64 sessionBytes, Uint32 sessionPkts)
+static int PPP_DelSession(sessionHandle_t sessionHandle, TI_PP_SESSION_STATS *sessionCounters)
 {
-    PPP_PROT_DCL(lockKey);
     PPP_path_t *currPath;
-    PPP_virtualDev_t *currVirtualDev;
+    uint64_t uint64var;
 
-    if (!PPP_IS_LEGAL_SESSION_HANDLE(sessionHandle))
+    if (!PPP_IS_LEGAL_SESSION_HANDLE(sessionHandle) || (sessionCounters == NULL))
     {
-        ELOG("Illegal param: sessionHandler %d", sessionHandle);
+        ELOG("Illegal param: sessionHandler %d, sessionCounters %p", sessionHandle, sessionCounters);
         return -1;
     }
 
     DLOG("Del session %d", sessionHandle);
 
-    PPP_PROT_ON(lockKey);
-
-
-    /* Look for session in all paths, if found:
-        - proceed to via, update dead counters and remove
-        - remove from path 
-    */
-    list_for_each_entry(currPath, &PPP_headPaths, listPaths)
+    /* Does session exist? */
+    currPath = PPP_sessions[sessionHandle].path;
+    if (currPath != NULL)
     {
-        /* Does session exist on this path */
-        if (currPath->sessions[sessionHandle].dir != PPP_PATHDIR_NONE)
+        /* Session exists */
+
+        /* Update counters */
+        uint64var = sessionCounters->bytes_forwarded_hi;
+        uint64var <<= 32;
+        uint64var += sessionCounters->bytes_forwarded_lo;
+        currPath->deadSessionCtr.octets += uint64var;
+        currPath->deadSessionCtr.packets += sessionCounters->packets_forwarded;
+
+        PPP_DelSessionEntry(sessionHandle);
+    }
+    else
     {
-            /* Exists */
-
-            /* Handle via */
-            currVirtualDev = currPath->virtualDev;
-            /* Update dead ctr */
-            PPP_ADD_1CTR_oct_pckt(PPP_1CTR(&currVirtualDev->deadSessionCtr, currPath->sessions[sessionHandle].dir, currPath->sessions[sessionHandle].multicast), sessionBytes, sessionPkts);
-            /* Remove from via */
-            currVirtualDev->sessions[sessionHandle].dir = PPP_PATHDIR_NONE;
-
-            /* Remove from path */
-            currPath->sessions[sessionHandle].dir = PPP_PATHDIR_NONE;
+        DLOG("Session %d not deleted, no path on session", sessionHandle);
     }
-    }
-
-    PPP_PROT_OFF(lockKey);
 
     return 0;
 }
@@ -940,14 +778,14 @@ static void PPP_event_handler(unsigned int event_id, unsigned int param1, unsign
 {
     unsigned int sessionHandle;
     struct sk_buff *skb;
+    TI_PP_SESSION_STATS *ppStats;
+    Uint32 lockKey;
+
+    PAL_osProtectEntry(PAL_OSPROTECT_INTERRUPT, &lockKey);
 
     switch (event_id)
     {
-#ifdef CONFIG_MACH_PUMA6
-        case PP_EV_SESSION_CREATED:
-#else
         case TI_PPM_SESSION_CREATED:
-#endif
         {
             /* param1 - sessionHandle, param2 - skb */
             sessionHandle = param1;
@@ -955,36 +793,14 @@ static void PPP_event_handler(unsigned int event_id, unsigned int param1, unsign
             PPP_AddSession(sessionHandle, skb);
             break;
         }
-
-#ifdef CONFIG_MACH_PUMA6
-        case PP_EV_SESSION_DELETED:
-        {
-            AVALANCHE_PP_SESSION_STATS_t *  ppStats = (AVALANCHE_PP_SESSION_STATS_t *)param2;
-
-            /* param1 - sessionHandle, param2 - ppStats */
-            sessionHandle = param1;
-
-            PPP_DelSession( sessionHandle, ppStats->bytes_forwarded, ppStats->packets_forwarded );
-            break;
-        }
-#else
         case TI_PPM_SESSION_DELETED:
         {
-            TI_PP_SESSION_STATS *ppStats = (TI_PP_SESSION_STATS*)param2;
-            Uint64 uint64var;
-
             /* param1 - sessionHandle, param2 - ppStats */
             sessionHandle = param1;
-
-            /* Bytes forwarded */
-            uint64var = ppStats->bytes_forwarded_hi;
-            uint64var <<= 32;
-            uint64var += ppStats->bytes_forwarded_lo;
-
-            PPP_DelSession( sessionHandle, uint64var, ppStats->packets_forwarded );
+            ppStats = (TI_PP_SESSION_STATS*)param2;
+            PPP_DelSession(sessionHandle, ppStats);
             break;
         }
-#endif
         default:
         {
             /* Silently ignore everything else */
@@ -992,107 +808,11 @@ static void PPP_event_handler(unsigned int event_id, unsigned int param1, unsign
         }
     }
 
+    PAL_osProtectExit(PAL_OSPROTECT_INTERRUPT, lockKey);
+
     /* Our work is done. */
     return;
 }
-
-/**************************************************************************/
-/*! \fn static int PPP_SumSession(Uint32 currSessionHandle, PPP_pathDir_e dir, Bool mcast, PPP_counters_t *localPppCtrs, int limitLen, char *outBuf, int *inLen)
- **************************************************************************
- *  \brief Sdd session counters
- *  \param[in] currSessionHandle - session handle
- *  \param[in] dir - direction of session
- *  \param[in] mcast - Multicast
- *  \param[in,out] localPppCtrs - counters, add to these
- *  \param[in] limitLen - max len allowed in outBuf
- *  \param[out] outBuf - output buffer to write output
- *  \param[in,out] inLen - in: start point in outBuf, out: end point in outBuf
- *  \return 0 - OK, -1 - NOK
- **************************************************************************/
-static int PPP_SumSession(Uint32 currSessionHandle, PPP_pathDir_e dir, Bool mcast, PPP_counters_t *localPppCtrs, int limitLen, char *outBuf, int *inLen)
-{
-    Uint64 var64;
-#ifdef CONFIG_MACH_PUMA6
-    AVALANCHE_PP_SESSION_STATS_t    sessionStats;
-#else
-    TI_PP_SESSION_STATS sessionStats;
-#endif
-    int len;
-
-    if (!PPP_IS_LEGAL_SESSION_HANDLE(currSessionHandle) || !PPP_IS_LEGAL_PATHDIR(dir) || (localPppCtrs == NULL))
-    {
-        ELOG("Illegal params: currSessionHandle %d, dir %d, localPppCtrs %p", currSessionHandle, dir, localPppCtrs);
-        return -1;
-    }
-
-    /* Get running session counters */
-#ifdef CONFIG_MACH_PUMA6
-    if (PP_RC_SUCCESS != avalanche_pp_get_stats_session(currSessionHandle, &sessionStats))
-#else
-    if (ti_ppm_get_session_stats(currSessionHandle, &sessionStats) < 0)
-#endif
-    {
-        /* Something is wrong */
-        ELOG("Could not get stats for session %d", currSessionHandle);
-        return -1;
-    }
-
-    DLOG("Add live session %d", currSessionHandle);
-
-#ifdef CONFIG_MACH_PUMA6
-    var64 = sessionStats.bytes_forwarded;
-#else
-    var64 = sessionStats.bytes_forwarded_hi;
-    var64 <<= 32;
-    var64 += sessionStats.bytes_forwarded_lo;
-#endif
-
-    PPP_ADD_1CTR_oct_pckt(PPP_1CTR(localPppCtrs, dir, mcast), var64, sessionStats.packets_forwarded);
-
-    if ((outBuf != NULL) && (inLen != NULL))
-    {
-        len = *inLen;
-        len += snprintf(outBuf+len, limitLen-len, "\t\tSession %d: " PPP_DISPLAY_FORMAT_1CTR "\n", 
-                        currSessionHandle, PPP_DISPLAY_ELEMENTS_1CTR(PPP_1CTR(localPppCtrs, dir, mcast)));
-        *inLen = len;
-    }
-
-    return 0;
-}
-
-/**************************************************************************/
-/*! \fn static int PPP_SumSessionsVirtDev(PPP_virtualDev_t *currVirtDev, PPP_counters_t *localPppCtrs, int limitLen, char *outBuf, int *inLen)
- **************************************************************************
- *  \brief Sdd session counters
- *  \param[in] currVirtDev - Virtual dev to sum
- *  \param[in,out] localPppCtrs - counters, add to these
- *  \param[in] limitLen - max len allowed in outBuf
- *  \param[out] outBuf - output buffer to write output
- *  \param[in,out] inLen - in: start point in outBuf, out: end point in outBuf
- *  \return 0 - OK, -1 - NOK
- **************************************************************************/
-static int PPP_SumSessionsVirtDev(PPP_virtualDev_t *currVirtDev, PPP_counters_t *localPppCtrs, int limitLen, char *outBuf, int *inLen)
-{
-    Uint32 currSessionHandle;
-
-    if (localPppCtrs == NULL)
-    {
-        ELOG("Illegal params: localPppCtrs %p", localPppCtrs);
-        return -1;
-    }
-
-    for (currSessionHandle = 0; currSessionHandle < ARRAY_SIZE(currVirtDev->sessions); currSessionHandle++)
-    {
-        if (currVirtDev->sessions[currSessionHandle].dir != PPP_PATHDIR_NONE)
-        {
-            PPP_SumSession(currSessionHandle, currVirtDev->sessions[currSessionHandle].dir, currVirtDev->sessions[currSessionHandle].multicast, localPppCtrs, limitLen, outBuf, inLen);
-        }
-    }
-
-    return 0;
-}
-
-
 
 /**************************************************************************/
 /*! \fn static int PPP_TraverseVirtDev(char *viaVirtualDev, PPP_counters_t *outPppCtrs, int limitLen, char *outBuf)
@@ -1103,9 +823,6 @@ static int PPP_SumSessionsVirtDev(PPP_virtualDev_t *currVirtDev, PPP_counters_t 
  *  \param[out] outPppCtrs - Counters of PP traffic going through the virtual device
  *              in/out are provided according to the paths requested when
  *              adding the paths.
- *
- *      MUST BE CALLED WITH PROTECTION ON
- *
  *  \param[in] limitLen - max len allowed in outBuf
  *  \param[out] outBuf - output buffer to write output
  *  \return 0 (OK) / <1 NOK / >1 len (when using outBuf)
@@ -1113,11 +830,23 @@ static int PPP_SumSessionsVirtDev(PPP_virtualDev_t *currVirtDev, PPP_counters_t 
 static int PPP_TraverseVirtDev(char *viaVirtualDev, PPP_counters_t *outPppCtrs, int limitLen, char *outBuf)
 {
     PPP_virtualDev_t *currVirtDev;
-    PPP_counters_t localPppCtrs;
+    PPP_uniCounetrs_t inCtrs = {0};
+    PPP_uniCounetrs_t outCtrs = {0};
+    PPP_uniCounetrs_t *pCtrs;
+    PPP_counters_t localPppCtrs = {{0}};
+    PPP_counters_t *pppCtrs;
+    PPP_path_t *currPath;
+    PPP_session_t *currSession;
+    Uint32 currSessionHandle;
+    TI_PP_SESSION_STATS sessionStats;
     int len;
-    int currSess;
+    char wrBuf[200];
+    char *buf;
+    char *partialBuf;
+    uint64_t var64;
+    PPP_pathOnVirtualDev_t *currPathOnVirtDev;
 
-    if ((viaVirtualDev == NULL) ||
+    if ((viaVirtualDev == NULL) || 
         ((outPppCtrs == NULL) && ((outBuf == NULL) || (limitLen == 0))) )
     {
         ELOG("Illegal param: viaVirtualDev %p, pppCtrs %p, buf %p, limit len %d", viaVirtualDev, outPppCtrs, outBuf, limitLen);
@@ -1126,8 +855,16 @@ static int PPP_TraverseVirtDev(char *viaVirtualDev, PPP_counters_t *outPppCtrs, 
 
     DLOG("Read counters for virtDev %s", viaVirtualDev);
 
+    if (outPppCtrs == NULL)
+    {
+        pppCtrs = &localPppCtrs;
+    }
+    else
+    {
+        pppCtrs = outPppCtrs;
         /* Init val to 0 */
-    PPP_ZERO_CTR(&localPppCtrs);
+        *pppCtrs = localPppCtrs;
+    }
 
     len = 0;
 
@@ -1138,39 +875,115 @@ static int PPP_TraverseVirtDev(char *viaVirtualDev, PPP_counters_t *outPppCtrs, 
         /* Dev exists */
         DLOG("Found virtDev %s : %p", viaVirtualDev, currVirtDev);
 
+        if (outBuf == NULL)
+        {
+            buf = wrBuf;
+            limitLen = sizeof(wrBuf) - 1;
+        }
+        else
+        {
+            buf = outBuf;
+        }
+
         if (outBuf != NULL)
         {
-            len += snprintf(outBuf+len, limitLen - len, "virtDev : %s\n", currVirtDev->virtualDev);
+            len += snprintf(buf+len, limitLen - len, "virtDev : %s\n", currVirtDev->virtualDev);
+        }
+
+        /* Sum all paths on this device */
+        list_for_each_entry(currPathOnVirtDev, &currVirtDev->headVirtDevPathsOnVirtDev, listVirtDevPathsOnVirtDev)
+        {
+            currPath = currPathOnVirtDev->path;
+            /* Determine ctr direction */
+            if (currPath->pathDir == PPP_PATHDIR_IN)
+            {
+                pCtrs = &inCtrs;
+            }
+            else if (currPath->pathDir == PPP_PATHDIR_OUT)
+            {
+                pCtrs = &outCtrs;
+            }
+            else
+            {
+                /* Corrupted DB */
+                ELOG("Corrupted DB - pathDir = %d : path - rxFrom %s, txTo %s",
+                     currPath->pathDir, currPath->rxFromDev, currPath->txToDev);
+                /* Try next */
+                continue;
             }
 
-        /* Sum all sessions on this device */
-        PPP_SumSessionsVirtDev(currVirtDev, &localPppCtrs, limitLen, outBuf, &len); 
+            partialBuf = buf+len;
+            len += snprintf(buf+len, limitLen-len, "\tPath %s --> %s --> %s (%s)\n",
+                            currPath->rxFromDev, viaVirtualDev, currPath->txToDev, 
+                            currPath->pathDir == PPP_PATHDIR_OUT ? "OUT" : "IN");
+
+            DLOG("Read path %s", partialBuf);
+            if (outBuf == NULL)
+            {
+                len = 0;
+            }
 
             /* Dead sessions */
-        PPP_ADD_CTRS(&localPppCtrs, &currVirtDev->deadSessionCtr);
+            pCtrs->octets += currPath->deadSessionCtr.octets;
+            pCtrs->packets += currPath->deadSessionCtr.packets;
 
             if (outBuf != NULL)
             {
-            len += snprintf(outBuf+len, limitLen-len, "\t\tDead sessions: " PPP_DISPLAY_FORMAT_CTRS("\t\t\t") "\n", 
-                            PPP_DISPLAY_ELEMENTS_CTRS(&currVirtDev->deadSessionCtr));
+                len += snprintf(buf+len, limitLen-len, "\t\tDead sessions: Bytes %llu, Packets %llu\n",
+                                currPath->deadSessionCtr.octets, currPath->deadSessionCtr.packets);
+            }
 
-            len += snprintf(outBuf+len, limitLen-len, "\t\tTotal: " PPP_DISPLAY_FORMAT_CTRS("\t\t\t") "\n", PPP_DISPLAY_ELEMENTS_CTRS(&localPppCtrs));
-            /* Sessions */
-            len += snprintf(outBuf+len, limitLen-len, "\t\t\tSessions: ");
-            for (currSess = 0; currSess < ARRAY_SIZE(currVirtDev->sessions); currSess++)
+            /* Live sessions */
+            list_for_each_entry(currSession, &currPath->headSessionsOnPath, listSessionsOnPath)
+            {
+                /* Proper pointer arithmetic should give us the correct index */
+                currSessionHandle = PPP_SESSION_HANDLE_FROM_PTR(currSession);
+                if (PPP_IS_LEGAL_SESSION_HANDLE(currSessionHandle))
+                {
+                    /* Get running session counters */
+                    if (ti_ppm_get_session_stats(currSessionHandle, &sessionStats) < 0)
                     {
-                if (currVirtDev->sessions[currSess].dir != PPP_PATHDIR_NONE)
+                        /* Something is wrong */
+                        ELOG("Could not get session stats - %d : path - rxFrom %s, txTo %s",
+                             currSessionHandle, currPath->rxFromDev, currPath->txToDev);
+                        /* Try next */
+                        continue;
+                    }
+
+                    DLOG("Add live session %d", currSessionHandle);
+
+                    var64 = sessionStats.bytes_forwarded_hi;
+                    var64 <<= 32;
+                    var64 += sessionStats.bytes_forwarded_lo;
+                    pCtrs->octets += var64;
+                    pCtrs->packets += sessionStats.packets_forwarded;
+
+                    if (outBuf != NULL)
                     {
-                    len += snprintf(outBuf+len, limitLen-len, "%d ", currSess);
+                        len += snprintf(buf+len, limitLen-len, "\t\tSession %d: Bytes %llu, Packets %u\n",
+                                        currSessionHandle, var64, sessionStats.packets_forwarded);
                     }
                 }
-            len += snprintf(outBuf+len, limitLen-len, "\n");
+                else
+                {
+                    /* Something is wrong */
+                    ELOG("Got illegal session handle 0x%08X : path - rxFrom %s, txTo %s",
+                         currSessionHandle, currPath->rxFromDev, currPath->txToDev);
+                    /* Try next */
+                    continue;
+                }
             }
         }
-
-    if (outPppCtrs != NULL)
+        /* Update counters */
+        pppCtrs->inCtrs = inCtrs;
+        pppCtrs->outCtrs = outCtrs;
+        if (outBuf != NULL)
         {
-        *outPppCtrs = localPppCtrs;
+            len += snprintf(buf+len, limitLen-len, "\t\tTotal: InBytes  %llu, InPackets %llu\n"
+                                                   "\t\t       OutBytes %llu, outPackets %llu\n",
+                            pppCtrs->inCtrs.octets, pppCtrs->inCtrs.packets,
+                            pppCtrs->outCtrs.octets, pppCtrs->outCtrs.packets);
+        }
     }
 
     DLOG("Read virDev %s - done", viaVirtualDev);
@@ -1187,32 +1000,19 @@ static int PPP_TraverseVirtDev(char *viaVirtualDev, PPP_counters_t *outPppCtrs, 
  **************************************************************************/
 static int PPP_Show(char* page, char **start, off_t offset, int count, int *eof, void *data)
 {
-    PPP_PROT_DCL(lockKey);
     int len=0;
     PPP_path_t *currPath;
     PPP_virtualDev_t *currVirtDev;
     int limit = count;
+    int i;
     char* buf = page + offset;
-    int currSess;
-
-    PPP_PROT_ON(lockKey);
 
     /* Print all paths */
-    len += snprintf(buf+len, limit-len, "%-15s %-15s %-15s %s\n", "rxFrom", "via", "txTo", "sessions");
-    len += snprintf(buf+len, limit-len, "%-15s %-15s %-15s %s\n", "---------------", "---------------", "---------------", "---------------...");
+    len += snprintf(buf+len, limit-len, "%-15s %s\n", "rxFrom", "txTo");
+    len += snprintf(buf+len, limit-len, "%-15s %s\n", "---------------", "---------------");
     list_for_each_entry(currPath, &PPP_headPaths, listPaths)
     {
-        /* Path */
-        len += snprintf(buf+len, limit-len, "%-15s %-15s %-15s ", currPath->rxFromDev, currPath->virtualDev->virtualDev, currPath->txToDev);
-        /* Sessions */
-        for (currSess = 0; currSess < ARRAY_SIZE(currPath->sessions); currSess++)
-        {
-            if (currPath->sessions[currSess].dir != PPP_PATHDIR_NONE)
-            {
-                len += snprintf(buf+len, limit-len, "%d ", currSess);
-            }
-        }
-        len += snprintf(buf+len, limit-len, "\n");
+        len += snprintf(buf+len, limit-len, "%-15s %s\n", currPath->rxFromDev, currPath->txToDev);
     }
     len += snprintf(buf+len, limit-len, "\n");
 
@@ -1222,7 +1022,17 @@ static int PPP_Show(char* page, char **start, off_t offset, int count, int *eof,
         len += PPP_TraverseVirtDev(currVirtDev->virtualDev, NULL, limit-len, buf+len);
     }
 
-    PPP_PROT_OFF(lockKey);
+    /* Print all sessions */
+    len += snprintf(buf+len, limit-len, "Sessions:\n");
+    len += snprintf(buf+len, limit-len, "---------\n");
+    for(i = 0; i < TI_PP_MAX_ACCLERABLE_SESSIONS; i++)
+    {
+        if (PPP_sessions[i].path != NULL)
+        {
+            len += snprintf(buf+len, limit-len, "Session %d on path %s --> %s\n",
+                            i, PPP_sessions[i].path->rxFromDev, PPP_sessions[i].path->txToDev);
+        }
+    }
 
     *eof = 1;
     return len;
@@ -1369,5 +1179,4 @@ static int PPP_RdProcDbg(char* page, char **start, off_t offset, int count, int 
 EXPORT_SYMBOL(PPP_AddPath);
 EXPORT_SYMBOL(PPP_DelPath);
 EXPORT_SYMBOL(PPP_ReadCounters);
-EXPORT_SYMBOL(PPP_MarkPacket);
 

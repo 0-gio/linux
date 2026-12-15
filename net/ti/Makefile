@@ -28,6 +28,3 @@ obj-$(CONFIG_TI_PACKET_PROCESSOR) += pp/
 
 # Build TI Docsis Simulator
 obj-$(CONFIG_TI_DOCSIS_SIM) += ti_docsis_sim/
-
-# Build the Mac Count Element Feature
-obj-$(CONFIG_TI_MAC_COUNT_FEATURE) += mcs/

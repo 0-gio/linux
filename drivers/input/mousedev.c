@@ -9,14 +9,12 @@
  * the Free Software Foundation.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #define MOUSEDEV_MINOR_BASE	32
 #define MOUSEDEV_MINORS		32
 #define MOUSEDEV_MIX		31
 
-#include <linux/sched.h>
 #include <linux/slab.h>
+#include <linux/smp_lock.h>
 #include <linux/poll.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -24,7 +22,6 @@
 #include <linux/random.h>
 #include <linux/major.h>
 #include <linux/device.h>
-#include <linux/kernel.h>
 #ifdef CONFIG_INPUT_MOUSEDEV_PSAUX
 #include <linux/miscdevice.h>
 #endif
@@ -60,15 +57,16 @@ struct mousedev_hw_data {
 };
 
 struct mousedev {
+	int exist;
 	int open;
 	int minor;
+	char name[16];
 	struct input_handle handle;
 	wait_queue_head_t wait;
 	struct list_head client_list;
 	spinlock_t client_lock; /* protects client_list */
 	struct mutex mutex;
 	struct device dev;
-	bool exist;
 
 	struct list_head mixdev_node;
 	int mixdev_open;
@@ -137,14 +135,11 @@ static void mousedev_touchpad_event(struct input_dev *dev,
 	switch (code) {
 
 	case ABS_X:
-
 		fx(0) = value;
 		if (mousedev->touch && mousedev->pkt_count >= 2) {
-			size = input_abs_get_max(dev, ABS_X) -
-					input_abs_get_min(dev, ABS_X);
+			size = dev->absmax[ABS_X] - dev->absmin[ABS_X];
 			if (size == 0)
 				size = 256 * 2;
-
 			tmp = ((value - fx(2)) * 256 * FRACTION_DENOM) / size;
 			tmp += mousedev->frac_dx;
 			mousedev->packet.dx = tmp / FRACTION_DENOM;
@@ -156,12 +151,10 @@ static void mousedev_touchpad_event(struct input_dev *dev,
 	case ABS_Y:
 		fy(0) = value;
 		if (mousedev->touch && mousedev->pkt_count >= 2) {
-			/* use X size for ABS_Y to keep the same scale */
-			size = input_abs_get_max(dev, ABS_X) -
-					input_abs_get_min(dev, ABS_X);
+			/* use X size to keep the same scale */
+			size = dev->absmax[ABS_X] - dev->absmin[ABS_X];
 			if (size == 0)
 				size = 256 * 2;
-
 			tmp = -((value - fy(2)) * 256 * FRACTION_DENOM) / size;
 			tmp += mousedev->frac_dy;
 			mousedev->packet.dy = tmp / FRACTION_DENOM;
@@ -175,35 +168,33 @@ static void mousedev_touchpad_event(struct input_dev *dev,
 static void mousedev_abs_event(struct input_dev *dev, struct mousedev *mousedev,
 				unsigned int code, int value)
 {
-	int min, max, size;
+	int size;
 
 	switch (code) {
 
 	case ABS_X:
-		min = input_abs_get_min(dev, ABS_X);
-		max = input_abs_get_max(dev, ABS_X);
-
-		size = max - min;
+		size = dev->absmax[ABS_X] - dev->absmin[ABS_X];
 		if (size == 0)
 			size = xres ? : 1;
-
-		value = clamp(value, min, max);
-
-		mousedev->packet.x = ((value - min) * xres) / size;
+		if (value > dev->absmax[ABS_X])
+			value = dev->absmax[ABS_X];
+		if (value < dev->absmin[ABS_X])
+			value = dev->absmin[ABS_X];
+		mousedev->packet.x =
+			((value - dev->absmin[ABS_X]) * xres) / size;
 		mousedev->packet.abs_event = 1;
 		break;
 
 	case ABS_Y:
-		min = input_abs_get_min(dev, ABS_Y);
-		max = input_abs_get_max(dev, ABS_Y);
-
-		size = max - min;
+		size = dev->absmax[ABS_Y] - dev->absmin[ABS_Y];
 		if (size == 0)
 			size = yres ? : 1;
-
-		value = clamp(value, min, max);
-
-		mousedev->packet.y = yres - ((value - min) * yres) / size;
+		if (value > dev->absmax[ABS_Y])
+			value = dev->absmax[ABS_Y];
+		if (value < dev->absmin[ABS_Y])
+			value = dev->absmin[ABS_Y];
+		mousedev->packet.y = yres -
+			((value - dev->absmin[ABS_Y]) * yres) / size;
 		mousedev->packet.abs_event = 1;
 		break;
 	}
@@ -412,9 +403,12 @@ static void mousedev_event(struct input_handle *handle,
 
 static int mousedev_fasync(int fd, struct file *file, int on)
 {
+	int retval;
 	struct mousedev_client *client = file->private_data;
 
-	return fasync_helper(fd, file, on, &client->fasync);
+	retval = fasync_helper(fd, file, on, &client->fasync);
+
+	return retval < 0 ? retval : 0;
 }
 
 static void mousedev_free(struct device *dev)
@@ -551,8 +545,10 @@ static int mousedev_open(struct inode *inode, struct file *file)
 	if (i >= MOUSEDEV_MINORS)
 		return -ENODEV;
 
+	lock_kernel();
 	error = mutex_lock_interruptible(&mousedev_table_mutex);
 	if (error) {
+		unlock_kernel();
 		return error;
 	}
 	mousedev = mousedev_table[i];
@@ -561,6 +557,7 @@ static int mousedev_open(struct inode *inode, struct file *file)
 	mutex_unlock(&mousedev_table_mutex);
 
 	if (!mousedev) {
+		unlock_kernel();
 		return -ENODEV;
 	}
 
@@ -581,6 +578,7 @@ static int mousedev_open(struct inode *inode, struct file *file)
 		goto err_free_client;
 
 	file->private_data = client;
+	unlock_kernel();
 	return 0;
 
  err_free_client:
@@ -588,6 +586,7 @@ static int mousedev_open(struct inode *inode, struct file *file)
 	kfree(client);
  err_put_mousedev:
 	put_device(&mousedev->dev);
+	unlock_kernel();
 	return error;
 }
 
@@ -775,15 +774,10 @@ static unsigned int mousedev_poll(struct file *file, poll_table *wait)
 {
 	struct mousedev_client *client = file->private_data;
 	struct mousedev *mousedev = client->mousedev;
-	unsigned int mask;
 
 	poll_wait(file, &mousedev->wait, wait);
-
-	mask = mousedev->exist ? POLLOUT | POLLWRNORM : POLLHUP | POLLERR;
-	if (client->ready || client->buffer)
-		mask |= POLLIN | POLLRDNORM;
-
-	return mask;
+	return ((client->ready || client->buffer) ? (POLLIN | POLLRDNORM) : 0) |
+		(mousedev->exist ? 0 : (POLLHUP | POLLERR));
 }
 
 static const struct file_operations mousedev_fops = {
@@ -794,7 +788,6 @@ static const struct file_operations mousedev_fops = {
 	.open =		mousedev_open,
 	.release =	mousedev_release,
 	.fasync =	mousedev_fasync,
-	.llseek = noop_llseek,
 };
 
 static int mousedev_install_chrdev(struct mousedev *mousedev)
@@ -818,7 +811,7 @@ static void mousedev_remove_chrdev(struct mousedev *mousedev)
 static void mousedev_mark_dead(struct mousedev *mousedev)
 {
 	mutex_lock(&mousedev->mutex);
-	mousedev->exist = false;
+	mousedev->exist = 0;
 	mutex_unlock(&mousedev->mutex);
 }
 
@@ -869,21 +862,24 @@ static struct mousedev *mousedev_create(struct input_dev *dev,
 	spin_lock_init(&mousedev->client_lock);
 	mutex_init(&mousedev->mutex);
 	lockdep_set_subclass(&mousedev->mutex,
-			     minor == MOUSEDEV_MIX ? SINGLE_DEPTH_NESTING : 0);
+			     minor == MOUSEDEV_MIX ? MOUSEDEV_MIX : 0);
 	init_waitqueue_head(&mousedev->wait);
 
 	if (minor == MOUSEDEV_MIX)
-		dev_set_name(&mousedev->dev, "mice");
+		strlcpy(mousedev->name, "mice", sizeof(mousedev->name));
 	else
-		dev_set_name(&mousedev->dev, "mouse%d", minor);
+		snprintf(mousedev->name, sizeof(mousedev->name),
+			 "mouse%d", minor);
 
 	mousedev->minor = minor;
-	mousedev->exist = true;
+	mousedev->exist = 1;
 	mousedev->handle.dev = input_get_device(dev);
-	mousedev->handle.name = dev_name(&mousedev->dev);
+	mousedev->handle.name = mousedev->name;
 	mousedev->handle.handler = handler;
 	mousedev->handle.private = mousedev;
 
+	strlcpy(mousedev->dev.bus_id, mousedev->name,
+		sizeof(mousedev->dev.bus_id));
 	mousedev->dev.class = &input_class;
 	if (dev)
 		mousedev->dev.parent = &dev->dev;
@@ -979,7 +975,7 @@ static int mousedev_connect(struct input_handler *handler,
 			break;
 
 	if (minor == MOUSEDEV_MINORS) {
-		pr_err("no more free mousedev devices\n");
+		printk(KERN_ERR "mousedev: no more free mousedev devices\n");
 		return -ENFILE;
 	}
 
@@ -1089,13 +1085,13 @@ static int __init mousedev_init(void)
 #ifdef CONFIG_INPUT_MOUSEDEV_PSAUX
 	error = misc_register(&psaux_mouse);
 	if (error)
-		pr_warning("could not register psaux device, error: %d\n",
-			   error);
+		printk(KERN_WARNING "mice: could not register psaux device, "
+			"error: %d\n", error);
 	else
 		psaux_registered = 1;
 #endif
 
-	pr_info("PS/2 mouse device common for all mice\n");
+	printk(KERN_INFO "mice: PS/2 mouse device common for all mice\n");
 
 	return 0;
 }

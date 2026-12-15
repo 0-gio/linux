@@ -30,7 +30,7 @@
 #include <linux/errno.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
-#include <linux/compat.h>
+#include <linux/smp_lock.h>
 
 #include <linux/spi/spi.h>
 #include <linux/spi/spidev.h>
@@ -39,10 +39,10 @@
 
 
 /*
- * This supports access to SPI devices using normal userspace I/O calls.
+ * This supports acccess to SPI devices using normal userspace I/O calls.
  * Note that while traditional UNIX/POSIX I/O semantics are half duplex,
  * and often mask message boundaries, full SPI support requires full duplex
- * transfers.  There are several kinds of internal message boundaries to
+ * transfers.  There are several kinds of of internal message boundaries to
  * handle chipselect management and other protocol options.
  *
  * SPI has a character major number assigned.  We allocate minor numbers
@@ -54,24 +54,19 @@
 #define SPIDEV_MAJOR			153	/* assigned */
 #define N_SPI_MINORS			32	/* ... up to 256 */
 
-static DECLARE_BITMAP(minors, N_SPI_MINORS);
+static unsigned long	minors[N_SPI_MINORS / BITS_PER_LONG];
 
 
 /* Bit masks for spi_device.mode management.  Note that incorrect
- * settings for some settings can cause *lots* of trouble for other
- * devices on a shared bus:
+ * settings for CS_HIGH and 3WIRE can cause *lots* of trouble for other
+ * devices on a shared bus:  CS_HIGH, because this device will be
+ * active when it shouldn't be;  3WIRE, because when active it won't
+ * behave as it should.
  *
- *  - CS_HIGH ... this device will be active when it shouldn't be
- *  - 3WIRE ... when active, it won't behave as it should
- *  - NO_CS ... there will be no explicit message boundaries; this
- *	is completely incompatible with the shared bus model
- *  - READY ... transfers may proceed when they shouldn't.
- *
- * REVISIT should changing those flags be privileged?
+ * REVISIT should changing those two modes be privileged?
  */
 #define SPI_MODE_MASK		(SPI_CPHA | SPI_CPOL | SPI_CS_HIGH \
-				| SPI_LSB_FIRST | SPI_3WIRE | SPI_LOOP \
-				| SPI_NO_CS | SPI_READY)
+				| SPI_LSB_FIRST | SPI_3WIRE | SPI_LOOP)
 
 struct spidev_data {
 	dev_t			devt;
@@ -84,15 +79,9 @@ struct spidev_data {
 	unsigned		users;
 	u8			*buffer;
 };
-#ifdef CONFIG_GEN3_SPI
-LIST_HEAD(device_list);
-DEFINE_MUTEX(device_list_lock);
-EXPORT_SYMBOL(device_list);
-EXPORT_SYMBOL(device_list_lock);
-#else
+
 static LIST_HEAD(device_list);
 static DEFINE_MUTEX(device_list_lock);
-#endif
 
 static unsigned bufsiz = 4096;
 module_param(bufsiz, uint, S_IRUGO);
@@ -108,13 +97,9 @@ static void spidev_complete(void *arg)
 {
 	complete(arg);
 }
-#ifdef CONFIG_GEN3_SPI
-ssize_t
-spidev_sync(struct spidev_data *spidev, struct spi_message *message)
-#else
+
 static ssize_t
 spidev_sync(struct spidev_data *spidev, struct spi_message *message)
-#endif
 {
 	DECLARE_COMPLETION_ONSTACK(done);
 	int status;
@@ -137,17 +122,9 @@ spidev_sync(struct spidev_data *spidev, struct spi_message *message)
 	}
 	return status;
 }
-#ifdef CONFIG_GEN3_SPI
-EXPORT_SYMBOL(spidev_sync);
-#endif
 
-#ifdef CONFIG_GEN3_SPI
-ssize_t
-spidev_sync_write(struct spidev_data *spidev, size_t len)
-#else
 static inline ssize_t
 spidev_sync_write(struct spidev_data *spidev, size_t len)
-#endif
 {
 	struct spi_transfer	t = {
 			.tx_buf		= spidev->buffer,
@@ -159,17 +136,9 @@ spidev_sync_write(struct spidev_data *spidev, size_t len)
 	spi_message_add_tail(&t, &m);
 	return spidev_sync(spidev, &m);
 }
-#ifdef CONFIG_GEN3_SPI
-EXPORT_SYMBOL(spidev_sync_write);
-#endif
 
-#ifdef CONFIG_GEN3_SPI
-ssize_t
-spidev_sync_read(struct spidev_data *spidev, size_t len)
-#else
 static inline ssize_t
 spidev_sync_read(struct spidev_data *spidev, size_t len)
-#endif
 {
 	struct spi_transfer	t = {
 			.rx_buf		= spidev->buffer,
@@ -181,9 +150,6 @@ spidev_sync_read(struct spidev_data *spidev, size_t len)
 	spi_message_add_tail(&t, &m);
 	return spidev_sync(spidev, &m);
 }
-#ifdef CONFIG_GEN3_SPI
-EXPORT_SYMBOL(spidev_sync_read);
-#endif
 
 /*-------------------------------------------------------------------------*/
 
@@ -295,22 +261,16 @@ static int spidev_message(struct spidev_data *spidev,
 		k_tmp->bits_per_word = u_tmp->bits_per_word;
 		k_tmp->delay_usecs = u_tmp->delay_usecs;
 		k_tmp->speed_hz = u_tmp->speed_hz;
-
-		if ((k_tmp->len*8) < k_tmp->bits_per_word) {
-		  printk(KERN_ERR "error :transfer data lenth < bits_per_word\n");
-		  status = -EMSGSIZE;
-		  goto done;
-		}
 #ifdef VERBOSE
-		dev_dbg(&spidev->spi->dev,
+		dev_dbg(&spi->dev,
 			"  xfer len %zd %s%s%s%dbits %u usec %uHz\n",
 			u_tmp->len,
 			u_tmp->rx_buf ? "rx " : "",
 			u_tmp->tx_buf ? "tx " : "",
 			u_tmp->cs_change ? "cs " : "",
-			u_tmp->bits_per_word ? : spidev->spi->bits_per_word,
+			u_tmp->bits_per_word ? : spi->bits_per_word,
 			u_tmp->delay_usecs,
-			u_tmp->speed_hz ? : spidev->spi->max_speed_hz);
+			u_tmp->speed_hz ? : spi->max_speed_hz);
 #endif
 		spi_message_add_tail(k_tmp, &msg);
 	}
@@ -507,21 +467,12 @@ spidev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	return retval;
 }
 
-#ifdef CONFIG_COMPAT
-static long
-spidev_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
-{
-	return spidev_ioctl(filp, cmd, (unsigned long)compat_ptr(arg));
-}
-#else
-#define spidev_compat_ioctl NULL
-#endif /* CONFIG_COMPAT */
-
 static int spidev_open(struct inode *inode, struct file *filp)
 {
 	struct spidev_data	*spidev;
 	int			status = -ENXIO;
 
+	lock_kernel();
 	mutex_lock(&device_list_lock);
 
 	list_for_each_entry(spidev, &device_list, device_entry) {
@@ -537,8 +488,6 @@ static int spidev_open(struct inode *inode, struct file *filp)
 				dev_dbg(&spidev->spi->dev, "open/ENOMEM\n");
 				status = -ENOMEM;
 			}
-            if (spidev->spi->master->using_slave)
-                spidev->spi->master->setup(spidev->spi);
 		}
 		if (status == 0) {
 			spidev->users++;
@@ -549,6 +498,7 @@ static int spidev_open(struct inode *inode, struct file *filp)
 		pr_debug("spidev: nothing for minor %d\n", iminor(inode));
 
 	mutex_unlock(&device_list_lock);
+	unlock_kernel();
 	return status;
 }
 
@@ -569,8 +519,6 @@ static int spidev_release(struct inode *inode, struct file *filp)
 		kfree(spidev->buffer);
 		spidev->buffer = NULL;
 
-        if (spidev->spi->master->using_slave)
-            spidev->spi->master->cleanup(spidev->spi);
 		/* ... after we unbound from the underlying device? */
 		spin_lock_irq(&spidev->spi_lock);
 		dofree = (spidev->spi == NULL);
@@ -584,7 +532,7 @@ static int spidev_release(struct inode *inode, struct file *filp)
 	return status;
 }
 
-static const struct file_operations spidev_fops = {
+static struct file_operations spidev_fops = {
 	.owner =	THIS_MODULE,
 	/* REVISIT switch to aio primitives, so that userspace
 	 * gets more complete API coverage.  It'll simplify things
@@ -593,10 +541,8 @@ static const struct file_operations spidev_fops = {
 	.write =	spidev_write,
 	.read =		spidev_read,
 	.unlocked_ioctl = spidev_ioctl,
-	.compat_ioctl = spidev_compat_ioctl,
 	.open =		spidev_open,
 	.release =	spidev_release,
-	.llseek =	no_llseek,
 };
 
 /*-------------------------------------------------------------------------*/
@@ -610,7 +556,7 @@ static struct class *spidev_class;
 
 /*-------------------------------------------------------------------------*/
 
-static int __devinit spidev_probe(struct spi_device *spi)
+static int spidev_probe(struct spi_device *spi)
 {
 	struct spidev_data	*spidev;
 	int			status;
@@ -659,7 +605,7 @@ static int __devinit spidev_probe(struct spi_device *spi)
 	return status;
 }
 
-static int __devexit spidev_remove(struct spi_device *spi)
+static int spidev_remove(struct spi_device *spi)
 {
 	struct spidev_data	*spidev = spi_get_drvdata(spi);
 
@@ -681,7 +627,7 @@ static int __devexit spidev_remove(struct spi_device *spi)
 	return 0;
 }
 
-static struct spi_driver spidev_spi_driver = {
+static struct spi_driver spidev_spi = {
 	.driver = {
 		.name =		"spidev",
 		.owner =	THIS_MODULE,
@@ -713,14 +659,14 @@ static int __init spidev_init(void)
 
 	spidev_class = class_create(THIS_MODULE, "spidev");
 	if (IS_ERR(spidev_class)) {
-		unregister_chrdev(SPIDEV_MAJOR, spidev_spi_driver.driver.name);
+		unregister_chrdev(SPIDEV_MAJOR, spidev_spi.driver.name);
 		return PTR_ERR(spidev_class);
 	}
 
-	status = spi_register_driver(&spidev_spi_driver);
+	status = spi_register_driver(&spidev_spi);
 	if (status < 0) {
 		class_destroy(spidev_class);
-		unregister_chrdev(SPIDEV_MAJOR, spidev_spi_driver.driver.name);
+		unregister_chrdev(SPIDEV_MAJOR, spidev_spi.driver.name);
 	}
 	return status;
 }
@@ -728,13 +674,12 @@ module_init(spidev_init);
 
 static void __exit spidev_exit(void)
 {
-	spi_unregister_driver(&spidev_spi_driver);
+	spi_unregister_driver(&spidev_spi);
 	class_destroy(spidev_class);
-	unregister_chrdev(SPIDEV_MAJOR, spidev_spi_driver.driver.name);
+	unregister_chrdev(SPIDEV_MAJOR, spidev_spi.driver.name);
 }
 module_exit(spidev_exit);
 
 MODULE_AUTHOR("Andrea Paterniani, <a.paterniani@swapp-eng.it>");
 MODULE_DESCRIPTION("User mode SPI device interface");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("spi:spidev");

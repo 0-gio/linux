@@ -48,12 +48,18 @@
 /**
  * \enum Bool - Boolean Type
  */ 
-typedef enum  { False = 0, True = 1 
+typedef enum  
+{   
+    False = 0, 
+    True = 1 
 } Bool;
+
+
+
+
 typedef int Int;              /**< Signed base integer quanity */
 typedef unsigned int Uns;      /**< This is depricated support only */
 typedef unsigned int Uint;     /**< Unsigned base integer quantity */
-typedef unsigned long  Ulong;
 typedef char Char;             /**< Character quantity */
 typedef char *String;          /**< Character pointer quantity */
 typedef void *Ptr;             /**< Arbitrary (void) pointer (works for pointing to any datum) */

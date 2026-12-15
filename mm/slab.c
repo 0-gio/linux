@@ -106,25 +106,12 @@
 #include	<linux/string.h>
 #include	<linux/uaccess.h>
 #include	<linux/nodemask.h>
-#include	<linux/kmemleak.h>
 #include	<linux/mempolicy.h>
 #include	<linux/mutex.h>
 #include	<linux/fault-inject.h>
 #include	<linux/rtmutex.h>
 #include	<linux/reciprocal_div.h>
 #include	<linux/debugobjects.h>
-#include	<linux/kmemcheck.h>
-#include	<linux/memory.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include	<asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-static void show_debug_slab_avm_lite(void);
-static unsigned int flag_debug_slab_avm_lite;
-#include <linux/proc_fs.h>
-#include <linux/simple_proc.h>
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 
 #include	<asm/cacheflush.h>
 #include	<asm/tlbflush.h>
@@ -154,6 +141,30 @@ static unsigned int flag_debug_slab_avm_lite;
 #define	BYTES_PER_WORD		sizeof(void *)
 #define	REDZONE_ALIGN		max(BYTES_PER_WORD, __alignof__(unsigned long long))
 
+#ifndef ARCH_KMALLOC_MINALIGN
+/*
+ * Enforce a minimum alignment for the kmalloc caches.
+ * Usually, the kmalloc caches are cache_line_size() aligned, except when
+ * DEBUG and FORCED_DEBUG are enabled, then they are BYTES_PER_WORD aligned.
+ * Some archs want to perform DMA into kmalloc caches and need a guaranteed
+ * alignment larger than the alignment of a 64-bit integer.
+ * ARCH_KMALLOC_MINALIGN allows that.
+ * Note that increasing this value may disable some debug features.
+ */
+#define ARCH_KMALLOC_MINALIGN __alignof__(unsigned long long)
+#endif
+
+#ifndef ARCH_SLAB_MINALIGN
+/*
+ * Enforce a minimum alignment for all caches.
+ * Intended for archs that get misalignment faults even for BYTES_PER_WORD
+ * aligned buffers. Includes ARCH_KMALLOC_MINALIGN.
+ * If possible: Do not enable this flag for CONFIG_DEBUG_SLAB, it disables
+ * some debug features.
+ */
+#define ARCH_SLAB_MINALIGN 0
+#endif
+
 #ifndef ARCH_KMALLOC_FLAGS
 #define ARCH_KMALLOC_FLAGS SLAB_HWCACHE_ALIGN
 #endif
@@ -166,13 +177,13 @@ static unsigned int flag_debug_slab_avm_lite;
 			 SLAB_STORE_USER | \
 			 SLAB_RECLAIM_ACCOUNT | SLAB_PANIC | \
 			 SLAB_DESTROY_BY_RCU | SLAB_MEM_SPREAD | \
-			 SLAB_DEBUG_OBJECTS | SLAB_NOLEAKTRACE | SLAB_NOTRACK)
+			 SLAB_DEBUG_OBJECTS)
 #else
 # define CREATE_MASK	(SLAB_HWCACHE_ALIGN | \
 			 SLAB_CACHE_DMA | \
 			 SLAB_RECLAIM_ACCOUNT | SLAB_PANIC | \
 			 SLAB_DESTROY_BY_RCU | SLAB_MEM_SPREAD | \
-			 SLAB_DEBUG_OBJECTS | SLAB_NOLEAKTRACE | SLAB_NOTRACK)
+			 SLAB_DEBUG_OBJECTS)
 #endif
 
 /*
@@ -201,6 +212,22 @@ typedef unsigned int kmem_bufctl_t;
 #define	SLAB_LIMIT	(((kmem_bufctl_t)(~0U))-3)
 
 /*
+ * struct slab
+ *
+ * Manages the objs in a slab. Placed either at the beginning of mem allocated
+ * for a slab, or allocated from an general cache.
+ * Slabs are chained into three list: fully used, partial, fully free slabs.
+ */
+struct slab {
+	struct list_head list;
+	unsigned long colouroff;
+	void *s_mem;		/* including colour offset */
+	unsigned int inuse;	/* num of objs active in slab */
+	kmem_bufctl_t free;
+	unsigned short nodeid;
+};
+
+/*
  * struct slab_rcu
  *
  * slab_destroy on a SLAB_DESTROY_BY_RCU cache uses this structure to
@@ -213,35 +240,13 @@ typedef unsigned int kmem_bufctl_t;
  *
  * rcu_read_lock before reading the address, then rcu_read_unlock after
  * taking the spinlock within the structure expected at that address.
+ *
+ * We assume struct slab_rcu can overlay struct slab when destroying.
  */
 struct slab_rcu {
 	struct rcu_head head;
 	struct kmem_cache *cachep;
 	void *addr;
-};
-
-/*
- * struct slab
- *
- * Manages the objs in a slab. Placed either at the beginning of mem allocated
- * for a slab, or allocated from an general cache.
- * Slabs are chained into three list: fully used, partial, fully free slabs.
- */
-struct slab {
-	union {
-		struct {
-			struct list_head list;
-			unsigned long colouroff;
-			void *s_mem;		/* including colour offset */
-			unsigned int inuse;	/* num of objs active in slab */
-			kmem_bufctl_t free;
-			unsigned short nodeid;
-		};
-		struct slab_rcu __slab_cover_slab_rcu;
-	};
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	void *slab_enh;
-#endif /*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 };
 
 /*
@@ -300,7 +305,7 @@ struct kmem_list3 {
  * Need this for bootstrapping a per node allocator.
  */
 #define NUM_INIT_LISTS (3 * MAX_NUMNODES)
-static struct kmem_list3 __initdata initkmem_list3[NUM_INIT_LISTS];
+struct kmem_list3 __initdata initkmem_list3[NUM_INIT_LISTS];
 #define	CACHE_CACHE 0
 #define	SIZE_AC MAX_NUMNODES
 #define	SIZE_L3 (2 * MAX_NUMNODES)
@@ -309,7 +314,7 @@ static int drain_freelist(struct kmem_cache *cache,
 			struct kmem_list3 *l3, int tofree);
 static void free_block(struct kmem_cache *cachep, void **objpp, int len,
 			int node);
-static int enable_cpucache(struct kmem_cache *cachep, gfp_t gfp);
+static int enable_cpucache(struct kmem_cache *cachep);
 static void cache_reap(struct work_struct *unused);
 
 /*
@@ -367,6 +372,87 @@ static void kmem_list3_init(struct kmem_list3 *parent)
 	MAKE_LIST((cachep), (&(ptr)->slabs_free), slabs_free, nodeid);	\
 	} while (0)
 
+/*
+ * struct kmem_cache
+ *
+ * manages a cache.
+ */
+
+struct kmem_cache {
+/* 1) per-cpu data, touched during every alloc/free */
+	struct array_cache *array[NR_CPUS];
+/* 2) Cache tunables. Protected by cache_chain_mutex */
+	unsigned int batchcount;
+	unsigned int limit;
+	unsigned int shared;
+
+	unsigned int buffer_size;
+	u32 reciprocal_buffer_size;
+/* 3) touched by every alloc & free from the backend */
+
+	unsigned int flags;		/* constant flags */
+	unsigned int num;		/* # of objs per slab */
+
+/* 4) cache_grow/shrink */
+	/* order of pgs per slab (2^n) */
+	unsigned int gfporder;
+
+	/* force GFP flags, e.g. GFP_DMA */
+	gfp_t gfpflags;
+
+	size_t colour;			/* cache colouring range */
+	unsigned int colour_off;	/* colour offset */
+	struct kmem_cache *slabp_cache;
+	unsigned int slab_size;
+	unsigned int dflags;		/* dynamic flags */
+
+	/* constructor func */
+	void (*ctor)(void *obj);
+
+/* 5) cache creation/removal */
+	const char *name;
+	struct list_head next;
+
+/* 6) statistics */
+#if STATS
+	unsigned long num_active;
+	unsigned long num_allocations;
+	unsigned long high_mark;
+	unsigned long grown;
+	unsigned long reaped;
+	unsigned long errors;
+	unsigned long max_freeable;
+	unsigned long node_allocs;
+	unsigned long node_frees;
+	unsigned long node_overflow;
+	atomic_t allochit;
+	atomic_t allocmiss;
+	atomic_t freehit;
+	atomic_t freemiss;
+#endif
+#if DEBUG
+	/*
+	 * If debugging is enabled, then the allocator can add additional
+	 * fields and/or padding to every object. buffer_size contains the total
+	 * object size including these internal fields, the following two
+	 * variables contain the offset to the user object and its size.
+	 */
+	int obj_offset;
+	int obj_size;
+#endif
+	/*
+	 * We put nodelists[] at the end of kmem_cache, because we want to size
+	 * this array to nr_node_ids slots instead of MAX_NUMNODES
+	 * (see kmem_cache_init())
+	 * We still use [MAX_NUMNODES] and not [1] or [0] because cache_cache
+	 * is statically defined, so we reserve the max number of nodes.
+	 */
+	struct kmem_list3 *nodelists[MAX_NUMNODES];
+	/*
+	 * Do not add fields after nodelists[]
+	 */
+};
+
 #define CFLGS_OFF_SLAB		(0x80000000UL)
 #define	OFF_SLAB(x)	((x)->flags & CFLGS_OFF_SLAB)
 
@@ -410,7 +496,7 @@ static void kmem_list3_init(struct kmem_list3 *parent)
 #define	STATS_DEC_ACTIVE(x)	do { } while (0)
 #define	STATS_INC_ALLOCED(x)	do { } while (0)
 #define	STATS_INC_GROWN(x)	do { } while (0)
-#define	STATS_ADD_REAPED(x,y)	do { (void)(y); } while (0)
+#define	STATS_ADD_REAPED(x,y)	do { } while (0)
 #define	STATS_SET_HIGH(x)	do { } while (0)
 #define	STATS_INC_ERR(x)	do { } while (0)
 #define	STATS_INC_NODEALLOCS(x)	do { } while (0)
@@ -482,14 +568,6 @@ static void **dbg_userword(struct kmem_cache *cachep, void *objp)
 
 #endif
 
-#ifdef CONFIG_TRACING
-size_t slab_buffer_size(struct kmem_cache *cachep)
-{
-	return cachep->buffer_size;
-}
-EXPORT_SYMBOL(slab_buffer_size);
-#endif
-
 /*
  * Do not go above this order unless 0 objects fit into the slab.
  */
@@ -556,53 +634,6 @@ static inline unsigned int obj_to_index(const struct kmem_cache *cache,
 	return reciprocal_divide(offset, cache->reciprocal_buffer_size);
 }
 
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-struct _slab_enh {
-	unsigned long caller;
-	unsigned long jiffies;
-	unsigned long free_caller;
-	unsigned long free_jiffies;
-};
-/**
- * @brief  set caller in slab_enh-array
- * @param cacheppointer cachepool-pointer
- * @param slabp			slab-pointer
- * @param objnr			index for slab_enh-array
- * @param caller		caller
- * @param free_caller	free_caller
- * @return void
- */
-static __always_inline void __set_slab_enh(struct kmem_cache *cachep, struct slab *slabp, unsigned int objnr, 
-										void *caller, void *free_caller) {
-	struct _slab_enh *pslab_enh = (struct _slab_enh *)slabp->slab_enh + objnr;
-	if((caller == NULL) && (free_caller == NULL)) {
-		memset(pslab_enh, 0, sizeof(*pslab_enh)); 
-	} else if(caller) {
-		pslab_enh->caller  = (unsigned long)caller;
-		pslab_enh->jiffies = jiffies;
-	} else if(free_caller) {
-		pslab_enh->free_caller  = (unsigned long)free_caller;
-		pslab_enh->free_jiffies = jiffies;
-	}
-#if 0
-	if(caller == 0) {
-		printk(KERN_DEBUG"%s %s: %pS\n", __func__, cachep->name, (void *)caller);
-		dump_stack();
-	}
-#endif
-}
-/**
- * @brief  get slab_enh-entry
- * @param objnr			index for slab_enh-array
- * @param slabp			slab-pointer
- * @param caller	caller
- * @return slab_enh-entry
- */
-static inline struct _slab_enh *get_slab_enh(struct slab *slabp, unsigned int objnr) {
-	return (struct _slab_enh *)slabp->slab_enh + objnr;
-}
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-
 /*
  * These are the default caches for kmalloc. Custom caches can have other sizes.
  */
@@ -643,26 +674,6 @@ static struct kmem_cache cache_cache = {
 
 #define BAD_ALIEN_MAGIC 0x01020304ul
 
-/*
- * chicken and egg problem: delay the per-cpu array allocation
- * until the general caches are up.
- */
-static enum {
-	NONE,
-	PARTIAL_AC,
-	PARTIAL_L3,
-	EARLY,
-	FULL
-} g_cpucache_up;
-
-/*
- * used by boot code to determine if it can use slab based allocator
- */
-int slab_is_available(void)
-{
-	return g_cpucache_up >= EARLY;
-}
-
 #ifdef CONFIG_LOCKDEP
 
 /*
@@ -679,52 +690,40 @@ int slab_is_available(void)
 static struct lock_class_key on_slab_l3_key;
 static struct lock_class_key on_slab_alc_key;
 
-static void init_node_lock_keys(int q)
+static inline void init_lock_keys(void)
+
 {
+	int q;
 	struct cache_sizes *s = malloc_sizes;
 
-	if (g_cpucache_up != FULL)
-		return;
-
-	for (s = malloc_sizes; s->cs_size != ULONG_MAX; s++) {
-		struct array_cache **alc;
-		struct kmem_list3 *l3;
-		int r;
-
-		l3 = s->cs_cachep->nodelists[q];
-		if (!l3 || OFF_SLAB(s->cs_cachep))
-			continue;
-		lockdep_set_class(&l3->list_lock, &on_slab_l3_key);
-		alc = l3->alien;
-		/*
-		 * FIXME: This check for BAD_ALIEN_MAGIC
-		 * should go away when common slab code is taught to
-		 * work even without alien caches.
-		 * Currently, non NUMA code returns BAD_ALIEN_MAGIC
-		 * for alloc_alien_cache,
-		 */
-		if (!alc || (unsigned long)alc == BAD_ALIEN_MAGIC)
-			continue;
-		for_each_node(r) {
-			if (alc[r])
-				lockdep_set_class(&alc[r]->lock,
-					&on_slab_alc_key);
+	while (s->cs_size != ULONG_MAX) {
+		for_each_node(q) {
+			struct array_cache **alc;
+			int r;
+			struct kmem_list3 *l3 = s->cs_cachep->nodelists[q];
+			if (!l3 || OFF_SLAB(s->cs_cachep))
+				continue;
+			lockdep_set_class(&l3->list_lock, &on_slab_l3_key);
+			alc = l3->alien;
+			/*
+			 * FIXME: This check for BAD_ALIEN_MAGIC
+			 * should go away when common slab code is taught to
+			 * work even without alien caches.
+			 * Currently, non NUMA code returns BAD_ALIEN_MAGIC
+			 * for alloc_alien_cache,
+			 */
+			if (!alc || (unsigned long)alc == BAD_ALIEN_MAGIC)
+				continue;
+			for_each_node(r) {
+				if (alc[r])
+					lockdep_set_class(&alc[r]->lock,
+					     &on_slab_alc_key);
+			}
 		}
+		s++;
 	}
 }
-
-static inline void init_lock_keys(void)
-{
-	int node;
-
-	for_each_node(node)
-		init_node_lock_keys(node);
-}
 #else
-static void init_node_lock_keys(int q)
-{
-}
-
 static inline void init_lock_keys(void)
 {
 }
@@ -736,7 +735,26 @@ static inline void init_lock_keys(void)
 static DEFINE_MUTEX(cache_chain_mutex);
 static struct list_head cache_chain;
 
-static DEFINE_PER_CPU(struct delayed_work, slab_reap_work);
+/*
+ * chicken and egg problem: delay the per-cpu array allocation
+ * until the general caches are up.
+ */
+static enum {
+	NONE,
+	PARTIAL_AC,
+	PARTIAL_L3,
+	FULL
+} g_cpucache_up;
+
+/*
+ * used by boot code to determine if it can use slab based allocator
+ */
+int slab_is_available(void)
+{
+	return g_cpucache_up == FULL;
+}
+
+static DEFINE_PER_CPU(struct delayed_work, reap_work);
 
 static inline struct array_cache *cpu_cache_get(struct kmem_cache *cachep)
 {
@@ -780,11 +798,7 @@ static struct kmem_cache *kmem_find_general_cachep(size_t size, gfp_t gfpflags)
 
 static size_t slab_mgmt_size(size_t nr_objs, size_t align)
 {
-	return ALIGN(sizeof(struct slab)+nr_objs*sizeof(kmem_bufctl_t)
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-					 + nr_objs * sizeof(struct _slab_enh)
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-			, align);
+	return ALIGN(sizeof(struct slab)+nr_objs*sizeof(kmem_bufctl_t), align);
 }
 
 /*
@@ -829,11 +843,7 @@ static void cache_estimate(unsigned long gfporder, size_t buffer_size,
 		 * into account.
 		 */
 		nr_objs = (slab_size - sizeof(struct slab)) /
-			  (buffer_size + sizeof(kmem_bufctl_t)
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-			   + sizeof(struct _slab_enh)
-#endif /*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-			   );
+			  (buffer_size + sizeof(kmem_bufctl_t));
 
 		/*
 		 * This calculated number will be either the right
@@ -857,7 +867,7 @@ static void cache_estimate(unsigned long gfporder, size_t buffer_size,
 static void __slab_error(const char *function, struct kmem_cache *cachep,
 			char *msg)
 {
-	printk(KERN_ERR "slab error in %s(): cache '%s': %s\n",
+	printk(KERN_ERR "slab error in %s(): cache `%s': %s\n",
 	       function, cachep->name, msg);
 	dump_stack();
 }
@@ -871,6 +881,7 @@ static void __slab_error(const char *function, struct kmem_cache *cachep,
   */
 
 static int use_alien_caches __read_mostly = 1;
+static int numa_platform __read_mostly = 1;
 static int __init noaliencache_setup(char *s)
 {
 	use_alien_caches = 0;
@@ -885,27 +896,27 @@ __setup("noaliencache", noaliencache_setup);
  * objects freed on different nodes from which they were allocated) and the
  * flushing of remote pcps by calling drain_node_pages.
  */
-static DEFINE_PER_CPU(unsigned long, slab_reap_node);
+static DEFINE_PER_CPU(unsigned long, reap_node);
 
 static void init_reap_node(int cpu)
 {
 	int node;
 
-	node = next_node(cpu_to_mem(cpu), node_online_map);
+	node = next_node(cpu_to_node(cpu), node_online_map);
 	if (node == MAX_NUMNODES)
 		node = first_node(node_online_map);
 
-	per_cpu(slab_reap_node, cpu) = node;
+	per_cpu(reap_node, cpu) = node;
 }
 
 static void next_reap_node(void)
 {
-	int node = __this_cpu_read(slab_reap_node);
+	int node = __get_cpu_var(reap_node);
 
 	node = next_node(node, node_online_map);
 	if (unlikely(node >= MAX_NUMNODES))
 		node = first_node(node_online_map);
-	__this_cpu_write(slab_reap_node, node);
+	__get_cpu_var(reap_node) = node;
 }
 
 #else
@@ -922,7 +933,7 @@ static void next_reap_node(void)
  */
 static void __cpuinit start_cpu_timer(int cpu)
 {
-	struct delayed_work *reap_work = &per_cpu(slab_reap_work, cpu);
+	struct delayed_work *reap_work = &per_cpu(reap_work, cpu);
 
 	/*
 	 * When this gets called from do_initcalls via cpucache_init(),
@@ -931,27 +942,19 @@ static void __cpuinit start_cpu_timer(int cpu)
 	 */
 	if (keventd_up() && reap_work->work.func == NULL) {
 		init_reap_node(cpu);
-		INIT_DELAYED_WORK_DEFERRABLE(reap_work, cache_reap);
+		INIT_DELAYED_WORK(reap_work, cache_reap);
 		schedule_delayed_work_on(cpu, reap_work,
 					__round_jiffies_relative(HZ, cpu));
 	}
 }
 
 static struct array_cache *alloc_arraycache(int node, int entries,
-					    int batchcount, gfp_t gfp)
+					    int batchcount)
 {
 	int memsize = sizeof(void *) * entries + sizeof(struct array_cache);
 	struct array_cache *nc = NULL;
 
-	nc = kmalloc_node(memsize, gfp, node);
-	/*
-	 * The array_cache structures contain pointers to free object.
-	 * However, when such objects are allocated or transferred to another
-	 * cache the pointers are not cleared and they could be counted as
-	 * valid references during a kmemleak scan. Therefore, kmemleak must
-	 * not scan such objects.
-	 */
-	kmemleak_no_scan(nc);
+	nc = kmalloc_node(memsize, GFP_KERNEL, node);
 	if (nc) {
 		nc->avail = 0;
 		nc->limit = entries;
@@ -972,7 +975,7 @@ static int transfer_objects(struct array_cache *to,
 		struct array_cache *from, unsigned int max)
 {
 	/* Figure out how many entries to transfer */
-	int nr = min3(from->avail, max, to->limit - to->avail);
+	int nr = min(min(from->avail, max), to->limit - to->avail);
 
 	if (!nr)
 		return 0;
@@ -982,6 +985,7 @@ static int transfer_objects(struct array_cache *to,
 
 	from->avail -= nr;
 	to->avail += nr;
+	to->touched = 1;
 	return nr;
 }
 
@@ -990,7 +994,7 @@ static int transfer_objects(struct array_cache *to,
 #define drain_alien_cache(cachep, alien) do { } while (0)
 #define reap_alien(cachep, l3) do { } while (0)
 
-static inline struct array_cache **alloc_alien_cache(int node, int limit, gfp_t gfp)
+static inline struct array_cache **alloc_alien_cache(int node, int limit)
 {
 	return (struct array_cache **)BAD_ALIEN_MAGIC;
 }
@@ -1021,7 +1025,7 @@ static inline void *____cache_alloc_node(struct kmem_cache *cachep,
 static void *____cache_alloc_node(struct kmem_cache *, gfp_t, int);
 static void *alternate_node_alloc(struct kmem_cache *, gfp_t);
 
-static struct array_cache **alloc_alien_cache(int node, int limit, gfp_t gfp)
+static struct array_cache **alloc_alien_cache(int node, int limit)
 {
 	struct array_cache **ac_ptr;
 	int memsize = sizeof(void *) * nr_node_ids;
@@ -1029,12 +1033,14 @@ static struct array_cache **alloc_alien_cache(int node, int limit, gfp_t gfp)
 
 	if (limit > 1)
 		limit = 12;
-	ac_ptr = kzalloc_node(memsize, gfp, node);
+	ac_ptr = kmalloc_node(memsize, GFP_KERNEL, node);
 	if (ac_ptr) {
 		for_each_node(i) {
-			if (i == node || !node_online(i))
+			if (i == node || !node_online(i)) {
+				ac_ptr[i] = NULL;
 				continue;
-			ac_ptr[i] = alloc_arraycache(node, limit, 0xbaadf00d, gfp);
+			}
+			ac_ptr[i] = alloc_arraycache(node, limit, 0xbaadf00d);
 			if (!ac_ptr[i]) {
 				for (i--; i >= 0; i--)
 					kfree(ac_ptr[i]);
@@ -1083,7 +1089,7 @@ static void __drain_alien_cache(struct kmem_cache *cachep,
  */
 static void reap_alien(struct kmem_cache *cachep, struct kmem_list3 *l3)
 {
-	int node = __this_cpu_read(slab_reap_node);
+	int node = __get_cpu_var(reap_node);
 
 	if (l3->alien) {
 		struct array_cache *ac = l3->alien[node];
@@ -1120,7 +1126,7 @@ static inline int cache_free_alien(struct kmem_cache *cachep, void *objp)
 	struct array_cache *alien = NULL;
 	int node;
 
-	node = numa_mem_id();
+	node = numa_node_id();
 
 	/*
 	 * Make sure we are not freeing a object from another node to the array
@@ -1149,58 +1155,12 @@ static inline int cache_free_alien(struct kmem_cache *cachep, void *objp)
 }
 #endif
 
-/*
- * Allocates and initializes nodelists for a node on each slab cache, used for
- * either memory or cpu hotplug.  If memory is being hot-added, the kmem_list3
- * will be allocated off-node since memory is not yet online for the new node.
- * When hotplugging memory or a cpu, existing nodelists are not replaced if
- * already in use.
- *
- * Must hold cache_chain_mutex.
- */
-static int init_cache_nodelists_node(int node)
-{
-	struct kmem_cache *cachep;
-	struct kmem_list3 *l3;
-	const int memsize = sizeof(struct kmem_list3);
-
-	list_for_each_entry(cachep, &cache_chain, next) {
-		/*
-		 * Set up the size64 kmemlist for cpu before we can
-		 * begin anything. Make sure some other cpu on this
-		 * node has not already allocated this
-		 */
-		if (!cachep->nodelists[node]) {
-			l3 = kmalloc_node(memsize, GFP_KERNEL, node);
-			if (!l3)
-				return -ENOMEM;
-			kmem_list3_init(l3);
-			l3->next_reap = jiffies + REAPTIMEOUT_LIST3 +
-			    ((unsigned long)cachep) % REAPTIMEOUT_LIST3;
-
-			/*
-			 * The l3s don't come and go as CPUs come and
-			 * go.  cache_chain_mutex is sufficient
-			 * protection here.
-			 */
-			cachep->nodelists[node] = l3;
-		}
-
-		spin_lock_irq(&cachep->nodelists[node]->list_lock);
-		cachep->nodelists[node]->free_limit =
-			(1 + nr_cpus_node(node)) *
-			cachep->batchcount + cachep->num;
-		spin_unlock_irq(&cachep->nodelists[node]->list_lock);
-	}
-	return 0;
-}
-
 static void __cpuinit cpuup_canceled(long cpu)
 {
 	struct kmem_cache *cachep;
 	struct kmem_list3 *l3 = NULL;
-	int node = cpu_to_mem(cpu);
-	const struct cpumask *mask = cpumask_of_node(node);
+	int node = cpu_to_node(cpu);
+	node_to_cpumask_ptr(mask, node);
 
 	list_for_each_entry(cachep, &cache_chain, next) {
 		struct array_cache *nc;
@@ -1222,7 +1182,7 @@ static void __cpuinit cpuup_canceled(long cpu)
 		if (nc)
 			free_block(cachep, nc->entry, nc->avail, node);
 
-		if (!cpumask_empty(mask)) {
+		if (!cpus_empty(*mask)) {
 			spin_unlock_irq(&l3->list_lock);
 			goto free_array_cache;
 		}
@@ -1264,8 +1224,8 @@ static int __cpuinit cpuup_prepare(long cpu)
 {
 	struct kmem_cache *cachep;
 	struct kmem_list3 *l3 = NULL;
-	int node = cpu_to_mem(cpu);
-	int err;
+	int node = cpu_to_node(cpu);
+	const int memsize = sizeof(struct kmem_list3);
 
 	/*
 	 * We need to do this right in the beginning since
@@ -1273,9 +1233,35 @@ static int __cpuinit cpuup_prepare(long cpu)
 	 * kmalloc_node allows us to add the slab to the right
 	 * kmem_list3 and not this cpu's kmem_list3
 	 */
-	err = init_cache_nodelists_node(node);
-	if (err < 0)
-		goto bad;
+
+	list_for_each_entry(cachep, &cache_chain, next) {
+		/*
+		 * Set up the size64 kmemlist for cpu before we can
+		 * begin anything. Make sure some other cpu on this
+		 * node has not already allocated this
+		 */
+		if (!cachep->nodelists[node]) {
+			l3 = kmalloc_node(memsize, GFP_KERNEL, node);
+			if (!l3)
+				goto bad;
+			kmem_list3_init(l3);
+			l3->next_reap = jiffies + REAPTIMEOUT_LIST3 +
+			    ((unsigned long)cachep) % REAPTIMEOUT_LIST3;
+
+			/*
+			 * The l3s don't come and go as CPUs come and
+			 * go.  cache_chain_mutex is sufficient
+			 * protection here.
+			 */
+			cachep->nodelists[node] = l3;
+		}
+
+		spin_lock_irq(&cachep->nodelists[node]->list_lock);
+		cachep->nodelists[node]->free_limit =
+			(1 + nr_cpus_node(node)) *
+			cachep->batchcount + cachep->num;
+		spin_unlock_irq(&cachep->nodelists[node]->list_lock);
+	}
 
 	/*
 	 * Now we can go ahead with allocating the shared arrays and
@@ -1287,20 +1273,20 @@ static int __cpuinit cpuup_prepare(long cpu)
 		struct array_cache **alien = NULL;
 
 		nc = alloc_arraycache(node, cachep->limit,
-					cachep->batchcount, GFP_KERNEL);
+					cachep->batchcount);
 		if (!nc)
 			goto bad;
 		if (cachep->shared) {
 			shared = alloc_arraycache(node,
 				cachep->shared * cachep->batchcount,
-				0xbaadf00d, GFP_KERNEL);
+				0xbaadf00d);
 			if (!shared) {
 				kfree(nc);
 				goto bad;
 			}
 		}
 		if (use_alien_caches) {
-			alien = alloc_alien_cache(node, cachep->limit, GFP_KERNEL);
+			alien = alloc_alien_cache(node, cachep->limit);
 			if (!alien) {
 				kfree(shared);
 				kfree(nc);
@@ -1330,8 +1316,6 @@ static int __cpuinit cpuup_prepare(long cpu)
 		kfree(shared);
 		free_alien_cache(alien);
 	}
-	init_node_lock_keys(node);
-
 	return 0;
 bad:
 	cpuup_canceled(cpu);
@@ -1364,9 +1348,9 @@ static int __cpuinit cpuup_callback(struct notifier_block *nfb,
 		 * anything expensive but will only modify reap_work
 		 * and reschedule the timer.
 		*/
-		cancel_delayed_work_sync(&per_cpu(slab_reap_work, cpu));
+		cancel_rearming_delayed_work(&per_cpu(reap_work, cpu));
 		/* Now the cache_reaper is guaranteed to be not running. */
-		per_cpu(slab_reap_work, cpu).work.func = NULL;
+		per_cpu(reap_work, cpu).work.func = NULL;
   		break;
   	case CPU_DOWN_FAILED:
   	case CPU_DOWN_FAILED_FROZEN:
@@ -1391,88 +1375,25 @@ static int __cpuinit cpuup_callback(struct notifier_block *nfb,
 		mutex_unlock(&cache_chain_mutex);
 		break;
 	}
-	return notifier_from_errno(err);
+	return err ? NOTIFY_BAD : NOTIFY_OK;
 }
 
 static struct notifier_block __cpuinitdata cpucache_notifier = {
 	&cpuup_callback, NULL, 0
 };
 
-#if defined(CONFIG_NUMA) && defined(CONFIG_MEMORY_HOTPLUG)
-/*
- * Drains freelist for a node on each slab cache, used for memory hot-remove.
- * Returns -EBUSY if all objects cannot be drained so that the node is not
- * removed.
- *
- * Must hold cache_chain_mutex.
- */
-static int __meminit drain_cache_nodelists_node(int node)
-{
-	struct kmem_cache *cachep;
-	int ret = 0;
-
-	list_for_each_entry(cachep, &cache_chain, next) {
-		struct kmem_list3 *l3;
-
-		l3 = cachep->nodelists[node];
-		if (!l3)
-			continue;
-
-		drain_freelist(cachep, l3, l3->free_objects);
-
-		if (!list_empty(&l3->slabs_full) ||
-		    !list_empty(&l3->slabs_partial)) {
-			ret = -EBUSY;
-			break;
-		}
-	}
-	return ret;
-}
-
-static int __meminit slab_memory_callback(struct notifier_block *self,
-					unsigned long action, void *arg)
-{
-	struct memory_notify *mnb = arg;
-	int ret = 0;
-	int nid;
-
-	nid = mnb->status_change_nid;
-	if (nid < 0)
-		goto out;
-
-	switch (action) {
-	case MEM_GOING_ONLINE:
-		mutex_lock(&cache_chain_mutex);
-		ret = init_cache_nodelists_node(nid);
-		mutex_unlock(&cache_chain_mutex);
-		break;
-	case MEM_GOING_OFFLINE:
-		mutex_lock(&cache_chain_mutex);
-		ret = drain_cache_nodelists_node(nid);
-		mutex_unlock(&cache_chain_mutex);
-		break;
-	case MEM_ONLINE:
-	case MEM_OFFLINE:
-	case MEM_CANCEL_ONLINE:
-	case MEM_CANCEL_OFFLINE:
-		break;
-	}
-out:
-	return notifier_from_errno(ret);
-}
-#endif /* CONFIG_NUMA && CONFIG_MEMORY_HOTPLUG */
-
 /*
  * swap the static kmem_list3 with kmalloced memory
  */
-static void __init init_list(struct kmem_cache *cachep, struct kmem_list3 *list,
-				int nodeid)
+static void init_list(struct kmem_cache *cachep, struct kmem_list3 *list,
+			int nodeid)
 {
 	struct kmem_list3 *ptr;
 
-	ptr = kmalloc_node(sizeof(struct kmem_list3), GFP_NOWAIT, nodeid);
+	ptr = kmalloc_node(sizeof(struct kmem_list3), GFP_KERNEL, nodeid);
 	BUG_ON(!ptr);
 
+	local_irq_disable();
 	memcpy(ptr, list, sizeof(struct kmem_list3));
 	/*
 	 * Do not assume that spinlocks can be initialized via memcpy:
@@ -1481,6 +1402,7 @@ static void __init init_list(struct kmem_cache *cachep, struct kmem_list3 *list,
 
 	MAKE_ALL_LISTS(cachep, ptr, nodeid);
 	cachep->nodelists[nodeid] = ptr;
+	local_irq_enable();
 }
 
 /*
@@ -1512,8 +1434,10 @@ void __init kmem_cache_init(void)
 	int order;
 	int node;
 
-	if (num_possible_nodes() == 1)
+	if (num_possible_nodes() == 1) {
 		use_alien_caches = 0;
+		numa_platform = 0;
+	}
 
 	for (i = 0; i < NUM_INIT_LISTS; i++) {
 		kmem_list3_init(&initkmem_list3[i]);
@@ -1526,7 +1450,7 @@ void __init kmem_cache_init(void)
 	 * Fragmentation resistance on low memory - only use bigger
 	 * page orders on machines with more than 32MB of memory.
 	 */
-	if (totalram_pages > (32 << 20) >> PAGE_SHIFT)
+	if (num_physpages > (32 << 20) >> PAGE_SHIFT)
 		slab_break_gfp_order = BREAK_GFP_ORDER_HI;
 
 	/* Bootstrap is tricky, because several objects are allocated
@@ -1549,7 +1473,7 @@ void __init kmem_cache_init(void)
 	 * 6) Resize the head arrays of the kmalloc caches to their final sizes.
 	 */
 
-	node = numa_mem_id();
+	node = numa_node_id();
 
 	/* 1) create the cache_cache */
 	INIT_LIST_HEAD(&cache_chain);
@@ -1582,9 +1506,6 @@ void __init kmem_cache_init(void)
 	cache_cache.gfporder = order;
 	cache_cache.colour = left_over / cache_cache.colour_off;
 	cache_cache.slab_size = ALIGN(cache_cache.num * sizeof(kmem_bufctl_t) +
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-								  cache_cache.num * sizeof(struct _slab_enh) +
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 				      sizeof(struct slab), cache_line_size());
 
 	/* 2+3) create the kmalloc caches */
@@ -1645,8 +1566,9 @@ void __init kmem_cache_init(void)
 	{
 		struct array_cache *ptr;
 
-		ptr = kmalloc(sizeof(struct arraycache_init), GFP_NOWAIT);
+		ptr = kmalloc(sizeof(struct arraycache_init), GFP_KERNEL);
 
+		local_irq_disable();
 		BUG_ON(cpu_cache_get(&cache_cache) != &initarray_cache.cache);
 		memcpy(ptr, cpu_cache_get(&cache_cache),
 		       sizeof(struct arraycache_init));
@@ -1656,9 +1578,11 @@ void __init kmem_cache_init(void)
 		spin_lock_init(&ptr->lock);
 
 		cache_cache.array[smp_processor_id()] = ptr;
+		local_irq_enable();
 
-		ptr = kmalloc(sizeof(struct arraycache_init), GFP_NOWAIT);
+		ptr = kmalloc(sizeof(struct arraycache_init), GFP_KERNEL);
 
+		local_irq_disable();
 		BUG_ON(cpu_cache_get(malloc_sizes[INDEX_AC].cs_cachep)
 		       != &initarray_generic.cache);
 		memcpy(ptr, cpu_cache_get(malloc_sizes[INDEX_AC].cs_cachep),
@@ -1670,6 +1594,7 @@ void __init kmem_cache_init(void)
 
 		malloc_sizes[INDEX_AC].cs_cachep->array[smp_processor_id()] =
 		    ptr;
+		local_irq_enable();
 	}
 	/* 5) Replace the bootstrap kmem_list3's */
 	{
@@ -1688,39 +1613,28 @@ void __init kmem_cache_init(void)
 		}
 	}
 
-	g_cpucache_up = EARLY;
-}
-
-void __init kmem_cache_init_late(void)
-{
-	struct kmem_cache *cachep;
-
 	/* 6) resize the head arrays to their final sizes */
-	mutex_lock(&cache_chain_mutex);
-	list_for_each_entry(cachep, &cache_chain, next)
-		if (enable_cpucache(cachep, GFP_NOWAIT))
-			BUG();
-	mutex_unlock(&cache_chain_mutex);
-
-	/* Done! */
-	g_cpucache_up = FULL;
+	{
+		struct kmem_cache *cachep;
+		mutex_lock(&cache_chain_mutex);
+		list_for_each_entry(cachep, &cache_chain, next)
+			if (enable_cpucache(cachep))
+				BUG();
+		mutex_unlock(&cache_chain_mutex);
+	}
 
 	/* Annotate slab for lockdep -- annotate the malloc caches */
 	init_lock_keys();
+
+
+	/* Done! */
+	g_cpucache_up = FULL;
 
 	/*
 	 * Register a cpu startup notifier callback that initializes
 	 * cpu_cache_get for all new cpus
 	 */
 	register_cpu_notifier(&cpucache_notifier);
-
-#ifdef CONFIG_NUMA
-	/*
-	 * Register a memory hotplug callback that initializes and frees
-	 * nodelists.
-	 */
-	hotplug_memory_notifier(slab_memory_callback, SLAB_CALLBACK_PRI);
-#endif
 
 	/*
 	 * The reap timers are started later, with a module init call: That part
@@ -1766,7 +1680,7 @@ static void *kmem_getpages(struct kmem_cache *cachep, gfp_t flags, int nodeid)
 	if (cachep->flags & SLAB_RECLAIM_ACCOUNT)
 		flags |= __GFP_RECLAIMABLE;
 
-	page = alloc_pages_exact_node(nodeid, flags | __GFP_NOTRACK, cachep->gfporder);
+	page = alloc_pages_node(nodeid, flags, cachep->gfporder);
 	if (!page)
 		return NULL;
 
@@ -1779,16 +1693,6 @@ static void *kmem_getpages(struct kmem_cache *cachep, gfp_t flags, int nodeid)
 			NR_SLAB_UNRECLAIMABLE, nr_pages);
 	for (i = 0; i < nr_pages; i++)
 		__SetPageSlab(page + i);
-
-	if (kmemcheck_enabled && !(cachep->flags & SLAB_NOTRACK)) {
-		kmemcheck_alloc_shadow(page, cachep->gfporder, flags, nodeid);
-
-		if (cachep->ctor)
-			kmemcheck_mark_uninitialized_pages(page, nr_pages);
-		else
-			kmemcheck_mark_unallocated_pages(page, nr_pages);
-	}
-
 	return page_address(page);
 }
 
@@ -1800,8 +1704,6 @@ static void kmem_freepages(struct kmem_cache *cachep, void *addr)
 	unsigned long i = (1 << cachep->gfporder);
 	struct page *page = virt_to_page(addr);
 	const unsigned long nr_freed = i;
-
-	kmemcheck_free_shadow(page, cachep->gfporder);
 
 	if (cachep->flags & SLAB_RECLAIM_ACCOUNT)
 		sub_zone_page_state(page_zone(page),
@@ -1956,8 +1858,8 @@ static void check_poison_obj(struct kmem_cache *cachep, void *objp)
 			/* Print header */
 			if (lines == 0) {
 				printk(KERN_ERR
-					"Slab corruption (%s): %s start=%p, len=%d\n",
-					print_tainted(), cachep->name, realobj, size);
+					"Slab corruption: %s start=%p, len=%d\n",
+					cachep->name, realobj, size);
 				print_objinfo(cachep, objp, 0);
 			}
 			/* Hexdump the affected line */
@@ -2118,11 +2020,7 @@ static size_t calculate_slab_order(struct kmem_cache *cachep,
 			 * looping condition in cache_grow().
 			 */
 			offslab_limit = size - sizeof(struct slab);
-			offslab_limit /= sizeof(kmem_bufctl_t)
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-						   + sizeof(struct _slab_enh)
-#endif /*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-			   ;
+			offslab_limit /= sizeof(kmem_bufctl_t);
 
  			if (num > offslab_limit)
 				break;
@@ -2157,10 +2055,10 @@ static size_t calculate_slab_order(struct kmem_cache *cachep,
 	return left_over;
 }
 
-static int __init_refok setup_cpu_cache(struct kmem_cache *cachep, gfp_t gfp)
+static int __init_refok setup_cpu_cache(struct kmem_cache *cachep)
 {
 	if (g_cpucache_up == FULL)
-		return enable_cpucache(cachep, gfp);
+		return enable_cpucache(cachep);
 
 	if (g_cpucache_up == NONE) {
 		/*
@@ -2182,7 +2080,7 @@ static int __init_refok setup_cpu_cache(struct kmem_cache *cachep, gfp_t gfp)
 			g_cpucache_up = PARTIAL_AC;
 	} else {
 		cachep->array[smp_processor_id()] =
-			kmalloc(sizeof(struct arraycache_init), gfp);
+			kmalloc(sizeof(struct arraycache_init), GFP_KERNEL);
 
 		if (g_cpucache_up == PARTIAL_AC) {
 			set_up_list3s(cachep, SIZE_L3);
@@ -2192,13 +2090,13 @@ static int __init_refok setup_cpu_cache(struct kmem_cache *cachep, gfp_t gfp)
 			for_each_online_node(node) {
 				cachep->nodelists[node] =
 				    kmalloc_node(sizeof(struct kmem_list3),
-						gfp, node);
+						GFP_KERNEL, node);
 				BUG_ON(!cachep->nodelists[node]);
 				kmem_list3_init(cachep->nodelists[node]);
 			}
 		}
 	}
-	cachep->nodelists[numa_mem_id()]->next_reap =
+	cachep->nodelists[numa_node_id()]->next_reap =
 			jiffies + REAPTIMEOUT_LIST3 +
 			((unsigned long)cachep) % REAPTIMEOUT_LIST3;
 
@@ -2244,7 +2142,6 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 {
 	size_t left_over, slab_size, ralign;
 	struct kmem_cache *cachep = NULL, *pc;
-	gfp_t gfp;
 
 	/*
 	 * Sanity checks... these are all serious usage bugs.
@@ -2255,17 +2152,13 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 				name);
 		BUG();
 	}
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	flags |= flag_debug_slab_avm_lite;
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+
 	/*
 	 * We use cache_chain_mutex to ensure a consistent view of
-	 * cpu_online_mask as well.  Please see cpuup_callback
+	 * cpu_online_map as well.  Please see cpuup_callback
 	 */
-	if (slab_is_available()) {
-		get_online_cpus();
-		mutex_lock(&cache_chain_mutex);
-	}
+	get_online_cpus();
+	mutex_lock(&cache_chain_mutex);
 
 	list_for_each_entry(pc, &cache_chain, next) {
 		char tmp;
@@ -2374,13 +2267,8 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	 */
 	align = ralign;
 
-	if (slab_is_available())
-		gfp = GFP_KERNEL;
-	else
-		gfp = GFP_NOWAIT;
-
 	/* Get cache's description obj. */
-	cachep = kmem_cache_zalloc(&cache_cache, gfp);
+	cachep = kmem_cache_zalloc(&cache_cache, GFP_KERNEL);
 	if (!cachep)
 		goto oops;
 
@@ -2408,8 +2296,8 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	}
 #if FORCED_DEBUG && defined(CONFIG_DEBUG_PAGEALLOC)
 	if (size >= malloc_sizes[INDEX_L3 + 1].cs_size
-	    && cachep->obj_size > cache_line_size() && ALIGN(size, align) < PAGE_SIZE) {
-		cachep->obj_offset += PAGE_SIZE - ALIGN(size, align);
+	    && cachep->obj_size > cache_line_size() && size < PAGE_SIZE) {
+		cachep->obj_offset += PAGE_SIZE - size;
 		size = PAGE_SIZE;
 	}
 #endif
@@ -2418,11 +2306,9 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	/*
 	 * Determine if the slab management is 'on' or 'off' slab.
 	 * (bootstrapping cannot cope with offslab caches so don't do
-	 * it too early on. Always use on-slab management when
-	 * SLAB_NOLEAKTRACE to avoid recursive calls into kmemleak)
+	 * it too early on.)
 	 */
-	if ((size >= (PAGE_SIZE >> 3)) && !slab_early_init &&
-	    !(flags & SLAB_NOLEAKTRACE))
+	if ((size >= (PAGE_SIZE >> 3)) && !slab_early_init)
 		/*
 		 * Size is large, assume best to place the slab management obj
 		 * off-slab (should allow better packing of objs).
@@ -2441,9 +2327,6 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 		goto oops;
 	}
 	slab_size = ALIGN(cachep->num * sizeof(kmem_bufctl_t)
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-					 + cachep->num * sizeof(struct _slab_enh)
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 			  + sizeof(struct slab), align);
 
 	/*
@@ -2458,20 +2341,7 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	if (flags & CFLGS_OFF_SLAB) {
 		/* really off slab. No need for manual alignment */
 		slab_size =
-		    cachep->num * sizeof(kmem_bufctl_t)
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-			+ cachep->num * sizeof(struct _slab_enh)
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-			+ sizeof(struct slab);
-
-#ifdef CONFIG_PAGE_POISONING
-		/* If we're going to use the generic kernel_map_pages()
-		 * poisoning, then it's going to smash the contents of
-		 * the redzone and userword anyhow, so switch them off.
-		 */
-		if (size % PAGE_SIZE == 0 && flags & SLAB_POISON)
-			flags &= ~(SLAB_RED_ZONE | SLAB_STORE_USER);
-#endif
+		    cachep->num * sizeof(kmem_bufctl_t) + sizeof(struct slab);
 	}
 
 	cachep->colour_off = cache_line_size();
@@ -2501,7 +2371,7 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	cachep->ctor = ctor;
 	cachep->name = name;
 
-	if (setup_cpu_cache(cachep, gfp)) {
+	if (setup_cpu_cache(cachep)) {
 		__kmem_cache_destroy(cachep);
 		cachep = NULL;
 		goto oops;
@@ -2513,10 +2383,8 @@ oops:
 	if (!cachep && (flags & SLAB_PANIC))
 		panic("kmem_cache_create(): failed to create slab `%s'\n",
 		      name);
-	if (slab_is_available()) {
-		mutex_unlock(&cache_chain_mutex);
-		put_online_cpus();
-	}
+	mutex_unlock(&cache_chain_mutex);
+	put_online_cpus();
 	return cachep;
 }
 EXPORT_SYMBOL(kmem_cache_create);
@@ -2536,7 +2404,7 @@ static void check_spinlock_acquired(struct kmem_cache *cachep)
 {
 #ifdef CONFIG_SMP
 	check_irq_off();
-	assert_spin_locked(&cachep->nodelists[numa_mem_id()]->list_lock);
+	assert_spin_locked(&cachep->nodelists[numa_node_id()]->list_lock);
 #endif
 }
 
@@ -2563,7 +2431,7 @@ static void do_drain(void *arg)
 {
 	struct kmem_cache *cachep = arg;
 	struct array_cache *ac;
-	int node = numa_mem_id();
+	int node = numa_node_id();
 
 	check_irq_off();
 	ac = cpu_cache_get(cachep);
@@ -2690,7 +2558,7 @@ EXPORT_SYMBOL(kmem_cache_shrink);
  *
  * The cache must be empty before calling this function.
  *
- * The caller must guarantee that no one will allocate memory from the cache
+ * The caller must guarantee that noone will allocate memory from the cache
  * during the kmem_cache_destroy().
  */
 void kmem_cache_destroy(struct kmem_cache *cachep)
@@ -2713,7 +2581,7 @@ void kmem_cache_destroy(struct kmem_cache *cachep)
 	}
 
 	if (unlikely(cachep->flags & SLAB_DESTROY_BY_RCU))
-		rcu_barrier();
+		synchronize_rcu();
 
 	__kmem_cache_destroy(cachep);
 	mutex_unlock(&cache_chain_mutex);
@@ -2741,15 +2609,7 @@ static struct slab *alloc_slabmgmt(struct kmem_cache *cachep, void *objp,
 	if (OFF_SLAB(cachep)) {
 		/* Slab management obj is off-slab. */
 		slabp = kmem_cache_alloc_node(cachep->slabp_cache,
-					      local_flags, nodeid);
-		/*
-		 * If the first object in the slab is leaked (it's allocated
-		 * but no one has a reference to it), we want to make sure
-		 * kmemleak does not treat the ->s_mem pointer as a reference
-		 * to the object. Otherwise we will not report the leak.
-		 */
-		kmemleak_scan_area(&slabp->list, sizeof(struct list_head),
-				   local_flags);
+					      local_flags & ~GFP_THISNODE, nodeid);
 		if (!slabp)
 			return NULL;
 	} else {
@@ -2759,10 +2619,6 @@ static struct slab *alloc_slabmgmt(struct kmem_cache *cachep, void *objp,
 	slabp->inuse = 0;
 	slabp->colouroff = colour_off;
 	slabp->s_mem = objp + colour_off;
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	slabp->slab_enh = (void *)((kmem_bufctl_t *)(slabp + 1) + cachep->num);
-/*--- 	DBG_TRC("%s: slabp %s: num=%u obj_size=%u	0x%p 0x%p 0x%p 0x%p\n", __func__, cachep->name, cachep->num, obj_size(cachep), slabp, slabp + 1, slabp->slab_enh, slabp->s_mem); ---*/
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 	slabp->nodeid = nodeid;
 	slabp->free = 0;
 	return slabp;
@@ -2780,9 +2636,6 @@ static void cache_init_objs(struct kmem_cache *cachep,
 
 	for (i = 0; i < cachep->num; i++) {
 		void *objp = index_to_obj(cachep, slabp, i);
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-		__set_slab_enh(cachep, slabp, i, NULL, NULL);
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 #if DEBUG
 		/* need to poison the objs? */
 		if (cachep->flags & SLAB_POISON)
@@ -2873,7 +2726,7 @@ static void slab_put_obj(struct kmem_cache *cachep, struct slab *slabp,
 /*
  * Map pages beginning at addr to the given cache and slab. This is required
  * for the slab allocator to be able to lookup the cache and slab of a
- * virtual address for kfree, ksize, and slab debugging.
+ * virtual address for kfree, ksize, kmem_ptr_validate, and slab debugging.
  */
 static void slab_map_pages(struct kmem_cache *cache, struct slab *slab,
 			   void *addr)
@@ -3012,6 +2865,13 @@ static inline void verify_redzone_free(struct kmem_cache *cache, void *obj)
 
 	printk(KERN_ERR "%p: redzone 1:0x%llx, redzone 2:0x%llx.\n",
 			obj, redzone1, redzone2);
+	if (cache->flags & SLAB_STORE_USER) {
+		printk(KERN_ERR "Last user: [<%p>]",
+			*dbg_userword(cache, obj));
+		print_symbol("(%s)",
+				(unsigned long)*dbg_userword(cache, obj));
+		printk("\n");
+	}
 }
 
 static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
@@ -3088,117 +2948,6 @@ bad:
 		BUG();
 	}
 }
-#elif defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE)
-#define kfree_debugcheck(x) do { } while(0)
-
-#define snprintf_add(ptxt, txtlen, args...) if(ptxt == NULL) printk(args); else { int local_add_len;\
-                                            if((local_add_len = snprintf(ptxt, txtlen, args)) > 0) { \
-                                                int tail = min((int)txtlen, local_add_len);          \
-                                                (ptxt) += tail, (txtlen) -= tail;          \
-                                            }                                              \
-                                          }                                                 
-/**
- * @brief dump integer array and break after line_c entries and mark entry mark_idx
- * @param p			array
- * @param entries   elements of array
- * @param line_c	break after line_c-elements
- * @param mark_idx  mark element (-1 if not used)
- */
-static void dump_int_array(unsigned int *p, unsigned int entries, unsigned line_c, int mark_idx)  {
-	char tmp[256], *ptxt;
-	unsigned int i, ii, txtlen;
-	unsigned int *pstart;
-	tmp[0]  = 0, ptxt    = tmp, txtlen  = sizeof(tmp);
-	pstart  = p;
-	ii		= 0;
-	for(i = 0; i < entries; i++) {
-		snprintf_add(ptxt, txtlen, "%s%08x%s", i == mark_idx ? "\b<" : "", *p++, i == mark_idx ? ">" : " ");
-		ii++;
-		if(ii >= line_c) {
-			printk(KERN_ERR"%p: %s\n", pstart, tmp);
-			tmp[0] = 0, ptxt = tmp, txtlen = sizeof(tmp);
-			pstart = p;
-			ii     = 0;
-		}
-	}
-	if(tmp[0]) {
-		printk(KERN_ERR"%p: %s\n", pstart, tmp);
-	}
-}
-/**
- * @brief dump slab and mark objnr in slab_bufctl/slab_enh
- * @param prefix
- */
-static void dump_slab(char *prefix, struct slab *slabp, struct kmem_cache *cachep, int objnr) {
-	printk(KERN_ERR"%s:slabhead %p:\n", prefix, slabp);
-	dump_int_array((unsigned int *)slabp, sizeof(struct slab) / sizeof(unsigned int), 8, -1);
-	printk(KERN_ERR"slab_bufctl: %p num=%u\n", slab_bufctl(slabp), cachep->num);
-	dump_int_array((unsigned int *)slab_bufctl(slabp), cachep->num, 8, objnr);
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	printk(KERN_ERR"slab_enh: %p\n", slab_bufctl(slabp) + cachep->num);
-	dump_int_array((unsigned int *)((slab_bufctl(slabp) + cachep->num)), 
-					cachep->num  * sizeof(struct _slab_enh) / sizeof(unsigned int), 8, 
-					objnr == -1 ? objnr : objnr * sizeof(struct _slab_enh) / sizeof(unsigned int));
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-}
-
-static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
-				   void *caller)
-{
-	struct page *page;
-	unsigned int objnr, bufctl;
-	struct slab *slabp;
-
-	BUG_ON(virt_to_cache(objp) != cachep);
-	page = virt_to_head_page(objp);
-	slabp = page_get_slab(page);
-
-	objnr = obj_to_index(cachep, slabp, objp);
-	bufctl = slab_bufctl(slabp)[objnr]; 
-	if (unlikely(bufctl != BUFCTL_ACTIVE)) {
-		char tmp[256];
-		if((bufctl == BUFCTL_FREE) || (bufctl <= cachep->num)) {
-			snprintf(tmp, sizeof(tmp), "double free detected: slabp=%p objp=%p objnr=%u bufctl=0x%x"
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-									   "\n(last freed from %pS before %lu jiffies)"
-									   "\n(alloced by %pS before %lu jiffies)"
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-									, slabp, objp, objnr, bufctl
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-								 , (void *)get_slab_enh(slabp, objnr)->free_caller, 
-								   jiffies - get_slab_enh(slabp, objnr)->free_jiffies,
-								   (void *)get_slab_enh(slabp, objnr)->caller, 
-								   jiffies - get_slab_enh(slabp, objnr)->jiffies
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-								);
-			slab_error(cachep, tmp);
-			dump_slab("double free detected", slabp, cachep, objnr);
-		} else {
-			snprintf(tmp, sizeof(tmp), "corrupt-slab: slabp=%p objp=%p objnr=%u bufctl=0x%x", 
-				 slabp, objp, objnr, bufctl);
-			slab_error(cachep, tmp);
-			dump_slab("corrupt slab", slabp, cachep, objnr);
-		}
-	}
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	if (unlikely(cachep->flags & SLAB_STORE_USER_AND_TIME)) {
-		__set_slab_enh(cachep, slabp, objnr, NULL, caller);
-	}
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-	slab_bufctl(slabp)[objnr] = BUFCTL_FREE;
-	return objp;
-}
-
-static void slab_corrupt(struct kmem_cache *cachep, struct slab *slabp_err, int do_panic) {
-	char tmp[128];
-	snprintf(tmp, sizeof(tmp), "corrupt-slab: slabp=%p slab->inuse=%u incorrect", slabp_err, slabp_err->inuse);
-	slab_error(cachep, tmp);
-	dump_slab("corrupt-slab:", slabp_err, cachep, -1);
-	if(do_panic) {
-		panic(tmp);
-	}
-}
-#define check_slabp(x,y) do { } while(0)
 #else
 #define kfree_debugcheck(x) do { } while(0)
 #define cache_free_debugcheck(x,objp,z) (objp)
@@ -3214,7 +2963,7 @@ static void *cache_alloc_refill(struct kmem_cache *cachep, gfp_t flags)
 
 retry:
 	check_irq_off();
-	node = numa_mem_id();
+	node = numa_node_id();
 	ac = cpu_cache_get(cachep);
 	batchcount = ac->batchcount;
 	if (!ac->touched && batchcount > BATCHREFILL_LIMIT) {
@@ -3231,10 +2980,8 @@ retry:
 	spin_lock(&l3->list_lock);
 
 	/* See if we can refill from the shared array */
-	if (l3->shared && transfer_objects(ac, l3->shared, batchcount)) {
-		l3->shared->touched = 1;
+	if (l3->shared && transfer_objects(ac, l3->shared, batchcount))
 		goto alloc_done;
-	}
 
 	while (batchcount > 0) {
 		struct list_head *entry;
@@ -3257,13 +3004,7 @@ retry:
 		 * there must be at least one object available for
 		 * allocation.
 		 */
-#if defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE)
-		if(unlikely(slabp->inuse >= cachep->num)) {
-			slab_corrupt(cachep, slabp, 1);
-		}
-#else
-		BUG_ON(slabp->inuse >= cachep->num);
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE) ---*/
+		BUG_ON(slabp->inuse < 0 || slabp->inuse >= cachep->num);
 
 		while (slabp->inuse < cachep->num && batchcount--) {
 			STATS_INC_ALLOCED(cachep);
@@ -3369,7 +3110,7 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 	return objp;
 }
 #else
-#if defined(CONFIG_NET_DEBUG_SKBUFF_LEAK) || defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE)
+#if defined(CONFIG_NET_DEBUG_SKBUFF_LEAK)
 static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 				gfp_t flags, void *objp, void *caller)
 {
@@ -3382,11 +3123,6 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 		slabp = page_get_slab(virt_to_head_page(objp));
 		objnr = (unsigned)(objp - slabp->s_mem) / cachep->buffer_size;
 		slab_bufctl(slabp)[objnr] = BUFCTL_ACTIVE;
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-		if (unlikely(cachep->flags & SLAB_STORE_USER_AND_TIME)) {
-			__set_slab_enh(cachep, slabp, objnr, caller, NULL);
-		}
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 	}
 	return objp;
 }
@@ -3395,13 +3131,78 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 #endif
 #endif
 
-static bool slab_should_failslab(struct kmem_cache *cachep, gfp_t flags)
+#ifdef CONFIG_FAILSLAB
+
+static struct failslab_attr {
+
+	struct fault_attr attr;
+
+	u32 ignore_gfp_wait;
+#ifdef CONFIG_FAULT_INJECTION_DEBUG_FS
+	struct dentry *ignore_gfp_wait_file;
+#endif
+
+} failslab = {
+	.attr = FAULT_ATTR_INITIALIZER,
+	.ignore_gfp_wait = 1,
+};
+
+static int __init setup_failslab(char *str)
+{
+	return setup_fault_attr(&failslab.attr, str);
+}
+__setup("failslab=", setup_failslab);
+
+static int should_failslab(struct kmem_cache *cachep, gfp_t flags)
 {
 	if (cachep == &cache_cache)
-		return false;
+		return 0;
+	if (flags & __GFP_NOFAIL)
+		return 0;
+	if (failslab.ignore_gfp_wait && (flags & __GFP_WAIT))
+		return 0;
 
-	return should_failslab(obj_size(cachep), flags, cachep->flags);
+	return should_fail(&failslab.attr, obj_size(cachep));
 }
+
+#ifdef CONFIG_FAULT_INJECTION_DEBUG_FS
+
+static int __init failslab_debugfs(void)
+{
+	mode_t mode = S_IFREG | S_IRUSR | S_IWUSR;
+	struct dentry *dir;
+	int err;
+
+	err = init_fault_attr_dentries(&failslab.attr, "failslab");
+	if (err)
+		return err;
+	dir = failslab.attr.dentries.dir;
+
+	failslab.ignore_gfp_wait_file =
+		debugfs_create_bool("ignore-gfp-wait", mode, dir,
+				      &failslab.ignore_gfp_wait);
+
+	if (!failslab.ignore_gfp_wait_file) {
+		err = -ENOMEM;
+		debugfs_remove(failslab.ignore_gfp_wait_file);
+		cleanup_fault_attr_dentries(&failslab.attr);
+	}
+
+	return err;
+}
+
+late_initcall(failslab_debugfs);
+
+#endif /* CONFIG_FAULT_INJECTION_DEBUG_FS */
+
+#else /* CONFIG_FAILSLAB */
+
+static inline int should_failslab(struct kmem_cache *cachep, gfp_t flags)
+{
+	return 0;
+}
+
+#endif /* CONFIG_FAILSLAB */
 
 static inline void *____cache_alloc(struct kmem_cache *cachep, gfp_t flags)
 {
@@ -3418,19 +3219,7 @@ static inline void *____cache_alloc(struct kmem_cache *cachep, gfp_t flags)
 	} else {
 		STATS_INC_ALLOCMISS(cachep);
 		objp = cache_alloc_refill(cachep, flags);
-		/*
-		 * the 'ac' may be updated by cache_alloc_refill(),
-		 * and kmemleak_erase() requires its correct value.
-		 */
-		ac = cpu_cache_get(cachep);
 	}
-	/*
-	 * To avoid a false negative, if an object that is in one of the
-	 * per-CPU caches is leaked, we need to make sure kmemleak doesn't
-	 * treat the array pointers as a reference to the object.
-	 */
-	if (objp)
-		kmemleak_erase(&ac->entry[ac->avail]);
 	return objp;
 }
 
@@ -3447,13 +3236,11 @@ static void *alternate_node_alloc(struct kmem_cache *cachep, gfp_t flags)
 
 	if (in_interrupt() || (flags & __GFP_THISNODE))
 		return NULL;
-	nid_alloc = nid_here = numa_mem_id();
-	get_mems_allowed();
+	nid_alloc = nid_here = numa_node_id();
 	if (cpuset_do_slab_mem_spread() && (cachep->flags & SLAB_MEM_SPREAD))
-		nid_alloc = cpuset_slab_spread_node();
+		nid_alloc = cpuset_mem_spread_node();
 	else if (current->mempolicy)
 		nid_alloc = slab_node(current->mempolicy);
-	put_mems_allowed();
 	if (nid_alloc != nid_here)
 		return ____cache_alloc_node(cachep, flags, nid_alloc);
 	return NULL;
@@ -3480,7 +3267,6 @@ static void *fallback_alloc(struct kmem_cache *cache, gfp_t flags)
 	if (flags & __GFP_THISNODE)
 		return NULL;
 
-	get_mems_allowed();
 	zonelist = node_zonelist(slab_node(current->mempolicy), flags);
 	local_flags = flags & (GFP_CONSTRAINT_MASK|GFP_RECLAIM_MASK);
 
@@ -3512,7 +3298,7 @@ retry:
 		if (local_flags & __GFP_WAIT)
 			local_irq_enable();
 		kmem_flagcheck(cache, flags);
-		obj = kmem_getpages(cache, local_flags, numa_mem_id());
+		obj = kmem_getpages(cache, local_flags, -1);
 		if (local_flags & __GFP_WAIT)
 			local_irq_disable();
 		if (obj) {
@@ -3536,7 +3322,6 @@ retry:
 			}
 		}
 	}
-	put_mems_allowed();
 	return obj;
 }
 
@@ -3620,20 +3405,15 @@ __cache_alloc_node(struct kmem_cache *cachep, gfp_t flags, int nodeid,
 {
 	unsigned long save_flags;
 	void *ptr;
-	int slab_node = numa_mem_id();
 
-	flags &= gfp_allowed_mask;
-
-	lockdep_trace_alloc(flags);
-
-	if (slab_should_failslab(cachep, flags))
+	if (should_failslab(cachep, flags))
 		return NULL;
 
 	cache_alloc_debugcheck_before(cachep, flags);
 	local_irq_save(save_flags);
 
-	if (nodeid == -1)
-		nodeid = slab_node;
+	if (unlikely(nodeid == -1))
+		nodeid = numa_node_id();
 
 	if (unlikely(!cachep->nodelists[nodeid])) {
 		/* Node not bootstrapped yet */
@@ -3641,7 +3421,7 @@ __cache_alloc_node(struct kmem_cache *cachep, gfp_t flags, int nodeid,
 		goto out;
 	}
 
-	if (nodeid == slab_node) {
+	if (nodeid == numa_node_id()) {
 		/*
 		 * Use the locally cached objects if possible.
 		 * However ____cache_alloc does not allow fallback
@@ -3657,11 +3437,6 @@ __cache_alloc_node(struct kmem_cache *cachep, gfp_t flags, int nodeid,
   out:
 	local_irq_restore(save_flags);
 	ptr = cache_alloc_debugcheck_after(cachep, flags, ptr, caller);
-	kmemleak_alloc_recursive(ptr, obj_size(cachep), 1, cachep->flags,
-				 flags);
-
-	if (likely(ptr))
-		kmemcheck_slab_alloc(cachep, flags, ptr, obj_size(cachep));
 
 	if (unlikely((flags & __GFP_ZERO) && ptr))
 		memset(ptr, 0, obj_size(cachep));
@@ -3685,8 +3460,8 @@ __do_cache_alloc(struct kmem_cache *cache, gfp_t flags)
 	 * We may just have run out of memory on the local node.
 	 * ____cache_alloc_node() knows how to locate memory on other nodes
 	 */
-	if (!objp)
-		objp = ____cache_alloc_node(cache, flags, numa_mem_id());
+ 	if (!objp)
+ 		objp = ____cache_alloc_node(cache, flags, numa_node_id());
 
   out:
 	return objp;
@@ -3707,11 +3482,7 @@ __cache_alloc(struct kmem_cache *cachep, gfp_t flags, void *caller)
 	unsigned long save_flags;
 	void *objp;
 
-	flags &= gfp_allowed_mask;
-
-	lockdep_trace_alloc(flags);
-
-	if (slab_should_failslab(cachep, flags))
+	if (should_failslab(cachep, flags))
 		return NULL;
 
 	cache_alloc_debugcheck_before(cachep, flags);
@@ -3719,12 +3490,7 @@ __cache_alloc(struct kmem_cache *cachep, gfp_t flags, void *caller)
 	objp = __do_cache_alloc(cachep, flags);
 	local_irq_restore(save_flags);
 	objp = cache_alloc_debugcheck_after(cachep, flags, objp, caller);
-	kmemleak_alloc_recursive(objp, obj_size(cachep), 1, cachep->flags,
-				 flags);
 	prefetchw(objp);
-
-	if (likely(objp))
-		kmemcheck_slab_alloc(cachep, flags, objp, obj_size(cachep));
 
 	if (unlikely((flags & __GFP_ZERO) && objp))
 		memset(objp, 0, obj_size(cachep));
@@ -3783,7 +3549,7 @@ static void cache_flusharray(struct kmem_cache *cachep, struct array_cache *ac)
 {
 	int batchcount;
 	struct kmem_list3 *l3;
-	int node = numa_mem_id();
+	int node = numa_node_id();
 
 	batchcount = ac->batchcount;
 #if DEBUG
@@ -3839,10 +3605,7 @@ static inline void __cache_free(struct kmem_cache *cachep, void *objp)
 	struct array_cache *ac = cpu_cache_get(cachep);
 
 	check_irq_off();
-	kmemleak_free_recursive(objp, cachep->flags);
 	objp = cache_free_debugcheck(cachep, objp, __builtin_return_address(0));
-
-	kmemcheck_slab_free(cachep, objp, obj_size(cachep));
 
 	/*
 	 * Skip calling cache_free_alien() when the platform is not numa.
@@ -3851,7 +3614,7 @@ static inline void __cache_free(struct kmem_cache *cachep, void *objp)
 	 * variable to skip the call, which is mostly likely to be present in
 	 * the cache.
 	 */
-	if (nr_online_nodes > 1 && cache_free_alien(cachep, objp))
+	if (numa_platform && cache_free_alien(cachep, objp))
 		return;
 
 	if (likely(ac->avail < ac->limit)) {
@@ -3875,61 +3638,58 @@ static inline void __cache_free(struct kmem_cache *cachep, void *objp)
  */
 void *kmem_cache_alloc(struct kmem_cache *cachep, gfp_t flags)
 {
-	void *ret = __cache_alloc(cachep, flags, __builtin_return_address(0));
-
-	trace_kmem_cache_alloc(_RET_IP_, ret,
-			       obj_size(cachep), cachep->buffer_size, flags);
-
-	return ret;
+	return __cache_alloc(cachep, flags, __builtin_return_address(0));
 }
 EXPORT_SYMBOL(kmem_cache_alloc);
 
-#ifdef CONFIG_TRACING
-void *
-kmem_cache_alloc_trace(size_t size, struct kmem_cache *cachep, gfp_t flags)
+/**
+ * kmem_ptr_validate - check if an untrusted pointer might be a slab entry.
+ * @cachep: the cache we're checking against
+ * @ptr: pointer to validate
+ *
+ * This verifies that the untrusted pointer looks sane;
+ * it is _not_ a guarantee that the pointer is actually
+ * part of the slab cache in question, but it at least
+ * validates that the pointer can be dereferenced and
+ * looks half-way sane.
+ *
+ * Currently only used for dentry validation.
+ */
+int kmem_ptr_validate(struct kmem_cache *cachep, const void *ptr)
 {
-	void *ret;
+	unsigned long addr = (unsigned long)ptr;
+	unsigned long min_addr = PAGE_OFFSET;
+	unsigned long align_mask = BYTES_PER_WORD - 1;
+	unsigned long size = cachep->buffer_size;
+	struct page *page;
 
-	ret = __cache_alloc(cachep, flags, __builtin_return_address(0));
-
-	trace_kmalloc(_RET_IP_, ret,
-		      size, slab_buffer_size(cachep), flags);
-	return ret;
+	if (unlikely(addr < min_addr))
+		goto out;
+	if (unlikely(addr > (unsigned long)high_memory - size))
+		goto out;
+	if (unlikely(addr & align_mask))
+		goto out;
+	if (unlikely(!kern_addr_valid(addr)))
+		goto out;
+	if (unlikely(!kern_addr_valid(addr + size - 1)))
+		goto out;
+	page = virt_to_page(ptr);
+	if (unlikely(!PageSlab(page)))
+		goto out;
+	if (unlikely(page_get_cache(page) != cachep))
+		goto out;
+	return 1;
+out:
+	return 0;
 }
-EXPORT_SYMBOL(kmem_cache_alloc_trace);
-#endif
 
 #ifdef CONFIG_NUMA
 void *kmem_cache_alloc_node(struct kmem_cache *cachep, gfp_t flags, int nodeid)
 {
-	void *ret = __cache_alloc_node(cachep, flags, nodeid,
-				       __builtin_return_address(0));
-
-	trace_kmem_cache_alloc_node(_RET_IP_, ret,
-				    obj_size(cachep), cachep->buffer_size,
-				    flags, nodeid);
-
-	return ret;
+	return __cache_alloc_node(cachep, flags, nodeid,
+			__builtin_return_address(0));
 }
 EXPORT_SYMBOL(kmem_cache_alloc_node);
-
-#ifdef CONFIG_TRACING
-void *kmem_cache_alloc_node_trace(size_t size,
-				  struct kmem_cache *cachep,
-				  gfp_t flags,
-				  int nodeid)
-{
-	void *ret;
-
-	ret = __cache_alloc_node(cachep, flags, nodeid,
-				  __builtin_return_address(0));
-	trace_kmalloc_node(_RET_IP_, ret,
-			   size, slab_buffer_size(cachep),
-			   flags, nodeid);
-	return ret;
-}
-EXPORT_SYMBOL(kmem_cache_alloc_node_trace);
-#endif
 
 static __always_inline void *
 __do_kmalloc_node(size_t size, gfp_t flags, int node, void *caller)
@@ -3939,10 +3699,10 @@ __do_kmalloc_node(size_t size, gfp_t flags, int node, void *caller)
 	cachep = kmem_find_general_cachep(size, flags);
 	if (unlikely(ZERO_OR_NULL_PTR(cachep)))
 		return cachep;
-	return kmem_cache_alloc_node_trace(size, cachep, flags, node);
+	return kmem_cache_alloc_node(cachep, flags, node);
 }
 
-#if defined(CONFIG_DEBUG_SLAB) || defined(CONFIG_TRACING)
+#ifdef CONFIG_DEBUG_SLAB
 void *__kmalloc_node(size_t size, gfp_t flags, int node)
 {
 	return __do_kmalloc_node(size, flags, node,
@@ -3951,24 +3711,18 @@ void *__kmalloc_node(size_t size, gfp_t flags, int node)
 EXPORT_SYMBOL(__kmalloc_node);
 
 void *__kmalloc_node_track_caller(size_t size, gfp_t flags,
-		int node, unsigned long caller)
+		int node, void *caller)
 {
-	return __do_kmalloc_node(size, flags, node, (void *)caller);
+	return __do_kmalloc_node(size, flags, node, caller);
 }
 EXPORT_SYMBOL(__kmalloc_node_track_caller);
 #else
 void *__kmalloc_node(size_t size, gfp_t flags, int node)
 {
-	return __do_kmalloc_node(size, flags, node, 
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-							(void *)_RET_IP_
-#else/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-								0
-#endif/*--- #else ---*//*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-			);
+	return __do_kmalloc_node(size, flags, node, NULL);
 }
 EXPORT_SYMBOL(__kmalloc_node);
-#endif /* CONFIG_DEBUG_SLAB || CONFIG_TRACING */
+#endif /* CONFIG_DEBUG_SLAB */
 #endif /* CONFIG_NUMA */
 
 /**
@@ -3981,7 +3735,6 @@ static __always_inline void *__do_kmalloc(size_t size, gfp_t flags,
 					  void *caller)
 {
 	struct kmem_cache *cachep;
-	void *ret;
 
 	/* If you want to save a few bytes .text space: replace
 	 * __ with kmem_.
@@ -3991,38 +3744,27 @@ static __always_inline void *__do_kmalloc(size_t size, gfp_t flags,
 	cachep = __find_general_cachep(size, flags);
 	if (unlikely(ZERO_OR_NULL_PTR(cachep)))
 		return cachep;
-	ret = __cache_alloc(cachep, flags, caller);
-
-	trace_kmalloc((unsigned long) caller, ret,
-		      size, cachep->buffer_size, flags);
-
-	return ret;
+	return __cache_alloc(cachep, flags, caller);
 }
 
 
-#if defined(CONFIG_DEBUG_SLAB) || defined(CONFIG_TRACING)
+#ifdef CONFIG_DEBUG_SLAB
 void *__kmalloc(size_t size, gfp_t flags)
 {
 	return __do_kmalloc(size, flags, __builtin_return_address(0));
 }
 EXPORT_SYMBOL(__kmalloc);
 
-void *__kmalloc_track_caller(size_t size, gfp_t flags, unsigned long caller)
+void *__kmalloc_track_caller(size_t size, gfp_t flags, void *caller)
 {
-	return __do_kmalloc(size, flags, (void *)caller);
+	return __do_kmalloc(size, flags, caller);
 }
 EXPORT_SYMBOL(__kmalloc_track_caller);
 
 #else
 void *__kmalloc(size_t size, gfp_t flags)
 {
-	return __do_kmalloc(size, flags, 
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-									(void *)_RET_IP_
-#else/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-									0
-#endif/*--- #else ---*//*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-			);
+	return __do_kmalloc(size, flags, NULL);
 }
 EXPORT_SYMBOL(__kmalloc);
 #endif
@@ -4045,8 +3787,6 @@ void kmem_cache_free(struct kmem_cache *cachep, void *objp)
 		debug_check_no_obj_freed(objp, obj_size(cachep));
 	__cache_free(cachep, objp);
 	local_irq_restore(flags);
-
-	trace_kmem_cache_free(_RET_IP_, objp);
 }
 EXPORT_SYMBOL(kmem_cache_free);
 
@@ -4063,8 +3803,6 @@ void kfree(const void *objp)
 {
 	struct kmem_cache *c;
 	unsigned long flags;
-
-	trace_kfree(_RET_IP_, objp);
 
 	if (unlikely(ZERO_OR_NULL_PTR(objp)))
 		return;
@@ -4084,10 +3822,16 @@ unsigned int kmem_cache_size(struct kmem_cache *cachep)
 }
 EXPORT_SYMBOL(kmem_cache_size);
 
+const char *kmem_cache_name(struct kmem_cache *cachep)
+{
+	return cachep->name;
+}
+EXPORT_SYMBOL_GPL(kmem_cache_name);
+
 /*
  * This initializes kmem_list3 or resizes various caches for all nodes.
  */
-static int alloc_kmemlist(struct kmem_cache *cachep, gfp_t gfp)
+static int alloc_kmemlist(struct kmem_cache *cachep)
 {
 	int node;
 	struct kmem_list3 *l3;
@@ -4097,7 +3841,7 @@ static int alloc_kmemlist(struct kmem_cache *cachep, gfp_t gfp)
 	for_each_online_node(node) {
 
                 if (use_alien_caches) {
-                        new_alien = alloc_alien_cache(node, cachep->limit, gfp);
+                        new_alien = alloc_alien_cache(node, cachep->limit);
                         if (!new_alien)
                                 goto fail;
                 }
@@ -4106,7 +3850,7 @@ static int alloc_kmemlist(struct kmem_cache *cachep, gfp_t gfp)
 		if (cachep->shared) {
 			new_shared = alloc_arraycache(node,
 				cachep->shared*cachep->batchcount,
-					0xbaadf00d, gfp);
+					0xbaadf00d);
 			if (!new_shared) {
 				free_alien_cache(new_alien);
 				goto fail;
@@ -4135,7 +3879,7 @@ static int alloc_kmemlist(struct kmem_cache *cachep, gfp_t gfp)
 			free_alien_cache(new_alien);
 			continue;
 		}
-		l3 = kmalloc_node(sizeof(struct kmem_list3), gfp, node);
+		l3 = kmalloc_node(sizeof(struct kmem_list3), GFP_KERNEL, node);
 		if (!l3) {
 			free_alien_cache(new_alien);
 			kfree(new_shared);
@@ -4191,18 +3935,18 @@ static void do_ccupdate_local(void *info)
 
 /* Always called with the cache_chain_mutex held */
 static int do_tune_cpucache(struct kmem_cache *cachep, int limit,
-				int batchcount, int shared, gfp_t gfp)
+				int batchcount, int shared)
 {
 	struct ccupdate_struct *new;
 	int i;
 
-	new = kzalloc(sizeof(*new), gfp);
+	new = kzalloc(sizeof(*new), GFP_KERNEL);
 	if (!new)
 		return -ENOMEM;
 
 	for_each_online_cpu(i) {
-		new->new[i] = alloc_arraycache(cpu_to_mem(i), limit,
-						batchcount, gfp);
+		new->new[i] = alloc_arraycache(cpu_to_node(i), limit,
+						batchcount);
 		if (!new->new[i]) {
 			for (i--; i >= 0; i--)
 				kfree(new->new[i]);
@@ -4223,17 +3967,17 @@ static int do_tune_cpucache(struct kmem_cache *cachep, int limit,
 		struct array_cache *ccold = new->new[i];
 		if (!ccold)
 			continue;
-		spin_lock_irq(&cachep->nodelists[cpu_to_mem(i)]->list_lock);
-		free_block(cachep, ccold->entry, ccold->avail, cpu_to_mem(i));
-		spin_unlock_irq(&cachep->nodelists[cpu_to_mem(i)]->list_lock);
+		spin_lock_irq(&cachep->nodelists[cpu_to_node(i)]->list_lock);
+		free_block(cachep, ccold->entry, ccold->avail, cpu_to_node(i));
+		spin_unlock_irq(&cachep->nodelists[cpu_to_node(i)]->list_lock);
 		kfree(ccold);
 	}
 	kfree(new);
-	return alloc_kmemlist(cachep, gfp);
+	return alloc_kmemlist(cachep);
 }
 
 /* Called with cache_chain_mutex held always */
-static int enable_cpucache(struct kmem_cache *cachep, gfp_t gfp)
+static int enable_cpucache(struct kmem_cache *cachep)
 {
 	int err;
 	int limit, shared;
@@ -4279,7 +4023,7 @@ static int enable_cpucache(struct kmem_cache *cachep, gfp_t gfp)
 	if (limit > 32)
 		limit = 32;
 #endif
-	err = do_tune_cpucache(cachep, limit, (limit + 1) / 2, shared, gfp);
+	err = do_tune_cpucache(cachep, limit, (limit + 1) / 2, shared);
 	if (err)
 		printk(KERN_ERR "enable_cpucache failed for %s, error %d.\n",
 		       cachep->name, -err);
@@ -4291,7 +4035,7 @@ static int enable_cpucache(struct kmem_cache *cachep, gfp_t gfp)
  * necessary. Note that the l3 listlock also protects the array_cache
  * if drain_array() is used on the shared array.
  */
-static void drain_array(struct kmem_cache *cachep, struct kmem_list3 *l3,
+void drain_array(struct kmem_cache *cachep, struct kmem_list3 *l3,
 			 struct array_cache *ac, int force, int node)
 {
 	int tofree;
@@ -4331,8 +4075,9 @@ static void cache_reap(struct work_struct *w)
 {
 	struct kmem_cache *searchp;
 	struct kmem_list3 *l3;
-	int node = numa_mem_id();
-	struct delayed_work *work = to_delayed_work(w);
+	int node = numa_node_id();
+	struct delayed_work *work =
+		container_of(w, struct delayed_work, work);
 
 	if (!mutex_trylock(&cache_chain_mutex))
 		/* Give up. Setup the next iteration. */
@@ -4505,11 +4250,10 @@ static int s_show(struct seq_file *m, void *p)
 		unsigned long node_frees = cachep->node_frees;
 		unsigned long overflows = cachep->node_overflow;
 
-		seq_printf(m, " : globalstat %7lu %6lu %5lu %4lu "
-			   "%4lu %4lu %4lu %4lu %4lu",
-			   allocs, high, grown,
-			   reaped, errors, max_freeable, node_allocs,
-			   node_frees, overflows);
+		seq_printf(m, " : globalstat %7lu %6lu %5lu %4lu \
+				%4lu %4lu %4lu %4lu %4lu", allocs, high, grown,
+				reaped, errors, max_freeable, node_allocs,
+				node_frees, overflows);
 	}
 	/* cpu stats */
 	{
@@ -4555,7 +4299,7 @@ static const struct seq_operations slabinfo_op = {
  * @count: data length
  * @ppos: unused
  */
-static ssize_t slabinfo_write(struct file *file, const char __user *buffer,
+ssize_t slabinfo_write(struct file *file, const char __user * buffer,
 		       size_t count, loff_t *ppos)
 {
 	char kbuf[MAX_SLABINFO_WRITE + 1], *tmp;
@@ -4586,8 +4330,7 @@ static ssize_t slabinfo_write(struct file *file, const char __user *buffer,
 				res = 0;
 			} else {
 				res = do_tune_cpucache(cachep, limit,
-						       batchcount, shared,
-						       GFP_KERNEL);
+						       batchcount, shared);
 			}
 			break;
 		}
@@ -4904,14 +4647,15 @@ static int __init slab_proc_init(void)
 }
 module_init(slab_proc_init);
 
-#define SKIP_SPACES(p)	  while((*p == ' ') || (*p == '\t')) p++
-#define SKIP_NONSPACES(p) while(*p && (*p != ' ') && (*p != '\t')) p++
+#define SKIP_SPACE(p)	  while((*p == ' ') || (*p == '\t')) p++
+#define SKIP_NONSPACE(p)  while(*p && (*p != ' ') && (*p != '\t')) p++
 /*--------------------------------------------------------------------------------*\
  * kernel-printk-show for slabinfo
- * any context allowed
+ * use only with enabled irqs!
 \*--------------------------------------------------------------------------------*/
 void show_slab(void) {
 	unsigned int active_objs;
+	int err = 0;
 	char *ptxt;
 	void *p;
 	loff_t pos;
@@ -4923,35 +4667,30 @@ void show_slab(void) {
 	seq.buf  = buf;
 	pos = 0;
 
-	if (!mutex_trylock(&cache_chain_mutex)) {
-		return;
-	}
-	print_slabinfo_header(&seq);
-	p = seq_list_start(&cache_chain, pos);
-
+	p = s_start(&seq, &pos);
 	seq.buf[seq.count] = 0;
 	printk(KERN_ERR"%s", seq.buf), seq.count = 0;
 	for(;;) {
 		if (!p || IS_ERR(p)) {
 			break;
 		}
-		s_show(&seq, p);
+		err = s_show(&seq, p);
+		if (err < 0) {
+			break;
+		}
 		seq.buf[seq.count] = 0;
 		/*--- only if active_objs exist: ---*/
 		ptxt = seq.buf;
-		SKIP_NONSPACES(ptxt);
-		SKIP_SPACES(ptxt);
+		SKIP_NONSPACE(ptxt);
+		SKIP_SPACE(ptxt);
 		sscanf(ptxt, "%u", &active_objs);
 		if(active_objs) {
 			printk(KERN_CONT"%s", seq.buf);
 		}
 		seq.count = 0;
-		p = seq_list_next(p, &cache_chain, &pos);
+		p = s_next(&seq, p, &pos);
 	}
-	mutex_unlock(&cache_chain_mutex);
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	show_debug_slab_avm_lite();
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+	s_stop(&seq, p);
 }
 #endif
 
@@ -4975,404 +4714,3 @@ size_t ksize(const void *objp)
 
 	return obj_size(virt_to_cache(objp));
 }
-EXPORT_SYMBOL(ksize);
-
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-struct _slab_avm_top_entry {
-	unsigned long caller;
-	unsigned int count;
-	unsigned long long sum_time;
-};
-struct _slab_avm_enh_toplist {
-	struct _slab_avm_top_entry entry[96]; 
-	unsigned int entries;
-	unsigned int ignored;	/*--- 	not enough entries ---*/
-	unsigned long sum_count; /*--- all caller-count + ignored ---*/
-};
-/**
- * @brief sorted on caller 
- * divide et impera to make caller-history (like add_caller()-function but this struct ;-)*
- * @param ptoplist			pointer for toplist to fill 
- * @param caller			caller
- * @return != 0 if no place in toplist
- */
-#define TOP_TOIDX(p) ((p) - (&ptoplist->entry[0]))
-static int mark_in_toplist(struct _slab_avm_enh_toplist *ptoplist, unsigned long caller, unsigned long act_diff) {
-	unsigned int i, elements, idx;
-	struct _slab_avm_top_entry *q, *p; 
-	elements = ptoplist->entries;
-	p = &ptoplist->entry[0];
-	while(elements) {
-		i = elements / 2;
-		q = &p[i];
-		if(q->caller == caller) {
-			q->count++;
-			q->sum_time += (unsigned long long)act_diff;
-			return 0;
-		}
-		if (q->caller > caller) {
-			elements = i;
-		} else {
-			p		  = q + 1;
-			elements -= i + 1;
-		}
-	}
-	if(ptoplist->entries >= ARRAY_SIZE(ptoplist->entry)) {
-		ptoplist->ignored++;
-		return 1;
-	}
-	idx = TOP_TOIDX(p);
-	memmove(&p[1], p, (ptoplist->entries - idx) * sizeof(ptoplist->entry[0]));
-	ptoplist->entries++;
-	ptoplist->entry[idx].caller   = caller;
-	ptoplist->entry[idx].sum_time = act_diff;
-	ptoplist->entry[idx].count  = 1;
-	return 0;
-}
-/**
- * @brief sum caller-toplist entries
- * @param ptoplistpointer
- * @return void
- */
-static unsigned long sum_toplist_entries(struct _slab_avm_enh_toplist *ptoplist) {
-	unsigned long sum_count = 0;
-	unsigned int i;
-
-	for(i = 0; i < ptoplist->entries; i++) {
-		sum_count += ptoplist->entry[i].count;
-	}
-	return sum_count;
-}
-/**
- * @brief sort caller-toplist (greater first)
- * @param ptoplistpointer for toplist to fill 
- * @return void
- */
-static void sort_toplist(struct _slab_avm_enh_toplist *ptoplist) {
-	unsigned int i, max_count, max_idx, idx = 0;
-
-	for(;;) {
-		struct _slab_avm_top_entry tmp;
-		max_count = 0;
-		for(i = idx; i < ptoplist->entries; i++) {
-			if(ptoplist->entry[i].count > max_count) {
-				max_count = ptoplist->entry[i].count;
-				max_idx   = i;
-			}
-		}
-		if(max_count == 0) {
-			break;
-		}
-		/*--- swap ---*/
-		memcpy(&tmp, &ptoplist->entry[idx], sizeof(tmp));
-		memcpy(&ptoplist->entry[idx], &ptoplist->entry[max_idx], sizeof(tmp));
-		memcpy(&ptoplist->entry[max_idx], &tmp, sizeof(tmp));
-		idx++;
-	}
-}
-/**
- * @brief fill toplist for cachep
- * @param ptoplist			pointer for toplist to fill 
- * @param cachep			cachepool 
- * @param tresh_jiffiesdiff only if caller older than ...
- * @return void
- */
-void debug_slab_avm_lite_toplist(struct _slab_avm_enh_toplist *ptoplist, const struct kmem_cache *cachep, 
-								 unsigned long tresh_jiffiesdiff __maybe_unused){
-	unsigned long flags;
-	unsigned long act_jiffies = jiffies;
-	unsigned long act_diff;
-	unsigned int ii, i;
-	int node;
-	struct _slab_enh *slab_enhp;
-	struct kmem_list3 *l3;
-	struct slab *slabp;
-	struct list_head *slablist[2];
-
-	memset(ptoplist, 0, sizeof(*ptoplist));
-
-	for_each_online_node(node) {
-
-		l3 = cachep->nodelists[node];
-		if (!l3) {
-			continue;
-		}
-		slablist[0] = &l3->slabs_full;
-		slablist[1] = &l3->slabs_partial;
-		spin_lock_irqsave(&l3->list_lock, flags);
-		for(i = 0; i < ARRAY_SIZE(slablist); i++) {	
-			list_for_each_entry(slabp, slablist[i], list) {
-				for (ii = 0; ii < cachep->num; ii++) {
-					if (slab_bufctl(slabp)[ii] != BUFCTL_ACTIVE) {
-						continue;
-					}
-					slab_enhp = get_slab_enh(slabp, ii);
-					if(slab_enhp->caller == 0) {
-						continue;
-					}
-					act_diff = act_jiffies - slab_enhp->jiffies;
-					if(act_diff <= tresh_jiffiesdiff) {
-						/*--- too young ---*/
-						continue;
-					}
-					mark_in_toplist(ptoplist, slab_enhp->caller, act_diff);
-				}
-			}
-		}
-		spin_unlock_irqrestore(&l3->list_lock, flags);
-	}
-	sort_toplist(ptoplist);
-	ptoplist->sum_count = sum_toplist_entries(ptoplist) + ptoplist->ignored;
-}
-/**
- */
-static char *human_time(char *buf, int len, unsigned long secs) {
-	unsigned long seconds, minutes, hours;
-
-	seconds = secs % 60; secs /= 60;
-	minutes = secs % 60; secs /= 60; 
-	hours	= secs % 24;
-	if(hours) {
-		snprintf(buf, len, "%lu h %2lu min %2lu s", hours, minutes, seconds);
-	} else if(minutes) {
-		snprintf(buf, len, "%2lu min %2lu s", minutes, seconds);
-	} else {
-		snprintf(buf, len, "%2lu s", seconds);
-	}
-	return buf;
-}
-
-/**
- * @brief show memory-usage-caller for cachepool
- * @param cachep cachepool
- * @param m seq-pointer
- * @param threshsize only cache-pool-memory-usage greater this 
- * return void
- */
-#define local_print(seq, args ...) if(seq) { seq_printf(seq, args); } else { pr_err(args); }
-static void get_slab_toplist(struct kmem_cache *cachep, struct seq_file *m, unsigned long threshsize) {
-	struct _slab_avm_enh_toplist toplist;
-	unsigned int i;
-	char tmp[128];
-	
-	debug_slab_avm_lite_toplist(&toplist, cachep, 0);
-	if((toplist.sum_count == 0) || ((toplist.sum_count * obj_size(cachep)) < threshsize)) {
-		return;
-	}
-	for(i = 0; i < ARRAY_SIZE(toplist.entry); i++) {
-		struct _slab_avm_top_entry *p = &toplist.entry[i];
-		unsigned long long avg = p->sum_time;
-		if((i == 0) || (p->count * obj_size(cachep)) > threshsize / 4) {
-			if(i == 0) {
-				local_print(m, "%s: %5lu KiB\n", cachep->name, (obj_size(cachep) * toplist.sum_count) >> 10);
-			}
-			do_div(avg, (p->count * HZ));
-			local_print(m, " \t%6u entries (%5u KiB - avg-time %s) %pS\n", p->count, 
-															 (obj_size(cachep) * p->count) >> 10, 
-															 human_time(tmp, sizeof(tmp), (unsigned long)avg),
-															 (void *)p->caller);
-		} else {
-			break;
-		}
-	}
-	if(toplist.ignored) {
-		if(i) {
-			local_print(m, "... but %d callers ignored (too much different callers)\n", toplist.ignored);
-		}
-	}
-}
-static unsigned int thresh_allocsize = 1 << 20;
-
-/**
- * @brief switch on avm-specific  memory-usage-feature
- * (the original linux-code switched off if aligment > 8)
- * @param on 0/1
- * @return void
- */
-static void slab_debug_avm_lite_on(unsigned int on) {
-	struct kmem_cache *cachep = NULL;
-
-	flag_debug_slab_avm_lite = on ? SLAB_STORE_USER_AND_TIME : 0; /*--- trace on/off for future pools ---*/
-	list_for_each_entry(cachep, &cache_chain, next) {
-		if(on)  {
-			/*--- pr_err("%s: %s trace on\n", __func__, cachep->name); ---*/
-			cachep->flags |= SLAB_STORE_USER_AND_TIME;
-		} else {
-			/*--- pr_err("%s: %s trace off\n", __func__, cachep->name); ---*/
-			cachep->flags &= ~SLAB_STORE_USER_AND_TIME;
-		}
-	}
-}
-/**
- */
-static unsigned long get_active_obj_per_cache(struct kmem_cache *cachep) {
-	int node;
-	struct slab *slabp;
-	unsigned long active_objs = 0;
-	struct kmem_list3 *l3;
-
-	for_each_online_node(node) {
-		l3 = cachep->nodelists[node];
-		if (!l3)
-			continue;
-
-		if(!spin_trylock_irq(&l3->list_lock)) {
-			continue;
-		}
-		list_for_each_entry(slabp, &l3->slabs_full, list) {
-			active_objs += cachep->num;
-		}
-		list_for_each_entry(slabp, &l3->slabs_partial, list) {
-			active_objs += slabp->inuse;
-		}
-		spin_unlock_irq(&l3->list_lock);
-	}
-	return active_objs;
-}
-/**
- * @brief show all memory-usage-caller
- * @param m seq-pointer
- * @param threshsize only cachep greater this 
- * return void
- */
-static void proc_show_debug_slab_avm_lite(struct seq_file *m, unsigned long threshsize) {
-	struct kmem_cache *cachep = NULL;
-
-	list_for_each_entry(cachep, &cache_chain, next) {
-		if(get_active_obj_per_cache(cachep) * obj_size(cachep) >= threshsize) {
-			get_slab_toplist(cachep, m, threshsize);
-		}
-	}
-}
-/**
- * @brief show all heavy memory-usage-caller
- * use kernel-printk
- */
-static void show_debug_slab_avm_lite(void) {
-	if (!mutex_trylock(&cache_chain_mutex)) {
-		return;
-	}
-	proc_show_debug_slab_avm_lite(NULL, thresh_allocsize);
-	mutex_unlock(&cache_chain_mutex);
-}
-/**
- * @brief show allocator-statistic
- * @param m seq-pointer
- * @param priv
- * return void
- */
-static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused){
-/*--- 	unsigned int threshsize = *((unsigned int *)priv); ---*/
-	mutex_lock(&cache_chain_mutex);
-	proc_show_debug_slab_avm_lite(m, 0);
-	mutex_unlock(&cache_chain_mutex);
-}
-/**
- */
-static int lproc_slab_allocator_on(char *txt, void *priv __maybe_unused) {
-
-    SKIP_SPACES(txt);
-	if(strstr(txt, "on")) {
-		pr_err("slab_allocator: trace on\n");
-		slab_debug_avm_lite_on(1);
-	} else if(strstr(txt, "off")) {
-		pr_err("slab_allocator: trace off\n");
-		slab_debug_avm_lite_on(0);
-	} else if(strstr(txt, "thresh")) {
-		txt += sizeof("thresh") - 1;
-		SKIP_SPACES(txt);
-		sscanf(txt, "%d", &thresh_allocsize);
-		pr_err("slab_allocator: new thresh_allocsize=%u\n", thresh_allocsize);
-	} else {
-		pr_err("slab_allocator - invalid param: use on, off, thresh <size> (only oom)\n");
-	}
-    return 0;
-}
-/**
- * @brief delayed slab_allocator-trace on timer-context
- */
-static void slab_allocator_on(unsigned long data __maybe_unused){
-	pr_err("start slab_allocator-trace now  (use cat /proc/slab_allocators)\n");
-	slab_debug_avm_lite_on(1);
-}
-/**
- */
-static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
-/**
- * @brief install /proc/slab_allocators
- * return 0 
- */
-int __init avm_proc_debug_slab_avm_lite_init(void) {
-/*--- 	pr_err("%s()\n", __func__); ---*/
-	mod_timer(&slab_allocator_timer, jiffies + 45 * HZ);
-    add_simple_proc_file( "slab_allocators", lproc_slab_allocator_on, lproc_slab_allocators, &thresh_allocsize);
-	return 0;
-}
-late_initcall(avm_proc_debug_slab_avm_lite_init);
-
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-
-#if defined(CONFIG_AVM_ENHANCED)
-/**
- * @brief get kmemalloc-area if addr in range 
- *		  attention! function unsaved for cachep - zone-page-spinlock necessary
- * @return start (zero if not exist)
- */
-unsigned long get_kmemalloc_area(unsigned long addr, unsigned long *caller, const char **cache_name, 
-								 unsigned long *size, int *freed){
-	unsigned long flags, kstart;
-	struct kmem_list3 *l3;
-	unsigned int objnr, _freed = 0;
-	struct kmem_cache *cachep;
-	struct slab *slabp;
-	struct page *compound_page, *page = virt_to_head_page((void *)addr);
-
-	if(!virt_addr_valid(page) || !PageSlab(page)) {
-		return 0;
-	}
-	compound_page = compound_head(page);
-	if(!PageSlab(compound_page)) {
-		return 0;
-	}
-	cachep = page_get_cache(page);
-	if(!virt_addr_valid(cachep)) {
-		return 0;
-	}
-	slabp = page_get_slab(page);
-	if(!virt_addr_valid(slabp)) {
-		return 0;
-	}
-	l3 = cachep->nodelists[numa_mem_id()];
-	if(!virt_addr_valid(l3)) {
-		return 0;
-	}
-	if(!spin_trylock_irqsave(&l3->list_lock, flags)) {
-		return 0;
-	}
-	objnr = obj_to_index(cachep, slabp, (void *)addr);
-	if(objnr >= cachep->num) {
-		spin_unlock_irqrestore(&l3->list_lock, flags);
-		return 0;
-	}
-	if(caller)  {
-#if defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE) || defined(CONFIG_DEBUG_SLAB_LEAK)
-		if(slab_bufctl(slabp)[objnr] != BUFCTL_ACTIVE) {
-			_freed = 1;
-		}
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE) || defined(CONFIG_DEBUG_SLAB_LEAK) ---*/
-		 *caller = (unsigned long)
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-				_freed ?  get_slab_enh(slabp, objnr)->free_caller : get_slab_enh(slabp, objnr)->caller;
-#else /*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-					NULL;
-#endif /*--- #else  ---*//*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-	}
-dump_slab("slab", slabp, cachep, objnr);
-	if(cache_name) *cache_name = cachep->name;
-	if(size)	   *size	   = obj_size(cachep);
-	if(freed)      *freed	   = _freed;
-	kstart = (unsigned long)index_to_obj(cachep, slabp, objnr);
-	spin_unlock_irqrestore(&l3->list_lock, flags);
-	return kstart;
-}
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/

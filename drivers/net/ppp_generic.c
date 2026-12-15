@@ -21,17 +21,12 @@
  *
  * ==FILEVERSION 20041108==
  */
-/* 
- * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
-* Changed/modified portions - Copyright © [2011], Intel Corporation.
-*/
 
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/kmod.h>
 #include <linux/init.h>
 #include <linux/list.h>
-#include <linux/idr.h>
 #include <linux/netdevice.h>
 #include <linux/poll.h>
 #include <linux/ppp_defs.h>
@@ -44,19 +39,19 @@
 #include <linux/if_arp.h>
 #include <linux/ip.h>
 #include <linux/tcp.h>
+#include <linux/smp_lock.h>
 #include <linux/spinlock.h>
 #include <linux/rwsem.h>
 #include <linux/stddef.h>
 #include <linux/device.h>
 #include <linux/mutex.h>
-#include <linux/slab.h>
-#include <asm/unaligned.h>
 #include <net/slhc_vj.h>
 #include <asm/atomic.h>
 
-#include <linux/nsproxy.h>
-#include <net/net_namespace.h>
-#include <net/netns/generic.h>
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
+#include <atm/atmencap.h>
+struct ppp_channel *getPPPChannel(struct net_device *net_dev);
+#endif
 
 #define PPP_VERSION	"2.4.2"
 
@@ -73,6 +68,7 @@
 
 #define MPHDRLEN	6	/* multilink protocol header length */
 #define MPHDRLEN_SSN	4	/* ditto with short sequence numbers */
+#define MIN_FRAG_SIZE	64
 
 /*
  * An instance of /dev/ppp can be associated with either a ppp
@@ -97,10 +93,6 @@ struct ppp_file {
 #define PF_TO_PPP(pf)		PF_TO_X(pf, struct ppp)
 #define PF_TO_CHANNEL(pf)	PF_TO_X(pf, struct channel)
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-extern int ti_pp_ppp_vpid_info;
-extern int ti_pp_ppp_sid;
-#endif
 /*
  * Data structure describing one ppp unit.
  * A ppp unit corresponds to a ppp network interface device
@@ -143,7 +135,6 @@ struct ppp {
 	struct sock_filter *active_filter;/* filter for pkts to reset idle */
 	unsigned pass_len, active_len;
 #endif /* CONFIG_PPP_FILTER */
-	struct net	*ppp_net;	/* the net we belong to */
 };
 
 /*
@@ -168,14 +159,12 @@ struct channel {
 	struct rw_semaphore chan_sem;	/* protects `chan' during chan ioctl */
 	spinlock_t	downl;		/* protects `chan', file.xq dequeue */
 	struct ppp	*ppp;		/* ppp unit we're connected to */
-	struct net	*chan_net;	/* the net channel belongs to */
 	struct list_head clist;		/* link in list of channels per unit */
 	rwlock_t	upl;		/* protects `ppp' */
 #ifdef CONFIG_PPP_MULTILINK
 	u8		avail;		/* flag used in multilink stuff */
 	u8		had_frag;	/* >= 1 fragments have been sent */
 	u32		lastseq;	/* MP: last sequence # received */
-	int		speed;		/* speed of the corresponding ppp channel*/
 #endif /* CONFIG_PPP_MULTILINK */
 };
 
@@ -188,38 +177,50 @@ struct channel {
  * channel.downl.
  */
 
-static DEFINE_MUTEX(ppp_mutex);
+/*
+ * A cardmap represents a mapping from unsigned integers to pointers,
+ * and provides a fast "find lowest unused number" operation.
+ * It uses a broad (32-way) tree with a bitmap at each level.
+ * It is designed to be space-efficient for small numbers of entries
+ * and time-efficient for large numbers of entries.
+ */
+#define CARDMAP_ORDER	5
+#define CARDMAP_WIDTH	(1U << CARDMAP_ORDER)
+#define CARDMAP_MASK	(CARDMAP_WIDTH - 1)
+
+struct cardmap {
+	int shift;
+	unsigned long inuse;
+	struct cardmap *parent;
+	void *ptr[CARDMAP_WIDTH];
+};
+static void *cardmap_get(struct cardmap *map, unsigned int nr);
+static int cardmap_set(struct cardmap **map, unsigned int nr, void *ptr);
+static unsigned int cardmap_find_first_free(struct cardmap *map);
+static void cardmap_destroy(struct cardmap **map);
+
+/*
+ * all_ppp_mutex protects the all_ppp_units mapping.
+ * It also ensures that finding a ppp unit in the all_ppp_units map
+ * and updating its file.refcnt field is atomic.
+ */
+static DEFINE_MUTEX(all_ppp_mutex);
+static struct cardmap *all_ppp_units;
 static atomic_t ppp_unit_count = ATOMIC_INIT(0);
+
+/*
+ * all_channels_lock protects all_channels and last_channel_index,
+ * and the atomicity of find a channel and updating its file.refcnt
+ * field.
+ */
+static DEFINE_SPINLOCK(all_channels_lock);
+static LIST_HEAD(all_channels);
+static LIST_HEAD(new_channels);
+static int last_channel_index;
 static atomic_t channel_count = ATOMIC_INIT(0);
 
-/* per-net private data for this module */
-static int ppp_net_id __read_mostly;
-struct ppp_net {
-	/* units to ppp mapping */
-	struct idr units_idr;
-
-	/*
-	 * all_ppp_mutex protects the units_idr mapping.
-	 * It also ensures that finding a ppp unit in the units_idr
-	 * map and updating its file.refcnt field is atomic.
-	 */
-	struct mutex all_ppp_mutex;
-
-	/* channels */
-	struct list_head all_channels;
-	struct list_head new_channels;
-	int last_channel_index;
-
-	/*
-	 * all_channels_lock protects all_channels and
-	 * last_channel_index, and the atomicity of find
-	 * a channel and updating its file.refcnt field.
-	 */
-	spinlock_t all_channels_lock;
-};
-
 /* Get the PPP protocol number from a skb */
-#define PPP_PROTO(skb)	get_unaligned_be16((skb)->data)
+#define PPP_PROTO(skb)	(((skb)->data[0] << 8) + (skb)->data[1])
 
 /* We limit the length of ppp->file.rq to this (arbitrary) value */
 #define PPP_MAX_RQLEN	32
@@ -241,8 +242,8 @@ struct ppp_net {
 #define seq_after(a, b)		((s32)((a) - (b)) > 0)
 
 /* Prototypes. */
-static int ppp_unattached_ioctl(struct net *net, struct ppp_file *pf,
-			struct file *file, unsigned int cmd, unsigned long arg);
+static int ppp_unattached_ioctl(struct ppp_file *pf, struct file *file,
+				unsigned int cmd, unsigned long arg);
 static void ppp_xmit_process(struct ppp *ppp);
 static void ppp_send_frame(struct ppp *ppp, struct sk_buff *skb);
 static void ppp_push(struct ppp *ppp);
@@ -265,29 +266,17 @@ static void ppp_ccp_peek(struct ppp *ppp, struct sk_buff *skb, int inbound);
 static void ppp_ccp_closed(struct ppp *ppp);
 static struct compressor *find_compressor(int type);
 static void ppp_get_stats(struct ppp *ppp, struct ppp_stats *st);
-static struct ppp *ppp_create_interface(struct net *net, int unit, int *retp);
+static struct ppp *ppp_create_interface(int unit, int *retp);
 static void init_ppp_file(struct ppp_file *pf, int kind);
 static void ppp_shutdown_interface(struct ppp *ppp);
 static void ppp_destroy_interface(struct ppp *ppp);
-static struct ppp *ppp_find_unit(struct ppp_net *pn, int unit);
-static struct channel *ppp_find_channel(struct ppp_net *pn, int unit);
+static struct ppp *ppp_find_unit(int unit);
+static struct channel *ppp_find_channel(int unit);
 static int ppp_connect_channel(struct channel *pch, int unit);
 static int ppp_disconnect_channel(struct channel *pch);
 static void ppp_destroy_channel(struct channel *pch);
-static int unit_get(struct idr *p, void *ptr);
-static int unit_set(struct idr *p, void *ptr, int n);
-static void unit_put(struct idr *p, int n);
-static void *unit_find(struct idr *p, int n);
 
 static struct class *ppp_class;
-
-/* per net-namespace data */
-static inline struct ppp_net *ppp_pernet(struct net *net)
-{
-	BUG_ON(!net);
-
-	return net_generic(net, ppp_net_id);
-}
 
 /* Translates a PPP protocol number to a NP index (NP == network protocol) */
 static inline int proto_to_npindex(int proto)
@@ -371,6 +360,7 @@ static const int npindex_to_ethertype[NUM_NP] = {
  */
 static int ppp_open(struct inode *inode, struct file *file)
 {
+	cycle_kernel_lock();
 	/*
 	 * This could (should?) be enforced by the permissions on /dev/ppp.
 	 */
@@ -412,7 +402,6 @@ static ssize_t ppp_read(struct file *file, char __user *buf,
 	DECLARE_WAITQUEUE(wait, current);
 	ssize_t ret;
 	struct sk_buff *skb = NULL;
-	struct iovec iov;
 
 	ret = count;
 
@@ -434,8 +423,8 @@ static ssize_t ppp_read(struct file *file, char __user *buf,
 			 * network traffic (demand mode).
 			 */
 			struct ppp *ppp = PF_TO_PPP(pf);
-			if (ppp->n_channels == 0 &&
-			    (ppp->flags & SC_LOOP_TRAFFIC) == 0)
+			if (ppp->n_channels == 0
+			    && (ppp->flags & SC_LOOP_TRAFFIC) == 0)
 				break;
 		}
 		ret = -EAGAIN;
@@ -456,9 +445,7 @@ static ssize_t ppp_read(struct file *file, char __user *buf,
 	if (skb->len > count)
 		goto outf;
 	ret = -EFAULT;
-	iov.iov_base = buf;
-	iov.iov_len = count;
-	if (skb_copy_datagram_iovec(skb, 0, &iov, skb->len))
+	if (copy_to_user(buf, skb->data, skb->len))
 		goto outf;
 	ret = skb->len;
 
@@ -488,6 +475,26 @@ static ssize_t ppp_write(struct file *file, const char __user *buf,
 		goto out;
 	}
 
+#if defined(CONFIG_MACH_FUSIV)
+#if defined(CONFIG_FUSIV_VX185)
+	// This information is used by the ATM/Ethernet/VDSL drivers
+	// to decide whether this packet should be enqueued at the
+	// head of the ipqos queues. This is done to prioritize
+	// PPP control packet over other packets
+#define IPQOS_HOQ_PACKET	0x80
+	skb->apFlowData.controlFlags |= IPQOS_HOQ_PACKET;
+#endif
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX160)
+	// This will prioritize the PPP LCP packets when QoS is enabled. 
+#if defined(CONFIG_FUSIV_KERNEL_IPQOS_TC_MARKING)
+#if CONFIG_FUSIV_KERNEL_IPQOS_APQOS
+	skb->apFlowData.qosInfo.qos_priority = 1;
+#else
+	skb->qosInfo.qos_priority = 1;
+#endif
+#endif
+#endif
+#endif
 	skb_queue_tail(&pf->xq, skb);
 
 	switch (pf->kind) {
@@ -522,8 +529,8 @@ static unsigned int ppp_poll(struct file *file, poll_table *wait)
 	else if (pf->kind == INTERFACE) {
 		/* see comment in ppp_read */
 		struct ppp *ppp = PF_TO_PPP(pf);
-		if (ppp->n_channels == 0 &&
-		    (ppp->flags & SC_LOOP_TRAFFIC) == 0)
+		if (ppp->n_channels == 0
+		    && (ppp->flags & SC_LOOP_TRAFFIC) == 0)
 			mask |= POLLIN | POLLRDNORM;
 	}
 
@@ -546,9 +553,14 @@ static int get_filter(void __user *arg, struct sock_filter **p)
 	}
 
 	len = uprog.len * sizeof(struct sock_filter);
-	code = memdup_user(uprog.filter, len);
-	if (IS_ERR(code))
-		return PTR_ERR(code);
+	code = kmalloc(len, GFP_KERNEL);
+	if (code == NULL)
+		return -ENOMEM;
+
+	if (copy_from_user(code, uprog.filter, len)) {
+		kfree(code);
+		return -EFAULT;
+	}
 
 	err = sk_chk_filter(code, uprog.len);
 	if (err) {
@@ -574,8 +586,7 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	int __user *p = argp;
 
 	if (!pf)
-		return ppp_unattached_ioctl(current->nsproxy->net_ns,
-					pf, file, cmd, arg);
+		return ppp_unattached_ioctl(pf, file, cmd, arg);
 
 	if (cmd == PPPIOCDETACH) {
 		/*
@@ -590,7 +601,7 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		 * this fd and reopening /dev/ppp.
 		 */
 		err = -EINVAL;
-		mutex_lock(&ppp_mutex);
+		lock_kernel();
 		if (pf->kind == INTERFACE) {
 			ppp = PF_TO_PPP(pf);
 			if (file == ppp->owner)
@@ -600,9 +611,9 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			ppp_release(NULL, file);
 			err = 0;
 		} else
-			pr_warn("PPPIOCDETACH file->f_count=%ld\n",
-				atomic_long_read(&file->f_count));
-		mutex_unlock(&ppp_mutex);
+			printk(KERN_DEBUG "PPPIOCDETACH file->f_count=%ld\n",
+			       atomic_long_read(&file->f_count));
+		unlock_kernel();
 		return err;
 	}
 
@@ -610,7 +621,7 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		struct channel *pch;
 		struct ppp_channel *chan;
 
-		mutex_lock(&ppp_mutex);
+		lock_kernel();
 		pch = PF_TO_CHANNEL(pf);
 
 		switch (cmd) {
@@ -632,17 +643,17 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				err = chan->ops->ioctl(chan, cmd, arg);
 			up_read(&pch->chan_sem);
 		}
-		mutex_unlock(&ppp_mutex);
+		unlock_kernel();
 		return err;
 	}
 
 	if (pf->kind != INTERFACE) {
 		/* can't happen */
-		pr_err("PPP: not interface or channel??\n");
+		printk(KERN_ERR "PPP: not interface or channel??\n");
 		return -EINVAL;
 	}
 
-	mutex_lock(&ppp_mutex);
+	lock_kernel();
 	ppp = PF_TO_PPP(pf);
 	switch (cmd) {
 	case PPPIOCSMRU:
@@ -712,8 +723,7 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		}
 		vj = slhc_init(val2+1, val+1);
 		if (!vj) {
-			netdev_err(ppp->dev,
-				   "PPP: no memory (VJ compressor)\n");
+			printk(KERN_ERR "PPP: no memory (VJ compressor)\n");
 			err = -ENOMEM;
 			break;
 		}
@@ -791,26 +801,25 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	default:
 		err = -ENOTTY;
 	}
-	mutex_unlock(&ppp_mutex);
+	unlock_kernel();
 	return err;
 }
 
-static int ppp_unattached_ioctl(struct net *net, struct ppp_file *pf,
-			struct file *file, unsigned int cmd, unsigned long arg)
+static int ppp_unattached_ioctl(struct ppp_file *pf, struct file *file,
+				unsigned int cmd, unsigned long arg)
 {
 	int unit, err = -EFAULT;
 	struct ppp *ppp;
 	struct channel *chan;
-	struct ppp_net *pn;
 	int __user *p = (int __user *)arg;
 
-	mutex_lock(&ppp_mutex);
+	lock_kernel();
 	switch (cmd) {
 	case PPPIOCNEWUNIT:
 		/* Create a new ppp unit */
 		if (get_user(unit, p))
 			break;
-		ppp = ppp_create_interface(net, unit, &err);
+		ppp = ppp_create_interface(unit, &err);
 		if (!ppp)
 			break;
 		file->private_data = &ppp->file;
@@ -825,37 +834,35 @@ static int ppp_unattached_ioctl(struct net *net, struct ppp_file *pf,
 		/* Attach to an existing ppp unit */
 		if (get_user(unit, p))
 			break;
+		mutex_lock(&all_ppp_mutex);
 		err = -ENXIO;
-		pn = ppp_pernet(net);
-		mutex_lock(&pn->all_ppp_mutex);
-		ppp = ppp_find_unit(pn, unit);
+		ppp = ppp_find_unit(unit);
 		if (ppp) {
 			atomic_inc(&ppp->file.refcnt);
 			file->private_data = &ppp->file;
 			err = 0;
 		}
-		mutex_unlock(&pn->all_ppp_mutex);
+		mutex_unlock(&all_ppp_mutex);
 		break;
 
 	case PPPIOCATTCHAN:
 		if (get_user(unit, p))
 			break;
+		spin_lock_bh(&all_channels_lock);
 		err = -ENXIO;
-		pn = ppp_pernet(net);
-		spin_lock_bh(&pn->all_channels_lock);
-		chan = ppp_find_channel(pn, unit);
+		chan = ppp_find_channel(unit);
 		if (chan) {
 			atomic_inc(&chan->file.refcnt);
 			file->private_data = &chan->file;
 			err = 0;
 		}
-		spin_unlock_bh(&pn->all_channels_lock);
+		spin_unlock_bh(&all_channels_lock);
 		break;
 
 	default:
 		err = -ENOTTY;
 	}
-	mutex_unlock(&ppp_mutex);
+	unlock_kernel();
 	return err;
 }
 
@@ -866,37 +873,7 @@ static const struct file_operations ppp_device_fops = {
 	.poll		= ppp_poll,
 	.unlocked_ioctl	= ppp_ioctl,
 	.open		= ppp_open,
-	.release	= ppp_release,
-	.llseek		= noop_llseek,
-};
-
-static __net_init int ppp_init_net(struct net *net)
-{
-	struct ppp_net *pn = net_generic(net, ppp_net_id);
-
-	idr_init(&pn->units_idr);
-	mutex_init(&pn->all_ppp_mutex);
-
-	INIT_LIST_HEAD(&pn->all_channels);
-	INIT_LIST_HEAD(&pn->new_channels);
-
-	spin_lock_init(&pn->all_channels_lock);
-
-	return 0;
-}
-
-static __net_exit void ppp_exit_net(struct net *net)
-{
-	struct ppp_net *pn = net_generic(net, ppp_net_id);
-
-	idr_destroy(&pn->units_idr);
-}
-
-static struct pernet_operations ppp_net_ops = {
-	.init = ppp_init_net,
-	.exit = ppp_exit_net,
-	.id   = &ppp_net_id,
-	.size = sizeof(struct ppp_net),
+	.release	= ppp_release
 };
 
 #define PPP_MAJOR	108
@@ -907,46 +884,35 @@ static int __init ppp_init(void)
 {
 	int err;
 
-	pr_info("PPP generic driver version " PPP_VERSION "\n");
-
-	err = register_pernet_device(&ppp_net_ops);
-	if (err) {
-		pr_err("failed to register PPP pernet device (%d)\n", err);
-		goto out;
-	}
-
+	printk(KERN_INFO "PPP generic driver version " PPP_VERSION "\n");
 	err = register_chrdev(PPP_MAJOR, "ppp", &ppp_device_fops);
-	if (err) {
-		pr_err("failed to register PPP device (%d)\n", err);
-		goto out_net;
+	if (!err) {
+		ppp_class = class_create(THIS_MODULE, "ppp");
+		if (IS_ERR(ppp_class)) {
+			err = PTR_ERR(ppp_class);
+			goto out_chrdev;
+		}
+		device_create(ppp_class, NULL, MKDEV(PPP_MAJOR, 0), NULL,
+			      "ppp");
 	}
 
-	ppp_class = class_create(THIS_MODULE, "ppp");
-	if (IS_ERR(ppp_class)) {
-		err = PTR_ERR(ppp_class);
-		goto out_chrdev;
-	}
-
-	/* not a big deal if we fail here :-) */
-	device_create(ppp_class, NULL, MKDEV(PPP_MAJOR, 0), NULL, "ppp");
-
-	return 0;
+out:
+	if (err)
+		printk(KERN_ERR "failed to register PPP device (%d)\n", err);
+	return err;
 
 out_chrdev:
 	unregister_chrdev(PPP_MAJOR, "ppp");
-out_net:
-	unregister_pernet_device(&ppp_net_ops);
-out:
-	return err;
+	goto out;
 }
 
 /*
  * Network interface unit routines.
  */
-static netdev_tx_t
+static int
 ppp_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	struct ppp *ppp = netdev_priv(dev);
+	struct ppp *ppp = (struct ppp *) dev->priv;
 	int npi, proto;
 	unsigned char *pp;
 
@@ -974,23 +940,24 @@ ppp_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	pp = skb_push(skb, 2);
 	proto = npindex_to_proto[npi];
-	put_unaligned_be16(proto, pp);
+	pp[0] = proto >> 8;
+	pp[1] = proto;
 
 	netif_stop_queue(dev);
 	skb_queue_tail(&ppp->file.xq, skb);
 	ppp_xmit_process(ppp);
-	return NETDEV_TX_OK;
+	return 0;
 
  outf:
 	kfree_skb(skb);
-	++dev->stats.tx_dropped;
-	return NETDEV_TX_OK;
+	++ppp->dev->stats.tx_dropped;
+	return 0;
 }
 
 static int
 ppp_net_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
-	struct ppp *ppp = netdev_priv(dev);
+	struct ppp *ppp = dev->priv;
 	int err = -EFAULT;
 	void __user *addr = (void __user *) ifr->ifr_ifru.ifru_data;
 	struct ppp_stats stats;
@@ -1030,22 +997,14 @@ ppp_net_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	return err;
 }
 
-static const struct net_device_ops ppp_netdev_ops = {
-	.ndo_start_xmit = ppp_start_xmit,
-	.ndo_do_ioctl   = ppp_net_ioctl,
-};
-
 static void ppp_setup(struct net_device *dev)
 {
-	dev->netdev_ops = &ppp_netdev_ops;
 	dev->hard_header_len = PPP_HDRLEN;
 	dev->mtu = PPP_MTU;
 	dev->addr_len = 0;
 	dev->tx_queue_len = 3;
 	dev->type = ARPHRD_PPP;
 	dev->flags = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;
-	dev->features |= NETIF_F_NETNS_LOCAL;
-	dev->priv_flags &= ~IFF_XMIT_DST_RELEASE;
 }
 
 /*
@@ -1064,8 +1023,8 @@ ppp_xmit_process(struct ppp *ppp)
 	ppp_xmit_lock(ppp);
 	if (!ppp->closing) {
 		ppp_push(ppp);
-		while (!ppp->xmit_pending &&
-		       (skb = skb_dequeue(&ppp->file.xq)))
+		while (!ppp->xmit_pending
+		       && (skb = skb_dequeue(&ppp->file.xq)))
 			ppp_send_frame(ppp, skb);
 		/* If there's no work left to do, tell the core net
 		   code that we can accept some more. */
@@ -1087,7 +1046,7 @@ pad_compress_skb(struct ppp *ppp, struct sk_buff *skb)
 	new_skb = alloc_skb(new_skb_size, GFP_ATOMIC);
 	if (!new_skb) {
 		if (net_ratelimit())
-			netdev_err(ppp->dev, "PPP: no memory (comp pkt)\n");
+			printk(KERN_ERR "PPP: no memory (comp pkt)\n");
 		return NULL;
 	}
 	if (ppp->dev->hard_header_len > PPP_HDRLEN)
@@ -1117,7 +1076,7 @@ pad_compress_skb(struct ppp *ppp, struct sk_buff *skb)
 		 * the same number.
 		 */
 		if (net_ratelimit())
-			netdev_err(ppp->dev, "ppp: compressor dropped pkt\n");
+			printk(KERN_ERR "ppp: compressor dropped pkt\n");
 		kfree_skb(skb);
 		kfree_skb(new_skb);
 		new_skb = NULL;
@@ -1144,18 +1103,18 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 		/* the filter instructions are constructed assuming
 		   a four-byte PPP header on each packet */
 		*skb_push(skb, 2) = 1;
-		if (ppp->pass_filter &&
-		    sk_run_filter(skb, ppp->pass_filter) == 0) {
+		if (ppp->pass_filter
+		    && sk_run_filter(skb, ppp->pass_filter,
+				     ppp->pass_len) == 0) {
 			if (ppp->debug & 1)
-				netdev_printk(KERN_DEBUG, ppp->dev,
-					      "PPP: outbound frame "
-					      "not passed\n");
+				printk(KERN_DEBUG "PPP: outbound frame not passed\n");
 			kfree_skb(skb);
 			return;
 		}
 		/* if this packet passes the active filter, record the time */
-		if (!(ppp->active_filter &&
-		      sk_run_filter(skb, ppp->active_filter) == 0))
+		if (!(ppp->active_filter
+		      && sk_run_filter(skb, ppp->active_filter,
+				       ppp->active_len) == 0))
 			ppp->last_xmit = jiffies;
 		skb_pull(skb, 2);
 #else
@@ -1175,7 +1134,7 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 		new_skb = alloc_skb(skb->len + ppp->dev->hard_header_len - 2,
 				    GFP_ATOMIC);
 		if (!new_skb) {
-			netdev_err(ppp->dev, "PPP: no memory (VJ comp pkt)\n");
+			printk(KERN_ERR "PPP: no memory (VJ comp pkt)\n");
 			goto drop;
 		}
 		skb_reserve(new_skb, ppp->dev->hard_header_len - 2);
@@ -1209,13 +1168,11 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 	}
 
 	/* try to do packet compression */
-	if ((ppp->xstate & SC_COMP_RUN) && ppp->xc_state &&
-	    proto != PPP_LCP && proto != PPP_CCP) {
+	if ((ppp->xstate & SC_COMP_RUN) && ppp->xc_state
+	    && proto != PPP_LCP && proto != PPP_CCP) {
 		if (!(ppp->flags & SC_CCP_UP) && (ppp->flags & SC_MUST_COMP)) {
 			if (net_ratelimit())
-				netdev_err(ppp->dev,
-					   "ppp: compression required but "
-					   "down - pkt dropped.\n");
+				printk(KERN_ERR "ppp: compression required but down - pkt dropped.\n");
 			goto drop;
 		}
 		skb = pad_compress_skb(ppp, skb);
@@ -1240,7 +1197,8 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 	return;
 
  drop:
-	kfree_skb(skb);
+	if (skb)
+		kfree_skb(skb);
 	++ppp->dev->stats.tx_errors;
 }
 
@@ -1296,82 +1254,69 @@ ppp_push(struct ppp *ppp)
 }
 
 #ifdef CONFIG_PPP_MULTILINK
-static bool mp_protocol_compress __read_mostly = true;
-module_param(mp_protocol_compress, bool, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(mp_protocol_compress,
-		 "compress protocol id in multilink fragments");
-
 /*
  * Divide a packet to be transmitted into fragments and
  * send them out the individual links.
  */
 static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 {
-	int len, totlen;
+	int len, fragsize;
 	int i, bits, hdrlen, mtu;
 	int flen;
-	int navail, nfree, nzero;
+	int navail, nfree;
 	int nbigger;
-	int totspeed;
-	int totfree;
 	unsigned char *p, *q;
 	struct list_head *list;
 	struct channel *pch;
 	struct sk_buff *frag;
 	struct ppp_channel *chan;
 
-	totspeed = 0; /*total bitrate of the bundle*/
-	nfree = 0; /* # channels which have no packet already queued */
-	navail = 0; /* total # of usable channels (not deregistered) */
-	nzero = 0; /* number of channels with zero speed associated*/
-	totfree = 0; /*total # of channels available and
-				  *having no queued packets before
-				  *starting the fragmentation*/
-
+	nfree = 0;	/* # channels which have no packet already queued */
+	navail = 0;	/* total # of usable channels (not deregistered) */
 	hdrlen = (ppp->flags & SC_MP_XSHORTSEQ)? MPHDRLEN_SSN: MPHDRLEN;
 	i = 0;
 	list_for_each_entry(pch, &ppp->channels, clist) {
-		if (pch->chan) {
-			pch->avail = 1;
-			navail++;
-			pch->speed = pch->chan->speed;
-		} else {
-			pch->avail = 0;
-		}
+		navail += pch->avail = (pch->chan != NULL);
 		if (pch->avail) {
 			if (skb_queue_empty(&pch->file.xq) ||
-				!pch->had_frag) {
-					if (pch->speed == 0)
-						nzero++;
-					else
-						totspeed += pch->speed;
-
-					pch->avail = 2;
-					++nfree;
-					++totfree;
-				}
+			    !pch->had_frag) {
+				pch->avail = 2;
+				++nfree;
+			}
 			if (!pch->had_frag && i < ppp->nxchan)
 				ppp->nxchan = i;
 		}
 		++i;
 	}
+
 	/*
 	 * Don't start sending this packet unless at least half of
 	 * the channels are free.  This gives much better TCP
 	 * performance if we have a lot of channels.
 	 */
 	if (nfree == 0 || nfree < navail / 2)
-		return 0; /* can't take now, leave it in xmit_pending */
+		return 0;	/* can't take now, leave it in xmit_pending */
 
-	/* Do protocol field compression */
+	/* Do protocol field compression (XXX this should be optional) */
 	p = skb->data;
 	len = skb->len;
-	if (*p == 0 && mp_protocol_compress) {
+	if (*p == 0) {
 		++p;
 		--len;
 	}
 
-	totlen = len;
+	/*
+	 * Decide on fragment size.
+	 * We create a fragment for each free channel regardless of
+	 * how small they are (i.e. even 0 length) in order to minimize
+	 * the time that it will take to detect when a channel drops
+	 * a fragment.
+	 */
+	fragsize = len;
+	if (nfree > 1)
+		fragsize = DIV_ROUND_UP(fragsize, nfree);
+	/* nbigger channels get fragsize bytes, the rest get fragsize-1,
+	   except if nbigger==0, then they all get fragsize. */
 	nbigger = len % nfree;
 
 	/* skip to the channel after the one we last used
@@ -1387,7 +1332,7 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 
 	/* create a fragment for each channel */
 	bits = B;
-	while (len > 0) {
+	while (nfree > 0 || len > 0) {
 		list = list->next;
 		if (list == &ppp->channels) {
 			i = 0;
@@ -1406,6 +1351,7 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 			if (nfree > 0)
 				continue;
 		} else {
+			--nfree;
 			pch->avail = 1;
 		}
 
@@ -1413,72 +1359,28 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 		spin_lock_bh(&pch->downl);
 		if (pch->chan == NULL) {
 			/* can't use this channel, it's being deregistered */
-			if (pch->speed == 0)
-				nzero--;
-			else
-				totspeed -= pch->speed;
-
 			spin_unlock_bh(&pch->downl);
 			pch->avail = 0;
-			totlen = len;
-			totfree--;
-			nfree--;
 			if (--navail == 0)
 				break;
 			continue;
 		}
 
 		/*
-		*if the channel speed is not set divide
-		*the packet evenly among the free channels;
-		*otherwise divide it according to the speed
-		*of the channel we are going to transmit on
-		*/
-		flen = len;
-		if (nfree > 0) {
-			if (pch->speed == 0) {
-				flen = len/nfree;
-				if (nbigger > 0) {
-					flen++;
-					nbigger--;
-				}
-			} else {
-				flen = (((totfree - nzero)*(totlen + hdrlen*totfree)) /
-					((totspeed*totfree)/pch->speed)) - hdrlen;
-				if (nbigger > 0) {
-					flen += ((totfree - nzero)*pch->speed)/totspeed;
-					nbigger -= ((totfree - nzero)*pch->speed)/
-							totspeed;
-				}
-			}
-			nfree--;
-		}
-
-		/*
-		 *check if we are on the last channel or
-		 *we exceded the length of the data to
-		 *fragment
+		 * Create a fragment for this channel of
+		 * min(max(mtu+2-hdrlen, 4), fragsize, len) bytes.
+		 * If mtu+2-hdrlen < 4, that is a ridiculously small
+		 * MTU, so we use mtu = 2 + hdrlen.
 		 */
-		if ((nfree <= 0) || (flen > len))
-			flen = len;
-		/*
-		 *it is not worth to tx on slow channels:
-		 *in that case from the resulting flen according to the
-		 *above formula will be equal or less than zero.
-		 *Skip the channel in this case
-		 */
-		if (flen <= 0) {
-			pch->avail = 2;
-			spin_unlock_bh(&pch->downl);
-			continue;
-		}
-
-		mtu = pch->chan->mtu - hdrlen;
+		if (fragsize > len)
+			fragsize = len;
+		flen = fragsize;
+		mtu = pch->chan->mtu + 2 - hdrlen;
 		if (mtu < 4)
 			mtu = 4;
 		if (flen > mtu)
 			flen = mtu;
-		if (flen == len)
+		if (flen == len && nfree == 0)
 			bits |= E;
 		frag = alloc_skb(flen + hdrlen + (flen == 0), GFP_ATOMIC);
 		if (!frag)
@@ -1486,7 +1388,8 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 		q = skb_put(frag, flen + hdrlen);
 
 		/* make the MP header */
-		put_unaligned_be16(PPP_MP, q);
+		q[0] = PPP_MP >> 8;
+		q[1] = PPP_MP;
 		if (ppp->flags & SC_MP_XSHORTSEQ) {
 			q[2] = bits + ((ppp->nxseq >> 8) & 0xf);
 			q[3] = ppp->nxseq;
@@ -1497,12 +1400,24 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 			q[5] = ppp->nxseq;
 		}
 
-		memcpy(q + hdrlen, p, flen);
+		/*
+		 * Copy the data in.
+		 * Unfortunately there is a bug in older versions of
+		 * the Linux PPP multilink reconstruction code where it
+		 * drops 0-length fragments.  Therefore we make sure the
+		 * fragment has at least one byte of data.  Any bytes
+		 * we add in this situation will end up as padding on the
+		 * end of the reconstructed packet.
+		 */
+		if (flen == 0)
+			*skb_put(frag, 1) = 0;
+		else
+			memcpy(q + hdrlen, p, flen);
 
 		/* try to send it down the channel */
 		chan = pch->chan;
 		if (!skb_queue_empty(&pch->file.xq) ||
-			!chan->ops->start_xmit(chan, frag))
+		    !chan->ops->start_xmit(chan, frag))
 			skb_queue_tail(&pch->file.xq, frag);
 		pch->had_frag = 1;
 		p += flen;
@@ -1510,6 +1425,9 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 		++ppp->nxseq;
 		bits = 0;
 		spin_unlock_bh(&pch->downl);
+
+		if (--nbigger == 0 && fragsize > 0)
+			--fragsize;
 	}
 	ppp->nxchan = i;
 
@@ -1518,7 +1436,7 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
  noskb:
 	spin_unlock_bh(&pch->downl);
 	if (ppp->debug & 1)
-		netdev_err(ppp->dev, "PPP: no memory (fragment)\n");
+		printk(KERN_ERR "PPP: no memory (fragment)\n");
 	++ppp->dev->stats.tx_errors;
 	++ppp->nxseq;
 	return 1;	/* abandon the frame */
@@ -1563,11 +1481,9 @@ ppp_channel_push(struct channel *pch)
  * Receive-side routines.
  */
 
-struct ppp_mp_skb_parm {
-	u32		sequence;
-	u8		BEbits;
-};
-#define PPP_MP_CB(skb)	((struct ppp_mp_skb_parm *)((skb)->cb))
+/* misuse a few fields of the skb for MP reconstruction */
+#define sequence	priority
+#define BEbits		cb[0]
 
 static inline void
 ppp_do_recv(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
@@ -1586,35 +1502,24 @@ ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
 	struct channel *pch = chan->ppp;
 	int proto;
 
-	if (!pch) {
+	if (!pch || skb->len == 0) {
 		kfree_skb(skb);
 		return;
 	}
 
-	read_lock_bh(&pch->upl);
-	if (!pskb_may_pull(skb, 2)) {
-		kfree_skb(skb);
-		if (pch->ppp) {
-			++pch->ppp->dev->stats.rx_length_errors;
-			ppp_receive_error(pch->ppp);
-		}
-		goto done;
-	}
-
 	proto = PPP_PROTO(skb);
+	read_lock_bh(&pch->upl);
 	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG) {
 		/* put it on the channel queue */
 		skb_queue_tail(&pch->file.rq, skb);
 		/* drop old frames if queue too long */
-		while (pch->file.rq.qlen > PPP_MAX_RQLEN &&
-		       (skb = skb_dequeue(&pch->file.rq)))
+		while (pch->file.rq.qlen > PPP_MAX_RQLEN
+		       && (skb = skb_dequeue(&pch->file.rq)))
 			kfree_skb(skb);
 		wake_up_interruptible(&pch->file.rwait);
 	} else {
 		ppp_do_recv(pch->ppp, skb, pch);
 	}
-
-done:
 	read_unlock_bh(&pch->upl);
 }
 
@@ -1647,8 +1552,7 @@ ppp_input_error(struct ppp_channel *chan, int code)
 static void
 ppp_receive_frame(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
 {
-	/* note: a 0-length skb is used as an error indication */
-	if (skb->len > 0) {
+	if (pskb_may_pull(skb, 2)) {
 #ifdef CONFIG_PPP_MULTILINK
 		/* XXX do channel-level decompression here */
 		if (PPP_PROTO(skb) == PPP_MP)
@@ -1656,10 +1560,15 @@ ppp_receive_frame(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
 		else
 #endif /* CONFIG_PPP_MULTILINK */
 			ppp_receive_nonmp_frame(ppp, skb);
-	} else {
-		kfree_skb(skb);
-		ppp_receive_error(ppp);
+		return;
 	}
+
+	if (skb->len > 0)
+		/* note: a 0-length skb is used as an error indication */
+		++ppp->dev->stats.rx_length_errors;
+
+	kfree_skb(skb);
+	ppp_receive_error(ppp);
 }
 
 static void
@@ -1676,13 +1585,16 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	struct sk_buff *ns;
 	int proto, len, npi;
 
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
+	unsigned char encap;
+#endif
 	/*
 	 * Decompress the frame, if compressed.
 	 * Note that some decompressors need to see uncompressed frames
 	 * that come in as well as compressed frames.
 	 */
-	if (ppp->rc_state && (ppp->rstate & SC_DECOMP_RUN) &&
-	    (ppp->rstate & (SC_DC_FERROR | SC_DC_ERROR)) == 0)
+	if (ppp->rc_state && (ppp->rstate & SC_DECOMP_RUN)
+	    && (ppp->rstate & (SC_DC_FERROR | SC_DC_ERROR)) == 0)
 		skb = ppp_decompress_frame(ppp, skb);
 
 	if (ppp->flags & SC_MUST_COMP && ppp->rstate & SC_DC_FERROR)
@@ -1699,8 +1611,7 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 			/* copy to a new sk_buff with more tailroom */
 			ns = dev_alloc_skb(skb->len + 128);
 			if (!ns) {
-				netdev_err(ppp->dev, "PPP: no memory "
-					   "(VJ decomp)\n");
+				printk(KERN_ERR"PPP: no memory (VJ decomp)\n");
 				goto err;
 			}
 			skb_reserve(ns, 2);
@@ -1713,8 +1624,7 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 
 		len = slhc_uncompress(ppp->vj, skb->data + 2, skb->len - 2);
 		if (len <= 0) {
-			netdev_printk(KERN_DEBUG, ppp->dev,
-				      "PPP: VJ decompression error\n");
+			printk(KERN_DEBUG "PPP: VJ decompression error\n");
 			goto err;
 		}
 		len += 2;
@@ -1736,7 +1646,7 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 			goto err;
 
 		if (slhc_remember(ppp->vj, skb->data + 2, skb->len - 2) <= 0) {
-			netdev_err(ppp->dev, "PPP: VJ uncompressed error\n");
+			printk(KERN_ERR "PPP: VJ uncompressed error\n");
 			goto err;
 		}
 		proto = PPP_IP;
@@ -1750,13 +1660,22 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	++ppp->dev->stats.rx_packets;
 	ppp->dev->stats.rx_bytes += skb->len - 2;
 
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
+	encap = skb->encap;
+
+	if ((encap == ENCAPIDROUTEDLLCPPPOA) || (encap == ENCAPIDROUTEDVCPPPOA))
+		proto = PPP_IP;
+	if ((encap == ENCAPIDROUTEDLLCPPPOA_IPV6) || (encap == ENCAPIDROUTEDVCPPPOA_IPV6))
+		proto = PPP_IPV6;
+#endif
+
 	npi = proto_to_npindex(proto);
 	if (npi < 0) {
 		/* control or unknown frame - pass it to pppd */
 		skb_queue_tail(&ppp->file.rq, skb);
 		/* limit queue length by dropping old frames */
-		while (ppp->file.rq.qlen > PPP_MAX_RQLEN &&
-		       (skb = skb_dequeue(&ppp->file.rq)))
+		while (ppp->file.rq.qlen > PPP_MAX_RQLEN
+		       && (skb = skb_dequeue(&ppp->file.rq)))
 			kfree_skb(skb);
 		/* wake up any process polling or blocking on read */
 		wake_up_interruptible(&ppp->file.rwait);
@@ -1774,33 +1693,42 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 				goto err;
 
 			*skb_push(skb, 2) = 0;
-			if (ppp->pass_filter &&
-			    sk_run_filter(skb, ppp->pass_filter) == 0) {
+			if (ppp->pass_filter
+			    && sk_run_filter(skb, ppp->pass_filter,
+					     ppp->pass_len) == 0) {
 				if (ppp->debug & 1)
-					netdev_printk(KERN_DEBUG, ppp->dev,
-						      "PPP: inbound frame "
-						      "not passed\n");
+					printk(KERN_DEBUG "PPP: inbound frame "
+					       "not passed\n");
 				kfree_skb(skb);
 				return;
 			}
-			if (!(ppp->active_filter &&
-			      sk_run_filter(skb, ppp->active_filter) == 0))
+			if (!(ppp->active_filter
+			      && sk_run_filter(skb, ppp->active_filter,
+					       ppp->active_len) == 0))
 				ppp->last_recv = jiffies;
 			__skb_pull(skb, 2);
 		} else
 #endif /* CONFIG_PPP_FILTER */
 			ppp->last_recv = jiffies;
 
-		if ((ppp->dev->flags & IFF_UP) == 0 ||
-		    ppp->npmode[npi] != NPMODE_PASS) {
+		if ((ppp->dev->flags & IFF_UP) == 0
+		    || ppp->npmode[npi] != NPMODE_PASS) {
 			kfree_skb(skb);
 		} else {
+
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
+		/* in this case; PPP 2 bytes are already chopped off, as pkt is ip/ipv6 */
+		if((encap != ENCAPIDROUTEDLLCPPPOA) &&
+		   (encap != ENCAPIDROUTEDVCPPPOA)&& (encap != ENCAPIDROUTEDLLCPPPOA_IPV6)
+		    && (encap != ENCAPIDROUTEDVCPPPOA_IPV6))
+#endif
 			/* chop off protocol */
 			skb_pull_rcsum(skb, 2);
 			skb->dev = ppp->dev;
 			skb->protocol = htons(npindex_to_ethertype[npi]);
 			skb_reset_mac_header(skb);
 			netif_rx(skb);
+			ppp->dev->last_rx = jiffies;
 		}
 	}
 	return;
@@ -1837,8 +1765,7 @@ ppp_decompress_frame(struct ppp *ppp, struct sk_buff *skb)
 
 		ns = dev_alloc_skb(obuff_size);
 		if (!ns) {
-			netdev_err(ppp->dev, "ppp_decompress_frame: "
-				   "no memory\n");
+			printk(KERN_ERR "ppp_decompress_frame: no memory\n");
 			goto err;
 		}
 		/* the decompressor still expects the A/C bytes in the hdr */
@@ -1898,13 +1825,13 @@ ppp_receive_mp_frame(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
 		seq = (skb->data[3] << 16) | (skb->data[4] << 8)| skb->data[5];
 		mask = 0xffffff;
 	}
-	PPP_MP_CB(skb)->BEbits = skb->data[2];
+	skb->BEbits = skb->data[2];
 	skb_pull(skb, mphdrlen);	/* pull off PPP and MP headers */
 
 	/*
 	 * Do protocol ID decompression on the first fragment of each packet.
 	 */
-	if ((PPP_MP_CB(skb)->BEbits & B) && (skb->data[0] & 1))
+	if ((skb->BEbits & B) && (skb->data[0] & 1))
 		*skb_push(skb, 1) = 0;
 
 	/*
@@ -1916,7 +1843,7 @@ ppp_receive_mp_frame(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
 		seq += mask + 1;
 	else if ((int)(seq - ppp->minseq) > (int)(mask >> 1))
 		seq -= mask + 1;	/* should never happen */
-	PPP_MP_CB(skb)->sequence = seq;
+	skb->sequence = seq;
 	pch->lastseq = seq;
 
 	/*
@@ -1951,21 +1878,14 @@ ppp_receive_mp_frame(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
 	/* If the queue is getting long, don't wait any longer for packets
 	   before the start of the queue. */
 	if (skb_queue_len(&ppp->mrq) >= PPP_MP_MAX_QLEN) {
-		struct sk_buff *mskb = skb_peek(&ppp->mrq);
-		if (seq_before(ppp->minseq, PPP_MP_CB(mskb)->sequence))
-			ppp->minseq = PPP_MP_CB(mskb)->sequence;
+		struct sk_buff *skb = skb_peek(&ppp->mrq);
+		if (seq_before(ppp->minseq, skb->sequence))
+			ppp->minseq = skb->sequence;
 	}
 
 	/* Pull completed packets off the queue and receive them. */
-	while ((skb = ppp_mp_reconstruct(ppp))) {
-		if (pskb_may_pull(skb, 2))
-			ppp_receive_nonmp_frame(ppp, skb);
-		else {
-			++ppp->dev->stats.rx_length_errors;
-			kfree_skb(skb);
-			ppp_receive_error(ppp);
-		}
-	}
+	while ((skb = ppp_mp_reconstruct(ppp)))
+		ppp_receive_nonmp_frame(ppp, skb);
 
 	return;
 
@@ -1983,12 +1903,12 @@ ppp_mp_insert(struct ppp *ppp, struct sk_buff *skb)
 {
 	struct sk_buff *p;
 	struct sk_buff_head *list = &ppp->mrq;
-	u32 seq = PPP_MP_CB(skb)->sequence;
+	u32 seq = skb->sequence;
 
 	/* N.B. we don't need to lock the list lock because we have the
 	   ppp unit receive-side lock. */
 	skb_queue_walk(list, p) {
-		if (seq_before(seq, PPP_MP_CB(p)->sequence))
+		if (seq_before(seq, p->sequence))
 			break;
 	}
 	__skb_queue_before(list, p, skb);
@@ -2006,7 +1926,7 @@ ppp_mp_reconstruct(struct ppp *ppp)
 	u32 seq = ppp->nextseq;
 	u32 minseq = ppp->minseq;
 	struct sk_buff_head *list = &ppp->mrq;
-	struct sk_buff *p, *tmp;
+	struct sk_buff *p, *next;
 	struct sk_buff *head, *tail;
 	struct sk_buff *skb = NULL;
 	int lost = 0, len = 0;
@@ -2015,27 +1935,26 @@ ppp_mp_reconstruct(struct ppp *ppp)
 		return NULL;
 	head = list->next;
 	tail = NULL;
-	skb_queue_walk_safe(list, p, tmp) {
-	again:
-		if (seq_before(PPP_MP_CB(p)->sequence, seq)) {
+	for (p = head; p != (struct sk_buff *) list; p = next) {
+		next = p->next;
+		if (seq_before(p->sequence, seq)) {
 			/* this can't happen, anyway ignore the skb */
-			netdev_err(ppp->dev, "ppp_mp_reconstruct bad "
-				   "seq %u < %u\n",
-				   PPP_MP_CB(p)->sequence, seq);
-			__skb_unlink(p, list);
-			kfree_skb(p);
+			printk(KERN_ERR "ppp_mp_reconstruct bad seq %u < %u\n",
+			       p->sequence, seq);
+			head = next;
 			continue;
 		}
-		if (PPP_MP_CB(p)->sequence != seq) {
+		if (p->sequence != seq) {
 			/* Fragment `seq' is missing.  If it is after
 			   minseq, it might arrive later, so stop here. */
 			if (seq_after(seq, minseq))
 				break;
 			/* Fragment `seq' is lost, keep going. */
 			lost = 1;
-			seq = seq_before(minseq, PPP_MP_CB(p)->sequence)?
-				minseq + 1: PPP_MP_CB(p)->sequence;
-			goto again;
+			seq = seq_before(minseq, p->sequence)?
+				minseq + 1: p->sequence;
+			next = p;
+			continue;
 		}
 
 		/*
@@ -2047,7 +1966,7 @@ ppp_mp_reconstruct(struct ppp *ppp)
 		 */
 
 		/* B bit set indicates this fragment starts a packet */
-		if (PPP_MP_CB(p)->BEbits & B) {
+		if (p->BEbits & B) {
 			head = p;
 			lost = 0;
 			len = 0;
@@ -2056,13 +1975,20 @@ ppp_mp_reconstruct(struct ppp *ppp)
 		len += p->len;
 
 		/* Got a complete packet yet? */
-		if (lost == 0 && (PPP_MP_CB(p)->BEbits & E) &&
-		    (PPP_MP_CB(head)->BEbits & B)) {
+		if (lost == 0 && (p->BEbits & E) && (head->BEbits & B)) {
 			if (len > ppp->mrru + 2) {
 				++ppp->dev->stats.rx_length_errors;
-				netdev_printk(KERN_DEBUG, ppp->dev,
-					      "PPP: reconstructed packet"
-					      " is too long (%d)\n", len);
+				printk(KERN_DEBUG "PPP: reconstructed packet"
+				       " is too long (%d)\n", len);
+			} else if (p == head) {
+				/* fragment is complete packet - reuse skb */
+				tail = p;
+				skb = skb_get(p);
+				break;
+			} else if ((skb = dev_alloc_skb(len)) == NULL) {
+				++ppp->dev->stats.rx_missed_errors;
+				printk(KERN_DEBUG "PPP: no memory for "
+				       "reconstructed packet");
 			} else {
 				tail = p;
 				break;
@@ -2075,17 +2001,9 @@ ppp_mp_reconstruct(struct ppp *ppp)
 		 * and we haven't found a complete valid packet yet,
 		 * we can discard up to and including this fragment.
 		 */
-		if (PPP_MP_CB(p)->BEbits & E) {
-			struct sk_buff *tmp2;
+		if (p->BEbits & E)
+			head = next;
 
-			skb_queue_reverse_walk_from_safe(list, p, tmp2) {
-				__skb_unlink(p, list);
-				kfree_skb(p);
-			}
-			head = skb_peek(list);
-			if (!head)
-				break;
-		}
 		++seq;
 	}
 
@@ -2093,39 +2011,27 @@ ppp_mp_reconstruct(struct ppp *ppp)
 	if (tail != NULL) {
 		/* If we have discarded any fragments,
 		   signal a receive error. */
-		if (PPP_MP_CB(head)->sequence != ppp->nextseq) {
+		if (head->sequence != ppp->nextseq) {
 			if (ppp->debug & 1)
-				netdev_printk(KERN_DEBUG, ppp->dev,
-					      "  missed pkts %u..%u\n",
-					      ppp->nextseq,
-					      PPP_MP_CB(head)->sequence-1);
+				printk(KERN_DEBUG "  missed pkts %u..%u\n",
+				       ppp->nextseq, head->sequence-1);
 			++ppp->dev->stats.rx_dropped;
 			ppp_receive_error(ppp);
 		}
 
-		skb = head;
-		if (head != tail) {
-			struct sk_buff **fragpp = &skb_shinfo(skb)->frag_list;
-			p = skb_queue_next(list, head);
-			__skb_unlink(skb, list);
-			skb_queue_walk_from_safe(list, p, tmp) {
-				__skb_unlink(p, list);
-				*fragpp = p;
-				p->next = NULL;
-				fragpp = &p->next;
+		if (head != tail)
+			/* copy to a single skb */
+			for (p = head; p != tail->next; p = p->next)
+				skb_copy_bits(p, 0, skb_put(skb, p->len), p->len);
+		ppp->nextseq = tail->sequence + 1;
+		head = tail->next;
+	}
 
-				skb->len += p->len;
-				skb->data_len += p->len;
-				skb->truesize += p->len;
-
-				if (p == tail)
-					break;
-			}
-		} else {
-			__skb_unlink(skb, list);
-		}
-
-		ppp->nextseq = PPP_MP_CB(tail)->sequence + 1;
+	/* Discard all the skbuffs that we have copied the data out of
+	   or that we can't use. */
+	while ((p = list->next) != head) {
+		__skb_unlink(p, list);
+		kfree_skb(p);
 	}
 
 	return skb;
@@ -2136,27 +2042,19 @@ ppp_mp_reconstruct(struct ppp *ppp)
  * Channel interface.
  */
 
-/* Create a new, unattached ppp channel. */
-int ppp_register_channel(struct ppp_channel *chan)
-{
-	return ppp_register_net_channel(current->nsproxy->net_ns, chan);
-}
-
-/* Create a new, unattached ppp channel for specified net. */
-int ppp_register_net_channel(struct net *net, struct ppp_channel *chan)
+/*
+ * Create a new, unattached ppp channel.
+ */
+int
+ppp_register_channel(struct ppp_channel *chan)
 {
 	struct channel *pch;
-	struct ppp_net *pn;
 
 	pch = kzalloc(sizeof(struct channel), GFP_KERNEL);
 	if (!pch)
 		return -ENOMEM;
-
-	pn = ppp_pernet(net);
-
 	pch->ppp = NULL;
 	pch->chan = chan;
-	pch->chan_net = net;
 	chan->ppp = pch;
 	init_ppp_file(&pch->file, CHANNEL);
 	pch->file.hdrlen = chan->hdrlen;
@@ -2166,13 +2064,11 @@ int ppp_register_net_channel(struct net *net, struct ppp_channel *chan)
 	init_rwsem(&pch->chan_sem);
 	spin_lock_init(&pch->downl);
 	rwlock_init(&pch->upl);
-
-	spin_lock_bh(&pn->all_channels_lock);
-	pch->file.index = ++pn->last_channel_index;
-	list_add(&pch->list, &pn->new_channels);
+	spin_lock_bh(&all_channels_lock);
+	pch->file.index = ++last_channel_index;
+	list_add(&pch->list, &new_channels);
 	atomic_inc(&channel_count);
-	spin_unlock_bh(&pn->all_channels_lock);
-
+	spin_unlock_bh(&all_channels_lock);
 	return 0;
 }
 
@@ -2206,24 +2102,6 @@ int ppp_unit_number(struct ppp_channel *chan)
 }
 
 /*
- * Return the PPP device interface name of a channel.
- */
-char *ppp_dev_name(struct ppp_channel *chan)
-{
-	struct channel *pch = chan->ppp;
-	char *name = NULL;
-
-	if (pch) {
-		read_lock_bh(&pch->upl);
-		if (pch->ppp && pch->ppp->dev)
-			name = pch->ppp->dev->name;
-		read_unlock_bh(&pch->upl);
-	}
-	return name;
-}
-
-
-/*
  * Disconnect a channel from the generic layer.
  * This must be called in process context.
  */
@@ -2231,11 +2109,9 @@ void
 ppp_unregister_channel(struct ppp_channel *chan)
 {
 	struct channel *pch = chan->ppp;
-	struct ppp_net *pn;
 
 	if (!pch)
 		return;		/* should never happen */
-
 	chan->ppp = NULL;
 
 	/*
@@ -2248,12 +2124,9 @@ ppp_unregister_channel(struct ppp_channel *chan)
 	spin_unlock_bh(&pch->downl);
 	up_write(&pch->chan_sem);
 	ppp_disconnect_channel(pch);
-
-	pn = ppp_pernet(pch->chan_net);
-	spin_lock_bh(&pn->all_channels_lock);
+	spin_lock_bh(&all_channels_lock);
 	list_del(&pch->list);
-	spin_unlock_bh(&pn->all_channels_lock);
-
+	spin_unlock_bh(&all_channels_lock);
 	pch->file.dead = 1;
 	wake_up_interruptible(&pch->file.rwait);
 	if (atomic_dec_and_test(&pch->file.refcnt))
@@ -2289,13 +2162,13 @@ ppp_set_compress(struct ppp *ppp, unsigned long arg)
 	unsigned char ccp_option[CCP_MAX_OPTION_LENGTH];
 
 	err = -EFAULT;
-	if (copy_from_user(&data, (void __user *) arg, sizeof(data)) ||
-	    (data.length <= CCP_MAX_OPTION_LENGTH &&
-	     copy_from_user(ccp_option, (void __user *) data.ptr, data.length)))
+	if (copy_from_user(&data, (void __user *) arg, sizeof(data))
+	    || (data.length <= CCP_MAX_OPTION_LENGTH
+		&& copy_from_user(ccp_option, (void __user *) data.ptr, data.length)))
 		goto out;
 	err = -EINVAL;
-	if (data.length > CCP_MAX_OPTION_LENGTH ||
-	    ccp_option[1] < 2 || ccp_option[1] > data.length)
+	if (data.length > CCP_MAX_OPTION_LENGTH
+	    || ccp_option[1] < 2 || ccp_option[1] > data.length)
 		goto out;
 
 	cp = try_then_request_module(
@@ -2578,31 +2451,20 @@ ppp_get_stats(struct ppp *ppp, struct ppp_stats *st)
  * unit == -1 means allocate a new number.
  */
 static struct ppp *
-ppp_create_interface(struct net *net, int unit, int *retp)
+ppp_create_interface(int unit, int *retp)
 {
 	struct ppp *ppp;
-	struct ppp_net *pn;
 	struct net_device *dev = NULL;
 	int ret = -ENOMEM;
 	int i;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    int ti_pp_save_dev_padded = 0;
-#endif    
 
-	dev = alloc_netdev(sizeof(struct ppp), "", ppp_setup);
+	ppp = kzalloc(sizeof(struct ppp), GFP_KERNEL);
+	if (!ppp)
+		goto out;
+	dev = alloc_netdev(0, "", ppp_setup);
 	if (!dev)
 		goto out1;
 
-	pn = ppp_pernet(net);
-
-	ppp = netdev_priv(dev);
-	ppp->dev = dev;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Inheritance at work here. We copy the VPID Information block from the parent device
-     * to the new PPP Device. */
-	memcpy((void *)&dev->vpid_block, (void *)ti_pp_ppp_vpid_info,sizeof(TI_PP_VPID));
-	ti_pp_ppp_vpid_info = 0;
-#endif //CONFIG_TI_PACKET_PROCESSOR
 	ppp->mru = PPP_MRU;
 	init_ppp_file(&ppp->file, INTERFACE);
 	ppp->file.hdrlen = PPP_HDRLEN - 2;	/* don't count proto bytes */
@@ -2615,80 +2477,48 @@ ppp_create_interface(struct net *net, int unit, int *retp)
 	ppp->minseq = -1;
 	skb_queue_head_init(&ppp->mrq);
 #endif /* CONFIG_PPP_MULTILINK */
+	ppp->dev = dev;
+	dev->priv = ppp;
 
-	/*
-	 * drum roll: don't forget to set
-	 * the net device is belong to
-	 */
-	dev_net_set(dev, net);
+	dev->hard_start_xmit = ppp_start_xmit;
+	dev->do_ioctl = ppp_net_ioctl;
 
-	mutex_lock(&pn->all_ppp_mutex);
-
-	if (unit < 0) {
-		unit = unit_get(&pn->units_idr, ppp);
-		if (unit < 0) {
-			ret = unit;
-			goto out2;
-		}
-	} else {
-		ret = -EEXIST;
-		if (unit_find(&pn->units_idr, unit))
-			goto out2; /* unit already exists */
-		/*
-		 * if caller need a specified unit number
-		 * lets try to satisfy him, otherwise --
-		 * he should better ask us for new unit number
-		 *
-		 * NOTE: yes I know that returning EEXIST it's not
-		 * fair but at least pppd will ask us to allocate
-		 * new unit in this case so user is happy :)
-		 */
-		unit = unit_set(&pn->units_idr, ppp, unit);
-		if (unit < 0)
-			goto out2;
-	}
+	ret = -EEXIST;
+	mutex_lock(&all_ppp_mutex);
+	if (unit < 0)
+		unit = cardmap_find_first_free(all_ppp_units);
+	else if (cardmap_get(all_ppp_units, unit) != NULL)
+		goto out2;	/* unit already exists */
 
 	/* Initialize the new ppp unit */
 	ppp->file.index = unit;
 	sprintf(dev->name, "ppp%d", unit);
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Save the dev->padded temporarily while we overwrite with PPP Session 
-     * ID and send to HIL PP. */
-    ti_pp_save_dev_padded = dev->padded;
-
-    /* Send an event to HIL PP indicating that a new PPP interface is 
-     * being created. The HIL PP could use this info to create a VPID 
-     * and maintain an association between the PP session and VPID data 
-     * structures and the PPP interface */
-    dev->padded = ti_pp_ppp_sid;
-    ti_hil_pp_event(TI_PPP_INTERFACE_CREATED, (void *)dev);
-    ti_pp_ppp_sid = 0;
-
-    /* Restore the dev->padded to what we had saved. */
-    dev->padded = ti_pp_save_dev_padded;
-#endif //CONFIG_TI_PACKET_PROCESSOR
-
 	ret = register_netdev(dev);
 	if (ret != 0) {
-		unit_put(&pn->units_idr, unit);
-		netdev_err(ppp->dev, "PPP: couldn't register device %s (%d)\n",
-			   dev->name, ret);
+		printk(KERN_ERR "PPP: couldn't register device %s (%d)\n",
+		       dev->name, ret);
 		goto out2;
 	}
 
-	ppp->ppp_net = net;
-
 	atomic_inc(&ppp_unit_count);
-	mutex_unlock(&pn->all_ppp_mutex);
+	ret = cardmap_set(&all_ppp_units, unit, ppp);
+	if (ret != 0)
+		goto out3;
 
+	mutex_unlock(&all_ppp_mutex);
 	*retp = 0;
 	return ppp;
 
+out3:
+	atomic_dec(&ppp_unit_count);
+	unregister_netdev(dev);
 out2:
-	mutex_unlock(&pn->all_ppp_mutex);
+	mutex_unlock(&all_ppp_mutex);
 	free_netdev(dev);
 out1:
+	kfree(ppp);
+out:
 	*retp = ret;
 	return NULL;
 }
@@ -2712,26 +2542,21 @@ init_ppp_file(struct ppp_file *pf, int kind)
  */
 static void ppp_shutdown_interface(struct ppp *ppp)
 {
-	struct ppp_net *pn;
-
-	pn = ppp_pernet(ppp->ppp_net);
-	mutex_lock(&pn->all_ppp_mutex);
-
+	mutex_lock(&all_ppp_mutex);
 	/* This will call dev_close() for us. */
 	ppp_lock(ppp);
 	if (!ppp->closing) {
 		ppp->closing = 1;
 		ppp_unlock(ppp);
 		unregister_netdev(ppp->dev);
-		unit_put(&pn->units_idr, ppp->file.index);
 	} else
 		ppp_unlock(ppp);
 
+	cardmap_set(&all_ppp_units, ppp->file.index, NULL);
 	ppp->file.dead = 1;
 	ppp->owner = NULL;
 	wake_up_interruptible(&ppp->file.rwait);
-
-	mutex_unlock(&pn->all_ppp_mutex);
+	mutex_unlock(&all_ppp_mutex);
 }
 
 /*
@@ -2745,9 +2570,9 @@ static void ppp_destroy_interface(struct ppp *ppp)
 
 	if (!ppp->file.dead || ppp->n_channels) {
 		/* "can't happen" */
-		netdev_err(ppp->dev, "ppp: destroying ppp struct %p "
-			   "but dead=%d n_channels=%d !\n",
-			   ppp, ppp->file.dead, ppp->n_channels);
+		printk(KERN_ERR "ppp: destroying ppp struct %p but dead=%d "
+		       "n_channels=%d !\n", ppp, ppp->file.dead,
+		       ppp->n_channels);
 		return;
 	}
 
@@ -2768,7 +2593,8 @@ static void ppp_destroy_interface(struct ppp *ppp)
 	ppp->active_filter = NULL;
 #endif /* CONFIG_PPP_FILTER */
 
-	kfree_skb(ppp->xmit_pending);
+	if (ppp->xmit_pending)
+		kfree_skb(ppp->xmit_pending);
 
 	free_netdev(ppp->dev);
 }
@@ -2778,9 +2604,9 @@ static void ppp_destroy_interface(struct ppp *ppp)
  * The caller should have locked the all_ppp_mutex.
  */
 static struct ppp *
-ppp_find_unit(struct ppp_net *pn, int unit)
+ppp_find_unit(int unit)
 {
-	return unit_find(&pn->units_idr, unit);
+	return cardmap_get(all_ppp_units, unit);
 }
 
 /*
@@ -2792,22 +2618,20 @@ ppp_find_unit(struct ppp_net *pn, int unit)
  * when we have a lot of channels in use.
  */
 static struct channel *
-ppp_find_channel(struct ppp_net *pn, int unit)
+ppp_find_channel(int unit)
 {
 	struct channel *pch;
 
-	list_for_each_entry(pch, &pn->new_channels, list) {
+	list_for_each_entry(pch, &new_channels, list) {
 		if (pch->file.index == unit) {
-			list_move(&pch->list, &pn->all_channels);
+			list_move(&pch->list, &all_channels);
 			return pch;
 		}
 	}
-
-	list_for_each_entry(pch, &pn->all_channels, list) {
+	list_for_each_entry(pch, &all_channels, list) {
 		if (pch->file.index == unit)
 			return pch;
 	}
-
 	return NULL;
 }
 
@@ -2818,14 +2642,11 @@ static int
 ppp_connect_channel(struct channel *pch, int unit)
 {
 	struct ppp *ppp;
-	struct ppp_net *pn;
 	int ret = -ENXIO;
 	int hdrlen;
 
-	pn = ppp_pernet(pch->chan_net);
-
-	mutex_lock(&pn->all_ppp_mutex);
-	ppp = ppp_find_unit(pn, unit);
+	mutex_lock(&all_ppp_mutex);
+	ppp = ppp_find_unit(unit);
 	if (!ppp)
 		goto out;
 	write_lock_bh(&pch->upl);
@@ -2849,7 +2670,7 @@ ppp_connect_channel(struct channel *pch, int unit)
  outl:
 	write_unlock_bh(&pch->upl);
  out:
-	mutex_unlock(&pn->all_ppp_mutex);
+	mutex_unlock(&all_ppp_mutex);
 	return ret;
 }
 
@@ -2889,7 +2710,8 @@ static void ppp_destroy_channel(struct channel *pch)
 
 	if (!pch->file.dead) {
 		/* "can't happen" */
-		pr_err("ppp: destroying undead channel %p !\n", pch);
+		printk(KERN_ERR "ppp: destroying undead channel %p !\n",
+		       pch);
 		return;
 	}
 	skb_queue_purge(&pch->file.xq);
@@ -2901,88 +2723,309 @@ static void __exit ppp_cleanup(void)
 {
 	/* should never happen */
 	if (atomic_read(&ppp_unit_count) || atomic_read(&channel_count))
-		pr_err("PPP: removing module but units remain!\n");
+		printk(KERN_ERR "PPP: removing module but units remain!\n");
+	cardmap_destroy(&all_ppp_units);
 	unregister_chrdev(PPP_MAJOR, "ppp");
 	device_destroy(ppp_class, MKDEV(PPP_MAJOR, 0));
 	class_destroy(ppp_class);
-	unregister_pernet_device(&ppp_net_ops);
 }
 
 /*
- * Units handling. Caller must protect concurrent access
- * by holding all_ppp_mutex
+ * Cardmap implementation.
  */
-
-static int __unit_alloc(struct idr *p, void *ptr, int n)
+static void *cardmap_get(struct cardmap *map, unsigned int nr)
 {
-	int unit, err;
+	struct cardmap *p;
+	int i;
 
-again:
-	if (!idr_pre_get(p, GFP_KERNEL)) {
-		pr_err("PPP: No free memory for idr\n");
-		return -ENOMEM;
+	for (p = map; p != NULL; ) {
+		if ((i = nr >> p->shift) >= CARDMAP_WIDTH)
+			return NULL;
+		if (p->shift == 0)
+			return p->ptr[i];
+		nr &= ~(CARDMAP_MASK << p->shift);
+		p = p->ptr[i];
 	}
+	return NULL;
+}
 
-	err = idr_get_new_above(p, ptr, n, &unit);
-	if (err < 0) {
-		if (err == -EAGAIN)
-			goto again;
-		return err;
+static int cardmap_set(struct cardmap **pmap, unsigned int nr, void *ptr)
+{
+	struct cardmap *p;
+	int i;
+
+	p = *pmap;
+	if (p == NULL || (nr >> p->shift) >= CARDMAP_WIDTH) {
+		do {
+			/* need a new top level */
+			struct cardmap *np = kzalloc(sizeof(*np), GFP_KERNEL);
+			if (!np)
+				goto enomem;
+			np->ptr[0] = p;
+			if (p != NULL) {
+				np->shift = p->shift + CARDMAP_ORDER;
+				p->parent = np;
+			} else
+				np->shift = 0;
+			p = np;
+		} while ((nr >> p->shift) >= CARDMAP_WIDTH);
+		*pmap = p;
 	}
-
-	return unit;
-}
-
-/* associate pointer with specified number */
-static int unit_set(struct idr *p, void *ptr, int n)
-{
-	int unit;
-
-	unit = __unit_alloc(p, ptr, n);
-	if (unit < 0)
-		return unit;
-	else if (unit != n) {
-		idr_remove(p, unit);
-		return -EINVAL;
+	while (p->shift > 0) {
+		i = (nr >> p->shift) & CARDMAP_MASK;
+		if (p->ptr[i] == NULL) {
+			struct cardmap *np = kzalloc(sizeof(*np), GFP_KERNEL);
+			if (!np)
+				goto enomem;
+			np->shift = p->shift - CARDMAP_ORDER;
+			np->parent = p;
+			p->ptr[i] = np;
+		}
+		if (ptr == NULL)
+			clear_bit(i, &p->inuse);
+		p = p->ptr[i];
 	}
-
-	return unit;
+	i = nr & CARDMAP_MASK;
+	p->ptr[i] = ptr;
+	if (ptr != NULL)
+		set_bit(i, &p->inuse);
+	else
+		clear_bit(i, &p->inuse);
+	return 0;
+ enomem:
+	return -ENOMEM;
 }
 
-/* get new free unit number and associate pointer with it */
-static int unit_get(struct idr *p, void *ptr)
+static unsigned int cardmap_find_first_free(struct cardmap *map)
 {
-	return __unit_alloc(p, ptr, 0);
+	struct cardmap *p;
+	unsigned int nr = 0;
+	int i;
+
+	if ((p = map) == NULL)
+		return 0;
+	for (;;) {
+		i = find_first_zero_bit(&p->inuse, CARDMAP_WIDTH);
+		if (i >= CARDMAP_WIDTH) {
+			if (p->parent == NULL)
+				return CARDMAP_WIDTH << p->shift;
+			p = p->parent;
+			i = (nr >> p->shift) & CARDMAP_MASK;
+			set_bit(i, &p->inuse);
+			continue;
+		}
+		nr = (nr & (~CARDMAP_MASK << p->shift)) | (i << p->shift);
+		if (p->shift == 0 || p->ptr[i] == NULL)
+			return nr;
+		p = p->ptr[i];
+	}
 }
 
-/* put unit number back to a pool */
-static void unit_put(struct idr *p, int n)
+static void cardmap_destroy(struct cardmap **pmap)
 {
-	idr_remove(p, n);
+	struct cardmap *p, *np;
+	int i;
+
+	for (p = *pmap; p != NULL; p = np) {
+		if (p->shift != 0) {
+			for (i = 0; i < CARDMAP_WIDTH; ++i)
+				if (p->ptr[i] != NULL)
+					break;
+			if (i < CARDMAP_WIDTH) {
+				np = p->ptr[i];
+				p->ptr[i] = NULL;
+				continue;
+			}
+		}
+		np = p->parent;
+		kfree(p);
+	}
+	*pmap = NULL;
 }
 
-/* get pointer associated with the number */
-static void *unit_find(struct idr *p, int n)
+
+#if CONFIG_ATM
+#if defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE)
+extern int isPPPModTypePPPoA(struct ppp_channel *);
+#endif
+#endif
+
+#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
+extern int isPPPModTypePPPoE(struct ppp_channel *);
+extern char *getPPPoEIfName(struct ppp_channel *);
+extern int getPPPoESessIdAndAddr(struct ppp_channel *, unsigned char *);
+#endif
+
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
+struct ppp_channel *getPPPChannel(struct net_device *net_dev)
 {
-	return idr_find(p, n);
+    struct list_head  *list;
+    struct ppp        *ppp;
+    ppp = (struct ppp *) net_dev->priv;
+    list = &ppp->channels;
+
+    if (!list_empty(list))
+    {
+        struct ppp_channel *pppchan;
+        struct channel     *pch;
+
+        list = list->next;
+
+        pch = list_entry(list, struct channel, clist);
+
+        if (!pch)
+            return NULL;
+
+        pppchan = pch->chan;
+
+        if (!pppchan)
+            return NULL;
+
+        return pppchan;
+     }
+
+     return NULL;
 }
+#endif
+
+char *getPhysicalIfName(char *pIfName)
+{
+    struct net_device *pDev;
+    struct list_head  *list;
+    struct ppp        *ppp;
+
+    if (!pIfName)
+        return NULL;
+
+    pDev = dev_get_by_name(&init_net, pIfName);
+
+    if (!pDev)
+        return NULL;
+
+    ppp = (struct ppp *) pDev->priv;
+
+    dev_put(pDev);
+
+    if (!ppp)
+        return NULL;
+
+    list = &ppp->channels;
+
+    if (!list_empty(list))
+    {
+        struct ppp_channel *pppchan;
+        struct channel     *pch;
+
+        list = list->next;
+
+        pch = list_entry(list, struct channel, clist);
+
+        if (!pch)
+            return NULL;
+
+        pppchan = pch->chan;
+
+        if (!pppchan)
+            return NULL;
+
+        if ((pppchan->ops) && (pppchan->ops->start_xmit))
+        {
+#if CONFIG_ATM
+#if defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE)
+            if (isPPPModTypePPPoA(pppchan))
+                return "atm";
+#endif
+#endif
+
+#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
+            if (isPPPModTypePPPoE(pppchan))
+                return (getPPPoEIfName(pppchan));
+#endif
+        }
+    }
+
+    printk("getPhysicalIfName: FAILED..\r\n");
+
+    return NULL;
+}
+
+int getSessIdAndAddr(char *pIfName, unsigned char *addr)
+{
+    struct net_device *pDev;
+    struct list_head  *list;
+    struct ppp        *ppp;
+
+    if (!pIfName)
+        return 0;
+
+    pDev = dev_get_by_name(&init_net, pIfName);
+
+    if (!pDev)
+        return 0;
+
+    ppp = (struct ppp *) pDev->priv;
+
+    dev_put(pDev);
+
+    if (!ppp)
+        return 0;
+
+    list = &ppp->channels;
+
+    if (!list_empty(list))
+    {
+        struct ppp_channel *pppchan;
+        struct channel     *pch;
+
+        list = list->next;
+
+        pch = list_entry(list, struct channel, clist);
+
+        if (!pch)
+            return 0;
+
+        pppchan = pch->chan;
+
+        if (!pppchan)
+            return 0;
+
+        if ((pppchan->ops) && (pppchan->ops->start_xmit))
+        {
+#if defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE)
+            if (isPPPModTypePPPoE(pppchan))
+                return (getPPPoESessIdAndAddr(pppchan, addr));
+#endif
+        }
+    }
+
+    printk("getSessIdAndAddr: FAILED..\r\n");
+
+    return 0;
+}
+
+
+
 
 /* Module/initialization stuff */
 
 module_init(ppp_init);
 module_exit(ppp_cleanup);
 
-EXPORT_SYMBOL(ppp_register_net_channel);
+#if defined(CONFIG_MACH_FUSIV) && defined(CONFIG_ATM)
+EXPORT_SYMBOL(getPPPChannel);
+#endif
+
+EXPORT_SYMBOL(getPhysicalIfName);
+EXPORT_SYMBOL(getSessIdAndAddr);
 EXPORT_SYMBOL(ppp_register_channel);
 EXPORT_SYMBOL(ppp_unregister_channel);
 EXPORT_SYMBOL(ppp_channel_index);
 EXPORT_SYMBOL(ppp_unit_number);
-EXPORT_SYMBOL(ppp_dev_name);
 EXPORT_SYMBOL(ppp_input);
 EXPORT_SYMBOL(ppp_input_error);
 EXPORT_SYMBOL(ppp_output_wakeup);
 EXPORT_SYMBOL(ppp_register_compressor);
 EXPORT_SYMBOL(ppp_unregister_compressor);
 MODULE_LICENSE("GPL");
-MODULE_ALIAS_CHARDEV(PPP_MAJOR, 0);
-MODULE_ALIAS("devname:ppp");
+MODULE_ALIAS_CHARDEV_MAJOR(PPP_MAJOR);
+MODULE_ALIAS("/dev/ppp");

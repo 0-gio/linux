@@ -22,10 +22,13 @@
 #if defined(CONFIG_DEBUG_ICEDCC)
 		@@ debug using ARM EmbeddedICE DCC channel
 
-		.macro	addruart, rp, rv
-		.endm
+#if defined(CONFIG_ARM_PUMA5)
+#include <mach/debug-macro.S>
 
-#if defined(CONFIG_CPU_V6) || defined(CONFIG_CPU_V6K) || defined(CONFIG_CPU_V7)
+#elif defined(CONFIG_CPU_V6)
+
+		.macro	addruart, rx
+		.endm
 
 		.macro	senduart, rd, rx
 		mcr	p14, 0, \rd, c0, c5, 0
@@ -49,31 +52,11 @@
 1002:
 		.endm
 
-#elif defined(CONFIG_CPU_XSCALE)
-
-		.macro	senduart, rd, rx
-		mcr	p14, 0, \rd, c8, c0, 0
-		.endm
-
-		.macro	busyuart, rd, rx
-1001:
-		mrc	p14, 0, \rx, c14, c0, 0
-		tst	\rx, #0x10000000
-		beq	1001b
-		.endm
-
-		.macro	waituart, rd, rx
-		mov	\rd, #0x10000000
-1001:
-		subs	\rd, \rd, #1
-		bmi	1002f
-		mrc	p14, 0, \rx, c14, c0, 0
-		tst	\rx, #0x10000000
-		bne	1001b
-1002:
-		.endm
 
 #else
+
+		.macro	addruart, rx
+		.endm
 
 		.macro	senduart, rd, rx
 		mcr	p14, 0, \rd, c1, c0, 0
@@ -98,27 +81,13 @@
 1002:
 		.endm
 
-#endif	/* CONFIG_CPU_V6 */
 
+#endif	/* CONFIG_CPU_V6 */
 #else
 #include <mach/debug-macro.S>
 #endif	/* CONFIG_DEBUG_ICEDCC */
 
-#ifdef CONFIG_MMU
-		.macro	addruart_current, rx, tmp1, tmp2
-		addruart	\tmp1, \tmp2
-		mrc		p15, 0, \rx, c1, c0
-		tst		\rx, #1
-		moveq		\rx, \tmp1
-		movne		\rx, \tmp2
-		.endm
 
-#else /* !CONFIG_MMU */
-		.macro	addruart_current, rx, tmp1, tmp2
-		addruart	\rx, \tmp1
-		.endm
-
-#endif /* CONFIG_MMU */
 
 /*
  * Useful debugging routines
@@ -154,7 +123,7 @@ ENDPROC(printhex2)
 		.ltorg
 
 ENTRY(printascii)
-		addruart_current r3, r1, r2
+		addruart r3
 		b	2f
 1:		waituart r2, r3
 		senduart r1, r3
@@ -170,7 +139,7 @@ ENTRY(printascii)
 ENDPROC(printascii)
 
 ENTRY(printch)
-		addruart_current r3, r1, r2
+		addruart r3
 		mov	r1, r0
 		mov	r0, #0
 		b	1b

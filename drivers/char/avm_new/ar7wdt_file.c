@@ -40,7 +40,11 @@ typedef unsigned int UINT32;
 typedef int INT32;
 #include <asm/mach_avm.h>
 #if defined(CONFIG_MIPS)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
+#include <asm/mips-boards/prom.h>
+#else
 #include <asm/prom.h>
+#endif
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
 #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 #include <asm/mach-ohio/wdtimer.h>
@@ -50,21 +54,23 @@ typedef int INT32;
 #include <linux/kdev_t.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>
-#if defined (CONFIG_X86_PUMA7)
-#define DEVICE_NAME "avm_watchdog" //use iTCO_wdt as local hw watchdog
-#else
-#define DEVICE_NAME "watchdog"
-#endif
+
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-/*--- #define AVM_WATCHDOG_DEBUG ---*/
+/*--- #define AR7WDT_DEBUG ---*/
 
 #if defined(AVM_WATCHDOG_DEBUG)
-#define DBG(...)  printk(__VA_ARGS__)
+#define DBG(...)  printk(KERN_INFO __VA_ARGS__)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 #define DBG(...)  
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
+#define AVM_WDT_UDEV
+#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 
 extern int ar7wdt_no_reboot;
 
@@ -114,11 +120,12 @@ static struct _avm_wdt {
 	struct char_device_struct *device_region;
     dev_t                      device;
     struct cdev               *cdev;
+#if defined(AVM_WDT_UDEV)
     struct class              *osclass;
+#endif
 } avmwdt;
 
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,28)
 int ar7wdt_disable_watchdog(char *str) {
     switch(*str) {
         case '0': ar7wdt_no_reboot = 0; return 0;
@@ -129,52 +136,85 @@ int ar7wdt_disable_watchdog(char *str) {
 }
 
 __setup("ar7wdt_no_reboot=", ar7wdt_disable_watchdog);
+#endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28) ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init ar7wdt_init(void) {
     int reason;
 
-    printk(KERN_INFO"AVM_WATCHDOG: Watchdog Driver for AR7 Hardware (Version %s)\n", "1.0");
-    if(ar7wdt_no_reboot) {
-        ar7wdt_hw_secure_wdt_disable();
-        if(ar7wdt_no_reboot == 2) {
-            printk(KERN_ERR"hw+sw watchdog disabled\n");
-			return 0;
-        } else {
-            printk(KERN_ERR"hw watchdog disabled\n");
+    printk("AVM_WATCHDOG: Watchdog Driver for AR7 Hardware (Version %s, build: %s %s)\n", "1.0", __DATE__, __TIME__);
+
+#if defined(CONFIG_AVM_SAMMEL) && defined(CONFIG_MIPS) && LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
+    if(ar7wdt_no_reboot == 0) {
+        char *argptr;
+        argptr = prom_getcmdline();
+        /*--- printk_linux("kernel cmdline = %s\n", argptr); ---*/
+        if(argptr) {
+            argptr = strstr(argptr, "ar7wdt_no_reboot=");
+            /*--- printk_linux("kernel: \"%s\"\n", argptr); ---*/
         }
+        if(argptr) {
+            /*--- printk_linux("kernel: switch: \"%c\"\n", argptr[sizeof("ar7wdt_no_reboot=") - 1]); ---*/
+            switch(argptr[sizeof("ar7wdt_no_reboot=") - 1]) {
+                default:
+                case '0': break;
+                case '1': ar7wdt_no_reboot = 1;
+                          break;
+                case '2': ar7wdt_no_reboot = 2;
+                          break;
+            }
+        }
+        /*--- printk_linux("kernel: ar7wdt_no_reboot = %u\n", ar7wdt_no_reboot ); ---*/
     }
+#endif /*--- #if defined(CONFIG_AVM_SAMMEL) ---*/
+	AVM_WATCHDOG_OOM_init();
+
+    if(ar7wdt_no_reboot == 2) {
+        printk("watchdog disabled\n");
+        return 0;
+    }
+    if(ar7wdt_no_reboot) {
+        printk("panic reboot disabled\n");
+    }
+
     DBG(KERN_INFO "[avmwdt] register_chrdev_region()\n");
-    reason = alloc_chrdev_region(&avmwdt.device, 0, 1, DEVICE_NAME);
+#if defined(AVM_WDT_UDEV)
+    reason = alloc_chrdev_region(&avmwdt.device, 0, 1, "watchdog");
+#else /*--- #if defined(AVM_WDT_UDEV) ---*/
+    avmwdt.device = MKDEV(WATCHDOG_MAJOR,0);
+    reason = register_chrdev_region(avmwdt.device, 1, "watchdog");
+#endif
     if(reason) {
         DBG(KERN_ERR "[avmwdt] register_chrdev_region()\n");
-        printk(KERN_ERR"[avmwdt] register_chrdev_region failed: reason %d!\n", reason);
+        printk("[avmwdt] register_chrdev_region failed: reason %d!\n", reason);
         return -ERESTARTSYS;
     }
 
     avmwdt.cdev = cdev_alloc();
     if (!avmwdt.cdev) {
         unregister_chrdev_region(avmwdt.device, 1);
-        printk(KERN_ERR"[avmwdt] cdev_alloc failed!\n");
+        printk("[avmwdt] cdev_alloc failed!\n");
         return -ERESTARTSYS;
     }
 
     avmwdt.cdev->owner = ar7wdt_fops.owner;
     avmwdt.cdev->ops = &ar7wdt_fops;
-    kobject_set_name(&(avmwdt.cdev->kobj), DEVICE_NAME);
+    kobject_set_name(&(avmwdt.cdev->kobj), "watchdog");
 
     if (cdev_add(avmwdt.cdev, avmwdt.device, 1)) { 
         kobject_put(&avmwdt.cdev->kobj);
         unregister_chrdev_region(avmwdt.device, 1);
-        printk(KERN_ERR"[avmwdt] cdev_add failed!\n");
+        printk("[avmwdt] cdev_add failed!\n");
         return -ERESTARTSYS;
     }
+#if defined(AVM_WDT_UDEV)
     /*--- Geraetedatei anlegen: ---*/
-    avmwdt.osclass = class_create(THIS_MODULE, DEVICE_NAME);
-    device_create(avmwdt.osclass, NULL, 1, NULL, "%s%d", DEVICE_NAME, 0);
+    avmwdt.osclass = class_create(THIS_MODULE, "watchdog");
+    device_create(avmwdt.osclass, NULL, 1, NULL, "%s%d", "watchdog", 0);
+#endif/*--- #if defined(AVM_WDT_UDEV) ---*/
 
-	AVM_WATCHDOG_init();
+    AVM_WATCHDOG_init();
     return 0;
 }
 
@@ -183,13 +223,15 @@ int __init ar7wdt_init(void) {
 #if defined(CONFIG_AVM_WATCHDOG_MODULE)
 void ar7wdt_cleanup(void) {
     if(ar7wdt_no_reboot == 2) {
-        printk(KERN_ERR"watchdog was disabled\n");
+        printk("watchdog was disabled\n");
         return;
     }
     AVM_WATCHDOG_deinit();
     if(avmwdt.cdev) {
+#if defined(AVM_WDT_UDEV)
         device_destroy(avmwdt.osclass, 1);
         class_destroy(avmwdt.osclass);
+#endif/*--- #if defined(AVM_WDT_UDEV) ---*/
         cdev_del(avmwdt.cdev); /* Delete char device */
         unregister_chrdev_region(avmwdt.device, 1);
     }
@@ -256,34 +298,36 @@ static int ar7wdt_release(struct inode *inode __attribute__((unused)), struct fi
 \*-----------------------------------------------------------------------------------------------*/
 static ssize_t ar7wdt_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp) {
     char Buffer[64];
-    int ret, len = 0;
+    int len;
 
     if ((int)filp->private_data == 0) return -EINVAL;
 
     /*-------------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------------*/
-    for(;;) {
-        DBG(KERN_INFO "%s:\n", __func__);
+ar7wdt_read_again:
+    DBG(KERN_INFO "ar7wdt_read:\n");
 
-        ret = AVM_WATCHDOG_read((int)filp->private_data, Buffer, sizeof(Buffer));
-        if(ret < 0) {
-            break;
-        }
-        len = strlen(Buffer);
-        if(len) {
-            break;
-        }
+    (void)AVM_WATCHDOG_read((int)filp->private_data, Buffer, sizeof(Buffer));
+    len = strlen(Buffer);
+    if(len == 0) {
+	    wait_queue_head_t *wait_queue;
         if(filp->f_flags & O_NONBLOCK) {
-            DBG(KERN_INFO "%s empty\n", __func__);
+            DBG(" empty\n");
             return -EAGAIN;
         }
-        if(AVM_WATCHDOG_wait_event_interruptible((int)filp->private_data) < 0) {
-            DBG(KERN_INFO "%s inval wait or got signal\n", __func__);
-            break;
+
+        DBG(" sleep on 'wait_queue'\n");
+	    wait_queue = AVM_WATCHDOG_get_wait_queue((int)filp->private_data);
+        if(wait_queue) {
+            interruptible_sleep_on(wait_queue);
         }
+
+        DBG(" wake up from 'wait_queue'\n");
+        goto ar7wdt_read_again;
     }
     /*-------------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------------*/
+
     len = min((int)max_read_length, len);
 
     if(len) {
@@ -310,7 +354,7 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer, size_t 
     }
     Buffer[copy_count] = '\0';
 
-    DBG(KERN_INFO "ar7wdt_write: hdl=%d '%s'\n", (int)filp->private_data, Buffer);
+    DBG(KERN_INFO "ar7wdt_write: '%s'\n", Buffer);
     while(C->cmd) {
         if(write_length >= (size_t)C->cmd_len && !strncmp(C->cmd, Buffer, C->cmd_len) && C->funktion) {
             DBG(KERN_INFO "ar7wdt_write: call funktion for '%s'\n", C->cmd);

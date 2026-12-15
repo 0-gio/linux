@@ -59,7 +59,9 @@ struct stliport {
 	unsigned int		devnr;
 	int			baud_base;
 	int			custom_divisor;
+	int			close_delay;
 	int			closing_wait;
+	int			openwaitcnt;
 	int			rc;
 	int			argsize;
 	void			*argp;
@@ -86,7 +88,7 @@ struct stlibrd {
 	unsigned long	magic;
 	unsigned int	brdnr;
 	unsigned int	brdtype;
-	unsigned long	state;
+	unsigned int	state;
 	unsigned int	nrpanels;
 	unsigned int	nrports;
 	unsigned int	nrdevs;

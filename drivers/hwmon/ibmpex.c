@@ -25,7 +25,6 @@
 #include <linux/hwmon-sysfs.h>
 #include <linux/jiffies.h>
 #include <linux/mutex.h>
-#include <linux/slab.h>
 
 #define REFRESH_INTERVAL	(2 * HZ)
 #define DRVNAME			"ibmpex"
@@ -41,7 +40,7 @@
 
 static inline u16 extract_value(const char *data, int offset)
 {
-	return be16_to_cpup((__be16 *)&data[offset]);
+	return be16_to_cpup((u16 *)&data[offset]);
 }
 
 #define TEMP_SENSOR		1

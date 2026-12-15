@@ -37,9 +37,6 @@
 
 #define AVALANCHE_SFI_MODE			0x01 
 #define AVALANCHE_CORE_SPI_MODE		0x00	
-
-#define  AVALANCHE_SPI_4_BYTE_ADDR_MODE 4
-#define  AVALANCHE_SPI_3_BYTE_ADDR_MODE 3
 /* Interrupt not used in MMSPI mode i,e each word transfer generates interrupt
  *  and it will degrade the performance 
  */
@@ -60,8 +57,6 @@ struct avalanche_spi_platform_data {
 	int		(*deactivate_cs)( u8 cs, u8 polarity,
                               struct ctlr_cs_sel_t *ctlr_cs_sel);
 	u32		sysclk;
-
-    u16     addr_mode;
 };
 
 /* This structure captures the data required for SFI mode of operation,

@@ -8,7 +8,6 @@
 #include <linux/blkdev.h>
 #include <linux/netdevice.h>
 #include <linux/delay.h>
-#include <linux/slab.h>
 #include "aoe.h"
 
 static void dummy_timer(ulong);
@@ -102,7 +101,6 @@ aoedev_freedev(struct aoedev *d)
 {
 	struct aoetgt **t, **e;
 
-	cancel_work_sync(&d->work);
 	if (d->gd) {
 		aoedisk_rm_sysfs(d);
 		del_gendisk(d->gd);
@@ -115,7 +113,6 @@ aoedev_freedev(struct aoedev *d)
 	if (d->bufpool)
 		mempool_destroy(d->bufpool);
 	skbpoolfree(d);
-	blk_cleanup_queue(d->blkq);
 	kfree(d);
 }
 
@@ -136,6 +133,7 @@ aoedev_flush(const char __user *str, size_t cnt)
 		all = !strncmp(buf, "all", 3);
 	}
 
+	flush_scheduled_work();
 	spin_lock_irqsave(&devlist_lock, flags);
 	dd = &devlist;
 	while ((d = *dd)) {
@@ -175,7 +173,7 @@ skbfree(struct sk_buff *skb)
 		return;
 	while (atomic_read(&skb_shinfo(skb)->dataref) != 1 && i-- > 0)
 		msleep(Sms);
-	if (i < 0) {
+	if (i <= 0) {
 		printk(KERN_ERR
 			"aoe: %s holds ref: %s\n",
 			skb->dev ? skb->dev->name : "netif",
@@ -256,6 +254,8 @@ aoedev_exit(void)
 {
 	struct aoedev *d;
 	ulong flags;
+
+	flush_scheduled_work();
 
 	while ((d = devlist)) {
 		devlist = d->next;

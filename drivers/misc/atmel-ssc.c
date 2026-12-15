@@ -15,7 +15,6 @@
 #include <linux/io.h>
 #include <linux/spinlock.h>
 #include <linux/atmel-ssc.h>
-#include <linux/slab.h>
 
 /* Serialize access to ssc_list and user count */
 static DEFINE_SPINLOCK(user_lock);
@@ -36,7 +35,7 @@ struct ssc_device *ssc_request(unsigned int ssc_num)
 
 	if (!ssc_valid) {
 		spin_unlock(&user_lock);
-		pr_err("ssc: ssc%d platform device is missing\n", ssc_num);
+		dev_dbg(&ssc->pdev->dev, "could not find requested device\n");
 		return ERR_PTR(-ENODEV);
 	}
 

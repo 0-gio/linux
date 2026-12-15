@@ -33,7 +33,7 @@ typedef struct LIST_NODE
 
 /************************ EXTERN Functions *********************************/
 
-extern void listlib_add (LIST_NODE **ptr_list, LIST_NODE *ptr_node);
+extern void list_add (LIST_NODE **ptr_list, LIST_NODE *ptr_node);
 extern LIST_NODE* list_remove (LIST_NODE **ptr_list);
 extern LIST_NODE* list_get_head (LIST_NODE **ptr_list);
 extern LIST_NODE* list_get_next (LIST_NODE *ptr_list);

@@ -315,7 +315,7 @@ static int ti_hil_pp_handler(unsigned long event_id, void* ptr)
                     /*  Set the idle session timeout to 60 seconds */
                     ppd_session.session_timeout = 60;
 
-                    fdb->ti_pp_session_handle = ti_ppm_create_session (&ppd_session, 1, 0, 0, 0);
+                    fdb->ti_pp_session_handle = ti_ppm_create_session (&ppd_session, 1, 0);
                     if (fdb->ti_pp_session_handle < 0)
                     {
                         printk ("Error: Unable to create the session\n");
@@ -1375,7 +1375,7 @@ static int ti_hil_session_cmd_handler(int argc, char* argv[])
         if(ptr_session.num_egress > 0)
         {
             ptr_session.session_timeout = 0;
-            session_handle = ti_ppm_create_session (&ptr_session, 1, 0, 0, 0);
+            session_handle = ti_ppm_create_session (&ptr_session, 1, 0);
             if (session_handle < 0)
             {
                 printk ("Error: Unable to create the session %d\n", session_handle);
@@ -1480,6 +1480,17 @@ static int ti_hil_write_cmds (struct file *file, const char *buffer, unsigned lo
         /* Call the Show Command Handler. */
         if (ti_hil_show_cmd_handler (argc, argv) < 0)
             return count;
+    }
+
+    /* Deinitialize Command Handlers */
+    if (strncmp(argv[0], "deinit", strlen("deinit")) == 0)
+    {
+        /* Deinitialize all the packet processor components. */
+        if (ti_ppm_deinitialize() < 0)
+        {
+            printk ("Error: Packet Processor Deinitialization Failed\n");
+            return count;
+        }
     }
 
     /* Sessions to be flushed? */

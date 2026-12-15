@@ -28,8 +28,9 @@
 #include <linux/linkage.h>
 #include <asm/assembler.h>
 #include <mach/io.h>
+#include <mach/pm.h>
 
-#include <plat/omap24xx.h>
+#include <mach/omap24xx.h>
 
 #include "sdrc.h"
 
@@ -47,7 +48,6 @@
  * Note: This code get's copied to internal SRAM at boot. When the OMAP
  *	 wakes up it continues execution at the point it went to sleep.
  */
-	.align	3
 ENTRY(omap24xx_idle_loop_suspend)
 	stmfd	sp!, {r0, lr}		@ save registers on stack
 	mov	r0, #0			@ clear for mcr setup
@@ -83,7 +83,6 @@ ENTRY(omap24xx_idle_loop_suspend_sz)
  * The DLL load value is not kept in RETENTION or OFF.	It needs to be restored
  * at wake
  */
-	.align	3
 ENTRY(omap24xx_cpu_suspend)
 	stmfd	sp!, {r0 - r12, lr}	@ save registers on stack
 	mov	r3, #0x0		@ clear for mcr call
@@ -94,8 +93,9 @@ ENTRY(omap24xx_cpu_suspend)
 	orr	r4, r4, #0x40		@ enable self refresh on idle req
 	mov	r5, #0x2000		@ set delay (DPLL relock + DLL relock)
 	str	r4, [r2]		@ make it so
+	mov	r2, #0
 	nop
-	mcr	p15, 0, r3, c7, c0, 4	@ wait for interrupt
+	mcr	p15, 0, r2, c7, c0, 4	@ wait for interrupt
 	nop
 loop:
 	subs	r5, r5, #0x1		@ awake, wait just a bit

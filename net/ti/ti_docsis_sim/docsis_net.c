@@ -69,17 +69,17 @@ int ti_docsis_netif_rx(struct sk_buff *skb)
     ptr_docsis_netdev->stats.rx_bytes += skb->len;
 
     /* Set the flag if the packet was meant for us; this is called from the DOCSIS
-     * Bridge and we know for sure that the skb->mac.raw points to the start of the
+     * Bridge and we know for sure that the skb->mac_header points to the start of the
      * Ethernet frame. So we check the Destination MAC address of the packet with
      * the MAC Address of the network device and set the flag. This is required else
      * the packet will be dropped in the IP stack. This is the same that is done in the
      * eth_type_trans code. The reason why I did not call the function again is because
      * I want to preserve the original "input_dev" and not have it overwritten. */
-    if (memcmp(ptr_docsis_netdev->ptr_device->dev_addr, skb->mac.raw, ETH_ALEN) == 0)
+    if (memcmp(ptr_docsis_netdev->ptr_device->dev_addr, skb->mac_header, ETH_ALEN) == 0)
 	    skb->pkt_type = PACKET_HOST;
 
     /* Initialize the protocol. */
-    ptr_ethhdr   = (struct ethhdr *)skb->mac.raw;
+    ptr_ethhdr   = (struct ethhdr *)skb->mac_header;
     skb->protocol = ptr_ethhdr->h_proto;
 
     /* Pull the Ethernet MAC Address before passing it to the stack. */
@@ -114,7 +114,7 @@ static int ti_docsis_netdev_xmit(struct sk_buff *skb, struct net_device *ptr_net
 
     /* Initialize the data pointers before passing the packet down to the
      * DOCSIS Bridge. */
-    skb->mac.raw = skb->data;
+    skb->mac_header = skb->data;
 
     /* Push the packet to the DOCSIS Bridge. */
     ti_docsis_receive (skb);

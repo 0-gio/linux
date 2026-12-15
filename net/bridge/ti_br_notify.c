@@ -1,10 +1,11 @@
 /*
+ *
  * ti_br_notify.c
  * Description:
  * TI unmanaged bridge implementation
  *
- *  Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/
- *
+ * Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/ 
+ * 
  *  This program is free software; you can distribute it and/or modify it
  *  under the terms of the GNU General Public License (Version 2) as
  *  published by the Free Software Foundation.
@@ -17,7 +18,8 @@
  *  You should have received a copy of the GNU General Public License along
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
- */
+ *
+*/
 
 #include <linux/bitops.h>
 #include <linux/cpu.h>
@@ -40,8 +42,8 @@
  *  Always return -1 i.e. never pass the packet up the stack
  ***************************************************************************/
 int ti_blackhole(struct sk_buff *skb)
-{       
-	kfree_skb(skb);
+{
+    kfree_skb(skb);
     return -1;
 }
 

@@ -297,8 +297,7 @@ static int run_complete_job(struct kcopyd_job *job)
 	dm_kcopyd_notify_fn fn = job->fn;
 	struct dm_kcopyd_client *kc = job->kc;
 
-	if (job->pages)
-		kcopyd_put_pages(kc, job->pages);
+	kcopyd_put_pages(kc, job->pages);
 	mempool_free(job, kc->job_pool);
 	fn(read_err, write_err, context);
 
@@ -345,7 +344,7 @@ static int run_io_job(struct kcopyd_job *job)
 {
 	int r;
 	struct dm_io_request io_req = {
-		.bi_rw = job->rw,
+		.bi_rw = job->rw | (1 << BIO_RW_SYNC),
 		.mem.type = DM_IO_PAGE_LIST,
 		.mem.ptr.pl = job->pages,
 		.mem.offset = job->offset,
@@ -428,7 +427,6 @@ static void do_work(struct work_struct *work)
 {
 	struct dm_kcopyd_client *kc = container_of(work,
 					struct dm_kcopyd_client, kcopyd_work);
-	struct blk_plug plug;
 
 	/*
 	 * The order that these are called is *very* important.
@@ -437,11 +435,9 @@ static void do_work(struct work_struct *work)
 	 * list.  io jobs call wake when they complete and it all
 	 * starts again.
 	 */
-	blk_start_plug(&plug);
 	process_jobs(&kc->complete_jobs, kc, run_complete_job);
 	process_jobs(&kc->pages_jobs, kc, run_pages_job);
 	process_jobs(&kc->io_jobs, kc, run_io_job);
-	blk_finish_plug(&plug);
 }
 
 /*
@@ -453,10 +449,7 @@ static void dispatch_job(struct kcopyd_job *job)
 {
 	struct dm_kcopyd_client *kc = job->kc;
 	atomic_inc(&kc->nr_jobs);
-	if (unlikely(!job->source.count))
-		push(&kc->complete_jobs, job);
-	else
-		push(&kc->pages_jobs, job);
+	push(&kc->pages_jobs, job);
 	wake(kc);
 }
 
@@ -468,7 +461,6 @@ static void segment_complete(int read_err, unsigned long write_err,
 	sector_t progress = 0;
 	sector_t count = 0;
 	struct kcopyd_job *job = (struct kcopyd_job *) context;
-	struct dm_kcopyd_client *kc = job->kc;
 
 	mutex_lock(&job->lock);
 
@@ -498,7 +490,7 @@ static void segment_complete(int read_err, unsigned long write_err,
 
 	if (count) {
 		int i;
-		struct kcopyd_job *sub_job = mempool_alloc(kc->job_pool,
+		struct kcopyd_job *sub_job = mempool_alloc(job->kc->job_pool,
 							   GFP_NOIO);
 
 		*sub_job = *job;
@@ -517,16 +509,13 @@ static void segment_complete(int read_err, unsigned long write_err,
 	} else if (atomic_dec_and_test(&job->sub_jobs)) {
 
 		/*
-		 * Queue the completion callback to the kcopyd thread.
-		 *
-		 * Some callers assume that all the completions are called
-		 * from a single thread and don't race with each other.
-		 *
-		 * We must not call the callback directly here because this
-		 * code may not be executing in the thread.
+		 * To avoid a race we must keep the job around
+		 * until after the notify function has completed.
+		 * Otherwise the client may try and stop the job
+		 * after we've completed.
 		 */
-		push(&kc->complete_jobs, job);
-		wake(kc);
+		job->fn(read_err, write_err, job->context);
+		mempool_free(job, job->kc->job_pool);
 	}
 }
 
@@ -538,8 +527,6 @@ static void segment_complete(int read_err, unsigned long write_err,
 static void split_job(struct kcopyd_job *job)
 {
 	int i;
-
-	atomic_inc(&job->kc->nr_jobs);
 
 	atomic_set(&job->sub_jobs, SPLIT_COUNT);
 	for (i = 0; i < SPLIT_COUNT; i++)
@@ -627,8 +614,7 @@ int dm_kcopyd_client_create(unsigned int nr_pages,
 		goto bad_slab;
 
 	INIT_WORK(&kc->kcopyd_work, do_work);
-	kc->kcopyd_wq = alloc_workqueue("kcopyd",
-					WQ_NON_REENTRANT | WQ_MEM_RECLAIM, 0);
+	kc->kcopyd_wq = create_singlethread_workqueue("kcopyd");
 	if (!kc->kcopyd_wq)
 		goto bad_workqueue;
 

@@ -16,9 +16,6 @@
  * Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-#include <linux/slab.h>
-#include <linux/usb.h>
-#include <linux/usb/audio.h>
 #include <sound/core.h>
 #include <sound/hwdep.h>
 #include <sound/pcm.h>
@@ -26,7 +23,6 @@
 #define MODNAME "US122L"
 #include "usb_stream.c"
 #include "../usbaudio.h"
-#include "../midi.h"
 #include "us122l.h"
 
 MODULE_AUTHOR("Karsten Wiese <fzu@wemgehoertderstaat.de>");
@@ -63,33 +59,11 @@ static int us122l_create_usbmidi(struct snd_card *card)
 		.type = QUIRK_MIDI_US122L,
 		.data = &quirk_data
 	};
-	struct usb_device *dev = US122L(card)->dev;
+	struct usb_device *dev = US122L(card)->chip.dev;
 	struct usb_interface *iface = usb_ifnum_to_if(dev, 1);
 
-	return snd_usbmidi_create(card, iface,
-				  &US122L(card)->midi_list, &quirk);
-}
-
-static int us144_create_usbmidi(struct snd_card *card)
-{
-	static struct snd_usb_midi_endpoint_info quirk_data = {
-		.out_ep = 4,
-		.in_ep = 3,
-		.out_cables =	0x001,
-		.in_cables =	0x001
-	};
-	static struct snd_usb_audio_quirk quirk = {
-		.vendor_name =	"US144",
-		.product_name =	NAME_ALLCAPS,
-		.ifnum = 	0,
-		.type = QUIRK_MIDI_US122L,
-		.data = &quirk_data
-	};
-	struct usb_device *dev = US122L(card)->dev;
-	struct usb_interface *iface = usb_ifnum_to_if(dev, 0);
-
-	return snd_usbmidi_create(card, iface,
-				  &US122L(card)->midi_list, &quirk);
+	return snd_usb_create_midi_interface(&US122L(card)->chip,
+					     iface, &quirk);
 }
 
 /*
@@ -180,7 +154,7 @@ static void usb_stream_hwdep_vm_close(struct vm_area_struct *area)
 	snd_printdd(KERN_DEBUG "%i\n", atomic_read(&us122l->mmap_count));
 }
 
-static const struct vm_operations_struct usb_stream_hwdep_vm_ops = {
+static struct vm_operations_struct usb_stream_hwdep_vm_ops = {
 	.open = usb_stream_hwdep_vm_open,
 	.fault = usb_stream_hwdep_vm_fault,
 	.close = usb_stream_hwdep_vm_close,
@@ -197,13 +171,7 @@ static int usb_stream_hwdep_open(struct snd_hwdep *hw, struct file *file)
 
 	if (!us122l->first)
 		us122l->first = file;
-
-	if (us122l->dev->descriptor.idProduct == USB_ID_US144 ||
-	    us122l->dev->descriptor.idProduct == USB_ID_US144MKII) {
-		iface = usb_ifnum_to_if(us122l->dev, 0);
-		usb_autopm_get_interface(iface);
-	}
-	iface = usb_ifnum_to_if(us122l->dev, 1);
+	iface = usb_ifnum_to_if(us122l->chip.dev, 1);
 	usb_autopm_get_interface(iface);
 	return 0;
 }
@@ -211,15 +179,8 @@ static int usb_stream_hwdep_open(struct snd_hwdep *hw, struct file *file)
 static int usb_stream_hwdep_release(struct snd_hwdep *hw, struct file *file)
 {
 	struct us122l	*us122l = hw->private_data;
-	struct usb_interface *iface;
+	struct usb_interface *iface = usb_ifnum_to_if(us122l->chip.dev, 1);
 	snd_printdd(KERN_DEBUG "%p %p\n", hw, file);
-
-	if (us122l->dev->descriptor.idProduct == USB_ID_US144 ||
-	    us122l->dev->descriptor.idProduct == USB_ID_US144MKII) {
-		iface = usb_ifnum_to_if(us122l->dev, 0);
-		usb_autopm_put_interface(iface);
-	}
-	iface = usb_ifnum_to_if(us122l->dev, 1);
 	usb_autopm_put_interface(iface);
 	if (us122l->first == file)
 		us122l->first = NULL;
@@ -273,26 +234,29 @@ static unsigned int usb_stream_hwdep_poll(struct snd_hwdep *hw,
 					  struct file *file, poll_table *wait)
 {
 	struct us122l	*us122l = hw->private_data;
+	struct usb_stream *s = us122l->sk.s;
 	unsigned	*polled;
 	unsigned int	mask;
 
 	poll_wait(file, &us122l->sk.sleep, wait);
 
-	mask = POLLIN | POLLOUT | POLLWRNORM | POLLERR;
-	if (mutex_trylock(&us122l->mutex)) {
-		struct usb_stream *s = us122l->sk.s;
-		if (s && s->state == usb_stream_ready) {
-			if (us122l->first == file)
-				polled = &s->periods_polled;
-			else
-				polled = &us122l->second_periods_polled;
-			if (*polled != s->periods_done) {
-				*polled = s->periods_done;
-				mask = POLLIN | POLLOUT | POLLWRNORM;
-			} else
-				mask = 0;
+	switch (s->state) {
+	case usb_stream_ready:
+		if (us122l->first == file)
+			polled = &s->periods_polled;
+		else
+			polled = &us122l->second_periods_polled;
+		if (*polled != s->periods_done) {
+			*polled = s->periods_done;
+			mask = POLLIN | POLLOUT | POLLWRNORM;
+			break;
 		}
-		mutex_unlock(&us122l->mutex);
+		/* Fall through */
+		mask = 0;
+		break;
+	default:
+		mask = POLLIN | POLLOUT | POLLWRNORM | POLLERR;
+		break;
 	}
 	return mask;
 }
@@ -300,7 +264,7 @@ static unsigned int usb_stream_hwdep_poll(struct snd_hwdep *hw,
 static void us122l_stop(struct us122l *us122l)
 {
 	struct list_head *p;
-	list_for_each(p, &us122l->midi_list)
+	list_for_each(p, &us122l->chip.midi_list)
 		snd_usbmidi_input_stop(p);
 
 	usb_stream_stop(&us122l->sk);
@@ -316,9 +280,9 @@ static int us122l_set_sample_rate(struct usb_device *dev, int rate)
 	data[0] = rate;
 	data[1] = rate >> 8;
 	data[2] = rate >> 16;
-	err = us122l_ctl_msg(dev, usb_sndctrlpipe(dev, 0), UAC_SET_CUR,
+	err = us122l_ctl_msg(dev, usb_sndctrlpipe(dev, 0), SET_CUR,
 			     USB_TYPE_CLASS|USB_RECIP_ENDPOINT|USB_DIR_OUT,
-			     UAC_EP_CS_ATTR_SAMPLE_RATE << 8, ep, data, 3, 1000);
+			     SAMPLING_FREQ_CONTROL << 8, ep, data, 3, 1000);
 	if (err < 0)
 		snd_printk(KERN_ERR "%d: cannot set freq %d to ep 0x%x\n",
 			   dev->devnum, rate, ep);
@@ -333,7 +297,7 @@ static bool us122l_start(struct us122l *us122l,
 	unsigned use_packsize = 0;
 	bool success = false;
 
-	if (us122l->dev->speed == USB_SPEED_HIGH) {
+	if (us122l->chip.dev->speed == USB_SPEED_HIGH) {
 		/* The us-122l's descriptor defaults to iso max_packsize 78,
 		   which isn't needed for samplerates <= 48000.
 		   Lets save some memory:
@@ -350,11 +314,11 @@ static bool us122l_start(struct us122l *us122l,
 			break;
 		}
 	}
-	if (!usb_stream_new(&us122l->sk, us122l->dev, 1, 2,
+	if (!usb_stream_new(&us122l->sk, us122l->chip.dev, 1, 2,
 			    rate, use_packsize, period_frames, 6))
 		goto out;
 
-	err = us122l_set_sample_rate(us122l->dev, rate);
+	err = us122l_set_sample_rate(us122l->chip.dev, rate);
 	if (err < 0) {
 		us122l_stop(us122l);
 		snd_printk(KERN_ERR "us122l_set_sample_rate error \n");
@@ -366,7 +330,7 @@ static bool us122l_start(struct us122l *us122l,
 		snd_printk(KERN_ERR "us122l_start error %i \n", err);
 		goto out;
 	}
-	list_for_each(p, &us122l->midi_list)
+	list_for_each(p, &us122l->chip.midi_list)
 		snd_usbmidi_input_start(p);
 	success = true;
 out:
@@ -378,7 +342,6 @@ static int usb_stream_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
 {
 	struct usb_stream_config *cfg;
 	struct us122l *us122l = hw->private_data;
-	struct usb_stream *s;
 	unsigned min_period_frames;
 	int err = 0;
 	bool high_speed;
@@ -386,15 +349,19 @@ static int usb_stream_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
 	if (cmd != SNDRV_USB_STREAM_IOCTL_SET_PARAMS)
 		return -ENOTTY;
 
-	cfg = memdup_user((void *)arg, sizeof(*cfg));
-	if (IS_ERR(cfg))
-		return PTR_ERR(cfg);
+	cfg = kmalloc(sizeof(*cfg), GFP_KERNEL);
+	if (!cfg)
+		return -ENOMEM;
 
+	if (copy_from_user(cfg, (void *)arg, sizeof(*cfg))) {
+		err = -EFAULT;
+		goto free;
+	}
 	if (cfg->version != USB_STREAM_INTERFACE_VERSION) {
 		err = -ENXIO;
 		goto free;
 	}
-	high_speed = us122l->dev->speed == USB_SPEED_HIGH;
+	high_speed = us122l->chip.dev->speed == USB_SPEED_HIGH;
 	if ((cfg->sample_rate != 44100 && cfg->sample_rate != 48000  &&
 	     (!high_speed ||
 	      (cfg->sample_rate != 88200 && cfg->sample_rate != 96000))) ||
@@ -424,18 +391,18 @@ static int usb_stream_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
 	snd_power_wait(hw->card, SNDRV_CTL_POWER_D0);
 
 	mutex_lock(&us122l->mutex);
-	s = us122l->sk.s;
 	if (!us122l->master)
 		us122l->master = file;
 	else if (us122l->master != file) {
-		if (!s || memcmp(cfg, &s->cfg, sizeof(*cfg))) {
+		if (memcmp(cfg, &us122l->sk.s->cfg, sizeof(*cfg))) {
 			err = -EIO;
 			goto unlock;
 		}
 		us122l->slave = file;
 	}
-	if (!s || memcmp(cfg, &s->cfg, sizeof(*cfg)) ||
-	    s->state == usb_stream_xrun) {
+	if (!us122l->sk.s ||
+	    memcmp(cfg, &us122l->sk.s->cfg, sizeof(*cfg)) ||
+	    us122l->sk.s->state == usb_stream_xrun) {
 		us122l_stop(us122l);
 		if (!us122l_start(us122l, cfg->sample_rate, cfg->period_frames))
 			err = -EIO;
@@ -446,7 +413,6 @@ unlock:
 	mutex_unlock(&us122l->mutex);
 free:
 	kfree(cfg);
-	wake_up_all(&us122l->sk.sleep);
 	return err;
 }
 
@@ -455,7 +421,7 @@ static int usb_stream_hwdep_new(struct snd_card *card)
 {
 	int err;
 	struct snd_hwdep *hw;
-	struct usb_device *dev = US122L(card)->dev;
+	struct usb_device *dev = US122L(card)->chip.dev;
 
 	err = snd_hwdep_new(card, SND_USB_STREAM_ID, 0, &hw);
 	if (err < 0)
@@ -481,31 +447,19 @@ static bool us122l_create_card(struct snd_card *card)
 	int err;
 	struct us122l *us122l = US122L(card);
 
-	if (us122l->dev->descriptor.idProduct == USB_ID_US144 ||
-	    us122l->dev->descriptor.idProduct == USB_ID_US144MKII) {
-		err = usb_set_interface(us122l->dev, 0, 1);
-		if (err) {
-			snd_printk(KERN_ERR "usb_set_interface error \n");
-			return false;
-		}
-	}
-	err = usb_set_interface(us122l->dev, 1, 1);
+	err = usb_set_interface(us122l->chip.dev, 1, 1);
 	if (err) {
 		snd_printk(KERN_ERR "usb_set_interface error \n");
 		return false;
 	}
 
-	pt_info_set(us122l->dev, 0x11);
-	pt_info_set(us122l->dev, 0x10);
+	pt_info_set(us122l->chip.dev, 0x11);
+	pt_info_set(us122l->chip.dev, 0x10);
 
 	if (!us122l_start(us122l, 44100, 256))
 		return false;
 
-	if (us122l->dev->descriptor.idProduct == USB_ID_US144 ||
-	    us122l->dev->descriptor.idProduct == USB_ID_US144MKII)
-		err = us144_create_usbmidi(card);
-	else
-		err = us122l_create_usbmidi(card);
+	err = us122l_create_usbmidi(card);
 	if (err < 0) {
 		snd_printk(KERN_ERR "us122l_create_usbmidi error %i \n", err);
 		us122l_stop(us122l);
@@ -515,7 +469,7 @@ static bool us122l_create_card(struct snd_card *card)
 	if (err < 0) {
 /* release the midi resources */
 		struct list_head *p;
-		list_for_each(p, &us122l->midi_list)
+		list_for_each(p, &us122l->chip.midi_list)
 			snd_usbmidi_disconnect(p);
 
 		us122l_stop(us122l);
@@ -524,35 +478,26 @@ static bool us122l_create_card(struct snd_card *card)
 	return true;
 }
 
-static void snd_us122l_free(struct snd_card *card)
-{
-	struct us122l	*us122l = US122L(card);
-	int		index = us122l->card_index;
-	if (index >= 0  &&  index < SNDRV_CARDS)
-		snd_us122l_card_used[index] = 0;
-}
-
-static int usx2y_create_card(struct usb_device *device, struct snd_card **cardp)
+static struct snd_card *usx2y_create_card(struct usb_device *device)
 {
 	int		dev;
 	struct snd_card *card;
-	int err;
-
 	for (dev = 0; dev < SNDRV_CARDS; ++dev)
 		if (enable[dev] && !snd_us122l_card_used[dev])
 			break;
 	if (dev >= SNDRV_CARDS)
-		return -ENODEV;
-	err = snd_card_create(index[dev], id[dev], THIS_MODULE,
-			      sizeof(struct us122l), &card);
-	if (err < 0)
-		return err;
-	snd_us122l_card_used[US122L(card)->card_index = dev] = 1;
-	card->private_free = snd_us122l_free;
-	US122L(card)->dev = device;
+		return NULL;
+	card = snd_card_new(index[dev], id[dev], THIS_MODULE,
+			    sizeof(struct us122l));
+	if (!card)
+		return NULL;
+	snd_us122l_card_used[US122L(card)->chip.index = dev] = 1;
+
+	US122L(card)->chip.dev = device;
+	US122L(card)->chip.card = card;
 	mutex_init(&US122L(card)->mutex);
 	init_waitqueue_head(&US122L(card)->sk.sleep);
-	INIT_LIST_HEAD(&US122L(card)->midi_list);
+	INIT_LIST_HEAD(&US122L(card)->chip.midi_list);
 	strcpy(card->driver, "USB "NAME_ALLCAPS"");
 	sprintf(card->shortname, "TASCAM "NAME_ALLCAPS"");
 	sprintf(card->longname, "%s (%x:%x if %d at %03d/%03d)",
@@ -560,70 +505,50 @@ static int usx2y_create_card(struct usb_device *device, struct snd_card **cardp)
 		le16_to_cpu(device->descriptor.idVendor),
 		le16_to_cpu(device->descriptor.idProduct),
 		0,
-		US122L(card)->dev->bus->busnum,
-		US122L(card)->dev->devnum
+		US122L(card)->chip.dev->bus->busnum,
+		US122L(card)->chip.dev->devnum
 		);
-	*cardp = card;
-	return 0;
+	snd_card_set_dev(card, &device->dev);
+	return card;
 }
 
-static int us122l_usb_probe(struct usb_interface *intf,
-			    const struct usb_device_id *device_id,
-			    struct snd_card **cardp)
+static void *us122l_usb_probe(struct usb_interface *intf,
+			      const struct usb_device_id *device_id)
 {
 	struct usb_device *device = interface_to_usbdev(intf);
-	struct snd_card *card;
-	int err;
+	struct snd_card *card = usx2y_create_card(device);
 
-	err = usx2y_create_card(device, &card);
-	if (err < 0)
-		return err;
+	if (!card)
+		return NULL;
 
-	snd_card_set_dev(card, &intf->dev);
-	if (!us122l_create_card(card)) {
+	if (!us122l_create_card(card) ||
+	    snd_card_register(card) < 0) {
 		snd_card_free(card);
-		return -EINVAL;
+		return NULL;
 	}
 
-	err = snd_card_register(card);
-	if (err < 0) {
-		snd_card_free(card);
-		return err;
-	}
-
-	usb_get_intf(usb_ifnum_to_if(device, 0));
 	usb_get_dev(device);
-	*cardp = card;
-	return 0;
+	return card;
 }
 
 static int snd_us122l_probe(struct usb_interface *intf,
 			    const struct usb_device_id *id)
 {
-	struct usb_device *device = interface_to_usbdev(intf);
 	struct snd_card *card;
-	int err;
-
-	if ((device->descriptor.idProduct == USB_ID_US144 ||
-	     device->descriptor.idProduct == USB_ID_US144MKII)
-		&& device->speed == USB_SPEED_HIGH) {
-		snd_printk(KERN_ERR "disable ehci-hcd to run US-144 \n");
-		return -ENODEV;
-	}
-
 	snd_printdd(KERN_DEBUG"%p:%i\n",
 		    intf, intf->cur_altsetting->desc.bInterfaceNumber);
 	if (intf->cur_altsetting->desc.bInterfaceNumber != 1)
 		return 0;
 
-	err = us122l_usb_probe(usb_get_intf(intf), id, &card);
-	if (err < 0) {
-		usb_put_intf(intf);
-		return err;
+	card = us122l_usb_probe(usb_get_intf(intf), id);
+
+	if (card) {
+		usb_set_intfdata(intf, card);
+		return 0;
 	}
 
-	usb_set_intfdata(intf, card);
-	return 0;
+	usb_put_intf(intf);
+	return -EIO;
 }
 
 static void snd_us122l_disconnect(struct usb_interface *intf)
@@ -642,15 +567,15 @@ static void snd_us122l_disconnect(struct usb_interface *intf)
 	mutex_lock(&us122l->mutex);
 	us122l_stop(us122l);
 	mutex_unlock(&us122l->mutex);
+	us122l->chip.shutdown = 1;
 
 /* release the midi resources */
-	list_for_each(p, &us122l->midi_list) {
+	list_for_each(p, &us122l->chip.midi_list) {
 		snd_usbmidi_disconnect(p);
 	}
 
-	usb_put_intf(usb_ifnum_to_if(us122l->dev, 0));
-	usb_put_intf(usb_ifnum_to_if(us122l->dev, 1));
-	usb_put_dev(us122l->dev);
+	usb_put_intf(intf);
+	usb_put_dev(US122L(card)->chip.dev);
 
 	while (atomic_read(&us122l->mmap_count))
 		msleep(500);
@@ -664,7 +589,7 @@ static int snd_us122l_suspend(struct usb_interface *intf, pm_message_t message)
 	struct us122l *us122l;
 	struct list_head *p;
 
-	card = usb_get_intfdata(intf);
+	card = dev_get_drvdata(&intf->dev);
 	if (!card)
 		return 0;
 	snd_power_change_state(card, SNDRV_CTL_POWER_D3hot);
@@ -673,7 +598,7 @@ static int snd_us122l_suspend(struct usb_interface *intf, pm_message_t message)
 	if (!us122l)
 		return 0;
 
-	list_for_each(p, &us122l->midi_list)
+	list_for_each(p, &us122l->chip.midi_list)
 		snd_usbmidi_input_stop(p);
 
 	mutex_lock(&us122l->mutex);
@@ -690,7 +615,7 @@ static int snd_us122l_resume(struct usb_interface *intf)
 	struct list_head *p;
 	int err;
 
-	card = usb_get_intfdata(intf);
+	card = dev_get_drvdata(&intf->dev);
 	if (!card)
 		return 0;
 
@@ -700,24 +625,16 @@ static int snd_us122l_resume(struct usb_interface *intf)
 
 	mutex_lock(&us122l->mutex);
 	/* needed, doesn't restart without: */
-	if (us122l->dev->descriptor.idProduct == USB_ID_US144 ||
-	    us122l->dev->descriptor.idProduct == USB_ID_US144MKII) {
-		err = usb_set_interface(us122l->dev, 0, 1);
-		if (err) {
-			snd_printk(KERN_ERR "usb_set_interface error \n");
-			goto unlock;
-		}
-	}
-	err = usb_set_interface(us122l->dev, 1, 1);
+	err = usb_set_interface(us122l->chip.dev, 1, 1);
 	if (err) {
 		snd_printk(KERN_ERR "usb_set_interface error \n");
 		goto unlock;
 	}
 
-	pt_info_set(us122l->dev, 0x11);
-	pt_info_set(us122l->dev, 0x10);
+	pt_info_set(us122l->chip.dev, 0x11);
+	pt_info_set(us122l->chip.dev, 0x10);
 
-	err = us122l_set_sample_rate(us122l->dev,
+	err = us122l_set_sample_rate(us122l->chip.dev,
 				     us122l->sk.s->cfg.sample_rate);
 	if (err < 0) {
 		snd_printk(KERN_ERR "us122l_set_sample_rate error \n");
@@ -727,7 +644,7 @@ static int snd_us122l_resume(struct usb_interface *intf)
 	if (err)
 		goto unlock;
 
-	list_for_each(p, &us122l->midi_list)
+	list_for_each(p, &us122l->chip.midi_list)
 		snd_usbmidi_input_start(p);
 unlock:
 	mutex_unlock(&us122l->mutex);
@@ -741,21 +658,11 @@ static struct usb_device_id snd_us122l_usb_id_table[] = {
 		.idVendor =	0x0644,
 		.idProduct =	USB_ID_US122L
 	},
-	{	/* US-144 only works at USB1.1! Disable module ehci-hcd. */
-		.match_flags =	USB_DEVICE_ID_MATCH_DEVICE,
-		.idVendor =	0x0644,
-		.idProduct =	USB_ID_US144
-	},
-	{
-		.match_flags =	USB_DEVICE_ID_MATCH_DEVICE,
-		.idVendor =	0x0644,
-		.idProduct =	USB_ID_US122MKII
-	},
-	{
-		.match_flags =	USB_DEVICE_ID_MATCH_DEVICE,
-		.idVendor =	0x0644,
-		.idProduct =	USB_ID_US144MKII
-	},
+/*  	{ */		/* US-144 maybe works when @USB1.1. Untested. */
+/* 		.match_flags =	USB_DEVICE_ID_MATCH_DEVICE, */
+/* 		.idVendor =	0x0644, */
+/* 		.idProduct =	USB_ID_US144 */
+/* 	}, */
 	{ /* terminator */ }
 };
 

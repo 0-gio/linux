@@ -24,9 +24,6 @@
 #ifndef __TI_PPM_H__
 #define __TI_PPM_H__
 
-
-#define MAX_ALLOWED_QOS_CLUSTERS_PER_DEVICE     16
-
 /* OS Specific Section Begin */
 
 /**************************************************************************
@@ -55,16 +52,9 @@ typedef struct PPM_OS_CONTEXT
 #define TI_PP_MAX_VPID                         32
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
 #define TI_PP_MAX_ACCLERABLE_SESSIONS          2
-#define TI_PP_MAX_ACCLERABLE_VOICE_SESSIONS    0
 #else
 #define TI_PP_MAX_ACCLERABLE_SESSIONS          256
-#define TI_PP_MAX_ACCLERABLE_VOICE_SESSIONS    0 /* 
-                                                  * AVM using C55 it's own way
-												  * so no voice sessions
-												  * instead of 8
-												  */
 #endif
-#define TI_PP_MAX_ACCLERABLE_NONVOICE_SESSIONS ((TI_PP_MAX_ACCLERABLE_SESSIONS) - (TI_PP_MAX_ACCLERABLE_VOICE_SESSIONS))
 
 /* Special Case Defintion used in the PPM Create Session to indicate that
  * the Ingress VPID is a DONT CARE! */
@@ -120,7 +110,7 @@ typedef struct PPM_OS_CONTEXT
 
 /***************************** PPD Events. *********************************/
 
-#define TI_PPD_TDOX_EVALUATION                 (TI_PPD_MODULE + 0x1)
+#define TI_PPD_XXX                             (TI_PPD_MODULE + 0x1)
 
 /***************************** PP Events.  *********************************/
 
@@ -167,8 +157,7 @@ typedef struct TI_PPM_OS_FUNC_TABLE
 #define TI_PP_CPDSP_FW    1
 #define TI_PP_MPDSP_FW    2
 #define TI_PP_QPDSP_FW    3
-#define TI_PP_PrxPDSP_FW  4
-#define TI_PP_CPDSP2_FW   5
+#define TI_PP_APDSP_FW    4
 
 /**************************************************************************
  * STRUCTURE NAME : TI_PP_FIRMWARE
@@ -276,10 +265,10 @@ typedef struct TI_PP_PID
  **************************************************************************/
 typedef struct TI_PP_PID_RANGE
 {
-    unsigned char   port_num;
-    unsigned char   type;
-    unsigned char   count;
     unsigned char   base_index;
+    unsigned char   count;
+    unsigned char   type;
+    unsigned char   port_num;
 }TI_PP_PID_RANGE;
 
 /**************************************************************************
@@ -300,15 +289,17 @@ typedef enum TI_PP_VPID_TYPE
 {
     TI_PP_ETHERNET   = 0x0,
     TI_PP_VLAN       = 0x1,
+    TI_PP_PPPoE      = 0x2,
+    TI_PP_VLAN_PPPoE = 0x3,
 }TI_PP_VPID_TYPE;
 
 /**************************************************************************
  ****************************** VPID Flag Definitions *********************
  **************************************************************************/
-#define TI_PP_VPID_FLG_RX_DFLT_FWD          (1 << 3)
+#define TI_PP_VPID_FLG_RX_DFLT_FWD			(1 << 3)
 #define TI_PP_VPID_FLG_TX_DISBL             (1 << 5)
-#define TI_PP_VPID_FLG_RX_DISBL             (1 << 6)
-#define TI_PP_VPID_FLG_VALID                (1 << 7)
+#define TI_PP_VPID_FLG_RX_DISBL				(1 << 6)
+#define TI_PP_VPID_FLG_VALID				(1 << 7)
 
 /**************************************************************************
  * STRUCTURE NAME : TI_PP_VPID
@@ -337,7 +328,7 @@ typedef struct TI_PP_VPID
 
     /* These are the QoS related settings */
     unsigned char                   qos_clusters_count;
-    struct TI_PP_QOS_CLST_CFG *     qos_cluster[MAX_ALLOWED_QOS_CLUSTERS_PER_DEVICE];
+    struct TI_PP_QOS_CLST_CFG *     qos_cluster[8];
 
     /* This is the Egress MTU associated with the VPID. This is required
      * since all packets transmitted via this interface should adhere to
@@ -351,8 +342,7 @@ typedef struct TI_PP_VPID
     unsigned short  vlan_identifier;
 
     /* This is an optional PPP Session Identifier associated with the VPID
-     * This is required if the interface is a PPP Endpoint. This fields is 
-     *  
+     * This is required if the interface is a PPP Endpoint. This fields is
      * checked only if the "type" field is TI_PP_PPPoE or TI_PP_VLAN_PPPoE */
     unsigned short  ppp_session_id;
 
@@ -386,20 +376,6 @@ typedef struct TI_PP_VPID_STATS
     unsigned int tx_error;
     unsigned int tx_discard;
 } TI_PP_VPID_STATS;
-
-#ifndef CONFIG_ARM_AVALANCHE_PDSP_PP
-
-#ifdef CONFIG_AVM_PP_PRIO_SUPPORT
-#define TI_PPM_MAX_PRIOS       10
-#define TI_PPM_HW_STATS
-
-struct ti_ppm_hw_stats {
-	unsigned long long tx_bytes;
-	unsigned long tx_pkts;
-};
-#endif
-
-#endif
 
 /**************************************************************************
  ************** Application Specific Bit Enable fields ********************
@@ -460,11 +436,7 @@ typedef struct TI_PP_APP_DESC
 typedef struct TI_PP_L2_RAW_DESC
 {
     /* These fields describe the layer2 Ethernet header. */
-#ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
-    unsigned char   tx_buff[128];
-#else
     unsigned char   tx_buff[116];
-#endif
     unsigned char   tx_buff_len;
 
     /* NOTE: It is always not possible to specify all the fields. In case
@@ -473,12 +445,6 @@ typedef struct TI_PP_L2_RAW_DESC
     unsigned int    enables;
 }TI_PP_L2_RAW_DESC;
 
-/**************************************************************************
- **************************** Ingress Potential Tunnel  ********************
- **************************************************************************/ 
-#define  TI_PP_INGRESS_L2_IPSEC_VALID  0x1
-#define  TI_PP_INGRESS_L2_GRE_VALID    0x2
-#define  TI_PP_INGRESS_IPV6_DSLITE_DSTIP_VALID 0x4
 
 /**************************************************************************
  **************************** Layer2 Bit Enable fields ********************
@@ -486,14 +452,10 @@ typedef struct TI_PP_L2_RAW_DESC
 
 /* These bit enables are used to identify which of the layer2 specific
  * fields are specified and which fields are wildcarded. */
-#define TI_PP_SESSION_L2_DSTMAC_VALID           0x1
-#define TI_PP_SESSION_L2_SRCMAC_VALID           0x2
-#define TI_PP_SESSION_L2_VLAN_VALID             0x4
-#define TI_PP_SESSION_L2_GRE_US_VALID           0x8
-#define TI_PP_SESSION_L2_GRE_DS_VALID           0x10
-#define TI_PP_SESSION_L2_GRE_BP_VALID   		0x20
-#define TI_PP_SESSION_L2_GRE_VALID				0x40
-#define TI_PP_SESSION_L2_IPSEC_BP_VALID   		0x80
+#define TI_PP_SESSION_L2_DSTMAC_VALID          0x1
+#define TI_PP_SESSION_L2_SRCMAC_VALID          0x2
+#define TI_PP_SESSION_L2_VLAN_VALID            0x4
+#define TI_PP_SESSION_L2_PPPOESID_VALID        0x8
 
 /**************************************************************************
  * STRUCTURE NAME : TI_PP_ETH_DESC
@@ -507,8 +469,8 @@ typedef struct TI_PP_ETH_DESC
     unsigned char   dstmac[6];
     unsigned char   srcmac[6];
     unsigned short  vlan_tag;
-#define TI_PP_SESSION_PPPOE_INVALID 0xFFFF
-    unsigned short	pppoe_sid;
+    unsigned short  ppp_session_id;
+
 
     /* NOTE: It is always not possible to specify all the fields. In case
      * certain fields need to be wildcarded; ensure that the corresponding
@@ -535,9 +497,6 @@ typedef struct TI_PP_ETH_DESC
  * DESCRIPTION   :
  *  The structure defines the IPv4 Fields inside the packet.
  **************************************************************************/
-#define TI_PP_IPV4_HEADER_TOTAL_LENGTH_OFFSET       2  /* Defines the offset in bytes from start of IPv4 header for the "Total Length" field */
-#define TI_PP_IPV4_HEADER_RAW_SIZE_MAX              64 /* Defines the maximum size we copy from the IPv4 header */
-
 typedef struct TI_PP_IPV4_DESC
 {
     /* The fields here describe the layer3 IPv4 header. */
@@ -554,11 +513,6 @@ typedef struct TI_PP_IPV4_DESC
      * certain fields need to be wildcarded; ensure that the corresponding
      * bit is not set. */
     unsigned int    enables;
-
-    /* ipv4HdrRaw parameters are used for US GRE to save the raw IPv4+GRE header that should be prepended to the packet */
-    unsigned char   ipv4HdrRaw[TI_PP_IPV4_HEADER_RAW_SIZE_MAX];
-    unsigned char   ipv4HdrRawLen;
-    unsigned char   ipv4HdrRawOffset;
 }TI_PP_IPV4_DESC;
 
 /**************************************************************************
@@ -582,8 +536,8 @@ typedef struct TI_PP_IPV4_DESC
  * DESCRIPTION   :
  *  The structure defines the IPv6 Fields inside the packet.
  **************************************************************************/
- #define TI_PP_IPV6_HEADER_PAYLOAD_LENGTH_OFFSET    4  // Defines the offset in bytes from start of IPv6 header for the "Payload Length" field
- #define TI_PP_IPV6_HEADER_RAW_SIZE_MAX				64 // Defines the maximum size we copy from the IPv6 header
+#define TI_PP_IPV6_HEADER_PAYLOAD_LENGTH_OFFSET    4  // Defines the offset in bytes from start of IPv6 header for the "Payload Length" field
+#define TI_PP_IPV6_HEADER_RAW_SIZE_MAX				64 // Defines the maximum size we copy from the IPv6 header
 typedef struct TI_PP_IPV6_DESC
 {
     /* These fields describe the layer3 IPv6 header. */
@@ -609,7 +563,6 @@ typedef struct TI_PP_IPV6_DESC
 
     unsigned char   ipv6HdrTotalSize;
     unsigned char   ipv6HdrRaw[TI_PP_IPV6_HEADER_RAW_SIZE_MAX];
-    unsigned char   ipv6HdrRawOffset;
 
 }TI_PP_IPV6_DESC;
 
@@ -626,10 +579,10 @@ typedef struct TI_PP_IPV6_DESC
  **************************************************************************/
 typedef enum TI_PP_PACKET_TYPE
 {
-    TI_PP_NO_TYPE       = 0x0,
-    TI_PP_ETH_TYPE      = 0x1,
-    TI_PP_IPV4_TYPE     = 0x2,
-    TI_PP_IPV6_TYPE     = 0x4,
+    TI_PP_NO_TYPE   = 0x0,
+    TI_PP_ETH_TYPE  = 0x1,
+    TI_PP_IPV4_TYPE = 0x2,
+    TI_PP_IPV6_TYPE = 0x4,
     TI_PP_APP_SPEC_TYPE = 0x8,
     TI_PP_L2_RAW_TYPE   = 0x10,
 }TI_PP_PACKET_TYPE;
@@ -719,8 +672,6 @@ typedef struct TI_PP_SESSION
     /* Flag which indicates the priority of the session.
      * With the introduction of QoS this will play an important part. */
     unsigned char           priority;
-    /* Saved session prio when high priority is enforced for mostly-downstream sessions (aka prio-ack) */
-    unsigned char           priority_orig;
     unsigned char           cluster;
 
     /* Ingress Properties:-
@@ -732,9 +683,6 @@ typedef struct TI_PP_SESSION
     /* Counter which indicates the number of egress session properties
      * which are valid in the field below. Note: This should be at least 1 */
     unsigned short          num_egress;
-
-	 /* Flag for BP session, to indicate this packet had hit the ingress hook with a tunnel */
-    unsigned char           is_ingress_Tunnel;
 
     /* Egress Properties:-
      *  These properties describe the egress interface on which the packet
@@ -794,33 +742,19 @@ typedef struct TI_PP_QOS_QUEUE
                                            should be handled. Available options:
                                            TI_PP_QOS_Q_REALTIME - Disable
                                            scaling of the credit. */
-
     unsigned short  egr_q;              /* Queue manager and queue index of
                                            forwarding queue */
-
-    unsigned short  it_credit_bytes;        /* The amount of forwarding byte
-                                           'credit' that the queue receives
+    unsigned short  it_credit;          /* The amount of forwarding byte
+                                           “credit” that the queue receives
                                            every 25us. */
-
-    unsigned short  it_credit_packets;      /* The amount of forwarding packets
-                                            'credit' that the queue receives
-                                            every 25us. */
-
-    unsigned int  max_credit_bytes;      /* The maximum amount of forwarding
-                                           byte 'credit' that the queue is
+    unsigned int    max_credit;         /* The maximum amount of forwarding
+                                           byte “credit” that the queue is
                                            allowed to hold at the end of the
                                            25us iteration. */
-
-    unsigned short  max_credit_packets;    /* The maximum amount of forwarding
-                                           byte 'credit' that the queue is
-                                           allowed to hold at the end of the
-                                           25us iteration. */
-
-    unsigned short   congst_thrsh_bytes;   /* The size in bytes at which point the
+    unsigned int    congst_thrsh;       /* The size in bytes at which point the
                                            QOS queue is considered to be
                                            congested. */
-
-    unsigned short   congst_thrsh_packets; /* The maximum number of packets
+    unsigned int    congst_thrsh_packets;   /* The maximum number of packets
                                                to be kept in QOS queue */
 }TI_PP_QOS_QUEUE;
 
@@ -848,32 +782,18 @@ typedef struct TI_PP_QOS_CLST_CFG
                                                             than qos_q_cfg[1])
                                                           */
 
-    unsigned int     global_credit_bytes;      /* The amount of global bytes credit
-                                                   available to the next QOS queue in
-                                                   the cluster */
-
-    unsigned int     max_global_credit_bytes;  /* The maximum amount of global credit
-                                                    allowed to carry over to the next
-                                                    queue. */
-
-    unsigned short    global_credit_packets;    /* The amount of global pkt credit
+    unsigned int    global_credit;      /* The amount of global credit
                                            available to the next QOS queue in
                                            the cluster */
-
-    unsigned short    max_global_credit_packets; /* The maximum amount of global credit
+    unsigned int    max_global_credit;  /* The maximum amount of global credit
                                            allowed to carry over to the next
                                            queue. */
 
-    unsigned short    egr_congst_thrsh_bytes1;  /* Egress Congestion Bytes Threshold 1 */
-    unsigned short    egr_congst_thrsh_bytes2;  /* Egress Congestion Bytes Threshold 2 */
-    unsigned short    egr_congst_thrsh_bytes3;  /* Egress Congestion Bytes Threshold 3 */
-    unsigned short    egr_congst_thrsh_bytes4;  /* Egress Congestion Bytes Threshold 4 */
-
-    unsigned char     egr_congst_thrsh_packets1; /* Egress Congestion Pkts Threshold 1*/
-    unsigned char     egr_congst_thrsh_packets2; /* Egress Congestion Pkts Threshold 2 */
-    unsigned char     egr_congst_thrsh_packets3; /* Egress Congestion Pkts Threshold 3 */
-    unsigned char     egr_congst_thrsh_packets4; /* Egress Congestion Pkts Threshold 4 */
-
+    unsigned int    egr_congst_thrsh1;  /* Egress Congestion Threshold 1 */
+    unsigned int    egr_congst_thrsh2;  /* Egress Congestion Threshold 2 */
+    unsigned int    egr_congst_thrsh3;  /* Egress Congestion Threshold 3 */
+    unsigned int    egr_congst_thrsh4;  /* Egress Congestion Threshold 4 */
+    unsigned int    egr_congst_thrsh_packets;
 }TI_PP_QOS_CLST_CFG;
 
 /**************************************************************************
@@ -906,28 +826,17 @@ typedef struct  TI_PP_VERSION
 }TI_PP_VERSION;
 
 /**************************************************************************
- * STRUCTURE NAME : PPM_STATUS
- **************************************************************************
- * DESCRIPTION   :
- *  Defines the status of the various internal structures.
- **************************************************************************/
-typedef enum PPM_STATUS
-{
-    INACTIVE = 0x0,
-    ACTIVE   = 0x1,
-    PPM_PSM  = 0x2
-}PPM_STATUS;
-
-/**************************************************************************
  **************************** PPM Exported API ****************************
  **************************************************************************/
 #ifdef __KERNEL__
 
 /* Initialization and Cleanup API */
-extern int ti_ppm_initialize (TI_PPM_OS_FUNC_TABLE* ptr_os_table);
+extern int ti_ppm_initialize (TI_PPM_OS_FUNC_TABLE* ptr_os_table, unsigned int num_of_fw,
+                              TI_PP_FIRMWARE *firmware, TI_PPD_CONFIG *cfg);
+extern int ti_ppm_deinitialize (void);
 
 /* PID and VPID Management API */
-extern int ti_ppm_create_pid (TI_PP_PID* ptr_pid, void * netdevPtr);
+extern int ti_ppm_create_pid (TI_PP_PID* ptr_pid);
 extern int ti_ppm_delete_pid (unsigned char pid_handle);
 extern int ti_ppm_config_pid_range (TI_PP_PID_RANGE *pid_range);
 extern int ti_ppm_remove_pid_range (unsigned int port_num);
@@ -939,17 +848,11 @@ extern int ti_ppm_get_pid  (int num_pid, TI_PP_PID* pid);
 extern int ti_ppm_get_pid_info  (int pid_handle, TI_PP_PID* ptr_pid);
 extern int ti_ppm_get_vpid (int pid_handle, int num_vpid, TI_PP_VPID* vpid);
 extern int ti_ppm_get_vpid_info (int vpid_handle, TI_PP_VPID* ptr_vpid);
-extern int ti_ppm_dispaly_session_info(int session_id);
-extern int ti_ppm_dispaly_qos_queue_info(int queue_id);
-extern int ti_ppm_dispaly_qos_cluster_info(int cluster_id);
-
-void ti_ppm_delete_drop_sessions(int *netfilter_null_vpid_handle,int *docsis_null_vpid_handle,
-								unsigned int src_ip,unsigned int dst_ip,
-								unsigned short src_port, unsigned short dst_port);
 
 /* Session Management API */
-extern int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel, unsigned char isVoice, int *isNew);
+extern int ti_ppm_create_session (TI_PP_SESSION* ptr_session, void* ptr, int isTunnel);
 extern int ti_ppm_delete_session (unsigned char session_handle, TI_PP_SESSION_STATS* ptr_session_stats);
+extern int ti_ppm_modify_session (TI_PP_SESSION* ptr_session, unsigned char session_handle);
 extern int ti_ppm_check_session (TI_PP_SESSION* ptr_session);
 extern int ti_ppm_lookup_session (unsigned char session_handle);
 extern int ti_ppm_get_session (int vpid_handle, int num_sessions, unsigned char* ptr_session);
@@ -963,13 +866,6 @@ extern int ti_ppm_get_vpid_stats (unsigned char vpid_handle, TI_PP_VPID_STATS* p
 extern int ti_ppm_clear_vpid_stats (unsigned char vpid_handle);
 extern int ti_ppm_get_global_stats (TI_PP_GLOBAL_STATS* ptr_stats);
 extern int ti_ppm_clear_global_stats (void);
-#ifdef TI_PPM_HW_STATS
-extern int ti_ppm_update_hw_stats (unsigned char session_handle);
-extern int ti_ppm_get_hw_stats (unsigned char vpid_handle, 
-	                     struct ti_ppm_hw_stats *hw_stats, 
-						 unsigned int prio);
-#endif
-
 
 /* Utility API. */
 extern int ti_ppm_get_version ( TI_PP_VERSION *version );
@@ -985,17 +881,10 @@ extern int ti_ppm_qos_cluster_enable (unsigned char clst_indx);
 extern int ti_ppm_qos_cluster_disable (unsigned char clst_indx);
 extern int ti_ppm_get_qos_q_stats (unsigned char qos_qnum, TI_PP_QOS_QUEUE_STATS *stats);
 extern int ti_ppm_get_n_clear_qos_q_stats (unsigned char qos_qnum, TI_PP_QOS_QUEUE_STATS *stats);
-extern int ti_ppm_set_qos_cluster_max_global_credit(int byteCredit, int cluster_id,int max_global_credit);
-extern int ti_ppm_set_qos_queue_max_credit(int byteCredit, int queue_id,int max_credit);
-extern int ti_ppm_set_qos_queue_iteration_credit(int byteCredit, int queue_id,int it_credit);
 
 /* Power Saving Mode (PSM) API. */
 extern int ti_ppm_enable_psm (void);
 extern int ti_ppm_disable_psm (void);
-extern PPM_STATUS ti_pp_get_status(void);
-extern int ti_ppm_set_ack_suppression(int enDis);
-
-extern int ti_ppm_set_mta_mac_address (unsigned char* mtaAddress);
 
 #ifdef CONFIG_INTEL_PP_TUNNEL_SUPPORT
 extern int ti_ppm_set_tunnel_mode (int tunnelMode);
@@ -1005,7 +894,4 @@ extern int ti_ppm_set_cm_mac_address (unsigned char* cmAddress);
 #endif /* __KERNEL__ */
 
 #endif /* __TI_PPM_H__ */
-
-
-
 

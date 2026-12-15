@@ -34,8 +34,15 @@ struct l2tp_ip_sock {
 	/* inet_sock has to be the first member of l2tp_ip_sock */
 	struct inet_sock	inet;
 
-	u32			conn_id;
-	u32			peer_conn_id;
+	__u32			conn_id;
+	__u32			peer_conn_id;
+
+	__u64			tx_packets;
+	__u64			tx_bytes;
+	__u64			tx_errors;
+	__u64			rx_packets;
+	__u64			rx_bytes;
+	__u64			rx_errors;
 };
 
 static DEFINE_RWLOCK(l2tp_ip_lock);
@@ -61,7 +68,7 @@ static struct sock *__l2tp_ip_bind_lookup(struct net *net, __be32 laddr, int dif
 
 		if ((l2tp->conn_id == tunnel_id) &&
 		    net_eq(sock_net(sk), net) &&
-		    !(inet->inet_rcv_saddr && inet->inet_rcv_saddr != laddr) &&
+		    !(inet->rcv_saddr && inet->rcv_saddr != laddr) &&
 		    !(sk->sk_bound_dev_if && sk->sk_bound_dev_if != dif))
 			goto found;
 	}
@@ -208,7 +215,7 @@ discard:
 static int l2tp_ip_open(struct sock *sk)
 {
 	/* Prevent autobind. We don't have ports. */
-	inet_sk(sk)->inet_num = IPPROTO_L2TP;
+	inet_sk(sk)->num = IPPROTO_L2TP;
 
 	write_lock_bh(&l2tp_ip_lock);
 	sk_add_node(sk, &l2tp_ip_table);
@@ -221,7 +228,7 @@ static void l2tp_ip_close(struct sock *sk, long timeout)
 {
 	write_lock_bh(&l2tp_ip_lock);
 	hlist_del_init(&sk->sk_bind_node);
-	sk_del_node_init(sk);
+	hlist_del_init(&sk->sk_node);
 	write_unlock_bh(&l2tp_ip_lock);
 	sk_common_release(sk);
 }
@@ -229,7 +236,7 @@ static void l2tp_ip_close(struct sock *sk, long timeout)
 static void l2tp_ip_destroy_sock(struct sock *sk)
 {
 	struct sk_buff *skb;
-	struct l2tp_tunnel *tunnel = l2tp_sock_to_tunnel(sk);
+    struct l2tp_tunnel *tunnel = l2tp_sock_to_tunnel(sk);
 
 	while ((skb = __skb_dequeue_tail(&sk->sk_write_queue)) != NULL)
 		kfree_skb(skb);
@@ -276,9 +283,9 @@ static int l2tp_ip_bind(struct sock *sk, struct sockaddr *uaddr, int addr_len)
 		goto out;
 
 	if (addr->l2tp_addr.s_addr)
-		inet->inet_rcv_saddr = inet->inet_saddr = addr->l2tp_addr.s_addr;
+		inet->rcv_saddr = inet->saddr = addr->l2tp_addr.s_addr;
 	if (chk_addr_ret == RTN_MULTICAST || chk_addr_ret == RTN_BROADCAST)
-		inet->inet_saddr = 0;  /* Use device */
+		inet->saddr = 0;  /* Use device */
 	sk_dst_reset(sk);
 
 	l2tp_ip_sk(sk)->conn_id = addr->l2tp_conn_id;
@@ -289,7 +296,6 @@ static int l2tp_ip_bind(struct sock *sk, struct sockaddr *uaddr, int addr_len)
 	write_unlock_bh(&l2tp_ip_lock);
 	ret = 0;
 	sock_reset_flag(sk, SOCK_ZAPPED);
-
 out:
 	release_sock(sk);
 
@@ -303,32 +309,68 @@ out_in_use:
 
 static int l2tp_ip_connect(struct sock *sk, struct sockaddr *uaddr, int addr_len)
 {
-	struct sockaddr_l2tpip *lsa = (struct sockaddr_l2tpip *) uaddr;
 	int rc;
+	struct inet_sock *inet = inet_sk(sk);
+	struct sockaddr_l2tpip *lsa = (struct sockaddr_l2tpip *) uaddr;
+	struct rtable *rt;
+	__be32 saddr;
+	int oif;
 
+	rc = -EINVAL;
 	if (sock_flag(sk, SOCK_ZAPPED)) /* Must bind first - autobinding does not work */
-		return -EINVAL;
-
+		goto out;
 	if (addr_len < sizeof(*lsa))
-		return -EINVAL;
+		goto out;
 
+	rc = -EAFNOSUPPORT;
+	if (lsa->l2tp_family != AF_INET)
+		goto out;
+
+	sk_dst_reset(sk);
+
+	oif = sk->sk_bound_dev_if;
+	saddr = inet->saddr;
+
+	rc = -EINVAL;
 	if (ipv4_is_multicast(lsa->l2tp_addr.s_addr))
-		return -EINVAL;
+		goto out;
 
-	rc = ip4_datagram_connect(sk, uaddr, addr_len);
-	if (rc < 0)
-		return rc;
+	rc = ip_route_connect(&rt, lsa->l2tp_addr.s_addr, saddr,
+			       RT_CONN_FLAGS(sk), oif,
+			       IPPROTO_L2TP,
+			       0, 0, sk, true);
 
-	lock_sock(sk);
+	if (rc) {
+		if (rc == -ENETUNREACH)
+			IP_INC_STATS_BH(sock_net(sk), IPSTATS_MIB_OUTNOROUTES);
+		goto out;
+	}
+
+	rc = -ENETUNREACH;
+	if (rt->rt_flags & (RTCF_MULTICAST | RTCF_BROADCAST)) {
+		ip_rt_put(rt);
+		goto out;
+	}
 
 	l2tp_ip_sk(sk)->peer_conn_id = lsa->l2tp_conn_id;
+
+	if (!inet->saddr)
+		inet->saddr = rt->rt_src;
+	if (!inet->rcv_saddr)
+		inet->rcv_saddr = rt->rt_src;
+	inet->daddr = rt->rt_dst;
+	sk->sk_state = TCP_ESTABLISHED;
+	inet->id = jiffies;
+
+	sk_dst_set(sk, &rt->u.dst);
 
 	write_lock_bh(&l2tp_ip_lock);
 	hlist_del_init(&sk->sk_bind_node);
 	sk_add_bind_node(sk, &l2tp_ip_bind_table);
 	write_unlock_bh(&l2tp_ip_lock);
 
-	release_sock(sk);
+	rc = 0;
+out:
 	return rc;
 }
 
@@ -351,14 +393,14 @@ static int l2tp_ip_getname(struct socket *sock, struct sockaddr *uaddr,
 	memset(lsa, 0, sizeof(*lsa));
 	lsa->l2tp_family = AF_INET;
 	if (peer) {
-		if (!inet->inet_dport)
+		if (!inet->dport)
 			return -ENOTCONN;
 		lsa->l2tp_conn_id = lsk->peer_conn_id;
-		lsa->l2tp_addr.s_addr = inet->inet_daddr;
+		lsa->l2tp_addr.s_addr = inet->daddr;
 	} else {
-		__be32 addr = inet->inet_rcv_saddr;
+		__be32 addr = inet->rcv_saddr;
 		if (!addr)
-			addr = inet->inet_saddr;
+			addr = inet->saddr;
 		lsa->l2tp_conn_id = lsk->conn_id;
 		lsa->l2tp_addr.s_addr = addr;
 	}
@@ -391,6 +433,7 @@ static int l2tp_ip_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *m
 	struct sk_buff *skb;
 	int rc;
 	struct inet_sock *inet = inet_sk(sk);
+	struct ip_options *opt = inet->opt;
 	struct rtable *rt = NULL;
 	int connected = 0;
 	__be32 daddr;
@@ -420,7 +463,7 @@ static int l2tp_ip_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *m
 		if (sk->sk_state != TCP_ESTABLISHED)
 			goto out;
 
-		daddr = inet->inet_daddr;
+		daddr = inet->daddr;
 		connected = 1;
 	}
 
@@ -458,41 +501,39 @@ static int l2tp_ip_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *m
 
 	rcu_read_lock();
 	if (rt == NULL) {
-		const struct ip_options *inet_opt;
-
-		inet_opt = rcu_dereference(inet->opt);
-
 		/* Use correct destination address if we have options. */
-		if (inet_opt && inet_opt->srr)
-			daddr = inet_opt->faddr;
+		if (opt && opt->srr)
+			daddr = opt->faddr;
 
 		/* If this fails, retransmit mechanism of transport layer will
 		 * keep trying until route appears or the connection times
 		 * itself out.
 		 */
-		rt = ip_route_output_ports(sock_net(sk), sk,
-					   daddr, inet->inet_saddr,
-					   inet->inet_dport, inet->inet_sport,
-					   sk->sk_protocol, RT_CONN_FLAGS(sk),
-					   sk->sk_bound_dev_if);
-		if (IS_ERR(rt))
-			goto no_route;
-		if (connected) {
-			sk_setup_caps(sk, &rt->dst);
-		} else {
-			skb_dst_set(skb, &rt->dst);
-			goto xmit;
+	    {
+		    struct flowi fl = { .oif = sk->sk_bound_dev_if,
+					    .nl_u = { .ip4_u =
+							  { .daddr = daddr,
+						    .saddr = inet->saddr } },
+					    .proto = IPPROTO_L2TP };
+		    if (ip_route_output_key(sock_net(sk), &rt, &fl))
+			    goto no_route;
 		}
+		if (connected) {
+			sk_setup_caps(sk, &rt->u.dst);
+		} else {
+			skb_dst_set(skb, &rt->u.dst);
+			goto xmit;
+	    }
 	}
 
 	/* We dont need to clone dst here, it is guaranteed to not disappear.
 	 *  __dev_xmit_skb() might force a refcount if needed.
 	 */
-	skb_dst_set_noref(skb, &rt->dst);
+	skb_dst_set_noref(skb, &rt->u.dst);
 
 xmit:
 	/* Queue the packet to IP for output */
-	rc = ip_queue_xmit(skb);
+	rc = ip_queue_xmit(skb, 1);
 	rcu_read_unlock();
 
 error:
@@ -618,7 +659,6 @@ static struct inet_protosw l2tp_ip_protosw = {
 
 static struct net_protocol l2tp_ip_protocol __read_mostly = {
 	.handler	= l2tp_ip_recv,
-	.netns_ok	= 1,
 };
 
 static int __init l2tp_ip_init(void)

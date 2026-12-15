@@ -84,7 +84,7 @@
 #include <net/sock.h>
 #include <linux/ppp_channel.h>
 #include <linux/ppp_defs.h>
-#include <linux/ppp-ioctl.h>
+#include <linux/if_ppp.h>
 #include <linux/file.h>
 #include <linux/hash.h>
 #include <linux/sort.h>
@@ -97,10 +97,9 @@
 #include <net/ip.h>
 #include <net/udp.h>
 #include <net/xfrm.h>
-#include <net/inet_common.h>
 
 #include <asm/byteorder.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #include "l2tp_core.h"
 
@@ -234,8 +233,8 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 	if (sk->sk_state & PPPOX_BOUND) {
 		struct pppox_sock *po;
 		l2tp_dbg(session, PPPOL2TP_MSG_DATA,
-			 "%s: recv %d byte data frame, passing to ppp\n",
-			 session->name, data_len);
+		       "%s: recv %d byte data frame, passing to ppp\n",
+		       session->name, data_len);
 
 		/* We need to forget all info related to the L2TP packet
 		 * gathered in the skb as we are going to reuse the same
@@ -457,7 +456,7 @@ static void pppol2tp_session_close(struct l2tp_session *session)
 		inet_shutdown(sock, 2);
 		/* Don't let the session go away before our socket does */
 		l2tp_session_inc_refcount(session);
-	}
+		}
 	return;
 }
 
@@ -1010,8 +1009,8 @@ static int pppol2tp_session_ioctl(struct l2tp_session *session,
 	struct pppol2tp_ioc_stats stats;
 
 	l2tp_dbg(session, PPPOL2TP_MSG_CONTROL,
-		 "%s: pppol2tp_session_ioctl(cmd=%#x, arg=%#lx)\n",
-		 session->name, cmd, arg);
+	       "%s: pppol2tp_session_ioctl(cmd=%#x, arg=%#lx)\n",
+	       session->name, cmd, arg);
 
 	sk = ps->sock;
 	sock_hold(sk);
@@ -1140,8 +1139,8 @@ static int pppol2tp_tunnel_ioctl(struct l2tp_tunnel *tunnel,
 	struct pppol2tp_ioc_stats stats;
 
 	l2tp_dbg(tunnel, PPPOL2TP_MSG_CONTROL,
-		 "%s: pppol2tp_tunnel_ioctl(cmd=%#x, arg=%#lx)\n",
-		 tunnel->name, cmd, arg);
+	       "%s: pppol2tp_tunnel_ioctl(cmd=%#x, arg=%#lx)\n",
+	       tunnel->name, cmd, arg);
 
 	sk = tunnel->sock;
 	sock_hold(sk);
@@ -1439,19 +1438,19 @@ static int pppol2tp_session_getsockopt(struct sock *sk,
 	case PPPOL2TP_SO_RECVSEQ:
 		*val = session->recv_seq;
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-			  "%s: get recv_seq=%d\n", session->name, *val);
+		       "%s: get recv_seq=%d\n", session->name, *val);
 		break;
 
 	case PPPOL2TP_SO_SENDSEQ:
 		*val = session->send_seq;
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-			  "%s: get send_seq=%d\n", session->name, *val);
+		       "%s: get send_seq=%d\n", session->name, *val);
 		break;
 
 	case PPPOL2TP_SO_LNSMODE:
 		*val = session->lns_mode;
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-			  "%s: get lns_mode=%d\n", session->name, *val);
+		       "%s: get lns_mode=%d\n", session->name, *val);
 		break;
 
 	case PPPOL2TP_SO_DEBUG:
@@ -1463,7 +1462,7 @@ static int pppol2tp_session_getsockopt(struct sock *sk,
 	case PPPOL2TP_SO_REORDERTO:
 		*val = (int) jiffies_to_msecs(session->reorder_timeout);
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-			  "%s: get reorder_timeout=%d\n", session->name, *val);
+		       "%s: get reorder_timeout=%d\n", session->name, *val);
 		break;
 
 	default:
@@ -1745,8 +1744,7 @@ static __net_init int pppol2tp_init_net(struct net *net)
 	struct proc_dir_entry *pde;
 	int err = 0;
 
-	pde = proc_create("pppol2tp", S_IRUGO, net->proc_net,
-			  &pppol2tp_proc_fops);
+	pde = proc_net_fops_create(net, "pppol2tp", S_IRUGO, &pppol2tp_proc_fops);
 	if (!pde) {
 		err = -ENOMEM;
 		goto out;
@@ -1758,13 +1756,12 @@ out:
 
 static __net_exit void pppol2tp_exit_net(struct net *net)
 {
-	remove_proc_entry("pppol2tp", net->proc_net);
+	proc_net_remove(net, "pppol2tp");
 }
 
 static struct pernet_operations pppol2tp_net_ops = {
 	.init = pppol2tp_init_net,
 	.exit = pppol2tp_exit_net,
-	.id   = &pppol2tp_net_id,
 };
 
 /*****************************************************************************
@@ -1809,7 +1806,7 @@ static int __init pppol2tp_init(void)
 {
 	int err;
 
-	err = register_pernet_device(&pppol2tp_net_ops);
+	err = register_pernet_gen_device(&pppol2tp_net_id, &pppol2tp_net_ops);
 	if (err)
 		goto out;
 
@@ -1839,7 +1836,7 @@ out_unregister_pppox:
 out_unregister_pppol2tp_proto:
 	proto_unregister(&pppol2tp_sk_proto);
 out_unregister_pppol2tp_pernet:
-	unregister_pernet_device(&pppol2tp_net_ops);
+	unregister_pernet_gen_device(pppol2tp_net_id, &pppol2tp_net_ops);
 	goto out;
 }
 
@@ -1850,7 +1847,7 @@ static void __exit pppol2tp_exit(void)
 #endif
 	unregister_pppox_proto(PX_PROTO_OL2TP);
 	proto_unregister(&pppol2tp_sk_proto);
-	unregister_pernet_device(&pppol2tp_net_ops);
+	unregister_pernet_gen_device(pppol2tp_net_id, &pppol2tp_net_ops);
 }
 
 module_init(pppol2tp_init);
@@ -1860,4 +1857,3 @@ MODULE_AUTHOR("James Chapman <jchapman@katalix.com>");
 MODULE_DESCRIPTION("PPP over L2TP over UDP");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(PPPOL2TP_DRV_VERSION);
-MODULE_ALIAS("pppox-proto-" __stringify(PX_PROTO_OL2TP));

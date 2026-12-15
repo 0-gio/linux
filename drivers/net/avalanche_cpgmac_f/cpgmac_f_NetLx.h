@@ -44,12 +44,15 @@
 
 #include "ddc_cpgmac_f.h"
 #include "cpgmac_f_NetLxCfg.h"
+#ifdef CONFIG_INET_LRO 
 #include <linux/inet_lro.h>
+#endif
 
 extern int cpmac_debug_mode;
 
-#define dbgPrint(format,args...) if (cpmac_debug_mode) printk(format,##args)
-#define errPrint printk
+#define NEW_NAPI
+#define dbgPrint(format,args...) if (cpmac_debug_mode) printk(KERN_DEBUG format,##args)
+#define errPrint(format,args...) printk(KERN_ERR format, ##args)
 
 /* Misc Error codes */
 #define CPMAC_DDA_INTERNAL_FAILURE  -1
@@ -157,17 +160,20 @@ typedef struct _CpmacNetDevice {
     struct timer_list cpmac_txpoll_timer;   /**< Timer used for polling tc complete */
     struct timer_list cpmac_rxpoll_timer;   /**< Timer for receive operation */
 #endif
+#ifdef NEW_NAPI
+	struct napi_struct      napi;
+#endif
 
+#ifdef CONFIG_INET_LRO 
 #define CPGMAC_MAX_LRO_ENTRIES  8
 
 	struct net_lro_mgr lro_mgr;
 	struct net_lro_desc lro_arr[CPGMAC_MAX_LRO_ENTRIES];
-	
-	struct napi_struct napi;
+#endif
 
 } CpmacNetDevice;
 
-#ifdef CONFIG_ARM_AVALANCHE_PPD
+#ifdef CONFIG_TI_PACKET_PROCESSOR
 struct EPI {
     unsigned int word0; /* Word 0 contains priority and drop precedence, Ingress peripheral and EPI flags. */
     unsigned int word1; /* Word 1 contains PTID and Session information */
@@ -179,12 +185,18 @@ struct EPI {
  */
 int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev);
 
-irqreturn_t cpmac_hal_tx_isr(int irq, void *dev_id);
+
+#ifdef NEW_NAPI
 irqreturn_t cpmac_hal_rx_isr(int irq, void *dev_id);
+irqreturn_t cpmac_hal_tx_isr(int irq, void *dev_id);
+#else /*--- #ifdef NEW_NAPI ---*/
+irqreturn_t cpmac_hal_rx_isr(int irq, void *dev_id, struct pt_regs *regs);
+irqreturn_t cpmac_hal_tx_isr(int irq, void *dev_id, struct pt_regs *regs);
+#endif /*--- #ifdef NEW_NAPI ---*/
 
 Ptr DDA_cpmac_net_alloc_rx_buf(CpmacNetDevice * hDDA, Int bufSize,
                                DDC_NetDataToken * dataToken,
-                               Uint32 channel, Ptr allocArgs);
+                               Ptr allocArgs);
 PAL_Result DDA_cpmac_net_free_rx_buf(CpmacNetDevice * hDDA, Ptr buffer,
                                      DDC_NetDataToken dataToken,
                                      Uint32 channel, Ptr freeArgs);

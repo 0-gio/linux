@@ -33,11 +33,10 @@
 #include <linux/serio.h>
 #include <linux/err.h>
 #include <linux/platform_device.h>
-#include <linux/io.h>
-#include <linux/slab.h>
 
 #include <asm/irq.h>
 #include <mach/hardware.h>
+#include <asm/io.h>
 #include <asm/hardware/iomd.h>
 #include <asm/system.h>
 
@@ -90,7 +89,7 @@ static int rpckbd_open(struct serio *port)
 
 	if (request_irq(IRQ_KEYBOARDTX, rpckbd_tx, 0, "rpckbd", port) != 0) {
 		printk(KERN_ERR "rpckbd.c: Could not allocate keyboard transmit IRQ\n");
-		free_irq(IRQ_KEYBOARDRX, port);
+		free_irq(IRQ_KEYBOARDRX, NULL);
 		return -EBUSY;
 	}
 

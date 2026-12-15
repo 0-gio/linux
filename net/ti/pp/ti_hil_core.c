@@ -250,6 +250,42 @@ int ti_hil_register_profile (TI_HIL_PROFILE* ptr_profile)
 }
 
 /**************************************************************************
+ * FUNCTION NAME : ti_hil_unregister_profile
+ **************************************************************************
+ * DESCRIPTION   :
+ *  The function is used to unregister the HIL Profile.
+ *
+ * RETURNS       :
+ *  0   -   Success
+ *  <0  -   Error
+ **************************************************************************/
+int ti_hil_unregister_profile (void)
+{
+    /* Ensure that the HIL has been initialized before proceeding. */
+    if (hil_mcb.initialized == 0)
+        return -1;
+
+    /* Check if there exists a profile. */
+    if (hil_mcb.active_profile == NULL)
+    {
+        printk ("Error: No active profile exists to be unloaded\n");
+        return -1;
+    }
+
+    /* Unload the profile and clean memory. */
+    if (ti_hil_unload_profile (hil_mcb.active_profile) < 0)
+    {
+        printk ("HIL Core Error: Unable to unload profile %s\n", hil_mcb.active_profile->name);
+        return -1;
+    }
+
+    /* Clean the allocated block of memory. */
+    kfree (hil_mcb.active_profile);
+    hil_mcb.active_profile = NULL;  
+    return 0;
+}
+
+/**************************************************************************
  * FUNCTION NAME : ti_hil_initialize
  **************************************************************************
  * DESCRIPTION   :
@@ -278,6 +314,36 @@ int ti_hil_initialize (void)
     return 0;
 }
 
+/**************************************************************************
+ * FUNCTION NAME : ti_hil_deinitialize
+ **************************************************************************
+ * DESCRIPTION   :
+ *  Deinitialize the HIL Core Layer.
+ *
+ * RETURNS       :
+ *  0   -   Success
+ *  <0  -   Error
+ **************************************************************************/
+int ti_hil_deinitialize(void)
+{
+    /* Check if there is an active profile and if so; unload it automatically! */
+    if (hil_mcb.active_profile != NULL)
+    {
+        /* Unload the currently active profile and clean memory. */
+        ti_hil_unregister_profile ();
+    }
+
+    /* Unregister the device notifier. */
+    unregister_netdevice_notifier (&hil_dev_notifier_block);
+
+    /* Unregister the inetaddr notifier. */
+    unregister_inetaddr_notifier (&hil_inetaddr_notifier_block);
+
+    /* The HIL core is not operational now. */
+    hil_mcb.initialized = 0;
+    printk ("HIL Core succesfully deinitialized\n");
+    return 0;
+}
 
 /**************************************************************************
  * FUNCTION NAME : ti_hil_pp_event
@@ -292,42 +358,6 @@ int ti_hil_initialize (void)
 int ti_hil_pp_event(unsigned long val, void *v)
 {
     return blocking_notifier_call_chain(&pp_chain, val, v);
-}
-
-/**************************************************************************
- * FUNCTION NAME : ti_hil_clone_netdev_pp_info
- **************************************************************************
- * DESCRIPTION   :
- *  Copies all the relevant PP PID information from one network device to another
- *
- * RETURNS       :
- *  None
- **************************************************************************/
-void ti_hil_clone_netdev_pp_info(struct net_device *newDev, struct net_device *origDev)
-{
-#ifdef CONFIG_ARM_AVALANCHE_PPD
-    /*
-	 * really, really bad Intel didn't know it's own code.
-	 * only vpid_block should be copied, because other members are
-	 * only for devices that have a PID.
-	 *
-	 * 2014-03-14 c.paeth@avm.de
-	 */
-    memcpy((void *)&newDev->vpid_block, (void *)&origDev->vpid_block, sizeof(TI_PP_VPID));
-#else
-	/*
-	 * Because we install egress hook also for PID devices and let
-	 * egress hook for PID devices install sessions, we do not copy
-	 * pid_handle.
-	 *   2015-01-10 calle
-	 */
-    memcpy((void *)&PA_DEVINFO(newDev)->vpid_block, (void *)&PA_DEVINFO(origDev)->vpid_block, sizeof(AVALANCHE_PP_VPID_INFO_t));
-    PA_DEVINFO(newDev)->qos_setup_hook = PA_DEVINFO(origDev)->qos_setup_hook;
-    PA_DEVINFO(newDev)->qos_shutdown_hook = PA_DEVINFO(origDev)->qos_shutdown_hook;
-    PA_DEVINFO(newDev)->qos_select_hook = PA_DEVINFO(origDev)->qos_select_hook;
-    PA_DEVINFO(newDev)->qos_virtual_scheme_idx  = PA_DEVINFO(origDev)->qos_virtual_scheme_idx;
-    newDev->devInstance = origDev->devInstance;
-#endif
 }
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
@@ -430,7 +460,9 @@ int ti_hil_unregister_delete_session_notification(void)
 
 /* Export all the Symbols for Linux; so that these can be called from modules. */
 EXPORT_SYMBOL(ti_hil_initialize);
+EXPORT_SYMBOL(ti_hil_deinitialize);
 EXPORT_SYMBOL(ti_hil_register_profile);
+EXPORT_SYMBOL(ti_hil_unregister_profile);
 EXPORT_SYMBOL(ti_hil_pp_event);
 #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
 /* DOCSIS Packet processor start/delete session notification API */

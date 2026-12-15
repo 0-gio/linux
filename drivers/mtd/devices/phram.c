@@ -1,5 +1,5 @@
 /**
- * Copyright (c) ????		Jochen Sch‰uble <psionic@psionic.de>
+ * Copyright (c) ????		Jochen Sch√§uble <psionic@psionic.de>
  * Copyright (c) 2003-2004	Joern Engel <joern@wh.fh-wedel.de>
  *
  * Usage:
@@ -14,9 +14,6 @@
  * Example:
  *	phram=swap,64Mi,128Mi phram=test,900Mi,1Mi
  */
-
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <asm/io.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -28,6 +25,8 @@
 #include <linux/mtd/partitions.h>
 #include <linux/ctype.h>
 
+#define ERROR(fmt, args...) printk(KERN_ERR "phram: " fmt , ## args)
+
 struct phram_mtd_list {
 	struct mtd_info mtd;
 	struct list_head list;
@@ -37,7 +36,6 @@ static LIST_HEAD(phram_list);
 
 static const char *cmdline = NULL;
 static struct mtd_info *curr_mtd = NULL;
-static int inited = 0;
 
 static int phram_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
@@ -122,7 +120,6 @@ static void unregister_devices(void)
 	list_for_each_entry_safe(this, safe, &phram_list, list) {
 		del_mtd_device(&this->mtd);
 		iounmap(this->mtd.priv);
-		kfree(this->mtd.name);
 		kfree(this);
 	}
 }
@@ -139,7 +136,7 @@ static int register_device(char *name, unsigned long start, unsigned long len)
 	ret = -EIO;
 	new->mtd.priv = ioremap(start, len);
 	if (!new->mtd.priv) {
-		pr_err("ioremap failed\n");
+		ERROR("ioremap failed\n");
 		goto out1;
 	}
 
@@ -159,7 +156,7 @@ static int register_device(char *name, unsigned long start, unsigned long len)
 
 	ret = -EAGAIN;
 	if (add_mtd_device(&new->mtd)) {
-		pr_err("Failed to register new device\n");
+		ERROR("Failed to register new device\n");
 		goto out2;
 	}
 
@@ -241,8 +238,8 @@ static inline void kill_final_newline(char *str)
 
 
 #define parse_err(fmt, args...) do {	\
-	pr_err(fmt , ## args);	\
-	return 1;		\
+	ERROR(fmt , ## args);	\
+	return 0;		\
 } while (0)
 
 static int phram_setup(const char *val, struct kernel_param *kp)
@@ -253,14 +250,6 @@ static int phram_setup(const char *val, struct kernel_param *kp)
 	uint32_t start;
 	uint32_t len;
 	int i, ret;
-
-    if (!inited)
-    {
-        /* Before module init, just save the command line for later */
-        cmdline = val;
-        /* Nothing more to do here */
-        return 0;
-    }
 
 	if (strnlen(val, sizeof(buf)) >= sizeof(buf))
 		parse_err("parameter too long\n");
@@ -278,8 +267,16 @@ static int phram_setup(const char *val, struct kernel_param *kp)
 		parse_err("not enough arguments\n");
 
 	ret = parse_name(&name, token[0]);
+	if (ret == -ENOMEM)
+    {
+        /* Try later */
+        cmdline = val;
+		parse_err("out of memory\n");
+    }
+	if (ret == -ENOSPC)
+		parse_err("name too long\n");
 	if (ret)
-		return ret;
+		return 0;
 
 	ret = parse_num32(&start, token[1]);
 	if (ret) {
@@ -293,13 +290,9 @@ static int phram_setup(const char *val, struct kernel_param *kp)
 		parse_err("illegal device length\n");
 	}
 
-	ret = register_device(name, start, len);
-	if (!ret)
-		pr_info("%s device: %#x at %#x\n", name, len, start);
-	else
-		kfree(name);
+	register_device(name, start, len);
 
-	return ret;
+	return 0;
 }
 
 module_param_call(phram, phram_setup, NULL, NULL, 000);
@@ -309,8 +302,6 @@ MODULE_PARM_DESC(phram, "Memory region to map. \"phram=<name>,<start>,<length>\"
 static int __init init_phram(void)
 {
     int ret = 0;
-
-    inited = 1;
 
     if (cmdline != NULL)
     {
@@ -331,8 +322,8 @@ static int __init init_phram(void)
 
             if (nr_parts > 0) {
                 for (i = 0; i < nr_parts; i++){
-                    printk("partitions[%d] = ""{.name = %s, .offset = 0x%.8llx,"
-                          ".size = 0x%.8llx (%lluK) }\n",i, parts[i].name,
+                    printk("partitions[%d] = ""{.name = %s, .offset = 0x%.8x,"
+                          ".size = 0x%.8x (%uK) }\n",i, parts[i].name,
                           parts[i].offset,parts[i].size,
                           parts[i].size / 1024);
                 }

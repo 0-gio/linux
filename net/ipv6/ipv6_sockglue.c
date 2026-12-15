@@ -36,7 +36,6 @@
 #include <linux/init.h>
 #include <linux/sysctl.h>
 #include <linux/netfilter.h>
-#include <linux/slab.h>
 
 #include <net/sock.h>
 #include <net/snmp.h>
@@ -55,6 +54,8 @@
 
 #include <asm/uaccess.h>
 
+DEFINE_SNMP_STAT(struct ipstats_mib, ipv6_statistics) __read_mostly;
+
 struct ip6_ra_chain *ip6_ra_chain;
 DEFINE_RWLOCK(ip6_ra_lock);
 
@@ -63,7 +64,7 @@ int ip6_ra_control(struct sock *sk, int sel)
 	struct ip6_ra_chain *ra, *new_ra, **rap;
 
 	/* RA packet may be delivered ONLY to IPPROTO_RAW socket */
-	if (sk->sk_type != SOCK_RAW || inet_sk(sk)->inet_num != IPPROTO_RAW)
+	if (sk->sk_type != SOCK_RAW || inet_sk(sk)->num != IPPROTO_RAW)
 		return -ENOPROTOOPT;
 
 	new_ra = (sel>=0) ? kmalloc(sizeof(*new_ra), GFP_KERNEL) : NULL;
@@ -105,16 +106,16 @@ struct ipv6_txoptions *ipv6_update_options(struct sock *sk,
 	if (inet_sk(sk)->is_icsk) {
 		if (opt &&
 		    !((1 << sk->sk_state) & (TCPF_LISTEN | TCPF_CLOSE)) &&
-		    inet_sk(sk)->inet_daddr != LOOPBACK4_IPV6) {
+		    inet_sk(sk)->daddr != LOOPBACK4_IPV6) {
 			struct inet_connection_sock *icsk = inet_csk(sk);
 			icsk->icsk_ext_hdr_len = opt->opt_flen + opt->opt_nflen;
 			icsk->icsk_sync_mss(sk, icsk->icsk_pmtu_cookie);
 		}
 		opt = xchg(&inet6_sk(sk)->opt, opt);
 	} else {
-		spin_lock(&sk->sk_dst_lock);
+		write_lock(&sk->sk_dst_lock);
 		opt = xchg(&inet6_sk(sk)->opt, opt);
-		spin_unlock(&sk->sk_dst_lock);
+		write_unlock(&sk->sk_dst_lock);
 	}
 	sk_dst_reset(sk);
 
@@ -122,7 +123,7 @@ struct ipv6_txoptions *ipv6_update_options(struct sock *sk,
 }
 
 static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
-		    char __user *optval, unsigned int optlen)
+		    char __user *optval, int optlen)
 {
 	struct ipv6_pinfo *np = inet6_sk(sk);
 	struct net *net = sock_net(sk);
@@ -217,7 +218,8 @@ static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
 			if (opt)
 				sock_kfree_s(sk, opt, opt->tot_len);
 			pktopt = xchg(&np->pktoptions, NULL);
-			kfree_skb(pktopt);
+			if (pktopt)
+				kfree_skb(pktopt);
 
 			sk->sk_destruct = inet_sock_destruct;
 			/*
@@ -233,7 +235,7 @@ static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
 
 	case IPV6_V6ONLY:
 		if (optlen < sizeof(int) ||
-		    inet_sk(sk)->inet_num)
+		    inet_sk(sk)->num)
 			goto e_inval;
 		np->ipv6only = valbool;
 		retv = 0;
@@ -259,6 +261,7 @@ static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
 		retv = 0;
 		break;
 #endif
+
 	case IPV6_RECVHOPLIMIT:
 		if (optlen < sizeof(int))
 			goto e_inval;
@@ -320,9 +323,6 @@ static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
 			goto e_inval;
 		if (val < -1 || val > 0xff)
 			goto e_inval;
-		/* RFC 3542, 6.5: default traffic class of 0x0 */
-		if (val == -1)
-			val = 0;
 		np->tclass = val;
 		retv = 0;
 		break;
@@ -338,32 +338,6 @@ static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
 		if (optlen < sizeof(int))
 			goto e_inval;
 		np->rxopt.bits.rxflow = valbool;
-		retv = 0;
-		break;
-
-	case IPV6_RECVPATHMTU:
-		if (optlen < sizeof(int))
-			goto e_inval;
-		np->rxopt.bits.rxpmtu = valbool;
-		retv = 0;
-		break;
-
-	case IPV6_TRANSPARENT:
-		if (!capable(CAP_NET_ADMIN)) {
-			retv = -EPERM;
-			break;
-		}
-		if (optlen < sizeof(int))
-			goto e_inval;
-		/* we don't have a separate transparent bit for IPV6 we use the one in the IPv4 socket */
-		inet_sk(sk)->transparent = valbool;
-		retv = 0;
-		break;
-
-	case IPV6_RECVORIGDSTADDR:
-		if (optlen < sizeof(int))
-			goto e_inval;
-		np->rxopt.bits.rxorigdstaddr = valbool;
 		retv = 0;
 		break;
 
@@ -414,6 +388,10 @@ static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
 			default:
 				goto sticky_done;
 			}
+
+			if ((rthdr->hdrlen & 1) ||
+			    (rthdr->hdrlen >> 1) != rthdr->segments_left)
+				goto sticky_done;
 		}
 
 		retv = 0;
@@ -424,38 +402,15 @@ sticky_done:
 		break;
 	}
 
-	case IPV6_PKTINFO:
-	{
-		struct in6_pktinfo pkt;
-
-		if (optlen == 0)
-			goto e_inval;
-		else if (optlen < sizeof(struct in6_pktinfo) || optval == NULL)
-			goto e_inval;
-
-		if (copy_from_user(&pkt, optval, sizeof(struct in6_pktinfo))) {
-				retv = -EFAULT;
-				break;
-		}
-		if (sk->sk_bound_dev_if && pkt.ipi6_ifindex != sk->sk_bound_dev_if)
-			goto e_inval;
-
-		np->sticky_pktinfo.ipi6_ifindex = pkt.ipi6_ifindex;
-		ipv6_addr_copy(&np->sticky_pktinfo.ipi6_addr, &pkt.ipi6_addr);
-		retv = 0;
-		break;
-	}
-
 	case IPV6_2292PKTOPTIONS:
 	{
 		struct ipv6_txoptions *opt = NULL;
 		struct msghdr msg;
-		struct flowi6 fl6;
+		struct flowi fl;
 		int junk;
 
-		memset(&fl6, 0, sizeof(fl6));
-		fl6.flowi6_oif = sk->sk_bound_dev_if;
-		fl6.flowi6_mark = sk->sk_mark;
+		fl.fl6_flowlabel = 0;
+		fl.oif = sk->sk_bound_dev_if;
 
 		if (optlen == 0)
 			goto update;
@@ -481,8 +436,7 @@ sticky_done:
 		msg.msg_controllen = optlen;
 		msg.msg_control = (void*)(opt+1);
 
-		retv = datagram_send_ctl(net, &msg, &fl6, opt, &junk, &junk,
-					 &junk);
+		retv = datagram_send_ctl(net, &msg, &fl, opt, &junk, &junk);
 		if (retv)
 			goto done;
 update:
@@ -529,17 +483,13 @@ done:
 			goto e_inval;
 
 		if (val) {
-			struct net_device *dev;
-
 			if (sk->sk_bound_dev_if && sk->sk_bound_dev_if != val)
 				goto e_inval;
 
-			dev = dev_get_by_index(net, val);
-			if (!dev) {
+			if (__dev_get_by_index(net, val) == NULL) {
 				retv = -ENODEV;
 				break;
 			}
-			dev_put(dev);
 		}
 		np->mcast_oif = val;
 		retv = 0;
@@ -698,7 +648,7 @@ done:
 	case IPV6_MTU_DISCOVER:
 		if (optlen < sizeof(int))
 			goto e_inval;
-		if (val < IP_PMTUDISC_DONT || val > IP_PMTUDISC_PROBE)
+		if (val<0 || val>3)
 			goto e_inval;
 		np->pmtudisc = val;
 		retv = 0;
@@ -798,17 +748,6 @@ pref_skip_coa:
 
 		break;
 	    }
-	case IPV6_MINHOPCOUNT:
-		if (optlen < sizeof(int))
-			goto e_inval;
-		if (val < 0 || val > 255)
-			goto e_inval;
-		np->min_hopcount = val;
-		break;
-	case IPV6_DONTFRAG:
-		np->dontfrag = valbool;
-		retv = 0;
-		break;
 	}
 
 	release_sock(sk);
@@ -821,7 +760,7 @@ e_inval:
 }
 
 int ipv6_setsockopt(struct sock *sk, int level, int optname,
-		    char __user *optval, unsigned int optlen)
+		    char __user *optval, int optlen)
 {
 	int err;
 
@@ -849,7 +788,7 @@ EXPORT_SYMBOL(ipv6_setsockopt);
 
 #ifdef CONFIG_COMPAT
 int compat_ipv6_setsockopt(struct sock *sk, int level, int optname,
-			   char __user *optval, unsigned int optlen)
+			   char __user *optval, int optlen)
 {
 	int err;
 
@@ -984,10 +923,8 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 		} else {
 			if (np->rxopt.bits.rxinfo) {
 				struct in6_pktinfo src_info;
-				src_info.ipi6_ifindex = np->mcast_oif ? np->mcast_oif :
-					np->sticky_pktinfo.ipi6_ifindex;
-				np->mcast_oif? ipv6_addr_copy(&src_info.ipi6_addr, &np->daddr) :
-					ipv6_addr_copy(&src_info.ipi6_addr, &(np->sticky_pktinfo.ipi6_addr));
+				src_info.ipi6_ifindex = np->mcast_oif ? np->mcast_oif : sk->sk_bound_dev_if;
+				ipv6_addr_copy(&src_info.ipi6_addr, &np->daddr);
 				put_cmsg(&msg, SOL_IPV6, IPV6_PKTINFO, sizeof(src_info), &src_info);
 			}
 			if (np->rxopt.bits.rxhlim) {
@@ -996,10 +933,8 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 			}
 			if (np->rxopt.bits.rxoinfo) {
 				struct in6_pktinfo src_info;
-				src_info.ipi6_ifindex = np->mcast_oif ? np->mcast_oif :
-					np->sticky_pktinfo.ipi6_ifindex;
-				np->mcast_oif? ipv6_addr_copy(&src_info.ipi6_addr, &np->daddr) :
-					ipv6_addr_copy(&src_info.ipi6_addr, &(np->sticky_pktinfo.ipi6_addr));
+				src_info.ipi6_ifindex = np->mcast_oif ? np->mcast_oif : sk->sk_bound_dev_if;
+				ipv6_addr_copy(&src_info.ipi6_addr, &np->daddr);
 				put_cmsg(&msg, SOL_IPV6, IPV6_2292PKTINFO, sizeof(src_info), &src_info);
 			}
 			if (np->rxopt.bits.rxohlim) {
@@ -1013,13 +948,14 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 	case IPV6_MTU:
 	{
 		struct dst_entry *dst;
-
 		val = 0;
-		rcu_read_lock();
-		dst = __sk_dst_get(sk);
-		if (dst)
+		lock_sock(sk);
+		dst = sk_dst_get(sk);
+		if (dst) {
 			val = dst_mtu(dst);
-		rcu_read_unlock();
+			dst_release(dst);
+		}
+		release_sock(sk);
 		if (!val)
 			return -ENOTCONN;
 		break;
@@ -1032,14 +968,16 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 	case IPV6_RECVPKTINFO:
 		val = np->rxopt.bits.rxinfo;
 		break;
+
+	case IPV6_2292PKTINFO:
+		val = np->rxopt.bits.rxoinfo;
+		break;
+
 #ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
     case TI_IPV6_PKTINFO:
 		val = np->rxopt.bits.ti_rxinfo;
 		break;
 #endif
-	case IPV6_2292PKTINFO:
-		val = np->rxopt.bits.rxoinfo;
-		break;
 
 	case IPV6_RECVHOPLIMIT:
 		val = np->rxopt.bits.rxhlim;
@@ -1091,6 +1029,8 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 
 	case IPV6_TCLASS:
 		val = np->tclass;
+		if (val < 0)
+			val = 0;
 		break;
 
 	case IPV6_RECVTCLASS:
@@ -1099,46 +1039,6 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 
 	case IPV6_FLOWINFO:
 		val = np->rxopt.bits.rxflow;
-		break;
-
-	case IPV6_RECVPATHMTU:
-		val = np->rxopt.bits.rxpmtu;
-		break;
-
-	case IPV6_PATHMTU:
-	{
-		struct dst_entry *dst;
-		struct ip6_mtuinfo mtuinfo;
-
-		if (len < sizeof(mtuinfo))
-			return -EINVAL;
-
-		len = sizeof(mtuinfo);
-		memset(&mtuinfo, 0, sizeof(mtuinfo));
-
-		rcu_read_lock();
-		dst = __sk_dst_get(sk);
-		if (dst)
-			mtuinfo.ip6m_mtu = dst_mtu(dst);
-		rcu_read_unlock();
-		if (!mtuinfo.ip6m_mtu)
-			return -ENOTCONN;
-
-		if (put_user(len, optlen))
-			return -EFAULT;
-		if (copy_to_user(optval, &mtuinfo, len))
-			return -EFAULT;
-
-		return 0;
-		break;
-	}
-
-	case IPV6_TRANSPARENT:
-		val = inet_sk(sk)->transparent;
-		break;
-
-	case IPV6_RECVORIGDSTADDR:
-		val = np->rxopt.bits.rxorigdstaddr;
 		break;
 
 	case IPV6_UNICAST_HOPS:
@@ -1151,14 +1051,12 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 		else
 			val = np->mcast_hops;
 
-		if (val < 0) {
-			rcu_read_lock();
-			dst = __sk_dst_get(sk);
-			if (dst)
+		dst = sk_dst_get(sk);
+		if (dst) {
+			if (val < 0)
 				val = ip6_dst_hoplimit(dst);
-			rcu_read_unlock();
+			dst_release(dst);
 		}
-
 		if (val < 0)
 			val = sock_net(sk)->ipv6.devconf_all->hop_limit;
 		break;
@@ -1200,14 +1098,6 @@ static int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
 			val |= IPV6_PREFER_SRC_COA;
 		else
 			val |= IPV6_PREFER_SRC_HOME;
-		break;
-
-	case IPV6_MINHOPCOUNT:
-		val = np->min_hopcount;
-		break;
-
-	case IPV6_DONTFRAG:
-		val = np->dontfrag;
 		break;
 
 	default:

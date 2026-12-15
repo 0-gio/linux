@@ -33,11 +33,12 @@
 EXTRA_CFLAGS        += -DCPMAC_CACHE_WRITEBACK_MODE 
 #EXTRA_CFLAGS        += -DCPMAC_DDA_CACHE_INVALIDATE_FIX
 
-EXTRA_CFLAGS        += -DCPGMAC_PORTSEG_TASKLET_MODE
-EXTRA_CFLAGS        += -DTX_TASKLET_MODE
+#EXTRA_CFLAGS        += -DCPGMAC_PORTSEG_TASKLET_MODE
+#EXTRA_CFLAGS        += -DTX_TASKLET_MODE
 #EXTRA_CFLAGS        += -DRX_TASKLET_MODE
 # DDC
 #EXTRA_CFLAGS        += -DCPMAC_DDC_DEBUG
+#EXTRA_CFLAGS        += -DCPMAC_DDC_DEBUG_DEFAULT_FLAG=CPMAC_DEBUG_PP
 #EXTRA_CFLAGS        += -DCPMAC_POLL_MODE
 EXTRA_CFLAGS        += -DCPGMAC_USE_ACC_LIST 
 
@@ -57,17 +58,17 @@ EXTRA_CFLAGS		+= -DCPMAC_INCLUDE_ASSERT
 #EXTRA_CFLAGS        += -DCPMAC_USE_ENV
 
 #should point to the location of the psp_trace.h
-EXTRA_CFLAGS += -I$(srctree)/include/linux 
+EXTRA_CFLAGS += -I$(TOPDIR)/include/linux
 
 
 #INCLUDE PATH FOR MIB SPECIFIC HEADER FILES
 
 ifeq ("$(PATHCHLEVEL)", "4")
-EXTRA_CFLAGS        += -I$(srctree)/include/asm-arm/arch-avalanche/generic
+EXTRA_CFLAGS        += -I$(TOPDIR)/include/asm/arch/generic
 O_TARGET := avalanche_cpgmac_f.o
 list-multi := avalanche_cpgmac_f.o
 else
-EXTRA_CFLAGS        += -I$(srctree)/include/asm-arm/arch-avalanche/generic
+EXTRA_CFLAGS        += -I$(TOPDIR)/include/asm/arch/generic
 endif
 
 obj-$(CONFIG_ARM_AVALANCHE_CPGMAC_F) += avalanche_cpgmac_f.o
@@ -89,12 +90,11 @@ endif
 ifeq ($(CONFIG_ARM_AVALANCHE_MARVELL_6060),y)
 avalanche_cpgmac_f-objs += csl_marvell6063.o
 endif
-ifeq ($(CONFIG_ARM_AVALANCHE_ATHEROS_8328N),y)
-avalanche_cpgmac_f-objs += csl_atheros8328N.o
-endif
+
+avalanche_cpgmac_f-objs +=  switch.o
 
 ifeq ("$(PATHCHLEVEL)", "4")
-include $(srctree)/Rules.make
+include $(TOPDIR)/Rules.make
 
 avalanche_cpgmac_f.o:        $(avalanche_cpgmac_f-objs)
 	$(LD) -r -o $@ $(avalanche_cpgmac_f-objs)

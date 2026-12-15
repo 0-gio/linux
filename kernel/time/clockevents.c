@@ -19,8 +19,6 @@
 #include <linux/smp.h>
 #include <linux/sysdev.h>
 
-#include "tick-internal.h"
-
 /* The registered clock event devices */
 static LIST_HEAD(clockevent_devices);
 static LIST_HEAD(clockevents_released);
@@ -29,7 +27,7 @@ static LIST_HEAD(clockevents_released);
 static RAW_NOTIFIER_HEAD(clockevents_chain);
 
 /* Protection for the above */
-static DEFINE_RAW_SPINLOCK(clockevents_lock);
+static DEFINE_SPINLOCK(clockevents_lock);
 
 /**
  * clockevents_delta2ns - Convert a latch value (device ticks) to nanoseconds
@@ -38,9 +36,10 @@ static DEFINE_RAW_SPINLOCK(clockevents_lock);
  *
  * Math helper, returns latch value converted to nanoseconds (bound checked)
  */
-u64 clockevent_delta2ns(unsigned long latch, struct clock_event_device *evt)
+unsigned long clockevent_delta2ns(unsigned long latch,
+				  struct clock_event_device *evt)
 {
-	u64 clc = (u64) latch << evt->shift;
+	u64 clc = ((u64) latch << evt->shift);
 
 	if (unlikely(!evt->mult)) {
 		evt->mult = 1;
@@ -50,12 +49,11 @@ u64 clockevent_delta2ns(unsigned long latch, struct clock_event_device *evt)
 	do_div(clc, evt->mult);
 	if (clc < 1000)
 		clc = 1000;
-	if (clc > KTIME_MAX)
-		clc = KTIME_MAX;
+	if (clc > LONG_MAX)
+		clc = LONG_MAX;
 
-	return clc;
+	return (unsigned long) clc;
 }
-EXPORT_SYMBOL_GPL(clockevent_delta2ns);
 
 /**
  * clockevents_set_mode - set the operating mode of a clock event device
@@ -70,17 +68,6 @@ void clockevents_set_mode(struct clock_event_device *dev,
 	if (dev->mode != mode) {
 		dev->set_mode(mode, dev);
 		dev->mode = mode;
-
-		/*
-		 * A nsec2cyc multiplicator of 0 is invalid and we'd crash
-		 * on it, so fix it up and emit a warning:
-		 */
-		if (mode == CLOCK_EVT_MODE_ONESHOT) {
-			if (unlikely(!dev->mult)) {
-				dev->mult = 1;
-				WARN_ON(1);
-			}
-		}
 	}
 }
 
@@ -137,12 +124,11 @@ int clockevents_program_event(struct clock_event_device *dev, ktime_t expires,
  */
 int clockevents_register_notifier(struct notifier_block *nb)
 {
-	unsigned long flags;
 	int ret;
 
-	raw_spin_lock_irqsave(&clockevents_lock, flags);
+	spin_lock(&clockevents_lock);
 	ret = raw_notifier_chain_register(&clockevents_chain, nb);
-	raw_spin_unlock_irqrestore(&clockevents_lock, flags);
+	spin_unlock(&clockevents_lock);
 
 	return ret;
 }
@@ -179,20 +165,24 @@ static void clockevents_notify_released(void)
  */
 void clockevents_register_device(struct clock_event_device *dev)
 {
-	unsigned long flags;
-
 	BUG_ON(dev->mode != CLOCK_EVT_MODE_UNUSED);
-	BUG_ON(!dev->cpumask);
+	/*
+	 * A nsec2cyc multiplicator of 0 is invalid and we'd crash
+	 * on it, so fix it up and emit a warning:
+	 */
+	if (unlikely(!dev->mult)) {
+		dev->mult = 1;
+		WARN_ON(1);
+	}
 
-	raw_spin_lock_irqsave(&clockevents_lock, flags);
+	spin_lock(&clockevents_lock);
 
 	list_add(&dev->list, &clockevent_devices);
 	clockevents_do_notify(CLOCK_EVT_NOTIFY_ADD, dev);
 	clockevents_notify_released();
 
-	raw_spin_unlock_irqrestore(&clockevents_lock, flags);
+	spin_unlock(&clockevents_lock);
 }
-EXPORT_SYMBOL_GPL(clockevents_register_device);
 
 /*
  * Noop handler when we shut down an event device
@@ -237,11 +227,9 @@ void clockevents_exchange_device(struct clock_event_device *old,
  */
 void clockevents_notify(unsigned long reason, void *arg)
 {
-	struct clock_event_device *dev, *tmp;
-	unsigned long flags;
-	int cpu;
+	struct list_head *node, *tmp;
 
-	raw_spin_lock_irqsave(&clockevents_lock, flags);
+	spin_lock(&clockevents_lock);
 	clockevents_do_notify(reason, arg);
 
 	switch (reason) {
@@ -250,25 +238,13 @@ void clockevents_notify(unsigned long reason, void *arg)
 		 * Unregister the clock event devices which were
 		 * released from the users in the notify chain.
 		 */
-		list_for_each_entry_safe(dev, tmp, &clockevents_released, list)
-			list_del(&dev->list);
-		/*
-		 * Now check whether the CPU has left unused per cpu devices
-		 */
-		cpu = *((int *)arg);
-		list_for_each_entry_safe(dev, tmp, &clockevent_devices, list) {
-			if (cpumask_test_cpu(cpu, dev->cpumask) &&
-			    cpumask_weight(dev->cpumask) == 1 &&
-			    !tick_is_broadcast_device(dev)) {
-				BUG_ON(dev->mode != CLOCK_EVT_MODE_UNUSED);
-				list_del(&dev->list);
-			}
-		}
+		list_for_each_safe(node, tmp, &clockevents_released)
+			list_del(node);
 		break;
 	default:
 		break;
 	}
-	raw_spin_unlock_irqrestore(&clockevents_lock, flags);
+	spin_unlock(&clockevents_lock);
 }
 EXPORT_SYMBOL_GPL(clockevents_notify);
 #endif

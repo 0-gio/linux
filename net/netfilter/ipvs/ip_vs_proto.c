@@ -13,13 +13,9 @@
  *
  */
 
-#define KMSG_COMPONENT "IPVS"
-#define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
-
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/skbuff.h>
-#include <linux/gfp.h>
 #include <linux/in.h>
 #include <linux/ip.h>
 #include <net/protocol.h>
@@ -60,35 +56,6 @@ static int __used __init register_ip_vs_protocol(struct ip_vs_protocol *pp)
 	return 0;
 }
 
-#if defined(CONFIG_IP_VS_PROTO_TCP) || defined(CONFIG_IP_VS_PROTO_UDP) || \
-    defined(CONFIG_IP_VS_PROTO_SCTP) || defined(CONFIG_IP_VS_PROTO_AH) || \
-    defined(CONFIG_IP_VS_PROTO_ESP)
-/*
- *	register an ipvs protocols netns related data
- */
-static int
-register_ip_vs_proto_netns(struct net *net, struct ip_vs_protocol *pp)
-{
-	struct netns_ipvs *ipvs = net_ipvs(net);
-	unsigned hash = IP_VS_PROTO_HASH(pp->protocol);
-	struct ip_vs_proto_data *pd =
-			kzalloc(sizeof(struct ip_vs_proto_data), GFP_ATOMIC);
-
-	if (!pd) {
-		pr_err("%s(): no memory.\n", __func__);
-		return -ENOMEM;
-	}
-	pd->pp = pp;	/* For speed issues */
-	pd->next = ipvs->proto_data_table[hash];
-	ipvs->proto_data_table[hash] = pd;
-	atomic_set(&pd->appcnt, 0);	/* Init app counter */
-
-	if (pp->init_netns != NULL)
-		pp->init_netns(net, pd);
-
-	return 0;
-}
-#endif
 
 /*
  *	unregister an ipvs protocol
@@ -111,29 +78,6 @@ static int unregister_ip_vs_protocol(struct ip_vs_protocol *pp)
 	return -ESRCH;
 }
 
-/*
- *	unregister an ipvs protocols netns data
- */
-static int
-unregister_ip_vs_proto_netns(struct net *net, struct ip_vs_proto_data *pd)
-{
-	struct netns_ipvs *ipvs = net_ipvs(net);
-	struct ip_vs_proto_data **pd_p;
-	unsigned hash = IP_VS_PROTO_HASH(pd->pp->protocol);
-
-	pd_p = &ipvs->proto_data_table[hash];
-	for (; *pd_p; pd_p = &(*pd_p)->next) {
-		if (*pd_p == pd) {
-			*pd_p = pd->next;
-			if (pd->pp->exit_netns != NULL)
-				pd->pp->exit_netns(net, pd);
-			kfree(pd);
-			return 0;
-		}
-	}
-
-	return -ESRCH;
-}
 
 /*
  *	get ip_vs_protocol object by its proto.
@@ -150,46 +94,20 @@ struct ip_vs_protocol * ip_vs_proto_get(unsigned short proto)
 
 	return NULL;
 }
-EXPORT_SYMBOL(ip_vs_proto_get);
 
-/*
- *	get ip_vs_protocol object data by netns and proto
- */
-struct ip_vs_proto_data *
-__ipvs_proto_data_get(struct netns_ipvs *ipvs, unsigned short proto)
-{
-	struct ip_vs_proto_data *pd;
-	unsigned hash = IP_VS_PROTO_HASH(proto);
-
-	for (pd = ipvs->proto_data_table[hash]; pd; pd = pd->next) {
-		if (pd->pp->protocol == proto)
-			return pd;
-	}
-
-	return NULL;
-}
-
-struct ip_vs_proto_data *
-ip_vs_proto_data_get(struct net *net, unsigned short proto)
-{
-	struct netns_ipvs *ipvs = net_ipvs(net);
-
-	return __ipvs_proto_data_get(ipvs, proto);
-}
-EXPORT_SYMBOL(ip_vs_proto_data_get);
 
 /*
  *	Propagate event for state change to all protocols
  */
-void ip_vs_protocol_timeout_change(struct netns_ipvs *ipvs, int flags)
+void ip_vs_protocol_timeout_change(int flags)
 {
-	struct ip_vs_proto_data *pd;
+	struct ip_vs_protocol *pp;
 	int i;
 
 	for (i = 0; i < IP_VS_PROTO_TAB_SIZE; i++) {
-		for (pd = ipvs->proto_data_table[i]; pd; pd = pd->next) {
-			if (pd->pp->timeout_change)
-				pd->pp->timeout_change(pd, flags);
+		for (pp = ip_vs_proto_table[i]; pp; pp = pp->next) {
+			if (pp->timeout_change)
+				pp->timeout_change(pp, flags);
 		}
 	}
 }
@@ -206,8 +124,7 @@ ip_vs_create_timeout_table(int *table, int size)
  *	Set timeout value for state specified by name
  */
 int
-ip_vs_set_state_timeout(int *table, int num, const char *const *names,
-			const char *name, int to)
+ip_vs_set_state_timeout(int *table, int num, char **names, char *name, int to)
 {
 	int i;
 
@@ -245,24 +162,31 @@ ip_vs_tcpudp_debug_packet_v4(struct ip_vs_protocol *pp,
 
 	ih = skb_header_pointer(skb, offset, sizeof(_iph), &_iph);
 	if (ih == NULL)
-		sprintf(buf, "TRUNCATED");
+		sprintf(buf, "%s TRUNCATED", pp->name);
 	else if (ih->frag_off & htons(IP_OFFSET))
-		sprintf(buf, "%pI4->%pI4 frag", &ih->saddr, &ih->daddr);
+		sprintf(buf, "%s %u.%u.%u.%u->%u.%u.%u.%u frag",
+			pp->name, NIPQUAD(ih->saddr),
+			NIPQUAD(ih->daddr));
 	else {
-		__be16 _ports[2], *pptr;
-
+		__be16 _ports[2], *pptr
+;
 		pptr = skb_header_pointer(skb, offset + ih->ihl*4,
 					  sizeof(_ports), _ports);
 		if (pptr == NULL)
-			sprintf(buf, "TRUNCATED %pI4->%pI4",
-				&ih->saddr, &ih->daddr);
+			sprintf(buf, "%s TRUNCATED %u.%u.%u.%u->%u.%u.%u.%u",
+				pp->name,
+				NIPQUAD(ih->saddr),
+				NIPQUAD(ih->daddr));
 		else
-			sprintf(buf, "%pI4:%u->%pI4:%u",
-				&ih->saddr, ntohs(pptr[0]),
-				&ih->daddr, ntohs(pptr[1]));
+			sprintf(buf, "%s %u.%u.%u.%u:%u->%u.%u.%u.%u:%u",
+				pp->name,
+				NIPQUAD(ih->saddr),
+				ntohs(pptr[0]),
+				NIPQUAD(ih->daddr),
+				ntohs(pptr[1]));
 	}
 
-	pr_debug("%s: %s %s\n", msg, pp->name, buf);
+	printk(KERN_DEBUG "IPVS: %s: %s\n", msg, buf);
 }
 
 #ifdef CONFIG_IP_VS_IPV6
@@ -277,77 +201,49 @@ ip_vs_tcpudp_debug_packet_v6(struct ip_vs_protocol *pp,
 
 	ih = skb_header_pointer(skb, offset, sizeof(_iph), &_iph);
 	if (ih == NULL)
-		sprintf(buf, "TRUNCATED");
+		sprintf(buf, "%s TRUNCATED", pp->name);
 	else if (ih->nexthdr == IPPROTO_FRAGMENT)
-		sprintf(buf, "%pI6->%pI6 frag",	&ih->saddr, &ih->daddr);
+		sprintf(buf, "%s " NIP6_FMT "->" NIP6_FMT " frag",
+			pp->name, NIP6(ih->saddr),
+			NIP6(ih->daddr));
 	else {
 		__be16 _ports[2], *pptr;
 
 		pptr = skb_header_pointer(skb, offset + sizeof(struct ipv6hdr),
 					  sizeof(_ports), _ports);
 		if (pptr == NULL)
-			sprintf(buf, "TRUNCATED %pI6->%pI6",
-				&ih->saddr, &ih->daddr);
+			sprintf(buf, "%s TRUNCATED " NIP6_FMT "->" NIP6_FMT,
+				pp->name,
+				NIP6(ih->saddr),
+				NIP6(ih->daddr));
 		else
-			sprintf(buf, "%pI6:%u->%pI6:%u",
-				&ih->saddr, ntohs(pptr[0]),
-				&ih->daddr, ntohs(pptr[1]));
+			sprintf(buf, "%s " NIP6_FMT ":%u->" NIP6_FMT ":%u",
+				pp->name,
+				NIP6(ih->saddr),
+				ntohs(pptr[0]),
+				NIP6(ih->daddr),
+				ntohs(pptr[1]));
 	}
 
-	pr_debug("%s: %s %s\n", msg, pp->name, buf);
+	printk(KERN_DEBUG "IPVS: %s: %s\n", msg, buf);
 }
 #endif
 
 
 void
-ip_vs_tcpudp_debug_packet(int af, struct ip_vs_protocol *pp,
+ip_vs_tcpudp_debug_packet(struct ip_vs_protocol *pp,
 			  const struct sk_buff *skb,
 			  int offset,
 			  const char *msg)
 {
 #ifdef CONFIG_IP_VS_IPV6
-	if (af == AF_INET6)
+	if (skb->protocol == htons(ETH_P_IPV6))
 		ip_vs_tcpudp_debug_packet_v6(pp, skb, offset, msg);
 	else
 #endif
 		ip_vs_tcpudp_debug_packet_v4(pp, skb, offset, msg);
 }
 
-/*
- * per network name-space init
- */
-int __net_init __ip_vs_protocol_init(struct net *net)
-{
-#ifdef CONFIG_IP_VS_PROTO_TCP
-	register_ip_vs_proto_netns(net, &ip_vs_protocol_tcp);
-#endif
-#ifdef CONFIG_IP_VS_PROTO_UDP
-	register_ip_vs_proto_netns(net, &ip_vs_protocol_udp);
-#endif
-#ifdef CONFIG_IP_VS_PROTO_SCTP
-	register_ip_vs_proto_netns(net, &ip_vs_protocol_sctp);
-#endif
-#ifdef CONFIG_IP_VS_PROTO_AH
-	register_ip_vs_proto_netns(net, &ip_vs_protocol_ah);
-#endif
-#ifdef CONFIG_IP_VS_PROTO_ESP
-	register_ip_vs_proto_netns(net, &ip_vs_protocol_esp);
-#endif
-	return 0;
-}
-
-void __net_exit __ip_vs_protocol_cleanup(struct net *net)
-{
-	struct netns_ipvs *ipvs = net_ipvs(net);
-	struct ip_vs_proto_data *pd;
-	int i;
-
-	/* unregister all the ipvs proto data for this netns */
-	for (i = 0; i < IP_VS_PROTO_TAB_SIZE; i++) {
-		while ((pd = ipvs->proto_data_table[i]) != NULL)
-			unregister_ip_vs_proto_netns(net, pd);
-	}
-}
 
 int __init ip_vs_protocol_init(void)
 {
@@ -367,16 +263,13 @@ int __init ip_vs_protocol_init(void)
 #ifdef CONFIG_IP_VS_PROTO_UDP
 	REGISTER_PROTOCOL(&ip_vs_protocol_udp);
 #endif
-#ifdef CONFIG_IP_VS_PROTO_SCTP
-	REGISTER_PROTOCOL(&ip_vs_protocol_sctp);
-#endif
 #ifdef CONFIG_IP_VS_PROTO_AH
 	REGISTER_PROTOCOL(&ip_vs_protocol_ah);
 #endif
 #ifdef CONFIG_IP_VS_PROTO_ESP
 	REGISTER_PROTOCOL(&ip_vs_protocol_esp);
 #endif
-	pr_info("Registered protocols (%s)\n", &protocols[2]);
+	IP_VS_INFO("Registered protocols (%s)\n", &protocols[2]);
 
 	return 0;
 }

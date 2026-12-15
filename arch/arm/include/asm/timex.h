@@ -16,15 +16,15 @@
 
 typedef unsigned long cycles_t;
 
-#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+#if defined(CONFIG_ARCH_PUMA5) && defined(CONFIG_HIGH_RES_TIMERS)
 
 extern cycles_t get_puma_cpu_cycles(void);
 
 static inline cycles_t get_cycles(void) {
 	return get_puma_cpu_cycles();
 }
-#else
 
+#else
 static inline cycles_t get_cycles (void)
 {
 	return 0;

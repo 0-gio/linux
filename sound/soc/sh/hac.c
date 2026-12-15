@@ -236,10 +236,10 @@ struct snd_ac97_bus_ops soc_ac97_ops = {
 EXPORT_SYMBOL_GPL(soc_ac97_ops);
 
 static int hac_hw_params(struct snd_pcm_substream *substream,
-			 struct snd_pcm_hw_params *params,
-			 struct snd_soc_dai *dai)
+			 struct snd_pcm_hw_params *params)
 {
-	struct hac_priv *hac = &hac_cpu_data[dai->id];
+	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+	struct hac_priv *hac = &hac_cpu_data[rtd->dai->cpu_dai->id];
 	int d = substream->stream == SNDRV_PCM_STREAM_PLAYBACK ? 0 : 1;
 
 	switch (params->msbits) {
@@ -266,14 +266,11 @@ static int hac_hw_params(struct snd_pcm_substream *substream,
 #define AC97_FMTS	\
 	SNDRV_PCM_FMTBIT_S16_LE
 
-static struct snd_soc_dai_ops hac_dai_ops = {
-	.hw_params	= hac_hw_params,
-};
-
-static struct snd_soc_dai_driver sh4_hac_dai[] = {
+struct snd_soc_dai sh4_hac_dai[] = {
 {
-	.name			= "hac-dai.0",
-	.ac97_control		= 1,
+	.name			= "HAC0",
+	.id			= 0,
+	.type			= SND_SOC_DAI_AC97,
 	.playback = {
 		.rates		= AC97_RATES,
 		.formats	= AC97_FMTS,
@@ -286,12 +283,15 @@ static struct snd_soc_dai_driver sh4_hac_dai[] = {
 		.channels_min	= 2,
 		.channels_max	= 2,
 	},
-	.ops = &hac_dai_ops,
+	.ops = {
+		.hw_params	= hac_hw_params,
+	},
 },
 #ifdef CONFIG_CPU_SUBTYPE_SH7760
 {
-	.name			= "hac-dai.1",
+	.name			= "HAC1",
 	.id			= 1,
+	.type			= SND_SOC_DAI_AC97,
 	.playback = {
 		.rates		= AC97_RATES,
 		.formats	= AC97_FMTS,
@@ -304,45 +304,14 @@ static struct snd_soc_dai_driver sh4_hac_dai[] = {
 		.channels_min	= 2,
 		.channels_max	= 2,
 	},
-	.ops = &hac_dai_ops,
+	.ops = {
+		.hw_params	= hac_hw_params,
+	},
 
 },
 #endif
 };
-
-static int __devinit hac_soc_platform_probe(struct platform_device *pdev)
-{
-	return snd_soc_register_dais(&pdev->dev, sh4_hac_dai,
-			ARRAY_SIZE(sh4_hac_dai));
-}
-
-static int __devexit hac_soc_platform_remove(struct platform_device *pdev)
-{
-	snd_soc_unregister_dais(&pdev->dev, ARRAY_SIZE(sh4_hac_dai));
-	return 0;
-}
-
-static struct platform_driver hac_pcm_driver = {
-	.driver = {
-			.name = "hac-pcm-audio",
-			.owner = THIS_MODULE,
-	},
-
-	.probe = hac_soc_platform_probe,
-	.remove = __devexit_p(hac_soc_platform_remove),
-};
-
-static int __init sh4_hac_pcm_init(void)
-{
-	return platform_driver_register(&hac_pcm_driver);
-}
-module_init(sh4_hac_pcm_init);
-
-static void __exit sh4_hac_pcm_exit(void)
-{
-	platform_driver_unregister(&hac_pcm_driver);
-}
-module_exit(sh4_hac_pcm_exit);
+EXPORT_SYMBOL_GPL(sh4_hac_dai);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("SuperH onchip HAC (AC97) audio driver");

@@ -204,7 +204,7 @@ static int i2o_scsi_remove(struct device *dev)
  *	i2o_scsi_probe - verify if dev is a I2O SCSI device and install it
  *	@dev: device to verify if it is a I2O SCSI device
  *
- *	Retrieve channel, id and lun for I2O device. If everything goes well
+ *	Retrieve channel, id and lun for I2O device. If everthing goes well
  *	register the I2O device as SCSI device on the I2O SCSI controller.
  *
  *	Returns 0 on success or negative error code on failure.
@@ -390,7 +390,7 @@ static int i2o_scsi_reply(struct i2o_controller *c, u32 m,
  *	@i2o_dev: the I2O device which was added
  *
  *	If a I2O device is added we catch the notification, because I2O classes
- *	other than SCSI peripheral will not be received through
+ *	other then SCSI peripheral will not be received through
  *	i2o_scsi_probe().
  */
 static void i2o_scsi_notify_device_add(struct i2o_device *i2o_dev)
@@ -506,7 +506,7 @@ static struct i2o_driver i2o_scsi_driver = {
  *	Locks: takes the controller lock on error path only
  */
 
-static int i2o_scsi_queuecommand_lck(struct scsi_cmnd *SCpnt,
+static int i2o_scsi_queuecommand(struct scsi_cmnd *SCpnt,
 				 void (*done) (struct scsi_cmnd *))
 {
 	struct i2o_controller *c;
@@ -528,6 +528,7 @@ static int i2o_scsi_queuecommand_lck(struct scsi_cmnd *SCpnt,
 	 *      Do the incoming paperwork
 	 */
 	i2o_dev = SCpnt->device->hostdata;
+	c = i2o_dev->iop;
 
 	SCpnt->scsi_done = done;
 
@@ -537,7 +538,7 @@ static int i2o_scsi_queuecommand_lck(struct scsi_cmnd *SCpnt,
 		done(SCpnt);
 		goto exit;
 	}
-	c = i2o_dev->iop;
+
 	tid = i2o_dev->lct_data.tid;
 
 	osm_debug("qcmd: Tid = %03x\n", tid);
@@ -688,9 +689,7 @@ static int i2o_scsi_queuecommand_lck(struct scsi_cmnd *SCpnt,
 
       exit:
 	return rc;
-}
-
-static DEF_SCSI_QCMD(i2o_scsi_queuecommand)
+};
 
 /**
  *	i2o_scsi_abort - abort a running command

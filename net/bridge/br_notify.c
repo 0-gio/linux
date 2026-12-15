@@ -10,6 +10,24 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
+/*----------------------------------------------------------------------------
+// Copyright 2007, Texas Instruments Incorporated
+//
+// This program has been modified from its original operation by Texas Instruments
+// to do the following:
+//
+// 1. Unmanaged Bridge Support.
+//
+// THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
+// "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
+// OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+// TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
+// PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
+// DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
+// COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+//
+// These changes are covered as per original license.
+//-----------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
 #include <linux/rtnetlink.h>
@@ -36,9 +54,8 @@ extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long ev
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr)
 {
 	struct net_device *dev = ptr;
-	struct net_bridge_port *p;
+	struct net_bridge_port *p = dev->br_port;
 	struct net_bridge *br;
-	int err;
 
 #ifdef CONFIG_TI_UNMANAGED_BRIDGE
     /* Pass control to the unmanaged bridge handler. */
@@ -50,8 +67,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 #endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 	/* not a port of a bridge */
-	p = br_port_get_rtnl(dev);
-	if (!p)
+	if (p == NULL)
 		return NOTIFY_DONE;
 
 	br = p->br;
@@ -98,16 +114,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_UNREGISTER:
 		br_del_if(br, dev);
 		break;
-
-	case NETDEV_CHANGENAME:
-		err = br_sysfs_renameif(p);
-		if (err)
-			return notifier_from_errno(err);
-		break;
-
-	case NETDEV_PRE_TYPE_CHANGE:
-		/* Forbid underlaying device to change its type. */
-		return NOTIFY_BAD;
 	}
 
 	/* Events that may cause spanning tree to refresh */

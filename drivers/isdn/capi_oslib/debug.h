@@ -34,11 +34,11 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #else /*--- #if defined(NDEBUG) ---*/
-#define DEB_ERR(args...)	printk(KERN_ERR CAPI_OSLIB_STRING args)
-#define DEB_WARN(args...)	no_printk(KERN_ERR CAPI_OSLIB_STRING args)
-#define DEB_NOTE(args...)	no_printk(KERN_ERR CAPI_OSLIB_STRING args)
-#define DEB_INFO(args...)	no_printk(KERN_ERR CAPI_OSLIB_STRING args)
-#define DEB_TRACE(args...)	no_printk(KERN_ERR CAPI_OSLIB_STRING args)
+#define DEB_ERR(args...)     printk(KERN_ERR CAPI_OSLIB_STRING args)
+#define DEB_WARN(args...)
+#define DEB_NOTE(args...)
+#define DEB_INFO(args...)
+#define DEB_TRACE(args...)
 #endif /*--- #else ---*/ /*--- #if defined(NDEBUG) ---*/
 
 /*------------------------------------------------------------------------------------------*\

@@ -17,7 +17,6 @@
  * USA.
  */
 
-#include <linux/slab.h>
 
 #include "usbip_common.h"
 #include "stub.h"
@@ -41,19 +40,19 @@ struct kmem_cache *stub_priv_cache;
  * remote host.
  */
 #define MAX_BUSID 16
-static struct bus_id_priv busid_table[MAX_BUSID];
+static char busid_table[MAX_BUSID][BUS_ID_SIZE];
 static spinlock_t busid_table_lock;
 
 
-int match_busid(const char *busid)
+int match_busid(char *busid)
 {
 	int i;
 
 	spin_lock(&busid_table_lock);
 
 	for (i = 0; i < MAX_BUSID; i++)
-		if (busid_table[i].name[0])
-			if (!strncmp(busid_table[i].name, busid, BUSID_SIZE)) {
+		if (busid_table[i][0])
+			if (!strncmp(busid_table[i], busid, BUS_ID_SIZE)) {
 				/* already registerd */
 				spin_unlock(&busid_table_lock);
 				return 0;
@@ -64,25 +63,6 @@ int match_busid(const char *busid)
 	return 1;
 }
 
-struct bus_id_priv *get_busid_priv(const char *busid)
-{
-	int i;
-
-	spin_lock(&busid_table_lock);
-
-	for (i = 0; i < MAX_BUSID; i++)
-		if (busid_table[i].name[0])
-			if (!strncmp(busid_table[i].name, busid, BUSID_SIZE)) {
-				/* already registerd */
-				spin_unlock(&busid_table_lock);
-				return &(busid_table[i]);
-			}
-
-	spin_unlock(&busid_table_lock);
-
-	return NULL;
-}
-
 static ssize_t show_match_busid(struct device_driver *drv, char *buf)
 {
 	int i;
@@ -91,8 +71,8 @@ static ssize_t show_match_busid(struct device_driver *drv, char *buf)
 	spin_lock(&busid_table_lock);
 
 	for (i = 0; i < MAX_BUSID; i++)
-		if (busid_table[i].name[0])
-			out += sprintf(out, "%s ", busid_table[i].name);
+		if (busid_table[i][0])
+			out += sprintf(out, "%s ", busid_table[i]);
 
 	spin_unlock(&busid_table_lock);
 
@@ -111,11 +91,8 @@ static int add_match_busid(char *busid)
 	spin_lock(&busid_table_lock);
 
 	for (i = 0; i < MAX_BUSID; i++)
-		if (!busid_table[i].name[0]) {
-			strncpy(busid_table[i].name, busid, BUSID_SIZE);
-			if ((busid_table[i].status != STUB_BUSID_ALLOC) &&
-			    (busid_table[i].status != STUB_BUSID_REMOV))
-				busid_table[i].status = STUB_BUSID_ADDED;
+		if (!busid_table[i][0]) {
+			strncpy(busid_table[i], busid, BUS_ID_SIZE);
 			spin_unlock(&busid_table_lock);
 			return 0;
 		}
@@ -125,21 +102,16 @@ static int add_match_busid(char *busid)
 	return -1;
 }
 
-int del_match_busid(char *busid)
+static int del_match_busid(char *busid)
 {
 	int i;
 
 	spin_lock(&busid_table_lock);
 
 	for (i = 0; i < MAX_BUSID; i++)
-		if (!strncmp(busid_table[i].name, busid, BUSID_SIZE)) {
+		if (!strncmp(busid_table[i], busid, BUS_ID_SIZE)) {
 			/* found */
-			if (busid_table[i].status == STUB_BUSID_OTHER)
-				memset(busid_table[i].name, 0, BUSID_SIZE);
-			if ((busid_table[i].status != STUB_BUSID_OTHER) &&
-			    (busid_table[i].status != STUB_BUSID_ADDED)) {
-				busid_table[i].status = STUB_BUSID_REMOV;
-			}
+			memset(busid_table[i], 0, BUS_ID_SIZE);
 			spin_unlock(&busid_table_lock);
 			return 0;
 		}
@@ -148,52 +120,38 @@ int del_match_busid(char *busid)
 
 	return -1;
 }
-static void init_busid_table(void)
-{
-	int i;
-
-
-	for (i = 0; i < MAX_BUSID; i++) {
-		memset(busid_table[i].name, 0, BUSID_SIZE);
-		busid_table[i].status = STUB_BUSID_OTHER;
-		busid_table[i].interf_count = 0;
-		busid_table[i].sdev = NULL;
-		busid_table[i].shutdown_busid = 0;
-	}
-	spin_lock_init(&busid_table_lock);
-}
 
 static ssize_t store_match_busid(struct device_driver *dev, const char *buf,
 		size_t count)
 {
 	int len;
-	char busid[BUSID_SIZE];
+	char busid[BUS_ID_SIZE];
 
 	if (count < 5)
 		return -EINVAL;
 
 	/* strnlen() does not include \0 */
-	len = strnlen(buf + 4, BUSID_SIZE);
+	len = strnlen(buf + 4, BUS_ID_SIZE);
 
 	/* busid needs to include \0 termination */
-	if (!(len < BUSID_SIZE))
+	if (!(len < BUS_ID_SIZE))
 		return -EINVAL;
 
-	strncpy(busid, buf + 4, BUSID_SIZE);
+	strncpy(busid, buf + 4, BUS_ID_SIZE);
 
 
 	if (!strncmp(buf, "add ", 4)) {
 		if (add_match_busid(busid) < 0)
 			return -ENOMEM;
 		else {
-			usbip_udbg("add busid %s\n", busid);
+			udbg("add busid %s\n", busid);
 			return count;
 		}
 	} else if (!strncmp(buf, "del ", 4)) {
 		if (del_match_busid(busid) < 0)
 			return -ENODEV;
 		else {
-			usbip_udbg("del busid %s\n", busid);
+			udbg("del busid %s\n", busid);
 			return count;
 		}
 	} else
@@ -254,19 +212,21 @@ void stub_device_cleanup_urbs(struct stub_device *sdev)
 {
 	struct stub_priv *priv;
 
-	usbip_udbg("free sdev %p\n", sdev);
+	udbg("free sdev %p\n", sdev);
 
 	while ((priv = stub_priv_pop(sdev))) {
 		struct urb *urb = priv->urb;
 
-		usbip_udbg("   free urb %p\n", urb);
+		udbg("   free urb %p\n", urb);
 		usb_kill_urb(urb);
 
 		kmem_cache_free(stub_priv_cache, priv);
 
-		kfree(urb->transfer_buffer);
+		if (urb->transfer_buffer != NULL)
+			kfree(urb->transfer_buffer);
 
-		kfree(urb->setup_packet);
+		if (urb->setup_packet != NULL)
+			kfree(urb->setup_packet);
 
 		usb_free_urb(urb);
 	}
@@ -299,7 +259,8 @@ static int __init usb_stub_init(void)
 	printk(KERN_INFO KBUILD_MODNAME ":"
 	       DRIVER_DESC ":" DRIVER_VERSION "\n");
 
-	init_busid_table();
+	memset(busid_table, 0, sizeof(busid_table));
+	spin_lock_init(&busid_table_lock);
 
 	ret = driver_create_file(&stub_driver.drvwrap.driver,
 				 &driver_attr_match_busid);

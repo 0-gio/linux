@@ -2,7 +2,6 @@
 #define __LINUX_UDF_SB_H
 
 #include <linux/mutex.h>
-#include <linux/bitops.h>
 
 /* Since UDF 2.01 is ISO 13346 based... */
 #define UDF_SUPER_MAGIC			0x15013346
@@ -31,7 +30,6 @@
 #define UDF_FLAG_GID_SET	16
 #define UDF_FLAG_SESSION_SET	17
 #define UDF_FLAG_LASTBLOCK_SET	18
-#define UDF_FLAG_BLOCKSIZE_SET	19
 
 #define UDF_PART_FLAG_UNALLOC_BITMAP	0x0001
 #define UDF_PART_FLAG_UNALLOC_TABLE	0x0002
@@ -49,8 +47,6 @@
 #define UDF_VIRTUAL_MAP20		0x2012U
 #define UDF_SPARABLE_MAP15		0x1522U
 #define UDF_METADATA_MAP25		0x2511U
-
-#define UDF_INVALID_MODE		((mode_t)-1)
 
 #pragma pack(1) /* XXX(hch): Why?  This file just defines in-core structures */
 
@@ -118,7 +114,7 @@ struct udf_sb_info {
 
 	/* Sector headers */
 	__s32			s_session;
-	__u32			s_anchor;
+	__u32			s_anchor[3];
 	__u32			s_last_block;
 
 	struct buffer_head	*s_lvid_bh;
@@ -127,10 +123,6 @@ struct udf_sb_info {
 	mode_t			s_umask;
 	gid_t			s_gid;
 	uid_t			s_uid;
-	mode_t			s_fmode;
-	mode_t			s_dmode;
-	/* Lock protecting consistency of above permission settings */
-	rwlock_t		s_cred_lock;
 
 	/* Root Info */
 	struct timespec		s_record_time;
@@ -142,7 +134,7 @@ struct udf_sb_info {
 	__u16			s_udfrev;
 
 	/* Miscellaneous flags */
-	unsigned long		s_flags;
+	__u32			s_flags;
 
 	/* Encoding info */
 	struct nls_table	*s_nls_map;
@@ -151,8 +143,6 @@ struct udf_sb_info {
 	struct inode		*s_vat_inode;
 
 	struct mutex		s_alloc_mutex;
-	/* Protected by s_alloc_mutex */
-	unsigned int		s_lvid_dirty;
 };
 
 static inline struct udf_sb_info *UDF_SB(struct super_block *sb)
@@ -164,19 +154,8 @@ struct logicalVolIntegrityDescImpUse *udf_sb_lvidiu(struct udf_sb_info *sbi);
 
 int udf_compute_nr_groups(struct super_block *sb, u32 partition);
 
-static inline int UDF_QUERY_FLAG(struct super_block *sb, int flag)
-{
-	return test_bit(flag, &UDF_SB(sb)->s_flags);
-}
-
-static inline void UDF_SET_FLAG(struct super_block *sb, int flag)
-{
-	set_bit(flag, &UDF_SB(sb)->s_flags);
-}
-
-static inline void UDF_CLEAR_FLAG(struct super_block *sb, int flag)
-{
-	clear_bit(flag, &UDF_SB(sb)->s_flags);
-}
+#define UDF_QUERY_FLAG(X,Y)			( UDF_SB(X)->s_flags & ( 1 << (Y) ) )
+#define UDF_SET_FLAG(X,Y)			( UDF_SB(X)->s_flags |= ( 1 << (Y) ) )
+#define UDF_CLEAR_FLAG(X,Y)			( UDF_SB(X)->s_flags &= ~( 1 << (Y) ) )
 
 #endif /* __LINUX_UDF_SB_H */

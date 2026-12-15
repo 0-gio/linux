@@ -1,2 +1,0 @@
-header-y += tffs.h
-header-y += if_ether.h

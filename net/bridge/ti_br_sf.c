@@ -1,10 +1,11 @@
 /*
+ *
  * ti_br_sf.c
  * Description:
  * TI Selective forwarding implementation
  *
- *  Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/
- *
+ * Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/ 
+ * 
  *  This program is free software; you can distribute it and/or modify it
  *  under the terms of the GNU General Public License (Version 2) as
  *  published by the Free Software Foundation.
@@ -34,9 +35,7 @@
 /**************************************************************************
  *************************** Extern Data Structures ***********************
  **************************************************************************/
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
 extern struct net_device *ti_netdevice[TI_MAX_DEVICE_INDEX];
-#endif/*--- #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER ---*/
 
 /**************************************************************************
  * FUNCTION NAME : get_enabled_bit_count
@@ -47,7 +46,7 @@ extern struct net_device *ti_netdevice[TI_MAX_DEVICE_INDEX];
  * RETURNS       :
  *  Number of enabled bits 0 to 32 (max)
  ***************************************************************************/
-static int get_enabled_bit_count(unsigned long long value)
+static int get_enabled_bit_count(unsigned long value)
 {
     int count = 0;
     while (value != 0)
@@ -79,20 +78,19 @@ int ti_selective_forward(struct sk_buff *skb)
     }
     else
     {
-        unsigned long long  interface_list = skb->ti_selective_fwd_dev_info; 
-		unsigned int        dev_index = 0, count;
+        unsigned int        interface_list = skb->ti_selective_fwd_dev_info, dev_index = 0, count;
         struct sk_buff      *skb2;
         struct net_device   *dev = skb->dev;
        
         /* Get number of bits that are marked */ 
         count = get_enabled_bit_count(interface_list);
-        
+
 #ifdef CONFIG_TI_PACKET_PROCESSOR
     /* Check if the packet is about to be forwarded to single egress interface ONLY.
        For all the cases of cloning make sure the BYPASS flag is set. */
         if (1 != count)
         {
-            skb->pp_packet_info.flags |= TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS;
+            skb->pp_packet_info.ti_pp_flags |= TI_PPM_SESSION_BYPASS;
         }
 #endif
 
@@ -101,8 +99,7 @@ int ti_selective_forward(struct sk_buff *skb)
         {
             if (interface_list & 0x1)
             {
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-                if (((dev = ti_netdevice[dev_index]) != NULL) && (br_port_get_rcu(dev) != NULL))
+                if (((dev = ti_netdevice[dev_index]) != NULL) && (dev->br_port != NULL))
                 {
                     if (count == 1)
                         break;
@@ -110,45 +107,41 @@ int ti_selective_forward(struct sk_buff *skb)
                     if ((skb2 = skb_clone(skb, GFP_ATOMIC)) != NULL)
                     {
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER_DEBUG
-                        printk ("DEBUG Local Bridge: Forwarding Cloned multicast packet from (%s) to (%s) index (%d)\n", skb2->dev->name, dev->br_port->dev->name, dev_index+1);
+                        printk (KERN_DEBUG "DEBUG Local Bridge: Forwarding Cloned multicast packet from (%s) to (%s) index (%d)\n", skb2->dev->name, dev->br_port->dev->name, dev_index+1);
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER_DEBUG */
-        		        br_forward(br_port_get_rcu(dev), skb2,NULL);
+        		        br_forward(dev->br_port, skb2);
                     }
                     else
                     {
-                        printk ( KERN_DEBUG "Local Bridge: SKB Clone failed. Freeing original packet\n");
-                        dev_kfree_skb_any(skb); 
+						printk ( KERN_DEBUG "Local Bridge: SKB Clone failed. Freeing original packet\n");
+						dev_kfree_skb_any(skb); 
                         return -1;
                     }
-                }
-                else
-#endif/*--- #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER ---*/
-                {    
-                    printk ( KERN_DEBUG "Local Bridge: Device info not found for device index (%d), info = 0x%llx\n", dev_index+1, skb->ti_selective_fwd_dev_info);
-                }
+                } else
+					printk ( KERN_DEBUG "Local Bridge: Device info not found for device index (%d), info = 0x%08x\n", dev_index+1, skb->ti_selective_fwd_dev_info);
                 count--;
             }
             dev_index++;
             interface_list >>= 1;
         }
-        if ((dev != NULL) && (br_port_get_rcu(dev)!= NULL))
+        if ((dev != NULL) && (dev->br_port != NULL))
         {
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER_DEBUG
-            printk (KERN_DEBUG "Local Bridge: Forwarding Original multicast packet from (%s) to (%s) index (%d)\n", skb->dev->name, dev->br_port->dev->name, dev_index+1);
+			printk (KERN_DEBUG "Local Bridge: Forwarding Original multicast packet from (%s) to (%s) index (%d)\n", skb->dev->name, dev->br_port->dev->name, dev_index+1);
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER_DEBUG */
 
             /* Send the original packet on the last interface */
-            br_forward(br_port_get_rcu(dev), skb,NULL);
+            br_forward(dev->br_port, skb);
         }
-        else
-        {
-            dev_kfree_skb_any(skb);
-        }
+		else
+		{
+			dev_kfree_skb_any(skb);
+		}
         return 1;
     }
 }
 
-EXPORT_SYMBOL(ti_selective_forward);
+EXPORT_SYMBOL(ti_selective_forward); 
 
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
 

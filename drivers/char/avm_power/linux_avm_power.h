@@ -40,8 +40,8 @@
  *  0 normal clocks
  *  1 high clocks 
  *  2 low  clocks 
- *  0x10 Abfrage ob Piglet unabhÃ¤ngig von Systemfrequenz liefere 1 sonst 0
- *  verodert mit 0x80: Moeglichkeit testen, wenn mÃ¶glich, so werden die Codecs allerdings auch gleich gestoppt!
+ *  0x10 Abfrage ob Piglet unabhängig von Systemfrequenz liefere 1 sonst 0
+ *  verodert mit 0x80: Moeglichkeit testen, wenn möglich, so werden die Codecs allerdings auch gleich gestoppt!
  *  UR8:
  *  0x100: 40V disable
  *  0x101: 40V enable
@@ -65,7 +65,7 @@
  *  0 normal clocks
  *  1 high clocks 
  *  2 low  clocks 
- *  0x8x setze clock (0,1,2) - ab jetzt kein idleabhÃ¤ngiges Speedup-Control
+ *  0x8x setze clock (0,1,2) - ab jetzt kein idleabhängiges Speedup-Control
  *  0x10x Setzen der unterstuetzten Modi: (1 Fast, 2 Slow (verodern))
  *  0x18x Setzen der unterstuezten Modi - allerdings nur manuelle Switching (idleunabhaengig)
  *  0x201 kein speed-down mehr - nur noch speedup (Telefonapplikation)
@@ -75,7 +75,7 @@
  *  0x800 speed-down entlocken
  *  0x1001 kein speedup/down       (ATM-Treiber)
  *  0x1000 speed-down entlocken
- * Initial sind Ã„nderungen an der Clock nicht freigeschaltet
+ * Initial sind Änderungen an der Clock nicht freigeschaltet
  *  ethernet: 
  *  siehe union  _powermanagment_ethernet_state
  *
@@ -146,7 +146,7 @@ union  _powermanagment_ethernet_state {
     } Bits;
 };
 /*-------------------------------------------------------------------------------------*\
- * vom Kernel den Powermode Ã¤ndern
+ * vom Kernel den Powermode ändern
  * Returnwert: 0 ok sonst Abbruch mit Fehler
 \*-------------------------------------------------------------------------------------*/
 int PowerManagmentActivatePowerMode(char *powermodename);
@@ -179,7 +179,7 @@ enum _powermanagment_device {
     powerdevice_vdsp_loadrate = 20,       /*--- Voice-DSP power_rate in % (100 - % Idle-Wert) ---*/    
     powerdevice_lte           = 21,       /*--- power_rate in Milliwatt ---*/
     powerdevice_loadrate2     = 22,       /*--- remote-cpu power_rate in % (100 - % Idle-Wert) falls SMP: je 8 Bit eine CPU ---*/    
-    powerdevice_dvbc          = 23,       /*--- power_rate in % ---*/
+    powerdevice_dvbc          = 23,       /*--- power_rate in % (100 - % Idle-Wert) ---*/
     powerdevice_maxdevices    = 24
 };
 #endif /*--- #if !defined(CONFIG_AVM_EVENT_20) ---*/
@@ -253,42 +253,19 @@ extern int avm_page_faultlink_max[NR_CPUS];
  * call by start of mm-fault-handler
 \*--------------------------------------------------------------------------------*/
 static inline void avm_page_statistic_fault_get(void) {
-    unsigned int cpu = get_cpu();
-    atomic_inc(&avm_page_faultlink[cpu]);
-    put_cpu();
+    atomic_inc(&avm_page_faultlink[raw_smp_processor_id()]);
 }
 /*--------------------------------------------------------------------------------*\
  * call by end of mm-fault-handler
 \*--------------------------------------------------------------------------------*/
 static inline void avm_page_statistic_fault_put(void) {
-    unsigned int cpu = get_cpu();
+    unsigned int cpu=  raw_smp_processor_id();
     int max = atomic_dec_return(&avm_page_faultlink[cpu]) + 1;
     if(max > 0) {
         if(unlikely(max > avm_page_faultlink_max[cpu])) {
             avm_page_faultlink_max[cpu] = max;
         }
     }
-    put_cpu();
 }
-
-typedef int (*TemperaturSensorReadTemperatureCallback_t)(void * handle, void *context, int *value);
-
-/**--------------------------------------------------------------------------------**\
- * Temperatur-Sensor anmelden
-\**--------------------------------------------------------------------------------**/
-void *TemperaturSensorRegister(const char *name, TemperaturSensorReadTemperatureCallback_t callback, void *context);
-/**--------------------------------------------------------------------------------**\
- * Temperatur-Sensor abmelden
-\**--------------------------------------------------------------------------------**/
-void TemperaturSensorDeregister(void *handle);
-
-/**--------------------------------------------------------------------------------**\
-  \\brief liefere Temperatur entsprechend angemeldeten Sensor
- 
-    index: z.Z. auf 0 setzten
-    name:  liefert einen Zeiger auf den Namen.
-    value: liefert die Temperatur in 1/10Â°C
-\**--------------------------------------------------------------------------------**/
-int TemperatureSensorGetCurrentTemp(const int index, const char const **name, int *value);
 #endif /*--- #if defined(__KERNEL__) ---*/
 #endif/*--- #ifndef __linux_avm_power_h__ ---*/

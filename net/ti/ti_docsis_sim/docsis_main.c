@@ -138,7 +138,7 @@ static void ti_selective_mark(struct sk_buff* skb, struct iphdr *iph)
     skb->ti_selective_fwd_dev_info = ti_get_igmp_devices(iph->daddr);
 
 #ifdef DOCSIS_BRIDGE_DEBUG
-        printk ("DEBUG DOCSIS Bridge: Fowarding Multicast packet from (%s) index (%d) mark (0x%llX)\n",
+        printk ("DEBUG DOCSIS Bridge: Fowarding Multicast packet from (%s) index (%d) mark (0x%X)\n",
                     skb->dev->name, skb->dev->ifindex, skb->ti_selective_fwd_dev_info);
 #endif /* DOCSIS_BRIDGE_DEBUG */
 
@@ -405,7 +405,7 @@ void ti_docsis_receive (struct sk_buff *skb)
     DOCSIS_BRIDGE_DEVICE*   ptr_docsis_dev;
 
     /* Get the Ethernet header. */
-    ptr_ethhdr = (struct ethhdr *)skb->mac.raw;
+    ptr_ethhdr = (struct ethhdr *)skb->mac_header;
     if (ptr_ethhdr == NULL)
     {
         /* No Ethernet header; drop the packet and clean the memory. */
@@ -442,7 +442,7 @@ void ti_docsis_receive (struct sk_buff *skb)
         /* Multicast packet. Selectively forward */
         if (!ptr_ethhdr->h_dest[1] && (ptr_ethhdr->h_dest[2] & 0x5e))
         {
-            struct iphdr    *iph = (struct iphdr *) (((char *)skb->mac.raw) + ETH_HLEN);
+            struct iphdr    *iph = (struct iphdr *) (((char *)skb->mac_header) + ETH_HLEN);
             unsigned long   device_type;
             if (iph != NULL)
             {

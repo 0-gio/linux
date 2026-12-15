@@ -1,10 +1,11 @@
 /*
+ *
  * ti_br_sph.c
  * Description:
  * TI Selective packet handler implementation
  *
- *  Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/
- *
+ * Copyright (C) 2009 Texas Instruments Incorporated - http://www.ti.com/ 
+ * 
  *  This program is free software; you can distribute it and/or modify it
  *  under the terms of the GNU General Public License (Version 2) as
  *  published by the Free Software Foundation.
@@ -25,7 +26,6 @@
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
-#include <net/net_namespace.h>
 #include "br_private.h"
 
 #ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
@@ -49,28 +49,18 @@
  ***************************************************************************/
 int ti_selective_packet_handler (struct sk_buff *skb)
 {
-	struct net_bridge       *br;
-	struct net_bridge_port  *p;
-
+	struct net_bridge   *br;
     struct l2_sph       *handle;
- 
     int                 ret = 0;
 
-	/* Get bridge port. */ 
-    if ((p = br_port_get_rcu(skb->dev)) == NULL) 
-    {       
-        return -1;
-    }
-    
-    /* Get  bridge is valid. */ 
-    if ((br = p->br) == NULL) 
-    {        
-        return -1;
-    }
-	handle = br->selective_packet_handler;
+	if (skb->dev->br_port == 0 || skb->dev->br_port->br == 0)
+		return ret;
+
+    br = skb->dev->br_port->br;
+
     /* Check if packet handler is installed. If no packet handler is installed 
      * return 0 to invoke default behavior i.e., flood the packet  */
-    if (handle == NULL)
+    if ((handle = br->selective_packet_handler) == NULL)
     {
 #ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING_DEBUG
         printk ("No selective packet handler installed. Flooding packet\n"); 
@@ -109,16 +99,17 @@ int ti_register_selective_packet_handler (char *br_name, int (*packet_handler)(s
 	struct net_bridge_port  *p;
 
     /* Check if device is valid. */ 
-    if ((dev = dev_get_by_name (&init_net,br_name)) == NULL)
+    if ((dev = dev_get_by_name (&init_net, br_name)) == NULL)
     {
         printk ("Error: Device %s does not exist\n", br_name);
         return -1;
     }
 
     /* Check if bridge port. */ 
-    if ((p = br_port_get_rcu(dev)) == NULL) 
+    if ((p = dev->br_port) == NULL) 
     {
         printk ("Error: Bridge port %s does not exist\n", br_name);
+		dev_put(dev);
         return -1;
     }
     
@@ -126,8 +117,10 @@ int ti_register_selective_packet_handler (char *br_name, int (*packet_handler)(s
     if ((br = p->br) == NULL) 
     {
         printk ("Error: Bridge %s does not exist\n", br_name);
+	    dev_put(dev);
         return -1;
     }
+	dev_put(dev);
 
     /* Allocate memory for packet handler. */
     handle = (struct l2_sph *) kmalloc(sizeof(struct l2_sph), GFP_KERNEL);
@@ -212,13 +205,13 @@ int ti_unregister_selective_packet_handler (char *br_name, int (*packet_handler)
     struct l2_sph           *temp;
    	struct net_bridge_port  *p;
  
-    if ((dev = dev_get_by_name (&init_net,br_name)) == NULL)
+    if ((dev = dev_get_by_name (&init_net, br_name)) == NULL)
     {
         printk ("Error: Device %s does not exist\n", br_name);
         return -1;
     }
 
-    if ((p = br_port_get_rcu(dev)) == NULL) 
+    if ((p = dev->br_port) == NULL) 
     {
         printk ("Error: Bridge port %s does not exist\n", br_name);
         return -1;

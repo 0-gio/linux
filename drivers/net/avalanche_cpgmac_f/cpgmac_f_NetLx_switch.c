@@ -87,6 +87,7 @@
     
  */
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -109,7 +110,7 @@
 #include <asm/bitops.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 
 #include <asm/mips-boards/prom.h>
 #include <ti_linux_porting.h>
@@ -118,7 +119,7 @@
 #ifdef CONFIG_PSP_TRACE
 #include <linux/psp_trace.h>
 #endif
-#include <mach/generic/pal.h>
+#include "pal.h"
 
 #if defined (CONFIG_MIPS_AVALANCHE_COLORED_LED)
 #include <led_manager.h>
@@ -187,8 +188,8 @@ int avalanche_is_cpmac_on_vbus(void);
 
 
 
-/*extern int cpmac_poll(struct net_device *p_dev, int *budget);*/
-int cpmac_poll(struct napi_struct *napi, int budget);
+extern int cpmac_poll(struct net_device *p_dev, int *budget);
+
 
 /* Proc entries */
 static struct proc_dir_entry *gp_stats_file = NULL;
@@ -274,7 +275,7 @@ static int cpmac_cfg_build(int connect, int external_switch)
         CPPI4RqIndex = LOW_CPMAC_DEFAULT_CPPI4_RQ_INDEX;
         mdioClockFreq = CPMAC_MDIO_CLOCK_FREQUENCY;
         extra = 0;
-        mdiotick = 10;
+        mdiotick = 1000;
 
         break;
 
@@ -302,7 +303,7 @@ static int cpmac_cfg_build(int connect, int external_switch)
         CPPI4RqIndex = HIGH_CPMAC_DEFAULT_CPPI4_RQ_INDEX;
         mdioClockFreq = CPMAC_MDIO_CLOCK_FREQUENCY;
         extra = 0;
-        mdiotick = 10;
+        mdiotick = 1000;
 
         break;
     default:
@@ -446,8 +447,8 @@ static CpmacDDACbIf cpmac_DDA_cb_interface = {
      NULL,                      /*   DDA_NetRxMultipleCb */
      (DDA_NetTxCompleteCb) DDA_cpmac_net_tx_complete    /*   DDA_NetTxCompleteCb function */
      },
-    (DDA_Printf) printk,        /* DDA printf function */
-    (DDA_ErrLog) printk,        /* DDA error log function */
+    (DDA_Printf) dda_printf,        /* DDA printf function */
+    (DDA_ErrLog) dda_printf,        /* DDA error log function */
 };
 
 /******************************************************************************

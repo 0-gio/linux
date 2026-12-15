@@ -33,7 +33,7 @@
 #include <linux/spi/spi.h>
 #include <linux/spi/flash.h>
 #include <linux/spi/avalanche_spi.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 #include <asm/delay.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -994,7 +994,7 @@ static int __devinit winbond_probe(struct spi_device *spi)
 
 	data = spi->dev.platform_data;
 
-    flash = kzalloc(sizeof *flash, SLAB_KERNEL);
+    flash = kzalloc(sizeof *flash, GFP_KERNEL);
     if (!flash)
 	{
 		printk(" Kzalloc failed in winbond_probe for flash\n");
@@ -1180,3 +1180,4 @@ module_param(sfi_mode,int, S_IRUSR | S_IRGRP | S_IROTH);
 MODULE_PARM_DESC(sfi_mode,"\n\t\t Set sfi_mode = 1 for SFI mode, sfi_mode = 0 for CORE SPI mode<Range:0/1> Default is SFI mode");
 module_param(read_mode,int, S_IRUSR | S_IRGRP | S_IROTH);
 MODULE_PARM_DESC(read_mode,"\n\t\t Set read_mode = 0 for NORMAL READ, read_mode  = 1 for FAST READ read_mode  = 2 Fast Reas Dual Output <Range:0 to 2>Default is Fast Reas Dual Output");
+

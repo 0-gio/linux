@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.28 ***/
+/*** LED-Events Version 2.19 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 28
+#define LED_EVENT_SUBVERSION 19
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -89,7 +89,6 @@ enum _led_event {
 	event_dect_stick_and_surf_error = 124,
 	event_dect_stick_and_surf_success = 125,
 	event_dect_stick_and_surf_done = 126,
-	event_dect_stick_and_surf_timeout = 400,
 	event_ab_linedown = 121,
 	event_ab_lineup = 122,
 	event_ab_fehler = 127,
@@ -166,8 +165,6 @@ enum _led_event {
 	event_dim_brightness_low = 215,
 	event_dim_brightness_high = 216,
 	event_dim_refresh_cycle = 217,
-	event_dim_modus = 218,
-	event_dim_brightness = 219,
 	event_update_led1 = 220,
 	event_update_led2 = 221,
 	event_update_led3 = 222,
@@ -192,7 +189,6 @@ enum _led_event {
 	event_lan5_inactive = 371,
 	event_wan_active = 374,
 	event_wan_inactive = 375,
-	event_wan_training = 376,
 	event_device_init_start = 247,
 	event_device_init_end = 248,
 	event_device_reset = 249,
@@ -225,9 +221,6 @@ enum _led_event {
 	event_error__internal_pppoe__ = 282,
 	event_error__internal_voip__ = 283,
 	event_error__internal_tr69__ = 284,
-	event_internal_pwr_led_ctrl_en = 287,
-	event_temperature_ctrl1 = 288,
-	event_temperature_ctrl2 = 289,
 	event_temperature_warning_off = 290,
 	event_temperature_warning_level1 = 291,
 	event_temperature_warning_level2 = 292,
@@ -256,10 +249,6 @@ enum _led_event {
 	event_plc_pairing_start = 335,
 	event_plc_pairing_stop = 336,
 	event_plc_pairing_done = 337,
-	event_plc_pairing_error = 338,
-	event_plc_pairing_timeout = 339,
-	event_plc_pairing_success = 401,
-	event_plc_pairing_external_error = 402,
 	event_acmeter_ctrl_run = 340,
 	event_acmeter_ctrl_reset = 341,
 	event_acmeter_ctrl_prog_start = 342,
@@ -268,8 +257,6 @@ enum _led_event {
 	event_lte_antenna_internal = 351,
 	event_lte_power = 352,
 	event_lte_disable = 353,
-	event_lte_reset = 354,
-	event_lte_vctrl = 355,
 	event_lte_map_info_on = 345,
 	event_lte_map_info_off = 346,
 	event_lte_map_mode_rssi = 347,
@@ -279,47 +266,13 @@ enum _led_event {
 	event_lte_type_2g = 357,
 	event_lte_type_3g = 358,
 	event_lte_type_4g = 359,
-	event_lte_nicht_verbunden = 365,
-	event_lte_verbunden = 366,
-	event_lte_suchen = 367,
-	event_uplink_dslonly_in_use = 362,
-	event_uplink_lteonly_in_use = 363,
-	event_uplink_dsl_lte_in_use = 364,
 	event_button_events_enable = 360,
 	event_button_events_disable = 361,
 	event_message_warning_high_priority = 380,
 	event_message_warning_medium_priority = 381,
 	event_message_warning_low_priority = 382,
 	event_message_warning_off = 383,
-	event_nexus_pairing_start = 390,
-	event_nexus_pairing_error = 391,
-	event_nexus_pairing_success = 392,
-	event_nexus_pairing_done = 393,
-	event_nexus_pairing_timeout = 394,
-	event_nexus_pairing_no_trustee_pending = 395,
-	event_nexus_is_master = 396,
-	event_nexus_is_slave = 397,
-	event_wlan_sta_wps_no_connect_start = 403,
-	event_wlan_sta_wps_no_connect_error = 404,
-	event_wlan_sta_wps_no_connect_timeout = 405,
-	event_wlan_sta_wps_no_connect_success = 406,
-	event_wlan_sta_wps_no_connect_done = 407,
-	event_enable_debug = 410,
-	event_connect_pairing_start = 420,
-	event_connect_pairing_error = 421,
-	event_connect_pairing_timeout = 422,
-	event_connect_pairing_success = 423,
-	event_connect_pairing_done = 424,
-	event_connect_methode = 426,
-	event_access_type_plc_bridge = 430,
-	event_access_type_wlan_bridge = 431,
-	event_access_type_lan_bridge = 432,
-	event_lan_pairing_start = 433,
-	event_lan_pairing_error = 434,
-	event_lan_pairing_timeout = 435,
-	event_lan_pairing_success = 436,
-	event_lan_pairing_done = 437,
-	LastEvent = 438
+	LastEvent = 384
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 
@@ -343,7 +296,6 @@ int led_event_with_event(enum _led_event event, unsigned int param_len, void *pa
 #include "linux/errno.h"
 extern int (*led_event_action)(int version, enum _led_event event, unsigned int value);
 void led_event_disable_timer(void) __attribute__((weak));
-char * avm_get_led_event_name(enum _led_event event);
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -378,7 +330,7 @@ void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
  * Die Action-Funktion muss im Interrupt-Kontext aufrufbar sein und sollte größere Aktionen
  * asynchron ausführen. 
  * Parameter der Action Funktion sind:
- *   - led_id        => 0..99
+ *   - ĺed_id        => 0..99
  *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der 
  *                      LED-Ansteuerung; led_ext_error braucht hier nicht behandelt werden
  *   - callback_func => falls die Aktion asychron ausgeführt wird, soll callback_func()

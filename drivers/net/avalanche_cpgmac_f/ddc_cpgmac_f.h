@@ -51,14 +51,12 @@
 #ifndef __DDC_CPGMAC_F_H__
 #define __DDC_CPGMAC_F_H__
 
-
-#include <arch-avalanche/generic/pal.h> /* PAL SYS/OS services required */               
+#include <mach/generic/pal.h>                /* PAL SYS/OS services required */
 #include "ddc_netdev.h"         /* Inherit from Network device */
 #include "ddc_cpgmac_f_Cfg.h"   /* DDC Configuration file for ready reference to some HW cfg macros */
 #include "cslr_cpgmac_f.h"      /* CSL Header file */
 #include "ddc_cpgmac_f_ioctl.h" /* Data structures required by Ioctls */
-/* CPPI4 PAL interface header file */
-#include <arch-avalanche/generic/pal_cppi41.h>
+#include <mach/generic/pal_cppi41.h>          /* CPPI4 PAL interface header file */
 #include "ioctl_api.h"
 
 /**
@@ -187,7 +185,7 @@ typedef struct {
     Uint32 hwErrInfo;             /**< If error, then additional info about the error */
     Uint32 PhyLinked;             /**< Link status: 1=Linked, 0=No link */
     Uint32 PhyDuplex;             /**< Duplex status: 1=Full Duplex, 0=Half Duplex */
-    Uint32 PhySpeed;              /**< Link Speed = 1=100 mbps, 0=10 Mbbs. (In future this is expected: 10/100/1000 mbps) */
+    Uint32 PhySpeed;              /**< Link Speed = 2=1000 Mbps, 1=100 mbps, 0=10 Mbbs. (In future this is expected: 10/100/1000 mbps) */
     Uint32 PhyNum;                /**< Phy number - useful if phy number is discovered */
 } CpmacDDCStatus;
 
