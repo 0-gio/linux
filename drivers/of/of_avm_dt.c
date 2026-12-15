@@ -13,6 +13,7 @@
 #include <linux/memblock.h>
 #include <linux/slab.h>
 #include <linux/avm_hw_config_def.h>
+#include <asm/mach_avm.h>
 
 /*
  * Reads the GPIO config from an "avm,avm_gpio_generic" compatible node and
@@ -49,6 +50,30 @@ static int read_avm_gpio_generic(struct device_node *gpio_node,
     if(!prop_found){
         hw_cfg->param = tmp;
     }
+#if defined(CONFIG_GRX5)
+    {
+        enum _hw_gpio_direction dir = GPIO_OUTPUT_PIN;
+        enum _hw_gpio_function func = GPIO_PIN;
+        uint32_t default_state;
+        uint32_t param_found = of_property_read_u32(gpio_node, "param", &tmp);
+        uint32_t func_found;
+        if(!param_found) {
+            if((tmp == AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW) || (tmp == AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_HIGH)) {
+                dir = GPIO_INPUT_PIN;
+            }
+        }
+        //read the function
+        func_found = of_property_read_u32(gpio_node, "function", &func);
+        if(!param_found || !func_found) {
+            grx_avm_gpio_ctrl(hw_cfg->value, func, dir);
+            //read the default state
+            prop_found = of_property_read_u32(gpio_node, "default_state", &default_state);
+            if(!prop_found) {
+                grx_avm_gpio_out_bit(hw_cfg->value, default_state);
+            }
+        }
+    }
+#endif
 
 #if defined(CONFIG_MACH_FUSIV)
     prop_found = of_property_read_u32(gpio_node, "mode", &tmp);
@@ -96,11 +121,27 @@ static int read_avm_gpio_generic(struct device_node *gpio_node,
     return 0;
 }
 
+static int avm_gpio_generic_probe(struct platform_device *pdev);
+
+static const struct of_device_id avm_gpio_generic_match[] = {
+	{ .compatible = "avm,avm_gpio_generic"},
+	{},
+};
+MODULE_DEVICE_TABLE(of, avm_gpio_generic_match);
+
+static struct platform_driver avm_gpio_generic_driver = {
+	.probe = avm_gpio_generic_probe,
+	.driver = {
+	.name = "avm,avm_gpio_generic",
+	.owner = THIS_MODULE,
+	.of_match_table = avm_gpio_generic_match,
+	},
+};
+
 /*
  * Finds all AVM GPIO Entries in the device tree and generates the hw_config_table from it
  */
-int avm_generate_hw_config_table_from_device_tree(void)
-{
+static int avm_gpio_generic_probe(struct platform_device *pdev __maybe_unused) {
     struct device_node *node;
     uint8_t populated;
     int gpio_cnt, result;
@@ -162,7 +203,20 @@ int avm_generate_hw_config_table_from_device_tree(void)
 
     return 0;
 }
-core_initcall(avm_generate_hw_config_table_from_device_tree);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+int __init avm_gpio_generic_init(void) {
+	int ret;
+
+	printk(KERN_INFO"AVM GPIO Generic Driver, (C) 2016 AVM Berlin\n");
+	ret = platform_driver_register(&avm_gpio_generic_driver);
+	if (ret)
+		printk(KERN_ERR"%s: error registering platform driver!", __func__);
+	return ret;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+postcore_initcall_sync(avm_gpio_generic_init);
 
 /*
  * Reads Interrupt Information from the Device Tree

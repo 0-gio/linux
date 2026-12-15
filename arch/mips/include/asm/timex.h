@@ -35,7 +35,11 @@ typedef unsigned int cycles_t;
 
 static inline cycles_t get_cycles(void)
 {
+#if defined(CONFIG_AVM_ENHANCED)
 	return read_c0_count();
+#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	return 0;
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
 #endif /* __KERNEL__ */

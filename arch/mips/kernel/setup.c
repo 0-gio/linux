@@ -28,6 +28,7 @@
 #include <linux/avm_kernel_config.h>
 #include <linux/of_platform.h>
 #include <linux/of_fdt.h>
+#include <linux/sort.h>
 
 #include <asm/addrspace.h>
 #include <asm/bootinfo.h>
@@ -43,10 +44,7 @@
 #include <asm/dsp.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
-#ifdef CONFIG_LANTIQ
-#include <ifxmips_core.h>
-#endif
-
+extern struct boot_param_header __image_dtb;
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
 EXPORT_SYMBOL(cpu_data);
@@ -89,7 +87,6 @@ EXPORT_SYMBOL(mips_io_port_base);
 
 static struct resource code_resource = { .name = "Kernel code", };
 static struct resource data_resource = { .name = "Kernel data", };
-
 static void *detect_magic __initdata = detect_memory_region;
 
 void __init add_memory_region(phys_t start, phys_t size, long type)
@@ -111,6 +108,10 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 		unsigned long top;
 
 		if (entry->type != type)
+			continue;
+
+		/* AVM|ATH: Do not merge named entries */
+		if (entry->name)
 			continue;
 
 		if (start + size < entry->addr)
@@ -135,6 +136,26 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	boot_mem_map.map[x].size = size;
 	boot_mem_map.map[x].type = type;
 	boot_mem_map.nr_map++;
+}
+
+void __init add_memory_reserved(phys_t start, phys_t size, const char *name)
+{
+	add_memory_region(start, size, strcmp(name, "urlader") == 0
+		? BOOT_MEM_BOOTLOADER : BOOT_MEM_RESERVED);
+	boot_mem_map.map[boot_mem_map.nr_map - 1].name = name;
+}
+
+const struct boot_mem_map_entry *find_reserved_memory(const char* name)
+{
+	int i;
+
+	for (i = 0; i < boot_mem_map.nr_map; ++i) {
+		const struct boot_mem_map_entry *entry = &boot_mem_map.map[i];
+
+		if (entry->name && strcmp(entry->name, name) == 0)
+			return entry;
+	}
+	return NULL;
 }
 
 void __init detect_memory_region(phys_t start, phys_t sz_min, phys_t sz_max)
@@ -165,6 +186,12 @@ static void __init print_memory_map(void)
 		printk(KERN_INFO " memory: %0*Lx @ %0*Lx ",
 		       field, (unsigned long long) boot_mem_map.map[i].size,
 		       field, (unsigned long long) boot_mem_map.map[i].addr);
+
+		/* AVM|ATH Print name instead of generic type when available */
+		if (boot_mem_map.map[i].name) {
+			printk(KERN_CONT "(%s)\n", boot_mem_map.map[i].name);
+			continue;
+		}
 
 		switch (boot_mem_map.map[i].type) {
 		case BOOT_MEM_RAM:
@@ -203,8 +230,10 @@ static int __init rd_start_early(char *p)
 	if (start < XKPHYS)
 		start = (int)start;
 #endif
+    
 	initrd_start = start;
 	initrd_end += start;
+
 	return 0;
 }
 early_param("rd_start", rd_start_early);
@@ -310,6 +339,7 @@ static void __init bootmem_init(void)
 static void __init bootmem_init(void)
 {
 	unsigned long reserved_end;
+	unsigned long kernel_start = PFN_DOWN(__pa_symbol(&_text));
 	unsigned long mapstart = ~0UL;
 	unsigned long bootmap_size;
 	int i;
@@ -353,17 +383,18 @@ static void __init bootmem_init(void)
 		mapstart = max(reserved_end, start);
 	}
 
-	if (min_low_pfn >= max_low_pfn)
+	/* AVM|ATH: Do not set min_low_pfn to ARCH_PFN_OFFSET as this makes
+	 * the bootcore manage page structs for interaptiv memory that is 
+	 * marked as reserved either way and therefore is a waste of memory.
+	 * For interaptiv this change is a noop as min_low_pfn ==
+	 * ARCH_PFN_OFFSET on that CPU.
+	*/
+	if (min_low_pfn >= max_low_pfn) {
 		panic("Incorrect memory mapping !!!");
-	if (min_low_pfn > ARCH_PFN_OFFSET) {
-		pr_info("Wasting %lu bytes for tracking %lu unused pages\n",
-			(min_low_pfn - ARCH_PFN_OFFSET) * sizeof(struct page),
-			min_low_pfn - ARCH_PFN_OFFSET);
 	} else if (min_low_pfn < ARCH_PFN_OFFSET) {
 		pr_info("%lu free pages won't be used\n",
 			ARCH_PFN_OFFSET - min_low_pfn);
 	}
-	min_low_pfn = ARCH_PFN_OFFSET;
 
 	/*
 	 * Determine low and high memory ranges
@@ -461,6 +492,34 @@ static void __init bootmem_init(void)
 	 * Reserve the bootmap memory.
 	 */
 	reserve_bootmem(PFN_PHYS(mapstart), bootmap_size, BOOTMEM_DEFAULT);
+
+	/* Reserve possibly overlapping memory areas from device tree */
+	for (i = 0; i < boot_mem_map.nr_map; i++) {
+		const long type = boot_mem_map.map[i].type;
+		const phys_t start = boot_mem_map.map[i].addr;
+		const phys_t end = start + boot_mem_map.map[i].size;
+		int err;
+
+		if (type == BOOT_MEM_RAM || type == BOOT_MEM_INIT_RAM)
+			continue;
+
+		/* Memory < kernel_start is already reserved and we cannot
+		 * reserve it again. Memory < max_low_pfn is not even inside
+		 * our range cannot be reserved either. We reound up and down
+		 * to lean towards reserving when we should not because then
+		 * BOOTMEM_EXCLUSIVE throws an error and we can detect an
+		 * invalid memory config.
+		 */
+		if (PFN_UP(start) < kernel_start || PFN_DOWN(end) > max_low_pfn)
+			continue;
+
+		err = reserve_bootmem(start, end - start, BOOTMEM_EXCLUSIVE);
+
+		if (err)
+			panic("Trying to reserve already in use range [0x%08lx, 0x%08lx). Did clash with the bitmap?: %d\n"
+				, start, end
+				, PFN_UP(start) >= mapstart && end < mapstart + PFN_DOWN(bootmap_size));
+	}
 
 	/*
 	 * Reserve initrd memory if needed.
@@ -613,6 +672,24 @@ static void __init request_crashkernel(struct resource *res)
 }
 #endif /* !defined(CONFIG_KEXEC)  */
 
+static int __init compare_bootmap_entry(const void *lhs, const void *rhs)
+{
+	struct boot_mem_map_entry *lhs_entry = (struct boot_mem_map_entry *)lhs;
+	struct boot_mem_map_entry *rhs_entry = (struct boot_mem_map_entry *)rhs;
+
+	if (lhs_entry->addr < rhs_entry->addr)
+		return -1;
+	if (lhs_entry->addr > rhs_entry->addr)
+		return 1;
+
+	/* If same start address: Sort larger areas before smaller */
+	if (lhs_entry->size < rhs_entry->size)
+		return 1;
+	if (lhs_entry->size > rhs_entry->addr)
+		return -1;
+	return 0;
+}
+
 static void __init arch_mem_init(char **cmdline_p)
 {
 	extern void plat_mem_setup(void);
@@ -632,6 +709,10 @@ static void __init arch_mem_init(char **cmdline_p)
 	arch_mem_addpart(PFN_UP(__pa_symbol(&__init_begin)) << PAGE_SHIFT,
 			 PFN_DOWN(__pa_symbol(&__init_end)) << PAGE_SHIFT,
 			 BOOT_MEM_INIT_RAM);
+
+	/* Only for a more delighting output */
+	sort(boot_mem_map.map, boot_mem_map.nr_map,
+	     sizeof(struct boot_mem_map_entry), &compare_bootmap_entry, NULL);
 
 	pr_info("Determined physical RAM map:\n");
 	print_memory_map();
@@ -677,44 +758,22 @@ static void __init arch_mem_init(char **cmdline_p)
 				crashk_res.end - crashk_res.start + 1,
 				BOOTMEM_DEFAULT);
 #endif
-
 	device_tree_init();
-	unflatten_device_tree();
-
+    //unflatten_device_tree may be already called inside device_tree_init
+    if(!of_have_populated_dt()){
+	    unflatten_device_tree();
+    }
+    
 	sparse_init();
 	plat_swiotlb_setup();
 	paging_init();
 }
 
-#if defined(CONFIG_MIPS_VPE_LOADER)
-static void __init avm_reserve_bootmem_mips_vpe_loader(void)
-{
-	extern struct resource *ar9vr9_alloc_c55_code(unsigned long start,
-						      unsigned long end);
-	struct resource *pc55req;
-
-	pc55req = ar9vr9_alloc_c55_code(res->start, res->end);
-	if(pc55req) {
-		request_resource(res, pc55req);
-		/*--- reserved memory for all time: ---*/
-		if(reserve_bootmem(pc55req->start,
-				   pc55req->end - pc55req->start + 1,
-				   BOOTMEM_DEFAULT)) {
-			printk(KERN_ERR "[c55-alloc] reserve memory for "
-			       "module-load failed (start 0x%x end 0x%x)\n",
-			       pc55req->start, pc55req->end);
-		}
-	}
-}
-#else
-static void __init avm_reserve_bootmem_mips_vpe_loader(void)
-{
-}
-#endif /*--- #if defined(CONFIG_MIPS_VPE_LOADER) ---*/
-
 static void __init resource_init(void)
 {
-	int avm_bootmem_init_done = 0;
+#if defined(CONFIG_AVM_ENHANCED)
+	struct resource *module_mem = NULL;
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	int i;
 
 	if (UNCAC_BASE != IO_BASE)
@@ -754,6 +813,10 @@ static void __init resource_init(void)
 		res->start = start;
 		res->end = end;
 
+		/* explicit name overrides type derived name */
+		if (boot_mem_map.map[i].name)
+			res->name = boot_mem_map.map[i].name;
+
 		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 		request_resource(&iomem_resource, res);
 
@@ -765,42 +828,112 @@ static void __init resource_init(void)
 		request_resource(res, &code_resource);
 		request_resource(res, &data_resource);
 		request_crashkernel(res);
-
-		if (!avm_bootmem_init_done) {
 #if defined(CONFIG_AVM_ENHANCED)
-            module_alloc_bootmem_init(res);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-            avm_reserve_bootmem_mips_vpe_loader();
-#if defined(CONFIG_LANTIQ)      /*--- bei Atheros nicht notwendig ---*/
-            /*--- reserve memory for rebootstring ---*/
-            if(reserve_bootmem(CPHYSADDR(AVM_REBOOT_STRING_LOCATION), 
-                                         AVM_REBOOT_STRING_SIZE, 
-                                         BOOTMEM_DEFAULT)) {
-                printk(KERN_ERR "[%s] reserve memory for rebootstring failed (start 0x%x end 0x%x)\n", __func__, 
-                                    CPHYSADDR(AVM_REBOOT_STRING_LOCATION), 
-                                    CPHYSADDR(AVM_REBOOT_STRING_LOCATION) + AVM_REBOOT_STRING_SIZE);
-            }
+		if (module_mem == NULL) {
+			module_alloc_bootmem_init(&module_mem);
+		}
+		if (module_mem && (module_mem->start >= res->start) &&
+		    (module_mem->end <= res->end)) {
+			pr_err("Requesting Resource %s from 0x%08x to 0x%08x\n",
+			       module_mem->name, module_mem->start,
+			       module_mem->end);
+			if (request_resource(res, module_mem)) {
+				pr_err("Failed to request resource for %s\n",
+				       module_mem->name);
+			}
+		}
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	}
+#if defined(CONFIG_AVM_ENHANCED)
+	if (module_mem == NULL) {
+		pr_err("Error: no request resource for module-alloc\n");
+	}
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+}
+void __init plat_device_tree_setup(void)
+{
+	struct boot_param_header *dtb =
+	 (struct boot_param_header *)avm_kernel_config_device_tree[0];
+#if defined(CONFIG_AVM_ENHANCED)
+	{
+		int subrev = 0;
+
+        /*--- CONFIG_OF_AVM_DT_ENV is only set if the Urlader Environment is passed via the Device Tree ---*/
+        /*--- Therefore, the environment is first available AFTER unflattening the device tree ---*/
+        /*--- The Urlader makes sure, that the correct Device Tree is stored at the position of subrevision 0 ---*/
+#if !defined(CONFIG_OF_AVM_DT_ENV) && !defined(CONFIG_SOC_GRX500_BOOTCORE)
+		char *subrev_str;
+		subrev_str = prom_getenv("HWSubRevision");
+		if(subrev_str) {
+			if(sscanf(subrev_str, "%u", &subrev) != 1)
+				subrev_str = NULL;
+		}
+		if(!subrev_str) {
+			prom_printf("%s: Unable to read AVM hardware "
+			            "subrevision! Identity crisis... who am I?",
+			            __func__);
+		}
+
+		prom_printf("%s: AVM hardware subrevision %d\n", __func__,
+		            subrev);
+
+		if(subrev > avm_subrev_max) {
+			prom_printf("%s: Too many hardware subrevisions!\n",
+			            __func__);
+			panic("%s: Too many hardware subrevisions!\n",
+			      __func__);
+		}
 #endif
-			avm_bootmem_init_done = 1;
+		dtb = (struct boot_param_header *)
+		 avm_kernel_config_device_tree[subrev];
+
+	    if(!dtb) { /* fallback auf nächst kleine SubRev */
+            int i;
+            for(i = subrev - 1; i >= 0; i--){
+                if(avm_kernel_config_device_tree[i]){
+                    dtb = (struct boot_param_header *) avm_kernel_config_device_tree[i];
+                    prom_printf("%s: using Fallback device-tree of AVM hardware "
+                            "subrevision %d \n",
+                            __func__, i);
+                    break;
+                }
+            }
+		}
+		if(!dtb) {
+			prom_printf("%s: Missing device-tree for AVM hardware "
+			            "subrevision %d\n",
+			            __func__, subrev);
+			panic("%s: Missing device-tree for AVM hardware "
+			      "subrevision %d\n",
+			      __func__, subrev);
+		} else {
+			extern struct boot_param_header *initial_boot_params;
+			initial_boot_params = dtb;
+#if 0
+			prom_printf(
+			 "DT: %02x %02x %02x %02x %02x %02x %02x %02x\n",
+			 ((unsigned char *)dtb)[0], ((unsigned char *)dtb)[1],
+			 ((unsigned char *)dtb)[2], ((unsigned char *)dtb)[3],
+			 ((unsigned char *)dtb)[4], ((unsigned char *)dtb)[5],
+			 ((unsigned char *)dtb)[6], ((unsigned char *)dtb)[7]);
+#endif
 		}
 	}
+#endif
+	__dt_setup_arch(dtb);
 }
 
 void __init setup_arch(char **cmdline_p)
 {
-    extern void plat_device_tree_setup(void);
-
 	cpu_probe();
 	prom_init();
-
 #ifdef CONFIG_AVM_ENHANCED
-    init_dsp(); /* initialize DSP register  cpu0 */
-    write_c0_errorepc(0);
+	init_dsp(); /* initialize DSP register  cpu0 */
+	write_c0_errorepc(0);
 #endif
 
 	init_avm_kernel_config(); 
-
-    plat_device_tree_setup();
+	plat_device_tree_setup();
 
 #ifdef CONFIG_EARLY_PRINTK
 	setup_early_printk();
@@ -826,9 +959,6 @@ void __init setup_arch(char **cmdline_p)
 
 unsigned long kernelsp[NR_CPUS];
 unsigned long fw_arg0, fw_arg1, fw_arg2, fw_arg3;
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-EXPORT_SYMBOL(kernelsp);
-#endif
 
 #ifdef CONFIG_DEBUG_FS
 struct dentry *mips_debugfs_dir;

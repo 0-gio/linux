@@ -222,6 +222,33 @@ struct tc_sfq_xstats {
 	__s32		allot;
 };
 
+/* ESFQ section */
+
+enum
+{
+        /* traditional */
+	TCA_SFQ_HASH_CLASSIC,
+	TCA_SFQ_HASH_DST,
+	TCA_SFQ_HASH_SRC,
+	TCA_SFQ_HASH_FWMARK,
+	/* conntrack */
+	TCA_SFQ_HASH_CTORIGDST,
+	TCA_SFQ_HASH_CTORIGSRC,
+	TCA_SFQ_HASH_CTREPLDST,
+	TCA_SFQ_HASH_CTREPLSRC,
+	TCA_SFQ_HASH_CTNATCHG,
+};
+
+struct tc_esfq_qopt
+{
+	unsigned	quantum;	/* Bytes per round allocated to flow */
+	int		perturb_period;	/* Period of hash perturbation */
+	__u32		limit;		/* Maximal packets in queue */
+	unsigned	divisor;	/* Hash divisor  */
+	unsigned	flows;		/* Maximal number of flows  */
+	unsigned	hash_kind;	/* Hash function to use for flow identification */
+};
+
 /* RED section */
 
 enum {
@@ -345,14 +372,14 @@ struct tc_llq_copt {
 struct tc_llq_cinfo {
 	__u8 priority;
 	__u8 weight;
-    long deficit;
+	long deficit;
 	long quantum;
 };
 
 struct tc_llq_qopt {
-	__s32			       maxq; /* biggest possible quantum in classes */
-	__s32			       minq; /* smallest possible quantum in classes */ 
-	__u32		           defaultclass;
+	__s32			maxq; /* biggest possible quantum in classes */
+	__s32			minq; /* smallest possible quantum in classes */
+	__u32			defaultclass;
 };
 
 /* HTB section */

@@ -121,7 +121,6 @@
 #define   AR8216_PORT_STATUS_LINK_UP	BIT(8)
 #define   AR8216_PORT_STATUS_LINK_AUTO	BIT(9)
 #define   AR8216_PORT_STATUS_LINK_PAUSE	BIT(10)
-#define   AR8216_PORT_STATUS_FLOW_CONTROL  BIT(12)
 
 #define AR8216_REG_PORT_CTRL(_i)	(AR8216_PORT_OFFSET(_i) + 0x0004)
 
@@ -291,10 +290,8 @@
 #define   AR8316_POSTRIP_POWER_ON_SEL		BIT(31)
 
 #define AR8327_NUM_PORTS	7
-#define AR8327_NUM_LEDS		15
 #define AR8327_NUM_PHYS		5
 #define AR8327_PORTS_ALL	0x7f
-#define AR8327_NUM_LED_CTRL_REGS	4
 
 #define AR8327_REG_MASK				0x000
 
@@ -346,7 +343,6 @@
 #define   AR8327_MIB_CPU_KEEP			BIT(20)
 
 #define AR8327_REG_SERVICE_TAG			0x048
-#define AR8327_REG_LED_CTRL(_i)			(0x050 + (_i) * 4)
 #define AR8327_REG_LED_CTRL0			0x050
 #define AR8327_REG_LED_CTRL1			0x054
 #define AR8327_REG_LED_CTRL2			0x058
@@ -456,8 +452,6 @@
 
 #define AR8327_REG_PORT_STATS_BASE(_i)		(0x1000 + (_i) * 0x100)
 
-#define AR8337_PAD_MAC06_EXCHANGE_EN		BIT(31)
-
 /* port speed */
 enum {
         AR8216_PORT_SPEED_10M = 0,
@@ -490,6 +484,4 @@ enum {
 	AR8216_PORT_STATE_FORWARD = 4
 };
 
-
-extern int no_avmnet;
 #endif

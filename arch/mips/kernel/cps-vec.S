@@ -10,6 +10,7 @@
 
 #include <asm/addrspace.h>
 #include <asm/asm.h>
+/*#include <asm/bitops.h>*/
 #include <asm/asm-offsets.h>
 #include <asm/asmmacro.h>
 #include <asm/cacheops.h>

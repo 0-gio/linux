@@ -42,6 +42,12 @@
 #include <linux/mm.h>
 #include <linux/dma-mapping.h>
 
+/* == 20170209 AVM/VGJ - AVM Power Meter for AVM USB Suspend Feature == */
+#if defined (CONFIG_AVM_POWERMETER) && defined (CONFIG_AVM_USB_SUSPEND)
+#include <linux/avm_power.h>
+#include <linux/avm_hw_config.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
 #include <linux/usb/quirks.h>
 
 #include "usb.h"
@@ -333,10 +339,10 @@ static const struct dev_pm_ops usb_device_pm_ops = {
 #ifdef CONFIG_AVM_USB_SUSPEND
 /* == 20170208 AVM/VGJ - Schedules suspend if device is idle == */
 /* == 20171110 AVM/WKR - Must be called with device lock held == */
-int __avm_usb_suspend_start_timer(struct usb_device *udev)
+int __avm_usb_suspend_start_timer(struct usb_device *udev) 
 {
 	unsigned long delay;
-
+	
 	if (udev->state == USB_STATE_NOTATTACHED) {
 		return -1;
 	}
@@ -344,13 +350,13 @@ int __avm_usb_suspend_start_timer(struct usb_device *udev)
 	if (!udev->avm_usb_suspend_enable || atomic_read(&udev->avm_use_count)) {
 		return -1;
 	}
-
+	
 	delay = udev->avm_usb_suspend_delay;
 
 	if (delay > 0) {
 		mod_timer(&udev->suspend_timer, jiffies + delay);
 	}
-
+	
 	return 0;
 }
 
@@ -363,10 +369,11 @@ void avm_usb_suspend_schedule(struct usb_device *udev, unsigned int delay)
 		usb_unlock_device(udev);
 		return;
 	}
-
+	
 	mod_timer(&udev->suspend_timer, jiffies + msecs_to_jiffies(delay));
 	usb_unlock_device(udev);
 }
+
 EXPORT_SYMBOL_GPL(avm_usb_suspend_schedule);
 
 /* == 20171117 AVM/WKR - modifies delay for suspend timer ==
@@ -417,7 +424,7 @@ static void avm_usb_suspend_timer_fn(unsigned long data)
 }
 
 /* == 20170208 AVM/VGJ - Inits suspend work_queue, timer and variables == */
-void avm_usb_suspend_init(struct usb_device *udev)
+void avm_usb_suspend_init(struct usb_device *udev) 
 {
 	udev->avm_usb_suspend_delay = msecs_to_jiffies(AVM_USB_SUSPEND_DELAY*1000);
 	setup_timer(&udev->suspend_timer, avm_usb_suspend_timer_fn, (unsigned long)udev);
@@ -492,27 +499,27 @@ void avm_usb_suspend_add_to_blacklist(struct usb_device *udev)
 }
 EXPORT_SYMBOL_GPL(avm_usb_suspend_add_to_blacklist);
 
-/* == 20170208 AVM/VGJ - Incs use counter and resumes device if it is suspended
+/* == 20170208 AVM/VGJ - Incs use counter and resumes device if it is suspended 
  * Must be called with device lock held == */
 int __avm_usb_suspend_get(struct usb_device *udev)
 {
 	int ret;
-
+	
 	if (udev->state == USB_STATE_NOTATTACHED) {
 		return -1;
 	}
-
+	
 	if (atomic_inc_return(&udev->avm_use_count) > 1) {
 		return 0;
 	}
 
 	del_timer(&udev->suspend_timer);
 	ret = __avm_usb_suspend_do_resume(udev);
-
+	
 	if(ret < 0) {
 		atomic_dec(&udev->avm_use_count);
 	}
-
+	
 	return ret;
 }
 EXPORT_SYMBOL_GPL(__avm_usb_suspend_get);
@@ -520,7 +527,7 @@ EXPORT_SYMBOL_GPL(__avm_usb_suspend_get);
 /* == 20170208 AVM/VGJ - Decs use counter and schedules a suspend if device is idle == */
 /* == 20171110 AVM/WKR - Must be called with device lock held == */
 void __avm_usb_suspend_put(struct usb_device *udev)
-{
+{	
 	if (udev->state == USB_STATE_NOTATTACHED) {
 		return;
 	}
@@ -533,15 +540,16 @@ void __avm_usb_suspend_put(struct usb_device *udev)
 		udev->avm_usb_suspend_last_busy = jiffies;
 		__avm_usb_suspend_start_timer(udev);
 	}
+	
 }
 EXPORT_SYMBOL_GPL(__avm_usb_suspend_put);
 
-/* == 20170208 AVM/VGJ - Resumes a device and updates Powermeter info
+/* == 20170208 AVM/VGJ - Resumes a device and updates Powermeter info 
  * == 20171110 AVM/WKR - Must be called with device lock held == */
 int __avm_usb_suspend_do_resume(struct usb_device *udev)
 {
 	int ret;
-
+	
 	// Only do resume if device is suspended
 	if (!udev->port_is_suspended) {
 		return 0;
@@ -554,10 +562,10 @@ int __avm_usb_suspend_do_resume(struct usb_device *udev)
 	usb_unlock_device(udev);
 	ret = usb_port_resume(udev, PMSG_AUTO_RESUME);
 	usb_lock_device(udev);
-	if (ret < 0) {
+	if (ret < 0) {		
 		return ret;
 	}
-
+	
 	return 0;
 }
 
@@ -571,11 +579,11 @@ void __avm_usb_suspend_do_suspend(struct usb_device *udev)
 	if (udev->port_is_suspended) {
 		return;
 	}
-
+	
 	usb_unlock_device(udev);
 	usb_port_suspend(udev, PMSG_AUTO_SUSPEND);
 	usb_lock_device(udev);
-
+	
 	/* == 20171113 AVM/VGJ Some devices are disconnected while suspending == */
 	if (udev->state == USB_STATE_NOTATTACHED) {
 		suspend_error_count++;
@@ -917,6 +925,71 @@ int __usb_get_extra_descriptor(char *buffer, unsigned size,
 	return -1;
 }
 EXPORT_SYMBOL_GPL(__usb_get_extra_descriptor);
+
+static struct usb_device *match_device_name(struct usb_device *dev,
+					    const char *name)
+{
+	struct usb_device *ret_dev = NULL;
+	struct usb_device *childdev = NULL;
+	int child;
+
+	dev_dbg(&dev->dev, "check for name %s ...\n", name);
+
+	/* see if this device matches */
+	if (strcmp(dev_name(&dev->dev), name) == 0 ) {
+		dev_dbg(&dev->dev, "matched this device!\n");
+		ret_dev = usb_get_dev(dev);
+		goto exit;
+	}
+	/* look through all of the children of this device */
+	usb_hub_for_each_child(dev, child, childdev) {
+		if (childdev) {
+			usb_lock_device(childdev);
+			ret_dev = match_device_name(childdev, name);
+			usb_unlock_device(childdev);
+			if (ret_dev)
+				goto exit;
+		}
+	}
+exit:
+	return ret_dev;
+}
+
+/**
+ * usb_find_device_by_name - find a specific usb device in the system
+ * @name: the name of the device to find
+ *
+ * Returns a pointer to a struct usb_device if such a specified usb
+ * device is present in the system currently.  The usage count of the
+ * device will be incremented if a device is found.  Make sure to call
+ * usb_put_dev() when the caller is finished with the device.
+ *
+ * If a device with the specified bus id is not found, NULL is returned.
+ */
+struct usb_device *usb_find_device_by_name(const char *name)
+{
+	struct list_head *buslist;
+	struct usb_bus *bus;
+	struct usb_device *dev = NULL;
+
+	mutex_lock(&usb_bus_list_lock);
+	for (buslist = usb_bus_list.next;
+	     buslist != &usb_bus_list;
+	     buslist = buslist->next) {
+		bus = container_of(buslist, struct usb_bus, bus_list);
+		if (!bus->root_hub)
+			continue;
+		usb_lock_device(bus->root_hub);
+		dev = match_device_name(bus->root_hub, name);
+		usb_unlock_device(bus->root_hub);
+		if (dev)
+			goto exit;
+	}
+exit:
+	mutex_unlock(&usb_bus_list_lock);
+	return dev;
+}
+EXPORT_SYMBOL_GPL(usb_find_device_by_name);
 
 /**
  * usb_alloc_coherent - allocate dma-consistent buffer for URB_NO_xxx_DMA_MAP

@@ -378,7 +378,7 @@ void smp_call_function_many(const struct cpumask *mask,
 	 * send smp call function interrupt to this cpu and as such deadlocks
 	 * can't happen.
 	 */
-	WARN_ON(cpu_online(this_cpu) && irqs_disabled()
+	WARN_ON_ONCE(cpu_online(this_cpu) && irqs_disabled()
 		     && !oops_in_progress && !early_boot_irqs_disabled);
 
 	/* Try to fastpath.  So, what's a CPU they want? Ignoring this one. */
@@ -535,6 +535,10 @@ void __init setup_nr_cpu_ids(void)
 	nr_cpu_ids = find_last_bit(cpumask_bits(cpu_possible_mask),NR_CPUS) + 1;
 }
 
+#ifdef CONFIG_LTQ_VMB
+extern int is_linux_OS_vmb(int cpu);
+#endif
+
 /* Called by boot processor to activate the rest. */
 void __init smp_init(void)
 {
@@ -544,6 +548,12 @@ void __init smp_init(void)
 
 	/* FIXME: This should be done in userspace --RR */
 	for_each_present_cpu(cpu) {
+#ifdef CONFIG_LTQ_VMB
+		if (!is_linux_OS_vmb(cpu)) {
+			printk ("[%s]:[%d] CPU%d shouldn't run LINUX as per DT (model) config \n", __FUNCTION__, __LINE__, cpu);
+			continue;
+		}
+#endif
 		if (num_online_cpus() >= setup_max_cpus)
 			break;
 		if (!cpu_online(cpu))

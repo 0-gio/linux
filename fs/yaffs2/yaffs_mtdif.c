@@ -1,7 +1,7 @@
 /*
  * YAFFS: Yet Another Flash File System. A NAND-flash specific file system.
  *
- * Copyright (C) 2002-2011 Aleph One Ltd.
+ * Copyright (C) 2002-2010 Aleph One Ltd.
  *   for Toby Churchill Ltd and Brightstar Engineering
  *
  * Created by Charles Manning <charles@aleph1.co.uk>
@@ -13,6 +13,7 @@
 
 #include "yportenv.h"
 
+
 #include "yaffs_mtdif.h"
 
 #include "linux/mtd/mtd.h"
@@ -22,13 +23,14 @@
 
 #include "yaffs_linux.h"
 
-int nandmtd_erase_block(struct yaffs_dev *dev, int block_no)
+int nandmtd_EraseBlockInNAND(yaffs_dev_t *dev, int blockNumber)
 {
 	struct mtd_info *mtd = yaffs_dev_to_mtd(dev);
-	u32 addr =
-	    ((loff_t) block_no) * dev->param.total_bytes_per_chunk *
-	    dev->param.chunks_per_block;
+	__u32 addr =
+	    ((loff_t) blockNumber) * dev->param.total_bytes_per_chunk
+		* dev->param.chunks_per_block;
 	struct erase_info ei;
+	
 	int retval = 0;
 
 	ei.mtd = mtd;
@@ -43,11 +45,12 @@ int nandmtd_erase_block(struct yaffs_dev *dev, int block_no)
 
 	if (retval == 0)
 		return YAFFS_OK;
-
-	return YAFFS_FAIL;
+	else
+		return YAFFS_FAIL;
 }
 
-int nandmtd_initialise(struct yaffs_dev *dev)
+int nandmtd_InitialiseNAND(yaffs_dev_t *dev)
 {
 	return YAFFS_OK;
 }
+

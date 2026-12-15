@@ -22,12 +22,6 @@
  * Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/bcd.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -52,12 +46,6 @@
 
 #include "usb.h"
 
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
-#include <asm/mach-fusiv/vx185_int.h>
-#endif
-#if defined(CONFIG_FUSIV_VX585)
-#include <asm/mach-fusiv/vx585_int.h>
-#endif
 
 /*-------------------------------------------------------------------------*/
 
@@ -362,11 +350,6 @@ MODULE_PARM_DESC(authorized_default,
 		"authorized, -1 is authorized except for wireless USB (default, "
 		"old behaviour");
 /*-------------------------------------------------------------------------*/
-
-#if (defined(CONFIG_FUSIV_VX185) && defined(CONFIG_CPU_MIPSR2_IRQ_VI))
-fusiv_irq_params_t 	usb_fusiv_irq[2];
-#endif
-
 
 /**
  * ascii2desc() - Helper routine for producing UTF-16LE string descriptors
@@ -2243,11 +2226,7 @@ EXPORT_SYMBOL_GPL(usb_bus_start_enum);
  */
 irqreturn_t usb_hcd_irq (int irq, void *__hcd)
 {
-#if (defined(CONFIG_FUSIV_VX185))
-	struct usb_hcd		*hcd = (struct usb_hcd *)((fusiv_irq_params_t*)__hcd)->priv;
-#else
 	struct usb_hcd		*hcd = __hcd;
-#endif
 	unsigned long		flags;
 	irqreturn_t		rc;
 
@@ -2470,39 +2449,8 @@ static int usb_hcd_request_irqs(struct usb_hcd *hcd,
 
 		snprintf(hcd->irq_descr, sizeof(hcd->irq_descr), "%s:usb%d",
 				hcd->driver->description, hcd->self.busnum);
-
-#if defined(CONFIG_FUSIV_VX185)
-		if(strcmp(hcd->driver->description,"ohci_hcd") == 0)
-		{
-			usb_fusiv_irq[0].ipc_src = USBO_INT;
-			usb_fusiv_irq[0].priv = hcd;
-			retval = request_irq(irqnum, &usb_hcd_irq, irqflags,
-					hcd->irq_descr, &usb_fusiv_irq[0]);
-		}
-		else if(strcmp(hcd->driver->description, "ehci_hcd") == 0)
-		{
-			usb_fusiv_irq[1].ipc_src = USBE_INT;
-			usb_fusiv_irq[1].priv = hcd;
-			retval = request_irq(irqnum, &usb_hcd_irq, irqflags,
-					hcd->irq_descr, &usb_fusiv_irq[1]);
-		}
-		else
-			printk("%s:ERROR unhandled interrupt request for IPC sourcfes",__FUNCTION__);
-
-#else
-#if defined(CONFIG_FUSIV_VX585)
-	irqnum = FUSIV_USB_INT;
-	retval = request_irq(irqnum, &usb_hcd_irq, 0,
+		retval = request_irq(irqnum, &usb_hcd_irq, irqflags,
 				hcd->irq_descr, hcd);
-    if(!retval) {
-        irq_set_affinity(irqnum,cpumask_of(USB_CPU_NUM));
-    }
-#else
-	retval = request_irq(irqnum, &usb_hcd_irq, irqflags,
-				hcd->irq_descr, hcd);
-#endif
-#endif
-
 		if (retval != 0) {
 			dev_err(hcd->self.controller,
 					"request interrupt %d failed\n",

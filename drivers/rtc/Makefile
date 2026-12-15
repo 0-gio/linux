@@ -92,6 +92,7 @@ obj-$(CONFIG_RTC_DRV_PL030)	+= rtc-pl030.o
 obj-$(CONFIG_RTC_DRV_PL031)	+= rtc-pl031.o
 obj-$(CONFIG_RTC_DRV_PM8XXX)	+= rtc-pm8xxx.o
 obj-$(CONFIG_RTC_DRV_PS3)	+= rtc-ps3.o
+obj-$(CONFIG_RTC_DRV_PT7C4338)  += rtc-pt7c4338.o
 obj-$(CONFIG_RTC_DRV_PUV3)	+= rtc-puv3.o
 obj-$(CONFIG_RTC_DRV_PXA)	+= rtc-pxa.o
 obj-$(CONFIG_RTC_DRV_R9701)	+= rtc-r9701.o
@@ -100,6 +101,7 @@ obj-$(CONFIG_RTC_DRV_RP5C01)	+= rtc-rp5c01.o
 obj-$(CONFIG_RTC_DRV_RS5C313)	+= rtc-rs5c313.o
 obj-$(CONFIG_RTC_DRV_RS5C348)	+= rtc-rs5c348.o
 obj-$(CONFIG_RTC_DRV_RS5C372)	+= rtc-rs5c372.o
+obj-$(CONFIG_RTC_DRV_RTC7301)   += rtc-rtc7301.o
 obj-$(CONFIG_RTC_DRV_RV3029C2)	+= rtc-rv3029c2.o
 obj-$(CONFIG_RTC_DRV_RX4581)	+= rtc-rx4581.o
 obj-$(CONFIG_RTC_DRV_RX8025)	+= rtc-rx8025.o
@@ -135,28 +137,22 @@ CFLAGS_rtc-avm.o += -DRTC_AVM_DEVICE_COUNT=1 # -DRTC_AVM_DEBUG=1
 
 extra-y			 += install-S09-rtc
 
-$(obj)/S09-rtc: FORCE
-	$(Q)echo "  GEN     $@" >&2
+$(INSTALL_MOD_PATH)/etc/init.d/S09-rtc: $(src)/Makefile
+	@echo "  GEN     $@" >&2
+	$(Q)mkdir --parents $(@D)
 	$(Q)echo "#!/bin/sh" >$@
 	$(Q)echo "/sbin/modprobe rtc-avm" >>$@
 	$(Q)echo 'rtc_major=`grep rtc /proc/devices`' >>$@
 	$(Q)echo 'rtc_major=$${rtc_major%% rtc}' >>$@
-	$(Q)echo 'mknod /dev/rtc0 c $${rtc_major} 0' >>$@
-#	$(Q)echo 'mknod /dev/rtc1 c $${rtc_major} 1' >>$@
+	$(Q)echo 'if ! [ -e /dev/rtc0 ] ; then mknod -m 0660 /dev/rtc0 c $${rtc_major} 0 ; fi' >>$@
 
 ifeq ($(INSTALL_MOD_PATH),)
 export INSTALL_MOD_PATH = $(realpath $(srctree)/../../filesystem)
 $(info avmnet/common: Guessing INSTALL_MOD_PATH: $(INSTALL_MOD_PATH))
 endif
 
-$(INSTALL_MOD_PATH)/etc/init.d/S09-rtc: $(obj)/S09-rtc
-	$(Q)mkdir -p $(dir $@)
-	$(Q)if ! test -s $@ || ! cmp -s $< $@ ; then \
-		echo "  INSTALL $@ <- $<" >&2 ; \
-		cp $< $@ ; \
-	fi
 
-PHONY += install-S09-rtc
+PHONY += $(obj)/install-S09-rtc
 $(obj)/install-S09-rtc: $(INSTALL_MOD_PATH)/etc/init.d/S09-rtc
 
 endif

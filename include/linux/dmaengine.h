@@ -428,32 +428,24 @@ struct dma_async_tx_descriptor {
 static inline void txd_lock(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline void txd_unlock(struct dma_async_tx_descriptor *txd
-			      __maybe_unused)
+static inline void txd_unlock(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline void txd_chain(struct dma_async_tx_descriptor *txd
-			     __maybe_unused,
-			     struct dma_async_tx_descriptor *next
-			     __maybe_unused)
+static inline void txd_chain(struct dma_async_tx_descriptor *txd __maybe_unused, struct dma_async_tx_descriptor *next __maybe_unused)
 {
 	BUG();
 }
-static inline void txd_clear_parent(struct dma_async_tx_descriptor *txd
-				    __maybe_unused)
+static inline void txd_clear_parent(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline void txd_clear_next(struct dma_async_tx_descriptor *txd
-				  __maybe_unused)
+static inline void txd_clear_next(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline struct dma_async_tx_descriptor *txd_next(
-			struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline struct dma_async_tx_descriptor *txd_next(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 	return NULL;
 }
-static inline struct dma_async_tx_descriptor *txd_parent(
-			struct dma_async_tx_descriptor *txd __maybe_unused)
+static inline struct dma_async_tx_descriptor *txd_parent(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 	return NULL;
 }
@@ -980,24 +972,20 @@ struct dma_chan *__dma_request_channel(const dma_cap_mask_t *mask,
 struct dma_chan *dma_request_slave_channel(struct device *dev, const char *name);
 void dma_release_channel(struct dma_chan *chan);
 #else
-static inline enum dma_status dma_wait_for_async_tx(
-			struct dma_async_tx_descriptor *tx __maybe_unused)
+static inline enum dma_status dma_wait_for_async_tx(struct dma_async_tx_descriptor *tx __maybe_unused)
 {
 	return DMA_SUCCESS;
 }
 static inline void dma_issue_pending_all(void)
 {
 }
-static inline struct dma_chan *__dma_request_channel(
-				const dma_cap_mask_t *mask __maybe_unused,
-				dma_filter_fn fn __maybe_unused,
-				void *fn_param __maybe_unused)
+static inline struct dma_chan *__dma_request_channel(const dma_cap_mask_t *mask __maybe_unused,
+					      dma_filter_fn fn __maybe_unused, void *fn_param __maybe_unused)
 {
 	return NULL;
 }
-static inline struct dma_chan *dma_request_slave_channel(
-				struct device *dev __maybe_unused,
-				const char *name __maybe_unused)
+static inline struct dma_chan *dma_request_slave_channel(struct device *dev __maybe_unused,
+							 const char *name __maybe_unused)
 {
 	return NULL;
 }

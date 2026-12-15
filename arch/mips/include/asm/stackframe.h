@@ -50,11 +50,7 @@
 		mflhxu	v1
 		LONG_S	v1, PT_ACX(sp)
 #else
-		mfhi	v1
-		LONG_S	v1, PT_HI(sp)
-		mflo	v1
-		LONG_S	v1, PT_LO(sp)
-#ifdef __mips_dsp
+#ifdef CONFIG_CPU_HAS_DSP_ASE
 		rddsp   v1
 		LONG_S	v1, PT_DSPCTRL(sp)
 		mfhi	v1, $ac1
@@ -69,7 +65,8 @@
 		LONG_S	v1, PT_AC3HI(sp)
 		mflo	v1, $ac3
 		LONG_S	v1, PT_AC3LO(sp)
-#endif /* __mips_dsp */
+#endif /* CONFIG_CPU_HAS_DSP_ASE */
+		mfhi	v1
 #endif
 #ifdef CONFIG_32BIT
 		LONG_S	$8, PT_R8(sp)
@@ -78,10 +75,17 @@
 		LONG_S	$10, PT_R10(sp)
 		LONG_S	$11, PT_R11(sp)
 		LONG_S	$12, PT_R12(sp)
+#ifndef CONFIG_CPU_HAS_SMARTMIPS
+		LONG_S	v1, PT_HI(sp)
+		mflo	v1
+#endif
 		LONG_S	$13, PT_R13(sp)
 		LONG_S	$14, PT_R14(sp)
 		LONG_S	$15, PT_R15(sp)
 		LONG_S	$24, PT_R24(sp)
+#ifndef CONFIG_CPU_HAS_SMARTMIPS
+		LONG_S	v1, PT_LO(sp)
+#endif
 		.endm
 
 		.macro	SAVE_STATIC
@@ -178,6 +182,29 @@
 		.set	noreorder
 		bltz	k0, 8f
 		 move	k1, sp
+#ifdef CONFIG_CPU_RPS_WORKAROUNDS
+		/*
+		 * The Return Prediction Stack (RPS) can be manipulated by user
+		 * mode (within the range of addresses userland can execute
+		 * from), but on some MIPS cores (interAptiv) it doesn't get
+		 * flushed when exceptions are taken. With EVA, user mode can
+		 * execute from virtual addresses which may be sensitive IO
+		 * regions in kernel mode.
+		 *
+		 * In some cases the kernel will set the return address to
+		 * ret_from_*, and jr to the exception handler. That sequence
+		 * isn't recognised as a function call (it looks more like a
+		 * tail call), so if nested calls don't evict the last user
+		 * address in the RPS, it will mispredict the return, and may
+		 * fetch from the user controlled address.
+		 *
+		 * We can flush the RPS by turning it on and off (Config7.RPS),
+		 * or by writing to EntryHi. We do the latter here on entry from
+		 * user mode as it should be harmless on other cores.
+		 */
+		MFC0	k0, CP0_ENTRYHI
+		MTC0	k0, CP0_ENTRYHI
+#endif
 		.set	reorder
 		/* Called from user mode, new stack. */
 		get_saved_sp
@@ -207,9 +234,10 @@
 		 * Ideally, these instructions would be shuffled in
 		 * to cover the pipeline delay.
 		 */
-/*		.set	mips32 CPUs die SMTC können benötigen das hier nicht */
+        .set    push
+		.set	mips32r2
 		mfc0	k0, CP0_TCSTATUS
-/*		.set	mips0 */
+        .set    pop
 		LONG_S	k0, PT_TCSTATUS(sp)
 #endif /* CONFIG_MIPS_MT_SMTC */
 		LONG_S	$4, PT_R4(sp)
@@ -272,7 +300,7 @@
 		mtlo	$24
 		LONG_L	$24, PT_HI(sp)
 		mthi	$24
-#ifdef __mips_dsp
+#ifdef CONFIG_CPU_HAS_DSP_ASE
 		LONG_L	$24, PT_DSPCTRL(sp)
 		wrdsp   $24
 		LONG_L	$24, PT_AC1LO(sp)
@@ -287,7 +315,7 @@
 		mtlo	$24, $ac3
 		LONG_L	$24, PT_AC3HI(sp)
 		mthi	$24, $ac3
-#endif /* __mips_dsp */
+#endif /* CONFIG_CPU_HAS_DSP_ASE */
 #endif
 #ifdef CONFIG_32BIT
 		LONG_L	$8, PT_R8(sp)
@@ -359,6 +387,7 @@
 		.set	reorder
 		.set	noat
 #ifdef CONFIG_MIPS_MT_SMTC
+        .set    push
 		.set	mips32r2
 		/*
 		 * We need to make sure the read-modify-write
@@ -387,6 +416,7 @@
 		_ehb
 		DVPE	5				# dvpe a1
 		jal	mips_ihb
+        .set    pop
 #endif /* CONFIG_MIPS_MT_SMTC */
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
 		/* Restore the Octeon multiplier state */
@@ -476,9 +506,10 @@
 
 		.macro	RESTORE_SP_AND_RET
 		LONG_L	sp, PT_R29(sp)
+        .set    push
 		.set	mips32r2
 		eret
-		.set	mips0
+        .set    pop
 		.endm
 
 #endif

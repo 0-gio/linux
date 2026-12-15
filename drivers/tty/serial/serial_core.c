@@ -497,22 +497,32 @@ static void uart_flush_chars(struct tty_struct *tty)
 }
 
 #if defined(CONFIG_AVM_ENHANCED) 
-static unsigned int enable_avm_console;
-static int uart_avm_console(struct tty_struct *tty) {
+/*------------------------------------------------------------------------------------------*\
+ * keine Ausgaben auf der Console
+ * avm_console_enabled=1 schaltet die Ausgaben auf der Console ueber n_tty_write wieder frei
+ * beim Kunden beachtet niemand die Ausgaben auf der Console
+\*------------------------------------------------------------------------------------------*/
+unsigned int avm_console_enabled;
+static int uart_avm_console_enabled(struct tty_struct *tty) {
 
 	struct uart_state *state = tty->driver_data;
 	struct uart_port *port = state->uart_port;
 
     if (port->cons) {
         if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
-            if (enable_avm_console)
-                return 0;
-            else
-                return 1;
+            return avm_console_enabled;
         }
     }
+    return 1;
+}
+
+static int setup_debug_console(char *p) {
+    avm_console_enabled = 1;
     return 0;
 }
+
+__setup("debug_console", setup_debug_console);
+EXPORT_SYMBOL(avm_console_enabled);
 #endif
 
 static int uart_write(struct tty_struct *tty,
@@ -1409,9 +1419,7 @@ static void uart_wait_until_sent(struct tty_struct *tty, int timeout)
 	struct uart_port *port = state->uart_port;
 	unsigned long char_time, expire;
 
-	// AVM/TKL: Ikanos disabled timeout update for VX185. Workaround,
-	//          should be fixed in 8250_core
-	if (port->type == PORT_UNKNOWN || port->timeout < HZ/50 || port->fifosize == 0)
+	if (port->type == PORT_UNKNOWN || port->fifosize == 0)
 		return;
 
 	/*
@@ -2114,7 +2122,6 @@ uart_report_port(struct uart_driver *drv, struct uart_port *port)
 			 "I/O 0x%lx offset 0x%x", port->iobase, port->hub6);
 		break;
 	case UPIO_MEM:
-	case UPIO_MEM16:
 	case UPIO_MEM32:
 	case UPIO_AU:
 	case UPIO_TSI:
@@ -2298,7 +2305,7 @@ static const struct tty_operations uart_ops = {
 	.poll_put_char	= uart_poll_put_char,
 #endif
 #if defined(CONFIG_AVM_ENHANCED)
-    .is_avm_console    = uart_avm_console,
+    .avm_console_enabled = uart_avm_console_enabled,
 #endif
 };
 
@@ -2739,7 +2746,6 @@ int uart_match_port(struct uart_port *port1, struct uart_port *port2)
 		return (port1->iobase == port2->iobase) &&
 		       (port1->hub6   == port2->hub6);
 	case UPIO_MEM:
-	case UPIO_MEM16:
 	case UPIO_MEM32:
 	case UPIO_AU:
 	case UPIO_TSI:
@@ -2822,14 +2828,6 @@ void uart_insert_char(struct uart_port *port, unsigned int status,
 		 unsigned int overrun, unsigned int ch, unsigned int flag)
 {
 	struct tty_port *tport = &port->state->port;
-
-#if defined(CONFIG_AVM_ENHANCED) 
-    if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
-        if (ch == 0xD) {
-            enable_avm_console = 1;
-        }
-    }
-#endif
 
 	if ((status & port->ignore_status_mask & ~overrun) == 0)
 		if (tty_insert_flip_char(tport, ch, flag) == 0)

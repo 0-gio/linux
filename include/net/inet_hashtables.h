@@ -36,6 +36,10 @@
 #include <linux/atomic.h>
 #include <asm/byteorder.h>
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+
 /* This is for all connections with a full identity, no wildcards.
  * One chain is dedicated to TIME_WAIT sockets.
  * I'll experiment with dynamic table growth later.
@@ -393,7 +397,7 @@ static inline struct sock *__inet_lookup_skb(struct inet_hashinfo *hashinfo,
 
 	if (sk)
 		return sk;
-		
+
 	sk = __inet_lookup(dev_net(skb_dst(skb)->dev), hashinfo,
 				     iph->saddr, sport,
 				     iph->daddr, dport, inet_iif(skb));

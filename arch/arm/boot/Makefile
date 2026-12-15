@@ -19,11 +19,6 @@ endif
 #   ZRELADDR == virt_to_phys(PAGE_OFFSET + TEXT_OFFSET)
 #   PARAMS_PHYS must be within 4MB of ZRELADDR
 #   INITRD_PHYS must be in RAM
-
-ifeq ($(CONFIG_ARCH_IPQ806X_DT),y)
-zreladdr-y=$(shell printf '0x%x' $$(( $(CONFIG_PHYS_OFFSET) + $(TEXT_OFFSET) )))
-endif
-
 ZRELADDR    := $(zreladdr-y)
 PARAMS_PHYS := $(params_phys-y)
 INITRD_PHYS := $(initrd_phys-y)

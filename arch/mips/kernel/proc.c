@@ -7,6 +7,7 @@
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/seq_file.h>
+#include <linux/cpufreq.h>
 #include <asm/bootinfo.h>
 #include <asm/cpu.h>
 #include <asm/cpu-features.h>
@@ -14,6 +15,10 @@
 #include <asm/mipsregs.h>
 #include <asm/processor.h>
 #include <asm/prom.h>
+
+#include <asm/uaccess.h>
+#include <linux/proc_fs.h>
+
 
 unsigned int vced_count, vcei_count;
 
@@ -24,6 +29,7 @@ static int show_cpuinfo(struct seq_file *m, void *v)
 	unsigned int fp_vers = cpu_data[n].fpu_id;
 	char fmt [64];
 	int i;
+
 
 #ifdef CONFIG_SMP
 	if (!cpu_online(n))
@@ -39,13 +45,22 @@ static int show_cpuinfo(struct seq_file *m, void *v)
 			seq_printf(m, "machine\t\t\t: %s\n",
 				   mips_get_machine_name());
 	}
-
 	seq_printf(m, "processor\t\t: %ld\n", n);
 	sprintf(fmt, "cpu model\t\t: %%s V%%d.%%d%s\n",
 		      cpu_data[n].options & MIPS_CPU_FPU ? "  FPU V%d.%d" : "");
 	seq_printf(m, fmt, __cpu_name[n],
 		      (version >> 4) & 0x0f, version & 0x0f,
 		      (fp_vers >> 4) & 0x0f, fp_vers & 0x0f);
+	#ifdef CONFIG_CPU_FREQ
+	{
+		unsigned int freq = cpufreq_quick_get(n);
+
+		if (freq > 0){
+			seq_printf(m, "cpu MHz\t\t\t: %u.%03u\n",
+				   freq / 1000, (freq % 1000));
+		}
+	}
+	#endif
 	seq_printf(m, "BogoMIPS\t\t: %u.%02u\n",
 		      cpu_data[n].udelay_val / (500000/HZ),
 		      (cpu_data[n].udelay_val / (5000/HZ)) % 100);
@@ -124,10 +139,10 @@ static int show_cpuinfo(struct seq_file *m, void *v)
 	seq_printf(m, fmt, 'D', vced_count);
 	seq_printf(m, fmt, 'I', vcei_count);
 	seq_printf(m, "\n");
+#ifdef CONFIG_PROC_LTQ_DEBUG
+	seq_printf(m,"segment control registers 0:%.8x 1:%.8x 2:%.8x\n",read_c0_segctl0(),read_c0_segctl1(),read_c0_segctl2());
+#endif
 
-    seq_printf(m, "mips-options: 0x%08lx icache.flags 0x%08x dcache.flags 0x%08x isa_level 0x%08x ases %08lx\n",
-                    cpu_data[0].options, cpu_data[0].icache.flags, cpu_data[0].dcache.flags, cpu_data[0].isa_level, 
-                    cpu_data[0].ases);
 	return 0;
 }
 
@@ -154,3 +169,20 @@ const struct seq_operations cpuinfo_op = {
 	.stop	= c_stop,
 	.show	= show_cpuinfo,
 };
+
+
+/*
+* Support for MIPS/local /proc hooks in /proc/mips/
+*/
+
+static struct proc_dir_entry *mips_proc = NULL;
+
+struct proc_dir_entry *get_mips_proc_dir(void)
+{
+	/*
+	* This ought not to be preemptable.
+	*/
+	if(mips_proc == NULL)
+		mips_proc = proc_mkdir("mips", NULL);
+	return(mips_proc);
+}

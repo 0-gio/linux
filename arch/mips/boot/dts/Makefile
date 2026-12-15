@@ -1,89 +1,39 @@
 
-ifdef CONFIG_VR9
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_3370-1.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_3370-2.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_3370.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_6840-1.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_6840-2.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_6840.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_7360.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW183.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW185.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW193.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW196.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW202.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW203.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW209.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW212.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW218.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW223.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW243.dtb
+ifdef CONFIG_SOC_GRX500
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW221.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW221-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW221-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW234.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW239.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW239-255.dtb
+$(wildcard $(obj)/*.dtb): $(src)/hw221.dtsi
+$(wildcard $(obj)/*.dtb): $(src)/grx_common.dtsi
+$(wildcard $(obj)/*.dtb): $(src)/chip-grx350.dtsi
+$(wildcard $(obj)/*.dtb): $(src)/xrx500_anywan_bc.dtsi
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-3.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-4.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-5.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226-100.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW234-1.dtb
 endif
-
-ifdef CONFIG_AR9
-
+ifdef CONFIG_SOC_GRX500_BOOTCORE
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0221.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0221-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0225.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0225-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0226.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0226-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0234.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0234-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0239.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0239-255.dtb
 endif
-
-ifdef CONFIG_AR10
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW192.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW192_310.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW198.dtb
-endif
-
-ifdef CONFIG_SOC_AR724X
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW173.dtb
-
-DTC_EXTRA_INCLUDE_PATH	+= arch/mips/include/asm/mach-ath79
-DTC_EXTRA_CPP_FLAGS	+= -DCONFIG_SOC_AR724X
-endif
-
-ifdef CONFIG_SOC_AR934X
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW180.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW184.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW190.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW194.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW195.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW201.dtb
-
-DTC_EXTRA_INCLUDE_PATH	+= arch/mips/include/asm/mach-ath79
-DTC_EXTRA_CPP_FLAGS	+= -DCONFIG_SOC_AR934X
-endif
-
-ifdef CONFIG_SOC_QCA953X
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW215.dtb
-
-DTC_EXTRA_INCLUDE_PATH	+= arch/mips/include/asm/mach-ath79
-DTC_EXTRA_CPP_FLAGS	+= -DCONFIG_SOC_QCA953X
-endif
-
-ifdef CONFIG_SOC_QCA955X     
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW200.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW205.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW206.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW214.dtb
-
-DTC_EXTRA_INCLUDE_PATH  += arch/mips/include/asm/mach-ath79
-DTC_EXTRA_CPP_FLAGS	+= -DCONFIG_SOC_QCA955X
-endif
-
-ifdef CONFIG_SOC_QCA956X
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW217.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW219.dtb
-dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW219_310.dtb
-
-DTC_EXTRA_INCLUDE_PATH	+= arch/mips/include/asm/mach-ath79
-DTC_EXTRA_CPP_FLAGS	+= -DCONFIG_SOC_QCA956X
-endif
-
-ifdef CONFIG_FUSIV_VX185
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW191.dtb
-dtb-$(CONFIG_OF_AVM_DT) := Fritz_Box_HW191_310.dtb
-endif
-
-# [GJu] FIXME diese Trees konnte ich nicht zuordnen
-#dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_6840-1.dtb
-#dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW201_1.dtb
-
 DTC_EXTRA_INCLUDE_PATH += arch/$(SRCARCH)/include
 DTC_EXTRA_INCLUDE_PATH += arch/$(SRCARCH)/include/uapi
 DTC_EXTRA_INCLUDE_PATH += include

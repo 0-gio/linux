@@ -174,8 +174,7 @@ extern int do_huge_pmd_numa_page(struct mm_struct *mm, struct vm_area_struct *vm
 
 #define transparent_hugepage_flags 0UL
 static inline int
-split_huge_page_to_list(struct page *page __maybe_unused,
-			struct list_head *list __maybe_unused)
+split_huge_page_to_list(struct page *page __maybe_unused, struct list_head *list __maybe_unused)
 {
 	return 0;
 }
@@ -189,16 +188,13 @@ static inline int split_huge_page(struct page *page __maybe_unused)
 	do { } while (0)
 #define split_huge_page_pmd_mm(__mm, __address, __pmd)	\
 	do { } while (0)
-/*  #define compound_trans_head(page) compound_head(page)  bei patch von 3.10.28 auf 3.10.73 entfernt */
 static inline int hugepage_madvise(struct vm_area_struct *vma __maybe_unused,
-				   unsigned long *vm_flags __maybe_unused,
-				   int advice __maybe_unused)
+				   unsigned long *vm_flags __maybe_unused, int advice __maybe_unused)
 {
 	BUG();
 	return 0;
 }
-static inline void vma_adjust_trans_huge(struct vm_area_struct *vma
-					 __maybe_unused,
+static inline void vma_adjust_trans_huge(struct vm_area_struct *vma __maybe_unused,
 					 unsigned long start __maybe_unused,
 					 unsigned long end __maybe_unused,
 					 long adjust_next __maybe_unused)
@@ -210,12 +206,8 @@ static inline int pmd_trans_huge_lock(pmd_t *pmd __maybe_unused,
 	return 0;
 }
 
-static inline int do_huge_pmd_numa_page(struct mm_struct *mm __maybe_unused,
-					struct vm_area_struct *vma
-					__maybe_unused,
-					unsigned long addr __maybe_unused,
-					pmd_t pmd __maybe_unused,
-					pmd_t *pmdp __maybe_unused)
+static inline int do_huge_pmd_numa_page(struct mm_struct *mm __maybe_unused, struct vm_area_struct *vma __maybe_unused,
+					unsigned long addr __maybe_unused, pmd_t pmd __maybe_unused, pmd_t *pmdp __maybe_unused)
 {
 	return 0;
 }

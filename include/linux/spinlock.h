@@ -149,7 +149,7 @@ static inline void do_raw_spin_lock(raw_spinlock_t *lock) __acquires(lock)
 }
 
 static inline void
-do_raw_spin_lock_flags(raw_spinlock_t *lock, unsigned long *flags __attribute__((unused))) __acquires(lock)
+do_raw_spin_lock_flags(raw_spinlock_t *lock, unsigned long *flags __maybe_unused) __acquires(lock)
 {
 	__acquire(lock);
 	arch_spin_lock_flags(&lock->raw_lock, *flags);
@@ -312,16 +312,19 @@ static inline void spin_lock_bh(spinlock_t *lock)
 
 static inline int spin_trylock(spinlock_t *lock)
 {
+    CHECK_YIELD_CONTEXT(lock);
 	return raw_spin_trylock(&lock->rlock);
 }
 
 #define spin_lock_nested(lock, subclass)			\
 do {								\
+    CHECK_YIELD_CONTEXT(lock);  \
 	raw_spin_lock_nested(spinlock_check(lock), subclass);	\
 } while (0)
 
 #define spin_lock_nest_lock(lock, nest_lock)				\
 do {									\
+    CHECK_YIELD_CONTEXT(lock);  \
 	raw_spin_lock_nest_lock(spinlock_check(lock), nest_lock);	\
 } while (0)
 
@@ -365,16 +368,19 @@ static inline void spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 
 static inline int spin_trylock_bh(spinlock_t *lock)
 {
+    CHECK_YIELD_CONTEXT(lock);
 	return raw_spin_trylock_bh(&lock->rlock);
 }
 
 static inline int spin_trylock_irq(spinlock_t *lock)
 {
+    CHECK_YIELD_CONTEXT(lock);
 	return raw_spin_trylock_irq(&lock->rlock);
 }
 
 #define spin_trylock_irqsave(lock, flags)			\
 ({								\
+    CHECK_YIELD_CONTEXT(lock); \
 	raw_spin_trylock_irqsave(spinlock_check(lock), flags); \
 })
 

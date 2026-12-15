@@ -1,5 +1,5 @@
 config WIRELESS_EXT
-	bool
+	bool "Wireless extensions"
 
 config WEXT_CORE
 	def_bool y
@@ -11,10 +11,10 @@ config WEXT_PROC
 	depends on WEXT_CORE
 
 config WEXT_SPY
-	bool
+	bool "WEXT_SPY"
 
 config WEXT_PRIV
-	bool
+	bool "WEXT_PRIV"
 
 config CFG80211
 	tristate "cfg80211 - wireless configuration API"
@@ -149,13 +149,13 @@ config LIB80211
 	  Drivers should select this themselves if needed.
 
 config LIB80211_CRYPT_WEP
-	tristate
+	tristate "LIB80211_CRYPT_WEP"
 
 config LIB80211_CRYPT_CCMP
-	tristate
+	tristate "LIB80211_CRYPT_CCMP"
 
 config LIB80211_CRYPT_TKIP
-	tristate
+	tristate "LIB80211_CRYPT_TKIP"
 
 config LIB80211_DEBUG
 	bool "lib80211 debugging messages"
@@ -166,3 +166,17 @@ config LIB80211_DEBUG
 	  from lib80211.
 
 	  If unsure, say N.
+
+config STATIC_WLAN_MEMORY
+	bool "Reserve memory for WAVE WLAN driver"
+	default y
+	help
+	  Say Y here to enable reserve memory for WLAN to ensure WAVE module is always loaded to kseg0
+
+config STATIC_WLAN_MEMORY_SIZE
+	int "WAVE WLAN module allocation size (normal mode => 1, debug mode => 2)"
+	depends on STATIC_WLAN_MEMORY
+	range 1 2
+	default 1
+	help
+	  Specify WLAN memory allocation size - typically, no debug driver is ~1MB, debug driver is ~1.5MB

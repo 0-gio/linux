@@ -145,6 +145,7 @@ static char *ramdisk_execute_command;
  */
 unsigned int reset_devices;
 EXPORT_SYMBOL(reset_devices);
+EXPORT_SYMBOL(saved_command_line);
 
 static int __init set_reset_devices(char *str)
 {
@@ -159,6 +160,48 @@ const char * envp_init[MAX_INIT_ENVS+2] = { "HOME=/", "TERM=linux", NULL, };
 static const char *panic_later, *panic_param;
 
 extern const struct obs_kernel_param __setup_start[], __setup_end[];
+
+#ifdef CONFIG_STATIC_WLAN_MEMORY
+void *wlan_pgaddr;
+
+
+static void* alloc_phys_wlan(void)
+{
+        unsigned order;
+        struct page *page;
+        struct page *p;
+	unsigned long size;
+
+	size = (CONFIG_STATIC_WLAN_MEMORY_SIZE * 1024 * 1024);
+
+        size = PAGE_ALIGN(size);
+        order = get_order(size);
+
+        page = alloc_pages(GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN |
+                        __GFP_THISNODE, order);
+        if (!page)
+                return NULL;
+
+        split_page(page, order);
+
+        for (p = page + (size >> PAGE_SHIFT); p < page + (1 << order); ++p)
+                __free_page(p);
+
+        return page_address(page);
+}
+
+
+static void wlan_wave_reserve_mem (void) {
+	unsigned long base_w, size;
+
+	wlan_pgaddr = alloc_phys_wlan();
+	base_w = virt_to_phys(wlan_pgaddr);
+
+	size = PAGE_ALIGN(CONFIG_STATIC_WLAN_MEMORY_SIZE * 1024 * 1024);
+	reserve_bootmem(base_w, size, BOOTMEM_DEFAULT);
+}
+#endif
+
 
 static int __init obsolete_checksetup(char *line)
 {
@@ -814,6 +857,13 @@ static int run_init_process(const char *init_filename)
 
 static noinline void __init kernel_init_freeable(void);
 
+#ifdef CONFIG_SOC_GRX500_BOOTCORE
+#include <lantiq.h>
+#define SRAMFLAG			0xbf807f00
+#define MPS_DDR_LOC			0xbf807f04
+#define MPS_SIZE_LOC		0xbf807f08
+#define MPS_LOAD_ADDR		0xbf807f0C
+#endif
 static int __ref kernel_init(void *unused)
 {
 	kernel_init_freeable();
@@ -825,7 +875,10 @@ static int __ref kernel_init(void *unused)
 	numa_default_policy();
 
 	flush_delayed_fput();
-
+#ifdef CONFIG_SOC_GRX500_BOOTCORE
+    //Release Interaptiv
+    ltq_w32(0, SRAMFLAG);
+#endif
 	if (ramdisk_execute_command) {
 		if (!run_init_process(ramdisk_execute_command))
 			return 0;
@@ -844,7 +897,8 @@ static int __ref kernel_init(void *unused)
 		pr_err("Failed to execute %s.  Attempting defaults...\n",
 			execute_command);
 	}
-	if (!run_init_process("/sbin/init") ||
+	if (!run_init_process("/etc/preinit") ||
+	    !run_init_process("/sbin/init") ||
 	    !run_init_process("/etc/init") ||
 	    !run_init_process("/bin/init") ||
 	    !run_init_process("/bin/sh"))
@@ -884,6 +938,10 @@ static noinline void __init kernel_init_freeable(void)
 	sched_init_smp();
 
 	do_basic_setup();
+
+#ifdef CONFIG_STATIC_WLAN_MEMORY
+	wlan_wave_reserve_mem();
+#endif
 
 	/* Open the /dev/console on the rootfs, this should never fail */
 	if (sys_open((const char __user *) "/dev/console", O_RDWR, 0) < 0)

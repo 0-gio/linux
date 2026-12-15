@@ -456,6 +456,7 @@ static char * __init unpack_to_rootfs(char *buf, unsigned len)
 		this_header = 0;
 		decompress = decompress_method(buf, len, &compress_name);
 		if (decompress) {
+
 			res = decompress(buf, len, NULL, flush_buffer, NULL,
 				   &my_inptr, error);
 			if (res)
@@ -578,10 +579,46 @@ static void __init clean_rootfs(void)
 	kfree(buf);
 }
 #endif
-
+#ifdef CONFIG_SOC_GRX500_BOOTCORE
+#include <linux/of_fdt.h>
+#include <linux/of.h>
+#include <linux/of_platform.h>
+#endif
 static int __init populate_rootfs(void)
 {
-	char *err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
+    char *err;
+#ifdef CONFIG_SOC_GRX500_BOOTCORE
+    unsigned int my_initrd_start,my_initrd_end;
+    unsigned int len;
+
+    //Check if we have a device tree
+    if(of_have_populated_dt()){
+	    struct device_node *node;
+        unsigned int tmp[2];
+        unsigned int e;
+        //Go to the chosen node where the environment is stored
+        node =  of_find_node_by_path("/chosen");
+        if(!node){
+            pr_err("Chosen node not found\n");
+            return 0;
+        }
+        //check if the is a property with the name specified by envname
+        e = of_property_read_u32_array(node, "initramfs", &tmp, 2); 
+        if(e == 0){
+            my_initrd_start = tmp[0];
+            len = tmp[1];
+        }
+        else{
+            pr_err("Could not find Env initramfs in the device tree %d\n",e);
+        }
+    }
+    else{
+        pr_err("Device Tree not populated\n");
+    }
+	err = unpack_to_rootfs(my_initrd_start, len);
+#else
+    err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
+#endif
 	if (err)
 		panic(err);	/* Failed to decompress INTERNAL initramfs */
 	if (initrd_start) {

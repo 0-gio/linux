@@ -39,8 +39,10 @@ struct squashfs_xz {
 };
 
 struct comp_opts {
-	__le32 dictionary_size;
 	__le32 flags;
+	__le16 bit_opts;
+	__le16 fb;
+	__le32 dictionary_size;
 };
 
 static void *squashfs_xz_init(struct squashfs_sb_info *msblk, void *buff,
@@ -134,7 +136,8 @@ static int squashfs_xz_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 			offset = 0;
 		}
 
-		if (stream->buf.out_pos == stream->buf.out_size && page < pages) {
+		if (stream->buf.out_pos == stream->buf.out_size
+							&& page < pages) {
 			stream->buf.out = buffer[page++];
 			stream->buf.out_pos = 0;
 			total += PAGE_CACHE_SIZE;

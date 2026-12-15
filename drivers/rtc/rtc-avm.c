@@ -117,9 +117,8 @@ int avm_rtc_release_external_interrupt(void *handle) {
     printk(KERN_ERR "[avm-rtc]: avm_rtc_release_external_interrupt(%p)\n", handle);
 #endif /*--- #ifdef RTC_AVM_DEBUG ---*/
     setup_timer(&avm_rtc_timer, avm_rtc_timer_function, (unsigned long)rtc_avm0);
-    avm_rtc_timer.expires = jiffies + 1;
     avm_irq_rate = 0;
-    add_timer(&avm_rtc_timer);
+    mod_timer(&avm_rtc_timer, jiffies + 1);
     avm_rtc_timer_inuse = 1;
     return 0;
 }
@@ -129,8 +128,7 @@ EXPORT_SYMBOL(avm_rtc_release_external_interrupt);
 \*--------------------------------------------------------------------------------*/
 static void avm_rtc_timer_function(unsigned long context) {
     avm_rtc_external_interrupt((void *)context, 1000 / HZ, 0);
-    avm_rtc_timer.expires++;  /*--- das nächste mal wieder ---*/
-    add_timer(&avm_rtc_timer);
+    mod_timer(&avm_rtc_timer, avm_rtc_timer.expires + 1); /*--- das nächste mal wieder ---*/
 }
 
 /*--------------------------------------------------------------------------------*\

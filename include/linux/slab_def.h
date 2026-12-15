@@ -12,7 +12,9 @@
 
 #include <linux/init.h>
 #include <linux/compiler.h>
+#if IS_ENABLED(CONFIG_AVM_SAMMEL)
 #include <linux/simple_mempool.h>
+#endif
 
 /*
  * struct kmem_cache
@@ -110,8 +112,7 @@ void *__kmalloc(size_t size, gfp_t flags);
 extern void *kmem_cache_alloc_trace(struct kmem_cache *, gfp_t, size_t);
 #else
 static __always_inline void *
-kmem_cache_alloc_trace(struct kmem_cache *cachep, gfp_t flags,
-		       size_t size __maybe_unused)
+kmem_cache_alloc_trace(struct kmem_cache *cachep, gfp_t flags, size_t size __maybe_unused)
 {
 	return kmem_cache_alloc(cachep, flags);
 }

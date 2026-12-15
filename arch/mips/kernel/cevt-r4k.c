@@ -45,7 +45,7 @@ void mips_set_clock_mode(enum clock_event_mode mode,
 }
 
 DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
-DEFINE_PER_CPU(int, cp0_timer_irq_installed);
+int cp0_timer_irq_installed;
 
 #ifndef CONFIG_MIPS_MT_SMTC
 irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
@@ -72,9 +72,6 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 		/* Clear Count/Compare Interrupt */
 		write_c0_compare(read_c0_compare());
 		cd = &per_cpu(mips_clockevent_device, cpu);
-#ifdef CONFIG_CEVT_GIC
-		if (!gic_present)
-#endif
 		cd->event_handler(cd);
 	}
 
@@ -120,7 +117,7 @@ int c0_compare_int_usable(void)
 	unsigned int cnt;
 
 #ifdef CONFIG_KVM_GUEST
-    return 1;
+	return 1;
 #endif
 
 	/*
@@ -195,8 +192,8 @@ int __cpuinit r4k_clockevent_init(void)
 	cd = &per_cpu(mips_clockevent_device, cpu);
 
 	cd->name		= "MIPS";
-    cd->features		= CLOCK_EVT_FEAT_ONESHOT;
-				  
+	cd->features		= CLOCK_EVT_FEAT_ONESHOT;
+
 	clockevent_set_clock(cd, mips_hpt_frequency);
 
 	/* Calculate the min / max delta */
@@ -210,15 +207,12 @@ int __cpuinit r4k_clockevent_init(void)
 	cd->set_mode		= mips_set_clock_mode;
 	cd->event_handler	= mips_event_handler;
 
-#ifdef CONFIG_CEVT_GIC
-	if (!gic_present)
-#endif
 	clockevents_register_device(cd);
 
-	if (per_cpu(cp0_timer_irq_installed, cpu))
+	if (cp0_timer_irq_installed)
 		return 0;
 
-	per_cpu(cp0_timer_irq_installed,cpu) = 1;
+	cp0_timer_irq_installed = 1;
 
 	setup_irq(irq, &c0_compare_irqaction);
 

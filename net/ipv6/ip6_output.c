@@ -26,12 +26,6 @@
  *				for datagram xmit
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
@@ -61,6 +55,53 @@
 #include <net/xfrm.h>
 #include <net/checksum.h>
 #include <linux/mroute6.h>
+
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  #include <net/ppa_api.h>
+#endif
+
+#if defined(CONFIG_AVM_ENHANCED)
+#define SK_CHECK_DEBUG
+/**
+ */
+#if defined(SK_CHECK_DEBUG)
+static noinline void check_sk( struct sk_buff *skb) {
+	struct ipv6hdr *hdr;
+	struct ipv6_pinfo *np;
+	int refcnt;
+	struct sock *sk = skb->sk;
+	if(!sk) {
+		return;
+	}
+	np = inet6_sk(sk);
+	refcnt = atomic_read(&sk->sk_refcnt);
+
+	if(virt_addr_valid(np) && (refcnt >= 1) && (refcnt < 10)) {
+		return;
+	}
+	pr_err("%s:ERROR:  struct sock seems to be invalid: refcnt=%u np=%pS sk=%pS\n", __func__, refcnt, np, sk);
+	get_kmemalloc_area((unsigned long)sk, NULL, NULL, NULL, NULL); /*--- dump_slab ---*/
+	pr_err("skb %pS: netdev-name=%s destructor=%pS\n", skb, skb->dev ? skb->dev->name : NULL, skb->destructor);
+
+	hdr = ipv6_hdr(skb);
+	if(virt_addr_valid(hdr)) {
+		pr_err("saddr=%pI6c daddr=%pI6c nexthdr=%x payload_len=%u\n",
+															&hdr->saddr, 
+															&hdr->daddr, 
+															hdr->nexthdr, 
+															ntohs(hdr->payload_len)
+															);
+	}
+	pr_err("sk: (bcklog_rcv=%pS) (dectruct=%pS) sk-dump %*ph\n", 
+			sk->sk_backlog_rcv, sk->sk_destruct, sizeof(struct sock), sk);
+	dump_stack();
+}
+#endif/*--- #if defined(SK_CHECK_DEBUG) ---*/
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
 
 int __ip6_local_out(struct sk_buff *skb)
 {
@@ -95,9 +136,9 @@ static int ip6_finish_output2(struct sk_buff *skb)
 	struct in6_addr *nexthop;
 	int ret;
 
-	skb->protocol = htons(ETH_P_IPV6);
-	skb->dev = dev;
-
+#ifdef CONFIG_LANTIQ_IPQOS_MARK_SKBPRIO
+	skb_mark_priority(skb);
+#endif
 	if (ipv6_addr_is_multicast(&ipv6_hdr(skb)->daddr)) {
 		struct inet6_dev *idev = ip6_dst_idev(skb_dst(skb));
 
@@ -135,6 +176,40 @@ static int ip6_finish_output2(struct sk_buff *skb)
 		}
 	}
 
+#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+	if ( ppa_hook_session_add_fn != NULL )
+	{
+#if defined(CONFIG_LANTIQ_IPQOS_CLASS_ACCELERATION_DISABLE)
+		/* check for 13th bit in NFMARK set by IPQOS classifier */
+		/* If this bit is set, dont call PPA session add fn*/
+		bool accel_st;
+#ifdef CONFIG_NETWORK_EXTMARK
+   GET_DATA_FROM_MARK_OPT(skb->extmark, ACCELSEL_MASK, ACCELSEL_START_BIT_POS, accel_st);
+#endif
+		if (accel_st == 0) {
+#endif
+
+	#ifdef CONFIG_NF_CONNTRACK
+		struct nf_conn *ct;
+	#else
+		struct ip_conntrack *ct;
+	#endif
+		enum ip_conntrack_info ctinfo;
+		uint32_t flags;
+	#ifdef CONFIG_NF_CONNTRACK
+		ct = nf_ct_get(skb, &ctinfo);
+	#else
+		ct = ip_conntrack_get(skb, &ctinfo);
+	#endif
+		flags = 0; //  post routing
+		flags |= CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL ? PPA_F_SESSION_ORG_DIR : PPA_F_SESSION_REPLY_DIR;  
+		ppa_hook_session_add_fn(skb, ct, flags);
+#if defined(CONFIG_LANTIQ_IPQOS_CLASS_ACCELERATION_DISABLE)
+	    }
+#endif
+	}
+#endif
+
 	rcu_read_lock_bh();
 	nexthop = rt6_nexthop((struct rt6_info *)dst);
 	neigh = __ipv6_neigh_lookup_noref(dst->dev, nexthop);
@@ -155,6 +230,9 @@ static int ip6_finish_output2(struct sk_buff *skb)
 
 static int ip6_finish_output(struct sk_buff *skb)
 {
+#if defined(SK_CHECK_DEBUG)
+	check_sk(skb);
+#endif/*--- #if defined(SK_CHECK_DEBUG) ---*/
 	if ((skb->len > ip6_skb_dst_mtu(skb) && !skb_is_gso(skb)) ||
 	    dst_allfrag(skb_dst(skb)) ||
 	    (IP6CB(skb)->frag_max_size && skb->len > IP6CB(skb)->frag_max_size))
@@ -174,14 +252,13 @@ int ip6_output(struct sk_buff *skb)
 		return 0;
 	}
 
-// AVM/TKL: MERGE Ikanos unconditional
-#if defined(CONFIG_MACH_FUSIV)
-	/* Bug28539: Moved the following two assignments from ip6_finish_output2 to this function
-	** This is done to ensure skb is updated with protocol before hooks process it.
-	*/
+	/*
+	 * IMQ-patch: moved setting skb->dev and skb->protocol from
+	 * ip6_finish_output2 to fix crashing at netif_skb_features().
+	 */
 	skb->protocol = htons(ETH_P_IPV6);
 	skb->dev = dev;
-#endif
+
 	return NF_HOOK_COND(NFPROTO_IPV6, NF_INET_POST_ROUTING, skb, NULL, dev,
 			    ip6_finish_output,
 			    !(IP6CB(skb)->flags & IP6SKB_REROUTED));
@@ -554,29 +631,13 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 	to->tc_index = from->tc_index;
 #endif
 #ifdef CONFIG_AVM_PA
-    memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo,
-                                sizeof(from->avm_pa.pktinfo));
+	memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo, sizeof(from->avm_pa.pktinfo));
 #endif
 	nf_copy(to, from);
 #if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE)
 	to->nf_trace = from->nf_trace;
 #endif
 	skb_copy_secmark(to, from);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-    /* copy apFlowData of actual skb header to fragment skb header*/
-    memcpy(&(to->apFlowData),&(from->apFlowData),sizeof(from->apFlowData));
-#else
-    /* Copy the QOS related information from packet to the corresponding
-       fragments also */
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_HOST_IPQOS)
-#if CONFIG_FUSIV_KERNEL_IPQOS_APQOS
-    memcpy(&(to->apFlowData.qosInfo),&(from->apFlowData.qosInfo),sizeof(from->apFlowData.qosInfo));
-#else
-    memcpy(&(to->qosInfo),&(from->qosInfo),sizeof(from->qosInfo));
-#endif
-#endif
-#endif
-
 }
 
 static void ipv6_select_ident(struct frag_hdr *fhdr, struct rt6_info *rt)
@@ -779,6 +840,7 @@ slow_path:
 	 *	Fragment the datagram.
 	 */
 
+	*prevhdr = NEXTHDR_FRAGMENT;
 	hroom = LL_RESERVED_SPACE(rt->dst.dev);
 	troom = rt->dst.dev->needed_tailroom;
 
@@ -786,8 +848,6 @@ slow_path:
 	 *	Keep copying data until we run out.
 	 */
 	while(left > 0)	{
-		u8 *fragnexthdr_offset;
-
 		len = left;
 		/* IF: it doesn't fit, use 'mtu' - the data space left */
 		if (len > mtu)
@@ -833,10 +893,6 @@ slow_path:
 		 *	Copy the packet header into the new buffer.
 		 */
 		skb_copy_from_linear_data(skb, skb_network_header(frag), hlen);
-
-		fragnexthdr_offset = skb_network_header(frag);
-		fragnexthdr_offset += prevhdr - skb_network_header(skb);
-		*fragnexthdr_offset = NEXTHDR_FRAGMENT;
 
 		/*
 		 *	Build fragment header.
@@ -1118,7 +1174,8 @@ static inline int ip6_ufo_append_data(struct sock *sk,
 	 * device, so create one single skb packet containing complete
 	 * udp datagram
 	 */
-	if ((skb = skb_peek_tail(queue)) == NULL) {
+	skb = skb_peek_tail(queue);
+	if (skb == NULL) {
 		struct frag_hdr fhdr;
 
 		skb = sock_alloc_send_skb(sk,
@@ -1262,16 +1319,15 @@ static int ip6_setup_cork(struct sock *sk, struct inet_cork_full *cork,
 }
 
 static int __ip6_append_data(struct sock *sk,
-	struct flowi6 *fl6,
-	struct sk_buff_head *queue,
-	struct inet_cork *cork,
-	struct inet6_cork *v6_cork,
-	struct page_frag *pfrag,
-	int getfrag(void *from, char *to, int offset,
-	int len, int odd, struct sk_buff *skb),
-	void *from, int length, int transhdrlen,
-	unsigned int flags, int dontfrag)
-
+			     struct flowi6 *fl6,
+			     struct sk_buff_head *queue,
+			     struct inet_cork *cork,
+			     struct inet6_cork *v6_cork,
+			     struct page_frag *pfrag,
+			     int getfrag(void *from, char *to, int offset,
+					 int len, int odd, struct sk_buff *skb),
+			     void *from, int length, int transhdrlen,
+			     unsigned int flags, int dontfrag)
 {
 	struct sk_buff *skb, *skb_prev = NULL;
 	unsigned int maxfraglen, fragheaderlen, mtu, orig_mtu;
@@ -1284,7 +1340,6 @@ static int __ip6_append_data(struct sock *sk,
 	__u8 tx_flags = 0;
 	struct rt6_info *rt = (struct rt6_info *)cork->dst;
 	struct ipv6_txoptions *opt = v6_cork->opt;
-
 
 	skb = skb_peek_tail(queue);
 	if (!skb) {
@@ -1334,7 +1389,6 @@ static int __ip6_append_data(struct sock *sk,
 		return -EMSGSIZE;
 	}
 
-	skb = skb_peek_tail(&sk->sk_write_queue);
 	cork->length += length;
 	if (((length > mtu) ||
 	     (skb && skb_has_frags(skb))) &&
@@ -1604,10 +1658,9 @@ static void ip6_cork_release(struct inet_cork_full *cork,
 }
 
 struct sk_buff *__ip6_make_skb(struct sock *sk,
-				       struct sk_buff_head *queue,
-				       struct inet_cork_full *cork,
-				       struct inet6_cork *v6_cork)
-
+			       struct sk_buff_head *queue,
+			       struct inet_cork_full *cork,
+			       struct inet6_cork *v6_cork)
 {
 	struct sk_buff *skb, *tmp_skb;
 	struct sk_buff **tail_skb;
@@ -1620,7 +1673,8 @@ struct sk_buff *__ip6_make_skb(struct sock *sk,
 	struct flowi6 *fl6 = &cork->fl.u.ip6;
 	unsigned char proto = fl6->flowi6_proto;
 
-	if ((skb = __skb_dequeue(queue)) == NULL)
+	skb = __skb_dequeue(queue);
+	if (skb == NULL)
 		goto out;
 	tail_skb = &(skb_shinfo(skb)->frag_list);
 

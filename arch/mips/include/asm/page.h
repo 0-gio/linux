@@ -76,7 +76,7 @@ struct page;
 #include <asm/cpu-features.h>
 
 static inline void clear_user_page(void *addr, unsigned long vaddr,
-				   struct page *page __maybe_unused)
+	struct page *page __maybe_unused)
 {
 	extern void (*flush_data_cache_page)(unsigned long addr);
 
@@ -184,11 +184,12 @@ static inline int pfn_valid(unsigned long pfn)
 	/* avoid <linux/mm.h> include hell */
 	extern unsigned long max_mapnr;
 
-	return
-#if ARCH_PFN_OFFSET > 0
-		pfn >= ARCH_PFN_OFFSET &&
+/* Avoid compiler warning */
+#if ARCH_PFN_OFFSET == 0
+	return pfn < max_mapnr;
+#else
+	return pfn >= ARCH_PFN_OFFSET && pfn < max_mapnr;
 #endif
-		pfn < max_mapnr;
 }
 
 #elif defined(CONFIG_SPARSEMEM)

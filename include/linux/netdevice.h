@@ -51,6 +51,14 @@
 #include <linux/neighbour.h>
 #include <uapi/linux/netdevice.h>
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+
+#ifdef CONFIG_LTQ_PPA_AVM_PA
+#include <net/ppa_avm_pa_al.h>
+#endif
+
 struct netpoll_info;
 struct device;
 struct phy_device;
@@ -139,7 +147,7 @@ static inline bool dev_xmit_complete(int rc)
  */
 
 #if defined(CONFIG_WLAN) || IS_ENABLED(CONFIG_AX25)
-# if defined(CONFIG_MAC80211_MESH)
+# if 1 || defined(CONFIG_MAC80211_MESH)
 #  define LL_MAX_HEADER 128
 # else
 #  define LL_MAX_HEADER 96
@@ -547,8 +555,7 @@ struct netdev_queue {
 #endif
 } ____cacheline_aligned_in_smp;
 
-static inline int netdev_queue_numa_node_read(
-				const struct netdev_queue *q __maybe_unused)
+static inline int netdev_queue_numa_node_read(const struct netdev_queue *q __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	return q->numa_node;
@@ -557,9 +564,7 @@ static inline int netdev_queue_numa_node_read(
 #endif
 }
 
-static inline void netdev_queue_numa_node_write(
-				struct netdev_queue *q __maybe_unused,
-				int node __maybe_unused)
+static inline void netdev_queue_numa_node_write(struct netdev_queue *q __maybe_unused, int node __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	q->numa_node = node;
@@ -1179,7 +1184,6 @@ struct net_device {
 	struct inet6_dev __rcu	*ip6_ptr;       /* IPv6 specific data */
 	void			*ax25_ptr;	/* AX.25 specific data */
 	struct wireless_dev	*ieee80211_ptr;	/* IEEE 802.11 specific data,
-
 						   assign before registering */
 #ifdef CONFIG_ETHERNET_PACKET_MANGLE
 	void			*phy_ptr; /* PHY device specific data */
@@ -1247,6 +1251,10 @@ struct net_device {
 	struct cpu_rmap		*rx_cpu_rmap;
 #endif
 
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+	u32 offload_fwd_mark; 
+#endif
+
 	/* These may be needed for future network-power-down code. */
 
 	/*
@@ -1304,7 +1312,6 @@ struct net_device {
 		struct pcpu_dstats __percpu	*dstats; /* dummy stats */
 		struct pcpu_vstats __percpu	*vstats; /* veth stats */
 	};
-
 #ifdef CONFIG_AVM_PA
 	union {
 		struct avm_pa_dev_info	devinfo;
@@ -1312,7 +1319,6 @@ struct net_device {
 	} avm_pa;
 #define AVM_PA_DEVINFO(dev)	(&(dev)->avm_pa.devinfo)
 #endif
-
 	/* GARP */
 	struct garp_port __rcu	*garp_port;
 	/* MRP */
@@ -1356,6 +1362,7 @@ struct net_device {
 	int group;
 
 	struct pm_qos_request	pm_qos_req;
+
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -1445,8 +1452,7 @@ struct net *dev_net(const struct net_device *dev __maybe_unused)
 }
 
 static inline
-void dev_net_set(struct net_device *dev __maybe_unused,
-		 struct net *net __maybe_unused)
+void dev_net_set(struct net_device *dev __maybe_unused, struct net *net __maybe_unused)
 {
 #ifdef CONFIG_NET_NS
 	release_net(dev->nd_net);
@@ -1464,8 +1470,7 @@ static inline bool netdev_uses_dsa_tags(struct net_device *dev __maybe_unused)
 	return 0;
 }
 
-static inline bool netdev_uses_trailer_tags(struct net_device *dev
-					    __maybe_unused)
+static inline bool netdev_uses_trailer_tags(struct net_device *dev __maybe_unused)
 {
 #ifdef CONFIG_NET_DSA_TAG_TRAILER
 	if (dev->dsa_ptr != NULL)
@@ -1570,14 +1575,12 @@ struct packet_type {
 					    struct sock *sk);
 	void			*af_packet_priv;
 
-#ifdef CONFIG_AVM_ENHANCED
 #ifdef CONFIG_AVM_PA
 	union {
 		struct avm_pa_dev_info	devinfo;
 		u8			buf[32];
 	} avm_pa;
 #define AVM_PA_PTYPE_DEVINFO(ptype)	(&(ptype)->avm_pa.devinfo)
-#endif
 #endif
 
 	struct list_head	list;
@@ -1718,6 +1721,10 @@ extern void		unregister_netdevice_queue(struct net_device *dev,
 extern void		unregister_netdevice_many(struct list_head *head);
 static inline void unregister_netdevice(struct net_device *dev)
 {
+#ifdef CONFIG_LTQ_PPA_AVM_PA
+	/* AVM|PHU: avoid dangling reference in PPA API */
+	ppa_if_force_remove(dev->name);
+#endif
 	unregister_netdevice_queue(dev, NULL);
 }
 
@@ -1763,19 +1770,14 @@ static inline int skb_gro_header_hard(struct sk_buff *skb, unsigned int hlen)
 	return NAPI_GRO_CB(skb)->frag0_len < hlen;
 }
 
-static inline void skb_gro_frag0_invalidate(struct sk_buff *skb)
-{
-	NAPI_GRO_CB(skb)->frag0 = NULL;
-	NAPI_GRO_CB(skb)->frag0_len = 0;
-}
-
 static inline void *skb_gro_header_slow(struct sk_buff *skb, unsigned int hlen,
 					unsigned int offset)
 {
 	if (!pskb_may_pull(skb, hlen))
 		return NULL;
 
-	skb_gro_frag0_invalidate(skb);
+	NAPI_GRO_CB(skb)->frag0 = NULL;
+	NAPI_GRO_CB(skb)->frag0_len = 0;
 	return skb->data + offset;
 }
 
@@ -1858,20 +1860,29 @@ struct softnet_data {
 	struct napi_struct	backlog;
 };
 
-static inline void input_queue_head_incr(struct softnet_data *sd __attribute__((unused)))
+static inline void input_queue_head_incr(struct softnet_data *sd)
 {
 #ifdef CONFIG_RPS
 	sd->input_queue_head++;
 #endif
 }
 
-static inline void input_queue_tail_incr_save(struct softnet_data *sd __attribute__((unused)),
-					      unsigned int *qtail __attribute__((unused)))
+static inline void input_queue_tail_incr_save(struct softnet_data *sd,
+					      unsigned int *qtail)
 {
 #ifdef CONFIG_RPS
 	*qtail = ++sd->input_queue_tail;
 #endif
 }
+#ifdef CONFIG_LTQ_SKB_RECYCLE                                                  
+#define MAX_SKB_DMA_POOL_LEN 700 /* max array size */                                             
+struct skb_pool_handler                                                         
+{                                                                               
+  struct sk_buff *skb_dma_pool[MAX_SKB_DMA_POOL_LEN];                         
+  uint32_t count;                                                               
+};                                                                              
+ DECLARE_PER_CPU(struct skb_pool_handler,pool_handler);                          
+#endif                            
 
 DECLARE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
 
@@ -2038,8 +2049,7 @@ static inline void netdev_sent_queue(struct net_device *dev, unsigned int bytes)
 }
 
 static inline void netdev_tx_completed_queue(struct netdev_queue *dev_queue,
-					     unsigned int pkts __maybe_unused,
-					     unsigned int bytes)
+					     unsigned int pkts __maybe_unused, unsigned int bytes)
 {
 #ifdef CONFIG_BQL
 	if (unlikely(!bytes))
@@ -2173,9 +2183,9 @@ static inline void netif_wake_subqueue(struct net_device *dev, u16 queue_index)
 extern int netif_set_xps_queue(struct net_device *dev, struct cpumask *mask,
 			       u16 index);
 #else
-static inline int netif_set_xps_queue(struct net_device *dev __attribute__((unused)),
-				      struct cpumask *mask __attribute__((unused)),
-				      u16 index __attribute__((unused)))
+static inline int netif_set_xps_queue(struct net_device *dev,
+				      struct cpumask *mask,
+				      u16 index)
 {
 	return 0;
 }
@@ -2209,8 +2219,8 @@ extern int netif_set_real_num_tx_queues(struct net_device *dev,
 extern int netif_set_real_num_rx_queues(struct net_device *dev,
 					unsigned int rxq);
 #else
-static inline int netif_set_real_num_rx_queues(struct net_device *dev __attribute__((unused)),
-						unsigned int rxq __attribute__((unused)))
+static inline int netif_set_real_num_rx_queues(struct net_device *dev,
+						unsigned int rxq)
 {
 	return 0;
 }
@@ -2263,7 +2273,6 @@ static inline void napi_free_frags(struct napi_struct *napi)
 	napi->skb = NULL;
 }
 
-bool netdev_is_rx_handler_busy(struct net_device *dev);
 extern int netdev_rx_handler_register(struct net_device *dev,
 				      rx_handler_func_t *rx_handler,
 				      void *rx_handler_data);
@@ -2291,17 +2300,8 @@ extern int		dev_hard_start_xmit(struct sk_buff *skb,
 					    struct netdev_queue *txq);
 extern int		dev_forward_skb(struct net_device *dev,
 					struct sk_buff *skb);
-/* AVM: backport from 3.15
- *
- * commit 1ee481fb4cf8044632fa869bafc41345afa5957b Allow modules to use is_skb_forwardable
- */
-bool 			is_skb_forwardable(struct net_device *dev,
-					struct sk_buff *skb);
 
 extern int		netdev_budget;
-
-extern int acquire_offload_lock(struct net *net, const char *name);
-extern void release_offload_lock(int in_offload_lock);
 
 /* Called by rtnetlink.c:rtnl_unlock() */
 extern void netdev_run_todo(void);
@@ -3026,5 +3026,10 @@ do {								\
  */
 #define PTYPE_HASH_SIZE	(16)
 #define PTYPE_HASH_MASK	(PTYPE_HASH_SIZE - 1)
+
+#if (defined(CONFIG_LTQ_STAT_HELPER) || defined(CONFIG_LTQ_STAT_HELPER_MODULE))
+extern struct rtnl_link_stats64* (*dev_get_extended_stats64_fn)(struct net_device *dev,
+					     struct rtnl_link_stats64 *storage);
+#endif
 
 #endif	/* _LINUX_NETDEVICE_H */

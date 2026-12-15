@@ -873,7 +873,9 @@ struct cgroup_subsys_state *cgroup_css_from_dir(struct file *f, int id);
 static inline int cgroup_init_early(void) { return 0; }
 static inline int cgroup_init(void) { return 0; }
 static inline void cgroup_fork(struct task_struct *p __maybe_unused) {}
+
 static inline void cgroup_post_fork(struct task_struct *p __maybe_unused) {}
+
 static inline void cgroup_exit(struct task_struct *p __maybe_unused,
 			       int callbacks __maybe_unused) {}
 

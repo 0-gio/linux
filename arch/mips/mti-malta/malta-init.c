@@ -20,9 +20,10 @@
 #include <asm/traps.h>
 #include <asm/fw/fw.h>
 #include <asm/gcmpregs.h>
-#include <asm/mips-cpc.h>
 #include <asm/mips-boards/generic.h>
 #include <asm/mips-boards/malta.h>
+#include <linux/of_platform.h>
+#include <linux/of_fdt.h>
 
 static int mips_revision_corid;
 int mips_revision_sconid;
@@ -37,7 +38,8 @@ unsigned long _pcictrl_gt64120;
 /* MIPS System controller register base */
 unsigned long _pcictrl_msc;
 
-#ifdef CONFIG_SERIAL_8250_CONSOLE
+//#ifdef CONFIG_SERIAL_8250_CONSOLE
+#if 0
 static void __init console_config(void)
 {
 	char console_string[40];
@@ -113,17 +115,16 @@ static void __init mips_ejtag_setup(void)
 	local_flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
 }
 
-phys_t mips_cpc_default_phys_base(void)
-{
-	return CPC_BASE_ADDR;
-}
-
 void __init prom_mem_check(int niocu);
 extern struct plat_smp_ops msmtc_smp_ops;
+
+extern struct boot_param_header __dtb_start;
 
 void __init prom_init(void)
 {
 	mips_display_message("LINUX");
+
+	 __dt_setup_arch(&__dtb_start);
 
 	/*
 	 * early setup of _pcictrl_bonito so that we can determine
@@ -312,17 +313,13 @@ mips_pci_controller:
 	fw_init_cmdline();
 	fw_meminit();
 #ifdef CONFIG_SERIAL_8250_CONSOLE
-	console_config();
+	//console_config();
 #endif
 	/* Early detection of CMP support */
 	if (gcmp_probe(GCMP_BASE_ADDR, GCMP_ADDRSPACE_SZ)) {
 #if defined(CONFIG_EVA) && !defined(CONFIG_EVA_OLD_MALTA_MAP)
 		prom_mem_check(gcmp_niocu());
 #endif
-		mips_cpc_probe();
-
-		if (!register_cps_smp_ops())
-			return;
 		if (!register_cmp_smp_ops())
 			return;
 	}

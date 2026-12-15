@@ -62,6 +62,10 @@
 #include <asm/uaccess.h>
 #include <linux/mroute6.h>
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+
 MODULE_AUTHOR("Cast of dozens");
 MODULE_DESCRIPTION("IPv6 protocol stack for Linux");
 MODULE_LICENSE("GPL");
@@ -95,8 +99,7 @@ static __inline__ struct ipv6_pinfo *inet6_sk_generic(struct sock *sk)
 	return (struct ipv6_pinfo *)(((u8 *)sk) + offset);
 }
 
-static int inet6_create(struct net *net, struct socket *sock, int protocol,
-			int kern)
+int inet6_create(struct net *net, struct socket *sock, int protocol, int kern)
 {
 	struct inet_sock *inet;
 	struct ipv6_pinfo *np;
@@ -710,13 +713,24 @@ static struct packet_type ipv6_packet_type __read_mostly = {
 static int __init ipv6_packet_init(void)
 {
 #ifdef CONFIG_AVM_PA
+	struct avm_pa_dev_info *devinfo;
 	struct avm_pa_pid_cfg cfg;
+	struct avm_pa_pid_hwinfo hwinfo;
+
 	snprintf(cfg.name, sizeof(cfg.name), "ipv6");
 	cfg.framing = avm_pa_framing_ptype;
 	cfg.default_mtu = 0xffff;
 	cfg.ptype = &ipv6_packet_type;
-	if(avm_pa_dev_pid_register(AVM_PA_PTYPE_DEVINFO(&ipv6_packet_type), &cfg) < 0)
+	devinfo = AVM_PA_PTYPE_DEVINFO(&ipv6_packet_type);
+	if(avm_pa_dev_pid_register(devinfo, &cfg) < 0){
 		printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+	}
+	else {
+		memset(&hwinfo, 0, sizeof(hwinfo));
+		hwinfo.ppa.local_stack = true;
+		avm_pa_pid_set_hwinfo(devinfo->pid_handle, &hwinfo );
+	}
+
 #endif
 	dev_add_pack(&ipv6_packet_type);
 	return 0;
@@ -912,9 +926,6 @@ static int __init inet6_init(void)
 	err = ip6_route_init();
 	if (err)
 		goto ip6_route_fail;
-	err = ndisc_late_init();
-	if (err)
-		goto ndisc_late_fail;
 	err = ip6_flowlabel_init();
 	if (err)
 		goto ip6_flowlabel_fail;
@@ -975,8 +986,6 @@ ipv6_exthdrs_fail:
 addrconf_fail:
 	ip6_flowlabel_cleanup();
 ip6_flowlabel_fail:
-	ndisc_late_cleanup();
-ndisc_late_fail:
 	ip6_route_cleanup();
 ip6_route_fail:
 #ifdef CONFIG_PROC_FS
@@ -1037,7 +1046,6 @@ static void __exit inet6_exit(void)
 	ipv6_exthdrs_exit();
 	addrconf_cleanup();
 	ip6_flowlabel_cleanup();
-	ndisc_late_cleanup();
 	ip6_route_cleanup();
 #ifdef CONFIG_PROC_FS
 

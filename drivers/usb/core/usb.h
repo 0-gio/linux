@@ -144,12 +144,12 @@ static inline bool avm_usb_suspend_is_idle(struct usb_device *udev)
 	return (atomic_read(&udev->avm_use_count) == 0);
 }
 
-static inline int __avm_usb_suspend_get_locked_func(struct usb_device *udev, const char *func_name)
+static inline int __avm_usb_suspend_get_locked_func(struct usb_device *udev, const char *func_name) 
 {
 	int ret;
 #ifdef AVM_USB_SUSPEND_DEBUG
 	WARN_ON(!mutex_is_locked(&udev->dev.mutex));
-#endif
+#endif	
 	ret = __avm_usb_suspend_get(udev);
 #ifdef AVM_USB_SUSPEND_DEBUG
 	printk(KERN_ERR "%s(): avm_usb_suspend_get ret = %d, avm_use_count = %d\n",
@@ -183,13 +183,13 @@ static inline void __avm_usb_suspend_wait_until_unlocked(struct usb_device *udev
 }
 #endif
 
-static inline int __avm_usb_suspend_get_func(struct usb_device *udev, const char *func_name)
+static inline int __avm_usb_suspend_get_func(struct usb_device *udev, const char *func_name) 
 {
 	int ret;
 #ifdef AVM_USB_SUSPEND_DEBUG
 	__avm_usb_suspend_wait_until_unlocked(udev);
 	WARN_ON(mutex_is_locked(&udev->dev.mutex));
-#endif
+#endif	
 	usb_lock_device(udev);
 	ret = __avm_usb_suspend_get_locked_func(udev, func_name);
 	usb_unlock_device(udev);
@@ -201,7 +201,7 @@ static inline void __avm_usb_suspend_put_func(struct usb_device *udev, const cha
 #ifdef AVM_USB_SUSPEND_DEBUG
 	__avm_usb_suspend_wait_until_unlocked(udev);
 	WARN_ON(mutex_is_locked(&udev->dev.mutex));
-#endif
+#endif	
 	usb_lock_device(udev);
 	__avm_usb_suspend_put_locked_func(udev, func_name);
 	usb_unlock_device(udev);
@@ -239,7 +239,7 @@ static inline unsigned int avm_usb_suspend_get_idle_ms(struct usb_device *udev)
 	return jiffies_to_msecs(jiffies - udev->avm_usb_suspend_last_busy);
 }
 
-#else
+#else 
 
 #define avm_usb_suspend_get(udev_p) (0)
 #define avm_usb_suspend_put(udev_p) do {} while (0)
@@ -271,13 +271,13 @@ static inline void usb_autosuspend_device(struct usb_device *udev)
 {
 	avm_usb_suspend_put_locked(udev);
 }
-
+	
 static inline int usb_autoresume_device(struct usb_device *udev)
 {
-	return avm_usb_suspend_get_locked(udev);
+	return avm_usb_suspend_get_locked(udev); 
 }
 
-#else
+#else 
 
 #define usb_autosuspend_device(udev)		do {} while (0)
 static inline int usb_autoresume_device(struct usb_device *udev)

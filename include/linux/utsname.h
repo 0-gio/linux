@@ -51,7 +51,8 @@ static inline void put_uts_ns(struct uts_namespace *ns __maybe_unused)
 }
 
 static inline struct uts_namespace *copy_utsname(unsigned long flags,
-	struct user_namespace *user_ns __maybe_unused, struct uts_namespace *old_ns)
+	struct user_namespace *user_ns __maybe_unused,
+	struct uts_namespace *old_ns)
 {
 	if (flags & CLONE_NEWUTS)
 		return ERR_PTR(-EINVAL);

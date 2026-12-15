@@ -322,7 +322,7 @@ set_avm_usb_suspend_enable(struct device *dev, struct device_attribute *attr,
 		__avm_usb_suspend_do_resume(udev);
 	}
 	usb_unlock_device(udev);
-
+	
 	return count;
 }
 
@@ -345,13 +345,13 @@ set_avm_usb_suspend_delay(struct device *dev, struct device_attribute *attr,
 	if (sscanf(buf, "%u", &seconds) != 1) {
 		return -EINVAL;
 	}
-
+	
 	usb_lock_device(udev);
 	// Zero is accepted but it will prevent the device to suspend
 	udev->avm_usb_suspend_delay = (seconds == 0) ? 0 : msecs_to_jiffies(seconds*1000);
 	__avm_usb_suspend_start_timer(udev);
 	usb_unlock_device(udev);
-
+	
 	return count;
 }
 
@@ -726,7 +726,7 @@ static ssize_t usb_remove_store(struct device *dev,
 }
 static DEVICE_ATTR_IGNORE_LOCKDEP(remove, 0200, NULL, usb_remove_store);
 
-#if 1 /* == 20150309 AVM/WK Extension: prevent probing for a device */
+#if 1 /* == 20150902 AVM/WK CHANGESET: noprobe Extension for AURA == */
 
 /* show if probing is allowed (0) or not allowed (1) for the device */
 static ssize_t usb_dev_noprobe_show(struct device *dev,
@@ -786,8 +786,8 @@ static ssize_t usb_dev_noprobe_store(struct device *dev,
 
 static DEVICE_ATTR(noprobe, 0644,
 	    usb_dev_noprobe_show, usb_dev_noprobe_store);
-#endif
 
+#endif
 
 static struct attribute *dev_attrs[] = {
 	/* current configuration's attributes */
@@ -823,7 +823,7 @@ static struct attribute *dev_attrs[] = {
 	&dev_attr_avm_usb_suspend_enable.attr,
 	&dev_attr_avm_usb_suspend_delay.attr,
 #endif
-#if 1 /* == 20150309 AVM/WK noprobe Extension == */
+#if 1 /* == 20150902 AVM/WK noprobe Extension == */
 	&dev_attr_noprobe.attr,
 #endif
 	NULL,

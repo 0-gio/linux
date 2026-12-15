@@ -3,8 +3,10 @@
 #
 
 obj-$(CONFIG_MTD_NAND)			+= nand.o
+obj-$(CONFIG_MTD_NAND)			+= nand_on_chip_ecc.o
 obj-$(CONFIG_MTD_NAND_ECC)		+= nand_ecc.o
 obj-$(CONFIG_MTD_NAND_BCH)		+= nand_bch.o
+obj-$(CONFIG_MTD_NAND_BENAND)		+= nand_benand.o
 obj-$(CONFIG_MTD_NAND_IDS)		+= nand_ids.o
 obj-$(CONFIG_MTD_SM_COMMON) 		+= sm_common.o
 
@@ -47,21 +49,10 @@ obj-$(CONFIG_MTD_NAND_NUC900)		+= nuc900_nand.o
 obj-$(CONFIG_MTD_NAND_MPC5121_NFC)	+= mpc5121_nfc.o
 obj-$(CONFIG_MTD_NAND_RICOH)		+= r852.o
 obj-$(CONFIG_MTD_NAND_JZ4740)		+= jz4740_nand.o
-obj-$(CONFIG_MTD_NAND_FUSIV)            += fusiv_nand.o
 obj-$(CONFIG_MTD_NAND_GPMI_NAND)	+= gpmi-nand/
 obj-$(CONFIG_MTD_NAND_XWAY)		+= xway_nand.o
+obj-$(CONFIG_MTD_DMA_NAND_XWAY)		+= xway_dmanand.o
 obj-$(CONFIG_MTD_NAND_BCM47XXNFLASH)	+= bcm47xxnflash/
-
-obj-$(CONFIG_MTD_NAND_ATH)		+= ath_nand.o
-obj-$(CONFIG_MTD_QCOM_NAND)		+= qcom_nand.o
-obj-$(CONFIG_MTD_QCOM_DMA)		+= qcom_adm_dma.o
-
-obj-$(CONFIG_MTD_NAND_DIRECT_AVM)	+= direct_avm.o
-
-CFLAGS_direct_avm.o			+= -Wextra -Werror
-
-ifeq ($(CONFIG_LANTIQ),y)
-include $(srctree)/drivers/mtd/nand/Makefile.ifx
-endif #ifeq ($(CONFIG_LANTIQ),y)
+obj-$(CONFIG_MTD_NAND_FALCON)		+= falcon_nand.o
 
 nand-objs := nand_base.o nand_bbt.o

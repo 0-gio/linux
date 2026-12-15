@@ -7,7 +7,6 @@
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
  * Copyright (C) 2002, 2007  Maciej W. Rozycki
  * Copyright (C) 2001, 2012 MIPS Technologies, Inc.  All rights reserved.
- * Copyright (C) 2013 AVM GmbH
  */
 #include <linux/init.h>
 
@@ -17,13 +16,11 @@
 #include <asm/irqflags.h>
 #include <asm/regdef.h>
 #include <asm/fpregdef.h>
+#include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
 #include <asm/stackframe.h>
 #include <asm/war.h>
 #include <asm/thread_info.h>
-#if CONFIG_ATH_DDR_RELEASE_TIMER
-#include <atheros.h>
-#endif
 
 #ifdef CONFIG_MIPS_MT_SMTC
 #define PANIC_PIC(msg)					\
@@ -59,7 +56,6 @@ NESTED(except_vec3_generic, 0, sp)
 	dsll	k1, k1, 1
 #endif
 #ifdef CONFIG_AVM_ENHANCED
-#if defined(CONFIG_MIPS_MT_SMTC) ||defined(CONFIG_MIPS_MT_SMP)
 #define FIRST_YIELD_TC	2
 	/*--------------------------------------------------------------------------------*\
 	 * AVM(mbahr): special exception handling for yield-context
@@ -73,7 +69,6 @@ NESTED(except_vec3_generic, 0, sp)
 	j		yield_exception_handler
 	nop
 1:
-#endif
 #endif
 	PTR_L	k0, exception_handlers(k1)
 	jr	k0
@@ -160,6 +155,7 @@ LEAF(__r4k_wait)
 	nop
 	nop
 #endif
+	.set	mips32r2
 	wait
 	/* end of rollback region (the region size must be power of two) */
 1:
@@ -216,64 +212,6 @@ NESTED(handle_int, PT_SIZE, sp)
 1:
 	.set pop
 #endif
-
-#if CONFIG_ATH_DDR_RELEASE_TIMER
-	/* Check whether the MISC interrupt is enabled and present */
-	mfc0	k0,	CP0_STATUS,	0
-	mfc0	k1,	CP0_CAUSE,	0
-	and	k0,	k0,	k1
-	andi	k0,	k0,	CAUSEF_IP6
-	beqz	k0,	2f
-
-	/* Check whether the interrupt is Timer interrupt in the MISC space */
-	li	k0,	RST_GENERAL_BASE
-	lw	k1,	RST_MISC_INTERRUPT_STATUS_OFFSET(k0)
-	lw	k0,	RST_MISC_INTERRUPT_MASK_OFFSET(k0)
-	and	k0,	k0,	k1
-	andi	k0,	k0,	RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK
-	beqz	k0,	2f
-
-	/* Clear the interrupt */
-	li	k0,	RST_GENERAL_BASE
-	lw	k1,	RST_MISC_INTERRUPT_STATUS_OFFSET(k0)
-	ori	k1,	k1,	RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK
-	xori	k1,	k1,	RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK
-	sw	k1,	RST_MISC_INTERRUPT_STATUS_OFFSET(k0)
-
-	/* Save GPRS a0, a1 for using them in this routine */
-	li	k0,	KSEG1ADDR(ATH_SRAM_BASE)
-	sw	a0,	0x0(k0)
-	sw	a1,	0x4(k0)
-
-	/* Reset the DDR Performance counters - Client is CPU */
-	li	k0,	DDR_CONFIG_BASE
-	li	k1,	0x7
-	sw	k1,	DDRMON_CTL_OFFSET(k0)
-	sw	$0,	DDRMON_CTL_OFFSET(k0)
-
-	/* Delay between reading the Performance counters while polling */
-	lw	k1,	DDRMON_GNT_OFFSET(k0)
-4:
-	ori	a0,	k1,	0x0
-	li	a1,	0x20
-12:
-	addiu	a1,	a1,	-1
-	bnez	a1,	12b
-
-	/* Read and compare whether the CPU didnt get any grant */
-	lw	k1,	DDRMON_GNT_OFFSET(k0)
-	bne	a0,	k1,	4b
-
-	/* Put the values back to a0 and a1 and continue  */
-	li	k0,	KSEG1ADDR(ATH_SRAM_BASE)
-	lw	a0,	0x0(k0)
-	lw	a1,	0x4(k0)
-
-5:
-	eret
-
-2:
-#endif
 	SAVE_ALL
 	CLI
 	TRACE_IRQS_OFF
@@ -300,11 +238,7 @@ NESTED(handle_int, PT_SIZE, sp)
  * to fit into space reserved for the exception handler.
  */
 NESTED(except_vec4, 0, sp)
-FEXPORT(except_vec4_lui)
-	lui	k0, 0		/* Patched */
-FEXPORT(except_vec4_ori)
-	ori	k0, 0		/* Patched */
-	jr  k0
+1:	j	1b			/* Dummy, will be replaced */
 	END(except_vec4)
 
 /*
@@ -444,16 +378,29 @@ EXPORT(ejtag_debug_buffer)
  * normally is in the boot PROM, so the boot PROM must do a
  * unconditional jump to this vector.
  */
+
 NESTED(except_vec_nmi, 0, sp)
 	j	nmi_handler
 #ifdef CONFIG_CPU_MICROMIPS
 	 nop
 #endif
 	END(except_vec_nmi)
-
 	__FINIT
+
 #ifdef CONFIG_AVM_ENHANCED
-#if defined(CONFIG_MIPS_MT_SMTC) ||defined(CONFIG_MIPS_MT_SMP)
+/*--------------------------------------------------------------------------------*\
+* AVM(mbahr): exception handling for nmi
+ * grx: install with 0xbf2001e0/4
+\*--------------------------------------------------------------------------------*/
+EXPORT(except_avm_vec_nmi)
+	.set	push
+	.set	noat
+	.set	mips32r2
+
+	mtc0	k0, CP0_DESAVE
+	mtc0    k1, CP0_DEPC
+    j       nmi_handler
+
 /*--------------------------------------------------------------------------------*\
  * AVM(mbahr): special exception handling for yield-context
 \*--------------------------------------------------------------------------------*/
@@ -461,12 +408,11 @@ NESTED(yield_exception_handler, PT_SIZE, sp)
 	.set	push
 	.set	noat
 	.set	mips32r2
- 	bgtz	sp, 2f	   /* < check for valid: YIELD-SP < KSEG0 -> pt_regs == NULL */
-  	lui		k0,0x9000  /* < check for valid: YIELD-SP >= KSEG1 -> pt_regs == NULL */ 
-   	sltu	k0, sp,k0
+    subu    k0, sp, gp 
+   	sltiu	k0, k0, _THREAD_SIZE /* check (sp-gp)-offset */
    	beqz	k0, 2f
 	move	k0, sp
-	move	k1,sp
+	move	k1, sp
 	.set	noreorder
 	PTR_SUBU k1, PT_SIZE
 	move	sp, k1
@@ -478,7 +424,6 @@ NESTED(yield_exception_handler, PT_SIZE, sp)
 	LONG_S	v1,  PT_STATUS(sp)
 	mfc0	v1,  CP0_TCSTATUS
 	LONG_S	$4,  PT_R4(sp)
-	LONG_S	v1,  PT_TCSTATUS(sp)
 	mfc0	v1,  CP0_CAUSE
 	LONG_S	$5,  PT_R5(sp)
 	LONG_S	v1,  PT_CAUSE(sp)
@@ -515,7 +460,6 @@ NESTED(yield_exception_handler, PT_SIZE, sp)
 	.set	pop
 	END(yield_exception_handler)
 #endif
-#endif
 
 NESTED(nmi_handler, PT_SIZE, sp)
 	.set	push
@@ -542,6 +486,11 @@ NESTED(nmi_handler, PT_SIZE, sp)
 		ori     k1, k1, 0xffff & ~(ST0_EXL)
 		and     k0, k0, k1
 		mtc0    k0, CP0_STATUS
+
+#ifdef CONFIG_AVM_ENHANCED
+        mfc0	k0, CP0_DESAVE
+        mfc0    k1, CP0_DEPC
+#endif/*--- #ifdef CONFIG_AVM_ENHANCED ---*/
 		ehb
 	.set	mips32r2
 	eret
@@ -563,6 +512,8 @@ NESTED(nmi_handler, PT_SIZE, sp)
 
 	.macro	__build_clear_fpe
 	.set	push
+	/* gas fails to assemble cfc1 for some archs (octeon).*/ \
+	.set	mips1
 	cfc1	a1, fcr31
 	li	a2, ~(0x3f << 12)
 	and	a2, a1
@@ -733,7 +684,7 @@ isrdhwr:
 	ori	k1, _THREAD_MASK
 	xori	k1, _THREAD_MASK
 	LONG_L	v1, TI_TP_VALUE(k1)
-	.set	mips3
+	.set	mips32r2
 	eret
 	.set	mips0
 #endif

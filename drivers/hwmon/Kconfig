@@ -1,3 +1,4 @@
+
 #
 # Hardware monitoring chip drivers configuration
 #
@@ -476,6 +477,15 @@ config SENSORS_GL520SM
 
 	  This driver can also be built as a module.  If so, the module
 	  will be called gl520sm.
+
+config SENSORS_GSC
+	tristate "Gateworks System Controller"
+	depends on I2C
+	help
+	  If you say yes here you get support for the Gateworks System Controller.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called gsc.
 
 config SENSORS_GPIO_FAN
 	tristate "GPIO fan"
@@ -1266,6 +1276,16 @@ config SENSORS_TMP102
 	  This driver can also be built as a module.  If so, the module
 	  will be called tmp102.
 
+config SENSORS_TMP103
+	tristate "Texas Instruments TMP103"
+	depends on I2C
+	help
+	  If you say yes here you get support for Texas Instruments TMP103
+	  sensor chips.
+
+	  This driver can also be built as a module.  If so, the module
+	  will be called tmp103.
+
 config SENSORS_TMP401
 	tristate "Texas Instruments TMP401 and compatibles"
 	depends on I2C
@@ -1556,4 +1576,11 @@ config SENSORS_ATK0110
 
 endif # ACPI
 
+config LTQ_SPDMON
+	tristate "Speed monitor support"
+	default m
+	depends on SOC_GRX500
+	---help---
+		Speed monitor of Lantiq SOC	
+		
 endif # HWMON

@@ -26,6 +26,10 @@
 #include <net/ipv6.h>
 #include <net/netns/hash.h>
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+
 struct inet_hashinfo;
 
 static inline unsigned int inet6_ehashfn(struct net *net,

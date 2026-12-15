@@ -73,7 +73,7 @@
 #include "sierra_ms.h"
 #include "option_ms.h"
 
-/* == 20170208 AVM/VGJ - Include AVM USB Suspend functions == */
+/* == 20170208 AVM/VGJ - Include AVM USB Suspend functions == */	
 #include "../core/usb.h"
 
 /* Some informational data */
@@ -855,11 +855,11 @@ static void quiesce_and_remove_host(struct us_data *us)
 	/* == 20171124 AVM/WKR - FIX: Prevent deadlock with suspend_put in invoke_transport() == */
 #if defined (CONFIG_AVM_USB_SUSPEND)
 	usb_unlock_device(us->pusb_dev);
-#endif
+#endif	
 	scsi_remove_host(host);
 #if defined (CONFIG_AVM_USB_SUSPEND)
 	usb_lock_device(us->pusb_dev);
-#endif
+#endif	
 
 	/* Prevent any new commands from being accepted and cut short
 	 * reset delays.
@@ -902,7 +902,7 @@ static void usb_stor_scan_dwork(struct work_struct *work)
 	/* Should we unbind if no devices were detected? */
 
 	usb_autopm_put_interface(us->pusb_intf);
-	/* == 20170208 AVM/VGJ - Dec USB use counter -> allows suspension
+	/* == 20170208 AVM/VGJ - Dec USB use counter -> allows suspension 
 	 * Inc is done in usbcore to prevent suspension by default ==*/
 	avm_usb_suspend_put(us->pusb_dev);
 	clear_bit(US_FLIDX_SCAN_PENDING, &us->dflags);
@@ -1062,8 +1062,8 @@ static int storage_probe(struct usb_interface *intf,
 	int result;
 	int size;
 
-
-	/* == AVM/WK 20150309 Patch from AVM Kernel 2.6.32
+#if 1
+	/* == AVM/WK CHANGESET: STICK_AND_SURF ==
 	 * Filter out all AVM (057C) mass storage devices...
 	 */
 	{
@@ -1077,6 +1077,7 @@ static int storage_probe(struct usb_interface *intf,
 			return -ENODEV;
 		}
 	}
+#endif
 
 	/*
 	 * If the device isn't standard (is handled by a subdriver

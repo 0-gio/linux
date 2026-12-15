@@ -2,6 +2,7 @@
 # Makefile for the kernel character device drivers.
 #
 
+obj-$(CONFIG_CPULOAD)		+= cpuload.o
 obj-y				+= mem.o random.o
 obj-$(CONFIG_TTY_PRINTK)	+= ttyprintk.o
 obj-y				+= misc.o
@@ -9,6 +10,7 @@ obj-$(CONFIG_ATARI_DSP56K)	+= dsp56k.o
 obj-$(CONFIG_VIRTIO_CONSOLE)	+= virtio_console.o
 obj-$(CONFIG_RAW_DRIVER)	+= raw.o
 obj-$(CONFIG_SGI_SNSC)		+= snsc.o snsc_event.o
+obj-$(CONFIG_MSM_SMD_PKT)	+= msm_smd_pkt.o
 obj-$(CONFIG_MSPEC)		+= mspec.o
 obj-$(CONFIG_MMTIMER)		+= mmtimer.o
 obj-$(CONFIG_UV_MMTIMER)	+= uv_mmtimer.o
@@ -48,8 +50,6 @@ obj-$(CONFIG_NSC_GPIO)		+= nsc_gpio.o
 obj-$(CONFIG_GPIO_TB0219)	+= tb0219.o
 obj-$(CONFIG_TELCLOCK)		+= tlclk.o
 
-obj-$(CONFIG_AVM_LED_EVENTS) += avm_led_event.o
-
 obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
 obj-$(CONFIG_MWAVE)		+= mwave/
 obj-$(CONFIG_AGP)		+= agp/
@@ -72,6 +72,13 @@ js-rtc-y = rtc.o
 
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
 
-ifeq ($(CONFIG_LANTIQ),y)
-include $(srctree)/drivers/char/Makefile.ifx
+obj-$(CONFIG_LTQ_VOIP_TIMER)     += ltq_voip_timer/
+
+obj-$(CONFIG_LTQ_TEMP_SENSOR)             += ts-xway.o
+
+ifeq ($(CONFIG_SOC_GRX500_BOOTCORE),y)
+obj-$(CONFIG_LTQ_RCU)		+= ltq_reset/ltq_rcu/
 endif
+
+obj-$(CONFIG_LTQ_PMINGI)+= pmi-ngi.o
+

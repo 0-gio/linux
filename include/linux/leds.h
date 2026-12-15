@@ -83,6 +83,11 @@ struct led_classdev {
 	/* true if activated - deactivate routine uses it to do cleanup */
 	bool			activated;
 #endif
+#ifdef CONFIG_SOC_GRX500
+	void (*blink_src_set)(struct led_classdev *led_cdev,
+	char *);
+	char* (*blink_src_get)(struct led_classdev *led_cdev);
+#endif
 };
 
 extern int led_classdev_register(struct device *parent,
@@ -204,14 +209,11 @@ extern void led_trigger_rename_static(const char *name,
 struct led_trigger {};
 
 /* Trigger inline empty functions */
-static inline void led_trigger_register_simple(
-				const char *name __maybe_unused,
-				struct led_trigger **trigger __maybe_unused) {}
-static inline void led_trigger_unregister_simple(
-				struct led_trigger *trigger __maybe_unused) {}
-static inline void led_trigger_event(
-				struct led_trigger *trigger __maybe_unused,
-				enum led_brightness event __maybe_unused) {}
+static inline void led_trigger_register_simple(const char *name,
+					struct led_trigger **trigger) {}
+static inline void led_trigger_unregister_simple(struct led_trigger *trigger) {}
+static inline void led_trigger_event(struct led_trigger *trigger,
+				enum led_brightness event) {}
 #endif /* CONFIG_LEDS_TRIGGERS */
 
 /* Trigger specific functions */
@@ -225,8 +227,8 @@ static inline void ledtrig_ide_activity(void) {}
 extern void ledtrig_flash_ctrl(bool on);
 extern void ledtrig_torch_ctrl(bool on);
 #else
-static inline void ledtrig_flash_ctrl(bool on __maybe_unused) {}
-static inline void ledtrig_torch_ctrl(bool on __maybe_unused) {}
+static inline void ledtrig_flash_ctrl(bool on) {}
+static inline void ledtrig_torch_ctrl(bool on) {}
 #endif
 
 /*
@@ -282,7 +284,7 @@ enum cpu_led_event {
 #ifdef CONFIG_LEDS_TRIGGER_CPU
 extern void ledtrig_cpu(enum cpu_led_event evt);
 #else
-static inline void ledtrig_cpu(enum cpu_led_event evt __maybe_unused)
+static inline void ledtrig_cpu(enum cpu_led_event evt)
 {
 	return;
 }

@@ -14,12 +14,6 @@
  *		Derek Atkins <derek@ihtfp.com>
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/capability.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -39,11 +33,8 @@
 
 #include <net/sock.h>
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-extern void (*ap2apIPsecRouteFlowDelete_ptr)(struct xfrm_state *x);
-extern void (*ap2apIPsecRouteFlowAdd_ptr)(struct xfrm_state *x);
-#endif
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  #include <net/ppa_api.h>
 #endif
 
 #define _X2KEY(x) ((x) == XFRM_INF ? 0 : (x))
@@ -1335,7 +1326,7 @@ static int pfkey_getspi(struct sock *sk, struct sk_buff *skb, const struct sadb_
 
 	if (hdr->sadb_msg_seq) {
 		x = xfrm_find_acq_byseq(net, DUMMY_MARK, hdr->sadb_msg_seq);
-		if (x && !xfrm_addr_equal(&x->id.daddr, xdaddr, family)) {
+		if (x && xdaddr && !xfrm_addr_equal(&x->id.daddr, xdaddr, family)) {
 			xfrm_state_put(x);
 			x = NULL;
 		}
@@ -1494,14 +1485,6 @@ static int pfkey_add(struct sock *sk, struct sk_buff *skb, const struct sadb_msg
 		__xfrm_state_put(x);
 		goto out;
 	}
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-	spin_lock_bh(&x->lock);
-        if(ap2apIPsecRouteFlowAdd_ptr)
-            ap2apIPsecRouteFlowAdd_ptr(x);
-	spin_unlock_bh(&x->lock);
-#endif
-#endif
 
 	if (hdr->sadb_msg_type == SADB_ADD)
 		c.event = XFRM_MSG_NEWSA;
@@ -1540,6 +1523,13 @@ static int pfkey_delete(struct sock *sk, struct sk_buff *skb, const struct sadb_
 	}
 
 	err = xfrm_state_delete(x);
+
+#if defined(CONFIG_LTQ_PPA_MPE_IP97)
+        if ( ppa_hook_session_ipsec_del_fn != NULL )
+        {
+            ppa_hook_session_ipsec_del_fn(x);
+        }
+#endif
 
 	if (err < 0)
 		goto out;
@@ -1753,12 +1743,6 @@ static int pfkey_flush(struct sock *sk, struct sk_buff *skb, const struct sadb_m
 	audit_info.loginuid = audit_get_loginuid(current);
 	audit_info.sessionid = audit_get_sessionid(current);
 	audit_info.secid = 0;
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-                if(ap2apIPsecRouteFlowDelete_ptr)
-                    ap2apIPsecRouteFlowDelete_ptr(NULL);
-#endif
-#endif
 	err = xfrm_state_flush(net, proto, &audit_info);
 	err2 = unicast_flush_resp(sk, hdr);
 	if (err || err2) {
@@ -3059,7 +3043,11 @@ static int pfkey_send_policy_notify(struct xfrm_policy *xp, int dir, const struc
 	case XFRM_MSG_DELPOLICY:
 	case XFRM_MSG_NEWPOLICY:
 	case XFRM_MSG_UPDPOLICY:
-		return key_notify_policy(xp, dir, c);
+		if(xp) {
+			return key_notify_policy(xp, dir, c);
+		} else {
+			return 0;
+		}
 	case XFRM_MSG_FLUSHPOLICY:
 		if (c->data.type != XFRM_POLICY_TYPE_MAIN)
 			break;

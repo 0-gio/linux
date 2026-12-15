@@ -27,6 +27,8 @@
 #include <asm/spram.h>
 #include <asm/uaccess.h>
 
+#include <asm/avm_enh/check_cpu_features.h>
+
 static int __cpuinitdata mips_fpu_disabled;
 
 static int __init fpu_disable(char *s)
@@ -178,6 +180,8 @@ static void __cpuinit set_isa(struct cpuinfo_mips *c, unsigned int isa)
 		c->isa_level |= MIPS_CPU_ISA_I;
 		break;
 	}
+	
+	avm_check_isa_features();
 }
 
 static char unknown_isa[] __cpuinitdata = KERN_ERR \
@@ -837,7 +841,7 @@ static inline void cpu_probe_mips(struct cpuinfo_mips *c, unsigned int cpu)
 		__cpu_name[cpu] = "MIPS 1004Kc";
 		break;
 	case PRID_IMP_1074K:
-		c->cputype = CPU_1074K;
+		c->cputype = CPU_74K;
 		__cpu_name[cpu] = "MIPS 1074Kc";
 		break;
 	case PRID_IMP_PROAPTIV_UP:
@@ -850,11 +854,6 @@ static inline void cpu_probe_mips(struct cpuinfo_mips *c, unsigned int cpu)
 		__cpu_name[cpu] = "MIPS proAptiv (multi)";
 		cpu_capability = MIPS_FTLB_CAPABLE;
 		break;
-	case PRID_IMP_P5600:
-		c->cputype = CPU_P5600;
-		__cpu_name[cpu] = "MIPS P5600";
-		cpu_capability = MIPS_FTLB_CAPABLE;
-		break;
 	case PRID_IMP_INTERAPTIV_UP:
 		c->cputype = CPU_INTERAPTIV;
 		__cpu_name[cpu] = "MIPS interAptiv UP";
@@ -862,10 +861,6 @@ static inline void cpu_probe_mips(struct cpuinfo_mips *c, unsigned int cpu)
 	case PRID_IMP_INTERAPTIV_MP:
 		c->cputype = CPU_INTERAPTIV;
 		__cpu_name[cpu] = "MIPS interAptiv";
-		break;
-	case PRID_IMP_M5150:
-		c->cputype = CPU_M5150;
-		__cpu_name[cpu] = "MIPS M5150";
 		break;
 	}
 	decode_configs(c);
@@ -1216,6 +1211,8 @@ __cpuinit void cpu_probe(void)
 	if (cpu == 0)
 		__ua_limit = ~((1ull << cpu_vmbits) - 1);
 #endif
+
+    avm_check_cpu_features();
 }
 
 __cpuinit void cpu_report(void)

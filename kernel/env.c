@@ -285,15 +285,13 @@ EXPORT_SYMBOL(prom_getenv);
 #include <linux/mtd/partitions.h>
 #include <linux/vmalloc.h>
 #include <linux/zlib.h>
-#include <asm/byteorder.h>
-
 extern struct mtd_info *urlader_mtd;
 static unsigned int wlan_dect_config[AVM_MAX_CONFIG_ENTRIES];
 
 /*--------------------------------------------------------------------------------*\
  * Sets the WLAN config pointers from the wlan_dect_configs entry in the device tree
 \*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_ARCH_QCOM)
+#if defined(CONFIG_ARCH_QCOM) || defined (CONFIG_OF_AVM_DT_ENV)
 int __init set_wlan_dect_config_address(unsigned int *pConfig __attribute__((unused))) {
     int i = 0;
     uint32_t _len;
@@ -330,6 +328,12 @@ int __init set_wlan_dect_config_address(unsigned int *pConfig __attribute__((unu
     }
     return 0;
 }
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int __init wlan_dect_config_init(void) {
+    return set_wlan_dect_config_address(NULL);
+}
+late_initcall(wlan_dect_config_init); //initialisation via late initcall
 #else /*--- #if defined(CONFIG_ARCH_QCOM) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -348,7 +352,6 @@ int __init set_wlan_dect_config_address(unsigned int *pConfig) {
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_ARCH_QCOM) ---*/
 
 /*------------------------------------------------------------------------------------------*\
- * config->Len ist schon auf CPU-Byteorder korrigiert
 \*------------------------------------------------------------------------------------------*/
 static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, unsigned char *buffer, unsigned int bufferlen) {
 
@@ -365,9 +368,9 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
         return -1;
     }
 
-    mtd_read(urlader_mtd, offset & ~1, configlen + sizeof(unsigned int) + (offset & 1), &readlen, tmpbuffer);
+    urlader_mtd->_read(urlader_mtd, offset & ~1, configlen + sizeof(unsigned int), &readlen, tmpbuffer);
 
-    if (readlen != (configlen + sizeof(unsigned int) + (offset & 1))) {
+    if (readlen != (configlen + sizeof(unsigned int))) {
         printk(KERN_ERR"[%s] ERROR: read Data\n", __FUNCTION__);
         return -5;
     }
@@ -386,23 +389,24 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
 
         zlib_inflateInit(&stream);
 
-        memcpy(buffer, tmpbuffer + (offset & 1), sizeof(struct wlan_dect_config));
+        memcpy(buffer, tmpbuffer, sizeof(struct wlan_dect_config));
 
-        stream.next_in  = tmpbuffer + (offset & 1) + sizeof(struct wlan_dect_config);
+        stream.next_in  = tmpbuffer + sizeof(struct wlan_dect_config);
         stream.avail_in = config->Len;
 
         stream.next_out  = buffer + sizeof(struct wlan_dect_config);
         stream.avail_out = bufferlen - sizeof(struct wlan_dect_config);
 
         status = zlib_inflate(&stream, Z_SYNC_FLUSH);
-        switch (status) {
-            case Z_STREAM_END:
-                zlib_inflateEnd(&stream);
-            case Z_OK:
-                break;
-            default:
-                printk(KERN_ERR "[%s] ERROR: zlib_inflate Type %d %s %d\n", __func__, config->Type, stream.msg, status);
-        }
+	if (status == Z_STREAM_END) {
+		status = zlib_inflateEnd(&stream);
+	}
+
+	if (unlikely(status != Z_OK)) {
+		pr_err("[%s:%d] ERROR: zlib_inflate Type %d %s %d\n",
+		       __func__, __LINE__, config->Type, stream.msg, status);
+	}
+
         vfree(stream.workspace);
 
         pconfig = (struct wlan_dect_config *)buffer;
@@ -413,15 +417,6 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
             config->Type = pconfig->Type = WLAN2;
     } else {
         memcpy(buffer, &tmpbuffer[offset & 1], config->Len + sizeof(struct wlan_dect_config));
-        
-#if defined(__LITTLE_ENDIAN)
-        {
-            struct wlan_dect_config *pconfig = (struct wlan_dect_config *)buffer;
-            unsigned short tmp = be16_to_cpu(pconfig->Len);
-            pconfig->Len = tmp;
-        }
-#endif
-
     }
     vfree(tmpbuffer);
 
@@ -434,7 +429,6 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
         printk("\n");
     }
 #endif
-    
     return 0;
 
 }
@@ -456,7 +450,7 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
         DBG_WLAN_DECT("[%s] wlan_dect_config[%d] 0x%x\n", __FUNCTION__, i , wlan_dect_config[i]);
         if (wlan_dect_config[i]) {    /*--- Eintrag vorhanden und nicht leer ---*/
             offset = wlan_dect_config[i];
-            mtd_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
+            urlader_mtd->_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
             DBG_WLAN_DECT("[%s] offset 0x%x readlen %d\n", __FUNCTION__, offset, readlen);
 
             if (readlen != 2 * sizeof(struct wlan_dect_config)) {
@@ -464,14 +458,6 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                 return -1;
             }
             memcpy(&config, &tmpbuffer[offset & 1], sizeof(struct wlan_dect_config));
-
-#if defined(__LITTLE_ENDIAN)
-            {
-                /*--- der Header wird immer in BIG_ENDIAN gespeichert ---*/
-                unsigned short tmp = be16_to_cpu(config.Len);
-                config.Len = tmp;
-            }
-#endif
 
             DBG_WLAN_DECT("[%s] Version 0x%x Type %d Len 0x%x\n", __FUNCTION__, config.Version, config.Type, config.Len);
             switch (config.Version) {
@@ -485,8 +471,11 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                                 return -6;
                             }
                             DBG_WLAN_DECT("{%s} Type %d config.Type %d\n", __func__, Type, config.Type);
-                            if (Type == config.Type)
-                                return 0;
+			    if (Type == config.Type) {
+				    DBG_WLAN_DECT("[%s:%d] Version 0x%x Type %d Len 0x%x\n",
+						  __func__, __LINE__, config.Version, config.Type, config.Len);
+				    return 0;
+			    }
                         }
                     }
                     if (Type != config.Type) {
@@ -553,21 +542,13 @@ static int search_wlan_dect_config(enum wlan_dect_type Type, struct wlan_dect_co
         DBG_WLAN_DECT("[%s] wlan_dect_config[%d] 0x%x\n", __FUNCTION__, i , wlan_dect_config[i]);
         if (wlan_dect_config[i]) {    /*--- Eintrag vorhanden und nicht leer ---*/
             offset = wlan_dect_config[i];
-            mtd_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
+            urlader_mtd->_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
             if (readlen != 2 * sizeof(struct wlan_dect_config)) {
                 DBG_WLAN_DECT("[%s] ERROR: read wlan_dect_config\n", __FUNCTION__);
                 return -2;
             }
 
             memcpy(config, &tmpbuffer[offset & 1], sizeof(struct wlan_dect_config));
-
-#if defined(__LITTLE_ENDIAN)
-            {
-                /*--- der Header wird immer in BIG_ENDIAN gespeichert ---*/
-                unsigned short len = be16_to_cpu(config->Len);
-                config->Len = len;
-            }
-#endif
 
             switch (config->Version) {
 	            case 1:
@@ -707,7 +688,6 @@ int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) {
         return -1;  /*--- keine Config gefunden ---*/
     }
 
-    /*--- config.Len ist hier schon in CPU-Byteorder! ---*/
     configlen = config.Len + sizeof(struct wlan_dect_config);     /*--- wir müssen den Header mitlesen ---*/
 
     fp = filp_open(p, O_CREAT, FMODE_READ|FMODE_WRITE);  /*--- open read/write ---*/

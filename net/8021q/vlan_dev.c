@@ -20,14 +20,9 @@
  *		2 of the License, or (at your option) any later version.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/skbuff.h>
@@ -73,9 +68,12 @@ static int vlan_dev_rebuild_header(struct sk_buff *skb)
 
 	return 0;
 }
-
+#if defined(CONFIG_LTQ_PPA_API_MODULE) || defined(CONFIG_LTQ_PPA_API)
+u16 vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
+#else
 static inline u16
 vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
+#endif
 {
 	struct vlan_priority_tci_mapping *mp;
 
@@ -112,11 +110,7 @@ static int vlan_dev_hard_header(struct sk_buff *skb, struct net_device *dev,
 	unsigned int vhdrlen = 0;
 	u16 vlan_tci = 0;
 	int rc;
-#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
-	if((vlan_dev_priv(dev)->txAction) == 1)
-	{
-	//printk("\nvlan_dev: adding the tag %d\n",(VLAN_DEV_INFO(dev)->txAction));
-#endif
+
 	if (!(vlan_dev_priv(dev)->flags & VLAN_FLAG_REORDER_HDR)) {
 		vhdr = (struct vlan_hdr *) skb_push(skb, VLAN_HLEN);
 
@@ -137,9 +131,6 @@ static int vlan_dev_hard_header(struct sk_buff *skb, struct net_device *dev,
 		type = ntohs(vlan->vlan_proto);
 		vhdrlen = VLAN_HLEN;
 	}
-#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
-	}
-#endif
 
 	/* Before delegating work to the lower layer, enter our MAC-address */
 	if (saddr == NULL)
@@ -177,10 +168,6 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 	 * NOTE: THIS ASSUMES DIX ETHERNET, SPECIFICALLY NOT SUPPORTING
 	 * OTHER THINGS LIKE FDDI/TokenRing/802.3 SNAPs...
 	 */
-#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
-        if((vlan_dev_priv(dev)->txAction) == 1)
-        {
-#endif
 	if (veth->h_vlan_proto != vlan->vlan_proto ||
 	    vlan->flags & VLAN_FLAG_REORDER_HDR) {
 		u16 vlan_tci;
@@ -188,9 +175,7 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 		vlan_tci |= vlan_dev_get_egress_qos_mask(dev, skb);
 		skb = __vlan_hwaccel_put_tag(skb, vlan->vlan_proto, vlan_tci);
 	}
-#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
-	}
-#endif
+
 	skb->dev = vlan->real_dev;
 	len = skb->len;
 	if (unlikely(netpoll_tx_running(dev)))
@@ -382,6 +367,32 @@ static int vlan_dev_stop(struct net_device *dev)
 	netif_carrier_off(dev);
 	return 0;
 }
+#if defined(CONFIG_LTQ_PPA_API_MODULE) || defined(CONFIG_LTQ_PPA_API)
+int vlan_dev_get_vid(const char *dev_name, unsigned short* result)
+{
+	struct net_device *dev = dev_get_by_name(&init_net, dev_name);
+    
+	int rv = 0;
+	if (dev) {
+		if (dev->priv_flags & IFF_802_1Q_VLAN) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 10)
+			*result = vlan_dev_info(dev)->vlan_id;
+#else
+		   *result = vlan_dev_priv(dev)->vlan_id;
+#endif
+			rv = 0;
+		} else {
+			rv = -EINVAL;
+		}
+		dev_put(dev);
+	} else {
+		rv = -ENODEV;
+	}
+	return rv;
+}
+#endif
+
+
 
 static int vlan_dev_set_mac_address(struct net_device *dev, void *p)
 {
@@ -871,3 +882,8 @@ void vlan_setup(struct net_device *dev)
 
 	memset(dev->broadcast, 0, ETH_ALEN);
 }
+#if defined(CONFIG_LTQ_PPA_API_MODULE) || defined(CONFIG_LTQ_PPA_API)
+EXPORT_SYMBOL(vlan_dev_get_vid);
+EXPORT_SYMBOL(vlan_dev_get_egress_qos_mask);
+#endif
+

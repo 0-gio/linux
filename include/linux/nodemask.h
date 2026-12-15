@@ -445,13 +445,11 @@ static inline int node_state(int node, enum node_states state __maybe_unused)
 	return node == 0;
 }
 
-static inline void node_set_state(int node __maybe_unused,
-				  enum node_states state __maybe_unused)
+static inline void node_set_state(int node __maybe_unused, enum node_states state __maybe_unused)
 {
 }
 
-static inline void node_clear_state(int node __maybe_unused,
-				    enum node_states state __maybe_unused)
+static inline void node_clear_state(int node __maybe_unused, enum node_states state __maybe_unused)
 {
 }
 

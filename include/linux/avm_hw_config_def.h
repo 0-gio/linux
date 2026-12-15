@@ -9,4 +9,11 @@
 #define  AVM_DEF_HW_PARAM_S17_OUT_ACTIVE_LOW 14
 #define  AVM_DEF_HW_PARAM_S17_OUT_ACTIVE_HIGH 15
 
+//enums from mach_avm.h are stored here as defines for the device tree generation
+#define  AVM_DEF_HW_FUNCTION_GPIO_PIN     0x0
+#define  AVM_DEF_HW_FUNCTION_PINMUX1      0x1
+#define  AVM_DEF_HW_FUNCTION_PINMUX2      0x2
+#define  AVM_DEF_HW_FUNCTION_PINMUX3      0x3
+#define  AVM_DEF_HW_FUNCTION_PIN_NOCHANGE 0x4
+
 #endif

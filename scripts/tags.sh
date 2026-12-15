@@ -12,7 +12,7 @@ if [ "$KBUILD_VERBOSE" = "1" ]; then
 fi
 
 # This is a duplicate of RCS_FIND_IGNORE without escaped '()'
-ignore="( -name SCCS -o -name BitKeeper -o -name .svn -o \
+ignore="( -name ugw -o -name SCCS -o -name BitKeeper -o -name .svn -o \
           -name CVS  -o -name .pc       -o -name .hg  -o \
           -name .git )                                   \
           -prune -o"
@@ -338,6 +338,7 @@ if [ "$1" != "cscope" ] ; then
 		/\sdrivers\/isdn\/avm_dect\/stub\/src\/TOOLS/d;
 		/\sdrivers\/isdn\/isdn_fon5\/stack\/src\//d;
 		/\sdrivers\/isdn\/isdn_fon5\/os\/src\//d;
+		/\sdrivers\/net\/nlaudio\/old_kmemory\.h\s/d;
 	' $1
 fi
 #endif

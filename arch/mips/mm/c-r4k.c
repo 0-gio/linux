@@ -37,6 +37,8 @@
 #include <asm/traps.h>
 #include <asm/dma-coherence.h>
 
+#include <asm/avm_enh/check_cpu_features.h>
+
 /*
  * Special Variant of smp_call_function for use by cache functions:
  *
@@ -64,7 +66,7 @@ static inline void r4k_on_each_cpu(void (*func) (void *info), void *info)
 	preempt_enable();
 }
 
-#if defined(CONFIG_MIPS_CMP) || defined(CONFIG_MIPS_CPS)
+#if defined(CONFIG_MIPS_CMP) && defined(CONFIG_SMP)
 #define cpu_has_safe_index_cacheops 0
 #else
 #define cpu_has_safe_index_cacheops 1
@@ -465,6 +467,7 @@ static inline void local_r4k___flush_cache_all(void * args)
 	case CPU_R10000:
 	case CPU_R12000:
 	case CPU_R14000:
+	default:
 		r4k_blast_scache();
 	}
 }
@@ -764,7 +767,7 @@ static inline void local_r4k_mips_flush_data_cache_range(void *args)
 
 		/* vma is given for exec check only, mmap is current,
 		   so - no non-current vma page flush, just user or kernel */
-		protected_blast_icache_range(start, end);
+		blast_icache_range(start, end);
 	}
 }
 
@@ -1363,12 +1366,9 @@ static void __cpuinit probe_pcache(void)
 	case CPU_34K:
 	case CPU_74K:
 	case CPU_1004K:
-	case CPU_1074K:
 	case CPU_PROAPTIV:
-	case CPU_P5600:
 	case CPU_INTERAPTIV:
-	case CPU_M5150:
-		if ((c->cputype == CPU_74K) || (c->cputype == CPU_1074K))
+		if (c->cputype == CPU_74K)
 			alias_74k_erratum(c);
 		if (!(read_c0_config7() & MIPS_CONF7_IAR)) {
 			if (c->icache.waysize > PAGE_SIZE)
@@ -1414,6 +1414,8 @@ static void __cpuinit probe_pcache(void)
 	 */
 	c->icache.ways = 1;
 #endif
+	       
+    avm_check_pcache_features();
 
 	printk("Primary instruction cache %ldkB, %s, %s, %slinesize %d bytes.\n",
 	       icache_size >> 10, way_string[c->icache.ways],
@@ -1580,10 +1582,15 @@ static void __cpuinit setup_scache(void)
 			if (!(c->scache.flags & MIPS_CACHE_NOT_PRESENT))
 				panic("Dunno how to handle MIPS32 / MIPS64 second level cache");
 #endif
+
+            avm_check_scache_features(); //as MIPS_CPU_CACHE_CDEX_S was determined
+            
 			return;
 		}
 		sc_present = 0;
 	}
+	
+	avm_check_scache_features(); //in case we did not return above
 
 	if (!sc_present)
 		return;
@@ -1715,11 +1722,183 @@ static void __cpuinit r4k_cache_error_setup(void)
 	}
 }
 
+#ifdef CONFIG_LTQ_VPE_CACHE_SPLIT /* Code for splitting the cache ways among VPEs. */
+
+#include <asm/mipsmtregs.h>
+#include <asm/setup.h>
+
+/*
+ * By default, vpe_icache_shared and vpe_dcache_shared
+ * values are 1 i.e., both icache and dcache are shared
+ * among the VPEs.
+ */
+
+int vpe_icache_shared = 1;
+static int __init vpe_icache_shared_val(char *str)
+{
+       get_option(&str, &vpe_icache_shared);
+       return 1;
+}
+__setup("vpe_icache_shared=", vpe_icache_shared_val);
+EXPORT_SYMBOL(vpe_icache_shared);
+int vpe_dcache_shared = 1;
+static int __init vpe_dcache_shared_val(char *str)
+{
+       get_option(&str, &vpe_dcache_shared);
+       return 1;
+}
+__setup("vpe_dcache_shared=", vpe_dcache_shared_val);
+EXPORT_SYMBOL(vpe_dcache_shared);
+
+/*
+ * Software is required to make atleast one icache
+ * way available for a VPE at all times i.e., one
+ * can't assign all the icache ways to one VPE.
+ */
+
+int icache_way0 = 0;
+static int __init icache_way0_val(char *str)
+{
+       get_option(&str, &icache_way0);
+       return 1;
+}
+__setup("icache_way0=", icache_way0_val);
+
+int icache_way1 = 0;
+static int __init icache_way1_val(char *str)
+{
+       get_option(&str, &icache_way1);
+       return 1;
+}
+__setup("icache_way1=", icache_way1_val);
+
+int icache_way2 = 0;
+static int __init icache_way2_val(char *str)
+{
+       get_option(&str, &icache_way2);
+       return 1;
+}
+__setup("icache_way2=", icache_way2_val);
+
+int icache_way3 = 0;
+static int __init icache_way3_val(char *str)
+{
+       get_option(&str, &icache_way3);
+       return 1;
+}
+__setup("icache_way3=", icache_way3_val);
+
+int dcache_way0 = 0;
+static int __init dcache_way0_val(char *str)
+{
+       get_option(&str, &dcache_way0);
+       return 1;
+}
+__setup("dcache_way0=", dcache_way0_val);
+
+int dcache_way1 = 0;
+static int __init dcache_way1_val(char *str)
+{
+       get_option(&str, &dcache_way1);
+       return 1;
+}
+__setup("dcache_way1=", dcache_way1_val);
+ 
+int dcache_way2 = 0;
+static int __init dcache_way2_val(char *str)
+{
+       get_option(&str, &dcache_way2);
+       return 1;
+}
+__setup("dcache_way2=", dcache_way2_val);
+
+int dcache_way3 = 0;
+static int __init dcache_way3_val(char *str)
+{
+	get_option(&str, &dcache_way3);
+	return 1;
+}
+__setup("dcache_way3=", dcache_way3_val);
+
+#endif /* endif CONFIG_LTQ_VPE_CACHE_SPLIT */
+
+
+
 void __cpuinit r4k_cache_init(void)
 {
 	extern void build_clear_page(void);
 	extern void build_copy_page(void);
 	struct cpuinfo_mips *c = &current_cpu_data;
+
+#ifdef CONFIG_LTQ_VPE_CACHE_SPLIT
+       /*
+        * We split the cache ways appropriately among the VPEs
+        * based on cache ways values we received as command line
+        * arguments
+        */
+       if ( (!vpe_icache_shared) || (!vpe_dcache_shared) ){
+
+               /* PCP bit must be 1 to split the cache */
+              if(read_c0_mvpconf0() & MVPCONF0_PCP) {
+
+                       /* Set CPA bit which enables us to modify VPEOpt register */
+                       write_c0_mvpcontrol((read_c0_mvpcontrol()) | MVPCONTROL_CPA);
+
+                       if ( !vpe_icache_shared ){
+                               write_c0_vpeconf0((read_c0_vpeconf0()) & ~VPECONF0_ICS);
+                               /*
+                                * If any cache way is 1, then that way is denied
+                                * in VPE0. Otherwise assign that way to VPE0.
+                                */
+                               printk(KERN_DEBUG "icache is split\n");
+                               printk(KERN_DEBUG "icache_way0=%d icache_way1=%d icache_way2=%d icache_way3=%d\n",
+                                       icache_way0, icache_way1,icache_way2, icache_way3);
+                               if (icache_way0)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX0 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX0 );
+                               if (icache_way1)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX1 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX1 );
+                               if (icache_way2)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX2 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX2 );
+                               if (icache_way3)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_IWX3 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_IWX3 );
+                       }
+                       if ( !vpe_dcache_shared ) {
+                               /*
+                                * If any cache way is 1, then that way is denied
+                                * in VPE0. Otherwise assign that way to VPE0.
+                                */
+                               printk(KERN_DEBUG "dcache is split\n");
+                               printk(KERN_DEBUG "dcache_way0=%d dcache_way1=%d dcache_way2=%d dcache_way3=%d\n",
+                                       dcache_way0, dcache_way1, dcache_way2, dcache_way3);
+                               write_c0_vpeconf0((read_c0_vpeconf0()) & ~VPECONF0_DCS);
+                               if (dcache_way0)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX0 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX0 );
+                               if (dcache_way1)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX1 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX1 );
+                               if (dcache_way2)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX2 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX2 );
+                               if (dcache_way3)
+                                       write_c0_vpeopt(read_c0_vpeopt() | VPEOPT_DWX3 );
+                               else
+                                       write_c0_vpeopt(read_c0_vpeopt() & ~VPEOPT_DWX3 );
+                       }
+               }
+       }
+#endif /* endif CONFIG_LTQ_VPE_CACHE_SPLIT */
 
 	probe_pcache();
 	setup_scache();
@@ -1770,7 +1949,7 @@ void __cpuinit r4k_cache_init(void)
 	local_flush_icache_range	= local_r4k_flush_icache_range;
 
 #if defined(CONFIG_DMA_NONCOHERENT)
-	if (coherentio > 0) {
+	if (coherentio) {
 		_dma_cache_wback_inv	= (void *)cache_noop;
 		_dma_cache_wback	= (void *)cache_noop;
 		_dma_cache_inv		= (void *)cache_noop;

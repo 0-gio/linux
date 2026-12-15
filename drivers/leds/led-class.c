@@ -22,7 +22,44 @@
 #include "leds.h"
 
 static struct class *leds_class;
+#ifdef CONFIG_SOC_GRX500
+#if 1
+static ssize_t blink_src_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *led_cdev = dev_get_drvdata(dev);
+	char *source;
+	/* no lock needed for this */
+	if (led_cdev->blink_src_get) {
+		source = led_cdev->blink_src_get(led_cdev);
+		return sprintf(buf, "%s\n", source);
+	} else {
+		return -EINVAL;
+	}
+}
 
+static ssize_t blink_src_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	struct led_classdev *led_cdev = dev_get_drvdata(dev);
+	ssize_t ret = -EINVAL;
+
+	if (sysfs_streq(buf, "FPID")) {
+		if (led_cdev->blink_src_set)
+			led_cdev->blink_src_set(led_cdev, "FPID");
+	} else if (sysfs_streq(buf, "GPTD")) {
+		if (led_cdev->blink_src_set)
+			led_cdev->blink_src_set(led_cdev, "GPTD");
+	} else if (sysfs_streq(buf, "V1M")) {
+		if (led_cdev->blink_src_set)
+			led_cdev->blink_src_set(led_cdev, "V1M");
+	} else {
+		return ret;
+	}
+	return size;
+}
+#endif
+#endif
 static void led_update_brightness(struct led_classdev *led_cdev)
 {
 	if (led_cdev->brightness_get)
@@ -68,6 +105,9 @@ static ssize_t led_max_brightness_show(struct device *dev,
 
 static struct device_attribute led_class_attrs[] = {
 	__ATTR(brightness, 0644, led_brightness_show, led_brightness_store),
+#ifdef CONFIG_SOC_GRX500
+	__ATTR(blink_src, 0644, blink_src_show, blink_src_store),
+#endif
 	__ATTR(max_brightness, 0444, led_max_brightness_show, NULL),
 #ifdef CONFIG_LEDS_TRIGGERS
 	__ATTR(trigger, 0644, led_trigger_show, led_trigger_store),
@@ -184,7 +224,7 @@ static int led_resume(struct device *dev)
 int led_classdev_register(struct device *parent, struct led_classdev *led_cdev)
 {
 	led_cdev->dev = device_create(leds_class, parent, 0, led_cdev,
-				      "%s", led_cdev->name);
+				"%s", led_cdev->name);
 	if (IS_ERR(led_cdev->dev))
 		return PTR_ERR(led_cdev->dev);
 

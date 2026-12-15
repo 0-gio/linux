@@ -346,8 +346,7 @@ static inline void compound_unlock(struct page *page __maybe_unused)
 #endif
 }
 
-static inline unsigned long compound_lock_irqsave(
-					struct page *page __maybe_unused)
+static inline unsigned long compound_lock_irqsave(struct page *page __maybe_unused)
 {
 	unsigned long uninitialized_var(flags);
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
@@ -358,8 +357,7 @@ static inline unsigned long compound_lock_irqsave(
 }
 
 static inline void compound_unlock_irqrestore(struct page *page __maybe_unused,
-					      unsigned long flags
-					      __maybe_unused)
+					      unsigned long flags __maybe_unused)
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	compound_unlock(page);
@@ -1076,6 +1074,34 @@ int set_page_dirty(struct page *page);
 int set_page_dirty_lock(struct page *page);
 int clear_page_dirty_for_io(struct page *page);
 
+/* Is the vma a continuation of the stack vma above it? */
+static inline int vma_growsdown(struct vm_area_struct *vma, unsigned long addr)
+{
+	return vma && (vma->vm_end == addr) && (vma->vm_flags & VM_GROWSDOWN);
+}
+
+static inline int stack_guard_page_start(struct vm_area_struct *vma,
+					     unsigned long addr)
+{
+	return (vma->vm_flags & VM_GROWSDOWN) &&
+		(vma->vm_start == addr) &&
+		!vma_growsdown(vma->vm_prev, addr);
+}
+
+/* Is the vma a continuation of the stack vma below it? */
+static inline int vma_growsup(struct vm_area_struct *vma, unsigned long addr)
+{
+	return vma && (vma->vm_start == addr) && (vma->vm_flags & VM_GROWSUP);
+}
+
+static inline int stack_guard_page_end(struct vm_area_struct *vma,
+					   unsigned long addr)
+{
+	return (vma->vm_flags & VM_GROWSUP) &&
+		(vma->vm_end == addr) &&
+		!vma_growsup(vma->vm_next, addr);
+}
+
 extern pid_t
 vm_is_stack(struct task_struct *task, struct vm_area_struct *vma, int in_group);
 
@@ -1188,9 +1214,8 @@ static inline pte_t *get_locked_pte(struct mm_struct *mm, unsigned long addr,
 }
 
 #ifdef __PAGETABLE_PUD_FOLDED
-static inline int __pud_alloc(struct mm_struct *mm __maybe_unused,
-			      pgd_t *pgd __maybe_unused,
-			      unsigned long address __maybe_unused)
+static inline int __pud_alloc(struct mm_struct *mm __maybe_unused, pgd_t *pgd __maybe_unused,
+						unsigned long address __maybe_unused)
 {
 	return 0;
 }
@@ -1199,9 +1224,8 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #ifdef __PAGETABLE_PMD_FOLDED
-static inline int __pmd_alloc(struct mm_struct *mm __maybe_unused,
-			      pud_t *pud __maybe_unused,
-			      unsigned long address __maybe_unused)
+static inline int __pmd_alloc(struct mm_struct *mm __maybe_unused, pud_t *pud __maybe_unused,
+						unsigned long address __maybe_unused)
 {
 	return 0;
 }
@@ -1314,8 +1338,7 @@ extern unsigned long free_reserved_area(unsigned long start, unsigned long end,
 extern void free_highmem_page(struct page *page);
 #endif
 
-static inline void adjust_managed_page_count(struct page *page __maybe_unused,
-					     long count)
+static inline void adjust_managed_page_count(struct page *page __maybe_unused, long count)
 {
 	totalram_pages += count;
 }
@@ -1398,7 +1421,7 @@ extern void sparse_memory_present_with_active_regions(int nid);
 
 #if !defined(CONFIG_HAVE_MEMBLOCK_NODE_MAP) && \
     !defined(CONFIG_HAVE_ARCH_EARLY_PFN_TO_NID)
-static inline int __early_pfn_to_nid(unsigned long pfn __maybe_unused)
+static inline int __early_pfn_to_nid(unsigned long pfn)
 {
 	return 0;
 }
@@ -1580,7 +1603,12 @@ int write_one_page(struct page *page, int wait);
 void task_dirty_inc(struct task_struct *tsk);
 
 /* readahead.c */
-#define VM_MAX_READAHEAD	128	/* kbytes */
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20160420 AVM/WK larger USB storage transfers for more speed */
+	#define VM_MAX_READAHEAD	512	/* kbytes */
+#else
+	#define VM_MAX_READAHEAD	128	/* kbytes */
+#endif
 #define VM_MIN_READAHEAD	16	/* kbytes (includes current page) */
 
 int force_page_cache_readahead(struct address_space *mapping, struct file *filp,
@@ -1604,7 +1632,6 @@ unsigned long ra_submit(struct file_ra_state *ra,
 			struct address_space *mapping,
 			struct file *filp);
 
-extern unsigned long stack_guard_gap;
 /* Generic expand stack which grows the stack according to GROWS{UP,DOWN} */
 extern int expand_stack(struct vm_area_struct *vma, unsigned long address);
 
@@ -1631,30 +1658,6 @@ static inline struct vm_area_struct * find_vma_intersection(struct mm_struct * m
 	if (vma && end_addr <= vma->vm_start)
 		vma = NULL;
 	return vma;
-}
-
-static inline unsigned long vm_start_gap(struct vm_area_struct *vma)
-{
-	unsigned long vm_start = vma->vm_start;
-
-	if (vma->vm_flags & VM_GROWSDOWN) {
-		vm_start -= stack_guard_gap;
-		if (vm_start > vma->vm_start)
-			vm_start = 0;
-	}
-	return vm_start;
-}
-
-static inline unsigned long vm_end_gap(struct vm_area_struct *vma)
-{
-	unsigned long vm_end = vma->vm_end;
-
-	if (vma->vm_flags & VM_GROWSUP) {
-		vm_end += stack_guard_gap;
-		if (vm_end < vma->vm_end)
-			vm_end = -PAGE_SIZE;
-	}
-	return vm_end;
 }
 
 static inline unsigned long vma_pages(struct vm_area_struct *vma)
@@ -1746,8 +1749,7 @@ extern bool kernel_page_present(struct page *page);
 #endif /* CONFIG_HIBERNATION */
 #else
 static inline void
-kernel_map_pages(struct page *page __maybe_unused, int numpages __maybe_unused,
-		 int enable __maybe_unused) {}
+kernel_map_pages(struct page *page __maybe_unused, int numpages __maybe_unused, int enable __maybe_unused) {}
 #ifdef CONFIG_HIBERNATION
 static inline bool kernel_page_present(struct page *page) { return true; }
 #endif /* CONFIG_HIBERNATION */
@@ -1844,10 +1846,7 @@ static inline bool page_is_guard(struct page *page)
 }
 #else
 static inline unsigned int debug_guardpage_minorder(void) { return 0; }
-static inline bool page_is_guard(struct page *page __maybe_unused)
-{
-	return false;
-}
+static inline bool page_is_guard(struct page *page __maybe_unused) { return false; }
 #endif /* CONFIG_DEBUG_PAGEALLOC */
 
 #if MAX_NUMNODES > 1

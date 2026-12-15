@@ -1,8 +1,8 @@
 /******************************************************************************
-**
-** FILE NAME    : avm_membench.c
-** AUTHOR       : Christoph Buettner & Heiko Blobner
-*******************************************************************************/
+ **
+ ** FILE NAME    : avm_membench.c
+ ** AUTHOR       : Christoph Buettner & Heiko Blobner
+ *******************************************************************************/
 
 #include <asm/io.h>
 #include <linux/irqflags.h>
@@ -26,10 +26,11 @@
 #if defined(CONFIG_MACH_FUSIV)
 #include <asm/mach_avm.h>
 #endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-#include <linux/avm_proc.h>
+//#include <linux/avm_proc.h>
+#include <asm/mipsmtregs.h>
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 #define BLOCK_ELEMENT_BYTE      64
 #define TOTAL_BLOCKS           (BLOCK_ELEMENT_BYTE * 1)            /*--- in KiB  ---*/
 
@@ -46,18 +47,53 @@
     #error "Unknown SOC!!!"
 #endif
 #elif defined(CONFIG_LANTIQ)
-    extern u32 ifx_get_ddr_hz(void);
-    extern unsigned int ifx_get_cpu_hz(void);
+extern u32 ifx_get_ddr_hz(void);
+extern unsigned int ifx_get_cpu_hz(void);
 
-    #define CPU_CLOCK           ifx_get_cpu_hz()
-    #define BUS_CLOCK           ifx_get_ddr_hz() * 2
+#if defined(CONFIG_SOC_GRX500)
+#include <cpufreq/ltq_cpufreq.h>
+static unsigned int get_clock(int sel)
+{
+	struct ltq_cpufreq *freqs;
+	int freq_index;
+	freqs = ltq_cpufreq_get();
+	BUG_ON(!freqs);
+	freq_index = freqs->cpufreq_cur_state;
+	if(freq_index < LTQ_CPUFREQ_PS_D0 || freq_index > LTQ_CPUFREQ_PS_D3) {
+		pr_warn("%s:%d unknown clock state, fall back to default value\n",
+			__FILE__, __LINE__);
+		freq_index = LTQ_CPUFREQ_PS_D0;
+	}
+	freq_index -= LTQ_CPUFREQ_PS_D0; /* start at 0 */
+
+	if(sel) { /* ddr */
+		return (unsigned int)(freqs->ddr_scaling_rates[freq_index] * 2);
+	} else { /* cpu */
+		return (unsigned int)freqs->cpu_scaling_rates[freq_index];
+	}
+}
+#define CPU_CLOCK get_clock(0)
+#define BUS_CLOCK get_clock(1)
+#elif defined(CONFIG_SOC_GRX500_BOOTCORE)
+#include <cpufreq/ltq_cpufreq.h>
+static unsigned int get_clock(int sel)
+{
+    pr_err("TODO implement get_clock\n");
+    return 0;
+}
+#define CPU_CLOCK get_clock(0)
+#define BUS_CLOCK get_clock(1)
+#else
+#define CPU_CLOCK           ifx_get_cpu_hz()
+#define BUS_CLOCK           ifx_get_ddr_hz() * 2
+#endif
     #define WORTBREITE          16
 #elif defined(CONFIG_MACH_FUSIV)
     #define CPU_CLOCK           avm_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           avm_get_clock(avm_clock_id_ddr)
-    #define WORTBREITE          16
+#define WORTBREITE          16
 #else
-    #error "Unknown Architecture!!!"
+#error "Unknown Architecture!!!"
 #endif
 
 #define MESS_LAENGE         ((CPU_CLOCK / 2) * 1)
@@ -75,31 +111,31 @@
  *  -16x 4-byte-Werte pro Schleifendurchlauf
  *      -> 16 Lesezugriffe pro Schleifendurchlauf
  *  -4 Register werden abwechselnd als Ziel genutzt -> kein unnoetiges Pipeline-Leeren wg. doppelt genutzter Register
-\*------------------------------------------------------------------------------------------*/
+ \*------------------------------------------------------------------------------------------*/
 static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
 	unsigned long start_stall_cycles, start_instr_compl;
-    int i;
-    unsigned long flags;
-    unsigned long kb = 0;
+	int i;
+	unsigned long flags;
+	unsigned long kb = 0;
 
 
 	for (i = 0; i < loops; i++){
 		u32 time_in_double_cpu_clocks = 0;
 		if(irqsave) { local_irq_save(flags); }
 
-        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+		if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+			dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
 		do {
-            u32 tick_value;
-            u32 tick_value_end;
+			u32 tick_value;
+			u32 tick_value_end;
 			register unsigned int p     = (unsigned int)mem;
-            register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
+			register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
 			/*--- ---- ---*/
-			tick_value = read_c0_count();
+			tick_value         = read_c0_count();
             start_stall_cycles = read_c0_perfcntr0(); 
             start_instr_compl  = read_c0_perfcntr1();
-            
+
 			for( ; p < p_end; p += BLOCK_ELEMENT_BYTE ) { /*--- 64 Byte pro Durchlauf ---*/
 				register int dummy0 asm("v0") ;
 				register int dummy1 asm("v1") ;
@@ -124,10 +160,7 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, un
 				__asm__ __volatile__ ("  lw %0,60(%1) \n" : "=r" (dummy3) : "r" (p));
 			}
 
-            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
-
-            tick_value_end = read_c0_count();
+			tick_value_end = read_c0_count();
 			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
 			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
 			/*--- --- ---*/
@@ -140,7 +173,7 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, un
 
 
 	printk("\n");
-    return kb;
+	return kb;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -148,34 +181,34 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, un
  *
  * -16x 4-byte-Werte werden jeweils von 4 unterschiedlichen Adressen gelesen
  *      -> 16*4 Lesezugriffe pro Schleifendurchlauf
-\*------------------------------------------------------------------------------------------*/
+ \*------------------------------------------------------------------------------------------*/
 //static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int loops) {
 static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
 	unsigned long start_stall_cycles, start_instr_compl;
-    int i;
-    int x;
-    unsigned int *local_mem[4];
+	int i;
+	int x;
+	unsigned int *local_mem[4];
 
-    unsigned long flags;
-    unsigned long kb = 0;
+	unsigned long flags;
+	unsigned long kb = 0;
 
 	for (x = 0; x < loops; x++){
 		u32 time_in_double_cpu_clocks = 0;
-        u32 tick_value;
+		u32 tick_value;
 		u32 tick_value_end;
 		if(irqsave) { local_irq_save(flags); }
 
-        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+		if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+			dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
 		do {
-            unsigned int p_end;
+			unsigned int p_end;
 			for (i = 0; i < 4 ; i++) {
 				local_mem[i] = (unsigned int*)(mem + (i * (TOTAL_BLOCKS * 1024 / 4)));
 			}
-            p_end  = (unsigned int)local_mem[1];
+			p_end  = (unsigned int)local_mem[1];
 
-			tick_value = read_c0_count();
+			tick_value         = read_c0_count();
             start_stall_cycles = read_c0_perfcntr0(); 
             start_instr_compl  = read_c0_perfcntr1();
 			for(; (unsigned int)local_mem[0] < p_end ; local_mem[0] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[1] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[2] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[3] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int)) {
@@ -183,10 +216,10 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
 				register int dummy1 asm("v1");
 				register int dummy2 asm("a0");
 				register int dummy3 asm("a1");
-			   	register int p0 = (int)local_mem[0];
-			   	register int p1 = (int)local_mem[1];
-			   	register int p2 = (int)local_mem[2];
-			   	register int p3 = (int)local_mem[3];
+				register int p0 = (int)local_mem[0];
+				register int p1 = (int)local_mem[1];
+				register int p2 = (int)local_mem[2];
+				register int p3 = (int)local_mem[3];
 				__asm__ __volatile__ ("  lw %0, 0(%1) \n" : "=r" (dummy0) : "r" (p0));
 				__asm__ __volatile__ ("  lw %0, 0(%1) \n" : "=r" (dummy1) : "r" (p1));
 				__asm__ __volatile__ ("  lw %0, 0(%1) \n" : "=r" (dummy2) : "r" (p2));
@@ -236,7 +269,7 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
 				__asm__ __volatile__ ("  lw %0, 36(%1) \n" : "=r" (dummy1) : "r" (p1));
 				__asm__ __volatile__ ("  lw %0, 36(%1) \n" : "=r" (dummy2) : "r" (p2));
 				__asm__ __volatile__ ("  lw %0, 36(%1) \n" : "=r" (dummy3) : "r" (p3));
-				
+
 				__asm__ __volatile__ ("  lw %0, 40(%1) \n" : "=r" (dummy0) : "r" (p0));
 				__asm__ __volatile__ ("  lw %0, 40(%1) \n" : "=r" (dummy1) : "r" (p1));
 				__asm__ __volatile__ ("  lw %0, 40(%1) \n" : "=r" (dummy2) : "r" (p2));
@@ -261,20 +294,17 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
 				__asm__ __volatile__ ("  lw %0, 56(%1) \n" : "=r" (dummy1) : "r" (p1));
 				__asm__ __volatile__ ("  lw %0, 56(%1) \n" : "=r" (dummy2) : "r" (p2));
 				__asm__ __volatile__ ("  lw %0, 56(%1) \n" : "=r" (dummy3) : "r" (p3));
-				
+
 				__asm__ __volatile__ ("  lw %0, 60(%1) \n" : "=r" (dummy0) : "r" (p0));
 				__asm__ __volatile__ ("  lw %0, 60(%1) \n" : "=r" (dummy1) : "r" (p1));
 				__asm__ __volatile__ ("  lw %0, 60(%1) \n" : "=r" (dummy2) : "r" (p2));
 				__asm__ __volatile__ ("  lw %0, 60(%1) \n" : "=r" (dummy3) : "r" (p3));
 			}
 
-            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
-
-            tick_value_end = read_c0_count();
+			tick_value_end = read_c0_count();
 			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
 			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
-            time_in_double_cpu_clocks += ( tick_value_end - tick_value );
+			time_in_double_cpu_clocks += ( tick_value_end - tick_value );
 			kb += TOTAL_BLOCKS;
 		} while(time_in_double_cpu_clocks < MESS_LAENGE);
 		if(irqsave) { local_irq_restore(flags); }
@@ -282,7 +312,7 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
 	}
 
 	printk("\n");
-    return kb ;
+	return kb ;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -290,60 +320,60 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
  *
  * -1x 4-Byte Lesen + 1x 4-Byte Schreiben
  *      -> 2 Zugriffe pro Schleifendurchlauf
-\*------------------------------------------------------------------------------------------*/
+ \*------------------------------------------------------------------------------------------*/
 static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
 	unsigned long start_stall_cycles, start_instr_compl;
-    int i;
-    unsigned long flags;
-    unsigned long kb = 0;
+	int i;
+	unsigned long flags;
+	unsigned long kb = 0;
 
 
-    for (i = 0; i < loops; i++){
-        u32 time_in_double_cpu_clocks = 0;
-        if(irqsave) { local_irq_save(flags); }
+	for (i = 0; i < loops; i++){
+		u32 time_in_double_cpu_clocks = 0;
+		if(irqsave) { local_irq_save(flags); }
 
-        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+		if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+			dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
-        do {
-            u32 tick_value;
-            u32 tick_value_end;
-            register unsigned int p     = (unsigned int)mem;
-            register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
+		do {
+			u32 tick_value;
+			u32 tick_value_end;
+			register unsigned int p     = (unsigned int)mem;
+			register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
 
-            tick_value = read_c0_count();
+			tick_value         = read_c0_count();
             start_stall_cycles = read_c0_perfcntr0(); 
             start_instr_compl  = read_c0_perfcntr1();
 
- 			for(; p < p_end ; p += sizeof(unsigned int) * 4) {
-                register int dummy0 asm("v0") ;
+			for(; p < p_end ; p += sizeof(unsigned int) * 4) {
+				register int dummy0 asm("v0") ;
 
-                __asm__ __volatile__ ("  lw %0,  0(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0,  0(%1) \n" : :  "r" (dummy0), "r" (p));
-                __asm__ __volatile__ ("  lw %0,  4(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0,  4(%1) \n" : :  "r" (dummy0), "r" (p));
-                __asm__ __volatile__ ("  lw %0,  8(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0,  8(%1) \n" : :  "r" (dummy0), "r" (p));
-                __asm__ __volatile__ ("  lw %0, 12(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0, 12(%1) \n" : :  "r" (dummy0), "r" (p));
-            }
-            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+				__asm__ __volatile__ ("  lw %0,  0(%1) \n" : "=r" (dummy0) : "r" (p));
+				__asm__ __volatile__ ("  sw %0,  0(%1) \n" : :  "r" (dummy0), "r" (p));
+				__asm__ __volatile__ ("  lw %0,  4(%1) \n" : "=r" (dummy0) : "r" (p));
+				__asm__ __volatile__ ("  sw %0,  4(%1) \n" : :  "r" (dummy0), "r" (p));
+				__asm__ __volatile__ ("  lw %0,  8(%1) \n" : "=r" (dummy0) : "r" (p));
+				__asm__ __volatile__ ("  sw %0,  8(%1) \n" : :  "r" (dummy0), "r" (p));
+				__asm__ __volatile__ ("  lw %0, 12(%1) \n" : "=r" (dummy0) : "r" (p));
+				__asm__ __volatile__ ("  sw %0, 12(%1) \n" : :  "r" (dummy0), "r" (p));
+			}
+			if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+				dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
-            tick_value_end = read_c0_count();
+			tick_value_end = read_c0_count();
 			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
 			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
-            time_in_double_cpu_clocks += (tick_value_end - tick_value);
+			time_in_double_cpu_clocks += (tick_value_end - tick_value);
 
-            kb += TOTAL_BLOCKS;
-        } while(time_in_double_cpu_clocks < MESS_LAENGE);
-        if(irqsave) { local_irq_restore(flags); }
-        printk("*");
-    }
+			kb += TOTAL_BLOCKS;
+		} while(time_in_double_cpu_clocks < MESS_LAENGE);
+		if(irqsave) { local_irq_restore(flags); }
+		printk("*");
+	}
 
 
-    printk("\n");
-    return kb;
+	printk("\n");
+	return kb;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -351,65 +381,64 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops,
  *
  * -1x 4-Byte Schreiben
  *      -> 1 Zugriff pro Schleifendurchlauf
-\*------------------------------------------------------------------------------------------*/
+ \*------------------------------------------------------------------------------------------*/
 static unsigned long do_measure__write(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
 	unsigned long start_stall_cycles, start_instr_compl;
-    int i;
-    unsigned long flags;
-    unsigned long kb = 0;
+	int i;
+	unsigned long flags;
+	unsigned long kb = 0;
 
 
-    for (i = 0; i < loops; i++){
-        u32 time_in_double_cpu_clocks = 0;
-        if(irqsave) { local_irq_save(flags); }
+	for (i = 0; i < loops; i++){
+		u32 time_in_double_cpu_clocks = 0;
+		if(irqsave) { local_irq_save(flags); }
 
-        if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-            dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+		if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+			dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
-        do {
-            u32 tick_value;
-            u32 tick_value_end;
-            register unsigned int p     = (unsigned int)mem;
-            register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
+		do {
+			u32 tick_value;
+			u32 tick_value_end;
+			register unsigned int p     = (unsigned int)mem;
+			register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
             start_stall_cycles = read_c0_perfcntr0(); 
             start_instr_compl  = read_c0_perfcntr1();
-            tick_value = read_c0_count();
+			tick_value = read_c0_count();
 
-            for(; p < p_end; p += BLOCK_ELEMENT_BYTE) {
-                register int dummy0 = 23;
+			for(; p < p_end; p += BLOCK_ELEMENT_BYTE) {
+				register int dummy0 = 23;
 
-                __asm__ __volatile__ ("  sw %0, 0(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0, 4(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0, 8(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,12(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,16(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,20(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,24(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,28(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,32(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,36(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,40(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,44(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,48(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,52(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,56(%1) \n" : :  "r" (dummy0), "r" (p) );
-                __asm__ __volatile__ ("  sw %0,60(%1) \n" : :  "r" (dummy0), "r" (p) );
-            }
-            if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
-                dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
-
-            tick_value_end = read_c0_count();
+				__asm__ __volatile__ ("  sw %0, 0(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0, 4(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0, 8(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,12(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,16(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,20(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,24(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,28(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,32(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,36(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,40(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,44(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,48(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,52(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,56(%1) \n" : :  "r" (dummy0), "r" (p) );
+				__asm__ __volatile__ ("  sw %0,60(%1) \n" : :  "r" (dummy0), "r" (p) );
+			}
+			if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
+				dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
+			tick_value_end = read_c0_count();
 			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
 			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
-            time_in_double_cpu_clocks += (tick_value_end - tick_value);
-            kb += TOTAL_BLOCKS;
-        } while(time_in_double_cpu_clocks < MESS_LAENGE);
-        if(irqsave) { local_irq_restore(flags); }
-        printk("*");
-    }
+			time_in_double_cpu_clocks += (tick_value_end - tick_value);
+			kb += TOTAL_BLOCKS;
+		} while(time_in_double_cpu_clocks < MESS_LAENGE);
+		if(irqsave) { local_irq_restore(flags); }
+		printk("*");
+	}
 
-    printk("\n");
-    return kb;
+	printk("\n");
+	return kb;
 }
 
 
@@ -417,399 +446,402 @@ static unsigned long do_measure__write(char *mem, int irqsave, int loops, unsign
  * Mem-Test von Knut Dettmer (Lantiq-Mitarbeiter)
  *
  * KD: simple memory thruput test (MIPS cached memory address space). 
-\*------------------------------------------------------------------------------------------*/
+ \*------------------------------------------------------------------------------------------*/
 static inline signed long get_timer(long value) {
-    return (signed long)(read_c0_count()) - value;
+	return (signed long)(read_c0_count()) - value;
 }
 
 int do_dettmer_bench(char *argv_read, char* argv_mb, char *argv_mhz)
 {
-    register ulong data=0xdeadbeaf;
-    volatile ulong	*p_addr;
-    signed long start;
-    ulong stop = 0;
-    ulong	read, MB,freq;
-    int 	i=1;
-    int     rcode = 0;
-    ulong mSeconds, thruput;
+	register ulong data=0xdeadbeaf;
+	volatile ulong	*p_addr;
+	signed long start;
+	ulong stop = 0;
+	ulong	read, MB,freq;
+	int 	i=1;
+	int     rcode = 0;
+	ulong mSeconds, thruput;
 
 
 
-    // 1st parameter defines whether read or write should be tested (0-> read, 1->write)
-    /*--- if (argc > 1) { ---*/
-    read = (ulong)simple_strtoul(argv_read, NULL, 16);
-    /*--- } else { ---*/
-    /*--- read=0; ---*/
-    /*--- } ---*/
-    // 2nd parameter defines how many 500MBs should be read/written in hex
-    /*--- if (argc > 2) { ---*/
-    MB = (ulong)simple_strtoul(argv_mb, NULL, 16);
-    MB = MB * 512;
-    /*--- } else { ---*/
-    /*--- MB = 4000; ---*/
-    /*--- } ---*/
-    //3rd parameters tells whether this is for 166.5 or 196.6MHz (0->166.5, 1->196.6)
-    /*--- if (argc > 3) { ---*/
-    freq = (ulong)simple_strtoul(argv_mhz, NULL, 16);
-    /*--- } else { ---*/
-    /*--- freq = 0; ---*/
-    /*--- } ---*/
-    printk(KERN_EMERG "Starting ddr ");
-    if (read==0) printk(KERN_EMERG "write ");
-    else printk(KERN_EMERG "read ");
-    printk(KERN_EMERG "stress test for ");
-    if (freq == 0) printk(KERN_EMERG "166.5 MHz ");
-    else printk(KERN_EMERG "196.6 MHz ");
-    printk(KERN_EMERG "ddr clock frequency\n");
-    printk(KERN_EMERG "%liMB will be ",MB);
-    if (read==0) printk(KERN_EMERG "written\n");
-    else printk(KERN_EMERG "read\n");
+	// 1st parameter defines whether read or write should be tested (0-> read, 1->write)
+	/*--- if (argc > 1) { ---*/
+	read = (ulong)simple_strtoul(argv_read, NULL, 16);
+	/*--- } else { ---*/
+	/*--- read=0; ---*/
+	/*--- } ---*/
+	// 2nd parameter defines how many 500MBs should be read/written in hex
+	/*--- if (argc > 2) { ---*/
+	MB = (ulong)simple_strtoul(argv_mb, NULL, 16);
+	MB = MB * 512;
+	/*--- } else { ---*/
+	/*--- MB = 4000; ---*/
+	/*--- } ---*/
+	//3rd parameters tells whether this is for 166.5 or 196.6MHz (0->166.5, 1->196.6)
+	/*--- if (argc > 3) { ---*/
+	freq = (ulong)simple_strtoul(argv_mhz, NULL, 16);
+	/*--- } else { ---*/
+	/*--- freq = 0; ---*/
+	/*--- } ---*/
+	printk(KERN_EMERG "Starting ddr ");
+	if (read==0) printk(KERN_EMERG "write ");
+	else printk(KERN_EMERG "read ");
+	printk(KERN_EMERG "stress test for ");
+	if (freq == 0) printk(KERN_EMERG "166.5 MHz ");
+	else printk(KERN_EMERG "196.6 MHz ");
+	printk(KERN_EMERG "ddr clock frequency\n");
+	printk(KERN_EMERG "%liMB will be ",MB);
+	if (read==0) printk(KERN_EMERG "written\n");
+	else printk(KERN_EMERG "read\n");
 
 
-    if (read==0) 
-    {
-        char *kmem = kmalloc(512, GFP_ATOMIC);
-        uint32_t counter = 0;
-        if(!kmem) {
-            printk(KERN_EMERG "[%s:%d]error: kmalloc failed\n", __FUNCTION__, __LINE__);
-            return -1;
-        }
-        // set start address
-        // get starting time
-        start = get_timer(0);
-        //printk(KERN_EMERG "get_timer(0)=0x%8.8x\n", start);
+	if (read==0) 
+	{
+		char *kmem = kmalloc(512, GFP_ATOMIC);
+		uint32_t counter = 0;
+		if(!kmem) {
+			printk(KERN_EMERG "[%s:%d]error: kmalloc failed\n", __FUNCTION__, __LINE__);
+			return -1;
+		}
+		// set start address
+		// get starting time
+		start = get_timer(0);
+		//printk(KERN_EMERG "get_timer(0)=0x%8.8x\n", start);
 
-        for (;;)
-        {	// 128 writes in loop
-            counter++;
-            p_addr=(ulong*)kmem;
+		for (;;)
+		{	// 128 writes in loop
+			counter++;
+			p_addr=(ulong*)kmem;
 
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
-            *p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
+			*p_addr++=data;
 
-            // reset address if 1MB was written
-            if (counter >= 2048) {
-                counter = 0;
-                // decide here how many MBs should be written
-                stop += (unsigned long)get_timer(start);
+			// reset address if 1MB was written
+			if (counter >= 2048) {
+				counter = 0;
+				// decide here how many MBs should be written
+				stop += (unsigned long)get_timer(start);
 
-                if (i==MB)
-                {	
-                    // get end time
-                    //printk(KERN_EMERG "get_timer(start)=0x%8.8x\n", stop);
-                    printk(KERN_EMERG "%uMB written\n", i);
-                    // calculate thruput
-                    if (freq==0) mSeconds=stop/166500;
-                    else mSeconds=stop/196699;
-                    printk(KERN_EMERG "in %li mseconds\n", mSeconds);
-                    thruput=i*1024/mSeconds;
-                    printk(KERN_EMERG "==>> %liMB/s thruput\n", thruput);
-                    return 1;
-                }
-                i++;
-                start = get_timer(0);
-            }
-        }
-        kfree(kmem);
+				if (i==MB)
+				{	
+					// get end time
+					//printk(KERN_EMERG "get_timer(start)=0x%8.8x\n", stop);
+					printk(KERN_EMERG "%uMB written\n", i);
+					// calculate thruput
+					if (freq==0) mSeconds=stop/166500;
+					else mSeconds=stop/196699;
+					printk(KERN_EMERG "in %li mseconds\n", mSeconds);
+					thruput=i*1024/mSeconds;
+					printk(KERN_EMERG "==>> %liMB/s thruput\n", thruput);
+					kfree(kmem);
+					return 1;
+				}
+				i++;
+				start = get_timer(0);
+			}
+		}
+		kfree(kmem);
 
-    }else
-    {
-        //start read address
-        p_addr=(ulong*)0x80100000;
-        //get start time
-        start = get_timer(0);
+	}else
+	{
+		//start read address
+		p_addr=(ulong*)0x80100000;
+		//get start time
+		start = get_timer(0);
 
-        for (;;)
-        {	//128 reads in loop
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
-            data=*p_addr++;
+		for (;;)
+		{	//128 reads in loop
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
+			data=*p_addr++;
 
-            // reset address when 1 MB was read
-            if (p_addr>=(ulong*)0x80200000) 
-            {
-                p_addr=(ulong*)0x80100000;
-                // decide here how many MBs should be read
-                stop += (unsigned long long)get_timer(start);
-                if (i==MB)
-                {
-                    // get end time and calculate thruput
-                    //printk(KERN_EMERG "get_timer(start)=0x%8.8x\n", stop);
-                    printk(KERN_EMERG "%uMB read\n", i);
-                    if (freq==0) mSeconds=stop/166500;
-                    else mSeconds=stop/196600;
-                    printk(KERN_EMERG "in %li mseconds\n", mSeconds);
-                    thruput=i*1024/mSeconds;
-                    printk(KERN_EMERG "==>> %liMB/s thruput\n", thruput);
-                    return 1;
-                }
-                i++;
-                start = get_timer(0);
-            }
-        }
-    }
-    return rcode;
+			// reset address when 1 MB was read
+			if (p_addr>=(ulong*)0x80200000) 
+			{
+				p_addr=(ulong*)0x80100000;
+				// decide here how many MBs should be read
+				stop += (unsigned long long)get_timer(start);
+				if (i==MB)
+				{
+					// get end time and calculate thruput
+					//printk(KERN_EMERG "get_timer(start)=0x%8.8x\n", stop);
+					printk(KERN_EMERG "%uMB read\n", i);
+					if (freq==0) mSeconds=stop/166500;
+					else mSeconds=stop/196600;
+					printk(KERN_EMERG "in %li mseconds\n", mSeconds);
+					thruput=i*1024/mSeconds;
+					printk(KERN_EMERG "==>> %liMB/s thruput\n", thruput);
+					return 1;
+				}
+				i++;
+				start = get_timer(0);
+			}
+		}
+	}
+	return rcode;
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void print_head(struct seq_file *s, int loops, int wortbreite)
+  \*------------------------------------------------------------------------------------------*/
+static void print_head(struct seq_file *s, int loops, int wortbreite,
+		       unsigned int cpu_id, unsigned int vpe_id, unsigned int tc_id)
 {
 	seq_puts(s, "\n\n");
 
 	seq_puts(s,	"AVM-RAM-Benchmark\n");
 	seq_puts(s,	"=============================================\n");
+	seq_printf(s,	"CPU: cpu=%d, vpe=%d, tc=%d\n", cpu_id, vpe_id, tc_id);
 	seq_puts(s,	"IRQs: off (alle Tests mit deaktivierten IRQs)\n");
 	seq_printf(s,	"CPU-Clock: %u\n", CPU_CLOCK);
 	seq_printf(s,	"RAM-Clock: %u (eff. Datentaktrate)\n", BUS_CLOCK);
@@ -826,21 +858,21 @@ static void print_head(struct seq_file *s, int loops, int wortbreite)
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 static void print_read_pipe(struct seq_file *s, int loops, int wortbreite,
 			    char *kmem)
 {
 	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
+	unsigned long stall_cycles = 0;
+	unsigned long instr_compl = 0;
+	unsigned long stalls_per_instr;
+	unsigned long stalls_per_instr_dot;
 
 	kb = do_measure__read_pipe(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
+	instr_compl /= 1000;
+	stalls_per_instr = stall_cycles / instr_compl;
+	stalls_per_instr_dot = stalls_per_instr % 1000;
+	stalls_per_instr /= 1000;
 
 	seq_printf(s, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
 		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
@@ -854,20 +886,20 @@ static void print_read_pipe(struct seq_file *s, int loops, int wortbreite,
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 static void print_read_extreme(struct seq_file *s, int loops, int wortbreite,
 			       char *kmem)
 {
 	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
+	unsigned long stall_cycles = 0;
+	unsigned long instr_compl = 0;
+	unsigned long stalls_per_instr; 
+	unsigned long stalls_per_instr_dot; 
 	kb = do_measure__read_extreme(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
+	instr_compl /= 1000;
+	stalls_per_instr = stall_cycles / instr_compl;
+	stalls_per_instr_dot = stalls_per_instr % 1000;
+	stalls_per_instr /= 1000;
 	seq_printf(s, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
 		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
 		   WORTE_PRO_CLOCK_10(wortbreite), WORTE_PRO_SEC(wortbreite),
@@ -879,21 +911,21 @@ static void print_read_extreme(struct seq_file *s, int loops, int wortbreite,
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 static void print_readwrite(struct seq_file *s, int loops, int wortbreite,
 			    char *kmem)
 {
 	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
+	unsigned long stall_cycles = 0;
+	unsigned long instr_compl = 0;
+	unsigned long stalls_per_instr; 
+	unsigned long stalls_per_instr_dot; 
 
 	kb = do_measure__read_mixture(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
+	instr_compl /= 1000;
+	stalls_per_instr = stall_cycles / instr_compl;
+	stalls_per_instr_dot = stalls_per_instr % 1000;
+	stalls_per_instr /= 1000;
 
 	seq_printf(s, "read/write        | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
 		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
@@ -905,20 +937,20 @@ static void print_readwrite(struct seq_file *s, int loops, int wortbreite,
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 static void print_write(struct seq_file *s, int loops, int wortbreite,
 			char *kmem)
 {
 	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
+	unsigned long stall_cycles = 0;
+	unsigned long instr_compl = 0;
+	unsigned long stalls_per_instr; 
+	unsigned long stalls_per_instr_dot; 
 	kb = do_measure__write(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles  / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
+	instr_compl /= 1000;
+	stalls_per_instr = stall_cycles / instr_compl;
+	stalls_per_instr_dot = stalls_per_instr % 1000;
+	stalls_per_instr /= 1000;
 	seq_printf(s, "write             | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
 		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
 		   WORTE_PRO_CLOCK_10(wortbreite), WORTE_PRO_SEC(wortbreite),
@@ -929,41 +961,69 @@ static void print_write(struct seq_file *s, int loops, int wortbreite,
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
+static void print_tail (struct seq_file *s, unsigned int cpu_id, unsigned int vpe_id, 
+			unsigned int tc_id ){
+	unsigned int new_cpu_id, new_tc_id, new_vpe_id;
+
+	new_cpu_id = smp_processor_id();
+	new_vpe_id = (read_c0_tcbind() & TCBIND_CURVPE ) >> TCBIND_CURVPE_SHIFT;
+	new_tc_id = (read_c0_tcbind() & TCBIND_CURTC ) >> TCBIND_CURTC_SHIFT;
+
+	if (new_cpu_id != cpu_id )
+		seq_printf(s, "smp cpu id changed while benchmark: %d -> %d\n",
+			   cpu_id, new_cpu_id);
+
+	if (new_tc_id != tc_id )
+		seq_printf(s, "tc id changed while benchmark: %d -> %d\n",
+			   tc_id, new_tc_id);
+
+	if (new_vpe_id != vpe_id )
+		seq_printf(s, "vpe id changed while benchmark: %d -> %d\n",
+			   vpe_id, new_vpe_id);
+
+}
+
 static int avm_mb_proc_complete_membench(struct seq_file *s,
 					 void *data __maybe_unused)
 {
 	int loops = 1;
 	int wortbreite = WORTBREITE;
 	char *kmem;
-    unsigned int perf_ctrl0;
-    unsigned int perf_ctrl1;
-    unsigned int tc_id;
+	unsigned int perf_ctrl0;
+	unsigned int perf_ctrl1;
+	unsigned int tc_id;
+	unsigned int smp_id;
+	unsigned int vpe_id;
 	kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 	if (!kmem) {
 		seq_puts(s, "No memory for test\n");
 		return 0;
 	}
-    tc_id = smp_processor_id() % 2;
-    //configure perfomance counter
-    perf_ctrl0 = read_c0_perfctrl0();
-    perf_ctrl1 = read_c0_perfctrl1();
-    //Stall Cycles with counter 0
-    write_c0_perfctrl0((18 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
-    //Instructions completed with counter 1
-    write_c0_perfctrl1((1 << 5) | (2 << 20) | (tc_id << 22) | 0xF);     
 
-	print_head(s, loops, wortbreite);
+	smp_id = smp_processor_id();
+	vpe_id = (read_c0_tcbind() & TCBIND_CURVPE ) >> TCBIND_CURVPE_SHIFT;
+	tc_id = (read_c0_tcbind() & TCBIND_CURTC ) >> TCBIND_CURTC_SHIFT;
+
+	//configure perfomance counter
+	perf_ctrl0 = read_c0_perfctrl0();
+	perf_ctrl1 = read_c0_perfctrl1();
+	//Stall Cycles with counter 0
+	write_c0_perfctrl0((18 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
+	//Instructions completed with counter 1
+	write_c0_perfctrl1((1 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
+
+	print_head(s, loops, wortbreite, smp_id, vpe_id, tc_id);
 
 	print_read_pipe(s, loops, wortbreite, kmem);
 	print_read_extreme(s, loops, wortbreite, kmem);
 	print_readwrite(s, loops, wortbreite, kmem);
 	print_write(s, loops, wortbreite, kmem);
+	print_tail(s, smp_id, vpe_id, tc_id);
 
-	seq_puts(s, "\n\n");
-    //restore performance cntr
-    write_c0_perfctrl0(perf_ctrl0);
-    write_c0_perfctrl1(perf_ctrl1);
+	//restore performance cntr
+	write_c0_perfctrl0(perf_ctrl0);
+	write_c0_perfctrl1(perf_ctrl1);
 	kfree(kmem);
 
 	return 0;
@@ -1004,6 +1064,7 @@ static int avm_mb_proc_generic_membench(struct seq_file *s, void *data)
 	int wortbreite = WORTBREITE;
 	char *kmem;
 	void (*membench_func)(struct seq_file *, int, int, char *);
+	unsigned int smp_id, tc_id, vpe_id;
 
 	kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 	if (!kmem) {
@@ -1013,9 +1074,14 @@ static int avm_mb_proc_generic_membench(struct seq_file *s, void *data)
 
 	membench_func = s->private;
 	BUG_ON(!membench_func);
-	
-	print_head(s, loops, wortbreite);
+
+	smp_id = smp_processor_id();
+	vpe_id = (read_c0_tcbind() & TCBIND_CURVPE ) >> TCBIND_CURVPE_SHIFT;
+	tc_id = (read_c0_tcbind() & TCBIND_CURTC ) >> TCBIND_CURTC_SHIFT;
+
+	print_head(s, loops, wortbreite, smp_id, vpe_id, tc_id);
 	membench_func(s, loops, wortbreite, kmem);
+	print_tail(s, smp_id, vpe_id, tc_id);
 	kfree(kmem);
 
 	seq_puts(s, "\n\n");
@@ -1030,19 +1096,19 @@ static int print_dettmer_read_info(struct seq_file *s,
 	do_dettmer_bench("1", "0x1", "0x1");
 
 	seq_puts(s, "Lantiq Read Benchmark. (Set LogLevel 0 to see the "
-		"results..)\n");
+		 "results..)\n");
 
 	return 0;
 }
 
 static int print_dettmer_write_info(struct seq_file *s,
-				     void *data __maybe_unused)
+				    void *data __maybe_unused)
 {
 	/* 0 .. write | 0x1 .. 500MB Test | 0x1 .. 196.6MHz */
 	do_dettmer_bench("0", "0x1", "0x1");
 
 	seq_puts(s, "Lantiq Write Benchmark. (Set LogLevel 0 to see the "
-		"results..)\n");
+		 "results..)\n");
 
 	return 0;
 }
@@ -1310,7 +1376,6 @@ static int do_atheros_pctrace(struct file *file, const char *buffer, unsigned lo
 
 }
 #endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
-
 static inline __attribute__((pure))
 unsigned long _kb_value_per_sec(unsigned long x, unsigned loops)
 {
@@ -1324,38 +1389,42 @@ static int avm_mb_proc_performance_index(struct seq_file *s,
 	unsigned long kb_w_burst;
 	unsigned long kb_rw;
 	unsigned long kb_r;
-    unsigned int perf_ctrl0;
-    unsigned int perf_ctrl1;
-    unsigned int tc_id;
+	unsigned int perf_ctrl0;
+	unsigned int perf_ctrl1;
+
+	unsigned int tc_id;
+
 	int loops = 1;
 	char *kmem;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
+	unsigned long stall_cycles = 0;
+	unsigned long instr_compl = 0;
+	unsigned long stalls_per_instr; 
+	unsigned long stalls_per_instr_dot; 
 	kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 	if (!kmem) {
 		seq_puts(s, "No memory for test\n");
 		return 0;
 	}
-    tc_id = smp_processor_id() % 2; 
-    //configure perfomance counter
-    perf_ctrl0 = read_c0_perfctrl0();
-    perf_ctrl1 = read_c0_perfctrl1();
-    //Stall Cycles with counter 0
-    write_c0_perfctrl0((18 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
-    //Instructions completed with counter 1
-    write_c0_perfctrl1((1 << 5) | (2 << 20) | (tc_id << 22) | 0xF);     
+
+	tc_id = (read_c0_tcbind() & TCBIND_CURTC ) >> TCBIND_CURTC_SHIFT;
+
+	//configure perfomance counter
+	perf_ctrl0 = read_c0_perfctrl0();
+	perf_ctrl1 = read_c0_perfctrl1();
+	//Stall Cycles with counter 0
+	write_c0_perfctrl0((18 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
+	//Instructions completed with counter 1
+	write_c0_perfctrl1((1 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
+
 	kb_r_burst = do_measure__read_pipe(kmem, 1, loops, &stall_cycles, &instr_compl);
 	kb_w_burst = do_measure__write(kmem, 1, loops, &stall_cycles, &instr_compl);
-    kb_rw = do_measure__read_mixture(kmem, 1, loops, &stall_cycles, &instr_compl);
+	kb_rw = do_measure__read_mixture(kmem, 1, loops, &stall_cycles, &instr_compl);
 	kb_r = do_measure__read_extreme(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
+	instr_compl /= 1000;
+	stalls_per_instr = stall_cycles / instr_compl;
+	stalls_per_instr_dot = stalls_per_instr % 1000;
+	stalls_per_instr /= 1000;
 	kfree(kmem);
-
 	seq_printf(s, "Performance-Index: %lu\n",
 		   _kb_value_per_sec(kb_r_burst, loops)/1000*10
 		   + _kb_value_per_sec(kb_w_burst, loops)/1000*10
@@ -1363,15 +1432,16 @@ static int avm_mb_proc_performance_index(struct seq_file *s,
 		   + _kb_value_per_sec(kb_r, loops)/1000*1);
 	seq_printf(s, "CPU-Clock: %u MHz\n", CPU_CLOCK/(1000*1000));
 	seq_printf(s, "RAM-Clock: %u MHz\n", BUS_CLOCK/(1000*1000));
-    seq_printf(s, "Stalls per Instruction %lu.%03lu\n", stalls_per_instr, stalls_per_instr_dot);
-    //restore performance cntr
-    write_c0_perfctrl0(perf_ctrl0);
-    write_c0_perfctrl1(perf_ctrl1);
+	seq_printf(s, "Stalls per Instruction %lu.%03lu\n", stalls_per_instr, stalls_per_instr_dot);
+
+	//restore performance cntr
+	write_c0_perfctrl0(perf_ctrl0);
+	write_c0_perfctrl1(perf_ctrl1);
 	return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 void early_membench(void)
 {
 	static char buffer[1024];
@@ -1389,7 +1459,7 @@ void early_membench(void)
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 struct proc_dir_entry *proc_avm __attribute__((weak));
 
 #ifdef CONFIG_MACH_AR934x
@@ -1414,7 +1484,7 @@ static int avm_mb_proc_seq_open(struct inode *inode, struct file *file)
 	si = PDE_DATA(inode);
 	if (!si) {
 		return -ENOENT;
-    }
+	}
 	return single_open(file, si->show, si->data);
 }
 
@@ -1438,7 +1508,6 @@ static struct file_operations avm_mb_proc_atheros_pctrace_fops = {
 	.write = do_atheros_pctrace,
 };
 #endif
-
 static struct avm_mb_seq_info avm_mb_seq_info[] = {
 	{
 		.name = "complete",

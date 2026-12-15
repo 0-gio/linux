@@ -3,7 +3,6 @@
  *
  * Copyright (C) 2009 Felix Fietkau <nbd@openwrt.org>
  * Copyright (C) 2011-2012 Gabor Juhos <juhosg@openwrt.org>
- * Copyright (C) 2014, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -35,9 +34,6 @@
 #include <linux/ar8216_platform.h>
 #include <linux/workqueue.h>
 #include <linux/of_device.h>
-#include <linux/leds.h>
-#include <linux/gpio.h>
-#include <linux/regmap.h>
 
 #include "ar8216.h"
 
@@ -47,8 +43,6 @@
 #define AR8X16_MAX_PORTS	8
 
 #define AR8XXX_MIB_WORK_DELAY	2000 /* msecs */
-
-#define AR8XXX_MAX_FRAME_SIZE   9018
 
 struct ar8xxx_priv;
 
@@ -60,7 +54,6 @@ enum {
 	AR8XXX_VER_AR8236 = 0x03,
 	AR8XXX_VER_AR8316 = 0x10,
 	AR8XXX_VER_AR8327 = 0x12,
-	AR8XXX_VER_AR8337 = 0x13,
 };
 
 struct ar8xxx_mib_desc {
@@ -73,8 +66,6 @@ struct ar8xxx_chip {
 	unsigned long caps;
 
 	int (*hw_init)(struct ar8xxx_priv *priv);
-	void (*cleanup)(struct ar8xxx_priv *priv);
-
 	void (*init_globals)(struct ar8xxx_priv *priv);
 	void (*init_port)(struct ar8xxx_priv *priv, int port);
 	void (*setup_port)(struct ar8xxx_priv *priv, int port, u32 egress,
@@ -83,46 +74,14 @@ struct ar8xxx_chip {
 	int (*atu_flush)(struct ar8xxx_priv *priv);
 	void (*vtu_flush)(struct ar8xxx_priv *priv);
 	void (*vtu_load_vlan)(struct ar8xxx_priv *priv, u32 vid, u32 port_mask);
-	int (*atu_dump)(struct ar8xxx_priv *priv);
 
 	const struct ar8xxx_mib_desc *mib_decs;
 	unsigned num_mibs;
 };
 
-enum ar8327_led_pattern {
-	AR8327_LED_PATTERN_OFF = 0,
-	AR8327_LED_PATTERN_BLINK,
-	AR8327_LED_PATTERN_ON,
-	AR8327_LED_PATTERN_RULE,
-};
-
-struct ar8327_led_entry {
-	unsigned reg;
-	unsigned shift;
-};
-
-struct ar8327_led {
-	struct led_classdev cdev;
-	struct ar8xxx_priv *sw_priv;
-
-	char *name;
-	bool active_low;
-	u8 led_num;
-	enum ar8327_led_mode mode;
-
-	struct mutex mutex;
-	spinlock_t lock;
-	struct work_struct led_work;
-	bool enable_hw_mode;
-	enum ar8327_led_pattern pattern;
-};
-
 struct ar8327_data {
 	u32 port0_status;
 	u32 port6_status;
-
-	struct ar8327_led **leds;
-	unsigned int num_leds;
 };
 
 struct ar8xxx_priv {
@@ -132,7 +91,6 @@ struct ar8xxx_priv {
 
 	u32 (*read)(struct ar8xxx_priv *priv, int reg);
 	void (*write)(struct ar8xxx_priv *priv, int reg, u32 val);
-	u32 (*rmw)(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val);
 
 	int (*get_port_link)(unsigned port);
 
@@ -172,9 +130,6 @@ struct ar8xxx_priv {
 	bool mirror_tx;
 	int source_port;
 	int monitor_port;
-
-	int max_frame_size;
-	struct regmap *regmap;
 };
 
 #define MIB_DESC(_s , _o, _n)	\
@@ -305,11 +260,6 @@ static inline bool chip_is_ar8327(struct ar8xxx_priv *priv)
 	return priv->chip_ver == AR8XXX_VER_AR8327;
 }
 
-static inline bool chip_is_ar8337(struct ar8xxx_priv *priv)
-{
-	return priv->chip_ver == AR8XXX_VER_AR8337;
-}
-
 static inline void
 split_addr(u32 regaddr, u16 *r1, u16 *r2, u16 *page)
 {
@@ -370,45 +320,6 @@ ar8xxx_mii_write(struct ar8xxx_priv *priv, int reg, u32 val)
 	mutex_unlock(&bus->mdio_lock);
 }
 
-static u32
-ar8xxx_mii_rmw(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
-{
-	struct mii_bus *bus = priv->mii_bus;
-	u16 r1, r2, page;
-	u16 lo, hi;
-	u32 ret;
-
-	split_addr((u32) reg, &r1, &r2, &page);
-
-	mutex_lock(&bus->mdio_lock);
-
-	bus->write(bus, 0x18, 0, page);
-	usleep_range(1000, 2000); /* wait for the page switch to propagate */
-
-	lo = bus->read(bus, 0x10 | r2, r1);
-	hi = bus->read(bus, 0x10 | r2, r1 + 1);
-
-	ret = hi << 16 | lo;
-	ret &= ~mask;
-	ret |= val;
-
-	lo = ret & 0xffff;
-	hi = (u16) (ret >> 16);
-
-	if (priv->mii_lo_first) {
-		bus->write(bus, 0x10 | r2, r1, lo);
-		bus->write(bus, 0x10 | r2, r1 + 1, hi);
-	} else {
-		bus->write(bus, 0x10 | r2, r1 + 1, hi);
-		bus->write(bus, 0x10 | r2, r1, lo);
-	}
-
-	mutex_unlock(&bus->mdio_lock);
-
-	return ret;
-}
-
-
 static void
 ar8xxx_phy_dbg_write(struct ar8xxx_priv *priv, int phy_addr,
 		     u16 dbg_addr, u16 dbg_data)
@@ -432,16 +343,31 @@ ar8xxx_phy_mmd_write(struct ar8xxx_priv *priv, int phy_addr, u16 addr, u16 data)
 	mutex_unlock(&bus->mdio_lock);
 }
 
-static inline u32
+static u32
 ar8xxx_rmw(struct ar8xxx_priv *priv, int reg, u32 mask, u32 val)
 {
-	return priv->rmw(priv, reg, mask, val);
+	u32 v;
+
+	lockdep_assert_held(&priv->reg_mutex);
+
+	v = priv->read(priv, reg);
+	v &= ~mask;
+	v |= val;
+	priv->write(priv, reg, v);
+
+	return v;
 }
 
 static inline void
 ar8xxx_reg_set(struct ar8xxx_priv *priv, int reg, u32 val)
 {
-	priv->rmw(priv, reg, 0, val);
+	u32 v;
+
+	lockdep_assert_held(&priv->reg_mutex);
+
+	v = priv->read(priv, reg);
+	v |= val;
+	priv->write(priv, reg, v);
 }
 
 static int
@@ -471,13 +397,15 @@ ar8xxx_mib_op(struct ar8xxx_priv *priv, u32 op)
 
 	lockdep_assert_held(&priv->mib_lock);
 
-	if (chip_is_ar8327(priv) || chip_is_ar8337(priv))
+	if (chip_is_ar8327(priv))
 		mib_func = AR8327_REG_MIB_FUNC;
 	else
 		mib_func = AR8216_REG_MIB_FUNC;
 
+	mutex_lock(&priv->reg_mutex);
 	/* Capture the hardware statistics for all ports */
 	ar8xxx_rmw(priv, mib_func, AR8216_MIB_FUNC, (op << AR8216_MIB_FUNC_S));
+	mutex_unlock(&priv->reg_mutex);
 
 	/* Wait for the capturing to complete. */
 	ret = ar8xxx_reg_wait(priv, mib_func, AR8216_MIB_BUSY, 0, 10);
@@ -513,7 +441,7 @@ ar8xxx_mib_fetch_port_stat(struct ar8xxx_priv *priv, int port, bool flush)
 
 	lockdep_assert_held(&priv->mib_lock);
 
-	if (chip_is_ar8327(priv) || chip_is_ar8337(priv))
+	if (chip_is_ar8327(priv))
 		base = AR8327_REG_PORT_STATS_BASE(port);
 	else if (chip_is_ar8236(priv) ||
 		 chip_is_ar8316(priv))
@@ -983,64 +911,6 @@ static const struct ar8xxx_chip ar8316_chip = {
 	.mib_decs = ar8236_mibs,
 };
 
-static int
-ar8327_atu_dump(struct ar8xxx_priv *priv)
-{
-	u32 ret;
-	u32 i = 0, len = 0, entry_len = 0;
-	volatile u32 reg[4] = {0,0,0,0};
-	u8 addr[ETH_ALEN] = { 0 };
-	char *buf;
-
-	buf = priv->buf;
-	memset(priv->buf, 0, sizeof(priv->buf));
-	do {
-		ret = ar8216_wait_bit(priv, AR8327_REG_ATU_FUNC,
-				      AR8327_ATU_FUNC_BUSY, 0);
-		if(ret != 0)
-			return -ETIMEDOUT;
-
-		reg[3] = AR8327_ATU_FUNC_BUSY | AR8327_ATU_FUNC_OP_GET_NEXT;
-		priv->write(priv, AR8327_REG_ATU_DATA0, reg[0]);
-		priv->write(priv, AR8327_REG_ATU_DATA1, reg[1]);
-		priv->write(priv, AR8327_REG_ATU_DATA2, reg[2]);
-		priv->write(priv, AR8327_REG_ATU_FUNC, reg[3]);
-
-		ret = ar8216_wait_bit(priv, AR8327_REG_ATU_FUNC,
-				      AR8327_ATU_FUNC_BUSY, 0);
-		if(ret != 0)
-			return -ETIMEDOUT;
-
-		reg[0] = priv->read(priv, AR8327_REG_ATU_DATA0);
-		reg[1] = priv->read(priv, AR8327_REG_ATU_DATA1);
-		reg[2] = priv->read(priv, AR8327_REG_ATU_DATA2);
-		reg[3] = priv->read(priv, AR8327_REG_ATU_FUNC);
-
-		if((reg[2] & 0xf) == 0)
-			break;
-
-		for(i=2; i<6; i++)
-			addr[i] = (reg[0] >> ((5 - i) << 3)) & 0xff;
-		for(i=0; i<2; i++)
-			addr[i] = (reg[1] >> ((1 - i) << 3)) & 0xff;
-
-		len += snprintf(buf+len, sizeof(priv->buf) - len, "MAC: %02x:%02x:%02x:%02x:%02x:%02x ",
-						addr[0],addr[1],addr[2],addr[3],addr[4],addr[5]);
-		len += snprintf(buf+len, sizeof(priv->buf) - len, "PORTMAP: 0x%02x\n", ((reg[1] >> 16) & 0x7f));
-
-		reg[2] |= 0xf;
-
-		if (!entry_len)
-			entry_len = len;
-
-		if (sizeof(priv->buf) - len <= entry_len)
-			break;
-	}while(1);
-
-	return len;
-}
-
-
 static u32
 ar8327_get_pad_cfg(struct ar8327_pad_cfg *cfg)
 {
@@ -1189,317 +1059,6 @@ ar8327_get_port_init_status(struct ar8327_port_cfg *cfg)
 	return t;
 }
 
-#define AR8327_LED_ENTRY(_num, _reg, _shift) \
-	[_num] = { .reg = (_reg), .shift = (_shift) }
-
-static const struct ar8327_led_entry
-ar8327_led_map[AR8327_NUM_LEDS] = {
-	AR8327_LED_ENTRY(AR8327_LED_PHY0_0, 0, 14),
-	AR8327_LED_ENTRY(AR8327_LED_PHY0_1, 1, 14),
-	AR8327_LED_ENTRY(AR8327_LED_PHY0_2, 2, 14),
-
-	AR8327_LED_ENTRY(AR8327_LED_PHY1_0, 3, 8),
-	AR8327_LED_ENTRY(AR8327_LED_PHY1_1, 3, 10),
-	AR8327_LED_ENTRY(AR8327_LED_PHY1_2, 3, 12),
-
-	AR8327_LED_ENTRY(AR8327_LED_PHY2_0, 3, 14),
-	AR8327_LED_ENTRY(AR8327_LED_PHY2_1, 3, 16),
-	AR8327_LED_ENTRY(AR8327_LED_PHY2_2, 3, 18),
-
-	AR8327_LED_ENTRY(AR8327_LED_PHY3_0, 3, 20),
-	AR8327_LED_ENTRY(AR8327_LED_PHY3_1, 3, 22),
-	AR8327_LED_ENTRY(AR8327_LED_PHY3_2, 3, 24),
-
-	AR8327_LED_ENTRY(AR8327_LED_PHY4_0, 0, 30),
-	AR8327_LED_ENTRY(AR8327_LED_PHY4_1, 1, 30),
-	AR8327_LED_ENTRY(AR8327_LED_PHY4_2, 2, 30),
-};
-
-static void
-ar8327_set_led_pattern(struct ar8xxx_priv *priv, unsigned int led_num,
-		       enum ar8327_led_pattern pattern)
-{
-	const struct ar8327_led_entry *entry;
-
-	entry = &ar8327_led_map[led_num];
-	ar8xxx_rmw(priv, AR8327_REG_LED_CTRL(entry->reg),
-		   (3 << entry->shift), pattern << entry->shift);
-}
-
-static void
-ar8327_led_work_func(struct work_struct *work)
-{
-	struct ar8327_led *aled;
-	u8 pattern;
-
-	aled = container_of(work, struct ar8327_led, led_work);
-
-	spin_lock(&aled->lock);
-	pattern = aled->pattern;
-	spin_unlock(&aled->lock);
-
-	ar8327_set_led_pattern(aled->sw_priv, aled->led_num,
-			       pattern);
-}
-
-static void
-ar8327_led_schedule_change(struct ar8327_led *aled, u8 pattern)
-{
-	if (aled->pattern == pattern)
-		return;
-
-	aled->pattern = pattern;
-	schedule_work(&aled->led_work);
-}
-
-static inline struct ar8327_led *
-led_cdev_to_ar8327_led(struct led_classdev *led_cdev)
-{
-	return container_of(led_cdev, struct ar8327_led, cdev);
-}
-
-static int
-ar8327_led_blink_set(struct led_classdev *led_cdev,
-		     unsigned long *delay_on,
-		     unsigned long *delay_off)
-{
-	struct ar8327_led *aled = led_cdev_to_ar8327_led(led_cdev);
-
-	if (*delay_on == 0 && *delay_off == 0) {
-		*delay_on = 125;
-		*delay_off = 125;
-	}
-
-	if (*delay_on != 125 || *delay_off != 125) {
-		/*
-		 * The hardware only supports blinking at 4Hz. Fall back
-		 * to software implementation in other cases.
-		 */
-		return -EINVAL;
-	}
-
-	spin_lock(&aled->lock);
-
-	aled->enable_hw_mode = false;
-	ar8327_led_schedule_change(aled, AR8327_LED_PATTERN_BLINK);
-
-	spin_unlock(&aled->lock);
-
-	return 0;
-}
-
-static void
-ar8327_led_set_brightness(struct led_classdev *led_cdev,
-			  enum led_brightness brightness)
-{
-	struct ar8327_led *aled = led_cdev_to_ar8327_led(led_cdev);
-	u8 pattern;
-	bool active;
-
-	active = (brightness != LED_OFF);
-	active ^= aled->active_low;
-
-	pattern = (active) ? AR8327_LED_PATTERN_ON :
-			     AR8327_LED_PATTERN_OFF;
-
-	spin_lock(&aled->lock);
-
-	aled->enable_hw_mode = false;
-	ar8327_led_schedule_change(aled, pattern);
-
-	spin_unlock(&aled->lock);
-}
-
-static ssize_t
-ar8327_led_enable_hw_mode_show(struct device *dev,
-			       struct device_attribute *attr,
-			       char *buf)
-{
-	struct led_classdev *led_cdev = dev_get_drvdata(dev);
-	struct ar8327_led *aled = led_cdev_to_ar8327_led(led_cdev);
-	ssize_t ret = 0;
-
-	spin_lock(&aled->lock);
-	ret += sprintf(buf, "%d\n", aled->enable_hw_mode);
-	spin_unlock(&aled->lock);
-
-	return ret;
-}
-
-static ssize_t
-ar8327_led_enable_hw_mode_store(struct device *dev,
-				struct device_attribute *attr,
-				const char *buf,
-				size_t size)
-{
-        struct led_classdev *led_cdev = dev_get_drvdata(dev);
-	struct ar8327_led *aled = led_cdev_to_ar8327_led(led_cdev);
-	u8 pattern;
-	u8 value;
-	int ret;
-
-	ret = kstrtou8(buf, 10, &value);
-	if (ret < 0)
-		return -EINVAL;
-
-	spin_lock(&aled->lock);
-
-	aled->enable_hw_mode = !!value;
-	if (aled->enable_hw_mode)
-		pattern = AR8327_LED_PATTERN_RULE;
-	else
-		pattern = AR8327_LED_PATTERN_OFF;
-
-	ar8327_led_schedule_change(aled, pattern);
-
-	spin_unlock(&aled->lock);
-
-	return size;
-}
-
-static DEVICE_ATTR(enable_hw_mode,  S_IRUGO | S_IWUSR,
-		   ar8327_led_enable_hw_mode_show,
-		   ar8327_led_enable_hw_mode_store);
-
-static int
-ar8327_led_register(struct ar8xxx_priv *priv, struct ar8327_led *aled)
-{
-	int ret;
-
-	ret = led_classdev_register(NULL, &aled->cdev);
-	if (ret < 0)
-		return ret;
-
-	if (aled->mode == AR8327_LED_MODE_HW) {
-		ret = device_create_file(aled->cdev.dev,
-					 &dev_attr_enable_hw_mode);
-		if (ret)
-			goto err_unregister;
-	}
-
-	return 0;
-
-err_unregister:
-	led_classdev_unregister(&aled->cdev);
-	return ret;
-}
-
-static void
-ar8327_led_unregister(struct ar8327_led *aled)
-{
-	if (aled->mode == AR8327_LED_MODE_HW)
-		device_remove_file(aled->cdev.dev, &dev_attr_enable_hw_mode);
-
-	led_classdev_unregister(&aled->cdev);
-	cancel_work_sync(&aled->led_work);
-}
-
-static int
-ar8327_led_create(struct ar8xxx_priv *priv,
-		  const struct ar8327_led_info *led_info)
-{
-	struct ar8327_data *data = &priv->chip_data.ar8327;
-	struct ar8327_led *aled;
-	int ret;
-
-	if (!IS_ENABLED(CONFIG_AR8216_PHY_LEDS))
-		return 0;
-
-	if (!led_info->name)
-		return -EINVAL;
-
-	if (led_info->led_num >= AR8327_NUM_LEDS)
-		return -EINVAL;
-
-	aled = kzalloc(sizeof(*aled) + strlen(led_info->name) + 1,
-		       GFP_KERNEL);
-	if (!aled)
-		return -ENOMEM;
-
-	aled->sw_priv = priv;
-	aled->led_num = led_info->led_num;
-	aled->active_low = led_info->active_low;
-	aled->mode = led_info->mode;
-
-	if (aled->mode == AR8327_LED_MODE_HW)
-		aled->enable_hw_mode = true;
-
-	aled->name = (char *)(aled + 1);
-	strcpy(aled->name, led_info->name);
-
-	aled->cdev.name = aled->name;
-	aled->cdev.brightness_set = ar8327_led_set_brightness;
-	aled->cdev.blink_set = ar8327_led_blink_set;
-	aled->cdev.default_trigger = led_info->default_trigger;
-
-	spin_lock_init(&aled->lock);
-	mutex_init(&aled->mutex);
-	INIT_WORK(&aled->led_work, ar8327_led_work_func);
-
-	ret = ar8327_led_register(priv, aled);
-	if (ret)
-		goto err_free;
-
-	data->leds[data->num_leds++] = aled;
-
-	return 0;
-
-err_free:
-	kfree(aled);
-	return ret;
-}
-
-static void
-ar8327_led_destroy(struct ar8327_led *aled)
-{
-	ar8327_led_unregister(aled);
-	kfree(aled);
-}
-
-static void
-ar8327_leds_init(struct ar8xxx_priv *priv)
-{
-	struct ar8327_data *data;
-	unsigned i;
-
-	if (!IS_ENABLED(CONFIG_AR8216_PHY_LEDS))
-		return;
-
-	data = &priv->chip_data.ar8327;
-
-	for (i = 0; i < data->num_leds; i++) {
-		struct ar8327_led *aled;
-
-		aled = data->leds[i];
-
-		if (aled->enable_hw_mode)
-			aled->pattern = AR8327_LED_PATTERN_RULE;
-		else
-			aled->pattern = AR8327_LED_PATTERN_OFF;
-
-		ar8327_set_led_pattern(priv, aled->led_num, aled->pattern);
-	}
-}
-
-static void
-ar8327_leds_cleanup(struct ar8xxx_priv *priv)
-{
-	struct ar8327_data *data = &priv->chip_data.ar8327;
-	unsigned i;
-
-	if (!IS_ENABLED(CONFIG_AR8216_PHY_LEDS))
-		return;
-
-	for (i = 0; i < data->num_leds; i++) {
-		struct ar8327_led *aled;
-
-		aled = data->leds[i];
-		ar8327_led_destroy(aled);
-	}
-
-	kfree(data->leds);
-}
-
 static int
 ar8327_hw_config_pdata(struct ar8xxx_priv *priv,
 		       struct ar8327_platform_data *pdata)
@@ -1520,9 +1079,6 @@ ar8327_hw_config_pdata(struct ar8xxx_priv *priv,
 	data->port6_status = ar8327_get_port_init_status(&pdata->port6_cfg);
 
 	t = ar8327_get_pad_cfg(pdata->pad0_cfg);
-	if (chip_is_ar8337(priv))
-		t |= AR8337_PAD_MAC06_EXCHANGE_EN;
-
 	priv->write(priv, AR8327_REG_PAD0_MODE, t);
 	t = ar8327_get_pad_cfg(pdata->pad5_cfg);
 	priv->write(priv, AR8327_REG_PAD5_MODE, t);
@@ -1568,18 +1124,6 @@ ar8327_hw_config_pdata(struct ar8xxx_priv *priv,
 	}
 
 	priv->write(priv, AR8327_REG_POWER_ON_STRIP, new_pos);
-
-	if (pdata->leds && pdata->num_leds) {
-		int i;
-
-		data->leds = kzalloc(pdata->num_leds * sizeof(void *),
-				     GFP_KERNEL);
-		if (!data->leds)
-			return -ENOMEM;
-
-		for (i = 0; i < pdata->num_leds; i++)
-			ar8327_led_create(priv, &pdata->leds[i]);
-	}
 
 	return 0;
 }
@@ -1628,11 +1172,21 @@ ar8327_hw_config_of(struct ar8xxx_priv *priv, struct device_node *np)
 }
 #endif
 
-static void
-ar8327_port_phy_init(struct ar8xxx_priv *priv)
+static int
+ar8327_hw_init(struct ar8xxx_priv *priv)
 {
 	struct mii_bus *bus;
+	int ret;
 	int i;
+
+	if (priv->phy->dev.of_node)
+		ret = ar8327_hw_config_of(priv, priv->phy->dev.of_node);
+	else
+		ret = ar8327_hw_config_pdata(priv,
+					     priv->phy->dev.platform_data);
+
+	if (ret)
+		return ret;
 
 	bus = priv->mii_bus;
 	for (i = 0; i < AR8327_NUM_PHYS; i++) {
@@ -1647,31 +1201,8 @@ ar8327_port_phy_init(struct ar8xxx_priv *priv)
 	}
 
 	msleep(1000);
-}
 
-static int
-ar8327_hw_init(struct ar8xxx_priv *priv)
-{
-	int ret;
-
-	if (priv->phy->dev.of_node)
-		ret = ar8327_hw_config_of(priv, priv->phy->dev.of_node);
-	else
-		ret = ar8327_hw_config_pdata(priv,
-					     priv->phy->dev.platform_data);
-
-	if (ret)
-		return ret;
-
-	ar8327_leds_init(priv);
-	ar8327_port_phy_init(priv);
 	return 0;
-}
-
-static void
-ar8327_cleanup(struct ar8xxx_priv *priv)
-{
-	ar8327_leds_cleanup(priv);
 }
 
 static void
@@ -1690,9 +1221,9 @@ ar8327_init_globals(struct ar8xxx_priv *priv)
 	    (AR8327_PORTS_ALL << AR8327_FWD_CTRL1_BC_FLOOD_S);
 	priv->write(priv, AR8327_REG_FWD_CTRL1, t);
 
-	/* enable jumbo frames */
+	/* setup MTU */
 	ar8xxx_rmw(priv, AR8327_REG_MAX_FRAME_SIZE,
-		   AR8327_MAX_FRAME_SIZE_MTU, 9018 + 8 + 2);
+		   AR8327_MAX_FRAME_SIZE_MTU, 1518 + 8 + 2);
 
 	/* Enable MIB counters */
 	ar8xxx_reg_set(priv, AR8327_REG_MODULE_EN,
@@ -1711,20 +1242,12 @@ ar8327_init_port(struct ar8xxx_priv *priv, int port)
 	else
 		t = AR8216_PORT_STATUS_LINK_AUTO;
 
-	if (port != AR8216_PORT_CPU && port != 6) {
-		/*hw limitation:if configure mac when there is traffic,
-		port MAC may work abnormal. Need disable lan&wan mac at fisrt*/
-		priv->write(priv, AR8327_REG_PORT_STATUS(port), 0);
-		msleep(100);
-		t |= AR8216_PORT_STATUS_FLOW_CONTROL;
-		priv->write(priv, AR8327_REG_PORT_STATUS(port), t);
-	} else {
-		priv->write(priv, AR8327_REG_PORT_STATUS(port), t);
-	}
-
+	priv->write(priv, AR8327_REG_PORT_STATUS(port), t);
 	priv->write(priv, AR8327_REG_PORT_HEADER(port), 0);
 
-	priv->write(priv, AR8327_REG_PORT_VLAN0(port), 0);
+	t = 1 << AR8327_PORT_VLAN0_DEF_SVID_S;
+	t |= 1 << AR8327_PORT_VLAN0_DEF_CVID_S;
+	priv->write(priv, AR8327_REG_PORT_VLAN0(port), t);
 
 	t = AR8327_PORT_VLAN1_OUT_MODE_UNTOUCH << AR8327_PORT_VLAN1_OUT_MODE_S;
 	priv->write(priv, AR8327_REG_PORT_VLAN1(port), t);
@@ -1749,7 +1272,7 @@ ar8327_atu_flush(struct ar8xxx_priv *priv)
 			      AR8327_ATU_FUNC_BUSY, 0);
 	if (!ret)
 		priv->write(priv, AR8327_REG_ATU_FUNC,
-			    AR8327_ATU_FUNC_OP_FLUSH | AR8327_ATU_FUNC_BUSY);
+			    AR8327_ATU_FUNC_OP_FLUSH);
 
 	return ret;
 }
@@ -1838,7 +1361,6 @@ ar8327_setup_port(struct ar8xxx_priv *priv, int port, u32 egress, u32 ingress,
 static const struct ar8xxx_chip ar8327_chip = {
 	.caps = AR8XXX_CAP_GIGE | AR8XXX_CAP_MIB_COUNTERS,
 	.hw_init = ar8327_hw_init,
-	.cleanup = ar8327_cleanup,
 	.init_globals = ar8327_init_globals,
 	.init_port = ar8327_init_port,
 	.setup_port = ar8327_setup_port,
@@ -1846,46 +1368,10 @@ static const struct ar8xxx_chip ar8327_chip = {
 	.atu_flush = ar8327_atu_flush,
 	.vtu_flush = ar8327_vtu_flush,
 	.vtu_load_vlan = ar8327_vtu_load_vlan,
-	.atu_dump = ar8327_atu_dump,
 
 	.num_mibs = ARRAY_SIZE(ar8236_mibs),
 	.mib_decs = ar8236_mibs,
 };
-
-static int
-ar8xxx_atu_dump(struct switch_dev *dev,
-		       const struct switch_attr *attr,
-		       struct switch_val *val)
-{
-	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-	int len=0;
-
-	if(priv->chip->atu_dump) {
-		len = priv->chip->atu_dump(priv);
-		if(len >= 0){
-			val->value.s = priv->buf;
-			val->len = len;
-		}else
-			val->len = -1;
-	}
-
-	return 0;
-}
-
-static int
-ar8xxx_atu_flush(struct switch_dev *dev,
-		       const struct switch_attr *attr,
-		       struct switch_val *val)
-{
-	int ret = 0;
-	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-
-	if(priv->chip->atu_flush)
-		ret = priv->chip->atu_flush(priv);
-	return ret;
-}
-
-
 
 static int
 ar8xxx_sw_set_vlan(struct switch_dev *dev, const struct switch_attr *attr,
@@ -2015,7 +1501,7 @@ static void
 ar8327_set_mirror_regs(struct ar8xxx_priv *priv)
 {
 	int port;
-
+ 
 	/* reset all mirror registers */
 	ar8xxx_rmw(priv, AR8327_REG_FWD_CTRL0,
 		   AR8327_FWD_CTRL0_MIRROR_PORT,
@@ -2094,51 +1580,14 @@ ar8216_set_mirror_regs(struct ar8xxx_priv *priv)
 }
 
 static void
-ar8327_set_max_frame_size_regs(struct ar8xxx_priv *priv)
-{
-	ar8xxx_rmw(priv, AR8327_REG_MAX_FRAME_SIZE,
-			AR8327_MAX_FRAME_SIZE_MTU,
-			(priv->max_frame_size + 8 + 2));
-}
-
-static void
-ar8216_set_max_frame_size_regs(struct ar8xxx_priv *priv)
-{
-	if(chip_is_ar8216(priv))
-		ar8xxx_rmw(priv, AR8216_REG_GLOBAL_CTRL,
-				AR8216_GCTRL_MTU,
-				(priv->max_frame_size + 8 + 2));
-	else if(chip_is_ar8316(priv))
-		ar8xxx_rmw(priv, AR8216_REG_GLOBAL_CTRL,
-				AR8316_GCTRL_MTU,
-				(priv->max_frame_size + 8 + 2));
-	else if(chip_is_ar8236(priv))
-		ar8xxx_rmw(priv, AR8216_REG_GLOBAL_CTRL,
-				AR8236_GCTRL_MTU,
-				(priv->max_frame_size + 8 + 2));
-}
-
-
-static void
 ar8xxx_set_mirror_regs(struct ar8xxx_priv *priv)
 {
-	if (chip_is_ar8327(priv) || chip_is_ar8337(priv)) {
+	if (chip_is_ar8327(priv)) {
 		ar8327_set_mirror_regs(priv);
 	} else {
 		ar8216_set_mirror_regs(priv);
 	}
 }
-
-static void
-ar8xxx_set_max_frame_size_regs(struct ar8xxx_priv *priv)
-{
-	if (chip_is_ar8327(priv) || chip_is_ar8337(priv)) {
-		ar8327_set_max_frame_size_regs(priv);
-	} else {
-		ar8216_set_max_frame_size_regs(priv);
-	}
-}
-
 
 static int
 ar8xxx_sw_hw_apply(struct switch_dev *dev)
@@ -2203,10 +1652,9 @@ ar8xxx_sw_hw_apply(struct switch_dev *dev)
 		priv->chip->setup_port(priv, i, egress, ingress, portmask[i],
 				       pvid);
 	}
-
+	
 	ar8xxx_set_mirror_regs(priv);
-	ar8xxx_set_max_frame_size_regs(priv);
-
+	
 	mutex_unlock(&priv->reg_mutex);
 	return 0;
 }
@@ -2232,8 +1680,7 @@ ar8xxx_sw_reset_switch(struct switch_dev *dev)
 	priv->mirror_tx = false;
 	priv->source_port = 0;
 	priv->monitor_port = 0;
-	priv->max_frame_size = AR8XXX_MAX_FRAME_SIZE;
-
+	
 	priv->chip->init_globals(priv);
 
 	mutex_unlock(&priv->reg_mutex);
@@ -2275,7 +1722,7 @@ ar8xxx_sw_set_mirror_rx_enable(struct switch_dev *dev,
 			       struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-
+	
 	mutex_lock(&priv->reg_mutex);
 	priv->mirror_rx = !!val->value.i;
 	ar8xxx_set_mirror_regs(priv);
@@ -2325,7 +1772,7 @@ ar8xxx_sw_set_mirror_monitor_port(struct switch_dev *dev,
 				  struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-
+	
 	mutex_lock(&priv->reg_mutex);
 	priv->monitor_port = val->value.i;
 	ar8xxx_set_mirror_regs(priv);
@@ -2350,7 +1797,7 @@ ar8xxx_sw_set_mirror_source_port(struct switch_dev *dev,
 				 struct switch_val *val)
 {
 	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-
+	
 	mutex_lock(&priv->reg_mutex);
 	priv->source_port = val->value.i;
 	ar8xxx_set_mirror_regs(priv);
@@ -2447,32 +1894,6 @@ unlock:
 	return ret;
 }
 
-static int
-ar8xxx_sw_set_max_frame_size(struct switch_dev *dev,
-				 const struct switch_attr *attr,
-				 struct switch_val *val)
-{
-	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-
-	mutex_lock(&priv->reg_mutex);
-	priv->max_frame_size = val->value.i;
-	ar8xxx_set_max_frame_size_regs(priv);
-	mutex_unlock(&priv->reg_mutex);
-
-	return 0;
-}
-
-static int
-ar8xxx_sw_get_max_frame_size(struct switch_dev *dev,
-				 const struct switch_attr *attr,
-				 struct switch_val *val)
-{
-	struct ar8xxx_priv *priv = swdev_to_ar8xxx(dev);
-	val->value.i = priv->max_frame_size;
-	return 0;
-}
-
-
 static struct switch_attr ar8xxx_sw_attr_globals[] = {
 	{
 		.type = SWITCH_TYPE_INT,
@@ -2510,7 +1931,7 @@ static struct switch_attr ar8xxx_sw_attr_globals[] = {
 		.description = "Mirror monitor port",
 		.set = ar8xxx_sw_set_mirror_monitor_port,
 		.get = ar8xxx_sw_get_mirror_monitor_port,
-		.max = AR8216_NUM_PORTS - 1
+		.max = AR8216_NUM_PORTS - 1 
 	},
 	{
 		.type = SWITCH_TYPE_INT,
@@ -2519,27 +1940,7 @@ static struct switch_attr ar8xxx_sw_attr_globals[] = {
 		.set = ar8xxx_sw_set_mirror_source_port,
 		.get = ar8xxx_sw_get_mirror_source_port,
 		.max = AR8216_NUM_PORTS - 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "max_frame_size",
-		.description = "Max frame size can be received and transmitted by mac",
-		.set = ar8xxx_sw_set_max_frame_size,
-		.get = ar8xxx_sw_get_max_frame_size,
-		.max = AR8XXX_MAX_FRAME_SIZE
-	},
-	{
-		.type = SWITCH_TYPE_NOVAL,
-		.name = "flush_arl",
-		.description = "Flush ARL table",
-		.set = ar8xxx_atu_flush,
-	},
-	{
-		.type = SWITCH_TYPE_STRING,
-		.name = "dump_arl",
-		.description = "Dump ARL table with mac and port map",
-		.get = ar8xxx_atu_dump,
-	},
+ 	},
 };
 
 static struct switch_attr ar8327_sw_attr_globals[] = {
@@ -2579,7 +1980,7 @@ static struct switch_attr ar8327_sw_attr_globals[] = {
 		.description = "Mirror monitor port",
 		.set = ar8xxx_sw_set_mirror_monitor_port,
 		.get = ar8xxx_sw_get_mirror_monitor_port,
-		.max = AR8327_NUM_PORTS - 1
+		.max = AR8327_NUM_PORTS - 1 
 	},
 	{
 		.type = SWITCH_TYPE_INT,
@@ -2588,27 +1989,7 @@ static struct switch_attr ar8327_sw_attr_globals[] = {
 		.set = ar8xxx_sw_set_mirror_source_port,
 		.get = ar8xxx_sw_get_mirror_source_port,
 		.max = AR8327_NUM_PORTS - 1
-	},
-	{
-		.type = SWITCH_TYPE_INT,
-		.name = "max_frame_size",
-		.description = "Max frame size can be received and transmitted by mac",
-		.set = ar8xxx_sw_set_max_frame_size,
-		.get = ar8xxx_sw_get_max_frame_size,
-		.max = AR8XXX_MAX_FRAME_SIZE
-	},
-	{
-		.type = SWITCH_TYPE_NOVAL,
-		.name = "flush_arl",
-		.description = "Flush ARL table",
-		.set = ar8xxx_atu_flush,
-	},
-	{
-		.type = SWITCH_TYPE_STRING,
-		.name = "dump_arl",
-		.description = "Dump ARL table with mac and port map",
-		.get = ar8xxx_atu_dump,
-	},
+ 	},
 };
 
 static struct switch_attr ar8xxx_sw_attr_port[] = {
@@ -2723,10 +2104,6 @@ ar8xxx_id_chip(struct ar8xxx_priv *priv)
 		priv->mii_lo_first = true;
 		priv->chip = &ar8327_chip;
 		break;
-	case AR8XXX_VER_AR8337:
-		priv->mii_lo_first = true;
-		priv->chip = &ar8327_chip;
-		break;
 	default:
 		pr_err("ar8216: Unknown Atheros device [ver=%d, rev=%d]\n",
 		       priv->chip_ver, priv->chip_rev);
@@ -2821,9 +2198,6 @@ ar8xxx_create(void)
 static void
 ar8xxx_free(struct ar8xxx_priv *priv)
 {
-	if (priv->chip && priv->chip->cleanup)
-		priv->chip->cleanup(priv);
-
 	kfree(priv->mib_stats);
 	kfree(priv);
 }
@@ -2838,7 +2212,6 @@ ar8xxx_create_mii(struct mii_bus *bus)
 		priv->mii_bus = bus;
 		priv->read = ar8xxx_mii_read;
 		priv->write = ar8xxx_mii_write;
-		priv->rmw = ar8xxx_mii_rmw;
 	}
 
 	return priv;
@@ -2868,11 +2241,6 @@ ar8xxx_probe_switch(struct ar8xxx_priv *priv)
 		swdev->ports = AR8216_NUM_PORTS;
 	} else if (chip_is_ar8327(priv)) {
 		swdev->name = "Atheros AR8327";
-		swdev->vlans = AR8X16_MAX_VLANS;
-		swdev->ports = AR8327_NUM_PORTS;
-		swdev->ops = &ar8327_sw_ops;
-	} else if (chip_is_ar8337(priv)) {
-		swdev->name = "Atheros AR8337";
 		swdev->vlans = AR8X16_MAX_VLANS;
 		swdev->ports = AR8327_NUM_PORTS;
 		swdev->ops = &ar8327_sw_ops;
@@ -2921,11 +2289,8 @@ ar8xxx_phy_config_init(struct phy_device *phydev)
 	if (WARN_ON(!priv))
 		return -ENODEV;
 
-	if (chip_is_ar8327(priv) || chip_is_ar8337(priv)) {
-		if(phydev->addr == 0)
-			ar8327_port_phy_init(priv);
+	if (chip_is_ar8327(priv))
 		return 0;
-	}
 
 	priv->phy = phydev;
 
@@ -3010,8 +2375,7 @@ ar8xxx_phy_config_aneg(struct phy_device *phydev)
 
 static const u32 ar8xxx_phy_ids[] = {
 	0x004dd033,
-	0x004dd034, /* AR8327 */
-	0x004dd036, /* AR8337 */
+	0x004dd034,
 	0x004dd041,
 	0x004dd042,
 };
@@ -3048,53 +2412,16 @@ ar8xxx_is_possible(struct mii_bus *bus)
 	return true;
 }
 
-static int ar8xxx_regmap_read(void *ctx, uint32_t reg, uint32_t *val) {
-	struct ar8xxx_priv *priv = (struct ar8xxx_priv *) ctx;
-
-	*val = ar8xxx_mii_read(priv, reg);
-
-	return 0;
-}
-
-static int ar8xxx_regmap_write(void *ctx, uint32_t reg, uint32_t val) {
-	struct ar8xxx_priv *priv = (struct ar8xxx_priv *) ctx;
-
-	ar8xxx_mii_write(priv, reg, val);
-
-	return 0;
-}
-
-static const struct regmap_range ar8xxx_readable_ranges[] = {
-	regmap_reg_range(0x0000, 0x00e0), /* Global control */
-	regmap_reg_range(0x0100, 0x0168), /* EEE control */
-	regmap_reg_range(0x0200, 0x0270), /* Parser control */
-	regmap_reg_range(0x0400, 0x0454), /* ACL */
-	regmap_reg_range(0x0600, 0x0718), /* Lookup */
-	regmap_reg_range(0x0800, 0x0b70), /* QM */
-	regmap_reg_range(0x0C00, 0x0c80), /* PKT */
-};
-
-static struct regmap_access_table ar8xxx_readable_table = {
-	.yes_ranges = ar8xxx_readable_ranges,
-	.n_yes_ranges = ARRAY_SIZE(ar8xxx_readable_ranges),
-};
-
-struct regmap_config ar8xxx_regmap_config = {
-	.reg_bits = 16,
-	.val_bits = 32,
-	.reg_stride = 4,
-	.max_register = 0x0c80, /* end PKT range */
-	.reg_read = ar8xxx_regmap_read,
-	.reg_write = ar8xxx_regmap_write,
-	.rd_table = &ar8xxx_readable_table,
-};
-
 static int
 ar8xxx_phy_probe(struct phy_device *phydev)
 {
 	struct ar8xxx_priv *priv;
 	struct switch_dev *swdev;
 	int ret;
+
+	/* skip PHYs at unused adresses */
+	if (phydev->addr != 0 && phydev->addr != 4)
+		return -ENODEV;
 
 	if (!ar8xxx_is_possible(phydev->bus))
 		return -ENODEV;
@@ -3120,12 +2447,6 @@ ar8xxx_phy_probe(struct phy_device *phydev)
 	if (ret)
 		goto free_priv;
 
-	priv->regmap = devm_regmap_init(&phydev->dev, NULL, priv,
-					&ar8xxx_regmap_config);
-
-	if (IS_ERR(priv->regmap))
-		pr_warn("%s: regmap initialization failed", swdev->devname);
-
 	pr_info("%s: %s rev. %u switch registered on %s\n",
 		swdev->devname, swdev->name, priv->chip_rev,
 		dev_name(&priv->mii_bus->dev));
@@ -3142,7 +2463,7 @@ found:
 			phydev->advertising = ADVERTISED_100baseT_Full;
 		}
 
-		if (chip_is_ar8327(priv) || chip_is_ar8337(priv)) {
+		if (chip_is_ar8327(priv)) {
 			priv->phy = phydev;
 
 			ret = ar8xxx_start(priv);
@@ -3229,14 +2550,7 @@ static struct phy_driver ar8xxx_phy_driver = {
 int __init
 ar8xxx_init(void)
 {
-	if ( no_avmnet ){
-		pr_err("no_avmnet - init ar8216 driver\n");
-		return phy_driver_register(&ar8xxx_phy_driver);
-	}
-	else {
-		pr_err("using avmnet - skipping - ar8216 driver init\n");
-		return 0;
-	}
+	return phy_driver_register(&ar8xxx_phy_driver);
 }
 
 void __exit

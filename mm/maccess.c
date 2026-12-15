@@ -23,6 +23,11 @@ long __probe_kernel_read(void *dst, const void *src, size_t size)
 	long ret;
 	mm_segment_t old_fs = get_fs();
 
+#if defined(CONFIG_LTQ) && defined(CONFIG_EVA_2GB)
+	if ((unsigned long)src < CAC_BASE)
+		return -EFAULT;
+#endif
+
 	set_fs(KERNEL_DS);
 	pagefault_disable();
 	ret = __copy_from_user_inatomic(dst,

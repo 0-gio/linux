@@ -35,10 +35,7 @@
 #include <asm/mipsmtregs.h>
 #include <asm/mips_mt.h>
 #include <asm/gic.h>
-#ifdef CONFIG_AVM_ENHANCED
 #include <asm/yield_context.h>
-#include <asm/dsp.h>
-#endif
 
 static void __init smvp_copy_vpe_config(void)
 {
@@ -117,38 +114,17 @@ static void __init smvp_tc_init(unsigned int tc, unsigned int mvpconf0)
 	write_tc_c0_tchalt(TCHALT_H);
 }
 
-__attribute__((unused))
-static void mp_send_ipi_single(int cpu, unsigned int action)
-{
-	unsigned long flags;
-
-	local_irq_save(flags);
-
-	switch (action) {
-	case SMP_CALL_FUNCTION:
-		gic_send_ipi(plat_ipi_call_int_xlate(cpu));
-		break;
-
-	case SMP_RESCHEDULE_YOURSELF:
-		gic_send_ipi(plat_ipi_resched_int_xlate(cpu));
-		break;
-	}
-
-	local_irq_restore(flags);
-}
-
 static void vsmp_send_ipi_single(int cpu, unsigned int action)
 {
 	int i;
 	unsigned long flags;
 	int vpflags;
-
-#if defined(CONFIG_MIPS_GIC_IPI)
+#ifdef CONFIG_IRQ_GIC
 	if (gic_present) {
 		gic_send_ipi_single(cpu, action);
 		return;
 	}
-#endif
+#endif /* CONFIG_IRQ_GIC */
 	local_irq_save(flags);
 
 	vpflags = dvpe();	/* can't access the other CPU's registers whilst MVPE enabled */
@@ -182,27 +158,29 @@ static void vsmp_send_ipi_mask(const struct cpumask *mask, unsigned int action)
 
 static void __cpuinit vsmp_init_secondary(void)
 {
-	struct cpuinfo_mips *c = &current_cpu_data;
-
-#ifdef CONFIG_AVM_ENHANCED
-    init_dsp(); /* initialize DSP register cpu1 */
-    write_c0_errorepc(0);
-#endif
-	c->core = (read_c0_ebase() & 0x3ff) >> (fls(smp_num_siblings)-1);
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
-	if (cpu_has_mipsmt)
-		c->vpe_id = (read_c0_tcbind() >> TCBIND_CURVPE_SHIFT) & TCBIND_CURVPE;
-#endif
-
 #ifdef CONFIG_IRQ_GIC
 	/* This is Malta specific: IPI,performance and timer interrupts */
-	if (gic_present)
-		change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 |
-					 STATUSF_IP6 | STATUSF_IP7);
-	else
+	if (gic_present) {
+#ifdef CONFIG_SOC_GRX500
+	/* Assume GIC is present */
+	change_c0_status(ST0_IM, STATUSF_IP2 | STATUSF_IP3 | STATUSF_IP4 |
+			STATUSF_IP5 | STATUSF_IP6 | STATUSF_IP7);
+#else
+	/* Assume GIC is present */
+	change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 | STATUSF_IP6 |
+				 STATUSF_IP7);
 #endif
+	} else {
+#endif
+#ifdef CONFIG_SOC_XWAY
+		set_c0_status(ST0_IM); //enable all the interrupt lines.
+#else
 		change_c0_status(ST0_IM, STATUSF_IP0 | STATUSF_IP1 |
 					 STATUSF_IP6 | STATUSF_IP7);
+#endif
+#ifdef CONFIG_IRQ_GIC
+	}
+#endif
 }
 
 static void __cpuinit vsmp_smp_finish(void)
@@ -224,20 +202,13 @@ static void __cpuinit vsmp_smp_finish(void)
 static void vsmp_cpus_done(void)
 {
 	pr_debug("SMPMT: CPU%d: vsmp_cpus_done\n", smp_processor_id());
-#ifdef CONFIG_AVM_ENHANCED
-#if defined(CONFIG_LANTIQ)
-    if(NR_CPUS <= LANTIQ_YIELD_TC1) {
-#if LANTIQ_YIELD_MASK_TC1 > 0
-        yield_context_init_on(1, LANTIQ_YIELD_TC1, LANTIQ_YIELD_MASK_TC1);
-#endif
-#if LANTIQ_YIELD_MASK_TC2 > 0
-        yield_context_init_on(0, LANTIQ_YIELD_TC2, LANTIQ_YIELD_MASK_TC2);
-#endif
-    }
-#endif/*--- #if defined(CONFIG_LANTIQ) ---*/
-#endif/*--- #ifdef CONFIG_AVM_ENHANCED ---*/
+#if defined(CONFIG_LANTIQ) && 0
+    yield_context_init_on(1, LANTIQ_YIELD_TC, LANTIQ_YIELD_MASK);
+#if defined(CONFIG_VR9) && defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD)
+    yield_context_init_on(0, LANTIQ_YIELD_TC2, LANTIQ_YIELD_MASK2);
+#endif/*--- #if defined(CONFIG_VR9) ---*/
+#endif/*--- #if defined(CONFIG_YIELD_TC) ---*/
 }
-
 
 /*
  * Setup the PC, SP, and GP of a secondary processor and start it

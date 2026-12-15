@@ -30,10 +30,8 @@ extern int pmdp_set_access_flags(struct vm_area_struct *vma,
 #endif
 
 #ifndef __HAVE_ARCH_PTEP_TEST_AND_CLEAR_YOUNG
-static inline int ptep_test_and_clear_young(struct vm_area_struct *vma
-					    __maybe_unused,
-					    unsigned long address
-					    __maybe_unused,
+static inline int ptep_test_and_clear_young(struct vm_area_struct *vma __maybe_unused,
+					    unsigned long address __maybe_unused,
 					    pte_t *ptep)
 {
 	pte_t pte = *ptep;
@@ -61,10 +59,8 @@ static inline int pmdp_test_and_clear_young(struct vm_area_struct *vma,
 	return r;
 }
 #else /* CONFIG_TRANSPARENT_HUGEPAGE */
-static inline int pmdp_test_and_clear_young(struct vm_area_struct *vma
-					    __maybe_unused,
-					    unsigned long address
-					    __maybe_unused,
+static inline int pmdp_test_and_clear_young(struct vm_area_struct *vma __maybe_unused,
+					    unsigned long address __maybe_unused,
 					    pmd_t *pmdp __maybe_unused)
 {
 	BUG();
@@ -84,8 +80,8 @@ int pmdp_clear_flush_young(struct vm_area_struct *vma,
 #endif
 
 #ifndef __HAVE_ARCH_PTEP_GET_AND_CLEAR
-static inline pte_t ptep_get_and_clear(struct mm_struct *mm __maybe_unused,
-				       unsigned long address __maybe_unused,
+static inline pte_t ptep_get_and_clear(struct mm_struct *mm,
+				       unsigned long address,
 				       pte_t *ptep)
 {
 	pte_t pte = *ptep;
@@ -124,10 +120,10 @@ static inline pte_t ptep_get_and_clear_full(struct mm_struct *mm,
  * not present, or in the process of an address space destruction.
  */
 #ifndef __HAVE_ARCH_PTE_CLEAR_NOT_PRESENT_FULL
-static inline void pte_clear_not_present_full(
-			      struct mm_struct *mm __maybe_unused,
-			      unsigned long address __maybe_unused,
-			      pte_t *ptep, int full __maybe_unused)
+static inline void pte_clear_not_present_full(struct mm_struct *mm,
+					      unsigned long address,
+					      pte_t *ptep,
+					      int full __maybe_unused)
 {
 	pte_clear(mm, address, ptep);
 }
@@ -147,9 +143,7 @@ extern pmd_t pmdp_clear_flush(struct vm_area_struct *vma,
 
 #ifndef __HAVE_ARCH_PTEP_SET_WRPROTECT
 struct mm_struct;
-static inline void ptep_set_wrprotect(struct mm_struct *mm __maybe_unused,
-				      unsigned long address __maybe_unused,
-				      pte_t *ptep)
+static inline void ptep_set_wrprotect(struct mm_struct *mm __maybe_unused, unsigned long address __maybe_unused, pte_t *ptep)
 {
 	pte_t old_pte = *ptep;
 	set_pte_at(mm, address, ptep, pte_wrprotect(old_pte));
@@ -166,8 +160,7 @@ static inline void pmdp_set_wrprotect(struct mm_struct *mm,
 }
 #else /* CONFIG_TRANSPARENT_HUGEPAGE */
 static inline void pmdp_set_wrprotect(struct mm_struct *mm __maybe_unused,
-				      unsigned long address __maybe_unused,
-				      pmd_t *pmdp __maybe_unused)
+				      unsigned long address __maybe_unused, pmd_t *pmdp __maybe_unused)
 {
 	BUG();
 }
@@ -206,8 +199,7 @@ static inline int pmd_same(pmd_t pmd_a, pmd_t pmd_b)
 	return pmd_val(pmd_a) == pmd_val(pmd_b);
 }
 #else /* CONFIG_TRANSPARENT_HUGEPAGE */
-static inline int pmd_same(pmd_t pmd_a __maybe_unused,
-			   pmd_t pmd_b __maybe_unused)
+static inline int pmd_same(pmd_t pmd_a __maybe_unused, pmd_t pmd_b __maybe_unused)
 {
 	BUG();
 	return 0;
@@ -322,8 +314,7 @@ static inline pte_t __ptep_modify_prot_start(struct mm_struct *mm,
 	return ptep_get_and_clear(mm, addr, ptep);
 }
 
-static inline void __ptep_modify_prot_commit(struct mm_struct *mm
-					     __maybe_unused,
+static inline void __ptep_modify_prot_commit(struct mm_struct *mm __maybe_unused,
 					     unsigned long addr __maybe_unused,
 					     pte_t *ptep, pte_t pte)
 {
@@ -416,10 +407,8 @@ static inline void ptep_modify_prot_commit(struct mm_struct *mm,
  * track_pfn_remap is called when a _new_ pfn mapping is being established
  * by remap_pfn_range() for physical range indicated by pfn and size.
  */
-static inline int track_pfn_remap(struct vm_area_struct *vma __maybe_unused,
-				  pgprot_t *prot __maybe_unused,
-				  unsigned long pfn __maybe_unused,
-				  unsigned long addr __maybe_unused,
+static inline int track_pfn_remap(struct vm_area_struct *vma __maybe_unused, pgprot_t *prot __maybe_unused,
+				  unsigned long pfn __maybe_unused, unsigned long addr __maybe_unused,
 				  unsigned long size __maybe_unused)
 {
 	return 0;
@@ -429,8 +418,7 @@ static inline int track_pfn_remap(struct vm_area_struct *vma __maybe_unused,
  * track_pfn_insert is called when a _new_ single pfn is established
  * by vm_insert_pfn().
  */
-static inline int track_pfn_insert(struct vm_area_struct *vma __maybe_unused,
-				   pgprot_t *prot __maybe_unused,
+static inline int track_pfn_insert(struct vm_area_struct *vma __maybe_unused, pgprot_t *prot __maybe_unused,
 				   unsigned long pfn __maybe_unused)
 {
 	return 0;
@@ -451,8 +439,7 @@ static inline int track_pfn_copy(struct vm_area_struct *vma __maybe_unused)
  * can be for the entire vma (in which case pfn, size are zero).
  */
 static inline void untrack_pfn(struct vm_area_struct *vma __maybe_unused,
-			       unsigned long pfn __maybe_unused,
-			       unsigned long size __maybe_unused)
+			       unsigned long pfn __maybe_unused, unsigned long size __maybe_unused)
 {
 }
 #else
@@ -483,7 +470,7 @@ static inline int is_zero_pfn(unsigned long pfn)
 	return pfn == zero_pfn;
 }
 
-static inline unsigned long my_zero_pfn(unsigned long addr __maybe_unused)
+static inline unsigned long my_zero_pfn(unsigned long addr)
 {
 	extern unsigned long zero_pfn;
 	return zero_pfn;

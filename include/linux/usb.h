@@ -567,7 +567,7 @@ struct usb_device {
 	unsigned usb2_hw_lpm_enabled:1;
 	unsigned usb3_lpm_enabled:1;
 
-#if 1 /* == 20150309 AVM/WK  Extension: Reserve a device for usermode access == */
+#if 1 /* == 20150902 AVM/WK CHANGESET: noprobe Extension for AURA == */
 	unsigned noprobe:1;
 #endif
 
@@ -604,7 +604,7 @@ struct usb_device {
 	unsigned long avm_usb_suspend_last_busy;
 
 	atomic_t avm_use_count;
-
+	
 	struct timer_list	suspend_timer;
 	struct work_struct avm_usb_suspend_ws;	/* for suspend in atomic context */
 #endif
@@ -721,6 +721,7 @@ static inline bool usb_device_supports_ltm(struct usb_device *udev)
 	return udev->bos->ss_cap->bmAttributes & USB_LTM_SUPPORT;
 }
 
+extern struct usb_device *usb_find_device_by_name(const char *name);
 
 /*-------------------------------------------------------------------------*/
 

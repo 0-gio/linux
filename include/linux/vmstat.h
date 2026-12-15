@@ -254,11 +254,11 @@ static inline void __dec_zone_page_state(struct page *page,
 
 #define set_pgdat_percpu_threshold(pgdat, callback) { }
 
-static inline void refresh_cpu_vm_stats(int cpu __attribute__((unused))) { }
-static inline void refresh_zone_stat_thresholds(void __attribute__((unused))) { }
+static inline void refresh_cpu_vm_stats(int cpu) { }
+static inline void refresh_zone_stat_thresholds(void) { }
 
-static inline void drain_zonestat(struct zone *zone __attribute__((unused)),
-			struct per_cpu_pageset *pset __attribute__((unused))) { }
+static inline void drain_zonestat(struct zone *zone,
+			struct per_cpu_pageset *pset) { }
 #endif		/* CONFIG_SMP */
 
 static inline void __mod_zone_freepage_state(struct zone *zone, int nr_pages,

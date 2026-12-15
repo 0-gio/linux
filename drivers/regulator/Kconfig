@@ -300,18 +300,6 @@ config REGULATOR_PCF50633
 	 Say Y here to support the voltage regulators and convertors
 	 on PCF50633
 
-config REGULATOR_QCOM_RPM
-	tristate "Qualcomm RPM regulator driver"
-	depends on MFD_QCOM_RPM
-	help
-	  If you say yes to this option, support will be included for the
-	  regulators exposed by the Resource Power Manager found in Qualcomm
-	  8660, 8960 and 8064 based devices.
-
-	  Say M here if you want to include support for the regulators on the
-	  Qualcomm RPM as a module. The module will be named
-	  "qcom_rpm-regulator".
-
 config REGULATOR_RC5T583
 	tristate "RICOH RC5T583 Power regulators"
 	depends on MFD_RC5T583
@@ -376,6 +364,12 @@ config REGULATOR_PALMAS
 	  The regulators available on Palmas series chips vary depending
 	  on the muxing. This is handled automatically in the driver by
 	  reading the mux info from OTP.
+
+config REGULATOR_MP8864
+    bool "MPS MP8864 Power regulators"
+    depends on I2C
+    help
+      This driver supports MP8864 voltage regulator chips.
 
 config REGULATOR_TPS51632
 	tristate "TI TPS51632 Power Regulator"
@@ -449,6 +443,14 @@ config REGULATOR_TPS6524X
 	  voltage regulators.  This device is interfaced using a customized
 	  serial interface currently supported on the sequencer serial
 	  port controller.
+
+config REGULATOR_TPS65273
+    tristate "TI TPS65273 Power regulators"
+    depends on I2C
+    help
+      This driver supports TPS65273 voltage regulator chips. TPS65273
+      provides dual synchronous step-down converters with I2C controlled
+      VID and current sharing.
 
 config REGULATOR_TPS6586X
 	tristate "TI TPS6586X Power regulators"

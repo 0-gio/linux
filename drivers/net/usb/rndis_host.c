@@ -383,7 +383,7 @@ generic_rndis_bind(struct usbnet *dev, struct usb_interface *intf, int flags)
 		net->mtu = dev->hard_mtu - net->hard_header_len;
 	}
 
-	/* == 20150325 AVM/WK - FIX from 2.6.32: Adjust Rx Buffer Size == */
+/* == 20150914 AVM/WK - FIX for buggy ZTE Modems: Adjust Rx Buffer Size == */
 #if 1
 	if (tmp > dev->rx_urb_size) {
 		dev->rx_urb_size = 4096;

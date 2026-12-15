@@ -61,6 +61,10 @@
 
 #define IFF_ECHO	0x40000		/* echo sent packets		*/
 
+#define IFF_NOMULTIPATH	0x80000		/* Disable for MPTCP 		*/
+#define IFF_MPBACKUP	0x100000	/* Use as backup path for MPTCP */
+#define IFF_MPMASTER    0x200000	/* Use as backup path for MPTCP */
+
 #define IFF_VOLATILE	(IFF_LOOPBACK|IFF_POINTOPOINT|IFF_BROADCAST|IFF_ECHO|\
 		IFF_MASTER|IFF_SLAVE|IFF_RUNNING|IFF_LOWER_UP|IFF_DORMANT)
 
@@ -72,6 +76,7 @@
 #define IFF_MASTER_ALB	0x10		/* bonding master, balance-alb.	*/
 #define IFF_BONDING	0x20		/* bonding master or slave	*/
 #define IFF_SLAVE_NEEDARP 0x40		/* need ARPs for validation	*/
+#define IFF_BR2684     0x80            /* nas RFC2684 interface        */
 #define IFF_ISATAP	0x80		/* ISATAP interface (RFC4214)	*/
 #define IFF_MASTER_ARPMON 0x100		/* bonding master, ARP mon in use */
 #define IFF_WAN_HDLC	0x200		/* WAN HDLC device		*/
@@ -91,11 +96,8 @@
 #define IFF_SUPP_NOFCS	0x80000		/* device supports sending custom FCS */
 #define IFF_LIVE_ADDR_CHANGE 0x100000	/* device supports hardware address
 					 * change when it's running */
-#define IFF_AVM_WLAN_OFFLOAD_DEVICE 0x200000 /* wlan offload devices need special handling in ioctrl code */
-#define IFF_MACVLAN 0x400000		/* Macvlan device */
-#define IFF_NO_IP_ALIGN	0x800000	/* do not ip-align allocated rx pkts */
-#define IFF_AVM_INTERNAL_VLAN_DEV 0x1000000 /* internal vlan tagging for switch port seperation */
-
+#define IFF_NO_IP_ALIGN	0x200000	/* do not ip-align allocated rx pkts */
+#define IFF_PPA_DUMMY	0x400000
 
 #define IF_GET_IFACE	0x0001		/* for querying only */
 #define IF_GET_PROTO	0x0002

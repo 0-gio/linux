@@ -89,13 +89,13 @@ struct va_format {
 
 /*
  * Dummy printk for disabled debugging statements to use whilst maintaining
- * gcc's format and side-effect checking.
+ * gcc's format checking.
  */
-static inline __printf(1, 2)
-int no_printk(const char *fmt __maybe_unused, ...)
-{
-	return 0;
-}
+#define no_printk(fmt, ...)			\
+do {						\
+	if (0)					\
+		printk(fmt, ##__VA_ARGS__);	\
+} while (0)
 
 #ifdef CONFIG_EARLY_PRINTK
 extern asmlinkage __printf(1, 2)
@@ -133,7 +133,7 @@ extern int printk_avm_console_bend(unsigned int activate);
 #endif
 
 /*
- * Special printk facility for scheduler/timekeeping use only, _DO_NOT_USE_ !
+ * Special printk facility for scheduler use only, _DO_NOT_USE_ !
  */
 __printf(1, 2) __cold int printk_deferred(const char *fmt, ...);
 
@@ -195,7 +195,7 @@ int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
 }
 
 static inline __printf(1, 2) __cold
-int printk_sched(const char *s __maybe_unused, ...)
+int printk_deferred(const char *s __maybe_unused, ...)
 {
 	return 0;
 }

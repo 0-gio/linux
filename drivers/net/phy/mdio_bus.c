@@ -237,7 +237,7 @@ static void mdiobus_setup_phydev_from_boardinfo(struct mii_bus *bus,
 {
 	if (strcmp(bus->id, bi->bus_id) ||
 	    bi->phy_addr != phydev->addr)
-		return;
+	    return;
 
 	phydev->dev.platform_data = (void *) bi->platform_data;
 }

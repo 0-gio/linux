@@ -112,7 +112,8 @@ static inline void fsnotify_move(struct inode *old_dir, struct inode *new_dir,
 	if (old_dir == new_dir) {
 		old_dir_mask |= FS_DN_RENAME;
 		old_dir_dentry = NULL;
-	} else {
+	}
+	else {
 		old_dir_dentry = hlist_entry(old_dir->i_dentry.first, struct dentry, d_u.d_alias);
 	}
 

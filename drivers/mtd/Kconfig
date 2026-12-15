@@ -12,6 +12,32 @@ menuconfig MTD
 
 if MTD
 
+menu "OpenWrt specific MTD options"
+
+config MTD_ROOTFS_ROOT_DEV
+	bool "Automatically set 'rootfs' partition to be root filesystem"
+	default y
+
+config MTD_ROOTFS_SPLIT
+	bool "Automatically split 'rootfs' partition for squashfs"
+	default y
+
+config MTD_SPLIT_FIRMWARE
+	bool "Automatically split firmware partition for kernel+rootfs"
+	default y
+
+config MTD_SPLIT_FIRMWARE_NAME
+	string "Firmware partition name"
+	depends on MTD_SPLIT_FIRMWARE
+	default "firmware"
+
+config MTD_UIMAGE_SPLIT
+	bool "Enable split support for firmware partitions containing a uImage"
+	depends on MTD_SPLIT_FIRMWARE
+	default y
+
+endmenu
+
 config MTD_TESTS
 	tristate "MTD tests support (DANGEROUS)"
 	depends on m
@@ -22,16 +48,6 @@ config MTD_TESTS
 
 	  WARNING: some of the tests will ERASE entire MTD device which they
 	  test. Do not use these tests unless you really know what you do.
-
-config MTD_ROOTFS_ROOT_DEV
-	bool "Automatically set 'rootfs' partition to be root filesystem"
-	depends on MTD_PARTITIONS
-	default y
-
-config MTD_ROOTFS_SPLIT
-	bool "Automatically split 'rootfs' partition for squashfs"
-	depends on MTD_PARTITIONS
-	default y
 
 config MTD_REDBOOT_PARTS
 	tristate "RedBoot partition table parsing"
@@ -167,7 +183,7 @@ config MTD_BCM47XX_PARTS
 
 config MTD_MYLOADER_PARTS
 	tristate "MyLoader partition parsing"
-	depends on MTD_PARTITIONS && (ADM5120 || ATHEROS_AR231X || ATHEROS_AR71XX)
+	depends on ADM5120 || ATHEROS_AR231X || ATHEROS_AR71XX || ATH79
 	---help---
 	  MyLoader is a bootloader which allows the user to define partitions
 	  in flash devices, by putting a table in the second erase block
@@ -348,6 +364,6 @@ source "drivers/mtd/lpddr/Kconfig"
 
 source "drivers/mtd/ubi/Kconfig"
 
-source "drivers/mtd/Kconfig.ifx"
+source "drivers/mtd/ltq-spinand/Kconfig"
 
 endif # MTD

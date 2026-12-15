@@ -70,6 +70,7 @@
 	__asm__ __volatile__(			\
 		".set	push\n\t"		\
 		".set	noreorder\n\t"		\
+		".set	mips32r2\n\t"		\
 		"sync\n\t"			\
 		".set	pop"			\
 		: /* no output */		\
@@ -106,6 +107,7 @@
 	__asm__ __volatile__(			\
 		".set	push\n\t"		\
 		".set	noreorder\n\t"		\
+		".set	mips32r2\n\t"		\
 		"lw	$0,%0\n\t"		\
 		"sync\n\t"			\
 		"lw	$0,%0\n\t"		\

@@ -27,12 +27,6 @@
  *				calculate ICV correctly.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
- 
 #define pr_fmt(fmt) "IPv6: " fmt
 
 #include <linux/errno.h>
@@ -490,14 +484,6 @@ static int ip6_frag_reasm(struct frag_queue *fq, struct sk_buff *prev,
 			head->len += fp->len;
 			head->truesize += fp->truesize;
 		}
-#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
-        /* Sum up all fragments usReceivedLength and store in head SKB and set
-           all fragments usReceivedLength to zero. Please refer to ip_fragment
-           in ip_output.c file .
-         */
-        head->apFlowData.bwmonInfo.usReceivedLength += fp->apFlowData.bwmonInfo.usReceivedLength;
-        fp->apFlowData.bwmonInfo.usReceivedLength = 0 ;
-#endif
 		fp = next;
 	}
 	sub_frag_mem_limit(&fq->q, sum_truesize);
@@ -570,9 +556,6 @@ static int ipv6_frag_rcv(struct sk_buff *skb)
 		return 1;
 	}
 
-	if (!net->ipv6.frags.high_thresh)
-		goto fail_mem;
-
 	evicted = inet_frag_evictor(&net->ipv6.frags, &ip6_frags, false);
 	if (evicted)
 		IP6_ADD_STATS_BH(net, ip6_dst_idev(skb_dst(skb)),
@@ -592,7 +575,6 @@ static int ipv6_frag_rcv(struct sk_buff *skb)
 		return ret;
 	}
 
-fail_mem:
 	IP6_INC_STATS_BH(net, ip6_dst_idev(skb_dst(skb)), IPSTATS_MIB_REASMFAILS);
 	kfree_skb(skb);
 	return -1;

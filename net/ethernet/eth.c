@@ -37,13 +37,6 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
- 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */  
- 
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -66,9 +59,6 @@
 #include <net/ip.h>
 #include <net/dsa.h>
 #include <asm/uaccess.h>
-#if defined(CONFIG_MACH_FUSIV)
-#define MAX_ETH_DATA_LEN 1710
-#endif
 
 __setup("ether=", netdev_boot_setup);
 
@@ -169,6 +159,12 @@ __be16 eth_type_trans(struct sk_buff *skb, struct net_device *dev)
 	struct ethhdr *eth;
 
 	skb->dev = dev;
+
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	if (dev->eth_mangle_rx)
+		dev->eth_mangle_rx(dev, skb);
+#endif
+
 	skb_reset_mac_header(skb);
 	skb_pull_inline(skb, ETH_HLEN);
 	eth = eth_hdr(skb);
@@ -343,11 +339,7 @@ EXPORT_SYMBOL(eth_mac_addr);
  */
 int eth_change_mtu(struct net_device *dev, int new_mtu)
 {
-#ifdef CONFIG_MACH_FUSIV
-    if (new_mtu < 68 || new_mtu > MAX_ETH_DATA_LEN)
-#else
 	if (new_mtu < 68 || new_mtu > ETH_DATA_LEN)
-#endif
 		return -EINVAL;
 	dev->mtu = new_mtu;
 	return 0;

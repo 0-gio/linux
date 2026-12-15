@@ -18,12 +18,6 @@
  *
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */
-
 /* This driver handles only L2TP data frames; control frames are handled by a
  * userspace application.
  *
@@ -104,6 +98,7 @@
 #include <net/udp.h>
 #include <net/xfrm.h>
 #include <net/inet_common.h>
+#include <net/flow.h>
 
 #include <asm/byteorder.h>
 #include <linux/atomic.h>
@@ -137,13 +132,6 @@ struct pppol2tp_session {
 };
 
 static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb);
-
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-extern void (*buildL2TPFastPathInfo_ptr)(struct sk_buff *skb, struct l2tp_session *session,__u8 direction);
-#endif
-#endif
-
 
 static const struct ppp_channel_ops pppol2tp_chan_ops = {
 	.start_xmit =  pppol2tp_xmit,
@@ -248,13 +236,6 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 			 "%s: recv %d byte data frame, passing to ppp\n",
 			 session->name, data_len);
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if IS_ENABLED(CONFIG_L2TP_AP_SUPPORT) && !IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
-               if(skb->sp) {
-                  skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-               }
-#endif
-#endif
 		/* We need to forget all info related to the L2TP packet
 		 * gathered in the skb as we are going to reuse the same
 		 * skb for the inner packet.
@@ -272,21 +253,6 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 		nf_reset(skb);
 
 		po = pppox_sk(sk);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-		//printk("\r\n %s %d \n",__func__,__LINE__);
-		if(buildL2TPFastPathInfo_ptr) {
-                   if (skb->apFlowData.encap_protocol != PROCESS_L2TP_SLOW_PATH) {
-	                buildL2TPFastPathInfo_ptr(skb,session,PROCESS_L2TP_DECAP);
-                   }
-                } else {
-                    skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-                }
-#else
-                /* Don't add fast path entry when fast path l2tp disabled */
-		skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-#endif
-#endif
 		ppp_input(&po->chan, skb);
 	} else {
 		l2tp_info(session, PPPOL2TP_MSG_DATA, "%s: socket not bound\n",
@@ -1611,7 +1577,7 @@ static void pppol2tp_next_tunnel(struct net *net, struct pppol2tp_seq_data *pd)
 
 static void pppol2tp_next_session(struct net *net, struct pppol2tp_seq_data *pd)
 {
-	pd->session = l2tp_session_get_nth(pd->tunnel, pd->session_idx, true);
+	pd->session = l2tp_session_find_nth(pd->tunnel, pd->session_idx);
 	pd->session_idx++;
 
 	if (pd->session == NULL) {
@@ -1738,14 +1704,10 @@ static int pppol2tp_seq_show(struct seq_file *m, void *v)
 
 	/* Show the tunnel or session context.
 	 */
-	if (!pd->session) {
+	if (pd->session == NULL)
 		pppol2tp_seq_tunnel_show(m, pd->tunnel);
-	} else {
+	else
 		pppol2tp_seq_session_show(m, pd->session);
-		if (pd->session->deref)
-			pd->session->deref(pd->session);
-		l2tp_session_dec_refcount(pd->session);
-	}
 
 out:
 	return 0;
@@ -1895,6 +1857,251 @@ static void __exit pppol2tp_exit(void)
 	proto_unregister(&pppol2tp_sk_proto);
 	unregister_pernet_device(&pppol2tp_net_ops);
 }
+
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+
+enum{
+PPPOL2TP_GET_SESSION_ID=1,
+PPPOL2TP_GET_TUNNEL_ID,
+PPPOL2TP_GET_BASEIF,
+PPPOL2TP_GET_ADDR,
+PPPOL2TP_GET_DMAC,
+PPPOL2TP_GET_SADDR,
+PPPOL2TP_GET_DADDR,
+};
+
+__u16 ppa_pppol2tp_get_l2tp_session_id(struct net_device *dev)
+{
+	uint16_t seid=0;
+	uint32_t id = (PPPOL2TP_GET_SESSION_ID << PPA_PPP_MASK_LEN) | PPA_PPPOL2TP_ID;
+
+	ppa_ppp_get_info(dev, id, &seid);
+
+	return seid;
+}
+
+__u16 ppa_pppol2tp_get_l2tp_tunnel_id(struct net_device *dev)
+{
+	uint16_t tuid=0;
+	uint32_t id = (PPPOL2TP_GET_TUNNEL_ID << PPA_PPP_MASK_LEN) | PPA_PPPOL2TP_ID;
+
+	ppa_ppp_get_info(dev, id, &tuid);
+
+	return tuid;
+}
+
+int32_t ppa_pppol2tp_get_base_netif(struct net_device *dev, char pppol2tp_eth_ifname[IFNAMSIZ])
+{
+	uint32_t id = (PPPOL2TP_GET_BASEIF << PPA_PPP_MASK_LEN) | PPA_PPPOL2TP_ID;
+
+	return ppa_ppp_get_info(dev, id, pppol2tp_eth_ifname);
+}
+
+int32_t ppa_pppol2tp_get_l2tp_addr(struct net_device *dev, struct pppol2tp_addr *pa)
+{
+	uint32_t id = (PPPOL2TP_GET_ADDR << PPA_PPP_MASK_LEN) | PPA_PPPOL2TP_ID;
+	return ppa_ppp_get_info(dev, id, pa);
+}
+
+int32_t ppa_pppol2tp_get_l2tp_dmac(struct net_device *dev, uint8_t *mac)
+{
+	uint32_t id = (PPPOL2TP_GET_DMAC << PPA_PPP_MASK_LEN) | PPA_PPPOL2TP_ID;
+	return ppa_ppp_get_info(dev, id, mac);
+}
+int32_t ppa_pppol2tp_get_src_addr(struct net_device *dev, uint32_t *outer_srcip)
+{
+	uint32_t id = (PPPOL2TP_GET_SADDR << PPA_PPP_MASK_LEN) | PPA_PPPOL2TP_ID;
+	return ppa_ppp_get_info(dev, id, outer_srcip);
+}
+int32_t ppa_pppol2tp_get_dst_addr(struct net_device *dev, uint32_t *outer_dstip)
+{
+	uint32_t id = (PPPOL2TP_GET_DADDR << PPA_PPP_MASK_LEN) | PPA_PPPOL2TP_ID;
+	return ppa_ppp_get_info(dev, id, outer_dstip);
+}
+
+void ppa_pppol2tp_get_saddr( struct net_device *dev, struct sock *sk_tun, uint32_t *outer_srcip )
+{
+	struct inet_sock *inet;
+	uint32_t src_ip;
+
+	inet = inet_sk(sk_tun);
+	src_ip = inet->inet_saddr;
+
+	*outer_srcip = src_ip;
+}
+
+void ppa_pppol2tp_get_daddr( struct net_device *dev, struct sock *sk_tun, uint32_t *outer_dstip )
+{
+	struct inet_sock *inet;
+	uint32_t dst_ip;
+
+	inet = inet_sk(sk_tun);
+	dst_ip = inet->inet_daddr;
+
+	*outer_dstip = dst_ip;
+}
+
+void ppa_pppol2tp_get_eth( struct net_device *dev, struct sock *sk_tun, void *devname)
+{
+	struct inet_sock *inet;
+	struct net_device *phydev = NULL;
+
+	inet = inet_sk(sk_tun);
+
+	if (inet->inet_daddr) {
+		struct flowi fl = { .u.ip4 = { .daddr = inet->inet_daddr,
+									   .saddr = inet->inet_saddr,
+									   .flowi4_tos = RT_TOS(inet->tos),
+									   .flowi4_oif = sk_tun->sk_bound_dev_if,
+									   .flowi4_proto = sk_tun->sk_protocol } };
+		struct rtable *rt;
+		if ((rt = ip_route_output_key(dev_net(dev), (struct flowi4 *)&fl))) {
+			phydev = rt->dst.dev;
+			memcpy(devname, (phydev->name), sizeof(phydev->name));
+		}
+	}
+}
+
+int32_t ppa_pppol2tp_get_dmac( struct net_device *dev, struct sock *sk_tun, uint8_t *mac)
+{
+	struct rtable *rt = NULL;
+	struct dst_entry *dst = NULL;
+	struct neighbour *neighbour = NULL;
+	struct inet_sock *inet;
+
+	inet = inet_sk(sk_tun);
+	dst = sk_tun->sk_dst_cache;
+	rt = (struct rtable *)__sk_dst_check(sk_tun, 0);
+	if ( rt == NULL )
+	{
+		if ( inet->inet_daddr ) {
+
+			struct flowi f1 = { .u.ip4 = { .daddr = inet->inet_daddr,
+										   .saddr = inet->inet_saddr,
+										   .flowi4_tos = RT_TOS(inet->tos),
+										   .flowi4_proto = sk_tun->sk_protocol,
+										   .flowi4_flags = inet_sk_flowi_flags(sk_tun),
+										   .flowi4_oif = sk_tun->sk_bound_dev_if } };
+
+			if ((rt = ip_route_output_key(dev_net(dev), (struct flowi4 *)&f1)))
+			{
+				dst = &rt->dst;
+			}
+		}
+	}
+	dst = &rt->dst;
+	if(!dst)
+	{
+		goto MAC_ERROR;
+	}
+	neighbour = dst_neigh_lookup(dst, &inet->inet_daddr);
+	if ( neighbour
+			&& (neighbour->ha[0] != 0
+			|| neighbour->ha[1] != 0
+			|| neighbour->ha[2] != 0
+			|| neighbour->ha[3] != 0
+			|| neighbour->ha[4] != 0
+			|| neighbour->ha[5] != 0) ){
+		 memcpy(mac, (uint8_t *)(neighbour->ha), ETH_ALEN);
+	}else{
+		goto MAC_ERROR;
+	}
+
+	return 0;
+
+MAC_ERROR:
+
+return -1;
+}
+
+int32_t ppa_get_pppol2tp_info(struct net_device *dev, void *po, uint32_t pppol2tp_id, void *value)
+{
+	struct pppol2tp_addr *pa;
+	struct pppol2tp_session *pls;
+	struct l2tp_session *session;
+	struct l2tp_tunnel *tunnel;
+	char devname[IFNAMSIZ];
+	struct net_device *pppol2tp_dev;
+	struct sock *sk_tun;
+	struct sock *sk;
+	struct inet_sock *inet;
+	int32_t ret = 0;
+
+	if(!po)
+	{
+		/* printk("No pppol2tp sock \n"); */
+		return -1;
+	}
+
+	sk = (struct sock *)po;
+
+	session = pppol2tp_sock_to_session(sk);
+	if(!session)
+	{
+		/* printk("No pppol2tp sock \n"); */
+		return -1;
+	}
+	pls = l2tp_session_priv(session);
+	sk_tun = pls->tunnel_sock;
+	tunnel = l2tp_sock_to_tunnel(sk_tun);
+	if(!tunnel)
+	{
+		/* printk("No pppol2tp sock \n"); */
+		return -1;
+	}
+
+	inet = inet_sk(sk_tun);
+
+	if((pppol2tp_dev = dev_get_by_name(dev_net(dev),devname)))
+		dev_put(pppol2tp_dev);
+
+	switch(pppol2tp_id){
+	case PPPOL2TP_GET_SESSION_ID:
+		*(u_int16_t *)value = session->peer_session_id;
+			break;
+	case PPPOL2TP_GET_TUNNEL_ID:
+		*(u_int16_t *)value = tunnel->peer_tunnel_id;
+			break;
+	case PPPOL2TP_GET_ADDR:
+		pa = (struct pppol2tp_addr *)value;
+		pa->fd  = tunnel->fd;
+		pa->pid = pls->owner;
+		pa->s_tunnel = tunnel->tunnel_id;
+		pa->d_tunnel = tunnel->peer_tunnel_id;
+		pa->s_session = session->session_id;
+		pa->d_session = session->peer_session_id;
+		pa->addr.sin_family = AF_INET;
+		pa->addr.sin_port = inet->inet_dport;
+		pa->addr.sin_addr.s_addr = inet->inet_daddr;
+			break;
+	case PPPOL2TP_GET_BASEIF:
+		ppa_pppol2tp_get_eth(dev,sk_tun,value);
+			break;
+	case PPPOL2TP_GET_DMAC:
+		ret = ppa_pppol2tp_get_dmac(dev,sk_tun,(uint8_t *)value);
+			break;
+	case PPPOL2TP_GET_SADDR:
+		ppa_pppol2tp_get_saddr(dev,sk_tun,(uint32_t *)value);
+			break;
+	case PPPOL2TP_GET_DADDR:
+		ppa_pppol2tp_get_daddr(dev,sk_tun,(uint32_t *)value);
+			break;
+	default:
+		return -1;
+	}
+
+	return 0;
+}
+
+EXPORT_SYMBOL(ppa_pppol2tp_get_l2tp_session_id);
+EXPORT_SYMBOL(ppa_pppol2tp_get_l2tp_tunnel_id);
+EXPORT_SYMBOL(ppa_pppol2tp_get_base_netif);
+EXPORT_SYMBOL(ppa_pppol2tp_get_l2tp_addr);
+EXPORT_SYMBOL(ppa_pppol2tp_get_l2tp_dmac);
+EXPORT_SYMBOL(ppa_pppol2tp_get_src_addr);
+EXPORT_SYMBOL(ppa_pppol2tp_get_dst_addr);
+EXPORT_SYMBOL(ppa_get_pppol2tp_info);
+#endif
 
 module_init(pppol2tp_init);
 module_exit(pppol2tp_exit);

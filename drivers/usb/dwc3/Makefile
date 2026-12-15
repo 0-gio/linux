@@ -17,6 +17,8 @@ ifneq ($(CONFIG_DEBUG_FS),)
 	dwc3-y				+= debugfs.o
 endif
 
+
+
 ##
 # Platform-specific glue layers go here
 #
@@ -27,9 +29,28 @@ endif
 # the entire driver (with all its glue layers) on several architectures
 # and make sure it compiles fine. This will also help with allmodconfig
 # and allyesconfig builds.
+#
+# The only exception is the PCI glue layer, but that's only because
+# PCI doesn't provide nops if CONFIG_PCI isn't enabled.
 ##
 
-obj-$(CONFIG_USB_DWC3_OMAP)		+= dwc3-omap.o
-obj-$(CONFIG_USB_DWC3_EXYNOS)		+= dwc3-exynos.o
-obj-$(CONFIG_USB_DWC3_QCOM)		+= dwc3-qcom.o
-obj-$(CONFIG_USB_DWC3_PCI)		+= dwc3-pci.o
+## 20160118 AVM/VGJ Only compile the files that are needed;
+## 20160307 AVM/NSC Ugly re-orderung for better upstream merging
+ifeq ($(CONFIG_LTQ),)
+obj-$(CONFIG_USB_DWC3)		+= dwc3-omap.o
+endif
+ifneq ($(CONFIG_LTQ),)
+obj-$(CONFIG_USB_DWC3)		+= dwc3-ltq.o
+endif
+ifeq ($(CONFIG_AVM_KERNEL),)
+obj-$(CONFIG_LTQ_CPUFREQ)	+= ltq_usb0_coc_drv.o
+obj-$(CONFIG_LTQ_CPUFREQ)	+= ltq_usb1_coc_drv.o
+endif
+ifeq ($(CONFIG_LTQ),)
+obj-$(CONFIG_USB_DWC3)		+= dwc3-exynos.o
+endif
+
+ifneq ($(CONFIG_PCI),)
+	obj-$(CONFIG_USB_DWC3)		+= dwc3-pci.o
+endif
+

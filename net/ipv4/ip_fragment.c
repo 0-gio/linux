@@ -20,12 +20,6 @@
  *		Patrick McHardy :	LRU queue of frag heads for evictor.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #define pr_fmt(fmt) "IPv4: " fmt
 
 #include <linux/compiler.h>
@@ -619,14 +613,6 @@ static int ip_frag_reasm(struct ipq *qp, struct sk_buff *prev,
 			head->len += fp->len;
 			head->truesize += fp->truesize;
 		}
-#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
-        /* Sum up all fragments usReceivedLength and store in head SKB and set
-           all fragments usReceivedLength to zero. Please refer to ip_fragment
-           in ip_output.c file .
-         */
-         head->apFlowData.bwmonInfo.usReceivedLength += fp->apFlowData.bwmonInfo.usReceivedLength;
-         fp->apFlowData.bwmonInfo.usReceivedLength = 0 ;
-#endif
 		fp = next;
 	}
 	sub_frag_mem_limit(&qp->q, sum_truesize);
@@ -670,9 +656,6 @@ int ip_defrag(struct sk_buff *skb, u32 user)
 	net = skb->dev ? dev_net(skb->dev) : dev_net(skb_dst(skb)->dev);
 	IP_INC_STATS_BH(net, IPSTATS_MIB_REASMREQDS);
 
-	if (!net->ipv4.frags.high_thresh)
-		goto fail;
-
 	/* Start by cleaning up the memory. */
 	ip_evictor(net);
 
@@ -689,7 +672,6 @@ int ip_defrag(struct sk_buff *skb, u32 user)
 		return ret;
 	}
 
-fail:
 	IP_INC_STATS_BH(net, IPSTATS_MIB_REASMFAILS);
 	kfree_skb(skb);
 	return -ENOMEM;

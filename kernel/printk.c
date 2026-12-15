@@ -45,18 +45,23 @@
 #include <linux/poll.h>
 #include <linux/irq_work.h>
 #include <linux/utsname.h>
-#ifdef CONFIG_AVM_DEBUG
+#if defined(CONFIG_AVM_DEBUG)
 #include <linux/avm_debug.h>
-#if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
+#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
+#if defined(CONFIG_AVM_IPI_YIELD)
 #include <asm/yield_context.h>
-#endif/*--- #if defined(CONFIG_SMP) && defined(CONFIG_MIPS) ---*/
-#endif/*--- #ifdef CONFIG_AVM_DEBUG ---*/
-
-#include <asm/uaccess.h>
-
+#define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
 #define yield_start_critical_timings()  if(yield_is_linux_context()) start_critical_timings()
 #define yield_stop_critical_timings()   if(yield_is_linux_context()) stop_critical_timings()
 #define yield_local_clock()             (yield_is_linux_context() ? local_clock() : (u64)(jiffies - INITIAL_JIFFIES) * (NSEC_PER_SEC / HZ))
+#else /*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+#define __BUILD_AVM_CONTEXT_FUNC(func) func
+#define is_linux_context()        1
+#define is_yield_context()        (!is_linux_context())
+#endif /*--- #else  ---*//*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+
+#include <asm/uaccess.h>
+
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/printk.h>
@@ -374,7 +379,7 @@ static void log_store(int facility, int level,
 	if (ts_nsec > 0)
 		msg->ts_nsec = ts_nsec;
 	else
-		msg->ts_nsec = yield_local_clock();
+		msg->ts_nsec = __BUILD_AVM_CONTEXT_FUNC(local_clock)();
 #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP)
     msg->cpu           = logbuf_cpu & 0xFF;
     msg->yield_context = is_yield_context();
@@ -933,8 +938,8 @@ static size_t print_prefix(const struct log *msg, bool syslog, char *buf)
         if(msg->yield_context) {
             len += sprintf(&buf[len], "[Y%x:%x]", msg->cpu, msg->yield_context - 1/* tc */);
         } else {
-            len += sprintf(&buf[len], "[%x]", msg->cpu);
-        }
+        len += sprintf(&buf[len], "[%x]", msg->cpu);
+    }
     }
 #endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP) ---*/
 	return len;
@@ -1307,13 +1312,13 @@ static void call_console_drivers(int level,
         const char *text, size_t len) {
 	struct console *con;
 
-    if(yield_is_linux_context()) {
-        trace_console_rcuidle(text, len);
+    if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
+        trace_console(text, len);
     }
 	if (level >= console_loglevel && !ignore_loglevel)
 		return;
 #if defined(CONFIG_AVM_IPI_YIELD)
-    if(!yield_is_linux_context()) {
+    if(!__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
         /*--- niemals Std-Konsole fuer yield-context! ---*/
         avm_debug_console_write(text, len);
         return;
@@ -1420,9 +1425,10 @@ static int console_trylock_for_printk(unsigned int cpu)
 		}
 	}
 	logbuf_cpu = UINT_MAX;
-	yield_raw_spin_unlock(&logbuf_lock);
-	if (wake)
-		yield_up(&console_sem);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock)(&logbuf_lock);
+	if (wake) {
+		__BUILD_AVM_CONTEXT_FUNC(up)(&console_sem);
+    }
 	return retval;
 }
 
@@ -1509,7 +1515,7 @@ static bool cont_add(
 		cont.facility = facility;
 		cont.level = level;
 		cont.owner = current;
-		cont.ts_nsec = yield_local_clock();
+		cont.ts_nsec = __BUILD_AVM_CONTEXT_FUNC(local_clock)();
 		cont.flags = 0
 #if defined(CONFIG_AVM_DEBUG)
                     | lflag_force_avm_printk
@@ -1560,7 +1566,7 @@ static size_t cont_print_text(char *text, size_t size)
 	}
 	return textlen;
 }
-#if !defined(CONFIG_AVM_IPI_YIELD)
+#if !defined(CONFIG_AVM_IPI_YIELD) && !defined(CONFIG_SOC_GRX500_BOOTCORE)
 /*--------------------------------------------------------------------------------*\
  output from yield (nonlinux!) goes never over the standard-console!
 \*--------------------------------------------------------------------------------*/
@@ -1588,7 +1594,7 @@ static int print_yield_output(int level, int this_cpu, char *text, int len, enum
     }
     return len + txt_len;
 }
-#endif/*--- #if !defined(CONFIG_AVM_IPI_YIELD) ---*/
+#endif/*--- #if !defined(CONFIG_AVM_IPI_YIELD) && !defined(CONFIG_SOC_GRX500_BOOTCORE) --- */
 
 asmlinkage int vprintk_emit(int facility, int level,
 			    const char *dict, size_t dictlen,
@@ -1614,7 +1620,7 @@ asmlinkage int vprintk_emit(int facility, int level,
         printk_delay();
 
         /* This stops the holder of console_sem just where we want him */
-        yield_local_irq_save(flags);
+        __BUILD_AVM_CONTEXT_FUNC(local_irq_save)(flags);
     } else {
         this_cpu |= ((yield_context - 1) << 8);
     }
@@ -1639,7 +1645,7 @@ asmlinkage int vprintk_emit(int facility, int level,
     if(!yield_context) {
         lockdep_off();
     }
-	yield_raw_spin_lock(&logbuf_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock)(&logbuf_lock);
 	logbuf_cpu = this_cpu;
 
 	if (recursion_bug) {
@@ -1696,16 +1702,16 @@ asmlinkage int vprintk_emit(int facility, int level,
 	if (level == -1)
 		level = default_message_loglevel;
 
-#if !defined(CONFIG_AVM_IPI_YIELD)
+#if !defined(CONFIG_AVM_IPI_YIELD) && !defined(CONFIG_SOC_GRX500_BOOTCORE)
     /*---- landet leider nur in dev/debug-Buffer - nicht im CRV! ----*/
     if(yield_context) {
         /*---  output from yield (nonlinux!) goes never over the standard-console (except see above) ! ---*/
         printed_len = print_yield_output(level, this_cpu, text, text_len, lflags);
         logbuf_cpu = UINT_MAX;
-        yield_raw_spin_unlock(&logbuf_lock);
+        __BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock)(&logbuf_lock);
         return printed_len;
     }
-#endif/*--- #if !defined(CONFIG_AVM_IPI_YIELD) ---*/
+#endif/*--- #if !defined(CONFIG_AVM_IPI_YIELD) && !defined(CONFIG_SOC_GRX500_BOOTCORE) --- */
 
 	if (dict)
 		lflags |= LOG_PREFIX|LOG_NEWLINE;
@@ -1778,7 +1784,7 @@ asmlinkage int vprintk_emit(int facility, int level,
 
     lockdep_on();
 out_restore_irqs:
-    yield_local_irq_restore(flags);
+    __BUILD_AVM_CONTEXT_FUNC(local_irq_restore)(flags);
 	return printed_len;
 }
 EXPORT_SYMBOL(vprintk_emit);
@@ -2158,15 +2164,16 @@ EXPORT_SYMBOL(console_lock);
  */
 int console_trylock(void)
 {
-	if (yield_down_trylock(&console_sem))
+	if (__BUILD_AVM_CONTEXT_FUNC(down_trylock)(&console_sem)) {
 		return 0;
+    }
 	if (console_suspended) {
-		yield_up(&console_sem);
+		__BUILD_AVM_CONTEXT_FUNC(up)(&console_sem);
 		return 0;
 	}
 	console_locked = 1;
 	console_may_schedule = 0;
-    if(yield_is_linux_context()) {
+    if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
         mutex_acquire(&console_lock_dep_map, 0, 1, _RET_IP_);
     }
 	return 1;
@@ -2186,7 +2193,7 @@ static void console_cont_flush(char *text, size_t size)
 	unsigned long flags;
 	size_t len;
 
-	yield_raw_spin_lock_irqsave(&logbuf_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave)(&logbuf_lock, flags);
 
 	if (!cont.len)
 		goto out;
@@ -2200,18 +2207,18 @@ static void console_cont_flush(char *text, size_t size)
 		goto out;
 
 	len = cont_print_text(text, size);
-	yield_raw_spin_unlock(&logbuf_lock);
-	yield_stop_critical_timings();
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock)(&logbuf_lock);
+	__BUILD_AVM_CONTEXT_FUNC(stop_critical_timings)();
     call_console_drivers(cont.level, 
 #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK)
                         cont.flags,
 #endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK) ---*/
                         text, len);
-	yield_start_critical_timings();
-	yield_local_irq_restore(flags);
+	__BUILD_AVM_CONTEXT_FUNC(start_critical_timings)();
+	__BUILD_AVM_CONTEXT_FUNC(local_irq_restore)(flags);
 	return;
 out:
-	yield_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore)(&logbuf_lock, flags);
 }
 
 /**
@@ -2238,7 +2245,7 @@ void console_unlock(void)
 	bool do_cond_resched, retry;
 
 	if (console_suspended) {
-		yield_up(&console_sem);
+		__BUILD_AVM_CONTEXT_FUNC(up)(&console_sem);
 		return;
 	}
 
@@ -2263,7 +2270,7 @@ again:
 		size_t len;
 		int level;
 
-		yield_raw_spin_lock_irqsave(&logbuf_lock, flags);
+		__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave)(&logbuf_lock, flags);
 		if (seen_seq != log_next_seq) {
 			wake_klogd = true;
 			seen_seq = log_next_seq;
@@ -2303,32 +2310,32 @@ skip:
 		console_idx = log_next(console_idx);
 		console_seq++;
 		console_prev = msg->flags;
-		yield_raw_spin_unlock(&logbuf_lock);
+		__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock)(&logbuf_lock);
 
-		yield_stop_critical_timings();	/* don't trace print latency */
+		__BUILD_AVM_CONTEXT_FUNC(stop_critical_timings)();	/* don't trace print latency */
 		call_console_drivers(level,
 #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK)
                             msg->flags,
 #endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK) ---*/
                             text, len);
-		yield_start_critical_timings();
-		yield_local_irq_restore(flags);
+		__BUILD_AVM_CONTEXT_FUNC(start_critical_timings)();
+		__BUILD_AVM_CONTEXT_FUNC(local_irq_restore)(flags);
 
 		if (do_cond_resched)
 			cond_resched();
 	}
 	console_locked = 0;
-    if(yield_is_linux_context()) {
-        mutex_release(&console_lock_dep_map, 1, _RET_IP_);
+    if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
+	    mutex_release(&console_lock_dep_map, 1, _RET_IP_);
     }
 
 	/* Release the exclusive_console once it is used */
 	if (unlikely(exclusive_console))
 		exclusive_console = NULL;
 
-	yield_raw_spin_unlock(&logbuf_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock)(&logbuf_lock);
 
-	yield_up(&console_sem);
+	__BUILD_AVM_CONTEXT_FUNC(up)(&console_sem);
 
 	/*
 	 * Someone could have filled up the buffer again, so re-check if there's
@@ -2336,14 +2343,14 @@ skip:
 	 * there's a new owner and the console_unlock() from them will do the
 	 * flush, no worries.
 	 */
-	yield_raw_spin_lock(&logbuf_lock);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock)(&logbuf_lock);
 	retry = console_seq != log_next_seq;
-	yield_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore)(&logbuf_lock, flags);
 
 	if (retry && console_trylock())
 		goto again;
 
-	if (wake_klogd && yield_is_linux_context())
+	if (wake_klogd && __BUILD_AVM_CONTEXT_FUNC(is_linux_context)())
 		wake_up_klogd();
 }
 EXPORT_SYMBOL(console_unlock);

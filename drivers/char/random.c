@@ -822,7 +822,7 @@ void random_input_words(__u32 *buf, size_t wordcount, int ent_count)
 
 	credit_entropy_bits(&input_pool, ent_count);
 
-	pr_notice("crediting %d bits => %d\n",
+	DEBUG_ENT("crediting %d bits => %d\n",
 		  ent_count, input_pool.entropy_count);
 	/*
 	 * Wake up waiting processes if we have enough
@@ -852,7 +852,7 @@ int random_input_wait(void)
         /* likely we got woken up due to a signal */
 	if (count <= 0) count = random_read_wakeup_thresh; 
 
-	pr_notice("requesting %d bits from input_wait()er %d<%d\n",
+	DEBUG_ENT("requesting %d bits from input_wait()er %d<%d\n",
 		  count,
 		  input_pool.entropy_count, random_write_wakeup_thresh);
 

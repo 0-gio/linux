@@ -48,6 +48,8 @@
 #  include "vr9/vr9_avm_fritz_box.h"
 #elif defined(CONFIG_AR10_AVM_FRITZ_BOX)
 #  include "ar10/ar10_avm_fritz_box.h"
+#elif defined(CONFIG_GRX5_AVM_FRITZ_BOX)
+
 #else
 #  error unknown board
 #endif

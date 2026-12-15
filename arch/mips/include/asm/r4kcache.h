@@ -18,32 +18,6 @@
 #include <asm/mipsmtregs.h>
 #include <asm/uaccess.h>
 
-#if defined(CONFIG_BSS_INVAL_DETECT)
-#include <asm-generic/sections.h>
-#include <linux/kmod.h>
-
-
-static inline int send_crashreport(void)
-{
-    static char *argv[] = {
-        "/bin/sh", "-c", "dmesg > /var/flash/crash.log; msgsend ctlmgr crashreport",
-        NULL
-    };
-
-    static char *envp[] = {
-        "HOME=/",
-        "TERM=linux",
-        "PATH=/sbin:/bin:/usr/sbin:/usr/bin", NULL
-    };
-
-    int result;
-
-    result = call_usermodehelper(argv[0], argv, envp, UMH_NO_WAIT);
-
-    return result;
-}
-#endif // CONFIG_BSS_INVAL_DETECT
-
 /*
  * This macro return a properly sign-extended address suitable as base address
  * for indexed cache operations.  Two issues here:
@@ -75,7 +49,8 @@ static inline int send_crashreport(void)
  * execution during I-cache flushes.
  */
 
-#define PROTECT_CACHE_FLUSHES 1
+/*--- avm: mpommerenke/mbahr: es gibt kein Grund fuer Locking !!! ---*/
+/*--- #define PROTECT_CACHE_FLUSHES 1 ---*/
 
 #ifdef PROTECT_CACHE_FLUSHES
 
@@ -205,40 +180,6 @@ static inline void flush_icache_line(unsigned long addr)
 	__iflush_epilogue
 }
 
-static inline void lock_icache_line(unsigned long addr)
-{
-	__iflush_prologue
-	cache_op(Index_Store_Data_I, addr);
-	__iflush_epilogue
-}
-
-static inline void lock_dcache_line(unsigned long addr)
-{
-#if defined(CONFIG_BSS_INVAL_DETECT)
-    {
-        static bool __print_once = false;
-
-        if(likely(!__print_once)){
-            if(unlikely(addr < (unsigned long) &__bss_stop
-                        && (addr + cpu_dcache_line_size()) > (unsigned long) &__bss_start))
-            {
-                pr_emerg("[%s] dcache lock line called on BSS! addr: 0x%08lx\n",
-                         __func__, addr);
-                dump_stack();
-
-                send_crashreport();
-                __print_once = true;
-            }
-        }
-    }
-#endif // CONFIG_BSS_INVAL_DETECT
-    {
-        __iflush_prologue
-        cache_op(Index_Store_Data_D, addr);
-        __iflush_epilogue
-    }
-}
-
 static inline void flush_dcache_line(unsigned long addr)
 {
 	__dflush_prologue
@@ -248,54 +189,14 @@ static inline void flush_dcache_line(unsigned long addr)
 
 static inline void invalidate_dcache_line(unsigned long addr)
 {
-#if defined(CONFIG_BSS_INVAL_DETECT)
-    {
-        static bool __print_once = false;
-
-        if(likely(!__print_once)){
-            if(unlikely(addr < (unsigned long) &__bss_stop
-                        && (addr + cpu_dcache_line_size()) > (unsigned long) &__bss_start))
-            {
-                pr_emerg("[%s] dcache invalidate called on BSS! addr: 0x%08lx\n",
-                         __func__, addr);
-                dump_stack();
-
-                send_crashreport();
-                __print_once = true;
-            }
-        }
-    }
-#endif // CONFIG_BSS_INVAL_DETECT
-    {
-        __dflush_prologue
-        cache_op(Hit_Invalidate_D, addr);
-        __dflush_epilogue
-    }
+	__dflush_prologue
+	cache_op(Hit_Invalidate_D, addr);
+	__dflush_epilogue
 }
 
 static inline void invalidate_scache_line(unsigned long addr)
 {
-#if defined(CONFIG_BSS_INVAL_DETECT)
-    {
-        static bool __print_once = false;
-
-        if(likely(!__print_once)){
-            if(unlikely(addr < (unsigned long) &__bss_stop
-                        && (addr + cpu_dcache_line_size()) > (unsigned long) &__bss_start))
-            {
-                pr_emerg("[%s] sdcache invalidate called on BSS! addr: 0x%08lx\n",
-                         __func__, addr);
-                dump_stack();
-
-                send_crashreport();
-                __print_once = true;
-            }
-        }
-    }
-#endif // CONFIG_BSS_INVAL_DETECT
-    {
-        cache_op(Hit_Invalidate_SD, addr);
-    }
+	cache_op(Hit_Invalidate_SD, addr);
 }
 
 static inline void flush_scache_line(unsigned long addr)
@@ -646,159 +547,16 @@ __BUILD_BLAST_CACHE(i, icache, Index_Invalidate_I, Hit_Invalidate_I, 64)
 __BUILD_BLAST_CACHE(s, scache, Index_Writeback_Inv_SD, Hit_Writeback_Inv_SD, 64)
 __BUILD_BLAST_CACHE(s, scache, Index_Writeback_Inv_SD, Hit_Writeback_Inv_SD, 128)
 
+__BUILD_BLAST_CACHE(inv_d, dcache, Index_Writeback_Inv_D, Hit_Invalidate_D, 16)
+__BUILD_BLAST_CACHE(inv_d, dcache, Index_Writeback_Inv_D, Hit_Invalidate_D, 32)
 __BUILD_BLAST_CACHE(inv_s, scache, Index_Writeback_Inv_SD, Hit_Invalidate_SD, 16)
 __BUILD_BLAST_CACHE(inv_s, scache, Index_Writeback_Inv_SD, Hit_Invalidate_SD, 32)
 __BUILD_BLAST_CACHE(inv_s, scache, Index_Writeback_Inv_SD, Hit_Invalidate_SD, 64)
 __BUILD_BLAST_CACHE(inv_s, scache, Index_Writeback_Inv_SD, Hit_Invalidate_SD, 128)
 
-#if !defined(CONFIG_BSS_INVAL_DETECT)
-__BUILD_BLAST_CACHE(inv_d, dcache, Index_Writeback_Inv_D, Hit_Invalidate_D, 16)
-__BUILD_BLAST_CACHE(inv_d, dcache, Index_Writeback_Inv_D, Hit_Invalidate_D, 32)
-#else
-static inline void blast_inv_dcache16(void)
-{
-    unsigned long start = INDEX_BASE;
-    unsigned long end = start + current_cpu_data.dcache.waysize;
-    unsigned long ws_inc = 1UL << current_cpu_data.dcache.waybit;
-    unsigned long ws_end = current_cpu_data.dcache.ways <<
-                   current_cpu_data.dcache.waybit;
-    unsigned long ws, addr;
-
-    __inv_dflush_prologue
-
-    for (ws = 0; ws < ws_end; ws += ws_inc)
-        for (addr = start; addr < end; addr += 16 * 32)
-            cache16_unroll32(addr|ws, Index_Writeback_Inv_D);
-
-    __inv_dflush_epilogue
-}
-
-static inline void blast_inv_dcache16_page(unsigned long page)
-{
-    unsigned long start = page;
-    unsigned long end = page + PAGE_SIZE;
-    {
-        static bool __print_once = false;
-
-        if(likely(!__print_once)){
-            if(unlikely(start < (unsigned long) &__bss_stop
-                        && (start + end) > (unsigned long) &__bss_start))
-            {
-                pr_emerg("[%s] dcache invalidate called on BSS! addr: 0x%08lx\n",
-                         __func__, start);
-                dump_stack();
-
-                send_crashreport();
-                __print_once = true;
-            }
-        }
-    }
-
-    {
-        __inv_dflush_prologue
-
-        do {
-            cache16_unroll32(start, Hit_Invalidate_D);
-            start += 16 * 32;
-        } while (start < end);
-
-        __inv_dflush_epilogue
-    }
-}
-
-static inline void blast_inv_dcache16_page_indexed(unsigned long page)
-{
-    unsigned long indexmask = current_cpu_data.dcache.waysize - 1;
-    unsigned long start = INDEX_BASE + (page & indexmask);
-    unsigned long end = start + PAGE_SIZE;
-    unsigned long ws_inc = 1UL << current_cpu_data.dcache.waybit;
-    unsigned long ws_end = current_cpu_data.dcache.ways <<
-                   current_cpu_data.dcache.waybit;
-    unsigned long ws, addr;
-
-    __inv_dflush_prologue
-
-    for (ws = 0; ws < ws_end; ws += ws_inc)
-        for (addr = start; addr < end; addr += 16 * 32)
-            cache16_unroll32(addr|ws, Index_Writeback_Inv_D);
-
-    __inv_dflush_epilogue
-}
-
-static inline void blast_inv_dcache32(void)
-{
-    unsigned long start = INDEX_BASE;
-    unsigned long end = start + current_cpu_data.dcache.waysize;
-    unsigned long ws_inc = 1UL << current_cpu_data.dcache.waybit;
-    unsigned long ws_end = current_cpu_data.dcache.ways <<
-                   current_cpu_data.dcache.waybit;
-    unsigned long ws, addr;
-
-    __inv_dflush_prologue
-
-    for (ws = 0; ws < ws_end; ws += ws_inc)
-        for (addr = start; addr < end; addr += 32 * 32)
-            cache32_unroll32(addr|ws, Index_Writeback_Inv_D);
-
-    __inv_dflush_epilogue
-}
-
-static inline void blast_inv_dcache32_page(unsigned long page)
-{
-    unsigned long start = page;
-    unsigned long end = page + PAGE_SIZE;
-    {
-        static bool __print_once = false;
-
-        if(likely(!__print_once)){
-            if(unlikely(start < (unsigned long) &__bss_stop
-                        && (start + end) > (unsigned long) &__bss_start))
-            {
-                pr_emerg("[%s] dcache invalidate called on BSS! addr: 0x%08lx\n",
-                         __func__, start);
-                dump_stack();
-
-                send_crashreport();
-                __print_once = true;
-            }
-        }
-    }
-
-    {
-        __inv_dflush_prologue
-
-        do {
-            cache32_unroll32(start, Hit_Invalidate_D);
-            start += 32 * 32;
-        } while (start < end);
-
-        __inv_dflush_epilogue
-    }
-}
-
-static inline void blast_inv_dcache32_page_indexed(unsigned long page)
-{
-    unsigned long indexmask = current_cpu_data.dcache.waysize - 1;
-    unsigned long start = INDEX_BASE + (page & indexmask);
-    unsigned long end = start + PAGE_SIZE;
-    unsigned long ws_inc = 1UL << current_cpu_data.dcache.waybit;
-    unsigned long ws_end = current_cpu_data.dcache.ways <<
-                   current_cpu_data.dcache.waybit;
-    unsigned long ws, addr;
-
-    __inv_dflush_prologue
-
-    for (ws = 0; ws < ws_end; ws += ws_inc)
-        for (addr = start; addr < end; addr += 32 * 32)
-            cache32_unroll32(addr|ws, Index_Writeback_Inv_D);
-
-    __inv_dflush_epilogue
-}
-#endif // !defined(CONFIG_BSS_INVAL_DETECT)
-
 #ifdef CONFIG_EVA
 
-#define __BUILD_BLAST_USER_CACHE(pfx, dcache, indexop, hitop, lsize) \
+#define __BUILD_BLAST_USER_CACHE(pfx, desc, indexop, hitop, lsize) \
 static inline void blast_##pfx##cache##lsize##_user_page(unsigned long page) \
 {									\
 	unsigned long start = page;					\
@@ -889,49 +647,7 @@ __BUILD_BLAST_CACHE_RANGE(d, dcache, Hit_Writeback_Inv_D, )
 __BUILD_BLAST_CACHE_RANGE(i, icache, Hit_Invalidate_I, )
 __BUILD_BLAST_CACHE_RANGE(s, scache, Hit_Writeback_Inv_SD, )
 /* blast_inv_dcache_range */
-#if !defined(CONFIG_BSS_INVAL_DETECT)
 __BUILD_BLAST_CACHE_RANGE(inv_d, dcache, Hit_Invalidate_D, )
-#else
-static inline void blast_inv_dcache_range(unsigned long start, unsigned long end)
-{
-    unsigned long lsize = cpu_dcache_line_size();
-    unsigned long addr = start & ~(lsize - 1);
-    unsigned long aend = (end - 1) & ~(lsize - 1);
-
-    {
-        static bool __print_once = false;
-
-        if(likely(!__print_once)){
-
-            if(unlikely(addr < (unsigned long) &__bss_stop
-                        && end > (unsigned long) &__bss_start))
-            {
-                pr_emerg("[%s] dcache invalidate called on BSS! start: 0x%08lx end: 0x%08lx\n",
-                         __func__, start, end);
-                dump_stack();
-
-                send_crashreport();
-                __print_once = true;
-            }
-        }
-    }
-
-    {
-        __inv_dflush_prologue
-
-        while (1) {
-            cache_op(Hit_Invalidate_D, addr);
-            if (addr == aend)
-                break;
-
-            addr += lsize;
-        }
-
-        __inv_dflush_epilogue                     \
-    }
-}
-#endif // CONFIG_BSS_INVAL_DETECT
-
 __BUILD_BLAST_CACHE_RANGE(inv_s, scache, Hit_Invalidate_SD, )
 
 #if defined(CONFIG_AVM_ENHANCED)
@@ -939,4 +655,5 @@ __BUILD_BLAST_CACHE_RANGE(inv_s, scache, Hit_Invalidate_SD, )
 #undef mt_cflush_lockdown
 #undef mt_cflush_release
 #endif
+
 #endif /* _ASM_R4KCACHE_H */

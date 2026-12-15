@@ -61,7 +61,7 @@ extern void do_trace_rcu_torture_read(char *rcutorturename,
 static inline void rcutorture_record_test_transition(void)
 {
 }
-static inline void rcutorture_record_progress(unsigned long vernum __attribute__((unused)))
+static inline void rcutorture_record_progress(unsigned long vernum)
 {
 }
 #ifdef CONFIG_RCU_TRACE
@@ -235,9 +235,8 @@ static inline void rcu_user_enter(void) { }
 static inline void rcu_user_exit(void) { }
 static inline void rcu_user_enter_after_irq(void) { }
 static inline void rcu_user_exit_after_irq(void) { }
-static inline void rcu_user_hooks_switch(struct task_struct *p __maybe_unused,
-					 struct task_struct *n __maybe_unused)
-{ }
+static inline void rcu_user_hooks_switch(struct task_struct *prev __maybe_unused,
+					 struct task_struct *next __maybe_unused) { }
 #endif /* CONFIG_RCU_USER_QS */
 
 extern void exit_rcu(void);
@@ -298,8 +297,7 @@ static inline void init_rcu_head_on_stack(struct rcu_head *head __maybe_unused)
 {
 }
 
-static inline void destroy_rcu_head_on_stack(
-					struct rcu_head *head __maybe_unused)
+static inline void destroy_rcu_head_on_stack(struct rcu_head *head __maybe_unused)
 {
 }
 #endif	/* #else !CONFIG_DEBUG_OBJECTS_RCU_HEAD */

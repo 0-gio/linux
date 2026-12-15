@@ -48,23 +48,16 @@ extern void __dt_setup_arch(struct boot_param_header *bph);
 static inline void device_tree_init(void) { }
 #endif /* CONFIG_OF */
 
-extern char *mips_get_machine_name(void);
-extern void mips_set_machine_name(const char *name);
-
-
 /* AVM non-dt work-arounds follow */
 
 extern void prom_printf(const char *fmt, ...);
 extern char *prom_getcmdline(void);
 extern char *prom_getenv(char *name);
-extern void prom_init_cmdline(void);
-extern void prom_meminit(void);
-extern void prom_fixup_mem_map(unsigned long start_mem, unsigned long end_mem);
-extern void mips_display_message(const char *str);
-extern void mips_display_word(unsigned int num);
-extern void mips_scroll_message(void);
-extern int get_ethernet_addr(char *ethernet_addr);
 
+
+
+extern char *mips_get_machine_name(void);
+extern void mips_set_machine_name(const char *name);
 /* Memory descriptor management. */
 #define PROM_MAX_PMEMBLOCKS    32
 struct prom_pmemblock {

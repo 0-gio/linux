@@ -285,7 +285,7 @@ struct tty_operations {
 	void (*poll_put_char)(struct tty_driver *driver, int line, char ch);
 #endif
 #if defined(CONFIG_AVM_ENHANCED)
-    int (*is_avm_console)(struct tty_struct *tty);
+    int (*avm_console_enabled)(struct tty_struct *tty);
 #endif
 	const struct file_operations *proc_fops;
 };

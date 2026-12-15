@@ -62,16 +62,20 @@ static void vcc_remove_socket(struct sock *sk)
 	write_unlock_irq(&vcc_sklist_lock);
 }
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
 struct sk_buff* (*ifx_atm_alloc_tx)(struct atm_vcc *, unsigned int) = NULL;
 EXPORT_SYMBOL(ifx_atm_alloc_tx);
+#endif
 
 static struct sk_buff *alloc_tx(struct atm_vcc *vcc, unsigned int size)
 {
 	struct sk_buff *skb;
 	struct sock *sk = sk_atm(vcc);
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
    if ( ifx_atm_alloc_tx != NULL )
 		return ifx_atm_alloc_tx(vcc, size);
+#endif
 	if (sk_wmem_alloc_get(sk) && !atm_may_send(vcc, size)) {
 		pr_debug("Sorry: wmem_alloc = %d, size = %d, sndbuf = %d\n",
 			 sk_wmem_alloc_get(sk), size, sk->sk_sndbuf);
@@ -159,6 +163,15 @@ int ifx_push_oam(struct atm_vcc *atmvcc, void *cell)
 EXPORT_SYMBOL(ifx_push_oam);
 #endif
 
+#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
+	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE)
+void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *) = NULL;
+EXPORT_SYMBOL(atm_hook_mpoa_setup);
+#else
+void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int) = NULL;
+EXPORT_SYMBOL(ppa_hook_mpoa_setup);
+#endif
+
 int vcc_create(struct net *net, struct socket *sock, int protocol, int family)
 {
 	struct sock *sk;
@@ -183,8 +196,6 @@ int vcc_create(struct net *net, struct socket *sock, int protocol, int family)
 	atomic_set(&sk->sk_rmem_alloc, 0);
 	vcc->push = NULL;
 	vcc->pop = NULL;
-    //AVMbk AVMmb ist das AVM code?
-    vcc->owner = NULL;
 #ifdef CONFIG_LTQ_OAM
 	vcc->push_oam = ifx_push_oam;
 #else
@@ -554,8 +565,6 @@ int vcc_recvmsg(struct kiocb *iocb, struct socket *sock, struct msghdr *msg,
 	struct sk_buff *skb;
 	int copied, error = -EINVAL;
 
-	msg->msg_namelen = 0;
-
 	if (sock->state != SS_CONNECTED)
 		return -ENOTCONN;
 
@@ -743,9 +752,6 @@ static int check_tp(const struct atm_trafprm *tp)
 	if (!tp->traffic_class || tp->traffic_class == ATM_ANYCLASS)
 		return 0;
 	if (tp->traffic_class != ATM_UBR && !tp->min_pcr && !tp->pcr &&
-#ifdef CONFIG_IFX_ATM
-	    !tp->scr &&
-#endif
 	    !tp->max_pcr)
 		return -EINVAL;
 	if (tp->min_pcr == ATM_MAX_PCR)

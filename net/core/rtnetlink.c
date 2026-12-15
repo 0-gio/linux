@@ -34,7 +34,6 @@
 #include <linux/init.h>
 #include <linux/security.h>
 #include <linux/mutex.h>
-#include <linux/rwsem.h>
 #include <linux/if_addr.h>
 #include <linux/if_bridge.h>
 #include <linux/pci.h>
@@ -60,56 +59,44 @@ struct rtnl_link {
 	rtnl_dumpit_func	dumpit;
 	rtnl_calcit_func 	calcit;
 };
-
-#if IS_ENABLED(CONFIG_AVM_RTNETLINK_ENHANCEMENT)
-static DECLARE_RWSEM(rtnl_offload_rwsem);
-
-void rtnl_offload_read_lock(void)
-{
-    down_read(&rtnl_offload_rwsem);
+#define DEBUG_RTNL_LOCK
+#ifdef DEBUG_RTNL_LOCK
+struct _rtnl_debug {
+	struct task_struct *owner;
+	atomic_t count;
+	unsigned long ra;
+}; 
+static struct _rtnl_debug rtnl_debug;
+struct task_struct *rtnl_debug_is_locked(unsigned int *count, unsigned long *ra) {
+	struct task_struct *owner = rtnl_debug.owner;
+	if(count) *count = atomic_read(&rtnl_debug.count);
+	if(ra)	  *ra	 = rtnl_debug.ra;
+	return rtnl_is_locked() ? owner : NULL;
 }
-EXPORT_SYMBOL(rtnl_offload_read_lock);
-
-void rtnl_offload_read_unlock(void)
-{
-    up_read(&rtnl_offload_rwsem);
-}
-EXPORT_SYMBOL(rtnl_offload_read_unlock);
-
-
-void rtnl_offload_write_lock(void)
-{
-    down_write(&rtnl_offload_rwsem);
-}
-EXPORT_SYMBOL(rtnl_offload_write_lock);
-
-void rtnl_offload_write_unlock(void)
-{
-    up_write(&rtnl_offload_rwsem);
-}
-EXPORT_SYMBOL(rtnl_offload_write_unlock);
-
-void (*wait_for_link_to_offload_cpu_hook)(void) = NULL;
-EXPORT_SYMBOL(wait_for_link_to_offload_cpu_hook);
-
-void wait_for_link_to_offload_cpu(void){
-   if(wait_for_link_to_offload_cpu_hook != NULL)
-      wait_for_link_to_offload_cpu_hook();
-}
-#endif /* CONFIG_AVM_RTNETLINK_ENHANCEMENT */
-
-// ---------------------------------
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 
 static DEFINE_MUTEX(rtnl_mutex);
 
 void rtnl_lock(void)
 {
+#ifdef DEBUG_RTNL_LOCK
+	atomic_inc(&rtnl_debug.count);
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 	mutex_lock(&rtnl_mutex);
+#ifdef DEBUG_RTNL_LOCK
+	rtnl_debug.ra	 = _RET_IP_;
+	rtnl_debug.owner = current;
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 }
 EXPORT_SYMBOL(rtnl_lock);
 
 void __rtnl_unlock(void)
 {
+#ifdef DEBUG_RTNL_LOCK
+	rtnl_debug.owner = NULL;
+	rtnl_debug.ra	 = 0;
+    atomic_dec(&rtnl_debug.count);
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 	mutex_unlock(&rtnl_mutex);
 }
 
@@ -122,7 +109,15 @@ EXPORT_SYMBOL(rtnl_unlock);
 
 int rtnl_trylock(void)
 {
-	return mutex_trylock(&rtnl_mutex);
+	int ret = mutex_trylock(&rtnl_mutex);
+#ifdef DEBUG_RTNL_LOCK
+	if(ret) {
+		rtnl_debug.ra	 = _RET_IP_;
+		rtnl_debug.owner = current;
+		atomic_inc(&rtnl_debug.count);
+	}
+#endif/*--- #ifdef DEBUG_RTNL_LOCK ---*/
+	return ret;
 }
 EXPORT_SYMBOL(rtnl_trylock);
 

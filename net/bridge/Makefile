@@ -12,6 +12,8 @@ bridge-$(CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER) += br_flood_rl.o
 
 bridge-$(CONFIG_SYSFS) += br_sysfs_if.o br_sysfs_br.o
 
+bridge-$(CONFIG_LTQ_MCAST_SNOOPING) += ltq_br_mcast_snooping.o
+
 bridge-$(CONFIG_BRIDGE_NETFILTER) += br_netfilter.o
 
 bridge-$(CONFIG_BRIDGE_IGMP_SNOOPING) += br_multicast.o br_mdb.o

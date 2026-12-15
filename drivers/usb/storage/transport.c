@@ -64,10 +64,10 @@
 #include <linux/blkdev.h>
 #include "../../scsi/sd.h"
 
-/* == 20170208 AVM/VGJ - Include AVM USB Suspend functions == */
+/* == 20170208 AVM/VGJ - Include AVM USB Suspend functions == */	
 #include "../core/usb.h"
 
-/* 20160728 AVM/VGJ USB KPI */ 
+/* 20170227 AVM/VGJ USB KPI */ 
 #if defined (CONFIG_AVM_KERNEL)
 
 #define BYTES_PER_GB (1024*1024*1024)
@@ -149,7 +149,12 @@ static void avm_usb_suspend_check_spinup_error(struct us_data *us)
 	if (us->resume_start > 0) {
 		if (us->pusb_dev->state == USB_STATE_NOTATTACHED) {
 			unsigned int spinup_ms = jiffies_to_msecs(jiffies - us->resume_start);
+
+			/* == 20180405 AVM/VGJ - ignore spin up time of disconnected devices ==*/
+			us->resume_start = 0;
+
 			printk(KERN_ERR "device disconnected on spin up after %d ms\n", spinup_ms);
+
 			if (spinup_ms < 3000) {
 				spinup_error_count++;
 				avm_usb_suspend_add_to_blacklist(us->pusb_dev);
@@ -314,7 +319,7 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 			 (unsigned char*) us->cr, data, size, 
 			 usb_stor_blocking_completion, NULL);
 	status = usb_stor_msg_common(us, timeout);
-
+	
 	/* return the actual length of the data transferred if no error */
 	if (status == 0)
 		status = us->current_urb->actual_length;
@@ -1032,7 +1037,7 @@ Retry_Sense:
 		scsi_unlock(us_to_host(us));
 		us->transport_reset(us);
 	} else {
-/* 20160707 AVM/VGJ Increment reset counter */ 
+/* 20170227 AVM/VGJ Increment reset counter */ 
 #if defined (CONFIG_AVM_KERNEL)
 		printk(KERN_ERR "USB Storage device reset\n");
 		reset_count++;
@@ -1081,15 +1086,10 @@ int usb_stor_CB_transport(struct scsi_cmnd *srb, struct us_data *us)
 
 	/* COMMAND STAGE */
 	/* let's send the command via the control pipe */
-	/*
-	 * Command is sometime (f.e. after scsi_eh_prep_cmnd) on the stack.
-	 * Stack may be vmallocated.  So no DMA for us.  Make a copy.
-	 */
-	memcpy(us->iobuf, srb->cmnd, srb->cmd_len);
 	result = usb_stor_ctrl_transfer(us, us->send_ctrl_pipe,
 				      US_CBI_ADSC, 
 				      USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0, 
-				      us->ifnum, us->iobuf, srb->cmd_len);
+				      us->ifnum, srb->cmnd, srb->cmd_len);
 
 	/* check the return code for the command */
 	usb_stor_dbg(us, "Call to usb_stor_ctrl_transfer() returned %d\n",
@@ -1420,14 +1420,15 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				return USB_STOR_TRANSPORT_NO_SENSE;
 			}
 
-/* 20160728 AVM/VGJ Increment bytes transferred counters */ 
+/* 20170227 AVM/VGJ Increment bytes transferred counters */ 
 #if defined (CONFIG_AVM_KERNEL)
 			bytes_transferred += transfer_length;
-            if(bytes_transferred > BYTES_PER_GB) {
-                gb_transferred++;
-                bytes_transferred -= BYTES_PER_GB;
-            }
+			if(bytes_transferred > BYTES_PER_GB) {
+				gb_transferred++;
+				bytes_transferred -= BYTES_PER_GB;
+			}
 #endif
+
 			/* command good -- note that data could be short */
 			return USB_STOR_TRANSPORT_GOOD;
 

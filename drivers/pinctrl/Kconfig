@@ -26,6 +26,8 @@ config DEBUG_PINCTRL
 	help
 	  Say Y here to add some extra checks and diagnostics to PINCTRL calls.
 
+
+
 config PINCTRL_ABX500
 	bool "ST-Ericsson ABx500 family Mixed Signal Circuit gpio functions"
 	depends on AB8500_CORE
@@ -132,20 +134,6 @@ config PINCTRL_IMX28
 	bool
 	select PINCTRL_MXS
 
-config PINCTRL_MSM
-	bool
-	select PINMUX
-	select PINCONF
-	select GENERIC_PINCONF
-
-config PINCTRL_IPQ8064
-	tristate "Qualcomm IPQ8064 pin controller driver"
-	depends on GPIOLIB && OF
-	select PINCTRL_MSM
-	help
-	  This is the pinctrl, pinmux, pinconf and gpiolib driver for the
-	  Qualcomm TLMM block found in the Qualcomm IPQ8064 platform.
-
 config PINCTRL_NOMADIK
 	bool "Nomadik pin controller driver"
 	depends on ARCH_U8500 || ARCH_NOMADIK
@@ -243,6 +231,19 @@ source "drivers/pinctrl/vt8500/Kconfig"
 config PINCTRL_XWAY
 	bool
 	depends on SOC_TYPE_XWAY
+	depends on PINCTRL_LANTIQ
+
+config PINCTRL_SYSFS
+	bool "/sys/class/pinctrl/... (sysfs interface)"
+	depends on SYSFS && (PINCTRL_XWAY || PINCTRL_XRX500)
+    default n
+	help
+	  Say Y here to add a sysfs interface for pinctrl for Lantiq SoCs.
+
+
+config PINCTRL_XRX500
+	bool "Lantiq XRX500 SoC pinctrl driver"
+	depends on SOC_GRX500
 	depends on PINCTRL_LANTIQ
 
 endmenu

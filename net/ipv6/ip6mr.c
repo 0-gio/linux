@@ -16,12 +16,6 @@
  *
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */  
-
 #include <asm/uaccess.h>
 #include <linux/types.h>
 #include <linux/sched.h>
@@ -129,9 +123,11 @@ static int ip6mr_rtm_dumproute(struct sk_buff *skb,
 static void mroute_clean_tables(struct mr6_table *mrt, bool all);
 static void ipmr_expire_process(unsigned long arg);
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-int (*ap2apIPv6McastRtPortForwarded_ptr)(struct sk_buff* , struct mif_device *) = NULL;
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+void (*five_tuple_info6_ptr)(struct sk_buff *skb, char iface_name[20]) = NULL;
+EXPORT_SYMBOL(five_tuple_info6_ptr);
 #endif
+
 #ifdef CONFIG_IPV6_MROUTE_MULTIPLE_TABLES
 #define ip6mr_for_each_table(mrt, net) \
 	list_for_each_entry_rcu(mrt, &net->ipv6.mr6_tables, list)
@@ -178,6 +174,8 @@ static int ip6mr_rule_action(struct fib_rule *rule, struct flowi *flp,
 		return -ENETUNREACH;
 	case FR_ACT_PROHIBIT:
 		return -EACCES;
+	case FR_ACT_FAILED_POLICY:
+		return -EPERM;
 	case FR_ACT_BLACKHOLE:
 	default:
 		return -EINVAL;
@@ -786,8 +784,7 @@ failure:
  *	Delete a VIF entry
  */
 
-static int mif6_delete(struct mr6_table *mrt, int vifi, int notify,
-		       struct list_head *head)
+static int mif6_delete(struct mr6_table *mrt, int vifi, struct list_head *head)
 {
 	struct mif_device *v;
 	struct net_device *dev;
@@ -833,7 +830,7 @@ static int mif6_delete(struct mr6_table *mrt, int vifi, int notify,
 					     dev->ifindex, &in6_dev->cnf);
 	}
 
-	if ((v->flags & MIFF_REGISTER) && !notify)
+	if (v->flags & MIFF_REGISTER)
 		unregister_netdevice_queue(dev, head);
 
 	dev_put(dev);
@@ -859,11 +856,15 @@ static void ip6mr_destroy_unres(struct mr6_table *mrt, struct mfc6_cache *c)
 	while((skb = skb_dequeue(&c->mfc_un.unres.unresolved)) != NULL) {
 		if (ipv6_hdr(skb)->version == 0) {
 			struct nlmsghdr *nlh = (struct nlmsghdr *)skb_pull(skb, sizeof(struct ipv6hdr));
+			if(!nlh) {
+				kfree_skb(skb);
+				continue;
+			}
 			nlh->nlmsg_type = NLMSG_ERROR;
 			nlh->nlmsg_len = nlmsg_msg_size(sizeof(struct nlmsgerr));
 			skb_trim(skb, nlh->nlmsg_len);
 			((struct nlmsgerr *)nlmsg_data(nlh))->error = -ETIMEDOUT;
-			rtnl_unicast(skb, net, NETLINK_CB(skb).portid);
+			rtnl_unicast(skb, net, nlh->nlmsg_pid);
 		} else
 			kfree_skb(skb);
 	}
@@ -1118,6 +1119,10 @@ static void ip6mr_cache_resolve(struct net *net, struct mr6_table *mrt,
 	while((skb = __skb_dequeue(&uc->mfc_un.unres.unresolved))) {
 		if (ipv6_hdr(skb)->version == 0) {
 			struct nlmsghdr *nlh = (struct nlmsghdr *)skb_pull(skb, sizeof(struct ipv6hdr));
+			if(!nlh) {
+				ip6_mr_forward(net, mrt, skb, c);
+				continue;
+			}
 
 			if (__ip6mr_fill_mroute(mrt, skb, c, nlmsg_data(nlh)) > 0) {
 				nlh->nlmsg_len = skb_tail_pointer(skb) - (u8 *)nlh;
@@ -1127,7 +1132,7 @@ static void ip6mr_cache_resolve(struct net *net, struct mr6_table *mrt,
 				skb_trim(skb, nlh->nlmsg_len);
 				((struct nlmsgerr *)nlmsg_data(nlh))->error = -EMSGSIZE;
 			}
-			rtnl_unicast(skb, net, NETLINK_CB(skb).portid);
+			rtnl_unicast(skb, net, nlh->nlmsg_pid);
 		} else
 			ip6_mr_forward(net, mrt, skb, c);
 	}
@@ -1186,6 +1191,13 @@ static int ip6mr_cache_report(struct mr6_table *mrt, struct sk_buff *pkt,
 	} else
 #endif
 	{
+	
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+	 /* Send five tuple info to mcast helper */
+	if(ipv6_hdr(pkt)->nexthdr == 17)
+	       if(five_tuple_info6_ptr != NULL)
+        	       five_tuple_info6_ptr(pkt, mrt->vif6_table[mifi].dev->name);
+#endif
 	/*
 	 *	Copy the IP header
 	 */
@@ -1222,7 +1234,6 @@ static int ip6mr_cache_report(struct mr6_table *mrt, struct sk_buff *pkt,
 	 */
 	ret = sock_queue_rcv_skb(mrt->mroute6_sk, skb);
 	if (ret < 0) {
-		net_warn_ratelimited("mroute6: pending queue full, dropping entries\n");
 		kfree_skb(skb);
 	}
 
@@ -1316,32 +1327,6 @@ static int ip6mr_mfc_delete(struct mr6_table *mrt, struct mf6cctl *mfc,
 	int line;
 	struct mfc6_cache *c, *next;
 
-
-	/* IKANOS MLD temp patch starts */
-	struct in6_addr in6addr_any = IN6ADDR_ANY_INIT; //all Zero
-	if(ipv6_addr_equal(&mfc->mf6cc_origin.sin6_addr, &in6addr_any) )
-	{
-			for (line = 0; line < MFC6_LINES; line ++)
-			{
-					list_for_each_entry_safe(c, next, &mrt->mfc6_cache_array[line], list) 
-					{
-							if ( ipv6_addr_equal(&c->mf6c_mcastgrp, &mfc->mf6cc_mcastgrp.sin6_addr))
-									break;
-					}
-
-					if (c)
-					{
-							write_lock_bh(&mrt_lock);
-							list_del(&c->list);
-							write_unlock_bh(&mrt_lock);
-							ip6mr_cache_free(c);
-							return 0;
-					}
-			}
-
-			return 0;
-	} /* IKANOS MLD temp patch ends */
-
 	line = MFC6_HASH(&mfc->mf6cc_mcastgrp.sin6_addr, &mfc->mf6cc_origin.sin6_addr);
 
 	list_for_each_entry_safe(c, next, &mrt->mfc6_cache_array[line], list) {
@@ -1369,6 +1354,7 @@ static int ip6mr_device_event(struct notifier_block *this,
 	struct mr6_table *mrt;
 	struct mif_device *v;
 	int ct;
+	LIST_HEAD(list);
 
 	if (event != NETDEV_UNREGISTER)
 		return NOTIFY_DONE;
@@ -1377,9 +1363,10 @@ static int ip6mr_device_event(struct notifier_block *this,
 		v = &mrt->vif6_table[0];
 		for (ct = 0; ct < mrt->maxvif; ct++, v++) {
 			if (v->dev == dev)
-				mif6_delete(mrt, ct, 1, NULL);
+				mif6_delete(mrt, ct, &list);
 		}
 	}
+	unregister_netdevice_many(&list);
 
 	return NOTIFY_DONE;
 }
@@ -1488,7 +1475,6 @@ static int ip6mr_mfc_add(struct net *net, struct mr6_table *mrt,
 	struct mfc6_cache *uc, *c;
 	unsigned char ttls[MAXMIFS];
 	int i;
-	struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
 
 	if (mfc->mf6cc_parent >= MAXMIFS)
 		return -ENFILE;
@@ -1499,75 +1485,6 @@ static int ip6mr_mfc_add(struct net *net, struct mr6_table *mrt,
 			ttls[i] = 1;
 
 	}
-	//IKANOS MLD temp patch starts 
-	if(ipv6_addr_equal(&mfc->mf6cc_origin.sin6_addr, &in6addr_any) )
-	{
-		int numSetMifs=0, unsetMif=0;
-        struct mfc6_cache *next;
-		for (i = 0; i < MAXMIFS; i++) {
-			if( ttls[i] == 1)
-			{
-				numSetMifs++ ;
-			}
-			else
-				unsetMif = i ;
-		}
-		for (line = 0; line < MFC6_LINES; line ++)
-		{
-			list_for_each_entry_safe(c, next, &mrt->mfc6_cache_array[line], list) 
-			{
-				if ( ipv6_addr_equal(&c->mf6c_mcastgrp, &mfc->mf6cc_mcastgrp.sin6_addr))
-				{
-					int vifi;
-					if ( numSetMifs != (MAXMIFS - 1) )
-					{
-						for (vifi = 0; vifi < mrt->maxvif; vifi++) {
-							if (MIF_EXISTS(mrt, vifi)) {
-								if(c->mfc_un.res.ttls[vifi] && (c->mfc_un.res.ttls[vifi]<255) )
-								{
-									ttls[vifi] = 1 ;
-								}
-							}
-						}
-					}
-					else
-					{
-						memset(ttls, 255, MAXMIFS);
-						for (vifi = 0; vifi < mrt->maxvif; vifi++) {
-							if (MIF_EXISTS(mrt, vifi)) {
-								if(c->mfc_un.res.ttls[vifi] && (c->mfc_un.res.ttls[vifi]<255) )
-								{
-									ttls[vifi] = 1 ;
-								}
-							}
-						}
-						ttls[unsetMif] = 0 ;
-						for (i = 0; i < mrt->maxvif; i++) {
-							if(ttls[i] && (ttls[i]<255))
-								break;
-						}
-						if(i == mrt->maxvif)
-						{
-    							struct mf6cctl    mc;
-							memset((void*) &mc, 0, sizeof(struct mf6cctl));
-							mc.mf6cc_origin.sin6_addr        = c->mf6c_origin;
-							mc.mf6cc_mcastgrp.sin6_addr      = c->mf6c_mcastgrp;
-							ip6mr_mfc_delete(mrt, &mc,parent);
-							continue;
-						}
-					}
-					write_lock_bh(&mrt_lock);
-					c->mf6c_parent = mfc->mf6cc_parent;
-					ip6mr_update_thresholds(mrt, c, ttls);
-					if (!mrtsock)
-						c->mfc_flags |= MFC_STATIC;
-					write_unlock_bh(&mrt_lock);
-				}
-			}				
-		}
-		return 0;
-	}
-	//IKANOS MLD temp patch ends
 
 	line = MFC6_HASH(&mfc->mf6cc_mcastgrp.sin6_addr, &mfc->mf6cc_origin.sin6_addr);
 
@@ -1654,7 +1571,7 @@ static void mroute_clean_tables(struct mr6_table *mrt, bool all)
 	for (i = 0; i < mrt->maxvif; i++) {
 		if (!all && (mrt->vif6_table[i].flags & VIFF_STATIC))
 			continue;
-		mif6_delete(mrt, i, 0, &list);
+		mif6_delete(mrt, i, &list);
 	}
 	unregister_netdevice_many(&list);
 
@@ -1807,7 +1724,7 @@ int ip6_mroute_setsockopt(struct sock *sk, int optname, char __user *optval, uns
 		if (copy_from_user(&mifi, optval, sizeof(mifi_t)))
 			return -EFAULT;
 		rtnl_lock();
-		ret = mif6_delete(mrt, mifi, 0, NULL);
+		ret = mif6_delete(mrt, mifi, NULL);
 		rtnl_unlock();
 		return ret;
 
@@ -2254,27 +2171,10 @@ forward:
 		/* For (*,G) entry, don't forward to the incoming interface */
 		if ((!ipv6_addr_any(&cache->mf6c_origin) || ct != true_vifi) &&
 		    ipv6_hdr(skb)->hop_limit > cache->mfc_un.res.ttls[ct]) {
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-			if (ap2apIPv6McastRtPortForwarded_ptr)
-			{
-				if (ap2apIPv6McastRtPortForwarded_ptr(skb , &(mrt->vif6_table[ct])) == 0)
-					continue;
-			}
-#endif
-
 			if (psend != -1) {
 				struct sk_buff *skb2 = skb_clone(skb, GFP_ATOMIC);
-				if (skb2) {
-#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
-                    /* SKB received on WAN is getting duplicated, since all
-                       clones will also pass through bandwidth monitoring
-                       module we reset length in them so that received
-                       length is updated only once i.e.from original SKB.
-                    */
-                    skb2->apFlowData.bwmonInfo.usReceivedLength = 0 ;
-#endif
+				if (skb2)
 					ip6mr_forward2(net, mrt, skb2, cache, psend);
-				}
 			}
 			psend = ct;
 		}
@@ -2396,8 +2296,8 @@ static int __ip6mr_fill_mroute(struct mr6_table *mrt, struct sk_buff *skb,
 	return 1;
 }
 
-int ip6mr_get_route(struct net *net, struct sk_buff *skb, struct rtmsg *rtm,
-		    int nowait, u32 portid)
+int ip6mr_get_route(struct net *net,
+		    struct sk_buff *skb, struct rtmsg *rtm, int nowait)
 {
 	int err;
 	struct mr6_table *mrt;
@@ -2442,7 +2342,6 @@ int ip6mr_get_route(struct net *net, struct sk_buff *skb, struct rtmsg *rtm,
 			return -ENOMEM;
 		}
 
-		NETLINK_CB(skb2).portid = portid;
 		skb_reset_transport_header(skb2);
 
 		skb_put(skb2, sizeof(struct ipv6hdr));
@@ -2627,22 +2526,3 @@ done:
 
 	return skb->len;
 }
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-struct mfc6_cache *ap_ip6mr_cache_find(struct net *net,
-					   const struct in6_addr *origin,
-					   const struct in6_addr *mcastgrp,struct mif_device **vif6_table)
-{
-	struct mr6_table *mrt;
-
-	mrt = ip6mr_get_table(net, RT6_TABLE_DFLT);
-
-	if (mrt == NULL) {
-		return NULL;
-	}
-	*vif6_table = &mrt->vif6_table[0];
-	return ip6mr_cache_find(mrt,origin,mcastgrp);
-}
-
-EXPORT_SYMBOL(ap_ip6mr_cache_find);
-EXPORT_SYMBOL(ap2apIPv6McastRtPortForwarded_ptr);
-#endif

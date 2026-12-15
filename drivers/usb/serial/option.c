@@ -44,7 +44,7 @@
 #include "usb-wwan.h"
 
 
-/*== AVM/WK 20150420 Patch ported from AVM Kernel 2.6.32 ==
+/*== 20150902 AVM/WK CHANGESET: Specific GSM Device ID ==
 **== Use params instead of default tables ==*/
 #define OPTION_USE_ID_PARAMS
 #ifdef OPTION_USE_ID_PARAMS
@@ -57,7 +57,6 @@ MODULE_PARM_DESC(vendor, "User specified USB idVendor");
 module_param(product, ushort, 0);
 MODULE_PARM_DESC(product, "User specified USB idProduct");
 #endif
-
 
 /* Function prototypes */
 static int  option_probe(struct usb_serial *serial,
@@ -535,7 +534,7 @@ static void option_instat_callback(struct urb *urb);
 #define VIATELECOM_VENDOR_ID			0x15eb
 #define VIATELECOM_PRODUCT_CDS7			0x0001
 
-/*== AVM/WK 20150420 Patch ported from AVM Kernel 2.6.32 ==
+/*== 20150902 AVM/WK CHANGESET: Specific GSM Device ID ==
 **== Use params instead of default tables ==*/
 #ifdef OPTION_USE_ID_PARAMS
 static struct usb_device_id option_ids[] = {
@@ -1916,7 +1915,7 @@ struct option_private {
 	u8 bInterfaceNumber;
 };
 
-/*== AVM/WK 20150420 Patch ported from AVM Kernel 2.6.32 ==
+/*== 20150902 AVM/WK CHANGESET: Specific GSM Device ID ==
 **== Use params instead of default tables ==*/
 #ifdef OPTION_USE_ID_PARAMS	
 static int __init option_init(void)
@@ -1939,15 +1938,11 @@ static void __exit option_exit(void)
 module_init(option_init);
 module_exit(option_exit);
 
+#define is_blacklisted(a,b,c) 0
+
 #else
 module_usb_serial_driver(serial_drivers, option_ids);
 
-#endif
-
-/*== AVM/WK 20150420 AVM Patch == */
-#ifdef OPTION_USE_ID_PARAMS
-#define is_blacklisted(a,b,c) 0
-#else
 static bool is_blacklisted(const u8 ifnum, enum option_blacklist_reason reason,
 			   const struct option_blacklist_info *blacklist)
 {
@@ -1995,7 +1990,7 @@ static int option_probe(struct usb_serial *serial,
 		(const struct option_blacklist_info *) id->driver_info))
 		return -ENODEV;
 
-/*== AVM/WK 20150420 Patch ported from AVM Kernel 2.6.32
+/*== 20150902 AVM/WK CHANGESET: Specific GSM Device ID ==
 **== Use params instead of default tables ==*/
 #ifdef OPTION_USE_ID_PARAMS
 	{

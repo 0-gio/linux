@@ -41,7 +41,7 @@ extern void __scm_destroy(struct scm_cookie *scm);
 extern struct scm_fp_list * scm_fp_dup(struct scm_fp_list *fpl);
 
 #ifdef CONFIG_SECURITY_NETWORK
-static __inline__ void unix_get_peersec_dgram(struct socket *sock, struct scm_cookie *scm)
+static __inline__ void unix_get_peersec_dgram(struct socket *sock, struct scm_cookie *scm __maybe_unused)
 {
 	security_socket_getpeersec_dgram(sock, NULL, &scm->secid);
 }
@@ -108,8 +108,7 @@ static inline void scm_passec(struct socket *sock __maybe_unused, struct msghdr 
 #endif /* CONFIG_SECURITY_NETWORK */
 
 static __inline__ void scm_recv(struct socket *sock, struct msghdr *msg,
-				struct scm_cookie *scm,
-				int flags __maybe_unused)
+				struct scm_cookie *scm, int flags __maybe_unused)
 {
 	if (!msg->msg_control) {
 		if (test_bit(SOCK_PASSCRED, &sock->flags) || scm->fp)

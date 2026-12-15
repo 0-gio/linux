@@ -913,7 +913,7 @@ EXC(    lbe     t1, 0(src),     .LFl_exc)
 	addi    t0, t0, THREAD_BUADDR
 	LOADK   t0, 0(t0)   # t0 is just past last good address
 	bnez	t6, .Ldone	/* Skip the zeroing part if inatomic */
-	SUB    len, AT, t0             # len number of uncopied bytes
+	 SUB    len, AT, t0             # len number of uncopied bytes
     BUG_MEMCPY(dst, src, AT, __LINE__)
 	/*
 	 * Here's where we rely on src and dst being incremented in tandem,

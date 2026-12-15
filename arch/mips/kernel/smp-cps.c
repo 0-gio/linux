@@ -14,6 +14,7 @@
 #include <linux/smp.h>
 #include <linux/types.h>
 
+#include <asm/regdef.h>
 #include <asm/cacheflush.h>
 #include <asm/gcmpregs.h>
 #include <asm/gic.h>
@@ -163,13 +164,13 @@ static void __init cps_prepare_cpus(unsigned int max_cpus)
 	mips_mt_set_cpuoptions();
 }
 
-static void boot_core(struct boot_config *cfg)
+/*static*/ void boot_core(struct boot_config *cfg)
 {
 	/* Select the appropriate core */
 	GCMPCLCB(OTHER) = cfg->core << GCMP_CCB_OTHER_CORENUM_SHF;
 
 	/* Set its reset vector */
-	GCMPCOCB(RESETBASE) = CKSEG1ADDR((unsigned long)mips_cps_core_entry);
+	GCMPCOCB(RESETBASE) = (unsigned long)0xBFC00000; //CKSEG1ADDR((unsigned long)mips_cps_core_entry);
 
 	/* Ensure its coherency is disabled */
 	GCMPCOCB(COHCTL) = 0;
@@ -186,6 +187,7 @@ static void boot_core(struct boot_config *cfg)
 
 		/* Reset the core */
 		write_cpc_co_cmd(CPC_Cx_CMD_RESET);
+
 	} else {
 		/* Take the core out of reset */
 		GCMPCOCB(RESETR) = 0;
@@ -193,9 +195,11 @@ static void boot_core(struct boot_config *cfg)
 
 	/* The core is now powered up */
 	bitmap_set(core_power, cfg->core, 1);
+
+	printk("\n%s: cfg->core = %d; cfg->vpe = %d; cfg->pc = 0x%p\n", __func__, cfg->core, cfg->vpe, (void *)cfg->pc);
 }
 
-static void boot_vpe(void *info)
+/*static*/ void boot_vpe(void *info)
 {
 	struct boot_config *cfg = info;
 	u32 tcstatus, vpeconf0;
@@ -207,7 +211,7 @@ static void boot_vpe(void *info)
 	settc(cfg->vpe);
 
 	/* Set the TC restart PC */
-	write_tc_c0_tcrestart((unsigned long)&smp_bootstrap);
+	write_tc_c0_tcrestart((unsigned long)cfg->pc);
 
 	/* Activate the TC, allow interrupts */
 	tcstatus = read_tc_c0_tcstatus();
@@ -232,6 +236,96 @@ static void boot_vpe(void *info)
 
 	/* Enable other VPEs to execute */
 	evpe(EVPE_ENABLE);
+
+        printk("\n%s: cfg->core = %d; cfg->vpe = %d; cfg->pc = 0x%p\n", __func__, cfg->core, cfg->vpe, (void *)cfg->pc);
+
+}
+
+/*
+ * MPS SRAM Base Address
+ */
+#define MBX_BASEADDRESS                 0xBF800000
+#define MPS_MEM_SEG_DATASIZE            512
+
+/*
+ * MPS SRAM backup mem pointer
+ */
+static  char    *argv;
+
+/*static*/ void boot_eva_core(void)
+{
+    	void *start, *end;
+#ifdef CONFIG_EVA
+        unsigned int val;
+#endif
+
+	        /* Cache the reset code of this function */
+        __asm__ __volatile__ (
+                "       .set    push                            \n"
+                "       .set    mips32r2                           \n"
+                "       la      %0,startpoint_eva               \n"
+                "       la      %1,endpoint_eva                 \n"
+                "       .set    pop                             \n"
+                : "=r" (start), "=r" (end)
+                :
+        );
+
+//      printk("start = %p, end = %p", start, end);
+    	memcpy((u8*)argv, (u8*)MBX_BASEADDRESS, MPS_MEM_SEG_DATASIZE);
+    	memcpy((u8*)MBX_BASEADDRESS, (u8*)start, (end - start));
+
+    /* jump to MPS memory */
+//    __asm__("jr     %0"::"r"(MBX_BASEADDRESS));
+
+    	__asm__ __volatile__ (
+            "startpoint_eva:                                    \n"
+    	);
+#ifdef CONFIG_EVA
+	/*CFG0*/
+        val = ((MIPS_SEGCFG_MUSUK << MIPS_SEGCFG_AM_SHIFT) |
+                (5 << MIPS_SEGCFG_PA_SHIFT) | (2 << MIPS_SEGCFG_C_SHIFT) |
+                (1 << MIPS_SEGCFG_EU_SHIFT));
+	/*CFG1*/
+        val |= (((MIPS_SEGCFG_MUSK << MIPS_SEGCFG_AM_SHIFT) |
+                (6 << MIPS_SEGCFG_PA_SHIFT) | (2 << MIPS_SEGCFG_C_SHIFT) |
+                (1 << MIPS_SEGCFG_EU_SHIFT)) << 16);
+        write_c0_segctl0(val);
+
+	/*CFG2*/
+        val = ((MIPS_SEGCFG_MUSUK << MIPS_SEGCFG_AM_SHIFT) |
+                (1 << MIPS_SEGCFG_PA_SHIFT) | (2 << MIPS_SEGCFG_C_SHIFT) |
+                (1 << MIPS_SEGCFG_EU_SHIFT));
+	/*CFG3*/
+        val |= (((MIPS_SEGCFG_UK << MIPS_SEGCFG_AM_SHIFT) |
+                (1 << MIPS_SEGCFG_PA_SHIFT) | (3 << MIPS_SEGCFG_C_SHIFT) |
+                (1 << MIPS_SEGCFG_EU_SHIFT)) << 16);
+        write_c0_segctl1(val);
+
+	/*CFG4*/
+        val = ((MIPS_SEGCFG_MUSK << MIPS_SEGCFG_AM_SHIFT) |
+                (2 << MIPS_SEGCFG_PA_SHIFT) | (3 << MIPS_SEGCFG_C_SHIFT) |
+                (1 << MIPS_SEGCFG_EU_SHIFT));
+	/*CFG5*/
+        val |= (((MIPS_SEGCFG_MUSK << MIPS_SEGCFG_AM_SHIFT) |
+                (0 << MIPS_SEGCFG_PA_SHIFT) | (3 << MIPS_SEGCFG_C_SHIFT) |
+                (1 << MIPS_SEGCFG_EU_SHIFT)) << 16);
+
+        write_c0_segctl2(val);
+        back_to_back_c0_hazard();
+
+        val = read_c0_config5();
+        write_c0_config5(val|MIPS_CONF5_K|MIPS_CONF5_CV);
+        back_to_back_c0_hazard();
+
+#endif /* CONFIG_EVA */
+
+//    __asm__("jr     %0"::"r"( end + 16 ));
+
+    	__asm__ __volatile__ (
+            	"endpoint_eva:                                      \n"
+    	);
+
+	return;
 }
 
 static void cps_boot_secondary(int cpu, struct task_struct *idle)
@@ -239,16 +333,24 @@ static void cps_boot_secondary(int cpu, struct task_struct *idle)
 	struct boot_config cfg;
 	unsigned int remote;
 	int err;
-
+                
 	cfg.core = cpu_data[cpu].core;
 	cfg.vpe = cpu_vpe_id(&cpu_data[cpu]);
-	cfg.pc = (unsigned long)&smp_bootstrap;
+
+	/* Except that VPE0, all others should be in legacy mapping by default for pc */
+	cfg.pc = CKSEG1ADDR((unsigned long)&smp_bootstrap);
 	cfg.sp = __KSTK_TOS(idle);
 	cfg.gp = (unsigned long)task_thread_info(idle);
-
+	
 	if (!test_bit(cfg.core, core_power)) {
+		printk("boot a Powered down core\n");
 		/* Boot a VPE on a powered down core */
+    		/* malloc MPS backup mem */
+    		argv = kmalloc(MPS_MEM_SEG_DATASIZE, GFP_KERNEL);
+//		boot_eva_core();
 		boot_core(&cfg);
+    		/* free MPS backup mem */
+    		kfree(argv);		
 		return;
 	}
 
@@ -260,8 +362,8 @@ static void cps_boot_secondary(int cpu, struct task_struct *idle)
 			if (cpu_online(remote))
 				break;
 		}
+		printk("remote=%d\n", remote);
 		BUG_ON(remote >= NR_CPUS);
-
 		err = smp_call_function_single(remote, boot_vpe, &cfg, 1);
 		if (err)
 			panic("Failed to call remote CPU\n");
@@ -284,8 +386,15 @@ static void cps_init_secondary(void)
 	if (cpu_vpe_id(&current_cpu_data) == 0)
 		init_core();
 
-	change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 |
-				 STATUSF_IP6 | STATUSF_IP7);
+#ifdef CONFIG_SOC_GRX500
+	/* Assume GIC is present */
+	change_c0_status(ST0_IM, STATUSF_IP2 | STATUSF_IP3 | STATUSF_IP4 |
+			STATUSF_IP5 | STATUSF_IP6 | STATUSF_IP7);
+#else
+	/* Assume GIC is present */
+	change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 | STATUSF_IP6 |
+				 STATUSF_IP7);
+#endif
 }
 
 static void cps_smp_finish(void)

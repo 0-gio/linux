@@ -428,7 +428,7 @@ struct ifx_gpio_ioctl_pin_query {
    * function for quick change of GPIO-Configuration in yield
    * do not call with function outside yield without disabled irqs!!!
   \*--------------------------------------------------------------------------------*/
-  void ifx_gpio_fastoutput_in_yield(int gpio, int val)  __attribute__((hot));
+  void ifx_gpio_fastoutput_in_yield(int gpio, int val);
   unsigned int ifx_gpio_save_gpio_config(int gpio, int include_out);
   void ifx_gpio_restore_gpio_config(int gpio, unsigned int config);
   /*

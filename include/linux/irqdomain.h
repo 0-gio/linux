@@ -199,7 +199,7 @@ static inline void irq_domain_generate_simple(const struct of_device_id *match,
 #endif /* !CONFIG_OF_IRQ */
 
 #else /* CONFIG_IRQ_DOMAIN */
-static inline void irq_dispose_mapping(unsigned int virq __attribute__((unused))) { }
+static inline void irq_dispose_mapping(unsigned int virq) { }
 #endif /* !CONFIG_IRQ_DOMAIN */
 
 #endif /* _LINUX_IRQDOMAIN_H */

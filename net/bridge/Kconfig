@@ -6,7 +6,6 @@ config BRIDGE
 	tristate "802.1d Ethernet Bridging"
 	select LLC
 	select STP
-	depends on IPV6 || IPV6=n
 	---help---
 	  If you say Y here, then your Linux box will be able to act as an
 	  Ethernet bridge, which means that the different Ethernet segments it
@@ -97,7 +96,6 @@ config AVM_BRIDGE_MULTICAST_TO_UNICAST_DEFAULT_THRESHOLD
 	  the threshold can be configured on a per port basis on sysfs. The threshold
 	  is multicast group specific.
 
-
 config BRIDGE_VLAN_FILTERING
 	bool "VLAN filtering"
 	depends on BRIDGE
@@ -112,33 +110,36 @@ config BRIDGE_VLAN_FILTERING
 
 	  If unsure, say Y.
 
+
 config AVM_BRIDGE_ISOLATION
 	bool "Isolate bridge ports from each other"
-	depends on BRIDGE
-	depends on NETFILTER
+	depends on BRIDGE && NETFILTER
 	depends on SYSFS
 	depends on AVM_ENHANCED
 	default y
 	---help---
 	  AVM extension
 
-	  This feature allows to isolate bridge ports from each other so that clients
-	  connected through a port can only communicate with the local system, for DHCP
-	  or accessing the Internet, if the local system is a gateway.
+	  This feature allows to create isolated bridge port pairs, so that clients
+	  connected through an isolated port cannot communicate with clients
+	  behind other isolated ports. Traffic flowing from/to non-isolated ports
+	  is not affected.
 
-config AVM_BRIDGE_ISOLATION_UPSTREAM
-	bool "Break port isolation for select ports"
-	depends on AVM_BRIDGE_ISOLATION
-	default n
-	---help---
-	  AVM extension
+config LTQ_MCAST_PROXY
+        tristate "MCAST Proxy support"
+        depends on m
+        default n
+        help
+          Lantiq Multicast Proxy support
 
-	  This feature allows clients connected through a bridge port to communicate
-	  not only with the local system but also with clients connected through "upstream"
-	  ports. This is only useful if the bridge port is otherwise isolated. Use this
-	  if the local system is not the gateway, but rather the gateway is connected through
-	  another bridge port.
+config LTQ_MCAST_SNOOPING
+        tristate "MCAST Snooping support"
+        default y
+        help
+          Lantiq Multicast Snooping support
 
-	  Say n if the box has both WLAN bands in the bridges (lan, guest) on the host.
-	  This option is useful for offload platforms where WLAN interfaces are on a
-	  offload target which bridge traffic through a upstream interface to the host (7490)
+config WAVE_WIFI_PROXYARP
+        boolean "WAVE WiFi ProxyARP support"
+        default n
+        help
+          WAVE WiFi ProxyARP support

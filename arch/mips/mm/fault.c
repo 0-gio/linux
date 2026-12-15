@@ -26,17 +26,14 @@
 #include <asm/ptrace.h>
 #include <asm/highmem.h>		/* For VMALLOC_END */
 #include <linux/kdebug.h>
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-#include <atheros.h>
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 #if defined(CONFIG_AVM_POWER)
 #include <linux/avm_power.h>
 #endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
-
+ 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-
+ 
 /*
  * This routine handles page faults.  It determines the address,
  * and the problem, and then passes it off to one of the appropriate
@@ -249,11 +246,9 @@ no_context:
 		current->thread.cp0_baduaddr = address;
 		return;
 	}
-
+#if defined(CONFIG_AVM_ENHANCED)
 write_protect_die:
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    ath_workaround_nmi_stop();
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+#endif
 	/*
 	 * Oops. The kernel tried to access some bad page. We'll have to
 	 * terminate things with extreme prejudice.

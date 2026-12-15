@@ -8,12 +8,6 @@
  *	Rewritten. Old one was good in 2.2, but in 2.3 it was immoral. --ANK (990903)
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/export.h>
 #include <linux/kernel_stat.h>
 #include <linux/interrupt.h>
@@ -832,16 +826,4 @@ int __init __weak arch_early_irq_init(void)
 {
 	return 0;
 }
-#endif
-
-#if defined(CONFIG_FUSIV_MIPS_BASED_VOICE) | defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) | defined(CONFIG_FUSIV_DSP_BASED_VOICE)
-int is_softirqd(struct task_struct *currentTask)
-{
-  struct task_struct *tsk = __get_cpu_var(ksoftirqd);
-  if(tsk == currentTask)
-    return 1;
-  else
-    return 0;
-}
-EXPORT_SYMBOL(is_softirqd);
 #endif

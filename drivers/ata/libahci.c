@@ -32,12 +32,6 @@
  *
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
- 
 #include <linux/kernel.h>
 #include <linux/gfp.h>
 #include <linux/module.h>
@@ -51,9 +45,6 @@
 #include <scsi/scsi_cmnd.h>
 #include <linux/libata.h>
 #include "ahci.h"
-#if (defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585))&& defined(CONFIG_CPU_MIPSR2_IRQ_VI)
-#include <asm/mach-fusiv/vx185_int.h>
-#endif
 #include "libata.h"
 
 static int ahci_skip_host_reset;
@@ -214,7 +205,7 @@ static void ahci_enable_ahci(void __iomem *mmio)
 	u32 tmp;
 
 	/* turn on AHCI_EN */
-	tmp = readl(mmio + HOST_CTL);
+	tmp = ahci_readl(mmio + HOST_CTL);
 	if (tmp & HOST_AHCI_EN)
 		return;
 
@@ -223,8 +214,8 @@ static void ahci_enable_ahci(void __iomem *mmio)
 	 */
 	for (i = 0; i < 5; i++) {
 		tmp |= HOST_AHCI_EN;
-		writel(tmp, mmio + HOST_CTL);
-		tmp = readl(mmio + HOST_CTL);	/* flush && sanity check */
+		ahci_writel(tmp, mmio + HOST_CTL);
+		tmp = ahci_readl(mmio + HOST_CTL);	/* flush && sanity check */
 		if (tmp & HOST_AHCI_EN)
 			return;
 		msleep(10);
@@ -261,7 +252,7 @@ static ssize_t ahci_show_host_version(struct device *dev,
 	struct ahci_host_priv *hpriv = ap->host->private_data;
 	void __iomem *mmio = hpriv->mmio;
 
-	return sprintf(buf, "%x\n", readl(mmio + HOST_VERSION));
+	return sprintf(buf, "%x\n", ahci_readl(mmio + HOST_VERSION));
 }
 
 static ssize_t ahci_show_port_cmd(struct device *dev,
@@ -271,7 +262,7 @@ static ssize_t ahci_show_port_cmd(struct device *dev,
 	struct ata_port *ap = ata_shost_to_port(shost);
 	void __iomem *port_mmio = ahci_port_base(ap);
 
-	return sprintf(buf, "%x\n", readl(port_mmio + PORT_CMD));
+	return sprintf(buf, "%x\n", ahci_readl(port_mmio + PORT_CMD));
 }
 
 static ssize_t ahci_read_em_buffer(struct device *dev,
@@ -289,7 +280,7 @@ static ssize_t ahci_read_em_buffer(struct device *dev,
 
 	spin_lock_irqsave(ap->lock, flags);
 
-	em_ctl = readl(mmio + HOST_EM_CTL);
+	em_ctl = ahci_readl(mmio + HOST_EM_CTL);
 	if (!(ap->flags & ATA_FLAG_EM) || em_ctl & EM_CTL_XMT ||
 	    !(hpriv->em_msg_type & EM_MSG_TYPE_SGPIO)) {
 		spin_unlock_irqrestore(ap->lock, flags);
@@ -317,7 +308,7 @@ static ssize_t ahci_read_em_buffer(struct device *dev,
 	}
 
 	for (i = 0; i < count; i += 4) {
-		msg = readl(em_mmio + i);
+		msg = ahci_readl(em_mmio + i);
 		buf[i] = msg & 0xff;
 		buf[i + 1] = (msg >> 8) & 0xff;
 		buf[i + 2] = (msg >> 16) & 0xff;
@@ -351,7 +342,7 @@ static ssize_t ahci_store_em_buffer(struct device *dev,
 
 	spin_lock_irqsave(ap->lock, flags);
 
-	em_ctl = readl(mmio + HOST_EM_CTL);
+	em_ctl = ahci_readl(mmio + HOST_EM_CTL);
 	if (em_ctl & EM_CTL_TM) {
 		spin_unlock_irqrestore(ap->lock, flags);
 		return -EBUSY;
@@ -360,10 +351,10 @@ static ssize_t ahci_store_em_buffer(struct device *dev,
 	for (i = 0; i < size; i += 4) {
 		msg = msg_buf[i] | msg_buf[i + 1] << 8 |
 		      msg_buf[i + 2] << 16 | msg_buf[i + 3] << 24;
-		writel(msg, em_mmio + i);
+		ahci_writel(msg, em_mmio + i);
 	}
 
-	writel(em_ctl | EM_CTL_TM, mmio + HOST_EM_CTL);
+	ahci_writel(em_ctl | EM_CTL_TM, mmio + HOST_EM_CTL);
 
 	spin_unlock_irqrestore(ap->lock, flags);
 
@@ -379,7 +370,7 @@ static ssize_t ahci_show_em_supported(struct device *dev,
 	void __iomem *mmio = hpriv->mmio;
 	u32 em_ctl;
 
-	em_ctl = readl(mmio + HOST_EM_CTL);
+	em_ctl = ahci_readl(mmio + HOST_EM_CTL);
 
 	return sprintf(buf, "%s%s%s%s\n",
 		       em_ctl & EM_CTL_LED ? "led " : "",
@@ -420,14 +411,14 @@ void ahci_save_initial_config(struct device *dev,
 	/* Values prefixed with saved_ are written back to host after
 	 * reset.  Values without are used for driver operation.
 	 */
-	hpriv->saved_cap = cap = readl(mmio + HOST_CAP);
-	hpriv->saved_port_map = port_map = readl(mmio + HOST_PORTS_IMPL);
+	hpriv->saved_cap = cap = ahci_readl(mmio + HOST_CAP);
+	hpriv->saved_port_map = port_map = ahci_readl(mmio + HOST_PORTS_IMPL);
 
 	/* CAP2 register is only defined for AHCI 1.2 and later */
-	vers = readl(mmio + HOST_VERSION);
+	vers = ahci_readl(mmio + HOST_VERSION);
 	if ((vers >> 16) > 1 ||
 	   ((vers >> 16) == 1 && (vers & 0xFFFF) >= 0x200))
-		hpriv->saved_cap2 = cap2 = readl(mmio + HOST_CAP2);
+		hpriv->saved_cap2 = cap2 = ahci_readl(mmio + HOST_CAP2);
 	else
 		hpriv->saved_cap2 = cap2 = 0;
 
@@ -525,11 +516,11 @@ static void ahci_restore_initial_config(struct ata_host *host)
 	struct ahci_host_priv *hpriv = host->private_data;
 	void __iomem *mmio = hpriv->mmio;
 
-	writel(hpriv->saved_cap, mmio + HOST_CAP);
+	ahci_writel(hpriv->saved_cap, mmio + HOST_CAP);
 	if (hpriv->saved_cap2)
-		writel(hpriv->saved_cap2, mmio + HOST_CAP2);
-	writel(hpriv->saved_port_map, mmio + HOST_PORTS_IMPL);
-	(void) readl(mmio + HOST_PORTS_IMPL);	/* flush */
+		ahci_writel(hpriv->saved_cap2, mmio + HOST_CAP2);
+	ahci_writel(hpriv->saved_port_map, mmio + HOST_PORTS_IMPL);
+	(void) ahci_readl(mmio + HOST_PORTS_IMPL);	/* flush */
 }
 
 static unsigned ahci_scr_offset(struct ata_port *ap, unsigned int sc_reg)
@@ -555,7 +546,7 @@ static int ahci_scr_read(struct ata_link *link, unsigned int sc_reg, u32 *val)
 	int offset = ahci_scr_offset(link->ap, sc_reg);
 
 	if (offset) {
-		*val = readl(port_mmio + offset);
+		*val = ahci_readl(port_mmio + offset);
 		return 0;
 	}
 	return -EINVAL;
@@ -567,7 +558,7 @@ static int ahci_scr_write(struct ata_link *link, unsigned int sc_reg, u32 val)
 	int offset = ahci_scr_offset(link->ap, sc_reg);
 
 	if (offset) {
-		writel(val, port_mmio + offset);
+		ahci_writel(val, port_mmio + offset);
 		return 0;
 	}
 	return -EINVAL;
@@ -579,10 +570,10 @@ void ahci_start_engine(struct ata_port *ap)
 	u32 tmp;
 
 	/* start DMA */
-	tmp = readl(port_mmio + PORT_CMD);
+	tmp = ahci_readl(port_mmio + PORT_CMD);
 	tmp |= PORT_CMD_START;
-	writel(tmp, port_mmio + PORT_CMD);
-	readl(port_mmio + PORT_CMD); /* flush */
+	ahci_writel(tmp, port_mmio + PORT_CMD);
+	ahci_readl(port_mmio + PORT_CMD); /* flush */
 }
 EXPORT_SYMBOL_GPL(ahci_start_engine);
 
@@ -591,7 +582,7 @@ int ahci_stop_engine(struct ata_port *ap)
 	void __iomem *port_mmio = ahci_port_base(ap);
 	u32 tmp;
 
-	tmp = readl(port_mmio + PORT_CMD);
+	tmp = ahci_readl(port_mmio + PORT_CMD);
 
 	/* check if the HBA is idle */
 	if ((tmp & (PORT_CMD_START | PORT_CMD_LIST_ON)) == 0)
@@ -599,7 +590,7 @@ int ahci_stop_engine(struct ata_port *ap)
 
 	/* setting HBA to idle */
 	tmp &= ~PORT_CMD_START;
-	writel(tmp, port_mmio + PORT_CMD);
+	ahci_writel(tmp, port_mmio + PORT_CMD);
 
 	/* wait for engine to stop. This could be as long as 500 msec */
 	tmp = ata_wait_register(ap, port_mmio + PORT_CMD,
@@ -620,22 +611,22 @@ static void ahci_start_fis_rx(struct ata_port *ap)
 
 	/* set FIS registers */
 	if (hpriv->cap & HOST_CAP_64)
-		writel((pp->cmd_slot_dma >> 16) >> 16,
+		ahci_writel((pp->cmd_slot_dma >> 16) >> 16,
 		       port_mmio + PORT_LST_ADDR_HI);
-	writel(pp->cmd_slot_dma & 0xffffffff, port_mmio + PORT_LST_ADDR);
+	ahci_writel(pp->cmd_slot_dma & 0xffffffff, port_mmio + PORT_LST_ADDR);
 
 	if (hpriv->cap & HOST_CAP_64)
-		writel((pp->rx_fis_dma >> 16) >> 16,
+		ahci_writel((pp->rx_fis_dma >> 16) >> 16,
 		       port_mmio + PORT_FIS_ADDR_HI);
-	writel(pp->rx_fis_dma & 0xffffffff, port_mmio + PORT_FIS_ADDR);
+	ahci_writel(pp->rx_fis_dma & 0xffffffff, port_mmio + PORT_FIS_ADDR);
 
 	/* enable FIS reception */
-	tmp = readl(port_mmio + PORT_CMD);
+	tmp = ahci_readl(port_mmio + PORT_CMD);
 	tmp |= PORT_CMD_FIS_RX;
-	writel(tmp, port_mmio + PORT_CMD);
+	ahci_writel(tmp, port_mmio + PORT_CMD);
 
 	/* flush */
-	readl(port_mmio + PORT_CMD);
+	ahci_readl(port_mmio + PORT_CMD);
 }
 
 static int ahci_stop_fis_rx(struct ata_port *ap)
@@ -644,9 +635,9 @@ static int ahci_stop_fis_rx(struct ata_port *ap)
 	u32 tmp;
 
 	/* disable FIS reception */
-	tmp = readl(port_mmio + PORT_CMD);
+	tmp = ahci_readl(port_mmio + PORT_CMD);
 	tmp &= ~PORT_CMD_FIS_RX;
-	writel(tmp, port_mmio + PORT_CMD);
+	ahci_writel(tmp, port_mmio + PORT_CMD);
 
 	/* wait for completion, spec says 500ms, give it 1000 */
 	tmp = ata_wait_register(ap, port_mmio + PORT_CMD, PORT_CMD_FIS_ON,
@@ -663,16 +654,16 @@ static void ahci_power_up(struct ata_port *ap)
 	void __iomem *port_mmio = ahci_port_base(ap);
 	u32 cmd;
 
-	cmd = readl(port_mmio + PORT_CMD) & ~PORT_CMD_ICC_MASK;
+	cmd = ahci_readl(port_mmio + PORT_CMD) & ~PORT_CMD_ICC_MASK;
 
 	/* spin up device */
 	if (hpriv->cap & HOST_CAP_SSS) {
 		cmd |= PORT_CMD_SPIN_UP;
-		writel(cmd, port_mmio + PORT_CMD);
+		ahci_writel(cmd, port_mmio + PORT_CMD);
 	}
 
 	/* wake up link */
-	writel(cmd | PORT_CMD_ICC_ACTIVE, port_mmio + PORT_CMD);
+	ahci_writel(cmd | PORT_CMD_ICC_ACTIVE, port_mmio + PORT_CMD);
 }
 
 static int ahci_set_lpm(struct ata_link *link, enum ata_lpm_policy policy,
@@ -690,20 +681,20 @@ static int ahci_set_lpm(struct ata_link *link, enum ata_lpm_policy policy,
 		 * interrupts.
 		 */
 		pp->intr_mask &= ~PORT_IRQ_PHYRDY;
-		writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
+		ahci_writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
 
 		sata_link_scr_lpm(link, policy, false);
 	}
 
 	if (hpriv->cap & HOST_CAP_ALPM) {
-		u32 cmd = readl(port_mmio + PORT_CMD);
+		u32 cmd = ahci_readl(port_mmio + PORT_CMD);
 
 		if (policy == ATA_LPM_MAX_POWER || !(hints & ATA_LPM_HIPM)) {
 			cmd &= ~(PORT_CMD_ASP | PORT_CMD_ALPE);
 			cmd |= PORT_CMD_ICC_ACTIVE;
 
-			writel(cmd, port_mmio + PORT_CMD);
-			readl(port_mmio + PORT_CMD);
+			ahci_writel(cmd, port_mmio + PORT_CMD);
+			ahci_readl(port_mmio + PORT_CMD);
 
 			/* wait 10ms to be sure we've come out of LPM state */
 			ata_msleep(ap, 10);
@@ -713,7 +704,7 @@ static int ahci_set_lpm(struct ata_link *link, enum ata_lpm_policy policy,
 				cmd |= PORT_CMD_ASP;
 
 			/* write out new cmd value */
-			writel(cmd, port_mmio + PORT_CMD);
+			ahci_writel(cmd, port_mmio + PORT_CMD);
 		}
 	}
 
@@ -732,7 +723,7 @@ static int ahci_set_lpm(struct ata_link *link, enum ata_lpm_policy policy,
 
 		/* turn PHYRDY IRQ back on */
 		pp->intr_mask |= PORT_IRQ_PHYRDY;
-		writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
+		ahci_writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
 	}
 
 	return 0;
@@ -749,14 +740,14 @@ static void ahci_power_down(struct ata_port *ap)
 		return;
 
 	/* put device into listen mode, first set PxSCTL.DET to 0 */
-	scontrol = readl(port_mmio + PORT_SCR_CTL);
+	scontrol = ahci_readl(port_mmio + PORT_SCR_CTL);
 	scontrol &= ~0xf;
-	writel(scontrol, port_mmio + PORT_SCR_CTL);
+	ahci_writel(scontrol, port_mmio + PORT_SCR_CTL);
 
 	/* then set PxCMD.SUD to 0 */
-	cmd = readl(port_mmio + PORT_CMD) & ~PORT_CMD_ICC_MASK;
+	cmd = ahci_readl(port_mmio + PORT_CMD) & ~PORT_CMD_ICC_MASK;
 	cmd &= ~PORT_CMD_SPIN_UP;
-	writel(cmd, port_mmio + PORT_CMD);
+	ahci_writel(cmd, port_mmio + PORT_CMD);
 }
 #endif
 
@@ -834,10 +825,10 @@ int ahci_reset_controller(struct ata_host *host)
 
 	/* global controller reset */
 	if (!ahci_skip_host_reset) {
-		tmp = readl(mmio + HOST_CTL);
+		tmp = ahci_readl(mmio + HOST_CTL);
 		if ((tmp & HOST_RESET) == 0) {
-			writel(tmp | HOST_RESET, mmio + HOST_CTL);
-			readl(mmio + HOST_CTL); /* flush */
+			ahci_writel(tmp | HOST_RESET, mmio + HOST_CTL);
+			ahci_readl(mmio + HOST_CTL); /* flush */
 		}
 
 		/*
@@ -948,11 +939,11 @@ int ahci_reset_em(struct ata_host *host)
 	void __iomem *mmio = hpriv->mmio;
 	u32 em_ctl;
 
-	em_ctl = readl(mmio + HOST_EM_CTL);
+	em_ctl = ahci_readl(mmio + HOST_EM_CTL);
 	if ((em_ctl & EM_CTL_TM) || (em_ctl & EM_CTL_RST))
 		return -EINVAL;
 
-	writel(em_ctl | EM_CTL_RST, mmio + HOST_EM_CTL);
+	ahci_writel(em_ctl | EM_CTL_RST, mmio + HOST_EM_CTL);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(ahci_reset_em);
@@ -982,7 +973,7 @@ static ssize_t ahci_transmit_led_message(struct ata_port *ap, u32 state,
 	 * if we are still busy transmitting a previous message,
 	 * do not allow
 	 */
-	em_ctl = readl(mmio + HOST_EM_CTL);
+	em_ctl = ahci_readl(mmio + HOST_EM_CTL);
 	if (em_ctl & EM_CTL_TM) {
 		spin_unlock_irqrestore(ap->lock, flags);
 		return -EBUSY;
@@ -999,13 +990,13 @@ static ssize_t ahci_transmit_led_message(struct ata_port *ap, u32 state,
 		message[1] = ((state & ~EM_MSG_LED_HBA_PORT) | ap->port_no);
 
 		/* write message to EM_LOC */
-		writel(message[0], mmio + hpriv->em_loc);
-		writel(message[1], mmio + hpriv->em_loc+4);
+		ahci_writel(message[0], mmio + hpriv->em_loc);
+		ahci_writel(message[1], mmio + hpriv->em_loc+4);
 
 		/*
 		 * tell hardware to transmit the message
 		 */
-		writel(em_ctl | EM_CTL_TM, mmio + HOST_EM_CTL);
+		ahci_writel(em_ctl | EM_CTL_TM, mmio + HOST_EM_CTL);
 	}
 
 	/* save off new led state for port/slot */
@@ -1114,17 +1105,17 @@ static void ahci_port_init(struct device *dev, struct ata_port *ap,
 		dev_warn(dev, "%s (%d)\n", emsg, rc);
 
 	/* clear SError */
-	tmp = readl(port_mmio + PORT_SCR_ERR);
+	tmp = ahci_readl(port_mmio + PORT_SCR_ERR);
 	VPRINTK("PORT_SCR_ERR 0x%x\n", tmp);
-	writel(tmp, port_mmio + PORT_SCR_ERR);
+	ahci_writel(tmp, port_mmio + PORT_SCR_ERR);
 
 	/* clear port IRQ */
-	tmp = readl(port_mmio + PORT_IRQ_STAT);
+	tmp = ahci_readl(port_mmio + PORT_IRQ_STAT);
 	VPRINTK("PORT_IRQ_STAT 0x%x\n", tmp);
 	if (tmp)
-		writel(tmp, port_mmio + PORT_IRQ_STAT);
+		ahci_writel(tmp, port_mmio + PORT_IRQ_STAT);
 
-	writel(1 << port_no, mmio + HOST_IRQ_STAT);
+	ahci_writel(1 << port_no, mmio + HOST_IRQ_STAT);
 }
 
 void ahci_init_controller(struct ata_host *host)
@@ -1145,10 +1136,10 @@ void ahci_init_controller(struct ata_host *host)
 		ahci_port_init(host->dev, ap, i, mmio, port_mmio);
 	}
 
-	tmp = readl(mmio + HOST_CTL);
+	tmp = ahci_readl(mmio + HOST_CTL);
 	VPRINTK("HOST_CTL 0x%x\n", tmp);
-	writel(tmp | HOST_IRQ_EN, mmio + HOST_CTL);
-	tmp = readl(mmio + HOST_CTL);
+	ahci_writel(tmp | HOST_IRQ_EN, mmio + HOST_CTL);
+	tmp = ahci_readl(mmio + HOST_CTL);
 	VPRINTK("HOST_CTL 0x%x\n", tmp);
 }
 EXPORT_SYMBOL_GPL(ahci_init_controller);
@@ -1162,6 +1153,7 @@ static void ahci_dev_config(struct ata_device *dev)
 		ata_dev_info(dev,
 			     "SB600 AHCI: limiting to 255 sectors per cmd\n");
 	}
+	dev->max_sectors = 63;
 }
 
 unsigned int ahci_dev_classify(struct ata_port *ap)
@@ -1170,7 +1162,7 @@ unsigned int ahci_dev_classify(struct ata_port *ap)
 	struct ata_taskfile tf;
 	u32 tmp;
 
-	tmp = readl(port_mmio + PORT_SIG);
+	tmp = ahci_readl(port_mmio + PORT_SIG);
 	tf.lbah		= (tmp >> 24)	& 0xff;
 	tf.lbam		= (tmp >> 16)	& 0xff;
 	tf.lbal		= (tmp >> 8)	& 0xff;
@@ -1198,7 +1190,7 @@ int ahci_kick_engine(struct ata_port *ap)
 {
 	void __iomem *port_mmio = ahci_port_base(ap);
 	struct ahci_host_priv *hpriv = ap->host->private_data;
-	u8 status = readl(port_mmio + PORT_TFDATA) & 0xFF;
+	u8 status = ahci_readl(port_mmio + PORT_TFDATA) & 0xFF;
 	u32 tmp;
 	int busy, rc;
 
@@ -1222,9 +1214,9 @@ int ahci_kick_engine(struct ata_port *ap)
 	}
 
 	/* perform CLO */
-	tmp = readl(port_mmio + PORT_CMD);
+	tmp = ahci_readl(port_mmio + PORT_CMD);
 	tmp |= PORT_CMD_CLO;
-	writel(tmp, port_mmio + PORT_CMD);
+	ahci_writel(tmp, port_mmio + PORT_CMD);
 
 	rc = 0;
 	tmp = ata_wait_register(ap, port_mmio + PORT_CMD,
@@ -1263,7 +1255,7 @@ static int ahci_exec_polled_cmd(struct ata_port *ap, int pmp,
 	}
 
 	/* issue & wait */
-	writel(1, port_mmio + PORT_CMD_ISSUE);
+	ahci_writel(1, port_mmio + PORT_CMD_ISSUE);
 
 	if (timeout_msec) {
 		tmp = ata_wait_register(ap, port_mmio + PORT_CMD_ISSUE,
@@ -1273,7 +1265,7 @@ static int ahci_exec_polled_cmd(struct ata_port *ap, int pmp,
 			return -EBUSY;
 		}
 	} else
-		readl(port_mmio + PORT_CMD_ISSUE);	/* flush */
+		ahci_readl(port_mmio + PORT_CMD_ISSUE);	/* flush */
 
 	return 0;
 }
@@ -1363,7 +1355,7 @@ int ahci_do_softreset(struct ata_link *link, unsigned int *class,
 int ahci_check_ready(struct ata_link *link)
 {
 	void __iomem *port_mmio = ahci_port_base(link->ap);
-	u8 status = readl(port_mmio + PORT_TFDATA) & 0xFF;
+	u8 status = ahci_readl(port_mmio + PORT_TFDATA) & 0xFF;
 
 	return ata_check_ready(status);
 }
@@ -1383,8 +1375,8 @@ EXPORT_SYMBOL_GPL(ahci_do_softreset);
 static int ahci_bad_pmp_check_ready(struct ata_link *link)
 {
 	void __iomem *port_mmio = ahci_port_base(link->ap);
-	u8 status = readl(port_mmio + PORT_TFDATA) & 0xFF;
-	u32 irq_status = readl(port_mmio + PORT_IRQ_STAT);
+	u8 status = ahci_readl(port_mmio + PORT_TFDATA) & 0xFF;
+	u32 irq_status = ahci_readl(port_mmio + PORT_IRQ_STAT);
 
 	/*
 	 * There is no need to check TFDATA if BAD PMP is found due to HW bug,
@@ -1416,7 +1408,7 @@ int ahci_pmp_retry_softreset(struct ata_link *link, unsigned int *class,
 	 * again to port 0.
 	 */
 	if (rc == -EIO) {
-		irq_sts = readl(port_mmio + PORT_IRQ_STAT);
+		irq_sts = ahci_readl(port_mmio + PORT_IRQ_STAT);
 		if (irq_sts & PORT_IRQ_BAD_PMP) {
 			ata_link_warn(link,
 					"applying PMP SRST workaround "
@@ -1470,14 +1462,14 @@ static void ahci_postreset(struct ata_link *link, unsigned int *class)
 	ata_std_postreset(link, class);
 
 	/* Make sure port's ATAPI bit is set appropriately */
-	new_tmp = tmp = readl(port_mmio + PORT_CMD);
+	new_tmp = tmp = ahci_readl(port_mmio + PORT_CMD);
 	if (*class == ATA_DEV_ATAPI)
 		new_tmp |= PORT_CMD_ATAPI;
 	else
 		new_tmp &= ~PORT_CMD_ATAPI;
 	if (new_tmp != tmp) {
-		writel(new_tmp, port_mmio + PORT_CMD);
-		readl(port_mmio + PORT_CMD); /* flush */
+		ahci_writel(new_tmp, port_mmio + PORT_CMD);
+		ahci_readl(port_mmio + PORT_CMD); /* flush */
 	}
 }
 
@@ -1557,7 +1549,7 @@ static void ahci_fbs_dec_intr(struct ata_port *ap)
 {
 	struct ahci_port_priv *pp = ap->private_data;
 	void __iomem *port_mmio = ahci_port_base(ap);
-	u32 fbs = readl(port_mmio + PORT_FBS);
+	u32 fbs = ahci_readl(port_mmio + PORT_FBS);
 	int retries = 3;
 
 	DPRINTK("ENTER\n");
@@ -1566,11 +1558,11 @@ static void ahci_fbs_dec_intr(struct ata_port *ap)
 	/* time to wait for DEC is not specified by AHCI spec,
 	 * add a retry loop for safety.
 	 */
-	writel(fbs | PORT_FBS_DEC, port_mmio + PORT_FBS);
-	fbs = readl(port_mmio + PORT_FBS);
+	ahci_writel(fbs | PORT_FBS_DEC, port_mmio + PORT_FBS);
+	fbs = ahci_readl(port_mmio + PORT_FBS);
 	while ((fbs & PORT_FBS_DEC) && retries--) {
 		udelay(1);
-		fbs = readl(port_mmio + PORT_FBS);
+		fbs = ahci_readl(port_mmio + PORT_FBS);
 	}
 
 	if (fbs & PORT_FBS_DEC)
@@ -1591,7 +1583,7 @@ static void ahci_error_intr(struct ata_port *ap, u32 irq_stat)
 	/* determine active link with error */
 	if (pp->fbs_enabled) {
 		void __iomem *port_mmio = ahci_port_base(ap);
-		u32 fbs = readl(port_mmio + PORT_FBS);
+		u32 fbs = ahci_readl(port_mmio + PORT_FBS);
 		int pmp = fbs >> PORT_FBS_DWE_OFFSET;
 
 		if ((fbs & PORT_FBS_SDE) && (pmp < ap->nr_pmp_links)) {
@@ -1750,15 +1742,15 @@ static void ahci_handle_port_interrupt(struct ata_port *ap,
 	 */
 	if (pp->fbs_enabled) {
 		if (ap->qc_active) {
-			qc_active = readl(port_mmio + PORT_SCR_ACT);
-			qc_active |= readl(port_mmio + PORT_CMD_ISSUE);
+			qc_active = ahci_readl(port_mmio + PORT_SCR_ACT);
+			qc_active |= ahci_readl(port_mmio + PORT_CMD_ISSUE);
 		}
 	} else {
 		/* pp->active_link is valid iff any command is in flight */
 		if (ap->qc_active && pp->active_link->sactive)
-			qc_active = readl(port_mmio + PORT_SCR_ACT);
+			qc_active = ahci_readl(port_mmio + PORT_SCR_ACT);
 		else
-			qc_active = readl(port_mmio + PORT_CMD_ISSUE);
+			qc_active = ahci_readl(port_mmio + PORT_CMD_ISSUE);
 	}
 
 
@@ -1777,8 +1769,8 @@ void ahci_port_intr(struct ata_port *ap)
 	void __iomem *port_mmio = ahci_port_base(ap);
 	u32 status;
 
-	status = readl(port_mmio + PORT_IRQ_STAT);
-	writel(status, port_mmio + PORT_IRQ_STAT);
+	status = ahci_readl(port_mmio + PORT_IRQ_STAT);
+	ahci_writel(status, port_mmio + PORT_IRQ_STAT);
 
 	ahci_handle_port_interrupt(ap, port_mmio, status);
 }
@@ -1811,8 +1803,8 @@ void ahci_hw_port_interrupt(struct ata_port *ap)
 	struct ahci_port_priv *pp = ap->private_data;
 	u32 status;
 
-	status = readl(port_mmio + PORT_IRQ_STAT);
-	writel(status, port_mmio + PORT_IRQ_STAT);
+	status = ahci_readl(port_mmio + PORT_IRQ_STAT);
+	ahci_writel(status, port_mmio + PORT_IRQ_STAT);
 
 	pp->intr_status |= status;
 }
@@ -1831,7 +1823,7 @@ irqreturn_t ahci_hw_interrupt(int irq, void *dev_instance)
 
 	spin_lock(&host->lock);
 
-	irq_stat = readl(mmio + HOST_IRQ_STAT);
+	irq_stat = ahci_readl(mmio + HOST_IRQ_STAT);
 
 	if (!irq_stat) {
 		u32 status = pp->intr_status;
@@ -1863,7 +1855,7 @@ irqreturn_t ahci_hw_interrupt(int irq, void *dev_instance)
 		}
 	}
 
-	writel(irq_stat, mmio + HOST_IRQ_STAT);
+	ahci_writel(irq_stat, mmio + HOST_IRQ_STAT);
 
 	spin_unlock(&host->lock);
 
@@ -1875,12 +1867,7 @@ EXPORT_SYMBOL_GPL(ahci_hw_interrupt);
 
 irqreturn_t ahci_interrupt(int irq, void *dev_instance)
 {
-
-#if (defined(CONFIG_FUSIV_VX185))
-	struct ata_host *host = (struct ata_host *)((fusiv_irq_params_t *)dev_instance)->priv;
-#else
 	struct ata_host *host = dev_instance;
-#endif
 	struct ahci_host_priv *hpriv;
 	unsigned int i, handled = 0;
 	void __iomem *mmio;
@@ -1892,7 +1879,7 @@ irqreturn_t ahci_interrupt(int irq, void *dev_instance)
 	mmio = hpriv->mmio;
 
 	/* sigh.  0xffffffff is a valid return from h/w */
-	irq_stat = readl(mmio + HOST_IRQ_STAT);
+	irq_stat = ahci_readl(mmio + HOST_IRQ_STAT);
 	if (!irq_stat)
 		return IRQ_NONE;
 
@@ -1929,7 +1916,7 @@ irqreturn_t ahci_interrupt(int irq, void *dev_instance)
 	 * Also, use the unmasked value to clear interrupt as spurious
 	 * pending event on a dummy port might cause screaming IRQ.
 	 */
-	writel(irq_stat, mmio + HOST_IRQ_STAT);
+	ahci_writel(irq_stat, mmio + HOST_IRQ_STAT);
 
 	spin_unlock(&host->lock);
 
@@ -1952,17 +1939,17 @@ static unsigned int ahci_qc_issue(struct ata_queued_cmd *qc)
 	pp->active_link = qc->dev->link;
 
 	if (qc->tf.protocol == ATA_PROT_NCQ)
-		writel(1 << qc->tag, port_mmio + PORT_SCR_ACT);
+		ahci_writel(1 << qc->tag, port_mmio + PORT_SCR_ACT);
 
 	if (pp->fbs_enabled && pp->fbs_last_dev != qc->dev->link->pmp) {
-		u32 fbs = readl(port_mmio + PORT_FBS);
+		u32 fbs = ahci_readl(port_mmio + PORT_FBS);
 		fbs &= ~(PORT_FBS_DEV_MASK | PORT_FBS_DEC);
 		fbs |= qc->dev->link->pmp << PORT_FBS_DEV_OFFSET;
-		writel(fbs, port_mmio + PORT_FBS);
+		ahci_writel(fbs, port_mmio + PORT_FBS);
 		pp->fbs_last_dev = qc->dev->link->pmp;
 	}
 
-	writel(1 << qc->tag, port_mmio + PORT_CMD_ISSUE);
+	ahci_writel(1 << qc->tag, port_mmio + PORT_CMD_ISSUE);
 
 	ahci_sw_activity(qc->dev->link);
 
@@ -1998,7 +1985,7 @@ static void ahci_freeze(struct ata_port *ap)
 	void __iomem *port_mmio = ahci_port_base(ap);
 
 	/* turn IRQ off */
-	writel(0, port_mmio + PORT_IRQ_MASK);
+	ahci_writel(0, port_mmio + PORT_IRQ_MASK);
 }
 
 static void ahci_thaw(struct ata_port *ap)
@@ -2010,12 +1997,12 @@ static void ahci_thaw(struct ata_port *ap)
 	struct ahci_port_priv *pp = ap->private_data;
 
 	/* clear IRQ */
-	tmp = readl(port_mmio + PORT_IRQ_STAT);
-	writel(tmp, port_mmio + PORT_IRQ_STAT);
-	writel(1 << ap->port_no, mmio + HOST_IRQ_STAT);
+	tmp = ahci_readl(port_mmio + PORT_IRQ_STAT);
+	ahci_writel(tmp, port_mmio + PORT_IRQ_STAT);
+	ahci_writel(1 << ap->port_no, mmio + HOST_IRQ_STAT);
 
 	/* turn IRQ back on */
-	writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
+	ahci_writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
 }
 
 static void ahci_error_handler(struct ata_port *ap)
@@ -2049,7 +2036,7 @@ static void ahci_set_aggressive_devslp(struct ata_port *ap, bool sleep)
 	int rc;
 	unsigned int err_mask;
 
-	devslp = readl(port_mmio + PORT_DEVSLP);
+	devslp = ahci_readl(port_mmio + PORT_DEVSLP);
 	if (!(devslp & PORT_DEVSLP_DSP)) {
 		dev_err(ap->host->dev, "port does not support device sleep\n");
 		return;
@@ -2058,7 +2045,7 @@ static void ahci_set_aggressive_devslp(struct ata_port *ap, bool sleep)
 	/* disable device sleep */
 	if (!sleep) {
 		if (devslp & PORT_DEVSLP_ADSE) {
-			writel(devslp & ~PORT_DEVSLP_ADSE,
+			ahci_writel(devslp & ~PORT_DEVSLP_ADSE,
 			       port_mmio + PORT_DEVSLP);
 			err_mask = ata_dev_set_feature(dev,
 						       SETFEATURES_SATA_DISABLE,
@@ -2104,7 +2091,7 @@ static void ahci_set_aggressive_devslp(struct ata_port *ap, bool sleep)
 		   (mdat << PORT_DEVSLP_MDAT_OFFSET) |
 		   (deto << PORT_DEVSLP_DETO_OFFSET) |
 		   PORT_DEVSLP_ADSE);
-	writel(devslp, port_mmio + PORT_DEVSLP);
+	ahci_writel(devslp, port_mmio + PORT_DEVSLP);
 
 	ahci_start_engine(ap);
 
@@ -2126,7 +2113,7 @@ static void ahci_enable_fbs(struct ata_port *ap)
 	if (!pp->fbs_supported)
 		return;
 
-	fbs = readl(port_mmio + PORT_FBS);
+	fbs = ahci_readl(port_mmio + PORT_FBS);
 	if (fbs & PORT_FBS_EN) {
 		pp->fbs_enabled = true;
 		pp->fbs_last_dev = -1; /* initialization */
@@ -2137,8 +2124,8 @@ static void ahci_enable_fbs(struct ata_port *ap)
 	if (rc)
 		return;
 
-	writel(fbs | PORT_FBS_EN, port_mmio + PORT_FBS);
-	fbs = readl(port_mmio + PORT_FBS);
+	ahci_writel(fbs | PORT_FBS_EN, port_mmio + PORT_FBS);
+	fbs = ahci_readl(port_mmio + PORT_FBS);
 	if (fbs & PORT_FBS_EN) {
 		dev_info(ap->host->dev, "FBS is enabled\n");
 		pp->fbs_enabled = true;
@@ -2159,7 +2146,7 @@ static void ahci_disable_fbs(struct ata_port *ap)
 	if (!pp->fbs_supported)
 		return;
 
-	fbs = readl(port_mmio + PORT_FBS);
+	fbs = ahci_readl(port_mmio + PORT_FBS);
 	if ((fbs & PORT_FBS_EN) == 0) {
 		pp->fbs_enabled = false;
 		return;
@@ -2169,8 +2156,8 @@ static void ahci_disable_fbs(struct ata_port *ap)
 	if (rc)
 		return;
 
-	writel(fbs & ~PORT_FBS_EN, port_mmio + PORT_FBS);
-	fbs = readl(port_mmio + PORT_FBS);
+	ahci_writel(fbs & ~PORT_FBS_EN, port_mmio + PORT_FBS);
+	fbs = ahci_readl(port_mmio + PORT_FBS);
 	if (fbs & PORT_FBS_EN)
 		dev_err(ap->host->dev, "Failed to disable FBS\n");
 	else {
@@ -2187,9 +2174,9 @@ static void ahci_pmp_attach(struct ata_port *ap)
 	struct ahci_port_priv *pp = ap->private_data;
 	u32 cmd;
 
-	cmd = readl(port_mmio + PORT_CMD);
+	cmd = ahci_readl(port_mmio + PORT_CMD);
 	cmd |= PORT_CMD_PMP;
-	writel(cmd, port_mmio + PORT_CMD);
+	ahci_writel(cmd, port_mmio + PORT_CMD);
 
 	ahci_enable_fbs(ap);
 
@@ -2204,7 +2191,7 @@ static void ahci_pmp_attach(struct ata_port *ap)
 	 * frozen since the irq handler is not yet registered.
 	 */
 	if (!(ap->pflags & ATA_PFLAG_FROZEN))
-		writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
+		ahci_writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
 }
 
 static void ahci_pmp_detach(struct ata_port *ap)
@@ -2215,15 +2202,15 @@ static void ahci_pmp_detach(struct ata_port *ap)
 
 	ahci_disable_fbs(ap);
 
-	cmd = readl(port_mmio + PORT_CMD);
+	cmd = ahci_readl(port_mmio + PORT_CMD);
 	cmd &= ~PORT_CMD_PMP;
-	writel(cmd, port_mmio + PORT_CMD);
+	ahci_writel(cmd, port_mmio + PORT_CMD);
 
 	pp->intr_mask &= ~PORT_IRQ_BAD_PMP;
 
 	/* see comment above in ahci_pmp_attach() */
 	if (!(ap->pflags & ATA_PFLAG_FROZEN))
-		writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
+		ahci_writel(pp->intr_mask, port_mmio + PORT_IRQ_MASK);
 }
 
 int ahci_port_resume(struct ata_port *ap)
@@ -2274,7 +2261,7 @@ static int ahci_port_start(struct ata_port *ap)
 	/* check FBS capability */
 	if ((hpriv->cap & HOST_CAP_FBS) && sata_pmp_supported(ap)) {
 		void __iomem *port_mmio = ahci_port_base(ap);
-		u32 cmd = readl(port_mmio + PORT_CMD);
+		u32 cmd = ahci_readl(port_mmio + PORT_CMD);
 		if (cmd & PORT_CMD_FBSCP)
 			pp->fbs_supported = true;
 		else if (hpriv->flags & AHCI_HFLAG_YES_FBS) {
@@ -2363,7 +2350,7 @@ void ahci_print_info(struct ata_host *host, const char *scc_s)
 	u32 vers, cap, cap2, impl, speed;
 	const char *speed_s;
 
-	vers = readl(mmio + HOST_VERSION);
+	vers = ahci_readl(mmio + HOST_VERSION);
 	cap = hpriv->cap;
 	cap2 = hpriv->cap2;
 	impl = hpriv->port_map;
@@ -2434,8 +2421,8 @@ void ahci_set_em_messages(struct ahci_host_priv *hpriv,
 {
 	u8 messages;
 	void __iomem *mmio = hpriv->mmio;
-	u32 em_loc = readl(mmio + HOST_EM_LOC);
-	u32 em_ctl = readl(mmio + HOST_EM_CTL);
+	u32 em_loc = ahci_readl(mmio + HOST_EM_LOC);
+	u32 em_ctl = ahci_readl(mmio + HOST_EM_CTL);
 
 	if (!ahci_em_messages || !(hpriv->cap & HOST_CAP_EMS))
 		return;

@@ -236,7 +236,7 @@ extern void nohz_balance_enter_idle(int cpu);
 extern void set_cpu_sd_state_idle(void);
 extern int get_nohz_timer_target(void);
 #else
-static inline void nohz_balance_enter_idle(int cpu __attribute__((unused))) { }
+static inline void nohz_balance_enter_idle(int cpu __maybe_unused) { }
 static inline void set_cpu_sd_state_idle(void) { }
 #endif
 
@@ -897,12 +897,12 @@ bool cpus_share_cache(int this_cpu, int that_cpu);
 struct sched_domain_attr;
 
 static inline void
-partition_sched_domains(int ndoms_new __attribute__((unused)), cpumask_var_t doms_new[] __attribute__((unused)),
-			struct sched_domain_attr *dattr_new __attribute__((unused)))
+partition_sched_domains(int ndoms_new, cpumask_var_t doms_new[],
+			struct sched_domain_attr *dattr_new)
 {
 }
 
-static inline bool cpus_share_cache(int this_cpu __attribute__((unused)), int that_cpu __attribute__((unused)))
+static inline bool cpus_share_cache(int this_cpu, int that_cpu)
 {
 	return true;
 }
@@ -1439,9 +1439,7 @@ struct task_struct {
 extern void task_numa_fault(int node, int pages, bool migrated);
 extern void set_numabalancing_state(bool enabled);
 #else
-static inline void task_numa_fault(int node __maybe_unused,
-				   int pages __maybe_unused,
-				   bool migrated __maybe_unused)
+static inline void task_numa_fault(int node __maybe_unused, int pages __maybe_unused, bool migrated __maybe_unused)
 {
 }
 static inline void set_numabalancing_state(bool enabled __maybe_unused)
@@ -1772,11 +1770,11 @@ extern void do_set_cpus_allowed(struct task_struct *p,
 extern int set_cpus_allowed_ptr(struct task_struct *p,
 				const struct cpumask *new_mask);
 #else
-static inline void do_set_cpus_allowed(struct task_struct *p __attribute__((unused)),
-				      const struct cpumask *new_mask __attribute__((unused)))
+static inline void do_set_cpus_allowed(struct task_struct *p,
+				      const struct cpumask *new_mask)
 {
 }
-static inline int set_cpus_allowed_ptr(struct task_struct *p __attribute__((unused)),
+static inline int set_cpus_allowed_ptr(struct task_struct *p,
 				       const struct cpumask *new_mask)
 {
 	if (!cpumask_test_cpu(0, new_mask))
@@ -1880,7 +1878,7 @@ static inline void idle_task_exit(void) {}
 #if defined(CONFIG_NO_HZ_COMMON) && defined(CONFIG_SMP)
 extern void wake_up_nohz_cpu(int cpu);
 #else
-static inline void wake_up_nohz_cpu(int cpu __attribute__((unused))) { }
+static inline void wake_up_nohz_cpu(int cpu __maybe_unused) { }
 #endif
 
 #ifdef CONFIG_NO_HZ_FULL
@@ -1900,14 +1898,10 @@ extern void proc_sched_autogroup_show_task(struct task_struct *p, struct seq_fil
 extern int proc_sched_autogroup_set_nice(struct task_struct *p, int nice);
 #endif
 #else
-static inline void sched_autogroup_create_attach(struct task_struct *p
-						 __maybe_unused) { }
-static inline void sched_autogroup_detach(struct task_struct *p
-					  __maybe_unused) { }
-static inline void sched_autogroup_fork(struct signal_struct *sig
-					__maybe_unused) { }
-static inline void sched_autogroup_exit(struct signal_struct *sig
-					__maybe_unused) { }
+static inline void sched_autogroup_create_attach(struct task_struct *p __maybe_unused) { }
+static inline void sched_autogroup_detach(struct task_struct *p __maybe_unused) { }
+static inline void sched_autogroup_fork(struct signal_struct *sig __maybe_unused) { }
+static inline void sched_autogroup_exit(struct signal_struct *sig __maybe_unused) { }
 #endif
 
 extern bool yield_to(struct task_struct *p, bool preempt);
@@ -1998,7 +1992,7 @@ extern void wake_up_new_task(struct task_struct *tsk);
 #ifdef CONFIG_SMP
  extern void kick_process(struct task_struct *tsk);
 #else
- static inline void kick_process(struct task_struct *tsk __attribute__((unused))) { }
+ static inline void kick_process(struct task_struct *tsk) { }
 #endif
 extern void sched_fork(struct task_struct *p);
 extern void sched_dead(struct task_struct *p);
@@ -2160,8 +2154,8 @@ void scheduler_ipi(void);
 extern unsigned long wait_task_inactive(struct task_struct *, long match_state);
 #else
 static inline void scheduler_ipi(void) { }
-static inline unsigned long wait_task_inactive(struct task_struct *p __attribute__((unused)),
-					       long match_state __attribute__((unused)))
+static inline unsigned long wait_task_inactive(struct task_struct *p,
+					       long match_state)
 {
 	return 1;
 }
@@ -2321,8 +2315,10 @@ static inline void threadgroup_change_begin(struct task_struct *tsk
 					    __maybe_unused) {}
 static inline void threadgroup_change_end(struct task_struct *tsk
 					  __maybe_unused) {}
-static inline void threadgroup_lock(struct task_struct *tsk __maybe_unused) {}
-static inline void threadgroup_unlock(struct task_struct *tsk __maybe_unused) {}
+static inline void threadgroup_lock(struct task_struct *tsk __maybe_unused)
+{}
+static inline void threadgroup_unlock(struct task_struct *tsk __maybe_unused)
+{}
 #endif
 
 #ifndef __HAVE_THREAD_FUNCTIONS
@@ -2583,10 +2579,7 @@ static inline bool __must_check current_clr_polling_and_test(void)
 }
 
 #else
-static inline int tsk_is_polling(struct task_struct *p __maybe_unused)
-{
-	return 0;
-}
+static inline int tsk_is_polling(struct task_struct *p __maybe_unused) { return 0; }
 static inline void __current_set_polling(void) { }
 static inline void __current_clr_polling(void) { }
 
@@ -2645,12 +2638,12 @@ extern void set_task_cpu(struct task_struct *p, unsigned int cpu);
 
 #else
 
-static inline unsigned int task_cpu(const struct task_struct *p __attribute__((unused)))
+static inline unsigned int task_cpu(const struct task_struct *p)
 {
 	return 0;
 }
 
-static inline void set_task_cpu(struct task_struct *p __attribute__((unused)), unsigned int cpu __attribute__((unused)))
+static inline void set_task_cpu(struct task_struct *p, unsigned int cpu)
 {
 }
 
@@ -2687,13 +2680,11 @@ static inline void inc_syscw(struct task_struct *tsk)
 	tsk->ioac.syscw++;
 }
 #else
-static inline void add_rchar(struct task_struct *tsk __maybe_unused,
-			     ssize_t amt __maybe_unused)
+static inline void add_rchar(struct task_struct *tsk __maybe_unused, ssize_t amt __maybe_unused)
 {
 }
 
-static inline void add_wchar(struct task_struct *tsk __maybe_unused,
-			     ssize_t amt __maybe_unused)
+static inline void add_wchar(struct task_struct *tsk __maybe_unused, ssize_t amt __maybe_unused)
 {
 }
 

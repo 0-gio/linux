@@ -21,7 +21,6 @@
 #include <asm/cpu.h>
 #include <asm/cpu-features.h>
 #include <linux/highmem.h>
-#include <asm/avm_cache.h>
 
 /* Cache operations. */
 void (*flush_cache_all)(void);
@@ -41,6 +40,7 @@ void (*__flush_kernel_vmap_range)(unsigned long vaddr, int size);
 void (*__invalidate_kernel_vmap_range)(unsigned long vaddr, int size);
 
 EXPORT_SYMBOL_GPL(__flush_kernel_vmap_range);
+EXPORT_SYMBOL(__flush_cache_all);
 
 /* MIPS specific cache operations */
 void (*flush_cache_sigtramp)(unsigned long addr);
@@ -54,6 +54,7 @@ EXPORT_SYMBOL_GPL(local_flush_data_cache_page);
 EXPORT_SYMBOL(flush_data_cache_page);
 EXPORT_SYMBOL(mips_flush_data_cache_range);
 EXPORT_SYMBOL(flush_icache_all);
+EXPORT_SYMBOL(flush_icache_range);
 
 #ifdef CONFIG_DMA_NONCOHERENT
 
@@ -231,22 +232,10 @@ static inline void setup_protection_map(void)
 
 void __cpuinit cpu_cache_init(void)
 {
-	avm_cache_set_coherency();
-
 	if (cpu_has_3k_cache) {
 		extern void __weak r3k_cache_init(void);
 
-#ifdef CONFIG_MACH_FUSIV_MIPS1
-		extern void ld_mmu_lx4189(void);
-
-		if ((current_cpu_data.processor_id & 0xFFFF) ==
-		    PRID_IMP_FUSIV_MIPS1)
-			ld_mmu_lx4189();
-		else
-			r3k_cache_init();
-#else
 		r3k_cache_init();
-#endif
 	}
 	if (cpu_has_6k_cache) {
 		extern void __weak r6k_cache_init(void);

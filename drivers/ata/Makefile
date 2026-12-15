@@ -1,15 +1,8 @@
-#
-# Some part of this file is modified by Ikanos Communications. 
-#
-# Copyright (C) 2013-2014 Ikanos Communications.
-# 
 
 obj-$(CONFIG_ATA)		+= libata.o
 
 # non-SFF interface
 obj-$(CONFIG_SATA_AHCI)		+= ahci.o libahci.o
-obj-$(CONFIG_SATA_AHCI_VX185)	+= ahci_vx185.o libahci.o
-obj-$(CONFIG_SATA_AHCI_VX585)	+= ahci_vx585.o libahci.o
 obj-$(CONFIG_SATA_ACARD_AHCI)	+= acard-ahci.o libahci.o
 obj-$(CONFIG_SATA_AHCI_PLATFORM) += ahci_platform.o libahci.o
 obj-$(CONFIG_SATA_FSL)		+= sata_fsl.o

@@ -40,106 +40,64 @@
 #include <asm/gic.h>
 #include <asm/gcmpregs.h>
 #include <asm/bootinfo.h>
-
-#ifdef CONFIG_EVA
-extern int gcmp_present;
-extern unsigned long _gcmp_base;
-static unsigned long bev_location = -1;
-
-static int rd_bev_location(char *p)
-{
-	if (p && strlen(p)) {
-		bev_location = memparse(p, &p);
-	} else
-		bev_location = 0xbfc00000;
-	return 0;
-}
-early_param("force-bev-location", rd_bev_location);
-
-static void BEV_overlay_segment_map_check(unsigned long excBase,
-	unsigned long excMask, unsigned long excSize)
-{
-	unsigned long addr;
-
-	if ((excBase == (IO_BASE + IO_SHIFT)) && (excSize == IO_SIZE))
-		return;
-
-	printk("WARNING: BEV overlay segment doesn't fit whole I/O reg space, NMI/EJTAG/sRESET may not work\n");
-
-	if ((MAP_BASE < (excBase + excSize)) && (excBase < VMALLOC_END))
-		panic("BEV Overlay segment overlaps VMALLOC area\n");
-#ifdef CONFIG_HIGHMEM
-	if ((PKMAP_BASE < (excBase + excSize)) &&
-	    (excBase < (PKMAP_BASE + (PAGE_SIZE*(LAST_PKMAP-1)))))
-		panic("BEV Overlay segment overlaps HIGHMEM/PKMAP area\n");
+#ifdef CONFIG_LTQ_VMB
+#include <asm/ltq_vmb.h>
 #endif
-	for (addr = excBase; addr < (excBase + excSize); addr += PAGE_SIZE) {
-		if (page_is_ram(__pa(addr>>PAGE_SHIFT)))
-			panic("BEV Overlay segment overlaps memory at %lx\n",addr);
-	}
-}
+#ifdef CONFIG_AVM_ENHANCED
+#include <asm/dsp.h>
+#endif/*--- #ifdef CONFIG_AVM_ENHANCED ---*/
 
-void BEV_overlay_segment(void)
-{
-	unsigned long RExcBase;
-	unsigned long RExcExtBase;
-	unsigned long excBase;
-	unsigned long excMask;
-	unsigned long excSize;
-	unsigned long addr;
-	char *p;
-
-	printk("IO: BASE = 0x%lx, SHIFT = 0x%lx, SIZE = 0x%lx\n",IO_BASE, IO_SHIFT, IO_SIZE);
-	RExcBase = GCMPCLCB(RESETBASE);
-	RExcExtBase = GCMPCLCB(RESETBASEEXT);
-	printk("GCMP base addr = 0x%lx, CLB: ResetExcBase = 0x%lx, ResetExcExtBase = 0x%lx\n",
-		_gcmp_base,RExcBase,RExcExtBase);
-	if ( !(RExcExtBase & 0x1) )
-		return;
-
-	if (bev_location == -1) {
-		if ((p = strstr(arcs_cmdline, "force-bev-location")))
-			rd_bev_location(p);
-	}
-	if (bev_location != -1) {
-		addr = fls((IO_BASE + IO_SHIFT) ^ bev_location);
-nextSize:
-		if (addr > 28)
-			panic("enforced BEV location is too far from I/O reg space\n");
-
-		excMask = (0xffffffffUL >> (32 - addr));
-		excBase = bev_location & ~excMask;
-		if (((IO_BASE + IO_SHIFT + IO_SIZE - 1) & ~excMask) != excBase) {
-			addr++;
-			goto nextSize;
-		}
-		excSize = ((excBase | excMask) + 1) - excBase;
-		printk("Setting BEV = 0x%lx, Overlay segment = 0x%lx, size = 0x%lx\n",
-			bev_location, excBase, excSize);
-
-		BEV_overlay_segment_map_check(excBase, excMask, excSize);
-
-		GCMPCLCB(RESETBASEEXT) = (GCMPCLCB(RESETBASEEXT) &
-			~GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK) |
-			(excMask & GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK);
-		GCMPCLCB(RESETBASE) = (GCMPCLCB(RESETBASE) & ~GCMP_CCB_RESETBASE_BEV_MSK) |
-			bev_location;
-		RExcBase = GCMPCLCB(RESETBASE);
-		RExcExtBase = GCMPCLCB(RESETBASEEXT);
-
-		return;
-	}
-
-	excBase = RExcBase & GCMP_CCB_RESETBASE_BEV_MSK;
-	excMask = (RExcExtBase & GCMP_CCB_RESETEXTBASE_BEV_MASK_MSK) |
-		    GCMP_CCB_RESETEXTBASE_BEV_MASK_LOWBITS;
-	excBase &= ~excMask;
-	excSize = ((excBase | excMask) + 1) - excBase;
-	printk("BEV Overlay segment = 0x%lx, size = 0x%lx\n",excBase, excSize);
-
-	BEV_overlay_segment_map_check(excBase, excMask, excSize);
-}
+#ifdef CONFIG_LTQ_ITC
+#include <asm/ltq_itc.h>
 #endif
+
+static void ipi_call_function(unsigned int cpu)
+{
+	pr_debug("CPU%d: %s cpu %d status %08x\n",
+		 smp_processor_id(), __func__, cpu, read_c0_status());
+
+	gic_send_ipi(plat_ipi_call_int_xlate(cpu));
+}
+
+
+static void ipi_resched(unsigned int cpu)
+{
+	pr_debug("CPU%d: %s cpu %d status %08x\n",
+		 smp_processor_id(), __func__, cpu, read_c0_status());
+
+	gic_send_ipi(plat_ipi_resched_int_xlate(cpu));
+}
+
+/*
+ * FIXME: This isn't restricted to CMP
+ * The SMVP kernel could use GIC interrupts if available
+ */
+void cmp_send_ipi_single(int cpu, unsigned int action)
+{
+	unsigned long flags;
+
+	local_irq_save(flags);
+
+	switch (action) {
+	case SMP_CALL_FUNCTION:
+		ipi_call_function(cpu);
+		break;
+
+	case SMP_RESCHEDULE_YOURSELF:
+		ipi_resched(cpu);
+		break;
+	}
+
+	local_irq_restore(flags);
+}
+
+static void cmp_send_ipi_mask(const struct cpumask *mask, unsigned int action)
+{
+	unsigned int i;
+
+	for_each_cpu(i, mask)
+		cmp_send_ipi_single(i, action);
+}
 
 #ifdef CONFIG_EVA
 extern int gcmp_present;
@@ -245,11 +203,20 @@ nextSize:
 static void cmp_init_secondary(void)
 {
 	struct cpuinfo_mips *c = &current_cpu_data;
+#ifdef CONFIG_AVM_ENHANCED
+    init_dsp(); /* initialize DSP register cpux */
+    write_c0_errorepc(0);
+#endif
 
+#ifdef CONFIG_SOC_GRX500
+	/* Assume GIC is present */
+	change_c0_status(ST0_IM, STATUSF_IP2 | STATUSF_IP3 | STATUSF_IP4 |
+			STATUSF_IP5 | STATUSF_IP6 | STATUSF_IP7);
+#else
 	/* Assume GIC is present */
 	change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 | STATUSF_IP6 |
 				 STATUSF_IP7);
-
+#endif
 	c->core = (read_c0_ebase() & 0x3ff) >> (fls(smp_num_siblings)-1);
 #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
 	if (cpu_has_mipsmt)
@@ -263,6 +230,10 @@ static void cmp_init_secondary(void)
 #ifdef CONFIG_EVA
 	if (gcmp_present)
 		BEV_overlay_segment();
+
+#ifdef CONFIG_LTQ_ITC
+		itc_init();
+#endif
 #endif
 }
 
@@ -272,6 +243,11 @@ static void cmp_smp_finish(void)
 
 	/* CDFIXME: remove this? */
 	write_c0_compare(read_c0_count() + (8 * mips_hpt_frequency / HZ));
+
+#ifdef CONFIG_CEVT_GPTC
+	pr_info("GPTC clock event init on cpu: %d\n", smp_processor_id());
+    gptc_clockevent_init();
+#endif
 
 #ifdef CONFIG_MIPS_MT_FPAFF
 	/* If we have an FPU, enroll ourselves in the FPU-full mask */
@@ -299,6 +275,10 @@ static void cmp_boot_secondary(int cpu, struct task_struct *idle)
 	unsigned long sp = __KSTK_TOS(idle);
 	unsigned long pc = (unsigned long)&smp_bootstrap;
 	unsigned long a0 = 0;
+#ifdef CONFIG_LTQ_VMB
+	int ret;
+	CPU_launch_t cpu_launch;
+#endif
 
 	pr_debug("SMPCMP: CPU%d: %s cpu %d\n", smp_processor_id(),
 		__func__, cpu);
@@ -309,7 +289,40 @@ static void cmp_boot_secondary(int cpu, struct task_struct *idle)
 			   (unsigned long)(gp + sizeof(struct thread_info)));
 #endif
 
+#ifdef CONFIG_LTQ_VMB
+	ret = vmb_cpu_alloc(cpu, "LINUX");
+	if (ret == -VMB_EBUSY) {
+		printk ("VPE %d is Busy !!! \n", cpu);
+		ret = vmb_cpu_alloc(MAX_CPU, "LINUX");
+			printk ("[%s]:[%d] CPU ret = %d \n", __FUNCTION__, __LINE__, ret);
+			if (ret == -VMB_EBUSY) {
+				printk ("ALL the CPUs are Busy !!!! \n");
+				return;
+			}
+	}
+
+	memset(&cpu_launch, 0, sizeof(CPU_launch_t));
+
+#ifdef CONFIG_EVA
+	cpu_launch.start_addr = CKSEG1ADDR(pc);
+#else	
+	cpu_launch.start_addr = pc;
+#endif
+	cpu_launch.sp = sp;
+	cpu_launch.gp = (unsigned long)gp;
+	cpu_launch.a0 =  a0;
+
+	/* printk ("[%s]:[%d] vmb_cpu_start from smp-cmp.c sizeof(CPU_launch_t) = %x CPU = %d PC = %x, SP =%lx , gp = %lx, a0 = %lx !!!! \n ", __FUNCTION__, __LINE__, sizeof(CPU_launch_t), cpu, cpu_launch.start_addr , sp , (unsigned long)gp, a0 ); */
+
+	ret = vmb_cpu_start(ret, cpu_launch, 0, 0, 0);
+	if (ret == -VMB_ETIMEOUT || ret == -VMB_ENACK) {
+		printk ("[%s]:[%d] FW %s could not be launched on CPU %d. Please use another CPU \n", __FUNCTION__, __LINE__, "LINUX", cpu );
+		printk ("The CPU has been force reset. Please use alloc and then start .. \n");
+		return;
+	}
+#else	
 	amon_cpu_start(cpu, pc, sp, (unsigned long)gp, a0);
+#endif
 }
 
 /*
@@ -365,8 +378,8 @@ void __init cmp_prepare_cpus(unsigned int max_cpus)
 }
 
 struct plat_smp_ops cmp_smp_ops = {
-	.send_ipi_single	= gic_send_ipi_single,
-	.send_ipi_mask		= gic_send_ipi_mask,
+	.send_ipi_single	= cmp_send_ipi_single,
+	.send_ipi_mask		= cmp_send_ipi_mask,
 	.init_secondary		= cmp_init_secondary,
 	.smp_finish		= cmp_smp_finish,
 	.cpus_done		= cmp_cpus_done,

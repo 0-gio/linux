@@ -533,5 +533,11 @@ config USB_VL600
 
 	  http://ubuntuforums.org/showpost.php?p=10589647&postcount=17
 
+config USB_LTE_SIERRA_HL7548
+	tristate "Support Sierra Wireless HL7548 on GRX220-L2"
+#	depends on USB_NET_CDC_NCM && USB_ACM
+	default m
+	help
+		Support Sierra Wireless HL7548 on GRX220-L2
 
 endmenu

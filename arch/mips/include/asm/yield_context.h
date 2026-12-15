@@ -20,16 +20,14 @@
 
 #ifndef __yield_context_h__
 #define __yield_context_h__
-#include <linux/sched.h>
-#include <linux/spinlock.h>
-#include <linux/module.h>
-#include <linux/semaphore.h>
-#include <linux/interrupt.h>
 
 #if defined(CONFIG_LANTIQ)
-#include <ifx_yield.h>
+#include <lantiq_yield-avm.h>
 #endif/*--- #if defined(CONFIG_LANTIQ) ---*/
-#if !defined(CONFIG_MACH_FUSIV)
+#include <linux/sched.h>
+#include <linux/module.h>
+#include <linux/interrupt.h>
+#include <linux/semaphore.h>
 
 #include <asm/yield_context_os.h>
 
@@ -42,16 +40,17 @@
  *
  * return of request_yield_handler() handled -> YIELD_HANDLED
  */
-int request_yield_handler(int signal, int (*yield_handler)(int signal, void *ref), void *ref);
-/*
+int request_yield_handler_on(int cpu, int tc, int signal, int (*yield_handler)(int signal, void *ref), void *ref);
+
+/**
  * ret: == 0 ok
  */
-int free_yield_handler(int signal, void *ref);
+int free_yield_handler_on(int cpu, int tc, int signal, void *ref);
 
-/*
+/**
  */
-void disable_yield_handler(int signal);
-void enable_yield_handler(int signal);
+void disable_yield_handler_on(int cpu, int tc, int signal);
+void enable_yield_handler_on(int cpu, int tc, int signal);
 
 /**
  * Linux-cpus setting to lowest prio (0)
@@ -62,13 +61,14 @@ void enable_yield_handler(int signal);
 #define YIELD_TC_SCHED_GROUP_MASK       0x3
 
 /**
- * yield_tc: tc to use for yield
+ * yield_tc:   tc to use for yield
  * yield_mask: wich signal(s) would be catched
+ * core:       really core (non-vpe)
  *
  * actually YIELD_MAX_TC tc possible, no crossover of yield_mask allowed
  * only on yield per cpu possible
  */
-int yield_context_init_on(int cpu, unsigned int yield_tc, unsigned int yield_mask);
+int yield_context_init_on(int linux_cpu, unsigned int yield_tc, unsigned int yield_mask, unsigned int tc_prio);
 
 /**
  * same as cat /proc/yield/stat - but dump as printk
@@ -78,11 +78,11 @@ void yield_context_dump(void);
 #define yield_spin_lock_init(_lock) spin_lock_init(_lock)
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_spin_lock(spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_lock(&lock->rlock.raw_lock);
 		return;
 	}
@@ -90,11 +90,11 @@ static inline void yield_spin_lock(spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_spin_unlock(spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_unlock(&lock->rlock.raw_lock);
 		return;
 	}
@@ -102,11 +102,11 @@ static inline void yield_spin_unlock(spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_spin_lock_bh(spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_lock(&lock->rlock.raw_lock);
 		return;
 	}
@@ -114,11 +114,11 @@ static inline void yield_spin_lock_bh(spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_spin_unlock_bh(spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_unlock(&lock->rlock.raw_lock);
 		return;
 	}
@@ -126,39 +126,39 @@ static inline void yield_spin_unlock_bh(spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
-#define yield_spin_lock_irqsave(lock, flags) 				\
-do {								                        \
-	if(!yield_is_linux_context()) {                         \
-		flags = 0;                                          \
-		arch_spin_lock(&(lock)->rlock.raw_lock);            \
+#define yield_spin_lock_irqsave(lock, flags)			\
+do {								\
+	if (!yield_is_linux_context()) {                        \
+		flags = 0;                                      \
+		arch_spin_lock(&(lock)->rlock.raw_lock);        \
 	} else {                                                \
-		spin_lock_irqsave(lock, flags);                     \
+		spin_lock_irqsave(lock, flags);                 \
 	}                                                       \
 } while (0)
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
-#define yield_spin_trylock_irqsave(lock, flags)             \
-({                                                          \
-	int ret;                                                \
-	if(!yield_is_linux_context()) {                         \
-		flags = 0;                                          \
-		ret = arch_spin_trylock(&(lock)->rlock.raw_lock);   \
-	} else {                                                \
-		ret = spin_trylock_irqsave(lock, flags);            \
-	}                                                       \
-	 ret ? 1 : 0 ;                                          \
+#define yield_spin_trylock_irqsave(lock, flags)				\
+({									\
+	int ret;							\
+	if (!yield_is_linux_context()) {				\
+		flags = 0;						\
+		ret = arch_spin_trylock(&(lock)->rlock.raw_lock);	\
+	} else {							\
+		ret = spin_trylock_irqsave(lock, flags);		\
+	}								\
+	 ret ? 1 : 0 ;							\
 })
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_unlock(&lock->rlock.raw_lock);
 		return;
 	}
@@ -166,11 +166,11 @@ static inline void yield_spin_unlock_irqrestore(spinlock_t *lock, unsigned long 
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_raw_spin_lock(raw_spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_lock(&lock->raw_lock);
 		return;
 	}
@@ -178,11 +178,11 @@ static inline void yield_raw_spin_lock(raw_spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_raw_spin_unlock(raw_spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_unlock(&lock->raw_lock);
 		return;
 	}
@@ -190,11 +190,11 @@ static inline void yield_raw_spin_unlock(raw_spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_raw_spin_lock_bh(raw_spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_lock(&lock->raw_lock);
 		return;
 	}
@@ -202,11 +202,11 @@ static inline void yield_raw_spin_lock_bh(raw_spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_raw_spin_unlock_bh(raw_spinlock_t *lock)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_unlock(&lock->raw_lock);
 		return;
 	}
@@ -214,42 +214,42 @@ static inline void yield_raw_spin_unlock_bh(raw_spinlock_t *lock)
 }
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
-#define yield_raw_spin_lock_irqsave(lock, flags)    \
-do {								                \
-	if(!yield_is_linux_context()) {                 \
-		flags = 0;                                  \
-		arch_spin_lock(&((lock)->raw_lock));        \
-	} else {                                        \
-		raw_spin_lock_irqsave(lock, flags);         \
-	}                                               \
+#define yield_raw_spin_lock_irqsave(lock, flags)		\
+do {								\
+	if (!yield_is_linux_context()) {			\
+		flags = 0;					\
+		arch_spin_lock(&((lock)->raw_lock));		\
+	} else {						\
+		raw_spin_lock_irqsave(lock, flags);		\
+	}							\
 } while (0)
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
-#define yield_raw_spin_trylock_irqsave(lock, flags)     \
-({                                                      \
-	int ret;                                            \
-	if(!yield_is_linux_context()) {                     \
+#define yield_raw_spin_trylock_irqsave(lock, flags)		\
+({								\
+	int ret;						\
+	if (!yield_is_linux_context()) {			\
 		flags = 0;                                      \
 		ret = arch_spin_trylock(&((lock)->raw_lock));   \
-	} else {                                            \
+	} else {						\
 		local_irq_save(flags);                          \
 		ret = raw_spin_trylock(lock);                   \
 		if (ret == 0)					\
 			local_irq_restore(flags);		\
-	 }                                                  \
-	 ret ? 1 : 0;                                       \
+	 }							\
+	 ret ? 1 : 0;						\
 })
 
 /**
- * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar 
+ * Speziallock: ist auch aus non-Linux-TC-Kontext aufrufbar
  */
 static inline void yield_raw_spin_unlock_irqrestore(raw_spinlock_t *lock, unsigned long flags)
 {
-	if(!yield_is_linux_context()) {
+	if (!yield_is_linux_context()) {
 		arch_spin_unlock(&lock->raw_lock);
 		return;
 	}
@@ -258,17 +258,19 @@ static inline void yield_raw_spin_unlock_irqrestore(raw_spinlock_t *lock, unsign
 
 /**
  */
-#define yield_local_irq_save(flags)	do {					\
-						if (yield_is_linux_context()) {	\
-							local_irq_save(flags);	\
-						}				\
-					} while (0)
+#define yield_local_irq_save(flags)		\
+	do {					\
+		if (yield_is_linux_context()) {	\
+			local_irq_save(flags);	\
+		}				\
+	} while (0)
 
-#define yield_local_irq_restore(flags)  do {						\
-						if (yield_is_linux_context()) {		\
-							local_irq_restore(flags);	\
-						}					\
-					} while (0)
+#define yield_local_irq_restore(flags)			\
+	do {						\
+		if (yield_is_linux_context()) {		\
+			local_irq_restore(flags);	\
+		}					\
+	} while (0)
 
 #if defined(CONFIG_AVM_IPI_YIELD)
 
@@ -278,7 +280,7 @@ static inline void yield_raw_spin_unlock_irqrestore(raw_spinlock_t *lock, unsign
 struct _yield_to_linux_ipi {
 	enum  _yield_to_linux_ipi_func_type {
 		wake_up_type = 0,
-		schedule_work_type,         
+		schedule_work_type,
 		schedule_delayed_work_type,
 		queue_work_on_type,
 		tasklet_hi_schedule_type,
@@ -351,7 +353,7 @@ static inline void __yield_wake_up(wait_queue_head_t *q, unsigned int mode, int 
 	struct _yield_to_linux_ipi params;
 
 #if !defined(TEST_YIELD_IPI)
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		wake_up_interruptible(q);
 		return;
 	}
@@ -359,7 +361,7 @@ static inline void __yield_wake_up(wait_queue_head_t *q, unsigned int mode, int 
 	unsigned long flags;
 	unsigned int is_yield = !yield_is_linux_context();
 
-	if(is_yield == 0) {
+	if (is_yield == 0) {
 		local_irq_save(flags);
 	}
 	pr_err("[%s](%p)\n", __func__, q);
@@ -371,13 +373,13 @@ static inline void __yield_wake_up(wait_queue_head_t *q, unsigned int mode, int 
 	params.u.wake_up_param.key           = key;
 	yield_trigger_linux_ipi(raw_smp_processor_id(), &params);
 #if defined(TEST_YIELD_IPI)
-	if(is_yield == 0) {
+	if (is_yield == 0) {
 		local_irq_restore(flags);
 	}
 #endif/*--- #if defined(TEST_YIELD_IP) ---*/
 }
 
-#define yield_wake_up(x)			__yield_wake_up(x, TASK_NORMAL, 1, NULL)
+#define yield_wake_up(x)		__yield_wake_up(x, TASK_NORMAL, 1, NULL)
 #define yield_wake_up_nr(x, nr)		__yield_wake_up(x, TASK_NORMAL, nr, NULL)
 #define yield_wake_up_all(x)		__yield_wake_up(x, TASK_NORMAL, 0, NULL)
 
@@ -393,7 +395,7 @@ static inline bool yield_schedule_work(struct work_struct *work)
 {
 	struct _yield_to_linux_ipi params;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		return schedule_work(work);
 	}
 	params.ipi_func_type               = schedule_work_type;
@@ -408,7 +410,7 @@ static inline bool yield_queue_work_on(int cpu, struct workqueue_struct *wq, str
 {
 	struct _yield_to_linux_ipi params;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		return queue_work_on(cpu, wq, work);
 	}
 	params.ipi_func_type               = queue_work_on_type;
@@ -426,7 +428,7 @@ static inline bool yield_schedule_delayed_work(struct delayed_work *dwork, unsig
 {
 	struct _yield_to_linux_ipi params;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		return schedule_delayed_work(dwork, delay);
 	}
 	params.ipi_func_type                       = schedule_delayed_work_type;
@@ -442,7 +444,7 @@ static inline bool yield_try_module_get(struct module *module)
 {
 	struct _yield_to_linux_ipi params;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		return try_module_get(module);
 	}
 	params.ipi_func_type         = try_module_get_type;
@@ -459,7 +461,7 @@ static inline void yield_module_put(struct module *module)
 {
 	struct _yield_to_linux_ipi params;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		module_put(module);
 		return;
 	}
@@ -477,7 +479,7 @@ static inline void yield_tasklet_hi_schedule(struct tasklet_struct *t)
 {
 	struct _yield_to_linux_ipi params;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		tasklet_hi_schedule(t);
 	}
 	params.ipi_func_type              = tasklet_hi_schedule_type;
@@ -493,7 +495,7 @@ static inline void yield_tasklet_schedule(struct tasklet_struct *t)
 {
 	struct _yield_to_linux_ipi params;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		tasklet_schedule(t);
 	}
 	params.ipi_func_type              = tasklet_schedule_type;
@@ -510,7 +512,7 @@ static inline void yield_panic(const char *debugstr)
 	struct _yield_to_linux_ipi params;
 	int cpu;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		panic("%s\n", debugstr);
 		return;
 	}
@@ -525,21 +527,19 @@ static inline void yield_panic(const char *debugstr)
 
 /**
  * nur aus Yield-Kontext verwenden
+ * raw_smp_processor_id() funktioniert auch im YIELD-Thread (gp in thread_info mit initialisierter cpu)
  */
 static inline void yield_exception(void *handle)
 {
 	struct _yield_to_linux_ipi params;
-	int cpu;
 
-	if(yield_is_linux_context()) {
+	if (yield_is_linux_context()) {
 		/*--- do nothing if called from Linux-OS ---*/
 		return;
 	}
 	params.ipi_func_type                 = yieldexception_type;
 	params.u.yieldexception_param.handle = handle;
-
-	for_each_online_cpu(cpu)
-		yield_trigger_linux_ipi(cpu, &params);
+	yield_trigger_linux_ipi(raw_smp_processor_id(), &params);
 }
 
 /**
@@ -568,14 +568,15 @@ static inline void yield_call(int cpu, void (*call_func)(void *func_param), void
 static inline int yield_wake_up_state(struct task_struct *p, unsigned int state)
 {
 	struct _yield_to_linux_ipi params;
-	if(yield_is_linux_context()) {
+
+	if (yield_is_linux_context()) {
 		return wake_up_state(p, state);
 	}
 	params.ipi_func_type               = wake_up_state_type;
 	params.u.wake_up_state_param.tsk   = p;
 	params.u.wake_up_state_param.state = state;
 	get_task_struct(p);
-	if(yield_trigger_linux_ipi(raw_smp_processor_id(), &params)) {
+	if (yield_trigger_linux_ipi(raw_smp_processor_id(), &params)) {
 		/**
 		 * Achtung! - Unsauber falls task gerade auf einer Linux-CPU beendet wird:
 		 * es werden dann unerlaubte Linux-Funkionen in __put_task_struct() im Yield-Kontext aufgerufen
@@ -591,7 +592,7 @@ static inline int yield_wake_up_state(struct task_struct *p, unsigned int state)
  */
 static inline int yield_wake_up_process(struct task_struct *p)
 {
-  return yield_wake_up_state(p, TASK_NORMAL);
+	return yield_wake_up_state(p, TASK_NORMAL);
 }
 
 /**
@@ -600,6 +601,7 @@ static inline int yield_wake_up_process(struct task_struct *p)
  * any free of linux-depend-data-structs (e.g. workitem)
  * (prevent use-after-free-accesses)
  * only linux-kthread-context
+ *
  * timeout: in jiffies
  *
  * ret: 1 all (cpu-)queues) synced
@@ -622,10 +624,4 @@ extern int yield_down_trylock(struct semaphore *sem);
 #define yield_down_trylock(sema)   (yield_is_linux_context() ? down_trylock(sema) : 1)
 
 #endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
-
-#else // !defined(CONFIG_MACH_FUSIV)
-#define is_yield_context() (0)
-#define yield_is_linux_context()        1
-
-#endif // !defined(CONFIG_MACH_FUSIV)
 #endif/*--- #ifndef __yield_context_h__ ---*/

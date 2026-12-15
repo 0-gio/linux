@@ -373,12 +373,11 @@ static inline struct clk *of_clk_get(struct device_node *np __maybe_unused, int 
 {
 	return ERR_PTR(-ENOENT);
 }
-static inline struct clk *of_clk_get_by_name(struct device_node *np __maybe_unused, const char *name __maybe_unused)
+static inline struct clk *of_clk_get_by_name(struct device_node *np __maybe_unused,
+					     const char *name __maybe_unused)
 {
 	return ERR_PTR(-ENOENT);
 }
 #endif
-
-struct clk *__clk_lookup(const char *name);
 
 #endif

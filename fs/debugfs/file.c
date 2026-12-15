@@ -30,7 +30,7 @@ static ssize_t default_read_file(struct file *file, char __user *buf,
 }
 
 static ssize_t default_write_file(struct file *file, const char __user *buf,
-				  size_t count, loff_t *ppos)
+				   size_t count, loff_t *ppos)
 {
 	return count;
 }
@@ -196,7 +196,7 @@ DEFINE_SIMPLE_ATTRIBUTE(fops_u32_wo, NULL, debugfs_u32_set, "%llu\n");
  * code.
  */
 struct dentry *debugfs_create_u32(const char *name, umode_t mode,
-				  struct dentry *parent, u32 *value)
+				 struct dentry *parent, u32 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -249,7 +249,7 @@ DEFINE_SIMPLE_ATTRIBUTE(fops_u64_wo, NULL, debugfs_u64_set, "%llu\n");
  * code.
  */
 struct dentry *debugfs_create_u64(const char *name, umode_t mode,
-				  struct dentry *parent, u64 *value)
+				 struct dentry *parent, u64 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -319,7 +319,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_x8);
  *         from.
  */
 struct dentry *debugfs_create_x16(const char *name, umode_t mode,
-				  struct dentry *parent, u16 *value)
+				 struct dentry *parent, u16 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -343,7 +343,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_x16);
  *         from.
  */
 struct dentry *debugfs_create_x32(const char *name, umode_t mode,
-				  struct dentry *parent, u32 *value)
+				 struct dentry *parent, u32 *value)
 {
 	/* if there are no write bits set, make read only */
 	if (!(mode & S_IWUGO))
@@ -367,7 +367,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_x32);
  *         from.
  */
 struct dentry *debugfs_create_x64(const char *name, umode_t mode,
-				  struct dentry *parent, u64 *value)
+				 struct dentry *parent, u64 *value)
 {
 	return debugfs_create_file(name, mode, parent, value, &fops_x64);
 }
@@ -410,7 +410,7 @@ static ssize_t read_file_bool(struct file *file, char __user *user_buf,
 {
 	char buf[3];
 	u32 *val = file->private_data;
-
+	
 	if (*val)
 		buf[0] = 'Y';
 	else
@@ -481,7 +481,7 @@ static ssize_t read_file_blob(struct file *file, char __user *user_buf,
 {
 	struct debugfs_blob_wrapper *blob = file->private_data;
 	return simple_read_from_buffer(user_buf, count, ppos, blob->data,
-				 blob->size);
+			blob->size);
 }
 
 static const struct file_operations fops_blob = {
@@ -574,7 +574,7 @@ static ssize_t u32_array_read(struct file *file, char __user *buf, size_t len,
 	size_t size = strlen(file->private_data);
 
 	return simple_read_from_buffer(buf, len, ppos,
-				 file->private_data, size);
+					file->private_data, size);
 }
 
 static int u32_array_release(struct inode *inode, struct file *file)
@@ -612,8 +612,8 @@ static const struct file_operations u32_array_fops = {
  * enabled in the kernel, the value -%ENODEV will be returned.
  */
 struct dentry *debugfs_create_u32_array(const char *name, umode_t mode,
-					struct dentry *parent,
-					u32 *array, u32 elements)
+					    struct dentry *parent,
+					    u32 *array, u32 elements)
 {
 	struct array_data *data = kmalloc(sizeof(*data), GFP_KERNEL);
 
@@ -651,7 +651,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_u32_array);
  * for example configuration of dma channels
  */
 int debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
-			 int nregs, void __iomem *base, char *prefix)
+			   int nregs, void __iomem *base, char *prefix)
 {
 	int i, ret = 0;
 
@@ -665,7 +665,7 @@ int debugfs_print_regs32(struct seq_file *s, const struct debugfs_reg32 *regs,
 }
 EXPORT_SYMBOL_GPL(debugfs_print_regs32);
 
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_ENHANCED) || defined(CONFIG_SOC_GRX500_BOOTCORE)
 static int  debugfs_print_regs32_with_read_fn(struct seq_file *s,
 				      struct debugfs_regset32 *regset)
 {
@@ -796,7 +796,7 @@ struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
 static int debugfs_show_regset32(struct seq_file *s, void *data)
 {
 	struct debugfs_regset32 *regset = s->private;
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_ENHANCED) || defined(CONFIG_SOC_GRX500_BOOTCORE)
 
 	if (regset->reg_read_fn)
 		debugfs_print_regs32_with_read_fn(s, regset);
@@ -823,7 +823,7 @@ static const struct file_operations fops_regset32 = {
 	.read =		seq_read,
 	.llseek =	seq_lseek,
 	.release =	single_release,
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_ENHANCED) || defined(CONFIG_SOC_GRX500_BOOTCORE)
 	.write =	debugfs_write_regset32,
 #endif
 };
@@ -866,7 +866,7 @@ EXPORT_SYMBOL_GPL(debugfs_create_regset32);
 
 #endif /* CONFIG_HAS_IOMEM */
 
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_ENHANCED) || defined(CONFIG_SOC_GRX500_BOOTCORE)
 
 LIST_HEAD(simple_debugfs_file_list);
 

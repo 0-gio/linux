@@ -235,10 +235,12 @@ static struct tcp_metrics_block *__tcp_get_metrics_req(struct request_sock *req,
 		addr.addr.a4 = inet_rsk(req)->rmt_addr;
 		hash = (__force unsigned int) addr.addr.a4;
 		break;
+	/*
 	case AF_INET6:
 		*(struct in6_addr *)addr.addr.a6 = inet6_rsk(req)->rmt_addr;
 		hash = ipv6_addr_hash(&inet6_rsk(req)->rmt_addr);
 		break;
+	*/
 	default:
 		return NULL;
 	}

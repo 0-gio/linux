@@ -198,8 +198,9 @@ struct kmem_cache {
  * to do various tricks to work around compiler limitations in order to
  * ensure proper constant folding.
  */
-#define KMALLOC_SHIFT_HIGH	((MAX_ORDER + PAGE_SHIFT - 1) <= 25 ? \
-				(MAX_ORDER + PAGE_SHIFT - 1) : 25)
+#define KMALLOC_SHIFT_HIGH      ((MAX_ORDER + PAGE_SHIFT - 1) <= 20 ? \
+                                (MAX_ORDER + PAGE_SHIFT - 1) : 20)
+
 #define KMALLOC_SHIFT_MAX	KMALLOC_SHIFT_HIGH
 #ifndef KMALLOC_SHIFT_LOW
 #define KMALLOC_SHIFT_LOW	5
@@ -444,14 +445,12 @@ static inline void *kcalloc(size_t n, size_t size, gfp_t flags)
  * if available. Equivalent to kmalloc() in the non-NUMA single-node
  * case.
  */
-static inline void *kmalloc_node(size_t size, gfp_t flags,
-				 int node __maybe_unused)
+static inline void *kmalloc_node(size_t size, gfp_t flags, int node __maybe_unused)
 {
 	return kmalloc(size, flags);
 }
 
-static inline void *__kmalloc_node(size_t size, gfp_t flags,
-				   int node __maybe_unused)
+static inline void *__kmalloc_node(size_t size, gfp_t flags, int node __maybe_unused)
 {
 	return __kmalloc(size, flags);
 }
@@ -459,7 +458,7 @@ static inline void *__kmalloc_node(size_t size, gfp_t flags,
 void *kmem_cache_alloc(struct kmem_cache *, gfp_t);
 
 static inline void *kmem_cache_alloc_node(struct kmem_cache *cachep,
-					  gfp_t flags, int node __maybe_unused)
+					gfp_t flags, int node __maybe_unused)
 {
 	return kmem_cache_alloc(cachep, flags);
 }
@@ -565,4 +564,7 @@ static inline unsigned int kmem_cache_size(struct kmem_cache *s)
 
 void __init kmem_cache_init_late(void);
 
+#if defined(CONFIG_SLABTRAP)
+void slabtrap_plant(struct kmem_cache *);
+#endif
 #endif	/* _LINUX_SLAB_H */

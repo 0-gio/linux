@@ -83,7 +83,7 @@ static inline struct device_node *of_node_get(struct device_node *node)
 {
 	return node;
 }
-static inline void of_node_put(struct device_node *node __maybe_unused) { }
+static inline void of_node_put(struct device_node *node) { }
 #endif /* !CONFIG_OF_DYNAMIC */
 
 #ifdef CONFIG_OF
@@ -128,6 +128,17 @@ static inline u64 of_read_number(const __be32 *cell, int size)
 		r = (r << 32) | be32_to_cpu(*(cell++));
 	return r;
 }
+/* Helper to read a big number; size is in cells (not bytes) */
+static inline void of_write_number(__be32 *cell, int size, u64 val)
+{
+	u64 r = val;
+    
+	while (size--){
+        *(cell++) = cpu_to_be32(r & 0xFFFFFFFF);
+        r = r >> 32;
+    }
+}
+
 
 /* Like of_read_number, but we want an unsigned long result */
 static inline unsigned long of_read_ulong(const __be32 *cell, int size)
@@ -226,8 +237,6 @@ static inline int of_get_child_count(const struct device_node *np)
 	return num;
 }
 
-/* cache lookup */
-extern struct device_node *of_find_next_cache_node(const struct device_node *);
 extern struct device_node *of_find_node_with_property(
 	struct device_node *from, const char *prop_name);
 #define for_each_node_with_property(dn, prop_name) \
@@ -266,7 +275,6 @@ extern int of_device_is_available(const struct device_node *device);
 extern const void *of_get_property(const struct device_node *node,
 				const char *name,
 				int *lenp);
-extern struct device_node *of_get_cpu_node(int cpu, unsigned int *thread);
 #define for_each_property_of_node(dn, pp) \
 	for (pp = dn->properties; pp != NULL; pp = pp->next)
 
@@ -454,12 +462,6 @@ static inline const void *of_get_property(const struct device_node *node,
 	return NULL;
 }
 
-static inline struct device_node *of_get_cpu_node(int cpu,
-					unsigned int *thread)
-{
-	return NULL;
-}
-
 static inline int of_property_read_u64(const struct device_node *np,
 				       const char *propname, u64 *out_value)
 {
@@ -515,7 +517,7 @@ static inline int of_machine_is_compatible(const char *compat)
 #endif /* CONFIG_OF */
 
 #ifndef of_node_to_nid
-static inline int of_node_to_nid(struct device_node *np __maybe_unused)
+static inline int of_node_to_nid(struct device_node *np)
 {
 	return numa_node_id();
 }

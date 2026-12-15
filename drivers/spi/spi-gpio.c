@@ -22,6 +22,7 @@
 #include <linux/init.h>
 #include <linux/platform_device.h>
 #include <linux/gpio.h>
+#include <linux/delay.h>
 #include <linux/of_device.h>
 #include <linux/of_gpio.h>
 
@@ -73,7 +74,7 @@ struct spi_gpio {
  *		#define	SPI_MOSI_GPIO	120
  *		#define	SPI_SCK_GPIO	121
  *		#define	SPI_N_CHIPSEL	4
- *		#undef	NEED_SPIDELAY
+ *		#undef NEED_SPIDELAY
  *		#include "spi-gpio.c"
  */
 
@@ -133,8 +134,9 @@ static inline int getmiso(const struct spi_device *spi)
 
 /*
  * NOTE:  to clock "as fast as we can", set spi_device.max_speed_hz
- * and spi_transfer.speed_hz to 0.  Otherwise this is a function of the
- * requested device clock.  Software overhead means we usually have trouble
+ * and spi_transfer.speed_hz to 0.
+ * Otherwise this is a function of the requested device clock.
+ * Software overhead means we usually have trouble
  * reaching even one Mbit/sec (except when we can inline bitops). So on small
  * embedded devices with fast SPI slaves you usually don't need a delay.
  */

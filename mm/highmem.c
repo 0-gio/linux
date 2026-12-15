@@ -169,7 +169,7 @@ static inline unsigned long map_new_virtual(struct page *page)
 {
 	unsigned long vaddr;
 	int count;
-	int color __attribute__((unused));
+	int color;
 
 	set_pkmap_color(page,color);
 	last_pkmap_nr = get_last_pkmap_nr(last_pkmap_nr,color);

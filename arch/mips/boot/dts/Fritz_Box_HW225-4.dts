@@ -1,0 +1,20 @@
+/dts-v1/;
+
+#include "hw225.dtsi"
+
+/ {
+
+    model = "AVM7580 vrx318 (GRX550, HW225-4)";
+
+    chosen {
+        //bootargs-append = "maxcpus=4 cca=5 pci=pcie_bus_perf";
+    };
+
+    avm-hw-revision{
+        compatible = "avm,avm_hw_revision";
+        revision = "225";
+        subrevision = "4";
+    };
+
+/* VRX318 expects a normal byte order -- no inbound-swap */
+};

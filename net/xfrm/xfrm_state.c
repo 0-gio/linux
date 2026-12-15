@@ -13,12 +13,6 @@
  *
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
- 
 #include <linux/workqueue.h>
 #include <net/xfrm.h>
 #include <linux/pfkeyv2.h>
@@ -33,25 +27,6 @@
 #include <linux/kernel.h>
 
 #include "xfrm_hash.h"
-
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-void (*ap2apIPsecRouteFlowDelete_ptr)(struct xfrm_state *x) = NULL;
-void (*ap2apIPsecRouteFlowAdd_ptr)(struct xfrm_state *x) = NULL;
-#endif
-
-
-struct sock *xfrm_nl;
-EXPORT_SYMBOL(xfrm_nl);
-
-u32 sysctl_xfrm_aevent_etime __read_mostly = XFRM_AE_ETIME;
-EXPORT_SYMBOL(sysctl_xfrm_aevent_etime);
-
-u32 sysctl_xfrm_aevent_rseqth __read_mostly = XFRM_AE_SEQT_SIZE;
-EXPORT_SYMBOL(sysctl_xfrm_aevent_rseqth);
-
-u32 sysctl_xfrm_acq_expires __read_mostly = 30;
-#endif
 
 /* Each xfrm_state may be linked to two tables:
 
@@ -563,12 +538,6 @@ int __xfrm_state_delete(struct xfrm_state *x)
 	if (x->km.state != XFRM_STATE_DEAD) {
 		x->km.state = XFRM_STATE_DEAD;
 		spin_lock(&xfrm_state_lock);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-                if(ap2apIPsecRouteFlowDelete_ptr)
-                    ap2apIPsecRouteFlowDelete_ptr(x);
-#endif
-#endif
 		list_del(&x->km.all);
 		hlist_del(&x->bydst);
 		hlist_del(&x->bysrc);
@@ -1148,7 +1117,6 @@ out:
 
 	if (to_put)
 		xfrm_state_put(to_put);
-
 	return err;
 }
 EXPORT_SYMBOL(xfrm_state_add);
@@ -1914,8 +1882,9 @@ void xfrm_state_delete_tunnel(struct xfrm_state *x)
 	if (x->tunnel) {
 		struct xfrm_state *t = x->tunnel;
 
-		if (atomic_read(&t->tunnel_users) == 2)
+		if (atomic_read(&t->tunnel_users) == 2) {
 			xfrm_state_delete(t);
+                }
 		atomic_dec(&t->tunnel_users);
 		xfrm_state_put(t);
 		x->tunnel = NULL;
@@ -2253,10 +2222,3 @@ void xfrm_audit_state_icvfail(struct xfrm_state *x,
 }
 EXPORT_SYMBOL_GPL(xfrm_audit_state_icvfail);
 #endif /* CONFIG_AUDITSYSCALL */
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-EXPORT_SYMBOL(ap2apIPsecRouteFlowDelete_ptr);
-EXPORT_SYMBOL(ap2apIPsecRouteFlowAdd_ptr);
-#endif
-#endif
-

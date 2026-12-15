@@ -753,7 +753,7 @@ static int ipgre_tunnel_validate(struct nlattr *tb[], struct nlattr *data[])
 
 static int ipgre_tap_validate(struct nlattr *tb[], struct nlattr *data[])
 {
-	__be32 daddr;
+	__be32 daddr = 0;
 
 	if (tb[IFLA_ADDRESS]) {
 		if (nla_len(tb[IFLA_ADDRESS]) != ETH_ALEN)
@@ -966,6 +966,17 @@ static struct pernet_operations ipgre_tap_net_ops = {
 	.size = sizeof(struct ip_tunnel_net),
 };
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+extern uint32_t (*ppa_is_ipv4_gretap_fn)(struct net_device *dev);
+static uint32_t ppa_is_ipv4_gretap(struct net_device *dev)
+{
+
+  if( dev->netdev_ops == (&gre_tap_netdev_ops) )
+    return 1;
+  return 0;
+}
+#endif
+
 static int __init ipgre_init(void)
 {
 	int err;
@@ -994,6 +1005,10 @@ static int __init ipgre_init(void)
 	if (err < 0)
 		goto tap_ops_failed;
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  ppa_is_ipv4_gretap_fn = ppa_is_ipv4_gretap;
+#endif
+
 	return 0;
 
 tap_ops_failed:
@@ -1009,6 +1024,9 @@ pnet_tap_faied:
 
 static void __exit ipgre_fini(void)
 {
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  ppa_is_ipv4_gretap_fn = NULL;
+#endif
 	rtnl_link_unregister(&ipgre_tap_ops);
 	rtnl_link_unregister(&ipgre_link_ops);
 	if (gre_del_protocol(&ipgre_protocol, GREPROTO_CISCO) < 0)

@@ -72,39 +72,6 @@
 #define MACH_LOONGSON_END      8
 
 /*
- * Atheros ar7240
- */
-#define MACH_GROUP_AR7240       24
-#define MACH_ATHEROS_AR7240     1
-
-#define MACH_GROUP_ATHEROS	24
-#define MACH_ATHEROS_AR724x	1
-#define MACH_ATHEROS_AR933x	2
-#define MACH_ATHEROS_AR934x	3
-
-/*
- * Atheros ar7100 ( hydra )
- */
-#define MACH_GROUP_AR7100       23
-#define MACH_ATHEROS_AR7100     1
-
-/*
- * Valid machtype for Lantiq chip family
- */
-#define MACH_DANUBE		0
-#define MACH_AMAZON_SE	1
-#define MACH_AR9		2
-#define MACH_VR9		3
-#define MACH_AR10		4
-#define MACH_HN1		5
-
-#define MACH_GROUP_DANUBE      26      /* Infineon DANUBE */
-#define MACH_GROUP_AMAZON_SE   27      /* Infineon Amazon_SE  */
-#define MACH_GROUP_AMAZON_S    28      /* Infineon Amazon_S    */
-#define MACH_GROUP_AR9         29      /* Infineon AR9    */
-#define MACH_GROUP_VR9         30      /* Infineon VDSL CPE VR9 */
-
-/*
  * Valid machtype for group INGENIC
  */
 #define  MACH_INGENIC_JZ4730	0	/* JZ4730 SOC		*/
@@ -132,12 +99,15 @@ struct boot_mem_map {
 		phys_t addr;	/* start of memory segment */
 		phys_t size;	/* size of memory segment */
 		long type;		/* type of memory segment */
+		const char *name;
 	} map[BOOT_MEM_MAP_MAX];
 };
 
 extern struct boot_mem_map boot_mem_map;
 
 extern void add_memory_region(phys_t start, phys_t size, long type);
+extern void add_memory_reserved(phys_t start, phys_t size, const char *name);
+extern const struct boot_mem_map_entry *find_reserved_memory(const char* name);
 extern void detect_memory_region(phys_t start, phys_t sz_min,  phys_t sz_max);
 
 extern void prom_init(void);

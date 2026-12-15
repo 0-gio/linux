@@ -12,7 +12,6 @@
 
 #include <asm/break.h>
 
-
 static inline void __noreturn BUG(void)
 {
 	__asm__ __volatile__("break %0" : : "i" (BRK_BUG));

@@ -42,6 +42,9 @@
 #include <asm/mmu_context.h>
 #include <asm/time.h>
 #include <asm/setup.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/yield_context.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #ifdef CONFIG_MIPS_MT_SMTC
 #include <asm/mipsmtregs.h>
@@ -180,6 +183,9 @@ void smp_send_stop(void)
 void __init smp_cpus_done(unsigned int max_cpus)
 {
 	mp_ops->cpus_done();
+#if defined(CONFIG_AVM_ENHANCED)
+    avm_yield_setup();
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
 /* called from main before smp_init() */

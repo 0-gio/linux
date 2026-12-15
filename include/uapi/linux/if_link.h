@@ -221,18 +221,6 @@ enum {
 	IFLA_BRPORT_GUARD,	/* bpdu guard              */
 	IFLA_BRPORT_PROTECT,	/* root port protection    */
 	IFLA_BRPORT_FAST_LEAVE,	/* multicast fast leave    */
-	/* AVM: backport from 3.16
-	 *
-	 * commit:
-	 * 9ba18891f75535eca3ef53138b48970eb60f5255 bridge: Add flag to control mac learning.
-	 */
-	IFLA_BRPORT_LEARNING,   /* mac learning */
-	/* AVM: backport from 3.16
-	 *
-	 * commit:
-	 * 867a59436fc35593ae0e0efcd56cc6d2f8506586 bridge: Add a flag to control unicast packet flood.
-	 */
-	IFLA_BRPORT_UNICAST_FLOOD, /* flood unicast traffic */
 	__IFLA_BRPORT_MAX
 };
 #define IFLA_BRPORT_MAX (__IFLA_BRPORT_MAX - 1)
@@ -304,6 +292,18 @@ enum macvlan_mode {
 };
 
 #define MACVLAN_FLAG_NOPROMISC	1
+
+#if defined(CONFIG_LTQ_ETHSW) || defined(CONFIG_LTQ_ETHSW_MODULE)
+/* lantiq_ethsw section */
+enum
+{
+	IFLA_ETHSW_UNSPEC,
+	IFLA_ETHSW_PORTS,
+	__IFLA_ETHSW_MAX,
+};
+
+#define IFLA_ETHSW_MAX (__IFLA_ETHSW_MAX - 1) 
+#endif
 
 /* VXLAN section */
 enum {

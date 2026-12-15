@@ -48,16 +48,6 @@ ifneq ($(SUBARCH),$(ARCH))
   endif
 endif
 
-ifndef CONFIG_FUNCTION_TRACER
-cflags-y := -freorder-blocks-and-partition
-cflags-y += -ffunction-sections
-cflags-y += -falign-functions=32
-cflags-y += -falign-loops=32
-cflags-y += -falign-jumps=32
-endif
-
-cflags-y += -fstrict-volatile-bitfields
-
 ifdef CONFIG_FUNCTION_GRAPH_TRACER
   ifndef KBUILD_MCOUNT_RA_ADDRESS
     ifeq ($(call cc-option-yn,-mmcount-ra-address), y)
@@ -97,11 +87,33 @@ all-$(CONFIG_SYS_SUPPORTS_ZBOOT)+= vmlinuz
 # machines may also.  Since BFD is incredibly buggy with respect to
 # crossformat linking we rely on the elf2ecoff tool for format conversion.
 #
-cflags-y			+= -G 0 -mno-abicalls -fno-pic -pipe
+cflags-y			+= -G 0 -mno-abicalls -fno-pic -pipe -mno-branch-likely
 cflags-y			+= -msoft-float
-LDFLAGS_vmlinux			+= -G 0 -static -n -nostdlib
+LDFLAGS_vmlinux			+= -G 0 -static -n -nostdlib --gc-sections
+ifdef CONFIG_64BIT 
 KBUILD_AFLAGS_MODULE		+= -mlong-calls
 KBUILD_CFLAGS_MODULE		+= -mlong-calls
+else
+  ifdef CONFIG_SOC_GRX500
+    KBUILD_AFLAGS_MODULE		+= -mlong-calls
+    KBUILD_CFLAGS_MODULE		+= -mlong-calls
+  else
+    KBUILD_AFLAGS_MODULE		+= -mno-long-calls
+    KBUILD_CFLAGS_MODULE		+= -mno-long-calls
+  endif
+endif
+
+ifndef CONFIG_FUNCTION_TRACER
+KBUILD_CFLAGS_KERNEL		+= -ffunction-sections -fdata-sections
+endif
+
+# pass -msoft-float to GAS if it supports it.  However on newer binutils
+# (specifically newer than 2.24.51.20140728) we then also need to explicitly
+# set ".set hardfloat" in all files which manipulate floating point registers.
+#
+ifneq ($(call as-option,-Wa$(comma)-msoft-float,),)
+	cflags-y		+= -DGAS_HAS_SET_HARDFLOAT -Wa,-msoft-float
+endif
 
 cflags-y += -ffreestanding
 
@@ -124,7 +136,7 @@ cflags-$(CONFIG_CPU_BIG_ENDIAN)		+= $(shell $(CC) -dumpmachine |grep -q 'mips.*e
 cflags-$(CONFIG_CPU_LITTLE_ENDIAN)	+= $(shell $(CC) -dumpmachine |grep -q 'mips.*el-.*' || echo -EL $(undef-all) $(predef-le))
 
 cflags-$(CONFIG_CPU_HAS_SMARTMIPS)	+= $(call cc-option,-msmartmips)
-cflags-$(CONFIG_CPU_MICROMIPS) += $(call cc-option,-mmicromips)
+cflags-$(CONFIG_CPU_MICROMIPS) += $(call cc-option,-mmicromips -mno-jals)
 
 cflags-$(CONFIG_SB1XXX_CORELIS)	+= $(call cc-option,-mno-sched-prolog) \
 				   -fno-omit-frame-pointer
@@ -132,13 +144,7 @@ cflags-$(CONFIG_SB1XXX_CORELIS)	+= $(call cc-option,-mno-sched-prolog) \
 #
 # CPU-dependent compiler/assembler options for optimization.
 #
-
-# Compilation flags for Fusiv MIPS1 LX4189 architecture
-ifdef CONFIG_MACH_FUSIV_MIPS1
-cflags-$(CONFIG_CPU_R3000)	+= $(call cc-option,-march=lx4189,-mcpu=mips1)
-else
 cflags-$(CONFIG_CPU_R3000)	+= -march=r3000
-endif
 cflags-$(CONFIG_CPU_TX39XX)	+= -march=r3900
 cflags-$(CONFIG_CPU_R6000)	+= -march=r6000 -Wa,--trap
 cflags-$(CONFIG_CPU_R4300)	+= -march=r4300 -Wa,--trap
@@ -147,14 +153,14 @@ cflags-$(CONFIG_CPU_R4X00)	+= -march=r4600 -Wa,--trap
 cflags-$(CONFIG_CPU_TX49XX)	+= -march=r4600 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS32_R1)	+= $(call cc-option,-march=mips32,-mips32 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32 -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=mips32r2,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-mips32r2 -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_24K)	+= $(call cc-option,-march=24kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=24kc -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_34K)	+= $(call cc-option,-march=34kc -mdspr2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
+ifdef CONFIG_SOC_GRX500_BOOTCORE
+cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=4kec -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
+			-Wa,-march=4kec -Wa,--trap
+
+else
+cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=34kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-march=34kc -Wa,--trap
-cflags-$(CONFIG_CPU_MIPS_74K)	+= $(call cc-option,-march=74kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-march=74kc -Wa,--trap
+endif
 cflags-$(CONFIG_CPU_MIPS64_R1)	+= $(call cc-option,-march=mips64,-mips64 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
 			-Wa,-mips64 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS64_R2)	+= $(call cc-option,-march=mips64r2,-mips64r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
@@ -184,7 +190,8 @@ cflags-$(CONFIG_CPU_R4000_WORKAROUNDS)	+= $(call cc-option,-mfix-r4000,)
 cflags-$(CONFIG_CPU_R4400_WORKAROUNDS)	+= $(call cc-option,-mfix-r4400,)
 cflags-$(CONFIG_CPU_DADDI_WORKAROUNDS)	+= $(call cc-option,-mno-daddi,)
 
-cflags-$(CONFIG_CPU_MIPS_24K) += -mno-dsp -mno-dspr2
+cflags-$(CONFIG_CPU_HAS_DSP_ASE)	+= $(call cc-option,-mdsp -Wa,-mdsp)
+cflags-$(CONFIG_CPU_HAS_DSP2_ASE)	+= $(call cc-option,-mdspr2 -Wa,-mdspr2)
 
 ifdef CONFIG_CPU_SB1
 ifdef CONFIG_SB1_PASS_1_WORKAROUNDS
@@ -192,7 +199,8 @@ KBUILD_AFLAGS_MODULE += -msb1-pass1-workarounds
 KBUILD_CFLAGS_MODULE += -msb1-pass1-workarounds
 endif
 endif
-
+# GRX Bootcore without DSP
+cflags-$(CONFIG_SOC_GRX500_BOOTCORE) += -mno-dsp
 #
 # Firmware support
 #
@@ -201,17 +209,7 @@ libs-$(CONFIG_FW_CFE)		+= arch/mips/fw/cfe/
 libs-$(CONFIG_FW_SNIPROM)	+= arch/mips/fw/sni/
 libs-y				+= arch/mips/fw/lib/
 
-
-#
-# Fusiv MIPS32 core
-#
-#core-$(CONFIG_MACH_FUSIV_MIPS32)	+= arch/mips/fusiv/fusiv_mips32/
-cflags-$(CONFIG_MACH_FUSIV_MIPS32)	+= -mno-dsp -mno-dspr2 -I$(srctree)/arch/mips/include/asm/mach-fusiv 
-ifdef CONFIG_MACH_FUSIV_MIPS32
-adiimage: vmlinux
-endif
-
-libs-$(CONFIG_AVM_ENHANCED)  += arch/mips/avm_enh/
+libs-y  += arch/mips/avm_enh/
 
 #
 # Kernel compression
@@ -235,7 +233,6 @@ entry-y				= 0x$(shell $(NM) vmlinux 2>/dev/null \
 
 cflags-y			+= -I$(srctree)/arch/mips/include/asm/mach-generic
 drivers-$(CONFIG_PCI)		+= arch/mips/pci/
-
 
 #
 # Automatically detect the build format. By default we choose
@@ -288,7 +285,6 @@ libs-y			+= arch/mips/lib/
 core-y += arch/mips/
 
 drivers-$(CONFIG_OPROFILE)	+= arch/mips/oprofile/
-
 
 # suspend and hibernation support
 drivers-$(CONFIG_PM)	+= arch/mips/power/

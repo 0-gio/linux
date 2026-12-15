@@ -49,7 +49,7 @@ static void br_message_age_timer_expired(unsigned long arg)
 {
 	struct net_bridge_port *p = (struct net_bridge_port *) arg;
 	struct net_bridge *br = p->br;
-	const bridge_id *id = &p->designated_bridge;
+	const bridge_id *id __maybe_unused = &p->designated_bridge;
 	int was_root;
 
 	if (p->state == BR_STATE_DISABLED)
@@ -110,7 +110,7 @@ static void br_tcn_timer_expired(unsigned long arg)
 	if (!br_is_root_bridge(br) && (br->dev->flags & IFF_UP)) {
 		br_transmit_tcn(br);
 
-		mod_timer(&br->tcn_timer, jiffies + br->bridge_hello_time);
+		mod_timer(&br->tcn_timer,jiffies + br->bridge_hello_time);
 	}
 	spin_unlock(&br->lock);
 }

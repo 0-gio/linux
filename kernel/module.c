@@ -77,6 +77,10 @@
 #define ARCH_SHF_SMALL 0
 #endif
 
+#ifdef CONFIG_STATIC_WLAN_MEMORY
+unsigned int wlan_flag = 0;
+#endif
+
 /*
  * Modules' sections will be aligned on page boundaries
  * to ensure complete separation of code and data, but
@@ -112,6 +116,9 @@ static LIST_HEAD(modules);
 #ifdef CONFIG_KGDB_KDB
 struct list_head *kdb_modules = &modules; /* kdb needs the list of modules */
 #endif /* CONFIG_KGDB_KDB */
+#ifdef CONFIG_CRASHLOG
+struct list_head *crashlog_modules = &modules;
+#endif
 
 #ifdef CONFIG_MODULE_SIG
 #ifdef CONFIG_MODULE_SIG_FORCE
@@ -1409,8 +1416,8 @@ static void add_sect_attrs(struct module *mod, const struct load_info *info)
 		if (sect_empty(sec))
 			continue;
         nloaded++;
-        name_size            = strlen(info->secstrings + sec->sh_name) + 1;
-        sum_names_size      += name_size;
+        name_size = strlen(info->secstrings + sec->sh_name) + 1;
+        sum_names_size  += name_size;
         sum_slab_names_size += SLAB_ORG_SIZE(name_size);
     }
 #else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
@@ -1435,11 +1442,11 @@ static void add_sect_attrs(struct module *mod, const struct load_info *info)
     if(needed_size < sum_slab_names_size) {
         names_ptr = alloc_pages_exact(needed_size, GFP_KERNEL | __GFP_ZERO);
         if(names_ptr) {
-            sect_attrs->names_ptr         = names_ptr;
-            sect_attrs->names_size        = needed_size;
+            sect_attrs->names_ptr  = names_ptr;
+            sect_attrs->names_size = needed_size;
             sect_attrs->slab_names_size   = sum_slab_names_size;
-            global_modulesymbol_namesize += needed_size;
-            global_modulesymbol_entries  += nloaded;
+            global_modulesymbol_namesize    += needed_size;
+            global_modulesymbol_entries     += nloaded;
             global_modulesymbol_slabsize += sum_slab_names_size;
             /*--- printk(KERN_INFO"%s: symbols=%u size=%u(%u) saved-memory=%u byte\n", __func__, nloaded, needed_size, sum_names_size, sum_slab_names_size - needed_size); ---*/
         }
@@ -1460,7 +1467,7 @@ static void add_sect_attrs(struct module *mod, const struct load_info *info)
             names_ptr += sprintf(names_ptr, "%s", info->secstrings + sec->sh_name) + 1;
         } else 
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-            sattr->name = kstrdup(info->secstrings + sec->sh_name,
+		sattr->name = kstrdup(info->secstrings + sec->sh_name,
 					GFP_KERNEL);
 		if (sattr->name == NULL)
 			goto out;
@@ -2813,6 +2820,7 @@ static struct module *setup_load_info(struct load_info *info, int flags)
 
 static int check_modinfo(struct module *mod, struct load_info *info, int flags)
 {
+#ifndef CONFIG_MODULE_STRIPPED
 	const char *modmagic = get_modinfo(info, "vermagic");
 	int err;
 
@@ -2839,6 +2847,7 @@ static int check_modinfo(struct module *mod, struct load_info *info, int flags)
 		       " the quality is unknown, you have been warned.\n",
 		       mod->name);
 	}
+#endif
 
 	/* Set up license info based on the info section */
 	set_license(mod, get_modinfo(info, "license"));
@@ -2932,9 +2941,7 @@ static int move_module(struct module *mod, struct load_info *info)
 	 * which is inside the block. Just mark it as not being a
 	 * leak.
 	 */
-#ifdef CONFIG_DEBUG_KMEMLEAK
 	kmemleak_not_leak(ptr);
-#endif/*--- #ifdef CONFIG_DEBUG_KMEMLEAK ---*/
 	if (!ptr)
 		return -ENOMEM;
 
@@ -2953,9 +2960,7 @@ static int move_module(struct module *mod, struct load_info *info)
 		 * scanned as it contains data and code that will be freed
 		 * after the module is initialized.
 		 */
-#ifdef CONFIG_DEBUG_KMEMLEAK
 		kmemleak_ignore(ptr);
-#endif/*--- #ifdef CONFIG_DEBUG_KMEMLEAK ---*/
 		if (!ptr) {
 			module_free(mod, mod->module_core);
 			return -ENOMEM;
@@ -3087,6 +3092,15 @@ static struct module *layout_and_allocate(struct load_info *info, int flags)
 	layout_sections(mod, info);
 	layout_symtab(mod, info);
 
+#ifdef CONFIG_STATIC_WLAN_MEMORY
+	wlan_flag = 0;
+
+	/* prior reservation of phys mem for mtlk is already taken care */
+        if (!strcmp(mod->name, "mtlk")){
+        	wlan_flag = 1;
+        }
+#endif
+
 	/* Allocate and move to the final place */
 	err = move_module(mod, info);
 	if (err)
@@ -3165,13 +3179,8 @@ static void do_mod_ctors(struct module *mod)
 #endif
 }
 
-/*
- * This is where the real work happens.
- *
- * Keep it uninlined to provide a reliable breakpoint target, e.g. for the gdb
- * helper command 'lx-symbols'.
- */
-static noinline int do_init_module(struct module *mod)
+/* This is where the real work happens */
+static int do_init_module(struct module *mod)
 {
 	int ret = 0;
 

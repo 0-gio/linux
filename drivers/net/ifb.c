@@ -276,12 +276,21 @@ static void ifb_dev_transmit(void *arg, struct sk_buff *skb)
 {
 	int rc;
 	struct net_device *dev_ifb = (struct net_device *) arg;
+	struct net_device *orig_dev;
 
+	orig_dev = __dev_get_by_index(dev_net(dev_ifb), skb->skb_iif);
+	if (unlikely(!orig_dev)) {
+		printk(KERN_ERR "ifb_dev_transmit(%s) orig_dev not found\n",
+				 ((struct net_device *)arg)->name);
+		kfree_skb(skb);
+		return;
+	}
 	/* Clear pkt_info so that avm_pa can create one more session after
 	 * going through ifb_xmit() */
 	skb->dev = dev_ifb;
 	/* avm_pa already performs a push for certain ingress framing types */
-	skb_push(skb, skb->data - skb_mac_header(skb));
+	if (skb_mac_header(skb) != skb->data)
+		skb_push(skb, orig_dev->hard_header_len);
 	skb->pkt_type = PACKET_HOST;
 	rc = dev_queue_xmit(skb);
 	if (rc != 0 && net_ratelimit()) {

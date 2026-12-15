@@ -10,12 +10,6 @@
  *
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/crypto.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -38,21 +32,11 @@
 #include <linux/in6.h>
 #endif
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-extern void (*ap2apIPsecRouteFlowDelete_ptr)(struct xfrm_state *x);
-extern void (*ap2apIPsecRouteFlowAdd_ptr)(struct xfrm_state *x);
-#endif
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  #include <net/ppa_api.h>
 #endif
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT) && IS_ENABLED(CONFIG_L2TP_AP_SUPPORT) 
-int (*ap2apIPsecUpdateapSawithPorts_ptr)(struct xfrm_state *xfrm, struct xfrm_policy *policy) = NULL;
-void get_xfrm_state_from_policy_and_update_apSa(struct xfrm_policy *xp);
-extern int xfrm_tmpl_resolve_wrapper(struct xfrm_policy **pols, int npols, const struct flowi *fl,
-                  struct xfrm_state **xfrm, unsigned short family);
-#endif
-#endif
+
 
 static inline int aead_len(struct xfrm_algo_aead *alg)
 {
@@ -412,14 +396,7 @@ static inline int xfrm_replay_verify_len(struct xfrm_replay_state_esn *replay_es
 	up = nla_data(rp);
 	ulen = xfrm_replay_state_esn_len(up);
 
-	/* Check the overall length and the internal bitmap length to avoid
-	 * potential overflow. */
-	if (nla_len(rp) < ulen ||
-	    xfrm_replay_state_esn_len(replay_esn) != ulen ||
-	    replay_esn->bmp_len != up->bmp_len)
-		return -EINVAL;
-
-	if (up->replay_window > up->bmp_len * sizeof(__u32) * 8)
+	if (nla_len(rp) < ulen || xfrm_replay_state_esn_len(replay_esn) != ulen)
 		return -EINVAL;
 
 	return 0;
@@ -654,14 +631,6 @@ static int xfrm_add_sa(struct sk_buff *skb, struct nlmsghdr *nlh,
 		goto out;
 	}
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-	spin_lock_bh(&x->lock);
-        if(ap2apIPsecRouteFlowAdd_ptr)
-            ap2apIPsecRouteFlowAdd_ptr(x);
-	spin_unlock_bh(&x->lock);
-#endif
-#endif
 	c.seq = nlh->nlmsg_seq;
 	c.portid = nlh->nlmsg_pid;
 	c.event = nlh->nlmsg_type;
@@ -731,6 +700,13 @@ static int xfrm_del_sa(struct sk_buff *skb, struct nlmsghdr *nlh,
 	}
 
 	err = xfrm_state_delete(x);
+
+#if defined(CONFIG_LTQ_PPA_MPE_IP97)
+        if ( ppa_hook_session_ipsec_del_fn != NULL )
+        {
+            ppa_hook_session_ipsec_del_fn(x);
+        }
+#endif
 
 	if (err < 0)
 		goto out;
@@ -1431,55 +1407,6 @@ static struct xfrm_policy *xfrm_policy_construct(struct net *net, struct xfrm_us
 	return NULL;
 }
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT) && IS_ENABLED(CONFIG_L2TP_AP_SUPPORT)
-void get_xfrm_state_from_policy_and_update_apSa(struct xfrm_policy *xp)
-{
-	struct xfrm_policy *pols[XFRM_POLICY_TYPE_MAX];
-	struct xfrm_state *xfrms[XFRM_MAX_DEPTH];
-	struct xfrm_state *xs = NULL;
-	struct flowi fl;
-	int num_pols = 0;
-	int num_xfrms = -1;
-	int i=0;
-	unsigned short family = xp->selector.family;
-
-	pols[0] = xp;
-	num_pols = 1;   /* No of policies updated in pols */
-
-	memset(&fl, 0, sizeof(struct flowi));
-	fl.u.ip4.saddr = xp->selector.saddr.a4;
-	fl.u.ip4.daddr = xp->selector.daddr.a4;
-	fl.u.ip4.fl4_sport = xp->selector.sport;    //1701;
-	fl.u.ip4.fl4_dport = xp->selector.dport;    //1701;
-	fl.u.ip4.flowi4_proto = xp->selector.proto; //17;
-	
-        /* num_xfrms contains no of xfrm states matched to this xfrm policy, and
-	 * xfrms[] contains the xfrm states*/
-#ifdef CONFIG_XFRM
-	num_xfrms = xfrm_tmpl_resolve_wrapper(pols, num_pols, &fl, xfrms, family);
-#endif
-	if (num_xfrms < 0) {
-		printk("\n %s: xfrm state not found from policy", __FUNCTION__);
-		return;
-	}
-	for (i = 0; i < num_xfrms; i++) {
-	     xs = xfrms[i];
-             if (xs) {
-                spin_lock_bh(&xs->lock);
-                if(ap2apIPsecUpdateapSawithPorts_ptr)
-                   ap2apIPsecUpdateapSawithPorts_ptr(xs, xp);
-                spin_unlock_bh(&xs->lock);
-                xfrm_state_put(xs);
-                xs = NULL;
-             }
-	}
-
-	return;
-}
-#endif
-#endif
-
 static int xfrm_add_policy(struct sk_buff *skb, struct nlmsghdr *nlh,
 		struct nlattr **attrs)
 {
@@ -1523,18 +1450,6 @@ static int xfrm_add_policy(struct sk_buff *skb, struct nlmsghdr *nlh,
 	c.seq = nlh->nlmsg_seq;
 	c.portid = nlh->nlmsg_pid;
 	km_policy_notify(xp, p->dir, &c);
-
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT) && IS_ENABLED(CONFIG_L2TP_AP_SUPPORT)
-
-	if ( (xp->action == XFRM_POLICY_ALLOW) &&
-	     (xp->xfrm_vec[0].mode == XFRM_MODE_TRANSPORT) && 
-	     (xp->selector.proto == 17) )  {  //IANA_UDP_PROTO_NUM) ) {
-
-	     get_xfrm_state_from_policy_and_update_apSa(xp);
-	}
-#endif
-#endif
 
 	xfrm_pol_put(xp);
 
@@ -1796,12 +1711,6 @@ static int xfrm_flush_sa(struct sk_buff *skb, struct nlmsghdr *nlh,
 	audit_info.loginuid = audit_get_loginuid(current);
 	audit_info.sessionid = audit_get_sessionid(current);
 	security_task_getsecid(current, &audit_info.secid);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if defined(CONFIG_IPSEC_AP_SUPPORT) 
-                if(ap2apIPsecRouteFlowDelete_ptr)
-                    ap2apIPsecRouteFlowDelete_ptr(NULL);
-#endif
-#endif
 	err = xfrm_state_flush(net, p->proto, &audit_info);
 	if (err) {
 		if (err == -ESRCH) /* empty table */
@@ -3157,9 +3066,4 @@ module_init(xfrm_user_init);
 module_exit(xfrm_user_exit);
 MODULE_LICENSE("GPL");
 MODULE_ALIAS_NET_PF_PROTO(PF_NETLINK, NETLINK_XFRM);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#if IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT) && IS_ENABLED(CONFIG_L2TP_AP_SUPPORT)
-EXPORT_SYMBOL(ap2apIPsecUpdateapSawithPorts_ptr);
-#endif
-#endif
 

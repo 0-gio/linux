@@ -112,36 +112,28 @@ static inline bool device_can_wakeup(struct device *dev)
 	return dev->power.can_wakeup;
 }
 
-static inline void wakeup_source_prepare(struct wakeup_source *ws
-					 __maybe_unused,
+static inline void wakeup_source_prepare(struct wakeup_source *ws __maybe_unused,
 					 const char *name __maybe_unused) {}
 
-static inline struct wakeup_source *wakeup_source_create(const char *name
-							 __maybe_unused)
+static inline struct wakeup_source *wakeup_source_create(const char *name __maybe_unused)
 {
 	return NULL;
 }
 
-static inline void wakeup_source_drop(struct wakeup_source *ws __maybe_unused)
-{}
+static inline void wakeup_source_drop(struct wakeup_source *ws __maybe_unused) {}
 
-static inline void wakeup_source_destroy(struct wakeup_source *ws
-					 __maybe_unused) {}
+static inline void wakeup_source_destroy(struct wakeup_source *ws __maybe_unused) {}
 
-static inline void wakeup_source_add(struct wakeup_source *ws __maybe_unused)
-{}
+static inline void wakeup_source_add(struct wakeup_source *ws __maybe_unused) {}
 
-static inline void wakeup_source_remove(struct wakeup_source *ws
-					__maybe_unused) {}
+static inline void wakeup_source_remove(struct wakeup_source *ws __maybe_unused) {}
 
-static inline struct wakeup_source *wakeup_source_register(const char *name
-							   __maybe_unused)
+static inline struct wakeup_source *wakeup_source_register(const char *name __maybe_unused)
 {
 	return NULL;
 }
 
-static inline void wakeup_source_unregister(struct wakeup_source *ws
-					    __maybe_unused) {}
+static inline void wakeup_source_unregister(struct wakeup_source *ws __maybe_unused) {}
 
 static inline int device_wakeup_enable(struct device *dev)
 {
@@ -181,11 +173,9 @@ static inline void __pm_relax(struct wakeup_source *ws __maybe_unused) {}
 
 static inline void pm_relax(struct device *dev __maybe_unused) {}
 
-static inline void __pm_wakeup_event(struct wakeup_source *ws __maybe_unused,
-				     unsigned int msec __maybe_unused) {}
+static inline void __pm_wakeup_event(struct wakeup_source *ws __maybe_unused, unsigned int msec __maybe_unused) {}
 
-static inline void pm_wakeup_event(struct device *dev __maybe_unused,
-				   unsigned int msec __maybe_unused) {}
+static inline void pm_wakeup_event(struct device *dev __maybe_unused, unsigned int msec __maybe_unused) {}
 
 #endif /* !CONFIG_PM_SLEEP */
 

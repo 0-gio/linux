@@ -598,9 +598,9 @@ struct scsi_host_template usb_stor_host_template = {
 	.sg_tablesize =			SCSI_MAX_SG_CHAIN_SEGMENTS,
 
 #if defined (CONFIG_AVM_KERNEL)
-	/* == AVM/VGJ 20160624 - Transfer speed optimization == */
-	/* limit the total size of a transfer to 128 KB */
-	.max_sectors =                  256,
+	/* == AVM/WK 20160420 - further transfer speed optimization == */
+	/* limit the total size of a transfer to 512 KB to reduce USB irqs */
+	.max_sectors =                  1024,
 #else
 	/* limit the total size of a transfer to 120 KB */
 	.max_sectors =                  240,

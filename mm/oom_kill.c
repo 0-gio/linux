@@ -704,10 +704,8 @@ void pagefault_out_of_memory(void)
 {
 	struct zonelist *zonelist;
 
-#ifdef CONFIG_MEMCG
 	if (mem_cgroup_oom_synchronize(true))
 		return;
-#endif
 
 	zonelist = node_zonelist(first_online_node, GFP_KERNEL);
 	if (try_set_zonelist_oom(zonelist, GFP_KERNEL)) {

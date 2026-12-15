@@ -77,6 +77,7 @@ static void c_stop(struct seq_file *m, void *p)
 	up_read(&crypto_alg_sem);
 }
 
+
 static int c_show(struct seq_file *m, void *p)
 {
 	struct crypto_alg *alg = list_entry(p, struct crypto_alg, cra_list);
@@ -123,6 +124,96 @@ out:
 	return 0;
 }
 
+static bool set_prio(const char *driver_name, int cra_prio)
+{
+	struct crypto_alg *q;
+
+	list_for_each_entry(q, &crypto_alg_list, cra_list) {
+		if (strncmp(q->cra_driver_name,
+			    driver_name, CRYPTO_MAX_ALG_NAME) == 0){
+			if (cra_prio != q->cra_priority){
+				pr_info("setting new prio for %s: %d(old_prio:%d)\n",
+				       q->cra_driver_name,
+				       cra_prio, q->cra_priority);
+				q->cra_priority = cra_prio;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static bool crypto_proc_parse_cmd(char *line, size_t len)
+{
+	char *tok, *parse_pos;
+	int parse_level = 0;
+
+	char *driver_name=NULL;
+	int driver_prio = -1;
+
+	parse_pos = line;
+	while ((tok = strsep( &parse_pos, " "))){
+		switch(parse_level){
+		case 0:
+			if (strncmp("set_prio", tok, strlen("set_prio")))
+				goto err_out;
+
+			parse_level++;
+			break;
+		case 1:
+			driver_name=tok;
+			parse_level++;
+			break;
+		case 2:
+			if (kstrtoint(tok, 10, &driver_prio))
+				goto err_out;
+			return set_prio(driver_name, driver_prio);
+		}
+	}
+err_out:
+	pr_err("usage: set_prio <driver_name> <prio>\n");
+	return false;
+}
+
+static ssize_t crypto_proc_write(struct file *file, const char *buffer,
+				 size_t count, loff_t *offset __maybe_unused)
+
+{
+	char *procfs_buffer;
+	ssize_t res;
+	size_t procfs_buffer_size;
+
+	/*
+	 * get buffer size:
+	 * we need one extra byte in our buffer: the terminating 0-byte
+	 * count variable contains user data len, this data is not 0-terminated
+	 */
+	if (count >= PAGE_SIZE ) {
+		procfs_buffer_size = PAGE_SIZE;
+	}
+	else {
+		procfs_buffer_size = count + 1;
+	}
+	/* alloc buffer */
+	procfs_buffer = kmalloc(procfs_buffer_size, GFP_KERNEL);
+	if (!procfs_buffer){
+		return -ENOMEM;
+	}
+	/* write data to the buffer */
+	if (copy_from_user(procfs_buffer, buffer, procfs_buffer_size - 1)) {
+		res = -EFAULT;
+		goto fini;
+	}
+
+	procfs_buffer[procfs_buffer_size - 1] = 0;
+	if (crypto_proc_parse_cmd(procfs_buffer, procfs_buffer_size) == true){
+		res = procfs_buffer_size - 1;
+	}
+fini:
+	kfree(procfs_buffer);
+	return res;
+}
+
 static const struct seq_operations crypto_seq_ops = {
 	.start		= c_start,
 	.next		= c_next,
@@ -139,7 +230,8 @@ static const struct file_operations proc_crypto_ops = {
 	.open		= crypto_info_open,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
-	.release	= seq_release
+	.release	= seq_release,
+	.write		= crypto_proc_write
 };
 
 void __init crypto_init_proc(void)

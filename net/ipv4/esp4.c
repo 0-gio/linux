@@ -17,12 +17,16 @@
 #include <net/icmp.h>
 #include <net/protocol.h>
 #include <net/udp.h>
+#include <crypto/ltq_ipsec_ins.h>
+#include <net/avm_eip97.h>
 
 struct esp_skb_cb {
 	struct xfrm_skb_cb xfrm;
 	void *tmp;
 };
 
+int32_t first_p=0;
+struct sk_buff *skb_test = NULL;
 #define ESP_SKB_CB(__skb) ((struct esp_skb_cb *)&((__skb)->cb[0]))
 
 static u32 esp4_get_mtu(struct xfrm_state *x, int mtu);
@@ -105,11 +109,14 @@ static inline struct scatterlist *esp_givreq_sg(
 			     __alignof__(struct scatterlist));
 }
 
+
+
 static void esp_output_done(struct crypto_async_request *base, int err)
 {
 	struct sk_buff *skb = base->data;
 
 	kfree(ESP_SKB_CB(skb)->tmp);
+	
 	xfrm_output_resume(skb, err);
 }
 
@@ -137,8 +144,25 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	int seqhilen;
 	__be32 *seqhi;
 
-	/* skb is pure payload to encrypt */
+        //check wether this SA is hardware accelerated
+        if( !( x->props.extra_flags & XFRM_SA_XFLAG_EIP97_ACCEL_OUT ) ) {
+            //it is not, so using exponential backoff try to enable acceleration
+            if( x->thrust_counter == x->next_thrust ) { //initial condition as xfrm_state is allocated with kzalloc in net/xfrm/xfrm_state.c
+                x->thrust_counter = 0;
+                x->next_thrust <<= 1;
+                x->next_thrust |= 1;
+                avm_eip97_add_sa(x,LTQ_SAB_DIRECTION_OUTBOUND,skb->len);
+            } else {
+                x->thrust_counter++;
+            }
+        }
 
+        //check for IPSec hardware acceleration enabled
+        if( ( x->props.extra_flags & XFRM_SA_XFLAG_EIP97_ACCEL_OUT ) && ( x->ipsec_eip97_params != 0 ) ) {
+            return esp_output_accel(x,skb);
+        }
+
+	/* skb is pure payload to encrypt */
 	esp = x->data;
 	aead = esp->aead;
 	alen = crypto_aead_authsize(aead);
@@ -203,7 +227,6 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	skb_push(skb, -skb_network_offset(skb));
 	esph = ip_esp_hdr(skb);
 	*skb_mac_header(skb) = IPPROTO_ESP;
-
 	/* this is non-NULL only with UDP Encapsulation */
 	if (x->encap) {
 		struct xfrm_encap_tmpl *encap = x->encap;
@@ -365,7 +388,8 @@ static void esp_input_done(struct crypto_async_request *base, int err)
 {
 	struct sk_buff *skb = base->data;
 
-	xfrm_input_resume(skb, esp_input_done2(skb, err));
+        int err2 = esp_input_done2(skb, err);
+	xfrm_input_resume(skb, err2);
 }
 
 /*
@@ -391,6 +415,24 @@ static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
 	struct scatterlist *sg;
 	struct scatterlist *asg;
 	int err = -EINVAL;
+
+        //check wether this SA is hardware accelerated
+        if( !( x->props.extra_flags & XFRM_SA_XFLAG_EIP97_ACCEL_IN ) ) {
+            //it is not, so using exponential backoff try to enable acceleration
+            if( x->thrust_counter == x->next_thrust ) { //initial condition as xfrm_state is allocated with kzalloc in net/xfrm/xfrm_state.c
+                x->thrust_counter = 0;
+                x->next_thrust <<= 1;
+                x->next_thrust |= 1;
+                avm_eip97_add_sa(x,LTQ_SAB_DIRECTION_INBOUND,skb->len);
+            } else {
+                x->thrust_counter++;
+            }
+        }
+
+        //check for IPSec hardware acceleration enabled
+        if( ( x->props.extra_flags & XFRM_SA_XFLAG_EIP97_ACCEL_IN ) && ( x->ipsec_eip97_params != 0 ) ) {
+            return esp_input_accel(x,skb);
+        }
 
 	if (!pskb_may_pull(skb, sizeof(*esph) + crypto_aead_ivsize(aead)))
 		goto out;

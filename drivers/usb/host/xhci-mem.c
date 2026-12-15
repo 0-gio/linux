@@ -20,12 +20,26 @@
  * Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+#define BULK2INT_SUPPORT
+
 #include <linux/usb.h>
 #include <linux/pci.h>
 #include <linux/slab.h>
 #include <linux/dmapool.h>
 
+#ifdef BULK2INT_SUPPORT
+#include <linux/moduleparam.h>
+#include <linux/ctype.h>
+#endif
+
 #include "xhci.h"
+
+#ifdef BULK2INT_SUPPORT
+/* 20170623 AVM/VGJ List of bulk endpoints to be treated as intr */
+static char *bulk2int = "";
+module_param(bulk2int, charp, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(bulk2int, "bulk2int");
+#endif 
 
 /*
  * Allocates a generic ring segment from the ring pool, sets the dma address,
@@ -55,9 +69,8 @@ static struct xhci_segment *xhci_segment_alloc(struct xhci_hcd *xhci,
 	/* If the cycle state is 0, set the cycle bit to 1 for all the TRBs */
 	if (cycle_state == 0) {
 		for (i = 0; i < TRBS_PER_SEGMENT; i++)
-			/* 20160627 AVM/WK Endianess bug fixed, taken from kernel 3.14 */
-			// seg->trbs[i].link.control |= TRB_CYCLE;
-			seg->trbs[i].link.control |= le32_to_cpu(TRB_CYCLE);
+			/* 20160419 AVM/WK Endianess bug fixed, taken from kernel 3.14 */
+			seg->trbs[i].link.control |= XHCI_LE32_TO_CPU(xhci->snoswap, TRB_CYCLE);
 	}
 	seg->dma = dma;
 	seg->next = NULL;
@@ -105,10 +118,10 @@ static void xhci_link_segments(struct xhci_hcd *xhci, struct xhci_segment *prev,
 	prev->next = next;
 	if (type != TYPE_EVENT) {
 		prev->trbs[TRBS_PER_SEGMENT-1].link.segment_ptr =
-			cpu_to_le64(next->dma);
+			XHCI_CPU_TO_LE64(xhci->snoswap,next->dma);
 
 		/* Set the last TRB in the segment to have a TRB type ID of Link TRB */
-		val = le32_to_cpu(prev->trbs[TRBS_PER_SEGMENT-1].link.control);
+		val = XHCI_LE32_TO_CPU(xhci->snoswap,prev->trbs[TRBS_PER_SEGMENT-1].link.control);
 		val &= ~TRB_TYPE_BITMASK;
 		val |= TRB_TYPE(TRB_LINK);
 		/* Always set the chain bit with 0.95 hardware */
@@ -117,7 +130,7 @@ static void xhci_link_segments(struct xhci_hcd *xhci, struct xhci_segment *prev,
 				(type == TYPE_ISOC &&
 				 (xhci->quirks & XHCI_AMD_0x96_HOST)))
 			val |= TRB_CHAIN;
-		prev->trbs[TRBS_PER_SEGMENT-1].link.control = cpu_to_le32(val);
+		prev->trbs[TRBS_PER_SEGMENT-1].link.control = XHCI_CPU_TO_LE32(xhci->snoswap,val);
 	}
 }
 
@@ -142,9 +155,9 @@ static void xhci_link_rings(struct xhci_hcd *xhci, struct xhci_ring *ring,
 
 	if (ring->type != TYPE_EVENT && ring->enq_seg == ring->last_seg) {
 		ring->last_seg->trbs[TRBS_PER_SEGMENT-1].link.control
-			&= ~cpu_to_le32(LINK_TOGGLE);
+			&= ~XHCI_CPU_TO_LE32(xhci->snoswap,LINK_TOGGLE);
 		last->trbs[TRBS_PER_SEGMENT-1].link.control
-			|= cpu_to_le32(LINK_TOGGLE);
+			|= XHCI_CPU_TO_LE32(xhci->snoswap,LINK_TOGGLE);
 		ring->last_seg = last;
 	}
 }
@@ -259,7 +272,7 @@ static struct xhci_ring *xhci_ring_alloc(struct xhci_hcd *xhci,
 	if (type != TYPE_EVENT) {
 		/* See section 4.9.2.1 and 6.4.4.1 */
 		ring->last_seg->trbs[TRBS_PER_SEGMENT - 1].link.control |=
-			cpu_to_le32(LINK_TOGGLE);
+			XHCI_CPU_TO_LE32(xhci->snoswap,LINK_TOGGLE);
 	}
 	xhci_initialize_ring_info(ring, cycle_state);
 	return ring;
@@ -308,15 +321,20 @@ static void xhci_reinit_cached_ring(struct xhci_hcd *xhci,
 				sizeof(union xhci_trb)*TRBS_PER_SEGMENT);
 		if (cycle_state == 0) {
 			for (i = 0; i < TRBS_PER_SEGMENT; i++)
-				/* 20160627 AVM/WK Endianess bug fixed, taken from kernel 3.14 */
-				// seg->trbs[i].link.control |= TRB_CYCLE;
-				seg->trbs[i].link.control |= le32_to_cpu(TRB_CYCLE);
+				/* 20160419 AVM/WK Endianess bug fixed, taken from kernel 3.14 */
+				seg->trbs[i].link.control |= XHCI_LE32_TO_CPU(xhci->snoswap, TRB_CYCLE);
 		}
 		/* All endpoint rings have link TRBs */
 		xhci_link_segments(xhci, seg, seg->next, type);
 		seg = seg->next;
 	} while (seg != ring->first_seg);
 	ring->type = type;
+
+	/* 20171011 AVM/VGJ Fix: set link toggle bit for last segment
+	 * Taken from xhci_ring_alloc */
+	ring->last_seg->trbs[TRBS_PER_SEGMENT - 1].link.control |=
+		XHCI_CPU_TO_LE32(xhci->snoswap,LINK_TOGGLE);
+
 	xhci_initialize_ring_info(ring, cycle_state);
 	/* td list should be empty since all URBs have been cancelled,
 	 * but just in case...
@@ -665,7 +683,7 @@ struct xhci_stream_info *xhci_alloc_stream_info(struct xhci_hcd *xhci,
 			SCT_FOR_CTX(SCT_PRI_TR) |
 			cur_ring->cycle_state;
 		stream_info->stream_ctx_array[cur_stream].stream_ring =
-			cpu_to_le64(addr);
+			XHCI_CPU_TO_LE64(xhci->snoswap,addr);
 		xhci_dbg(xhci, "Setting stream %d ring ptr to 0x%08llx\n",
 				cur_stream, (unsigned long long) addr);
 
@@ -731,10 +749,10 @@ void xhci_setup_streams_ep_input_ctx(struct xhci_hcd *xhci,
 	max_primary_streams = fls(stream_info->num_stream_ctxs) - 2;
 	xhci_dbg(xhci, "Setting number of stream ctx array entries to %u\n",
 			1 << (max_primary_streams + 1));
-	ep_ctx->ep_info &= cpu_to_le32(~EP_MAXPSTREAMS_MASK);
-	ep_ctx->ep_info |= cpu_to_le32(EP_MAXPSTREAMS(max_primary_streams)
+	ep_ctx->ep_info &= XHCI_CPU_TO_LE32(xhci->snoswap,~EP_MAXPSTREAMS_MASK);
+	ep_ctx->ep_info |= XHCI_CPU_TO_LE32(xhci->snoswap,EP_MAXPSTREAMS(max_primary_streams)
 				       | EP_HAS_LSA);
-	ep_ctx->deq  = cpu_to_le64(stream_info->ctx_array_dma);
+	ep_ctx->deq  = XHCI_CPU_TO_LE64(xhci->snoswap,stream_info->ctx_array_dma);
 }
 
 /*
@@ -747,9 +765,9 @@ void xhci_setup_no_streams_ep_input_ctx(struct xhci_hcd *xhci,
 		struct xhci_virt_ep *ep)
 {
 	dma_addr_t addr;
-	ep_ctx->ep_info &= cpu_to_le32(~(EP_MAXPSTREAMS_MASK | EP_HAS_LSA));
+	ep_ctx->ep_info &= XHCI_CPU_TO_LE32(xhci->snoswap,~(EP_MAXPSTREAMS_MASK | EP_HAS_LSA));
 	addr = xhci_trb_virt_to_dma(ep->ring->deq_seg, ep->ring->dequeue);
-	ep_ctx->deq  = cpu_to_le64(addr | ep->ring->cycle_state);
+	ep_ctx->deq  = XHCI_CPU_TO_LE64(xhci->snoswap,addr | ep->ring->cycle_state);
 }
 
 /* Frees all stream contexts associated with the endpoint,
@@ -929,40 +947,6 @@ void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id)
 	xhci->devs[slot_id] = NULL;
 }
 
-/*
- * Free a virt_device structure.
- * If the virt_device added a tt_info (a hub) and has children pointing to
- * that tt_info, then free the child first. Recursive.
- * We can't rely on udev at this point to find child-parent relationships.
- */
-void xhci_free_virt_devices_depth_first(struct xhci_hcd *xhci, int slot_id)
-{
-	struct xhci_virt_device *vdev;
-	struct list_head *tt_list_head;
-	struct xhci_tt_bw_info *tt_info, *next;
-	int i;
-
-	vdev = xhci->devs[slot_id];
-	if (!vdev)
-		return;
-
-	tt_list_head = &(xhci->rh_bw[vdev->real_port - 1].tts);
-	list_for_each_entry_safe(tt_info, next, tt_list_head, tt_list) {
-		/* is this a hub device that added a tt_info to the tts list */
-		if (tt_info->slot_id == slot_id) {
-			/* are any devices using this tt_info? */
-			for (i = 1; i < HCS_MAX_SLOTS(xhci->hcs_params1); i++) {
-				vdev = xhci->devs[i];
-				if (vdev && (vdev->tt_info == tt_info))
-					xhci_free_virt_devices_depth_first(
-						xhci, i);
-			}
-		}
-	}
-	/* we are now at a leaf device */
-	xhci_free_virt_device(xhci, slot_id);
-}
-
 int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 		struct usb_device *udev, gfp_t flags)
 {
@@ -1021,11 +1005,11 @@ int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 	dev->udev = udev;
 
 	/* Point to output device context in dcbaa. */
-	xhci->dcbaa->dev_context_ptrs[slot_id] = cpu_to_le64(dev->out_ctx->dma);
+	xhci->dcbaa->dev_context_ptrs[slot_id] = XHCI_CPU_TO_LE64(xhci->snoswap,dev->out_ctx->dma);
 	xhci_dbg(xhci, "Set slot id %d dcbaa entry %p to 0x%llx\n",
 		 slot_id,
 		 &xhci->dcbaa->dev_context_ptrs[slot_id],
-		 le64_to_cpu(xhci->dcbaa->dev_context_ptrs[slot_id]));
+		 XHCI_LE64_TO_CPU(xhci->snoswap,xhci->dcbaa->dev_context_ptrs[slot_id]));
 
 	return 1;
 fail:
@@ -1043,6 +1027,12 @@ void xhci_copy_ep0_dequeue_into_input_ctx(struct xhci_hcd *xhci,
 	virt_dev = xhci->devs[udev->slot_id];
 	ep0_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, 0);
 	ep_ring = virt_dev->eps[0].ring;
+    
+	/* == AVM/WKR 20170314 : USB Reset Workaround ==
+	 *    Avoid AddressDevice error on quirky hosts by flushing of EP0 ring
+	 */
+	xhci_reinit_cached_ring(xhci, ep_ring, 1, TYPE_CTRL);
+    
 	/*
 	 * FIXME we don't keep track of the dequeue pointer very well after a
 	 * Set TR dequeue pointer, so we're setting the dequeue pointer of the
@@ -1050,7 +1040,7 @@ void xhci_copy_ep0_dequeue_into_input_ctx(struct xhci_hcd *xhci,
 	 * configured device has reset, so all control transfers should have
 	 * been completed or cancelled before the reset.
 	 */
-	ep0_ctx->deq = cpu_to_le64(xhci_trb_virt_to_dma(ep_ring->enq_seg,
+	ep0_ctx->deq = XHCI_CPU_TO_LE64(xhci->snoswap,xhci_trb_virt_to_dma(ep_ring->enq_seg,
 							ep_ring->enqueue)
 				   | ep_ring->cycle_state);
 }
@@ -1104,19 +1094,19 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 	slot_ctx = xhci_get_slot_ctx(xhci, dev->in_ctx);
 
 	/* 3) Only the control endpoint is valid - one endpoint context */
-	slot_ctx->dev_info |= cpu_to_le32(LAST_CTX(1) | udev->route);
+	slot_ctx->dev_info |= XHCI_CPU_TO_LE32(xhci->snoswap,LAST_CTX(1) | udev->route);
 	switch (udev->speed) {
 	case USB_SPEED_SUPER:
-		slot_ctx->dev_info |= cpu_to_le32(SLOT_SPEED_SS);
+		slot_ctx->dev_info |= XHCI_CPU_TO_LE32(xhci->snoswap,SLOT_SPEED_SS);
 		break;
 	case USB_SPEED_HIGH:
-		slot_ctx->dev_info |= cpu_to_le32(SLOT_SPEED_HS);
+		slot_ctx->dev_info |= XHCI_CPU_TO_LE32(xhci->snoswap,SLOT_SPEED_HS);
 		break;
 	case USB_SPEED_FULL:
-		slot_ctx->dev_info |= cpu_to_le32(SLOT_SPEED_FS);
+		slot_ctx->dev_info |= XHCI_CPU_TO_LE32(xhci->snoswap,SLOT_SPEED_FS);
 		break;
 	case USB_SPEED_LOW:
-		slot_ctx->dev_info |= cpu_to_le32(SLOT_SPEED_LS);
+		slot_ctx->dev_info |= XHCI_CPU_TO_LE32(xhci->snoswap,SLOT_SPEED_LS);
 		break;
 	case USB_SPEED_WIRELESS:
 		xhci_dbg(xhci, "FIXME xHCI doesn't support wireless speeds\n");
@@ -1130,7 +1120,7 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 	port_num = xhci_find_real_port_number(xhci, udev);
 	if (!port_num)
 		return -EINVAL;
-	slot_ctx->dev_info2 |= cpu_to_le32(ROOT_HUB_PORT(port_num));
+	slot_ctx->dev_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap,ROOT_HUB_PORT(port_num));
 	/* Set the port number in the virtual_device to the faked port number */
 	for (top_dev = udev; top_dev->parent && top_dev->parent->parent;
 			top_dev = top_dev->parent)
@@ -1172,31 +1162,31 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 
 	/* Is this a LS/FS device under an external HS hub? */
 	if (udev->tt && udev->tt->hub->parent) {
-		slot_ctx->tt_info = cpu_to_le32(udev->tt->hub->slot_id |
+		slot_ctx->tt_info = XHCI_CPU_TO_LE32(xhci->snoswap,udev->tt->hub->slot_id |
 						(udev->ttport << 8));
 		if (udev->tt->multi)
-			slot_ctx->dev_info |= cpu_to_le32(DEV_MTT);
+			slot_ctx->dev_info |= XHCI_CPU_TO_LE32(xhci->snoswap,DEV_MTT);
 	}
 	xhci_dbg(xhci, "udev->tt = %p\n", udev->tt);
 	xhci_dbg(xhci, "udev->ttport = 0x%x\n", udev->ttport);
 
 	/* Step 4 - ring already allocated */
 	/* Step 5 */
-	ep0_ctx->ep_info2 = cpu_to_le32(EP_TYPE(CTRL_EP));
+	ep0_ctx->ep_info2 = XHCI_CPU_TO_LE32(xhci->snoswap,EP_TYPE(CTRL_EP));
 	/*
 	 * XXX: Not sure about wireless USB devices.
 	 */
 	switch (udev->speed) {
 	case USB_SPEED_SUPER:
-		ep0_ctx->ep_info2 |= cpu_to_le32(MAX_PACKET(512));
+		ep0_ctx->ep_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap,MAX_PACKET(512));
 		break;
 	case USB_SPEED_HIGH:
 	/* USB core guesses at a 64-byte max packet first for FS devices */
 	case USB_SPEED_FULL:
-		ep0_ctx->ep_info2 |= cpu_to_le32(MAX_PACKET(64));
+		ep0_ctx->ep_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap,MAX_PACKET(64));
 		break;
 	case USB_SPEED_LOW:
-		ep0_ctx->ep_info2 |= cpu_to_le32(MAX_PACKET(8));
+		ep0_ctx->ep_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap,MAX_PACKET(8));
 		break;
 	case USB_SPEED_WIRELESS:
 		xhci_dbg(xhci, "FIXME xHCI doesn't support wireless speeds\n");
@@ -1207,9 +1197,9 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 		BUG();
 	}
 	/* EP 0 can handle "burst" sizes of 1, so Max Burst Size field is 0 */
-	ep0_ctx->ep_info2 |= cpu_to_le32(MAX_BURST(0) | ERROR_COUNT(3));
+	ep0_ctx->ep_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap,MAX_BURST(0) | ERROR_COUNT(3));
 
-	ep0_ctx->deq = cpu_to_le64(dev->eps[0].ring->first_seg->dma |
+	ep0_ctx->deq = XHCI_CPU_TO_LE64(xhci->snoswap,dev->eps[0].ring->first_seg->dma |
 				   dev->eps[0].ring->cycle_state);
 
 	/* Steps 7 and 8 were done in xhci_alloc_virt_device() */
@@ -1402,13 +1392,103 @@ static u32 xhci_get_max_esit_payload(struct xhci_hcd *xhci,
 		return 0;
 
 	if (udev->speed == USB_SPEED_SUPER)
-		return le16_to_cpu(ep->ss_ep_comp.wBytesPerInterval);
+		return le16_to_cpu(ep->ss_ep_comp.wBytesPerInterval);//ltq_h:always swap
 
 	max_packet = GET_MAX_PACKET(usb_endpoint_maxp(&ep->desc));
 	max_burst = (usb_endpoint_maxp(&ep->desc) & 0x1800) >> 11;
 	/* A 0 in max burst means 1 transfer per ESIT */
 	return max_packet * (max_burst + 1);
 }
+
+#ifdef BULK2INT_SUPPORT
+/* 20170623 AVM/VGJ Returns 1 if a bulk endpoint must be treated as intr 
+ *
+ * This is done by checking whether vendorId, productId and endpoint address
+ * meet the description in the module paramter "bulk2int". If they do, the 
+ * interval for the endpoint's interval is stored in the input pointer interval
+ *
+ * Returns 0 if the endpoint is not in bulk2int or if there is a format error 
+ */
+int check_bulk2int(struct usb_device *udev, struct usb_host_endpoint *ep, unsigned char *interval) 
+{
+	unsigned short bulk2int_vendorId;
+	unsigned short bulk2int_productId;
+	unsigned char bulk2int_ep;
+	unsigned char bulk2int_interval;
+	char str[10];
+	int len;
+	char *p;
+
+	// Ignore super speed devices
+	if (udev->speed == USB_SPEED_SUPER) {
+		return 0;
+	}
+
+	p = bulk2int;
+
+	while (*p) {
+		// Read vendorId and productId
+		len = snprintf(str, sizeof(str), "%8.8s", p);
+		if (len < 8 || sscanf(str, "%4hx%4hx", &bulk2int_vendorId, &bulk2int_productId) != 2) {
+			printk(KERN_ERR "%s(): invalid device string - %s\n", __func__, str);
+			return 0;
+		}
+
+		// Update string pointer
+		p += len;		
+		while (isspace(*p)) { 
+			p++; 
+		}
+
+		// Check whether devices match
+		if ((le16_to_cpu(udev->descriptor.idVendor) == bulk2int_vendorId) && 
+				(le16_to_cpu(udev->descriptor.idProduct) == bulk2int_productId)) {
+			while (*p && (*p != ':')) {
+				// Read endpoint's address and interval
+				len = snprintf(str, sizeof(str), "%4.4s", p);
+				if (len < 4 || sscanf(str, "%2hhx%2hhx", &bulk2int_ep, &bulk2int_interval) != 2) {
+					printk(KERN_ERR "%s(): invalid endpoint string - %s\n", __func__, str);
+					return 0;
+				}
+				
+				// Endpoint's direction must be in
+				if ((bulk2int_ep & 0xF0) != 0x80) {
+					printk(KERN_ERR "%s(): invalid endpoint %02x\n", __func__, bulk2int_ep);
+					return 0;
+				}
+
+				// Check endpoint's address and type - max interval allowed is 0x0D (1024 ms)
+				if ((ep->desc.bEndpointAddress == bulk2int_ep) &&
+						(usb_endpoint_type(&ep->desc) == TYPE_BULK) &&
+						(bulk2int_interval <= 0x0D)) {
+					*interval = bulk2int_interval;
+					return 1;
+				}
+
+				// Update string pointer
+				p += len;
+				while (isspace(*p)) { 
+					p++; 
+				}
+			}
+		} 
+
+		// Check whether there are more devices
+		p = strchr (p, ':');
+		if (p == NULL) {
+			return 0;
+		}
+
+		// Update string pointer
+		p++;
+		while (isspace(*p)) { 
+			p++; 
+		}
+	}
+
+	return 0;
+}
+#endif 
 
 /* Set up an endpoint with one ring segment.  Do not allocate stream rings.
  * Drivers will have to call usb_alloc_streams() to do that.
@@ -1426,11 +1506,29 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	unsigned int max_burst;
 	enum xhci_ring_type type;
 	u32 max_esit_payload;
+#ifdef BULK2INT_SUPPORT
+	/* 20170623 AVM/VGJ bulk2int: declare variables */
+	int ep_bulk2int;
+	unsigned char bulkt2int_interval;
+#endif 
 
 	ep_index = xhci_get_endpoint_index(&ep->desc);
 	ep_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, ep_index);
 
 	type = usb_endpoint_type(&ep->desc);
+	
+#ifdef BULK2INT_SUPPORT
+	/* 20170623 AVM/VGJ bulk2int: check endpoint */
+	ep_bulk2int = check_bulk2int(udev, ep, &bulkt2int_interval);
+	if (ep_bulk2int) {
+		printk(KERN_INFO "Bulk endpoint %02x used as intr with interval %d %s\n", 
+				ep->desc.bEndpointAddress, 
+				(bulkt2int_interval >= 3) ? 1 << (bulkt2int_interval - 3) : 125*(1 << bulkt2int_interval),
+				(bulkt2int_interval >= 3) ? "ms" : "us");
+		type = TYPE_INTR;
+	}
+#endif
+
 	/* Set up the endpoint ring */
 	virt_dev->eps[ep_index].new_ring =
 		xhci_ring_alloc(xhci, 2, 1, type, mem_flags);
@@ -1447,9 +1545,15 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	}
 	virt_dev->eps[ep_index].skip = false;
 	ep_ring = virt_dev->eps[ep_index].new_ring;
-	ep_ctx->deq = cpu_to_le64(ep_ring->first_seg->dma | ep_ring->cycle_state);
+	ep_ctx->deq = XHCI_CPU_TO_LE64(xhci->snoswap,ep_ring->first_seg->dma | ep_ring->cycle_state);
 
-	ep_ctx->ep_info = cpu_to_le32(xhci_get_endpoint_interval(udev, ep)
+#ifdef BULK2INT_SUPPORT
+	/* 20170623 AVM/VGJ bulk2int: store interrupt interval */
+	if(ep_bulk2int) {
+		ep_ctx->ep_info = XHCI_CPU_TO_LE32(xhci->snoswap, EP_INTERVAL(bulkt2int_interval));
+	} else
+#endif
+	ep_ctx->ep_info = XHCI_CPU_TO_LE32(xhci->snoswap,xhci_get_endpoint_interval(udev, ep)
 				      | EP_MULT(xhci_get_endpoint_mult(udev, ep)));
 
 	/* FIXME dig Mult and streams info out of ep companion desc */
@@ -1458,11 +1562,17 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	 * CErr shall be set to 0 for Isoch endpoints.
 	 */
 	if (!usb_endpoint_xfer_isoc(&ep->desc))
-		ep_ctx->ep_info2 = cpu_to_le32(ERROR_COUNT(3));
+		ep_ctx->ep_info2 = XHCI_CPU_TO_LE32(xhci->snoswap,ERROR_COUNT(3));
 	else
-		ep_ctx->ep_info2 = cpu_to_le32(ERROR_COUNT(0));
+		ep_ctx->ep_info2 = XHCI_CPU_TO_LE32(xhci->snoswap,ERROR_COUNT(0));
 
-	ep_ctx->ep_info2 |= cpu_to_le32(xhci_get_endpoint_type(udev, ep));
+#ifdef BULK2INT_SUPPORT
+	/* 20170623 AVM/VGJ bulk2int: store endpoint type */
+	if(ep_bulk2int) {
+		ep_ctx->ep_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap, EP_TYPE(INT_IN_EP));
+	} else 
+#endif
+	ep_ctx->ep_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap,xhci_get_endpoint_type(udev, ep));
 
 	/* Set the max packet size and max burst */
 	max_packet = GET_MAX_PACKET(usb_endpoint_maxp(&ep->desc));
@@ -1491,10 +1601,17 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	default:
 		BUG();
 	}
-	ep_ctx->ep_info2 |= cpu_to_le32(MAX_PACKET(max_packet) |
+	ep_ctx->ep_info2 |= XHCI_CPU_TO_LE32(xhci->snoswap,MAX_PACKET(max_packet) |
 			MAX_BURST(max_burst));
+
+#ifdef BULK2INT_SUPPORT
+	/* 20170623 AVM/VGJ bulk2int: change max_esit_payload */
+	if(ep_bulk2int) {
+		max_esit_payload = max_packet;
+	} else 
+#endif
 	max_esit_payload = xhci_get_max_esit_payload(xhci, udev, ep);
-	ep_ctx->tx_info = cpu_to_le32(MAX_ESIT_PAYLOAD_FOR_EP(max_esit_payload));
+	ep_ctx->tx_info = XHCI_CPU_TO_LE32(xhci->snoswap,MAX_ESIT_PAYLOAD_FOR_EP(max_esit_payload));
 
 	/*
 	 * XXX no idea how to calculate the average TRB buffer length for bulk
@@ -1571,15 +1688,15 @@ void xhci_update_bw_info(struct xhci_hcd *xhci,
 		 * endpoints should be harmless because the info will never be
 		 * set in the first place.
 		 */
-		if (!EP_IS_ADDED(ctrl_ctx, i) && EP_IS_DROPPED(ctrl_ctx, i)) {
+		if (!EP_IS_ADDED(xhci->snoswap, ctrl_ctx, i) && EP_IS_DROPPED(xhci->snoswap, ctrl_ctx, i)) {
 			/* Dropped endpoint */
 			xhci_clear_endpoint_bw_info(bw_info);
 			continue;
 		}
 
-		if (EP_IS_ADDED(ctrl_ctx, i)) {
+		if (EP_IS_ADDED(xhci->snoswap, ctrl_ctx, i)) {
 			ep_ctx = xhci_get_ep_ctx(xhci, in_ctx, i);
-			ep_type = CTX_TO_EP_TYPE(le32_to_cpu(ep_ctx->ep_info2));
+			ep_type = CTX_TO_EP_TYPE(XHCI_LE32_TO_CPU(xhci->snoswap,ep_ctx->ep_info2));
 
 			/* Ignore non-periodic endpoints */
 			if (ep_type != ISOC_OUT_EP && ep_type != INT_OUT_EP &&
@@ -1589,20 +1706,20 @@ void xhci_update_bw_info(struct xhci_hcd *xhci,
 
 			/* Added or changed endpoint */
 			bw_info->ep_interval = CTX_TO_EP_INTERVAL(
-					le32_to_cpu(ep_ctx->ep_info));
+					XHCI_LE32_TO_CPU(xhci->snoswap,ep_ctx->ep_info));
 			/* Number of packets and mult are zero-based in the
 			 * input context, but we want one-based for the
 			 * interval table.
 			 */
 			bw_info->mult = CTX_TO_EP_MULT(
-					le32_to_cpu(ep_ctx->ep_info)) + 1;
+					XHCI_LE32_TO_CPU(xhci->snoswap,ep_ctx->ep_info)) + 1;
 			bw_info->num_packets = CTX_TO_MAX_BURST(
-					le32_to_cpu(ep_ctx->ep_info2)) + 1;
+					XHCI_LE32_TO_CPU(xhci->snoswap,ep_ctx->ep_info2)) + 1;
 			bw_info->max_packet_size = MAX_PACKET_DECODED(
-					le32_to_cpu(ep_ctx->ep_info2));
+					XHCI_LE32_TO_CPU(xhci->snoswap,ep_ctx->ep_info2));
 			bw_info->type = ep_type;
 			bw_info->max_esit_payload = CTX_TO_MAX_ESIT_PAYLOAD(
-					le32_to_cpu(ep_ctx->tx_info));
+					XHCI_LE32_TO_CPU(xhci->snoswap,ep_ctx->tx_info));
 		}
 	}
 }
@@ -1681,7 +1798,7 @@ static int scratchpad_alloc(struct xhci_hcd *xhci, gfp_t flags)
 	if (!xhci->scratchpad->sp_dma_buffers)
 		goto fail_sp4;
 
-	xhci->dcbaa->dev_context_ptrs[0] = cpu_to_le64(xhci->scratchpad->sp_dma);
+	xhci->dcbaa->dev_context_ptrs[0] = XHCI_CPU_TO_LE64(xhci->snoswap,xhci->scratchpad->sp_dma);
 	for (i = 0; i < num_sp; i++) {
 		dma_addr_t dma;
 		void *buf = dma_alloc_coherent(dev, xhci->page_size, &dma,
@@ -1842,8 +1959,8 @@ void xhci_mem_cleanup(struct xhci_hcd *xhci)
 		}
 	}
 
-	for (i = HCS_MAX_SLOTS(xhci->hcs_params1); i > 0; i--)
-		xhci_free_virt_devices_depth_first(xhci, i);
+	for (i = 1; i < MAX_HC_SLOTS; ++i)
+		xhci_free_virt_device(xhci, i);
 
 	if (xhci->segment_pool)
 		dma_pool_destroy(xhci->segment_pool);
@@ -2112,7 +2229,7 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 			addr, port_offset, port_count, major_revision);
 	/* Port count includes the current port offset */
 	if (port_offset == 0 || (port_offset + port_count - 1) > num_ports)
-		/* WTF? "Valid values are ‘1’ to MaxPorts" */
+		/* WTF? "Valid values are ????to MaxPorts" */
 		return;
 
 	/* Check the host's USB2 LPM capability */
@@ -2344,7 +2461,7 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	 * "physically contiguous and 64-byte (cache line) aligned".
 	 */
 	xhci->dcbaa = dma_alloc_coherent(dev, sizeof(*xhci->dcbaa), &dma,
-			flags);
+			GFP_KERNEL);
 	if (!xhci->dcbaa)
 		goto fail;
 	memset(xhci->dcbaa, 0, sizeof *(xhci->dcbaa));
@@ -2435,7 +2552,7 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 
 	xhci->erst.entries = dma_alloc_coherent(dev,
 			sizeof(struct xhci_erst_entry) * ERST_NUM_SEGS, &dma,
-			flags);
+			GFP_KERNEL);
 	if (!xhci->erst.entries)
 		goto fail;
 	xhci_dbg(xhci, "// Allocated event ring segment table at 0x%llx\n",
@@ -2452,8 +2569,8 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	/* set ring base address and size for each segment table entry */
 	for (val = 0, seg = xhci->event_ring->first_seg; val < ERST_NUM_SEGS; val++) {
 		struct xhci_erst_entry *entry = &xhci->erst.entries[val];
-		entry->seg_addr = cpu_to_le64(seg->dma);
-		entry->seg_size = cpu_to_le32(TRBS_PER_SEGMENT);
+		entry->seg_addr = XHCI_CPU_TO_LE64(xhci->snoswap,seg->dma);
+		entry->seg_size = XHCI_CPU_TO_LE32(xhci->snoswap,TRBS_PER_SEGMENT);
 		entry->rsvd = 0;
 		seg = seg->next;
 	}

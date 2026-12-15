@@ -25,6 +25,7 @@
 #include <asm/io.h>
 
 
+
 struct resource ioport_resource = {
 	.name	= "PCI IO",
 	.start	= 0,

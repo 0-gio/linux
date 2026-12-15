@@ -186,24 +186,6 @@ void mem_cgroup_update_page_stat(struct page *page,
 				 enum mem_cgroup_page_stat_item idx,
 				 int val);
 
-static inline void mem_cgroup_oom_enable(void)
-{
-}
-
-static inline void mem_cgroup_oom_disable(void)
-{
-}
-
-static inline bool task_in_memcg_oom(struct task_struct *p)
-{
-	return false;
-}
-
-static inline bool mem_cgroup_oom_synchronize(bool wait)
-{
-	return false;
-}
-
 static inline void mem_cgroup_inc_page_stat(struct page *page,
 					    enum mem_cgroup_page_stat_item idx)
 {
@@ -253,23 +235,25 @@ static inline int mem_cgroup_cache_charge(struct page *page __maybe_unused,
 	return 0;
 }
 
-static inline int mem_cgroup_try_charge_swapin(
-				struct mm_struct *mm __maybe_unused,
-				struct page *page __maybe_unused,
-				gfp_t gfp_mask __maybe_unused,
-				struct mem_cgroup **memcgp __maybe_unused)
+static inline int mem_cgroup_try_charge_swapin(struct mm_struct *mm
+					       __maybe_unused,
+					       struct page *page __maybe_unused,
+					       gfp_t gfp_mask __maybe_unused,
+					       struct mem_cgroup **memcgp
+					       __maybe_unused)
 {
 	return 0;
 }
 
-static inline void mem_cgroup_commit_charge_swapin(
-				struct page *page __maybe_unused,
-				struct mem_cgroup *memcg __maybe_unused)
+static inline void mem_cgroup_commit_charge_swapin(struct page *page
+						   __maybe_unused,
+						   struct mem_cgroup *memcg
+						   __maybe_unused)
 {
 }
 
-static inline void mem_cgroup_cancel_charge_swapin(
-				struct mem_cgroup *memcg __maybe_unused)
+static inline void mem_cgroup_cancel_charge_swapin(struct mem_cgroup *memcg
+						   __maybe_unused)
 {
 }
 
@@ -285,33 +269,33 @@ static inline void mem_cgroup_uncharge_page(struct page *page __maybe_unused)
 {
 }
 
-static inline void mem_cgroup_uncharge_cache_page(
-				struct page *page __maybe_unused)
+static inline void mem_cgroup_uncharge_cache_page(struct page *page
+						  __maybe_unused)
 {
 }
 
-static inline struct lruvec *mem_cgroup_zone_lruvec(
-				struct zone *zone,
-				struct mem_cgroup *memcg __maybe_unused)
-{
-	return &zone->lruvec;
-}
-
-static inline struct lruvec *mem_cgroup_page_lruvec(
-				struct page *page __maybe_unused,
-				struct zone *zone)
+static inline struct lruvec *mem_cgroup_zone_lruvec(struct zone *zone,
+						    struct mem_cgroup *memcg
+						    __maybe_unused)
 {
 	return &zone->lruvec;
 }
 
-static inline struct mem_cgroup *try_get_mem_cgroup_from_page(
-				struct page *page __maybe_unused)
+static inline struct lruvec *mem_cgroup_page_lruvec(struct page *page
+						    __maybe_unused,
+						    struct zone *zone)
+{
+	return &zone->lruvec;
+}
+
+static inline struct mem_cgroup *try_get_mem_cgroup_from_page(struct page *page
+							      __maybe_unused)
 {
 	return NULL;
 }
 
-static inline struct mem_cgroup *try_get_mem_cgroup_from_mm(
-				struct mm_struct *mm __maybe_unused)
+static inline struct mem_cgroup *try_get_mem_cgroup_from_mm(struct mm_struct *mm
+							    __maybe_unused)
 {
 	return NULL;
 }
@@ -322,15 +306,15 @@ static inline bool mm_match_cgroup(struct mm_struct *mm __maybe_unused,
 	return true;
 }
 
-static inline int task_in_mem_cgroup(
-				struct task_struct *task __maybe_unused,
-				const struct mem_cgroup *memcg __maybe_unused)
+static inline int task_in_mem_cgroup(struct task_struct *task __maybe_unused,
+				     const struct mem_cgroup *memcg
+				     __maybe_unused)
 {
 	return 1;
 }
 
 static inline struct cgroup_subsys_state
-		*mem_cgroup_css(struct mem_cgroup *memcg __maybe_unused)
+*mem_cgroup_css(struct mem_cgroup *memcg __maybe_unused)
 {
 	return NULL;
 }
@@ -342,18 +326,21 @@ mem_cgroup_prepare_migration(struct page *page __maybe_unused,
 {
 }
 
-static inline void mem_cgroup_end_migration(
-			    struct mem_cgroup *memcg __maybe_unused,
-			    struct page *oldpage __maybe_unused,
-			    struct page *newpage __maybe_unused,
-			    bool migration_ok __maybe_unused)
+static inline void mem_cgroup_end_migration(struct mem_cgroup *memcg
+					    __maybe_unused,
+					    struct page *oldpage __maybe_unused,
+					    struct page *newpage __maybe_unused,
+					    bool migration_ok __maybe_unused)
 {
 }
 
-static inline struct mem_cgroup *
-mem_cgroup_iter(struct mem_cgroup *root __maybe_unused,
-		struct mem_cgroup *prev __maybe_unused,
-		struct mem_cgroup_reclaim_cookie *reclaim __maybe_unused)
+static inline struct mem_cgroup *mem_cgroup_iter(struct mem_cgroup *root
+						 __maybe_unused,
+						 struct mem_cgroup *prev
+						 __maybe_unused,
+						 struct
+						 mem_cgroup_reclaim_cookie
+						 *reclaim __maybe_unused)
 {
 	return NULL;
 }
@@ -363,7 +350,7 @@ static inline void mem_cgroup_iter_break(struct mem_cgroup *root __maybe_unused,
 {
 }
 
-static inline bool mem_cgroup_disabled(void __maybe_unused)
+static inline bool mem_cgroup_disabled(void)
 {
 	return true;
 }
@@ -394,55 +381,78 @@ mem_cgroup_print_oom_info(struct mem_cgroup *memcg __maybe_unused,
 {
 }
 
-static inline void mem_cgroup_begin_update_page_stat(
-				struct page *page __maybe_unused,
-				bool *locked __maybe_unused,
-				unsigned long *flags __maybe_unused)
+static inline void mem_cgroup_begin_update_page_stat(struct page *page
+						     __maybe_unused,
+						     bool *
+						     locked __maybe_unused,
+						     unsigned long *flags
+						     __maybe_unused)
 {
 }
 
-static inline void mem_cgroup_end_update_page_stat(
-				struct page *page __maybe_unused,
-				bool *locked __maybe_unused,
-				unsigned long *flags __maybe_unused)
+static inline void mem_cgroup_end_update_page_stat(struct page *page
+						   __maybe_unused,
+						   bool * locked __maybe_unused,
+						   unsigned long *flags
+						   __maybe_unused)
 {
 }
 
-static inline void mem_cgroup_inc_page_stat(
-			struct page *page __maybe_unused,
-			enum mem_cgroup_page_stat_item idx __maybe_unused)
+static inline void mem_cgroup_oom_enable(void)
 {
 }
 
-static inline void mem_cgroup_dec_page_stat(
-			struct page *page __maybe_unused,
-			enum mem_cgroup_page_stat_item idx __maybe_unused)
+static inline void mem_cgroup_oom_disable(void)
+{
+}
+
+static inline bool task_in_memcg_oom(struct task_struct *p)
+{
+	return false;
+}
+
+static inline bool mem_cgroup_oom_synchronize(bool wait)
+{
+	return false;
+}
+
+static inline void mem_cgroup_inc_page_stat(struct page *page __maybe_unused,
+					    enum mem_cgroup_page_stat_item idx
+					    __maybe_unused)
+{
+}
+
+static inline void mem_cgroup_dec_page_stat(struct page *page __maybe_unused,
+					    enum mem_cgroup_page_stat_item idx
+					    __maybe_unused)
 {
 }
 
 static inline
-unsigned long mem_cgroup_soft_limit_reclaim(
-				struct zone *zone __maybe_unused,
-				int order __maybe_unused,
-				gfp_t gfp_mask __maybe_unused,
-				unsigned long *total_scanned __maybe_unused)
+    unsigned long mem_cgroup_soft_limit_reclaim(struct zone *zone
+						__maybe_unused,
+						int order __maybe_unused,
+						gfp_t gfp_mask __maybe_unused,
+						unsigned long *total_scanned
+						__maybe_unused)
 {
 	return 0;
 }
 
-static inline void mem_cgroup_split_huge_fixup(
-				struct page *head __maybe_unused)
+static inline void mem_cgroup_split_huge_fixup(struct page *head __maybe_unused)
 {
 }
 
 static inline
-void mem_cgroup_count_vm_event(struct mm_struct *mm __maybe_unused,
-			       enum vm_event_item idx __maybe_unused)
+    void mem_cgroup_count_vm_event(struct mm_struct *mm __maybe_unused,
+				   enum vm_event_item idx __maybe_unused)
 {
 }
-static inline void mem_cgroup_replace_page_cache(
-				struct page *oldpage __maybe_unused,
-				struct page *newpage __maybe_unused)
+
+static inline void mem_cgroup_replace_page_cache(struct page *oldpage
+						 __maybe_unused,
+						 struct page *newpage
+						 __maybe_unused)
 {
 }
 #endif /* CONFIG_MEMCG */
@@ -681,7 +691,8 @@ static inline void memcg_cache_list_add(struct mem_cgroup *memcg __maybe_unused,
 }
 
 static inline struct kmem_cache *
-memcg_kmem_get_cache(struct kmem_cache *cachep, gfp_t gfp __maybe_unused)
+memcg_kmem_get_cache(struct kmem_cache *cachep __maybe_unused,
+		     gfp_t gfp __maybe_unused)
 {
 	return cachep;
 }

@@ -726,11 +726,11 @@ static char *human_time(char *buf, int len, unsigned long secs)
 	secs /= 60;
 	minutes = secs % 60;
 	secs /= 60;
-	hours	= secs % 24;
-	if(hours) {
+	hours = secs % 24;
+	if (hours) {
 		snprintf(buf, len, "%lu h %2lu min %2lu s", hours, minutes,
 			 seconds);
-	} else if(minutes) {
+	} else if (minutes) {
 		snprintf(buf, len, "%2lu min %2lu s", minutes, seconds);
 	} else {
 		snprintf(buf, len, "%2lu s", seconds);
@@ -773,7 +773,7 @@ static void get_slab_toplist(struct kmem_cache *cachep, struct seq_file *m,
 		unsigned long long avg = p->sum_time;
 		if ((i == 0) ||
 		    (p->count * cachep->object_size) > threshsize / 4) {
-			if(i == 0) {
+			if (i == 0) {
 				local_print(m, "%s: %5lu KiB\n", cachep->name,
 					    (cachep->object_size *
 					     toplist->sum_count) >>
@@ -784,16 +784,16 @@ static void get_slab_toplist(struct kmem_cache *cachep, struct seq_file *m,
 				m,
 				" \t%6u entries (%5u KiB - avg-time %s) %pS\n",
 				p->count,
-															 (cachep->object_size * p->count) >> 10,
+				(cachep->object_size * p->count) >> 10,
 				human_time(tmp, sizeof(tmp),
 					   (unsigned long)avg),
-															 (void *)p->caller);
+				(void *)p->caller);
 		} else {
 			break;
 		}
 	}
 	if (toplist->ignored) {
-		if(i) {
+		if (i) {
 			local_print(
 				m,
 				"... but %d callers ignored (too much different callers)\n",
@@ -806,7 +806,7 @@ static void get_slab_toplist(struct kmem_cache *cachep, struct seq_file *m,
 static unsigned int thresh_allocsize = SZ_1M;
 
 /**
- * @brief switch on avm-specific  memory-usage-feature
+ * @brief switch on avm-specific memory-usage-feature
  * (the original linux-code switched off if aligment > 8)
  * @param name: NULL all
  * @param flag_set, flag_unset
@@ -817,17 +817,17 @@ static void slab_debug_avm_lite(const char *name, unsigned int flag_set,
 {
 	struct kmem_cache *cachep = NULL;
 	int changed = 0, entries = 0;
-	if(name == NULL) {
+
+	if (name == NULL) {
 		flag_debug_slab_avm_lite &=
 			~flag_unset; /*--- on/off for future pools ---*/
 		flag_debug_slab_avm_lite |=
 			flag_set; /*--- on/off for future pools ---*/
 	}
-	list_for_each_entry(cachep, &slab_caches, list) {
-		if((name == NULL) || (strcmp(name, cachep->name) == 0)) {
+	list_for_each_entry (cachep, &slab_caches, list) {
+		if ((name == NULL) || (strcmp(name, cachep->name) == 0)) {
 			unsigned int local_flag_set = flag_set;
 			unsigned int old_flags = cachep->flags;
-
 
 			if (old_flags & SLAB_DESTROY_BY_RCU) {
 				if (local_flag_set & (SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE)) {
@@ -844,15 +844,14 @@ static void slab_debug_avm_lite(const char *name, unsigned int flag_set,
 				cachep->flags &= ~(flag_unset & ~SLAB_POISON);
 				cachep->flags |= local_flag_set;
 			} else {
-			cachep->flags &= ~flag_unset;
+				cachep->flags &= ~flag_unset;
 				cachep->flags |= local_flag_set;
 			}
 			entries++;
 			if(old_flags != cachep->flags) {
 				changed++;
 			}
-			if(name) {
-				pr_err("%s: %s new flags: %x\n", __func__, cachep->name, cachep->flags);
+			if (name) {
 				break;
 			}
 		}
@@ -884,11 +883,11 @@ static void proc_show_debug_slab_avm_lite(struct seq_file *m,
 	struct kmem_cache *cachep = NULL;
 	struct slabinfo sinfo;
 
-	list_for_each_entry(cachep, &slab_caches, list) {
+	list_for_each_entry (cachep, &slab_caches, list) {
 		memset(&sinfo, 0, sizeof(sinfo));
 		get_slabinfo(cachep, &sinfo);
 		memcg_accumulate_slabinfo(cachep, &sinfo);
-		if(sinfo.active_objs * cachep->object_size >= threshsize) {
+		if (sinfo.active_objs * cachep->object_size >= threshsize) {
 			get_slab_toplist(cachep, m, threshsize);
 		}
 	}
@@ -913,7 +912,7 @@ static void show_debug_slab_avm_lite(void)
  */
 static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused)
 {
-/*--- 	unsigned int threshsize = *((unsigned int *)priv); ---*/
+	/*--- 	unsigned int threshsize = *((unsigned int *)priv); ---*/
 	mutex_lock(&slab_mutex);
 	proc_show_debug_slab_avm_lite(m, 0);
 	mutex_unlock(&slab_mutex);
@@ -930,7 +929,7 @@ static int lproc_slab_allocator_on(char *txt, void *priv __maybe_unused)
 
 	SKIP_SPACES(txt);
 	strcpy(name, "none");
-	if(txt == strstr(txt, "all")) {
+	if (txt == strstr(txt, "all")) {
 		name[0] = 0;
 	} else {
 		p = txt;
@@ -942,15 +941,15 @@ static int lproc_slab_allocator_on(char *txt, void *priv __maybe_unused)
 		mode = SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE;
 		txt = p + sizeof("poison+") - 1;
 	} else if ((p = strstr(txt, "poison"))) {
-		mode = SLAB_POISON;
+		mode       = SLAB_POISON;
 		flag_unset = SLAB_POISON_WRITE_AFTER_FREE;
 		txt = p + sizeof("poison") - 1;
 	}
-	if(strstr(txt, "on")) {
+	if (strstr(txt, "on")) {
 		on = 1;
-	} else if(strstr(txt, "off")) {
+	} else if (strstr(txt, "off")) {
 		on = 0;
-	} else if(strstr(txt, "thresh")) {
+	} else if (strstr(txt, "thresh")) {
 		txt += sizeof("thresh") - 1;
 		SKIP_SPACES(txt);
 		sscanf(txt, "%d", &thresh_allocsize);
@@ -959,9 +958,9 @@ static int lproc_slab_allocator_on(char *txt, void *priv __maybe_unused)
 	} else {
 		pr_err("slab_allocator - invalid param: use [<cachepool>]/[all] [poison]/[poison+] on/off\n\tthresh <size> (only oom)\n");
 	}
-	if(on >= 0) {
-		if(on) {
-			flag_set = mode;
+	if (on >= 0) {
+		if (on) {
+			flag_set   = mode;
 		} else {
 			flag_unset = mode;
 		}
@@ -970,14 +969,14 @@ static int lproc_slab_allocator_on(char *txt, void *priv __maybe_unused)
 				    flag_unset);
 		mutex_unlock(&slab_mutex);
 	}
-    return 0;
+	return 0;
 }
 /**
  * @brief delayed slab_allocator-trace on timer-context
  */
 static void slab_allocator_on(unsigned long data __maybe_unused)
 {
-	pr_err("start slab_allocator-trace now  (use cat /proc/slab_allocators)\n");
+	pr_err("start slab_allocator-trace now (use cat /proc/slab_allocators)\n");
 /*--- 	slab_debug_avm_lite(NULL, SLAB_STORE_USER_AND_TIME | SLAB_POISON | SLAB_POISON_WRITE_AFTER_FREE, 0); ---*/
 	slab_debug_avm_lite(NULL, SLAB_STORE_USER_AND_TIME, 0);
 }
@@ -990,7 +989,7 @@ static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
  */
 int __init avm_proc_debug_slab_avm_lite_init(void)
 {
-/*--- 	pr_err("%s()\n", __func__); ---*/
+	/*--- 	pr_err("%s()\n", __func__); ---*/
 	mod_timer(&slab_allocator_timer, jiffies + 45 * HZ);
 	add_simple_proc_file("slab_allocators", lproc_slab_allocator_on,
 			     lproc_slab_allocators, &thresh_allocsize);

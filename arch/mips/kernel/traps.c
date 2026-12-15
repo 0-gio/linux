@@ -55,21 +55,16 @@
 #include <asm/mmu_context.h>
 #include <asm/types.h>
 #include <asm/stacktrace.h>
-#if defined(CONFIG_MACH_ATHEROS)
-#include <atheros.h>
-#endif/*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
+#include <asm/mach_avm.h>
+#include <linux/tick.h>
+extern unsigned long kernelsp[NR_CPUS];
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #include <asm/uasm.h>
-#include <asm/mips_mt.h>
-
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-#include <board.h>
-#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
 
 extern void check_wait(void);
 extern asmlinkage void rollback_handle_int(void);
@@ -98,10 +93,6 @@ extern asmlinkage void handle_dsp(void);
 extern asmlinkage void handle_mcheck(void);
 extern asmlinkage void handle_reserved(void);
 
-#if defined(CONFIG_AVM_ENHANCED)
-unsigned int avm_nmi_taken;
-extern unsigned long kernelsp[NR_CPUS];
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 void (*board_be_init)(void);
 int (*board_be_handler)(struct pt_regs *regs, int is_fixup);
 void (*board_nmi_handler_setup)(void);
@@ -123,18 +114,13 @@ static void show_raw_backtrace(unsigned long reg29)
 		unsigned long __user *p =
 			(unsigned long __user *)(unsigned long)sp++;
 		if (__get_user(addr, p)) {
-			printk(KERN_EMERG" (Bad stack address)");
+			printk(" (Bad stack address)");
 			break;
 		}
-		if (__kernel_text_address(addr)) {
-#if defined(CONFIG_AVM_ENHANCED)
-			printk(KERN_EMERG"%04lx: [<%p>] %pS\n", (unsigned long)sp & THREAD_MASK,(void *) addr, (void *) addr);
-#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+		if (__kernel_text_address(addr))
 			print_ip_sym(addr);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	}
-	}
-	printk(KERN_EMERG"\n");
+	printk("\n");
 }
 
 #ifdef CONFIG_KALLSYMS
@@ -192,7 +178,7 @@ void show_backtrace(struct task_struct *task, const struct pt_regs *regs)
         }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	} while (pc);
-	printk(KERN_EMERG"\n");
+	printk("\n");
 }
 
 /*
@@ -206,6 +192,7 @@ static void show_stacktrace(struct task_struct *task,
 	long stackdata;
 	int i;
 	unsigned long __user *sp = (unsigned long __user *)regs->regs[29];
+	mm_segment_t old_fs = get_fs();
 
 	printk("Stack :");
 	i = 0;
@@ -217,10 +204,14 @@ static void show_stacktrace(struct task_struct *task,
 			break;
 		}
 
+		set_fs(KERNEL_DS);
+
 		if (__get_user(stackdata, sp++)) {
 			printk(" (Bad stack address)");
 			break;
 		}
+
+		set_fs(old_fs);
 
 		printk(" %0*lx", field, stackdata);
 		i++;
@@ -235,6 +226,7 @@ static void show_stacktrace(struct task_struct *task,
 void show_stack(struct task_struct *task, unsigned long *sp)
 {
 	struct pt_regs regs;
+	mm_segment_t old_fs = get_fs();
 	if (sp) {
 		regs.regs[29] = (unsigned long)sp;
 		regs.regs[31] = 0;
@@ -253,7 +245,9 @@ void show_stack(struct task_struct *task, unsigned long *sp)
 			prepare_frametrace(&regs);
 		}
 	}
+	set_fs(KERNEL_DS);
 	show_stacktrace(task, &regs);
+	set_fs(old_fs);
 }
 
 static void show_code(unsigned int __user *pc)
@@ -261,19 +255,20 @@ static void show_code(unsigned int __user *pc)
 	long i;
 	unsigned short __user *pc16 = NULL;
 
-	printk(KERN_EMERG"\nCode:");
+	printk(KERN_ERR"\nCode:");
 
 	if ((unsigned long)pc & 1)
 		pc16 = (unsigned short __user *)((unsigned long)pc & ~1);
 	for(i = -3 ; i < 6 ; i++) {
 		unsigned int insn;
 		if (pc16 ? __get_user(insn, pc16 + i) : __get_user(insn, pc + i)) {
-			printk(KERN_EMERG" (Bad address in epc)\n");
+			printk(KERN_ERR" (Bad address in epc)\n");
 			break;
 		}
 		printk("%c%0*x%c", (i?' ':'<'), pc16 ? 4 : 8, insn, (i?' ':'>'));
 	}
 }
+
 #if defined(CONFIG_AVM_ENHANCED)
 char *get_kernel_or_user_symbol(char *txt, unsigned int maxttxlen, const struct pt_regs *regs, unsigned long addr){
     unsigned long gp;
@@ -288,6 +283,7 @@ char *get_kernel_or_user_symbol(char *txt, unsigned int maxttxlen, const struct 
 }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
+
 static void __show_regs(const struct pt_regs *regs)
 {
 #if defined(CONFIG_AVM_ENHANCED)
@@ -295,7 +291,6 @@ static void __show_regs(const struct pt_regs *regs)
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	const int field = 2 * sizeof(unsigned long);
 	unsigned int cause = regs->cp0_cause;
-	unsigned int exccode;
 	int i;
 
 	show_regs_print_info(KERN_DEFAULT);
@@ -385,21 +380,22 @@ static void __show_regs(const struct pt_regs *regs)
 			printk("IE ");
 	}
 	printk("\n");
-
-	exccode = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
 #if defined(CONFIG_AVM_ENHANCED)
-	printk(KERN_ERR"Cause : %08x exc_code:%d %s\n", cause, exccode,
-                exccode == 1 ? "Mod"  :
-                exccode == 2 ? "TLBL" :
-                exccode == 3 ? "TLBS" :
-                exccode == 4 ? "AdEL" :
-                exccode == 5 ? "AdES" :
-                exccode == 6 ? "IBE"  :
-                exccode == 7 ? "DBE"  :
-                exccode == 25 ? "Thread"  :
-                exccode == 23 ? "WATCH"  :
-                exccode == 31 ? "CacheErr"  : ""
+    {
+	unsigned int exc_code = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
+	printk(KERN_ERR"Cause : %08x exc_code:%d %s\n", cause, exc_code,
+                exc_code == 1 ? "Mod"  :
+                exc_code == 2 ? "TLBL" :
+                exc_code == 3 ? "TLBS" :
+                exc_code == 4 ? "AdEL" :
+                exc_code == 5 ? "AdES" :
+                exc_code == 6 ? "IBE"  :
+                exc_code == 7 ? "DBE"  :
+                exc_code == 25 ? "Thread"  :
+                exc_code == 23 ? "WATCH"  :
+                exc_code == 31 ? "CacheErr"  : ""
                 );
+    }
 #else /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	printk("Cause : %08x\n", cause);
 #endif/*--- #else  ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
@@ -474,6 +470,9 @@ void __noreturn die(const char *str, struct pt_regs *regs)
 {
 	static int die_counter;
 	int sig = SIGSEGV;
+#ifdef CONFIG_MIPS_MT_SMTC
+	unsigned long dvpret;
+#endif /* CONFIG_MIPS_MT_SMTC */
 
 	oops_enter();
 
@@ -482,7 +481,14 @@ void __noreturn die(const char *str, struct pt_regs *regs)
 
 	console_verbose();
 	raw_spin_lock_irq(&die_lock);
+#ifdef CONFIG_MIPS_MT_SMTC
+	dvpret = dvpe();
+#endif /* CONFIG_MIPS_MT_SMTC */
 	bust_spinlocks(1);
+#ifdef CONFIG_MIPS_MT_SMTC
+	mips_mt_regdump(dvpret);
+#endif /* CONFIG_MIPS_MT_SMTC */
+
 	printk("%s[#%d]:\n", str, ++die_counter);
 	show_registers(regs);
 	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
@@ -494,6 +500,8 @@ void __noreturn die(const char *str, struct pt_regs *regs)
 		panic("Fatal exception in interrupt");
 
 	if (panic_on_oops) {
+		printk(KERN_EMERG "Fatal exception: panic in 5 seconds");
+		ssleep(5);
 		panic("Fatal exception");
 	}
 
@@ -565,15 +573,18 @@ asmlinkage void do_be(struct pt_regs *regs)
 	printk(KERN_ALERT "%s bus error, epc == %0*lx, ra == %0*lx\n",
 	       data ? "Data" : "Instruction",
 	       field, regs->cp0_epc, field, regs->regs[31]);
+
+	/* AVM|ATH: Only call die notifiers in case we are actually about to die */
+	if (user_mode(regs)) {
+		force_sig(SIGBUS, current);
+		return;
+	}
+
 	if (notify_die(DIE_OOPS, "bus error", regs, 0, regs_to_trapnr(regs), SIGBUS)
 	    == NOTIFY_STOP)
 		return;
 
-#if defined(CONFIG_AVM_ENHANCED)
-    avm_nmi_taken = ~0xdeadbabe;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-	die_if_kernel("Oops", regs);
-	force_sig(SIGBUS, current);
+	die("Oops", regs);
 }
 
 /*
@@ -802,6 +813,7 @@ asmlinkage void do_ov(struct pt_regs *regs)
 	force_sig_info(SIGFPE, &info, current);
 }
 
+#ifdef CONFIG_MIPS_FPU_EMU
 int process_fpemu_return(int sig, void __user *fault_addr)
 {
 	if (sig == SIGSEGV || sig == SIGBUS) {
@@ -825,6 +837,7 @@ int process_fpemu_return(int sig, void __user *fault_addr)
 		return 0;
 	}
 }
+#endif /* CONFIG_MIPS_FPU_EMU */
 
 /*
  * XXX Delayed fp exceptions when doing a lazy ctx switch XXX
@@ -1047,14 +1060,15 @@ asmlinkage void do_tr(struct pt_regs *regs)
 {
 	u32 opcode, tcode = 0;
 	u16 instr[2];
+#ifdef CONFIG_EVA
+	mm_segment_t seg;
+#endif
 	unsigned long epc = msk_isa16_mode(exception_epc(regs));
-
 #if defined(CONFIG_AVM_ENHANCED)
     show_code_position_by_epc("kernel-trap", regs);
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-#ifdef CONFIG_EVA
-	mm_segment_t seg;
 
+#ifdef CONFIG_EVA
 	seg = get_fs();
 	if (!user_mode(regs))
 		set_fs(KERNEL_DS);
@@ -1427,7 +1441,7 @@ asmlinkage void do_mt(struct pt_regs *regs)
 asmlinkage void do_dsp(struct pt_regs *regs)
 {
 	if (cpu_has_dsp)
-		panic("Unexpected DSP exception\n");
+		panic("Unexpected DSP exception");
 
 	force_sig(SIGILL, current);
 }
@@ -1470,9 +1484,7 @@ static inline void parity_protection_init(void)
 	case CPU_34K:
 	case CPU_74K:
 	case CPU_1004K:
-	case CPU_1074K:
 	case CPU_PROAPTIV:
-	case CPU_P5600:
 	case CPU_INTERAPTIV:
 		{
 #define ERRCTL_PE	0x80000000
@@ -1676,9 +1688,8 @@ int register_nmi_notifier(struct notifier_block *nb)
 	return raw_notifier_chain_register(&nmi_chain, nb);
 }
 
-
 /*--------------------------------------------------------------------------------*\
- * mbahr: eigentliche Behandlung im notifier (inklusive die() - avm_new/ifxmips_wdt.c bzw. avm_new/ath_wdt.c) !
+ * mbahr: eigentliche Behandlung im notifier (inklusive die() - avm_new/grx_wdt.c) !
 \*--------------------------------------------------------------------------------*/
 void __noreturn nmi_exception_handler(struct pt_regs *regs) {
 #if defined(CONFIG_AVM_ENHANCED)
@@ -1691,7 +1702,11 @@ void __noreturn nmi_exception_handler(struct pt_regs *regs) {
     die("NMI", regs);
 }
 
+#if defined(CONFIG_SOC_XWAY) || defined(CONFIG_SOC_GRX500)
+#define VECTORSPACING 0x200     /* for EI/VI mode */
+#else
 #define VECTORSPACING 0x100	/* for EI/VI mode */
+#endif
 
 unsigned long ebase;
 unsigned long exception_handlers[32];
@@ -2061,22 +2076,6 @@ void __init trap_init(void)
 #if defined(CONFIG_KGDB)
 	if (kgdb_early_setup)
 		return; /* Already done */
-#endif
-
-#if 0
-	if (cpu_has_veic ) printk(KERN_ERR"[%s] cpu_has_veic \n", __FUNCTION__);
-	if (cpu_has_vint) printk(KERN_ERR"[%s] cpu_has_vint\n", __FUNCTION__);
-	if (cpu_has_ejtag ) printk(KERN_ERR"[%s] cpu_has_ejtag \n", __FUNCTION__);
-	if (cpu_has_watch) printk(KERN_ERR"[%s] cpu_has_watch\n", __FUNCTION__);
-	if (cpu_has_divec) printk(KERN_ERR"[%s] cpu_has_divec\n", __FUNCTION__);
-	if (cpu_has_vtag_icache ) printk(KERN_ERR"[%s] cpu_has_vtag_icache \n", __FUNCTION__);
-	if (cpu_has_fpu ) printk(KERN_ERR"[%s] cpu_has_fpu \n", __FUNCTION__);
-	if (cpu_has_nofpuex) printk(KERN_ERR"[%s] cpu_has_nofpuex\n", __FUNCTION__);
-	if (cpu_has_mcheck) printk(KERN_ERR"[%s] cpu_has_mcheck\n", __FUNCTION__);
-	if (cpu_has_mipsmt) printk(KERN_ERR"[%s] cpu_has_mipsmt\n", __FUNCTION__);
-	if (cpu_has_vce) printk(KERN_ERR"[%s] cpu_has_vce\n", __FUNCTION__);
-	if (cpu_has_4kex) printk(KERN_ERR"[%s] cpu_has_4kex\n", __FUNCTION__);
-	if (cpu_has_dsp) printk(KERN_ERR"[%s] cpu_has_dsp\n", __FUNCTION__);
 #endif
 
 	if (cpu_has_veic || cpu_has_vint) {

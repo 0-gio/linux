@@ -54,20 +54,20 @@ static inline int seccomp_mode(struct seccomp *s)
 struct seccomp { };
 struct seccomp_filter { };
 
-static inline int secure_computing(int this_syscall __attribute__((unused))) { return 0; }
-static inline void secure_computing_strict(int this_syscall __attribute__((unused))) { return; }
+static inline int secure_computing(int this_syscall) { return 0; }
+static inline void secure_computing_strict(int this_syscall) { return; }
 
 static inline long prctl_get_seccomp(void)
 {
 	return -EINVAL;
 }
 
-static inline long prctl_set_seccomp(unsigned long arg2 __attribute__((unused)), char __user *arg3 __attribute__((unused)))
+static inline long prctl_set_seccomp(unsigned long arg2, char __user *arg3)
 {
 	return -EINVAL;
 }
 
-static inline int seccomp_mode(struct seccomp *s __attribute__((unused)))
+static inline int seccomp_mode(struct seccomp *s)
 {
 	return 0;
 }

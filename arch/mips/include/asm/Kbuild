@@ -13,8 +13,3 @@ generic-y += serial.h
 generic-y += trace_clock.h
 generic-y += ucontext.h
 generic-y += xor.h
-
-ifdef CONFIG_AVM_EXTENDED
-header-y += asm.h
-header-y += regdef.h
-endif

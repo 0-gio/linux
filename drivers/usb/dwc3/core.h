@@ -161,6 +161,9 @@
 /* Bit fields */
 
 /* Global Configuration Register */
+#define DWC3_GSBUSCFG0_DATBIGEND (1 << 11)
+#define DWC3_GSBUSCFG0_DESCBIGEND (1 << 10)
+
 #define DWC3_GCTL_PWRDNSCALE(n)	((n) << 19)
 #define DWC3_GCTL_U2RSTECN	(1 << 16)
 #define DWC3_GCTL_RAMCLKSEL(x)	(((x) & DWC3_GCTL_CLK_MASK) << 6)
@@ -189,6 +192,7 @@
 /* Global USB3 PIPE Control Register */
 #define DWC3_GUSB3PIPECTL_PHYSOFTRST	(1 << 31)
 #define DWC3_GUSB3PIPECTL_SUSPHY	(1 << 17)
+#define DWC3_GUSB3PIPECTL_DISRXDETP3	(1 << 28)
 
 /* Global TX Fifo Size Register */
 #define DWC3_GTXFIFOSIZ_TXFDEF(n)	((n) & 0xffff)
@@ -751,6 +755,7 @@ struct dwc3 {
 
 	u8			test_mode;
 	u8			test_mode_nr;
+	int			vbus_pin;
 };
 
 /* -------------------------------------------------------------------------- */

@@ -20,6 +20,11 @@
 #include <linux/device.h>
 #include <linux/platform_device.h>
 
+#ifdef CONFIG_PINCTRL_SYSFS
+#include <linux/device.h>
+#include <linux/kdev_t.h>
+#endif
+
 #include "pinctrl-lantiq.h"
 
 #include <lantiq_soc.h>
@@ -82,10 +87,12 @@
 
 #define XWAY_MAX_PIN		32
 #define XR9_MAX_PIN		56
+#define XR10_MAX_PIN	62
 
 enum xway_mux {
 	XWAY_MUX_GPIO = 0,
 	XWAY_MUX_SPI,
+	XWAY_MUX_USIF,
 	XWAY_MUX_ASC,
 	XWAY_MUX_PCI,
 	XWAY_MUX_CGU,
@@ -117,16 +124,16 @@ static const struct ltq_mfp_pin xway_mfp[] = {
 	MFP_XWAY(GPIO7, GPIO,	CGU,	PCI,	NONE),
 	MFP_XWAY(GPIO8, GPIO,	CGU,	NMI,	NONE),
 	MFP_XWAY(GPIO9, GPIO,	ASC,	SPI,	EXIN),
-	MFP_XWAY(GPIO10, GPIO,	ASC,	SPI,	NONE),
-	MFP_XWAY(GPIO11, GPIO,	ASC,	PCI,	SPI),
-	MFP_XWAY(GPIO12, GPIO,	ASC,	NONE,	NONE),
+	MFP_XWAY(GPIO10, GPIO,	USIF,	SPI,	NONE),
+	MFP_XWAY(GPIO11, GPIO,	USIF,	PCI,	SPI),
+	MFP_XWAY(GPIO12, GPIO,	USIF,	NONE,	NONE),
 	MFP_XWAY(GPIO13, GPIO,	EBU,	SPI,	NONE),
 	MFP_XWAY(GPIO14, GPIO,	CGU,	PCI,	NONE),
 	MFP_XWAY(GPIO15, GPIO,	SPI,	JTAG,	NONE),
 	MFP_XWAY(GPIO16, GPIO,	SPI,	NONE,	JTAG),
 	MFP_XWAY(GPIO17, GPIO,	SPI,	NONE,	JTAG),
 	MFP_XWAY(GPIO18, GPIO,	SPI,	NONE,	JTAG),
-	MFP_XWAY(GPIO19, GPIO,	PCI,	NONE,	NONE),
+	MFP_XWAY(GPIO19, GPIO,	USIF,	NONE,	NONE),
 	MFP_XWAY(GPIO20, GPIO,	JTAG,	NONE,	NONE),
 	MFP_XWAY(GPIO21, GPIO,	PCI,	EBU,	GPT),
 	MFP_XWAY(GPIO22, GPIO,	SPI,	NONE,	NONE),
@@ -157,12 +164,19 @@ static const struct ltq_mfp_pin xway_mfp[] = {
 	MFP_XWAY(GPIO47, GPIO,	NONE,	NONE,	SIN),
 	MFP_XWAY(GPIO48, GPIO,	EBU,	NONE,	NONE),
 	MFP_XWAY(GPIO49, GPIO,	EBU,	NONE,	NONE),
-	MFP_XWAY(GPIO50, GPIO,	NONE,	NONE,	NONE),
-	MFP_XWAY(GPIO51, GPIO,	NONE,	NONE,	NONE),
-	MFP_XWAY(GPIO52, GPIO,	NONE,	NONE,	NONE),
-	MFP_XWAY(GPIO53, GPIO,	NONE,	NONE,	NONE),
-	MFP_XWAY(GPIO54, GPIO,	NONE,	NONE,	NONE),
-	MFP_XWAY(GPIO55, GPIO,	NONE,	NONE,	NONE),
+	MFP_XWAY(GPIO50, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO51, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO52, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO53, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO54, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO55, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO56, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO57, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO58, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO59, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO60, GPIO,	EBU,	NONE,	NONE),
+	MFP_XWAY(GPIO61, GPIO,	EBU,	NONE,	NONE),
+
 };
 
 static const struct ltq_mfp_pin ase_mfp[] = {
@@ -207,6 +221,7 @@ static const unsigned pins_asc0_cts_rts[] = {GPIO9, GPIO10};
 static const unsigned pins_stp[] = {GPIO4, GPIO5, GPIO6};
 static const unsigned pins_nmi[] = {GPIO8};
 static const unsigned pins_mdio[] = {GPIO42, GPIO43};
+static const unsigned pins_arc_jtag[] = {GPIO9, GPIO10, GPIO11, GPIO14, GPIO19};
 
 static const unsigned pins_ebu_a24[] = {GPIO13};
 static const unsigned pins_ebu_clk[] = {GPIO21};
@@ -222,6 +237,18 @@ static const unsigned pins_nand_cs1[] = {GPIO23};
 static const unsigned pins_nand_cle[] = {GPIO24};
 static const unsigned pins_nand_rdy[] = {GPIO48};
 static const unsigned pins_nand_rd[] = {GPIO49};
+static const unsigned pins_nand_d1[] = {GPIO50};
+static const unsigned pins_nand_d0[] = {GPIO51};
+static const unsigned pins_nand_d2p1[] = {GPIO52};
+static const unsigned pins_nand_d2p2[] = {GPIO53};
+static const unsigned pins_nand_d6 [] = {GPIO54};
+static const unsigned pins_nand_d5p1 [] = {GPIO55};
+static const unsigned pins_nand_d5p2 [] = {GPIO56};
+static const unsigned pins_nand_d3 [] = {GPIO57};
+static const unsigned pins_nand_cs0 [] = {GPIO58};
+static const unsigned pins_nand_wr [] = {GPIO59};
+static const unsigned pins_nand_wp [] = {GPIO60};
+static const unsigned pins_nand_se [] = {GPIO61};
 
 static const unsigned pins_exin0[] = {GPIO0};
 static const unsigned pins_exin1[] = {GPIO1};
@@ -232,12 +259,14 @@ static const unsigned pins_exin5[] = {GPIO9};
 
 static const unsigned pins_spi[] = {GPIO16, GPIO17, GPIO18};
 static const unsigned pins_spi_cs1[] = {GPIO15};
-static const unsigned pins_spi_cs2[] = {GPIO21};
+static const unsigned pins_spi_cs2[] = {GPIO22};
 static const unsigned pins_spi_cs3[] = {GPIO13};
 static const unsigned pins_spi_cs4[] = {GPIO10};
 static const unsigned pins_spi_cs5[] = {GPIO9};
 static const unsigned pins_spi_cs6[] = {GPIO11};
 
+static const unsigned pins_usif[] = {GPIO10, GPIO11, GPIO19};
+static const unsigned pins_usif_uart[] = {GPIO11, GPIO12};
 static const unsigned pins_gpt1[] = {GPIO28};
 static const unsigned pins_gpt2[] = {GPIO21};
 static const unsigned pins_gpt3[] = {GPIO6};
@@ -255,6 +284,7 @@ static const unsigned pins_pci_req1[] = {GPIO29};
 static const unsigned pins_pci_req2[] = {GPIO31};
 static const unsigned pins_pci_req3[] = {GPIO3};
 static const unsigned pins_pci_req4[] = {GPIO37};
+static const unsigned pins_led[] = {GPIO1, GPIO9, GPIO5, GPIO33, GPIO11, GPIO12, GPIO15};
 
 static const unsigned ase_pins_jtag[] = {GPIO7, GPIO8, GPIO9, GPIO10, GPIO11};
 static const unsigned ase_pins_asc[] = {GPIO5, GPIO6};
@@ -296,6 +326,8 @@ static const struct ltq_pin_group xway_grps[] = {
 	GRP_MUX("spi_cs4", SPI, pins_spi_cs4),
 	GRP_MUX("spi_cs5", SPI, pins_spi_cs5),
 	GRP_MUX("spi_cs6", SPI, pins_spi_cs6),
+	GRP_MUX("usif", USIF, pins_usif),
+	GRP_MUX("usif_uart", USIF, pins_usif_uart),
 	GRP_MUX("asc0", ASC, pins_asc0),
 	GRP_MUX("asc0 cts rts", ASC, pins_asc0_cts_rts),
 	GRP_MUX("stp", STP, pins_stp),
@@ -322,6 +354,21 @@ static const struct ltq_pin_group xway_grps[] = {
 	GRP_MUX("gnt4", PCI, pins_pci_gnt4),
 	GRP_MUX("req4", PCI, pins_pci_gnt4),
 	GRP_MUX("mdio", MDIO, pins_mdio),
+	/* xrx388 additional pins */
+    GRP_MUX("nand d1", EBU, pins_nand_d1),
+	GRP_MUX("nand d0", EBU, pins_nand_d0),
+	GRP_MUX("nand d2p1", EBU, pins_nand_d2p1),
+	GRP_MUX("nand d2p2", EBU, pins_nand_d2p2),
+	GRP_MUX("nand d6", EBU, pins_nand_d6),
+	GRP_MUX("nand d5p1", EBU, pins_nand_d5p1),
+	GRP_MUX("nand d5p2", EBU, pins_nand_d5p2),
+	GRP_MUX("nand d3", EBU, pins_nand_d3),
+	GRP_MUX("nand cs0", EBU, pins_nand_cs0),
+	GRP_MUX("nand wr", EBU, pins_nand_wr),
+	GRP_MUX("nand wp", EBU, pins_nand_wp),
+	GRP_MUX("nand se", EBU, pins_nand_se),
+	GRP_MUX("arc_jtag", GPIO, pins_arc_jtag),
+	GRP_MUX("led", GPIO, pins_led),
 };
 
 static const struct ltq_pin_group ase_grps[] = {
@@ -349,6 +396,8 @@ static const char * const xway_spi_grps[] = {"spi", "spi_cs1",
 						"spi_cs2", "spi_cs3",
 						"spi_cs4", "spi_cs5",
 						"spi_cs6"};
+static const char * const xway_usif_grps[] = {"usif"};
+static const char * const xway_usif_uart_grps[] = {"usif_uart"};
 static const char * const xway_cgu_grps[] = {"clkout0", "clkout1",
 						"clkout2", "clkout3"};
 static const char * const xway_ebu_grps[] = {"ebu a23", "ebu a24",
@@ -362,6 +411,7 @@ static const char * const xway_asc_grps[] = {"asc0", "asc0 cts rts"};
 static const char * const xway_jtag_grps[] = {"jtag"};
 static const char * const xway_stp_grps[] = {"stp"};
 static const char * const xway_nmi_grps[] = {"nmi"};
+static const char * const xway_led_grps[] = {"led"};
 
 /* ar9/vr9/gr9 */
 static const char * const xrx_mdio_grps[] = {"mdio"};
@@ -370,13 +420,20 @@ static const char * const xrx_ebu_grps[] = {"ebu a23", "ebu a24",
 						"ebu wait", "ebu clk",
 						"nand ale", "nand cs1",
 						"nand cle", "nand rdy",
-						"nand rd"};
+						"nand rd",	"nand d1",
+						"nand d0", "nand d2p1",
+						"nand d2p2", "nand d6",
+						"nand d5p1", "nand d5p2",
+						"nand d3", "nand cs0",
+						"nand wr",	"nand wp",
+						"nand se"};
 static const char * const xrx_exin_grps[] = {"exin0", "exin1", "exin2",
 						"exin3", "exin4", "exin5"};
 static const char * const xrx_pci_grps[] = {"gnt1", "gnt2",
 						"gnt3", "gnt4",
 						"req1", "req2",
 						"req3", "req4"};
+static const char * const xrx_arc_jtag_grps[] = {"arc_jtag"};
 
 /* ase */
 static const char * const ase_exin_grps[] = {"exin0", "exin1", "exin2"};
@@ -404,6 +461,8 @@ static const struct ltq_pmx_func danube_funcs[] = {
 
 static const struct ltq_pmx_func xrx_funcs[] = {
 	{"spi",		ARRAY_AND_SIZE(xway_spi_grps)},
+	{"usif",	ARRAY_AND_SIZE(xway_usif_grps)},
+	{"usif_uart",	ARRAY_AND_SIZE(xway_usif_uart_grps)},
 	{"asc",		ARRAY_AND_SIZE(xway_asc_grps)},
 	{"cgu",		ARRAY_AND_SIZE(xway_cgu_grps)},
 	{"jtag",	ARRAY_AND_SIZE(xway_jtag_grps)},
@@ -414,6 +473,8 @@ static const struct ltq_pmx_func xrx_funcs[] = {
 	{"pci",		ARRAY_AND_SIZE(xrx_pci_grps)},
 	{"ebu",		ARRAY_AND_SIZE(xrx_ebu_grps)},
 	{"mdio",	ARRAY_AND_SIZE(xrx_mdio_grps)},
+	{"arc_jtag",	ARRAY_AND_SIZE(xrx_arc_jtag_grps)},
+	{"led",		ARRAY_AND_SIZE(xway_led_grps)},
 };
 
 static const struct ltq_pmx_func ase_funcs[] = {
@@ -426,6 +487,32 @@ static const struct ltq_pmx_func ase_funcs[] = {
 	{"ephy",	ARRAY_AND_SIZE(ase_ephy_grps)},
 	{"dfe",		ARRAY_AND_SIZE(ase_dfe_grps)},
 };
+
+#ifdef CONFIG_PINCTRL_SYSFS
+#define NUM_PORTS 4
+static struct platform_device *pinctrl_platform_dev;
+
+struct sys_lantiq_pin_desc {
+		unsigned long		flags;
+			/* flag symbols are bit numbers */
+#define FLAG_REQUESTED	0
+#define FLAG_IS_OUT	1
+#define FLAG_EXPORT	2	/* protected by sysfs_lock */
+#define FLAG_SYSFS	3	/* exported via /sys/class/gpio/control */
+#define FLAG_TRIG_FALL	4	/* trigger on falling edge */
+#define FLAG_PULL_DOWN	5	
+#define FLAG_PULL_UP	6	
+#define FLAG_OPEN_DRAIN	7	/* Gpio is open drain type */
+#define FLAG_OPEN_SOURCE 8	/* Gpio is open source type */
+
+#define ID_SHIFT	16	/* add new flags before this one */
+
+#define GPIO_FLAGS_MASK		((1 << ID_SHIFT) - 1)
+#define GPIO_TRIGGER_MASK	(BIT(FLAG_TRIG_FALL) | BIT(FLAG_TRIG_RISE))
+
+};
+static struct sys_lantiq_pin_desc pin_desc_array[NUM_PORTS * PINS];
+#endif
 
 /* ---------  pinconf related code --------- */
 static int xway_pinconf_get(struct pinctrl_dev *pctldev,
@@ -564,10 +651,9 @@ static struct pinctrl_desc xway_pctrl_desc = {
 	.confops	= &xway_pinconf_ops,
 };
 
-static inline int xway_mux_apply(struct pinctrl_dev *pctrldev,
+static int mux_apply(struct ltq_pinmux_info *info,
 				int pin, int mux)
 {
-	struct ltq_pinmux_info *info = pinctrl_dev_get_drvdata(pctrldev);
 	int port = PORT(pin);
 	u32 alt1_reg = GPIO_ALT1(pin);
 
@@ -585,6 +671,14 @@ static inline int xway_mux_apply(struct pinctrl_dev *pctrldev,
 		gpio_clearbit(info->membase[0], alt1_reg, PORT_PIN(pin));
 
 	return 0;
+}
+
+static inline int xway_mux_apply(struct pinctrl_dev *pctrldev,
+				int pin, int mux)
+{
+	struct ltq_pinmux_info *info = pinctrl_dev_get_drvdata(pctrldev);
+
+	return mux_apply(info, pin, mux);
 }
 
 static const struct ltq_cfg_param xway_cfg_params[] = {
@@ -631,6 +725,10 @@ static int xway_gpio_dir_out(struct gpio_chip *chip, unsigned int pin, int val)
 {
 	struct ltq_pinmux_info *info = dev_get_drvdata(chip->dev);
 
+	if (PORT(pin) == PORT3)
+		gpio_setbit(info->membase[0], GPIO3_OD, PORT_PIN(pin));
+	else
+		gpio_setbit(info->membase[0], GPIO_OD(pin), PORT_PIN(pin));
 	gpio_setbit(info->membase[0], GPIO_DIR(pin), PORT_PIN(pin));
 	xway_gpio_set(chip, pin, val);
 
@@ -651,6 +749,18 @@ static void xway_gpio_free(struct gpio_chip *chip, unsigned offset)
 	pinctrl_free_gpio(gpio);
 }
 
+static int xway_gpio_to_irq(struct gpio_chip *chip, unsigned offset)
+{
+	struct ltq_pinmux_info *info = dev_get_drvdata(chip->dev);
+	int i;
+
+	for (i = 0; i < info->num_exin; i++)
+		if (info->exin[i] == offset)
+			return ltq_eiu_get_irq(i);
+
+	return -1;
+}
+
 static struct gpio_chip xway_chip = {
 	.label = "gpio-xway",
 	.direction_input = xway_gpio_dir_in,
@@ -659,6 +769,7 @@ static struct gpio_chip xway_chip = {
 	.set = xway_gpio_set,
 	.request = xway_gpio_req,
 	.free = xway_gpio_free,
+	.to_irq = xway_gpio_to_irq,
 	.base = -1,
 };
 
@@ -687,6 +798,10 @@ static struct pinctrl_xway_soc {
 		xway_grps, ARRAY_SIZE(xway_grps),
 		xrx_funcs, ARRAY_SIZE(xrx_funcs),
 		xway_exin_pin_map, 6},
+	{XR10_MAX_PIN, xway_mfp,
+		xway_grps, ARRAY_SIZE(xway_grps),
+		xrx_funcs, ARRAY_SIZE(xrx_funcs),
+		xway_exin_pin_map, 6},
 	/* xway ase series */
 	{XWAY_MAX_PIN, ase_mfp,
 		ase_grps, ARRAY_SIZE(ase_grps),
@@ -702,10 +817,562 @@ static struct pinctrl_gpio_range xway_gpio_range = {
 static const struct of_device_id xway_match[] = {
 	{ .compatible = "lantiq,pinctrl-xway", .data = &soc_cfg[0]},
 	{ .compatible = "lantiq,pinctrl-xr9", .data = &soc_cfg[1]},
-	{ .compatible = "lantiq,pinctrl-ase", .data = &soc_cfg[2]},
+	{ .compatible = "lantiq,pinctrl-ar10", .data = &soc_cfg[2]},
+	{ .compatible = "lantiq,pinctrl-ase", .data = &soc_cfg[3]},
 	{},
 };
 MODULE_DEVICE_TABLE(of, xway_match);
+
+#ifdef CONFIG_PINCTRL_SYSFS
+/* lock protects against unexport_pin() being called while
+ * sysfs files are active.
+ */
+static DEFINE_MUTEX(sysfs_lock);
+
+static ssize_t export_store(struct class *class,
+				struct class_attribute *attr,
+				const char *buf, size_t len);
+static ssize_t unexport_store(struct class *class,
+				struct class_attribute *attr,
+				const char *buf, size_t len);
+static struct class_attribute pinctrl_class_attrs[] = {
+        __ATTR(export, 0200, NULL, export_store),
+        __ATTR(unexport, 0200, NULL, unexport_store),
+        __ATTR_NULL,
+};
+
+static struct class pinctrl_class = {
+        .name =         "pinctrl",
+        .owner =        THIS_MODULE,
+
+        .class_attrs =  pinctrl_class_attrs,
+};
+
+static ssize_t pad_ctrl_avail_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	ssize_t			status;
+	u32 pin;
+    unsigned long value = 0xFFFFFFFF;
+	pin = desc - pin_desc_array;
+	mutex_lock(&sysfs_lock);
+	if (!test_bit((FLAG_EXPORT), &(desc->flags)))
+		status = -EIO;
+	else
+		status = sprintf(buf, "%d\n",
+				test_bit(pin, &value));
+
+	mutex_unlock(&sysfs_lock);
+
+	return status;
+}
+
+
+static const DEVICE_ATTR(padctrl_availability, 0644,
+		pad_ctrl_avail_show, NULL);
+
+static ssize_t pin_pullup_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t status = 0;
+	u32 pin;
+	int port;
+	u32 reg;
+
+	pin = desc - pin_desc_array;
+	port  = PORT(pin);
+	
+	mutex_lock(&sysfs_lock);
+	if (!test_bit((FLAG_EXPORT), &(desc->flags))) {
+		status = -EIO;
+	} else {
+		if (port == PORT3)
+			reg = GPIO3_PUDSEL;
+		else
+			reg = GPIO_PUDSEL(pin);
+			
+		if(gpio_getbit(info->membase[0], reg, PORT_PIN(pin))) {
+			if (port == PORT3)
+				reg = GPIO3_PUDEN;
+			else
+				reg = GPIO_PUDEN(pin);
+			if(gpio_getbit(info->membase[0], reg, PORT_PIN(pin)))
+				status = sprintf(buf, "%s\n", "EN");
+			else 
+				status = sprintf(buf, "%s\n", "DIS");
+		} else {
+		}
+
+	}
+	mutex_unlock(&sysfs_lock);
+
+	return status;
+}
+
+static ssize_t pin_pullup_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t			status = 0;
+	u32 pin;
+	int port;
+	u32 reg;
+	long value;
+	pin = desc - pin_desc_array;
+	port  = PORT(pin); 
+	mutex_lock(&sysfs_lock);
+
+	if (!test_bit(FLAG_EXPORT, &desc->flags))
+		status = -EIO;
+		
+	
+	if (sysfs_streq(buf, "DIS")) {
+		value = 0;
+	} else if (sysfs_streq(buf, "EN")) {
+		value = 1;
+	}else
+		status = -EINVAL;
+	
+	if (status == 0) {
+		if (port == PORT3)
+			reg = GPIO3_PUDSEL;
+		else
+			reg = GPIO_PUDSEL(pin);
+		gpio_setbit(info->membase[0], reg, PORT_PIN(pin));
+		
+		if (port == PORT3)
+			reg = GPIO3_PUDEN;
+		else
+			reg = GPIO_PUDEN(pin);
+			
+		if (value == 0) {
+			gpio_clearbit(info->membase[0], reg, PORT_PIN(pin));
+		} else {
+			gpio_setbit(info->membase[0], reg, PORT_PIN(pin));
+		}
+	}
+	mutex_unlock(&sysfs_lock);
+	return status ? : size;
+}
+
+static const DEVICE_ATTR(pullup, 0644,
+		pin_pullup_show, pin_pullup_store);
+		
+static ssize_t pin_pulldown_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t status = 0;
+	u32 pin;
+	int port;
+	u32 reg;
+
+	pin = desc - pin_desc_array;
+	port  = PORT(pin);
+	
+	mutex_lock(&sysfs_lock);
+	if (!test_bit((FLAG_EXPORT), &(desc->flags))) {
+		status = -EIO;
+	} else {
+		if (port == PORT3)
+			reg = GPIO3_PUDSEL;
+		else
+			reg = GPIO_PUDSEL(pin);
+			
+		if(!(gpio_getbit(info->membase[0], reg, PORT_PIN(pin)))){
+			if (port == PORT3)
+				reg = GPIO3_PUDEN;
+			else
+				reg = GPIO_PUDEN(pin);
+			if(gpio_getbit(info->membase[0], reg, PORT_PIN(pin)))
+				status = sprintf(buf, "%s\n", "EN");
+			else 
+				status = sprintf(buf, "%s\n", "DIS");
+		} else {
+		}
+
+	}
+	mutex_unlock(&sysfs_lock);
+
+	return status;
+}
+
+static ssize_t pin_pulldown_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t			status = 0;
+	u32 pin;
+	int port;
+	u32 reg;
+	long value;
+	pin = desc - pin_desc_array;
+	port  = PORT(pin); 
+	mutex_lock(&sysfs_lock);
+
+	if (!test_bit(FLAG_EXPORT, &desc->flags))
+		status = -EIO;
+		
+	
+	if (sysfs_streq(buf, "DIS")) {
+		value = 0;
+	} else if (sysfs_streq(buf, "EN")) {
+		value = 1;
+	}else
+		status = -EINVAL;
+	
+	if (status == 0) {
+		if (port == PORT3)
+			reg = GPIO3_PUDSEL;
+		else
+			reg = GPIO_PUDSEL(pin);
+		gpio_clearbit(info->membase[0], reg, PORT_PIN(pin));
+		
+		if (port == PORT3)
+			reg = GPIO3_PUDEN;
+		else
+			reg = GPIO_PUDEN(pin);
+			
+		if (value == 0) {
+			gpio_clearbit(info->membase[0], reg, PORT_PIN(pin));
+		} else {
+			gpio_setbit(info->membase[0], reg, PORT_PIN(pin));
+		}
+	}
+	mutex_unlock(&sysfs_lock);
+	return status ? : size;
+}
+
+static const DEVICE_ATTR(pulldown, 0644,
+		pin_pulldown_show, pin_pulldown_store);
+
+static ssize_t pin_opendrain_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t status = 0;
+	u32 pin;
+	int port;
+	u32 reg;
+
+	pin = desc - pin_desc_array;
+	port  = PORT(pin);
+	
+	mutex_lock(&sysfs_lock);
+	if (!test_bit((FLAG_EXPORT), &(desc->flags))) {
+		status = -EIO;
+	} else {
+		if (port == PORT3)
+			reg = GPIO3_OD;
+		else
+			reg = GPIO_OD(pin);
+			
+		if((gpio_getbit(info->membase[0], reg, PORT_PIN(pin)))){
+			status = sprintf(buf, "%s\n", "NOP");
+		} else { 
+				status = sprintf(buf, "%s\n", "EN");
+		} 
+	}
+	mutex_unlock(&sysfs_lock);
+	return status;
+}
+
+static ssize_t pin_opendrain_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t			status = 0;
+	u32 pin;
+	int port;
+	u32 reg;
+	long value;
+	pin = desc - pin_desc_array;
+	port  = PORT(pin); 
+	mutex_lock(&sysfs_lock);
+
+	if (!test_bit(FLAG_EXPORT, &desc->flags))
+		status = -EIO;
+		
+	
+	if (sysfs_streq(buf, "NOP")) {
+		value = 1;
+	} else if (sysfs_streq(buf, "EN")) {
+		value = 0;
+	}else
+		status = -EINVAL;
+	
+	if (status == 0) {
+		if (port == PORT3)
+			reg = GPIO3_OD;
+		else
+			reg = GPIO_OD(pin);
+			
+		if (value == 0)
+			gpio_clearbit(info->membase[0], reg, PORT_PIN(pin));
+		else
+			gpio_setbit(info->membase[0], reg, PORT_PIN(pin));
+	}
+	mutex_unlock(&sysfs_lock);
+	return status ? : size;
+}
+
+static const DEVICE_ATTR(opendrain, 0644,
+		pin_opendrain_show, pin_opendrain_store);
+
+static ssize_t pinmux_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t status = 0;
+	u32 pin;
+	int port;
+	u32 mux;
+
+	pin = desc - pin_desc_array;
+	port  = PORT(pin);
+	
+	mutex_lock(&sysfs_lock);
+	if (!test_bit((FLAG_EXPORT), &(desc->flags))) {
+		status = -EIO;
+	} else {
+		u32 alt1_reg = GPIO_ALT1(pin);
+		if (port == PORT3)
+			alt1_reg = GPIO3_ALT1;
+		mux = gpio_getbit(info->membase[0], GPIO_ALT0(pin), PORT_PIN(pin));
+		mux |= gpio_getbit(info->membase[0], alt1_reg, PORT_PIN(pin)) << 1;
+		status = sprintf(buf, "%d\n", mux);
+	}
+
+	
+	mutex_unlock(&sysfs_lock);
+
+	return status;
+}
+
+static ssize_t pinmux_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	const struct sys_lantiq_pin_desc *desc = dev_get_drvdata(dev);
+	struct ltq_pinmux_info *info = platform_get_drvdata(pinctrl_platform_dev);
+	ssize_t			status = 0;
+	u32 pin;
+	int port;
+	u32 reg;
+	long value;
+	pin = desc - pin_desc_array;
+	port  = PORT(pin); 
+	mutex_lock(&sysfs_lock);
+
+	if (!test_bit(FLAG_EXPORT, &desc->flags)) {
+		status = -EIO;
+	} else {
+		status = strict_strtol(buf, 0, &value);
+		if (status == 0) {
+			u32 alt1_reg = GPIO_ALT1(pin);
+
+			if (port == PORT3)
+				alt1_reg = GPIO3_ALT1;
+
+			if (value & MUX_ALT0)
+				gpio_setbit(info->membase[0], GPIO_ALT0(pin), PORT_PIN(pin));
+			else
+				gpio_clearbit(info->membase[0], GPIO_ALT0(pin), PORT_PIN(pin));
+
+			if (value & MUX_ALT1)
+				gpio_setbit(info->membase[0], alt1_reg, PORT_PIN(pin));
+			else
+				gpio_clearbit(info->membase[0], alt1_reg, PORT_PIN(pin));
+		}
+	}
+
+
+	mutex_unlock(&sysfs_lock);
+	return status ? : size;
+}
+
+static const DEVICE_ATTR(pinmux, 0644,
+		pinmux_show, pinmux_store);
+
+
+static const struct attribute *pin_attrs[] = {
+
+	&dev_attr_pullup.attr,
+	&dev_attr_pulldown.attr,
+	&dev_attr_opendrain.attr,
+	&dev_attr_pinmux.attr,
+#if 0
+	&dev_attr_slewrate.attr,
+	&dev_attr_currentcontrol.attr,
+	&dev_attr_padctrl_availability.attr,
+#endif
+	NULL,
+};
+
+static const struct attribute_group pin_attr_group = {
+	.attrs = (struct attribute **) pin_attrs,
+};
+
+static int pin_export(unsigned int pin)
+{
+	int		status;
+	struct device	*dev;
+
+	/* Many systems register gpio chips for SOC support very early,
+	 * before driver model support is available.  In those cases we
+	 * export this later, in gpiolib_sysfs_init() ... here we just
+	 * verify that _some_ field of gpio_class got initialized.
+	 */
+	if (!pinctrl_class.p)
+		return 0;
+
+	/* use chip->base for the ID; it's already known to be unique */
+	mutex_lock(&sysfs_lock);
+	//if((pin_desc_array[pin].flags & FLAG_EXPORT) == FLAG_EXPORT){
+	if (pin >= (NUM_PORTS*PINS)) {
+		pr_warn("%s: invalid pin\n", __func__);
+		status = -ENODEV;
+		goto fail_unlock;
+	}
+	
+	if(test_bit((FLAG_EXPORT), &pin_desc_array[pin].flags)){
+		pr_err("Pin %d already exported\r\n", pin);
+		status = -EPERM;
+		goto fail_unlock;
+	}
+	dev = device_create(&pinctrl_class, &pinctrl_platform_dev->dev, MKDEV(0, 0), &pin_desc_array[pin], "pin_%d", pin);
+    if (IS_ERR(dev)) {
+		status = PTR_ERR(dev);
+		goto fail_unlock;
+	}
+    set_bit((FLAG_EXPORT), &pin_desc_array[pin].flags);
+	//pin_desc_array[pin].flags |= FLAG_EXPORT;
+    status = sysfs_create_group(&dev->kobj, &pin_attr_group);
+	if (status)
+		goto fail_unregister_device;
+	mutex_unlock(&sysfs_lock);
+	return 0;
+
+fail_unregister_device:
+	device_unregister(dev);
+fail_unlock:
+	mutex_unlock(&sysfs_lock);
+	pr_debug("%s:  status %d\n", __func__, status);
+	return status;
+}
+static int match_export(struct device *dev, const void *data)
+{   
+	    return dev_get_drvdata(dev) == data;
+}
+
+static int pin_unexport(unsigned int pin)
+{
+	int			status = 0;
+	struct device		*dev = NULL;
+
+	if (pin >= (NUM_PORTS*PINS)) {
+		pr_warn("%s: invalid pin\n", __func__);
+		status = -ENODEV;
+		goto fail_unlock;
+	}
+
+	mutex_lock(&sysfs_lock);
+	if(!(test_bit((FLAG_EXPORT), &pin_desc_array[pin].flags))){
+		status = -ENODEV;
+		goto fail_unlock;
+	}
+
+
+		dev = class_find_device(&pinctrl_class, NULL, &pin_desc_array[pin], match_export);
+		if (dev) {
+            clear_bit((FLAG_EXPORT), &pin_desc_array[pin].flags);
+			//pin_desc_array[pin].flags &= ~FLAG_EXPORT;	
+		} else {
+			status = -ENODEV;
+			goto fail_unlock;
+		}	
+	if (dev) {
+		device_unregister(dev);
+		put_device(dev);
+	}
+	mutex_unlock(&sysfs_lock);
+	return 0;
+fail_unlock:
+	mutex_unlock(&sysfs_lock);
+	pr_debug("%s:  status %d\n", __func__, status);
+	return status;
+}
+
+static ssize_t export_store(struct class *class,
+				struct class_attribute *attr,
+				const char *buf, size_t len)
+{
+	long			pin;
+	int			status;
+
+	status = strict_strtol(buf, 0, &pin);
+	if (status < 0)
+		goto done;
+
+	
+	/* No extra locking here; FLAG_SYSFS just signifies that the
+	 * request and export were done by on behalf of userspace, so
+	 * they may be undone on its behalf too.
+	 */
+
+	status = pin_export((unsigned int)pin);
+	if (status < 0) {
+		if (status == -EPROBE_DEFER)
+			status = -ENODEV;
+		goto done;
+	}
+	
+	
+
+done:
+	if (status)
+		pr_debug("%s: status %d\n", __func__, status);
+	return status ? : len;
+}
+
+static ssize_t unexport_store(struct class *class,
+				struct class_attribute *attr,
+				const char *buf, size_t len)
+{
+	long	pin;
+	int			status;
+
+	status = strict_strtol(buf, 0, &pin);
+	if (status < 0)
+		goto done;
+	status = pin_unexport(pin);
+	/* No extra locking here; FLAG_SYSFS just signifies that the
+	 * request and export were done by on behalf of userspace, so
+	 * they may be undone on its behalf too.
+	 */
+done:
+	if (status)
+		pr_debug("%s: status %d\n", __func__, status);
+	return status ? : len;
+}
+
+
+static int pinctrl_sysfs_init(struct device *dev)
+{
+	int	status;
+	status = class_register(&pinctrl_class);
+	return status;
+
+}
+#endif
 
 static int pinmux_xway_probe(struct platform_device *pdev)
 {
@@ -786,6 +1453,14 @@ static int pinmux_xway_probe(struct platform_device *pdev)
 	xway_gpio_range.base = xway_chip.base;
 	pinctrl_add_gpio_range(xway_info.pctrl, &xway_gpio_range);
 	dev_info(&pdev->dev, "Init done\n");
+
+	if (!ret) {
+#ifdef CONFIG_PINCTRL_SYSFS
+	    pinctrl_platform_dev = pdev;
+		pinctrl_sysfs_init(&pdev->dev);	
+#endif
+		pr_info("Init done\n");
+	}
 	return 0;
 }
 

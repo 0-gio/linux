@@ -77,6 +77,12 @@ static inline struct inet_peer *rt6_get_peer_create(struct rt6_info *rt)
 	return __rt6_get_peer(rt, 1);
 }
 
+static inline bool rt6_need_strict(const struct in6_addr *daddr)
+{
+	return ipv6_addr_type(daddr) &
+		(IPV6_ADDR_MULTICAST | IPV6_ADDR_LINKLOCAL | IPV6_ADDR_LOOPBACK);
+}
+
 extern void			ip6_route_input(struct sk_buff *skb);
 
 extern struct dst_entry *	ip6_route_output(struct net *net,
@@ -161,7 +167,7 @@ extern void rt6_remove_prefsrc(struct inet6_ifaddr *ifp);
  */
 static inline void __ip6_dst_store(struct sock *sk, struct dst_entry *dst,
 				   const struct in6_addr *daddr,
-				   const struct in6_addr *saddr __maybe_unused)
+				   const struct in6_addr *saddr)
 {
 	struct ipv6_pinfo *np = inet6_sk(sk);
 	struct rt6_info *rt = (struct rt6_info *) dst;

@@ -470,18 +470,15 @@ enum {
 
 struct flowi;
 #ifndef CONFIG_XFRM
-static inline struct dst_entry *xfrm_lookup(
-					struct net *net __maybe_unused,
-					struct dst_entry *dst_orig,
-					const struct flowi *fl __maybe_unused,
-					struct sock *sk __maybe_unused,
-					int flags __maybe_unused)
+static inline struct dst_entry *xfrm_lookup(struct net *net,
+					    struct dst_entry *dst_orig,
+					    const struct flowi *fl, struct sock *sk,
+					    int flags)
 {
 	return dst_orig;
 } 
 
-static inline struct xfrm_state *dst_xfrm(
-				const struct dst_entry *dst __maybe_unused)
+static inline struct xfrm_state *dst_xfrm(const struct dst_entry *dst)
 {
 	return NULL;
 }

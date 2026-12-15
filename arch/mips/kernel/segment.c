@@ -7,6 +7,7 @@
  */
 #include <linux/kernel.h>
 #include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <asm/mipsregs.h>
 
 #ifdef CONFIG_PROC_FS
@@ -49,50 +50,58 @@ static void proc_build_segment_config(char *str, unsigned int cfg)
 		((cfg & MIPS_SEGCFG_EU) >> MIPS_SEGCFG_EU_SHIFT));
 }
 
-static int proc_read_segments(char *page, char **start, off_t off,
-			  int count, int *eof, void *data)
+static int proc_read_segments(struct seq_file *m, void *v)
 {
-	int len = 0;
 	unsigned int segcfg;
 	char str[42];
 
-	len += sprintf(page + len, "\nSegment   Virtual    Size   Access Mode    Physical    Caching     EU\n");
+	seq_printf(m, "\nSegment   Virtual    Size   Access Mode    Physical    Caching     EU\n");
 
-	len += sprintf(page + len, "-------   --------   ----   -----------   ----------   -------   ------\n");
+	seq_printf(m, "-------   --------   ----   -----------   ----------   -------   ------\n");
 
 	segcfg = read_c0_segctl0();
 	proc_build_segment_config(str, segcfg);
-	len += sprintf(page + len, "   0      e0000000   512M      %s", str);
+	seq_printf(m, "   0      e0000000   512M      %s", str);
 
 	segcfg >>= 16;
 	proc_build_segment_config(str, segcfg);
-	len += sprintf(page + len, "   1      c0000000   512M      %s", str);
+	seq_printf(m, "   1      c0000000   512M      %s", str);
 
 	segcfg = read_c0_segctl1();
 	proc_build_segment_config(str, segcfg);
-	len += sprintf(page + len, "   2      a0000000   512M      %s", str);
+	seq_printf(m, "   2      a0000000   512M      %s", str);
 
 	segcfg >>= 16;
 	proc_build_segment_config(str, segcfg);
-	len += sprintf(page + len, "   3      80000000   512M      %s", str);
+	seq_printf(m, "   3      80000000   512M      %s", str);
 
 	segcfg = read_c0_segctl2();
 	proc_build_segment_config(str, segcfg);
-	len += sprintf(page + len, "   4      40000000    1G       %s", str);
+	seq_printf(m, "   4      40000000    1G       %s", str);
 
 	segcfg >>= 16;
 	proc_build_segment_config(str, segcfg);
-	len += sprintf(page + len, "   5      00000000    1G       %s\n", str);
+	seq_printf(m, "   5      00000000    1G       %s\n", str);
 
-	page += len;
-	return len;
+	return 0;
 }
+
+static int segment_proc_open(struct inode *inode, struct file *file)
+{
+        return single_open(file, proc_read_segments, NULL);
+}
+
+static const struct file_operations segments_proc_fops = {
+        .open           = segment_proc_open,
+        .read           = seq_read,
+        .llseek         = seq_lseek,
+        .release        = single_release,
+};
 
 static int __init segments_info(void)
 {
 	if (cpu_has_segments) {
-		segments = create_proc_read_entry("segments", 0444, NULL,
-				proc_read_segments, NULL);
+		segments = proc_create("segments", 0444, NULL, &segments_proc_fops);
 		if (!segments)
 			return -ENOMEM;
 	}

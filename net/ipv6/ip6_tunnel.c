@@ -20,6 +20,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/capability.h>
 #include <linux/errno.h>
@@ -58,6 +59,9 @@
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
 
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+#include <net/ppa_stack_al.h>
+#endif
 MODULE_AUTHOR("Ville Nuorvala");
 MODULE_DESCRIPTION("IPv6 tunneling device");
 MODULE_LICENSE("GPL");
@@ -91,6 +95,23 @@ static int ip6_tnl_dev_init(struct net_device *dev);
 static void ip6_tnl_dev_setup(struct net_device *dev);
 static struct rtnl_link_ops ip6_link_ops __read_mostly;
 
+#if !defined(CONFIG_LTQ_PPA_AVM_PA) && \
+ (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    extern int (*ppa_get_ip4ip6_dmac_fn)(struct net_device *, uint8_t *mac);
+#else
+    extern int (*ppa_get_ip4ip6_dmac_fn)(struct net_device *, struct sk_buff *skb, uint8_t *mac);
+#endif
+    extern struct net_device * (*ppa_get_ip4ip6_phyif_fn)(struct net_device *);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    static int ppa_get_ip4ip6_dmac(struct net_device *dev, uint8_t *mac);
+#else
+    static int ppa_get_ip4ip6_dmac(struct net_device *dev, struct sk_buff *skb,uint8_t *mac);
+#endif
+    static  struct net_device *ppa_get_ip4ip6_phyif(struct net_device *dev);
+#endif
+
+
 static int ip6_tnl_net_id __read_mostly;
 struct ip6_tnl_net {
 	/* the IPv6 tunnel fallback device */
@@ -103,25 +124,16 @@ struct ip6_tnl_net {
 
 static struct net_device_stats *ip6_get_stats(struct net_device *dev)
 {
-	struct pcpu_tstats tmp, sum = { 0 };
+	struct pcpu_tstats sum = { 0 };
 	int i;
 
 	for_each_possible_cpu(i) {
-		unsigned int start;
 		const struct pcpu_tstats *tstats = per_cpu_ptr(dev->tstats, i);
 
-		do {
-			start = u64_stats_fetch_begin_bh(&tstats->syncp);
-			tmp.rx_packets = tstats->rx_packets;
-			tmp.rx_bytes = tstats->rx_bytes;
-			tmp.tx_packets = tstats->tx_packets;
-			tmp.tx_bytes =  tstats->tx_bytes;
-		} while (u64_stats_fetch_retry_bh(&tstats->syncp, start));
-
-		sum.rx_packets += tmp.rx_packets;
-		sum.rx_bytes   += tmp.rx_bytes;
-		sum.tx_packets += tmp.tx_packets;
-		sum.tx_bytes   += tmp.tx_bytes;
+		sum.rx_packets += tstats->rx_packets;
+		sum.rx_bytes   += tstats->rx_bytes;
+		sum.tx_packets += tstats->tx_packets;
+		sum.tx_bytes   += tstats->tx_bytes;
 	}
 	dev->stats.rx_packets = sum.rx_packets;
 	dev->stats.rx_bytes   = sum.rx_bytes;
@@ -403,19 +415,18 @@ ip6_tnl_dev_uninit(struct net_device *dev)
 
 __u16 ip6_tnl_parse_tlv_enc_lim(struct sk_buff *skb, __u8 *raw)
 {
-	const struct ipv6hdr *ipv6h = (const struct ipv6hdr *)raw;
-	unsigned int nhoff = raw - skb->data;
-	unsigned int off = nhoff + sizeof(*ipv6h);
-	u8 next, nexthdr = ipv6h->nexthdr;
+	const struct ipv6hdr *ipv6h = (const struct ipv6hdr *) raw;
+	__u8 nexthdr = ipv6h->nexthdr;
+	__u16 off = sizeof (*ipv6h);
 
 	while (ipv6_ext_hdr(nexthdr) && nexthdr != NEXTHDR_NONE) {
+		__u16 optlen = 0;
 		struct ipv6_opt_hdr *hdr;
-		u16 optlen;
-
-		if (!pskb_may_pull(skb, off + sizeof(*hdr)))
+		if (raw + off + sizeof (*hdr) > skb->data &&
+		    !pskb_may_pull(skb, raw - skb->data + off + sizeof (*hdr)))
 			break;
 
-		hdr = (struct ipv6_opt_hdr *)(skb->data + off);
+		hdr = (struct ipv6_opt_hdr *) (raw + off);
 		if (nexthdr == NEXTHDR_FRAGMENT) {
 			struct frag_hdr *frag_hdr = (struct frag_hdr *) hdr;
 			if (frag_hdr->frag_off)
@@ -426,29 +437,20 @@ __u16 ip6_tnl_parse_tlv_enc_lim(struct sk_buff *skb, __u8 *raw)
 		} else {
 			optlen = ipv6_optlen(hdr);
 		}
-		/* cache hdr->nexthdr, since pskb_may_pull() might
-		 * invalidate hdr
-		 */
-		next = hdr->nexthdr;
 		if (nexthdr == NEXTHDR_DEST) {
-			u16 i = 2;
-
-			/* Remember : hdr is no longer valid at this point. */
-			if (!pskb_may_pull(skb, off + optlen))
-				break;
-
+			__u16 i = off + 2;
 			while (1) {
 				struct ipv6_tlv_tnl_enc_lim *tel;
 
 				/* No more room for encapsulation limit */
-				if (i + sizeof(*tel) > optlen)
+				if (i + sizeof (*tel) > off + optlen)
 					break;
 
-				tel = (struct ipv6_tlv_tnl_enc_lim *)(skb->data + off + i);
+				tel = (struct ipv6_tlv_tnl_enc_lim *) &raw[i];
 				/* return index of option if found and valid */
 				if (tel->type == IPV6_TLV_TNL_ENCAP_LIMIT &&
 				    tel->length == 1)
-					return i + off - nhoff;
+					return i;
 				/* else jump to next option */
 				if (tel->type)
 					i += tel->length + 2;
@@ -456,7 +458,7 @@ __u16 ip6_tnl_parse_tlv_enc_lim(struct sk_buff *skb, __u8 *raw)
 					i++;
 			}
 		}
-		nexthdr = next;
+		nexthdr = hdr->nexthdr;
 		off += optlen;
 	}
 	return 0;
@@ -841,10 +843,8 @@ static int ip6_tnl_rcv(struct sk_buff *skb, __u16 protocol,
 		}
 
 		tstats = this_cpu_ptr(t->dev->tstats);
-		u64_stats_update_begin(&tstats->syncp);
 		tstats->rx_packets++;
 		tstats->rx_bytes += skb->len;
-		u64_stats_update_end(&tstats->syncp);
 
 		netif_rx(skb);
 
@@ -971,21 +971,12 @@ static int ip6_tnl_xmit2(struct sk_buff *skb,
 	struct ipv6_tel_txoption opt;
 	struct dst_entry *dst = NULL, *ndst = NULL;
 	struct net_device *tdev;
-	bool use_cache = false;
 	int mtu;
 	unsigned int max_headroom = sizeof(struct ipv6hdr);
 	u8 proto;
 	int err = -1;
 
-	if (!(t->parms.flags &
-		     (IP6_TNL_F_USE_ORIG_TCLASS | IP6_TNL_F_USE_ORIG_FWMARK))) {
-		/* enable the cache only only if the routing decision does
-		 * not depend on the current inner header value
-		 */
-		use_cache = true;
-	}
-
-	if (use_cache)
+	if (!fl6->flowi6_mark)
 		dst = ip6_tnl_dst_check(t);
 	if (!dst) {
 		ndst = ip6_route_output(net, NULL, fl6);
@@ -1019,11 +1010,22 @@ static int ip6_tnl_xmit2(struct sk_buff *skb,
 	if (skb_dst(skb))
 		skb_dst(skb)->ops->update_pmtu(skb_dst(skb), NULL, skb, mtu);
 	if (skb->len > mtu) {
+/*     if in the original IPv4 packet header the Don't Fragment
+ *     the entry-point node discards the packet and returns an ICMP message
+ *     The ICMP message has the type = "unreachable", the code = "packet too big",
+ *     and the recommended MTU size field set to the size of the tunnel MTU - see sections
+ */
+		if ((fl6->flowi6_proto == IPPROTO_IPIP)) {
+			struct iphdr  *ipv4h = ip_hdr(skb);
+			if (!(ipv4h->frag_off & htons(IP_DF)))
+				goto ipv6_frag;
+		}
 		*pmtu = mtu;
 		err = -EMSGSIZE;
 		goto tx_err_dst_release;
 	}
 
+ipv6_frag:
 	/*
 	 * Okay, now see if we can stuff it in the buffer as-is.
 	 */
@@ -1042,7 +1044,7 @@ static int ip6_tnl_xmit2(struct sk_buff *skb,
 		skb = new_skb;
 	}
 	skb_dst_drop(skb);
-	if (!use_cache) {
+	if (fl6->flowi6_mark) {
 		skb_dst_set(skb, dst);
 		ndst = NULL;
 	} else {
@@ -1063,6 +1065,10 @@ static int ip6_tnl_xmit2(struct sk_buff *skb,
 	ipv6h->nexthdr = proto;
 	ipv6h->saddr = fl6->saddr;
 	ipv6h->daddr = fl6->daddr;
+
+	if (fl6->flowi6_proto == IPPROTO_IPIP && skb->dev->type == ARPHRD_TUNNEL6 && (skb->len > ip6_skb_dst_mtu(skb)))
+		skb->local_df = 1 ;
+
 	ip6tunnel_xmit(skb, dev);
 	if (ndst)
 		ip6_tnl_dst_store(t, ndst);
@@ -1081,7 +1087,7 @@ ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct ip6_tnl *t = netdev_priv(dev);
 	const struct iphdr  *iph = ip_hdr(skb);
 	int encap_limit = -1;
-	struct flowi6 fl6;
+	struct flowi6 fl6 = {0};
 	__u8 dsfield;
 	__u32 mtu;
 	int err;
@@ -1123,7 +1129,7 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct ipv6hdr *ipv6h = ipv6_hdr(skb);
 	int encap_limit = -1;
 	__u16 offset;
-	struct flowi6 fl6;
+	struct flowi6 fl6 = {0};
 	__u8 dsfield;
 	__u32 mtu;
 	int err;
@@ -1831,6 +1837,12 @@ static int __init ip6_tunnel_init(void)
 	if (err < 0)
 		goto rtnl_link_failed;
 
+#if !defined(CONFIG_LTQ_PPA_AVM_PA) && \
+ (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+	ppa_get_ip4ip6_dmac_fn = ppa_get_ip4ip6_dmac;
+	ppa_get_ip4ip6_phyif_fn = ppa_get_ip4ip6_phyif;
+#endif
+
 	return 0;
 
 rtnl_link_failed:
@@ -1856,8 +1868,192 @@ static void __exit ip6_tunnel_cleanup(void)
 	if (xfrm6_tunnel_deregister(&ip6ip6_handler, AF_INET6))
 		pr_info("%s: can't deregister ip6ip6\n", __func__);
 
+#if !defined(CONFIG_LTQ_PPA_AVM_PA) && \
+ (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+    ppa_get_ip4ip6_dmac_fn = NULL;
+    ppa_get_ip4ip6_phyif_fn = NULL;
+#endif
+
+
 	unregister_pernet_device(&ip6_tnl_net_ops);
 }
+
+#if !defined(CONFIG_LTQ_PPA_AVM_PA) && \
+ (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+
+static struct net_device *ppa_get_ip4ip6_phyif(struct net_device *dev)
+{
+    struct ip6_tnl *t = netdev_priv(dev);
+    struct dst_entry *dst;
+    
+#if 1
+	struct flowi6 fl6 = {0};
+	int err;
+	struct dst_entry *ndst = NULL;
+	struct net *net = dev_net(dev);
+
+	memcpy(&fl6, &t->fl.u.ip6, sizeof (fl6));
+	fl6.flowi6_proto = IPPROTO_IPIP;
+
+	if ((dst = ip6_tnl_dst_check(t)) != NULL){
+        	if(dst->dev != dev)
+            		return dst->dev;
+    	} else { 
+		ndst = ip6_route_output(net, NULL, &fl6);
+
+		if (ndst->error) {
+			goto tx_err_link_failure;
+		}
+		ndst = xfrm_lookup(net, ndst, flowi6_to_flowi(&fl6), NULL, 0);
+		if (IS_ERR(ndst)) {
+			err = PTR_ERR(ndst);
+			ndst = NULL;
+			goto tx_err_link_failure;
+		}
+		dst = ndst;
+
+        	if(dst->dev != dev) {
+            		return dst->dev;
+		}
+	}
+tx_err_link_failure:
+	return NULL;
+
+#else 
+    if ((dst = ip6_tnl_dst_check(t)) != NULL){
+        if(dst->dev != dev)
+            return dst->dev;
+    }
+#endif
+
+    return NULL;
+}
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+static int ppa_get_ip4ip6_dmac(struct net_device *dev,uint8_t *mac)
+#else
+int ppa_get_ip4ip6_dmac(struct net_device *dev, struct sk_buff *skb,uint8_t *mac)
+#endif
+{
+    struct ip6_tnl *t = netdev_priv(dev);
+    struct dst_entry *dst = NULL;
+    struct hh_cache *hh;
+
+    struct flowi6 fl6 = {0};
+    __u8 dsfield;
+    int err;
+    struct dst_entry *ndst = NULL;
+    struct net *net = dev_net(dev);
+
+    
+	if(!mac){
+        return -1;
+    }
+
+#if 1	
+
+	memcpy(&fl6, &t->fl.u.ip6, sizeof (fl6));
+	fl6.flowi6_proto = IPPROTO_IPIP;
+
+	if ((dst = ip6_tnl_dst_check(t)) == NULL || dst->dev == dev){
+    		
+		ndst = ip6_route_output(net, NULL, &fl6);
+
+		if (ndst->error) {
+			//goto tx_err_link_failure;
+                        return -1;
+		}
+		ndst = xfrm_lookup(net, ndst, flowi6_to_flowi(&fl6), NULL, 0);
+		if (IS_ERR(ndst)) {
+			err = PTR_ERR(ndst);
+			ndst = NULL;
+			//goto tx_err_link_failure;
+                        return -1;
+		}
+		dst = ndst;
+
+        	if(dst->dev == dev) {
+            		return -1;
+		}
+	}
+        dst_hold(dst);
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    hh = dst->hh;
+    if(!hh){
+       if ( dst->neighbour 
+                && (dst->neighbour->ha[0] != 0
+                || dst->neighbour->ha[1] != 0
+                || dst->neighbour->ha[2] != 0
+                || dst->neighbour->ha[3] != 0
+                || dst->neighbour->ha[4] != 0
+                || dst->neighbour->ha[5] != 0) ){
+                
+            memcpy(mac, (uint8_t *)dst->neighbour->ha, ETH_ALEN);
+        }else{
+            goto MAC_ERROR;
+        }
+#else
+    //neigh = dst_neigh_lookup_skb(dst,skb);
+    neigh = dst_neigh_lookup(dst,&(t->parms.raddr));
+    if(neigh == NULL)
+    {
+       return -1;
+    }
+
+    if(dst->dev->header_ops->cache == NULL)
+    {
+       ppa_neigh_hh_init(neigh,dst);   
+       ppa_neigh_update_hhs(neigh);
+    }
+
+    hh = &neigh->hh;
+    if ( !hh )
+    {
+        if ( neigh
+            && (neigh->ha[0] != 0
+                || neigh->ha[1] != 0
+                || neigh->ha[2] != 0
+                || neigh->ha[3] != 0
+                || neigh->ha[4] != 0
+                || neigh->ha[5] != 0) )
+        {
+            memcpy(mac, (uint8_t *)neigh->ha, ETH_ALEN);
+        }else{
+            goto MAC_ERROR;
+        }
+
+#endif
+    }else{
+        unsigned int seq;
+
+        do {
+            seq = read_seqbegin(&hh->hh_lock);
+            if ( hh->hh_len != ETH_HLEN )
+            {
+                //printk("head length is not correct: hh->hh_len = %d, ETH_HLEN = %d\n", (int)hh->hh_len, ETH_HLEN);
+                goto MAC_ERROR;
+            }
+            else
+            {
+                memcpy(mac, (uint8_t *)hh->hh_data + HH_DATA_ALIGN(hh->hh_len) - hh->hh_len, ETH_ALEN);
+            }
+        } while ( read_seqretry(&hh->hh_lock, seq) );
+    }
+
+    dst_release(dst);
+
+    return 0;
+    
+MAC_ERROR:
+
+    dst_release(dst);
+    return -1;
+    
+}
+
+#endif
 
 module_init(ip6_tunnel_init);
 module_exit(ip6_tunnel_cleanup);

@@ -24,6 +24,8 @@
 
 #include <linux/interrupt.h>
 
+#include <crypto/ltq_ipsec_ins.h>
+
 #ifdef CONFIG_XFRM_STATISTICS
 #include <net/snmp.h>
 #endif
@@ -233,6 +235,11 @@ struct xfrm_state {
 	/* Private data of this transformer, format is opaque,
 	 * interpreted by xfrm_type methods. */
 	void			*data;
+
+        /* Pointer to hardware acceleration parameters if activated */
+        struct ltq_crypto_ipsec_params *ipsec_eip97_params;
+        unsigned int thrust_counter;
+        unsigned int next_thrust;
 };
 
 static inline struct net *xs_net(struct xfrm_state *x)

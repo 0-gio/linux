@@ -18,12 +18,6 @@
  * published by the Free Software Foundation.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */
-
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/module.h>
@@ -165,13 +159,6 @@ do {									\
 #define l2tp_tunnel_inc_refcount(t) l2tp_tunnel_inc_refcount_1(t)
 #define l2tp_tunnel_dec_refcount(t) l2tp_tunnel_dec_refcount_1(t)
 #endif
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-void (*buildL2TPFastPathInfo_ptr)(struct sk_buff *skb, struct l2tp_session *session,__u8 direction) = NULL;
-void (*ap2ap_deleteL2TPFlowEntries_ptr)(unsigned short tunnelId, unsigned short sessionID) = NULL;
-#endif
-unsigned char (*qosGetTosValue_ptr)(struct sk_buff *skb) = NULL;
-#endif
 
 /* Session hash global list for L2TPv3.
  * The session_id SHOULD be random according to RFC3931, but several
@@ -293,8 +280,7 @@ struct l2tp_session *l2tp_session_find(struct net *net, struct l2tp_tunnel *tunn
 }
 EXPORT_SYMBOL_GPL(l2tp_session_find);
 
-struct l2tp_session *l2tp_session_get_nth(struct l2tp_tunnel *tunnel, int nth,
-					  bool do_ref)
+struct l2tp_session *l2tp_session_find_nth(struct l2tp_tunnel *tunnel, int nth)
 {
 	int hash;
 	struct l2tp_session *session;
@@ -304,9 +290,6 @@ struct l2tp_session *l2tp_session_get_nth(struct l2tp_tunnel *tunnel, int nth,
 	for (hash = 0; hash < L2TP_HASH_SIZE; hash++) {
 		hlist_for_each_entry(session, &tunnel->session_hlist[hash], hlist) {
 			if (++count > nth) {
-				l2tp_session_inc_refcount(session);
-				if (do_ref && session->ref)
-					session->ref(session);
 				read_unlock_bh(&tunnel->hlist_lock);
 				return session;
 			}
@@ -317,7 +300,7 @@ struct l2tp_session *l2tp_session_get_nth(struct l2tp_tunnel *tunnel, int nth,
 
 	return NULL;
 }
-EXPORT_SYMBOL_GPL(l2tp_session_get_nth);
+EXPORT_SYMBOL_GPL(l2tp_session_find_nth);
 
 /* Lookup a session by interface name.
  * This is very inefficient but is only used by management interfaces.
@@ -1092,21 +1075,6 @@ static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb,
 
 	/* Queue the packet to IP for output */
 	skb->local_df = 1;
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-	if(buildL2TPFastPathInfo_ptr) {
-	        buildL2TPFastPathInfo_ptr(skb,session,PROCESS_L2TP_ENCAP);
-        } else {
-            skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-        }
-#else
-        /* Below code is to avoid adding fast path entry 
-	 * when Fastpath l2tp support is disabled
- 	 */
-	skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
-#endif
-#endif
-
 #if IS_ENABLED(CONFIG_IPV6)
 	if (skb->sk->sk_family == PF_INET6 && !tunnel->v4mapped)
 		error = inet6_csk_xmit(skb, NULL);
@@ -1191,12 +1159,8 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 	 * UDP and L2TP headers. If not enough, expand it to
 	 * make room. Adjust truesize.
 	 */
-#if IS_ENABLED(CONFIG_IPV6)
-    if (sk->sk_family == PF_INET6) 
-	   headroom = NET_SKB_PAD + sizeof(struct ipv6hdr) + uhlen + hdr_len;
-	else
-#endif
-	   headroom = NET_SKB_PAD + sizeof(struct iphdr) + uhlen + hdr_len;
+	headroom = NET_SKB_PAD + sizeof(struct iphdr) +
+		uhlen + hdr_len;
 	if (skb_cow_head(skb, headroom)) {
 		kfree_skb(skb);
 		return NET_XMIT_DROP;
@@ -1232,14 +1196,6 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 		skb_reset_transport_header(skb);
 		uh = udp_hdr(skb);
 		uh->source = inet->inet_sport;
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-//		inet->inet_dport = session->tunnel_addr.addr.sin_port;
-//		inet->inet_daddr = session->tunnel_addr.addr.sin_addr.s_addr;
-		if(qosGetTosValue_ptr)
-			inet->tos =  qosGetTosValue_ptr(skb);
-#endif
-#endif
 		uh->dest = inet->inet_dport;
 		udp_len = uhlen + hdr_len + data_len;
 		uh->len = htons(udp_len);
@@ -1368,13 +1324,6 @@ again:
 				(*session->ref)(session);
 
 			write_unlock_bh(&tunnel->hlist_lock);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-			if(ap2ap_deleteL2TPFlowEntries_ptr)
-            	ap2ap_deleteL2TPFlowEntries_ptr(session->tunnel->tunnel_id,
-                                                session->session_id);
-#endif
-#endif
 
 			__l2tp_session_unhash(session);
 			l2tp_session_queue_purge(session);
@@ -1784,14 +1733,11 @@ EXPORT_SYMBOL_GPL(l2tp_tunnel_create);
  */
 int l2tp_tunnel_delete(struct l2tp_tunnel *tunnel)
 {
-	if (tunnel->deleted == 0) {
-		tunnel->deleted = 1;
-		l2tp_tunnel_inc_refcount(tunnel);
-		l2tp_tunnel_closeall(tunnel);
-		if (false == queue_work(l2tp_wq, &tunnel->del_work)) {
-			l2tp_tunnel_dec_refcount(tunnel);
-			return 1;
-		}
+	l2tp_tunnel_inc_refcount(tunnel);
+	l2tp_tunnel_closeall(tunnel);
+	if (false == queue_work(l2tp_wq, &tunnel->del_work)) {
+		l2tp_tunnel_dec_refcount(tunnel);
+		return 1;
 	}
 	return 0;
 }
@@ -2042,11 +1988,4 @@ MODULE_AUTHOR("James Chapman <jchapman@katalix.com>");
 MODULE_DESCRIPTION("L2TP core");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(L2TP_DRV_VERSION);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-#ifdef CONFIG_L2TP_AP_SUPPORT
-EXPORT_SYMBOL(ap2ap_deleteL2TPFlowEntries_ptr);
-EXPORT_SYMBOL(buildL2TPFastPathInfo_ptr);
-EXPORT_SYMBOL(qosGetTosValue_ptr);
-#endif
-#endif
 

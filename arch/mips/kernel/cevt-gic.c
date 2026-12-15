@@ -13,7 +13,6 @@
 
 #include <asm/time.h>
 #include <asm/gic.h>
-#include <asm/mips-boards/maltaint.h>
 
 DEFINE_PER_CPU(struct clock_event_device, gic_clockevent_device);
 int gic_timer_irq_installed;
@@ -51,7 +50,7 @@ irqreturn_t gic_compare_interrupt(int irq, void *dev_id)
 struct irqaction gic_compare_irqaction = {
 	.handler = gic_compare_interrupt,
 	.flags = IRQF_PERCPU | IRQF_TIMER,
-	.name = "timer",
+	.name = "Local timer",
 };
 
 
@@ -68,11 +67,12 @@ int __cpuinit gic_clockevent_init(void)
 	if (!cpu_has_counter || !gic_frequency)
 		return -ENXIO;
 
-	irq = MIPS_GIC_IRQ_BASE;
+	irq = MIPS_GIC_LOCAL_IRQ_BASE
+		+ GIC_LOCAL_TO_HWIRQ(GIC_LOCAL_INT_COMPARE);
 
 	cd = &per_cpu(gic_clockevent_device, cpu);
 
-	cd->name		= "MIPS GIC";
+	cd->name		= "MIPS GIC Local";
 	cd->features		= CLOCK_EVT_FEAT_ONESHOT;
 
 	clockevent_set_clock(cd, gic_frequency);
@@ -89,16 +89,10 @@ int __cpuinit gic_clockevent_init(void)
 	cd->event_handler	= gic_event_handler;
 
 	clockevents_register_device(cd);
-
-	GICWRITE(GIC_REG(VPE_LOCAL, GIC_VPE_COMPARE_MAP), 0x80000002);
-	GICWRITE(GIC_REG(VPE_LOCAL, GIC_VPE_SMASK), GIC_VPE_SMASK_CMP_MSK);
-
-	if (gic_timer_irq_installed)
-		return 0;
-
-	gic_timer_irq_installed = 1;
-
-	setup_irq(irq, &gic_compare_irqaction);
-	irq_set_handler(irq, handle_percpu_irq);
+	if (!gic_timer_irq_installed) {
+		setup_percpu_irq(irq, &gic_compare_irqaction);
+		gic_timer_irq_installed = 1;
+	}
+	enable_percpu_irq(irq, 0);
 	return 0;
 }

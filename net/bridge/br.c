@@ -22,27 +22,12 @@
 
 #include "br_private.h"
 
-static void __net_exit br_net_exit(struct net *net)
-{
-	struct net_device *dev;
-	LIST_HEAD(list);
-
-	rtnl_lock();
-	for_each_netdev(net, dev)
-		if (dev->priv_flags & IFF_EBRIDGE)
-			br_dev_delete(dev, &list);
-
-	unregister_netdevice_many(&list);
-	rtnl_unlock();
-
-}
+static const struct stp_proto br_stp_proto = {
+	.rcv	= br_stp_rcv,
+};
 
 static struct pernet_operations br_net_ops = {
 	.exit	= br_net_exit,
-};
-
-static const struct stp_proto br_stp_proto = {
-	.rcv	= br_stp_rcv,
 };
 
 static int __init br_init(void)
@@ -78,17 +63,28 @@ static int __init br_init(void)
 	if (err)
 		goto err_out4;
 
+	err = br_isol_init();
+	if (err)
+		goto err_out5;
+
 	brioctl_set(br_ioctl_deviceless_stub);
 
 	err = br_flood_rl_init();
 	if (err)
-		goto err_out5;
+		goto err_out6;
+
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+	br_mcast_snoop_init();
+#endif
+
 	return 0;
+err_out6:
+	br_isol_fini();
 err_out5:
 	br_netlink_fini();
 err_out4:
@@ -109,6 +105,7 @@ static void __exit br_deinit(void)
 	stp_proto_unregister(&br_stp_proto);
 
 	br_flood_rl_fini();
+	br_isol_fini();
 	br_netlink_fini();
 	unregister_netdevice_notifier(&br_device_notifier);
 	brioctl_set(NULL);
@@ -123,6 +120,10 @@ static void __exit br_deinit(void)
 #endif
 
 	br_fdb_fini();
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+	br_mcast_snoop_deinit();
+#endif
+
 }
 
 module_init(br_init)

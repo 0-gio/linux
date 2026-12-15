@@ -799,9 +799,7 @@ static inline struct zone *lruvec_zone(struct lruvec *lruvec)
 #ifdef CONFIG_HAVE_MEMORY_PRESENT
 void memory_present(int nid, unsigned long start, unsigned long end);
 #else
-static inline void memory_present(int nid __maybe_unused,
-				  unsigned long start __maybe_unused,
-				  unsigned long end __maybe_unused) {}
+static inline void memory_present(int nid __maybe_unused, unsigned long start __maybe_unused, unsigned long end __maybe_unused) {}
 #endif
 
 #ifdef CONFIG_HAVE_MEMORYLESS_NODES
@@ -882,7 +880,7 @@ static inline int is_dma32(struct zone *zone __maybe_unused)
 #endif
 }
 
-static inline int is_dma(struct zone *zone __maybe_unused)
+static inline int is_dma(struct zone *zone)
 {
 #ifdef CONFIG_ZONE_DMA
 	return zone == zone->zone_pgdat->node_zones + ZONE_DMA;
@@ -1047,7 +1045,7 @@ static inline struct zoneref *first_zones_zonelist(struct zonelist *zonelist,
 
 #if !defined(CONFIG_HAVE_ARCH_EARLY_PFN_TO_NID) && \
 	!defined(CONFIG_HAVE_MEMBLOCK_NODE_MAP)
-static inline unsigned long early_pfn_to_nid(unsigned long pfn __maybe_unused)
+static inline unsigned long early_pfn_to_nid(unsigned long pfn)
 {
 	return 0;
 }
@@ -1266,8 +1264,7 @@ int memmap_valid_within(unsigned long pfn,
 					struct page *page, struct zone *zone);
 #else
 static inline int memmap_valid_within(unsigned long pfn __maybe_unused,
-					struct page *page __maybe_unused,
-					struct zone *zone __maybe_unused)
+					struct page *page __maybe_unused, struct zone *zone __maybe_unused)
 {
 	return 1;
 }

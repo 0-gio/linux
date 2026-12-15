@@ -86,3 +86,14 @@ config AVM_PA_FUSIV
 	  The module is called avm_pa_fusiv.
 
 	  If unsure, say N.
+
+config NET_SCH_TACK
+        tristate "Ack compression accelerator (Turbo ACK)"
+        help
+          Say Y here if you want to use the turbo ack accelerator which
+          accelerates TCP traffic by merging TCP ACK packets on egress.
+
+          To compile this driver as a module, choose M here: the module
+          will be called sch_tack.
+
+          If unsure, say N.
