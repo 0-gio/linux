@@ -1,12 +1,12 @@
 # vim: set autoread filetype=make:
 #
-# Auto-generated at build-83528
-# while generating for Fritz_Box_HW252a
+# Auto-generated at build-84339
+# while generating for Fritz_Box_HW233a
 #
 ARCH = arm
 export ARCH
 
-ADD_FILE_PID = Fritz_Box_HW252a
+ADD_FILE_PID = Fritz_Box_HW233a
 export ADD_FILE_PID
 
 CROSS_COMPILE = armeb-buildroot-linux-gnueabi-
