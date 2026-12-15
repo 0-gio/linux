@@ -1,12 +1,12 @@
 KERNEL_IMG_NAME	:= .vmlinux
 
-# k/gw >= v1.133 compatibility
-#
-# Arch mips' install target in v4.9 does not support installing a stripped
-# kernel image, thus we enforce building arch/mips/boot/vmlinux.bin and request
-# k/gw to install it into $(INSTALL_PATH)/boot/.
-KGW_LINUX_INSTALL = install&vmlinux.bin
-KGW_LINUX_IMAGE_OVERRIDE = arch/mips/boot/vmlinux.bin
+START_SCRIPT_CAPI := $(FILESYSTEM)/etc/init.d/E41-capi
+START_SCRIPT_PIGLET := $(FILESYSTEM)/etc/init.d/S11-piglet
+
+START_SCRIPTS_ARCH := ""
+
+ADD_FILE_HELPER := $(wildcard add_file_helper/*)
+ADD_FILE_HELPER := $(wildcard scripts/add-file-helper/*)
 
 .lha.options: $(LINUX_KERNEL_BUILDDIR)/System.map
 	rm -f $@
@@ -25,5 +25,27 @@ $(FILESYSTEM)/$(KERNEL_IMG_NAME): $(LINUX_KERNEL_BUILDDIR)/vmlinux
 	# fuer dissassemble-helper in avmterm:
 	echo `nm $< | grep "kallsyms_\(names\|token\|num_syms\|addresses\)"` >> $@
 	echo `file -b -e elf $<` >>$@
+
+
+.PHONY: install_arch_scripts
+install: install_arch_scripts
+install_arch_scripts:
+#	$(foreach script,$(START_SCRIPTS_ARCH),$(call cmd_install,$(script),$(FILESYSTEM)/etc/init.d/))
+
+dtbs = $(wildcard $(LINUX_KERNEL_BUILDDIR)/arch/$(ARCH)/boot/dts/Fritz_Box_*.dtb)
+install: install_dtbs install_envs
+install_dtbs: $(dtbs)
+ifeq ($(dtbs),)
+	$(error No device-tree blobs found!  Is CONFIG_OF_AVM_DT set?)
+endif
+	@echo "  INSTALL generated device tree blobs"
+	$(foreach dtb,$(dtbs),$(call cmd_install,$(dtb),$(FILESYSTEM)/avm_dts/))
+
+envs = $(wildcard $(LINUX_KERNEL_SOURCE)/arch/$(ARCH)/boot/dts/Fritz_Box_*_env.h)
+install_envs: $(envs)
+ifneq ($(envs),)
+	@echo "  INSTALL generated static environments"
+	$(foreach env,$(envs),$(call cmd_install,$(env),$(FILESYSTEM)/avm_dts/$(notdir $(subst _env.h,.env,$(env)))))
+endif
 
 # vim: set ft=make noexpandtab ts=8:

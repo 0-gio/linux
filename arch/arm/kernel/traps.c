@@ -51,6 +51,11 @@
 #include <avm/rte/rte.h>
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_fiq_os.h>
+
+#define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
+#else
+#define _BUILD_AVM_CONTEXT_FUNC(func) func
+#define is_avm_rte() 0
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 static const char *handler[]= {

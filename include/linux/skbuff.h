@@ -849,18 +849,6 @@ void kfree_skb(struct sk_buff *skb);
 void kfree_skb_list(struct sk_buff *segs);
 void skb_tx_error(struct sk_buff *skb);
 void consume_skb(struct sk_buff *skb);
-#ifdef CONFIG_RMNET_SKB_RECYCLER
-int rmnet_skb_recycler_consume(struct sk_buff *skb);
-#else
-static inline int rmnet_skb_recycler_consume(struct sk_buff *skb) { return 0; }
-#endif
-
-#ifdef CONFIG_AVM_SKB_RECYCLER
-int avm_skb_recycler_consume(struct sk_buff *skb);
-#else
-static inline int avm_skb_recycler_consume(struct sk_buff *skb) { return 0; }
-#endif
-
 void  __kfree_skb(struct sk_buff *skb);
 extern struct kmem_cache *skbuff_head_cache;
 extern void kfree_skbmem(struct sk_buff *skb);

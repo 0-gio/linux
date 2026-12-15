@@ -39,10 +39,6 @@ struct rmnet_port_priv_stats {
 	u64 dl_trl_last_seq;
 	u64 dl_trl_count;
 	struct rmnet_agg_stats agg;
-#ifdef CONFIG_RMNET_SKB_RECYCLER
-	u64 skb_recycle_hit;
-	u64 skb_recycle_miss;
-#endif
 };
 
 struct rmnet_egress_agg_params {

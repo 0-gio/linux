@@ -13,7 +13,6 @@
 #
 
 KBUILD_DEFCONFIG := ip22_defconfig
-KBUILD_DTBS      := dtbs
 
 #
 # Select the object file format to substitute into the linker script.
@@ -356,7 +355,7 @@ quiet_cmd_64 = OBJCOPY $@
 vmlinux.64: vmlinux
 	$(call cmd,64)
 
-all:	$(all-y) $(KBUILD_DTBS)
+all:	$(all-y)
 
 # boot
 $(boot-y): $(vmlinux-32) FORCE

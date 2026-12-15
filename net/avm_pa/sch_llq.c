@@ -43,8 +43,6 @@
 #include <net/pkt_cls.h>
 #endif
 
-#include "include/uapi/avm/avm_pa/pkt_sched_llq.h"
-
 /*  LLQ algorithm.
  *  =======================================
  *  The qdisc contains several classes each has assigned
@@ -220,12 +218,9 @@ static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
 	if (llq->filter_list &&
 	    tc_classify(skb, llq->filter_list, &res, false) == 0) {
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
-	if (llq->filter_list &&
-	    tcf_classify(skb, llq->filter_list, &res, false) == 0) {
 #else
 	if (llq->filter_list &&
-	    tcf_classify(skb, llq->block, llq->filter_list, &res, false) == 0) {
+	    tcf_classify(skb, llq->filter_list, &res, false) == 0) {
 #endif
 		cl = llq_find(res.classid, sch);
 		if (cl != 0)
@@ -597,12 +592,8 @@ static void llq_reset(struct Qdisc *sch)
 	llq_trace("llq_reset: done");
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0)
-#define NLA_POLICY_EXACT_LEN(_len) { .len = _len }
-#endif
-
 static const struct nla_policy llq_policy[TCA_LLQ_MAX + 1] = {
-	[TCA_LLQ_OPTIONS] = NLA_POLICY_EXACT_LEN(sizeof(struct tc_llq_copt)),
+	[TCA_LLQ_OPTIONS] = { .len = sizeof(struct tc_llq_copt) },
 };
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
@@ -821,12 +812,7 @@ static void llq_destroy_class(struct llq_class *cl)
 {
 	llq_trace("llq_destroy_class: start");
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 221)
 	qdisc_destroy(cl->q);
-#else
-	qdisc_put(cl->q);
-#endif
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
 	gen_kill_estimator(&cl->tbstats, &cl->rate_est);
 #else
@@ -1197,11 +1183,7 @@ static void llq_class_unlink(struct Qdisc *sch, struct llq_class *cl)
 	llq_trace("llq_remove: end");
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
 static int llq_delete(struct Qdisc *sch, unsigned long arg)
-#else
-static int llq_delete(struct Qdisc *sch, unsigned long arg, struct netlink_ext_ack *extack)
-#endif
 {
 	struct llq_class *cl = (struct llq_class *)arg;
 

@@ -27,11 +27,6 @@
 #include <asm/mach/arch.h>
 #include <asm/mach-types.h>
 
-#if defined(CONFIG_MTD_AVM_MTDRAM)
-int __init avm_mtdram_mem_reserve(void);
-#else
-static inline int avm_mtdram_mem_reserve(void) { return 0; }
-#endif
 
 #ifdef CONFIG_SMP
 extern struct of_cpu_method __cpu_method_of_table[];
@@ -226,9 +221,6 @@ const struct machine_desc * __init setup_machine_fdt(unsigned int dt_phys)
 
 #ifdef CONFIG_ARCH_MULTIPLATFORM
 	DT_MACHINE_START(GENERIC_DT, "Generic DT based system")
-#if defined(CONFIG_MTD_AVM_MTDRAM)
-	.reserve = (void*)avm_mtdram_mem_reserve
-#endif
 	MACHINE_END
 
 	mdesc_best = &__mach_desc_GENERIC_DT;

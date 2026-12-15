@@ -22,12 +22,6 @@ enum generic_ct_dir {
 	GENERIC_CT_DIR_MAX
 };
 
-enum generic_ct_exceptions {
-	GENERIC_CT_NO_EXCEPTION,
-	GENERIC_CT_COUNTER_EXCEPTION,
-	GENERIC_CT_NUM_EXCEPTIONS,
-};
-
 #if IS_ENABLED(CONFIG_AVM_PA_GENERIC_CT_PP_SUPPORT)
 #define GENERIC_CT_DIR_PP_OFFSET GENERIC_CT_DIR_ORIGINAL_PP
 #endif
@@ -50,7 +44,6 @@ extern struct generic_ct *generic_ct_create(void *ct,
 					    struct generic_ct_ops *ops,
 					    gfp_t gfp_mask);
 extern void generic_ct_destroy(struct generic_ct *ct);
-int generic_ct_raise_exception(struct generic_ct *ct, enum generic_ct_exceptions e);
 
 static inline void generic_ct_put(struct generic_ct *ct)
 {

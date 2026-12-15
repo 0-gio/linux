@@ -237,10 +237,18 @@ static int prepare_skb(struct sk_buff *skb)
 
 	/* We're going to create fragments, this cancels GSO.
 	 *
-	 * If the egress is cabapble of handling GSO, then we pass that packets.
-	 * However, if not, then we must cancel GSO and perform fragmentation.
+	 * It would probably be better to not fragment and let GSO handle it,
+	 * which possibly creates (TCP) segments instead of IP fragments.
+	 *
+	 * However we lack a proper mechanism to detect GSO support on egress
+	 * for any type of encapsulation.
+	 *
+	 * On the other hand, we're called only if fragmentation is permitted. Most
+	 * of the time this implies UDP, and here GSO will just create IP fragments
+	 * as well including software checksumming. So for UDP I strongly believe this
+	 * code performs better because we're more specialized.
 	 */
-	skb_gso_reset(skb);
+	skb_shinfo(skb)->gso_size = 0;
 	if (skb->ip_summed == CHECKSUM_PARTIAL)
 		return skb_checksum_help(skb);
 
@@ -251,17 +259,6 @@ struct sk_buff *avm_pa_fragment(struct avm_pa_egress *egress, struct sk_buff *sk
 {
 	u16 total_len, ip_version;
 
-	/* If skb is gso, then prepare_skb() will reset that.
-	 * Unless we want to pass gso packets to the pid, that is.
-	 */
-	if (egress->flags & (1<<PA_EG_GSO_OK) && skb_is_gso(skb))
-		return skb;
-
-	/* Caveat: We don't specifically check for IP_DF here. This is done
-	 * in pa_egress_size_check() so that too-large packets are passed to
-	 * the slow path.. So care must be taken that that function has a good
-	 * idea of the final packet size.
-	 */
 	ip_version = get_outer_ipversion(egress);
 
 	/* skb->protocol may not be set yet */

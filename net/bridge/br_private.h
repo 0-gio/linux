@@ -363,7 +363,6 @@ struct net_bridge
 	__be16				vlan_proto;
 	u16				default_pvid;
 #endif
-	bool				mtu_set_by_user;
 };
 
 struct br_input_skb_cb {
@@ -523,7 +522,7 @@ int br_add_bridge(struct net *net, const char *name);
 int br_del_bridge(struct net *net, const char *name);
 int br_add_if(struct net_bridge *br, struct net_device *dev);
 int br_del_if(struct net_bridge *br, struct net_device *dev);
-void br_mtu_auto_adjust(struct net_bridge *br);
+int br_min_mtu(const struct net_bridge *br);
 netdev_features_t br_features_recompute(struct net_bridge *br,
 					netdev_features_t features);
 void br_port_flags_change(struct net_bridge_port *port, unsigned long mask);

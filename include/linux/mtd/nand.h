@@ -204,13 +204,6 @@ typedef enum {
  */
 #define NAND_USE_BOUNCE_BUFFER	0x00100000
 
-/*
- * NAND SPI device uses two planes and needs to set a plane select bit on
- * "program load" commands according to the page which will be written by
- * the "program execute" command
- */
-#define NAND_MXIC_PLANE_SELECT	0x00200000
-
 /* Options set by nand scan */
 /* Nand scan has allocated controller struct */
 #define NAND_CONTROLLER_ALLOC	0x80000000

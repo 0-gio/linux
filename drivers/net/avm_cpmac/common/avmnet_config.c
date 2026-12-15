@@ -1141,6 +1141,7 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
 #   if defined(CONFIG_AVM_PA)
     {
         struct avm_pa_pid_cfg *pid_cfg;
+        struct avm_pa_vpid_cfg *vpid_cfg;
         int register_res = -1;
 
         AVMNET_INFO("[%s] registering device %s with AVM PA.\n", __func__,
@@ -1150,9 +1151,19 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
         if (!pid_cfg)
         return -ENOMEM;
 
-        snprintf(pid_cfg->name, sizeof(pid_cfg->name), "%s", avm_dev->device->name);
+        vpid_cfg = kzalloc(sizeof(struct avm_pa_vpid_cfg), GFP_KERNEL);
+        if (!vpid_cfg){
+            kfree(pid_cfg);
+            return -ENOMEM;
+        }
+
         pid_cfg->default_mtu = 1590;
+        vpid_cfg->v4_mtu = 1500;    /*--- JZ-49321 ---*/
+        vpid_cfg->v6_mtu = 1500;
         pid_cfg->framing = avm_pa_framing_dev;
+        snprintf(pid_cfg->name, sizeof(pid_cfg->name), "%s", avm_dev->device->name);
+        snprintf(vpid_cfg->name, sizeof(pid_cfg->name), "%s", avm_dev->device->name);
+
         pid_cfg->tx_arg = avm_dev->device;
         pid_cfg->tx_func = pa_dev_transmit;
 
@@ -1173,6 +1184,16 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
         }
         if (register_res < 0){
             AVMNET_ERR("[%s]: failed to register PA PID for device %s\n", __func__, avm_dev->device->name);
+            kfree(vpid_cfg);
+            kfree(pid_cfg);
+            return register_res;
+        }
+
+        register_res = avm_pa_dev_vpid_register(AVM_PA_DEVINFO(avm_dev->device), vpid_cfg);
+        if (register_res < 0){
+            AVMNET_ERR("[%s]: failed to register PA VPID for device %s\n", __func__, avm_dev->device->name);
+            avm_pa_dev_unregister(AVM_PA_DEVINFO(avm_dev->device), NULL);
+            kfree(vpid_cfg);
             kfree(pid_cfg);
             return register_res;
         }
@@ -1196,6 +1217,7 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
                 if(phy == NULL){
                     AVMNET_ERR("[%s] Failed to query for module for '%s'\n", __func__, avm_dev->device->name);
                     avm_pa_dev_unregister(AVM_PA_DEVINFO(avm_dev->device), NULL);
+                    kfree(vpid_cfg);
                     kfree(pid_cfg);
                     return -EFAULT;
                 }
@@ -1235,6 +1257,7 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
         }
 #   endif /*--- #if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA) --- */
 
+        kfree(vpid_cfg);
         kfree(pid_cfg);
         AVMNET_INFO("[%s] %s hard_header_len after setup %d.\n", __func__, avm_dev->device->name, avm_dev->device->hard_header_len );
     }
@@ -1260,7 +1283,7 @@ void avmnet_destroy_netdevice(avmnet_device_t *avm_dev) {
     avmnet_mcfw_exit(avm_dev);
 #endif
 
-    // unregister_netdev uebernimmt implizit das entfernen der AVM_PA pid
+    // unregister_netdev uebernimmt implizit das entfernen der AVM_PA vpid u. pid
     unregister_netdev( avm_dev->device );
     free_netdev( avm_dev->device );
     avm_dev->device = NULL;

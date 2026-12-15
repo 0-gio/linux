@@ -33,8 +33,6 @@
 #include <linux/mm.h>
 #include <linux/gfp.h>
 #include <linux/sizes.h>
-#include <linux/of_reserved_mem.h>
-#include <linux/memblock.h>
 
 #include <asm/avm_enh/avm_tz.h>
 
@@ -680,7 +678,6 @@ static int qca_tzlog_probe(struct platform_device *pdev)
 	struct tz_hvc_log_struct *tz_hvc_log;
 	struct page *page_buf;
 	struct device_node *np = pdev->dev.of_node;
-	struct reserved_mem *rmem;
 
 	tz_hvc_log = (struct tz_hvc_log_struct *)
 			kzalloc(sizeof(struct tz_hvc_log_struct), GFP_KERNEL);
@@ -833,22 +830,6 @@ static int qca_tzlog_probe(struct platform_device *pdev)
 	} else {
 		printk("TZ Log : Will warn on Access Violation, as paniconaccessviolation is not set\n");
 	}
-
-#ifdef CONFIG_AVM_TZ_TYPE_ATF_RTE
-	/*
-	 * If we have an older TrustZone (major version <7),
-	 * then the reserved memory block from the device tree
-	 * is unnecessary, so free it.
-	 */
-	np = of_find_node_by_name(NULL, "tzlog");
-	rmem = of_reserved_mem_lookup(np);
-	if (rmem && avm_tz_version_compare("7.0.0.0") >= 0) {
-		pr_info("removing reserved memory node: tzlog\n");
-		memblock_free(rmem->base, rmem->size);
-		memblock_add(rmem->base, rmem->size);
-	}
-#endif
-
 	return 0;
 
 remove_debugfs:

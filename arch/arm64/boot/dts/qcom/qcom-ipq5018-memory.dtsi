@@ -232,5 +232,13 @@
 			size = <0x0 0x1800000>;
 			status = "disabled";
 		};
+
+		wlan_cma_5G_1: wlan_cma_5G_1@2 {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0 0x1800000>;
+			status = "disabled";
+		};
+
 	};
 };

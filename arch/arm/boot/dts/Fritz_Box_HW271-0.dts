@@ -135,7 +135,7 @@
 			location = <2>;
 		};
 
-		box-fon-dect@0 {
+		box-fon@0 {
 			compatible = "avm,hui-generic-led-gpio";
 			gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>;
 			location = <3>;

@@ -3,25 +3,74 @@
 #ifndef __AVM_PROM_CONFIG_H__
 #define __AVM_PROM_CONFIG_H__
 
-#include <linux/types.h>
-#include <uapi/avm/enh/prom_uapi.h>
-/* including legacy to both include old names and avm_prom_config_type */
-#include <avm/enh/prom_config_legacy.h>
+#include <linux/module.h>
 
 struct mtd_info;
 struct block_device;
 
-#define AVM_PROM_CONFIG_NONE 0xff
+enum avm_prom_config_type {
+	WLAN = 0,
+	DECT = 1,
+	WLAN2 = 2,
+	ZERTIFIKATE = 3,
+	DOCSIS = 4,
+	DSL = 5,
+	PROLIFIC = 6,
+	WLAN_ZIP = 7,
+	WLAN2_ZIP = 8,
+	ZERTIFIKATE2 = 9,
+	ZERTIFIKATE3 = 10,
+	ZERTIFIKATE4 = 11,
+	FINAL = 12,
+	PRODCERT1 = 13,
+	PRODCERT2 = 14,
+	PRODCERT3 = 15,
+	PRODCERT4 = 16,
+	PRODENV = 17,
+	WLAN3_ZIP = 18,
+	WLAN3 = 19,
+	AVMZERTIFIKATE = 20,
+	LRWPAN = 21,
+	AVM_PROM_NUM_TYPES
+};
 
-extern const char *const avm_prom_config_type_name[AVM_PROM_MAX_TYPE];
+extern const char *const avm_prom_config_type_name[AVM_PROM_NUM_TYPES];
 
-/* For legacy devices w/o devicetree: */
-#define AVM_PROM_CONFIG_LEGACY_ENTRY_COUNT 8
-#define AVM_PROM_CONFIG_LEGACY_OFFSET_MASK 0x1ffff
-extern
-unsigned int (*avm_prom_config_offsets)[AVM_PROM_CONFIG_LEGACY_ENTRY_COUNT] __initdata;
+struct avm_prom_config_device;
+struct avm_prom_mtd_device;
+struct avm_prom_block_device;
 
-struct avm_prom_config_packed_locator {
+/**
+ * Set the prom config storage device.
+ *
+ * @param prom_dev	The device
+ * @return 0 on success
+ */
+extern int avm_prom_config_add_device(struct avm_prom_config_device *prom_dev);
+
+/**
+ * Set an mtd device as the prom config storage device.
+ *
+ * @param prom_mtd	The prom mtd device
+ * @return 0 on success
+ */
+extern int avm_prom_config_add_mtd_device(struct avm_prom_mtd_device *prom_mtd);
+
+/**
+ * Set a block device as the prom config storage device.
+ *
+ * @param prom_bdev	The prom block device
+ * @return 0 on success
+ */
+extern int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev);
+
+struct avm_prom_config_device_ops {
+	ssize_t (*read)(struct avm_prom_config_device *prom_dev,
+			loff_t offset, void *buf, size_t len);
+	loff_t (*lba_to_ofs)(struct avm_prom_config_device *prom_dev, u32 lba);
+};
+
+struct avm_prom_config_loc {
 	u32	offset;
 	u32	len;
 	u32	align_at;
@@ -29,6 +78,7 @@ struct avm_prom_config_packed_locator {
 
 struct avm_prom_config_device {
 	const struct avm_prom_config_device_ops *ops;
+	struct avm_prom_config_loc loc;
 };
 
 struct avm_prom_mtd_device {
@@ -39,12 +89,6 @@ struct avm_prom_mtd_device {
 struct avm_prom_block_device {
 	struct avm_prom_config_device prom_dev;
 	struct block_device *bdev;
-};
-
-struct avm_prom_config_device_ops {
-	ssize_t (*read)(struct avm_prom_config_device *prom_dev,
-			loff_t offset, void *buf, size_t len);
-	loff_t (*to_loff_t)(struct avm_prom_config_device *prom_dev, u32 dev_offset);
 };
 
 /**
@@ -59,34 +103,21 @@ struct avm_prom_config_device_ops {
 extern ssize_t avm_prom_raw_read_config(loff_t offset, void *buf, size_t len);
 
 /**
- * Load packed config data from a generic device at given location.
+ * Load one config entry header at the specified offset.
  *
- * @param prom_mtd	The prom mtd device
- * @param locat         Location info
+ * @note This only loads meta data and creates a procfs file for the entry.
+ * @param offset Offset into the mtd/block device
  * @return 0 on success
  */
-extern int avm_prom_config_load_packed(struct avm_prom_config_device *prom_dev,
-				       struct avm_prom_config_packed_locator *locat);
+extern int avm_prom_load_config_entry(loff_t offset);
 
 /**
- * Load packed config data from mtd device at given location.
+ * Load all config entries.
  *
- * @param prom_mtd	The prom mtd device
- * @param locat         Location info
+ * @note This only loads meta data and creates procfs files for the entries.
  * @return 0 on success
  */
-extern int avm_prom_config_load_mtd_packed(struct avm_prom_mtd_device *prom_mtd,
-					   struct avm_prom_config_packed_locator *locat);
-
-/**
- * Load packed config data from block device at given location.
- *
- * @param prom_bdev	The prom block device
- * @param locat         Location info
- * @return 0 on success
- */
-extern int avm_prom_config_load_blkdev_packed(struct avm_prom_block_device *prom_bdev,
-					      struct avm_prom_config_packed_locator *locat);
+extern int avm_prom_load_config_entries(void);
 
 /**
  * Checks if a config with the given type is available.

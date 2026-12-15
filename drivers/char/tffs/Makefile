@@ -6,10 +6,9 @@
 obj-$(CONFIG_TFFS)	+= init.o   \
                        fops.o   \
                        core.o   \
+                       intern.o \
                        proc.o   \
                        stat.o
-
-obj-$(CONFIG_TFFS_DEV_MTDNAND)	+= nand_stat.o
 
 # FIXME: Temporary hack to keep nand.c clean from no oob stuff.
 ifeq ($(CONFIG_TFFS_NAND_V31),y)
@@ -18,10 +17,24 @@ else
 	obj-$(CONFIG_TFFS_DEV_MTDNAND)      += nand.o
 endif
 obj-$(CONFIG_TFFS_DEV_LEGACY)       += legacy.o
-obj-$(CONFIG_TFFS_DEV_CLIENT)       += remote_client.o
-obj-$(CONFIG_TFFS_DEV_SERVER)       += remote_srv.o
+obj-$(CONFIG_TFFS_DEV_REMOTE)       += remote_client.o remote_srv.o
 obj-$(CONFIG_TFFS_DEV_CACHE)        += cache.o
 obj-$(CONFIG_TFFS_DEV_EFI)          += efi.o
 obj-$(CONFIG_TFFS_EFI_SYNC)         += efi_sync.o
-obj-$(CONFIG_TFFS_ENV)              += env.o
 obj-$(CONFIG_TFFS_PANIC_LOG)        += panic.o
+
+extra-y         += supportdata
+
+quiet_cmd_install = INSTALL $< -> $@
+      cmd_install = ( test -d $(dir $@) || mkdir -p $(dir $@) ) && cp -p $< $@
+
+quiet_cmd_set_executable = CHMOD+x $@
+      cmd_set_executable = chmod +x $@
+
+$(INSTALL_MOD_PATH)/bin/supportdata.tffs: $(src)/supportdata.tffs FORCE
+	$(call if_changed,install)
+	$(call if_changed,set_executable)
+
+PHONY += $(obj)/supportdata
+$(obj)/supportdata: $(INSTALL_MOD_PATH)/bin/supportdata.tffs
+

@@ -12,7 +12,6 @@
 
 #include <asm/avm_enh/avm_crash_handling.h>
 
-#include <avm/rte/rte.h>
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
@@ -54,8 +53,12 @@ static inline void write_gic_pin(int pinNr, int regtype, int bits_to_use,
 	uint32_t mask = group_mask(bits_to_use) << shift;
 	uint32_t temp;
 
-	if (!is_atomic)
-		rte_raw_spin_lock_irqsave(&irq_controller_lock, flags);
+	if (!is_atomic) {
+		if (IS_ENABLED(CONFIG_AVM_FASTIRQ_TZ))
+			raw_spin_lock(&irq_controller_lock);
+		else
+			firq_raw_spin_lock_irqsave(&irq_controller_lock, flags);
+	}
 
 	temp = rte_gicd_read(reg);
 	temp &= ~mask;
@@ -65,8 +68,12 @@ static inline void write_gic_pin(int pinNr, int regtype, int bits_to_use,
 
 	dmb();
 
-	if (!is_atomic)
-		rte_raw_spin_unlock_irqrestore(&irq_controller_lock, flags);
+	if (!is_atomic) {
+		if (IS_ENABLED(CONFIG_AVM_FASTIRQ_TZ))
+			raw_spin_unlock(&irq_controller_lock);
+		else
+			firq_raw_spin_unlock_irqrestore(&irq_controller_lock, flags);
+	}
 }
 
 /*------------------------------------------------------------------------------------------*/
@@ -262,7 +269,8 @@ void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
 	set_ICDICER(pinNr, 1, IS_ATOMIC);
 	udelay(5);
 
-	val = cpumask_bits(cpumask)[0];
+	for_each_cpu(cpu, cpumask)
+		val = cpumask_bits(cpumask)[0];
 
 	set_ICDIPTR(pinNr, val, IS_ATOMIC);
 	set_ICDIPR(pinNr, prio, IS_ATOMIC);

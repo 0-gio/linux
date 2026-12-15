@@ -58,7 +58,7 @@
 #include <asm/barrier.h>
 #if defined(CONFIG_AVM_FASTIRQ_DEBUG) 
 #include <asm/avm_enh/avm_fiq.h>
-#define AVM_CHECK_LINUX_CONTEXT() do { if (is_cpu_mode_fiq()) { pr_emerg("ERROR: fiq-context 0x%08lx 0x%08lx\n", _THIS_IP_, _RET_IP_);} } while(0)
+#define AVM_CHECK_LINUX_CONTEXT() do { if (is_cpu_mode_fiq()) { printk_linux(KERN_ERR"ERROR: fiq-context 0x%08lx 0x%08lx\n", _THIS_IP_, _RET_IP_);} } while(0)
 #else/*--- #if defined(CONFIG_AVM_FASTIRQ_DEBUG)  ---*/
 #define AVM_CHECK_LINUX_CONTEXT()
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ_DEBUG)  ---*/

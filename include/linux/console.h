@@ -116,6 +116,7 @@ static inline int con_debug_leave(void)
 #define CON_ANYTIME	(16) /* Safe to call when cpu is offline */
 #define CON_BRL		(32) /* Used for a braille device */
 #define CON_EXTENDED	(64) /* Use the extended output format a la /dev/kmsg */
+#define CON_MUTED	(128) /* mute console output */
 
 struct console {
 	char	name[16];
@@ -155,6 +156,10 @@ extern void console_flush_on_panic(void);
 extern struct tty_driver *console_device(int *);
 extern void console_stop(struct console *);
 extern void console_start(struct console *);
+extern void console_mute(struct console *);
+extern void console_mute_nolock(struct console *);
+extern void console_unmute(struct console *);
+extern void console_unmute_nolock(struct console *);
 extern int is_console_locked(void);
 extern int braille_register_console(struct console *, int index,
 		char *console_options, char *braille_options);

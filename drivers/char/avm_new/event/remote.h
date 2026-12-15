@@ -7,12 +7,20 @@
 #define REMOTE_EVENT_PUMA7_X86
 #endif
 
+#if defined(CONFIG_X86) && defined(CONFIG_AVM_EVENTNODE_PUMA6)
+#define REMOTE_EVENT_PUMA6_X86
+#endif
+
 #if defined(CONFIG_ARM) && defined(CONFIG_AVM_EVENTNODE_PUMA7)
 #define REMOTE_EVENT_PUMA7_ARM
 #endif
 
+#if defined(CONFIG_ARM) && defined(CONFIG_AVM_EVENTNODE_PUMA6)
+#define REMOTE_EVENT_PUMA6_ARM
+#endif
+
 #include "internal.h"
-#if defined(CONFIG_AVM_EVENTNODE_PUMA7)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
 /**
  * An/Abmelden  an der andern CPU
  */
@@ -34,13 +42,13 @@ int avm_event_remote_source_trigger(struct _avm_event_source *event_source,
 int avm_event_remote_notifier(struct _avm_event_open_data *open_data,
 			      struct _avm_event_cmd_param_trigger *data);
 
-#else
+#else /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
 
 #define avm_event_remote_source_register(source_handle, name, id_mask)       (0)
 #define avm_event_remote_source_release(source_handle, id_mask)              (0)
 #define avm_event_remote_source_trigger(event_source, id, data_length, data) (0)
 #define avm_event_remote_notifier(open_data, data)                           (0)
-#endif
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
 
 /**
  * wird von der Remoteschnittstelle aufgerufen in handle_remote_source_register_request()

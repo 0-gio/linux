@@ -5,7 +5,6 @@
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
 #include <avm/tffs/tffs.h>
-#include <avm/compat/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/sched.h>
 
@@ -273,7 +272,7 @@ static void tffs_statistic(char *buf, unsigned int buflen, unsigned int reset)
  */
 static int tffsstat_show(struct seq_file *seq, void *data)
 {
-	no_printk(KERN_DEBUG "%s %p %p\n", __func__, seq->private, data);
+	/*--- printk("%s %p %p\n", __func__, seq->private, data); ---*/
 	if (seq->private) {
 		seq_printf(seq, "%s", (char *)seq->private);
 	}
@@ -309,18 +308,21 @@ static int tffsstat_release(struct inode *inode, struct file *file)
 
 /**
  */
-static const struct proc_ops tffsstat_ops = {
-	.proc_open	= tffsstat_open,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
-	.proc_release	= tffsstat_release,
+static const struct file_operations tffsstat_fops = {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+	.owner = THIS_MODULE,
+#endif
+	.open	 = tffsstat_open,
+	.read	 = seq_read,
+	.llseek	 = seq_lseek,
+	.release = tffsstat_release,
 };
 
 /**
  */
 static int tffs_procstat_init(void)
 {
-	proc_create("tffs_stat", 0444, NULL, &tffsstat_ops);
+	proc_create("tffs_stat", 0444, NULL, &tffsstat_fops);
 	return 0;
 }
 late_initcall(tffs_procstat_init);

@@ -36,11 +36,7 @@
 #if defined(PROFILING_PERFORMANCE_COUNTER_SUPPORT)
 
 #if defined(CONFIG_AVM_FASTIRQ) && defined(CONFIG_ARCH_ARM_QCOM)
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/avm_tz.h>
-#else
 #include <asm/avm_enh/avm_tz.h>
-#endif
 #endif
 
 static void arm_profiling_special_enable(enum _simple_profile_enable_mode on,
@@ -311,7 +307,7 @@ static void update_simple_perfstat(struct _simple_perfstat *simple_perfstat,
  */
 static unsigned int arm_get_performance_counter_nr(void)
 {
-#if defined(CONFIG_MACH_PUMA7)
+#if ((defined CONFIG_MACH_PUMA6 ) || (defined CONFIG_MACH_PUMA7))
 	uint32_t p_cnts = 2;
 #else
 	uint32_t p_cnts = (read_p15_performance_monitor_control() >> 11) & 0x1F;
@@ -1079,7 +1075,7 @@ static void roundrobin_performance_statistic_processor(
 	}
 	cnt_per_sec = norm_per_sec(cycle_cnt, time);
 
-#if defined(CONFIG_MACH_PUMA7)
+#if ((defined CONFIG_MACH_PUMA6 ) || (defined CONFIG_MACH_PUMA7))
 	instr_cnt = sum_roundrobin_perfcount_by_event(PM_EVENT_INST_EXEC, table,
 						      &time);
 #else
@@ -1094,7 +1090,7 @@ static void roundrobin_performance_statistic_processor(
 		if (format) {
 			switch (norm_factor) {
 			case NORMED_BY_FREQUENCY:
-#if defined(CONFIG_MACH_PUMA7)
+#if ((defined CONFIG_MACH_PUMA6 ) || (defined CONFIG_MACH_PUMA7))
 				norm_value = /*cpufreq_quick_get(cpu) */
 					PAL_sysClkcGetFreq(
 						PAL_SYS_CLKC_ARM); /* Hz */

@@ -25,7 +25,6 @@
 #include "debug.h"
 #include <avm/capi_oslib/oslib.h>
 #include <avm/capi_oslib/new.h>
-#include <avm/compat/misc.h>
 #include "appl.h"
 #include "host.h"
 #include "capi_oslib.h"
@@ -112,7 +111,7 @@ int __init capi_oslib_file_init(void)
 #if defined(CAPIOSLIB_UDEV)
 	/*--- Geraetedatei anlegen: ---*/
 	capi_oslib.osclass = class_create(THIS_MODULE, "capi_oslib");
-	device_create(capi_oslib.osclass, NULL, capi_oslib.device, NULL, "capi_oslib");
+	device_create(capi_oslib.osclass, NULL, 1, NULL, "%s%d", "capi", 0);
 #endif/*--- #if defined(CAPIOSLIB_UDEV) ---*/
 	return 0;
 }
@@ -127,7 +126,7 @@ void capi_oslib_file_cleanup(void)
 	capi_oslib_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 #if defined(CAPIOSLIB_UDEV)
-	device_destroy(capi_oslib.osclass, capi_oslib.device);
+	device_destroy(capi_oslib.osclass, 1);
 	class_destroy(capi_oslib.osclass);
 #endif/*--- #if defined(CAPIOSLIB_UDEV) ---*/
 	cdev_del(capi_oslib.cdev); /* Delete char device */
@@ -583,12 +582,12 @@ static ssize_t capi_oslib_write(struct file *filp, const char __user *write_buff
 
 	/*--- DEB_ERR("[write]%s msg readed write_length=%u rest_len=%u header-length=%u\n", current->comm, write_length, rest_len, copy_word_from_le_aligned((unsigned char *)&header->Length)); ---*/
 	if (write_length < sizeof(struct __packed _capi_message_header)) {
-		DEB_ERR("[write]%s write_lengh < %zu\n", current->comm, sizeof(struct __packed _capi_message_header));
+		DEB_ERR("[write]%s write_lengh < %u\n", current->comm, sizeof(struct __packed _capi_message_header));
 		open_data->last_error = ERR_IllegalMessage;
 		return -EIO;
 	}
 	if (sizeof(*header) != 8) {
-		DEB_ERR("[write]%s capi header should be %d is %zd\n", current->comm, 8, sizeof(*header));
+		DEB_ERR("[write]%s capi header should be %d is %d\n", current->comm, 8, sizeof(*header));
 	}
 	if (down_interruptible(&capi_oslib_sema)) {
 		DEB_ERR("[write]%s down_interruptible() failed\n", current->comm);
@@ -632,7 +631,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char __user *write_buff
 #if defined(CAPIOSLIB_CHECK_LATENCY)
 			/*--- capi_generate_timestamp(0x20 + (open_data->ApplId & 0x1F), b3data, b3datalen); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
-			copy_data_b3_pointer_to_le_aligned(C->capi_message_part.data_b3_req, b3data);
+			copy_dword_to_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Data, (unsigned int)b3data);
 			rest_len = 0;
 			/*--- DEB_INFO("[b3_req] len=%u h=0x%x\n", b3datalen, C->capi_message_part.data_b3_req.Handle); ---*/
 		/*--- } else if(CA_IS_DATA_B3_RESP(data)) { ---*/
@@ -706,7 +705,8 @@ capi_oslib_read_retry:
 			struct __packed _capi_message *C = (struct __packed _capi_message *)rx_buffer;
 
 			if (CA_IS_DATA_B3_IND(rx_buffer)) {
-				unsigned char *data = copy_data_b3_pointer_from_le_aligned(C->capi_message_part.data_b3_ind);
+				unsigned char *data = (unsigned char *)copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Data);
+				/*--- unsigned char *data = C->capi_message_part.data_b3_ind.Data;   ---*/
 				unsigned int datalen = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
 
 #if defined(CAPIOSLIB_CHECK_LATENCY)
@@ -718,7 +718,7 @@ capi_oslib_read_retry:
 					memcpy(rx_buffer + rx_buffer_length, data, datalen);
 					rx_buffer_length += datalen;
 				} else {
-					DEB_ERR("[read]%s buffer too short: rx_buffer_length=%u datalen=%u max_read_length=%zu\n", current->comm, rx_buffer_length, datalen, max_read_length);
+					DEB_ERR("[read]%s buffer too short: rx_buffer_length=%u datalen=%u max_read_length=%u\n", current->comm, rx_buffer_length, datalen, max_read_length);
 					open_data->last_error = ERR_MessageToSmall;
 					up(&capi_oslib_sema);
 					return -EIO;
@@ -883,7 +883,7 @@ long capi_oslib_ioctl(struct file *filp, unsigned int cmd, unsigned long args)
 					nr, size, current->comm);
 				return -EFAULT;
 			}
-			DEB_INFO("[register] size=%u sizeof(capi_register_params)=%zu sizeof(struct _extended_register)=%zu\n",
+			DEB_INFO("[register] size=%u sizeof(capi_register_params)=%u sizeof(struct _extended_register)=%u\n",
 				 size, sizeof(capi_register_params), sizeof(struct _extended_register));
 
 			if (size < sizeof(capi_register_params) + sizeof(struct _extended_register)) {

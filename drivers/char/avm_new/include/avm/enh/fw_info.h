@@ -15,7 +15,6 @@
  */
 
 extern __init void avm_fw_info_init(void);
-extern __init int avm_fw_info_print_banner(void);
 
 enum avm_fw_buildtype {
 	avm_fw_buildtype_unknown  = -1,

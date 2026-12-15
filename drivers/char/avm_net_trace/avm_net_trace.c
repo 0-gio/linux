@@ -12,6 +12,7 @@
 #include <linux/sched.h>
 #include <linux/poll.h>
 #include <linux/interrupt.h>
+#include <asm/mach_avm.h>
 
 struct avm_net_trace avm_net_trace[MAX_AVM_NET_TRACE_DEVICES];
 DEFINE_SPINLOCK(avm_net_trace_lock);
@@ -340,11 +341,7 @@ static ssize_t avm_net_device_read (
 		}
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 18)
 		{
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
-			struct __kernel_old_timeval stamp;
-#else
 			struct timeval stamp;
-#endif
 			skb_get_timestamp(skb, &stamp);
 			hdr.hdr.ts_sec = stamp.tv_sec;
 	  		hdr.hdr.ts_usec = stamp.tv_usec;

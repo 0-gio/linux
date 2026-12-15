@@ -133,13 +133,8 @@ avmnet_module_t hw263_module_eth0 ____cacheline_aligned =
     .type           = avmnet_modtype_phy,
     .priv           = NULL,
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_INTERNAL 
-                                 | AVMNET_CONFIG_FLAG_MDIOADDR
-                                 /* No Aneg WAR for JZ-129622 */
-                                 | AVMNET_CONFIG_FLAG_PHY_MODE_CONF,
-                        .mode_conf = ( ADVERTISED_100baseT_Full
-                                       | ADVERTISED_TP
-                                       ),
-                        .mdio_addr = 0,
+                                 | AVMNET_CONFIG_FLAG_MDIOADDR,
+                                 .mdio_addr = 0, 
                       },
 
     AR803X_STDFUNCS,

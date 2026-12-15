@@ -628,17 +628,6 @@ config LEDS_WNDR3700_USB
 	  This option enables support for the USB LED found on the
 	  NETGEAR WNDR3700 board.
 
-config AVM_LEDS_QCA833X
-	tristate "AVM QCA833X LED driver"
-	help
-	  This option enables the use of the AVM QCA833X led-class.
-
-	  The purpose of this driver is to provide a way to control the
-	  LEDs on the AVM QCA833X switch. The led-class requires a pointer to
-	  a set-led-state function, which is provided by the vendor module. It
-	  allows control of up to 9 LEDs with an ID in the range of 0-8 on the
-	  switch.
-
 config LEDS_RB750
 	tristate "LED driver for the Mikrotik RouterBOARD 750"
 	depends on LEDS_CLASS && ATH79_MACH_RB750

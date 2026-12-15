@@ -44,7 +44,6 @@
 #endif
 #include <avm/sammel/debug.h>
 #include <avm/sammel/simple_mempool.h>
-#include <avm/sammel/page_statistics.h>
 #include <asm/mach_avm.h>
 #include <asm/sections.h>
 #include <asm/page.h>
@@ -556,8 +555,10 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 	} else if(PageReserved(page)) {
 		snprintf(txt, txtlen, "[page: type:reserved]");
 	} else if((atomic_read(&page->_count))) {
-		unsigned long current_pc = avm_get_page_current_pc(page);
-
+		unsigned long current_pc = 0;
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		current_pc = avm_get_page_current_pc(page);
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 		if(current_pc) {
 			snprintf(sym, sizeof(sym), " by:%pS", (void *)current_pc);
 		} else {
@@ -1146,6 +1147,12 @@ static int __init alignment_init(void) {
 			unalignment_proc_read,
 			NULL);
 
+#if !defined(CONFIG_ATH79_MACH_AVM_HW238)
+	if(avm_fw_is_internal()) {
+		developer_ai_usermode   = UNALIGNED_WARN;
+		developer_ai_kernelmode = UNALIGNED_WARN;
+	}
+#endif
 	return ret;
 }
 __initcall(alignment_init);

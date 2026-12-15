@@ -88,13 +88,13 @@ enum CA_RESTARTTIMER {
 struct capi_timer {
 	unsigned int  Start;
 	unsigned int  Tics;
-	size_t Param;
-	enum CA_RESTARTTIMER (*Func)(size_t param);
+	unsigned int  Param;
+	enum CA_RESTARTTIMER (*Func)(unsigned int param);
 };
 
 void CA_TIMER_POLL(void);
 int CA_TIMER_STOP(unsigned int index);
-unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, size_t _Param, enum CA_RESTARTTIMER (*_Func)(size_t param));
+unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsigned int _Param, enum CA_RESTARTTIMER (*_Func)(unsigned int param));
 void CA_TIMER_DELETE(void);
 int CA_TIMER_NEW(unsigned int MaxTimer);
 

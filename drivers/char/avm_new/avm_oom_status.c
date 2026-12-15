@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
+#include <linux/version.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/mm.h>
 #endif
@@ -15,25 +15,17 @@
 #include <linux/highmem.h>
 #include <linux/proc_fs.h>
 
-#include <avm/compat/misc.h>
-#include <avm/rte/rte.h>
 #include <avm/enh/reboot_status.h>
 #include <avm/sammel/debug.h>
 #include <avm/sammel/simple_proc.h>
 #include <avm/sammel/helpers.h>
-#include <avm/sammel/page-statistics.h>
 #include <avm/enh/semi_seq.h>
 #include "avm_sammel.h"
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0)
-#define show_mem() show_mem(0)
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
-#define show_mem() show_mem(0, NULL)
-#endif
 
 static int oom_notify(struct notifier_block *self, unsigned long dummy,
 		      void *param);
 extern void show_slab(void) __attribute__((weak));
+extern int sysctl_panic_on_oom;
 static unsigned long oom_show_jiffies;
 
 ATOMIC_NOTIFIER_HEAD(oom_info_chain);
@@ -55,6 +47,16 @@ static struct notifier_block oom_nb = {
 	.priority = 0,
 };
 
+#if defined(TAINT_ALLOC_FAIL)
+static int panic_notify(struct notifier_block *self, unsigned long dummy,
+			void *param);
+
+static struct notifier_block panic_nb = {
+	.notifier_call = panic_notify,
+	.priority = 0,
+};
+#endif
+
 /**
  * @brief OOM-Retry uesfull on boxes with less user-applications
  * - OOM-Count will be reseted, is 100 s no OOM occur
@@ -71,7 +73,7 @@ static unsigned int oom_retry(void)
 		oom_jiffies = jiffies;
 		count_oom = 1;
 		pr_emerg("\nERROR: OOM [#%u] retry\n", count_oom);
-		show_avm_page_statistic(false);
+		show_avm_page_statistic(0);
 		return 1;
 	}
 	if (count_oom++ >= 5) {
@@ -102,19 +104,59 @@ static int oom_notify(struct notifier_block *self,
 		mb();
 		if (sysctl_panic_on_oom) {
 			bust_spinlocks(1);
+#if defined(TAINT_ALLOC_FAIL)
+			// This should probbably be set at this point, but force it
+			// to always print the memstat
+			add_taint(TAINT_ALLOC_FAIL, LOCKDEP_STILL_OK);
+#endif
 			avm_set_reset_status(RS_OOM);
 			avm_stack_check(NULL);
 #if defined(CONFIG_AVM_WATCHDOG)
 			set_watchdog_in_progress();
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 			console_verbose();
+#if !defined(TAINT_ALLOC_FAIL)
 			avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
+#endif
 			/*--- make panic here - because oom-kernel infos obsolete ---*/
 			panic("Out of memory: panic_on_oom is enabled\n");
 		}
 	}
 	return NOTIFY_OK;
 }
+
+#if defined(TAINT_ALLOC_FAIL)
+static int panic_notify(struct notifier_block *self,
+			unsigned long dummy,
+			void *param)
+{
+	if (test_taint(TAINT_ALLOC_FAIL))
+		avm_oom_show_memstat(AVM_OOM_MEMSTAT_ONCE | AVM_OOM_MEMSTAT_ALL);
+
+	return NOTIFY_OK;
+}
+#endif
+
+#define PSS_SHIFT 12
+
+struct real_mem_info {
+	u64 total;
+	u64 anon;
+	u64 file;
+};
+
+struct walk_private {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	struct vm_area_struct *vma;
+#endif
+	struct real_mem_info mem_info;
+};
+
+#if KERNEL_VERSION(4, 0, 0) > LINUX_VERSION_CODE
+#define WALK_GET_VMA(w) (((struct walk_private *)(w)->private)->vma)
+#else
+#define WALK_GET_VMA(w) w->vma
+#endif
 
 /**
  * @brief mmput() with none-forced might_sleep()
@@ -130,148 +172,244 @@ void mmput_avm_context(struct mm_struct *mm)
 	}
 }
 
-static int rte_tasklist_read_trylock(void)
+static void walk_pte_entry(pte_t *pte, unsigned long addr, struct mm_walk *walk)
 {
-	if (!rte_rcu_read_lock_is_unsafe())
-		return read_trylock(&tasklist_lock);
-	rcu_read_lock();
-	return 1;
-}
+	struct walk_private *data = walk->private;
+	struct vm_area_struct *vma = WALK_GET_VMA(walk);
+	struct page *page = NULL;
+	int mapcount;
+	u64 pss_delta = (u64)PAGE_SIZE << PSS_SHIFT;
 
-static void rte_tasklist_read_unlock(void)
-{
-	if (!rte_rcu_read_lock_is_unsafe())
-		read_unlock(&tasklist_lock);
+	if (pte_present(*pte)) {
+		page = vm_normal_page(vma, addr, *pte);
+	} else if (is_swap_pte(*pte)) {
+		swp_entry_t swpent = pte_to_swp_entry(*pte);
+
+		if (is_migration_entry(swpent))
+			page = migration_entry_to_page(swpent);
+	}
+
+	if (!page)
+		return;
+
+	mapcount = page_mapcount(page);
+	if (mapcount >= 2)
+		do_div(pss_delta, mapcount);
+
+	if (vma->vm_file)
+		data->mem_info.file += pss_delta;
 	else
-		rcu_read_unlock();
+		data->mem_info.anon += pss_delta;
+	data->mem_info.total += pss_delta;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 5, 0)
-#define mm_data_vm(mm) ((mm)->total_vm - (mm)->shared_vm - (mm)->stack_vm)
-#else
-#define mm_data_vm(mm) ((mm)->data_vm)
-#endif
-
-#define STATS_HEADER_RSS  "------------RSS------------"
-#define STATS_HEADER_VM   "----------------VM----------------"
-#ifdef AVM_ENH_SWAP_STATS
-/* Long version with space for 'total', 'in', 'out' */
-#define STATS_HEADER_SWAP "--------SWAP--------"
-#else
-/* Short version with only space for 'swap' */
-#define STATS_HEADER_SWAP "-SWAP-"
-#endif
-
-static void show_task_mem_stats_header(struct seq_file *file)
+static int walk_pte_range(pmd_t *pmd, unsigned long addr, unsigned long end,
+			  struct mm_walk *walk)
 {
-	sseq_printf(file, "Task-Memory in KiB:\n");
+	struct vm_area_struct *vma = WALK_GET_VMA(walk);
+	pte_t *pte;
+	spinlock_t *ptl;
+	int ret = 0;
 
-	/* General, RSS, VM, SWAP */
-	sseq_printf(file, "%12s ", "");
-	sseq_printf(file, "%s ", STATS_HEADER_RSS);
-	sseq_printf(file, "%s ", STATS_HEADER_VM);
-#ifdef CONFIG_SWAP
-	sseq_printf(file, "%s ", STATS_HEADER_SWAP);
+	// pmd_trans_unstable was only introduced with HUGPAGE support in 3.4.0
+	// therfore before this version, we can just assume that this is never
+	// unstable.
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0)
+	if (pmd_trans_unstable(pmd))
+		return 0;
 #endif
-	sseq_printf(file, "\n");
+	ptl = pte_lockptr(vma->vm_mm, pmd);
+	pte = pte_offset_map(pmd, addr);
 
-	/* General */
-	sseq_printf(file, "%6s %5s ", "pid", "score");
+	if (!spin_trylock(ptl)) {
+		ret = -EBUSY;
+		goto unmap;
+	}
 
-	/* RSS */
-	sseq_printf(file, "%6s %6s %6s %6s ",
-		    "total", "anon", "file", "shmem");
-	/* VM */
-	sseq_printf(file, "%6s %6s %6s %6s %6s ",
-		    "total", "code", "lib", "data", "stack");
-	/* SWAP */
-#ifdef CONFIG_SWAP
-#ifdef AVM_ENH_SWAP_STATS
-	sseq_printf(file, "%6s %6s %6s ", "total", "in", "out");
-#else
-	sseq_printf(file, "%6s ", "swap");
-#endif
-#endif
-	sseq_printf(file, "name\n");
+	for (; addr != end; pte++, addr += PAGE_SIZE)
+		walk_pte_entry(pte, addr, walk);
+
+	spin_unlock(ptl);
+
+unmap:
+	pte_unmap(pte - 1);
+
+	return ret;
 }
 
-#define pages2kib(p) ((p) << (PAGE_SHIFT - 10))
-static void show_task_mem_stats(struct seq_file *file, struct task_struct *task,
-				struct mm_struct *mm)
+static int collect_real_mem_info(struct mm_struct *mm,
+				 struct real_mem_info *mem_info)
 {
-	unsigned long code = PFN_UP(mm->end_code) - PFN_DOWN(mm->start_code);
-	unsigned long total_rss, anon_rss, file_rss, shmem_rss = 0;
+	struct vm_area_struct *vma;
+	struct walk_private data = {
+		.mem_info = {
+			.total = 0,
+			.anon = 0,
+		}
+	};
+	int ret = 0;
 
-	code = min(code, mm->exec_vm);
+	if (mm == NULL)
+		goto out;
 
-	anon_rss  = pages2kib(get_mm_counter(mm, MM_ANONPAGES));
-	file_rss  = pages2kib(get_mm_counter(mm, MM_FILEPAGES));
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)
-	shmem_rss = pages2kib(get_mm_counter(mm, MM_SHMEMPAGES));
+	if (!down_read_trylock(&mm->mmap_sem))
+		return -EBUSY;
+
+	vma = mm->mmap;
+
+	while (vma != NULL && ret == 0) {
+		struct mm_walk walk = {
+			.pmd_entry = walk_pte_range,
+			.mm = vma->vm_mm,
+			.private = &data,
+		};
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+		data.vma = vma;
+
+		ret = walk_page_range(vma->vm_start, vma->vm_end, &walk);
+#else
+		ret = walk_page_vma(vma, &walk);
 #endif
-	total_rss = anon_rss + file_rss + shmem_rss;
 
-	/* General: pid, score */
-	sseq_printf(file, "%6d ", task->pid);
-	sseq_printf(file, "%5lu ", oom_score(task));
+		vma = vma->vm_next;
+	}
+	up_read(&mm->mmap_sem);
+out:
+	if (ret != 0)
+		return -EBUSY;
 
-	/* RSS: total, anon, file, shmem */
-	sseq_printf(file, "%6lu %6lu %6lu %6lu ",
-		    total_rss, anon_rss, file_rss, shmem_rss);
+	if (mem_info) {
+		mem_info->total = data.mem_info.total >> PSS_SHIFT;
+		mem_info->anon = data.mem_info.anon >> PSS_SHIFT;
+		mem_info->file = data.mem_info.file >> PSS_SHIFT;
+	}
 
-	/* VM: total, code, lib, data, stack */
-	sseq_printf(file, "%6lu ", pages2kib(mm->total_vm));
-	sseq_printf(file, "%6lu ", pages2kib(code));
-	sseq_printf(file, "%6lu ", pages2kib(mm->exec_vm - code));
-	sseq_printf(file, "%6lu ", pages2kib(mm_data_vm(mm)));
-	sseq_printf(file, "%6lu ", pages2kib(mm->stack_vm));
-
-	/* SWAP: swap/total, in, out */
-#ifdef CONFIG_SWAP
-	sseq_printf(file, "%6lu ", pages2kib(get_mm_counter(mm, MM_SWAPENTS)));
-#ifdef AVM_ENH_SWAP_STATS
-	sseq_printf(file, "%6lu ", get_mm_counter(mm, MM_SWAPINS));
-	sseq_printf(file, "%6lu ", get_mm_counter(mm, MM_SWAPOUTS));
-#endif
-#endif
-	sseq_printf(file, "{%s}\n", task->comm);
+	return 0;
 }
-#undef pages2kib
 
 /**
  * nicht komplett kontextfest:
  * Probleme wenn Aufruf aus non-kthread-context (irq, nmi, fast-irq, yield):
  * (a) wenn parallel auf andere CPU ein vorletztes mmput gemacht wird, so muss aktueller Kontext mm wegräumen
  *		-> might_sleep()-BUG
+ * (b) kein mmap_sem-Schutz fuer walk_page_range()
  */
 static int dump_task_memory(struct notifier_block *block,
 			    unsigned long event, void *_data)
 {
-	unsigned long no_mm = 0, child = 0;
 	struct seq_file *file = _data;
 	struct task_struct *g, *task;
-	struct mm_struct *mm;
+	unsigned long no_mm = 0, child = 0;
+	unsigned long totalpages = totalram_pages + total_swap_pages;
 
-	if (!rte_tasklist_read_trylock())
+	if (!read_trylock(&tasklist_lock)) {
 		return NOTIFY_DONE;
-
-	show_task_mem_stats_header(file);
-	for_each_process_thread(g, task) {
-		mm = get_task_mm(task);
-		if (mm && thread_group_leader(task))
-			show_task_mem_stats(file, task, mm);
-
-		if (!thread_group_leader(task))
-			child++;
-
-		if (mm)
-			mmput_avm_context(mm);
-		else
-			no_mm++;
 	}
 
+	sseq_printf(file, "Task-Memory in KiB:\n");
+	sseq_printf(file, "            "
+			  "  ----------------VM---------------"
+			  "  ---------PSS-------"
+#if IS_ENABLED(CONFIG_SWAP)
+#if defined(AVM_ENH_SWAP_STATS)
+			  "  --------SWAP-------"
+#endif
+#endif
+			  "\n");
+	sseq_printf(file, "   pid score"
+			  "  total   code    lib   data  stack"
+			  "  total   file   anon"
+#if IS_ENABLED(CONFIG_SWAP)
+#if defined(AVM_ENH_SWAP_STATS)
+			  "  total     in    out"
+#else
+			  "   swap"
+#endif
+#endif
+			  " name\n");
+
+	do_each_thread(g, task) {
+		struct mm_struct *mm = get_task_mm(task);
+
+		if (mm == NULL) {
+			no_mm++;
+		}
+		if (!thread_group_leader(task)) {
+			child++;
+		}
+		if (mm && thread_group_leader(task)) {
+			unsigned long oom_score = _oom_score(task, totalpages);
+			unsigned long code = (PAGE_ALIGN(mm->end_code) -
+					      (mm->start_code & PAGE_MASK)) >>
+					     10;
+			unsigned long lib =
+				(mm->exec_vm << (PAGE_SHIFT - 10)) - code;
+			unsigned long stack = mm->stack_vm << (PAGE_SHIFT - 10);
+			unsigned long vm_size = mm->total_vm
+						<< (PAGE_SHIFT - 10);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 5, 0)
+			unsigned long data =
+				(mm->total_vm - mm->shared_vm - mm->stack_vm)
+				<< (PAGE_SHIFT - 10);
+#else
+			unsigned long data = mm->data_vm << (PAGE_SHIFT - 10);
+#endif
+#if IS_ENABLED(CONFIG_SWAP)
+			unsigned long swap = get_mm_counter(mm, MM_SWAPENTS)
+					     << (PAGE_SHIFT - 10);
+#if defined(AVM_ENH_SWAP_STATS)
+			unsigned long swap_ins = get_mm_counter(mm, MM_SWAPINS);
+			unsigned long swap_outs =
+				get_mm_counter(mm, MM_SWAPOUTS);
+#endif
+#endif
+			struct real_mem_info real_mem_info = { 0 };
+
+			collect_real_mem_info(mm, &real_mem_info);
+
+			mmput_avm_context(mm);
+
+			sseq_printf(file,
+				// General
+				"%6d %5lu "
+				// VMZ
+				"%6lu %6lu %6lu %6lu %6lu "
+				// PSS
+				"%6llu %6llu %6llu "
+				// Swap
+#if IS_ENABLED(CONFIG_SWAP)
+				"%6lu "
+#if defined(AVM_ENH_SWAP_STATS)
+				"%6lu %6lu "
+#endif
+#endif
+				// Process
+				"{%s}\n",
+
+				// General
+				task->pid, oom_score,
+				// VMZ
+				vm_size, code, lib, data, stack,
+				// PSS
+				real_mem_info.total >> 10,
+				real_mem_info.file >> 10,
+				real_mem_info.anon >> 10,
+				// Swap
+#if IS_ENABLED(CONFIG_SWAP)
+				swap,
+#if defined(AVM_ENH_SWAP_STATS)
+				swap_ins, swap_outs,
+#endif
+#endif
+				// Process
+				task->comm);
+		} else if (mm) {
+			mmput_avm_context(mm);
+		}
+	} while_each_thread(g, task);
 	sseq_printf(file, "kthreads %lu childs %lu\n", no_mm, child);
-	rte_tasklist_read_unlock();
+	read_unlock(&tasklist_lock);
 
 	return NOTIFY_DONE;
 }
@@ -294,25 +432,6 @@ static int watermark_under_low(void)
 	}
 	return 0;
 }
-
-static unsigned long total_slab_pages(void)
-{
-	unsigned long sum;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
-	sum = global_node_page_state_pages(NR_SLAB_RECLAIMABLE_B) +
-	      global_node_page_state_pages(NR_SLAB_UNRECLAIMABLE_B);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
-	sum = global_node_page_state(NR_SLAB_RECLAIMABLE) +
-	      global_node_page_state(NR_SLAB_UNRECLAIMABLE);
-#else
-	sum = global_page_state(NR_SLAB_RECLAIMABLE) +
-	      global_page_state(NR_SLAB_UNRECLAIMABLE);
-#endif
-
-	return sum;
-}
-
 /**
  */
 static int critical_slabmem_consume(unsigned int slab_pages,
@@ -334,26 +453,41 @@ static int critical_slabmem_consume(unsigned int slab_pages,
 void avm_oom_show_memstat(unsigned int force)
 {
 	static atomic_t print_one_time = ATOMIC_INIT(0);
-	unsigned long slab_pages = 0;
-	int low = 1;
+	int low_watermark = 0;
+	unsigned int slab_pages = 0;
 
 	if (atomic_add_return(!!(force & AVM_OOM_MEMSTAT_ONCE), &print_one_time) > 1) {
 		return;
 	}
-
 	if (!(force & AVM_OOM_MEMSTAT_ALL)) {
-		slab_pages = total_slab_pages();
-		low = watermark_under_low();
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
+		slab_pages = global_zone_page_state(NR_SLAB_RECLAIMABLE) +
+			     global_zone_page_state(NR_SLAB_UNRECLAIMABLE);
+#else
+		slab_pages = global_page_state(NR_SLAB_RECLAIMABLE) +
+			     global_page_state(NR_SLAB_UNRECLAIMABLE);
+#endif
+		low_watermark = watermark_under_low();
+	} else {
+		low_watermark = 1;
 	}
-
 	/*--- pr_err("%s %u: slab_pages=%lu totalram_pages=%lu\n",  __func__, __LINE__, slab_pages, totalram_pages); ---*/
-	if (low || critical_slabmem_consume(slab_pages, totalram_pages())) {
-		DEFINE_SEMI_SEQ(ssseq, KERN_ERR);
+	if (low_watermark ||
+	    critical_slabmem_consume(slab_pages, totalram_pages)) {
+		char buf[128];
+		struct semi_seq sseq;
+		struct seq_file *seq;
 
-		pr_debug("-------------------- memory-situation --------------------\n");
-		show_mem();
+		seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
 
-		atomic_notifier_call_chain(&oom_info_chain, 0, ssseq_to_seq(ssseq));
+		pr_debug(
+			"-------------------- memory-situation --------------------\n");
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+		show_mem(0, NULL);
+#else
+		show_mem(0);
+#endif
+		atomic_notifier_call_chain(&oom_info_chain, 0, seq);
 		if (!IS_ERR_OR_NULL(&show_slab)) {
 			show_slab();
 		}
@@ -363,7 +497,11 @@ void avm_oom_show_memstat(unsigned int force)
 static __init int avm_oom_init(void)
 {
 	avm_oom_info_chain_register(&dump_task_memory_block);
+
 	register_oom_notifier(&oom_nb);
+#if defined(TAINT_ALLOC_FAIL)
+	atomic_notifier_chain_register(&panic_notifier_list, &panic_nb);
+#endif
 
 	return 0;
 }

@@ -178,6 +178,11 @@
 			reg = <0x0B120000 0x9000>;
 			avm,clk-rate = <192>;
 		};
+
+		watchdog@b017000 {
+			/* Secure watchdog interrupt as referred in platform documentation */
+			wdt_secure_irq = <213>;
+		};
 	};
 };
 

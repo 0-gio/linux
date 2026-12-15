@@ -30,7 +30,7 @@ extern char *getcmdline(void);
 #warning AVM PROM environment support is NOT enabled!
 #endif
 
-#include <avm/enh/prom_config.h>
+#include <avm/enh/prom_config_legacy.h>
 
 #if IS_ENABLED(CONFIG_AVM_ENHANCED)
 #if IS_ENABLED(CONFIG_MIPS)

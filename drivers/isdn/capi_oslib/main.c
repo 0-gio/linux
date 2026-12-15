@@ -10,6 +10,7 @@
 #include <avm/capi_oslib/new.h>
 #include <avm/capi_oslib/oslib.h>
 #include <linux/interrupt.h>
+#include <linux/env.h>
 #pragma GCC pop_options
 
 #include "debug.h"
@@ -62,6 +63,7 @@ module_exit(capi_oslib_exit);
 
 
 /**
+ * auf definierter CPU wegen PCMLINK_TASKLET_CONTROL_CPU
  */
 static long lavm_stack_detach_oncpu(lib_callback_t *stack_library)
 {
@@ -82,7 +84,7 @@ int avm_stack_detach(lib_callback_t *stack_library)
 {
 	if (stack_library && (capi_oslib_stack == stack_library)) {
 #if defined(CONFIG_SMP)
-		return work_on_cpu(WORK_CPU_UNBOUND, (long (*)(void *))lavm_stack_detach_oncpu, stack_library);
+		return work_on_cpu(PCMLINK_TASKLET_CONTROL_CPU, (long (*)(void *))lavm_stack_detach_oncpu, stack_library);
 #endif/*--- #if defined(CONFIG_SMP) ---*/
 		return lavm_stack_detach_oncpu(stack_library);
 	}
@@ -97,7 +99,8 @@ int avm_stack_attach(lib_callback_t *stack_library,
 {
 
 #if defined(CONFIG_SMP)
-	pr_info("[capi_oslib]%s: cpu%d\n", __func__, raw_smp_processor_id());
+	pr_info("[capi_oslib]%s: cpu%d -> cpu%d\n", __func__,
+		raw_smp_processor_id(), PCMLINK_TASKLET_CONTROL_CPU);
 #endif/*--- #if defined(CONFIG_SMP) ---*/
 
 	capi_oslib_init_params        = p_params;
@@ -112,7 +115,7 @@ int avm_stack_attach(lib_callback_t *stack_library,
 		capi_oslib_trace_mode = trace_mode;
 	}
 #if defined(CONFIG_SMP)
-	return work_on_cpu(WORK_CPU_UNBOUND,
+	return work_on_cpu(PCMLINK_TASKLET_CONTROL_CPU,
 			   (long (*)(void *))lavm_stack_attach_oncpu,
 			   stack_library);
 #else
@@ -121,6 +124,7 @@ int avm_stack_attach(lib_callback_t *stack_library,
 }
 
 /**
+ * auf definierter CPU wegen PCMLINK_TASKLET_CONTROL_CPU
  */
 static long lavm_stack_attach_oncpu(lib_callback_t *stack_library)
 {

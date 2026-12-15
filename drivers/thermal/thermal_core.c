@@ -431,13 +431,8 @@ static int thermal_reboot_print_thermal_zone(struct thermal_zone_device *tz, voi
 {
 	int temp;
 
-	if (!thermal_zone_get_temp(tz, &temp)) {
-#if defined(CONFIG_MIPS)
-		pr_emerg("%s(%s): %d °C\n", dev_name(&tz->device), tz->type, DIV_ROUND_CLOSEST(temp, 1000));
-#else
+	if (!thermal_zone_get_temp(tz, &temp))
 		pr_emerg("%s(%s): %d °C\n", dev_name(&tz->device), tz->type, temp);
-#endif
-	}
 
 	return 0;
 }

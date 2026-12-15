@@ -12,6 +12,13 @@
 # define debug_align(X) ALIGN(X, PAGE_SIZE)
 
 #include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
+#include <linux/bootmem.h>
+static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
+{
+	return memblock_virt_alloc(size, align);
+}
+#endif
 
 struct avm_firmware_build_info *avm_fw_build_info;
 static struct _avm_kernel_module_memory_config *fw_module_sizes;
@@ -30,25 +37,12 @@ static inline void fw_info_embed_load(void)
 #endif
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_DT)
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 289)
-#include <linux/memblock.h>
-static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
+static inline void fw_info_dt_load(void);
+#else
+static inline void fw_info_dt_load(void)
 {
-	return memblock_alloc(size, align);
-}
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
-#include <linux/bootmem.h>
-static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
-{
-	return memblock_virt_alloc(size, align);
 }
 #endif
-static __init inline void fw_info_dt_load(void);
-#else /* CONFIG_AVM_FW_INFO_DT */
-static __init inline void fw_info_dt_load(void)
-{
-}
-#endif /* CONFIG_AVM_FW_INFO_DT */
 
 struct _avm_kernel_module_memory_config *avm_fw_module_sizes(void)
 {
@@ -60,12 +54,30 @@ struct _avm_kernel_urlader_env *avm_fw_urlader_env(void)
 	return fw_info_embed_get(avm_kernel_config_tags_urlader_env);
 }
 
+static __init int fw_info_print_banner(void)
+{
+	const char *version = avm_fw_version();
+
+	if (!version)
+		version = "unknown";
+
+	if (avm_fw_buildnumber() == NULL)
+		pr_err("error: no buildnumber exists - Version %s\n", version);
+	else
+		pr_info("Version %s buildnr=%s buildtype=%d%s%s\n",
+			version, avm_fw_buildnumber(),
+			avm_fw_buildtype(),
+			avm_fw_is_internal() ? " internal" : "",
+			avm_fw_is_modified() ? " modified" : "");
+	return 0;
+}
+
 __init void avm_fw_info_init(void)
 {
 	// First load embedded info to allow DT to override values
 	fw_info_embed_load();
 	fw_info_dt_load();
-	avm_fw_info_print_banner();
+	fw_info_print_banner();
 }
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_EMBED_DTB)
@@ -143,7 +155,7 @@ __init void avm_fw_info_embed_relocate(unsigned long offset)
 #endif
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_DT)
-static __init void *early_kzalloc(u64 size)
+static void *early_kzalloc(u64 size)
 {
 	void *ptr;
 
@@ -156,7 +168,7 @@ static __init void *early_kzalloc(u64 size)
 	return ptr;
 }
 
-static __init inline void fw_info_dt_load(void)
+static inline void fw_info_dt_load(void)
 {
 	static struct avm_firmware_build_info bi;
 	const char *str = NULL;
@@ -218,9 +230,6 @@ static __init inline void fw_info_dt_load(void)
 		fw_module_sizes[i].symbol_text_size =
 			size + num * sizeof(Elf_Sym);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
-		fw_module_sizes[i].core_size = debug_align(fw_module_sizes[i].core_size + num);
-#endif
 		of_property_read_u32_index(np, "all-symbols", 0, &num);
 		of_property_read_u32_index(np, "all-symbols", 1, &size);
 		fw_module_sizes[i].symbol_size = size + num * sizeof(Elf_Sym);

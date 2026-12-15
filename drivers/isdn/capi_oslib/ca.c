@@ -16,7 +16,6 @@
 #include "ca.h"
 #include "host.h"
 #include "debug.h"
-#include "zugriff.h"
 #include "local_capi.h"
 
 #if defined(FRITZX) && !defined(BT_ACCESS) && !defined(NO_BCHANNEL)
@@ -37,18 +36,6 @@
 unsigned int CA_CHECK_APPL_ID(struct _ApplData *A, unsigned int MapperId);
 #endif /*--- #if !defined(OSLIB_DEBUG) ---*/
 
-#define CAPI_MSG_DATA_POS                   12
-#define CAPI_MSG_DATA64_POS                 22
-/**
- */
-static void *get_dataptr_from_msg(unsigned char *Msg)
-{
-	if (sizeof(void *) == 4) {
-		return (unsigned char *)(unsigned long)copy_dword_from_le_unaligned(Msg + CAPI_MSG_DATA_POS);
-	}
-	return (unsigned char *)(unsigned long)copy_qword_from_le_unaligned(Msg + CAPI_MSG_DATA64_POS);
-}
-
 #if !defined(NO_BCHANNEL)
 unsigned int CA_DATA_B3_IND_DATA_LENGTH(unsigned char *Msg)
 {
@@ -61,13 +48,13 @@ unsigned int CA_DATA_B3_IND_DATA_LENGTH(unsigned char *Msg)
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
 
 #if !defined(NO_BCHANNEL)
-/**
- * nobody use with function ?
- */
 unsigned char *CA_DATA_B3_IND_DATA(unsigned char *Msg)
 {
+	unsigned char *Data;
+
 	/*--- nur CAPI 2.0 ---*/
-	return get_dataptr_from_msg(Msg);
+	Data = (unsigned char *)((Msg[12] << 0) | (Msg[13] << 8) | (Msg[14] << 16) | (Msg[15] << 24));
+	return Data;
 }
 EXPORT_SYMBOL(CA_DATA_B3_IND_DATA);
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
@@ -103,11 +90,16 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI,
 	/*--- DEB_INFO("%s: MapperId=%u NCCI=%x WindowSize=%u BlockSize=%d (unused): start\n", __func__, MapperId, NCCI, WindowSize, BlockSize); ---*/
 
 	if (MapperId == 0) {
-		DEB_ERR("%s: MapperId == %u invalid\n", __func__, MapperId);
+		DEB_ERR("%s: MapperId == %u invallid\n", __func__, MapperId);
 		return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
 	}
 
 	A = &ApplData[MapperId - 1];
+	if (A->InUse == _entry_not_used_) {
+		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
+		return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
+	}
+
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -126,7 +118,7 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI,
 	for (Count = 0 ; Count < A->NCCIs ; Count++, N++) {
 		if (N->InUse == _entry_not_used_) {  /*--- freier Eintrag gefunden ---*/
 			N->NCCI         = NCCI;
-			N->RxWindowSize = min_t(size_t, WindowSize, ARRAY_SIZE(N->RxBuffer));
+			N->RxWindowSize = min(WindowSize, ARRAY_SIZE(N->RxBuffer));
 			/**
 			 *	Rx Buffer Anzahl=WindowSize
 			 */
@@ -149,7 +141,7 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI,
 			if (WindowSize < 8) {
 				N->TxWindowSize = 8;
 			} else {
-				N->TxWindowSize = min_t(size_t, WindowSize, ARRAY_SIZE(N->TxBuffer));
+				N->TxWindowSize = min(WindowSize, ARRAY_SIZE(N->TxBuffer));
 			}
 			A->AllocBlockSize = max_t(unsigned int, A->B3BlockSize, B3_DATA_ALLOC_SIZE);
 
@@ -199,6 +191,11 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI)
 	}
 
 	A = &ApplData[MapperId - 1];
+	if (A->InUse == _entry_not_used_) {
+		DEB_WARN("%s: MapperId %d not registered\n", __func__, MapperId);
+		return;
+	}
+
 	/*--- wenn es sich um ein release handelt ist A->* anschließend nicht mehr gültig ----*/
 	ApplId     = A->ApplId;
 	CapiSource = A->CapiSource;
@@ -284,6 +281,11 @@ unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsi
 	}
 
 	A = &ApplData[MapperId - 1];
+	if (A->InUse == _entry_not_used_) {
+		DEB_WARN("%s: MapperId %d not registered\n", __func__, MapperId);
+		return NULL;
+	}
+
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -332,6 +334,11 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI)
 	}
 
 	A = &ApplData[MapperId - 1];
+	if (A->InUse == _entry_not_used_) {
+		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
+		return NULL;
+	}
+
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -393,6 +400,10 @@ void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data)
 	}
 
 	A = &ApplData[MapperId - 1];
+	if (A->InUse == _entry_not_used_) {
+		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
+		return;
+	}
 
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
@@ -438,6 +449,11 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data)
 	}
 
 	A = &ApplData[MapperId - 1];
+	if (A->InUse == _entry_not_used_) {
+		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
+		return;
+	}
+
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -469,7 +485,7 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data)
 		}
 	}
 	appl_unlock(A);
-	DEB_WARN("%s: MapperId %d Data 0x%lx not found\n", __func__, MapperId, (unsigned long)Data);
+	DEB_WARN("%s: MapperId %d Data 0x%x not found\n", __func__, MapperId, (unsigned int)Data);
 }
 EXPORT_SYMBOL(CA_FREE_DATA_B3_REQ);
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/

@@ -45,7 +45,7 @@
 			error  = <0x8C>, <0x00>, <0x00>;
 		};
 
-		ms-connect {
+		repeater-connect {
 			compatible = "avm,hui-generic-button-gpio";
 			gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
 		};

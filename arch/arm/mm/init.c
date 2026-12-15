@@ -262,6 +262,7 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 		initrd_end = initrd_start + phys_initrd_size;
 	}
 #endif
+
 	arm_mm_memblock_reserve();
 
 	/* reserve any platform specific memblock areas */
@@ -270,6 +271,8 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 
 	early_init_fdt_reserve_self();
 	early_init_fdt_scan_reserved_mem();
+
+	avm_mtdram_mem_reserve();
 
 	/* reserve memory for DMA contiguous allocations */
 	dma_contiguous_reserve(arm_dma_limit);

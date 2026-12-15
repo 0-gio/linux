@@ -875,7 +875,7 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
 
 #if (AVMNET_USE_DEBUG_LEVEL_DEBUG != 0)
     {
-        athr_gmac_ring_t    *r = &mac->mac_txring;
+        athr_gmac_ring_t    *r = &mac->mac_txring[skb->priority];
         printk(KERN_ERR "sent - h %d t %d l %d 0x%x 0x%x 0x%x 0x%x\n", 
                             r->ring_head, 
                             r->ring_tail, 
@@ -1725,8 +1725,6 @@ process_pkts:
 
 #if defined(CONFIG_AVM_PA)
         if(unlikely(avm_pa_dev_receive(AVM_PA_DEVINFO(dev), skb) != AVM_PA_RX_ACCELERATED)) {
-            /* Mark as realtime, because rxq does more harm than use on MIPS single core systems with small D-Cache */
-            AVM_PKT_INFO(skb)->realtime = 1;
             netif_receive_skb(skb);
         } 
 #else

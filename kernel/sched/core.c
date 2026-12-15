@@ -90,7 +90,9 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched.h>
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <avm/profile/profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 
 DEFINE_MUTEX(sched_domains_mutex);
@@ -2602,7 +2604,9 @@ static struct rq *finish_task_switch(struct task_struct *prev)
 	 */
 
 	prev_state = prev->state;
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_sched();
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	vtime_task_switch(prev);
 	perf_event_task_sched_in(prev, current);
 	finish_lock_switch(rq, prev);

@@ -289,6 +289,15 @@ void __init fdt_init_reserved_mem(void)
 	}
 }
 
+struct reserved_mem *fdt_get_reserved_mem_resource(const char* name) {
+	int i;
+	pr_info("[%s] mem_count = %d; search name = \"%s\"\n", __func__, reserved_mem_count, name);
+	for (i = 0; i < reserved_mem_count; i++)
+		if (!strncmp(reserved_mem[i].name, name, strlen(name))) return &reserved_mem[i];
+	return NULL;
+}
+
+
 static inline struct reserved_mem *__find_rmem(struct device_node *node)
 {
 	unsigned int i;

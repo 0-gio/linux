@@ -68,17 +68,11 @@
 			console-size = <0x20000>;
 			pmsg-size = <0x20000>;
 			no-dump-oops;
-			ecc-size = <0x10>;
 		};
-	};
-
-	aliases {
-	    serial0 = &blsp_uart0;
 	};
 
 	chosen {
 		bootargs-prepend = " clk_ignore_unused audit=1 slub_debug=FL ";
-		stdout-path = "serial0";
 	};
 
 	soc {
@@ -106,7 +100,7 @@
 			};
 		};
 
-		blsp_uart0: serial@78af000 {
+		serial@78af000 {
 			pinctrl-0 = <&serial_pins>;
 			pinctrl-names = "default";
 			status = "ok";

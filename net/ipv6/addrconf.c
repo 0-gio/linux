@@ -216,7 +216,6 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	},
 	.use_oif_addrs_only	= 0,
 	.ignore_routes_with_linkdown = 0,
-	.addr_gen_mode		= IN6_ADDR_GEN_MODE_EUI64,
 };
 
 static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
@@ -261,7 +260,6 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	},
 	.use_oif_addrs_only	= 0,
 	.ignore_routes_with_linkdown = 0,
-	.addr_gen_mode		= IN6_ADDR_GEN_MODE_EUI64,
 };
 
 /* Check if a valid qdisc is available */
@@ -354,7 +352,9 @@ static struct inet6_dev *ipv6_add_dev(struct net_device *dev)
 	memcpy(&ndev->cnf, dev_net(dev)->ipv6.devconf_dflt, sizeof(ndev->cnf));
 
 	if (ndev->cnf.stable_secret.initialized)
-		ndev->cnf.addr_gen_mode = IN6_ADDR_GEN_MODE_STABLE_PRIVACY;
+		ndev->addr_gen_mode = IN6_ADDR_GEN_MODE_STABLE_PRIVACY;
+	else
+		ndev->addr_gen_mode = IN6_ADDR_GEN_MODE_EUI64;
 
 	ndev->cnf.mtu6 = dev->mtu;
 	ndev->cnf.sysctl = NULL;
@@ -2476,7 +2476,7 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len, bool sllao)
 				       in6_dev->token.s6_addr + 8, 8);
 				read_unlock_bh(&in6_dev->lock);
 				tokenized = true;
-			} else if (in6_dev->cnf.addr_gen_mode ==
+			} else if (in6_dev->addr_gen_mode ==
 				   IN6_ADDR_GEN_MODE_STABLE_PRIVACY &&
 				   !ipv6_generate_stable_address(&addr, 0,
 								 in6_dev)) {
@@ -3055,12 +3055,12 @@ retry:
 	memcpy(data.hwaddr, idev->dev->perm_addr, idev->dev->addr_len);
 	data.prefix[0] = address->s6_addr32[0];
 	data.prefix[1] = address->s6_addr32[1];
-	ipv6_addr_copy(&(data.secret), &(secret));
+	data.secret = secret;
 	data.dad_count = dad_count;
 
 	sha_transform(digest, data.__data, workspace);
 
-	ipv6_addr_copy(&(temp), &(*address));
+	temp = *address;
 	temp.s6_addr32[2] = (__force __be32)digest[0];
 	temp.s6_addr32[3] = (__force __be32)digest[1];
 
@@ -3073,7 +3073,7 @@ retry:
 		goto retry;
 	}
 
-	ipv6_addr_copy(&(*address), &(temp));
+	*address = temp;
 	return 0;
 }
 
@@ -3087,13 +3087,13 @@ static void addrconf_addr_gen(struct inet6_dev *idev, bool prefix_route)
 
 	ipv6_addr_set(&addr, htonl(0xFE800000), 0, 0, 0);
 
-	if (idev->cnf.addr_gen_mode == IN6_ADDR_GEN_MODE_STABLE_PRIVACY) {
+	if (idev->addr_gen_mode == IN6_ADDR_GEN_MODE_STABLE_PRIVACY) {
 		if (!ipv6_generate_stable_address(&addr, 0, idev))
 			addrconf_add_linklocal(idev, &addr,
 					       IFA_F_STABLE_PRIVACY);
 		else if (prefix_route)
 			addrconf_prefix_route(&addr, 64, idev->dev, 0, 0);
-	} else if (idev->cnf.addr_gen_mode == IN6_ADDR_GEN_MODE_EUI64) {
+	} else if (idev->addr_gen_mode == IN6_ADDR_GEN_MODE_EUI64) {
 		/* addrconf_add_linklocal also adds a prefix_route and we
 		 * only need to care about prefix routes if ipv6_generate_eui64
 		 * couldn't generate one.
@@ -4749,7 +4749,6 @@ static inline void ipv6_store_devconf(struct ipv6_devconf *cnf,
 	array[DEVCONF_IGNORE_ROUTES_WITH_LINKDOWN] = cnf->ignore_routes_with_linkdown;
 	/* we omit DEVCONF_STABLE_SECRET for now */
 	array[DEVCONF_USE_OIF_ADDRS_ONLY] = cnf->use_oif_addrs_only;
-	array[DEVCONF_ADDR_GEN_MODE] = cnf->addr_gen_mode;
 }
 
 static inline size_t inet6_ifla6_size(void)
@@ -4861,7 +4860,7 @@ static int inet6_fill_ifla6_attrs(struct sk_buff *skb, struct inet6_dev *idev,
 	if (!nla)
 		goto nla_put_failure;
 
-	if (nla_put_u8(skb, IFLA_INET6_ADDR_GEN_MODE, idev->cnf.addr_gen_mode))
+	if (nla_put_u8(skb, IFLA_INET6_ADDR_GEN_MODE, idev->addr_gen_mode))
 		goto nla_put_failure;
 
 	read_lock_bh(&idev->lock);
@@ -4975,25 +4974,6 @@ static int inet6_validate_link_af(const struct net_device *dev,
 	return nla_parse_nested(tb, IFLA_INET6_MAX, nla, inet6_af_policy);
 }
 
-static int check_addr_gen_mode(int mode)
-{
-	if (mode != IN6_ADDR_GEN_MODE_EUI64 &&
-	    mode != IN6_ADDR_GEN_MODE_NONE &&
-	    mode != IN6_ADDR_GEN_MODE_STABLE_PRIVACY)
-		return -EINVAL;
-	return 1;
-}
-
-static int check_stable_privacy(struct inet6_dev *idev, struct net *net,
-				int mode)
-{
-	if (mode == IN6_ADDR_GEN_MODE_STABLE_PRIVACY &&
-	    !idev->cnf.stable_secret.initialized &&
-	    !net->ipv6.devconf_dflt->stable_secret.initialized)
-		return -EINVAL;
-	return 1;
-}
-
 static int inet6_set_link_af(struct net_device *dev, const struct nlattr *nla)
 {
 	int err = -EINVAL;
@@ -5015,11 +4995,17 @@ static int inet6_set_link_af(struct net_device *dev, const struct nlattr *nla)
 	if (tb[IFLA_INET6_ADDR_GEN_MODE]) {
 		u8 mode = nla_get_u8(tb[IFLA_INET6_ADDR_GEN_MODE]);
 
-		if (check_addr_gen_mode(mode) < 0 ||
-		    check_stable_privacy(idev, dev_net(dev), mode) < 0)
+		if (mode != IN6_ADDR_GEN_MODE_EUI64 &&
+		    mode != IN6_ADDR_GEN_MODE_NONE &&
+		    mode != IN6_ADDR_GEN_MODE_STABLE_PRIVACY)
 			return -EINVAL;
 
-		idev->cnf.addr_gen_mode = mode;
+		if (mode == IN6_ADDR_GEN_MODE_STABLE_PRIVACY &&
+		    !idev->cnf.stable_secret.initialized &&
+		    !dev_net(dev)->ipv6.devconf_dflt->stable_secret.initialized)
+			return -EINVAL;
+
+		idev->addr_gen_mode = mode;
 		err = 0;
 	}
 
@@ -5426,68 +5412,6 @@ int addrconf_sysctl_proxy_ndp(struct ctl_table *ctl, int write,
 	return ret;
 }
 
-static int addrconf_sysctl_addr_gen_mode(struct ctl_table *ctl, int write,
-					 void __user *buffer, size_t *lenp,
-					 loff_t *ppos)
-{
-	int ret = 0;
-	u32 new_val;
-	struct inet6_dev *idev = (struct inet6_dev *)ctl->extra1;
-	struct net *net = (struct net *)ctl->extra2;
-	struct ctl_table tmp = {
-		.data = &new_val,
-		.maxlen = sizeof(new_val),
-		.mode = ctl->mode,
-	};
-
-	if (!rtnl_trylock())
-		return restart_syscall();
-
-	new_val = *((u32 *)ctl->data);
-
-	ret = proc_douintvec(&tmp, write, buffer, lenp, ppos);
-	if (ret != 0)
-		goto out;
-
-	if (write) {
-		if (check_addr_gen_mode(new_val) < 0) {
-			ret = -EINVAL;
-			goto out;
-		}
-
-		if (idev) {
-			if (check_stable_privacy(idev, net, new_val) < 0) {
-				ret = -EINVAL;
-				goto out;
-			}
-
-			if (idev->cnf.addr_gen_mode != new_val) {
-				idev->cnf.addr_gen_mode = new_val;
-				addrconf_dev_config(idev->dev);
-			}
-		} else if (&net->ipv6.devconf_all->addr_gen_mode == ctl->data) {
-			struct net_device *dev;
-
-			net->ipv6.devconf_dflt->addr_gen_mode = new_val;
-			for_each_netdev(net, dev) {
-				idev = __in6_dev_get(dev);
-				if (idev &&
-				    idev->cnf.addr_gen_mode != new_val) {
-					idev->cnf.addr_gen_mode = new_val;
-					addrconf_dev_config(idev->dev);
-				}
-			}
-		}
-
-		*((u32 *)ctl->data) = new_val;
-	}
-
-out:
-	rtnl_unlock();
-
-	return ret;
-}
-
 static int addrconf_sysctl_stable_secret(struct ctl_table *ctl, int write,
 					 void __user *buffer, size_t *lenp,
 					 loff_t *ppos)
@@ -5538,14 +5462,14 @@ static int addrconf_sysctl_stable_secret(struct ctl_table *ctl, int write,
 			struct inet6_dev *idev = __in6_dev_get(dev);
 
 			if (idev) {
-				idev->cnf.addr_gen_mode =
+				idev->addr_gen_mode =
 					IN6_ADDR_GEN_MODE_STABLE_PRIVACY;
 			}
 		}
 	} else {
 		struct inet6_dev *idev = ctl->extra1;
 
-		idev->cnf.addr_gen_mode = IN6_ADDR_GEN_MODE_STABLE_PRIVACY;
+		idev->addr_gen_mode = IN6_ADDR_GEN_MODE_STABLE_PRIVACY;
 	}
 
 out:
@@ -5880,13 +5804,6 @@ static struct addrconf_sysctl_table
 			.maxlen		= sizeof(int),
 			.mode		= 0644,
 			.proc_handler	= addrconf_sysctl_ignore_routes_with_linkdown,
-		},
-		{
-			.procname	= "addr_gen_mode",
-			.data		= &ipv6_devconf.addr_gen_mode,
-			.maxlen		= sizeof(int),
-			.mode		= 0644,
-			.proc_handler	= addrconf_sysctl_addr_gen_mode,
 		},
 		{
 			/* sentinel */

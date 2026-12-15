@@ -10,14 +10,10 @@
 #if defined(CONFIG_TFFS)
 extern unsigned int tffs_panic_log_suppress;
 
-extern int avm_urlader_getenv(const char *var, char *value, size_t size);
-extern int avm_urlader_setenv(const char *var, const char *val);
-extern int avm_urlader_unsetenv(const char *var);
-extern const struct _TFFS_Name_Table TFFS_Name_Table[URLADER_ENV_NAMETABLE_SIZE];
-static inline const struct _TFFS_Name_Table *avm_urlader_get_nametable(void)
-{
-    return TFFS_Name_Table;
-}
+extern char *avm_urlader_env_get_value(const char *var);
+extern int avm_urlader_env_set_variable(const char *var, const char *val);
+extern int avm_urlader_env_unset_variable(const char *var);
+extern const struct _TFFS_Name_Table *avm_urlader_get_nametable(void);
 
 extern struct blocking_notifier_head tffs_state_notifier;
 
@@ -37,11 +33,7 @@ extern int TFFS3_Register_SERVER(unsigned int node_id);
 extern int TFFS3_Register_Panic_CB(struct mtd_info *mtd, panic_setup_cb panic_setup_fn);
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
-#ifdef CONFIG_AVM_PLATFORM_RESET_STATUS
-void tffs_write_pltfm_paniclog(const char *message);
-#else
-static inline void tffs_write_pltfm_paniclog(const char *message) { }
-#endif
+extern void TFFS3_panic_dummy_log(const char *txt);
 
 #if defined(CONFIG_TFFS_DEV_LEGACY)
 extern int tffs_mtd[2];

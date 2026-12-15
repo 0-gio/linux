@@ -11,9 +11,9 @@
 #include <linux/delay.h>
 #pragma GCC pop_options
 
-#include "debug.h"
 #include <avm/capi_oslib/new.h>
 #include <avm/capi_oslib/oslib.h>
+#include "debug.h"
 #include "consts.h"
 #include "appl.h"
 #include "ca.h"
@@ -119,6 +119,10 @@ static inline void put_local_capi_appl(struct _local_capi_appl *pla)
 {
 	atomic_dec(&pla->ref_count);
 }
+
+/**
+ */
+static inline unsigned char *LOCAL_CAPI_GET_DATA_B3_REQ_DATA(unsigned char *Msg);
 
 /**
  */
@@ -338,6 +342,22 @@ unsigned int LOCAL_CAPI_RELEASE_CONF(enum _capi_source capi_source, unsigned int
 
 /**
  */
+#if !defined(NO_BCHANNEL)
+static inline unsigned char *LOCAL_CAPI_GET_DATA_B3_REQ_DATA(unsigned char *Msg)
+{
+	unsigned int Buffer;
+
+	/*--- intel byte order ---*/
+	Buffer  = Msg[12];
+	Buffer |= Msg[13] << 8;
+	Buffer |= Msg[14] << 16;
+	Buffer |= Msg[15] << 24;
+	return (unsigned char *)Buffer;
+}
+#endif /*--- #if !defined(NO_BCHANNEL) ---*/
+
+/**
+ */
 unsigned char *LOCAL_CAPI_GET_BUFFER(enum _capi_source capi_source, unsigned int ApplId, unsigned int Size)
 {
 	struct _local_capi_appl *LA;
@@ -369,12 +389,25 @@ unsigned int LOCAL_CAPI_PUT_MESSAGE(enum _capi_source capi_source,
 	struct _local_capi_appl *LA;
 
 #if defined(OSLIB_DEBUG)
-	CapiTrace(CapiMessage);
-#endif
+	CapiTrace(CapiMessage, printk);
+#endif/*--- #if defined(OSLIB_DEBUG) ---*/
 	LA = get_local_capi_appl(capi_source, ApplId, _entry_in_use_, _entry_in_use_, &error);
 	if (LA == NULL) {
 		return error;
 	}
+#if !defined(NO_BCHANNEL) && 0
+	/*
+	 * DATA_B3_REQ:
+	 * da der Pointer schon korrekt ist muss er nicht mehr umgesetzt werden
+	 */
+	if (CA_IS_DATA_B3_REQ(CapiMessage)) {
+		/*--- DEB_INFO(" IS_DATA_B3_REQ == TRUE "); ---*/
+		Buffer = LOCAL_CAPI_GET_DATA_B3_REQ_DATA(CapiMessage);
+		error =  HOST_MESSAGE(capi_source, CapiMessage, Buffer);
+		put_local_capi_appl(LA);
+		return error;
+	}
+#endif /*--- #if !defined(NO_BCHANNEL) ---*/
 	error = HOST_MESSAGE(capi_source, CapiMessage, NULL);
 	put_local_capi_appl(LA);
 	return error;
@@ -444,6 +477,12 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source,
 		return error;
 	}
 	if (pCapiMessage == NULL) {
+		/*--- DEB_INFO("%s: ApplId=%u (check message avail)\n", __func__, ApplId); ---*/
+		;
+	/*--- } else { ---*/
+		/*--- DEB_INFO("%s: ApplId=%u, *pCapiMessage=%p ...., Suspend=%d\n", __func__, ApplId, *pCapiMessage, Suspend); ---*/
+	}
+	if (pCapiMessage == NULL) {
 		Status = Capi_Receive_From_Pipe(LA->Pipe, NULL, 0, &Count, CAPI_NO_SUSPEND);
 		put_local_capi_appl(LA);
 		return Status;
@@ -482,9 +521,11 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source,
 		put_local_capi_appl(LA);
 		return ERR_QueueEmpty;
 	}
+	{
 #if defined(OSLIB_DEBUG)
-	CapiTrace(*pCapiMessage);
-#endif
+		CapiTrace(*pCapiMessage, printk);
+#endif/*--- #if defined(OSLIB_DEBUG) ---*/
+	}
 	put_local_capi_appl(LA);
 	return ERR_NoError;
 }

@@ -21,10 +21,6 @@
 #include <soc/qcom/qmi_rmnet.h>
 #include <soc/qcom/rmnet_qmi.h>
 
-#ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#endif
-
 /* RX/TX Fixup */
 
 void rmnet_vnd_rx_fixup(struct net_device *dev, u32 skb_len)
@@ -240,10 +236,6 @@ static const char rmnet_port_gstrings_stats[][ETH_GSTRING_LEN] = {
 	"DL trailer pkts received",
 	"UL agg reuse",
 	"UL agg alloc",
-#ifdef CONFIG_RMNET_SKB_RECYCLER
-	"SKB recyling hits",
-	"SKB recyling misses",
-#endif
 };
 
 static void rmnet_get_strings(struct net_device *dev, u32 stringset, u8 *buf)
@@ -372,11 +364,6 @@ int rmnet_vnd_newlink(u8 id, struct net_device *rmnet_dev,
 
 		priv->mux_id = id;
 		priv->qos_info = qmi_rmnet_qos_init(real_dev, rmnet_dev, id);
-
-#ifdef CONFIG_AVM_PA
-		if (unlikely(avm_pa_dev_register(rmnet_dev) < 0))
-			netdev_err(rmnet_dev,"AVM_PA registration failed for adapter %s.", rmnet_dev->name);
-#endif
 
 		netdev_dbg(rmnet_dev, "rmnet dev created\n");
 	}

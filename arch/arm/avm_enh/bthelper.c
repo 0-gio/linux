@@ -33,6 +33,7 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
+#include <avm/enh/irq_on.h>
 #include <linux/delay.h>
 #include <linux/mm_types.h>
 #include <linux/string.h>
@@ -42,7 +43,6 @@
 #include <asm/sections.h>
 #include <asm/unwind.h>
 #include <asm/avm_enh/avm_enh.h>
-#include <avm/sammel/page_statistics.h>
 
 #include <avm/rte/ipi.h>
 
@@ -1082,9 +1082,12 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 	} else if (PageReserved(page)) {
 		snprintf(txt, txtlen, "[page: type:reserved]");
 	} else if ((atomic_read(&page->_count))) {
-		unsigned long current_pc = avm_get_page_current_pc(page);
 		char ordertxt[32];
 		unsigned int order;
+		unsigned long current_pc = 0;
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		current_pc = avm_get_page_current_pc(page);
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 
 		if (current_pc) {
 			snprintf(sym, sizeof(sym), " by:%pS", (void *)current_pc);

@@ -402,31 +402,22 @@ int br_del_bridge(struct net *net, const char *name)
 }
 
 /* MTU of the bridge pseudo-device: ETH_DATA_LEN or the minimum of the ports */
-static int br_mtu_min(const struct net_bridge *br)
+int br_min_mtu(const struct net_bridge *br)
 {
 	const struct net_bridge_port *p;
-	int ret_mtu = 0;
+	int mtu = 0;
 
-	list_for_each_entry(p, &br->port_list, list)
-		if (!ret_mtu || ret_mtu > p->dev->mtu)
-			ret_mtu = p->dev->mtu;
-
-	return ret_mtu ? ret_mtu : ETH_DATA_LEN;
-}
-
-void br_mtu_auto_adjust(struct net_bridge *br)
-{
 	ASSERT_RTNL();
 
-	/* if the bridge MTU was manually configured don't mess with it */
-	if (br->mtu_set_by_user)
-		return;
-
-	/* change to the minimum MTU and clear the flag which was set by
-	 * the bridge ndo_change_mtu callback
-	 */
-	dev_set_mtu(br->dev, br_mtu_min(br));
-	br->mtu_set_by_user = false;
+	if (list_empty(&br->port_list))
+		mtu = ETH_DATA_LEN;
+	else {
+		list_for_each_entry(p, &br->port_list, list) {
+			if (!mtu  || p->dev->mtu < mtu)
+				mtu = p->dev->mtu;
+		}
+	}
+	return mtu;
 }
 
 /*
@@ -552,7 +543,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (changed_addr)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
-	br_mtu_auto_adjust(br);
+	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
 	call_netdevice_notifiers(NETDEV_BR_JOIN, dev);
@@ -598,7 +589,7 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	 */
 	del_nbp(p);
 
-	br_mtu_auto_adjust(br);
+	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	spin_lock_bh(&br->lock);
 	changed_addr = br_stp_recalculate_bridge_id(br);

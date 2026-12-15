@@ -142,6 +142,15 @@ config ATH79_MACH_AVM_HW222
 	  Say 'Y' here if you want your kernel to support the
 	  AVM Fritz!Powerline 1240E.
 
+config ATH79_MACH_AVM_HW238
+	bool "AVM FritzBox 7490 OffloadTarget (HW238)"
+	select SOC_QCA955X
+	select ATH79_DEV_WMAC
+	select ATH79_MACH_AVM_GENERIC
+	help
+	  Say 'Y' here if you want your kernel to support the
+	  AVM 7490 Offload Target.
+
 config ATH79_MACH_AVM_HW240
 	bool "AVM Fritz WlanRepeater 600 or 2400 (HW240/HW241)"
 	select SOC_QCN550X
@@ -155,6 +164,21 @@ config ATH79_MACH_AVM_HW240
 	help
 	  Say 'Y' here if you want your kernel to support the
 	  AVM FritzRepeater 600 or 2400.
+
+config ATH79_MACH_AVM_WASP
+	bool "AVM WASP (Repeater 310, Powerline 540E/546E)"
+	select SOC_AR934X
+	select ATH79_DEV_AP9X_PCI if PCI
+	select ATH79_DEV_GPIO_BUTTONS
+	select ATH79_DEV_LEDS_GPIO
+	select ATH79_DEV_M25P80
+	select ATH79_DEV_NFC
+	select ATH79_DEV_USB
+	select ATH79_DEV_WMAC
+	select ATH79_MACH_AVM_GENERIC
+	help
+	  Say 'Y' here if you want your kernel to support the
+	  AVM WASP Platforms like Repeater 310 and Powerline 540E or 546E.
 
 config ATH79_MACH_AP135
 	bool "Qualcomm Atheros AP135 reference board"

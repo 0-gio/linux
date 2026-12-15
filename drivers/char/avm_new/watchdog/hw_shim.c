@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#include <linux/version.h>
 #include <linux/watchdog.h>
 #include <linux/module.h>
 #include <avm/watchdog/watchdog.h>
@@ -13,10 +12,6 @@
 #ifdef CONFIG_X86
 #include <asm/nmi.h>
 #endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/debug.h>
-#endif
-
 
 #include <asm/avm_enh/avm_enh.h>
 #include <avm/enh/reboot_status.h>
@@ -72,7 +67,7 @@ static void hit_watchdog_snooze_button(void)
 	preempt_enable();
 }
 
-static void ar7wdt_hw_shim_nmi_configure_bark(unsigned long nmi_delay)
+static void watchdog_nmi_configure_bark(unsigned long nmi_delay)
 {
 	atomic64_set(&watchdog_touch_ts, cpu_clock(watchdog_cpu));
 	watchdog_bark_delay = (u64)nmi_delay * NSEC_PER_SEC;
@@ -124,7 +119,7 @@ static int nmi_timer_handler(unsigned int cmd, struct pt_regs *regs)
 	return NMI_DONE;
 }
 
-static int ar7wdt_hw_shim_nmi_enable(void)
+static int watchdog_nmi_enable(void)
 {
 	int result, nmi_delay;
 
@@ -141,10 +136,10 @@ static int ar7wdt_hw_shim_nmi_enable(void)
 	 * watchdog and the timekeeping on the same cpu.  TODO: Handle this
 	 * cpu going offline.
 	 */
-	watchdog_cpu = get_boot_cpu_id();
-	ar7wdt_hw_shim_nmi_configure_bark(nmi_delay);
+	watchdog_cpu = smp_processor_id();
+	watchdog_nmi_configure_bark(nmi_delay);
 
-	result = avm_nmi_timer_start(watchdog_cpu, nmi_delay);
+	result = avm_nmi_timer_start(nmi_delay, cpumask_of(watchdog_cpu));
 	if (result != 0) {
 		pr_err("[%s] avm_nmi_timer_start() failed\n", __func__);
 		unregister_nmi_handler(NMI_LOCAL, "nmi_wd");
@@ -153,7 +148,7 @@ static int ar7wdt_hw_shim_nmi_enable(void)
 	return result;
 }
 
-static void ar7wdt_hw_shim_nmi_disable(void)
+static void watchdog_nmi_disable(void)
 {
 	avm_nmi_timer_stop();
 	unregister_nmi_handler(NMI_LOCAL, "nmi_wd");
@@ -200,8 +195,8 @@ static void backtrace_all_cpus(void)
 }
 #else /* !CONFIG_AVM_LOCKUP_DETECTOR */
 static void hit_watchdog_snooze_button(void) { }
-static void ar7wdt_hw_shim_nmi_enable(void) { }
-static void ar7wdt_hw_shim_nmi_disable(void) { }
+static void watchdog_nmi_enable(void) { }
+static void watchdog_nmi_disable(void) { }
 #endif
 
 /* avm_tick_jiffies_update() is not present in all F!B kernels */
@@ -221,6 +216,7 @@ static int nmi_notify_first(struct notifier_block *self,
 	if (atomic_xchg(&oneshot_lock, 1))
 		cpu_self_stop();
 
+	printk_avm_console_bend(0);
 	bust_spinlocks(1);
 	console_verbose();
 
@@ -296,14 +292,14 @@ static int ar7wdt_hw_shim_start_watchdog(struct ar7wdt_shim_info *shim)
 	for (i = 0; i < shim->nwdts; ++i) {
 		wdd = shim->watchdog[i];
 
-		ret = avm_watchdog_start(wdd);
+		ret = watchdog_start(wdd);
 		if (ret) {
 			pr_err("%s: Starting watchdog failed: %d\n", DRV_NAME, ret);
 			return ret;
 		}
 	}
 
-	ar7wdt_hw_shim_nmi_enable();
+	watchdog_nmi_enable();
 
 	return 0;
 }
@@ -320,14 +316,14 @@ static int ar7wdt_hw_shim_stop_watchdog(struct ar7wdt_shim_info *shim)
 	for (i = 0; i < shim->nwdts; ++i) {
 		wdd = shim->watchdog[i];
 
-		ret = avm_watchdog_stop(wdd);
+		ret = watchdog_stop(wdd);
 		if (ret) {
 			pr_err("%s: Error stopping watchdog: %d\n", DRV_NAME, ret);
 			return ret;
 		}
 	}
 
-	ar7wdt_hw_shim_nmi_disable();
+	watchdog_nmi_disable();
 
 	return 0;
 }
@@ -361,7 +357,7 @@ static int wdt_device_notify(struct notifier_block *nb, unsigned long action,
 		if (!ret) {
 			if (shim->wdt_target == AR7WDT_TARGET_ACTIVE)
 				ar7wdt_hw_shim_start_watchdog(shim);
-			else if (watchdog_hw_running(wdd))
+			else
 				ar7wdt_hw_shim_stop_watchdog(shim);
 		}
 		break;
@@ -415,6 +411,39 @@ out:
 		register_nmi_notifier(&nmi_exception_nb[i]);
 }
 
+int ar7wdt_hw_is_wdt_running(void)
+{
+	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
+	struct watchdog_device *wdd;
+	bool active = false;
+	int i;
+
+	mutex_lock(&shim->lock);
+
+	for (i = 0; i < shim->nwdts; ++i) {
+		wdd = shim->watchdog[i];
+		active = watchdog_active(wdd);
+		if (active)
+			break;
+	}
+
+	mutex_unlock(&shim->lock);
+
+	return active;
+}
+
+void ar7wdt_hw_secure_wdt_disable(void)
+{
+	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
+
+	mutex_lock(&shim->lock);
+
+	ar7wdt_hw_shim_stop_watchdog(shim);
+	shim->wdt_target = AR7WDT_TARGET_DISABLED;
+
+	mutex_unlock(&shim->lock);
+}
+
 void ar7wdt_hw_deinit(void)
 {
 	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
@@ -426,6 +455,16 @@ void ar7wdt_hw_deinit(void)
 
 	mutex_unlock(&shim->lock);
 }
+
+void ar7wdt_hw_reboot(void)
+{
+	panic("%s: soft reboot\n", __func__);
+}
+
+/* Handle LINUX_VERSION_CODE < KERNEL_VERSION(3,16,0) */
+#ifndef smp_mb__before_atomic
+#  define smp_mb__before_atomic smp_mb__before_atomic_inc
+#endif
 
 void ar7wdt_hw_trigger(void)
 {
