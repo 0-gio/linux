@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2011-2014, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2011-2014, 2021 The Linux Foundation. All rights reserved.
  */
 
 #ifndef _DMA_H_
@@ -28,7 +20,7 @@
 #define QCE_DMA_DESC_FLAG_BAM_NWD	(0x0004)
 #define QCE_DMA_DESC_FLAG_LOCK		(0x0002)
 #define QCE_DMA_DESC_FLAG_UNLOCK	(0x0001)
-#define QCE_MAX_REG_READ			8
+#define QCE_MAX_REG_READ		8
 
 
 struct qce_result_dump {
@@ -54,13 +46,12 @@ struct qce_dma_data {
 struct qce_desc_info {
 	struct dma_async_tx_descriptor *dma_desc;
 	enum dma_data_direction dir;
-	struct qcom_bam_custom_data bam_desc_data;
 };
 
 struct qce_bam_transaction {
 	struct bam_cmd_element qce_bam_ce[QCE_BAM_CMD_ELEMENT_SIZE];
-	struct qcom_bam_sgl qce_reg_write_sgl[QCE_BAM_CMD_SGL_SIZE];
-	struct qcom_bam_sgl qce_reg_read_sgl[QCE_BAM_CMD_SGL_SIZE];
+	struct scatterlist qce_reg_write_sgl[QCE_BAM_CMD_SGL_SIZE];
+	struct scatterlist qce_reg_read_sgl[QCE_BAM_CMD_SGL_SIZE];
 	struct qce_desc_info *qce_desc;
 	uint32_t qce_bam_ce_index;
 	uint32_t qce_pre_bam_ce_index;
@@ -77,6 +68,6 @@ void qce_dma_issue_pending(struct qce_dma_data *dma);
 void qce_dma_issue_cmd_desc_pending(struct qce_dma_data *dma, bool read);
 int qce_dma_terminate_all(struct qce_dma_data *dma);
 struct scatterlist *
-qce_sgtable_add(struct sg_table *sgt, struct scatterlist *sg_add);
-
+qce_sgtable_add(struct sg_table *sgt, struct scatterlist *sg_add,
+		unsigned int max_len);
 #endif /* _DMA_H_ */

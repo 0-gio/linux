@@ -19,6 +19,7 @@
 #include "appl.h"
 #include "ca.h"
 
+extern void capi_oslib_trigger_rxwork(struct workqueue_struct *rxwork, void *conn);
 DEFINE_SPINLOCK(send_capi_pipe);
 struct workqueue_struct *pipe_workqueue;
 
@@ -239,6 +240,9 @@ Capi_Send_To_Pipe_restart:
 		wake_up_interruptible(P->rx_wait_queue);
 		/*--- wake_up(P->rx_wait_queue); ---*/
 
+	if (P->Conn && pipe_workqueue) {
+		capi_oslib_trigger_rxwork(pipe_workqueue, P->Conn);  /*--- remote-capi  ---*/
+	}
 	return 0;
 }
 
