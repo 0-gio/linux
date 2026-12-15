@@ -89,7 +89,7 @@ int save_i387_xstate(void __user *buf)
 
 	if (!used_math())
 		return 0;
-
+	clear_used_math(); /* trigger finit */
 	if (task_thread_info(tsk)->status & TS_USEDFPU) {
 		/*
 	 	 * Start with clearing the user buffer. This will present a
@@ -113,8 +113,6 @@ int save_i387_xstate(void __user *buf)
 				   xstate_size))
 			return -1;
 	}
-
-	clear_used_math(); /* trigger finit */
 
 	if (task_thread_info(tsk)->status & TS_XSAVE) {
 		struct _fpstate __user *fx = buf;
@@ -161,7 +159,7 @@ int save_i387_xstate(void __user *buf)
  * Restore the extended state if present. Otherwise, restore the FP/SSE
  * state.
  */
-static int restore_user_xstate(void __user *buf)
+int restore_user_xstate(void __user *buf)
 {
 	struct _fpx_sw_bytes fx_sw_user;
 	u64 mask;
@@ -326,7 +324,7 @@ void __ref xsave_cntxt_init(void)
 	}
 
 	/*
-	 * Support only the state known to OS.
+	 * for now OS knows only about FP/SSE
 	 */
 	pcntxt_mask = pcntxt_mask & XCNTXT_MASK;
 	xsave_init();

@@ -50,8 +50,8 @@
 /* OF Platform device Usage :
  *
  * This driver is only used for PSCs configured in uart mode.  The device
- * tree will have a node for each PSC with "mpc52xx-psc-uart" in the compatible
- * list.
+ * tree will have a node for each PSC in uart mode w/ device_type = "serial"
+ * and "mpc52xx-psc-uart" in the compatible string
  *
  * By default, PSC devices are enumerated in the order they are found.  However
  * a particular PSC number can be forces by adding 'device_no = <port#>'
@@ -76,6 +76,7 @@
 #include <linux/of_platform.h>
 
 #include <asm/mpc52xx.h>
+#include <asm/mpc512x.h>
 #include <asm/mpc52xx_psc.h>
 
 #if defined(CONFIG_SERIAL_MPC52xx_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
@@ -253,7 +254,7 @@ static unsigned long mpc52xx_getuartclk(void *p)
 	 * but the generic serial code assumes 16
 	 * so return ipb freq / 2
 	 */
-	return mpc5xxx_get_bus_frequency(p) / 2;
+	return mpc52xx_find_ipb_freq(p) / 2;
 }
 
 static struct psc_ops mpc52xx_psc_ops = {
@@ -390,7 +391,7 @@ static void mpc512x_psc_cw_restore_ints(struct uart_port *port)
 
 static unsigned long mpc512x_getuartclk(void *p)
 {
-	return mpc5xxx_get_bus_frequency(p);
+	return mpc512x_find_ips_freq(p);
 }
 
 static struct psc_ops mpc512x_psc_ops = {
@@ -428,24 +429,14 @@ mpc52xx_uart_tx_empty(struct uart_port *port)
 static void
 mpc52xx_uart_set_mctrl(struct uart_port *port, unsigned int mctrl)
 {
-	if (mctrl & TIOCM_RTS)
-		out_8(&PSC(port)->op1, MPC52xx_PSC_OP_RTS);
-	else
-		out_8(&PSC(port)->op0, MPC52xx_PSC_OP_RTS);
+	/* Not implemented */
 }
 
 static unsigned int
 mpc52xx_uart_get_mctrl(struct uart_port *port)
 {
-	unsigned int ret = TIOCM_DSR;
-	u8 status = in_8(&PSC(port)->mpc52xx_psc_ipcr);
-
-	if (!(status & MPC52xx_PSC_CTS))
-		ret |= TIOCM_CTS;
-	if (!(status & MPC52xx_PSC_DCD))
-		ret |= TIOCM_CAR;
-
-	return ret;
+	/* Not implemented */
+	return TIOCM_CTS | TIOCM_DSR | TIOCM_CAR;
 }
 
 static void
@@ -488,15 +479,7 @@ mpc52xx_uart_stop_rx(struct uart_port *port)
 static void
 mpc52xx_uart_enable_ms(struct uart_port *port)
 {
-	struct mpc52xx_psc __iomem *psc = PSC(port);
-
-	/* clear D_*-bits by reading them */
-	in_8(&psc->mpc52xx_psc_ipcr);
-	/* enable CTS and DCD as IPC interrupts */
-	out_8(&psc->mpc52xx_psc_acr, MPC52xx_PSC_IEC_CTS | MPC52xx_PSC_IEC_DCD);
-
-	port->read_status_mask |= MPC52xx_PSC_IMR_IPC;
-	out_be16(&psc->mpc52xx_psc_imr, port->read_status_mask);
+	/* Not implemented */
 }
 
 static void
@@ -521,7 +504,7 @@ mpc52xx_uart_startup(struct uart_port *port)
 
 	/* Request IRQ */
 	ret = request_irq(port->irq, mpc52xx_uart_int,
-		IRQF_DISABLED | IRQF_SAMPLE_RANDOM,
+		IRQF_DISABLED | IRQF_SAMPLE_RANDOM | IRQF_SHARED,
 		"mpc52xx_psc_uart", port);
 	if (ret)
 		return ret;
@@ -597,10 +580,6 @@ mpc52xx_uart_set_termios(struct uart_port *port, struct ktermios *new,
 			MPC52xx_PSC_MODE_ONE_STOP_5_BITS :
 			MPC52xx_PSC_MODE_ONE_STOP;
 
-	if (new->c_cflag & CRTSCTS) {
-		mr1 |= MPC52xx_PSC_MODE_RXRTS;
-		mr2 |= MPC52xx_PSC_MODE_TXCTS;
-	}
 
 	baud = uart_get_baud_rate(port, new, old, 0, port->uartclk/16);
 	quot = uart_get_divisor(port, baud);
@@ -637,9 +616,6 @@ mpc52xx_uart_set_termios(struct uart_port *port, struct ktermios *new,
 	out_8(&psc->mode, mr2);
 	out_8(&psc->ctur, ctr >> 8);
 	out_8(&psc->ctlr, ctr & 0xff);
-
-	if (UART_ENABLE_MS(port, new->c_cflag))
-		mpc52xx_uart_enable_ms(port);
 
 	/* Reenable TX & RX */
 	out_8(&psc->command, MPC52xx_PSC_TX_ENABLE);
@@ -776,15 +752,10 @@ mpc52xx_uart_int_rx_chars(struct uart_port *port)
 			if (status & MPC52xx_PSC_SR_RB) {
 				flag = TTY_BREAK;
 				uart_handle_break(port);
-				port->icount.brk++;
-			} else if (status & MPC52xx_PSC_SR_PE) {
+			} else if (status & MPC52xx_PSC_SR_PE)
 				flag = TTY_PARITY;
-				port->icount.parity++;
-			}
-			else if (status & MPC52xx_PSC_SR_FE) {
+			else if (status & MPC52xx_PSC_SR_FE)
 				flag = TTY_FRAME;
-				port->icount.frame++;
-			}
 
 			/* Clear error condition */
 			out_8(&PSC(port)->command, MPC52xx_PSC_RST_ERR_STAT);
@@ -798,7 +769,6 @@ mpc52xx_uart_int_rx_chars(struct uart_port *port)
 			 * affect the current character
 			 */
 			tty_insert_flip_char(tty, 0, TTY_OVERRUN);
-			port->icount.overrun++;
 		}
 	}
 
@@ -856,7 +826,6 @@ mpc52xx_uart_int(int irq, void *dev_id)
 	struct uart_port *port = dev_id;
 	unsigned long pass = ISR_PASS_LIMIT;
 	unsigned int keepgoing;
-	u8 status;
 
 	spin_lock(&port->lock);
 
@@ -872,13 +841,6 @@ mpc52xx_uart_int(int irq, void *dev_id)
 		psc_ops->tx_clr_irq(port);
 		if (psc_ops->tx_rdy(port))
 			keepgoing |= mpc52xx_uart_int_tx_chars(port);
-
-		status = in_8(&PSC(port)->mpc52xx_psc_ipcr);
-		if (status & MPC52xx_PSC_D_DCD)
-			uart_handle_dcd_change(port, !(status & MPC52xx_PSC_DCD));
-
-		if (status & MPC52xx_PSC_D_CTS)
-			uart_handle_cts_change(port, !(status & MPC52xx_PSC_CTS));
 
 		/* Limit number of iteration */
 		if (!(--pass))
@@ -987,7 +949,7 @@ mpc52xx_console_setup(struct console *co, char *options)
 	pr_debug("mpc52xx_console_setup co=%p, co->index=%i, options=%s\n",
 		 co, co->index, options);
 
-	if ((co->index < 0) || (co->index >= MPC52xx_PSC_MAXNUM)) {
+	if ((co->index < 0) || (co->index > MPC52xx_PSC_MAXNUM)) {
 		pr_debug("PSC%x out of range\n", co->index);
 		return -EINVAL;
 	}
@@ -1147,29 +1109,22 @@ mpc52xx_uart_of_probe(struct of_device *op, const struct of_device_id *match)
 		return ret;
 
 	port->mapbase = res.start;
-	if (!port->mapbase) {
-		dev_dbg(&op->dev, "Could not allocate resources for PSC\n");
-		return -EINVAL;
-	}
-
 	port->irq = irq_of_parse_and_map(op->node, 0);
-	if (port->irq == NO_IRQ) {
-		dev_dbg(&op->dev, "Could not get irq\n");
-		return -EINVAL;
-	}
 
 	dev_dbg(&op->dev, "mpc52xx-psc uart at %p, irq=%x, freq=%i\n",
 		(void *)port->mapbase, port->irq, port->uartclk);
 
-	/* Add the port to the uart sub-system */
-	ret = uart_add_one_port(&mpc52xx_uart_driver, port);
-	if (ret) {
-		irq_dispose_mapping(port->irq);
-		return ret;
+	if ((port->irq == NO_IRQ) || !port->mapbase) {
+		printk(KERN_ERR "Could not allocate resources for PSC\n");
+		return -EINVAL;
 	}
 
-	dev_set_drvdata(&op->dev, (void *)port);
-	return 0;
+	/* Add the port to the uart sub-system */
+	ret = uart_add_one_port(&mpc52xx_uart_driver, port);
+	if (!ret)
+		dev_set_drvdata(&op->dev, (void *)port);
+
+	return ret;
 }
 
 static int
@@ -1211,18 +1166,30 @@ mpc52xx_uart_of_resume(struct of_device *op)
 #endif
 
 static void
-mpc52xx_uart_of_assign(struct device_node *np)
+mpc52xx_uart_of_assign(struct device_node *np, int idx)
 {
+	int free_idx = -1;
 	int i;
 
-	/* Find the first free PSC number */
+	/* Find the first free node */
 	for (i = 0; i < MPC52xx_PSC_MAXNUM; i++) {
 		if (mpc52xx_uart_nodes[i] == NULL) {
-			of_node_get(np);
-			mpc52xx_uart_nodes[i] = np;
-			return;
+			free_idx = i;
+			break;
 		}
 	}
+
+	if ((idx < 0) || (idx >= MPC52xx_PSC_MAXNUM))
+		idx = free_idx;
+
+	if (idx < 0)
+		return; /* No free slot; abort */
+
+	of_node_get(np);
+	/* If the slot is already occupied, then swap slots */
+	if (mpc52xx_uart_nodes[idx] && (free_idx != -1))
+		mpc52xx_uart_nodes[free_idx] = mpc52xx_uart_nodes[idx];
+	mpc52xx_uart_nodes[idx] = np;
 }
 
 static void
@@ -1230,17 +1197,23 @@ mpc52xx_uart_of_enumerate(void)
 {
 	static int enum_done;
 	struct device_node *np;
+	const unsigned int *devno;
 	const struct  of_device_id *match;
 	int i;
 
 	if (enum_done)
 		return;
 
-	/* Assign index to each PSC in device tree */
-	for_each_matching_node(np, mpc52xx_uart_of_match) {
+	for_each_node_by_type(np, "serial") {
 		match = of_match_node(mpc52xx_uart_of_match, np);
+		if (!match)
+			continue;
+
 		psc_ops = match->data;
-		mpc52xx_uart_of_assign(np);
+
+		/* Is a particular device number requested? */
+		devno = of_get_property(np, "port-number", NULL);
+		mpc52xx_uart_of_assign(np, devno ? *devno : -1);
 	}
 
 	enum_done = 1;

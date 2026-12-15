@@ -62,11 +62,6 @@ static void __init speculative_execution_init(void)
 #define speculative_execution_init()	do { } while (0)
 #endif
 
-/* 2nd-level cache init */
-void __uses_jump_to_uncached __attribute__ ((weak)) l2_cache_init(void)
-{
-}
-
 /*
  * Generic first-level cache init
  */
@@ -150,8 +145,6 @@ static void __uses_jump_to_uncached cache_init(void)
 	/* Off */
 	flags &= ~CCR_CACHE_ENABLE;
 #endif
-
-	l2_cache_init();
 
 	ctrl_outl(flags, CCR);
 	back_to_cached();
@@ -268,11 +261,9 @@ asmlinkage void __init sh_cpu_init(void)
 	cache_init();
 
 	if (raw_smp_processor_id() == 0) {
-#ifdef CONFIG_MMU
 		shm_align_mask = max_t(unsigned long,
 				       current_cpu_data.dcache.way_size - 1,
 				       PAGE_SIZE - 1);
-#endif
 
 		/* Boot CPU sets the cache shape */
 		detect_cache_shape();

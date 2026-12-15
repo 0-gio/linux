@@ -26,6 +26,8 @@
 
 #include <linux/if.h>
 
+#if defined(CONFIG_DLCI) || defined(CONFIG_DLCI_MODULE)
+
 /* Structures and constants associated with the DLCI device driver */
 
 struct dlci_add
@@ -125,8 +127,6 @@ struct frad_conf
 
 #ifdef __KERNEL__
 
-#if defined(CONFIG_DLCI) || defined(CONFIG_DLCI_MODULE)
-
 /* these are the fields of an RFC 1490 header */
 struct frhdr
 {
@@ -153,6 +153,7 @@ struct frhdr
 
 struct dlci_local
 {
+   struct net_device_stats stats;
    struct net_device      *master;
    struct net_device      *slave;
    struct dlci_conf       config;
@@ -189,10 +190,12 @@ struct frad_local
    int               buffer;		/* current buffer for S508 firmware */
 };
 
+#endif /* __KERNEL__ */
+
 #endif /* CONFIG_DLCI || CONFIG_DLCI_MODULE */
 
+#ifdef __KERNEL__
 extern void dlci_ioctl_set(int (*hook)(unsigned int, void __user *));
-
-#endif /* __KERNEL__ */
+#endif
 
 #endif

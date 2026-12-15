@@ -172,8 +172,6 @@
 #define NUM_CRS		16
 #define NUM_ACRS	16
 
-#define NUM_CR_WORDS	3
-
 #define FPR_SIZE	8
 #define FPC_SIZE	4
 #define FPC_PAD_SIZE	4 /* gcc insists on aligning the fpregs */
@@ -274,15 +272,12 @@ typedef struct
 #define PSW_ASC_SECONDARY	0x0000800000000000UL
 #define PSW_ASC_HOME		0x0000C00000000000UL
 
+extern long psw_user32_bits;
+
 #endif /* __s390x__ */
 
-#ifdef __KERNEL__
 extern long psw_kernel_bits;
 extern long psw_user_bits;
-#ifdef CONFIG_64BIT
-extern long psw_user32_bits;
-#endif
-#endif
 
 /* This macro merges a NEW PSW mask specified by the user into
    the currently active PSW mask CURRENT, modifying only those
@@ -313,6 +308,8 @@ typedef struct
 
 
 #ifdef __KERNEL__
+#include <asm/setup.h>
+#include <asm/page.h>
 
 /*
  * The pt_regs struct defines the way the registers are stored on
@@ -334,7 +331,7 @@ struct pt_regs
  */
 typedef struct
 {
-	unsigned long cr[NUM_CR_WORDS];
+	unsigned long cr[3];
 } per_cr_words;
 
 #define PER_EM_MASK 0xE8000000UL

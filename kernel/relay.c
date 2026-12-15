@@ -677,7 +677,9 @@ int relay_late_setup_files(struct rchan *chan,
 	 */
 	for_each_online_cpu(i) {
 		if (unlikely(!chan->buf[i])) {
-			WARN_ONCE(1, KERN_ERR "CPU has no buffer!\n");
+			printk(KERN_ERR "relay_late_setup_files: CPU %u "
+					"has no buffer, it must have!\n", i);
+			BUG();
 			err = -EINVAL;
 			break;
 		}
@@ -748,7 +750,7 @@ size_t relay_switch_subbuf(struct rchan_buf *buf, size_t length)
 			 * from the scheduler (trying to re-grab
 			 * rq->lock), so defer it.
 			 */
-			mod_timer(&buf->timer, jiffies + 1);
+			__mod_timer(&buf->timer, jiffies + 1);
 	}
 
 	old = buf->data;
@@ -795,15 +797,13 @@ void relay_subbufs_consumed(struct rchan *chan,
 	if (!chan)
 		return;
 
-	if (cpu >= NR_CPUS || !chan->buf[cpu] ||
-					subbufs_consumed > chan->n_subbufs)
+	if (cpu >= NR_CPUS || !chan->buf[cpu])
 		return;
 
 	buf = chan->buf[cpu];
-	if (subbufs_consumed > buf->subbufs_produced - buf->subbufs_consumed)
+	buf->subbufs_consumed += subbufs_consumed;
+	if (buf->subbufs_consumed > buf->subbufs_produced)
 		buf->subbufs_consumed = buf->subbufs_produced;
-	else
-		buf->subbufs_consumed += subbufs_consumed;
 }
 EXPORT_SYMBOL_GPL(relay_subbufs_consumed);
 

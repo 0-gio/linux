@@ -135,7 +135,6 @@ static int tc_ctl_tfilter(struct sk_buff *skb, struct nlmsghdr *n, void *arg)
 	unsigned long cl;
 	unsigned long fh;
 	int err;
-	int tp_created = 0;
 
 	if (net != &init_net)
 		return -EINVAL;
@@ -255,7 +254,7 @@ replay:
 		}
 		tp->ops = tp_ops;
 		tp->protocol = protocol;
-		tp->prio = nprio ? : TC_H_MAJ(tcf_auto_prio(*back));
+		tp->prio = nprio ? : tcf_auto_prio(*back);
 		tp->q = q;
 		tp->classify = tp_ops->classify;
 		tp->classid = parent;
@@ -267,7 +266,10 @@ replay:
 			goto errout;
 		}
 
-		tp_created = 1;
+		spin_lock_bh(root_lock);
+		tp->next = *back;
+		*back = tp;
+		spin_unlock_bh(root_lock);
 
 	} else if (tca[TCA_KIND] && nla_strcmp(tca[TCA_KIND], tp->ops->kind))
 		goto errout;
@@ -294,11 +296,8 @@ replay:
 		switch (n->nlmsg_type) {
 		case RTM_NEWTFILTER:
 			err = -EEXIST;
-			if (n->nlmsg_flags & NLM_F_EXCL) {
-				if (tp_created)
-					tcf_destroy(tp);
+			if (n->nlmsg_flags & NLM_F_EXCL)
 				goto errout;
-			}
 			break;
 		case RTM_DELTFILTER:
 			err = tp->ops->delete(tp, fh);
@@ -315,18 +314,8 @@ replay:
 	}
 
 	err = tp->ops->change(tp, cl, t->tcm_handle, tca, &fh);
-	if (err == 0) {
-		if (tp_created) {
-			spin_lock_bh(root_lock);
-			tp->next = *back;
-			*back = tp;
-			spin_unlock_bh(root_lock);
-		}
+	if (err == 0)
 		tfilter_notify(skb, n, tp, fh, RTM_NEWTFILTER);
-	} else {
-		if (tp_created)
-			tcf_destroy(tp);
-	}
 
 errout:
 	if (cl)
@@ -542,8 +531,7 @@ void tcf_exts_change(struct tcf_proto *tp, struct tcf_exts *dst,
 	if (src->action) {
 		struct tc_action *act;
 		tcf_tree_lock(tp);
-		act = dst->action;
-		dst->action = src->action;
+		act = xchg(&dst->action, src->action);
 		tcf_tree_unlock(tp);
 		if (act)
 			tcf_action_destroy(act, TCA_ACT_UNBIND);

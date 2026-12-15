@@ -204,10 +204,10 @@ int nf_queue(struct sk_buff *skb,
 				  queuenum);
 
 	switch (pf) {
-	case NFPROTO_IPV4:
+	case AF_INET:
 		skb->protocol = htons(ETH_P_IP);
 		break;
-	case NFPROTO_IPV6:
+	case AF_INET6:
 		skb->protocol = htons(ETH_P_IPV6);
 		break;
 	}

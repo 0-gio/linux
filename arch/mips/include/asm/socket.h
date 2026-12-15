@@ -74,9 +74,10 @@ To add: #define SO_REUSEPORT 0x0200	/* Allow local address and port reuse.  */
 #define SCM_TIMESTAMPNS		SO_TIMESTAMPNS
 
 #define SO_MARK			36
+#define SO_MARKTASK     37  /* AVM calle */
 
-#define SO_TIMESTAMPING		37
-#define SCM_TIMESTAMPING	SO_TIMESTAMPING
+#define SO_PROTOCOL		38  /* Backport 2.6.32 */
+#define SO_DOMAIN		39  /* Backport 2.6.32 */
 
 #ifdef __KERNEL__
 

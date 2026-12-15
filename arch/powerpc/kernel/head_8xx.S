@@ -19,7 +19,6 @@
  *
  */
 
-#include <linux/init.h>
 #include <asm/processor.h>
 #include <asm/page.h>
 #include <asm/mmu.h>
@@ -39,7 +38,7 @@
 #else
 #define DO_8xx_CPU6(val, reg)
 #endif
-	__HEAD
+	.section	.text.head, "ax"
 _ENTRY(_stext);
 _ENTRY(_start);
 
