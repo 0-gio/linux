@@ -19,6 +19,7 @@
 #include <linux/pm.h>
 #include <linux/slab.h>
 #include <linux/thermal.h>
+#include "../thermal_hwmon.h"
 #include "tsens.h"
 
 static int tsens_panic_notify(void *data)
@@ -150,6 +151,10 @@ static int tsens_register(struct tsens_device *tmdev)
 		tmdev->sensor[i].tzd = tzd;
 		if (tmdev->ops->enable)
 			tmdev->ops->enable(tmdev, i);
+
+		if (devm_thermal_add_hwmon_sysfs(tzd))
+			dev_warn(tmdev->dev,
+				 "Failed to add hwmon sysfs attributes\n");
 	}
 	return 0;
 }

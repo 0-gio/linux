@@ -613,7 +613,7 @@ static const char * const qdss_tracectl_b_groups[] = {
 	"gpio40",
 };
 static const char * const pwm0_groups[] = {
-	"gpio42", "gpio46",
+	"gpio10", "gpio42", "gpio46",
 };
 static const char * const qdss_cti_trig_out_b0_groups[] = {
 	"gpio42",
@@ -822,7 +822,7 @@ static const struct msm_pingroup ipq5018_groups[] = {
 		 NA, NA),
 	PINGROUP(9, sdc1_clk, qspi_clk, NA, qdss_tracedata_a, NA, NA, NA, NA,
 		 NA),
-	PINGROUP(10, blsp0_spi, blsp1_uart0, NA, gcc_plltest, qdss_tracedata_a,
+	PINGROUP(10, blsp0_spi, blsp1_uart0, NA, pwm0, qdss_tracedata_a,
 		 NA, NA, NA, NA),
 	PINGROUP(11, blsp0_spi, blsp1_uart0, NA, gcc_tlmm, qdss_tracedata_a,
 		 NA, NA, NA, NA),

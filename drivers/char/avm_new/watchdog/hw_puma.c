@@ -43,13 +43,6 @@ int ar7wdt_hw_is_wdt_running(void)
 	return p_wdtimer->disable != 0;
 }
 
-/**
- * dummy
- */
-void ar7wdt_hw_secure_wdt_disable(void)
-{
-}
-
 #if defined(CONFIG_MACH_PUMA7)
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -80,7 +73,6 @@ static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 #define priv_err err
 #endif
 	console_verbose();
-	printk_avm_console_bend(0);
 	pr_emerg("continuing in SVC\n");
 	die(priv_str, priv_regs, priv_err);
 }
@@ -105,6 +97,7 @@ static irqreturn_t avm_wdt_bark (int irq, void *ref)
 		// stop timer
 		PAL_sysTimer16Ctrl(AVALANCHE_TIMER1_BASE, TIMER16_CTRL_STOP);
 
+		bust_spinlocks(1);
 		avm_set_reset_status(RS_NMIWATCHDOG);
 		str = "HardwareWatchDog - NMI taken";
 
@@ -235,14 +228,6 @@ void ar7wdt_hw_deinit(void)
 	if (result) {
 		pr_err("[%s] Disabling watchdog failed!\n", __func__);
 	}
-}
-
-/**
- */
-void ar7wdt_hw_reboot(void)
-{
-	DBG("%s!!\n", __func__);
-	panic("%s: watchdog expired\n", __func__);
 }
 
 /**

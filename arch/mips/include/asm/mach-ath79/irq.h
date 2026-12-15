@@ -56,7 +56,7 @@
 #define MISC_BIT_UART			    3
 #define MISC_BIT_WATCHDOG			4
 #define MISC_BIT_PC         		5
-#if defined(CONFIG_ATH_HS_UART) || defined(CONFIG_ATH_HS_UART_MODULE) || defined(CONFIG_SERIAL_AVM_ATH_HI) || defined(CONFIG_SERIAL_AVM_ATH_HI_MODULE)
+#if defined(CONFIG_ATH_HS_UART) || defined(CONFIG_ATH_HS_UART_MODULE)
 #define MISC_BIT_HS_UART			6
 #else                                                    
 #define MISC_BIT_OHCI_USB			6

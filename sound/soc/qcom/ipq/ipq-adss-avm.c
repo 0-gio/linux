@@ -27,7 +27,7 @@
 #include "ipq-adss.h"
 #include "ipq-avm.h"
 #include <asm/mach_avm.h>
-#include <avm/enh/irq_on.h>
+#include <avm/sammel/helpers.h>
 
 #define DBG_TDM_RESIZE_CHECK
 

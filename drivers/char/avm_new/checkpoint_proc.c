@@ -9,13 +9,14 @@
 #include <linux/seq_file.h>
 #include <linux/list.h>
 #include <asm/uaccess.h>
+#include <avm/compat/misc.h>
 #include <avm/sammel/simple_proc.h>
 #include "avm_sammel.h"
 #include <avm/event/event.h>
 #include "event/remote.h"
 
 LIST_HEAD(source_list);
-DEFINE_SEMAPHORE(source_sema);
+DEFINE_SEMAPHORE_1(source_sema);
 
 #define NODE_NAME_LEN 32
 
@@ -228,7 +229,7 @@ void avm_checkpoint_init(void)
 
 	memset(&local_node, 0x0, sizeof(local_node));
 
-#if defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_AVALANCHE)
+#if defined(CONFIG_ARCH_AVALANCHE)
 	local_node.node_id = AVM_EVENT_CHKPNT_ID_ARM;
 	strlcpy(local_node.name, "NODE_ARM", sizeof(local_node.name));
 #else

@@ -42,7 +42,7 @@
 				};
 
 				cpu-critical-hi {
-					temperature = <132>;
+					temperature = <125>;
 					hysteresis = <2>;
 					type = "avm_hot";
 				};
@@ -74,7 +74,7 @@
 				};
 
 				cpu-critical-hi {
-					temperature = <132>;
+					temperature = <125>;
 					hysteresis = <2>;
 					type = "avm_hot";
 				};
@@ -106,7 +106,7 @@
 				};
 
 				cpu-critical-hi {
-					temperature = <132>;
+					temperature = <125>;
 					hysteresis = <2>;
 					type = "avm_hot";
 				};
@@ -138,7 +138,7 @@
 				};
 
 				cpu-critical-hi {
-					temperature = <132>;
+					temperature = <125>;
 					hysteresis = <2>;
 					type = "critical_high";
 				};

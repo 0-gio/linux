@@ -306,10 +306,8 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 	us->cr->wLength = cpu_to_le16(size);
 
 #ifdef CONFIG_AVM_USB_PM
-	/* == 20170929 AVM/VGJ - get interface and resume device if necessary ==*/
-	if (avm_usb_pm_get_storage(us) < 0) {
-		return -EIO;
-	}
+	/* == 20250214 AVM/WKR - device must be active == */
+	WARN_ON(avm_usb_pm_get_idle_ms(us->pusb_dev) != 0);
 #endif
 
 	/* fill and submit the URB */
@@ -317,11 +315,6 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 			 (unsigned char*) us->cr, data, size, 
 			 usb_stor_blocking_completion, NULL);
 	status = usb_stor_msg_common(us, timeout);
-
-#ifdef CONFIG_AVM_USB_PM
-	/* == 20170929 AVM/VGJ - put interface so device may be suspended ==*/
-	avm_usb_pm_put_storage(us);
-#endif
 
 	/* return the actual length of the data transferred if no error */
 	if (status == 0)

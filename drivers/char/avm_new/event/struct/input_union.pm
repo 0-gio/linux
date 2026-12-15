@@ -60,7 +60,6 @@ $union{avm_event_data_union} = {
         	{ "type" => "struct avm_event_boykott", "name" => "dsl_set", "select" => [ "avm_event_id_dsl_set"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "dsl_set_arch", "select" => [ "avm_event_id_dsl_set_arch"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "dsl_status", "select" => [ "avm_event_id_dsl_status"]  },
-        	{ "type" => "struct avm_event_boykott", "name" => "powerline_status", "select" => [ "avm_event_id_powerline_status"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "reboot_req", "select" => [ "avm_event_id_reboot_req"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "telefon_wlan_command", "select" => [ "avm_event_id_telefon_wlan_command"]  },
         	{ "type" => "struct avm_event_boykott", "name" => "usb_status", "select" => [ "avm_event_id_usb_status"]  },
@@ -76,7 +75,6 @@ $union{avm_event_data_union} = {
             { "type" => "struct avm_event_powermanagment_remote", "name" => "powermanagment_remote", "select" => [ "avm_event_id_powermanagment_remote"]  },
             { "type" => "struct avm_event_log", "name" => "id_log", "select" => [ "avm_event_id_log"]  },
             { "type" => "struct avm_event_remotepcmlink", "name" => "id_remotepcmlink", "select" => [ "avm_event_id_remotepcmlink"]  },
-            { "type" => "struct avm_event_remotewatchdog", "name" => "id_remotewatchdog", "select" => [ "avm_event_id_remotewatchdog"]  },
             { "type" => "struct avm_event_rpc", "name" => "id_rpc", "select" => [ "avm_event_id_rpc"]  },
             { "type" => "struct avm_event_pm_info_stat", "name" => "pm_info_stat", "select" => [ "avm_event_id_pm_ressourceinfo_status"]  },
             { "type" => "struct avm_event_wlan", "name" => "wlan", "select" => [ "avm_event_id_wlan_client_status"]  },
@@ -86,6 +84,7 @@ $union{avm_event_data_union} = {
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_tam_call", "select" => [ "avm_event_id_telephony_tam_call"]  },
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_fax_received", "select" => [ "avm_event_id_telephony_fax_received"]  },
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_incoming_call", "select" => [ "avm_event_id_telephony_incoming_call"]  },
+            { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_outgoing_call", "select" => [ "avm_event_id_telephony_outgoing_call"]  },
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_call_finished", "select" => [ "avm_event_id_telephony_call_finished"]  },
             { "type" => "struct avm_event_firmware_update_available", "name" => "firmware_update_available", "select" => [ "avm_event_id_firmware_update_available"]  },
             { "type" => "struct avm_event_internet_new_ip", "name" => "internet_new_ip", "select" => [ "avm_event_id_internet_new_ip"]  },
@@ -136,6 +135,7 @@ $union{avm_event_message_union} = {
             { "type" => "struct avm_event_remote_source_trigger_request", "name" => "remote_source_trigger_request", "select" => [ "avm_event_remote_source_trigger_request_type"]  },
             { "type" => "struct avm_event_ping", "name" => "ping", "select" => [ "avm_event_ping_type"]  },
             { "type" => "struct avm_event_tffs", "name" => "tffs", "select" => [ "avm_event_tffs_type"]  },
+            { "type" => "struct avm_event_remote_shutdown", "name" => "shutdown", "select" => [ "avm_event_remote_shutdown_type"]  },
     ]
 };
 
@@ -208,6 +208,7 @@ $union{wlan_event_data} = {
         { "type" => "struct wlan_event_data_channel_change"     , "name" => "channel_change"     , "select" => [ "WLAN_CHAN_CHANGE"     ] },
         { "type" => "struct wlan_event_data_radar_block"        , "name" => "radar_block"        , "select" => [ "WLAN_RADAR_BLOCK"     ] },
         { "type" => "struct wlan_event_data_radar_block_end"    , "name" => "radar_block_end "   , "select" => [ "WLAN_RADAR_BLOCK_END" ] },
+        { "type" => "struct wlan_event_data_airtime_push"       , "name" => "airtime_push "      , "select" => [ "WLAN_AIRTIME_PUSH"    ] },
     ]
 };
 ##########################################################################################

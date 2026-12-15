@@ -18,7 +18,7 @@ struct _perfcount_options {
 	enum _norm_factor norm_factor;
 };
 
-#if defined(CONFIG_AVM_FIQ_PUMA6) || defined(CONFIG_AVM_FIQ_PUMA7)
+#if defined(CONFIG_AVM_FIQ_PUMA7)
 #define PROFILING_IN_FIQ
 #define PROFILING_MAX_PERF_REGISTER                                            \
 	(2 + 1) /* we treat the cycle counter like a performance counter */
@@ -47,7 +47,7 @@ struct _roundrobin_perf_ctrlstat {
 
 extern const struct _roundrobin_perf_ctrlstat roundrobin_performance[];
 unsigned int array_size_roundrobin_performance(void);
-#endif /* CONFIG_AVM_FIQ_PUMA6 || CONFIG_AVM_FIQ_PUMA7 */
+#endif /* CONFIG_AVM_FIQ_PUMA7 */
 
 extern const struct _perfcount_options
 	performance_counter_options[PM_EVENT_LAST];

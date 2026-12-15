@@ -27,6 +27,13 @@
 		subrevision = "1";
 	};
 
+	avm-portinfo {
+		p1 {
+			ifname = "eth0";
+			case_label = "LAN1";
+		};
+	};
+
 	soc {
 		#address-cells = <1>;
 		#size-cells = <1>;

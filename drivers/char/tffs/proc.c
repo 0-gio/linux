@@ -7,7 +7,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/ctype.h>
-#include <asm/mach_avm.h>
+#include <linux/sizes.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/semaphore.h>
 #if defined(CONFIG_PROC_FS)
@@ -15,7 +15,9 @@
 #include <linux/seq_file.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include <linux/zlib.h>
+#include <avm/enh/reboot_status.h>
 #include <avm/tffs/tffs.h>
+#include <avm/compat/proc_fs.h>
 #include <linux/env.h>
 #include "local.h"
 
@@ -28,78 +30,127 @@
 #define DEV_ADAM2     6
 #define DEV_ADAM2_ENV 1
 
-#define ADAM2_ENV_STR_SIZE FLASH_ENV_ENTRY_SIZE /*--- 256 Bytes ---*/
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+/* Evaluates to zero, because memcpy always succeeds */
+#define sysctl_copy_from_user(dst, src, len) (memcpy(dst, src, len), 0)
+#define sysctl_copy_to_user(dst, src, len)   (memcpy(dst, src, len), 0)
+#else
+#define sysctl_copy_from_user(dst, src, len) copy_from_user(dst, src, len)
+#define sysctl_copy_to_user(dst, src, len)   copy_to_user(dst, src, len)
+#endif
 
-/**
- */
-static int avm_urlader_getenv_proc(struct ctl_table *ctl, int write, void *buffer, size_t *lenp,
-				   loff_t *ppos)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
+#define register_sysctl_sz(path, ctl, size) register_sysctl(path, ctl)
+#endif
+
+/* Legacy environment file format is "%s\t%s\n" per entry. */
+#define URLADER_ENV_BUF_ENTRY_SIZE \
+	(URLADER_ENV_NAME_MAX + URLADER_ENV_VALUE_MAX + 1)
+static struct legacy_env_cache {
+	struct mutex lock;
+	bool valid;
+} legacy_env_cache;
+
+static int __legacy_getenv_begin(void)
 {
-	char tmp_buf[ADAM2_ENV_STR_SIZE];
-	char *val, len;
-	char *default_val = NULL;
-	int free_val;
+	return mutex_lock_killable(&legacy_env_cache.lock);
+}
 
-	/*--- pr_info("[avm_urlader_getenv_proc]: ctl->ctl_name=%u, write=%u *lenp=%u *ppos=%u\n", ---*/
-	/*--- (int)ctl->ctl_name, (int)write, (int)*lenp, (int)*ppos); ---*/
+static void __legacy_getenv_end(void)
+{
+	mutex_unlock(&legacy_env_cache.lock);
+}
+
+int avm_urlader_setenv_begin(void)
+{
+	return mutex_lock_killable(&legacy_env_cache.lock);
+}
+
+void avm_urlader_setenv_end(void)
+{
+	legacy_env_cache.valid = false;
+	mutex_unlock(&legacy_env_cache.lock);
+}
+
+static int avm_urlader_sysctl_environ(struct ctl_table *ctl, int write,
+				      void *buffer, size_t *lenp, loff_t *ppos)
+{
+	int tffs_id = (unsigned long)ctl->extra1;
+	char data[URLADER_ENV_VALUE_MAX];
+	int ret;
 
 	if (write) {
-		pr_err("write not supported\n");
-		return -EFAULT;
-	}
-	if (!*lenp || *ppos) {
-		*lenp = 0;
-		return 0;
-	}
+		size_t len = *lenp;
 
-	switch ((int)ctl->extra1) {
-	case FLASH_FS_ANNEX:
-		default_val = "B";
-		break;
-	case FLASH_FS_FIRMWARE_VERSION:
-		default_val = "";
-		break;
-	default:
-		pr_err("%s: id %x not supported\n", __func__, (int)ctl->extra1);
-		return -EFAULT;
-	}
+		if (*ppos)
+			return -EBADFD;
+		/*
+		 * Final data including NUL must not exceed URLADER_ENV_VALUE_MAX.
+		 * But we strip a trailing newline, so we have to boundary-check
+		 * in two steps, one before copying the user string, and one
+		 * after stripping a newline.
+		 */
+		if (len > sizeof(data))
+			return -EFBIG;
 
-	free_val = 1;
-	val	 = avm_urlader_env_get_value_by_id((int)ctl->extra1);
-
-	if (IS_ERR_OR_NULL(val)) {
-		if (default_val) {
-			val = default_val;
-		} else {
-			val = "";
-		}
-		free_val = 0;
-	}
-
-	/* Scan thru the flash, looking for each possible variable index */
-	len = strnlen(val, ADAM2_ENV_STR_SIZE - 1);
-	/*--- pr_info("[avm_urlader_getenv_proc] val=%s len=%u\n", val, len); ---*/
-
-	memcpy(tmp_buf, val, len + 1);
-
-	if (free_val)
-		kfree(val);
-
-	if (len > *lenp)
-		len = *lenp;
-
-	if (len) {
-		if (copy_to_user(buffer, tmp_buf, len)) {
+		if (sysctl_copy_from_user(data, buffer, len))
 			return -EFAULT;
+
+		*ppos = len;
+
+		if (len && data[len-1] == '\n')
+			--len;
+
+		/* Check boundary again after newline stripping */
+		if (len == sizeof(data))
+			return -EFBIG;
+
+		/* We interpret an empty value as an unset request */
+		if (!len) {
+			ret = avm_urlader_unsetenv_by_id(tffs_id);
+		} else {
+			data[len] = '\0';
+			ret = avm_urlader_setenv_by_id(tffs_id, data);
 		}
+
+		return ret;
+	} else {
+		int len, ret;
+		char *d;
+
+		ret = avm_urlader_getenv_by_id(tffs_id, data, sizeof(data));
+		if (ret)
+			return ret;
+
+		len = strlen(data);
+		if (*ppos >= len) {
+			*lenp = 0;
+			goto out;
+		}
+		d = &data[*ppos];
+		len -= *ppos;
+		if (len > *lenp)
+			len = *lenp;
+		if (len < *lenp)
+			d[len++] = '\n';
+
+		if (sysctl_copy_to_user(buffer, d, len)) {
+			ret = -EFAULT;
+			goto out;
+		}
+		*lenp = len;
+		*ppos += len;
+out:
+		return ret;
 	}
+}
 
-	*lenp = len;
-	*ppos += len;
-
-	/*--- pr_info("[avm_urlader_getenv_proc] *lenp=%u *ppos\n", *lenp, (int)*ppos); ---*/
-
-	return 0;
+static int avm_urlader_getenv_proc(struct ctl_table *ctl, int write,
+				   void *buffer, size_t *lenp, loff_t *ppos)
+{
+	if (write)
+		return -EPERM;
+	return avm_urlader_sysctl_environ(ctl, false, buffer, lenp, ppos);
 }
 
 /**
@@ -109,7 +160,7 @@ static int avm_urlader_getenv_proc(struct ctl_table *ctl, int write, void *buffe
 static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer, size_t *lenp,
 				  loff_t *ppos)
 {
-	char tmp_buf[ADAM2_ENV_STR_SIZE];
+	char tmp_buf[URLADER_ENV_VALUE_MAX];
 	int ret;
 
 	if (!*lenp || (*ppos && !write)) {
@@ -120,9 +171,9 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 	if (write) {
 		size_t len = *lenp;
 
-		if (len >= ADAM2_ENV_STR_SIZE)
+		if (len >= URLADER_ENV_VALUE_MAX)
 			return -EOVERFLOW;
-		if (copy_from_user(tmp_buf, buffer, len))
+		if (sysctl_copy_from_user(tmp_buf, buffer, len))
 			return -EFAULT;
 		tmp_buf[len] = '\0';
 
@@ -139,7 +190,7 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 
 		if (mybuffer) {
 			if (!test_wlan_dect_config(mybuffer, lenp)) {
-				if (copy_to_user(buffer, mybuffer, *lenp)) {
+				if (sysctl_copy_to_user(buffer, mybuffer, *lenp)) {
 					kfree(mybuffer);
 					return -EFAULT;
 				}
@@ -156,20 +207,140 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 }
 #endif /*--- #if defined(CONFIG_ARCH_PUMA5)  || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3)---*/
 
+static int __legacy_env_cache_update(struct ctl_table *ctl)
+{
+	const struct _TFFS_Name_Table *nametbl = TFFS_Name_Table;
+	struct legacy_env_cache *cache = &legacy_env_cache;
+	size_t bufsiz;
+	char *buffer;
+	int i, result = 0;
+	size_t total = 0;
+
+	if (cache->valid)
+		return 0;
+
+	buffer = ctl->data;
+	bufsiz = ctl->maxlen;
+
+	/* Scan through the flash, looking for each possible variable index */
+	for (i = 0; i < ARRAY_SIZE(TFFS_Name_Table); i++) {
+		char val[URLADER_ENV_VALUE_MAX];
+		const char *var;
+		int id;
+
+		id  = nametbl[i].id;
+		var = nametbl[i].Name;
+
+		if (!id)
+			break;
+
+		result = avm_urlader_getenv_by_id(id, val, sizeof(val));
+		if (result) {
+			if (result == -ENOENT) {
+				result = 0;
+				continue;
+			}
+			if (result == -EINTR)
+				result = -ERESTARTSYS;
+			goto err_out;
+		}
+
+		if (total + strlen(var) + strlen(val) + sizeof("\t\n") >= bufsiz) {
+			size_t biggersiz;
+			char *biggerbuf;
+
+			biggersiz = bufsiz ? 2*bufsiz : SZ_1K;
+			biggerbuf = krealloc(buffer, biggersiz, GFP_KERNEL);
+			if (!biggerbuf) {
+				pr_err("Out of memory: Truncating legacy sysctl urlader environment\n");
+				break;
+			}
+			buffer = biggerbuf;
+			bufsiz = biggersiz;
+		}
+
+		total += sprintf(&buffer[total], "%s\t%s\n", var, val);
+	}
+err_out:
+	ctl->data = buffer;
+	ctl->maxlen = bufsiz;
+	cache->valid = !result;
+	return result;
+}
+
+static bool avm_urlader_env_hidden_id(unsigned int id)
+{
+	return id == FLASH_FS_TABLE_VERSION;
+}
+
+static int avm_urlader_count_environ(void)
+{
+	int i, cnt = 0;
+
+	for (i = 0; i < ARRAY_SIZE(TFFS_Name_Table); ++i) {
+		const char *name = TFFS_Name_Table[i].Name;
+		unsigned int id  = TFFS_Name_Table[i].id;
+
+		if (!id)
+			break;
+
+		if (*name && !avm_urlader_env_hidden_id(id))
+			cnt++;
+	}
+	return cnt;
+}
+
+static struct ctl_table_header *register_urlader_environ_sysctl(void)
+{
+	struct ctl_table *ctl;
+	int tblsiz, i, j;
+
+	tblsiz = avm_urlader_count_environ();
+	ctl = kcalloc(tblsiz + 1, sizeof(*ctl), GFP_KERNEL);
+	if (!ctl)
+		return ERR_PTR(-ENOMEM);
+
+	for (i = 0, j = 0; i < ARRAY_SIZE(TFFS_Name_Table); ++i) {
+		const char *name = TFFS_Name_Table[i].Name;
+		unsigned long id  = TFFS_Name_Table[i].id;
+
+		if (!id)
+			break;
+		if (!*name || avm_urlader_env_hidden_id(id))
+			continue;
+
+		BUG_ON(j == tblsiz);
+		ctl[j++] = (struct ctl_table) {
+			.procname     = name,
+			.mode         = 0664,
+			.proc_handler = avm_urlader_sysctl_environ,
+			.extra1       = (void *)id,
+		};
+	}
+
+	return register_sysctl_sz("urlader/environ", ctl, j);
+}
+
 /**
  */
 static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buffer, size_t *lenp,
 				     loff_t *ppos)
 {
-	char *var, *val, *ptr;
-	char tmp_buf[2 * ADAM2_ENV_STR_SIZE];
-	int i, result;
-	size_t len, total;
+	char tmp_buf[URLADER_ENV_BUF_ENTRY_SIZE];
+	char *ptr;
+	int result = 0;
 
-	result = 0;
-	if (!*lenp || (*ppos && !write)) {
-		*lenp = 0;
-		goto err_out;
+	if (!write) {
+		result = __legacy_getenv_begin();
+		if (result)
+			return result;
+
+		result = __legacy_env_cache_update(ctl);
+		if (!result)
+			result = proc_dostring(ctl, write, buffer, lenp, ppos);
+		__legacy_getenv_end();
+
+		return result;
 	}
 
 	if (ctl->extra1 != (void *)DEV_ADAM2_ENV) {
@@ -177,105 +348,40 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 		goto err_out;
 	}
 
-	if (write) {
-		if (*lenp >= ADAM2_ENV_STR_SIZE) {
-			result = -EINVAL;
-			goto err_out;
-		}
+	if (*lenp >= ARRAY_SIZE(tmp_buf)) {
+		result = -EINVAL;
+		goto err_out;
+	}
 
-		if (copy_from_user(tmp_buf, buffer, *lenp)) {
-			result = -EACCES;
-			goto err_out;
-		}
+	if (sysctl_copy_from_user(tmp_buf, buffer, *lenp)) {
+		result = -EFAULT;
+		goto err_out;
+	}
 
-		tmp_buf[*lenp] = '\0';
-		if (tmp_buf[*lenp - 1] == '\n') {
-			tmp_buf[*lenp - 1] = '\0';
-		}
+	tmp_buf[*lenp] = '\0';
+	if (tmp_buf[*lenp - 1] == '\n') {
+		tmp_buf[*lenp - 1] = '\0';
+	}
 
-		*ppos = *lenp;
+	*ppos = *lenp;
 
-		/*--- printk(KERN_ERR "{%s}\n", __func__); ---*/
-		/*--- dump_stack(); ---*/
+	no_printk(KERN_ERR "{%s}\n", __func__);
+	/*--- dump_stack(); ---*/
 
-		ptr = strpbrk(tmp_buf, " \t");
-		if (!ptr) {
-			/* We have no way to distinguish between unsetting a
-			 * variable and setting a non-value variable.
-			 *
-			 * Consequently, we will treat any variable
-			 * without a value as an unset request.
-			 */
-			avm_urlader_env_unset_variable(tmp_buf);
-		} else {
-			/* Set the variable-value pair in flash */
-			*ptr++ = '\0';
-
-			result = avm_urlader_env_set_variable(tmp_buf, ptr);
-			if (result != 0) {
-				pr_notice("Defragging the environment variable region.\n");
-
-				result = avm_urlader_env_defrag();
-				if (result != 0) {
-					pr_warn("Defragging the environment variable region failed.\n");
-					goto err_out;
-				}
-
-				result = avm_urlader_env_set_variable(tmp_buf, ptr);
-				if (result != 0) {
-					pr_warn("Failed to write %s to environment variable region.\n",
-						tmp_buf);
-					goto err_out;
-				}
-			}
-		}
+	ptr = strpbrk(tmp_buf, " \t");
+	if (!ptr) {
+		/* We have no way to distinguish between unsetting a
+		 * variable and setting a non-value variable.
+		 *
+		 * Consequently, we will treat any variable
+		 * without a value as an unset request.
+		 */
+		avm_urlader_unsetenv(tmp_buf);
 	} else {
-		total = 0;
-		/* Scan through the flash, looking for each possible variable index */
-		for (i = 0; i < TFFS_MAX_ENV_ENTRY; i++) {
-			var = avm_urlader_env_get_variable(i);
-			if (var == NULL) {
-				continue;
-			}
+		/* Set the variable-value pair in flash */
+		*ptr++ = '\0';
 
-			val = __avm_urlader_env_get_value(var);
-			result = PTR_ERR_OR_ZERO(val);
-			if (result) {
-				kfree(var);
-				if (result == -ENOENT) {
-					result = 0;
-					continue;
-				}
-				if (result == -EINTR)
-					result = -ERESTARTSYS;
-				goto err_out;
-			}
-
-			len = snprintf(tmp_buf, sizeof(tmp_buf), "%s\t%s\n", var, val);
-			kfree(var);
-			kfree(val);
-
-			/* suppress variable if output would be truncated */
-			if (len >= sizeof(tmp_buf)) {
-				pr_warn("[%s] Variable truncated while printing: %s\n", __func__,
-					tmp_buf);
-				continue;
-			}
-
-			if ((len + total) > *lenp) {
-				len = *lenp - total;
-			}
-
-			if (len) {
-				result = copy_to_user(buffer + total, tmp_buf, len);
-				if (result != 0) {
-					goto err_out;
-				}
-			}
-			total += len;
-		}
-		*lenp = total;
-		*ppos += total;
+		result = avm_urlader_setenv(tmp_buf, ptr);
 	}
 err_out:
 	return result;
@@ -286,9 +392,7 @@ err_out:
 static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void *buffer,
 					 size_t *lenp, loff_t *ppos)
 {
-	char tmp_buf[ADAM2_ENV_STR_SIZE] __maybe_unused;
-	enum _avm_reset_status status;
-	unsigned char *reason;
+	char tmp_buf[URLADER_ENV_VALUE_MAX] __maybe_unused;
 	int result;
 
 	result = 0;
@@ -298,15 +402,12 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 	}
 
 	if (write) {
-#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MACH_FUSIV)
-		result = -EFAULT;
-#else
-		if (*lenp >= ADAM2_ENV_STR_SIZE) {
+		if (*lenp >= URLADER_ENV_VALUE_MAX) {
 			result = -EFAULT;
 			goto err_out;
 		}
 
-		if (copy_from_user(tmp_buf, buffer, *lenp)) {
+		if (sysctl_copy_from_user(tmp_buf, buffer, *lenp)) {
 			result = -EFAULT;
 			goto err_out;
 		}
@@ -317,128 +418,48 @@ static int avm_urlader_reset_status_proc(struct ctl_table *ctl, int write, void 
 		}
 		*ppos = *lenp;
 
-		if (!strcmp(tmp_buf, "FW-Update")) {
-			avm_set_reset_status(RS_FIRMWAREUPDATE);
-		} else if (!strcmp(tmp_buf, "reboot")) {
-			avm_set_reset_status(RS_REBOOT);
-		} else if (!strcmp(tmp_buf, "temperature")) {
-			avm_set_reset_status(RS_TEMP_REBOOT);
-		} else if (!strcmp(tmp_buf, "reboot-for-update")) {
-			avm_set_reset_status(RS_REBOOT_FOR_UPDATE);
-		} else if (!strcmp(tmp_buf, "docsis-local")) {
-			avm_set_reset_status(RS_DOCSIS_LOCAL);
-		} else if (!strcmp(tmp_buf, "docsis-operator")) {
-			avm_set_reset_status(RS_DOCSIS_OPERATOR);
-		} else if (!strcmp(tmp_buf, "boxchange")) {
-			avm_set_reset_status(RS_BOXCHANGE);
-		} else if (!strcmp(tmp_buf, "operator")) {
-			avm_set_reset_status(RS_OPERATOR);
-		} else if (!strcmp(tmp_buf, "buserror")) {
-			avm_set_reset_status(RS_BUSERROR);
-		} else {
-			result = -EINVAL;
-		}
-#endif
+		result = avm_sysctl_set_reset_status(tmp_buf);
 	} else {
-		status = avm_reset_status();
-		switch (status) {
-		case RS_POWERON:
-			reason = "poweron";
-			break;
-		case RS_SOFTWATCHDOG:
-			reason = "software";
-			break;
-		case RS_NMIWATCHDOG:
-			reason = "watchdog";
-			break;
-		case RS_PANIC:
-			reason = "panic";
-			break;
-		case RS_OOM:
-			reason = "oom";
-			break;
-		case RS_OOPS:
-			reason = "oops";
-			break;
-		case RS_REBOOT:
-			reason = "reboot";
-			break;
-		case RS_FIRMWAREUPDATE:
-			reason = "firmware_update";
-			break;
-		case RS_SHORTREBOOT:
-			reason = "short-reboot";
-			break;
-		case RS_BUSERROR:
-			reason = "buserror-reboot";
-			break;
-		case RS_TEMP_REBOOT:
-			reason = "temperature-reboot";
-			break;
-		case RS_REBOOT_FOR_UPDATE:
-			reason = "reboot-for-update";
-			break;
-		case RS_DOCSIS_LOCAL:
-			reason = "docsis-local";
-			break;
-		case RS_DOCSIS_OPERATOR:
-			reason = "docsis-operator";
-			break;
-		case RS_BOXCHANGE:
-			reason = "boxchange";
-			break;
-		case RS_OPERATOR:
-			reason = "operator";
-			break;
-		default:
-			reason = "unbekannt";
-			break;
-		}
+		char reason[32];
 
-		*lenp = strlen(reason);
-		*ppos = *lenp;
+		*ppos = *lenp = scnprintf(reason, sizeof(reason), "%s\n",
+					  avm_sysctl_reset_status());
 
-		if (copy_to_user(buffer, reason, *lenp)) {
-			result = -EINVAL;
+		if (sysctl_copy_to_user(buffer, reason, *lenp)) {
+			result = -EFAULT;
 		}
 	}
 err_out:
 	return result;
 }
 
-/**
- */
-struct ctl_table avm_urlader_env_table3[] = {
+struct ctl_table urlader_sysctl_tbl[] = {
+	// Start of deprecated files, users should switch to environ/*
 	{
 	  .extra1	= (void *)DEV_ADAM2_ENV,
 	  .procname	= "environment",
-	  .data		= NULL,
-	  .maxlen	= ADAM2_ENV_STR_SIZE,
 	  .mode		= 0644,
-	  .child	= NULL,
 	  .proc_handler = &avm_urlader_setenv_sysctl },
 	{
 	  .extra1	= (void *)FLASH_FS_FIRMWARE_VERSION,
 	  .procname	= "firmware_version",
 	  .data		= NULL,
-	  .maxlen	= ADAM2_ENV_STR_SIZE,
+	  .maxlen	= URLADER_ENV_VALUE_MAX,
 	  .mode		= 0444,
-	  .child	= NULL,
 	  .proc_handler = &avm_urlader_getenv_proc },
 	{
 	  .extra1	= (void *)FLASH_FS_ANNEX,
 	  .procname	= "annex",
 	  .data		= NULL,
-	  .maxlen	= ADAM2_ENV_STR_SIZE,
+	  .maxlen	= URLADER_ENV_VALUE_MAX,
 	  .mode		= 0444,
-	  .child	= NULL,
 	  .proc_handler = &avm_urlader_getenv_proc },
+	// End of deprecated files
 	{
 	  .procname	= "reboot_status",
 	  .data		= NULL,
-	  .maxlen	= ADAM2_ENV_STR_SIZE,
+	  .maxlen	= URLADER_ENV_VALUE_MAX,
 	  .mode		= 0644,
-	  .child	= NULL,
 	  .proc_handler = &avm_urlader_reset_status_proc },
 #if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || \
 	defined(CONFIG_MACH_PUMA7)
@@ -447,59 +468,41 @@ struct ctl_table avm_urlader_env_table3[] = {
 	  .data		= NULL,
 	  .maxlen	= 0,
 	  .mode		= 0644,
-	  .child	= NULL,
 	  .proc_handler = &avm_urlader_get_config },
 #endif
-	{	 }
+	{ /* sentinel */ }
 };
 
-struct ctl_table avm_urlader_root_table3[] = {
-	{
-	  .extra1   = (void *)DEV_ADAM2_ENV,
-	  .procname = "urlader",
-	  .data	    = NULL,
-	  .maxlen   = 0,
-	  .mode	    = 0555,
-	  .child    = avm_urlader_env_table3 },
-	{	 }
-};
+/* /proc/sys/urlader */
+static struct ctl_table_header *urlader_sysctl_header;
+/* /proc/sys/urlader/environ */
+static struct ctl_table_header *environ_sysctl_header;
 
-static struct ctl_table_header *avm_urlader_sysctl_header;
-
-/**
- */
-static void avm_urlader_env_sysctl_register(void)
+int avm_urlader_sysctl_init(void)
 {
 	static int initialized;
 
-	if (initialized != 0) {
-		return;
-	}
+	if (initialized)
+		return 0;
 
-	avm_urlader_sysctl_header = register_sysctl_table(avm_urlader_root_table3);
-	//avm_urlader_root_table->child->de->owner = THIS_MODULE; // PORT_ERROR_32: who or what is ->de->owner
+	mutex_init(&legacy_env_cache.lock);
 
-	initialized = 1;
-}
+	urlader_sysctl_header = register_sysctl("urlader", urlader_sysctl_tbl);
+	if (!urlader_sysctl_header)
+		pr_err("Error creating urlader sysctl table\n");
 
-#if defined(MODULE)
-static void avm_urlader_env_sysctl_unregister(void)
-{
-	unregister_sysctl_table(avm_urlader_sysctl_header);
-}
-#endif /*--- #if defined(MODULE) ---*/
+	environ_sysctl_header = register_urlader_environ_sysctl();
+	if (!environ_sysctl_header)
+		pr_err("Error creating urlader/environ sysctl table\n");
 
-int avm_urlader_env_init(void)
-{
-	avm_urlader_env_sysctl_register();
-	pr_info("Adam2 environment variables API installed.\n");
 	return 0;
 }
 
 #if defined(MODULE)
 void avm_urlader_env_exit(void)
 {
-	avm_urlader_env_sysctl_unregister();
+	unregister_sysctl_table(environ_sysctl_header);
+	unregister_sysctl_table(urlader_sysctl_header);
 }
 #endif /*--- #if defined(MODULE) ---*/
 
@@ -514,7 +517,7 @@ unsigned int tffs_info_value;
 
 /**
  */
-static int tffsproc_write(struct file *file, const char *buffer, size_t count, loff_t *ppos)
+static ssize_t tffsproc_write(struct file *file, const char *buffer, size_t count, loff_t *ppos)
 {
 	char page[80];
 	char *p;
@@ -532,7 +535,8 @@ static int tffsproc_write(struct file *file, const char *buffer, size_t count, l
 	}
 
 	if (count > 0 && count <= sizeof(page)) {
-		result		= copy_from_user(&page[0], buffer, count);
+		if (copy_from_user(&page[0], buffer, count))
+			result = -EFAULT;
 		page[count - 1] = '\0';
 	} else {
 		result = -EINVAL;
@@ -676,15 +680,12 @@ static int tffsproc_open(struct inode *inode, struct file *file)
 
 /**
  */
-static const struct file_operations tffsproc_fops = {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
-	.owner = THIS_MODULE,
-#endif
-	.open	 = tffsproc_open,
-	.read	 = seq_read,
-	.write	 = tffsproc_write,
-	.llseek	 = seq_lseek,
-	.release = single_release,
+static const struct proc_ops tffsproc_ops = {
+	.proc_open	= tffsproc_open,
+	.proc_read	= seq_read,
+	.proc_write	= tffsproc_write,
+	.proc_lseek	= seq_lseek,
+	.proc_release	= single_release,
 };
 
 void tffs_proc_init(struct tffs_cdev *tffs)
@@ -692,7 +693,7 @@ void tffs_proc_init(struct tffs_cdev *tffs)
 	tffsptr = tffs;
 
 	if (!IS_ERR_OR_NULL(tffsptr)) {
-		tffs_proc = proc_create("tffs", 0, 0, &tffsproc_fops);
+		tffs_proc = proc_create("tffs", 0, 0, &tffsproc_ops);
 	}
 }
 

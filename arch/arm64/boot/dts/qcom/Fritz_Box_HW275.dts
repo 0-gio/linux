@@ -116,7 +116,8 @@
 			pinctrl-0 = <&mdio1_pins>;
 			pinctrl-names = "default";
 			phy-reset-gpio = <&tlmm 16 1>;
-			avm,speed_div = <0x3>;
+			avm,speed_div = <0xF>;
+			avm,phy-early-reset;
 
 			ethernet-phy@0 {
 				reg = <8>;
@@ -224,8 +225,8 @@
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth0";
-			macname = "maca";
+			devname = "eth1";
+			macname = "macb";
 			identifier = <1>;
 			gmac_id = <1>;
 			port_id = <2>;
@@ -238,8 +239,8 @@
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth1";
-			macname = "macb";
+			devname = "eth0";
+			macname = "maca";
 			identifier = <2>;
 			gmac_id = <1>;
 			port_id = <3>;
@@ -343,10 +344,19 @@
 
 	avm_led_pins: avm_led_pins {
 		mux {
-			pins = "gpio19", "gpio28", "gpio29", "gpio13";
+			pins = "gpio13", "gpio19", "gpio27", "gpio28", "gpio29";
 			function = "gpio";
 			drive-strength = <8>;
 			bias-disable;
+		};
+	};
+
+	avm_plc_pins: avm_plc_pins {
+		plc_reset {
+			pins = "gpio17";
+			function = "gpio";
+			drive-strength = <8>;
+			output-low;
 		};
 	};
 

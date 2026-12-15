@@ -148,27 +148,12 @@
 			bias-disable;
 		};
 	};
-
-	hsuart_pins: hsuart_pins {
-		mux {
-			pins = "gpio47", "gpio48", "gpio49";
-			function = "blsp2_uart";
-			drive-strength = <8>;
-			bias-disable;
-		};
-	};
 };
 
 &serial_blsp4 {
 	pinctrl-0 = <&uart_pins>;
 	pinctrl-names = "default";
 	status = "ok";
-};
-
-&serial_blsp2 {
-	pinctrl-0 = <&hsuart_pins>;
-	pinctrl-names = "default";
-	status = "disabled";
 };
 
 #ifndef __IPQ_MEM_PROFILE_256_MB__

@@ -14,6 +14,7 @@
 #include "rmnet_handlers.h"
 #include "rmnet_private.h"
 #include "rmnet_vnd.h"
+#include "rmnet_skb_recycler.h"
 #include <soc/qcom/rmnet_qmi.h>
 #include <soc/qcom/qmi_rmnet.h>
 
@@ -476,10 +477,13 @@ static struct sk_buff *rmnet_alloc_skb(struct rmnet_frag_descriptor *frag_desc,
 		/* Allocate enough space to avoid penalties in the stack
 		 * from __pskb_pull_tail()
 		 */
-		head_skb = alloc_skb(256 + RMNET_MAP_DESC_HEADROOM,
-				     GFP_ATOMIC);
-		if (!head_skb)
-			return NULL;
+		unsigned int size = 256 + RMNET_MAP_DESC_HEADROOM;
+		head_skb = rmnet_skb_recycler_alloc(size, port);
+		if (!head_skb) {
+			head_skb = alloc_skb(size, GFP_ATOMIC);
+			if (!head_skb)
+				return NULL;
+		}
 
 		skb_reserve(head_skb, RMNET_MAP_DESC_HEADROOM);
 	}
@@ -1197,7 +1201,7 @@ void rmnet_frag_ingress_handler(struct sk_buff *skb,
 
 		nss_cb = rcu_dereference(rmnet_nss_callbacks);
 		if (nss_cb && port->chain_head)
-			netif_receive_skb(port->chain_head);
+			rmnet_rx_priv_handler(&port->chain_head);
 
 		skb_frag = skb_shinfo(skb)->frag_list;
 		skb_shinfo(skb)->frag_list = NULL;
@@ -1252,6 +1256,8 @@ int rmnet_descriptor_init(struct rmnet_port *port)
 		list_add_tail(&frag_desc->list, &pool->free_list);
 		pool->pool_size++;
 	}
+
+	rmnet_skb_recycler_init();
 
 	return 0;
 }

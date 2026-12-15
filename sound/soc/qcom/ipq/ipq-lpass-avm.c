@@ -23,8 +23,8 @@
 #include <asm/cacheflush.h>
 
 #include <avm/sammel/debug.h>
+#include <avm/sammel/helpers.h>
 #include <asm/mach_avm.h>
-#include <avm/enh/irq_on.h>
 
 #if defined(CONFIG_AVM_FASTIRQ)
 #include <asm/avm_enh/avm_fiq_groups.h>
@@ -80,6 +80,7 @@ struct _lpass_dma {
 	uint32_t no_of_buffers;
 	uint32_t single_buf_size;
 	void __iomem *ipq_lpass_lpaif_base;
+	void __iomem *ipq_lpass_lpm_base;
 
 	int irq_enabled;
 	void *refhandle;
@@ -98,6 +99,7 @@ struct _lpass_dma {
 struct _lpass_ctrl {
 	void __iomem *ipq_lpass_lpaif_base;
 	void __iomem *sg_ipq_lpass_base;
+	void __iomem *ipq_lpass_lpm_base;
 	struct platform_device *pcm_pdev;
 	void *DebugHandle;
 	enum _tdm_if_api {
@@ -161,16 +163,20 @@ static const struct _debug_register_tab {
 	unsigned int index_mask;
 	const char *bitformat;
 } gLpassReg[] = {
-	IO_TEXT("General:"),
+	IO_TEXT("General(LPASS_LPAIF):"),
 	IO_ENTRY(HWIO_LPASS_LPAIF_VERSION_OFFS, NULL),
 	IO_ENTRY(HWIO_LPASS_LPAIF_HW_CONFIG_OFFS, NULL),
 	IO_ENTRY(HWIO_LPASS_LPAIF_HW_CONFIG2_OFFS, NULL),
-	IO_TEXT("LPASS_AUDIO_CORE"),
+	IO_TEXT("LPASS_AUDIO_CORE_LPM:"),
+	IO_ENTRY_AUDIO_CORE(HWIO_LPASS_AUDIO_CORE_LPM_CORE_CBCR_ADDR(0), "CLK_ENA(0)HW_CTL(1)SLEEP(4,7)WAKUP(8,11)"
+									 "FORCE_MEM_PERIPH_OFF(12)FORCE_MEM_PERIPH_ON(13)"
+									 "FORCE_MEM_CORE_ON(14)CLK_OFF(31)"),
+	IO_TEXT("LPASS_AUDIO_CORE_LPAIF:"),
 	IO_ENTRY_AUDIO_CORE(HWIO_LPASS_AUDIO_CORE_LPAIF_PRI_CLK_INV_ADDR(0), "INV_INT_CLK(0)INV_EXT_CLK(1)"),
 	IO_ENTRY_AUDIO_CORE(HWIO_LPASS_AUDIO_CORE_LPAIF_SEC_CLK_INV_ADDR(0), "INV_INT_CLK(0)INV_EXT_CLK(1)"),
 	IO_ENTRY_AUDIO_CORE(HWIO_LPASS_AUDIO_CORE_LPAIF_PRI_MODE_MUXSEL_ADDR(0), NULL),
 	IO_ENTRY_AUDIO_CORE(HWIO_LPASS_AUDIO_CORE_LPAIF_SEC_MODE_MUXSEL_ADDR(0), NULL),
-	IO_TEXT("PCM: 0:LPASS_HW_DMA_SINK  1:LPASS_HW_DMA_SOURCE"),
+	IO_TEXT("PCM: 0:LPASS_HW_DMA_SINK  1:LPASS_HW_DMA_SOURCE (LPASS_LPAIF)"),
 	IO_ENTRY_PCM_INDEX(HWIO_LPASS_LPAIF_PCM_I2S_SELa_OFFS, "PCM_SRC(0)I2S_SRC(~0)"),
 	IO_ENTRY_PCM_INDEX(HWIO_LPASS_LPAIF_PCM_CTLa_OFFS, "TPCM_16_BIT(10)TPCM_8_BIT(~10)"
 							   "RPCM_16_BIT(11)RPCM_8_BIT(~11)"
@@ -192,22 +198,22 @@ static const struct _debug_register_tab {
 									 "TPCM_SAMPLE_WIDTH(5,10)"),
 	IO_ENTRY_PCM_INDEX(HWIO_LPASS_LPAIF_PCM_RPCM_SLOT_NUM_a_OFFS, NULL),
 	IO_ENTRY_PCM_INDEX(HWIO_LPASS_LPAIF_PCM_TPCM_SLOT_NUM_a_OFFS, NULL),
-	IO_ENTRY_PCM_INDEX(HWIO_LPASS_LPAIF_PCM_LANE_CONFIG_a_OFFS, "LANE0_DIR_MIC(0)LANE0_DIR_SPKR(~0)"
-								    "LANE1_DIR_MIC(1)LANE1_DIR_SPKR(~1)"
-								    "LANE2_DIR_MIC(2)LANE2_DIR_SPKR(~2)"
-								    "LANE3_DIR_MIC(3)LANE3_DIR_SPKR(~3)"
-								    "LANE4_DIR_MIC(4)LANE4_DIR_SPKR(~4)"
-								    "LANE5_DIR_MIC(5)LANE5_DIR_SPKR(~5)"
-								    "LANE6_DIR_MIC(6)LANE6_DIR_SPKR(~6)"
-								    "LANE7_DIR_MIC(7)LANE7_DIR_SPKR(~7)"
-								    "LANE0_ENABLE(16)LANE0_DISABLE(~16)"
-								    "LANE1_ENABLE(17)LANE1_DISABLE(~17)"
-								    "LANE2_ENABLE(18)LANE2_DISABLE(~18)"
-								    "LANE3_ENABLE(19)LANE3_DISABLE(~19)"
-								    "LANE4_ENABLE(20)LANE4_DISABLE(~20)"
-								    "LANE5_ENABLE(21)LANE5_DISABLE(~21)"
-								    "LANE6_ENABLE(22)LANE6_DISABLE(~22)"
-								    "LANE7_ENABLE(23)LANE7_DISABLE(~23)"),
+	IO_ENTRY_PCM_INDEX(HWIO_LPASS_LPAIF_PCM_LANE_CONFIG_a_OFFS, "L0_DIR_MIC(0)L0_DIR_SPKR(~0)"
+								    "L1_DIR_MIC(1)L1_DIR_SPKR(~1)"
+								    "L2_DIR_MIC(2)L2_DIR_SPKR(~2)"
+								    "L3_DIR_MIC(3)L3_DIR_SPKR(~3)"
+								    "L4_DIR_MIC(4)L4_DIR_SPKR(~4)"
+								    "L5_DIR_MIC(5)L5_DIR_SPKR(~5)"
+								    "L6_DIR_MIC(6)L6_DIR_SPKR(~6)"
+								    "L7_DIR_MIC(7)L7_DIR_SPKR(~7)"
+								    "L0_ENA(16)L0_DIS(~16)"
+								    "L1_ENA(17)L1_DIS(~17)"
+								    "L2_ENA(18)L2_DIS(~18)"
+								    "L3_ENA(19)L3_DIS(~19)"
+								    "L4_ENA(20)L4_DIS(~20)"
+								    "L5_ENA(21)L5_DIS(~21)"
+								    "L6_ENA(22)L6_DIS(~22)"
+								    "L7_ENA(23)L7_DIS(~23)"),
 	IO_TEXT("DMA-INTR:"),
 	IO_ENTRY_DMA_INTR(HWIO_LPASS_LPAIF_IRQ_ENa_OFFS, IRQ_ENA_STRING()),
 	IO_ENTRY_DMA_INTR(HWIO_LPASS_LPAIF_IRQ_STATa_OFFS, IRQ_ENA_STRING()),
@@ -283,33 +289,46 @@ static void __iomem *lpass_reg_addr(struct _lpass_ctrl *plpass_ctrl,
 	return addr;
 }
 
-#define REG_PREFIX1 "HWIO_LPASS_LPAIF_"
-#define REG_PREFIX2 "HWIO_LPASS_AUDIO_CORE_LPAIF_"
-#define REG_POSTFIX1 "_OFFS"
-#define REG_POSTFIX2 "_ADDR(0)"
+static const struct _shortname_replace {
+	const char *prefix;
+	const char *postfix;
+} shortname_replace[] = {
+	{ .prefix = "HWIO_LPASS_LPAIF_",            .postfix = "_OFFS" },
+	{ .prefix = "HWIO_LPASS_AUDIO_CORE_",       .postfix = "_ADDR(0)" },
+	{ .prefix = NULL,                           .postfix = "_OFFS" },
+};
+
+/**
+ */
 static char *short_register_name(char *txt, int txt_size, const char *reg_name)
 {
+	unsigned int i;
 	char *p;
 
-	if (reg_name == strstr(reg_name, REG_PREFIX1)) {
-		snprintf(txt, txt_size, "%s", &reg_name[sizeof(REG_PREFIX1) - 1]);
-		p = strstr(txt, REG_POSTFIX1);
-		if (p && (p == &txt[strlen(txt) - (sizeof(REG_POSTFIX1) - 1)])) {
-			*p = 0;
-		}
-		return txt;
-	}
-	if (reg_name == strstr(reg_name, REG_PREFIX2)) {
-		snprintf(txt, txt_size, "%s", &reg_name[sizeof(REG_PREFIX2) - 1]);
+	for (i = 0; i < ARRAY_SIZE(shortname_replace); i++) {
+		unsigned int offset = 0;
+		const struct _shortname_replace *sr = &shortname_replace[i];
 
-		p = strstr(txt, REG_POSTFIX2);
-		if (p && (p == &txt[strlen(txt) - (sizeof(REG_POSTFIX2) - 1)])) {
-			*p = 0;
+		if (sr->prefix) {
+			if (reg_name != strstr(reg_name, sr->prefix))
+				continue;
+			offset = strlen(sr->prefix);
 		}
+		snprintf(txt, txt_size, "%s", &reg_name[offset]);
+		p = strstr(txt, sr->postfix);
+		if (p == &txt[strlen(txt) - strlen(sr->postfix)]) {
+			*p = 0;
+			return txt;
+		}
+		if (offset)
+			return txt;
 	}
+	snprintf(txt, txt_size, "%s", reg_name);
 	return txt;
 }
 
+/**
+ */
 static unsigned int snprintf_dump_irqstat(char **_ptxt, unsigned int txt_size,
 					  const char *prefix,
 					  struct _lpass_irqstat *pirqstat)
@@ -521,12 +540,12 @@ static void lpass_dma_handler(const char *prefix, unsigned int status, struct _l
 	if (pdma->RxTxData) {
 		uint8_t *buf_addr = pdma->dma_buffer + (pdma->single_buf_size * buffer_idx);
 
-		if (pdma->dir == LPASS_HW_DMA_SOURCE)
+		if ((pdma->ipq_lpass_lpm_base == NULL) && (pdma->dir == LPASS_HW_DMA_SOURCE))
 			dmac_inv_range(buf_addr, buf_addr + pdma->single_buf_size - 1);
 
 		pdma->RxTxData(pdma->refhandle, buf_addr);
 
-		if (pdma->dir == LPASS_HW_DMA_SINK)
+		if ((pdma->ipq_lpass_lpm_base == NULL) && (pdma->dir == LPASS_HW_DMA_SINK))
 			dmac_flush_range(buf_addr, buf_addr + pdma->single_buf_size - 1);
 
 
@@ -787,6 +806,7 @@ static int lpass_dma_init(struct _lpass_ctrl *plpass_ctrl,
 {
 	struct ipq_lpass_pcm_config *pconfig = &plpass_ctrl->config;
 	int ret;
+	uint32_t single_buf_size, dma_buffer_size;
 	uint32_t clk_rate;
 	uint32_t bytes_per_sample;
 	uint32_t samples_per_interrupt;
@@ -807,7 +827,14 @@ static int lpass_dma_init(struct _lpass_ctrl *plpass_ctrl,
 	}
 	bytes_per_sample_intr = fs_per_dma * bytes_per_sample * pconfig->slot_count;
 	dword_per_sample_intr = bytes_per_sample_intr / sizeof(uint32_t);
-
+	single_buf_size       = samples_per_interrupt * bytes_per_sample;
+	dma_buffer_size       = single_buf_size * no_of_buffers;
+	if (single_buf_size != L1_CACHE_ALIGN(single_buf_size)) {
+		/* attention - single_buf_size should be multiple of L1_CACHE-size  */
+		pr_err("%s: error: invalid size of single_buf_size %u (no muliple of cache-size)\n",
+		       __func__, single_buf_size);
+		return -EINVAL;
+	}
 	if ((dword_per_sample_intr <= DEAFULT_PCM_WATERMARK) ||
 	    (dword_per_sample_intr & 0x3)) {
 		watermark = 1;
@@ -815,41 +842,46 @@ static int lpass_dma_init(struct _lpass_ctrl *plpass_ctrl,
 	plpass_dma->refhandle = refhandle;
 	plpass_dma->RxTxData  = RxTxData;
 	if (plpass_dma == &plpass_ctrl->rx_dma) {
-		/*---  DMA Rx---*/
-		plpass_dma->idx      = DMA_CHANNEL0;
-		plpass_dma->dir	     = LPASS_HW_DMA_SOURCE;
-		plpass_dma->ifconfig = INTERFACE_PRIMARY;
+		/* DMA Rx */
+		plpass_dma->idx                = DMA_CHANNEL0;
+		plpass_dma->dir	               = LPASS_HW_DMA_SOURCE;
+		plpass_dma->ifconfig           = INTERFACE_PRIMARY;
+		plpass_dma->ipq_lpass_lpm_base = plpass_ctrl->ipq_lpass_lpm_base;
+		if (plpass_dma->ipq_lpass_lpm_base) {
+			plpass_dma->dma_buffer       = plpass_ctrl->ipq_lpass_lpm_base;
+			plpass_dma->dma_base_address = IPQ_LPASS_LPM_BASE;
+		}
 	} else {
-		/*---  DMA Tx---*/
-		plpass_dma->idx      = DMA_CHANNEL1;
-		plpass_dma->dir      = LPASS_HW_DMA_SINK;
-		plpass_dma->ifconfig = INTERFACE_SECONDARY;
+		/* DMA Tx */
+		plpass_dma->idx                = DMA_CHANNEL1;
+		plpass_dma->dir                = LPASS_HW_DMA_SINK;
+		plpass_dma->ifconfig           = INTERFACE_SECONDARY;
+		plpass_dma->ipq_lpass_lpm_base = plpass_ctrl->ipq_lpass_lpm_base;
+		if (plpass_dma->ipq_lpass_lpm_base) {
+			plpass_dma->dma_buffer       = plpass_ctrl->ipq_lpass_lpm_base + LPASS_DMA_BUFFER_SIZE;
+			plpass_dma->dma_base_address = IPQ_LPASS_LPM_BASE + LPASS_DMA_BUFFER_SIZE;
+		}
+	}
+	if (plpass_dma->ipq_lpass_lpm_base == NULL) {
+		plpass_dma->dma_buffer = kzalloc(dma_buffer_size, GFP_KERNEL);
+		if (plpass_dma->dma_buffer == NULL) {
+			pr_err("%s: no dma-memory\n", __func__);
+			return -ENOMEM;
+		}
+		plpass_dma->dma_base_address = virt_to_phys(plpass_dma->dma_buffer);
 	}
 	plpass_dma->intr_id		   = INTERRUPT_CHANNEL0;
 	plpass_dma->bytes_per_sample	   = bytes_per_sample;
 	plpass_dma->bit_width		   = pconfig->bit_width;
 	plpass_dma->num_channels           = pconfig->slot_count;
-	plpass_dma->single_buf_size        = samples_per_interrupt * bytes_per_sample;
+	plpass_dma->single_buf_size        = single_buf_size;
 	plpass_dma->period_count_in_word32 = plpass_dma->single_buf_size / sizeof(uint32_t);
-	plpass_dma->dma_buffer_size	   = plpass_dma->single_buf_size  * no_of_buffers;
+	plpass_dma->dma_buffer_size	   = dma_buffer_size;
 	plpass_dma->no_of_buffers	   = no_of_buffers;
 	plpass_dma->watermark		   = watermark;
 	plpass_dma->ipq_lpass_lpaif_base   = plpass_ctrl->ipq_lpass_lpaif_base;
 	plpass_dma->last_curr_addr         = plpass_dma->dma_base_address;
 	plpass_dma->last_buffer_idx	   = 1;
-
-	if (plpass_dma->single_buf_size != L1_CACHE_ALIGN(plpass_dma->single_buf_size)) {
-		/* attention - single_buf_size should be multiple of L1_CACHE-size  */
-		pr_err("%s: error: invalid size of single_buf_size %u (no muliple of cache-size)\n",
-		       __func__, plpass_dma->single_buf_size);
-		return -EINVAL;
-	}
-	plpass_dma->dma_buffer = kzalloc(plpass_dma->dma_buffer_size, GFP_KERNEL);
-	if (plpass_dma->dma_buffer == NULL) {
-		pr_err("%s: no dma-memory\n", __func__);
-		return -ENOMEM;
-	}
-	plpass_dma->dma_base_address  = virt_to_phys(plpass_dma->dma_buffer);
 
 	DBG_TRC("%s: %cx-DMA: DMA_CHANNEL%u %s ifconfig=%s INTERRUPT_CHANNEL%u num_channels=%u bit_width=%u\n"
 		"\tperiod_count_in_word32=%u bytes_per_sample=%u dma_buffer=%pS dma_buffer_size=%u\n"
@@ -882,7 +914,8 @@ static unsigned int use_fastirq = 1;
  */
 int lpass_dma_irq_request(struct _lpass_ctrl *plpass_ctrl, unsigned int cpu)
 {
-	int rc = -ENODEV;
+	int hwirq, rc = -ENODEV;
+	struct irq_desc *irq_desc;
 
 	if (plpass_ctrl->irq_active) {
 		DBG_ERR("%s: error: irq_active set\n", __func__);
@@ -894,8 +927,13 @@ int lpass_dma_irq_request(struct _lpass_ctrl *plpass_ctrl, unsigned int cpu)
 					"ipq-lpass",
 					(void *)plpass_ctrl);
 		if (rc == 0) {
+			irq_desc = irq_to_desc(plpass_ctrl->irq);
+
+			BUG_ON(!irq_desc);
+
+			hwirq = irq_desc->irq_data.hwirq;
 			plpass_ctrl->fiq_cpumode = 1 + cpu;
-			avm_gic_fiq_setup(plpass_ctrl->irq, cpumask_of(cpu), FIQ_PRIO_USER, 0, 0);
+			avm_gic_fiq_setup(hwirq, cpumask_of(cpu), FIQ_PRIO_USER, 0, 0);
 			pr_info("%s: %u %pS %p success\n", __func__, cpu, lpass_irq_handler, plpass_ctrl);
 		}
 	}
@@ -1159,7 +1197,8 @@ void tdm_if_lpass_dma_irqcnt_reset(void)
  */
 static void lpass_pcm_dma_exit(struct _lpass_dma *pdma)
 {
-	kfree(pdma->dma_buffer);
+	if (pdma->ipq_lpass_lpm_base == NULL)
+		kfree(pdma->dma_buffer);
 	pdma->dma_buffer = NULL;
 }
 
@@ -1280,7 +1319,7 @@ static int TestTxData(void *refhandle, void *buf)
 			*p = testval[i % pdma->num_channels];
 
 		if (check_loop && ((i % pdma->num_channels) == loop_val_offset))
-			*p = ((send_loop_value++) & 0xFFFF ) | 0x8000;
+			*p = ((send_loop_value++) & 0xFFFF) | 0x8000;
 
 		else if (send_packet_cnt && ((i % pdma->num_channels) == packet_offset))
 			*p = send_testpacket();
@@ -1383,6 +1422,7 @@ void __iomem *debugcmd_pyhsreg_to_virt(struct _lpass_ctrl *plpass_ctrl, unsigned
 	switch (phys_addr - LPASS_CC_REG_BASE) {
 	case HWIO_LPASS_AUDIO_CORE_LPAIF_PRI_MODE_MUXSEL_ADDR(0):
 	case HWIO_LPASS_AUDIO_CORE_LPAIF_SEC_MODE_MUXSEL_ADDR(0):
+	case HWIO_LPASS_AUDIO_CORE_LPM_CORE_CBCR_ADDR(0):
 	case HWIO_LPASS_TCSR_QOS_CTL_ADDR(0):
 	case HWIO_LPASS_AUDIO_CORE_QOS_CTL_ADDR(0):
 	case HWIO_LPASS_AUDIO_CORE_QOS_CORE_CGCR_ADDR(0):
@@ -1486,8 +1526,9 @@ int is_IPQ5018(void)
  */
 static int lpass_pcm_avm_driver_probe(struct platform_device *pdev)
 {
+	int use_lpm = 0;
 	struct _lpass_ctrl *plpass_ctrl;
-	void __iomem *ipq_lpass_lpaif_base, *sg_ipq_lpass_base;
+	void __iomem *ipq_lpass_lpaif_base, *sg_ipq_lpass_base, *ipq_lpass_lpm_base = NULL;
 	uint32_t irq;
 	struct resource *res;
 	const struct of_device_id *match;
@@ -1514,12 +1555,19 @@ static int lpass_pcm_avm_driver_probe(struct platform_device *pdev)
 	if (IS_ERR(sg_ipq_lpass_base))
 		return PTR_ERR(sg_ipq_lpass_base);
 
+	if (use_lpm) {
+		ipq_lpass_lpm_base = ioremap_nocache(IPQ_LPASS_LPM_BASE, IPQ_LPASS_LPM_SIZE);
+
+		if (IS_ERR_OR_NULL(ipq_lpass_lpm_base))
+			return -ENODEV;
+	}
 	/* Allocate memory for rx  and tx instance */
 	plpass_ctrl = kzalloc(sizeof(struct _lpass_ctrl), GFP_KERNEL);
 	if (plpass_ctrl == NULL) {
 		pr_err("%s: Error in allocating mem\n", __func__);
 		return -ENOMEM;
 	}
+	plpass_ctrl->ipq_lpass_lpm_base   = ipq_lpass_lpm_base;
 	plpass_ctrl->ipq_lpass_lpaif_base = ipq_lpass_lpaif_base;
 	plpass_ctrl->sg_ipq_lpass_base    = sg_ipq_lpass_base;
 	plpass_ctrl->pcm_pdev             = pdev;

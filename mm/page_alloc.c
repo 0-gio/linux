@@ -62,6 +62,7 @@
 #include <linux/sched/rt.h>
 #include <linux/page_owner.h>
 #include <linux/kthread.h>
+#include <avm/sammel/page_statistics.h>
 
 #include <asm/sections.h>
 #include <asm/tlbflush.h>
@@ -2164,11 +2165,7 @@ void free_hot_cold_page_list(struct list_head *list, bool cold)
  * Note: this is probably too low level an operation for use in drivers.
  * Please consult with lkml before using this in your driver.
  */
-void __split_page(struct page *page, unsigned int order
-#if defined(CONFIG_AVM_PAGE_TRACE)
-		, unsigned long pc
-#endif
-)
+void __split_page(struct page *page, unsigned int order, unsigned long pc)
 {
 	int i;
 	gfp_t gfp_mask;
@@ -2182,24 +2179,16 @@ void __split_page(struct page *page, unsigned int order
 	 * otherwise free the whole shadow.
 	 */
 	if (kmemcheck_page_is_tracked(page))
-		__split_page(virt_to_page(page[0].shadow), order
-#if defined(CONFIG_AVM_PAGE_TRACE)
-			     , pc
-#endif
-			     );
+		__split_page(virt_to_page(page[0].shadow), order, pc);
 #endif
 
 	gfp_mask = get_page_owner_gfp(page);
 	set_page_owner(page, 0, gfp_mask);
-#if defined(CONFIG_AVM_PAGE_TRACE)
 	avm_set_page_current_pc(page, pc);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 	for (i = 1; i < (1 << order); i++) {
 		set_page_refcounted(page + i);
 		set_page_owner(page + i, 0, gfp_mask);
-#if defined(CONFIG_AVM_PAGE_TRACE)
 		avm_set_page_current_pc(page + i, pc);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 	}
 }
 EXPORT_SYMBOL_GPL(__split_page);
@@ -2762,7 +2751,6 @@ void warn_alloc_failed(gfp_t gfp_mask, unsigned int order, const char *fmt, ...)
 
 	pr_warn("%s: page allocation failure: order:%u, mode:0x%x\n",
 		current->comm, order, gfp_mask);
-	add_taint(TAINT_ALLOC_FAIL, LOCKDEP_STILL_OK);
 
 	dump_stack();
 	if (!should_suppress_show_mem())
@@ -3258,11 +3246,7 @@ got_pg:
  */
 struct page *
 __alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
-			struct zonelist *zonelist, nodemask_t *nodemask
-#if defined(CONFIG_AVM_PAGE_TRACE)
-			, unsigned long pc
-#endif
-            )
+			struct zonelist *zonelist, nodemask_t *nodemask, unsigned long pc)
 {
 	struct zoneref *preferred_zoneref;
 	struct page *page = NULL;
@@ -3342,11 +3326,8 @@ out:
 	if (unlikely(!page && read_mems_allowed_retry(cpuset_mems_cookie)))
 		goto retry_cpuset;
 
-#if defined(CONFIG_AVM_PAGE_TRACE)
-	if (likely(page)) {
+	if (likely(page))
 		avm_set_page_current_pc(page,pc);
-	}
-#endif
 	return page;
 }
 EXPORT_SYMBOL(__alloc_pages_nodemask);
@@ -3547,21 +3528,14 @@ void free_kmem_pages(unsigned long addr, unsigned int order)
 }
 
 static void *make_alloc_exact(unsigned long addr, unsigned int order,
-		size_t size
-#if defined(CONFIG_AVM_PAGE_TRACE)
-		, unsigned long pc
-#endif
+			      size_t size, unsigned long pc
 		)
 {
 	if (addr) {
 		unsigned long alloc_end = addr + (PAGE_SIZE << order);
 		unsigned long used = addr + PAGE_ALIGN(size);
 
-		__split_page(virt_to_page((void *)addr), order
-#if defined(CONFIG_AVM_PAGE_TRACE)
-			   , pc
-#endif
-		);
+		__split_page(virt_to_page((void *)addr), order, pc);
 		while (used < alloc_end) {
 			free_page(used);
 			used += PAGE_SIZE;
@@ -3589,11 +3563,7 @@ void *alloc_pages_exact(size_t size, gfp_t gfp_mask)
 	unsigned long addr;
 
 	addr = __get_free_pages(gfp_mask, order);
-	return make_alloc_exact(addr, order, size
-#if defined(CONFIG_AVM_PAGE_TRACE)
-				, _RET_IP_
-#endif
-	       );
+	return make_alloc_exact(addr, order, size, _RET_IP_);
 }
 EXPORT_SYMBOL(alloc_pages_exact);
 
@@ -3613,11 +3583,7 @@ void * __meminit alloc_pages_exact_nid(int nid, size_t size, gfp_t gfp_mask)
 	struct page *p = alloc_pages_node(nid, gfp_mask, order);
 	if (!p)
 		return NULL;
-	return make_alloc_exact((unsigned long)page_address(p), order, size
-#if defined(CONFIG_AVM_PAGE_TRACE)
-				, 0L
-#endif
-			);
+	return make_alloc_exact((unsigned long)page_address(p), order, size, 0L);
 }
 
 /**

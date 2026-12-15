@@ -53,11 +53,7 @@ static inline int irq_canonicalize(int irq)
 #define irq_canonicalize(irq) (irq)	/* Sane hardware, sane code ... */
 #endif
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 asmlinkage void plat_irq_dispatch(struct pt_regs *regs);
-#else
-asmlinkage void plat_irq_dispatch(void);
-#endif
 
 extern void do_IRQ(unsigned int irq);
 

@@ -9,15 +9,6 @@
 #ifndef _TFFS_REMOTE_H_
 #define _TFFS_REMOTE_H_
 
-//FIXME: put these in proper include files
-typedef int (*avm_event_tffs_cb)(void *priv, struct avm_event_tffs *tffs_data);
-extern void *avm_event_register_tffs(uint32_t id, avm_event_tffs_cb callback, void *cb_data);
-extern int avm_event_tffs_call(void *priv, struct avm_event_tffs *call);
-extern int avm_event_node_established(void (*event_established_cb)(void *private,
-								   unsigned int param1,
-								   unsigned int param2),
-				      void *private, unsigned int param1, unsigned int param2);
-
 enum tffs_conn_state {
 	tffs_conn_init,
 	tffs_conn_wait_open,

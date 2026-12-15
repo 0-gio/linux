@@ -93,9 +93,7 @@
 #if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/avm_enh.h>
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <avm/profile/profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #define STR(x)	__STR(x)
 #define __STR(x)  #x
@@ -948,12 +946,37 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		 * The remaining opcodes are the ones that are really of
 		 * interest.
 		 */
-#ifdef CONFIG_EVA
 	case spec3_op:
+		if (insn.dsp_format.func == lx_op) {
+			switch (insn.dsp_format.op) {
+			case lwx_op:
+				if (!access_ok(VERIFY_READ, addr, 4))
+					goto sigbus;
+				LoadW(addr, value, res);
+				if (res)
+					goto fault;
+				compute_return_epc(regs);
+				regs->regs[insn.dsp_format.rd] = value;
+				break;
+			case lhx_op:
+				if (!access_ok(VERIFY_READ, addr, 2))
+					goto sigbus;
+				LoadHW(addr, value, res);
+				if (res)
+					goto fault;
+				compute_return_epc(regs);
+				regs->regs[insn.dsp_format.rd] = value;
+				break;
+			default:
+				goto sigill;
+			}
+		}
+#ifdef CONFIG_EVA
+		else {
 		/*
-		 * we can land here only from kernel accessing user memory,
-		 * so we need to "switch" the address limit to user space, so
-		 * address check can work properly.
+		 * we can land here only from kernel accessing user
+		 * memory, so we need to "switch" the address limit to
+		 * user space, so that address check can work properly.
 		 */
 		seg = get_fs();
 		set_fs(USER_DS);
@@ -1028,8 +1051,9 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 			goto sigill;
 		}
 		set_fs(seg);
-		break;
+		}
 #endif
+		break;
 	case lh_op:
 		if (!access_ok(VERIFY_READ, addr, 2))
 			goto sigbus;
@@ -2308,10 +2332,9 @@ asmlinkage void do_ade(struct pt_regs *regs)
 #if defined(CONFIG_AVM_ENHANCED)
 	siginfo_t info;
 #endif
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+
 	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
 		(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 	prev_state = exception_enter();
 	perf_sw_event(PERF_COUNT_SW_ALIGNMENT_FAULTS,
@@ -2367,10 +2390,8 @@ asmlinkage void do_ade(struct pt_regs *regs)
 			emulate_load_store_MIPS16e(regs,
 				(void __user *)regs->cp0_badvaddr);
 			set_fs(seg);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 			avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
 				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 			return;
 	}
@@ -2388,18 +2409,14 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc);
 	set_fs(seg);
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
 				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	return;
 
 sigbus:
 	die_if_kernel("Kernel unaligned instruction access", regs);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
 				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 #if defined(CONFIG_AVM_ENHANCED)
 	info.si_code = BUS_ADRERR;
 	info.si_signo = SIGBUS;

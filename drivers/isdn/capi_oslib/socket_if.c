@@ -142,7 +142,7 @@ void capi_oslib_trigger_rxwork(struct workqueue_struct *rxwork, void *_conn)
 	struct _capi_connections *conn = (struct _capi_connections *)_conn;
 
 	capi_oslib_conn_get(conn, __func__);
-	if (queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, rxwork, &conn->rx_work) == 0) {
+	if (queue_work_on(WORK_CPU_UNBOUND, rxwork, &conn->rx_work) == 0) {
 		capi_oslib_conn_put(conn, __func__);
 	}
 }
@@ -307,7 +307,7 @@ static void capi_oslib_socket_put(struct work_struct *work)
 								copy_word_from_le_unaligned((unsigned char *)&C->capi_message_header.ApplId), copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
 						if (data_buffer) {
 							memcpy(data_buffer, &buffer[msg_len], copy_word_from_le_unaligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
-							set_le_unaligned_dword(&C->capi_message_part.data_b3_req.Data, (unsigned long)data_buffer);
+							copy_data_b3_pointer_to_le_unaligned(C->capi_message_part.data_b3_req, data_buffer);
 #if defined(CAPIOSLIB_CHECK_LATENCY)
 							/*--- capi_generate_timestamp(0x20 + (conn->ApplId & 0x1F), data_buffer, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen)); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
@@ -541,7 +541,7 @@ static void capi_oslib_socket_get(struct work_struct *work)
 
 					if (CA_IS_DATA_B3_IND(buffer)) {
 						if ((data_left) && (thissize > 0)) {
-							unsigned char *pdata_ind = (unsigned char *)copy_dword_from_le_aligned(&C->capi_message_part.data_b3_ind.Data);
+							unsigned char *pdata_ind = copy_data_b3_pointer_from_le_aligned(C->capi_message_part.data_b3_ind);
 							unsigned int   offset =  copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
 							/* Message komplett && noch Platz fuer Daten uebrig */
 							tocopy = min_t(unsigned int, thissize, data_left);
@@ -704,7 +704,11 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev,
 			   struct net_device *orig_dev __attribute__((unused)))
 {
 	int ret = NET_RX_SUCCESS;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
+	struct __kernel_old_timeval tv;
+#else
 	struct timeval tv;
+#endif
 	struct remotedev_hdr *rhdr;
 	struct _capi_connections *conn = NULL;
 
@@ -778,7 +782,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev,
 
 					if (capioslib_send_profile(conn)) {
 						INIT_WORK(&conn->remove, capi_oslib_remove_conn);
-						if (queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, capi_remote_put_workqueue, &conn->remove) == 0) {
+						if (queue_work_on(WORK_CPU_UNBOUND, capi_remote_put_workqueue, &conn->remove) == 0) {
 							capi_oslib_conn_put(conn, "capi_oslib_recv() pending remove-wkq(#0)");
 						}
 						break;
@@ -789,7 +793,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev,
 			case MSG_TYPE_CAPI:
 				skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
 				skb = NULL;
-				if (queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, capi_remote_put_workqueue, &conn->tx_work) == 0) {
+				if (queue_work_on(WORK_CPU_UNBOUND, capi_remote_put_workqueue, &conn->tx_work) == 0) {
 					capi_oslib_conn_put(conn, "capi_oslib_recv() pending tx-wkq(#0)");
 				}
 				break;
@@ -802,7 +806,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev,
 		}
 		skb_queue_tail(&conn->recvqueue, skb); /* add to receive queue */
 		skb = NULL;
-		if (queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, capi_remote_put_workqueue, &conn->tx_work) == 0) {
+		if (queue_work_on(WORK_CPU_UNBOUND, capi_remote_put_workqueue, &conn->tx_work) == 0) {
 			capi_oslib_conn_put(conn, "capi_oslib_recv() pending tx-wkq(#1)");
 		}
 		break;
@@ -814,7 +818,7 @@ static int capi_oslib_recv(struct sk_buff *skb, struct net_device *dev,
 		}
 		SOCKET_IF_LOCK_TRC("%s: bye received conindex=%d\n", __func__, conn->conindex);
 		INIT_WORK(&conn->remove, capi_oslib_remove_conn);
-		if (queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, capi_remote_put_workqueue, &conn->remove) == 0) {
+		if (queue_work_on(WORK_CPU_UNBOUND, capi_remote_put_workqueue, &conn->remove) == 0) {
 			capi_oslib_conn_put(conn, "capi_oslib_recv() pending remove-wkq(#1)");
 		}
 		break;

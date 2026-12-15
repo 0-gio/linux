@@ -271,7 +271,7 @@ SECTIONS
 #ifdef CONFIG_AVM_KERNEL
 		. = ALIGN(4 * 1024);
 		__avm_kernel_config_start = .;
-#ifdef CONFIG_ARCH_IPQ807x
+#if defined(CONFIG_ARCH_IPQ8074) || defined(CONFIG_ARCH_IPQ40XX)
         /* Hawkeye Device Trees are larger, therefore bigger config area */
         . += 256 * 1024;
 #else

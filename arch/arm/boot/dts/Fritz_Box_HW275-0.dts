@@ -26,13 +26,13 @@
 		subrevision = "0";
 	};
 
-	avm_gpio {
-		compatible = "avm,avm_gpio_generic";
+	avm-plc {
+		compatible = "avm,gpio-aggregator";
+		pinctrl-0 = <&avm_plc_pins>;
+		pinctrl-names = "default";
 
-		gpio_avm_reset_plc {
-			value = <17>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
+		gpios = <&tlmm 17 GPIO_ACTIVE_LOW>;
+		gpio-line-names = "avm-plc-reset";
 	};
 
 	avm-hui {
@@ -43,7 +43,14 @@
 
 		repeater-one-no-rssi {
 			compatible = "avm,hui-generic-led-gpio";
-			gpios = <&tlmm 28 GPIO_ACTIVE_HIGH>;
+			gpios = <&tlmm 28 GPIO_ACTIVE_HIGH>,  /* connect yellow */
+					<&tlmm 19 GPIO_ACTIVE_HIGH>;  /* connect green */
+
+			colors {
+				normal = <0x00>, <0xFF>, <0x00>;
+				warn   = <0xFF>, <0x00>, <0x00>;
+				error  = <0xFF>, <0x00>, <0x00>;
+			};
 		};
 
 		repeater-plc-wlan {
@@ -58,7 +65,7 @@
 
 		plc-connect {
 			compatible = "avm,hui-generic-button-gpio";
-			gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+			gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
 		};
 	};
 

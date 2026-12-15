@@ -53,14 +53,12 @@ config ARCH_IPQ806x
 	  be used to enable/disable modules based on target type.
 	  If you dont know what do here, say N
 
-config ARCH_IPQ807x
+config ARCH_IPQ8074
 	bool "Enable Support for IPQ807x"
 	select PINCTRL_IPQ807x
 	select COMMON_CLK_QCOM
 	select IPQ_APSS_807x
 	select IPQ_GCC_807x
-# AVM: Set ARCH used in linux 3.14
-	select ARCH_IPQ40XX
 	help
 	  This enables support for the IPQ807x chipset. If you dont
 	  know what do here, say N
@@ -75,13 +73,6 @@ config ARCH_IPQ6018
 	help
 	  This enables support for the IPQ6018 chipset. If you dont
 	  know what do here, say N
-
-config ARCH_IPQ40XX
-	bool "Enable linux 3.14 compatible ARCH definition"
-	depends on ARCH_IPQ807x
-	help
-	  This is automatically enabled by ARCH_IPQ807x to be
-	  compatible with linux 3.12.
 
 config ARCH_IPQ5018
 	bool "Enable Support for IPQ5018"

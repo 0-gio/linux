@@ -162,8 +162,18 @@
 			status = "ok";
 			pinctrl-0 = <&mdio1_pins>;
 			pinctrl-names = "default";
-			phy-reset-gpio = <&tlmm 1 GPIO_ACTIVE_LOW>;
+			phy-reset-gpio = <&tlmm 1 GPIO_ACTIVE_HIGH>;
+
+			/*
+			 * reduce mdio clock rate as early designs do not
+			 * support higher rates. Starting with HWSubrev 4
+			 * we can remove this rate reducton. We also have to do
+			 * so as we see telephony issues with a reduced mdio
+			 * clock rate.
+			 */
 			avm,speed_div = <0x3>;
+
+			avm,phy-early-reset;
 
 			ethernet-phy@0 {
 				reg = <0>;
@@ -264,7 +274,7 @@
 			avm,mem-profile-medium;
 		};
 
-		dp1 {
+		dp1: dp1 {
 			device_type = "network";
 			compatible = "qcom,nss-dp";
 			clocks = <&gcc GCC_SNOC_GMAC0_AXI_CLK>;
@@ -278,8 +288,8 @@
 			mdio-bus = <&mdio0>;
 			local-mac-address = [000000000000];
 			phy-mode = "sgmii";
-			devname = "eth0";
-			macname = "maca";
+			devname = "eth3";
+			macname = "usb_board_mac";
 		};
 
 		dp2 {
@@ -299,12 +309,12 @@
 			avm,portid;
 		};
 
-		virt-dp1 {
+		virt_dp1: virt-dp1 {
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth1";
-			macname = "macb";
+			devname = "eth0";
+			macname = "maca";
 			identifier = <1>;
 			gmac_id = <1>;
 			port_id = <1>;
@@ -313,12 +323,12 @@
 			phy_addr = <0>;
 		};
 
-		virt-dp2 {
+		virt_dp2: virt-dp2 {
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth2";
-			macname = "usb_board_mac";
+			devname = "eth1";
+			macname = "macb";
 			identifier = <2>;
 			gmac_id = <1>;
 			port_id = <3>;
@@ -327,11 +337,11 @@
 			phy_addr = <2>;
 		};
 
-		virt-dp3 {
+		virt_dp3: virt-dp3 {
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth3";
+			devname = "eth2";
 			macname = "usb_rndis_mac";
 			identifier = <3>;
 			gmac_id = <1>;
@@ -343,6 +353,16 @@
 
 		qcom,test@0 {
 			status = "ok";
+		};
+
+		audio_mclk {
+			compatible = "avm,gpio-aggregator";
+			pinctrl-names = "default";
+			pinctrl-0 = <&audio_mclk_pins>;
+
+			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>,
+					<&tlmm 27 GPIO_ACTIVE_HIGH>;
+			gpio-line-names = "rxmclk_disabled", "txmclk_disabled";
 		};
 	};
 };
@@ -375,6 +395,23 @@
 			pins = "gpio11";
 			function = "blsp1_uart0";
 			drive-strength = <8>;
+		};
+	};
+
+	audio_mclk_pins: audio_mclk_pins {
+		audio_rxmclk {
+			pins = "gpio23";
+			function = "gpio";
+			output-low;
+			drive-strength = <2>;
+			bias-disable;
+		};
+		audio_txmclk {
+			pins = "gpio27";
+			function = "gpio";
+			output-low;
+			drive-strength = <2>;
+			bias-disable;
 		};
 	};
 

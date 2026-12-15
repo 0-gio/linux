@@ -116,8 +116,12 @@ static u32 udp6_portaddr_hash(const struct net *net,
 		hash = jhash_1word(0, mix);
 	else if (ipv6_addr_v4mapped(addr6))
 		hash = jhash_1word((__force u32)addr6->s6_addr32[3], mix);
-	else
-		hash = jhash2((__force u32 *)addr6->s6_addr32, 4, mix);
+	else {
+		struct in6_addr aligned_copy;
+
+		ipv6_addr_copy(&aligned_copy, addr6);
+		hash = jhash2((__force u32 *)aligned_copy.s6_addr32, 4, mix);
+	}
 
 	return hash ^ port;
 }
@@ -488,7 +492,7 @@ try_again:
 					       &sin6->sin6_addr);
 			sin6->sin6_scope_id = 0;
 		} else {
-			sin6->sin6_addr = ipv6_hdr(skb)->saddr;
+			ipv6_addr_copy(&sin6->sin6_addr, &ipv6_hdr(skb)->saddr);
 			sin6->sin6_scope_id =
 				ipv6_iface_scope_id(&sin6->sin6_addr,
 						    inet6_iif(skb));

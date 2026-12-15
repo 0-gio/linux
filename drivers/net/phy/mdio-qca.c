@@ -183,7 +183,7 @@ static int qca_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
 	return 0;
 }
 
-static int qca_phy_gpio_set(struct platform_device *pdev, int number)
+static int qca_phy_gpio_set(struct platform_device *pdev, int number, bool active_high)
 {
 	int ret;
 
@@ -193,7 +193,7 @@ static int qca_phy_gpio_set(struct platform_device *pdev, int number)
 		return ret;
 	}
 
-	ret = gpio_direction_output(number, 0x0);
+	ret = gpio_direction_output(number, !active_high);
 	if (ret) {
 		dev_err(&pdev->dev,
 			"Can't set direction for phy-reset-gpio %d\n", ret);
@@ -202,7 +202,7 @@ static int qca_phy_gpio_set(struct platform_device *pdev, int number)
 
 	usleep_range(100000, 110000);
 
-	gpio_set_value(number, 0x01);
+	gpio_set_value(number, active_high);
 
 	usleep_range(100000, 110000);
 
@@ -217,9 +217,10 @@ static int qca_phy_reset(struct platform_device *pdev)
 	struct device_node *mdio_node = pdev->dev.of_node;
 	int phy_reset_gpio_number;
 	int ret, i;
+	enum of_gpio_flags flags;
 
 	for (i = 0; i < QCA_MAX_PHY_RESET; i++) {
-		ret = of_get_named_gpio(mdio_node, "phy-reset-gpio", i);
+		ret = of_get_named_gpio_flags(mdio_node, "phy-reset-gpio", i, &flags);
 		if (ret < 0) {
 			dev_info(&pdev->dev, "Could not find phy-reset-gpio, "
 					"idx %d\n", i);
@@ -240,7 +241,7 @@ static int qca_phy_reset(struct platform_device *pdev)
 		dev_info(&pdev->dev, "Early reset with phy-reset-gpio, idx %d\n", i);
 
 		phy_reset_gpio_number = ret;
-		ret = qca_phy_gpio_set(pdev, phy_reset_gpio_number);
+		ret = qca_phy_gpio_set(pdev, phy_reset_gpio_number, !(flags & OF_GPIO_ACTIVE_LOW));
 		if (ret)
 			return ret;
 	}

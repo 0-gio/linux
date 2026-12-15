@@ -26,12 +26,8 @@
 #include "common.h"
 #include "machtypes.h"
 
-#if defined(CONFIG_AVM_POWER)
 #include <avm/power/power.h>
-#endif
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <avm/profile/profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
 static struct irq_chip ip2_chip;
 static struct irq_chip ip3_chip;
@@ -51,13 +47,9 @@ static void ath79_misc_irq_handler(struct irq_desc *desc)
 
 	while (pending) {
 		int bit = __ffs(pending);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 		avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + ATH79_MISC_IRQ(bit)), ATH79_MISC_IRQ(bit));
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		generic_handle_irq(ATH79_MISC_IRQ(bit));
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 		avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + ATH79_MISC_IRQ(bit)), ATH79_MISC_IRQ(bit));
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		pending &= ~BIT(bit);
 	}
 }
@@ -429,22 +421,13 @@ static void qcn550x_irq_init(void)
 	late_time_init = &qca956x_qcn550x_enable_timer_cb;
 }
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 asmlinkage void plat_irq_dispatch(struct pt_regs *regs __maybe_unused)
-#else
-asmlinkage void plat_irq_dispatch(void)
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 {
 	unsigned long pending;
 	int irq;
 
-#if defined(CONFIG_AVM_POWER)
 	avm_cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/
-#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 	avm_simple_profiling_enter_irq_context(regs->cp0_epc, regs->regs[31]);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
 	do {
 		pending = read_c0_status() & read_c0_cause() & ST0_IM;
@@ -459,13 +442,9 @@ asmlinkage void plat_irq_dispatch(void)
 		irq = fls(pending) - 1;
 		if (irq < ARRAY_SIZE(irq_wb_chan) && irq_wb_chan[irq] != -1)
 			ath79_ddr_wb_flush(irq_wb_chan[irq]);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 		avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, MIPS_CPU_IRQ_BASE + irq, irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		do_IRQ(MIPS_CPU_IRQ_BASE + irq);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 		avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, MIPS_CPU_IRQ_BASE + irq, irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 		pending &= ~BIT(irq);
 	} while(pending);
 }

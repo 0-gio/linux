@@ -42,7 +42,6 @@ sub struct_erzeugen {
             "print" => "yes",
             "depend_types" => []
         };
-#		print "Next(" . $S->{priority} . "): " . $s . "...\n";
         $buffer = $buffer . "struct " . $S->{name} . " {\n";
         foreach my $i ( @{$S->{struct}} ) {
             if(defined($i->{ab_version}) and ($i->{ab_version} > $version)) {
@@ -91,9 +90,7 @@ sub struct_erzeugen {
                     }
                     if(defined($::types{$i->{type}}->{typedef}) and ($::types{$i->{type}}->{typedef} eq "yes")) {
                         if(($::types{$i->{type}}->{type} eq "struct") or ($::types{$i->{type}}->{type} eq "union")) {
-#                            print "rrrrrrrrrrrrrrrrr STRUCT: " . $S->{name} . ": replace type '" . $i->{type} . "' by '";
                             $i->{type} = $::types{$i->{type}}->{type} . " " . $::types{$i->{type}}->{ref}->{name};
-#                            print $i->{type} . "'\n";
                         }
                     }
                     if(($i->{type} =~ /struct /) or ($i->{type} =~ /union /)) {
@@ -125,14 +122,11 @@ sub struct_erzeugen {
             $buffer = $buffer . "typedef struct " . $S->{name} . " " . $S->{typedef} . ";\n";
         }
         $buffer = $buffer . "\n";
-#		print $handle $buffer;
         $::defines{$S->{name}}->{buffer} = $buffer;
         if(defined($S->{print})) {
             $::defines{$S->{name}}->{print} = $S->{print};
         }
     }
 }
-
-
 
 1;

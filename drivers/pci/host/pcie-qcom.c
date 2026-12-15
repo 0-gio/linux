@@ -33,7 +33,7 @@
 #include <linux/types.h>
 #include <linux/qcom-pcie.h>
 #include <soc/qcom/socinfo.h>
-
+#include <generated/autoconf.h>
 #include "pcie-designware.h"
 
 #define PCIE20_PARF_SYS_CTRL			0x00
@@ -309,6 +309,8 @@ struct qcom_pcie {
 	struct gpio_desc *reset;
 	struct qcom_pcie_ops *ops;
 	struct work_struct handle_wake_work;
+	int linkdown_quirk;
+	struct work_struct handle_linkdown_work;
 	struct work_struct handle_e911_work;
 	uint32_t force_gen1;
 	uint32_t force_gen2;
@@ -334,6 +336,7 @@ struct qcom_pcie {
 };
 
 #define to_qcom_pcie(x)		container_of(x, struct qcom_pcie, pp)
+static void qcom_slot_remove(int val);
 
 #define MAX_RC_NUM	3
 static struct qcom_pcie *qcom_pcie_dev[MAX_RC_NUM];
@@ -430,6 +433,8 @@ static void handle_wake_func(struct work_struct *work)
 						handle_wake_work);
 	struct pcie_port *pp = &pcie->pp;
 
+	dev_info(pcie->dev, "received wake event\n");
+
 	pci_lock_rescan_remove();
 	if (pcie->enumerated) {
 		pr_info("PCIe: RC%d has been already enumerated\n", pcie->rc_idx);
@@ -451,6 +456,14 @@ static void handle_wake_func(struct work_struct *work)
 	}
 
 	pci_unlock_rescan_remove();
+}
+
+static void handle_linkdown_func(struct work_struct *work)
+{
+	struct qcom_pcie *pcie = container_of(work, struct qcom_pcie,
+					      handle_linkdown_work);
+
+	qcom_slot_remove(pcie->rc_idx);
 }
 
 static irqreturn_t qcom_pcie_wake_irq_handler(int irq, void *data)
@@ -480,10 +493,14 @@ static irqreturn_t qcom_pcie_global_irq_handler(int irq, void *data)
 	/* ensure data is written to hw register */
 	wmb();
 
-	if (status & PCIE_LINK_DOWN)
-		pr_info("PCIe: link_up IRQ for RC=%d\n", pcie->rc_idx);
-	if (status & PCIE_LINK_UP)
+	if (status & PCIE_LINK_DOWN) {
 		pr_info("PCIe: link_down IRQ for RC=%d\n", pcie->rc_idx);
+		if (pcie->linkdown_quirk)
+			schedule_work(&pcie->handle_linkdown_work);
+	}
+
+	if (status & PCIE_LINK_UP)
+		pr_info("PCIe: link_up IRQ for RC=%d\n", pcie->rc_idx);
 
 	return ret;
 }
@@ -1726,7 +1743,11 @@ void qcom_pcie_remove_bus(void)
 {
     int i;
 
+#ifdef CONFIG_ARCH_IPQ5018
+    for (i = 0; i < 1; i++) {
+#else
     for (i = 0; i < MAX_RC_NUM; i++) {
+#endif
         if (qcom_pcie_dev[i]) {
             struct pcie_port *pp;
             struct qcom_pcie *pcie;
@@ -1939,6 +1960,7 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	char irq_name[20];
 	u32 soc_version_major;
 	int index = 0;
+	int x65_attached = 0;
 
 	if (rc_idx >= MAX_RC_NUM) {
 		dev_err(&pdev->dev, "A maximum of %u RCs is supported.\n",
@@ -2070,11 +2092,18 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 	pp->root_bus_nr = -1;
 	pp->ops = &qcom_pcie_dw_ops;
 
-	pcie->mdm2ap_e911_irq = platform_get_irq_byname(pdev,
+	of_property_read_u32(np, "x65_attached", &x65_attached);
+	if (x65_attached) {
+		pcie->mdm2ap_e911_irq = platform_get_irq_byname(pdev,
+					"mdm2ap_e911_x65");
+	} else {
+		pcie->mdm2ap_e911_irq = platform_get_irq_byname(pdev,
 					"mdm2ap_e911");
+	}
+
 	if (pcie->mdm2ap_e911_irq >= 0) {
-		mdm2ap_e911 = devm_gpiod_get_optional(&pdev->dev, "e911",
-						      GPIOD_IN);
+		mdm2ap_e911 = devm_gpiod_get_optional(&pdev->dev,
+				(x65_attached ? "e911_x65" : "e911"), GPIOD_IN);
 
 		if (IS_ERR(mdm2ap_e911)) {
 			pr_err("requesting for e911 gpio failed %ld\n",
@@ -2129,6 +2158,16 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 			dev_err(&pdev->dev, "cannot request global irq\n");
 			return ret;
 		}
+	}
+
+	if (of_property_read_bool(pdev->dev.of_node,
+				  "avm,quirk-slot-remove-on-linkdown")) {
+		pcie->linkdown_quirk = 1;
+		INIT_WORK(&pcie->handle_linkdown_work, handle_linkdown_func);
+
+		dev_info(&pdev->dev,
+			 "using avm,quirk-slot-remove-on-linkdown\n");
+
 	}
 
 	pp->msi_gicm_addr = 0;

@@ -37,10 +37,13 @@
 		ethernet3 = "/soc/dp4";
 		ethernet4 = "/soc/dp5";
 		ethernet5 = "/soc/dp6";
+
+		uart0 = &serial_blsp4;
 	};
 
 	chosen {
 		bootargs-append = "console=ttyMSM0,115200,n8 swiotlb=1 audit=1 coherent_pool=2M vmalloc=400M";
+		stdout-path="uart0";
 	};
 
 	/* AVM: It is a reference point to the boot shared memory (from SBL to Kernel).

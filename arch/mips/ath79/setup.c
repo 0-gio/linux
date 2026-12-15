@@ -324,9 +324,6 @@ void __init plat_device_tree_setup(void) {
 			case 222:
 				mips_machtype = ATH79_MACH_AVM_HW222;
 				break;
-			case 238:
-				mips_machtype = ATH79_MACH_AVM_HW238;
-				break;
 			case 240:
 				mips_machtype = ATH79_MACH_AVM_HW240;
 				break;

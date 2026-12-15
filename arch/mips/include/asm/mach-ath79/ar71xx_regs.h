@@ -1331,7 +1331,6 @@
 /* === Additional Addresses, neede for some AVM-specific features === */
 #define QCA934X_SRAM_BASE_UNCACHED  0xbd000000
 #define QCA934X_SRAM_SIZE           (1 << 15)
-#define QCA934X_SRAM_SIZE_HBEE      (1 << 13)
 /* === End Additional Addresses === */
 
 #define AR934X_NAND_REG_DMA_ADDR_OFFSET  0xa0
@@ -1400,11 +1399,10 @@
 #if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
 #define AR934X_SRAM_BASE_UNCACHED  0xbd000000
 #define AR934X_SRAM_SIZE           (1 << 15)
-#define AR934X_SRAM_SIZE_HBEE      (1 << 13)
 #endif
 
 /* == MDIO Boot Registers == */
-/* == Only on full offload chips -> Wasp & Scorpion == */
+/* == Only on full offload chips -> Scorpion == */
 #if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X)
 #define AR934X_MDIO_BOOT_BASE		(AR71XX_APB_BASE + 0x000b8000)
 #define AR934X_MDIO_BOOT_REG		(AR934X_MDIO_BOOT_BASE + 0x00)

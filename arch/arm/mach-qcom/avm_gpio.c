@@ -103,7 +103,7 @@ static unsigned int get_gpio_invert(const unsigned int gpio_num)
  * @retval GPIO_FAIL on error
  */
 
-#ifdef CONFIG_AVM_PWM
+#ifdef CONFIG_ARCH_IPQ40XX
 #include <linux/pwm.h>
 extern int avm_pwm_request_channel(unsigned int channel, unsigned int duty_ns, unsigned int period_ns);
 extern void avm_pwm_configure_channel(unsigned int channel, unsigned int duty_ns, unsigned int period_ns);
@@ -162,12 +162,12 @@ void avm_set_rgb(const unsigned int gpio_num, uint32_t rgb)
 				  PWM_PERIOD);
 	avm_pwm_update();
 }
-#endif /* CONFIG_AVM_PWM */
+#endif /* CONFIG_ARCH_IPQ40XX */
 int dakota_gpio_pinconfig(unsigned int gpio_pin, enum _hw_gpio_config param, unsigned int set);
 int dakota_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir)
 {
 	pr_debug("[%s] GPIO %d, DIR %d\n", __func__, gpio_pin, pin_dir);
-#ifdef CONFIG_AVM_PWM
+#ifdef CONFIG_ARCH_IPQ40XX
 	if (gpio_pin >= PWM_GPIO_BASE
 	    && gpio_pin < PWM_GPIO_BASE + GPIO_NUM_MAX) {
 		if (gpio_pin == PWM_GPIO_A) {
@@ -256,7 +256,7 @@ int dakota_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enu
 			return GPIO_FAIL;
 		}
 	} else
-#endif /* CONFIG_AVM_PWM */
+#endif /* CONFIG_ARCH_IPQ40XX */
 	if (gpio_pin < GPIO_NUM_MAX) {
 		void __iomem *reg_tlmm_cfg;
 		u32 tlmm_cfg_val;
@@ -866,7 +866,7 @@ int dakota_gpio_out_bit(unsigned int gpio_pin, int value)
 	value = get_gpio_invert(gpio_pin) ? !value : value;
 	pr_debug("[%s] GPIO %d, VAL %d, invval %d\n", __func__, gpio_pin, oval,
 		 value);
-#ifdef CONFIG_AVM_PWM
+#ifdef CONFIG_ARCH_IPQ40XX
 	if (gpio_pin >= PWM_GPIO_BASE
 	    && gpio_pin < PWM_GPIO_BASE + GPIO_NUM_MAX) {
 		struct _avm_hw_config *config = get_gpio_config(gpio_pin);
@@ -895,7 +895,7 @@ int dakota_gpio_out_bit(unsigned int gpio_pin, int value)
 
 		return GPIO_OK;
 	}
-#endif /* CONFIG_AVM_PWM */
+#endif /* CONFIG_ARCH_IPQ40XX */
 	if (gpio_pin >= PHY_GPIO_BASE) {
 		gpio_pin -= PHY_GPIO_BASE;
 		if (gpio_pin >= PHY_NUM_LEDS) {

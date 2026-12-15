@@ -13,6 +13,7 @@
 #include <linux/timer.h>
 #include <linux/fs.h>
 #include <linux/device.h>
+#include <avm/compat/misc.h>
 #include "avm_sammel.h"
 #include "ar7wdt_private.h"
 
@@ -25,6 +26,8 @@ typedef int INT32;
 #include <linux/kdev_t.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>
+#include <avm/watchdog/watchdog.h>
+
 #define DEVICE_NAME "watchdog"
 
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
@@ -34,8 +37,6 @@ typedef int INT32;
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 #define DBG(args...) no_printk(args)
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
-
-extern int ar7wdt_no_reboot;
 
 /**
  */
@@ -90,40 +91,16 @@ static struct _avm_wdt {
 
 /**
  */
-int ar7wdt_disable_watchdog(char *str)
-{
-	switch (*str) {
-	case '0':
-		ar7wdt_no_reboot = 0;
-		return 0;
-	case '1':
-		ar7wdt_no_reboot = 1;
-		return 0;
-	case '2':
-		ar7wdt_no_reboot = 2;
-		return 0;
-	}
-	return 1;
-}
-
-__setup("ar7wdt_no_reboot=", ar7wdt_disable_watchdog);
-
-/**
- */
 static int __init ar7wdt_init(void)
 {
 	int reason;
 
 	pr_info("AVM_WATCHDOG: Watchdog Driver for AR7 Hardware (Version %s)\n",
 		"1.0");
-	if (ar7wdt_no_reboot) {
-		if (ar7wdt_no_reboot == 2) {
-			ar7wdt_hw_secure_wdt_disable();
-			pr_err("hw+sw watchdog disabled\n");
-			return 0;
-		}
-		pr_err("sw watchdog disabled\n");
-	}
+	reason = AVM_WATCHDOG_init();
+	if (reason)
+		return reason;
+
 	reason = alloc_chrdev_region(&avmwdt.device, 0, 1, DEVICE_NAME);
 	if (reason) {
 		pr_err("[avmwdt] register_chrdev_region failed: reason %d!\n",
@@ -150,9 +127,8 @@ static int __init ar7wdt_init(void)
 	}
 	/*--- Geraetedatei anlegen: ---*/
 	avmwdt.osclass = class_create(THIS_MODULE, DEVICE_NAME);
-	device_create(avmwdt.osclass, NULL, 1, NULL, "%s%d", DEVICE_NAME, 0);
+	device_create(avmwdt.osclass, NULL, avmwdt.device, NULL, DEVICE_NAME);
 
-	AVM_WATCHDOG_init();
 	return 0;
 }
 module_init(ar7wdt_init);
@@ -161,18 +137,13 @@ module_init(ar7wdt_init);
  */
 static void __exit ar7wdt_cleanup(void)
 {
-	if (ar7wdt_no_reboot == 2) {
-		pr_err("watchdog was disabled\n");
-		return;
-	}
 	AVM_WATCHDOG_deinit();
 	if (avmwdt.cdev) {
-		device_destroy(avmwdt.osclass, 1);
+		device_destroy(avmwdt.osclass, avmwdt.device);
 		class_destroy(avmwdt.osclass);
 		cdev_del(avmwdt.cdev); /* Delete char device */
 		unregister_chrdev_region(avmwdt.device, 1);
 	}
-	ar7wdt_hw_deinit();
 }
 module_exit(ar7wdt_cleanup);
 
@@ -183,7 +154,7 @@ static int ar7wdt_fasync(int fd, struct file *filp, int mode)
 	struct fasync_struct **fasync;
 
 	DBG("%s: fd=%u\n", __func__, fd);
-	fasync = AVM_WATCHDOG_get_fasync_ptr((int)filp->private_data);
+	fasync = AVM_WATCHDOG_get_fasync_ptr((int)(size_t)filp->private_data);
 	if (fasync)
 		return fasync_helper(fd, filp, mode, fasync);
 	return -EPERM;
@@ -196,13 +167,13 @@ static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait)
 	wait_queue_head_t *wait_queue;
 	int poll;
 
-	wait_queue = AVM_WATCHDOG_get_wait_queue((int)filp->private_data);
+	wait_queue = AVM_WATCHDOG_get_wait_queue((int)(size_t)filp->private_data);
 	if (wait_queue == NULL)
 		return 0;
 
 	poll_wait(filp, wait_queue, wait);
 
-	poll = AVM_WATCHDOG_poll((int)filp->private_data);
+	poll = AVM_WATCHDOG_poll((int)(size_t)filp->private_data);
 	if (poll > 0) {
 		/*--- DBG("%s: data avail\n", __func__); ---*/
 		return POLLIN | POLLRDNORM;
@@ -226,7 +197,7 @@ static int ar7wdt_release(struct inode *inode, struct file *filp)
 {
 	DBG("%s: always success\n", __func__);
 	if (filp->private_data) {
-		AVM_WATCHDOG_ungraceful_release((int)filp->private_data);
+		AVM_WATCHDOG_ungraceful_release((int)(size_t)filp->private_data);
 		/*--- AVM_WATCHDOG_reboot((int)filp->private_data); ---*/
 		return 0;
 	}
@@ -241,13 +212,13 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 	char Buffer[64];
 	int ret, len = 0;
 
-	if ((int)filp->private_data == 0)
+	if (filp->private_data == NULL)
 		return -EINVAL;
 
 	for (;;) {
 		DBG("%s:\n", __func__);
 
-		ret = AVM_WATCHDOG_read((int)filp->private_data, Buffer,
+		ret = AVM_WATCHDOG_read((int)(size_t)filp->private_data, Buffer,
 					sizeof(Buffer));
 		if (ret < 0) {
 			break;
@@ -261,7 +232,7 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 			return -EAGAIN;
 		}
 		if (AVM_WATCHDOG_wait_event_interruptible(
-			    (int)filp->private_data) < 0) {
+			    (ssize_t)filp->private_data) < 0) {
 			DBG("%s: inval wait or got signal\n", __func__);
 			break;
 		}
@@ -294,20 +265,20 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer,
 	}
 	Buffer[copy_count] = '\0';
 
-	DBG("%s: hdl=%d '%s'\n", __func__, (int)filp->private_data, Buffer);
+	DBG("%s: hdl=%d '%s'\n", __func__, (int)(size_t)filp->private_data, Buffer);
 	while (C->cmd) {
 		if (write_length >= (size_t)C->cmd_len &&
 		    !strncmp(C->cmd, Buffer, C->cmd_len) && C->funktion) {
 			DBG("%s: call funktion for '%s'\n", __func__, C->cmd);
 			filp->private_data =
-				(void *)C->funktion((int)filp->private_data,
+				(void *)(ssize_t)C->funktion((int)(size_t)filp->private_data,
 						    Buffer + C->cmd_len,
 						    write_length - C->cmd_len);
-			if ((int)filp->private_data < 0) {
+			if ((ssize_t)filp->private_data < 0) {
 				/*--- io error ---*/
 				DBG("%s: error %d\n", __func__,
-				    (int)filp->private_data);
-				return (int)filp->private_data;
+				    (int)(ssize_t)filp->private_data);
+				return (int)(ssize_t)filp->private_data;
 			}
 			DBG("%s: success\n", __func__);
 			break;

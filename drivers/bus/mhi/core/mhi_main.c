@@ -89,6 +89,11 @@ int mhi_get_capability_offset(struct mhi_controller *mhi_cntrl,
 				 MISC_CAP_MASK, MISC_CAP_SHIFT, offset);
 	if (ret)
 		return ret;
+
+	/* Taken from LTE-Driver....*/
+	if (*offset >= 0x1000)
+		return -ENXIO;
+
 	do {
 		ret = mhi_read_reg_field(mhi_cntrl, mhi_cntrl->regs, *offset,
 					 CAP_CAPID_MASK, CAP_CAPID_SHIFT,

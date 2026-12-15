@@ -28,5 +28,10 @@
 		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5", "krtp", "ulpcmlink", "nlaudio";
 	};
 
+	reserved-memory {
+		tzlog@0x4A400000 {
+			reg = <0x0 0x4A400000 0x0 0x2000>;
+		};
+	};
 };
 

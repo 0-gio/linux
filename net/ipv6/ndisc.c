@@ -423,8 +423,8 @@ static void ip6_nd_hdr(struct sk_buff *skb,
 	hdr->nexthdr = IPPROTO_ICMPV6;
 	hdr->hop_limit = hop_limit;
 
-	hdr->saddr = *saddr;
-	hdr->daddr = *daddr;
+	ipv6_addr_copy(&hdr->saddr, saddr);
+	ipv6_addr_copy(&hdr->daddr, daddr);
 }
 
 static void ndisc_send_skb(struct sk_buff *skb,
@@ -523,8 +523,8 @@ void ndisc_send_na(struct net_device *dev, const struct in6_addr *daddr,
 			.icmp6_solicited = solicited,
 			.icmp6_override = override,
 		},
-		.target = *solicited_addr,
 	};
+	ipv6_addr_copy(&msg->target, solicited_addr);
 
 	if (inc_opt)
 		ndisc_fill_addr_option(skb, ND_OPT_TARGET_LL_ADDR,

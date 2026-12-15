@@ -77,9 +77,11 @@ static inline void qdisc_qstats_drop(struct Qdisc *sch)
 #endif
 
 #if KERNEL_VERSION(4, 3, 0) > LINUX_VERSION_CODE
-#define tcf_classify(_a, _b, _c, _d) tc_classify(_a, _b, _c);
+#define tcf_classify(_a, _b, _c, _d, _e) tc_classify(_a, _c, _d);
 #elif KERNEL_VERSION(4, 13, 0) > LINUX_VERSION_CODE
-#define tcf_classify(_a, _b, _c, _d) tc_classify(_a, _b, _c, _d);
+#define tcf_classify(_a, _b, _c, _d, _e) tc_classify(_a, _c, _d, _e);
+#elif KERNEL_VERSION(5, 15, 0) > LINUX_VERSION_CODE
+#define tcf_classify(_a, _b, _c, _d, _e) tcf_classify(_a, _c, _d, _e);
 #endif
 
 #if !defined(IS_REACHABLE)
@@ -95,13 +97,14 @@ static inline unsigned int __tcp_hdrlen(const struct tcphdr *th)
 }
 #endif
 
-/* LCS 20220412:
- * In the qca kernel v4.4 for maple (CONFIG_ARCH_IPQ5018)
- * and hawkeye,cortexa9 (CONFIG_ARCH_IPQ40XX)
+/* AVM 20230622:
+ * In the qca kernel v4.4 for maple (CONFIG_ARCH_IPQ5018),
+ * cortexa9 (CONFIG_ARCH_IPQ40XX) and hawkeye (CONFIG_ARCH_IPQ8074)
  * we have a backport which includes skb_try_make_writable()
  */
 #if ((KERNEL_VERSION(4, 6, 0) > LINUX_VERSION_CODE) && \
-	 !defined(CONFIG_ARCH_IPQ40XX) && !defined(CONFIG_ARCH_IPQ5018))
+	 !defined(CONFIG_ARCH_IPQ40XX) && !defined(CONFIG_ARCH_IPQ5018) \
+	 && !defined(CONFIG_ARCH_IPQ8074))
 static inline int skb_try_make_writable(struct sk_buff *skb,
 					unsigned int write_len)
 {

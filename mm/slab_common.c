@@ -34,6 +34,7 @@
 #if defined(CONFIG_AVM_ENHANCED)
 #include <avm/enh/semi_seq.h>
 #endif
+#include <avm/sammel/page_statistics.h>
 
 enum slab_state slab_state;
 LIST_HEAD(slab_caches);
@@ -1020,10 +1021,8 @@ void *kmalloc_order(size_t size, gfp_t flags, unsigned int order)
 	flags |= __GFP_COMP;
 	page = alloc_kmem_pages(flags, order);
 	ret = page ? page_address(page) : NULL;
-#if defined(CONFIG_AVM_PAGE_TRACE)
 	if (likely(page))
 		avm_set_page_current_pc(page, _RET_IP_);
-#endif
 	kmemleak_alloc(ret, size, 1, flags);
 	kasan_kmalloc_large(ret, size);
 	return ret;

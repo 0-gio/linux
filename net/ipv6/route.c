@@ -975,7 +975,7 @@ static struct rt6_info *ip6_rt_cache_alloc(struct rt6_info *ort,
 	rt->rt6i_flags |= RTF_CACHE;
 	rt->rt6i_metric = 0;
 	rt->dst.flags |= DST_HOST;
-	rt->rt6i_dst.addr = *daddr;
+	ipv6_addr_copy(&(rt->rt6i_dst.addr), &(*daddr));
 	rt->rt6i_dst.plen = 128;
 
 	if (!rt6_is_gw_or_nonexthop(ort)) {
@@ -984,7 +984,7 @@ static struct rt6_info *ip6_rt_cache_alloc(struct rt6_info *ort,
 			rt->rt6i_flags |= RTF_ANYCAST;
 #ifdef CONFIG_IPV6_SUBTREES
 		if (rt->rt6i_src.plen && saddr) {
-			rt->rt6i_src.addr = *saddr;
+			ipv6_addr_copy(&(rt->rt6i_src.addr), &(*saddr));
 			rt->rt6i_src.plen = 128;
 		}
 #endif
@@ -1178,12 +1178,12 @@ void ip6_route_input(struct sk_buff *skb)
 	struct ip_tunnel_info *tun_info;
 	struct flowi6 fl6 = {
 		.flowi6_iif = l3mdev_fib_oif(skb->dev),
-		.daddr = iph->daddr,
-		.saddr = iph->saddr,
 		.flowlabel = ip6_flowinfo(iph),
 		.flowi6_mark = skb->mark,
 		.flowi6_proto = iph->nexthdr,
 	};
+	ipv6_addr_copy(&fl6.daddr, &iph->daddr);
+	ipv6_addr_copy(&fl6.saddr, &iph->saddr);
 
 	tun_info = skb_tunnel_info(skb);
 	if (tun_info && !(tun_info->mode & IP_TUNNEL_INFO_TX))
@@ -1243,7 +1243,7 @@ struct dst_entry *ip6_blackhole_route(struct net *net, struct dst_entry *dst_ori
 		if (rt->rt6i_idev)
 			in6_dev_hold(rt->rt6i_idev);
 
-		rt->rt6i_gateway = ort->rt6i_gateway;
+		ipv6_addr_copy(&(rt->rt6i_gateway), &(ort->rt6i_gateway));
 		rt->rt6i_flags = ort->rt6i_flags & ~RTF_PCPU;
 		rt->rt6i_metric = 0;
 
@@ -1522,7 +1522,7 @@ static struct dst_entry *ip6_route_redirect(struct net *net,
 	struct ip6rd_flowi rdfl;
 
 	rdfl.fl6 = *fl6;
-	rdfl.gateway = *gateway;
+	ipv6_addr_copy(&(rdfl.gateway), &(*gateway));
 
 	return fib6_rule_lookup(net, &rdfl.fl6,
 				flags, __ip6_route_redirect);
@@ -1968,7 +1968,7 @@ static struct rt6_info *ip6_route_info_create(struct fib6_config *cfg)
 					    dev : NULL, 0, 0))
 			goto out;
 
-		rt->rt6i_gateway = *gw_addr;
+		ipv6_addr_copy(&(rt->rt6i_gateway), &(*gw_addr));
 
 		if (gwa_type != (IPV6_ADDR_LINKLOCAL|IPV6_ADDR_UNICAST)) {
 			struct rt6_info *grt;
@@ -2020,7 +2020,7 @@ static struct rt6_info *ip6_route_info_create(struct fib6_config *cfg)
 			err = -EINVAL;
 			goto out;
 		}
-		rt->rt6i_prefsrc.addr = cfg->fc_prefsrc;
+		ipv6_addr_copy(&(rt->rt6i_prefsrc.addr), &(cfg->fc_prefsrc));
 		rt->rt6i_prefsrc.plen = 128;
 	} else
 		rt->rt6i_prefsrc.plen = 0;
@@ -2244,7 +2244,8 @@ static void rt6_do_redirect(struct dst_entry *dst, struct sock *sk, struct sk_bu
 	if (on_link)
 		nrt->rt6i_flags &= ~RTF_GATEWAY;
 
-	nrt->rt6i_gateway = *(struct in6_addr *)neigh->primary_key;
+	ipv6_addr_copy(&(nrt->rt6i_gateway),
+		       &(*(struct in6_addr *)neigh->primary_key));
 
 	if (ip6_ins_rt(nrt))
 		goto out;
@@ -2288,7 +2289,7 @@ static void ip6_rt_copy_init(struct rt6_info *rt, struct rt6_info *ort)
 	if (rt->rt6i_idev)
 		in6_dev_hold(rt->rt6i_idev);
 	rt->dst.lastuse = jiffies;
-	rt->rt6i_gateway = ort->rt6i_gateway;
+	ipv6_addr_copy(&(rt->rt6i_gateway), &(ort->rt6i_gateway));
 	rt->rt6i_flags = ort->rt6i_flags;
 	rt6_set_from(rt, ort);
 	rt->rt6i_metric = ort->rt6i_metric;
@@ -2405,7 +2406,7 @@ struct rt6_info *rt6_add_dflt_router(const struct in6_addr *gwaddr,
 		.fc_nlinfo.nl_net = dev_net(dev),
 	};
 
-	cfg.fc_gateway = *gwaddr;
+	ipv6_addr_copy(&(cfg.fc_gateway), &(*gwaddr));
 
 	if (!ip6_route_add(&cfg)) {
 		struct fib6_table *table;
@@ -2608,8 +2609,8 @@ struct rt6_info *addrconf_dst_alloc(struct inet6_dev *idev,
 	else
 		rt->rt6i_flags |= RTF_LOCAL;
 
-	rt->rt6i_gateway  = *addr;
-	rt->rt6i_dst.addr = *addr;
+	ipv6_addr_copy(&(rt->rt6i_gateway), &(*addr));
+	ipv6_addr_copy(&(rt->rt6i_dst.addr), &(*addr));
 	rt->rt6i_dst.plen = 128;
 	tb_id = l3mdev_fib_table(idev->dev) ? : RT6_TABLE_LOCAL;
 	rt->rt6i_table = fib6_get_table(net, tb_id);
@@ -2630,7 +2631,7 @@ int ip6_route_get_saddr(struct net *net,
 		rt ? ip6_dst_idev((struct dst_entry *)rt) : NULL;
 	int err = 0;
 	if (rt && rt->rt6i_prefsrc.plen)
-		*saddr = rt->rt6i_prefsrc.addr;
+		ipv6_addr_copy(&(*saddr), &(rt->rt6i_prefsrc.addr));
 	else
 		err = ipv6_dev_get_saddr(net, idev ? idev->dev : NULL,
 					 daddr, prefs, saddr);
@@ -3276,7 +3277,7 @@ static int rt6_fill_node(struct net *net,
 
 	if (rt->rt6i_prefsrc.plen) {
 		struct in6_addr saddr_buf;
-		saddr_buf = rt->rt6i_prefsrc.addr;
+		ipv6_addr_copy(&(saddr_buf), &(rt->rt6i_prefsrc.addr));
 		if (nla_put_in6_addr(skb, RTA_PREFSRC, &saddr_buf))
 			goto nla_put_failure;
 	}

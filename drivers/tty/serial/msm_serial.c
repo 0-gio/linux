@@ -2028,6 +2028,16 @@ static int msm_serial_probe(struct platform_device *pdev)
 	dev_info(&pdev->dev, "msm_serial: detected port #%d\n", line);
 
 	port = msm_get_port_from_line(line);
+
+	if (port->dev) {
+		pr_warn("msm_serial: port %d is already initialized!", line);
+		pr_warn("Wrong device tree configuration\n");
+		pr_warn("Possible Solutions:\n");
+		pr_warn("\t1: Create alias for all probed msm interfaces\n");
+		pr_warn("\t2: Do not use alias name \"serial\"\n");
+		BUG();
+	}
+
 	port->dev = &pdev->dev;
 	msm_port = UART_TO_MSM(port);
 #if defined(CONFIG_AVM_ENHANCED)

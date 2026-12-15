@@ -188,8 +188,8 @@ void HOST_RE_REGISTER(enum _capi_source CapiSource,
 		Len  = sizeof(struct _DataBlock) * 8;
 		Len += (A->B3BlockSize + sizeof(unsigned int)) * 8;
 		DEB_INFO("[%s]B3-ApplBlockSize should be %u bytes "
-				 "(sizeof(struct _DataBlock)[%u] * [8] + "
-				 "(A->B3BlockSize[%u] + sizeof(unsigned int)[%u]) * [8])\n",
+				 "(sizeof(struct _DataBlock)[%zu] * [8] + "
+				 "(A->B3BlockSize[%u] + sizeof(unsigned int)[%zu]) * [8])\n",
 				 __func__,
 				 Len,
 				 sizeof(struct _DataBlock),
@@ -223,10 +223,10 @@ unsigned int HOST_MAP_APPL_ID(enum _capi_source CapiSource, unsigned char *Msg)
 void HOST_SET_DATA_B3_REQ_DATA(unsigned char *Msg, unsigned char *p)
 {
 	/*--- intel byte order ---*/
-	Msg[12] = (unsigned char)((unsigned int)p >> 0);
-	Msg[13] = (unsigned char)((unsigned int)p >> 8);
-	Msg[14] = (unsigned char)((unsigned int)p >> 16);
-	Msg[15] = (unsigned char)((unsigned int)p >> 24);
+	Msg[12] = (unsigned char)((unsigned long)p >> 0);
+	Msg[13] = (unsigned char)((unsigned long)p >> 8);
+	Msg[14] = (unsigned char)((unsigned long)p >> 16);
+	Msg[15] = (unsigned char)((unsigned long)p >> 24);
 }
 #endif /*--- #if !defined(NO_BCHANNEL) ---*/
 

@@ -104,7 +104,7 @@ static int read_avm_gpio_generic(struct device_node *gpio_node,
 		hw_cfg->param = avm_hw_param_no_param;
 	}
 
-#if defined(CONFIG_AVM_PWM)
+#if defined(CONFIG_ARCH_IPQ40XX)
 	if (hw_cfg->param == avm_hw_param_gpio_out_rgb || hw_cfg->param == avm_hw_param_gpio_out_rgb_active_low) {
 		prop_found = of_property_read_u32(gpio_node, "red", &tmp);
 		if (!prop_found) {

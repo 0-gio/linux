@@ -60,7 +60,6 @@ static uint32_t get_ath_wdt_freq(void)
 	return ath79_get_clock(avm_clock_id_wdt);
 }
 #endif
-static atomic_t wdt_active;
 
 static int nmi_notify_first(struct notifier_block *self,
 			    unsigned long dummy, void *param);
@@ -135,20 +134,7 @@ void ar7wdt_hw_init(void)
 	for (i = 0; i < ARRAY_SIZE(nmi_nb); i++) {
 		register_nmi_notifier(&nmi_nb[i]);
 	}
-	atomic_set(&wdt_active, 1);
 	return;
-}
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-int ar7wdt_hw_is_wdt_running(void)
-{
-	return atomic_read(&wdt_active);
-}
-/**--------------------------------------------------------------------------------**\
- * dummy
-\**--------------------------------------------------------------------------------**/
-void ar7wdt_hw_secure_wdt_disable(void)
-{
 }
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -164,25 +150,13 @@ void ar7wdt_hw_deinit(void)
 		ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
 		wmb();
 	}
-	atomic_set(&wdt_active, 0);
 	return;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void ar7wdt_hw_reboot(void)
-{
-	DBG_ERR("ar7wdt_hw_reboot!!\n");
-	panic("ar7wdt_hw_reboot: watchdog expired\n");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void)
 {
-	if (!ar7wdt_hw_is_wdt_running()) {
-		return;
-	}
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
 	if (nmi_workaround_func.cb_ath_workaround_watchdog) {
 		ath_workaround_watchdog(TIME_OUT_SECS);
@@ -228,7 +202,6 @@ static int nmi_notify_first(struct notifier_block *self,
 	wmb();
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET);
 	wmb();
-	atomic_set(&wdt_active, 0);
 #endif /*--- #if defined(CONFIG_ATH79) ---*/
 	status = read_c0_status();
 	status &= ~(1 << 0); /* disable all interrupts */
@@ -261,6 +234,7 @@ static int nmi_notify_first(struct notifier_block *self,
 	status &= ~(1 << 1);
 
 	write_c0_status(status);
+	bust_spinlocks(1);
 	avm_set_reset_status(RS_NMIWATCHDOG);
 	return NOTIFY_OK;
 }
@@ -273,11 +247,9 @@ static int nmi_notify_last(struct notifier_block *self,
 	struct pt_regs *regs = (struct pt_regs *)param;
 	char str[100];
 
-	bust_spinlocks(1);
 	console_verbose();
-	printk_avm_console_bend(0); /* force serial-output */
 
-	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pF",
+	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pS",
 		 smp_processor_id(),
 		 regs ? (void *)regs->cp0_epc : (void *)read_c0_errorepc());
 	die(str, regs);

@@ -19,6 +19,9 @@
 #include <avm/watchdog/watchdog.h>
 #include <avm/enh/fw_info.h>
 #include <avm/enh/reboot_status.h>
+#include <avm/compat/proc_fs.h>
+#include <avm/sammel/helpers.h>
+#include <avm/compat/misc.h>
 #include "local.h"
 
 #ifdef DEBUG
@@ -61,12 +64,19 @@
 #define PANICLOG_MAX_SIZE (1 << CONFIG_LOG_BUF_SHIFT)
 #define CRASHLOG_BUFSIZE  (1 << CONFIG_LOG_BUF_SHIFT)
 
+/**
+ * JZ-113261:
+ * When pstore is used, more than PANICLOG_MAX_SIZE bytes can be written, because
+ * the printk-LOG_BUF contains binary-information for each line (timestamp,
+ * cpu-index) which will be expanded by using from kmsg_dump_get_buffer()
+ * So we should use spacious temporary buffer ...
+ */
 static size_t log_max_size(int tffs_id)
 {
 	switch (tffs_id) {
 	case FLASH_FS_ID_PANIC_LOG:
 	case FLASH_FS_ID_PANIC2_LOG:
-		return PANICLOG_MAX_SIZE;
+		return PANICLOG_MAX_SIZE * 2;
 	case FLASH_FS_ID_USER_LOG:
 	case FLASH_FS_ID_USER2_LOG:
 		return USERLOG_BUFSIZE;
@@ -90,33 +100,29 @@ EXPORT_SYMBOL(tffs_panic_log_suppress);
 #define __exported_for_remote_crashlog static
 #endif
 
-__exported_for_remote_crashlog DEFINE_SEMAPHORE(tffs_log_sema);
+__exported_for_remote_crashlog DEFINE_SEMAPHORE_1(tffs_log_sema);
 
 
-#ifdef CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET
 /**
- * minimal panic-log: only for atheros without correct nmi because freezer occur
+ * panic-log provided by platform code. May be written before tffs is up,
+ * therefore stored as a separate buffer.
  */
+static char platform_panic_log[512];
 
-static char panic_dummy_log[512];
-
-static int tffs_read_dummy_log(char *buf, size_t bufsiz, unsigned int id)
+static int tffs_read_platform_paniclog(char *buf, size_t bufsiz, unsigned int id)
 {
 	size_t len;
+
+	if (!IS_ENABLED(CONFIG_AVM_PLATFORM_RESET_STATUS))
+		return 0;
 
 	if (id != FLASH_FS_ID_PANIC_LOG || !bufsiz)
 		return 0;
 
-	len = strlcpy(buf, panic_dummy_log, bufsiz);
+	len = strlcpy(buf, platform_panic_log, bufsiz);
 
 	return min_t(int, len, bufsiz - 1);
 }
-#else /* !CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET */
-static int tffs_read_dummy_log(char *buf, size_t bufsiz, unsigned int id)
-{
-	return 0;
-}
-#endif
 
 /**
  * Schreiben im Panic-Kontext
@@ -260,30 +266,6 @@ static inline bool log_read_multiple_allowed(int report_type)
 		if (buildtype == avm_fw_buildtype_Private || buildtype == avm_fw_buildtype_Intern)
 			ret = true;
 	}
-	return ret;
-}
-
-static int tffs_simple_readwrite(int tffs_id, enum tffs3_handle_mode mode, void *buf, size_t len)
-{
-	struct tffs_core_handle *handle;
-	int ret, ret2;
-
-	handle = TFFS3_Open(tffs_id, mode);
-	if (IS_ERR(handle))
-		return PTR_ERR(handle);
-
-	if (mode == tffs3_mode_read)
-		ret = TFFS3_Read(handle, buf, &len);
-	else
-		ret = TFFS3_Write(handle, buf, len, true);
-
-	ret2 = TFFS3_Close(handle);
-	if (ret == 0)
-		ret = ret2;
-
-	if (ret && ret != -ENOENT)
-		pr_err("[TFFS] Error %s id=%d: %d\n",
-		       mode == tffs3_mode_read ? "reading" : "writing", tffs_id, ret);
 	return ret;
 }
 
@@ -472,13 +454,14 @@ static int read_crash_var(struct _time_checksum chksum[])
 	char crashenv[CRASHENV_MAX_LEN];
 	int ret;
 
-	ret = tffs_simple_readwrite(FLASH_FS_CRASH, tffs3_mode_read, crashenv, sizeof(crashenv));
+	ret = tffs_read_entry(FLASH_FS_CRASH, crashenv, sizeof(crashenv));
 	if (ret < 0) {
-		pr_err("%pf: Error reading crashenv: %d\n", (void *)_RET_IP_, ret);
+		if (ret != -ENOENT)
+			pr_err("%ps: Error reading crashenv: %d\n", (void *)_RET_IP_, ret);
 		return ret;
 	}
 
-	pr_devel("%pf: Read crashenv='%s'\n", (void *)_RET_IP_, crashenv);
+	pr_devel("%ps: Read crashenv='%s'\n", (void *)_RET_IP_, crashenv);
 
 	parse_crash_env(crashenv, chksum);
 
@@ -513,7 +496,7 @@ static bool tffs_log_read_forbidden(int tffs_id, bool crashreport)
 			return true;
 		if (tffs_userlog_reserved_for_paniclog)
 			return false;
-		/* fallthrough */
+		fallthrough;
 	case FLASH_FS_ID_CRASH_LOG:
 	case FLASH_FS_ID_CRASH2_LOG:
 		/* Support data can always read log data */
@@ -535,7 +518,7 @@ static ssize_t tffs_read_log(void *buf, size_t bufsiz, int tffs_id)
 {
 	ssize_t buflen;
 
-	buflen = tffs_read_dummy_log(buf, bufsiz, tffs_id);
+	buflen = tffs_read_platform_paniclog(buf, bufsiz, tffs_id);
 	if (buflen > 0)
 		return buflen;
 
@@ -552,7 +535,7 @@ static ssize_t tffs_read_log(void *buf, size_t bufsiz, int tffs_id)
 static int __log_proc_open(struct inode *inode, struct file *file, unsigned int report_type, int id)
 {
 	char crashenv[CRASHENV_MAX_LEN];
-	struct _time_checksum saved_checksum[MAX_LOG_IDS];
+	struct _time_checksum saved_checksum[MAX_LOG_IDS] = { 0 };
 	bool do_update_crashenv, do_err_nodata;
 	u32 new_crc32, new_cs;
 	struct _time_checksum *chksum;
@@ -576,7 +559,7 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 	result = down_interruptible(&tffs_log_sema);
 	if (result) {
 		kfree(footer);
-		return result;
+		return -ERESTARTSYS;
 	}
 	pr_devel("%s: id=%d idx=%x %s\n", __func__, id, idx, crashreport ? "cr" : "sd");
 
@@ -585,19 +568,23 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 		goto err_out;
 	}
 
-	err = tffs_simple_readwrite(FLASH_FS_CRASH, tffs3_mode_read, crashenv, sizeof(crashenv));
-	if (err == -EBUSY) {
-		result = err;
-		goto err_out;
-	}
-	if (!err) {
+	err = tffs_read_entry(FLASH_FS_CRASH, crashenv, sizeof(crashenv));
+	result = err < 0 ? err : 0;
+	switch (result) {
+	case 0:
 		parse_crash_env(crashenv, &saved_checksum[0]);
 		footlen += scnprintf(&footer[footlen], footsiz - footlen,
-				     "crashreport: read crash-variable '%s'\n", crashenv);
-	} else {
-		memset(saved_checksum, 0, sizeof(saved_checksum));
+				"crashreport: read crash-variable '%s'\n", crashenv);
+		break;
+	case -EBUSY:
+		goto err_out;
+	case -ENOENT:
 		footlen += scnprintf(&footer[footlen], footsiz - footlen,
-				     "crashreport: FLASH_FS_CRASH: TFFS3_Read() -> err=%d\n", err);
+				"crashreport: FLASH_FS_CRASH: variable not set\n");
+		break;
+	default:
+		footlen += scnprintf(&footer[footlen], footsiz - footlen,
+				"crashreport: FLASH_FS_CRASH: TFFS3_Read() -> err=%d\n", result);
 	}
 
 	bufsiz = log_max_size(id) + AVM_REBOOT_INFO_SIZE + sizeof(LOG_FOOTER_SEP) + footsiz;
@@ -671,8 +658,7 @@ static int __log_proc_open(struct inode *inode, struct file *file, unsigned int 
 
 		set_crash_env(crashenv, sizeof(crashenv), saved_checksum);
 
-		err = tffs_simple_readwrite(FLASH_FS_CRASH, tffs3_mode_write, crashenv,
-					    strlen(crashenv) + 1);
+		err = tffs_write_entry(FLASH_FS_CRASH, crashenv, strlen(crashenv) + 1);
 		if (err)
 			footlen += scnprintf(
 				&footer[footlen], footsiz - footlen,
@@ -861,7 +847,7 @@ static int __maybe_unused userlog_open_write(struct inode *ino, struct file *fil
 
 	file->private_data = priv;
 
-	return 0;
+	return nonseekable_open(ino, file);
 }
 
 static void userlog_debug_show_buf(struct userlog_priv *priv)
@@ -877,7 +863,7 @@ static void userlog_debug_show_buf(struct userlog_priv *priv)
 		esclen = string_escape_mem(priv->cbuf.buf, USERLOG_BUFSIZE, escbuf, sizeof(escbuf),
 					   ESCAPE_SPACE | ESCAPE_NP, NULL);
 		esclen = min(sizeof(escbuf), esclen);
-		userlog_debug("current buffer: \"%.*s\"\n", esclen, escbuf);
+		userlog_debug("current buffer: \"%.*s\"\n", (int)esclen, escbuf);
 	}
 #endif
 }
@@ -893,7 +879,7 @@ static void userlog_vacuum_buffer(struct userlog_priv *priv, size_t size_needed)
 	if (room >= size_needed)
 		return;
 
-	userlog_debug("%u/%u bytes available, vacuuming buffer\n", room, USERLOG_BUFCAPACITY);
+	userlog_debug("%zu/%u bytes available, vacuuming buffer\n", room, USERLOG_BUFCAPACITY);
 	userlog_debug_show_buf(priv);
 
 	/* Make room by moving the tail, preferably after a newline. */
@@ -917,7 +903,7 @@ static void userlog_vacuum_buffer(struct userlog_priv *priv, size_t size_needed)
 
 	__userlog_buf_forward(&cbuf->tail, newroom);
 
-	userlog_debug("vacuuming discarded %u bytes from buffer, head=%d tail=%d\n", newroom,
+	userlog_debug("vacuuming discarded %zu bytes from buffer, head=%d tail=%d\n", newroom,
 		      cbuf->head, cbuf->tail);
 }
 
@@ -937,12 +923,12 @@ static ssize_t __maybe_unused userlog_write(struct file *file, const char __user
 	if (ret)
 		return ret;
 
-	userlog_debug("enter, head=%d tail=%d write=%u\n", cbuf->head, cbuf->tail, count);
+	userlog_debug("enter, head=%d tail=%d write=%zu\n", cbuf->head, cbuf->tail, count);
 
 	if (count > USERLOG_BUFCAPACITY) {
 		consumed = count - USERLOG_BUFCAPACITY;
 		count	 = USERLOG_BUFCAPACITY;
-		userlog_debug("discarding %u excessive input bytes\n", consumed);
+		userlog_debug("discarding %zu excessive input bytes\n", consumed);
 		userlog_clear_buffer(priv);
 	} else {
 		consumed = 0;
@@ -998,7 +984,7 @@ static int __userlog_save(struct tffs_fops_handle *tffs_userlog)
 	ret = off = 0;
 	tail	  = cbuf->tail;
 
-	userlog_debug("head=%d, tail=%d cnt=%u\n", cbuf->head, cbuf->tail, userlog_buf_cnt(cbuf));
+	userlog_debug("head=%d, tail=%d cnt=%zu\n", cbuf->head, cbuf->tail, userlog_buf_cnt(cbuf));
 
 	while ((count = __userlog_buf_cnt_to_end(cbuf->head, tail))) {
 		ssize_t written;
@@ -1076,29 +1062,17 @@ out:
 	return ret;
 }
 
-static void logbuf_save_workfunc(struct work_struct *work)
-{
-	down(&tffs_log_sema);
-
-	userlog_save();
-	tffs_userlog_read_forbidden = true;
-
-	up(&tffs_log_sema);
-}
-
-static struct avm_watchdog_reboot_workdata {
-	struct work_struct work;
-	struct task_struct *hungtask;
-} avm_watchdog_reboot_workdata = {
-	.work = __WORK_INITIALIZER(avm_watchdog_reboot_workdata.work, logbuf_save_workfunc),
-};
-
 static int avm_watchdog_reboot_notifier(struct notifier_block *nb, unsigned long unused,
 					void *hanging_task)
 {
-	if (hanging_task)
-		schedule_work(&avm_watchdog_reboot_workdata.work);
+	if (hanging_task) {
+		down(&tffs_log_sema);
 
+		userlog_save();
+		tffs_userlog_read_forbidden = true;
+
+		up(&tffs_log_sema);
+	}
 	return NOTIFY_OK;
 }
 
@@ -1147,7 +1121,7 @@ static bool have_new_logentry(int tffs_id)
 	len = tffs_read_log(buf, bufsiz, tffs_id);
 
 	if (len < 0) {
-		pr_err("Error reading log data from tffs id %d: %d\n", tffs_id, len);
+		pr_err("Error reading log data from tffs id %d: %zd\n", tffs_id, len);
 		vfree(buf);
 		return false;
 	}
@@ -1157,35 +1131,6 @@ static bool have_new_logentry(int tffs_id)
 	pr_devel("TFFS log entry %d: %snew log entry\n", tffs_id, have_new_log ? "" : "no ");
 
 	return have_new_log;
-}
-
-static bool rebooting_after_panic(void)
-{
-	enum _avm_reset_status status = avm_reset_status();
-
-	switch (status) {
-	case RS_SOFTWATCHDOG:
-	case RS_NMIWATCHDOG:
-	case RS_PANIC:
-	case RS_OOM:
-	case RS_OOPS:
-	case RS_BUSERROR:
-		return true;
-	case RS_POWERON:
-	case RS_REBOOT:
-	case RS_FIRMWAREUPDATE:
-	case RS_SHORTREBOOT:
-	case RS_TEMP_REBOOT:
-	case RS_REBOOT_FOR_UPDATE:
-	case RS_DOCSIS_LOCAL:
-	case RS_DOCSIS_OPERATOR:
-	case RS_BOXCHANGE:
-	case RS_OPERATOR:
-		return false;
-	}
-
-	pr_err("Unknown reboot_status=%d\n", (int)status);
-	return false;
 }
 
 static bool tffs_is_empty(int tffs_id)
@@ -1293,7 +1238,7 @@ static struct notifier_block tffs_notify_ready = {
 };
 
 struct _crashlog_write_priv {
-	unsigned int index;
+	size_t index;
 	char buf[0];
 };
 
@@ -1309,7 +1254,7 @@ static int crashlog_open_write(struct inode *inode, struct file *file)
 
 	result = down_interruptible(&tffs_log_sema);
 	if (result)
-		return result;
+		return -ERESTARTSYS;
 
 	pclog_w = vmalloc(sizeof(struct _crashlog_write_priv) + CRASHLOG_BUFSIZE);
 	if (pclog_w == NULL) {
@@ -1321,7 +1266,7 @@ static int crashlog_open_write(struct inode *inode, struct file *file)
 	file->private_data = pclog_w;
 out:
 	up(&tffs_log_sema);
-	return result;
+	return result ?: nonseekable_open(inode, file);
 }
 
 /**
@@ -1355,7 +1300,7 @@ static ssize_t crashlog_write(struct file *file, const char *buffer, size_t coun
 	}
 
 	free_space = CRASHLOG_BUFSIZE - pclog_w->index;
-	pr_devel("%s: index=%u -> free_space=%u count=%u\n", __func__, pclog_w->index, free_space,
+	pr_devel("%s: index=%zu -> free_space=%u count=%zu\n", __func__, pclog_w->index, free_space,
 		 count);
 
 	if (count > free_space) {
@@ -1389,7 +1334,7 @@ static int crashlog_close_write(struct inode *inode, struct file *file)
 	int result;
 	loff_t off;
 
-	pr_devel("%s: idx=%u\n", __func__, pclog_w->index);
+	pr_devel("%s: idx=%zu\n", __func__, pclog_w->index);
 
 	down(&tffs_log_sema);
 
@@ -1484,14 +1429,19 @@ no_remote_lock:
 }
 
 #define __LOG_FOPS(_open, _write, _read, _llseek, _release) {	\
-	.open = _open,						\
-	.write = _write,					\
-	.read  = _read,						\
-	.llseek = _llseek,					\
-	.release = _release,					\
+	.proc_open = _open,					\
+	.proc_write = _write,					\
+	.proc_read  = _read,					\
+	.proc_lseek = _llseek,					\
+	.proc_release = _release,				\
 }
+
 #define LOG_FOPS_RO(_open) \
 	__LOG_FOPS(_open, NULL, seq_read, seq_lseek, log_proc_release)
+
+/* The open function must call nonseekable_open, otherwise the NULL
+ * llseek causes crashes on Linux >= 5.13, < 6.0.
+ */
 #define LOG_FOPS_WO(_open, _write, _release) \
 	__LOG_FOPS(_open, _write, NULL, NULL, _release)
 
@@ -1501,26 +1451,26 @@ static struct _logproc {
 	const char *dir;
 	const char *name;
 	const unsigned int mode;
-	const struct file_operations fops;
+	const struct proc_ops ops;
 	struct proc_dir_entry *dir_entry;
 } logproc[] = {
 #if !IS_ENABLED(CONFIG_TFFS_USERLOG_TMPBUF_PSTORE) && IS_ENABLED(CONFIG_TFFS_USER_LOG)
-	{ .dir =  NULL,         .name = "avm/user.log",  .mode = 0222, .fops = LOG_FOPS_WO(userlog_open_write, userlog_write, userlog_release), },
+	{ .dir =  NULL,         .name = "avm/user.log",  .mode = 0222, .ops = LOG_FOPS_WO(userlog_open_write, userlog_write, userlog_release), },
 #endif
-	{ .dir =  NULL,         .name = "avm/crash.log", .mode = 0222, .fops = LOG_FOPS_WO(crashlog_open_write, crashlog_write, crashlog_close_write), },
+	{ .dir =  NULL,         .name = "avm/crash.log", .mode = 0222, .ops = LOG_FOPS_WO(crashlog_open_write, crashlog_write, crashlog_close_write), },
 #if !IS_ENABLED(CONFIG_TFFS_REMOTE_CRASHLOG_READER)
-	{ .dir =  "avm/log_cr", .name = "panic",	 .mode = 0444, .fops = LOG_FOPS_RO(paniclog_open_cr), },
-	{ .dir =  "avm/log_cr", .name = "crash",	 .mode = 0444, .fops = LOG_FOPS_RO(crashlog_open_cr), },
-	{ .dir =  "avm/log_cr", .name = "user",          .mode = 0444, .fops = LOG_FOPS_RO(userlog_open_cr), },
-	{ .dir =  "avm/log_cr", .name = "user2",         .mode = 0444, .fops = LOG_FOPS_RO(user2log_open_cr), },
-	{ .dir =  "avm/log_cr", .name = "panic2",	 .mode = 0444, .fops = LOG_FOPS_RO(panic2log_open_cr), },
-	{ .dir =  "avm/log_cr", .name = "crash2",	 .mode = 0444, .fops = LOG_FOPS_RO(crash2log_open_cr), },
-	{ .dir =  "avm/log_sd", .name = "panic",	 .mode = 0444, .fops = LOG_FOPS_RO(paniclog_open_sd), },
-	{ .dir =  "avm/log_sd", .name = "crash",	 .mode = 0444, .fops = LOG_FOPS_RO(crashlog_open_sd), },
-	{ .dir =  "avm/log_sd", .name = "panic2",	 .mode = 0444, .fops = LOG_FOPS_RO(panic2log_open_sd), },
-	{ .dir =  "avm/log_sd", .name = "crash2",	 .mode = 0444, .fops = LOG_FOPS_RO(crash2log_open_sd), },
-	{ .dir =  "avm/log_sd", .name = "user",	         .mode = 0444, .fops = LOG_FOPS_RO(userlog_open_sd), },
-	{ .dir =  "avm/log_sd", .name = "user2",         .mode = 0444, .fops = LOG_FOPS_RO(user2log_open_sd), },
+	{ .dir =  "avm/log_cr", .name = "panic",	 .mode = 0444, .ops = LOG_FOPS_RO(paniclog_open_cr), },
+	{ .dir =  "avm/log_cr", .name = "crash",	 .mode = 0444, .ops = LOG_FOPS_RO(crashlog_open_cr), },
+	{ .dir =  "avm/log_cr", .name = "user",          .mode = 0444, .ops = LOG_FOPS_RO(userlog_open_cr), },
+	{ .dir =  "avm/log_cr", .name = "user2",         .mode = 0444, .ops = LOG_FOPS_RO(user2log_open_cr), },
+	{ .dir =  "avm/log_cr", .name = "panic2",	 .mode = 0444, .ops = LOG_FOPS_RO(panic2log_open_cr), },
+	{ .dir =  "avm/log_cr", .name = "crash2",	 .mode = 0444, .ops = LOG_FOPS_RO(crash2log_open_cr), },
+	{ .dir =  "avm/log_sd", .name = "panic",	 .mode = 0444, .ops = LOG_FOPS_RO(paniclog_open_sd), },
+	{ .dir =  "avm/log_sd", .name = "crash",	 .mode = 0444, .ops = LOG_FOPS_RO(crashlog_open_sd), },
+	{ .dir =  "avm/log_sd", .name = "panic2",	 .mode = 0444, .ops = LOG_FOPS_RO(panic2log_open_sd), },
+	{ .dir =  "avm/log_sd", .name = "crash2",	 .mode = 0444, .ops = LOG_FOPS_RO(crash2log_open_sd), },
+	{ .dir =  "avm/log_sd", .name = "user",	         .mode = 0444, .ops = LOG_FOPS_RO(userlog_open_sd), },
+	{ .dir =  "avm/log_sd", .name = "user2",         .mode = 0444, .ops = LOG_FOPS_RO(user2log_open_sd), },
 #endif
 };
 
@@ -1552,13 +1502,13 @@ static int __init prepare_log_proc(void)
 
 		if (logproc[i].dir == NULL) {
 			if (!proc_create(logproc[i].name, logproc[i].mode, NULL,
-					 &logproc[i].fops)) {
+					 &logproc[i].ops)) {
 				pr_err("%s can't proc_create(%s)\n", __func__, logproc[i].name);
 			}
 		} else if (dir_entry) {
 			logproc[i].dir_entry = dir_entry;
 			if (!proc_create(logproc[i].name, logproc[i].mode, dir_entry,
-					 &logproc[i].fops)) {
+					 &logproc[i].ops)) {
 				pr_err("%s can't proc_create(%s)\n", __func__, logproc[i].name);
 			}
 		}
@@ -1591,11 +1541,7 @@ static void print_to_console(const char *str, int len)
 	}
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
-#  define CRASH_LOG_VERSION AVM_FWINFO_VERSION(2, 1)
-#else
-#  define CRASH_LOG_VERSION AVM_FWINFO_VERSION(2, 0)
-#endif
+#define CRASH_LOG_VERSION AVM_FWINFO_VERSION(2, 1)
 
 static size_t format_paniclog_header(char *str, size_t size, bool add_times)
 {
@@ -1668,9 +1614,14 @@ static void tffs_panic_log_printkbuf(const char *buf, size_t buflen)
 static bool kmsg_dump_reason_is_panic(enum kmsg_dump_reason reason)
 {
 	switch (reason) {
+/* 5.8 and above collapse these three cases into one */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 	case KMSG_DUMP_RESTART:
 	case KMSG_DUMP_HALT:
 	case KMSG_DUMP_POWEROFF:
+#else
+	case KMSG_DUMP_SHUTDOWN:
+#endif
 		/* These are almost always orderly shutdowns. */
 		return false;
 	case KMSG_DUMP_OOPS:
@@ -1686,7 +1637,23 @@ static bool kmsg_dump_reason_is_panic(enum kmsg_dump_reason reason)
 	}
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0)
+static void kmsg_dump_get_buffer_compat(struct kmsg_dumper *dumper, char *buf,
+					size_t buf_size, size_t *len_out)
+{
+	struct kmsg_dump_iter iter;
+
+	kmsg_dump_rewind(&iter);
+	kmsg_dump_get_buffer(&iter, false, buf, buf_size, len_out);
+}
+#else
+static void kmsg_dump_get_buffer_compat(struct kmsg_dumper *dumper, char *buf,
+					size_t buf_size, size_t *len_out)
+{
+	kmsg_dump_get_buffer(dumper, false, buf, buf_size, len_out);
+}
+#endif
+
 static __maybe_unused void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason)
 {
 	static char buf[PANICLOG_MAX_SIZE];
@@ -1709,65 +1676,27 @@ static __maybe_unused void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_
 		tffs_panic_log_suppress = 1;
 		AVM_WATCHDOG_emergency_retrigger();
 
-		kmsg_dump_get_buffer(dumper, 0, buf, sizeof(buf), &len);
+		kmsg_dump_get_buffer_compat(dumper, buf, sizeof(buf), &len);
 		tffs_panic_log_printkbuf(buf, len);
 	}
 
 	spin_unlock_irqrestore(&lock, flags);
 }
-#else /* if LINUX_VERSION_CODE < KERNEL_VERSION(3, 5, 0) */
-static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason, const char *s1,
-		      unsigned long l1, const char *s2, unsigned long l2)
-{
-	static char buf[PANICLOG_MAX_SIZE];
-	static bool panicking;
-	static DEFINE_SPINLOCK(lock);
-	unsigned long flags;
-	size_t len = 0;
 
-	if (panicking) /* Panic report already captured. */
-		return;
-
-	panicking = kmsg_dump_reason_is_panic(reason);
-	if (!panicking)
-		return;
-
-	if (!spin_trylock_irqsave(&lock, flags))
-		return;
-
-	if (!tffs_panic_log_suppress) {
-		tffs_panic_log_suppress = 1;
-		AVM_WATCHDOG_emergency_retrigger();
-
-		if (l2 > sizeof(buf))
-			l2 = sizeof(buf);
-		if (l2 < sizeof(buf)) {
-			len = min_t(size_t, l1, sizeof(buf) - l2);
-			memcpy(buf, s1, len);
-		}
-
-		memcpy(&buf[len], s2, l2);
-		len += l2;
-
-		tffs_panic_log_printkbuf(buf, len);
-	}
-
-	spin_unlock_irqrestore(&lock, flags);
-}
-#endif /* if LINUX_VERSION_CODE < KERNEL_VERSION(3, 5, 0) */
-
-#ifdef CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET
-void TFFS3_panic_dummy_log(const char *txt)
+#ifdef CONFIG_AVM_PLATFORM_RESET_STATUS
+void tffs_write_pltfm_paniclog(const char *message)
 {
 	unsigned char uuid[16];
 	size_t len;
 
-	len = format_paniclog_header(panic_dummy_log, sizeof(panic_dummy_log), false);
-	generate_random_uuid(uuid);
+	len = format_paniclog_header(platform_panic_log, sizeof(platform_panic_log), false);
 
-	snprintf(&panic_dummy_log[len], sizeof(panic_dummy_log) - len, "%s\n%16ph\n", txt, uuid);
+	/* Use uuid to distinguish new log from previous, so that the crashreporter sees it */
+	generate_random_uuid(uuid);
+	snprintf(&platform_panic_log[len], sizeof(platform_panic_log) - len,
+		 "%s\n%15ph\n", message, uuid);
 }
-#endif /* CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET */
+#endif
 
 #if !defined(CONFIG_PSTORE_RAM)
 /**

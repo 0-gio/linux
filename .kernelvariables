@@ -1,12 +1,16 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.116.1.2.1.1-d_do_not_use_jz115652-v1.116.2_gpl1
-# while generating for scrpn
+# Auto-generated at 1.157.1.15-release_smart24p2-v1.157.15
+# while generating for drgfly
 #
 ARCH = mips
 export ARCH
 
+# Use (cached) CC and CROSS_COMPILE from AVM's build system by default.  May be
+# overridden via command line.
+CC = mips-buildroot-linux-uclibc-gcc
+export CC
 CROSS_COMPILE = mips-buildroot-linux-uclibc-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
@@ -26,7 +30,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.4.scrpn
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.drgfly
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -34,10 +38,14 @@ export AVM_KCONFIG_CONFIG = ../linux/avm/conf/linux-4.4.scrpn
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1696595743
+export SOURCE_DATE_EPOCH = 1774953347
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2023-10-06
+export KBUILD_BUILD_TIMESTAMP = 2026-03-31
 endif
+
+# Disable diffconfig output by default.  Re-enable by un-commenting the
+# following line.
+#kgw_enable_diffconfig_output = y
 # No variables exported via $(kernelvariables_extra)
 

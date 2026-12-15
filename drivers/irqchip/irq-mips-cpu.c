@@ -100,11 +100,7 @@ static struct irq_chip mips_mt_cpu_irq_controller = {
 	.irq_enable	= unmask_mips_irq,
 };
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 asmlinkage void __weak plat_irq_dispatch(struct pt_regs *regs __maybe_unused)
-#else
-asmlinkage void __weak plat_irq_dispatch(void)
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 {
 	unsigned long pending = read_c0_cause() & read_c0_status() & ST0_IM;
 	int irq;

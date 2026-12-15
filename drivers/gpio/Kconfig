@@ -997,6 +997,13 @@ config GPIO_74X164
 	  shift registers. This driver can be used to provide access
 	  to more gpio outputs.
 
+config GPIO_AVM_74HC595
+	tristate "74HC595 serial-in/parallel-out 8-bits shift register"
+	help
+	  Driver for 74HC595 serial-in/parallel-out 8-outputs shift
+	  registers. This driver can be used to provide access
+	  to more gpio outputs.
+
 config GPIO_MAX7301
 	tristate "Maxim MAX7301 GPIO expander"
 	select GPIO_MAX730X

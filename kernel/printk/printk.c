@@ -52,12 +52,6 @@
 #include <linux/ctype.h>
 #include <linux/uio.h>
 #include <avm/rte/rte.h>
-#ifdef CONFIG_AVM_DEBUG
-#include <avm/sammel/debug.h>
-#if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
-#include <asm/yield_context.h>
-#endif	/*--- #if defined(CONFIG_SMP) && defined(CONFIG_MIPS) ---*/
-#endif	/*--- #ifdef CONFIG_AVM_DEBUG ---*/
 
 #include <asm/uaccess.h>
 
@@ -89,6 +83,17 @@ EXPORT_SYMBOL(oops_in_progress);
 static DEFINE_SEMAPHORE(console_sem);
 struct console *console_drivers;
 EXPORT_SYMBOL_GPL(console_drivers);
+
+/* AVM RTE extension for caller_id */
+#define PRINTK_CALLER_IRQ     0x80000000 /* Same as in mainline */
+#define PRINTK_CALLER_AVM_RTE 0x40000000
+#define PRINTK_CALLER_MASK  (PRINTK_CALLER_IRQ | PRINTK_CALLER_AVM_RTE)
+
+#define __avm_caller_char(id)			\
+	(((id) & PRINTK_CALLER_IRQ)     ? 'C' :	\
+	 ((id) & PRINTK_CALLER_AVM_RTE) ? 'F' :	\
+					  'T')
+#define __avm_caller_nr(id) ((id) & ~PRINTK_CALLER_MASK)
 
 #ifdef CONFIG_LOCKDEP
 static struct lockdep_map console_lock_dep_map = {
@@ -248,9 +253,9 @@ struct printk_log {
 	u8 facility;		/* syslog facility */
 	u8 flags:5;		/* internal record flags */
 	u8 level:3;		/* syslog level */
-#if defined(CONFIG_AVM_DEBUG)
-	u8 cpu;
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
+#ifdef CONFIG_PRINTK_CALLER
+	u32 caller_id;            /* thread id or processor id */
+#endif
 };
 
 /*
@@ -285,7 +290,11 @@ static enum log_flags console_prev;
 static u64 clear_seq;
 static u32 clear_idx;
 
+#ifdef CONFIG_PRINTK_CALLER
+#define PREFIX_MAX		48
+#else
 #define PREFIX_MAX		32
+#endif
 #define LOG_LINE_MAX		(1024 - PREFIX_MAX)
 
 #define LOG_LEVEL(v)		((v) & 0x07)
@@ -441,7 +450,7 @@ static u32 truncate_msg(u16 *text_len, u16 *trunc_msg_len,
 }
 
 /* insert record into the buffer, discard old ones, update heads */
-static int log_store(int facility, int level,
+static int log_store(u32 caller_id, int facility, int level,
 		     enum log_flags flags, u64 ts_nsec,
 		     const char *dict, u16 dict_len,
 		     const char *text, u16 text_len)
@@ -485,17 +494,13 @@ static int log_store(int facility, int level,
 	msg->facility = facility;
 	msg->level = level & 7;
 	msg->flags = flags & 0x1f;
-#if defined(CONFIG_AVM_DEBUG)
-	if (!__raw_is_rte_context()) {
-		msg->cpu = raw_smp_processor_id();
-	} else {
-		msg->cpu = raw_smp_processor_id() | 0x80;
-	}
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 	if (ts_nsec > 0)
 		msg->ts_nsec = ts_nsec;
 	else
 		msg->ts_nsec = __raw_rte_local_clock();
+#ifdef CONFIG_PRINTK_CALLER
+	msg->caller_id = caller_id;
+#endif
 	memset(log_dict(msg) + dict_len, 0, pad_len);
 	msg->len = size;
 
@@ -562,6 +567,16 @@ static ssize_t msg_print_ext_header(char *buf, size_t size,
 {
 	u64 ts_usec = msg->ts_nsec;
 	char cont = '-';
+	char caller[20];
+#ifdef CONFIG_PRINTK_CALLER
+	u32 id = msg->caller_id;
+
+	snprintf(caller, sizeof(caller), ",caller=%c%u",
+		__avm_caller_char(id),
+		__avm_caller_nr(id));
+#else
+	caller[0] = '\0';
+#endif
 
 	do_div(ts_usec, 1000);
 
@@ -579,8 +594,8 @@ static ssize_t msg_print_ext_header(char *buf, size_t size,
 		 ((prev_flags & LOG_CONT) && !(msg->flags & LOG_PREFIX)))
 		cont = '+';
 
-	return scnprintf(buf, size, "%u,%llu,%llu,%c;",
-		       (msg->facility << 3) | msg->level, seq, ts_usec, cont);
+	return scnprintf(buf, size, "%u,%llu,%llu,%c%s;",
+		       (msg->facility << 3) | msg->level, seq, ts_usec, cont, caller);
 }
 
 static ssize_t msg_print_ext_body(char *buf, size_t size,
@@ -697,7 +712,6 @@ static ssize_t devkmsg_read(struct file *file, char __user *buf,
 	struct printk_log *msg;
 	size_t len;
 	ssize_t ret;
-        unsigned long flags;
 
 	if (!user)
 		return -EBADF;
@@ -705,20 +719,20 @@ static ssize_t devkmsg_read(struct file *file, char __user *buf,
 	ret = mutex_lock_interruptible(&user->lock);
 	if (ret)
 		return ret;
-	__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+	__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 	while (user->seq == log_next_seq) {
 		if (file->f_flags & O_NONBLOCK) {
 			ret = -EAGAIN;
-			__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+			__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 			goto out;
 		}
 
-		__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+		__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 		ret = wait_event_interruptible(log_wait,
 					       user->seq != log_next_seq);
 		if (ret)
 			goto out;
-		__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+		__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 	}
 
 	if (user->seq < log_first_seq) {
@@ -726,7 +740,7 @@ static ssize_t devkmsg_read(struct file *file, char __user *buf,
 		user->idx = log_first_idx;
 		user->seq = log_first_seq;
 		ret = -EPIPE;
-		__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+		__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 		goto out;
 	}
 
@@ -740,7 +754,7 @@ static ssize_t devkmsg_read(struct file *file, char __user *buf,
 	user->prev = msg->flags;
 	user->idx = log_next(user->idx);
 	user->seq++;
-	__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+	__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 
 	if (len > count) {
 		ret = -EINVAL;
@@ -761,14 +775,13 @@ static loff_t devkmsg_llseek(struct file *file, loff_t offset, int whence)
 {
 	struct devkmsg_user *user = file->private_data;
 	loff_t ret = 0;
-        unsigned long flags;
 
 	if (!user)
 		return -EBADF;
 	if (offset)
 		return -ESPIPE;
 
-	__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+	__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 	switch (whence) {
 	case SEEK_SET:
 		/* the first record */
@@ -792,7 +805,7 @@ static loff_t devkmsg_llseek(struct file *file, loff_t offset, int whence)
 	default:
 		ret = -EINVAL;
 	}
-	__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+	__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 	return ret;
 }
 
@@ -800,14 +813,13 @@ static unsigned int devkmsg_poll(struct file *file, poll_table *wait)
 {
 	struct devkmsg_user *user = file->private_data;
 	int ret = 0;
-        unsigned long flags;
 
 	if (!user)
 		return POLLERR|POLLNVAL;
 
 	poll_wait(file, &log_wait, wait);
 
-	__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+	__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 	if (user->seq < log_next_seq) {
 		/* return error when data has vanished underneath us */
 		if (user->seq < log_first_seq)
@@ -815,7 +827,7 @@ static unsigned int devkmsg_poll(struct file *file, poll_table *wait)
 		else
 			ret = POLLIN|POLLRDNORM;
 	}
-	__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+	__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 
 	return ret;
 }
@@ -824,7 +836,6 @@ static int devkmsg_open(struct inode *inode, struct file *file)
 {
 	struct devkmsg_user *user;
 	int err;
-        unsigned long flags;
 
 	/* write-only does not need any file context */
 	if ((file->f_flags & O_ACCMODE) == O_WRONLY)
@@ -841,10 +852,10 @@ static int devkmsg_open(struct inode *inode, struct file *file)
 
 	mutex_init(&user->lock);
 
-	__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+	__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 	user->idx = log_first_idx;
 	user->seq = log_first_seq;
-	__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+	__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 
 	file->private_data = user;
 	return 0;
@@ -895,6 +906,9 @@ void log_buf_kexec_setup(void)
 	VMCOREINFO_OFFSET(printk_log, len);
 	VMCOREINFO_OFFSET(printk_log, text_len);
 	VMCOREINFO_OFFSET(printk_log, dict_len);
+#ifdef CONFIG_PRINTK_CALLER
+	VMCOREINFO_OFFSET(printk_log, caller_id);
+#endif
 }
 #endif
 
@@ -1079,6 +1093,11 @@ static inline void boot_delay_msec(int level)
 static bool printk_time = IS_ENABLED(CONFIG_PRINTK_TIME);
 module_param_named(time, printk_time, bool, S_IRUGO | S_IWUSR);
 
+static size_t print_syslog(unsigned int level, char *buf)
+{
+	return sprintf(buf, "<%u>", level);
+}
+
 static size_t print_time(u64 ts, char *buf)
 {
 	unsigned long rem_nsec;
@@ -1088,39 +1107,39 @@ static size_t print_time(u64 ts, char *buf)
 
 	rem_nsec = do_div(ts, 1000000000);
 
-	if (!buf)
-		return snprintf(NULL, 0, "[%5lu.000000] ", (unsigned long)ts);
-
-	return sprintf(buf, "[%5lu.%06lu] ",
+	return sprintf(buf, "[%5lu.%06lu]",
 		       (unsigned long)ts, rem_nsec / 1000);
 }
+
+#ifdef CONFIG_PRINTK_CALLER
+static size_t print_caller(u32 id, char *buf)
+{
+	char caller[12];
+
+	snprintf(caller, sizeof(caller), "%c%u",
+		__avm_caller_char(id),
+		__avm_caller_nr(id));
+	return sprintf(buf, "[%6s]", caller);
+}
+#else
+#define print_caller(id, buf) 0
+#endif
 
 static size_t print_prefix(const struct printk_log *msg, bool syslog, char *buf)
 {
 	size_t len = 0;
-	unsigned int prefix = (msg->facility << 3) | msg->level;
 
-	if (syslog) {
-		if (buf) {
-			len += sprintf(buf, "<%u>", prefix);
-		} else {
-			len += 3;
-			if (prefix > 999)
-				len += 3;
-			else if (prefix > 99)
-				len += 2;
-			else if (prefix > 9)
-				len++;
-		}
+	if (syslog)
+		len = print_syslog((msg->facility << 3) | msg->level, buf);
+	len += print_time(msg->ts_nsec, buf + len);
+
+	len += print_caller(msg->caller_id, buf + len);
+
+	if (IS_ENABLED(CONFIG_PRINTK_CALLER) || printk_time) {
+		buf[len++] = ' ';
+		buf[len] = '\0';
 	}
 
-	len += print_time(msg->ts_nsec, buf ? buf + len : NULL);
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP)
-	if(buf) {
-		if(len && buf[len-1] == ' ') len--;
-		len += sprintf(&buf[len], "[%s%x] ", msg->cpu & 0x80 ? "F" : "", msg->cpu & ~0x80);
-	}
-#endif	/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP) ---*/
 	return len;
 }
 
@@ -1129,16 +1148,18 @@ static size_t msg_print_text(const struct printk_log *msg, enum log_flags prev,
 {
 	const char *text = log_text(msg);
 	size_t text_size = msg->text_len;
-	bool prefix = true;
+	bool add_prefix = true;
 	bool newline = true;
 	size_t len = 0;
+	char prefix[PREFIX_MAX];
+	const size_t prefix_len = print_prefix(msg, syslog, prefix);
 
 	if ((prev & LOG_CONT) && !(msg->flags & LOG_PREFIX))
-		prefix = false;
+		add_prefix = false;
 
 	if (msg->flags & LOG_CONT) {
 		if ((prev & LOG_CONT) && !(prev & LOG_NEWLINE))
-			prefix = false;
+			add_prefix = false;
 
 		if (!(msg->flags & LOG_NEWLINE))
 			newline = false;
@@ -1157,26 +1178,27 @@ static size_t msg_print_text(const struct printk_log *msg, enum log_flags prev,
 		}
 
 		if (buf) {
-			if (print_prefix(msg, syslog, NULL) +
-			    text_len + 1 >= size - len)
+			if (prefix_len + text_len + 1 >= size - len)
 				break;
 
-			if (prefix)
-				len += print_prefix(msg, syslog, buf + len);
+			if (add_prefix) {
+				memcpy(buf + len, prefix, prefix_len);
+				len += prefix_len;
+			}
 			memcpy(buf + len, text, text_len);
 			len += text_len;
 			if (next || newline)
 				buf[len++] = '\n';
 		} else {
 			/* SYSLOG_ACTION_* buffer size only calculation */
-			if (prefix)
-				len += print_prefix(msg, syslog, NULL);
+			if (add_prefix)
+				len += prefix_len;
 			len += text_len;
 			if (next || newline)
 				len++;
 		}
 
-		prefix = true;
+		add_prefix = true;
 		text = next;
 	} while (text);
 
@@ -1188,7 +1210,6 @@ static int syslog_print(char __user *buf, int size)
 	char *text;
 	struct printk_log *msg;
 	int len = 0;
-        unsigned long flags;
 
 	text = kmalloc(LOG_LINE_MAX + PREFIX_MAX, GFP_KERNEL);
 	if (!text)
@@ -1198,7 +1219,7 @@ static int syslog_print(char __user *buf, int size)
 		size_t n;
 		size_t skip;
 
-		__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+		__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 		if (syslog_seq < log_first_seq) {
 			/* messages are gone, move to first one */
 			syslog_seq = log_first_seq;
@@ -1207,7 +1228,7 @@ static int syslog_print(char __user *buf, int size)
 			syslog_partial = 0;
 		}
 		if (syslog_seq == log_next_seq) {
-			__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+			__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 			break;
 		}
 
@@ -1228,7 +1249,7 @@ static int syslog_print(char __user *buf, int size)
 			syslog_partial += n;
 		} else
 			n = 0;
-		__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+		__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 
 		if (!n)
 			break;
@@ -1252,13 +1273,12 @@ static int syslog_print_all(char __user *buf, int size, bool clear)
 {
 	char *text;
 	int len = 0;
-        unsigned long flags;
 
 	text = kmalloc(LOG_LINE_MAX + PREFIX_MAX, GFP_KERNEL);
 	if (!text)
 		return -ENOMEM;
 
-	__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+	__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 	if (buf) {
 		u64 next_seq;
 		u64 seq;
@@ -1318,12 +1338,12 @@ static int syslog_print_all(char __user *buf, int size, bool clear)
 			seq++;
 			prev = msg->flags;
 
-			__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+			__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 			if (copy_to_user(buf + len, text, textlen))
 				len = -EFAULT;
 			else
 				len += textlen;
-			__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+			__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 
 			if (seq < log_first_seq) {
 				/* messages are gone, move to next one */
@@ -1338,7 +1358,7 @@ static int syslog_print_all(char __user *buf, int size, bool clear)
 		clear_seq = log_next_seq;
 		clear_idx = log_next_idx;
 	}
-	__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+	__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 
 	kfree(text);
 	return len;
@@ -1349,7 +1369,6 @@ int do_syslog(int type, char __user *buf, int len, int source)
 	bool clear = false;
 	static int saved_console_loglevel = LOGLEVEL_DEFAULT;
 	int error;
-        unsigned long flags;
 
 	error = check_syslog_permissions(type, source);
 	if (error)
@@ -1426,7 +1445,7 @@ int do_syslog(int type, char __user *buf, int len, int source)
 		break;
 	/* Number of chars in the log buffer */
 	case SYSLOG_ACTION_SIZE_UNREAD:
-		__raw_rte_raw_spin_lock_irqsave(&logbuf_lock, flags);
+		__raw_rte_raw_spin_lock_irq(&logbuf_lock);
 		if (syslog_seq < log_first_seq) {
 			/* messages are gone, move to first one */
 			syslog_seq = log_first_seq;
@@ -1457,7 +1476,7 @@ int do_syslog(int type, char __user *buf, int len, int source)
 			}
 			error -= syslog_partial;
 		}
-		__raw_rte_raw_spin_unlock_irqrestore(&logbuf_lock, flags);
+		__raw_rte_raw_spin_unlock_irq(&logbuf_lock);
 		break;
 	/* Size of the log buffer */
 	case SYSLOG_ACTION_SIZE_BUFFER:
@@ -1499,8 +1518,6 @@ static void call_console_drivers(int level,
 		if (exclusive_console && con != exclusive_console)
 			continue;
 		if (!(con->flags & CON_ENABLED))
-			continue;
-		if (con->flags & CON_MUTED)
 			continue;
 		if (!con->write)
 			continue;
@@ -1572,7 +1589,7 @@ static inline int can_use_console(unsigned int cpu)
  */
 static int console_trylock_for_printk(void)
 {
-	unsigned int cpu = raw_smp_processor_id() & ~0x80;
+	unsigned int cpu = raw_smp_processor_id();
 
 	if (!console_trylock())
 		return 0;
@@ -1603,6 +1620,18 @@ static inline void printk_delay(void)
 	}
 }
 
+static inline u32 printk_caller_id(void)
+{
+	BUILD_BUG_ON(PID_MAX_LIMIT > ~PRINTK_CALLER_MASK);
+
+	if (is_rte_context())
+		return PRINTK_CALLER_AVM_RTE + raw_smp_processor_id();
+
+	/* In Linux context, use unchanged upstream format */
+	return in_task() ? task_pid_nr(current) :
+		PRINTK_CALLER_IRQ + raw_smp_processor_id();
+}
+
 /*
  * Continuation lines are buffered, and not committed to the record buffer
  * until the line is complete, or a race forces it. The line fragments
@@ -1613,7 +1642,7 @@ static struct cont {
 	char buf[LOG_LINE_MAX];
 	size_t len;			/* length == 0 means unused buffer */
 	size_t cons;			/* bytes written to console */
-	struct task_struct *owner;	/* task of first print*/
+	u32 caller_id;			/* printk_caller_id() of first print */
 	u64 ts_nsec;			/* time of first print */
 	u8 level;			/* log level of first message */
 	u8 facility;			/* log facility of first message */
@@ -1634,7 +1663,7 @@ static void cont_flush(enum log_flags flags)
 		 * console; wait for the console to pick up the rest of the
 		 * line. LOG_NOCONS suppresses a duplicated output.
 		 */
-		log_store(cont.facility, cont.level, flags | LOG_NOCONS,
+		log_store(cont.caller_id, cont.facility, cont.level, flags | LOG_NOCONS,
 			  cont.ts_nsec, NULL, 0, cont.buf, cont.len);
 		cont.flags = flags;
 		cont.flushed = true;
@@ -1643,13 +1672,13 @@ static void cont_flush(enum log_flags flags)
 		 * If no fragment of this line ever reached the console,
 		 * just submit it to the store and free the buffer.
 		 */
-		log_store(cont.facility, cont.level, flags, 0,
+		log_store(cont.caller_id, cont.facility, cont.level, flags, 0,
 			  NULL, 0, cont.buf, cont.len);
 		cont.len = 0;
 	}
 }
 
-static bool cont_add(int facility, int level, const char *text, size_t len)
+static bool cont_add(u32 caller_id, int facility, int level, const char *text, size_t len)
 {
 	if (cont.len && cont.flushed)
 		return false;
@@ -1667,7 +1696,7 @@ static bool cont_add(int facility, int level, const char *text, size_t len)
 	if (!cont.len) {
 		cont.facility = facility;
 		cont.level = level;
-		cont.owner = current;
+		cont.caller_id = caller_id;
 		cont.ts_nsec = __raw_rte_local_clock();
 		cont.flags = 0;
 		cont.cons = 0;
@@ -1726,14 +1755,16 @@ asmlinkage int vprintk_emit(int facility, int level,
 	bool in_sched = false;
 	/* cpu currently holding logbuf_lock in this function */
 	static unsigned int logbuf_cpu = UINT_MAX;
+	u32 caller_id;
 
 	this_cpu = raw_smp_processor_id();
+	caller_id = printk_caller_id();
 
 	if (level == LOGLEVEL_SCHED) {
 		level = LOGLEVEL_DEFAULT;
 		in_sched = true;
 	}
-	if (!is_rte_context()) {
+	if (!__raw_is_rte_context()) {
 		boot_delay_msec(level);
 		printk_delay();
 	} else {
@@ -1772,7 +1803,8 @@ asmlinkage int vprintk_emit(int facility, int level,
 
 		recursion_bug = 0;
 		/* emit KERN_CRIT message */
-		printed_len += log_store(0, 2, LOG_PREFIX|LOG_NEWLINE, 0,
+		printed_len += log_store(caller_id, 0, 2,
+					 LOG_PREFIX|LOG_NEWLINE, 0,
 					 NULL, 0, recursion_msg,
 					 strlen(recursion_msg));
 	}
@@ -1824,14 +1856,14 @@ asmlinkage int vprintk_emit(int facility, int level,
 		 * Flush the conflicting buffer. An earlier newline was missing,
 		 * or another task also prints continuation lines.
 		 */
-		if (cont.len && (lflags & LOG_PREFIX || cont.owner != current))
+		if (cont.len && (lflags & LOG_PREFIX || cont.caller_id != caller_id))
 			cont_flush(LOG_NEWLINE);
 
 		/* buffer line if possible, otherwise store it right away */
-		if (cont_add(facility, level, text, text_len))
+		if (cont_add(caller_id, facility, level, text, text_len))
 			printed_len += text_len;
 		else
-			printed_len += log_store(facility, level,
+			printed_len += log_store(caller_id, facility, level,
 						 lflags | LOG_CONT, 0,
 						 dict, dictlen, text, text_len);
 	} else {
@@ -1846,8 +1878,8 @@ asmlinkage int vprintk_emit(int facility, int level,
 		 * a newline, flush and append the newline.
 		 */
 		if (cont.len) {
-			if (cont.owner == current && !(lflags & LOG_PREFIX))
-				stored = cont_add(facility, level, text,
+			if (cont.caller_id == caller_id && !(lflags & LOG_PREFIX))
+				stored = cont_add(caller_id, facility, level, text,
 						  text_len);
 			cont_flush(LOG_NEWLINE);
 		}
@@ -1855,7 +1887,7 @@ asmlinkage int vprintk_emit(int facility, int level,
 		if (stored)
 			printed_len += text_len;
 		else
-			printed_len += log_store(facility, level, lflags, 0,
+			printed_len += log_store(caller_id, facility, level, lflags, 0,
 						 dict, dictlen, text, text_len);
 	}
 
@@ -2424,7 +2456,7 @@ skip:
 	if (retry && console_trylock())
 		goto again;
 
-	if (wake_klogd && !is_rte_context())
+	if (wake_klogd && !__raw_is_rte_context())
 		wake_up_klogd();
 }
 EXPORT_SYMBOL(console_unlock);
@@ -2526,35 +2558,6 @@ void console_start(struct console *console)
 	console_unlock();
 }
 EXPORT_SYMBOL(console_start);
-
-
-void console_mute(struct console *console)
-{
-	console_lock();
-	console_mute_nolock(console);
-	console_unlock();
-}
-EXPORT_SYMBOL(console_mute);
-
-void console_mute_nolock(struct console *console)
-{
-	console->flags |= CON_MUTED;
-}
-EXPORT_SYMBOL(console_mute_nolock);
-
-void console_unmute(struct console *console)
-{
-	console_lock();
-	console_unmute_nolock(console);
-	console_unlock();
-}
-EXPORT_SYMBOL(console_unmute);
-
-void console_unmute_nolock(struct console *console)
-{
-	console->flags &= ~CON_MUTED;
-}
-EXPORT_SYMBOL(console_unmute_nolock);
 
 static int __read_mostly keep_bootcon;
 

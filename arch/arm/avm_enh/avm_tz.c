@@ -36,16 +36,22 @@
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_sbl.h>
 
+struct avm_tz_numeric_version {
+	uint16_t version[5];
+	uint8_t is_modified;
+};
+
 static struct {
 	bool initialized;
 	char version[AVM_TZ_VERSION_SIZE];
 	uint64_t features;
+	struct avm_tz_numeric_version numeric_version;
 } avm_tz_info;
 
 bool avm_get_tz_version(char *buffer, size_t size)
 {
 	BUG_ON(!avm_tz_info.initialized);
-	return !*avm_tz_info.version ? false : strlcpy(buffer, avm_tz_info.version, size);
+	return !*avm_tz_info.version ? false : strscpy(buffer, avm_tz_info.version, size);
 }
 
 uint64_t avm_tz_supported_features(void)
@@ -131,7 +137,7 @@ static __init bool __avm_get_tz_version(char *avm_tz_version)
 		goto error_free;
 	}
 
-	strlcpy(avm_tz_version, dma_version_str, version_len + 1);
+	strscpy(avm_tz_version, dma_version_str, version_len + 1);
 	ret = 0;
 
 error_free:
@@ -140,6 +146,73 @@ error:
 	if (ret)
 		*avm_tz_version = 0;
 	return ret;
+}
+
+static int __avm_parse_tz_version(const char *version_str, struct avm_tz_numeric_version *version)
+{
+	int i, ret = 0;
+	char buf[AVM_TZ_VERSION_SIZE];
+	const char *delim = ".-";
+
+	strscpy(buf, version_str, AVM_TZ_VERSION_SIZE);
+	memset(version, 0, sizeof(struct avm_tz_numeric_version));
+
+	if (strchr(buf, '.') != NULL) {
+		/* new version scheme */
+		char *str = buf;
+
+		for (i = 0; i < 6; ++i) {
+			char *result = strsep(&str, delim);
+
+			str = NULL;
+			if (result == NULL)
+				break;
+			if (*result == 'M') {
+				version->is_modified = 1;
+				break;
+			}
+			ret = kstrtou16(result, 10, &version->version[i]);
+		}
+	} else {
+		version = NULL;
+		ret = -EINVAL;
+	}
+
+	return ret;
+}
+
+/*
+ * compares two avm tz version strings
+ *
+ * return:
+ * 0 same version
+ * >0 version is newer than current tz version
+ * <0 version is older than current tz version
+ */
+int avm_tz_version_compare(const char *version)
+{
+	int i;
+	struct avm_tz_numeric_version v1, v2;
+	char own_version[AVM_TZ_VERSION_SIZE];
+
+	avm_get_tz_version(own_version, AVM_TZ_VERSION_SIZE);
+
+	__avm_parse_tz_version(version, &v1);
+	__avm_parse_tz_version(own_version, &v2);
+	for (i = 0; i < 5; ++i) {
+		int32_t d = v1.version[i] - v2.version[i];
+
+		if (d)
+			return d;
+	}
+	if (v1.is_modified && v2.is_modified)
+		return -1;
+	else if (v1.is_modified && !v2.is_modified)
+		return 1;
+	else if (v2.is_modified && !v1.is_modified)
+		return -1;
+	else
+		return 0;
 }
 
 static __init int avm_scm_probe(struct platform_device *pdev)
@@ -159,6 +232,10 @@ static __init int avm_scm_probe(struct platform_device *pdev)
 	err = __avm_get_tz_version(avm_tz_info.version);
 	if (err < 0)
 		dev_err(&avm_scm_pdev->dev, "Could not get AVM TZ version.\n");
+
+	err = __avm_parse_tz_version(avm_tz_info.version, &avm_tz_info.numeric_version);
+	if (err < 0)
+		dev_err(&avm_scm_pdev->dev, "Could not parse AVM TZ version.\n");
 
 	/*
 	 * We use a memory barrier here to prevent a race where due to
@@ -214,7 +291,7 @@ int avm_get_atf_last_log(void *ker_buf, u32 buf_len)
 			"smc	#0	@ switch to secure world\n"
 			"mov %0, r0\n"
 			: "=r" (ret),
-			  "=m" (*(char (*)[buf_len]) ker_buf)
+			  "=m" (*(char *) ker_buf)
 			: "r" (AVM_SMC_GET_LAST_LOG), "r" (dma_handle), "r" (buf_len)
 			: "r0", "r1", "r2", "cc", "memory");
 

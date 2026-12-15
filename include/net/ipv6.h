@@ -107,7 +107,7 @@ struct frag_hdr {
 	__u8	reserved;
 	__be16	frag_off;
 	__be32	identification;
-} __attribute__((packed, aligned(2)));
+};
 
 #define	IP6_MF		0x0001
 #define	IP6_OFFSET	0xFFF8
@@ -411,8 +411,8 @@ static inline void __ipv6_addr_set_half(__be32 *addr,
 	}
 #endif
 #endif
-	net_hdr_word(&addr[0]) = wh;
-	net_hdr_word(&addr[1]) = wl;
+	addr[0] = wh;
+	addr[1] = wl;
 }
 
 static inline void ipv6_addr_set(struct in6_addr *addr, 
@@ -471,8 +471,6 @@ static inline bool ipv6_prefix_equal(const struct in6_addr *addr1,
 	const __be32 *a1 = addr1->s6_addr32;
 	const __be32 *a2 = addr2->s6_addr32;
 	unsigned int pdw, pbi;
-	/* Used for last <32-bit fraction of prefix */
-	u32 pbia1, pbia2;
 
 	/* check complete u32 in prefix */
 	pdw = prefixlen >> 5;
@@ -481,9 +479,7 @@ static inline bool ipv6_prefix_equal(const struct in6_addr *addr1,
 
 	/* check incomplete u32 in prefix */
 	pbi = prefixlen & 0x1f;
-	pbia1 = net_hdr_word(&a1[pdw]);
-	pbia2 = net_hdr_word(&a2[pdw]);
-	if (pbi && ((pbia1 ^ pbia2) & htonl((0xffffffff) << (32 - pbi))))
+	if (pbi && ((a1[pdw] ^ a2[pdw]) & htonl((0xffffffff) << (32 - pbi))))
 		return false;
 
 	return true;
@@ -519,6 +515,27 @@ struct frag_queue {
 
 void ip6_expire_frag_queue(struct net *net, struct frag_queue *fq);
 
+static inline
+void ipv6_addr_copy(struct in6_addr *dst, const struct in6_addr *src)
+{
+	__be32 a0, a1, a2, a3;
+
+	a0 = src->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = src->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = src->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = src->s6_addr32[3];
+	dst->s6_addr32[0] = a0;
+	__asm__ __volatile__("":::"memory");
+	dst->s6_addr32[1] = a1;
+	__asm__ __volatile__("":::"memory");
+	dst->s6_addr32[2] = a2;
+	__asm__ __volatile__("":::"memory");
+	dst->s6_addr32[3] = a3;
+}
+
 static inline bool ipv6_addr_any(const struct in6_addr *a)
 {
 #if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
@@ -526,8 +543,16 @@ static inline bool ipv6_addr_any(const struct in6_addr *a)
 
 	return (ul[0] | ul[1]) == 0UL;
 #else
-	return (a->s6_addr32[0] | a->s6_addr32[1] |
-		a->s6_addr32[2] | a->s6_addr32[3]) == 0;
+	__be32 a0, a1, a2, a3;
+
+	a0 = a->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = a->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = a->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = a->s6_addr32[3];
+	return (a0 | a1 | a2 | a3) == 0;
 #endif
 }
 
@@ -539,15 +564,28 @@ static inline u32 ipv6_addr_hash(const struct in6_addr *a)
 
 	return (u32)(x ^ (x >> 32));
 #else
-	return (__force u32)(a->s6_addr32[0] ^ a->s6_addr32[1] ^
-			     a->s6_addr32[2] ^ a->s6_addr32[3]);
+	__be32 a0, a1, a2, a3;
+
+	a0 = a->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = a->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = a->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = a->s6_addr32[3];
+	return (__force u32)(a0 ^ a1 ^ a2 ^ a3);
 #endif
 }
 
 /* more secured version of ipv6_addr_hash() */
 static inline u32 __ipv6_addr_jhash(const struct in6_addr *a, const u32 initval)
 {
-	u32 v = (__force u32)a->s6_addr32[0] ^ (__force u32)a->s6_addr32[1];
+	u32 a0, a1, v;
+
+	a0 = (__force u32)a->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = (__force u32)a->s6_addr32[1];
+	v = a0 ^ a1;
 
 	return jhash_3words(v,
 			    (__force u32)a->s6_addr32[2],
@@ -612,13 +650,13 @@ static inline void ipv6_addr_set_v4mapped(const __be32 addr,
  */
 static inline int __ipv6_addr_diff32(const void *token1, const void *token2, int addrlen)
 {
-	const struct in6_addr *a1 = token1, *a2 = token2;
+	const __be32 *a1 = token1, *a2 = token2;
 	int i;
 
 	addrlen >>= 2;
 
 	for (i = 0; i < addrlen; i++) {
-		__be32 xb = a1->s6_addr32[i] ^ a2->s6_addr32[i];
+		__be32 xb = a1[i] ^ a2[i];
 		if (xb)
 			return i * 32 + 31 - __fls(ntohl(xb));
 	}
@@ -787,18 +825,17 @@ static inline int ip6_default_np_autolabel(struct net *net)
 static inline void ip6_flow_hdr(struct ipv6hdr *hdr, unsigned int tclass,
 				__be32 flowlabel)
 {
-	net_hdr_word((__be32 *)hdr) =
-		htonl(0x60000000 | (tclass << 20)) | flowlabel;
+	*(__be32 *)hdr = htonl(0x60000000 | (tclass << 20)) | flowlabel;
 }
 
 static inline __be32 ip6_flowinfo(const struct ipv6hdr *hdr)
 {
-	return net_hdr_word((__be32 *)hdr) & IPV6_FLOWINFO_MASK;
+	return *(__be32 *)hdr & IPV6_FLOWINFO_MASK;
 }
 
 static inline __be32 ip6_flowlabel(const struct ipv6hdr *hdr)
 {
-	return net_hdr_word((__be32 *)hdr) & IPV6_FLOWLABEL_MASK;
+	return *(__be32 *)hdr & IPV6_FLOWLABEL_MASK;
 }
 
 static inline u8 ip6_tclass(__be32 flowinfo)

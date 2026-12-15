@@ -45,7 +45,7 @@ struct prefix_info {
 	__be32			reserved2;
 
 	struct in6_addr		prefix;
-} __attribute__((packed, aligned(2)));
+};
 
 
 #include <linux/netdevice.h>
@@ -353,9 +353,17 @@ static inline bool ipv6_addr_is_ll_all_nodes(const struct in6_addr *addr)
 	__be64 *p = (__be64 *)addr;
 	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) | (p[1] ^ cpu_to_be64(1))) == 0UL;
 #else
-	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
-		addr->s6_addr32[1] | addr->s6_addr32[2] |
-		(addr->s6_addr32[3] ^ htonl(0x00000001))) == 0;
+	__be32 a0, a1, a2, a3;
+
+	a0 = addr->s6_addr32[0] ^ htonl(0xff020000);
+	__asm__ __volatile__("":::"memory");
+	a1 = addr->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = addr->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = addr->s6_addr32[3] ^ htonl(0x00000001);
+
+	return (a0 | a1 | a2 | a3) == 0;
 #endif
 }
 
@@ -365,9 +373,17 @@ static inline bool ipv6_addr_is_ll_all_routers(const struct in6_addr *addr)
 	__be64 *p = (__be64 *)addr;
 	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) | (p[1] ^ cpu_to_be64(2))) == 0UL;
 #else
-	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
-		addr->s6_addr32[1] | addr->s6_addr32[2] |
-		(addr->s6_addr32[3] ^ htonl(0x00000002))) == 0;
+	__be32 a0, a1, a2, a3;
+
+	a0 = addr->s6_addr32[0] ^ htonl(0xff020000);
+	__asm__ __volatile__("":::"memory");
+	a1 = addr->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = addr->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = addr->s6_addr32[3] ^ htonl(0x00000002);
+
+	return (a0 | a1 | a2 | a3) == 0;
 #endif
 }
 
@@ -384,10 +400,16 @@ static inline bool ipv6_addr_is_solict_mult(const struct in6_addr *addr)
 		((p[1] ^ cpu_to_be64(0x00000001ff000000UL)) &
 		 cpu_to_be64(0xffffffffff000000UL))) == 0UL;
 #else
-	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
-		addr->s6_addr32[1] |
-		(addr->s6_addr32[2] ^ htonl(0x00000001)) |
-		(addr->s6_addr[12] ^ 0xff)) == 0;
+	__be32 a0, a1, a2, a12;
+
+	a0  = addr->s6_addr32[0] ^ htonl(0xff020000);
+	__asm__ __volatile__("":::"memory");
+	a1  = addr->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2  = addr->s6_addr32[2] ^ htonl(0x00000001);
+	__asm__ __volatile__("":::"memory");
+	a12 = addr->s6_addr[12] ^ 0xff;
+	return (a0 | a1 | a2 | a12) == 0;
 #endif
 }
 

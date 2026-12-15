@@ -23,6 +23,7 @@
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <avm/profile/profile.h>
+#include <avm/compat/misc.h>
 
 #include "avm_profile.h"
 #include "arch_profile.h"
@@ -213,8 +214,8 @@ void __avm_simple_profiling_irqcontext(unsigned long epc,
 /**
  * Achtung! in dieser Funktion
  */
-void __avm_simple_profiling_spinlock(unsigned long addr, unsigned int lock,
-				     unsigned int locktime, unsigned int id)
+void __avm_simple_profiling_spinlock(unsigned long addr, unsigned long lock,
+				     unsigned long locktime, unsigned int id)
 {
 	unsigned int pos, time;
 	int cpu_id;
@@ -238,10 +239,12 @@ void __avm_simple_profiling_spinlock(unsigned long addr, unsigned int lock,
 	data->addr = _RET_IP_;
 	data->lr = addr;
 	data->time = time;
-	data->total_access = (unsigned int)lock;
+	data->total_access = lock;
 	data->total_activate = locktime;
 }
 EXPORT_SYMBOL(__avm_simple_profiling_spinlock);
+
+
 
 /**
  */
@@ -283,7 +286,7 @@ void __avm_simple_profiling_enter_irq(unsigned int irq)
 
 	desc = irq_to_desc(irq);
 	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin,
-				 (unsigned int)desc, irq);
+				 (unsigned long)desc, irq);
 }
 
 /**
@@ -294,7 +297,7 @@ void __avm_simple_profiling_leave_irq(unsigned int irq)
 
 	desc = irq_to_desc(irq);
 	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end,
-				 (unsigned int)desc, irq);
+				 (unsigned long)desc, irq);
 }
 
 /**
@@ -304,7 +307,8 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 {
 	struct _save_current_param curr_param, *pcurr;
 	struct task_struct *tsk;
-	unsigned int pos, time, total_access, total_activate, sp, lr = 0;
+	unsigned int pos, time, total_access, total_activate, sp;
+	unsigned long lr = 0;
 	int cpu_id;
 	struct _avm_profile_data *data;
 
@@ -338,16 +342,15 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 		memcpy(data->comm, curr_param.comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
-		lr = (unsigned int)curr_param.lr;
-		addr = (unsigned int)curr_param.pc;
+		lr = curr_param.lr;
+		addr = curr_param.pc;
 		break;
 	case avm_profile_data_type_code_begin:
 	case avm_profile_data_type_code_end:
 		tsk = (struct task_struct *)addr;
 		if (virt_addr_valid(tsk)) {
-			addr = (unsigned int)KSTK_EIP(
-				tsk); /*--- ... aus dem task den EPC ermitteln  ---*/
-			lr = (unsigned int)KSTK_RA(tsk);
+			addr = KSTK_EIP(tsk); /*--- ... aus dem task den EPC ermitteln  ---*/
+			lr = KSTK_RA(tsk);
 			id = task_pid_nr(tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
 			memcpy(data->comm, tsk->comm, sizeof(data->comm));
@@ -362,8 +365,8 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 			memcpy(data->comm, curr_param.comm,
 				sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
-			lr = (unsigned int)curr_param.lr;
-			addr = (unsigned int)curr_param.pc;
+			lr = curr_param.lr;
+			addr = curr_param.pc;
 		} else {
 			lr = 0;
 			addr = 0;
@@ -538,7 +541,7 @@ static void free_profiler_memory(void)
 		return;
 	}
 	for (i = 0; i < profile_BlockNeeded; i++) {
-		free_pages((unsigned int)simple_profiling.data[i], 0);
+		free_pages((unsigned long)simple_profiling.data[i], 0);
 	}
 	kfree(simple_profiling.data);
 	atomic_set(&simple_profiling.pos, 0);
@@ -665,7 +668,7 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		default:
 			pr_err("[simple-profiling]%s Unknown profiling mode.Assuming normal profiling without wraparround.\n",
 			       __func__);
-			/* FALLTHRU */
+			fallthrough;
 		case sp_enable_on:
 			simple_profiling.enabled = 1;
 			break;

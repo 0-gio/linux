@@ -129,7 +129,7 @@ struct ipv6hdr {
 
 	struct	in6_addr	saddr;
 	struct	in6_addr	daddr;
-} __attribute__((packed, aligned(2)));
+};
 
 
 /* index values for the variables in ipv6_devconf */
@@ -174,6 +174,7 @@ enum {
 	DEVCONF_USE_OIF_ADDRS_ONLY,
 	DEVCONF_ACCEPT_RA_MIN_HOP_LIMIT,
 	DEVCONF_IGNORE_ROUTES_WITH_LINKDOWN,
+	DEVCONF_ADDR_GEN_MODE,
 	DEVCONF_MAX
 };
 

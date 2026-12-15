@@ -854,7 +854,7 @@ static void avm_fiq_setup_helper(void *handler)
 	*stackStart   = (unsigned int)registrationStart;
 
 	taskStructStart->stack = __get_cpu_var(avm_fiq_stack); /*--- taskStruct enthaelt pointer auf stack-page! ---*/
-
+	set_task_stack_end_magic(taskStructStart);
 	set_fiq_banked(stackStart, avm_gic_fiq_cpu_base(), registrationStart, handler);
 	avm_fiq_stack_array[CPU_NR] = stackStart;
 	avm_fiq_registrations[CPU_NR] = registrationStart;

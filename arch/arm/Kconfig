@@ -1873,7 +1873,7 @@ config AVM_TZ_TYPE_QSDK
 
 config AVM_TZ_TYPE_QCA_RTE
 	bool "Use QCA TrustZone with RTE support"
-	depends on ARCH_IPQ40XX || ARCH_IPQ807x
+	depends on ARCH_IPQ40XX || ARCH_IPQ8074
 	select AVM_TZ_EXTENSIONS
 	default n
 	help
