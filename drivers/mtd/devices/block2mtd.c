@@ -49,7 +49,6 @@ static struct page *page_read(struct address_space *mapping, int index)
 {
 	return read_mapping_page(mapping, index, NULL);
 }
-char parent_mtd_name[80];
 
 /* erase a specified part of the device */
 static int _block2mtd_erase(struct block2mtd_dev *dev, loff_t to, size_t len)
@@ -77,7 +76,7 @@ static int _block2mtd_erase(struct block2mtd_dev *dev, loff_t to, size_t len)
 				break;
 			}
 
-		put_page(page);
+		page_cache_release(page);
 		pages--;
 		index++;
 	}
@@ -90,12 +89,17 @@ static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 	size_t len = instr->len;
 	int err;
 
+	instr->state = MTD_ERASING;
 	mutex_lock(&dev->write_mutex);
 	err = _block2mtd_erase(dev, from, len);
 	mutex_unlock(&dev->write_mutex);
-	if (err)
+	if (err) {
 		pr_err("erase failed err = %d\n", err);
+		instr->state = MTD_ERASE_FAILED;
+	} else
+		instr->state = MTD_ERASE_DONE;
 
+	mtd_erase_callback(instr);
 	return err;
 }
 
@@ -121,7 +125,7 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 			return PTR_ERR(page);
 
 		memcpy(buf, page_address(page) + offset, cpylen);
-		put_page(page);
+		page_cache_release(page);
 
 		if (retlen)
 			*retlen += cpylen;
@@ -130,24 +134,6 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 		index++;
 	}
 	return 0;
-}
-
-static int block2mtd_read_oob(struct mtd_info *mtd, loff_t from,
-			 struct mtd_oob_ops *ops)
-{
-	struct mtd_info *parent_mtd;
-	int ret = 0;
-	char *ptr_mtd_name = parent_mtd_name;
-
-	if (ops->datbuf)
-		ret = block2mtd_read(mtd, from, ops->len, &ops->retlen,
-						ops->datbuf);
-	else if (ptr_mtd_name) {
-		parent_mtd = get_mtd_device_nm(ptr_mtd_name);
-		ret = mtd_read_oob(parent_mtd, from, ops);
-	}
-
-	return ret;
 }
 
 
@@ -179,7 +165,7 @@ static int _block2mtd_write(struct block2mtd_dev *dev, const u_char *buf,
 			unlock_page(page);
 			balance_dirty_pages_ratelimited(mapping);
 		}
-		put_page(page);
+		page_cache_release(page);
 
 		if (retlen)
 			*retlen += cpylen;
@@ -232,20 +218,6 @@ static void block2mtd_free_device(struct block2mtd_dev *dev)
 	kfree(dev);
 }
 
-static int block2mtd_isbad(struct mtd_info *mtd, loff_t from)
-{
-	struct mtd_info *parent_mtd;
-	int ret = 0;
-	char *ptr_mtd_name = parent_mtd_name;
-
-	if (ptr_mtd_name && (strlen(ptr_mtd_name) > 0)) {
-		parent_mtd = get_mtd_device_nm(ptr_mtd_name);
-		if (!IS_ERR_OR_NULL(parent_mtd))
-			ret = mtd_block_isbad(parent_mtd, from);
-	}
-
-	return ret;
-}
 
 static struct block2mtd_dev *add_device(char *devname, int erase_size,
 		const char *mtdname, int timeout)
@@ -254,7 +226,7 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	int i;
 #endif
 	const fmode_t mode = FMODE_READ | FMODE_WRITE | FMODE_EXCL;
-	struct block_device *bdev;
+	struct block_device *bdev = ERR_PTR(-ENODEV);
 	struct block2mtd_dev *dev;
 	struct mtd_partition *part;
 	char *name;
@@ -331,8 +303,7 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	dev->mtd._erase = block2mtd_erase;
 	dev->mtd._write = block2mtd_write;
 	dev->mtd._sync = block2mtd_sync;
-	dev->mtd._read_oob = block2mtd_read_oob;
-	dev->mtd._block_isbad = block2mtd_isbad;
+	dev->mtd._read = block2mtd_read;
 	dev->mtd.priv = dev;
 	dev->mtd.owner = THIS_MODULE;
 
@@ -371,10 +342,8 @@ static int ustrtoul(const char *cp, char **endp, unsigned int base)
 	switch (**endp) {
 	case 'G' :
 		result *= 1024;
-		/* fall through */
 	case 'M':
 		result *= 1024;
-		/* fall through */
 	case 'K':
 	case 'k':
 		result *= 1024;
@@ -475,7 +444,7 @@ static int block2mtd_setup2(const char *val)
 }
 
 
-static int block2mtd_setup(const char *val, const struct kernel_param *kp)
+static int block2mtd_setup(const char *val, struct kernel_param *kp)
 {
 #ifdef MODULE
 	return block2mtd_setup2(val);

@@ -27,7 +27,7 @@
 #include <soc/qcom/ramdump.h>
 #include <linux/dma-mapping.h>
 
-#define RAMDUMP_WAIT_MSECS	600000
+#define RAMDUMP_WAIT_MSECS	120000
 #define MAX_DEVICE 5
 
 struct ramdump_device {
@@ -44,12 +44,13 @@ struct ramdump_device {
 	struct ramdump_segment *segments;
 	size_t elfcore_size;
 	char *elfcore_buf;
+	struct dma_attrs attrs;
 };
 
-DEFINE_MUTEX(g_dump_class_lock);
+DEFINE_SPINLOCK(g_dump_class_lock);
 static struct class *dump_class;
 static int dump_major;
-static int g_class_refcnt;
+static atomic_t g_class_refcnt;
 
 static struct ramdump_device *g_rd_dev[MAX_DEVICE];
 DEFINE_SPINLOCK(g_rd_dev_lock);
@@ -92,25 +93,6 @@ static void unset_g_rd_dev(struct ramdump_device *rd_dev, int index)
 	spin_unlock(&g_rd_dev_lock);
 }
 
-static void destroy_ramdump_device_file(struct ramdump_device *rd_dev,
-					int major, int minor)
-{
-	rd_dev->consumer_present = 0;
-	rd_dev->data_ready = 0;
-	unset_g_rd_dev(rd_dev, rd_dev->index);
-	device_destroy(dump_class, MKDEV(major, minor));
-	mutex_lock(&g_dump_class_lock);
-
-	g_class_refcnt--;
-	if (!g_class_refcnt) {
-		class_destroy(dump_class);
-		dump_class = NULL;
-		unregister_chrdev(dump_major, "dump_q6v5");
-		dump_major = 0;
-	}
-
-	mutex_unlock(&g_dump_class_lock);
-}
 
 static int ramdump_open(struct inode *inode, struct file *filep)
 {
@@ -146,7 +128,20 @@ static int ramdump_release(struct inode *inode, struct file *filep)
 		return -EINVAL;
 	}
 
-	destroy_ramdump_device_file(rd_dev, dump_major, dump_minor);
+	rd_dev->consumer_present = 0;
+	rd_dev->data_ready = 0;
+	unset_g_rd_dev(rd_dev, rd_dev->index);
+	device_destroy(dump_class, MKDEV(dump_major, dump_minor));
+	atomic_dec(&g_class_refcnt);
+
+	if (atomic_read(&g_class_refcnt) == 0) {
+		spin_lock(&g_dump_class_lock);
+		class_destroy(dump_class);
+		dump_class = NULL;
+		unregister_chrdev(dump_major, "dump_q6v5");
+		dump_major = 0;
+		spin_unlock(&g_dump_class_lock);
+	}
 	complete(&rd_dev->ramdump_complete);
 	return 0;
 }
@@ -225,16 +220,21 @@ static ssize_t ramdump_read(struct file *filep, char __user *buf, size_t count,
 
 	/* EOF check */
 	if (data_left == 0) {
-		pr_info("Ramdump(%s): Ramdump complete. %lld bytes read.",
+		pr_debug("Ramdump(%s): Ramdump complete. %lld bytes read.",
 			rd_dev->name, *pos);
 		rd_dev->ramdump_status = 0;
-		return 0;
+		ret = 0;
+		goto ramdump_done;
 	}
 
 	copy_size = min(count, (size_t)MAX_IOREMAP_SIZE);
 	copy_size = min((unsigned long)copy_size, data_left);
 
+	init_dma_attrs(&rd_dev->attrs);
+	dma_set_attr(DMA_ATTR_SKIP_ZEROING, &rd_dev->attrs);
 	device_mem = vaddr;
+	//device_mem = vaddr ?: dma_remap(rd_dev->device.parent, NULL, addr,
+	//					copy_size, &rd_dev->attrs);
 	origdevice_mem = device_mem;
 
 	if (device_mem == NULL) {
@@ -284,6 +284,8 @@ static ssize_t ramdump_read(struct file *filep, char __user *buf, size_t count,
 	}
 
 	kfree(finalbuf);
+	//if (!vaddr && origdevice_mem)
+		//dma_unremap(rd_dev->device.parent, origdevice_mem, copy_size);
 
 	*pos += copy_size;
 
@@ -293,9 +295,13 @@ static ssize_t ramdump_read(struct file *filep, char __user *buf, size_t count,
 	return *pos - orig_pos;
 
 ramdump_done:
+	//if (!vaddr && origdevice_mem)
+		//dma_unremap(rd_dev->device.parent, origdevice_mem, copy_size);
+
 	kfree(finalbuf);
 	rd_dev->data_ready = 0;
 	*pos = 0;
+	complete(&rd_dev->ramdump_complete);
 	return ret;
 }
 
@@ -336,7 +342,7 @@ void *create_ramdump_device(const char *dev_name, struct device *parent)
 		return NULL;
 	}
 	rd_dev->index  = set_g_rd_dev(rd_dev);
-	snprintf(rd_dev->name, ARRAY_SIZE(rd_dev->name), "%s",
+	snprintf(rd_dev->name, ARRAY_SIZE(rd_dev->name), "ramdump_%s",
 		 dev_name);
 
 	init_completion(&rd_dev->ramdump_complete);
@@ -345,7 +351,6 @@ void *create_ramdump_device(const char *dev_name, struct device *parent)
 
 	return (void *)rd_dev;
 }
-EXPORT_SYMBOL(create_ramdump_device);
 
 int create_ramdump_device_file(void *handle)
 {
@@ -359,7 +364,7 @@ int create_ramdump_device_file(void *handle)
 		return -EINVAL;
 	}
 
-	mutex_lock(&g_dump_class_lock);
+	spin_lock(&g_dump_class_lock);
 	if (!dump_class) {
 		/* Create once and reuse */
 		dump_major = register_chrdev(UNNAMED_MAJOR, "dump_q6v5",
@@ -367,7 +372,7 @@ int create_ramdump_device_file(void *handle)
 		if (dump_major < 0) {
 			pr_err("Unable to allocate a major number err = %d",
 					dump_major);
-			mutex_unlock(&g_dump_class_lock);
+			spin_unlock(&g_dump_class_lock);
 			return dump_major;
 		}
 
@@ -377,11 +382,12 @@ int create_ramdump_device_file(void *handle)
 			ret = PTR_ERR(dump_class);
 			unregister_chrdev(dump_major, "dump_q6v5");
 			dump_major = 0;
-			mutex_unlock(&g_dump_class_lock);
+			spin_unlock(&g_dump_class_lock);
 			goto class_failed;
 		}
 	}
-	mutex_unlock(&g_dump_class_lock);
+	spin_unlock(&g_dump_class_lock);
+
 
 	dump_dev = device_create(dump_class, NULL,
 				 MKDEV(dump_major, rd_dev->index), rd_dev,
@@ -392,25 +398,23 @@ int create_ramdump_device_file(void *handle)
 		goto device_failed;
 	}
 
-	mutex_lock(&g_dump_class_lock);
-	g_class_refcnt++;
-	mutex_unlock(&g_dump_class_lock);
+	atomic_inc(&g_class_refcnt);
 
 	return ret;
 
 device_failed:
-	mutex_lock(&g_dump_class_lock);
-	if (!g_class_refcnt) {
+	if (atomic_read(&g_class_refcnt) == 0) {
+		spin_lock(&g_dump_class_lock);
 		class_destroy(dump_class);
 		dump_class = NULL;
 		unregister_chrdev(dump_major, "dump_q6v5");
 		dump_major = 0;
+		spin_unlock(&g_dump_class_lock);
 	}
-	mutex_unlock(&g_dump_class_lock);
 class_failed:
 	return ret;
 }
-EXPORT_SYMBOL(create_ramdump_device_file);
+EXPORT_SYMBOL(create_ramdump_device);
 
 void destroy_ramdump_device(void *dev)
 {
@@ -468,12 +472,7 @@ static int _do_ramdump(void *handle, struct ramdump_segment *segments,
 		for (i = 0; i < nsegments; i++, phdr++) {
 			phdr->p_type = PT_LOAD;
 			phdr->p_offset = offset;
-			phdr->p_paddr = segments[i].address;
-			if (segments[i].vaddr)
-				phdr->p_vaddr = (uintptr_t)segments[i].vaddr;
-			else
-				phdr->p_vaddr = segments[i].address;
-
+			phdr->p_vaddr = phdr->p_paddr = segments[i].address;
 			phdr->p_filesz = phdr->p_memsz = segments[i].size;
 			phdr->p_flags = PF_R | PF_W | PF_X;
 			offset += phdr->p_filesz;
@@ -495,7 +494,6 @@ static int _do_ramdump(void *handle, struct ramdump_segment *segments,
 	if (!ret) {
 		pr_err("Ramdump(%s): Timed out waiting for userspace.\n",
 			rd_dev->name);
-		destroy_ramdump_device_file(rd_dev, dump_major, rd_dev->index);
 		ret = -EPIPE;
 	} else
 		ret = (rd_dev->ramdump_status == 0) ? 0 : -EPIPE;
