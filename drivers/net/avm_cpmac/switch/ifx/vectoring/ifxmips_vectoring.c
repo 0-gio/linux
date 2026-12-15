@@ -35,11 +35,7 @@
 #include <linux/etherdevice.h>
 #include <linux/pkt_sched.h>
 #include <linux/interrupt.h>
-#if __has_include(<avm/sammel/simple_proc.h>)
-#include <avm/sammel/simple_proc.h>
-#else
 #include <linux/simple_proc.h>
-#endif
 
 /*
  *  Chip Specific Head File

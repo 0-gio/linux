@@ -127,9 +127,6 @@ x86_profiling_special_enable(enum _simple_profile_enable_mode on,
 
 /* Callback function for perf event subsystem */
 static void pmu_overflow_callback(struct perf_event *event,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 1, 0)
-				  int nmi,
-#endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 1, 0) ---*/
 				  struct perf_sample_data *data,
 				  struct pt_regs *regs)
 {
@@ -139,7 +136,11 @@ static void pmu_overflow_callback(struct perf_event *event,
 
 	/* execute pending disable */
 	if (event->pending_disable == 1) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 77)
+		irq_work_queue(&event->pending_irq);
+#else
 		irq_work_queue(&event->pending);
+#endif
 		return;
 	}
 
@@ -190,11 +191,8 @@ static int nmi_profiler_init(int cpu)
 	/* Try to register using hardware perf events */
 	hw_attr->sample_period = (u64)PROFILING_USEC_TO_TIMER(1000UL);
 	event = perf_event_create_kernel_counter(hw_attr, cpu, NULL,
-						 pmu_overflow_callback
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0)
-						 ,
+						 pmu_overflow_callback,
 						 NULL
-#endif /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0) ---*/
 	);
 	if (!IS_ERR(event)) {
 		pr_info("NMI profiling enabled, takes one hw-pmu counter.\n");

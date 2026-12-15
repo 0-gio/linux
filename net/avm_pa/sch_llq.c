@@ -43,6 +43,8 @@
 #include <net/pkt_cls.h>
 #endif
 
+#include "include/uapi/avm/avm_pa/pkt_sched_llq.h"
+
 /*  LLQ algorithm.
  *  =======================================
  *  The qdisc contains several classes each has assigned
@@ -592,8 +594,12 @@ static void llq_reset(struct Qdisc *sch)
 	llq_trace("llq_reset: done");
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0)
+#define NLA_POLICY_EXACT_LEN(_len) { .len = _len }
+#endif
+
 static const struct nla_policy llq_policy[TCA_LLQ_MAX + 1] = {
-	[TCA_LLQ_OPTIONS] = { .len = sizeof(struct tc_llq_copt) },
+	[TCA_LLQ_OPTIONS] = NLA_POLICY_EXACT_LEN(sizeof(struct tc_llq_copt)),
 };
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
@@ -812,7 +818,12 @@ static void llq_destroy_class(struct llq_class *cl)
 {
 	llq_trace("llq_destroy_class: start");
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0)
 	qdisc_destroy(cl->q);
+#else
+	qdisc_put(cl->q);
+#endif
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
 	gen_kill_estimator(&cl->tbstats, &cl->rate_est);
 #else

@@ -410,13 +410,12 @@ struct avm_pa_v4_mod_rec {
    u32 daddr;
    u8  tos;
    u8  iphlen;
-   u16 l3crc_update;  /* iphdr checksum */
-   union {
-      u16 sport;
-      u16 id;
-   };
-   u16 dport;
+   u16 l3crc_update; /* iphdr checksum */
+   u16 sport;        /* sport or type & code (xlat) */
+   u16 dport;        /* dport */
+   u16 id;           /* icmp or icmpv6 id */
    u16 l4crc_update; /* tcp|udp checksum */
+   u16 l4crc_update_part; /* tcp|udp partial checksum (only ip addrs) */
    u16 l4crc_offset; /* offsetof(struct udp|tcphdr, check) */
 };
 
@@ -751,6 +750,24 @@ int avm_pa_dev_register(struct net_device *dev);
 int avm_pa_dev_register_ll(struct net_device *dev);
 #define AVM_PA_DEV_REGISTER_LL 1
 
+/**
+ * Skip GRO processing if necessary
+ *
+ * avm_pa cannot handle skb lists created by GRO yet, therefore GRO processing
+ * is skipped. Call this from netif_elide_gro(), or in the same call-sites.
+ * (if netif_elide_gro() is an inline function in netdevice.h, then avm_pa.h cannot
+ *  be included).
+ *
+ * @param devinfo structure indicating the pid to be removed.
+ * @param skb sk_buff that's possibly fed into gro.
+ *
+ * @return true if GRO shall be skipped, otherwise false. *
+ */
+static inline bool avm_pa_dev_elide_gro(struct avm_pa_dev_info *devinfo, struct sk_buff *skb)
+{
+   return devinfo->pid_handle > 0;
+}
+#define AVM_PA_DEV_ELIDE_GRO 1
 
 #ifdef CONFIG_AVM_PA_TX_NAPI
 /*
@@ -1452,12 +1469,6 @@ void avm_pa_filter_packet(PKT *pkt);
  */
 void avm_pa_telefon_state(int state);
 
-/*
- * avm_pa_rtp_running()
- * check whether there is an active rtp session
- */
-bool avm_pa_rtp_running(void);
-
 #define AVM_PA_SELECTOR_INTERFACES 2 /* increment when interfaces are added or removed */
 /**
  * Whether or not a session is selected by the selector list.
@@ -1621,6 +1632,11 @@ static inline int avm_pa_dev_register(struct net_device *net)
 static inline int avm_pa_dev_register_ll(struct net_device *net)
 {
    return 0;
+}
+
+static inline bool avm_pa_dev_elide_gro(struct avm_pa_dev_info *devinfo, struct sk_buff *skb)
+{
+   return false;
 }
 
 static inline int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,

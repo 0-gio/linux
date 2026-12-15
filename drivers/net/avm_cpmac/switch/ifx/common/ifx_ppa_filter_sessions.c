@@ -2,13 +2,9 @@
 #include <linux/module.h>
 #include <linux/inet.h>
 #include <linux/ktime.h>
-#include <avm/pa/avm_pa.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
-#if __has_include(<avm/sammel/simple_proc.h>)
-#include <avm/sammel/simple_proc.h>
-#else
+#include <linux/avm_pa.h>
 #include <linux/simple_proc.h>
-#endif
+#include <linux/avm_pa_ifx_multiplexer.h>
 #include <linux/ip.h>
 
 #define DO_SNAT_MATCH 0
@@ -128,7 +124,7 @@ bool session_matches_rule(struct avm_pa_session *session,
 		case AVM_PA_IPV4: {
 			struct iphdr *iph = hdr;
 			// src match
-			if (DO_SNAT_MATCH && (session->mod.modflags & AVM_PA_MOD_SADDR))
+			if (DO_SNAT_MATCH && (session->mod.v4_mod.flags & AVM_PA_V4_MOD_SADDR))
 				memcpy(tmp_v4, &session->mod.v4_mod.saddr, 4);
 			else
 				memcpy(tmp_v4, &iph->saddr, 4);
@@ -139,7 +135,7 @@ bool session_matches_rule(struct avm_pa_session *session,
 
 
 			// dest match
-			if (session->mod.modflags & AVM_PA_MOD_DADDR)
+			if (session->mod.v4_mod.flags & AVM_PA_V4_MOD_DADDR)
 				memcpy(tmp_v4, &session->mod.v4_mod.daddr, 4);
 			else
 				memcpy(tmp_v4, &iph->daddr, 4);
@@ -154,7 +150,7 @@ bool session_matches_rule(struct avm_pa_session *session,
 		case AVM_PA_PORTS: {
 			__be16 *ports = hdr;
 			// src port match
-			if (DO_SNAT_MATCH && (session->mod.modflags & AVM_PA_MOD_SPORT))
+			if (DO_SNAT_MATCH && (session->mod.v4_mod.flags & AVM_PA_V4_MOD_SPORT))
 				tmp_port = session->mod.v4_mod.sport;
 			else
 				tmp_port = ntohs(ports[0]);
@@ -165,7 +161,7 @@ bool session_matches_rule(struct avm_pa_session *session,
 			}
 
 			// dst port match
-			if (session->mod.modflags & AVM_PA_MOD_DPORT)
+			if (session->mod.v4_mod.flags & AVM_PA_V4_MOD_DPORT)
 				tmp_port = session->mod.v4_mod.dport;
 			else
 				tmp_port = ntohs(ports[1]);

@@ -56,6 +56,11 @@ struct avmnet_hw_config_entry_struct
     avmnet_device_t **avm_devices; 
 };
 
+enum create_type{
+    avmnet_create_regular,
+    avmnet_create_vlan
+};
+
 int avmnet_cfg_register_module(avmnet_module_t *module);
 int avmnet_cfg_unregister_module(avmnet_module_t *module);
 int avmnet_cfg_add_procentry(avmnet_module_t *module, const char *proc_name, const struct file_operations *fops);
@@ -70,10 +75,9 @@ avmnet_module_t *get_mac_by_netdev(const struct net_device *dev);
 avmnet_module_t *get_phy_by_netdev(const struct net_device *dev);
 avmnet_module_t *get_switch_by_netdev(const struct net_device *dev);
 avmnet_device_t *get_avmdev_by_name(const char *dev_name);
-avmnet_device_t *get_avmdev_by_netdev(const struct net_device *dev);
 int avmnet_netdev_open(struct net_device *dev);
 int avmnet_netdev_stop(struct net_device *dev);
-int avmnet_create_netdevices(void);
+int avmnet_create_netdevices(enum create_type mode);
 void avmnet_destroy_netdevice(avmnet_device_t *avm_dev);
 struct workqueue_struct *avmnet_get_workqueue(void);
 

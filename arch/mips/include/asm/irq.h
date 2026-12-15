@@ -11,7 +11,6 @@
 
 #include <linux/linkage.h>
 #include <linux/smp.h>
-#include <linux/irqdomain.h>
 
 #include <asm/mipsmtregs.h>
 
@@ -20,6 +19,7 @@
 #define IRQ_STACK_SIZE			THREAD_SIZE
 #define IRQ_STACK_START			(IRQ_STACK_SIZE - 16)
 
+extern void __init init_IRQ(void);
 extern void *irq_stack[NR_CPUS];
 
 /*
@@ -53,13 +53,12 @@ static inline int irq_canonicalize(int irq)
 #define irq_canonicalize(irq) (irq)	/* Sane hardware, sane code ... */
 #endif
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-asmlinkage void plat_irq_dispatch(struct pt_regs *regs);
-#else
 asmlinkage void plat_irq_dispatch(void);
-#endif
 
 extern void do_IRQ(unsigned int irq);
+
+struct irq_domain;
+extern void do_domain_IRQ(struct irq_domain *domain, unsigned int irq);
 
 extern void arch_init_irq(void);
 extern void spurious_interrupt(void);
@@ -81,5 +80,9 @@ extern int cp0_perfcount_irq;
 extern int cp0_fdc_irq;
 
 extern int get_c0_fdc_int(void);
+
+void arch_trigger_cpumask_backtrace(const struct cpumask *mask,
+				    bool exclude_self);
+#define arch_trigger_cpumask_backtrace arch_trigger_cpumask_backtrace
 
 #endif /* _ASM_IRQ_H */

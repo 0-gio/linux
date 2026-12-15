@@ -90,16 +90,11 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI,
 	/*--- DEB_INFO("%s: MapperId=%u NCCI=%x WindowSize=%u BlockSize=%d (unused): start\n", __func__, MapperId, NCCI, WindowSize, BlockSize); ---*/
 
 	if (MapperId == 0) {
-		DEB_ERR("%s: MapperId == %u invallid\n", __func__, MapperId);
+		DEB_ERR("%s: MapperId == %u invalid\n", __func__, MapperId);
 		return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
 	}
 
 	A = &ApplData[MapperId - 1];
-	if (A->InUse == _entry_not_used_) {
-		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
-		return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
-	}
-
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -191,11 +186,6 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI)
 	}
 
 	A = &ApplData[MapperId - 1];
-	if (A->InUse == _entry_not_used_) {
-		DEB_WARN("%s: MapperId %d not registered\n", __func__, MapperId);
-		return;
-	}
-
 	/*--- wenn es sich um ein release handelt ist A->* anschließend nicht mehr gültig ----*/
 	ApplId     = A->ApplId;
 	CapiSource = A->CapiSource;
@@ -281,11 +271,6 @@ unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsi
 	}
 
 	A = &ApplData[MapperId - 1];
-	if (A->InUse == _entry_not_used_) {
-		DEB_WARN("%s: MapperId %d not registered\n", __func__, MapperId);
-		return NULL;
-	}
-
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -334,11 +319,6 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI)
 	}
 
 	A = &ApplData[MapperId - 1];
-	if (A->InUse == _entry_not_used_) {
-		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
-		return NULL;
-	}
-
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);
@@ -400,10 +380,6 @@ void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data)
 	}
 
 	A = &ApplData[MapperId - 1];
-	if (A->InUse == _entry_not_used_) {
-		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
-		return;
-	}
 
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
@@ -449,11 +425,6 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data)
 	}
 
 	A = &ApplData[MapperId - 1];
-	if (A->InUse == _entry_not_used_) {
-		DEB_ERR("%s: MapperId %d not registered\n", __func__, MapperId);
-		return;
-	}
-
 	appl_lock(A);
 	if (A->InUse == _entry_not_used_) {
 		appl_unlock(A);

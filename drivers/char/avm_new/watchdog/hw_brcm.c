@@ -58,7 +58,7 @@
 #endif
 #include "ar7wdt_private.h"
 
-#define WDT_HZ				50000000 /* Fclk */
+#define WDT_HZ				50000000U /* Fclk */
 #define SECS_TO_WDOG_TICKS(x) ((uint32_t)((x) * WDT_HZ))
 #define MICROSECS_TO_WDOG_TICKS(x) ((uint32_t)((x) * (WDT_HZ/1000000)))
 #define WDOG_TICKS_TO_SECS(x) ((uint32_t)((x) / WDT_HZ))
@@ -289,7 +289,7 @@ irqreturn_t wdt_isr(int irq, void *arg)
 #endif
 
 		_bcm_stop_watchdog();
-		_bcm_start_watchdog(64);
+		_bcm_start_watchdog(SECS_TO_WDOG_TICKS(64));
 
 #ifdef CONFIG_AVM_FASTIRQ
 		/* Interrupt Pending löschen */
@@ -313,12 +313,12 @@ irqreturn_t wdt_isr(int irq, void *arg)
 #ifdef CONFIG_AVM_FASTIRQ
 			prepare_register_for_trap(&regs, &pregs);
 #endif
+			console_verbose();
+			bust_spinlocks(1);
+
 			avm_set_reset_status(RS_NMIWATCHDOG);
 			avm_stack_check(NULL);
 			raw_notifier_call_chain(&nmi_chain, 0, pregs);
-
-			console_verbose();
-			bust_spinlocks(1);
 
 			flush_cache_all();
 			die("HardwareWatchDog - NMI taken", pregs, 0);

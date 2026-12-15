@@ -143,6 +143,14 @@
 #include "../l2tp/l2tp_core.h"
 #endif
 
+#include <linux/smp.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
+#define INIT_CSD(_csd, _func, _info) {*(_csd) = (call_single_data_t){ .func = (_func), .info = (_info), };}
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
+typedef struct call_single_data call_single_data_t;
+#endif
+#endif
+
 /* ------------------------------------------------------------------------ */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
 /* Until 5.0, call_rcu() call_rcu_bh() were semantically different.
@@ -208,9 +216,6 @@ static inline void skb_vlan_tag_clear(struct sk_buff *skb)
 #define kref_read(r) atomic_read(&(r)->refcount)
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
-typedef struct call_single_data call_single_data_t;
-#endif
 
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
 /* See mainline commits:
@@ -891,9 +896,9 @@ static int set_pkt_match(enum avm_pa_framing framing,
    int state = 0;
    u8 *data, *p, *end;
    u32 daddr;
-   u16 uninitialized_var(ethproto); /* not used uninitialized */
-   u16 uninitialized_var(ipproto); /* not used uninitialized */
-   int uninitialized_var(ttl); /* not used uninitialized */
+   u16 ethproto = 0;
+   u16 ipproto = 0;
+   int ttl = 0;
    int full_hdrlen = 0;
 
    data = PKT_DATA(pkt);
@@ -1716,6 +1721,7 @@ static int pa_set_v4_mod_rec(struct avm_pa_v4_mod_rec *mod,
          break;
    }
    mod->l4crc_update = 0;
+   mod->l4crc_update_part = 0;
    if (mod->l4crc_offset) {
       u16 *iports = (u16 *)(in + PA_IPHLEN(iiph));
       u16 *oports = (u16 *)(out + PA_IPHLEN(oiph));
@@ -1730,6 +1736,11 @@ static int pa_set_v4_mod_rec(struct avm_pa_v4_mod_rec *mod,
          if (modflags & AVM_PA_MOD_ADDRS)
             modflags |= AVM_PA_MOD_L4_CSUM;
          mod->sport = oports[0];
+         /* PARTIAL_CSUM case: tcph->check is prepared with IP addrs (pre-NAT),
+          * checksum is will be computed over tcp (header + payload) so ports
+          * must not be included in the update mask.
+          */
+         mod->l4crc_update_part = hcsum_fold(l4_check);
          if (iports[0] != oports[0]) {
             modflags |= AVM_PA_MOD_SPORT|AVM_PA_MOD_L4_CSUM;
             l4_check = hcsum_u16(l4_check, iports[0], oports[0]);
@@ -1784,7 +1795,7 @@ static void pa_do_v4_mod_rec(struct avm_pa_v4_mod_rec *mod, u16 modflags,
       csum = ports[mod->l4crc_offset>>1];
       if (csum || iph->protocol != IPPROTO_UDP) {
          if (partial_csum) {
-            ports[mod->l4crc_offset>>1] = hcsum_fold(hcsum_add(csum, mod->l4crc_update));
+            ports[mod->l4crc_offset>>1] = hcsum_fold(hcsum_add(csum, mod->l4crc_update_part));
          } else {
             sum = hcsum_prepare(csum);
             ports[mod->l4crc_offset>>1] = hcsum_finish(hcsum_add(sum, mod->l4crc_update));
@@ -3304,41 +3315,8 @@ pa_session_update(struct avm_pa_session *session)
    session->endtime = jiffies + session->timeout;
 }
 
-/**
- * @brief Broadcom only function
- *
- * @param session session which is activated and must possess nf_conn entry
- * @param pkt     struct sk_buff * with set nf_conn entry
- */
-static inline void
-pa_brcm_conntrack(struct avm_pa_session *session __maybe_unused, PKT *pkt __maybe_unused)
-{
-#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK) && defined(CONFIG_AVM_PA_GENERIC_CT_PP_SUPPORT))
-   /*
-    * If the hw_pa in this case flow cache is turned on:
-    * - register the struct generic_ct * of the datapipe flow
-    *   at the struct nf_conn * of the netfilter connection
-    * - save the struct nf_conn * in the avm_pa session
-    *
-    * Note: struct nf_conn* allocated in nf_conntrack_in()
-    */
-   if (skb_nfct(pkt) && (AVM_PA_PKTTYPE_IPPROTO(AVM_PKT_INFO(pkt)->match.pkttype) == IPPROTO_TCP
-      ||   AVM_PA_PKTTYPE_IPPROTO(AVM_PKT_INFO(pkt)->match.pkttype) == IPPROTO_UDP)) {
-      struct nf_conn *ctrack;
-      nf_conntrack_get(skb_nfct(pkt));
-      ctrack = (struct nf_conn *) skb_nfct(pkt);
-      /* another session may set it, check if it belongs to an old datapipe flow*/
-      if (ctrack->generic_ct == NULL || ctrack->generic_ct != session->generic_ct) {
-         generic_ct_put(ctrack->generic_ct);
-         ctrack->generic_ct = generic_ct_get(session->generic_ct);
-      }
-      session->ct = ctrack;
-   }
-#endif
-}
-
 static int
-pa_session_activate(struct avm_pa_session *session, PKT *pkt)
+pa_session_activate(struct avm_pa_session *session)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *ipid, *epid;
@@ -3373,8 +3351,6 @@ pa_session_activate(struct avm_pa_session *session, PKT *pkt)
       if (session->generic_ct) {
          u32 session_handle = (u32)session->session_handle;
          generic_ct_sessionid_set(session->generic_ct, session->generic_ct_dir, (void *)session_handle);
-         if (!ctx->hw_ppa_disabled)
-            pa_brcm_conntrack(session, pkt);
       }
 #endif
       /* The sessions is now permanent, so are the sessions references to the pids. */
@@ -4522,13 +4498,22 @@ pa_rps_ipi_task(unsigned long data)
    rps->rx_rps_ipis++;
    /* This eventually calls pa_rps_dequeue_task() above through a
     * tasklet on another CPU.
-    * Carefully avoid issuing an ipi if there is one in-flight already,
-    * in this case the async call would block, risking a dead lock.
+    *
+    * On older kernels, carefully avoid issuing an ipi if there is one in-flight
+    * already. In this case the async call would block, risking a dead lock.
     * smp_call_function_single_async() sets csd.flags to CSD_FLAG_LOCK
     * internally to detect repeated calls itself, so we just re-use that
-    * instead of maintaining our own guard. */
-   if (rps->csd.flags == 0)
-      smp_call_function_single_async(tcpu, &rps->csd);
+    * instead of maintaining our own guard.
+    *
+    * Beginning with 5.7 the kernel checks this on its own and indicates
+    * in-flight ipi requests by returning -EBUSY.
+    */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
+   if (rps->csd.flags)
+      return;
+#endif
+
+   smp_call_function_single_async(tcpu, &rps->csd);
 }
 
 static inline void
@@ -4571,7 +4556,7 @@ pa_rps_forward(struct avm_pa_session *session, struct sk_buff *skb)
       tcpu = session->rps_cpu - 1;
    /* Ensure new CPU is online and usable. */
    tcpu = cpumask_next(tcpu-1, cpu_online_mask);
-   if (unlikely(tcpu >= min(CONFIG_AVM_PA_RPS_QUEUES, nr_cpu_ids)))
+   if (unlikely(tcpu >= min_t(u32, CONFIG_AVM_PA_RPS_QUEUES, nr_cpu_ids)))
       tcpu = cpumask_first(cpu_online_mask);
 
    BUG_ON(tcpu >= CONFIG_AVM_PA_RPS_QUEUES);
@@ -5666,6 +5651,25 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          session->generic_ct_dir = SKB_GENERIC_CT_DIR(pkt);
          /* don't do generic_ct_sessionid_set() yet because the session is not
           * activated yet, so don't use the session_handle yet */
+
+#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK) && defined(CONFIG_AVM_PA_GENERIC_CT_PP_SUPPORT))
+         /*
+          * If the hw_pa in this case flow cache is turned on:
+          * - register the struct generic_ct * of the datapipe flow
+          *   at the struct nf_conn * of the netfilter connection
+          * - save the struct nf_conn * in the avm_pa session
+          *
+          * Note: struct nf_conn* allocated in nf_conntrack_in()
+          */
+         if (!ctx->hw_ppa_disabled && skb_nfct(pkt) && (AVM_PA_PKTTYPE_IPPROTO(info->match.pkttype) == IPPROTO_TCP
+            ||   AVM_PA_PKTTYPE_IPPROTO(info->match.pkttype) == IPPROTO_UDP)) {
+            struct nf_conn *ctrack;
+            nf_conntrack_get(skb_nfct(pkt));
+            ctrack = (struct nf_conn *) skb_nfct(pkt);
+            ctrack->generic_ct = generic_ct_get(SKB_GENERIC_CT(pkt));
+            session->ct = (struct nf_conn *) skb_nfct(pkt);
+         }
+#endif
       }
 #endif
 
@@ -5754,7 +5758,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       /* activate guarantees that only one session of a kind exists but it also
        * hands over the session to the lookup so that newer packets (perhaps
        * on another CPU) can already use this session before we return */
-      ret = pa_session_activate(session, pkt);
+      ret = pa_session_activate(session);
       if (ret != AVM_PA_TX_SESSION_ADDED)
          goto out;
 
@@ -6360,6 +6364,8 @@ static void pa_show_pids(pa_fprintf fprintffunc, void *arg)
                              pid->tx_channel_activated ? 1 : 0);
       }
 
+      if (!pid->bridging_ok)
+         (*fprintffunc)(arg, INDENT "bridging disabled\n");
       if (ecfg->pid_group)
          (*fprintffunc)(arg, INDENT "pid_group %d\n", ecfg->pid_group);
       if (ecfg->rx_slow)
@@ -6573,6 +6579,7 @@ bool
 avm_pa_pid_set_bridging(avm_pid_handle pid_handle, bool bridging_ok)
 {
    struct avm_pa_pid *pid = pa_pid_get_pid(pid_handle);
+   struct avm_pa_pid *ingress_pid;
    bool ret;
 
    if (!pid) {
@@ -6580,9 +6587,24 @@ avm_pa_pid_set_bridging(avm_pid_handle pid_handle, bool bridging_ok)
       return false;
    }
 
-   ret = pid->bridging_ok;
+   /* Usually the same pid (pid->ingress_pid_handle == pid->pid_handle) */
+   ingress_pid = pa_pid_get_pid(pid->ingress_pid_handle);
+   if (!ingress_pid) {
+      pr_err("%s: ingress pid %u not registered\n", __func__, pid->ingress_pid_handle);
+      pa_pid_put(pid_handle);
+      return false;
+   }
 
+   /* Set on the ingress pid as well. We don't want the ingress_pid to create
+    * bridging sessions if we disallow it here. The ingress_pid machanism is an
+    * optimization (for larger bypass and to allow for HW offloading) and shouldn't
+    * create different types of session.
+    */
+   ret = pid->bridging_ok;
    pid->bridging_ok = bridging_ok;
+   ingress_pid->bridging_ok = bridging_ok;
+
+   pa_pid_put(ingress_pid->pid_handle);
    pa_pid_put(pid_handle);
 
    return ret;
@@ -6995,7 +7017,7 @@ static void pa_show_brief(pa_fprintf fprintffunc, void *arg)
    unsigned free_egress = 0;
    struct hlist_node *node;
 
-   (*fprintffunc)(arg, "Version        : For ");
+   (*fprintffunc)(arg, "Version        :  " AVM_PA_VERSION " on ");
    pa_show_linux_banner(fprintffunc, arg);
 
    pa_show_brief_status_header(fprintffunc, arg);
@@ -7004,7 +7026,7 @@ static void pa_show_brief(pa_fprintf fprintffunc, void *arg)
    hlist_for_each(node, &ctx->egress_freelist)
       ++free_egress;
 
-   (*fprintffunc)(arg, "Egress pool    : %u/%u\n",
+   (*fprintffunc)(arg, "Egress pool    : %u/%zd\n",
                        free_egress, ARRAY_SIZE(pa_data.egress_pool));
    (*fprintffunc)(arg, "Rx pkts/secs   : %lu\n",
                        (unsigned long)ctx->stats.rx_pps);
@@ -7040,7 +7062,7 @@ pa_show_memory(pa_fprintf fprintffunc, void *arg)
 
    pa_show_brief_status_header(fprintffunc, arg);
 
-#define FMT "%4zd.%02d KB"
+#define FMT "%4zd.%02zd KB"
 #define ARG(x) (x)/1000, ((x)%1000)/10
 
    (*fprintffunc)(arg, "avm_pa_global  : " FMT "\n", ARG(sizeof(struct avm_pa_global)));
@@ -7460,25 +7482,6 @@ void avm_pa_telefon_state(int state)
    pr_info("avm_pa: avm_pa_telefon_state\n");
 }
 EXPORT_SYMBOL(avm_pa_telefon_state);
-
-bool avm_pa_rtp_running(void)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_session *session;
-   struct avm_pa_session_list *list = &ctx->sess_list[AVM_PA_LIST_ACTIVE];
-
-   /* called from process context */
-   rcu_read_lock_bh();
-   list_for_each_entry_rcu(session, &list->sessions, session_list) {
-      if (avm_pa_first_egress(session)->type == avm_pa_egresstype_rtp) {
-         rcu_read_unlock_bh();
-         return true;
-      }
-   }
-   rcu_read_unlock_bh();
-   return false;
-}
-EXPORT_SYMBOL(avm_pa_rtp_running);
 
 /* ------------------------------------------------------------------------ */
 /* ------- packet rate estimater ------------------------------------------ */
@@ -8766,9 +8769,7 @@ int __init avm_pa_init(void)
       ctx->rps[i].r = kmalloc_array(PA_RPS_REVERSE_SIZE, sizeof(struct sk_buff *), GFP_KERNEL);
       tasklet_init(&ctx->rps[i].ipi_task, pa_rps_ipi_task, (unsigned long) &ctx->rps[i]);
       tasklet_init(&ctx->rps[i].dequeue_task, pa_rps_dequeue_task, (unsigned long) &ctx->rps[i]);
-      ctx->rps[i].csd.func = (smp_call_func_t) tasklet_schedule;
-      ctx->rps[i].csd.info = &ctx->rps[i].dequeue_task;
-      ctx->rps[i].csd.flags = 0;
+      INIT_CSD(&ctx->rps[i].csd, (smp_call_func_t) tasklet_schedule, &ctx->rps[i].dequeue_task);
 
       if (!ctx->rps[i].r) {
          pr_crit("RPS disabled due to kmalloc failure");

@@ -26,7 +26,7 @@
 #endif
 
 #if defined(CONFIG_AVM_LED_EVENTS)
-#include <linux/avm_led_event.h>
+#include <avm/event/led.h>
 #if ((LED_EVENT_VERSION <= 2) && (LED_EVENT_SUBVERSION < 12))
 #error we dont support legacy led events
 #endif
@@ -435,18 +435,14 @@ static int
 avmnet_netdev_event_handler(struct notifier_block *ev_block,
 			    unsigned long event, void *ptr)
 {
-#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
-	struct net_device *dev = ptr;
-#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
-#endif
 
 	if (!dev)
 		return NOTIFY_DONE;
 
-	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
-		 __func__, event, (unsigned int)dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%p; dev->name: \"%s\"\n",
+		 __func__, event, dev, dev->name);
 
 	switch (event) {
 	case NETDEV_UP:
@@ -474,12 +470,8 @@ static int
 avmnet_netdev_plc_event_handler(struct notifier_block *ev_block,
 				unsigned long event, void *ptr)
 {
-#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
-	struct net_device *dev = ptr;
-#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
-#endif
 
 	if (!dev)
 		return NOTIFY_DONE;
@@ -487,8 +479,8 @@ avmnet_netdev_plc_event_handler(struct notifier_block *ev_block,
 	if (strcmp(dev->name, "plc"))
 		return NOTIFY_DONE;
 
-	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
-		 __func__, event, (unsigned int)dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%p; dev->name: \"%s\"\n",
+		 __func__, event, dev, dev->name);
 
 	if (plc_reset_gpio == -1) {
 		pr_err("[%s] Cannot reset plc as plc_reset_gpio is not set\n",

@@ -260,12 +260,15 @@ pa_sg_group_mng_exit(void)
 {
 	struct pa_sg_group *group;
 	unsigned short groupid;
+	unsigned long flags __maybe_unused;
 
+	AVM_PA_SG_LOCK(flags);
 	for (groupid = 0; groupid < AVM_PA_MAX_SESSIONGROUP; groupid++) {
 		group = pa_sg_group_get(groupid);
 		if (group)
 			pa_sg_group_remove_sessions(group);
 	}
+	AVM_PA_SG_UNLOCK(flags);
 }
 
 /* -------- session ------------------------------------------------------- */
@@ -373,6 +376,7 @@ pa_sg_session_remove_groups(struct avm_pa_session *session)
 	struct pa_sg_id *p;
 	int adjust_per_packet;
 	ktime_t now;
+	unsigned long flags __maybe_unused;
 
 	if (hlist_empty(&session->groups))
 		return;
@@ -381,6 +385,7 @@ pa_sg_session_remove_groups(struct avm_pa_session *session)
 	pa_sg_add_session_stats(session, &counter, 0);
 	adjust_per_packet = pa_sg_session_get_egress_ajdust(session);
 
+	AVM_PA_SG_LOCK(flags);
 	hlist_for_each_entry_safe(p, tmp, &session->groups, id_list) {
 		group = pa_sg_group_get(p->u.groupid);
 		if (group) {
@@ -395,6 +400,7 @@ pa_sg_session_remove_groups(struct avm_pa_session *session)
 		hlist_del(&p->id_list);
 		pa_sg_id_free(p);
 	}
+	AVM_PA_SG_UNLOCK(flags);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -466,11 +472,7 @@ void avm_pa_sg_session_link(struct avm_pa_session *session,
 
 void avm_pa_sg_session_unlink(struct avm_pa_session *session)
 {
-	unsigned long flags __maybe_unused;
-
-	AVM_PA_SG_LOCK(flags);
 	pa_sg_session_remove_groups(session);
-	AVM_PA_SG_UNLOCK(flags);
 }
 
 void avm_pa_sg_show_session(struct avm_pa_session *session,
@@ -586,12 +588,15 @@ EXPORT_SYMBOL(avm_pa_sg_restart);
 
 int avm_pa_sg_set_count_egress(unsigned short groupid, bool enable)
 {
+	unsigned long flags __maybe_unused;
 	struct pa_sg_group *group;
 
+	AVM_PA_SG_LOCK(flags);
 	group = pa_sg_group_get(groupid);
-	if (group == NULL)
-		return -1;
-	group->count_egress = enable;
+	if (group)
+		group->count_egress = enable;
+	AVM_PA_SG_UNLOCK(flags);
+
 	return 0;
 }
 EXPORT_SYMBOL(avm_pa_sg_set_count_egress);
@@ -605,13 +610,15 @@ int avm_pa_sg_get_stats(unsigned short groupid,
 	struct pa_sg_id *p;
 	int adjust_per_packet;
 
+	AVM_PA_SG_LOCK(flags);
 	group = pa_sg_group_get(groupid);
-	if (group == NULL)
+	if (group == NULL) {
+		AVM_PA_SG_UNLOCK(flags);
 		return -1;
+	}
 
 	*counter = group->closed;
 
-	AVM_PA_SG_LOCK(flags);
 	hlist_for_each_entry(p, &group->sessions, id_list) {
 		session = pa_sg_session_get(p->u.sessionid);
 		if (session) {
@@ -728,7 +735,9 @@ static void pa_show_groupclosed(pa_fprintf fprintffunc, void *arg)
 	struct pa_sg_group *group;
 	unsigned short groupid;
 	ktime_t now = ktime_get_boottime();
+	unsigned long flags __maybe_unused;
 
+	AVM_PA_SG_LOCK(flags);
 	fprintffunc(arg, "     %20s %20s %10s %24s\n",
 			"Bytes", "Pkts", "Age", "Multicast Bytes/Pkts");
 	for (groupid = 0; groupid < AVM_PA_MAX_SESSIONGROUP; groupid++) {
@@ -743,6 +752,7 @@ static void pa_show_groupclosed(pa_fprintf fprintffunc, void *arg)
 					group->closed.multicast_bytes,
 					group->closed.multicast_pkts);
 	}
+	AVM_PA_SG_UNLOCK(flags);
 }
 
 static int groupclosed_show(struct seq_file *m, void *v)
@@ -771,7 +781,9 @@ static void pa_show_pa_sg_group(pa_fprintf fprintffunc, void *arg)
 	struct pa_sg_group *group;
 	unsigned short groupid;
 	struct pa_sg_id *id;
+	unsigned long flags __maybe_unused;
 
+	AVM_PA_SG_LOCK(flags);
 	fprintffunc(arg, "%lu active ids\n", pa_sg_glob.id_count);
 	for (groupid = 0; groupid < AVM_PA_MAX_SESSIONGROUP; groupid++) {
 		group = pa_sg_group_get(groupid);
@@ -783,6 +795,7 @@ static void pa_show_pa_sg_group(pa_fprintf fprintffunc, void *arg)
 		}
 		fprintffunc(arg, "\n");
 	}
+	AVM_PA_SG_UNLOCK(flags);
 }
 
 static int pa_sg_group_show(struct seq_file *m, void *v)

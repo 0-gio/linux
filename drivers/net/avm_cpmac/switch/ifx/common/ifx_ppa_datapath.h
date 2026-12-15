@@ -26,7 +26,7 @@
 **  2 SEP 2009  Xu Liang        Initiate Version
 *******************************************************************************/
 
-#include <avm/net/ifx_ppa_ppe_hal.h>
+#include <net/ifx_ppa_ppe_hal.h>
 
 #ifdef CONFIG_IFX_PPA_PORT_SEPARATION
 #define LAN_SKB_MARK(skb,header) skb->mark = (header->sppid + 1 ) << 29

@@ -7,6 +7,7 @@
 #include <avm/event/event.h>
 #include <linux/slab.h>
 #include <asm/cacheflush.h>
+#include <asm/io.h>
 
 #if defined(CONFIG_ARM)
 #include <mach/system.h>

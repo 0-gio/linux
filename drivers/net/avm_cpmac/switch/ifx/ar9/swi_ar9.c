@@ -31,12 +31,12 @@
 #include <ifx_rcu.h>
 #include <ifx_dma_core.h>
 #include <ifx_gpio.h>
-#include <avm/net/ifx_ppa_api.h>
+#include <net/ifx_ppa_api.h>
 
 #ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#include <avm/pa/avm_pa_hw.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <linux/avm_pa.h>
+#include <linux/avm_pa_hw.h>
+#include <linux/avm_pa_ifx_multiplexer.h>
 #endif
 
 #include <avmnet_module.h>
@@ -226,7 +226,7 @@ static inline void dump_buffer(const char *prefix, char *pData, u32 len){
 
 #define PA_MAC_TABLE_SIZE               512
 
-static int avmnet_ar9_pce_add_session(struct avm_pa_session *avm_session, struct sk_buff *skb);
+static int avmnet_ar9_pce_add_session(struct avm_pa_session *avm_session);
 static int avmnet_ar9_pce_remove_session(struct avm_pa_session *avm_session);
 void avmnet_ar9_remove_session_entry(struct avmnet_ar9_pa_session *session);
 static int pa_sessions_open(struct inode *inode, struct file *file);
@@ -1903,7 +1903,7 @@ static avmnet_device_t* get_avm_dev_from_pid(avm_pid_handle pid)
     avmdev = NULL;
     while(i < MAX_ETH_INF){
         if(avm_devices[i] &&
-                ( pid == AVM_PA_DEVINFO(avm_devices[i]->device)->pid_handle)){
+                ( pid == avm_devices[i]->device->avm_pa.devinfo.pid_handle)){
             avmdev = avm_devices[i];
             break;
         }
@@ -2015,7 +2015,7 @@ static int add_pa_mac_entry(struct mac_entry entry)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static int avmnet_ar9_pce_add_session(struct avm_pa_session *avm_session, struct sk_buff *skb)
+static int avmnet_ar9_pce_add_session(struct avm_pa_session *avm_session)
 {
     unsigned int i, negress;
     int mac_nr;

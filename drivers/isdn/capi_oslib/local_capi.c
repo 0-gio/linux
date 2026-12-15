@@ -11,9 +11,9 @@
 #include <linux/delay.h>
 #pragma GCC pop_options
 
+#include "debug.h"
 #include <avm/capi_oslib/new.h>
 #include <avm/capi_oslib/oslib.h>
-#include "debug.h"
 #include "consts.h"
 #include "appl.h"
 #include "ca.h"
@@ -389,8 +389,8 @@ unsigned int LOCAL_CAPI_PUT_MESSAGE(enum _capi_source capi_source,
 	struct _local_capi_appl *LA;
 
 #if defined(OSLIB_DEBUG)
-	CapiTrace(CapiMessage, printk);
-#endif/*--- #if defined(OSLIB_DEBUG) ---*/
+	CapiTrace(CapiMessage);
+#endif
 	LA = get_local_capi_appl(capi_source, ApplId, _entry_in_use_, _entry_in_use_, &error);
 	if (LA == NULL) {
 		return error;
@@ -521,11 +521,9 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source,
 		put_local_capi_appl(LA);
 		return ERR_QueueEmpty;
 	}
-	{
 #if defined(OSLIB_DEBUG)
-		CapiTrace(*pCapiMessage, printk);
-#endif/*--- #if defined(OSLIB_DEBUG) ---*/
-	}
+	CapiTrace(*pCapiMessage);
+#endif
 	put_local_capi_appl(LA);
 	return ERR_NoError;
 }

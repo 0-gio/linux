@@ -953,7 +953,7 @@ find_selector(const char *label, const char *prefix)
 
 #define MAX_SELECTOR_STRING_SIZE 1024
 
-static int
+static ssize_t
 parse_selectors(struct list_head *list,
 		int argc, const char **argv,
 		gfp_t gfp_mask)
@@ -1025,7 +1025,7 @@ out:
 	return ret;
 }
 
-int
+ssize_t
 avm_pa_parse_selector(struct list_head *selector_list,
 		      const char *buffer, gfp_t gfp_mask)
 {

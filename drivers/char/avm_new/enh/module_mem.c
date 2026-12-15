@@ -345,13 +345,6 @@ static inline void __init mark_space_executable(void *start, unsigned long size)
 
 #endif
 
-/*
- * Use memblock iff available and the reservations will be persistent.
- *
- * On some platforms that still provide bootmem memblock allocation may not
- * survive the boot process. This is indicated by CONFIG_ARCH_DISCARD_MEMBLOCK,
- * therefore we can not use this allocator and fall back to bootmem.
- */
 #if USE_MEMBLOCK
 
 static __init phys_addr_t find_low_mem(phys_addr_t size)
@@ -569,12 +562,11 @@ void __init avm_module_mem_init(void)
 	 * requires the use of module_mem. Otherwise hard to debug crashes will
 	 * occur later on.
 	 *
-	 * Therefore simply set strict_mode to one, to disallow loading
-	 * whitelisted modules in non-module_mem memory.
+	 * Therefore simply panic the kernel, to fail early when the can not be used.
 	 */
 	if (module_mem_has_whitelist()) {
-		pr_info("Using whitelist, set default strict_mode=1\n");
-		strict_mode = 1;
+		strict_mode = 2;
+		pr_info("Using whitelist, set default strict_mode=%d\n", strict_mode);
 	}
 
 	return;
@@ -988,7 +980,7 @@ char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr)
 		goto not_found;
 
 	len = snprintf(buff, end - buff, "0x%08lx (%s + 0x%lx)   [%s]", addr,
-		       space->name, addr - (unsigned int)space->base,
+		       space->name, addr - (unsigned long)space->base,
 		       space->name);
 
 out:
@@ -1035,7 +1027,7 @@ unsigned long get_modulealloc_area(unsigned long addr, char **module_name,
 		name = (char *)space->name;
 		_size = space->size;
 		_allocated = atomic_read(&space->alloc);
-		_addr = (unsigned int)space->base;
+		_addr = (unsigned long)space->base;
 
 		pr_debug(
 			"%s: 0x%0lx - is [%s] in range %0lx - %0lx allocated=%u\n",
@@ -1043,7 +1035,7 @@ unsigned long get_modulealloc_area(unsigned long addr, char **module_name,
 	} else if (avm_module_mem_contains((void *)addr)) {
 		/*--- reserved but now never allocated ---*/
 		_size = module_mem_free_size;
-		_addr = (unsigned int)module_mem_free_next;
+		_addr = (unsigned long)module_mem_free_next;
 	}
 	if (module_name)
 		*module_name = name;

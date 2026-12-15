@@ -138,7 +138,7 @@ struct node_permissions node_perm_tbl[] = {
 	{AVM_EVENT_TFFS_NODE_PRIMARY,  FLASH_FS_ID_CRASH_LOG,  FLASH_FS_ID_PANIC_LOG,  NODE_PERM_READ | NODE_PERM_WRITE },
 	{AVM_EVENT_TFFS_NODE_PRIMARY, FLASH_FS_ID_USER_LOG, FLASH_FS_ID_USER_LOG, NODE_PERM_READ | NODE_PERM_WRITE },
 
-#if defined(CONFIG_TFFS_DEV_REMOTE_LIMITED)
+#if defined(CONFIG_TFFS_DEV_SERVER_RESTRICTED)
 	/* read-only on everything else */
 	{AVM_EVENT_TFFS_NODE_ATOM, FLASH_FS_ID_SEGMENT + 1, FLASH_FS_ID_LAST, NODE_PERM_READ },
 	{AVM_EVENT_TFFS_NODE_ARM,  FLASH_FS_ID_SEGMENT + 1, FLASH_FS_ID_LAST, NODE_PERM_READ },
@@ -661,7 +661,7 @@ static void handle_read(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg)
 			goto send_err;
 		}
 #endif
-		buff = (unsigned char *)ioremap_nocache(io_addr - REMOTE_MEM_OFFSET,
+		buff = (unsigned char *)ioremap(io_addr - REMOTE_MEM_OFFSET,
 							msg->call.read.len);
 		if (buff == NULL) {
 			pr_err("[%s] mapping remote buffer at 0x%08lx failed!\n", __func__,
@@ -771,7 +771,7 @@ static void handle_write(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg)
 	buff = NULL;
 	if (io_addr != 0) {
 		// map foreign buffer
-		buff = (unsigned char *)ioremap_nocache(io_addr - REMOTE_MEM_OFFSET, write_len);
+		buff = (unsigned char *)ioremap(io_addr - REMOTE_MEM_OFFSET, write_len);
 		if (buff == NULL) {
 			pr_err("[%s] mapping remote buffer failed!\n", __func__);
 			result = -EIO;
@@ -1109,7 +1109,7 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 
 	// map foreign buffer
 	buff_len = msg->call.paniclog.len;
-	buff = ioremap_nocache(io_addr - REMOTE_MEM_OFFSET, buff_len);
+	buff = ioremap(io_addr - REMOTE_MEM_OFFSET, buff_len);
 
 	if (buff == NULL) {
 		pr_err("[%s] mapping remote buffer failed!\n", __func__);
