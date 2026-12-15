@@ -1,0 +1,4 @@
+digraph structs {
+	compound=true;
+	rankdir=LR;
+}
