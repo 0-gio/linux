@@ -31,12 +31,12 @@
 #include <ifx_rcu.h>
 #include <ifx_dma_core.h>
 #include <ifx_gpio.h>
-#include <net/ifx_ppa_api.h>
+#include <avm/net/ifx_ppa_api.h>
 
 #ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#include <linux/avm_pa_hw.h>
-#include <linux/avm_pa_ifx_multiplexer.h>
+#include <avm/pa/avm_pa.h>
+#include <avm/pa/avm_pa_hw.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #endif
 
 #include <avmnet_module.h>
@@ -1903,7 +1903,7 @@ static avmnet_device_t* get_avm_dev_from_pid(avm_pid_handle pid)
     avmdev = NULL;
     while(i < MAX_ETH_INF){
         if(avm_devices[i] &&
-                ( pid == avm_devices[i]->device->avm_pa.devinfo.pid_handle)){
+                ( pid == AVM_PA_DEVINFO(avm_devices[i]->device)->pid_handle)){
             avmdev = avm_devices[i];
             break;
         }

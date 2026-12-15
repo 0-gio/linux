@@ -19,13 +19,6 @@
 #include <asm/processor.h>
 #include <linux/osq_lock.h>
 
-struct pid;
-
-struct callerinfo {
-	struct pid	    *pid;
-	unsigned long	    ip;
-};
-
 /*
  * Simple, straightforward mutexes with strict semantics:
  *
@@ -66,8 +59,6 @@ struct mutex {
 	struct optimistic_spin_queue osq; /* Spinner MCS lock */
 #endif
 #ifdef CONFIG_DEBUG_MUTEXES
-	struct callerinfo	owner_info;
-	spinlock_t		owner_lock;
 	void			*magic;
 #endif
 #ifdef CONFIG_DEBUG_LOCK_ALLOC
@@ -83,7 +74,6 @@ struct mutex_waiter {
 	struct list_head	list;
 	struct task_struct	*task;
 #ifdef CONFIG_DEBUG_MUTEXES
-	struct mutex		*lock;
 	void			*magic;
 #endif
 };
@@ -107,12 +97,6 @@ do {							\
 	__mutex_init((mutex), #mutex, &__key);		\
 } while (0)
 static inline void mutex_destroy(struct mutex *lock) {}
-static inline int debug_mutex_task_blocked_by(struct task_struct *task,
-					      struct callerinfo *owner_info)
-{
-	return -ENOSYS;
-}
-#define show_blocking_mutex_holder(task)		do { } while (0)
 #endif
 
 #ifdef CONFIG_DEBUG_LOCK_ALLOC

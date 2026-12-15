@@ -21,7 +21,6 @@ extern avmnet_module_t hw222_gmac0,
                        hw222_ath_switch, 
                        hw222_ath_switch_wan, 
                        hw222_module_eth0, 
-                       hw222_module_eth1, 
                        hw222_module_plc;
 
 avmnet_device_t avmnet_hw222_avm_device_0 ____cacheline_aligned =
@@ -43,6 +42,11 @@ avmnet_device_t avmnet_hw222_avm_device_0 ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_ar8337_rmon_cnt,
+                        },
 };
 
 avmnet_device_t avmnet_hw222_avm_device_plc ____cacheline_aligned =
@@ -64,6 +68,11 @@ avmnet_device_t avmnet_hw222_avm_device_plc ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_ar8337_rmon_cnt,
+                        },
 };
 
 

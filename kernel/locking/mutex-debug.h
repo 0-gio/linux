@@ -29,28 +29,12 @@ extern void debug_mutex_init(struct mutex *lock, const char *name,
 
 static inline void mutex_set_owner(struct mutex *lock)
 {
-	struct callerinfo *oi = &lock->owner_info;
-
-	WRITE_ONCE(lock->owner, current);
-
-	spin_lock(&lock->owner_lock);
-	put_pid(oi->pid);
-	oi->pid = get_task_pid(current, PIDTYPE_PID);
-	oi->ip = _RET_IP_;
-	spin_unlock(&lock->owner_lock);
+	lock->owner = current;
 }
 
 static inline void mutex_clear_owner(struct mutex *lock)
 {
-	struct callerinfo *oi = &lock->owner_info;
-
-	WRITE_ONCE(lock->owner, NULL);
-
-	spin_lock(&lock->owner_lock);
-	put_pid(oi->pid);
-	oi->pid = NULL;
-	oi->ip = 0;
-	spin_unlock(&lock->owner_lock);
+	lock->owner = NULL;
 }
 
 #define spin_lock_mutex(lock, flags)			\

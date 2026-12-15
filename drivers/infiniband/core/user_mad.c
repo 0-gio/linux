@@ -49,7 +49,6 @@
 #include <linux/sched.h>
 #include <linux/semaphore.h>
 #include <linux/slab.h>
-#include <linux/nospec.h>
 
 #include <asm/uaccess.h>
 
@@ -211,7 +210,6 @@ static void send_handler(struct ib_mad_agent *agent,
 }
 
 static void recv_handler(struct ib_mad_agent *agent,
-			 struct ib_mad_send_buf *send_buf,
 			 struct ib_mad_recv_wc *mad_recv_wc)
 {
 	struct ib_umad_file *file = agent->context;
@@ -342,11 +340,6 @@ static ssize_t ib_umad_read(struct file *filp, char __user *buf,
 		return -EINVAL;
 
 	mutex_lock(&file->mutex);
-
-	if (file->agents_dead) {
-		mutex_unlock(&file->mutex);
-		return -EIO;
-	}
 
 	while (list_empty(&file->recv_list)) {
 		mutex_unlock(&file->mutex);
@@ -490,7 +483,7 @@ static ssize_t ib_umad_write(struct file *filp, const char __user *buf,
 
 	agent = __get_agent(file, packet->mad.hdr.id);
 	if (!agent) {
-		ret = -EIO;
+		ret = -EINVAL;
 		goto err_up;
 	}
 
@@ -849,14 +842,11 @@ static int ib_umad_unreg_agent(struct ib_umad_file *file, u32 __user *arg)
 
 	if (get_user(id, arg))
 		return -EFAULT;
-	if (id >= IB_UMAD_MAX_AGENTS)
-		return -EINVAL;
 
 	mutex_lock(&file->port->file_mutex);
 	mutex_lock(&file->mutex);
 
-	id = array_index_nospec(id, IB_UMAD_MAX_AGENTS);
-	if (!__get_agent(file, id)) {
+	if (id >= IB_UMAD_MAX_AGENTS || !__get_agent(file, id)) {
 		ret = -EINVAL;
 		goto out;
 	}

@@ -11,12 +11,11 @@ obj-$(CONFIG_VR9)	+= 7port/
 obj-$(CONFIG_AR10)	+= ar10/ 
 obj-$(CONFIG_AR10)	+= 7port/ 
 
+obj-$(CONFIG_VR9)	+= 7port/ 
 obj-y				+= common/ 
 
 ifneq ($(VERSION), 2)
 # kernel 2.6.32 has vectoring module in kernel source tree
 obj-$(CONFIG_PTM_VECTORING)		+= vectoring/
 endif
-
-obj-y		+= eth_oam/
 

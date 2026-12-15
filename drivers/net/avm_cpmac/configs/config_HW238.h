@@ -20,6 +20,8 @@ avmnet_device_t avmnet_hw238_avm_device_0 ____cacheline_aligned =
    .device            = NULL,
    .device_name       = "eth0",
    .external_port_no  = 255,
+   /* Emulate vlan offloading, a requirement for bridged vlan avm_pa sessions. */
+   .net_dev_features  = NETIF_F_HW_VLAN_CTAG_RX | NETIF_F_HW_VLAN_CTAG_TX,
    .device_ops        = {
                           /*--- .ndo_get_stats        = athr_gmac_get_stats, ---*/
                           .ndo_open             = avmnet_netdev_open,

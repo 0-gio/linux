@@ -18,10 +18,6 @@
 #	define NR_ANON_MAPPED NR_ANON_PAGES
 #endif
 
-#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
-#define global_page_state(a) global_zone_page_state(a)
-#endif
-
 #if IS_ENABLED(CONFIG_AVM_EVENT)
 static void *cpu_idle_eventhandle;
 

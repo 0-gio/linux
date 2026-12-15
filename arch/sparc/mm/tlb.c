@@ -163,33 +163,21 @@ static void tlb_batch_pmd_scan(struct mm_struct *mm, unsigned long vaddr,
 	pte_unmap(pte);
 }
 
-
-static void __set_pmd_acct(struct mm_struct *mm, unsigned long addr,
-			   pmd_t orig, pmd_t pmd)
+void set_pmd_at(struct mm_struct *mm, unsigned long addr,
+		pmd_t *pmdp, pmd_t pmd)
 {
+	pmd_t orig = *pmdp;
+
+	*pmdp = pmd;
+
 	if (mm == &init_mm)
 		return;
 
 	if ((pmd_val(pmd) ^ pmd_val(orig)) & _PAGE_PMD_HUGE) {
-		/*
-		 * Note that this routine only sets pmds for THP pages.
-		 * Hugetlb pages are handled elsewhere.  We need to check
-		 * for huge zero page.  Huge zero pages are like hugetlb
-		 * pages in that there is no RSS, but there is the need
-		 * for TSB entries.  So, huge zero page counts go into
-		 * hugetlb_pte_count.
-		 */
-		if (pmd_val(pmd) & _PAGE_PMD_HUGE) {
-			if (is_huge_zero_page(pmd_page(pmd)))
-				mm->context.hugetlb_pte_count++;
-			else
-				mm->context.thp_pte_count++;
-		} else {
-			if (is_huge_zero_page(pmd_page(orig)))
-				mm->context.hugetlb_pte_count--;
-			else
-				mm->context.thp_pte_count--;
-		}
+		if (pmd_val(pmd) & _PAGE_PMD_HUGE)
+			mm->context.thp_pte_count++;
+		else
+			mm->context.thp_pte_count--;
 
 		/* Do not try to allocate the TSB hash table if we
 		 * don't have one already.  We have various locks held
@@ -216,50 +204,15 @@ static void __set_pmd_acct(struct mm_struct *mm, unsigned long addr,
 	}
 }
 
-void set_pmd_at(struct mm_struct *mm, unsigned long addr,
-		pmd_t *pmdp, pmd_t pmd)
-{
-	pmd_t orig = *pmdp;
-
-	*pmdp = pmd;
-	__set_pmd_acct(mm, addr, orig, pmd);
-}
-
-static inline pmd_t pmdp_establish(struct vm_area_struct *vma,
-		unsigned long address, pmd_t *pmdp, pmd_t pmd)
-{
-	pmd_t old;
-
-	do {
-		old = *pmdp;
-	} while (cmpxchg64(&pmdp->pmd, old.pmd, pmd.pmd) != old.pmd);
-	__set_pmd_acct(vma->vm_mm, address, old, pmd);
-
-	return old;
-}
-
-/*
- * This routine is only called when splitting a THP
- */
-pmd_t pmdp_invalidate(struct vm_area_struct *vma, unsigned long address,
+void pmdp_invalidate(struct vm_area_struct *vma, unsigned long address,
 		     pmd_t *pmdp)
 {
-	pmd_t old, entry;
+	pmd_t entry = *pmdp;
 
-	entry = __pmd(pmd_val(*pmdp) & ~_PAGE_VALID);
-	old = pmdp_establish(vma, address, pmdp, entry);
+	pmd_val(entry) &= ~_PAGE_VALID;
+
+	set_pmd_at(vma->vm_mm, address, pmdp, entry);
 	flush_tlb_range(vma, address, address + HPAGE_PMD_SIZE);
-
-	/*
-	 * set_pmd_at() will not be called in a way to decrement
-	 * thp_pte_count when splitting a THP, so do it now.
-	 * Sanity check pmd before doing the actual decrement.
-	 */
-	if ((pmd_val(entry) & _PAGE_PMD_HUGE) &&
-	    !is_huge_zero_page(pmd_page(entry)))
-		(vma->vm_mm)->context.thp_pte_count--;
-
-	return old;
 }
 
 void pgtable_trans_huge_deposit(struct mm_struct *mm, pmd_t *pmdp,

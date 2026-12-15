@@ -4,15 +4,15 @@
 #include <linux/types.h>
 #include <linux/spinlock.h>
 #include <linux/timer.h>
-#include <linux/avmnet.h>
-#include <net/ifx_ppa_stack_al.h>
-#include <net/ifx_ppa_ppe_hal.h>
-#include <net/ifx_ppa_api.h>
+#include <avm/net/net.h>
+#include <avm/net/ifx_ppa_stack_al.h>
+#include <avm/net/ifx_ppa_ppe_hal.h>
+#include <avm/net/ifx_ppa_api.h>
 
 #ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#include <linux/avm_pa_hw.h>
-#include <linux/avm_pa_ifx_multiplexer.h>
+#include <avm/pa/avm_pa.h>
+#include <avm/pa/avm_pa_hw.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #endif
 
 #include <avmnet_config.h>

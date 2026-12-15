@@ -12,10 +12,6 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/sched.h>
-#include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/clock.h>
-#endif
 #pragma GCC pop_options
 
 #include <avm/sammel/debug.h>

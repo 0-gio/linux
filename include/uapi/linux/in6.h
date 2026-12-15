@@ -42,7 +42,7 @@ struct in6_addr {
 #define s6_addr16		in6_u.u6_addr16
 #define s6_addr32		in6_u.u6_addr32
 #endif
-};
+} __attribute__((packed, aligned(2)));
 #endif /* __UAPI_DEF_IN6_ADDR */
 
 #if __UAPI_DEF_SOCKADDR_IN6
@@ -143,7 +143,6 @@ struct in6_flowlabel_req {
 #define IPV6_TLV_PAD1		0
 #define IPV6_TLV_PADN		1
 #define IPV6_TLV_ROUTERALERT	5
-#define IPV6_TLV_CALIPSO	7	/* RFC 5570 */
 #define IPV6_TLV_JUMBO		194
 #define IPV6_TLV_HAO		201	/* home address option */
 
@@ -197,7 +196,6 @@ struct in6_flowlabel_req {
 
 #define IPV6_IPSEC_POLICY	34
 #define IPV6_XFRM_POLICY	35
-#define IPV6_HDRINCL		36
 #endif
 
 /*
@@ -292,17 +290,4 @@ struct in6_flowlabel_req {
  * ...
  * MRT6_MAX
  */
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-#define TI_IPV6_PKTINFO	81
-#endif
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-# ifndef TI_PKTINFO_STRUCT
-# define TI_PKTINFO_STRUCT
-struct ti_pktinfo
-{
-	int		ifcpe_side;
-    char    mac_addr[6];
-};
-# endif
-#endif
 #endif /* _UAPI_LINUX_IN6_H */

@@ -21,4 +21,3 @@ obj-$(CONFIG_MACH_QCA956x)      += avmnet_ar8326_wan.o
 obj-$(CONFIG_MACH_QCA953x)      += avmnet_ar8326_wan.o
 obj-$(CONFIG_SOC_QCA956X)       += avmnet_ar8326_wan.o
 obj-$(CONFIG_SOC_QCA953X)       += avmnet_ar8326_wan.o
-obj-$(CONFIG_AVMNET_SYNOPSYS)   += synopsys.o

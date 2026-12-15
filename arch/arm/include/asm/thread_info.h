@@ -16,9 +16,30 @@
 #include <asm/fpstate.h>
 #include <asm/page.h>
 
-#define THREAD_SIZE_ORDER	1
-#define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)
-#define THREAD_START_SP		(THREAD_SIZE - 8)
+/* AVM: Changed to 16k kernel stack size. - AMY */
+#include <asm/page.h>
+#if 0
+#ifndef CONFIG_KASAN
+#define THREAD_SIZE_ORDER       1
+#else
+#define THREAD_SIZE_ORDER       2
+#endif
+#define THREAD_SIZE             (PAGE_SIZE << THREAD_SIZE_ORDER)
+#define THREAD_START_SP         (THREAD_SIZE - 8)
+#else
+/* PAGE_SIZE is 4k; shift 2 is 16k */
+#ifdef CONFIG_THREAD_SIZE_ORDER
+#define THREAD_SIZE_ORDER       CONFIG_THREAD_SIZE_ORDER
+#else
+#ifndef CONFIG_KASAN
+#define THREAD_SIZE_ORDER       1
+#else
+#define THREAD_SIZE_ORDER       2
+#endif
+#endif
+#define THREAD_SIZE             (PAGE_SIZE << THREAD_SIZE_ORDER)
+#define THREAD_START_SP         (THREAD_SIZE - 8)
+#endif
 
 #ifndef __ASSEMBLY__
 
@@ -124,10 +145,10 @@ extern void vfp_flush_hwstate(struct thread_info *);
 struct user_vfp;
 struct user_vfp_exc;
 
-extern int vfp_preserve_user_clear_hwstate(struct user_vfp *,
-					   struct user_vfp_exc *);
-extern int vfp_restore_user_hwstate(struct user_vfp *,
-				    struct user_vfp_exc *);
+extern int vfp_preserve_user_clear_hwstate(struct user_vfp __user *,
+					   struct user_vfp_exc __user *);
+extern int vfp_restore_user_hwstate(struct user_vfp __user *,
+				    struct user_vfp_exc __user *);
 #endif
 
 /*

@@ -4,6 +4,20 @@
 
 menu "Character devices"
 
+# AVM(begin)
+source "drivers/char/dect_io/Kconfig"
+source "drivers/char/avm_power/Kconfig"
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/avm_net_trace/Kconfig"
+source "drivers/char/Piglet_noemif/Kconfig"
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/tffs/Kconfig"
+# AVM(end)
+
+config AVM_FLASH_UPDATE
+	tristate "FLASH_UPDATE Driver Support (AVM)"
+	default n
+
 source "drivers/tty/Kconfig"
 
 config DEVMEM
@@ -47,6 +61,8 @@ config SGI_MBCS
          say Y or M here, otherwise say N.
 
 source "drivers/tty/serial/Kconfig"
+
+source "drivers/char/diag/Kconfig"
 
 config TTY_PRINTK
 	tristate "TTY driver to output user messages via printk"
@@ -178,20 +194,6 @@ config IBM_BSR
 	  of threads across a large system which avoids bouncing a cacheline
 	  between several cores on a system
 
-config POWERNV_OP_PANEL
-	tristate "IBM POWERNV Operator Panel Display support"
-	depends on PPC_POWERNV
-	default m
-	help
-	  If you say Y here, a special character device node, /dev/op_panel,
-	  will be created which exposes the operator panel display on IBM
-	  Power Systems machines with FSPs.
-
-	  If you don't require access to the operator panel display from user
-	  space, say N.
-
-	  If unsure, say M here to build it as a module called powernv-op-panel.
-
 source "drivers/char/ipmi/Kconfig"
 
 config DS1620
@@ -293,7 +295,8 @@ if RTC_LIB=n
 
 config RTC
 	tristate "Enhanced Real Time Clock Support (legacy PC RTC driver)"
-	depends on ALPHA || (MIPS && MACH_LOONGSON64)
+	depends on !PPC && !PARISC && !IA64 && !M68K && !SPARC && !FRV \
+			&& !ARM && !SUPERH && !S390 && !AVR32 && !BLACKFIN && !UML
 	---help---
 	  If you say Y here and create a character special file /dev/rtc with
 	  major number 10 and minor number 135 using mknod ("man mknod"), you
@@ -339,6 +342,31 @@ config JS_RTC
 	  To compile this driver as a module, choose M here: the
 	  module will be called js-rtc.
 
+config GEN_RTC
+	tristate "Generic /dev/rtc emulation"
+	depends on RTC!=y && !IA64 && !ARM && !M32R && !MIPS && !SPARC && !FRV && !S390 && !SUPERH && !AVR32 && !BLACKFIN && !UML
+	---help---
+	  If you say Y here and create a character special file /dev/rtc with
+	  major number 10 and minor number 135 using mknod ("man mknod"), you
+	  will get access to the real time clock (or hardware clock) built
+	  into your computer.
+
+	  It reports status information via the file /proc/driver/rtc and its
+	  behaviour is set by various ioctls on /dev/rtc. If you enable the
+	  "extended RTC operation" below it will also provide an emulation
+	  for RTC_UIE which is required by some programs and may improve
+	  precision in some cases.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called genrtc.
+
+config GEN_RTC_X
+	bool "Extended RTC operation"
+	depends on GEN_RTC
+	help
+	  Provides an emulation for RTC_UIE which is required by some programs
+	  and may improve precision of the generic RTC support in some cases.
+
 config EFI_RTC
 	bool "EFI Real Time Clock Services"
 	depends on IA64
@@ -377,7 +405,7 @@ config XILINX_HWICAP
 
 config R3964
 	tristate "Siemens R3964 line discipline"
-	depends on TTY && BROKEN
+	depends on TTY
 	---help---
 	  This driver allows synchronous communication with devices using the
 	  Siemens R3964 packet protocol. Unless you are dealing with special
@@ -571,14 +599,20 @@ config TELCLOCK
 	  controlling the behavior of this hardware.
 
 config DEVPORT
-	bool "/dev/port character device"
+	bool
+	depends on !M68K
 	depends on ISA || PCI
 	default y
-	help
-	  Say Y here if you want to support the /dev/port device. The /dev/port
-	  device is similar to /dev/mem, but for I/O ports.
 
 source "drivers/s390/char/Kconfig"
+
+config RAMOOPS
+	tristate "Log panic/oops to a RAM buffer"
+	depends on HAS_IOMEM
+	default n
+	help
+	  This enables panic and oops messages to be logged to a circular
+	  buffer in RAM where it can be read back at some later point.
 
 config TILE_SROM
 	bool "Character-device access via hypervisor to the Tilera SPI ROM"
@@ -593,17 +627,14 @@ config TILE_SROM
 
 source "drivers/char/xillybus/Kconfig"
 
-config PUMA7_REBOOT_STATUS
-	depends on (MACH_PUMA7 && X86)
-	bool "Reboot Status for Puma7"
-	default y
+config MSM_SMD_PKT
+	bool "Enable device interface for some SMD packet ports"
+	default n
+	depends on MSM_SMD
 	help
-	  Helfer um TFFS-Änderungen von Kernel-feature-branch abhängig zu machen
+	  Enables userspace clients to read and write to some packet SMD
+	  ports via device interface for MSM chipset.
 
-source "drivers/char/tffs/Kconfig"
-source "drivers/char/avm_new/Kconfig"
-source "drivers/char/avm_power/Kconfig"
-source "drivers/char/avm_net_trace/Kconfig"
 
 endmenu
 

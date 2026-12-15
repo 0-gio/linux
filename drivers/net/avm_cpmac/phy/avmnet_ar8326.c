@@ -58,6 +58,7 @@ static const struct file_operations read_rmon_all_fops = {
     .llseek  = seq_lseek,
     .release = single_release,
 };
+static int update_rmon_cache(avmnet_module_t *sw_mod);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -241,7 +242,8 @@ int avmnet_s27_wr_phy(avmnet_module_t *this,
  * aus den PHYs gelesen, sondern aus den PORTSTATUS-Registern
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) \
- || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953X)
+ || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_SOC_QCA953X) \
+ || defined(CONFIG_SOC_QCN550X)
 int avmnet_ar8326_poll_intern(avmnet_module_t *this) {
 
     avmnet_linkstatus_t linkstatus;
@@ -282,6 +284,8 @@ int avmnet_ar8326_poll_intern(avmnet_module_t *this) {
 int avmnet_ar8326_status_poll(avmnet_module_t *this) {
     int              i;
     uint32_t         IntStatus;
+
+    update_rmon_cache(this);
 
     for (i = 0; i < this->num_children; i++) {
         this->children[i]->poll(this->children[i]);
@@ -762,87 +766,180 @@ int avmnet_ar8326_exit(avmnet_module_t *this) {
     return 0;
 }
 
+static int update_rmon_cache(avmnet_module_t *sw_mod)
+{
+	size_t reg;
+	size_t port;
+    	struct aths27_context *ctx = (struct aths27_context *)sw_mod->priv;
+
+	if(sw_mod->lock(sw_mod)) {
+		AVMNET_WARN("[%s] Interrupted while waiting for lock!\n", __func__);
+        	return -EINTR;
+	}
+
+	avmnet_athrs27_reg_write(sw_mod, S27_MIB_FUNCTION, S27_MIB_FUNCTION_MIB_EN);
+	for (reg=0; reg < AR8326_RMON_COUNTER; reg++){
+		for (port=0; port < AR8326_PORTS; port++){
+			ctx->rmon_cache[port][reg] += avmnet_athrs27_reg_read(sw_mod, 0x20000+ (port * 0x100) + (reg*4));
+		}
+	}
+	sw_mod->unlock(sw_mod);
+	return 0;
+}
+
+
+static inline u32 read_rmon_reg_cached(avmnet_module_t *sw_mod, u32 sw_port, u32 reg)
+{
+    	struct aths27_context *ctx = (struct aths27_context *)sw_mod->priv;
+	return ctx->rmon_cache[sw_port][reg];
+}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int read_rmon_all_show(struct seq_file *seq, void *data __attribute__ ((unused)) ) {
     char *cnt8316names[] = {
-              /* 0x00 */    "RxBroad",
-              /* 0x04 */    "RxPause",
-              /* 0x08 */    "RxMulti",
-              /* 0x0c */    "RxFcsErr",
-              /* 0x10 */    "RxAlignErr",
-              /* 0x14 */    "RxRunt",
-              /* 0x18 */    "RxFragment",
-              /* 0x1c */    "Rx64Byte",
-              /* 0x20 */    "Rx128Byte",
-              /* 0x24 */    "Rx256Byte",
-              /* 0x28 */    "Rx512Byte",
-              /* 0x2c */    "Rx1024Byte",
-              /* 0x30 */    "Rx1518Byte",
-              /* 0x34 */    "RxMaxByte",
-              /* 0x38 */    "RxTooLong",
-              /* 0x3c */    "RxGoodByteLow",
-              /* 0x40 */    "RxGoodByteHigh",
-              /* 0x44 */    "RxBadByteLow",
-              /* 0x48 */    "RxBadByteHigh",
-              /* 0x4c */    "RxOverflow",
-              /* 0x50 */    "Filtered",
-              /* 0x54 */    "TxBroad",
-              /* 0x58 */    "TxPause",
-              /* 0x5c */    "TxMulti",
-              /* 0x60 */    "TxUnderRun",
-              /* 0x64 */    "Tx64Byte",
-              /* 0x68 */    "Tx128Byte",
-              /* 0x6c */    "Tx256Byte",
-              /* 0x70 */    "Tx512Byte",
-              /* 0x74 */    "Tx1024Byte",
-              /* 0x78 */    "Tx1518Byte",
-              /* 0x7c */    "TxMaxByte",
-              /* 0x80 */    "TxOverSize",
-              /* 0x84 */    "TxByteLow",
-              /* 0x88 */    "TxByteHigh",
-              /* 0x8c */    "TxCollision",
-              /* 0x90 */    "TxAbortCol",
-              /* 0x94 */    "TxMultiCol",
-              /* 0x98 */    "TxSingleCol",
-              /* 0x9c */    "TxExcDefer",
-              /* 0xa0 */    "TxDefer",
-              /* 0xa4 */    "TxLateCol"
+              /*  0 */    "RxBroad",
+              /*  1 */    "RxPause",
+              /*  2 */    "RxMulti",
+              /*  3 */    "RxFcsErr",
+              /*  4 */    "RxAlignErr",
+              /*  5 */    "RxRunt",
+              /*  6 */    "RxFragment",
+              /*  7 */    "Rx64Byte",
+              /*  8 */    "Rx128Byte",
+              /*  9 */    "Rx256Byte",
+              /* 10 */    "Rx512Byte",
+              /* 11 */    "Rx1024Byte",
+              /* 12 */    "Rx1518Byte",
+              /* 13 */    "RxMaxByte",
+              /* 14 */    "RxTooLong",
+              /* 15 */    "RxGoodByteLow",
+              /* 16 */    "RxGoodByteHigh",
+              /* 17 */    "RxBadByteLow",
+              /* 18 */    "RxBadByteHigh",
+              /* 19 */    "RxOverflow",
+              /* 20 */    "Filtered",
+              /* 21 */    "TxBroad",
+              /* 22 */    "TxPause",
+              /* 23 */    "TxMulti",
+              /* 24 */    "TxUnderRun",
+              /* 25 */    "Tx64Byte",
+              /* 26 */    "Tx128Byte",
+              /* 27 */    "Tx256Byte",
+              /* 28 */    "Tx512Byte",
+              /* 29 */    "Tx1024Byte",
+              /* 30 */    "Tx1518Byte",
+              /* 31 */    "TxMaxByte",
+              /* 32 */    "TxOverSize",
+              /* 33 */    "TxByteLow",
+              /* 34 */    "TxByteHigh",
+              /* 35 */    "TxCollision",
+              /* 36 */    "TxAbortCol",
+              /* 37 */    "TxMultiCol",
+              /* 38 */    "TxSingleCol",
+              /* 39 */    "TxExcDefer",
+              /* 40 */    "TxDefer",
+              /* 41 */    "TxLateCol"
                            };
     unsigned int i;
     avmnet_module_t *this;
 
     this = (avmnet_module_t *) seq->private;
 
-    if(this->lock(this)) {
-        AVMNET_WARN("[%s] Interrupted while waiting for lock!\n", __func__);
-        return -EINTR;
-    }
+    if (update_rmon_cache(this))
+	    return -EINTR;
 
     seq_printf(seq, "Counters\n");
-    avmnet_athrs27_reg_write(this, S27_MIB_FUNCTION, S27_MIB_FUNCTION_MIB_EN);
     seq_printf(seq, "                    CPU port      Port 1      Port 2      Port 3      Port 4      Port 5\n");
-    for(i = 0; i <= 0xa4; i += 4) {
+    for(i = 0; i < AR8326_RMON_COUNTER; i ++) {
         seq_printf(seq, "  %14s  %10.u  %10.u  %10.u  %10.u  %10.u  %10.u\n", 
-                        cnt8316names[i >> 2],
-                        avmnet_athrs27_reg_read(this, 0x20000 + i),
-                        avmnet_athrs27_reg_read(this, 0x20100 + i),
-                        avmnet_athrs27_reg_read(this, 0x20200 + i),
-                        avmnet_athrs27_reg_read(this, 0x20300 + i),
-                        avmnet_athrs27_reg_read(this, 0x20400 + i),
-                        avmnet_athrs27_reg_read(this, 0x20500 + i));
+                        cnt8316names[i],
+			read_rmon_reg_cached(this, 0, i),
+			read_rmon_reg_cached(this, 1, i),
+			read_rmon_reg_cached(this, 2, i),
+			read_rmon_reg_cached(this, 3, i),
+			read_rmon_reg_cached(this, 4, i),
+			read_rmon_reg_cached(this, 5, i));
     }
     seq_printf(seq, "\n");
 
-    this->unlock(this);
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int read_rmon_all_open(struct inode *inode, struct file *file) {
+static int read_rmon_all_open(struct inode *inode, struct file *file) 
+{
 
     return single_open(file, read_rmon_all_show, PDE_DATA(inode));
 }
 
+static inline u64 con32(u32 high, u32 low)
+{
+	return ((u64)high << 32) | (u64)low;
+}
+
+struct avmnet_hw_rmon_counter *create_ar8326_rmon_cnt(avmnet_device_t *avm_dev)
+{
+	int switch_port;
+	struct avmnet_hw_rmon_counter *res;
+	avmnet_module_t *sw_module; 
+
+	if (!avm_dev)
+		return NULL;
+	
+	sw_module = get_switch_by_netdev(avm_dev->device);
+
+	if (!sw_module)
+		return NULL;
+
+	res = kzalloc(sizeof(struct avmnet_hw_rmon_counter),GFP_KERNEL);
+	if (!res)
+		return NULL;
+
+        switch_port = avm_dev->vlanID;
+
+	update_rmon_cache(sw_module);
+	
+	res->rx_pkts_good =
+		read_rmon_reg_cached(sw_module, switch_port, 7) +
+		read_rmon_reg_cached(sw_module, switch_port, 8) +
+		read_rmon_reg_cached(sw_module, switch_port, 9) +
+		read_rmon_reg_cached(sw_module, switch_port, 10) +
+		read_rmon_reg_cached(sw_module, switch_port, 11) +
+		read_rmon_reg_cached(sw_module, switch_port, 12) +
+		read_rmon_reg_cached(sw_module, switch_port, 13);
+
+	res->tx_pkts_good = 
+		read_rmon_reg_cached(sw_module, switch_port, 25) +
+		read_rmon_reg_cached(sw_module, switch_port, 26) +
+		read_rmon_reg_cached(sw_module, switch_port, 27) +
+		read_rmon_reg_cached(sw_module, switch_port, 28) +
+		read_rmon_reg_cached(sw_module, switch_port, 29) +
+		read_rmon_reg_cached(sw_module, switch_port, 30) +
+		read_rmon_reg_cached(sw_module, switch_port, 31);
+
+	res->rx_bytes_good = con32(read_rmon_reg_cached(sw_module, switch_port, 16),
+				   read_rmon_reg_cached(sw_module, switch_port, 15));
+	
+	res->tx_bytes_good = con32(read_rmon_reg_cached(sw_module, switch_port, 34),
+				   read_rmon_reg_cached(sw_module, switch_port, 33));
+
+	res->rx_pkts_pause = read_rmon_reg_cached(sw_module, switch_port, 1);
+	res->tx_pkts_pause = read_rmon_reg_cached(sw_module, switch_port, 22);
+
+	res->rx_pkts_dropped =
+		read_rmon_reg_cached(sw_module, switch_port, 3) +
+		read_rmon_reg_cached(sw_module, switch_port, 4) +
+		read_rmon_reg_cached(sw_module, switch_port, 19);
+
+	res->tx_pkts_dropped =
+		read_rmon_reg_cached(sw_module, switch_port, 24) +
+		read_rmon_reg_cached(sw_module, switch_port, 32) +
+		read_rmon_reg_cached(sw_module, switch_port, 35) +
+		read_rmon_reg_cached(sw_module, switch_port, 41);
+
+	res->rx_bytes_error = con32(read_rmon_reg_cached(sw_module, switch_port, 18),  
+                                    read_rmon_reg_cached(sw_module, switch_port, 17));
+	return res;
+}

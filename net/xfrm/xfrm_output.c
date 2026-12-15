@@ -19,8 +19,10 @@
 #include <net/dst.h>
 #include <net/xfrm.h>
 
+#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-static struct avm_pa_dev_info xfrm_out_dev_info __read_mostly;
+static struct avm_pa_dev_info xfrm_out_dev_info;
+#endif
 
 static int xfrm_output2(struct net *net, struct sock *sk, struct sk_buff *skb);
 
@@ -102,9 +104,6 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 
 		skb_dst_force(skb);
 
-		/* Inner headers are invalid now. */
-		skb->encapsulation = 0;
-
 		err = x->type->output(x, skb);
 		if (err == -EINPROGRESS)
 			goto out;
@@ -142,25 +141,39 @@ int xfrm_output_resume(struct sk_buff *skb, int err)
 	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
 		nf_reset_no_generic_ct(skb);
 
+#ifdef CONFIG_AVM_PA
+		/* Now encrypted, try to accelerate the other half.
+		 * Reset ingress_pid_handle to allow for a secondary session.
+		 */
 		if (!skb_dst(skb)->xfrm) {
-			/* Now encrypted, try to accelerate the other half.
-			 * The skb must be reset to allow for a secondary session.
+			AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
+			/* The packet is wildy different now and we are going to
+			 * open a separate session for the encrypted packet. Retry
+			 * acceleration even someone said to not accelerate
+			 * the decrypted packet.
 			 */
-			avm_pa_reset_skb(skb);
+			AVM_PKT_INFO(skb)->do_not_accelerate = 0;
+			/* Record local_out_pid_handle, this will enable the general
+			 * call to avm_pa_local_out_receive() down the road
+			 * to open a session.
+			 */
+			AVM_PKT_INFO(skb)->local_out_pid_handle = xfrm_out_dev_info.pid_handle;
 		}
 		/* We want to invert the likely indication because avm_pa
 		 * very likely accelerates the packet. We take the opportunity
-		 * and do a direct call optimization as well.
+		 * and do a static call optimization for __ip_local_out as well.
 		 */
-		if (skb_dst(skb)->ops->local_out == __ip_local_out)
+		if (skb_dst(skb)->ops->local_out == __ip_local_out) {
 			err = __ip_local_out(net, skb->sk, skb);
-		else if (skb_dst(skb)->ops->local_out == __ip6_local_out)
-			err = __ip6_local_out(net, skb->sk, skb);
-		else
+			if (likely(err != 1)) /* likely accelerated */
+				goto out;
+		} else
+#endif
+		{
 			err = skb_dst(skb)->ops->local_out(net, skb->sk, skb);
-
-		if (likely(err != 1)) /* likely accelerated by avm_pa */
-			goto out;
+			if (unlikely(err != 1))
+				goto out;
+		}
 
 		if (!skb_dst(skb)->xfrm)
 			return dst_output(net, skb->sk, skb);
@@ -221,7 +234,9 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
 	struct net *net = dev_net(skb_dst(skb)->dev);
 	int err;
 
+#ifdef CONFIG_AVM_PA
 	avm_pa_add_xfrm_session(&xfrm_out_dev_info, skb, skb_dst(skb)->xfrm);
+#endif
 
 	if (skb_is_gso(skb))
 		return xfrm_output_gso(net, sk, skb);
@@ -261,8 +276,7 @@ void xfrm_local_error(struct sk_buff *skb, int mtu)
 
 	if (skb->protocol == htons(ETH_P_IP))
 		proto = AF_INET;
-	else if (skb->protocol == htons(ETH_P_IPV6) &&
-		 skb->sk->sk_family == AF_INET6)
+	else if (skb->protocol == htons(ETH_P_IPV6))
 		proto = AF_INET6;
 	else
 		return;
@@ -276,6 +290,7 @@ void xfrm_local_error(struct sk_buff *skb, int mtu)
 }
 EXPORT_SYMBOL_GPL(xfrm_local_error);
 
+#ifdef CONFIG_AVM_PA
 static void xfrm_out_transmit(void *arg, struct sk_buff *skb)
 {
 	int ret;
@@ -299,8 +314,11 @@ static void __init xfrm_output_avm_pa_register(void)
 		pr_err("%s: failed to register avm_pa pid %s: %d\n",
 		       __func__, cfg.name, ret);
 }
+#endif
 
 void __init xfrm_output_init(void)
 {
+#ifdef CONFIG_AVM_PA
 	xfrm_output_avm_pa_register();
+#endif
 }

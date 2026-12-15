@@ -16,7 +16,6 @@ if TFFS
 config TFFS_DEV_LEGACY
 	bool "Enable support for legacy TFFS v2 format"
 	default y
-	select TFFS_AUTO_INIT
 
 config TFFS_DEV_MTDNAND
 	bool "Enable support for NAND MTD as TFFS backing device"
@@ -26,17 +25,6 @@ config TFFS_NAND_V31
 	bool "Enable support for NAND entry format version 3.1"
 	default n
 	depends on TFFS_DEV_MTDNAND
-
-config TFFS_V31_CONVERT
-	bool "Convert TFFS3.0 to TFFS3.1"
-	default n
-	depends on TFFS_NAND_V31
-	help
-	Rewrite TFFS3.0 blocks as TFFS3.1 and format new blocks as TFFS3.1.
-	This is only of use for testing if you want to make a TFFS3.1 from
-	TFFS3.0.
-	Say N here to stick to found TFFS3.0 blocks and warn if TFFS3.1 blocks
-	are found along TFFS3.0 blocks.
 
 config TFFS_DEV_CACHE
 	bool "Enable support for full TFFS RAM caching module"
@@ -67,7 +55,6 @@ choice
 
 config TFFS_DEV_EFI
 	bool "Store TFFS environment as EFI variables"
-	select TFFS_AUTO_INIT
 
 config TFFS_EFI_SYNC
 	bool "Sync TFFS environment to EFI variables"
@@ -89,11 +76,7 @@ config TFFS_DEV_REMOTE
 	bool "Enable support for accessing TFFS on remote event node"
 	default n
 	depends on AVM_EVENT_20 && (AVM_EVENTNODE_PUMA6 || AVM_EVENTNODE_PUMA7)
-	select TFFS_AUTO_INIT if (MACH_PUMA7 && ARCH_AVALANCHE) || X86_PUMA6
-
-config TFFS_AUTO_INIT
-	bool
-
+    
 config AVM_TFFS_REMOTE_RESET_STATUS_HACK
 	bool "Set AVM reboot_status when remote tffs panic log is written"
 	default n
@@ -103,22 +86,6 @@ config AVM_TFFS_REMOTE_RESET_STATUS_HACK
 	  reset status to "panic".  This guarantees that if e.g. a hardware
 	  watchdog resets the system after the panic, the error condition is
 	  present in the AVM reset status and will be detected when rebooting.
-
-config TFFS_USERLOG_TMPBUF_PSTORE
-	bool "Use PSTORE pmsg as temporary user log buffer"
-	depends on PSTORE
-	select PSTORE_PMSG
-	help
-	  Use pstore/pmsg as temporary buffer for the userlog.  Userspace can
-	  write to the buffer using the pstore device /dev/pmsg0.
-	  This requires a kernel patch extending the pstore API by adding
-	  the function pstore_copy().
-
-	  By default, a custom in-memory buffer is used, which userspace can
-	  write to by accessing the file /proc/avm/user.log.
-
-	  This affects only the temporary buffer, when preparing crashreports
-	  the data is always saved to tffs.
 
 config TFFS_DEV_REMOTE_LIMITED
 	bool "Limit remote write access to bootloader environment"
@@ -151,10 +118,6 @@ config TFFS_PANIC_LOG
 config TFFS_PANIC_LOG_ID
 	int "TFFS ID for TFFS panic log"
 	depends on TFFS_PANIC_LOG
-
-config TFFS_DUMMY_PANIC_LOG_AFTER_RESET
-	def_bool y
-	depends on TFFS_PANIC_LOG && AVM_ARCH_NMI_BROKEN
 
 config TFFS_DEBUGFS
 	bool "Enable TFFS debugfs interface"

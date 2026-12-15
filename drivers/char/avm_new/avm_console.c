@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 #define pr_fmt(fmt) "[avm_console] " fmt
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/console.h>
 #include <linux/kmsg_dump.h>
-#pragma GCC pop_options
 
 #include <avm/sammel/debug.h>
 

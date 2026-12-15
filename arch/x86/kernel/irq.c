@@ -10,7 +10,6 @@
 #include <linux/ftrace.h>
 #include <linux/delay.h>
 #include <linux/export.h>
-#include <linux/irq.h>
 
 #include <asm/apic.h>
 #include <asm/io_apic.h>
@@ -22,12 +21,6 @@
 
 #define CREATE_TRACE_POINTS
 #include <asm/trace/irq_vectors.h>
-#if defined(CONFIG_AVM_POWER)
-#include <avm/power/power.h>
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-#include <avm/profile/profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 DEFINE_PER_CPU_SHARED_ALIGNED(irq_cpustat_t, irq_stat);
 EXPORT_PER_CPU_SYMBOL(irq_stat);
@@ -109,7 +102,8 @@ int arch_show_interrupts(struct seq_file *p, int prec)
 	seq_puts(p, "  Rescheduling interrupts\n");
 	seq_printf(p, "%*s: ", prec, "CAL");
 	for_each_online_cpu(j)
-		seq_printf(p, "%10u ", irq_stats(j)->irq_call_count);
+		seq_printf(p, "%10u ", irq_stats(j)->irq_call_count -
+					irq_stats(j)->irq_tlb_count);
 	seq_puts(p, "  Function call interrupts\n");
 	seq_printf(p, "%*s: ", prec, "TLB");
 	for_each_online_cpu(j)
@@ -237,19 +231,11 @@ __visible unsigned int __irq_entry do_IRQ(struct pt_regs *regs)
 	 */
 
 	entering_irq();
-#if defined(CONFIG_AVM_POWER)
-	avm_cpu_wait_end();  /*--- auch wenn es wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
-#endif
 
 	/* entering_irq() tells RCU that we're not quiescent.  Check it. */
 	RCU_LOCKDEP_WARN(!rcu_is_watching(), "IRQ failed to wake up RCU");
 
 	desc = __this_cpu_read(vector_irq[vector]);
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin,
-			(unsigned int)desc, irq_desc_get_irq(desc));
-#endif
 
 	if (!handle_irq(desc, regs)) {
 		ack_APIC_irq();
@@ -262,11 +248,6 @@ __visible unsigned int __irq_entry do_IRQ(struct pt_regs *regs)
 			__this_cpu_write(vector_irq[vector], VECTOR_UNUSED);
 		}
 	}
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end,
-			(unsigned int)desc, irq_desc_get_irq(desc));
-#endif
 
 	exiting_irq();
 
@@ -285,7 +266,7 @@ void __smp_x86_platform_ipi(void)
 		x86_platform_ipi_callback();
 }
 
-__visible void __irq_entry smp_x86_platform_ipi(struct pt_regs *regs)
+__visible void smp_x86_platform_ipi(struct pt_regs *regs)
 {
 	struct pt_regs *old_regs = set_irq_regs(regs);
 
@@ -336,7 +317,7 @@ __visible void smp_kvm_posted_intr_wakeup_ipi(struct pt_regs *regs)
 }
 #endif
 
-__visible void __irq_entry smp_trace_x86_platform_ipi(struct pt_regs *regs)
+__visible void smp_trace_x86_platform_ipi(struct pt_regs *regs)
 {
 	struct pt_regs *old_regs = set_irq_regs(regs);
 

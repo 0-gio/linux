@@ -32,13 +32,6 @@
 
 static unsigned long __chunk_size = EFI_READ_CHUNK_SIZE;
 
-static int __section(.data) __nokaslr;
-
-int __pure nokaslr(void)
-{
-	return __nokaslr;
-}
-
 /*
  * Allow the platform to override the allocation granularity: this allows
  * systems that have the capability to run with a larger page size to deal
@@ -47,8 +40,6 @@ int __pure nokaslr(void)
 #ifndef EFI_ALLOC_ALIGN
 #define EFI_ALLOC_ALIGN		EFI_PAGE_SIZE
 #endif
-
-#define EFI_MMAP_NR_SLACK_SLOTS	8
 
 struct file_info {
 	efi_file_handle_t *handle;
@@ -72,62 +63,49 @@ void efi_printk(efi_system_table_t *sys_table_arg, char *str)
 	}
 }
 
-static inline bool mmap_has_headroom(unsigned long buff_size,
-				     unsigned long map_size,
-				     unsigned long desc_size)
-{
-	unsigned long slack = buff_size - map_size;
-
-	return slack / desc_size >= EFI_MMAP_NR_SLACK_SLOTS;
-}
-
 efi_status_t efi_get_memory_map(efi_system_table_t *sys_table_arg,
-				struct efi_boot_memmap *map)
+				efi_memory_desc_t **map,
+				unsigned long *map_size,
+				unsigned long *desc_size,
+				u32 *desc_ver,
+				unsigned long *key_ptr)
 {
 	efi_memory_desc_t *m = NULL;
 	efi_status_t status;
 	unsigned long key;
 	u32 desc_version;
 
-	*map->desc_size =	sizeof(*m);
-	*map->map_size =	*map->desc_size * 32;
-	*map->buff_size =	*map->map_size;
+	*map_size = sizeof(*m) * 32;
 again:
+	/*
+	 * Add an additional efi_memory_desc_t because we're doing an
+	 * allocation which may be in a new descriptor region.
+	 */
+	*map_size += sizeof(*m);
 	status = efi_call_early(allocate_pool, EFI_LOADER_DATA,
-				*map->map_size, (void **)&m);
+				*map_size, (void **)&m);
 	if (status != EFI_SUCCESS)
 		goto fail;
 
-	*map->desc_size = 0;
+	*desc_size = 0;
 	key = 0;
-	status = efi_call_early(get_memory_map, map->map_size, m,
-				&key, map->desc_size, &desc_version);
-	if (status == EFI_BUFFER_TOO_SMALL ||
-	    !mmap_has_headroom(*map->buff_size, *map->map_size,
-			       *map->desc_size)) {
+	status = efi_call_early(get_memory_map, map_size, m,
+				&key, desc_size, &desc_version);
+	if (status == EFI_BUFFER_TOO_SMALL) {
 		efi_call_early(free_pool, m);
-		/*
-		 * Make sure there is some entries of headroom so that the
-		 * buffer can be reused for a new map after allocations are
-		 * no longer permitted.  Its unlikely that the map will grow to
-		 * exceed this headroom once we are ready to trigger
-		 * ExitBootServices()
-		 */
-		*map->map_size += *map->desc_size * EFI_MMAP_NR_SLACK_SLOTS;
-		*map->buff_size = *map->map_size;
 		goto again;
 	}
 
 	if (status != EFI_SUCCESS)
 		efi_call_early(free_pool, m);
 
-	if (map->key_ptr && status == EFI_SUCCESS)
-		*map->key_ptr = key;
-	if (map->desc_ver && status == EFI_SUCCESS)
-		*map->desc_ver = desc_version;
+	if (key_ptr && status == EFI_SUCCESS)
+		*key_ptr = key;
+	if (desc_ver && status == EFI_SUCCESS)
+		*desc_ver = desc_version;
 
 fail:
-	*map->map = m;
+	*map = m;
 	return status;
 }
 
@@ -135,31 +113,22 @@ fail:
 unsigned long get_dram_base(efi_system_table_t *sys_table_arg)
 {
 	efi_status_t status;
-	unsigned long map_size, buff_size;
+	unsigned long map_size;
 	unsigned long membase  = EFI_ERROR;
 	struct efi_memory_map map;
 	efi_memory_desc_t *md;
-	struct efi_boot_memmap boot_map;
 
-	boot_map.map =		(efi_memory_desc_t **)&map.map;
-	boot_map.map_size =	&map_size;
-	boot_map.desc_size =	&map.desc_size;
-	boot_map.desc_ver =	NULL;
-	boot_map.key_ptr =	NULL;
-	boot_map.buff_size =	&buff_size;
-
-	status = efi_get_memory_map(sys_table_arg, &boot_map);
+	status = efi_get_memory_map(sys_table_arg, (efi_memory_desc_t **)&map.map,
+				    &map_size, &map.desc_size, NULL, NULL);
 	if (status != EFI_SUCCESS)
 		return membase;
 
 	map.map_end = map.map + map_size;
 
-	for_each_efi_memory_desc_in_map(&map, md) {
-		if (md->attribute & EFI_MEMORY_WB) {
+	for_each_efi_memory_desc(&map, md)
+		if (md->attribute & EFI_MEMORY_WB)
 			if (membase > md->phys_addr)
 				membase = md->phys_addr;
-		}
-	}
 
 	efi_call_early(free_pool, map.map);
 
@@ -173,22 +142,15 @@ efi_status_t efi_high_alloc(efi_system_table_t *sys_table_arg,
 			    unsigned long size, unsigned long align,
 			    unsigned long *addr, unsigned long max)
 {
-	unsigned long map_size, desc_size, buff_size;
+	unsigned long map_size, desc_size;
 	efi_memory_desc_t *map;
 	efi_status_t status;
 	unsigned long nr_pages;
 	u64 max_addr = 0;
 	int i;
-	struct efi_boot_memmap boot_map;
 
-	boot_map.map =		&map;
-	boot_map.map_size =	&map_size;
-	boot_map.desc_size =	&desc_size;
-	boot_map.desc_ver =	NULL;
-	boot_map.key_ptr =	NULL;
-	boot_map.buff_size =	&buff_size;
-
-	status = efi_get_memory_map(sys_table_arg, &boot_map);
+	status = efi_get_memory_map(sys_table_arg, &map, &map_size, &desc_size,
+				    NULL, NULL);
 	if (status != EFI_SUCCESS)
 		goto fail;
 
@@ -266,21 +228,14 @@ efi_status_t efi_low_alloc(efi_system_table_t *sys_table_arg,
 			   unsigned long size, unsigned long align,
 			   unsigned long *addr)
 {
-	unsigned long map_size, desc_size, buff_size;
+	unsigned long map_size, desc_size;
 	efi_memory_desc_t *map;
 	efi_status_t status;
 	unsigned long nr_pages;
 	int i;
-	struct efi_boot_memmap boot_map;
 
-	boot_map.map =		&map;
-	boot_map.map_size =	&map_size;
-	boot_map.desc_size =	&desc_size;
-	boot_map.desc_ver =	NULL;
-	boot_map.key_ptr =	NULL;
-	boot_map.buff_size =	&buff_size;
-
-	status = efi_get_memory_map(sys_table_arg, &boot_map);
+	status = efi_get_memory_map(sys_table_arg, &map, &map_size, &desc_size,
+				    NULL, NULL);
 	if (status != EFI_SUCCESS)
 		goto fail;
 
@@ -358,13 +313,9 @@ void efi_free(efi_system_table_t *sys_table_arg, unsigned long size,
  * environments, first in the early boot environment of the EFI boot
  * stub, and subsequently during the kernel boot.
  */
-efi_status_t efi_parse_options(char const *cmdline)
+efi_status_t efi_parse_options(char *cmdline)
 {
 	char *str;
-
-	str = strstr(cmdline, "nokaslr");
-	if (str == cmdline || (str && str > cmdline && *(str - 1) == ' '))
-		__nokaslr = 1;
 
 	/*
 	 * If no EFI parameters were specified on the cmdline we've got
@@ -539,8 +490,7 @@ efi_status_t handle_cmdline_files(efi_system_table_t *sys_table_arg,
 			size = files[j].size;
 			while (size) {
 				unsigned long chunksize;
-
-				if (IS_ENABLED(CONFIG_X86) && size > __chunk_size)
+				if (size > __chunk_size)
 					chunksize = __chunk_size;
 				else
 					chunksize = size;
@@ -699,10 +649,6 @@ static u8 *efi_utf16_to_utf8(u8 *dst, const u16 *src, int n)
 	return dst;
 }
 
-#ifndef MAX_CMDLINE_ADDRESS
-#define MAX_CMDLINE_ADDRESS	ULONG_MAX
-#endif
-
 /*
  * Convert the unicode UEFI command line to ASCII to pass to kernel.
  * Size of memory allocated return in *cmd_line_len.
@@ -738,8 +684,7 @@ char *efi_convert_cmdline(efi_system_table_t *sys_table_arg,
 
 	options_bytes++;	/* NUL termination */
 
-	status = efi_high_alloc(sys_table_arg, options_bytes, 0,
-				&cmdline_addr, MAX_CMDLINE_ADDRESS);
+	status = efi_low_alloc(sys_table_arg, options_bytes, 0, &cmdline_addr);
 	if (status != EFI_SUCCESS)
 		return NULL;
 
@@ -751,324 +696,4 @@ char *efi_convert_cmdline(efi_system_table_t *sys_table_arg,
 
 	*cmd_line_len = options_bytes;
 	return (char *)cmdline_addr;
-}
-
-/*
- * Handle calling ExitBootServices according to the requirements set out by the
- * spec.  Obtains the current memory map, and returns that info after calling
- * ExitBootServices.  The client must specify a function to perform any
- * processing of the memory map data prior to ExitBootServices.  A client
- * specific structure may be passed to the function via priv.  The client
- * function may be called multiple times.
- */
-efi_status_t efi_exit_boot_services(efi_system_table_t *sys_table_arg,
-				    void *handle,
-				    struct efi_boot_memmap *map,
-				    void *priv,
-				    efi_exit_boot_map_processing priv_func)
-{
-	efi_status_t status;
-
-	status = efi_get_memory_map(sys_table_arg, map);
-
-	if (status != EFI_SUCCESS)
-		goto fail;
-
-	status = priv_func(sys_table_arg, map, priv);
-	if (status != EFI_SUCCESS)
-		goto free_map;
-
-	status = efi_call_early(exit_boot_services, handle, *map->key_ptr);
-
-	if (status == EFI_INVALID_PARAMETER) {
-		/*
-		 * The memory map changed between efi_get_memory_map() and
-		 * exit_boot_services().  Per the UEFI Spec v2.6, Section 6.4:
-		 * EFI_BOOT_SERVICES.ExitBootServices we need to get the
-		 * updated map, and try again.  The spec implies one retry
-		 * should be sufficent, which is confirmed against the EDK2
-		 * implementation.  Per the spec, we can only invoke
-		 * get_memory_map() and exit_boot_services() - we cannot alloc
-		 * so efi_get_memory_map() cannot be used, and we must reuse
-		 * the buffer.  For all practical purposes, the headroom in the
-		 * buffer should account for any changes in the map so the call
-		 * to get_memory_map() is expected to succeed here.
-		 */
-		*map->map_size = *map->buff_size;
-		status = efi_call_early(get_memory_map,
-					map->map_size,
-					*map->map,
-					map->key_ptr,
-					map->desc_size,
-					map->desc_ver);
-
-		/* exit_boot_services() was called, thus cannot free */
-		if (status != EFI_SUCCESS)
-			goto fail;
-
-		status = priv_func(sys_table_arg, map, priv);
-		/* exit_boot_services() was called, thus cannot free */
-		if (status != EFI_SUCCESS)
-			goto fail;
-
-		status = efi_call_early(exit_boot_services, handle, *map->key_ptr);
-	}
-
-	/* exit_boot_services() was called, thus cannot free */
-	if (status != EFI_SUCCESS)
-		goto fail;
-
-	return EFI_SUCCESS;
-
-free_map:
-	efi_call_early(free_pool, *map->map);
-fail:
-	return status;
-}
-
-efi_status_t efi_get_variable_early(efi_system_table_t *sys_table_arg,
-				    efi_guid_t *guid, const char *varname,
-				    size_t *size, u8 *data)
-{
-	efi_get_variable_t *f_getvar = sys_table_arg->runtime->get_variable;
-	struct efi_variable efivar;
-	efi_status_t status;
-	int len, i;
-
-	efivar.DataSize = sizeof(efivar.Data);
-
-	len = strlen(varname);
-	if (len >= ARRAY_SIZE(efivar.VariableName))
-		return EFI_INVALID_PARAMETER;
-
-	for (i = 0; i < len; i++)
-		efivar.VariableName[i] = varname[i];
-
-	efivar.VariableName[i] = '\0';
-
-	status =  f_getvar(efivar.VariableName, guid,
-			    NULL, &efivar.DataSize, efivar.Data);
-	if (status != EFI_SUCCESS)
-		return status;
-
-	if (efivar.DataSize > *size)
-		status = EFI_BUFFER_TOO_SMALL;
-	else
-		memcpy(data, efivar.Data, efivar.DataSize);
-
-	*size = efivar.DataSize;
-
-	return status;
-}
-
-#define efi_file_protocol_resolve_func(fh, func) (efi_is_64bit() ? \
-	(unsigned long)((efi_file_handle_64_t *)(fh))->func : \
-	(unsigned long)((efi_file_handle_32_t *)(fh))->func)
-
-bool efi_file_exists(void *_fh, efi_char16_t *filename_16)
-{
-	unsigned long efi_open = efi_file_protocol_resolve_func(_fh, open);
-	efi_status_t status;
-	void *h;
-
-	status = __efi_call_early(efi_open, _fh, &h, filename_16,
-				  EFI_FILE_MODE_READ, (u64)0);
-	if (status == EFI_SUCCESS) {
-		efi_file_close(h);
-		return true;
-	}
-
-	return false;
-}
-
-static unsigned int atou(const char *s)
-{
-	unsigned int i = 0;
-
-	while (*s >= '0' && *s <= '9')
-		i = i * 10 + (*s++ - '0');
-
-	return i;
-}
-
-static size_t efi_utoa(efi_char16_t *s, unsigned int val)
-{
-	efi_char16_t digits[16];
-	efi_char16_t *p = digits;
-	size_t len = 0;
-
-	do {
-		*p++ = '0' + (val % 10);
-	} while (val /= 10);
-
-	len = p - digits;
-
-	p--;
-	while (p >= digits)
-		*s++ = *p--;
-
-	*s = '\0';
-
-	return len;
-}
-
-static size_t efi_strcpy(efi_char16_t *dst, const efi_char16_t *src)
-{
-	efi_char16_t *dst0 = dst;
-
-	while (*src)
-		*dst++ = *src++;
-
-	*dst = '\0';
-
-	return dst - dst0;
-}
-
-static size_t efi_strlen(const efi_char16_t *str)
-{
-	const efi_char16_t *str0;
-
-	for (str0 = str; *str; str++)
-		;
-
-	return str - str0;
-}
-
-#define EFI_AVM_DTB_FILENAME_BASE L"efi\\boot\\Fritz_Box_HW"
-
-static efi_status_t avm_build_dtb_name_for(int hwrev, int hwsubrev,
-					   efi_char16_t *path, size_t size)
-{
-	efi_char16_t tail[16];
-	size_t len = 0;
-
-	len += efi_utoa(&tail[len], hwrev);
-	tail[len++] = '-';
-	len += efi_utoa(&tail[len], hwsubrev);
-
-	len += efi_strcpy(&tail[len], L".dtb");
-
-	if (efi_strlen(EFI_AVM_DTB_FILENAME_BASE) + len >= size)
-		return EFI_BUFFER_TOO_SMALL;
-
-	len = efi_strcpy(path, EFI_AVM_DTB_FILENAME_BASE);
-	efi_strcpy(&path[len], tail);
-
-	return EFI_SUCCESS;
-}
-
-/*
- * Check the efi/boot folder for a suitable DTB and load it.
- *
- * If no DTB filename matches the HW-Subrevision, it will look up DTBs for
- * older subrevisions. If none is found, the function fails.
- */
-efi_status_t avm_get_dtb_setup_data(efi_system_table_t *sys_table_arg,
-			      efi_loaded_image_t *image,
-			      struct setup_data **dtb_setup_data)
-{
-	struct setup_data *setup_data;
-	efi_char16_t filename_16[64];
-	struct file_info dtb_file;
-	efi_file_handle_t *fh;
-	efi_status_t status;
-	unsigned long size;
-	size_t efi_varsiz;
-	u8 efi_var[16];
-	int hwsubrev;
-	ssize_t len;
-	__u8 *data;
-	int hwrev;
-
-	if (!dtb_setup_data)
-		return EFI_INVALID_PARAMETER;
-
-	efi_varsiz = sizeof(efi_var) - 1;
-	status = efi_get_variable_early(sys_table_arg, &EFI_AVM_VARIABLE_GUID,
-					"HWRevision", &efi_varsiz, efi_var);
-	if (status != EFI_SUCCESS)
-		return status;
-
-	efi_var[efi_varsiz] = '\0';
-	hwrev = atou(efi_var);
-
-	efi_varsiz = sizeof(efi_var) - 1;
-	status = efi_get_variable_early(sys_table_arg, &EFI_AVM_VARIABLE_GUID,
-					"HWSubRevision", &efi_varsiz,
-					efi_var);
-	if (status != EFI_SUCCESS)
-		return status;
-
-	efi_var[efi_varsiz] = '\0';
-	hwsubrev = atou(efi_var);
-
-	status = efi_open_volume(sys_table_arg, image, (void **)&fh);
-	if (status != EFI_SUCCESS)
-		return status;
-
-	for (;;) {
-		status = avm_build_dtb_name_for(hwrev, hwsubrev, filename_16,
-						ARRAY_SIZE(filename_16));
-		if (status != EFI_SUCCESS)
-			return status;
-		if (efi_file_exists(fh, filename_16))
-			break;
-		if (hwsubrev-- == 0) {
-			efi_printk(sys_table_arg, "No DTB found\n");
-			return EFI_NOT_FOUND;
-		}
-	}
-
-	efi_printk(sys_table_arg, "DTB found: ");
-	efi_char16_printk(sys_table_arg, filename_16);
-	efi_printk(sys_table_arg, "\n");
-
-	status = efi_file_size(sys_table_arg, fh, filename_16,
-			       (void **)&dtb_file.handle, &dtb_file.size);
-	if (status != EFI_SUCCESS)
-		return status;
-
-
-	status = efi_high_alloc(sys_table_arg, dtb_file.size +
-				sizeof(struct setup_data), 0x1000,
-				(unsigned long *)&setup_data, ULONG_MAX);
-	if (status != EFI_SUCCESS) {
-		pr_efi_err(sys_table_arg, "Failed to alloc highmem for setup_data\n");
-		goto close_handle;
-	}
-
-	data = setup_data->data;
-	size = dtb_file.size;
-	while (size) {
-		unsigned long chunksize;
-
-		if (IS_ENABLED(CONFIG_X86) && size > __chunk_size)
-			chunksize = __chunk_size;
-		else
-			chunksize = size;
-
-		status = efi_file_read(dtb_file.handle, &chunksize,
-				       data);
-		if (status != EFI_SUCCESS) {
-			pr_efi_err(sys_table_arg, "Failed to read dtb file\n");
-			goto free_setup_data;
-		}
-		data += chunksize;
-		size -= chunksize;
-	}
-
-	efi_file_close(dtb_file.handle);
-
-	setup_data->type = SETUP_DTB;
-	setup_data->len = dtb_file.size;
-	*dtb_setup_data = setup_data;
-
-	return status;
-
-free_setup_data:
-	efi_free(sys_table_arg, dtb_file.size + sizeof(struct setup_data),
-		 (unsigned long)*dtb_setup_data);
-close_handle:
-	efi_file_close(dtb_file.handle);
-	return status;
 }

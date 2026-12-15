@@ -108,7 +108,9 @@ struct p9_poll_wait {
  * @unsent_req_list: accounting for requests that haven't been sent
  * @req: current request being processed (if any)
  * @tmp_buf: temporary buffer to read in header
- * @rc: temporary fcall for reading current frame
+ * @rsize: amount to read for current frame
+ * @rpos: read position in current frame
+ * @rbuf: current read buffer
  * @wpos: write position for current frame
  * @wsize: amount of data to write for current frame
  * @wbuf: current write buffer
@@ -129,7 +131,9 @@ struct p9_conn {
 	struct list_head unsent_req_list;
 	struct p9_req_t *req;
 	char tmp_buf[7];
-	struct p9_fcall rc;
+	int rsize;
+	int rpos;
+	char *rbuf;
 	int wpos;
 	int wsize;
 	char *wbuf;
@@ -181,8 +185,6 @@ static void p9_mux_poll_stop(struct p9_conn *m)
 	spin_lock_irqsave(&p9_poll_lock, flags);
 	list_del_init(&m->poll_pending_link);
 	spin_unlock_irqrestore(&p9_poll_lock, flags);
-
-	flush_work(&p9_poll_work);
 }
 
 /**
@@ -195,14 +197,15 @@ static void p9_mux_poll_stop(struct p9_conn *m)
 static void p9_conn_cancel(struct p9_conn *m, int err)
 {
 	struct p9_req_t *req, *rtmp;
+	unsigned long flags;
 	LIST_HEAD(cancel_list);
 
 	p9_debug(P9_DEBUG_ERROR, "mux %p err %d\n", m, err);
 
-	spin_lock(&m->client->lock);
+	spin_lock_irqsave(&m->client->lock, flags);
 
 	if (m->err) {
-		spin_unlock(&m->client->lock);
+		spin_unlock_irqrestore(&m->client->lock, flags);
 		return;
 	}
 
@@ -214,6 +217,7 @@ static void p9_conn_cancel(struct p9_conn *m, int err)
 	list_for_each_entry_safe(req, rtmp, &m->unsent_req_list, req_list) {
 		list_move(&req->req_list, &cancel_list);
 	}
+	spin_unlock_irqrestore(&m->client->lock, flags);
 
 	list_for_each_entry_safe(req, rtmp, &cancel_list, req_list) {
 		p9_debug(P9_DEBUG_ERROR, "call back req %p\n", req);
@@ -222,7 +226,6 @@ static void p9_conn_cancel(struct p9_conn *m, int err)
 			req->t_err = err;
 		p9_client_cb(m->client, req, REQ_STATUS_ERROR);
 	}
-	spin_unlock(&m->client->lock);
 }
 
 static int
@@ -295,104 +298,86 @@ static void p9_read_work(struct work_struct *work)
 {
 	int n, err;
 	struct p9_conn *m;
+	int status = REQ_STATUS_ERROR;
 
 	m = container_of(work, struct p9_conn, rq);
 
 	if (m->err < 0)
 		return;
 
-	p9_debug(P9_DEBUG_TRANS, "start mux %p pos %zd\n", m, m->rc.offset);
+	p9_debug(P9_DEBUG_TRANS, "start mux %p pos %d\n", m, m->rpos);
 
-	if (!m->rc.sdata) {
-		m->rc.sdata = m->tmp_buf;
-		m->rc.offset = 0;
-		m->rc.capacity = 7; /* start by reading header */
+	if (!m->rbuf) {
+		m->rbuf = m->tmp_buf;
+		m->rpos = 0;
+		m->rsize = 7; /* start by reading header */
 	}
 
 	clear_bit(Rpending, &m->wsched);
-	p9_debug(P9_DEBUG_TRANS, "read mux %p pos %zd size: %zd = %zd\n",
-		 m, m->rc.offset, m->rc.capacity,
-		 m->rc.capacity - m->rc.offset);
-	err = p9_fd_read(m->client, m->rc.sdata + m->rc.offset,
-			 m->rc.capacity - m->rc.offset);
+	p9_debug(P9_DEBUG_TRANS, "read mux %p pos %d size: %d = %d\n",
+		 m, m->rpos, m->rsize, m->rsize-m->rpos);
+	err = p9_fd_read(m->client, m->rbuf + m->rpos,
+						m->rsize - m->rpos);
 	p9_debug(P9_DEBUG_TRANS, "mux %p got %d bytes\n", m, err);
-	if (err == -EAGAIN)
+	if (err == -EAGAIN) {
 		goto end_clear;
+	}
 
 	if (err <= 0)
 		goto error;
 
-	m->rc.offset += err;
+	m->rpos += err;
 
-	/* header read in */
-	if ((!m->req) && (m->rc.offset == m->rc.capacity)) {
+	if ((!m->req) && (m->rpos == m->rsize)) { /* header read in */
+		u16 tag;
 		p9_debug(P9_DEBUG_TRANS, "got new header\n");
 
-		err = p9_parse_header(&m->rc, NULL, NULL, NULL, 0);
-		if (err) {
+		n = le32_to_cpu(*(__le32 *) m->rbuf); /* read packet size */
+		if (n >= m->client->msize) {
 			p9_debug(P9_DEBUG_ERROR,
-				 "error parsing header: %d\n", err);
-			goto error;
-		}
-
-		if (m->rc.size >= m->client->msize) {
-			p9_debug(P9_DEBUG_ERROR,
-				 "requested packet size too big: %d\n",
-				 m->rc.size);
+				 "requested packet size too big: %d\n", n);
 			err = -EIO;
 			goto error;
 		}
 
+		tag = le16_to_cpu(*(__le16 *) (m->rbuf+5)); /* read tag */
 		p9_debug(P9_DEBUG_TRANS,
-			 "mux %p pkt: size: %d bytes tag: %d\n",
-			 m, m->rc.size, m->rc.tag);
+			 "mux %p pkt: size: %d bytes tag: %d\n", m, n, tag);
 
-		m->req = p9_tag_lookup(m->client, m->rc.tag);
+		m->req = p9_tag_lookup(m->client, tag);
 		if (!m->req || (m->req->status != REQ_STATUS_SENT)) {
 			p9_debug(P9_DEBUG_ERROR, "Unexpected packet tag %d\n",
-				 m->rc.tag);
+				 tag);
 			err = -EIO;
 			goto error;
 		}
 
 		if (m->req->rc == NULL) {
-			p9_debug(P9_DEBUG_ERROR,
-				 "No recv fcall for tag %d (req %p), disconnecting!\n",
-				 m->rc.tag, m->req);
-			m->req = NULL;
-			err = -EIO;
-			goto error;
+			m->req->rc = kmalloc(sizeof(struct p9_fcall) +
+						m->client->msize, GFP_NOFS);
+			if (!m->req->rc) {
+				m->req = NULL;
+				err = -ENOMEM;
+				goto error;
+			}
 		}
-		m->rc.sdata = (char *)m->req->rc + sizeof(struct p9_fcall);
-		memcpy(m->rc.sdata, m->tmp_buf, m->rc.capacity);
-		m->rc.capacity = m->rc.size;
+		m->rbuf = (char *)m->req->rc + sizeof(struct p9_fcall);
+		memcpy(m->rbuf, m->tmp_buf, m->rsize);
+		m->rsize = n;
 	}
 
-	/* packet is read in
-	 * not an else because some packets (like clunk) have no payload
-	 */
-	if ((m->req) && (m->rc.offset == m->rc.capacity)) {
+	/* not an else because some packets (like clunk) have no payload */
+	if ((m->req) && (m->rpos == m->rsize)) { /* packet is read in */
 		p9_debug(P9_DEBUG_TRANS, "got new packet\n");
 		spin_lock(&m->client->lock);
-		if (m->req->status == REQ_STATUS_SENT) {
-			list_del(&m->req->req_list);
-			p9_client_cb(m->client, m->req, REQ_STATUS_RCVD);
-		} else if (m->req->status == REQ_STATUS_FLSHD) {
-			/* Ignore replies associated with a cancelled request. */
-			p9_debug(P9_DEBUG_TRANS,
-				 "Ignore replies associated with a cancelled request\n");
-		} else {
-			spin_unlock(&m->client->lock);
-			p9_debug(P9_DEBUG_ERROR,
-				 "Request tag %d errored out while we were reading the reply\n",
-				 m->rc.tag);
-			err = -EIO;
-			goto error;
-		}
+		if (m->req->status != REQ_STATUS_ERROR)
+			status = REQ_STATUS_RCVD;
+		list_del(&m->req->req_list);
 		spin_unlock(&m->client->lock);
-		m->rc.sdata = NULL;
-		m->rc.offset = 0;
-		m->rc.capacity = 0;
+		p9_client_cb(m->client, m->req, status);
+		m->rbuf = NULL;
+		m->rpos = 0;
+		m->rsize = 0;
 		m->req = NULL;
 	}
 
@@ -721,20 +706,11 @@ static int p9_fd_cancelled(struct p9_client *client, struct p9_req_t *req)
 {
 	p9_debug(P9_DEBUG_TRANS, "client %p req %p\n", client, req);
 
-	spin_lock(&client->lock);
-	/* Ignore cancelled request if message has been received
-	 * before lock.
-	 */
-	if (req->status == REQ_STATUS_RCVD) {
-		spin_unlock(&client->lock);
-		return 0;
-	}
-
 	/* we haven't received a response for oldreq,
 	 * remove it from the list.
 	 */
+	spin_lock(&client->lock);
 	list_del(&req->req_list);
-	req->status = REQ_STATUS_FLSHD;
 	spin_unlock(&client->lock);
 
 	return 0;
@@ -815,28 +791,20 @@ static int p9_fd_open(struct p9_client *client, int rfd, int wfd)
 		return -ENOMEM;
 
 	ts->rd = fget(rfd);
-	if (!ts->rd)
-		goto out_free_ts;
-	if (!(ts->rd->f_mode & FMODE_READ))
-		goto out_put_rd;
 	ts->wr = fget(wfd);
-	if (!ts->wr)
-		goto out_put_rd;
-	if (!(ts->wr->f_mode & FMODE_WRITE))
-		goto out_put_wr;
+	if (!ts->rd || !ts->wr) {
+		if (ts->rd)
+			fput(ts->rd);
+		if (ts->wr)
+			fput(ts->wr);
+		kfree(ts);
+		return -EIO;
+	}
 
 	client->trans = ts;
 	client->status = Connected;
 
 	return 0;
-
-out_put_wr:
-	fput(ts->wr);
-out_put_rd:
-	fput(ts->rd);
-out_free_ts:
-	kfree(ts);
-	return -EIO;
 }
 
 static int p9_socket_open(struct p9_client *client, struct socket *csocket)
@@ -965,7 +933,7 @@ p9_fd_create_tcp(struct p9_client *client, const char *addr, char *args)
 	if (err < 0)
 		return err;
 
-	if (addr == NULL || valid_ipaddr4(addr) < 0)
+	if (valid_ipaddr4(addr) < 0)
 		return -EINVAL;
 
 	csocket = NULL;
@@ -1012,9 +980,6 @@ p9_fd_create_unix(struct p9_client *client, const char *addr, char *args)
 	struct sockaddr_un sun_server;
 
 	csocket = NULL;
-
-	if (!addr || !strlen(addr))
-		return -EINVAL;
 
 	if (strlen(addr) >= UNIX_PATH_MAX) {
 		pr_err("%s (%d): address too long: %s\n",

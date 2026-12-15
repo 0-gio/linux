@@ -77,7 +77,6 @@ static struct config_data configs[AVM_PROM_NUM_TYPES] = {
 	[PRODCERT4]      = { .procfs_export = 1, .is_aligned = 1 },
 	[PRODENV]        = { .procfs_export = 1, .is_aligned = 1 },
 	[AVMZERTIFIKATE] = { .procfs_export = 1, },
-	[LRWPAN]         = { .procfs_export = 1, },
 };
 
 static struct avm_prom_config_device *avm_prom_config_device;
@@ -701,7 +700,7 @@ static ssize_t avm_prom_get_config_raw_alloc(enum avm_prom_config_type type,
 				len - pos);
 		if (ret <= 0) {
 			if (alloced_buffer)
-				vfree(*buf);
+				vfree(buf);
 
 			return ret ?: -EIO;
 		}

@@ -75,8 +75,8 @@
 /*
  *  Chip Specific Head File
  */
-#include <net/ifx_ppa_api.h>
-#include <net/ifx_ppa_ppe_hal.h>
+#include <avm/net/ifx_ppa_api.h>
+#include <avm/net/ifx_ppa_ppe_hal.h>
 #include "ifxmips_ppa_hal_ar10_a5.h"
 
 /*

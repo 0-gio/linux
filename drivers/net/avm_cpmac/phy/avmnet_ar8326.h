@@ -26,7 +26,12 @@ struct aths27_context {
 
     struct semaphore lock;      // mutex used by children for synchronisation among each other
     struct semaphore mdio_lock; // mutex used for protecting local MDIO access
+#define AR8326_PORTS 6
+#define AR8326_RMON_COUNTER 42
+    u32 rmon_cache[AR8326_PORTS][AR8326_RMON_COUNTER];
 };
+
+extern struct avmnet_hw_rmon_counter *create_ar8326_rmon_cnt(avmnet_device_t *avm_dev);
 
 /*------------------------------------------------------------------------------------------*\
  * S27 CSR Registers

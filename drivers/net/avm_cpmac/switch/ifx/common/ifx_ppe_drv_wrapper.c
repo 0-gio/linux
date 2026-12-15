@@ -43,8 +43,8 @@
 /*
  *  Chip Specific Head File
  */
-#include <net/ifx_ppa_api.h>
-#include <net/ifx_ppa_ppe_hal.h>
+#include <avm/net/ifx_ppa_api.h>
+#include <avm/net/ifx_ppa_ppe_hal.h>
 #include "ifx_ppe_drv_wrapper.h"
 
 /*Hook API for PPE Driver's Datapath layer: these hook will be set in PPE datapath driver*/

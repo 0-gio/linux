@@ -33,7 +33,7 @@
 /*--------------------------------------------------------*\
 \*--------------------------------------------------------*/
 #define SETUP_PACKET_LEN 8
-#define MAX_DATA_TRACE_LEN (2048 - 128) /* More than a TCP packet, under 2 K */
+#define MAX_DATA_TRACE_LEN (2048 - 128) // More than a TCP packet, less than 2 K
 
 #define PCAP_ENCAP_USB_189 189
 #define PCAP_ENCAP_USB_220 220

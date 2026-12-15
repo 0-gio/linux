@@ -19,7 +19,7 @@
 #define DRIVERS_NET_AVM_CPMAC_SWITCH_VLAN_MASTER_VLAN_MASTER_H_
 
 #include <avmnet_module.h>
-#include <linux/avmnet.h>
+#include <avm/net/net.h>
 
 struct avmnet_vlan_master_context
 {
