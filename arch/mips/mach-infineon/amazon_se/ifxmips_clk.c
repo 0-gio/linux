@@ -916,7 +916,14 @@ static void __exit cgu_exit(void)
 {
     proc_file_delete();
 
+  #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    if ( unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu") ) {
+        printk(KERN_ERR "Can not unregister CGU device.");
+        return;
+    }
+  #else
     unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu");
+  #endif
 }
 #endif
 

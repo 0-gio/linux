@@ -227,6 +227,18 @@
 //#define IFX_PPA_DEST_LIST_EXT_INT4                      0x0040
 //#define IFX_PPA_DEST_LIST_EXT_INT5                      0x0080
 #define IFX_PPA_DEST_LIST_ATM                           0x080
+
+/*
+  * SWITCH PORT DEFINITION
+  */
+#define IFX_PPA_PORT_ETH0                   0
+#define IFX_PPA_PORT_ETH1                   1
+#define IFX_PPA_PORT_CPU                    3
+#define IFX_PPA_PORT_EXT1                   4
+#define IFX_PPA_PORT_EXT2                   5
+#define IFX_PPA_PORT_DSL0                   6
+#define IFX_PPA_PORT_DSL1                   7
+#define IFX_PPA_PORT_PTM                    7
 /*
  *  Clock Generation Unit Registers
  */

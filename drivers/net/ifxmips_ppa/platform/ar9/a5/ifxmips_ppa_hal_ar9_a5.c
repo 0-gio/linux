@@ -77,7 +77,7 @@
  *              Definition
  * ####################################
  */
- 
+
 /*
  * ####################################
  *				Version No.
@@ -89,7 +89,8 @@
 										//		3: Amazon-SE
 										//		4: res
 										//		5: AR9
-										//		6: GR9
+										//		6: VR9
+										//          7: AR10
 #define VER_DRTYPE      0x04        //  bit 0: Normal Data Path driver
 										//		1: Indirect-Fast Path driver
 										//		2: HAL driver
@@ -109,7 +110,7 @@
 /*
  *  Compilation Switch
  */
-	
+
 #define ENABLE_NEW_HASH_ALG                     1
 
 /*!
@@ -140,9 +141,12 @@
 
 #if defined(ENABLE_DEBUG_PRINT) && ENABLE_DEBUG_PRINT
   #undef  dbg
-  #define dbg(format, arg...)                   do { printk(KERN_WARNING __FILE__ ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
-#elif !defined(dbg)
-  #define dbg(format, arg...)
+  static unsigned int ifx_ppa_hal_dbg_enable = 0;
+  #define dbg(format, arg...)                   do { if ( ifx_ppa_hal_dbg_enable  ) printk(KERN_WARNING ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
+#else
+  #if !defined(dbg)
+    #define dbg(format, arg...)
+  #endif
 #endif
 
 #if defined(ENABLE_ASSERT) && ENABLE_ASSERT
@@ -192,25 +196,25 @@ static int proc_read_ver(char *, char **, off_t, int, int *, void *);
 
         uint32_t wan_itf = *CFG_WAN_PORTMAP;
         uint32_t mixed_mode = *CFG_MIXED_PORTMAP;
-        
-        if( mixed_mode ) //not support QOS in mixed mode  
+
+        if( mixed_mode ) //not support QOS in mixed mode
         {
-            qos_queue_portid = -1; //invalid           
+            qos_queue_portid = -1; //invalid
             res = IFX_FAILURE;
         }
 
-        if( wan_itf & IFX_PPA_DEST_LIST_ETH0 ) qos_queue_portid = 0;            
+        if( wan_itf & IFX_PPA_DEST_LIST_ETH0 ) qos_queue_portid = 0;
         else if( wan_itf & IFX_PPA_DEST_LIST_ETH1 ) qos_queue_portid = 1;
         //else if ( E5 ptm ) qos_queue_portid = 7;
         else
         {
-            qos_queue_portid = -1; //invalid           
+            qos_queue_portid = -1; //invalid
             res = IFX_FAILURE;
         }
 
         return res;
     }
-    
+
 #endif
 
 static void *proc_read_bridge_seq_start(struct seq_file *seq, loff_t *ppos);
@@ -299,6 +303,9 @@ static int g_mix_map = ~0;
 int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)=NULL;
 EXPORT_SYMBOL(ifx_ppa_drv_hal_generic_hook);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+extern struct proc_dir_entry proc_root;
+#endif
 
 
 /*
@@ -390,8 +397,8 @@ static int print_driver_ver(char *buf, int buf_len, char *title, unsigned int fa
         "Amazon-SE",
         NULL,
         "AR9",
-        "GR9",
         "VR9",
+        "AR10",
         NULL
     };
     static char * dr_ver_type_str[] = {
@@ -706,7 +713,7 @@ static int proc_read_qos(char *page, char **start, off_t off, int count, int *eo
 
     __sync();
 
-    if( set_qos_port_id() != IFX_SUCCESS ) 
+    if( set_qos_port_id() != IFX_SUCCESS )
     {
         llen = sprintf(pstr, "\n  Note: PPA QOS is disabled for wan_itf=%x  mixed_itf=%x\n", *CFG_WAN_PORTMAP, *CFG_MIXED_PORTMAP);
         pstr += llen;
@@ -854,7 +861,7 @@ static int proc_read_qos(char *page, char **start, off_t off, int count, int *eo
         pstr += llen;
         len += llen;
     }
-    
+
 
     *eof = 1;
 
@@ -949,7 +956,7 @@ uint32_t get_firmware_id(uint32_t pp32_index,
 
     if ( p_minor )
         *p_minor = id.minor;
-    return IFX_SUCCESS;		
+    return IFX_SUCCESS;
 }
 
 uint32_t get_number_of_phys_port(void)
@@ -1009,6 +1016,7 @@ void get_phys_port_info(uint32_t port,
  */
  	if(p_flags)
  	{
+ 	    *p_flags = 0;
  		switch(port)
  		{
  			case 0: /*eth0*/
@@ -1027,7 +1035,7 @@ void get_phys_port_info(uint32_t port,
 			case 2: /*CPU port*/
 				*p_flags = IFX_PPA_PHYS_PORT_FLAGS_MODE_CPU_VALID;
 				break;
-				
+
 			case 3: /*EXT port*/
 			case 4:
 			case 5:
@@ -1056,7 +1064,7 @@ void get_phys_port_info(uint32_t port,
             && (*p_flags & IFX_PPA_PHYS_PORT_FLAGS_TYPE_MASK) != IFX_PPA_PHYS_PORT_FLAGS_TYPE_ATM )
             *p_flags |= IFX_PPA_PHYS_PORT_FLAGS_OUTER_VLAN;
  	}
-	
+
     if ( ifname )
         strcpy(ifname, str_ifname[port]);
 }
@@ -1692,6 +1700,7 @@ int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
                                uint32_t *p_entry)
 {
     uint32_t src_ip_entry, dst_ip_entry, entry;
+    int32_t ret = IFX_FAILURE;
 
     if ( add_ipv6_ip_entry(src_ip, &src_ip_entry) != 0 )
         goto ADD_SRC_IP_FAIL;
@@ -1699,7 +1708,7 @@ int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
     if ( add_ipv6_ip_entry(dst_ip, &dst_ip_entry) != 0 )
         goto ADD_DST_IP_FAIL;
 
-    if ( add_routing_entry(f_is_lan,
+    if ( (ret = add_routing_entry(f_is_lan,
                            src_ip_entry | *PSEUDO_IPv4_BASE_ADDR,
                            src_port,
                            dst_ip_entry | *PSEUDO_IPv4_BASE_ADDR,
@@ -1723,20 +1732,20 @@ int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
                            f_out_vlan_rm_enable,
                            dslwan_qid,
                            dest_list,
-                           &entry) != 0 )
+                           &entry)) != IFX_SUCCESS )
         goto ADD_ROUTING_ENTRY_FAIL;
 
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
 
-    return 0;
+    return ret;
 
 ADD_ROUTING_ENTRY_FAIL:
     del_ipv6_ip_entry(dst_ip_entry);
 ADD_DST_IP_FAIL:
     del_ipv6_ip_entry(src_ip_entry);
 ADD_SRC_IP_FAIL:
-    return -1;
+    return ret;
 }
 
 /*!
@@ -3744,7 +3753,7 @@ static int32_t get_basic_time_tick(void)
 int32_t ifx_ppa_drv_get_qos_qnum( uint32_t portid, uint32_t flag)
 {
     if( set_qos_port_id() != IFX_SUCCESS ) return 0;
-    
+
     if ( qos_queue_portid != portid )
         return 0;
 
@@ -4206,7 +4215,7 @@ int32_t ifx_ppa_drv_init_qos_wfq(void)
 int32_t ifx_ppa_drv_get_mib(PPA_DSL_QUEUE_MIB *buffer, uint32_t flag)
 {
     int i;
-    
+
     if( /* ethwan== 0 && */buffer)
     {
         buffer->queue_num = ATM_QUEUE_NUMBER > sizeof(buffer->drop_mib)/sizeof(buffer->drop_mib[0]) ? sizeof(buffer->drop_mib)/sizeof(buffer->drop_mib):ATM_QUEUE_NUMBER;
@@ -4238,6 +4247,10 @@ int32_t ifx_ppa_drv_clear_mib(PPA_DSL_QUEUE_MIB *buffer, uint32_t flag)
     return -1;
 }
 
+static INLINE uint32_t ifx_ppa_drv_get_phys_port_num(void)
+{
+        return 8;
+}
 static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)
 {
     switch (cmd)  {
@@ -4248,14 +4261,74 @@ static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint
     case PPA_GENERIC_HAL_CLEAR_DSL_MIB:
         ifx_ppa_drv_clear_mib( (PPA_DSL_QUEUE_MIB *)buffer, flag);
         break;
-    
+
+    case PPA_GENERIC_WAN_INFO:
+        {
+            PPA_WAN_INFO *wan_info = (PPA_WAN_INFO *)buffer;
+            wan_info->mixed = *CFG_MIXED_PORTMAP;
+            wan_info->wan_port_map = *CFG_WAN_PORTMAP;
+        }
+        break;
+	case PPA_GENERIC_HAL_GET_PORT_MIB:
+        {
+            int i=0; 
+            int num;
+            PPA_PORT_MIB *mib = (PPA_PORT_MIB*) buffer;
+            num = NUM_ENTITY(mib->mib_info) > ifx_ppa_drv_get_phys_port_num() ? ifx_ppa_drv_get_phys_port_num():NUM_ENTITY(mib->mib_info) ;
+            for(i=0; i<num; i++)
+            {
+                mib->mib_info[i].ig_fast_brg_pkts = ITF_MIB_TBL(i)->ig_fast_brg_pkts;
+                mib->mib_info[i].ig_fast_brg_bytes = ITF_MIB_TBL(i)->ig_fast_brg_bytes;
+                mib->mib_info[i].ig_fast_rt_ipv4_udp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_udp_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv4_tcp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_tcp_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv4_mc_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_mc_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv4_bytes = ITF_MIB_TBL(i)->ig_fast_rt_ipv4_bytes;
+                mib->mib_info[i].ig_fast_rt_ipv6_udp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_udp_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv6_tcp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_tcp_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv6_bytes = ITF_MIB_TBL(i)->ig_fast_rt_ipv6_bytes;
+                mib->mib_info[i].ig_cpu_pkts = ITF_MIB_TBL(i)->ig_cpu_pkts;
+                mib->mib_info[i].ig_cpu_bytes = ITF_MIB_TBL(i)->ig_cpu_bytes;
+                mib->mib_info[i].ig_drop_pkts = ITF_MIB_TBL(i)->ig_drop_pkts;
+                mib->mib_info[i].ig_drop_bytes = ITF_MIB_TBL(i)->ig_drop_bytes;
+                mib->mib_info[i].eg_fast_pkts = ITF_MIB_TBL(i)->eg_fast_pkts;
+                
+                if( i== 0 || i == 1 ) 
+                    mib->mib_info[i].port_flag = PPA_PORT_MODE_ETH;
+                else if( i==6 || i== 7 ) 
+                    mib->mib_info[i].port_flag = PPA_PORT_MODE_DSL;
+                else if( i == 2)  // 2 is CPU port
+                    mib->mib_info[i].port_flag = PPA_PORT_MODE_CPU;
+                else 
+                    mib->mib_info[i].port_flag = PPA_PORT_MODE_EXT;                
+            }
+            mib->port_num = num;
+            dbg("port_num=%d\n", mib->port_num);
+        }
+        break;
         
-    default: 
+    case PPA_GENERIC_HAL_CLEAR_PORT_MIB:
+        {
+            int i;
+            for(i = 0; i < ifx_ppa_drv_get_phys_port_num(); i ++)
+            {
+                 ppa_memset((void *)ITF_MIB_TBL(i), 0, sizeof(struct itf_mib));
+            }            
+        }
+        break;
+
+    case PPA_GENERIC_HAL_SET_DEBUG:
+        {
+            ifx_ppa_hal_dbg_enable = *(unsigned int *) buffer; 
+            dbg("Set ifx_ppa_hal_dbg_enable to 0x%x\n", ifx_ppa_hal_dbg_enable );                 
+        }
+        break; 
+
+    default:
         return -1;
     }
 
     return 0;
-   
+
 }
 
 
@@ -4427,7 +4500,7 @@ EXPORT_SYMBOL(ifx_ppa_ppe_hal_exit);
   EXPORT_SYMBOL(ifx_ppa_drv_get_qos_wfq);
   EXPORT_SYMBOL(ifx_ppa_drv_reset_qos_wfq);
   EXPORT_SYMBOL(ifx_ppa_drv_init_qos_wfq);
- #endif //CONFIG_IFX_PPA_QOS_WFQ 
+ #endif //CONFIG_IFX_PPA_QOS_WFQ
 #endif
 
 

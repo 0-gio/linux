@@ -273,6 +273,7 @@ int ifx_ppa_drv_proc_write_hal_mib(struct file *file, const char *buf, unsigned 
     int len, rlen;
     u32 eth_clear;
     int i;
+    volatile struct itf_mib *pmib;
 
     len = count < sizeof(str) ? count : sizeof(str) - 1;
     rlen = len - copy_from_user(str, buf, len);
@@ -318,7 +319,8 @@ int ifx_ppa_drv_proc_write_hal_mib(struct file *file, const char *buf, unsigned 
     {
         if(eth_clear & (1 << i))
         {
-            ppa_memset((void *)ITF_MIB_TBL(i), 0, sizeof(struct itf_mib));
+            pmib = ITF_MIB_TBL(i);
+            ppa_memset((void *)pmib, 0, sizeof(struct itf_mib));
         }
     }
 
@@ -2610,7 +2612,7 @@ static INLINE int print_route(char *buf, int i, int f_is_lan, struct rout_forwar
     }
     else
         len += sprintf(buf + len,      "      dest qid (dslwan qid): %d\n", pwaction->dest_qid);
-    len += sprintf(buf + len,          "      accl bytes: %d\n", pwaction->bytes);
+    len += sprintf(buf + len,          "      accl bytes: %u\n", pwaction->bytes);
 
     return len;
 }

@@ -8,13 +8,12 @@
 
  *****************************************************************************
    \file ifx_ethsw_api.h"
-   \remarks 
+   \remarks
  *****************************************************************************/
 
 #ifndef _IFX_SWITCH_API_H
 #define _IFX_SWITCH_API_H
 
-#include <linux/kernel.h>
 #include "ifx_ethsw.h"
 #include "ifx_ethsw_PSB6970.h"
 #include "ifx_ethsw_ll_fkt.h"
@@ -27,7 +26,7 @@
 
 #ifdef IFXOS_SUPPORT
     #define LINUX
-    /** This is the unsigned long datatype. 
+    /** This is the unsigned long datatype.
     On 32bit systems it is 4 byte wide.
     */
     typedef unsigned long   IFX_ulong_t;
@@ -40,6 +39,7 @@
 #ifdef __KERNEL__
     #include <asm/delay.h>
     #include <linux/slab.h>
+    #include <linux/string.h>
 #endif
 #endif
 
@@ -52,8 +52,6 @@
 #endif
 
 #define PARAM_BUFFER_SIZE               2048
-#define GET_BITS(x, msb, lsb)           (((x) & ((1 << ((msb) + 1)) - 1)) >> (lsb))
-#define SET_BITS(x, msb, lsb, value)    (((x) & ~(((1 << ((msb) + 1)) - 1) ^ ((1 << (lsb)) - 1))) | (((value) & ((1 << (1 + (msb) - (lsb))) - 1)) << (lsb)))
 #ifdef CONFIG_VR9
 #define IFX_ETHSW_DEV_MAX               4
 #endif /*--- #ifdef CONFIG_VR9 ---*/
@@ -62,18 +60,18 @@
 #endif /*--- #ifdef CONFIG_AR9 ---*/
 
 #define SWITCH_API_MODULE_NAME          "IFX ETHSW SWITCH API"
-#define SWITCH_API_DRIVER_VERSION       "1.0.3"
+#define SWITCH_API_DRIVER_VERSION       "1.1.6.5"
+#define MICRO_CODE_VERSION              "212"
 
 extern unsigned int g_debug;
-#define IFX_ETHSW_DEBUG_PRINT(fmt, args...)     
-
+#define IFX_ETHSW_DEBUG_PRINT(fmt, args...)
 
 union ifx_sw_param
 {
     /* Ethernet Bridging Functions*/
     IFX_ETHSW_MAC_tableAdd_t                     MAC_tableAdd;
     IFX_ETHSW_MAC_tableRead_t                    MAC_tableRead;
-    IFX_ETHSW_MAC_tableRemove_t                  MAC_tableRemove; 
+    IFX_ETHSW_MAC_tableRemove_t                  MAC_tableRemove;
     IFX_ETHSW_portCfg_t                          portcfg;
     IFX_ETHSW_STP_portCfg_t                      STP_portCfg;
     IFX_ETHSW_STP_BPDU_Rule_t                    STP_BPDU_Rule;
@@ -83,6 +81,7 @@ union ifx_sw_param
     IFX_ETHSW_VLAN_IdGet_t                       vlan_IdGet;
     IFX_ETHSW_VLAN_portCfg_t                     vlan_portcfg;
     IFX_ETHSW_VLAN_portMemberAdd_t               vlan_portMemberAdd;
+	IFX_ETHSW_VLAN_portMemberRead_t			vlan_portMemberRead;
     IFX_ETHSW_VLAN_portMemberRemove_t            vlan_portMemberRemove;
     IFX_ETHSW_VLAN_reserved_t                    vlan_Reserved;
     IFX_ETHSW_VLAN_IdGet_t                       vlan_VidFid;
@@ -92,12 +91,13 @@ union ifx_sw_param
     IFX_ETHSW_MDIO_data_t                        mdio_Data;
     IFX_ETHSW_portLinkCfg_t                      portlinkcfgGet;
     IFX_ETHSW_portLinkCfg_t                      portlinkcfgSet;
-    IFX_ETHSW_portPHY_Addr_t                     phy_addr;  
+    IFX_ETHSW_portPHY_Addr_t                     phy_addr;
     IFX_ETHSW_portRGMII_ClkCfg_t                 portRGMII_clkcfg;
     IFX_ETHSW_CPU_PortExtendCfg_t                portextendcfg;
     IFX_ETHSW_portRedirectCfg_t                  portRedirectData;
     IFX_ETHSW_RMON_clear_t                       RMON_clear;
     IFX_ETHSW_RMON_cnt_t                         RMON_cnt;
+    IFX_FLOW_RMON_extendGet_t                    RMON_ExtendGet;
     IFX_ETHSW_monitorPortCfg_t                   monitorPortCfg;
     IFX_ETHSW_cap_t                              cap;
     IFX_ETHSW_portPHY_Query_t                    phy_Query;
@@ -123,12 +123,12 @@ union ifx_sw_param
     IFX_ETHSW_QoS_DSCP_ClassCfg_t                qos_dscpclasscfgset;
     IFX_ETHSW_QoS_PCP_ClassCfg_t                 qos_pcpclasscfgget;
     IFX_ETHSW_QoS_PCP_ClassCfg_t                 qos_pcpclasscfgset;
-    IFX_PSB6970_QoS_portShaperCfg_t              qos_portShapterCfg;  
-    IFX_PSB6970_QoS_portShaperStrictCfg_t        qos_portShapterStrictCfg;  
-    IFX_PSB6970_QoS_portShaperWFQ_Cfg_t          qos_portShapterWFQ_Cfg;  
-    IFX_PSB6970_QoS_portPolicerCfg_t             qos_portPolicerCfg;  
-    IFX_PSB6970_QoS_stormCfg_t                   qos_stormCfg;  
-    IFX_PSB6970_QoS_MfcPortCfg_t                 qos_MfcPortCfg;  
+    IFX_PSB6970_QoS_portShaperCfg_t              qos_portShapterCfg;
+    IFX_PSB6970_QoS_portShaperStrictCfg_t        qos_portShapterStrictCfg;
+    IFX_PSB6970_QoS_portShaperWFQ_Cfg_t          qos_portShapterWFQ_Cfg;
+    IFX_PSB6970_QoS_portPolicerCfg_t             qos_portPolicerCfg;
+    IFX_PSB6970_QoS_stormCfg_t                   qos_stormCfg;
+    IFX_PSB6970_QoS_MfcPortCfg_t                 qos_MfcPortCfg;
     IFX_PSB6970_QoS_MfcCfg_t                     qos_MfcCfg;
     IFX_PSB6970_QoS_MfcMatchField_t              qos_MfcMatchField;
     IFX_PSB6970_QoS_MfcEntryRead_t               qos_MfcEntryRead;
@@ -151,16 +151,14 @@ union ifx_sw_param
     /* Packet Classification Engine */
     IFX_FLOW_PCE_rule_t                          pce_rule;
     IFX_FLOW_PCE_ruleDelete_t                    pce_ruledelete;
-  
+
   /* Debug Features */
-#if defined(CONFIG_AR9) 
+#if defined(CONFIG_AR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
     IFX_PSB6970_register_t                       register_access;
 #elif defined(CONFIG_VR9)
-    IFX_FLOW_register_t                          register_access; 
+    IFX_FLOW_register_t                          register_access;
 #endif
-
 };
-
 
 typedef enum
 {

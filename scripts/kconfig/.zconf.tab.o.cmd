@@ -1,4 +1,4 @@
-cmd_scripts/kconfig/zconf.tab.o := gcc -Wp,-MD,scripts/kconfig/.zconf.tab.o.d -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer    -DCURSES_LOC="<ncurses.h>" -DLOCALE  -Iscripts/kconfig -c -o scripts/kconfig/zconf.tab.o scripts/kconfig/zconf.tab.c
+cmd_scripts/kconfig/zconf.tab.o := gcc -Wp,-MD,scripts/kconfig/.zconf.tab.o.d -Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer   -DCURSES_LOC="<ncurses.h>" -DLOCALE  -Iscripts/kconfig -c -o scripts/kconfig/zconf.tab.o scripts/kconfig/zconf.tab.c
 
 deps_scripts/kconfig/zconf.tab.o := \
   scripts/kconfig/zconf.tab.c \
@@ -74,10 +74,10 @@ deps_scripts/kconfig/zconf.tab.o := \
   scripts/kconfig/util.c \
   scripts/kconfig/confdata.c \
     $(wildcard include/config/config.h) \
+    $(wildcard include/config/autoconfig.h) \
     $(wildcard include/config/.h) \
     $(wildcard include/config/overwriteconfig.h) \
     $(wildcard include/config/notimestamp.h) \
-    $(wildcard include/config/autoconfig.h) \
     $(wildcard include/config/autoheader.h) \
   /usr/include/sys/stat.h \
   /usr/include/bits/stat.h \

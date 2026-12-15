@@ -27,8 +27,6 @@
 
 
 #include <asm/mach-infineon/ifx_atm.h>
-//#include "ifxmips_atm_ppe_common.h"
-//#include "ifxmips_atm_fw_regs_common.h"
 
 
 /*

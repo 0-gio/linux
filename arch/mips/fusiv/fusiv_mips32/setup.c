@@ -222,14 +222,14 @@ unsigned int avm_reset_status(void) {
 
     unsigned int status = REBOOT_STATUS;
 
-    switch (status & 0xF) {
-        case 1 << 0:         /*--- Software-Reset ---*/
+    switch (status) {
+        case 0:         /*--- Software-Reset ---*/
             return 1;
-        case 1 << 2:         /*--- Watchdog-Reset ---*/
+        case 2:         /*--- Watchdog-Reset ---*/
             return 2;
-        case 1 << 3:         /*--- POR ---*/
+        case 3:         /*--- POR ---*/
             return 0;
-        default:
+        default;
             return 0xff;    /*--- unknown Status ---*/
     }
 

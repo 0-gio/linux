@@ -54,8 +54,8 @@
 #define IFX_CGU_MAJOR                  246
 
 #define IFX_CGU_VER_MAJOR              1
-#define IFX_CGU_VER_MID                0
-#define IFX_CGU_VER_MINOR              11
+#define IFX_CGU_VER_MID                1
+#define IFX_CGU_VER_MINOR              26
 
 /*!
   \addtogroup IFX_CGU_STRUCT
@@ -122,7 +122,7 @@ struct cgu_clock_rates {
 #if defined(CONFIG_VR9)
     extern u32 ifx_get_ddr_hz(void);
 #endif
-#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
     extern u32 cgu_get_mips_clock(int);
     extern u32 cgu_get_fpi_bus_clock (int);
 #else

@@ -29,7 +29,6 @@
 #include <linux/types.h>
 #include <linux/compiler.h>
 
-struct file;
 struct completion;
 
 #define CTL_MAXNAME 10		/* how many path components do we allow in a
@@ -435,6 +434,13 @@ enum
 	NET_TCP_ALLOWED_CONG_CONTROL=123,
 	NET_TCP_MAX_SSTHRESH=124,
 	NET_TCP_FRTO_RESPONSE=125,
+#ifdef CONFIG_LTQ_NETFILTER_PROCFS
+        NET_NETFILTER_PREROUTING_ENABLE=126,
+        NET_NETFILTER_POSTROUTING_ENABLE=127,
+        NET_NETFILTER_INPUT_ENABLE=128,
+        NET_NETFILTER_OUTPUT_ENABLE=129,
+        NET_NETFILTER_FORWARD_ENABLE=130,
+#endif
 };
 
 enum {
@@ -490,6 +496,8 @@ enum
 	NET_IPV4_CONF_ARP_IGNORE=19,
 	NET_IPV4_CONF_PROMOTE_SECONDARIES=20,
 	NET_IPV4_CONF_ARP_ACCEPT=21,
+	NET_IPV4_CONF_ARP_NOTIFY=22,
+	NET_IPV4_CONF_SRC_VMARK=24,
 	__NET_IPV4_CONF_MAX
 };
 
@@ -578,7 +586,6 @@ enum {
 	NET_IPV6_ACCEPT_RA_RT_INFO_MAX_PLEN=22,
 	NET_IPV6_PROXY_NDP=23,
 	NET_IPV6_ACCEPT_SOURCE_ROUTE=25,
-	NET_IPV6_RA_DEFRTR_TABLE=26,
 	__NET_IPV6_MAX
 };
 
@@ -781,6 +788,13 @@ enum {
 	NET_SCTP_RCVBUF_POLICY		 = 17,
 };
 
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+enum {
+   NET_BRIDGE_IGMP_SNOOPING = 1,
+   NET_BRIDGE_MLD_SNOOPING = 2,
+};
+#endif
+
 /* /proc/sys/net/bridge */
 enum {
 	NET_BRIDGE_NF_CALL_ARPTABLES = 1,
@@ -788,6 +802,13 @@ enum {
 	NET_BRIDGE_NF_CALL_IP6TABLES = 3,
 	NET_BRIDGE_NF_FILTER_VLAN_TAGGED = 4,
 	NET_BRIDGE_NF_FILTER_PPPOE_TAGGED = 5,
+#ifdef CONFIG_LTQ_NETFILTER_PROCFS
+       NET_BRIDGE_NF_PRE_ROUTING_ENABLE=6,
+       NET_BRIDGE_NF_LOCAL_IN_ENABLE=7,
+       NET_BRIDGE_NF_FORWARD_ENABLE=8,
+       NET_BRIDGE_NF_LOCAL_OUT_ENABLE=9,
+       NET_BRIDGE_NF_POST_ROUTING_ENABLE=10,
+#endif
 };
 
 /* proc/sys/net/irda */
@@ -977,25 +998,25 @@ typedef int ctl_handler (struct ctl_table *table,
 			 void __user *oldval, size_t __user *oldlenp,
 			 void __user *newval, size_t newlen);
 
-typedef int proc_handler (struct ctl_table *ctl, int write, struct file * filp,
+typedef int proc_handler (struct ctl_table *ctl, int write,
 			  void __user *buffer, size_t *lenp, loff_t *ppos);
 
-extern int proc_dostring(struct ctl_table *, int, struct file *,
+extern int proc_dostring(struct ctl_table *, int,
 			 void __user *, size_t *, loff_t *);
-extern int proc_dointvec(struct ctl_table *, int, struct file *,
+extern int proc_dointvec(struct ctl_table *, int,
 			 void __user *, size_t *, loff_t *);
-extern int proc_dointvec_minmax(struct ctl_table *, int, struct file *,
+extern int proc_dointvec_minmax(struct ctl_table *, int,
 				void __user *, size_t *, loff_t *);
-extern int proc_dointvec_jiffies(struct ctl_table *, int, struct file *,
+extern int proc_dointvec_jiffies(struct ctl_table *, int,
 				 void __user *, size_t *, loff_t *);
-extern int proc_dointvec_userhz_jiffies(struct ctl_table *, int, struct file *,
+extern int proc_dointvec_userhz_jiffies(struct ctl_table *, int,
 					void __user *, size_t *, loff_t *);
-extern int proc_dointvec_ms_jiffies(struct ctl_table *, int, struct file *,
+extern int proc_dointvec_ms_jiffies(struct ctl_table *, int,
 				    void __user *, size_t *, loff_t *);
-extern int proc_doulongvec_minmax(struct ctl_table *, int, struct file *,
+extern int proc_doulongvec_minmax(struct ctl_table *, int,
 				  void __user *, size_t *, loff_t *);
 extern int proc_doulongvec_ms_jiffies_minmax(struct ctl_table *table, int,
-				      struct file *, void __user *, size_t *, loff_t *);
+				      void __user *, size_t *, loff_t *);
 
 extern int do_sysctl (int __user *name, int nlen,
 		      void __user *oldval, size_t __user *oldlenp,

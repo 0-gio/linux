@@ -4,12 +4,18 @@
  * for more details.
  *
  * Copyright (C) 1994, 1995, 1996, 1999 by Ralf Baechle
+ * Copyright (C) 2008 Wind River Systems,
+ *   written by Ralf Baechle
  * Copyright (C) 1999 Silicon Graphics, Inc.
  */
 #ifndef _ASM_TYPES_H
 #define _ASM_TYPES_H
 
-#if _MIPS_SZLONG == 64
+/*
+ * We don't use int-l64.h for the kernel anymore but still use it for
+ * userspace to avoid code changes.
+ */
+#if (_MIPS_SZLONG == 64) && !defined(__KERNEL__)
 # include <asm-generic/int-l64.h>
 #else
 # include <asm-generic/int-ll64.h>
@@ -26,7 +32,13 @@ typedef unsigned short umode_t;
  */
 #ifdef __KERNEL__
 
-#define BITS_PER_LONG _MIPS_SZLONG
+#if defined(BITS_PER_LONG)
+    #if BITS_PER_LONG != _MIPS_SZLONG
+        #error "BITS_PER_LONG is not the same as _MIPS_SZLONG. Configuration error..."
+    #endif /*--- #if BITS_PER_LONG != _MIPS_SZLONG ---*/
+#else /*--- #if defined(BITS_PER_LONG) ---*/
+    #define BITS_PER_LONG _MIPS_SZLONG
+#endif /*--- #else ---*/ /*--- #if defined(BITS_PER_LONG) ---*/
 
 #ifndef __ASSEMBLY__
 

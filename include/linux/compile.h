@@ -1,7 +1,7 @@
 /* This file is auto generated, version 1 */
 #define UTS_MACHINE "mips"
-#define UTS_VERSION "#1 Fri Mar 23 13:50:12 CET 2012"
-#define LINUX_COMPILE_TIME "13:50:12"
+#define UTS_VERSION "#1 Fri Mar 23 15:09:07 CET 2012"
+#define LINUX_COMPILE_TIME "15:09:07"
 #define LINUX_COMPILE_BY "jpluschke"
 #define LINUX_COMPILE_HOST "EmbeddedVM"
 #define LINUX_COMPILE_DOMAIN "avm.de"
