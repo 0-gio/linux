@@ -16,9 +16,6 @@
  */
 
 #include <linux/module.h>
-#include <asm/uaccess.h>
-#include <asm/system.h>
-#include <asm/bitops.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -50,7 +47,7 @@
     proportionaly to there weights using "Deficit Round Robin".
 */
 
-/* global struct definitions in linux/pkt_sched.h */
+/* global struct definitions in uapi/linux/pkt_sched.h */
 
 /* -------------------------------------------------------------------- */
 #define LLQ_TRACE   0	/* trace output for most functions */
@@ -204,7 +201,7 @@ static __inline__ struct llq_class *llq_find(u32 handle, struct Qdisc *sch)
 static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 {
     struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
-    struct llq_class *cl = llq->classes;
+    struct llq_class *cl;
     struct tcf_result res;
     u32 classid;
 
@@ -493,7 +490,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 		  continue;
        cl = head->classes;
        if (head->nclasses == 1) {
-          if (cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+          if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 			 cl->qstats.drops++;
 			 sch->qstats.drops++;
              sch->q.qlen--;
@@ -516,7 +513,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 
 	   if (cl == 0) cl = head->classes; /* should not happen */
 
-	   if (cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+	   if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 		  cl->qstats.drops++;
 		  sch->qstats.drops++;
 		  sch->q.qlen--;
@@ -625,14 +622,8 @@ static int llq_change(struct Qdisc *sch, struct nlattr *opt)
 static int llq_dump(struct Qdisc *sch, struct sk_buff *skb)
 {
     struct llq_sched_data *llq = (struct llq_sched_data*)qdisc_priv(sch);
-	unsigned char *b = skb_tail_pointer(skb);
-
-    NLA_PUT(skb, TCA_OPTIONS, sizeof(llq->params), &llq->params);
+    nla_put(skb, TCA_OPTIONS, sizeof(llq->params), &llq->params);
     return skb->len;
-
-nla_put_failure:
-	nlmsg_trim(skb, b);
-    return -1;
 }
 
 /* -------------------------------------------------------------------- */
@@ -644,7 +635,6 @@ llq_dump_class(struct Qdisc *sch, unsigned long arg,
     //struct llq_sched_data *llq = (struct llq_sched_data*)qdisc_priv(sch);
     struct llq_class *cl = (struct llq_class*)arg;
     struct tc_llq_cinfo cinfo;
-	unsigned char *b = skb_tail_pointer(skb);
 
     tcm->tcm_parent = sch->handle;
     tcm->tcm_handle = cl->classid;
@@ -654,12 +644,8 @@ llq_dump_class(struct Qdisc *sch, unsigned long arg,
 	cinfo.weight = cl->params.weight;
 	cinfo.deficit = cl->deficit;
 	cinfo.quantum = cl->quantum;
-    NLA_PUT(skb, TCA_OPTIONS, sizeof(cinfo), &cinfo);
+    nla_put(skb, TCA_OPTIONS, sizeof(cinfo), &cinfo);
     return skb->len;
-
-nla_put_failure:
-	nlmsg_trim(skb, b);
-    return -1;
 }
 
 static int
@@ -804,7 +790,7 @@ static void llq_put(struct Qdisc *sch, unsigned long arg)
 static void llq_recalc_siblings(struct Qdisc *sch, struct llq_class_head *head)
 {
    struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
-   struct llq_class *cl = head->classes;
+   struct llq_class *cl;
    unsigned char maxweight = 0;
    unsigned char t, ggt = 1;
 
