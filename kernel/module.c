@@ -2,7 +2,7 @@
 /*
  * Copyright (C) 2002 Richard Henderson
  * Copyright (C) 2001 Rusty Russell, 2002, 2010 Rusty Russell IBM.
-*/
+ */
 /*
  * Includes Intel Corporation's changes dated: 2019.
  * Changed portions - Copyright 2019, Intel Corporation.
@@ -2212,7 +2212,7 @@ static void free_module(struct module *mod)
 	lockdep_free_key_range(mod->core_layout.base, mod->core_layout.size);
 
 #ifdef CONFIG_INTEL_DEBUG_MODULES
-	printk("unloaded module: %s\n", mod->name);
+	printk("unload module: %s\n", mod->name);
 #endif
 
 	/* Finally, free the core (containing the module structure) */
@@ -3807,7 +3807,7 @@ static noinline int do_init_module(struct module *mod)
 	wake_up_all(&module_wq);
 
 #ifdef CONFIG_INTEL_DEBUG_MODULES
-       printk("loaded module: %s 0x%p-0x%p\n", mod->name, mod->core_layout.base, mod->core_layout.base + mod->core_layout.size);
+	printk("loaded module: %s 0x%p-0x%p\n", mod->name, mod->core_layout.base, mod->core_layout.base + mod->core_layout.size);
 #endif
 
 	return 0;

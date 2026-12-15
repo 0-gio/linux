@@ -128,7 +128,7 @@ struct dst_entry *dst_destroy(struct dst_entry * dst)
 
 	dst = child;
 	if (dst)
-		dst_release_immediate(dst);
+		dst_release(dst);
 	return NULL;
 }
 EXPORT_SYMBOL(dst_destroy);

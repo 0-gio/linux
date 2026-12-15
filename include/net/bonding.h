@@ -12,11 +12,6 @@
  *
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef _NET_BONDING_H
 #define _NET_BONDING_H
 
@@ -181,9 +176,7 @@ struct slave {
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	struct netpoll *np;
 #endif
-
-	struct device_attribute man_linkprop;
-
+	struct device_attribute man_linkprop; /* For manual link status override */
 	int man_speed;
 	int man_duplex;
 	int man_link;
@@ -660,14 +653,6 @@ void bond_debug_register(struct bonding *bond);
 void bond_debug_unregister(struct bonding *bond);
 void bond_debug_reregister(struct bonding *bond);
 const char *bond_mode_name(int mode);
-
-ssize_t bonding_store_man_linkprop(struct device *dev, struct device_attribute *attr,
-		 const char *buf, size_t count);
-ssize_t bonding_show_man_linkprop(struct device *dev, struct device_attribute *attr,
-		char *buf);
-
-int bond_slave_netdev_event(unsigned long event,
-				   struct net_device *slave_dev);
 void bond_setup(struct net_device *bond_dev);
 unsigned int bond_get_num_tx_queues(void);
 int bond_netlink_init(void);
@@ -680,6 +665,13 @@ struct bond_vlan_tag *bond_verify_device_path(struct net_device *start_dev,
 int bond_update_slave_arr(struct bonding *bond, struct slave *skipslave);
 void bond_slave_arr_work_rearm(struct bonding *bond, unsigned long delay);
 void bond_work_init_all(struct bonding *bond);
+ssize_t bonding_store_man_linkprop(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count);
+ssize_t bonding_show_man_linkprop(struct device *dev,
+				  struct device_attribute *attr,char *buf);
+int bond_slave_netdev_event(unsigned long event,
+                                  struct net_device *slave_dev);
 
 #ifdef CONFIG_PROC_FS
 void bond_create_proc_entry(struct bonding *bond);

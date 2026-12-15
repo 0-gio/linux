@@ -6,11 +6,12 @@
  *		Alan Cox, <gw4pts@gw4pts.ampr.org>
  *		Florian La Roche, <rzsfl@rz.uni-sb.de>
  */
- /*
-         Includes Intel Corporation's changes/modifications dated: Oct.2011, 2020.
-         Changed/modified portions - Copyright © 2011-2020, Intel Corporation
-         1. TI Meta Data Extensions.
-         2. TI Layer 2 Selective Forwarder
+/*
+ *  Includes Maxlinear's changes/modifications dated: 2022.
+ *  Changed/modified portions - Copyright © 2022 Maxlinear, Inc.
+ *  Includes Intel Corporation's changes/modifications dated: Oct.2011, 2020.
+ *  Changed/modified portions - Copyright © 2015-2020 Intel Corporation
+ *  1. TI Meta Data Extensions for packet processor.
  */
 
 #ifndef _LINUX_SKBUFF_H
@@ -47,6 +48,18 @@
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 #include <linux/netfilter/nf_conntrack_common.h>
 #endif
+#if IS_ENABLED(CONFIG_AVM_PA_GENERIC_CT)
+#include <avm/pa/generic_ct.h>
+#endif
+
+/* Do not include avm_pa.h to avoid include cycle. Since we can't determine
+ * the size here we reserve some space, including some extra space for future
+ * extensions without having to rebuild the world.
+ *
+ * avm_pa contains a BUILD_BUG_ON() in case the reserve is too small.
+ */
+#define AVM_PA_PKT_INFO_SKB_RESERVE 256
+struct avm_pa_pkt_info;
 
 /* The interface for checksum offload between the stack and networking drivers
  * is as follows...
@@ -223,6 +236,9 @@
  * (two offloaded checksums are possible with UDP encapsulation).
  */
 
+#ifndef CONFIG_ARM_AVALANCHE_SOC
+#include <linux/avalanche/puma7/puma7_defs.h>
+#endif
 /* Don't change this without changing skb_csum_unnecessary! */
 #define CHECKSUM_NONE		0
 #define CHECKSUM_UNNECESSARY	1
@@ -271,7 +287,6 @@ struct nf_bridge_info {
 
 	/* always valid & non-NULL from FORWARD on, for physdev match */
 	struct net_device	*physoutdev;
-    struct net_bridge_port *forward_port;
 	union {
 		/* prerouting: detect dnat in orig/reply direction */
 		__be32          ipv4_daddr;
@@ -503,7 +518,6 @@ enum {
 };
 
 #define SKBFL_ZEROCOPY_FRAG	(SKBFL_ZEROCOPY_ENABLE | SKBFL_SHARED_FRAG)
-
 #ifdef CONFIG_TI_PACKET_PROCESSOR
     
     #include <linux/ti_hil.h>
@@ -513,12 +527,10 @@ enum {
     #endif
 
     #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-        #include <asm-arm/arch-avalanche/puma7/ppsgc_defs.h>
+		#include <linux/avalanche/puma7/ppsgc_defs.h>
     #endif
 
-    #ifdef CONFIG_ARM_AVALANCHE_PDSP_PP
-        #include <asm-arm/arch-avalanche/generic/avalanche_pp_api.h>
-    #endif
+    #include <linux/avalanche/generic/avalanche_pp_api.h>
 
     /* Egress queue definitions... */
     #define TI_PPM_EGRESS_QUEUE_INVALID     (-1)
@@ -531,9 +543,7 @@ enum {
         TI_PP_SESSION                   ti_session;
     #endif
 
-    #ifdef CONFIG_ARM_AVALANCHE_PDSP_PP
         AVALANCHE_PP_SESSION_INFO_t     pp_session;
-    #endif
 
         unsigned int                    flags;
         int                             input_device_index;
@@ -543,7 +553,7 @@ enum {
         int                             egress_queue;
 
     #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-        struct PpsgcAssignedGroupCounters assignedGroupCounters;
+		struct PpsgcAssignedGroupCounters assignedGroupCounters;
     #endif
 
     }PP_PACKET_INFO_t;
@@ -557,19 +567,23 @@ enum {
             PP_PACKET_INFO_t    pp_packet_info;
             void                *nfct;
             /* Add the additinal info below ... */  
-
-#define AVM_PKT_INFO_MAX       256
+#define AVM_PKT_INFO_MAX AVM_PA_PKT_INFO_SKB_RESERVE
             /* Reserve space for avm_pa_pkt_info. The data needs to be maintained
-             * when packets arrive from the ATOM and go back to it (i.e. packets
-             * destined to the CPE). It is not necessary for packets that are destined
-             * to the ARM anyway.
+             * when packets travel through the ARM and come back from it (i.e.
+             * packets destined to the CPE). Then the AVM_PA can recognize
+             * such packets even though the skb itself has changed.
              *
-             * !! If you change the buffer size, the ATOM must be updated too !!
+             * !! If you change the buffer size, the ARM must be updated too !!
              *
              * Reserve unconditionally, so that ARM doesn't need to be recompiled
              * if avm_pa is disabled
              */
             __u8                avm_pa[AVM_PKT_INFO_MAX];
+#ifdef CONFIG_AVM_PA
+#define AVM_PKT_INFO(skb) ((struct avm_pa_pkt_info *) &SKB_GET_COOKIE_P(skb)->s.avm_pa)
+#else
+#define AVM_PKT_INFO(skb) ((struct avm_pa_pkt_info *) NULL)
+#endif
         }s;
     }
     SKB_INTEL_COOKIE;
@@ -646,10 +660,10 @@ struct skb_shared_info {
 	unsigned int	gso_type;
 	u32		tskey;
 
-#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
-    __u8 pid: 6,
-        dir: 1,
-        pool_skb: 1;
+#ifdef CONFIG_PUMA_LITEPATH
+	__u8 pid:6,
+	     dir:1,
+	pool_skb:1;
 #endif
 	/*
 	 * Warning : all fields before dataref are cleared in __alloc_skb()
@@ -896,10 +910,10 @@ struct sk_buff {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	unsigned long		 _nfct;
 #endif
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
-#ifdef CONFIG_BRIDGE_EBT_FORWARD
-	struct net_bridge_port		*bridge_forward_port;
-#endif
+#if defined(CONFIG_AVM_PA_GENERIC_CT)
+	struct generic_ct_data ct_data;
+#define SKB_GENERIC_CT(skb) ((skb)->ct_data.generic_ct)
+#define SKB_GENERIC_CT_DIR(skb) ((skb)->ct_data.generic_ct_dir)
 #endif
 	unsigned int		len,
 				data_len;
@@ -1018,6 +1032,11 @@ struct sk_buff {
 		};
 	};
 	__u32			priority;
+#ifdef CONFIG_BRIDGE_NETFILTER
+#ifdef CONFIG_BRIDGE_EBT_FORWARD
+	struct net_bridge_port	*bridge_forward_port;
+#endif
+#endif
 	int			skb_iif;
 	__u32			hash;
 	__be16			vlan_proto;
@@ -1031,6 +1050,7 @@ struct sk_buff {
 #ifdef CONFIG_NETWORK_SECMARK
 	__u32		secmark;
 #endif
+
 	union {
 		__u32		mark;
 		__u32		reserved_tailroom;
@@ -1054,16 +1074,25 @@ struct sk_buff {
 	u64			kcov_handle;
 #endif
 
+#if IS_ENABLED(CONFIG_DIRECTCONNECT_DP_API)
+    /* used by directconnect peripherals to store session info */
+	__u32 DW0, DW1, DW2, DW3;
+	unsigned char *buf_base;
+#endif
+#if IS_ENABLED(CONFIG_BRIDGE_IGMP_SNOOPING)
+#if IS_ENABLED(CONFIG_MCAST_HELPER)
+	int			mc_gid;
+#endif
+#endif
+
 	/* private: */
 	__u32			headers_end[0];
 	/* public: */
-
 #ifdef CONFIG_TI_META_DATA
     unsigned int    ti_meta_info;
     unsigned int    ti_meta_info2;
     unsigned int    ti_ds_traffic_prio;
 #endif /* CONFIG_TI_META_DATA */
-
 #ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
     __u32    ti_gw_meta;
 #endif /* INTEL_NF_GWMETA_SUPPORT */
@@ -1071,54 +1100,48 @@ struct sk_buff {
 #ifdef CONFIG_TI_DOCSIS_INPUT_DEV
     struct net_device   *ti_docsis_input_dev;
 #endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
-
 #ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
     int         docsis_icmp_iif;
 #endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-
 #ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
     unsigned long long   ti_selective_fwd_dev_info;
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-
-/* ======================================================================== */
 #ifdef CONFIG_TI_PACKET_PROCESSOR
-
     #if PUMA7_OR_NEWER_SOC_TYPE
         #ifdef CONFIG_INTEL_KERNEL_SKB_COOKIE
 
-            SKB_INTEL_COOKIE *              intel_cookie;
+            SKB_INTEL_COOKIE *              	intel_cookie;
             #define SKB_GET_PP_INFO_P(skb)      (&(skb)->intel_cookie->s.pp_packet_info)
-            #ifdef CONFIG_NF_CONNTRACK
+            #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_AVM_PA_GENERIC_CT)
                 #define SKB_GET_COOKIE_NFCT_P(skb)  ((skb)->intel_cookie->s.nfct)
             #endif
             #define SKB_GET_COOKIE_P(skb)       ((skb)->intel_cookie)
 
         #else
 
-            PP_PACKET_INFO_t *              pp_packet_info;
+            PP_PACKET_INFO_t *              	pp_packet_info;
             #define SKB_GET_PP_INFO_P(skb)      ((skb)->pp_packet_info)
             #define SKB_GET_COOKIE_P(skb)       ((skb)->pp_packet_info)
 
         #endif
 
     #else
-            PP_PACKET_INFO_t                pp_packet_info;
+            PP_PACKET_INFO_t                	pp_packet_info;
             #define SKB_GET_PP_INFO_P(skb)      (&(skb)->pp_packet_info)
     #endif
-    /* Need this field to save the vpid vlan_tci before it will erased
-     * We will use it in the ingress hook to reproduce 
-     * the vlan_tci of the real internal vpid's Vlan. */
     __u16               vpid_vlan_tci;
 
 	__u16				parent_vpid_vlan_tci;
 #endif  /* CONFIG_TI_PACKET_PROCESSOR */
-/* ======================================================================== */
 
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	sk_buff_data_t		tail;
 	sk_buff_data_t		end;
 	unsigned char		*head,
 				*data;
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	void 			*last_user;
+#endif
 	unsigned int		truesize;
 	refcount_t		users;
 
@@ -1129,6 +1152,13 @@ struct sk_buff {
 };
 
 #ifdef __KERNEL__
+
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+#define skb_track_caller(skb) do { if (skb) (skb)->last_user = (void *)_RET_IP_; } while (0)
+#define skb_track_func(skb) do { if (skb) (skb)->last_user = (void *)_THIS_IP_; } while (0)
+#define skb_track_funccall(skb, func) do { if (skb) (skb)->last_user = (void *)func; } while (0)
+#endif
+
 /*
  *	Handling routines are only of interest to the kernel
  */
@@ -1292,7 +1322,7 @@ void kfree_skb_partial(struct sk_buff *skb, bool head_stolen);
 bool skb_try_coalesce(struct sk_buff *to, struct sk_buff *from,
 		      bool *fragstolen, int *delta_truesize);
 
-#if PUMA7_OR_NEWER_SOC_TYPE && defined (CONFIG_TI_PACKET_PROCESSOR)
+#ifdef CONFIG_TI_PACKET_PROCESSOR
 extern void* __alloc_skb_intel_cookie(void);
 extern void kfree_skb_intel_cookie(struct sk_buff *skb);
 #endif
@@ -2162,6 +2192,9 @@ static inline void __skb_insert(struct sk_buff *newsk,
 				struct sk_buff *prev, struct sk_buff *next,
 				struct sk_buff_head *list)
 {
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_caller(newsk);
+#endif
 	/* See skb_queue_empty_lockless() and skb_peek_tail()
 	 * for the opposite READ_ONCE()
 	 */
@@ -2320,6 +2353,9 @@ static inline void __skb_unlink(struct sk_buff *skb, struct sk_buff_head *list)
 {
 	struct sk_buff *next, *prev;
 
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_caller(skb);
+#endif
 	WRITE_ONCE(list->qlen, list->qlen - 1);
 	next	   = skb->next;
 	prev	   = skb->prev;
@@ -2673,6 +2709,9 @@ static inline int skb_availroom(const struct sk_buff *skb)
  */
 static inline void skb_reserve(struct sk_buff *skb, int len)
 {
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_caller(skb);
+#endif
 	skb->data += len;
 	skb->tail += len;
 }
@@ -2970,9 +3009,12 @@ static inline int pskb_network_may_pull(struct sk_buff *skb, unsigned int len)
  * to reduce average number of cache lines per packet.
  * get_rps_cpu() for example only access one 64 bytes aligned block :
  * NET_IP_ALIGN(2) + ethernet_header(14) + IP_header(20/40) + ports(8)
+ *
+ * AVM/TMA: increased to a minimum of 64 for XFRM use cases,
+ *          xfrm_skb_check_space() otherwise reallocates frequently.
  */
 #ifndef NET_SKB_PAD
-#define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
+#define NET_SKB_PAD	max(64, L1_CACHE_BYTES)
 #endif
 
 int ___pskb_trim(struct sk_buff *skb, unsigned int len);
@@ -3044,6 +3086,9 @@ static inline int __skb_grow(struct sk_buff *skb, unsigned int len)
  */
 static inline void skb_orphan(struct sk_buff *skb)
 {
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_caller(skb);
+#endif
 	if (skb->destructor) {
 		skb->destructor(skb);
 		skb->destructor = NULL;
@@ -4079,6 +4124,9 @@ static inline void skb_get_new_timestampns(const struct sk_buff *skb,
 static inline void __net_timestamp(struct sk_buff *skb)
 {
 	skb->tstamp = ktime_get_real();
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_caller(skb);
+#endif
 }
 
 static inline ktime_t net_timedelta(ktime_t t)
@@ -4604,11 +4652,42 @@ static inline void skb_ext_copy(struct sk_buff *dst, const struct sk_buff *s) {}
 static inline bool skb_has_extensions(struct sk_buff *skb) { return false; }
 #endif /* CONFIG_SKB_EXTENSIONS */
 
-static inline void nf_reset_ct(struct sk_buff *skb)
+
+#if IS_ENABLED(CONFIG_AVM_PA_GENERIC_CT)
+static inline void generic_ct_reset(struct sk_buff *skb)
+{
+	generic_ct_put(SKB_GENERIC_CT(skb));
+	SKB_GENERIC_CT(skb) = NULL;
+}
+
+static inline void __generic_ct_copy(struct sk_buff *dst,
+				     const struct sk_buff *src)
+{
+	SKB_GENERIC_CT(dst) = generic_ct_get(SKB_GENERIC_CT(src));
+	SKB_GENERIC_CT_DIR(dst) = SKB_GENERIC_CT_DIR(src);
+}
+
+static inline void generic_ct_copy(struct sk_buff *dst,
+				   const struct sk_buff *src)
+{
+	generic_ct_put(SKB_GENERIC_CT(dst));
+	__generic_ct_copy(dst, src);
+}
+#endif
+
+static inline void nf_reset_no_generic_ct(struct sk_buff *skb)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(skb_nfct(skb));
 	skb->_nfct = 0;
+#endif
+}
+
+static inline void nf_reset_ct(struct sk_buff *skb)
+{
+	nf_reset_no_generic_ct(skb);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	generic_ct_reset(skb);
 #endif
 }
 
@@ -4627,7 +4706,7 @@ static inline void ipvs_reset(struct sk_buff *skb)
 }
 
 /* Note: This doesn't put any conntrack info in dst. */
-static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+static inline void __nf_copy_no_generic_ct(struct sk_buff *dst, const struct sk_buff *src,
 			     bool copy)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
@@ -4640,13 +4719,32 @@ static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
 #endif
 }
 
-static inline void nf_copy(struct sk_buff *dst, const struct sk_buff *src)
+/* Note: This doesn't put any conntrack and bridge info in dst. */
+static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+			     bool copy)
+{
+	__nf_copy_no_generic_ct(dst, src, copy);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	__generic_ct_copy(dst, src);
+#endif
+}
+
+static inline void nf_copy_no_generic_ct(struct sk_buff *dst,
+					 const struct sk_buff *src)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(skb_nfct(dst));
 #endif
 	dst->slow_gro = src->slow_gro;
-	__nf_copy(dst, src, true);
+	__nf_copy_no_generic_ct(dst, src, true);
+}
+
+static inline void nf_copy(struct sk_buff *dst, const struct sk_buff *src)
+{
+	nf_copy_no_generic_ct(dst, src);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	generic_ct_copy(dst, src);
+#endif
 }
 
 #ifdef CONFIG_NETWORK_SECMARK
@@ -4989,14 +5087,15 @@ static inline bool skb_pp_recycle(struct sk_buff *skb, void *data)
 	return page_pool_return_skb_page(virt_to_page(data));
 }
 
-#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
+#ifdef CONFIG_PUMA_LITEPATH
 struct skb_buf_manager_cb {
 	bool (*is_bm_skb)(struct sk_buff *skb);
 	int  (*bm_free_skb)(struct sk_buff *skb);
+	void  (*bm_clear_skb)(struct sk_buff *skb);
 };
 
 int skb_register_buf_manager(struct skb_buf_manager_cb *cb);
-int skb_unregister_buf_manager(void);
+void skb_unregister_buf_manager(void);
 #endif
 
 #endif	/* __KERNEL__ */

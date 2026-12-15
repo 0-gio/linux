@@ -622,7 +622,7 @@ static inline bool schedule_delayed_work(struct delayed_work *dwork,
 }
 
 #ifndef CONFIG_SMP
-static inline long work_on_cpu(int cpu __maybe_unused, long (*fn)(void *), void *arg)
+static inline long work_on_cpu(int cpu, long (*fn)(void *), void *arg)
 {
 	return fn(arg);
 }

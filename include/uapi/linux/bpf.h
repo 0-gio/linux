@@ -5284,6 +5284,16 @@ struct __sk_buff {
 	__u32 gso_segs;
 	__bpf_md_ptr(struct bpf_sock *, sk);
 	__u32 gso_size;
+#ifdef CONFIG_TI_META_DATA
+	__u32 ti_meta_info;
+	__u32 ti_meta_info2;
+#endif
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#ifdef CONFIG_INTEL_KERNEL_SKB_COOKIE
+	__u32 of_mark1;
+	__u32 of_mark2;
+#endif
+#endif
 };
 
 struct bpf_tunnel_key {

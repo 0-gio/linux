@@ -10,6 +10,7 @@
 enum printk_info_flags {
 	LOG_NEWLINE	= 2,	/* text ended with a newline */
 	LOG_CONT	= 8,	/* text is a fragment of a continuation line */
+	LOG_PRINTK_AVM  = 16,	/* AVM debug messages */
 };
 
 __printf(4, 0)

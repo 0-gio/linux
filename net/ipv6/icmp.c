@@ -66,6 +66,7 @@
 #include <net/inet_common.h>
 #include <net/dsfield.h>
 #include <net/l3mdev.h>
+#include <avm/pa/avm_pa.h>
 
 #include <linux/uaccess.h>
 
@@ -919,6 +920,8 @@ static int icmpv6_rcv(struct sk_buff *skb)
 	type = hdr->icmp6_type;
 
 	ICMP6MSGIN_INC_STATS(dev_net(dev), idev, type);
+
+	avm_pa_add_local_session(AVM_PA_NET_IP6_DEVINFO(dev_net(skb->dev)), skb, NULL);
 
 	switch (type) {
 	case ICMPV6_ECHO_REQUEST:

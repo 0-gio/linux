@@ -56,6 +56,9 @@
 #define LPSS_LTR_MAX_VAL		0x3FF
 #define LPSS_TX_INT			0x20
 #define LPSS_TX_INT_MASK		BIT(1)
+/* CHT LPSS I2C PRIVATE OFFSET*/
+#define LPSS_CLOCK_PARAMS		0x00
+#define HS_SOURCE_CLOCK			BIT(0)
 
 #define LPSS_PRV_REG_COUNT		9
 
@@ -312,6 +315,30 @@ static const struct lpss_device_desc bsw_spi_dev_desc = {
 	.setup = lpss_deassert_reset,
 };
 
+static void cht_i2c_setup(struct lpss_private_data *pdata)
+{
+	const struct lpss_device_desc *dev_desc = pdata->dev_desc;
+	unsigned int offset;
+	u32 reg;
+
+	offset = dev_desc->prv_offset + LPSS_CLOCK_PARAMS;
+    if (pdata->mmio_base != NULL){
+        reg = readl(pdata->mmio_base + offset);
+
+        /* indicate if the i2c uses 133MHz or 100Mhz */
+		if (reg & HS_SOURCE_CLOCK)
+			pdata->fixed_clk_rate = 133000000;
+    }
+}
+
+static struct lpss_device_desc cht_i2c_dev_desc = {
+	.flags = LPSS_CLK | LPSS_CLK_GATE | LPSS_CLK_DIVIDER | LPSS_SAVE_CTX
+			| LPSS_NO_D3_DELAY,
+	.clk_con_id = "baudclk",
+	.prv_offset = 0x800,
+	.setup = cht_i2c_setup,
+};
+
 static const struct x86_cpu_id lpss_cpu_ids[] = {
 	X86_MATCH_INTEL_FAM6_MODEL(ATOM_SILVERMONT,	NULL),
 	X86_MATCH_INTEL_FAM6_MODEL(ATOM_AIRMONT,	NULL),
@@ -347,6 +374,14 @@ static const struct acpi_device_id acpi_lpss_device_ids[] = {
 	{ "INT33B2", },
 	{ "INT33FC", },
 
+	/* Cherrytrail LPSS devices */
+	{ "808622C1", (unsigned long)&cht_i2c_dev_desc },
+	{ "8086228A", (unsigned long)&byt_uart_dev_desc },
+	{ "80862286", (unsigned long)&lpss_dma_desc },
+	{ "808622C0", (unsigned long)&lpss_dma_desc },
+	{ "8086228E", (unsigned long)&byt_spi_dev_desc },
+	{ "80862288", }, /* CHT PWM */
+
 	/* Braswell LPSS devices */
 	{ "80862286", LPSS_ADDR(lpss_dma_desc) },
 	{ "80862288", LPSS_ADDR(bsw_pwm_dev_desc) },
@@ -354,6 +389,13 @@ static const struct acpi_device_id acpi_lpss_device_ids[] = {
 	{ "8086228E", LPSS_ADDR(bsw_spi_dev_desc) },
 	{ "808622C0", LPSS_ADDR(lpss_dma_desc) },
 	{ "808622C1", LPSS_ADDR(bsw_i2c_dev_desc) },
+
+	/* Puma7 LPSS devices */
+	{ "80862BC1", (unsigned long)&cht_i2c_dev_desc },
+	{ "80862B8A", (unsigned long)&byt_uart_dev_desc },
+	{ "80862B86", (unsigned long)&lpss_dma_desc },
+	{ "80862BC0", (unsigned long)&lpss_dma_desc },
+	{ "80862B8E", (unsigned long)&byt_spi_dev_desc },
 
 	/* Broadwell LPSS devices */
 	{ "INT3430", LPSS_ADDR(lpt_dev_desc) },
@@ -650,11 +692,20 @@ static int acpi_lpss_create_device(struct acpi_device *adev,
 				pdata->mmio_size = dev_desc->prv_size_override;
 			else
 				pdata->mmio_size = resource_size(rentry->res);
+
+			if (!pdata->mmio_size || !rentry->res->start) {
+				ret = -ENXIO;
+				goto err_out;
+			}
 			pdata->mmio_base = ioremap(rentry->res->start,
 						   pdata->mmio_size);
 			break;
 		}
-
+	if (!pdata->mmio_base) {
+		dev_warn(&adev->dev, "mmio_base address is NULL\n");
+		ret = -EFAULT;
+		goto err_out;
+	}
 	acpi_dev_free_resource_list(&resource_list);
 
 	if (!pdata->mmio_base) {
@@ -671,6 +722,13 @@ static int acpi_lpss_create_device(struct acpi_device *adev,
 	if (dev_desc->setup)
 		dev_desc->setup(pdata);
 
+	/*
+	 * This works around a known issue in ACPI tables where LPSS devices
+	 * have _PS0 and _PS3 without _PSC (and no power resources), so
+	 * acpi_bus_init_power() will assume that the BIOS has put them into D0.
+	 */
+	acpi_device_fix_up_power(adev);
+
 	if (dev_desc->flags & LPSS_CLK) {
 		ret = register_device_clock(adev, pdata);
 		if (ret) {
@@ -679,13 +737,6 @@ static int acpi_lpss_create_device(struct acpi_device *adev,
 			goto err_out;
 		}
 	}
-
-	/*
-	 * This works around a known issue in ACPI tables where LPSS devices
-	 * have _PS0 and _PS3 without _PSC (and no power resources), so
-	 * acpi_bus_init_power() will assume that the BIOS has put them into D0.
-	 */
-	acpi_device_fix_up_power(adev);
 
 	adev->driver_data = pdata;
 	pdev = acpi_create_platform_device(adev, dev_desc->properties);

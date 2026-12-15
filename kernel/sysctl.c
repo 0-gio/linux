@@ -2134,14 +2134,14 @@ static struct ctl_table kern_table[] = {
 #endif
 #ifdef CONFIG_INTEL_MOUNT_EXEC_DISABLED
 	{
-		.procname       = "mount_exec_disabled",
-		.data           = &mount_exec_disabled,
-		.maxlen         = sizeof(int),
-		.mode           = 0644,
+		.procname	= "mount_exec_disabled",
+		.data		= &mount_exec_disabled,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
 		/* only handle a transition from default "0" to "1" */
-		.proc_handler   = proc_dointvec_minmax,
-		.extra1         = SYSCTL_ONE,
-		.extra2         = SYSCTL_ONE,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ONE,
+		.extra2		= SYSCTL_ONE,
 	},
 #endif
 #ifdef CONFIG_UEVENT_HELPER

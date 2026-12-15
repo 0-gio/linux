@@ -1619,7 +1619,13 @@ void __init timekeeping_init(void)
 	struct clocksource *clock;
 	unsigned long flags;
 
-	read_persistent_wall_and_boot_offset(&wall_time, &boot_offset);
+	if (IS_ENABLED(CONFIG_TIME_ALWAYS_BOOT_AT_EPOCH)) {
+		wall_time = (struct timespec64){0};
+		boot_offset = (struct timespec64){0};
+	} else {
+		read_persistent_wall_and_boot_offset(&wall_time, &boot_offset);
+	}
+
 	if (timespec64_valid_settod(&wall_time) &&
 	    timespec64_to_ns(&wall_time) > 0) {
 		persistent_clock_exists = true;

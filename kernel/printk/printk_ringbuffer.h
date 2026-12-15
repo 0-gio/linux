@@ -19,6 +19,9 @@ struct printk_info {
 	u8	facility;	/* syslog facility */
 	u8	flags:5;	/* internal record flags */
 	u8	level:3;	/* syslog level */
+#if defined(CONFIG_AVM_DEBUG)
+	u8	cpu;
+#endif
 	u32	caller_id;	/* thread id or processor id */
 
 	struct dev_printk_info	dev_info;

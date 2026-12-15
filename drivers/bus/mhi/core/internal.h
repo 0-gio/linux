@@ -193,6 +193,7 @@ extern struct bus_type mhi_bus_type;
 #define BHIE_RXVECSTATUS_STATUS_XFER_COMPL (0x02)
 #define BHIE_RXVECSTATUS_STATUS_ERROR (0x03)
 
+#define QCN9224_DEVICE_ID (0x1109)
 #define SOC_HW_VERSION_OFFS (0x224)
 #define SOC_HW_VERSION_FAM_NUM_BMSK (0xF0000000)
 #define SOC_HW_VERSION_FAM_NUM_SHFT (28)
@@ -617,7 +618,8 @@ int mhi_alloc_bhie_table(struct mhi_controller *mhi_cntrl,
 			 struct image_info **image_info, size_t alloc_size);
 void mhi_free_bhie_table(struct mhi_controller *mhi_cntrl,
 			 struct image_info *image_info);
-
+void mhi_free_boot_args(struct mhi_controller *mhi_cntrl);
+void mhi_free_fw_license_or_secdat(struct mhi_controller *mhi_cntrl);
 /* Power management APIs */
 enum mhi_pm_state __must_check mhi_tryset_pm_state(
 					struct mhi_controller *mhi_cntrl,
