@@ -20,23 +20,19 @@
 #include <net/net_namespace.h>
 #include <asm/uaccess.h>
 #include "br_private.h"
-#ifdef CONFIG_BRIDGE_VLAN_TP
-#include "br_vlan_tp.h"
-#endif
 
+/* called with RTNL */
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
 {
 	struct net_device *dev;
 	int i = 0;
 
-	rcu_read_lock();
-	for_each_netdev_rcu(net, dev) {
+	for_each_netdev(net, dev) {
 		if (i >= num)
 			break;
 		if (dev->priv_flags & IFF_EBRIDGE)
 			indices[i++] = dev->ifindex;
 	}
-	rcu_read_unlock();
 
 	return i;
 }
@@ -108,29 +104,6 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 	return ret;
 }
 
-#ifdef CONFIG_BRIDGE_VLAN_TP
-static int set_vlan_info(struct net_bridge *br, int ifindex, int value, int pos, int type)
-{
-	struct net_device *dev;
-	int ret;
-
-	if (!capable(CAP_NET_ADMIN))
-		return -EPERM;
-
-	dev = __dev_get_by_index(dev_net(br->dev), ifindex);
-	if (dev == NULL)
-		return -EINVAL;
-
-	BR_VLAN_PRINT("value:%d", value);
-
-	spin_lock_bh(&br->lock);
-	ret = br_set_if_vlan(br, dev, value);
-	spin_unlock_bh(&br->lock);
-
-	return ret;
-}
-#endif
-
 /*
  * Legacy ioctl's through SIOCDEVPRIVATE
  * This interface is deprecated because it was too difficult to
@@ -148,26 +121,6 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case BRCTL_ADD_IF:
 	case BRCTL_DEL_IF:
 		return add_del_if(br, args[1], args[0] == BRCTL_ADD_IF);
-
-#ifdef CONFIG_BRIDGE_VLAN_TP
-		case BRCTL_SET_IF_VLAN:
-		case BRCTL_SET_IF_TAG:
-		{
-			BR_VLAN_PRINT("1:key:%ld br:%s if:%ld arg:%ld pos:%ld\n", args[0], rq->ifr_name, args[1], args[2], args[3]);
-			int ret;
-			ret = set_vlan_info(br, args[1], args[2], args[3], args[0]);
-			BR_VLAN_PRINT("return:%d",ret);
-			return ret;
-		}
-	
-		case BRCTL_SHOW_VLAN:
-		{	
-			rcu_read_lock();
-			br_show_vlan_map(br);
-			rcu_read_unlock();
-			return 0;
-		}
-#endif
 
 	case BRCTL_GET_BRIDGE_INFO:
 	{
@@ -247,7 +200,8 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 
-		return br_set_ageing_time(br, args[1]);
+		br->ageing_time = clock_t_to_jiffies(args[1]);
+		return 0;
 
 	case BRCTL_GET_PORT_INFO:
 	{
@@ -293,7 +247,9 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 
+		spin_lock_bh(&br->lock);
 		br_stp_set_bridge_priority(br, args[1]);
+		spin_unlock_bh(&br->lock);
 		return 0;
 
 	case BRCTL_SET_PORT_PRIORITY:
@@ -425,7 +381,7 @@ int br_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
 	struct net_bridge *br = netdev_priv(dev);
 
-	switch (cmd) {
+	switch(cmd) {
 	case SIOCDEVPRIVATE:
 		return old_dev_ioctl(dev, rq, cmd);
 

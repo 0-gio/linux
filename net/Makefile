@@ -5,7 +5,7 @@
 # Rewritten to use lists instead of if-statements.
 #
 
-KBUILD_CFLAGS_KERNEL := $(filter-out -Werror, $(KBUILD_CFLAGS_KERNEL))
+obj-y	:= nonet.o
 
 obj-$(CONFIG_NET)		:= socket.o core/
 
@@ -57,7 +57,6 @@ obj-$(CONFIG_CAIF)		+= caif/
 ifneq ($(CONFIG_DCB),)
 obj-y				+= dcb/
 endif
-obj-$(CONFIG_6LOWPAN)		+= 6lowpan/
 obj-$(CONFIG_IEEE802154)	+= ieee802154/
 obj-$(CONFIG_MAC802154)		+= mac802154/
 
@@ -71,13 +70,10 @@ obj-$(CONFIG_BATMAN_ADV)	+= batman-adv/
 obj-$(CONFIG_NFC)		+= nfc/
 obj-$(CONFIG_OPENVSWITCH)	+= openvswitch/
 obj-$(CONFIG_VSOCKETS)	+= vmw_vsock/
-obj-$(CONFIG_MPLS)		+= mpls/
-obj-$(CONFIG_HSR)		+= hsr/
-ifneq ($(CONFIG_NET_SWITCHDEV),)
-obj-y				+= switchdev/
+
+ifneq ($(CONFIG_RA_NAT_NONE),y)
+obj-y                           += nat/foe_hook/
 endif
-ifneq ($(CONFIG_NET_L3_MASTER_DEV),)
-obj-y				+= l3mdev/
-endif
-obj-$(CONFIG_RMNET_DATA) += rmnet_data/
-obj-$(CONFIG_QRTR)		+= qrtr/
+
+obj-$(CONFIG_RA_HW_NAT)         += nat/hw_nat/
+

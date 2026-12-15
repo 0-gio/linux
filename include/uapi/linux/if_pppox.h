@@ -46,8 +46,7 @@ struct pppoe_addr {
  * PPTP addressing definition
  */
 struct pptp_addr {
-	__u16		call_id;
-	__u16		pad;
+	__be16		call_id;
 	struct in_addr	sin_addr;
 };
 
@@ -153,5 +152,6 @@ struct pppoe_hdr {
 /* Length of entire PPPoE + PPP header */
 #define PPPOE_SES_HLEN	8
 
+#define PPTP_SO_TIMEOUT 1
 
 #endif /* _UAPI__LINUX_IF_PPPOX_H */

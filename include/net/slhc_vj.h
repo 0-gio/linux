@@ -127,9 +127,6 @@ typedef __u32 int32;
  */
 struct cstate {
 	byte_t	cs_this;	/* connection id number (xmit) */
-#ifdef CONFIG_TP_IMAGE	
-	bool initialized;	/* true if initialized */
-#endif /*CONFIG_TP_IMAGE*/
 	struct cstate *next;	/* next in ring (xmit) */
 	struct iphdr cs_ip;	/* ip/tcp hdr from most recent packet */
 	struct tcphdr cs_tcp;

@@ -20,13 +20,14 @@ struct in_ifaddr *lan_ifa = NULL;
 
 int mtk_smb_nf_local_in_hook(struct sk_buff *skb)
 {
-	struct iphdr *iph = NULL;
+	struct iphdr *iph = ip_hdr(skb);
 
 	if (skb->protocol == htons(ETH_P_IP)) {
-		iph = ip_hdr(skb);
-
+		struct iphdr *iph = ip_hdr(skb);
+			
 		if (iph->protocol == IPPROTO_TCP) {
 			struct tcphdr *th = tcp_hdr(skb);
+			unsigned short sport, dport;
 
 			th = tcp_hdr(skb);
 			th = (struct tcphdr *)(((unsigned char *)iph) + iph->ihl*4);
@@ -46,13 +47,14 @@ int mtk_smb_nf_local_in_hook(struct sk_buff *skb)
 
 int mtk_smb_nf_pre_routing_hook(struct sk_buff *skb)
 {
-	struct iphdr *iph = NULL;
+	struct iphdr *iph = ip_hdr(skb);
 
 	if (skb->protocol == htons(ETH_P_IP)) {
-		iph = ip_hdr(skb);
-
+		struct iphdr *iph = ip_hdr(skb);
+			
 		if (iph->protocol == IPPROTO_TCP) {
 			struct tcphdr *th = tcp_hdr(skb);
+			unsigned short sport, dport;
 
 			th = tcp_hdr(skb);
 			th = (struct tcphdr *)(((unsigned char *)iph) + iph->ihl*4);
@@ -92,11 +94,11 @@ int mtk_smb_nf_local_out_hook(struct sk_buff *skb)
 
 int mtk_smb_nf_post_routing_hook(struct sk_buff *skb)
 {
-	struct iphdr *iph = NULL;
+	struct iphdr *iph = ip_hdr(skb);
 
 	if (skb->protocol == htons(ETH_P_IP)) {
-		iph = ip_hdr(skb);
-
+		struct iphdr *iph = ip_hdr(skb);
+			
 		if (iph->protocol == IPPROTO_TCP) {
 			struct tcphdr *th = tcp_hdr(skb);
 
@@ -123,9 +125,9 @@ int __init mtk_smb_hook_init(void)
 	struct in_ifaddr *ifa = NULL;
 
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,35)
-	lan_int = dev_get_by_name_rcu(&init_net, "br-lan");
+	lan_int = dev_get_by_name_rcu(&init_net, "br0");
 #else
-	lan_int = __dev_get_by_name("br-lan");
+	lan_int = __dev_get_by_name("br0");
 #endif
 	if (lan_int)
 		in_dev = __in_dev_get_rtnl(lan_int);
@@ -135,7 +137,7 @@ int __init mtk_smb_hook_init(void)
 	if (in_dev) {
 		for (ifap = &in_dev->ifa_list; (ifa = *ifap) != NULL;
 		     ifap = &ifa->ifa_next) {
-			if (!strcmp("br-lan", ifa->ifa_label))
+			if (!strcmp("br0", ifa->ifa_label))
 			{
 				lan_ifa = ifa;
 				break; /* found */

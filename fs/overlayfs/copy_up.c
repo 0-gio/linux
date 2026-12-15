@@ -15,17 +15,15 @@
 #include <linux/security.h>
 #include <linux/uaccess.h>
 #include <linux/sched.h>
-#include <linux/namei.h>
 #include "overlayfs.h"
 
 #define OVL_COPY_UP_CHUNK_SIZE (1 << 20)
 
-int ovl_copy_xattr(struct dentry *old, struct dentry *new)
+static int ovl_copy_up_xattr(struct dentry *old, struct dentry *new)
 {
-	ssize_t list_size, size, value_size = 0;
-	char *buf, *name, *value = NULL;
-	int uninitialized_var(error);
-	size_t slen;
+	ssize_t list_size, size;
+	char *buf, *name, *value;
+	int error;
 
 	if (!old->d_inode->i_op->getxattr ||
 	    !new->d_inode->i_op->getxattr)
@@ -42,51 +40,29 @@ int ovl_copy_xattr(struct dentry *old, struct dentry *new)
 	if (!buf)
 		return -ENOMEM;
 
+	error = -ENOMEM;
+	value = kmalloc(XATTR_SIZE_MAX, GFP_KERNEL);
+	if (!value)
+		goto out;
+
 	list_size = vfs_listxattr(old, buf, list_size);
 	if (list_size <= 0) {
 		error = list_size;
-		goto out;
+		goto out_free_value;
 	}
 
-	for (name = buf; list_size; name += slen) {
-		slen = strnlen(name, list_size) + 1;
-
-		/* underlying fs providing us with an broken xattr list? */
-		if (WARN_ON(slen > list_size)) {
-			error = -EIO;
-			break;
-		}
-		list_size -= slen;
-
-		if (ovl_is_private_xattr(name))
-			continue;
-retry:
-		size = vfs_getxattr(old, name, value, value_size);
-		if (size == -ERANGE)
-			size = vfs_getxattr(old, name, NULL, 0);
-
-		if (size < 0) {
+	for (name = buf; name < (buf + list_size); name += strlen(name) + 1) {
+		size = vfs_getxattr(old, name, value, XATTR_SIZE_MAX);
+		if (size <= 0) {
 			error = size;
-			break;
+			goto out_free_value;
 		}
-
-		if (size > value_size) {
-			void *new;
-
-			new = krealloc(value, size, GFP_KERNEL);
-			if (!new) {
-				error = -ENOMEM;
-				break;
-			}
-			value = new;
-			value_size = size;
-			goto retry;
-		}
-
 		error = vfs_setxattr(new, name, value, size, 0);
 		if (error)
-			break;
+			goto out_free_value;
 	}
+
+out_free_value:
 	kfree(value);
 out:
 	kfree(buf);
@@ -104,11 +80,11 @@ static int ovl_copy_up_data(struct path *old, struct path *new, loff_t len)
 	if (len == 0)
 		return 0;
 
-	old_file = ovl_path_open(old, O_LARGEFILE | O_RDONLY);
+	old_file = ovl_path_open(old, O_RDONLY);
 	if (IS_ERR(old_file))
 		return PTR_ERR(old_file);
 
-	new_file = ovl_path_open(new, O_LARGEFILE | O_WRONLY);
+	new_file = ovl_path_open(new, O_WRONLY);
 	if (IS_ERR(new_file)) {
 		error = PTR_ERR(new_file);
 		goto out_fput;
@@ -134,13 +110,10 @@ static int ovl_copy_up_data(struct path *old, struct path *new, loff_t len)
 			error = bytes;
 			break;
 		}
-		WARN_ON(old_pos != new_pos);
 
 		len -= bytes;
 	}
 
-	if (!error)
-		error = vfs_fsync(new_file, 0);
 	fput(new_file);
 out_fput:
 	fput(old_file);
@@ -190,106 +163,76 @@ static int ovl_set_timestamps(struct dentry *upperdentry, struct kstat *stat)
 		.ia_mtime = stat->mtime,
 	};
 
-	return notify_change(upperdentry, &attr, NULL);
+	return notify_change(upperdentry, &attr);
 }
 
-int ovl_set_attr(struct dentry *upperdentry, struct kstat *stat)
+static int ovl_set_mode(struct dentry *upperdentry, umode_t mode)
 {
-	int err = 0;
+	struct iattr attr = {
+		.ia_valid = ATTR_MODE,
+		.ia_mode = mode,
+	};
 
-	if (!S_ISLNK(stat->mode)) {
-		struct iattr attr = {
-			.ia_valid = ATTR_MODE,
-			.ia_mode = stat->mode,
-		};
-		err = notify_change(upperdentry, &attr, NULL);
-	}
-	if (!err) {
-		struct iattr attr = {
-			.ia_valid = ATTR_UID | ATTR_GID,
-			.ia_uid = stat->uid,
-			.ia_gid = stat->gid,
-		};
-		err = notify_change(upperdentry, &attr, NULL);
-	}
-	if (!err)
-		ovl_set_timestamps(upperdentry, stat);
-
-	return err;
+	return notify_change(upperdentry, &attr);
 }
 
-static int ovl_copy_up_locked(struct dentry *workdir, struct dentry *upperdir,
-			      struct dentry *dentry, struct path *lowerpath,
-			      struct kstat *stat, const char *link)
+static int ovl_copy_up_locked(struct dentry *upperdir, struct dentry *dentry,
+			      struct path *lowerpath, struct kstat *stat,
+			      const char *link)
 {
-	struct inode *wdir = workdir->d_inode;
-	struct inode *udir = upperdir->d_inode;
-	struct dentry *newdentry = NULL;
-	struct dentry *upper = NULL;
-	umode_t mode = stat->mode;
 	int err;
-
-	newdentry = ovl_lookup_temp(workdir, dentry);
-	err = PTR_ERR(newdentry);
-	if (IS_ERR(newdentry))
-		goto out;
-
-	upper = lookup_one_len(dentry->d_name.name, upperdir,
-			       dentry->d_name.len);
-	err = PTR_ERR(upper);
-	if (IS_ERR(upper))
-		goto out1;
+	struct path newpath;
+	umode_t mode = stat->mode;
 
 	/* Can't properly set mode on creation because of the umask */
 	stat->mode &= S_IFMT;
-	err = ovl_create_real(wdir, newdentry, stat, link, NULL, true);
-	stat->mode = mode;
-	if (err)
-		goto out2;
+
+	ovl_path_upper(dentry, &newpath);
+	WARN_ON(newpath.dentry);
+	newpath.dentry = ovl_upper_create(upperdir, dentry, stat, link);
+	if (IS_ERR(newpath.dentry))
+		return PTR_ERR(newpath.dentry);
 
 	if (S_ISREG(stat->mode)) {
-		struct path upperpath;
-		ovl_path_upper(dentry, &upperpath);
-		BUG_ON(upperpath.dentry != NULL);
-		upperpath.dentry = newdentry;
-
-		err = ovl_copy_up_data(lowerpath, &upperpath, stat->size);
+		err = ovl_copy_up_data(lowerpath, &newpath, stat->size);
 		if (err)
-			goto out_cleanup;
+			goto err_remove;
 	}
 
-	err = ovl_copy_xattr(lowerpath->dentry, newdentry);
+	err = ovl_copy_up_xattr(lowerpath->dentry, newpath.dentry);
 	if (err)
-		goto out_cleanup;
+		goto err_remove;
 
-	mutex_lock(&newdentry->d_inode->i_mutex);
-	err = ovl_set_attr(newdentry, stat);
-	mutex_unlock(&newdentry->d_inode->i_mutex);
+	mutex_lock(&newpath.dentry->d_inode->i_mutex);
+	if (!S_ISLNK(stat->mode))
+		err = ovl_set_mode(newpath.dentry, mode);
+	if (!err)
+		err = ovl_set_timestamps(newpath.dentry, stat);
+	mutex_unlock(&newpath.dentry->d_inode->i_mutex);
 	if (err)
-		goto out_cleanup;
+		goto err_remove;
 
-	err = ovl_do_rename(wdir, newdentry, udir, upper, 0);
-	if (err)
-		goto out_cleanup;
-
-	ovl_dentry_update(dentry, newdentry);
-	newdentry = NULL;
+	ovl_dentry_update(dentry, newpath.dentry);
 
 	/*
-	 * Non-directores become opaque when copied up.
+	 * Easiest way to get rid of the lower dentry reference is to
+	 * drop this dentry.  This is neither needed nor possible for
+	 * directories.
 	 */
 	if (!S_ISDIR(stat->mode))
-		ovl_dentry_set_opaque(dentry, true);
-out2:
-	dput(upper);
-out1:
-	dput(newdentry);
-out:
-	return err;
+		d_drop(dentry);
 
-out_cleanup:
-	ovl_cleanup(wdir, newdentry);
-	goto out2;
+	return 0;
+
+err_remove:
+	if (S_ISDIR(stat->mode))
+		vfs_rmdir(upperdir->d_inode, newpath.dentry);
+	else
+		vfs_unlink(upperdir->d_inode, newpath.dentry);
+
+	dput(newpath.dentry);
+
+	return err;
 }
 
 /*
@@ -307,20 +250,16 @@ out_cleanup:
  * d_parent it is possible that the copy up will lock the old parent.  At
  * that point the file will have already been copied up anyway.
  */
-int ovl_copy_up_one(struct dentry *parent, struct dentry *dentry,
-		    struct path *lowerpath, struct kstat *stat)
+static int ovl_copy_up_one(struct dentry *parent, struct dentry *dentry,
+			   struct path *lowerpath, struct kstat *stat)
 {
-	struct dentry *workdir = ovl_workdir(dentry);
 	int err;
 	struct kstat pstat;
 	struct path parentpath;
 	struct dentry *upperdir;
-	struct dentry *upperdentry;
 	const struct cred *old_cred;
+	struct cred *override_cred;
 	char *link = NULL;
-
-	if (WARN_ON(!workdir))
-		return -EROFS;
 
 	ovl_path_upper(parent, &parentpath);
 	upperdir = parentpath.dentry;
@@ -335,30 +274,45 @@ int ovl_copy_up_one(struct dentry *parent, struct dentry *dentry,
 			return PTR_ERR(link);
 	}
 
-	old_cred = ovl_override_creds(dentry->d_sb);
+	err = -ENOMEM;
+	override_cred = prepare_creds();
+	if (!override_cred)
+		goto out_free_link;
 
-	err = -EIO;
-	if (lock_rename(workdir, upperdir) != NULL) {
-		pr_err("overlayfs: failed to lock workdir+upperdir\n");
-		goto out_unlock;
-	}
-	upperdentry = ovl_dentry_upper(dentry);
-	if (upperdentry) {
-		/* Raced with another copy-up?  Nothing to do, then... */
+	override_cred->fsuid = stat->uid;
+	override_cred->fsgid = stat->gid;
+	/*
+	 * CAP_SYS_ADMIN for copying up extended attributes
+	 * CAP_DAC_OVERRIDE for create
+	 * CAP_FOWNER for chmod, timestamp update
+	 * CAP_FSETID for chmod
+	 * CAP_MKNOD for mknod
+	 */
+	cap_raise(override_cred->cap_effective, CAP_SYS_ADMIN);
+	cap_raise(override_cred->cap_effective, CAP_DAC_OVERRIDE);
+	cap_raise(override_cred->cap_effective, CAP_FOWNER);
+	cap_raise(override_cred->cap_effective, CAP_FSETID);
+	cap_raise(override_cred->cap_effective, CAP_MKNOD);
+	old_cred = override_creds(override_cred);
+
+	mutex_lock_nested(&upperdir->d_inode->i_mutex, I_MUTEX_PARENT);
+	if (ovl_path_type(dentry) != OVL_PATH_LOWER) {
 		err = 0;
-		goto out_unlock;
+	} else {
+		err = ovl_copy_up_locked(upperdir, dentry, lowerpath,
+					 stat, link);
+		if (!err) {
+			/* Restore timestamps on parent (best effort) */
+			ovl_set_timestamps(upperdir, &pstat);
+		}
 	}
 
-	err = ovl_copy_up_locked(workdir, upperdir, dentry, lowerpath,
-				 stat, link);
-	if (!err) {
-		/* Restore timestamps on parent (best effort) */
-		ovl_set_timestamps(upperdir, &pstat);
-	}
-out_unlock:
-	unlock_rename(workdir, upperdir);
+	mutex_unlock(&upperdir->d_inode->i_mutex);
+
 	revert_creds(old_cred);
+	put_cred(override_cred);
 
+out_free_link:
 	if (link)
 		free_page((unsigned long) link);
 
@@ -377,7 +331,7 @@ int ovl_copy_up(struct dentry *dentry)
 		struct kstat stat;
 		enum ovl_path_type type = ovl_path_type(dentry);
 
-		if (OVL_TYPE_UPPER(type))
+		if (type != OVL_PATH_LOWER)
 			break;
 
 		next = dget(dentry);
@@ -386,7 +340,7 @@ int ovl_copy_up(struct dentry *dentry)
 			parent = dget_parent(next);
 
 			type = ovl_path_type(parent);
-			if (OVL_TYPE_UPPER(type))
+			if (type != OVL_PATH_LOWER)
 				break;
 
 			dput(next);
@@ -402,5 +356,32 @@ int ovl_copy_up(struct dentry *dentry)
 		dput(next);
 	}
 
+	return err;
+}
+
+/* Optimize by not copying up the file first and truncating later */
+int ovl_copy_up_truncate(struct dentry *dentry, loff_t size)
+{
+	int err;
+	struct kstat stat;
+	struct path lowerpath;
+	struct dentry *parent = dget_parent(dentry);
+
+	err = ovl_copy_up(parent);
+	if (err)
+		goto out_dput_parent;
+
+	ovl_path_lower(dentry, &lowerpath);
+	err = vfs_getattr(&lowerpath, &stat);
+	if (err)
+		goto out_dput_parent;
+
+	if (size < stat.size)
+		stat.size = size;
+
+	err = ovl_copy_up_one(parent, dentry, &lowerpath, &stat);
+
+out_dput_parent:
+	dput(parent);
 	return err;
 }

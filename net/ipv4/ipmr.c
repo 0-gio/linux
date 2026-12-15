@@ -73,7 +73,9 @@
 
 struct mr_table {
 	struct list_head	list;
-	possible_net_t		net;
+#ifdef CONFIG_NET_NS
+	struct net		*net;
+#endif
 	u32			id;
 	struct sock __rcu	*mroute_sk;
 	struct timer_list	ipmr_expire_timer;
@@ -125,20 +127,17 @@ static struct kmem_cache *mrt_cachep __read_mostly;
 static struct mr_table *ipmr_new_table(struct net *net, u32 id);
 static void ipmr_free_table(struct mr_table *mrt);
 
-static void ip_mr_forward(struct net *net, struct mr_table *mrt,
-			  struct sk_buff *skb, struct mfc_cache *cache,
-			  int local);
+static int ip_mr_forward(struct net *net, struct mr_table *mrt,
+			 struct sk_buff *skb, struct mfc_cache *cache,
+			 int local);
 static int ipmr_cache_report(struct mr_table *mrt,
 			     struct sk_buff *pkt, vifi_t vifi, int assert);
 static int __ipmr_fill_mroute(struct mr_table *mrt, struct sk_buff *skb,
 			      struct mfc_cache *c, struct rtmsg *rtm);
 static void mroute_netlink_event(struct mr_table *mrt, struct mfc_cache *mfc,
 				 int cmd);
-static void mroute_clean_tables(struct mr_table *mrt, bool all);
+static void mroute_clean_tables(struct mr_table *mrt);
 static void ipmr_expire_process(unsigned long arg);
-static struct mfc_cache *ipmr_cache_find(struct mr_table *mrt, __be32 origin,
-					 __be32 mcastgrp);
-static ipmr_mfc_event_offload_callback_t __rcu ipmr_mfc_event_offload_callback;
 
 #ifdef CONFIG_IP_MROUTE_MULTIPLE_TABLES
 #define ipmr_for_each_table(mrt, net) \
@@ -158,12 +157,9 @@ static struct mr_table *ipmr_get_table(struct net *net, u32 id)
 static int ipmr_fib_lookup(struct net *net, struct flowi4 *flp4,
 			   struct mr_table **mrt)
 {
-	int err;
 	struct ipmr_result res;
-	struct fib_lookup_arg arg = {
-		.result = &res,
-		.flags = FIB_LOOKUP_NOREF,
-	};
+	struct fib_lookup_arg arg = { .result = &res, };
+	int err;
 
 	err = fib_rules_lookup(net->ipv4.mr_rules_ops,
 			       flowi4_to_flowi(flp4), 0, &arg);
@@ -185,7 +181,6 @@ static int ipmr_rule_action(struct fib_rule *rule, struct flowi *flp,
 	case FR_ACT_UNREACHABLE:
 		return -ENETUNREACH;
 	case FR_ACT_PROHIBIT:
-	case FR_ACT_POLICY_FAILED:
 		return -EACCES;
 	case FR_ACT_BLACKHOLE:
 	default:
@@ -193,7 +188,7 @@ static int ipmr_rule_action(struct fib_rule *rule, struct flowi *flp,
 	}
 
 	mrt = ipmr_get_table(rule->fr_net, rule->table);
-	if (!mrt)
+	if (mrt == NULL)
 		return -EAGAIN;
 	res->mrt = mrt;
 	return 0;
@@ -229,78 +224,6 @@ static int ipmr_rule_fill(struct fib_rule *rule, struct sk_buff *skb,
 	return 0;
 }
 
-/* ipmr_sync_entry_update()
- * Call the registered offload callback to report an update to a multicast
- * route entry. The callback receives the list of destination interfaces and
- * the interface count
- */
-static void ipmr_sync_entry_update(struct mr_table *mrt,
-				   struct mfc_cache *cache)
-{
-	int vifi, dest_if_count = 0;
-	u32 dest_dev[MAXVIFS];
-	__be32  origin;
-	__be32  group;
-	ipmr_mfc_event_offload_callback_t offload_update_cb_f;
-
-	memset(dest_dev, 0, sizeof(dest_dev));
-
-	origin = cache->mfc_origin;
-	group = cache->mfc_mcastgrp;
-
-	read_lock(&mrt_lock);
-	for (vifi = 0; vifi < cache->mfc_un.res.maxvif; vifi++) {
-		if (!((cache->mfc_un.res.ttls[vifi] > 0) &&
-		      (cache->mfc_un.res.ttls[vifi] < 255))) {
-			continue;
-		}
-		if (dest_if_count == MAXVIFS) {
-			read_unlock(&mrt_lock);
-			return;
-		}
-
-		if (!VIF_EXISTS(mrt, vifi)) {
-			read_unlock(&mrt_lock);
-			return;
-		}
-		dest_dev[dest_if_count] = mrt->vif_table[vifi].dev->ifindex;
-		dest_if_count++;
-	}
-	read_unlock(&mrt_lock);
-
-	rcu_read_lock();
-	offload_update_cb_f = rcu_dereference(ipmr_mfc_event_offload_callback);
-
-	if (!offload_update_cb_f) {
-		rcu_read_unlock();
-		return;
-	}
-
-	offload_update_cb_f(group, origin, dest_if_count, dest_dev,
-			    IPMR_MFC_EVENT_UPDATE);
-	rcu_read_unlock();
-}
-
-/* ipmr_sync_entry_delete()
- * Call the registered offload callback to inform of a multicast route entry
- * delete event
- */
-static void ipmr_sync_entry_delete(u32 origin, u32 group)
-{
-	ipmr_mfc_event_offload_callback_t offload_update_cb_f;
-
-	rcu_read_lock();
-	offload_update_cb_f = rcu_dereference(ipmr_mfc_event_offload_callback);
-
-	if (!offload_update_cb_f) {
-		rcu_read_unlock();
-		return;
-	}
-
-	offload_update_cb_f(group, origin, 0, NULL, IPMR_MFC_EVENT_DELETE);
-	rcu_read_unlock();
-}
-
 static const struct fib_rules_ops __net_initconst ipmr_rules_ops_template = {
 	.family		= RTNL_FAMILY_IPMR,
 	.rule_size	= sizeof(struct ipmr_rule),
@@ -309,155 +232,12 @@ static const struct fib_rules_ops __net_initconst ipmr_rules_ops_template = {
 	.match		= ipmr_rule_match,
 	.configure	= ipmr_rule_configure,
 	.compare	= ipmr_rule_compare,
+	.default_pref	= fib_default_rule_pref,
 	.fill		= ipmr_rule_fill,
 	.nlgroup	= RTNLGRP_IPV4_RULE,
 	.policy		= ipmr_rule_policy,
 	.owner		= THIS_MODULE,
 };
-
-/* ipmr_register_mfc_event_offload_callback()
- * Register the IPv4 Multicast update offload callback with IPMR
- */
-bool ipmr_register_mfc_event_offload_callback(
-		ipmr_mfc_event_offload_callback_t mfc_offload_cb)
-{
-	ipmr_mfc_event_offload_callback_t offload_update_cb_f;
-
-	rcu_read_lock();
-	offload_update_cb_f = rcu_dereference(ipmr_mfc_event_offload_callback);
-
-	if (offload_update_cb_f) {
-		rcu_read_unlock();
-		return false;
-	}
-
-	rcu_assign_pointer(ipmr_mfc_event_offload_callback, mfc_offload_cb);
-	rcu_read_unlock();
-	return true;
-}
-EXPORT_SYMBOL(ipmr_register_mfc_event_offload_callback);
-
-/* ipmr_unregister_mfc_event_offload_callback()
- * De-register the IPv4 Multicast update offload callback with IPMR
- */
-void ipmr_unregister_mfc_event_offload_callback(void)
-{
-	rcu_read_lock();
-	rcu_assign_pointer(ipmr_mfc_event_offload_callback, NULL);
-	rcu_read_unlock();
-}
-EXPORT_SYMBOL(ipmr_unregister_mfc_event_offload_callback);
-
-/* ipmr_find_mfc_entry()
- * Returns destination interface list for a particular multicast flow, and
- * the number of interfaces in the list
- */
-int ipmr_find_mfc_entry(struct net *net, __be32 origin, __be32 group,
-			u32 max_dest_cnt, u32 dest_dev[])
-{
-	int vifi, dest_if_count = 0;
-	struct mr_table *mrt;
-	struct mfc_cache *cache;
-
-	mrt = ipmr_get_table(net, RT_TABLE_DEFAULT);
-	if (!mrt)
-		return -ENOENT;
-
-	rcu_read_lock();
-	cache = ipmr_cache_find(mrt, origin, group);
-	if (!cache) {
-		rcu_read_unlock();
-		return -ENOENT;
-	}
-
-	read_lock(&mrt_lock);
-	for (vifi = 0; vifi < cache->mfc_un.res.maxvif; vifi++) {
-		if (!((cache->mfc_un.res.ttls[vifi] > 0) &&
-		      (cache->mfc_un.res.ttls[vifi] < 255))) {
-			continue;
-		}
-
-		/* We have another valid destination interface entry. Check if
-		 * the number of the destination interfaces for the route is
-		 * exceeding the size of the array given to us
-		 */
-		if (dest_if_count == max_dest_cnt) {
-			read_unlock(&mrt_lock);
-			rcu_read_unlock();
-			return -EINVAL;
-		}
-
-		if (!VIF_EXISTS(mrt, vifi)) {
-			read_unlock(&mrt_lock);
-			rcu_read_unlock();
-			return -EINVAL;
-		}
-
-		dest_dev[dest_if_count] = mrt->vif_table[vifi].dev->ifindex;
-		dest_if_count++;
-	}
-	read_unlock(&mrt_lock);
-	rcu_read_unlock();
-
-	return dest_if_count;
-}
-EXPORT_SYMBOL(ipmr_find_mfc_entry);
-
-/* ipmr_mfc_stats_update()
- * Update the MFC/VIF statistics for offloaded flows
- */
-int ipmr_mfc_stats_update(struct net *net, __be32 origin, __be32 group,
-			  u64 pkts_in, u64 bytes_in,
-			  u64 pkts_out, u64 bytes_out)
-{
-	int vif, vifi;
-	struct mr_table *mrt;
-	struct mfc_cache *cache;
-
-	mrt = ipmr_get_table(net, RT_TABLE_DEFAULT);
-	if (!mrt)
-		return -ENOENT;
-
-	rcu_read_lock();
-	cache = ipmr_cache_find(mrt, origin, group);
-	if (!cache) {
-		rcu_read_unlock();
-		return -ENOENT;
-	}
-
-	vif = cache->mfc_parent;
-
-	read_lock(&mrt_lock);
-	if (!VIF_EXISTS(mrt, vif)) {
-		read_unlock(&mrt_lock);
-		rcu_read_unlock();
-		return -EINVAL;
-	}
-
-	mrt->vif_table[vif].pkt_in += pkts_in;
-	mrt->vif_table[vif].bytes_in += bytes_in;
-	cache->mfc_un.res.pkt  += pkts_out;
-	cache->mfc_un.res.bytes += bytes_out;
-
-	for (vifi = cache->mfc_un.res.minvif;
-			vifi < cache->mfc_un.res.maxvif; vifi++) {
-		if ((cache->mfc_un.res.ttls[vifi] > 0) &&
-		    (cache->mfc_un.res.ttls[vifi] < 255)) {
-			if (!VIF_EXISTS(mrt, vifi)) {
-				read_unlock(&mrt_lock);
-				rcu_read_unlock();
-				return -EINVAL;
-			}
-			mrt->vif_table[vifi].pkt_out += pkts_out;
-			mrt->vif_table[vifi].bytes_out += bytes_out;
-		}
-	}
-	read_unlock(&mrt_lock);
-	rcu_read_unlock();
-
-	return 0;
-}
-EXPORT_SYMBOL(ipmr_mfc_stats_update);
 
 static int __net_init ipmr_rules_init(struct net *net)
 {
@@ -472,7 +252,7 @@ static int __net_init ipmr_rules_init(struct net *net)
 	INIT_LIST_HEAD(&net->ipv4.mr_tables);
 
 	mrt = ipmr_new_table(net, RT_TABLE_DEFAULT);
-	if (!mrt) {
+	if (mrt == NULL) {
 		err = -ENOMEM;
 		goto err1;
 	}
@@ -485,7 +265,7 @@ static int __net_init ipmr_rules_init(struct net *net)
 	return 0;
 
 err2:
-	ipmr_free_table(mrt);
+	kfree(mrt);
 err1:
 	fib_rules_unregister(ops);
 	return err;
@@ -495,13 +275,11 @@ static void __net_exit ipmr_rules_exit(struct net *net)
 {
 	struct mr_table *mrt, *next;
 
-	rtnl_lock();
 	list_for_each_entry_safe(mrt, next, &net->ipv4.mr_tables, list) {
 		list_del(&mrt->list);
 		ipmr_free_table(mrt);
 	}
 	fib_rules_unregister(net->ipv4.mr_rules_ops);
-	rtnl_unlock();
 }
 #else
 #define ipmr_for_each_table(mrt, net) \
@@ -527,10 +305,7 @@ static int __net_init ipmr_rules_init(struct net *net)
 
 static void __net_exit ipmr_rules_exit(struct net *net)
 {
-	rtnl_lock();
 	ipmr_free_table(net->ipv4.mrt);
-	net->ipv4.mrt = NULL;
-	rtnl_unlock();
 }
 #endif
 
@@ -540,11 +315,11 @@ static struct mr_table *ipmr_new_table(struct net *net, u32 id)
 	unsigned int i;
 
 	mrt = ipmr_get_table(net, id);
-	if (mrt)
+	if (mrt != NULL)
 		return mrt;
 
 	mrt = kzalloc(sizeof(*mrt), GFP_KERNEL);
-	if (!mrt)
+	if (mrt == NULL)
 		return NULL;
 	write_pnet(&mrt->net, net);
 	mrt->id = id;
@@ -570,7 +345,7 @@ static struct mr_table *ipmr_new_table(struct net *net, u32 id)
 static void ipmr_free_table(struct mr_table *mrt)
 {
 	del_timer_sync(&mrt->ipmr_expire_timer);
-	mroute_clean_tables(mrt, true);
+	mroute_clean_tables(mrt);
 	kfree(mrt);
 }
 
@@ -646,11 +421,10 @@ struct net_device *ipmr_new_tunnel(struct net *net, struct vifctl *v)
 			dev->flags |= IFF_MULTICAST;
 
 			in_dev = __in_dev_get_rtnl(dev);
-			if (!in_dev)
+			if (in_dev == NULL)
 				goto failure;
 
 			ipv4_devconf_setall(in_dev);
-			neigh_parms_data_state_setall(in_dev->arp_parms);
 			IPV4_DEVCONF(in_dev->cnf, RP_FILTER) = 0;
 
 			if (dev_open(dev))
@@ -661,6 +435,10 @@ struct net_device *ipmr_new_tunnel(struct net *net, struct vifctl *v)
 	return dev;
 
 failure:
+	/* allow the register to be completed before unregistering. */
+	rtnl_unlock();
+	rtnl_lock();
+
 	unregister_netdevice(dev);
 	return NULL;
 }
@@ -673,7 +451,7 @@ static netdev_tx_t reg_vif_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct mr_table *mrt;
 	struct flowi4 fl4 = {
 		.flowi4_oif	= dev->ifindex,
-		.flowi4_iif	= skb->skb_iif ? : LOOPBACK_IFINDEX,
+		.flowi4_iif	= skb->skb_iif,
 		.flowi4_mark	= skb->mark,
 	};
 	int err;
@@ -693,14 +471,8 @@ static netdev_tx_t reg_vif_xmit(struct sk_buff *skb, struct net_device *dev)
 	return NETDEV_TX_OK;
 }
 
-static int reg_vif_get_iflink(const struct net_device *dev)
-{
-	return 0;
-}
-
 static const struct net_device_ops reg_vif_netdev_ops = {
 	.ndo_start_xmit	= reg_vif_xmit,
-	.ndo_get_iflink = reg_vif_get_iflink,
 };
 
 static void reg_vif_setup(struct net_device *dev)
@@ -708,7 +480,7 @@ static void reg_vif_setup(struct net_device *dev)
 	dev->type		= ARPHRD_PIMREG;
 	dev->mtu		= ETH_DATA_LEN - sizeof(struct iphdr) - 8;
 	dev->flags		= IFF_NOARP;
-	dev->netdev_ops		= &reg_vif_netdev_ops;
+	dev->netdev_ops		= &reg_vif_netdev_ops,
 	dev->destructor		= free_netdev;
 	dev->features		|= NETIF_F_NETNS_LOCAL;
 }
@@ -724,9 +496,9 @@ static struct net_device *ipmr_reg_vif(struct net *net, struct mr_table *mrt)
 	else
 		sprintf(name, "pimreg%u", mrt->id);
 
-	dev = alloc_netdev(0, name, NET_NAME_UNKNOWN, reg_vif_setup);
+	dev = alloc_netdev(0, name, reg_vif_setup);
 
-	if (!dev)
+	if (dev == NULL)
 		return NULL;
 
 	dev_net_set(dev, net);
@@ -735,6 +507,7 @@ static struct net_device *ipmr_reg_vif(struct net *net, struct mr_table *mrt)
 		free_netdev(dev);
 		return NULL;
 	}
+	dev->iflink = 0;
 
 	rcu_read_lock();
 	in_dev = __in_dev_get_rcu(dev);
@@ -744,7 +517,6 @@ static struct net_device *ipmr_reg_vif(struct net *net, struct mr_table *mrt)
 	}
 
 	ipv4_devconf_setall(in_dev);
-	neigh_parms_data_state_setall(in_dev->arp_parms);
 	IPV4_DEVCONF(in_dev->cnf, RP_FILTER) = 0;
 	rcu_read_unlock();
 
@@ -756,6 +528,10 @@ static struct net_device *ipmr_reg_vif(struct net *net, struct mr_table *mrt)
 	return dev;
 
 failure:
+	/* allow the register to be completed before unregistering. */
+	rtnl_unlock();
+	rtnl_lock();
+
 	unregister_netdevice(dev);
 	return NULL;
 }
@@ -978,7 +754,7 @@ static int vif_add(struct net *net, struct mr_table *mrt,
 	case 0:
 		if (vifc->vifc_flags == VIFF_USE_IFINDEX) {
 			dev = dev_get_by_index(net, vifc->vifc_lcl_ifindex);
-			if (dev && !__in_dev_get_rtnl(dev)) {
+			if (dev && __in_dev_get_rtnl(dev) == NULL) {
 				dev_put(dev);
 				return -EADDRNOTAVAIL;
 			}
@@ -1022,7 +798,7 @@ static int vif_add(struct net *net, struct mr_table *mrt,
 	v->pkt_out = 0;
 	v->link = dev->ifindex;
 	if (v->flags & (VIFF_TUNNEL | VIFF_REGISTER))
-		v->link = dev_get_iflink(dev);
+		v->link = dev->iflink;
 
 	/* And finish update writing critical data */
 	write_lock_bh(&mrt_lock);
@@ -1102,10 +878,8 @@ static struct mfc_cache *ipmr_cache_alloc(void)
 {
 	struct mfc_cache *c = kmem_cache_zalloc(mrt_cachep, GFP_KERNEL);
 
-	if (c) {
-		c->mfc_un.res.last_assert = jiffies - MFC_ASSERT_THRESH - 1;
+	if (c)
 		c->mfc_un.res.minvif = MAXVIFS;
-	}
 	return c;
 }
 
@@ -1115,11 +889,7 @@ static struct mfc_cache *ipmr_cache_alloc_unres(void)
 
 	if (c) {
 		skb_queue_head_init(&c->mfc_un.unres.unresolved);
-#ifndef CONFIG_TP_IMAGE
 		c->mfc_un.unres.expires = jiffies + 10*HZ;
-#else
-		c->mfc_un.unres.expires = jiffies + HZ;
-#endif /*CONFIG_TP_IMAGE*/
 	}
 	return c;
 }
@@ -1210,7 +980,7 @@ static int ipmr_cache_report(struct mr_table *mrt,
 
 	/* Copy the IP header */
 
-	skb_set_network_header(skb, skb->len);
+	skb->network_header = skb->tail;
 	skb_put(skb, ihl);
 	skb_copy_to_linear_data(skb, pkt->data, ihl);
 	ip_hdr(skb)->protocol = 0;	/* Flag to the kernel this is a route add */
@@ -1230,7 +1000,7 @@ static int ipmr_cache_report(struct mr_table *mrt,
 
 	rcu_read_lock();
 	mroute_sk = rcu_dereference(mrt->mroute_sk);
-	if (!mroute_sk) {
+	if (mroute_sk == NULL) {
 		rcu_read_unlock();
 		kfree_skb(skb);
 		return -EINVAL;
@@ -1330,7 +1100,6 @@ static int ipmr_mfc_delete(struct mr_table *mrt, struct mfcctl *mfc, int parent)
 {
 	int line;
 	struct mfc_cache *c, *next;
-	u32 origin, group;
 
 	line = MFC_HASH(mfc->mfcc_mcastgrp.s_addr, mfc->mfcc_origin.s_addr);
 
@@ -1338,14 +1107,9 @@ static int ipmr_mfc_delete(struct mr_table *mrt, struct mfcctl *mfc, int parent)
 		if (c->mfc_origin == mfc->mfcc_origin.s_addr &&
 		    c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr &&
 		    (parent == -1 || parent == c->mfc_parent)) {
-			origin = c->mfc_origin;
-			group = c->mfc_mcastgrp;
 			list_del_rcu(&c->list);
 			mroute_netlink_event(mrt, c, RTM_DELROUTE);
 			ipmr_cache_free(c);
-
-			/* Inform offload modules of the delete event */
-			ipmr_sync_entry_delete(origin, group);
 			return 0;
 		}
 	}
@@ -1381,9 +1145,6 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
 			c->mfc_flags |= MFC_STATIC;
 		write_unlock_bh(&mrt_lock);
 		mroute_netlink_event(mrt, c, RTM_NEWROUTE);
-
-		/* Inform offload modules of the update event */
-		ipmr_sync_entry_update(mrt, c);
 		return 0;
 	}
 
@@ -1392,7 +1153,7 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
 		return -EINVAL;
 
 	c = ipmr_cache_alloc();
-	if (!c)
+	if (c == NULL)
 		return -ENOMEM;
 
 	c->mfc_origin = mfc->mfcc_origin.s_addr;
@@ -1435,19 +1196,17 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
  *	Close the multicast socket, and clear the vif tables etc
  */
 
-static void mroute_clean_tables(struct mr_table *mrt, bool all)
+static void mroute_clean_tables(struct mr_table *mrt)
 {
 	int i;
 	LIST_HEAD(list);
 	struct mfc_cache *c, *next;
-	u32 origin, group;
 
 	/* Shut down all active vif entries */
 
 	for (i = 0; i < mrt->maxvif; i++) {
-		if (!all && (mrt->vif_table[i].flags & VIFF_STATIC))
-			continue;
-		vif_delete(mrt, i, 0, &list);
+		if (!(mrt->vif_table[i].flags & VIFF_STATIC))
+			vif_delete(mrt, i, 0, &list);
 	}
 	unregister_netdevice_many(&list);
 
@@ -1455,16 +1214,11 @@ static void mroute_clean_tables(struct mr_table *mrt, bool all)
 
 	for (i = 0; i < MFC_LINES; i++) {
 		list_for_each_entry_safe(c, next, &mrt->mfc_cache_array[i], list) {
-			if (!all && (c->mfc_flags & MFC_STATIC))
+			if (c->mfc_flags & MFC_STATIC)
 				continue;
-			origin = c->mfc_origin;
-			group = c->mfc_mcastgrp;
 			list_del_rcu(&c->list);
 			mroute_netlink_event(mrt, c, RTM_DELROUTE);
 			ipmr_cache_free(c);
-
-			/* Inform offload modules of the delete event */
-			ipmr_sync_entry_delete(origin, group);
 		}
 	}
 
@@ -1495,7 +1249,7 @@ static void mrtsock_destruct(struct sock *sk)
 						    NETCONFA_IFINDEX_ALL,
 						    net->ipv4.devconf_all);
 			RCU_INIT_POINTER(mrt->mroute_sk, NULL);
-			mroute_clean_tables(mrt, false);
+			mroute_clean_tables(mrt);
 		}
 	}
 	rtnl_unlock();
@@ -1521,7 +1275,7 @@ int ip_mroute_setsockopt(struct sock *sk, int optname, char __user *optval, unsi
 		return -EOPNOTSUPP;
 
 	mrt = ipmr_get_table(net, raw_sk(sk)->ipmr_table ? : RT_TABLE_DEFAULT);
-	if (!mrt)
+	if (mrt == NULL)
 		return -ENOENT;
 
 	if (optname != MRT_INIT) {
@@ -1684,7 +1438,7 @@ int ip_mroute_getsockopt(struct sock *sk, int optname, char __user *optval, int 
 		return -EOPNOTSUPP;
 
 	mrt = ipmr_get_table(net, raw_sk(sk)->ipmr_table ? : RT_TABLE_DEFAULT);
-	if (!mrt)
+	if (mrt == NULL)
 		return -ENOENT;
 
 	if (optname != MRT_VERSION &&
@@ -1730,7 +1484,7 @@ int ipmr_ioctl(struct sock *sk, int cmd, void __user *arg)
 	struct mr_table *mrt;
 
 	mrt = ipmr_get_table(net, raw_sk(sk)->ipmr_table ? : RT_TABLE_DEFAULT);
-	if (!mrt)
+	if (mrt == NULL)
 		return -ENOENT;
 
 	switch (cmd) {
@@ -1804,7 +1558,7 @@ int ipmr_compat_ioctl(struct sock *sk, unsigned int cmd, void __user *arg)
 	struct mr_table *mrt;
 
 	mrt = ipmr_get_table(net, raw_sk(sk)->ipmr_table ? : RT_TABLE_DEFAULT);
-	if (!mrt)
+	if (mrt == NULL)
 		return -ENOENT;
 
 	switch (cmd) {
@@ -1855,7 +1609,7 @@ int ipmr_compat_ioctl(struct sock *sk, unsigned int cmd, void __user *arg)
 
 static int ipmr_device_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = ptr;
 	struct net *net = dev_net(dev);
 	struct mr_table *mrt;
 	struct vif_device *v;
@@ -1885,8 +1639,7 @@ static struct notifier_block ip_mr_notifier = {
  *	important for multicast video.
  */
 
-static void ip_encap(struct net *net, struct sk_buff *skb,
-		     __be32 saddr, __be32 daddr)
+static void ip_encap(struct sk_buff *skb, __be32 saddr, __be32 daddr)
 {
 	struct iphdr *iph;
 	const struct iphdr *old_iph = ip_hdr(skb);
@@ -1905,25 +1658,24 @@ static void ip_encap(struct net *net, struct sk_buff *skb,
 	iph->protocol	=	IPPROTO_IPIP;
 	iph->ihl	=	5;
 	iph->tot_len	=	htons(skb->len);
-	ip_select_ident(net, skb, NULL);
+	ip_select_ident(iph, skb_dst(skb), NULL);
 	ip_send_check(iph);
 
 	memset(&(IPCB(skb)->opt), 0, sizeof(IPCB(skb)->opt));
 	nf_reset(skb);
 }
 
-static inline int ipmr_forward_finish(struct net *net, struct sock *sk,
-				      struct sk_buff *skb)
+static inline int ipmr_forward_finish(struct sk_buff *skb)
 {
 	struct ip_options *opt = &(IPCB(skb)->opt);
 
-	IP_INC_STATS(net, IPSTATS_MIB_OUTFORWDATAGRAMS);
-	IP_ADD_STATS(net, IPSTATS_MIB_OUTOCTETS, skb->len);
+	IP_INC_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTFORWDATAGRAMS);
+	IP_ADD_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTOCTETS, skb->len);
 
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
 
-	return dst_output(net, sk, skb);
+	return dst_output(skb);
 }
 
 /*
@@ -1940,7 +1692,7 @@ static void ipmr_queue_xmit(struct net *net, struct mr_table *mrt,
 	struct flowi4 fl4;
 	int    encap = 0;
 
-	if (!vif->dev)
+	if (vif->dev == NULL)
 		goto out_free;
 
 #ifdef CONFIG_IP_PIMSM
@@ -1980,7 +1732,7 @@ static void ipmr_queue_xmit(struct net *net, struct mr_table *mrt,
 		 * to blackhole.
 		 */
 
-		IP_INC_STATS(net, IPSTATS_MIB_FRAGFAILS);
+		IP_INC_STATS_BH(dev_net(dev), IPSTATS_MIB_FRAGFAILS);
 		ip_rt_put(rt);
 		goto out_free;
 	}
@@ -2003,7 +1755,7 @@ static void ipmr_queue_xmit(struct net *net, struct mr_table *mrt,
 	 * What do we do with netfilter? -- RR
 	 */
 	if (vif->flags & VIFF_TUNNEL) {
-		ip_encap(net, skb, vif->local, vif->remote);
+		ip_encap(skb, vif->local, vif->remote);
 		/* FIXME: extra output firewall step used to be here. --RR */
 		vif->dev->stats.tx_packets++;
 		vif->dev->stats.tx_bytes += skb->len;
@@ -2022,8 +1774,7 @@ static void ipmr_queue_xmit(struct net *net, struct mr_table *mrt,
 	 * not mrouter) cannot join to more than one interface - it will
 	 * result in receiving multiple packets.
 	 */
-	NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD,
-		net, NULL, skb, skb->dev, dev,
+	NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD, skb, skb->dev, dev,
 		ipmr_forward_finish);
 	return;
 
@@ -2044,9 +1795,9 @@ static int ipmr_find_vif(struct mr_table *mrt, struct net_device *dev)
 
 /* "local" means that we should preserve one skb (for local delivery) */
 
-static void ip_mr_forward(struct net *net, struct mr_table *mrt,
-			  struct sk_buff *skb, struct mfc_cache *cache,
-			  int local)
+static int ip_mr_forward(struct net *net, struct mr_table *mrt,
+			 struct sk_buff *skb, struct mfc_cache *cache,
+			 int local)
 {
 	int psend = -1;
 	int vif, ct;
@@ -2109,20 +1860,6 @@ forward:
 	mrt->vif_table[vif].pkt_in++;
 	mrt->vif_table[vif].bytes_in += skb->len;
 
-#ifdef CONFIG_TP_IMAGE
-	if (ip_hdr(skb)->ttl <= 1)
-	{
-		/* prefix match */
-		if (strncmp(skb->dev->name, "br-lan", strlen("br-lan")))
-		{
-			ip_hdr(skb)->ttl = 128; /* set ttl back to 128 */
-			/* re calc csum. */
-			ip_hdr(skb)->check = 0;
-			ip_hdr(skb)->check = ip_fast_csum(skb_network_header(skb), ip_hdr(skb)->ihl);
-		}
-	}
-#endif
-
 	/*
 	 *	Forward the frame
 	 */
@@ -2166,13 +1903,14 @@ last_forward:
 				ipmr_queue_xmit(net, mrt, skb2, cache, psend);
 		} else {
 			ipmr_queue_xmit(net, mrt, skb, cache, psend);
-			return;
+			return 0;
 		}
 	}
 
 dont_forward:
 	if (!local)
 		kfree_skb(skb);
+	return 0;
 }
 
 static struct mr_table *ipmr_rt_fib_lookup(struct net *net, struct sk_buff *skb)
@@ -2246,7 +1984,7 @@ int ip_mr_input(struct sk_buff *skb)
 
 	/* already under rcu_read_lock() */
 	cache = ipmr_cache_find(mrt, ip_hdr(skb)->saddr, ip_hdr(skb)->daddr);
-	if (!cache) {
+	if (cache == NULL) {
 		int vif = ipmr_find_vif(mrt, skb->dev);
 
 		if (vif >= 0)
@@ -2257,13 +1995,13 @@ int ip_mr_input(struct sk_buff *skb)
 	/*
 	 *	No usable cache entry
 	 */
-	if (!cache) {
+	if (cache == NULL) {
 		int vif;
 
 		if (local) {
 			struct sk_buff *skb2 = skb_clone(skb, GFP_ATOMIC);
 			ip_local_deliver(skb);
-			if (!skb2)
+			if (skb2 == NULL)
 				return -ENOBUFS;
 			skb = skb2;
 		}
@@ -2322,7 +2060,7 @@ static int __pim_rcv(struct mr_table *mrt, struct sk_buff *skb,
 		reg_dev = mrt->vif_table[mrt->mroute_reg_vif_num].dev;
 	read_unlock(&mrt_lock);
 
-	if (!reg_dev)
+	if (reg_dev == NULL)
 		return 1;
 
 	skb->mac_header = skb->network_header;
@@ -2330,8 +2068,9 @@ static int __pim_rcv(struct mr_table *mrt, struct sk_buff *skb,
 	skb_reset_network_header(skb);
 	skb->protocol = htons(ETH_P_IP);
 	skb->ip_summed = CHECKSUM_NONE;
+	skb->pkt_type = PACKET_HOST;
 
-	skb_tunnel_rx(skb, reg_dev, dev_net(reg_dev));
+	skb_tunnel_rx(skb, reg_dev);
 
 	netif_rx(skb);
 
@@ -2445,25 +2184,25 @@ static int __ipmr_fill_mroute(struct mr_table *mrt, struct sk_buff *skb,
 
 int ipmr_get_route(struct net *net, struct sk_buff *skb,
 		   __be32 saddr, __be32 daddr,
-		   struct rtmsg *rtm, int nowait, u32 portid)
+		   struct rtmsg *rtm, int nowait)
 {
 	struct mfc_cache *cache;
 	struct mr_table *mrt;
 	int err;
 
 	mrt = ipmr_get_table(net, RT_TABLE_DEFAULT);
-	if (!mrt)
+	if (mrt == NULL)
 		return -ENOENT;
 
 	rcu_read_lock();
 	cache = ipmr_cache_find(mrt, saddr, daddr);
-	if (!cache && skb->dev) {
+	if (cache == NULL && skb->dev) {
 		int vif = ipmr_find_vif(mrt, skb->dev);
 
 		if (vif >= 0)
 			cache = ipmr_cache_find_any(mrt, daddr, vif);
 	}
-	if (!cache) {
+	if (cache == NULL) {
 		struct sk_buff *skb2;
 		struct iphdr *iph;
 		struct net_device *dev;
@@ -2490,7 +2229,6 @@ int ipmr_get_route(struct net *net, struct sk_buff *skb,
 			return -ENOMEM;
 		}
 
-		NETLINK_CB(skb2).portid = portid;
 		skb_push(skb2, sizeof(struct iphdr));
 		skb_reset_network_header(skb2);
 		iph = ip_hdr(skb2);
@@ -2514,15 +2252,14 @@ int ipmr_get_route(struct net *net, struct sk_buff *skb,
 }
 
 static int ipmr_fill_mroute(struct mr_table *mrt, struct sk_buff *skb,
-			    u32 portid, u32 seq, struct mfc_cache *c, int cmd,
-			    int flags)
+			    u32 portid, u32 seq, struct mfc_cache *c, int cmd)
 {
 	struct nlmsghdr *nlh;
 	struct rtmsg *rtm;
 	int err;
 
-	nlh = nlmsg_put(skb, portid, seq, cmd, sizeof(*rtm), flags);
-	if (!nlh)
+	nlh = nlmsg_put(skb, portid, seq, cmd, sizeof(*rtm), NLM_F_MULTI);
+	if (nlh == NULL)
 		return -EMSGSIZE;
 
 	rtm = nlmsg_data(nlh);
@@ -2541,16 +2278,15 @@ static int ipmr_fill_mroute(struct mr_table *mrt, struct sk_buff *skb,
 		rtm->rtm_protocol = RTPROT_MROUTED;
 	rtm->rtm_flags    = 0;
 
-	if (nla_put_in_addr(skb, RTA_SRC, c->mfc_origin) ||
-	    nla_put_in_addr(skb, RTA_DST, c->mfc_mcastgrp))
+	if (nla_put_be32(skb, RTA_SRC, c->mfc_origin) ||
+	    nla_put_be32(skb, RTA_DST, c->mfc_mcastgrp))
 		goto nla_put_failure;
 	err = __ipmr_fill_mroute(mrt, skb, c, rtm);
 	/* do not break the dump if cache is unresolved */
 	if (err < 0 && err != -ENOENT)
 		goto nla_put_failure;
 
-	nlmsg_end(skb, nlh);
-	return 0;
+	return nlmsg_end(skb, nlh);
 
 nla_put_failure:
 	nlmsg_cancel(skb, nlh);
@@ -2587,10 +2323,10 @@ static void mroute_netlink_event(struct mr_table *mrt, struct mfc_cache *mfc,
 
 	skb = nlmsg_new(mroute_msgsize(mfc->mfc_parent >= MAXVIFS, mrt->maxvif),
 			GFP_ATOMIC);
-	if (!skb)
+	if (skb == NULL)
 		goto errout;
 
-	err = ipmr_fill_mroute(mrt, skb, 0, 0, mfc, cmd, 0);
+	err = ipmr_fill_mroute(mrt, skb, 0, 0, mfc, cmd);
 	if (err < 0)
 		goto errout;
 
@@ -2629,8 +2365,7 @@ static int ipmr_rtm_dumproute(struct sk_buff *skb, struct netlink_callback *cb)
 				if (ipmr_fill_mroute(mrt, skb,
 						     NETLINK_CB(cb->skb).portid,
 						     cb->nlh->nlmsg_seq,
-						     mfc, RTM_NEWROUTE,
-						     NLM_F_MULTI) < 0)
+						     mfc, RTM_NEWROUTE) < 0)
 					goto done;
 next_entry:
 				e++;
@@ -2644,8 +2379,7 @@ next_entry:
 			if (ipmr_fill_mroute(mrt, skb,
 					     NETLINK_CB(cb->skb).portid,
 					     cb->nlh->nlmsg_seq,
-					     mfc, RTM_NEWROUTE,
-					     NLM_F_MULTI) < 0) {
+					     mfc, RTM_NEWROUTE) < 0) {
 				spin_unlock_bh(&mfc_unres_lock);
 				goto done;
 			}
@@ -2702,7 +2436,7 @@ static void *ipmr_vif_seq_start(struct seq_file *seq, loff_t *pos)
 	struct mr_table *mrt;
 
 	mrt = ipmr_get_table(net, RT_TABLE_DEFAULT);
-	if (!mrt)
+	if (mrt == NULL)
 		return ERR_PTR(-ENOENT);
 
 	iter->mrt = mrt;
@@ -2749,7 +2483,7 @@ static int ipmr_vif_seq_show(struct seq_file *seq, void *v)
 		const char *name =  vif->dev ? vif->dev->name : "none";
 
 		seq_printf(seq,
-			   "%2Zd %-10s %8llu %7llu  %8llu %7llu %05X %08X %08X\n",
+			   "%2Zd %-10s %8ld %7ld  %8ld %7ld %05X %08X %08X\n",
 			   vif - mrt->vif_table,
 			   name, vif->bytes_in, vif->pkt_in,
 			   vif->bytes_out, vif->pkt_out,
@@ -2821,7 +2555,7 @@ static void *ipmr_mfc_seq_start(struct seq_file *seq, loff_t *pos)
 	struct mr_table *mrt;
 
 	mrt = ipmr_get_table(net, RT_TABLE_DEFAULT);
-	if (!mrt)
+	if (mrt == NULL)
 		return ERR_PTR(-ENOENT);
 
 	it->mrt = mrt;

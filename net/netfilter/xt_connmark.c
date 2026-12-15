@@ -17,7 +17,8 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program; if not, see <http://www.gnu.org/licenses/>.
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
 #include <linux/module.h>
@@ -55,6 +56,14 @@ connmark_tg(struct sk_buff *skb, const struct xt_action_param *par)
 			nf_conntrack_event_cache(IPCT_MARK, ct);
 		}
 		break;
+	case XT_CONNMARK_SET_RETURN:
+		// Set connmark and mark, apply mask to mark, do XT_RETURN	- zzz
+		newmark = ct->mark = info->ctmark;
+		newmark &= info->ctmask;
+		if (newmark != skb->mark) {
+			skb->mark = newmark;
+		}
+		return XT_RETURN;
 	case XT_CONNMARK_SAVE:
 		newmark = (ct->mark & ~info->ctmask) ^
 		          (skb->mark & info->nfmask);

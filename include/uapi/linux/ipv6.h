@@ -1,28 +1,9 @@
 #ifndef _UAPI_IPV6_H
 #define _UAPI_IPV6_H
 
-#include <linux/libc-compat.h>
 #include <linux/types.h>
 #include <linux/in6.h>
 #include <asm/byteorder.h>
-
-#ifdef CONFIG_TP_IMAGE
-#ifndef IPV6_EXPORT_NDISC_MOBIT
-#define IPV6_EXPORT_NDISC_MOBIT
-#endif
-
-#ifndef IPV6_EXPORT_DEFAULT_GATEWAY
-#define IPV6_EXPORT_DEFAULT_GATEWAY
-#endif
-
-#ifndef IPV6_EXPORT_ADDRCONF_SLAAC_ADDR
-#define IPV6_EXPORT_ADDRCONF_SLAAC_ADDR
-#endif
-
-#ifndef IPV6_EXPORT_ADDRCONF_SEND_RS
-#define IPV6_EXPORT_ADDRCONF_SEND_RS
-#endif
-#endif /*CONFIG_TP_IMAGE*/
 
 /* The latest drafts declared increase in minimal mtu up to 1280. */
 
@@ -34,19 +15,16 @@
  *	*under construction*
  */
 
-#if __UAPI_DEF_IN6_PKTINFO
+
 struct in6_pktinfo {
 	struct in6_addr	ipi6_addr;
 	int		ipi6_ifindex;
 };
-#endif
 
-#if __UAPI_DEF_IP6_MTUINFO
 struct ip6_mtuinfo {
 	struct sockaddr_in6	ip6m_addr;
 	__u32			ip6m_mtu;
 };
-#endif
 
 struct in6_ifreq {
 	struct in6_addr	ifr6_addr;
@@ -147,7 +125,7 @@ struct ipv6hdr {
 
 	struct	in6_addr	saddr;
 	struct	in6_addr	daddr;
-} __attribute__((packed, aligned(2)));
+};
 
 
 /* index values for the variables in ipv6_devconf */
@@ -182,31 +160,6 @@ enum {
 	DEVCONF_ACCEPT_DAD,
 	DEVCONF_FORCE_TLLAO,
 	DEVCONF_NDISC_NOTIFY,
-	DEVCONF_MLDV1_UNSOLICITED_REPORT_INTERVAL,
-	DEVCONF_MLDV2_UNSOLICITED_REPORT_INTERVAL,
-	DEVCONF_SUPPRESS_FRAG_NDISC,
-	DEVCONF_ACCEPT_RA_FROM_LOCAL,
-	DEVCONF_USE_OPTIMISTIC,
-	DEVCONF_ACCEPT_RA_MTU,
-	DEVCONF_STABLE_SECRET,
-	DEVCONF_USE_OIF_ADDRS_ONLY,
-	DEVCONF_ACCEPT_RA_MIN_HOP_LIMIT,
-#ifdef CONFIG_TP_IMAGE
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	DEVCONF_NDISC_MBIT,
-	DEVCONF_NDISC_OBIT,
-#endif
-#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
-	DEVCONF_DEFAULT_GATEWAY,
-#endif
-#ifdef IPV6_EXPORT_ADDRCONF_SLAAC_ADDR
-	DEVCONF_SLAAC_ADDR,
-#endif
-#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
-	DEVCONF_SENDRS,
-#endif
-#endif /* CONFIG_TP_IMAGE */
-	DEVCONF_IGNORE_ROUTES_WITH_LINKDOWN,
 	DEVCONF_MAX
 };
 
