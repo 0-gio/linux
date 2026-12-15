@@ -22,12 +22,12 @@
 
 #include <linux/init.h>
 #include <linux/interrupt.h>
-#include <linux/module.h>
+#include <linux/moduleparam.h>
 #include <linux/log2.h>
 #include <sound/core.h>
 #include <sound/timer.h>
 
-#if IS_ENABLED(CONFIG_RTC)
+#if defined(CONFIG_RTC) || defined(CONFIG_RTC_MODULE)
 
 #include <linux/mc146818rtc.h>
 
@@ -132,7 +132,8 @@ static int __init rtctimer_init(void)
 
 	if (rtctimer_freq < 2 || rtctimer_freq > 8192 ||
 	    !is_power_of_2(rtctimer_freq)) {
-		pr_err("ALSA: rtctimer: invalid frequency %d\n", rtctimer_freq);
+		snd_printk(KERN_ERR "rtctimer: invalid frequency %d\n",
+			   rtctimer_freq);
 		return -EINVAL;
 	}
 
@@ -184,4 +185,4 @@ MODULE_LICENSE("GPL");
 
 MODULE_ALIAS("snd-timer-" __stringify(SNDRV_TIMER_GLOBAL_RTC));
 
-#endif /* IS_ENABLED(CONFIG_RTC) */
+#endif /* CONFIG_RTC || CONFIG_RTC_MODULE */

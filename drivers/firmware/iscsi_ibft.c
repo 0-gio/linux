@@ -87,15 +87,11 @@
 #define IBFT_ISCSI_VERSION "0.5.0"
 #define IBFT_ISCSI_DATE "2010-Feb-25"
 
-MODULE_AUTHOR("Peter Jones <pjones@redhat.com> and "
-	      "Konrad Rzeszutek <ketuzsezr@darnok.org>");
+MODULE_AUTHOR("Peter Jones <pjones@redhat.com> and \
+Konrad Rzeszutek <ketuzsezr@darnok.org>");
 MODULE_DESCRIPTION("sysfs interface to BIOS iBFT information");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(IBFT_ISCSI_VERSION);
-
-#ifndef CONFIG_ISCSI_IBFT_FIND
-struct acpi_table_ibft *ibft_addr;
-#endif
 
 struct ibft_hdr {
 	u8 id;
@@ -190,19 +186,7 @@ struct ibft_kobject {
 
 static struct iscsi_boot_kset *boot_kset;
 
-/* fully null address */
 static const char nulls[16];
-
-/* IPv4-mapped IPv6 ::ffff:0.0.0.0 */
-static const char mapped_nulls[16] = { 0x00, 0x00, 0x00, 0x00,
-                                       0x00, 0x00, 0x00, 0x00,
-                                       0x00, 0x00, 0xff, 0xff,
-                                       0x00, 0x00, 0x00, 0x00 };
-
-static int address_not_null(u8 *ip)
-{
-	return (memcmp(ip, nulls, 16) && memcmp(ip, mapped_nulls, 16));
-}
 
 /*
  * Helper functions to parse data properly.
@@ -449,11 +433,11 @@ static int __init ibft_check_device(void)
  * Helper routiners to check to determine if the entry is valid
  * in the proper iBFT structure.
  */
-static umode_t ibft_check_nic_for(void *data, int type)
+static mode_t ibft_check_nic_for(void *data, int type)
 {
 	struct ibft_kobject *entry = data;
 	struct ibft_nic *nic = entry->nic;
-	umode_t rc = 0;
+	mode_t rc = 0;
 
 	switch (type) {
 	case ISCSI_BOOT_ETH_INDEX:
@@ -461,7 +445,7 @@ static umode_t ibft_check_nic_for(void *data, int type)
 		rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_ETH_IP_ADDR:
-		if (address_not_null(nic->ip_addr))
+		if (memcmp(nic->ip_addr, nulls, sizeof(nic->ip_addr)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_ETH_SUBNET_MASK:
@@ -472,19 +456,21 @@ static umode_t ibft_check_nic_for(void *data, int type)
 		rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_ETH_GATEWAY:
-		if (address_not_null(nic->gateway))
+		if (memcmp(nic->gateway, nulls, sizeof(nic->gateway)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_ETH_PRIMARY_DNS:
-		if (address_not_null(nic->primary_dns))
+		if (memcmp(nic->primary_dns, nulls,
+			   sizeof(nic->primary_dns)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_ETH_SECONDARY_DNS:
-		if (address_not_null(nic->secondary_dns))
+		if (memcmp(nic->secondary_dns, nulls,
+			   sizeof(nic->secondary_dns)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_ETH_DHCP:
-		if (address_not_null(nic->dhcp))
+		if (memcmp(nic->dhcp, nulls, sizeof(nic->dhcp)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_ETH_VLAN:
@@ -502,11 +488,11 @@ static umode_t ibft_check_nic_for(void *data, int type)
 	return rc;
 }
 
-static umode_t __init ibft_check_tgt_for(void *data, int type)
+static mode_t __init ibft_check_tgt_for(void *data, int type)
 {
 	struct ibft_kobject *entry = data;
 	struct ibft_tgt *tgt = entry->tgt;
-	umode_t rc = 0;
+	mode_t rc = 0;
 
 	switch (type) {
 	case ISCSI_BOOT_TGT_INDEX:
@@ -517,7 +503,6 @@ static umode_t __init ibft_check_tgt_for(void *data, int type)
 	case ISCSI_BOOT_TGT_NIC_ASSOC:
 	case ISCSI_BOOT_TGT_CHAP_TYPE:
 		rc = S_IRUGO;
-		break;
 	case ISCSI_BOOT_TGT_NAME:
 		if (tgt->tgt_name_len)
 			rc = S_IRUGO;
@@ -539,11 +524,11 @@ static umode_t __init ibft_check_tgt_for(void *data, int type)
 	return rc;
 }
 
-static umode_t __init ibft_check_initiator_for(void *data, int type)
+static mode_t __init ibft_check_initiator_for(void *data, int type)
 {
 	struct ibft_kobject *entry = data;
 	struct ibft_initiator *init = entry->initiator;
-	umode_t rc = 0;
+	mode_t rc = 0;
 
 	switch (type) {
 	case ISCSI_BOOT_INI_INDEX:
@@ -551,19 +536,23 @@ static umode_t __init ibft_check_initiator_for(void *data, int type)
 		rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_INI_ISNS_SERVER:
-		if (address_not_null(init->isns_server))
+		if (memcmp(init->isns_server, nulls,
+			   sizeof(init->isns_server)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_INI_SLP_SERVER:
-		if (address_not_null(init->slp_server))
+		if (memcmp(init->slp_server, nulls,
+			   sizeof(init->slp_server)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_INI_PRI_RADIUS_SERVER:
-		if (address_not_null(init->pri_radius_server))
+		if (memcmp(init->pri_radius_server, nulls,
+			   sizeof(init->pri_radius_server)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_INI_SEC_RADIUS_SERVER:
-		if (address_not_null(init->sec_radius_server))
+		if (memcmp(init->sec_radius_server, nulls,
+			   sizeof(init->sec_radius_server)))
 			rc = S_IRUGO;
 		break;
 	case ISCSI_BOOT_INI_INITIATOR_NAME:
@@ -575,11 +564,6 @@ static umode_t __init ibft_check_initiator_for(void *data, int type)
 	}
 
 	return rc;
-}
-
-static void ibft_kobj_release(void *data)
-{
-	kfree(data);
 }
 
 /*
@@ -611,8 +595,7 @@ static int __init ibft_create_kobject(struct acpi_table_ibft *header,
 		boot_kobj = iscsi_boot_create_initiator(boot_kset, hdr->index,
 						ibft_kobj,
 						ibft_attr_show_initiator,
-						ibft_check_initiator_for,
-						ibft_kobj_release);
+						ibft_check_initiator_for);
 		if (!boot_kobj) {
 			rc = -ENOMEM;
 			goto free_ibft_obj;
@@ -627,8 +610,7 @@ static int __init ibft_create_kobject(struct acpi_table_ibft *header,
 		boot_kobj = iscsi_boot_create_ethernet(boot_kset, hdr->index,
 						       ibft_kobj,
 						       ibft_attr_show_nic,
-						       ibft_check_nic_for,
-						       ibft_kobj_release);
+						       ibft_check_nic_for);
 		if (!boot_kobj) {
 			rc = -ENOMEM;
 			goto free_ibft_obj;
@@ -643,8 +625,7 @@ static int __init ibft_create_kobject(struct acpi_table_ibft *header,
 		boot_kobj = iscsi_boot_create_target(boot_kset, hdr->index,
 						     ibft_kobj,
 						     ibft_attr_show_target,
-						     ibft_check_tgt_for,
-						     ibft_kobj_release);
+						     ibft_check_tgt_for);
 		if (!boot_kobj) {
 			rc = -ENOMEM;
 			goto free_ibft_obj;
@@ -757,38 +738,6 @@ static void __exit ibft_exit(void)
 	ibft_cleanup();
 }
 
-#ifdef CONFIG_ACPI
-static const struct {
-	char *sign;
-} ibft_signs[] = {
-	/*
-	 * One spec says "IBFT", the other says "iBFT". We have to check
-	 * for both.
-	 */
-	{ ACPI_SIG_IBFT },
-	{ "iBFT" },
-	{ "BIFT" },	/* Broadcom iSCSI Offload */
-};
-
-static void __init acpi_find_ibft_region(void)
-{
-	int i;
-	struct acpi_table_header *table = NULL;
-
-	if (acpi_disabled)
-		return;
-
-	for (i = 0; i < ARRAY_SIZE(ibft_signs) && !ibft_addr; i++) {
-		acpi_get_table(ibft_signs[i].sign, 0, &table);
-		ibft_addr = (struct acpi_table_ibft *)table;
-	}
-}
-#else
-static void __init acpi_find_ibft_region(void)
-{
-}
-#endif
-
 /*
  * ibft_init() - creates sysfs tree entries for the iBFT data.
  */
@@ -796,16 +745,9 @@ static int __init ibft_init(void)
 {
 	int rc = 0;
 
-	/*
-	   As on UEFI systems the setup_arch()/find_ibft_region()
-	   is called before ACPI tables are parsed and it only does
-	   legacy finding.
-	*/
-	if (!ibft_addr)
-		acpi_find_ibft_region();
-
 	if (ibft_addr) {
-		pr_info("iBFT detected.\n");
+		printk(KERN_INFO "iBFT detected at 0x%llx.\n",
+		       (u64)isa_virt_to_bus(ibft_addr));
 
 		rc = ibft_check_device();
 		if (rc)

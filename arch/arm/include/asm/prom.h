@@ -1,56 +1,69 @@
 /*
- *  arch/arm/include/asm/prom.h
+ * Carsten Langgaard, carstenl@mips.com
+ * Copyright (C) 2000 ARM Technologies, Inc.  All rights reserved.
  *
- *  Copyright (C) 2009 Canonical Ltd. <jeremy.kerr@canonical.com>
+ * ########################################################################
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ *  This program is free software; you can distribute it and/or modify it
+ *  under the terms of the GNU General Public License (Version 2) as
+ *  published by the Free Software Foundation.
+ *
+ *  This program is distributed in the hope it will be useful, but WITHOUT
+ *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ *  for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along
+ *  with this program; if not, write to the Free Software Foundation, Inc.,
+ *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
+ *
+ * ########################################################################
+ *
+ * ARM boards bootprom interface for the Linux kernel.
  *
  */
-#ifndef __ASMARM_PROM_H
-#define __ASMARM_PROM_H
 
-#ifdef CONFIG_OF
+#ifndef _ARM_PROM_H
+#define _ARM_PROM_H
 
-extern const struct machine_desc *setup_machine_fdt(unsigned int dt_phys);
-extern void __init arm_dt_init_cpu_maps(void);
-
-#else /* CONFIG_OF */
-
-static inline const struct machine_desc *setup_machine_fdt(unsigned int dt_phys)
-{
-	return NULL;
-}
-
-static inline void arm_dt_init_cpu_maps(void) { }
-
-#endif /* CONFIG_OF */
-
-/* AVM non-dt work-arounds follow */
-
-#if defined(CONFIG_ARCH_QCOM)
-#include <linux/kernel.h>
-#include <linux/printk.h>
-#define prom_printf early_printk
-#else
-extern void prom_printf(const char *fmt, ...);
-#endif
+#if 0
 extern char *prom_getcmdline(void);
+extern void setup_prom_printf(int tty_no);
+extern void prom_init_cmdline(void);
+extern void prom_meminit(void);
+extern void prom_fixup_mem_map(unsigned long start_mem, unsigned long end_mem);
+extern unsigned long prom_free_prom_memory (void);
+extern void mips_display_message(const char *str);
+extern void mips_display_word(unsigned int num);
+extern int get_ethernet_addr(char *ethernet_addr);
+#endif
+#if defined(CONFIG_EARLY_PRINTK)
+extern int prom_printf(const char *fmt, ...);
+#else/*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
+#define prom_printf(arg...)
+#endif/*--- #else ---*//*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
+
 extern char *prom_getenv(char *name);
 
-
-
-extern char *arm_get_machine_name(void);
-extern void arm_set_machine_name(const char *name);
 /* Memory descriptor management. */
 #define PROM_MAX_PMEMBLOCKS    32
 struct prom_pmemblock {
-	unsigned long base; /* Within KSEG0. */
-	unsigned int size;  /* In bytes. */
-	unsigned int type;  /* free or prom memory */
+        unsigned long base; /* Within KSEG0. */
+        unsigned int size;  /* In bytes. */
+        unsigned int type;  /* free or prom memory */
 };
 
+/*------------------------------------------------------------------------------------------*\
+ * Header WLAN - DECT - Config
+\*------------------------------------------------------------------------------------------*/
+#define UR8_MAX_CONFIG_ENTRIES  8
+#define IKANOS_MAX_CONFIG_ENTRIES  8
+#define PUMA_MAX_CONFIG_ENTRIES  8
 
-#include <asm/prealloc_memory.h>
-#endif /* ASMARM_PROM_H */
+extern void set_wlan_dect_config_address(unsigned int value);
+extern int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
+
+struct mtd_info;
+extern int init_wlan_dect_config(struct mtd_info *mtd);
+
+#endif /* !(ARM_PROM_H) */

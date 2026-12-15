@@ -21,6 +21,34 @@
 #include <linux/ktime.h>
 #include <linux/trace_clock.h>
 
+#include "trace.h"
+
+#ifndef CONFIG_HIGH_RES_TIMERS
+extern unsigned long long notrace avalanche_clock_p(void);
+u64 notrace trace_clock_p(void)
+{
+	u64 clock;
+
+	preempt_disable_notrace();
+	clock = avalanche_clock_p();
+	preempt_enable_notrace();
+
+	return clock;
+}
+
+extern unsigned long long notrace avalanche_clock_vp(void);
+u64 notrace trace_clock_vp(void)
+{
+	u64 clock;
+
+	preempt_disable_notrace();
+	clock = avalanche_clock_vp();
+	preempt_enable_notrace();
+
+	return clock;
+}
+#endif
+
 /*
  * trace_clock_local(): the simplest and least coherent tracing clock.
  *
@@ -42,7 +70,6 @@ u64 notrace trace_clock_local(void)
 
 	return clock;
 }
-EXPORT_SYMBOL_GPL(trace_clock_local);
 
 /*
  * trace_clock(): 'between' trace clock. Not completely serialized,
@@ -56,20 +83,7 @@ u64 notrace trace_clock(void)
 {
 	return local_clock();
 }
-EXPORT_SYMBOL_GPL(trace_clock);
 
-/*
- * trace_jiffy_clock(): Simply use jiffies as a clock counter.
- * Note that this use of jiffies_64 is not completely safe on
- * 32-bit systems. But the window is tiny, and the effect if
- * we are affected is that we will have an obviously bogus
- * timestamp on a trace event - i.e. not life threatening.
- */
-u64 notrace trace_clock_jiffies(void)
-{
-	return jiffies_64_to_clock_t(jiffies_64 - INITIAL_JIFFIES);
-}
-EXPORT_SYMBOL_GPL(trace_clock_jiffies);
 
 /*
  * trace_clock_global(): special globally coherent trace clock
@@ -93,64 +107,35 @@ u64 notrace trace_clock_global(void)
 {
 	unsigned long flags;
 	int this_cpu;
-	u64 now, prev_time;
+	u64 now;
 
 	local_irq_save(flags);
 
 	this_cpu = raw_smp_processor_id();
-
+	now = cpu_clock(this_cpu);
 	/*
-	 * The global clock "guarantees" that the events are ordered
-	 * between CPUs. But if two events on two different CPUS call
-	 * trace_clock_global at roughly the same time, it really does
-	 * not matter which one gets the earlier time. Just make sure
-	 * that the same CPU will always show a monotonic clock.
-	 *
-	 * Use a read memory barrier to get the latest written
-	 * time that was recorded.
-	 */
-	smp_rmb();
-	prev_time = READ_ONCE(trace_clock_struct.prev_time);
-	now = sched_clock_cpu(this_cpu);
-
-	/* Make sure that now is always greater than prev_time */
-	if ((s64)(now - prev_time) < 0)
-		now = prev_time + 1;
-
-	/*
-	 * If in an NMI context then dont risk lockups and simply return
-	 * the current time.
+	 * If in an NMI context then dont risk lockups and return the
+	 * cpu_clock() time:
 	 */
 	if (unlikely(in_nmi()))
 		goto out;
 
-	/* Tracing can cause strange recursion, always use a try lock */
-	if (arch_spin_trylock(&trace_clock_struct.lock)) {
-		/* Reread prev_time in case it was already updated */
-		prev_time = READ_ONCE(trace_clock_struct.prev_time);
-		if ((s64)(now - prev_time) < 0)
-			now = prev_time + 1;
+	arch_spin_lock(&trace_clock_struct.lock);
 
-		trace_clock_struct.prev_time = now;
+	/*
+	 * TODO: if this happens often then maybe we should reset
+	 * my_scd->clock to prev_time+1, to make sure
+	 * we start ticking with the local clock from now on?
+	 */
+	if ((s64)(now - trace_clock_struct.prev_time) < 0)
+		now = trace_clock_struct.prev_time + 1;
 
-		/* The unlock acts as the wmb for the above rmb */
-		arch_spin_unlock(&trace_clock_struct.lock);
-	}
+	trace_clock_struct.prev_time = now;
+
+	arch_spin_unlock(&trace_clock_struct.lock);
+
  out:
 	local_irq_restore(flags);
 
 	return now;
-}
-EXPORT_SYMBOL_GPL(trace_clock_global);
-
-static atomic64_t trace_counter;
-
-/*
- * trace_clock_counter(): simply an atomic counter.
- * Use the trace_counter "counter" for cases where you do not care
- * about timings, but are interested in strict ordering.
- */
-u64 notrace trace_clock_counter(void)
-{
-	return atomic64_add_return(1, &trace_counter);
 }

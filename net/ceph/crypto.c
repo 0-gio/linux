@@ -8,7 +8,6 @@
 #include <linux/key-type.h>
 
 #include <keys/ceph-type.h>
-#include <keys/user-type.h>
 #include <linux/ceph/decode.h>
 #include "crypto.h"
 
@@ -16,9 +15,10 @@ int ceph_crypto_key_clone(struct ceph_crypto_key *dst,
 			  const struct ceph_crypto_key *src)
 {
 	memcpy(dst, src, sizeof(struct ceph_crypto_key));
-	dst->key = kmemdup(src->key, src->len, GFP_NOFS);
+	dst->key = kmalloc(src->len, GFP_NOFS);
 	if (!dst->key)
 		return -ENOMEM;
+	memcpy(dst->key, src->key, src->len);
 	return 0;
 }
 
@@ -79,6 +79,10 @@ int ceph_crypto_key_unarmor(struct ceph_crypto_key *key, const char *inkey)
 	return 0;
 }
 
+
+
+#define AES_KEY_SIZE 16
+
 static struct crypto_blkcipher *ceph_crypto_alloc_cipher(void)
 {
 	return crypto_alloc_blkcipher("cbc(aes)", 0, CRYPTO_ALG_ASYNC);
@@ -86,82 +90,11 @@ static struct crypto_blkcipher *ceph_crypto_alloc_cipher(void)
 
 static const u8 *aes_iv = (u8 *)CEPH_AES_IV;
 
-/*
- * Should be used for buffers allocated with ceph_kvmalloc().
- * Currently these are encrypt out-buffer (ceph_buffer) and decrypt
- * in-buffer (msg front).
- *
- * Dispose of @sgt with teardown_sgtable().
- *
- * @prealloc_sg is to avoid memory allocation inside sg_alloc_table()
- * in cases where a single sg is sufficient.  No attempt to reduce the
- * number of sgs by squeezing physically contiguous pages together is
- * made though, for simplicity.
- */
-static int setup_sgtable(struct sg_table *sgt, struct scatterlist *prealloc_sg,
-			 const void *buf, unsigned int buf_len)
-{
-	struct scatterlist *sg;
-	const bool is_vmalloc = is_vmalloc_addr(buf);
-	unsigned int off = offset_in_page(buf);
-	unsigned int chunk_cnt = 1;
-	unsigned int chunk_len = PAGE_ALIGN(off + buf_len);
-	int i;
-	int ret;
-
-	if (buf_len == 0) {
-		memset(sgt, 0, sizeof(*sgt));
-		return -EINVAL;
-	}
-
-	if (is_vmalloc) {
-		chunk_cnt = chunk_len >> PAGE_SHIFT;
-		chunk_len = PAGE_SIZE;
-	}
-
-	if (chunk_cnt > 1) {
-		ret = sg_alloc_table(sgt, chunk_cnt, GFP_NOFS);
-		if (ret)
-			return ret;
-	} else {
-		WARN_ON(chunk_cnt != 1);
-		sg_init_table(prealloc_sg, 1);
-		sgt->sgl = prealloc_sg;
-		sgt->nents = sgt->orig_nents = 1;
-	}
-
-	for_each_sg(sgt->sgl, sg, sgt->orig_nents, i) {
-		struct page *page;
-		unsigned int len = min(chunk_len - off, buf_len);
-
-		if (is_vmalloc)
-			page = vmalloc_to_page(buf);
-		else
-			page = virt_to_page(buf);
-
-		sg_set_page(sg, page, len, off);
-
-		off = 0;
-		buf += len;
-		buf_len -= len;
-	}
-	WARN_ON(buf_len != 0);
-
-	return 0;
-}
-
-static void teardown_sgtable(struct sg_table *sgt)
-{
-	if (sgt->orig_nents > 1)
-		sg_free_table(sgt);
-}
-
 static int ceph_aes_encrypt(const void *key, int key_len,
 			    void *dst, size_t *dst_len,
 			    const void *src, size_t src_len)
 {
-	struct scatterlist sg_in[2], prealloc_sg;
-	struct sg_table sg_out;
+	struct scatterlist sg_in[2], sg_out[1];
 	struct crypto_blkcipher *tfm = ceph_crypto_alloc_cipher();
 	struct blkcipher_desc desc = { .tfm = tfm, .flags = 0 };
 	int ret;
@@ -177,18 +110,16 @@ static int ceph_aes_encrypt(const void *key, int key_len,
 
 	*dst_len = src_len + zero_padding;
 
+	crypto_blkcipher_setkey((void *)tfm, key, key_len);
 	sg_init_table(sg_in, 2);
 	sg_set_buf(&sg_in[0], src, src_len);
 	sg_set_buf(&sg_in[1], pad, zero_padding);
-	ret = setup_sgtable(&sg_out, &prealloc_sg, dst, *dst_len);
-	if (ret)
-		goto out_tfm;
-
-	crypto_blkcipher_setkey((void *)tfm, key, key_len);
+	sg_init_table(sg_out, 1);
+	sg_set_buf(sg_out, dst, *dst_len);
 	iv = crypto_blkcipher_crt(tfm)->iv;
 	ivsize = crypto_blkcipher_ivsize(tfm);
-	memcpy(iv, aes_iv, ivsize);
 
+	memcpy(iv, aes_iv, ivsize);
 	/*
 	print_hex_dump(KERN_ERR, "enc key: ", DUMP_PREFIX_NONE, 16, 1,
 		       key, key_len, 1);
@@ -197,22 +128,16 @@ static int ceph_aes_encrypt(const void *key, int key_len,
 	print_hex_dump(KERN_ERR, "enc pad: ", DUMP_PREFIX_NONE, 16, 1,
 			pad, zero_padding, 1);
 	*/
-	ret = crypto_blkcipher_encrypt(&desc, sg_out.sgl, sg_in,
+	ret = crypto_blkcipher_encrypt(&desc, sg_out, sg_in,
 				     src_len + zero_padding);
-	if (ret < 0) {
+	crypto_free_blkcipher(tfm);
+	if (ret < 0)
 		pr_err("ceph_aes_crypt failed %d\n", ret);
-		goto out_sg;
-	}
 	/*
 	print_hex_dump(KERN_ERR, "enc out: ", DUMP_PREFIX_NONE, 16, 1,
 		       dst, *dst_len, 1);
 	*/
-
-out_sg:
-	teardown_sgtable(&sg_out);
-out_tfm:
-	crypto_free_blkcipher(tfm);
-	return ret;
+	return 0;
 }
 
 static int ceph_aes_encrypt2(const void *key, int key_len, void *dst,
@@ -220,8 +145,7 @@ static int ceph_aes_encrypt2(const void *key, int key_len, void *dst,
 			     const void *src1, size_t src1_len,
 			     const void *src2, size_t src2_len)
 {
-	struct scatterlist sg_in[3], prealloc_sg;
-	struct sg_table sg_out;
+	struct scatterlist sg_in[3], sg_out[1];
 	struct crypto_blkcipher *tfm = ceph_crypto_alloc_cipher();
 	struct blkcipher_desc desc = { .tfm = tfm, .flags = 0 };
 	int ret;
@@ -237,19 +161,17 @@ static int ceph_aes_encrypt2(const void *key, int key_len, void *dst,
 
 	*dst_len = src1_len + src2_len + zero_padding;
 
+	crypto_blkcipher_setkey((void *)tfm, key, key_len);
 	sg_init_table(sg_in, 3);
 	sg_set_buf(&sg_in[0], src1, src1_len);
 	sg_set_buf(&sg_in[1], src2, src2_len);
 	sg_set_buf(&sg_in[2], pad, zero_padding);
-	ret = setup_sgtable(&sg_out, &prealloc_sg, dst, *dst_len);
-	if (ret)
-		goto out_tfm;
-
-	crypto_blkcipher_setkey((void *)tfm, key, key_len);
+	sg_init_table(sg_out, 1);
+	sg_set_buf(sg_out, dst, *dst_len);
 	iv = crypto_blkcipher_crt(tfm)->iv;
 	ivsize = crypto_blkcipher_ivsize(tfm);
-	memcpy(iv, aes_iv, ivsize);
 
+	memcpy(iv, aes_iv, ivsize);
 	/*
 	print_hex_dump(KERN_ERR, "enc  key: ", DUMP_PREFIX_NONE, 16, 1,
 		       key, key_len, 1);
@@ -260,30 +182,23 @@ static int ceph_aes_encrypt2(const void *key, int key_len, void *dst,
 	print_hex_dump(KERN_ERR, "enc  pad: ", DUMP_PREFIX_NONE, 16, 1,
 			pad, zero_padding, 1);
 	*/
-	ret = crypto_blkcipher_encrypt(&desc, sg_out.sgl, sg_in,
+	ret = crypto_blkcipher_encrypt(&desc, sg_out, sg_in,
 				     src1_len + src2_len + zero_padding);
-	if (ret < 0) {
+	crypto_free_blkcipher(tfm);
+	if (ret < 0)
 		pr_err("ceph_aes_crypt2 failed %d\n", ret);
-		goto out_sg;
-	}
 	/*
 	print_hex_dump(KERN_ERR, "enc  out: ", DUMP_PREFIX_NONE, 16, 1,
 		       dst, *dst_len, 1);
 	*/
-
-out_sg:
-	teardown_sgtable(&sg_out);
-out_tfm:
-	crypto_free_blkcipher(tfm);
-	return ret;
+	return 0;
 }
 
 static int ceph_aes_decrypt(const void *key, int key_len,
 			    void *dst, size_t *dst_len,
 			    const void *src, size_t src_len)
 {
-	struct sg_table sg_in;
-	struct scatterlist sg_out[2], prealloc_sg;
+	struct scatterlist sg_in[1], sg_out[2];
 	struct crypto_blkcipher *tfm = ceph_crypto_alloc_cipher();
 	struct blkcipher_desc desc = { .tfm = tfm };
 	char pad[16];
@@ -295,16 +210,16 @@ static int ceph_aes_decrypt(const void *key, int key_len,
 	if (IS_ERR(tfm))
 		return PTR_ERR(tfm);
 
+	crypto_blkcipher_setkey((void *)tfm, key, key_len);
+	sg_init_table(sg_in, 1);
 	sg_init_table(sg_out, 2);
+	sg_set_buf(sg_in, src, src_len);
 	sg_set_buf(&sg_out[0], dst, *dst_len);
 	sg_set_buf(&sg_out[1], pad, sizeof(pad));
-	ret = setup_sgtable(&sg_in, &prealloc_sg, src, src_len);
-	if (ret)
-		goto out_tfm;
 
-	crypto_blkcipher_setkey((void *)tfm, key, key_len);
 	iv = crypto_blkcipher_crt(tfm)->iv;
 	ivsize = crypto_blkcipher_ivsize(tfm);
+
 	memcpy(iv, aes_iv, ivsize);
 
 	/*
@@ -313,10 +228,12 @@ static int ceph_aes_decrypt(const void *key, int key_len,
 	print_hex_dump(KERN_ERR, "dec  in: ", DUMP_PREFIX_NONE, 16, 1,
 		       src, src_len, 1);
 	*/
-	ret = crypto_blkcipher_decrypt(&desc, sg_out, sg_in.sgl, src_len);
+
+	ret = crypto_blkcipher_decrypt(&desc, sg_out, sg_in, src_len);
+	crypto_free_blkcipher(tfm);
 	if (ret < 0) {
 		pr_err("ceph_aes_decrypt failed %d\n", ret);
-		goto out_sg;
+		return ret;
 	}
 
 	if (src_len <= *dst_len)
@@ -334,12 +251,7 @@ static int ceph_aes_decrypt(const void *key, int key_len,
 	print_hex_dump(KERN_ERR, "dec out: ", DUMP_PREFIX_NONE, 16, 1,
 		       dst, *dst_len, 1);
 	*/
-
-out_sg:
-	teardown_sgtable(&sg_in);
-out_tfm:
-	crypto_free_blkcipher(tfm);
-	return ret;
+	return 0;
 }
 
 static int ceph_aes_decrypt2(const void *key, int key_len,
@@ -347,8 +259,7 @@ static int ceph_aes_decrypt2(const void *key, int key_len,
 			     void *dst2, size_t *dst2_len,
 			     const void *src, size_t src_len)
 {
-	struct sg_table sg_in;
-	struct scatterlist sg_out[3], prealloc_sg;
+	struct scatterlist sg_in[1], sg_out[3];
 	struct crypto_blkcipher *tfm = ceph_crypto_alloc_cipher();
 	struct blkcipher_desc desc = { .tfm = tfm };
 	char pad[16];
@@ -360,17 +271,17 @@ static int ceph_aes_decrypt2(const void *key, int key_len,
 	if (IS_ERR(tfm))
 		return PTR_ERR(tfm);
 
+	sg_init_table(sg_in, 1);
+	sg_set_buf(sg_in, src, src_len);
 	sg_init_table(sg_out, 3);
 	sg_set_buf(&sg_out[0], dst1, *dst1_len);
 	sg_set_buf(&sg_out[1], dst2, *dst2_len);
 	sg_set_buf(&sg_out[2], pad, sizeof(pad));
-	ret = setup_sgtable(&sg_in, &prealloc_sg, src, src_len);
-	if (ret)
-		goto out_tfm;
 
 	crypto_blkcipher_setkey((void *)tfm, key, key_len);
 	iv = crypto_blkcipher_crt(tfm)->iv;
 	ivsize = crypto_blkcipher_ivsize(tfm);
+
 	memcpy(iv, aes_iv, ivsize);
 
 	/*
@@ -379,10 +290,12 @@ static int ceph_aes_decrypt2(const void *key, int key_len,
 	print_hex_dump(KERN_ERR, "dec   in: ", DUMP_PREFIX_NONE, 16, 1,
 		       src, src_len, 1);
 	*/
-	ret = crypto_blkcipher_decrypt(&desc, sg_out, sg_in.sgl, src_len);
+
+	ret = crypto_blkcipher_decrypt(&desc, sg_out, sg_in, src_len);
+	crypto_free_blkcipher(tfm);
 	if (ret < 0) {
 		pr_err("ceph_aes_decrypt failed %d\n", ret);
-		goto out_sg;
+		return ret;
 	}
 
 	if (src_len <= *dst1_len)
@@ -412,11 +325,7 @@ static int ceph_aes_decrypt2(const void *key, int key_len,
 		       dst2, *dst2_len, 1);
 	*/
 
-out_sg:
-	teardown_sgtable(&sg_in);
-out_tfm:
-	crypto_free_blkcipher(tfm);
-	return ret;
+	return 0;
 }
 
 
@@ -515,15 +424,18 @@ int ceph_encrypt2(struct ceph_crypto_key *secret, void *dst, size_t *dst_len,
 	}
 }
 
-static int ceph_key_preparse(struct key_preparsed_payload *prep)
+int ceph_key_instantiate(struct key *key, const void *data, size_t datalen)
 {
 	struct ceph_crypto_key *ckey;
-	size_t datalen = prep->datalen;
 	int ret;
 	void *p;
 
 	ret = -EINVAL;
-	if (datalen <= 0 || datalen > 32767 || !prep->data)
+	if (datalen <= 0 || datalen > 32767 || !data)
+		goto err;
+
+	ret = key_payload_reserve(key, datalen);
+	if (ret < 0)
 		goto err;
 
 	ret = -ENOMEM;
@@ -532,13 +444,12 @@ static int ceph_key_preparse(struct key_preparsed_payload *prep)
 		goto err;
 
 	/* TODO ceph_crypto_key_decode should really take const input */
-	p = (void *)prep->data;
-	ret = ceph_crypto_key_decode(ckey, &p, (char*)prep->data+datalen);
+	p = (void*)data;
+	ret = ceph_crypto_key_decode(ckey, &p, (char*)data+datalen);
 	if (ret < 0)
 		goto err_ckey;
 
-	prep->payload.data[0] = ckey;
-	prep->quotalen = datalen;
+	key->payload.data = ckey;
 	return 0;
 
 err_ckey:
@@ -547,26 +458,21 @@ err:
 	return ret;
 }
 
-static void ceph_key_free_preparse(struct key_preparsed_payload *prep)
+int ceph_key_match(const struct key *key, const void *description)
 {
-	struct ceph_crypto_key *ckey = prep->payload.data[0];
-	ceph_crypto_key_destroy(ckey);
-	kfree(ckey);
+	return strcmp(key->description, description) == 0;
 }
 
-static void ceph_key_destroy(struct key *key)
-{
-	struct ceph_crypto_key *ckey = key->payload.data[0];
+void ceph_key_destroy(struct key *key) {
+	struct ceph_crypto_key *ckey = key->payload.data;
 
 	ceph_crypto_key_destroy(ckey);
-	kfree(ckey);
 }
 
 struct key_type key_type_ceph = {
 	.name		= "ceph",
-	.preparse	= ceph_key_preparse,
-	.free_preparse	= ceph_key_free_preparse,
-	.instantiate	= generic_key_instantiate,
+	.instantiate	= ceph_key_instantiate,
+	.match		= ceph_key_match,
 	.destroy	= ceph_key_destroy,
 };
 

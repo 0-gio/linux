@@ -17,9 +17,7 @@
 #include <linux/interrupt.h>
 #include <linux/mutex.h>
 #include <linux/delay.h>
-#include <linux/atomic.h>
-#include <linux/blk-mq.h>
-#include <linux/mount.h>
+#include <asm/atomic.h>
 
 #define DM_MSG_PREFIX "table"
 
@@ -28,8 +26,22 @@
 #define KEYS_PER_NODE (NODE_SIZE / sizeof(sector_t))
 #define CHILDREN_PER_NODE (KEYS_PER_NODE + 1)
 
+/*
+ * The table has always exactly one reference from either mapped_device->map
+ * or hash_cell->new_map. This reference is not counted in table->holders.
+ * A pair of dm_create_table/dm_destroy_table functions is used for table
+ * creation/destruction.
+ *
+ * Temporary references from the other code increase table->holders. A pair
+ * of dm_table_get/dm_table_put functions is used to manipulate it.
+ *
+ * When the table is about to be destroyed, we wait for table->holders to
+ * drop to zero.
+ */
+
 struct dm_table {
 	struct mapped_device *md;
+	atomic_t holders;
 	unsigned type;
 
 	/* btree table */
@@ -42,9 +54,8 @@ struct dm_table {
 	sector_t *highs;
 	struct dm_target *targets;
 
-	struct target_type *immutable_target_type;
+	unsigned discards_supported:1;
 	unsigned integrity_supported:1;
-	unsigned singleton:1;
 
 	/*
 	 * Indicates the rw permissions for the new logical
@@ -143,11 +154,12 @@ void *dm_vcalloc(unsigned long nmemb, unsigned long elem_size)
 		return NULL;
 
 	size = nmemb * elem_size;
-	addr = vzalloc(size);
+	addr = vmalloc(size);
+	if (addr)
+		memset(addr, 0, size);
 
 	return addr;
 }
-EXPORT_SYMBOL(dm_vcalloc);
 
 /*
  * highs, and targets are managed as dynamic arrays during a
@@ -157,6 +169,7 @@ static int alloc_targets(struct dm_table *t, unsigned int num)
 {
 	sector_t *n_highs;
 	struct dm_target *n_targets;
+	int n = t->num_targets;
 
 	/*
 	 * Allocate both the target array and offset array at once.
@@ -170,7 +183,12 @@ static int alloc_targets(struct dm_table *t, unsigned int num)
 
 	n_targets = (struct dm_target *) (n_highs + num);
 
-	memset(n_highs, -1, sizeof(*n_highs) * num);
+	if (n) {
+		memcpy(n_highs, t->highs, sizeof(*n_highs) * n);
+		memcpy(n_targets, t->targets, sizeof(*n_targets) * n);
+	}
+
+	memset(n_highs + n, -1, sizeof(*n_highs) * (num - n));
 	vfree(t->highs);
 
 	t->num_allocated = num;
@@ -190,19 +208,17 @@ int dm_table_create(struct dm_table **result, fmode_t mode,
 
 	INIT_LIST_HEAD(&t->devices);
 	INIT_LIST_HEAD(&t->target_callbacks);
+	atomic_set(&t->holders, 0);
+	t->discards_supported = 1;
 
 	if (!num_targets)
 		num_targets = KEYS_PER_NODE;
 
 	num_targets = dm_round_up(num_targets, KEYS_PER_NODE);
 
-	if (!num_targets) {
-		kfree(t);
-		return -ENOMEM;
-	}
-
 	if (alloc_targets(t, num_targets)) {
 		kfree(t);
+		t = NULL;
 		return -ENOMEM;
 	}
 
@@ -212,16 +228,15 @@ int dm_table_create(struct dm_table **result, fmode_t mode,
 	return 0;
 }
 
-static void free_devices(struct list_head *devices, struct mapped_device *md)
+static void free_devices(struct list_head *devices)
 {
 	struct list_head *tmp, *next;
 
 	list_for_each_safe(tmp, next, devices) {
 		struct dm_dev_internal *dd =
 		    list_entry(tmp, struct dm_dev_internal, list);
-		DMWARN("%s: dm_table_destroy: dm_put_device call missing for %s",
-		       dm_device_name(md), dd->dm_dev->name);
-		dm_put_table_device(md, dd->dm_dev);
+		DMWARN("dm_table_destroy: dm_put_device call missing for %s",
+		       dd->dm_dev.name);
 		kfree(dd);
 	}
 }
@@ -232,6 +247,10 @@ void dm_table_destroy(struct dm_table *t)
 
 	if (!t)
 		return;
+
+	while (atomic_read(&t->holders))
+		msleep(1);
+	smp_mb();
 
 	/* free the indexes */
 	if (t->depth >= 2)
@@ -250,11 +269,37 @@ void dm_table_destroy(struct dm_table *t)
 	vfree(t->highs);
 
 	/* free the device list */
-	free_devices(&t->devices, t->md);
+	if (t->devices.next != &t->devices)
+		free_devices(&t->devices);
 
 	dm_free_md_mempools(t->mempools);
 
 	kfree(t);
+}
+
+void dm_table_get(struct dm_table *t)
+{
+	atomic_inc(&t->holders);
+}
+
+void dm_table_put(struct dm_table *t)
+{
+	if (!t)
+		return;
+
+	smp_mb__before_atomic_dec();
+	atomic_dec(&t->holders);
+}
+
+/*
+ * Checks to see if we need to extend highs or targets.
+ */
+static inline int check_space(struct dm_table *t)
+{
+	if (t->num_targets >= t->num_allocated)
+		return alloc_targets(t, t->num_allocated * 2);
+
+	return 0;
 }
 
 /*
@@ -265,10 +310,50 @@ static struct dm_dev_internal *find_device(struct list_head *l, dev_t dev)
 	struct dm_dev_internal *dd;
 
 	list_for_each_entry (dd, l, list)
-		if (dd->dm_dev->bdev->bd_dev == dev)
+		if (dd->dm_dev.bdev->bd_dev == dev)
 			return dd;
 
 	return NULL;
+}
+
+/*
+ * Open a device so we can use it as a map destination.
+ */
+static int open_dev(struct dm_dev_internal *d, dev_t dev,
+		    struct mapped_device *md)
+{
+	static char *_claim_ptr = "I belong to device-mapper";
+	struct block_device *bdev;
+
+	int r;
+
+	BUG_ON(d->dm_dev.bdev);
+
+	bdev = blkdev_get_by_dev(dev, d->dm_dev.mode | FMODE_EXCL, _claim_ptr);
+	if (IS_ERR(bdev))
+		return PTR_ERR(bdev);
+
+	r = bd_link_disk_holder(bdev, dm_disk(md));
+	if (r) {
+		blkdev_put(bdev, d->dm_dev.mode | FMODE_EXCL);
+		return r;
+	}
+
+	d->dm_dev.bdev = bdev;
+	return 0;
+}
+
+/*
+ * Close a device that we've been using.
+ */
+static void close_dev(struct dm_dev_internal *d, struct mapped_device *md)
+{
+	if (!d->dm_dev.bdev)
+		return;
+
+	bd_unlink_disk_holder(d->dm_dev.bdev, dm_disk(md));
+	blkdev_put(d->dm_dev.bdev, d->dm_dev.mode | FMODE_EXCL);
+	d->dm_dev.bdev = NULL;
 }
 
 /*
@@ -349,66 +434,50 @@ static int upgrade_mode(struct dm_dev_internal *dd, fmode_t new_mode,
 			struct mapped_device *md)
 {
 	int r;
-	struct dm_dev *old_dev, *new_dev;
+	struct dm_dev_internal dd_new, dd_old;
 
-	old_dev = dd->dm_dev;
+	dd_new = dd_old = *dd;
 
-	r = dm_get_table_device(md, dd->dm_dev->bdev->bd_dev,
-				dd->dm_dev->mode | new_mode, &new_dev);
+	dd_new.dm_dev.mode |= new_mode;
+	dd_new.dm_dev.bdev = NULL;
+
+	r = open_dev(&dd_new, dd->dm_dev.bdev->bd_dev, md);
 	if (r)
 		return r;
 
-	dd->dm_dev = new_dev;
-	dm_put_table_device(md, old_dev);
+	dd->dm_dev.mode |= new_mode;
+	close_dev(&dd_old, md);
 
 	return 0;
 }
 
 /*
- * Convert the path to a device
- */
-dev_t dm_get_dev_t(const char *path)
-{
-	dev_t uninitialized_var(dev);
-	struct block_device *bdev;
-
-	bdev = lookup_bdev(path);
-	if (IS_ERR(bdev))
-		dev = name_to_dev_t(path);
-	else {
-		dev = bdev->bd_dev;
-		bdput(bdev);
-	}
-
-	return dev;
-}
-EXPORT_SYMBOL_GPL(dm_get_dev_t);
-
-/*
  * Add a device to the list, or just increment the usage count if
  * it's already present.
  */
-int dm_get_device(struct dm_target *ti, const char *path, fmode_t mode,
-		  struct dm_dev **result)
+static int __table_get_device(struct dm_table *t, struct dm_target *ti,
+		      const char *path, fmode_t mode, struct dm_dev **result)
 {
 	int r;
-	dev_t dev;
-	unsigned int major, minor;
-	char dummy;
+	dev_t uninitialized_var(dev);
 	struct dm_dev_internal *dd;
-	struct dm_table *t = ti->table;
+	unsigned int major, minor;
 
 	BUG_ON(!t);
 
-	if (sscanf(path, "%u:%u%c", &major, &minor, &dummy) == 2) {
+	if (sscanf(path, "%u:%u", &major, &minor) == 2) {
 		/* Extract the major/minor numbers */
 		dev = MKDEV(major, minor);
 		if (MAJOR(dev) != major || MINOR(dev) != minor)
 			return -EOVERFLOW;
 	} else {
-		dev = dm_get_dev_t(path);
-		if (!dev)
-			return -ENODEV;
+		/* convert the path to a device */
+		struct block_device *bdev = lookup_bdev(path);
+
+		if (IS_ERR(bdev))
+			return PTR_ERR(bdev);
+		dev = bdev->bd_dev;
+		bdput(bdev);
 	}
 
 	dd = find_device(&t->devices, dev);
@@ -417,28 +486,32 @@ int dm_get_device(struct dm_target *ti, const char *path, fmode_t mode,
 		if (!dd)
 			return -ENOMEM;
 
-		if ((r = dm_get_table_device(t->md, dev, mode, &dd->dm_dev))) {
+		dd->dm_dev.mode = mode;
+		dd->dm_dev.bdev = NULL;
+
+		if ((r = open_dev(dd, dev, t->md))) {
 			kfree(dd);
 			return r;
 		}
 
+		format_dev_t(dd->dm_dev.name, dev);
+
 		atomic_set(&dd->count, 0);
 		list_add(&dd->list, &t->devices);
 
-	} else if (dd->dm_dev->mode != (mode | dd->dm_dev->mode)) {
+	} else if (dd->dm_dev.mode != (mode | dd->dm_dev.mode)) {
 		r = upgrade_mode(dd, mode, t->md);
 		if (r)
 			return r;
 	}
 	atomic_inc(&dd->count);
 
-	*result = dd->dm_dev;
+	*result = &dd->dm_dev;
 	return 0;
 }
-EXPORT_SYMBOL(dm_get_device);
 
-static int dm_set_device_limits(struct dm_target *ti, struct dm_dev *dev,
-				sector_t start, sector_t len, void *data)
+int dm_set_device_limits(struct dm_target *ti, struct dm_dev *dev,
+			 sector_t start, sector_t len, void *data)
 {
 	struct queue_limits *limits = data;
 	struct block_device *bdev = dev->bdev;
@@ -461,46 +534,40 @@ static int dm_set_device_limits(struct dm_target *ti, struct dm_dev *dev,
 		       q->limits.alignment_offset,
 		       (unsigned long long) start << SECTOR_SHIFT);
 
+	/*
+	 * Check if merge fn is supported.
+	 * If not we'll force DM to use PAGE_SIZE or
+	 * smaller I/O, just to be safe.
+	 */
+
+	if (q->merge_bvec_fn && !ti->type->merge)
+		blk_limits_max_hw_sectors(limits,
+					  (unsigned int) (PAGE_SIZE >> 9));
 	return 0;
 }
+EXPORT_SYMBOL_GPL(dm_set_device_limits);
+
+int dm_get_device(struct dm_target *ti, const char *path, fmode_t mode,
+		  struct dm_dev **result)
+{
+	return __table_get_device(ti->table, ti, path, mode, result);
+}
+
 
 /*
- * Decrement a device's use count and remove it if necessary.
+ * Decrement a devices use count and remove it if necessary.
  */
 void dm_put_device(struct dm_target *ti, struct dm_dev *d)
 {
-	int found = 0;
-	struct list_head *devices = &ti->table->devices;
-	struct dm_dev_internal *dd;
+	struct dm_dev_internal *dd = container_of(d, struct dm_dev_internal,
+						  dm_dev);
 
-	if (!ti) {
-		DMERR("%s: dm_target pointer is NULL", __func__);
-		return;
-	}
-
-	if (!d) {
-		DMERR("%s: dm_dev pointer is NULL", __func__);
-		return;
-	}
-
-	list_for_each_entry(dd, devices, list) {
-		if (dd->dm_dev == d) {
-			found = 1;
-			break;
-		}
-	}
-	if (!found) {
-		DMWARN("%s: device %s not in table devices list",
-		       dm_device_name(ti->table->md), d->name);
-		return;
-	}
 	if (atomic_dec_and_test(&dd->count)) {
-		dm_put_table_device(ti->table->md, d);
+		close_dev(dd, ti->table->md);
 		list_del(&dd->list);
 		kfree(dd);
 	}
 }
-EXPORT_SYMBOL(dm_put_device);
 
 /*
  * Checks to see if the target joins onto the end of the table.
@@ -518,31 +585,17 @@ static int adjoin(struct dm_table *table, struct dm_target *ti)
 
 /*
  * Used to dynamically allocate the arg array.
- *
- * We do first allocation with GFP_NOIO because dm-mpath and dm-thin must
- * process messages even if some device is suspended. These messages have a
- * small fixed number of arguments.
- *
- * On the other hand, dm-switch needs to process bulk data using messages and
- * excessive use of GFP_NOIO could cause trouble.
  */
-static char **realloc_argv(unsigned *size, char **old_argv)
+static char **realloc_argv(unsigned *array_size, char **old_argv)
 {
 	char **argv;
 	unsigned new_size;
-	gfp_t gfp;
 
-	if (*size) {
-		new_size = *size * 2;
-		gfp = GFP_KERNEL;
-	} else {
-		new_size = 8;
-		gfp = GFP_NOIO;
-	}
-	argv = kmalloc(new_size * sizeof(*argv), gfp);
+	new_size = *array_size ? *array_size * 2 : 64;
+	argv = kmalloc(new_size * sizeof(*argv), GFP_KERNEL);
 	if (argv) {
-		memcpy(argv, old_argv, *size * sizeof(*argv));
-		*size = new_size;
+		memcpy(argv, old_argv, *array_size * sizeof(*argv));
+		*array_size = new_size;
 	}
 
 	kfree(old_argv);
@@ -650,7 +703,7 @@ static int validate_hardware_logical_block_alignment(struct dm_table *table,
 	while (i < dm_table_get_num_targets(table)) {
 		ti = dm_table_get_target(table, i++);
 
-		blk_set_stacking_limits(&ti_limits);
+		blk_set_default_limits(&ti_limits);
 
 		/* combine all target devices' limits */
 		if (ti->type->iterate_devices)
@@ -693,13 +746,8 @@ int dm_table_add_target(struct dm_table *t, const char *type,
 	char **argv;
 	struct dm_target *tgt;
 
-	if (t->singleton) {
-		DMERR("%s: target type %s must appear alone in table",
-		      dm_device_name(t->md), t->targets->type->name);
-		return -EINVAL;
-	}
-
-	BUG_ON(t->num_targets >= t->num_allocated);
+	if ((r = check_space(t)))
+		return r;
 
 	tgt = t->targets + t->num_targets;
 	memset(tgt, 0, sizeof(*tgt));
@@ -714,36 +762,6 @@ int dm_table_add_target(struct dm_table *t, const char *type,
 		DMERR("%s: %s: unknown target type", dm_device_name(t->md),
 		      type);
 		return -EINVAL;
-	}
-
-	if (dm_target_needs_singleton(tgt->type)) {
-		if (t->num_targets) {
-			DMERR("%s: target type %s must appear alone in table",
-			      dm_device_name(t->md), type);
-			return -EINVAL;
-		}
-		t->singleton = 1;
-	}
-
-	if (dm_target_always_writeable(tgt->type) && !(t->mode & FMODE_WRITE)) {
-		DMERR("%s: target type %s may not be included in read-only tables",
-		      dm_device_name(t->md), type);
-		return -EINVAL;
-	}
-
-	if (t->immutable_target_type) {
-		if (t->immutable_target_type != tgt->type) {
-			DMERR("%s: immutable target type %s cannot be mixed with other target types",
-			      dm_device_name(t->md), t->immutable_target_type->name);
-			return -EINVAL;
-		}
-	} else if (dm_target_is_immutable(tgt->type)) {
-		if (t->num_targets) {
-			DMERR("%s: immutable target type %s cannot be mixed with other target types",
-			      dm_device_name(t->md), tgt->type->name);
-			return -EINVAL;
-		}
-		t->immutable_target_type = tgt->type;
 	}
 
 	tgt->table = t;
@@ -773,9 +791,8 @@ int dm_table_add_target(struct dm_table *t, const char *type,
 
 	t->highs[t->num_targets++] = tgt->begin + tgt->len - 1;
 
-	if (!tgt->num_discard_bios && tgt->discards_supported)
-		DMWARN("%s: %s: ignoring discards_supported because num_discard_bios is zero.",
-		       dm_device_name(t->md), type);
+	if (!tgt->num_discard_requests)
+		t->discards_supported = 0;
 
 	return 0;
 
@@ -785,85 +802,17 @@ int dm_table_add_target(struct dm_table *t, const char *type,
 	return r;
 }
 
-/*
- * Target argument parsing helpers.
- */
-static int validate_next_arg(struct dm_arg *arg, struct dm_arg_set *arg_set,
-			     unsigned *value, char **error, unsigned grouped)
-{
-	const char *arg_str = dm_shift_arg(arg_set);
-	char dummy;
-
-	if (!arg_str ||
-	    (sscanf(arg_str, "%u%c", value, &dummy) != 1) ||
-	    (*value < arg->min) ||
-	    (*value > arg->max) ||
-	    (grouped && arg_set->argc < *value)) {
-		*error = arg->error;
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
-int dm_read_arg(struct dm_arg *arg, struct dm_arg_set *arg_set,
-		unsigned *value, char **error)
-{
-	return validate_next_arg(arg, arg_set, value, error, 0);
-}
-EXPORT_SYMBOL(dm_read_arg);
-
-int dm_read_arg_group(struct dm_arg *arg, struct dm_arg_set *arg_set,
-		      unsigned *value, char **error)
-{
-	return validate_next_arg(arg, arg_set, value, error, 1);
-}
-EXPORT_SYMBOL(dm_read_arg_group);
-
-const char *dm_shift_arg(struct dm_arg_set *as)
-{
-	char *r;
-
-	if (as->argc) {
-		as->argc--;
-		r = *as->argv;
-		as->argv++;
-		return r;
-	}
-
-	return NULL;
-}
-EXPORT_SYMBOL(dm_shift_arg);
-
-void dm_consume_args(struct dm_arg_set *as, unsigned num_args)
-{
-	BUG_ON(as->argc < num_args);
-	as->argc -= num_args;
-	as->argv += num_args;
-}
-EXPORT_SYMBOL(dm_consume_args);
-
-static bool __table_type_request_based(unsigned table_type)
-{
-	return (table_type == DM_TYPE_REQUEST_BASED ||
-		table_type == DM_TYPE_MQ_REQUEST_BASED);
-}
-
 static int dm_table_set_type(struct dm_table *t)
 {
 	unsigned i;
-	unsigned bio_based = 0, request_based = 0, hybrid = 0;
-	bool use_blk_mq = false;
+	unsigned bio_based = 0, request_based = 0;
 	struct dm_target *tgt;
 	struct dm_dev_internal *dd;
 	struct list_head *devices;
-	unsigned live_md_type = dm_get_md_type(t->md);
 
 	for (i = 0; i < t->num_targets; i++) {
 		tgt = t->targets + i;
-		if (dm_target_hybrid(tgt))
-			hybrid = 1;
-		else if (dm_target_request_based(tgt))
+		if (dm_target_request_based(tgt))
 			request_based = 1;
 		else
 			bio_based = 1;
@@ -875,18 +824,6 @@ static int dm_table_set_type(struct dm_table *t)
 		}
 	}
 
-	if (hybrid && !bio_based && !request_based) {
-		/*
-		 * The targets can work either way.
-		 * Determine the type from the live device.
-		 * Default to bio-based if device is new.
-		 */
-		if (__table_type_request_based(live_md_type))
-			request_based = 1;
-		else
-			bio_based = 1;
-	}
-
 	if (bio_based) {
 		/* We must use this table as bio-based */
 		t->type = DM_TYPE_BIO_BASED;
@@ -894,6 +831,16 @@ static int dm_table_set_type(struct dm_table *t)
 	}
 
 	BUG_ON(!request_based); /* No targets in this table */
+
+	/* Non-request-stackable devices can't be used for request-based dm */
+	devices = dm_table_get_devices(t);
+	list_for_each_entry(dd, devices, list) {
+		if (!blk_queue_stackable(bdev_get_queue(dd->dm_dev.bdev))) {
+			DMWARN("table load rejected: including"
+			       " non-request-stackable devices");
+			return -EINVAL;
+		}
+	}
 
 	/*
 	 * Request-based dm supports only tables that have a single target now.
@@ -906,37 +853,7 @@ static int dm_table_set_type(struct dm_table *t)
 		return -EINVAL;
 	}
 
-	/* Non-request-stackable devices can't be used for request-based dm */
-	devices = dm_table_get_devices(t);
-	list_for_each_entry(dd, devices, list) {
-		struct request_queue *q = bdev_get_queue(dd->dm_dev->bdev);
-
-		if (!blk_queue_stackable(q)) {
-			DMERR("table load rejected: including"
-			      " non-request-stackable devices");
-			return -EINVAL;
-		}
-
-		if (q->mq_ops)
-			use_blk_mq = true;
-	}
-
-	if (use_blk_mq) {
-		/* verify _all_ devices in the table are blk-mq devices */
-		list_for_each_entry(dd, devices, list)
-			if (!bdev_get_queue(dd->dm_dev->bdev)->mq_ops) {
-				DMERR("table load rejected: not all devices"
-				      " are blk-mq request-stackable");
-				return -EINVAL;
-			}
-		t->type = DM_TYPE_MQ_REQUEST_BASED;
-
-	} else if (list_empty(devices) && __table_type_request_based(live_md_type)) {
-		/* inherit live MD type */
-		t->type = live_md_type;
-
-	} else
-		t->type = DM_TYPE_REQUEST_BASED;
+	t->type = DM_TYPE_REQUEST_BASED;
 
 	return 0;
 }
@@ -946,40 +863,21 @@ unsigned dm_table_get_type(struct dm_table *t)
 	return t->type;
 }
 
-struct target_type *dm_table_get_immutable_target_type(struct dm_table *t)
-{
-	return t->immutable_target_type;
-}
-
 bool dm_table_request_based(struct dm_table *t)
 {
-	return __table_type_request_based(dm_table_get_type(t));
+	return dm_table_get_type(t) == DM_TYPE_REQUEST_BASED;
 }
 
-bool dm_table_mq_request_based(struct dm_table *t)
-{
-	return dm_table_get_type(t) == DM_TYPE_MQ_REQUEST_BASED;
-}
-
-static int dm_table_alloc_md_mempools(struct dm_table *t, struct mapped_device *md)
+int dm_table_alloc_md_mempools(struct dm_table *t)
 {
 	unsigned type = dm_table_get_type(t);
-	unsigned per_bio_data_size = 0;
-	struct dm_target *tgt;
-	unsigned i;
 
 	if (unlikely(type == DM_TYPE_NONE)) {
 		DMWARN("no table type is set, can't allocate mempools");
 		return -EINVAL;
 	}
 
-	if (type == DM_TYPE_BIO_BASED)
-		for (i = 0; i < t->num_targets; i++) {
-			tgt = t->targets + i;
-			per_bio_data_size = max(per_bio_data_size, tgt->per_bio_data_size);
-		}
-
-	t->mempools = dm_alloc_md_mempools(md, type, t->integrity_supported, per_bio_data_size);
+	t->mempools = dm_alloc_md_mempools(type, t->integrity_supported);
 	if (!t->mempools)
 		return -ENOMEM;
 
@@ -1045,25 +943,26 @@ static int dm_table_build_index(struct dm_table *t)
 	return r;
 }
 
-static bool integrity_profile_exists(struct gendisk *disk)
-{
-	return !!blk_get_integrity(disk);
-}
-
 /*
  * Get a disk whose integrity profile reflects the table's profile.
+ * If %match_all is true, all devices' profiles must match.
+ * If %match_all is false, all devices must at least have an
+ * allocated integrity profile; but uninitialized is ok.
  * Returns NULL if integrity support was inconsistent or unavailable.
  */
-static struct gendisk * dm_table_get_integrity_disk(struct dm_table *t)
+static struct gendisk * dm_table_get_integrity_disk(struct dm_table *t,
+						    bool match_all)
 {
 	struct list_head *devices = dm_table_get_devices(t);
 	struct dm_dev_internal *dd = NULL;
 	struct gendisk *prev_disk = NULL, *template_disk = NULL;
 
 	list_for_each_entry(dd, devices, list) {
-		template_disk = dd->dm_dev->bdev->bd_disk;
-		if (!integrity_profile_exists(template_disk))
+		template_disk = dd->dm_dev.bdev->bd_disk;
+		if (!blk_get_integrity(template_disk))
 			goto no_integrity;
+		if (!match_all && !blk_integrity_is_initialized(template_disk))
+			continue; /* skip uninitialized profiles */
 		else if (prev_disk &&
 			 blk_integrity_compare(prev_disk, template_disk) < 0)
 			goto no_integrity;
@@ -1082,40 +981,34 @@ no_integrity:
 }
 
 /*
- * Register the mapped device for blk_integrity support if the
- * underlying devices have an integrity profile.  But all devices may
- * not have matching profiles (checking all devices isn't reliable
+ * Register the mapped device for blk_integrity support if
+ * the underlying devices have an integrity profile.  But all devices
+ * may not have matching profiles (checking all devices isn't reliable
  * during table load because this table may use other DM device(s) which
- * must be resumed before they will have an initialized integity
- * profile).  Consequently, stacked DM devices force a 2 stage integrity
- * profile validation: First pass during table load, final pass during
- * resume.
+ * must be resumed before they will have an initialized integity profile).
+ * Stacked DM devices force a 2 stage integrity profile validation:
+ * 1 - during load, validate all initialized integrity profiles match
+ * 2 - during resume, validate all integrity profiles match
  */
-static int dm_table_register_integrity(struct dm_table *t)
+static int dm_table_prealloc_integrity(struct dm_table *t, struct mapped_device *md)
 {
-	struct mapped_device *md = t->md;
 	struct gendisk *template_disk = NULL;
 
-	template_disk = dm_table_get_integrity_disk(t);
+	template_disk = dm_table_get_integrity_disk(t, false);
 	if (!template_disk)
 		return 0;
 
-	if (!integrity_profile_exists(dm_disk(md))) {
+	if (!blk_integrity_is_initialized(dm_disk(md))) {
 		t->integrity_supported = 1;
-		/*
-		 * Register integrity profile during table load; we can do
-		 * this because the final profile must match during resume.
-		 */
-		blk_integrity_register(dm_disk(md),
-				       blk_get_integrity(template_disk));
-		return 0;
+		return blk_integrity_register(dm_disk(md), NULL);
 	}
 
 	/*
-	 * If DM device already has an initialized integrity
+	 * If DM device already has an initalized integrity
 	 * profile the new profile should not conflict.
 	 */
-	if (blk_integrity_compare(dm_disk(md), template_disk) < 0) {
+	if (blk_integrity_is_initialized(template_disk) &&
+	    blk_integrity_compare(dm_disk(md), template_disk) < 0) {
 		DMWARN("%s: conflict with existing integrity profile: "
 		       "%s profile mismatch",
 		       dm_device_name(t->md),
@@ -1123,7 +1016,7 @@ static int dm_table_register_integrity(struct dm_table *t)
 		return 1;
 	}
 
-	/* Preserve existing integrity profile */
+	/* Preserve existing initialized integrity profile */
 	t->integrity_supported = 1;
 	return 0;
 }
@@ -1148,13 +1041,13 @@ int dm_table_complete(struct dm_table *t)
 		return r;
 	}
 
-	r = dm_table_register_integrity(t);
+	r = dm_table_prealloc_integrity(t, t->md);
 	if (r) {
 		DMERR("could not register integrity profile.");
 		return r;
 	}
 
-	r = dm_table_alloc_md_mempools(t, t->md);
+	r = dm_table_alloc_md_mempools(t);
 	if (r)
 		DMERR("unable to allocate mempools");
 
@@ -1173,18 +1066,22 @@ void dm_table_event_callback(struct dm_table *t,
 
 void dm_table_event(struct dm_table *t)
 {
+	/*
+	 * You can no longer call dm_table_event() from interrupt
+	 * context, use a bottom half instead.
+	 */
+	BUG_ON(in_interrupt());
+
 	mutex_lock(&_event_lock);
 	if (t->event_fn)
 		t->event_fn(t->event_context);
 	mutex_unlock(&_event_lock);
 }
-EXPORT_SYMBOL(dm_table_event);
 
-inline sector_t dm_table_get_size(struct dm_table *t)
+sector_t dm_table_get_size(struct dm_table *t)
 {
 	return t->num_targets ? (t->highs[t->num_targets - 1] + 1) : 0;
 }
-EXPORT_SYMBOL(dm_table_get_size);
 
 struct dm_target *dm_table_get_target(struct dm_table *t, unsigned int index)
 {
@@ -1205,9 +1102,6 @@ struct dm_target *dm_table_find_target(struct dm_table *t, sector_t sector)
 	unsigned int l, n = 0, k = 0;
 	sector_t *node;
 
-	if (unlikely(sector >= dm_table_get_size(t)))
-		return &t->targets[t->num_targets];
-
 	for (l = 0; l < t->depth; l++) {
 		n = get_child(n, k);
 		node = get_node(t, l, n);
@@ -1221,81 +1115,6 @@ struct dm_target *dm_table_find_target(struct dm_table *t, sector_t sector)
 }
 
 /*
- * type->iterate_devices() should be called when the sanity check needs to
- * iterate and check all underlying data devices. iterate_devices() will
- * iterate all underlying data devices until it encounters a non-zero return
- * code, returned by whether the input iterate_devices_callout_fn, or
- * iterate_devices() itself internally.
- *
- * For some target type (e.g. dm-stripe), one call of iterate_devices() may
- * iterate multiple underlying devices internally, in which case a non-zero
- * return code returned by iterate_devices_callout_fn will stop the iteration
- * in advance.
- *
- * Cases requiring _any_ underlying device supporting some kind of attribute,
- * should use the iteration structure like dm_table_any_dev_attr(), or call
- * it directly. @func should handle semantics of positive examples, e.g.
- * capable of something.
- *
- * Cases requiring _all_ underlying devices supporting some kind of attribute,
- * should use the iteration structure like dm_table_supports_nowait() or
- * dm_table_supports_discards(). Or introduce dm_table_all_devs_attr() that
- * uses an @anti_func that handle semantics of counter examples, e.g. not
- * capable of something. So: return !dm_table_any_dev_attr(t, anti_func);
- */
-static bool dm_table_any_dev_attr(struct dm_table *t,
-				  iterate_devices_callout_fn func)
-{
-	struct dm_target *ti;
-	unsigned int i;
-
-	for (i = 0; i < dm_table_get_num_targets(t); i++) {
-		ti = dm_table_get_target(t, i);
-
-		if (ti->type->iterate_devices &&
-		    ti->type->iterate_devices(ti, func, NULL))
-			return true;
-        }
-
-	return false;
-}
-
-static int count_device(struct dm_target *ti, struct dm_dev *dev,
-			sector_t start, sector_t len, void *data)
-{
-	unsigned *num_devices = data;
-
-	(*num_devices)++;
-
-	return 0;
-}
-
-/*
- * Check whether a table has no data devices attached using each
- * target's iterate_devices method.
- * Returns false if the result is unknown because a target doesn't
- * support iterate_devices.
- */
-bool dm_table_has_no_data_devices(struct dm_table *table)
-{
-	struct dm_target *uninitialized_var(ti);
-	unsigned i = 0, num_devices = 0;
-
-	while (i < dm_table_get_num_targets(table)) {
-		ti = dm_table_get_target(table, i++);
-
-		if (!ti->type->iterate_devices)
-			return false;
-
-		ti->type->iterate_devices(ti, count_device, &num_devices);
-		if (num_devices)
-			return false;
-	}
-
-	return true;
-}
-
-/*
  * Establish the new table's queue_limits and validate them.
  */
 int dm_calculate_queue_limits(struct dm_table *table,
@@ -1305,10 +1124,10 @@ int dm_calculate_queue_limits(struct dm_table *table,
 	struct queue_limits ti_limits;
 	unsigned i = 0;
 
-	blk_set_stacking_limits(limits);
+	blk_set_default_limits(limits);
 
 	while (i < dm_table_get_num_targets(table)) {
-		blk_set_stacking_limits(&ti_limits);
+		blk_set_default_limits(&ti_limits);
 
 		ti = dm_table_get_target(table, i++);
 
@@ -1351,178 +1170,33 @@ combine_limits:
 }
 
 /*
- * Verify that all devices have an integrity profile that matches the
- * DM device's registered integrity profile.  If the profiles don't
- * match then unregister the DM device's integrity profile.
+ * Set the integrity profile for this device if all devices used have
+ * matching profiles.  We're quite deep in the resume path but still
+ * don't know if all devices (particularly DM devices this device
+ * may be stacked on) have matching profiles.  Even if the profiles
+ * don't match we have no way to fail (to resume) at this point.
  */
-static void dm_table_verify_integrity(struct dm_table *t)
+static void dm_table_set_integrity(struct dm_table *t)
 {
 	struct gendisk *template_disk = NULL;
 
-	if (t->integrity_supported) {
-		/*
-		 * Verify that the original integrity profile
-		 * matches all the devices in this table.
-		 */
-		template_disk = dm_table_get_integrity_disk(t);
-		if (template_disk &&
-		    blk_integrity_compare(dm_disk(t->md), template_disk) >= 0)
-			return;
-	}
+	if (!blk_get_integrity(dm_disk(t->md)))
+		return;
 
-	if (integrity_profile_exists(dm_disk(t->md))) {
-		DMWARN("%s: unable to establish an integrity profile",
+	template_disk = dm_table_get_integrity_disk(t, true);
+	if (!template_disk &&
+	    blk_integrity_is_initialized(dm_disk(t->md))) {
+		DMWARN("%s: device no longer has a valid integrity profile",
 		       dm_device_name(t->md));
-		blk_integrity_unregister(dm_disk(t->md));
+		return;
 	}
-}
-
-static int device_flush_capable(struct dm_target *ti, struct dm_dev *dev,
-				sector_t start, sector_t len, void *data)
-{
-	unsigned flush = (*(unsigned *)data);
-	struct request_queue *q = bdev_get_queue(dev->bdev);
-
-	return q && (q->flush_flags & flush);
-}
-
-static bool dm_table_supports_flush(struct dm_table *t, unsigned flush)
-{
-	struct dm_target *ti;
-	unsigned i = 0;
-
-	/*
-	 * Require at least one underlying device to support flushes.
-	 * t->devices includes internal dm devices such as mirror logs
-	 * so we need to use iterate_devices here, which targets
-	 * supporting flushes must provide.
-	 */
-	while (i < dm_table_get_num_targets(t)) {
-		ti = dm_table_get_target(t, i++);
-
-		if (!ti->num_flush_bios)
-			continue;
-
-		if (ti->flush_supported)
-			return true;
-
-		if (ti->type->iterate_devices &&
-		    ti->type->iterate_devices(ti, device_flush_capable, &flush))
-			return true;
-	}
-
-	return false;
-}
-
-static bool dm_table_discard_zeroes_data(struct dm_table *t)
-{
-	struct dm_target *ti;
-	unsigned i = 0;
-
-	/* Ensure that all targets supports discard_zeroes_data. */
-	while (i < dm_table_get_num_targets(t)) {
-		ti = dm_table_get_target(t, i++);
-
-		if (ti->discard_zeroes_data_unsupported)
-			return false;
-	}
-
-	return true;
-}
-
-static int device_is_rotational(struct dm_target *ti, struct dm_dev *dev,
-				sector_t start, sector_t len, void *data)
-{
-	struct request_queue *q = bdev_get_queue(dev->bdev);
-
-	return q && !blk_queue_nonrot(q);
-}
-
-static int device_is_not_random(struct dm_target *ti, struct dm_dev *dev,
-			     sector_t start, sector_t len, void *data)
-{
-	struct request_queue *q = bdev_get_queue(dev->bdev);
-
-	return q && !blk_queue_add_random(q);
-}
-
-static int queue_no_sg_merge(struct dm_target *ti, struct dm_dev *dev,
-			     sector_t start, sector_t len, void *data)
-{
-	struct request_queue *q = bdev_get_queue(dev->bdev);
-
-	return q && test_bit(QUEUE_FLAG_NO_SG_MERGE, &q->queue_flags);
-}
-
-static int device_not_write_same_capable(struct dm_target *ti, struct dm_dev *dev,
-					 sector_t start, sector_t len, void *data)
-{
-	struct request_queue *q = bdev_get_queue(dev->bdev);
-
-	return q && !q->limits.max_write_same_sectors;
-}
-
-static bool dm_table_supports_write_same(struct dm_table *t)
-{
-	struct dm_target *ti;
-	unsigned i = 0;
-
-	while (i < dm_table_get_num_targets(t)) {
-		ti = dm_table_get_target(t, i++);
-
-		if (!ti->num_write_same_bios)
-			return false;
-
-		if (!ti->type->iterate_devices ||
-		    ti->type->iterate_devices(ti, device_not_write_same_capable, NULL))
-			return false;
-	}
-
-	return true;
-}
-
-static int device_discard_capable(struct dm_target *ti, struct dm_dev *dev,
-				  sector_t start, sector_t len, void *data)
-{
-	struct request_queue *q = bdev_get_queue(dev->bdev);
-
-	return q && blk_queue_discard(q);
-}
-
-static bool dm_table_supports_discards(struct dm_table *t)
-{
-	struct dm_target *ti;
-	unsigned i = 0;
-
-	/*
-	 * Unless any target used by the table set discards_supported,
-	 * require at least one underlying device to support discards.
-	 * t->devices includes internal dm devices such as mirror logs
-	 * so we need to use iterate_devices here, which targets
-	 * supporting discard selectively must provide.
-	 */
-	while (i < dm_table_get_num_targets(t)) {
-		ti = dm_table_get_target(t, i++);
-
-		if (!ti->num_discard_bios)
-			continue;
-
-		if (ti->discards_supported)
-			return true;
-
-		if (ti->type->iterate_devices &&
-		    ti->type->iterate_devices(ti, device_discard_capable, NULL))
-			return true;
-	}
-
-	return false;
+	blk_integrity_register(dm_disk(t->md),
+			       blk_get_integrity(template_disk));
 }
 
 void dm_table_set_restrictions(struct dm_table *t, struct request_queue *q,
 			       struct queue_limits *limits)
 {
-	unsigned flush = 0;
-
 	/*
 	 * Copy table's limits to the DM device's request_queue
 	 */
@@ -1533,40 +1207,7 @@ void dm_table_set_restrictions(struct dm_table *t, struct request_queue *q,
 	else
 		queue_flag_set_unlocked(QUEUE_FLAG_DISCARD, q);
 
-	if (dm_table_supports_flush(t, REQ_FLUSH)) {
-		flush |= REQ_FLUSH;
-		if (dm_table_supports_flush(t, REQ_FUA))
-			flush |= REQ_FUA;
-	}
-	blk_queue_flush(q, flush);
-
-	if (!dm_table_discard_zeroes_data(t))
-		q->limits.discard_zeroes_data = 0;
-
-	/* Ensure that all underlying devices are non-rotational. */
-	if (dm_table_any_dev_attr(t, device_is_rotational))
-		queue_flag_clear_unlocked(QUEUE_FLAG_NONROT, q);
-	else
-		queue_flag_set_unlocked(QUEUE_FLAG_NONROT, q);
-
-	if (!dm_table_supports_write_same(t))
-		q->limits.max_write_same_sectors = 0;
-
-	if (dm_table_any_dev_attr(t, queue_no_sg_merge))
-		queue_flag_set_unlocked(QUEUE_FLAG_NO_SG_MERGE, q);
-	else
-		queue_flag_clear_unlocked(QUEUE_FLAG_NO_SG_MERGE, q);
-
-	dm_table_verify_integrity(t);
-
-	/*
-	 * Determine whether or not this queue's I/O timings contribute
-	 * to the entropy pool, Only request-based targets use this.
-	 * Clear QUEUE_FLAG_ADD_RANDOM if any underlying device does not
-	 * have it set.
-	 */
-	if (blk_queue_add_random(q) && dm_table_any_dev_attr(t, device_is_not_random))
-		queue_flag_clear_unlocked(QUEUE_FLAG_ADD_RANDOM, q);
+	dm_table_set_integrity(t);
 
 	/*
 	 * QUEUE_FLAG_STACKABLE must be set after all queue settings are
@@ -1596,34 +1237,19 @@ fmode_t dm_table_get_mode(struct dm_table *t)
 {
 	return t->mode;
 }
-EXPORT_SYMBOL(dm_table_get_mode);
 
-enum suspend_mode {
-	PRESUSPEND,
-	PRESUSPEND_UNDO,
-	POSTSUSPEND,
-};
-
-static void suspend_targets(struct dm_table *t, enum suspend_mode mode)
+static void suspend_targets(struct dm_table *t, unsigned postsuspend)
 {
 	int i = t->num_targets;
 	struct dm_target *ti = t->targets;
 
 	while (i--) {
-		switch (mode) {
-		case PRESUSPEND:
-			if (ti->type->presuspend)
-				ti->type->presuspend(ti);
-			break;
-		case PRESUSPEND_UNDO:
-			if (ti->type->presuspend_undo)
-				ti->type->presuspend_undo(ti);
-			break;
-		case POSTSUSPEND:
+		if (postsuspend) {
 			if (ti->type->postsuspend)
 				ti->type->postsuspend(ti);
-			break;
-		}
+		} else if (ti->type->presuspend)
+			ti->type->presuspend(ti);
+
 		ti++;
 	}
 }
@@ -1633,15 +1259,7 @@ void dm_table_presuspend_targets(struct dm_table *t)
 	if (!t)
 		return;
 
-	suspend_targets(t, PRESUSPEND);
-}
-
-void dm_table_presuspend_undo_targets(struct dm_table *t)
-{
-	if (!t)
-		return;
-
-	suspend_targets(t, PRESUSPEND_UNDO);
+	suspend_targets(t, 0);
 }
 
 void dm_table_postsuspend_targets(struct dm_table *t)
@@ -1649,7 +1267,7 @@ void dm_table_postsuspend_targets(struct dm_table *t)
 	if (!t)
 		return;
 
-	suspend_targets(t, POSTSUSPEND);
+	suspend_targets(t, 1);
 }
 
 int dm_table_resume_targets(struct dm_table *t)
@@ -1663,11 +1281,8 @@ int dm_table_resume_targets(struct dm_table *t)
 			continue;
 
 		r = ti->type->preresume(ti);
-		if (r) {
-			DMERR("%s: %s: preresume failed, error = %d",
-			      dm_device_name(t->md), ti->type->name, r);
+		if (r)
 			return r;
-		}
 	}
 
 	for (i = 0; i < t->num_targets; i++) {
@@ -1694,7 +1309,7 @@ int dm_table_any_congested(struct dm_table *t, int bdi_bits)
 	int r = 0;
 
 	list_for_each_entry(dd, devices, list) {
-		struct request_queue *q = bdev_get_queue(dd->dm_dev->bdev);
+		struct request_queue *q = bdev_get_queue(dd->dm_dev.bdev);
 		char b[BDEVNAME_SIZE];
 
 		if (likely(q))
@@ -1702,7 +1317,7 @@ int dm_table_any_congested(struct dm_table *t, int bdi_bits)
 		else
 			DMWARN_LIMIT("%s: any_congested: nonexistent device %s",
 				     dm_device_name(t->md),
-				     bdevname(dd->dm_dev->bdev, b));
+				     bdevname(dd->dm_dev.bdev, b));
 	}
 
 	list_for_each_entry(cb, &t->target_callbacks, list)
@@ -1712,32 +1327,64 @@ int dm_table_any_congested(struct dm_table *t, int bdi_bits)
 	return r;
 }
 
+int dm_table_any_busy_target(struct dm_table *t)
+{
+	unsigned i;
+	struct dm_target *ti;
+
+	for (i = 0; i < t->num_targets; i++) {
+		ti = t->targets + i;
+		if (ti->type->busy && ti->type->busy(ti))
+			return 1;
+	}
+
+	return 0;
+}
+
 struct mapped_device *dm_table_get_md(struct dm_table *t)
 {
 	return t->md;
 }
-EXPORT_SYMBOL(dm_table_get_md);
 
-void dm_table_run_md_queue_async(struct dm_table *t)
+static int device_discard_capable(struct dm_target *ti, struct dm_dev *dev,
+				  sector_t start, sector_t len, void *data)
 {
-	struct mapped_device *md;
-	struct request_queue *queue;
-	unsigned long flags;
+	struct request_queue *q = bdev_get_queue(dev->bdev);
 
-	if (!dm_table_request_based(t))
-		return;
-
-	md = dm_table_get_md(t);
-	queue = dm_get_md_queue(md);
-	if (queue) {
-		if (queue->mq_ops)
-			blk_mq_run_hw_queues(queue, true);
-		else {
-			spin_lock_irqsave(queue->queue_lock, flags);
-			blk_run_queue_async(queue);
-			spin_unlock_irqrestore(queue->queue_lock, flags);
-		}
-	}
+	return q && blk_queue_discard(q);
 }
-EXPORT_SYMBOL(dm_table_run_md_queue_async);
 
+bool dm_table_supports_discards(struct dm_table *t)
+{
+	struct dm_target *ti;
+	unsigned i = 0;
+
+	if (!t->discards_supported)
+		return 0;
+
+	/*
+	 * Ensure that at least one underlying device supports discards.
+	 * t->devices includes internal dm devices such as mirror logs
+	 * so we need to use iterate_devices here, which targets
+	 * supporting discard must provide.
+	 */
+	while (i < dm_table_get_num_targets(t)) {
+		ti = dm_table_get_target(t, i++);
+
+		if (ti->type->iterate_devices &&
+		    ti->type->iterate_devices(ti, device_discard_capable, NULL))
+			return 1;
+	}
+
+	return 0;
+}
+
+EXPORT_SYMBOL(dm_vcalloc);
+EXPORT_SYMBOL(dm_get_device);
+EXPORT_SYMBOL(dm_put_device);
+EXPORT_SYMBOL(dm_table_event);
+EXPORT_SYMBOL(dm_table_get_size);
+EXPORT_SYMBOL(dm_table_get_mode);
+EXPORT_SYMBOL(dm_table_get_md);
+EXPORT_SYMBOL(dm_table_put);
+EXPORT_SYMBOL(dm_table_get);

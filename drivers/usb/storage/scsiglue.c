@@ -104,9 +104,17 @@ static int slave_alloc (struct scsi_device *sdev)
 	 */
 	blk_queue_update_dma_alignment(sdev->request_queue, (512 - 1));
 
-	/* Tell the SCSI layer if we know there is more than one LUN */
-	if (us->protocol == USB_PR_BULK && us->max_lun > 0)
-		sdev->sdev_bflags |= BLIST_FORCELUN;
+	/*
+	 * The UFI spec treates the Peripheral Qualifier bits in an
+	 * INQUIRY result as reserved and requires devices to set them
+	 * to 0.  However the SCSI spec requires these bits to be set
+	 * to 3 to indicate when a LUN is not present.
+	 *
+	 * Let the scanning code know if this target merely sets
+	 * Peripheral Device Type to 0x1f to indicate no LUN.
+	 */
+	if (us->subclass == USB_SC_UFI)
+		sdev->sdev_target->pdt_1f_for_no_lun = 1;
 
 	return 0;
 }
@@ -189,15 +197,6 @@ static int slave_configure(struct scsi_device *sdev)
 		 * page x08, so we will skip it. */
 		sdev->skip_ms_page_8 = 1;
 
-		/* Some devices don't handle VPD pages correctly */
-		sdev->skip_vpd_pages = 1;
-
-		/* Do not attempt to use REPORT SUPPORTED OPERATION CODES */
-		sdev->no_report_opcodes = 1;
-
-		/* Do not attempt to use WRITE SAME */
-		sdev->no_write_same = 1;
-
 		/* Some disks return the total number of blocks in response
 		 * to READ CAPACITY rather than the highest block number.
 		 * If this device makes that mistake, tell the sd driver. */
@@ -214,22 +213,19 @@ static int slave_configure(struct scsi_device *sdev)
 		if (us->fflags & US_FL_NO_READ_CAPACITY_16)
 			sdev->no_read_capacity_16 = 1;
 
-		/*
-		 * Many devices do not respond properly to READ_CAPACITY_16.
-		 * Tell the SCSI layer to try READ_CAPACITY_10 first.
-		 * However some USB 3.0 drive enclosures return capacity
-		 * modulo 2TB. Those must use READ_CAPACITY_16
-		 */
-		if (!(us->fflags & US_FL_NEEDS_CAP16))
-			sdev->try_rc_10_first = 1;
-
-		/*
-		 * assume SPC3 or latter devices support sense size > 18
-		 * unless US_FL_BAD_SENSE quirk is specified.
-		 */
-		if (sdev->scsi_level > SCSI_SPC_2 &&
-		    !(us->fflags & US_FL_BAD_SENSE))
+		/* assume SPC3 or latter devices support sense size > 18 */
+		if (sdev->scsi_level > SCSI_SPC_2)
 			us->fflags |= US_FL_SANE_SENSE;
+
+		/* Some devices report a SCSI revision level above 2 but are
+		 * unable to handle the REPORT LUNS command (for which
+		 * support is mandatory at level 3).  Since we already have
+		 * a Get-Max-LUN request, we won't lose much by setting the
+		 * revision level down to 2.  The only devices that would be
+		 * affected are those with sparse LUNs. */
+		if (sdev->scsi_level > SCSI_2)
+			sdev->sdev_target->scsi_level =
+					sdev->scsi_level = SCSI_2;
 
 		/* USB-IDE bridges tend to report SK = 0x04 (Non-recoverable
 		 * Hardware Error) when any low-level error occurs,
@@ -245,7 +241,7 @@ static int slave_configure(struct scsi_device *sdev)
 
 		/* Some USB cardreaders have trouble reading an sdcard's last
 		 * sector in a larger then 1 sector read, since the performance
-		 * impact is negligible we set this flag for all USB disks */
+		 * impact is negible we set this flag for all USB disks */
 		sdev->last_sector_bug = 1;
 
 		/* Enable last-sector hacks for single-target devices using
@@ -255,15 +251,6 @@ static int slave_configure(struct scsi_device *sdev)
 					US_FL_SCM_MULT_TARG)) &&
 				us->protocol == USB_PR_BULK)
 			us->use_last_sector_hacks = 1;
-
-		/* Check if write cache default on flag is set or not */
-		if (us->fflags & US_FL_WRITE_CACHE)
-			sdev->wce_default_on = 1;
-
-		/* A few buggy USB-ATA bridges don't understand FUA */
-		if (us->fflags & US_FL_BROKEN_FUA)
-			sdev->broken_fua = 1;
-
 	} else {
 
 		/* Non-disk-type devices don't need to blacklist any pages
@@ -296,39 +283,14 @@ static int slave_configure(struct scsi_device *sdev)
 	return 0;
 }
 
-static int target_alloc(struct scsi_target *starget)
-{
-	struct us_data *us = host_to_us(dev_to_shost(starget->dev.parent));
-
-	/*
-	 * Some USB drives don't support REPORT LUNS, even though they
-	 * report a SCSI revision level above 2.  Tell the SCSI layer
-	 * not to issue that command; it will perform a normal sequential
-	 * scan instead.
-	 */
-	starget->no_report_luns = 1;
-
-	/*
-	 * The UFI spec treats the Peripheral Qualifier bits in an
-	 * INQUIRY result as reserved and requires devices to set them
-	 * to 0.  However the SCSI spec requires these bits to be set
-	 * to 3 to indicate when a LUN is not present.
-	 *
-	 * Let the scanning code know if this target merely sets
-	 * Peripheral Device Type to 0x1f to indicate no LUN.
-	 */
-	if (us->subclass == USB_SC_UFI)
-		starget->pdt_1f_for_no_lun = 1;
-
-	return 0;
-}
-
 /* queue a command */
 /* This is always called with scsi_lock(host) held */
 static int queuecommand_lck(struct scsi_cmnd *srb,
 			void (*done)(struct scsi_cmnd *))
 {
 	struct us_data *us = host_to_us(srb->device->host);
+
+	US_DEBUGP("%s called\n", __func__);
 
 	/* check for state-transition errors */
 	if (us->srb != NULL) {
@@ -339,17 +301,8 @@ static int queuecommand_lck(struct scsi_cmnd *srb,
 
 	/* fail the command if we are disconnecting */
 	if (test_bit(US_FLIDX_DISCONNECTING, &us->dflags)) {
-		usb_stor_dbg(us, "Fail command during disconnect\n");
+		US_DEBUGP("Fail command during disconnect\n");
 		srb->result = DID_NO_CONNECT << 16;
-		done(srb);
-		return 0;
-	}
-
-	if ((us->fflags & US_FL_NO_ATA_1X) &&
-			(srb->cmnd[0] == ATA_12 || srb->cmnd[0] == ATA_16)) {
-		memcpy(srb->sense_buffer, usb_stor_sense_invalidCDB,
-		       sizeof(usb_stor_sense_invalidCDB));
-		srb->result = SAM_STAT_CHECK_CONDITION;
 		done(srb);
 		return 0;
 	}
@@ -373,7 +326,7 @@ static int command_abort(struct scsi_cmnd *srb)
 {
 	struct us_data *us = host_to_us(srb->device->host);
 
-	usb_stor_dbg(us, "%s called\n", __func__);
+	US_DEBUGP("%s called\n", __func__);
 
 	/* us->srb together with the TIMED_OUT, RESETTING, and ABORTING
 	 * bits are protected by the host lock. */
@@ -382,7 +335,7 @@ static int command_abort(struct scsi_cmnd *srb)
 	/* Is this command still active? */
 	if (us->srb != srb) {
 		scsi_unlock(us_to_host(us));
-		usb_stor_dbg(us, "-- nothing to abort\n");
+		US_DEBUGP ("-- nothing to abort\n");
 		return FAILED;
 	}
 
@@ -410,7 +363,7 @@ static int device_reset(struct scsi_cmnd *srb)
 	struct us_data *us = host_to_us(srb->device->host);
 	int result;
 
-	usb_stor_dbg(us, "%s called\n", __func__);
+	US_DEBUGP("%s called\n", __func__);
 
 	/* lock the device pointers and do the reset */
 	mutex_lock(&(us->dev_mutex));
@@ -426,8 +379,7 @@ static int bus_reset(struct scsi_cmnd *srb)
 	struct us_data *us = host_to_us(srb->device->host);
 	int result;
 
-	usb_stor_dbg(us, "%s called\n", __func__);
-
+	US_DEBUGP("%s called\n", __func__);
 	result = usb_stor_port_reset(us);
 	return result < 0 ? FAILED : SUCCESS;
 }
@@ -463,19 +415,24 @@ void usb_stor_report_bus_reset(struct us_data *us)
  * /proc/scsi/ functions
  ***********************************************************************/
 
-static int write_info(struct Scsi_Host *host, char *buffer, int length)
-{
-	/* if someone is sending us data, just throw it away */
-	return length;
-}
+/* we use this macro to help us write into the buffer */
+#undef SPRINTF
+#define SPRINTF(args...) \
+	do { if (pos < buffer+length) pos += sprintf(pos, ## args); } while (0)
 
-static int show_info (struct seq_file *m, struct Scsi_Host *host)
+static int proc_info (struct Scsi_Host *host, char *buffer,
+		char **start, off_t offset, int length, int inout)
 {
 	struct us_data *us = host_to_us(host);
+	char *pos = buffer;
 	const char *string;
 
+	/* if someone is sending us data, just throw it away */
+	if (inout)
+		return length;
+
 	/* print the controller name */
-	seq_printf(m, "   Host scsi%d: usb-storage\n", host->host_no);
+	SPRINTF("   Host scsi%d: usb-storage\n", host->host_no);
 
 	/* print product, vendor, and serial number strings */
 	if (us->pusb_dev->manufacturer)
@@ -484,33 +441,47 @@ static int show_info (struct seq_file *m, struct Scsi_Host *host)
 		string = us->unusual_dev->vendorName;
 	else
 		string = "Unknown";
-	seq_printf(m, "       Vendor: %s\n", string);
+	SPRINTF("       Vendor: %s\n", string);
 	if (us->pusb_dev->product)
 		string = us->pusb_dev->product;
 	else if (us->unusual_dev->productName)
 		string = us->unusual_dev->productName;
 	else
 		string = "Unknown";
-	seq_printf(m, "      Product: %s\n", string);
+	SPRINTF("      Product: %s\n", string);
 	if (us->pusb_dev->serial)
 		string = us->pusb_dev->serial;
 	else
 		string = "None";
-	seq_printf(m, "Serial Number: %s\n", string);
+	SPRINTF("Serial Number: %s\n", string);
 
 	/* show the protocol and transport */
-	seq_printf(m, "     Protocol: %s\n", us->protocol_name);
-	seq_printf(m, "    Transport: %s\n", us->transport_name);
+	SPRINTF("     Protocol: %s\n", us->protocol_name);
+	SPRINTF("    Transport: %s\n", us->transport_name);
 
 	/* show the device flags */
-	seq_printf(m, "       Quirks:");
+	if (pos < buffer + length) {
+		pos += sprintf(pos, "       Quirks:");
 
 #define US_FLAG(name, value) \
-	if (us->fflags & value) seq_printf(m, " " #name);
+	if (us->fflags & value) pos += sprintf(pos, " " #name);
 US_DO_ALL_FLAGS
 #undef US_FLAG
-	seq_putc(m, '\n');
-	return 0;
+
+		*(pos++) = '\n';
+	}
+
+	/*
+	 * Calculate start of next buffer, and return value.
+	 */
+	*start = buffer + offset;
+
+	if ((pos - buffer) < offset)
+		return (0);
+	else if ((pos - buffer - offset) < length)
+		return (pos - buffer - offset);
+	else
+		return (length);
 }
 
 /***********************************************************************
@@ -518,7 +489,7 @@ US_DO_ALL_FLAGS
  ***********************************************************************/
 
 /* Output routine for the sysfs max_sectors file */
-static ssize_t max_sectors_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t show_max_sectors(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct scsi_device *sdev = to_scsi_device(dev);
 
@@ -526,7 +497,7 @@ static ssize_t max_sectors_show(struct device *dev, struct device_attribute *att
 }
 
 /* Input routine for the sysfs max_sectors file */
-static ssize_t max_sectors_store(struct device *dev, struct device_attribute *attr, const char *buf,
+static ssize_t store_max_sectors(struct device *dev, struct device_attribute *attr, const char *buf,
 		size_t count)
 {
 	struct scsi_device *sdev = to_scsi_device(dev);
@@ -536,54 +507,26 @@ static ssize_t max_sectors_store(struct device *dev, struct device_attribute *at
 		blk_queue_max_hw_sectors(sdev->request_queue, ms);
 		return count;
 	}
-	return -EINVAL;
-}
-static DEVICE_ATTR_RW(max_sectors);
-
-#if defined (CONFIG_AVM_USB_PM)
-/* Output routine for the sysfs max_spinup_ms file */
-static ssize_t max_spinup_ms_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct us_data *us = host_to_us(dev_to_shost(dev));
-
-	return sprintf(buf, "%u\n", us->max_spinup_ms);
+	return -EINVAL;	
 }
 
-/* Input routine for the sysfs max_sectors file */
-static ssize_t max_spinup_ms_store(struct device *dev, struct device_attribute *attr, const char *buf,
-		size_t count)
-{
-	struct us_data *us = host_to_us(dev_to_shost(dev));
-	unsigned int ms;
-
-	if (sscanf(buf, "%u", &ms) > 0) {
-		us->max_spinup_ms = ms;
-		return count;
-	}
-	return -EINVAL;
-}
-
-static DEVICE_ATTR_RW(max_spinup_ms);
-#endif
+static DEVICE_ATTR(max_sectors, S_IRUGO | S_IWUSR, show_max_sectors,
+		store_max_sectors);
 
 static struct device_attribute *sysfs_device_attr_list[] = {
-	&dev_attr_max_sectors,
-#if defined (CONFIG_AVM_USB_PM)
-	&dev_attr_max_spinup_ms,
-#endif
-	NULL,
-};
+		&dev_attr_max_sectors,
+		NULL,
+		};
 
 /*
  * this defines our host template, with which we'll allocate hosts
  */
 
-static const struct scsi_host_template usb_stor_host_template = {
+struct scsi_host_template usb_stor_host_template = {
 	/* basic userland interface stuff */
 	.name =				"usb-storage",
 	.proc_name =			"usb-storage",
-	.show_info =			show_info,
-	.write_info =			write_info,
+	.proc_info =			proc_info,
 	.info =				host_info,
 
 	/* command interface -- queued only */
@@ -596,19 +539,19 @@ static const struct scsi_host_template usb_stor_host_template = {
 
 	/* queue commands only, only one command per LUN */
 	.can_queue =			1,
+	.cmd_per_lun =			1,
 
 	/* unknown initiator id */
 	.this_id =			-1,
 
 	.slave_alloc =			slave_alloc,
 	.slave_configure =		slave_configure,
-	.target_alloc =			target_alloc,
 
 	/* lots of sg segments can be handled */
 	.sg_tablesize =			SCSI_MAX_SG_CHAIN_SEGMENTS,
 
-#if 1 
-	/* == AVM/VGJ 20160725 - Transfer speed optimization == */
+#if defined (CONFIG_AVM_KERNEL)
+	/* == AVM/WKR 20160914 - further transfer speed optimization == */
 	/* limit the total size of a transfer to 512 KB to reduce USB irqs */
 	.max_sectors =                  1024,
 #else
@@ -634,16 +577,6 @@ static const struct scsi_host_template usb_stor_host_template = {
 	/* module management */
 	.module =			THIS_MODULE
 };
-
-void usb_stor_host_template_init(struct scsi_host_template *sht,
-				 const char *name, struct module *owner)
-{
-	*sht = usb_stor_host_template;
-	sht->name = name;
-	sht->proc_name = name;
-	sht->module = owner;
-}
-EXPORT_SYMBOL_GPL(usb_stor_host_template_init);
 
 /* To Report "Illegal Request: Invalid Field in CDB */
 unsigned char usb_stor_sense_invalidCDB[18] = {

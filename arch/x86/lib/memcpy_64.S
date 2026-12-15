@@ -1,17 +1,9 @@
 /* Copyright 2002 Andi Kleen */
 
 #include <linux/linkage.h>
-#include <asm/cpufeatures.h>
-#include <asm/alternative-asm.h>
 
-/*
- * We build a jump to memcpy_orig by default which gets NOPped out on
- * the majority of x86 CPUs which set REP_GOOD. In addition, CPUs which
- * have the enhanced REP MOVSB/STOSB feature (ERMS), change those NOPs
- * to a jmp to memcpy_erms which does the REP; MOVSB mem copy.
- */
-
-.weak memcpy
+#include <asm/cpufeature.h>
+#include <asm/dwarf2.h>
 
 /*
  * memcpy - Copy a memory block.
@@ -24,46 +16,45 @@
  * Output:
  * rax original destination
  */
-ENTRY(__memcpy)
-ENTRY(memcpy)
-	ALTERNATIVE_2 "jmp memcpy_orig", "", X86_FEATURE_REP_GOOD, \
-		      "jmp memcpy_erms", X86_FEATURE_ERMS
 
+/*
+ * memcpy_c() - fast string ops (REP MOVSQ) based variant.
+ *
+ * This gets patched over the unrolled variant (below) via the
+ * alternative instructions framework:
+ */
+	.section .altinstr_replacement, "ax", @progbits
+.Lmemcpy_c:
 	movq %rdi, %rax
-	movq %rdx, %rcx
-	shrq $3, %rcx
+
+	movl %edx, %ecx
+	shrl $3, %ecx
 	andl $7, %edx
 	rep movsq
 	movl %edx, %ecx
 	rep movsb
 	ret
-ENDPROC(memcpy)
-ENDPROC(__memcpy)
+.Lmemcpy_e:
+	.previous
 
-/*
- * memcpy_erms() - enhanced fast string memcpy. This is faster and
- * simpler than memcpy. Use memcpy_erms when possible.
- */
-ENTRY(memcpy_erms)
-	movq %rdi, %rax
-	movq %rdx, %rcx
-	rep movsb
-	ret
-ENDPROC(memcpy_erms)
-
-ENTRY(memcpy_orig)
+ENTRY(__memcpy)
+ENTRY(memcpy)
+	CFI_STARTPROC
 	movq %rdi, %rax
 
-	cmpq $0x20, %rdx
+	/*
+	 * Use 32bit CMP here to avoid long NOP padding.
+	 */
+	cmp  $0x20, %edx
 	jb .Lhandle_tail
 
 	/*
-	 * We check whether memory false dependence could occur,
+	 * We check whether memory false dependece could occur,
 	 * then jump to corresponding copy mode.
 	 */
 	cmp  %dil, %sil
 	jl .Lcopy_backward
-	subq $0x20, %rdx
+	subl $0x20, %edx
 .Lcopy_forward_loop:
 	subq $0x20,	%rdx
 
@@ -82,7 +73,7 @@ ENTRY(memcpy_orig)
 	movq %r11,	3*8(%rdi)
 	leaq 4*8(%rdi),	%rdi
 	jae  .Lcopy_forward_loop
-	addl $0x20,	%edx
+	addq $0x20,	%rdx
 	jmp  .Lhandle_tail
 
 .Lcopy_backward:
@@ -94,7 +85,7 @@ ENTRY(memcpy_orig)
 	subq $0x20,	%rdx
 	/*
 	 * At most 3 ALU operations in one cycle,
-	 * so append NOPS in the same 16 bytes trunk.
+	 * so append NOPS in the same 16bytes trunk.
 	 */
 	.p2align 4
 .Lcopy_backward_loop:
@@ -114,11 +105,11 @@ ENTRY(memcpy_orig)
 	/*
 	 * Calculate copy position to head.
 	 */
-	addl $0x20,	%edx
+	addq $0x20,	%rdx
 	subq %rdx,	%rsi
 	subq %rdx,	%rdi
 .Lhandle_tail:
-	cmpl $16,	%edx
+	cmpq $16,	%rdx
 	jb   .Lless_16bytes
 
 	/*
@@ -135,7 +126,7 @@ ENTRY(memcpy_orig)
 	retq
 	.p2align 4
 .Lless_16bytes:
-	cmpl $8,	%edx
+	cmpq $8,	%rdx
 	jb   .Lless_8bytes
 	/*
 	 * Move data from 8 bytes to 15 bytes.
@@ -147,7 +138,7 @@ ENTRY(memcpy_orig)
 	retq
 	.p2align 4
 .Lless_8bytes:
-	cmpl $4,	%edx
+	cmpq $4,	%rdx
 	jb   .Lless_3bytes
 
 	/*
@@ -160,20 +151,41 @@ ENTRY(memcpy_orig)
 	retq
 	.p2align 4
 .Lless_3bytes:
-	subl $1, %edx
-	jb .Lend
+	cmpl $0, %edx
+	je .Lend
 	/*
 	 * Move data from 1 bytes to 3 bytes.
 	 */
-	movzbl (%rsi), %ecx
-	jz .Lstore_1byte
-	movzbq 1(%rsi), %r8
-	movzbq (%rsi, %rdx), %r9
-	movb %r8b, 1(%rdi)
-	movb %r9b, (%rdi, %rdx)
-.Lstore_1byte:
-	movb %cl, (%rdi)
+.Lloop_1:
+	movb (%rsi), %r8b
+	movb %r8b, (%rdi)
+	incq %rdi
+	incq %rsi
+	decl %edx
+	jnz .Lloop_1
 
 .Lend:
 	retq
-ENDPROC(memcpy_orig)
+	CFI_ENDPROC
+ENDPROC(memcpy)
+ENDPROC(__memcpy)
+
+	/*
+	 * Some CPUs run faster using the string copy instructions.
+	 * It is also a lot simpler. Use this when possible:
+	 */
+
+	.section .altinstructions, "a"
+	.align 8
+	.quad memcpy
+	.quad .Lmemcpy_c
+	.word X86_FEATURE_REP_GOOD
+
+	/*
+	 * Replace only beginning, memcpy is used to apply alternatives,
+	 * so it is silly to overwrite itself with nops - reboot is the
+	 * only outcome...
+	 */
+	.byte .Lmemcpy_e - .Lmemcpy_c
+	.byte .Lmemcpy_e - .Lmemcpy_c
+	.previous
