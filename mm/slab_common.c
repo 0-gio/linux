@@ -38,7 +38,7 @@
 
 static unsigned int flag_debug_slab_avm_lite;
 static void show_debug_slab_avm_lite(void);
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+#endif
 
 enum slab_state slab_state;
 LIST_HEAD(slab_caches);
@@ -327,7 +327,7 @@ kmem_cache_create_usercopy(const char *name,
 
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
 	flags |= flag_debug_slab_avm_lite;
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+#endif
 
 #ifdef CONFIG_SLUB_DEBUG
 	/*
@@ -1135,8 +1135,13 @@ void dump_unreclaimable_slab(void)
 		return;
 	}
 
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	pr_warn("Unreclaimable slab info:\n");
+	pr_warn("Name                      Used          Total\n");
+#else
 	pr_info("Unreclaimable slab info:\n");
 	pr_info("Name                      Used          Total\n");
+#endif
 
 	list_for_each_entry(s, &slab_caches, list) {
 		if (s->flags & SLAB_RECLAIM_ACCOUNT)
@@ -1145,7 +1150,11 @@ void dump_unreclaimable_slab(void)
 		get_slabinfo(s, &sinfo);
 
 		if (sinfo.num_objs > 0)
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+			pr_warn("%-17s %10luKB %10luKB\n", s->name,
+#else
 			pr_info("%-17s %10luKB %10luKB\n", s->name,
+#endif
 				(sinfo.active_objs * s->size) / 1024,
 				(sinfo.num_objs * s->size) / 1024);
 	}
@@ -1204,8 +1213,6 @@ static int __init slab_proc_init(void)
 }
 module_init(slab_proc_init);
 
-#endif /* CONFIG_SLAB || CONFIG_SLUB_DEBUG */
-
 #if defined(CONFIG_AVM_ENHANCED)
 #define SKIP_SPACES(p)	  while((*p == ' ') || (*p == '\t')) p++
 #define SKIP_NONSPACES(p) while(*p && (*p != ' ') && (*p != '\t')) p++
@@ -1256,9 +1263,10 @@ void show_slab(void) {
 	mutex_unlock(&slab_mutex);
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
 	show_debug_slab_avm_lite();
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+#endif
 }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif /* CONFIG_AVM_ENHANCED */
+#endif /* CONFIG_SLAB || CONFIG_SLUB_DEBUG */
 
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
 /**
@@ -1424,7 +1432,7 @@ int __init avm_proc_debug_slab_avm_lite_init(void) {
 	return 0;
 }
 late_initcall(avm_proc_debug_slab_avm_lite_init);
-#endif /*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+#endif /* CONFIG_DEBUG_SLAB_AVM_LITE */
 
 static __always_inline void *__do_krealloc(const void *p, size_t new_size,
 					   gfp_t flags)

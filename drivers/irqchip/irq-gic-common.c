@@ -10,7 +10,7 @@
 
 #include "irq-gic-common.h"
 
-DEFINE_RAW_SPINLOCK(irq_controller_lock); /* AVM: Make public, used by fiq OS */
+static DEFINE_RAW_SPINLOCK(irq_controller_lock);
 
 void gic_enable_of_quirks(const struct device_node *np,
 			  const struct gic_quirk *quirks, void *data)

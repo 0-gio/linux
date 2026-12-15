@@ -15,10 +15,6 @@
  *					TOS tweaks.
  *		Mike McLagan	:	Routing by source
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014-2019.
-Changed/modified portions - Copyright © 2019, Intel Corporation.
-*/
 
 #include <linux/module.h>
 #include <linux/types.h>
@@ -54,30 +50,23 @@ Changed/modified portions - Copyright © 2019, Intel Corporation.
 #include <linux/bpfilter.h>
 
 /*
-* TI Extension:
-*
-* Function:
-*    ip_cmsg_recv_ti_pktinfo(struct msghdr *msg, struct sk_buff *skb)
-*
-*  Decsription:
-*   The function fills the ti_pktinfo structure for the
-*   sending relevant information to the user 
-*/
- 
+ *	SOL_IP control messages.
+ */
+
 #ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
 static void ip_cmsg_recv_ti_pktinfo(struct msghdr *msg, struct sk_buff *skb)
 {
-    struct ti_pktinfo info;
-    struct ethhdr *ehdr;
-#ifdef CONFIG_TI_META_DATA
-    info.ifcpe_side = skb->ti_meta_info;
-#endif	
-    ehdr = eth_hdr(skb);
-    memcpy( info.mac_addr, ehdr->h_source, sizeof(info.mac_addr));
-#ifdef CONFIG_TI_META_DATA
-    skb->ti_meta_info=0;
-#endif
-    put_cmsg(msg, SOL_IP, TI_IP_PKTINFO, sizeof(info), &info);
+	struct ti_pktinfo info;
+	struct ethhdr *ehdr;
+# ifdef CONFIG_TI_META_DATA
+	info.ifcpe_side = skb->ti_meta_info;
+# endif
+	ehdr = eth_hdr(skb);
+	memcpy( info.mac_addr, ehdr->h_source, sizeof(info.mac_addr));
+# ifdef CONFIG_TI_META_DATA
+	skb->ti_meta_info=0;
+# endif
+	put_cmsg(msg, SOL_IP, TI_IP_PKTINFO, sizeof(info), &info);
 }
 #endif
 
@@ -259,7 +248,7 @@ void ip_cmsg_recv_offset(struct msghdr *msg, struct sock *sk,
 			return;
 	}
 
-	if (flags & IP_CMSG_CHECKSUM) {
+	if (flags & IP_CMSG_CHECKSUM)  {
 		ip_cmsg_recv_checksum(msg, skb, tlen, offset);
 
 		flags &= ~IP_CMSG_CHECKSUM;
@@ -271,12 +260,8 @@ void ip_cmsg_recv_offset(struct msghdr *msg, struct sock *sk,
 		ip_cmsg_recv_fragsize(msg, skb);
 
 #ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-	if (flags & TI_IP_CMSG_PKTINFO) {
+	if (flags & TI_IP_CMSG_PKTINFO)
 		ip_cmsg_recv_ti_pktinfo(msg, skb);
-		flags &= ~TI_IP_CMSG_PKTINFO;
-		if (!flags)
-			return;
-	}
 #endif
 }
 EXPORT_SYMBOL(ip_cmsg_recv_offset);
@@ -372,27 +357,19 @@ int ip_cmsg_send(struct sock *sk, struct msghdr *msg, struct ipcm_cookie *ipc,
 			printk("TI_IP_PKTINFO option is off\n");
 			return -EINVAL;
 #endif
-
 #ifdef CONFIG_TI_META_DATA
 		case TI_IP_META_DATA:
-			{
-				unsigned int* ptr_meta_info;
-
-				/* Validate the length. */
-				if (cmsg->cmsg_len != CMSG_LEN(sizeof(unsigned int)))
-					return -EINVAL;
-
-				/* Store the meta data into the cookie. */
-				ptr_meta_info = (unsigned int *)CMSG_DATA(cmsg);
-				ipc->ti_meta_info = *ptr_meta_info;
-
-				/* Print the Message on the console indicating that the kernel
-				 * succesfully received the meta-data information from user-space. */
+		{
+			unsigned int* ptr_meta_info;
+			if (cmsg->cmsg_len != CMSG_LEN(sizeof(unsigned int)))
+				return -EINVAL;
+			ptr_meta_info = (unsigned int *)CMSG_DATA(cmsg);
+			ipc->ti_meta_info = *ptr_meta_info;
 #ifdef CONFIG_TI_META_DATA_CONSOLE_DUMP
-				printk ("Received Meta-Data:0x%x\n", ipc->ti_meta_info);
+			printk ("Received Meta-Data:0x%x\n", ipc->ti_meta_info);
 #endif /* CONFIG_TI_META_DATA_CONSOLE_DUMP */
-				break;
-			}
+			break;
+		}
 #endif /* CONFIG_TI_META_DATA */
 		default:
 			return -EINVAL;
@@ -1807,9 +1784,6 @@ static int do_ip_getsockopt(struct sock *sk, int level, int optname,
 		}
 #ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
 		if (inet->cmsg_flags & TI_IP_CMSG_PKTINFO) {
-			/* struct ti_pktinfo info;
-			info.ifcpe_side = inet->mc_index;  
-			put_cmsg(&msg, SOL_IP, TI_IP_PKTINFO, sizeof(info), &info); */
 			printk("TI_IP_PKTINFO option is close in this mode\n");
 			return -ENOPROTOOPT;
 		}
