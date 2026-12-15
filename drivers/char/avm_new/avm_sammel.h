@@ -21,6 +21,11 @@ void avm_factory_reset_init(void);
 void set_watchdog_in_progress(void);
 
 /**
+ * avm_page_statistic.c
+ */
+void show_avm_page_statistic(bool complete);
+
+/**
  * avm_oom_status.c
  */
 

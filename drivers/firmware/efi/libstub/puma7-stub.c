@@ -263,11 +263,11 @@ static efi_status_t intel_spi_read_avm_calib_data(efi_puma7_spi_flash_protocol_t
 			return status;
 		}
 
-		if (hdr.head.type == AVM_PROM_CONFIG_NONE) {
+		if (hdr.type == AVM_PROM_CONFIG_NONE) {
 			offset = ALIGN(offset+1, INTEL_SPI_ERASE_SIZ);
 			continue;
 		}
-		if (hdr.head.version != 2) {
+		if (hdr.version != 2) {
 			efi_err("Invalid calibration data at 0x%08lx\n", offset);
 			return EFI_NOT_FOUND;
 		}
@@ -275,7 +275,7 @@ static efi_status_t intel_spi_read_avm_calib_data(efi_puma7_spi_flash_protocol_t
 		offset += sizeof(hdr);
 
 		len = be16_to_cpu(hdr.len);
-		if (hdr.head.type == type)
+		if (hdr.type == type)
 			goto found;
 
 		offset += len;
