@@ -1,1 +1,1 @@
-cmd_net/ieee802154/built-in.o :=  rm -f net/ieee802154/built-in.o; /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ar rcs net/ieee802154/built-in.o
+cmd_net/ieee802154/built-in.o :=  rm -f net/ieee802154/built-in.o; /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_3370-gcc_x86_64/usr/bin/mips-linux-ar rcs net/ieee802154/built-in.o

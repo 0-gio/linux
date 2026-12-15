@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,11 +15,13 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #ifndef _XMAC_H_
 #define _XMAC_H_
 
+#if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN)
 #define CHANNEL_MAX                 8
 #define NO_BUFFER_OFFSET            0
 
@@ -310,11 +312,7 @@ union _cpmac_MAC_Ctrl {
         unsigned int reserved   :22;
     } Bits;
 };
-
-/*--- Function prototypes. ---*/
-unsigned short Cpmac_Rnd(void);
-unsigned int Cpmac_Init(void);
-void cpmac_link_timer(void);
-int cpmac_Poll(void);
+#endif /*--- #if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN) ---*/
 
 #endif /*--- #ifndef _XMAC_H_ ---*/
+
