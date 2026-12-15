@@ -15,7 +15,6 @@
  */
 
 #include <linux/pci.h>
-#include <linux/export.h>
 #include <asm/pci-bridge.h>
 #include <asm/prom.h>
 
@@ -75,7 +74,6 @@ static void of_pci_parse_addrs(struct device_node *node, struct pci_dev *dev)
 {
 	u64 base, size;
 	unsigned int flags;
-	struct pci_bus_region region;
 	struct resource *res;
 	const u32 *addrs;
 	u32 i;
@@ -107,11 +105,10 @@ static void of_pci_parse_addrs(struct device_node *node, struct pci_dev *dev)
 			printk(KERN_ERR "PCI: bad cfg reg num 0x%x\n", i);
 			continue;
 		}
+		res->start = base;
+		res->end = base + size - 1;
 		res->flags = flags;
 		res->name = pci_name(dev);
-		region.start = base;
-		region.end = base + size - 1;
-		pcibios_bus_to_resource(dev, res, &region);
 	}
 }
 
@@ -138,7 +135,7 @@ struct pci_dev *of_create_pci_dev(struct device_node *node,
 	pr_debug("    create device, devfn: %x, type: %s\n", devfn, type);
 
 	dev->bus = bus;
-	dev->dev.of_node = of_node_get(node);
+	dev->sysdata = node;
 	dev->dev.parent = bus->bridge;
 	dev->dev.bus = &pci_bus_type;
 	dev->devfn = devfn;
@@ -198,19 +195,19 @@ EXPORT_SYMBOL(of_create_pci_dev);
 
 /**
  * of_scan_pci_bridge - Set up a PCI bridge and scan for child nodes
+ * @node: device tree node of bridge
  * @dev: pci_dev structure for the bridge
  *
  * of_scan_bus() calls this routine for each PCI bridge that it finds, and
  * this routine in turn call of_scan_bus() recusively to scan for more child
  * devices.
  */
-void of_scan_pci_bridge(struct pci_dev *dev)
+void __devinit of_scan_pci_bridge(struct device_node *node,
+				  struct pci_dev *dev)
 {
-	struct device_node *node = dev->dev.of_node;
 	struct pci_bus *bus;
 	const u32 *busrange, *ranges;
 	int len, i, mode;
-	struct pci_bus_region region;
 	struct resource *res;
 	unsigned int flags;
 	u64 size;
@@ -239,8 +236,9 @@ void of_scan_pci_bridge(struct pci_dev *dev)
 	}
 
 	bus->primary = dev->bus->number;
-	pci_bus_insert_busn_res(bus, busrange[0], busrange[1]);
+	bus->subordinate = busrange[1];
 	bus->bridge_ctl = 0;
+	bus->sysdata = node;
 
 	/* parse ranges property */
 	/* PCI #address-cells == 3 and #size-cells == 2 always */
@@ -272,10 +270,9 @@ void of_scan_pci_bridge(struct pci_dev *dev)
 			res = bus->resource[i];
 			++i;
 		}
+		res->start = of_read_number(&ranges[1], 2);
+		res->end = res->start + size - 1;
 		res->flags = flags;
-		region.start = of_read_number(&ranges[1], 2);
-		region.end = region.start + size - 1;
-		pcibios_bus_to_resource(dev, res, &region);
 	}
 	sprintf(bus->name, "PCI Bus %04x:%02x", pci_domain_nr(bus),
 		bus->number);
@@ -299,8 +296,8 @@ EXPORT_SYMBOL(of_scan_pci_bridge);
  * @bus: pci_bus structure for the PCI bus
  * @rescan_existing: Flag indicating bus has already been set up
  */
-static void __of_scan_bus(struct device_node *node, struct pci_bus *bus,
-			  int rescan_existing)
+static void __devinit __of_scan_bus(struct device_node *node,
+				    struct pci_bus *bus, int rescan_existing)
 {
 	struct device_node *child;
 	const u32 *reg;
@@ -338,7 +335,9 @@ static void __of_scan_bus(struct device_node *node, struct pci_bus *bus,
 	list_for_each_entry(dev, &bus->devices, bus_list) {
 		if (dev->hdr_type == PCI_HEADER_TYPE_BRIDGE ||
 		    dev->hdr_type == PCI_HEADER_TYPE_CARDBUS) {
-			of_scan_pci_bridge(dev);
+			struct device_node *child = pci_device_to_OF_node(dev);
+			if (child)
+				of_scan_pci_bridge(child, dev);
 		}
 	}
 }
@@ -348,7 +347,8 @@ static void __of_scan_bus(struct device_node *node, struct pci_bus *bus,
  * @node: device tree node for the PCI bus
  * @bus: pci_bus structure for the PCI bus
  */
-void of_scan_bus(struct device_node *node, struct pci_bus *bus)
+void __devinit of_scan_bus(struct device_node *node,
+			   struct pci_bus *bus)
 {
 	__of_scan_bus(node, bus, 0);
 }
@@ -362,7 +362,8 @@ EXPORT_SYMBOL_GPL(of_scan_bus);
  * Same as of_scan_bus, but for a pci_bus structure that has already been
  * setup.
  */
-void of_rescan_bus(struct device_node *node, struct pci_bus *bus)
+void __devinit of_rescan_bus(struct device_node *node,
+			     struct pci_bus *bus)
 {
 	__of_scan_bus(node, bus, 1);
 }

@@ -239,7 +239,7 @@ static int qib_user_sdma_num_pages(const struct iovec *iov)
 }
 
 /*
- * Truncate length to page boundary.
+ * Truncate length to page boundry.
  */
 static int qib_user_sdma_page_length(unsigned long addr, unsigned long len)
 {
@@ -284,7 +284,8 @@ static int qib_user_sdma_pin_pages(const struct qib_devdata *dd,
 	int j;
 	int ret;
 
-	ret = get_user_pages_fast(addr, npages, 0, pages);
+	ret = get_user_pages(current, current->mm, addr,
+			     npages, 0, 1, pages, NULL);
 
 	if (ret != npages) {
 		int i;
@@ -381,7 +382,6 @@ static void qib_user_sdma_free_pkt_list(struct device *dev,
 
 		kmem_cache_free(pq->pkt_slab, pkt);
 	}
-	INIT_LIST_HEAD(list);
 }
 
 /*
@@ -829,7 +829,10 @@ int qib_user_sdma_writev(struct qib_ctxtdata *rcd,
 	while (dim) {
 		const int mxp = 8;
 
+		down_write(&current->mm->mmap_sem);
 		ret = qib_user_sdma_queue_pkts(dd, pq, &list, iov, dim, mxp);
+		up_write(&current->mm->mmap_sem);
+
 		if (ret <= 0)
 			goto done_unlock;
 		else {

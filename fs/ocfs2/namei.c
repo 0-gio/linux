@@ -42,6 +42,7 @@
 #include <linux/highmem.h>
 #include <linux/quotaops.h>
 
+#define MLOG_MASK_PREFIX ML_NAMEI
 #include <cluster/masklog.h>
 
 #include "ocfs2.h"
@@ -62,7 +63,6 @@
 #include "uptodate.h"
 #include "xattr.h"
 #include "acl.h"
-#include "ocfs2_trace.h"
 
 #include "buffer_head_io.h"
 
@@ -98,7 +98,7 @@ static int ocfs2_create_symlink_data(struct ocfs2_super *osb,
 #define OCFS2_ORPHAN_NAMELEN ((int)(2 * sizeof(u64)))
 
 static struct dentry *ocfs2_lookup(struct inode *dir, struct dentry *dentry,
-				   unsigned int flags)
+				   struct nameidata *nd)
 {
 	int status;
 	u64 blkno;
@@ -106,14 +106,16 @@ static struct dentry *ocfs2_lookup(struct inode *dir, struct dentry *dentry,
 	struct dentry *ret;
 	struct ocfs2_inode_info *oi;
 
-	trace_ocfs2_lookup(dir, dentry, dentry->d_name.len,
-			   dentry->d_name.name,
-			   (unsigned long long)OCFS2_I(dir)->ip_blkno, 0);
+	mlog_entry("(0x%p, 0x%p, '%.*s')\n", dir, dentry,
+		   dentry->d_name.len, dentry->d_name.name);
 
 	if (dentry->d_name.len > OCFS2_MAX_FILENAME_LEN) {
 		ret = ERR_PTR(-ENAMETOOLONG);
 		goto bail;
 	}
+
+	mlog(0, "find name %.*s in directory %llu\n", dentry->d_name.len,
+	     dentry->d_name.name, (unsigned long long)OCFS2_I(dir)->ip_blkno);
 
 	status = ocfs2_inode_lock_nested(dir, NULL, 0, OI_LS_PARENT);
 	if (status < 0) {
@@ -145,6 +147,7 @@ static struct dentry *ocfs2_lookup(struct inode *dir, struct dentry *dentry,
 	spin_unlock(&oi->ip_lock);
 
 bail_add:
+	dentry->d_op = &ocfs2_dentry_ops;
 	ret = d_splice_alias(inode, dentry);
 
 	if (inode) {
@@ -168,8 +171,7 @@ bail_add:
 			ret = ERR_PTR(status);
 			goto bail_unlock;
 		}
-	} else
-		ocfs2_dentry_attach_gen(dentry);
+	}
 
 bail_unlock:
 	/* Don't drop the cluster lock until *after* the d_add --
@@ -180,12 +182,12 @@ bail_unlock:
 
 bail:
 
-	trace_ocfs2_lookup_ret(ret);
+	mlog_exit_ptr(ret);
 
 	return ret;
 }
 
-static struct inode *ocfs2_get_init_inode(struct inode *dir, umode_t mode)
+static struct inode *ocfs2_get_init_inode(struct inode *dir, int mode)
 {
 	struct inode *inode;
 
@@ -199,7 +201,9 @@ static struct inode *ocfs2_get_init_inode(struct inode *dir, umode_t mode)
 	 * these are used by the support functions here and in
 	 * callers. */
 	if (S_ISDIR(mode))
-		set_nlink(inode, 2);
+		inode->i_nlink = 2;
+	else
+		inode->i_nlink = 1;
 	inode_init_owner(inode, dir, mode);
 	dquot_initialize(inode);
 	return inode;
@@ -207,7 +211,7 @@ static struct inode *ocfs2_get_init_inode(struct inode *dir, umode_t mode)
 
 static int ocfs2_mknod(struct inode *dir,
 		       struct dentry *dentry,
-		       umode_t mode,
+		       int mode,
 		       dev_t dev)
 {
 	int status = 0;
@@ -231,9 +235,9 @@ static int ocfs2_mknod(struct inode *dir,
 	sigset_t oldset;
 	int did_block_signals = 0;
 
-	trace_ocfs2_mknod(dir, dentry, dentry->d_name.len, dentry->d_name.name,
-			  (unsigned long long)OCFS2_I(dir)->ip_blkno,
-			  (unsigned long)dev, mode);
+	mlog_entry("(0x%p, 0x%p, %d, %lu, '%.*s')\n", dir, dentry, mode,
+		   (unsigned long)dev, dentry->d_name.len,
+		   dentry->d_name.name);
 
 	dquot_initialize(dir);
 
@@ -289,7 +293,7 @@ static int ocfs2_mknod(struct inode *dir,
 	}
 
 	/* get security xattr */
-	status = ocfs2_init_security_get(inode, dir, &dentry->d_name, &si);
+	status = ocfs2_init_security_get(inode, dir, &si);
 	if (status) {
 		if (status == -EOPNOTSUPP)
 			si.enable = 0;
@@ -350,6 +354,10 @@ static int ocfs2_mknod(struct inode *dir,
 		goto leave;
 	did_quota_inode = 1;
 
+	mlog_entry("(0x%p, 0x%p, %d, %lu, '%.*s')\n", dir, dentry,
+		   inode->i_mode, (unsigned long)dev, dentry->d_name.len,
+		   dentry->d_name.name);
+
 	/* do the real work now. */
 	status = ocfs2_mknod_locked(osb, dir, inode, dev,
 				    &new_fe_bh, parent_fe_bh, handle,
@@ -406,6 +414,7 @@ static int ocfs2_mknod(struct inode *dir,
 		mlog_errno(status);
 		goto leave;
 	}
+	dentry->d_op = &ocfs2_dentry_ops;
 
 	status = ocfs2_add_entry(handle, dentry, inode,
 				 OCFS2_I(inode)->ip_blkno, parent_fe_bh,
@@ -427,6 +436,9 @@ leave:
 	ocfs2_inode_unlock(dir, 1);
 	if (did_block_signals)
 		ocfs2_unblock_signals(&oldset);
+
+	if (status == -ENOSPC)
+		mlog(0, "Disk is full\n");
 
 	brelse(new_fe_bh);
 	brelse(parent_fe_bh);
@@ -455,8 +467,7 @@ leave:
 		iput(inode);
 	}
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 
 	return status;
 }
@@ -512,8 +523,8 @@ static int __ocfs2_mknod_locked(struct inode *dir,
 	fe->i_suballoc_loc = cpu_to_le64(suballoc_loc);
 	fe->i_suballoc_bit = cpu_to_le16(suballoc_bit);
 	fe->i_suballoc_slot = cpu_to_le16(inode_ac->ac_alloc_slot);
-	fe->i_uid = cpu_to_le32(i_uid_read(inode));
-	fe->i_gid = cpu_to_le32(i_gid_read(inode));
+	fe->i_uid = cpu_to_le32(inode->i_uid);
+	fe->i_gid = cpu_to_le32(inode->i_gid);
 	fe->i_mode = cpu_to_le16(inode->i_mode);
 	if (S_ISCHR(inode->i_mode) || S_ISBLK(inode->i_mode))
 		fe->id1.dev1.i_rdev = cpu_to_le64(huge_encode_dev(dev));
@@ -567,8 +578,7 @@ leave:
 		}
 	}
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 	return status;
 }
 
@@ -602,31 +612,29 @@ static int ocfs2_mknod_locked(struct ocfs2_super *osb,
 
 static int ocfs2_mkdir(struct inode *dir,
 		       struct dentry *dentry,
-		       umode_t mode)
+		       int mode)
 {
 	int ret;
 
-	trace_ocfs2_mkdir(dir, dentry, dentry->d_name.len, dentry->d_name.name,
-			  OCFS2_I(dir)->ip_blkno, mode);
+	mlog_entry("(0x%p, 0x%p, %d, '%.*s')\n", dir, dentry, mode,
+		   dentry->d_name.len, dentry->d_name.name);
 	ret = ocfs2_mknod(dir, dentry, mode | S_IFDIR, 0);
-	if (ret)
-		mlog_errno(ret);
+	mlog_exit(ret);
 
 	return ret;
 }
 
 static int ocfs2_create(struct inode *dir,
 			struct dentry *dentry,
-			umode_t mode,
-			bool excl)
+			int mode,
+			struct nameidata *nd)
 {
 	int ret;
 
-	trace_ocfs2_create(dir, dentry, dentry->d_name.len, dentry->d_name.name,
-			   (unsigned long long)OCFS2_I(dir)->ip_blkno, mode);
+	mlog_entry("(0x%p, 0x%p, %d, '%.*s')\n", dir, dentry, mode,
+		   dentry->d_name.len, dentry->d_name.name);
 	ret = ocfs2_mknod(dir, dentry, mode | S_IFREG, 0);
-	if (ret)
-		mlog_errno(ret);
+	mlog_exit(ret);
 
 	return ret;
 }
@@ -645,9 +653,9 @@ static int ocfs2_link(struct dentry *old_dentry,
 	struct ocfs2_dir_lookup_result lookup = { NULL, };
 	sigset_t oldset;
 
-	trace_ocfs2_link((unsigned long long)OCFS2_I(inode)->ip_blkno,
-			 old_dentry->d_name.len, old_dentry->d_name.name,
-			 dentry->d_name.len, dentry->d_name.name);
+	mlog_entry("(inode=%lu, old='%.*s' new='%.*s')\n", inode->i_ino,
+		   old_dentry->d_name.len, old_dentry->d_name.name,
+		   dentry->d_name.len, dentry->d_name.name);
 
 	if (S_ISDIR(inode->i_mode))
 		return -EPERM;
@@ -733,7 +741,8 @@ static int ocfs2_link(struct dentry *old_dentry,
 		goto out_commit;
 	}
 
-	ihold(inode);
+	atomic_inc(&inode->i_count);
+	dentry->d_op = &ocfs2_dentry_ops;
 	d_instantiate(dentry, inode);
 
 out_commit:
@@ -750,8 +759,7 @@ out:
 
 	ocfs2_free_dir_lookup_result(&lookup);
 
-	if (err)
-		mlog_errno(err);
+	mlog_exit(err);
 
 	return err;
 }
@@ -803,17 +811,19 @@ static int ocfs2_unlink(struct inode *dir,
 	struct ocfs2_dir_lookup_result lookup = { NULL, };
 	struct ocfs2_dir_lookup_result orphan_insert = { NULL, };
 
-	trace_ocfs2_unlink(dir, dentry, dentry->d_name.len,
-			   dentry->d_name.name,
-			   (unsigned long long)OCFS2_I(dir)->ip_blkno,
-			   (unsigned long long)OCFS2_I(inode)->ip_blkno);
+	mlog_entry("(0x%p, 0x%p, '%.*s')\n", dir, dentry,
+		   dentry->d_name.len, dentry->d_name.name);
 
 	dquot_initialize(dir);
 
 	BUG_ON(dentry->d_parent->d_inode != dir);
 
-	if (inode == osb->root_inode)
+	mlog(0, "ino = %llu\n", (unsigned long long)OCFS2_I(inode)->ip_blkno);
+
+	if (inode == osb->root_inode) {
+		mlog(0, "Cannot delete the root directory\n");
 		return -EPERM;
+	}
 
 	status = ocfs2_inode_lock_nested(dir, &parent_node_bh, 1,
 					 OI_LS_PARENT);
@@ -835,10 +845,9 @@ static int ocfs2_unlink(struct inode *dir,
 	if (OCFS2_I(inode)->ip_blkno != blkno) {
 		status = -ENOENT;
 
-		trace_ocfs2_unlink_noent(
-				(unsigned long long)OCFS2_I(inode)->ip_blkno,
-				(unsigned long long)blkno,
-				OCFS2_I(inode)->ip_flags);
+		mlog(0, "ip_blkno %llu != dirent blkno %llu ip_flags = %x\n",
+		     (unsigned long long)OCFS2_I(inode)->ip_blkno,
+		     (unsigned long long)blkno, OCFS2_I(inode)->ip_flags);
 		goto leave;
 	}
 
@@ -947,8 +956,7 @@ leave:
 	ocfs2_free_dir_lookup_result(&orphan_insert);
 	ocfs2_free_dir_lookup_result(&lookup);
 
-	if (status && (status != -ENOTEMPTY))
-		mlog_errno(status);
+	mlog_exit(status);
 
 	return status;
 }
@@ -969,8 +977,9 @@ static int ocfs2_double_lock(struct ocfs2_super *osb,
 	struct buffer_head **tmpbh;
 	struct inode *tmpinode;
 
-	trace_ocfs2_double_lock((unsigned long long)oi1->ip_blkno,
-				(unsigned long long)oi2->ip_blkno);
+	mlog_entry("(inode1 = %llu, inode2 = %llu)\n",
+		   (unsigned long long)oi1->ip_blkno,
+		   (unsigned long long)oi2->ip_blkno);
 
 	if (*bh1)
 		*bh1 = NULL;
@@ -981,6 +990,7 @@ static int ocfs2_double_lock(struct ocfs2_super *osb,
 	if (oi1->ip_blkno != oi2->ip_blkno) {
 		if (oi1->ip_blkno < oi2->ip_blkno) {
 			/* switch id1 and id2 around */
+			mlog(0, "switching them around...\n");
 			tmpbh = bh2;
 			bh2 = bh1;
 			bh1 = tmpbh;
@@ -1006,23 +1016,15 @@ static int ocfs2_double_lock(struct ocfs2_super *osb,
 		 * An error return must mean that no cluster locks
 		 * were held on function exit.
 		 */
-		if (oi1->ip_blkno != oi2->ip_blkno) {
+		if (oi1->ip_blkno != oi2->ip_blkno)
 			ocfs2_inode_unlock(inode2, 1);
-			brelse(*bh2);
-			*bh2 = NULL;
-		}
 
 		if (status != -ENOENT)
 			mlog_errno(status);
 	}
 
-	trace_ocfs2_double_lock_end(
-			(unsigned long long)OCFS2_I(inode1)->ip_blkno,
-			(unsigned long long)OCFS2_I(inode2)->ip_blkno);
-
 bail:
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 	return status;
 }
 
@@ -1053,7 +1055,7 @@ static int ocfs2_rename(struct inode *old_dir,
 	handle_t *handle = NULL;
 	struct buffer_head *old_dir_bh = NULL;
 	struct buffer_head *new_dir_bh = NULL;
-	u32 old_dir_nlink = old_dir->i_nlink;
+	nlink_t old_dir_nlink = old_dir->i_nlink;
 	struct ocfs2_dinode *old_di;
 	struct ocfs2_dir_lookup_result old_inode_dot_dot_res = { NULL, };
 	struct ocfs2_dir_lookup_result target_lookup_res = { NULL, };
@@ -1064,9 +1066,10 @@ static int ocfs2_rename(struct inode *old_dir,
 	/* At some point it might be nice to break this function up a
 	 * bit. */
 
-	trace_ocfs2_rename(old_dir, old_dentry, new_dir, new_dentry,
-			   old_dentry->d_name.len, old_dentry->d_name.name,
-			   new_dentry->d_name.len, new_dentry->d_name.name);
+	mlog_entry("(0x%p, 0x%p, 0x%p, 0x%p, from='%.*s' to='%.*s')\n",
+		   old_dir, old_dentry, new_dir, new_dentry,
+		   old_dentry->d_name.len, old_dentry->d_name.name,
+		   new_dentry->d_name.len, new_dentry->d_name.name);
 
 	dquot_initialize(old_dir);
 	dquot_initialize(new_dir);
@@ -1223,15 +1226,16 @@ static int ocfs2_rename(struct inode *old_dir,
 		if (!new_inode) {
 			status = -EACCES;
 
-			trace_ocfs2_rename_target_exists(new_dentry->d_name.len,
-						new_dentry->d_name.name);
+			mlog(0, "We found an inode for name %.*s but VFS "
+			     "didn't give us one.\n", new_dentry->d_name.len,
+			     new_dentry->d_name.name);
 			goto bail;
 		}
 
 		if (OCFS2_I(new_inode)->ip_blkno != newfe_blkno) {
 			status = -EACCES;
 
-			trace_ocfs2_rename_disagree(
+			mlog(0, "Inode %llu and dir %llu disagree. flags = %x\n",
 			     (unsigned long long)OCFS2_I(new_inode)->ip_blkno,
 			     (unsigned long long)newfe_blkno,
 			     OCFS2_I(new_inode)->ip_flags);
@@ -1254,7 +1258,8 @@ static int ocfs2_rename(struct inode *old_dir,
 
 		newfe = (struct ocfs2_dinode *) newfe_bh->b_data;
 
-		trace_ocfs2_rename_over_existing(
+		mlog(0, "aha rename over existing... new_blkno=%llu "
+		     "newfebh=%p bhblocknr=%llu\n",
 		     (unsigned long long)newfe_blkno, newfe_bh, newfe_bh ?
 		     (unsigned long long)newfe_bh->b_blocknr : 0ULL);
 
@@ -1377,7 +1382,7 @@ static int ocfs2_rename(struct inode *old_dir,
 	}
 
 	if (new_inode) {
-		drop_nlink(new_inode);
+		new_inode->i_nlink--;
 		new_inode->i_ctime = CURRENT_TIME;
 	}
 	old_dir->i_ctime = old_dir->i_mtime = CURRENT_TIME;
@@ -1385,9 +1390,9 @@ static int ocfs2_rename(struct inode *old_dir,
 	if (update_dot_dot) {
 		status = ocfs2_update_entry(old_inode, handle,
 					    &old_inode_dot_dot_res, new_dir);
-		drop_nlink(old_dir);
+		old_dir->i_nlink--;
 		if (new_inode) {
-			drop_nlink(new_inode);
+			new_inode->i_nlink--;
 		} else {
 			inc_nlink(new_dir);
 			mark_inode_dirty(new_dir);
@@ -1470,8 +1475,7 @@ bail:
 	brelse(old_dir_bh);
 	brelse(new_dir_bh);
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 
 	return status;
 }
@@ -1496,8 +1500,9 @@ static int ocfs2_create_symlink_data(struct ocfs2_super *osb,
 	 * write i_size + 1 bytes. */
 	blocks = (bytes_left + sb->s_blocksize - 1) >> sb->s_blocksize_bits;
 
-	trace_ocfs2_create_symlink_data((unsigned long long)inode->i_blocks,
-					i_size_read(inode), blocks);
+	mlog_entry("i_blocks = %llu, i_size = %llu, blocks = %d\n",
+			(unsigned long long)inode->i_blocks,
+			i_size_read(inode), blocks);
 
 	/* Sanity check -- make sure we're going to fit. */
 	if (bytes_left >
@@ -1573,8 +1578,7 @@ bail:
 		kfree(bhs);
 	}
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 	return status;
 }
 
@@ -1605,8 +1609,8 @@ static int ocfs2_symlink(struct inode *dir,
 	sigset_t oldset;
 	int did_block_signals = 0;
 
-	trace_ocfs2_symlink_begin(dir, dentry, symname,
-				  dentry->d_name.len, dentry->d_name.name);
+	mlog_entry("(0x%p, 0x%p, symname='%s' actual='%.*s')\n", dir,
+		   dentry, symname, dentry->d_name.len, dentry->d_name.name);
 
 	dquot_initialize(dir);
 
@@ -1660,7 +1664,7 @@ static int ocfs2_symlink(struct inode *dir,
 	}
 
 	/* get security xattr */
-	status = ocfs2_init_security_get(inode, dir, &dentry->d_name, &si);
+	status = ocfs2_init_security_get(inode, dir, &si);
 	if (status) {
 		if (status == -EOPNOTSUPP)
 			si.enable = 0;
@@ -1708,10 +1712,9 @@ static int ocfs2_symlink(struct inode *dir,
 		goto bail;
 	did_quota_inode = 1;
 
-	trace_ocfs2_symlink_create(dir, dentry, dentry->d_name.len,
-				   dentry->d_name.name,
-				   (unsigned long long)OCFS2_I(dir)->ip_blkno,
-				   inode->i_mode);
+	mlog_entry("(0x%p, 0x%p, %d, '%.*s')\n", dir, dentry,
+		   inode->i_mode, dentry->d_name.len,
+		   dentry->d_name.name);
 
 	status = ocfs2_mknod_locked(osb, dir, inode,
 				    0, &new_fe_bh, parent_fe_bh, handle,
@@ -1724,16 +1727,15 @@ static int ocfs2_symlink(struct inode *dir,
 	fe = (struct ocfs2_dinode *) new_fe_bh->b_data;
 	inode->i_rdev = 0;
 	newsize = l - 1;
-	inode->i_op = &ocfs2_symlink_inode_operations;
 	if (l > ocfs2_fast_symlink_chars(sb)) {
 		u32 offset = 0;
 
+		inode->i_op = &ocfs2_symlink_inode_operations;
 		status = dquot_alloc_space_nodirty(inode,
 		    ocfs2_clusters_to_bytes(osb->sb, 1));
 		if (status)
 			goto bail;
 		did_quota = 1;
-		inode->i_mapping->a_ops = &ocfs2_aops;
 		status = ocfs2_add_inode_data(osb, inode, &offset, 1, 0,
 					      new_fe_bh,
 					      handle, data_ac, NULL,
@@ -1751,7 +1753,7 @@ static int ocfs2_symlink(struct inode *dir,
 		i_size_write(inode, newsize);
 		inode->i_blocks = ocfs2_inode_sector_count(inode);
 	} else {
-		inode->i_mapping->a_ops = &ocfs2_fast_symlink_aops;
+		inode->i_op = &ocfs2_fast_symlink_inode_operations;
 		memcpy((char *) fe->id2.i_symlink, symname, l);
 		i_size_write(inode, newsize);
 		inode->i_blocks = 0;
@@ -1791,6 +1793,7 @@ static int ocfs2_symlink(struct inode *dir,
 		mlog_errno(status);
 		goto bail;
 	}
+	dentry->d_op = &ocfs2_dentry_ops;
 
 	status = ocfs2_add_entry(handle, dentry, inode,
 				 le64_to_cpu(fe->i_blkno), parent_fe_bh,
@@ -1832,8 +1835,7 @@ bail:
 		iput(inode);
 	}
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 
 	return status;
 }
@@ -1841,6 +1843,8 @@ bail:
 static int ocfs2_blkno_stringify(u64 blkno, char *name)
 {
 	int status, namelen;
+
+	mlog_entry_void();
 
 	namelen = snprintf(name, OCFS2_ORPHAN_NAMELEN + 1, "%016llx",
 			   (long long)blkno);
@@ -1858,12 +1862,12 @@ static int ocfs2_blkno_stringify(u64 blkno, char *name)
 		goto bail;
 	}
 
-	trace_ocfs2_blkno_stringify(blkno, name, namelen);
+	mlog(0, "built filename '%s' for orphan dir (len=%d)\n", name,
+	     namelen);
 
 	status = 0;
 bail:
-	if (status < 0)
-		mlog_errno(status);
+	mlog_exit(status);
 	return status;
 }
 
@@ -1976,8 +1980,7 @@ out:
 		iput(orphan_dir_inode);
 	}
 
-	if (ret)
-		mlog_errno(ret);
+	mlog_exit(ret);
 	return ret;
 }
 
@@ -1994,8 +1997,7 @@ static int ocfs2_orphan_add(struct ocfs2_super *osb,
 	struct ocfs2_dinode *orphan_fe;
 	struct ocfs2_dinode *fe = (struct ocfs2_dinode *) fe_bh->b_data;
 
-	trace_ocfs2_orphan_add_begin(
-				(unsigned long long)OCFS2_I(inode)->ip_blkno);
+	mlog_entry("(inode->i_ino = %lu)\n", inode->i_ino);
 
 	status = ocfs2_read_inode_block(orphan_dir_inode, &orphan_dir_bh);
 	if (status < 0) {
@@ -2017,7 +2019,7 @@ static int ocfs2_orphan_add(struct ocfs2_super *osb,
 	orphan_fe = (struct ocfs2_dinode *) orphan_dir_bh->b_data;
 	if (S_ISDIR(inode->i_mode))
 		ocfs2_add_links_count(orphan_fe, 1);
-	set_nlink(orphan_dir_inode, ocfs2_read_links_count(orphan_fe));
+	orphan_dir_inode->i_nlink = ocfs2_read_links_count(orphan_fe);
 	ocfs2_journal_dirty(handle, orphan_dir_bh);
 
 	status = __ocfs2_add_entry(handle, orphan_dir_inode, name,
@@ -2054,14 +2056,13 @@ static int ocfs2_orphan_add(struct ocfs2_super *osb,
 
 	ocfs2_journal_dirty(handle, fe_bh);
 
-	trace_ocfs2_orphan_add_end((unsigned long long)OCFS2_I(inode)->ip_blkno,
-				   osb->slot_num);
+	mlog(0, "Inode %llu orphaned in slot %d\n",
+	     (unsigned long long)OCFS2_I(inode)->ip_blkno, osb->slot_num);
 
 leave:
 	brelse(orphan_dir_bh);
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 	return status;
 }
 
@@ -2077,15 +2078,17 @@ int ocfs2_orphan_del(struct ocfs2_super *osb,
 	int status = 0;
 	struct ocfs2_dir_lookup_result lookup = { NULL, };
 
+	mlog_entry_void();
+
 	status = ocfs2_blkno_stringify(OCFS2_I(inode)->ip_blkno, name);
 	if (status < 0) {
 		mlog_errno(status);
 		goto leave;
 	}
 
-	trace_ocfs2_orphan_del(
-	     (unsigned long long)OCFS2_I(orphan_dir_inode)->ip_blkno,
-	     name, OCFS2_ORPHAN_NAMELEN);
+	mlog(0, "removing '%s' from orphan dir %llu (namelen=%d)\n",
+	     name, (unsigned long long)OCFS2_I(orphan_dir_inode)->ip_blkno,
+	     OCFS2_ORPHAN_NAMELEN);
 
 	/* find it's spot in the orphan directory */
 	status = ocfs2_find_entry(name, OCFS2_ORPHAN_NAMELEN, orphan_dir_inode,
@@ -2115,19 +2118,18 @@ int ocfs2_orphan_del(struct ocfs2_super *osb,
 	orphan_fe = (struct ocfs2_dinode *) orphan_dir_bh->b_data;
 	if (S_ISDIR(inode->i_mode))
 		ocfs2_add_links_count(orphan_fe, -1);
-	set_nlink(orphan_dir_inode, ocfs2_read_links_count(orphan_fe));
+	orphan_dir_inode->i_nlink = ocfs2_read_links_count(orphan_fe);
 	ocfs2_journal_dirty(handle, orphan_dir_bh);
 
 leave:
 	ocfs2_free_dir_lookup_result(&lookup);
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 	return status;
 }
 
 /**
- * ocfs2_prep_new_orphaned_file() - Prepare the orphan dir to receive a newly
+ * ocfs2_prep_new_orphaned_file() - Prepare the orphan dir to recieve a newly
  * allocated file. This is different from the typical 'add to orphan dir'
  * operation in that the inode does not yet exist. This is a problem because
  * the orphan dir stringifies the inode block number to come up with it's
@@ -2216,7 +2218,7 @@ out:
 
 	brelse(orphan_dir_bh);
 
-	return ret;
+	return 0;
 }
 
 int ocfs2_create_inode_in_orphan(struct inode *dir,
@@ -2281,7 +2283,7 @@ int ocfs2_create_inode_in_orphan(struct inode *dir,
 		goto leave;
 	}
 
-	clear_nlink(inode);
+	inode->i_nlink = 0;
 	/* do the real work now. */
 	status = __ocfs2_mknod_locked(dir, inode,
 				      0, &new_di_bh, parent_di_bh, handle,
@@ -2319,6 +2321,9 @@ leave:
 		iput(orphan_dir);
 	}
 
+	if (status == -ENOSPC)
+		mlog(0, "Disk is full\n");
+
 	if ((status < 0) && inode) {
 		clear_nlink(inode);
 		iput(inode);
@@ -2353,10 +2358,8 @@ int ocfs2_mv_orphaned_inode_to_new(struct inode *dir,
 	struct buffer_head *di_bh = NULL;
 	struct ocfs2_dir_lookup_result lookup = { NULL, };
 
-	trace_ocfs2_mv_orphaned_inode_to_new(dir, dentry,
-				dentry->d_name.len, dentry->d_name.name,
-				(unsigned long long)OCFS2_I(dir)->ip_blkno,
-				(unsigned long long)OCFS2_I(inode)->ip_blkno);
+	mlog_entry("(0x%p, 0x%p, %.*s')\n", dir, dentry,
+		   dentry->d_name.len, dentry->d_name.name);
 
 	status = ocfs2_inode_lock(dir, &parent_di_bh, 1);
 	if (status < 0) {
@@ -2436,7 +2439,7 @@ int ocfs2_mv_orphaned_inode_to_new(struct inode *dir,
 	di = (struct ocfs2_dinode *)di_bh->b_data;
 	le32_add_cpu(&di->i_flags, -OCFS2_ORPHANED_FL);
 	di->i_orphaned_slot = 0;
-	set_nlink(inode, 1);
+	inode->i_nlink = 1;
 	ocfs2_set_links_count(di, inode->i_nlink);
 	ocfs2_journal_dirty(handle, di_bh);
 
@@ -2455,6 +2458,7 @@ int ocfs2_mv_orphaned_inode_to_new(struct inode *dir,
 		goto out_commit;
 	}
 
+	dentry->d_op = &ocfs2_dentry_ops;
 	d_instantiate(dentry, inode);
 	status = 0;
 out_commit:
@@ -2473,8 +2477,7 @@ leave:
 
 	ocfs2_free_dir_lookup_result(&lookup);
 
-	if (status)
-		mlog_errno(status);
+	mlog_exit(status);
 
 	return status;
 }
@@ -2497,5 +2500,4 @@ const struct inode_operations ocfs2_dir_iops = {
 	.listxattr	= ocfs2_listxattr,
 	.removexattr	= generic_removexattr,
 	.fiemap         = ocfs2_fiemap,
-	.get_acl	= ocfs2_iop_get_acl,
 };

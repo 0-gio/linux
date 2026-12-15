@@ -34,14 +34,13 @@
 #include <linux/err.h>
 #include <linux/ftrace.h>
 
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/cpu.h>
 #include <asm/processor.h>
-#include <asm/idle.h>
 #include <asm/r4k-timer.h>
+#include <asm/system.h>
 #include <asm/mmu_context.h>
 #include <asm/time.h>
-#include <asm/setup.h>
 
 #ifdef CONFIG_MIPS_MT_SMTC
 #include <asm/mipsmtregs.h>
@@ -84,7 +83,6 @@ static inline void set_cpu_sibling_map(int cpu)
 }
 
 struct plat_smp_ops *mp_ops;
-EXPORT_SYMBOL(mp_ops);
 
 __cpuinit void register_smp_ops(struct plat_smp_ops *ops)
 {
@@ -104,15 +102,13 @@ asmlinkage __cpuinit void start_secondary(void)
 
 #ifdef CONFIG_MIPS_MT_SMTC
 	/* Only do cpu_probe for first TC of CPU */
-	if ((read_c0_tcbind() & TCBIND_CURTC) != 0)
-		__cpu_name[smp_processor_id()] = __cpu_name[0];
-	else
+	if ((read_c0_tcbind() & TCBIND_CURTC) == 0)
 #endif /* CONFIG_MIPS_MT_SMTC */
 	cpu_probe();
-	per_cpu_trap_init(false);
+	cpu_report();
+	per_cpu_trap_init();
 	mips_clockevent_init();
 	mp_ops->init_secondary();
-	cpu_report();
 
 	/*
 	 * XXX parity protection should be folded in here when it's converted
@@ -126,22 +122,14 @@ asmlinkage __cpuinit void start_secondary(void)
 
 	notify_cpu_starting(cpu);
 
-	set_cpu_online(cpu, true);
-
+	mp_ops->smp_finish();
 	set_cpu_sibling_map(cpu);
 
 	cpu_set(cpu, cpu_callin_map);
 
-	synchronise_count_slave(cpu);
+	synchronise_count_slave();
 
-	/*
-	 * irq will be enabled in ->smp_finish(), enabling it too early
-	 * is dangerous.
-	 */
-	WARN_ON_ONCE(!irqs_disabled());
-	mp_ops->smp_finish();
-
-	cpu_startup_entry(CPUHP_ONLINE);
+	cpu_idle();
 }
 
 /*
@@ -160,7 +148,7 @@ static void stop_this_cpu(void *dummy)
 	/*
 	 * Remove this CPU:
 	 */
-	set_cpu_online(smp_processor_id(), false);
+	cpu_clear(smp_processor_id(), cpu_online_map);
 	for (;;) {
 		if (cpu_wait)
 			(*cpu_wait)();		/* Wait if available. */
@@ -175,6 +163,7 @@ void smp_send_stop(void)
 void __init smp_cpus_done(unsigned int max_cpus)
 {
 	mp_ops->cpus_done();
+	synchronise_count_master();
 }
 
 /* called from main before smp_init() */
@@ -185,21 +174,46 @@ void __init smp_prepare_cpus(unsigned int max_cpus)
 	mp_ops->prepare_cpus(max_cpus);
 	set_cpu_sibling_map(0);
 #ifndef CONFIG_HOTPLUG_CPU
-	init_cpu_present(cpu_possible_mask);
+	init_cpu_present(&cpu_possible_map);
 #endif
 }
 
 /* preload SMP state for boot cpu */
-void smp_prepare_boot_cpu(void)
+void __devinit smp_prepare_boot_cpu(void)
 {
 	set_cpu_possible(0, true);
 	set_cpu_online(0, true);
 	cpu_set(0, cpu_callin_map);
 }
 
-int __cpuinit __cpu_up(unsigned int cpu, struct task_struct *tidle)
+/*
+ * Called once for each "cpu_possible(cpu)".  Needs to spin up the cpu
+ * and keep control until "cpu_online(cpu)" is set.  Note: cpu is
+ * physical, not logical.
+ */
+static struct task_struct *cpu_idle_thread[NR_CPUS];
+
+int __cpuinit __cpu_up(unsigned int cpu)
 {
-	mp_ops->boot_secondary(cpu, tidle);
+	struct task_struct *idle;
+
+	/*
+	 * Processor goes to start_secondary(), sets online flag
+	 * The following code is purely to make sure
+	 * Linux can schedule processes on this slave.
+	 */
+	if (!cpu_idle_thread[cpu]) {
+		idle = fork_idle(cpu);
+		cpu_idle_thread[cpu] = idle;
+
+		if (IS_ERR(idle))
+			panic(KERN_ERR "Fork failed for CPU %d", cpu);
+	} else {
+		idle = cpu_idle_thread[cpu];
+		init_idle(idle, cpu);
+	}
+
+	mp_ops->boot_secondary(cpu, idle);
 
 	/*
 	 * Trust is futile.  We should really have timeouts ...
@@ -207,7 +221,8 @@ int __cpuinit __cpu_up(unsigned int cpu, struct task_struct *tidle)
 	while (!cpu_isset(cpu, cpu_callin_map))
 		udelay(100);
 
-	synchronise_count_master(cpu);
+	cpu_set(cpu, cpu_online_map);
+
 	return 0;
 }
 
@@ -278,12 +293,13 @@ void flush_tlb_mm(struct mm_struct *mm)
 	if ((atomic_read(&mm->mm_users) != 1) || (current->mm != mm)) {
 		smp_on_other_tlbs(flush_tlb_mm_ipi, mm);
 	} else {
+		cpumask_t mask = cpu_online_map;
 		unsigned int cpu;
 
-		for_each_online_cpu(cpu) {
-			if (cpu != smp_processor_id() && cpu_context(cpu, mm))
+		cpu_clear(smp_processor_id(), mask);
+		for_each_cpu_mask(cpu, mask)
+			if (cpu_context(cpu, mm))
 				cpu_context(cpu, mm) = 0;
-		}
 	}
 	local_flush_tlb_mm(mm);
 
@@ -317,12 +333,13 @@ void flush_tlb_range(struct vm_area_struct *vma, unsigned long start, unsigned l
 
 		smp_on_other_tlbs(flush_tlb_range_ipi, &fd);
 	} else {
+		cpumask_t mask = cpu_online_map;
 		unsigned int cpu;
 
-		for_each_online_cpu(cpu) {
-			if (cpu != smp_processor_id() && cpu_context(cpu, mm))
+		cpu_clear(smp_processor_id(), mask);
+		for_each_cpu_mask(cpu, mask)
+			if (cpu_context(cpu, mm))
 				cpu_context(cpu, mm) = 0;
-		}
 	}
 	local_flush_tlb_range(vma, start, end);
 	preempt_enable();
@@ -363,12 +380,13 @@ void flush_tlb_page(struct vm_area_struct *vma, unsigned long page)
 
 		smp_on_other_tlbs(flush_tlb_page_ipi, &fd);
 	} else {
+		cpumask_t mask = cpu_online_map;
 		unsigned int cpu;
 
-		for_each_online_cpu(cpu) {
-			if (cpu != smp_processor_id() && cpu_context(cpu, vma->vm_mm))
+		cpu_clear(smp_processor_id(), mask);
+		for_each_cpu_mask(cpu, mask)
+			if (cpu_context(cpu, vma->vm_mm))
 				cpu_context(cpu, vma->vm_mm) = 0;
-		}
 	}
 	local_flush_tlb_page(vma, page);
 	preempt_enable();
@@ -388,20 +406,3 @@ void flush_tlb_one(unsigned long vaddr)
 
 EXPORT_SYMBOL(flush_tlb_page);
 EXPORT_SYMBOL(flush_tlb_one);
-
-#if defined(CONFIG_KEXEC)
-void (*dump_ipi_function_ptr)(void *) = NULL;
-void dump_send_ipi(void (*dump_ipi_callback)(void *))
-{
-	int i;
-	int cpu = smp_processor_id();
-
-	dump_ipi_function_ptr = dump_ipi_callback;
-	smp_mb();
-	for_each_online_cpu(i)
-		if (i != cpu)
-			mp_ops->send_ipi_single(i, SMP_DUMP);
-
-}
-EXPORT_SYMBOL(dump_send_ipi);
-#endif

@@ -101,22 +101,20 @@ static int platform_pci_resume(struct pci_dev *pdev)
 	return 0;
 }
 
-static int platform_pci_init(struct pci_dev *pdev,
-			     const struct pci_device_id *ent)
+static int __devinit platform_pci_init(struct pci_dev *pdev,
+				       const struct pci_device_id *ent)
 {
 	int i, ret;
-	long ioaddr;
+	long ioaddr, iolen;
 	long mmio_addr, mmio_len;
 	unsigned int max_nr_gframes;
-
-	if (!xen_domain())
-		return -ENODEV;
 
 	i = pci_enable_device(pdev);
 	if (i)
 		return i;
 
 	ioaddr = pci_resource_start(pdev, 0);
+	iolen = pci_resource_len(pdev, 0);
 
 	mmio_addr = pci_resource_start(pdev, 1);
 	mmio_len = pci_resource_len(pdev, 1);
@@ -127,13 +125,19 @@ static int platform_pci_init(struct pci_dev *pdev,
 		goto pci_out;
 	}
 
-	ret = pci_request_region(pdev, 1, DRV_NAME);
-	if (ret < 0)
+	if (request_mem_region(mmio_addr, mmio_len, DRV_NAME) == NULL) {
+		dev_err(&pdev->dev, "MEM I/O resource 0x%lx @ 0x%lx busy\n",
+		       mmio_addr, mmio_len);
+		ret = -EBUSY;
 		goto pci_out;
+	}
 
-	ret = pci_request_region(pdev, 0, DRV_NAME);
-	if (ret < 0)
+	if (request_region(ioaddr, iolen, DRV_NAME) == NULL) {
+		dev_err(&pdev->dev, "I/O resource 0x%lx @ 0x%lx busy\n",
+		       iolen, ioaddr);
+		ret = -EBUSY;
 		goto mem_out;
+	}
 
 	platform_mmio = mmio_addr;
 	platform_mmiolen = mmio_len;
@@ -159,18 +163,21 @@ static int platform_pci_init(struct pci_dev *pdev,
 	if (ret)
 		goto out;
 	xenbus_probe(NULL);
+	ret = xen_setup_shutdown_event();
+	if (ret)
+		goto out;
 	return 0;
 
 out:
-	pci_release_region(pdev, 0);
+	release_region(ioaddr, iolen);
 mem_out:
-	pci_release_region(pdev, 1);
+	release_mem_region(mmio_addr, mmio_len);
 pci_out:
 	pci_disable_device(pdev);
 	return ret;
 }
 
-static struct pci_device_id platform_pci_tbl[] = {
+static struct pci_device_id platform_pci_tbl[] __devinitdata = {
 	{PCI_VENDOR_ID_XEN, PCI_DEVICE_ID_XEN_PLATFORM,
 		PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0},
 	{0,}
@@ -189,6 +196,11 @@ static struct pci_driver platform_driver = {
 
 static int __init platform_pci_module_init(void)
 {
+	/* no unplug has been done, IGNORE hasn't been specified: just
+	 * return now */
+	if (!xen_platform_pci_unplug)
+		return -ENODEV;
+
 	return pci_register_driver(&platform_driver);
 }
 

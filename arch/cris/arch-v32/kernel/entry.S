@@ -31,7 +31,6 @@
 	.globl system_call
 	.globl ret_from_intr
 	.globl ret_from_fork
-	.globl ret_from_kernel_thread
 	.globl resume
 	.globl multiple_interrupt
 	.globl nmi_interrupt
@@ -84,18 +83,6 @@ ret_from_fork:
 	ba  ret_from_sys_call
 	nop
 	.size	ret_from_fork, . - ret_from_fork
-
-	.type	ret_from_kernel_thread,@function
-ret_from_kernel_thread:
-	jsr schedule_tail
-	nop
-	move.d	$r2, $r10
-	jsr	$r1
-	nop
-	moveq	0, $r9			; no syscall restarts, TYVM...
-	ba  ret_from_sys_call
-	nop
-	.size	ret_from_kernel_thread, . - ret_from_kernel_thread
 
 	.type	ret_from_intr,@function
 ret_from_intr:
@@ -195,7 +182,7 @@ _syscall_traced:
 	move.d	$r0, [$sp]
 
 	;; The registers carrying parameters (R10-R13) are intact. The optional
-	;; fifth and sixth parameters is in MOF and SRP respectively. Put them
+	;; fifth and sixth parameters is in MOF and SRP respectivly. Put them
 	;; back on the stack.
 	subq	4, $sp
 	move	$srp, [$sp]
@@ -544,6 +531,15 @@ _ugdb_handle_exception:
 	ba	do_sigtrap		; SIGTRAP the offending process.
 	move.d	[$sp+], $r0		; Restore R0 in delay slot.
 
+	.global kernel_execve
+	.type	kernel_execve,@function
+kernel_execve:
+	move.d __NR_execve, $r9
+	break 13
+	ret
+	nop
+	.size	kernel_execve, . - kernel_execve
+
 	.data
 
 	.section .rodata,"a"
@@ -718,7 +714,7 @@ sys_call_table:
 	.long sys_ni_syscall	/* sys_vm86 */
 	.long sys_ni_syscall	/* Old sys_query_module */
 	.long sys_poll
-	.long sys_ni_syscall	/* Old nfsservctl */
+	.long sys_nfsservctl
 	.long sys_setresgid16	/* 170 */
 	.long sys_getresgid16
 	.long sys_prctl
@@ -884,7 +880,6 @@ sys_call_table:
 	.long sys_inotify_init1
 	.long sys_preadv
 	.long sys_pwritev
-	.long sys_setns			/* 335 */
 
         /*
          * NOTE!! This doesn't have to be exact - we just have

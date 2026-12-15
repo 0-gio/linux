@@ -77,11 +77,6 @@ static inline int ffs(int x)
 	return __builtin_ffs(x);
 }
 
-static inline int fls64(__u64 w)
-{
-	return (sizeof(__u64) * 8) - __builtin_clzll(w);
-}
-
 /**
  * fls - find last set bit in word
  * @x: the word to search
@@ -95,7 +90,12 @@ static inline int fls64(__u64 w)
  */
 static inline int fls(int x)
 {
-	return fls64((unsigned int) x);
+	return (sizeof(int) * 8) - __builtin_clz(x);
+}
+
+static inline int fls64(__u64 w)
+{
+	return (sizeof(__u64) * 8) - __builtin_clzll(w);
 }
 
 static inline unsigned int __arch_hweight32(unsigned int w)
@@ -120,9 +120,8 @@ static inline unsigned long __arch_hweight64(__u64 w)
 
 #include <asm-generic/bitops/const_hweight.h>
 #include <asm-generic/bitops/lock.h>
-#include <asm-generic/bitops/find.h>
 #include <asm-generic/bitops/sched.h>
-#include <asm-generic/bitops/non-atomic.h>
-#include <asm-generic/bitops/le.h>
+#include <asm-generic/bitops/ext2-non-atomic.h>
+#include <asm-generic/bitops/minix.h>
 
 #endif /* _ASM_TILE_BITOPS_H */

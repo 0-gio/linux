@@ -128,24 +128,6 @@ static struct hash_cell *__get_uuid_cell(const char *str)
 	return NULL;
 }
 
-static struct hash_cell *__get_dev_cell(uint64_t dev)
-{
-	struct mapped_device *md;
-	struct hash_cell *hc;
-
-	md = dm_get_md(huge_decode_dev(dev));
-	if (!md)
-		return NULL;
-
-	hc = dm_get_mdptr(md);
-	if (!hc) {
-		dm_put(md);
-		return NULL;
-	}
-
-	return hc;
-}
-
 /*-----------------------------------------------------------------
  * Inserting, removing and renaming a device.
  *---------------------------------------------------------------*/
@@ -313,55 +295,19 @@ retry:
 		DMWARN("remove_all left %d open device(s)", dev_skipped);
 }
 
-/*
- * Set the uuid of a hash_cell that isn't already set.
- */
-static void __set_cell_uuid(struct hash_cell *hc, char *new_uuid)
-{
-	mutex_lock(&dm_hash_cells_mutex);
-	hc->uuid = new_uuid;
-	mutex_unlock(&dm_hash_cells_mutex);
-
-	list_add(&hc->uuid_list, _uuid_buckets + hash_str(new_uuid));
-}
-
-/*
- * Changes the name of a hash_cell and returns the old name for
- * the caller to free.
- */
-static char *__change_cell_name(struct hash_cell *hc, char *new_name)
-{
-	char *old_name;
-
-	/*
-	 * Rename and move the name cell.
-	 */
-	list_del(&hc->name_list);
-	old_name = hc->name;
-
-	mutex_lock(&dm_hash_cells_mutex);
-	hc->name = new_name;
-	mutex_unlock(&dm_hash_cells_mutex);
-
-	list_add(&hc->name_list, _name_buckets + hash_str(new_name));
-
-	return old_name;
-}
-
 static struct mapped_device *dm_hash_rename(struct dm_ioctl *param,
 					    const char *new)
 {
-	char *new_data, *old_name = NULL;
+	char *new_name, *old_name;
 	struct hash_cell *hc;
 	struct dm_table *table;
 	struct mapped_device *md;
-	unsigned change_uuid = (param->flags & DM_UUID_FLAG) ? 1 : 0;
 
 	/*
 	 * duplicate new.
 	 */
-	new_data = kstrdup(new, GFP_KERNEL);
-	if (!new_data)
+	new_name = kstrdup(new, GFP_KERNEL);
+	if (!new_name)
 		return ERR_PTR(-ENOMEM);
 
 	down_write(&_hash_lock);
@@ -369,19 +315,13 @@ static struct mapped_device *dm_hash_rename(struct dm_ioctl *param,
 	/*
 	 * Is new free ?
 	 */
-	if (change_uuid)
-		hc = __get_uuid_cell(new);
-	else
-		hc = __get_name_cell(new);
-
+	hc = __get_name_cell(new);
 	if (hc) {
-		DMWARN("Unable to change %s on mapped device %s to one that "
-		       "already exists: %s",
-		       change_uuid ? "uuid" : "name",
+		DMWARN("asked to rename to an already-existing name %s -> %s",
 		       param->name, new);
 		dm_put(hc->md);
 		up_write(&_hash_lock);
-		kfree(new_data);
+		kfree(new_name);
 		return ERR_PTR(-EBUSY);
 	}
 
@@ -390,30 +330,22 @@ static struct mapped_device *dm_hash_rename(struct dm_ioctl *param,
 	 */
 	hc = __get_name_cell(param->name);
 	if (!hc) {
-		DMWARN("Unable to rename non-existent device, %s to %s%s",
-		       param->name, change_uuid ? "uuid " : "", new);
+		DMWARN("asked to rename a non-existent device %s -> %s",
+		       param->name, new);
 		up_write(&_hash_lock);
-		kfree(new_data);
+		kfree(new_name);
 		return ERR_PTR(-ENXIO);
 	}
 
 	/*
-	 * Does this device already have a uuid?
+	 * rename and move the name cell.
 	 */
-	if (change_uuid && hc->uuid) {
-		DMWARN("Unable to change uuid of mapped device %s to %s "
-		       "because uuid is already set to %s",
-		       param->name, new, hc->uuid);
-		dm_put(hc->md);
-		up_write(&_hash_lock);
-		kfree(new_data);
-		return ERR_PTR(-EINVAL);
-	}
-
-	if (change_uuid)
-		__set_cell_uuid(hc, new_data);
-	else
-		old_name = __change_cell_name(hc, new_data);
+	list_del(&hc->name_list);
+	old_name = hc->name;
+	mutex_lock(&dm_hash_cells_mutex);
+	hc->name = new_name;
+	mutex_unlock(&dm_hash_cells_mutex);
+	list_add(&hc->name_list, _name_buckets + hash_str(new_name));
 
 	/*
 	 * Wake up any dm event waiters.
@@ -736,45 +668,25 @@ static int dev_create(struct dm_ioctl *param, size_t param_size)
  */
 static struct hash_cell *__find_device_hash_cell(struct dm_ioctl *param)
 {
-	struct hash_cell *hc = NULL;
+	struct mapped_device *md;
+	void *mdptr = NULL;
 
-	if (*param->uuid) {
-		if (*param->name || param->dev)
-			return NULL;
+	if (*param->uuid)
+		return __get_uuid_cell(param->uuid);
 
-		hc = __get_uuid_cell(param->uuid);
-		if (!hc)
-			return NULL;
-	} else if (*param->name) {
-		if (param->dev)
-			return NULL;
+	if (*param->name)
+		return __get_name_cell(param->name);
 
-		hc = __get_name_cell(param->name);
-		if (!hc)
-			return NULL;
-	} else if (param->dev) {
-		hc = __get_dev_cell(param->dev);
-		if (!hc)
-			return NULL;
-	} else
-		return NULL;
+	md = dm_get_md(huge_decode_dev(param->dev));
+	if (!md)
+		goto out;
 
-	/*
-	 * Sneakily write in both the name and the uuid
-	 * while we have the cell.
-	 */
-	strlcpy(param->name, hc->name, sizeof(param->name));
-	if (hc->uuid)
-		strlcpy(param->uuid, hc->uuid, sizeof(param->uuid));
-	else
-		param->uuid[0] = '\0';
+	mdptr = dm_get_mdptr(md);
+	if (!mdptr)
+		dm_put(md);
 
-	if (hc->new_map)
-		param->flags |= DM_INACTIVE_PRESENT_FLAG;
-	else
-		param->flags &= ~DM_INACTIVE_PRESENT_FLAG;
-
-	return hc;
+out:
+	return mdptr;
 }
 
 static struct mapped_device *find_device(struct dm_ioctl *param)
@@ -784,8 +696,24 @@ static struct mapped_device *find_device(struct dm_ioctl *param)
 
 	down_read(&_hash_lock);
 	hc = __find_device_hash_cell(param);
-	if (hc)
+	if (hc) {
 		md = hc->md;
+
+		/*
+		 * Sneakily write in both the name and the uuid
+		 * while we have the cell.
+		 */
+		strlcpy(param->name, hc->name, sizeof(param->name));
+		if (hc->uuid)
+			strlcpy(param->uuid, hc->uuid, sizeof(param->uuid));
+		else
+			param->uuid[0] = '\0';
+
+		if (hc->new_map)
+			param->flags |= DM_INACTIVE_PRESENT_FLAG;
+		else
+			param->flags &= ~DM_INACTIVE_PRESENT_FLAG;
+	}
 	up_read(&_hash_lock);
 
 	return md;
@@ -801,7 +729,7 @@ static int dev_remove(struct dm_ioctl *param, size_t param_size)
 	hc = __find_device_hash_cell(param);
 
 	if (!hc) {
-		DMDEBUG_LIMIT("device doesn't appear to be in the dev hash table.");
+		DMWARN("device doesn't appear to be in the dev hash table.");
 		up_write(&_hash_lock);
 		return -ENXIO;
 	}
@@ -813,7 +741,7 @@ static int dev_remove(struct dm_ioctl *param, size_t param_size)
 	 */
 	r = dm_lock_for_deletion(md);
 	if (r) {
-		DMDEBUG_LIMIT("unable to remove open device %s", hc->name);
+		DMWARN("unable to remove open device %s", hc->name);
 		up_write(&_hash_lock);
 		dm_put(md);
 		return r;
@@ -846,24 +774,21 @@ static int invalid_str(char *str, void *end)
 static int dev_rename(struct dm_ioctl *param, size_t param_size)
 {
 	int r;
-	char *new_data = (char *) param + param->data_start;
+	char *new_name = (char *) param + param->data_start;
 	struct mapped_device *md;
-	unsigned change_uuid = (param->flags & DM_UUID_FLAG) ? 1 : 0;
 
-	if (new_data < param->data ||
-	    invalid_str(new_data, (void *) param + param_size) ||
-	    strlen(new_data) > (change_uuid ? DM_UUID_LEN - 1 : DM_NAME_LEN - 1)) {
-		DMWARN("Invalid new mapped device name or uuid string supplied.");
+	if (new_name < param->data ||
+	    invalid_str(new_name, (void *) param + param_size) ||
+	    strlen(new_name) > DM_NAME_LEN - 1) {
+		DMWARN("Invalid new logical volume name supplied.");
 		return -EINVAL;
 	}
 
-	if (!change_uuid) {
-		r = check_name(new_data);
-		if (r)
-			return r;
-	}
+	r = check_name(new_name);
+	if (r)
+		return r;
 
-	md = dm_hash_rename(param, new_data);
+	md = dm_hash_rename(param, new_name);
 	if (IS_ERR(md))
 		return PTR_ERR(md);
 
@@ -880,7 +805,6 @@ static int dev_set_geometry(struct dm_ioctl *param, size_t param_size)
 	struct hd_geometry geometry;
 	unsigned long indata[4];
 	char *geostr = (char *) param + param->data_start;
-	char dummy;
 
 	md = find_device(param);
 	if (!md)
@@ -892,8 +816,8 @@ static int dev_set_geometry(struct dm_ioctl *param, size_t param_size)
 		goto out;
 	}
 
-	x = sscanf(geostr, "%lu %lu %lu %lu%c", indata,
-		   indata + 1, indata + 2, indata + 3, &dummy);
+	x = sscanf(geostr, "%lu %lu %lu %lu", indata,
+		   indata + 1, indata + 2, indata + 3);
 
 	if (x != 4) {
 		DMWARN("Unable to interpret geometry settings.");
@@ -961,7 +885,7 @@ static int do_resume(struct dm_ioctl *param)
 
 	hc = __find_device_hash_cell(param);
 	if (!hc) {
-		DMDEBUG_LIMIT("device doesn't appear to be in the dev hash table.");
+		DMWARN("device doesn't appear to be in the dev hash table.");
 		up_write(&_hash_lock);
 		return -ENXIO;
 	}
@@ -1054,7 +978,6 @@ static void retrieve_status(struct dm_table *table,
 	char *outbuf, *outptr;
 	status_type_t type;
 	size_t remaining, len, used = 0;
-	unsigned status_flags = 0;
 
 	outptr = outbuf = get_result_buffer(param, param_size, &len);
 
@@ -1067,7 +990,6 @@ static void retrieve_status(struct dm_table *table,
 	num_targets = dm_table_get_num_targets(table);
 	for (i = 0; i < num_targets; i++) {
 		struct dm_target *ti = dm_table_get_target(table, i);
-		size_t l;
 
 		remaining = len - (outptr - outbuf);
 		if (remaining <= sizeof(struct dm_target_spec)) {
@@ -1092,19 +1014,14 @@ static void retrieve_status(struct dm_table *table,
 
 		/* Get the status/table string from the target driver */
 		if (ti->type->status) {
-			if (param->flags & DM_NOFLUSH_FLAG)
-				status_flags |= DM_STATUS_NOFLUSH_FLAG;
-			ti->type->status(ti, type, status_flags, outptr, remaining);
+			if (ti->type->status(ti, type, outptr, remaining)) {
+				param->flags |= DM_BUFFER_FULL_FLAG;
+				break;
+			}
 		} else
 			outptr[0] = '\0';
 
-		l = strlen(outptr) + 1;
-		if (l == remaining) {
-			param->flags |= DM_BUFFER_FULL_FLAG;
-			break;
-		}
-
-		outptr += l;
+		outptr += strlen(outptr) + 1;
 		used = param->data_start + (outptr - outbuf);
 
 		outptr = align_ptr(outptr);
@@ -1223,7 +1140,6 @@ static int table_load(struct dm_ioctl *param, size_t param_size)
 	struct hash_cell *hc;
 	struct dm_table *t;
 	struct mapped_device *md;
-	struct target_type *immutable_target_type;
 
 	md = find_device(param);
 	if (!md)
@@ -1236,16 +1152,6 @@ static int table_load(struct dm_ioctl *param, size_t param_size)
 	r = populate_table(t, param, param_size);
 	if (r) {
 		dm_table_destroy(t);
-		goto out;
-	}
-
-	immutable_target_type = dm_get_immutable_target_type(md);
-	if (immutable_target_type &&
-	    (immutable_target_type != dm_table_get_immutable_target_type(t))) {
-		DMWARN("can't replace immutable target type %s",
-		       immutable_target_type->name);
-		dm_table_destroy(t);
-		r = -EINVAL;
 		goto out;
 	}
 
@@ -1306,7 +1212,7 @@ static int table_clear(struct dm_ioctl *param, size_t param_size)
 
 	hc = __find_device_hash_cell(param);
 	if (!hc) {
-		DMDEBUG_LIMIT("device doesn't appear to be in the dev hash table.");
+		DMWARN("device doesn't appear to be in the dev hash table.");
 		up_write(&_hash_lock);
 		return -ENXIO;
 	}
@@ -1414,22 +1320,6 @@ static int table_status(struct dm_ioctl *param, size_t param_size)
 	return 0;
 }
 
-static bool buffer_test_overflow(char *result, unsigned maxlen)
-{
-	return !maxlen || strlen(result) + 1 >= maxlen;
-}
-
-/*
- * Process device-mapper dependent messages.
- * Returns a number <= 1 if message was processed by device mapper.
- * Returns 2 if message should be delivered to the target.
- */
-static int message_for_md(struct mapped_device *md, unsigned argc, char **argv,
-			  char *result, unsigned maxlen)
-{
-	return 2;
-}
-
 /*
  * Pass a message to the target that's at the supplied device offset.
  */
@@ -1441,8 +1331,6 @@ static int target_message(struct dm_ioctl *param, size_t param_size)
 	struct dm_table *table;
 	struct dm_target *ti;
 	struct dm_target_msg *tmsg = (void *) param + param->data_start;
-	size_t maxlen;
-	char *result = get_result_buffer(param, param_size, &maxlen);
 
 	md = find_device(param);
 	if (!md)
@@ -1460,15 +1348,6 @@ static int target_message(struct dm_ioctl *param, size_t param_size)
 		DMWARN("Failed to split target message parameters");
 		goto out;
 	}
-
-	if (!argc) {
-		DMWARN("Empty message received.");
-		goto out_argv;
-	}
-
-	r = message_for_md(md, argc, argv, result, maxlen);
-	if (r <= 1)
-		goto out_argv;
 
 	table = dm_get_live_table(md);
 	if (!table)
@@ -1495,68 +1374,44 @@ static int target_message(struct dm_ioctl *param, size_t param_size)
  out_argv:
 	kfree(argv);
  out:
-	if (r >= 0)
-		__dev_status(md, param);
-
-	if (r == 1) {
-		param->flags |= DM_DATA_OUT_FLAG;
-		if (buffer_test_overflow(result, maxlen))
-			param->flags |= DM_BUFFER_FULL_FLAG;
-		else
-			param->data_size = param->data_start + strlen(result) + 1;
-		r = 0;
-	}
-
+	param->data_size = 0;
 	dm_put(md);
 	return r;
 }
-
-/*
- * The ioctl parameter block consists of two parts, a dm_ioctl struct
- * followed by a data buffer.  This flag is set if the second part,
- * which has a variable size, is not used by the function processing
- * the ioctl.
- */
-#define IOCTL_FLAGS_NO_PARAMS	1
 
 /*-----------------------------------------------------------------
  * Implementation of open/close/ioctl on the special char
  * device.
  *---------------------------------------------------------------*/
-static ioctl_fn lookup_ioctl(unsigned int cmd, int *ioctl_flags)
+static ioctl_fn lookup_ioctl(unsigned int cmd)
 {
 	static struct {
 		int cmd;
-		int flags;
 		ioctl_fn fn;
 	} _ioctls[] = {
-		{DM_VERSION_CMD, 0, NULL}, /* version is dealt with elsewhere */
-		{DM_REMOVE_ALL_CMD, IOCTL_FLAGS_NO_PARAMS, remove_all},
-		{DM_LIST_DEVICES_CMD, 0, list_devices},
+		{DM_VERSION_CMD, NULL},	/* version is dealt with elsewhere */
+		{DM_REMOVE_ALL_CMD, remove_all},
+		{DM_LIST_DEVICES_CMD, list_devices},
 
-		{DM_DEV_CREATE_CMD, IOCTL_FLAGS_NO_PARAMS, dev_create},
-		{DM_DEV_REMOVE_CMD, IOCTL_FLAGS_NO_PARAMS, dev_remove},
-		{DM_DEV_RENAME_CMD, 0, dev_rename},
-		{DM_DEV_SUSPEND_CMD, IOCTL_FLAGS_NO_PARAMS, dev_suspend},
-		{DM_DEV_STATUS_CMD, IOCTL_FLAGS_NO_PARAMS, dev_status},
-		{DM_DEV_WAIT_CMD, 0, dev_wait},
+		{DM_DEV_CREATE_CMD, dev_create},
+		{DM_DEV_REMOVE_CMD, dev_remove},
+		{DM_DEV_RENAME_CMD, dev_rename},
+		{DM_DEV_SUSPEND_CMD, dev_suspend},
+		{DM_DEV_STATUS_CMD, dev_status},
+		{DM_DEV_WAIT_CMD, dev_wait},
 
-		{DM_TABLE_LOAD_CMD, 0, table_load},
-		{DM_TABLE_CLEAR_CMD, IOCTL_FLAGS_NO_PARAMS, table_clear},
-		{DM_TABLE_DEPS_CMD, 0, table_deps},
-		{DM_TABLE_STATUS_CMD, 0, table_status},
+		{DM_TABLE_LOAD_CMD, table_load},
+		{DM_TABLE_CLEAR_CMD, table_clear},
+		{DM_TABLE_DEPS_CMD, table_deps},
+		{DM_TABLE_STATUS_CMD, table_status},
 
-		{DM_LIST_VERSIONS_CMD, 0, list_versions},
+		{DM_LIST_VERSIONS_CMD, list_versions},
 
-		{DM_TARGET_MSG_CMD, 0, target_message},
-		{DM_DEV_SET_GEOMETRY_CMD, 0, dev_set_geometry}
+		{DM_TARGET_MSG_CMD, target_message},
+		{DM_DEV_SET_GEOMETRY_CMD, dev_set_geometry}
 	};
 
-	if (unlikely(cmd >= ARRAY_SIZE(_ioctls)))
-		return NULL;
-
-	*ioctl_flags = _ioctls[cmd].flags;
-	return _ioctls[cmd].fn;
+	return (cmd >= ARRAY_SIZE(_ioctls)) ? NULL : _ioctls[cmd].fn;
 }
 
 /*
@@ -1593,94 +1448,32 @@ static int check_version(unsigned int cmd, struct dm_ioctl __user *user)
 	return r;
 }
 
-#define DM_PARAMS_KMALLOC	0x0001	/* Params alloced with kmalloc */
-#define DM_PARAMS_VMALLOC	0x0002	/* Params alloced with vmalloc */
-#define DM_WIPE_BUFFER		0x0010	/* Wipe input buffer before returning from ioctl */
-
-static void free_params(struct dm_ioctl *param, size_t param_size, int param_flags)
+static void free_params(struct dm_ioctl *param)
 {
-	if (param_flags & DM_WIPE_BUFFER)
-		memset(param, 0, param_size);
-
-	if (param_flags & DM_PARAMS_KMALLOC)
-		kfree(param);
-	if (param_flags & DM_PARAMS_VMALLOC)
-		vfree(param);
+	vfree(param);
 }
 
-static int copy_params(struct dm_ioctl __user *user, struct dm_ioctl *param_kernel,
-		       int ioctl_flags,
-		       struct dm_ioctl **param, int *param_flags)
+static int copy_params(struct dm_ioctl __user *user, struct dm_ioctl **param)
 {
-	struct dm_ioctl *dmi;
-	int secure_data;
-	const size_t minimum_data_size = sizeof(*param_kernel) - sizeof(param_kernel->data);
+	struct dm_ioctl tmp, *dmi;
 
-	if (copy_from_user(param_kernel, user, minimum_data_size))
+	if (copy_from_user(&tmp, user, sizeof(tmp) - sizeof(tmp.data)))
 		return -EFAULT;
 
-	if (param_kernel->data_size < minimum_data_size)
+	if (tmp.data_size < (sizeof(tmp) - sizeof(tmp.data)))
 		return -EINVAL;
 
-	secure_data = param_kernel->flags & DM_SECURE_DATA_FLAG;
-
-	*param_flags = secure_data ? DM_WIPE_BUFFER : 0;
-
-	if (ioctl_flags & IOCTL_FLAGS_NO_PARAMS) {
-		dmi = param_kernel;
-		dmi->data_size = minimum_data_size;
-		goto data_copied;
-	}
-
-	/*
-	 * Try to avoid low memory issues when a device is suspended.
-	 * Use kmalloc() rather than vmalloc() when we can.
-	 */
-	dmi = NULL;
-	if (param_kernel->data_size <= KMALLOC_MAX_SIZE) {
-		dmi = kmalloc(param_kernel->data_size, GFP_NOIO | __GFP_NORETRY | __GFP_NOMEMALLOC | __GFP_NOWARN);
-		if (dmi)
-			*param_flags |= DM_PARAMS_KMALLOC;
-	}
-
-	if (!dmi) {
-		unsigned noio_flag;
-		noio_flag = memalloc_noio_save();
-		dmi = __vmalloc(param_kernel->data_size, GFP_NOIO | __GFP_REPEAT | __GFP_HIGH, PAGE_KERNEL);
-		memalloc_noio_restore(noio_flag);
-		if (dmi)
-			*param_flags |= DM_PARAMS_VMALLOC;
-	}
-
-	if (!dmi) {
-		if (secure_data && clear_user(user, param_kernel->data_size))
-			return -EFAULT;
+	dmi = vmalloc(tmp.data_size);
+	if (!dmi)
 		return -ENOMEM;
+
+	if (copy_from_user(dmi, user, tmp.data_size)) {
+		vfree(dmi);
+		return -EFAULT;
 	}
-
-	if (copy_from_user(dmi, user, param_kernel->data_size))
-		goto bad;
-
-data_copied:
-	/*
-	 * Abort if something changed the ioctl data while it was being copied.
-	 */
-	if (dmi->data_size != param_kernel->data_size) {
-		DMERR("rejecting ioctl: data size modified while processing parameters");
-		goto bad;
-	}
-
-	/* Wipe the user buffer so we do not return it to userspace */
-	if (secure_data && clear_user(user, param_kernel->data_size))
-		goto bad;
 
 	*param = dmi;
 	return 0;
-
-bad:
-	free_params(dmi, param_kernel->data_size, *param_flags);
-
-	return -EFAULT;
 }
 
 static int validate_params(uint cmd, struct dm_ioctl *param)
@@ -1688,8 +1481,6 @@ static int validate_params(uint cmd, struct dm_ioctl *param)
 	/* Always clear this flag */
 	param->flags &= ~DM_BUFFER_FULL_FLAG;
 	param->flags &= ~DM_UEVENT_GENERATED_FLAG;
-	param->flags &= ~DM_SECURE_DATA_FLAG;
-	param->flags &= ~DM_DATA_OUT_FLAG;
 
 	/* Ignores parameters */
 	if (cmd == DM_REMOVE_ALL_CMD ||
@@ -1717,13 +1508,10 @@ static int validate_params(uint cmd, struct dm_ioctl *param)
 static int ctl_ioctl(uint command, struct dm_ioctl __user *user)
 {
 	int r = 0;
-	int ioctl_flags;
-	int param_flags;
 	unsigned int cmd;
 	struct dm_ioctl *uninitialized_var(param);
 	ioctl_fn fn = NULL;
-	size_t input_param_size;
-	struct dm_ioctl param_kernel;
+	size_t param_size;
 
 	/* only root can play with this */
 	if (!capable(CAP_SYS_ADMIN))
@@ -1748,31 +1536,35 @@ static int ctl_ioctl(uint command, struct dm_ioctl __user *user)
 	if (cmd == DM_VERSION_CMD)
 		return 0;
 
-	fn = lookup_ioctl(cmd, &ioctl_flags);
+	fn = lookup_ioctl(cmd);
 	if (!fn) {
 		DMWARN("dm_ctl_ioctl: unknown command 0x%x", command);
 		return -ENOTTY;
 	}
 
 	/*
+	 * Trying to avoid low memory issues when a device is
+	 * suspended.
+	 */
+	current->flags |= PF_MEMALLOC;
+
+	/*
 	 * Copy the parameters into kernel space.
 	 */
-	r = copy_params(user, &param_kernel, ioctl_flags, &param, &param_flags);
+	r = copy_params(user, &param);
+
+	current->flags &= ~PF_MEMALLOC;
 
 	if (r)
 		return r;
 
-	input_param_size = param->data_size;
 	r = validate_params(cmd, param);
 	if (r)
 		goto out;
 
+	param_size = param->data_size;
 	param->data_size = sizeof(*param);
-	r = fn(param, input_param_size);
-
-	if (unlikely(param->flags & DM_BUFFER_FULL_FLAG) &&
-	    unlikely(ioctl_flags & IOCTL_FLAGS_NO_PARAMS))
-		DMERR("ioctl %d tried to output some data but has IOCTL_FLAGS_NO_PARAMS set", cmd);
+	r = fn(param, param_size);
 
 	/*
 	 * Copy the results back to userland.
@@ -1780,8 +1572,8 @@ static int ctl_ioctl(uint command, struct dm_ioctl __user *user)
 	if (!r && copy_to_user(user, param, param->data_size))
 		r = -EFAULT;
 
-out:
-	free_params(param, input_param_size, param_flags);
+ out:
+	free_params(param);
 	return r;
 }
 
@@ -1804,7 +1596,6 @@ static const struct file_operations _ctl_fops = {
 	.unlocked_ioctl	 = dm_ctl_ioctl,
 	.compat_ioctl = dm_compat_ctl_ioctl,
 	.owner	 = THIS_MODULE,
-	.llseek  = noop_llseek,
 };
 
 static struct miscdevice _dm_misc = {

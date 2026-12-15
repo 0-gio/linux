@@ -132,7 +132,6 @@ static int read_rom(char *path)
 
 	rc = write(fd, "1", 2);
 	if (rc <= 0) {
-		close(fd);
 		perror("write");
 		return -1;
 	}
@@ -178,7 +177,7 @@ static int scan_rom(char *path, char *file)
 
 			/*
 			 * It's OK if the ROM is unreadable.  Maybe there
-			 * is no ROM, or some other error occurred.  The
+			 * is no ROM, or some other error ocurred.  The
 			 * important thing is that no MCA happened.
 			 */
 			if (rc > 0)

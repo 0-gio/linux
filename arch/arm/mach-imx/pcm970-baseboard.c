@@ -23,12 +23,15 @@
 
 #include <asm/mach/arch.h>
 
-#include "common.h"
-#include "devices-imx27.h"
-#include "hardware.h"
-#include "iomux-mx27.h"
+#include <mach/common.h>
+#include <mach/iomux-mx27.h>
+#include <mach/imxfb.h>
+#include <mach/hardware.h>
+#include <mach/mmc.h>
 
-static const int pcm970_pins[] __initconst = {
+#include "devices.h"
+
+static int pcm970_pins[] = {
 	/* SDHC */
 	PB4_PF_SD2_D0,
 	PB5_PF_SD2_D1,
@@ -94,14 +97,14 @@ static int pcm970_sdhc2_init(struct device *dev, irq_handler_t detect_irq, void 
 {
 	int ret;
 
-	ret = request_irq(gpio_to_irq(IMX_GPIO_NR(3, 29)), detect_irq,
-			  IRQF_TRIGGER_FALLING, "imx-mmc-detect", data);
+	ret = request_irq(IRQ_GPIOC(29), detect_irq, IRQF_TRIGGER_FALLING,
+				"imx-mmc-detect", data);
 	if (ret)
 		return ret;
 
 	ret = gpio_request(GPIO_PORTC + 28, "imx-mmc-ro");
 	if (ret) {
-		free_irq(gpio_to_irq(IMX_GPIO_NR(3, 29)), data);
+		free_irq(IRQ_GPIOC(29), data);
 		return ret;
 	}
 
@@ -112,11 +115,11 @@ static int pcm970_sdhc2_init(struct device *dev, irq_handler_t detect_irq, void 
 
 static void pcm970_sdhc2_exit(struct device *dev, void *data)
 {
-	free_irq(gpio_to_irq(IMX_GPIO_NR(3, 29)), data);
+	free_irq(IRQ_GPIOC(29), data);
 	gpio_free(GPIO_PORTC + 28);
 }
 
-static const struct imxmmc_platform_data sdhc_pdata __initconst = {
+static struct imxmmc_platform_data sdhc_pdata = {
 	.get_ro = pcm970_sdhc2_get_ro,
 	.init = pcm970_sdhc2_init,
 	.exit = pcm970_sdhc2_exit,
@@ -176,7 +179,7 @@ static struct imx_fb_videomode pcm970_modes[] = {
 	},
 };
 
-static const struct imx_fb_platform_data pcm038_fb_data __initconst = {
+static struct imx_fb_platform_data pcm038_fb_data = {
 	.mode = pcm970_modes,
 	.num_modes = ARRAY_SIZE(pcm970_modes),
 
@@ -191,12 +194,13 @@ static struct resource pcm970_sja1000_resources[] = {
 		.end     = MX27_CS4_BASE_ADDR + 0x100 - 1,
 		.flags   = IORESOURCE_MEM,
 	}, {
-		/* irq number is run-time assigned */
+		.start   = IRQ_GPIOE(19),
+		.end     = IRQ_GPIOE(19),
 		.flags   = IORESOURCE_IRQ | IORESOURCE_IRQ_LOWEDGE,
 	},
 };
 
-static struct sja1000_platform_data pcm970_sja1000_platform_data = {
+struct sja1000_platform_data pcm970_sja1000_platform_data = {
 	.osc_freq	= 16000000,
 	.ocr		= OCR_TX1_PULLDOWN | OCR_TX0_PUSHPULL,
 	.cdr		= CDR_CBP,
@@ -222,10 +226,8 @@ void __init pcm970_baseboard_init(void)
 	mxc_gpio_setup_multiple_pins(pcm970_pins, ARRAY_SIZE(pcm970_pins),
 			"PCM970");
 
-	imx27_add_imx_fb(&pcm038_fb_data);
+	mxc_register_device(&mxc_fb_device, &pcm038_fb_data);
 	mxc_gpio_mode(GPIO_PORTC | 28 | GPIO_GPIO | GPIO_IN);
-	imx27_add_mxc_mmc(1, &sdhc_pdata);
-	pcm970_sja1000_resources[1].start = gpio_to_irq(IMX_GPIO_NR(5, 19));
-	pcm970_sja1000_resources[1].end = gpio_to_irq(IMX_GPIO_NR(5, 19));
+	mxc_register_device(&mxc_sdhc_device1, &sdhc_pdata);
 	platform_device_register(&pcm970_sja1000);
 }

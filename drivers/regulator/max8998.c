@@ -28,6 +28,7 @@
 #include <linux/slab.h>
 #include <linux/interrupt.h>
 #include <linux/mutex.h>
+#include <linux/delay.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/driver.h>
 #include <linux/mfd/max8998.h>
@@ -38,11 +39,6 @@ struct max8998_data {
 	struct max8998_dev	*iodev;
 	int			num_regulators;
 	struct regulator_dev	**rdev;
-	u8                      buck1_vol[4]; /* voltages for selection */
-	u8                      buck2_vol[2];
-	unsigned int		buck1_idx; /* index to last changed voltage */
-					   /* value in a set */
-	unsigned int		buck2_idx;
 };
 
 struct voltage_map_desc {
@@ -51,39 +47,39 @@ struct voltage_map_desc {
 	int step;
 };
 
-/* Voltage maps in uV*/
+/* Voltage maps */
 static const struct voltage_map_desc ldo23_voltage_map_desc = {
-	.min = 800000,	.step = 50000,	.max = 1300000,
+	.min = 800,	.step = 50,	.max = 1300,
 };
 static const struct voltage_map_desc ldo456711_voltage_map_desc = {
-	.min = 1600000,	.step = 100000,	.max = 3600000,
+	.min = 1600,	.step = 100,	.max = 3600,
 };
 static const struct voltage_map_desc ldo8_voltage_map_desc = {
-	.min = 3000000,	.step = 100000,	.max = 3600000,
+	.min = 3000,	.step = 100,	.max = 3600,
 };
 static const struct voltage_map_desc ldo9_voltage_map_desc = {
-	.min = 2800000,	.step = 100000,	.max = 3100000,
+	.min = 2800,	.step = 100,	.max = 3100,
 };
 static const struct voltage_map_desc ldo10_voltage_map_desc = {
-	.min = 950000,	.step = 50000,	.max = 1300000,
+	.min = 950,	.step = 50,	.max = 1300,
 };
 static const struct voltage_map_desc ldo1213_voltage_map_desc = {
-	.min = 800000,	.step = 100000,	.max = 3300000,
+	.min = 800,	.step = 100,	.max = 3300,
 };
 static const struct voltage_map_desc ldo1415_voltage_map_desc = {
-	.min = 1200000,	.step = 100000,	.max = 3300000,
+	.min = 1200,	.step = 100,	.max = 3300,
 };
 static const struct voltage_map_desc ldo1617_voltage_map_desc = {
-	.min = 1600000,	.step = 100000,	.max = 3600000,
+	.min = 1600,	.step = 100,	.max = 3600,
 };
 static const struct voltage_map_desc buck12_voltage_map_desc = {
-	.min = 750000,	.step = 25000,	.max = 1525000,
+	.min = 750,	.step = 25,	.max = 1525,
 };
 static const struct voltage_map_desc buck3_voltage_map_desc = {
-	.min = 1600000,	.step = 100000,	.max = 3600000,
+	.min = 1600,	.step = 100,	.max = 3600,
 };
 static const struct voltage_map_desc buck4_voltage_map_desc = {
-	.min = 800000,	.step = 100000,	.max = 2300000,
+	.min = 800,	.step = 100,	.max = 2300,
 };
 
 static const struct voltage_map_desc *ldo_voltage_map[] = {
@@ -111,10 +107,36 @@ static const struct voltage_map_desc *ldo_voltage_map[] = {
 	&buck4_voltage_map_desc,	/* BUCK4 */
 };
 
+static inline int max8998_get_ldo(struct regulator_dev *rdev)
+{
+	return rdev_get_id(rdev);
+}
+
+static int max8998_list_voltage(struct regulator_dev *rdev,
+				unsigned int selector)
+{
+	const struct voltage_map_desc *desc;
+	int ldo = max8998_get_ldo(rdev);
+	int val;
+
+	if (ldo >= ARRAY_SIZE(ldo_voltage_map))
+		return -EINVAL;
+
+	desc = ldo_voltage_map[ldo];
+	if (desc == NULL)
+		return -EINVAL;
+
+	val = desc->min + desc->step * selector;
+	if (val > desc->max)
+		return -EINVAL;
+
+	return val * 1000;
+}
+
 static int max8998_get_enable_register(struct regulator_dev *rdev,
 					int *reg, int *shift)
 {
-	int ldo = rdev_get_id(rdev);
+	int ldo = max8998_get_ldo(rdev);
 
 	switch (ldo) {
 	case MAX8998_LDO2 ... MAX8998_LDO5:
@@ -151,7 +173,6 @@ static int max8998_get_enable_register(struct regulator_dev *rdev,
 static int max8998_ldo_is_enabled(struct regulator_dev *rdev)
 {
 	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
-	struct i2c_client *i2c = max8998->iodev->i2c;
 	int ret, reg, shift = 8;
 	u8 val;
 
@@ -159,7 +180,7 @@ static int max8998_ldo_is_enabled(struct regulator_dev *rdev)
 	if (ret)
 		return ret;
 
-	ret = max8998_read_reg(i2c, reg, &val);
+	ret = max8998_read_reg(max8998->iodev, reg, &val);
 	if (ret)
 		return ret;
 
@@ -169,34 +190,31 @@ static int max8998_ldo_is_enabled(struct regulator_dev *rdev)
 static int max8998_ldo_enable(struct regulator_dev *rdev)
 {
 	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
-	struct i2c_client *i2c = max8998->iodev->i2c;
 	int reg, shift = 8, ret;
 
 	ret = max8998_get_enable_register(rdev, &reg, &shift);
 	if (ret)
 		return ret;
 
-	return max8998_update_reg(i2c, reg, 1<<shift, 1<<shift);
+	return max8998_update_reg(max8998->iodev, reg, 1<<shift, 1<<shift);
 }
 
 static int max8998_ldo_disable(struct regulator_dev *rdev)
 {
 	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
-	struct i2c_client *i2c = max8998->iodev->i2c;
 	int reg, shift = 8, ret;
 
 	ret = max8998_get_enable_register(rdev, &reg, &shift);
 	if (ret)
 		return ret;
 
-	return max8998_update_reg(i2c, reg, 0, 1<<shift);
+	return max8998_update_reg(max8998->iodev, reg, 0, 1<<shift);
 }
 
 static int max8998_get_voltage_register(struct regulator_dev *rdev,
 				int *_reg, int *_shift, int *_mask)
 {
-	int ldo = rdev_get_id(rdev);
-	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
+	int ldo = max8998_get_ldo(rdev);
 	int reg, shift = 0, mask = 0xff;
 
 	switch (ldo) {
@@ -233,10 +251,10 @@ static int max8998_get_voltage_register(struct regulator_dev *rdev,
 		reg = MAX8998_REG_LDO12 + (ldo - MAX8998_LDO12);
 		break;
 	case MAX8998_BUCK1:
-		reg = MAX8998_REG_BUCK1_VOLTAGE1 + max8998->buck1_idx;
+		reg = MAX8998_REG_BUCK1_DVSARM1;
 		break;
 	case MAX8998_BUCK2:
-		reg = MAX8998_REG_BUCK2_VOLTAGE1 + max8998->buck2_idx;
+		reg = MAX8998_REG_BUCK2_DVSINT1;
 		break;
 	case MAX8998_BUCK3:
 		reg = MAX8998_REG_BUCK3;
@@ -255,10 +273,9 @@ static int max8998_get_voltage_register(struct regulator_dev *rdev,
 	return 0;
 }
 
-static int max8998_get_voltage_sel(struct regulator_dev *rdev)
+static int max8998_get_voltage(struct regulator_dev *rdev)
 {
 	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
-	struct i2c_client *i2c = max8998->iodev->i2c;
 	int reg, shift = 0, mask, ret;
 	u8 val;
 
@@ -266,205 +283,99 @@ static int max8998_get_voltage_sel(struct regulator_dev *rdev)
 	if (ret)
 		return ret;
 
-	ret = max8998_read_reg(i2c, reg, &val);
+	ret = max8998_read_reg(max8998->iodev, reg, &val);
 	if (ret)
 		return ret;
 
 	val >>= shift;
 	val &= mask;
 
-	return val;
+	return max8998_list_voltage(rdev, val);
 }
 
-static int max8998_set_voltage_ldo_sel(struct regulator_dev *rdev,
-				       unsigned selector)
+static int max8998_set_voltage(struct regulator_dev *rdev,
+				int min_uV, int max_uV)
 {
 	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
-	struct i2c_client *i2c = max8998->iodev->i2c;
+	int min_vol = min_uV / 1000, max_vol = max_uV / 1000;
+	int previous_vol = 0;
+	const struct voltage_map_desc *desc;
+	int ldo = max8998_get_ldo(rdev);
 	int reg, shift = 0, mask, ret;
+	int i = 0;
+	u8 val;
+	bool en_ramp = false;
+
+	if (ldo >= ARRAY_SIZE(ldo_voltage_map))
+		return -EINVAL;
+
+	desc = ldo_voltage_map[ldo];
+	if (desc == NULL)
+		return -EINVAL;
+
+	if (max_vol < desc->min || min_vol > desc->max)
+		return -EINVAL;
+
+	while (desc->min + desc->step*i < min_vol &&
+	       desc->min + desc->step*i < desc->max)
+		i++;
+
+	if (desc->min + desc->step*i > max_vol)
+		return -EINVAL;
 
 	ret = max8998_get_voltage_register(rdev, &reg, &shift, &mask);
 	if (ret)
 		return ret;
 
-	ret = max8998_update_reg(i2c, reg, selector<<shift, mask<<shift);
-
-	return ret;
-}
-
-static inline void buck1_gpio_set(int gpio1, int gpio2, int v)
-{
-	gpio_set_value(gpio1, v & 0x1);
-	gpio_set_value(gpio2, (v >> 1) & 0x1);
-}
-
-static inline void buck2_gpio_set(int gpio, int v)
-{
-	gpio_set_value(gpio, v & 0x1);
-}
-
-static int max8998_set_voltage_buck_sel(struct regulator_dev *rdev,
-					unsigned selector)
-{
-	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
-	struct max8998_platform_data *pdata =
-		dev_get_platdata(max8998->iodev->dev);
-	struct i2c_client *i2c = max8998->iodev->i2c;
-	int buck = rdev_get_id(rdev);
-	int reg, shift = 0, mask, ret, j;
-	static u8 buck1_last_val;
-
-	ret = max8998_get_voltage_register(rdev, &reg, &shift, &mask);
-	if (ret)
-		return ret;
-
-	switch (buck) {
-	case MAX8998_BUCK1:
-		dev_dbg(max8998->dev,
-			"BUCK1, selector:%d, buck1_vol1:%d, buck1_vol2:%d\n"
-			"buck1_vol3:%d, buck1_vol4:%d\n",
-			selector, max8998->buck1_vol[0], max8998->buck1_vol[1],
-			max8998->buck1_vol[2], max8998->buck1_vol[3]);
-
-		if (gpio_is_valid(pdata->buck1_set1) &&
-		    gpio_is_valid(pdata->buck1_set2)) {
-
-			/* check if requested voltage */
-			/* value is already defined */
-			for (j = 0; j < ARRAY_SIZE(max8998->buck1_vol); j++) {
-				if (max8998->buck1_vol[j] == selector) {
-					max8998->buck1_idx = j;
-					buck1_gpio_set(pdata->buck1_set1,
-						       pdata->buck1_set2, j);
-					goto buck1_exit;
-				}
-			}
-
-			if (pdata->buck_voltage_lock)
-				return -EINVAL;
-
-			/* no predefine regulator found */
-			max8998->buck1_idx = (buck1_last_val % 2) + 2;
-			dev_dbg(max8998->dev, "max8998->buck1_idx:%d\n",
-				max8998->buck1_idx);
-			max8998->buck1_vol[max8998->buck1_idx] = selector;
-			ret = max8998_get_voltage_register(rdev, &reg,
-							   &shift,
-							   &mask);
-			ret = max8998_write_reg(i2c, reg, selector);
-			buck1_gpio_set(pdata->buck1_set1,
-				       pdata->buck1_set2, max8998->buck1_idx);
-			buck1_last_val++;
-buck1_exit:
-			dev_dbg(max8998->dev, "%s: SET1:%d, SET2:%d\n",
-				i2c->name, gpio_get_value(pdata->buck1_set1),
-				gpio_get_value(pdata->buck1_set2));
-			break;
-		} else {
-			ret = max8998_write_reg(i2c, reg, selector);
+	/* wait for RAMP_UP_DELAY if rdev is BUCK1/2 and
+	 * ENRAMP is ON */
+	if (ldo == MAX8998_BUCK1 || ldo == MAX8998_BUCK2) {
+		max8998_read_reg(max8998->iodev, MAX8998_REG_ONOFF4, &val);
+		if (val & (1 << 4)) {
+			en_ramp = true;
+			previous_vol = max8998_get_voltage(rdev);
 		}
-		break;
+	}
 
-	case MAX8998_BUCK2:
-		dev_dbg(max8998->dev,
-			"BUCK2, selector:%d buck2_vol1:%d, buck2_vol2:%d\n",
-			selector, max8998->buck2_vol[0], max8998->buck2_vol[1]);
-		if (gpio_is_valid(pdata->buck2_set3)) {
+	ret = max8998_update_reg(max8998->iodev, reg, i<<shift, mask<<shift);
 
-			/* check if requested voltage */
-			/* value is already defined */
-			for (j = 0; j < ARRAY_SIZE(max8998->buck2_vol); j++) {
-				if (max8998->buck2_vol[j] == selector) {
-					max8998->buck2_idx = j;
-					buck2_gpio_set(pdata->buck2_set3, j);
-					goto buck2_exit;
-				}
-			}
-
-			if (pdata->buck_voltage_lock)
-				return -EINVAL;
-
-			max8998_get_voltage_register(rdev,
-					&reg, &shift, &mask);
-			ret = max8998_write_reg(i2c, reg, selector);
-			max8998->buck2_vol[max8998->buck2_idx] = selector;
-			buck2_gpio_set(pdata->buck2_set3, max8998->buck2_idx);
-buck2_exit:
-			dev_dbg(max8998->dev, "%s: SET3:%d\n", i2c->name,
-				gpio_get_value(pdata->buck2_set3));
-		} else {
-			ret = max8998_write_reg(i2c, reg, selector);
-		}
-		break;
-
-	case MAX8998_BUCK3:
-	case MAX8998_BUCK4:
-		ret = max8998_update_reg(i2c, reg, selector<<shift,
-					 mask<<shift);
-		break;
+	if (en_ramp == true) {
+		int difference = desc->min + desc->step*i - previous_vol/1000;
+		if (difference > 0)
+			udelay(difference / ((val & 0x0f) + 1));
 	}
 
 	return ret;
 }
 
-static int max8998_set_voltage_buck_time_sel(struct regulator_dev *rdev,
-					     unsigned int old_selector,
-					     unsigned int new_selector)
-{
-	struct max8998_data *max8998 = rdev_get_drvdata(rdev);
-	struct i2c_client *i2c = max8998->iodev->i2c;
-	const struct voltage_map_desc *desc;
-	int buck = rdev_get_id(rdev);
-	u8 val = 0;
-	int difference, ret;
-
-	if (buck < MAX8998_BUCK1 || buck > MAX8998_BUCK4)
-		return -EINVAL;
-
-	desc = ldo_voltage_map[buck];
-
-	/* Voltage stabilization */
-	ret = max8998_read_reg(i2c, MAX8998_REG_ONOFF4, &val);
-	if (ret)
-		return ret;
-
-	/* lp3974 hasn't got ENRAMP bit - ramp is assumed as true */
-	/* MAX8998 has ENRAMP bit implemented, so test it*/
-	if (max8998->iodev->type == TYPE_MAX8998 && !(val & MAX8998_ENRAMP))
-		return 0;
-
-	difference = (new_selector - old_selector) * desc->step / 1000;
-	if (difference > 0)
-		return DIV_ROUND_UP(difference, (val & 0x0f) + 1);
-
-	return 0;
-}
-
 static struct regulator_ops max8998_ldo_ops = {
-	.list_voltage		= regulator_list_voltage_linear,
-	.map_voltage		= regulator_map_voltage_linear,
+	.list_voltage		= max8998_list_voltage,
 	.is_enabled		= max8998_ldo_is_enabled,
 	.enable			= max8998_ldo_enable,
 	.disable		= max8998_ldo_disable,
-	.get_voltage_sel	= max8998_get_voltage_sel,
-	.set_voltage_sel	= max8998_set_voltage_ldo_sel,
+	.get_voltage		= max8998_get_voltage,
+	.set_voltage		= max8998_set_voltage,
+	.set_suspend_enable	= max8998_ldo_enable,
+	.set_suspend_disable	= max8998_ldo_disable,
 };
 
 static struct regulator_ops max8998_buck_ops = {
-	.list_voltage		= regulator_list_voltage_linear,
-	.map_voltage		= regulator_map_voltage_linear,
+	.list_voltage		= max8998_list_voltage,
 	.is_enabled		= max8998_ldo_is_enabled,
 	.enable			= max8998_ldo_enable,
 	.disable		= max8998_ldo_disable,
-	.get_voltage_sel	= max8998_get_voltage_sel,
-	.set_voltage_sel	= max8998_set_voltage_buck_sel,
-	.set_voltage_time_sel	= max8998_set_voltage_buck_time_sel,
+	.get_voltage		= max8998_get_voltage,
+	.set_voltage		= max8998_set_voltage,
+	.set_suspend_enable	= max8998_ldo_enable,
+	.set_suspend_disable	= max8998_ldo_disable,
 };
 
 static struct regulator_ops max8998_others_ops = {
 	.is_enabled		= max8998_ldo_is_enabled,
 	.enable			= max8998_ldo_enable,
 	.disable		= max8998_ldo_disable,
+	.set_suspend_enable	= max8998_ldo_enable,
+	.set_suspend_disable	= max8998_ldo_disable,
 };
 
 static struct regulator_desc regulators[] = {
@@ -621,14 +532,12 @@ static struct regulator_desc regulators[] = {
 	}
 };
 
-static int max8998_pmic_probe(struct platform_device *pdev)
+static __devinit int max8998_pmic_probe(struct platform_device *pdev)
 {
 	struct max8998_dev *iodev = dev_get_drvdata(pdev->dev.parent);
 	struct max8998_platform_data *pdata = dev_get_platdata(iodev->dev);
-	struct regulator_config config = { };
 	struct regulator_dev **rdev;
 	struct max8998_data *max8998;
-	struct i2c_client *i2c;
 	int i, ret, size;
 
 	if (!pdata) {
@@ -636,142 +545,22 @@ static int max8998_pmic_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	max8998 = devm_kzalloc(&pdev->dev, sizeof(struct max8998_data),
-			       GFP_KERNEL);
+	max8998 = kzalloc(sizeof(struct max8998_data), GFP_KERNEL);
 	if (!max8998)
 		return -ENOMEM;
 
 	size = sizeof(struct regulator_dev *) * pdata->num_regulators;
-	max8998->rdev = devm_kzalloc(&pdev->dev, size, GFP_KERNEL);
-	if (!max8998->rdev)
+	max8998->rdev = kzalloc(size, GFP_KERNEL);
+	if (!max8998->rdev) {
+		kfree(max8998);
 		return -ENOMEM;
+	}
 
 	rdev = max8998->rdev;
 	max8998->dev = &pdev->dev;
 	max8998->iodev = iodev;
 	max8998->num_regulators = pdata->num_regulators;
 	platform_set_drvdata(pdev, max8998);
-	i2c = max8998->iodev->i2c;
-
-	max8998->buck1_idx = pdata->buck1_default_idx;
-	max8998->buck2_idx = pdata->buck2_default_idx;
-
-	/* NOTE: */
-	/* For unused GPIO NOT marked as -1 (thereof equal to 0)  WARN_ON */
-	/* will be displayed */
-
-	/* Check if MAX8998 voltage selection GPIOs are defined */
-	if (gpio_is_valid(pdata->buck1_set1) &&
-	    gpio_is_valid(pdata->buck1_set2)) {
-		/* Check if SET1 is not equal to 0 */
-		if (!pdata->buck1_set1) {
-			dev_err(&pdev->dev,
-				"MAX8998 SET1 GPIO defined as 0 !\n");
-			WARN_ON(!pdata->buck1_set1);
-			ret = -EIO;
-			goto err_out;
-		}
-		/* Check if SET2 is not equal to 0 */
-		if (!pdata->buck1_set2) {
-			dev_err(&pdev->dev,
-				"MAX8998 SET2 GPIO defined as 0 !\n");
-			WARN_ON(!pdata->buck1_set2);
-			ret = -EIO;
-			goto err_out;
-		}
-
-		gpio_request(pdata->buck1_set1, "MAX8998 BUCK1_SET1");
-		gpio_direction_output(pdata->buck1_set1,
-				      max8998->buck1_idx & 0x1);
-
-
-		gpio_request(pdata->buck1_set2, "MAX8998 BUCK1_SET2");
-		gpio_direction_output(pdata->buck1_set2,
-				      (max8998->buck1_idx >> 1) & 0x1);
-		/* Set predefined value for BUCK1 register 1 */
-		i = 0;
-		while (buck12_voltage_map_desc.min +
-		       buck12_voltage_map_desc.step*i
-		       < pdata->buck1_voltage1)
-			i++;
-		max8998->buck1_vol[0] = i;
-		ret = max8998_write_reg(i2c, MAX8998_REG_BUCK1_VOLTAGE1, i);
-		if (ret)
-			goto err_out;
-
-		/* Set predefined value for BUCK1 register 2 */
-		i = 0;
-		while (buck12_voltage_map_desc.min +
-		       buck12_voltage_map_desc.step*i
-		       < pdata->buck1_voltage2)
-			i++;
-
-		max8998->buck1_vol[1] = i;
-		ret = max8998_write_reg(i2c, MAX8998_REG_BUCK1_VOLTAGE2, i);
-		if (ret)
-			goto err_out;
-
-		/* Set predefined value for BUCK1 register 3 */
-		i = 0;
-		while (buck12_voltage_map_desc.min +
-		       buck12_voltage_map_desc.step*i
-		       < pdata->buck1_voltage3)
-			i++;
-
-		max8998->buck1_vol[2] = i;
-		ret = max8998_write_reg(i2c, MAX8998_REG_BUCK1_VOLTAGE3, i);
-		if (ret)
-			goto err_out;
-
-		/* Set predefined value for BUCK1 register 4 */
-		i = 0;
-		while (buck12_voltage_map_desc.min +
-		       buck12_voltage_map_desc.step*i
-		       < pdata->buck1_voltage4)
-			i++;
-
-		max8998->buck1_vol[3] = i;
-		ret = max8998_write_reg(i2c, MAX8998_REG_BUCK1_VOLTAGE4, i);
-		if (ret)
-			goto err_out;
-
-	}
-
-	if (gpio_is_valid(pdata->buck2_set3)) {
-		/* Check if SET3 is not equal to 0 */
-		if (!pdata->buck2_set3) {
-			dev_err(&pdev->dev,
-				"MAX8998 SET3 GPIO defined as 0 !\n");
-			WARN_ON(!pdata->buck2_set3);
-			ret = -EIO;
-			goto err_out;
-		}
-		gpio_request(pdata->buck2_set3, "MAX8998 BUCK2_SET3");
-		gpio_direction_output(pdata->buck2_set3,
-				      max8998->buck2_idx & 0x1);
-
-		/* BUCK2 register 1 */
-		i = 0;
-		while (buck12_voltage_map_desc.min +
-		       buck12_voltage_map_desc.step*i
-		       < pdata->buck2_voltage1)
-			i++;
-		max8998->buck2_vol[0] = i;
-		ret = max8998_write_reg(i2c, MAX8998_REG_BUCK2_VOLTAGE1, i);
-		if (ret)
-			goto err_out;
-
-		/* BUCK2 register 2 */
-		i = 0;
-		while (buck12_voltage_map_desc.min +
-		       buck12_voltage_map_desc.step*i
-		       < pdata->buck2_voltage2)
-			i++;
-		max8998->buck2_vol[1] = i;
-		ret = max8998_write_reg(i2c, MAX8998_REG_BUCK2_VOLTAGE2, i);
-		if (ret)
-			goto err_out;
-	}
 
 	for (i = 0; i < pdata->num_regulators; i++) {
 		const struct voltage_map_desc *desc;
@@ -781,17 +570,10 @@ static int max8998_pmic_probe(struct platform_device *pdev)
 		desc = ldo_voltage_map[id];
 		if (desc && regulators[index].ops != &max8998_others_ops) {
 			int count = (desc->max - desc->min) / desc->step + 1;
-
 			regulators[index].n_voltages = count;
-			regulators[index].min_uV = desc->min;
-			regulators[index].uV_step = desc->step;
 		}
-
-		config.dev = max8998->dev;
-		config.init_data = pdata->regulators[i].initdata;
-		config.driver_data = max8998;
-
-		rdev[i] = regulator_register(&regulators[index], &config);
+		rdev[i] = regulator_register(&regulators[index], max8998->dev,
+				pdata->regulators[i].initdata, max8998);
 		if (IS_ERR(rdev[i])) {
 			ret = PTR_ERR(rdev[i]);
 			dev_err(max8998->dev, "regulator init failed\n");
@@ -803,29 +585,31 @@ static int max8998_pmic_probe(struct platform_device *pdev)
 
 	return 0;
 err:
-	while (--i >= 0)
-		regulator_unregister(rdev[i]);
-err_out:
+	for (i = 0; i < max8998->num_regulators; i++)
+		if (rdev[i])
+			regulator_unregister(rdev[i]);
+
+	kfree(max8998->rdev);
+	kfree(max8998);
+
 	return ret;
 }
 
-static int max8998_pmic_remove(struct platform_device *pdev)
+static int __devexit max8998_pmic_remove(struct platform_device *pdev)
 {
 	struct max8998_data *max8998 = platform_get_drvdata(pdev);
 	struct regulator_dev **rdev = max8998->rdev;
 	int i;
 
 	for (i = 0; i < max8998->num_regulators; i++)
-		regulator_unregister(rdev[i]);
+		if (rdev[i])
+			regulator_unregister(rdev[i]);
+
+	kfree(max8998->rdev);
+	kfree(max8998);
+
 	return 0;
 }
-
-static const struct platform_device_id max8998_pmic_id[] = {
-	{ "max8998-pmic", TYPE_MAX8998 },
-	{ "lp3974-pmic", TYPE_LP3974 },
-	{ }
-};
-MODULE_DEVICE_TABLE(platform, max8998_pmic_id);
 
 static struct platform_driver max8998_pmic_driver = {
 	.driver = {
@@ -833,8 +617,7 @@ static struct platform_driver max8998_pmic_driver = {
 		.owner = THIS_MODULE,
 	},
 	.probe = max8998_pmic_probe,
-	.remove = max8998_pmic_remove,
-	.id_table = max8998_pmic_id,
+	.remove = __devexit_p(max8998_pmic_remove),
 };
 
 static int __init max8998_pmic_init(void)

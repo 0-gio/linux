@@ -24,7 +24,6 @@
 #include <linux/module.h>
 
 #include <xen/platform_pci.h>
-#include "xen-ops.h"
 
 #define XEN_PLATFORM_ERR_MAGIC -1
 #define XEN_PLATFORM_ERR_PROTOCOL -2
@@ -36,7 +35,7 @@ EXPORT_SYMBOL_GPL(xen_platform_pci_unplug);
 #ifdef CONFIG_XEN_PVHVM
 static int xen_emul_unplug;
 
-static int check_platform_magic(void)
+static int __init check_platform_magic(void)
 {
 	short magic;
 	char protocol;
@@ -69,7 +68,7 @@ static int check_platform_magic(void)
 	return 0;
 }
 
-void xen_unplug_emulated_devices(void)
+void __init xen_unplug_emulated_devices(void)
 {
 	int r;
 
