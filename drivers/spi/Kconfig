@@ -639,7 +639,7 @@ config SPI_PXA2XX
 	depends on ARCH_PXA || ARCH_MMP || PCI || ACPI || COMPILE_TEST
 	select PXA_SSP if ARCH_PXA || ARCH_MMP
 	help
-	  This enables using a PXA2xx or Sodaville SSP port as a SPI master
+	  This enables using a PXA2xx or Intel CE4100/CE4200/CE5300 port as a SPI master
 	  controller. The driver can be configured to use any SSP port and
 	  additional documentation can be found a Documentation/spi/pxa2xx.rst.
 
@@ -906,66 +906,6 @@ config SPI_THUNDERX
 	help
 	  SPI host driver for the hardware found on Cavium ThunderX
 	  SOCs.
-
-config SPI_TI_CODEC
-	bool "SPI interface in TI Codec implementation"
-	depends on SPI_MASTER && ARCH_AVALANCHE
-	help
-	  SPI master controller in TI Codec implementation.
-
-if SPI_TI_CODEC
-config SPI_TI_CODEC_ZSI_MODE
-	bool "ZSI mode"
-    default n
-	help
-	  Enable ZSI mode in SPI CODEC Driver.
-
-
-config SPI_TI_CODEC_NO_ZSI_3_WIRE_MODE
-	bool "No ZSI- 3 wIRE mode"
-    default n
-	help
-	  In case ZSI mode is disabled enable 3 wire mode in SPI CODEC Driver.
-
-config VOICE_VCODEC
-	bool "VCODEC"
-    default n
-	help
-	  Enable VCODEC access.
-
-config VOICE_VCODEC_INIT_CONFIG_SSI
-    bool "VCODEC init time config SSI"
-    default n
-    help
-      Enable VCODEC access during IOSFSB boot time.
-endif # SPI_TI_CODEC
-
-choice
-    prompt "SPI Operating Mode"
-    depends on ARCH_AVALANCHE && SPI 
-    default SPI_POLLING_MODE
-    help
-      Specifies the operating mode. Available mode - Pure Interrupt,
-      Polling and tasklet
-
-config SPI_INTERRUPT_MODE
-    bool "SPI Pure Interrupt Mode"
-    help
-      Works in pure interrupt mode. Interrupts will be generated for
-      every word.
-
-config SPI_TASKLET_MODE
-    bool "SPI Tasklet Mode"
-    help
-      Works in tasklet mode. Only one interrupt will be generated for
-      each transfer and the remaining transfer happens in a tasklet
-
-config SPI_POLLING_MODE
-    bool "SPI Polling Mode"
-    help
-      Works in polling mode. (Not recommended)
-
-endchoice
 
 config SPI_TOPCLIFF_PCH
 	tristate "Intel EG20T PCH/LAPIS Semicon IOH(ML7213/ML7223/ML7831) SPI"

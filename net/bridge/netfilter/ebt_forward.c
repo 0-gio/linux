@@ -1,27 +1,20 @@
 /*
-  GPL LICENSE SUMMARY
+  Copyright (C) 2020-2021 MaxLinear, Inc.
+  Copyright (C) 2016-2020 Intel Corporation
 
-  Copyright(c) 2016-2020 Intel Corporation.
+  This program is free software; you can redistribute it and/or modify it
+  under the terms of the GNU General Public License, version 2, as published
+  by the Free Software Foundation.
 
-  This program is free software; you can redistribute it and/or modify
-  it under the terms of version 2 of the GNU General Public License as
-  published by the Free Software Foundation.
-
-  This program is distributed in the hope that it will be useful, but
-  WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-  General Public License for more details.
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
 
   You should have received a copy of the GNU General Public License
-  along with this program; if not, write to the Free Software
-  Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
-  The full GNU General Public License is included in this distribution
-  in the file called LICENSE.GPL.
+  along with this program; if not, see <http://www.gnu.org/licenses/>.
 
-  Contact Information:
-    Intel Corporation
-    2200 Mission College Blvd.
-    Santa Clara, CA  97052
+  SPDX-License-Identifier: GPL-2.0-only
 */
 
 #include <linux/module.h>
@@ -38,20 +31,18 @@ ebt_forward_tg(struct sk_buff *skb, const struct xt_action_param *par)
 {
 	const struct ebt_forward_info *info = par->targinfo;
 	struct net_bridge_port *p;
+	const struct net_device *in = xt_in(par);
 
-	if (!skb_ensure_writable(skb, 0))
+	if (skb_ensure_writable(skb, 0))
 		return EBT_DROP;
 
-	rcu_read_lock();
-
-	list_for_each_entry_rcu(p, &br_port_get_rcu(xt_in(par))->br->port_list, list) {
+	list_for_each_entry_rcu(p, &br_port_get_rcu(in)->br->port_list, list) {
 		if(strcmp(info->dst, p->dev->name) == 0) {
 			skb->bridge_forward_port = p;
 			goto out;
 		}
 	}
 out:
-	rcu_read_unlock();
 	return info->target;
 }
 
