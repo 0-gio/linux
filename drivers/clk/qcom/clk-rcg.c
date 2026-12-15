@@ -21,12 +21,6 @@
 #include <asm/div64.h>
 
 #include "clk-rcg.h"
-#include "common.h"
-
-enum freq_policy {
-	FLOOR,
-	CEIL,
-};
 
 static u32 ns_to_src(struct src_sel *s, u32 ns)
 {
@@ -73,16 +67,16 @@ static u8 clk_dyn_rcg_get_parent(struct clk_hw *hw)
 {
 	struct clk_dyn_rcg *rcg = to_clk_dyn_rcg(hw);
 	int num_parents = __clk_get_num_parents(hw->clk);
-	u32 ns, reg;
+	u32 ns, ctl;
 	int bank;
 	int i;
 	struct src_sel *s;
 
-	regmap_read(rcg->clkr.regmap, rcg->bank_reg, &reg);
-	bank = reg_to_bank(rcg, reg);
+	regmap_read(rcg->clkr.regmap, rcg->clkr.enable_reg, &ctl);
+	bank = reg_to_bank(rcg, ctl);
 	s = &rcg->s[bank];
 
-	regmap_read(rcg->clkr.regmap, rcg->ns_reg[bank], &ns);
+	regmap_read(rcg->clkr.regmap, rcg->ns_reg, &ns);
 	ns = ns_to_src(s, ns);
 
 	for (i = 0; i < num_parents; i++)
@@ -198,93 +192,90 @@ static u32 mn_to_reg(struct mn *mn, u32 m, u32 n, u32 val)
 
 static void configure_bank(struct clk_dyn_rcg *rcg, const struct freq_tbl *f)
 {
-	u32 ns, md, reg;
+	u32 ns, md, ctl, *regp;
 	int bank, new_bank;
 	struct mn *mn;
 	struct pre_div *p;
 	struct src_sel *s;
 	bool enabled;
-	u32 md_reg, ns_reg;
+	u32 md_reg;
+	u32 bank_reg;
 	bool banked_mn = !!rcg->mn[1].width;
-	bool banked_p = !!rcg->p[1].pre_div_width;
 	struct clk_hw *hw = &rcg->clkr.hw;
 
 	enabled = __clk_is_enabled(hw->clk);
 
-	regmap_read(rcg->clkr.regmap, rcg->bank_reg, &reg);
-	bank = reg_to_bank(rcg, reg);
-	new_bank = enabled ? !bank : bank;
+	regmap_read(rcg->clkr.regmap, rcg->ns_reg, &ns);
+	regmap_read(rcg->clkr.regmap, rcg->clkr.enable_reg, &ctl);
 
-	ns_reg = rcg->ns_reg[new_bank];
-	regmap_read(rcg->clkr.regmap, ns_reg, &ns);
+	if (banked_mn) {
+		regp = &ctl;
+		bank_reg = rcg->clkr.enable_reg;
+	} else {
+		regp = &ns;
+		bank_reg = rcg->ns_reg;
+	}
+
+	bank = reg_to_bank(rcg, *regp);
+	new_bank = enabled ? !bank : bank;
 
 	if (banked_mn) {
 		mn = &rcg->mn[new_bank];
 		md_reg = rcg->md_reg[new_bank];
 
 		ns |= BIT(mn->mnctr_reset_bit);
-		regmap_write(rcg->clkr.regmap, ns_reg, ns);
+		regmap_write(rcg->clkr.regmap, rcg->ns_reg, ns);
 
 		regmap_read(rcg->clkr.regmap, md_reg, &md);
 		md = mn_to_md(mn, f->m, f->n, md);
 		regmap_write(rcg->clkr.regmap, md_reg, md);
 
 		ns = mn_to_ns(mn, f->m, f->n, ns);
-		regmap_write(rcg->clkr.regmap, ns_reg, ns);
+		regmap_write(rcg->clkr.regmap, rcg->ns_reg, ns);
 
-		/* Two NS registers means mode control is in NS register */
-		if (rcg->ns_reg[0] != rcg->ns_reg[1]) {
-			ns = mn_to_reg(mn, f->m, f->n, ns);
-			regmap_write(rcg->clkr.regmap, ns_reg, ns);
-		} else {
-			reg = mn_to_reg(mn, f->m, f->n, reg);
-			regmap_write(rcg->clkr.regmap, rcg->bank_reg, reg);
-		}
+		ctl = mn_to_reg(mn, f->m, f->n, ctl);
+		regmap_write(rcg->clkr.regmap, rcg->clkr.enable_reg, ctl);
 
 		ns &= ~BIT(mn->mnctr_reset_bit);
-		regmap_write(rcg->clkr.regmap, ns_reg, ns);
-	}
-
-	if (banked_p) {
+		regmap_write(rcg->clkr.regmap, rcg->ns_reg, ns);
+	} else {
 		p = &rcg->p[new_bank];
 		ns = pre_div_to_ns(p, f->pre_div - 1, ns);
 	}
 
 	s = &rcg->s[new_bank];
 	ns = src_to_ns(s, s->parent_map[f->src], ns);
-	regmap_write(rcg->clkr.regmap, ns_reg, ns);
+	regmap_write(rcg->clkr.regmap, rcg->ns_reg, ns);
 
 	if (enabled) {
-		regmap_read(rcg->clkr.regmap, rcg->bank_reg, &reg);
-		reg ^= BIT(rcg->mux_sel_bit);
-		regmap_write(rcg->clkr.regmap, rcg->bank_reg, reg);
+		*regp ^= BIT(rcg->mux_sel_bit);
+		regmap_write(rcg->clkr.regmap, bank_reg, *regp);
 	}
 }
 
 static int clk_dyn_rcg_set_parent(struct clk_hw *hw, u8 index)
 {
 	struct clk_dyn_rcg *rcg = to_clk_dyn_rcg(hw);
-	u32 ns, md, reg;
+	u32 ns, ctl, md, reg;
 	int bank;
 	struct freq_tbl f = { 0 };
 	bool banked_mn = !!rcg->mn[1].width;
-	bool banked_p = !!rcg->p[1].pre_div_width;
 
-	regmap_read(rcg->clkr.regmap, rcg->bank_reg, &reg);
+	regmap_read(rcg->clkr.regmap, rcg->ns_reg, &ns);
+	regmap_read(rcg->clkr.regmap, rcg->clkr.enable_reg, &ctl);
+	reg = banked_mn ? ctl : ns;
+
 	bank = reg_to_bank(rcg, reg);
-
-	regmap_read(rcg->clkr.regmap, rcg->ns_reg[bank], &ns);
 
 	if (banked_mn) {
 		regmap_read(rcg->clkr.regmap, rcg->md_reg[bank], &md);
 		f.m = md_to_m(&rcg->mn[bank], md);
 		f.n = ns_m_to_n(&rcg->mn[bank], ns, f.m);
-	}
-
-	if (banked_p)
+	} else {
 		f.pre_div = ns_to_pre_div(&rcg->p[bank], ns) + 1;
-
+	}
 	f.src = index;
+
 	configure_bank(rcg, &f);
 
 	return 0;
@@ -345,50 +336,50 @@ clk_dyn_rcg_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	u32 m, n, pre_div, ns, md, mode, reg;
 	int bank;
 	struct mn *mn;
-	bool banked_p = !!rcg->p[1].pre_div_width;
 	bool banked_mn = !!rcg->mn[1].width;
 
-	regmap_read(rcg->clkr.regmap, rcg->bank_reg, &reg);
-	bank = reg_to_bank(rcg, reg);
+	regmap_read(rcg->clkr.regmap, rcg->ns_reg, &ns);
 
-	regmap_read(rcg->clkr.regmap, rcg->ns_reg[bank], &ns);
-	m = n = pre_div = mode = 0;
+	if (banked_mn)
+		regmap_read(rcg->clkr.regmap, rcg->clkr.enable_reg, &reg);
+	else
+		reg = ns;
+
+	bank = reg_to_bank(rcg, reg);
 
 	if (banked_mn) {
 		mn = &rcg->mn[bank];
 		regmap_read(rcg->clkr.regmap, rcg->md_reg[bank], &md);
 		m = md_to_m(mn, md);
 		n = ns_m_to_n(mn, ns, m);
-		/* Two NS registers means mode control is in NS register */
-		if (rcg->ns_reg[0] != rcg->ns_reg[1])
-			reg = ns;
 		mode = reg_to_mnctr_mode(mn, reg);
-	}
-
-	if (banked_p)
+		return calc_rate(parent_rate, m, n, mode, 0);
+	} else {
 		pre_div = ns_to_pre_div(&rcg->p[bank], ns);
+		return calc_rate(parent_rate, 0, 0, 0, pre_div);
+	}
+}
 
-	return calc_rate(parent_rate, m, n, mode, pre_div);
+static const
+struct freq_tbl *find_freq(const struct freq_tbl *f, unsigned long rate)
+{
+	if (!f)
+		return NULL;
+
+	for (; f->freq; f++)
+		if (rate <= f->freq)
+			return f;
+
+	return NULL;
 }
 
 static long _freq_tbl_determine_rate(struct clk_hw *hw,
 		const struct freq_tbl *f, unsigned long rate,
-		unsigned long *p_rate, struct clk **p,
-		enum freq_policy policy)
+		unsigned long *p_rate, struct clk **p)
 {
 	unsigned long clk_flags;
 
-	switch (policy) {
-	case FLOOR:
-		f = qcom_find_freq_floor(f, rate);
-		break;
-	case CEIL:
-		f = qcom_find_freq(f, rate);
-		break;
-	default:
-		return -EINVAL;
-	};
-
+	f = find_freq(f, rate);
 	if (!f)
 		return -EINVAL;
 
@@ -415,17 +406,7 @@ static long clk_rcg_determine_rate(struct clk_hw *hw, unsigned long rate,
 {
 	struct clk_rcg *rcg = to_clk_rcg(hw);
 
-	return _freq_tbl_determine_rate(hw, rcg->freq_tbl,
-					rate, p_rate, p, CEIL);
-}
-
-static long clk_rcg_determine_floor_rate(struct clk_hw *hw, unsigned long rate,
-		unsigned long *p_rate, struct clk **p)
-{
-	struct clk_rcg *rcg = to_clk_rcg(hw);
-
-	return _freq_tbl_determine_rate(hw, rcg->freq_tbl,
-					rate, p_rate, p, FLOOR);
+	return _freq_tbl_determine_rate(hw, rcg->freq_tbl, rate, p_rate, p);
 }
 
 static long clk_dyn_rcg_determine_rate(struct clk_hw *hw, unsigned long rate,
@@ -433,28 +414,22 @@ static long clk_dyn_rcg_determine_rate(struct clk_hw *hw, unsigned long rate,
 {
 	struct clk_dyn_rcg *rcg = to_clk_dyn_rcg(hw);
 
-	return _freq_tbl_determine_rate(hw, rcg->freq_tbl,
-					rate, p_rate, p, CEIL);
+	return _freq_tbl_determine_rate(hw, rcg->freq_tbl, rate, p_rate, p);
 }
 
-static long clk_rcg_bypass_determine_rate(struct clk_hw *hw, unsigned long rate,
-		unsigned long *p_rate, struct clk **p)
+static int clk_rcg_set_rate(struct clk_hw *hw, unsigned long rate,
+			    unsigned long parent_rate)
 {
 	struct clk_rcg *rcg = to_clk_rcg(hw);
-	const struct freq_tbl *f = rcg->freq_tbl;
-
-	*p = clk_get_parent_by_index(hw->clk, f->src);
-	*p_rate = __clk_round_rate(*p, rate);
-
-	return *p_rate;
-}
-
-static int __clk_rcg_set_rate(struct clk_rcg *rcg, const struct freq_tbl *f)
-{
+	const struct freq_tbl *f;
 	u32 ns, md, ctl;
 	struct mn *mn = &rcg->mn;
 	u32 mask = 0;
 	unsigned int reset_reg;
+
+	f = find_freq(rcg->freq_tbl, rate);
+	if (!f)
+		return -EINVAL;
 
 	if (rcg->mn.reset_in_cc)
 		reset_reg = rcg->clkr.enable_reg;
@@ -491,52 +466,12 @@ static int __clk_rcg_set_rate(struct clk_rcg *rcg, const struct freq_tbl *f)
 	return 0;
 }
 
-static int clk_rcg_set_rate(struct clk_hw *hw, unsigned long rate,
-			    unsigned long parent_rate)
-{
-	struct clk_rcg *rcg = to_clk_rcg(hw);
-	const struct freq_tbl *f;
-
-	f = qcom_find_freq(rcg->freq_tbl, rate);
-	if (!f)
-		return -EINVAL;
-
-	return __clk_rcg_set_rate(rcg, f);
-}
-
-static int clk_rcg_set_floor_rate(struct clk_hw *hw, unsigned long rate,
-			    unsigned long parent_rate)
-{
-	struct clk_rcg *rcg = to_clk_rcg(hw);
-	const struct freq_tbl *f;
-
-	f = qcom_find_freq_floor(rcg->freq_tbl, rate);
-	if (!f)
-		return -EINVAL;
-
-	return __clk_rcg_set_rate(rcg, f);
-}
-
-static int clk_rcg_set_floor_rate_and_parent(struct clk_hw *hw,
-		unsigned long rate, unsigned long parent_rate, u8 index)
-{
-	return clk_rcg_set_floor_rate(hw, rate, parent_rate);
-}
-
-static int clk_rcg_bypass_set_rate(struct clk_hw *hw, unsigned long rate,
-				unsigned long parent_rate)
-{
-	struct clk_rcg *rcg = to_clk_rcg(hw);
-
-	return __clk_rcg_set_rate(rcg, rcg->freq_tbl);
-}
-
 static int __clk_dyn_rcg_set_rate(struct clk_hw *hw, unsigned long rate)
 {
 	struct clk_dyn_rcg *rcg = to_clk_dyn_rcg(hw);
 	const struct freq_tbl *f;
 
-	f = qcom_find_freq(rcg->freq_tbl, rate);
+	f = find_freq(rcg->freq_tbl, rate);
 	if (!f)
 		return -EINVAL;
 
@@ -557,11 +492,6 @@ static int clk_dyn_rcg_set_rate_and_parent(struct clk_hw *hw,
 	return __clk_dyn_rcg_set_rate(hw, rate);
 }
 
-void clk_dyn_configure_bank(struct clk_dyn_rcg *rcg, const struct freq_tbl *f)
-{
-	configure_bank(rcg, f);
-}
-
 const struct clk_ops clk_rcg_ops = {
 	.enable = clk_enable_regmap,
 	.disable = clk_disable_regmap,
@@ -572,17 +502,6 @@ const struct clk_ops clk_rcg_ops = {
 	.set_rate = clk_rcg_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_rcg_ops);
-
-const struct clk_ops clk_rcg_bypass_ops = {
-	.enable = clk_enable_regmap,
-	.disable = clk_disable_regmap,
-	.get_parent = clk_rcg_get_parent,
-	.set_parent = clk_rcg_set_parent,
-	.recalc_rate = clk_rcg_recalc_rate,
-	.determine_rate = clk_rcg_bypass_determine_rate,
-	.set_rate = clk_rcg_bypass_set_rate,
-};
-EXPORT_SYMBOL_GPL(clk_rcg_bypass_ops);
 
 const struct clk_ops clk_dyn_rcg_ops = {
 	.enable = clk_enable_regmap,
@@ -596,15 +515,3 @@ const struct clk_ops clk_dyn_rcg_ops = {
 	.set_rate_and_parent = clk_dyn_rcg_set_rate_and_parent,
 };
 EXPORT_SYMBOL_GPL(clk_dyn_rcg_ops);
-
-const struct clk_ops clk_rcg_floor_ops = {
-	.enable = clk_enable_regmap,
-	.disable = clk_disable_regmap,
-	.get_parent = clk_rcg_get_parent,
-	.set_parent = clk_rcg_set_parent,
-	.recalc_rate = clk_rcg_recalc_rate,
-	.determine_rate = clk_rcg_determine_floor_rate,
-	.set_rate = clk_rcg_set_floor_rate,
-	.set_rate_and_parent = clk_rcg_set_floor_rate_and_parent,
-};
-EXPORT_SYMBOL_GPL(clk_rcg_floor_ops);

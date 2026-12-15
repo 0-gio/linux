@@ -127,7 +127,6 @@ static int zero;
 static int __maybe_unused one = 1;
 static int __maybe_unused two = 2;
 static int __maybe_unused three = 3;
-static int __maybe_unused five = 5;
 static unsigned long one_ul = 1;
 static int one_hundred = 100;
 #ifdef CONFIG_PRINTK
@@ -1319,14 +1318,6 @@ static struct ctl_table vm_table[] = {
 		.extra1		= &zero,
 	},
 	{
-		.procname	= "low_free_kbytes_ratio",
-		.data		= &low_free_kbytes_ratio,
-		.maxlen		= sizeof(low_free_kbytes_ratio),
-		.mode		= 0644,
-		.proc_handler	= low_free_kbytes_ratio_sysctl_handler,
-		.extra1		= &zero,
-	},
-	{
 		.procname	= "percpu_pagelist_fraction",
 		.data		= &percpu_pagelist_fraction,
 		.maxlen		= sizeof(percpu_pagelist_fraction),
@@ -1503,15 +1494,6 @@ static struct ctl_table vm_table[] = {
 		.maxlen		= sizeof(sysctl_admin_reserve_kbytes),
 		.mode		= 0644,
 		.proc_handler	= proc_doulongvec_minmax,
-	},
-	{
-		.procname	= "pagecache_ratio",
-		.data		= &pagecache_ratio,
-		.maxlen		= sizeof(pagecache_ratio),
-		.mode		= 0644,
-		.proc_handler	= &pagecache_ratio_sysctl_handler,
-		.extra1		= &five,
-		.extra2		= &one_hundred,
 	},
 	{ }
 };

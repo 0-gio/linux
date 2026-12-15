@@ -421,19 +421,6 @@ config SIRFSOC_WATCHDOG
 	  Support for CSR SiRFprimaII and SiRFatlasVI watchdog. When
 	  the watchdog triggers the system will be reset.
 
-config QCOM_WDT
-	tristate "QCOM watchdog"
-	depends on HAS_IOMEM
-	depends on ARCH_QCOM
-	select WATCHDOG_CORE
-	help
-	  Say Y here to include Watchdog timer support for the watchdog found
-	  on QCOM chipsets.  Currently supported targets are the MSM8960,
-	  APQ8064, and IPQ8064.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called qcom_wdt.
-
 # AVR32 Architecture
 
 config AT32AP700X_WDT
@@ -1096,15 +1083,6 @@ config WDT_MTX1
 	help
 	  Hardware driver for the MTX-1 boards. This is a watchdog timer that
 	  will reboot the machine after a 100 seconds timer expired.
-
-config GPIO_WDT
-	tristate "GPIO Hardware Watchdog"
- 	help
-	  Hardware driver for GPIO-controlled watchdogs. GPIO pin and
-	  toggle interval settings are platform-specific. The driver
-	  will stop toggling the GPIO (i.e. machine reboots) after a
-	  100 second timer expired and no process has written to
-	  /dev/watchdog during that time.
 
 config PNX833X_WDT
 	tristate "PNX833x Hardware Watchdog"

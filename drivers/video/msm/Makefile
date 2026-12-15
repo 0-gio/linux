@@ -1,6 +1,4 @@
-ifeq ($(CONFIG_FB_MSM_MDSS_COMMON),y)
-obj-y += mdss/
-else
+
 # core framebuffer
 #
 obj-y := msm_fb.o
@@ -18,4 +16,4 @@ obj-y += mddi.o
 obj-y += mddi_client_dummy.o
 obj-y += mddi_client_toshiba.o
 obj-y += mddi_client_nt35399.o
-endif
+

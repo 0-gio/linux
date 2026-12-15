@@ -47,7 +47,7 @@
 #include <linux/usb/phy.h>
 
 #include "usb.h"
-#include <linux/usb/usb-bus-stats.h>
+
 
 /*-------------------------------------------------------------------------*/
 
@@ -369,36 +369,6 @@ MODULE_PARM_DESC(authorized_default,
 		"Default USB device authorization: 0 is not authorized, 1 is "
 		"authorized, -1 is authorized except for wireless USB (default, "
 		"old behaviour");
-
-#if defined(CONFIG_USB_BUS_STATS)
-static inline void account_usb_traffic(struct usb_hcd *hcd, struct urb *urb)
-{
-       int i;
-       struct usb_bus_stat_s *us = &usb_bus_stat[hcd->self.busnum];
-       unsigned long *p = &us->tx_bytes;
-       struct usb_iso_packet_descriptor *d;
-
-       if (unlikely(urb->status))
-               return;
-
-       if (urb->transfer_flags & URB_DIR_IN)
-               p = &us->rx_bytes;
-
-       *p += urb->actual_length;
-       if (likely(urb->number_of_packets <= 0))
-               return;
-
-       /* ISO. transfer */
-       for (i = 0, d = &urb->iso_frame_desc[0]; i < urb->number_of_packets; ++i, ++d) {
-               if (likely(!d->status))
-                       *p += d->length;
-       }
-}
-#else
-static inline void account_usb_traffic(struct usb_hcd *hcd, struct urb *urb) { }
-#endif
-
-
 /*-------------------------------------------------------------------------*/
 
 /**
@@ -1711,7 +1681,6 @@ static void __usb_hcd_giveback_urb(struct urb *urb)
 	local_irq_save(flags);
 	urb->complete(urb);
 	local_irq_restore(flags);
-	account_usb_traffic(hcd, urb);
 
 	usb_anchor_resume_wakeups(anchor);
 	atomic_dec(&urb->use_count);

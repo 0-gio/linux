@@ -10,13 +10,13 @@ config SND_DMAENGINE_PCM
 	tristate
 
 config SND_HWDEP
-	tristate "Sound hardware support"
+	tristate
 
 config SND_RAWMIDI
 	tristate
 
 config SND_COMPRESS_OFFLOAD
-	tristate "Compression offloading support"
+	tristate
 
 # To be effective this also requires INPUT - users should say:
 #    select SND_JACK if INPUT=y || INPUT=SND

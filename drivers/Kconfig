@@ -1,7 +1,5 @@
 menu "Device Drivers"
 
-source "drivers/nvram/Kconfig"
-
 source "drivers/base/Kconfig"
 
 source "drivers/bus/Kconfig"
@@ -52,11 +50,7 @@ source "drivers/char/Kconfig"
 
 source "drivers/i2c/Kconfig"
 
-source "drivers/soundwire/Kconfig"
-
 source "drivers/spi/Kconfig"
-
-source "drivers/spmi/Kconfig"
 
 source "drivers/hsi/Kconfig"
 
@@ -135,8 +129,6 @@ source "drivers/xen/Kconfig"
 source "drivers/staging/Kconfig"
 
 source "drivers/platform/Kconfig"
-
-source "drivers/soc/Kconfig"
 
 source "drivers/clk/Kconfig"
 

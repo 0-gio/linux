@@ -87,9 +87,4 @@ config MTD_UBI_GLUEBI
 	   work on top of UBI. Do not enable this unless you use legacy
 	   software.
 
-config FACTORY_CHECKSUM
-	bool "Add checksum to MTK's factory area"
-	default n
-	depends on MTD_UBI_GLUEBI
-
 endif # MTD_UBI

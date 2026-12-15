@@ -82,14 +82,9 @@ ip_packet_match(const struct iphdr *ip,
 
 #define FWINV(bool, invflg) ((bool) ^ !!(ipinfo->invflags & (invflg)))
 
-	if (ipinfo->flags & IPT_F_NO_DEF_MATCH)
-		return true;
-
-	if (FWINV(ipinfo->smsk.s_addr &&
-		  (ip->saddr&ipinfo->smsk.s_addr) != ipinfo->src.s_addr,
+	if (FWINV((ip->saddr&ipinfo->smsk.s_addr) != ipinfo->src.s_addr,
 		  IPT_INV_SRCIP) ||
-	    FWINV(ipinfo->dmsk.s_addr &&
-		  (ip->daddr&ipinfo->dmsk.s_addr) != ipinfo->dst.s_addr,
+	    FWINV((ip->daddr&ipinfo->dmsk.s_addr) != ipinfo->dst.s_addr,
 		  IPT_INV_DSTIP)) {
 		dprintf("Source or dest mismatch.\n");
 
@@ -138,29 +133,6 @@ ip_packet_match(const struct iphdr *ip,
 	}
 
 	return true;
-}
-
-static void
-ip_checkdefault(struct ipt_ip *ip)
-{
-	static const char iface_mask[IFNAMSIZ] = {};
-
-	if (ip->invflags || ip->flags & IPT_F_FRAG)
-		return;
-
-	if (memcmp(ip->iniface_mask, iface_mask, IFNAMSIZ) != 0)
-		return;
-
-	if (memcmp(ip->outiface_mask, iface_mask, IFNAMSIZ) != 0)
-		return;
-
-	if (ip->smsk.s_addr || ip->dmsk.s_addr)
-		return;
-
-	if (ip->proto)
-		return;
-
-	ip->flags |= IPT_F_NO_DEF_MATCH;
 }
 
 static bool
@@ -312,33 +284,6 @@ struct ipt_entry *ipt_next_entry(const struct ipt_entry *entry)
 	return (void *)entry + entry->next_offset;
 }
 
-static bool
-ipt_handle_default_rule(struct ipt_entry *e, unsigned int *verdict)
-{
-	struct xt_entry_target *t;
-	struct xt_standard_target *st;
-
-	if (e->target_offset != sizeof(struct ipt_entry))
-		return false;
-
-	if (!(e->ip.flags & IPT_F_NO_DEF_MATCH))
-		return false;
-
-	t = ipt_get_target(e);
-	if (t->u.kernel.target->target)
-		return false;
-
-	st = (struct xt_standard_target *) t;
-	if (st->verdict == XT_RETURN)
-		return false;
-
-	if (st->verdict >= 0)
-		return false;
-
-	*verdict = (unsigned)(-st->verdict) - 1;
-	return true;
-}
-
 /* Returns one of the generic firewall policies, like NF_ACCEPT. */
 unsigned int
 ipt_do_table(struct sk_buff *skb,
@@ -363,6 +308,19 @@ ipt_do_table(struct sk_buff *skb,
 	ip = ip_hdr(skb);
 	indev = in ? in->name : nulldevname;
 	outdev = out ? out->name : nulldevname;
+	/* We handle fragments by dealing with the first fragment as
+	 * if it was a normal packet.  All other fragments are treated
+	 * normally, except that they will NEVER match rules that ask
+	 * things we don't know, ie. tcp syn flag or ports).  If the
+	 * rule is also a fragment-specific rule, non-fragments won't
+	 * match it. */
+	acpar.fragoff = ntohs(ip->frag_off) & IP_OFFSET;
+	acpar.thoff   = ip_hdrlen(skb);
+	acpar.hotdrop = false;
+	acpar.in      = in;
+	acpar.out     = out;
+	acpar.family  = NFPROTO_IPV4;
+	acpar.hooknum = hook;
 
 	IP_NF_ASSERT(table->valid_hooks & (1 << hook));
 	local_bh_disable();
@@ -380,26 +338,6 @@ ipt_do_table(struct sk_buff *skb,
 	origptr    = *stackptr;
 
 	e = get_entry(table_base, private->hook_entry[hook]);
-	if (ipt_handle_default_rule(e, &verdict)) {
-		ADD_COUNTER(e->counters, skb->len, 1);
-		xt_write_recseq_end(addend);
-		local_bh_enable();
-		return verdict;
-	}
-
-	/* We handle fragments by dealing with the first fragment as
-	 * if it was a normal packet.  All other fragments are treated
-	 * normally, except that they will NEVER match rules that ask
-	 * things we don't know, ie. tcp syn flag or ports).  If the
-	 * rule is also a fragment-specific rule, non-fragments won't
-	 * match it. */
-	acpar.fragoff = ntohs(ip->frag_off) & IP_OFFSET;
-	acpar.thoff   = ip_hdrlen(skb);
-	acpar.hotdrop = false;
-	acpar.in      = in;
-	acpar.out     = out;
-	acpar.family  = NFPROTO_IPV4;
-	acpar.hooknum = hook;
 
 	pr_debug("Entering %s(hook %u); sp at %u (UF %p)\n",
 		 table->name, hook, origptr,
@@ -644,29 +582,6 @@ static void cleanup_match(struct xt_entry_match *m, struct net *net)
 	if (par.match->destroy != NULL)
 		par.match->destroy(&par);
 	module_put(par.match->me);
-}
-
-static int
-check_entry(struct ipt_entry *e, const char *name)
-{
-	const struct xt_entry_target *t;
-
-	if (!ip_checkentry(&e->ip)) {
-		duprintf("ip check failed %p %s.\n", e, name);
-		return -EINVAL;
-	}
-
-	ip_checkdefault(&e->ip);
-
-	if (e->target_offset + sizeof(struct xt_entry_target) >
-	    e->next_offset)
-		return -EINVAL;
-
-	t = ipt_get_target_c(e);
-	if (e->target_offset + t->u.target_size > e->next_offset)
-		return -EINVAL;
-
-	return 0;
 }
 
 static int
@@ -1025,7 +940,6 @@ copy_entries_to_user(unsigned int total_size,
 	const struct xt_table_info *private = table->private;
 	int ret = 0;
 	const void *loc_cpu_entry;
-	u8 flags;
 
 	counters = alloc_counters(table);
 	if (IS_ERR(counters))
@@ -1053,14 +967,6 @@ copy_entries_to_user(unsigned int total_size,
 				 + offsetof(struct ipt_entry, counters),
 				 &counters[num],
 				 sizeof(counters[num])) != 0) {
-			ret = -EFAULT;
-			goto free_counters;
-		}
-
-		flags = e->ip.flags & IPT_F_MASK;
-		if (copy_to_user(userptr + off
-				 + offsetof(struct ipt_entry, ip.flags),
-				 &flags, sizeof(flags)) != 0) {
 			ret = -EFAULT;
 			goto free_counters;
 		}

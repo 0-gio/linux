@@ -47,7 +47,6 @@ static int ehci_platform_reset(struct usb_hcd *hcd)
 	ehci->has_synopsys_hc_bug = pdata->has_synopsys_hc_bug;
 	ehci->big_endian_desc = pdata->big_endian_desc;
 	ehci->big_endian_mmio = pdata->big_endian_mmio;
-	ehci->ignore_oc = pdata->ignore_oc;
 
 	if (pdata->pre_setup) {
 		retval = pdata->pre_setup(hcd);

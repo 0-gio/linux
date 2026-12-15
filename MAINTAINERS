@@ -1168,14 +1168,6 @@ L:	linux-arm-kernel@lists.infradead.org (moderated for non-subscribers)
 W:	http://www.arm.linux.org.uk/
 S:	Maintained
 
-ARM/QUALCOMM SUPPORT
-M:	Kumar Gala <galak@codeaurora.org>
-M:	David Brown <davidb@codeaurora.org>
-L:	linux-arm-msm@vger.kernel.org
-S:	Maintained
-F:	arch/arm/mach-qcom/
-T:	git git://git.kernel.org/pub/scm/linux/kernel/git/galak/linux-qcom.git
-
 ARM/RADISYS ENP2611 MACHINE SUPPORT
 M:	Lennert Buytenhek <kernel@wantstofly.org>
 L:	linux-arm-kernel@lists.infradead.org (moderated for non-subscribers)
@@ -3943,11 +3935,6 @@ L:	linuxppc-dev@lists.ozlabs.org
 S:	Odd Fixes
 F:	drivers/tty/hvc/
 
-GPIOMMC DRIVER
-P:	Michael Buesch
-M:	mb@bu3sch.de
-S:	Maintained
-
 HARDWARE MONITORING
 M:	Jean Delvare <jdelvare@suse.de>
 M:	Guenter Roeck <linux@roeck-us.net>
@@ -6464,13 +6451,6 @@ S:	Maintained
 F:	drivers/scsi/osd/
 F:	include/scsi/osd_*
 F:	fs/exofs/
-
-OVERLAYFS FILESYSTEM
-M:	Miklos Szeredi <miklos@szeredi.hu>
-L:	linux-fsdevel@vger.kernel.org
-S:	Supported
-F:	fs/overlayfs/*
-F:	Documentation/filesystems/overlayfs.txt
 
 P54 WIRELESS DRIVER
 M:	Christian Lamparter <chunkeey@googlemail.com>

@@ -88,12 +88,6 @@ int ipv6_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2);
 void addrconf_join_solict(struct net_device *dev, const struct in6_addr *addr);
 void addrconf_leave_solict(struct inet6_dev *idev, const struct in6_addr *addr);
 
-extern int			(*ipv6_dev_get_saddr_hook)(struct net *net,
-						const struct net_device *dev,
-						const struct in6_addr *daddr,
-						unsigned int prefs,
-						struct in6_addr *saddr);
-
 static inline unsigned long addrconf_timeout_fixup(u32 timeout,
 						   unsigned int unit)
 {
@@ -360,8 +354,6 @@ static inline bool ipv6_addr_is_solict_mult(const struct in6_addr *addr)
 		(addr->s6_addr[12] ^ 0xff)) == 0;
 #endif
 }
-
-struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr, int strict);
 
 #ifdef CONFIG_PROC_FS
 int if6_proc_init(void);

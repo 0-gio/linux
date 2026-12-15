@@ -73,31 +73,31 @@ static char *synthesize_perf_probe_point(struct perf_probe_point *pp);
 static int convert_name_to_addr(struct perf_probe_event *pev,
 				const char *exec);
 static void clear_probe_trace_event(struct probe_trace_event *tev);
-static struct machine *host_machine;
+static struct machine machine;
 
 /* Initialize symbol maps and path of vmlinux/modules */
-static int init_symbol_maps(bool user_only)
+static int init_vmlinux(void)
 {
 	int ret;
 
 	symbol_conf.sort_by_name = true;
+	if (symbol_conf.vmlinux_name == NULL)
+		symbol_conf.try_vmlinux_path = true;
+	else
+		pr_debug("Use vmlinux: %s\n", symbol_conf.vmlinux_name);
 	ret = symbol__init();
 	if (ret < 0) {
 		pr_debug("Failed to init symbol map.\n");
 		goto out;
 	}
 
-	if (host_machine || user_only)	/* already initialized */
-		return 0;
+	ret = machine__init(&machine, "", HOST_KERNEL_ID);
+	if (ret < 0)
+		goto out;
 
-	if (symbol_conf.vmlinux_name)
-		pr_debug("Use vmlinux: %s\n", symbol_conf.vmlinux_name);
-
-	host_machine = machine__new_host();
-	if (!host_machine) {
-		pr_debug("machine__new_host() failed.\n");
-		symbol__exit();
-		ret = -1;
+	if (machine__create_kernel_maps(&machine) < 0) {
+		pr_debug("machine__create_kernel_maps() failed.\n");
+		goto out;
 	}
 out:
 	if (ret < 0)
@@ -105,30 +105,21 @@ out:
 	return ret;
 }
 
-static void exit_symbol_maps(void)
-{
-	if (host_machine) {
-		machine__delete(host_machine);
-		host_machine = NULL;
-	}
-	symbol__exit();
-}
-
 static struct symbol *__find_kernel_function_by_name(const char *name,
 						     struct map **mapp)
 {
-	return machine__find_kernel_function_by_name(host_machine, name, mapp,
+	return machine__find_kernel_function_by_name(&machine, name, mapp,
 						     NULL);
 }
 
 static struct map *kernel_get_module_map(const char *module)
 {
 	struct rb_node *nd;
-	struct map_groups *grp = &host_machine->kmaps;
+	struct map_groups *grp = &machine.kmaps;
 
 	/* A file path -- this is an offline module */
 	if (module && strchr(module, '/'))
-		return machine__new_module(host_machine, 0, module);
+		return machine__new_module(&machine, 0, module);
 
 	if (!module)
 		module = "kernel";
@@ -150,7 +141,7 @@ static struct dso *kernel_get_module_dso(const char *module)
 	const char *vmlinux_name;
 
 	if (module) {
-		list_for_each_entry(dso, &host_machine->kernel_dsos, node) {
+		list_for_each_entry(dso, &machine.kernel_dsos, node) {
 			if (strncmp(dso->short_name + 1, module,
 				    dso->short_name_len - 2) == 0)
 				goto found;
@@ -159,7 +150,7 @@ static struct dso *kernel_get_module_dso(const char *module)
 		return NULL;
 	}
 
-	map = host_machine->vmlinux_maps[MAP__FUNCTION];
+	map = machine.vmlinux_maps[MAP__FUNCTION];
 	dso = map->dso;
 
 	vmlinux_name = symbol_conf.vmlinux_name;
@@ -180,6 +171,20 @@ const char *kernel_get_module_path(const char *module)
 {
 	struct dso *dso = kernel_get_module_dso(module);
 	return (dso) ? dso->long_name : NULL;
+}
+
+static int init_user_exec(void)
+{
+	int ret = 0;
+
+	symbol_conf.try_vmlinux_path = false;
+	symbol_conf.sort_by_name = true;
+	ret = symbol__init();
+
+	if (ret < 0)
+		pr_debug("Failed to init symbol map.\n");
+
+	return ret;
 }
 
 static int convert_exec_to_group(const char *exec, char **result)
@@ -248,18 +253,6 @@ static struct debuginfo *open_debuginfo(const char *module)
 	return debuginfo__new(path);
 }
 
-static struct ref_reloc_sym *__kernel_get_ref_reloc_sym(void)
-{
-	/* kmap->ref_reloc_sym should be set if host_machine is initialized */
-	struct kmap *kmap;
-
-	if (map__load(host_machine->vmlinux_maps[MAP__FUNCTION], NULL) < 0)
-		return NULL;
-
-	kmap = map__kmap(host_machine->vmlinux_maps[MAP__FUNCTION]);
-	return kmap->ref_reloc_sym;
-}
-
 /*
  * Convert trace point to probe point with debuginfo
  * Currently only handles kprobes.
@@ -268,27 +261,18 @@ static int kprobe_convert_to_perf_probe(struct probe_trace_point *tp,
 					struct perf_probe_point *pp)
 {
 	struct symbol *sym;
-	struct ref_reloc_sym *reloc_sym;
 	struct map *map;
-	u64 addr = 0;
+	u64 addr;
 	int ret = -ENOENT;
 	struct debuginfo *dinfo;
 
-	/* ref_reloc_sym is just a label. Need a special fix*/
-	reloc_sym = __kernel_get_ref_reloc_sym();
-	if (reloc_sym && strcmp(tp->symbol, reloc_sym->name) == 0)
-		addr = reloc_sym->unrelocated_addr + tp->offset;
-	else {
-		sym = __find_kernel_function_by_name(tp->symbol, &map);
-		if (sym)
-			addr = map->unmap_ip(map, sym->start + tp->offset) -
-				map->reloc;
-	}
-	if (addr) {
+	sym = __find_kernel_function_by_name(tp->symbol, &map);
+	if (sym) {
+		addr = map->unmap_ip(map, sym->start + tp->offset);
 		pr_debug("try to find %s+%ld@%" PRIx64 "\n", tp->symbol,
 			 tp->offset, addr);
 
-		dinfo = open_debuginfo(tp->module);
+		dinfo = debuginfo__new_online_kernel(addr);
 		if (dinfo) {
 			ret = debuginfo__find_probe_point(dinfo,
 						 (unsigned long)addr, pp);
@@ -579,7 +563,7 @@ static int _show_one_line(FILE *fp, int l, bool skip, bool show_num)
  * Show line-range always requires debuginfo to find source file and
  * line number.
  */
-static int __show_line_range(struct line_range *lr, const char *module)
+int show_line_range(struct line_range *lr, const char *module)
 {
 	int l = 1;
 	struct line_node *ln;
@@ -589,6 +573,10 @@ static int __show_line_range(struct line_range *lr, const char *module)
 	char *tmp;
 
 	/* Search a line range */
+	ret = init_vmlinux();
+	if (ret < 0)
+		return ret;
+
 	dinfo = open_debuginfo(module);
 	if (!dinfo) {
 		pr_warning("Failed to open debuginfo file.\n");
@@ -658,19 +646,6 @@ end:
 	return ret;
 }
 
-int show_line_range(struct line_range *lr, const char *module)
-{
-	int ret;
-
-	ret = init_symbol_maps(false);
-	if (ret < 0)
-		return ret;
-	ret = __show_line_range(lr, module);
-	exit_symbol_maps();
-
-	return ret;
-}
-
 static int show_available_vars_at(struct debuginfo *dinfo,
 				  struct perf_probe_event *pev,
 				  int max_vls, struct strfilter *_filter,
@@ -732,15 +707,14 @@ int show_available_vars(struct perf_probe_event *pevs, int npevs,
 	int i, ret = 0;
 	struct debuginfo *dinfo;
 
-	ret = init_symbol_maps(false);
+	ret = init_vmlinux();
 	if (ret < 0)
 		return ret;
 
 	dinfo = open_debuginfo(module);
 	if (!dinfo) {
 		pr_warning("Failed to open debuginfo file.\n");
-		ret = -ENOENT;
-		goto out;
+		return -ENOENT;
 	}
 
 	setup_pager();
@@ -750,8 +724,6 @@ int show_available_vars(struct perf_probe_event *pevs, int npevs,
 					     externs);
 
 	debuginfo__delete(dinfo);
-out:
-	exit_symbol_maps();
 	return ret;
 }
 
@@ -1835,7 +1807,7 @@ int show_perf_probe_events(void)
 	if (fd < 0)
 		return fd;
 
-	ret = init_symbol_maps(false);
+	ret = init_vmlinux();
 	if (ret < 0)
 		return ret;
 
@@ -1848,7 +1820,6 @@ int show_perf_probe_events(void)
 		close(fd);
 	}
 
-	exit_symbol_maps();
 	return ret;
 }
 
@@ -2164,7 +2135,12 @@ int add_perf_probe_events(struct perf_probe_event *pevs, int npevs,
 	if (pkgs == NULL)
 		return -ENOMEM;
 
-	ret = init_symbol_maps(pevs->uprobes);
+	if (!pevs->uprobes)
+		/* Init vmlinux path */
+		ret = init_vmlinux();
+	else
+		ret = init_user_exec();
+
 	if (ret < 0) {
 		free(pkgs);
 		return ret;
@@ -2198,7 +2174,6 @@ end:
 		zfree(&pkgs[i].tevs);
 	}
 	free(pkgs);
-	exit_symbol_maps();
 
 	return ret;
 }
@@ -2372,7 +2347,7 @@ static int available_kernel_funcs(const char *module)
 	struct map *map;
 	int ret;
 
-	ret = init_symbol_maps(false);
+	ret = init_vmlinux();
 	if (ret < 0)
 		return ret;
 
@@ -2381,10 +2356,7 @@ static int available_kernel_funcs(const char *module)
 		pr_err("Failed to find %s map.\n", (module) ? : "kernel");
 		return -EINVAL;
 	}
-	ret = __show_available_funcs(map);
-	exit_symbol_maps();
-
-	return ret;
+	return __show_available_funcs(map);
 }
 
 static int available_user_funcs(const char *target)
@@ -2392,7 +2364,7 @@ static int available_user_funcs(const char *target)
 	struct map *map;
 	int ret;
 
-	ret = init_symbol_maps(true);
+	ret = init_user_exec();
 	if (ret < 0)
 		return ret;
 
@@ -2400,7 +2372,6 @@ static int available_user_funcs(const char *target)
 	ret = __show_available_funcs(map);
 	dso__delete(map->dso);
 	map__delete(map);
-	exit_symbol_maps();
 	return ret;
 }
 

@@ -1117,8 +1117,8 @@ _request_firmware(const struct firmware **firmware_p, const char *name,
 		}
 	}
 
-	//ret = fw_get_filesystem_firmware(device, fw->priv);
-	if (1) {
+	ret = fw_get_filesystem_firmware(device, fw->priv);
+	if (ret) {
 		if (opt_flags & FW_OPT_FALLBACK) {
 			dev_warn(device,
 				 "Direct firmware load failed with error %d\n",
@@ -1129,12 +1129,8 @@ _request_firmware(const struct firmware **firmware_p, const char *name,
 		}
 	}
 
-	if (!ret) {
-		dev_warn(device, "Firmware loaded from user helper succesfully\n");
+	if (!ret)
 		ret = assign_firmware_buf(fw, device, opt_flags);
-	} else {
-		dev_warn(device, "Firmware failed to load from user helper\n");
-	}
 
 	usermodehelper_read_unlock();
 
