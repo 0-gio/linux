@@ -35,9 +35,7 @@
 #include "thermal_interrupt.h"
 
 /* How long to wait between reporting thermal events */
-/* Check interval changed from 5 minutes to 5 sec,
- * as 5 minutes is too long*/
-#define CHECK_INTERVAL         (5 * HZ)
+#define CHECK_INTERVAL		(300 * HZ)
 
 #define THERMAL_THROTTLING_EVENT	0
 #define POWER_LIMIT_EVENT		1

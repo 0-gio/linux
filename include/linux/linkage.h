@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+/*
+Includes Intel Corporation's changes/modifications dated: 2017.
+Changed/modified portions - Copyright © 2017, Intel Corporation.
+*/
 #ifndef _LINUX_LINKAGE_H
 #define _LINUX_LINKAGE_H
 
@@ -20,6 +24,10 @@
 
 #ifndef asmlinkage
 #define asmlinkage CPP_ASMLINKAGE
+#endif
+
+#ifndef prevent_tail_call
+# define prevent_tail_call(ret) do { } while (0)
 #endif
 
 #ifndef cond_syscall
@@ -354,5 +362,10 @@
 #endif
 
 #endif /* __ASSEMBLY__ */
+
+#ifndef FASTCALL
+#define FASTCALL(x)	x
+#define fastcall
+#endif
 
 #endif /* _LINUX_LINKAGE_H */

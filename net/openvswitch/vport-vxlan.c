@@ -4,16 +4,6 @@
  * Copyright (c) 2013 Cisco Systems, Inc.
  */
 
-/*
- * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
- * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
- */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023.
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
-
 #include <linux/kernel.h>
 #include <linux/skbuff.h>
 #include <linux/openvswitch.h>
@@ -150,11 +140,7 @@ static struct vport *vxlan_create(const struct vport_parms *parms)
 	if (IS_ERR(vport))
 		return vport;
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	return ovs_netdev_link(vport, parms->name,  parms->bridge_name);
-#else
 	return ovs_netdev_link(vport, parms->name);
-#endif
 }
 
 static struct vport_ops ovs_vxlan_netdev_vport_ops = {

@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
 #ifndef _LINUX_SOCKET_H
 #define _LINUX_SOCKET_H
 
@@ -229,9 +233,14 @@ struct ucred {
 #define AF_MCTP		45	/* Management component
 				 * transport protocol
 				 */
-#define AF_HWMBOX	46	/* Intel's HW_MBOX sockets	*/
 
+#if PUMA7_SOC_TYPE
+/*should be synced together with AF_HWMBOX from hw_mbox_socket.h*/
+#define AF_HWMBOX	46	/* Intel's HW_MBOX sockets	*/
 #define AF_MAX		47	/* For now.. */
+#else
+#define AF_MAX		46	/* For now.. */
+#endif
 
 /* Protocol families, same as address families. */
 #define PF_UNSPEC	AF_UNSPEC

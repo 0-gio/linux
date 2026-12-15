@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
-
 /*
 * Includes MaxLinear's changes dated: 2021.
-* Changed portions - Copyright 2021-2021, MaxLinear, Inc.
+* Changed portions - Copyright 2020-2021, MaxLinear, Inc.
+* Includes Intel Corporation's changes dated: 2017.
+* Changed portions - Copyright 2017, IntelCorporation.
 */
+
 #include <linux/types.h>
 #include <linux/netfilter.h>
 #include <linux/slab.h>

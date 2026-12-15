@@ -211,7 +211,7 @@ acpi_status ACPI_INIT_FUNCTION acpi_initialize_objects(u32 flags)
 
 	ACPI_FUNCTION_TRACE(acpi_initialize_objects);
 
-#if defined(CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT) || defined (ACPI_OBSOLETE_BEHAVIOR)
+#ifdef ACPI_OBSOLETE_BEHAVIOR
 	/*
 	 * 05/2019: Removed, initialization now happens at both object
 	 * creation and table load time

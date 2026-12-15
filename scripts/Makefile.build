@@ -93,7 +93,6 @@ targets-for-modules += $(patsubst %.o, %.lto.o, $(filter %.o, $(obj-m)))
 endif
 
 ifdef need-modorder
-targets-for-modules += $(obj)/lib.a
 targets-for-modules += $(obj)/modules.order
 endif
 
@@ -480,7 +479,7 @@ cmd_link_multi-m =						\
 	$(AR) cDPrsT $@ $(filter %.o,$^)
 else
 quiet_cmd_link_multi-m = LD [M]  $@
-      cmd_link_multi-m = $(LD) $(ld_flags) -r -o $@ $(filter %.o %.a,$^)
+      cmd_link_multi-m = $(LD) $(ld_flags) -r -o $@ $(filter %.o,$^)
 endif
 
 $(multi-obj-m): FORCE
