@@ -6,6 +6,7 @@
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/init.h>
+#include <linux/module.h>
 #include <linux/console.h>
 
 #include <asm/btext.h>
@@ -39,7 +40,7 @@ static unsigned char *dispDeviceBase __force_data;
 
 static unsigned char vga_font[cmapsz];
 
-static int __init btext_initialize(phandle node)
+static int __init btext_initialize(unsigned int node)
 {
 	unsigned int width, height, depth, pitch;
 	unsigned long address = 0;
@@ -137,7 +138,7 @@ static void scrollscreen(void)
 }
 #endif /* ndef NO_SCROLL */
 
-static void btext_drawchar(char c)
+void btext_drawchar(char c)
 {
 	int cline = 0;
 #ifdef NO_SCROLL
@@ -308,7 +309,7 @@ static struct console btext_console = {
 
 int __init btext_find_display(void)
 {
-	phandle node;
+	unsigned int node;
 	char type[32];
 	int ret;
 

@@ -57,6 +57,8 @@ struct ext2_xattr_entry {
 
 extern const struct xattr_handler ext2_xattr_user_handler;
 extern const struct xattr_handler ext2_xattr_trusted_handler;
+extern const struct xattr_handler ext2_xattr_acl_access_handler;
+extern const struct xattr_handler ext2_xattr_acl_default_handler;
 extern const struct xattr_handler ext2_xattr_security_handler;
 
 extern ssize_t ext2_listxattr(struct dentry *, char *, size_t);
@@ -114,11 +116,9 @@ exit_ext2_xattr(void)
 # endif  /* CONFIG_EXT2_FS_XATTR */
 
 #ifdef CONFIG_EXT2_FS_SECURITY
-extern int ext2_init_security(struct inode *inode, struct inode *dir,
-			      const struct qstr *qstr);
+extern int ext2_init_security(struct inode *inode, struct inode *dir);
 #else
-static inline int ext2_init_security(struct inode *inode, struct inode *dir,
-				     const struct qstr *qstr)
+static inline int ext2_init_security(struct inode *inode, struct inode *dir)
 {
 	return 0;
 }

@@ -1,8 +1,7 @@
 /*******************************************************************************
-    AudioScience HPI driver
-    Common Linux HPI ioctl and module probe/remove functions
 
-    Copyright (C) 1997-2014  AudioScience Inc. <support@audioscience.com>
+    AudioScience HPI driver
+    Copyright (C) 1997-2010  AudioScience Inc. <support@audioscience.com>
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of version 2 of the GNU General Public License as
@@ -13,26 +12,25 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
 
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+
+Common Linux HPI ioctl and module probe/remove functions
 *******************************************************************************/
 #define SOURCEFILE_NAME "hpioctl.c"
 
 #include "hpi_internal.h"
-#include "hpi_version.h"
 #include "hpimsginit.h"
 #include "hpidebug.h"
 #include "hpimsgx.h"
 #include "hpioctl.h"
-#include "hpicmn.h"
 
 #include <linux/fs.h>
-#include <linux/interrupt.h>
 #include <linux/slab.h>
 #include <linux/moduleparam.h>
-#include <linux/uaccess.h>
-#include <linux/pci.h>
+#include <asm/uaccess.h>
 #include <linux/stringify.h>
-#include <linux/module.h>
-#include <linux/vmalloc.h>
 
 #ifdef MODULE_FIRMWARE
 MODULE_FIRMWARE("asihpi/dsp5000.bin");
@@ -47,7 +45,7 @@ MODULE_FIRMWARE("asihpi/dsp8900.bin");
 static int prealloc_stream_buf;
 module_param(prealloc_stream_buf, int, S_IRUGO);
 MODULE_PARM_DESC(prealloc_stream_buf,
-	"Preallocate size for per-adapter stream buffer");
+	"preallocate size for per-adapter stream buffer");
 
 /* Allow the debug level to be changed after module load.
  E.g.   echo 2 > /sys/module/asihpi/parameters/hpiDebugLevel
@@ -64,7 +62,9 @@ static struct hpi_adapter adapters[HPI_MAX_ADAPTERS];
 static void hpi_send_recv_f(struct hpi_message *phm, struct hpi_response *phr,
 	struct file *file)
 {
-	if ((phm->adapter_index >= HPI_MAX_ADAPTERS)
+	int adapter = phm->adapter_index;
+
+	if ((adapter >= HPI_MAX_ADAPTERS || adapter < 0)
 		&& (phm->object != HPI_OBJ_SUBSYSTEM))
 		phr->error = HPI_ERROR_INVALID_OBJ_INDEX;
 	else
@@ -105,6 +105,7 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	union hpi_response_buffer_v1 *hr;
 	u16 res_max_size;
 	u32 uncopied_bytes;
+	struct hpi_adapter *pa = NULL;
 	int err = 0;
 
 	if (cmd != HPI_IOCTL_LINUX)
@@ -120,8 +121,8 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	phpi_ioctl_data = (struct hpi_ioctl_linux __user *)arg;
 
 	/* Read the message and response pointers from user space.  */
-	if (get_user(puhm, &phpi_ioctl_data->phm)
-		|| get_user(puhr, &phpi_ioctl_data->phr)) {
+	if (get_user(puhm, &phpi_ioctl_data->phm) ||
+	    get_user(puhr, &phpi_ioctl_data->phr)) {
 		err = -EFAULT;
 		goto out;
 	}
@@ -134,7 +135,7 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	if (hm->h.size > sizeof(*hm))
 		hm->h.size = sizeof(*hm);
 
-	/* printk(KERN_INFO "message size %d\n", hm->h.wSize); */
+	/*printk(KERN_INFO "message size %d\n", hm->h.wSize); */
 
 	uncopied_bytes = copy_from_user(hm, puhm, hm->h.size);
 	if (uncopied_bytes) {
@@ -154,39 +155,38 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		goto out;
 	}
 
-	res_max_size = min_t(size_t, res_max_size, sizeof(*hr));
-
-	switch (hm->h.function) {
-	case HPI_SUBSYS_CREATE_ADAPTER:
-	case HPI_ADAPTER_DELETE:
-		/* Application must not use these functions! */
-		hr->h.size = sizeof(hr->h);
-		hr->h.error = HPI_ERROR_INVALID_OPERATION;
-		hr->h.function = hm->h.function;
-		uncopied_bytes = copy_to_user(puhr, hr, hr->h.size);
-		if (uncopied_bytes)
-			err = -EFAULT;
-		else
-			err = 0;
-		goto out;
-	}
-
-	hr->h.size = res_max_size;
+	pa = &adapters[hm->h.adapter_index];
+	hr->h.size = 0;
 	if (hm->h.object == HPI_OBJ_SUBSYSTEM) {
-		hpi_send_recv_f(&hm->m0, &hr->r0, file);
+		switch (hm->h.function) {
+		case HPI_SUBSYS_CREATE_ADAPTER:
+		case HPI_SUBSYS_DELETE_ADAPTER:
+			/* Application must not use these functions! */
+			hr->h.size = sizeof(hr->h);
+			hr->h.error = HPI_ERROR_INVALID_OPERATION;
+			hr->h.function = hm->h.function;
+			uncopied_bytes = copy_to_user(puhr, hr, hr->h.size);
+			if (uncopied_bytes)
+				err = -EFAULT;
+			else
+				err = 0;
+			goto out;
+
+		default:
+			hpi_send_recv_f(&hm->m0, &hr->r0, file);
+		}
 	} else {
 		u16 __user *ptr = NULL;
 		u32 size = 0;
+
 		/* -1=no data 0=read from user mem, 1=write to user mem */
 		int wrflag = -1;
-		struct hpi_adapter *pa = NULL;
+		u32 adapter = hm->h.adapter_index;
 
-		if (hm->h.adapter_index < ARRAY_SIZE(adapters))
-			pa = &adapters[hm->h.adapter_index];
-
-		if (!pa || !pa->adapter || !pa->adapter->type) {
-			hpi_init_response(&hr->r0, hm->h.object,
-				hm->h.function, HPI_ERROR_BAD_ADAPTER_NUMBER);
+		if ((hm->h.adapter_index > HPI_MAX_ADAPTERS) || (!pa->type)) {
+			hpi_init_response(&hr->r0, HPI_OBJ_ADAPTER,
+				HPI_ADAPTER_OPEN,
+				HPI_ERROR_BAD_ADAPTER_NUMBER);
 
 			uncopied_bytes =
 				copy_to_user(puhr, hr, sizeof(hr->h));
@@ -197,7 +197,7 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			goto out;
 		}
 
-		if (mutex_lock_interruptible(&pa->mutex)) {
+		if (mutex_lock_interruptible(&adapters[adapter].mutex)) {
 			err = -EINTR;
 			goto out;
 		}
@@ -216,7 +216,7 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				 */
 				if (pa->buffer_size < size) {
 					HPI_DEBUG_LOG(DEBUG,
-						"Realloc adapter %d stream "
+						"realloc adapter %d stream "
 						"buffer from %zd to %d\n",
 						hm->h.adapter_index,
 						pa->buffer_size, size);
@@ -233,7 +233,8 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 							"stream buffer size %d\n",
 							size);
 
-						mutex_unlock(&pa->mutex);
+						mutex_unlock(&adapters
+							[adapter].mutex);
 						err = -EINVAL;
 						goto out;
 					}
@@ -258,7 +259,7 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				copy_from_user(pa->p_buffer, ptr, size);
 			if (uncopied_bytes)
 				HPI_DEBUG_LOG(WARNING,
-					"Missed %d of %d "
+					"missed %d of %d "
 					"bytes from user\n", uncopied_bytes,
 					size);
 		}
@@ -270,11 +271,11 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				copy_to_user(ptr, pa->p_buffer, size);
 			if (uncopied_bytes)
 				HPI_DEBUG_LOG(WARNING,
-					"Missed %d of %d " "bytes to user\n",
+					"missed %d of %d " "bytes to user\n",
 					uncopied_bytes, size);
 		}
 
-		mutex_unlock(&pa->mutex);
+		mutex_unlock(&adapters[adapter].mutex);
 	}
 
 	/* on return response size must be set */
@@ -289,9 +290,9 @@ long asihpi_hpi_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	if (hr->h.size > res_max_size) {
 		HPI_DEBUG_LOG(ERROR, "response too big %d %d\n", hr->h.size,
 			res_max_size);
-		hr->h.error = HPI_ERROR_RESPONSE_BUFFER_TOO_SMALL;
-		hr->h.specific_error = hr->h.size;
-		hr->h.size = sizeof(hr->h);
+		/*HPI_DEBUG_MESSAGE(ERROR, hm); */
+		err = -EFAULT;
+		goto out;
 	}
 
 	uncopied_bytes = copy_to_user(puhr, hr, hr->h.size);
@@ -307,39 +308,10 @@ out:
 	return err;
 }
 
-static int asihpi_irq_count;
-
-static irqreturn_t asihpi_isr(int irq, void *dev_id)
+int __devinit asihpi_adapter_probe(struct pci_dev *pci_dev,
+	const struct pci_device_id *pci_id)
 {
-	struct hpi_adapter *a = dev_id;
-	int handled;
-
-	if (!a->adapter->irq_query_and_clear) {
-		pr_err("asihpi_isr ASI%04X:%d no handler\n", a->adapter->type,
-			a->adapter->index);
-		return IRQ_NONE;
-	}
-
-	handled = a->adapter->irq_query_and_clear(a->adapter, 0);
-
-	if (!handled)
-		return IRQ_NONE;
-
-	asihpi_irq_count++;
-	/* printk(KERN_INFO "asihpi_isr %d ASI%04X:%d irq handled\n",
-	   asihpi_irq_count, a->adapter->type, a->adapter->index); */
-
-	if (a->interrupt_callback)
-		a->interrupt_callback(a);
-
-	return IRQ_HANDLED;
-}
-
-int asihpi_adapter_probe(struct pci_dev *pci_dev,
-			 const struct pci_device_id *pci_id)
-{
-	int idx, nm, low_latency_mode = 0, irq_supported = 0;
-	int adapter_index;
+	int err, idx, nm;
 	unsigned int memlen;
 	struct hpi_message hm;
 	struct hpi_response hr;
@@ -348,47 +320,58 @@ int asihpi_adapter_probe(struct pci_dev *pci_dev,
 
 	memset(&adapter, 0, sizeof(adapter));
 
-	dev_printk(KERN_DEBUG, &pci_dev->dev,
-		"probe %04x:%04x,%04x:%04x,%04x\n", pci_dev->vendor,
-		pci_dev->device, pci_dev->subsystem_vendor,
+	printk(KERN_DEBUG "probe PCI device (%04x:%04x,%04x:%04x,%04x)\n",
+		pci_dev->vendor, pci_dev->device, pci_dev->subsystem_vendor,
 		pci_dev->subsystem_device, pci_dev->devfn);
-
-	if (pci_enable_device(pci_dev) < 0) {
-		dev_err(&pci_dev->dev,
-			"pci_enable_device failed, disabling device\n");
-		return -EIO;
-	}
-
-	pci_set_master(pci_dev);	/* also sets latency timer if < 16 */
 
 	hpi_init_message_response(&hm, &hr, HPI_OBJ_SUBSYSTEM,
 		HPI_SUBSYS_CREATE_ADAPTER);
 	hpi_init_response(&hr, HPI_OBJ_SUBSYSTEM, HPI_SUBSYS_CREATE_ADAPTER,
 		HPI_ERROR_PROCESSING_MESSAGE);
 
-	hm.adapter_index = HPI_ADAPTER_INDEX_INVALID;
+	hm.adapter_index = -1;	/* an invalid index */
+
+	/* fill in HPI_PCI information from kernel provided information */
+	adapter.pci = pci_dev;
 
 	nm = HPI_MAX_ADAPTER_MEM_SPACES;
 
 	for (idx = 0; idx < nm; idx++) {
-		HPI_DEBUG_LOG(INFO, "resource %d %pR\n", idx,
-			&pci_dev->resource[idx]);
+		HPI_DEBUG_LOG(INFO, "resource %d %s %08llx-%08llx %04llx\n",
+			idx, pci_dev->resource[idx].name,
+			(unsigned long long)pci_resource_start(pci_dev, idx),
+			(unsigned long long)pci_resource_end(pci_dev, idx),
+			(unsigned long long)pci_resource_flags(pci_dev, idx));
 
 		if (pci_resource_flags(pci_dev, idx) & IORESOURCE_MEM) {
 			memlen = pci_resource_len(pci_dev, idx);
-			pci.ap_mem_base[idx] =
+			adapter.ap_remapped_mem_base[idx] =
 				ioremap(pci_resource_start(pci_dev, idx),
 				memlen);
-			if (!pci.ap_mem_base[idx]) {
+			if (!adapter.ap_remapped_mem_base[idx]) {
 				HPI_DEBUG_LOG(ERROR,
 					"ioremap failed, aborting\n");
 				/* unmap previously mapped pci mem space */
 				goto err;
 			}
 		}
+
+		pci.ap_mem_base[idx] = adapter.ap_remapped_mem_base[idx];
 	}
 
-	pci.pci_dev = pci_dev;
+	/* could replace Pci with direct pointer to pci_dev for linux
+	   Instead wrap accessor functions for IDs etc.
+	   Would it work for windows?
+	 */
+	pci.bus_number = pci_dev->bus->number;
+	pci.vendor_id = (u16)pci_dev->vendor;
+	pci.device_id = (u16)pci_dev->device;
+	pci.subsys_vendor_id = (u16)(pci_dev->subsystem_vendor & 0xffff);
+	pci.subsys_device_id = (u16)(pci_dev->subsystem_device & 0xffff);
+	pci.device_number = pci_dev->devfn;
+	pci.interrupt = pci_dev->irq;
+	pci.p_os_data = pci_dev;
+
 	hm.u.s.resource.bus_type = HPI_BUS_PCI;
 	hm.u.s.resource.r.pci = &pci;
 
@@ -396,9 +379,6 @@ int asihpi_adapter_probe(struct pci_dev *pci_dev,
 	hpi_send_recv_ex(&hm, &hr, HOWNER_KERNEL);
 	if (hr.error)
 		goto err;
-
-	adapter_index = hr.u.s.adapter_index;
-	adapter.adapter = hpi_find_adapter(adapter_index);
 
 	if (prealloc_stream_buf) {
 		adapter.p_buffer = vmalloc(prealloc_stream_buf);
@@ -411,99 +391,32 @@ int asihpi_adapter_probe(struct pci_dev *pci_dev,
 		}
 	}
 
-	hpi_init_message_response(&hm, &hr, HPI_OBJ_ADAPTER,
-		HPI_ADAPTER_OPEN);
-	hm.adapter_index = adapter.adapter->index;
-	hpi_send_recv_ex(&hm, &hr, HOWNER_KERNEL);
+	adapter.index = hr.u.s.adapter_index;
+	adapter.type = hr.u.s.aw_adapter_list[adapter.index];
+	hm.adapter_index = adapter.index;
 
-	if (hr.error) {
-		HPI_DEBUG_LOG(ERROR, "HPI_ADAPTER_OPEN failed, aborting\n");
+	err = hpi_adapter_open(NULL, adapter.index);
+	if (err)
 		goto err;
-	}
 
-	/* Check if current mode == Low Latency mode */
-	hpi_init_message_response(&hm, &hr, HPI_OBJ_ADAPTER,
-		HPI_ADAPTER_GET_MODE);
-	hm.adapter_index = adapter.adapter->index;
-	hpi_send_recv_ex(&hm, &hr, HOWNER_KERNEL);
-
-	if (!hr.error
-		&& hr.u.ax.mode.adapter_mode == HPI_ADAPTER_MODE_LOW_LATENCY)
-		low_latency_mode = 1;
-	else
-		dev_info(&pci_dev->dev,
-			"Adapter at index %d is not in low latency mode\n",
-			adapter.adapter->index);
-
-	/* Check if IRQs are supported */
-	hpi_init_message_response(&hm, &hr, HPI_OBJ_ADAPTER,
-		HPI_ADAPTER_GET_PROPERTY);
-	hm.adapter_index = adapter.adapter->index;
-	hm.u.ax.property_set.property = HPI_ADAPTER_PROPERTY_SUPPORTS_IRQ;
-	hpi_send_recv_ex(&hm, &hr, HOWNER_KERNEL);
-	if (hr.error || !hr.u.ax.property_get.parameter1) {
-		dev_info(&pci_dev->dev,
-			"IRQs not supported by adapter at index %d\n",
-			adapter.adapter->index);
-	} else {
-		irq_supported = 1;
-	}
-
+	adapter.snd_card_asihpi = NULL;
 	/* WARNING can't init mutex in 'adapter'
 	 * and then copy it to adapters[] ?!?!
 	 */
-	adapters[adapter_index] = adapter;
-	mutex_init(&adapters[adapter_index].mutex);
-	pci_set_drvdata(pci_dev, &adapters[adapter_index]);
+	adapters[hr.u.s.adapter_index] = adapter;
+	mutex_init(&adapters[adapter.index].mutex);
+	pci_set_drvdata(pci_dev, &adapters[adapter.index]);
 
-	if (low_latency_mode && irq_supported) {
-		if (!adapter.adapter->irq_query_and_clear) {
-			dev_err(&pci_dev->dev,
-				"no IRQ handler for adapter %d, aborting\n",
-				adapter.adapter->index);
-			goto err;
-		}
-
-		/* Disable IRQ generation on DSP side by setting the rate to 0 */
-		hpi_init_message_response(&hm, &hr, HPI_OBJ_ADAPTER,
-			HPI_ADAPTER_SET_PROPERTY);
-		hm.adapter_index = adapter.adapter->index;
-		hm.u.ax.property_set.property = HPI_ADAPTER_PROPERTY_IRQ_RATE;
-		hm.u.ax.property_set.parameter1 = 0;
-		hm.u.ax.property_set.parameter2 = 0;
-		hpi_send_recv_ex(&hm, &hr, HOWNER_KERNEL);
-		if (hr.error) {
-			HPI_DEBUG_LOG(ERROR,
-				"HPI_ADAPTER_GET_MODE failed, aborting\n");
-			goto err;
-		}
-
-		/* Note: request_irq calls asihpi_isr here */
-		if (request_irq(pci_dev->irq, asihpi_isr, IRQF_SHARED,
-				"asihpi", &adapters[adapter_index])) {
-			dev_err(&pci_dev->dev, "request_irq(%d) failed\n",
-				pci_dev->irq);
-			goto err;
-		}
-
-		adapters[adapter_index].interrupt_mode = 1;
-
-		dev_info(&pci_dev->dev, "using irq %d\n", pci_dev->irq);
-		adapters[adapter_index].irq = pci_dev->irq;
-	} else {
-		dev_info(&pci_dev->dev, "using polled mode\n");
-	}
-
-	dev_info(&pci_dev->dev, "probe succeeded for ASI%04X HPI index %d\n",
-		 adapter.adapter->type, adapter_index);
+	printk(KERN_INFO "probe found adapter ASI%04X HPI index #%d.\n",
+		adapter.type, adapter.index);
 
 	return 0;
 
 err:
 	for (idx = 0; idx < HPI_MAX_ADAPTER_MEM_SPACES; idx++) {
-		if (pci.ap_mem_base[idx]) {
-			iounmap(pci.ap_mem_base[idx]);
-			pci.ap_mem_base[idx] = NULL;
+		if (adapter.ap_remapped_mem_base[idx]) {
+			iounmap(adapter.ap_remapped_mem_base[idx]);
+			adapter.ap_remapped_mem_base[idx] = NULL;
 		}
 	}
 
@@ -516,48 +429,41 @@ err:
 	return -ENODEV;
 }
 
-void asihpi_adapter_remove(struct pci_dev *pci_dev)
+void __devexit asihpi_adapter_remove(struct pci_dev *pci_dev)
 {
 	int idx;
 	struct hpi_message hm;
 	struct hpi_response hr;
 	struct hpi_adapter *pa;
-	struct hpi_pci pci;
+	pa = (struct hpi_adapter *)pci_get_drvdata(pci_dev);
 
-	pa = pci_get_drvdata(pci_dev);
-	pci = pa->adapter->pci;
-
-	/* Disable IRQ generation on DSP side */
-	hpi_init_message_response(&hm, &hr, HPI_OBJ_ADAPTER,
-		HPI_ADAPTER_SET_PROPERTY);
-	hm.adapter_index = pa->adapter->index;
-	hm.u.ax.property_set.property = HPI_ADAPTER_PROPERTY_IRQ_RATE;
-	hm.u.ax.property_set.parameter1 = 0;
-	hm.u.ax.property_set.parameter2 = 0;
-	hpi_send_recv_ex(&hm, &hr, HOWNER_KERNEL);
-
-	hpi_init_message_response(&hm, &hr, HPI_OBJ_ADAPTER,
-		HPI_ADAPTER_DELETE);
-	hm.adapter_index = pa->adapter->index;
+	hpi_init_message_response(&hm, &hr, HPI_OBJ_SUBSYSTEM,
+		HPI_SUBSYS_DELETE_ADAPTER);
+	hm.adapter_index = pa->index;
 	hpi_send_recv_ex(&hm, &hr, HOWNER_KERNEL);
 
 	/* unmap PCI memory space, mapped during device init. */
-	for (idx = 0; idx < HPI_MAX_ADAPTER_MEM_SPACES; ++idx)
-		iounmap(pci.ap_mem_base[idx]);
+	for (idx = 0; idx < HPI_MAX_ADAPTER_MEM_SPACES; idx++) {
+		if (pa->ap_remapped_mem_base[idx]) {
+			iounmap(pa->ap_remapped_mem_base[idx]);
+			pa->ap_remapped_mem_base[idx] = NULL;
+		}
+	}
 
-	if (pa->irq)
-		free_irq(pa->irq, pa);
+	if (pa->p_buffer) {
+		pa->buffer_size = 0;
+		vfree(pa->p_buffer);
+	}
 
-	vfree(pa->p_buffer);
-
-	if (1)
-		dev_info(&pci_dev->dev,
-			 "remove %04x:%04x,%04x:%04x,%04x, HPI index %d\n",
-			 pci_dev->vendor, pci_dev->device,
-			 pci_dev->subsystem_vendor, pci_dev->subsystem_device,
-			 pci_dev->devfn, pa->adapter->index);
-
-	memset(pa, 0, sizeof(*pa));
+	pci_set_drvdata(pci_dev, NULL);
+	/*
+	   printk(KERN_INFO "PCI device (%04x:%04x,%04x:%04x,%04x),"
+	   " HPI index # %d, removed.\n",
+	   pci_dev->vendor, pci_dev->device,
+	   pci_dev->subsystem_vendor,
+	   pci_dev->subsystem_device, pci_dev->devfn,
+	   pa->index);
+	 */
 }
 
 void __init asihpi_init(void)

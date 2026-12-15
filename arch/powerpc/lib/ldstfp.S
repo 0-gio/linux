@@ -17,8 +17,6 @@
 #include <asm/asm-offsets.h>
 #include <linux/errno.h>
 
-#ifdef CONFIG_PPC_FPU
-
 #define STKFRM	(PPC_MIN_STKFRM + 16)
 
 	.macro	extab	instr,handler
@@ -83,7 +81,7 @@ _GLOBAL(do_lfs)
 	mfmsr	r6
 	ori	r7,r6,MSR_FP
 	cmpwi	cr7,r3,0
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
 	stfd	fr0,STKFRM-16(r1)
@@ -95,7 +93,7 @@ _GLOBAL(do_lfs)
 	lfd	fr0,STKFRM-16(r1)
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -110,7 +108,7 @@ _GLOBAL(do_lfd)
 	mfmsr	r6
 	ori	r7,r6,MSR_FP
 	cmpwi	cr7,r3,0
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
 	stfd	fr0,STKFRM-16(r1)
@@ -122,7 +120,7 @@ _GLOBAL(do_lfd)
 	lfd	fr0,STKFRM-16(r1)
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -137,7 +135,7 @@ _GLOBAL(do_stfs)
 	mfmsr	r6
 	ori	r7,r6,MSR_FP
 	cmpwi	cr7,r3,0
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
 	stfd	fr0,STKFRM-16(r1)
@@ -149,7 +147,7 @@ _GLOBAL(do_stfs)
 	lfd	fr0,STKFRM-16(r1)
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -164,7 +162,7 @@ _GLOBAL(do_stfd)
 	mfmsr	r6
 	ori	r7,r6,MSR_FP
 	cmpwi	cr7,r3,0
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
 	stfd	fr0,STKFRM-16(r1)
@@ -176,7 +174,7 @@ _GLOBAL(do_stfd)
 	lfd	fr0,STKFRM-16(r1)
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -184,16 +182,16 @@ _GLOBAL(do_stfd)
 	extab	2b,3b
 
 #ifdef CONFIG_ALTIVEC
-/* Get the contents of vrN into v0; N is in r3. */
+/* Get the contents of vrN into vr0; N is in r3. */
 _GLOBAL(get_vr)
 	mflr	r0
 	rlwinm	r3,r3,3,0xf8
 	bcl	20,31,1f
-	blr			/* v0 is already in v0 */
+	blr			/* vr0 is already in vr0 */
 	nop
 reg = 1
 	.rept	31
-	vor	v0,reg,reg	/* assembler doesn't know vmr? */
+	vor	vr0,reg,reg	/* assembler doesn't know vmr? */
 	blr
 reg = reg + 1
 	.endr
@@ -203,16 +201,16 @@ reg = reg + 1
 	mtlr	r0
 	bctr
 
-/* Put the contents of v0 into vrN; N is in r3. */
+/* Put the contents of vr0 into vrN; N is in r3. */
 _GLOBAL(put_vr)
 	mflr	r0
 	rlwinm	r3,r3,3,0xf8
 	bcl	20,31,1f
-	blr			/* v0 is already in v0 */
+	blr			/* vr0 is already in vr0 */
 	nop
 reg = 1
 	.rept	31
-	vor	reg,v0,v0
+	vor	reg,vr0,vr0
 	blr
 reg = reg + 1
 	.endr
@@ -231,19 +229,19 @@ _GLOBAL(do_lvx)
 	oris	r7,r6,MSR_VEC@h
 	cmpwi	cr7,r3,0
 	li	r8,STKFRM-16
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
-	stvx	v0,r1,r8
+	stvx	vr0,r1,r8
 1:	li	r9,-EFAULT
-2:	lvx	v0,0,r4
+2:	lvx	vr0,0,r4
 	li	r9,0
 3:	beq	cr7,4f
 	bl	put_vr
-	lvx	v0,r1,r8
+	lvx	vr0,r1,r8
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -259,19 +257,19 @@ _GLOBAL(do_stvx)
 	oris	r7,r6,MSR_VEC@h
 	cmpwi	cr7,r3,0
 	li	r8,STKFRM-16
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
-	stvx	v0,r1,r8
+	stvx	vr0,r1,r8
 	bl	get_vr
 1:	li	r9,-EFAULT
-2:	stvx	v0,0,r4
+2:	stvx	vr0,0,r4
 	li	r9,0
 3:	beq	cr7,4f
-	lvx	v0,r1,r8
+	lvx	vr0,r1,r8
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -280,12 +278,12 @@ _GLOBAL(do_stvx)
 #endif /* CONFIG_ALTIVEC */
 
 #ifdef CONFIG_VSX
-/* Get the contents of vsN into vs0; N is in r3. */
+/* Get the contents of vsrN into vsr0; N is in r3. */
 _GLOBAL(get_vsr)
 	mflr	r0
 	rlwinm	r3,r3,3,0x1f8
 	bcl	20,31,1f
-	blr			/* vs0 is already in vs0 */
+	blr			/* vsr0 is already in vsr0 */
 	nop
 reg = 1
 	.rept	63
@@ -299,12 +297,12 @@ reg = reg + 1
 	mtlr	r0
 	bctr
 
-/* Put the contents of vs0 into vsN; N is in r3. */
+/* Put the contents of vsr0 into vsrN; N is in r3. */
 _GLOBAL(put_vsr)
 	mflr	r0
 	rlwinm	r3,r3,3,0x1f8
 	bcl	20,31,1f
-	blr			/* v0 is already in v0 */
+	blr			/* vr0 is already in vr0 */
 	nop
 reg = 1
 	.rept	63
@@ -327,19 +325,19 @@ _GLOBAL(do_lxvd2x)
 	oris	r7,r6,MSR_VSX@h
 	cmpwi	cr7,r3,0
 	li	r8,STKFRM-16
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
-	STXVD2X(0,R1,R8)
+	STXVD2X(0,r1,r8)
 1:	li	r9,-EFAULT
-2:	LXVD2X(0,R0,R4)
+2:	LXVD2X(0,0,r4)
 	li	r9,0
 3:	beq	cr7,4f
 	bl	put_vsr
-	LXVD2X(0,R1,R8)
+	LXVD2X(0,r1,r8)
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -355,19 +353,19 @@ _GLOBAL(do_stxvd2x)
 	oris	r7,r6,MSR_VSX@h
 	cmpwi	cr7,r3,0
 	li	r8,STKFRM-16
-	MTMSRD(r7)
+	mtmsrd	r7
 	isync
 	beq	cr7,1f
-	STXVD2X(0,R1,R8)
+	STXVD2X(0,r1,r8)
 	bl	get_vsr
 1:	li	r9,-EFAULT
-2:	STXVD2X(0,R0,R4)
+2:	STXVD2X(0,0,r4)
 	li	r9,0
 3:	beq	cr7,4f
-	LXVD2X(0,R1,R8)
+	LXVD2X(0,r1,r8)
 4:	PPC_LL	r0,STKFRM+PPC_LR_STKOFF(r1)
 	mtlr	r0
-	MTMSRD(r6)
+	mtmsrd	r6
 	isync
 	mr	r3,r9
 	addi	r1,r1,STKFRM
@@ -375,5 +373,3 @@ _GLOBAL(do_stxvd2x)
 	extab	2b,3b
 
 #endif /* CONFIG_VSX */
-
-#endif	/* CONFIG_PPC_FPU */

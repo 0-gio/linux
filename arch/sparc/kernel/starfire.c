@@ -23,9 +23,14 @@ int this_is_starfire = 0;
 
 void check_if_starfire(void)
 {
-	phandle ssnode = prom_finddevice("/ssp-serial");
-	if (ssnode != 0 && (s32)ssnode != -1)
+	int ssnode = prom_finddevice("/ssp-serial");
+	if (ssnode != 0 && ssnode != -1)
 		this_is_starfire = 1;
+}
+
+int starfire_hard_smp_processor_id(void)
+{
+	return upa_readl(0x1fff40000d0UL);
 }
 
 /*

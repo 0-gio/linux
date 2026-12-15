@@ -5,6 +5,7 @@
  * Copyright (C) 1998  Jakub Jelinek    (jj@ultra.linux.cz)
  */
 
+#include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/linkage.h>
 #include <linux/ptrace.h>
@@ -25,7 +26,8 @@
 
 #include <asm/ptrace.h>
 #include <asm/processor.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
+#include <asm/system.h>
 #include <asm/irq.h>
 #include <asm/io.h>
 #include <asm/iommu.h>
@@ -46,6 +48,8 @@
 #include "entry.h"
 #include "cpumap.h"
 #include "kstack.h"
+
+#define NUM_IVECS	(IMAP_INR + 1)
 
 struct ino_bucket *ivector_table;
 unsigned long ivector_table_pa;
@@ -78,7 +82,7 @@ static void bucket_clear_chain_pa(unsigned long bucket_pa)
 			       "i" (ASI_PHYS_USE_EC));
 }
 
-static unsigned int bucket_get_irq(unsigned long bucket_pa)
+static unsigned int bucket_get_virt_irq(unsigned long bucket_pa)
 {
 	unsigned int ret;
 
@@ -86,227 +90,121 @@ static unsigned int bucket_get_irq(unsigned long bucket_pa)
 			     : "=&r" (ret)
 			     : "r" (bucket_pa +
 				    offsetof(struct ino_bucket,
-					     __irq)),
+					     __virt_irq)),
 			       "i" (ASI_PHYS_USE_EC));
 
 	return ret;
 }
 
-static void bucket_set_irq(unsigned long bucket_pa, unsigned int irq)
+static void bucket_set_virt_irq(unsigned long bucket_pa,
+				unsigned int virt_irq)
 {
 	__asm__ __volatile__("stwa	%0, [%1] %2"
 			     : /* no outputs */
-			     : "r" (irq),
+			     : "r" (virt_irq),
 			       "r" (bucket_pa +
 				    offsetof(struct ino_bucket,
-					     __irq)),
+					     __virt_irq)),
 			       "i" (ASI_PHYS_USE_EC));
 }
 
 #define irq_work_pa(__cpu)	&(trap_block[(__cpu)].irq_worklist_pa)
 
-static unsigned long hvirq_major __initdata;
-static int __init early_hvirq_major(char *p)
+static struct {
+	unsigned int dev_handle;
+	unsigned int dev_ino;
+	unsigned int in_use;
+} virt_irq_table[NR_IRQS];
+static DEFINE_SPINLOCK(virt_irq_alloc_lock);
+
+unsigned char virt_irq_alloc(unsigned int dev_handle,
+			     unsigned int dev_ino)
 {
-	int rc = kstrtoul(p, 10, &hvirq_major);
+	unsigned long flags;
+	unsigned char ent;
 
-	return rc;
-}
-early_param("hvirq", early_hvirq_major);
+	BUILD_BUG_ON(NR_IRQS >= 256);
 
-static int hv_irq_version;
+	spin_lock_irqsave(&virt_irq_alloc_lock, flags);
 
-/* Major version 2.0 of HV_GRP_INTR added support for the VIRQ cookie
- * based interfaces, but:
- *
- * 1) Several OSs, Solaris and Linux included, use them even when only
- *    negotiating version 1.0 (or failing to negotiate at all).  So the
- *    hypervisor has a workaround that provides the VIRQ interfaces even
- *    when only verion 1.0 of the API is in use.
- *
- * 2) Second, and more importantly, with major version 2.0 these VIRQ
- *    interfaces only were actually hooked up for LDC interrupts, even
- *    though the Hypervisor specification clearly stated:
- *
- *	The new interrupt API functions will be available to a guest
- *	when it negotiates version 2.0 in the interrupt API group 0x2. When
- *	a guest negotiates version 2.0, all interrupt sources will only
- *	support using the cookie interface, and any attempt to use the
- *	version 1.0 interrupt APIs numbered 0xa0 to 0xa6 will result in the
- *	ENOTSUPPORTED error being returned.
- *
- *   with an emphasis on "all interrupt sources".
- *
- * To correct this, major version 3.0 was created which does actually
- * support VIRQs for all interrupt sources (not just LDC devices).  So
- * if we want to move completely over the cookie based VIRQs we must
- * negotiate major version 3.0 or later of HV_GRP_INTR.
- */
-static bool sun4v_cookie_only_virqs(void)
-{
-	if (hv_irq_version >= 3)
-		return true;
-	return false;
+	for (ent = 1; ent < NR_IRQS; ent++) {
+		if (!virt_irq_table[ent].in_use)
+			break;
+	}
+	if (ent >= NR_IRQS) {
+		printk(KERN_ERR "IRQ: Out of virtual IRQs.\n");
+		ent = 0;
+	} else {
+		virt_irq_table[ent].dev_handle = dev_handle;
+		virt_irq_table[ent].dev_ino = dev_ino;
+		virt_irq_table[ent].in_use = 1;
+	}
+
+	spin_unlock_irqrestore(&virt_irq_alloc_lock, flags);
+
+	return ent;
 }
 
-static void __init irq_init_hv(void)
+#ifdef CONFIG_PCI_MSI
+void virt_irq_free(unsigned int virt_irq)
 {
-	unsigned long hv_error, major, minor = 0;
+	unsigned long flags;
 
-	if (tlb_type != hypervisor)
+	if (virt_irq >= NR_IRQS)
 		return;
 
-	if (hvirq_major)
-		major = hvirq_major;
-	else
-		major = 3;
+	spin_lock_irqsave(&virt_irq_alloc_lock, flags);
 
-	hv_error = sun4v_hvapi_register(HV_GRP_INTR, major, &minor);
-	if (!hv_error)
-		hv_irq_version = major;
-	else
-		hv_irq_version = 1;
+	virt_irq_table[virt_irq].in_use = 0;
 
-	pr_info("SUN4V: Using IRQ API major %d, cookie only virqs %s\n",
-		hv_irq_version,
-		sun4v_cookie_only_virqs() ? "enabled" : "disabled");
+	spin_unlock_irqrestore(&virt_irq_alloc_lock, flags);
 }
-
-/* This function is for the timer interrupt.*/
-int __init arch_probe_nr_irqs(void)
-{
-	return 1;
-}
-
-#define DEFAULT_NUM_IVECS	(0xfffU)
-static unsigned int nr_ivec = DEFAULT_NUM_IVECS;
-#define NUM_IVECS (nr_ivec)
-
-static unsigned int __init size_nr_ivec(void)
-{
-	if (tlb_type == hypervisor) {
-		switch (sun4v_chip_type) {
-		/* Athena's devhandle|devino is large.*/
-		case SUN4V_CHIP_SPARC64X:
-			nr_ivec = 0xffff;
-			break;
-		}
-	}
-	return nr_ivec;
-}
-
-struct irq_handler_data {
-	union {
-		struct {
-			unsigned int dev_handle;
-			unsigned int dev_ino;
-		};
-		unsigned long sysino;
-	};
-	struct ino_bucket bucket;
-	unsigned long	iclr;
-	unsigned long	imap;
-};
-
-static inline unsigned int irq_data_to_handle(struct irq_data *data)
-{
-	struct irq_handler_data *ihd = irq_data_get_irq_handler_data(data);
-
-	return ihd->dev_handle;
-}
-
-static inline unsigned int irq_data_to_ino(struct irq_data *data)
-{
-	struct irq_handler_data *ihd = irq_data_get_irq_handler_data(data);
-
-	return ihd->dev_ino;
-}
-
-static inline unsigned long irq_data_to_sysino(struct irq_data *data)
-{
-	struct irq_handler_data *ihd = irq_data_get_irq_handler_data(data);
-
-	return ihd->sysino;
-}
-
-void irq_free(unsigned int irq)
-{
-	void *data = irq_get_handler_data(irq);
-
-	kfree(data);
-	irq_set_handler_data(irq, NULL);
-	irq_free_descs(irq, 1);
-}
-
-unsigned int irq_alloc(unsigned int dev_handle, unsigned int dev_ino)
-{
-	int irq;
-
-	irq = __irq_alloc_descs(-1, 1, 1, numa_node_id(), NULL);
-	if (irq <= 0)
-		goto out;
-
-	return irq;
-out:
-	return 0;
-}
-
-static unsigned int cookie_exists(u32 devhandle, unsigned int devino)
-{
-	unsigned long hv_err, cookie;
-	struct ino_bucket *bucket;
-	unsigned int irq = 0U;
-
-	hv_err = sun4v_vintr_get_cookie(devhandle, devino, &cookie);
-	if (hv_err) {
-		pr_err("HV get cookie failed hv_err = %ld\n", hv_err);
-		goto out;
-	}
-
-	if (cookie & ((1UL << 63UL))) {
-		cookie = ~cookie;
-		bucket = (struct ino_bucket *) __va(cookie);
-		irq = bucket->__irq;
-	}
-out:
-	return irq;
-}
-
-static unsigned int sysino_exists(u32 devhandle, unsigned int devino)
-{
-	unsigned long sysino = sun4v_devino_to_sysino(devhandle, devino);
-	struct ino_bucket *bucket;
-	unsigned int irq;
-
-	bucket = &ivector_table[sysino];
-	irq = bucket_get_irq(__pa(bucket));
-
-	return irq;
-}
-
-void ack_bad_irq(unsigned int irq)
-{
-	pr_crit("BAD IRQ ack %d\n", irq);
-}
-
-void irq_install_pre_handler(int irq,
-			     void (*func)(unsigned int, void *, void *),
-			     void *arg1, void *arg2)
-{
-	pr_warn("IRQ pre handler NOT supported.\n");
-}
+#endif
 
 /*
  * /proc/interrupts printing:
  */
-int arch_show_interrupts(struct seq_file *p, int prec)
-{
-	int j;
 
-	seq_printf(p, "NMI: ");
-	for_each_online_cpu(j)
-		seq_printf(p, "%10u ", cpu_data(j).__nmi_count);
-	seq_printf(p, "     Non-maskable interrupts\n");
+int show_interrupts(struct seq_file *p, void *v)
+{
+	int i = *(loff_t *) v, j;
+	struct irqaction * action;
+	unsigned long flags;
+
+	if (i == 0) {
+		seq_printf(p, "           ");
+		for_each_online_cpu(j)
+			seq_printf(p, "CPU%d       ",j);
+		seq_putc(p, '\n');
+	}
+
+	if (i < NR_IRQS) {
+		raw_spin_lock_irqsave(&irq_desc[i].lock, flags);
+		action = irq_desc[i].action;
+		if (!action)
+			goto skip;
+		seq_printf(p, "%3d: ",i);
+#ifndef CONFIG_SMP
+		seq_printf(p, "%10u ", kstat_irqs(i));
+#else
+		for_each_online_cpu(j)
+			seq_printf(p, "%10u ", kstat_irqs_cpu(i, j));
+#endif
+		seq_printf(p, " %9s", irq_desc[i].chip->name);
+		seq_printf(p, "  %s", action->name);
+
+		for (action=action->next; action; action = action->next)
+			seq_printf(p, ", %s", action->name);
+
+		seq_putc(p, '\n');
+skip:
+		raw_spin_unlock_irqrestore(&irq_desc[i].lock, flags);
+	} else if (i == NR_IRQS) {
+		seq_printf(p, "NMI: ");
+		for_each_online_cpu(j)
+			seq_printf(p, "%10u ", cpu_data(j).__nmi_count);
+		seq_printf(p, "     Non-maskable interrupts\n");
+	}
 	return 0;
 }
 
@@ -345,41 +243,49 @@ static unsigned int sun4u_compute_tid(unsigned long imap, unsigned long cpuid)
 	return tid;
 }
 
+struct irq_handler_data {
+	unsigned long	iclr;
+	unsigned long	imap;
+
+	void		(*pre_handler)(unsigned int, void *, void *);
+	void		*arg1;
+	void		*arg2;
+};
+
 #ifdef CONFIG_SMP
-static int irq_choose_cpu(unsigned int irq, const struct cpumask *affinity)
+static int irq_choose_cpu(unsigned int virt_irq, const struct cpumask *affinity)
 {
 	cpumask_t mask;
 	int cpuid;
 
 	cpumask_copy(&mask, affinity);
-	if (cpumask_equal(&mask, cpu_online_mask)) {
-		cpuid = map_to_cpu(irq);
+	if (cpus_equal(mask, cpu_online_map)) {
+		cpuid = map_to_cpu(virt_irq);
 	} else {
 		cpumask_t tmp;
 
-		cpumask_and(&tmp, cpu_online_mask, &mask);
-		cpuid = cpumask_empty(&tmp) ? map_to_cpu(irq) : cpumask_first(&tmp);
+		cpus_and(tmp, cpu_online_map, mask);
+		cpuid = cpus_empty(tmp) ? map_to_cpu(virt_irq) : first_cpu(tmp);
 	}
 
 	return cpuid;
 }
 #else
-#define irq_choose_cpu(irq, affinity)	\
+#define irq_choose_cpu(virt_irq, affinity)	\
 	real_hard_smp_processor_id()
 #endif
 
-static void sun4u_irq_enable(struct irq_data *data)
+static void sun4u_irq_enable(unsigned int virt_irq)
 {
-	struct irq_handler_data *handler_data;
+	struct irq_handler_data *data = get_irq_chip_data(virt_irq);
 
-	handler_data = irq_data_get_irq_handler_data(data);
-	if (likely(handler_data)) {
+	if (likely(data)) {
 		unsigned long cpuid, imap, val;
 		unsigned int tid;
 
-		cpuid = irq_choose_cpu(data->irq,
-				       irq_data_get_affinity_mask(data));
-		imap = handler_data->imap;
+		cpuid = irq_choose_cpu(virt_irq,
+				       irq_desc[virt_irq].affinity);
+		imap = data->imap;
 
 		tid = sun4u_compute_tid(imap, cpuid);
 
@@ -388,22 +294,21 @@ static void sun4u_irq_enable(struct irq_data *data)
 			 IMAP_AID_SAFARI | IMAP_NID_SAFARI);
 		val |= tid | IMAP_VALID;
 		upa_writeq(val, imap);
-		upa_writeq(ICLR_IDLE, handler_data->iclr);
+		upa_writeq(ICLR_IDLE, data->iclr);
 	}
 }
 
-static int sun4u_set_affinity(struct irq_data *data,
-			       const struct cpumask *mask, bool force)
+static int sun4u_set_affinity(unsigned int virt_irq,
+			       const struct cpumask *mask)
 {
-	struct irq_handler_data *handler_data;
+	struct irq_handler_data *data = get_irq_chip_data(virt_irq);
 
-	handler_data = irq_data_get_irq_handler_data(data);
-	if (likely(handler_data)) {
+	if (likely(data)) {
 		unsigned long cpuid, imap, val;
 		unsigned int tid;
 
-		cpuid = irq_choose_cpu(data->irq, mask);
-		imap = handler_data->imap;
+		cpuid = irq_choose_cpu(virt_irq, mask);
+		imap = data->imap;
 
 		tid = sun4u_compute_tid(imap, cpuid);
 
@@ -412,7 +317,7 @@ static int sun4u_set_affinity(struct irq_data *data,
 			 IMAP_AID_SAFARI | IMAP_NID_SAFARI);
 		val |= tid | IMAP_VALID;
 		upa_writeq(val, imap);
-		upa_writeq(ICLR_IDLE, handler_data->iclr);
+		upa_writeq(ICLR_IDLE, data->iclr);
 	}
 
 	return 0;
@@ -435,24 +340,27 @@ static int sun4u_set_affinity(struct irq_data *data,
  * sees that, it also hooks up a default ->shutdown method which
  * invokes ->mask() which we do not want.  See irq_chip_set_defaults().
  */
-static void sun4u_irq_disable(struct irq_data *data)
+static void sun4u_irq_disable(unsigned int virt_irq)
 {
 }
 
-static void sun4u_irq_eoi(struct irq_data *data)
+static void sun4u_irq_eoi(unsigned int virt_irq)
 {
-	struct irq_handler_data *handler_data;
+	struct irq_handler_data *data = get_irq_chip_data(virt_irq);
+	struct irq_desc *desc = irq_desc + virt_irq;
 
-	handler_data = irq_data_get_irq_handler_data(data);
-	if (likely(handler_data))
-		upa_writeq(ICLR_IDLE, handler_data->iclr);
+	if (unlikely(desc->status & (IRQ_DISABLED|IRQ_INPROGRESS)))
+		return;
+
+	if (likely(data))
+		upa_writeq(ICLR_IDLE, data->iclr);
 }
 
-static void sun4v_irq_enable(struct irq_data *data)
+static void sun4v_irq_enable(unsigned int virt_irq)
 {
-	unsigned long cpuid = irq_choose_cpu(data->irq,
-					     irq_data_get_affinity_mask(data));
-	unsigned int ino = irq_data_to_sysino(data);
+	unsigned int ino = virt_irq_table[virt_irq].dev_ino;
+	unsigned long cpuid = irq_choose_cpu(virt_irq,
+					     irq_desc[virt_irq].affinity);
 	int err;
 
 	err = sun4v_intr_settarget(ino, cpuid);
@@ -469,11 +377,11 @@ static void sun4v_irq_enable(struct irq_data *data)
 		       ino, err);
 }
 
-static int sun4v_set_affinity(struct irq_data *data,
-			       const struct cpumask *mask, bool force)
+static int sun4v_set_affinity(unsigned int virt_irq,
+			       const struct cpumask *mask)
 {
-	unsigned long cpuid = irq_choose_cpu(data->irq, mask);
-	unsigned int ino = irq_data_to_sysino(data);
+	unsigned int ino = virt_irq_table[virt_irq].dev_ino;
+	unsigned long cpuid = irq_choose_cpu(virt_irq, mask);
 	int err;
 
 	err = sun4v_intr_settarget(ino, cpuid);
@@ -484,9 +392,9 @@ static int sun4v_set_affinity(struct irq_data *data,
 	return 0;
 }
 
-static void sun4v_irq_disable(struct irq_data *data)
+static void sun4v_irq_disable(unsigned int virt_irq)
 {
-	unsigned int ino = irq_data_to_sysino(data);
+	unsigned int ino = virt_irq_table[virt_irq].dev_ino;
 	int err;
 
 	err = sun4v_intr_setenabled(ino, HV_INTR_DISABLED);
@@ -495,10 +403,14 @@ static void sun4v_irq_disable(struct irq_data *data)
 		       "err(%d)\n", ino, err);
 }
 
-static void sun4v_irq_eoi(struct irq_data *data)
+static void sun4v_irq_eoi(unsigned int virt_irq)
 {
-	unsigned int ino = irq_data_to_sysino(data);
+	unsigned int ino = virt_irq_table[virt_irq].dev_ino;
+	struct irq_desc *desc = irq_desc + virt_irq;
 	int err;
+
+	if (unlikely(desc->status & (IRQ_DISABLED|IRQ_INPROGRESS)))
+		return;
 
 	err = sun4v_intr_setstate(ino, HV_INTR_STATE_IDLE);
 	if (err != HV_EOK)
@@ -506,14 +418,15 @@ static void sun4v_irq_eoi(struct irq_data *data)
 		       "err(%d)\n", ino, err);
 }
 
-static void sun4v_virq_enable(struct irq_data *data)
+static void sun4v_virq_enable(unsigned int virt_irq)
 {
-	unsigned long dev_handle = irq_data_to_handle(data);
-	unsigned long dev_ino = irq_data_to_ino(data);
-	unsigned long cpuid;
+	unsigned long cpuid, dev_handle, dev_ino;
 	int err;
 
-	cpuid = irq_choose_cpu(data->irq, irq_data_get_affinity_mask(data));
+	cpuid = irq_choose_cpu(virt_irq, irq_desc[virt_irq].affinity);
+
+	dev_handle = virt_irq_table[virt_irq].dev_handle;
+	dev_ino = virt_irq_table[virt_irq].dev_ino;
 
 	err = sun4v_vintr_set_target(dev_handle, dev_ino, cpuid);
 	if (err != HV_EOK)
@@ -534,15 +447,16 @@ static void sun4v_virq_enable(struct irq_data *data)
 		       dev_handle, dev_ino, err);
 }
 
-static int sun4v_virt_set_affinity(struct irq_data *data,
-				    const struct cpumask *mask, bool force)
+static int sun4v_virt_set_affinity(unsigned int virt_irq,
+				    const struct cpumask *mask)
 {
-	unsigned long dev_handle = irq_data_to_handle(data);
-	unsigned long dev_ino = irq_data_to_ino(data);
-	unsigned long cpuid;
+	unsigned long cpuid, dev_handle, dev_ino;
 	int err;
 
-	cpuid = irq_choose_cpu(data->irq, mask);
+	cpuid = irq_choose_cpu(virt_irq, mask);
+
+	dev_handle = virt_irq_table[virt_irq].dev_handle;
+	dev_ino = virt_irq_table[virt_irq].dev_ino;
 
 	err = sun4v_vintr_set_target(dev_handle, dev_ino, cpuid);
 	if (err != HV_EOK)
@@ -553,12 +467,13 @@ static int sun4v_virt_set_affinity(struct irq_data *data,
 	return 0;
 }
 
-static void sun4v_virq_disable(struct irq_data *data)
+static void sun4v_virq_disable(unsigned int virt_irq)
 {
-	unsigned long dev_handle = irq_data_to_handle(data);
-	unsigned long dev_ino = irq_data_to_ino(data);
+	unsigned long dev_handle, dev_ino;
 	int err;
 
+	dev_handle = virt_irq_table[virt_irq].dev_handle;
+	dev_ino = virt_irq_table[virt_irq].dev_ino;
 
 	err = sun4v_vintr_set_valid(dev_handle, dev_ino,
 				    HV_INTR_DISABLED);
@@ -568,11 +483,17 @@ static void sun4v_virq_disable(struct irq_data *data)
 		       dev_handle, dev_ino, err);
 }
 
-static void sun4v_virq_eoi(struct irq_data *data)
+static void sun4v_virq_eoi(unsigned int virt_irq)
 {
-	unsigned long dev_handle = irq_data_to_handle(data);
-	unsigned long dev_ino = irq_data_to_ino(data);
+	struct irq_desc *desc = irq_desc + virt_irq;
+	unsigned long dev_handle, dev_ino;
 	int err;
+
+	if (unlikely(desc->status & (IRQ_DISABLED|IRQ_INPROGRESS)))
+		return;
+
+	dev_handle = virt_irq_table[virt_irq].dev_handle;
+	dev_ino = virt_irq_table[virt_irq].dev_ino;
 
 	err = sun4v_vintr_set_state(dev_handle, dev_ino,
 				    HV_INTR_STATE_IDLE);
@@ -583,241 +504,223 @@ static void sun4v_virq_eoi(struct irq_data *data)
 }
 
 static struct irq_chip sun4u_irq = {
-	.name			= "sun4u",
-	.irq_enable		= sun4u_irq_enable,
-	.irq_disable		= sun4u_irq_disable,
-	.irq_eoi		= sun4u_irq_eoi,
-	.irq_set_affinity	= sun4u_set_affinity,
-	.flags			= IRQCHIP_EOI_IF_HANDLED,
+	.name		= "sun4u",
+	.enable		= sun4u_irq_enable,
+	.disable	= sun4u_irq_disable,
+	.eoi		= sun4u_irq_eoi,
+	.set_affinity	= sun4u_set_affinity,
 };
 
 static struct irq_chip sun4v_irq = {
-	.name			= "sun4v",
-	.irq_enable		= sun4v_irq_enable,
-	.irq_disable		= sun4v_irq_disable,
-	.irq_eoi		= sun4v_irq_eoi,
-	.irq_set_affinity	= sun4v_set_affinity,
-	.flags			= IRQCHIP_EOI_IF_HANDLED,
+	.name		= "sun4v",
+	.enable		= sun4v_irq_enable,
+	.disable	= sun4v_irq_disable,
+	.eoi		= sun4v_irq_eoi,
+	.set_affinity	= sun4v_set_affinity,
 };
 
 static struct irq_chip sun4v_virq = {
-	.name			= "vsun4v",
-	.irq_enable		= sun4v_virq_enable,
-	.irq_disable		= sun4v_virq_disable,
-	.irq_eoi		= sun4v_virq_eoi,
-	.irq_set_affinity	= sun4v_virt_set_affinity,
-	.flags			= IRQCHIP_EOI_IF_HANDLED,
+	.name		= "vsun4v",
+	.enable		= sun4v_virq_enable,
+	.disable	= sun4v_virq_disable,
+	.eoi		= sun4v_virq_eoi,
+	.set_affinity	= sun4v_virt_set_affinity,
 };
+
+static void pre_flow_handler(unsigned int virt_irq,
+				      struct irq_desc *desc)
+{
+	struct irq_handler_data *data = get_irq_chip_data(virt_irq);
+	unsigned int ino = virt_irq_table[virt_irq].dev_ino;
+
+	data->pre_handler(ino, data->arg1, data->arg2);
+
+	handle_fasteoi_irq(virt_irq, desc);
+}
+
+void irq_install_pre_handler(int virt_irq,
+			     void (*func)(unsigned int, void *, void *),
+			     void *arg1, void *arg2)
+{
+	struct irq_handler_data *data = get_irq_chip_data(virt_irq);
+	struct irq_desc *desc = irq_desc + virt_irq;
+
+	data->pre_handler = func;
+	data->arg1 = arg1;
+	data->arg2 = arg2;
+
+	desc->handle_irq = pre_flow_handler;
+}
 
 unsigned int build_irq(int inofixup, unsigned long iclr, unsigned long imap)
 {
-	struct irq_handler_data *handler_data;
 	struct ino_bucket *bucket;
-	unsigned int irq;
+	struct irq_handler_data *data;
+	unsigned int virt_irq;
 	int ino;
 
 	BUG_ON(tlb_type == hypervisor);
 
 	ino = (upa_readq(imap) & (IMAP_IGN | IMAP_INO)) + inofixup;
 	bucket = &ivector_table[ino];
-	irq = bucket_get_irq(__pa(bucket));
-	if (!irq) {
-		irq = irq_alloc(0, ino);
-		bucket_set_irq(__pa(bucket), irq);
-		irq_set_chip_and_handler_name(irq, &sun4u_irq,
-					      handle_fasteoi_irq, "IVEC");
+	virt_irq = bucket_get_virt_irq(__pa(bucket));
+	if (!virt_irq) {
+		virt_irq = virt_irq_alloc(0, ino);
+		bucket_set_virt_irq(__pa(bucket), virt_irq);
+		set_irq_chip_and_handler_name(virt_irq,
+					      &sun4u_irq,
+					      handle_fasteoi_irq,
+					      "IVEC");
 	}
 
-	handler_data = irq_get_handler_data(irq);
-	if (unlikely(handler_data))
-		goto out;
-
-	handler_data = kzalloc(sizeof(struct irq_handler_data), GFP_ATOMIC);
-	if (unlikely(!handler_data)) {
-		prom_printf("IRQ: kzalloc(irq_handler_data) failed.\n");
-		prom_halt();
-	}
-	irq_set_handler_data(irq, handler_data);
-
-	handler_data->imap  = imap;
-	handler_data->iclr  = iclr;
-
-out:
-	return irq;
-}
-
-static unsigned int sun4v_build_common(u32 devhandle, unsigned int devino,
-		void (*handler_data_init)(struct irq_handler_data *data,
-		u32 devhandle, unsigned int devino),
-		struct irq_chip *chip)
-{
-	struct irq_handler_data *data;
-	unsigned int irq;
-
-	irq = irq_alloc(devhandle, devino);
-	if (!irq)
+	data = get_irq_chip_data(virt_irq);
+	if (unlikely(data))
 		goto out;
 
 	data = kzalloc(sizeof(struct irq_handler_data), GFP_ATOMIC);
 	if (unlikely(!data)) {
-		pr_err("IRQ handler data allocation failed.\n");
-		irq_free(irq);
-		irq = 0;
-		goto out;
+		prom_printf("IRQ: kzalloc(irq_handler_data) failed.\n");
+		prom_halt();
+	}
+	set_irq_chip_data(virt_irq, data);
+
+	data->imap  = imap;
+	data->iclr  = iclr;
+
+out:
+	return virt_irq;
+}
+
+static unsigned int sun4v_build_common(unsigned long sysino,
+				       struct irq_chip *chip)
+{
+	struct ino_bucket *bucket;
+	struct irq_handler_data *data;
+	unsigned int virt_irq;
+
+	BUG_ON(tlb_type != hypervisor);
+
+	bucket = &ivector_table[sysino];
+	virt_irq = bucket_get_virt_irq(__pa(bucket));
+	if (!virt_irq) {
+		virt_irq = virt_irq_alloc(0, sysino);
+		bucket_set_virt_irq(__pa(bucket), virt_irq);
+		set_irq_chip_and_handler_name(virt_irq, chip,
+					      handle_fasteoi_irq,
+					      "IVEC");
 	}
 
-	irq_set_handler_data(irq, data);
-	handler_data_init(data, devhandle, devino);
-	irq_set_chip_and_handler_name(irq, chip, handle_fasteoi_irq, "IVEC");
+	data = get_irq_chip_data(virt_irq);
+	if (unlikely(data))
+		goto out;
+
+	data = kzalloc(sizeof(struct irq_handler_data), GFP_ATOMIC);
+	if (unlikely(!data)) {
+		prom_printf("IRQ: kzalloc(irq_handler_data) failed.\n");
+		prom_halt();
+	}
+	set_irq_chip_data(virt_irq, data);
+
+	/* Catch accidental accesses to these things.  IMAP/ICLR handling
+	 * is done by hypervisor calls on sun4v platforms, not by direct
+	 * register accesses.
+	 */
 	data->imap = ~0UL;
 	data->iclr = ~0UL;
-out:
-	return irq;
-}
-
-static unsigned long cookie_assign(unsigned int irq, u32 devhandle,
-		unsigned int devino)
-{
-	struct irq_handler_data *ihd = irq_get_handler_data(irq);
-	unsigned long hv_error, cookie;
-
-	/* handler_irq needs to find the irq. cookie is seen signed in
-	 * sun4v_dev_mondo and treated as a non ivector_table delivery.
-	 */
-	ihd->bucket.__irq = irq;
-	cookie = ~__pa(&ihd->bucket);
-
-	hv_error = sun4v_vintr_set_cookie(devhandle, devino, cookie);
-	if (hv_error)
-		pr_err("HV vintr set cookie failed = %ld\n", hv_error);
-
-	return hv_error;
-}
-
-static void cookie_handler_data(struct irq_handler_data *data,
-				u32 devhandle, unsigned int devino)
-{
-	data->dev_handle = devhandle;
-	data->dev_ino = devino;
-}
-
-static unsigned int cookie_build_irq(u32 devhandle, unsigned int devino,
-				     struct irq_chip *chip)
-{
-	unsigned long hv_error;
-	unsigned int irq;
-
-	irq = sun4v_build_common(devhandle, devino, cookie_handler_data, chip);
-
-	hv_error = cookie_assign(irq, devhandle, devino);
-	if (hv_error) {
-		irq_free(irq);
-		irq = 0;
-	}
-
-	return irq;
-}
-
-static unsigned int sun4v_build_cookie(u32 devhandle, unsigned int devino)
-{
-	unsigned int irq;
-
-	irq = cookie_exists(devhandle, devino);
-	if (irq)
-		goto out;
-
-	irq = cookie_build_irq(devhandle, devino, &sun4v_virq);
 
 out:
-	return irq;
-}
-
-static void sysino_set_bucket(unsigned int irq)
-{
-	struct irq_handler_data *ihd = irq_get_handler_data(irq);
-	struct ino_bucket *bucket;
-	unsigned long sysino;
-
-	sysino = sun4v_devino_to_sysino(ihd->dev_handle, ihd->dev_ino);
-	BUG_ON(sysino >= nr_ivec);
-	bucket = &ivector_table[sysino];
-	bucket_set_irq(__pa(bucket), irq);
-}
-
-static void sysino_handler_data(struct irq_handler_data *data,
-				u32 devhandle, unsigned int devino)
-{
-	unsigned long sysino;
-
-	sysino = sun4v_devino_to_sysino(devhandle, devino);
-	data->sysino = sysino;
-}
-
-static unsigned int sysino_build_irq(u32 devhandle, unsigned int devino,
-				     struct irq_chip *chip)
-{
-	unsigned int irq;
-
-	irq = sun4v_build_common(devhandle, devino, sysino_handler_data, chip);
-	if (!irq)
-		goto out;
-
-	sysino_set_bucket(irq);
-out:
-	return irq;
-}
-
-static int sun4v_build_sysino(u32 devhandle, unsigned int devino)
-{
-	int irq;
-
-	irq = sysino_exists(devhandle, devino);
-	if (irq)
-		goto out;
-
-	irq = sysino_build_irq(devhandle, devino, &sun4v_irq);
-out:
-	return irq;
+	return virt_irq;
 }
 
 unsigned int sun4v_build_irq(u32 devhandle, unsigned int devino)
 {
-	unsigned int irq;
+	unsigned long sysino = sun4v_devino_to_sysino(devhandle, devino);
 
-	if (sun4v_cookie_only_virqs())
-		irq = sun4v_build_cookie(devhandle, devino);
-	else
-		irq = sun4v_build_sysino(devhandle, devino);
-
-	return irq;
+	return sun4v_build_common(sysino, &sun4v_irq);
 }
 
 unsigned int sun4v_build_virq(u32 devhandle, unsigned int devino)
 {
-	int irq;
+	struct irq_handler_data *data;
+	unsigned long hv_err, cookie;
+	struct ino_bucket *bucket;
+	struct irq_desc *desc;
+	unsigned int virt_irq;
 
-	irq = cookie_build_irq(devhandle, devino, &sun4v_virq);
-	if (!irq)
-		goto out;
+	bucket = kzalloc(sizeof(struct ino_bucket), GFP_ATOMIC);
+	if (unlikely(!bucket))
+		return 0;
 
-	/* This is borrowed from the original function.
+	/* The only reference we store to the IRQ bucket is
+	 * by physical address which kmemleak can't see, tell
+	 * it that this object explicitly is not a leak and
+	 * should be scanned.
 	 */
-	irq_set_status_flags(irq, IRQ_NOAUTOEN);
+	kmemleak_not_leak(bucket);
 
-out:
-	return irq;
+	__flush_dcache_range((unsigned long) bucket,
+			     ((unsigned long) bucket +
+			      sizeof(struct ino_bucket)));
+
+	virt_irq = virt_irq_alloc(devhandle, devino);
+	bucket_set_virt_irq(__pa(bucket), virt_irq);
+
+	set_irq_chip_and_handler_name(virt_irq, &sun4v_virq,
+				      handle_fasteoi_irq,
+				      "IVEC");
+
+	data = kzalloc(sizeof(struct irq_handler_data), GFP_ATOMIC);
+	if (unlikely(!data))
+		return 0;
+
+	/* In order to make the LDC channel startup sequence easier,
+	 * especially wrt. locking, we do not let request_irq() enable
+	 * the interrupt.
+	 */
+	desc = irq_desc + virt_irq;
+	desc->status |= IRQ_NOAUTOEN;
+
+	set_irq_chip_data(virt_irq, data);
+
+	/* Catch accidental accesses to these things.  IMAP/ICLR handling
+	 * is done by hypervisor calls on sun4v platforms, not by direct
+	 * register accesses.
+	 */
+	data->imap = ~0UL;
+	data->iclr = ~0UL;
+
+	cookie = ~__pa(bucket);
+	hv_err = sun4v_vintr_set_cookie(devhandle, devino, cookie);
+	if (hv_err) {
+		prom_printf("IRQ: Fatal, cannot set cookie for [%x:%x] "
+			    "err=%lu\n", devhandle, devino, hv_err);
+		prom_halt();
+	}
+
+	return virt_irq;
+}
+
+void ack_bad_irq(unsigned int virt_irq)
+{
+	unsigned int ino = virt_irq_table[virt_irq].dev_ino;
+
+	if (!ino)
+		ino = 0xdeadbeef;
+
+	printk(KERN_CRIT "Unexpected IRQ from ino[%x] virt_irq[%u]\n",
+	       ino, virt_irq);
 }
 
 void *hardirq_stack[NR_CPUS];
 void *softirq_stack[NR_CPUS];
 
-void __irq_entry handler_irq(int pil, struct pt_regs *regs)
+void __irq_entry handler_irq(int irq, struct pt_regs *regs)
 {
 	unsigned long pstate, bucket_pa;
 	struct pt_regs *old_regs;
 	void *orig_sp;
 
-	clear_softint(1 << pil);
+	clear_softint(1 << irq);
 
 	old_regs = set_irq_regs(regs);
 	irq_enter();
@@ -836,14 +739,18 @@ void __irq_entry handler_irq(int pil, struct pt_regs *regs)
 	orig_sp = set_hardirq_stack();
 
 	while (bucket_pa) {
+		struct irq_desc *desc;
 		unsigned long next_pa;
-		unsigned int irq;
+		unsigned int virt_irq;
 
 		next_pa = bucket_get_chain_pa(bucket_pa);
-		irq = bucket_get_irq(bucket_pa);
+		virt_irq = bucket_get_virt_irq(bucket_pa);
 		bucket_clear_chain_pa(bucket_pa);
 
-		generic_handle_irq(irq);
+		desc = irq_desc + virt_irq;
+
+		if (!(desc->status & IRQ_DISABLED))
+			desc->handle_irq(virt_irq, desc);
 
 		bucket_pa = next_pa;
 	}
@@ -854,19 +761,30 @@ void __irq_entry handler_irq(int pil, struct pt_regs *regs)
 	set_irq_regs(old_regs);
 }
 
-void do_softirq_own_stack(void)
+void do_softirq(void)
 {
-	void *orig_sp, *sp = softirq_stack[smp_processor_id()];
+	unsigned long flags;
 
-	sp += THREAD_SIZE - 192 - STACK_BIAS;
+	if (in_interrupt())
+		return;
 
-	__asm__ __volatile__("mov %%sp, %0\n\t"
-			     "mov %1, %%sp"
-			     : "=&r" (orig_sp)
-			     : "r" (sp));
-	__do_softirq();
-	__asm__ __volatile__("mov %0, %%sp"
-			     : : "r" (orig_sp));
+	local_irq_save(flags);
+
+	if (local_softirq_pending()) {
+		void *orig_sp, *sp = softirq_stack[smp_processor_id()];
+
+		sp += THREAD_SIZE - 192 - STACK_BIAS;
+
+		__asm__ __volatile__("mov %%sp, %0\n\t"
+				     "mov %1, %%sp"
+				     : "=&r" (orig_sp)
+				     : "r" (sp));
+		__do_softirq();
+		__asm__ __volatile__("mov %0, %%sp"
+				     : : "r" (orig_sp));
+	}
+
+	local_irq_restore(flags);
 }
 
 #ifdef CONFIG_HOTPLUG_CPU
@@ -875,21 +793,16 @@ void fixup_irqs(void)
 	unsigned int irq;
 
 	for (irq = 0; irq < NR_IRQS; irq++) {
-		struct irq_desc *desc = irq_to_desc(irq);
-		struct irq_data *data;
 		unsigned long flags;
 
-		if (!desc)
-			continue;
-		data = irq_desc_get_irq_data(desc);
-		raw_spin_lock_irqsave(&desc->lock, flags);
-		if (desc->action && !irqd_is_per_cpu(data)) {
-			if (data->chip->irq_set_affinity)
-				data->chip->irq_set_affinity(data,
-					irq_data_get_affinity_mask(data),
-					false);
+		raw_spin_lock_irqsave(&irq_desc[irq].lock, flags);
+		if (irq_desc[irq].action &&
+		    !(irq_desc[irq].status & IRQ_PER_CPU)) {
+			if (irq_desc[irq].chip->set_affinity)
+				irq_desc[irq].chip->set_affinity(irq,
+					irq_desc[irq].affinity);
 		}
-		raw_spin_unlock_irqrestore(&desc->lock, flags);
+		raw_spin_unlock_irqrestore(&irq_desc[irq].lock, flags);
 	}
 
 	tick_ops->disable_irq();
@@ -947,7 +860,7 @@ static void kill_prom_timer(void)
 	prom_limit0 = prom_timers->limit0;
 	prom_limit1 = prom_timers->limit1;
 
-	/* Just as in sun4c PROM uses timer which ticks at IRQ 14.
+	/* Just as in sun4c/sun4m PROM uses timer which ticks at IRQ 14.
 	 * We turn both off here just to be paranoid.
 	 */
 	prom_timers->limit0 = 0;
@@ -983,8 +896,7 @@ void notrace init_irqwork_curcpu(void)
  * Therefore you cannot make any OBP calls, not even prom_printf,
  * from these two routines.
  */
-static void notrace register_one_mondo(unsigned long paddr, unsigned long type,
-				       unsigned long qmask)
+static void __cpuinit notrace register_one_mondo(unsigned long paddr, unsigned long type, unsigned long qmask)
 {
 	unsigned long num_entries = (qmask + 1) / 64;
 	unsigned long status;
@@ -997,7 +909,7 @@ static void notrace register_one_mondo(unsigned long paddr, unsigned long type,
 	}
 }
 
-void notrace sun4v_register_mondo_queues(int this_cpu)
+void __cpuinit notrace sun4v_register_mondo_queues(int this_cpu)
 {
 	struct trap_per_cpu *tb = &trap_block[this_cpu];
 
@@ -1081,22 +993,16 @@ static struct irqaction timer_irq_action = {
 	.name = "timer",
 };
 
-static void __init irq_ivector_init(void)
+/* Only invoked on boot processor. */
+void __init init_IRQ(void)
 {
-	unsigned long size, order;
-	unsigned int ivecs;
+	unsigned long size;
 
-	/* If we are doing cookie only VIRQs then we do not need the ivector
-	 * table to process interrupts.
-	 */
-	if (sun4v_cookie_only_virqs())
-		return;
+	map_prom_timers();
+	kill_prom_timer();
 
-	ivecs = size_nr_ivec();
-	size = sizeof(struct ino_bucket) * ivecs;
-	order = get_order(size);
-	ivector_table = (struct ino_bucket *)
-		__get_free_pages(GFP_KERNEL | __GFP_ZERO, order);
+	size = sizeof(struct ino_bucket) * NUM_IVECS;
+	ivector_table = kzalloc(size, GFP_KERNEL);
 	if (!ivector_table) {
 		prom_printf("Fatal error, cannot allocate ivector_table\n");
 		prom_halt();
@@ -1105,15 +1011,6 @@ static void __init irq_ivector_init(void)
 			     ((unsigned long) ivector_table) + size);
 
 	ivector_table_pa = __pa(ivector_table);
-}
-
-/* Only invoked on boot processor.*/
-void __init init_IRQ(void)
-{
-	irq_init_hv();
-	irq_ivector_init();
-	map_prom_timers();
-	kill_prom_timer();
 
 	if (tlb_type == hypervisor)
 		sun4v_init_mondo_queues();
@@ -1143,5 +1040,5 @@ void __init init_IRQ(void)
 			     : "i" (PSTATE_IE)
 			     : "g1");
 
-	irq_to_desc(0)->action = &timer_irq_action;
+	irq_desc[0].action = &timer_irq_action;
 }

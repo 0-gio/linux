@@ -28,7 +28,6 @@
 #include <linux/slab.h>
 #include <linux/completion.h>
 #include <linux/spinlock.h>
-#include <linux/module.h>
 #include <linux/workqueue.h>
 #include <linux/of_device.h>
 #include <linux/of_platform.h>
@@ -101,7 +100,7 @@ out:
 }
 
 
-static const struct of_device_id pmi_match[] = {
+static struct of_device_id pmi_match[] = {
 	{ .type = "ibm,pmi", .name = "ibm,pmi" },
 	{ .type = "ibm,pmi" },
 	{},
@@ -115,14 +114,15 @@ static void pmi_notify_handlers(struct work_struct *work)
 
 	spin_lock(&data->handler_spinlock);
 	list_for_each_entry(handler, &data->handler, node) {
-		pr_debug("pmi: notifying handler %p\n", handler);
+		pr_debug(KERN_INFO "pmi: notifying handler %p\n", handler);
 		if (handler->type == data->msg.type)
 			handler->handle_pmi_message(data->msg);
 	}
 	spin_unlock(&data->handler_spinlock);
 }
 
-static int pmi_of_probe(struct platform_device *dev)
+static int pmi_of_probe(struct platform_device *dev,
+			const struct of_device_id *match)
 {
 	struct device_node *np = dev->dev.of_node;
 	int rc;
@@ -205,15 +205,27 @@ static int pmi_of_remove(struct platform_device *dev)
 	return 0;
 }
 
-static struct platform_driver pmi_of_platform_driver = {
+static struct of_platform_driver pmi_of_platform_driver = {
 	.probe		= pmi_of_probe,
 	.remove		= pmi_of_remove,
 	.driver = {
 		.name = "pmi",
+		.owner = THIS_MODULE,
 		.of_match_table = pmi_match,
 	},
 };
-module_platform_driver(pmi_of_platform_driver);
+
+static int __init pmi_module_init(void)
+{
+	return of_register_platform_driver(&pmi_of_platform_driver);
+}
+module_init(pmi_module_init);
+
+static void __exit pmi_module_exit(void)
+{
+	of_unregister_platform_driver(&pmi_of_platform_driver);
+}
+module_exit(pmi_module_exit);
 
 int pmi_send_message(pmi_message_t msg)
 {

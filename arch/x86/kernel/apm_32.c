@@ -66,7 +66,7 @@
  *    1.5: Fix segment register reloading (in case of bad segments saved
  *         across BIOS call).
  *         Stephen Rothwell
- *    1.6: Cope with compiler/assembler differences.
+ *    1.6: Cope with complier/assembler differences.
  *         Only try to turn off the first display device.
  *         Fix OOPS at power off with no APM BIOS by Jan Echternach
  *                   <echter@informatik.uni-rostock.de>
@@ -189,8 +189,8 @@
  *   Intel Order Number 241704-001.  Microsoft Part Number 781-110-X01.
  *
  * [This document is available free from Intel by calling 800.628.8686 (fax
- * 916.356.6100) or 800.548.4725; or from
- * http://www.microsoft.com/whdc/archive/amp_12.mspx  It is also
+ * 916.356.6100) or 800.548.4725; or via anonymous ftp from
+ * ftp://ftp.intel.com/pub/IAL/software_specs/apmv11.doc.  It is also
  * available from Microsoft by calling 206.882.8080.]
  *
  * APM 1.2 Reference:
@@ -200,8 +200,6 @@
  * [This document is available from Microsoft at:
  *    http://www.microsoft.com/whdc/archive/amp_12.mspx]
  */
-
-#define pr_fmt(fmt) "apm: " fmt
 
 #include <linux/module.h>
 
@@ -229,13 +227,11 @@
 #include <linux/suspend.h>
 #include <linux/kthread.h>
 #include <linux/jiffies.h>
-#include <linux/acpi.h>
-#include <linux/syscore_ops.h>
-#include <linux/i8253.h>
-#include <linux/cpuidle.h>
 
+#include <asm/system.h>
 #include <asm/uaccess.h>
 #include <asm/desc.h>
+#include <asm/i8253.h>
 #include <asm/olpc.h>
 #include <asm/paravirt.h>
 #include <asm/reboot.h>
@@ -251,6 +247,8 @@ extern int (*console_blank_hook)(int);
 #define	APM_MINOR_DEV	134
 
 /*
+ * See Documentation/Config.help for the configuration options.
+ *
  * Various options can be changed at boot time as follows:
  * (We allow underscores for compatibility with the modules code)
  *	apm=on/off			enable/disable APM
@@ -367,58 +365,38 @@ struct apm_user {
 #endif
 #define DEFAULT_IDLE_PERIOD	(100 / 3)
 
-static int apm_cpu_idle(struct cpuidle_device *dev,
-			struct cpuidle_driver *drv, int index);
-
-static struct cpuidle_driver apm_idle_driver = {
-	.name = "apm_idle",
-	.owner = THIS_MODULE,
-	.states = {
-		{ /* entry 0 is for polling */ },
-		{ /* entry 1 is for APM idle */
-			.name = "APM",
-			.desc = "APM idle",
-			.exit_latency = 250,	/* WAG */
-			.target_residency = 500,	/* WAG */
-			.enter = &apm_cpu_idle
-		},
-	},
-	.state_count = 2,
-};
-
-static struct cpuidle_device apm_cpuidle_device;
-
 /*
  * Local variables
  */
-__visible struct {
+static struct {
 	unsigned long	offset;
 	unsigned short	segment;
 } apm_bios_entry;
 static int clock_slowed;
 static int idle_threshold __read_mostly = DEFAULT_IDLE_THRESHOLD;
 static int idle_period __read_mostly = DEFAULT_IDLE_PERIOD;
+static int set_pm_idle;
 static int suspends_pending;
 static int standbys_pending;
 static int ignore_sys_suspend;
 static int ignore_normal_resume;
 static int bounce_interval __read_mostly = DEFAULT_BOUNCE_INTERVAL;
 
-static bool debug __read_mostly;
-static bool smp __read_mostly;
+static int debug __read_mostly;
+static int smp __read_mostly;
 static int apm_disabled = -1;
 #ifdef CONFIG_SMP
-static bool power_off;
+static int power_off;
 #else
-static bool power_off = 1;
+static int power_off = 1;
 #endif
-static bool realmode_power_off;
+static int realmode_power_off;
 #ifdef CONFIG_APM_ALLOW_INTS
-static bool allow_ints = 1;
+static int allow_ints = 1;
 #else
-static bool allow_ints;
+static int allow_ints;
 #endif
-static bool broken_psr;
+static int broken_psr;
 
 static DECLARE_WAIT_QUEUE_HEAD(apm_waitqueue);
 static DECLARE_WAIT_QUEUE_HEAD(apm_suspend_waitqueue);
@@ -507,11 +485,11 @@ static void apm_error(char *str, int err)
 		if (error_table[i].key == err)
 			break;
 	if (i < ERROR_COUNT)
-		pr_notice("%s: %s\n", str, error_table[i].msg);
+		printk(KERN_NOTICE "apm: %s: %s\n", str, error_table[i].msg);
 	else if (err < 0)
-		pr_notice("%s: linux error code %i\n", str, err);
+		printk(KERN_NOTICE "apm: %s: linux error code %i\n", str, err);
 	else
-		pr_notice("%s: unknown error code %#2.2x\n",
+		printk(KERN_NOTICE "apm: %s: unknown error code %#2.2x\n",
 		       str, err);
 }
 
@@ -840,12 +818,24 @@ static int apm_do_idle(void)
 	u32 eax;
 	u8 ret = 0;
 	int idled = 0;
+	int polling;
 	int err = 0;
 
+	polling = !!(current_thread_info()->status & TS_POLLING);
+	if (polling) {
+		current_thread_info()->status &= ~TS_POLLING;
+		/*
+		 * TS_POLLING-cleared state must be visible before we
+		 * test NEED_RESCHED:
+		 */
+		smp_mb();
+	}
 	if (!need_resched()) {
 		idled = 1;
 		ret = apm_bios_call_simple(APM_FUNC_IDLE, 0, 0, &eax, &err);
 	}
+	if (polling)
+		current_thread_info()->status |= TS_POLLING;
 
 	if (!idled)
 		return 0;
@@ -892,6 +882,8 @@ static void apm_do_busy(void)
 #define IDLE_CALC_LIMIT	(HZ * 100)
 #define IDLE_LEAKY_MAX	16
 
+static void (*original_pm_idle)(void) __read_mostly;
+
 /**
  * apm_cpu_idle		-	cpu idling for APM capable Linux
  *
@@ -900,35 +892,33 @@ static void apm_do_busy(void)
  * Furthermore it calls the system default idle routine.
  */
 
-static int apm_cpu_idle(struct cpuidle_device *dev,
-	struct cpuidle_driver *drv, int index)
+static void apm_cpu_idle(void)
 {
 	static int use_apm_idle; /* = 0 */
 	static unsigned int last_jiffies; /* = 0 */
 	static unsigned int last_stime; /* = 0 */
-	cputime_t stime;
 
 	int apm_idle_done = 0;
 	unsigned int jiffies_since_last_check = jiffies - last_jiffies;
 	unsigned int bucket;
 
 recalc:
-	task_cputime(current, NULL, &stime);
 	if (jiffies_since_last_check > IDLE_CALC_LIMIT) {
 		use_apm_idle = 0;
+		last_jiffies = jiffies;
+		last_stime = current->stime;
 	} else if (jiffies_since_last_check > idle_period) {
 		unsigned int idle_percentage;
 
-		idle_percentage = cputime_to_jiffies(stime - last_stime);
+		idle_percentage = current->stime - last_stime;
 		idle_percentage *= 100;
 		idle_percentage /= jiffies_since_last_check;
 		use_apm_idle = (idle_percentage > idle_threshold);
 		if (apm_info.forbid_idle)
 			use_apm_idle = 0;
+		last_jiffies = jiffies;
+		last_stime = current->stime;
 	}
-
-	last_jiffies = jiffies;
-	last_stime = stime;
 
 	bucket = IDLE_LEAKY_MAX;
 
@@ -957,7 +947,10 @@ recalc:
 				break;
 			}
 		}
-		default_idle();
+		if (original_pm_idle)
+			original_pm_idle();
+		else
+			default_idle();
 		local_irq_disable();
 		jiffies_since_last_check = jiffies - last_jiffies;
 		if (jiffies_since_last_check > idle_period)
@@ -967,7 +960,7 @@ recalc:
 	if (apm_idle_done)
 		apm_do_busy();
 
-	return index;
+	local_irq_enable();
 }
 
 /**
@@ -982,10 +975,20 @@ recalc:
 
 static void apm_power_off(void)
 {
+	unsigned char po_bios_call[] = {
+		0xb8, 0x00, 0x10,	/* movw  $0x1000,ax  */
+		0x8e, 0xd0,		/* movw  ax,ss       */
+		0xbc, 0x00, 0xf0,	/* movw  $0xf000,sp  */
+		0xb8, 0x07, 0x53,	/* movw  $0x5307,ax  */
+		0xbb, 0x01, 0x00,	/* movw  $0x0001,bx  */
+		0xb9, 0x03, 0x00,	/* movw  $0x0003,cx  */
+		0xcd, 0x15		/* int   $0x15       */
+	};
+
 	/* Some bioses don't like being called from CPU != 0 */
 	if (apm_info.realmode_power_off) {
 		set_cpus_allowed_ptr(current, cpumask_of(0));
-		machine_real_restart(MRR_APM);
+		machine_real_restart(po_bios_call, sizeof(po_bios_call));
 	} else {
 		(void)set_system_power_state(APM_STATE_OFF);
 	}
@@ -1190,7 +1193,7 @@ static void queue_event(apm_event_t event, struct apm_user *sender)
 			static int notified;
 
 			if (notified++ == 0)
-				pr_err("an event queue overflowed\n");
+			    printk(KERN_ERR "apm: an event queue overflowed\n");
 			if (++as->event_tail >= APM_MAX_EVENTS)
 				as->event_tail = 0;
 		}
@@ -1223,11 +1226,11 @@ static void reinit_timer(void)
 
 	raw_spin_lock_irqsave(&i8253_lock, flags);
 	/* set the clock to HZ */
-	outb_p(0x34, PIT_MODE);		/* binary, mode 2, LSB/MSB, ch 0 */
+	outb_pit(0x34, PIT_MODE);		/* binary, mode 2, LSB/MSB, ch 0 */
 	udelay(10);
-	outb_p(LATCH & 0xff, PIT_CH0);	/* LSB */
+	outb_pit(LATCH & 0xff, PIT_CH0);	/* LSB */
 	udelay(10);
-	outb_p(LATCH >> 8, PIT_CH0);	/* MSB */
+	outb_pit(LATCH >> 8, PIT_CH0);	/* MSB */
 	udelay(10);
 	raw_spin_unlock_irqrestore(&i8253_lock, flags);
 #endif
@@ -1239,10 +1242,11 @@ static int suspend(int vetoable)
 	struct apm_user	*as;
 
 	dpm_suspend_start(PMSG_SUSPEND);
-	dpm_suspend_end(PMSG_SUSPEND);
+
+	dpm_suspend_noirq(PMSG_SUSPEND);
 
 	local_irq_disable();
-	syscore_suspend();
+	sysdev_suspend(PMSG_SUSPEND);
 
 	local_irq_enable();
 
@@ -1260,12 +1264,12 @@ static int suspend(int vetoable)
 		apm_error("suspend", err);
 	err = (err == APM_SUCCESS) ? 0 : -EIO;
 
-	syscore_resume();
+	sysdev_resume();
 	local_irq_enable();
 
-	dpm_resume_start(PMSG_RESUME);
-	dpm_resume_end(PMSG_RESUME);
+	dpm_resume_noirq(PMSG_RESUME);
 
+	dpm_resume_end(PMSG_RESUME);
 	queue_event(APM_NORMAL_RESUME, NULL);
 	spin_lock(&user_list_lock);
 	for (as = user_list; as != NULL; as = as->next) {
@@ -1281,10 +1285,10 @@ static void standby(void)
 {
 	int err;
 
-	dpm_suspend_end(PMSG_SUSPEND);
+	dpm_suspend_noirq(PMSG_SUSPEND);
 
 	local_irq_disable();
-	syscore_suspend();
+	sysdev_suspend(PMSG_SUSPEND);
 	local_irq_enable();
 
 	err = set_system_power_state(APM_STATE_STANDBY);
@@ -1292,10 +1296,10 @@ static void standby(void)
 		apm_error("standby", err);
 
 	local_irq_disable();
-	syscore_resume();
+	sysdev_resume();
 	local_irq_enable();
 
-	dpm_resume_start(PMSG_RESUME);
+	dpm_resume_noirq(PMSG_RESUME);
 }
 
 static apm_event_t get_event(void)
@@ -1453,7 +1457,7 @@ static void apm_mainloop(void)
 static int check_apm_user(struct apm_user *as, const char *func)
 {
 	if (as == NULL || as->magic != APM_BIOS_MAGIC) {
-		pr_err("%s passed bad filp\n", func);
+		printk(KERN_ERR "apm: %s passed bad filp\n", func);
 		return 1;
 	}
 	return 0;
@@ -1592,7 +1596,7 @@ static int do_release(struct inode *inode, struct file *filp)
 		     as1 = as1->next)
 			;
 		if (as1 == NULL)
-			pr_err("filp not in user list\n");
+			printk(KERN_ERR "apm: filp not in user list\n");
 		else
 			as1->next = as->next;
 	}
@@ -1606,9 +1610,11 @@ static int do_open(struct inode *inode, struct file *filp)
 	struct apm_user *as;
 
 	as = kmalloc(sizeof(*as), GFP_KERNEL);
-	if (as == NULL)
+	if (as == NULL) {
+		printk(KERN_ERR "apm: cannot allocate struct of size %d bytes\n",
+		       sizeof(*as));
 		return -ENOMEM;
-
+	}
 	as->magic = APM_BIOS_MAGIC;
 	as->event_tail = as->event_head = 0;
 	as->suspends_pending = as->standbys_pending = 0;
@@ -1920,7 +1926,6 @@ static const struct file_operations apm_bios_fops = {
 	.unlocked_ioctl	= do_ioctl,
 	.open		= do_open,
 	.release	= do_release,
-	.llseek		= noop_llseek,
 };
 
 static struct miscdevice apm_device = {
@@ -2317,19 +2322,20 @@ static int __init apm_init(void)
 	}
 
 	if (apm_info.disabled) {
-		pr_notice("disabled on user request.\n");
+		printk(KERN_NOTICE "apm: disabled on user request.\n");
 		return -ENODEV;
 	}
 	if ((num_online_cpus() > 1) && !power_off && !smp) {
-		pr_notice("disabled - APM is not SMP safe.\n");
+		printk(KERN_NOTICE "apm: disabled - APM is not SMP safe.\n");
 		apm_info.disabled = 1;
 		return -ENODEV;
 	}
-	if (!acpi_disabled) {
-		pr_notice("overridden by ACPI.\n");
+	if (pm_flags & PM_ACPI) {
+		printk(KERN_NOTICE "apm: overridden by ACPI.\n");
 		apm_info.disabled = 1;
 		return -ENODEV;
 	}
+	pm_flags |= PM_APM;
 
 	/*
 	 * Set up the long jump entry point to the APM BIOS, which is called
@@ -2360,7 +2366,8 @@ static int __init apm_init(void)
 
 	kapmd_task = kthread_create(apm, NULL, "kapmd");
 	if (IS_ERR(kapmd_task)) {
-		pr_err("disabled - Unable to start kernel thread\n");
+		printk(KERN_ERR "apm: disabled - Unable to start kernel "
+				"thread.\n");
 		err = PTR_ERR(kapmd_task);
 		kapmd_task = NULL;
 		remove_proc_entry("apm", NULL);
@@ -2385,9 +2392,9 @@ static int __init apm_init(void)
 	if (HZ != 100)
 		idle_period = (idle_period * HZ) / 100;
 	if (idle_threshold < 100) {
-		if (!cpuidle_register_driver(&apm_idle_driver))
-			if (cpuidle_register_device(&apm_cpuidle_device))
-				cpuidle_unregister_driver(&apm_idle_driver);
+		original_pm_idle = pm_idle;
+		pm_idle  = apm_cpu_idle;
+		set_pm_idle = 1;
 	}
 
 	return 0;
@@ -2397,9 +2404,15 @@ static void __exit apm_exit(void)
 {
 	int error;
 
-	cpuidle_unregister_device(&apm_cpuidle_device);
-	cpuidle_unregister_driver(&apm_idle_driver);
-
+	if (set_pm_idle) {
+		pm_idle = original_pm_idle;
+		/*
+		 * We are about to unload the current idle thread pm callback
+		 * (pm_idle), Wait for all processors to update cached/local
+		 * copies of pm_idle before proceeding.
+		 */
+		cpu_idle_wait();
+	}
 	if (((apm_info.bios.flags & APM_BIOS_DISENGAGED) == 0)
 	    && (apm_info.connection_version > 0x0100)) {
 		error = apm_engage_power_management(APM_DEVICE_ALL, 0);
@@ -2414,6 +2427,7 @@ static void __exit apm_exit(void)
 		kthread_stop(kapmd_task);
 		kapmd_task = NULL;
 	}
+	pm_flags &= ~PM_APM;
 }
 
 module_init(apm_init);

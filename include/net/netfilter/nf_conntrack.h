@@ -14,9 +14,10 @@
 
 #include <linux/netfilter/nf_conntrack_common.h>
 
+#ifdef __KERNEL__
 #include <linux/bitops.h>
 #include <linux/compiler.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #include <linux/netfilter/nf_conntrack_tcp.h>
 #include <linux/netfilter/nf_conntrack_dccp.h>
@@ -25,10 +26,6 @@
 #include <net/netfilter/ipv6/nf_conntrack_icmpv6.h>
 
 #include <net/netfilter/nf_conntrack_tuple.h>
-
-#if defined(CONFIG_NETFILTER_APP_DPI)
-#include <linux/dpi_define.h>
-#endif
 
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
@@ -43,12 +40,22 @@ union nf_conntrack_expect_proto {
 	/* insert expect proto private data here */
 };
 
-#if defined(CONFIG_TP_HNAT_SKIP_SUPPORT)
-enum hnat_skip_mask {
-	HNAT_SKIP_MASK_DPI = 1,
-	HNAT_SKIP_MASK_TC = 1 << 1,
+/* Add protocol helper include file here */
+#include <linux/netfilter/nf_conntrack_ftp.h>
+#include <linux/netfilter/nf_conntrack_pptp.h>
+#include <linux/netfilter/nf_conntrack_h323.h>
+#include <linux/netfilter/nf_conntrack_sane.h>
+#include <linux/netfilter/nf_conntrack_sip.h>
+
+/* per conntrack: application helper private data */
+union nf_conntrack_help {
+	/* insert conntrack helper private data (master) here */
+	struct nf_ct_ftp_master ct_ftp_info;
+	struct nf_ct_pptp_master ct_pptp_info;
+	struct nf_ct_h323_master ct_h323_info;
+	struct nf_ct_sane_master ct_sane_info;
+	struct nf_ct_sip_master ct_sip_info;
 };
-#endif
 
 #include <linux/types.h>
 #include <linux/skbuff.h>
@@ -68,77 +75,25 @@ struct nf_conntrack_helper;
 /* nf_conn feature for connections that have a helper */
 struct nf_conn_help {
 	/* Helper. if any */
-	struct nf_conntrack_helper __rcu *helper;
+	struct nf_conntrack_helper *helper;
+
+	union nf_conntrack_help help;
 
 	struct hlist_head expectations;
 
 	/* Current number of expected connections */
 	u8 expecting[NF_CT_MAX_EXPECT_CLASSES];
-
-	/* private helper information. */
-	char data[];
 };
 
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
-
-/* added by CCy for wportal modules. When you remove hw and sw accelarator, 
-   that is when this flag is used. This flag prevent you from handle every packet of a conntract. 
-   With this flag, you can only handle the first packet of a conntract, so you won't cause  
-   throughput to decrease dramatically. */
-#if defined(CONFIG_TP_IMAGE)
-#define WPORTAL_FLAG_HANDLED	(1 << 0)
-#define WPORTAL_FLAG_CACHE_ALL	(1 << 1)
-#define WPORTAL_FLAG_NOT_ACCEL	(1 << 2)
-#endif
-
-/*added by Gkw for hw/sw-accel use*/
-#if defined(CONFIG_TP_QCA_NSS_SFE_OPT)
-/*below is for priv_mark bit*/
-#define CT_SPT_MARK_BIT (0)
-#define CT_SNIFFER_MARK_BIT (1)
-#define CT_NSS_ACCEL_BIT (2)
-#define CT_SFE_ACCEL_BIT (3)
-#define CT_NSS_2_SFE_BIT (4)
-#define CT_SFE_2_NSS_BIT (5)
-#define CT_NSS_TIMER_SEEN_BIT (6)
-#define CT_TUNNEL_EXTERNAL_HEADER_MARK_BIT (7)
-
-#define CT_CHECK_PRIV_MARK(ct, flag) ((ct)->priv_mark & (1<<(flag)))
-#define CT_SET_PRIV_MARK(ct, flag) ((ct)->priv_mark |= (1<<(flag)))
-#define CT_CLEAR_PRIV_MARK(ct, flag) ((ct)->priv_mark &= (~(1<<(flag))))
-/*below is for nss_tires*/
-#define NSS_TRIED_TO_LEARN (1<<7)
-#endif
-
-
 struct nf_conn {
 	/* Usage count in here is 1 for hash table/destruct timer, 1 per skb,
-	 * plus 1 for any connection(s) we are `master' for
-	 *
-	 * Hint, SKB address this struct and refcnt via skb->nfct and
-	 * helpers nf_conntrack_get() and nf_conntrack_put().
-	 * Helper nf_ct_put() equals nf_conntrack_put() by dec refcnt,
-	 * beware nf_ct_get() is different and don't inc refcnt.
-	 */
+           plus 1 for any connection(s) we are `master' for */
 	struct nf_conntrack ct_general;
 
-	spinlock_t	lock;
-	u16		cpu;
-
-#ifdef CONFIG_TP_IMAGE
-	u_int8_t wportal_flag;
-#endif
-#ifdef CONFIG_TP_QCA_NSS_SFE_OPT 
-	u_int8_t priv_mark; /*to mark ct for private hw/sw-accel control, bit clear or set*/
-	u_int8_t nss_tries;
-	unsigned long int rec_start_time;
-	unsigned long int rec_start_count;
-	atomic64_t sfe_pkts_count;
-	atomic64_t nss_pkts_count;
-	unsigned long int accel_rec_start_time;
-#endif
+	spinlock_t lock;
 
 	/* XXX should I move this to the tail ? - Y.K */
 	/* These are my tuples; original and reply */
@@ -147,16 +102,11 @@ struct nf_conn {
 	/* Have we seen traffic both ways yet? (bitset) */
 	unsigned long status;
 
-	/* Timer function; drops refcnt when it goes off. */
-	struct timer_list timeout;
-
-	possible_net_t ct_net;
-
-	/* all members below initialized via memset */
-	u8 __nfct_init_offset[0];
-
 	/* If we were expected by an expectation, this will be it */
 	struct nf_conn *master;
+
+	/* Timer function; drops refcnt when it goes off. */
+	struct timer_list timeout;
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	u_int32_t mark;
@@ -166,20 +116,14 @@ struct nf_conn {
 	u_int32_t secmark;
 #endif
 
-#if defined(CONFIG_NETFILTER_APP_DPI)
-	struct APP_MARK dpi_check_state;
-#endif
-
-#if defined(CONFIG_TP_HNAT_SKIP_SUPPORT)
-	/* whether this packet should be skipped by hnat */
-	__u8 hnat_skip;
-#endif
+	/* Storage reserved for other modules: */
+	union nf_conntrack_proto proto;
 
 	/* Extensions */
 	struct nf_ct_ext *ext;
-
-	/* Storage reserved for other modules, must be the last member */
-	union nf_conntrack_proto proto;
+#ifdef CONFIG_NET_NS
+	struct net *ct_net;
+#endif
 };
 
 static inline struct nf_conn *
@@ -212,13 +156,15 @@ static inline struct net *nf_ct_net(const struct nf_conn *ct)
 }
 
 /* Alter reply tuple (maybe alter helper). */
-void nf_conntrack_alter_reply(struct nf_conn *ct,
-			      const struct nf_conntrack_tuple *newreply);
+extern void
+nf_conntrack_alter_reply(struct nf_conn *ct,
+			 const struct nf_conntrack_tuple *newreply);
 
 /* Is this tuple taken? (ignoring any belonging to the given
    conntrack). */
-int nf_conntrack_tuple_taken(const struct nf_conntrack_tuple *tuple,
-			     const struct nf_conn *ignored_conntrack);
+extern int
+nf_conntrack_tuple_taken(const struct nf_conntrack_tuple *tuple,
+			 const struct nf_conn *ignored_conntrack);
 
 /* Return conntrack_info and tuple hash for given skb. */
 static inline struct nf_conn *
@@ -236,29 +182,38 @@ static inline void nf_ct_put(struct nf_conn *ct)
 }
 
 /* Protocol module loading */
-int nf_ct_l3proto_try_module_get(unsigned short l3proto);
-void nf_ct_l3proto_module_put(unsigned short l3proto);
+extern int nf_ct_l3proto_try_module_get(unsigned short l3proto);
+extern void nf_ct_l3proto_module_put(unsigned short l3proto);
 
 /*
  * Allocate a hashtable of hlist_head (if nulls == 0),
  * or hlist_nulls_head (if nulls == 1)
  */
-void *nf_ct_alloc_hashtable(unsigned int *sizep, int nulls);
+extern void *nf_ct_alloc_hashtable(unsigned int *sizep, int *vmalloced, int nulls);
 
-void nf_ct_free_hashtable(void *hash, unsigned int size);
+extern void nf_ct_free_hashtable(void *hash, int vmalloced, unsigned int size);
 
-int nf_conntrack_hash_check_insert(struct nf_conn *ct);
-bool nf_ct_delete(struct nf_conn *ct, u32 pid, int report);
+extern struct nf_conntrack_tuple_hash *
+__nf_conntrack_find(struct net *net, u16 zone,
+		    const struct nf_conntrack_tuple *tuple);
 
-bool nf_ct_get_tuplepr(const struct sk_buff *skb, unsigned int nhoff,
-		       u_int16_t l3num, struct net *net,
-		       struct nf_conntrack_tuple *tuple);
-bool nf_ct_invert_tuplepr(struct nf_conntrack_tuple *inverse,
-			  const struct nf_conntrack_tuple *orig);
+extern void nf_conntrack_hash_insert(struct nf_conn *ct);
+extern void nf_ct_delete_from_lists(struct nf_conn *ct);
+extern void nf_ct_insert_dying_list(struct nf_conn *ct);
 
-void __nf_ct_refresh_acct(struct nf_conn *ct, enum ip_conntrack_info ctinfo,
-			  const struct sk_buff *skb,
-			  unsigned long extra_jiffies, int do_acct);
+extern void nf_conntrack_flush_report(struct net *net, u32 pid, int report);
+
+extern bool nf_ct_get_tuplepr(const struct sk_buff *skb,
+			      unsigned int nhoff, u_int16_t l3num,
+			      struct nf_conntrack_tuple *tuple);
+extern bool nf_ct_invert_tuplepr(struct nf_conntrack_tuple *inverse,
+				 const struct nf_conntrack_tuple *orig);
+
+extern void __nf_ct_refresh_acct(struct nf_conn *ct,
+				 enum ip_conntrack_info ctinfo,
+				 const struct sk_buff *skb,
+				 unsigned long extra_jiffies,
+				 int do_acct);
 
 /* Refresh conntrack for this many jiffies and do accounting */
 static inline void nf_ct_refresh_acct(struct nf_conn *ct,
@@ -277,8 +232,10 @@ static inline void nf_ct_refresh(struct nf_conn *ct,
 	__nf_ct_refresh_acct(ct, 0, skb, extra_jiffies, 0);
 }
 
-bool __nf_ct_kill_acct(struct nf_conn *ct, enum ip_conntrack_info ctinfo,
-		       const struct sk_buff *skb, int do_acct);
+extern bool __nf_ct_kill_acct(struct nf_conn *ct,
+			      enum ip_conntrack_info ctinfo,
+			      const struct sk_buff *skb,
+			      int do_acct);
 
 /* kill conntrack and do accounting */
 static inline bool nf_ct_kill_acct(struct nf_conn *ct,
@@ -295,7 +252,7 @@ static inline bool nf_ct_kill(struct nf_conn *ct)
 }
 
 /* These are for NAT.  Icky. */
-extern s32 (*nf_ct_nat_offset)(const struct nf_conn *ct,
+extern s16 (*nf_ct_nat_offset)(const struct nf_conn *ct,
 			       enum ip_conntrack_dir dir,
 			       u32 seq);
 
@@ -303,23 +260,19 @@ extern s32 (*nf_ct_nat_offset)(const struct nf_conn *ct,
 DECLARE_PER_CPU(struct nf_conn, nf_conntrack_untracked);
 static inline struct nf_conn *nf_ct_untracked_get(void)
 {
-	return raw_cpu_ptr(&nf_conntrack_untracked);
+	return &__raw_get_cpu_var(nf_conntrack_untracked);
 }
-void nf_ct_untracked_status_or(unsigned long bits);
+extern void nf_ct_untracked_status_or(unsigned long bits);
 
 /* Iterate over all conntracks: if iter returns true, it's deleted. */
-void nf_ct_iterate_cleanup(struct net *net,
-			   int (*iter)(struct nf_conn *i, void *data),
-			   void *data, u32 portid, int report);
-
-struct nf_conntrack_zone;
-
-void nf_conntrack_free(struct nf_conn *ct);
-struct nf_conn *nf_conntrack_alloc(struct net *net,
-				   const struct nf_conntrack_zone *zone,
-				   const struct nf_conntrack_tuple *orig,
-				   const struct nf_conntrack_tuple *repl,
-				   gfp_t gfp);
+extern void
+nf_ct_iterate_cleanup(struct net *net, int (*iter)(struct nf_conn *i, void *data), void *data);
+extern void nf_conntrack_free(struct nf_conn *ct);
+extern struct nf_conn *
+nf_conntrack_alloc(struct net *net, u16 zone,
+		   const struct nf_conntrack_tuple *orig,
+		   const struct nf_conntrack_tuple *repl,
+		   gfp_t gfp);
 
 static inline int nf_ct_is_template(const struct nf_conn *ct)
 {
@@ -342,33 +295,21 @@ static inline int nf_ct_is_untracked(const struct nf_conn *ct)
 	return test_bit(IPS_UNTRACKED_BIT, &ct->status);
 }
 
-/* Packet is received from loopback */
-static inline bool nf_is_loopback_packet(const struct sk_buff *skb)
-{
-	return skb->dev && skb->skb_iif && skb->dev->flags & IFF_LOOPBACK;
-}
-
-struct kernel_param;
-
-int nf_conntrack_set_hashsize(const char *val, struct kernel_param *kp);
+extern int nf_conntrack_set_hashsize(const char *val, struct kernel_param *kp);
 extern unsigned int nf_conntrack_htable_size;
 extern unsigned int nf_conntrack_max;
-extern unsigned int nf_conntrack_hash_rnd;
-void init_nf_conntrack_hash_rnd(void);
 
-struct nf_conn *nf_ct_tmpl_alloc(struct net *net,
-				 const struct nf_conntrack_zone *zone,
-				 gfp_t flags);
-void nf_ct_tmpl_free(struct nf_conn *tmpl);
-
-#if defined(CONFIG_TP_HNAT_SKIP_SUPPORT)
-void hnat_skip(struct sk_buff *skb, struct nf_conn * _ct, bool skip, __u8 mask);
-#endif
-
-#define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
-#define NF_CT_STAT_INC_ATOMIC(net, count) this_cpu_inc((net)->ct.stat->count)
+#define NF_CT_STAT_INC(net, count)	\
+	__this_cpu_inc((net)->ct.stat->count)
+#define NF_CT_STAT_INC_ATOMIC(net, count)		\
+do {							\
+	local_bh_disable();				\
+	__this_cpu_inc((net)->ct.stat->count);		\
+	local_bh_enable();				\
+} while (0)
 
 #define MODULE_ALIAS_NFCT_HELPER(helper) \
         MODULE_ALIAS("nfct-helper-" helper)
 
+#endif /* __KERNEL__ */
 #endif /* _NF_CONNTRACK_H */

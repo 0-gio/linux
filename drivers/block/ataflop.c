@@ -67,9 +67,7 @@
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/blkdev.h>
-#include <linux/mutex.h>
-#include <linux/completion.h>
-#include <linux/wait.h>
+#include <linux/smp_lock.h>
 
 #include <asm/atafd.h>
 #include <asm/atafdreg.h>
@@ -81,9 +79,8 @@
 
 #undef DEBUG
 
-static DEFINE_MUTEX(ataflop_mutex);
+static struct request_queue *floppy_queue;
 static struct request *fd_request;
-static int fdc_queue;
 
 /* Disk types: DD, HD, ED */
 static struct atari_disk_type {
@@ -303,7 +300,7 @@ module_param_array(UserSteprate, int, NULL, 0);
 /* Synchronization of FDC access. */
 static volatile int fdc_busy = 0;
 static DECLARE_WAIT_QUEUE_HEAD(fdc_wait);
-static DECLARE_COMPLETION(format_wait);
+static DECLARE_WAIT_QUEUE_HEAD(format_wait);
 
 static unsigned long changed_floppies = 0xff, fake_change = 0;
 #define	CHECK_CHANGE_DELAY	HZ/2
@@ -369,7 +366,7 @@ static void fd_probe( int drive );
 static int fd_test_drive_present( int drive );
 static void config_types( void );
 static int floppy_open(struct block_device *bdev, fmode_t mode);
-static void floppy_release(struct gendisk *disk, fmode_t mode);
+static int floppy_release(struct gendisk *disk, fmode_t mode);
 
 /************************* End of Prototypes **************************/
 
@@ -610,7 +607,7 @@ static void fd_error( void )
 	if (IsFormatting) {
 		IsFormatting = 0;
 		FormatError = 1;
-		complete(&format_wait);
+		wake_up( &format_wait );
 		return;
 	}
 
@@ -652,8 +649,9 @@ static int do_format(int drive, int type, struct atari_format_descr *desc)
 	DPRINT(("do_format( dr=%d tr=%d he=%d offs=%d )\n",
 		drive, desc->track, desc->head, desc->sect_offset ));
 
-	wait_event(fdc_wait, cmpxchg(&fdc_busy, 0, 1) == 0);
 	local_irq_save(flags);
+	while( fdc_busy ) sleep_on( &fdc_wait );
+	fdc_busy = 1;
 	stdma_lock(floppy_irq, NULL);
 	atari_turnon_irq( IRQ_MFP_FDC ); /* should be already, just to be sure */
 	local_irq_restore(flags);
@@ -707,7 +705,7 @@ static int do_format(int drive, int type, struct atari_format_descr *desc)
 	ReqSide  = desc->head;
 	do_fd_action( drive );
 
-	wait_for_completion(&format_wait);
+	sleep_on( &format_wait );
 
 	redo_fd_request();
 	return( FormatError ? -EIO : 0 );	
@@ -1230,7 +1228,7 @@ static void fd_writetrack_done( int status )
 		goto err_end;
 	}
 
-	complete(&format_wait);
+	wake_up( &format_wait );
 	return;
 
   err_end:
@@ -1325,24 +1323,23 @@ static void finish_fdc_done( int dummy )
  * due to unrecognised disk changes.
  */
 
-static unsigned int floppy_check_events(struct gendisk *disk,
-					unsigned int clearing)
+static int check_floppy_change(struct gendisk *disk)
 {
 	struct atari_floppy_struct *p = disk->private_data;
 	unsigned int drive = p - unit;
 	if (test_bit (drive, &fake_change)) {
 		/* simulated change (e.g. after formatting) */
-		return DISK_EVENT_MEDIA_CHANGE;
+		return 1;
 	}
 	if (test_bit (drive, &changed_floppies)) {
 		/* surely changed (the WP signal changed at least once) */
-		return DISK_EVENT_MEDIA_CHANGE;
+		return 1;
 	}
 	if (UD.wpstat) {
 		/* WP is on -> could be changed: to be sure, buffers should be
 		 * invalidated...
 		 */
-		return DISK_EVENT_MEDIA_CHANGE;
+		return 1;
 	}
 
 	return 0;
@@ -1394,29 +1391,6 @@ static void setup_req_params( int drive )
 			ReqTrack, ReqSector, (unsigned long)ReqData ));
 }
 
-/*
- * Round-robin between our available drives, doing one request from each
- */
-static struct request *set_next_request(void)
-{
-	struct request_queue *q;
-	int old_pos = fdc_queue;
-	struct request *rq = NULL;
-
-	do {
-		q = unit[fdc_queue].disk->queue;
-		if (++fdc_queue == FD_MAX_UNITS)
-			fdc_queue = 0;
-		if (q) {
-			rq = blk_fetch_request(q);
-			if (rq)
-				break;
-		}
-	} while (fdc_queue != old_pos);
-
-	return rq;
-}
-
 
 static void redo_fd_request(void)
 {
@@ -1431,7 +1405,7 @@ static void redo_fd_request(void)
 
 repeat:
 	if (!fd_request) {
-		fd_request = set_next_request();
+		fd_request = blk_fetch_request(floppy_queue);
 		if (!fd_request)
 			goto the_end;
 	}
@@ -1484,7 +1458,7 @@ repeat:
 	ReqCnt = 0;
 	ReqCmd = rq_data_dir(fd_request);
 	ReqBlock = blk_rq_pos(fd_request);
-	ReqBuffer = bio_data(fd_request->bio);
+	ReqBuffer = fd_request->buffer;
 	setup_req_params( drive );
 	do_fd_action( drive );
 
@@ -1498,7 +1472,8 @@ repeat:
 void do_fd_request(struct request_queue * q)
 {
 	DPRINT(("do_fd_request for pid %d\n",current->pid));
-	wait_event(fdc_wait, cmpxchg(&fdc_busy, 0, 1) == 0);
+	while( fdc_busy ) sleep_on( &fdc_wait );
+	fdc_busy = 1;
 	stdma_lock(floppy_irq, NULL);
 
 	atari_disable_irq( IRQ_MFP_FDC );
@@ -1571,7 +1546,7 @@ static int fd_locked_ioctl(struct block_device *bdev, fmode_t mode,
 		 * or the next access will revalidate - and clear UDT :-(
 		 */
 
-		if (floppy_check_events(disk, 0))
+		if (check_floppy_change(disk))
 		        floppy_revalidate(disk);
 
 		if (UD.flags & FTD_MSG)
@@ -1696,9 +1671,9 @@ static int fd_ioctl(struct block_device *bdev, fmode_t mode,
 {
 	int ret;
 
-	mutex_lock(&ataflop_mutex);
+	lock_kernel();
 	ret = fd_locked_ioctl(bdev, mode, cmd, arg);
-	mutex_unlock(&ataflop_mutex);
+	unlock_kernel();
 
 	return ret;
 }
@@ -1879,24 +1854,25 @@ static int floppy_unlocked_open(struct block_device *bdev, fmode_t mode)
 {
 	int ret;
 
-	mutex_lock(&ataflop_mutex);
+	lock_kernel();
 	ret = floppy_open(bdev, mode);
-	mutex_unlock(&ataflop_mutex);
+	unlock_kernel();
 
 	return ret;
 }
 
-static void floppy_release(struct gendisk *disk, fmode_t mode)
+static int floppy_release(struct gendisk *disk, fmode_t mode)
 {
 	struct atari_floppy_struct *p = disk->private_data;
-	mutex_lock(&ataflop_mutex);
+	lock_kernel();
 	if (p->ref < 0)
 		p->ref = 0;
 	else if (!p->ref--) {
 		printk(KERN_ERR "floppy_release with fd_ref == 0");
 		p->ref = 0;
 	}
-	mutex_unlock(&ataflop_mutex);
+	unlock_kernel();
+	return 0;
 }
 
 static const struct block_device_operations floppy_fops = {
@@ -1904,7 +1880,7 @@ static const struct block_device_operations floppy_fops = {
 	.open		= floppy_unlocked_open,
 	.release	= floppy_release,
 	.ioctl		= fd_ioctl,
-	.check_events	= floppy_check_events,
+	.media_changed	= check_floppy_change,
 	.revalidate_disk= floppy_revalidate,
 };
 
@@ -1952,9 +1928,13 @@ static int __init atari_floppy_init (void)
 		goto Enomem;
 	}
 	TrackBuffer = DMABuffer + 512;
-	PhysDMABuffer = atari_stram_to_phys(DMABuffer);
+	PhysDMABuffer = virt_to_phys(DMABuffer);
 	PhysTrackBuffer = virt_to_phys(TrackBuffer);
 	BufferDrive = BufferSide = BufferTrack = -1;
+
+	floppy_queue = blk_init_queue(do_fd_request, &ataflop_lock);
+	if (!floppy_queue)
+		goto Enomem;
 
 	for (i = 0; i < FD_MAX_UNITS; i++) {
 		unit[i].track = -1;
@@ -1964,10 +1944,7 @@ static int __init atari_floppy_init (void)
 		sprintf(unit[i].disk->disk_name, "fd%d", i);
 		unit[i].disk->fops = &floppy_fops;
 		unit[i].disk->private_data = &unit[i];
-		unit[i].disk->queue = blk_init_queue(do_fd_request,
-					&ataflop_lock);
-		if (!unit[i].disk->queue)
-			goto Enomem;
+		unit[i].disk->queue = floppy_queue;
 		set_capacity(unit[i].disk, MAX_DISK_SIZE * 2);
 		add_disk(unit[i].disk);
 	}
@@ -1982,14 +1959,10 @@ static int __init atari_floppy_init (void)
 
 	return 0;
 Enomem:
-	while (i--) {
-		struct request_queue *q = unit[i].disk->queue;
-
+	while (i--)
 		put_disk(unit[i].disk);
-		if (q)
-			blk_cleanup_queue(q);
-	}
-
+	if (floppy_queue)
+		blk_cleanup_queue(floppy_queue);
 	unregister_blkdev(FLOPPY_MAJOR, "fd");
 	return -ENOMEM;
 }
@@ -2038,14 +2011,12 @@ static void __exit atari_floppy_exit(void)
 	int i;
 	blk_unregister_region(MKDEV(FLOPPY_MAJOR, 0), 256);
 	for (i = 0; i < FD_MAX_UNITS; i++) {
-		struct request_queue *q = unit[i].disk->queue;
-
 		del_gendisk(unit[i].disk);
 		put_disk(unit[i].disk);
-		blk_cleanup_queue(q);
 	}
 	unregister_blkdev(FLOPPY_MAJOR, "fd");
 
+	blk_cleanup_queue(floppy_queue);
 	del_timer_sync(&fd_timer);
 	atari_stram_free( DMABuffer );
 }

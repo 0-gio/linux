@@ -2,7 +2,6 @@
 #define LINUX_B43_PHY_COMMON_H_
 
 #include <linux/types.h>
-#include <linux/nl80211.h>
 
 struct b43_wldev;
 
@@ -38,9 +37,6 @@ struct b43_c32 { s32 i, q; };
 #define B43_PHYVER_TYPE			0x0F00
 #define B43_PHYVER_TYPE_SHIFT		8
 #define B43_PHYVER_VERSION		0x00FF
-
-/* PHY writes need to be flushed if we reach limit */
-#define B43_MAX_WRITES_IN_ROW		24
 
 /**
  * enum b43_interference_mitigation - Interference Mitigation mode
@@ -194,8 +190,6 @@ struct b43_phy_a;
 struct b43_phy_g;
 struct b43_phy_n;
 struct b43_phy_lp;
-struct b43_phy_ht;
-struct b43_phy_lcn;
 
 struct b43_phy {
 	/* Hardware operation callbacks. */
@@ -218,23 +212,17 @@ struct b43_phy {
 		struct b43_phy_n *n;
 		/* LP-PHY specific information */
 		struct b43_phy_lp *lp;
-		/* HT-PHY specific information */
-		struct b43_phy_ht *ht;
-		/* LCN-PHY specific information */
-		struct b43_phy_lcn *lcn;
-		/* AC-PHY specific information */
-		struct b43_phy_ac *ac;
 	};
 
 	/* Band support flags. */
 	bool supports_2ghz;
 	bool supports_5ghz;
 
-	/* Is GMODE (2 GHz mode) bit enabled? */
-	bool gmode;
+	/* HT info */
+	bool is_40mhz;
 
-	/* After power reset full init has to be performed */
-	bool do_full_init;
+	/* GMODE bit enabled? */
+	bool gmode;
 
 	/* Analog Type */
 	u8 analog;
@@ -242,9 +230,6 @@ struct b43_phy {
 	u8 type;
 	/* PHY revision number. */
 	u8 rev;
-
-	/* Count writes since last read */
-	u8 writes_counter;
 
 	/* Radio versioning */
 	u16 radio_manuf;	/* Radio manufacturer */
@@ -265,8 +250,7 @@ struct b43_phy {
 	 * check is needed. */
 	unsigned long next_txpwr_check_time;
 
-	/* Current channel */
-	struct cfg80211_chan_def *chandef;
+	/* current channel */
 	unsigned int channel;
 
 	/* PHY TX errors counter. */
@@ -366,12 +350,6 @@ void b43_radio_set(struct b43_wldev *dev, u16 offset, u16 set);
 void b43_radio_maskset(struct b43_wldev *dev, u16 offset, u16 mask, u16 set);
 
 /**
- * b43_radio_wait_value - Waits for a given value in masked register read
- */
-bool b43_radio_wait_value(struct b43_wldev *dev, u16 offset, u16 mask,
-			  u16 value, int delay, int timeout);
-
-/**
  * b43_radio_lock - Lock firmware radio register access
  */
 void b43_radio_lock(struct b43_wldev *dev);
@@ -391,13 +369,14 @@ void b43_phy_lock(struct b43_wldev *dev);
  */
 void b43_phy_unlock(struct b43_wldev *dev);
 
-void b43_phy_put_into_reset(struct b43_wldev *dev);
-void b43_phy_take_out_of_reset(struct b43_wldev *dev);
-
 /**
  * b43_switch_channel - Switch to another channel
  */
 int b43_switch_channel(struct b43_wldev *dev, unsigned int new_channel);
+/**
+ * B43_DEFAULT_CHANNEL - Switch to the default channel.
+ */
+#define B43_DEFAULT_CHANNEL	UINT_MAX
 
 /**
  * b43_software_rfkill - Turn the radio ON or OFF in software.
@@ -447,10 +426,6 @@ int b43_phy_shm_tssi_read(struct b43_wldev *dev, u16 shm_offset);
  * for struct b43_phy_operations.
  */
 void b43_phyop_switch_analog_generic(struct b43_wldev *dev, bool on);
-
-bool b43_is_40mhz(struct b43_wldev *dev);
-
-void b43_phy_force_clock(struct b43_wldev *dev, bool force);
 
 struct b43_c32 b43_cordic(int theta);
 

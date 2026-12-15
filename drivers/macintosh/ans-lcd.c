@@ -7,7 +7,7 @@
 #include <linux/kernel.h>
 #include <linux/miscdevice.h>
 #include <linux/fcntl.h>
-#include <linux/module.h>
+#include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/fs.h>
 
@@ -137,7 +137,6 @@ const struct file_operations anslcd_fops = {
 	.write		= anslcd_write,
 	.unlocked_ioctl	= anslcd_ioctl,
 	.open		= anslcd_open,
-	.llseek		= default_llseek,
 };
 
 static struct miscdevice anslcd_dev = {

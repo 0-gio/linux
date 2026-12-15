@@ -24,7 +24,6 @@
  *     Alex Deucher <alexander.deucher@amd.com>
  */
 
-#include <linux/bug.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 
@@ -32,7 +31,7 @@
  * R6xx+ cards need to use the 3D engine to blit data which requires
  * quite a bit of hw state setup.  Rather than pull the whole 3D driver
  * (which normally generates the 3D state) into the DRM, we opt to use
- * statically generated state tables.  The register state and shaders
+ * statically generated state tables.  The regsiter state and shaders
  * were hand generated to support blitting functionality.  See the 3D
  * driver or documentation for descriptions of the registers and
  * shader instructions.
@@ -313,10 +312,6 @@ const u32 r6xx_default_state[] =
 	0x00000000, /* VGT_STRMOUT_EN */
 	0x00000000, /* VGT_REUSE_OFF */
 	0x00000000, /* VGT_VTX_CNT_EN */
-
-	0xc0016900,
-	0x000000d4,
-	0x00000000, /* SX_MISC */
 
 	0xc0016900,
 	0x000002c8,
@@ -631,10 +626,6 @@ const u32 r7xx_default_state[] =
 	0x00000000, /* VGT_VTX_CNT_EN */
 
 	0xc0016900,
-	0x000000d4,
-	0x00000000, /* SX_MISC */
-
-	0xc0016900,
 	0x000002c8,
 	0x00000000, /* VGT_STRMOUT_BUFFER_EN */
 
@@ -693,11 +684,7 @@ const u32 r6xx_vs[] =
 	0x00000000,
 	0x3c000000,
 	0x68cd1000,
-#ifdef __BIG_ENDIAN
-	0x000a0000,
-#else
 	0x00080000,
-#endif
 	0x00000000,
 };
 

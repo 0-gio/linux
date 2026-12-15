@@ -10,8 +10,6 @@
  * the Free Software Foundation.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/types.h>
 #include <linux/delay.h>
 #include <linux/module.h>
@@ -24,7 +22,6 @@
 #include <linux/platform_device.h>
 #include <linux/i8042.h>
 #include <linux/slab.h>
-#include <linux/suspend.h>
 
 #include <asm/io.h>
 
@@ -48,39 +45,9 @@ static bool i8042_unlock;
 module_param_named(unlock, i8042_unlock, bool, 0);
 MODULE_PARM_DESC(unlock, "Ignore keyboard lock.");
 
-enum i8042_controller_reset_mode {
-	I8042_RESET_NEVER,
-	I8042_RESET_ALWAYS,
-	I8042_RESET_ON_S2RAM,
-#define I8042_RESET_DEFAULT	I8042_RESET_ON_S2RAM
-};
-static enum i8042_controller_reset_mode i8042_reset = I8042_RESET_DEFAULT;
-static int i8042_set_reset(const char *val, const struct kernel_param *kp)
-{
-	enum i8042_controller_reset_mode *arg = kp->arg;
-	int error;
-	bool reset;
-
-	if (val) {
-		error = kstrtobool(val, &reset);
-		if (error)
-			return error;
-	} else {
-		reset = true;
-	}
-
-	*arg = reset ? I8042_RESET_ALWAYS : I8042_RESET_NEVER;
-	return 0;
-}
-
-static const struct kernel_param_ops param_ops_reset_param = {
-	.flags = KERNEL_PARAM_OPS_FL_NOARG,
-	.set = i8042_set_reset,
-};
-#define param_check_reset_param(name, p)	\
-	__param_check(name, p, enum i8042_controller_reset_mode)
-module_param_named(reset, i8042_reset, reset_param, 0);
-MODULE_PARM_DESC(reset, "Reset controller on resume, cleanup or both");
+static bool i8042_reset;
+module_param_named(reset, i8042_reset, bool, 0);
+MODULE_PARM_DESC(reset, "Reset controller during init and cleanup.");
 
 static bool i8042_direct;
 module_param_named(direct, i8042_direct, bool, 0);
@@ -93,14 +60,6 @@ MODULE_PARM_DESC(dumbkbd, "Pretend that controller can only read data from keybo
 static bool i8042_noloop;
 module_param_named(noloop, i8042_noloop, bool, 0);
 MODULE_PARM_DESC(noloop, "Disable the AUX Loopback command while probing for the AUX port");
-
-static bool i8042_notimeout;
-module_param_named(notimeout, i8042_notimeout, bool, 0);
-MODULE_PARM_DESC(notimeout, "Ignore timeouts signalled by i8042");
-
-static bool i8042_kbdreset;
-module_param_named(kbdreset, i8042_kbdreset, bool, 0);
-MODULE_PARM_DESC(kbdreset, "Reset device connected to KBD port");
 
 #ifdef CONFIG_X86
 static bool i8042_dritek;
@@ -119,15 +78,9 @@ MODULE_PARM_DESC(nopnp, "Do not use PNP to detect controller settings");
 static bool i8042_debug;
 module_param_named(debug, i8042_debug, bool, 0600);
 MODULE_PARM_DESC(debug, "Turn i8042 debugging mode on and off");
-
-static bool i8042_unmask_kbd_data;
-module_param_named(unmask_kbd_data, i8042_unmask_kbd_data, bool, 0600);
-MODULE_PARM_DESC(unmask_kbd_data, "Unconditional enable (may reveal sensitive data) of normally sanitize-filtered kbd data traffic debug log [pre-condition: i8042.debug=1 enabled]");
 #endif
 
 static bool i8042_bypass_aux_irq_test;
-static char i8042_kbd_firmware_id[128];
-static char i8042_aux_firmware_id[128];
 
 #include "i8042.h"
 
@@ -151,7 +104,6 @@ struct i8042_port {
 	struct serio *serio;
 	int irq;
 	bool exists;
-	bool driver_bound;
 	signed char mux;
 };
 
@@ -169,7 +121,6 @@ static bool i8042_kbd_irq_registered;
 static bool i8042_aux_irq_registered;
 static unsigned char i8042_suppress_kbd_ack;
 static struct platform_device *i8042_platform_device;
-static struct notifier_block i8042_kbd_bind_notifier_block;
 
 static irqreturn_t i8042_interrupt(int irq, void *dev_id);
 static bool (*i8042_platform_filter)(unsigned char data, unsigned char str,
@@ -266,26 +217,21 @@ static int i8042_flush(void)
 {
 	unsigned long flags;
 	unsigned char data, str;
-	int count = 0;
-	int retval = 0;
+	int i = 0;
 
 	spin_lock_irqsave(&i8042_lock, flags);
 
-	while ((str = i8042_read_status()) & I8042_STR_OBF) {
-		if (count++ < I8042_BUFFER_SIZE) {
-			udelay(50);
-			data = i8042_read_data();
-			dbg("%02x <- i8042 (flush, %s)\n",
-			    data, str & I8042_STR_AUXDATA ? "aux" : "kbd");
-		} else {
-			retval = -EIO;
-			break;
-		}
+	while (((str = i8042_read_status()) & I8042_STR_OBF) && (i < I8042_BUFFER_SIZE)) {
+		udelay(50);
+		data = i8042_read_data();
+		i++;
+		dbg("%02x <- i8042 (flush, %s)", data,
+			str & I8042_STR_AUXDATA ? "aux" : "kbd");
 	}
 
 	spin_unlock_irqrestore(&i8042_lock, flags);
 
-	return retval;
+	return i;
 }
 
 /*
@@ -307,32 +253,32 @@ static int __i8042_command(unsigned char *param, int command)
 	if (error)
 		return error;
 
-	dbg("%02x -> i8042 (command)\n", command & 0xff);
+	dbg("%02x -> i8042 (command)", command & 0xff);
 	i8042_write_command(command & 0xff);
 
 	for (i = 0; i < ((command >> 12) & 0xf); i++) {
 		error = i8042_wait_write();
 		if (error)
 			return error;
-		dbg("%02x -> i8042 (parameter)\n", param[i]);
+		dbg("%02x -> i8042 (parameter)", param[i]);
 		i8042_write_data(param[i]);
 	}
 
 	for (i = 0; i < ((command >> 8) & 0xf); i++) {
 		error = i8042_wait_read();
 		if (error) {
-			dbg("     -- i8042 (timeout)\n");
+			dbg("     -- i8042 (timeout)");
 			return error;
 		}
 
 		if (command == I8042_CMD_AUX_LOOP &&
 		    !(i8042_read_status() & I8042_STR_AUXDATA)) {
-			dbg("     -- i8042 (auxerr)\n");
+			dbg("     -- i8042 (auxerr)");
 			return -1;
 		}
 
 		param[i] = i8042_read_data();
-		dbg("%02x <- i8042 (return)\n", param[i]);
+		dbg("%02x <- i8042 (return)", param[i]);
 	}
 
 	return 0;
@@ -363,7 +309,7 @@ static int i8042_kbd_write(struct serio *port, unsigned char c)
 	spin_lock_irqsave(&i8042_lock, flags);
 
 	if (!(retval = i8042_wait_write())) {
-		dbg("%02x -> i8042 (kbd-data)\n", c);
+		dbg("%02x -> i8042 (kbd-data)", c);
 		i8042_write_data(c);
 	}
 
@@ -409,14 +355,17 @@ static void i8042_port_close(struct serio *serio)
 
 	i8042_ctr &= ~irq_bit;
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR))
-		pr_warn("Can't write CTR while closing %s port\n", port_name);
+		printk(KERN_WARNING
+			"i8042.c: Can't write CTR while closing %s port.\n",
+			port_name);
 
 	udelay(50);
 
 	i8042_ctr &= ~disable_bit;
 	i8042_ctr |= irq_bit;
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR))
-		pr_err("Can't reactivate %s port\n", port_name);
+		printk(KERN_ERR "i8042.c: Can't reactivate %s port.\n",
+			port_name);
 
 	/*
 	 * See if there is any data appeared while we were messing with
@@ -507,8 +456,7 @@ static irqreturn_t i8042_interrupt(int irq, void *dev_id)
 	str = i8042_read_status();
 	if (unlikely(~str & I8042_STR_OBF)) {
 		spin_unlock_irqrestore(&i8042_lock, flags);
-		if (irq)
-			dbg("Interrupt %d, without any data\n", irq);
+		if (irq) dbg("Interrupt %d, without any data", irq);
 		ret = 0;
 		goto out;
 	}
@@ -521,8 +469,7 @@ static irqreturn_t i8042_interrupt(int irq, void *dev_id)
 
 		dfl = 0;
 		if (str & I8042_STR_MUXERR) {
-			dbg("MUX error, status is %02x, data is %02x\n",
-			    str, data);
+			dbg("MUX error, status is %02x, data is %02x", str, data);
 /*
  * When MUXERR condition is signalled the data register can only contain
  * 0xfd, 0xfe or 0xff if implementation follows the spec. Unfortunately
@@ -556,7 +503,7 @@ static irqreturn_t i8042_interrupt(int irq, void *dev_id)
 	} else {
 
 		dfl = ((str & I8042_STR_PARITY) ? SERIO_PARITY : 0) |
-		      ((str & I8042_STR_TIMEOUT && !i8042_notimeout) ? SERIO_TIMEOUT : 0);
+		      ((str & I8042_STR_TIMEOUT) ? SERIO_TIMEOUT : 0);
 
 		port_no = (str & I8042_STR_AUXDATA) ?
 				I8042_AUX_PORT_NO : I8042_KBD_PORT_NO;
@@ -565,10 +512,10 @@ static irqreturn_t i8042_interrupt(int irq, void *dev_id)
 	port = &i8042_ports[port_no];
 	serio = port->exists ? port->serio : NULL;
 
-	filter_dbg(port->driver_bound, data, "<- i8042 (interrupt, %d, %d%s%s)\n",
-		   port_no, irq,
-		   dfl & SERIO_PARITY ? ", bad parity" : "",
-		   dfl & SERIO_TIMEOUT ? ", timeout" : "");
+	dbg("%02x <- i8042 (interrupt, %d, %d%s%s)",
+	    data, port_no, irq,
+	    dfl & SERIO_PARITY ? ", bad parity" : "",
+	    dfl & SERIO_TIMEOUT ? ", timeout" : "");
 
 	filtered = i8042_filter(data, str, serio);
 
@@ -593,7 +540,7 @@ static int i8042_enable_kbd_port(void)
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
 		i8042_ctr &= ~I8042_CTR_KBDINT;
 		i8042_ctr |= I8042_CTR_KBDDIS;
-		pr_err("Failed to enable KBD port\n");
+		printk(KERN_ERR "i8042.c: Failed to enable KBD port.\n");
 		return -EIO;
 	}
 
@@ -612,7 +559,7 @@ static int i8042_enable_aux_port(void)
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
 		i8042_ctr &= ~I8042_CTR_AUXINT;
 		i8042_ctr |= I8042_CTR_AUXDIS;
-		pr_err("Failed to enable AUX port\n");
+		printk(KERN_ERR "i8042.c: Failed to enable AUX port.\n");
 		return -EIO;
 	}
 
@@ -694,7 +641,7 @@ static int __init i8042_check_mux(void)
 	if (i8042_set_mux_mode(true, &mux_version))
 		return -1;
 
-	pr_info("Detected active multiplexing controller, rev %d.%d\n",
+	printk(KERN_INFO "i8042.c: Detected active multiplexing controller, rev %d.%d.\n",
 		(mux_version >> 4) & 0xf, mux_version & 0xf);
 
 /*
@@ -704,7 +651,7 @@ static int __init i8042_check_mux(void)
 	i8042_ctr &= ~I8042_CTR_AUXINT;
 
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-		pr_err("Failed to disable AUX port, can't use MUX\n");
+		printk(KERN_ERR "i8042.c: Failed to disable AUX port, can't use MUX.\n");
 		return -EIO;
 	}
 
@@ -729,8 +676,8 @@ static irqreturn_t __init i8042_aux_test_irq(int irq, void *dev_id)
 	str = i8042_read_status();
 	if (str & I8042_STR_OBF) {
 		data = i8042_read_data();
-		dbg("%02x <- i8042 (aux_test_irq, %s)\n",
-		    data, str & I8042_STR_AUXDATA ? "aux" : "kbd");
+		dbg("%02x <- i8042 (aux_test_irq, %s)",
+			data, str & I8042_STR_AUXDATA ? "aux" : "kbd");
 		if (i8042_irq_being_tested &&
 		    data == 0xa5 && (str & I8042_STR_AUXDATA))
 			complete(&i8042_aux_irq_delivered);
@@ -823,22 +770,12 @@ static int __init i8042_check_aux(void)
  */
 
 	if (i8042_toggle_aux(false)) {
-		pr_warn("Failed to disable AUX port, but continuing anyway... Is this a SiS?\n");
-		pr_warn("If AUX port is really absent please use the 'i8042.noaux' option\n");
+		printk(KERN_WARNING "Failed to disable AUX port, but continuing anyway... Is this a SiS?\n");
+		printk(KERN_WARNING "If AUX port is really absent please use the 'i8042.noaux' option.\n");
 	}
 
 	if (i8042_toggle_aux(true))
 		return -1;
-
-/*
- * Reset keyboard (needed on some laptops to successfully detect
- * touchpad, e.g., some Gigabyte laptop models with Elantech
- * touchpads).
- */
-	if (i8042_kbdreset) {
-		pr_warn("Attempting to reset device connected to KBD port\n");
-		i8042_kbd_write(NULL, (unsigned char) 0xff);
-	}
 
 /*
  * Test AUX IRQ delivery to make sure BIOS did not grab the IRQ and
@@ -882,7 +819,7 @@ static int __init i8042_check_aux(void)
  * AUX IRQ was never delivered so we need to flush the controller to
  * get rid of the byte we put there; otherwise keyboard may not work.
  */
-		dbg("     -- i8042 (aux irq test timeout)\n");
+		dbg("     -- i8042 (aux irq test timeout)");
 		i8042_flush();
 		retval = -1;
 	}
@@ -907,8 +844,8 @@ static int __init i8042_check_aux(void)
 
 static int i8042_controller_check(void)
 {
-	if (i8042_flush()) {
-		pr_info("No controller found\n");
+	if (i8042_flush() == I8042_BUFFER_SIZE) {
+		printk(KERN_ERR "i8042.c: No controller found.\n");
 		return -ENODEV;
 	}
 
@@ -927,15 +864,15 @@ static int i8042_controller_selftest(void)
 	do {
 
 		if (i8042_command(&param, I8042_CMD_CTL_TEST)) {
-			pr_err("i8042 controller selftest timeout\n");
+			printk(KERN_ERR "i8042.c: i8042 controller self test timeout.\n");
 			return -ENODEV;
 		}
 
 		if (param == I8042_RET_CTL_TEST)
 			return 0;
 
-		dbg("i8042 controller selftest: %#x != %#x\n",
-		    param, I8042_RET_CTL_TEST);
+		printk(KERN_ERR "i8042.c: i8042 controller selftest failed. (%#x != %#x)\n",
+			param, I8042_RET_CTL_TEST);
 		msleep(50);
 	} while (i++ < 5);
 
@@ -946,10 +883,10 @@ static int i8042_controller_selftest(void)
 	 * and user will still get a working keyboard. This is especially
 	 * important on netbooks. On other arches we trust hardware more.
 	 */
-	pr_info("giving up on controller selftest, continuing anyway...\n");
+	printk(KERN_INFO
+		"i8042: giving up on controller selftest, continuing anyway...\n");
 	return 0;
 #else
-	pr_err("i8042 controller selftest failed\n");
 	return -EIO;
 #endif
 }
@@ -972,7 +909,8 @@ static int i8042_controller_init(void)
 
 	do {
 		if (n >= 10) {
-			pr_err("Unable to get stable CTR read\n");
+			printk(KERN_ERR
+				"i8042.c: Unable to get stable CTR read.\n");
 			return -EIO;
 		}
 
@@ -980,7 +918,8 @@ static int i8042_controller_init(void)
 			udelay(50);
 
 		if (i8042_command(&ctr[n++ % 2], I8042_CMD_CTL_RCTR)) {
-			pr_err("Can't read CTR while initializing i8042\n");
+			printk(KERN_ERR
+				"i8042.c: Can't read CTR while initializing i8042.\n");
 			return -EIO;
 		}
 
@@ -1004,7 +943,7 @@ static int i8042_controller_init(void)
 		if (i8042_unlock)
 			i8042_ctr |= I8042_CTR_IGNKEYLOCK;
 		else
-			pr_warn("Warning: Keylock active\n");
+			printk(KERN_WARNING "i8042.c: Warning: Keylock active.\n");
 	}
 	spin_unlock_irqrestore(&i8042_lock, flags);
 
@@ -1031,7 +970,7 @@ static int i8042_controller_init(void)
  */
 
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-		pr_err("Can't write CTR while initializing i8042\n");
+		printk(KERN_ERR "i8042.c: Can't write CTR while initializing i8042.\n");
 		return -EIO;
 	}
 
@@ -1049,7 +988,7 @@ static int i8042_controller_init(void)
  * Reset the controller and reset CRT to the original value set by BIOS.
  */
 
-static void i8042_controller_reset(bool s2r_wants_reset)
+static void i8042_controller_reset(void)
 {
 	i8042_flush();
 
@@ -1061,7 +1000,7 @@ static void i8042_controller_reset(bool s2r_wants_reset)
 	i8042_ctr &= ~(I8042_CTR_KBDINT | I8042_CTR_AUXINT);
 
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR))
-		pr_warn("Can't write CTR while resetting\n");
+		printk(KERN_WARNING "i8042.c: Can't write CTR while resetting.\n");
 
 /*
  * Disable MUX mode if present.
@@ -1074,24 +1013,22 @@ static void i8042_controller_reset(bool s2r_wants_reset)
  * Reset the controller if requested.
  */
 
-	if (i8042_reset == I8042_RESET_ALWAYS ||
-	    (i8042_reset == I8042_RESET_ON_S2RAM && s2r_wants_reset)) {
+	if (i8042_reset)
 		i8042_controller_selftest();
-	}
 
 /*
  * Restore the original control register setting.
  */
 
 	if (i8042_command(&i8042_initial_ctr, I8042_CMD_CTL_WCTR))
-		pr_warn("Can't restore CTR\n");
+		printk(KERN_WARNING "i8042.c: Can't restore CTR.\n");
 }
 
 
 /*
  * i8042_panic_blink() will turn the keyboard LEDs on or off and is called
  * when kernel panics. Flashing LEDs is useful for users running X who may
- * not see the console and will help distinguishing panics from "real"
+ * not see the console and will help distingushing panics from "real"
  * lockups.
  *
  * Note that DELAY has a limit of 10ms so we will not get stuck here
@@ -1108,14 +1045,14 @@ static long i8042_panic_blink(int state)
 	led = (state) ? 0x01 | 0x04 : 0;
 	while (i8042_read_status() & I8042_STR_IBF)
 		DELAY;
-	dbg("%02x -> i8042 (panic blink)\n", 0xed);
+	dbg("%02x -> i8042 (panic blink)", 0xed);
 	i8042_suppress_kbd_ack = 2;
 	i8042_write_data(0xed); /* set leds */
 	DELAY;
 	while (i8042_read_status() & I8042_STR_IBF)
 		DELAY;
 	DELAY;
-	dbg("%02x -> i8042 (panic blink)\n", led);
+	dbg("%02x -> i8042 (panic blink)", led);
 	i8042_write_data(led);
 	DELAY;
 	return delay;
@@ -1126,12 +1063,14 @@ static long i8042_panic_blink(int state)
 #ifdef CONFIG_X86
 static void i8042_dritek_enable(void)
 {
-	unsigned char param = 0x90;
+	char param = 0x90;
 	int error;
 
 	error = i8042_command(&param, 0x1059);
 	if (error)
-		pr_warn("Failed to enable DRITEK extension: %d\n", error);
+		printk(KERN_WARNING
+			"Failed to enable DRITEK extension: %d\n",
+			error);
 }
 #endif
 
@@ -1142,7 +1081,7 @@ static void i8042_dritek_enable(void)
  * before suspending.
  */
 
-static int i8042_controller_resume(bool s2r_wants_reset)
+static int i8042_controller_resume(bool force_reset)
 {
 	int error;
 
@@ -1150,8 +1089,7 @@ static int i8042_controller_resume(bool s2r_wants_reset)
 	if (error)
 		return error;
 
-	if (i8042_reset == I8042_RESET_ALWAYS ||
-	    (i8042_reset == I8042_RESET_ON_S2RAM && s2r_wants_reset)) {
+	if (i8042_reset || force_reset) {
 		error = i8042_controller_selftest();
 		if (error)
 			return error;
@@ -1167,10 +1105,10 @@ static int i8042_controller_resume(bool s2r_wants_reset)
 	i8042_ctr |= I8042_CTR_AUXDIS | I8042_CTR_KBDDIS;
 	i8042_ctr &= ~(I8042_CTR_AUXINT | I8042_CTR_KBDINT);
 	if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-		pr_warn("Can't write CTR to resume, retrying...\n");
+		printk(KERN_WARNING "i8042: Can't write CTR to resume, retrying...\n");
 		msleep(50);
 		if (i8042_command(&i8042_ctr, I8042_CMD_CTL_WCTR)) {
-			pr_err("CTR write retry failed\n");
+			printk(KERN_ERR "i8042: CTR write retry failed\n");
 			return -EIO;
 		}
 	}
@@ -1183,7 +1121,9 @@ static int i8042_controller_resume(bool s2r_wants_reset)
 
 	if (i8042_mux_present) {
 		if (i8042_set_mux_mode(true, NULL) || i8042_enable_mux_ports())
-			pr_warn("failed to resume active multiplexor, mouse won't work\n");
+			printk(KERN_WARNING
+				"i8042: failed to resume active multiplexor, "
+				"mouse won't work.\n");
 	} else if (i8042_ports[I8042_AUX_PORT_NO].serio)
 		i8042_enable_aux_port();
 
@@ -1200,72 +1140,26 @@ static int i8042_controller_resume(bool s2r_wants_reset)
  * upsetting it.
  */
 
-static int i8042_pm_suspend(struct device *dev)
+static int i8042_pm_reset(struct device *dev)
 {
-	int i;
-
-	if (pm_suspend_via_firmware())
-		i8042_controller_reset(true);
-
-	/* Set up serio interrupts for system wakeup. */
-	for (i = 0; i < I8042_NUM_PORTS; i++) {
-		struct serio *serio = i8042_ports[i].serio;
-
-		if (serio && device_may_wakeup(&serio->dev))
-			enable_irq_wake(i8042_ports[i].irq);
-	}
-
-	return 0;
-}
-
-static int i8042_pm_resume_noirq(struct device *dev)
-{
-	if (!pm_resume_via_firmware())
-		i8042_interrupt(0, NULL);
+	i8042_controller_reset();
 
 	return 0;
 }
 
 static int i8042_pm_resume(struct device *dev)
 {
-	bool want_reset;
-	int i;
-
-	for (i = 0; i < I8042_NUM_PORTS; i++) {
-		struct serio *serio = i8042_ports[i].serio;
-
-		if (serio && device_may_wakeup(&serio->dev))
-			disable_irq_wake(i8042_ports[i].irq);
-	}
-
 	/*
-	 * If platform firmware was not going to be involved in suspend, we did
-	 * not restore the controller state to whatever it had been at boot
-	 * time, so we do not need to do anything.
+	 * On resume from S2R we always try to reset the controller
+	 * to bring it in a sane state. (In case of S2D we expect
+	 * BIOS to reset the controller for us.)
 	 */
-	if (!pm_suspend_via_firmware())
-		return 0;
-
-	/*
-	 * We only need to reset the controller if we are resuming after handing
-	 * off control to the platform firmware, otherwise we can simply restore
-	 * the mode.
-	 */
-	want_reset = pm_resume_via_firmware();
-
-	return i8042_controller_resume(want_reset);
+	return i8042_controller_resume(true);
 }
 
 static int i8042_pm_thaw(struct device *dev)
 {
 	i8042_interrupt(0, NULL);
-
-	return 0;
-}
-
-static int i8042_pm_reset(struct device *dev)
-{
-	i8042_controller_reset(false);
 
 	return 0;
 }
@@ -1276,8 +1170,7 @@ static int i8042_pm_restore(struct device *dev)
 }
 
 static const struct dev_pm_ops i8042_pm_ops = {
-	.suspend	= i8042_pm_suspend,
-	.resume_noirq	= i8042_pm_resume_noirq,
+	.suspend	= i8042_pm_reset,
 	.resume		= i8042_pm_resume,
 	.thaw		= i8042_pm_thaw,
 	.poweroff	= i8042_pm_reset,
@@ -1293,7 +1186,7 @@ static const struct dev_pm_ops i8042_pm_ops = {
 
 static void i8042_shutdown(struct platform_device *dev)
 {
-	i8042_controller_reset(false);
+	i8042_controller_reset();
 }
 
 static int __init i8042_create_kbd_port(void)
@@ -1310,13 +1203,10 @@ static int __init i8042_create_kbd_port(void)
 	serio->start		= i8042_start;
 	serio->stop		= i8042_stop;
 	serio->close		= i8042_port_close;
-	serio->ps2_cmd_mutex	= &i8042_mutex;
 	serio->port_data	= port;
 	serio->dev.parent	= &i8042_platform_device->dev;
 	strlcpy(serio->name, "i8042 KBD port", sizeof(serio->name));
 	strlcpy(serio->phys, I8042_KBD_PHYS_DESC, sizeof(serio->phys));
-	strlcpy(serio->firmware_id, i8042_kbd_firmware_id,
-		sizeof(serio->firmware_id));
 
 	port->serio = serio;
 	port->irq = I8042_KBD_IRQ;
@@ -1338,20 +1228,15 @@ static int __init i8042_create_aux_port(int idx)
 	serio->write		= i8042_aux_write;
 	serio->start		= i8042_start;
 	serio->stop		= i8042_stop;
-	serio->ps2_cmd_mutex	= &i8042_mutex;
 	serio->port_data	= port;
 	serio->dev.parent	= &i8042_platform_device->dev;
 	if (idx < 0) {
 		strlcpy(serio->name, "i8042 AUX port", sizeof(serio->name));
 		strlcpy(serio->phys, I8042_AUX_PHYS_DESC, sizeof(serio->phys));
-		strlcpy(serio->firmware_id, i8042_aux_firmware_id,
-			sizeof(serio->firmware_id));
 		serio->close = i8042_port_close;
 	} else {
 		snprintf(serio->name, sizeof(serio->name), "i8042 AUX%d port", idx);
 		snprintf(serio->phys, sizeof(serio->phys), I8042_MUX_PHYS_DESC, idx + 1);
-		strlcpy(serio->firmware_id, i8042_aux_firmware_id,
-			sizeof(serio->firmware_id));
 	}
 
 	port->serio = serio;
@@ -1382,21 +1267,18 @@ static void __init i8042_register_ports(void)
 	int i;
 
 	for (i = 0; i < I8042_NUM_PORTS; i++) {
-		struct serio *serio = i8042_ports[i].serio;
-
-		if (serio) {
+		if (i8042_ports[i].serio) {
 			printk(KERN_INFO "serio: %s at %#lx,%#lx irq %d\n",
-				serio->name,
+				i8042_ports[i].serio->name,
 				(unsigned long) I8042_DATA_REG,
 				(unsigned long) I8042_COMMAND_REG,
 				i8042_ports[i].irq);
-			serio_register_port(serio);
-			device_set_wakeup_capable(&serio->dev, true);
+			serio_register_port(i8042_ports[i].serio);
 		}
 	}
 }
 
-static void i8042_unregister_ports(void)
+static void __devexit i8042_unregister_ports(void)
 {
 	int i;
 
@@ -1407,6 +1289,21 @@ static void i8042_unregister_ports(void)
 		}
 	}
 }
+
+/*
+ * Checks whether port belongs to i8042 controller.
+ */
+bool i8042_check_port_owner(const struct serio *port)
+{
+	int i;
+
+	for (i = 0; i < I8042_NUM_PORTS; i++)
+		if (i8042_ports[i].serio == port)
+			return true;
+
+	return false;
+}
+EXPORT_SYMBOL(i8042_check_port_owner);
 
 static void i8042_free_irqs(void)
 {
@@ -1486,36 +1383,13 @@ static int __init i8042_setup_kbd(void)
 	return error;
 }
 
-static int i8042_kbd_bind_notifier(struct notifier_block *nb,
-				   unsigned long action, void *data)
-{
-	struct device *dev = data;
-	struct serio *serio = to_serio_port(dev);
-	struct i8042_port *port = serio->port_data;
-
-	if (serio != i8042_ports[I8042_KBD_PORT_NO].serio)
-		return 0;
-
-	switch (action) {
-	case BUS_NOTIFY_BOUND_DRIVER:
-		port->driver_bound = true;
-		break;
-
-	case BUS_NOTIFY_UNBIND_DRIVER:
-		port->driver_bound = false;
-		break;
-	}
-
-	return 0;
-}
-
 static int __init i8042_probe(struct platform_device *dev)
 {
 	int error;
 
 	i8042_platform_device = dev;
 
-	if (i8042_reset == I8042_RESET_ALWAYS) {
+	if (i8042_reset) {
 		error = i8042_controller_selftest();
 		if (error)
 			return error;
@@ -1551,17 +1425,17 @@ static int __init i8042_probe(struct platform_device *dev)
  out_fail:
 	i8042_free_aux_ports();	/* in case KBD failed but AUX not */
 	i8042_free_irqs();
-	i8042_controller_reset(false);
+	i8042_controller_reset();
 	i8042_platform_device = NULL;
 
 	return error;
 }
 
-static int i8042_remove(struct platform_device *dev)
+static int __devexit i8042_remove(struct platform_device *dev)
 {
 	i8042_unregister_ports();
 	i8042_free_irqs();
-	i8042_controller_reset(false);
+	i8042_controller_reset();
 	i8042_platform_device = NULL;
 
 	return 0;
@@ -1570,16 +1444,13 @@ static int i8042_remove(struct platform_device *dev)
 static struct platform_driver i8042_driver = {
 	.driver		= {
 		.name	= "i8042",
+		.owner	= THIS_MODULE,
 #ifdef CONFIG_PM
 		.pm	= &i8042_pm_ops,
 #endif
 	},
-	.remove		= i8042_remove,
+	.remove		= __devexit_p(i8042_remove),
 	.shutdown	= i8042_shutdown,
-};
-
-static struct notifier_block i8042_kbd_bind_notifier_block = {
-	.notifier_call = i8042_kbd_bind_notifier,
 };
 
 static int __init i8042_init(void)
@@ -1603,7 +1474,6 @@ static int __init i8042_init(void)
 		goto err_platform_exit;
 	}
 
-	bus_register_notifier(&serio_bus, &i8042_kbd_bind_notifier_block);
 	panic_blink = i8042_panic_blink;
 
 	return 0;
@@ -1619,7 +1489,6 @@ static void __exit i8042_exit(void)
 	platform_driver_unregister(&i8042_driver);
 	i8042_platform_exit();
 
-	bus_unregister_notifier(&serio_bus, &i8042_kbd_bind_notifier_block);
 	panic_blink = NULL;
 }
 

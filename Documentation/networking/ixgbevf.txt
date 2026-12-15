@@ -1,8 +1,8 @@
-Linux* Base Driver for Intel(R) Ethernet Network Connection
-===========================================================
+Linux* Base Driver for Intel(R) Network Connection
+==================================================
 
 Intel Gigabit Linux driver.
-Copyright(c) 1999 - 2013 Intel Corporation.
+Copyright(c) 1999 - 2010 Intel Corporation.
 
 Contents
 ========
@@ -35,6 +35,10 @@ Driver ID Guide at:
 Known Issues/Troubleshooting
 ============================
 
+  Unloading Physical Function (PF) Driver Causes System Reboots When VM is
+  Running and VF is Loaded on the VM
+  ------------------------------------------------------------------------
+  Do not unload the PF driver (ixgbe) while VFs are assigned to guests.
 
 Support
 =======

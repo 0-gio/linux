@@ -1,5 +1,0 @@
-test-pthread-attr-setaffinity-np.c: In function 'main':
-test-pthread-attr-setaffinity-np.c:14:8: error: implicit declaration of function 'pthread_attr_setaffinity_np' [-Werror=implicit-function-declaration]
-  ret = pthread_attr_setaffinity_np(&thread_attr, sizeof(cs), &cs);
-        ^
-cc1: all warnings being treated as errors

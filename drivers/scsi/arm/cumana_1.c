@@ -12,12 +12,17 @@
 
 #include <asm/ecard.h>
 #include <asm/io.h>
+#include <asm/system.h>
 
+#include "../scsi.h"
 #include <scsi/scsi_host.h>
 
 #include <scsi/scsicam.h>
 
+#define AUTOSENSE
 #define PSEUDO_DMA
+
+#define CUMANASCSI_PUBLIC_RELEASE 1
 
 #define priv(host)			((struct NCR5380_hostdata *)(host)->hostdata)
 #define NCR5380_local_declare()		struct Scsi_Host *_instance
@@ -26,17 +31,25 @@
 #define NCR5380_write(reg, value)	cumanascsi_write(_instance, reg, value)
 #define NCR5380_intr			cumanascsi_intr
 #define NCR5380_queue_command		cumanascsi_queue_command
-#define NCR5380_info			cumanascsi_info
+#define NCR5380_proc_info		cumanascsi_proc_info
 
 #define NCR5380_implementation_fields	\
 	unsigned ctrl;			\
 	void __iomem *base;		\
 	void __iomem *dma
 
+#define BOARD_NORMAL	0
+#define BOARD_NCR53C400	1
+
 #include "../NCR5380.h"
 
 void cumanascsi_setup(char *str, int *ints)
 {
+}
+
+const char *cumanascsi_info(struct Scsi_Host *spnt)
+{
+	return "";
 }
 
 #define CTRL	0x16fc
@@ -213,8 +226,8 @@ static struct scsi_host_template cumanascsi_template = {
 	.proc_name		= "CumanaSCSI-1",
 };
 
-static int cumanascsi1_probe(struct expansion_card *ec,
-			     const struct ecard_id *id)
+static int __devinit
+cumanascsi1_probe(struct expansion_card *ec, const struct ecard_id *id)
 {
 	struct Scsi_Host *host;
 	int ret;
@@ -251,13 +264,21 @@ static int cumanascsi1_probe(struct expansion_card *ec,
 		goto out_unmap;
 	}
 
-	ret = request_irq(host->irq, cumanascsi_intr, 0,
+	ret = request_irq(host->irq, cumanascsi_intr, IRQF_DISABLED,
 			  "CumanaSCSI-1", host);
 	if (ret) {
 		printk("scsi%d: IRQ%d not free: %d\n",
 		    host->host_no, host->irq, ret);
 		goto out_unmap;
 	}
+
+	printk("scsi%d: at port 0x%08lx irq %d",
+		host->host_no, host->io_port, host->irq);
+	printk(" options CAN_QUEUE=%d CMD_PER_LUN=%d release=%d",
+		host->can_queue, host->cmd_per_lun, CUMANASCSI_PUBLIC_RELEASE);
+	printk("\nscsi%d:", host->host_no);
+	NCR5380_print_options(host);
+	printk("\n");
 
 	ret = scsi_add_host(host, &ec->dev);
 	if (ret)
@@ -278,7 +299,7 @@ static int cumanascsi1_probe(struct expansion_card *ec,
 	return ret;
 }
 
-static void cumanascsi1_remove(struct expansion_card *ec)
+static void __devexit cumanascsi1_remove(struct expansion_card *ec)
 {
 	struct Scsi_Host *host = ecard_get_drvdata(ec);
 
@@ -300,7 +321,7 @@ static const struct ecard_id cumanascsi1_cids[] = {
 
 static struct ecard_driver cumanascsi1_driver = {
 	.probe		= cumanascsi1_probe,
-	.remove		= cumanascsi1_remove,
+	.remove		= __devexit_p(cumanascsi1_remove),
 	.id_table	= cumanascsi1_cids,
 	.drv = {
 		.name		= "cumanascsi1",

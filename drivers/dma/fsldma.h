@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2007-2010 Freescale Semiconductor, Inc. All rights reserved.
+ * Copyright (C) 2007 Freescale Semiconductor, Inc. All rights reserved.
  *
  * Author:
  *   Zhang Wei <wei.zhang@freescale.com>, Jul 2007
@@ -35,13 +35,6 @@
 #define FSL_DMA_MR_EMS_EN	0x00040000
 #define FSL_DMA_MR_DAHE		0x00002000
 #define FSL_DMA_MR_SAHE		0x00001000
-
-/*
- * Bandwidth/pause control determines how many bytes a given
- * channel is allowed to transfer before the DMA engine pauses
- * the current channel and switches to the next channel
- */
-#define FSL_DMA_MR_BWC         0x0A000000
 
 /* Special MR definition for MPC8349 */
 #define FSL_DMA_MR_EOTIE	0x00000080
@@ -83,10 +76,6 @@
 #define FSL_DMA_DGSR_EOSI	0x02
 #define FSL_DMA_DGSR_EOLSI	0x01
 
-#define FSL_DMA_BUSWIDTHS	(BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) | \
-				BIT(DMA_SLAVE_BUSWIDTH_2_BYTES) | \
-				BIT(DMA_SLAVE_BUSWIDTH_4_BYTES) | \
-				BIT(DMA_SLAVE_BUSWIDTH_8_BYTES))
 typedef u64 __bitwise v64;
 typedef u32 __bitwise v32;
 
@@ -106,8 +95,8 @@ struct fsl_desc_sw {
 } __attribute__((aligned(32)));
 
 struct fsldma_chan_regs {
-	u32 mr;		/* 0x00 - Mode Register */
-	u32 sr;		/* 0x04 - Status Register */
+	u32 mr;	/* 0x00 - Mode Register */
+	u32 sr;	/* 0x04 - Status Register */
 	u64 cdar;	/* 0x08 - Current descriptor address register */
 	u64 sar;	/* 0x10 - Source Address Register */
 	u64 dar;	/* 0x18 - Destination Address Register */
@@ -116,7 +105,7 @@ struct fsldma_chan_regs {
 };
 
 struct fsldma_chan;
-#define FSL_DMA_MAX_CHANS_PER_DEVICE 8
+#define FSL_DMA_MAX_CHANS_PER_DEVICE 4
 
 struct fsldma_device {
 	void __iomem *regs;	/* DGSR register base */
@@ -138,36 +127,12 @@ struct fsldma_device {
 #define FSL_DMA_CHAN_PAUSE_EXT	0x00001000
 #define FSL_DMA_CHAN_START_EXT	0x00002000
 
-#ifdef CONFIG_PM
-struct fsldma_chan_regs_save {
-	u32 mr;
-};
-
-enum fsldma_pm_state {
-	RUNNING = 0,
-	SUSPENDED,
-};
-#endif
-
 struct fsldma_chan {
-	char name[8];			/* Channel name */
 	struct fsldma_chan_regs __iomem *regs;
+	dma_cookie_t completed_cookie;	/* The maximum cookie completed */
 	spinlock_t desc_lock;		/* Descriptor operation lock */
-	/*
-	 * Descriptors which are queued to run, but have not yet been
-	 * submitted to the hardware for execution
-	 */
-	struct list_head ld_pending;
-	/*
-	 * Descriptors which are currently being executed by the hardware
-	 */
-	struct list_head ld_running;
-	/*
-	 * Descriptors which have finished execution by the hardware. These
-	 * descriptors have already had their cleanup actions run. They are
-	 * waiting for the ACK bit to be set by the async_tx API.
-	 */
-	struct list_head ld_completed;	/* Link descriptors queue */
+	struct list_head ld_pending;	/* Link descriptors queue */
+	struct list_head ld_running;	/* Link descriptors queue */
 	struct dma_chan common;		/* DMA common channel */
 	struct dma_pool *desc_pool;	/* Descriptors pool */
 	struct device *dev;		/* Channel device */
@@ -175,11 +140,6 @@ struct fsldma_chan {
 	int id;				/* Raw id of this channel */
 	struct tasklet_struct tasklet;
 	u32 feature;
-	bool idle;			/* DMA controller is idle */
-#ifdef CONFIG_PM
-	struct fsldma_chan_regs_save regs_save;
-	enum fsldma_pm_state pm_state;
-#endif
 
 	void (*toggle_ext_pause)(struct fsldma_chan *fsl_chan, int enable);
 	void (*toggle_ext_start)(struct fsldma_chan *fsl_chan, int enable);

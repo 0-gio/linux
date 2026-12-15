@@ -17,45 +17,49 @@
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/smp.h>
-#include <linux/io.h>
+#include <linux/completion.h>
 
-#include "omap-wakeupgen.h"
-#include "common.h"
-#include "powerdomain.h"
+#include <asm/cacheflush.h>
+#include <mach/omap4-common.h>
+
+static DECLARE_COMPLETION(cpu_killed);
+
+int platform_cpu_kill(unsigned int cpu)
+{
+	return wait_for_completion_timeout(&cpu_killed, 5000);
+}
 
 /*
  * platform-specific code to shutdown a CPU
  * Called with IRQs disabled
  */
-void omap4_cpu_die(unsigned int cpu)
+void platform_cpu_die(unsigned int cpu)
 {
-	unsigned int boot_cpu = 0;
-	void __iomem *base = omap_get_wakeupgen_base();
+	unsigned int this_cpu = hard_smp_processor_id();
+
+	if (cpu != this_cpu) {
+		pr_crit("platform_cpu_die running on %u, should be %u\n",
+			   this_cpu, cpu);
+		BUG();
+	}
+	pr_notice("CPU%u: shutdown\n", cpu);
+	complete(&cpu_killed);
+	flush_cache_all();
+	dsb();
 
 	/*
 	 * we're ready for shutdown now, so do it
 	 */
-	if (omap_secure_apis_support()) {
-		if (omap_modify_auxcoreboot0(0x0, 0x200) != 0x0)
-			pr_err("Secure clear status failed\n");
-	} else {
-		writel_relaxed(0, base + OMAP_AUX_CORE_BOOT_0);
-	}
-
+	if (omap_modify_auxcoreboot0(0x0, 0x200) != 0x0)
+		printk(KERN_CRIT "Secure clear status failed\n");
 
 	for (;;) {
 		/*
-		 * Enter into low power state
+		 * Execute WFI
 		 */
-		omap4_hotplug_cpu(cpu, PWRDM_POWER_OFF);
+		do_wfi();
 
-		if (omap_secure_apis_support())
-			boot_cpu = omap_read_auxcoreboot0();
-		else
-			boot_cpu =
-				readl_relaxed(base + OMAP_AUX_CORE_BOOT_0) >> 5;
-
-		if (boot_cpu == smp_processor_id()) {
+		if (omap_read_auxcoreboot0() == cpu) {
 			/*
 			 * OK, proper wakeup, we're done
 			 */
@@ -63,4 +67,13 @@ void omap4_cpu_die(unsigned int cpu)
 		}
 		pr_debug("CPU%u: spurious wakeup call\n", cpu);
 	}
+}
+
+int platform_cpu_disable(unsigned int cpu)
+{
+	/*
+	 * we don't allow CPU 0 to be shutdown (it is still too special
+	 * e.g. clock tick interrupts)
+	 */
+	return cpu == 0 ? -EPERM : 0;
 }

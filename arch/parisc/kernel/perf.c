@@ -46,6 +46,7 @@
 #include <linux/init.h>
 #include <linux/proc_fs.h>
 #include <linux/miscdevice.h>
+#include <linux/smp_lock.h>
 #include <linux/spinlock.h>
 
 #include <asm/uaccess.h>
@@ -260,13 +261,16 @@ printk("Preparing to start counters\n");
  */
 static int perf_open(struct inode *inode, struct file *file)
 {
+	lock_kernel();
 	spin_lock(&perf_lock);
 	if (perf_enabled) {
 		spin_unlock(&perf_lock);
+		unlock_kernel();
 		return -EBUSY;
 	}
 	perf_enabled = 1;
  	spin_unlock(&perf_lock);
+	unlock_kernel();
 
 	return 0;
 }
@@ -543,7 +547,6 @@ static int __init perf_init(void)
 
 	return 0;
 }
-device_initcall(perf_init);
 
 /*
  * perf_start_counters(void)
@@ -848,3 +851,5 @@ printk("perf_rdr_write\n");
 	}
 printk("perf_rdr_write done\n");
 }
+
+module_init(perf_init);

@@ -16,7 +16,6 @@
  */
 
 #include <linux/err.h>
-#include <linux/export.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/machine.h>
@@ -25,45 +24,16 @@
 
 struct regulator_dev *dummy_regulator_rdev;
 
-static struct regulator_init_data dummy_initdata = {
-	.constraints = {
-		.always_on = 1,
-	},
-};
+static struct regulator_init_data dummy_initdata;
 
 static struct regulator_ops dummy_ops;
 
-static const struct regulator_desc dummy_desc = {
-	.name = "regulator-dummy",
+static struct regulator_desc dummy_desc = {
+	.name = "dummy",
 	.id = -1,
 	.type = REGULATOR_VOLTAGE,
 	.owner = THIS_MODULE,
 	.ops = &dummy_ops,
-};
-
-static int dummy_regulator_probe(struct platform_device *pdev)
-{
-	struct regulator_config config = { };
-	int ret;
-
-	config.dev = &pdev->dev;
-	config.init_data = &dummy_initdata;
-
-	dummy_regulator_rdev = regulator_register(&dummy_desc, &config);
-	if (IS_ERR(dummy_regulator_rdev)) {
-		ret = PTR_ERR(dummy_regulator_rdev);
-		pr_err("Failed to register regulator: %d\n", ret);
-		return ret;
-	}
-
-	return 0;
-}
-
-static struct platform_driver dummy_regulator_driver = {
-	.probe		= dummy_regulator_probe,
-	.driver		= {
-		.name		= "reg-dummy",
-	},
 };
 
 static struct platform_device *dummy_pdev;
@@ -85,9 +55,12 @@ void __init regulator_dummy_init(void)
 		return;
 	}
 
-	ret = platform_driver_register(&dummy_regulator_driver);
-	if (ret != 0) {
-		pr_err("Failed to register dummy regulator driver: %d\n", ret);
+	dummy_regulator_rdev = regulator_register(&dummy_desc, NULL,
+						  &dummy_initdata, NULL);
+	if (IS_ERR(dummy_regulator_rdev)) {
+		ret = PTR_ERR(dummy_regulator_rdev);
+		pr_err("Failed to register regulator: %d\n", ret);
 		platform_device_unregister(dummy_pdev);
+		return;
 	}
 }

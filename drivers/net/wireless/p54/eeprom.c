@@ -16,14 +16,13 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/init.h>
 #include <linux/firmware.h>
 #include <linux/etherdevice.h>
 #include <linux/sort.h>
 #include <linux/slab.h>
 
 #include <net/mac80211.h>
-#include <linux/crc-ccitt.h>
-#include <linux/export.h>
 
 #include "p54.h"
 #include "eeprom.h"
@@ -55,17 +54,6 @@ static struct ieee80211_rate p54_arates[] = {
 	{ .bitrate = 540, .hw_value = 11, },
 };
 
-static struct p54_rssi_db_entry p54_rssi_default = {
-	/*
-	 * The defaults are taken from usb-logs of the
-	 * vendor driver. So, they should be safe to
-	 * use in case we can't get a match from the
-	 * rssi <-> dBm conversion database.
-	 */
-	.mul = 130,
-	.add = -398,
-};
-
 #define CHAN_HAS_CAL		BIT(0)
 #define CHAN_HAS_LIMIT		BIT(1)
 #define CHAN_HAS_CURVE		BIT(2)
@@ -75,7 +63,6 @@ struct p54_channel_entry {
 	u16 freq;
 	u16 data;
 	int index;
-	int max_power;
 	enum ieee80211_band band;
 };
 
@@ -99,27 +86,13 @@ static int p54_get_band_from_freq(u16 freq)
 	return -1;
 }
 
-static int same_band(u16 freq, u16 freq2)
-{
-	return p54_get_band_from_freq(freq) == p54_get_band_from_freq(freq2);
-}
-
 static int p54_compare_channels(const void *_a,
 				const void *_b)
 {
 	const struct p54_channel_entry *a = _a;
 	const struct p54_channel_entry *b = _b;
 
-	return a->freq - b->freq;
-}
-
-static int p54_compare_rssichan(const void *_a,
-				const void *_b)
-{
-	const struct p54_rssi_db_entry *a = _a;
-	const struct p54_rssi_db_entry *b = _b;
-
-	return a->freq - b->freq;
+	return a->index - b->index;
 }
 
 static int p54_fill_band_bitrates(struct ieee80211_hw *dev,
@@ -146,7 +119,6 @@ static int p54_fill_band_bitrates(struct ieee80211_hw *dev,
 
 static int p54_generate_band(struct ieee80211_hw *dev,
 			     struct p54_channel_list *list,
-			     unsigned int *chan_num,
 			     enum ieee80211_band band)
 {
 	struct p54_common *priv = dev->priv;
@@ -172,36 +144,26 @@ static int p54_generate_band(struct ieee80211_hw *dev,
 
 	for (i = 0, j = 0; (j < list->band_channel_num[band]) &&
 			   (i < list->entries); i++) {
-		struct p54_channel_entry *chan = &list->channels[i];
-		struct ieee80211_channel *dest = &tmp->channels[j];
 
-		if (chan->band != band)
+		if (list->channels[i].band != band)
 			continue;
 
-		if (chan->data != CHAN_HAS_ALL) {
-			wiphy_err(dev->wiphy, "%s%s%s is/are missing for "
-				  "channel:%d [%d MHz].\n",
-				  (chan->data & CHAN_HAS_CAL ? "" :
+		if (list->channels[i].data != CHAN_HAS_ALL) {
+			wiphy_err(dev->wiphy,
+				  "%s%s%s is/are missing for channel:%d [%d MHz].\n",
+				  (list->channels[i].data & CHAN_HAS_CAL ? "" :
 				   " [iqauto calibration data]"),
-				  (chan->data & CHAN_HAS_LIMIT ? "" :
+				  (list->channels[i].data & CHAN_HAS_LIMIT ? "" :
 				   " [output power limits]"),
-				  (chan->data & CHAN_HAS_CURVE ? "" :
+				  (list->channels[i].data & CHAN_HAS_CURVE ? "" :
 				   " [curve data]"),
-				  chan->index, chan->freq);
+				  list->channels[i].index, list->channels[i].freq);
 			continue;
 		}
 
-		dest->band = chan->band;
-		dest->center_freq = chan->freq;
-		dest->max_power = chan->max_power;
-		priv->survey[*chan_num].channel = &tmp->channels[j];
-		priv->survey[*chan_num].filled = SURVEY_INFO_NOISE_DBM |
-			SURVEY_INFO_TIME |
-			SURVEY_INFO_TIME_BUSY |
-			SURVEY_INFO_TIME_TX;
-		dest->hw_value = (*chan_num);
+		tmp->channels[j].band = list->channels[i].band;
+		tmp->channels[j].center_freq = list->channels[i].freq;
 		j++;
-		(*chan_num)++;
 	}
 
 	if (j == 0) {
@@ -231,11 +193,10 @@ err_out:
 	return ret;
 }
 
-static struct p54_channel_entry *p54_update_channel_param(struct p54_channel_list *list,
-							  u16 freq, u16 data)
+static void p54_update_channel_param(struct p54_channel_list *list,
+				     u16 freq, u16 data)
 {
-	int i;
-	struct p54_channel_entry *entry = NULL;
+	int band, i;
 
 	/*
 	 * usually all lists in the eeprom are mostly sorted.
@@ -244,78 +205,30 @@ static struct p54_channel_entry *p54_update_channel_param(struct p54_channel_lis
 	 */
 	for (i = list->entries; i >= 0; i--) {
 		if (freq == list->channels[i].freq) {
-			entry = &list->channels[i];
+			list->channels[i].data |= data;
 			break;
 		}
 	}
 
 	if ((i < 0) && (list->entries < list->max_entries)) {
 		/* entry does not exist yet. Initialize a new one. */
-		int band = p54_get_band_from_freq(freq);
+		band = p54_get_band_from_freq(freq);
 
 		/*
 		 * filter out frequencies which don't belong into
 		 * any supported band.
 		 */
-		if (band >= 0) {
-			i = list->entries++;
-			list->band_channel_num[band]++;
+		if (band < 0)
+			return ;
 
-			entry = &list->channels[i];
-			entry->freq = freq;
-			entry->band = band;
-			entry->index = ieee80211_frequency_to_channel(freq);
-			entry->max_power = 0;
-			entry->data = 0;
-		}
-	}
+		i = list->entries++;
+		list->band_channel_num[band]++;
 
-	if (entry)
-		entry->data |= data;
-
-	return entry;
-}
-
-static int p54_get_maxpower(struct p54_common *priv, void *data)
-{
-	switch (priv->rxhw & PDR_SYNTH_FRONTEND_MASK) {
-	case PDR_SYNTH_FRONTEND_LONGBOW: {
-		struct pda_channel_output_limit_longbow *pda = data;
-		int j;
-		u16 rawpower = 0;
-		pda = data;
-		for (j = 0; j < ARRAY_SIZE(pda->point); j++) {
-			struct pda_channel_output_limit_point_longbow *point =
-				&pda->point[j];
-			rawpower = max_t(u16,
-				rawpower, le16_to_cpu(point->val_qpsk));
-			rawpower = max_t(u16,
-				rawpower, le16_to_cpu(point->val_bpsk));
-			rawpower = max_t(u16,
-				rawpower, le16_to_cpu(point->val_16qam));
-			rawpower = max_t(u16,
-				rawpower, le16_to_cpu(point->val_64qam));
-		}
-		/* longbow seems to use 1/16 dBm units */
-		return rawpower / 16;
-		}
-
-	case PDR_SYNTH_FRONTEND_DUETTE3:
-	case PDR_SYNTH_FRONTEND_DUETTE2:
-	case PDR_SYNTH_FRONTEND_FRISBEE:
-	case PDR_SYNTH_FRONTEND_XBOW: {
-		struct pda_channel_output_limit *pda = data;
-		u8 rawpower = 0;
-		rawpower = max(rawpower, pda->val_qpsk);
-		rawpower = max(rawpower, pda->val_bpsk);
-		rawpower = max(rawpower, pda->val_16qam);
-		rawpower = max(rawpower, pda->val_64qam);
-		/* raw values are in 1/4 dBm units */
-		return rawpower / 4;
-		}
-
-	default:
-		return 20;
+		list->channels[i].freq = freq;
+		list->channels[i].data = data;
+		list->channels[i].band = band;
+		list->channels[i].index = ieee80211_frequency_to_channel(freq);
+		/* TODO: parse output_limit and fill max_power */
 	}
 }
 
@@ -323,7 +236,7 @@ static int p54_generate_channel_lists(struct ieee80211_hw *dev)
 {
 	struct p54_common *priv = dev->priv;
 	struct p54_channel_list *list;
-	unsigned int i, j, k, max_channel_num;
+	unsigned int i, j, max_channel_num;
 	int ret = 0;
 	u16 freq;
 
@@ -343,21 +256,12 @@ static int p54_generate_channel_lists(struct ieee80211_hw *dev)
 		ret = -ENOMEM;
 		goto free;
 	}
-	priv->chan_num = max_channel_num;
-	priv->survey = kzalloc(sizeof(struct survey_info) * max_channel_num,
-			       GFP_KERNEL);
-	if (!priv->survey) {
-		ret = -ENOMEM;
-		goto free;
-	}
 
 	list->max_entries = max_channel_num;
 	list->channels = kzalloc(sizeof(struct p54_channel_entry) *
 				 max_channel_num, GFP_KERNEL);
-	if (!list->channels) {
-		ret = -ENOMEM;
+	if (!list->channels)
 		goto free;
-	}
 
 	for (i = 0; i < max_channel_num; i++) {
 		if (i < priv->iq_autocal_len) {
@@ -366,19 +270,12 @@ static int p54_generate_channel_lists(struct ieee80211_hw *dev)
 		}
 
 		if (i < priv->output_limit->entries) {
-			struct p54_channel_entry *tmp;
+			freq = le16_to_cpup((__le16 *) (i *
+					    priv->output_limit->entry_size +
+					    priv->output_limit->offset +
+					    priv->output_limit->data));
 
-			void *data = (void *) ((unsigned long) i *
-				priv->output_limit->entry_size +
-				priv->output_limit->offset +
-				priv->output_limit->data);
-
-			freq = le16_to_cpup((__le16 *) data);
-			tmp = p54_update_channel_param(list, freq,
-						       CHAN_HAS_LIMIT);
-			if (tmp) {
-				tmp->max_power = p54_get_maxpower(priv, data);
-			}
+			p54_update_channel_param(list, freq, CHAN_HAS_LIMIT);
 		}
 
 		if (i < priv->curve_data->entries) {
@@ -391,13 +288,12 @@ static int p54_generate_channel_lists(struct ieee80211_hw *dev)
 		}
 	}
 
-	/* sort the channel list by frequency */
+	/* sort the list by the channel index */
 	sort(list->channels, list->entries, sizeof(struct p54_channel_entry),
 	     p54_compare_channels, NULL);
 
-	k = 0;
 	for (i = 0, j = 0; i < IEEE80211_NUM_BANDS; i++) {
-		if (p54_generate_band(dev, list, &k, i) == 0)
+		if (p54_generate_band(dev, list, i) == 0)
 			j++;
 	}
 	if (j == 0) {
@@ -409,10 +305,6 @@ free:
 	if (list) {
 		kfree(list->channels);
 		kfree(list);
-	}
-	if (ret) {
-		kfree(priv->survey);
-		priv->survey = NULL;
 	}
 
 	return ret;
@@ -515,122 +407,33 @@ static int p54_convert_rev1(struct ieee80211_hw *dev,
 static const char *p54_rf_chips[] = { "INVALID-0", "Duette3", "Duette2",
 	"Frisbee", "Xbow", "Longbow", "INVALID-6", "INVALID-7" };
 
-static int p54_parse_rssical(struct ieee80211_hw *dev,
-			     u8 *data, int len, u16 type)
+static void p54_parse_rssical(struct ieee80211_hw *dev, void *data, int len,
+			     u16 type)
 {
 	struct p54_common *priv = dev->priv;
-	struct p54_rssi_db_entry *entry;
-	size_t db_len, entries;
-	int offset = 0, i;
+	int offset = (type == PDR_RSSI_LINEAR_APPROXIMATION_EXTENDED) ? 2 : 0;
+	int entry_size = sizeof(struct pda_rssi_cal_entry) + offset;
+	int num_entries = (type == PDR_RSSI_LINEAR_APPROXIMATION) ? 1 : 2;
+	int i;
 
-	if (type != PDR_RSSI_LINEAR_APPROXIMATION_EXTENDED) {
-		entries = (type == PDR_RSSI_LINEAR_APPROXIMATION) ? 1 : 2;
-		if (len != sizeof(struct pda_rssi_cal_entry) * entries) {
-			wiphy_err(dev->wiphy, "rssical size mismatch.\n");
-			goto err_data;
-		}
-	} else {
-		/*
-		 * Some devices (Dell 1450 USB, Xbow 5GHz card, etc...)
-		 * have an empty two byte header.
-		 */
-		if (*((__le16 *)&data[offset]) == cpu_to_le16(0))
-			offset += 2;
+	if (len != (entry_size * num_entries)) {
+		wiphy_err(dev->wiphy,
+			  "unknown rssi calibration data packing type:(%x) len:%d.\n",
+			  type, len);
 
-		entries = (len - offset) /
-			sizeof(struct pda_rssi_cal_ext_entry);
+		print_hex_dump_bytes("rssical:", DUMP_PREFIX_NONE,
+				     data, len);
 
-		if (len < offset ||
-		    (len - offset) % sizeof(struct pda_rssi_cal_ext_entry) ||
-		    entries == 0) {
-			wiphy_err(dev->wiphy, "invalid rssi database.\n");
-			goto err_data;
-		}
+		wiphy_err(dev->wiphy, "please report this issue.\n");
+		return;
 	}
 
-	db_len = sizeof(*entry) * entries;
-	priv->rssi_db = kzalloc(db_len + sizeof(*priv->rssi_db), GFP_KERNEL);
-	if (!priv->rssi_db)
-		return -ENOMEM;
-
-	priv->rssi_db->offset = 0;
-	priv->rssi_db->entries = entries;
-	priv->rssi_db->entry_size = sizeof(*entry);
-	priv->rssi_db->len = db_len;
-
-	entry = (void *)((unsigned long)priv->rssi_db->data + priv->rssi_db->offset);
-	if (type == PDR_RSSI_LINEAR_APPROXIMATION_EXTENDED) {
-		struct pda_rssi_cal_ext_entry *cal = (void *) &data[offset];
-
-		for (i = 0; i < entries; i++) {
-			entry[i].freq = le16_to_cpu(cal[i].freq);
-			entry[i].mul = (s16) le16_to_cpu(cal[i].mul);
-			entry[i].add = (s16) le16_to_cpu(cal[i].add);
-		}
-	} else {
-		struct pda_rssi_cal_entry *cal = (void *) &data[offset];
-
-		for (i = 0; i < entries; i++) {
-			u16 freq = 0;
-			switch (i) {
-			case IEEE80211_BAND_2GHZ:
-				freq = 2437;
-				break;
-			case IEEE80211_BAND_5GHZ:
-				freq = 5240;
-				break;
-			}
-
-			entry[i].freq = freq;
-			entry[i].mul = (s16) le16_to_cpu(cal[i].mul);
-			entry[i].add = (s16) le16_to_cpu(cal[i].add);
-		}
+	for (i = 0; i < num_entries; i++) {
+		struct pda_rssi_cal_entry *cal = data +
+						 (offset + i * entry_size);
+		priv->rssical_db[i].mul = (s16) le16_to_cpu(cal->mul);
+		priv->rssical_db[i].add = (s16) le16_to_cpu(cal->add);
 	}
-
-	/* sort the list by channel frequency */
-	sort(entry, entries, sizeof(*entry), p54_compare_rssichan, NULL);
-	return 0;
-
-err_data:
-	wiphy_err(dev->wiphy,
-		  "rssi calibration data packing type:(%x) len:%d.\n",
-		  type, len);
-
-	print_hex_dump_bytes("rssical:", DUMP_PREFIX_NONE, data, len);
-
-	wiphy_err(dev->wiphy, "please report this issue.\n");
-	return -EINVAL;
-}
-
-struct p54_rssi_db_entry *p54_rssi_find(struct p54_common *priv, const u16 freq)
-{
-	struct p54_rssi_db_entry *entry;
-	int i, found = -1;
-
-	if (!priv->rssi_db)
-		return &p54_rssi_default;
-
-	entry = (void *)(priv->rssi_db->data + priv->rssi_db->offset);
-	for (i = 0; i < priv->rssi_db->entries; i++) {
-		if (!same_band(freq, entry[i].freq))
-			continue;
-
-		if (found == -1) {
-			found = i;
-			continue;
-		}
-
-		/* nearest match */
-		if (abs(freq - entry[i].freq) <
-		    abs(freq - entry[found].freq)) {
-			found = i;
-			continue;
-		} else {
-			break;
-		}
-	}
-
-	return found < 0 ? &p54_rssi_default : &entry[found];
 }
 
 static void p54_parse_default_country(struct ieee80211_hw *dev,
@@ -737,7 +540,6 @@ int p54_parse_eeprom(struct ieee80211_hw *dev, void *eeprom, int len)
 	int err;
 	u8 *end = (u8 *)eeprom + len;
 	u16 synth = 0;
-	u16 crc16 = ~0;
 
 	wrap = (struct eeprom_pda_wrap *) eeprom;
 	entry = (void *)wrap->data + le16_to_cpu(wrap->len);
@@ -821,30 +623,21 @@ int p54_parse_eeprom(struct ieee80211_hw *dev, void *eeprom, int len)
 		case PDR_RSSI_LINEAR_APPROXIMATION:
 		case PDR_RSSI_LINEAR_APPROXIMATION_DUAL_BAND:
 		case PDR_RSSI_LINEAR_APPROXIMATION_EXTENDED:
-			err = p54_parse_rssical(dev, entry->data, data_len,
-						le16_to_cpu(entry->code));
-			if (err)
-				goto err;
+			p54_parse_rssical(dev, entry->data, data_len,
+					  le16_to_cpu(entry->code));
 			break;
-		case PDR_RSSI_LINEAR_APPROXIMATION_CUSTOMV2: {
-			struct pda_custom_wrapper *pda = (void *) entry->data;
-			__le16 *src;
-			u16 *dst;
+		case PDR_RSSI_LINEAR_APPROXIMATION_CUSTOM: {
+			__le16 *src = (void *) entry->data;
+			s16 *dst = (void *) &priv->rssical_db;
 			int i;
 
-			if (priv->rssi_db || data_len < sizeof(*pda))
-				break;
-
-			priv->rssi_db = p54_convert_db(pda, data_len);
-			if (!priv->rssi_db)
-				break;
-
-			src = (void *) priv->rssi_db->data;
-			dst = (void *) priv->rssi_db->data;
-
-			for (i = 0; i < priv->rssi_db->entries; i++)
+			if (data_len != sizeof(priv->rssical_db)) {
+				err = -EINVAL;
+				goto err;
+			}
+			for (i = 0; i < sizeof(priv->rssical_db) /
+					sizeof(*src); i++)
 				*(dst++) = (s16) le16_to_cpu(*(src++));
-
 			}
 			break;
 		case PDR_PRISM_PA_CAL_OUTPUT_POWER_LIMITS_CUSTOM: {
@@ -862,29 +655,16 @@ int p54_parse_eeprom(struct ieee80211_hw *dev, void *eeprom, int len)
 			}
 			break;
 		case PDR_END:
-			crc16 = ~crc_ccitt(crc16, (u8 *) entry, sizeof(*entry));
-			if (crc16 != le16_to_cpup((__le16 *)entry->data)) {
-				wiphy_err(dev->wiphy, "eeprom failed checksum "
-					 "test!\n");
-				err = -ENOMSG;
-				goto err;
-			} else {
-				goto good_eeprom;
-			}
+			/* make it overrun */
+			entry_len = len;
 			break;
 		default:
 			break;
 		}
 
-		crc16 = crc_ccitt(crc16, (u8 *)entry, (entry_len + 1) * 2);
-		entry = (void *)entry + (entry_len + 1) * 2;
+		entry = (void *)entry + (entry_len + 1)*2;
 	}
 
-	wiphy_err(dev->wiphy, "unexpected end of eeprom data.\n");
-	err = -ENODATA;
-	goto err;
-
-good_eeprom:
 	if (!synth || !priv->iq_autocal || !priv->output_limit ||
 	    !priv->curve_data) {
 		wiphy_err(dev->wiphy,
@@ -893,12 +673,11 @@ good_eeprom:
 		goto err;
 	}
 
-	priv->rxhw = synth & PDR_SYNTH_FRONTEND_MASK;
-
 	err = p54_generate_channel_lists(dev);
 	if (err)
 		goto err;
 
+	priv->rxhw = synth & PDR_SYNTH_FRONTEND_MASK;
 	if (priv->rxhw == PDR_SYNTH_FRONTEND_XBOW)
 		p54_init_xbow_synth(priv);
 	if (!(synth & PDR_SYNTH_24_GHZ_DISABLED))
@@ -917,11 +696,9 @@ good_eeprom:
 
 		wiphy_warn(dev->wiphy,
 			   "Invalid hwaddr! Using randomly generated MAC addr\n");
-		eth_random_addr(perm_addr);
+		random_ether_addr(perm_addr);
 		SET_IEEE80211_PERM_ADDR(dev, perm_addr);
 	}
-
-	priv->cur_rssi = &p54_rssi_default;
 
 	wiphy_info(dev->wiphy, "hwaddr %pM, MAC:isl38%02x RF:%s\n",
 		   dev->wiphy->perm_addr, priv->version,
@@ -933,13 +710,9 @@ err:
 	kfree(priv->iq_autocal);
 	kfree(priv->output_limit);
 	kfree(priv->curve_data);
-	kfree(priv->rssi_db);
-	kfree(priv->survey);
 	priv->iq_autocal = NULL;
 	priv->output_limit = NULL;
 	priv->curve_data = NULL;
-	priv->rssi_db = NULL;
-	priv->survey = NULL;
 
 	wiphy_err(dev->wiphy, "eeprom parse failed!\n");
 	return err;
@@ -965,7 +738,7 @@ int p54_read_eeprom(struct ieee80211_hw *dev)
 
 	while (eeprom_size) {
 		blocksize = min(eeprom_size, maxblocksize);
-		ret = p54_download_eeprom(priv, eeprom + offset,
+		ret = p54_download_eeprom(priv, (void *) (eeprom + offset),
 					  offset, blocksize);
 		if (unlikely(ret))
 			goto free;
