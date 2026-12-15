@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * xfrm4_input.c
  *
@@ -23,12 +22,6 @@ int xfrm4_extract_input(struct xfrm_state *x, struct sk_buff *skb)
 	return xfrm4_extract_header(skb);
 }
 
-static int xfrm4_rcv_encap_finish2(struct net *net, struct sock *sk,
-				   struct sk_buff *skb)
-{
-	return dst_input(skb);
-}
-
 static inline int xfrm4_rcv_encap_finish(struct net *net, struct sock *sk,
 					 struct sk_buff *skb)
 {
@@ -39,11 +32,7 @@ static inline int xfrm4_rcv_encap_finish(struct net *net, struct sock *sk,
 					 iph->tos, skb->dev))
 			goto drop;
 	}
-
-	if (xfrm_trans_queue(skb, xfrm4_rcv_encap_finish2))
-		goto drop;
-
-	return 0;
+	return dst_input(skb);
 drop:
 	kfree_skb(skb);
 	return NET_RX_DROP;
@@ -51,7 +40,6 @@ drop:
 
 int xfrm4_transport_finish(struct sk_buff *skb, int async)
 {
-	struct xfrm_offload *xo = xfrm_offload(skb);
 	struct iphdr *iph = ip_hdr(skb);
 
 	iph->protocol = XFRM_MODE_SKB_CB(skb)->protocol;
@@ -65,17 +53,34 @@ int xfrm4_transport_finish(struct sk_buff *skb, int async)
 	iph->tot_len = htons(skb->len);
 	ip_send_check(iph);
 
-	if (xo && (xo->flags & XFRM_GRO)) {
-		skb_mac_header_rebuild(skb);
-		skb_reset_transport_header(skb);
-		return 0;
-	}
-
 	NF_HOOK(NFPROTO_IPV4, NF_INET_PRE_ROUTING,
 		dev_net(skb->dev), NULL, skb, skb->dev, NULL,
 		xfrm4_rcv_encap_finish);
 	return 0;
 }
+
+#ifdef CONFIG_IPSEC_NAT_TRAVERSAL
+static xfrm4_rcv_encap_t xfrm4_rcv_encap_func = NULL;
+
+int udp4_register_esp_rcvencap(xfrm4_rcv_encap_t func,
+			       xfrm4_rcv_encap_t *oldfunc)
+{
+	if(oldfunc != NULL)
+		*oldfunc = xfrm4_rcv_encap_func;
+
+	xfrm4_rcv_encap_func = func;
+	return 0;
+}
+
+int udp4_unregister_esp_rcvencap(xfrm4_rcv_encap_t func)
+{
+	if(xfrm4_rcv_encap_func != func)
+		return -1;
+
+	xfrm4_rcv_encap_func = NULL;
+	return 0;
+}
+#endif /* CONFIG_IPSEC_NAT_TRAVERSAL */
 
 /* If it's a keepalive packet, then just eat it.
  * If it's an encapsulated packet, then pass it to the
@@ -90,6 +95,7 @@ int xfrm4_udp_encap_rcv(struct sock *sk, struct sk_buff *skb)
 	struct udphdr *uh;
 	struct iphdr *iph;
 	int iphlen, len;
+	int ret=0;
 
 	__u8 *udpdata;
 	__be32 *udpdata32;
@@ -163,7 +169,14 @@ int xfrm4_udp_encap_rcv(struct sock *sk, struct sk_buff *skb)
 	skb_reset_transport_header(skb);
 
 	/* process ESP */
-	return xfrm4_rcv_encap(skb, IPPROTO_ESP, 0, encap_type);
+#ifdef CONFIG_IPSEC_NAT_TRAVERSAL
+	if (xfrm4_rcv_encap_func != NULL)
+		ret = (*xfrm4_rcv_encap_func)(skb, encap_type);
+	else
+#endif
+	ret = xfrm4_rcv_encap(skb, IPPROTO_ESP, 0, encap_type);
+
+	return ret;
 
 drop:
 	kfree_skb(skb);
@@ -175,3 +188,8 @@ int xfrm4_rcv(struct sk_buff *skb)
 	return xfrm4_rcv_spi(skb, ip_hdr(skb)->protocol, 0);
 }
 EXPORT_SYMBOL(xfrm4_rcv);
+
+#ifdef CONFIG_IPSEC_NAT_TRAVERSAL
+EXPORT_SYMBOL(udp4_register_esp_rcvencap);
+EXPORT_SYMBOL(udp4_unregister_esp_rcvencap);
+#endif

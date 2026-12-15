@@ -1,6 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2014, The Linux Foundation. All rights reserved.
+ *
+ * This software is licensed under the terms of the GNU General Public
+ * License version 2, as published by the Free Software Foundation, and
+ * may be copied, distributed, and modified under those terms.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/kernel.h>
@@ -19,16 +27,20 @@ static u8 mux_get_parent(struct clk_hw *hw)
 {
 	struct clk_regmap_mux *mux = to_clk_regmap_mux(hw);
 	struct clk_regmap *clkr = to_clk_regmap(hw);
+	int num_parents = clk_hw_get_num_parents(hw);
 	unsigned int mask = GENMASK(mux->width - 1, 0);
-	unsigned int val;
+	unsigned int val, i;
 
 	regmap_read(clkr->regmap, mux->reg, &val);
 
 	val >>= mux->shift;
 	val &= mask;
 
-	if (mux->parent_map)
-		return qcom_find_src_index(hw, mux->parent_map, val);
+	if (mux->parent_map) {
+		for (i = 0; i < num_parents; i++)
+			if (val == mux->parent_map[i].cfg)
+				return i;
+	}
 
 	return val;
 }

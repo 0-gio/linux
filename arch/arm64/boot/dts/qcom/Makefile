@@ -1,24 +1,44 @@
-# SPDX-License-Identifier: GPL-2.0
-dtb-$(CONFIG_ARCH_QCOM)	+= apq8016-sbc.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= apq8096-db820c.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= ipq8074-hk01.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8916-mtp.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8916-longcheer-l8150.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8916-samsung-a3u-eur.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8916-samsung-a5u-eur.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8992-bullhead-rev-101.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8994-angler-rev-101.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8996-mtp.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8998-asus-novago-tp370ql.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8998-hp-envy-x2.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8998-lenovo-miix-630.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= msm8998-mtp.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= sdm845-cheza-r1.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= sdm845-cheza-r2.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= sdm845-cheza-r3.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= sdm845-db845c.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= sdm845-mtp.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-lenovo-yoga-c630.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-mtp.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= qcs404-evb-1000.dtb
-dtb-$(CONFIG_ARCH_QCOM)	+= qcs404-evb-4000.dtb
+dtb-$(CONFIG_ARCH_QCOM)	+= apq8016-sbc.dtb msm8916-mtp.dtb msm8952-mtp.dtb
+ifneq ($(CONFIG_IPQ_MEM_PROFILE),$(filter $(CONFIG_IPQ_MEM_PROFILE),256 512))
+dtb-$(CONFIG_ARCH_QCOM) += \
+				qcom-ipq6018-db-cp01.dtb \
+				qcom-ipq6018-db-cp02.dtb
+endif
+dtb-$(CONFIG_ARCH_QCOM) += \
+				qcom-ipq6018-cp01-c1.dtb \
+				qcom-ipq6018-cp01-c3.dtb \
+				qcom-ipq6018-cp01-c4.dtb \
+				qcom-ipq6018-cp02-c1.dtb \
+				qcom-ipq6018-cp03-c1.dtb \
+				qcom-ipq807x-hk01.dtb \
+				qcom-ipq807x-hk01.c2.dtb \
+				qcom-ipq807x-hk01.c3.dtb \
+				qcom-ipq807x-hk01.c4.dtb \
+				qcom-ipq807x-hk01.c5.dtb \
+				qcom-ipq807x-hk02.dtb \
+				qcom-ipq807x-hk06.dtb \
+				qcom-ipq807x-hk07.dtb \
+				qcom-ipq807x-hk08.dtb \
+				qcom-ipq807x-hk09.dtb \
+				qcom-ipq807x-hk10.dtb \
+				qcom-ipq807x-hk10.c2.dtb \
+				qcom-ipq807x-hk11.c1.dtb \
+				qcom-ipq807x-ac01.dtb \
+				qcom-ipq807x-ac02.dtb \
+				qcom-ipq807x-ac03.dtb \
+				qcom-ipq807x-ac04.dtb \
+				qcom-ipq807x-oak02.dtb \
+				qcom-ipq807x-oak03.dtb \
+				qcom-ipq807x-db.hk01.dtb \
+				qcom-ipq807x-db.hk02.dtb
+
+dtb-y += \
+	qcom-ipq807x-gt-axy16000.dtb \
+	qcom-ipq807x-gt-axy16000_r350.dtb \
+	qcom-ipq807x-rt-ax89u.dtb \
+	qcom-ipq807x-rt-ax89u_r300.dtb \
+	qcom-ipq807x-rt-ax89u_r350.dtb
+
+always		:= $(dtb-y)
+subdir-y	:= $(dts-dirs)
+clean-files	:= *.dtb

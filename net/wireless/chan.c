@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * This file contains helper code to handle channel
  * settings and keeping track of what is possible at
@@ -6,7 +5,6 @@
  *
  * Copyright 2009	Johannes Berg <johannes@sipsolutions.net>
  * Copyright 2013-2014  Intel Mobile Communications GmbH
- * Copyright 2018       Intel Corporation
  */
 
 #include <linux/export.h>
@@ -203,11 +201,6 @@ bool cfg80211_chandef_valid(const struct cfg80211_chan_def *chandef)
 	default:
 		return false;
 	}
-
-	/* channel 14 is only for IEEE 802.11b */
-	if (chandef->center_freq1 == 2484 &&
-	    chandef->width != NL80211_CHAN_WIDTH_20_NOHT)
-		return false;
 
 	if (cfg80211_chandef_is_edmg(chandef) &&
 	    !cfg80211_edmg_chandef_valid(chandef))
@@ -440,6 +433,9 @@ int cfg80211_chandef_dfs_required(struct wiphy *wiphy,
 		return -EINVAL;
 
 	switch (iftype) {
+	case NL80211_IFTYPE_MAX:
+		printk("%s: unhandled iftype %d\n", __func__, iftype);
+		break;
 	case NL80211_IFTYPE_ADHOC:
 	case NL80211_IFTYPE_AP:
 	case NL80211_IFTYPE_P2P_GO:
@@ -475,7 +471,6 @@ int cfg80211_chandef_dfs_required(struct wiphy *wiphy,
 	case NL80211_IFTYPE_AP_VLAN:
 	case NL80211_IFTYPE_WDS:
 	case NL80211_IFTYPE_P2P_DEVICE:
-	case NL80211_IFTYPE_NAN:
 		break;
 	case NL80211_IFTYPE_UNSPECIFIED:
 	case NUM_NL80211_IFTYPES:
@@ -559,121 +554,6 @@ bool cfg80211_chandef_dfs_usable(struct wiphy *wiphy,
 	return (r1 + r2 > 0);
 }
 
-/*
- * Checks if center frequency of chan falls with in the bandwidth
- * range of chandef.
- */
-bool cfg80211_is_sub_chan(struct cfg80211_chan_def *chandef,
-			  struct ieee80211_channel *chan)
-{
-	int width;
-	u32 freq;
-
-	if (chandef->chan->center_freq == chan->center_freq)
-		return true;
-
-	width = cfg80211_chandef_get_width(chandef);
-	if (width <= 20)
-		return false;
-
-	for (freq = chandef->center_freq1 - width / 2 + 10;
-	     freq <= chandef->center_freq1 + width / 2 - 10; freq += 20) {
-		if (chan->center_freq == freq)
-			return true;
-	}
-
-	if (!chandef->center_freq2)
-		return false;
-
-	for (freq = chandef->center_freq2 - width / 2 + 10;
-	     freq <= chandef->center_freq2 + width / 2 - 10; freq += 20) {
-		if (chan->center_freq == freq)
-			return true;
-	}
-
-	return false;
-}
-
-bool cfg80211_beaconing_iface_active(struct wireless_dev *wdev)
-{
-	bool active = false;
-
-	ASSERT_WDEV_LOCK(wdev);
-
-	if (!wdev->chandef.chan)
-		return false;
-
-	switch (wdev->iftype) {
-	case NL80211_IFTYPE_AP:
-	case NL80211_IFTYPE_P2P_GO:
-		active = wdev->beacon_interval != 0;
-		break;
-	case NL80211_IFTYPE_ADHOC:
-		active = wdev->ssid_len != 0;
-		break;
-	case NL80211_IFTYPE_MESH_POINT:
-		active = wdev->mesh_id_len != 0;
-		break;
-	case NL80211_IFTYPE_STATION:
-	case NL80211_IFTYPE_OCB:
-	case NL80211_IFTYPE_P2P_CLIENT:
-	case NL80211_IFTYPE_MONITOR:
-	case NL80211_IFTYPE_AP_VLAN:
-	case NL80211_IFTYPE_WDS:
-	case NL80211_IFTYPE_P2P_DEVICE:
-	/* Can NAN type be considered as beaconing interface? */
-	case NL80211_IFTYPE_NAN:
-		break;
-	case NL80211_IFTYPE_UNSPECIFIED:
-	case NUM_NL80211_IFTYPES:
-		WARN_ON(1);
-	}
-
-	return active;
-}
-
-static bool cfg80211_is_wiphy_oper_chan(struct wiphy *wiphy,
-					struct ieee80211_channel *chan)
-{
-	struct wireless_dev *wdev;
-
-	list_for_each_entry(wdev, &wiphy->wdev_list, list) {
-		wdev_lock(wdev);
-		if (!cfg80211_beaconing_iface_active(wdev)) {
-			wdev_unlock(wdev);
-			continue;
-		}
-
-		if (cfg80211_is_sub_chan(&wdev->chandef, chan)) {
-			wdev_unlock(wdev);
-			return true;
-		}
-		wdev_unlock(wdev);
-	}
-
-	return false;
-}
-
-bool cfg80211_any_wiphy_oper_chan(struct wiphy *wiphy,
-				  struct ieee80211_channel *chan)
-{
-	struct cfg80211_registered_device *rdev;
-
-	ASSERT_RTNL();
-
-	if (!(chan->flags & IEEE80211_CHAN_RADAR))
-		return false;
-
-	list_for_each_entry(rdev, &cfg80211_rdev_list, list) {
-		if (!reg_dfs_domain_same(wiphy, &rdev->wiphy))
-			continue;
-
-		if (cfg80211_is_wiphy_oper_chan(&rdev->wiphy, chan))
-			return true;
-	}
-
-	return false;
-}
 
 static bool cfg80211_get_chans_dfs_available(struct wiphy *wiphy,
 					     u32 center_freq,
@@ -681,10 +561,6 @@ static bool cfg80211_get_chans_dfs_available(struct wiphy *wiphy,
 {
 	struct ieee80211_channel *c;
 	u32 freq, start_freq, end_freq;
-	bool dfs_offload;
-
-	dfs_offload = wiphy_ext_feature_isset(wiphy,
-					      NL80211_EXT_FEATURE_DFS_OFFLOAD);
 
 	start_freq = cfg80211_get_start_freq(center_freq, bandwidth);
 	end_freq = cfg80211_get_end_freq(center_freq, bandwidth);
@@ -702,9 +578,8 @@ static bool cfg80211_get_chans_dfs_available(struct wiphy *wiphy,
 		if (c->flags & IEEE80211_CHAN_DISABLED)
 			return false;
 
-		if ((c->flags & IEEE80211_CHAN_RADAR) &&
-		    (c->dfs_state != NL80211_DFS_AVAILABLE) &&
-		    !(c->dfs_state == NL80211_DFS_USABLE && dfs_offload))
+		if ((c->flags & IEEE80211_CHAN_RADAR)  &&
+		    (c->dfs_state != NL80211_DFS_AVAILABLE))
 			return false;
 	}
 
@@ -737,7 +612,6 @@ static bool cfg80211_chandef_dfs_available(struct wiphy *wiphy,
 		r = cfg80211_get_chans_dfs_available(wiphy,
 						     chandef->center_freq2,
 						     width);
-		break;
 	default:
 		WARN_ON(chandef->center_freq2);
 		break;
@@ -912,7 +786,6 @@ bool cfg80211_chandef_usable(struct wiphy *wiphy,
 	case NL80211_CHAN_WIDTH_20:
 		if (!ht_cap->ht_supported)
 			return false;
-		/* fall through */
 	case NL80211_CHAN_WIDTH_20_NOHT:
 		prohibited_flags |= IEEE80211_CHAN_NO_20MHZ;
 		width = 20;
@@ -935,7 +808,6 @@ bool cfg80211_chandef_usable(struct wiphy *wiphy,
 		cap = vht_cap->cap & IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK;
 		if (cap != IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_160_80PLUS80MHZ)
 			return false;
-		/* fall through */
 	case NL80211_CHAN_WIDTH_80:
 		if (!vht_cap->vht_supported)
 			return false;
@@ -1005,7 +877,7 @@ static bool cfg80211_ir_permissive_chan(struct wiphy *wiphy,
 
 	ASSERT_RTNL();
 
-	if (!IS_ENABLED(CONFIG_CFG80211_REG_RELAX_NO_IR) ||
+	if (!config_enabled(CONFIG_CFG80211_REG_RELAX_NO_IR) ||
 	    !(wiphy->regulatory_flags & REGULATORY_ENABLE_RELAX_NO_IR))
 		return false;
 
@@ -1029,7 +901,7 @@ static bool cfg80211_ir_permissive_chan(struct wiphy *wiphy,
 	 * and thus fail the GO instantiation, consider only the interfaces of
 	 * the current registered device.
 	 */
-	list_for_each_entry(wdev, &rdev->wiphy.wdev_list, list) {
+	list_for_each_entry(wdev, &rdev->wdev_list, list) {
 		struct ieee80211_channel *other_chan = NULL;
 		int r1, r2;
 
@@ -1058,8 +930,7 @@ static bool cfg80211_ir_permissive_chan(struct wiphy *wiphy,
 		if (chan == other_chan)
 			return true;
 
-		if (chan->band != NL80211_BAND_5GHZ &&
-		    chan->band != NL80211_BAND_6GHZ)
+		if (chan->band != IEEE80211_BAND_5GHZ)
 			continue;
 
 		r1 = cfg80211_get_unii(chan->center_freq);
@@ -1171,6 +1042,9 @@ cfg80211_get_chan_state(struct wireless_dev *wdev,
 		return;
 
 	switch (wdev->iftype) {
+	case NL80211_IFTYPE_MAX:
+		printk("%s: unhandled iftype %d\n", __func__, wdev->iftype);
+		break;
 	case NL80211_IFTYPE_ADHOC:
 		if (wdev->current_bss) {
 			*chan = wdev->current_bss->pub.channel;
@@ -1236,7 +1110,6 @@ cfg80211_get_chan_state(struct wireless_dev *wdev,
 	case NL80211_IFTYPE_AP_VLAN:
 	case NL80211_IFTYPE_WDS:
 	case NL80211_IFTYPE_P2P_DEVICE:
-	case NL80211_IFTYPE_NAN:
 		/* these interface types don't really have a channel */
 		return;
 	case NL80211_IFTYPE_UNSPECIFIED:

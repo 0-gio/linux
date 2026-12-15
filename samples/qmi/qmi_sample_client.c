@@ -17,6 +17,7 @@
 #include <linux/string.h>
 #include <net/sock.h>
 #include <linux/soc/qcom/qmi.h>
+#include <linux/kthread.h>
 
 #define PING_REQ1_TLV_TYPE		0x1
 #define PING_RESP1_TLV_TYPE		0x2
@@ -36,6 +37,42 @@
 
 #define TEST_PING_REQ_MAX_MSG_LEN_V01	266
 #define TEST_DATA_REQ_MAX_MSG_LEN_V01	8456
+
+/* Number of iterations to run during test */
+static unsigned long niterations = 5;
+module_param_named(niterations, niterations, ulong, S_IRUGO | S_IWUSR | S_IWGRP);
+
+/* Size of data during "data" command */
+static unsigned long data_size = 50;
+module_param_named(data_size, data_size, ulong, S_IRUGO | S_IWUSR | S_IWGRP);
+
+/* Number of cuncurrent Threads running during test */
+static unsigned long nthreads = 5;
+module_param_named(nthreads, nthreads, ulong, S_IRUGO | S_IWUSR | S_IWGRP);
+
+/* Variable to hold the test result */
+static unsigned long test_res;
+
+/* Data element to be queued during multiple commands */
+struct test_qmi_data {
+	struct list_head list;
+	char data[64];
+	atomic_t refs_count;
+};
+
+/* DebugFS directory structure for QMI */
+static struct qmi_dir {
+	char string[16];
+	unsigned long *value;
+	umode_t mode;
+}qdentry[] = {
+	{"test", &test_res, S_IRUGO | S_IWUGO},
+	{"niterations", &niterations, S_IRUGO | S_IWUGO},
+	{"data_size", &data_size, S_IRUGO | S_IWUGO},
+	{"nthreads", &nthreads, S_IRUGO | S_IWUGO},
+};
+
+static struct mutex status_print_lock;
 
 struct test_name_type_v01 {
 	u32 name_len;
@@ -306,6 +343,7 @@ static ssize_t ping_write(struct file *file, const char __user *user_buf,
 	struct qmi_txn txn;
 	int ret;
 
+
 	memcpy(req.ping, "ping", sizeof(req.ping));
 
 	ret = qmi_txn_init(qmi, &txn, NULL, NULL);
@@ -348,6 +386,8 @@ static void ping_pong_cb(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
 	else if (!resp->pong_valid || memcmp(resp->pong, "pong", 4))
 		txn->result = -EINVAL;
 
+	pr_info("Response for ping from %d:%d handle[%p] is %s\n",
+			qmi->sq.sq_port, qmi->sq.sq_node, qmi, resp->pong);
 	complete(&txn->completion);
 }
 
@@ -415,6 +455,8 @@ static ssize_t data_write(struct file *file, const char __user *user_buf,
 		goto out;
 	}
 
+	pr_info("Response for data from %d:%d handle[%p] is %s\n",
+			qmi->sq.sq_port, qmi->sq.sq_node, qmi, resp->data);
 	ret = count;
 
 out:
@@ -446,9 +488,297 @@ struct qmi_sample {
 	struct dentry *de_dir;
 	struct dentry *de_data;
 	struct dentry *de_ping;
+	struct dentry *de_test;
+	struct dentry *de_nthreads;
+	struct dentry *de_niterations;
+	struct dentry *de_data_size;
 };
 
 static struct dentry *qmi_debug_dir;
+
+static void update_status(struct qmi_handle *qmi)
+{
+	unsigned int max = nthreads * niterations;
+	unsigned int count = atomic_read(&qmi->cnt);
+	unsigned int percent;
+	static unsigned int pre_percent;
+
+	percent = (count * 100)/max;
+
+	if (percent > pre_percent)
+		pr_info("Client %s Completed(%d%%)...\n",
+				(current->comm + 4), percent);
+
+	pre_percent = percent;
+}
+
+static int test_qmi_ping_pong_send_msg(struct qmi_handle *qmi)
+{
+	struct test_ping_req_msg_v01 req = {};
+	struct qmi_txn txn;
+	int ret;
+
+	atomic_inc(&qmi->cnt);
+
+	memcpy(req.ping, "ping", sizeof(req.ping));
+
+	ret = qmi_txn_init(qmi, &txn, NULL, NULL);
+	if (ret < 0)
+		return ret;
+
+	ret = qmi_send_request(qmi, NULL, &txn,
+			TEST_PING_REQ_MSG_ID_V01,
+			TEST_PING_REQ_MAX_MSG_LEN_V01,
+			test_ping_req_msg_v01_ei, &req);
+	if (ret < 0) {
+		atomic_inc(&qmi->fail);
+		qmi_txn_cancel(&txn);
+		return ret;
+	}
+
+	ret = qmi_txn_wait(&txn, 5 * HZ);
+	if (ret < 0) {
+		pr_err("Failed to get response on the txn\n");
+		atomic_inc(&qmi->fail);
+		return ret;
+	}
+
+	atomic_inc(&qmi->pass);
+	mutex_lock(&status_print_lock);
+	update_status(qmi);
+	mutex_unlock(&status_print_lock);
+	return ret;
+
+}
+
+static int test_qmi_data_send_msg(struct qmi_handle *qmi, unsigned int data_len)
+{
+	struct test_data_resp_msg_v01 *resp;
+	struct test_data_req_msg_v01 *req;
+	struct qmi_txn txn;
+	int ret, i;
+
+	atomic_inc(&qmi->cnt);
+
+	req = kzalloc(sizeof(*req), GFP_KERNEL);
+	if (!req) {
+		atomic_inc(&qmi->fail);
+		return -ENOMEM;
+	}
+
+	resp = kzalloc(sizeof(*resp), GFP_KERNEL);
+	if (!resp) {
+		kfree(req);
+		atomic_inc(&qmi->fail);
+		return -ENOMEM;
+	}
+
+	req->data_len = data_len;
+	for (i = 0; i < req->data_len; i = i + sizeof(int))
+		memcpy(req->data + i, (uint8_t *)&i, sizeof(int));
+	req->client_name_valid = 0;
+
+	ret = qmi_txn_init(qmi, &txn, test_data_resp_msg_v01_ei, resp);
+	if (ret < 0) {
+		atomic_inc(&qmi->fail);
+		goto out;
+	}
+
+	ret = qmi_send_request(qmi, NULL, &txn,
+			TEST_DATA_REQ_MSG_ID_V01,
+			TEST_DATA_REQ_MAX_MSG_LEN_V01,
+			test_data_req_msg_v01_ei, req);
+	if (ret < 0) {
+		qmi_txn_cancel(&txn);
+		atomic_inc(&qmi->fail);
+		goto out;
+	}
+
+	ret = qmi_txn_wait(&txn, 5 * HZ);
+
+	if (ret < 0) {
+		atomic_inc(&qmi->fail);
+		goto out;
+	}
+
+	if (!resp->data_valid ||
+			resp->data_len != req->data_len ||
+			memcmp(resp->data, req->data, req->data_len)) {
+		pr_err("response data doesn't match expectation\n");
+		atomic_inc(&qmi->fail);
+		ret = -EINVAL;
+		goto out;
+	} else {
+		pr_debug("Data valid\n");
+		atomic_inc(&qmi->pass);
+	}
+
+	mutex_lock(&status_print_lock);
+	update_status(qmi);
+	mutex_unlock(&status_print_lock);
+
+out:
+	kfree(resp);
+	kfree(req);
+
+	return ret;
+}
+
+int qmi_process_user_input(void *data)
+{
+	struct test_qmi_data *qmi_data, *temp_qmi_data;
+	unsigned short index = 0;
+	struct qmi_handle *qmi;
+	struct list_head *data_list = data;
+
+	qmi = container_of(data, struct qmi_handle, data_list);
+
+	wait_for_completion_timeout(&qmi->complete, msecs_to_jiffies(1000));
+
+	list_for_each_entry_safe(qmi_data, temp_qmi_data, data_list, list) {
+		atomic_inc(&qmi_data->refs_count);
+
+		if (!strncmp(qmi_data->data, "ping_pong", sizeof(qmi_data->data))) {
+			for (index = 0; index < niterations; index++) {
+				test_res = test_qmi_ping_pong_send_msg(qmi);
+			}
+		} else if (!strncmp(qmi_data->data, "data", sizeof(qmi_data->data))) {
+			for (index = 0; index < niterations; index++) {
+				test_res = test_qmi_data_send_msg(qmi, data_size);
+			}
+		} else {
+			test_res = 0;
+			pr_err("Invalid Test.\n");
+			list_del(&qmi_data->list);
+			break;
+		}
+
+		if (atomic_dec_and_test(&qmi_data->refs_count)) {
+			pr_info("Test Completed. Pass: %d Fail: %d\n",
+					atomic_read(&qmi->pass), atomic_read(&qmi->fail));
+			list_del(&qmi_data->list);
+			kfree(qmi_data);
+			qmi_data = NULL;
+		}
+	}
+	return 0;
+}
+
+static int test_qmi_open(struct inode *ip, struct file *fp)
+{
+	char thread_name[32];
+	struct task_struct *qmi_task;
+	int index = 0;
+	struct qmi_handle *qmi;
+
+
+	if (!ip->i_private)
+		return -ENODATA;
+
+	fp->private_data = ip->i_private;
+	qmi = fp->private_data;
+
+	for (index = 1; index < sizeof(qdentry)/sizeof(struct qmi_dir); index++) {
+		if (!strncmp(fp->f_path.dentry->d_iname, qdentry[index].string, \
+					sizeof(fp->f_path.dentry->d_iname)))
+			return 0;
+	}
+	pr_info("Total commands: %lu (Threads: %lu Iteration: %lu)\n",
+			nthreads * niterations, nthreads, niterations);
+
+	atomic_set(&qmi->cnt, 0);
+	atomic_set(&qmi->pass, 0);
+	atomic_set(&qmi->fail, 0);
+	atomic_set(&qmi->async_cnt, 0);
+	atomic_set(&qmi->async_req, 0);
+	atomic_set(&qmi->async_rsp, 0);
+
+	init_completion(&qmi->complete);
+	for (index = 0; index < nthreads; index++) {
+		snprintf(thread_name, sizeof(thread_name), "qmi_""%s_%d",
+				fp->f_path.dentry->d_parent->d_iname, index);
+		qmi_task = kthread_run(qmi_process_user_input,
+					&qmi->data_list, thread_name);
+	}
+	return 0;
+
+}
+
+static ssize_t test_qmi_read(struct file *fp, char __user *buf,
+		size_t count, loff_t *pos)
+{
+	char _buf[16] = {0};
+	int index = 0;
+
+	for (index = 0; index < sizeof(qdentry)/sizeof(struct qmi_dir); index++) {
+		if (!strncmp(fp->f_path.dentry->d_iname, qdentry[index].string, \
+					sizeof(fp->f_path.dentry->d_iname)))
+			snprintf(_buf, sizeof(_buf), "%lu\n", *qdentry[index].value);
+	}
+
+	return simple_read_from_buffer(buf, count, pos, _buf, strnlen(_buf, 16));
+
+}
+
+static int test_qmi_release(struct inode *ip, struct file *fp)
+{
+	return 0;
+}
+
+static ssize_t test_qmi_write(struct file *fp, const char __user *buf,
+		size_t count, loff_t *pos)
+{
+	unsigned char cmd[64];
+	int len;
+	int index = 0;
+	struct test_qmi_data *qmi_data;
+	struct qmi_handle *qmi;
+
+	if (count < 1)
+		return 0;
+
+	len = min(count, (sizeof(cmd) - 1));
+
+	if (copy_from_user(cmd, buf, len))
+		return -EFAULT;
+
+	cmd[len] = 0;
+	if (cmd[len-1] == '\n') {
+		cmd[len-1] = 0;
+		len--;
+	}
+
+	for (index = 1; index < sizeof(qdentry)/sizeof(struct qmi_dir); index++) {
+		if (!strncmp(fp->f_path.dentry->d_iname, qdentry[index].string, \
+					sizeof(fp->f_path.dentry->d_iname))) {
+			kstrtoul(cmd, 0, qdentry[index].value);
+			return count;
+		}
+	}
+
+	qmi_data = kmalloc(sizeof(struct test_qmi_data), GFP_KERNEL);
+	if (!qmi_data) {
+		pr_err("Unable to allocate memory for qmi_data\n");
+		return -ENOMEM;
+	}
+
+	memcpy(qmi_data->data, cmd, sizeof(cmd));
+
+	atomic_set(&qmi_data->refs_count, 0);
+
+	qmi = fp->private_data;
+	list_add_tail(&qmi_data->list, &qmi->data_list);
+	complete_all(&qmi->complete);
+
+	return count;
+}
+
+static const struct file_operations debug_ops = {
+	.open = test_qmi_open,
+	.read = test_qmi_read,
+	.write = test_qmi_write,
+	.release = test_qmi_release,
+};
 
 static int qmi_sample_probe(struct platform_device *pdev)
 {
@@ -477,6 +807,7 @@ static int qmi_sample_probe(struct platform_device *pdev)
 
 	snprintf(path, sizeof(path), "%d:%d", sq->sq_node, sq->sq_port);
 
+	INIT_LIST_HEAD(&sample->qmi.data_list);
 	sample->de_dir = debugfs_create_dir(path, qmi_debug_dir);
 	if (IS_ERR(sample->de_dir)) {
 		ret = PTR_ERR(sample->de_dir);
@@ -497,10 +828,49 @@ static int qmi_sample_probe(struct platform_device *pdev)
 		goto err_remove_de_data;
 	}
 
+	sample->de_test = debugfs_create_file("test", 0600, sample->de_dir,
+					      sample, &debug_ops);
+
+	if (IS_ERR(sample->de_test)) {
+		pr_err("Failed to create debugfs entry for test\n");
+		goto err_remove_de_data;
+	}
+
+	sample->de_nthreads = debugfs_create_file("nthreads", 0600,
+						  sample->de_dir, NULL,
+						  &debug_ops);
+	if (IS_ERR(sample->de_nthreads)) {
+		pr_err("Failed to create debugfs entry for nthreads\n");
+		goto err_remove_de_test;
+	}
+
+	sample->de_niterations = debugfs_create_file("niterations", 0600,
+						     sample->de_dir, NULL,
+						     &debug_ops);
+
+	if (IS_ERR(sample->de_niterations)) {
+		pr_err("Failed to create debugfs entry for niterations\n");
+		goto err_remove_de_nthreads;
+	}
+
+	sample->de_data_size = debugfs_create_file("data_size", 0600,
+						   sample->de_dir, NULL,
+						   &debug_ops);
+	if (IS_ERR(sample->de_data_size)) {
+		pr_err("Failed to create debugfs entry for data size\n");
+		goto err_remove_de_niterations;
+	}
+
 	platform_set_drvdata(pdev, sample);
 
 	return 0;
 
+err_remove_de_niterations:
+	debugfs_remove(sample->de_niterations);
+err_remove_de_nthreads:
+	debugfs_remove(sample->de_nthreads);
+err_remove_de_test:
+	debugfs_remove(sample->de_test);
 err_remove_de_data:
 	debugfs_remove(sample->de_data);
 err_remove_de_dir:
@@ -514,12 +884,24 @@ err_release_qmi_handle:
 static int qmi_sample_remove(struct platform_device *pdev)
 {
 	struct qmi_sample *sample = platform_get_drvdata(pdev);
+	struct qmi_handle *qmi = &sample->qmi;
+	struct test_qmi_data *qmi_data, *temp_qmi_data;
 
+	debugfs_remove(sample->de_data_size);
+	debugfs_remove(sample->de_niterations);
+	debugfs_remove(sample->de_nthreads);
+	debugfs_remove(sample->de_test);
 	debugfs_remove(sample->de_ping);
 	debugfs_remove(sample->de_data);
 	debugfs_remove(sample->de_dir);
 
 	qmi_handle_release(&sample->qmi);
+
+	list_for_each_entry_safe(qmi_data, temp_qmi_data, &qmi->data_list, list) {
+		list_del(&qmi_data->list);
+		kfree(qmi_data);
+	}
+	list_del(&qmi->data_list);
 
 	return 0;
 }
@@ -564,6 +946,7 @@ err_put_device:
 static void qmi_sample_del_server(struct qmi_handle *qmi,
 				  struct qmi_service *service)
 {
+
 	struct platform_device *pdev = service->priv;
 
 	platform_device_unregister(pdev);
@@ -595,6 +978,8 @@ static int qmi_sample_init(void)
 		goto err_unregister_driver;
 
 	qmi_add_lookup(&lookup_client, 15, 0, 0);
+
+	mutex_init(&status_print_lock);
 
 	return 0;
 

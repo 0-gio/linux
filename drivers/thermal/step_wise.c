@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  step_wise.c - A step-by-step Thermal throttling governor
  *
@@ -7,19 +6,75 @@
  *
  *  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; version 2 of the License.
+ *
+ *  This program is distributed in the hope that it will be useful, but
+ *  WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ *  General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along
+ *  with this program; if not, write to the Free Software Foundation, Inc.,
+ *  59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.
+ *
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  */
 
 #include <linux/thermal.h>
+#include <linux/rtc.h>
 #include <trace/events/thermal.h>
 
 #include "thermal_core.h"
+
+/* Return 0 if FAN should be turn off during inactive time, otherwise, return THERMAL_NO_TARGET.
+ * HH:MM ~ HH:MM: New target is selected by get_target_state().
+ * hh:mm ~ HH:MM: FAN is turn off during hh:mm ~ HH:MM, across to next day ok.
+ */
+static unsigned long fan_inact_target(struct thermal_cooling_device *cdev)
+{
+	int now;	/* unit: minute */
+	struct rtc_time tm;
+	struct timeval time;
+	unsigned long local_time;
+
+	if (!cdev)
+		return THERMAL_NO_TARGET;
+
+	if (cdev->stime == cdev->etime) {
+		/* Same start/end time, new target is selected by get_target_state(). */
+		return THERMAL_NO_TARGET;
+	}
+
+	do_gettimeofday(&time);
+	local_time = (u32)(time.tv_sec - (sys_tz.tz_minuteswest * 60));
+	rtc_time_to_tm(local_time, &tm);
+	now = tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
+
+	if (cdev->stime < cdev->etime) {
+		if (now < cdev->stime || now > cdev->etime) {
+			return THERMAL_NO_TARGET;
+		} else {
+			return 0;
+		}
+	} else {
+		if (now < cdev->stime && now > cdev->etime) {
+			return THERMAL_NO_TARGET;
+		} else {
+			return 0;
+		}
+	}
+
+	return THERMAL_NO_TARGET;
+}
 
 /*
  * If the temperature is higher than a trip point,
  *    a. if the trend is THERMAL_TREND_RAISING, use higher cooling
  *       state for this trip point
- *    b. if the trend is THERMAL_TREND_DROPPING, do nothing
+ *    b. if the trend is THERMAL_TREND_DROPPING, use lower cooling
+ *       state for this trip point
  *    c. if the trend is THERMAL_TREND_RAISE_FULL, use upper limit
  *       for this trip point
  *    d. if the trend is THERMAL_TREND_DROP_FULL, use lower limit
@@ -39,7 +94,7 @@ static unsigned long get_target_state(struct thermal_instance *instance,
 {
 	struct thermal_cooling_device *cdev = instance->cdev;
 	unsigned long cur_state;
-	unsigned long next_target;
+	unsigned long next_target, t;
 
 	/*
 	 * We keep this instance the way it is by default.
@@ -49,6 +104,9 @@ static unsigned long get_target_state(struct thermal_instance *instance,
 	cdev->ops->get_cur_state(cdev, &cur_state);
 	next_target = instance->target;
 	dev_dbg(&cdev->device, "cur_state=%ld\n", cur_state);
+	if ((t = fan_inact_target(cdev)) != THERMAL_NO_TARGET) {
+		return t;
+	}
 
 	if (!instance->initialized) {
 		if (throttle) {
@@ -81,11 +139,9 @@ static unsigned long get_target_state(struct thermal_instance *instance,
 			if (!throttle)
 				next_target = THERMAL_NO_TARGET;
 		} else {
-			if (!throttle) {
-				next_target = cur_state - 1;
-				if (next_target > instance->upper)
-					next_target = instance->upper;
-			}
+			next_target = cur_state - 1;
+			if (next_target > instance->upper)
+				next_target = instance->upper;
 		}
 		break;
 	case THERMAL_TREND_DROP_FULL:
@@ -95,6 +151,10 @@ static unsigned long get_target_state(struct thermal_instance *instance,
 		} else
 			next_target = instance->lower;
 		break;
+	case THERMAL_TREND_STABLE:
+		if (throttle) {
+			next_target = instance->upper;
+		}
 	default:
 		break;
 	}
@@ -115,7 +175,7 @@ static void update_passive_instance(struct thermal_zone_device *tz,
 
 static void thermal_zone_trip_update(struct thermal_zone_device *tz, int trip)
 {
-	int trip_temp;
+	int trip_temp, trip_hyst = 0;
 	enum thermal_trip_type trip_type;
 	enum thermal_trend trend;
 	struct thermal_instance *instance;
@@ -128,9 +188,12 @@ static void thermal_zone_trip_update(struct thermal_zone_device *tz, int trip)
 	} else {
 		tz->ops->get_trip_temp(tz, trip, &trip_temp);
 		tz->ops->get_trip_type(tz, trip, &trip_type);
+		tz->ops->get_trip_hyst(tz, trip, &trip_hyst);
 	}
 
 	trend = get_tz_trend(tz, trip);
+	if (trend == THERMAL_TREND_DROPPING || trend == THERMAL_TREND_DROP_FULL)
+		trip_temp -= trip_hyst;
 
 	if (tz->temperature >= trip_temp) {
 		throttle = true;
@@ -175,7 +238,8 @@ static void thermal_zone_trip_update(struct thermal_zone_device *tz, int trip)
 /**
  * step_wise_throttle - throttles devices associated with the given zone
  * @tz - thermal_zone_device
- * @trip - trip point index
+ * @trip - the trip point
+ * @trip_type - type of the trip point
  *
  * Throttling Logic: This uses the trend of the thermal zone to throttle.
  * If the thermal zone is 'heating up' this throttles all the cooling
@@ -206,4 +270,13 @@ static struct thermal_governor thermal_gov_step_wise = {
 	.name		= "step_wise",
 	.throttle	= step_wise_throttle,
 };
-THERMAL_GOVERNOR_DECLARE(thermal_gov_step_wise);
+
+int thermal_gov_step_wise_register(void)
+{
+	return thermal_register_governor(&thermal_gov_step_wise);
+}
+
+void thermal_gov_step_wise_unregister(void)
+{
+	thermal_unregister_governor(&thermal_gov_step_wise);
+}
