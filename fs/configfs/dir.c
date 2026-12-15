@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/*
+/* -*- mode: c; c-basic-offset: 8; -*-
+ * vim: noexpandtab sw=8 ts=8 sts=0:
+ *
  * dir.c - Operations for configfs directories.
  *
  * Based on sysfs:
@@ -53,7 +55,7 @@ static void configfs_d_iput(struct dentry * dentry,
 		/*
 		 * Set sd->s_dentry to null only when this dentry is the one
 		 * that is going to be killed.  Otherwise configfs_d_iput may
-		 * run just after configfs_lookup and set sd->s_dentry to
+		 * run just after configfs_attach_attr and set sd->s_dentry to
 		 * NULL even it's still in use.
 		 */
 		if (sd->s_dentry == dentry)
@@ -225,16 +227,15 @@ static int configfs_dirent_exists(struct configfs_dirent *parent_sd,
 {
 	struct configfs_dirent * sd;
 
-	spin_lock(&configfs_dirent_lock);
 	list_for_each_entry(sd, &parent_sd->s_children, s_sibling) {
 		if (sd->s_element) {
-			if (strcmp(configfs_get_name(sd), new) == 0) {
-				spin_unlock(&configfs_dirent_lock);
+			const unsigned char *existing = configfs_get_name(sd);
+			if (strcmp(existing, new))
+				continue;
+			else
 				return -EEXIST;
-			}
 		}
 	}
-	spin_unlock(&configfs_dirent_lock);
 
 	return 0;
 }
@@ -274,7 +275,6 @@ static void configfs_remove_dirent(struct dentry *dentry)
  *	configfs_create_dir - create a directory for an config_item.
  *	@item:		config_itemwe're creating directory for.
  *	@dentry:	config_item's dentry.
- *	@frag:		config_item's fragment.
  *
  *	Note: user-created entries won't be allowed under this new directory
  *	until it is validated by configfs_dir_set_ready()
@@ -317,7 +317,6 @@ static int configfs_create_dir(struct config_item *item, struct dentry *dentry,
 	return 0;
 
 out_remove:
-	configfs_put(dentry->d_fsdata);
 	configfs_remove_dirent(dentry);
 	return PTR_ERR(inode);
 }
@@ -384,7 +383,6 @@ int configfs_create_link(struct configfs_dirent *target, struct dentry *parent,
 	return 0;
 
 out_remove:
-	configfs_put(dentry->d_fsdata);
 	configfs_remove_dirent(dentry);
 	return PTR_ERR(inode);
 }
@@ -428,16 +426,44 @@ static void configfs_remove_dir(struct config_item * item)
 	dput(dentry);
 }
 
+
+/* attaches attribute's configfs_dirent to the dentry corresponding to the
+ * attribute file
+ */
+static int configfs_attach_attr(struct configfs_dirent * sd, struct dentry * dentry)
+{
+	struct configfs_attribute * attr = sd->s_element;
+	struct inode *inode;
+
+	spin_lock(&configfs_dirent_lock);
+	dentry->d_fsdata = configfs_get(sd);
+	sd->s_dentry = dentry;
+	spin_unlock(&configfs_dirent_lock);
+
+	inode = configfs_create(dentry, (attr->ca_mode & S_IALLUGO) | S_IFREG);
+	if (IS_ERR(inode)) {
+		configfs_put(sd);
+		return PTR_ERR(inode);
+	}
+	if (sd->s_type & CONFIGFS_ITEM_BIN_ATTR) {
+		inode->i_size = 0;
+		inode->i_fop = &configfs_bin_file_operations;
+	} else {
+		inode->i_size = PAGE_SIZE;
+		inode->i_fop = &configfs_file_operations;
+	}
+	d_add(dentry, inode);
+	return 0;
+}
+
 static struct dentry * configfs_lookup(struct inode *dir,
 				       struct dentry *dentry,
 				       unsigned int flags)
 {
 	struct configfs_dirent * parent_sd = dentry->d_parent->d_fsdata;
 	struct configfs_dirent * sd;
-	struct inode *inode = NULL;
-
-	if (dentry->d_name.len > NAME_MAX)
-		return ERR_PTR(-ENAMETOOLONG);
+	int found = 0;
+	int err;
 
 	/*
 	 * Fake invisibility if dir belongs to a group/default groups hierarchy
@@ -447,42 +473,36 @@ static struct dentry * configfs_lookup(struct inode *dir,
 	 * not complete their initialization, since the dentries of the
 	 * attributes won't be instantiated.
 	 */
+	err = -ENOENT;
 	if (!configfs_dirent_is_ready(parent_sd))
-		return ERR_PTR(-ENOENT);
+		goto out;
 
-	spin_lock(&configfs_dirent_lock);
 	list_for_each_entry(sd, &parent_sd->s_children, s_sibling) {
-		if ((sd->s_type & CONFIGFS_NOT_PINNED) &&
-		    !strcmp(configfs_get_name(sd), dentry->d_name.name)) {
-			struct configfs_attribute *attr = sd->s_element;
-			umode_t mode = (attr->ca_mode & S_IALLUGO) | S_IFREG;
+		if (sd->s_type & CONFIGFS_NOT_PINNED) {
+			const unsigned char * name = configfs_get_name(sd);
 
-			dentry->d_fsdata = configfs_get(sd);
-			sd->s_dentry = dentry;
-			spin_unlock(&configfs_dirent_lock);
+			if (strcmp(name, dentry->d_name.name))
+				continue;
 
-			inode = configfs_create(dentry, mode);
-			if (IS_ERR(inode)) {
-				spin_lock(&configfs_dirent_lock);
-				sd->s_dentry = NULL;
-				spin_unlock(&configfs_dirent_lock);
-				configfs_put(sd);
-				return ERR_CAST(inode);
-			}
-			if (sd->s_type & CONFIGFS_ITEM_BIN_ATTR) {
-				inode->i_size = 0;
-				inode->i_fop = &configfs_bin_file_operations;
-			} else {
-				inode->i_size = PAGE_SIZE;
-				inode->i_fop = &configfs_file_operations;
-			}
-			goto done;
+			found = 1;
+			err = configfs_attach_attr(sd, dentry);
+			break;
 		}
 	}
-	spin_unlock(&configfs_dirent_lock);
-done:
-	d_add(dentry, inode);
-	return NULL;
+
+	if (!found) {
+		/*
+		 * If it doesn't exist and it isn't a NOT_PINNED item,
+		 * it must be negative.
+		 */
+		if (dentry->d_name.len > NAME_MAX)
+			return ERR_PTR(-ENAMETOOLONG);
+		d_add(dentry, NULL);
+		return NULL;
+	}
+
+out:
+	return ERR_PTR(err);
 }
 
 /*
@@ -552,28 +572,11 @@ static void configfs_detach_rollback(struct dentry *dentry)
 			configfs_detach_rollback(sd->s_dentry);
 }
 
-/*
- * Find the next non-cursor.  configfs_dirent_lock held by caller.
- */
-static struct configfs_dirent *next_dirent(struct configfs_dirent *parent,
-					   struct configfs_dirent *last)
-{
-	struct configfs_dirent *s;
-
-	s = list_prepare_entry(last, &parent->s_children, s_sibling);
-
-	list_for_each_entry_continue(s, &parent->s_children, s_sibling) {
-		if (s->s_element)
-			return s;
-	}
-	return NULL;
-}
-
 static void detach_attrs(struct config_item * item)
 {
 	struct dentry * dentry = dget(item->ci_dentry);
-	struct configfs_dirent *parent_sd;
-	struct configfs_dirent *sd, *next;
+	struct configfs_dirent * parent_sd;
+	struct configfs_dirent * sd, * tmp;
 
 	if (!dentry)
 		return;
@@ -582,19 +585,15 @@ static void detach_attrs(struct config_item * item)
 		 dentry->d_name.name);
 
 	parent_sd = dentry->d_fsdata;
-
-	spin_lock(&configfs_dirent_lock);
-	for (sd = next_dirent(parent_sd, NULL); sd; sd = next) {
-		next = next_dirent(parent_sd, sd);
-		if (!(sd->s_type & CONFIGFS_NOT_PINNED))
+	list_for_each_entry_safe(sd, tmp, &parent_sd->s_children, s_sibling) {
+		if (!sd->s_element || !(sd->s_type & CONFIGFS_NOT_PINNED))
 			continue;
+		spin_lock(&configfs_dirent_lock);
 		list_del_init(&sd->s_sibling);
 		spin_unlock(&configfs_dirent_lock);
 		configfs_drop_dentry(sd, dentry);
 		configfs_put(sd);
-		spin_lock(&configfs_dirent_lock);
 	}
-	spin_unlock(&configfs_dirent_lock);
 
 	/**
 	 * Drop reference from dget() on entrance.
@@ -618,7 +617,7 @@ static int populate_attrs(struct config_item *item)
 				break;
 		}
 	}
-	if (!error && t->ct_bin_attrs) {
+	if (t->ct_bin_attrs) {
 		for (i = 0; (bin_attr = t->ct_bin_attrs[i]) != NULL; i++) {
 			error = configfs_create_bin_file(item, bin_attr);
 			if (error)
@@ -643,20 +642,18 @@ static void detach_groups(struct config_group *group)
 	struct dentry * dentry = dget(group->cg_item.ci_dentry);
 	struct dentry *child;
 	struct configfs_dirent *parent_sd;
-	struct configfs_dirent *sd, *next;
+	struct configfs_dirent *sd, *tmp;
 
 	if (!dentry)
 		return;
 
 	parent_sd = dentry->d_fsdata;
-	spin_lock(&configfs_dirent_lock);
-	for (sd = next_dirent(parent_sd, NULL); sd; sd = next) {
-		next = next_dirent(parent_sd, sd);
-		if (!(sd->s_type & CONFIGFS_USET_DEFAULT))
+	list_for_each_entry_safe(sd, tmp, &parent_sd->s_children, s_sibling) {
+		if (!sd->s_element ||
+		    !(sd->s_type & CONFIGFS_USET_DEFAULT))
 			continue;
 
 		child = sd->s_dentry;
-		spin_unlock(&configfs_dirent_lock);
 
 		inode_lock(d_inode(child));
 
@@ -668,9 +665,7 @@ static void detach_groups(struct config_group *group)
 
 		d_delete(child);
 		dput(child);
-		spin_lock(&configfs_dirent_lock);
 	}
-	spin_unlock(&configfs_dirent_lock);
 
 	/**
 	 * Drop reference from dget() on entrance.
@@ -1122,7 +1117,6 @@ configfs_find_subsys_dentry(struct configfs_dirent *root_sd,
 	struct configfs_dirent *p;
 	struct configfs_dirent *ret = NULL;
 
-	spin_lock(&configfs_dirent_lock);
 	list_for_each_entry(p, &root_sd->s_children, s_sibling) {
 		if (p->s_type & CONFIGFS_DIR &&
 		    p->s_element == subsys_item) {
@@ -1130,7 +1124,6 @@ configfs_find_subsys_dentry(struct configfs_dirent *root_sd,
 			break;
 		}
 	}
-	spin_unlock(&configfs_dirent_lock);
 
 	return ret;
 }
@@ -1183,7 +1176,7 @@ EXPORT_SYMBOL(configfs_depend_item);
 
 /*
  * Release the dependent linkage.  This is much simpler than
- * configfs_depend_item() because we know that the client driver is
+ * configfs_depend_item() because we know that that the client driver is
  * pinned, thus the subsystem is pinned, and therefore configfs is pinned.
  */
 void configfs_undepend_item(struct config_item *target)
@@ -1282,8 +1275,7 @@ out_root_unlock:
 }
 EXPORT_SYMBOL(configfs_depend_item_unlocked);
 
-static int configfs_mkdir(struct user_namespace *mnt_userns, struct inode *dir,
-			  struct dentry *dentry, umode_t mode)
+static int configfs_mkdir(struct inode *dir, struct dentry *dentry, umode_t mode)
 {
 	int ret = 0;
 	int module_got = 0;
@@ -1704,11 +1696,11 @@ static loff_t configfs_dir_lseek(struct file *file, loff_t offset, int whence)
 	switch (whence) {
 		case 1:
 			offset += file->f_pos;
-			fallthrough;
+			/* fall through */
 		case 0:
 			if (offset >= 0)
 				break;
-			fallthrough;
+			/* fall through */
 		default:
 			return -EINVAL;
 	}

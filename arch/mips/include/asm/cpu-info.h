@@ -80,7 +80,9 @@ struct cpuinfo_mips {
 	int			srsets; /* Shadow register sets */
 	int			package;/* physical package number */
 	unsigned int		globalnumber;
+#ifdef CONFIG_64BIT
 	int			vmbits; /* Virtual memory size in bits */
+#endif
 	void			*data;	/* Additional data */
 	unsigned int		watch_reg_count;   /* Number that exist */
 	unsigned int		watch_reg_use_cnt; /* Usable by ptrace */
@@ -103,15 +105,6 @@ struct cpuinfo_mips {
 	unsigned int		gtoffset_mask;
 	unsigned int		guestid_mask;
 	unsigned int		guestid_cache;
-
-#ifdef CONFIG_CPU_LOONGSON3_CPUCFG_EMULATION
-	/* CPUCFG data for this CPU, synthesized at probe time.
-	 *
-	 * CPUCFG select 0 is PRId, 4 and above are unimplemented for now.
-	 * So the only stored values are for CPUCFG selects 1-3 inclusive.
-	 */
-	u32 loongson3_cpucfg_data[3];
-#endif
 } __attribute__((aligned(SMP_CACHE_BYTES)));
 
 extern struct cpuinfo_mips cpu_data[];
@@ -149,7 +142,7 @@ struct proc_cpuinfo_notifier_args {
 static inline unsigned int cpu_cluster(struct cpuinfo_mips *cpuinfo)
 {
 	/* Optimisation for systems where multiple clusters aren't used */
-	if (!IS_ENABLED(CONFIG_CPU_MIPSR5) && !IS_ENABLED(CONFIG_CPU_MIPSR6))
+	if (!IS_ENABLED(CONFIG_CPU_MIPSR6))
 		return 0;
 
 	return (cpuinfo->globalnumber & MIPS_GLOBALNUMBER_CLUSTER) >>

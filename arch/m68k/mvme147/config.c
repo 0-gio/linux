@@ -29,16 +29,16 @@
 #include <asm/bootinfo.h>
 #include <asm/bootinfo-vme.h>
 #include <asm/byteorder.h>
+#include <asm/pgtable.h>
 #include <asm/setup.h>
 #include <asm/irq.h>
 #include <asm/traps.h>
 #include <asm/machdep.h>
 #include <asm/mvme147hw.h>
 
-#include "mvme147.h"
 
 static void mvme147_get_model(char *model);
-extern void mvme147_sched_init(void);
+extern void mvme147_sched_init(irq_handler_t handler);
 extern int mvme147_hwclk (int, struct rtc_time *);
 extern void mvme147_reset (void);
 
@@ -81,6 +81,7 @@ void __init mvme147_init_IRQ(void)
 
 void __init config_mvme147(void)
 {
+	mach_max_dma_address	= 0x01000000;
 	mach_sched_init		= mvme147_sched_init;
 	mach_init_IRQ		= mvme147_init_IRQ;
 	mach_hwclk		= mvme147_hwclk;
@@ -112,6 +113,7 @@ static u32 clk_total;
 
 static irqreturn_t mvme147_timer_int (int irq, void *dev_id)
 {
+	irq_handler_t timer_routine = dev_id;
 	unsigned long flags;
 
 	local_irq_save(flags);
@@ -120,17 +122,17 @@ static irqreturn_t mvme147_timer_int (int irq, void *dev_id)
 	m147_pcc->t1_int_cntrl = PCC_INT_ENAB | PCC_TIMER_INT_CLR |
 				 PCC_LEVEL_TIMER1;
 	clk_total += PCC_TIMER_CYCLES;
-	legacy_timer_tick(1);
+	timer_routine(0, NULL);
 	local_irq_restore(flags);
 
 	return IRQ_HANDLED;
 }
 
 
-void mvme147_sched_init (void)
+void mvme147_sched_init (irq_handler_t timer_routine)
 {
 	if (request_irq(PCC_IRQ_TIMER1, mvme147_timer_int, IRQF_TIMER,
-			"timer 1", NULL))
+			"timer 1", timer_routine))
 		pr_err("Couldn't register timer interrupt\n");
 
 	/* Init the clock with a value */
@@ -172,6 +174,7 @@ static int bcd2int (unsigned char b)
 
 int mvme147_hwclk(int op, struct rtc_time *t)
 {
+#warning check me!
 	if (!op) {
 		m147_rtc->ctrl = RTC_READ;
 		t->tm_year = bcd2int (m147_rtc->bcd_year);
@@ -183,38 +186,6 @@ int mvme147_hwclk(int op, struct rtc_time *t)
 		m147_rtc->ctrl = 0;
 		if (t->tm_year < 70)
 			t->tm_year += 100;
-	} else {
-		/* FIXME Setting the time is not yet supported */
-		return -EOPNOTSUPP;
 	}
 	return 0;
-}
-
-static void scc_delay(void)
-{
-	__asm__ __volatile__ ("nop; nop;");
-}
-
-static void scc_write(char ch)
-{
-	do {
-		scc_delay();
-	} while (!(in_8(M147_SCC_A_ADDR) & BIT(2)));
-	scc_delay();
-	out_8(M147_SCC_A_ADDR, 8);
-	scc_delay();
-	out_8(M147_SCC_A_ADDR, ch);
-}
-
-void mvme147_scc_write(struct console *co, const char *str, unsigned int count)
-{
-	unsigned long flags;
-
-	local_irq_save(flags);
-	while (count--)	{
-		if (*str == '\n')
-			scc_write('\r');
-		scc_write(*str++);
-	}
-	local_irq_restore(flags);
 }

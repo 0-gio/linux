@@ -196,7 +196,7 @@ static inline void ibmveth_flush_buffer(void *addr, unsigned long length)
 	unsigned long offset;
 
 	for (offset = 0; offset < length; offset += SMP_CACHE_BYTES)
-		asm("dcbf %0,%1,1" :: "b" (addr), "r" (offset));
+		asm("dcbfl %0,%1" :: "b" (addr), "r" (offset));
 }
 
 /* replenish the buffers for a pool.  note that we don't need to
@@ -712,34 +712,27 @@ static int ibmveth_close(struct net_device *netdev)
 	return 0;
 }
 
-static int ibmveth_set_link_ksettings(struct net_device *dev,
-				      const struct ethtool_link_ksettings *cmd)
+static int netdev_get_link_ksettings(struct net_device *dev,
+				     struct ethtool_link_ksettings *cmd)
 {
-	struct ibmveth_adapter *adapter = netdev_priv(dev);
+	u32 supported, advertising;
 
-	return ethtool_virtdev_set_link_ksettings(dev, cmd,
-						  &adapter->speed,
-						  &adapter->duplex);
-}
+	supported = (SUPPORTED_1000baseT_Full | SUPPORTED_Autoneg |
+				SUPPORTED_FIBRE);
+	advertising = (ADVERTISED_1000baseT_Full | ADVERTISED_Autoneg |
+				ADVERTISED_FIBRE);
+	cmd->base.speed = SPEED_1000;
+	cmd->base.duplex = DUPLEX_FULL;
+	cmd->base.port = PORT_FIBRE;
+	cmd->base.phy_address = 0;
+	cmd->base.autoneg = AUTONEG_ENABLE;
 
-static int ibmveth_get_link_ksettings(struct net_device *dev,
-				      struct ethtool_link_ksettings *cmd)
-{
-	struct ibmveth_adapter *adapter = netdev_priv(dev);
-
-	cmd->base.speed = adapter->speed;
-	cmd->base.duplex = adapter->duplex;
-	cmd->base.port = PORT_OTHER;
+	ethtool_convert_legacy_u32_to_link_mode(cmd->link_modes.supported,
+						supported);
+	ethtool_convert_legacy_u32_to_link_mode(cmd->link_modes.advertising,
+						advertising);
 
 	return 0;
-}
-
-static void ibmveth_init_link_settings(struct net_device *dev)
-{
-	struct ibmveth_adapter *adapter = netdev_priv(dev);
-
-	adapter->speed = SPEED_1000;
-	adapter->duplex = DUPLEX_FULL;
 }
 
 static void netdev_get_drvinfo(struct net_device *dev,
@@ -972,19 +965,20 @@ static void ibmveth_get_ethtool_stats(struct net_device *dev,
 }
 
 static const struct ethtool_ops netdev_ethtool_ops = {
-	.get_drvinfo		         = netdev_get_drvinfo,
-	.get_link		         = ethtool_op_get_link,
-	.get_strings		         = ibmveth_get_strings,
-	.get_sset_count		         = ibmveth_get_sset_count,
-	.get_ethtool_stats	         = ibmveth_get_ethtool_stats,
-	.get_link_ksettings	         = ibmveth_get_link_ksettings,
-	.set_link_ksettings              = ibmveth_set_link_ksettings,
+	.get_drvinfo		= netdev_get_drvinfo,
+	.get_link		= ethtool_op_get_link,
+	.get_strings		= ibmveth_get_strings,
+	.get_sset_count		= ibmveth_get_sset_count,
+	.get_ethtool_stats	= ibmveth_get_ethtool_stats,
+	.get_link_ksettings	= netdev_get_link_ksettings,
 };
 
 static int ibmveth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
 	return -EOPNOTSUPP;
 }
+
+#define page_offset(v) ((unsigned long)(v) & ((1 << 12) - 1))
 
 static int ibmveth_send(struct ibmveth_adapter *adapter,
 			union ibmveth_buf_desc *descs, unsigned long mss)
@@ -1017,23 +1011,6 @@ static int ibmveth_send(struct ibmveth_adapter *adapter,
 	return 0;
 }
 
-static int ibmveth_is_packet_unsupported(struct sk_buff *skb,
-					 struct net_device *netdev)
-{
-	struct ethhdr *ether_header;
-	int ret = 0;
-
-	ether_header = eth_hdr(skb);
-
-	if (ether_addr_equal(ether_header->h_dest, netdev->dev_addr)) {
-		netdev_dbg(netdev, "veth doesn't support loopback packets, dropping packet.\n");
-		netdev->stats.tx_dropped++;
-		ret = -EOPNOTSUPP;
-	}
-
-	return ret;
-}
-
 static netdev_tx_t ibmveth_start_xmit(struct sk_buff *skb,
 				      struct net_device *netdev)
 {
@@ -1044,9 +1021,6 @@ static netdev_tx_t ibmveth_start_xmit(struct sk_buff *skb,
 	int force_bounce = 0;
 	dma_addr_t dma_addr;
 	unsigned long mss = 0;
-
-	if (ibmveth_is_packet_unsupported(skb, netdev))
-		goto out;
 
 	/* veth doesn't handle frag_list, so linearize the skb.
 	 * When GRO is enabled SKB's can have frag_list.
@@ -1285,40 +1259,36 @@ static void ibmveth_rx_csum_helper(struct sk_buff *skb,
 		iph_proto = iph6->nexthdr;
 	}
 
-	/* When CSO is enabled the TCP checksum may have be set to NULL by
-	 * the sender given that we zeroed out TCP checksum field in
-	 * transmit path (refer ibmveth_start_xmit routine). In this case set
-	 * up CHECKSUM_PARTIAL. If the packet is forwarded, the checksum will
-	 * then be recalculated by the destination NIC (CSO must be enabled
-	 * on the destination NIC).
-	 *
-	 * In an OVS environment, when a flow is not cached, specifically for a
-	 * new TCP connection, the first packet information is passed up to
+	/* In OVS environment, when a flow is not cached, specifically for a
+	 * new TCP connection, the first packet information is passed up
 	 * the user space for finding a flow. During this process, OVS computes
 	 * checksum on the first packet when CHECKSUM_PARTIAL flag is set.
 	 *
+	 * Given that we zeroed out TCP checksum field in transmit path
+	 * (refer ibmveth_start_xmit routine) as we set "no checksum bit",
+	 * OVS computed checksum will be incorrect w/o TCP pseudo checksum
+	 * in the packet. This leads to OVS dropping the packet and hence
+	 * TCP retransmissions are seen.
+	 *
 	 * So, re-compute TCP pseudo header checksum.
 	 */
-
-	if (iph_proto == IPPROTO_TCP) {
+	if (iph_proto == IPPROTO_TCP && adapter->is_active_trunk) {
 		struct tcphdr *tcph = (struct tcphdr *)(skb->data + iphlen);
 
-		if (tcph->check == 0x0000) {
-			/* Recompute TCP pseudo header checksum  */
-			tcphdrlen = skb->len - iphlen;
-			if (skb_proto == ETH_P_IP)
-				tcph->check =
-				 ~csum_tcpudp_magic(iph->saddr,
-				iph->daddr, tcphdrlen, iph_proto, 0);
-			else if (skb_proto == ETH_P_IPV6)
-				tcph->check =
-				 ~csum_ipv6_magic(&iph6->saddr,
-				&iph6->daddr, tcphdrlen, iph_proto, 0);
-			/* Setup SKB fields for checksum offload */
-			skb_partial_csum_set(skb, iphlen,
-					     offsetof(struct tcphdr, check));
-			skb_reset_network_header(skb);
-		}
+		tcphdrlen = skb->len - iphlen;
+
+		/* Recompute TCP pseudo header checksum */
+		if (skb_proto == ETH_P_IP)
+			tcph->check = ~csum_tcpudp_magic(iph->saddr,
+					iph->daddr, tcphdrlen, iph_proto, 0);
+		else if (skb_proto == ETH_P_IPV6)
+			tcph->check = ~csum_ipv6_magic(&iph6->saddr,
+					&iph6->daddr, tcphdrlen, iph_proto, 0);
+
+		/* Setup SKB fields for checksum offload */
+		skb_partial_csum_set(skb, iphlen,
+				     offsetof(struct tcphdr, check));
+		skb_reset_network_header(skb);
 	}
 }
 
@@ -1619,30 +1589,9 @@ static int ibmveth_set_mac_addr(struct net_device *dev, void *p)
 		return rc;
 	}
 
-	eth_hw_addr_set(dev, addr->sa_data);
+	ether_addr_copy(dev->dev_addr, addr->sa_data);
 
 	return 0;
-}
-
-static netdev_features_t ibmveth_features_check(struct sk_buff *skb,
-						struct net_device *dev,
-						netdev_features_t features)
-{
-	/* Some physical adapters do not support segmentation offload with
-	 * MSS < 224. Disable GSO for such packets to avoid adapter freeze.
-	 * Note: Single-segment packets (gso_segs == 1) don't need this check
-	 * as they bypass the LSO path and are transmitted without segmentation.
-	 */
-	if (skb_is_gso(skb)) {
-		if (skb_shinfo(skb)->gso_size < IBMVETH_MIN_LSO_MSS) {
-			netdev_warn_once(dev,
-					 "MSS %u too small for LSO, disabling GSO\n",
-					 skb_shinfo(skb)->gso_size);
-			features &= ~NETIF_F_GSO_MASK;
-		}
-	}
-
-	return vlan_features_check(skb, features);
 }
 
 static const struct net_device_ops ibmveth_netdev_ops = {
@@ -1650,13 +1599,12 @@ static const struct net_device_ops ibmveth_netdev_ops = {
 	.ndo_stop		= ibmveth_close,
 	.ndo_start_xmit		= ibmveth_start_xmit,
 	.ndo_set_rx_mode	= ibmveth_set_multicast_list,
-	.ndo_eth_ioctl		= ibmveth_ioctl,
+	.ndo_do_ioctl		= ibmveth_ioctl,
 	.ndo_change_mtu		= ibmveth_change_mtu,
 	.ndo_fix_features	= ibmveth_fix_features,
 	.ndo_set_features	= ibmveth_set_features,
 	.ndo_validate_addr	= eth_validate_addr,
 	.ndo_set_mac_address    = ibmveth_set_mac_addr,
-	.ndo_features_check	= ibmveth_features_check,
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	.ndo_poll_controller	= ibmveth_poll_controller,
 #endif
@@ -1711,7 +1659,6 @@ static int ibmveth_probe(struct vio_dev *dev, const struct vio_device_id *id)
 	adapter->netdev = netdev;
 	adapter->mcastFilterSize = be32_to_cpu(*mcastFilterSize_p);
 	adapter->pool_config = 0;
-	ibmveth_init_link_settings(netdev);
 
 	netif_napi_add(netdev, &adapter->napi, ibmveth_poll, 16);
 
@@ -1784,7 +1731,7 @@ static int ibmveth_probe(struct vio_dev *dev, const struct vio_device_id *id)
 	return 0;
 }
 
-static void ibmveth_remove(struct vio_dev *dev)
+static int ibmveth_remove(struct vio_dev *dev)
 {
 	struct net_device *netdev = dev_get_drvdata(&dev->dev);
 	struct ibmveth_adapter *adapter = netdev_priv(netdev);
@@ -1797,6 +1744,8 @@ static void ibmveth_remove(struct vio_dev *dev)
 
 	free_netdev(netdev);
 	dev_set_drvdata(&dev->dev, NULL);
+
+	return 0;
 }
 
 static struct attribute veth_active_attr;
@@ -1825,7 +1774,8 @@ static ssize_t veth_pool_store(struct kobject *kobj, struct attribute *attr,
 	struct ibmveth_buff_pool *pool = container_of(kobj,
 						      struct ibmveth_buff_pool,
 						      kobj);
-	struct net_device *netdev = dev_get_drvdata(kobj_to_dev(kobj->parent));
+	struct net_device *netdev = dev_get_drvdata(
+	    container_of(kobj->parent, struct device, kobj));
 	struct ibmveth_adapter *adapter = netdev_priv(netdev);
 	long value = simple_strtol(buf, NULL, 10);
 	long rc;

@@ -30,6 +30,7 @@ static struct {
 
 static void gio_bus_release(struct device *dev)
 {
+	kfree(dev);
 }
 
 static struct device gio_bus = {
@@ -46,9 +47,8 @@ static struct device gio_bus = {
  * Used by a driver to check whether an of_device present in the
  * system is in its list of supported devices.
  */
-static const struct gio_device_id *
-gio_match_device(const struct gio_device_id *match,
-		 const struct gio_device *dev)
+const struct gio_device_id *gio_match_device(const struct gio_device_id *match,
+		     const struct gio_device *dev)
 {
 	const struct gio_device_id *ids;
 
@@ -58,6 +58,7 @@ gio_match_device(const struct gio_device_id *match,
 
 	return NULL;
 }
+EXPORT_SYMBOL_GPL(gio_match_device);
 
 struct gio_device *gio_dev_get(struct gio_device *dev)
 {
@@ -100,8 +101,6 @@ int gio_device_register(struct gio_device *giodev)
 {
 	giodev->dev.bus = &gio_bus_type;
 	giodev->dev.parent = &gio_bus;
-	giodev->dev.release = gio_release_dev;
-
 	return device_register(&giodev->dev);
 }
 EXPORT_SYMBOL_GPL(gio_device_register);
@@ -133,20 +132,25 @@ static int gio_device_probe(struct device *dev)
 	if (!drv->probe)
 		return error;
 
+	gio_dev_get(gio_dev);
+
 	match = gio_match_device(drv->id_table, gio_dev);
 	if (match)
 		error = drv->probe(gio_dev, match);
+	if (error)
+		gio_dev_put(gio_dev);
 
 	return error;
 }
 
-static void gio_device_remove(struct device *dev)
+static int gio_device_remove(struct device *dev)
 {
 	struct gio_device *gio_dev = to_gio_device(dev);
 	struct gio_driver *drv = to_gio_driver(dev->driver);
 
 	if (dev->driver && drv->remove)
 		drv->remove(gio_dev);
+	return 0;
 }
 
 static void gio_device_shutdown(struct device *dev)

@@ -18,56 +18,50 @@
 #include "internal.h"
 #include "mount.h"
 
-static inline const char *fetch_message_locked(struct fc_log *log, size_t len,
-					       bool *need_free)
-{
-	const char *p;
-	int index;
-
-	if (unlikely(log->head == log->tail))
-		return ERR_PTR(-ENODATA);
-
-	index = log->tail & (ARRAY_SIZE(log->buffer) - 1);
-	p = log->buffer[index];
-	if (unlikely(strlen(p) > len))
-		return ERR_PTR(-EMSGSIZE);
-
-	log->buffer[index] = NULL;
-	*need_free = log->need_free & (1 << index);
-	log->need_free &= ~(1 << index);
-	log->tail++;
-
-	return p;
-}
-
 /*
  * Allow the user to read back any error, warning or informational messages.
- * Only one message is returned for each read(2) call.
  */
 static ssize_t fscontext_read(struct file *file,
 			      char __user *_buf, size_t len, loff_t *pos)
 {
 	struct fs_context *fc = file->private_data;
-	ssize_t err;
-	const char *p __free(kfree) = NULL, *message;
+	struct fc_log *log = fc->log;
+	unsigned int logsize = ARRAY_SIZE(log->buffer);
+	ssize_t ret;
+	char *p;
 	bool need_free;
-	int n;
+	int index, n;
 
-	err = mutex_lock_interruptible(&fc->uapi_mutex);
-	if (err < 0)
-		return err;
-	message = fetch_message_locked(fc->log.log, len, &need_free);
+	ret = mutex_lock_interruptible(&fc->uapi_mutex);
+	if (ret < 0)
+		return ret;
+
+	if (log->head == log->tail) {
+		mutex_unlock(&fc->uapi_mutex);
+		return -ENODATA;
+	}
+
+	index = log->tail & (logsize - 1);
+	p = log->buffer[index];
+	need_free = log->need_free & (1 << index);
+	log->buffer[index] = NULL;
+	log->need_free &= ~(1 << index);
+	log->tail++;
 	mutex_unlock(&fc->uapi_mutex);
-	if (IS_ERR(message))
-		return PTR_ERR(message);
 
+	ret = -EMSGSIZE;
+	n = strlen(p);
+	if (n > len)
+		goto err_free;
+	ret = -EFAULT;
+	if (copy_to_user(_buf, p, n) != 0)
+		goto err_free;
+	ret = n;
+
+err_free:
 	if (need_free)
-		p = message;
-
-	n = strlen(message);
-	if (copy_to_user(_buf, message, n))
-		return -EFAULT;
-	return n;
+		kfree(p);
+	return ret;
 }
 
 static int fscontext_release(struct inode *inode, struct file *file)
@@ -103,11 +97,11 @@ static int fscontext_create_fd(struct fs_context *fc, unsigned int o_flags)
 
 static int fscontext_alloc_log(struct fs_context *fc)
 {
-	fc->log.log = kzalloc(sizeof(*fc->log.log), GFP_KERNEL);
-	if (!fc->log.log)
+	fc->log = kzalloc(sizeof(*fc->log), GFP_KERNEL);
+	if (!fc->log)
 		return -ENOMEM;
-	refcount_set(&fc->log.log->usage, 1);
-	fc->log.log->owner = fc->fs_type->owner;
+	refcount_set(&fc->log->usage, 1);
+	fc->log->owner = fc->fs_type->owner;
 	return 0;
 }
 
@@ -327,7 +321,6 @@ SYSCALL_DEFINE5(fsconfig,
 	struct fs_context *fc;
 	struct fd f;
 	int ret;
-	int lookup_flags = 0;
 
 	struct fs_parameter param = {
 		.type	= fs_value_is_undefined,
@@ -416,12 +409,19 @@ SYSCALL_DEFINE5(fsconfig,
 			goto out_key;
 		}
 		break;
-	case FSCONFIG_SET_PATH_EMPTY:
-		lookup_flags = LOOKUP_EMPTY;
-		fallthrough;
 	case FSCONFIG_SET_PATH:
 		param.type = fs_value_is_filename;
-		param.name = getname_flags(_value, lookup_flags, NULL);
+		param.name = getname_flags(_value, 0, NULL);
+		if (IS_ERR(param.name)) {
+			ret = PTR_ERR(param.name);
+			goto out_key;
+		}
+		param.dirfd = aux;
+		param.size = strlen(param.name->name);
+		break;
+	case FSCONFIG_SET_PATH_EMPTY:
+		param.type = fs_value_is_filename_empty;
+		param.name = getname_flags(_value, LOOKUP_EMPTY, NULL);
 		if (IS_ERR(param.name)) {
 			ret = PTR_ERR(param.name);
 			goto out_key;

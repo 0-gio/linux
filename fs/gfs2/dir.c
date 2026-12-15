@@ -60,7 +60,6 @@
 #include <linux/crc32.h>
 #include <linux/vmalloc.h>
 #include <linux/bio.h>
-#include <linux/log2.h>
 
 #include "gfs2.h"
 #include "incore.h"
@@ -73,6 +72,9 @@
 #include "trans.h"
 #include "bmap.h"
 #include "util.h"
+
+#define IS_LEAF     1 /* Hashed (leaf) directory */
+#define IS_DINODE   2 /* Linear (stuffed dinode block) directory */
 
 #define MAX_RA_BLOCKS 32 /* max read-ahead blocks */
 
@@ -160,7 +162,7 @@ static int gfs2_dir_write_data(struct gfs2_inode *ip, const char *buf,
 	unsigned int o;
 	int copied = 0;
 	int error = 0;
-	bool new = false;
+	int new = 0;
 
 	if (!size)
 		return 0;
@@ -173,7 +175,7 @@ static int gfs2_dir_write_data(struct gfs2_inode *ip, const char *buf,
 		return -EINVAL;
 
 	if (gfs2_is_stuffed(ip)) {
-		error = gfs2_unstuff_dinode(ip);
+		error = gfs2_unstuff_dinode(ip, NULL);
 		if (error)
 			return error;
 	}
@@ -190,9 +192,9 @@ static int gfs2_dir_write_data(struct gfs2_inode *ip, const char *buf,
 			amount = sdp->sd_sb.sb_bsize - o;
 
 		if (!extlen) {
-			extlen = 1;
-			error = gfs2_alloc_extent(&ip->i_inode, lblock, &dblock,
-						  &extlen, &new);
+			new = 1;
+			error = gfs2_extent_map(&ip->i_inode, lblock, &new,
+						&dblock, &extlen);
 			if (error)
 				goto fail;
 			error = -EIO;
@@ -287,14 +289,15 @@ static int gfs2_dir_read_data(struct gfs2_inode *ip, __be64 *buf,
 	while (copied < size) {
 		unsigned int amount;
 		struct buffer_head *bh;
+		int new;
 
 		amount = size - copied;
 		if (amount > sdp->sd_sb.sb_bsize - o)
 			amount = sdp->sd_sb.sb_bsize - o;
 
 		if (!extlen) {
-			extlen = 32;
-			error = gfs2_get_extent(&ip->i_inode, lblock,
+			new = 0;
+			error = gfs2_extent_map(&ip->i_inode, lblock, &new,
 						&dblock, &extlen);
 			if (error || !dblock)
 				goto fail;
@@ -354,7 +357,7 @@ static __be64 *gfs2_dir_get_hash_table(struct gfs2_inode *ip)
 
 	hc = kmalloc(hsize, GFP_NOFS | __GFP_NOWARN);
 	if (hc == NULL)
-		hc = __vmalloc(hsize, GFP_NOFS);
+		hc = __vmalloc(hsize, GFP_NOFS, PAGE_KERNEL);
 
 	if (hc == NULL)
 		return ERR_PTR(-ENOMEM);
@@ -563,18 +566,15 @@ static struct gfs2_dirent *gfs2_dirent_scan(struct inode *inode, void *buf,
 	int ret = 0;
 
 	ret = gfs2_dirent_offset(GFS2_SB(inode), buf);
-	if (ret < 0) {
-		gfs2_consist_inode(GFS2_I(inode));
-		return ERR_PTR(-EIO);
-	}
+	if (ret < 0)
+		goto consist_inode;
+
 	offset = ret;
 	prev = NULL;
 	dent = buf + offset;
 	size = be16_to_cpu(dent->de_rec_len);
-	if (gfs2_check_dirent(GFS2_SB(inode), dent, offset, size, len, 1)) {
-		gfs2_consist_inode(GFS2_I(inode));
-		return ERR_PTR(-EIO);
-	}
+	if (gfs2_check_dirent(GFS2_SB(inode), dent, offset, size, len, 1))
+		goto consist_inode;
 	do {
 		ret = scan(dent, name, opaque);
 		if (ret)
@@ -586,10 +586,8 @@ static struct gfs2_dirent *gfs2_dirent_scan(struct inode *inode, void *buf,
 		dent = buf + offset;
 		size = be16_to_cpu(dent->de_rec_len);
 		if (gfs2_check_dirent(GFS2_SB(inode), dent, offset, size,
-				      len, 0)) {
-			gfs2_consist_inode(GFS2_I(inode));
-			return ERR_PTR(-EIO);
-		}
+				      len, 0))
+			goto consist_inode;
 	} while(1);
 
 	switch(ret) {
@@ -603,6 +601,10 @@ static struct gfs2_dirent *gfs2_dirent_scan(struct inode *inode, void *buf,
 		BUG_ON(ret > 0);
 		return ERR_PTR(ret);
 	}
+
+consist_inode:
+	gfs2_consist_inode(GFS2_I(inode));
+	return ERR_PTR(-EIO);
 }
 
 static int dirent_check_reclen(struct gfs2_inode *dip,
@@ -611,16 +613,14 @@ static int dirent_check_reclen(struct gfs2_inode *dip,
 	const void *ptr = d;
 	u16 rec_len = be16_to_cpu(d->de_rec_len);
 
-	if (unlikely(rec_len < sizeof(struct gfs2_dirent))) {
-		gfs2_consist_inode(dip);
-		return -EIO;
-	}
+	if (unlikely(rec_len < sizeof(struct gfs2_dirent)))
+		goto broken;
 	ptr += rec_len;
 	if (ptr < end_p)
 		return rec_len;
 	if (ptr == end_p)
 		return -ENOENT;
-
+broken:
 	gfs2_consist_inode(dip);
 	return -EIO;
 }
@@ -773,13 +773,14 @@ static int get_leaf(struct gfs2_inode *dip, u64 leaf_no,
 /**
  * get_leaf_nr - Get a leaf number associated with the index
  * @dip: The GFS2 inode
- * @index: hash table index of the targeted leaf
- * @leaf_out: Resulting leaf block number
+ * @index:
+ * @leaf_out:
  *
  * Returns: 0 on success, error code otherwise
  */
 
-static int get_leaf_nr(struct gfs2_inode *dip, u32 index, u64 *leaf_out)
+static int get_leaf_nr(struct gfs2_inode *dip, u32 index,
+		       u64 *leaf_out)
 {
 	__be64 *hash;
 	int error;
@@ -900,7 +901,7 @@ static struct gfs2_leaf *new_leaf(struct inode *inode, struct buffer_head **pbh,
 
 /**
  * dir_make_exhash - Convert a stuffed directory into an ExHash directory
- * @inode: The directory inode to be converted to exhash
+ * @dip: The GFS2 inode
  *
  * Returns: 0 on success, error code otherwise
  */
@@ -913,6 +914,7 @@ static int dir_make_exhash(struct inode *inode)
 	struct qstr args;
 	struct buffer_head *bh, *dibh;
 	struct gfs2_leaf *leaf;
+	int y;
 	u32 x;
 	__be64 *lp;
 	u64 bn;
@@ -979,7 +981,9 @@ static int dir_make_exhash(struct inode *inode)
 	i_size_write(inode, sdp->sd_sb.sb_bsize / 2);
 	gfs2_add_inode_blocks(&dip->i_inode, 1);
 	dip->i_diskflags |= GFS2_DIF_EXHASH;
-	dip->i_depth = ilog2(sdp->sd_hash_ptrs);
+
+	for (x = sdp->sd_hash_ptrs, y = -1; x; x >>= 1, y++) ;
+	dip->i_depth = y;
 
 	gfs2_dinode_out(dip, dibh->b_data);
 
@@ -990,8 +994,9 @@ static int dir_make_exhash(struct inode *inode)
 
 /**
  * dir_split_leaf - Split a leaf block into two
- * @inode: The directory inode to be split
- * @name: name of the dirent we're trying to insert
+ * @dip: The GFS2 inode
+ * @index:
+ * @leaf_no:
  *
  * Returns: 0 on success, error code on failure
  */
@@ -1164,7 +1169,7 @@ static int dir_double_exhash(struct gfs2_inode *dip)
 
 	hc2 = kmalloc_array(hsize_bytes, 2, GFP_NOFS | __GFP_NOWARN);
 	if (hc2 == NULL)
-		hc2 = __vmalloc(hsize_bytes * 2, GFP_NOFS);
+		hc2 = __vmalloc(hsize_bytes * 2, GFP_NOFS, PAGE_KERNEL);
 
 	if (!hc2)
 		return -ENOMEM;
@@ -1250,7 +1255,6 @@ static int compare_dents(const void *a, const void *b)
  * @ctx: what to feed the entries to
  * @darr: an array of struct gfs2_dirent pointers to read
  * @entries: the number of entries in darr
- * @sort_start: index of the directory array to start our sort
  * @copied: pointer to int that's non-zero if a entry has been copied out
  *
  * Jump through some hoops to make sure that if there are hash collsions,
@@ -1326,7 +1330,7 @@ static void *gfs2_alloc_sort_buffer(unsigned size)
 	if (size < KMALLOC_MAX_SIZE)
 		ptr = kmalloc(size, GFP_NOFS | __GFP_NOWARN);
 	if (!ptr)
-		ptr = __vmalloc(size, GFP_NOFS);
+		ptr = __vmalloc(size, GFP_NOFS, PAGE_KERNEL);
 	return ptr;
 }
 
@@ -1467,10 +1471,6 @@ out:
 
 /**
  * gfs2_dir_readahead - Issue read-ahead requests for leaf blocks.
- * @inode: the directory inode
- * @hsize: hash table size
- * @index: index into the hash table
- * @f_ra: read-ahead parameters
  *
  * Note: we can't calculate each index like dir_e_read can because we don't
  * have the leaf, and therefore we don't have the depth, and therefore we
@@ -1520,9 +1520,8 @@ static void gfs2_dir_readahead(struct inode *inode, unsigned hsize, u32 index,
 
 /**
  * dir_e_read - Reads the entries from a directory into a filldir buffer
- * @inode: the directory inode
+ * @dip: dinode pointer
  * @ctx: actor to feed the entries to
- * @f_ra: read-ahead parameters
  *
  * Returns: errno
  */
@@ -1631,7 +1630,7 @@ out:
 
 /**
  * gfs2_dir_search - Search a directory
- * @dir: The GFS2 directory inode
+ * @dip: The GFS2 dir inode
  * @name: The name we are looking up
  * @fail_on_exist: Fail if the name exists rather than looking it up
  *
@@ -1868,7 +1867,7 @@ int gfs2_dir_add(struct inode *inode, const struct qstr *name,
 /**
  * gfs2_dir_del - Delete a directory entry
  * @dip: The GFS2 inode
- * @dentry: The directory entry we want to delete
+ * @filename: The filename
  *
  * Returns: 0 on success, error code on failure
  */
@@ -1922,10 +1921,9 @@ int gfs2_dir_del(struct gfs2_inode *dip, const struct dentry *dentry)
 
 /**
  * gfs2_dir_mvino - Change inode number of directory entry
- * @dip: The GFS2 directory inode
- * @filename: the filename to be moved
- * @nip: the new GFS2 inode
- * @new_type: the de_type of the new dirent
+ * @dip: The GFS2 inode
+ * @filename:
+ * @new_inode:
  *
  * This routine changes the inode number of a directory entry.  It's used
  * by rename to change ".." when a directory is moved.
@@ -1965,7 +1963,7 @@ int gfs2_dir_mvino(struct gfs2_inode *dip, const struct qstr *filename,
  * @len: the number of pointers to this leaf
  * @leaf_no: the leaf number
  * @leaf_bh: buffer_head for the starting leaf
- * @last_dealloc: 1 if this is the final dealloc for the leaf, else 0
+ * last_dealloc: 1 if this is the final dealloc for the leaf, else 0
  *
  * Returns: errno
  */
@@ -1992,7 +1990,8 @@ static int leaf_dealloc(struct gfs2_inode *dip, u32 index, u32 len,
 
 	ht = kzalloc(size, GFP_NOFS | __GFP_NOWARN);
 	if (ht == NULL)
-		ht = __vmalloc(size, GFP_NOFS | __GFP_NOWARN | __GFP_ZERO);
+		ht = __vmalloc(size, GFP_NOFS | __GFP_NOWARN | __GFP_ZERO,
+			       PAGE_KERNEL);
 	if (!ht)
 		return -ENOMEM;
 
@@ -2032,8 +2031,7 @@ static int leaf_dealloc(struct gfs2_inode *dip, u32 index, u32 len,
 
 	error = gfs2_trans_begin(sdp,
 			rg_blocks + (DIV_ROUND_UP(size, sdp->sd_jbsize) + 1) +
-			RES_DINODE + RES_STATFS + RES_QUOTA, RES_DINODE +
-				 l_blocks);
+			RES_DINODE + RES_STATFS + RES_QUOTA, l_blocks);
 	if (error)
 		goto out_rg_gunlock;
 
@@ -2147,8 +2145,8 @@ out:
 
 /**
  * gfs2_diradd_alloc_required - find if adding entry will require an allocation
- * @inode: the directory inode being written to
- * @name: the filename that's going to be added
+ * @ip: the file being written to
+ * @filname: the filename that's going to be added
  * @da: The structure to return dir alloc info
  *
  * Returns: 0 if ok, -ve on error

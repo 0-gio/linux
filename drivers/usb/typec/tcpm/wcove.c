@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/*
+/**
  * typec_wcove.c - WhiskeyCove PMIC USB Type-C PHY driver
  *
  * Copyright (C) 2017 Intel Corporation
@@ -356,8 +356,7 @@ static int wcove_set_pd_rx(struct tcpc_dev *tcpc, bool on)
 
 static int wcove_pd_transmit(struct tcpc_dev *tcpc,
 			     enum tcpm_transmit_type type,
-			     const struct pd_message *msg,
-			     unsigned int negotiated_rev)
+			     const struct pd_message *msg)
 {
 	struct wcove_typec *wcove = tcpc_to_wcove(tcpc);
 	unsigned int info = 0;
@@ -444,11 +443,9 @@ static int wcove_start_toggling(struct tcpc_dev *tcpc,
 	return regmap_write(wcove->regmap, USBC_CONTROL1, usbc_ctrl);
 }
 
-static int wcove_read_rx_buffer(struct wcove_typec *wcove,
-				struct pd_message *msg)
+static int wcove_read_rx_buffer(struct wcove_typec *wcove, void *msg)
 {
-	unsigned int info, val, len;
-	u8 *buf = (u8 *)msg;
+	unsigned int info;
 	int ret;
 	int i;
 
@@ -456,13 +453,12 @@ static int wcove_read_rx_buffer(struct wcove_typec *wcove,
 	if (ret)
 		return ret;
 
-	len = min(USBC_RXINFO_RXBYTES(info), sizeof(*msg));
+	/* FIXME: Check that USBC_RXINFO_RXBYTES(info) matches the header */
 
-	for (i = 0; i < len; i++) {
-		ret = regmap_read(wcove->regmap, USBC_RX_DATA + i, &val);
+	for (i = 0; i < USBC_RXINFO_RXBYTES(info); i++) {
+		ret = regmap_read(wcove->regmap, USBC_RX_DATA + i, msg + i);
 		if (ret)
 			return ret;
-		buf[i] = val;
 	}
 
 	return regmap_write(wcove->regmap, USBC_RXSTATUS,
@@ -621,6 +617,10 @@ static int wcove_typec_probe(struct platform_device *pdev)
 	wcove->regmap = pmic->regmap;
 
 	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
+
+	irq = regmap_irq_get_virq(pmic->irq_chip_data_chgr, irq);
 	if (irq < 0)
 		return irq;
 

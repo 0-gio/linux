@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Copyright (C) B.A.T.M.A.N. contributors:
+/* Copyright (C) 2011-2019  B.A.T.M.A.N. contributors:
  *
  * Simon Wunderlich
  */
@@ -25,8 +25,10 @@
 #include <linux/lockdep.h>
 #include <linux/netdevice.h>
 #include <linux/netlink.h>
+#include <linux/preempt.h>
 #include <linux/rculist.h>
 #include <linux/rcupdate.h>
+#include <linux/seq_file.h>
 #include <linux/skbuff.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -162,9 +164,6 @@ static void batadv_backbone_gw_release(struct kref *ref)
  */
 static void batadv_backbone_gw_put(struct batadv_bla_backbone_gw *backbone_gw)
 {
-	if (!backbone_gw)
-		return;
-
 	kref_put(&backbone_gw->refcount, batadv_backbone_gw_release);
 }
 
@@ -200,9 +199,6 @@ static void batadv_claim_release(struct kref *ref)
  */
 static void batadv_claim_put(struct batadv_bla_claim *claim)
 {
-	if (!claim)
-		return;
-
 	kref_put(&claim->refcount, batadv_claim_release);
 }
 
@@ -317,8 +313,8 @@ batadv_bla_del_backbone_claims(struct batadv_bla_backbone_gw *backbone_gw)
 			if (claim->backbone_gw != backbone_gw)
 				continue;
 
-			hlist_del_rcu(&claim->hash_entry);
 			batadv_claim_put(claim);
+			hlist_del_rcu(&claim->hash_entry);
 		}
 		spin_unlock_bh(list_lock);
 	}
@@ -355,14 +351,12 @@ static void batadv_bla_send_claim(struct batadv_priv *bat_priv, u8 *mac,
 	       sizeof(local_claim_dest));
 	local_claim_dest.type = claimtype;
 
-	soft_iface = READ_ONCE(primary_if->soft_iface);
-	if (!soft_iface)
-		goto out;
+	soft_iface = primary_if->soft_iface;
 
 	skb = arp_create(ARPOP_REPLY, ETH_P_ARP,
 			 /* IP DST: 0.0.0.0 */
 			 zeroip,
-			 soft_iface,
+			 primary_if->soft_iface,
 			 /* IP SRC: 0.0.0.0 */
 			 zeroip,
 			 /* Ethernet DST: Broadcast */
@@ -403,7 +397,7 @@ static void batadv_bla_send_claim(struct batadv_priv *bat_priv, u8 *mac,
 		break;
 	case BATADV_CLAIM_TYPE_ANNOUNCE:
 		/* announcement frame
-		 * set HW SRC to the special mac containing the crc
+		 * set HW SRC to the special mac containg the crc
 		 */
 		ether_addr_copy(hw_src, mac);
 		batadv_dbg(BATADV_DBG_BLA, bat_priv,
@@ -445,9 +439,13 @@ static void batadv_bla_send_claim(struct batadv_priv *bat_priv, u8 *mac,
 	batadv_add_counter(bat_priv, BATADV_CNT_RX_BYTES,
 			   skb->len + ETH_HLEN);
 
-	netif_rx_any_context(skb);
+	if (in_interrupt())
+		netif_rx(skb);
+	else
+		netif_rx_ni(skb);
 out:
-	batadv_hardif_put(primary_if);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
 }
 
 /**
@@ -511,12 +509,12 @@ batadv_bla_get_backbone_gw(struct batadv_priv *bat_priv, u8 *orig,
 		return NULL;
 
 	entry->vid = vid;
-	WRITE_ONCE(entry->lasttime, jiffies);
+	entry->lasttime = jiffies;
 	entry->crc = BATADV_BLA_CRC_INIT;
 	entry->bat_priv = bat_priv;
 	spin_lock_init(&entry->crc_lock);
-	entry->state = BATADV_BLA_BACKBONE_GW_SYNCED;
-	entry->wait_periods = 0;
+	atomic_set(&entry->request_sent, 0);
+	atomic_set(&entry->wait_periods, 0);
 	ether_addr_copy(entry->orig, orig);
 	INIT_WORK(&entry->report_work, batadv_bla_loopdetect_report);
 	kref_init(&entry->refcount);
@@ -545,13 +543,9 @@ batadv_bla_get_backbone_gw(struct batadv_priv *bat_priv, u8 *orig,
 		batadv_bla_send_announce(bat_priv, entry);
 
 		/* this will be decreased in the worker thread */
-		spin_lock_bh(&bat_priv->bla.num_requests_lock);
-		if (entry->state == BATADV_BLA_BACKBONE_GW_SYNCED) {
-			entry->state = BATADV_BLA_BACKBONE_GW_UNSYNCED;
-			entry->wait_periods = BATADV_BLA_WAIT_PERIODS;
-			atomic_inc(&bat_priv->bla.num_requests);
-		}
-		spin_unlock_bh(&bat_priv->bla.num_requests_lock);
+		atomic_inc(&entry->request_sent);
+		atomic_set(&entry->wait_periods, BATADV_BLA_WAIT_PERIODS);
+		atomic_inc(&bat_priv->bla.num_requests);
 	}
 
 	return entry;
@@ -579,7 +573,7 @@ batadv_bla_update_own_backbone_gw(struct batadv_priv *bat_priv,
 	if (unlikely(!backbone_gw))
 		return;
 
-	WRITE_ONCE(backbone_gw->lasttime, jiffies);
+	backbone_gw->lasttime = jiffies;
 	batadv_backbone_gw_put(backbone_gw);
 }
 
@@ -654,12 +648,10 @@ static void batadv_bla_send_request(struct batadv_bla_backbone_gw *backbone_gw)
 			      backbone_gw->vid, BATADV_CLAIM_TYPE_REQUEST);
 
 	/* no local broadcasts should be sent or received, for now. */
-	spin_lock_bh(&backbone_gw->bat_priv->bla.num_requests_lock);
-	if (backbone_gw->state == BATADV_BLA_BACKBONE_GW_SYNCED) {
-		backbone_gw->state = BATADV_BLA_BACKBONE_GW_UNSYNCED;
+	if (!atomic_read(&backbone_gw->request_sent)) {
 		atomic_inc(&backbone_gw->bat_priv->bla.num_requests);
+		atomic_set(&backbone_gw->request_sent, 1);
 	}
-	spin_unlock_bh(&backbone_gw->bat_priv->bla.num_requests_lock);
 }
 
 /**
@@ -713,7 +705,7 @@ static void batadv_bla_add_claim(struct batadv_priv *bat_priv,
 		ether_addr_copy(claim->addr, mac);
 		spin_lock_init(&claim->backbone_lock);
 		claim->vid = vid;
-		WRITE_ONCE(claim->lasttime, jiffies);
+		claim->lasttime = jiffies;
 		kref_get(&backbone_gw->refcount);
 		claim->backbone_gw = backbone_gw;
 		kref_init(&claim->refcount);
@@ -730,12 +722,11 @@ static void batadv_bla_add_claim(struct batadv_priv *bat_priv,
 
 		if (unlikely(hash_added != 0)) {
 			/* only local changes happened. */
-			batadv_backbone_gw_put(backbone_gw);
 			kfree(claim);
 			return;
 		}
 	} else {
-		WRITE_ONCE(claim->lasttime, jiffies);
+		claim->lasttime = jiffies;
 		if (claim->backbone_gw == backbone_gw)
 			/* no need to register a new backbone */
 			goto claim_free_ref;
@@ -768,7 +759,7 @@ static void batadv_bla_add_claim(struct batadv_priv *bat_priv,
 	spin_lock_bh(&backbone_gw->crc_lock);
 	backbone_gw->crc ^= crc16(0, claim->addr, ETH_ALEN);
 	spin_unlock_bh(&backbone_gw->crc_lock);
-	WRITE_ONCE(backbone_gw->lasttime, jiffies);
+	backbone_gw->lasttime = jiffies;
 
 claim_free_ref:
 	batadv_claim_put(claim);
@@ -857,8 +848,8 @@ static bool batadv_handle_announce(struct batadv_priv *bat_priv, u8 *an_addr,
 		return true;
 
 	/* handle as ANNOUNCE frame */
-	WRITE_ONCE(backbone_gw->lasttime, jiffies);
-	crc = ntohs(*((__force __be16 *)(&an_addr[4])));
+	backbone_gw->lasttime = jiffies;
+	crc = ntohs(*((__be16 *)(&an_addr[4])));
 
 	batadv_dbg(BATADV_DBG_BLA, bat_priv,
 		   "%s(): ANNOUNCE vid %d (sent by %pM)... CRC = %#.4x\n",
@@ -880,12 +871,10 @@ static bool batadv_handle_announce(struct batadv_priv *bat_priv, u8 *an_addr,
 		/* if we have sent a request and the crc was OK,
 		 * we can allow traffic again.
 		 */
-		spin_lock_bh(&bat_priv->bla.num_requests_lock);
-		if (backbone_gw->state == BATADV_BLA_BACKBONE_GW_UNSYNCED) {
-			backbone_gw->state = BATADV_BLA_BACKBONE_GW_SYNCED;
+		if (atomic_read(&backbone_gw->request_sent)) {
 			atomic_dec(&backbone_gw->bat_priv->bla.num_requests);
+			atomic_set(&backbone_gw->request_sent, 0);
 		}
-		spin_unlock_bh(&bat_priv->bla.num_requests_lock);
 	}
 
 	batadv_backbone_gw_put(backbone_gw);
@@ -1008,7 +997,7 @@ static bool batadv_handle_claim(struct batadv_priv *bat_priv,
  * @hw_dst: the Hardware destination in the ARP Header
  * @ethhdr: pointer to the Ethernet header of the claim frame
  *
- * checks if it is a claim packet and if it's on the same group.
+ * checks if it is a claim packet and if its on the same group.
  * This function also applies the group ID of the sender
  * if it is in the same mesh.
  *
@@ -1056,7 +1045,7 @@ static int batadv_check_claim_group(struct batadv_priv *bat_priv,
 	/* lets see if this originator is in our mesh */
 	orig_node = batadv_orig_hash_find(bat_priv, backbone_addr);
 
-	/* don't accept claims from gateways which are not in
+	/* dont accept claims from gateways which are not in
 	 * the same mesh or group.
 	 */
 	if (!orig_node)
@@ -1233,7 +1222,6 @@ static void batadv_bla_purge_backbone_gw(struct batadv_priv *bat_priv, int now)
 	struct hlist_head *head;
 	struct batadv_hashtable *hash;
 	spinlock_t *list_lock;	/* protects write access to the hash lists */
-	bool purged;
 	int i;
 
 	hash = bat_priv->bla.backbone_hash;
@@ -1244,49 +1232,30 @@ static void batadv_bla_purge_backbone_gw(struct batadv_priv *bat_priv, int now)
 		head = &hash->table[i];
 		list_lock = &hash->list_locks[i];
 
-		do {
-			purged = false;
+		spin_lock_bh(list_lock);
+		hlist_for_each_entry_safe(backbone_gw, node_tmp,
+					  head, hash_entry) {
+			if (now)
+				goto purge_now;
+			if (!batadv_has_timed_out(backbone_gw->lasttime,
+						  BATADV_BLA_BACKBONE_TIMEOUT))
+				continue;
 
-			spin_lock_bh(list_lock);
-			hlist_for_each_entry_safe(backbone_gw, node_tmp,
-						  head, hash_entry) {
-				if (now)
-					goto purge_now;
-				if (!batadv_has_timed_out(READ_ONCE(backbone_gw->lasttime),
-							  BATADV_BLA_BACKBONE_TIMEOUT))
-					continue;
-
-				batadv_dbg(BATADV_DBG_BLA, backbone_gw->bat_priv,
-					   "%s(): backbone gw %pM timed out\n",
-					   __func__, backbone_gw->orig);
+			batadv_dbg(BATADV_DBG_BLA, backbone_gw->bat_priv,
+				   "%s(): backbone gw %pM timed out\n",
+				   __func__, backbone_gw->orig);
 
 purge_now:
-				purged = true;
+			/* don't wait for the pending request anymore */
+			if (atomic_read(&backbone_gw->request_sent))
+				atomic_dec(&bat_priv->bla.num_requests);
 
-				/* don't wait for the pending request anymore */
-				spin_lock_bh(&bat_priv->bla.num_requests_lock);
-				if (backbone_gw->state == BATADV_BLA_BACKBONE_GW_UNSYNCED)
-					atomic_dec(&bat_priv->bla.num_requests);
+			batadv_bla_del_backbone_claims(backbone_gw);
 
-				backbone_gw->state = BATADV_BLA_BACKBONE_GW_STOPPED;
-				spin_unlock_bh(&bat_priv->bla.num_requests_lock);
-
-				batadv_bla_del_backbone_claims(backbone_gw);
-
-				hlist_del_rcu(&backbone_gw->hash_entry);
-				break;
-			}
-			spin_unlock_bh(list_lock);
-
-			if (purged) {
-				/* reference for pending report_work */
-				if (cancel_work_sync(&backbone_gw->report_work))
-					batadv_backbone_gw_put(backbone_gw);
-
-				/* reference for hash_entry */
-				batadv_backbone_gw_put(backbone_gw);
-			}
-		} while (purged);
+			hlist_del_rcu(&backbone_gw->hash_entry);
+			batadv_backbone_gw_put(backbone_gw);
+		}
+		spin_unlock_bh(list_lock);
 	}
 }
 
@@ -1318,13 +1287,6 @@ static void batadv_bla_purge_claims(struct batadv_priv *bat_priv,
 
 		rcu_read_lock();
 		hlist_for_each_entry_rcu(claim, head, hash_entry) {
-			/* only purge claims not currently in the process of being released.
-			 * Such claims could otherwise have a NULL-ptr backbone_gw set because
-			 * they already went through batadv_claim_release()
-			 */
-			if (!kref_get_unless_zero(&claim->refcount))
-				continue;
-
 			backbone_gw = batadv_bla_claim_get_backbone_gw(claim);
 			if (now)
 				goto purge_now;
@@ -1333,7 +1295,7 @@ static void batadv_bla_purge_claims(struct batadv_priv *bat_priv,
 						primary_if->net_dev->dev_addr))
 				goto skip;
 
-			if (!batadv_has_timed_out(READ_ONCE(claim->lasttime),
+			if (!batadv_has_timed_out(claim->lasttime,
 						  BATADV_BLA_CLAIM_TIMEOUT))
 				goto skip;
 
@@ -1350,7 +1312,6 @@ purge_now:
 					      claim->addr, claim->vid);
 skip:
 			batadv_backbone_gw_put(backbone_gw);
-			batadv_claim_put(claim);
 		}
 		rcu_read_unlock();
 	}
@@ -1493,7 +1454,7 @@ static void batadv_bla_periodic_work(struct work_struct *work)
 		eth_random_addr(bat_priv->bla.loopdetect_addr);
 		bat_priv->bla.loopdetect_addr[0] = 0xba;
 		bat_priv->bla.loopdetect_addr[1] = 0xbe;
-		WRITE_ONCE(bat_priv->bla.loopdetect_lasttime, jiffies);
+		bat_priv->bla.loopdetect_lasttime = jiffies;
 		atomic_set(&bat_priv->bla.loopdetect_next,
 			   BATADV_BLA_LOOPDETECT_PERIODS);
 
@@ -1514,14 +1475,14 @@ static void batadv_bla_periodic_work(struct work_struct *work)
 						primary_if->net_dev->dev_addr))
 				continue;
 
-			WRITE_ONCE(backbone_gw->lasttime, jiffies);
+			backbone_gw->lasttime = jiffies;
 
 			batadv_bla_send_announce(bat_priv, backbone_gw);
 			if (send_loopdetect)
 				batadv_bla_send_loopdetect(bat_priv,
 							   backbone_gw);
 
-			/* state is only set to unsynced after creation to avoid
+			/* request_sent is only set after creation to avoid
 			 * problems when we are not yet known as backbone gw
 			 * in the backbone.
 			 *
@@ -1530,26 +1491,20 @@ static void batadv_bla_periodic_work(struct work_struct *work)
 			 * some grace time.
 			 */
 
-			spin_lock_bh(&bat_priv->bla.num_requests_lock);
-			if (backbone_gw->state != BATADV_BLA_BACKBONE_GW_UNSYNCED)
-				goto unlock_next;
+			if (atomic_read(&backbone_gw->request_sent) == 0)
+				continue;
 
-			if (backbone_gw->wait_periods > 0)
-				backbone_gw->wait_periods--;
+			if (!atomic_dec_and_test(&backbone_gw->wait_periods))
+				continue;
 
-			if (backbone_gw->wait_periods > 0)
-				goto unlock_next;
-
-			backbone_gw->state = BATADV_BLA_BACKBONE_GW_SYNCED;
 			atomic_dec(&backbone_gw->bat_priv->bla.num_requests);
-
-unlock_next:
-			spin_unlock_bh(&bat_priv->bla.num_requests_lock);
+			atomic_set(&backbone_gw->request_sent, 0);
 		}
 		rcu_read_unlock();
 	}
 out:
-	batadv_hardif_put(primary_if);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
 
 	queue_delayed_work(batadv_event_workqueue, &bat_priv->bla.work,
 			   msecs_to_jiffies(BATADV_BLA_PERIOD_LENGTH));
@@ -1862,7 +1817,8 @@ void batadv_bla_free(struct batadv_priv *bat_priv)
 		batadv_hash_destroy(bat_priv->bla.backbone_hash);
 		bat_priv->bla.backbone_hash = NULL;
 	}
-	batadv_hardif_put(primary_if);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
 }
 
 /**
@@ -1873,7 +1829,7 @@ void batadv_bla_free(struct batadv_priv *bat_priv)
  * @vid: the VLAN ID of the frame
  *
  * Checks if this packet is a loop detect frame which has been sent by us,
- * throws an uevent and logs the event if that is the case.
+ * throw an uevent and log the event if that is the case.
  *
  * Return: true if it is a loop detect frame which is to be dropped, false
  * otherwise.
@@ -1899,7 +1855,7 @@ batadv_bla_loopdetect_check(struct batadv_priv *bat_priv, struct sk_buff *skb,
 	/* If the packet came too late, don't forward it on the mesh
 	 * but don't consider that as loop. It might be a coincidence.
 	 */
-	if (batadv_has_timed_out(READ_ONCE(bat_priv->bla.loopdetect_lasttime),
+	if (batadv_has_timed_out(bat_priv->bla.loopdetect_lasttime,
 				 BATADV_BLA_LOOPDETECT_TIMEOUT))
 		return true;
 
@@ -1911,7 +1867,7 @@ batadv_bla_loopdetect_check(struct batadv_priv *bat_priv, struct sk_buff *skb,
 
 	ret = queue_work(batadv_event_workqueue, &backbone_gw->report_work);
 
-	/* backbone_gw is unreferenced in the report work function
+	/* backbone_gw is unreferenced in the report work function function
 	 * if queue_work() call was successful
 	 */
 	if (!ret)
@@ -1931,7 +1887,7 @@ batadv_bla_loopdetect_check(struct batadv_priv *bat_priv, struct sk_buff *skb,
  *  * we have to race for a claim
  *  * if the frame is allowed on the LAN
  *
- * In these cases, the skb is further handled by this function
+ * in these cases, the skb is further handled by this function
  *
  * Return: true if handled, otherwise it returns false and the caller shall
  * further process the skb.
@@ -2015,7 +1971,7 @@ bool batadv_bla_rx(struct batadv_priv *bat_priv, struct sk_buff *skb,
 
 	if (own_claim) {
 		/* ... allow it in any case */
-		WRITE_ONCE(claim->lasttime, jiffies);
+		claim->lasttime = jiffies;
 		goto allow;
 	}
 
@@ -2049,8 +2005,10 @@ handled:
 	ret = true;
 
 out:
-	batadv_hardif_put(primary_if);
-	batadv_claim_put(claim);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	if (claim)
+		batadv_claim_put(claim);
 	return ret;
 }
 
@@ -2117,7 +2075,7 @@ bool batadv_bla_tx(struct batadv_priv *bat_priv, struct sk_buff *skb,
 		/* if yes, the client has roamed and we have
 		 * to unclaim it.
 		 */
-		if (batadv_has_timed_out(READ_ONCE(claim->lasttime), 100)) {
+		if (batadv_has_timed_out(claim->lasttime, 100)) {
 			/* only unclaim if the last claim entry is
 			 * older than 100 ms to make sure we really
 			 * have a roaming client here.
@@ -2154,10 +2112,75 @@ allow:
 handled:
 	ret = true;
 out:
-	batadv_hardif_put(primary_if);
-	batadv_claim_put(claim);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	if (claim)
+		batadv_claim_put(claim);
 	return ret;
 }
+
+#ifdef CONFIG_BATMAN_ADV_DEBUGFS
+/**
+ * batadv_bla_claim_table_seq_print_text() - print the claim table in a seq file
+ * @seq: seq file to print on
+ * @offset: not used
+ *
+ * Return: always 0
+ */
+int batadv_bla_claim_table_seq_print_text(struct seq_file *seq, void *offset)
+{
+	struct net_device *net_dev = (struct net_device *)seq->private;
+	struct batadv_priv *bat_priv = netdev_priv(net_dev);
+	struct batadv_hashtable *hash = bat_priv->bla.claim_hash;
+	struct batadv_bla_backbone_gw *backbone_gw;
+	struct batadv_bla_claim *claim;
+	struct batadv_hard_iface *primary_if;
+	struct hlist_head *head;
+	u16 backbone_crc;
+	u32 i;
+	bool is_own;
+	u8 *primary_addr;
+
+	primary_if = batadv_seq_print_text_primary_if_get(seq);
+	if (!primary_if)
+		goto out;
+
+	primary_addr = primary_if->net_dev->dev_addr;
+	seq_printf(seq,
+		   "Claims announced for the mesh %s (orig %pM, group id %#.4x)\n",
+		   net_dev->name, primary_addr,
+		   ntohs(bat_priv->bla.claim_dest.group));
+	seq_puts(seq,
+		 "   Client               VID      Originator        [o] (CRC   )\n");
+	for (i = 0; i < hash->size; i++) {
+		head = &hash->table[i];
+
+		rcu_read_lock();
+		hlist_for_each_entry_rcu(claim, head, hash_entry) {
+			backbone_gw = batadv_bla_claim_get_backbone_gw(claim);
+
+			is_own = batadv_compare_eth(backbone_gw->orig,
+						    primary_addr);
+
+			spin_lock_bh(&backbone_gw->crc_lock);
+			backbone_crc = backbone_gw->crc;
+			spin_unlock_bh(&backbone_gw->crc_lock);
+			seq_printf(seq, " * %pM on %5d by %pM [%c] (%#.4x)\n",
+				   claim->addr, batadv_print_vid(claim->vid),
+				   backbone_gw->orig,
+				   (is_own ? 'x' : ' '),
+				   backbone_crc);
+
+			batadv_backbone_gw_put(backbone_gw);
+		}
+		rcu_read_unlock();
+	}
+out:
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	return 0;
+}
+#endif
 
 /**
  * batadv_bla_claim_dump_entry() - dump one entry of the claim table
@@ -2177,7 +2200,6 @@ batadv_bla_claim_dump_entry(struct sk_buff *msg, u32 portid,
 			    struct batadv_bla_claim *claim)
 {
 	u8 *primary_addr = primary_if->net_dev->dev_addr;
-	struct batadv_bla_backbone_gw *backbone_gw;
 	u16 backbone_crc;
 	bool is_own;
 	void *hdr;
@@ -2193,35 +2215,32 @@ batadv_bla_claim_dump_entry(struct sk_buff *msg, u32 portid,
 
 	genl_dump_check_consistent(cb, hdr);
 
-	backbone_gw = batadv_bla_claim_get_backbone_gw(claim);
+	is_own = batadv_compare_eth(claim->backbone_gw->orig,
+				    primary_addr);
 
-	is_own = batadv_compare_eth(backbone_gw->orig, primary_addr);
-
-	spin_lock_bh(&backbone_gw->crc_lock);
-	backbone_crc = backbone_gw->crc;
-	spin_unlock_bh(&backbone_gw->crc_lock);
+	spin_lock_bh(&claim->backbone_gw->crc_lock);
+	backbone_crc = claim->backbone_gw->crc;
+	spin_unlock_bh(&claim->backbone_gw->crc_lock);
 
 	if (is_own)
 		if (nla_put_flag(msg, BATADV_ATTR_BLA_OWN)) {
 			genlmsg_cancel(msg, hdr);
-			goto put_backbone_gw;
+			goto out;
 		}
 
 	if (nla_put(msg, BATADV_ATTR_BLA_ADDRESS, ETH_ALEN, claim->addr) ||
 	    nla_put_u16(msg, BATADV_ATTR_BLA_VID, claim->vid) ||
 	    nla_put(msg, BATADV_ATTR_BLA_BACKBONE, ETH_ALEN,
-		    backbone_gw->orig) ||
+		    claim->backbone_gw->orig) ||
 	    nla_put_u16(msg, BATADV_ATTR_BLA_CRC,
 			backbone_crc)) {
 		genlmsg_cancel(msg, hdr);
-		goto put_backbone_gw;
+		goto out;
 	}
 
 	genlmsg_end(msg, hdr);
 	ret = 0;
 
-put_backbone_gw:
-	batadv_backbone_gw_put(backbone_gw);
 out:
 	return ret;
 }
@@ -2324,12 +2343,80 @@ int batadv_bla_claim_dump(struct sk_buff *msg, struct netlink_callback *cb)
 	ret = msg->len;
 
 out:
-	batadv_hardif_put(primary_if);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
 
-	dev_put(soft_iface);
+	if (soft_iface)
+		dev_put(soft_iface);
 
 	return ret;
 }
+
+#ifdef CONFIG_BATMAN_ADV_DEBUGFS
+/**
+ * batadv_bla_backbone_table_seq_print_text() - print the backbone table in a
+ *  seq file
+ * @seq: seq file to print on
+ * @offset: not used
+ *
+ * Return: always 0
+ */
+int batadv_bla_backbone_table_seq_print_text(struct seq_file *seq, void *offset)
+{
+	struct net_device *net_dev = (struct net_device *)seq->private;
+	struct batadv_priv *bat_priv = netdev_priv(net_dev);
+	struct batadv_hashtable *hash = bat_priv->bla.backbone_hash;
+	struct batadv_bla_backbone_gw *backbone_gw;
+	struct batadv_hard_iface *primary_if;
+	struct hlist_head *head;
+	int secs, msecs;
+	u16 backbone_crc;
+	u32 i;
+	bool is_own;
+	u8 *primary_addr;
+
+	primary_if = batadv_seq_print_text_primary_if_get(seq);
+	if (!primary_if)
+		goto out;
+
+	primary_addr = primary_if->net_dev->dev_addr;
+	seq_printf(seq,
+		   "Backbones announced for the mesh %s (orig %pM, group id %#.4x)\n",
+		   net_dev->name, primary_addr,
+		   ntohs(bat_priv->bla.claim_dest.group));
+	seq_puts(seq, "   Originator           VID   last seen (CRC   )\n");
+	for (i = 0; i < hash->size; i++) {
+		head = &hash->table[i];
+
+		rcu_read_lock();
+		hlist_for_each_entry_rcu(backbone_gw, head, hash_entry) {
+			msecs = jiffies_to_msecs(jiffies -
+						 backbone_gw->lasttime);
+			secs = msecs / 1000;
+			msecs = msecs % 1000;
+
+			is_own = batadv_compare_eth(backbone_gw->orig,
+						    primary_addr);
+			if (is_own)
+				continue;
+
+			spin_lock_bh(&backbone_gw->crc_lock);
+			backbone_crc = backbone_gw->crc;
+			spin_unlock_bh(&backbone_gw->crc_lock);
+
+			seq_printf(seq, " * %pM on %5d %4i.%03is (%#.4x)\n",
+				   backbone_gw->orig,
+				   batadv_print_vid(backbone_gw->vid), secs,
+				   msecs, backbone_crc);
+		}
+		rcu_read_unlock();
+	}
+out:
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	return 0;
+}
+#endif
 
 /**
  * batadv_bla_backbone_dump_entry() - dump one entry of the backbone table to a
@@ -2371,7 +2458,7 @@ batadv_bla_backbone_dump_entry(struct sk_buff *msg, u32 portid,
 	backbone_crc = backbone_gw->crc;
 	spin_unlock_bh(&backbone_gw->crc_lock);
 
-	msecs = jiffies_to_msecs(jiffies - READ_ONCE(backbone_gw->lasttime));
+	msecs = jiffies_to_msecs(jiffies - backbone_gw->lasttime);
 
 	if (is_own)
 		if (nla_put_flag(msg, BATADV_ATTR_BLA_OWN)) {
@@ -2494,9 +2581,11 @@ int batadv_bla_backbone_dump(struct sk_buff *msg, struct netlink_callback *cb)
 	ret = msg->len;
 
 out:
-	batadv_hardif_put(primary_if);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
 
-	dev_put(soft_iface);
+	if (soft_iface)
+		dev_put(soft_iface);
 
 	return ret;
 }
@@ -2517,7 +2606,6 @@ out:
 bool batadv_bla_check_claim(struct batadv_priv *bat_priv,
 			    u8 *addr, unsigned short vid)
 {
-	struct batadv_bla_backbone_gw *backbone_gw;
 	struct batadv_bla_claim search_claim;
 	struct batadv_bla_claim *claim = NULL;
 	struct batadv_hard_iface *primary_if = NULL;
@@ -2540,13 +2628,9 @@ bool batadv_bla_check_claim(struct batadv_priv *bat_priv,
 	 * return false.
 	 */
 	if (claim) {
-		backbone_gw = batadv_bla_claim_get_backbone_gw(claim);
-
-		if (!batadv_compare_eth(backbone_gw->orig,
+		if (!batadv_compare_eth(claim->backbone_gw->orig,
 					primary_if->net_dev->dev_addr))
 			ret = false;
-
-		batadv_backbone_gw_put(backbone_gw);
 		batadv_claim_put(claim);
 	}
 

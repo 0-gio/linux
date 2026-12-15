@@ -25,6 +25,10 @@
 #include <linux/atomic.h>
 #include <linux/sched/clock.h>
 
+#if defined(CONFIG_EDAC)
+#include <linux/edac.h>
+#endif
+
 #include <asm/cpu_entry_area.h>
 #include <asm/traps.h>
 #include <asm/mach_traps.h>
@@ -33,17 +37,12 @@
 #include <asm/reboot.h>
 #include <asm/cache.h>
 #include <asm/nospec-branch.h>
-#include <asm/sev.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/nmi.h>
 
-/*
- * An emergency handler can be set in any context including NMI
- */
 struct nmi_desc {
 	raw_spinlock_t lock;
-	nmi_handler_t emerg_handler;
 	struct list_head head;
 };
 
@@ -125,21 +124,8 @@ static void nmi_check_duration(struct nmiaction *action, u64 duration)
 static int nmi_handle(unsigned int type, struct pt_regs *regs)
 {
 	struct nmi_desc *desc = nmi_to_desc(type);
-	nmi_handler_t ehandler;
 	struct nmiaction *a;
 	int handled=0;
-
-	/*
-	 * Call the emergency handler, if set
-	 *
-	 * In the case of crash_nmi_callback() emergency handler, it will
-	 * return in the case of the crashing CPU to enable it to complete
-	 * other necessary crashing actions ASAP. Other handlers in the
-	 * linked list won't need to be run.
-	 */
-	ehandler = desc->emerg_handler;
-	if (ehandler)
-		return ehandler(type, regs);
 
 	rcu_read_lock();
 
@@ -225,31 +211,6 @@ void unregister_nmi_handler(unsigned int type, const char *name)
 	synchronize_rcu();
 }
 EXPORT_SYMBOL_GPL(unregister_nmi_handler);
-
-/**
- * set_emergency_nmi_handler - Set emergency handler
- * @type:    NMI type
- * @handler: the emergency handler to be stored
- *
- * Set an emergency NMI handler which, if set, will preempt all the other
- * handlers in the linked list. If a NULL handler is passed in, it will clear
- * it. It is expected that concurrent calls to this function will not happen
- * or the system is screwed beyond repair.
- */
-void set_emergency_nmi_handler(unsigned int type, nmi_handler_t handler)
-{
-	struct nmi_desc *desc = nmi_to_desc(type);
-
-	if (WARN_ON_ONCE(desc->emerg_handler == handler))
-		return;
-	desc->emerg_handler = handler;
-
-	/*
-	 * Ensure the emergency handler is visible to other CPUs before
-	 * function return
-	 */
-	smp_wmb();
-}
 
 static void
 pci_serr_error(unsigned char reason, struct pt_regs *regs)
@@ -345,7 +306,7 @@ NOKPROBE_SYMBOL(unknown_nmi_error);
 static DEFINE_PER_CPU(bool, swallow_nmi);
 static DEFINE_PER_CPU(unsigned long, last_nmi_rip);
 
-static noinstr void default_do_nmi(struct pt_regs *regs)
+static void default_do_nmi(struct pt_regs *regs)
 {
 	unsigned char reason = 0;
 	int handled;
@@ -371,8 +332,6 @@ static noinstr void default_do_nmi(struct pt_regs *regs)
 
 	__this_cpu_write(last_nmi_rip, regs->ip);
 
-	instrumentation_begin();
-
 	handled = nmi_handle(NMI_LOCAL, regs);
 	__this_cpu_add(nmi_stats.normal, handled);
 	if (handled) {
@@ -386,7 +345,7 @@ static noinstr void default_do_nmi(struct pt_regs *regs)
 		 */
 		if (handled > 1)
 			__this_cpu_write(swallow_nmi, true);
-		goto out;
+		return;
 	}
 
 	/*
@@ -418,7 +377,7 @@ static noinstr void default_do_nmi(struct pt_regs *regs)
 #endif
 		__this_cpu_add(nmi_stats.external, 1);
 		raw_spin_unlock(&nmi_reason_lock);
-		goto out;
+		return;
 	}
 	raw_spin_unlock(&nmi_reason_lock);
 
@@ -443,9 +402,9 @@ static noinstr void default_do_nmi(struct pt_regs *regs)
 	 * a 'real' unknown NMI.  For example, while processing
 	 * a perf NMI another perf NMI comes in along with a
 	 * 'real' unknown NMI.  These two NMIs get combined into
-	 * one (as described above).  When the next NMI gets
+	 * one (as descibed above).  When the next NMI gets
 	 * processed, it will be flagged by perf as handled, but
-	 * no one will know that there was a 'real' unknown NMI sent
+	 * noone will know that there was a 'real' unknown NMI sent
 	 * also.  As a result it gets swallowed.  Or if the first
 	 * perf NMI returns two events handled then the second
 	 * NMI will get eaten by the logic below, again losing a
@@ -456,10 +415,8 @@ static noinstr void default_do_nmi(struct pt_regs *regs)
 		__this_cpu_add(nmi_stats.swallow, 1);
 	else
 		unknown_nmi_error(reason, regs);
-
-out:
-	instrumentation_end();
 }
+NOKPROBE_SYMBOL(default_do_nmi);
 
 /*
  * NMIs can page fault or hit breakpoints which will cause it to lose
@@ -513,19 +470,46 @@ enum nmi_states {
 };
 static DEFINE_PER_CPU(enum nmi_states, nmi_state);
 static DEFINE_PER_CPU(unsigned long, nmi_cr2);
-static DEFINE_PER_CPU(unsigned long, nmi_dr7);
 
-DEFINE_IDTENTRY_RAW(exc_nmi)
+#ifdef CONFIG_X86_64
+/*
+ * In x86_64, we need to handle breakpoint -> NMI -> breakpoint.  Without
+ * some care, the inner breakpoint will clobber the outer breakpoint's
+ * stack.
+ *
+ * If a breakpoint is being processed, and the debug stack is being
+ * used, if an NMI comes in and also hits a breakpoint, the stack
+ * pointer will be set to the same fixed address as the breakpoint that
+ * was interrupted, causing that stack to be corrupted. To handle this
+ * case, check if the stack that was interrupted is the debug stack, and
+ * if so, change the IDT so that new breakpoints will use the current
+ * stack and not switch to the fixed address. On return of the NMI,
+ * switch back to the original IDT.
+ */
+static DEFINE_PER_CPU(int, update_debug_stack);
+
+static bool notrace is_debug_stack(unsigned long addr)
 {
-	irqentry_state_t irq_state;
+	struct cea_exception_stacks *cs = __this_cpu_read(cea_exception_stacks);
+	unsigned long top = CEA_ESTACK_TOP(cs, DB);
+	unsigned long bot = CEA_ESTACK_BOT(cs, DB1);
 
+	if (__this_cpu_read(debug_stack_usage))
+		return true;
 	/*
-	 * Re-enable NMIs right here when running as an SEV-ES guest. This might
-	 * cause nested NMIs, but those can be handled safely.
+	 * Note, this covers the guard page between DB and DB1 as well to
+	 * avoid two checks. But by all means @addr can never point into
+	 * the guard page.
 	 */
-	sev_es_nmi_complete();
+	return addr >= bot && addr < top;
+}
+NOKPROBE_SYMBOL(is_debug_stack);
+#endif
 
-	if (IS_ENABLED(CONFIG_SMP) && arch_cpu_is_offline(smp_processor_id()))
+dotraplinkage notrace void
+do_nmi(struct pt_regs *regs, long error_code)
+{
+	if (IS_ENABLED(CONFIG_SMP) && cpu_is_offline(smp_processor_id()))
 		return;
 
 	if (this_cpu_read(nmi_state) != NMI_NOT_RUNNING) {
@@ -536,42 +520,44 @@ DEFINE_IDTENTRY_RAW(exc_nmi)
 	this_cpu_write(nmi_cr2, read_cr2());
 nmi_restart:
 
+#ifdef CONFIG_X86_64
 	/*
-	 * Needs to happen before DR7 is accessed, because the hypervisor can
-	 * intercept DR7 reads/writes, turning those into #VC exceptions.
+	 * If we interrupted a breakpoint, it is possible that
+	 * the nmi handler will have breakpoints too. We need to
+	 * change the IDT such that breakpoints that happen here
+	 * continue to use the NMI stack.
 	 */
-	sev_es_ist_enter(regs);
+	if (unlikely(is_debug_stack(regs->sp))) {
+		debug_stack_set_zero();
+		this_cpu_write(update_debug_stack, 1);
+	}
+#endif
 
-	this_cpu_write(nmi_dr7, local_db_save());
-
-	irq_state = irqentry_nmi_enter(regs);
+	nmi_enter();
 
 	inc_irq_stat(__nmi_count);
 
 	if (!ignore_nmis)
 		default_do_nmi(regs);
 
-	irqentry_nmi_exit(regs, irq_state);
+	nmi_exit();
 
-	local_db_restore(this_cpu_read(nmi_dr7));
-
-	sev_es_ist_exit();
+#ifdef CONFIG_X86_64
+	if (unlikely(this_cpu_read(update_debug_stack))) {
+		debug_stack_reset();
+		this_cpu_write(update_debug_stack, 0);
+	}
+#endif
 
 	if (unlikely(this_cpu_read(nmi_cr2) != read_cr2()))
 		write_cr2(this_cpu_read(nmi_cr2));
 	if (this_cpu_dec_return(nmi_state))
 		goto nmi_restart;
-}
 
-#if defined(CONFIG_X86_64) && IS_ENABLED(CONFIG_KVM_INTEL)
-DEFINE_IDTENTRY_RAW(exc_nmi_noist)
-{
-	exc_nmi(regs);
+	if (user_mode(regs))
+		mds_user_clear_cpu_buffers();
 }
-#endif
-#if IS_MODULE(CONFIG_KVM_INTEL)
-EXPORT_SYMBOL_GPL(asm_exc_nmi_noist);
-#endif
+NOKPROBE_SYMBOL(do_nmi);
 
 void stop_nmi(void)
 {

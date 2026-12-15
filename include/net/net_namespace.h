@@ -22,25 +22,20 @@
 #include <net/netns/nexthop.h>
 #include <net/netns/ieee802154_6lowpan.h>
 #include <net/netns/sctp.h>
+#include <net/netns/dccp.h>
 #include <net/netns/netfilter.h>
+#include <net/netns/x_tables.h>
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 #include <net/netns/conntrack.h>
-#endif
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-#include <net/netns/flow_table.h>
 #endif
 #include <net/netns/nftables.h>
 #include <net/netns/xfrm.h>
 #include <net/netns/mpls.h>
 #include <net/netns/can.h>
 #include <net/netns/xdp.h>
-#include <net/netns/smc.h>
-#include <net/netns/bpf.h>
-#include <net/netns/mctp.h>
 #include <linux/ns_common.h>
 #include <linux/idr.h>
 #include <linux/skbuff.h>
-#include <linux/notifier.h>
 
 struct user_namespace;
 struct proc_dir_entry;
@@ -52,6 +47,14 @@ struct uevent_sock;
 struct netns_ipvs;
 struct bpf_prog;
 
+/* Do not include avm_pa.h to avoid include cycle. Since we can't determine
+ * the size here we reserve some space, including some extra space for future
+ * extensions without having to rebuild the world.
+ *
+ * avm_pa contains a BUILD_BUG_ON() in case the reserve is too small.
+ */
+#define AVM_PA_DEV_INFO_NET_RESERVE 8
+struct avm_pa_dev_info;
 
 #define NETDEV_HASHBITS    8
 #define NETDEV_HASHENTRIES (1 << NETDEV_HASHBITS)
@@ -62,6 +65,9 @@ struct net {
 	 */
 	refcount_t		passive;	/* To decide when the network
 						 * namespace should be freed.
+						 */
+	refcount_t		count;		/* To decided when the network
+						 *  namespace should be shut down.
 						 */
 	spinlock_t		rules_mod_lock;
 
@@ -80,7 +86,6 @@ struct net {
 						 * or to unregister pernet ops
 						 * (pernet_ops_rwsem write locked).
 						 */
-	struct llist_node	defer_free_list;
 	struct llist_node	cleanup_list;	/* namespaces on death row */
 
 #ifdef CONFIG_KEYS
@@ -107,8 +112,6 @@ struct net {
 
 	struct hlist_head 	*dev_name_head;
 	struct hlist_head	*dev_index_head;
-	struct raw_notifier_head	netdev_chain;
-
 	/* Note that @hash_mix can be read millions times per second,
 	 * it is critical that it is on a read_mostly cache line.
 	 */
@@ -134,16 +137,29 @@ struct net {
 #if defined(CONFIG_IP_SCTP) || defined(CONFIG_IP_SCTP_MODULE)
 	struct netns_sctp	sctp;
 #endif
+#if defined(CONFIG_IP_DCCP) || defined(CONFIG_IP_DCCP_MODULE)
+	struct netns_dccp	dccp;
+#endif
 #ifdef CONFIG_NETFILTER
 	struct netns_nf		nf;
+	struct netns_xt		xt;
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct netns_ct		ct;
 #endif
 #if defined(CONFIG_NF_TABLES) || defined(CONFIG_NF_TABLES_MODULE)
 	struct netns_nftables	nft;
 #endif
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-	struct netns_ft ft;
+#if IS_ENABLED(CONFIG_NF_DEFRAG_IPV6)
+	struct netns_nf_frag	nf_frag;
+	struct ctl_table_header *nf_frag_frags_hdr;
+#endif
+	struct sock		*nfnl;
+	struct sock		*nfnl_stash;
+#if IS_ENABLED(CONFIG_NETFILTER_NETLINK_ACCT)
+	struct list_head        nfnl_acct_list;
+#endif
+#if IS_ENABLED(CONFIG_NF_CT_NETLINK_TIMEOUT)
+	struct list_head	nfct_timeout_list;
 #endif
 #endif
 #ifdef CONFIG_WEXT_CORE
@@ -151,16 +167,12 @@ struct net {
 #endif
 	struct net_generic __rcu	*gen;
 
-	/* Used to store attached BPF programs */
-	struct netns_bpf	bpf;
+	struct bpf_prog __rcu	*flow_dissector_prog;
 
 	/* Note : following structs are cache line aligned */
 #ifdef CONFIG_XFRM
 	struct netns_xfrm	xfrm;
 #endif
-
-	u64			net_cookie; /* written once */
-
 #if IS_ENABLED(CONFIG_IP_VS)
 	struct netns_ipvs	*ipvs;
 #endif
@@ -173,16 +185,19 @@ struct net {
 #ifdef CONFIG_XDP_SOCKETS
 	struct netns_xdp	xdp;
 #endif
-#if IS_ENABLED(CONFIG_MCTP)
-	struct netns_mctp	mctp;
-#endif
 #if IS_ENABLED(CONFIG_CRYPTO_USER)
 	struct sock		*crypto_nlsk;
 #endif
-	struct sock		*diag_nlsk;
-#if IS_ENABLED(CONFIG_SMC)
-	struct netns_smc	smc;
+#if IS_ENABLED(CONFIG_AVM_PA)
+	u8				avm_pa[AVM_PA_DEV_INFO_NET_RESERVE * 2];
+#define AVM_PA_NET_IP_DEVINFO(net)	((struct avm_pa_dev_info *) &(net)->avm_pa[0])
+#define AVM_PA_NET_IP6_DEVINFO(net)	((struct avm_pa_dev_info *) (IS_ENABLED(CONFIG_IPV6) ? \
+		&(net)->avm_pa[AVM_PA_DEV_INFO_NET_RESERVE] : ((void)(net), NULL)))
+#else
+#define AVM_PA_NET_IP_DEVINFO(net)	((struct avm_pa_dev_info *) ((void)(net), NULL))
+#define AVM_PA_NET_IP6_DEVINFO(net)	((struct avm_pa_dev_info *) ((void)(net), NULL))
 #endif
+	struct sock		*diag_nlsk;
 } __randomize_layout;
 
 #include <linux/seq_file_net.h>
@@ -199,7 +214,6 @@ void net_ns_get_ownership(const struct net *net, kuid_t *uid, kgid_t *gid);
 void net_ns_barrier(void);
 
 struct ns_common *get_net_ns(struct ns_common *ns);
-struct net *get_net_ns_by_fd(int fd);
 #else /* CONFIG_NET_NS */
 #include <linux/sched.h>
 #include <linux/nsproxy.h>
@@ -224,17 +238,13 @@ static inline struct ns_common *get_net_ns(struct ns_common *ns)
 {
 	return ERR_PTR(-EINVAL);
 }
-
-static inline struct net *get_net_ns_by_fd(int fd)
-{
-	return ERR_PTR(-EINVAL);
-}
 #endif /* CONFIG_NET_NS */
 
 
 extern struct list_head net_namespace_list;
 
 struct net *get_net_ns_by_pid(pid_t pid);
+struct net *get_net_ns_by_fd(int fd);
 
 #ifdef CONFIG_SYSCTL
 void ipx_register_sysctl(void);
@@ -249,7 +259,7 @@ void __put_net(struct net *net);
 
 static inline struct net *get_net(struct net *net)
 {
-	refcount_inc(&net->ns.count);
+	refcount_inc(&net->count);
 	return net;
 }
 
@@ -260,14 +270,14 @@ static inline struct net *maybe_get_net(struct net *net)
 	 * exists.  If the reference count is zero this
 	 * function fails and returns NULL.
 	 */
-	if (!refcount_inc_not_zero(&net->ns.count))
+	if (!refcount_inc_not_zero(&net->count))
 		net = NULL;
 	return net;
 }
 
 static inline void put_net(struct net *net)
 {
-	if (refcount_dec_and_test(&net->ns.count))
+	if (refcount_dec_and_test(&net->count))
 		__put_net(net);
 }
 
@@ -279,7 +289,7 @@ int net_eq(const struct net *net1, const struct net *net2)
 
 static inline int check_net(const struct net *net)
 {
-	return refcount_read(&net->ns.count) != 0;
+	return refcount_read(&net->count) != 0;
 }
 
 void net_drop_ns(void *);
@@ -317,30 +327,21 @@ static inline int check_net(const struct net *net)
 
 typedef struct {
 #ifdef CONFIG_NET_NS
-	struct net __rcu *net;
+	struct net *net;
 #endif
 } possible_net_t;
 
 static inline void write_pnet(possible_net_t *pnet, struct net *net)
 {
 #ifdef CONFIG_NET_NS
-	rcu_assign_pointer(pnet->net, net);
+	pnet->net = net;
 #endif
 }
 
 static inline struct net *read_pnet(const possible_net_t *pnet)
 {
 #ifdef CONFIG_NET_NS
-	return rcu_dereference_protected(pnet->net, true);
-#else
-	return &init_net;
-#endif
-}
-
-static inline struct net *read_pnet_rcu(const possible_net_t *pnet)
-{
-#ifdef CONFIG_NET_NS
-	return rcu_dereference(pnet->net);
+	return pnet->net;
 #else
 	return &init_net;
 #endif
@@ -349,8 +350,7 @@ static inline struct net *read_pnet_rcu(const possible_net_t *pnet)
 /* Protected by net_rwsem */
 #define for_each_net(VAR)				\
 	list_for_each_entry(VAR, &net_namespace_list, list)
-#define for_each_net_continue_reverse(VAR)		\
-	list_for_each_entry_continue_reverse(VAR, &net_namespace_list, list)
+
 #define for_each_net_rcu(VAR)				\
 	list_for_each_entry_rcu(VAR, &net_namespace_list, list)
 
@@ -367,9 +367,9 @@ static inline struct net *read_pnet_rcu(const possible_net_t *pnet)
 #endif
 
 int peernet2id_alloc(struct net *net, struct net *peer, gfp_t gfp);
-int peernet2id(const struct net *net, struct net *peer);
-bool peernet_has_id(const struct net *net, struct net *peer);
-struct net *get_net_ns_by_id(const struct net *net, int id);
+int peernet2id(struct net *net, struct net *peer);
+bool peernet_has_id(struct net *net, struct net *peer);
+struct net *get_net_ns_by_id(struct net *net, int id);
 
 struct pernet_operations {
 	struct list_head list;
@@ -399,9 +399,6 @@ struct pernet_operations {
 	void (*pre_exit)(struct net *net);
 	void (*exit)(struct net *net);
 	void (*exit_batch)(struct list_head *net_exit_list);
-	/* Following method is called with RTNL held. */
-	void (*exit_batch_rtnl)(struct list_head *net_exit_list,
-				struct list_head *dev_kill_list);
 	unsigned int *id;
 	size_t size;
 };
@@ -431,6 +428,7 @@ int register_pernet_device(struct pernet_operations *);
 void unregister_pernet_device(struct pernet_operations *);
 
 struct ctl_table;
+struct ctl_table_header;
 
 #ifdef CONFIG_SYSCTL
 int net_sysctl_init(void);
@@ -449,7 +447,7 @@ static inline void unregister_net_sysctl_table(struct ctl_table_header *header)
 }
 #endif
 
-static inline int rt_genid_ipv4(const struct net *net)
+static inline int rt_genid_ipv4(struct net *net)
 {
 	return atomic_read(&net->ipv4.rt_genid);
 }
@@ -488,7 +486,7 @@ static inline void rt_genid_bump_all(struct net *net)
 	rt_genid_bump_ipv6(net);
 }
 
-static inline int fnhe_genid(const struct net *net)
+static inline int fnhe_genid(struct net *net)
 {
 	return atomic_read(&net->fnhe_genid);
 }
@@ -497,11 +495,5 @@ static inline void fnhe_genid_bump(struct net *net)
 {
 	atomic_inc(&net->fnhe_genid);
 }
-
-#ifdef CONFIG_NET
-void net_ns_init(void);
-#else
-static inline void net_ns_init(void) {}
-#endif
 
 #endif /* __NET_NET_NAMESPACE_H */

@@ -13,13 +13,13 @@
 #include <linux/memblock.h>
 #include <linux/sched/task.h>
 #include <linux/start_kernel.h>
-#include <linux/pgtable.h>
 #include <asm/cputype.h>
 #include <asm/highmem.h>
 #include <asm/mach/map.h>
 #include <asm/memory.h>
 #include <asm/page.h>
 #include <asm/pgalloc.h>
+#include <asm/pgtable.h>
 #include <asm/procinfo.h>
 #include <asm/proc-fns.h>
 
@@ -43,17 +43,13 @@ static void __init kasan_pte_populate(pmd_t *pmdp, unsigned long addr,
 
 	do {
 		pte_t entry;
-		void *p;
 
 		next = addr + PAGE_SIZE;
 
 		if (!early) {
-			if (!pte_none(READ_ONCE(*ptep)))
-				continue;
-
-			p = kasan_alloc_block(PAGE_SIZE);
+			void *p = kasan_alloc_block(PAGE_SIZE);
 			if (!p) {
-				panic("%s failed to allocate shadow page for address 0x%lx\n",
+				panic("%s failed to alloc pte for address 0x%lx\n",
 				      __func__, addr);
 				return;
 			}
@@ -93,16 +89,11 @@ static void __init kasan_pmd_populate(pud_t *pudp, unsigned long addr,
 
 	do {
 		if (pmd_none(*pmdp)) {
-			/*
-			 * We attempt to allocate a shadow block for the PMDs
-			 * used by the PTEs for this address if it isn't already
-			 * allocated.
-			 */
 			void *p = early ? kasan_early_shadow_pte :
 				kasan_alloc_block(PAGE_SIZE);
 
 			if (!p) {
-				panic("%s failed to allocate shadow block for address 0x%lx\n",
+				panic("%s failed to allocate pmd for address 0x%lx\n",
 				      __func__, addr);
 				return;
 			}
@@ -126,15 +117,12 @@ static void __init kasan_pgd_populate(unsigned long addr, unsigned long end,
 	pgdp = pgd_offset_k(addr);
 
 	do {
-		/*
-		 * Allocate and populate the shadow block of p4d folded into
-		 * pud folded into pmd if it doesn't already exist
-		 */
+		/* Allocate and populate the PGD if it doesn't already exist */
 		if (!early && pgd_none(*pgdp)) {
 			void *p = kasan_alloc_block(PAGE_SIZE);
 
 			if (!p) {
-				panic("%s failed to allocate shadow block for address 0x%lx\n",
+				panic("%s failed to allocate pgd for address 0x%lx\n",
 				      __func__, addr);
 				return;
 			}
@@ -189,29 +177,22 @@ static void __init clear_pgds(unsigned long start,
 
 static int __init create_mapping(void *start, void *end)
 {
-	void *shadow_start, *shadow_end;
-
-	shadow_start = kasan_mem_to_shadow(start);
-	shadow_end = kasan_mem_to_shadow(end);
-
-	pr_info("Mapping kernel virtual memory block: %px-%px at shadow: %px-%px\n",
-		start, end, shadow_start, shadow_end);
-
-	kasan_pgd_populate((unsigned long)shadow_start & PAGE_MASK,
-			   PAGE_ALIGN((unsigned long)shadow_end), false);
+	pr_info("populating shadow for %px to %px\n", start, end);
+	kasan_pgd_populate((unsigned long)start & PAGE_MASK,
+			   (unsigned long)end, false);
 	return 0;
 }
 
 void __init kasan_init(void)
 {
-	phys_addr_t pa_start, pa_end;
-	u64 i;
+	struct memblock_region *reg;
+	int i;
 
 	/*
 	 * We are going to perform proper setup of shadow memory.
 	 *
 	 * At first we should unmap early shadow (clear_pgds() call bellow).
-	 * However, instrumented code can't execute without shadow memory.
+	 * However, instrumented code couldn't execute without shadow memory.
 	 *
 	 * To keep the early shadow memory MMU tables around while setting up
 	 * the proper shadow memory, we copy swapper_pg_dir (the initial page
@@ -226,55 +207,43 @@ void __init kasan_init(void)
 	BUILD_BUG_ON(pgd_index(KASAN_SHADOW_START) !=
 		     pgd_index(KASAN_SHADOW_END));
 	memcpy(tmp_pmd_table,
-	       (void*)pgd_page_vaddr(*pgd_offset_k(KASAN_SHADOW_START)),
+	       pgd_page_vaddr(*pgd_offset_k(KASAN_SHADOW_START)),
 	       sizeof(tmp_pmd_table));
 	set_pgd(&tmp_pgd_table[pgd_index(KASAN_SHADOW_START)],
 		__pgd(__pa(tmp_pmd_table) | PMD_TYPE_TABLE | L_PGD_SWAPPER));
 #endif
 	cpu_switch_mm(tmp_pgd_table, &init_mm);
-	local_flush_tlb_all();
-
 	clear_pgds(KASAN_SHADOW_START, KASAN_SHADOW_END);
 
 	kasan_populate_early_shadow(kasan_mem_to_shadow((void *)VMALLOC_START),
 				    kasan_mem_to_shadow((void *)-1UL) + 1);
 
-	for_each_mem_range(i, &pa_start, &pa_end) {
-		void *start = __va(pa_start);
-		void *end = __va(pa_end);
+	for_each_memblock(memory, reg) {
+		void *start = __va(reg->base);
+		void *end = __va(reg->base + reg->size);
 
 		/* Do not attempt to shadow highmem */
-		if (pa_start >= arm_lowmem_limit) {
-			pr_info("Skip highmem block at %pa-%pa\n", &pa_start, &pa_end);
+		if (reg->base >= arm_lowmem_limit)
 			continue;
-		}
-		if (pa_end > arm_lowmem_limit) {
-			pr_info("Truncating shadow for memory block at %pa-%pa to lowmem region at %pa\n",
-				&pa_start, &pa_end, &arm_lowmem_limit);
+		if (reg->base + reg->size > arm_lowmem_limit)
 			end = __va(arm_lowmem_limit);
-		}
-		if (start >= end) {
-			pr_info("Skipping invalid memory block %pa-%pa (virtual %p-%p)\n",
-				&pa_start, &pa_end, start, end);
+		if (start >= end)
 			continue;
-		}
 
-		create_mapping(start, end);
+		create_mapping(kasan_mem_to_shadow(start),
+			       kasan_mem_to_shadow(end));
 	}
 
 	/*
 	 * 1. The module global variables are in MODULES_VADDR ~ MODULES_END,
-	 *    so we need to map this area if CONFIG_KASAN_VMALLOC=n. With
-	 *    VMALLOC support KASAN will manage this region dynamically,
-	 *    refer to kasan_populate_vmalloc() and ARM's implementation of
-	 *    module_alloc().
+	 *    so we need to map this area.
 	 * 2. PKMAP_BASE ~ PKMAP_BASE+PMD_SIZE's shadow and MODULES_VADDR
 	 *    ~ MODULES_END's shadow is in the same PMD_SIZE, so we can't
 	 *    use kasan_populate_zero_shadow.
 	 */
-	if (!IS_ENABLED(CONFIG_KASAN_VMALLOC) && IS_ENABLED(CONFIG_MODULES))
-		create_mapping((void *)MODULES_VADDR, (void *)(MODULES_END));
-	create_mapping((void *)PKMAP_BASE, (void *)(PKMAP_BASE + PMD_SIZE));
+	create_mapping(
+		kasan_mem_to_shadow((void *)MODULES_VADDR),
+		kasan_mem_to_shadow((void *)(PKMAP_BASE + PMD_SIZE)));
 
 	/*
 	 * KAsan may reuse the contents of kasan_early_shadow_pte directly, so
@@ -286,11 +255,10 @@ void __init kasan_init(void)
 			   pfn_pte(virt_to_pfn(kasan_early_shadow_page),
 				__pgprot(pgprot_val(PAGE_KERNEL)
 					 | L_PTE_RDONLY)));
-
-	cpu_switch_mm(swapper_pg_dir, &init_mm);
 	local_flush_tlb_all();
 
 	memset(kasan_early_shadow_page, 0, PAGE_SIZE);
+	cpu_switch_mm(swapper_pg_dir, &init_mm);
 	pr_info("Kernel address sanitizer initialized\n");
 	init_task.kasan_depth = 0;
 }

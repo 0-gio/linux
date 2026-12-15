@@ -26,6 +26,7 @@
 #include <net/udp.h>
 
 
+static unsigned int nat_net_id;
 static struct tc_action_ops act_nat_ops;
 
 static const struct nla_policy nat_policy[TCA_NAT_MAX + 1] = {
@@ -33,11 +34,11 @@ static const struct nla_policy nat_policy[TCA_NAT_MAX + 1] = {
 };
 
 static int tcf_nat_init(struct net *net, struct nlattr *nla, struct nlattr *est,
-			struct tc_action **a, struct tcf_proto *tp,
-			u32 flags, struct netlink_ext_ack *extack)
+			struct tc_action **a, int ovr, int bind,
+			bool rtnl_held,	struct tcf_proto *tp,
+			struct netlink_ext_ack *extack)
 {
-	struct tc_action_net *tn = net_generic(net, act_nat_ops.net_id);
-	bool bind = flags & TCA_ACT_FLAGS_BIND;
+	struct tc_action_net *tn = net_generic(net, nat_net_id);
 	struct nlattr *tb[TCA_NAT_MAX + 1];
 	struct tcf_chain *goto_ch = NULL;
 	struct tc_nat *parm;
@@ -60,7 +61,7 @@ static int tcf_nat_init(struct net *net, struct nlattr *nla, struct nlattr *est,
 	err = tcf_idr_check_alloc(tn, &index, a, bind);
 	if (!err) {
 		ret = tcf_idr_create(tn, index, est, a,
-				     &act_nat_ops, bind, false, flags);
+				     &act_nat_ops, bind, false);
 		if (ret) {
 			tcf_idr_cleanup(tn, index);
 			return ret;
@@ -69,7 +70,7 @@ static int tcf_nat_init(struct net *net, struct nlattr *nla, struct nlattr *est,
 	} else if (err > 0) {
 		if (bind)
 			return 0;
-		if (!(flags & TCA_ACT_FLAGS_REPLACE)) {
+		if (!ovr) {
 			tcf_idr_release(*a, bind);
 			return -EEXIST;
 		}
@@ -202,7 +203,9 @@ static int tcf_nat_act(struct sk_buff *skb, const struct tc_action *a,
 
 		icmph = (void *)(skb_network_header(skb) + ihl);
 
-		if (!icmp_is_err(icmph->type))
+		if ((icmph->type != ICMP_DEST_UNREACH) &&
+		    (icmph->type != ICMP_TIME_EXCEEDED) &&
+		    (icmph->type != ICMP_PARAMETERPROB))
 			break;
 
 		if (!pskb_may_pull(skb, ihl + sizeof(*icmph) + sizeof(*iph) +
@@ -293,14 +296,14 @@ static int tcf_nat_walker(struct net *net, struct sk_buff *skb,
 			  const struct tc_action_ops *ops,
 			  struct netlink_ext_ack *extack)
 {
-	struct tc_action_net *tn = net_generic(net, act_nat_ops.net_id);
+	struct tc_action_net *tn = net_generic(net, nat_net_id);
 
 	return tcf_generic_walker(tn, skb, cb, type, ops, extack);
 }
 
 static int tcf_nat_search(struct net *net, struct tc_action **a, u32 index)
 {
-	struct tc_action_net *tn = net_generic(net, act_nat_ops.net_id);
+	struct tc_action_net *tn = net_generic(net, nat_net_id);
 
 	return tcf_idr_search(tn, a, index);
 }
@@ -319,20 +322,20 @@ static struct tc_action_ops act_nat_ops = {
 
 static __net_init int nat_init_net(struct net *net)
 {
-	struct tc_action_net *tn = net_generic(net, act_nat_ops.net_id);
+	struct tc_action_net *tn = net_generic(net, nat_net_id);
 
 	return tc_action_net_init(net, tn, &act_nat_ops);
 }
 
 static void __net_exit nat_exit_net(struct list_head *net_list)
 {
-	tc_action_net_exit(net_list, act_nat_ops.net_id);
+	tc_action_net_exit(net_list, nat_net_id);
 }
 
 static struct pernet_operations nat_net_ops = {
 	.init = nat_init_net,
 	.exit_batch = nat_exit_net,
-	.id   = &act_nat_ops.net_id,
+	.id   = &nat_net_id,
 	.size = sizeof(struct tc_action_net),
 };
 

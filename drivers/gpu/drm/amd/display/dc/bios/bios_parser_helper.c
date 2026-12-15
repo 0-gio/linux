@@ -37,13 +37,10 @@ uint8_t *bios_get_image(struct dc_bios *bp,
 	uint32_t offset,
 	uint32_t size)
 {
-	if (!bp->bios)
+	if (bp->bios && offset + size < bp->bios_size)
+		return bp->bios + offset;
+	else
 		return NULL;
-
-	if (offset > bp->bios_size || size > bp->bios_size - offset)
-		return NULL;
-
-	return bp->bios + offset;
 }
 
 #include "reg_helper.h"
@@ -67,10 +64,9 @@ bool bios_is_accelerated_mode(
 
 
 void bios_set_scratch_acc_mode_change(
-	struct dc_bios *bios,
-	uint32_t state)
+	struct dc_bios *bios)
 {
-	REG_UPDATE(BIOS_SCRATCH_6, S6_ACC_MODE, state);
+	REG_UPDATE(BIOS_SCRATCH_6, S6_ACC_MODE, 1);
 }
 
 
@@ -85,6 +81,9 @@ void bios_set_scratch_critical_state(
 uint32_t bios_get_vga_enabled_displays(
 	struct dc_bios *bios)
 {
-	return REG_READ(BIOS_SCRATCH_3) & 0XFFFF;
+	uint32_t active_disp = 1;
+
+	active_disp = REG_READ(BIOS_SCRATCH_3) & 0XFFFF;
+	return active_disp;
 }
 

@@ -253,10 +253,7 @@ static int cx23885_video_mux(struct cx23885_dev *dev, unsigned int input)
 		(dev->board == CX23885_BOARD_HAUPPAUGE_HVR1255) ||
 		(dev->board == CX23885_BOARD_HAUPPAUGE_HVR1255_22111) ||
 		(dev->board == CX23885_BOARD_HAUPPAUGE_HVR1265_K4) ||
-		(dev->board == CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC) ||
-		(dev->board == CX23885_BOARD_HAUPPAUGE_QUADHD_DVB) ||
 		(dev->board == CX23885_BOARD_HAUPPAUGE_HVR1850) ||
-		(dev->board == CX23885_BOARD_HAUPPAUGE_HVR5525) ||
 		(dev->board == CX23885_BOARD_MYGICA_X8507) ||
 		(dev->board == CX23885_BOARD_AVERMEDIA_HC81R) ||
 		(dev->board == CX23885_BOARD_VIEWCAST_260E) ||
@@ -342,7 +339,6 @@ static int queue_setup(struct vb2_queue *q,
 
 static int buffer_prepare(struct vb2_buffer *vb)
 {
-	int ret;
 	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
 	struct cx23885_dev *dev = vb->vb2_queue->drv_priv;
 	struct cx23885_buffer *buf =
@@ -359,12 +355,12 @@ static int buffer_prepare(struct vb2_buffer *vb)
 
 	switch (dev->field) {
 	case V4L2_FIELD_TOP:
-		ret = cx23885_risc_buffer(dev->pci, &buf->risc,
+		cx23885_risc_buffer(dev->pci, &buf->risc,
 				sgt->sgl, 0, UNSET,
 				buf->bpl, 0, dev->height);
 		break;
 	case V4L2_FIELD_BOTTOM:
-		ret = cx23885_risc_buffer(dev->pci, &buf->risc,
+		cx23885_risc_buffer(dev->pci, &buf->risc,
 				sgt->sgl, UNSET, 0,
 				buf->bpl, 0, dev->height);
 		break;
@@ -392,34 +388,34 @@ static int buffer_prepare(struct vb2_buffer *vb)
 			line0_offset = 0;
 			line1_offset = buf->bpl;
 		}
-		ret = cx23885_risc_buffer(dev->pci, &buf->risc,
+		cx23885_risc_buffer(dev->pci, &buf->risc,
 				sgt->sgl, line0_offset,
 				line1_offset,
 				buf->bpl, buf->bpl,
 				dev->height >> 1);
 		break;
 	case V4L2_FIELD_SEQ_TB:
-		ret = cx23885_risc_buffer(dev->pci, &buf->risc,
+		cx23885_risc_buffer(dev->pci, &buf->risc,
 				sgt->sgl,
 				0, buf->bpl * (dev->height >> 1),
 				buf->bpl, 0,
 				dev->height >> 1);
 		break;
 	case V4L2_FIELD_SEQ_BT:
-		ret = cx23885_risc_buffer(dev->pci, &buf->risc,
+		cx23885_risc_buffer(dev->pci, &buf->risc,
 				sgt->sgl,
 				buf->bpl * (dev->height >> 1), 0,
 				buf->bpl, 0,
 				dev->height >> 1);
 		break;
 	default:
-		return -EINVAL; /* should not happen */
+		BUG();
 	}
 	dprintk(2, "[%p/%d] buffer_init - %dx%d %dbpp 0x%08x - dma=0x%08lx\n",
 		buf, buf->vb.vb2_buf.index,
 		dev->width, dev->height, dev->fmt->depth, dev->fmt->fourcc,
 		(unsigned long)buf->risc.dma);
-	return ret;
+	return 0;
 }
 
 static void buffer_finish(struct vb2_buffer *vb)
@@ -638,20 +634,10 @@ static int vidioc_querycap(struct file *file, void  *priv,
 	sprintf(cap->bus_info, "PCIe:%s", pci_name(dev->pci));
 	cap->capabilities = V4L2_CAP_READWRITE | V4L2_CAP_STREAMING |
 			    V4L2_CAP_AUDIO | V4L2_CAP_VBI_CAPTURE |
-			    V4L2_CAP_VIDEO_CAPTURE |
+			    V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VBI_CAPTURE |
 			    V4L2_CAP_DEVICE_CAPS;
-	switch (dev->board) { /* i2c device tuners */
-	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
+	if (dev->tuner_type != TUNER_ABSENT)
 		cap->capabilities |= V4L2_CAP_TUNER;
-		break;
-	default:
-		if (dev->tuner_type != TUNER_ABSENT)
-			cap->capabilities |= V4L2_CAP_TUNER;
-		break;
-	}
 	return 0;
 }
 
@@ -897,17 +883,8 @@ static int vidioc_g_tuner(struct file *file, void *priv,
 {
 	struct cx23885_dev *dev = video_drvdata(file);
 
-	switch (dev->board) { /* i2c device tuners */
-	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
-		break;
-	default:
-		if (dev->tuner_type == TUNER_ABSENT)
-			return -EINVAL;
-		break;
-	}
+	if (dev->tuner_type == TUNER_ABSENT)
+		return -EINVAL;
 	if (0 != t->index)
 		return -EINVAL;
 
@@ -922,17 +899,8 @@ static int vidioc_s_tuner(struct file *file, void *priv,
 {
 	struct cx23885_dev *dev = video_drvdata(file);
 
-	switch (dev->board) { /* i2c device tuners */
-	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
-		break;
-	default:
-		if (dev->tuner_type == TUNER_ABSENT)
-			return -EINVAL;
-		break;
-	}
+	if (dev->tuner_type == TUNER_ABSENT)
+		return -EINVAL;
 	if (0 != t->index)
 		return -EINVAL;
 	/* Update the A/V core */
@@ -946,17 +914,9 @@ static int vidioc_g_frequency(struct file *file, void *priv,
 {
 	struct cx23885_dev *dev = video_drvdata(file);
 
-	switch (dev->board) { /* i2c device tuners */
-	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
-		break;
-	default:
-		if (dev->tuner_type == TUNER_ABSENT)
-			return -EINVAL;
-		break;
-	}
+	if (dev->tuner_type == TUNER_ABSENT)
+		return -EINVAL;
+
 	f->type = V4L2_TUNER_ANALOG_TV;
 	f->frequency = dev->freq;
 
@@ -970,17 +930,8 @@ static int cx23885_set_freq(struct cx23885_dev *dev, const struct v4l2_frequency
 	struct v4l2_ctrl *mute;
 	int old_mute_val = 1;
 
-	switch (dev->board) { /* i2c device tuners */
-	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
-		break;
-	default:
-		if (dev->tuner_type == TUNER_ABSENT)
-			return -EINVAL;
-		break;
-	}
+	if (dev->tuner_type == TUNER_ABSENT)
+		return -EINVAL;
 	if (unlikely(f->tuner != 0))
 		return -EINVAL;
 
@@ -1045,10 +996,7 @@ static int cx23885_set_freq_via_ops(struct cx23885_dev *dev,
 	if ((dev->board == CX23885_BOARD_HAUPPAUGE_HVR1850) ||
 	    (dev->board == CX23885_BOARD_HAUPPAUGE_HVR1255) ||
 	    (dev->board == CX23885_BOARD_HAUPPAUGE_HVR1255_22111) ||
-	    (dev->board == CX23885_BOARD_HAUPPAUGE_HVR1265_K4) ||
-	    (dev->board == CX23885_BOARD_HAUPPAUGE_HVR5525) ||
-	    (dev->board == CX23885_BOARD_HAUPPAUGE_QUADHD_DVB) ||
-	    (dev->board == CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC))
+	    (dev->board == CX23885_BOARD_HAUPPAUGE_HVR1265_K4))
 		fe = &dev->ts1.analog_fe;
 
 	if (fe && fe->ops.tuner_ops.set_analog_params) {
@@ -1079,9 +1027,6 @@ int cx23885_set_frequency(struct file *file, void *priv,
 	case CX23885_BOARD_HAUPPAUGE_HVR1255_22111:
 	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
 	case CX23885_BOARD_HAUPPAUGE_HVR1850:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
 		ret = cx23885_set_freq_via_ops(dev, f);
 		break;
 	default:
@@ -1354,26 +1299,12 @@ int cx23885_video_register(struct cx23885_dev *dev)
 	/* register Video device */
 	dev->video_dev = cx23885_vdev_init(dev, dev->pci,
 		&cx23885_video_template, "video");
-	if (!dev->video_dev) {
-		err = -ENOMEM;
-		goto fail_unreg;
-	}
 	dev->video_dev->queue = &dev->vb2_vidq;
 	dev->video_dev->device_caps = V4L2_CAP_READWRITE | V4L2_CAP_STREAMING |
 				      V4L2_CAP_AUDIO | V4L2_CAP_VIDEO_CAPTURE;
-	switch (dev->board) { /* i2c device tuners */
-	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
+	if (dev->tuner_type != TUNER_ABSENT)
 		dev->video_dev->device_caps |= V4L2_CAP_TUNER;
-		break;
-	default:
-		if (dev->tuner_type != TUNER_ABSENT)
-			dev->video_dev->device_caps |= V4L2_CAP_TUNER;
-	}
-
-	err = video_register_device(dev->video_dev, VFL_TYPE_VIDEO,
+	err = video_register_device(dev->video_dev, VFL_TYPE_GRABBER,
 				    video_nr[dev->nr]);
 	if (err < 0) {
 		pr_info("%s: can't register video device\n",
@@ -1386,24 +1317,11 @@ int cx23885_video_register(struct cx23885_dev *dev)
 	/* register VBI device */
 	dev->vbi_dev = cx23885_vdev_init(dev, dev->pci,
 		&cx23885_vbi_template, "vbi");
-	if (!dev->vbi_dev) {
-		err = -ENOMEM;
-		goto fail_unreg;
-	}
 	dev->vbi_dev->queue = &dev->vb2_vbiq;
 	dev->vbi_dev->device_caps = V4L2_CAP_READWRITE | V4L2_CAP_STREAMING |
 				    V4L2_CAP_AUDIO | V4L2_CAP_VBI_CAPTURE;
-	switch (dev->board) { /* i2c device tuners */
-	case CX23885_BOARD_HAUPPAUGE_HVR1265_K4:
-	case CX23885_BOARD_HAUPPAUGE_HVR5525:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_DVB:
-	case CX23885_BOARD_HAUPPAUGE_QUADHD_ATSC:
+	if (dev->tuner_type != TUNER_ABSENT)
 		dev->vbi_dev->device_caps |= V4L2_CAP_TUNER;
-		break;
-	default:
-		if (dev->tuner_type != TUNER_ABSENT)
-			dev->vbi_dev->device_caps |= V4L2_CAP_TUNER;
-	}
 	err = video_register_device(dev->vbi_dev, VFL_TYPE_VBI,
 				    vbi_nr[dev->nr]);
 	if (err < 0) {

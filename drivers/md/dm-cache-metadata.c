@@ -449,7 +449,7 @@ static int __check_incompat_features(struct cache_disk_superblock *disk_super,
 	/*
 	 * Check for read-only metadata to skip the following RDWR checks.
 	 */
-	if (bdev_read_only(cmd->bdev))
+	if (get_disk_ro(cmd->bdev->bd_disk))
 		return 0;
 
 	features = le32_to_cpu(disk_super->compat_ro_flags) & ~DM_CACHE_FEATURE_COMPAT_RO_SUPP;
@@ -551,13 +551,11 @@ static int __create_persistent_data_objects(struct dm_cache_metadata *cmd,
 	return r;
 }
 
-static void __destroy_persistent_data_objects(struct dm_cache_metadata *cmd,
-					      bool destroy_bm)
+static void __destroy_persistent_data_objects(struct dm_cache_metadata *cmd)
 {
 	dm_sm_destroy(cmd->metadata_sm);
 	dm_tm_destroy(cmd->tm);
-	if (destroy_bm)
-		dm_block_manager_destroy(cmd->bm);
+	dm_block_manager_destroy(cmd->bm);
 }
 
 typedef unsigned long (*flags_mutator)(unsigned long);
@@ -828,7 +826,7 @@ static struct dm_cache_metadata *lookup_or_open(struct block_device *bdev,
 		cmd2 = lookup(bdev);
 		if (cmd2) {
 			mutex_unlock(&table_lock);
-			__destroy_persistent_data_objects(cmd, true);
+			__destroy_persistent_data_objects(cmd);
 			kfree(cmd);
 			return cmd2;
 		}
@@ -876,7 +874,7 @@ void dm_cache_metadata_close(struct dm_cache_metadata *cmd)
 		mutex_unlock(&table_lock);
 
 		if (!cmd->fail_io)
-			__destroy_persistent_data_objects(cmd, true);
+			__destroy_persistent_data_objects(cmd);
 		kfree(cmd);
 	}
 }
@@ -1016,12 +1014,6 @@ static bool cmd_write_lock(struct dm_cache_metadata *cmd)
 		if (!cmd_write_lock((cmd)))	\
 			return;			\
 	} while(0)
-
-#define WRITE_LOCK_OR_GOTO(cmd, label)		\
-	do {					\
-		if (!cmd_write_lock((cmd)))	\
-			goto label;		\
-	} while (0)
 
 #define WRITE_UNLOCK(cmd) \
 	up_write(&(cmd)->root_lock)
@@ -1755,6 +1747,17 @@ int dm_cache_write_hints(struct dm_cache_metadata *cmd, struct dm_cache_policy *
 	return r;
 }
 
+int dm_cache_metadata_all_clean(struct dm_cache_metadata *cmd, bool *result)
+{
+	int r;
+
+	READ_LOCK(cmd);
+	r = blocks_are_unmapped_or_clean(cmd, 0, cmd->cache_blocks, result);
+	READ_UNLOCK(cmd);
+
+	return r;
+}
+
 void dm_cache_metadata_set_read_only(struct dm_cache_metadata *cmd)
 {
 	WRITE_LOCK_VOID(cmd);
@@ -1805,49 +1808,14 @@ int dm_cache_metadata_needs_check(struct dm_cache_metadata *cmd, bool *result)
 
 int dm_cache_metadata_abort(struct dm_cache_metadata *cmd)
 {
-	int r = -EINVAL;
-	struct dm_block_manager *old_bm = NULL, *new_bm = NULL;
+	int r;
 
-	/* fail_io is double-checked with cmd->root_lock held below */
-	if (unlikely(cmd->fail_io))
-		return r;
-
-	/*
-	 * Replacement block manager (new_bm) is created and old_bm destroyed outside of
-	 * cmd root_lock to avoid ABBA deadlock that would result (due to life-cycle of
-	 * shrinker associated with the block manager's bufio client vs cmd root_lock).
-	 * - must take shrinker_rwsem without holding cmd->root_lock
-	 */
-	new_bm = dm_block_manager_create(cmd->bdev, DM_CACHE_METADATA_BLOCK_SIZE << SECTOR_SHIFT,
-					 CACHE_MAX_CONCURRENT_LOCKS);
-
-	/* cmd_write_lock() already checks fail_io with cmd->root_lock held */
-	WRITE_LOCK_OR_GOTO(cmd, out);
-
-	__destroy_persistent_data_objects(cmd, false);
-	old_bm = cmd->bm;
-	if (IS_ERR(new_bm)) {
-		DMERR("could not create block manager during abort");
-		cmd->bm = NULL;
-		r = PTR_ERR(new_bm);
-		goto out_unlock;
-	}
-
-	cmd->bm = new_bm;
-	r = __open_or_format_metadata(cmd, false);
-	if (r) {
-		cmd->bm = NULL;
-		goto out_unlock;
-	}
-	new_bm = NULL;
-out_unlock:
+	WRITE_LOCK(cmd);
+	__destroy_persistent_data_objects(cmd);
+	r = __create_persistent_data_objects(cmd, false);
 	if (r)
 		cmd->fail_io = true;
 	WRITE_UNLOCK(cmd);
-	dm_block_manager_destroy(old_bm);
-out:
-	if (new_bm && !IS_ERR(new_bm))
-		dm_block_manager_destroy(new_bm);
 
 	return r;
 }

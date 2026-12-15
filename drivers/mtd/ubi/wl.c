@@ -6,11 +6,6 @@
  */
 
 /*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
  * UBI wear-leveling sub-system.
  *
  * This sub-system is responsible for wear-leveling. It works in terms of
@@ -127,17 +122,11 @@
  */
 #define WL_MAX_FAILURES 32
 
-#ifdef CONFIG_MTD_UBI_DEBUG
 static int self_check_ec(struct ubi_device *ubi, int pnum, int ec);
 static int self_check_in_wl_tree(const struct ubi_device *ubi,
 				 struct ubi_wl_entry *e, struct rb_root *root);
 static int self_check_in_pq(const struct ubi_device *ubi,
 			    struct ubi_wl_entry *e);
-#else
-#define self_check_ec(ubi, pnum, ec) 0
-#define self_check_in_wl_tree(ubi, e, root)
-#define self_check_in_pq(ubi, e) 0
-#endif
 
 /**
  * wl_tree_add - add a wear-leveling entry to a WL RB-tree.
@@ -330,7 +319,7 @@ static struct ubi_wl_entry *find_wl_entry(struct ubi_device *ubi,
 					  struct rb_root *root, int diff)
 {
 	struct rb_node *p;
-	struct ubi_wl_entry *e;
+	struct ubi_wl_entry *e, *prev_e = NULL;
 	int max;
 
 	e = rb_entry(rb_first(root), struct ubi_wl_entry, u.rb);
@@ -345,6 +334,7 @@ static struct ubi_wl_entry *find_wl_entry(struct ubi_device *ubi,
 			p = p->rb_left;
 		else {
 			p = p->rb_right;
+			prev_e = e;
 			e = e1;
 		}
 	}
@@ -586,7 +576,6 @@ static int erase_worker(struct ubi_device *ubi, struct ubi_work *wl_wrk,
  * @vol_id: the volume ID that last used this PEB
  * @lnum: the last used logical eraseblock number for the PEB
  * @torture: if the physical eraseblock has to be tortured
- * @nested: denotes whether the work_sem is already held
  *
  * This function returns zero in case of success and a %-ENOMEM in case of
  * failure.
@@ -699,25 +688,18 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 	}
 
 #ifdef CONFIG_MTD_UBI_FASTMAP
-	e1 = find_anchor_wl_entry(&ubi->used);
-	if (e1 && ubi->fm_anchor &&
-	    (ubi->fm_anchor->ec - e1->ec >= UBI_WL_THRESHOLD)) {
-		ubi->fm_do_produce_anchor = 1;
-		/*
-		 * fm_anchor is no longer considered a good anchor.
-		 * NULL assignment also prevents multiple wear level checks
-		 * of this PEB.
-		 */
-		wl_tree_add(ubi->fm_anchor, &ubi->free);
-		ubi->fm_anchor = NULL;
-		ubi->free_count++;
-	}
-
 	if (ubi->fm_do_produce_anchor) {
+		e1 = find_anchor_wl_entry(&ubi->used);
 		if (!e1)
 			goto out_cancel;
 		e2 = get_peb_for_wl(ubi);
 		if (!e2)
+			goto out_cancel;
+
+		/*
+		 * Anchor move within the anchor area is useless.
+		 */
+		if (e2->pnum < UBI_FM_MAX_START)
 			goto out_cancel;
 
 		self_check_in_wl_tree(ubi, e1, &ubi->used);
@@ -841,14 +823,7 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 			goto out_not_moved;
 		}
 		if (err == MOVE_RETRY) {
-			/*
-			 * For source PEB:
-			 * 1. The scrubbing is set for scrub type PEB, it will
-			 *    be put back into ubi->scrub list.
-			 * 2. Non-scrub type PEB will be put back into ubi->used
-			 *    list.
-			 */
-			keep = 1;
+			scrubbing = 1;
 			dst_leb_clean = 1;
 			goto out_not_moved;
 		}
@@ -904,11 +879,8 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 
 	err = do_sync_erase(ubi, e1, vol_id, lnum, 0);
 	if (err) {
-		if (e2) {
-			spin_lock(&ubi->wl_lock);
+		if (e2)
 			wl_entry_destroy(ubi, e2);
-			spin_unlock(&ubi->wl_lock);
-		}
 		goto out_ro;
 	}
 
@@ -990,11 +962,11 @@ out_error:
 	spin_lock(&ubi->wl_lock);
 	ubi->move_from = ubi->move_to = NULL;
 	ubi->move_to_put = ubi->wl_scheduled = 0;
-	wl_entry_destroy(ubi, e1);
-	wl_entry_destroy(ubi, e2);
 	spin_unlock(&ubi->wl_lock);
 
 	ubi_free_vid_buf(vidb);
+	wl_entry_destroy(ubi, e1);
+	wl_entry_destroy(ubi, e2);
 
 out_ro:
 	ubi_ro_mode(ubi);
@@ -1085,6 +1057,8 @@ out_unlock:
  * __erase_worker - physical eraseblock erase worker function.
  * @ubi: UBI device description object
  * @wl_wrk: the work object
+ * @shutdown: non-zero if the worker has to free memory and exit
+ * because the WL sub-system is shutting down
  *
  * This function erases a physical eraseblock and perform torture testing if
  * needed. It also takes care about marking the physical eraseblock bad if
@@ -1106,12 +1080,7 @@ static int __erase_worker(struct ubi_device *ubi, struct ubi_work *wl_wrk)
 	if (!err) {
 		spin_lock(&ubi->wl_lock);
 
-		if (!ubi->fm_disabled && !ubi->fm_anchor &&
-		    e->pnum < UBI_FM_MAX_START) {
-			/*
-			 * Abort anchor production, if needed it will be
-			 * enabled again in the wear leveling started below.
-			 */
+		if (!ubi->fm_anchor && e->pnum < UBI_FM_MAX_START) {
 			ubi->fm_anchor = e;
 			ubi->fm_do_produce_anchor = 0;
 		} else {
@@ -1139,20 +1108,16 @@ static int __erase_worker(struct ubi_device *ubi, struct ubi_work *wl_wrk)
 		int err1;
 
 		/* Re-schedule the LEB for erasure */
-		err1 = schedule_erase(ubi, e, vol_id, lnum, 0, true);
+		err1 = schedule_erase(ubi, e, vol_id, lnum, 0, false);
 		if (err1) {
-			spin_lock(&ubi->wl_lock);
 			wl_entry_destroy(ubi, e);
-			spin_unlock(&ubi->wl_lock);
 			err = err1;
 			goto out_ro;
 		}
 		return err;
 	}
 
-	spin_lock(&ubi->wl_lock);
 	wl_entry_destroy(ubi, e);
-	spin_unlock(&ubi->wl_lock);
 	if (err != -EIO)
 		/*
 		 * If this is not %-EIO, we have no idea what to do. Scheduling
@@ -1268,18 +1233,6 @@ int ubi_wl_put_peb(struct ubi_device *ubi, int vol_id, int lnum,
 retry:
 	spin_lock(&ubi->wl_lock);
 	e = ubi->lookuptbl[pnum];
-	if (!e) {
-		/*
-		 * This wl entry has been removed for some errors by other
-		 * process (eg. wear leveling worker), corresponding process
-		 * (except __erase_worker, which cannot concurrent with
-		 * ubi_wl_put_peb) will set ubi ro_mode at the same time,
-		 * just ignore this wl entry.
-		 */
-		spin_unlock(&ubi->wl_lock);
-		up_read(&ubi->fm_protect);
-		return 0;
-	}
 	if (e == ubi->move_from) {
 		/*
 		 * User is putting the physical eraseblock which was selected to
@@ -1936,8 +1889,7 @@ int ubi_wl_init(struct ubi_device *ubi, struct ubi_attach_info *ai)
 		goto out_free;
 
 #ifdef CONFIG_MTD_UBI_FASTMAP
-	if (!ubi->ro_mode && !ubi->fm_disabled)
-		ubi_ensure_anchor_pebs(ubi);
+	ubi_ensure_anchor_pebs(ubi);
 #endif
 	return 0;
 
@@ -1983,8 +1935,6 @@ void ubi_wl_close(struct ubi_device *ubi)
 	tree_destroy(ubi, &ubi->scrub);
 	kfree(ubi->lookuptbl);
 }
-
-#ifdef CONFIG_MTD_UBI_DEBUG
 
 /**
  * self_check_ec - make sure that the erase counter of a PEB is correct.

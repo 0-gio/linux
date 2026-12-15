@@ -359,7 +359,7 @@ static int xvip_graph_parse_one(struct xvip_composite_device *xdev,
 	dev_dbg(xdev->dev, "parsing node %p\n", fwnode);
 
 	while (1) {
-		struct xvip_graph_entity *xge;
+		struct v4l2_async_subdev *asd;
 
 		ep = fwnode_graph_get_next_endpoint(fwnode, ep);
 		if (ep == NULL)
@@ -382,12 +382,12 @@ static int xvip_graph_parse_one(struct xvip_composite_device *xdev,
 			continue;
 		}
 
-		xge = v4l2_async_notifier_add_fwnode_subdev(
+		asd = v4l2_async_notifier_add_fwnode_subdev(
 			&xdev->notifier, remote,
-			struct xvip_graph_entity);
+			sizeof(struct xvip_graph_entity));
 		fwnode_handle_put(remote);
-		if (IS_ERR(xge)) {
-			ret = PTR_ERR(xge);
+		if (IS_ERR(asd)) {
+			ret = PTR_ERR(asd);
 			goto err_notifier_cleanup;
 		}
 	}
@@ -472,7 +472,7 @@ static int xvip_graph_dma_init(struct xvip_composite_device *xdev)
 {
 	struct device_node *ports;
 	struct device_node *port;
-	int ret = 0;
+	int ret;
 
 	ports = of_get_child_by_name(xdev->dev->of_node, "ports");
 	if (ports == NULL) {
@@ -482,14 +482,13 @@ static int xvip_graph_dma_init(struct xvip_composite_device *xdev)
 
 	for_each_child_of_node(ports, port) {
 		ret = xvip_graph_dma_init_one(xdev, port);
-		if (ret) {
+		if (ret < 0) {
 			of_node_put(port);
-			break;
+			return ret;
 		}
 	}
 
-	of_node_put(ports);
-	return ret;
+	return 0;
 }
 
 static void xvip_graph_cleanup(struct xvip_composite_device *xdev)
@@ -526,7 +525,6 @@ static int xvip_graph_init(struct xvip_composite_device *xdev)
 
 	if (list_empty(&xdev->notifier.asd_list)) {
 		dev_err(xdev->dev, "no subdev found in graph\n");
-		ret = -ENOENT;
 		goto done;
 	}
 

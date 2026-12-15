@@ -1,8 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _LINUX_LINKAGE_H
 #define _LINUX_LINKAGE_H
 
@@ -26,10 +22,6 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #define asmlinkage CPP_ASMLINKAGE
 #endif
 
-#ifndef prevent_tail_call
-# define prevent_tail_call(ret) do { } while (0)
-#endif
-
 #ifndef cond_syscall
 #define cond_syscall(x)	asm(				\
 	".weak " __stringify(x) "\n\t"			\
@@ -44,8 +36,8 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 		  __stringify(name))
 #endif
 
-#define __page_aligned_data	__section(".data..page_aligned") __aligned(PAGE_SIZE)
-#define __page_aligned_bss	__section(".bss..page_aligned") __aligned(PAGE_SIZE)
+#define __page_aligned_data	__section(.data..page_aligned) __aligned(PAGE_SIZE)
+#define __page_aligned_bss	__section(.bss..page_aligned) __aligned(PAGE_SIZE)
 
 /*
  * For assembly routines.
@@ -77,8 +69,8 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #endif
 
 #ifndef __ALIGN
-#define __ALIGN			.balign CONFIG_FUNCTION_ALIGNMENT
-#define __ALIGN_STR		__stringify(__ALIGN)
+#define __ALIGN		.align 4,0x90
+#define __ALIGN_STR	".align 4,0x90"
 #endif
 
 #ifdef __ASSEMBLY__
@@ -113,7 +105,6 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 
 /* === DEPRECATED annotations === */
 
-#ifndef CONFIG_ARCH_USE_SYM_ANNOTATIONS
 #ifndef GLOBAL
 /* deprecated, use SYM_DATA*, SYM_ENTRY, or similar */
 #define GLOBAL(name) \
@@ -126,10 +117,8 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #define ENTRY(name) \
 	SYM_FUNC_START(name)
 #endif
-#endif /* CONFIG_ARCH_USE_SYM_ANNOTATIONS */
 #endif /* LINKER_SCRIPT */
 
-#ifndef CONFIG_ARCH_USE_SYM_ANNOTATIONS
 #ifndef WEAK
 /* deprecated, use SYM_FUNC_START_WEAK* */
 #define WEAK(name)	   \
@@ -151,7 +140,6 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #define ENDPROC(name) \
 	SYM_FUNC_END(name)
 #endif
-#endif /* CONFIG_ARCH_USE_SYM_ANNOTATIONS */
 
 /* === generic annotations === */
 
@@ -185,11 +173,6 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
  * Objtool validates stack for FUNC, but not for CODE.
  * Objtool generates debug info for both FUNC & CODE, but needs special
  * annotations for each CODE's start (to describe the actual stack frame).
- *
- * Objtool requires that all code must be contained in an ELF symbol. Symbol
- * names that have a  .L prefix do not emit symbol table entries. .L
- * prefixed symbols can be used within a code region, but should be avoided for
- * denoting a range of code via ``SYM_*_START/END`` annotations.
  *
  * ALIAS -- does not generate debug info -- the aliased function will
  */
@@ -362,10 +345,5 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #endif
 
 #endif /* __ASSEMBLY__ */
-
-#ifndef FASTCALL
-#define FASTCALL(x)	x
-#define fastcall
-#endif
 
 #endif /* _LINUX_LINKAGE_H */

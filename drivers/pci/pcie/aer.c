@@ -15,7 +15,6 @@
 #define pr_fmt(fmt) "AER: " fmt
 #define dev_fmt pr_fmt
 
-#include <linux/bitops.h>
 #include <linux/cper.h>
 #include <linux/pci.h>
 #include <linux/pci-acpi.h>
@@ -37,7 +36,7 @@
 #define AER_ERROR_SOURCES_MAX		128
 
 #define AER_MAX_TYPEOF_COR_ERRS		16	/* as per PCI_ERR_COR_STATUS */
-#define AER_MAX_TYPEOF_UNCOR_ERRS	32	/* as per PCI_ERR_UNCOR_STATUS*/
+#define AER_MAX_TYPEOF_UNCOR_ERRS	26	/* as per PCI_ERR_UNCOR_STATUS*/
 
 struct aer_err_source {
 	unsigned int status;
@@ -101,13 +100,7 @@ struct aer_stats {
 #define ERR_COR_ID(d)			(d & 0xffff)
 #define ERR_UNCOR_ID(d)			(d >> 16)
 
-#define AER_ERR_STATUS_MASK		(PCI_ERR_ROOT_UNCOR_RCV |	\
-					PCI_ERR_ROOT_COR_RCV |		\
-					PCI_ERR_ROOT_MULTI_COR_RCV |	\
-					PCI_ERR_ROOT_MULTI_UNCOR_RCV)
-
 static int pcie_aer_disable;
-static pci_ers_result_t aer_root_reset(struct pci_dev *dev);
 
 void pci_no_aer(void)
 {
@@ -134,46 +127,54 @@ static const char * const ecrc_policy_str[] = {
 };
 
 /**
- * enable_ecrc_checking - enable PCIe ECRC checking for a device
+ * enable_ercr_checking - enable PCIe ECRC checking for a device
  * @dev: the PCI device
  *
  * Returns 0 on success, or negative on failure.
  */
 static int enable_ecrc_checking(struct pci_dev *dev)
 {
-	int aer = dev->aer_cap;
+	int pos;
 	u32 reg32;
 
-	if (!aer)
+	if (!pci_is_pcie(dev))
 		return -ENODEV;
 
-	pci_read_config_dword(dev, aer + PCI_ERR_CAP, &reg32);
+	pos = dev->aer_cap;
+	if (!pos)
+		return -ENODEV;
+
+	pci_read_config_dword(dev, pos + PCI_ERR_CAP, &reg32);
 	if (reg32 & PCI_ERR_CAP_ECRC_GENC)
 		reg32 |= PCI_ERR_CAP_ECRC_GENE;
 	if (reg32 & PCI_ERR_CAP_ECRC_CHKC)
 		reg32 |= PCI_ERR_CAP_ECRC_CHKE;
-	pci_write_config_dword(dev, aer + PCI_ERR_CAP, reg32);
+	pci_write_config_dword(dev, pos + PCI_ERR_CAP, reg32);
 
 	return 0;
 }
 
 /**
- * disable_ecrc_checking - disables PCIe ECRC checking for a device
+ * disable_ercr_checking - disables PCIe ECRC checking for a device
  * @dev: the PCI device
  *
  * Returns 0 on success, or negative on failure.
  */
 static int disable_ecrc_checking(struct pci_dev *dev)
 {
-	int aer = dev->aer_cap;
+	int pos;
 	u32 reg32;
 
-	if (!aer)
+	if (!pci_is_pcie(dev))
 		return -ENODEV;
 
-	pci_read_config_dword(dev, aer + PCI_ERR_CAP, &reg32);
+	pos = dev->aer_cap;
+	if (!pos)
+		return -ENODEV;
+
+	pci_read_config_dword(dev, pos + PCI_ERR_CAP, &reg32);
 	reg32 &= ~(PCI_ERR_CAP_ECRC_GENE | PCI_ERR_CAP_ECRC_CHKE);
-	pci_write_config_dword(dev, aer + PCI_ERR_CAP, reg32);
+	pci_write_config_dword(dev, pos + PCI_ERR_CAP, reg32);
 
 	return 0;
 }
@@ -200,7 +201,6 @@ void pcie_set_ecrc_checking(struct pci_dev *dev)
 
 /**
  * pcie_ecrc_get_policy - parse kernel command-line ecrc option
- * @str: ECRC policy from kernel command line to use
  */
 void pcie_ecrc_get_policy(char *str)
 {
@@ -214,185 +214,293 @@ void pcie_ecrc_get_policy(char *str)
 }
 #endif	/* CONFIG_PCIE_ECRC */
 
-int pcie_aer_is_native(struct pci_dev *dev)
+#ifdef CONFIG_ACPI_APEI
+static inline int hest_match_pci(struct acpi_hest_aer_common *p,
+				 struct pci_dev *pci)
 {
-	struct pci_host_bridge *host = pci_find_host_bridge(dev->bus);
+	return   ACPI_HEST_SEGMENT(p->bus) == pci_domain_nr(pci->bus) &&
+		 ACPI_HEST_BUS(p->bus)     == pci->bus->number &&
+		 p->device                 == PCI_SLOT(pci->devfn) &&
+		 p->function               == PCI_FUNC(pci->devfn);
+}
 
-	if (!dev->aer_cap)
+static inline bool hest_match_type(struct acpi_hest_header *hest_hdr,
+				struct pci_dev *dev)
+{
+	u16 hest_type = hest_hdr->type;
+	u8 pcie_type = pci_pcie_type(dev);
+
+	if ((hest_type == ACPI_HEST_TYPE_AER_ROOT_PORT &&
+		pcie_type == PCI_EXP_TYPE_ROOT_PORT) ||
+	    (hest_type == ACPI_HEST_TYPE_AER_ENDPOINT &&
+		pcie_type == PCI_EXP_TYPE_ENDPOINT) ||
+	    (hest_type == ACPI_HEST_TYPE_AER_BRIDGE &&
+		(dev->class >> 16) == PCI_BASE_CLASS_BRIDGE))
+		return true;
+	return false;
+}
+
+struct aer_hest_parse_info {
+	struct pci_dev *pci_dev;
+	int firmware_first;
+};
+
+static int hest_source_is_pcie_aer(struct acpi_hest_header *hest_hdr)
+{
+	if (hest_hdr->type == ACPI_HEST_TYPE_AER_ROOT_PORT ||
+	    hest_hdr->type == ACPI_HEST_TYPE_AER_ENDPOINT ||
+	    hest_hdr->type == ACPI_HEST_TYPE_AER_BRIDGE)
+		return 1;
+	return 0;
+}
+
+static int aer_hest_parse(struct acpi_hest_header *hest_hdr, void *data)
+{
+	struct aer_hest_parse_info *info = data;
+	struct acpi_hest_aer_common *p;
+	int ff;
+
+	if (!hest_source_is_pcie_aer(hest_hdr))
 		return 0;
 
-	return pcie_ports_native || host->native_aer;
+	p = (struct acpi_hest_aer_common *)(hest_hdr + 1);
+	ff = !!(p->flags & ACPI_HEST_FIRMWARE_FIRST);
+
+	/*
+	 * If no specific device is supplied, determine whether
+	 * FIRMWARE_FIRST is set for *any* PCIe device.
+	 */
+	if (!info->pci_dev) {
+		info->firmware_first |= ff;
+		return 0;
+	}
+
+	/* Otherwise, check the specific device */
+	if (p->flags & ACPI_HEST_GLOBAL) {
+		if (hest_match_type(hest_hdr, info->pci_dev))
+			info->firmware_first = ff;
+	} else
+		if (hest_match_pci(p, info->pci_dev))
+			info->firmware_first = ff;
+
+	return 0;
 }
+
+static void aer_set_firmware_first(struct pci_dev *pci_dev)
+{
+	int rc;
+	struct aer_hest_parse_info info = {
+		.pci_dev	= pci_dev,
+		.firmware_first	= 0,
+	};
+
+	rc = apei_hest_parse(aer_hest_parse, &info);
+
+	if (rc)
+		pci_dev->__aer_firmware_first = 0;
+	else
+		pci_dev->__aer_firmware_first = info.firmware_first;
+	pci_dev->__aer_firmware_first_valid = 1;
+}
+
+int pcie_aer_get_firmware_first(struct pci_dev *dev)
+{
+	if (!pci_is_pcie(dev))
+		return 0;
+
+	if (pcie_ports_native)
+		return 0;
+
+	if (!dev->__aer_firmware_first_valid)
+		aer_set_firmware_first(dev);
+	return dev->__aer_firmware_first;
+}
+
+static bool aer_firmware_first;
+
+/**
+ * aer_acpi_firmware_first - Check if APEI should control AER.
+ */
+bool aer_acpi_firmware_first(void)
+{
+	static bool parsed = false;
+	struct aer_hest_parse_info info = {
+		.pci_dev	= NULL,	/* Check all PCIe devices */
+		.firmware_first	= 0,
+	};
+
+	if (pcie_ports_native)
+		return false;
+
+	if (!parsed) {
+		apei_hest_parse(aer_hest_parse, &info);
+		aer_firmware_first = info.firmware_first;
+		parsed = true;
+	}
+	return aer_firmware_first;
+}
+#endif
+
+#define	PCI_EXP_AER_FLAGS	(PCI_EXP_DEVCTL_CERE | PCI_EXP_DEVCTL_NFERE | \
+				 PCI_EXP_DEVCTL_FERE | PCI_EXP_DEVCTL_URRE)
 
 int pci_enable_pcie_error_reporting(struct pci_dev *dev)
 {
-	int rc;
-
-	if (!pcie_aer_is_native(dev))
+	if (pcie_aer_get_firmware_first(dev))
 		return -EIO;
 
-	rc = pcie_capability_set_word(dev, PCI_EXP_DEVCTL, PCI_EXP_AER_FLAGS);
-	return pcibios_err_to_errno(rc);
+	if (!dev->aer_cap)
+		return -EIO;
+
+	return pcie_capability_set_word(dev, PCI_EXP_DEVCTL, PCI_EXP_AER_FLAGS);
 }
 EXPORT_SYMBOL_GPL(pci_enable_pcie_error_reporting);
 
 int pci_disable_pcie_error_reporting(struct pci_dev *dev)
 {
-	int rc;
-
-	if (!pcie_aer_is_native(dev))
+	if (pcie_aer_get_firmware_first(dev))
 		return -EIO;
 
-	rc = pcie_capability_clear_word(dev, PCI_EXP_DEVCTL, PCI_EXP_AER_FLAGS);
-	return pcibios_err_to_errno(rc);
+	return pcie_capability_clear_word(dev, PCI_EXP_DEVCTL,
+					  PCI_EXP_AER_FLAGS);
 }
 EXPORT_SYMBOL_GPL(pci_disable_pcie_error_reporting);
 
-int pci_aer_clear_nonfatal_status(struct pci_dev *dev)
+void pci_aer_clear_device_status(struct pci_dev *dev)
 {
-	int aer = dev->aer_cap;
+	u16 sta;
+
+	pcie_capability_read_word(dev, PCI_EXP_DEVSTA, &sta);
+	pcie_capability_write_word(dev, PCI_EXP_DEVSTA, sta);
+}
+
+int pci_cleanup_aer_uncorrect_error_status(struct pci_dev *dev)
+{
+	int pos;
 	u32 status, sev;
 
-	if (!pcie_aer_is_native(dev))
+	pos = dev->aer_cap;
+	if (!pos)
+		return -EIO;
+
+	if (pcie_aer_get_firmware_first(dev))
 		return -EIO;
 
 	/* Clear status bits for ERR_NONFATAL errors only */
-	pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS, &status);
-	pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_SEVER, &sev);
+	pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS, &status);
+	pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_SEVER, &sev);
 	status &= ~sev;
 	if (status)
-		pci_write_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS, status);
+		pci_write_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS, status);
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(pci_aer_clear_nonfatal_status);
+EXPORT_SYMBOL_GPL(pci_cleanup_aer_uncorrect_error_status);
 
 void pci_aer_clear_fatal_status(struct pci_dev *dev)
 {
-	int aer = dev->aer_cap;
+	int pos;
 	u32 status, sev;
 
-	if (!pcie_aer_is_native(dev))
+	pos = dev->aer_cap;
+	if (!pos)
+		return;
+
+	if (pcie_aer_get_firmware_first(dev))
 		return;
 
 	/* Clear status bits for ERR_FATAL errors only */
-	pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS, &status);
-	pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_SEVER, &sev);
+	pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS, &status);
+	pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_SEVER, &sev);
 	status &= sev;
 	if (status)
-		pci_write_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS, status);
+		pci_write_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS, status);
 }
 
-/**
- * pci_aer_raw_clear_status - Clear AER error registers.
- * @dev: the PCI device
- *
- * Clearing AER error status registers unconditionally, regardless of
- * whether they're owned by firmware or the OS.
- *
- * Returns 0 on success, or negative on failure.
- */
-int pci_aer_raw_clear_status(struct pci_dev *dev)
+int pci_cleanup_aer_error_status_regs(struct pci_dev *dev)
 {
-	int aer = dev->aer_cap;
+	int pos;
 	u32 status;
 	int port_type;
 
-	if (!aer)
+	if (!pci_is_pcie(dev))
+		return -ENODEV;
+
+	pos = dev->aer_cap;
+	if (!pos)
+		return -EIO;
+
+	if (pcie_aer_get_firmware_first(dev))
 		return -EIO;
 
 	port_type = pci_pcie_type(dev);
-	if (port_type == PCI_EXP_TYPE_ROOT_PORT ||
-	    port_type == PCI_EXP_TYPE_RC_EC) {
-		pci_read_config_dword(dev, aer + PCI_ERR_ROOT_STATUS, &status);
-		pci_write_config_dword(dev, aer + PCI_ERR_ROOT_STATUS, status);
+	if (port_type == PCI_EXP_TYPE_ROOT_PORT) {
+		pci_read_config_dword(dev, pos + PCI_ERR_ROOT_STATUS, &status);
+		pci_write_config_dword(dev, pos + PCI_ERR_ROOT_STATUS, status);
 	}
 
-	pci_read_config_dword(dev, aer + PCI_ERR_COR_STATUS, &status);
-	pci_write_config_dword(dev, aer + PCI_ERR_COR_STATUS, status);
+	pci_read_config_dword(dev, pos + PCI_ERR_COR_STATUS, &status);
+	pci_write_config_dword(dev, pos + PCI_ERR_COR_STATUS, status);
 
-	pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS, &status);
-	pci_write_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS, status);
+	pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS, &status);
+	pci_write_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS, status);
 
 	return 0;
 }
 
-int pci_aer_clear_status(struct pci_dev *dev)
-{
-	if (!pcie_aer_is_native(dev))
-		return -EIO;
+static void pci_aer_panic_dump_sw(struct pci_dev *dev, const char *event);
+static void pci_aer_panic_dump_regs(struct pci_dev *dev, const char *event);
 
-	return pci_aer_raw_clear_status(dev);
+static int pci_aer_panic_notify_sw(struct notifier_block *self,
+				   unsigned long event, void *data)
+{
+	struct pci_dev *dev = container_of(self, struct pci_dev, aer_panic_sw);
+
+	pci_aer_panic_dump_sw(dev, "panic");
+
+	return NOTIFY_OK;
 }
 
-void pci_save_aer_state(struct pci_dev *dev)
+static int pci_aer_panic_notify_regs(struct notifier_block *self,
+				     unsigned long event, void *data)
 {
-	int aer = dev->aer_cap;
-	struct pci_cap_saved_state *save_state;
-	u32 *cap;
+	struct pci_dev *dev = container_of(self, struct pci_dev, aer_panic_regs);
 
-	if (!aer)
-		return;
+	pci_aer_panic_dump_regs(dev, "panic");
 
-	save_state = pci_find_saved_ext_cap(dev, PCI_EXT_CAP_ID_ERR);
-	if (!save_state)
-		return;
-
-	cap = &save_state->cap.data[0];
-	pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_MASK, cap++);
-	pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_SEVER, cap++);
-	pci_read_config_dword(dev, aer + PCI_ERR_COR_MASK, cap++);
-	pci_read_config_dword(dev, aer + PCI_ERR_CAP, cap++);
-	if (pcie_cap_has_rtctl(dev))
-		pci_read_config_dword(dev, aer + PCI_ERR_ROOT_COMMAND, cap++);
-}
-
-void pci_restore_aer_state(struct pci_dev *dev)
-{
-	int aer = dev->aer_cap;
-	struct pci_cap_saved_state *save_state;
-	u32 *cap;
-
-	if (!aer)
-		return;
-
-	save_state = pci_find_saved_ext_cap(dev, PCI_EXT_CAP_ID_ERR);
-	if (!save_state)
-		return;
-
-	cap = &save_state->cap.data[0];
-	pci_write_config_dword(dev, aer + PCI_ERR_UNCOR_MASK, *cap++);
-	pci_write_config_dword(dev, aer + PCI_ERR_UNCOR_SEVER, *cap++);
-	pci_write_config_dword(dev, aer + PCI_ERR_COR_MASK, *cap++);
-	pci_write_config_dword(dev, aer + PCI_ERR_CAP, *cap++);
-	if (pcie_cap_has_rtctl(dev))
-		pci_write_config_dword(dev, aer + PCI_ERR_ROOT_COMMAND, *cap++);
+	return NOTIFY_OK;
 }
 
 void pci_aer_init(struct pci_dev *dev)
 {
-	int n;
-
 	dev->aer_cap = pci_find_ext_capability(dev, PCI_EXT_CAP_ID_ERR);
-	if (!dev->aer_cap)
-		return;
+	dev->aer_panic_sw = (struct notifier_block) {
+		.notifier_call = pci_aer_panic_notify_sw,
+		.priority = 201,
+	};
+	dev->aer_panic_regs = (struct notifier_block) {
+		.notifier_call = pci_aer_panic_notify_regs,
+		.priority = 200,
+	};
+	atomic_notifier_chain_register(&panic_notifier_list, &dev->aer_panic_sw);
+	atomic_notifier_chain_register(&panic_notifier_list, &dev->aer_panic_regs);
+	pci_aer_panic_dump_regs(dev, "init");
 
-	dev->aer_stats = kzalloc(sizeof(struct aer_stats), GFP_KERNEL);
+	if (dev->aer_cap)
+		dev->aer_stats = kzalloc(sizeof(struct aer_stats), GFP_KERNEL);
 
-	/*
-	 * We save/restore PCI_ERR_UNCOR_MASK, PCI_ERR_UNCOR_SEVER,
-	 * PCI_ERR_COR_MASK, and PCI_ERR_CAP.  Root and Root Complex Event
-	 * Collectors also implement PCI_ERR_ROOT_COMMAND (PCIe r5.0, sec
-	 * 7.8.4).
-	 */
-	n = pcie_cap_has_rtctl(dev) ? 5 : 4;
-	pci_add_ext_cap_save_buffer(dev, PCI_EXT_CAP_ID_ERR, sizeof(u32) * n);
-
-	pci_aer_clear_status(dev);
+	pci_cleanup_aer_error_status_regs(dev);
 }
 
 void pci_aer_exit(struct pci_dev *dev)
 {
+	atomic_notifier_chain_unregister(&panic_notifier_list,
+					 &dev->aer_panic_sw);
+	atomic_notifier_chain_unregister(&panic_notifier_list,
+					 &dev->aer_panic_regs);
+	pci_aer_panic_dump_sw(dev, "exit");
+	pci_aer_panic_dump_regs(dev, "exit");
+
 	kfree(dev->aer_stats);
 	dev->aer_stats = NULL;
 }
@@ -447,7 +555,7 @@ static const char *aer_error_layer[] = {
 	"Transaction Layer"
 };
 
-static const char *aer_correctable_error_string[] = {
+static const char *aer_correctable_error_string[AER_MAX_TYPEOF_COR_ERRS] = {
 	"RxErr",			/* Bit Position 0	*/
 	NULL,
 	NULL,
@@ -464,25 +572,9 @@ static const char *aer_correctable_error_string[] = {
 	"NonFatalErr",			/* Bit Position 13	*/
 	"CorrIntErr",			/* Bit Position 14	*/
 	"HeaderOF",			/* Bit Position 15	*/
-	NULL,				/* Bit Position 16	*/
-	NULL,				/* Bit Position 17	*/
-	NULL,				/* Bit Position 18	*/
-	NULL,				/* Bit Position 19	*/
-	NULL,				/* Bit Position 20	*/
-	NULL,				/* Bit Position 21	*/
-	NULL,				/* Bit Position 22	*/
-	NULL,				/* Bit Position 23	*/
-	NULL,				/* Bit Position 24	*/
-	NULL,				/* Bit Position 25	*/
-	NULL,				/* Bit Position 26	*/
-	NULL,				/* Bit Position 27	*/
-	NULL,				/* Bit Position 28	*/
-	NULL,				/* Bit Position 29	*/
-	NULL,				/* Bit Position 30	*/
-	NULL,				/* Bit Position 31	*/
 };
 
-static const char *aer_uncorrectable_error_string[] = {
+static const char *aer_uncorrectable_error_string[AER_MAX_TYPEOF_UNCOR_ERRS] = {
 	"Undefined",			/* Bit Position 0	*/
 	NULL,
 	NULL,
@@ -509,12 +601,6 @@ static const char *aer_uncorrectable_error_string[] = {
 	"BlockedTLP",			/* Bit Position 23	*/
 	"AtomicOpBlocked",		/* Bit Position 24	*/
 	"TLPBlockedErr",		/* Bit Position 25	*/
-	"PoisonTLPBlocked",		/* Bit Position 26	*/
-	"DMWrReqBlocked",		/* Bit Position 27	*/
-	"IDECheck",			/* Bit Position 28	*/
-	"MisIDETLP",			/* Bit Position 29	*/
-	"PCRC_CHECK",			/* Bit Position 30	*/
-	"TLPXlatBlocked",		/* Bit Position 31	*/
 };
 
 static const char *aer_agent_string[] = {
@@ -531,23 +617,21 @@ static const char *aer_agent_string[] = {
 		     char *buf)						\
 {									\
 	unsigned int i;							\
+	char *str = buf;						\
 	struct pci_dev *pdev = to_pci_dev(dev);				\
 	u64 *stats = pdev->aer_stats->stats_array;			\
-	size_t len = 0;							\
 									\
-	for (i = 0; i < ARRAY_SIZE(pdev->aer_stats->stats_array); i++) {\
+	for (i = 0; i < ARRAY_SIZE(strings_array); i++) {		\
 		if (strings_array[i])					\
-			len += sysfs_emit_at(buf, len, "%s %llu\n",	\
-					     strings_array[i],		\
-					     stats[i]);			\
+			str += sprintf(str, "%s %llu\n",		\
+				       strings_array[i], stats[i]);	\
 		else if (stats[i])					\
-			len += sysfs_emit_at(buf, len,			\
-					     #stats_array "_bit[%d] %llu\n",\
-					     i, stats[i]);		\
+			str += sprintf(str, #stats_array "_bit[%d] %llu\n",\
+				       i, stats[i]);			\
 	}								\
-	len += sysfs_emit_at(buf, len, "TOTAL_%s %llu\n", total_string,	\
-			     pdev->aer_stats->total_field);		\
-	return len;							\
+	str += sprintf(str, "TOTAL_%s %llu\n", total_string,		\
+		       pdev->aer_stats->total_field);			\
+	return str-buf;							\
 }									\
 static DEVICE_ATTR_RO(name)
 
@@ -567,7 +651,7 @@ aer_stats_dev_attr(aer_dev_nonfatal, dev_nonfatal_errs,
 		     char *buf)						\
 {									\
 	struct pci_dev *pdev = to_pci_dev(dev);				\
-	return sysfs_emit(buf, "%llu\n", pdev->aer_stats->field);	\
+	return sprintf(buf, "%llu\n", pdev->aer_stats->field);		\
 }									\
 static DEVICE_ATTR_RO(name)
 
@@ -600,8 +684,7 @@ static umode_t aer_stats_attrs_are_visible(struct kobject *kobj,
 	if ((a == &dev_attr_aer_rootport_total_err_cor.attr ||
 	     a == &dev_attr_aer_rootport_total_err_fatal.attr ||
 	     a == &dev_attr_aer_rootport_total_err_nonfatal.attr) &&
-	    ((pci_pcie_type(pdev) != PCI_EXP_TYPE_ROOT_PORT) &&
-	     (pci_pcie_type(pdev) != PCI_EXP_TYPE_RC_EC)))
+	    pci_pcie_type(pdev) != PCI_EXP_TYPE_ROOT_PORT)
 		return 0;
 
 	return a->mode;
@@ -615,8 +698,7 @@ const struct attribute_group aer_stats_attr_group = {
 static void pci_dev_aer_stats_incr(struct pci_dev *pdev,
 				   struct aer_err_info *info)
 {
-	unsigned long status = info->status & ~info->mask;
-	int i, max = -1;
+	int status, i, max = -1;
 	u64 *counter = NULL;
 	struct aer_stats *aer_stats = pdev->aer_stats;
 
@@ -641,8 +723,10 @@ static void pci_dev_aer_stats_incr(struct pci_dev *pdev,
 		break;
 	}
 
-	for_each_set_bit(i, &status, max)
-		counter[i]++;
+	status = (info->status & ~info->mask);
+	for (i = 0; i < max; i++)
+		if (status & (1 << i))
+			counter[i]++;
 }
 
 static void pci_rootport_aer_stats_incr(struct pci_dev *pdev,
@@ -664,6 +748,84 @@ static void pci_rootport_aer_stats_incr(struct pci_dev *pdev,
 	}
 }
 
+static void pci_aer_panic_dump_sw_type(struct pci_dev *dev, const char *name,
+				       const u64 *count, u64 total,
+				       const char **strings, size_t strings_len)
+{
+	size_t i;
+
+	if (!total)
+		return;
+
+	pci_err(dev, "    %s:\n", name);
+
+	for (i = 0; i < strings_len; ++i) {
+		if (!count[i])
+			continue;
+
+		if (strings[i])
+			pci_err(dev, "      %s: %llu\n", strings[i], count[i]);
+		else
+			pci_err(dev, "      %s_BIT[%zu]: %llu\n", name, i, count[i]);
+	}
+
+	pci_err(dev, "      total: %llu\n", total);
+}
+
+static void pci_aer_panic_dump_sw(struct pci_dev *dev, const char *event)
+{
+	if (dev->aer_stats) {
+		pci_err(dev, "  Error History (hidden if 0):\n");
+
+		pci_aer_panic_dump_sw_type(dev, "ERR_COR",
+					   dev->aer_stats->dev_cor_errs,
+					   dev->aer_stats->dev_total_cor_errs,
+					   aer_correctable_error_string,
+					   ARRAY_SIZE(aer_correctable_error_string));
+		pci_aer_panic_dump_sw_type(dev, "ERR_FATAL",
+					   dev->aer_stats->dev_fatal_errs,
+					   dev->aer_stats->dev_total_fatal_errs,
+					   aer_uncorrectable_error_string,
+					   ARRAY_SIZE(aer_uncorrectable_error_string));
+		pci_aer_panic_dump_sw_type(dev, "ERR_NONFATAL",
+					   dev->aer_stats->dev_nonfatal_errs,
+					   dev->aer_stats->dev_total_nonfatal_errs,
+					   aer_uncorrectable_error_string,
+					   ARRAY_SIZE(aer_uncorrectable_error_string));
+	}
+}
+
+static void pci_aer_panic_dump_regs(struct pci_dev *dev, const char *event)
+{
+	u32 correctable_error_status;
+	u32 uncorrectable_error_status;
+	u32 reg32;
+	u16 reg16;
+
+	if (!dev->aer_cap) {
+		pci_info(dev, "On %s: Could not find AER capability\n", event);
+		return;
+	}
+
+	pci_info(dev, "On %s: Found AER capability@0x%X\n", event, dev->aer_cap);
+
+	pci_read_config_dword(dev, dev->aer_cap + PCI_ERR_CAP, &reg32);
+	pcie_capability_read_word(dev, PCI_EXP_DEVCTL, &reg16);
+	pci_info(dev, "  flags = %s%s%s%s%s%s\b \n",
+		!!(reg32 & PCI_ERR_CAP_ECRC_GENC) ? " ECRC_GENC |" : "",
+		!!(reg32 & PCI_ERR_CAP_ECRC_CHKC) ? " ECRC_CHKC |" : "",
+		!!(reg16 & PCI_EXP_DEVCTL_CERE) ? " CERE |" : "",
+		!!(reg16 & PCI_EXP_DEVCTL_NFERE) ? " NFERE |" : "",
+		!!(reg16 & PCI_EXP_DEVCTL_FERE) ? " FERE |" : "",
+		!!(reg16 & PCI_EXP_DEVCTL_URRE) ? " URRE |" : "");
+
+	pci_read_config_dword(dev, dev->aer_cap + PCI_ERR_COR_STATUS, &correctable_error_status);
+	pci_read_config_dword(dev, dev->aer_cap + PCI_ERR_UNCOR_STATUS, &uncorrectable_error_status);
+
+	pci_err(dev, "  Correctable / Uncorrectable Error Status: 0x%X / 0x%X\n",
+		correctable_error_status, uncorrectable_error_status);
+}
+
 static void __print_tlp_header(struct pci_dev *dev,
 			       struct aer_header_log_regs *t)
 {
@@ -674,26 +836,27 @@ static void __print_tlp_header(struct pci_dev *dev,
 static void __aer_print_error(struct pci_dev *dev,
 			      struct aer_err_info *info)
 {
-	const char **strings;
-	unsigned long status = info->status & ~info->mask;
-	const char *level, *errmsg;
-	int i;
+	int i, status;
+	const char *errmsg = NULL;
+	status = (info->status & ~info->mask);
 
-	if (info->severity == AER_CORRECTABLE) {
-		strings = aer_correctable_error_string;
-		level = KERN_WARNING;
-	} else {
-		strings = aer_uncorrectable_error_string;
-		level = KERN_ERR;
-	}
+	for (i = 0; i < 32; i++) {
+		if (!(status & (1 << i)))
+			continue;
 
-	for_each_set_bit(i, &status, 32) {
-		errmsg = strings[i];
-		if (!errmsg)
-			errmsg = "Unknown Error Bit";
+		if (info->severity == AER_CORRECTABLE)
+			errmsg = i < ARRAY_SIZE(aer_correctable_error_string) ?
+				aer_correctable_error_string[i] : NULL;
+		else
+			errmsg = i < ARRAY_SIZE(aer_uncorrectable_error_string) ?
+				aer_uncorrectable_error_string[i] : NULL;
 
-		pci_printk(level, dev, "   [%2d] %-22s%s\n", i, errmsg,
+		if (errmsg)
+			pci_err(dev, "   [%2d] %-22s%s\n", i, errmsg,
 				info->first_error == i ? " (First)" : "");
+		else
+			pci_err(dev, "   [%2d] Unknown Error Bit%s\n",
+				i, info->first_error == i ? " (First)" : "");
 	}
 	pci_dev_aer_stats_incr(dev, info);
 }
@@ -702,7 +865,6 @@ void aer_print_error(struct pci_dev *dev, struct aer_err_info *info)
 {
 	int layer, agent;
 	int id = ((dev->bus->number << 8) | dev->devfn);
-	const char *level;
 
 	if (!info->status) {
 		pci_err(dev, "PCIe Bus Error: severity=%s, type=Inaccessible, (Unregistered Agent ID)\n",
@@ -713,14 +875,13 @@ void aer_print_error(struct pci_dev *dev, struct aer_err_info *info)
 	layer = AER_GET_LAYER_ERROR(info->severity, info->status);
 	agent = AER_GET_AGENT(info->severity, info->status);
 
-	level = (info->severity == AER_CORRECTABLE) ? KERN_WARNING : KERN_ERR;
+	pci_err(dev, "PCIe Bus Error: severity=%s, type=%s, (%s)\n",
+		aer_error_severity_string[info->severity],
+		aer_error_layer[layer], aer_agent_string[agent]);
 
-	pci_printk(level, dev, "PCIe Bus Error: severity=%s, type=%s, (%s)\n",
-		   aer_error_severity_string[info->severity],
-		   aer_error_layer[layer], aer_agent_string[agent]);
-
-	pci_printk(level, dev, "  device [%04x:%04x] error status/mask=%08x/%08x\n",
-		   dev->vendor, dev->device, info->status, info->mask);
+	pci_err(dev, "  device [%04x:%04x] error status/mask=%08x/%08x\n",
+		dev->vendor, dev->device,
+		info->status, info->mask);
 
 	__aer_print_error(dev, info);
 
@@ -740,7 +901,7 @@ static void aer_print_port_info(struct pci_dev *dev, struct aer_err_info *info)
 	u8 bus = info->id >> 8;
 	u8 devfn = info->id & 0xff;
 
-	pci_info(dev, "%s%s error message received from %04x:%02x:%02x.%d\n",
+	pci_info(dev, "%s%s error received: %04x:%02x:%02x.%d\n",
 		 info->multi_error_valid ? "Multiple " : "",
 		 aer_error_severity_string[info->severity],
 		 pci_domain_nr(dev->bus), bus, PCI_SLOT(devfn),
@@ -825,7 +986,7 @@ static int add_error_device(struct aer_err_info *e_info, struct pci_dev *dev)
  */
 static bool is_error_source(struct pci_dev *dev, struct aer_err_info *e_info)
 {
-	int aer = dev->aer_cap;
+	int pos;
 	u32 status, mask;
 	u16 reg16;
 
@@ -852,22 +1013,25 @@ static bool is_error_source(struct pci_dev *dev, struct aer_err_info *e_info)
 	 *      3) There are multiple errors and prior ID comparing fails;
 	 * We check AER status registers to find possible reporter.
 	 */
+	if (atomic_read(&dev->enable_cnt) == 0)
+		return false;
 
 	/* Check if AER is enabled */
 	pcie_capability_read_word(dev, PCI_EXP_DEVCTL, &reg16);
 	if (!(reg16 & PCI_EXP_AER_FLAGS))
 		return false;
 
-	if (!aer)
+	pos = dev->aer_cap;
+	if (!pos)
 		return false;
 
 	/* Check if error is recorded */
 	if (e_info->severity == AER_CORRECTABLE) {
-		pci_read_config_dword(dev, aer + PCI_ERR_COR_STATUS, &status);
-		pci_read_config_dword(dev, aer + PCI_ERR_COR_MASK, &mask);
+		pci_read_config_dword(dev, pos + PCI_ERR_COR_STATUS, &status);
+		pci_read_config_dword(dev, pos + PCI_ERR_COR_MASK, &mask);
 	} else {
-		pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS, &status);
-		pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_MASK, &mask);
+		pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS, &status);
+		pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_MASK, &mask);
 	}
 	if (status & ~mask)
 		return true;
@@ -920,18 +1084,10 @@ static bool find_source_device(struct pci_dev *parent,
 	if (result)
 		return true;
 
-	if (pci_pcie_type(parent) == PCI_EXP_TYPE_RC_EC)
-		pcie_walk_rcec(parent, find_device_iter, e_info);
-	else
-		pci_walk_bus(parent->subordinate, find_device_iter, e_info);
+	pci_walk_bus(parent->subordinate, find_device_iter, e_info);
 
 	if (!e_info->error_dev_num) {
-		u8 bus = e_info->id >> 8;
-		u8 devfn = e_info->id & 0xff;
-
-		pci_info(parent, "found no error details for %04x:%02x:%02x.%d\n",
-			 pci_domain_nr(parent->bus), bus, PCI_SLOT(devfn),
-			 PCI_FUNC(devfn));
+		pci_info(parent, "can't find device of ID%04x\n", e_info->id);
 		return false;
 	}
 	return true;
@@ -946,22 +1102,24 @@ static bool find_source_device(struct pci_dev *parent,
  */
 static void handle_error_source(struct pci_dev *dev, struct aer_err_info *info)
 {
-	int aer = dev->aer_cap;
+	int pos;
 
 	if (info->severity == AER_CORRECTABLE) {
 		/*
 		 * Correctable error does not need software intervention.
 		 * No need to go through error recovery process.
 		 */
-		if (aer)
-			pci_write_config_dword(dev, aer + PCI_ERR_COR_STATUS,
+		pos = dev->aer_cap;
+		if (pos)
+			pci_write_config_dword(dev, pos + PCI_ERR_COR_STATUS,
 					info->status);
-		if (pcie_aer_is_native(dev))
-			pcie_clear_device_status(dev);
+		pci_aer_clear_device_status(dev);
 	} else if (info->severity == AER_NONFATAL)
-		pcie_do_recovery(dev, pci_channel_io_normal, aer_root_reset);
+		pcie_do_recovery(dev, pci_channel_io_normal,
+				 PCIE_PORT_SERVICE_AER);
 	else if (info->severity == AER_FATAL)
-		pcie_do_recovery(dev, pci_channel_io_frozen, aer_root_reset);
+		pcie_do_recovery(dev, pci_channel_io_frozen,
+				 PCIE_PORT_SERVICE_AER);
 	pci_dev_put(dev);
 }
 
@@ -990,7 +1148,7 @@ static void aer_recover_work_func(struct work_struct *work)
 		pdev = pci_get_domain_bus_and_slot(entry.domain, entry.bus,
 						   entry.devfn);
 		if (!pdev) {
-			pr_err("no pci_dev for %04x:%02x:%02x.%x\n",
+			pr_err("AER recover: Can not find pci_dev for %04x:%02x:%02x:%x\n",
 			       entry.domain, entry.bus,
 			       PCI_SLOT(entry.devfn), PCI_FUNC(entry.devfn));
 			continue;
@@ -998,10 +1156,10 @@ static void aer_recover_work_func(struct work_struct *work)
 		cper_print_aer(pdev, entry.severity, entry.regs);
 		if (entry.severity == AER_NONFATAL)
 			pcie_do_recovery(pdev, pci_channel_io_normal,
-					 aer_root_reset);
+					 PCIE_PORT_SERVICE_AER);
 		else if (entry.severity == AER_FATAL)
 			pcie_do_recovery(pdev, pci_channel_io_frozen,
-					 aer_root_reset);
+					 PCIE_PORT_SERVICE_AER);
 		pci_dev_put(pdev);
 	}
 }
@@ -1029,7 +1187,7 @@ void aer_recover_queue(int domain, unsigned int bus, unsigned int devfn,
 				 &aer_recover_ring_lock))
 		schedule_work(&aer_recover_work);
 	else
-		pr_err("buffer overflow in recovery for %04x:%02x:%02x.%x\n",
+		pr_err("AER recover: Buffer overflow when recovering AER for %04x:%02x:%02x:%x\n",
 		       domain, bus, PCI_SLOT(devfn), PCI_FUNC(devfn));
 }
 EXPORT_SYMBOL_GPL(aer_recover_queue);
@@ -1046,52 +1204,51 @@ EXPORT_SYMBOL_GPL(aer_recover_queue);
  */
 int aer_get_device_error_info(struct pci_dev *dev, struct aer_err_info *info)
 {
-	int type = pci_pcie_type(dev);
-	int aer = dev->aer_cap;
-	int temp;
+	int pos, temp;
 
 	/* Must reset in this function */
 	info->status = 0;
 	info->tlp_header_valid = 0;
 
+	pos = dev->aer_cap;
+
 	/* The device might not support AER */
-	if (!aer)
+	if (!pos)
 		return 0;
 
 	if (info->severity == AER_CORRECTABLE) {
-		pci_read_config_dword(dev, aer + PCI_ERR_COR_STATUS,
+		pci_read_config_dword(dev, pos + PCI_ERR_COR_STATUS,
 			&info->status);
-		pci_read_config_dword(dev, aer + PCI_ERR_COR_MASK,
+		pci_read_config_dword(dev, pos + PCI_ERR_COR_MASK,
 			&info->mask);
 		if (!(info->status & ~info->mask))
 			return 0;
-	} else if (type == PCI_EXP_TYPE_ROOT_PORT ||
-		   type == PCI_EXP_TYPE_RC_EC ||
-		   type == PCI_EXP_TYPE_DOWNSTREAM ||
+	} else if (pci_pcie_type(dev) == PCI_EXP_TYPE_ROOT_PORT ||
+	           pci_pcie_type(dev) == PCI_EXP_TYPE_DOWNSTREAM ||
 		   info->severity == AER_NONFATAL) {
 
 		/* Link is still healthy for IO reads */
-		pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_STATUS,
+		pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_STATUS,
 			&info->status);
-		pci_read_config_dword(dev, aer + PCI_ERR_UNCOR_MASK,
+		pci_read_config_dword(dev, pos + PCI_ERR_UNCOR_MASK,
 			&info->mask);
 		if (!(info->status & ~info->mask))
 			return 0;
 
 		/* Get First Error Pointer */
-		pci_read_config_dword(dev, aer + PCI_ERR_CAP, &temp);
+		pci_read_config_dword(dev, pos + PCI_ERR_CAP, &temp);
 		info->first_error = PCI_ERR_CAP_FEP(temp);
 
 		if (info->status & AER_LOG_TLP_MASKS) {
 			info->tlp_header_valid = 1;
 			pci_read_config_dword(dev,
-				aer + PCI_ERR_HEADER_LOG, &info->tlp.dw0);
+				pos + PCI_ERR_HEADER_LOG, &info->tlp.dw0);
 			pci_read_config_dword(dev,
-				aer + PCI_ERR_HEADER_LOG + 4, &info->tlp.dw1);
+				pos + PCI_ERR_HEADER_LOG + 4, &info->tlp.dw1);
 			pci_read_config_dword(dev,
-				aer + PCI_ERR_HEADER_LOG + 8, &info->tlp.dw2);
+				pos + PCI_ERR_HEADER_LOG + 8, &info->tlp.dw2);
 			pci_read_config_dword(dev,
-				aer + PCI_ERR_HEADER_LOG + 12, &info->tlp.dw3);
+				pos + PCI_ERR_HEADER_LOG + 12, &info->tlp.dw3);
 		}
 	}
 
@@ -1166,8 +1323,7 @@ static void aer_isr_one_error(struct aer_rpc *rpc,
 
 /**
  * aer_isr - consume errors detected by root port
- * @irq: IRQ assigned to Root Port
- * @context: pointer to Root Port data structure
+ * @work: definition of this work item
  *
  * Invoked, as DPC, when root port records new detected error
  */
@@ -1175,7 +1331,7 @@ static irqreturn_t aer_isr(int irq, void *context)
 {
 	struct pcie_device *dev = (struct pcie_device *)context;
 	struct aer_rpc *rpc = get_service_data(dev);
-	struct aer_err_source e_src;
+	struct aer_err_source uninitialized_var(e_src);
 
 	if (kfifo_is_empty(&rpc->aer_fifo))
 		return IRQ_NONE;
@@ -1197,15 +1353,15 @@ static irqreturn_t aer_irq(int irq, void *context)
 	struct pcie_device *pdev = (struct pcie_device *)context;
 	struct aer_rpc *rpc = get_service_data(pdev);
 	struct pci_dev *rp = rpc->rpd;
-	int aer = rp->aer_cap;
 	struct aer_err_source e_src = {};
+	int pos = rp->aer_cap;
 
-	pci_read_config_dword(rp, aer + PCI_ERR_ROOT_STATUS, &e_src.status);
-	if (!(e_src.status & AER_ERR_STATUS_MASK))
+	pci_read_config_dword(rp, pos + PCI_ERR_ROOT_STATUS, &e_src.status);
+	if (!(e_src.status & (PCI_ERR_ROOT_UNCOR_RCV|PCI_ERR_ROOT_COR_RCV)))
 		return IRQ_NONE;
 
-	pci_read_config_dword(rp, aer + PCI_ERR_ROOT_ERR_SRC, &e_src.id);
-	pci_write_config_dword(rp, aer + PCI_ERR_ROOT_STATUS, e_src.status);
+	pci_read_config_dword(rp, pos + PCI_ERR_ROOT_ERR_SRC, &e_src.id);
+	pci_write_config_dword(rp, pos + PCI_ERR_ROOT_STATUS, e_src.status);
 
 	if (!kfifo_put(&rpc->aer_fifo, e_src))
 		return IRQ_HANDLED;
@@ -1219,7 +1375,6 @@ static int set_device_error_reporting(struct pci_dev *dev, void *data)
 	int type = pci_pcie_type(dev);
 
 	if ((type == PCI_EXP_TYPE_ROOT_PORT) ||
-	    (type == PCI_EXP_TYPE_RC_EC) ||
 	    (type == PCI_EXP_TYPE_UPSTREAM) ||
 	    (type == PCI_EXP_TYPE_DOWNSTREAM)) {
 		if (enable)
@@ -1244,26 +1399,9 @@ static void set_downstream_devices_error_reporting(struct pci_dev *dev,
 {
 	set_device_error_reporting(dev, &enable);
 
-	if (pci_pcie_type(dev) == PCI_EXP_TYPE_RC_EC)
-		pcie_walk_rcec(dev, set_device_error_reporting, &enable);
-	else if (dev->subordinate)
-		pci_walk_bus(dev->subordinate, set_device_error_reporting,
-			     &enable);
-
-}
-
-static int clear_status_iter(struct pci_dev *dev, void *data)
-{
-	u16 devctl;
-
-	/* Skip if pci_enable_pcie_error_reporting() hasn't been called yet */
-	pcie_capability_read_word(dev, PCI_EXP_DEVCTL, &devctl);
-	if (!(devctl & PCI_EXP_AER_FLAGS))
-		return 0;
-
-	pci_aer_clear_status(dev);
-	pcie_clear_device_status(dev);
-	return 0;
+	if (!dev->subordinate)
+		return;
+	pci_walk_bus(dev->subordinate, set_device_error_reporting, &enable);
 }
 
 /**
@@ -1275,7 +1413,7 @@ static int clear_status_iter(struct pci_dev *dev, void *data)
 static void aer_enable_rootport(struct aer_rpc *rpc)
 {
 	struct pci_dev *pdev = rpc->rpd;
-	int aer = pdev->aer_cap;
+	int aer_pos;
 	u16 reg16;
 	u32 reg32;
 
@@ -1287,23 +1425,14 @@ static void aer_enable_rootport(struct aer_rpc *rpc)
 	pcie_capability_clear_word(pdev, PCI_EXP_RTCTL,
 				   SYSTEM_ERROR_INTR_ON_MESG_MASK);
 
-	/* Clear error status of this Root Port or RCEC */
-	pci_read_config_dword(pdev, aer + PCI_ERR_ROOT_STATUS, &reg32);
-	pci_write_config_dword(pdev, aer + PCI_ERR_ROOT_STATUS, reg32);
-
-	/* Clear error status of agents reporting to this Root Port or RCEC */
-	if (reg32 & AER_ERR_STATUS_MASK) {
-		if (pci_pcie_type(pdev) == PCI_EXP_TYPE_RC_EC)
-			pcie_walk_rcec(pdev, clear_status_iter, NULL);
-		else if (pdev->subordinate)
-			pci_walk_bus(pdev->subordinate, clear_status_iter,
-				     NULL);
-	}
-
-	pci_read_config_dword(pdev, aer + PCI_ERR_COR_STATUS, &reg32);
-	pci_write_config_dword(pdev, aer + PCI_ERR_COR_STATUS, reg32);
-	pci_read_config_dword(pdev, aer + PCI_ERR_UNCOR_STATUS, &reg32);
-	pci_write_config_dword(pdev, aer + PCI_ERR_UNCOR_STATUS, reg32);
+	aer_pos = pdev->aer_cap;
+	/* Clear error status */
+	pci_read_config_dword(pdev, aer_pos + PCI_ERR_ROOT_STATUS, &reg32);
+	pci_write_config_dword(pdev, aer_pos + PCI_ERR_ROOT_STATUS, reg32);
+	pci_read_config_dword(pdev, aer_pos + PCI_ERR_COR_STATUS, &reg32);
+	pci_write_config_dword(pdev, aer_pos + PCI_ERR_COR_STATUS, reg32);
+	pci_read_config_dword(pdev, aer_pos + PCI_ERR_UNCOR_STATUS, &reg32);
+	pci_write_config_dword(pdev, aer_pos + PCI_ERR_UNCOR_STATUS, reg32);
 
 	/*
 	 * Enable error reporting for the root port device and downstream port
@@ -1312,9 +1441,9 @@ static void aer_enable_rootport(struct aer_rpc *rpc)
 	set_downstream_devices_error_reporting(pdev, true);
 
 	/* Enable Root Port's interrupt in response to error messages */
-	pci_read_config_dword(pdev, aer + PCI_ERR_ROOT_COMMAND, &reg32);
+	pci_read_config_dword(pdev, aer_pos + PCI_ERR_ROOT_COMMAND, &reg32);
 	reg32 |= ROOT_PORT_INTR_ON_MESG_MASK;
-	pci_write_config_dword(pdev, aer + PCI_ERR_ROOT_COMMAND, reg32);
+	pci_write_config_dword(pdev, aer_pos + PCI_ERR_ROOT_COMMAND, reg32);
 }
 
 /**
@@ -1326,8 +1455,8 @@ static void aer_enable_rootport(struct aer_rpc *rpc)
 static void aer_disable_rootport(struct aer_rpc *rpc)
 {
 	struct pci_dev *pdev = rpc->rpd;
-	int aer = pdev->aer_cap;
 	u32 reg32;
+	int pos;
 
 	/*
 	 * Disable error reporting for the root port device and downstream port
@@ -1335,14 +1464,15 @@ static void aer_disable_rootport(struct aer_rpc *rpc)
 	 */
 	set_downstream_devices_error_reporting(pdev, false);
 
+	pos = pdev->aer_cap;
 	/* Disable Root's interrupt in response to error messages */
-	pci_read_config_dword(pdev, aer + PCI_ERR_ROOT_COMMAND, &reg32);
+	pci_read_config_dword(pdev, pos + PCI_ERR_ROOT_COMMAND, &reg32);
 	reg32 &= ~ROOT_PORT_INTR_ON_MESG_MASK;
-	pci_write_config_dword(pdev, aer + PCI_ERR_ROOT_COMMAND, reg32);
+	pci_write_config_dword(pdev, pos + PCI_ERR_ROOT_COMMAND, reg32);
 
 	/* Clear Root's error status reg */
-	pci_read_config_dword(pdev, aer + PCI_ERR_ROOT_STATUS, &reg32);
-	pci_write_config_dword(pdev, aer + PCI_ERR_ROOT_STATUS, reg32);
+	pci_read_config_dword(pdev, pos + PCI_ERR_ROOT_STATUS, &reg32);
+	pci_write_config_dword(pdev, pos + PCI_ERR_ROOT_STATUS, reg32);
 }
 
 /**
@@ -1371,16 +1501,6 @@ static int aer_probe(struct pcie_device *dev)
 	struct device *device = &dev->device;
 	struct pci_dev *port = dev->port;
 
-	BUILD_BUG_ON(ARRAY_SIZE(aer_correctable_error_string) <
-		     AER_MAX_TYPEOF_COR_ERRS);
-	BUILD_BUG_ON(ARRAY_SIZE(aer_uncorrectable_error_string) <
-		     AER_MAX_TYPEOF_UNCOR_ERRS);
-
-	/* Limit to Root Ports or Root Complex Event Collectors */
-	if ((pci_pcie_type(port) != PCI_EXP_TYPE_RC_EC) &&
-	    (pci_pcie_type(port) != PCI_EXP_TYPE_ROOT_PORT))
-		return -ENODEV;
-
 	rpc = devm_kzalloc(device, sizeof(struct aer_rpc), GFP_KERNEL);
 	if (!rpc)
 		return -ENOMEM;
@@ -1401,106 +1521,58 @@ static int aer_probe(struct pcie_device *dev)
 	return 0;
 }
 
-static int aer_suspend(struct pcie_device *dev)
-{
-	struct aer_rpc *rpc = get_service_data(dev);
-
-	aer_disable_rootport(rpc);
-	return 0;
-}
-
-static int aer_resume(struct pcie_device *dev)
-{
-	struct aer_rpc *rpc = get_service_data(dev);
-
-	aer_enable_rootport(rpc);
-	return 0;
-}
-
 /**
- * aer_root_reset - reset Root Port hierarchy, RCEC, or RCiEP
- * @dev: pointer to Root Port, RCEC, or RCiEP
+ * aer_root_reset - reset link on Root Port
+ * @dev: pointer to Root Port's pci_dev data structure
  *
- * Invoked by Port Bus driver when performing reset.
+ * Invoked by Port Bus driver when performing link reset at Root Port.
  */
 static pci_ers_result_t aer_root_reset(struct pci_dev *dev)
 {
-	int type = pci_pcie_type(dev);
-	struct pci_dev *root;
-	int aer;
-	struct pci_host_bridge *host = pci_find_host_bridge(dev->bus);
 	u32 reg32;
+	int pos;
 	int rc;
 
-	/*
-	 * Only Root Ports and RCECs have AER Root Command and Root Status
-	 * registers.  If "dev" is an RCiEP, the relevant registers are in
-	 * the RCEC.
-	 */
-	if (type == PCI_EXP_TYPE_RC_END)
-		root = dev->rcec;
-	else
-		root = pcie_find_root_port(dev);
+	pos = dev->aer_cap;
 
-	/*
-	 * If the platform retained control of AER, an RCiEP may not have
-	 * an RCEC visible to us, so dev->rcec ("root") may be NULL.  In
-	 * that case, firmware is responsible for these registers.
-	 */
-	aer = root ? root->aer_cap : 0;
+	/* Disable Root's interrupt in response to error messages */
+	pci_read_config_dword(dev, pos + PCI_ERR_ROOT_COMMAND, &reg32);
+	reg32 &= ~ROOT_PORT_INTR_ON_MESG_MASK;
+	pci_write_config_dword(dev, pos + PCI_ERR_ROOT_COMMAND, reg32);
 
-	if ((host->native_aer || pcie_ports_native) && aer) {
-		/* Disable Root's interrupt in response to error messages */
-		pci_read_config_dword(root, aer + PCI_ERR_ROOT_COMMAND, &reg32);
-		reg32 &= ~ROOT_PORT_INTR_ON_MESG_MASK;
-		pci_write_config_dword(root, aer + PCI_ERR_ROOT_COMMAND, reg32);
-	}
+	rc = pci_bus_error_reset(dev);
+	pci_info(dev, "Root Port link has been reset\n");
 
-	if (type == PCI_EXP_TYPE_RC_EC || type == PCI_EXP_TYPE_RC_END) {
-		rc = pcie_reset_flr(dev, PCI_RESET_DO_RESET);
-		if (!rc)
-			pci_info(dev, "has been reset\n");
-		else
-			pci_info(dev, "not reset (no FLR support: %d)\n", rc);
-	} else {
-		rc = pci_bus_error_reset(dev);
-		pci_info(dev, "%s Port link has been reset (%d)\n",
-			pci_is_root_bus(dev->bus) ? "Root" : "Downstream", rc);
-	}
+	/* Clear Root Error Status */
+	pci_read_config_dword(dev, pos + PCI_ERR_ROOT_STATUS, &reg32);
+	pci_write_config_dword(dev, pos + PCI_ERR_ROOT_STATUS, reg32);
 
-	if ((host->native_aer || pcie_ports_native) && aer) {
-		/* Clear Root Error Status */
-		pci_read_config_dword(root, aer + PCI_ERR_ROOT_STATUS, &reg32);
-		pci_write_config_dword(root, aer + PCI_ERR_ROOT_STATUS, reg32);
-
-		/* Enable Root Port's interrupt in response to error messages */
-		pci_read_config_dword(root, aer + PCI_ERR_ROOT_COMMAND, &reg32);
-		reg32 |= ROOT_PORT_INTR_ON_MESG_MASK;
-		pci_write_config_dword(root, aer + PCI_ERR_ROOT_COMMAND, reg32);
-	}
+	/* Enable Root Port's interrupt in response to error messages */
+	pci_read_config_dword(dev, pos + PCI_ERR_ROOT_COMMAND, &reg32);
+	reg32 |= ROOT_PORT_INTR_ON_MESG_MASK;
+	pci_write_config_dword(dev, pos + PCI_ERR_ROOT_COMMAND, reg32);
 
 	return rc ? PCI_ERS_RESULT_DISCONNECT : PCI_ERS_RESULT_RECOVERED;
 }
 
 static struct pcie_port_service_driver aerdriver = {
 	.name		= "aer",
-	.port_type	= PCIE_ANY_PORT,
+	.port_type	= PCI_EXP_TYPE_ROOT_PORT,
 	.service	= PCIE_PORT_SERVICE_AER,
 
 	.probe		= aer_probe,
-	.suspend	= aer_suspend,
-	.resume		= aer_resume,
 	.remove		= aer_remove,
+	.reset_link	= aer_root_reset,
 };
 
 /**
- * pcie_aer_init - register AER root service driver
+ * aer_service_init - register AER root service driver
  *
  * Invoked when AER root service driver is loaded.
  */
 int __init pcie_aer_init(void)
 {
-	if (!pci_aer_available())
+	if (!pci_aer_available() || aer_acpi_firmware_first())
 		return -ENXIO;
 	return pcie_port_service_register(&aerdriver);
 }

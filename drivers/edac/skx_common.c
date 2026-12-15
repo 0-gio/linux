@@ -23,13 +23,10 @@
 #include "skx_common.h"
 
 static const char * const component_names[] = {
-	[INDEX_SOCKET]		= "ProcessorSocketId",
-	[INDEX_MEMCTRL]		= "MemoryControllerId",
-	[INDEX_CHANNEL]		= "ChannelId",
-	[INDEX_DIMM]		= "DimmSlotId",
-	[INDEX_NM_MEMCTRL]	= "NmMemoryControllerId",
-	[INDEX_NM_CHANNEL]	= "NmChannelId",
-	[INDEX_NM_DIMM]		= "NmDimmSlotId",
+	[INDEX_SOCKET]	= "ProcessorSocketId",
+	[INDEX_MEMCTRL]	= "MemoryControllerId",
+	[INDEX_CHANNEL]	= "ChannelId",
+	[INDEX_DIMM]	= "DimmSlotId",
 };
 
 static int component_indices[ARRAY_SIZE(component_names)];
@@ -37,16 +34,13 @@ static int adxl_component_count;
 static const char * const *adxl_component_names;
 static u64 *adxl_values;
 static char *adxl_msg;
-static unsigned long adxl_nm_bitmap;
 
 static char skx_msg[MSG_SIZE];
 static skx_decode_f skx_decode;
-static skx_show_retry_log_f skx_show_retry_rd_err_log;
 static u64 skx_tolm, skx_tohm;
 static LIST_HEAD(dev_edac_list);
-static bool skx_mem_cfg_2lm;
 
-int skx_adxl_get(void)
+int __init skx_adxl_get(void)
 {
 	const char * const *names;
 	int i, j;
@@ -61,23 +55,12 @@ int skx_adxl_get(void)
 		for (j = 0; names[j]; j++) {
 			if (!strcmp(component_names[i], names[j])) {
 				component_indices[i] = j;
-
-				if (i >= INDEX_NM_FIRST)
-					adxl_nm_bitmap |= 1 << i;
-
 				break;
 			}
 		}
 
-		if (!names[j] && i < INDEX_NM_FIRST)
+		if (!names[j])
 			goto err;
-	}
-
-	if (skx_mem_cfg_2lm) {
-		if (!adxl_nm_bitmap)
-			skx_printk(KERN_NOTICE, "Not enough ADXL components for 2-level memory.\n");
-		else
-			edac_dbg(2, "adxl_nm_bitmap: 0x%lx\n", adxl_nm_bitmap);
 	}
 
 	adxl_component_names = names;
@@ -108,19 +91,15 @@ err:
 
 	return -ENODEV;
 }
-EXPORT_SYMBOL_GPL(skx_adxl_get);
 
-void skx_adxl_put(void)
+void __exit skx_adxl_put(void)
 {
-	adxl_component_count = 0;
 	kfree(adxl_values);
 	kfree(adxl_msg);
 }
-EXPORT_SYMBOL_GPL(skx_adxl_put);
 
-static bool skx_adxl_decode(struct decoded_addr *res, bool error_in_1st_level_mem)
+static bool skx_adxl_decode(struct decoded_addr *res)
 {
-	struct skx_dev *d;
 	int i, len = 0;
 
 	if (res->addr >= skx_tohm || (res->addr >= skx_tolm &&
@@ -135,36 +114,9 @@ static bool skx_adxl_decode(struct decoded_addr *res, bool error_in_1st_level_me
 	}
 
 	res->socket  = (int)adxl_values[component_indices[INDEX_SOCKET]];
-	if (error_in_1st_level_mem) {
-		res->imc     = (adxl_nm_bitmap & BIT_NM_MEMCTRL) ?
-			       (int)adxl_values[component_indices[INDEX_NM_MEMCTRL]] : -1;
-		res->channel = (adxl_nm_bitmap & BIT_NM_CHANNEL) ?
-			       (int)adxl_values[component_indices[INDEX_NM_CHANNEL]] : -1;
-		res->dimm    = (adxl_nm_bitmap & BIT_NM_DIMM) ?
-			       (int)adxl_values[component_indices[INDEX_NM_DIMM]] : -1;
-	} else {
-		res->imc     = (int)adxl_values[component_indices[INDEX_MEMCTRL]];
-		res->channel = (int)adxl_values[component_indices[INDEX_CHANNEL]];
-		res->dimm    = (int)adxl_values[component_indices[INDEX_DIMM]];
-	}
-
-	if (res->imc > NUM_IMC - 1 || res->imc < 0) {
-		skx_printk(KERN_ERR, "Bad imc %d\n", res->imc);
-		return false;
-	}
-
-	list_for_each_entry(d, &dev_edac_list, list) {
-		if (d->imc[0].src_id == res->socket) {
-			res->dev = d;
-			break;
-		}
-	}
-
-	if (!res->dev) {
-		skx_printk(KERN_ERR, "No device for src_id %d imc %d\n",
-			   res->socket, res->imc);
-		return false;
-	}
+	res->imc     = (int)adxl_values[component_indices[INDEX_MEMCTRL]];
+	res->channel = (int)adxl_values[component_indices[INDEX_CHANNEL]];
+	res->dimm    = (int)adxl_values[component_indices[INDEX_DIMM]];
 
 	for (i = 0; i < adxl_component_count; i++) {
 		if (adxl_values[i] == ~0x0ull)
@@ -179,18 +131,10 @@ static bool skx_adxl_decode(struct decoded_addr *res, bool error_in_1st_level_me
 	return true;
 }
 
-void skx_set_mem_cfg(bool mem_cfg_2lm)
-{
-	skx_mem_cfg_2lm = mem_cfg_2lm;
-}
-EXPORT_SYMBOL_GPL(skx_set_mem_cfg);
-
-void skx_set_decode(skx_decode_f decode, skx_show_retry_log_f show_retry_log)
+void skx_set_decode(skx_decode_f decode)
 {
 	skx_decode = decode;
-	skx_show_retry_rd_err_log = show_retry_log;
 }
-EXPORT_SYMBOL_GPL(skx_set_decode);
 
 int skx_get_src_id(struct skx_dev *d, int off, u8 *id)
 {
@@ -204,7 +148,6 @@ int skx_get_src_id(struct skx_dev *d, int off, u8 *id)
 	*id = GET_BITFIELD(reg, 12, 14);
 	return 0;
 }
-EXPORT_SYMBOL_GPL(skx_get_src_id);
 
 int skx_get_node_id(struct skx_dev *d, u8 *id)
 {
@@ -218,7 +161,6 @@ int skx_get_node_id(struct skx_dev *d, u8 *id)
 	*id = GET_BITFIELD(reg, 0, 2);
 	return 0;
 }
-EXPORT_SYMBOL_GPL(skx_get_node_id);
 
 static int get_width(u32 mtr)
 {
@@ -234,11 +176,12 @@ static int get_width(u32 mtr)
 }
 
 /*
- * We use the per-socket device @cfg->did to count how many sockets are present,
+ * We use the per-socket device @did to count how many sockets are present,
  * and to detemine which PCI buses are associated with each socket. Allocate
  * and build the full list of all the skx_dev structures that we need here.
  */
-int skx_get_all_bus_mappings(struct res_config *cfg, struct list_head **list)
+int skx_get_all_bus_mappings(unsigned int did, int off, enum type type,
+			     struct list_head **list)
 {
 	struct pci_dev *pdev, *prev;
 	struct skx_dev *d;
@@ -247,7 +190,7 @@ int skx_get_all_bus_mappings(struct res_config *cfg, struct list_head **list)
 
 	prev = NULL;
 	for (;;) {
-		pdev = pci_get_device(PCI_VENDOR_ID_INTEL, cfg->decs_did, prev);
+		pdev = pci_get_device(PCI_VENDOR_ID_INTEL, did, prev);
 		if (!pdev)
 			break;
 		ndev++;
@@ -257,7 +200,7 @@ int skx_get_all_bus_mappings(struct res_config *cfg, struct list_head **list)
 			return -ENOMEM;
 		}
 
-		if (pci_read_config_dword(pdev, cfg->busno_cfg_offset, &reg)) {
+		if (pci_read_config_dword(pdev, off, &reg)) {
 			kfree(d);
 			pci_dev_put(pdev);
 			skx_printk(KERN_ERR, "Failed to read bus idx\n");
@@ -266,7 +209,7 @@ int skx_get_all_bus_mappings(struct res_config *cfg, struct list_head **list)
 
 		d->bus[0] = GET_BITFIELD(reg, 0, 7);
 		d->bus[1] = GET_BITFIELD(reg, 8, 15);
-		if (cfg->type == SKX) {
+		if (type == SKX) {
 			d->seg = pci_domain_nr(pdev->bus);
 			d->bus[2] = GET_BITFIELD(reg, 16, 23);
 			d->bus[3] = GET_BITFIELD(reg, 24, 31);
@@ -284,7 +227,6 @@ int skx_get_all_bus_mappings(struct res_config *cfg, struct list_head **list)
 		*list = &dev_edac_list;
 	return ndev;
 }
-EXPORT_SYMBOL_GPL(skx_get_all_bus_mappings);
 
 int skx_get_hi_lo(unsigned int did, int off[], u64 *tolm, u64 *tohm)
 {
@@ -324,7 +266,6 @@ fail:
 	pci_dev_put(pdev);
 	return -ENODEV;
 }
-EXPORT_SYMBOL_GPL(skx_get_hi_lo);
 
 static int skx_get_dimm_attr(u32 reg, int lobit, int hibit, int add,
 			     int minval, int maxval, const char *name)
@@ -343,30 +284,14 @@ static int skx_get_dimm_attr(u32 reg, int lobit, int hibit, int add,
 #define numcol(reg)	skx_get_dimm_attr(reg, 0, 1, 10, 0, 2, "cols")
 
 int skx_get_dimm_info(u32 mtr, u32 mcmtr, u32 amap, struct dimm_info *dimm,
-		      struct skx_imc *imc, int chan, int dimmno,
-		      struct res_config *cfg)
+		      struct skx_imc *imc, int chan, int dimmno)
 {
-	int  banks, ranks, rows, cols, npages;
-	enum mem_type mtype;
+	int  banks = 16, ranks, rows, cols, npages;
 	u64 size;
 
 	ranks = numrank(mtr);
 	rows = numrow(mtr);
-	cols = imc->hbm_mc ? 6 : numcol(mtr);
-
-	if (ranks < 0 || rows < 0 || cols < 0)
-		return 0;
-
-	if (imc->hbm_mc) {
-		banks = 32;
-		mtype = MEM_HBM2;
-	} else if (cfg->support_ddr5 && (amap & 0x8)) {
-		banks = 32;
-		mtype = MEM_DDR5;
-	} else {
-		banks = 16;
-		mtype = MEM_DDR4;
-	}
+	cols = numcol(mtr);
 
 	/*
 	 * Compute size in 8-byte (2^3) words, then shift to MiB (2^20)
@@ -387,19 +312,13 @@ int skx_get_dimm_info(u32 mtr, u32 mcmtr, u32 amap, struct dimm_info *dimm,
 	dimm->nr_pages = npages;
 	dimm->grain = 32;
 	dimm->dtype = get_width(mtr);
-	dimm->mtype = mtype;
+	dimm->mtype = MEM_DDR4;
 	dimm->edac_mode = EDAC_SECDED; /* likely better than this */
-
-	if (imc->hbm_mc)
-		snprintf(dimm->label, sizeof(dimm->label), "CPU_SrcID#%u_HBMC#%u_Chan#%u",
-			 imc->src_id, imc->lmc, chan);
-	else
-		snprintf(dimm->label, sizeof(dimm->label), "CPU_SrcID#%u_MC#%u_Chan#%u_DIMM#%u",
-			 imc->src_id, imc->lmc, chan, dimmno);
+	snprintf(dimm->label, sizeof(dimm->label), "CPU_SrcID#%u_MC#%u_Chan#%u_DIMM#%u",
+		 imc->src_id, imc->lmc, chan, dimmno);
 
 	return 1;
 }
-EXPORT_SYMBOL_GPL(skx_get_dimm_info);
 
 int skx_get_nvdimm_info(struct dimm_info *dimm, struct skx_imc *imc,
 			int chan, int dimmno, const char *mod_str)
@@ -448,12 +367,10 @@ unknown_size:
 
 	return (size == 0 || size == ~0ull) ? 0 : 1;
 }
-EXPORT_SYMBOL_GPL(skx_get_nvdimm_info);
 
 int skx_register_mci(struct skx_imc *imc, struct pci_dev *pdev,
 		     const char *ctl_name, const char *mod_str,
-		     get_dimm_config_f get_dimm_config,
-		     struct res_config *cfg)
+		     get_dimm_config_f get_dimm_config)
 {
 	struct mem_ctl_info *mci;
 	struct edac_mc_layer layers[2];
@@ -488,15 +405,13 @@ int skx_register_mci(struct skx_imc *imc, struct pci_dev *pdev,
 	}
 
 	mci->mtype_cap = MEM_FLAG_DDR4 | MEM_FLAG_NVDIMM;
-	if (cfg->support_ddr5)
-		mci->mtype_cap |= MEM_FLAG_DDR5;
 	mci->edac_ctl_cap = EDAC_FLAG_NONE;
 	mci->edac_cap = EDAC_FLAG_NONE;
 	mci->mod_name = mod_str;
 	mci->dev_name = pci_name(pdev);
 	mci->ctl_page_to_phys = NULL;
 
-	rc = get_dimm_config(mci, cfg);
+	rc = get_dimm_config(mci);
 	if (rc < 0)
 		goto fail;
 
@@ -519,7 +434,6 @@ fail0:
 	imc->mci = NULL;
 	return rc;
 }
-EXPORT_SYMBOL_GPL(skx_register_mci);
 
 static void skx_unregister_mci(struct skx_imc *imc)
 {
@@ -538,6 +452,24 @@ static void skx_unregister_mci(struct skx_imc *imc)
 	edac_mc_free(mci);
 }
 
+static struct mem_ctl_info *get_mci(int src_id, int lmc)
+{
+	struct skx_dev *d;
+
+	if (lmc > NUM_IMC - 1) {
+		skx_printk(KERN_ERR, "Bad lmc %d\n", lmc);
+		return NULL;
+	}
+
+	list_for_each_entry(d, &dev_edac_list, list) {
+		if (d->imc[0].src_id == src_id)
+			return d->imc[lmc].mci;
+	}
+
+	skx_printk(KERN_ERR, "No mci for src_id %d lmc %d\n", src_id, lmc);
+	return NULL;
+}
+
 static void skx_mce_output_error(struct mem_ctl_info *mci,
 				 const struct mce *m,
 				 struct decoded_addr *res)
@@ -547,9 +479,7 @@ static void skx_mce_output_error(struct mem_ctl_info *mci,
 	bool ripv = GET_BITFIELD(m->mcgstatus, 0, 0);
 	bool overflow = GET_BITFIELD(m->status, 62, 62);
 	bool uncorrected_error = GET_BITFIELD(m->status, 61, 61);
-	bool scrub_err = false;
 	bool recoverable;
-	int len;
 	u32 core_err_cnt = GET_BITFIELD(m->status, 38, 52);
 	u32 mscod = GET_BITFIELD(m->status, 16, 31);
 	u32 errcode = GET_BITFIELD(m->status, 0, 15);
@@ -599,7 +529,6 @@ static void skx_mce_output_error(struct mem_ctl_info *mci,
 			break;
 		case 4:
 			optype = "memory scrubbing error";
-			scrub_err = true;
 			break;
 		default:
 			optype = "reserved";
@@ -607,12 +536,12 @@ static void skx_mce_output_error(struct mem_ctl_info *mci,
 		}
 	}
 	if (adxl_component_count) {
-		len = snprintf(skx_msg, MSG_SIZE, "%s%s err_code:0x%04x:0x%04x %s",
+		snprintf(skx_msg, MSG_SIZE, "%s%s err_code:0x%04x:0x%04x %s",
 			 overflow ? " OVERFLOW" : "",
 			 (uncorrected_error && recoverable) ? " recoverable" : "",
 			 mscod, errcode, adxl_msg);
 	} else {
-		len = snprintf(skx_msg, MSG_SIZE,
+		snprintf(skx_msg, MSG_SIZE,
 			 "%s%s err_code:0x%04x:0x%04x socket:%d imc:%d rank:%d bg:%d ba:%d row:0x%x col:0x%x",
 			 overflow ? " OVERFLOW" : "",
 			 (uncorrected_error && recoverable) ? " recoverable" : "",
@@ -620,9 +549,6 @@ static void skx_mce_output_error(struct mem_ctl_info *mci,
 			 res->socket, res->imc, res->rank,
 			 res->bank_group, res->bank_address, res->row, res->column);
 	}
-
-	if (skx_show_retry_rd_err_log)
-		skx_show_retry_rd_err_log(res, skx_msg + len, MSG_SIZE - len, scrub_err);
 
 	edac_dbg(0, "%s\n", skx_msg);
 
@@ -633,21 +559,6 @@ static void skx_mce_output_error(struct mem_ctl_info *mci,
 			     optype, skx_msg);
 }
 
-static bool skx_error_in_1st_level_mem(const struct mce *m)
-{
-	u32 errcode;
-
-	if (!skx_mem_cfg_2lm)
-		return false;
-
-	errcode = GET_BITFIELD(m->status, 0, 15);
-
-	if ((errcode & 0xef80) != 0x280)
-		return false;
-
-	return true;
-}
-
 int skx_mce_check_error(struct notifier_block *nb, unsigned long val,
 			void *data)
 {
@@ -656,7 +567,7 @@ int skx_mce_check_error(struct notifier_block *nb, unsigned long val,
 	struct mem_ctl_info *mci;
 	char *type;
 
-	if (mce->kflags & MCE_HANDLED_CEC)
+	if (edac_get_report_status() == EDAC_REPORTING_DISABLED)
 		return NOTIFY_DONE;
 
 	/* ignore unless this is memory related with an address */
@@ -667,13 +578,16 @@ int skx_mce_check_error(struct notifier_block *nb, unsigned long val,
 	res.addr = mce->addr;
 
 	if (adxl_component_count) {
-		if (!skx_adxl_decode(&res, skx_error_in_1st_level_mem(mce)))
+		if (!skx_adxl_decode(&res))
 			return NOTIFY_DONE;
-	} else if (!skx_decode || !skx_decode(&res)) {
-		return NOTIFY_DONE;
-	}
 
-	mci = res.dev->imc[res.imc].mci;
+		mci = get_mci(res.socket, res.imc);
+	} else {
+		if (!skx_decode || !skx_decode(&res))
+			return NOTIFY_DONE;
+
+		mci = res.dev->imc[res.imc].mci;
+	}
 
 	if (!mci)
 		return NOTIFY_DONE;
@@ -698,10 +612,8 @@ int skx_mce_check_error(struct notifier_block *nb, unsigned long val,
 
 	skx_mce_output_error(mci, mce, &res);
 
-	mce->kflags |= MCE_HANDLED_EDAC;
 	return NOTIFY_DONE;
 }
-EXPORT_SYMBOL_GPL(skx_mce_check_error);
 
 void skx_remove(void)
 {
@@ -729,8 +641,6 @@ void skx_remove(void)
 		}
 		if (d->util_all)
 			pci_dev_put(d->util_all);
-		if (d->pcu_cr3)
-			pci_dev_put(d->pcu_cr3);
 		if (d->sad_all)
 			pci_dev_put(d->sad_all);
 		if (d->uracu)
@@ -739,8 +649,3 @@ void skx_remove(void)
 		kfree(d);
 	}
 }
-EXPORT_SYMBOL_GPL(skx_remove);
-
-MODULE_LICENSE("GPL v2");
-MODULE_AUTHOR("Tony Luck");
-MODULE_DESCRIPTION("MC Driver for Intel server processors");

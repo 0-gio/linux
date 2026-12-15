@@ -72,8 +72,8 @@ void bt_sock_reclassify_lock(struct sock *sk, int proto)
 	BUG_ON(!sock_allow_reclassification(sk));
 
 	sock_lock_init_class_and_name(sk,
-				      bt_slock_key_strings[proto], &bt_slock_key[proto],
-				      bt_key_strings[proto], &bt_lock_key[proto]);
+			bt_slock_key_strings[proto], &bt_slock_key[proto],
+				bt_key_strings[proto], &bt_lock_key[proto]);
 }
 EXPORT_SYMBOL(bt_sock_reclassify_lock);
 
@@ -138,36 +138,6 @@ static int bt_sock_create(struct net *net, struct socket *sock, int proto,
 	return err;
 }
 
-struct sock *bt_sock_alloc(struct net *net, struct socket *sock,
-			   struct proto *prot, int proto, gfp_t prio, int kern)
-{
-	struct sock *sk;
-
-	sk = sk_alloc(net, PF_BLUETOOTH, prio, prot, kern);
-	if (!sk)
-		return NULL;
-
-	sock_init_data(sock, sk);
-	INIT_LIST_HEAD(&bt_sk(sk)->accept_q);
-	spin_lock_init(&bt_sk(sk)->accept_q_lock);
-
-	sock_reset_flag(sk, SOCK_ZAPPED);
-
-	sk->sk_protocol = proto;
-	sk->sk_state    = BT_OPEN;
-
-	/* Init peer information so it can be properly monitored */
-	if (!kern) {
-		spin_lock(&sk->sk_peer_lock);
-		sk->sk_peer_pid  = get_pid(task_tgid(current));
-		sk->sk_peer_cred = get_current_cred();
-		spin_unlock(&sk->sk_peer_lock);
-	}
-
-	return sk;
-}
-EXPORT_SYMBOL(bt_sock_alloc);
-
 void bt_sock_link(struct bt_sock_list *l, struct sock *sk)
 {
 	write_lock(&l->lock);
@@ -184,34 +154,8 @@ void bt_sock_unlink(struct bt_sock_list *l, struct sock *sk)
 }
 EXPORT_SYMBOL(bt_sock_unlink);
 
-bool bt_sock_linked(struct bt_sock_list *l, struct sock *s)
-{
-	struct sock *sk;
-
-	if (!l || !s)
-		return false;
-
-	read_lock(&l->lock);
-
-	sk_for_each(sk, &l->head) {
-		if (s == sk) {
-			read_unlock(&l->lock);
-			return true;
-		}
-	}
-
-	read_unlock(&l->lock);
-
-	return false;
-}
-EXPORT_SYMBOL(bt_sock_linked);
-
 void bt_accept_enqueue(struct sock *parent, struct sock *sk, bool bh)
 {
-	const struct cred *old_cred;
-	struct pid *old_pid;
-	struct bt_sock *par = bt_sk(parent);
-
 	BT_DBG("parent %p, sk %p", parent, sk);
 
 	sock_hold(sk);
@@ -221,30 +165,15 @@ void bt_accept_enqueue(struct sock *parent, struct sock *sk, bool bh)
 	else
 		lock_sock_nested(sk, SINGLE_DEPTH_NESTING);
 
+	list_add_tail(&bt_sk(sk)->accept_q, &bt_sk(parent)->accept_q);
 	bt_sk(sk)->parent = parent;
-
-	spin_lock_bh(&par->accept_q_lock);
-	list_add_tail(&bt_sk(sk)->accept_q, &par->accept_q);
-	sk_acceptq_added(parent);
-	spin_unlock_bh(&par->accept_q_lock);
-
-	/* Copy credentials from parent since for incoming connections the
-	 * socket is allocated by the kernel.
-	 */
-	spin_lock(&sk->sk_peer_lock);
-	old_pid = sk->sk_peer_pid;
-	old_cred = sk->sk_peer_cred;
-	sk->sk_peer_pid = get_pid(parent->sk_peer_pid);
-	sk->sk_peer_cred = get_cred(parent->sk_peer_cred);
-	spin_unlock(&sk->sk_peer_lock);
-
-	put_pid(old_pid);
-	put_cred(old_cred);
 
 	if (bh)
 		bh_unlock_sock(sk);
 	else
 		release_sock(sk);
+
+	parent->sk_ack_backlog++;
 }
 EXPORT_SYMBOL(bt_accept_enqueue);
 
@@ -253,77 +182,52 @@ EXPORT_SYMBOL(bt_accept_enqueue);
  */
 void bt_accept_unlink(struct sock *sk)
 {
-	struct sock *parent = bt_sk(sk)->parent;
-
 	BT_DBG("sk %p state %d", sk, sk->sk_state);
 
-	spin_lock_bh(&bt_sk(parent)->accept_q_lock);
 	list_del_init(&bt_sk(sk)->accept_q);
-	sk_acceptq_removed(parent);
-	spin_unlock_bh(&bt_sk(parent)->accept_q_lock);
+	bt_sk(sk)->parent->sk_ack_backlog--;
 	bt_sk(sk)->parent = NULL;
 	sock_put(sk);
 }
 EXPORT_SYMBOL(bt_accept_unlink);
 
-static struct sock *bt_accept_get(struct sock *parent, struct sock *sk)
-{
-	struct bt_sock *bt = bt_sk(parent);
-	struct sock *next = NULL;
-
-	/* accept_q is modified from child teardown paths too, so take a
-	 * temporary reference before dropping the queue lock.
-	 */
-	spin_lock_bh(&bt->accept_q_lock);
-
-	if (sk) {
-		if (bt_sk(sk)->parent != parent)
-			goto out;
-
-		if (!list_is_last(&bt_sk(sk)->accept_q, &bt->accept_q)) {
-			next = &list_next_entry(bt_sk(sk), accept_q)->sk;
-			sock_hold(next);
-		}
-	} else if (!list_empty(&bt->accept_q)) {
-		next = &list_first_entry(&bt->accept_q,
-					 struct bt_sock, accept_q)->sk;
-		sock_hold(next);
-	}
-
-out:
-	spin_unlock_bh(&bt->accept_q_lock);
-	return next;
-}
-
 struct sock *bt_accept_dequeue(struct sock *parent, struct socket *newsock)
 {
-	struct sock *sk, *next;
+	struct bt_sock *s, *n;
+	struct sock *sk;
 
 	BT_DBG("parent %p", parent);
 
 restart:
-	for (sk = bt_accept_get(parent, NULL); sk; sk = next) {
-		/* The reference from bt_accept_get() keeps sk alive. */
+	list_for_each_entry_safe(s, n, &bt_sk(parent)->accept_q, accept_q) {
+		sk = (struct sock *)s;
+
+		/* Prevent early freeing of sk due to unlink and sock_kill */
+		sock_hold(sk);
 		lock_sock(sk);
 
 		/* Check sk has not already been unlinked via
 		 * bt_accept_unlink() due to serialisation caused by sk locking
 		 */
-		if (bt_sk(sk)->parent != parent) {
+		if (!bt_sk(sk)->parent) {
 			BT_DBG("sk %p, already unlinked", sk);
 			release_sock(sk);
 			sock_put(sk);
 
+			/* Restart the loop as sk is no longer in the list
+			 * and also avoid a potential infinite loop because
+			 * list_for_each_entry_safe() is not thread safe.
+			 */
 			goto restart;
 		}
 
-		next = bt_accept_get(parent, sk);
+		/* sk is safely in the parent list so reduce reference count */
+		sock_put(sk);
 
 		/* FIXME: Is this check still needed */
 		if (sk->sk_state == BT_CLOSED) {
 			bt_accept_unlink(sk);
 			release_sock(sk);
-			sock_put(sk);
 			continue;
 		}
 
@@ -334,13 +238,10 @@ restart:
 				sock_graft(sk, newsock);
 
 			release_sock(sk);
-			if (next)
-				sock_put(next);
 			return sk;
 		}
 
 		release_sock(sk);
-		sock_put(sk);
 	}
 
 	return NULL;
@@ -365,7 +266,7 @@ int bt_sock_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	skb = skb_recv_datagram(sk, flags, noblock, &err);
 	if (!skb) {
 		if (sk->sk_shutdown & RCV_SHUTDOWN)
-			err = 0;
+			return 0;
 
 		return err;
 	}
@@ -385,9 +286,6 @@ int bt_sock_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 		if (msg->msg_name && bt_sk(sk)->skb_msg_name)
 			bt_sk(sk)->skb_msg_name(skb, msg->msg_name,
 						&msg->msg_namelen);
-
-		if (bt_sk(sk)->skb_put_cmsg)
-			bt_sk(sk)->skb_put_cmsg(skb, msg, sk);
 	}
 
 	skb_free_datagram(sk, skb);
@@ -535,35 +433,27 @@ EXPORT_SYMBOL(bt_sock_stream_recvmsg);
 
 static inline __poll_t bt_accept_poll(struct sock *parent)
 {
-	struct bt_sock *bt = bt_sk(parent);
-	struct bt_sock *s;
+	struct bt_sock *s, *n;
 	struct sock *sk;
-	__poll_t mask = 0;
 
-	spin_lock_bh(&bt->accept_q_lock);
-	list_for_each_entry(s, &bt->accept_q, accept_q) {
-		int state;
-
+	list_for_each_entry_safe(s, n, &bt_sk(parent)->accept_q, accept_q) {
 		sk = (struct sock *)s;
-		state = READ_ONCE(sk->sk_state);
-
-		if (state == BT_CONNECTED ||
-		    (test_bit(BT_SK_DEFER_SETUP, &bt->flags) &&
-		     state == BT_CONNECT2)) {
-			mask = EPOLLIN | EPOLLRDNORM;
-			break;
-		}
+		if (sk->sk_state == BT_CONNECTED ||
+		    (test_bit(BT_SK_DEFER_SETUP, &bt_sk(parent)->flags) &&
+		     sk->sk_state == BT_CONNECT2))
+			return EPOLLIN | EPOLLRDNORM;
 	}
-	spin_unlock_bh(&bt->accept_q_lock);
 
-	return mask;
+	return 0;
 }
 
 __poll_t bt_sock_poll(struct file *file, struct socket *sock,
-		      poll_table *wait)
+			  poll_table *wait)
 {
 	struct sock *sk = sock->sk;
 	__poll_t mask = 0;
+
+	BT_DBG("sock %p, sk %p", sock, sk);
 
 	poll_wait(file, sk_sleep(sk), wait);
 
@@ -587,8 +477,8 @@ __poll_t bt_sock_poll(struct file *file, struct socket *sock,
 		mask |= EPOLLHUP;
 
 	if (sk->sk_state == BT_CONNECT ||
-	    sk->sk_state == BT_CONNECT2 ||
-	    sk->sk_state == BT_CONFIG)
+			sk->sk_state == BT_CONNECT2 ||
+			sk->sk_state == BT_CONFIG)
 		return mask;
 
 	if (!test_bit(BT_SK_SUSPEND, &bt_sk(sk)->flags) && sock_writeable(sk))
@@ -617,19 +507,18 @@ int bt_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 		amount = sk->sk_sndbuf - sk_wmem_alloc_get(sk);
 		if (amount < 0)
 			amount = 0;
-		err = put_user(amount, (int __user *)arg);
+		err = put_user(amount, (int __user *) arg);
 		break;
 
 	case TIOCINQ:
 		if (sk->sk_state == BT_LISTEN)
 			return -EINVAL;
 
-		spin_lock(&sk->sk_receive_queue.lock);
+		lock_sock(sk);
 		skb = skb_peek(&sk->sk_receive_queue);
 		amount = skb ? skb->len : 0;
-		spin_unlock(&sk->sk_receive_queue.lock);
-
-		err = put_user(amount, (int __user *)arg);
+		release_sock(sk);
+		err = put_user(amount, (int __user *) arg);
 		break;
 
 	default:
@@ -747,7 +636,7 @@ static int bt_seq_show(struct seq_file *seq, void *v)
 	struct bt_sock_list *l = PDE_DATA(file_inode(seq->file));
 
 	if (v == SEQ_START_TOKEN) {
-		seq_puts(seq, "sk               RefCnt Rmem   Wmem   User   Inode  Parent");
+		seq_puts(seq ,"sk               RefCnt Rmem   Wmem   User   Inode  Parent");
 
 		if (l->custom_seq_show) {
 			seq_putc(seq, ' ');
@@ -767,7 +656,7 @@ static int bt_seq_show(struct seq_file *seq, void *v)
 			   sk_wmem_alloc_get(sk),
 			   from_kuid(seq_user_ns(seq), sock_i_uid(sk)),
 			   sock_i_ino(sk),
-			   bt->parent ? sock_i_ino(bt->parent) : 0LU);
+			   bt->parent? sock_i_ino(bt->parent): 0LU);
 
 		if (l->custom_seq_show) {
 			seq_putc(seq, ' ');
@@ -788,7 +677,7 @@ static const struct seq_operations bt_seq_ops = {
 
 int bt_procfs_init(struct net *net, const char *name,
 		   struct bt_sock_list *sk_list,
-		   int (*seq_show)(struct seq_file *, void *))
+		   int (* seq_show)(struct seq_file *, void *))
 {
 	sk_list->custom_seq_show = seq_show;
 
@@ -804,7 +693,7 @@ void bt_procfs_cleanup(struct net *net, const char *name)
 #else
 int bt_procfs_init(struct net *net, const char *name,
 		   struct bt_sock_list *sk_list,
-		   int (*seq_show)(struct seq_file *, void *))
+		   int (* seq_show)(struct seq_file *, void *))
 {
 	return 0;
 }
@@ -846,7 +735,7 @@ static int __init bt_init(void)
 
 	err = bt_sysfs_init();
 	if (err < 0)
-		goto cleanup_led;
+		return err;
 
 	err = sock_register(&bt_sock_family_ops);
 	if (err)
@@ -882,9 +771,6 @@ unregister_socket:
 	sock_unregister(PF_BLUETOOTH);
 cleanup_sysfs:
 	bt_sysfs_cleanup();
-cleanup_led:
-	bt_leds_cleanup();
-	debugfs_remove_recursive(bt_debugfs);
 	return err;
 }
 

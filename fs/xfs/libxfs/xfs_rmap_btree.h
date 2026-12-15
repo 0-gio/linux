@@ -9,7 +9,6 @@
 struct xfs_buf;
 struct xfs_btree_cur;
 struct xfs_mount;
-struct xbtree_afakeroot;
 
 /* rmaps only exist on crc enabled filesystems */
 #define XFS_RMAP_BLOCK_LEN	XFS_BTREE_SBLOCK_CRC_LEN
@@ -43,11 +42,7 @@ struct xbtree_afakeroot;
 
 struct xfs_btree_cur *xfs_rmapbt_init_cursor(struct xfs_mount *mp,
 				struct xfs_trans *tp, struct xfs_buf *bp,
-				struct xfs_perag *pag);
-struct xfs_btree_cur *xfs_rmapbt_stage_cursor(struct xfs_mount *mp,
-		struct xbtree_afakeroot *afake, struct xfs_perag *pag);
-void xfs_rmapbt_commit_staged_btree(struct xfs_btree_cur *cur,
-		struct xfs_trans *tp, struct xfs_buf *agbp);
+				xfs_agnumber_t agno);
 int xfs_rmapbt_maxrecs(int blocklen, int leaf);
 extern void xfs_rmapbt_compute_maxlevels(struct xfs_mount *mp);
 
@@ -57,6 +52,6 @@ extern xfs_extlen_t xfs_rmapbt_max_size(struct xfs_mount *mp,
 		xfs_agblock_t agblocks);
 
 extern int xfs_rmapbt_calc_reserves(struct xfs_mount *mp, struct xfs_trans *tp,
-		struct xfs_perag *pag, xfs_extlen_t *ask, xfs_extlen_t *used);
+		xfs_agnumber_t agno, xfs_extlen_t *ask, xfs_extlen_t *used);
 
-#endif /* __XFS_RMAP_BTREE_H__ */
+#endif	/* __XFS_RMAP_BTREE_H__ */

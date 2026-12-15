@@ -1044,7 +1044,6 @@ static void nexio_exit(struct usbtouch_usb *usbtouch)
 
 static int nexio_read_data(struct usbtouch_usb *usbtouch, unsigned char *pkt)
 {
-	struct device *dev = &usbtouch->interface->dev;
 	struct nexio_touch_packet *packet = (void *) pkt;
 	struct nexio_priv *priv = usbtouch->priv;
 	unsigned int data_len = be16_to_cpu(packet->data_len);
@@ -1061,15 +1060,8 @@ static int nexio_read_data(struct usbtouch_usb *usbtouch, unsigned char *pkt)
 	if (x_len > 0xff)
 		x_len -= 0x80;
 
-	if (data_len > usbtouch->data_size - sizeof(*packet))
-		data_len = usbtouch->data_size - sizeof(*packet);
-	if (x_len > data_len)
-		x_len = data_len;
-
 	/* send ACK */
 	ret = usb_submit_urb(priv->ack, GFP_ATOMIC);
-	if (ret)
-		dev_warn(dev, "Failed to submit ACK URB: %d\n", ret);
 
 	if (!usbtouch->type->max_xc) {
 		usbtouch->type->max_xc = 2 * x_len;

@@ -72,18 +72,16 @@ void audit_net_cb(struct audit_buffer *ab, void *va)
 {
 	struct common_audit_data *sa = va;
 
+	audit_log_format(ab, " family=");
 	if (address_family_names[sa->u.net->family])
-		audit_log_format(ab, " family=\"%s\"",
-				 address_family_names[sa->u.net->family]);
+		audit_log_string(ab, address_family_names[sa->u.net->family]);
 	else
-		audit_log_format(ab, " family=\"unknown(%d)\"",
-				 sa->u.net->family);
+		audit_log_format(ab, "\"unknown(%d)\"", sa->u.net->family);
+	audit_log_format(ab, " sock_type=");
 	if (sock_type_names[aad(sa)->net.type])
-		audit_log_format(ab, " sock_type=\"%s\"",
-				 sock_type_names[aad(sa)->net.type]);
+		audit_log_string(ab, sock_type_names[aad(sa)->net.type]);
 	else
-		audit_log_format(ab, " sock_type=\"unknown(%d)\"",
-				 aad(sa)->net.type);
+		audit_log_format(ab, "\"unknown(%d)\"", aad(sa)->net.type);
 	audit_log_format(ab, " protocol=%d", aad(sa)->net.protocol);
 
 	if (aad(sa)->request & NET_PERMS_MASK) {
@@ -182,10 +180,8 @@ int aa_sock_file_perm(struct aa_label *label, const char *op, u32 request,
 		      struct socket *sock)
 {
 	AA_BUG(!label);
-
-	/* sock && sock->sk can be NULL for sockets being set up or torn down */
-	if (!sock || !sock->sk)
-		return 0;
+	AA_BUG(!sock);
+	AA_BUG(!sock->sk);
 
 	return aa_label_sk_perm(label, op, request, sock->sk);
 }
@@ -208,13 +204,12 @@ static int apparmor_secmark_init(struct aa_secmark *secmark)
 		return PTR_ERR(label);
 
 	secmark->secid = label->secid;
-	aa_put_label(label);
 
 	return 0;
 }
 
 static int aa_secmark_perm(struct aa_profile *profile, u32 request, u32 secid,
-			   struct common_audit_data *sa)
+			   struct common_audit_data *sa, struct sock *sk)
 {
 	int i, ret;
 	struct aa_perms perms = { };
@@ -247,13 +242,13 @@ static int aa_secmark_perm(struct aa_profile *profile, u32 request, u32 secid,
 }
 
 int apparmor_secmark_check(struct aa_label *label, char *op, u32 request,
-			   u32 secid, const struct sock *sk)
+			   u32 secid, struct sock *sk)
 {
 	struct aa_profile *profile;
 	DEFINE_AUDIT_SK(sa, op, sk);
 
 	return fn_for_each_confined(label, profile,
 				    aa_secmark_perm(profile, request, secid,
-						    &sa));
+						    &sa, sk));
 }
 #endif

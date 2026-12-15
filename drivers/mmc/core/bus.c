@@ -8,13 +8,6 @@
  *  MMC card bus driver model
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2011, 2017, 2018.
- * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
- */
-
-
-
 #include <linux/export.h>
 #include <linux/device.h>
 #include <linux/err.h>
@@ -22,7 +15,6 @@
 #include <linux/stat.h>
 #include <linux/of.h>
 #include <linux/pm_runtime.h>
-#include <linux/sysfs.h>
 
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
@@ -42,13 +34,13 @@ static ssize_t type_show(struct device *dev,
 
 	switch (card->type) {
 	case MMC_TYPE_MMC:
-		return sysfs_emit(buf, "MMC\n");
+		return sprintf(buf, "MMC\n");
 	case MMC_TYPE_SD:
-		return sysfs_emit(buf, "SD\n");
+		return sprintf(buf, "SD\n");
 	case MMC_TYPE_SDIO:
-		return sysfs_emit(buf, "SDIO\n");
+		return sprintf(buf, "SDIO\n");
 	case MMC_TYPE_SD_COMBO:
-		return sysfs_emit(buf, "SDcombo\n");
+		return sprintf(buf, "SDcombo\n");
 	default:
 		return -EFAULT;
 	}
@@ -76,7 +68,6 @@ mmc_bus_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
 	struct mmc_card *card = mmc_dev_to_card(dev);
 	const char *type;
-	unsigned int i;
 	int retval = 0;
 
 	switch (card->type) {
@@ -102,31 +93,6 @@ mmc_bus_uevent(struct device *dev, struct kobj_uevent_env *env)
 			return retval;
 	}
 
-	if (card->type == MMC_TYPE_SDIO || card->type == MMC_TYPE_SD_COMBO) {
-		retval = add_uevent_var(env, "SDIO_ID=%04X:%04X",
-					card->cis.vendor, card->cis.device);
-		if (retval)
-			return retval;
-
-		retval = add_uevent_var(env, "SDIO_REVISION=%u.%u",
-					card->major_rev, card->minor_rev);
-		if (retval)
-			return retval;
-
-		for (i = 0; i < card->num_info; i++) {
-			retval = add_uevent_var(env, "SDIO_INFO%u=%s", i+1, card->info[i]);
-			if (retval)
-				return retval;
-		}
-	}
-
-	/*
-	 * SDIO (non-combo) cards are not handled by mmc_block driver and do not
-	 * have accessible CID register which used by mmc_card_name() function.
-	 */
-	if (card->type == MMC_TYPE_SDIO)
-		return 0;
-
 	retval = add_uevent_var(env, "MMC_NAME=%s", mmc_card_name(card));
 	if (retval)
 		return retval;
@@ -148,15 +114,16 @@ static int mmc_bus_probe(struct device *dev)
 	return drv->probe(card);
 }
 
-static void mmc_bus_remove(struct device *dev)
+static int mmc_bus_remove(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
 	struct mmc_card *card = mmc_dev_to_card(dev);
 
 	drv->remove(card);
+
+	return 0;
 }
 
-#ifndef CONFIG_ARCH_GEN3
 static void mmc_bus_shutdown(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
@@ -167,8 +134,6 @@ static void mmc_bus_shutdown(struct device *dev)
 	if (dev->driver && drv->shutdown)
 		drv->shutdown(card);
 
-	__mmc_stop_host(host);
-
 	if (host->bus_ops->shutdown) {
 		ret = host->bus_ops->shutdown(host);
 		if (ret)
@@ -176,7 +141,6 @@ static void mmc_bus_shutdown(struct device *dev)
 				mmc_hostname(host), ret);
 	}
 }
-#endif
 
 #ifdef CONFIG_PM_SLEEP
 static int mmc_bus_suspend(struct device *dev)
@@ -242,10 +206,7 @@ static struct bus_type mmc_bus_type = {
 	.uevent		= mmc_bus_uevent,
 	.probe		= mmc_bus_probe,
 	.remove		= mmc_bus_remove,
-#ifndef CONFIG_ARCH_GEN3
-	/* exclude eMMC mmc_bus_shutdown for ARM */
 	.shutdown	= mmc_bus_shutdown,
-#endif
 	.pm		= &mmc_bus_pm_ops,
 };
 

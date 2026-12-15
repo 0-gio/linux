@@ -8,7 +8,6 @@
 #include "dm-bio-prison-v2.h"
 #include "dm-bio-record.h"
 #include "dm-cache-metadata.h"
-#include "dm-io-tracker.h"
 
 #include <linux/dm-io.h>
 #include <linux/dm-kcopyd.h>
@@ -37,6 +36,80 @@ DECLARE_DM_KCOPYD_THROTTLE_WITH_MODULE_PARM(cache_copy_throttle,
  * migration: movement of a block between the origin and cache device,
  *	      either direction
  */
+
+/*----------------------------------------------------------------*/
+
+struct io_tracker {
+	spinlock_t lock;
+
+	/*
+	 * Sectors of in-flight IO.
+	 */
+	sector_t in_flight;
+
+	/*
+	 * The time, in jiffies, when this device became idle (if it is
+	 * indeed idle).
+	 */
+	unsigned long idle_time;
+	unsigned long last_update_time;
+};
+
+static void iot_init(struct io_tracker *iot)
+{
+	spin_lock_init(&iot->lock);
+	iot->in_flight = 0ul;
+	iot->idle_time = 0ul;
+	iot->last_update_time = jiffies;
+}
+
+static bool __iot_idle_for(struct io_tracker *iot, unsigned long jifs)
+{
+	if (iot->in_flight)
+		return false;
+
+	return time_after(jiffies, iot->idle_time + jifs);
+}
+
+static bool iot_idle_for(struct io_tracker *iot, unsigned long jifs)
+{
+	bool r;
+	unsigned long flags;
+
+	spin_lock_irqsave(&iot->lock, flags);
+	r = __iot_idle_for(iot, jifs);
+	spin_unlock_irqrestore(&iot->lock, flags);
+
+	return r;
+}
+
+static void iot_io_begin(struct io_tracker *iot, sector_t len)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&iot->lock, flags);
+	iot->in_flight += len;
+	spin_unlock_irqrestore(&iot->lock, flags);
+}
+
+static void __iot_io_end(struct io_tracker *iot, sector_t len)
+{
+	if (!len)
+		return;
+
+	iot->in_flight -= len;
+	if (!iot->in_flight)
+		iot->idle_time = jiffies;
+}
+
+static void iot_io_end(struct io_tracker *iot, sector_t len)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&iot->lock, flags);
+	__iot_io_end(iot, len);
+	spin_unlock_irqrestore(&iot->lock, flags);
+}
 
 /*----------------------------------------------------------------*/
 
@@ -99,6 +172,7 @@ static void __commit(struct work_struct *_ws)
 {
 	struct batcher *b = container_of(_ws, struct batcher, commit_work);
 	blk_status_t r;
+	unsigned long flags;
 	struct list_head work_items;
 	struct work_struct *ws, *tmp;
 	struct continuation *k;
@@ -112,12 +186,12 @@ static void __commit(struct work_struct *_ws)
 	 * We have to grab these before the commit_op to avoid a race
 	 * condition.
 	 */
-	spin_lock_irq(&b->lock);
+	spin_lock_irqsave(&b->lock, flags);
 	list_splice_init(&b->work_items, &work_items);
 	bio_list_merge(&bios, &b->bios);
 	bio_list_init(&b->bios);
 	b->commit_scheduled = false;
-	spin_unlock_irq(&b->lock);
+	spin_unlock_irqrestore(&b->lock, flags);
 
 	r = b->commit_op(b->commit_context);
 
@@ -164,12 +238,13 @@ static void async_commit(struct batcher *b)
 
 static void continue_after_commit(struct batcher *b, struct continuation *k)
 {
+	unsigned long flags;
 	bool commit_scheduled;
 
-	spin_lock_irq(&b->lock);
+	spin_lock_irqsave(&b->lock, flags);
 	commit_scheduled = b->commit_scheduled;
 	list_add_tail(&k->ws.entry, &b->work_items);
-	spin_unlock_irq(&b->lock);
+	spin_unlock_irqrestore(&b->lock, flags);
 
 	if (commit_scheduled)
 		async_commit(b);
@@ -180,12 +255,13 @@ static void continue_after_commit(struct batcher *b, struct continuation *k)
  */
 static void issue_after_commit(struct batcher *b, struct bio *bio)
 {
+       unsigned long flags;
        bool commit_scheduled;
 
-       spin_lock_irq(&b->lock);
+       spin_lock_irqsave(&b->lock, flags);
        commit_scheduled = b->commit_scheduled;
        bio_list_add(&b->bios, bio);
-       spin_unlock_irq(&b->lock);
+       spin_unlock_irqrestore(&b->lock, flags);
 
        if (commit_scheduled)
 	       async_commit(b);
@@ -197,11 +273,12 @@ static void issue_after_commit(struct batcher *b, struct bio *bio)
 static void schedule_commit(struct batcher *b)
 {
 	bool immediate;
+	unsigned long flags;
 
-	spin_lock_irq(&b->lock);
+	spin_lock_irqsave(&b->lock, flags);
 	immediate = !list_empty(&b->work_items) || !bio_list_empty(&b->bios);
 	b->commit_scheduled = true;
-	spin_unlock_irq(&b->lock);
+	spin_unlock_irqrestore(&b->lock, flags);
 
 	if (immediate)
 		async_commit(b);
@@ -351,6 +428,8 @@ struct cache {
 
 	struct rw_semaphore quiesce_lock;
 
+	struct dm_target_callbacks callbacks;
+
 	/*
 	 * origin_blocks entries, discarded if set.
 	 */
@@ -400,17 +479,11 @@ struct cache {
 	struct batcher committer;
 	struct work_struct commit_ws;
 
-	struct dm_io_tracker tracker;
+	struct io_tracker tracker;
 
 	mempool_t migration_pool;
 
 	struct bio_set bs;
-
-	/*
-	 * Cache_size entries. Set bits indicate blocks mapped beyond the
-	 * target length, which are marked for invalidation.
-	 */
-	unsigned long *invalid_bitset;
 };
 
 struct per_bio_data {
@@ -557,19 +630,23 @@ static struct per_bio_data *init_per_bio_data(struct bio *bio)
 
 static void defer_bio(struct cache *cache, struct bio *bio)
 {
-	spin_lock_irq(&cache->lock);
+	unsigned long flags;
+
+	spin_lock_irqsave(&cache->lock, flags);
 	bio_list_add(&cache->deferred_bios, bio);
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 
 	wake_deferred_bio_worker(cache);
 }
 
 static void defer_bios(struct cache *cache, struct bio_list *bios)
 {
-	spin_lock_irq(&cache->lock);
+	unsigned long flags;
+
+	spin_lock_irqsave(&cache->lock, flags);
 	bio_list_merge(&cache->deferred_bios, bios);
 	bio_list_init(bios);
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 
 	wake_deferred_bio_worker(cache);
 }
@@ -648,6 +725,10 @@ static bool block_size_is_power_of_two(struct cache *cache)
 	return cache->sectors_per_block_shift >= 0;
 }
 
+/* gcc on ARM generates spurious references to __udivdi3 and __umoddi3 */
+#if defined(CONFIG_ARM) && __GNUC__ == 4 && __GNUC_MINOR__ <= 6
+__always_inline
+#endif
 static dm_block_t block_div(dm_block_t b, uint32_t n)
 {
 	do_div(b, n);
@@ -675,27 +756,33 @@ static dm_dblock_t oblock_to_dblock(struct cache *cache, dm_oblock_t oblock)
 
 static void set_discard(struct cache *cache, dm_dblock_t b)
 {
+	unsigned long flags;
+
 	BUG_ON(from_dblock(b) >= from_dblock(cache->discard_nr_blocks));
 	atomic_inc(&cache->stats.discard_count);
 
-	spin_lock_irq(&cache->lock);
+	spin_lock_irqsave(&cache->lock, flags);
 	set_bit(from_dblock(b), cache->discard_bitset);
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 }
 
 static void clear_discard(struct cache *cache, dm_dblock_t b)
 {
-	spin_lock_irq(&cache->lock);
+	unsigned long flags;
+
+	spin_lock_irqsave(&cache->lock, flags);
 	clear_bit(from_dblock(b), cache->discard_bitset);
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 }
 
 static bool is_discarded(struct cache *cache, dm_dblock_t b)
 {
 	int r;
-	spin_lock_irq(&cache->lock);
+	unsigned long flags;
+
+	spin_lock_irqsave(&cache->lock, flags);
 	r = test_bit(from_dblock(b), cache->discard_bitset);
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 
 	return r;
 }
@@ -703,10 +790,12 @@ static bool is_discarded(struct cache *cache, dm_dblock_t b)
 static bool is_discarded_oblock(struct cache *cache, dm_oblock_t b)
 {
 	int r;
-	spin_lock_irq(&cache->lock);
+	unsigned long flags;
+
+	spin_lock_irqsave(&cache->lock, flags);
 	r = test_bit(from_dblock(oblock_to_dblock(cache, b)),
 		     cache->discard_bitset);
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 
 	return r;
 }
@@ -738,16 +827,17 @@ static void remap_to_cache(struct cache *cache, struct bio *bio,
 
 static void check_if_tick_bio_needed(struct cache *cache, struct bio *bio)
 {
+	unsigned long flags;
 	struct per_bio_data *pb;
 
-	spin_lock_irq(&cache->lock);
+	spin_lock_irqsave(&cache->lock, flags);
 	if (cache->need_tick_bio && !op_is_flush(bio->bi_opf) &&
 	    bio_op(bio) != REQ_OP_DISCARD) {
 		pb = get_per_bio_data(bio);
 		pb->tick = true;
 		cache->need_tick_bio = false;
 	}
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 }
 
 static void __remap_to_origin_clear_discard(struct cache *cache, struct bio *bio,
@@ -802,7 +892,7 @@ static void accounted_begin(struct cache *cache, struct bio *bio)
 	if (accountable_bio(cache, bio)) {
 		pb = get_per_bio_data(bio);
 		pb->len = bio_sectors(bio);
-		dm_iot_io_begin(&cache->tracker, pb->len);
+		iot_io_begin(&cache->tracker, pb->len);
 	}
 }
 
@@ -810,13 +900,13 @@ static void accounted_complete(struct cache *cache, struct bio *bio)
 {
 	struct per_bio_data *pb = get_per_bio_data(bio);
 
-	dm_iot_io_end(&cache->tracker, pb->len);
+	iot_io_end(&cache->tracker, pb->len);
 }
 
 static void accounted_request(struct cache *cache, struct bio *bio)
 {
 	accounted_begin(cache, bio);
-	submit_bio_noacct(bio);
+	generic_make_request(bio);
 }
 
 static void issue_op(struct bio *bio, void *context)
@@ -857,7 +947,7 @@ static enum cache_metadata_mode get_cache_mode(struct cache *cache)
 
 static const char *cache_device_name(struct cache *cache)
 {
-	return dm_table_device_name(cache->ti->table);
+	return dm_device_name(dm_table_get_md(cache->ti->table));
 }
 
 static void notify_mode_switch(struct cache *cache, enum cache_metadata_mode mode)
@@ -921,14 +1011,14 @@ static void abort_transaction(struct cache *cache)
 	if (get_cache_mode(cache) >= CM_READ_ONLY)
 		return;
 
-	DMERR_LIMIT("%s: aborting current metadata transaction", dev_name);
-	if (dm_cache_metadata_abort(cache->cmd)) {
-		DMERR("%s: failed to abort metadata transaction", dev_name);
+	if (dm_cache_metadata_set_needs_check(cache->cmd)) {
+		DMERR("%s: failed to set 'needs_check' flag in metadata", dev_name);
 		set_cache_mode(cache, CM_FAIL);
 	}
 
-	if (dm_cache_metadata_set_needs_check(cache->cmd)) {
-		DMERR("%s: failed to set 'needs_check' flag in metadata", dev_name);
+	DMERR_LIMIT("%s: aborting current metadata transaction", dev_name);
+	if (dm_cache_metadata_abort(cache->cmd)) {
+		DMERR("%s: failed to abort metadata transaction", dev_name);
 		set_cache_mode(cache, CM_FAIL);
 	}
 }
@@ -1454,10 +1544,8 @@ static void invalidate_complete(struct dm_cache_migration *mg, bool success)
 	struct cache *cache = mg->cache;
 
 	bio_list_init(&bios);
-	if (mg->cell) {
-		if (dm_cell_unlock_v2(cache->prison, mg->cell, &bios))
-			free_prison_cell(cache, mg->cell);
-	}
+	if (dm_cell_unlock_v2(cache->prison, mg->cell, &bios))
+		free_prison_cell(cache, mg->cell);
 
 	if (!success && mg->overwrite_bio)
 		bio_io_error(mg->overwrite_bio);
@@ -1530,15 +1618,6 @@ static int invalidate_lock(struct dm_cache_migration *mg)
 			    READ_WRITE_LOCK_LEVEL, prealloc, &mg->cell);
 	if (r < 0) {
 		free_prison_cell(cache, prealloc);
-
-		/* Defer the bio for retrying the cell lock */
-		if (mg->overwrite_bio) {
-			struct bio *bio = mg->overwrite_bio;
-
-			mg->overwrite_bio = NULL;
-			defer_bio(cache, bio);
-		}
-
 		invalidate_complete(mg, false);
 		return r;
 	}
@@ -1589,7 +1668,7 @@ enum busy {
 
 static enum busy spare_migration_bandwidth(struct cache *cache)
 {
-	bool idle = dm_iot_idle_for(&cache->tracker, HZ);
+	bool idle = iot_idle_for(&cache->tracker, HZ);
 	sector_t current_volume = (atomic_read(&cache->nr_io_migrations) + 1) *
 		cache->sectors_per_block;
 
@@ -1699,7 +1778,6 @@ static int map_bio(struct cache *cache, struct bio *bio, dm_oblock_t block,
 				bio_drop_shared_lock(cache, bio);
 				atomic_inc(&cache->stats.demotion);
 				invalidate_start(cache, cblock, block, bio);
-				return DM_MAPIO_SUBMITTED;
 			} else
 				remap_to_origin_clear_discard(cache, bio, block);
 		} else {
@@ -1734,7 +1812,7 @@ static bool process_bio(struct cache *cache, struct bio *bio)
 	bool commit_needed;
 
 	if (map_bio(cache, bio, get_bio_block(cache, bio), &commit_needed) == DM_MAPIO_REMAPPED)
-		submit_bio_noacct(bio);
+		generic_make_request(bio);
 
 	return commit_needed;
 }
@@ -1800,7 +1878,7 @@ static bool process_discard_bio(struct cache *cache, struct bio *bio)
 
 	if (cache->features.discard_passdown) {
 		remap_to_origin(cache, bio);
-		submit_bio_noacct(bio);
+		generic_make_request(bio);
 	} else
 		bio_endio(bio);
 
@@ -1811,16 +1889,17 @@ static void process_deferred_bios(struct work_struct *ws)
 {
 	struct cache *cache = container_of(ws, struct cache, deferred_bio_worker);
 
+	unsigned long flags;
 	bool commit_needed = false;
 	struct bio_list bios;
 	struct bio *bio;
 
 	bio_list_init(&bios);
 
-	spin_lock_irq(&cache->lock);
+	spin_lock_irqsave(&cache->lock, flags);
 	bio_list_merge(&bios, &cache->deferred_bios);
 	bio_list_init(&cache->deferred_bios);
-	spin_unlock_irq(&cache->lock);
+	spin_unlock_irqrestore(&cache->lock, flags);
 
 	while ((bio = bio_list_pop(&bios))) {
 		if (bio->bi_opf & REQ_PREFLUSH)
@@ -1831,7 +1910,6 @@ static void process_deferred_bios(struct work_struct *ws)
 
 		else
 			commit_needed = process_bio(cache, bio) || commit_needed;
-		cond_resched();
 	}
 
 	if (commit_needed)
@@ -1854,7 +1932,6 @@ static void requeue_deferred_bios(struct cache *cache)
 	while ((bio = bio_list_pop(&bios))) {
 		bio->bi_status = BLK_STS_DM_REQUEUE;
 		bio_endio(bio);
-		cond_resched();
 	}
 }
 
@@ -1895,8 +1972,6 @@ static void check_migrations(struct work_struct *ws)
 		r = mg_start(cache, op, NULL);
 		if (r)
 			break;
-
-		cond_resched();
 	}
 }
 
@@ -1908,8 +1983,10 @@ static void check_migrations(struct work_struct *ws)
  * This function gets called on the error paths of the constructor, so we
  * have to cope with a partially initialised struct.
  */
-static void __destroy(struct cache *cache)
+static void destroy(struct cache *cache)
 {
+	unsigned i;
+
 	mempool_exit(&cache->migration_pool);
 
 	if (cache->prison)
@@ -1923,9 +2000,6 @@ static void __destroy(struct cache *cache)
 
 	if (cache->discard_bitset)
 		free_bitset(cache->discard_bitset);
-
-	if (cache->invalid_bitset)
-		free_bitset(cache->invalid_bitset);
 
 	if (cache->copier)
 		dm_kcopyd_client_destroy(cache->copier);
@@ -1945,22 +2019,13 @@ static void __destroy(struct cache *cache)
 	if (cache->policy)
 		dm_cache_policy_destroy(cache->policy);
 
-	bioset_exit(&cache->bs);
-
-	kfree(cache);
-}
-
-static void destroy(struct cache *cache)
-{
-	unsigned int i;
-
-	cancel_delayed_work_sync(&cache->waker);
-
 	for (i = 0; i < cache->nr_ctr_args ; i++)
 		kfree(cache->ctr_args[i]);
 	kfree(cache->ctr_args);
 
-	__destroy(cache);
+	bioset_exit(&cache->bs);
+
+	kfree(cache);
 }
 
 static void cache_dtr(struct dm_target *ti)
@@ -2015,6 +2080,7 @@ struct cache_args {
 	sector_t cache_sectors;
 
 	struct dm_dev *origin_dev;
+	sector_t origin_sectors;
 
 	uint32_t block_size;
 
@@ -2096,7 +2162,6 @@ static int parse_cache_dev(struct cache_args *ca, struct dm_arg_set *as,
 static int parse_origin_dev(struct cache_args *ca, struct dm_arg_set *as,
 			    char **error)
 {
-	sector_t origin_sectors;
 	int r;
 
 	if (!at_least_one_arg(as, error))
@@ -2109,8 +2174,8 @@ static int parse_origin_dev(struct cache_args *ca, struct dm_arg_set *as,
 		return r;
 	}
 
-	origin_sectors = get_dev_size(ca->origin_dev);
-	if (ca->ti->len > origin_sectors) {
+	ca->origin_sectors = get_dev_size(ca->origin_dev);
+	if (ca->ti->len > ca->origin_sectors) {
 		*error = "Device size larger than cached device";
 		return -EINVAL;
 	}
@@ -2379,6 +2444,20 @@ static void set_cache_size(struct cache *cache, dm_cblock_t size)
 	cache->cache_size = size;
 }
 
+static int is_congested(struct dm_dev *dev, int bdi_bits)
+{
+	struct request_queue *q = bdev_get_queue(dev->bdev);
+	return bdi_congested(q->backing_dev_info, bdi_bits);
+}
+
+static int cache_is_congested(struct dm_target_callbacks *cb, int bdi_bits)
+{
+	struct cache *cache = container_of(cb, struct cache, callbacks);
+
+	return is_congested(cache->origin_dev, bdi_bits) ||
+		is_congested(cache->cache_dev, bdi_bits);
+}
+
 #define DEFAULT_MIGRATION_THRESHOLD 2048
 
 static int cache_create(struct cache_args *ca, struct cache **result)
@@ -2413,13 +2492,16 @@ static int cache_create(struct cache_args *ca, struct cache **result)
 			goto bad;
 	}
 
+	cache->callbacks.congested_fn = cache_is_congested;
+	dm_table_add_target_callbacks(ti->table, &cache->callbacks);
+
 	cache->metadata_dev = ca->metadata_dev;
 	cache->origin_dev = ca->origin_dev;
 	cache->cache_dev = ca->cache_dev;
 
 	ca->metadata_dev = ca->origin_dev = ca->cache_dev = NULL;
 
-	origin_blocks = cache->origin_sectors = ti->len;
+	origin_blocks = cache->origin_sectors = ca->origin_sectors;
 	origin_blocks = block_div(origin_blocks, ca->block_size);
 	cache->origin_blocks = to_oblock(origin_blocks);
 
@@ -2470,8 +2552,23 @@ static int cache_create(struct cache_args *ca, struct cache **result)
 		goto bad;
 	}
 
-	if (passthrough_mode(cache))
+	if (passthrough_mode(cache)) {
+		bool all_clean;
+
+		r = dm_cache_metadata_all_clean(cache->cmd, &all_clean);
+		if (r) {
+			*error = "dm_cache_metadata_all_clean() failed";
+			goto bad;
+		}
+
+		if (!all_clean) {
+			*error = "Cannot enter passthrough mode unless all blocks are clean";
+			r = -EINVAL;
+			goto bad;
+		}
+
 		policy_allow_migrations(cache->policy, false);
+	}
 
 	spin_lock_init(&cache->lock);
 	bio_list_init(&cache->deferred_bios);
@@ -2499,13 +2596,6 @@ static int cache_create(struct cache_args *ca, struct cache **result)
 		goto bad;
 	}
 	clear_bitset(cache->discard_bitset, from_dblock(cache->discard_nr_blocks));
-
-	cache->invalid_bitset = alloc_bitset(from_cblock(cache->cache_size));
-	if (!cache->invalid_bitset) {
-		*error = "could not allocate bitset for invalid blocks";
-		goto bad;
-	}
-	clear_bitset(cache->invalid_bitset, from_cblock(cache->cache_size));
 
 	cache->copier = dm_kcopyd_client_create(&dm_kcopyd_throttle);
 	if (IS_ERR(cache->copier)) {
@@ -2557,7 +2647,7 @@ static int cache_create(struct cache_args *ca, struct cache **result)
 
 	batcher_init(&cache->committer, commit_op, cache,
 		     issue_op, cache, cache->wq);
-	dm_iot_init(&cache->tracker);
+	iot_init(&cache->tracker);
 
 	init_rwsem(&cache->background_work_lock);
 	prevent_background_work(cache);
@@ -2565,7 +2655,7 @@ static int cache_create(struct cache_args *ca, struct cache **result)
 	*result = cache;
 	return 0;
 bad:
-	__destroy(cache);
+	destroy(cache);
 	return r;
 }
 
@@ -2616,7 +2706,7 @@ static int cache_ctr(struct dm_target *ti, unsigned argc, char **argv)
 
 	r = copy_ctr_args(cache, argc - 3, (const char **)argv + 3);
 	if (r) {
-		__destroy(cache);
+		destroy(cache);
 		goto out;
 	}
 
@@ -2794,39 +2884,20 @@ static void cache_postsuspend(struct dm_target *ti)
 static int load_mapping(void *context, dm_oblock_t oblock, dm_cblock_t cblock,
 			bool dirty, uint32_t hint, bool hint_valid)
 {
+	int r;
 	struct cache *cache = context;
 
 	if (dirty) {
-		if (passthrough_mode(cache)) {
-			DMERR("%s: cannot enter passthrough mode unless all blocks are clean",
-			      cache_device_name(cache));
-			return -EBUSY;
-		}
-
 		set_bit(from_cblock(cblock), cache->dirty_bitset);
 		atomic_inc(&cache->nr_dirty);
 	} else
 		clear_bit(from_cblock(cblock), cache->dirty_bitset);
 
-	return policy_load_mapping(cache->policy, oblock, cblock, dirty, hint, hint_valid);
-}
+	r = policy_load_mapping(cache->policy, oblock, cblock, dirty, hint, hint_valid);
+	if (r)
+		return r;
 
-static int load_filtered_mapping(void *context, dm_oblock_t oblock, dm_cblock_t cblock,
-				 bool dirty, uint32_t hint, bool hint_valid)
-{
-	struct cache *cache = context;
-
-	if (from_oblock(oblock) >= from_oblock(cache->origin_blocks)) {
-		if (dirty) {
-			DMERR("%s: unable to shrink origin; cache block %u is dirty",
-			      cache_device_name(cache), from_cblock(cblock));
-			return -EFBIG;
-		}
-		set_bit(from_cblock(cblock), cache->invalid_bitset);
-		return 0;
-	}
-
-	return load_mapping(context, oblock, cblock, dirty, hint, hint_valid);
+	return 0;
 }
 
 /*
@@ -2920,43 +2991,22 @@ static dm_cblock_t get_cache_dev_size(struct cache *cache)
 	return to_cblock(size);
 }
 
-static bool can_resume(struct cache *cache)
-{
-	/*
-	 * Disallow retrying the resume operation for devices that failed the
-	 * first resume attempt, as the failure leaves the policy object partially
-	 * initialized. Retrying could trigger BUG_ON when loading cache mappings
-	 * into the incomplete policy object.
-	 */
-	if (cache->sized && !cache->loaded_mappings) {
-		if (get_cache_mode(cache) != CM_WRITE)
-			DMERR("%s: unable to resume a failed-loaded cache, please check metadata.",
-			      cache_device_name(cache));
-		else
-			DMERR("%s: unable to resume cache due to missing proper cache table reload",
-			      cache_device_name(cache));
-		return false;
-	}
-
-	return true;
-}
-
 static bool can_resize(struct cache *cache, dm_cblock_t new_size)
 {
 	if (from_cblock(new_size) > from_cblock(cache->cache_size)) {
-		DMERR("%s: unable to extend cache due to missing cache table reload",
-		      cache_device_name(cache));
-		return false;
+		if (cache->sized) {
+			DMERR("%s: unable to extend cache due to missing cache table reload",
+			      cache_device_name(cache));
+			return false;
+		}
 	}
 
 	/*
 	 * We can't drop a dirty block when shrinking the cache.
 	 */
-	if (cache->loaded_mappings) {
-		new_size = to_cblock(find_next_bit(cache->dirty_bitset,
-						   from_cblock(cache->cache_size),
-						   from_cblock(new_size)));
-		if (new_size != cache->cache_size) {
+	while (from_cblock(new_size) < from_cblock(cache->cache_size)) {
+		new_size = to_cblock(from_cblock(new_size) + 1);
+		if (is_dirty(cache, new_size)) {
 			DMERR("%s: unable to shrink cache; cache block %llu is dirty",
 			      cache_device_name(cache),
 			      (unsigned long long) from_cblock(new_size));
@@ -2983,67 +3033,37 @@ static int resize_cache_dev(struct cache *cache, dm_cblock_t new_size)
 	return 0;
 }
 
-static int truncate_oblocks(struct cache *cache)
-{
-	uint32_t nr_blocks = from_cblock(cache->cache_size);
-	uint32_t i;
-	int r;
-
-	for_each_set_bit(i, cache->invalid_bitset, nr_blocks) {
-		r = dm_cache_remove_mapping(cache->cmd, to_cblock(i));
-		if (r) {
-			DMERR_LIMIT("%s: invalidation failed; couldn't update on disk metadata",
-				    cache_device_name(cache));
-			return r;
-		}
-	}
-
-	return 0;
-}
-
 static int cache_preresume(struct dm_target *ti)
 {
 	int r = 0;
 	struct cache *cache = ti->private;
 	dm_cblock_t csize = get_cache_dev_size(cache);
 
-	if (!can_resume(cache))
-		return -EINVAL;
-
 	/*
 	 * Check to see if the cache has resized.
 	 */
-	if (!cache->sized || csize != cache->cache_size) {
+	if (!cache->sized) {
+		r = resize_cache_dev(cache, csize);
+		if (r)
+			return r;
+
+		cache->sized = true;
+
+	} else if (csize != cache->cache_size) {
 		if (!can_resize(cache, csize))
 			return -EINVAL;
 
 		r = resize_cache_dev(cache, csize);
 		if (r)
 			return r;
-
-		cache->sized = true;
 	}
 
 	if (!cache->loaded_mappings) {
-		/*
-		 * The fast device could have been resized since the last
-		 * failed preresume attempt.  To be safe we start by a blank
-		 * bitset for cache blocks.
-		 */
-		clear_bitset(cache->invalid_bitset, from_cblock(cache->cache_size));
-
 		r = dm_cache_load_mappings(cache->cmd, cache->policy,
-					   load_filtered_mapping, cache);
+					   load_mapping, cache);
 		if (r) {
 			DMERR("%s: could not load cache mappings", cache_device_name(cache));
-			if (r != -EFBIG && r != -EBUSY)
-				metadata_operation_failed(cache, "dm_cache_load_mappings", r);
-			return r;
-		}
-
-		r = truncate_oblocks(cache);
-		if (r) {
-			metadata_operation_failed(cache, "dm_cache_remove_mapping", r);
+			metadata_operation_failed(cache, "dm_cache_load_mappings", r);
 			return r;
 		}
 
@@ -3221,30 +3241,6 @@ static void cache_status(struct dm_target *ti, status_type_t type,
 			DMEMIT(" %s", cache->ctr_args[i]);
 		if (cache->nr_ctr_args)
 			DMEMIT(" %s", cache->ctr_args[cache->nr_ctr_args - 1]);
-		break;
-
-	case STATUSTYPE_IMA:
-		DMEMIT_TARGET_NAME_VERSION(ti->type);
-		if (get_cache_mode(cache) == CM_FAIL)
-			DMEMIT(",metadata_mode=fail");
-		else if (get_cache_mode(cache) == CM_READ_ONLY)
-			DMEMIT(",metadata_mode=ro");
-		else
-			DMEMIT(",metadata_mode=rw");
-
-		format_dev_t(buf, cache->metadata_dev->bdev->bd_dev);
-		DMEMIT(",cache_metadata_device=%s", buf);
-		format_dev_t(buf, cache->cache_dev->bdev->bd_dev);
-		DMEMIT(",cache_device=%s", buf);
-		format_dev_t(buf, cache->origin_dev->bdev->bd_dev);
-		DMEMIT(",cache_origin_device=%s", buf);
-		DMEMIT(",writethrough=%c", writethrough_mode(cache) ? 'y' : 'n');
-		DMEMIT(",writeback=%c", writeback_mode(cache) ? 'y' : 'n');
-		DMEMIT(",passthrough=%c", passthrough_mode(cache) ? 'y' : 'n');
-		DMEMIT(",metadata2=%c", cache->features.metadata_version == 2 ? 'y' : 'n');
-		DMEMIT(",no_discard_passdown=%c", cache->features.discard_passdown ? 'n' : 'y');
-		DMEMIT(";");
-		break;
 	}
 
 	return;
@@ -3440,7 +3436,7 @@ static bool origin_dev_supports_discard(struct block_device *origin_bdev)
 {
 	struct request_queue *q = bdev_get_queue(origin_bdev);
 
-	return blk_queue_discard(q);
+	return q && blk_queue_discard(q);
 }
 
 /*
@@ -3517,7 +3513,7 @@ static void cache_io_hints(struct dm_target *ti, struct queue_limits *limits)
 
 static struct target_type cache_target = {
 	.name = "cache",
-	.version = {2, 3, 0},
+	.version = {2, 1, 0},
 	.module = THIS_MODULE,
 	.ctr = cache_ctr,
 	.dtr = cache_dtr,

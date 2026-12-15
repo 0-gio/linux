@@ -136,9 +136,6 @@ static struct ieee80211_supported_band band_5ghz = {
 /* Assigned at module init. Guaranteed locally-administered and unicast. */
 static u8 fake_router_bssid[ETH_ALEN] __ro_after_init = {};
 
-#define VIRT_WIFI_SSID "VirtWifi"
-#define VIRT_WIFI_SSID_LEN 8
-
 static void virt_wifi_inform_bss(struct wiphy *wiphy)
 {
 	u64 tsf = div_u64(ktime_get_boottime_ns(), 1000);
@@ -149,8 +146,8 @@ static void virt_wifi_inform_bss(struct wiphy *wiphy)
 		u8 ssid[8];
 	} __packed ssid = {
 		.tag = WLAN_EID_SSID,
-		.len = VIRT_WIFI_SSID_LEN,
-		.ssid = VIRT_WIFI_SSID,
+		.len = 8,
+		.ssid = "VirtWifi",
 	};
 
 	informed_bss = cfg80211_inform_bss(wiphy, &channel_5ghz,
@@ -216,8 +213,6 @@ struct virt_wifi_netdev_priv {
 	struct net_device *upperdev;
 	u32 tx_packets;
 	u32 tx_failed;
-	u32 connect_requested_ssid_len;
-	u8 connect_requested_ssid[IEEE80211_MAX_SSID_LEN];
 	u8 connect_requested_bss[ETH_ALEN];
 	bool is_up;
 	bool is_connected;
@@ -233,12 +228,6 @@ static int virt_wifi_connect(struct wiphy *wiphy, struct net_device *netdev,
 
 	if (priv->being_deleted || !priv->is_up)
 		return -EBUSY;
-
-	if (!sme->ssid)
-		return -EINVAL;
-
-	priv->connect_requested_ssid_len = sme->ssid_len;
-	memcpy(priv->connect_requested_ssid, sme->ssid, sme->ssid_len);
 
 	could_schedule = schedule_delayed_work(&priv->connect, HZ * 2);
 	if (!could_schedule)
@@ -263,15 +252,12 @@ static void virt_wifi_connect_complete(struct work_struct *work)
 		container_of(work, struct virt_wifi_netdev_priv, connect.work);
 	u8 *requested_bss = priv->connect_requested_bss;
 	bool right_addr = ether_addr_equal(requested_bss, fake_router_bssid);
-	bool right_ssid = priv->connect_requested_ssid_len == VIRT_WIFI_SSID_LEN &&
-			  !memcmp(priv->connect_requested_ssid, VIRT_WIFI_SSID,
-				  priv->connect_requested_ssid_len);
 	u16 status = WLAN_STATUS_SUCCESS;
 
 	if (is_zero_ether_addr(requested_bss))
 		requested_bss = NULL;
 
-	if (!priv->is_up || (requested_bss && !right_addr) || !right_ssid)
+	if (!priv->is_up || (requested_bss && !right_addr))
 		status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 	else
 		priv->is_connected = true;
@@ -310,7 +296,8 @@ static int virt_wifi_disconnect(struct wiphy *wiphy, struct net_device *netdev,
 	wiphy_debug(wiphy, "disconnect\n");
 	virt_wifi_cancel_connect(netdev);
 
-	cfg80211_disconnected(netdev, reason_code, NULL, 0, true, GFP_KERNEL);
+	cfg80211_disconnected(netdev, reason_code, NULL, 0, true,
+			      NL80211_MLO_INVALID_LINK_ID, GFP_KERNEL);
 	priv->is_connected = false;
 	netif_carrier_off(netdev);
 
@@ -463,18 +450,10 @@ static int virt_wifi_net_device_stop(struct net_device *dev)
 	return 0;
 }
 
-static int virt_wifi_net_device_get_iflink(const struct net_device *dev)
-{
-	struct virt_wifi_netdev_priv *priv = netdev_priv(dev);
-
-	return priv->lowerdev->ifindex;
-}
-
 static const struct net_device_ops virt_wifi_ops = {
 	.ndo_start_xmit = virt_wifi_start_xmit,
-	.ndo_open	= virt_wifi_net_device_open,
-	.ndo_stop	= virt_wifi_net_device_stop,
-	.ndo_get_iflink = virt_wifi_net_device_get_iflink,
+	.ndo_open = virt_wifi_net_device_open,
+	.ndo_stop = virt_wifi_net_device_stop,
 };
 
 /* Invoked as part of rtnl lock release. */
@@ -553,6 +532,7 @@ static int virt_wifi_newlink(struct net *src_net, struct net_device *dev,
 	eth_hw_addr_inherit(dev, priv->lowerdev);
 	netif_stacked_transfer_operstate(priv->lowerdev, dev);
 
+	SET_NETDEV_DEV(dev, &priv->lowerdev->dev);
 	dev->ieee80211_ptr = kzalloc(sizeof(*dev->ieee80211_ptr), GFP_KERNEL);
 
 	if (!dev->ieee80211_ptr) {

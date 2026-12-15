@@ -52,8 +52,7 @@ static void free_proxy(struct aa_proxy *proxy)
 
 void aa_proxy_kref(struct kref *kref)
 {
-	struct aa_proxy *proxy = container_of(kref, struct aa_proxy,
-					      count.count);
+	struct aa_proxy *proxy = container_of(kref, struct aa_proxy, count);
 
 	free_proxy(proxy);
 }
@@ -64,8 +63,7 @@ struct aa_proxy *aa_alloc_proxy(struct aa_label *label, gfp_t gfp)
 
 	new = kzalloc(sizeof(struct aa_proxy), gfp);
 	if (new) {
-		kref_init(&new->count.count);
-		new->count.reftype = REF_PROXY;
+		kref_init(&new->count);
 		rcu_assign_pointer(new->label, aa_get_label(label));
 	}
 	return new;
@@ -311,8 +309,10 @@ out:
 }
 
 
-void aa_label_destroy(struct aa_label *label)
+static void label_destroy(struct aa_label *label)
 {
+	struct aa_label *tmp;
+
 	AA_BUG(!label);
 
 	if (!label_isprofile(label)) {
@@ -328,13 +328,16 @@ void aa_label_destroy(struct aa_label *label)
 		}
 	}
 
-	if (label->proxy) {
-		if (rcu_dereference_protected(label->proxy->label, true) == label)
-			rcu_assign_pointer(label->proxy->label, NULL);
-		aa_put_proxy(label->proxy);
-	}
+	if (rcu_dereference_protected(label->proxy->label, true) == label)
+		rcu_assign_pointer(label->proxy->label, NULL);
+
 	aa_free_secid(label->secid);
 
+	tmp = rcu_dereference_protected(label->proxy->label, true);
+	if (tmp == label)
+		rcu_assign_pointer(label->proxy->label, NULL);
+
+	aa_put_proxy(label->proxy);
 	label->proxy = (struct aa_proxy *) PROXY_POISON + 1;
 }
 
@@ -343,7 +346,7 @@ void aa_label_free(struct aa_label *label)
 	if (!label)
 		return;
 
-	aa_label_destroy(label);
+	label_destroy(label);
 	kfree(label);
 }
 
@@ -368,8 +371,7 @@ static void label_free_rcu(struct rcu_head *head)
 
 void aa_label_kref(struct kref *kref)
 {
-	struct aa_label *label = container_of(kref, struct aa_label,
-					      count.count);
+	struct aa_label *label = container_of(kref, struct aa_label, count);
 	struct aa_ns *ns = labels_ns(label);
 
 	if (!ns) {
@@ -406,8 +408,7 @@ bool aa_label_init(struct aa_label *label, int size, gfp_t gfp)
 
 	label->size = size;			/* doesn't include null */
 	label->vec[size] = NULL;		/* null terminate */
-	kref_init(&label->count.count);
-	label->count.reftype = REF_NS;		/* for aafs purposes */
+	kref_init(&label->count);
 	RB_CLEAR_NODE(&label->node);
 
 	return true;
@@ -450,7 +451,7 @@ struct aa_label *aa_label_alloc(int size, struct aa_proxy *proxy, gfp_t gfp)
 	return new;
 
 fail:
-	aa_label_free(new);
+	kfree(new);
 
 	return NULL;
 }
@@ -1781,13 +1782,13 @@ void aa_label_seq_xprint(struct seq_file *f, struct aa_ns *ns,
 			AA_DEBUG("label print error");
 			return;
 		}
-		seq_puts(f, str);
+		seq_printf(f, "%s", str);
 		kfree(str);
 	} else if (display_mode(ns, label, flags))
 		seq_printf(f, "%s (%s)", label->hname,
 			   label_modename(ns, label, flags));
 	else
-		seq_puts(f, label->hname);
+		seq_printf(f, "%s", label->hname);
 }
 
 void aa_label_xprintk(struct aa_ns *ns, struct aa_label *label, int flags,

@@ -57,7 +57,6 @@
 
 static unsigned int target_mwait;
 static struct dentry *debug_dir;
-static bool poll_pkg_cstate_enable;
 
 /* user selected target */
 static unsigned int set_target_ratio;
@@ -71,6 +70,9 @@ static unsigned int control_cpu; /* The cpu assigned to collect stat and update
 				  */
 static bool clamping;
 
+static const struct sched_param sparam = {
+	.sched_priority = MAX_USER_RT_PRIO / 2,
+};
 struct powerclamp_worker_data {
 	struct kthread_worker *worker;
 	struct kthread_work balancing_work;
@@ -262,9 +264,6 @@ static u64 pkg_state_counter(void)
 static unsigned int get_compensation(int ratio)
 {
 	unsigned int comp = 0;
-
-	if (!poll_pkg_cstate_enable)
-		return 0;
 
 	/* we only use compensation if all adjacent ones are good */
 	if (ratio == 1 &&
@@ -489,7 +488,7 @@ static void start_power_clamp_worker(unsigned long cpu)
 	w_data->cpu = cpu;
 	w_data->clamping = true;
 	set_bit(cpu, cpu_clamping_mask);
-	sched_set_fifo(worker->task);
+	sched_setscheduler(worker->task, SCHED_FIFO, &sparam);
 	kthread_init_work(&w_data->balancing_work, clamp_balancing_func);
 	kthread_init_delayed_work(&w_data->idle_injection_work,
 				  clamp_idle_injection_func);
@@ -532,20 +531,21 @@ static int start_power_clamp(void)
 
 	set_target_ratio = clamp(set_target_ratio, 0U, MAX_TARGET_RATIO - 1);
 	/* prevent cpu hotplug */
-	cpus_read_lock();
+	get_online_cpus();
 
 	/* prefer BSP */
-	control_cpu = cpumask_first(cpu_online_mask);
+	control_cpu = 0;
+	if (!cpu_online(control_cpu))
+		control_cpu = smp_processor_id();
 
 	clamping = true;
-	if (poll_pkg_cstate_enable)
-		schedule_delayed_work(&poll_pkg_cstate_work, 0);
+	schedule_delayed_work(&poll_pkg_cstate_work, 0);
 
 	/* start one kthread worker per online cpu */
 	for_each_online_cpu(cpu) {
 		start_power_clamp_worker(cpu);
 	}
-	cpus_read_unlock();
+	put_online_cpus();
 
 	return 0;
 }
@@ -608,15 +608,11 @@ static int powerclamp_get_max_state(struct thermal_cooling_device *cdev,
 static int powerclamp_get_cur_state(struct thermal_cooling_device *cdev,
 				 unsigned long *state)
 {
-	if (clamping) {
-		if (poll_pkg_cstate_enable)
-			*state = pkg_cstate_ratio_cur;
-		else
-			*state = set_target_ratio;
-	} else {
+	if (true == clamping)
+		*state = pkg_cstate_ratio_cur;
+	else
 		/* to save power, do not poll idle ratio while not clamping */
 		*state = -1; /* indicates invalid state */
-	}
 
 	return 0;
 }
@@ -655,7 +651,7 @@ static struct thermal_cooling_device_ops powerclamp_cooling_ops = {
 };
 
 static const struct x86_cpu_id __initconst intel_powerclamp_ids[] = {
-	X86_MATCH_VENDOR_FEATURE(INTEL, X86_FEATURE_MWAIT, NULL),
+	{ X86_VENDOR_INTEL, X86_FAMILY_ANY, X86_MODEL_ANY, X86_FEATURE_MWAIT },
 	{}
 };
 MODULE_DEVICE_TABLE(x86cpu, intel_powerclamp_ids);
@@ -740,9 +736,6 @@ static int __init powerclamp_init(void)
 		retval = -ENOMEM;
 		goto exit_unregister;
 	}
-
-	if (topology_max_packages() == 1 && topology_max_die_per_package() == 1)
-		poll_pkg_cstate_enable = true;
 
 	cooling_dev = thermal_cooling_device_register("intel_powerclamp", NULL,
 						&powerclamp_cooling_ops);

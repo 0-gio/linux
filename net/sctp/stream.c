@@ -52,19 +52,6 @@ static void sctp_stream_shrink_out(struct sctp_stream *stream, __u16 outcnt)
 	}
 }
 
-static void sctp_stream_free_ext(struct sctp_stream *stream, __u16 sid)
-{
-	struct sctp_sched_ops *sched;
-
-	if (!SCTP_SO(stream, sid)->ext)
-		return;
-
-	sched = sctp_sched_ops_from_stream(stream);
-	sched->free_sid(stream, sid);
-	kfree(SCTP_SO(stream, sid)->ext);
-	SCTP_SO(stream, sid)->ext = NULL;
-}
-
 /* Migrates chunks from stream queues to new stream queues if needed,
  * but not across associations. Also, removes those chunks to streams
  * higher than the new max.
@@ -83,14 +70,16 @@ static void sctp_stream_outq_migrate(struct sctp_stream *stream,
 		 * sctp_stream_update will swap ->out pointers.
 		 */
 		for (i = 0; i < outcnt; i++) {
-			sctp_stream_free_ext(new, i);
+			kfree(SCTP_SO(new, i)->ext);
 			SCTP_SO(new, i)->ext = SCTP_SO(stream, i)->ext;
 			SCTP_SO(stream, i)->ext = NULL;
 		}
 	}
 
-	for (i = outcnt; i < stream->outcnt; i++)
-		sctp_stream_free_ext(stream, i);
+	for (i = outcnt; i < stream->outcnt; i++) {
+		kfree(SCTP_SO(stream, i)->ext);
+		SCTP_SO(stream, i)->ext = NULL;
+	}
 }
 
 static int sctp_stream_alloc_out(struct sctp_stream *stream, __u16 outcnt,
@@ -185,9 +174,9 @@ void sctp_stream_free(struct sctp_stream *stream)
 	struct sctp_sched_ops *sched = sctp_sched_ops_from_stream(stream);
 	int i;
 
-	sched->unsched_all(stream);
+	sched->free(stream);
 	for (i = 0; i < stream->outcnt; i++)
-		sctp_stream_free_ext(stream, i);
+		kfree(SCTP_SO(stream, i)->ext);
 	genradix_free(&stream->out);
 	genradix_free(&stream->in);
 }
@@ -229,9 +218,10 @@ void sctp_stream_update(struct sctp_stream *stream, struct sctp_stream *new)
 static int sctp_send_reconf(struct sctp_association *asoc,
 			    struct sctp_chunk *chunk)
 {
+	struct net *net = sock_net(asoc->base.sk);
 	int retval = 0;
 
-	retval = sctp_primitive_RECONF(asoc->base.net, asoc, chunk);
+	retval = sctp_primitive_RECONF(net, asoc, chunk);
 	if (retval)
 		sctp_chunk_free(chunk);
 
@@ -735,7 +725,7 @@ struct sctp_chunk *sctp_process_strreset_tsnreq(
 	 *     value SHOULD be the smallest TSN not acknowledged by the
 	 *     receiver of the request plus 2^31.
 	 */
-	init_tsn = sctp_tsnmap_get_ctsn(&asoc->peer.tsn_map) + (1U << 31);
+	init_tsn = sctp_tsnmap_get_ctsn(&asoc->peer.tsn_map) + (1 << 31);
 	sctp_tsnmap_init(&asoc->peer.tsn_map, SCTP_TSN_MAP_INITIAL,
 			 init_tsn, GFP_ATOMIC);
 
@@ -1038,7 +1028,6 @@ struct sctp_chunk *sctp_process_strreset_resp(
 			stsn, rtsn, GFP_ATOMIC);
 	} else if (req->type == SCTP_PARAM_RESET_ADD_OUT_STREAMS) {
 		struct sctp_strreset_addstrm *addstrm;
-		const struct sctp_sched_ops *sched;
 		__u16 number;
 
 		addstrm = (struct sctp_strreset_addstrm *)req;
@@ -1049,10 +1038,7 @@ struct sctp_chunk *sctp_process_strreset_resp(
 			for (i = number; i < stream->outcnt; i++)
 				SCTP_SO(stream, i)->state = SCTP_STREAM_OPEN;
 		} else {
-			sched = sctp_sched_ops_from_stream(stream);
-			sched->unsched_all(stream);
-			sctp_stream_outq_migrate(stream, NULL, number);
-			sched->sched_all(stream);
+			sctp_stream_shrink_out(stream, number);
 			stream->outcnt = number;
 		}
 

@@ -3,8 +3,7 @@
 # Amlogic Secure Monitor driver
 #
 config MESON_SM
-	tristate "Amlogic Secure Monitor driver"
-	depends on ARCH_MESON || COMPILE_TEST
+	bool
 	default ARCH_MESON
 	depends on ARM64_4K_PAGES
 	help

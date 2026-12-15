@@ -4,10 +4,6 @@
  *
  * This file contains the /proc/irq/ handling code.
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #include <linux/irq.h>
 #include <linux/gfp.h>
@@ -16,12 +12,7 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/interrupt.h>
 #include <linux/kernel_stat.h>
 #include <linux/mutex.h>
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-#include <linux/uaccess.h>
-#include <linux/sched.h>
-#include <linux/sched/rt.h>
-#include <linux/parser.h>
-#endif
+
 #include "internals.h"
 
 /*
@@ -153,7 +144,7 @@ static ssize_t write_irq_affinity(int type, struct file *file,
 	if (!irq_can_set_affinity_usr(irq) || no_irq_affinity)
 		return -EIO;
 
-	if (!zalloc_cpumask_var(&new_value, GFP_KERNEL))
+	if (!alloc_cpumask_var(&new_value, GFP_KERNEL))
 		return -ENOMEM;
 
 	if (type)
@@ -207,20 +198,20 @@ static int irq_affinity_list_proc_open(struct inode *inode, struct file *file)
 	return single_open(file, irq_affinity_list_proc_show, PDE_DATA(inode));
 }
 
-static const struct proc_ops irq_affinity_proc_ops = {
-	.proc_open	= irq_affinity_proc_open,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
-	.proc_release	= single_release,
-	.proc_write	= irq_affinity_proc_write,
+static const struct file_operations irq_affinity_proc_fops = {
+	.open		= irq_affinity_proc_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+	.write		= irq_affinity_proc_write,
 };
 
-static const struct proc_ops irq_affinity_list_proc_ops = {
-	.proc_open	= irq_affinity_list_proc_open,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
-	.proc_release	= single_release,
-	.proc_write	= irq_affinity_list_proc_write,
+static const struct file_operations irq_affinity_list_proc_fops = {
+	.open		= irq_affinity_list_proc_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+	.write		= irq_affinity_list_proc_write,
 };
 
 #ifdef CONFIG_GENERIC_IRQ_EFFECTIVE_AFF_MASK
@@ -247,7 +238,7 @@ static ssize_t default_affinity_write(struct file *file,
 	cpumask_var_t new_value;
 	int err;
 
-	if (!zalloc_cpumask_var(&new_value, GFP_KERNEL))
+	if (!alloc_cpumask_var(&new_value, GFP_KERNEL))
 		return -ENOMEM;
 
 	err = cpumask_parse_user(buffer, count, new_value);
@@ -277,12 +268,12 @@ static int default_affinity_open(struct inode *inode, struct file *file)
 	return single_open(file, default_affinity_show, PDE_DATA(inode));
 }
 
-static const struct proc_ops default_affinity_proc_ops = {
-	.proc_open	= default_affinity_open,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
-	.proc_release	= single_release,
-	.proc_write	= default_affinity_write,
+static const struct file_operations default_affinity_proc_fops = {
+	.open		= default_affinity_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+	.write		= default_affinity_write,
 };
 
 static int irq_node_proc_show(struct seq_file *m, void *v)
@@ -344,116 +335,14 @@ void register_handler_proc(unsigned int irq, struct irqaction *action)
 
 #define MAX_NAMELEN 10
 
-
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-
-#define POLICY_POS 0
-#define PRIORITY_POS 1
-static int irq_schedule_param_proc_show(struct seq_file *m, void *v)
-{
-
-	struct irq_desc *desc = irq_to_desc((long) m->private);
-    /* SCHED_ISO: reserved but not implemented yet */
-    seq_printf(m,"\n The schedule param command usage: \n"
-                             "\t<schedule_policy(SCHED_NORMAL=0)> \t<schedule_priority[-20..19]>\n"
-                             "\t<schedule_policy(SCHED_FIFO=1)>   \t<schedule_priority[1...99]>\n"
-                             "\t<schedule_policy(SCHED_RR=2)>     \t<schedule_priority[1...99]>\n" 
-                             "\t<schedule_policy(SCHED_BATCH=3)>  \t<schedule_priority[0...99]>\n"   
-                             "\t<schedule_policy(SCHED_IDLE=5)>   \t<schedule_priority[0...99]>\n");
-	seq_printf(m, "schedule param:\n\tschedule_policy %d\n" "\tschedule_priority %d\n",
-		   desc->policy, desc->sched_priority);
-	return 0;
-}
-static ssize_t irq_schedule_param_proc_write(struct file *file,
-		const char __user *buffer, size_t count, loff_t *pos)
-{
-	unsigned int irq = (int)(long)PDE_DATA(file->f_path.dentry->d_inode);
-	struct irq_desc *desc = irq_to_desc(irq);
-    unsigned long flags;
-    int tmp,err,i;
-    char    proc_buffer[10], *value, *pbuf;
-   
-    if (count < PRIORITY_POS +1)
-    { 
-        printk("irq_schedule_param_proc_write:wrong argc\n");
-        return -EINVAL;
-       
-    }
-     /* Copy from user space. */
-    if (copy_from_user (&proc_buffer, buffer, count))
-    {
-        printk("irq_schedule_param_proc_write:copy_from_user failure\n");
-        return -EFAULT;
-    }
-    pbuf = &proc_buffer[0];
-    proc_buffer[count]='\0';
-    raw_spin_lock_irqsave(&desc->lock, flags);
-    for (i = 0; i < (PRIORITY_POS + 1); i++) {
-          value = strsep(&pbuf, " ");
-          if (value != NULL) { 
-              if(kstrtoint(strstrip(value),0,&tmp))
-              {
-                   printk("irq_schedule_param_proc_write:kstrtoint failure proc_buffer=%s value=%s\n",proc_buffer,value);
-                   err = -EINVAL; 
-                   goto out;
-              }
-              switch(i){
-              case POLICY_POS:
-                    if (tmp != SCHED_FIFO && tmp != SCHED_RR &&
-                                tmp != SCHED_NORMAL && tmp != SCHED_BATCH &&
-                                tmp != SCHED_IDLE)
-                    {
-                        printk("irq_schedule_param_proc_write:policy failure\n");
-                        err = -EINVAL;  
-                        goto out;
-                    }
-                    desc->policy = tmp;   
-                  break;
-              case PRIORITY_POS:
-                  if(tmp<0 || tmp > MAX_RT_PRIO-1)
-                  {
-                       printk("irq_schedule_param_proc_write:priority failure\n");
-                       err = -EINVAL;  
-                       goto out;
-                  }
-                  desc->sched_priority = tmp;
-                  break;
-              }
-          }
-          else
-          {  
-
-              err = -EINVAL;
-              goto out;
-          }
-
-    }
-    err = count;
-out:
-	raw_spin_unlock_irqrestore(&desc->lock, flags);
-    
-	return err;
-}
-static int irq_schedule_param_proc_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, irq_schedule_param_proc_show, PDE_DATA(inode));
-}
-
-static const struct proc_ops irq_schedule_param_proc_fops = {
-	.proc_open		= irq_schedule_param_proc_open,
-	.proc_read		= seq_read,
-	.proc_lseek		= seq_lseek,
-	.proc_release	= single_release,
-	.proc_write		= irq_schedule_param_proc_write,
-};
-
-#endif
-
 void register_irq_proc(unsigned int irq, struct irq_desc *desc)
 {
 	static DEFINE_MUTEX(register_lock);
 	void __maybe_unused *irqp = (void *)(unsigned long) irq;
 	char name [MAX_NAMELEN];
+
+	if (IS_ENABLED(CONFIG_PROC_STRIPPED) && !IS_ENABLED(CONFIG_SMP))
+		return;
 
 	if (!root_irq_dir || (desc->irq_data.chip == &no_irq_chip))
 		return;
@@ -478,7 +367,7 @@ void register_irq_proc(unsigned int irq, struct irq_desc *desc)
 #ifdef CONFIG_SMP
 	/* create /proc/irq/<irq>/smp_affinity */
 	proc_create_data("smp_affinity", 0644, desc->dir,
-			 &irq_affinity_proc_ops, irqp);
+			 &irq_affinity_proc_fops, irqp);
 
 	/* create /proc/irq/<irq>/affinity_hint */
 	proc_create_single_data("affinity_hint", 0444, desc->dir,
@@ -486,7 +375,7 @@ void register_irq_proc(unsigned int irq, struct irq_desc *desc)
 
 	/* create /proc/irq/<irq>/smp_affinity_list */
 	proc_create_data("smp_affinity_list", 0644, desc->dir,
-			 &irq_affinity_list_proc_ops, irqp);
+			 &irq_affinity_list_proc_fops, irqp);
 
 	proc_create_single_data("node", 0444, desc->dir, irq_node_proc_show,
 			irqp);
@@ -499,10 +388,7 @@ void register_irq_proc(unsigned int irq, struct irq_desc *desc)
 #endif
 	proc_create_single_data("spurious", 0444, desc->dir,
 			irq_spurious_proc_show, (void *)(long)irq);
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-	proc_create_data("schedule_param", 0600, desc->dir,
-			 &irq_schedule_param_proc_fops, (void *)(long)irq);
-#endif
+
 out_unlock:
 	mutex_unlock(&register_lock);
 }
@@ -510,6 +396,9 @@ out_unlock:
 void unregister_irq_proc(unsigned int irq, struct irq_desc *desc)
 {
 	char name [MAX_NAMELEN];
+
+	if (IS_ENABLED(CONFIG_PROC_STRIPPED) && !IS_ENABLED(CONFIG_SMP))
+		return;
 
 	if (!root_irq_dir || !desc->dir)
 		return;
@@ -524,9 +413,6 @@ void unregister_irq_proc(unsigned int irq, struct irq_desc *desc)
 # endif
 #endif
 	remove_proc_entry("spurious", desc->dir);
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-	remove_proc_entry("schedule_param", desc->dir);
-#endif
 
 	sprintf(name, "%u", irq);
 	remove_proc_entry(name, root_irq_dir);
@@ -543,7 +429,7 @@ static void register_default_affinity_proc(void)
 {
 #ifdef CONFIG_SMP
 	proc_create("irq/default_smp_affinity", 0644, NULL,
-		    &default_affinity_proc_ops);
+		    &default_affinity_proc_fops);
 #endif
 }
 
@@ -551,6 +437,9 @@ void init_irq_proc(void)
 {
 	unsigned int irq;
 	struct irq_desc *desc;
+
+	if (IS_ENABLED(CONFIG_PROC_STRIPPED) && !IS_ENABLED(CONFIG_SMP))
+		return;
 
 	/* create /proc/irq */
 	root_irq_dir = proc_mkdir("irq", NULL);
@@ -605,13 +494,12 @@ int show_interrupts(struct seq_file *p, void *v)
 
 	rcu_read_lock();
 	desc = irq_to_desc(i);
-	if (!desc || irq_settings_is_hidden(desc))
+	if (!desc)
 		goto outsparse;
 
-	if (desc->kstat_irqs) {
+	if (desc->kstat_irqs)
 		for_each_online_cpu(j)
-			any_count |= data_race(*per_cpu_ptr(desc->kstat_irqs, j));
-	}
+			any_count |= *per_cpu_ptr(desc->kstat_irqs, j);
 
 	if ((!desc->action || irq_desc_is_chained(desc)) && !any_count)
 		goto outsparse;
@@ -633,7 +521,7 @@ int show_interrupts(struct seq_file *p, void *v)
 		seq_printf(p, " %8s", "None");
 	}
 	if (desc->irq_data.domain)
-		seq_printf(p, " %*lu", prec, desc->irq_data.hwirq);
+		seq_printf(p, " %*d", prec, (int) desc->irq_data.hwirq);
 	else
 		seq_printf(p, " %*s", prec, "");
 #ifdef CONFIG_GENERIC_IRQ_SHOW_LEVEL

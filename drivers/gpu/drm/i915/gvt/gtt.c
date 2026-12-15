@@ -71,10 +71,8 @@ bool intel_gvt_ggtt_validate_range(struct intel_vgpu *vgpu, u64 addr, u32 size)
 /* translate a guest gmadr to host gmadr */
 int intel_gvt_ggtt_gmadr_g2h(struct intel_vgpu *vgpu, u64 g_addr, u64 *h_addr)
 {
-	struct drm_i915_private *i915 = vgpu->gvt->gt->i915;
-
-	if (drm_WARN(&i915->drm, !vgpu_gmadr_is_valid(vgpu, g_addr),
-		     "invalid guest gmadr %llx\n", g_addr))
+	if (WARN(!vgpu_gmadr_is_valid(vgpu, g_addr),
+		 "invalid guest gmadr %llx\n", g_addr))
 		return -EACCES;
 
 	if (vgpu_gmadr_is_aperture(vgpu, g_addr))
@@ -89,10 +87,8 @@ int intel_gvt_ggtt_gmadr_g2h(struct intel_vgpu *vgpu, u64 g_addr, u64 *h_addr)
 /* translate a host gmadr to guest gmadr */
 int intel_gvt_ggtt_gmadr_h2g(struct intel_vgpu *vgpu, u64 h_addr, u64 *g_addr)
 {
-	struct drm_i915_private *i915 = vgpu->gvt->gt->i915;
-
-	if (drm_WARN(&i915->drm, !gvt_gmadr_is_valid(vgpu->gvt, h_addr),
-		     "invalid host gmadr %llx\n", h_addr))
+	if (WARN(!gvt_gmadr_is_valid(vgpu->gvt, h_addr),
+		 "invalid host gmadr %llx\n", h_addr))
 		return -EACCES;
 
 	if (gvt_gmadr_is_aperture(vgpu->gvt, h_addr))
@@ -279,23 +275,24 @@ static inline int get_pse_type(int type)
 	return gtt_type_table[type].pse_entry_type;
 }
 
-static u64 read_pte64(struct i915_ggtt *ggtt, unsigned long index)
+static u64 read_pte64(struct drm_i915_private *dev_priv, unsigned long index)
 {
-	void __iomem *addr = (gen8_pte_t __iomem *)ggtt->gsm + index;
+	void __iomem *addr = (gen8_pte_t __iomem *)dev_priv->ggtt.gsm + index;
 
 	return readq(addr);
 }
 
-static void ggtt_invalidate(struct intel_gt *gt)
+static void ggtt_invalidate(struct drm_i915_private *dev_priv)
 {
-	mmio_hw_access_pre(gt);
-	intel_uncore_write(gt->uncore, GFX_FLSH_CNTL_GEN6, GFX_FLSH_CNTL_EN);
-	mmio_hw_access_post(gt);
+	mmio_hw_access_pre(dev_priv);
+	I915_WRITE(GFX_FLSH_CNTL_GEN6, GFX_FLSH_CNTL_EN);
+	mmio_hw_access_post(dev_priv);
 }
 
-static void write_pte64(struct i915_ggtt *ggtt, unsigned long index, u64 pte)
+static void write_pte64(struct drm_i915_private *dev_priv,
+		unsigned long index, u64 pte)
 {
-	void __iomem *addr = (gen8_pte_t __iomem *)ggtt->gsm + index;
+	void __iomem *addr = (gen8_pte_t __iomem *)dev_priv->ggtt.gsm + index;
 
 	writeq(pte, addr);
 }
@@ -318,7 +315,7 @@ static inline int gtt_get_entry64(void *pt,
 		if (WARN_ON(ret))
 			return ret;
 	} else if (!pt) {
-		e->val64 = read_pte64(vgpu->gvt->gt->ggtt, index);
+		e->val64 = read_pte64(vgpu->gvt->dev_priv, index);
 	} else {
 		e->val64 = *((u64 *)pt + index);
 	}
@@ -343,7 +340,7 @@ static inline int gtt_set_entry64(void *pt,
 		if (WARN_ON(ret))
 			return ret;
 	} else if (!pt) {
-		write_pte64(vgpu->gvt->gt->ggtt, index, e->val64);
+		write_pte64(vgpu->gvt->dev_priv, index, e->val64);
 	} else {
 		*((u64 *)pt + index) = e->val64;
 	}
@@ -587,6 +584,12 @@ static void _ppgtt_set_root_entry(struct intel_vgpu_mm *mm,
 			   entry, index, false, 0, mm->vgpu);
 }
 
+static inline void ppgtt_set_guest_root_entry(struct intel_vgpu_mm *mm,
+		struct intel_gvt_gtt_entry *entry, unsigned long index)
+{
+	_ppgtt_set_root_entry(mm, entry, index, true);
+}
+
 static inline void ppgtt_set_shadow_root_entry(struct intel_vgpu_mm *mm,
 		struct intel_gvt_gtt_entry *entry, unsigned long index)
 {
@@ -630,17 +633,8 @@ static void ggtt_set_host_entry(struct intel_vgpu_mm *mm,
 		struct intel_gvt_gtt_entry *entry, unsigned long index)
 {
 	struct intel_gvt_gtt_pte_ops *pte_ops = mm->vgpu->gvt->gtt.pte_ops;
-	unsigned long offset = index;
 
 	GEM_BUG_ON(mm->type != INTEL_GVT_MM_GGTT);
-
-	if (vgpu_gmadr_is_aperture(mm->vgpu, index << I915_GTT_PAGE_SHIFT)) {
-		offset -= (vgpu_aperture_gmadr_base(mm->vgpu) >> PAGE_SHIFT);
-		mm->ggtt_mm.host_ggtt_aperture[offset] = entry->val64;
-	} else if (vgpu_gmadr_is_hidden(mm->vgpu, index << I915_GTT_PAGE_SHIFT)) {
-		offset -= (vgpu_hidden_gmadr_base(mm->vgpu) >> PAGE_SHIFT);
-		mm->ggtt_mm.host_ggtt_hidden[offset] = entry->val64;
-	}
 
 	pte_ops->set_entry(NULL, entry, index, false, 0, mm->vgpu);
 }
@@ -740,7 +734,7 @@ static int detach_oos_page(struct intel_vgpu *vgpu,
 
 static void ppgtt_free_spt(struct intel_vgpu_ppgtt_spt *spt)
 {
-	struct device *kdev = spt->vgpu->gvt->gt->i915->drm.dev;
+	struct device *kdev = &spt->vgpu->gvt->dev_priv->drm.pdev->dev;
 
 	trace_spt_free(spt->vgpu->id, spt, spt->guest_page.type);
 
@@ -825,7 +819,7 @@ static int reclaim_one_ppgtt_mm(struct intel_gvt *gvt);
 static struct intel_vgpu_ppgtt_spt *ppgtt_alloc_spt(
 		struct intel_vgpu *vgpu, enum intel_gvt_gtt_type type)
 {
-	struct device *kdev = vgpu->gvt->gt->i915->drm.dev;
+	struct device *kdev = &vgpu->gvt->dev_priv->drm.pdev->dev;
 	struct intel_vgpu_ppgtt_spt *spt = NULL;
 	dma_addr_t daddr;
 	int ret;
@@ -946,7 +940,6 @@ static int ppgtt_invalidate_spt(struct intel_vgpu_ppgtt_spt *spt);
 static int ppgtt_invalidate_spt_by_shadow_entry(struct intel_vgpu *vgpu,
 		struct intel_gvt_gtt_entry *e)
 {
-	struct drm_i915_private *i915 = vgpu->gvt->gt->i915;
 	struct intel_gvt_gtt_pte_ops *ops = vgpu->gvt->gtt.pte_ops;
 	struct intel_vgpu_ppgtt_spt *s;
 	enum intel_gvt_gtt_type cur_pt_type;
@@ -959,9 +952,7 @@ static int ppgtt_invalidate_spt_by_shadow_entry(struct intel_vgpu *vgpu,
 
 		if (!gtt_type_is_pt(cur_pt_type) ||
 				!gtt_type_is_pt(cur_pt_type + 1)) {
-			drm_WARN(&i915->drm, 1,
-				 "Invalid page table type, cur_pt_type is: %d\n",
-				 cur_pt_type);
+			WARN(1, "Invalid page table type, cur_pt_type is: %d\n", cur_pt_type);
 			return -EINVAL;
 		}
 
@@ -1053,14 +1044,14 @@ fail:
 
 static bool vgpu_ips_enabled(struct intel_vgpu *vgpu)
 {
-	struct drm_i915_private *dev_priv = vgpu->gvt->gt->i915;
+	struct drm_i915_private *dev_priv = vgpu->gvt->dev_priv;
 
-	if (GRAPHICS_VER(dev_priv) == 9) {
+	if (INTEL_GEN(dev_priv) == 9 || INTEL_GEN(dev_priv) == 10) {
 		u32 ips = vgpu_vreg_t(vgpu, GEN8_GAMW_ECO_DEV_RW_IA) &
 			GAMW_ECO_ENABLE_64K_IPS_FIELD;
 
 		return ips == GAMW_ECO_ENABLE_64K_IPS_FIELD;
-	} else if (GRAPHICS_VER(dev_priv) >= 11) {
+	} else if (INTEL_GEN(dev_priv) >= 11) {
 		/* 64K paging only controlled by IPS bit in PTE now. */
 		return true;
 	} else
@@ -1153,8 +1144,8 @@ static inline void ppgtt_generate_shadow_entry(struct intel_gvt_gtt_entry *se,
  * @vgpu: target vgpu
  * @entry: target pfn's gtt entry
  *
- * Return 1 if 2MB huge gtt shadowing is possible, 0 if miscondition,
- * negative if found err.
+ * Return 1 if 2MB huge gtt shadowing is possilbe, 0 if miscondition,
+ * negtive if found err.
  */
 static int is_2MB_gtt_possible(struct intel_vgpu *vgpu,
 	struct intel_gvt_gtt_entry *entry)
@@ -1162,7 +1153,7 @@ static int is_2MB_gtt_possible(struct intel_vgpu *vgpu,
 	struct intel_gvt_gtt_pte_ops *ops = vgpu->gvt->gtt.pte_ops;
 	unsigned long pfn;
 
-	if (!HAS_PAGE_SIZES(vgpu->gvt->gt->i915, I915_GTT_PAGE_SIZE_2M))
+	if (!HAS_PAGE_SIZES(vgpu->gvt->dev_priv, I915_GTT_PAGE_SIZE_2M))
 		return 0;
 
 	pfn = intel_gvt_hypervisor_gfn_to_mfn(vgpu, ops->get_pfn(entry));
@@ -1195,8 +1186,10 @@ static int split_2MB_gtt_entry(struct intel_vgpu *vgpu,
 	for_each_shadow_entry(sub_spt, &sub_se, sub_index) {
 		ret = intel_gvt_hypervisor_dma_map_guest_page(vgpu,
 				start_gfn + sub_index, PAGE_SIZE, &dma_addr);
-		if (ret)
-			goto err;
+		if (ret) {
+			ppgtt_invalidate_spt(spt);
+			return ret;
+		}
 		sub_se.val64 = se->val64;
 
 		/* Copy the PAT field from PDE. */
@@ -1215,17 +1208,6 @@ static int split_2MB_gtt_entry(struct intel_vgpu *vgpu,
 	ops->set_pfn(se, sub_spt->shadow_page.mfn);
 	ppgtt_set_shadow_entry(spt, se, index);
 	return 0;
-err:
-	/* Cancel the existing addess mappings of DMA addr. */
-	for_each_present_shadow_entry(sub_spt, &sub_se, sub_index) {
-		gvt_vdbg_mm("invalidate 4K entry\n");
-		ppgtt_invalidate_pte(sub_spt, &sub_se);
-	}
-	/* Release the new allocated spt. */
-	trace_spt_change(sub_spt->vgpu->id, "release", sub_spt,
-		sub_spt->guest_page.gfn, sub_spt->shadow_page.type);
-	ppgtt_free_spt(sub_spt);
-	return ret;
 }
 
 static int split_64KB_gtt_entry(struct intel_vgpu *vgpu,
@@ -1300,7 +1282,7 @@ static int ppgtt_populate_shadow_entry(struct intel_vgpu *vgpu,
 		return -EINVAL;
 	default:
 		GEM_BUG_ON(1);
-	}
+	};
 
 	/* direct shadow */
 	ret = intel_gvt_hypervisor_dma_map_guest_page(vgpu, gfn, page_size,
@@ -1912,7 +1894,6 @@ struct intel_vgpu_mm *intel_vgpu_create_ppgtt_mm(struct intel_vgpu *vgpu,
 
 	INIT_LIST_HEAD(&mm->ppgtt_mm.list);
 	INIT_LIST_HEAD(&mm->ppgtt_mm.lru_list);
-	INIT_LIST_HEAD(&mm->ppgtt_mm.link);
 
 	if (root_entry_type == GTT_TYPE_PPGTT_ROOT_L4_ENTRY)
 		mm->ppgtt_mm.guest_pdps[0] = pdps[0];
@@ -1956,21 +1937,6 @@ static struct intel_vgpu_mm *intel_vgpu_create_ggtt_mm(struct intel_vgpu *vgpu)
 		return ERR_PTR(-ENOMEM);
 	}
 
-	mm->ggtt_mm.host_ggtt_aperture = vzalloc((vgpu_aperture_sz(vgpu) >> PAGE_SHIFT) * sizeof(u64));
-	if (!mm->ggtt_mm.host_ggtt_aperture) {
-		vfree(mm->ggtt_mm.virtual_ggtt);
-		vgpu_free_mm(mm);
-		return ERR_PTR(-ENOMEM);
-	}
-
-	mm->ggtt_mm.host_ggtt_hidden = vzalloc((vgpu_hidden_sz(vgpu) >> PAGE_SHIFT) * sizeof(u64));
-	if (!mm->ggtt_mm.host_ggtt_hidden) {
-		vfree(mm->ggtt_mm.host_ggtt_aperture);
-		vfree(mm->ggtt_mm.virtual_ggtt);
-		vgpu_free_mm(mm);
-		return ERR_PTR(-ENOMEM);
-	}
-
 	return mm;
 }
 
@@ -1998,8 +1964,6 @@ void _intel_vgpu_mm_release(struct kref *mm_ref)
 		invalidate_ppgtt_mm(mm);
 	} else {
 		vfree(mm->ggtt_mm.virtual_ggtt);
-		vfree(mm->ggtt_mm.host_ggtt_aperture);
-		vfree(mm->ggtt_mm.host_ggtt_hidden);
 	}
 
 	vgpu_free_mm(mm);
@@ -2350,7 +2314,7 @@ out:
 	ggtt_invalidate_pte(vgpu, &e);
 
 	ggtt_set_host_entry(ggtt_mm, &m, g_gtt_index);
-	ggtt_invalidate(gvt->gt);
+	ggtt_invalidate(gvt->dev_priv);
 	return 0;
 }
 
@@ -2371,45 +2335,28 @@ int intel_vgpu_emulate_ggtt_mmio_write(struct intel_vgpu *vgpu,
 {
 	const struct intel_gvt_device_info *info = &vgpu->gvt->device_info;
 	int ret;
-	struct intel_vgpu_submission *s = &vgpu->submission;
-	struct intel_engine_cs *engine;
-	int i;
 
 	if (bytes != 4 && bytes != 8)
 		return -EINVAL;
 
 	off -= info->gtt_start_offset;
 	ret = emulate_ggtt_mmio_write(vgpu, off, p_data, bytes);
-
-	/* if ggtt of last submitted context is written,
-	 * that context is probably got unpinned.
-	 * Set last shadowed ctx to invalid.
-	 */
-	for_each_engine(engine, vgpu->gvt->gt, i) {
-		if (!s->last_ctx[i].valid)
-			continue;
-
-		if (s->last_ctx[i].lrca == (off >> info->gtt_entry_size_shift))
-			s->last_ctx[i].valid = false;
-	}
 	return ret;
 }
 
 static int alloc_scratch_pages(struct intel_vgpu *vgpu,
 		enum intel_gvt_gtt_type type)
 {
-	struct drm_i915_private *i915 = vgpu->gvt->gt->i915;
 	struct intel_vgpu_gtt *gtt = &vgpu->gtt;
 	struct intel_gvt_gtt_pte_ops *ops = vgpu->gvt->gtt.pte_ops;
 	int page_entry_num = I915_GTT_PAGE_SIZE >>
 				vgpu->gvt->device_info.gtt_entry_size_shift;
 	void *scratch_pt;
 	int i;
-	struct device *dev = vgpu->gvt->gt->i915->drm.dev;
+	struct device *dev = &vgpu->gvt->dev_priv->drm.pdev->dev;
 	dma_addr_t daddr;
 
-	if (drm_WARN_ON(&i915->drm,
-			type < GTT_TYPE_PPGTT_PTE_PT || type >= GTT_TYPE_MAX))
+	if (WARN_ON(type < GTT_TYPE_PPGTT_PTE_PT || type >= GTT_TYPE_MAX))
 		return -EINVAL;
 
 	scratch_pt = (void *)get_zeroed_page(GFP_KERNEL);
@@ -2463,7 +2410,7 @@ static int alloc_scratch_pages(struct intel_vgpu *vgpu,
 static int release_scratch_page_tree(struct intel_vgpu *vgpu)
 {
 	int i;
-	struct device *dev = vgpu->gvt->gt->i915->drm.dev;
+	struct device *dev = &vgpu->gvt->dev_priv->drm.pdev->dev;
 	dma_addr_t daddr;
 
 	for (i = GTT_TYPE_PPGTT_PTE_PT; i < GTT_TYPE_MAX; i++) {
@@ -2530,7 +2477,7 @@ int intel_vgpu_init_gtt(struct intel_vgpu *vgpu)
 	return create_scratch_page_tree(vgpu);
 }
 
-void intel_vgpu_destroy_all_ppgtt_mm(struct intel_vgpu *vgpu)
+static void intel_vgpu_destroy_all_ppgtt_mm(struct intel_vgpu *vgpu)
 {
 	struct list_head *pos, *n;
 	struct intel_vgpu_mm *mm;
@@ -2735,7 +2682,7 @@ int intel_gvt_init_gtt(struct intel_gvt *gvt)
 {
 	int ret;
 	void *page;
-	struct device *dev = gvt->gt->i915->drm.dev;
+	struct device *dev = &gvt->dev_priv->drm.pdev->dev;
 	dma_addr_t daddr;
 
 	gvt_dbg_core("init gtt\n");
@@ -2784,7 +2731,7 @@ int intel_gvt_init_gtt(struct intel_gvt *gvt)
  */
 void intel_gvt_clean_gtt(struct intel_gvt *gvt)
 {
-	struct device *dev = gvt->gt->i915->drm.dev;
+	struct device *dev = &gvt->dev_priv->drm.pdev->dev;
 	dma_addr_t daddr = (dma_addr_t)(gvt->gtt.scratch_mfn <<
 					I915_GTT_PAGE_SHIFT);
 
@@ -2832,6 +2779,7 @@ void intel_vgpu_invalidate_ppgtt(struct intel_vgpu *vgpu)
 void intel_vgpu_reset_ggtt(struct intel_vgpu *vgpu, bool invalidate_old)
 {
 	struct intel_gvt *gvt = vgpu->gvt;
+	struct drm_i915_private *dev_priv = gvt->dev_priv;
 	struct intel_gvt_gtt_pte_ops *pte_ops = vgpu->gvt->gtt.pte_ops;
 	struct intel_gvt_gtt_entry entry = {.type = GTT_TYPE_GGTT_PTE};
 	struct intel_gvt_gtt_entry old_entry;
@@ -2861,43 +2809,23 @@ void intel_vgpu_reset_ggtt(struct intel_vgpu *vgpu, bool invalidate_old)
 		ggtt_set_host_entry(vgpu->gtt.ggtt_mm, &entry, index++);
 	}
 
-	ggtt_invalidate(gvt->gt);
+	ggtt_invalidate(dev_priv);
 }
 
 /**
- * intel_gvt_restore_ggtt - restore all vGPU's ggtt entries
- * @gvt: intel gvt device
+ * intel_vgpu_reset_gtt - reset the all GTT related status
+ * @vgpu: a vGPU
  *
- * This function is called at driver resume stage to restore
- * GGTT entries of every vGPU.
+ * This function is called from vfio core to reset reset all
+ * GTT related status, including GGTT, PPGTT, scratch page.
  *
  */
-void intel_gvt_restore_ggtt(struct intel_gvt *gvt)
+void intel_vgpu_reset_gtt(struct intel_vgpu *vgpu)
 {
-	struct intel_vgpu *vgpu;
-	struct intel_vgpu_mm *mm;
-	int id;
-	gen8_pte_t pte;
-	u32 idx, num_low, num_hi, offset;
-
-	/* Restore dirty host ggtt for all vGPUs */
-	idr_for_each_entry(&(gvt)->vgpu_idr, vgpu, id) {
-		mm = vgpu->gtt.ggtt_mm;
-
-		num_low = vgpu_aperture_sz(vgpu) >> PAGE_SHIFT;
-		offset = vgpu_aperture_gmadr_base(vgpu) >> PAGE_SHIFT;
-		for (idx = 0; idx < num_low; idx++) {
-			pte = mm->ggtt_mm.host_ggtt_aperture[idx];
-			if (pte & _PAGE_PRESENT)
-				write_pte64(vgpu->gvt->gt->ggtt, offset + idx, pte);
-		}
-
-		num_hi = vgpu_hidden_sz(vgpu) >> PAGE_SHIFT;
-		offset = vgpu_hidden_gmadr_base(vgpu) >> PAGE_SHIFT;
-		for (idx = 0; idx < num_hi; idx++) {
-			pte = mm->ggtt_mm.host_ggtt_hidden[idx];
-			if (pte & _PAGE_PRESENT)
-				write_pte64(vgpu->gvt->gt->ggtt, offset + idx, pte);
-		}
-	}
+	/* Shadow pages are only created when there is no page
+	 * table tracking data, so remove page tracking data after
+	 * removing the shadow pages.
+	 */
+	intel_vgpu_destroy_all_ppgtt_mm(vgpu);
+	intel_vgpu_reset_ggtt(vgpu, true);
 }

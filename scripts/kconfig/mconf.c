@@ -12,18 +12,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <locale.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <signal.h>
 #include <unistd.h>
 
 #include "lkc.h"
 #include "lxdialog/dialog.h"
-
-#define JUMP_NB			9
 
 static const char mconf_readme[] =
 "Overview\n"
@@ -300,12 +296,17 @@ static char filename[PATH_MAX+1];
 static void set_config_filename(const char *config_filename)
 {
 	static char menu_backtitle[PATH_MAX+128];
+	int size;
 
-	snprintf(menu_backtitle, sizeof(menu_backtitle), "%s - %s",
-		 config_filename, rootmenu.prompt->text);
+	size = snprintf(menu_backtitle, sizeof(menu_backtitle),
+			"%s - %s", config_filename, rootmenu.prompt->text);
+	if (size >= sizeof(menu_backtitle))
+		menu_backtitle[sizeof(menu_backtitle)-1] = '\0';
 	set_dialog_backtitle(menu_backtitle);
 
-	snprintf(filename, sizeof(filename), "%s", config_filename);
+	size = snprintf(filename, sizeof(filename), "%s", config_filename);
+	if (size >= sizeof(filename))
+		filename[sizeof(filename)-1] = '\0';
 }
 
 struct subtitle_part {
@@ -906,7 +907,7 @@ static void conf_load(void)
 				return;
 			if (!conf_read(dialog_input_result)) {
 				set_config_filename(dialog_input_result);
-				conf_set_changed(true);
+				sym_set_change_count(1);
 				return;
 			}
 			show_textbox(NULL, "File does not exist!", 5, 38);
@@ -1005,8 +1006,6 @@ int main(int ac, char **av)
 	int res;
 
 	signal(SIGINT, sig_handler);
-
-	setlocale(LC_ALL, "");
 
 	if (ac > 1 && strcmp(av[1], "-s") == 0) {
 		silent = 1;

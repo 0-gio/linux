@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/*
+/* -*- mode: c; c-basic-offset: 8; -*-
+ * vim: noexpandtab sw=8 ts=8 sts=0:
+ *
  * refcounttree.c
  *
  * Copyright (C) 2009 Oracle.  All rights reserved.
@@ -25,7 +27,6 @@
 #include "namei.h"
 #include "ocfs2_trace.h"
 #include "file.h"
-#include "symlink.h"
 
 #include <linux/bio.h>
 #include <linux/blkdev.h>
@@ -153,7 +154,6 @@ ocfs2_refcount_cache_get_super(struct ocfs2_caching_info *ci)
 }
 
 static void ocfs2_refcount_cache_lock(struct ocfs2_caching_info *ci)
-__acquires(&rf->rf_lock)
 {
 	struct ocfs2_refcount_tree *rf = cache_info_to_refcount(ci);
 
@@ -161,7 +161,6 @@ __acquires(&rf->rf_lock)
 }
 
 static void ocfs2_refcount_cache_unlock(struct ocfs2_caching_info *ci)
-__releases(&rf->rf_lock)
 {
 	struct ocfs2_refcount_tree *rf = cache_info_to_refcount(ci);
 
@@ -977,7 +976,7 @@ static int ocfs2_get_refcount_cpos_end(struct ocfs2_caching_info *ci,
 		return 0;
 	}
 
-	if (!eb || !eb->h_next_leaf_blk) {
+	if (!eb || (eb && !eb->h_next_leaf_blk)) {
 		/*
 		 * We are the last extent rec, so any high cpos should
 		 * be stored in this leaf refcount block.
@@ -1062,7 +1061,7 @@ static int ocfs2_get_refcount_rec(struct ocfs2_caching_info *ci,
 				  struct buffer_head **ret_bh)
 {
 	int ret = 0, i, found;
-	u32 low_cpos, cpos_end;
+	u32 low_cpos, uninitialized_var(cpos_end);
 	struct ocfs2_extent_list *el;
 	struct ocfs2_extent_rec *rec = NULL;
 	struct ocfs2_extent_block *eb = NULL;
@@ -4183,9 +4182,8 @@ static int __ocfs2_reflink(struct dentry *old_dentry,
 	int ret;
 	struct inode *inode = d_inode(old_dentry);
 	struct buffer_head *new_bh = NULL;
-	struct ocfs2_inode_info *oi = OCFS2_I(inode);
 
-	if (oi->ip_flags & OCFS2_INODE_SYSTEM_FILE) {
+	if (OCFS2_I(inode)->ip_flags & OCFS2_INODE_SYSTEM_FILE) {
 		ret = -EINVAL;
 		mlog_errno(ret);
 		goto out;
@@ -4211,26 +4209,6 @@ static int __ocfs2_reflink(struct dentry *old_dentry,
 		goto out_unlock;
 	}
 
-	if ((oi->ip_dyn_features & OCFS2_HAS_XATTR_FL) &&
-	    (oi->ip_dyn_features & OCFS2_INLINE_XATTR_FL)) {
-		/*
-		 * Adjust extent record count to reserve space for extended attribute.
-		 * Inline data count had been adjusted in ocfs2_duplicate_inline_data().
-		 */
-		struct ocfs2_inode_info *new_oi = OCFS2_I(new_inode);
-
-		if (!(new_oi->ip_dyn_features & OCFS2_INLINE_DATA_FL) &&
-		    !(ocfs2_inode_is_fast_symlink(new_inode))) {
-			struct ocfs2_dinode *new_di = (struct ocfs2_dinode *)new_bh->b_data;
-			struct ocfs2_dinode *old_di = (struct ocfs2_dinode *)old_bh->b_data;
-			struct ocfs2_extent_list *el = &new_di->id2.i_list;
-			int inline_size = le16_to_cpu(old_di->i_xattr_inline_size);
-
-			le16_add_cpu(&el->l_count, -(inline_size /
-					sizeof(struct ocfs2_extent_rec)));
-		}
-	}
-
 	ret = ocfs2_create_reflink_node(inode, old_bh,
 					new_inode, new_bh, preserve);
 	if (ret) {
@@ -4238,7 +4216,7 @@ static int __ocfs2_reflink(struct dentry *old_dentry,
 		goto inode_unlock;
 	}
 
-	if (oi->ip_dyn_features & OCFS2_HAS_XATTR_FL) {
+	if (OCFS2_I(inode)->ip_dyn_features & OCFS2_HAS_XATTR_FL) {
 		ret = ocfs2_reflink_xattrs(inode, old_bh,
 					   new_inode, new_bh,
 					   preserve);
@@ -4366,7 +4344,7 @@ static inline int ocfs2_may_create(struct inode *dir, struct dentry *child)
 		return -EEXIST;
 	if (IS_DEADDIR(dir))
 		return -ENOENT;
-	return inode_permission(&init_user_ns, dir, MAY_WRITE | MAY_EXEC);
+	return inode_permission(dir, MAY_WRITE | MAY_EXEC);
 }
 
 /**
@@ -4420,7 +4398,7 @@ static int ocfs2_vfs_reflink(struct dentry *old_dentry, struct inode *dir,
 	 * file.
 	 */
 	if (!preserve) {
-		error = inode_permission(&init_user_ns, inode, MAY_READ);
+		error = inode_permission(inode, MAY_READ);
 		if (error)
 			return error;
 	}

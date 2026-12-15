@@ -1,9 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * arch/arm/plat-spear/time.c
  *
  * Copyright (C) 2010 ST Microelectronics
  * Shiraz Hashim<shiraz.linux.kernel@gmail.com>
+ *
+ * This file is licensed under the terms of the GNU General Public
+ * License version 2. This program is licensed "as is" without any
+ * warranty of any kind, whether express or implied.
  */
 
 #include <linux/clk.h>
@@ -90,7 +93,7 @@ static void __init spear_clocksource_init(void)
 		200, 16, clocksource_mmio_readw_up);
 }
 
-static inline void spear_timer_shutdown(struct clock_event_device *evt)
+static inline void timer_shutdown(struct clock_event_device *evt)
 {
 	u16 val = readw(gpt_base + CR(CLKEVT));
 
@@ -101,7 +104,7 @@ static inline void spear_timer_shutdown(struct clock_event_device *evt)
 
 static int spear_shutdown(struct clock_event_device *evt)
 {
-	spear_timer_shutdown(evt);
+	timer_shutdown(evt);
 
 	return 0;
 }
@@ -111,7 +114,7 @@ static int spear_set_oneshot(struct clock_event_device *evt)
 	u16 val;
 
 	/* stop the timer */
-	spear_timer_shutdown(evt);
+	timer_shutdown(evt);
 
 	val = readw(gpt_base + CR(CLKEVT));
 	val |= CTRL_ONE_SHOT;
@@ -126,7 +129,7 @@ static int spear_set_periodic(struct clock_event_device *evt)
 	u16 val;
 
 	/* stop the timer */
-	spear_timer_shutdown(evt);
+	timer_shutdown(evt);
 
 	period = clk_get_rate(gpt_clk) / HZ;
 	period >>= CTRL_PRESCALER16;
@@ -178,6 +181,12 @@ static irqreturn_t spear_timer_interrupt(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
+static struct irqaction spear_timer_irq = {
+	.name = "timer",
+	.flags = IRQF_TIMER,
+	.handler = spear_timer_interrupt
+};
+
 static void __init spear_clockevent_init(int irq)
 {
 	u32 tick_rate;
@@ -192,8 +201,7 @@ static void __init spear_clockevent_init(int irq)
 
 	clockevents_config_and_register(&clkevt, tick_rate, 3, 0xfff0);
 
-	if (request_irq(irq, spear_timer_interrupt, IRQF_TIMER, "timer", NULL))
-		pr_err("Failed to request irq %d (timer)\n", irq);
+	setup_irq(irq, &spear_timer_irq);
 }
 
 static const struct of_device_id timer_of_match[] __initconst = {
