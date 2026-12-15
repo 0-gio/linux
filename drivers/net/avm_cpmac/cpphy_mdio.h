@@ -15,32 +15,33 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 #ifndef _CPPHY_MDIO_H_
 #define _CPPHY_MDIO_H_
 
-unsigned int cpphy_mdio_user_access_read(cpphy_mdio_t *mdio, 
-                                         unsigned short regadr,
-                                         unsigned short phyadr);
-void cpphy_mdio_user_access_write(cpphy_mdio_t *mdio, 
-                                  unsigned short regadr, 
-                                  unsigned short phyadr, 
-                                  unsigned short data);
-unsigned short mdio_write(cpphy_mdio_t  *mdio, 
-                          unsigned short phy, 
+int cpmac_ar9_set_switch_register(unsigned int addr, unsigned int dat);
+unsigned int cpmac_ar9_get_switch_register(unsigned int addr);
+void cpphy_mdio_init_ar9(phy_number_t phy_number);
+unsigned int cpphy_mdio_check_link_arx188(phy_number_t phy_number);
+unsigned short mdio_read(unsigned short phy, unsigned short address);
+unsigned short mdio_write(unsigned short phy, 
                           unsigned short address,
                           unsigned short value);
-unsigned short mdio_read(cpphy_mdio_t *mdio, unsigned short phy, unsigned short address);
-void cpphy_mdio_update (cpphy_mdio_t *mdio, struct cpmac_event_struct *event_struct);
+unsigned int cpphy_mdio_user_access_read(unsigned short regadr, unsigned short phyadr);
+void cpphy_mdio_user_access_write(unsigned short regadr, 
+                                  unsigned short phyadr, 
+                                  unsigned short data);
 void cpphy_mdio_phy_check_link(cpphy_mdio_t *mdio);
-unsigned long cpphy_mdio_tick(cpphy_mdio_t *mdio);
-void cpphy_mdio_init_phy(cpphy_mdio_t *mdio);
-void cpphy_mdio_init_vitesse(cpphy_mdio_t *mdio);
-unsigned int cpphy_mdio_check_link_vitesse(cpphy_mdio_t *mdio);
-void cpphy_mdio_init_11G(cpphy_mdio_t *mdio);
-unsigned int cpphy_mdio_check_link_11G(cpphy_mdio_t *mdio);
+unsigned long cpphy_mdio_tick(void);
+void cpphy_mdio_init_phy(phy_number_t phy_number);
+void cpphy_mdio_init_AR8030(unsigned char phy_number);
+void cpphy_mdio_init_AR8035(unsigned char phy_number);
+void cpphy_mdio_init_11G(unsigned char phy_number);
+unsigned int cpphy_mdio_check_link_AR8035(phy_number_t phy_number);
+unsigned int cpphy_mdio_check_link_11G(phy_number_t phy_number);
+void cpphy_mdio_init_vitesse(unsigned char phy_number);
+unsigned int cpphy_mdio_check_link_vitesse(phy_number_t phy_number);
 void cpphy_mdio_init(cpphy_global_t *cpphy_global);
-void cpphy_mdio_work_start(cpphy_mdio_t *mdio, unsigned int timeout);
-void cpphy_mdio_work_stop(cpphy_mdio_t *mdio);
-void cpphy_mdio_deinit(cpphy_mdio_t *mdio);
 
-#endif
+#endif /*--- #ifndef _CPPHY_MDIO_H_ ---*/
+

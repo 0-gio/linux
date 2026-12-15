@@ -54,9 +54,9 @@
 /*
  *  Chip Specific Head File
  */
-#include <asm/ifx/ifx_types.h>
-#include <asm/ifx/ifx_regs.h>
-#include <asm/ifx/common_routines.h>
+#include <ifx_types.h>
+#include <ifx_regs.h>
+#include <common_routines.h>
 #include "ifxmips_ppa_lite_datapath_danube_d4.h"
 
 
@@ -494,6 +494,9 @@ static struct proc_dir_entry *g_ppa_lite_proc_dir = NULL;
  *           Global Variable
  * ####################################
  */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+    extern struct proc_dir_entry proc_root;
+#endif
 
 
 
@@ -682,9 +685,16 @@ void ppa_lite_start_rx(void)
 
 int cpu1_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-    u32 sys_flags;
+    unsigned long sys_flags;
+    volatile unsigned int counter;
 
     dump_skb(skb, DUMP_SKB_LEN, "TX", 1);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    counter = (unsigned int)g_tx_count_sem.count.counter;
+#else
+    counter = g_tx_count_sem.count;
+#endif
 
     if ( g_f_tx_full )
     {
@@ -694,7 +704,7 @@ int cpu1_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
         dev_kfree_skb_any(skb);
         return 0;
     }
-    else if ( g_tx_count_sem.count.counter >= TX_DESC_NUM )
+    else if ( counter >= TX_DESC_NUM )
     {
         local_irq_save(sys_flags);
         g_f_tx_full = 1;
@@ -730,10 +740,11 @@ int cpu1_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
 static int cpu1_tx_d(void *dummy)
 {
-    u32 sys_flags;
+    unsigned long sys_flags;
     struct sk_buff *skb;
     uint8_t *p;
     struct tx_desc tx_desc;
+    volatile unsigned int counter;
 
     //  init part
     //set_user_nice(current, 10);
@@ -833,8 +844,13 @@ static int cpu1_tx_d(void *dummy)
         dev_kfree_skb_any(skb);
 
         g_cpu1_tx_data_page_set ^= 0x01;
-
-        if ( g_f_tx_full && g_tx_count_sem.count.counter < TX_DESC_NUM - DMA_RX_CH3_DESC_NUM / 2 )
+        
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        counter = (unsigned int)g_tx_count_sem.count.counter;
+#else
+        counter = g_tx_count_sem.count;
+#endif
+        if ( g_f_tx_full && counter < TX_DESC_NUM - DMA_RX_CH3_DESC_NUM / 2 )
         {
             local_irq_save(sys_flags);
             g_f_tx_full = 0;
@@ -1029,6 +1045,7 @@ static int proc_write_test(struct file *file, const char *buf, unsigned long cou
 {
     char str[64];
     char *p;
+    volatile unsigned int counter = 0;
 
     int len, rlen;
 
@@ -1499,7 +1516,13 @@ static int proc_write_test(struct file *file, const char *buf, unsigned long cou
         end = jiffies + time_jiffies;
         while ( jiffies < end )
         {
-            if ( g_tx_count_sem.count.counter >= TX_DESC_NUM )
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+            counter = (unsigned int)g_tx_count_sem.count.counter;
+#else
+            counter = g_tx_count_sem.count;
+#endif
+
+            if (counter >= TX_DESC_NUM )
             {
                 my_yield();
                 continue;
@@ -1522,7 +1545,13 @@ static int proc_write_test(struct file *file, const char *buf, unsigned long cou
 
             count++;
         }
-        count -= g_tx_count_sem.count.counter;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        counter = (unsigned int)g_tx_count_sem.count.counter;
+#else
+        counter = g_tx_count_sem.count;
+#endif
+
+        count -= counter;
 
         printk("sent %d packets at %dbytes length\n", count, size);
 
@@ -1621,7 +1650,13 @@ static int proc_write_test(struct file *file, const char *buf, unsigned long cou
 
             count++;
         }
-        count -= g_tx_count_sem.count.counter;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        counter = (unsigned int)g_tx_count_sem.count.counter;
+#else
+        counter = g_tx_count_sem.count;
+#endif
+
+        count -= counter;
 
         printk("sent %d packets at %dbytes length\n", count, size);
 
@@ -1922,7 +1957,7 @@ int __init danube_ppa_lite_eth_d4_init(void)
 
     *MBOX_IGU0_ISRC = 0xFFFFFFFF;
     *MBOX_IGU0_IER = 0x01;
-    if ( request_irq(PPE_MAILBOX_IGU0_INT, mailbox_irq_handler, SA_INTERRUPT, "cpu1_ema_isr", NULL) )
+    if ( request_irq(PPE_MAILBOX_IGU0_INT, mailbox_irq_handler, IRQF_DISABLED, "cpu1_ema_isr", NULL) )
     {
         err("failed in requesting irq");
         goto REQUEST_IRQ_FAILED;

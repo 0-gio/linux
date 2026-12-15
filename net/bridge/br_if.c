@@ -10,24 +10,6 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-/*----------------------------------------------------------------------------
-// Copyright 2007, Texas Instruments Incorporated
-//
-// This program has been modified from its original operation by Texas Instruments
-// to do the following:
-//
-// 1. TI Layer 2 Selective Packet Handling Framework
-//
-// THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
-// "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
-// OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-// TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
-// PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
-// DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
-// COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
-//
-// These changes are covered as per original license
-//-----------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
@@ -177,6 +159,15 @@ static void del_nbp(struct net_bridge_port *p)
 	char apId = -1;
 #endif
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+	if(apResetBridgePorts_ptr != NULL)
+		(*apResetBridgePorts_ptr)(dev);
+#endif
+
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	br_mcast_port_cleanup(p);
+#endif
+
 	sysfs_remove_link(br->ifobj, dev->name);
 
 	dev_set_promiscuity(dev, -1);
@@ -188,11 +179,6 @@ static void del_nbp(struct net_bridge_port *p)
 	br_ifinfo_notify(RTM_DELLINK, p);
 
 	br_fdb_delete_by_port(br, p, 1);
-
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	if(apResetBridgePorts_ptr != NULL)
-		(*apResetBridgePorts_ptr)(dev);
-#endif
 
 	list_del_rcu(&p->list);
 
@@ -306,9 +292,7 @@ static struct net_device *new_bridge_dev(struct net *net, const char *name)
 	INIT_LIST_HEAD(&br->age_list);
 
 	br_stp_timer_init(br);
-#ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
-    br->selective_packet_handler = NULL;
-#endif /* CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING */
+
 	return dev;
 }
 
@@ -355,12 +339,21 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->path_cost = port_cost(dev);
 	p->priority = 0x8000 >> BR_PORT_BITS;
 	p->port_no = index;
+	p->flags = 0;
 	br_init_port(p);
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	br_mcast_port_init(p);
+	spin_lock_init(&p->mghash_lock);
+#endif
 	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
 
 	return p;
 }
+
+static struct device_type br_type = {
+	.name	= "bridge",
+};
 
 int br_add_bridge(struct net *net, const char *name)
 {
@@ -377,6 +370,8 @@ int br_add_bridge(struct net *net, const char *name)
 		if (ret < 0)
 			goto out_free;
 	}
+
+	SET_NETDEV_DEVTYPE(dev, &br_type);
 
 	ret = register_netdevice(dev);
 	if (ret)
@@ -472,12 +467,16 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	int ret = 0;
 #endif
 
-	if (dev->flags & IFF_LOOPBACK || dev->type != ARPHRD_ETHER)
+	/* Don't allow bridging non-ethernet like devices */
+	if ((dev->flags & IFF_LOOPBACK) ||
+	    dev->type != ARPHRD_ETHER || dev->addr_len != ETH_ALEN)
 		return -EINVAL;
 
-	if (dev->hard_start_xmit == br_dev_xmit)
+	/* No bridging of bridges */
+	if (dev->netdev_ops->ndo_start_xmit == br_dev_xmit)
 		return -ELOOP;
 
+	/* Device is already being bridged */
 	if (dev->br_port != NULL)
 		return -EBUSY;
 
@@ -550,6 +549,9 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if(apAddNewBridgePort_ptr != NULL)
 		ret = (*apAddNewBridgePort_ptr)(p);
 #endif
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	br_ifinfo_notify(RTM_NEWLINK, p);
+#endif
 
 	/*
 	 * AVM/RSP 20100408
@@ -562,7 +564,8 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 err2:
 	br_fdb_delete_by_port(br, p, 1);
 err1:
-	kobject_del(&p->kobj);
+	kobject_put(&p->kobj);
+	p = NULL; /* kobject_put frees */
 err0:
 	dev_set_promiscuity(dev, -1);
 put_back:
@@ -617,6 +620,9 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	}
 	br_features_recompute(br);
 	spin_unlock_bh(&br->lock);
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	br_ifinfo_notify(RTM_DELLINK, p);
+#endif
 
 	return 0;
 }
@@ -629,14 +635,13 @@ void br_net_exit(struct net *net)
 restart:
 	for_each_netdev(net, dev) {
 		if (dev->priv_flags & IFF_EBRIDGE) {
-			del_br(dev->priv);
+			del_br(netdev_priv(dev));
 			goto restart;
 		}
 	}
 	rtnl_unlock();
 
 }
-
 
 #if (defined(CONFIG_FUSIV_KERNEL_PPPOE_PASSTHROUGH) && CONFIG_FUSIV_KERNEL_PPPOE_PASSTHROUGH) || (defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH) && CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
 EXPORT_SYMBOL(checkPPPoERelayIf_ptr);
@@ -657,4 +662,3 @@ EXPORT_SYMBOL(get_apid_by_name_ptr);
 EXPORT_SYMBOL(apBridgeTable_ptr);
 EXPORT_SYMBOL(apAddNewBridgePort_ptr);
 #endif
-

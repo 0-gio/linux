@@ -10,9 +10,9 @@
    \file ifx_ethsw_pm_plat.c
    \remarks implement power management platform dependency code
  *****************************************************************************/
-#include <switch-api/ifx_ethsw_pm.h>
-#include <switch-api/ifx_ethsw_pm_plat.h>
-#include <switch-api/ifx_ethsw_PSB6970_core.h>
+#include <switch_api/ifx_ethsw_pm.h>
+#include <switch_api/ifx_ethsw_pm_plat.h>
+#include <switch_api/ifx_ethsw_PSB6970_core.h>
 
 IFX_ETHSW_PMPlatCTX_t *gPMPlatCtx[IFX_ETHSW_PM_MODULENR_MAX];
 /**

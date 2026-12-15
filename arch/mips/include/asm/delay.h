@@ -12,36 +12,13 @@
 #define _ASM_DELAY_H
 
 #include <linux/param.h>
-#include <linux/smp.h>
 
-#include <asm/compiler.h>
-#include <asm/war.h>
+extern void __delay(unsigned int loops);
+extern void __ndelay(unsigned int ns);
+extern void __udelay(unsigned int us);
 
-
-static inline void __delay(unsigned int loops)
-{
-	__asm__ __volatile__ (
-	"	.set	noreorder				\n"
-	"	.align	3					\n"
-	"1:	bnez	%0, 1b					\n"
-	"	subu	%0, 1					\n"
-	"	.set	reorder					\n"
-	: "=r" (loops)
-	: "0" (loops));
-}
-
-
-static inline void __udelay(unsigned long us, unsigned long lpj) {
-	__delay((us * 0x000010c7ull * HZ * lpj) >> 32);
-}
-
-static inline void __ndelay(unsigned long ns, unsigned long lpj) {
-	__delay((ns * 0x00000005ull * HZ * lpj) >> 32);
-}
-
-#define __udelay_val cpu_data[raw_smp_processor_id()].udelay_val
-
-#define udelay(usecs) __udelay((usecs), __udelay_val)
+#define ndelay(ns) __ndelay(ns)
+#define udelay(us) __udelay(us)
 
 /* make sure "usecs *= ..." in udelay do not overflow. */
 #if HZ >= 1000

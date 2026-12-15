@@ -71,7 +71,7 @@
 extern int ifx_danube_pre_1_4;
 #elif defined(CONFIG_AR9)
 #include "ifxmips_deu_ar9.h"
-#elif defined(CONFIG_VR9)
+#elif defined(CONFIG_VR9) || defined(CONFIG_AR10)
 #include "ifxmips_deu_vr9.h"
 #else
 #error "Unkown platform"
@@ -80,26 +80,17 @@ extern int ifx_danube_pre_1_4;
 /* DMA related header and variables */
 #ifdef CONFIG_CRYPTO_DEV_DMA
 #include "ifxmips_deu_dma.h"
-#include <irq.h>
-#include <ifx_dma_core.h>
+#include <asm/ifx/irq.h>
+#include <asm/ifx/ifx_dma_core.h>
 extern _ifx_deu_device ifx_deu[1];
 extern u32 *aes_buff_in;
 extern u32 *aes_buff_out;
-#ifndef CONFIG_CRYPTO_DEV_POLL_DMA
-#define CONFIG_CRYPTO_DEV_POLL_DMA
-#endif 
 #endif /* CONFIG_CRYPTO_DEV_DMA */
 
-#if 0
-#define CRTCL_SECT_INIT        
-#define CRTCL_SECT_START       
-#define CRTCL_SECT_END         
-#else
 spinlock_t aes_lock;
 #define CRTCL_SECT_INIT        spin_lock_init(&aes_lock)
 #define CRTCL_SECT_START       spin_lock_irqsave(&aes_lock, flag)
 #define CRTCL_SECT_END         spin_unlock_irqrestore(&aes_lock, flag)
-#endif
 
 /* Definition of constants */
 #define AES_START   IFX_AES_CON
@@ -127,6 +118,7 @@ void des_dma_memory_copy(u32 *outcopy, u32 *out_dma, u8 *out_arg, int nbytes);
 int aes_memory_allocate(int value);
 int des_memory_allocate(int value);
 void memory_release(u32 *addr); 
+
 
 #ifndef CONFIG_CRYPTO_DEV_DMA
 extern void ifx_deu_aes (void *ctx_arg, uint8_t *out_arg, const uint8_t *in_arg,
@@ -174,9 +166,9 @@ extern int disable_multiblock;
 int aes_set_key (struct crypto_tfm *tfm, const u8 *in_key, unsigned int key_len)
 {
     struct aes_ctx *ctx = crypto_tfm_ctx(tfm);
-    u32 *flags = &tfm->crt_flags;
+    unsigned long *flags = (unsigned long *) &tfm->crt_flags;
 
-    printk("set_key in %s\n", __FILE__);
+    //printk("set_key in %s\n", __FILE__);
 
     //aes_chip_init();
 
@@ -231,7 +223,7 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     volatile struct aes_t *aes = (volatile struct aes_t *) AES_START;
     struct aes_ctx *ctx = (struct aes_ctx *)ctx_arg;
     u32 *in_key = ctx->buf;
-    u32 flag;
+    unsigned long flag;
     /*~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
     int key_len = ctx->key_length;
 
@@ -255,7 +247,6 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 #endif
 
     CRTCL_SECT_START;
-
     /* 128, 192 or 256 bit key length */
     aes->controlr.K = key_len / 8 - 2;
         if (key_len == 128 / 8) {
@@ -335,10 +326,6 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     }
 
 #else // dma
-
-    /* Prepare Rx buf length used in dma psuedo interrupt */
-    //deu_priv->deu_rx_buf = out_arg;
-    //deu_priv->deu_rx_len = nbytes;
    
     /* memory alignment issue */ 
     dword_mem_aligned_in = (u32 *) DEU_DWORD_REORDERING(in_arg, aes_buff_in, BUFFER_IN, nbytes);
@@ -361,10 +348,9 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     }
 
     WAIT_AES_DMA_READY();
+    outcopy = (u32 *) DEU_DWORD_REORDERING(out_arg, aes_buff_out, BUFFER_OUT, nbytes);
 
 #ifdef CONFIG_CRYPTO_DEV_POLL_DMA
-    
-    outcopy = (u32 *) DEU_DWORD_REORDERING(out_arg, aes_buff_out, BUFFER_OUT, nbytes);
 
     // polling DMA rx channel
     while ((dma_device_read (dma_device, (u8 **) &out_dma, NULL)) == 0) {
@@ -378,11 +364,15 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         }
     }
 
-    WAIT_AES_DMA_READY();
-    
+    WAIT_AES_DMA_READY();  
     AES_MEMORY_COPY(outcopy, out_dma, out_arg, nbytes); 
    
-#else // not working at the moment.. 
+#else  
+    /* Prepare Rx buf length used in dma psuedo interrupt */
+    deu_priv->deu_rx_buf = out_arg;
+    deu_priv->outcopy = outcopy; 
+    deu_priv->deu_rx_len = nbytes;
+
     CRTCL_SECT_END;
 
     /* Sleep and wait for Rx finished */
@@ -417,9 +407,9 @@ void ifx_deu_aes_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 int ctr_rfc3686_aes_set_key (struct crypto_tfm *tfm, const uint8_t *in_key, unsigned int key_len)
 {
     struct aes_ctx *ctx = crypto_tfm_ctx(tfm);
-    u32 *flags = &tfm->crt_flags;
+    unsigned long *flags = (unsigned long *)&tfm->crt_flags;
 
-        printk("ctr_rfc3686_aes_set_key in %s\n", __FILE__);
+    //printk("ctr_rfc3686_aes_set_key in %s\n", __FILE__);
 
     memcpy(ctx->nonce, in_key + (key_len - CTR_RFC3686_NONCE_SIZE),
            CTR_RFC3686_NONCE_SIZE);
@@ -945,7 +935,7 @@ int ctr_rfc3686_aes_encrypt(struct blkcipher_desc *desc,
 #endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
-
+    
     /* set up counter block */
     memcpy(rfc3686_iv, ctx->nonce, CTR_RFC3686_NONCE_SIZE); 
     memcpy(rfc3686_iv + CTR_RFC3686_NONCE_SIZE, walk.iv, CTR_RFC3686_IV_SIZE);
@@ -1018,14 +1008,14 @@ int ctr_rfc3686_aes_decrypt(struct blkcipher_desc *desc,
  * \brief AES function mappings
 */
 struct crypto_alg ifxdeu_ctr_rfc3686_aes_alg = {
-    .cra_name       =   "rfc3686(ctr(aes))",
+    .cra_name       	=   "rfc3686(ctr(aes))",
     .cra_driver_name    =   "ifxdeu-ctr-rfc3686(aes)",
-    .cra_flags      =   CRYPTO_ALG_TYPE_BLKCIPHER,
+    .cra_flags      	=   CRYPTO_ALG_TYPE_BLKCIPHER,
     .cra_blocksize      =   AES_BLOCK_SIZE,
     .cra_ctxsize        =   sizeof(struct aes_ctx),
-    .cra_type       =   &crypto_blkcipher_type,
-    .cra_module     =   THIS_MODULE,
-    .cra_list       =   LIST_HEAD_INIT(ifxdeu_ctr_rfc3686_aes_alg.cra_list),
+    .cra_type       	=   &crypto_blkcipher_type,
+    .cra_module     	=   THIS_MODULE,
+    .cra_list       	=   LIST_HEAD_INIT(ifxdeu_ctr_rfc3686_aes_alg.cra_list),
     .cra_u          =   {
         .blkcipher = {
             .min_keysize        =   AES_MIN_KEY_SIZE,
@@ -1049,7 +1039,7 @@ int __init ifxdeu_init_aes (void)
     int ret = -ENOSYS;
 
 #ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE    
-#define IFX_DEU_DRV_VERSION  "1.0.1"
+#define IFX_DEU_DRV_VERSION  "2.0.0"
     printk(KERN_INFO "Lantiq Technologies DEU Driver version %s\n", IFX_DEU_DRV_VERSION);
 
 #if 0
@@ -1141,10 +1131,10 @@ void __exit ifxdeu_fini_aes (void)
 
 #ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #ifdef CONFIG_CRYPTO_DEV_DMA
-    ifxdeu_fini_dma();
     FREE_MEMORY(aes_buff_in);
     FREE_MEMORY(aes_buff_out);
 #endif
 #endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }
+
 

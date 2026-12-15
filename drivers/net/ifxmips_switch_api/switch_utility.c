@@ -31,7 +31,6 @@
 
 #include "ifx_ethsw_api.h"
 
-
 #define VR9
 #define MAX_COMMAND_ARGS 64
 #define MAX_CMD_STR_LEN  200
@@ -142,14 +141,7 @@ struct switch_command commands[] =
     "\t                                 5: 1 day\n"
     "\tVLAN Aware:                      0: Disable\n"
     "\t                                 1: Enable\n"
-    "\tPacket Length:                   0: 1522 bytes\n"
-    "\t                                 1: 1518 bytes\n"
-    "\t                                 2: 1536 bytes\n"
-#if defined(AR9) || defined(DANUBE) || defined(AMAZON_SE)
-    "\t                                 3: Resrved\n"
-#elif defined(VR9)
-    "\t                                 or Input Number\n"
-#endif
+    "\tPacket Length:                   Input Number\n"
     "\tPause Mac Mode:                  0: Disable\n"
     "\t                                 1: Enable\n"
     "\tPause Mac Address:               xx:xx:xx:xx:xx:xx \n"},
@@ -215,6 +207,7 @@ struct switch_command commands[] =
     "\tPort Id:                    0..6\n"
     "\tAge Timer:                  Value (From 1s to 1,000,000s)\n"
     "\tStatic Entry:               Enable :1  Disable :0\n"
+/*    "\ttraffic class:              (0..3)\n" */
     "\tMac Address:                xx:xx:xx:xx:xx:xx\n"},
   { "MAC_TableEntryRemove", "ls", IFX_ETHSW_MAC_TABLE_ENTRY_REMOVE,
     "<DataBase ID> <Mac Address>",
@@ -239,6 +232,9 @@ struct switch_command commands[] =
       "\tVLAN ID:                    0..4095\n"
     "\tPort ID:                    0..6\n"
     "\tbVlanTagEgress:             1 - Enable 0 - Disable\n"},
+    { "VLAN_PortMapTableRead", "", IFX_ETHSW_VLAN_PORT_MEMBER_READ,
+    "",
+    "\t\n"},
   { "VLAN_PortMemberRemove", "ll", IFX_ETHSW_VLAN_PORT_MEMBER_REMOVE,
     "<VLAN ID> <Port ID>",
     "\tVLAN ID:                    ID number\n"
@@ -384,11 +380,11 @@ struct switch_command commands[] =
     "\tnData:             \n" },
   { "CPU_PortExtendCfgGet", "",  IFX_ETHSW_CPU_PORT_EXTEND_CFG_GET,
     "Return the port extend config info\n"},
-  { "CPU_PortExtendCfgSet", "llllll",  IFX_ETHSW_CPU_PORT_EXTEND_CFG_SET,
-    "<eHeaderAdd> <bHeaderRemove> <sHeader> <ePauseCtrl> <bFcsRemove> <nWAN_Ports>",
+  { "CPU_PortExtendCfgSet", "llsslllllll",  IFX_ETHSW_CPU_PORT_EXTEND_CFG_SET,
+    "<eHeaderAdd> <bHeaderRemove> <sHeader nMAC_Src> <sHeader nMAC_Dst> <sHeader nEthertype> <sHeader nVLAN_Prio> <sHeader nVLAN_CFI> <sHeader nVLAN_ID> <ePauseCtrl> <bFcsRemove> <nWAN_Ports>",
     "\teHeaderAdd:          0: No Header 1: Ethernet Header 2:Ethernet and VLAN Header\n"
     "\tbHeaderRemove:       0: NA 1: Remove\n"
-    "\tsHeader:             Header Data\n"
+    "\tsHeader:             Header Data (nMAC_Src, nMAC_Dst, nEthertype, nVLAN_Prio, nVLAN_CFI, nVLAN_ID)\n"
     "\tePauseCtrl:          0: Forward 1: Dispach\n"
     "\tbFcsRemove:          0: NA 1: Remove FCS\n"
     "\tnWAN_Ports:          WAN Port Number\n"},
@@ -564,7 +560,7 @@ struct switch_command commands[] =
     "",
     "\t\n"},
   { "QOS_StormSet", "lllll", IFX_PSB6970_QOS_STORM_SET,
-    "<bStormBroadcast> <bStormMulticast> <bStormUnicast> <nThreshold10M> <nThreshold100M>",
+    "<bBroadcast> <bMulticast> <bUnicast> <nThreshold10M> <nThreshold100M>",
     "\tbStormBroadcast:         0: Disable\n"
     "\t                         1: Enable\n"
     "\tbStormMulticast:         0: Disable\n"
@@ -610,7 +606,7 @@ struct switch_command commands[] =
     "<nId>",
     "\tnId:                      0:Switch API Version\n"
     "\t                            \n" },
-  { "CapGet", "l", IFX_ETHSW_CAP_GET,
+  { "CapGet", "", IFX_ETHSW_CAP_GET,
     "<nCapType>",
     "\tnCapType                  0: physical Ethernet ports.\n"
     "\t                          1: virtual Ethernet ports\n"
@@ -652,7 +648,10 @@ struct switch_command commands[] =
 /* API list which is only for VR9 */
 /****************************************************************************/
 #ifdef VR9
-
+   { "Reset", "",  IFX_FLOW_RESET,
+      "\tRETURN:                  0: Switch Reset\n"},
+   { "HW_Init", "",  IFX_ETHSW_HW_INIT,
+      "\tRETURN:              Switch HW INIT\n"},
    {  "PCE_RuleRead", "l", IFX_FLOW_PCE_RULE_READ ,
       "<nIndex>",
       "\tnIndex:              Index \n" },
@@ -678,7 +677,7 @@ struct switch_command commands[] =
       "\tnMAC_SrcMask:             Src MAC Address Mask\n"
       "\tbAppDataMSB_Enable:       Enable Application Data MSB\n"
       "\tnAppDataMSB:              MSB Application Data\n"
-      "\tbAppMaskRangeMSB_Enable:  Enable MSB Application Data Mask\n"
+      "\tbAppMaskRangeMSB_Select:  Enable MSB Application Data Mask\n"
       "\tnAppMaskRangeMSB:         MSB Application Data Mask\n"
       "\tbAppDataLSB_Enable:       Enable Application Data LSB\n"
       "\tnAppDataLSB:              LSB Application Data\n"
@@ -775,24 +774,25 @@ struct switch_command commands[] =
       "\tnYellow_Max:          WRED Yellow Threshold Max [8Byte segments / s]\n"
       "\tnGreen_Min:           WRED Green Threshold Min [8Byte segments / s]\n"
       "\tnGreen_Max:           WRED Green Threshold Max [8Byte segments / s]\n"},
-#if 0 // Should be remove later.
+#if 1 // Should be remove later.
    {  "QOS_WredQueueCfgGet", "l", IFX_ETHSW_QOS_WRED_QUEUE_CFG_GET ,
       "<nQueueId>",
-      "\tQoS queue index \n" },
-   {  "QOS_WredQueueCfgSet", "llllllll", IFX_ETHSW_QOS_WRED_QUEUE_CFG_SET,
-      "<nQueueId> <eProfile> <nRed_Min> <nRed_Max> <nYellow_Min> <nYellow_Max> <nGreen_Min> <nGreen_Max>",
+      " /* \tQoS queue index */ \n" },
+   {  /*"QOS_WredQueueCfgSet", "llllllll", IFX_ETHSW_QOS_WRED_QUEUE_CFG_SET,*/
+   	"QOS_WredQueueCfgSet", "lllllll", IFX_ETHSW_QOS_WRED_QUEUE_CFG_SET,
+      "<nQueueId> <nRed_Min> <nRed_Max> <nYellow_Min> <nYellow_Max> <nGreen_Min> <nGreen_Max>",
       "\tnQueueId:             QoS queue index\n"
-      "\teProfile:             Drop Probability Profile\n"
+/*      "\teProfile:             Drop Probability Profile\n"
       "\t                        0:Pmin = 25%, Pmax = 75% (default)\n"
       "\t                        1:Pmin = 25%, Pmax = 50%\n"
       "\t                        2:Pmin = 50%, Pmax = 50%\n"
-      "\t                        3:Pmin = 50%, Pmax = 75%\n"
-      "\tnRed_Min:             WRED Red Threshold Min [8Byte segments / s]\n"
-      "\tnRed_Max:             WRED Red Threshold Max [8Byte segments / s]\n"
-      "\tnYellow_Min:          WRED Yellow Threshold Min [8Byte segments / s]\n"
-      "\tnYellow_Max:          WRED Yellow Threshold Max [8Byte segments / s]\n"
-      "\tnGreen_Min:           WRED Green Threshold Min [8Byte segments / s]\n"
-      "\tnGreen_Max:           WRED Green Threshold Max [8Byte segments / s]\n"},
+      "\t                        3:Pmin = 50%, Pmax = 75%\n" */
+      "\tnRed_Min:             WRED Red Threshold Min [segments / Queue]\n"
+      "\tnRed_Max:             WRED Red Threshold Max [segments / Queue]\n"
+      "\tnYellow_Min:          WRED Yellow Threshold Min [segments / Queue]\n"
+      "\tnYellow_Max:          WRED Yellow Threshold Max [segments / Queue]\n"
+      "\tnGreen_Min:           WRED Green Threshold Min [segments / Queue]\n"
+      "\tnGreen_Max:           WRED Green Threshold Max [segments / Queue]\n"},
 #endif
    {  "QOS_SchedulerCfgGet", "l", IFX_ETHSW_QOS_SCHEDULER_CFG_GET ,
       "<nQueueId>",
@@ -802,7 +802,7 @@ struct switch_command commands[] =
       "\tnQueueId:             QoS queue index \n"
       "\teType:                Scheduler Type  0:Strict Priority 1:Weighted Fair Queuing\n"
       "\tnWeight:              Ratio\n"},
-   {  "QOS_StormAdd", "llll", IFX_ETHSW_QOS_STORM_ADD ,
+   {  "QOS_StormAdd", "llll", IFX_ETHSW_QOS_STORM_CFG_SET ,
       "<nMeterId> <bBroadcast> <bMulticast> <bUnknownUnicast>",
       "\tnMeterId:                 Meter index\n"
       "\tbBroadcast:               1: Enable 0: Disable\n"
@@ -889,6 +889,9 @@ struct switch_command commands[] =
       "\tPort Id:                   0 ..6\n"},
 /****************************************************************************/
 #endif
+   { "RMON_ExtendGet", "l",  IFX_FLOW_RMON_EXTEND_GET,
+    "<Port Id>",
+    "\tPort Id:                   0 ..6\n"},
    {  "8021X_EAPOL_RuleGet", "", IFX_ETHSW_8021X_EAPOL_RULE_GET,
       "",
       "\t\n"},
@@ -899,7 +902,7 @@ struct switch_command commands[] =
       "\t                         2: Forward to the CPU port\n"
       "\t                         3: Forward to a port\n"
       "\tnForwardPortId:          port\n"},
-   { "CapGet", "l", IFX_ETHSW_CAP_GET,
+   { "CapGet", "", IFX_ETHSW_CAP_GET,
       "<nCapType>",
       "\tnCapType                  0: physical Ethernet ports.\n"
       "\t                          1: virtual Ethernet ports\n"
@@ -1051,8 +1054,6 @@ int convert_mac_adr_str( char *mac_adr_str, unsigned char *mac_adr_ptr )
    return IFX_SUCCESS;
 }
 
-
-
 /**
  * \brief Converts the passed ip address string (192.168.100.1)
  * to an array of values (0xC0, 0xA8, 0x64, 0x01)
@@ -1077,15 +1078,15 @@ int convert_ip_adr_charStr( char *ip_adr_str, unsigned int *ip_adr_ptr )
       return IFX_ERROR;
    }
 
-   for (i=0; i<4; i++)
+   for (i=3; i>=0; i--)
    {
       val = strtoul(str_ptr, &endptr, 10);
       if (*endptr && (*endptr != '.') && (*endptr != '-'))
             return IFX_ERROR;
 
- //     printf("String Value = %03d\n",val);
+      //printf("String Value = %03d\n",val);
       data |= (val << (i * 8));
- //     printf("String Value = %08x\n",data);
+      //printf("String Value = %08x\n",data);
       str_ptr = endptr+1;
    }
    *(ip_adr_ptr) = data;
@@ -1291,6 +1292,61 @@ int MeterPort_TABLE_PRINT( void )
 
    return IFX_SUCCESS;
 }
+
+/**
+ * \brief Print Capability
+ *
+ * \param VOID
+ *
+ * \return
+ *   IFX_SUCCESS
+ */
+int CapGet( void )
+{
+   IFX_ETHSW_cap_t cap;
+   int i;
+
+   for (i = 0; i < IFX_ETHSW_CAP_TYPE_LAST; i++ )
+   {
+      memset(&cap, 0x00, sizeof(cap));
+      cap.nCapType = i;
+      if(ioctl(switch_fd, IFX_ETHSW_CAP_GET, &cap) != 0)
+         return (-2);
+
+      if (cap.nCap != 0) {
+         printf("\tCapability: %s = %d\n", cap.cDesc, cap.nCap);
+      }
+   }
+
+   return 0;
+}
+
+int ifx_ethsw_vlan_port_member_read()
+{
+	IFX_ETHSW_VLAN_portMemberRead_t portMemberRead;
+
+	printf("--------------------------------------------------------------\n");
+	printf(" VLAN ID            | Port               | Tag Member\n");
+	printf("--------------------------------------------------------------\n");
+	memset(&portMemberRead, 0x00, sizeof(portMemberRead));
+	portMemberRead.bInitial = IFX_TRUE;
+	for (;;) {
+		if (ioctl( switch_fd, IFX_ETHSW_VLAN_PORT_MEMBER_READ, &portMemberRead )!= IFX_SUCCESS) {
+			return (-2);
+		}
+	
+		if (portMemberRead.bLast == IFX_TRUE)
+			break;
+		if (portMemberRead.nVId)
+			printf("%20d | %20d | %s\n", portMemberRead.nVId, portMemberRead.nPortId , 	\
+				(portMemberRead.nTagId > 0)?"TRUE":"FALSE");
+		memset(&portMemberRead, 0x00, sizeof(portMemberRead));
+		portMemberRead.bInitial = IFX_FALSE;
+	}
+	printf("--------------------------------------------------------------\n");
+	return 0;
+}
+
 
 /**
  * \brief Print the MAC table
@@ -1906,12 +1962,16 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
             MAC_TABLE_PRINT();
 #endif
            break;
+           case IFX_ETHSW_VLAN_PORT_MEMBER_READ:
+            ifx_ethsw_vlan_port_member_read();
+            break;
        case IFX_ETHSW_MAC_TABLE_ENTRY_ADD:
            memset(&x.MAC_tableAdd, 0x00, sizeof(x.MAC_tableAdd));
            x.MAC_tableAdd.nFId = cmd_arg[0];
            x.MAC_tableAdd.nPortId = cmd_arg[1];
            x.MAC_tableAdd.nAgeTimer = cmd_arg[2];
            x.MAC_tableAdd.bStaticEntry = cmd_arg[3];
+/*           x.MAC_tableAdd.nTrafficClass = cmd_arg[4];*/
            if( convert_mac_adr_str((char*)cmd_arg[4], &x.MAC_tableAdd.nMAC[0]) != IFX_SUCCESS)
                return -1;
            ioctl_params = (void *)&x.MAC_tableAdd;
@@ -2486,9 +2546,9 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                break;
        case IFX_PSB6970_QOS_STORM_SET:
                memset(&x.qos_stormCfg, 0x00, sizeof(x.qos_stormCfg));
-               x.qos_stormCfg.bStormBroadcast = cmd_arg[0];
-               x.qos_stormCfg.bStormMulticast = cmd_arg[1];
-               x.qos_stormCfg.bStormUnicast = cmd_arg[2];
+               x.qos_stormCfg.bBroadcast = cmd_arg[0];
+               x.qos_stormCfg.bMulticast = cmd_arg[1];
+               x.qos_stormCfg.bUnicast = cmd_arg[2];
                x.qos_stormCfg.nThreshold10M = cmd_arg[3];
                x.qos_stormCfg.nThreshold100M = cmd_arg[4];
                ioctl_params = (void *)&x.qos_stormCfg;
@@ -2576,10 +2636,18 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
            memset(&x.portextendcfg, 0x00, sizeof(x.portextendcfg));
            x.portextendcfg.eHeaderAdd = cmd_arg[0];
            x.portextendcfg.bHeaderRemove = cmd_arg[1];
-      //     x.portextendcfg.sHeader = cmd_arg[2];
-           x.portextendcfg.ePauseCtrl = cmd_arg[3];
-           x.portextendcfg.bFcsRemove = cmd_arg[4];
-           x.portextendcfg.nWAN_Ports = cmd_arg[5];
+           if( convert_mac_adr_str((char*)cmd_arg[2], &x.portextendcfg.sHeader.nMAC_Src[0]) != IFX_SUCCESS)
+               return -1;
+
+           if( convert_mac_adr_str((char*)cmd_arg[3], &x.portextendcfg.sHeader.nMAC_Dst[0]) != IFX_SUCCESS)
+               return -1;
+           x.portextendcfg.sHeader.nEthertype = cmd_arg[4];
+           x.portextendcfg.sHeader.nVLAN_Prio = cmd_arg[5];
+           x.portextendcfg.sHeader.nVLAN_CFI = cmd_arg[6];
+           x.portextendcfg.sHeader.nVLAN_ID = cmd_arg[7];
+           x.portextendcfg.ePauseCtrl = cmd_arg[8];
+           x.portextendcfg.bFcsRemove = cmd_arg[9];
+           x.portextendcfg.nWAN_Ports = cmd_arg[10];
            ioctl_params = (void *)&x.portextendcfg;
            break;
        case IFX_ETHSW_QOS_DSCP_CLASS_GET:
@@ -2724,13 +2792,13 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
        case IFX_ETHSW_QOS_WRED_QUEUE_CFG_SET:
                memset(&x.qos_wredqueuecfg, 0x00, sizeof(x.qos_wredqueuecfg));
                x.qos_wredqueuecfg.nQueueId = cmd_arg[0];
-               x.qos_wredqueuecfg.eProfile = cmd_arg[1];
-               x.qos_wredqueuecfg.nRed_Min = cmd_arg[2];
-               x.qos_wredqueuecfg.nRed_Max = cmd_arg[3];
-               x.qos_wredqueuecfg.nYellow_Min = cmd_arg[4];
-               x.qos_wredqueuecfg.nYellow_Max = cmd_arg[5];
-               x.qos_wredqueuecfg.nGreen_Min = cmd_arg[6];
-               x.qos_wredqueuecfg.nGreen_Max = cmd_arg[7];
+ /*              x.qos_wredqueuecfg.eProfile = cmd_arg[1]; */
+               x.qos_wredqueuecfg.nRed_Min = cmd_arg[1];
+               x.qos_wredqueuecfg.nRed_Max = cmd_arg[2];
+               x.qos_wredqueuecfg.nYellow_Min = cmd_arg[3];
+               x.qos_wredqueuecfg.nYellow_Max = cmd_arg[4];
+               x.qos_wredqueuecfg.nGreen_Min = cmd_arg[5];
+               x.qos_wredqueuecfg.nGreen_Max = cmd_arg[6];
                ioctl_params = (void *)&x.qos_wredqueuecfg;
                break;
        case IFX_ETHSW_QOS_SCHEDULER_CFG_GET:
@@ -2745,7 +2813,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                x.qos_schedulecfg.nWeight = cmd_arg[2];
                ioctl_params = (void *)&x.qos_schedulecfg;
                break;
-       case IFX_ETHSW_QOS_STORM_ADD:
+       case IFX_ETHSW_QOS_STORM_CFG_SET:
                memset(&x.qos_stormcfg, 0x00, sizeof(x.qos_stormcfg));
                x.qos_stormcfg.nMeterId = cmd_arg[0];
                x.qos_stormcfg.bBroadcast = cmd_arg[1];
@@ -2758,12 +2826,12 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                x.qos_stormcfg.nMeterId = cmd_arg[0];
                ioctl_params = (void *)&x.qos_stormcfg;
                break;
-       case IFX_ETHSW_QOS_STORM_REMOVE:
+ /*      case IFX_ETHSW_QOS_STORM_REMOVE:
                memset(&x.qos_stormcfg, 0x00, sizeof(x.qos_stormcfg));
                x.qos_stormcfg.nMeterId = cmd_arg[0];
                ioctl_params = (void *)&x.qos_stormcfg;
                break;
-
+*/
        case IFX_ETHSW_QOS_SHAPER_CFG_GET:
                memset(&x.qos_shappercfg, 0x00, sizeof(x.qos_shappercfg));
                x.qos_shappercfg.nRateShaperId = cmd_arg[0];
@@ -2824,6 +2892,12 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                x.qos_meterport.nPortEgressId = cmd_arg[3];
                ioctl_params = (void *)&x.qos_meterport;
                break;
+       case IFX_FLOW_RESET:
+               ioctl_params = 0;
+               break;
+       case IFX_ETHSW_HW_INIT:
+               ioctl_params = 0;
+               break;
        case IFX_ETHSW_ENABLE:
                ioctl_params = 0;
                break;
@@ -2869,7 +2943,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
 
            x.pce_rule.pattern.bAppDataMSB_Enable = cmd_arg[17];
            x.pce_rule.pattern.nAppDataMSB = cmd_arg[18];
-           x.pce_rule.pattern.bAppMaskRangeMSB_Enable = cmd_arg[19];
+           x.pce_rule.pattern.bAppMaskRangeMSB_Select = cmd_arg[19];
            x.pce_rule.pattern.nAppMaskRangeMSB = cmd_arg[20];
 
            x.pce_rule.pattern.bAppDataLSB_Enable = cmd_arg[21];
@@ -2989,6 +3063,11 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                x.PNAC_EAPOL_Rule.nForwardPortId = cmd_arg[1];
                ioctl_params = (void *)&x.PNAC_EAPOL_Rule;
                break;
+       case IFX_FLOW_RMON_EXTEND_GET:
+           memset(&x.RMON_ExtendGet, 0x00, sizeof(x.RMON_ExtendGet));
+           x.RMON_ExtendGet.nPortId = cmd_arg[0];
+           ioctl_params = (void *)&x.RMON_ExtendGet;
+           break;
 #endif
        case IFX_ETHSW_CFG_GET:
            memset(&x.cfg_Data, 0x00, sizeof(x.cfg_Data));
@@ -3001,6 +3080,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
            x.cfg_Data.bVLAN_Aware = cmd_arg[1];
            // x.cfg_Data.eMulticastTableAgeTimer = cmd_arg[3];
            x.cfg_Data.nMaxPacketLen = cmd_arg[2];
+           // x.portcfg.bLearningLimitAction = cmd_arg[3];
            x.cfg_Data.bPauseMAC_ModeSrc = cmd_arg[3];
            if( convert_mac_adr_str((char*)cmd_arg[4], &x.cfg_Data.nPauseMAC_Src[0]) != IFX_SUCCESS)
                return -1;
@@ -3023,7 +3103,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
            x.portcfg.bAging = cmd_arg[6];
            // x.portcfg.bLearningLimitAction = cmd_arg[7];
            x.portcfg.bLearningMAC_PortLock = cmd_arg[7];
-           x.portcfg.nLearningLimit = cmd_arg[8];
+           x.portcfg.nLearningLimit = cmd_arg[8]; 
            x.portcfg.ePortMonitor = cmd_arg[9];
            x.portcfg.eFlowCtrl = cmd_arg[10];
            ioctl_params = (void *)&x.portcfg;
@@ -3125,6 +3205,8 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
               }
 #endif
                             break;
+         case IFX_ETHSW_VLAN_PORT_MEMBER_READ:
+         	break;
          case IFX_ETHSW_RMON_GET:
 #ifdef VERBOSE_PRINT
                 printf("\tPort Id                                       = %d\n", x.RMON_cnt.nPortId);
@@ -3288,7 +3370,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
 #if defined(VR9)
             print_multicast_router_port();
 #else
-            printf("\tMULTICAST PortId           = %x\n", x.multicast_RouterPortRead.nPortId);
+            printf("\tMULTICAST PortId           = 0x%x\n", x.multicast_RouterPortRead.nPortId);
 #endif
 #else
             printf("nPortId=0x%x\n", x.multicast_RouterPortRead.nPortId);
@@ -3397,7 +3479,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
              printf("\tMULTICAST SNOOP ForwardPortId       = %d\n", x.multicast_SnoopCfgGet.nForwardPortId);
              printf("\tMULTICAST SNOOP ClassOfService      = %d\n", x.multicast_SnoopCfgGet.nClassOfService);
              printf("\tMULTICAST SNOOP Robust              = %d\n", x.multicast_SnoopCfgGet.nRobust);
-             printf("\tMULTICAST SNOOP QueryInterval (HEX) = %x\n", x.multicast_SnoopCfgGet.nQueryInterval);
+             printf("\tMULTICAST SNOOP QueryInterval (HEX) = 0x%x\n", x.multicast_SnoopCfgGet.nQueryInterval);
              printf("\tMULTICAST Suppression | Aggregation = %d\n", x.multicast_SnoopCfgGet.eSuppressionAggregation);
              printf("\tMULTICAST SNOOP FastLeave           = %d\n", x.multicast_SnoopCfgGet.bFastLeave);
              printf("\tMULTICAST SNOOP LearningRouter      = %d\n", x.multicast_SnoopCfgGet.bLearningRouter);
@@ -3409,7 +3491,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
              printf("nForwardPortId=%d ", x.multicast_SnoopCfgGet.nForwardPortId);
              printf("nClassOfService=%d ", x.multicast_SnoopCfgGet.nClassOfService);
              printf("nRobust=%d ", x.multicast_SnoopCfgGet.nRobust);
-             printf("nQueryInterval=%x ", x.multicast_SnoopCfgGet.nQueryInterval);
+             printf("nQueryInterval= 0x%x ", x.multicast_SnoopCfgGet.nQueryInterval);
              printf("x.multicast_SnoopCfgGet.eSuppressionAggregation=%dx ", x.multicast_SnoopCfgGet.eSuppressionAggregation);
              printf("bFastLeave=%d\n", x.multicast_SnoopCfgGet.bFastLeave);
              printf("bLearningRouter=%d\n", x.multicast_SnoopCfgGet.bLearningRouter);
@@ -3481,17 +3563,17 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
            break;
            case IFX_ETHSW_QOS_PORT_REMARKING_CFG_GET:
 #ifdef VERBOSE_PRINT
-                printf("\tnPortId = %x\n", x.qos_portremarking.nPortId);
-                printf("\teDSCP_IngressRemarkingEnable = %x\n", x.qos_portremarking.eDSCP_IngressRemarkingEnable);
-                printf("\tbDSCP_EgressRemarkingEnable  = %x\n", x.qos_portremarking.bDSCP_EgressRemarkingEnable);
-                printf("\tbPCP_IngressRemarkingEnable  = %x\n", x.qos_portremarking.bPCP_IngressRemarkingEnable);
-                printf("\tbPCP_EgressRemarkingEnable   = %x\n", x.qos_portremarking.bPCP_EgressRemarkingEnable);
+                printf("\tnPortId = 0x%x\n", x.qos_portremarking.nPortId);
+                printf("\teDSCP_IngressRemarkingEnable = 0x%x\n", x.qos_portremarking.eDSCP_IngressRemarkingEnable);
+                printf("\tbDSCP_EgressRemarkingEnable  = 0x%x\n", x.qos_portremarking.bDSCP_EgressRemarkingEnable);
+                printf("\tbPCP_IngressRemarkingEnable  = 0x%x\n", x.qos_portremarking.bPCP_IngressRemarkingEnable);
+                printf("\tbPCP_EgressRemarkingEnable   = 0x%x\n", x.qos_portremarking.bPCP_EgressRemarkingEnable);
 #else
                 printf("\tnPortId=%x ", x.qos_portremarking.nPortId);
-                printf("\teDSCP_IngressRemarkingEnable=%x ", x.qos_portremarking.eDSCP_IngressRemarkingEnable);
-                printf("\tbDSCP_EgressRemarkingEnable=%x ", x.qos_portremarking.bDSCP_EgressRemarkingEnable);
-                printf("\tbPCP_IngressRemarkingEnable=%x ", x.qos_portremarking.bPCP_IngressRemarkingEnable);
-                printf("\tbPCP_EgressRemarkingEnable=%x\n", x.qos_portremarking.bPCP_EgressRemarkingEnable);
+                printf("\teDSCP_IngressRemarkingEnable= 0x%x ", x.qos_portremarking.eDSCP_IngressRemarkingEnable);
+                printf("\tbDSCP_EgressRemarkingEnable= 0x%x ", x.qos_portremarking.bDSCP_EgressRemarkingEnable);
+                printf("\tbPCP_IngressRemarkingEnable= 0x%x ", x.qos_portremarking.bPCP_IngressRemarkingEnable);
+                printf("\tbPCP_EgressRemarkingEnable= 0x%x\n", x.qos_portremarking.bPCP_EgressRemarkingEnable);
 #endif
            break;
          case IFX_ETHSW_CFG_GET:
@@ -3499,6 +3581,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\tMAC_Table Age Timer = %d\n", x.cfg_Data.eMAC_TableAgeTimer);
                 printf("\tVLAN_Aware          = %d\n", x.cfg_Data.bVLAN_Aware);
                 printf("\tMax Packet Len      = %d\n", x.cfg_Data.nMaxPacketLen);
+                printf("\tMax Packet Len      = %d\n", x.cfg_Data.bLearningLimitAction);
                 printf("\tPause MAC Mode      = %d\n", x.cfg_Data.bPauseMAC_ModeSrc);
                 printf("\tPause MAC Src       = %02x:%02x:%02x:%02x:%02x:%02x\n",
                                                          x.cfg_Data.nPauseMAC_Src[0],
@@ -3512,6 +3595,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("eMAC_TableAgeTimer=%d ", x.cfg_Data.eMAC_TableAgeTimer);
                 printf("bVLAN_Aware=%d ", x.cfg_Data.bVLAN_Aware);
                 printf("nMaxPacketLen=%d ", x.cfg_Data.nMaxPacketLen);
+/*                printf("\tMax Packet Len      = %d\n", x.cfg_Data.bLearningLimitAction); */
                 printf("bPauseMAC_ModeSrc=%d ", x.cfg_Data.bPauseMAC_ModeSrc);
                 printf("nPauseMAC_Src=%02x:%02x:%02x:%02x:%02x:%02x\n",
                                                          x.cfg_Data.nPauseMAC_Src[0],
@@ -3533,7 +3617,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\tBroadcast Packet Drop   = %d\n", x.portcfg.bBroadcastDrop);
                 printf("\tAging                   = %d\n", x.portcfg.bAging);
                 printf("\tLearning Mac Port Lock  = %d\n", x.portcfg.bLearningMAC_PortLock);
-                printf("\tLearning Limit          = %d\n", x.portcfg.nLearningLimit);
+                printf("\tLearning Limit          = %d\n", x.portcfg.nLearningLimit); 
                 printf("\tPort Monitor            = %d\n", x.portcfg.ePortMonitor);
                 printf("\tFlow Control            = %d\n", x.portcfg.eFlowCtrl);
 #else
@@ -3545,7 +3629,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("bBroadcastDrop=%d ", x.portcfg.bBroadcastDrop);
                 printf("bAging=%d ", x.portcfg.bAging);
                 printf("bLearningMAC_PortLock=%d ", x.portcfg.bLearningMAC_PortLock);
-                printf("nLearningLimit=%d ", x.portcfg.nLearningLimit);
+                printf("nLearningLimit=%d ", x.portcfg.nLearningLimit); 
                 printf("ePortMonitor=%d\n", x.portcfg.ePortMonitor);
                 printf("eFlowCtrl=%d\n", x.portcfg.eFlowCtrl);
 #endif
@@ -3716,15 +3800,15 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
            break;
            case IFX_PSB6970_QOS_STORM_GET:
 #ifdef VERBOSE_PRINT
-                printf("\tStorm control for received boardcast packets = %d\n", x.qos_stormCfg.bStormBroadcast);
-                printf("\tStorm control for received multicast packets = %d\n", x.qos_stormCfg.bStormMulticast);
-                printf("\tStorm control for received unicasst packets  = %d\n", x.qos_stormCfg.bStormUnicast);
+                printf("\tStorm control for received boardcast packets = %d\n", x.qos_stormCfg.bBroadcast);
+                printf("\tStorm control for received multicast packets = %d\n", x.qos_stormCfg.bMulticast);
+                printf("\tStorm control for received unicasst packets  = %d\n", x.qos_stormCfg.bUnicast);
                 printf("\t10 MBit/s link threshold (the number of the packets received during 50 ms) = %d\n", x.qos_stormCfg.nThreshold10M);
                 printf("\t100 MBit/s link threshold (the number of the packets received during 50 ms) = %d\n", x.qos_stormCfg.nThreshold100M);
 #else
-                printf("\tbStormBroadcast              = %d\n", x.qos_stormCfg.bStormBroadcast);
-                printf("\tbStormMulticast              = %d\n", x.qos_stormCfg.bStormMulticast);
-                printf("\tbStormUnicast                = %d\n", x.qos_stormCfg.bStormUnicast);
+                printf("\tbStormBroadcast              = %d\n", x.qos_stormCfg.bBroadcast);
+                printf("\tbStormMulticast              = %d\n", x.qos_stormCfg.bMulticast);
+                printf("\tbStormUnicast                = %d\n", x.qos_stormCfg.bUnicast);
                 printf("\tnThreshold10M                = %d\n", x.qos_stormCfg.nThreshold10M);
                 printf("\tnThreshold100M               = %d\n", x.qos_stormCfg.nThreshold100M);
 #endif
@@ -3774,63 +3858,63 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
 #ifdef VERBOSE_PRINT
                MeterPort_TABLE_PRINT();
 #else
-                printf("nMeterId = %x ", x.qos_meterport.nMeterId);
-                printf("eDir= %x ", x.qos_meterport.eDir);
-                printf("nPortIngressId= %x ", x.qos_meterport.nPortIngressId);
-                printf("nPortEgressId= %x\n", x.qos_meterport.nPortEgressId);
+                printf("nMeterId = 0x%x ", x.qos_meterport.nMeterId);
+                printf("eDir= 0x%x ", x.qos_meterport.eDir);
+                printf("nPortIngressId= 0x%x ", x.qos_meterport.nPortIngressId);
+                printf("nPortEgressId= 0x%x\n", x.qos_meterport.nPortEgressId);
 #endif
              break;
          case IFX_ETHSW_QOS_WRED_QUEUE_CFG_GET:
 #ifdef VERBOSE_PRINT
-                printf("QoS queue index = %x\n", x.qos_wredqueuecfg.nQueueId);
-                printf("Drop Probability Profile = %x\n", x.qos_wredqueuecfg.eProfile);
-                printf("WRED Red Threshold Min = %x\n", x.qos_wredqueuecfg.nRed_Min);
-                printf("WRED Red Threshold Max = %x\n", x.qos_wredqueuecfg.nRed_Max);
-                printf("WRED Yellow Threshold Min = %x\n", x.qos_wredqueuecfg.nYellow_Min);
-                printf("WRED Yellow Threshold Max = %x\n", x.qos_wredqueuecfg.nYellow_Max);
-                printf("WRED Green Threshold Min = %x\n", x.qos_wredqueuecfg.nGreen_Min);
-                printf("WRED Green Threshold Max = %x\n", x.qos_wredqueuecfg.nGreen_Max);
+                printf("QoS queue index = 0x%x\n", x.qos_wredqueuecfg.nQueueId);
+ //               printf("Drop Probability Profile = 0x%x\n", x.qos_wredqueuecfg.eProfile);
+                printf("WRED Red Threshold Min = 0x%x\n", x.qos_wredqueuecfg.nRed_Min);
+                printf("WRED Red Threshold Max = 0x%x\n", x.qos_wredqueuecfg.nRed_Max);
+                printf("WRED Yellow Threshold Min = 0x%x\n", x.qos_wredqueuecfg.nYellow_Min);
+                printf("WRED Yellow Threshold Max = 0x%x\n", x.qos_wredqueuecfg.nYellow_Max);
+                printf("WRED Green Threshold Min = 0x%x\n", x.qos_wredqueuecfg.nGreen_Min);
+                printf("WRED Green Threshold Max = 0x%x\n", x.qos_wredqueuecfg.nGreen_Max);
 #else
-                printf("nQueueId= %x ", x.qos_wredqueuecfg.nQueueId);
-                printf("eProfile= %x ", x.qos_wredqueuecfg.eProfile);
-                printf("nRed_Min= %x ", x.qos_wredqueuecfg.nRed_Min);
-                printf("nRed_Max= %x ", x.qos_wredqueuecfg.nRed_Max);
-                printf("nYellow_Min= %x ", x.qos_wredqueuecfg.nYellow_Min);
-                printf("nYellow_Max= %x ", x.qos_wredqueuecfg.nYellow_Max);
-                printf("nGreen_Min= %x ", x.qos_wredqueuecfg.nGreen_Min);
-                printf("nGreen_Max= %x\n", x.qos_wredqueuecfg.nGreen_Max);
+                printf("nQueueId= 0x%x ", x.qos_wredqueuecfg.nQueueId);
+ //               printf("eProfile= 0x%x ", x.qos_wredqueuecfg.eProfile);
+                printf("nRed_Min= 0x%x ", x.qos_wredqueuecfg.nRed_Min);
+                printf("nRed_Max= 0x%x ", x.qos_wredqueuecfg.nRed_Max);
+                printf("nYellow_Min= 0x%x ", x.qos_wredqueuecfg.nYellow_Min);
+                printf("nYellow_Max= 0x%x ", x.qos_wredqueuecfg.nYellow_Max);
+                printf("nGreen_Min= 0x%x ", x.qos_wredqueuecfg.nGreen_Min);
+                printf("nGreen_Max= 0x%x\n", x.qos_wredqueuecfg.nGreen_Max);
 #endif
              break;
          case IFX_ETHSW_QOS_SCHEDULER_CFG_GET:
 #ifdef VERBOSE_PRINT
                 printf("\tQoS queue index = %d\n", x.qos_schedulecfg.nQueueId);
-                printf("\tScheduler Type  = %x\n", x.qos_schedulecfg.eType);
+                printf("\tScheduler Type  = 0x%x\n", x.qos_schedulecfg.eType);
                 printf("\tRatio = 0x%x\n", x.qos_schedulecfg.nWeight);
 #else
-                printf("nQueueId=%x ",x.qos_schedulecfg.nQueueId);
-                printf("eType=%x\n", x.qos_schedulecfg.eType);
-                printf("Ratio= %x\n", x.qos_schedulecfg.nWeight);
+                printf("nQueueId=0x%x ",x.qos_schedulecfg.nQueueId);
+                printf("eType=0x%x\n", x.qos_schedulecfg.eType);
+                printf("Ratio= 0x%x\n", x.qos_schedulecfg.nWeight);
 #endif
              break;
          case IFX_ETHSW_QOS_SHAPER_CFG_GET:
 #ifdef VERBOSE_PRINT
-                printf("\tRate shaper index = %x\n", x.qos_shappercfg.nRateShaperId);
-                printf("\tEnable or Disable the rate shaperx = %x\n", x.qos_shappercfg.bEnable);
+                printf("\tRate shaper index = 0x%x\n", x.qos_shappercfg.nRateShaperId);
+                printf("\tEnable or Disable the rate shaperx = 0x%x\n", x.qos_shappercfg.bEnable);
                 printf("\tCommitted Burst Size = %d\n", x.qos_shappercfg.nCbs);
                 printf("\tRate [kbit/s]= %d\n", x.qos_shappercfg.nRate);
 #else
-                printf("nRateShaperId=%x\n", x.qos_shappercfg.nRateShaperId);
-                printf("bEnable=%x ", x.qos_shappercfg.bEnable);
+                printf("nRateShaperId= 0x%x\n", x.qos_shappercfg.nRateShaperId);
+                printf("bEnable= 0x%x ", x.qos_shappercfg.bEnable);
                 printf("nCbs=%d ", x.qos_shappercfg.nCbs);
                 printf("nRate=%d ", x.qos_shappercfg.nRate);
 #endif
              break;
          case IFX_ETHSW_QOS_STORM_CFG_GET:
 #ifdef VERBOSE_PRINT
-                printf("\tMeter index = %x\n", x.qos_stormcfg.nMeterId);
-                printf("\tbroadcast traffic= %x\n", x.qos_stormcfg.bBroadcast);
-                printf("\tmulticast traffic = %x\n", x.qos_stormcfg.bMulticast);
-                printf("\tunknown unicast traffic= %x\n", x.qos_stormcfg.bUnknownUnicast);
+                printf("\tMeter index = 0x%x\n", x.qos_stormcfg.nMeterId);
+                printf("\tbroadcast traffic= 0x%x\n", x.qos_stormcfg.bBroadcast);
+                printf("\tmulticast traffic = 0x%x\n", x.qos_stormcfg.bMulticast);
+                printf("\tunknown unicast traffic= 0x%x\n", x.qos_stormcfg.bUnknownUnicast);
 #else
                 printf("nMeterId=0x%x\n", x.qos_stormcfg.nMeterId);
                 printf("bBroadcast=0x%x ", x.qos_stormcfg.bBroadcast);
@@ -3885,7 +3969,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\t%s = %s\n", x.Version.cName, x.Version.cVersion);
              break;
          case IFX_ETHSW_CAP_GET:
-                printf("\t%s = %d\n", x.cap.cDesc, x.cap.nCap);
+                CapGet();
             break;
          case IFX_ETHSW_PORT_PHY_ADDR_GET:
 #ifdef VERBOSE_PRINT
@@ -3894,23 +3978,54 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\tnAddressDev = %d\n", x.phy_addr.nAddressDev);
 #endif
             break;
+       case IFX_FLOW_RMON_EXTEND_GET:
+            for (i=0;i<24;i++)
+               printf("\tRMON Counter [%d] = %d \n",i, x.RMON_ExtendGet.nTrafficFlowCnt[i]);
+
+            break;
+       case IFX_ETHSW_CPU_PORT_EXTEND_CFG_GET:
+            printf("\tAdd Ethernet layer-2 header = %d\n",x.portextendcfg.eHeaderAdd);
+            printf("\tRemove Ethernet layer-2 header = %d\n",x.portextendcfg.bHeaderRemove);
+            printf("\tHeader data\n");
+            printf("\t  Source MAC     : %02x:%02x:%02x:%02x:%02x:%02x\n",
+                                        x.portextendcfg.sHeader.nMAC_Src[0],
+                                        x.portextendcfg.sHeader.nMAC_Src[1],
+                                        x.portextendcfg.sHeader.nMAC_Src[2],
+                                        x.portextendcfg.sHeader.nMAC_Src[3],
+                                        x.portextendcfg.sHeader.nMAC_Src[4],
+                                        x.portextendcfg.sHeader.nMAC_Src[5]);
+            printf("\t  Destination MAC: %02x:%02x:%02x:%02x:%02x:%02x\n",
+                                        x.portextendcfg.sHeader.nMAC_Dst[0],
+                                        x.portextendcfg.sHeader.nMAC_Dst[1],
+                                        x.portextendcfg.sHeader.nMAC_Dst[2],
+                                        x.portextendcfg.sHeader.nMAC_Dst[3],
+                                        x.portextendcfg.sHeader.nMAC_Dst[4],
+                                        x.portextendcfg.sHeader.nMAC_Dst[5]);
+            printf("\t  Packet EtherType Field = %d\n",x.portextendcfg.sHeader.nEthertype);
+            printf("\t  VLAN Tag Priority Field = %d\n",x.portextendcfg.sHeader.nVLAN_Prio);
+            printf("\t  VLAN Tag CFI = %d\n",x.portextendcfg.sHeader.nVLAN_CFI);
+            printf("\t  VLAN Tag VLAN ID = %d\n",x.portextendcfg.sHeader.nVLAN_ID);
+            printf("\tPAUSE frames coming = %d\n",x.portextendcfg.ePauseCtrl);
+            printf("\tRemove the CRC = %d\n",x.portextendcfg.bFcsRemove);
+            printf("\tPort map of WAN Ethernet switch ports = %d\n",x.portextendcfg.nWAN_Ports);
+           break;
          case IFX_ETHSW_QOS_WRED_CFG_GET:
 #ifdef VERBOSE_PRINT
                 printf("\tDrop Probability Profile   = %d\n", x.qos_wredcfg.eProfile);
-                printf("\tWRED Red Threshold Min     = %x\n", x.qos_wredcfg.nRed_Min);
-                printf("\tWRED Red Threshold Max     = %x\n", x.qos_wredcfg.nRed_Max);
-                printf("\tWRED Yellow Threshold Min  = %x\n", x.qos_wredcfg.nYellow_Min);
-                printf("\tWRED Yellow Threshold Max  = %x\n", x.qos_wredcfg.nYellow_Max);
-                printf("\tWRED Green Threshold Min   = %x\n", x.qos_wredcfg.nGreen_Min);
-                printf("\tWRED Green Threshold Max   = %x\n", x.qos_wredcfg.nGreen_Max);
+                printf("\tWRED Red Threshold Min     = 0x%x\n", x.qos_wredcfg.nRed_Min);
+                printf("\tWRED Red Threshold Max     = 0x%x\n", x.qos_wredcfg.nRed_Max);
+                printf("\tWRED Yellow Threshold Min  = 0x%x\n", x.qos_wredcfg.nYellow_Min);
+                printf("\tWRED Yellow Threshold Max  = 0x%x\n", x.qos_wredcfg.nYellow_Max);
+                printf("\tWRED Green Threshold Min   = 0x%x\n", x.qos_wredcfg.nGreen_Min);
+                printf("\tWRED Green Threshold Max   = 0x%x\n", x.qos_wredcfg.nGreen_Max);
 #else
                 printf("\teProfile=%d ", x.qos_wredcfg.eProfile);
-                printf("\tnRed_Min=%x ", x.qos_wredcfg.nRed_Min);
-                printf("\tnRed_Max=%x ", x.qos_wredcfg.nRed_Max);
-                printf("\tnYellow_Min=%x ", x.qos_wredcfg.nYellow_Min);
-                printf("\tnYellow_Max=%x ", x.qos_wredcfg.nYellow_Max);
-                printf("\tnGreen_Min=%x ", x.qos_wredcfg.nGreen_Min);
-                printf("\tnGreen_Max=%x\n", x.qos_wredcfg.nGreen_Max);
+                printf("\tnRed_Min=0x%x ", x.qos_wredcfg.nRed_Min);
+                printf("\tnRed_Max=0x%x ", x.qos_wredcfg.nRed_Max);
+                printf("\tnYellow_Min=0x%x ", x.qos_wredcfg.nYellow_Min);
+                printf("\tnYellow_Max=0x%x ", x.qos_wredcfg.nYellow_Max);
+                printf("\tnGreen_Min=0x%x ", x.qos_wredcfg.nGreen_Min);
+                printf("\tnGreen_Max=0x%x\n", x.qos_wredcfg.nGreen_Max);
 #endif
             break;
          case IFX_FLOW_PCE_RULE_READ:
@@ -3931,15 +4046,15 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\tDestination MAC address              = %02x:%02x:%02x:%02x:%02x:%02x\n",
                 x.pce_rule.pattern.nMAC_Dst[0], x.pce_rule.pattern.nMAC_Dst[1], x.pce_rule.pattern.nMAC_Dst[2],
                 x.pce_rule.pattern.nMAC_Dst[3],x.pce_rule.pattern.nMAC_Dst[4],x.pce_rule.pattern.nMAC_Dst[5]);
-                printf("\tDestination MAC address mask         = %x\n", x.pce_rule.pattern.nMAC_DstMask);
+                printf("\tDestination MAC address mask         = 0x%x\n", x.pce_rule.pattern.nMAC_DstMask);
                 printf("\tSource MAC address used              = %d\n", x.pce_rule.pattern.bMAC_SrcEnable);
                 printf("\tSource MAC address                   = %02x:%02x:%02x:%02x:%02x:%02x\n",
                 x.pce_rule.pattern.nMAC_Src[0], x.pce_rule.pattern.nMAC_Src[1], x.pce_rule.pattern.nMAC_Src[2],
                 x.pce_rule.pattern.nMAC_Src[3], x.pce_rule.pattern.nMAC_Src[4], x.pce_rule.pattern.nMAC_Src[5]);
-                printf("\tSource MAC address mask              = %x\n", x.pce_rule.pattern.nMAC_SrcMask);
+                printf("\tSource MAC address mask              = 0x%x\n", x.pce_rule.pattern.nMAC_SrcMask);
                 printf("\tMSB Application field used           = %d\n", x.pce_rule.pattern.bAppDataMSB_Enable);
                 printf("\tMSB Application field                = %d\n", x.pce_rule.pattern.nAppDataMSB);
-                printf("\tMSB Application mask/range selection = %d\n", x.pce_rule.pattern.bAppMaskRangeMSB_Enable);
+                printf("\tMSB Application mask/range selection = %d\n", x.pce_rule.pattern.bAppMaskRangeMSB_Select);
                 printf("\tMSB Application mask/range           = %d\n", x.pce_rule.pattern.nAppMaskRangeMSB);
                 printf("\tLSB Application used                 = %d\n", x.pce_rule.pattern.bAppDataLSB_Enable);
                 printf("\tLSB Application field                = %d\n", x.pce_rule.pattern.nAppDataLSB);
@@ -3951,20 +4066,20 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 ((x.pce_rule.pattern.nDstIP.nIPv4 >> 16 ) & 0xFF),
                 ((x.pce_rule.pattern.nDstIP.nIPv4 >> 8 ) & 0xFF),
                 (x.pce_rule.pattern.nDstIP.nIPv4 & 0xFF));
-                printf("\tDIP Nibble Mask                      = %x\n", x.pce_rule.pattern.nDstIP_MsbMask);
+                printf("\tDIP Nibble Mask                      = 0x%x\n", x.pce_rule.pattern.nDstIP_MsbMask);
                 printf("\tSIP Selection.                       = %d\n", x.pce_rule.pattern.eSrcIP_Select);
                 printf("\tSIP                                  = %03d.%03d.%03d.%03d\n",
                 ((x.pce_rule.pattern.nSrcIP.nIPv4 >> 24) & 0xFF),
                 ((x.pce_rule.pattern.nSrcIP.nIPv4 >> 16) & 0xFF),
                 ((x.pce_rule.pattern.nSrcIP.nIPv4 >> 8) & 0xFF),
                 (x.pce_rule.pattern.nSrcIP.nIPv4 & 0xFF));
-                printf("\tSIP Nibble Mask                      = %x\n", x.pce_rule.pattern.nSrcIP_MsbMask);
+                printf("\tSIP Nibble Mask                      = 0x%x\n", x.pce_rule.pattern.nSrcIP_MsbMask);
                 printf("\tEthertype used                       = %d\n", x.pce_rule.pattern.bEtherTypeEnable);
                 printf("\tEthertype                            = %d\n", x.pce_rule.pattern.nEtherType);
-                printf("\tEthertype Mask                       = %x\n", x.pce_rule.pattern.nEtherTypeMask);
+                printf("\tEthertype Mask                       = 0x%x\n", x.pce_rule.pattern.nEtherTypeMask);
                 printf("\tIP protocol used                     = %d\n", x.pce_rule.pattern.bProtocolEnable);
                 printf("\tIP protocol                          = %d\n", x.pce_rule.pattern.nProtocol);
-                printf("\tIP protocol Mask                     = %x\n", x.pce_rule.pattern.nProtocolMask);
+                printf("\tIP protocol Mask                     = 0x%x\n", x.pce_rule.pattern.nProtocolMask);
                 printf("\tPPPoE used                           = %d\n", x.pce_rule.pattern.bSessionIdEnable);
                 printf("\tPPPoE                                = %d\n", x.pce_rule.pattern.nSessionId);
                 printf("\tVLAN used                            = %d\n", x.pce_rule.pattern.bVid);
@@ -4011,7 +4126,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\tnMAC_SrcMask=0x%x", x.pce_rule.pattern.nMAC_SrcMask);
                 printf("\tbAppDataMSB_Enable=0x%x", x.pce_rule.pattern.bAppDataMSB_Enable);
                 printf("\tnAppDataMSB=0x%x", x.pce_rule.pattern.nAppDataMSB);
-                printf("\tbAppMaskRangeMSB_Enable=0x%x", x.pce_rule.pattern.bAppMaskRangeMSB_Enable);
+                printf("\tbAppMaskRangeMSB_Select=0x%x", x.pce_rule.pattern.bAppMaskRangeMSB_Select);
                 printf("\tnAppMaskRangeMSB=0x%x", x.pce_rule.pattern.nAppMaskRangeMSB);
                 printf("\tbAppDataLSB_Enable=0x%x", x.pce_rule.pattern.bAppDataLSB_Enable);
                 printf("\tnAppDataLSB=0x%x", x.pce_rule.pattern.nAppDataLSB);
@@ -4033,6 +4148,7 @@ int build_ioctl_command( int fd, unsigned int ioctl_command )
                 printf("\tnSessionId=0x%x", x.pce_rule.pattern.nSessionId);
                 printf("\tbVid=0x%x", x.pce_rule.pattern.bVid);
                 printf("\tnVid=0x%x\n", x.pce_rule.pattern.nVid);
+                /*--- printf("\tnIndex =0x%x", x.pce_rule.action.nIndex); ---*/
                 printf("\teTrafficClassAction=0x%x", x.pce_rule.action.eTrafficClassAction);
                 printf("\tnTrafficClassAlternate=0x%x", x.pce_rule.action.nTrafficClassAlternate);
                 printf("\teSnoopingTypeAction=0x%x", x.pce_rule.action.eSnoopingTypeAction);

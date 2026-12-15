@@ -31,7 +31,7 @@
 
 #define IFX_LEDC_VER_MAJOR              1
 #define IFX_LEDC_VER_MID                0
-#define IFX_LEDC_VER_MINOR              4
+#define IFX_LEDC_VER_MINOR              6
 
 
 
@@ -44,6 +44,7 @@
 /*
  *  Common Head File
  */
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -64,6 +65,7 @@
 #include <ifx_gpio.h>
 #include <ifx_gptu.h>
 #include "ifxmips_ledc.h"
+
 
 
 /*
@@ -734,7 +736,13 @@ static void __exit ifx_ledc_exit(void)
 {
     proc_file_delete();
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    if ( unregister_chrdev(IFX_LEDC_MAJOR, "ifx_ledc") ) {
+        err("Can not unregister LEDC device (major %d)!", IFX_LEDC_MAJOR);
+    }
+#else
     unregister_chrdev(IFX_LEDC_MAJOR, "ifx_ledc");
+#endif
 
     turn_off_ledc();
 }

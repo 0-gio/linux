@@ -15,6 +15,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 #include <linux/interrupt.h>
 #include <linux/timer.h>
 #include <linux/sched.h>
@@ -55,6 +56,10 @@
 #include "cpphy_ar8216.h"
 #include "cpmac_eth.h"
 #include <linux/ar_reg.h>
+#if defined(CONFIG_AR9)
+#include <asm/mach-infineon/ifx_regs.h>
+#include "../ifxmips_3port_sw_reg.h"
+#endif /*--- #if defined(CONFIG_AR9) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  * Register cache
@@ -117,13 +122,13 @@ extern cpmac_switch_configuration_t switch_configuration[CPMAC_SWITCH_CONF_MAX_P
 /*------------------------------------------------------------------------------------------*\
  * initialize GPIO pins.  output mode, low
 \*------------------------------------------------------------------------------------------*/
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_OHIO)
 static void adm_gpio_finit(void) {
     avm_gpio_ctrl(GPIO_BIT_FSER_CLK, FUNCTION_PIN, GPIO_OUTPUT_PIN);
     avm_gpio_ctrl(GPIO_BIT_MII_DIO, FUNCTION_PIN, GPIO_OUTPUT_PIN);
     avm_gpio_ctrl(GPIO_BIT_MII_DCLK, FUNCTION_PIN, GPIO_OUTPUT_PIN);
 }
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -136,8 +141,8 @@ unsigned int adm_read_32Bit_cached(cpphy_mdio_t *mdio, unsigned int addr) {
 
     /* Counter Register lesen */
     address = (addr - 0xa0) >> 1;
-    data =   mdio_read(mdio, (unsigned short) (addr >> 5), addr & 0x1f) 
-          + (mdio_read(mdio, (unsigned short) ((addr + 1)) >> 5, (addr + 1) & 0x1f) << 16);
+    data =   mdio_read((unsigned short) (addr >> 5), addr & 0x1f) 
+          + (mdio_read((unsigned short) ((addr + 1)) >> 5, (addr + 1) & 0x1f) << 16);
     if(address >= sizeof(adm_serial_register) / sizeof(serial_register[0])) {
         panic("read: serial_register[%x] out of index (max 0x%x)\n", address, sizeof(adm_serial_register) / sizeof(serial_register[0]));
     }
@@ -154,7 +159,7 @@ unsigned short adm_read(cpphy_mdio_t *mdio, unsigned short addr) {
         return 0;
     }
 
-    return mdio_read(mdio, (unsigned short) (addr >> 5), addr & 0x1f);
+    return mdio_read((unsigned short) (addr >> 5), addr & 0x1f);
 }
 
 
@@ -170,7 +175,7 @@ unsigned int adm_read_32(cpphy_mdio_t *mdio, unsigned int addr) {
         return 0;
     }
 
-    return mdio_read(mdio, (unsigned short) (addr >> 5), addr & 0x1f);
+    return mdio_read((unsigned short) (addr >> 5), addr & 0x1f);
 }
 
 
@@ -276,7 +281,7 @@ int adm_write(cpphy_mdio_t *mdio, unsigned short addr, unsigned short dat) {
     }
 
     /*--- DEB_TEST("[%s] Write reg %#x: %#x -> %#x\n", __FUNCTION__, addr, cpphy_mdio_user_access_read(mdio, addr & 0x1f, addr >> 5), dat); ---*/
-    mdio_write(mdio, (unsigned short) (addr >> 5), addr & 0x1f, dat);
+    mdio_write((unsigned short) (addr >> 5), addr & 0x1f, dat);
     /*--- cpphy_mdio_user_access_write(mdio, addr & 0x1f, addr >> 5, dat); ---*/
     return 0;
 }
@@ -294,7 +299,7 @@ int adm_write_32(cpphy_mdio_t *mdio, unsigned int addr, unsigned int dat) {
         return 0;
     }
 
-    return mdio_write(mdio, (unsigned short) (addr >> 5), addr & 0x1f, (unsigned short) dat);
+    return mdio_write((unsigned short) (addr >> 5), addr & 0x1f, (unsigned short) dat);
 }
 
 
@@ -331,6 +336,7 @@ static unsigned int tantos_phy_access(cpphy_mdio_t   *mdio,
                                       unsigned short  data) {
     unsigned short value = 0;
     unsigned short addr  = (unsigned short) (regadr - (unsigned short *) tantos_phys);
+    phy_global_t *phy = &cpmac_global.phy[0]; /* FIXME */
 
     if(phyadr >= sizeof(tantos_phy_memory) / sizeof(tantos_phy_memory[0])) {
         panic("[%s] illegal phyadr %x (max 0x%x)\n", __FUNCTION__, phyadr, sizeof(tantos_phy_memory) / sizeof(tantos_phy_memory[0]));
@@ -344,7 +350,7 @@ static unsigned int tantos_phy_access(cpphy_mdio_t   *mdio,
         method = TANTOS_MIIAC_WRITE;
     }
     value = data;
-    if(down_interruptible(&mdio->semaphore_switch) != 0) {
+    if(down_interruptible(&phy->semaphore_switch) != 0) {
         DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
         return 0;
     }
@@ -364,11 +370,11 @@ static unsigned int tantos_phy_access(cpphy_mdio_t   *mdio,
         ((unsigned short *) &(tantos_phy_memory[phyadr]))[addr] = value;
     }
     /*--- DEB_TRC("[%s] %s phy %u, reg %#x = %#x\n", __FUNCTION__, ---*/
-    /*--- (method == TANTOS_MIIAC_WRITE) ? "Writing" : "Reading", ---*/
-    /*--- phyadr, ---*/
-    /*--- addr, ---*/
-    /*--- value); ---*/
-    up(&mdio->semaphore_switch);
+            /*--- (method == TANTOS_MIIAC_WRITE) ? "Writing" : "Reading", ---*/
+            /*--- phyadr, ---*/
+            /*--- addr, ---*/
+            /*--- value); ---*/
+    up(&phy->semaphore_switch);
     return value;
 }
 
@@ -389,9 +395,10 @@ static void tantos_wait_for_counter_access_complete(cpphy_mdio_t *mdio) {
 \*------------------------------------------------------------------------------------------*/
 static unsigned int tantos_counter_access(cpphy_mdio_t   *mdio,
                                           unsigned short  method,
-                                          unsigned short  phy,
+                                          unsigned short  phy_adr,
                                           unsigned short  offset) {
     unsigned int value = 0;
+    phy_global_t *phy = &cpmac_global.phy[0]; /* FIXME */
     /*--- unsigned int addr  = (unsigned int) (regadr - (unsigned short *) tantos_phys); ---*/
 
     /*--- if(phyadr >= sizeof(tantos_phy_memory) / sizeof(tantos_phy_memory[0])) { ---*/
@@ -401,8 +408,8 @@ static unsigned int tantos_counter_access(cpphy_mdio_t   *mdio,
         /*--- panic("[%s] illegal addr %x (max 0x%x)\n", __FUNCTION__, addr, sizeof(tantos_phy_memory[0]) / sizeof(unsigned short)); ---*/
     /*--- } ---*/
 
-    if(phy >= 7) {
-        panic("[%s] Illegal PHY number %u\n", __FUNCTION__, phy);
+    if(phy_adr >= 7) {
+        panic("[%s] Illegal PHY number %u\n", __FUNCTION__, phy_adr);
     }
     if(offset > 27) {
         panic("[%s] Illegal offset %u\n", __FUNCTION__, offset);
@@ -410,48 +417,48 @@ static unsigned int tantos_counter_access(cpphy_mdio_t   *mdio,
 
     switch(method) {
         case TANTOS_COUNTER_READ:
-            if(down_interruptible(&mdio->semaphore_switch) != 0) {
+            if(down_interruptible(&phy->semaphore_switch) != 0) {
                 DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
                 return 0;
             }
             tantos_wait_for_counter_access_complete(mdio);
             tantos_switch->RCC.CAC = method;
-            tantos_switch->RCC.PORTC = phy;
+            tantos_switch->RCC.PORTC = phy_adr;
             tantos_switch->RCC.OFFSET = offset;
             tantos_switch->RCC.BAS = 1;
             ADM_TANTOS_SYNC(mdio, tantos_switch->RCC);
             tantos_wait_for_counter_access_complete(mdio);
             value =    ADM_TANTOS_GET(mdio, tantos_switch->RCSL)
                     + (ADM_TANTOS_GET(mdio, tantos_switch->RCSH) << 16);
-            up(&mdio->semaphore_switch);
+            up(&phy->semaphore_switch);
             return value;
         case TANTOS_COUNTER_READ_ALL:
-            if(down_interruptible(&mdio->semaphore_switch) != 0) {
+            if(down_interruptible(&phy->semaphore_switch) != 0) {
                 DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
                 return 0;
             }
             tantos_wait_for_counter_access_complete(mdio);
             tantos_switch->RCC.CAC = method;
-            tantos_switch->RCC.PORTC = phy;
+            tantos_switch->RCC.PORTC = phy_adr;
             tantos_switch->RCC.OFFSET = 0;
             tantos_switch->RCC.BAS = 1;
             ADM_TANTOS_SYNC(mdio, tantos_switch->RCC);
-            tantos_counter_memory[phy].RxGoodByte = 0;
-            tantos_counter_memory[phy].RxBadByte = 0;
-            tantos_counter_memory[phy].TxGoodByte = 0;
+            tantos_counter_memory[phy_adr].RxGoodByte = 0;
+            tantos_counter_memory[phy_adr].RxBadByte = 0;
+            tantos_counter_memory[phy_adr].TxGoodByte = 0;
             for(offset = 0; offset <= 0x27; offset++) {
                 tantos_wait_for_counter_access_complete(mdio);
                 value =   ADM_TANTOS_GET(mdio, tantos_switch->RCSL)
-                    + (ADM_TANTOS_GET(mdio, tantos_switch->RCSH) << 16);
-                ((unsigned int *) &(tantos_counter_memory[phy]))[offset] = value;
+                        + (ADM_TANTOS_GET(mdio, tantos_switch->RCSH) << 16);
+                ((unsigned int *) &(tantos_counter_memory[phy_adr]))[offset] = value;
             }
-            tantos_counter_memory[phy].RxGoodByte =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy]))[23]) << 32)
-                + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[22]);
-            tantos_counter_memory[phy].RxBadByte  =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy]))[25]) << 32)
-                + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[24]);
-            tantos_counter_memory[phy].TxGoodByte =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy]))[27]) << 32)
-                + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy]))[26]);
-            up(&mdio->semaphore_switch);
+            tantos_counter_memory[phy_adr].RxGoodByte =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy_adr]))[23]) << 32)
+                                                        + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy_adr]))[22]);
+            tantos_counter_memory[phy_adr].RxBadByte  =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy_adr]))[25]) << 32)
+                                                        + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy_adr]))[24]);
+            tantos_counter_memory[phy_adr].TxGoodByte =   ((unsigned long long) (((unsigned int *) &(tantos_counter_memory[phy_adr]))[27]) << 32)
+                                                        + ((unsigned long long)  ((unsigned int *) &(tantos_counter_memory[phy_adr]))[26]);
+            up(&phy->semaphore_switch);
             return 0;
         case TANTOS_COUNTER_RENEW_PORT_COUNTERS:
         case TANTOS_COUNTER_RENEW_ALL_COUNTERS:
@@ -554,7 +561,7 @@ void switch_dump_adm6996(cpphy_mdio_t *mdio __attribute__ ((unused))) {
     for(i = 0x280; i <= 0x288; i++) PRINT_REGISTER(i);
 
 #if 0
-    down_interruptible(&mdio->semaphore_switch);
+    down_interruptible(&phy->semaphore_switch);
     for(i = 0; i < 4; i++) { /* Search through all four possible FIDs */
         unsigned short ATS5;
 
@@ -603,7 +610,7 @@ void switch_dump_adm6996(cpphy_mdio_t *mdio __attribute__ ((unused))) {
             }
         } while(((ATS5 & ADM_ATS5_RSLT_MASK) >> ADM_ATS5_RSLT_SHIFT) == TANTOS_MACTABLE_RESULT_OK);
     }
-    up(&mdio->semaphore_switch);
+    up(&phy->semaphore_switch);
 #endif /*--- #if 0 ---*/
 }
 
@@ -611,7 +618,8 @@ void switch_dump_adm6996(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void switch_dump_tantos(cpphy_mdio_t *mdio __attribute__ ((unused))) {
-    unsigned char phy;
+    unsigned char phy_adr;
+    phy_global_t *phy = &cpmac_global.phy[0]; /* FIXME */
 
     if(mdio->switch_dump_value == 1) { /* Register dump */
         unsigned short reg;
@@ -628,19 +636,19 @@ void switch_dump_tantos(cpphy_mdio_t *mdio __attribute__ ((unused))) {
         }
         for(reg = 0xe0; reg <= 0x122; reg++) PRINT_REGISTER(reg);
         DEB_SUPPORT("Additional register dump:\n");
-        for(phy = 0; phy < 7; phy++) {
-            DEB_SUPPORT("  For PHY %u\n", phy);
+        for(phy_adr = 0; phy_adr < 7; phy_adr++) {
+            DEB_SUPPORT("  For PHY %u\n", phy_adr);
             for(reg = 0x00; reg < 0x18; reg++) {
-                DEB_SUPPORT("    Reg %3x = %4x\n", reg, tantos_phy_access(mdio, TANTOS_MIIAC_READ, ((unsigned short *) tantos_phys) + reg, (phy), 0));
+                DEB_SUPPORT("    Reg %3x = %4x\n", reg, tantos_phy_access(mdio, TANTOS_MIIAC_READ, ((unsigned short *) tantos_phys) + reg, (phy_adr), 0));
             }
-            tantos_counter_access(mdio, TANTOS_COUNTER_READ_ALL, phy, 0);
+            tantos_counter_access(mdio, TANTOS_COUNTER_READ_ALL, phy_adr, 0);
             for(reg = 0x00; reg <= 0x27; reg++) {
-                DEB_SUPPORT("    Counter %3x = %4x\n", reg, ((unsigned int *) &(tantos_counter_memory[phy]))[reg]);
+                DEB_SUPPORT("    Counter %3x = %4x\n", reg, ((unsigned int *) &(tantos_counter_memory[phy_adr]))[reg]);
             }
         }
     } else if(mdio->switch_dump_value == 2) { /* MAC Hash table */
         unsigned char FID;
-        if(down_interruptible(&mdio->semaphore_switch) != 0) {
+        if(down_interruptible(&phy->semaphore_switch) != 0) {
             DEB_WARN("[%s] Semaphore interrupted!\n", __FUNCTION__);
             return;
         }
@@ -687,7 +695,7 @@ void switch_dump_tantos(cpphy_mdio_t *mdio __attribute__ ((unused))) {
                 }
             } while(tantos_switch->ATS5.RSLT == TANTOS_MACTABLE_RESULT_OK);
         }
-        up(&mdio->semaphore_switch);
+        up(&phy->semaphore_switch);
     } else if(mdio->switch_dump_value == 3) { /* Counter dump */
         /* TODO */
     } else { /* Unknown, probably everything */
@@ -702,15 +710,30 @@ void switch_dump_tantos(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned long switch_dump(cpphy_mdio_t *mdio) {
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+void switch_dump_tantos_ar9(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+    unsigned int i;
+
+    DEB_SUPPORT("Registerdump AR9 Tantos\n");
+    for(i = 0; i <= 0x1b4; i += 4) {
+        DEB_SUPPORT("    Register %#x = %#08x\n", 
+                    i,
+                    IFX_REG_R32((volatile unsigned int *) (IFX_AR9_ETH_REG_BASE + i)));
+    }
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned long switch_dump(void) {
+    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio; /* FIXME */
+#   if defined(CONFIG_MIPS_OHIO)
     unsigned int i;
 
     DEB_SUPPORT("Registerdump CPMAC SANGAM/OHIO\n");
     for(i = 0; i <= 0x28c; i += 4) {
         DEB_SUPPORT("CPMAC Register 0x%x = 0x%x\n", i, *((volatile unsigned int *) (mdio->cpmac_priv->owner->base_addr + i)));
     }
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     DEB_SUPPORT("Registerdump CPMAC UR8\n");
     DEB_SUPPORT("    ID_VER             = %#x\n", mdio->cpmac_priv->CPGMAC_F->ID_VER);
     DEB_SUPPORT("    MAC_IN_VECTOR      = %#x\n", mdio->cpmac_priv->CPGMAC_F->MAC_IN_VECTOR);
@@ -861,7 +884,7 @@ unsigned long switch_dump(cpphy_mdio_t *mdio) {
 #   endif /*--- #elif defined(CONFIG_ARCH_PUMA5) ---*/
     DEB_SUPPORT("\n");
 
-    if(cpmac_global.global_power == CPPHY_POWER_GLOBAL_NONE) {
+    if(cpmac_global.power.global == CPPHY_POWER_GLOBAL_NONE) {
         cpphy_switch_status(mdio);
 
         if(mdio->f->switch_dump != NULL) {
@@ -876,36 +899,37 @@ unsigned long switch_dump(cpphy_mdio_t *mdio) {
         DEB_SUPPORT("Global power setting used. Doing no switch dump.\n");
     }
     mdio->switch_dump_value = 0;
-    cpphy_mgmt_work_del(mdio, CPMAC_WORK_SWITCH_DUMP);
+    cpphy_mgmt_work_del(CPMAC_WORK_SWITCH_DUMP);
     return 0;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void adm_generic_init(cpphy_mdio_t *mdio) {
+static void adm_generic_init(phy_number_t phy_number) {
     unsigned int i;
+    phy_global_t *phy = &cpmac_global.phy[phy_number];
 
     for(i = 0; i < NUMBER_OF_SERIAL_REGISTERS; i++) {
         serial_register[i] = 0;
     }
-    init_MUTEX(&mdio->semaphore_switch);
-    mdio->state = CPPHY_MDIO_ST_LINKED;
-    if(mdio->f->check_link)
-        mdio->f->check_link(mdio);
+    init_MUTEX(&cpmac_global.phy[phy_number].semaphore_switch);
+    cpmac_global.cpphy[0].mdio.state = CPPHY_MDIO_ST_LINKED; /* FIXME */
+    if(phy->f->check_link)
+        phy->f->check_link(phy_number);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void adm_adm6996xc_init(cpphy_mdio_t *mdio) {
+void adm_adm6996xc_init(phy_number_t phy_number) {
     DEB_INFOTRC("[%s]\n", __FUNCTION__);
 
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_OHIO)
     adm_gpio_finit();
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
-    adm_generic_init(mdio);
+    adm_generic_init(phy_number);
 
     /* TODO: Would we benefit? Or is this workqueue variant better anyway? */
 #   if 0
@@ -932,17 +956,18 @@ void adm_adm6996xc_init(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void adm_tantos_init(cpphy_mdio_t *mdio) {
+void adm_tantos_init(phy_number_t phy_number) {
     unsigned short i;
+    cpphy_mdio_t *mdio = &cpmac_global.cpphy[cpmac_global.phy[phy_number].instance].mdio; /* FIXME */
 
     DEB_INFOTRC("[%s]\n", __FUNCTION__);
 
     /* "Normal" switch with 16 bit access and hardware mdio */
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_OHIO)
     adm_gpio_finit();
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
-    adm_generic_init(mdio);
+    adm_generic_init(phy_number);
 
     adm_write(mdio, 0xa1, 0x4);
     adm_write(mdio, 0xf5, 0x777);
@@ -989,9 +1014,9 @@ void adm_init(cpphy_mdio_t *mdio) {
       )         ) {
         DEB_INFO("switch works in read only 32 bit mode\n");
         mdio->Mode &= ~CPPHY_SWITCH_MODE_WRITE;
-#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+#       if defined(CONFIG_MIPS_OHIO)
         adm_gpio_init();
-#       endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#       endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
         if(mdio->f->check_link)
             mdio->f->check_link(mdio);
         return;
@@ -1002,20 +1027,20 @@ void adm_init(cpphy_mdio_t *mdio) {
                 )
       ) {
         DEB_INFO("switch works in read/write 32 bit mode\n");
-#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+#       if defined(CONFIG_MIPS_OHIO)
         adm_gpio_init();
-#       endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#       endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
     } else {
         /* "Normal" switch with 16 bit access and hardware mdio */
-#       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+#       if defined(CONFIG_MIPS_OHIO)
         adm_gpio_finit();
-#       endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#       endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
         mdio->Mode |= CPPHY_SWITCH_MODE_16BIT;
         DEB_INFO("switch is in 16bit Mode\n");
     }
 
     /* Check the kind of switch */
-    init_MUTEX(&mdio->semaphore_switch);
+    init_MUTEX(&phy->semaphore_switch);
     if(   (ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_ID2) == 0x0007) 
        && (ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_ID)  == 0x1022)) {
         DEB_INFOTRC("Identified ADM6996LC switch\n");
@@ -1107,15 +1132,9 @@ unsigned int adm_6996xc_check_link(cpphy_mdio_t *mdio) {
     linked |= ((adm_status & ADM_LC_STATUS0_PORT1_LINKUP) ? 1 : 0) << 1;
     cpmac_global.event_data.port[0].link       = ((adm_status & ADM_LC_STATUS0_PORT0_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[0].speed100   = ((adm_status & ADM_LC_STATUS0_PORT0_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[0].speed      =   (adm_status & ADM_LC_STATUS0_PORT0_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[0].fullduplex = ((adm_status & ADM_LC_STATUS0_PORT0_DUPLEX) ? 1 : 0);
     cpmac_global.event_data.port[1].link       = ((adm_status & ADM_LC_STATUS0_PORT1_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[1].speed100   = ((adm_status & ADM_LC_STATUS0_PORT1_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[1].speed      =   (adm_status & ADM_LC_STATUS0_PORT1_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[1].fullduplex = ((adm_status & ADM_LC_STATUS0_PORT1_DUPLEX) ? 1 : 0);
     adm_status = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_STATUS1);
     linked |= ((adm_status & ADM_LC_STATUS1_PORT2_LINKUP) ? 1 : 0) << 2;
@@ -1123,39 +1142,27 @@ unsigned int adm_6996xc_check_link(cpphy_mdio_t *mdio) {
     linked |= ((adm_status & ADM_LC_STATUS1_PORT4_LINKUP) ? 1 : 0) << 4;
     cpmac_global.event_data.port[2].link       = ((adm_status & ADM_LC_STATUS1_PORT2_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[2].speed100   = ((adm_status & ADM_LC_STATUS1_PORT2_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[2].speed      =   (adm_status & ADM_LC_STATUS1_PORT2_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[2].fullduplex = ((adm_status & ADM_LC_STATUS1_PORT2_DUPLEX) ? 1 : 0);
     cpmac_global.event_data.port[3].link       = ((adm_status & ADM_LC_STATUS1_PORT3_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[3].speed100   = ((adm_status & ADM_LC_STATUS1_PORT3_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[3].speed      =   (adm_status & ADM_LC_STATUS1_PORT3_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[3].fullduplex = ((adm_status & ADM_LC_STATUS1_PORT3_DUPLEX) ? 1 : 0);
     cpmac_global.event_data.port[4].link       = ((adm_status & ADM_LC_STATUS1_PORT4_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[4].speed100   = ((adm_status & ADM_LC_STATUS1_PORT4_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[4].speed      =   (adm_status & ADM_LC_STATUS1_PORT4_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[4].fullduplex = ((adm_status & ADM_LC_STATUS1_PORT4_DUPLEX) ? 1 : 0);
     adm_status = ADM_GET_EEPROM_REG(mdio, REG_ADM_LC_STATUS2);
     linked |= ((adm_status & ADM_LC_STATUS2_PORT5_LINKUP) ? 1 : 0) << 5;
     cpmac_global.event_data.port[5].link       = ((adm_status & ADM_LC_STATUS2_PORT5_LINKUP) ? 1 : 0);
     cpmac_global.event_data.port[5].speed100   = ((adm_status & ADM_LC_STATUS2_PORT5_SPEED) ? 1 : 0);
-    cpmac_global.event_data.port[5].speed      =   (adm_status & ADM_LC_STATUS2_PORT5_SPEED)
-                                                 ? avm_event_ethernet_speed_100M
-                                                 : avm_event_ethernet_speed_10M;
     cpmac_global.event_data.port[5].fullduplex = ((adm_status & ADM_LC_STATUS2_PORT5_DUPLEX) ? 1 : 0);
 
-    if(mdio->linked != linked) {
-        mdio->linked = linked;
+    if(cpmac_global.linked != linked) {
+        cpmac_global.linked = linked;
         cpmac_main_event_update();
     }
 
-    mdio->linked = linked;
+    cpmac_global.linked = linked;
 
-    return mdio->linked;
+    return cpmac_global.linked;
 }
 
 
@@ -1176,23 +1183,20 @@ unsigned int adm_tantos_check_link(cpphy_mdio_t *mdio) {
         if(port < 5) {
             cpmac_global.event_data.port[port].link = tantos_ports->port[port].PS.link;
             cpmac_global.event_data.port[port].speed100 = tantos_ports->port[port].PS.speed;
-            cpmac_global.event_data.port[port].speed =   tantos_ports->port[port].PS.speed
-                                                       ? avm_event_ethernet_speed_100M
-                                                       : avm_event_ethernet_speed_10M;
             cpmac_global.event_data.port[port].fullduplex = tantos_ports->port[port].PS.duplex;
         }
     }
     /* All ports except the CPU port */
     linked &= 0x05f;
 
-    if(mdio->linked != linked) {
-        mdio->linked = linked;
+    if(cpmac_global.linked != linked) {
+        cpmac_global.linked = linked;
         cpmac_main_event_update();
     }
 
-    mdio->linked = linked;
+    cpmac_global.linked = linked;
 
-    return mdio->linked;
+    return cpmac_global.linked;
 }
 
 
@@ -1273,6 +1277,19 @@ void adm_switch_wan_keep_tagging_adm6996(cpphy_mdio_t *mdio, unsigned char port)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+void adm_switch_wan_keep_tagging_ar8x16(cpphy_mdio_t *mdio, unsigned char port) {
+    unsigned int RegData;
+
+    RegData = ar8216_mdio_read32((port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET);
+    RegData &= ~(3u << 8); /* Delete VLAN status */
+    if(!mdio->switch_status.port[port].keep_tag_outgoing)
+        RegData |= ATH_PORT_CTRL_EG_VLAN_MODE(1);
+    ar8216_mdio_write32((port + 1) * AR8216_PORT0_CONTROL_BASIS + AR8216_PORT_CONTROL_OFFSET, RegData);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 unsigned long adm_set_wan_keep_tagging(cpphy_mdio_t *mdio) {
     struct avm_switch_struct *status = &(mdio->switch_status);
     unsigned char port;
@@ -1280,7 +1297,7 @@ unsigned long adm_set_wan_keep_tagging(cpphy_mdio_t *mdio) {
     assert(mdio != NULL);
     port = mdio->switch_config.wanport;
     assert(port < 6); /* The ADM6996xC have a maximum of six ports */
-    cpphy_mgmt_work_del(mdio, CPMAC_WORK_TOGGLE_VLAN);
+    cpphy_mgmt_work_del(CPMAC_WORK_TOGGLE_VLAN);
     if(status->port[port].keep_tag_outgoing == mdio->wan_tagging_enable) {
         DEB_WARN("[%s] Already correct setting: %stagged\n", __FUNCTION__,
                  mdio->wan_tagging_enable ? "" : "un");
@@ -1296,20 +1313,21 @@ unsigned long adm_set_wan_keep_tagging(cpphy_mdio_t *mdio) {
         DEB_INFO("Configured wan keep_tagging to %d\n", mdio->wan_tagging_enable);
     }
 
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
     cpphy_if_data_from_queues(mdio->cpmac_priv->cppi);
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
     return 0;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned long adm_set_mode_pppoa_work(cpphy_mdio_t *mdio) {
+static unsigned long adm_set_mode_pppoa_work(void) {
+    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
     t_cpphy_switch_config *config = &(mdio->switch_config);
     unsigned char wanport = mdio->switch_predefined_configs[config->user_given_config.cpmac_mode].wanport;
 
-    cpphy_mgmt_work_del(mdio, CPMAC_WORK_TOGGLE_PPPOA);
+    cpphy_mgmt_work_del(CPMAC_WORK_TOGGLE_PPPOA);
     tasklet_disable(&mdio->cpmac_priv->tasklet);
 
     DEB_INFOTRC("[%s] %sabling PPPoA\n", __FUNCTION__, mdio->mode_pppoa ? "En" : "Dis");
@@ -1346,7 +1364,7 @@ cpmac_err_t adm_set_mode_pppoa(cpphy_mdio_t *mdio, unsigned int enable_pppoa) {
 
     mdio->mode_pppoa = enable_pppoa ? 1 : 0;
     DEB_INFOTRC("[%s] Enqueue %sabling PPPoA\n", __FUNCTION__, mdio->mode_pppoa ? "en" : "dis");
-    cpphy_mgmt_work_add(mdio, CPMAC_WORK_TOGGLE_PPPOA, adm_set_mode_pppoa_work, 0);
+    cpphy_mgmt_work_add(CPMAC_WORK_TOGGLE_PPPOA, adm_set_mode_pppoa_work, 0);
 
     return CPMAC_ERR_NOERR;
 }
@@ -2521,7 +2539,6 @@ void cpphy_adm_update_hw_status(cpphy_mdio_t *mdio, struct net_device_stats *sta
     stats->tx_errors = stats->rx_errors;
 }
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned short vid) {
@@ -2529,24 +2546,12 @@ cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned
     t_cpphy_switch_config *switch_config = &mdio->switch_config;
     unsigned char wanport = switch_config->wanport;
     unsigned short tagged_portset;
-    unsigned char use_tag_incoming = (vid == 0) ? 0 : 1;
-
-    DEB_INFOTRC("[%s] Asked to add port %u to WAN for VLAN ID %u (%#x)\n",
-                __FUNCTION__, port, vid, vid);
 
     /* Check port */
     if(port > 3) {
         DEB_ERR("[%s] Illegal port %u given\n", __FUNCTION__, port);
         return CPMAC_ERR_EXCEEDS_LIMIT;
     }
-    port += switch_config->external_port_offset;
-
-    if(port >= AVM_CPMAC_MAX_PORTS) {
-        DEB_ERR("[%s] Port + port offset exceeds limit! (%u >= %u)\n", 
-                __FUNCTION__, port, AVM_CPMAC_MAX_PORTS);
-        return CPMAC_ERR_EXCEEDS_LIMIT;
-    }
-    
     /* This function is only intended for a kind of ATA mode */
     if(wanport == 0xff) {
         DEB_ERR("[%s] No WAN port defined!\n", __FUNCTION__);
@@ -2588,14 +2593,11 @@ cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned
 
         /* Group should include more than two ports */
         for(bit = 0; bit < 16; bit++) {
-            if(switch_config->vidgroup[group].portset & (1 << bit))
+            if(switch_config->vidgroup[group].portset & (1 << port))
                 count++;
         }
-        if(count < 3) {
-            DEB_INFOTRC("[%s] Not removing port from portset %#x, because only one port would be left!\n",
-                        __FUNCTION__, switch_config->vidgroup[group].portset);
+        if(count < 3)
             continue;
-        }
 
         /* Remove port from portmasks */
         switch_config->vidgroup[group].portset  &= ~(1 << port);
@@ -2620,22 +2622,129 @@ cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned
                                switch_config->vidgroup[found].port_in, 
                                switch_config->vidgroup[found].FID, 0);
 
-
     /* Change default VID for the given port */
-    DEB_INFOTRC("[%s] Setting default VID %u for port %u\n", __FUNCTION__, vid, port);
     switch_config->port[port].vid = vid;
     switch_config->port[port].keep_tag_outgoing = 0;
-    switch_config->port[port].use_tag_incoming = use_tag_incoming;
-
-    for(port = 0; port < switch_config->ports; port++) {
-        unsigned short portset;
-        vid     = switch_config->port[port].vid;
-        group   = switch_config->map_vid_to_group[vid];
-        portset = switch_config->vidgroup[group].portset;
-        switch_config->port[port].port_vlan_mask = portset;
-    }
-    mdio->f->config_ports(mdio);
+    DEB_TRC("[%s] Setting default VID %u for port %u\n", __FUNCTION__, vid, port);
+    adm_tantos_config_ports(mdio);
 
     return CPMAC_ERR_NOERR;
 }
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void adm_tantos_ar9_vlan_clear(cpphy_mdio_t *mdio) {
+    unsigned short group;
+    ifx_ar9_eth_vlan_fltx_t filter;
+
+    filter.Register = 0;
+    filter.Bits.M = 0x7;
+    filter.Bits.VID = 1;
+
+    mdio->switch_config.enable_vlan = 0;
+    for(group = 0; group < mdio->switch_config.max_vid_groups; group++) {
+        IFX_REG_W32(filter.Register, IFX_AR9_ETH_VLAN_FLT0 + group);
+        DEB_INFOTRC("[%s] Clearing group %u\n", __FUNCTION__, group);
+    }
+};
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Configure VLAN group for TANTOS AR9                                                      *
+\*------------------------------------------------------------------------------------------*/
+void adm_tantos_ar9_config_vlan_group(cpphy_mdio_t   *mdio,
+                                      unsigned short  vid,
+                                      unsigned short  portset,
+                                      unsigned short  tagged_portset,
+                                      unsigned char   port,
+                                      unsigned char   FID,
+                                      unsigned char   use_as_default) {
+    unsigned short group;
+    t_cpphy_switch_config *switch_config  = &mdio->switch_config;
+    ifx_ar9_eth_vlan_fltx_t filter;
+
+    if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE))
+        return; /*--- CPMAC_ERR_NO_VLAN_POSSIBLE; ---*/
+
+    group = cpphy_tantos_get_vid_group(mdio);
+    assert(group < 16); /* Tantos has 16 VID groups */
+    switch_config->vidgroup[group].vid = vid;
+    switch_config->vidgroup[group].portset = portset;
+    switch_config->vidgroup[group].port_in = port;
+    switch_config->vidgroup[group].FID = FID;
+    switch_config->map_vid_to_group[vid] = group;
+
+    filter.Bits.VV = 1;
+    filter.Bits.FID = FID;
+    filter.Bits.VID = vid;
+    filter.Bits.M = portset;
+    filter.Bits.TM = tagged_portset;
+
+    IFX_REG_W32(filter.Register, IFX_AR9_ETH_VLAN_FLT0 + group);
+
+    DEB_INFOTRC("[%s] Assign VLAN group %#x: VID %#x (%u) FID %u target %#x tagged %#x port_in %u\n", 
+                __FUNCTION__,
+                group, vid, vid, FID, portset, tagged_portset, port);
+
+    /* Set the default VID */
+    if(use_as_default) {
+        ifx_ar9_eth_px_vlan_t reg;
+        reg.Register = IFX_REG_R32(IFX_AR9_ETH_P0_VLAN + port);
+        reg.Bits.PVID = mdio->switch_status.port[port].vid;
+        IFX_REG_W32(reg.Register, IFX_AR9_ETH_P0_VLAN + port);
+        DEB_INFOTRC("[%s] Mapping VID %#x (%u) to port %u\n", __FUNCTION__, vid, vid, port);
+    }
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Configure ports on the AR9 Tantos switch                                                 *
+\*------------------------------------------------------------------------------------------*/
+void adm_tantos_ar9_config_ports(cpphy_mdio_t *mdio) {
+    t_cpphy_switch_config *switch_config = &mdio->switch_config;
+    unsigned int port;
+    ifx_ar9_eth_px_vlan_t reg;
+
+    if(!(mdio->Mode & CPPHY_SWITCH_MODE_WRITE))
+        return; /*--- CPMAC_ERR_NO_VLAN_POSSIBLE; ---*/
+
+    for(port = 0; port < switch_config->ports; port++) {
+        reg.Register = IFX_REG_R32(IFX_AR9_ETH_P0_CTL + port);
+        reg.Register &= ~PX_CTL_BYPASS;
+        IFX_REG_W32(reg.Register, IFX_AR9_ETH_P0_CTL + port);
+
+        /* Set the default VID */
+        reg.Register = IFX_REG_R32(IFX_AR9_ETH_P0_VLAN + port);
+        reg.Bits.TBVE = 1;
+        reg.Bits.PVID = mdio->switch_config.port[port].vid;
+        reg.Bits.DVPM = mdio->switch_config.port[port].port_vlan_mask;
+        IFX_REG_W32(reg.Register, IFX_AR9_ETH_P0_VLAN + port);
+        DEB_INFOTRC("Configure port %u with VID %#x %stagged\n",
+                    port,
+                    mdio->switch_config.port[port].vid,
+                    mdio->switch_config.port[port].keep_tag_outgoing ? "" : "un");
+    }
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if 0
+void adm_switch_port_power_tantos_ar9(cpphy_mdio_t *mdio, 
+                                      unsigned char port, 
+                                      unsigned char power_on) {
+    unsigned short value;
+
+    assert(port < AVM_CPMAC_MAX_PORTS); /* To ease Klocwork checking */
+
+    /* TODO Power down Tantos ports */
+    /*--- value =   ADM_PHY_CONTROL_DPLX ---*/
+            /*--- | ADM_PHY_CONTROL_ANEN ---*/
+            /*--- | ADM_PHY_CONTROL_SPEED_LSB ---*/
+            /*--- | (power_on ? ADM_PHY_CONTROL_RST : ADM_PHY_CONTROL_PDN); ---*/
+    /*--- ADM_TANTOS_PHY_PUT(mdio, port, tantos_phys->CR, value); ---*/
+}
+#endif /*--- #if 0 ---*/
+
 

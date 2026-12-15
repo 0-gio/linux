@@ -785,6 +785,7 @@ extern int32_t ifx_ppa_hook_get_qos_qnum( uint32_t portid, uint32_t flag);
 /*! 
     \brief This is to get the mib counter on specified port and queueid
     \param[in] portid the physical port id which support qos queue
+    \param[in] queueid the queue id for the mib 
     \param[out] mib the buffer to store qos mib
     \param[in] flag reserved for future
     \return returns the queue number supported on this port.  
@@ -800,7 +801,7 @@ extern int32_t ifx_ppa_hook_get_qos_mib( uint32_t portid, uint32_t queueid, PPA_
 /*!  
     \brief This is to eanble/disable Rate Shaping feature
     \param[in] portid the phisical port id which support qos queue
-    \param[in] enabled 1:enable 0: disable
+    \param[in] enable 1:enable 0: disable
     \param[in] flag reserved for future
     \return The return value can be any one of the following:  \n
                - IFX_SUCCESS on success \n
@@ -815,7 +816,7 @@ extern int32_t ifx_ppa_hook_set_ctrl_qos_rate( uint32_t portid, uint32_t enable,
 /*!  
     \brief This is to get Rate Shaping feature status: enabled or disabled
     \param[in] portid the phisical port id which support qos queue
-    \param[out] enabled buffer to store status: 1:enable 0: disable
+    \param[out] enable buffer to store status: 1:enable 0: disable
     \param[in] flag reserved for future
     \return The return value can be any one of the following:  \n
                - IFX_SUCCESS on success \n
@@ -883,7 +884,7 @@ extern int32_t ifx_ppa_hook_reset_qos_rate( uint32_t portid, uint32_t queueid, u
 /*!  
     \brief This is to eanble/disable WFQ feature
     \param[in] portid the phisical port id which support qos queue
-    \param[in] enabled 1:enable 0: disable
+    \param[in] enable 1:enable 0: disable
     \param[in] flag reserved for future
     \return The return value can be any one of the following:  \n
                - IFX_SUCCESS on success \n
@@ -898,7 +899,7 @@ extern int32_t ifx_ppa_hook_set_ctrl_qos_wfq( uint32_t portid, uint32_t enable, 
 /*!  
     \brief This is to get WFQ feature status: enabled or disabled
     \param[in] portid the phisical port id which support qos queue
-    \param[out] enabled 1:enable 0: disable
+    \param[out] enable 1:enable 0: disable
     \param[in] flag reserved for future
     \return The return value can be any one of the following:  \n
                - IFX_SUCCESS on success \n
@@ -1055,6 +1056,35 @@ extern int32_t (*ifx_ppa_hook_quick_del_multifield_flow)( int32_t index, uint32_
 extern int32_t ifx_ppa_hook_quick_del_multifield_flow( int32_t index, uint32_t flag);
 #endif //end of NO_DOXY
 #endif //end of CONFIG_IFX_PPA_API_MFE
+
+/*!
+    \brief This is to get dsl mib counter
+    \param[out] mib the buffer to store dsl mib
+    \param[in/out] flag reserved for future
+    \return int32_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+*/
+#ifdef NO_DOXY
+extern int32_t (*ifx_ppa_hook_get_dsl_mib)( PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
+#else
+extern int32_t ifx_ppa_hook_get_dsl_mib(PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
+#endif //end of NO_DOXY
+
+/*!
+    \brief This is to get port mib counter
+    \param[out] mib the buffer to store dsl mib
+    \param[in/out] flag reserved for future
+    \return int32_t, The return value can be any one of the following:  \n
+               IFX_SUCCESS on sucess \n
+               IFX_FAILURE on error
+*/
+#ifdef NO_DOXY
+extern int32_t (*ifx_ppa_hook_get_port_mib)( PPA_PORT_MIB *mib, uint32_t flag);
+#else
+extern int32_t ifx_ppa_hook_get_port_mib(PPA_PORT_MIB *mib, uint32_t flag);
+#endif //end of NO_DOXY
+
 #endif //end of __KERNEL__
 
 

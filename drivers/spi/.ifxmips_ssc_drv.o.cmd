@@ -1,0 +1,1 @@
+cmd_drivers/spi/ifxmips_ssc_drv.o := /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7322-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/spi/ifxmips_ssc_drv.o drivers/spi/ifxmips_ssc.o drivers/spi/ifxmips_ssc_pm.o 

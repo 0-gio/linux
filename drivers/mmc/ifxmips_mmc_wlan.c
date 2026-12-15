@@ -28,9 +28,9 @@
 #include <linux/timer.h>
 
 #include <asm/irq.h>
-#include <asm/ifx/ifx_mmc_wlan.h>
-#include <asm/ifx/ifx_pmu.h>
-#include <asm/ifx/ifx_dma_core.h>
+#include <ifx_mmc_wlan.h>
+#include <ifx_pmu.h>
+#include <ifx_dma_core.h>
 #include "ifxmips_mmc_reg.h"
 #if defined(CONFIG_DANUBE)
 #include "ifxmips_mmc_danube.h"

@@ -244,7 +244,7 @@ static void remove_block_head(struct xv_pool *pool,
 static void remove_block(struct xv_pool *pool, struct page *page, u32 offset,
 			struct block_header *block, u32 slindex)
 {
-	u32 flindex;
+	/*--- u32 flindex; ---*/
 	struct block_header *tmpblock;
 
 	if (pool->freelist[slindex].page == page
@@ -253,7 +253,7 @@ static void remove_block(struct xv_pool *pool, struct page *page, u32 offset,
 		return;
 	}
 
-	flindex = slindex / BITS_PER_LONG;
+	/*--- flindex = slindex / BITS_PER_LONG; ---*/
 
 	if (block->link.prev_page) {
 		tmpblock = get_ptr_atomic(block->link.prev_page,
