@@ -17,34 +17,6 @@
 
 #include "transparent.h"
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 18, 0)
-static inline size_t msg_data_left(struct msghdr *msg)
-{
-	size_t count = 0;
-	unsigned long iovlen;
-	struct iovec *iov;
-
-	for (iov = msg->msg_iov, iovlen = msg->msg_iovlen; iovlen > 0; iovlen--, iov++)
-		count += iov->iov_len;
-	return count;
-}
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-static inline size_t msg_data_left(struct msghdr *msg)
-{
-	return iov_iter_count(&msg->msg_iter);
-}
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-#	define sock_sendmsg(sock, msg)	\
-		sock_sendmsg(sock, msg, msg_data_left(msg))
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0)
-#	define sock_recvmsg(sock, msg, flags)	\
-		sock_recvmsg(sock, msg, msg_data_left(msg), flags)
-#endif
-
 /*--- #define TRANSP_DEBUG ---*/
 /*--- #define CA_PRINTF printk ---*/
 
@@ -95,7 +67,7 @@ static void Flush(struct socket *sock)
 		msg.msg_flags    = MSG_DONTWAIT;
 		
 		oldfs = get_fs(); set_fs(KERNEL_DS);
-		len = sock_recvmsg(sock,&msg,MSG_DONTWAIT);
+		len = sock_recvmsg(sock,&msg,128,MSG_DONTWAIT);
 		set_fs(oldfs);
 	}
 }
@@ -130,7 +102,7 @@ static void Read(struct socket *sock, unsigned char* buffer, unsigned *length, i
 	msg.msg_flags    = MSG_DONTWAIT;
 
 	oldfs = get_fs(); set_fs(KERNEL_DS);
-	*length = sock_recvmsg(sock,&msg,wait ? 0 : MSG_DONTWAIT);
+	*length = sock_recvmsg(sock,&msg,*length,wait ? 0 : MSG_DONTWAIT);
 	set_fs(oldfs);
 }
 
@@ -162,7 +134,11 @@ static unsigned int Write(struct socket *sock, unsigned char* buffer, unsigned l
 	msg.msg_flags    = wait ? 0 : MSG_DONTWAIT;
 
 	oldfs = get_fs(); set_fs(KERNEL_DS);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	length = sock_sendmsg(sock, &msg, length);
+#else
 	length = sock_sendmsg(sock, &msg);
+#endif
 	set_fs(oldfs);
 	return length;
 }
@@ -240,11 +216,19 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 			}
 #endif
 			/* If the connection is lost, remove from queue */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
+			if ((MainSocket->sk->state != TCP_ESTABLISHED
+				 /*&& MainSocket->sk->state != TCP_CLOSE_WAIT */) ||
+				(exit_transp) || ((transp_open) && (close_transp))
+				/*--- || signal_pending (current) ---*/
+				)
+#else
 			if ((MainSocket->sk->sk_state != TCP_ESTABLISHED
 				 /*&& MainSocket->sk->sk_state != TCP_CLOSE_WAIT */) ||
 				(exit_transp) || ((transp_open) && (close_transp))
 				/*--- || signal_pending (current) ---*/
 				)
+#endif
 			{
 #if defined(TRANSP_DEBUG)
 				CA_PRINTF("E1Tx_Transparent(): socket %s\n",(transp_open) ? "close" : "lost");
@@ -325,7 +309,11 @@ unsigned int E1Tx_OpenTransparent(void) {
 		return 1;
 	}
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
+	if ((MainSocket == NULL) || (MainSocket->sk==NULL) || (MainSocket->sk->state != TCP_ESTABLISHED)) {
+#else
 	if ((MainSocket == NULL) || (MainSocket->sk==NULL) || (MainSocket->sk->sk_state != TCP_ESTABLISHED)) {
+#endif
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("E1Tx_OpenTransparent(): Error no socket open\n");
 #endif
@@ -371,7 +359,11 @@ EXPORT_SYMBOL(E1Tx_CloseTransparent);
 unsigned int E1Tx_SendTransparent(unsigned char *Buffer, unsigned int BufferLength) {
 	int len;
 	pcmlink_ul_assert_on_yield_context();
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
+	if ((close_transp) || (MainSocket == NULL) || (MainSocket->sk==NULL) || (MainSocket->sk->state != TCP_ESTABLISHED)) {
+#else
 	if ((close_transp) || (MainSocket == NULL) || (MainSocket->sk==NULL) || (MainSocket->sk->sk_state != TCP_ESTABLISHED)) {
+#endif
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("E1Tx_SendTransparent(): MainSocket == NULL (%u bytes)\n", BufferLength);
 #endif

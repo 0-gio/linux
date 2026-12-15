@@ -1,6 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2014-2019 AVM GmbH <fritzbox_info@avm.de> */
-
+/**
+ *
+ *   Copyright (C) 2014 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
 #if defined(__KERNEL__)
 #include <linux/module.h>
 #include <linux/version.h>
@@ -20,7 +35,7 @@
 #include <linux/printk.h>
 #include <linux/kthread.h>
 #include <linux/types.h>
-#include <linux/slab.h>
+#include<linux/slab.h>
 
 #include "avm_sammel.h"
 #include "avm_event.h"
@@ -40,12 +55,12 @@
 
 #include <linux/avm_event.h>
 #include <asm/atomic.h>
-#endif /*--- #if defined(__KERNEL__) ---*/
+#endif/*--- #if defined(__KERNEL__) ---*/
 
 /*--- #include <linux/avm_event.h> ---*/
 //#undef DEBUG_SAMMEL
 /*--- #define AVM_EVENT_DEBUG ---*/
-// clang-format off
+
 #define EVENT_MSG_SIZE      512
 #define EVENT_QUEUE_LEN     64
 
@@ -70,7 +85,6 @@
 
 #define EVENT_WORK_BIT_RUN          0
 #define EVENT_WORK_RUN              (1 << EVENT_WORK_BIT_RUN)
-// clang-format on
 
 /**
  * fuer node_event_established_callback()
@@ -89,7 +103,7 @@ struct event_queue {
 	volatile __be32 write_curr;
 	volatile __be32 read_curr;
 	volatile struct avm_event_message buff[EVENT_QUEUE_LEN];
-} __attribute__((packed));
+} __attribute__ ((packed));
 
 /**
  */
@@ -128,8 +142,7 @@ enum node_state {
 /**
  */
 struct _node_establish_cb {
-	void (*event_established_cb)(void *context, unsigned int param1,
-				     unsigned int param2);
+	void (*event_established_cb) (void *context, unsigned int param1, unsigned int param2);
 	void *context;
 	unsigned int param1;
 	unsigned int param2;
@@ -164,19 +177,19 @@ static struct _event_node_ctrl {
 
 static void event_node_trigger(struct _event_node_ctrl *pctrl);
 
-#define DBG_ERR(args...) pr_err("[avm_event_node]" args)
+#define DBG_ERR(args...)     pr_err("[avm_event_node]" args)
 /*--- #define AVM_EVENT_NODE_DEBUG ---*/
 #if defined(AVM_EVENT_NODE_DEBUG)
-#define DBG_WARN(args...) pr_warn("[avm_event_node]" args)
-#define DBG_NOTE(args...) pr_notice("[avm_event_node]" args)
-#define DBG_INFO(args...) pr_info("[avm_event_node]" args)
-#define DBG_TRACE(args...) pr_info("[avm_event_node]" args)
-#else /*--- #if defined(AVM_EVENT_NODE_DEBUG) ---*/
+#define DBG_WARN(args...)    pr_warn("[avm_event_node]" args)
+#define DBG_NOTE(args...)    pr_notice("[avm_event_node]" args)
+#define DBG_INFO(args...)    pr_info("[avm_event_node]" args)
+#define DBG_TRACE(args...)   pr_info("[avm_event_node]" args)
+#else/*--- #if defined(AVM_EVENT_NODE_DEBUG) ---*/
 #define DBG_WARN(args...)
 #define DBG_NOTE(args...)
 #define DBG_INFO(args...)
 #define DBG_TRACE(args...)
-#endif /*--- #else ---*/ /*--- #if defined(AVM_EVENT_NODE_DEBUG) ---*/
+#endif	/*--- #else ---*/	       /*--- #if defined(AVM_EVENT_NODE_DEBUG) ---*/
 
 /**
  */
@@ -222,9 +235,8 @@ static void flush_cache(void *addr, size_t len)
  */
 static int setup_sendqueue(struct node_queue_data *psend_queue)
 {
-	psend_queue->queue =
-		dma_alloc_coherent(NULL, sizeof(struct event_queue),
-				   &(psend_queue->phys_base), GFP_KERNEL);
+	psend_queue->queue = dma_alloc_coherent(NULL, sizeof(struct event_queue),
+						&(psend_queue->phys_base), GFP_KERNEL);
 
 	if (psend_queue->queue == NULL) {
 		DBG_ERR("[%s] Unable to allocate send queue.\n", __func__);
@@ -232,10 +244,8 @@ static int setup_sendqueue(struct node_queue_data *psend_queue)
 		return -ENOMEM;
 	}
 
-	DBG_ERR("[%s] virt: %p phys: %08lx\n", __func__, psend_queue->queue,
-		(unsigned long)psend_queue->phys_base);
-	DBG_ERR("[%s] queue: %p queue.buff[0]: %p\n", __func__,
-		psend_queue->queue, &(psend_queue->queue->buff[0]));
+	DBG_ERR("[%s] virt: %p phys: %08lx\n", __func__, psend_queue->queue, (unsigned long)psend_queue->phys_base);
+	DBG_ERR("[%s] queue: %p queue.buff[0]: %p\n", __func__, psend_queue->queue, &(psend_queue->queue->buff[0]));
 
 	spin_lock_init(&psend_queue->lock);
 	psend_queue->queue->queue_len = cpu_to_be32(EVENT_QUEUE_LEN);
@@ -280,8 +290,7 @@ static void free_sendqueue(struct node_queue_data *psend_queue)
 {
 	if (psend_queue->queue != NULL) {
 		dma_free_coherent(NULL, sizeof(struct event_queue),
-				  (void *)psend_queue->queue,
-				  psend_queue->phys_base);
+				  (void *)psend_queue->queue, psend_queue->phys_base);
 
 		psend_queue->queue = NULL;
 	}
@@ -290,41 +299,33 @@ static void free_sendqueue(struct node_queue_data *psend_queue)
 #if defined(REMOTE_EVENT_PUMA6_X86)
 extern struct resource *puma6_get_arm_ram(void);
 #endif
-static int setup_recvqueue(uint32_t queue_addr,
-			   struct node_queue_data *precv_queue)
+static int setup_recvqueue(uint32_t queue_addr, struct node_queue_data *precv_queue)
 {
 	resource_size_t size;
 
-	size = sizeof(
-		struct event_queue); // + EVENT_QUEUE_LEN * sizeof(struct avm_event_message);
+	size = sizeof(struct event_queue);	// + EVENT_QUEUE_LEN * sizeof(struct avm_event_message);
 
 #if defined(REMOTE_EVENT_PUMA7_ARM) || defined(REMOTE_EVENT_PUMA6_ARM)
-	precv_queue->io_region = request_mem_region((resource_size_t)queue_addr,
-						    size, "EventNodeQueue");
+	precv_queue->io_region = request_mem_region((resource_size_t) queue_addr, size, "EventNodeQueue");
 #elif defined(REMOTE_EVENT_PUMA6_X86)
 	precv_queue->io_region = puma6_get_arm_ram();
 #elif defined(REMOTE_EVENT_PUMA7_X86)
-	precv_queue->io_region =
-		NULL; //request_mem_region((resource_size_t) queue_addr, size, "ARM-RAM");      /*--- todo ? ---*/
+	precv_queue->io_region = NULL;	//request_mem_region((resource_size_t) queue_addr, size, "ARM-RAM");      /*--- todo ? ---*/
 #else
 	precv_queue->io_region = NULL;
 #endif
 
 	if (precv_queue->io_region == NULL) {
-		DBG_ERR("[%s] Unable to request_mem_region at Addr. 0x%x\n",
-			__func__, queue_addr);
+		DBG_ERR("[%s] Unable to request_mem_region at Addr. 0x%x\n", __func__, queue_addr);
 #if !defined(REMOTE_EVENT_PUMA7_X86)
 		return -EFAULT;
-#endif /*--- #if !defined(REMOTE_EVENT_PUMA7_X86)  ---*/
+#endif/*--- #if !defined(REMOTE_EVENT_PUMA7_X86)  ---*/
 	}
-	precv_queue->phys_base = (dma_addr_t)queue_addr;
-	precv_queue->queue =
-		(struct event_queue *)ioremap_nocache(queue_addr, size);
+	precv_queue->phys_base = (dma_addr_t) queue_addr;
+	precv_queue->queue = (struct event_queue *)ioremap_nocache(queue_addr, size);
 
-	DBG_INFO("[%s] virt: %p phys: %08x\n", __func__, precv_queue->queue,
-		 queue_addr);
-	DBG_INFO("[%s] queue: %p queue.buff[0]: %p\n", __func__,
-		 precv_queue->queue, &(precv_queue->queue->buff[0]));
+	DBG_INFO("[%s] virt: %p phys: %08x\n", __func__, precv_queue->queue, queue_addr);
+	DBG_INFO("[%s] queue: %p queue.buff[0]: %p\n", __func__, precv_queue->queue, &(precv_queue->queue->buff[0]));
 
 	if (precv_queue->queue == NULL) {
 		DBG_ERR("[%s] Unable to set up receive queue.\n", __func__);
@@ -335,9 +336,8 @@ static int setup_recvqueue(uint32_t queue_addr,
 	mb();
 
 	if (EVENT_QUEUE_LEN != be32_to_cpu(precv_queue->queue->queue_len)) {
-		DBG_ERR("[%s] Queue size mismatch. Expected: 0x%x, found: 0x%x\n",
-			__func__, EVENT_QUEUE_LEN,
-			be32_to_cpu(precv_queue->queue->queue_len));
+		DBG_ERR("[%s] Queue size mismatch. Expected: 0x%x, found: 0x%x\n", __func__,
+			EVENT_QUEUE_LEN, be32_to_cpu(precv_queue->queue->queue_len));
 		return -EINVAL;
 	}
 
@@ -353,9 +353,7 @@ static void free_recvqueue(struct node_queue_data *precv_queue)
 	if (precv_queue->queue != NULL) {
 		if (precv_queue->io_region) {
 			iounmap(precv_queue->io_region);
-			release_mem_region(
-				(unsigned long)precv_queue->phys_base,
-				sizeof(struct event_queue));
+			release_mem_region((unsigned long)precv_queue->phys_base, sizeof(struct event_queue));
 		}
 		precv_queue->queue = NULL;
 	}
@@ -372,8 +370,7 @@ static inline void send_irq(struct _event_node_ctrl *pctrl)
 
 /**
  */
-static int send_data(struct avm_event_message *msg,
-		     struct _event_node_ctrl *pctrl)
+static int send_data(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	uint32_t write_curr, read_curr, queue_len;
 	unsigned long flags;
@@ -417,18 +414,15 @@ static int send_data(struct avm_event_message *msg,
 		/**
 		 *                 DEST                              SOURCE       LEN
 		 */
-		memcpy_toio(&(psend_queue->queue->buff[write_curr]), msg,
-			    sizeof(struct avm_event_message));
+		memcpy_toio(&(psend_queue->queue->buff[write_curr]), msg, sizeof(struct avm_event_message));
 		mb();
 
-		flush_cache((void *)&(psend_queue->queue->buff[write_curr]),
-			    sizeof(struct avm_event_message));
+		flush_cache((void *)&(psend_queue->queue->buff[write_curr]), sizeof(struct avm_event_message));
 
 		psend_queue->queue->write_curr = cpu_to_be32(write_curr);
 		mb();
 
-		flush_cache((void *)&(psend_queue->queue->write_curr),
-			    sizeof(psend_queue->queue->write_curr));
+		flush_cache((void *)&(psend_queue->queue->write_curr), sizeof(psend_queue->queue->write_curr));
 		mb();
 	}
 
@@ -448,8 +442,7 @@ static int send_data(struct avm_event_message *msg,
 
 /**
  */
-static int receive_data(struct avm_event_message *msg,
-			struct _event_node_ctrl *pctrl)
+static int receive_data(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	uint32_t write_curr, read_curr, queue_len;
 	unsigned long flags;
@@ -480,15 +473,13 @@ static int receive_data(struct avm_event_message *msg,
 		++read_curr;
 		read_curr %= queue_len;
 
-		memcpy_fromio(msg, &(precv_queue->queue->buff[read_curr]),
-			      sizeof(struct avm_event_message));
+		memcpy_fromio(msg, &(precv_queue->queue->buff[read_curr]), sizeof(struct avm_event_message));
 		mb();
 
 		psend_queue->queue->read_curr = cpu_to_be32(read_curr);
 		mb();
 
-		flush_cache((void *)&(psend_queue->queue->read_curr),
-			    sizeof(psend_queue->queue->read_curr));
+		flush_cache((void *)&(psend_queue->queue->read_curr), sizeof(psend_queue->queue->read_curr));
 		mb();
 
 		result = 0;
@@ -503,8 +494,7 @@ static int receive_data(struct avm_event_message *msg,
 
 /**
  */
-static int send_msg(struct avm_event_message *msg,
-		    struct _event_node_ctrl *pctrl)
+static int send_msg(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	struct avm_event_message tmp_buff;
 	int result;
@@ -514,10 +504,11 @@ static int send_msg(struct avm_event_message *msg,
 	msg->length = sizeof(struct avm_event_message);
 
 	/*--- dump_msg("pre_send_msg", msg); ---*/
-	length = convert_fromMachine_toBigEndian(
-		sizeof(struct avm_event_message),
-		convert_message_struct_avm_event_message, (unsigned char *)msg,
-		(unsigned char *)&tmp_buff, 0);
+	length = convert_fromMachine_toBigEndian(sizeof(struct avm_event_message),
+						 convert_message_struct_avm_event_message,
+						 (unsigned char *)msg,
+						 (unsigned char *)&tmp_buff,
+						 0);
 	/*--- dump_msg("post_send_msg", &tmp_buff); ---*/
 	if (length > 0) {
 		tmp_buff.length = cpu_to_be32(length);
@@ -530,8 +521,7 @@ static int send_msg(struct avm_event_message *msg,
 
 /**
  */
-static int send_msg_sync(struct avm_event_message *msg,
-			 struct _event_node_ctrl *pctrl)
+static int send_msg_sync(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	struct sync_result *sync_data;
 	int result;
@@ -563,21 +553,17 @@ static int send_msg_sync(struct avm_event_message *msg,
 	wmb();
 
 	/*--- DBG_ERR("%s: wait_event_interruptible_timeout\n", __func__); ---*/
-	result = wait_event_interruptible_timeout(
-		pnode->sync_queue, sync_data->completed, SYNC_TIMEOUT);
+	result = wait_event_interruptible_timeout(pnode->sync_queue, sync_data->completed, SYNC_TIMEOUT);
 	/*--- DBG_ERR("%s: wait_event_interruptible_timeout done result=%u\n", __func__, result); ---*/
 	if (result == 0) {
 		/*--- timeout ---*/
 		DBG_ERR("[%s] Sync call timed out -> retrigger\n", __func__);
 		send_irq(pctrl);
-		result = wait_event_interruptible_timeout(pnode->sync_queue,
-							  sync_data->completed,
-							  SYNC_TIMEOUT / 2);
+		result = wait_event_interruptible_timeout(pnode->sync_queue, sync_data->completed, SYNC_TIMEOUT / 2);
 	}
 	if (result <= 0) {
 		// interrupted by signal or timeout
-		DBG_ERR("[%s] Sync call %s\n", __func__,
-			result ? "interrupted" : "timed out");
+		DBG_ERR("[%s] Sync call %s\n", __func__, result ? "interrupted" : "timed out");
 		result = -EINTR;
 	} else {
 		DBG_NOTE("[%s] Sync call returned\n", __func__);
@@ -603,14 +589,12 @@ struct avm_event_message *recv_msg(struct _event_node_ctrl *pctrl)
 	result = receive_data(&tmp_buff, pctrl);
 	if (result != 0) {
 		if (result != -EAGAIN) {
-			DBG_TRACE("[%s] receive_data() returned %d\n", __func__,
-				  result);
+			DBG_TRACE("[%s] receive_data() returned %d\n", __func__, result);
 		}
 		return NULL;
 	}
 	if (tmp_buff.magic != 42 && tmp_buff.magic != be32_to_cpu(42)) {
-		DBG_ERR("[%s] invalid message struct received. magic: 0x%x\n",
-			__func__, tmp_buff.magic);
+		DBG_ERR("[%s] invalid message struct received. magic: 0x%x\n", __func__, tmp_buff.magic);
 		dump_msg(__func__, &tmp_buff);
 		return NULL;
 	}
@@ -621,14 +605,15 @@ struct avm_event_message *recv_msg(struct _event_node_ctrl *pctrl)
 	}
 	/*--- dump_msg("pre_recvmsg", &tmp_buff); ---*/
 	length = __be32_to_cpu(tmp_buff.length);
-	result = convert_fromBigEndian_toMachine(
-		length, convert_message_struct_avm_event_message,
-		(unsigned char *)&tmp_buff, (unsigned char *)new_buff, 0);
+	result = convert_fromBigEndian_toMachine(length,
+						 convert_message_struct_avm_event_message,
+						 (unsigned char *) &tmp_buff,
+						 (unsigned char *) new_buff,
+						 0);
 	/*--- dump_msg("post_recvmsg", new_buff); ---*/
 
 	if (result < 0) {
-		DBG_ERR("[%s] invalid message struct received. magic: 0x%x\n",
-			__func__, tmp_buff.magic);
+		DBG_ERR("[%s] invalid message struct received. magic: 0x%x\n", __func__, tmp_buff.magic);
 		dump_msg(__func__, &tmp_buff);
 		kfree(new_buff);
 		return NULL;
@@ -665,8 +650,7 @@ static int handle_reply(struct avm_event_message *msg, struct node_data *pnode)
 	DBG_INFO("[%s] Got reply for nonce 0x%x\n", __func__, msg->nonce);
 
 	if (msg->type != sync_data->msg->type) {
-		DBG_ERR("[%s] Type of request and reply do not match.\n",
-			__func__);
+		DBG_ERR("[%s] Type of request and reply do not match.\n", __func__);
 		dump_msg(__func__, msg);
 		msg->flags = EVENT_REPLY_ERROR;
 	}
@@ -674,7 +658,7 @@ static int handle_reply(struct avm_event_message *msg, struct node_data *pnode)
 	if (msg->flags == EVENT_REPLY_ERROR) {
 		sync_data->result = -EIO;
 	} else {
-		sync_data->result = (int32_t)msg->result;
+		sync_data->result = (int32_t) msg->result;
 	}
 	sync_data->completed = 1;
 
@@ -683,18 +667,16 @@ static int handle_reply(struct avm_event_message *msg, struct node_data *pnode)
 
 	return 0;
 }
-#endif /*--- #if defined(__KERNEL__) ---*/
+#endif/*--- #if defined(__KERNEL__) ---*/
 
 /**
  */
-struct _avm_event_node *
-node_findhandle_by_source(struct _avm_event_source *source_handle)
+struct _avm_event_node *node_findhandle_by_source(struct _avm_event_source *source_handle)
 {
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(avm_event_nodes); ++i) {
-		if (avm_event_nodes[i] &&
-		    (avm_event_nodes[i]->source_handle == source_handle)) {
+		if (avm_event_nodes[i] && (avm_event_nodes[i]->source_handle == source_handle)) {
 			return avm_event_nodes[i];
 		}
 	}
@@ -727,8 +709,7 @@ static struct _avm_event_node *alloc_node(void)
 		return new;
 	}
 	for (i = 0; i < ARRAY_SIZE(avm_event_nodes); i++) {
-		if (atomic_test_and_set((unsigned long *)&avm_event_nodes[i],
-					(unsigned long)new)) {
+		if (atomic_test_and_set((unsigned long *)&avm_event_nodes[i], (unsigned long)new)) {
 			return avm_event_nodes[i];
 		}
 	}
@@ -768,10 +749,8 @@ static void swap_handles(struct avm_event_message *msg)
  * da wir noch auf die Gegenseite warten
  * Hier kann man eine Callback installieren um das Register auf passenden Zeitpunkt zu verschieben
  */
-int node_event_established_callback(
-	void (*event_established_cb)(void *context, unsigned int param1,
-				     unsigned int param2),
-	void *context, unsigned int param1, unsigned int param2)
+int node_event_established_callback(void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2),
+				    void *context, unsigned int param1, unsigned int param2)
 {
 	struct _event_node_ctrl *pctrl = &event_node_ctrl;
 	struct node_data *pnode = &pctrl->node;
@@ -811,8 +790,7 @@ int node_event_established_callback(
 
 /**
  */
-static void _node_event_established_callback_progress(struct node_data *pnode,
-						      int no_cb)
+static void _node_event_established_callback_progress(struct node_data *pnode, int no_cb)
 {
 	struct _node_establish_cb *el = NULL;
 
@@ -828,10 +806,8 @@ static void _node_event_established_callback_progress(struct node_data *pnode,
 		}
 		if (no_cb == 0) {
 			DBG_NOTE("[%s] call %pS(%p, %d, %d)\n", __func__,
-				 el->event_established_cb, el->context,
-				 el->param1, el->param2);
-			el->event_established_cb(el->context, el->param1,
-						 el->param2);
+				 el->event_established_cb, el->context, el->param1, el->param2);
+			el->event_established_cb(el->context, el->param1, el->param2);
 		}
 		kfree(el);
 	}
@@ -839,7 +815,7 @@ static void _node_event_established_callback_progress(struct node_data *pnode,
 
 /**
  */
-static void node_event_established_callback_progress(struct work_struct *work)
+static void node_event_established_callback_progress(struct work_struct *work __attribute((unused)))
 {
 	struct _event_node_ctrl *pctrl = &event_node_ctrl;
 	struct node_data *pnode = &pctrl->node;
@@ -857,8 +833,7 @@ void node_event_free_callback(struct node_data *pnode)
 /**
  * wird von avm_event_remote_source_register aufgerufen, um Node anzulegen
  */
-int node_source_register(struct _avm_event_source *source_handle, char *name,
-			 struct _avm_event_id_mask *id_mask)
+int node_source_register(struct _avm_event_source *source_handle, char *name, struct _avm_event_id_mask *id_mask)
 {
 	struct _event_node_ctrl *pctrl = &event_node_ctrl;
 	struct _avm_event_node *new_node;
@@ -877,16 +852,13 @@ int node_source_register(struct _avm_event_source *source_handle, char *name,
 		DBG_ERR("%s: failed (memory)\n", __func__);
 		return -ENOMEM;
 	}
-	DBG_INFO("%s: name=%s id_mask[0]=%llx new_node=%p\n", __func__, name,
-		 id_mask->mask[0], new_node);
+	DBG_INFO("%s: name=%s id_mask[0]=%llx new_node=%p\n", __func__, name, id_mask->mask[0], new_node);
 	msg->nonce = atomic_inc_return(&pctrl->node.nonce);
 	msg->type = avm_event_source_register_type;
-	memcpy(&msg->message.source_register.id_mask, id_mask,
-	       sizeof(msg->message.source_register.id_mask));
-	msg->transmitter_handle = (uint32_t)new_node;
+	memcpy(&msg->message.source_register.id_mask, id_mask, sizeof(msg->message.source_register.id_mask));
+	msg->transmitter_handle = (uint32_t) new_node;
 	msg->receiver_handle = 0;
-	strncpy(msg->message.source_register.name, name,
-		sizeof(msg->message.source_register.name) - 1);
+	strncpy(msg->message.source_register.name, name, sizeof(msg->message.source_register.name) - 1);
 
 	status = send_msg_sync(msg, pctrl);
 	kfree(msg);
@@ -897,8 +869,7 @@ int node_source_register(struct _avm_event_source *source_handle, char *name,
 /**
  * wird von avm_event_remote_source_release aufgerufen, um Node abzumelden
  */
-int node_source_unregister(void *node_handle,
-			   struct _avm_event_id_mask *id_mask)
+int node_source_unregister(void *node_handle, struct _avm_event_id_mask *id_mask)
 {
 	struct _avm_event_node *node = (struct _avm_event_node *)node_handle;
 	struct _event_node_ctrl *pctrl = &event_node_ctrl;
@@ -915,11 +886,10 @@ int node_source_unregister(void *node_handle,
 	}
 	msg->nonce = atomic_inc_return(&pctrl->node.nonce);
 	msg->type = avm_event_source_unregister_type;
-	memcpy(&msg->message.source_unregister.id_mask, id_mask,
-	       sizeof(msg->message.source_unregister.id_mask));
+	memcpy(&msg->message.source_unregister.id_mask, id_mask, sizeof(msg->message.source_unregister.id_mask));
 	msg->message.source_unregister.name[0] = '\0';
-	msg->transmitter_handle = (uint32_t)node;
-	msg->receiver_handle = (uint32_t)node->remote_node_handle;
+	msg->transmitter_handle = (uint32_t) node;
+	msg->receiver_handle = (uint32_t) node->remote_node_handle;
 	result = send_msg_sync(msg, pctrl);
 	kfree(msg);
 	free_node(node);
@@ -929,8 +899,7 @@ int node_source_unregister(void *node_handle,
 /**
  * sende Event zur anderen CPU
  */
-int node_source_send(void *node_handle,
-		     enum _avm_event_id event_id,
+int node_source_send(void *node_handle, enum _avm_event_id event_id __attribute__ ((unused)),
 		     unsigned int data_len, void *data)
 {
 	static struct avm_event_message oops_msg;
@@ -942,8 +911,7 @@ int node_source_send(void *node_handle,
 	if (node == NULL) {
 		return -EINVAL;
 	}
-	DBG_INFO("%s node=%p %x\n", __func__, node_handle,
-		 node->remote_node_handle);
+	DBG_INFO("%s node=%p %x\n", __func__, node_handle, node->remote_node_handle);
 	if (likely(!oops_in_progress)) {
 		msg = kzalloc(sizeof(struct avm_event_message), GFP_ATOMIC);
 	} else {
@@ -955,11 +923,10 @@ int node_source_send(void *node_handle,
 	}
 	msg->nonce = atomic_inc_return(&pctrl->node.nonce);
 	msg->type = avm_event_remote_source_trigger_request_type;
-	msg->transmitter_handle = (uint32_t)node_handle;
-	msg->receiver_handle = (uint32_t)node->remote_node_handle;
+	msg->transmitter_handle = (uint32_t) node_handle;
+	msg->receiver_handle = (uint32_t) node->remote_node_handle;
 	msg->length = data_len;
-	memcpy(&(msg->message.remote_source_trigger_request.data), data,
-	       data_len);
+	memcpy(&(msg->message.remote_source_trigger_request.data), data, data_len);
 	result = send_msg(msg, pctrl);
 
 	if (likely(msg != &oops_msg)) {
@@ -987,8 +954,8 @@ int node_source_notifier(void *node_handle, enum _avm_event_id event_id)
 	}
 	msg->nonce = atomic_inc_return(&pctrl->node.nonce);
 	msg->type = avm_event_source_notifier_type;
-	msg->transmitter_handle = (uint32_t)node;
-	msg->receiver_handle = (uint32_t)node->remote_node_handle;
+	msg->transmitter_handle = (uint32_t) node;
+	msg->receiver_handle = (uint32_t) node->remote_node_handle;
 	msg->message.source_notifier.id = event_id;
 	result = send_msg(msg, pctrl);
 
@@ -1007,7 +974,7 @@ static uint8_t *clone_event_data(void *event_data, uint32_t data_len)
 		return NULL;
 	}
 
-	data = kzalloc(data_len, GFP_KERNEL);
+	data =  kzalloc(data_len, GFP_KERNEL);
 	if (data == NULL) {
 		DBG_WARN("[%s] Out of memory\n", __func__);
 		return NULL;
@@ -1019,9 +986,7 @@ static uint8_t *clone_event_data(void *event_data, uint32_t data_len)
 
 /**
  */
-static void
-handle_remote_source_register_request(struct avm_event_message *msg,
-				      struct _event_node_ctrl *pctrl)
+static void handle_remote_source_register_request(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	struct _avm_event_node *new_node;
 	int result = 0;
@@ -1031,19 +996,16 @@ handle_remote_source_register_request(struct avm_event_message *msg,
 		return;
 	}
 	DBG_INFO("%s new_node=%p\n", __func__, new_node);
-	new_node->source_handle = avm_event_local_source_register(
-		msg->message.source_register.name,
-		&msg->message.source_register.id_mask,
-		avm_event_remote_notifier_to_send, new_node);
+	new_node->source_handle =
+	    avm_event_local_source_register(msg->message.source_register.name, &msg->message.source_register.id_mask,
+					    avm_event_remote_notifier_to_send, new_node);
 	if (new_node->source_handle == NULL) {
-		DBG_ERR("%s can't avm_event_local_source_register()\n",
-			__func__);
+		DBG_ERR("%s can't avm_event_local_source_register()\n", __func__);
 		free_node(new_node);
 		result = -ENODEV;
 	} else {
-		msg->receiver_handle = (uint32_t)new_node;
-		DBG_INFO("%s remote: remark handle %x in node %p\n", __func__,
-			 msg->transmitter_handle, new_node);
+		msg->receiver_handle = (uint32_t) new_node;
+		DBG_INFO("%s remote: remark handle %x in node %p\n", __func__, msg->transmitter_handle, new_node);
 		new_node->remote_node_handle = msg->transmitter_handle;
 	}
 	msg->result = result;
@@ -1062,19 +1024,15 @@ handle_remote_source_register_request(struct avm_event_message *msg,
 
 /**
  */
-static void
-handle_remote_source_unregister_request(struct avm_event_message *msg,
-					struct _event_node_ctrl *pctrl)
+static void handle_remote_source_unregister_request(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	int result;
 	struct _avm_event_node *node;
 
-	DBG_INFO("%s rh=%x th=%x\n", __func__, msg->receiver_handle,
-		 msg->transmitter_handle);
+	DBG_INFO("%s rh=%x th=%x\n", __func__, msg->receiver_handle, msg->transmitter_handle);
 	node = (struct _avm_event_node *)msg->receiver_handle;
 	if (check_node_valid(node) == 0) {
-		DBG_ERR("%s invalid node in receiver_handle %p\n", __func__,
-			node);
+		DBG_ERR("%s invalid node in receiver_handle %p\n", __func__, node);
 		return;
 	}
 	result = avm_event_local_source_release(node->source_handle);
@@ -1096,39 +1054,29 @@ handle_remote_source_unregister_request(struct avm_event_message *msg,
 /**
  * Event von der anderen CPU empfangen
  */
-static void handle_remote_source_trigger_request(struct avm_event_message *msg,
-						 struct _event_node_ctrl *pctrl)
+static void handle_remote_source_trigger_request(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	int result = -ENOMEM;
 	uint8_t *evnt_data;
 	unsigned int data_len;
 	struct _avm_event_node *node;
 
-	DBG_INFO("%s rh=%x th=%x\n", __func__, msg->receiver_handle,
-		 msg->transmitter_handle);
+	DBG_INFO("%s rh=%x th=%x\n", __func__, msg->receiver_handle, msg->transmitter_handle);
 	node = (struct _avm_event_node *)msg->receiver_handle;
 	if (check_node_valid(node) == 0) {
-		DBG_ERR("%s invalid node in receiver_handle %p\n", __func__,
-			node);
+		DBG_ERR("%s invalid node in receiver_handle %p\n", __func__, node);
 		return;
 	}
 	data_len = msg->length;
 
-	evnt_data = clone_event_data(
-		&(msg->message.remote_source_trigger_request.data), data_len);
+	evnt_data = clone_event_data(&(msg->message.remote_source_trigger_request.data), data_len);
 	if (evnt_data != NULL) {
-		result = avm_event_local_source_trigger(
-			node->source_handle,
-			msg->message.remote_source_trigger_request.data.id,
-			data_len -
-				__builtin_offsetof(struct avm_event_message
-						   __attribute__((packed)),
-						   message) -
-				__builtin_offsetof(
-					struct avm_event_remote_source_trigger_request
-					__attribute__((packed)),
-					data),
-			evnt_data);
+		result = avm_event_local_source_trigger(node->source_handle,
+				msg->message.remote_source_trigger_request.data.id,
+				data_len -
+				__builtin_offsetof(struct avm_event_message __attribute__ ((packed)), message) -
+				__builtin_offsetof(struct avm_event_remote_source_trigger_request __attribute__ ((packed)), data),
+				evnt_data);
 	}
 	msg->result = result;
 	msg->flags &= ~(EVENT_REPLY_SUCCESS | EVENT_REPLY_FAIL);
@@ -1148,23 +1096,18 @@ static void handle_remote_source_trigger_request(struct avm_event_message *msg,
 /**
  * Notifier von anderen CPU empfangen
  */
-static void
-handle_remote_source_notifier_request(struct avm_event_message *msg,
-				      struct _event_node_ctrl *pctrl)
+static void handle_remote_source_notifier_request(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	int result = 0;
 	struct _avm_event_node *node;
 
-	DBG_INFO("%s rh=%x th=%x\n", __func__, msg->receiver_handle,
-		 msg->transmitter_handle);
+	DBG_INFO("%s rh=%x th=%x\n", __func__, msg->receiver_handle, msg->transmitter_handle);
 	node = (struct _avm_event_node *)msg->receiver_handle;
 	if (check_node_valid(node) == 0) {
-		DBG_ERR("%s invalid node in receiver_handle %p\n", __func__,
-			node);
+		DBG_ERR("%s invalid node in receiver_handle %p\n", __func__, node);
 		return;
 	}
-	avm_event_remote_notifier_request(node,
-					  msg->message.source_notifier.id);
+	avm_event_remote_notifier_request(node, msg->message.source_notifier.id);
 
 	msg->result = result;
 	msg->flags &= ~(EVENT_REPLY_SUCCESS | EVENT_REPLY_FAIL);
@@ -1175,12 +1118,12 @@ handle_remote_source_notifier_request(struct avm_event_message *msg,
 	}
 	swap_handles(msg);
 	result = send_msg(msg, pctrl);
+
 }
 
 /**
  */
-static void handle_ping(struct avm_event_message *msg,
-			struct _event_node_ctrl *pctrl)
+static void handle_ping(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	int result = 0;
 
@@ -1231,26 +1174,21 @@ void avm_event_node_release_all(void)
 
 	for (i = 0; i < ARRAY_SIZE(avm_event_nodes); ++i) {
 		if (avm_event_nodes[i] && (avm_event_nodes[i]->source_handle)) {
-			result = node_source_unregister(
-				avm_event_nodes[i],
-				&avm_event_nodes[i]->source_handle->event_mask);
+			result = node_source_unregister(avm_event_nodes[i], &avm_event_nodes[i]->source_handle->event_mask);
 			if (result != 0) {
-				DBG_ERR("[%s] error releasing remote source %d",
-					__func__, result);
+				DBG_ERR("[%s] error releasing remote source %d", __func__, result);
 			}
 		}
 	}
 }
 
-static struct event_tffs_handle *get_tffs_handle(uint32_t src_id,
-						 struct _event_node_ctrl *pctrl)
+static struct event_tffs_handle *get_tffs_handle(uint32_t src_id, struct _event_node_ctrl *pctrl)
 {
 	unsigned int i;
 	struct event_tffs_handle *handle = NULL;
 
 	for (i = 0; i < ARRAY_SIZE(pctrl->tffs_handles); ++i) {
-		if (pctrl->tffs_handles[i].callback != NULL &&
-		    pctrl->tffs_handles[i].id == src_id) {
+		if (pctrl->tffs_handles[i].callback != NULL && pctrl->tffs_handles[i].id == src_id) {
 			handle = &(pctrl->tffs_handles[i]);
 		}
 	}
@@ -1260,8 +1198,7 @@ static struct event_tffs_handle *get_tffs_handle(uint32_t src_id,
 
 /**
  */
-void *avm_event_register_tffs(uint32_t id, avm_event_tffs_cb callback,
-			      void *cb_data)
+void *avm_event_register_tffs(uint32_t id, avm_event_tffs_cb callback, void *cb_data)
 {
 	unsigned int i;
 	struct _event_node_ctrl *pctrl;
@@ -1271,8 +1208,7 @@ void *avm_event_register_tffs(uint32_t id, avm_event_tffs_cb callback,
 	pctrl = &event_node_ctrl;
 
 	if (id == AVM_EVENT_TFFS_NODE_ANY || id == AVM_EVENT_TFFS_NODE_NONE) {
-		DBG_TRACE("[%s] refusing to register tffs node with id 0x%x\n",
-			  __func__, id);
+		DBG_TRACE("[%s] refusing to register tffs node with id 0x%x\n", __func__, id);
 		handle = ERR_PTR(-EINVAL);
 		goto err_out;
 	}
@@ -1317,8 +1253,7 @@ int avm_event_tffs_call(void *priv, struct avm_event_tffs *call)
 	result = 0;
 
 	if (handle->id != call->src_id) {
-		DBG_ERR("[%s] client 0x%x tried sending call with false id 0x%x\n",
-			__func__, handle->id, call->src_id);
+		DBG_ERR("[%s] client 0x%x tried sending call with false id 0x%x\n", __func__, handle->id, call->src_id);
 		result = -EINVAL;
 		goto err_out;
 	}
@@ -1337,8 +1272,7 @@ EXPORT_SYMBOL(avm_event_tffs_call);
 
 /**
  */
-static void handle_tffs_call(struct avm_event_message *msg,
-			     struct _event_node_ctrl *pctrl)
+static void handle_tffs_call(struct avm_event_message *msg, struct _event_node_ctrl *pctrl)
 {
 	int result;
 	struct avm_event_tffs *call;
@@ -1356,10 +1290,8 @@ static void handle_tffs_call(struct avm_event_message *msg,
 			continue;
 		}
 
-		DBG_TRACE("[%s] src_id: 0x%x dst_id: 0x%x handle_id: 0x%x\n",
-			  __func__, call->src_id, call->dst_id, handle->id);
-		if (call->dst_id == handle->id ||
-		    call->dst_id == AVM_EVENT_TFFS_NODE_ANY) {
+		DBG_TRACE("[%s] src_id: 0x%x dst_id: 0x%x handle_id: 0x%x\n", __func__, call->src_id, call->dst_id, handle->id);
+		if (call->dst_id == handle->id || call->dst_id == AVM_EVENT_TFFS_NODE_ANY) {
 			result = handle->callback(handle->cb_data, call);
 			if (result == 0 || call->dst_id == handle->id) {
 				break;
@@ -1372,7 +1304,7 @@ static void handle_tffs_call(struct avm_event_message *msg,
  */
 #if defined(__KERNEL__)
 static
-#endif /*--- #if defined(__KERNEL__) ---*/
+#endif/*--- #if defined(__KERNEL__) ---*/
 int msg_poll(struct _event_node_ctrl *pctrl)
 {
 	struct avm_event_message *msg;
@@ -1391,27 +1323,22 @@ int msg_poll(struct _event_node_ctrl *pctrl)
 				handle_ping(msg, pctrl);
 				break;
 			case avm_event_source_register_type:
-				handle_remote_source_register_request(msg,
-								      pctrl);
+				handle_remote_source_register_request(msg, pctrl);
 				break;
 			case avm_event_source_unregister_type:
-				handle_remote_source_unregister_request(msg,
-									pctrl);
+				handle_remote_source_unregister_request(msg, pctrl);
 				break;
 			case avm_event_source_notifier_type:
-				handle_remote_source_notifier_request(msg,
-								      pctrl);
+				handle_remote_source_notifier_request(msg, pctrl);
 				break;
 			case avm_event_remote_source_trigger_request_type:
-				handle_remote_source_trigger_request(msg,
-								     pctrl);
+				handle_remote_source_trigger_request(msg, pctrl);
 				break;
 			case avm_event_tffs_type:
 				handle_tffs_call(msg, pctrl);
 				break;
 			default:
-				DBG_ERR("[%s] Received unknown event type 0x%x.\n",
-					__func__, msg->type);
+				DBG_ERR("[%s] Received unknown event type 0x%x.\n", __func__, msg->type);
 				dump_msg(__func__, msg);
 				break;
 			}
@@ -1421,25 +1348,18 @@ int msg_poll(struct _event_node_ctrl *pctrl)
 
 				switch (msg->type) {
 				case avm_event_ping_type:
-					DBG_TRACE("[%s] ping reply received\n",
-						  __func__);
+					DBG_TRACE("[%s] ping reply received\n", __func__);
 					pctrl->last_pong = jiffies;
 					break;
 				case avm_event_source_register_type:
-					/*--- reply register: remark the remote-handle for next operation ---*/
-					node = (struct _avm_event_node *)
-						       msg->receiver_handle;
+						/*--- reply register: remark the remote-handle for next operation ---*/
+					node = (struct _avm_event_node *)msg->receiver_handle;
 					if (check_node_valid(node) == 0) {
-						DBG_ERR("%s invalid node in receiver_handle %p\n",
-							__func__, node);
+						DBG_ERR("%s invalid node in receiver_handle %p\n", __func__, node);
 						break;
 					}
-					DBG_INFO(
-						"%s host: remark handle %x in node %p\n",
-						__func__,
-						msg->transmitter_handle, node);
-					node->remote_node_handle =
-						msg->transmitter_handle;
+					DBG_INFO("%s host: remark handle %x in node %p\n", __func__, msg->transmitter_handle, node);
+					node->remote_node_handle = msg->transmitter_handle;
 					break;
 				default:
 					break;
@@ -1462,14 +1382,10 @@ int msg_poll(struct _event_node_ctrl *pctrl)
  */
 static inline char *state_to_str(enum node_state state)
 {
-	return state == NODE_ERROR ?  "ERROR" :
-		state == NODE_INIT ?  "INIT" :
-		state == NODE_ADDR_SENT ?  "ADDR_SENT" :
-		state == NODE_ADDR_RCVD ?  "ADDR_RCVD" :
-		state == NODE_PING_SENT ?  "PING_SENT" :
-		state == NODE_PING_RCVD ?  "PING_RCVD" :
-		state == NODE_RUNNING   ?  "RUNNING" :
-		state == NODE_STALLED   ? "STALLED" : "UNKNOWN";
+	return  state == NODE_ERROR     ? "ERROR"     : state == NODE_INIT      ? "INIT"      :
+		state == NODE_ADDR_SENT ? "ADDR_SENT" : state == NODE_ADDR_RCVD ? "ADDR_RCVD" :
+		state == NODE_PING_SENT ? "PING_SENT" : state == NODE_PING_RCVD ? "PING_RCVD" :
+		state == NODE_RUNNING   ? "RUNNING"   : state == NODE_STALLED   ? "STALLED"   : "UNKNOWN";
 }
 
 #if defined(__KERNEL__)
@@ -1477,8 +1393,7 @@ static inline char *state_to_str(enum node_state state)
  */
 void change_state(struct node_data *my_node, enum node_state state)
 {
-	DBG_NOTE("[%s] %s -> %s\n", __func__, state_to_str(my_node->state),
-		 state_to_str(state));
+	DBG_NOTE("[%s] %s -> %s\n", __func__, state_to_str(my_node->state), state_to_str(state));
 	my_node->state = state;
 }
 
@@ -1494,14 +1409,11 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 	case NODE_INIT:
 		addr = cpu_to_be32(pctrl->send_queue.phys_base);
 #if defined(CONFIG_X86)
-		result = npcpu_appcpu_mbx_send_notification(
-			APPCPU_EVENT_AVMEVENT, &addr);
+		result = npcpu_appcpu_mbx_send_notification(APPCPU_EVENT_AVMEVENT, &addr);
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
-		result = arm_atom_mbx_send_notification_over_hw_mbox(
-			ARM11_EVENT_AVMEVENT, &addr);
+		result = arm_atom_mbx_send_notification_over_hw_mbox(ARM11_EVENT_AVMEVENT, &addr);
 #elif defined(REMOTE_EVENT_PUMA6_ARM)
-		result = arm_atom_mbx_send_notification(ARM11_EVENT_AVMEVENT,
-							&addr);
+		result = arm_atom_mbx_send_notification(ARM11_EVENT_AVMEVENT, &addr);
 #else
 #warning REMOTE_... not defined
 #endif
@@ -1519,27 +1431,22 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 		break;
 	case NODE_ADDR_SENT:
 #if defined(CONFIG_X86)
-		result = npcpu_appcpu_mbx_check_event_notification(
-			NPCPU_EVENT_AVMEVENT, &addr);
+		result = npcpu_appcpu_mbx_check_event_notification(NPCPU_EVENT_AVMEVENT, &addr);
 		addr -= ARM_MEM_OFFSET;
 #elif defined(REMOTE_EVENT_PUMA6_ARM)
-		result = arm_atom_mbx_receive_event_notification_noblock(
-			ATOM_EVENT_AVMEVENT, &addr);
+		result = arm_atom_mbx_receive_event_notification_noblock(ATOM_EVENT_AVMEVENT, &addr);
 		addr += ARM_MEM_OFFSET;
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
-		result = arm_atom_mbx_get_Last_Message_of_Event(
-			ATOM_EVENT_AVMEVENT, &addr);
+		result = arm_atom_mbx_get_Last_Message_of_Event(ATOM_EVENT_AVMEVENT, &addr);
 		addr += ARM_MEM_OFFSET;
 #endif
 		if (result == 0) {
-			result = setup_recvqueue((resource_size_t)addr,
-						 &pctrl->recv_queue);
+			result = setup_recvqueue((resource_size_t) addr, &pctrl->recv_queue);
 			if (result == 0) {
 				change_state(&pctrl->node, NODE_ADDR_RCVD);
 			}
 		} else if (result != -EAGAIN) {
-			DBG_ERR("[%s] unable to use receive queue!\n",
-				__func__);
+			DBG_ERR("[%s] unable to use receive queue!\n", __func__);
 			change_state(&pctrl->node, NODE_ERROR);
 		}
 		break;
@@ -1557,14 +1464,12 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 	case NODE_PING_RCVD:
 		change_state(&pctrl->node, NODE_RUNNING);
 		DBG_ERR("[%s] event-node interface established\n", __func__);
-		schedule_work(
-			&cb_nodes_work); /*--- established - schedule callbacks ---*/
-		/*--- kein break ---*/
+		schedule_work(&cb_nodes_work);	       /*--- established - schedule callbacks ---*/
+			/*--- kein break ---*/
 	case NODE_PING_SENT:
 	case NODE_RUNNING:
 #if defined(REMOTE_EVENT_PUMA7_X86)
-#if defined(                                                                   \
-	CONFIG_AVM_WATCHDOG) // Funktion bisher nur im watchdog-feature-kernel enthalten. TODO kann sonst raus
+#if defined(CONFIG_AVM_WATCHDOG)	// Funktion bisher nur im watchdog-feature-kernel enthalten. TODO kann sonst raus
 		//Event Node stoppen wenn HWMailbox down
 		if (!npcpu_appcpu_mbx_ready()) {
 			change_state(&pctrl->node, NODE_ERROR);
@@ -1582,8 +1487,7 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 			if (time_after(pctrl->last_ping, pctrl->last_pong)) {
 				DBG_ERR("Did not receive reply for last ping, link may be dead.\n");
 			}
-			result = send_ping(atomic_read(&pctrl->node.nonce),
-					   pctrl);
+			result = send_ping(atomic_read(&pctrl->node.nonce), pctrl);
 			if (result != 0) {
 				change_state(&pctrl->node, NODE_ERROR);
 			}
@@ -1591,8 +1495,7 @@ enum node_state node_action(struct _event_node_ctrl *pctrl)
 		}
 		break;
 	default:
-		DBG_ERR("[%s] Invalid node state: 0x%x\n", __func__,
-			pctrl->node.state);
+		DBG_ERR("[%s] Invalid node state: 0x%x\n", __func__, pctrl->node.state);
 		change_state(&pctrl->node, NODE_ERROR);
 	}
 	return pctrl->node.state;
@@ -1607,22 +1510,20 @@ static int event_node_thread(void *data)
 	int timeout;
 
 	while (!kthread_should_stop()) {
+
 		state = node_action(pctrl);
 		if (state == NODE_ERROR) {
-			DBG_ERR("[%s] Entered error state, stopped.\n",
-				__func__);
+			DBG_ERR("[%s] Entered error state, stopped.\n", __func__);
 #if defined(REMOTE_EVENT_PUMA7_ARM)
 #if defined(CONFIG_AVM_WATCHDOG)
 			ar7wdt_hw_reboot();
-#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+#endif/*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
 #endif
 			break;
 		}
 
-		timeout = wait_event_interruptible_timeout(
-			pctrl->wait_queue,
-			test_and_clear_bit(EVENT_WORK_BIT_RUN, &pctrl->trigger),
-			HZ);
+		timeout = wait_event_interruptible_timeout(pctrl->wait_queue,
+							   test_and_clear_bit(EVENT_WORK_BIT_RUN, &pctrl->trigger), HZ);
 		if (timeout == -ERESTARTSYS) {
 			/* interrupted by signal -> exit */
 			break;
@@ -1647,7 +1548,7 @@ static void event_node_trigger(struct _event_node_ctrl *pctrl)
 /**
  * remote-cpu queued event -> wakeup with event_node_thread
  */
-int avm_event_node_trigger(int irq, void *ref)
+int avm_event_node_trigger(int irq __maybe_unused, void *ref)
 {
 	struct _event_node_ctrl *pctrl = (struct _event_node_ctrl *)ref;
 
@@ -1670,8 +1571,7 @@ static void __init event_node_thread_init(struct _event_node_ctrl *pctrl)
 {
 	DBG_NOTE("[%s] Establish event-link\n", __func__);
 	init_waitqueue_head(&pctrl->wait_queue);
-	pctrl->kthread =
-		kthread_run(event_node_thread, pctrl, "avm_event_node");
+	pctrl->kthread = kthread_run(event_node_thread, pctrl, "avm_event_node");
 	BUG_ON((pctrl->kthread == NULL) || IS_ERR(pctrl->kthread));
 }
 
@@ -1699,6 +1599,7 @@ static void event_node_init(struct _event_node_ctrl *pctrl)
  */
 static void __exit event_node_exit(struct node_data *pnode)
 {
+
 	if (pnode->state == NODE_RUNNING) {
 		avm_event_node_release_all();
 	}
@@ -1730,8 +1631,7 @@ static int __init node_init(void)
 
 	DBG_NOTE("%s()\n", __func__);
 
-	result = request_remotecpu_irqhandler(AVM_EVENT_REMOTECPU_IRQ,
-					      avm_event_node_trigger, pctrl);
+	result = request_remotecpu_irqhandler(AVM_EVENT_REMOTECPU_IRQ, avm_event_node_trigger, pctrl);
 	if (result < 0) {
 		return result;
 	}
@@ -1748,9 +1648,9 @@ static int __init node_init(void)
 
 #if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 subsys_initcall_sync(node_init);
-#else /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
+#else/*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
 module_init(node_init);
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
+#endif	/*--- #else ---*/	       /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
 module_exit(node_exit);
 
-#endif /*--- #if defined(__KERNEL__) ---*/
+#endif/*--- #if defined(__KERNEL__) ---*/

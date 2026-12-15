@@ -26,6 +26,7 @@
 
 #include <linux/fsnotify_backend.h>
 #include "fsnotify.h"
+#include "../mount.h"
 
 /*
  * Clear all of the marks on an inode when it is being evicted from core
@@ -146,23 +147,19 @@ int __fsnotify_parent(struct path *path, struct dentry *dentry, __u32 mask)
 	parent = dget_parent(dentry);
 	p_inode = parent->d_inode;
 
-	if (unlikely(!fsnotify_inode_watches_children(p_inode))) {
+	if (unlikely(!fsnotify_inode_watches_children(p_inode)))
 		__fsnotify_update_child_dentry_flags(p_inode);
-	} else if (p_inode->i_fsnotify_mask & mask & ~FS_EVENT_ON_CHILD) {
-		struct name_snapshot name;
-
+	else if (p_inode->i_fsnotify_mask & mask) {
 		/* we are notifying a parent so come up with the new mask which
 		 * specifies these are events which came from a child. */
 		mask |= FS_EVENT_ON_CHILD;
 
-		take_dentry_name_snapshot(&name, dentry);
 		if (path)
 			ret = fsnotify(p_inode, mask, path, FSNOTIFY_EVENT_PATH,
-				       name.name, 0);
+				       dentry->d_name.name, 0);
 		else
 			ret = fsnotify(p_inode, mask, dentry->d_inode, FSNOTIFY_EVENT_INODE,
-				       name.name, 0);
-		release_dentry_name_snapshot(&name);
+				       dentry->d_name.name, 0);
 	}
 
 	dput(parent);
@@ -180,8 +177,7 @@ EXPORT_SYMBOL_GPL(__fsnotify_parent);
  * @param name the name of the last component
  * @return a kmalloc'd string representing the path
  */
-static char *alloc_relative_path(struct dentry *first_parent,
-				 struct dentry *top, const char *name)
+static char *alloc_relative_path(struct dentry *first_parent, struct dentry *top, const char *name)
 {
 	struct dentry *parent;
 	char *path;
@@ -288,10 +284,8 @@ int __fsnotify_parent_recursive(struct path *path, struct dentry *dentry, struct
 		if (parent->d_inode && fsnotify_inode_watches_children_recursivly(parent->d_inode)) {
 			p_inode = parent->d_inode;
 
-			if (parent != first_parent &&
-			    (p_inode->i_fsnotify_mask & mask)) {
-				char *rel_path = alloc_relative_path(
-					first_parent, parent, name);
+			if (parent != first_parent && (p_inode->i_fsnotify_mask & mask)) {
+				char *rel_path = alloc_relative_path(first_parent, parent, name);
 
 				/*
 				 * Could not create a relative path, silently skip it.
@@ -423,20 +417,6 @@ int fsnotify(struct inode *to_tell, __u32 mask, void *data, int data_is,
 	else
 		mnt = NULL;
 
-	/* An event "on child" is not intended for a mount mark */
-	if (mask & FS_EVENT_ON_CHILD)
-		mnt = NULL;
-
-	/*
-	 * Optimization: srcu_read_lock() has a memory barrier which can
-	 * be expensive.  It protects walking the *_fsnotify_marks lists.
-	 * However, if we do not walk the lists, we do not have to do
-	 * SRCU because we have no references to any objects and do not
-	 * need SRCU to keep them "alive".
-	 */
-	if (hlist_empty(&to_tell->i_fsnotify_marks) &&
-	    (!mnt || hlist_empty(&mnt->mnt_fsnotify_marks)))
-		return 0;
 	/*
 	 * if this is a modify event we may need to clear the ignored masks
 	 * otherwise return if neither the inode nor the vfsmount care about

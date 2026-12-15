@@ -1,5 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
-
 #ifndef __arch_profile_brcma_h__
 #define __arch_profile_brcma_h__
 
@@ -7,12 +5,7 @@
 #include <bcm_ext_timer.h>
 #include <asm/performance.h>
 
-enum _norm_factor {
-	NORMED_BY_FREQUENCY = 0,
-	NORMED_BY_CYCLE,
-	NORMED_BY_INSTRUCTION,
-	NORMED_MAX
-};
+enum _norm_factor { NORMED_BY_FREQUENCY = 0, NORMED_BY_CYCLE, NORMED_BY_INSTRUCTION, NORMED_MAX };
 
 struct _perfcount_options {
 	char *name;
@@ -21,14 +14,12 @@ struct _perfcount_options {
 
 #if defined(CONFIG_AVM_FASTIRQ)
 #define PROFILING_IN_FIQ
-#define PROFILING_MAX_PERF_REGISTER                                            \
-	(6 + 1) /* we treat the cycle counter like a performance counter */
+#define PROFILING_MAX_PERF_REGISTER     (6 + 1)	/* we treat the cycle counter like a performance counter */
 #define PROFILING_PERF_REGISTERMASK     ((1 << 6) - 1)
 #define PROFILING_CYCLE_REGISTER        (PROFILING_MAX_PERF_REGISTER - 1)
 
-#define PROFILING_TRIGGER_SHIFT 9
-#define PROFILING_TRIGGER_MASK                                                 \
-	((1 << PROFILING_TRIGGER_SHIFT) - 1) /*--- Range: 512 us ---*/
+#define PROFILING_TRIGGER_SHIFT      9
+#define PROFILING_TRIGGER_MASK       ((1 << PROFILING_TRIGGER_SHIFT) - 1)     /*--- Range: 512 us ---*/
 
 #if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
 #include <asm/avm_enh/avm_fiq_groups.h>
@@ -55,34 +46,28 @@ struct _roundrobin_perf_ctrlstat {
 
 extern const struct _roundrobin_perf_ctrlstat roundrobin_performance[];
 unsigned int array_size_roundrobin_performance(void);
-#endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-extern const struct _perfcount_options
-	performance_counter_options[PM_EVENT_LAST];
+extern const struct _perfcount_options performance_counter_options[PM_EVENT_LAST];
 
 #define PROFILE_TIMER_ID_BY_ID(id)            ((id) & 0xF)
 #define PROFILE_CPU_ID_BY_ID(id)              (((id) >> 4) & 0xF)
 #define PROFILE_IRQ_ID_BY_ID(id)              (((id) >> 8))
-#define PROFILE_BUILD_ID(cpu, timer, irq)                                      \
-	((timer) | ((cpu) << 4) | ((irq) << 8))
+#define PROFILE_BUILD_ID(cpu, timer, irq)     ((timer) | ((cpu) << 4) | ((irq) << 8))
 
-#define INITIAL_EVENT_CNT_SETUP()                                               \
-	do {                                                                    \
-		arm_performance_counter_action(                                 \
-			"set 0 1"); /*--- PM_EVENT_L1I_CACHE_REFILL --- */      \
-		arm_performance_counter_action(                                 \
-			"set 1 3"); /*--- PM_EVENT_L1D_CACHE_REFILL --- */      \
-		arm_performance_counter_action(                                 \
-			"set 2 129"); /*--- PM_EVENT_EXT_MEM_WRITE_STALL --- */ \
-		arm_performance_counter_action(                                 \
-			"set 3 104"); /*--- PM_EVENT_INST_RETIRED --- */        \
+#define INITIAL_EVENT_CNT_SETUP()                                                             \
+	do { \
+		arm_performance_counter_action("set 0 1");  /*--- PM_EVENT_L1I_CACHE_REFILL --- */         \
+		arm_performance_counter_action("set 1 3");  /*--- PM_EVENT_L1D_CACHE_REFILL --- */          \
+		arm_performance_counter_action("set 2 129"); /*--- PM_EVENT_EXT_MEM_WRITE_STALL --- */   \
+		arm_performance_counter_action("set 3 104");   /*--- PM_EVENT_INST_RETIRED --- */       \
 	} while (0)
 
 /**
  */
 static const struct _cpucore_profile arm_cpu_config[2] = {
-	{ .cpu_nr_offset = 0, .vpe_nr = 1, .next_core = &arm_cpu_config[1] },
-	{ .cpu_nr_offset = 1, .vpe_nr = 1, .next_core = NULL },
+	{.cpu_nr_offset = 0, .vpe_nr = 1, .next_core = &arm_cpu_config[1]},
+	{.cpu_nr_offset = 1, .vpe_nr = 1, .next_core = NULL},
 };
 
 #define PROFILING_PERFORMANCE_COUNTER_SUPPORT
@@ -129,7 +114,7 @@ static inline unsigned int arch_profile_perfcnt2(void)
 
 /**
  */
-static inline int arch_is_linux_cpu(unsigned int core, unsigned int tc)
+static inline int arch_is_linux_cpu(unsigned int core __maybe_unused, unsigned int tc __maybe_unused)
 {
 	return 1;
 }
@@ -137,7 +122,7 @@ static inline int arch_is_linux_cpu(unsigned int core, unsigned int tc)
 /**
  * benoetigt, da sonst irqs nicht angeschaltet werden
  */
-static void dummy_timer_handler(unsigned long param)
+static void dummy_timer_handler(unsigned long param __maybe_unused)
 {
 	pr_info("%s\n", __func__);
 }
@@ -150,9 +135,7 @@ static int shared_timer;
 
 /**
  */
-static inline int
-arch_setup_timer_firq(int cpu, irqreturn_t (*lfirqfunc)(int irq, void *handle),
-		      void *handle)
+static inline int arch_setup_timer_firq(int cpu, irqreturn_t (*lfirqfunc)(int irq, void *handle), void *handle)
 {
 	int irqid;
 	char txt[64];
@@ -175,11 +158,9 @@ arch_setup_timer_firq(int cpu, irqreturn_t (*lfirqfunc)(int irq, void *handle),
 	if (avm_request_fiq_on(cpu, irqid, lfirqfunc, 0, txt, handle) >= 0) {
 		avm_gic_fiq_setup(irqid, 1 << cpu, FIQ_PRIO_PROFILING, 1, 0);
 		if (!shared_timer) {
-			pr_err("%s: timerid=%u irqid=%u cpu%u\n", __func__,
-			       timerid, irqid, cpu);
+			pr_err("%s: timerid=%u irqid=%u cpu%u\n", __func__, timerid, irqid, cpu);
 		} else {
-			pr_err("%s: timerid=%u irqid=%u additional cpu%u\n",
-			       __func__, timerid, irqid, cpu);
+			pr_err("%s: timerid=%u irqid=%u additional cpu%u\n", __func__, timerid, irqid, cpu);
 		}
 		return PROFILE_BUILD_ID(cpu, timerid, irqid);
 	}
@@ -193,13 +174,12 @@ static inline void arch_free_timer_firq(int id, void *handle)
 	if (id < 0) {
 		return;
 	}
-	avm_free_fiq_on(PROFILE_CPU_ID_BY_ID(id), PROFILE_IRQ_ID_BY_ID(id),
-			handle);
+	avm_free_fiq_on(PROFILE_CPU_ID_BY_ID(id), PROFILE_IRQ_ID_BY_ID(id), handle);
 	ext_timer_free(PROFILE_TIMER_ID_BY_ID(id));
 	last_timer_id = -1;
 	shared_timer = 0;
 }
-#endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 /**
  * timer in usec
@@ -218,10 +198,10 @@ static inline void arch_set_next_trigger(unsigned int next_us, int id)
 	ext_timer_stop(timerid);
 
 	/* Target Routing Round Robin zur nächsten CPU stellen */
-	set_ICDIPTR(irqid, (1 << (((c = cpuid + 1) >= (int)num_possible_cpus()) ? 0 : c)), IS_NOT_ATOMIC);
+	set_ICDIPTR(irqid, (1 << (((c = cpuid + 1) >= num_possible_cpus()) ? 0 : c)), IS_NOT_ATOMIC);
 
 	ext_timer_set_period(timerid, next_us);
 	ext_timer_start(timerid);
 }
 
-#endif /*--- #ifndef __arch_profile_brcma_h__ ---*/
+#endif/*--- #ifndef __arch_profile_brcma_h__ ---*/

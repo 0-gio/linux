@@ -10,8 +10,8 @@
 #include <uapi/asm/e820.h>
 #ifndef __ASSEMBLY__
 /* see comment in arch/x86/kernel/e820.c */
-extern struct e820map *e820;
-extern struct e820map *e820_saved;
+extern struct e820map e820;
+extern struct e820map e820_saved;
 
 extern unsigned long pci_mem_start;
 extern int e820_any_mapped(u64 start, u64 end, unsigned type);
@@ -35,7 +35,7 @@ extern void parse_e820_ext(u64 phys_addr, u32 data_len);
 	(defined(CONFIG_X86_32) && defined(CONFIG_HIBERNATION))
 extern void e820_mark_nosave_regions(unsigned long limit_pfn);
 #else
-static inline void e820_mark_nosave_regions(unsigned long limit_pfn __maybe_unused)
+static inline void e820_mark_nosave_regions(unsigned long limit_pfn)
 {
 }
 #endif
@@ -52,8 +52,6 @@ extern void e820_reserve_resources(void);
 extern void e820_reserve_resources_late(void);
 extern void setup_memory_map(void);
 extern char *default_machine_specific_memory_setup(void);
-
-extern void e820_reallocate_tables(void);
 
 /*
  * Returns true iff the specified range [s,e) is completely contained inside

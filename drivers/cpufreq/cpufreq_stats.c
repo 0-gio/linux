@@ -13,8 +13,10 @@
 #include <linux/cpufreq.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/cputime.h>
+#include <linux/avm_power.h>
 
-static DEFINE_SPINLOCK(cpufreq_stats_lock);
+static spinlock_t cpufreq_stats_lock;
 
 struct cpufreq_stats {
 	unsigned int total_trans;
@@ -23,19 +25,53 @@ struct cpufreq_stats {
 	unsigned int state_num;
 	unsigned int last_index;
 	u64 *time_in_state;
+	int *tempMax;
+	int *tempMin;
+	u32 *tempCount; //maximum: 0xffffffff which
+#define TEMPCOUNT_MAX 0xffffffff //represents the overflow state
+	u64 *tempSum;
 	unsigned int *freq_table;
 #ifdef CONFIG_CPU_FREQ_STAT_DETAILS
 	unsigned int *trans_table;
 #endif
 };
 
-static int cpufreq_stats_update(struct cpufreq_stats *stats)
+static int cpufreq_stats_update(struct cpufreq_stats *stats, int *temp)
 {
 	unsigned long long cur_time = get_jiffies_64();
 
 	spin_lock(&cpufreq_stats_lock);
 	stats->time_in_state[stats->last_index] += cur_time - stats->last_time;
 	stats->last_time = cur_time;
+
+	if (temp) {
+		if (stats->tempCount[stats->last_index] == 0) {
+			stats->tempMax[stats->last_index] = *temp;
+			stats->tempMin[stats->last_index] = *temp;
+			stats->tempCount[stats->last_index] = 1;
+		} else {
+			if (stats->tempMax[stats->last_index] < *temp) {
+				stats->tempMax[stats->last_index] = *temp;
+			}
+			if (stats->tempMin[stats->last_index] > *temp) {
+				stats->tempMin[stats->last_index] = *temp;
+			}
+			if (stats->tempCount[stats->last_index] < TEMPCOUNT_MAX) {
+				stats->tempCount[stats->last_index]++;
+			} /* thus TEMPCOUNT_MAX indicates overflow with
+			   * high probability
+			   */
+		}
+
+		if (*temp < 0) {
+			*temp = 0;
+		} /* CPU should never be able to reach negative temperatures.
+		   * If it does we might consider overclocking for more
+		   * performance.
+		   */
+		stats->tempSum[stats->last_index] += *temp;
+	}
+
 	spin_unlock(&cpufreq_stats_lock);
 	return 0;
 }
@@ -45,21 +81,70 @@ static ssize_t show_total_trans(struct cpufreq_policy *policy, char *buf)
 	return sprintf(buf, "%d\n", policy->stats->total_trans);
 }
 
+ssize_t store_time_in_state(struct cpufreq_policy *policy, const char *buf,
+			    size_t count)
+{
+	struct cpufreq_stats *stats = policy->stats;
+
+	// clear the current statsistics
+	memset(stats->time_in_state, 0,
+	       stats->max_state * sizeof(*(stats->time_in_state)));
+	memset(stats->tempMax, 0,
+	       stats->max_state * sizeof(*(stats->tempMax)));
+	memset(stats->tempMin, 0,
+	       stats->max_state * sizeof(*(stats->tempMin)));
+	memset(stats->tempCount, 0,
+	       stats->max_state * sizeof(*(stats->tempCount)));
+	memset(stats->tempSum, 0,
+	       stats->max_state * sizeof(*(stats->tempSum)));
+
+	return count;
+}
+
 static ssize_t show_time_in_state(struct cpufreq_policy *policy, char *buf)
 {
 	struct cpufreq_stats *stats = policy->stats;
 	ssize_t len = 0;
 	int i;
+	int temp = -1337;
 
-	if (policy->fast_switch_enabled)
-		return 0;
-
-	cpufreq_stats_update(stats);
-	for (i = 0; i < stats->state_num; i++) {
-		len += sprintf(buf + len, "%u %llu\n", stats->freq_table[i],
-			(unsigned long long)
-			jiffies_64_to_clock_t(stats->time_in_state[i]));
+	if (TemperatureSensorGetCurrentTemp(0, NULL, &temp) != 0) {
+		pr_err("Could not get CPU temperature.");
+		cpufreq_stats_update(stats, 0);
+	} else {
+		cpufreq_stats_update(stats, &temp);
 	}
+
+	len += sprintf(
+		buf + len,
+		"{Frequency TimeInFrequencyState TemperatureMin(1/10 °) TemperatureSum(1/10 °) TemperatureMeasurements TemperatureMax(1/10 °)}[%d]:\n",
+		stats->state_num);
+	for (i = 0; i < stats->state_num; i++) {
+		if (stats->tempCount[i] == 0) {
+			len += sprintf(
+				buf + len, "%u %llu none none none none ",
+				stats->freq_table[i],
+				(unsigned long long)jiffies_64_to_clock_t(
+					stats->time_in_state[i]));
+		} else if (stats->tempCount[i] == TEMPCOUNT_MAX) {
+			len += sprintf(
+				buf + len, "%u %llu %d overflow overflow %d ",
+				stats->freq_table[i],
+				(unsigned long long)jiffies_64_to_clock_t(
+					stats->time_in_state[i]),
+				stats->tempMin[i], stats->tempMax[i]);
+		} else {
+			len += sprintf(
+				buf + len, "%u %llu %d %llu %u %d ",
+				stats->freq_table[i],
+				(unsigned long long)jiffies_64_to_clock_t(
+					stats->time_in_state[i]),
+				stats->tempMin[i], stats->tempSum[i],
+				stats->tempCount[i], stats->tempMax[i]);
+		}
+	}
+	len += sprintf(buf + len, "\n");
+
 	return len;
 }
 
@@ -69,9 +154,6 @@ static ssize_t show_trans_table(struct cpufreq_policy *policy, char *buf)
 	struct cpufreq_stats *stats = policy->stats;
 	ssize_t len = 0;
 	int i, j;
-
-	if (policy->fast_switch_enabled)
-		return 0;
 
 	len += snprintf(buf + len, PAGE_SIZE - len, "   From  :    To\n");
 	len += snprintf(buf + len, PAGE_SIZE - len, "         : ");
@@ -111,7 +193,7 @@ cpufreq_freq_attr_ro(trans_table);
 #endif
 
 cpufreq_freq_attr_ro(total_trans);
-cpufreq_freq_attr_ro(time_in_state);
+cpufreq_freq_attr_rw(time_in_state);
 
 static struct attribute *default_attrs[] = {
 	&total_trans.attr,
@@ -135,7 +217,7 @@ static int freq_table_get_index(struct cpufreq_stats *stats, unsigned int freq)
 	return -1;
 }
 
-void cpufreq_stats_free_table(struct cpufreq_policy *policy)
+static void __cpufreq_stats_free_table(struct cpufreq_policy *policy)
 {
 	struct cpufreq_stats *stats = policy->stats;
 
@@ -151,25 +233,39 @@ void cpufreq_stats_free_table(struct cpufreq_policy *policy)
 	policy->stats = NULL;
 }
 
-void cpufreq_stats_create_table(struct cpufreq_policy *policy)
+static void cpufreq_stats_free_table(unsigned int cpu)
+{
+	struct cpufreq_policy *policy;
+
+	policy = cpufreq_cpu_get(cpu);
+	if (!policy)
+		return;
+
+	__cpufreq_stats_free_table(policy);
+
+	cpufreq_cpu_put(policy);
+}
+
+static int __cpufreq_stats_create_table(struct cpufreq_policy *policy)
 {
 	unsigned int i = 0, count = 0, ret = -ENOMEM;
 	struct cpufreq_stats *stats;
 	unsigned int alloc_size;
+	unsigned int cpu = policy->cpu;
 	struct cpufreq_frequency_table *pos, *table;
 
 	/* We need cpufreq table for creating stats table */
-	table = policy->freq_table;
+	table = cpufreq_frequency_get_table(cpu);
 	if (unlikely(!table))
-		return;
+		return 0;
 
 	/* stats already initialized */
 	if (policy->stats)
-		return;
+		return -EEXIST;
 
 	stats = kzalloc(sizeof(*stats), GFP_KERNEL);
 	if (!stats)
-		return;
+		return -ENOMEM;
 
 	/* Find total allocation size */
 	cpufreq_for_each_valid_entry(pos, table)
@@ -181,12 +277,26 @@ void cpufreq_stats_create_table(struct cpufreq_policy *policy)
 	alloc_size += count * count * sizeof(int);
 #endif
 
+	//add space for the current temperature statistics
+
+	alloc_size += count * sizeof(*(stats->tempMax));
+	alloc_size += count * sizeof(*(stats->tempSum));
+	alloc_size += count * sizeof(*(stats->tempMin));
+	alloc_size += count * sizeof(*(stats->tempCount));
+
 	/* Allocate memory for time_in_state/freq_table/trans_table in one go */
 	stats->time_in_state = kzalloc(alloc_size, GFP_KERNEL);
 	if (!stats->time_in_state)
 		goto free_stat;
 
-	stats->freq_table = (unsigned int *)(stats->time_in_state + count);
+	//poke current temperature statistics out of the allocated chunk
+
+	stats->tempMax = (int *)(stats->time_in_state + count);
+	stats->tempSum = (u64 *)(stats->tempMax + count);
+	stats->tempMin = (int *)(stats->tempSum + count);
+	stats->tempCount = (u32 *)(stats->tempMin + count);
+
+	stats->freq_table = (unsigned int *)(stats->tempCount + count);
 
 #ifdef CONFIG_CPU_FREQ_STAT_DETAILS
 	stats->trans_table = stats->freq_table + count;
@@ -206,38 +316,157 @@ void cpufreq_stats_create_table(struct cpufreq_policy *policy)
 	policy->stats = stats;
 	ret = sysfs_create_group(&policy->kobj, &stats_attr_group);
 	if (!ret)
-		return;
+		return 0;
 
 	/* We failed, release resources */
 	policy->stats = NULL;
 	kfree(stats->time_in_state);
 free_stat:
 	kfree(stats);
+
+	return ret;
 }
 
-void cpufreq_stats_record_transition(struct cpufreq_policy *policy,
-				     unsigned int new_freq)
+static void cpufreq_stats_create_table(unsigned int cpu)
 {
-	struct cpufreq_stats *stats = policy->stats;
-	int old_index, new_index;
+	struct cpufreq_policy *policy;
 
-	if (!stats) {
-		pr_debug("%s: No stats found\n", __func__);
+	/*
+	 * "likely(!policy)" because normally cpufreq_stats will be registered
+	 * before cpufreq driver
+	 */
+	policy = cpufreq_cpu_get(cpu);
+	if (likely(!policy))
 		return;
+
+	__cpufreq_stats_create_table(policy);
+
+	cpufreq_cpu_put(policy);
+}
+
+static int cpufreq_stat_notifier_policy(struct notifier_block *nb,
+		unsigned long val, void *data)
+{
+	int ret = 0;
+	struct cpufreq_policy *policy = data;
+
+	if (val == CPUFREQ_CREATE_POLICY)
+		ret = __cpufreq_stats_create_table(policy);
+	else if (val == CPUFREQ_REMOVE_POLICY)
+		__cpufreq_stats_free_table(policy);
+
+	return ret;
+}
+
+static int cpufreq_stat_notifier_trans(struct notifier_block *nb,
+		unsigned long val, void *data)
+{
+	struct cpufreq_freqs *freq = data;
+	struct cpufreq_policy *policy = cpufreq_cpu_get(freq->cpu);
+	struct cpufreq_stats *stats;
+	int old_index, new_index;
+	int temp = -1337;
+
+	if (!policy) {
+		pr_err("%s: No policy found\n", __func__);
+		return 0;
 	}
 
+	if (!policy->stats) {
+		pr_debug("%s: No stats found\n", __func__);
+		goto put_policy;
+	}
+
+	stats = policy->stats;
+
+	if (val == CPUFREQ_NOCHANGE) {
+		if (TemperatureSensorGetCurrentTemp(0, NULL, &temp) != 0) {
+			cpufreq_stats_update(stats, 0);
+		} else {
+			cpufreq_stats_update(stats, &temp);
+		}
+		return 0;
+	}
+
+	if (val != CPUFREQ_POSTCHANGE)
+		goto put_policy;
+
 	old_index = stats->last_index;
-	new_index = freq_table_get_index(stats, new_freq);
+	new_index = freq_table_get_index(stats, freq->new);
 
 	/* We can't do stats->time_in_state[-1]= .. */
-	if (old_index == -1 || new_index == -1 || old_index == new_index)
-		return;
+	if (old_index == -1 || new_index == -1)
+		goto put_policy;
 
-	cpufreq_stats_update(stats);
+	if (old_index == new_index)
+		goto put_policy;
+
+	if (TemperatureSensorGetCurrentTemp(0, NULL, &temp) != 0) {
+		cpufreq_stats_update(stats, 0);
+	} else {
+		cpufreq_stats_update(stats, &temp);
+	}
 
 	stats->last_index = new_index;
 #ifdef CONFIG_CPU_FREQ_STAT_DETAILS
 	stats->trans_table[old_index * stats->max_state + new_index]++;
 #endif
 	stats->total_trans++;
+
+put_policy:
+	cpufreq_cpu_put(policy);
+	return 0;
 }
+
+static struct notifier_block notifier_policy_block = {
+	.notifier_call = cpufreq_stat_notifier_policy
+};
+
+static struct notifier_block notifier_trans_block = {
+	.notifier_call = cpufreq_stat_notifier_trans
+};
+
+static int __init cpufreq_stats_init(void)
+{
+	int ret;
+	unsigned int cpu;
+
+	spin_lock_init(&cpufreq_stats_lock);
+	ret = cpufreq_register_notifier(&notifier_policy_block,
+				CPUFREQ_POLICY_NOTIFIER);
+	if (ret)
+		return ret;
+
+	for_each_online_cpu(cpu)
+		cpufreq_stats_create_table(cpu);
+
+	ret = cpufreq_register_notifier(&notifier_trans_block,
+				CPUFREQ_TRANSITION_NOTIFIER);
+	if (ret) {
+		cpufreq_unregister_notifier(&notifier_policy_block,
+				CPUFREQ_POLICY_NOTIFIER);
+		for_each_online_cpu(cpu)
+			cpufreq_stats_free_table(cpu);
+		return ret;
+	}
+
+	return 0;
+}
+static void __exit cpufreq_stats_exit(void)
+{
+	unsigned int cpu;
+
+	cpufreq_unregister_notifier(&notifier_policy_block,
+			CPUFREQ_POLICY_NOTIFIER);
+	cpufreq_unregister_notifier(&notifier_trans_block,
+			CPUFREQ_TRANSITION_NOTIFIER);
+	for_each_online_cpu(cpu)
+		cpufreq_stats_free_table(cpu);
+}
+
+MODULE_AUTHOR("Zou Nan hai <nanhai.zou@intel.com>");
+MODULE_DESCRIPTION("Export cpufreq stats via sysfs");
+MODULE_LICENSE("GPL");
+
+module_init(cpufreq_stats_init);
+module_exit(cpufreq_stats_exit);

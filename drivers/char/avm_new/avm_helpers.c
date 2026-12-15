@@ -1,13 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0+
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/module.h>
-#pragma GCC pop_options
 #include "linux_avm_helpers.h"
 
 int avm_read_from_file(const char *filename, char *str, int maxlen)
@@ -61,7 +55,8 @@ int avm_write_to_file(const char *filename, const char *str, int len)
 
 	/* Schreibzugriff auf File(system) erlaubt? */
 	if (fp->f_op->write == NULL) {
-		pr_err("[avm_power]speedstep failed: write %s\n", filename);
+		pr_err("[avm_power]speedstep failed: write %s\n",
+			   filename);
 		filp_close(fp, NULL);
 		return -EPERM;
 	}

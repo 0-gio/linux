@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0+
-
 #include <linux/avm_profile.h>
 #include <linux/avm_debug.h>
 #include <asm/mach_avm.h>
@@ -8,9 +6,9 @@
 #include "avm_profile.h"
 #include "arch_profile.h"
 
+
 #if defined(PROFILING_IN_FIQ)
 /*--- Liste aus Cortex-A9 Technical Reference Manual, ARM DDI0388I_cortex_a9_r4p1_trm.pdf ---*/
-// clang-format off
 const struct _perfcount_options performance_counter_options[PM_EVENT_LAST] = {
 	[PM_EVENT_SW_INCR]                = { .name = "software increment",                                   .norm_factor =  NORMED_BY_INSTRUCTION },
 	[PM_EVENT_L1I_CACHE_REFILL]       = { .name = "Level 1 instruction cache refill",                     .norm_factor =  NORMED_BY_CYCLE       },
@@ -73,11 +71,9 @@ const struct _perfcount_options performance_counter_options[PM_EVENT_LAST] = {
 	[PM_EVENT_PLE_FIFO_OVERFL]        = { .name = "PLE Fifo overflow",                                    .norm_factor =  NORMED_BY_CYCLE       },
 	[PM_EVENT_PLE_REQ_PROG]           = { .name = "PLE request programmed",                               .norm_factor =  NORMED_BY_CYCLE       },
 };
-// clang-format on
 
 /**
  */
-// clang-format off
 const struct _roundrobin_perf_ctrlstat roundrobin_performance[] =  {
 	{.prefix = "", .perf_ctrl[PROFILING_CYCLE_REGISTER] = PM_EVENT_CPU_CYCLES, .perf_ctrl[3] = PM_EVENT_INST_RETIRED, .perf_ctrl[2] = PM_EVENT_SW_INCR,           .perf_ctrl[1] = PM_EVENT_L1I_CACHE_REFILL,       .perf_ctrl[0] = PM_EVENT_L1I_TLB_REFILL           },
 	{.prefix = "", .perf_ctrl[PROFILING_CYCLE_REGISTER] = PM_EVENT_CPU_CYCLES, .perf_ctrl[3] = PM_EVENT_INST_RETIRED, .perf_ctrl[2] = PM_EVENT_L1D_CACHE_REFILL,  .perf_ctrl[1] = PM_EVENT_L1D_CACHE,              .perf_ctrl[0] = PM_EVENT_L1D_TLB_REFILL           },
@@ -100,15 +96,15 @@ const struct _roundrobin_perf_ctrlstat roundrobin_performance[] =  {
 	{.prefix = "", .perf_ctrl[PROFILING_CYCLE_REGISTER] = PM_EVENT_CPU_CYCLES, .perf_ctrl[3] = PM_EVENT_INST_RETIRED, .perf_ctrl[2] = PM_EVENT_PLE_REQ_COMPL,     .perf_ctrl[1] = PM_EVENT_PLE_FIFO_OVERFL,        .perf_ctrl[0] = PM_EVENT_PLE_REQ_PROG             },
 
 };
-// clang-format on
 
 unsigned int array_size_roundrobin_performance(void)
 {
-	return ARRAY_SIZE(roundrobin_performance);
+	return  ARRAY_SIZE(roundrobin_performance);
 }
 
-#else /*--- #if defined(PROFILING_IN_FIQ) ---*/
+#else/*--- #if defined(PROFILING_IN_FIQ) ---*/
 const struct _perfcount_options performance_counter_options[PM_EVENT_LAST] = {
 	[0] = { .name = NULL, .norm_factor = NORMED_MAX }
 };
-#endif /*--- #if defined(PROFILING_IN_FIQ) ---*/
+#endif/*--- #if defined(PROFILING_IN_FIQ) ---*/
+

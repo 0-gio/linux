@@ -4,8 +4,7 @@
 #include <linux/types.h>
 #include <linux/compiler.h>
 #include <linux/sysctl.h>
-#include <linux/in.h>
-#include <linux/in6.h>
+
 
 /* Responses from hook functions. */
 #define NF_DROP 0
@@ -20,9 +19,6 @@
  * number or errno values. Not nice, but better than additional function
  * arguments. */
 #define NF_VERDICT_MASK 0x000000ff
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#define NF_VERDICT_FLAG_PP_BYPASS		0x00000100
-#endif  /* CONFIG_TI_PACKET_PROCESSOR */
 
 /* extra verdict flags have mask 0x0000ff00 */
 #define NF_VERDICT_FLAG_QUEUE_BYPASS	0x00008000
@@ -55,17 +51,11 @@ enum nf_inet_hooks {
 	NF_INET_NUMHOOKS
 };
 
-enum nf_dev_hooks {
-	NF_NETDEV_INGRESS,
-	NF_NETDEV_NUMHOOKS
-};
-
 enum {
 	NFPROTO_UNSPEC =  0,
 	NFPROTO_INET   =  1,
 	NFPROTO_IPV4   =  2,
 	NFPROTO_ARP    =  3,
-	NFPROTO_NETDEV =  5,
 	NFPROTO_BRIDGE =  7,
 	NFPROTO_IPV6   = 10,
 	NFPROTO_DECNET = 12,

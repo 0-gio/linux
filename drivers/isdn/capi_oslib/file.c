@@ -35,7 +35,9 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/cdev.h>
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 #include <linux/device.h>
+#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
 
 #include "debug.h"
 #include <linux/capi_oslib.h>
@@ -91,7 +93,9 @@ struct file_operations capi_oslib_fops = {
 	fasync:  capi_oslib_fasync,
 	poll: capi_oslib_poll,
 };
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 #define CAPIOSLIB_UDEV
+#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 int __init capi_oslib_file_init(void) {

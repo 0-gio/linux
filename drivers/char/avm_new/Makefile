@@ -1,7 +1,23 @@
-# SPDX-License-Identifier: GPL-2.0+
-# Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de>
+#####################################################################################
 #
 #   vim: noexpandtab
+#
+#####################################################################################
+#
+#   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+#
+#   This program is free software; you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation; either version 2 of the License, or
+#   (at your option) any later version.
+#
+#   This program is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details.
+#
+#####################################################################################
+
 
 obj-$(CONFIG_AVM_SAMMEL) += avm.o
 
@@ -26,13 +42,11 @@ avm-objs-y += avm_proc_profile.o
 avm-objs-y += simple_profile.o
 avm-objs-y += avm_profile_stat.o
 
-IS_BRCM := $(if $(CONFIG_BCM_CHIP_NUMBER),y)
-
 avm-objs-$(CONFIG_MIPS) += arch_mips_profile.o
 avm-objs-$(CONFIG_ARM) += arch_arm_profile.o
 avm-objs-$(CONFIG_MACH_PUMA6) += arch_profile_pumaX.o
 avm-objs-$(CONFIG_MACH_PUMA7) += arch_profile_pumaX.o
-avm-objs-$(IS_BRCM) += arch_profile_brcma.o
+avm-objs-$(CONFIG_MACH_BCM963138) += arch_profile_brcma.o
 avm-objs-$(CONFIG_ARCH_IPQ40XX) += arch_profile_cortexa9.o
 avm-objs-$(CONFIG_X86) += arch_x86_profile.o
 avm-objs-$(CONFIG_MIPS) += arch_mips_backtrace.o
@@ -58,14 +72,6 @@ endif
 ### AVM Event 2.0
 obj-$(CONFIG_AVM_EVENT_20) += avm_dist_event/
 
-
-ccflags-$(IS_BRCM) += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMSHARED_PRIV_PATH)/$(BRCM_BOARD)
-ccflags-$(IS_BRCM) += -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
-
-avm-objs-$(IS_BRCM) += avm_dma_device.o
 
 ### AVM Watchdog
 ifeq ($(CONFIG_AVM_WATCHDOG),y)
@@ -104,7 +110,13 @@ ifneq ($(CONFIG_MACH_PUMA7),y)
 avm-objs-$(CONFIG_X86) += ar7wdt_hw_wdtremote.o checkpoint_proc.o
 endif
 
-avm-objs-$(IS_BRCM) += brcm_wdt.o
+avm-objs-$(CONFIG_MACH_BCM963138) += brcm_wdt.o avm_dma_device.o
+ccflags-$(CONFIG_MACH_BCM963138) += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
+ccflags-$(CONFIG_MACH_BCM963138) += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD)
+ccflags-$(CONFIG_MACH_BCM963138) += -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
+ccflags-$(CONFIG_MACH_BCM963138) += -I$(INC_BRCMSHARED_PRIV_PATH)/$(BRCM_BOARD)
+ccflags-$(CONFIG_MACH_BCM963138) += -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
+
 avm-objs-$(CONFIG_ARCH_IPQ40XX) += qcom_wdt.o
 endif
 
@@ -118,9 +130,9 @@ avm-objs-$(CONFIG_AVM_NET_EVENT) += avm_net_event.o
 
 
 ### special compile flag handling
-ccflags-y	+= -Wall -Wextra -Wno-unused-parameter
+ccflags-y	+= -Wall -Wextra
 
-ifeq ($(IS_BRCM),y)
+ifeq ($(CONFIG_MACH_BCM963138),y)
    # -Werror causes a lot of critical errors resulting from warnings when using standard macros, so switch it off
    override BCM_KBUILD_CMDLINE_FLAGS := $(subst -Werror,,$(BCM_KBUILD_CMDLINE_FLAGS))
 endif

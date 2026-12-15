@@ -40,7 +40,6 @@
 #include <linux/list.h>
 #include <linux/kconfig.h>
 #include <linux/avm_event.h>
-#include <linux/env.h>
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
@@ -60,9 +59,6 @@ struct tffs3_cfg_funcs cfg_funcs = {
 #endif
 #if defined(CONFIG_TFFS_DEV_EFI)
         .efi = TFFS3_EFI_Configure,
-#endif
-#if defined(CONFIG_TFFS_EFI_SYNC)
-        .efi_sync = TFFS3_EFI_SYNC_Configure,
 #endif
 #if defined(CONFIG_TFFS_DEV_REMOTE)
         .remote = TFFS3_REMOTE_Configure,
@@ -147,7 +143,8 @@ static void unlock_device(tffs_device *device, struct tffs_core_handle *handle)
     }
 }
 
-static void __maybe_unused notify_cb(void *priv __maybe_unused,
+#if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
+static void notify_cb(void *priv __attribute__((unused)),
                         unsigned int id, enum tffs3_notify_event event)
 {
     pr_debug("[%s] Called for ID 0x%x event %s\n", __func__, id,
@@ -155,12 +152,11 @@ static void __maybe_unused notify_cb(void *priv __maybe_unused,
                                                           event == tffs3_notify_update ? "update" :
                                                           event == tffs3_notify_reinit ? "reinit" :
                                                                                          "unknown");
-#if IS_ENABLED(CONFIG_TFFS_DEV_REMOTE)
     if(TFFS_device.server_state == tffs3_module_running && TFFS_device.server.notify != NULL){
         TFFS_device.server.notify(TFFS_device.server.priv, id, event);
     }
-#endif /* CONFIG_TFFS_DEV_REMOTE */
 }
+#endif /* CONFIG_TFFS_DEV_REMOTE */
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -170,7 +166,6 @@ int TFFS3_Early_Init(void)
     sema_init(&TFFS_device.inner_lock, 1);
     INIT_LIST_HEAD(&TFFS_device.panic_cb_list);
     TFFS_device.panic_mode = 0;
-    init_completion(&TFFS_device.backend_ready);
 
     TFFS_device.initialised = 1;
 
@@ -372,33 +367,11 @@ err_out:
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-void TFFS3_Backend_Ready(void)
-{
-    complete_all(&TFFS_device.backend_ready);
-}
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
-void TFFS3_Wait_For_Backend(void)
-{
-    if (TFFS_device.backend_state == tffs3_module_configured ||
-            IS_ENABLED(CONFIG_TFFS_DEV_CACHE_RAMONLY)) {
-        complete_all(&TFFS_device.backend_ready);
-    } else {
-        pr_info("tffs: Waiting for backend to be available\n");
-        wait_for_completion(&TFFS_device.backend_ready);
-    }
-}
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
 int TFFS3_Init(void)
 {
     int result;
 
     result = -ENODEV;
-
-    pr_info("[%s] Called.\n", __func__);
 
 #if defined(CONFIG_TFFS_DEV_LEGACY)
     if(TFFS_device.backend_state == tffs3_module_init){
@@ -432,13 +405,6 @@ int TFFS3_Init(void)
 #endif
 
     if(TFFS_device.backend_state == tffs3_module_configured){
-#if defined(CONFIG_TFFS_EFI_SYNC)
-        result = TFFS3_EFI_SYNC_Configure(&TFFS_device.backend);
-        if(result != 0){
-            pr_err("[%s] Configuration of EFI sync module failed with status %d\n", __func__, result);
-            goto err_out;
-        }
-#endif
 
 #if defined(CONFIG_TFFS_DEV_CACHE)
         result = TFFS3_CACHE_Configure(&TFFS_device.cache, &TFFS_device.backend);
@@ -488,10 +454,6 @@ int TFFS3_Init(void)
             // don't abort if server setup fails
             result = 0;
         }
-#elif defined(CONFIG_MACH_PUMA7) && defined(CONFIG_X86_PUMA7)
-        /* Register this cb if either if DEV_REMOTE (see above) or
-         * for atomp7. */
-        TFFS_device.cache.register_notify(&TFFS_device.cache, NULL, notify_cb);
 #endif // defined(CONFIG_TFFS_DEV_REMOTE)
     } else {
         pr_err("[%s] Backing device either not configured or already set up.\n", __func__);
@@ -851,7 +813,7 @@ void TFFS3_Panic_Lock(void)
         }
     }
 }
-EXPORT_SYMBOL(TFFS3_Backend_Ready);
+
 EXPORT_SYMBOL(TFFS3_Register_NAND);
 EXPORT_SYMBOL(TFFS3_Register_LGCY);
 EXPORT_SYMBOL(TFFS3_Register_REMOTE);
@@ -861,4 +823,3 @@ EXPORT_SYMBOL(TFFS3_Close);
 EXPORT_SYMBOL(TFFS3_Read);
 EXPORT_SYMBOL(TFFS3_Write);
 EXPORT_SYMBOL(TFFS3_Panic_Lock);
-/* vim: set sw=4 ts=4 et : */

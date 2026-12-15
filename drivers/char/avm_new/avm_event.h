@@ -50,7 +50,7 @@
 #define MAX_AVM_EVENT_SOURCES 32
 #define MAX_AVM_EVENT_NODES 32
 #define AVM_LED_STATUS_MAX_PARAMLEN 245
-#define AVM_DIST_EVENT_VERSION 0x10017
+#define AVM_DIST_EVENT_VERSION 0x10016
 #define AVM_DIST_EVENT_VERSION__GET_MAJOR(v) ((v >> 16) & 0xffff)
 #define AVM_DIST_EVENT_VERSION__GET_MINOR(v) (v & 0xffff)
 #define AVM_EVENT_ETH_MAXPORTS 7U
@@ -92,7 +92,7 @@
 
 #ifdef   __KERNEL__
 #ifdef   AVM_EVENT__INTERNAL
-static inline const char *get_enum__led_event_name(enum _led_event led) { return ""; }
+static inline const char *get_enum__led_event_name(enum _led_event led __maybe_unused) { return ""; }
 #endif
 #endif
 
@@ -124,11 +124,8 @@ enum _avm_event_ethernet_speed {
 	avm_event_ethernet_speed_10M = 1,
 	avm_event_ethernet_speed_100M = 2,
 	avm_event_ethernet_speed_1G = 3,
-	avm_event_ethernet_speed_2_5G = 4,
-	avm_event_ethernet_speed_5G = 5,
-	avm_event_ethernet_speed_10G = 6,
-	avm_event_ethernet_speed_error = 7,
-	avm_event_ethernet_speed_items = 8,
+	avm_event_ethernet_speed_error = 4,
+	avm_event_ethernet_speed_items = 5,
 };
 
 #ifdef WIRESHARK_PLUGIN
@@ -137,11 +134,8 @@ struct enumInformation enum_table__avm_event_ethernet_speed[] = {
 	{ .name = "avm_event_ethernet_speed_10M", .value = 1 },
 	{ .name = "avm_event_ethernet_speed_100M", .value = 2 },
 	{ .name = "avm_event_ethernet_speed_1G", .value = 3 },
-	{ .name = "avm_event_ethernet_speed_2_5G", .value = 4 },
-	{ .name = "avm_event_ethernet_speed_5G", .value = 5 },
-	{ .name = "avm_event_ethernet_speed_10G", .value = 6 },
-	{ .name = "avm_event_ethernet_speed_error", .value = 7 },
-	{ .name = "avm_event_ethernet_speed_items", .value = 8 },
+	{ .name = "avm_event_ethernet_speed_error", .value = 4 },
+	{ .name = "avm_event_ethernet_speed_items", .value = 5 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/
@@ -2141,26 +2135,26 @@ struct cpmac_event_struct {
 
 
 #endif /*--- #ifndef _avm_event_gen_types_h_ ---*/
-/* SPDX-License-Identifier: GPL-2.0+ */
-
 #ifndef _avm_linux_event_h_
 #define _avm_linux_event_h_
+
+
 
 #if defined(__KERNEL__)
 #include <asm/ioctl.h>
 #include <linux/version.h>
 #endif /*--- #if defined(__KERNEL__) ---*/
 
-#define MAX_EVENT_CLIENT_NAME_LEN 32
-#define MAX_EVENT_SOURCE_NAME_LEN 32
-#define MAX_EVENT_NODE_NAME_LEN 32
-#define MAX_AVM_EVENT_SOURCES 32
-#define MAX_AVM_EVENT_NODES 32
+#define MAX_EVENT_CLIENT_NAME_LEN   32
+#define MAX_EVENT_SOURCE_NAME_LEN   32
+#define MAX_EVENT_NODE_NAME_LEN   32
+#define MAX_AVM_EVENT_SOURCES       32
+#define MAX_AVM_EVENT_NODES         32
 
 /* This define identifies that the power manager can deliver cpu idle and temperature information
  * See the structures _avm_event_cpu_idle and _avm_event_temperature below.
  */
-#define AVM_EVENT_HAVE_CPU_TEMPERATURE 1
+#define AVM_EVENT_HAVE_CPU_TEMPERATURE      1
 /**
  * Aufteilung der Event typen (vorlaeufig in 8er Gruppen):
  *
@@ -2173,8 +2167,10 @@ struct cpmac_event_struct {
  * 48 - 55:
  * 56 - 63:
  */
-#define AVM_EVENT_TYPE_WLAN_CLIENT_CHANGE 0
-#define AVM_EVENT_TYPE_WLAN_ERROR         1
+#define AVM_EVENT_TYPE_WLAN_CLIENT_CHANGE   0
+#define AVM_EVENT_TYPE_WLAN_ERROR           1
+
+
 
 #if defined(__KERNEL__)
 /**
@@ -2187,8 +2183,7 @@ struct cpmac_event_struct {
  * Baut die Event-Mask zusammen
  * num_ids: Anzahl der folgenden num_ids
  */
-struct _avm_event_id_mask *
-avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...);
+struct _avm_event_id_mask *avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...);
 
 /**
  *   Jede Event/Informations Quelle muss sich einmalig registrieren.
@@ -2208,10 +2203,8 @@ avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ...);
  *
  *   Returnwert:            NULL im Fehlerfall, andernfalls ein gueltiges Handle
  */
-extern void *
-avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask,
-			  void (*notify)(void *, enum _avm_event_id),
-			  void *Context);
+extern void *avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask,
+					void (*notify)(void *, enum _avm_event_id), void *Context);
 
 /**
  *   Deregistrieren, anschliessend ist der Handle ungueltig
@@ -2230,8 +2223,7 @@ extern void avm_event_source_release(void *handle);
  *                         worden sein.
  *   Returnwert:  Anzahl der Empfaenger die sich fuer die Daten interessierten (0 == keiner)
  */
-extern int avm_event_source_trigger(void *handle, enum _avm_event_id id,
-				    unsigned int data_length, void *data);
+extern int avm_event_source_trigger(void *handle, enum _avm_event_id id, unsigned int data_length, void *data);
 
 /**
  * Ermoeglicht es die Nutzung eines Buttons extern an/abzuschalten und entsprechend zu
@@ -2246,10 +2238,8 @@ extern int avm_event_source_trigger(void *handle, enum _avm_event_id id,
  * button_type:        0 = Taster, 1 = Schalter
  * Returnwert: 0: ok und gesetzt 1 Schalter nicht gefunden
  */
-extern int avm_event_push_button_ctrl(char *name, unsigned int enable,
-				      unsigned int gpio,
-				      volatile unsigned int *register_addr,
-				      unsigned int button_type);
+extern int avm_event_push_button_ctrl(char *name, unsigned int enable, unsigned int gpio,
+					volatile unsigned int *register_addr, unsigned int button_type);
 
 /**
  * Eventsenke aus dem Kernelkontext
@@ -2268,10 +2258,7 @@ extern int avm_event_push_button_ctrl(char *name, unsigned int enable,
  *  Reurnwert:    Handle
  */
 void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
-			      void (*event_received)(void *context,
-						     unsigned char *buf,
-						     unsigned int len),
-			      void *context);
+			void (*event_received)(void *context, unsigned char *buf, unsigned int len), void *context);
 
 /**
  *   Deregistrieren, anschliessend ist der Handle ungueltig
@@ -2288,19 +2275,16 @@ extern int avm_event_source_check_id(void *handle, enum _avm_event_id id);
 #if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
 
 #if defined(CONFIG_AVM_EVENTNODE_PUMA6)
-#define ARM_MEM_OFFSET 0x40000000
+#define ARM_MEM_OFFSET              0x40000000
 #else
-#define ARM_MEM_OFFSET 0x0
+#define ARM_MEM_OFFSET              0x0
 #endif
-int avm_event_node_established(
-	void (*event_established_cb)(void *context, unsigned int param1,
-				     unsigned int param2),
-	void *context, unsigned int param1, unsigned int param2);
-#define FLAG_REMOTELOG_REBOOT 0x1
-#define FLAG_REMOTELOG_APPEND 0x2
+int avm_event_node_established(void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2),
+				void *context, unsigned int param1, unsigned int param2);
+#define FLAG_REMOTELOG_REBOOT           0x1
+#define FLAG_REMOTELOG_APPEND           0x2
 #define FLAG_REMOTELOG_APPEND_FINISHED (0x4 | FLAG_REMOTELOG_APPEND)
-void avm_event_send_log(enum _avm_logtype type, unsigned int flag,
-			const char *buffer, unsigned int len);
+void avm_event_send_log(enum _avm_logtype type, unsigned int flag, const char *buffer, unsigned int len);
 
 /**
  * initial auszufuehren um net_notifier zu installieren
@@ -2321,33 +2305,32 @@ void remotedev_net_exit(void);
  *
  * Der Kontext der Callbacks ist fein saeuberlich serialisert ein rx-worker-thread
  */
-int remotedev_server_create(
-	unsigned short h_proto,
-	/**
+int remotedev_server_create(unsigned short h_proto,
+			/**
 			 * Callback Remotseite macht open()
 			 * conn:    Connection-Handle
 			 * h_proto: ETH-Protokoll
 			 * ret: NULL Verbindung ablehnen, sonst rhandle
 			 */
-	void *(*remotedev_open)(unsigned short h_proto),
-	/**
+			void *(*remotedev_open)(unsigned short h_proto),
+			/**
 			 * Callback RemoteSeite macht write()
 			 * rhandle: Handle von remotedev_open()
 			 * buf, len: die Daten
 			 */
-	void (*remotedev_rcv)(void *rhandle, unsigned char *buf,
-			      unsigned int len),
-	/**
+			void (*remotedev_rcv)(void *rhandle, unsigned char *buf, unsigned int len),
+			/**
 			 * optional: Callback RemoteSeite macht read mit angeforderter Laenge
 			 * rhandle: Handle von remotedev_open()
 			 * len: die angeforderte Laenge
 			 */
-	void (*remotedev_demand)(void *rhandle, unsigned int len),
-	/**
+			void (*remotedev_demand)(void *rhandle, unsigned int len),
+			/**
 			 * Callback RemoteSeite: macht close()
 			 * internal_error: 0 von Gegenseite, sonst internes Problem
 			 */
-	void (*remotedev_close)(void *rhandle, int internal_error));
+			void (*remotedev_close)(void *rhandle, int internal_error)
+			);
 
 /**
  * senden von Daten - koennen auf Remote-Seite dann per read aus Device geholt werden
@@ -2356,8 +2339,7 @@ int remotedev_server_create(
  *
  * Kontext: nur Kernelthread/Workqueue erlaubt
  */
-int remotedev_write(void *rhandle, unsigned short h_proto, unsigned char *buf,
-		    unsigned int len);
+int remotedev_write(void *rhandle, unsigned short h_proto, unsigned char *buf, unsigned int len);
 
 /**
  * Remote-Device-Server mit ETH-Protocol h_proto abraeumen
@@ -2375,15 +2357,13 @@ unsigned int handle_remotecpuirq(unsigned int cause);
  * Returncode vom Handler wird NICHT ausgewertet (dient nur zur Komaptibilität mit request_irq())
  * -> gleicher Handler verwendbar
  */
-#define AVM_EVENT_REMOTECPU_IRQ   0x1
-#define AVM_CPUCONN_REMOTECPU_IRQ 0x2
-#define AVM_PCMLINK_REMOTECPU_IRQ 0x3
+#define AVM_EVENT_REMOTECPU_IRQ				0x1
+#define AVM_CPUCONN_REMOTECPU_IRQ			0x2
+#define AVM_PCMLINK_REMOTECPU_IRQ			0x3
 /**
  * like request_irq ...
  */
-int request_remotecpu_irqhandler(int irq,
-				 int (*remotecpu_handler)(int irq, void *ref),
-				 void *ref);
+int request_remotecpu_irqhandler(int irq, int (*remotecpu_handler)(int irq, void *ref), void *ref);
 int free_remotecpu_irqhandler(int irq, void *ref);
 void enable_remotecpu_irqhandler(int irq);
 void disable_remotecpu_irqhandler(int irq);
@@ -2392,13 +2372,12 @@ void disable_remotecpu_irqhandler(int irq);
  * Remote-CPU triggern
  */
 void trigger_remotecpuirq(unsigned int irq);
-#else /*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
+#else/*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
 /**
  */
 static inline int avm_event_node_established(
-	void (*event_established_cb)(void *context, unsigned int param1,
-				     unsigned int param2),
-	void *context, unsigned int param1, unsigned int param2)
+			void (*event_established_cb)(void *context, unsigned int param1, unsigned int param2),
+			void *context, unsigned int param1, unsigned int param2)
 {
 	if (event_established_cb)
 		event_established_cb(context, param1, param2);

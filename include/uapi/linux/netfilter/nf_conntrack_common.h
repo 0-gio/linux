@@ -20,15 +20,9 @@ enum ip_conntrack_info {
 
 	IP_CT_ESTABLISHED_REPLY = IP_CT_ESTABLISHED + IP_CT_IS_REPLY,
 	IP_CT_RELATED_REPLY = IP_CT_RELATED + IP_CT_IS_REPLY,
-	/* No NEW in reply direction. */
-
-	/* Number of distinct IP_CT types. */
-	IP_CT_NUMBER,
-
-	/* only for userspace compatibility */
-#ifndef __KERNEL__
-	IP_CT_NEW_REPLY = IP_CT_NUMBER,
-#endif
+	IP_CT_NEW_REPLY = IP_CT_NEW + IP_CT_IS_REPLY,	
+	/* Number of distinct IP_CT types (no NEW in reply dirn). */
+	IP_CT_NUMBER = IP_CT_IS_REPLY * 2 - 1
 };
 
 #define NF_CT_STATE_INVALID_BIT			(1 << 0)
@@ -94,9 +88,21 @@ enum ip_conntrack_status {
 	IPS_UNTRACKED_BIT = 12,
 	IPS_UNTRACKED = (1 << IPS_UNTRACKED_BIT),
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	/* Conntrack eligible for Blogging */
+	IPS_BLOG_BIT = 13,
+	IPS_BLOG = (1 << IPS_BLOG_BIT),
+	/* Conntrack got a helper explicitly attached via CT target. */
+	IPS_HELPER_BIT = 14,	
+#else
 	/* Conntrack got a helper explicitly attached via CT target. */
 	IPS_HELPER_BIT = 13,
+#endif	
 	IPS_HELPER = (1 << IPS_HELPER_BIT),
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	IPS_IQOS_BIT = 19,
+	IPS_IQOS = (1 << IPS_IQOS_BIT),
+#endif
 };
 
 /* Connection tracking event types */
@@ -113,6 +119,9 @@ enum ip_conntrack_events {
 	IPCT_NATSEQADJ = IPCT_SEQADJ,
 	IPCT_SECMARK,		/* new security mark has been set */
 	IPCT_LABEL,		/* new connlabel has been set */
+#if defined(CONFIG_BCM_KF_DPI) && defined(CONFIG_BCM_DPI_MODULE)
+	IPCT_DPI,		/* dpi classification for ct is complete */
+#endif
 };
 
 enum ip_conntrack_expect_events {

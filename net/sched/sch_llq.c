@@ -78,7 +78,7 @@ struct llq_class
 	struct gnet_stats_basic_packed    bstats; /* enqueued bytes */
 	struct gnet_stats_queue           qstats;
 	struct gnet_stats_basic_packed    tbstats; /* transmitted bytes */
-	struct gnet_stats_rate_est        rate_est;
+	struct gnet_stats_rate_est64      rate_est;
 
 	int                               refcnt;
 
@@ -304,8 +304,8 @@ static inline void llq_deactivate_head(struct llq_class_head *head)
 static int
 llq_enqueue(struct sk_buff *skb, struct Qdisc *sch)
 {
-	llq_qtrace("llq_enqueue: start");
 	struct llq_class *cl;
+	llq_qtrace("llq_enqueue: start");
 
 	if (sch->q.qlen > qdisc_dev(sch)->tx_queue_len)
 		goto drop;
@@ -500,7 +500,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 			continue;
 		cl = head->classes;
 		if (head->nclasses == 1) {
-			if (cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+			if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 				cl->qstats.drops++;
 				sch->qstats.drops++;
 				sch->q.qlen--;
@@ -523,7 +523,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 
 		if (cl == 0) cl = head->classes; /* should not happen */
 
-		if (cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+		if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 			cl->qstats.drops++;
 			sch->qstats.drops++;
 			sch->q.qlen--;
@@ -670,9 +670,9 @@ llq_dump_class_stats(struct Qdisc *sch, unsigned long arg,
 
 	cl->qstats.qlen = cl->q->q.qlen;
 
-	if (   gnet_stats_copy_basic(d, &cl->bstats) < 0
+	if (   gnet_stats_copy_basic(d, NULL, &cl->bstats) < 0
 	    || gnet_stats_copy_rate_est(d, &cl->bstats, &cl->rate_est) < 0
-	    || gnet_stats_copy_queue(d, &cl->qstats) < 0)
+	    || gnet_stats_copy_queue(d, NULL, &cl->qstats, cl->q->q.qlen) < 0)
 		return -1;
 
 	return gnet_stats_copy_app(d, &cl->tbstats, sizeof(cl->tbstats));
@@ -738,7 +738,7 @@ static void llq_destroy_filters(struct llq_sched_data *llq)
 
 	while ((tp = llq->filter_list) != NULL) {
 		llq->filter_list = tp->next;
-		tp->ops->destroy(tp);
+		tp->ops->destroy(tp, true);
 	}
 }
 
@@ -887,7 +887,7 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 			printk(KERN_ERR "llq: too much different priorities\n");
 			return -ENOBUFS;
 		}
-		nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_KERNEL);
+		nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_ATOMIC);
 		if (nhead == 0)
 			return -ENOMEM;
 
@@ -959,7 +959,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 		llq_trace("llq_change_class: new class (prio %u, weight %u)",
 		          (unsigned)params->priority, (unsigned)params->weight);
 		err = -ENOMEM;
-		if ((cl = kmalloc(sizeof(*cl), GFP_KERNEL)) == 0)
+		if ((cl = kmalloc(sizeof(*cl), GFP_ATOMIC)) == 0)
 			goto failure;
 		memset(cl, 0, sizeof(*cl));
 		cl->refcnt = 1;
@@ -989,7 +989,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 		cl->next = *pp;
 		*pp = cl;
 		if (tca[TCA_RATE])
-			gen_replace_estimator(&cl->tbstats, &cl->rate_est,
+			gen_replace_estimator(&cl->tbstats, NULL, &cl->rate_est,
 			                      qdisc_root_sleeping_lock(sch), tca[TCA_RATE]);
 		sch_tree_unlock(sch);
 		llq_trace("llq_change_class: done");
@@ -1000,7 +1000,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	}
 
 	if (tca[TCA_RATE])
-		gen_new_estimator(&cl->tbstats, &cl->rate_est,
+		gen_new_estimator(&cl->tbstats, NULL, &cl->rate_est,
 		                  qdisc_root_sleeping_lock(sch), tca[TCA_RATE]);
 
 	if (cl->params.priority != params->priority) {

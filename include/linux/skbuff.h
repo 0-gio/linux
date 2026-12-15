@@ -10,12 +10,6 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
- /*
-         Includes Intel Corporation's changes/modifications dated: Oct.2011.
-         Changed/modified portions - Copyright © 2015 Intel Corporation
-         1. TI Meta Data Extensions for packet processor.
-         
- */
 
 #ifndef _LINUX_SKBUFF_H
 #define _LINUX_SKBUFF_H
@@ -36,68 +30,22 @@
 #include <linux/textsearch.h>
 #include <net/checksum.h>
 #include <linux/rcupdate.h>
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
+
 #include <linux/hrtimer.h>
 #include <linux/dma-mapping.h>
 #include <linux/netdev_features.h>
 #include <linux/sched.h>
-#include <net/flow_dissector.h>
-#include <linux/splice.h>
-#include <linux/in6.h>
-#include <linux/if_packet.h>
-#include <net/flow.h>
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
-#include <linux/generic-ct.h>
-#endif
+#include <net/flow_keys.h>
 
-/* The interface for checksum offload between the stack and networking drivers
- * is as follows...
- *
- * A. IP checksum related features
- *
- * Drivers advertise checksum offload capabilities in the features of a device.
- * From the stack's point of view these are capabilities offered by the driver,
- * a driver typically only advertises features that it is capable of offloading
- * to its device.
- *
- * The checksum related features are:
- *
- *	NETIF_F_HW_CSUM	- The driver (or its device) is able to compute one
- *			  IP (one's complement) checksum for any combination
- *			  of protocols or protocol layering. The checksum is
- *			  computed and set in a packet per the CHECKSUM_PARTIAL
- *			  interface (see below).
- *
- *	NETIF_F_IP_CSUM - Driver (device) is only able to checksum plain
- *			  TCP or UDP packets over IPv4. These are specifically
- *			  unencapsulated packets of the form IPv4|TCP or
- *			  IPv4|UDP where the Protocol field in the IPv4 header
- *			  is TCP or UDP. The IPv4 header may contain IP options
- *			  This feature cannot be set in features for a device
- *			  with NETIF_F_HW_CSUM also set. This feature is being
- *			  DEPRECATED (see below).
- *
- *	NETIF_F_IPV6_CSUM - Driver (device) is only able to checksum plain
- *			  TCP or UDP packets over IPv6. These are specifically
- *			  unencapsulated packets of the form IPv6|TCP or
- *			  IPv4|UDP where the Next Header field in the IPv6
- *			  header is either TCP or UDP. IPv6 extension headers
- *			  are not supported with this feature. This feature
- *			  cannot be set in features for a device with
- *			  NETIF_F_HW_CSUM also set. This feature is being
- *			  DEPRECATED (see below).
- *
- *	NETIF_F_RXCSUM - Driver (device) performs receive checksum offload.
- *			 This flag is used only used to disable the RX checksum
- *			 feature for a device. The stack will accept receive
- *			 checksum indication in packets received on a device
- *			 regardless of whether NETIF_F_RXCSUM is set.
- *
- * B. Checksumming of received packets by device. Indication of checksum
- *    verification is in set skb->ip_summed. Possible values are:
+/* A. Checksumming of received packets by device.
  *
  * CHECKSUM_NONE:
  *
- *   Device did not checksum this packet e.g. due to lack of capabilities.
+ *   Device failed to checksum this packet e.g. due to lack of capabilities.
  *   The packet contains full (though not verified) checksum in packet but
  *   not in skb->csum. Thus, skb->csum is undefined in this case.
  *
@@ -107,8 +55,9 @@
  *   (as in CHECKSUM_COMPLETE), but it does parse headers and verify checksums
  *   for specific protocols. For such packets it will set CHECKSUM_UNNECESSARY
  *   if their checksums are okay. skb->csum is still undefined in this case
- *   though. A driver or device must never modify the checksum field in the
- *   packet even if checksum is verified.
+ *   though. It is a bad option, but, unfortunately, nowadays most vendors do
+ *   this. Apparently with the secret goal to sell you new devices, when you
+ *   will add new protocol to your host, f.e. IPv6 8)
  *
  *   CHECKSUM_UNNECESSARY is applicable to following protocols:
  *     TCP: IPv6 and IPv4.
@@ -149,82 +98,42 @@
  *   packet that are after the checksum being offloaded are not considered to
  *   be verified.
  *
- * C. Checksumming on transmit for non-GSO. The stack requests checksum offload
- *    in the skb->ip_summed for a packet. Values are:
- *
- * CHECKSUM_PARTIAL:
- *
- *   The driver is required to checksum the packet as seen by hard_start_xmit()
- *   from skb->csum_start up to the end, and to record/write the checksum at
- *   offset skb->csum_start + skb->csum_offset. A driver may verify that the
- *   csum_start and csum_offset values are valid values given the length and
- *   offset of the packet, however they should not attempt to validate that the
- *   checksum refers to a legitimate transport layer checksum-- it is the
- *   purview of the stack to validate that csum_start and csum_offset are set
- *   correctly.
- *
- *   When the stack requests checksum offload for a packet, the driver MUST
- *   ensure that the checksum is set correctly. A driver can either offload the
- *   checksum calculation to the device, or call skb_checksum_help (in the case
- *   that the device does not support offload for a particular checksum).
- *
- *   NETIF_F_IP_CSUM and NETIF_F_IPV6_CSUM are being deprecated in favor of
- *   NETIF_F_HW_CSUM. New devices should use NETIF_F_HW_CSUM to indicate
- *   checksum offload capability. If a	device has limited checksum capabilities
- *   (for instance can only perform NETIF_F_IP_CSUM or NETIF_F_IPV6_CSUM as
- *   described above) a helper function can be called to resolve
- *   CHECKSUM_PARTIAL. The helper functions are skb_csum_off_chk*. The helper
- *   function takes a spec argument that describes the protocol layer that is
- *   supported for checksum offload and can be called for each packet. If a
- *   packet does not match the specification for offload, skb_checksum_help
- *   is called to resolve the checksum.
+ * B. Checksumming on output.
  *
  * CHECKSUM_NONE:
  *
  *   The skb was already checksummed by the protocol, or a checksum is not
  *   required.
  *
+ * CHECKSUM_PARTIAL:
+ *
+ *   The device is required to checksum the packet as seen by hard_start_xmit()
+ *   from skb->csum_start up to the end, and to record/write the checksum at
+ *   offset skb->csum_start + skb->csum_offset.
+ *
+ *   The device must show its capabilities in dev->features, set up at device
+ *   setup time, e.g. netdev_features.h:
+ *
+ *	NETIF_F_HW_CSUM	- It's a clever device, it's able to checksum everything.
+ *	NETIF_F_IP_CSUM - Device is dumb, it's able to checksum only TCP/UDP over
+ *			  IPv4. Sigh. Vendors like this way for an unknown reason.
+ *			  Though, see comment above about CHECKSUM_UNNECESSARY. 8)
+ *	NETIF_F_IPV6_CSUM - About as dumb as the last one but does IPv6 instead.
+ *	NETIF_F_...     - Well, you get the picture.
+ *
  * CHECKSUM_UNNECESSARY:
  *
- *   This has the same meaning on as CHECKSUM_NONE for checksum offload on
- *   output.
+ *   Normally, the device will do per protocol specific checksumming. Protocol
+ *   implementations that do not want the NIC to perform the checksum
+ *   calculation should use this flag in their outgoing skbs.
  *
- * CHECKSUM_COMPLETE:
- *   Not used in checksum output. If a driver observes a packet with this value
- *   set in skbuff, if should treat as CHECKSUM_NONE being set.
+ *	NETIF_F_FCOE_CRC - This indicates that the device can do FCoE FC CRC
+ *			   offload. Correspondingly, the FCoE protocol driver
+ *			   stack should use CHECKSUM_UNNECESSARY.
  *
- * D. Non-IP checksum (CRC) offloads
- *
- *   NETIF_F_SCTP_CRC - This feature indicates that a device is capable of
- *     offloading the SCTP CRC in a packet. To perform this offload the stack
- *     will set ip_summed to CHECKSUM_PARTIAL and set csum_start and csum_offset
- *     accordingly. Note the there is no indication in the skbuff that the
- *     CHECKSUM_PARTIAL refers to an SCTP checksum, a driver that supports
- *     both IP checksum offload and SCTP CRC offload must verify which offload
- *     is configured for a packet presumably by inspecting packet headers.
- *
- *   NETIF_F_FCOE_CRC - This feature indicates that a device is capable of
- *     offloading the FCOE CRC in a packet. To perform this offload the stack
- *     will set ip_summed to CHECKSUM_PARTIAL and set csum_start and csum_offset
- *     accordingly. Note the there is no indication in the skbuff that the
- *     CHECKSUM_PARTIAL refers to an FCOE checksum, a driver that supports
- *     both IP checksum offload and FCOE CRC offload must verify which offload
- *     is configured for a packet presumably by inspecting packet headers.
- *
- * E. Checksumming on output with GSO.
- *
- * In the case of a GSO packet (skb_is_gso(skb) is true), checksum offload
- * is implied by the SKB_GSO_* flags in gso_type. Most obviously, if the
- * gso_type is SKB_GSO_TCPV4 or SKB_GSO_TCPV6, TCP checksum offload as
- * part of the GSO operation is implied. If a checksum is being offloaded
- * with GSO then ip_summed is CHECKSUM_PARTIAL, csum_start and csum_offset
- * are set to refer to the outermost checksum being offload (two offloaded
- * checksums are possible with UDP encapsulation).
+ * Any questions? No questions, good.		--ANK
  */
 
-#ifndef CONFIG_ARM_AVALANCHE_SOC
-#include <linux/avalanche/puma7/puma7_defs.h>
-#endif
 /* Don't change this without changing skb_csum_unnecessary! */
 #define CHECKSUM_NONE		0
 #define CHECKSUM_UNNECESSARY	1
@@ -253,6 +162,46 @@ struct pipe_inode_info;
 struct iov_iter;
 struct napi_struct;
 
+#if defined(CONFIG_BCM_KF_MAP)
+#define MAPT_FORWARD_NONE	0
+#define MAPT_FORWARD_MODE1	1
+#define MAPT_FORWARD_MODE2	2
+#endif
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+/* This is required even if blog is not defined, so it falls
+ under the nbuff catagory
+*/
+struct blog_t;					/* defined(CONFIG_BLOG) */
+
+#ifndef NULL_STMT
+#define NULL_STMT		do { /* NULL BODY */ } while (0)
+#endif
+
+typedef void (*RecycleFuncP)(void *nbuff_p, unsigned long context, uint32_t flags);
+#define SKB_DATA_RECYCLE	(1 << 0)
+#define SKB_RECYCLE		(1 << 1)
+#define SKB_DATA_NO_RECYCLE	(~SKB_DATA_RECYCLE)	/* to mask out */
+#define SKB_NO_RECYCLE		(~SKB_RECYCLE)		/* to mask out */
+#define SKB_RECYCLE_NOFREE	(1 << 2)		/* do not use */
+
+struct fkbuff;
+
+extern void skb_frag_xmit4(struct sk_buff *origskb, struct net_device *txdev,
+			   uint32_t is_pppoe, uint32_t minMtu, void *ip_p);
+extern void skb_frag_xmit6(struct sk_buff *origskb, struct net_device *txdev,
+			   uint32_t is_pppoe, uint32_t minMtu, void *ip_p);
+extern struct sk_buff * skb_xlate(struct fkbuff *fkb_p);
+extern struct sk_buff * skb_xlate_dp(struct fkbuff *fkb_p, uint8_t *dirty_p);
+extern int skb_avail_headroom(const struct sk_buff *skb);
+
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+#define SKB_VLAN_MAX_TAGS	4
+#endif
+
+#define CONFIG_SKBSHINFO_HAS_DIRTYP	1
+#endif // CONFIG_BCM_KF_NBUFF
+
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 struct nf_conntrack {
 	atomic_t use;
@@ -266,26 +215,13 @@ struct nf_bridge_info {
 		BRNF_PROTO_UNCHANGED,
 		BRNF_PROTO_8021Q,
 		BRNF_PROTO_PPPOE
-	} orig_proto:8;
-	u8			pkt_otherhost:1;
-	u8			in_prerouting:1;
-	u8			bridged_dnat:1;
-	__u16			frag_max_size;
+	} orig_proto;
+	bool			pkt_otherhost;
+	unsigned int		mask;
 	struct net_device	*physindev;
-
-	/* always valid & non-NULL from FORWARD on, for physdev match */
 	struct net_device	*physoutdev;
-	union {
-		/* prerouting: detect dnat in orig/reply direction */
-		__be32          ipv4_daddr;
-		struct in6_addr ipv6_daddr;
-
-		/* after prerouting + nat detected: store original source
-		 * mac since neigh resolution overwrites it, only used while
-		 * skb is out in neigh layer.
-		 */
-		char neigh_header[8];
-	};
+	char			neigh_header[8];
+	__be32			ipv4_daddr;
 };
 #endif
 
@@ -313,11 +249,6 @@ struct sk_buff;
 #define MAX_SKB_FRAGS (65536/PAGE_SIZE + 1)
 #endif
 extern int sysctl_max_skb_frags;
-
-/* Set skb_shinfo(skb)->gso_size to this in case you want skb_segment to
- * segment using its current segmentation instead.
- */
-#define GSO_BY_FRAGS	0xFFFF
 
 typedef struct skb_frag_struct skb_frag_t;
 
@@ -400,97 +331,15 @@ enum {
 
 	/* generate software time stamp when entering packet scheduling */
 	SKBTX_SCHED_TSTAMP = 1 << 6,
+
+	/* generate software timestamp on peer data acknowledgment */
+	SKBTX_ACK_TSTAMP = 1 << 7,
 };
 
 #define SKBTX_ANY_SW_TSTAMP	(SKBTX_SW_TSTAMP    | \
-				 SKBTX_SCHED_TSTAMP)
+				 SKBTX_SCHED_TSTAMP | \
+				 SKBTX_ACK_TSTAMP)
 #define SKBTX_ANY_TSTAMP	(SKBTX_HW_TSTAMP | SKBTX_ANY_SW_TSTAMP)
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    
-    #include <linux/ti_hil.h>
-
-    #ifdef CONFIG_ARM_AVALANCHE_PPD
-        #include <linux/ti_ppm.h>
-    #endif
-
-    #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-		#include <linux/avalanche/puma7/ppsgc_defs.h>
-    #endif
-
-    #include <linux/avalanche/generic/avalanche_pp_api.h>
-
-    /* Egress queue definitions... */
-    #define TI_PPM_EGRESS_QUEUE_INVALID     (-1)
-
-    /* The structure contains information that needs to be stored on a per packet basis
-     * for the TI Packet Processor to operate. */
-    typedef struct 
-    {
-    #ifdef CONFIG_ARM_AVALANCHE_PPD
-        TI_PP_SESSION                   ti_session;
-    #endif
-
-        AVALANCHE_PP_SESSION_INFO_t     pp_session;
-
-        unsigned int                    flags;
-        int                             input_device_index;
-
-    /* The length of the EPI header is 8 bytes. */
-        char                            ti_epi_header[ 8 ];
-        int                             egress_queue;
-
-    #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-		struct PpsgcAssignedGroupCounters assignedGroupCounters;
-    #endif
-
-    }PP_PACKET_INFO_t;
-
-#ifdef CONFIG_AVM_PA
-/* include here, avm_pa.h needs struct PP_PACKET_INFO_t */
-#include <linux/avm_pa.h>
-#endif
-
-#ifdef CONFIG_INTEL_KERNEL_SKB_COOKIE
-    typedef union
-    {
-        unsigned int  raw[ 0 ];
-        struct
-        {
-            PP_PACKET_INFO_t    pp_packet_info;
-            void                *nfct;
-            /* Add the additinal info below ... */  
-#define AVM_PKT_INFO_MAX	256
-			union {
-				/* Reserve space for avm_pa_pkt_info. The data needs to be maintained
-				 * when packets travel through the ARM and come back from it (i.e.
-				 * packets destined to the CPE). Then the AVM_PA can recognize
-				 * such packets even though the skb itself has changed.
-				 *
-				 * !! If you change the buffer size, the ARM must be updated too !!
-				 *
-				 * Reserve unconditionally, so that ARM doesn't need to be recompiled
-				 * if avm_pa is disabled
-				 */
-				__u8                    buf[AVM_PKT_INFO_MAX];
-#ifdef CONFIG_AVM_PA
-				struct avm_pa_pkt_info  pktinfo;
-#define AVM_PKT_INFO(skb)	(&SKB_GET_COOKIE_P(skb)->s.avm_pa.pktinfo)
-#endif
-			} avm_pa;
-        }s;
-    }
-    SKB_INTEL_COOKIE;
-#else
-    #define SKB_INTEL_COOKIE    PP_PACKET_INFO_t
-#endif
-
-#else /* !CONFIG_TI_PACKET_PROCESSOR */
-#ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#endif
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-
 
 /*
  * The callback notifies userspace to release buffers when skb DMA is done in
@@ -510,6 +359,11 @@ struct ubuf_info {
  * the end of the header data, ie. at skb->end.
  */
 struct skb_shared_info {
+#if defined(CONFIG_BCM_KF_NBUFF)
+	/* to preserve compat with binary only modules, do not change the
+	 * position of this field relative to the start of the structure. */
+	__u8		*dirty_p;
+#endif	/* defined(CONFIG_BCM_KF_NBUFF) */
 	unsigned char	nr_frags;
 	__u8		tx_flags;
 	unsigned short	gso_size;
@@ -521,11 +375,6 @@ struct skb_shared_info {
 	u32		tskey;
 	__be32          ip6_frag_id;
 
-#ifdef CONFIG_PUMA_LITEPATH
-	__u8 pid:6,
-	     dir:1,
-	pool_skb:1;
-#endif
 	/*
 	 * Warning : all fields before dataref are cleared in __alloc_skb()
 	 */
@@ -538,6 +387,19 @@ struct skb_shared_info {
 	/* must be last field, see pskb_expand_head() */
 	skb_frag_t	frags[MAX_SKB_FRAGS];
 };
+
+#if defined(CONFIG_BCM_KF_RUNNER)
+#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
+typedef struct bl_buffer_info {
+	unsigned char	*buffer;		/* address of the buffer from bpm */
+	unsigned char	*packet;		/* address of the data */
+	unsigned int	buffer_len;		/* size of the buffer */
+	unsigned int	packet_len;		/* size of the data packet */
+	unsigned int	buffer_number;	/* the buffer location in the bpm */
+	unsigned int	port;			/* the port */
+} bl_skbuff_info;
+#endif /* CONFIG_BCM_RUNNER */
+#endif /* CONFIG_BCM_KF_RUNNER */
 
 /* We divide dataref into two halves.  The higher 16 bits hold references
  * to the payload part of skb->data.  The lower 16 bits hold references to
@@ -570,29 +432,23 @@ enum {
 	/* This indicates the tcp segment has CWR set. */
 	SKB_GSO_TCP_ECN = 1 << 3,
 
-	SKB_GSO_TCP_FIXEDID = 1 << 4,
+	SKB_GSO_TCPV6 = 1 << 4,
 
-	SKB_GSO_TCPV6 = 1 << 5,
+	SKB_GSO_FCOE = 1 << 5,
 
-	SKB_GSO_FCOE = 1 << 6,
+	SKB_GSO_GRE = 1 << 6,
 
-	SKB_GSO_GRE = 1 << 7,
+	SKB_GSO_GRE_CSUM = 1 << 7,
 
-	SKB_GSO_GRE_CSUM = 1 << 8,
+	SKB_GSO_IPIP = 1 << 8,
 
-	SKB_GSO_IPXIP4 = 1 << 9,
+	SKB_GSO_SIT = 1 << 9,
 
-	SKB_GSO_IPXIP6 = 1 << 10,
+	SKB_GSO_UDP_TUNNEL = 1 << 10,
 
-	SKB_GSO_UDP_TUNNEL = 1 << 11,
+	SKB_GSO_UDP_TUNNEL_CSUM = 1 << 11,
 
-	SKB_GSO_UDP_TUNNEL_CSUM = 1 << 12,
-
-	SKB_GSO_PARTIAL = 1 << 13,
-
-	SKB_GSO_TUNNEL_REMCSUM = 1 << 14,
-
-	SKB_GSO_SCTP = 1 << 15,
+	SKB_GSO_TUNNEL_REMCSUM = 1 << 12,
 };
 
 #if BITS_PER_LONG > 32
@@ -655,17 +511,58 @@ static inline u32 skb_mstamp_us_delta(const struct skb_mstamp *t1,
 	return delta_us;
 }
 
-static inline bool skb_mstamp_after(const struct skb_mstamp *t1,
-				    const struct skb_mstamp *t0)
+#if defined(CONFIG_BCM_KF_NBUFF)
+typedef union wlFlowInf
 {
-	s32 diff = t1->stamp_jiffies - t0->stamp_jiffies;
+	uint32_t u32;
+	union {
+		union {
+			struct {
+				/* Start - Shared fields between ucast and mcast */
+				uint32_t is_ucast:1;
+				/* wl_prio is 4 bits for nic and 3 bits for dhd. Plan is
+				to make NIC as 3 bits after more analysis */
+				uint32_t wl_prio:4;
+				/* End - Shared fields between ucast and mcast */
+				uint32_t nic_reserved1:11;
+				uint32_t nic_reserved2:8;
+				uint32_t wl_chainidx:8;
+			};
+			struct {
+				uint32_t overlayed_field:16;
+				uint32_t ssid_dst:16; /* For bridged traffic we don't have chainidx (0xFE) */
+			};
+		} nic;
 
-	if (!diff)
-		diff = t1->stamp_us - t0->stamp_us;
-	return diff > 0;
-}
+		struct {
+			/* Start - Shared fields between ucast and mcast */
+			uint32_t is_ucast:1;
+			uint32_t wl_prio:4;
+			/* End - Shared fields between ucast and mcast */
+			/* Start - Shared fields between dhd ucast and dhd mcast */
+			uint32_t flowring_idx:10;
+			/* End - Shared fields between dhd ucast and dhd mcast */
+			uint32_t dhd_reserved:13;
+			uint32_t ssid:4;
+		} dhd;
+	} ucast;
+	struct {
+		/* Start - Shared fields between ucast and mcast */
+		/* for multicast, WFD does not need to populate this flowring_idx, it is used internally by dhd driver */ 
+		uint32_t is_ucast:1; 
+		uint32_t wl_prio:4;
+		/* End - Shared fields between ucast and mcast */
+		/* Start - Shared fields between dhd ucast and dhd mcast */
+		uint32_t flowring_idx:10;
+		/* End - Shared fields between dhd ucast and dhd mcast */
+		uint32_t mcast_reserved:1;
+		uint32_t ssid_vector:16;
+	} mcast;
+} wlFlowInf_t;
+#endif
 
-/** 
+
+/**
  *	struct sk_buff - socket buffer
  *	@next: Next buffer in list
  *	@prev: Previous buffer in list
@@ -705,7 +602,6 @@ static inline bool skb_mstamp_after(const struct skb_mstamp *t1,
  *	@hash: the packet hash
  *	@queue_mapping: Queue mapping for multiqueue devices
  *	@xmit_more: More SKBs are pending for this queue
- *	@pfmemalloc: skbuff was allocated from PFMEMALLOC reserves
  *	@ndisc_nodetype: router type (from link layer)
  *	@ooo_okay: allow the mapping of a socket to a queue to be changed
  *	@l4_hash: indicate hash is a canonical 4-tuple hash over transport
@@ -714,7 +610,7 @@ static inline bool skb_mstamp_after(const struct skb_mstamp *t1,
  *	@wifi_acked_valid: wifi_acked was set
  *	@wifi_acked: whether frame was acked on wifi or not
  *	@no_fcs:  Request NIC to treat last 4 bytes as Ethernet FCS
-  *	@napi_id: id of the NAPI struct this skb came from
+ *	@napi_id: id of the NAPI struct this skb came from
  *	@secmark: security marking
  *	@mark: Generic packet mark
  *	@vlan_proto: vlan encapsulation protocol
@@ -746,49 +642,129 @@ struct sk_buff {
 				struct skb_mstamp skb_mstamp;
 			};
 		};
-		struct rb_node		rbnode; /* used in netem, ip4 defrag, and tcp stack */
+		struct rb_node	rbnode; /* used in netem & tcp stack */
 	};
-
-	/* used by directconnect peripherals to store session info */
-#if IS_ENABLED(CONFIG_DIRECTCONNECT_DP_API)
-	__u32 DW0, DW1, DW2, DW3;
-#endif
-
-
-	union {
-		struct sock		*sk;
-		int			ip_defrag_offset;
-	};
-
+	struct sock		*sk;
 	struct net_device	*dev;
-#if IS_ENABLED(CONFIG_AVM_NET_SKB_INPUT_DEV)
-	struct net_device	*input_dev;
-#endif
+#if defined(CONFIG_BCM_KF_NBUFF)
+	struct ip_tunnel	*tunl;
 
+	unsigned int		recycle_flags;	/* 3 bytes unused */
+
+	/*
+	 * Several skb fields have been regrouped together for better data locality
+	 * cache performance, 16byte cache line proximity.
+	 * In 32 bit architecture, we have 32 bytes of data before this comment.
+	 * In 64 bit architecture, we have 52 bytes of data at this point.
+	 */
+
+	/*--- members common to fkbuff: begin here ---*/
+	struct {
+		union {
+			/* see fkb_in_skb_test() */
+			void 			*fkbInSkb;
+			struct sk_buff_head	*list;
+		};
+
+		/* defined(CONFIG_BLOG), use blog_ptr() */
+		struct blog_t		*blog_p;
+		unsigned char		*data;
+
+		/* The len in fkb is only 24 bits other 8 bits are used as internal flags
+		 * when fkbInSkb is used the max len can be only 24 bits, the bits 31-24
+		 * are cleared
+		 * currently we don't have a case where len can be >24 bits.
+		 */
+		union {
+			unsigned int	len;
+			/* used for fkb_in_skb test */
+			__u32		len_word;
+		};
+
+		union {
+			__u32		mark;
+			__u32		dropcount;
+			__u32		reserved_tailroom;
+			void		*queue;
+			/* have to declare the following variation of fkb_mark
+			 * for the ease of handling 64 bit vs 32 bit in fcache
+			 */
+			unsigned long	fkb_mark;
+		};
+
+		union {
+			__u32		priority;
+			wlFlowInf_t	wl;
+		};
+
+		/* Recycle preallocated skb or data */
+		RecycleFuncP		recycle_hook;
+
+		union {
+			unsigned long	recycle_context;
+			struct sk_buff	*next_free;
+		};
+#ifdef CONFIG_64BIT
+	}  ____cacheline_aligned;
+	/*
+	 * purposedly making the above fkbuff data structure cacheline aligned
+	 * in 64 bit architecture.
+	 * This can ensure the offset to the content is fixed into same cacheline.
+	 * Main reason we only declare as cacheline_aligned for 64 bit is that
+	 * we have manually calculated to ensure that this structure is 32 byte
+	 * aligned in 32 bit architecture.  If we add ____cacheline_aligned
+	 * also for 32 bit architecture, it will waste 64 byte memory if that
+	 * architecture is with 64 byte cache line size (i.e., 63148).
+	 */
+#else
+	};
+#endif
+	/*--- members common to fkbuff: end here ---*/
+
+	struct nf_conntrack	*nfct;		/* CONFIG_NETFILTER */
+	struct sk_buff		*nfct_reasm;	/* CONFIG_NF_CONNTRACK MODULE*/
+
+/*
+ * ------------------------------- CAUTION!!! ---------------------------------
+ * Do NOT add a new field or modify any existing field before this line
+ * to the beginning of the struct sk_buff. Doing so will cause struct sk_buff
+ * to be incompatible with the compiled binaries and may cause the binary to
+ * crash.
+ * ---------------------------------------------------------------------------
+ */
+#endif
 	/*
 	 * This is the control buffer. It is free to use for every
 	 * layer. Please put your private variables there. If you
 	 * want to keep them across layers you have to do a skb_clone()
 	 * first. This is owned by whoever has the skb queued ATM.
 	 */
+#if !defined(CONFIG_BCM_MPTCP) || !defined(CONFIG_BCM_KF_MPTCP)
 	char			cb[48] __aligned(8);
+#else
+	char			cb[56] __aligned(8);
+#endif
 
 	unsigned long		_skb_refdst;
 	void			(*destructor)(struct sk_buff *skb);
 #ifdef CONFIG_XFRM
 	struct	sec_path	*sp;
 #endif
+#if defined(CONFIG_BCM_KF_NBUFF)
+#else /* CONFIG_BCM_KF_NBUFF */
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct nf_conntrack	*nfct;
 #endif
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
-	struct generic_ct *generic_ct;
 #endif
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	struct nf_bridge_info	*nf_bridge;
 #endif
+#if defined(CONFIG_BCM_KF_NBUFF)
+	unsigned int		data_len;
+#else
 	unsigned int		len,
 				data_len;
+#endif
 	__u16			mac_len,
 				hdr_len;
 
@@ -797,23 +773,13 @@ struct sk_buff {
 	 */
 	kmemcheck_bitfield_begin(flags1);
 	__u16			queue_mapping;
-
-/* if you move cloned around you also must adapt those constants */
-#ifdef __BIG_ENDIAN_BITFIELD
-#define CLONED_MASK	(1 << 7)
-#else
-#define CLONED_MASK	1
-#endif
-#define CLONED_OFFSET()		offsetof(struct sk_buff, __cloned_offset)
-
-	__u8			__cloned_offset[0];
 	__u8			cloned:1,
 				nohdr:1,
 				fclone:2,
 				peeked:1,
 				head_frag:1,
-				xmit_more:1,
-				pfmemalloc:1;
+				xmit_more:1;
+	/* one bit hole */
 	kmemcheck_bitfield_end(flags1);
 
 	/* fields enclosed in headers_start/headers_end are copied
@@ -833,18 +799,19 @@ struct sk_buff {
 
 	__u8			__pkt_type_offset[0];
 	__u8			pkt_type:3;
+	__u8			pfmemalloc:1;
 	__u8			ignore_df:1;
 	__u8			nfctinfo:3;
-	__u8			nf_trace:1;
 
+	__u8			nf_trace:1;
 	__u8			ip_summed:2;
 	__u8			ooo_okay:1;
 	__u8			l4_hash:1;
 	__u8			sw_hash:1;
 	__u8			wifi_acked_valid:1;
 	__u8			wifi_acked:1;
-	__u8			no_fcs:1;
 
+	__u8			no_fcs:1;
 	/* Indicates the inner headers are valid in the skbuff. */
 	__u8			encapsulation:1;
 	__u8			encap_hdr_csum:1;
@@ -852,17 +819,20 @@ struct sk_buff {
 	__u8			csum_complete_sw:1;
 	__u8			csum_level:2;
 	__u8			csum_bad:1;
+
 #ifdef CONFIG_IPV6_NDISC_NODETYPE
 	__u8			ndisc_nodetype:2;
 #endif
 	__u8			ipvs_property:1;
-
 	__u8			inner_protocol_type:1;
 	__u8			remcsum_offload:1;
-#ifdef CONFIG_NET_SWITCHDEV
-	__u8			offload_fwd_mark:1;
+#if defined(CONFIG_BCM_KF_MAP) && (defined(CONFIG_BCM_MAP) || defined(CONFIG_BCM_MAP_MODULE))
+	__u8			mapt_forward:2;
+	__u8			mapt_mf:1;
+	__u32			mapt_offset;
+	__u32			mapt_id;
 #endif
-	/* 2, 4 or 5 bit hole */
+	/* 3 or 5 bit hole */
 
 #ifdef CONFIG_NET_SCHED
 	__u16			tc_index;	/* traffic control index */
@@ -878,11 +848,9 @@ struct sk_buff {
 			__u16	csum_offset;
 		};
 	};
+#ifdef CONFIG_BCM_KF_NBUFF
+#else
 	__u32			priority;
-#ifdef CONFIG_BRIDGE_NETFILTER
-#ifdef CONFIG_BRIDGE_EBT_FORWARD
-	struct net_bridge_port	*bridge_forward_port;
-#endif
 #endif
 	int			skb_iif;
 	__u32			hash;
@@ -895,14 +863,19 @@ struct sk_buff {
 	};
 #endif
 #ifdef CONFIG_NETWORK_SECMARK
-	__u32		secmark;
+	__u32			secmark;
 #endif
 
+	/* AVM FRITZ!OS EXTENSION */
+	__u32			fritz_os_mark; /* private mark used by FRITZ!OS */
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+#else
 	union {
 		__u32		mark;
 		__u32		reserved_tailroom;
 	};
-
+#endif /* CONFIG_BCM_KF_NBUFF */
 	union {
 		__be16		inner_protocol;
 		__u8		inner_ipproto;
@@ -916,86 +889,91 @@ struct sk_buff {
 	__u16			transport_header;
 	__u16			network_header;
 	__u16			mac_header;
+
 	/* private: */
 	__u32			headers_end[0];
 	/* public: */
+#if defined(CONFIG_BCM_KF_NBUFF)
+	unsigned char		*clone_wr_head; /* indicates drivers(ex:enet)about writable headroom in aggregated skb*/
+	unsigned char		*clone_fc_head; /* indicates fcache about writable headroom in aggregated skb */
 
-#ifdef CONFIG_TI_META_DATA
-    unsigned int    ti_meta_info;
-    unsigned int    ti_meta_info2;
-    unsigned int    ti_ds_traffic_prio;
-#endif /* CONFIG_TI_META_DATA */
-#ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
-    __u32    ti_gw_meta;
-#endif /* INTEL_NF_GWMETA_SUPPORT */
+	union {
+		unsigned int	vtag_word;
+		struct 		{ unsigned short vtag, vtag_save; };
+	};
+	union {			/* CONFIG_NET_SCHED CONFIG_NET_CLS_ACT*/
+		unsigned int	tc_word;
+	};
 
-#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
-    struct net_device   *ti_docsis_input_dev;
-#endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
-#ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
-    int         docsis_icmp_iif;
-#endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-    unsigned long long   ti_selective_fwd_dev_info;
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    #if PUMA7_OR_NEWER_SOC_TYPE
-        #ifdef CONFIG_INTEL_KERNEL_SKB_COOKIE
+#endif /* CONFIG_BCM_KF_NBUFF */
 
-            SKB_INTEL_COOKIE *              	intel_cookie;
-            #define SKB_GET_PP_INFO_P(skb)      (&(skb)->intel_cookie->s.pp_packet_info)
-            #ifdef CONFIG_NETFILTER
-                #define SKB_GET_COOKIE_NFCT_P(skb)  ((skb)->intel_cookie->s.nfct)
-            #endif
-            #define SKB_GET_COOKIE_P(skb)       ((skb)->intel_cookie)
+#if IS_ENABLED(CONFIG_AVM_NET_SKB_INPUT_DEV)
+struct net_device	*input_dev;
+#endif
 
-        #else
+#if defined(CONFIG_BCM_KF_WL)
+	/* These two are for WLAN pktc use */
+	/* pktc_cb should hold space for void* and unsigned int */
+	unsigned char		pktc_cb[16];
+	__u32			pktc_flags;
+#endif
 
-            PP_PACKET_INFO_t *              	pp_packet_info;
-            #define SKB_GET_PP_INFO_P(skb)      ((skb)->pp_packet_info)
-            #define SKB_GET_COOKIE_P(skb)       ((skb)->pp_packet_info)
-
-        #endif
-
-    #else
-            PP_PACKET_INFO_t                	pp_packet_info;
-            #define SKB_GET_PP_INFO_P(skb)      (&(skb)->pp_packet_info)
-    #endif
-    __u16               vpid_vlan_tci;
-#endif  /* CONFIG_TI_PACKET_PROCESSOR */
-
+#if defined(CONFIG_BCM_KF_NBUFF)
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	__u16			vlan_count;
+	__u16			vlan_tpid;
+	__u32			cfi_save;
+	__u32			vlan_header[SKB_VLAN_MAX_TAGS];
+	struct net_device	*rxdev;
+#endif // CONFIG_BCM_KF_VLAN
+#if defined(CONFIG_BLOG_FEATURE)
+	union {
+		__u32		u32[BLOG_MAX_PARAM_NUM];
+		__u16		u16[BLOG_MAX_PARAM_NUM * 2];
+		__u8		u8[BLOG_MAX_PARAM_NUM * 4];
+	} ipt_log;
+	__u32 ipt_check;
+#define IPT_MATCH_LENGTH	(1 << 1)
+#define IPT_MATCH_TCP		(1 << 2)
+#define IPT_MATCH_UDP		(1 << 3)
+#define IPT_MATCH_TOS		(1 << 4)
+#define IPT_MATCH_DSCP		(1 << 5)
+#define IPT_TARGET_CLASSIFY	(1 << 6)
+#define IPT_TARGET_CONNMARK	(1 << 7)
+#define IPT_TARGET_CONNSECMARK	(1 << 8)
+#define IPT_TARGET_DSCP		(1 << 9)
+#define IPT_TARGET_HL		(1 << 10)
+#define IPT_TARGET_LED		(1 << 11)
+#define IPT_TARGET_MARK		(1 << 12)
+#define IPT_TARGET_NFLOG	(1 << 13)
+#define IPT_TARGET_NFQUEUE	(1 << 14)
+#define IPT_TARGET_NOTRACK	(1 << 15)
+#define IPT_TARGET_RATEEST	(1 << 16)
+#define IPT_TARGET_SECMARK	(1 << 17)
+#define IPT_TARGET_SKIPLOG	(1 << 18)
+#define IPT_TARGET_TCPMSS	(1 << 19)
+#define IPT_TARGET_TCPOPTSTRIP	(1 << 20)
+#define IPT_TARGET_TOS		(1 << 21)
+#define IPT_TARGET_TPROXY	(1 << 22)
+#define IPT_TARGET_TRACE	(1 << 23)
+#define IPT_TARGET_TTL		(1 << 24)
+#define IPT_TARGET_CHECK	(1 << 25)
+#endif
+#endif
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	sk_buff_data_t		tail;
 	sk_buff_data_t		end;
+#if defined(CONFIG_BCM_KF_NBUFF)
+	unsigned char		*head;
+#else
 	unsigned char		*head,
 				*data;
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	void 			*last_user;
 #endif
 	unsigned int		truesize;
 	atomic_t		users;
 };
 
 #ifdef __KERNEL__
-
-#ifdef CONFIG_AVM_PA
-extern void _avm_pa_add_local_session(PKT *pkt, struct sock *sk);
-
-static inline void avm_pa_add_local_session(PKT *pkt, struct sock *sk)
-{
-	struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
-
-	if (info->ptype_pid_handle && info->is_accelerated == 0)
-		_avm_pa_add_local_session(pkt, sk);
-}
-#endif	/* CONFIG_AVM_PA */
-
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-#define skb_track_caller(skb) do { if (skb) (skb)->last_user = (void *)_RET_IP_; } while (0)
-#define skb_track_func(skb) do { if (skb) (skb)->last_user = (void *)_THIS_IP_; } while (0)
-#define skb_track_funccall(skb, func) do { if (skb) (skb)->last_user = (void *)func; } while (0)
-#endif
-
 /*
  *	Handling routines are only of interest to the kernel
  */
@@ -1027,7 +1005,7 @@ static inline bool skb_pfmemalloc(const struct sk_buff *skb)
  */
 static inline struct dst_entry *skb_dst(const struct sk_buff *skb)
 {
-	/* If refdst was not refcounted, check we still are in a 
+	/* If refdst was not refcounted, check we still are in a
 	 * rcu_read_lock section
 	 */
 	WARN_ON((skb->_skb_refdst & SKB_DST_NOREF) &&
@@ -1079,14 +1057,13 @@ static inline struct rtable *skb_rtable(const struct sk_buff *skb)
 	return (struct rtable *)skb_dst(skb);
 }
 
-/* For mangling skb->pkt_type from user space side from applications
- * such as nft, tc, etc, we only allow a conservative subset of
- * possible pkt_types to be set.
-*/
-static inline bool skb_pkt_type_ok(u32 ptype)
-{
-	return ptype <= PACKET_OTHERHOST;
-}
+#if defined(CONFIG_BCM_KF_RUNNER)
+#if defined(CONFIG_BCM_RDPA) || defined(CONFIG_BCM_RDPA_MODULE)
+extern void bl_kfree_skb_structure(struct sk_buff *skb);
+extern void bl_kfree_skb_structure_irq(struct sk_buff *skb);
+#endif /* CONFIG_BCM_RUNNER */
+#endif /* CONFIG_BCM_KF_RUNNER */
+
 
 void kfree_skb(struct sk_buff *skb);
 void kfree_skb_list(struct sk_buff *segs);
@@ -1099,10 +1076,6 @@ void kfree_skb_partial(struct sk_buff *skb, bool head_stolen);
 bool skb_try_coalesce(struct sk_buff *to, struct sk_buff *from,
 		      bool *fragstolen, int *delta_truesize);
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR  
-extern void* __alloc_skb_intel_cookie(void);
-extern void kfree_skb_intel_cookie(void *cookie_ptr);
-#endif
 struct sk_buff *__alloc_skb(unsigned int size, gfp_t priority, int flags,
 			    int node);
 struct sk_buff *__build_skb(void *data, unsigned int frag_size);
@@ -1130,10 +1103,9 @@ struct sk_buff_fclones {
 
 /**
  *	skb_fclone_busy - check if fclone is busy
- *	@sk: socket
  *	@skb: buffer
  *
- * Returns true if skb is a fast clone, and its clone is not freed.
+ * Returns true is skb is a fast clone, and its clone is not freed.
  * Some drivers call skb_orphan() in their ndo_start_xmit(),
  * so we also check that this didnt happen.
  */
@@ -1178,10 +1150,10 @@ struct sk_buff *skb_realloc_headroom(struct sk_buff *skb,
 				     unsigned int headroom);
 struct sk_buff *skb_copy_expand(const struct sk_buff *skb, int newheadroom,
 				int newtailroom, gfp_t priority);
-int __must_check skb_to_sgvec_nomark(struct sk_buff *skb, struct scatterlist *sg,
-				     int offset, int len);
-int __must_check skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg,
-			      int offset, int len);
+int skb_to_sgvec_nomark(struct sk_buff *skb, struct scatterlist *sg,
+			int offset, int len);
+int skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset,
+		 int len);
 int skb_cow_data(struct sk_buff *skb, int tailbits, struct sk_buff **trailer);
 int skb_pad(struct sk_buff *skb, int pad);
 #define dev_kfree_skb(a)	consume_skb(a)
@@ -1190,9 +1162,6 @@ int skb_append_datato_frags(struct sock *sk, struct sk_buff *skb,
 			    int getfrag(void *from, char *to, int offset,
 					int len, int odd, struct sk_buff *skb),
 			    void *from, int length);
-
-int skb_append_pagefrags(struct sk_buff *skb, struct page *page,
-			 int offset, size_t size);
 
 struct skb_seq_state {
 	__u32		lower_offset;
@@ -1246,6 +1215,28 @@ enum pkt_hash_types {
 	PKT_HASH_TYPE_L4,	/* Input: src_IP, dst_IP, src_port, dst_port */
 };
 
+static inline void
+skb_set_hash(struct sk_buff *skb, __u32 hash, enum pkt_hash_types type)
+{
+	skb->l4_hash = (type == PKT_HASH_TYPE_L4);
+	skb->sw_hash = 0;
+	skb->hash = hash;
+}
+
+void __skb_get_hash(struct sk_buff *skb);
+static inline __u32 skb_get_hash(struct sk_buff *skb)
+{
+	if (!skb->l4_hash && !skb->sw_hash)
+		__skb_get_hash(skb);
+
+	return skb->hash;
+}
+
+static inline __u32 skb_get_hash_raw(const struct sk_buff *skb)
+{
+	return skb->hash;
+}
+
 static inline void skb_clear_hash(struct sk_buff *skb)
 {
 	skb->hash = 0;
@@ -1259,127 +1250,19 @@ static inline void skb_clear_hash_if_not_l4(struct sk_buff *skb)
 		skb_clear_hash(skb);
 }
 
-static inline void
-__skb_set_hash(struct sk_buff *skb, __u32 hash, bool is_sw, bool is_l4)
-{
-	skb->l4_hash = is_l4;
-	skb->sw_hash = is_sw;
-	skb->hash = hash;
-}
-
-static inline void
-skb_set_hash(struct sk_buff *skb, __u32 hash, enum pkt_hash_types type)
-{
-	/* Used by drivers to set hash from HW */
-	__skb_set_hash(skb, hash, false, type == PKT_HASH_TYPE_L4);
-}
-
-static inline void
-__skb_set_sw_hash(struct sk_buff *skb, __u32 hash, bool is_l4)
-{
-	__skb_set_hash(skb, hash, true, is_l4);
-}
-
-void __skb_get_hash(struct sk_buff *skb);
-u32 __skb_get_hash_symmetric(struct sk_buff *skb);
-u32 skb_get_poff(const struct sk_buff *skb);
-u32 __skb_get_poff(const struct sk_buff *skb, void *data,
-		   const struct flow_keys *keys, int hlen);
-__be32 __skb_flow_get_ports(const struct sk_buff *skb, int thoff, u8 ip_proto,
-			    void *data, int hlen_proto);
-
-static inline __be32 skb_flow_get_ports(const struct sk_buff *skb,
-					int thoff, u8 ip_proto)
-{
-	return __skb_flow_get_ports(skb, thoff, ip_proto, NULL, 0);
-}
-
-void skb_flow_dissector_init(struct flow_dissector *flow_dissector,
-			     const struct flow_dissector_key *key,
-			     unsigned int key_count);
-
-bool __skb_flow_dissect(const struct sk_buff *skb,
-			struct flow_dissector *flow_dissector,
-			void *target_container,
-			void *data, __be16 proto, int nhoff, int hlen,
-			unsigned int flags);
-
-static inline bool skb_flow_dissect(const struct sk_buff *skb,
-				    struct flow_dissector *flow_dissector,
-				    void *target_container, unsigned int flags)
-{
-	return __skb_flow_dissect(skb, flow_dissector, target_container,
-				  NULL, 0, 0, 0, flags);
-}
-
-static inline bool skb_flow_dissect_flow_keys(const struct sk_buff *skb,
-					      struct flow_keys *flow,
-					      unsigned int flags)
-{
-	memset(flow, 0, sizeof(*flow));
-	return __skb_flow_dissect(skb, &flow_keys_dissector, flow,
-				  NULL, 0, 0, 0, flags);
-}
-
-static inline bool skb_flow_dissect_flow_keys_buf(struct flow_keys *flow,
-						  void *data, __be16 proto,
-						  int nhoff, int hlen,
-						  unsigned int flags)
-{
-	memset(flow, 0, sizeof(*flow));
-	return __skb_flow_dissect(NULL, &flow_keys_buf_dissector, flow,
-				  data, proto, nhoff, hlen, flags);
-}
-
-static inline __u32 skb_get_hash(struct sk_buff *skb)
-{
-	if (!skb->l4_hash && !skb->sw_hash)
-		__skb_get_hash(skb);
-
-	return skb->hash;
-}
-
-__u32 __skb_get_hash_flowi6(struct sk_buff *skb, const struct flowi6 *fl6);
-
-static inline __u32 skb_get_hash_flowi6(struct sk_buff *skb, const struct flowi6 *fl6)
-{
-	if (!skb->l4_hash && !skb->sw_hash) {
-		struct flow_keys keys;
-		__u32 hash = __get_hash_from_flowi6(fl6, &keys);
-
-		__skb_set_sw_hash(skb, hash, flow_keys_have_l4(&keys));
-	}
-
-	return skb->hash;
-}
-
-__u32 __skb_get_hash_flowi4(struct sk_buff *skb, const struct flowi4 *fl);
-
-static inline __u32 skb_get_hash_flowi4(struct sk_buff *skb, const struct flowi4 *fl4)
-{
-	if (!skb->l4_hash && !skb->sw_hash) {
-		struct flow_keys keys;
-		__u32 hash = __get_hash_from_flowi4(fl4, &keys);
-
-		__skb_set_sw_hash(skb, hash, flow_keys_have_l4(&keys));
-	}
-
-	return skb->hash;
-}
-
-__u32 skb_get_hash_perturb(const struct sk_buff *skb, u32 perturb);
-
-static inline __u32 skb_get_hash_raw(const struct sk_buff *skb)
-{
-	return skb->hash;
-}
-
 static inline void skb_copy_hash(struct sk_buff *to, const struct sk_buff *from)
 {
 	to->hash = from->hash;
 	to->sw_hash = from->sw_hash;
 	to->l4_hash = from->l4_hash;
 };
+
+static inline void skb_sender_cpu_clear(struct sk_buff *skb)
+{
+#ifdef CONFIG_XPS
+	skb->sender_cpu = 0;
+#endif
+}
 
 #ifdef NET_SKBUFF_DATA_USES_OFFSET
 static inline unsigned char *skb_end_pointer(const struct sk_buff *skb)
@@ -1410,6 +1293,43 @@ static inline struct skb_shared_hwtstamps *skb_hwtstamps(struct sk_buff *skb)
 {
 	return &skb_shinfo(skb)->hwtstamps;
 }
+
+#if defined(CONFIG_BCM_KF_NBUFF)
+/* Returns size of struct sk_buff */
+extern size_t skb_size(void);
+extern size_t skb_aligned_size(void);
+extern int skb_layout_test(int head_offset, int tail_offset, int end_offset);
+
+/**
+ *	skb_headerinit	-	initialize a socket buffer header
+ *	@headroom: reserved headroom size
+ *	@datalen: data buffer size, data buffer is allocated by caller
+ *	@skb: skb allocated by caller
+ *	@data: data buffer allocated by caller
+ *	@recycle_hook: callback function to free data buffer and skb
+ *	@recycle_context: context value passed to recycle_hook, param1
+ *  @blog_p: pass a blog to a skb for logging
+ *
+ *	Initializes the socket buffer and assigns the data buffer to it.
+ *	Both the sk_buff and the pointed data buffer are pre-allocated.
+ *
+ */
+void skb_headerinit(unsigned int headroom, unsigned int datalen,
+		    struct sk_buff *skb, unsigned char *data,
+		    RecycleFuncP recycle_hook, unsigned long recycle_context,
+		    struct blog_t * blog_p);
+
+/* Wrapper function to skb_headerinit() with no Blog association */
+static inline void skb_hdrinit(unsigned int headroom, unsigned int datalen,
+			       struct sk_buff *skb, unsigned char * data,
+			       RecycleFuncP recycle_hook,
+			       unsigned long recycle_context)
+{
+	skb_headerinit(headroom, datalen, skb, data, recycle_hook, recycle_context,
+			(struct blog_t *)NULL);	/* No associated Blog object */
+}
+#endif  /* CONFIG_BCM_KF_NBUFF */
+
 
 /**
  *	skb_queue_empty - check if a queue is empty
@@ -1518,7 +1438,7 @@ static inline int skb_cloned(const struct sk_buff *skb)
 
 static inline int skb_unclone(struct sk_buff *skb, gfp_t pri)
 {
-	might_sleep_if(gfpflags_allow_blocking(pri));
+	might_sleep_if(pri & __GFP_WAIT);
 
 	if (skb_cloned(skb))
 		return pskb_expand_head(skb, 0, 0, pri);
@@ -1545,16 +1465,6 @@ static inline int skb_header_cloned(const struct sk_buff *skb)
 	return dataref != 1;
 }
 
-static inline int skb_header_unclone(struct sk_buff *skb, gfp_t pri)
-{
-	might_sleep_if(gfpflags_allow_blocking(pri));
-
-	if (skb_header_cloned(skb))
-		return pskb_expand_head(skb, 0, 0, pri);
-
-	return 0;
-}
-
 /**
  *	skb_header_release - release reference to header
  *	@skb: buffer to operate on
@@ -1571,6 +1481,25 @@ static inline void skb_header_release(struct sk_buff *skb)
 	atomic_add(1 << SKB_DATAREF_SHIFT, &skb_shinfo(skb)->dataref);
 }
 
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION))
+/**
+ *	skb_clone_headers_set - set the clone_fc_head and clone_wr_head in
+ *  an aggregated skb(ex: used in USBNET RX packet aggregation)
+ *	@skb: buffer to operate on
+ *  @len: lenghth of writable clone headroom
+ *
+ *  when this pointer is set you can still modify the cloned packet and also
+ *  expand the packet till clone_wr_head. This is used in cases on packet aggregation.
+ */
+static inline void skb_clone_headers_set(struct sk_buff *skb, unsigned int len)
+{
+	skb->clone_fc_head = skb->data - len;
+	if (skb_cloned(skb))
+		skb->clone_wr_head = skb->data - len;
+	else
+		skb->clone_wr_head = NULL;
+}
+#endif
 /**
  *	__skb_header_release - release reference to header
  *	@skb: buffer to operate on
@@ -1612,7 +1541,7 @@ static inline int skb_shared(const struct sk_buff *skb)
  */
 static inline struct sk_buff *skb_share_check(struct sk_buff *skb, gfp_t pri)
 {
-	might_sleep_if(gfpflags_allow_blocking(pri));
+	might_sleep_if(pri & __GFP_WAIT);
 	if (skb_shared(skb)) {
 		struct sk_buff *nskb = skb_clone(skb, pri);
 
@@ -1648,7 +1577,7 @@ static inline struct sk_buff *skb_share_check(struct sk_buff *skb, gfp_t pri)
 static inline struct sk_buff *skb_unshare(struct sk_buff *skb,
 					  gfp_t pri)
 {
-	might_sleep_if(gfpflags_allow_blocking(pri));
+	might_sleep_if(pri & __GFP_WAIT);
 	if (skb_cloned(skb)) {
 		struct sk_buff *nskb = skb_copy(skb, pri);
 
@@ -1786,9 +1715,6 @@ static inline void __skb_insert(struct sk_buff *newsk,
 				struct sk_buff *prev, struct sk_buff *next,
 				struct sk_buff_head *list)
 {
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	skb_track_caller(newsk);
-#endif
 	newsk->next = next;
 	newsk->prev = prev;
 	next->prev  = prev->next = newsk;
@@ -1943,9 +1869,6 @@ static inline void __skb_unlink(struct sk_buff *skb, struct sk_buff_head *list)
 {
 	struct sk_buff *next, *prev;
 
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	skb_track_caller(skb);
-#endif
 	list->qlen--;
 	next	   = skb->next;
 	prev	   = skb->prev;
@@ -2177,6 +2100,30 @@ static inline unsigned int skb_headroom(const struct sk_buff *skb)
 	return skb->data - skb->head;
 }
 
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION))
+/**
+ *	skb_writable_headroom - bytes preceding skb->data that are writable(even on some
+ *  cloned skb's);
+ *	@skb: buffer to check
+ *
+ *	Return the number of bytes of writable free space preceding the skb->data of an &sk_buff.
+ *  note:skb->cloned_wr_head is used to indicate the padding between 2 packets when multiple packets
+ *  are present in buffer pointed by skb->head(ex: used in USBNET RX packet aggregation)
+ *
+ */
+static inline unsigned int skb_writable_headroom(const struct sk_buff *skb)
+{
+	if (skb_cloned(skb)) {
+		if (skb->clone_wr_head)
+			return skb->data - skb->clone_wr_head;
+		else if (skb->clone_fc_head)
+			return 0;
+	}
+
+	return skb_headroom(skb);
+}
+#endif
+
 /**
  *	skb_tailroom - bytes at buffer end
  *	@skb: buffer to check
@@ -2200,7 +2147,11 @@ static inline int skb_availroom(const struct sk_buff *skb)
 	if (skb_is_nonlinear(skb))
 		return 0;
 
+#if ! defined(CONFIG_BCM_KF_NBUFF)
 	return skb->end - skb->tail - skb->reserved_tailroom;
+#else
+	return skb->end - skb->tail;
+#endif
 }
 
 /**
@@ -2213,9 +2164,6 @@ static inline int skb_availroom(const struct sk_buff *skb)
  */
 static inline void skb_reserve(struct sk_buff *skb, int len)
 {
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	skb_track_caller(skb);
-#endif
 	skb->data += len;
 	skb->tail += len;
 }
@@ -2277,11 +2225,6 @@ static inline unsigned char *skb_inner_transport_header(const struct sk_buff
 							*skb)
 {
 	return skb->head + skb->inner_transport_header;
-}
-
-static inline int skb_inner_transport_offset(const struct sk_buff *skb)
-{
-	return skb_inner_transport_header(skb) - skb->data;
 }
 
 static inline void skb_reset_inner_transport_header(struct sk_buff *skb)
@@ -2400,8 +2343,8 @@ static inline void skb_probe_transport_header(struct sk_buff *skb,
 
 	if (skb_transport_header_was_set(skb))
 		return;
-	else if (skb_flow_dissect_flow_keys(skb, &keys, 0))
-		skb_set_transport_header(skb, keys.control.thoff);
+	else if (skb_flow_dissect(skb, &keys))
+		skb_set_transport_header(skb, keys.thoff);
 	else
 		skb_set_transport_header(skb, offset_hint);
 }
@@ -2419,11 +2362,6 @@ static inline void skb_mac_header_rebuild(struct sk_buff *skb)
 static inline int skb_checksum_start_offset(const struct sk_buff *skb)
 {
 	return skb->csum_start - skb_headroom(skb);
-}
-
-static inline unsigned char *skb_checksum_start(const struct sk_buff *skb)
-{
-	return skb->head + skb->csum_start;
 }
 
 static inline int skb_transport_offset(const struct sk_buff *skb)
@@ -2506,7 +2444,7 @@ static inline int pskb_network_may_pull(struct sk_buff *skb, unsigned int len)
 
 int ___pskb_trim(struct sk_buff *skb, unsigned int len);
 
-static inline void __skb_set_length(struct sk_buff *skb, unsigned int len)
+static inline void __skb_trim(struct sk_buff *skb, unsigned int len)
 {
 	if (unlikely(skb_is_nonlinear(skb))) {
 		WARN_ON(1);
@@ -2514,11 +2452,6 @@ static inline void __skb_set_length(struct sk_buff *skb, unsigned int len)
 	}
 	skb->len = len;
 	skb_set_tail_pointer(skb, len);
-}
-
-static inline void __skb_trim(struct sk_buff *skb, unsigned int len)
-{
-	__skb_set_length(skb, len);
 }
 
 void skb_trim(struct sk_buff *skb, unsigned int len);
@@ -2551,20 +2484,6 @@ static inline void pskb_trim_unique(struct sk_buff *skb, unsigned int len)
 	BUG_ON(err);
 }
 
-static inline int __skb_grow(struct sk_buff *skb, unsigned int len)
-{
-	unsigned int diff = len - skb->len;
-
-	if (skb_tailroom(skb) < diff) {
-		int ret = pskb_expand_head(skb, 0, diff - skb_tailroom(skb),
-					   GFP_ATOMIC);
-		if (ret)
-			return ret;
-	}
-	__skb_set_length(skb, len);
-	return 0;
-}
-
 /**
  *	skb_orphan - orphan a buffer
  *	@skb: buffer to orphan
@@ -2575,9 +2494,6 @@ static inline int __skb_grow(struct sk_buff *skb, unsigned int len)
  */
 static inline void skb_orphan(struct sk_buff *skb)
 {
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	skb_track_caller(skb);
-#endif
 	if (skb->destructor) {
 		skb->destructor(skb);
 		skb->destructor = NULL;
@@ -2619,7 +2535,9 @@ static inline void __skb_queue_purge(struct sk_buff_head *list)
 		kfree_skb(skb);
 }
 
-unsigned int skb_rbtree_purge(struct rb_root *root);
+#define NETDEV_FRAG_PAGE_MAX_ORDER get_order(32768)
+#define NETDEV_FRAG_PAGE_MAX_SIZE  (PAGE_SIZE << NETDEV_FRAG_PAGE_MAX_ORDER)
+#define NETDEV_PAGECNT_MAX_BIAS	   NETDEV_FRAG_PAGE_MAX_SIZE
 
 void *netdev_alloc_frag(unsigned int fragsz);
 
@@ -2675,11 +2593,6 @@ static inline struct sk_buff *netdev_alloc_skb_ip_align(struct net_device *dev,
 	return __netdev_alloc_skb_ip_align(dev, length, GFP_ATOMIC);
 }
 
-static inline void skb_free_frag(void *addr)
-{
-	__free_page_frag(addr);
-}
-
 void *napi_alloc_frag(unsigned int fragsz);
 struct sk_buff *__napi_alloc_skb(struct napi_struct *napi,
 				 unsigned int length, gfp_t gfp_mask);
@@ -2688,10 +2601,6 @@ static inline struct sk_buff *napi_alloc_skb(struct napi_struct *napi,
 {
 	return __napi_alloc_skb(napi, length, GFP_ATOMIC);
 }
-void napi_consume_skb(struct sk_buff *skb, int budget);
-
-void __kfree_skb_flush(void);
-void __kfree_skb_defer(struct sk_buff *skb);
 
 /**
  * __dev_alloc_pages - allocate page for network Rx
@@ -2720,7 +2629,7 @@ static inline struct page *__dev_alloc_pages(gfp_t gfp_mask,
 
 static inline struct page *dev_alloc_pages(unsigned int order)
 {
-	return __dev_alloc_pages(GFP_ATOMIC | __GFP_NOWARN, order);
+	return __dev_alloc_pages(GFP_ATOMIC, order);
 }
 
 /**
@@ -2738,7 +2647,7 @@ static inline struct page *__dev_alloc_page(gfp_t gfp_mask)
 
 static inline struct page *dev_alloc_page(void)
 {
-	return dev_alloc_pages(0);
+	return __dev_alloc_page(GFP_ATOMIC);
 }
 
 /**
@@ -2914,13 +2823,6 @@ static inline int skb_clone_writable(const struct sk_buff *skb, unsigned int len
 	       skb_headroom(skb) + len <= skb->hdr_len;
 }
 
-static inline int skb_try_make_writable(struct sk_buff *skb,
-					unsigned int write_len)
-{
-	return skb_cloned(skb) && !skb_clone_writable(skb, write_len) &&
-	       pskb_expand_head(skb, 0, 0, GFP_ATOMIC);
-}
-
 static inline int __skb_cow(struct sk_buff *skb, unsigned int headroom,
 			    int cloned)
 {
@@ -3016,11 +2918,11 @@ static inline int skb_add_data(struct sk_buff *skb,
 	if (skb->ip_summed == CHECKSUM_NONE) {
 		__wsum csum = 0;
 		if (csum_and_copy_from_iter(skb_put(skb, copy), copy,
-					    &csum, from) == copy) {
+					    &csum, from) == (unsigned int)copy) {
 			skb->csum = csum_block_add(skb->csum, csum, off);
 			return 0;
 		}
-	} else if (copy_from_iter(skb_put(skb, copy), copy, from) == copy)
+	} else if (copy_from_iter(skb_put(skb, copy), copy, from) == (unsigned int)copy)
 		return 0;
 
 	__skb_trim(skb, off);
@@ -3034,7 +2936,7 @@ static inline bool skb_can_coalesce(struct sk_buff *skb, int i,
 		const struct skb_frag_struct *frag = &skb_shinfo(skb)->frags[i - 1];
 
 		return page == skb_frag_page(frag) &&
-		       off == frag->page_offset + skb_frag_size(frag);
+		       off == (int)(frag->page_offset + skb_frag_size(frag));
 	}
 	return false;
 }
@@ -3082,18 +2984,6 @@ static inline int skb_linearize_cow(struct sk_buff *skb)
 	       __skb_linearize(skb) : 0;
 }
 
-static __always_inline void
-__skb_postpull_rcsum(struct sk_buff *skb, const void *start, unsigned int len,
-		     unsigned int off)
-{
-	if (skb->ip_summed == CHECKSUM_COMPLETE)
-		skb->csum = csum_block_sub(skb->csum,
-					   csum_partial(start, len, 0), off);
-	else if (skb->ip_summed == CHECKSUM_PARTIAL &&
-		 skb_checksum_start_offset(skb) < 0)
-		skb->ip_summed = CHECKSUM_NONE;
-}
-
 /**
  *	skb_postpull_rcsum - update checksum for received skb after pull
  *	@skb: buffer to update
@@ -3104,58 +2994,19 @@ __skb_postpull_rcsum(struct sk_buff *skb, const void *start, unsigned int len,
  *	update the CHECKSUM_COMPLETE checksum, or set ip_summed to
  *	CHECKSUM_NONE so that it can be recomputed from scratch.
  */
+
 static inline void skb_postpull_rcsum(struct sk_buff *skb,
 				      const void *start, unsigned int len)
 {
-	__skb_postpull_rcsum(skb, start, len, 0);
-}
-
-static __always_inline void
-__skb_postpush_rcsum(struct sk_buff *skb, const void *start, unsigned int len,
-		     unsigned int off)
-{
 	if (skb->ip_summed == CHECKSUM_COMPLETE)
-		skb->csum = csum_block_add(skb->csum,
-					   csum_partial(start, len, 0), off);
-}
-
-/**
- *	skb_postpush_rcsum - update checksum for received skb after push
- *	@skb: buffer to update
- *	@start: start of data after push
- *	@len: length of data pushed
- *
- *	After doing a push on a received packet, you need to call this to
- *	update the CHECKSUM_COMPLETE checksum.
- */
-static inline void skb_postpush_rcsum(struct sk_buff *skb,
-				      const void *start, unsigned int len)
-{
-	__skb_postpush_rcsum(skb, start, len, 0);
+		skb->csum = csum_sub(skb->csum, csum_partial(start, len, 0));
+	else if (skb->ip_summed == CHECKSUM_PARTIAL &&
+		 skb_checksum_start_offset(skb) < 0)
+		skb->ip_summed = CHECKSUM_NONE;
 }
 
 unsigned char *skb_pull_rcsum(struct sk_buff *skb, unsigned int len);
 
-/**
- *	skb_push_rcsum - push skb and update receive checksum
- *	@skb: buffer to update
- *	@len: length of data pulled
- *
- *	This function performs an skb_push on the packet and updates
- *	the CHECKSUM_COMPLETE checksum.  It should be used on
- *	receive path processing instead of skb_push unless you know
- *	that the checksum difference is zero (e.g., a valid IP header)
- *	or you are setting ip_summed to CHECKSUM_NONE.
- */
-static inline unsigned char *skb_push_rcsum(struct sk_buff *skb,
-					    unsigned int len)
-{
-	skb_push(skb, len);
-	skb_postpush_rcsum(skb, skb->data, len);
-	return skb->data;
-}
-
-int pskb_trim_rcsum_slow(struct sk_buff *skb, unsigned int len);
 /**
  *	pskb_trim_rcsum - trim received skb and update checksum
  *	@skb: buffer to trim
@@ -3163,38 +3014,16 @@ int pskb_trim_rcsum_slow(struct sk_buff *skb, unsigned int len);
  *
  *	This is exactly the same as pskb_trim except that it ensures the
  *	checksum of received packets are still valid after the operation.
- *	It can change skb pointers.
  */
 
 static inline int pskb_trim_rcsum(struct sk_buff *skb, unsigned int len)
 {
 	if (likely(len >= skb->len))
 		return 0;
-	return pskb_trim_rcsum_slow(skb, len);
-}
-
-static inline int __skb_trim_rcsum(struct sk_buff *skb, unsigned int len)
-{
 	if (skb->ip_summed == CHECKSUM_COMPLETE)
 		skb->ip_summed = CHECKSUM_NONE;
-	__skb_trim(skb, len);
-	return 0;
+	return __pskb_trim(skb, len);
 }
-
-static inline int __skb_grow_rcsum(struct sk_buff *skb, unsigned int len)
-{
-	if (skb->ip_summed == CHECKSUM_COMPLETE)
-		skb->ip_summed = CHECKSUM_NONE;
-	return __skb_grow(skb, len);
-}
-
-#define rb_to_skb(rb) rb_entry_safe(rb, struct sk_buff, rbnode)
-
-#define rb_to_skb(rb) rb_entry_safe(rb, struct sk_buff, rbnode)
-#define skb_rb_first(root) rb_to_skb(rb_first(root))
-#define skb_rb_last(root)  rb_to_skb(rb_last(root))
-#define skb_rb_next(skb)   rb_to_skb(rb_next(&(skb)->rbnode))
-#define skb_rb_prev(skb)   rb_to_skb(rb_prev(&(skb)->rbnode))
 
 #define skb_queue_walk(queue, skb) \
 		for (skb = (queue)->next;					\
@@ -3209,18 +3038,6 @@ static inline int __skb_grow_rcsum(struct sk_buff *skb, unsigned int len)
 #define skb_queue_walk_from(queue, skb)						\
 		for (; skb != (struct sk_buff *)(queue);			\
 		     skb = skb->next)
-
-#define skb_rbtree_walk(skb, root)						\
-		for (skb = skb_rb_first(root); skb != NULL;			\
-		     skb = skb_rb_next(skb))
-
-#define skb_rbtree_walk_from(skb)						\
-		for (; skb != NULL;						\
-		     skb = skb_rb_next(skb))
-
-#define skb_rbtree_walk_from_safe(skb, tmp)					\
-		for (; tmp = skb ? skb_rb_next(skb) : NULL, (skb != NULL);	\
-		     skb = tmp)
 
 #define skb_queue_walk_from_safe(queue, skb, tmp)				\
 		for (tmp = skb->next;						\
@@ -3252,15 +3069,15 @@ static inline void skb_frag_list_init(struct sk_buff *skb)
 	skb_shinfo(skb)->frag_list = NULL;
 }
 
+static inline void skb_frag_add_head(struct sk_buff *skb, struct sk_buff *frag)
+{
+	frag->next = skb_shinfo(skb)->frag_list;
+	skb_shinfo(skb)->frag_list = frag;
+}
+
 #define skb_walk_frags(skb, iter)	\
 	for (iter = skb_shinfo(skb)->frag_list; iter; iter = iter->next)
 
-
-int __skb_wait_for_more_packets(struct sock *sk, int *err, long *timeo_p,
-				const struct sk_buff *skb);
-struct sk_buff *__skb_try_recv_datagram(struct sock *sk, unsigned flags,
-					int *peeked, int *off, int *err,
-					struct sk_buff **last);
 struct sk_buff *__skb_recv_datagram(struct sock *sk, unsigned flags,
 				    int *peeked, int *off, int *err);
 struct sk_buff *skb_recv_datagram(struct sock *sk, unsigned flags, int noblock,
@@ -3280,18 +3097,13 @@ int skb_copy_datagram_from_iter(struct sk_buff *skb, int offset,
 				 struct iov_iter *from, int len);
 int zerocopy_sg_from_iter(struct sk_buff *skb, struct iov_iter *frm);
 void skb_free_datagram(struct sock *sk, struct sk_buff *skb);
-void __skb_free_datagram_locked(struct sock *sk, struct sk_buff *skb, int len);
-static inline void skb_free_datagram_locked(struct sock *sk,
-					    struct sk_buff *skb)
-{
-	__skb_free_datagram_locked(sk, skb, 0);
-}
+void skb_free_datagram_locked(struct sock *sk, struct sk_buff *skb);
 int skb_kill_datagram(struct sock *sk, struct sk_buff *skb, unsigned int flags);
 int skb_copy_bits(const struct sk_buff *skb, int offset, void *to, int len);
 int skb_store_bits(struct sk_buff *skb, int offset, const void *from, int len);
 __wsum skb_copy_and_csum_bits(const struct sk_buff *skb, int offset, u8 *to,
 			      int len, __wsum csum);
-int skb_splice_bits(struct sk_buff *skb, struct sock *sk, unsigned int offset,
+int skb_splice_bits(struct sk_buff *skb, unsigned int offset,
 		    struct pipe_inode_info *pipe, unsigned int len,
 		    unsigned int flags);
 void skb_copy_and_csum_dev(const struct sk_buff *skb, u8 *to);
@@ -3302,25 +3114,20 @@ void skb_split(struct sk_buff *skb, struct sk_buff *skb1, const u32 len);
 int skb_shift(struct sk_buff *tgt, struct sk_buff *skb, int shiftlen);
 void skb_scrub_packet(struct sk_buff *skb, bool xnet);
 unsigned int skb_gso_transport_seglen(const struct sk_buff *skb);
-bool skb_gso_validate_mtu(const struct sk_buff *skb, unsigned int mtu);
-bool skb_gso_validate_mac_len(const struct sk_buff *skb, unsigned int len);
 struct sk_buff *skb_segment(struct sk_buff *skb, netdev_features_t features);
 struct sk_buff *skb_vlan_untag(struct sk_buff *skb);
 int skb_ensure_writable(struct sk_buff *skb, int write_len);
-int __skb_vlan_pop(struct sk_buff *skb, u16 *vlan_tci);
 int skb_vlan_pop(struct sk_buff *skb);
 int skb_vlan_push(struct sk_buff *skb, __be16 vlan_proto, u16 vlan_tci);
-struct sk_buff *pskb_extract(struct sk_buff *skb, int off, int to_copy,
-			     gfp_t gfp);
 
 static inline int memcpy_from_msg(void *data, struct msghdr *msg, int len)
 {
-	return copy_from_iter(data, len, &msg->msg_iter) == len ? 0 : -EFAULT;
+	return copy_from_iter(data, len, &msg->msg_iter) == (unsigned int)len ? 0 : -EFAULT;
 }
 
 static inline int memcpy_to_msg(struct msghdr *msg, void *data, int len)
 {
-	return copy_to_iter(data, len, &msg->msg_iter) == len ? 0 : -EFAULT;
+	return copy_to_iter(data, len, &msg->msg_iter) == (unsigned int)len ? 0 : -EFAULT;
 }
 
 struct skb_checksum_ops {
@@ -3333,9 +3140,8 @@ __wsum __skb_checksum(const struct sk_buff *skb, int offset, int len,
 __wsum skb_checksum(const struct sk_buff *skb, int offset, int len,
 		    __wsum csum);
 
-static inline void * __must_check
-__skb_header_pointer(const struct sk_buff *skb, int offset,
-		     int len, void *data, int hlen, void *buffer)
+static inline void *__skb_header_pointer(const struct sk_buff *skb, int offset,
+					 int len, void *data, int hlen, void *buffer)
 {
 	if (hlen - offset >= len)
 		return data + offset;
@@ -3347,8 +3153,8 @@ __skb_header_pointer(const struct sk_buff *skb, int offset,
 	return buffer;
 }
 
-static inline void * __must_check
-skb_header_pointer(const struct sk_buff *skb, int offset, int len, void *buffer)
+static inline void *skb_header_pointer(const struct sk_buff *skb, int offset,
+				       int len, void *buffer)
 {
 	return __skb_header_pointer(skb, offset, len, skb->data,
 				    skb_headlen(skb), buffer);
@@ -3432,9 +3238,6 @@ static inline void skb_get_timestampns(const struct sk_buff *skb,
 static inline void __net_timestamp(struct sk_buff *skb)
 {
 	skb->tstamp = ktime_get_real();
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	skb_track_caller(skb);
-#endif
 }
 
 static inline ktime_t net_timedelta(ktime_t t)
@@ -3472,11 +3275,11 @@ static inline bool skb_defer_rx_timestamp(struct sk_buff *skb __maybe_unused)
  *
  * PHY drivers may accept clones of transmitted packets for
  * timestamping via their phy_driver.txtstamp method. These drivers
- * must call this function to return the skb back to the stack with a
- * timestamp.
+ * must call this function to return the skb back to the stack, with
+ * or without a timestamp.
  *
  * @skb: clone of the the original outgoing packet
- * @hwtstamps: hardware time stamps
+ * @hwtstamps: hardware time stamps, may be NULL if not available
  *
  */
 void skb_complete_tx_timestamp(struct sk_buff *skb,
@@ -3658,7 +3461,7 @@ static inline __sum16 __skb_checksum_validate_complete(struct sk_buff *skb,
 		}
 	} else if (skb->csum_bad) {
 		/* ip_summed == CHECKSUM_NONE in this case */
-		return (__force __sum16)1;
+		return 1;
 	}
 
 	skb->csum = psum;
@@ -3674,7 +3477,7 @@ static inline __sum16 __skb_checksum_validate_complete(struct sk_buff *skb,
 	return 0;
 }
 
-static inline __wsum null_compute_pseudo(struct sk_buff *skb, int proto)
+static inline __wsum null_compute_pseudo(struct sk_buff *skb __maybe_unused, int proto __maybe_unused)
 {
 	return 0;
 }
@@ -3723,7 +3526,7 @@ static inline bool __skb_checksum_convert_check(struct sk_buff *skb)
 }
 
 static inline void __skb_checksum_convert(struct sk_buff *skb,
-					  __sum16 check, __wsum pseudo)
+					  __sum16 check __maybe_unused, __wsum pseudo)
 {
 	skb->csum = ~pseudo;
 	skb->ip_summed = CHECKSUM_COMPLETE;
@@ -3783,38 +3586,6 @@ static inline void nf_conntrack_get(struct nf_conntrack *nfct)
 		atomic_inc(&nfct->use);
 }
 #endif
-
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
-static inline enum generic_ct_dir skb_get_ct_dir(struct sk_buff *skb)
-{
-	return skb->nfctinfo ? GENERIC_CT_DIR_REPLY : GENERIC_CT_DIR_ORIGINAL;
-}
-
-static inline void skb_set_ct_dir(struct sk_buff *skb, enum generic_ct_dir dir)
-{
-	skb->nfctinfo = (dir & 1);
-}
-
-static inline void generic_ct_reset(struct sk_buff *skb __maybe_unused)
-{
-	generic_ct_put(skb->generic_ct);
-	skb->generic_ct = NULL;
-}
-
-static inline void __generic_ct_copy(struct sk_buff *dst __maybe_unused,
-				     const struct sk_buff *src __maybe_unused)
-{
-	dst->generic_ct = generic_ct_get(src->generic_ct);
-	dst->nfctinfo = src->nfctinfo;
-}
-
-static inline void generic_ct_copy(struct sk_buff *dst, const struct sk_buff *src)
-{
-	generic_ct_put(dst->generic_ct);
-	__generic_ct_copy(dst, src);
-}
-#endif
-
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 static inline void nf_bridge_put(struct nf_bridge_info *nf_bridge)
 {
@@ -3827,7 +3598,7 @@ static inline void nf_bridge_get(struct nf_bridge_info *nf_bridge)
 		atomic_inc(&nf_bridge->use);
 }
 #endif /* CONFIG_BRIDGE_NETFILTER */
-static inline void nf_reset_no_generic_ct(struct sk_buff *skb __maybe_unused)
+static inline void nf_reset(struct sk_buff *skb __maybe_unused)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(skb->nfct);
@@ -3839,14 +3610,6 @@ static inline void nf_reset_no_generic_ct(struct sk_buff *skb __maybe_unused)
 #endif
 }
 
-static inline void nf_reset(struct sk_buff *skb)
-{
-	nf_reset_no_generic_ct(skb);
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
-	generic_ct_reset(skb);
-#endif
-}
-
 static inline void nf_reset_trace(struct sk_buff *skb __maybe_unused)
 {
 #if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE) || defined(CONFIG_NF_TABLES)
@@ -3854,17 +3617,9 @@ static inline void nf_reset_trace(struct sk_buff *skb __maybe_unused)
 #endif
 }
 
-static inline void ipvs_reset(struct sk_buff *skb)
-{
-#if IS_ENABLED(CONFIG_IP_VS)
-	skb->ipvs_property = 0;
-#endif
-}
-
 /* Note: This doesn't put any conntrack and bridge info in dst. */
-static inline void __nf_copy_no_generic_ct(struct sk_buff *dst __maybe_unused,
-					   const struct sk_buff *src __maybe_unused,
-                                           bool copy __maybe_unused)
+static inline void __nf_copy(struct sk_buff *dst __maybe_unused, const struct sk_buff *src __maybe_unused,
+			     bool copy __maybe_unused)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	dst->nfct = src->nfct;
@@ -3882,17 +3637,7 @@ static inline void __nf_copy_no_generic_ct(struct sk_buff *dst __maybe_unused,
 #endif
 }
 
-/* Note: This doesn't put any conntrack and bridge info in dst. */
-static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
-			     bool copy)
-{
-	__nf_copy_no_generic_ct(dst, src, copy);
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
-	__generic_ct_copy(dst, src);
-#endif
-}
-
-static inline void nf_copy_no_generic_ct(struct sk_buff *dst, const struct sk_buff *src)
+static inline void nf_copy(struct sk_buff *dst __maybe_unused, const struct sk_buff *src __maybe_unused)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(dst->nfct);
@@ -3900,15 +3645,7 @@ static inline void nf_copy_no_generic_ct(struct sk_buff *dst, const struct sk_bu
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	nf_bridge_put(dst->nf_bridge);
 #endif
-	__nf_copy_no_generic_ct(dst, src, true);
-}
-
-static inline void nf_copy(struct sk_buff *dst, const struct sk_buff *src)
-{
-	nf_copy_no_generic_ct(dst, src);
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
-	generic_ct_copy(dst, src);
-#endif
+	__nf_copy(dst, src, true);
 }
 
 #ifdef CONFIG_NETWORK_SECMARK
@@ -3922,10 +3659,11 @@ static inline void skb_init_secmark(struct sk_buff *skb)
 	skb->secmark = 0;
 }
 #else
-static inline void skb_copy_secmark(struct sk_buff *to, const struct sk_buff *from)
+static inline void skb_copy_secmark(struct sk_buff *to __maybe_unused,
+				    const struct sk_buff *from __maybe_unused)
 { }
 
-static inline void skb_init_secmark(struct sk_buff *skb)
+static inline void skb_init_secmark(struct sk_buff *skb __maybe_unused)
 { }
 #endif
 
@@ -3972,7 +3710,10 @@ static inline bool skb_rx_queue_recorded(const struct sk_buff *skb)
 	return skb->queue_mapping != 0;
 }
 
-static inline struct sec_path *skb_sec_path(struct sk_buff *skb)
+u16 __skb_tx_hash(const struct net_device *dev, struct sk_buff *skb,
+		  unsigned int num_tx_queues);
+
+static inline struct sec_path *skb_sec_path(struct sk_buff *skb __maybe_unused)
 {
 #ifdef CONFIG_XFRM
 	return skb->sp;
@@ -3988,12 +3729,8 @@ static inline struct sec_path *skb_sec_path(struct sk_buff *skb)
  * Keeps track of level of encapsulation of network headers.
  */
 struct skb_gso_cb {
-	union {
-		int	mac_offset;
-		int	data_offset;
-	};
+	int	mac_offset;
 	int	encap_level;
-	__wsum	csum;
 	__u16	csum_start;
 };
 #define SKB_SGO_CB_OFFSET	32
@@ -4020,16 +3757,6 @@ static inline int gso_pskb_expand_head(struct sk_buff *skb, int extra)
 	return 0;
 }
 
-static inline void gso_reset_checksum(struct sk_buff *skb, __wsum res)
-{
-	/* Do not update partial checksums if remote checksum is enabled. */
-	if (skb->remcsum_offload)
-		return;
-
-	SKB_GSO_CB(skb)->csum = res;
-	SKB_GSO_CB(skb)->csum_start = skb_checksum_start(skb) - skb->head;
-}
-
 /* Compute the checksum for a gso segment. First compute the checksum value
  * from the start of transport header to SKB_GSO_CB(skb)->csum_start, and
  * then add in skb->csum (checksum from csum_start to end of packet).
@@ -4040,14 +3767,16 @@ static inline void gso_reset_checksum(struct sk_buff *skb, __wsum res)
  */
 static inline __sum16 gso_make_checksum(struct sk_buff *skb, __wsum res)
 {
-	unsigned char *csum_start = skb_transport_header(skb);
-	int plen = (skb->head + SKB_GSO_CB(skb)->csum_start) - csum_start;
-	__wsum partial = SKB_GSO_CB(skb)->csum;
+	int plen = SKB_GSO_CB(skb)->csum_start - skb_headroom(skb) -
+	    skb_transport_offset(skb);
+	__u16 csum;
 
-	SKB_GSO_CB(skb)->csum = res;
-	SKB_GSO_CB(skb)->csum_start = csum_start - skb->head;
+	csum = csum_fold(csum_partial(skb_transport_header(skb),
+				      plen, skb->csum));
+	skb->csum = res;
+	SKB_GSO_CB(skb)->csum_start -= plen;
 
-	return csum_fold(csum_partial(csum_start, plen, partial));
+	return csum;
 }
 
 static inline bool skb_is_gso(const struct sk_buff *skb)
@@ -4059,13 +3788,6 @@ static inline bool skb_is_gso(const struct sk_buff *skb)
 static inline bool skb_is_gso_v6(const struct sk_buff *skb)
 {
 	return skb_shinfo(skb)->gso_type & SKB_GSO_TCPV6;
-}
-
-static inline void skb_gso_reset(struct sk_buff *skb)
-{
-	skb_shinfo(skb)->gso_size = 0;
-	skb_shinfo(skb)->gso_segs = 0;
-	skb_shinfo(skb)->gso_type = 0;
 }
 
 void __skb_warn_lro_forwarding(const struct sk_buff *skb);
@@ -4099,7 +3821,8 @@ static inline void skb_forward_csum(struct sk_buff *skb)
  * Instead of forcing ip_summed to CHECKSUM_NONE, we can
  * use this helper, to document places where we make this assertion.
  */
-static inline void skb_checksum_none_assert(const struct sk_buff *skb __maybe_unused)
+static inline void skb_checksum_none_assert(const struct sk_buff *skb
+					    __maybe_unused)
 {
 #ifdef DEBUG
 	BUG_ON(skb->ip_summed != CHECKSUM_NONE);
@@ -4109,9 +3832,10 @@ static inline void skb_checksum_none_assert(const struct sk_buff *skb __maybe_un
 bool skb_partial_csum_set(struct sk_buff *skb, u16 start, u16 off);
 
 int skb_checksum_setup(struct sk_buff *skb, bool recalculate);
-struct sk_buff *skb_checksum_trimmed(struct sk_buff *skb,
-				     unsigned int transport_len,
-				     __sum16(*skb_chkf)(struct sk_buff *skb));
+
+u32 skb_get_poff(const struct sk_buff *skb);
+u32 __skb_get_poff(const struct sk_buff *skb, void *data,
+		   const struct flow_keys *keys, int hlen);
 
 /**
  * skb_head_is_locked - Determine if the skb->head is locked down
@@ -4143,57 +3867,5 @@ static inline unsigned int skb_gso_network_seglen(const struct sk_buff *skb)
 			       skb_network_header(skb);
 	return hdr_len + skb_gso_transport_seglen(skb);
 }
-
-/**
- * skb_gso_mac_seglen - Return length of individual segments of a gso packet
- *
- * @skb: GSO skb
- *
- * skb_gso_mac_seglen is used to determine the real size of the
- * individual segments, including MAC/L2, Layer3 (IP, IPv6) and L4
- * headers (TCP/UDP).
- */
-static inline unsigned int skb_gso_mac_seglen(const struct sk_buff *skb)
-{
-	unsigned int hdr_len = skb_transport_header(skb) - skb_mac_header(skb);
-	return hdr_len + skb_gso_transport_seglen(skb);
-}
-
-/* Local Checksum Offload.
- * Compute outer checksum based on the assumption that the
- * inner checksum will be offloaded later.
- * See Documentation/networking/checksum-offloads.txt for
- * explanation of how this works.
- * Fill in outer checksum adjustment (e.g. with sum of outer
- * pseudo-header) before calling.
- * Also ensure that inner checksum is in linear data area.
- */
-static inline __wsum lco_csum(struct sk_buff *skb)
-{
-	unsigned char *csum_start = skb_checksum_start(skb);
-	unsigned char *l4_hdr = skb_transport_header(skb);
-	__wsum partial;
-
-	/* Start with complement of inner checksum adjustment */
-	partial = ~csum_unfold(*(__force __sum16 *)(csum_start +
-						    skb->csum_offset));
-
-	/* Add in checksum of our headers (incl. outer checksum
-	 * adjustment filled in by caller) and return result.
-	 */
-	return csum_partial(l4_hdr, csum_start - l4_hdr, partial);
-}
-
-#ifdef CONFIG_PUMA_LITEPATH
-struct skb_buf_manager_cb {
-	bool (*is_bm_skb)(struct sk_buff *skb);
-	int  (*bm_free_skb)(struct sk_buff *skb);
-	void  (*bm_clear_skb)(struct sk_buff *skb);
-};
-
-int skb_register_buf_manager(struct skb_buf_manager_cb *cb);
-void skb_unregister_buf_manager(void);
-#endif
-
 #endif	/* __KERNEL__ */
 #endif	/* _LINUX_SKBUFF_H */

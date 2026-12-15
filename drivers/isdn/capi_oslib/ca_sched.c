@@ -216,7 +216,14 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
 			if(p_scheduler_workqueue == NULL) {
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
+				p_scheduler_workqueue = create_singlethread_workqueue("capioslib_sched");
+				INIT_WORK(&scheduler_work, (void (*)(void *))scheduler_tasklet_func, NULL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
 				p_scheduler_workqueue = alloc_workqueue("capi_schedw", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
+#else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39) ---*/
+				p_scheduler_workqueue = create_rt_workqueue("capi_schedw");
+#endif
 				INIT_WORK(&scheduler_work, (void (*)(struct work_struct *))scheduler_tasklet_func);
 			}
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
@@ -344,7 +351,11 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
+static irqreturn_t capi_oslib_irq_handler (int irq, void * args, struct pt_regs * regs) {
+#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
 static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void * args) {
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
 
 	if (args != NULL) {
 		if ((*capi_oslib_stack->cm_handle_events) ()) {
@@ -396,7 +407,15 @@ int capi_oslib_install_card (struct _stack_init_params * card) {
 			result = request_irq (
 					card->irq_num,
 					&capi_oslib_irq_handler,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
+					SA_INTERRUPT,
+#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
+					IRQF_DISABLED,
+#else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0) --*/
 					0,
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0) --*/
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 					"capi_oslib",
 					card
 					);

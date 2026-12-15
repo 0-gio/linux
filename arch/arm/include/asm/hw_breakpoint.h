@@ -114,6 +114,7 @@ struct notifier_block;
 struct perf_event;
 struct pmu;
 
+extern struct pmu perf_ops_bp;
 extern int arch_bp_generic_fields(struct arch_hw_breakpoint_ctrl ctrl,
 				  int *gen_len, int *gen_type);
 extern int arch_check_bp_in_kernelspace(struct perf_event *bp);
@@ -131,7 +132,7 @@ void hw_breakpoint_pmu_read(struct perf_event *bp);
 int hw_breakpoint_slots(int type);
 
 #else
-static inline void clear_ptrace_hw_breakpoint(struct task_struct *tsk) {}
+static inline void clear_ptrace_hw_breakpoint(struct task_struct *tsk __maybe_unused) {}
 
 #endif	/* CONFIG_HAVE_HW_BREAKPOINT */
 #endif	/* __KERNEL__ */

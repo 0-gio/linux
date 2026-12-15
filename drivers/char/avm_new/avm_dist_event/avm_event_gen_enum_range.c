@@ -21,9 +21,6 @@ uint32_t avm_event_check_enum_range__avm_event_ethernet_speed(enum _avm_event_et
 		case avm_event_ethernet_speed_10M:
 		case avm_event_ethernet_speed_100M:
 		case avm_event_ethernet_speed_1G:
-		case avm_event_ethernet_speed_2_5G:
-		case avm_event_ethernet_speed_5G:
-		case avm_event_ethernet_speed_10G:
 		case avm_event_ethernet_speed_error:
 		case avm_event_ethernet_speed_items:
 			return 0;

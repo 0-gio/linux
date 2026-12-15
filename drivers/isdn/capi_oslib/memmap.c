@@ -18,18 +18,6 @@
 #include "ca.h"
 #include "zugriff.h"
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
-#	define get_user_pages(start, len, gup_flags, pages, vmas) \
-		get_user_pages(current, current->mm, start, len, \
-				!!(gup_flags & FOLL_WRITE), \
-				!!(gup_flags & FOLL_FORCE), pages, vmas)
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
-#	define get_user_pages(start, len, gup_flags, pages, vmas) \
-		get_user_pages(start, len, \
-				!!(gup_flags & FOLL_WRITE), \
-				!!(gup_flags & FOLL_FORCE), pages, vmas)
-#endif
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 enum _user_space_block_action {
@@ -96,9 +84,12 @@ static int capi_oslib_map_register_block(struct _adr_map *map) {
 	BUG_ON(in_softirq());
 	down_read(&current->mm->mmap_sem);
 	ret = get_user_pages(
+			current, /*--- struct task_struct *tsk, ---*/ 
+			current->mm, /*--- struct mm_struct *mm, ---*/ 
 			(unsigned long)user_address, /*--- unsigned long start, ---*/
 			size, /*--- int len, ---*/ 
-			FOLL_WRITE, /*--- unsigned int gup_flags ---*/
+			1, /*--- int write, ---*/ 
+			0, /*--- int force, ---*/ 
 			P, /*--- struct page **pages, ---*/ 
 			NULL /*--- struct vm_area_struct **vmas); ---*/
 	);

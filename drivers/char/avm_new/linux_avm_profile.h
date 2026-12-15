@@ -1,22 +1,15 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
-
 #ifndef _avm_profile_h_
 #define _avm_profile_h_
 
-#if defined(__KERNEL__)
-#include <linux/compiler.h>
-#include <linux/types.h>
-#endif
-
 #define AVM_PROFILING_VERSION   3
 #ifndef CONFIG_AVM_PROFILING_TRACE_MODE
-#define CONFIG_AVM_PROFILING_TRACE_MODE 50
+#define CONFIG_AVM_PROFILING_TRACE_MODE         50
 #endif /*--- #ifndef CONFIG_AVM_PROFILING_TRACE_MODE ---*/
 
-#define AVM_PROFILE_CURRENT_COMM_INCLUDED 8 /*--- max len of comm ---*/
+#define AVM_PROFILE_CURRENT_COMM_INCLUDED           8	/*--- max len of comm ---*/
 
-#define AVM_PROFILE_PAGE_FAULT_ID ((0x1 << 16) - 2)
-#define AVM_PROFILE_IDLE_ID       ((0x1 << 16) - 1)
+#define AVM_PROFILE_PAGE_FAULT_ID                   ((0x1 << 16) - 2)
+#define AVM_PROFILE_IDLE_ID                         ((0x1 << 16) - 1)
 
 /**
  */
@@ -41,25 +34,21 @@ enum _avm_profile_data_type {
 	avm_profile_data_type_trigger_tasklet_end = 17,
 	avm_profile_data_type_trigger_user_begin = 18,
 	avm_profile_data_type_trigger_user_end = 19,
-	avm_profile_data_type_code_begin =
-		20, /* obsolet - use avm_profile_data_type_sched */
-	avm_profile_data_type_code_end =
-		21, /* obsolet - use avm_profile_data_type_sched */
+	avm_profile_data_type_code_begin = 20,		/* obsolet - use avm_profile_data_type_sched */
+	avm_profile_data_type_code_end = 21,		/* obsolet - use avm_profile_data_type_sched */
 	avm_profile_data_type_trace_spinlock = 22,
 	avm_profile_data_type_backtrace = 23,
 	avm_profile_data_type_exception_begin = 24,
 	avm_profile_data_type_exception_end = 25,
 	avm_profile_data_type_sched = 26,
-	avm_profile_data_type_irq_disable_begin = 27,
-	avm_profile_data_type_irq_disable_end = 28,
 	avm_profile_data_type_unknown
 };
 struct _avm_profile_data {
-	enum _avm_profile_data_type type : 8;
-	unsigned int core_id : 2;
-	unsigned int tc_id : 3;
-	unsigned int cpu_id : 3;
-	unsigned int id : 16;
+	enum _avm_profile_data_type type:8;
+	unsigned int core_id:2;
+	unsigned int tc_id:3;
+	unsigned int cpu_id:3;
+	unsigned int id:16;
 	unsigned int stack_pos;
 	unsigned long addr;
 	unsigned long lr;
@@ -67,13 +56,17 @@ struct _avm_profile_data {
 	unsigned int total_access;
 	unsigned int total_activate;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-	char comm[AVM_PROFILE_CURRENT_COMM_INCLUDED]; /*--- short current name ---*/
-#endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+	char comm[AVM_PROFILE_CURRENT_COMM_INCLUDED];	    /*--- short current name ---*/
+#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 } __packed;
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 
 struct sk_buff;
+
+#include <linux/spinlock.h>
+#include <linux/smp.h>
+#include <linux/version.h>
 
 #define profile_DataSetsPerBlock        ((1 << PAGE_SHIFT) / sizeof(struct _avm_profile_data))
 extern unsigned int profile_BlockNeeded;
@@ -87,57 +80,38 @@ struct _simple_profiling {
 	unsigned int mask;
 	unsigned int wraparround;
 	atomic_t busy;
+	spinlock_t lock;
 };
-#endif /*--- #if defined(AVM_PROFILING_VERSION) ---*/
+#endif/*--- #if defined(AVM_PROFILING_VERSION) ---*/
 
 extern struct _simple_profiling simple_profiling;
 
-#define avm_simple_profiling_is_enabled() unlikely(simple_profiling.enabled)
+#define avm_simple_profiling_is_enabled()       unlikely(simple_profiling.enabled)
 
 /**
  */
-extern void __avm_simple_profiling_log(enum _avm_profile_data_type type,
-				       unsigned long addr, unsigned int id);
-static inline void avm_simple_profiling_log(enum _avm_profile_data_type type,
-					    unsigned long addr, unsigned int id)
+extern void __avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id);
+static inline void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id)
 {
 	if (avm_simple_profiling_is_enabled()) {
 		__avm_simple_profiling_log(type, addr, id);
 	}
 }
 
-extern void __avm_simple_profiling_irqcontext(unsigned long epc,
-					      unsigned long ra);
+extern void __avm_simple_profiling_irqcontext(unsigned int epc, unsigned int ra);
 
 /**
  * switch to irq-context
  * addr =  interrupted epc
  */
-static inline void __deprecated avm_simple_profiling_enter_irqcontext(unsigned long epc)
+static inline void __deprecated avm_simple_profiling_enter_irqcontext(unsigned int epc)
 {
 	if (avm_simple_profiling_is_enabled()) {
 		__avm_simple_profiling_irqcontext(epc, 0);
 	}
 }
 
-extern void __avm_simple_profiling_irq_disabled(unsigned long epc, unsigned long ra, unsigned int mode);
-
-/**
- * status set: irq off
- */
-static inline void avm_simple_profiling_irq_disabled(unsigned long epc, unsigned long ra,
-						     unsigned int old_status, unsigned int new_status)
-{
-	if (!avm_simple_profiling_is_enabled()) {
-		return;
-	}
-	if (old_status == new_status) {
-		return;
-	}
-	__avm_simple_profiling_irq_disabled(epc, ra, new_status ? 1 : 0);
-}
-
-static inline void avm_simple_profiling_enter_irq_context(unsigned long epc, unsigned long ra)
+static inline void avm_simple_profiling_enter_irq_context(unsigned int epc, unsigned int ra)
 {
 	if (avm_simple_profiling_is_enabled()) {
 		__avm_simple_profiling_irqcontext(epc, ra);
@@ -176,45 +150,39 @@ static inline void avm_simple_profiling_sched(void)
 }
 #define avm_simple_profiling_sched() avm_simple_profiling_sched()
 /**
- * obsolet - siehe avm_simple_profiling_sched()
+ * obsolet - siehe avm_simple_profiling_schedule()
  */
-static inline void  __attribute__ ((deprecated)) avm_simple_profiling_schedule_begin(void *task)
+static inline void avm_simple_profiling_schedule_begin(void *task)
 {
-#if 0
 	if (avm_simple_profiling_is_enabled()) {
 		static unsigned int last_task[NR_CPUS];
 		int this_cpu = get_cpu();
-
 		put_cpu();
 		__avm_simple_profiling_log(avm_profile_data_type_code_end, last_task[this_cpu], 0);
 		__avm_simple_profiling_log(avm_profile_data_type_code_begin, (unsigned int)task, 0);
 		last_task[this_cpu] = (unsigned int)task;
 	}
-#endif
 }
 
 /**
- * obsolet - siehe avm_simple_profiling_sched()
+ * obsolet - siehe avm_simple_profiling_schedule_begin()
  */
-static inline void __attribute__ ((deprecated)) avm_simple_profiling_schedule_end(void *task)
+static inline void __attribute__ ((deprecated)) avm_simple_profiling_schedule_end(void *task __maybe_unused)
 {
 	/*--- if(avm_simple_profiling_is_enabled()) { ---*/
-	/*--- __avm_simple_profiling_log(avm_profile_data_type_code_end, (unsigned int)task, 0); ---*/
+		/*--- __avm_simple_profiling_log(avm_profile_data_type_code_end, (unsigned int)task, 0); ---*/
 	/*--- } ---*/
 }
 
 /**
  */
-static inline void avm_simple_profiling_enter_idle(unsigned long addr)
+static inline void avm_simple_profiling_enter_idle(unsigned int addr)
 {
 	if (avm_simple_profiling_is_enabled()) {
 		/*--- entweder ---*/
-		__avm_simple_profiling_log(
-			avm_profile_data_type_code_address_info, addr,
-			AVM_PROFILE_IDLE_ID);
+		__avm_simple_profiling_log(avm_profile_data_type_code_address_info, addr, AVM_PROFILE_IDLE_ID);
 		/*--- oder ... ---*/
-		__avm_simple_profiling_log(avm_profile_data_type_backtrace,
-					   addr, AVM_PROFILE_IDLE_ID);
+		__avm_simple_profiling_log(avm_profile_data_type_backtrace, addr, AVM_PROFILE_IDLE_ID);
 	}
 }
 
@@ -232,20 +200,26 @@ static inline void avm_simple_profiling_enter_idle(unsigned long addr)
  * Auswertung entscheidet wie dieses Feld dem SKB zuzuordnen ist.
  */
 #ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS
-#define avm_simple_profiling_skb(param, skb)                                   \
-	({                                                                     \
-		if (avm_simple_profiling_is_enabled()) {                       \
-			__avm_simple_profiling_skb(_RET_IP_, param, skb);      \
-		}                                                              \
-	})
+#define avm_simple_profiling_skb(param, skb) ({ \
+	if (avm_simple_profiling_is_enabled()) { \
+		__avm_simple_profiling_skb(_RET_IP_, param, skb); \
+	} \
+})
 
-extern void __avm_simple_profiling_skb(unsigned long addr, unsigned long param,
-				       struct sk_buff *skb);
+extern void __avm_simple_profiling_skb(unsigned int addr, unsigned int param, struct sk_buff *skb);
 #else /* #ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS */
-static inline void avm_simple_profiling_skb(unsigned long param,
-					    struct sk_buff *skb)
-{};
+static inline void avm_simple_profiling_skb(unsigned int param __attribute__ ((unused)),
+					    struct sk_buff *skb __attribute__ ((unused)))
+{
+};
 #endif /* #else #ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS */
+
+/**
+ */
+static inline void avm_simple_profiling_unset_busy(void)
+{
+	atomic_set(&simple_profiling.busy, 0);
+}
 
 enum _simple_profile_enable_mode {
 	sp_enable_off = 0,
@@ -258,9 +232,8 @@ enum _simple_profile_enable_mode {
 
 /**
  */
-int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
-				unsigned int enable_perfcnt, unsigned int mask,
-				unsigned int *count, unsigned long *timediff,
+int avm_simple_profiling_enable(enum _simple_profile_enable_mode on, unsigned int enable_perfcnt,
+				unsigned int mask, unsigned int *count, unsigned long *timediff,
 				unsigned int set_busy);
 void avm_simple_profiling_memresize(unsigned int BlockNeeded);
 struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx);
@@ -268,16 +241,15 @@ void avm_simple_profiling_restart(void);
 
 #if defined(CONFIG_SOC_GRX500)
 unsigned int avm_get_load(unsigned int cpu, unsigned int cpufreq);
-#endif /*--- #if defined(CONFIG_SOC_GRX500) ---*/
+#endif/*--- #if defined(CONFIG_SOC_GRX500) ---*/
 
 #else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-#define avm_simple_profiling_enter_irqcontext(epc) 0
-#define avm_simple_profiling_enter_irq_context(epc, lr) 0
+#define avm_simple_profiling_enter_irqcontext(epc)      0
+#define avm_simple_profiling_enter_irq_context(epc, lr)      0
 #define avm_simple_profiling_log(addr, id)
 #define avm_simple_profiling(regs)
-#define avm_simple_profiling_enable(on, enable_perfcnt, mask, count, timediff, \
-				    setbusy)
-#define avm_simple_profiling_is_enabled() 0
-#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#define avm_simple_profiling_enable(on, enable_perfcnt, mask, count, timediff, setbusy)
+#define avm_simple_profiling_is_enabled()           0
+#endif	/*--- #else ---*/		 /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #endif /*--- #ifndef _avm_profile_h_ ---*/

@@ -1,29 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0+
-
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/fs.h>
 #include <linux/proc_fs.h>
 #include <linux/vmalloc.h>
-#include <linux/env.h>
-#pragma GCC pop_options
-
 #include <linux/simple_proc.h>
+#include <linux/env.h>
 
-#define CALIB_MAX_SIZE (1 << 19)
+#define CALIB_MAX_SIZE (1<<16)
 
 static struct proc_dir_entry *calibprocdir;
 
-#define PROC_CALIBDIR "avm/calib"
+#define PROC_CALIBDIR   "avm/calib"
 
 #define DBG_TRC(args...)
 /*--- #define DBG_TRC(args...) pr_info(args) ---*/
 /**
  */
-// clang-format off
 static struct _calib_list {
 	enum wlan_dect_type type;
 	const char *proc_device;
@@ -40,7 +32,6 @@ static struct _calib_list {
 	{ .type = AVMZERTIFIKATE, .proc_device = PROC_CALIBDIR "/avmzertifikate"},
 #endif
 };
-// clang-format on
 
 /**
  */
@@ -57,14 +48,11 @@ static void lproc_calib_read(struct seq_file *seq, void *priv)
 		pr_err("%s: out of memory\n", __func__);
 		return;
 	}
-	result = get_wlan_dect_config(pcalib_entry->type, testbuf,
-				      CALIB_MAX_SIZE);
+	result = get_wlan_dect_config(pcalib_entry->type, testbuf, CALIB_MAX_SIZE);
 	if (result == 0) {
 		pconfig = (struct wlan_dect_config *)testbuf;
 		DBG_TRC("%s: Len=%u\n", __func__, pconfig->Len);
-		for (i = sizeof(struct wlan_dect_config);
-		     i < (pconfig->Len + sizeof(struct wlan_dect_config));
-		     i++) {
+		for (i = sizeof(struct wlan_dect_config); i < (pconfig->Len + sizeof(struct wlan_dect_config)); i++) {
 			seq_printf(seq, "%c", testbuf[i]);
 		}
 	}
@@ -86,25 +74,21 @@ static int __init avm_calib_proc_init(void)
 	}
 
 	for (i = 0; i < ARRAY_SIZE(calib_list); i++) {
-		result = get_wlan_dect_config(calib_list[i].type, testbuf,
-					      CALIB_MAX_SIZE);
+		result = get_wlan_dect_config(calib_list[i].type, testbuf, CALIB_MAX_SIZE);
 		if (result == 0) {
 			if (calibprocdir == NULL) {
 				calibprocdir = proc_mkdir(PROC_CALIBDIR, NULL);
 				if (calibprocdir == NULL) {
-					pr_err("%s: can't create %s\n",
-					       __func__, PROC_CALIBDIR);
+					pr_err("%s: can't create %s\n", __func__, PROC_CALIBDIR);
 					break;
 				}
 			}
-			DBG_TRC("%s: %s\n", __func__,
-				calib_list[i].proc_device);
-			add_simple_proc_file(calib_list[i].proc_device, NULL,
-					     lproc_calib_read, &calib_list[i]);
+			DBG_TRC("%s: %s\n", __func__, calib_list[i].proc_device);
+			add_simple_proc_file(calib_list[i].proc_device, NULL, lproc_calib_read, &calib_list[i]);
 		} else {
-			DBG_TRC("%s: type=%u %s not found result=%d\n",
-				__func__, calib_list[i].type,
-				calib_list[i].proc_device, result);
+			DBG_TRC("%s: type=%u %s not found result=%d\n", __func__, calib_list[i].type,
+										calib_list[i].proc_device,
+										result);
 		}
 	}
 	vfree(testbuf);

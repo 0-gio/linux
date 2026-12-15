@@ -61,6 +61,7 @@ static int store_flag(struct net_bridge_port *p, unsigned long v,
 	if (flags != p->flags) {
 		p->flags = flags;
 		br_port_flags_change(p, mask);
+		br_ifinfo_notify(RTM_NEWLINK, p);
 	}
 	return 0;
 }
@@ -159,7 +160,7 @@ static BRPORT_ATTR(hold_timer, S_IRUGO, show_hold_timer, NULL);
 
 static int store_flush(struct net_bridge_port *p, unsigned long v)
 {
-	br_fdb_delete_by_port(p->br, p, 0, 0); // Don't delete local entry
+	br_fdb_delete_by_port(p->br, p, 0); // Don't delete local entry
 	return 0;
 }
 static BRPORT_ATTR(flush, S_IWUSR, NULL, store_flush);
@@ -171,7 +172,6 @@ BRPORT_ATTR_FLAG(learning, BR_LEARNING);
 BRPORT_ATTR_FLAG(unicast_flood, BR_FLOOD);
 BRPORT_ATTR_FLAG(proxyarp, BR_PROXYARP);
 BRPORT_ATTR_FLAG(proxyarp_wifi, BR_PROXYARP_WIFI);
-BRPORT_ATTR_FLAG(multicast_flood, BR_MCAST_FLOOD);
 BRPORT_ATTR_FLAG(isolated, BR_ISOLATED);
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
@@ -189,95 +189,63 @@ static BRPORT_ATTR(multicast_router, S_IRUGO | S_IWUSR, show_multicast_router,
 		   store_multicast_router);
 
 BRPORT_ATTR_FLAG(multicast_fast_leave, BR_MULTICAST_FAST_LEAVE);
+#endif
 
-#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
-
-BRPORT_ATTR_FLAG(avm_multicast_to_unicast, BR_MULTICAST_TO_UNICAST);
-
-static ssize_t show_multicast_to_unicast_threshold(struct net_bridge_port *p, char *buf)
+#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
+static ssize_t show_used_num_fdb_entries(struct net_bridge_port *p, char *buf)
 {
-	return sprintf(buf, "%d\n", p->multicast_to_unicast_threshold);
+	return sprintf(buf, "%d\n", p->num_port_fdb_entries);
+}
+static BRPORT_ATTR(used_fdb_entries, S_IRUGO, show_used_num_fdb_entries, NULL);
+
+static ssize_t show_max_num_fdb_entries(struct net_bridge_port *p, char *buf)
+{
+	return sprintf(buf, "%d\n", p->max_port_fdb_entries);
 }
 
-static int store_multicast_to_unicast_threshold(struct net_bridge_port *p, unsigned long v)
+int store_max_num_fdb_entries(struct net_bridge_port *p, unsigned long maxentries)
 {
-	p->multicast_to_unicast_threshold = v;
+	return br_set_fdb_limit(p->br, p, 1, 0, (int)maxentries);
+}
+static BRPORT_ATTR(max_fdb_entries, S_IRUGO | S_IWUSR, show_max_num_fdb_entries, store_max_num_fdb_entries);
+
+static ssize_t show_min_num_fdb_entries(struct net_bridge_port *p, char *buf)
+{
+	return sprintf(buf, "%d\n", p->min_port_fdb_entries);
+}
+
+int store_min_num_fdb_entries(struct net_bridge_port *p, unsigned long minentries)
+{
+	return br_set_fdb_limit(p->br, p, 1, 1, (int)minentries);
+}
+static BRPORT_ATTR(min_fdb_entries, S_IRUGO | S_IWUSR, show_min_num_fdb_entries, store_min_num_fdb_entries);
+#endif
+
+#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
+static ssize_t show_bpdu_block(struct net_bridge_port *p, char *buf)
+{
+	return sprintf(buf, "%d\n", p->is_bpdu_blocked);
+}
+
+int store_bpdu_block(struct net_bridge_port *p, unsigned long val)
+{
+	p->is_bpdu_blocked = !!val;
 	return 0;
 }
-static BRPORT_ATTR(avm_multicast_to_unicast_threshold, S_IRUGO | S_IWUSR,
-		   show_multicast_to_unicast_threshold,
-		   store_multicast_to_unicast_threshold);
+static BRPORT_ATTR(stp_bpdu_blocked, S_IRUGO | S_IWUSR, show_bpdu_block, store_bpdu_block);
 
-static ssize_t show_recipients(struct net_bridge_port *p, char *buf)
+static ssize_t show_dedicated_stp_port(struct net_bridge_port *p, char *buf)
 {
-	int i;
-	struct net_bridge *br = p->br;
-	struct net_bridge_mdb_htable *mdb;
-	char line[128];
-
-	if (!netif_running(br->dev) || (p->state == BR_STATE_DISABLED))
-		return -EBUSY;
-
-	buf[0] = '\0';
-
-	spin_lock_irq(&br->multicast_lock);
-	rcu_read_lock();
-
-	mdb = rcu_dereference(br->mdb);
-	if (!mdb)
-		goto out;
-
-	for (i = 0; i < mdb->max; i++) {
-		struct net_bridge_mdb_entry *mp;
-		struct net_bridge_port_group *pg;
-		struct net_bridge_group_recipient *recp;
-		struct net_bridge_fdb_entry *fdb;
-
-		hlist_for_each_entry_rcu(mp, &mdb->mhash[i], hlist[mdb->ver]) {
-
-			for (pg = mlock_dereference(mp->ports, br);
-			     pg != NULL;
-			     pg = mlock_dereference(pg->next, br)) {
-				if (pg->port != p)
-					continue;
-
-				list_for_each_entry_rcu(recp, &pg->recipients, list) {
-					fdb = rcu_dereference(recp->recipient);
-
-					switch (mp->addr.proto) {
-						case htons(ETH_P_IP):
-							snprintf(line, sizeof(line),
-							         "%pI4: %pM\n", &mp->addr.u.ip4, &fdb->addr.addr);
-							break;
-#if IS_ENABLED(CONFIG_IPV6)
-						case htons(ETH_P_IPV6):
-							snprintf(line, sizeof(line),
-							         "%pI6: %pM\n", &mp->addr.u.ip6, &fdb->addr.addr);
-							break;
-#endif
-						default:
-							/* unreachable */
-							continue;
-					}
-					if (strlcat(buf, line, PAGE_SIZE) >= PAGE_SIZE)
-						goto out;
-				}
-			}
-		}
-	}
-
-out:
-	rcu_read_unlock();
-	spin_unlock_irq(&br->multicast_lock);
-
-	return strlen(buf);
+	return sprintf(buf, "%d\n", p->is_dedicated_stp_port);
 }
 
-static BRPORT_ATTR(avm_multicast_recipients, S_IRUGO, show_recipients, NULL);
-
+int store_dedicated_stp_port(struct net_bridge_port *p, unsigned long val)
+{
+	p->is_dedicated_stp_port = !!val;
+	return 0;
+}
+static BRPORT_ATTR(stp_dedicated, S_IRUGO | S_IWUSR, show_dedicated_stp_port, store_dedicated_stp_port);
 #endif
-#endif
-
 
 static const struct brport_attribute *brport_attrs[] = {
 	&brport_attr_path_cost,
@@ -303,15 +271,18 @@ static const struct brport_attribute *brport_attrs[] = {
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	&brport_attr_multicast_router,
 	&brport_attr_multicast_fast_leave,
-#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
-	&brport_attr_avm_multicast_to_unicast,
-	&brport_attr_avm_multicast_to_unicast_threshold,
-	&brport_attr_avm_multicast_recipients,
-#endif
 #endif
 	&brport_attr_proxyarp,
 	&brport_attr_proxyarp_wifi,
-	&brport_attr_multicast_flood,
+#if defined(CONFIG_BCM_KF_BRIDGE_MAC_FDB_LIMIT) && defined(CONFIG_BCM_BRIDGE_MAC_FDB_LIMIT)
+	&brport_attr_used_fdb_entries,
+	&brport_attr_max_fdb_entries,
+	&brport_attr_min_fdb_entries,
+#endif
+#if defined(CONFIG_BCM_KF_STP_LOOP) && (defined(CONFIG_BCM_FBOND) || defined(CONFIG_BCM_FBOND_MODULE))
+	&brport_attr_stp_bpdu_blocked,
+	&brport_attr_stp_dedicated,
+#endif
 	&brport_attr_isolated,
 	NULL
 };
@@ -324,9 +295,6 @@ static ssize_t brport_show(struct kobject *kobj,
 {
 	struct brport_attribute *brport_attr = to_brport_attr(attr);
 	struct net_bridge_port *p = to_brport(kobj);
-
-	if (!brport_attr->show)
-		return -EINVAL;
 
 	return brport_attr->show(p, buf);
 }
@@ -352,10 +320,8 @@ static ssize_t brport_store(struct kobject *kobj,
 			spin_lock_bh(&p->br->lock);
 			ret = brport_attr->store(p, val);
 			spin_unlock_bh(&p->br->lock);
-			if (!ret) {
-				br_ifinfo_notify(RTM_NEWLINK, p);
+			if (ret == 0)
 				ret = count;
-			}
 		}
 		rtnl_unlock();
 	}

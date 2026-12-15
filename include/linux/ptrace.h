@@ -8,9 +8,6 @@
 #include <linux/pid_namespace.h>	/* For task_active_pid_ns.  */
 #include <uapi/linux/ptrace.h>
 
-extern int ptrace_access_vm(struct task_struct *tsk, unsigned long addr,
-			    void *buf, int len, unsigned int gup_flags);
-
 /*
  * Ptrace flags
  *
@@ -22,6 +19,7 @@ extern int ptrace_access_vm(struct task_struct *tsk, unsigned long addr,
 #define PT_SEIZED	0x00010000	/* SEIZE used, enable new behavior */
 #define PT_PTRACED	0x00000001
 #define PT_DTRACE	0x00000002	/* delayed trace (used on m68k, i386) */
+#define PT_PTRACE_CAP	0x00000004	/* ptracer can follow suid-exec */
 
 #define PT_OPT_FLAG_SHIFT	3
 /* PT_TRACE_* event enable flags */
@@ -36,7 +34,6 @@ extern int ptrace_access_vm(struct task_struct *tsk, unsigned long addr,
 #define PT_TRACE_SECCOMP	PT_EVENT_FLAG(PTRACE_EVENT_SECCOMP)
 
 #define PT_EXITKILL		(PTRACE_O_EXITKILL << PT_OPT_FLAG_SHIFT)
-#define PT_SUSPEND_SECCOMP	(PTRACE_O_SUSPEND_SECCOMP << PT_OPT_FLAG_SHIFT)
 
 /* single stepping state bits (used on ARM and PA-RISC) */
 #define PT_SINGLESTEP_BIT	31
@@ -53,8 +50,7 @@ extern int ptrace_request(struct task_struct *child, long request,
 			  unsigned long addr, unsigned long data);
 extern void ptrace_notify(int exit_code);
 extern void __ptrace_link(struct task_struct *child,
-			  struct task_struct *new_parent,
-			  const struct cred *ptracer_cred);
+			  struct task_struct *new_parent);
 extern void __ptrace_unlink(struct task_struct *child);
 extern void exit_ptrace(struct task_struct *tracer, struct list_head *dead);
 #define PTRACE_MODE_READ	0x01
@@ -206,7 +202,7 @@ static inline void ptrace_init_task(struct task_struct *child, bool ptrace)
 
 	if (unlikely(ptrace) && current->ptrace) {
 		child->ptrace = current->ptrace;
-		__ptrace_link(child, current->parent, current->ptracer_cred);
+		__ptrace_link(child, current->parent);
 
 		if (child->ptrace & PT_SEIZED)
 			task_set_jobctl_pending(child, JOBCTL_TRAP_STOP);
@@ -215,8 +211,6 @@ static inline void ptrace_init_task(struct task_struct *child, bool ptrace)
 
 		set_tsk_thread_flag(child, TIF_SIGPENDING);
 	}
-	else
-		child->ptracer_cred = NULL;
 }
 
 /**
@@ -285,7 +279,7 @@ static inline void ptrace_release_task(struct task_struct *task)
  * next single instruction executes.  If arch_has_block_step() is defined,
  * this must clear the effects of user_enable_block_step() too.
  */
-static inline void user_enable_single_step(struct task_struct *task)
+static inline void user_enable_single_step(struct task_struct *task __maybe_unused)
 {
 	BUG();			/* This can never be called.  */
 }
@@ -299,7 +293,7 @@ static inline void user_enable_single_step(struct task_struct *task)
  * of those was ever called on @task, and even if arch_has_single_step()
  * returned zero.
  */
-static inline void user_disable_single_step(struct task_struct *task)
+static inline void user_disable_single_step(struct task_struct *task __maybe_unused)
 {
 }
 #else
@@ -328,7 +322,7 @@ extern void user_disable_single_step(struct task_struct *);
  * Set @task so that when it returns to user mode, it will trap after the
  * next branch or trap taken.
  */
-static inline void user_enable_block_step(struct task_struct *task)
+static inline void user_enable_block_step(struct task_struct *task __maybe_unused)
 {
 	BUG();			/* This can never be called.  */
 }
@@ -340,8 +334,8 @@ extern void user_enable_block_step(struct task_struct *);
 extern void user_single_step_siginfo(struct task_struct *tsk,
 				struct pt_regs *regs, siginfo_t *info);
 #else
-static inline void user_single_step_siginfo(struct task_struct *tsk,
-				struct pt_regs *regs, siginfo_t *info)
+static inline void user_single_step_siginfo(struct task_struct *tsk __maybe_unused,
+				struct pt_regs *regs __maybe_unused, siginfo_t *info)
 {
 	memset(info, 0, sizeof(*info));
 	info->si_signo = SIGTRAP;

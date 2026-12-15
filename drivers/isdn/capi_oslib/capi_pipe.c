@@ -313,7 +313,13 @@ char *Capi_Pipe_Status(struct capi_pipe *P) {
 \*------------------------------------------------------------------------------------------*/
 int Capi_Pipe_Init(void) {
 	if(pipe_workqueue == NULL) {
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
+		pipe_workqueue = create_singlethread_workqueue("capioslib_pipe");
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
 		pipe_workqueue = alloc_workqueue("capi_pipew", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
+#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+		pipe_workqueue = create_rt_workqueue("capi_pipew");
+#endif
 	}
 	if(pipe_workqueue == NULL)
 		return -EFAULT;

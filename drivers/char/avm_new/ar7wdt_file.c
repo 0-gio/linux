@@ -1,9 +1,23 @@
-// SPDX-License-Identifier: GPL-2.0+
-/* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
+/*
+ *
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
+#if defined(CONFIG_AVM_WATCHDOG)
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -14,10 +28,9 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/timer.h>
+#include <linux/ar7wdt.h>
 #include <linux/fs.h>
 #include <linux/device.h>
-#pragma GCC pop_options
-#include <linux/ar7wdt.h>
 #include "avm_sammel.h"
 #include "ar7wdt.h"
 
@@ -40,16 +53,15 @@ typedef int INT32;
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
 
 #if defined(AVM_WATCHDOG_DEBUG)
-#define DBG(args...) pr_info(args)
+#define DBG(args...)  pr_info(args)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
-#define DBG(args...) no_printk(args)
+#define DBG(args...)	no_printk(args)
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
 extern int ar7wdt_no_reboot;
 
 /**
  */
-// clang-format off
 static const struct _ar7wdt_cmd {
 	char *cmd;
 	int cmd_len;
@@ -66,7 +78,6 @@ static const struct _ar7wdt_cmd {
 	{ .cmd = "init-done",  .cmd_len = sizeof("init-done") - 1,  .funktion = AVM_WATCHDOG_init_done },
 	{ .cmd = NULL,         .cmd_len = 0,                        .funktion = NULL }
 };
-// clang-format on
 
 /**
  */
@@ -77,6 +88,7 @@ static ssize_t ar7wdt_write(struct file *, const char *, size_t, loff_t *);
 void ar7wdt_cleanup(void);
 static int ar7wdt_fasync(int fd, struct file *filp, int mode);
 static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait);
+
 
 /**
  */
@@ -125,8 +137,7 @@ int __init ar7wdt_init(void)
 {
 	int reason;
 
-	pr_info("AVM_WATCHDOG: Watchdog Driver for AR7 Hardware (Version %s)\n",
-		"1.0");
+	pr_info("AVM_WATCHDOG: Watchdog Driver for AR7 Hardware (Version %s)\n", "1.0");
 	if (ar7wdt_no_reboot) {
 		ar7wdt_hw_secure_wdt_disable();
 		if (ar7wdt_no_reboot == 2) {
@@ -137,8 +148,7 @@ int __init ar7wdt_init(void)
 	}
 	reason = alloc_chrdev_region(&avmwdt.device, 0, 1, DEVICE_NAME);
 	if (reason) {
-		pr_err("[avmwdt] register_chrdev_region failed: reason %d!\n",
-		       reason);
+		pr_err("[avmwdt] register_chrdev_region failed: reason %d!\n", reason);
 		return -ERESTARTSYS;
 	}
 
@@ -224,7 +234,7 @@ static unsigned int ar7wdt_poll(struct file *filp, poll_table *wait)
 
 /**
  */
-static int ar7wdt_open(struct inode *inode, struct file *filp)
+static int ar7wdt_open(struct inode *inode __attribute__((unused)), struct file *filp)
 {
 	DBG("%s: always success\n", __func__);
 	filp->private_data = 0;
@@ -233,7 +243,7 @@ static int ar7wdt_open(struct inode *inode, struct file *filp)
 
 /**
  */
-static int ar7wdt_release(struct inode *inode, struct file *filp)
+static int ar7wdt_release(struct inode *inode __attribute__((unused)), struct file *filp)
 {
 	DBG("%s: always success\n", __func__);
 	if (filp->private_data) {
@@ -246,8 +256,7 @@ static int ar7wdt_release(struct inode *inode, struct file *filp)
 
 /**
  */
-static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
-			   size_t max_read_length, loff_t *offp)
+static ssize_t ar7wdt_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp)
 {
 	char Buffer[64];
 	int ret, len = 0;
@@ -258,8 +267,7 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 	for (;;) {
 		DBG("%s:\n", __func__);
 
-		ret = AVM_WATCHDOG_read((int)filp->private_data, Buffer,
-					sizeof(Buffer));
+		ret = AVM_WATCHDOG_read((int)filp->private_data, Buffer, sizeof(Buffer));
 		if (ret < 0) {
 			break;
 		}
@@ -271,8 +279,7 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 			DBG("%s empty\n", __func__);
 			return -EAGAIN;
 		}
-		if (AVM_WATCHDOG_wait_event_interruptible(
-			    (int)filp->private_data) < 0) {
+		if (AVM_WATCHDOG_wait_event_interruptible((int)filp->private_data) < 0) {
 			DBG("%s: inval wait or got signal\n", __func__);
 			break;
 		}
@@ -292,8 +299,7 @@ static ssize_t ar7wdt_read(struct file *filp, char *read_buffer,
 
 /**
  */
-static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer,
-			    size_t write_length, loff_t *offp)
+static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp)
 {
 	char Buffer[128];
 	unsigned int copy_count;
@@ -307,17 +313,12 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer,
 
 	DBG("%s: hdl=%d '%s'\n", __func__, (int)filp->private_data, Buffer);
 	while (C->cmd) {
-		if (write_length >= (size_t)C->cmd_len &&
-		    !strncmp(C->cmd, Buffer, C->cmd_len) && C->funktion) {
+		if (write_length >= (size_t)C->cmd_len && !strncmp(C->cmd, Buffer, C->cmd_len) && C->funktion) {
 			DBG("%s: call funktion for '%s'\n", __func__, C->cmd);
-			filp->private_data =
-				(void *)C->funktion((int)filp->private_data,
-						    Buffer + C->cmd_len,
-						    write_length - C->cmd_len);
+			filp->private_data = (void *)C->funktion((int)filp->private_data, Buffer + C->cmd_len, write_length - C->cmd_len);
 			if ((int)filp->private_data < 0) {
 				/*--- io error ---*/
-				DBG("%s: error %d\n", __func__,
-				    (int)filp->private_data);
+				DBG("%s: error %d\n", __func__, (int)filp->private_data);
 				return (int)filp->private_data;
 			}
 			DBG("%s: success\n", __func__);
@@ -333,3 +334,5 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer,
 	*offp += write_length;
 	return write_length;
 }
+#endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+

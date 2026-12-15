@@ -218,7 +218,7 @@
 1:	PTR_ADDIU	a0, 1			/* fill bytewise */
 	R10KCBARRIER(0(ra))
 	bne		t1, a0, 1b
-	 EX(sb, a1, -1(a0), .Lsmall_fixup\@)
+	sb		a1, -1(a0)
 
 2:	jr		ra			/* done */
 	move		a2, zero
@@ -228,12 +228,10 @@
 	.hidden __memset
 	.endif
 
-#ifdef CONFIG_CPU_MIPSR6
 .Lbyte_fixup\@:
 	PTR_SUBU	a2, $0, t0
 	jr		ra
 	 PTR_ADDIU	a2, 1
-#endif /* CONFIG_CPU_MIPSR6 */
 
 .Lfirst_fixup\@:
 	jr	ra
@@ -251,18 +249,13 @@
 	PTR_L		t0, TI_TASK($28)
 	andi		a2, STORMASK
 	LONG_L		t0, THREAD_BUADDR(t0)
-	LONG_ADDU	a2, a0
+	LONG_ADDU	a2, t1
 	jr		ra
 	LONG_SUBU	a2, t0
 
 .Llast_fixup\@:
 	jr		ra
-	 nop
-
-.Lsmall_fixup\@:
-	PTR_SUBU	a2, t1, a0
-	jr		ra
-	 PTR_ADDIU	a2, 1
+	andi		v1, a2, STORMASK
 
 	.endm
 
@@ -290,8 +283,6 @@ LEAF(memset)
 1:
 #ifndef CONFIG_EVA
 FEXPORT(__bzero)
-#else
-FEXPORT(__bzero_kernel)
 #endif
 	__BUILD_BZERO LEGACY_MODE
 

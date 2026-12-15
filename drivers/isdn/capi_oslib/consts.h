@@ -15,11 +15,16 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
+/*--- hier gibt es leider keine Realtime-Workqueues: Kernelthread mit hoher Prio besser als Workqueue ! ---*/
+#define USE_THREAD
+#else
 /*--- Realtime-Workqueues sind deutlich performanter als Kernelthreads! ---*/
 #if defined(CONFIG_SMP) 
 #define USE_WORKQUEUES
 #else
 #define USE_TASKLETS
+#endif
 #endif
 
 
