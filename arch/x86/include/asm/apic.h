@@ -521,7 +521,7 @@ extern struct apic apic_noop;
 
 #ifdef CONFIG_X86_32
 
-static inline int noop_x86_32_early_logical_apicid(int cpu)
+static inline int noop_x86_32_early_logical_apicid(int cpu __maybe_unused)
 {
 	return BAD_APICID;
 }
@@ -571,8 +571,8 @@ default_cpu_mask_to_apicid_and(const struct cpumask *cpumask,
 			       unsigned int *apicid);
 
 static inline void
-flat_vector_allocation_domain(int cpu, struct cpumask *retmask,
-			      const struct cpumask *mask)
+flat_vector_allocation_domain(int cpu __maybe_unused, struct cpumask *retmask,
+			      const struct cpumask *mask __maybe_unused)
 {
 	/* Careful. Some cpus do not strictly honor the set of cpus
 	 * specified in the interrupt destination when using lowest
@@ -588,7 +588,7 @@ flat_vector_allocation_domain(int cpu, struct cpumask *retmask,
 
 static inline void
 default_vector_allocation_domain(int cpu, struct cpumask *retmask,
-				 const struct cpumask *mask)
+				 const struct cpumask *mask __maybe_unused)
 {
 	cpumask_copy(retmask, cpumask_of(cpu));
 }

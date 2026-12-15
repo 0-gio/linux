@@ -25,6 +25,10 @@
 
 #include "cpuidle.h"
 
+#if defined(CONFIG_AVM_POWER)
+#include <avm/power/power.h>
+#endif
+
 DEFINE_PER_CPU(struct cpuidle_device *, cpuidle_devices);
 DEFINE_PER_CPU(struct cpuidle_device, cpuidle_dev);
 
@@ -198,9 +202,16 @@ int cpuidle_enter_state(struct cpuidle_device *dev, struct cpuidle_driver *drv,
 	trace_cpu_idle_rcuidle(index, dev->cpu);
 	time_start = ns_to_ktime(local_clock());
 
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_start();
+#endif
 	stop_critical_timings();
 	entered_state = target_state->enter(dev, drv, index);
 	start_critical_timings();
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_end();
+	avm_cpu_wait_info();
+#endif
 
 	time_end = ns_to_ktime(local_clock());
 	trace_cpu_idle_rcuidle(PWR_EVENT_EXIT, dev->cpu);
