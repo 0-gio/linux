@@ -78,19 +78,11 @@ limit_mt(const struct sk_buff *skb, const struct xt_match_param *par)
 		/* We're not limited. */
 		priv->credit -= r->cost;
 		spin_unlock_bh(&limit_lock);
-#ifdef CONFIG_LTQ_NF_ADDONS
-               return (true ^ r->invert);
-#else
 		return true;
-#endif
 	}
 
 	spin_unlock_bh(&limit_lock);
-#ifdef CONFIG_LTQ_NF_ADDONS
-               return (false ^ r->invert);
-#else
 	return false;
-#endif
 }
 
 /* Precision saver. */
@@ -120,7 +112,7 @@ static bool limit_mt_check(const struct xt_mtchk_param *par)
 
 	priv = kmalloc(sizeof(*priv), GFP_KERNEL);
 	if (priv == NULL)
-		return false;
+		return -ENOMEM;
 
 	/* For SMP, we only want to use one set of state. */
 	r->master = priv;

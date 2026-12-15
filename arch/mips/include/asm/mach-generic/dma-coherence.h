@@ -23,14 +23,12 @@ static inline dma_addr_t plat_map_dma_mem_page(struct device *dev,
 	return page_to_phys(page);
 }
 
-static inline unsigned long plat_dma_addr_to_phys(struct device *dev,
-	dma_addr_t dma_addr)
+static inline unsigned long plat_dma_addr_to_phys(dma_addr_t dma_addr)
 {
 	return dma_addr;
 }
 
-static inline void plat_unmap_dma_mem(struct device *dev, dma_addr_t dma_addr,
-	size_t size, enum dma_data_direction direction)
+static inline void plat_unmap_dma_mem(struct device *dev, dma_addr_t dma_addr)
 {
 }
 
@@ -66,14 +64,6 @@ static inline int plat_device_is_coherent(struct device *dev)
 #ifdef CONFIG_DMA_NONCOHERENT
 	return 0;
 #endif
-}
-
-static inline int plat_addr_is_coherent(unsigned long addr)
-{
-    if((addr & 0xE0000000) == 0xA0000000) {
-        return 1;
-    }
-	return 0;
 }
 
 #endif /* __ASM_MACH_GENERIC_DMA_COHERENCE_H */
