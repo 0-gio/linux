@@ -16,12 +16,11 @@
 #include <linux/slab.h>
 #include <linux/mempool.h>
 #include <linux/smp.h>
+#include <linux/smp_lock.h>
 #include <linux/spinlock.h>
 #include <linux/mutex.h>
 
 #include <linux/sunrpc/clnt.h>
-
-#include "sunrpc.h"
 
 #ifdef RPC_DEBUG
 #define RPCDBG_FACILITY		RPCDBG_SCHED
@@ -570,7 +569,7 @@ EXPORT_SYMBOL_GPL(rpc_delay);
 /*
  * Helper to call task->tk_ops->rpc_call_prepare
  */
-void rpc_prepare_task(struct rpc_task *task)
+static void rpc_prepare_task(struct rpc_task *task)
 {
 	task->tk_ops->rpc_call_prepare(task, task->tk_calldata);
 }
@@ -627,12 +626,14 @@ static void __rpc_execute(struct rpc_task *task)
 			save_callback = task->tk_callback;
 			task->tk_callback = NULL;
 			save_callback(task);
-		} else {
-			/*
-			 * Perform the next FSM step.
-			 * tk_action may be NULL when the task has been killed
-			 * by someone else.
-			 */
+		}
+
+		/*
+		 * Perform the next FSM step.
+		 * tk_action may be NULL when the task has been killed
+		 * by someone else.
+		 */
+		if (!RPC_IS_QUEUED(task)) {
 			if (task->tk_action == NULL)
 				break;
 			task->tk_action(task);
@@ -710,6 +711,11 @@ static void rpc_async_schedule(struct work_struct *work)
 {
 	__rpc_execute(container_of(work, struct rpc_task, u.tk_work));
 }
+
+struct rpc_buffer {
+	size_t	len;
+	char	data[];
+};
 
 /**
  * rpc_malloc - allocate an RPC buffer

@@ -172,8 +172,7 @@ static ssize_t store_stp_state(struct device *d,
 	if (endp == buf)
 		return -EINVAL;
 
-	if (!rtnl_trylock())
-		return restart_syscall();
+	rtnl_lock();
 	br_stp_set_enabled(br, val);
 	rtnl_unlock();
 

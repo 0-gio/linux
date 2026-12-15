@@ -98,7 +98,6 @@
 
 #include <linux/module.h>
 #include <linux/kernel.h>
-#include <linux/sched.h>
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/ioport.h>
@@ -241,10 +240,9 @@ static int hp100_probe1(struct net_device *dev, int ioaddr, u_char bus,
 
 static int hp100_open(struct net_device *dev);
 static int hp100_close(struct net_device *dev);
-static netdev_tx_t hp100_start_xmit(struct sk_buff *skb,
-				    struct net_device *dev);
-static netdev_tx_t hp100_start_xmit_bm(struct sk_buff *skb,
-				       struct net_device *dev);
+static int hp100_start_xmit(struct sk_buff *skb, struct net_device *dev);
+static int hp100_start_xmit_bm(struct sk_buff *skb,
+			       struct net_device *dev);
 static void hp100_rx(struct net_device *dev);
 static struct net_device_stats *hp100_get_stats(struct net_device *dev);
 static void hp100_misc_interrupt(struct net_device *dev);
@@ -1485,8 +1483,7 @@ static int hp100_check_lan(struct net_device *dev)
  */
 
 /* tx function for busmaster mode */
-static netdev_tx_t hp100_start_xmit_bm(struct sk_buff *skb,
-				       struct net_device *dev)
+static int hp100_start_xmit_bm(struct sk_buff *skb, struct net_device *dev)
 {
 	unsigned long flags;
 	int i, ok_flag;
@@ -1498,11 +1495,16 @@ static netdev_tx_t hp100_start_xmit_bm(struct sk_buff *skb,
 	hp100_outw(0x4210, TRACE);
 	printk("hp100: %s: start_xmit_bm\n", dev->name);
 #endif
+
+	if (skb == NULL) {
+		return 0;
+	}
+
 	if (skb->len <= 0)
-		goto drop;
+		return 0;
 
 	if (lp->chip == HP100_CHIPID_SHASTA && skb_padto(skb, ETH_ZLEN))
-		return NETDEV_TX_OK;
+		return 0;
 
 	/* Get Tx ring tail pointer */
 	if (lp->txrtail->next == lp->txrhead) {
@@ -1512,10 +1514,10 @@ static netdev_tx_t hp100_start_xmit_bm(struct sk_buff *skb,
 #endif
 		/* not waited long enough since last tx? */
 		if (time_before(jiffies, dev->trans_start + HZ))
-			goto drop;
+			return -EAGAIN;
 
 		if (hp100_check_lan(dev))
-			goto drop;
+			return -EIO;
 
 		if (lp->lan_type == HP100_LAN_100 && lp->hub_status < 0) {
 			/* we have a 100Mb/s adapter but it isn't connected to hub */
@@ -1549,7 +1551,7 @@ static netdev_tx_t hp100_start_xmit_bm(struct sk_buff *skb,
 		}
 
 		dev->trans_start = jiffies;
-		goto drop;
+		return -EAGAIN;
 	}
 
 	/*
@@ -1588,11 +1590,7 @@ static netdev_tx_t hp100_start_xmit_bm(struct sk_buff *skb,
 	lp->stats.tx_bytes += skb->len;
 	dev->trans_start = jiffies;
 
-	return NETDEV_TX_OK;
-
-drop:
-	dev_kfree_skb(skb);
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 
@@ -1638,8 +1636,7 @@ static void hp100_clean_txring(struct net_device *dev)
 }
 
 /* tx function for slave modes */
-static netdev_tx_t hp100_start_xmit(struct sk_buff *skb,
-				    struct net_device *dev)
+static int hp100_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	unsigned long flags;
 	int i, ok_flag;
@@ -1651,11 +1648,16 @@ static netdev_tx_t hp100_start_xmit(struct sk_buff *skb,
 	hp100_outw(0x4212, TRACE);
 	printk("hp100: %s: start_xmit\n", dev->name);
 #endif
+
+	if (skb == NULL) {
+		return 0;
+	}
+
 	if (skb->len <= 0)
-		goto drop;
+		return 0;
 
 	if (hp100_check_lan(dev))
-		goto drop;
+		return -EIO;
 
 	/* If there is not enough free memory on the card... */
 	i = hp100_inl(TX_MEM_FREE) & 0x7fffffff;
@@ -1669,7 +1671,7 @@ static netdev_tx_t hp100_start_xmit(struct sk_buff *skb,
 			printk("hp100: %s: trans_start timing problem\n",
 			       dev->name);
 #endif
-			goto drop;
+			return -EAGAIN;
 		}
 		if (lp->lan_type == HP100_LAN_100 && lp->hub_status < 0) {
 			/* we have a 100Mb/s adapter but it isn't connected to hub */
@@ -1703,7 +1705,7 @@ static netdev_tx_t hp100_start_xmit(struct sk_buff *skb,
 			}
 		}
 		dev->trans_start = jiffies;
-		goto drop;
+		return -EAGAIN;
 	}
 
 	for (i = 0; i < 6000 && (hp100_inb(OPTION_MSW) & HP100_TX_CMD); i++) {
@@ -1756,12 +1758,7 @@ static netdev_tx_t hp100_start_xmit(struct sk_buff *skb,
 	printk("hp100: %s: start_xmit: end\n", dev->name);
 #endif
 
-	return NETDEV_TX_OK;
-
-drop:
-	dev_kfree_skb(skb);
-	return NETDEV_TX_OK;
-
+	return 0;
 }
 
 
@@ -2867,7 +2864,7 @@ static int __init hp100_eisa_probe (struct device *gendev)
 	printk("hp100: %s: EISA adapter found at 0x%x\n", dev->name,
 	       dev->base_addr);
 #endif
-	dev_set_drvdata(gendev, dev);
+	gendev->driver_data = dev;
 	return 0;
  out1:
 	free_netdev(dev);
@@ -2876,7 +2873,7 @@ static int __init hp100_eisa_probe (struct device *gendev)
 
 static int __devexit hp100_eisa_remove (struct device *gendev)
 {
-	struct net_device *dev = dev_get_drvdata(gendev);
+	struct net_device *dev = gendev->driver_data;
 	cleanup_dev(dev);
 	return 0;
 }

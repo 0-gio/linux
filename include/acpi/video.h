@@ -3,10 +3,10 @@
 
 #if (defined CONFIG_ACPI_VIDEO || defined CONFIG_ACPI_VIDEO_MODULE)
 extern int acpi_video_register(void);
-extern void acpi_video_unregister(void);
+extern int acpi_video_exit(void);
 #else
 static inline int acpi_video_register(void) { return 0; }
-static inline void acpi_video_unregister(void) { return; }
+static inline void acpi_video_exit(void) { return; }
 #endif
 
 #endif
