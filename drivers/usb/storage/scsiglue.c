@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
  * Driver for USB Mass Storage compliant devices
  * SCSI layer glue code
@@ -25,25 +26,10 @@
  *
  * Also, for certain devices, the interrupt endpoint is used to convey
  * status of a command.
- *
- * Please see http://www.one-eyed-alien.net/~mdharm/linux-usb for more
- * information about this driver.
- *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms of the GNU General Public License as published by the
- * Free Software Foundation; either version 2, or (at your option) any
- * later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License along
- * with this program; if not, write to the Free Software Foundation, Inc.,
- * 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+#include <linux/blkdev.h>
+#include <linux/dma-mapping.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 
@@ -54,6 +40,7 @@
 #include <scsi/scsi_eh.h>
 
 #include "usb.h"
+#include <linux/usb/hcd.h>
 #include "scsiglue.h"
 #include "debug.h"
 #include "transport.h"
@@ -105,6 +92,7 @@ static int slave_alloc (struct scsi_device *sdev)
 static int slave_configure(struct scsi_device *sdev)
 {
 	struct us_data *us = host_to_us(sdev->host);
+	struct device *dev = us->pusb_dev->bus->sysdev;
 
 	/*
 	 * Many devices have trouble transferring more than 32KB at a time,
@@ -135,12 +123,20 @@ static int slave_configure(struct scsi_device *sdev)
 	}
 
 	/*
+	 * The max_hw_sectors should be up to maximum size of a mapping for
+	 * the device. Otherwise, a DMA API might fail on swiotlb environment.
+	 */
+	blk_queue_max_hw_sectors(sdev->request_queue,
+		min_t(size_t, queue_max_hw_sectors(sdev->request_queue),
+		      dma_max_mapping_size(dev) >> SECTOR_SHIFT));
+
+	/*
 	 * Some USB host controllers can't do DMA; they have to use PIO.
-	 * They indicate this by setting their dma_mask to NULL.  For
-	 * such controllers we need to make sure the block layer sets
+	 * For such controllers we need to make sure the block layer sets
 	 * up bounce buffers in addressable memory.
 	 */
-	if (!us->pusb_dev->bus->controller->dma_mask)
+	if (!hcd_uses_dma(bus_to_hcd(us->pusb_dev->bus)) ||
+			(bus_to_hcd(us->pusb_dev->bus)->localmem_pool != NULL))
 		blk_queue_bounce_limit(sdev->request_queue, BLK_BOUNCE_HIGH);
 
 	/*
@@ -201,8 +197,11 @@ static int slave_configure(struct scsi_device *sdev)
 		 */
 		sdev->skip_ms_page_8 = 1;
 
-		/* Some devices don't handle VPD pages correctly */
-		sdev->skip_vpd_pages = 1;
+		/*
+		 * Some devices don't handle VPD pages correctly, so skip vpd
+		 * pages if not forced by SCSI layer.
+		 */
+		sdev->skip_vpd_pages = !sdev->try_vpd_pages;
 
 		/* Do not attempt to use REPORT SUPPORTED OPERATION CODES */
 		sdev->no_report_opcodes = 1;
@@ -371,7 +370,7 @@ static int queuecommand_lck(struct scsi_cmnd *srb,
 
 	/* check for state-transition errors */
 	if (us->srb != NULL) {
-		printk(KERN_ERR USB_STORAGE "Error in %s: us->srb = %p\n",
+		printk(KERN_ERR "usb-storage: Error in %s: us->srb = %p\n",
 			__func__, us->srb);
 		return SCSI_MLQUEUE_HOST_BUSY;
 	}
@@ -589,9 +588,9 @@ static ssize_t max_sectors_store(struct device *dev, struct device_attribute *at
 }
 static DEVICE_ATTR_RW(max_sectors);
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
+#if defined(CONFIG_AVM_USB_PM)
 /* Output routine for the sysfs max_spinup_ms file */
-static ssize_t show_max_spinup_ms(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t max_spinup_ms_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct us_data *us = host_to_us(dev_to_shost(dev));
 
@@ -599,7 +598,7 @@ static ssize_t show_max_spinup_ms(struct device *dev, struct device_attribute *a
 }
 
 /* Input routine for the sysfs max_sectors file */
-static ssize_t store_max_spinup_ms(struct device *dev, struct device_attribute *attr, const char *buf,
+static ssize_t max_spinup_ms_store(struct device *dev, struct device_attribute *attr, const char *buf,
 		size_t count)
 {
 	struct us_data *us = host_to_us(dev_to_shost(dev));
@@ -612,13 +611,13 @@ static ssize_t store_max_spinup_ms(struct device *dev, struct device_attribute *
 	return -EINVAL;
 }
 
-static DEVICE_ATTR(max_spinup_ms, S_IRUGO | S_IWUSR, show_max_spinup_ms, store_max_spinup_ms);
+static DEVICE_ATTR_RW(max_spinup_ms);
 #endif
 
 static struct device_attribute *sysfs_device_attr_list[] = {
 	&dev_attr_max_sectors,
-#if defined (CONFIG_AVM_USB_SUSPEND)
-		&dev_attr_max_spinup_ms,
+#if defined(CONFIG_AVM_USB_PM)
+	&dev_attr_max_spinup_ms,
 #endif
 	NULL,
 };
@@ -674,21 +673,14 @@ static const struct scsi_host_template usb_stor_host_template = {
 	 * and Apple Mac OS X 10.11 limiting transfers to 256 sectors for USB2
 	 * and 2048 for USB3 devices.
 	 */
-#if defined (CONFIG_AVM_KERNEL)
-	/* == AVM/WK 20160420 - further transfer speed optimization == */
+#if defined(CONFIG_AVM_ENHANCED)
+	/* == AVM/WKR 20230426 - transfer speed optimization for USB 2.0 devices == */
 	/* limit the total size of a transfer to 512 KB to reduce USB irqs */
 	.max_sectors =                  1024,
 #else
 	/* limit the total size of a transfer to 120 KB */
 	.max_sectors =                  240,
 #endif
-
-	/*
-	 * merge commands... this seems to help performance, but
-	 * periodically someone should test to see which setting is more
-	 * optimal.
-	 */
-	.use_clustering =		1,
 
 	/* emulated HBA */
 	.emulated =			1,

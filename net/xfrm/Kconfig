@@ -1,9 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
 #
 # XFRM configuration
 #
 config XFRM
        bool
-       depends on NET
+       depends on INET
+       select GRO_CELLS
+       select SKB_EXTENSIONS
+
+config XFRM_OFFLOAD
+       bool
 
 config XFRM_ALGO
 	tristate
@@ -12,9 +18,9 @@ config XFRM_ALGO
 	select CRYPTO_HASH
 	select CRYPTO_BLKCIPHER
 
+if INET
 config XFRM_USER
 	tristate "Transformation user configuration interface"
-	depends on INET
 	select XFRM_ALGO
 	---help---
 	  Support for Transformation(XFRM) user configuration interface
@@ -53,7 +59,7 @@ config XFRM_MIGRATE
 
 config XFRM_STATISTICS
 	bool "Transformation statistics"
-	depends on INET && XFRM && PROC_FS
+	depends on XFRM && PROC_FS
 	---help---
 	  This statistics is not a SNMP/MIB specification but shows
 	  statistics about transformation error (or almost error) factor
@@ -93,3 +99,4 @@ config NET_KEY_MIGRATE
 
 	  If unsure, say N.
 
+endif # INET

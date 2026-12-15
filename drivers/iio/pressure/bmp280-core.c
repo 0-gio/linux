@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2010 Christoph Mair <christoph.mair@gmail.com>
  * Copyright (c) 2012 Bosch Sensortec GmbH
@@ -5,19 +6,16 @@
  * Copyright (c) 2014 Intel Corporation
  * Copyright (c) 2016 Linus Walleij <linus.walleij@linaro.org>
  *
- * Driver for Bosch Sensortec BMP180 and BMP280 digital pressure sensor.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ * Driver for Bosch Sensortec BMP180, BMP280 and BMP390 digital pressure sensor.
  *
  * Datasheet:
  * https://ae-bst.resource.bosch.com/media/_tech/media/datasheets/BST-BMP180-DS000-121.pdf
  * https://ae-bst.resource.bosch.com/media/_tech/media/datasheets/BST-BMP280-DS001-12.pdf
  * https://ae-bst.resource.bosch.com/media/_tech/media/datasheets/BST-BME280_DS001-11.pdf
+ * https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmp390-ds002.pdf
  */
 
-#define pr_fmt(fmt) "bmp280: " fmt
+#define pr_fmt(fmt) "bmp390: " fmt
 
 #include <linux/device.h>
 #include <linux/module.h>
@@ -55,6 +53,46 @@ struct bmp180_calib {
 	s16 MD;
 };
 
+/* See datasheet Section 4.2.2. */
+struct bmp280_calib {
+	u16 T1;
+	s16 T2;
+	s16 T3;
+	u16 P1;
+	s16 P2;
+	s16 P3;
+	s16 P4;
+	s16 P5;
+	s16 P6;
+	s16 P7;
+	s16 P8;
+	s16 P9;
+	u8  H1;
+	s16 H2;
+	u8  H3;
+	s16 H4;
+	s16 H5;
+	s8  H6;
+};
+
+/* See datasheet Section 3.11.1 */
+struct bmp390_calib {
+	u16 T1;
+	u16 T2;
+	s8  T3;
+	s16 P1;
+	s16 P2;
+	s8  P3;
+	s8  P4;
+	u16 P5;
+	u16 P6;
+	s8  P7;
+	s8  P8;
+	s16 P9;
+	s8  P10;
+	s8  P11;
+};
+
 struct bmp280_data {
 	struct device *dev;
 	struct mutex lock;
@@ -62,10 +100,14 @@ struct bmp280_data {
 	struct completion done;
 	bool use_eoc;
 	const struct bmp280_chip_info *chip_info;
-	struct bmp180_calib calib;
+	union {
+		struct bmp180_calib bmp180;
+		struct bmp280_calib bmp280;
+		struct bmp390_calib bmp390;
+	} calib;
 	struct regulator *vddd;
 	struct regulator *vdda;
-	unsigned int start_up_time; /* in milliseconds */
+	unsigned int start_up_time; /* in microseconds */
 
 	/* log of base 2 of oversampling rate */
 	u8 oversampling_press;
@@ -76,7 +118,7 @@ struct bmp280_data {
 	 * Carryover value from temperature conversion, used in pressure
 	 * calculation.
 	 */
-	s32 t_fine;
+	s64 t_fine;
 };
 
 struct bmp280_chip_info {
@@ -90,7 +132,7 @@ struct bmp280_chip_info {
 	int num_oversampling_humid_avail;
 
 	int (*chip_config)(struct bmp280_data *);
-	int (*read_temp)(struct bmp280_data *, int *);
+	int (*read_temp)(struct bmp280_data *, int *, int *);
 	int (*read_press)(struct bmp280_data *, int *, int *);
 	int (*read_humid)(struct bmp280_data *, int *, int *);
 };
@@ -120,67 +162,127 @@ static const struct iio_chan_spec bmp280_channels[] = {
 	},
 };
 
-/*
- * Returns humidity in percent, resolution is 0.01 percent. Output value of
- * "47445" represents 47445/1024 = 46.333 %RH.
- *
- * Taken from BME280 datasheet, Section 4.2.3, "Compensation formula".
- */
-
-static u32 bmp280_compensate_humidity(struct bmp280_data *data,
-				      s32 adc_humidity)
+static int bmp280_read_calib(struct bmp280_data *data,
+			     struct bmp280_calib *calib,
+			     unsigned int chip)
 {
+	int ret;
+	unsigned int tmp;
 	struct device *dev = data->dev;
-	unsigned int H1, H3, tmp;
-	int H2, H4, H5, H6, ret, var;
+	__le16 t_buf[BMP280_COMP_TEMP_REG_COUNT / 2];
+	__le16 p_buf[BMP280_COMP_PRESS_REG_COUNT / 2];
 
-	ret = regmap_read(data->regmap, BMP280_REG_COMP_H1, &H1);
+	/* Read temperature calibration values. */
+	ret = regmap_bulk_read(data->regmap, BMP280_REG_COMP_TEMP_START,
+			       t_buf, BMP280_COMP_TEMP_REG_COUNT);
+	if (ret < 0) {
+		dev_err(data->dev,
+			"failed to read temperature calibration parameters\n");
+		return ret;
+	}
+
+	/* Toss the temperature calibration data into the entropy pool */
+	add_device_randomness(t_buf, sizeof(t_buf));
+
+	calib->T1 = le16_to_cpu(t_buf[T1]);
+	calib->T2 = le16_to_cpu(t_buf[T2]);
+	calib->T3 = le16_to_cpu(t_buf[T3]);
+
+	/* Read pressure calibration values. */
+	ret = regmap_bulk_read(data->regmap, BMP280_REG_COMP_PRESS_START,
+			       p_buf, BMP280_COMP_PRESS_REG_COUNT);
+	if (ret < 0) {
+		dev_err(data->dev,
+			"failed to read pressure calibration parameters\n");
+		return ret;
+	}
+
+	/* Toss the pressure calibration data into the entropy pool */
+	add_device_randomness(p_buf, sizeof(p_buf));
+
+	calib->P1 = le16_to_cpu(p_buf[P1]);
+	calib->P2 = le16_to_cpu(p_buf[P2]);
+	calib->P3 = le16_to_cpu(p_buf[P3]);
+	calib->P4 = le16_to_cpu(p_buf[P4]);
+	calib->P5 = le16_to_cpu(p_buf[P5]);
+	calib->P6 = le16_to_cpu(p_buf[P6]);
+	calib->P7 = le16_to_cpu(p_buf[P7]);
+	calib->P8 = le16_to_cpu(p_buf[P8]);
+	calib->P9 = le16_to_cpu(p_buf[P9]);
+
+	/*
+	 * Read humidity calibration values.
+	 * Due to some odd register addressing we cannot just
+	 * do a big bulk read. Instead, we have to read each Hx
+	 * value separately and sometimes do some bit shifting...
+	 * Humidity data is only available on BME280.
+	 */
+	if (chip != BME280_CHIP_ID)
+		return 0;
+
+	ret = regmap_read(data->regmap, BMP280_REG_COMP_H1, &tmp);
 	if (ret < 0) {
 		dev_err(dev, "failed to read H1 comp value\n");
 		return ret;
 	}
+	calib->H1 = tmp;
 
 	ret = regmap_bulk_read(data->regmap, BMP280_REG_COMP_H2, &tmp, 2);
 	if (ret < 0) {
 		dev_err(dev, "failed to read H2 comp value\n");
 		return ret;
 	}
-	H2 = sign_extend32(le16_to_cpu(tmp), 15);
+	calib->H2 = sign_extend32(le16_to_cpu(tmp), 15);
 
-	ret = regmap_read(data->regmap, BMP280_REG_COMP_H3, &H3);
+	ret = regmap_read(data->regmap, BMP280_REG_COMP_H3, &tmp);
 	if (ret < 0) {
 		dev_err(dev, "failed to read H3 comp value\n");
 		return ret;
 	}
+	calib->H3 = tmp;
 
 	ret = regmap_bulk_read(data->regmap, BMP280_REG_COMP_H4, &tmp, 2);
 	if (ret < 0) {
 		dev_err(dev, "failed to read H4 comp value\n");
 		return ret;
 	}
-	H4 = sign_extend32(((be16_to_cpu(tmp) >> 4) & 0xff0) |
-			  (be16_to_cpu(tmp) & 0xf), 11);
+	calib->H4 = sign_extend32(((be16_to_cpu(tmp) >> 4) & 0xff0) |
+				  (be16_to_cpu(tmp) & 0xf), 11);
 
 	ret = regmap_bulk_read(data->regmap, BMP280_REG_COMP_H5, &tmp, 2);
 	if (ret < 0) {
 		dev_err(dev, "failed to read H5 comp value\n");
 		return ret;
 	}
-	H5 = sign_extend32(((le16_to_cpu(tmp) >> 4) & 0xfff), 11);
+	calib->H5 = sign_extend32(((le16_to_cpu(tmp) >> 4) & 0xfff), 11);
 
 	ret = regmap_read(data->regmap, BMP280_REG_COMP_H6, &tmp);
 	if (ret < 0) {
 		dev_err(dev, "failed to read H6 comp value\n");
 		return ret;
 	}
-	H6 = sign_extend32(tmp, 7);
+	calib->H6 = sign_extend32(tmp, 7);
+
+	return 0;
+}
+/*
+ * Returns humidity in percent, resolution is 0.01 percent. Output value of
+ * "47445" represents 47445/1024 = 46.333 %RH.
+ *
+ * Taken from BME280 datasheet, Section 4.2.3, "Compensation formula".
+ */
+static u32 bmp280_compensate_humidity(struct bmp280_data *data,
+				      s32 adc_humidity)
+{
+	s32 var;
+	struct bmp280_calib *calib = &data->calib.bmp280;
 
 	var = ((s32)data->t_fine) - (s32)76800;
-	var = ((((adc_humidity << 14) - (H4 << 20) - (H5 * var))
-		+ (s32)16384) >> 15) * (((((((var * H6) >> 10)
-		* (((var * (s32)H3) >> 11) + (s32)32768)) >> 10)
-		+ (s32)2097152) * H2 + 8192) >> 14);
-	var -= ((((var >> 15) * (var >> 15)) >> 7) * (s32)H1) >> 4;
+	var = ((((adc_humidity << 14) - (calib->H4 << 20) - (calib->H5 * var))
+		+ (s32)16384) >> 15) * (((((((var * calib->H6) >> 10)
+		* (((var * (s32)calib->H3) >> 11) + (s32)32768)) >> 10)
+		+ (s32)2097152) * calib->H2 + 8192) >> 14);
+	var -= ((((var >> 15) * (var >> 15)) >> 7) * (s32)calib->H1) >> 4;
 
 	var = clamp_val(var, 0, 419430400);
 
@@ -197,31 +299,14 @@ static u32 bmp280_compensate_humidity(struct bmp280_data *data,
 static s32 bmp280_compensate_temp(struct bmp280_data *data,
 				  s32 adc_temp)
 {
-	int ret;
 	s32 var1, var2;
-	__le16 buf[BMP280_COMP_TEMP_REG_COUNT / 2];
+	struct bmp280_calib *calib = &data->calib.bmp280;
 
-	ret = regmap_bulk_read(data->regmap, BMP280_REG_COMP_TEMP_START,
-			       buf, BMP280_COMP_TEMP_REG_COUNT);
-	if (ret < 0) {
-		dev_err(data->dev,
-			"failed to read temperature calibration parameters\n");
-		return ret;
-	}
-
-	/*
-	 * The double casts are necessary because le16_to_cpu returns an
-	 * unsigned 16-bit value.  Casting that value directly to a
-	 * signed 32-bit will not do proper sign extension.
-	 *
-	 * Conversely, T1 and P1 are unsigned values, so they can be
-	 * cast straight to the larger type.
-	 */
-	var1 = (((adc_temp >> 3) - ((s32)le16_to_cpu(buf[T1]) << 1)) *
-		((s32)(s16)le16_to_cpu(buf[T2]))) >> 11;
-	var2 = (((((adc_temp >> 4) - ((s32)le16_to_cpu(buf[T1]))) *
-		  ((adc_temp >> 4) - ((s32)le16_to_cpu(buf[T1])))) >> 12) *
-		((s32)(s16)le16_to_cpu(buf[T3]))) >> 14;
+	var1 = (((adc_temp >> 3) - ((s32)calib->T1 << 1)) *
+		((s32)calib->T2)) >> 11;
+	var2 = (((((adc_temp >> 4) - ((s32)calib->T1)) *
+		  ((adc_temp >> 4) - ((s32)calib->T1))) >> 12) *
+		((s32)calib->T3)) >> 14;
 	data->t_fine = var1 + var2;
 
 	return (data->t_fine * 5 + 128) >> 8;
@@ -237,40 +322,31 @@ static s32 bmp280_compensate_temp(struct bmp280_data *data,
 static u32 bmp280_compensate_press(struct bmp280_data *data,
 				   s32 adc_press)
 {
-	int ret;
 	s64 var1, var2, p;
-	__le16 buf[BMP280_COMP_PRESS_REG_COUNT / 2];
-
-	ret = regmap_bulk_read(data->regmap, BMP280_REG_COMP_PRESS_START,
-			       buf, BMP280_COMP_PRESS_REG_COUNT);
-	if (ret < 0) {
-		dev_err(data->dev,
-			"failed to read pressure calibration parameters\n");
-		return ret;
-	}
+	struct bmp280_calib *calib = &data->calib.bmp280;
 
 	var1 = ((s64)data->t_fine) - 128000;
-	var2 = var1 * var1 * (s64)(s16)le16_to_cpu(buf[P6]);
-	var2 += (var1 * (s64)(s16)le16_to_cpu(buf[P5])) << 17;
-	var2 += ((s64)(s16)le16_to_cpu(buf[P4])) << 35;
-	var1 = ((var1 * var1 * (s64)(s16)le16_to_cpu(buf[P3])) >> 8) +
-		((var1 * (s64)(s16)le16_to_cpu(buf[P2])) << 12);
-	var1 = ((((s64)1) << 47) + var1) * ((s64)le16_to_cpu(buf[P1])) >> 33;
+	var2 = var1 * var1 * (s64)calib->P6;
+	var2 += (var1 * (s64)calib->P5) << 17;
+	var2 += ((s64)calib->P4) << 35;
+	var1 = ((var1 * var1 * (s64)calib->P3) >> 8) +
+		((var1 * (s64)calib->P2) << 12);
+	var1 = ((((s64)1) << 47) + var1) * ((s64)calib->P1) >> 33;
 
 	if (var1 == 0)
 		return 0;
 
 	p = ((((s64)1048576 - adc_press) << 31) - var2) * 3125;
 	p = div64_s64(p, var1);
-	var1 = (((s64)(s16)le16_to_cpu(buf[P9])) * (p >> 13) * (p >> 13)) >> 25;
-	var2 = (((s64)(s16)le16_to_cpu(buf[P8])) * p) >> 19;
-	p = ((p + var1 + var2) >> 8) + (((s64)(s16)le16_to_cpu(buf[P7])) << 4);
+	var1 = (((s64)calib->P9) * (p >> 13) * (p >> 13)) >> 25;
+	var2 = ((s64)(calib->P8) * p) >> 19;
+	p = ((p + var1 + var2) >> 8) + (((s64)calib->P7) << 4);
 
 	return (u32)p;
 }
 
 static int bmp280_read_temp(struct bmp280_data *data,
-			    int *val)
+			    int *val, int *val2)
 {
 	int ret;
 	__be32 tmp = 0;
@@ -284,6 +360,11 @@ static int bmp280_read_temp(struct bmp280_data *data,
 	}
 
 	adc_temp = be32_to_cpu(tmp) >> 12;
+	if (adc_temp == BMP280_TEMP_SKIPPED) {
+		/* reading was skipped */
+		dev_err(data->dev, "reading temperature skipped\n");
+		return -EIO;
+	}
 	comp_temp = bmp280_compensate_temp(data, adc_temp);
 
 	/*
@@ -307,7 +388,7 @@ static int bmp280_read_press(struct bmp280_data *data,
 	u32 comp_press;
 
 	/* Read and compensate temperature so we get a reading of t_fine. */
-	ret = bmp280_read_temp(data, NULL);
+	ret = bmp280_read_temp(data, NULL, NULL);
 	if (ret < 0)
 		return ret;
 
@@ -319,6 +400,11 @@ static int bmp280_read_press(struct bmp280_data *data,
 	}
 
 	adc_press = be32_to_cpu(tmp) >> 12;
+	if (adc_press == BMP280_PRESS_SKIPPED) {
+		/* reading was skipped */
+		dev_err(data->dev, "reading pressure skipped\n");
+		return -EIO;
+	}
 	comp_press = bmp280_compensate_press(data, adc_press);
 
 	*val = comp_press;
@@ -335,7 +421,7 @@ static int bmp280_read_humid(struct bmp280_data *data, int *val, int *val2)
 	u32 comp_humidity;
 
 	/* Read and compensate temperature so we get a reading of t_fine. */
-	ret = bmp280_read_temp(data, NULL);
+	ret = bmp280_read_temp(data, NULL, NULL);
 	if (ret < 0)
 		return ret;
 
@@ -347,6 +433,11 @@ static int bmp280_read_humid(struct bmp280_data *data, int *val, int *val2)
 	}
 
 	adc_humidity = be16_to_cpu(tmp);
+	if (adc_humidity == BMP280_HUMIDITY_SKIPPED) {
+		/* reading was skipped */
+		dev_err(data->dev, "reading humidity skipped\n");
+		return -EIO;
+	}
 	comp_humidity = bmp280_compensate_humidity(data, adc_humidity);
 
 	*val = comp_humidity * 1000 / 1024;
@@ -374,7 +465,7 @@ static int bmp280_read_raw(struct iio_dev *indio_dev,
 			ret = data->chip_info->read_press(data, val, val2);
 			break;
 		case IIO_TEMP:
-			ret = data->chip_info->read_temp(data, val);
+			ret = data->chip_info->read_temp(data, val, val2);
 			break;
 		default:
 			ret = -EINVAL;
@@ -547,7 +638,6 @@ static const struct attribute_group bmp280_attrs_group = {
 };
 
 static const struct iio_info bmp280_info = {
-	.driver_module = THIS_MODULE,
 	.read_raw = &bmp280_read_raw,
 	.write_raw = &bmp280_write_raw,
 	.attrs = &bmp280_attrs_group,
@@ -583,6 +673,7 @@ static int bmp280_chip_config(struct bmp280_data *data)
 }
 
 static const int bmp280_oversampling_avail[] = { 1, 2, 4, 8, 16 };
+static const int bmp390_oversampling_avail[] = { 1, 2, 4, 8, 16, 32};
 
 static const struct bmp280_chip_info bmp280_chip_info = {
 	.oversampling_temp_avail = bmp280_oversampling_avail,
@@ -598,14 +689,20 @@ static const struct bmp280_chip_info bmp280_chip_info = {
 
 static int bme280_chip_config(struct bmp280_data *data)
 {
-	int ret = bmp280_chip_config(data);
+	int ret;
 	u8 osrs = BMP280_OSRS_HUMIDITIY_X(data->oversampling_humid + 1);
+
+	/*
+	 * Oversampling of humidity must be set before oversampling of
+	 * temperature/pressure is set to become effective.
+	 */
+	ret = regmap_update_bits(data->regmap, BMP280_REG_CTRL_HUMIDITY,
+				  BMP280_OSRS_HUMIDITY_MASK, osrs);
 
 	if (ret < 0)
 		return ret;
 
-	return regmap_update_bits(data->regmap, BMP280_REG_CTRL_HUMIDITY,
-				  BMP280_OSRS_HUMIDITY_MASK, osrs);
+	return bmp280_chip_config(data);
 }
 
 static const struct bmp280_chip_info bme280_chip_info = {
@@ -733,7 +830,7 @@ static int bmp180_read_calib(struct bmp280_data *data,
 static s32 bmp180_compensate_temp(struct bmp280_data *data, s32 adc_temp)
 {
 	s32 x1, x2;
-	struct bmp180_calib *calib = &data->calib;
+	struct bmp180_calib *calib = &data->calib.bmp180;
 
 	x1 = ((adc_temp - calib->AC6) * calib->AC5) >> 15;
 	x2 = (calib->MC << 11) / (x1 + calib->MD);
@@ -742,7 +839,7 @@ static s32 bmp180_compensate_temp(struct bmp280_data *data, s32 adc_temp)
 	return (data->t_fine + 8) >> 4;
 }
 
-static int bmp180_read_temp(struct bmp280_data *data, int *val)
+static int bmp180_read_temp(struct bmp280_data *data, int *val, int *val2)
 {
 	int ret;
 	s32 adc_temp, comp_temp;
@@ -795,7 +892,7 @@ static u32 bmp180_compensate_press(struct bmp280_data *data, s32 adc_press)
 	s32 b3, b6;
 	u32 b4, b7;
 	s32 oss = data->oversampling_press;
-	struct bmp180_calib *calib = &data->calib;
+	struct bmp180_calib *calib = &data->calib.bmp180;
 
 	b6 = data->t_fine - 4000;
 	x1 = (calib->B2 * (b6 * b6 >> 12)) >> 11;
@@ -827,7 +924,7 @@ static int bmp180_read_press(struct bmp280_data *data,
 	u32 comp_press;
 
 	/* Read and compensate temperature so we get a reading of t_fine. */
-	ret = bmp180_read_temp(data, NULL);
+	ret = bmp180_read_temp(data, NULL, NULL);
 	if (ret)
 		return ret;
 
@@ -908,6 +1005,322 @@ static int bmp085_fetch_eoc_irq(struct device *dev,
 	return 0;
 }
 
+/*
+ *  This API is used to parse the calibration data, compensate
+ *  it and store it in device structure
+ */
+static int bmp390_read_calib(struct bmp280_data *data, struct bmp390_calib *calib)
+{
+	int ret;
+	u8 t_buf[BMP390_TEMP_CALIB_DATA_LEN];
+	u8 p_buf[BMP390_PRESS_CALIB_DATA_LEN];
+
+	/* Read temperature calibration values. */
+	ret = regmap_bulk_read(data->regmap, BMP390_REG_COMP_TEMP_START,
+				t_buf, BMP390_TEMP_CALIB_DATA_LEN);
+	if (ret < 0) {
+		dev_err(data->dev,
+				"failed to read temperature calibration parameters\n");
+		return ret;
+	}
+
+	/* Toss the temperature calibration data into the entropy pool */
+	add_device_randomness(t_buf, sizeof(t_buf));
+
+	calib->T1 = BMP390_CONCAT_BYTES(t_buf[1], t_buf[0]);
+	calib->T2 = BMP390_CONCAT_BYTES(t_buf[3], t_buf[2]);
+	calib->T3 = t_buf[4];
+
+	/* Read pressure calibration values. */
+	ret = regmap_bulk_read(data->regmap, BMP390_REG_COMP_PRESS_START,
+				p_buf, BMP390_PRESS_CALIB_DATA_LEN);
+	if (ret < 0) {
+		dev_err(data->dev,
+				"failed to read pressure calibration parameters\n");
+		return ret;
+	}
+
+	/* Toss the pressure calibration data into the entropy pool */
+	add_device_randomness(p_buf, sizeof(p_buf));
+
+	calib->P1 = BMP390_CONCAT_BYTES(p_buf[1], p_buf[0]);
+	calib->P2 = BMP390_CONCAT_BYTES(p_buf[3], p_buf[2]);
+	calib->P3 = p_buf[4];
+	calib->P4 = p_buf[5];
+	calib->P5 = BMP390_CONCAT_BYTES(p_buf[7], p_buf[6]);
+	calib->P6 = BMP390_CONCAT_BYTES(p_buf[9], p_buf[8]);
+	calib->P7 = p_buf[10];
+	calib->P8 = p_buf[11];
+	calib->P9 = BMP390_CONCAT_BYTES(p_buf[13], p_buf[12]);
+	calib->P10 = p_buf[14];
+	calib->P11 = p_buf[15];
+
+	return 0;
+}
+
+/* This API is used to compensate the raw temperature data and
+ * return the compensated data in integer data type.
+ * The Actual temperature is obtained by dividing the value by 100.
+ * For eg : If returned temperature is 2426 then it is 2426/100 = 24 deg Celsius
+ */
+static s64 bmp390_compensate_temp(struct bmp280_data *data,
+                                  u32 uncomp_temp)
+{
+	u64 partial_data1, partial_data2, partial_data3;
+	s64 partial_data4, partial_data5, partial_data6;
+	s64 comp_temp;
+	struct bmp390_calib *calib = &data->calib.bmp390;
+
+	partial_data1 = (u64)(uncomp_temp - (256 * (u64)(calib->T1)));
+	partial_data2 = (u64)(calib->T2 * partial_data1);
+	partial_data3 = (u64)(partial_data1 * partial_data1);
+	partial_data4 = (s64)(((s64)partial_data3) * ((s64)calib->T3));
+	partial_data5 = ((s64)(((s64)partial_data2) * 262144) + (s64)partial_data4);
+	partial_data6 = (s64)(((s64)partial_data5) / 4294967296U);
+
+	/*Update the compensated temperature in calib structure since this is needed
+	 * for pressure calculation */
+	data->t_fine = partial_data6;
+	comp_temp = (s64)((partial_data6 * 25) / 16384);
+
+	/*Return compensated temperature */
+	return comp_temp;
+}
+
+/* This API is used to compensate the raw pressure data and
+ * return the compensated pressure data in integer data type.
+ * for eg if the returned pressure value is 9528709 which is 9528709/100 = 95287.09 Pascal or 952.87hPa
+ */
+static u64 bmp390_compensate_press(struct bmp280_data *data,
+                                   u32 uncomp_press)
+{
+	/* Variable to hold the compensated pressure */
+        u64 comp_press;
+	/* Temporary variables used for compensation */
+	s64 partial_data1, partial_data2, partial_data3, partial_data4, partial_data5, partial_data6, offset, sensitivity;
+	struct bmp390_calib *calib = &data->calib.bmp390;
+
+	partial_data1 = data->t_fine * data->t_fine;
+	partial_data2 = partial_data1 / 64;
+	partial_data3 = (partial_data2 * data->t_fine) / 256;
+	partial_data4 = (calib->P8 * partial_data3) / 32;
+	partial_data5 = (calib->P7 * partial_data1) * 16;
+	partial_data6 = (calib->P6 * data->t_fine) * 4194304;
+	offset = (s64)((s64)(calib->P5) * (s64)140737488355328U) + partial_data4 + partial_data5 + partial_data6;
+	partial_data2 = (((s64)calib->P4) * partial_data3) / 32;
+	partial_data4 = (calib->P3 * partial_data1) * 4;
+	partial_data5 = ((s64)(calib->P2) - 16384) * ((s64)data->t_fine) * 2097152;
+	sensitivity = (((s64)(calib->P1) - 16384) * (s64)70368744177664U) + partial_data2 + partial_data4 + partial_data5;
+	partial_data1 = (sensitivity / 16777216) * uncomp_press;
+	partial_data2 = (s64)(calib->P10) * (s64)data->t_fine;
+	partial_data3 = partial_data2 + (65536 * (s64)(calib->P9));
+	partial_data4 = (partial_data3 * uncomp_press) / 8192;
+	partial_data5 = (uncomp_press * partial_data4) / 512;
+	partial_data6 = (s64)((u64)uncomp_press * (u64)uncomp_press);
+	partial_data2 = ((s64)(calib->P11) * (s64)(partial_data6)) / 65536;
+	partial_data3 = (partial_data2 * uncomp_press) / 128;
+	partial_data4 = (offset / 4) + partial_data1 + partial_data5 + partial_data3;
+	comp_press = (((u64)partial_data4 * 25) / (u64)1099511627776U);
+
+	return comp_press;
+}
+
+/* This API checks for the temperature data ready status, reads the raw temperature, compensates it
+ * and updates the *val argument
+ */
+static int bmp390_read_temp(struct bmp280_data *data,
+                            int *val, int *val2)
+{
+	int ret;
+	u8 tmp[3];
+	u32 adc_temp;
+	u64 comp_temp;
+	unsigned int cmd_rdy_status;
+
+	ret = regmap_read(data->regmap, BMP390_REG_STATUS, &cmd_rdy_status);
+	if (ret < 0) {
+		dev_err(data->dev, "Failed to read status register\n");
+		return ret;
+	}
+	/* Check if the temperature data is ready before reading the temperature */
+	if((cmd_rdy_status & BMP390_TEMP_DRDY) != 0) {
+		ret = regmap_bulk_read(data->regmap, BMP390_REG_TEMP_XLSB,
+					tmp, 3);
+	        if (ret < 0) {
+			dev_err(data->dev, "failed to read temperature\n");
+			return ret;
+		}
+		adc_temp = (u32)tmp[2] << 16 | (u32)tmp[1] << 8 | tmp[0];
+
+		comp_temp = bmp390_compensate_temp(data, adc_temp);
+
+		/*
+		 * val might be NULL if we're called by the read_press routine,
+		 * who only cares about the carry over t_fine value.
+		 * */
+		if (val) {
+			*val = comp_temp;
+			*val2 = 100;
+			return IIO_VAL_FRACTIONAL;
+		}
+	}
+	else {
+		dev_err(data->dev, "Temperature data not ready \n");
+	}
+
+	return 0;
+}
+
+/* This API checks for the temperature/pressure data ready status and reads
+ * the raw data, compensates and updates the compensated pressure in the *val argument
+ */
+static int bmp390_read_press(struct bmp280_data *data,
+                             int *val, int *val2)
+{
+	int ret;
+	u8 tmp[3];
+	u32 adc_press;
+	u64 comp_press;
+	unsigned int cmd_rdy_status;
+
+	ret = regmap_read(data->regmap, BMP390_REG_STATUS, &cmd_rdy_status);
+	if (ret < 0) {
+		dev_err(data->dev, "Failed to read status register\n");
+		return ret;
+	}
+	/* Check if the temperature and pressure data are ready before it is being read */
+	if (((cmd_rdy_status & BMP390_TEMP_DRDY) != 0) && ((cmd_rdy_status & BMP390_PRESS_DRDY) != 0)) {
+
+		/* Read and compensate temperature so we get a reading of t_fine used in pressure compensation. */
+		ret = bmp390_read_temp(data, NULL, NULL);
+		if (ret < 0)
+			return ret;
+		ret = regmap_bulk_read(data->regmap, BMP390_REG_PRESS_XLSB,
+					tmp, 3);
+		if (ret < 0) {
+			dev_err(data->dev, "failed to read pressure\n");
+			return ret;
+		}
+
+		adc_press = (u32)tmp[2] << 16 | (u32)tmp[1] << 8 | tmp[0];
+
+		comp_press = bmp390_compensate_press(data, adc_press);
+		*val = comp_press;
+		*val2 = 10000;
+
+		return IIO_VAL_FRACTIONAL;
+	}
+	else {
+		dev_err(data->dev, "Pressure data not ready..\n");
+	}
+
+	return 0;
+}
+/* This API is used to configure the power control(pressure enable,
+ * temperature enable, power mode), over sampling, ODR and filter
+ * settings in the sensor.
+ */
+static int bmp390_chip_config(struct bmp280_data *data)
+{
+	int ret;
+	u8 osrs = BMP390_OSR_TEMP_X(data->oversampling_temp) |
+			BMP390_OSR_PRESS_X(data->oversampling_press);
+
+	/* Updating the pressure and temperature oversampling values */
+	ret = regmap_write_bits(data->regmap, BMP390_REG_OSR,
+                                 BMP390_OSR_TEMP_MASK |
+                                 BMP390_OSR_PRESS_MASK,
+                                 osrs);
+	if (ret < 0) {
+		dev_err(data->dev,
+			"failed to write OSR register\n");
+		return ret;
+	}
+	/* Updating the IIR filter coefficient */
+	ret = regmap_update_bits(data->regmap, BMP390_REG_CONFIG,
+					BMP390_FILTER_MASK,
+					BMP390_FILTER_COEFF_3);
+	if (ret < 0) {
+		dev_err(data->dev,
+			"failed to write config register\n");
+		return ret;
+	}
+	/* Configuring the Output Data rate */
+	ret = regmap_write(data->regmap, BMP390_REG_ODR, BMP390_ODR_25Hz);
+	if (ret < 0) {
+		dev_err(data->dev,
+			"failed to write ODR register\n");
+		return ret;
+	}
+
+	/* Enabling pressure and temperature measurement, setting mode to normal */
+	ret = regmap_write_bits(data->regmap, BMP390_REG_PWR_CTRL,
+				BMP390_PRESS_EN_MASK |
+				BMP390_TEMP_EN_MASK |
+				BMP390_MODE_MASK,
+				BMP390_PRESS_EN | BMP390_TEMP_EN | BMP390_MODE_NORMAL);
+
+	if (ret < 0) {
+		dev_err(data->dev,
+			"failed to write pwr ctrl register\n");
+		return ret;
+	}
+
+        return 0;
+}
+/* This API is used to perform soft reset of the sensor to reset all the user configuration
+ * settings to default
+ */
+static int bmp390_soft_reset(struct bmp280_data *data)
+{
+	int ret;
+	unsigned int cmd_rdy_status, cmd_err_status;
+
+	/* Checking for command ready status */
+	ret = regmap_read(data->regmap, BMP390_REG_STATUS, &cmd_rdy_status);
+	if (ret < 0) {
+		dev_err(data->dev, "Failed to read status register\n");
+		return ret;
+	}
+	/* Device is ready to accept a new command */
+	if (cmd_rdy_status & BMP390_CMD_READY) {
+
+		/* Trigger a soft reset to reset all user configuration settings to default */
+		ret = regmap_write(data->regmap, BMP390_REG_CMD, BMP390_SOFT_RESET_VAL);
+		if (ret < 0) {
+			dev_err(data->dev, "Soft reset failed!\n");
+			return ret;
+		}
+		/* Wait for 2ms */
+		usleep_range(data->start_up_time, data->start_up_time + 100);
+
+		/* Read for Command error status */
+		ret = regmap_read(data->regmap, BMP390_REG_ERR, &cmd_err_status);
+		if (ret < 0) {
+			dev_err(data->dev, "Failed to read Error status\n");
+			return ret;
+		}
+
+		if (cmd_err_status & BMP390_CMD_ERR) {
+		       dev_err(data->dev, "Sensor error reported: %d\n", cmd_err_status);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+static const struct bmp280_chip_info bmp390_chip_info = {
+	.oversampling_temp_avail = bmp390_oversampling_avail,
+	.num_oversampling_temp_avail = ARRAY_SIZE(bmp390_oversampling_avail),
+
+	.oversampling_press_avail = bmp390_oversampling_avail,
+	.num_oversampling_press_avail = ARRAY_SIZE(bmp390_oversampling_avail),
+
+	.chip_config = bmp390_chip_config,
+	.read_temp = bmp390_read_temp,
+	.read_press = bmp390_read_press,
+};
+
 int bmp280_common_probe(struct device *dev,
 			struct regmap *regmap,
 			unsigned int chip,
@@ -917,7 +1330,7 @@ int bmp280_common_probe(struct device *dev,
 	int ret;
 	struct iio_dev *indio_dev;
 	struct bmp280_data *data;
-	unsigned int chip_id;
+	unsigned int chip_id, rev_id;
 	struct gpio_desc *gpiod;
 
 	indio_dev = devm_iio_device_alloc(dev, sizeof(*data));
@@ -940,14 +1353,14 @@ int bmp280_common_probe(struct device *dev,
 		data->chip_info = &bmp180_chip_info;
 		data->oversampling_press = ilog2(8);
 		data->oversampling_temp = ilog2(1);
-		data->start_up_time = 10;
+		data->start_up_time = 10000;
 		break;
 	case BMP280_CHIP_ID:
 		indio_dev->num_channels = 2;
 		data->chip_info = &bmp280_chip_info;
 		data->oversampling_press = ilog2(16);
 		data->oversampling_temp = ilog2(2);
-		data->start_up_time = 2;
+		data->start_up_time = 2000;
 		break;
 	case BME280_CHIP_ID:
 		indio_dev->num_channels = 3;
@@ -955,7 +1368,14 @@ int bmp280_common_probe(struct device *dev,
 		data->oversampling_press = ilog2(16);
 		data->oversampling_humid = ilog2(16);
 		data->oversampling_temp = ilog2(2);
-		data->start_up_time = 2;
+		data->start_up_time = 2000;
+		break;
+	case BMP390_CHIP_ID:
+		indio_dev->num_channels = 2;
+		data->chip_info = &bmp390_chip_info;
+		data->oversampling_press = ilog2(16);
+		data->oversampling_temp = ilog2(2);
+		data->start_up_time = 2000;
 		break;
 	default:
 		return -EINVAL;
@@ -984,7 +1404,7 @@ int bmp280_common_probe(struct device *dev,
 		goto out_disable_vddd;
 	}
 	/* Wait to make sure we started up properly */
-	mdelay(data->start_up_time);
+	usleep_range(data->start_up_time, data->start_up_time + 100);
 
 	/* Bring chip out of reset if there is an assigned GPIO line */
 	gpiod = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
@@ -995,7 +1415,22 @@ int bmp280_common_probe(struct device *dev,
 	}
 
 	data->regmap = regmap;
-	ret = regmap_read(regmap, BMP280_REG_ID, &chip_id);
+	if (chip == BMP280_CHIP_ID)
+		ret = regmap_read(regmap, BMP280_REG_ID, &chip_id);
+	else if (chip == BMP390_CHIP_ID) {
+		ret = regmap_read(regmap, BMP390_REG_ID, &chip_id);
+		if (ret < 0)
+			goto out_disable_vdda;
+		ret = regmap_read(regmap, BMP390_REG_REV, &rev_id);
+		if (ret < 0)
+			goto out_disable_vdda;
+		pr_info("CHIP_ID: %x, REV_ID: %x\n", chip_id, rev_id);
+		/* Concatenating the chip identification code and mask revision of the ASIC
+		 * as BME280 and BMP390 share the same chip id (0x60)*/
+		chip_id = ((chip_id << 8) | rev_id);
+		/* Trigger soft reset */
+		ret = bmp390_soft_reset(data);
+	}
 	if (ret < 0)
 		goto out_disable_vdda;
 	if (chip_id != chip) {
@@ -1012,18 +1447,32 @@ int bmp280_common_probe(struct device *dev,
 	dev_set_drvdata(dev, indio_dev);
 
 	/*
-	 * The BMP085 and BMP180 has calibration in an E2PROM, read it out
-	 * at probe time. It will not change.
+	 * Some chips have calibration parameters "programmed into the devices'
+	 * non-volatile memory during production". Let's read them out at probe
+	 * time once. They will not change.
 	 */
 	if (chip_id  == BMP180_CHIP_ID) {
-		ret = bmp180_read_calib(data, &data->calib);
+		ret = bmp180_read_calib(data, &data->calib.bmp180);
+		if (ret < 0) {
+			dev_err(data->dev,
+				"failed to read calibration coefficients\n");
+			goto out_disable_vdda;
+		}
+	} else if (chip_id == BMP280_CHIP_ID || chip_id == BME280_CHIP_ID) {
+		ret = bmp280_read_calib(data, &data->calib.bmp280, chip_id);
+		if (ret < 0) {
+			dev_err(data->dev,
+				"failed to read calibration coefficients\n");
+			goto out_disable_vdda;
+		}
+	} else if (chip_id == BMP390_CHIP_ID) {
+		ret = bmp390_read_calib(data, &data->calib.bmp390);
 		if (ret < 0) {
 			dev_err(data->dev,
 				"failed to read calibration coefficients\n");
 			goto out_disable_vdda;
 		}
 	}
-
 	/*
 	 * Attempt to grab an optional EOC IRQ - only the BMP085 has this
 	 * however as it happens, the BMP085 shares the chip ID of BMP180
@@ -1043,7 +1492,7 @@ int bmp280_common_probe(struct device *dev,
 	 * Set autosuspend to two orders of magnitude larger than the
 	 * start-up time.
 	 */
-	pm_runtime_set_autosuspend_delay(dev, data->start_up_time *100);
+	pm_runtime_set_autosuspend_delay(dev, data->start_up_time / 10);
 	pm_runtime_use_autosuspend(dev);
 	pm_runtime_put(dev);
 
@@ -1106,7 +1555,7 @@ static int bmp280_runtime_resume(struct device *dev)
 	ret = regulator_enable(data->vdda);
 	if (ret)
 		return ret;
-	msleep(data->start_up_time);
+	usleep_range(data->start_up_time, data->start_up_time + 100);
 	return data->chip_info->chip_config(data);
 }
 #endif /* CONFIG_PM */

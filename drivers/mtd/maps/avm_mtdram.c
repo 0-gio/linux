@@ -1,24 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/kernel.h>
 #include <linux/io.h>
-#include <linux/moduleparam.h>
-#include <linux/mtd/avm_mtdram.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/map.h>
 #include <linux/slab.h>
 #include <linux/version.h>
-
-#include <asm/setup.h>
-
-#define HAVE_BOOTMEM \
-	(LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
-#define USE_MEMBLOCK \
-	(!HAVE_BOOTMEM || IS_ENABLED(CONFIG_NO_BOOTMEM))
-
 #include <linux/memblock.h>
-#if HAVE_BOOTMEM
-# include <linux/bootmem.h>
-#endif
 
 #define MAX_AVM_MTD_NAME_LENGTH 64
 #define AVM_MTDRAM1_NAME "update-image.0"
@@ -36,23 +23,7 @@ struct avm_mtdram_info {
 	struct mtd_info *mtd;
 };
 
-#ifdef __mips__
-/* ar7-manager builds virtual mtdram addresses assuming a fixed KSEG0 membase */
-#define AVM_QUIRK_MEMBASE_KSEG0 0x80000000
-
-#define QUIRKY_CPHYSADDR(a) \
-	((a) - AVM_QUIRK_MEMBASE_KSEG0 + PHYS_OFFSET)
-#endif
-
-struct mtdram_check_overlap_query {
-	phys_addr_t base;
-	phys_addr_t size;
-
-	bool overlap_mtdram;
-};
-
-static void __init _mtdram_setup(char *p, char *name,
-				 struct mtdram_check_overlap_query *query)
+static void __init _mtdram_setup(char *p, char *name)
 {
 	struct avm_mtdram_param *param;
 	unsigned long start, end;
@@ -85,21 +56,9 @@ static void __init _mtdram_setup(char *p, char *name,
 	if (kstrtoul(p, 0, &end))
 		return;
 
-#ifdef CONFIG_MTD_AVM_MTDRAM_KSEG0
-	start = QUIRKY_CPHYSADDR(start);
-	end   = QUIRKY_CPHYSADDR(end);
-#endif
-
 	if (start >= end) {
 		pr_err("%s: ignoring mtdram '%s' with end address before start address\n",
 				__func__, name);
-		return;
-	}
-
-	if (query) {
-		if (!(start > query->base + query->size ||
-		      end < query->base))
-			query->overlap_mtdram = true;
 		return;
 	}
 
@@ -109,12 +68,6 @@ static void __init _mtdram_setup(char *p, char *name,
 
 	next_mtdram_slot++;
 }
-
-#if USE_MEMBLOCK
-#  define __memreserve(addr, size) memblock_reserve(addr, size)
-#else
-#  define __memreserve(addr, size) reserve_bootmem(addr, size, BOOTMEM_EXCLUSIVE)
-#endif
 
 int __init avm_mtdram_mem_reserve(void)
 {
@@ -126,7 +79,7 @@ int __init avm_mtdram_mem_reserve(void)
 
 		param = &avm_mtdram_params[i];
 
-		ret = __memreserve(param->base, param->size);
+		ret = memblock_reserve(param->base, param->size);
 		if (ret) {
 			pr_err("%s: Error reserving memory for mtdram %s: %d\n",
 					__func__, param->name, ret);
@@ -141,22 +94,16 @@ int __init avm_mtdram_mem_reserve(void)
 }
 
 /* "mtdram1" argument parsing.  mtdram memory is already reserved by bootloader. */
-static int __init mtdram1_setup_or_query(char *p,
-					 struct mtdram_check_overlap_query *query)
-{
-	_mtdram_setup(p, AVM_MTDRAM1_NAME, query);
-
-	return 0;
-}
 static int __init mtdram1_setup(char *p)
 {
-	return !mtdram1_setup_or_query(p, NULL);
+	_mtdram_setup(p, AVM_MTDRAM1_NAME);
+
+	return 1;
 }
 __setup("mtdram1=", mtdram1_setup);
 
 /* "mtdram" argument parsing.  Needs to reserve memory, so it must happen early. */
-static int __init mtdram_setup_or_query(char *p,
-					struct mtdram_check_overlap_query *query)
+static int __init mtdram_setup(char *p)
 {
 	char *name;
 
@@ -164,48 +111,12 @@ static int __init mtdram_setup_or_query(char *p,
 	if (!p)
 		return -EINVAL;
 
-	_mtdram_setup(p, name, query);
+	_mtdram_setup(p, name);
 
 	/* Early param parsers return zero if successful */
 	return 0;
 }
-static int __init mtdram_setup(char *p)
-{
-	return mtdram_setup_or_query(p, NULL);
-}
 early_param("mtdram", mtdram_setup);
-
-static int __init mtdram_check_overlap(char *param, char *val, const char *doing,
-				       void *query)
-{
-	if (!strcmp(param, "mtdram1"))
-		return mtdram1_setup_or_query(val, query);
-	else if (!strcmp(param, "mtdram"))
-		return mtdram_setup_or_query(val, query);
-	else
-		return 0;
-}
-
-bool __init avm_mtdram_check_overlap(const char *cmdline, phys_addr_t base,
-				     phys_addr_t size)
-{
-	static char static_cmdline[COMMAND_LINE_SIZE];
-	static DEFINE_SPINLOCK(static_cmdline_lock);
-	struct mtdram_check_overlap_query query = {
-		.base = base,
-		.size = size,
-
-		.overlap_mtdram = false,
-	};
-
-	spin_lock(&static_cmdline_lock);
-	strlcpy(static_cmdline, cmdline, sizeof(static_cmdline));
-	parse_args("avm mtdram options", static_cmdline, NULL, 0, 0, 0, &query,
-		   mtdram_check_overlap);
-	spin_unlock(&static_cmdline_lock);
-
-	return query.overlap_mtdram;
-}
 
 static int __init create_avm_mtdram(const char *name, phys_addr_t base,
 				   phys_addr_t size)
