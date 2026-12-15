@@ -6,7 +6,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-/* Modifications were made by Linksys on or before Tue Nov 18 10:49:50 CST 2014 */
+
 #include <linux/types.h>
 #include <linux/timer.h>
 #include <linux/module.h>
@@ -27,7 +27,7 @@
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
 static unsigned int udp_timeouts[UDP_CT_MAX] = {
-	[UDP_CT_UNREPLIED]	= 61*HZ,
+	[UDP_CT_UNREPLIED]	= 30*HZ,
 	[UDP_CT_REPLIED]	= 180*HZ,
 };
 

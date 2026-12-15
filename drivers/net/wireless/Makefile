@@ -57,14 +57,3 @@ obj-$(CONFIG_MWIFIEX)	+= mwifiex/
 
 obj-$(CONFIG_BRCMFMAC)	+= brcm80211/
 obj-$(CONFIG_BRCMSMAC)	+= brcm80211/
-
-ifneq ($(CONFIG_EASY_MOD_SUPPORT),)
-obj-$(CONFIG_EASY_MOD_SUPPORT)       += easy_setup/ez_mod/
-endif
-
-obj-y += mtk/
-
-#ifneq ($(CONFIG_WIFI_PKT_FWD),)
-#obj-y                         += wifi_forward/wifi_hook/
-#endif
-#obj-$(CONFIG_WIFI_PKT_FWD)       += wifi_forward/wifi_fwd/

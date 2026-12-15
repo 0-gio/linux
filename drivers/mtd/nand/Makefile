@@ -2,10 +2,6 @@
 # linux/drivers/nand/Makefile
 #
 
-EXTRA_CFLAGS = -Idrivers/mtd
-EXTRA_CFLAGS += -Wall
-EXTRA_CFLAGS += -Werror
-
 obj-$(CONFIG_MTD_NAND)			+= nand.o
 obj-$(CONFIG_MTD_NAND_ECC)		+= nand_ecc.o
 obj-$(CONFIG_MTD_NAND_BCH)		+= nand_bch.o
@@ -51,8 +47,6 @@ obj-$(CONFIG_MTD_NAND_NUC900)		+= nuc900_nand.o
 obj-$(CONFIG_MTD_NAND_MPC5121_NFC)	+= mpc5121_nfc.o
 obj-$(CONFIG_MTD_NAND_RICOH)		+= r852.o
 obj-$(CONFIG_MTD_NAND_JZ4740)		+= jz4740_nand.o
-obj-$(CONFIG_MTK_MTD_NAND)		+= mtk_nand.o bmt.o
-obj-$(CONFIG_MTD_ANY_RALINK)		+= mtk_nand.o bmt.o 
 obj-$(CONFIG_MTD_NAND_GPMI_NAND)	+= gpmi-nand/
 obj-$(CONFIG_MTD_NAND_XWAY)		+= xway_nand.o
 obj-$(CONFIG_MTD_NAND_BCM47XXNFLASH)	+= bcm47xxnflash/

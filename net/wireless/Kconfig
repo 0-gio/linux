@@ -1,5 +1,5 @@
 config WIRELESS_EXT
-	bool "Wireless extensions"
+	bool
 
 config WEXT_CORE
 	def_bool y
@@ -11,10 +11,10 @@ config WEXT_PROC
 	depends on WEXT_CORE
 
 config WEXT_SPY
-	bool "WEXT_SPY"
+	bool
 
 config WEXT_PRIV
-	bool "WEXT_PRIV"
+	bool
 
 config CFG80211
 	tristate "cfg80211 - wireless configuration API"

@@ -38,10 +38,6 @@ MODULE_DESCRIPTION("IPv4 packet filter");
 /*#define DEBUG_IP_FIREWALL*/
 /*#define DEBUG_ALLOW_ALL*/ /* Useful for remote debugging */
 /*#define DEBUG_IP_FIREWALL_USER*/
-#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
-unsigned char wan_name[IFNAMSIZ];
-EXPORT_SYMBOL_GPL(wan_name);
-#endif
 
 #ifdef DEBUG_IP_FIREWALL
 #define dprintf(format, args...) pr_info(format , ## args)
@@ -234,12 +230,10 @@ get_chainname_rulenum(const struct ipt_entry *s, const struct ipt_entry *e,
 	} else if (s == e) {
 		(*rulenum)++;
 
-
 		if (unconditional(s) &&
 		    strcmp(t->target.u.kernel.target->name,
 			   XT_STANDARD_TARGET) == 0 &&
 		   t->verdict < 0) {
-
 			/* Tail of chains: STANDARD target (return/policy) */
 			*comment = *chainname == hookname
 				? comments[NF_IP_TRACE_COMMENT_POLICY]
@@ -473,11 +467,9 @@ mark_source_chains(const struct xt_table_info *newinfo,
 			e->comefrom |= ((1 << hook) | (1 << NF_INET_NUMHOOKS));
 
 			/* Unconditional return/END. */
-
 			if ((unconditional(e) &&
 			     (strcmp(t->target.u.user.name,
 				     XT_STANDARD_TARGET) == 0) &&
-
 			     t->verdict < 0) || visited) {
 				unsigned int oldpos, size;
 
@@ -570,7 +562,8 @@ static void cleanup_match(struct xt_entry_match *m, struct net *net)
 	module_put(par.match->me);
 }
 
-static int check_match(struct xt_entry_match *m, struct xt_mtchk_param *par)
+static int
+check_match(struct xt_entry_match *m, struct xt_mtchk_param *par)
 {
 	const struct ipt_ip *ip = par->entryinfo;
 	int ret;
@@ -587,7 +580,8 @@ static int check_match(struct xt_entry_match *m, struct xt_mtchk_param *par)
 	return 0;
 }
 
-static int find_check_match(struct xt_entry_match *m, struct xt_mtchk_param *par)
+static int
+find_check_match(struct xt_entry_match *m, struct xt_mtchk_param *par)
 {
 	struct xt_match *match;
 	int ret;
@@ -1302,9 +1296,7 @@ do_add_counters(struct net *net, const void __user *user,
 	void *loc_cpu_entry;
 	struct ipt_entry *iter;
 	unsigned int addend;
-#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
-	struct xt_entry_target *f;
-#endif
+
 	paddc = xt_copy_counters_from_user(user, len, &tmp, compat);
 	if (IS_ERR(paddc))
 		return PTR_ERR(paddc);
@@ -1328,13 +1320,6 @@ do_add_counters(struct net *net, const void __user *user,
 	loc_cpu_entry = private->entries[curcpu];
 	addend = xt_write_recseq_begin();
 	xt_entry_foreach(iter, loc_cpu_entry, private->size) {
-#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
-		f=ipt_get_target(iter);
-		if(strcmp(f->u.kernel.target->name,"MASQUERADE")==0 && strlen(iter->ip.outiface)!=0) {
-			memset(wan_name,0,sizeof(wan_name));
-			memcpy(wan_name,iter->ip.outiface, strlen(iter->ip.outiface));
-		}
-#endif        
 		ADD_COUNTER(iter->counters, paddc[i].bcnt, paddc[i].pcnt);
 		++i;
 	}
@@ -1403,7 +1388,6 @@ compat_copy_entry_to_user(struct ipt_entry *e, void __user **dstptr,
 
 static int
 compat_find_calc_match(struct xt_entry_match *m,
-
 		       const struct ipt_ip *ip,
 		       unsigned int hookmask,
 		       int *size)
@@ -1476,7 +1460,6 @@ check_compat_entry_size_and_hooks(struct compat_ipt_entry *e,
 	j = 0;
 	xt_ematch_foreach(ematch, e) {
 		ret = compat_find_calc_match(ematch, &e->ip, e->comefrom,
-
 					     &off);
 		if (ret != 0)
 			goto release_matches;
@@ -1549,6 +1532,7 @@ compat_copy_entry_from_user(struct compat_ipt_entry *e, void **dstptr,
 		if ((unsigned char *)de - base < newinfo->underflow[h])
 			newinfo->underflow[h] -= origsize - *size;
 	}
+}
 
 static int
 translate_compat_table(struct net *net,
@@ -1586,11 +1570,9 @@ translate_compat_table(struct net *net,
 	ret = -EINVAL;
 	if (j != compatr->num_entries) {
 		duprintf("translate_compat_table: %u not %u entries\n",
-
 			 j, compatr->num_entries);
 		goto out_unlock;
 	}
-
 
 	ret = -ENOMEM;
 	newinfo = xt_alloc_table_info(size);
@@ -1640,7 +1622,6 @@ translate_compat_table(struct net *net,
 
 free_newinfo:
 	xt_free_table_info(newinfo);
-
 	return ret;
 out_unlock:
 	xt_compat_flush_offsets(AF_INET);
@@ -1664,7 +1645,7 @@ compat_do_replace(struct net *net, void __user *user, unsigned int len)
 
 	if (copy_from_user(&tmp, user, sizeof(tmp)) != 0)
 		return -EFAULT;
-	
+
 	/* overflow check */
 	if (tmp.size >= INT_MAX / num_possible_cpus())
 		return -ENOMEM;
@@ -2109,14 +2090,6 @@ static int __init ip_tables_init(void)
 		goto err5;
 
 	pr_info("(C) 2000-2006 Netfilter Core Team\n");
-#if defined (CONFIG_NAT_FCONE)
-        printk("Type=Fully Cone\n");
-#elif defined (CONFIG_NAT_RCONE)
-        printk("Type=Restricted Cone\n");
-#else
-        printk("Type=Linux\n");
-#endif
-    
 	return 0;
 
 err5:

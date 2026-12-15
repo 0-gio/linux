@@ -748,15 +748,6 @@ config I2C_XILINX
 	  This driver can also be built as a module.  If so, the module
 	  will be called xilinx_i2c.
 
-config I2C_MTK
-	tristate "MTK I2C Controller"
-	depends on I2C
-	default n
-
-config I2C_MANUAL_MODE
-	tristate "MTK I2C MANUAL MODE"
-	depends on I2C_MTK && (RALINK_MT7628 || RALINK_MT7621)
-
 config I2C_XLR
 	tristate "XLR I2C support"
 	depends on CPU_XLR

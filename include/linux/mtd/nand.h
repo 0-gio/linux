@@ -494,10 +494,6 @@ struct nand_chip {
 			int feature_addr, uint8_t *subfeature_para);
 	int (*onfi_get_features)(struct mtd_info *mtd, struct nand_chip *chip,
 			int feature_addr, uint8_t *subfeature_para);
-	#if defined (CONFIG_MTK_MTD_NAND)|| defined (CONFIG_MTD_ANY_RALINK)
-		int     (*read_page)(struct mtd_info *mtd, struct nand_chip *chip, u8 *buf, int page);
-		int     (*erase)(struct mtd_info *mtd, int page);
-	#endif
 
 	int chip_delay;
 	unsigned int options;
@@ -659,9 +655,6 @@ struct platform_nand_chip {
 	unsigned int options;
 	unsigned int bbt_options;
 	const char **part_probe_types;
-#if defined(CONFIG_SUPPORT_OPENWRT)
-	int (*chip_fixup)(struct mtd_info *mtd);
-#endif
 };
 
 /* Keep gcc happy */

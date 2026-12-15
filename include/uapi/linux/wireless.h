@@ -6,7 +6,7 @@
  * Authors :	Jean Tourrilhes - HPL - <jt@hpl.hp.com>
  * Copyright (c) 1997-2007 Jean Tourrilhes, All Rights Reserved.
  */
-/* Modifications were made by Linksys on or before Tue Jan  6 08:27:54 PST 2015 */
+
 #ifndef _UAPI_LINUX_WIRELESS_H
 #define _UAPI_LINUX_WIRELESS_H
 
@@ -550,7 +550,7 @@
 #define IW_SCAN_CAPA_TIME		0x40
 
 /* Max number of char in custom event - use multiple of them if needed */
-#define IW_CUSTOM_MAX		1024	/* In bytes */
+#define IW_CUSTOM_MAX		256	/* In bytes */
 
 /* Generic information element */
 #define IW_GENERIC_IE_MAX	1024

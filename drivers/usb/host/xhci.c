@@ -30,16 +30,6 @@
 
 #include "xhci.h"
 
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-#include <asm/uaccess.h>
-#include <linux/dma-mapping.h>
-#include <linux/platform_device.h>
-#include "mtk-phy.h"
-#include "xhci-mtk-scheduler.h"
-#include "xhci-mtk-power.h"
-#include "xhci-mtk.h"
-#endif
-
 #define DRIVER_AUTHOR "Sarah Sharp"
 #define DRIVER_DESC "'eXtensible' Host Controller (xHC) Driver"
 
@@ -47,18 +37,6 @@
 static int link_quirk;
 module_param(link_quirk, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(link_quirk, "Don't clear the chain bit on a link TRB");
-
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-long xhci_mtk_test_unlock_ioctl(struct file *file, unsigned int cmd, unsigned long arg);
-static struct file_operations xhci_mtk_test_fops = {
-	.owner =		THIS_MODULE,
-	.read =			xhci_mtk_test_read,
-	.write =		xhci_mtk_test_write,
-	.unlocked_ioctl =	xhci_mtk_test_unlock_ioctl,
-	.open =			xhci_mtk_test_open,
-	.release =		xhci_mtk_test_release,
-};
-#endif
 
 /* TODO: copied from ehci-hcd.c - can this be refactored? */
 /*
@@ -213,7 +191,7 @@ int xhci_reset(struct xhci_hcd *xhci)
 	return ret;
 }
 
-#if defined (CONFIG_PCI) && !defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
+#ifdef CONFIG_PCI
 static int xhci_free_msi(struct xhci_hcd *xhci)
 {
 	int i;
@@ -454,11 +432,6 @@ static void compliance_mode_recovery(unsigned long arg)
 			xhci_dbg(xhci, "Attempting compliance mode recovery\n");
 			hcd = xhci->shared_hcd;
 
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-			temp |= (1 << 31);
-			xhci_writel(xhci, temp, xhci->usb3_ports[i]);
-#endif
-
 			if (hcd->state == HC_STATE_SUSPENDED)
 				usb_hcd_resume_root_hub(hcd);
 
@@ -507,10 +480,6 @@ bool xhci_compliance_mode_recovery_timer_quirk_check(void)
 {
 	const char *dmi_product_name, *dmi_sys_vendor;
 
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	return true;
-#endif
-
 	dmi_product_name = dmi_get_system_info(DMI_PRODUCT_NAME);
 	dmi_sys_vendor = dmi_get_system_info(DMI_SYS_VENDOR);
 	if (!dmi_product_name || !dmi_sys_vendor)
@@ -554,11 +523,6 @@ int xhci_init(struct usb_hcd *hcd)
 	} else {
 		xhci_dbg(xhci, "xHCI doesn't need link TRB QUIRK\n");
 	}
-
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	mtk_xhci_scheduler_init();
-#endif
-
 	retval = xhci_mem_init(xhci, GFP_KERNEL);
 	xhci_dbg(xhci, "Finished xhci_init\n");
 
@@ -702,11 +666,7 @@ int xhci_run(struct usb_hcd *hcd)
 	xhci_dbg(xhci, "// Set the interrupt modulation register\n");
 	temp = xhci_readl(xhci, &xhci->ir_set->irq_control);
 	temp &= ~ER_IRQ_INTERVAL_MASK;
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	temp |= (u32) 16;
-#else
 	temp |= (u32) 160;
-#endif
 	xhci_writel(xhci, temp, &xhci->ir_set->irq_control);
 
 	/* Set the HCD state before we enable the irqs */
@@ -726,10 +686,6 @@ int xhci_run(struct usb_hcd *hcd)
 	if (xhci->quirks & XHCI_NEC_HOST)
 		xhci_queue_vendor_command(xhci, 0, 0, 0,
 				TRB_TYPE(TRB_NEC_GET_FW));
-
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	enableXhciAllPortPower(xhci);
-#endif
 
 	xhci_dbg(xhci, "Finished xhci_run for USB2 roothub\n");
 	return 0;
@@ -1643,13 +1599,6 @@ int xhci_drop_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 	u32 drop_flag;
 	u32 new_add_flags, new_drop_flags, new_slot_info;
 	int ret;
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-#if MTK_SCH_NEW
-	struct sch_ep *sch_ep = NULL;
-	int isTT;
-	int ep_type;
-#endif
-#endif
 
 	ret = xhci_check_args(hcd, udev, ep, 1, true, __func__);
 	if (ret <= 0)
@@ -1701,40 +1650,6 @@ int xhci_drop_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 
 	xhci_endpoint_zero(xhci, xhci->devs[udev->slot_id], ep);
 
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-#if MTK_SCH_NEW
-	slot_ctx = xhci_get_slot_ctx(xhci, xhci->devs[udev->slot_id]->out_ctx);
-	if ((slot_ctx->tt_info & 0xff) > 0) {
-		isTT = 1;
-	}
-	else {
-		isTT = 0;
-	}
-	if (usb_endpoint_xfer_int(&ep->desc)) {
-		ep_type = USB_EP_INT;
-	}
-	else if (usb_endpoint_xfer_isoc(&ep->desc)) {
-		ep_type = USB_EP_ISOC;
-	}
-	else if (usb_endpoint_xfer_bulk(&ep->desc)) {
-		ep_type = USB_EP_BULK;
-	}
-	else
-		ep_type = USB_EP_CONTROL;
-
-	sch_ep = mtk_xhci_scheduler_remove_ep(udev->speed, usb_endpoint_dir_in(&ep->desc)
-		, isTT, ep_type, (mtk_u32 *)ep);
-	if (sch_ep != NULL) {
-		kfree(sch_ep);
-	}
-	else {
-		xhci_dbg(xhci, "[MTK]Doesn't find ep_sch instance when removing endpoint\n");
-	}
-#else
-	mtk_xhci_scheduler_remove_ep(xhci, udev, ep);
-#endif
-#endif
-
 	xhci_dbg(xhci, "drop ep 0x%x, slot id %d, new drop flags = %#x, new add flags = %#x, new slot info = %#x\n",
 			(unsigned int) ep->desc.bEndpointAddress,
 			udev->slot_id,
@@ -1770,18 +1685,6 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 	u32 new_add_flags, new_drop_flags, new_slot_info;
 	struct xhci_virt_device *virt_dev;
 	int ret = 0;
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	struct xhci_ep_ctx *in_ep_ctx;
-#if MTK_SCH_NEW
-	struct sch_ep *sch_ep;
-	int isTT;
-	int ep_type;
-	int maxp = 0;
-	int burst = 0;
-	int mult = 0;
-	int interval;
-#endif
-#endif
 
 	ret = xhci_check_args(hcd, udev, ep, 1, true, __func__);
 	if (ret <= 0) {
@@ -1843,56 +1746,6 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 				__func__, ep->desc.bEndpointAddress);
 		return -ENOMEM;
 	}
-
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	in_ep_ctx = xhci_get_ep_ctx(xhci, in_ctx, ep_index);
-#if MTK_SCH_NEW
-	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->out_ctx);
-	if ((slot_ctx->tt_info & 0xff) > 0) {
-		isTT = 1;
-	}
-	else {
-		isTT = 0;
-	}
-	if (usb_endpoint_xfer_int(&ep->desc)) {
-		ep_type = USB_EP_INT;
-	}
-	else if (usb_endpoint_xfer_isoc(&ep->desc)) {
-		ep_type = USB_EP_ISOC;
-	}
-	else if (usb_endpoint_xfer_bulk(&ep->desc)) {
-		ep_type = USB_EP_BULK;
-	}
-	else
-		ep_type = USB_EP_CONTROL;
-
-	if (udev->speed == USB_SPEED_FULL || udev->speed == USB_SPEED_HIGH 
-		|| udev->speed == USB_SPEED_LOW) {
-		maxp = ep->desc.wMaxPacketSize & 0x7FF;
-		burst = ep->desc.wMaxPacketSize >> 11;
-		mult = 0;
-	}
-	else if (udev->speed == USB_SPEED_SUPER) {
-		maxp = ep->desc.wMaxPacketSize & 0x7FF;
-		burst = ep->ss_ep_comp.bMaxBurst;
-		mult = ep->ss_ep_comp.bmAttributes & 0x3;
-	}
-	interval = (1 << ((in_ep_ctx->ep_info >> 16) & 0xff));
-	sch_ep = kmalloc(sizeof(struct sch_ep), GFP_KERNEL);
-	if (mtk_xhci_scheduler_add_ep(udev->speed, usb_endpoint_dir_in(&ep->desc),
-		isTT, ep_type, maxp, interval, burst, mult, (mtk_u32 *)ep
-		, (mtk_u32 *)in_ep_ctx, sch_ep) != SCH_SUCCESS) {
-		xhci_err(xhci, "[MTK] not enough bandwidth\n");
-
-		return -ENOSPC;
-	}
-#else
-	if (mtk_xhci_scheduler_add_ep(xhci, udev, ep, in_ep_ctx) != SCH_SUCCESS) {
-		xhci_err(xhci, "[MTK] not enough bandwidth\n");
-		return -ENOSPC;
-	}
-#endif
-#endif
 
 	ctrl_ctx->add_flags |= cpu_to_le32(added_ctxs);
 	new_add_flags = le32_to_cpu(ctrl_ctx->add_flags);
@@ -4397,14 +4250,10 @@ static u16 xhci_call_host_update_timeout_for_endpoint(struct xhci_hcd *xhci,
 		u16 *timeout)
 {
 	if (state == USB3_LPM_U1) {
-#if !defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
 		if (xhci->quirks & XHCI_INTEL_HOST)
-#endif
 			return xhci_calculate_intel_u1_timeout(udev, desc);
 	} else {
-#if !defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
 		if (xhci->quirks & XHCI_INTEL_HOST)
-#endif
 			return xhci_calculate_intel_u2_timeout(udev, desc);
 	}
 
@@ -4846,9 +4695,7 @@ int xhci_gen_setup(struct usb_hcd *hcd, xhci_get_quirks_t get_quirks)
 	/* Accept arbitrarily long scatter-gather lists */
 	hcd->self.sg_tablesize = ~0;
 	/* XHCI controllers don't stop the ep queue on short packets :| */
-#if !defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
 	hcd->self.no_stop_on_short = 1;
-#endif
 
 	if (usb_hcd_is_primary_hcd(hcd)) {
 		xhci = kzalloc(sizeof(struct xhci_hcd), GFP_KERNEL);
@@ -4917,10 +4764,6 @@ int xhci_gen_setup(struct usb_hcd *hcd, xhci_get_quirks_t get_quirks)
 		goto error;
 	xhci_dbg(xhci, "Reset complete\n");
 
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	setInitialReg();
-#endif
-
 	temp = xhci_readl(xhci, &xhci->cap_regs->hcc_params);
 	if (HCC_64BIT_ADDR(temp)) {
 		xhci_dbg(xhci, "Enabling 64-bit DMA addresses.\n");
@@ -4945,16 +4788,9 @@ MODULE_DESCRIPTION(DRIVER_DESC);
 MODULE_AUTHOR(DRIVER_AUTHOR);
 MODULE_LICENSE("GPL");
 
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-static struct platform_device *xhci_platform_dev;
-#endif
-
 static int __init xhci_hcd_init(void)
 {
 	int retval;
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	struct platform_device *pPlatformDev;
-#endif
 
 	if (usb_disabled())
 		return -ENODEV;
@@ -4964,33 +4800,6 @@ static int __init xhci_hcd_init(void)
 		printk(KERN_DEBUG "Problem registering PCI driver.");
 		return retval;
 	}
-
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	retval = register_chrdev(XHCI_MTK_TEST_MAJOR, DEVICE_NAME, &xhci_mtk_test_fops);
-
-	u3phy_init();
-	if (u3phy_ops->u2_slew_rate_calibration) {
-		u3phy_ops->u2_slew_rate_calibration(u3phy);
-		u3phy_ops->u2_slew_rate_calibration(u3phy_p1);
-	}
-	else {
-		printk(KERN_ERR "WARN: PHY doesn't implement u2 slew rate calibration function\n");
-	}
-	u3phy_ops->init(u3phy);
-	reinitIP();
-
-
-	xhci_platform_dev = platform_device_alloc("xhci-hcd", -1);
-	pPlatformDev = xhci_platform_dev;
-	pPlatformDev->dev.coherent_dma_mask = 0xffffffff;
-	pPlatformDev->dev.dma_mask = &pPlatformDev->dev.coherent_dma_mask;
-
-	//retval = platform_device_register(pPlatformDev);
-	retval = platform_device_add(pPlatformDev);
-	if (retval < 0)
-		xhci_unregister_plat();
-#endif
-
 	retval = xhci_register_plat();
 	if (retval < 0) {
 		printk(KERN_DEBUG "Problem registering platform driver.");
@@ -5024,9 +4833,6 @@ module_init(xhci_hcd_init);
 static void __exit xhci_hcd_cleanup(void)
 {
 	xhci_unregister_pci();
-#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
-	platform_device_unregister(xhci_platform_dev);
-#endif
 	xhci_unregister_plat();
 }
 module_exit(xhci_hcd_cleanup);

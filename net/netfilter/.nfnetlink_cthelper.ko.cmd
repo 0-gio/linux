@@ -1,1 +1,0 @@
-cmd_net/netfilter/nfnetlink_cthelper.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/jekyll/output/production/ipcentral/publication/src/linux/extracted/linux-3.10.108/scripts/module-common.lds --build-id  -o net/netfilter/nfnetlink_cthelper.ko net/netfilter/nfnetlink_cthelper.o net/netfilter/nfnetlink_cthelper.mod.o

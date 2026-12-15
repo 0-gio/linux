@@ -1,1 +1,0 @@
-cmd_drivers/char/hs_dma_test.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/jekyll/output/production/ipcentral/publication/src/linux/extracted/linux-3.10.108/scripts/module-common.lds --build-id  -o drivers/char/hs_dma_test.ko drivers/char/hs_dma_test.o drivers/char/hs_dma_test.mod.o

@@ -51,15 +51,7 @@
 #include <net/netfilter/nf_nat_core.h>
 #include <net/netfilter/nf_nat_helper.h>
 
-#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-#include "../nat/hw_nat/ra_nat.h"
-#endif
-
 #define NF_CONNTRACK_VERSION	"0.5.0"
-
-#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
-extern char wan_name[IFNAMSIZ];
-#endif
 
 int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				      enum nf_nat_manip_type manip,
@@ -89,26 +81,16 @@ EXPORT_SYMBOL_GPL(nf_conntrack_hash_rnd);
 
 static u32 hash_conntrack_raw(const struct nf_conntrack_tuple *tuple, u16 zone)
 {
+	unsigned int n;
+
 	/* The direction must be ignored, so we hash everything up to the
 	 * destination ports (which is a multiple of 4) and treat the last
 	 * three bytes manually.
 	 */
-#if defined (CONFIG_NAT_FCONE) /* Full Cone */
-        return jhash((void *)tuple->dst.u3.all, sizeof(tuple->dst.u3.all),
-                    (tuple->dst.u.all << 16) | tuple->dst.protonum); //dst ip & port & protocol
-#elif defined (CONFIG_NAT_RCONE) /* Restricted Cone */
-	unsigned int n;
-        n = jhash((void *)tuple->src.u3.all, sizeof(tuple->src.u3.all), //src ip
-                   (tuple->src.l3num << 16));
-        return jhash((void *)tuple->dst.u3.all, sizeof(tuple->dst.u3.all), //dst ip & dst port
-                  (tuple->dst.u.all << 16) | tuple->dst.protonum | n);
-#else
-	unsigned int n;
 	n = (sizeof(tuple->src) + sizeof(tuple->dst.u3)) / sizeof(u32);
 	return jhash2((u32 *)tuple, n, zone ^ nf_conntrack_hash_rnd ^
 		      (((__force __u16)tuple->dst.u.all << 16) |
 		      tuple->dst.protonum));
-#endif
 }
 
 static u32 __hash_bucket(u32 hash, unsigned int size)
@@ -241,14 +223,7 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	 * before connection is in the list, so we need to clean here,
 	 * too. */
 	nf_ct_remove_expectations(ct);
-#if defined(CONFIG_SUPPORT_OPENWRT)
-#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
-	if(ct->layer7.app_proto)
-		kfree(ct->layer7.app_proto);
-	if(ct->layer7.app_data)
-		kfree(ct->layer7.app_data);
-#endif
-#endif
+
 	/* We overload first tuple to link into unconfirmed or dying list.*/
 	BUG_ON(hlist_nulls_unhashed(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode));
 	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
@@ -335,94 +310,6 @@ static void death_by_timeout(unsigned long ul_conntrack)
 	nf_ct_delete_from_lists(ct);
 	nf_ct_put(ct);
 }
-
-
-/* Added by Steven Liu */
-#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
-static struct nf_conntrack_tuple_hash *
-____nf_cone_conntrack_find(struct net *net, u16 zone,
-		      const struct nf_conntrack_tuple *tuple, u32 hash)
-{
-	struct nf_conntrack_tuple_hash *h;
-	struct hlist_nulls_node *n;
-	unsigned int bucket = hash_bucket(hash, net);
-
-	/* Disable BHs the entire time since we normally need to disable them
-	 * at least once for the stats anyway.
-	 */
-	local_bh_disable();
-begin:
-	hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[bucket], hnnode) {
-		if (nf_ct_cone_tuple_equal(tuple, &h->tuple) &&
-		    nf_ct_zone(nf_ct_tuplehash_to_ctrack(h)) == zone) {
-			NF_CT_STAT_INC(net, found);
-			local_bh_enable();
-			return h;
-		}
-		NF_CT_STAT_INC(net, searched);
-	}
-	/*
-	 * if the nulls value we got at the end of this lookup is
-	 * not the expected one, we must restart lookup.
-	 * We probably met an item that was moved to another chain.
-	 */
-	if (get_nulls_value(n) != bucket) {
-		NF_CT_STAT_INC(net, search_restart);
-		goto begin;
-	}
-	local_bh_enable();
-
-	return NULL;
-}
-
-struct nf_conntrack_tuple_hash *
-__nf_cone_conntrack_find(struct net *net, u16 zone,
-		    const struct nf_conntrack_tuple *tuple)
-{
-	return ____nf_cone_conntrack_find(net, zone, tuple,
-				     hash_conntrack_raw(tuple, zone));
-}
-EXPORT_SYMBOL_GPL(__nf_cone_conntrack_find);
-
-/* Find a connection corresponding to a tuple. */
-static struct nf_conntrack_tuple_hash *
-__nf_cone_conntrack_find_get(struct net *net, u16 zone,
-			const struct nf_conntrack_tuple *tuple, u32 hash)
-{
-	struct nf_conntrack_tuple_hash *h;
-	struct nf_conn *ct;
-
-	rcu_read_lock();
-begin:
-	h = ____nf_cone_conntrack_find(net, zone, tuple, hash);
-	if (h) {
-		ct = nf_ct_tuplehash_to_ctrack(h);
-		if (unlikely(nf_ct_is_dying(ct) ||
-			     !atomic_inc_not_zero(&ct->ct_general.use)))
-			h = NULL;
-		else {
-			if (unlikely(!nf_ct_cone_tuple_equal(tuple, &h->tuple) ||
-				     nf_ct_zone(ct) != zone)) {
-				nf_ct_put(ct);
-				goto begin;
-			}
-		}
-	}
-	rcu_read_unlock();
-
-	return h;
-}
-
-struct nf_conntrack_tuple_hash *
-nf_cone_conntrack_find_get(struct net *net, u16 zone,
-		      const struct nf_conntrack_tuple *tuple)
-{
-	return __nf_cone_conntrack_find_get(net, zone, tuple,
-				       hash_conntrack_raw(tuple, zone));
-}
-EXPORT_SYMBOL_GPL(nf_cone_conntrack_find_get);
-
-#endif
 
 static inline bool
 nf_ct_key_equal(struct nf_conntrack_tuple_hash *h,
@@ -1015,71 +902,8 @@ resolve_normal_ct(struct net *net, struct nf_conn *tmpl,
 	}
 
 	/* look for tuple match */
-#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
-        /*
-         * Based on NAT treatments of UDP in RFC3489:
-         *
-         * 1)Full Cone: A full cone NAT is one where all requests from the
-         * same internal IP address and port are mapped to the same external
-         * IP address and port.  Furthermore, any external host can send a
-         * packet to the internal host, by sending a packet to the mapped
-         * external address.
-         *
-         * 2)Restricted Cone: A restricted cone NAT is one where all requests
-         * from the same internal IP address and port are mapped to the same
-         * external IP address and port.  Unlike a full cone NAT, an external
-         * host (with IP address X) can send a packet to the internal host
-         * only if the internal host had previously sent a packet to IP
-         * address X.
-         *
-         * 3)Port Restricted Cone: A port restricted cone NAT is like a
-         * restricted cone NAT, but the restriction includes port numbers.
-         * Specifically, an external host can send a packet, with source IP
-         * address X and source port P, to the internal host only if the
-         * internal host had previously sent a packet to IP address X and
-         * port P.
-         *
-         * 4)Symmetric: A symmetric NAT is one where all requests from the
-         * same internal IP address and port, to a specific destination IP
-         * address and port, are mapped to the same external IP address and
-         * port.  If the same host sends a packet with the same source
-         * address and port, but to a different destination, a different
-         * mapping is used.  Furthermore, only the external host that
-         * receives a packet can send a UDP packet back to the internal host.
-         *
-         *
-         *
-	 *
-         *
-         * Original Linux NAT type is hybrid 'port restricted cone' and
-         * 'symmetric'. XBOX certificate recommands NAT type is 'fully cone'
-         * or 'restricted cone', so i patch the linux kernel to support
-         * this feature
-         * Tradition scenario from LAN->WAN:
-         *
-         *        (LAN)     (WAN)
-         * Client------>AP---------> Server
-         * -------------> (I)
-         *              -------------->(II)
-         *              <--------------(III)
-         * <------------- (IV)
-         *
-         */
-        /* CASE III */
-
-	hash = hash_conntrack_raw(&tuple, zone);
-        if( (skb->dev!=NULL) && (strcmp(skb->dev->name, wan_name)==0) &&
-            (l4proto->l4proto == IPPROTO_UDP) ) {
-	    h = __nf_cone_conntrack_find_get(net, zone, &tuple, hash);
-        }else{ /* CASE I.II.IV */
-	    h = __nf_conntrack_find_get(net, zone, &tuple, hash);
-        }
-#else //CONFIG_NAT_LINUX
-	/* look for tuple match */
 	hash = hash_conntrack_raw(&tuple, zone);
 	h = __nf_conntrack_find_get(net, zone, &tuple, hash);
-#endif
-
 	if (!h) {
 		h = init_conntrack(net, tmpl, &tuple, l3proto, l4proto,
 				   skb, dataoff, hash);
@@ -1120,9 +944,6 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 		struct sk_buff *skb)
 {
 	struct nf_conn *ct, *tmpl = NULL;
-#if defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-	struct nf_conn_help *help;
-#endif
 	enum ip_conntrack_info ctinfo;
 	struct nf_conntrack_l3proto *l3proto;
 	struct nf_conntrack_l4proto *l4proto;
@@ -1207,18 +1028,6 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 		ret = -ret;
 		goto out;
 	}
-
-#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-        help = nfct_help(ct);
-        if (help && help->helper) {
-            if( IS_SPACE_AVAILABLED(skb) &&
-                    ((FOE_MAGIC_TAG(skb) == FOE_MAGIC_PCI) ||
-                     (FOE_MAGIC_TAG(skb) == FOE_MAGIC_WLAN) ||
-                     (FOE_MAGIC_TAG(skb) == FOE_MAGIC_GE))){
-                    FOE_ALG(skb)=1;
-            }
-        }
-#endif
 
 	if (set_reply && !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		nf_conntrack_event_cache(IPCT_REPLY, ct);
