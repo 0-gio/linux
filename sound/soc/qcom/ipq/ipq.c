@@ -32,30 +32,78 @@
 #include <linux/pinctrl/consumer.h>
 #include "ipq-adss.h"
 
-SND_SOC_DAILINK_DEFS(i2s,
-	DAILINK_COMP_ARRAY(COMP_CPU("qca-i2s-dai")),
-	DAILINK_COMP_ARRAY(COMP_CODEC("qca_codec.0-0012", "qca-i2s-codec-dai")),
-	DAILINK_COMP_ARRAY(COMP_PLATFORM("7709000.qca-pcm-i2s")));
-
-SND_SOC_DAILINK_DEFS(tdm,
-	DAILINK_COMP_ARRAY(COMP_CPU("qca-tdm-dai")),
-	DAILINK_COMP_ARRAY(COMP_CODEC("qca_codec.0-0012", "qca-tdm-codec-dai")),
-	DAILINK_COMP_ARRAY(COMP_PLATFORM("7709000.qca-pcm-tdm")));
+static struct snd_soc_dai_link ipq4019_snd_dai[] = {
+	{
+		.name		= "IPQ Media1",
+		.stream_name	= "I2S",
+		.cpu_dai_name	= "qca-i2s-dai",
+		.platform_name	= "7709000.qca-pcm-i2s",
+		.codec_dai_name	= "qca-i2s-codec-dai",
+		.codec_name	= "qca_codec.0-0012",
+		.dai_fmt = (SND_SOC_DAIFMT_I2S |
+				SND_SOC_DAIFMT_NB_NF |
+				SND_SOC_DAIFMT_CBS_CFS),
+	},
+	{
+		.name		= "IPQ Media2",
+		.stream_name	= "TDM",
+		.cpu_dai_name	= "qca-tdm-dai",
+		.platform_name	= "7709000.qca-pcm-tdm",
+		.codec_dai_name	= "qca-tdm-codec-dai",
+		.codec_name	= "qca_codec.0-0012",
+	},
+	{
+		.name		= "IPQ Media3",
+		.stream_name	= "I2S1",
+		.cpu_dai_name	= "qca-i2s1-dai",
+		.platform_name	= "770b000.qca-pcm-i2s1",
+		.codec_dai_name	= "qca-i2s1-codec-dai",
+		.codec_name	= "qca_codec.0-0012",
+	},
+	{
+		.name		= "IPQ Media4",
+		.stream_name	= "I2S2",
+		.cpu_dai_name	= "qca-i2s2-dai",
+		.platform_name	= "770d000.qca-pcm-i2s2",
+		.codec_dai_name	= "qca-i2s2-codec-dai",
+		.codec_name	= "qca_codec.0-0012",
+	},
+	{
+		.name           = "IPQ Media5",
+		.stream_name    = "SPDIF",
+		.cpu_dai_name	= "qca-spdif-dai",
+		.platform_name  = "7707000.qca-pcm-spdif",
+		.codec_dai_name = "qca-spdif-codec-dai",
+		.codec_name	= "qca_codec.0-0012",
+	},
+};
 
 static struct snd_soc_dai_link ipq8074_snd_dai[] = {
 	{
 		.name		= "IPQ Media1",
 		.stream_name	= "I2S",
+		.cpu_dai_name	= "qca-i2s-dai",
+		.platform_name	= "7709000.qca-pcm-i2s",
+		.codec_dai_name	= "qca-i2s-codec-dai",
+		.codec_name	= "qca_codec.0-0012",
 		.dai_fmt = (SND_SOC_DAIFMT_I2S |
 				SND_SOC_DAIFMT_NB_NF |
 				SND_SOC_DAIFMT_CBS_CFS),
-		SND_SOC_DAILINK_REG(i2s),
 	},
 	{
 		.name		= "IPQ Media2",
 		.stream_name	= "TDM",
-		SND_SOC_DAILINK_REG(tdm),
+		.cpu_dai_name	= "qca-tdm-dai",
+		.platform_name	= "7709000.qca-pcm-tdm",
+		.codec_dai_name	= "qca-tdm-codec-dai",
+		.codec_name	= "qca_codec.0-0012",
 	},
+};
+
+static struct snd_soc_card snd_soc_card_ipq4019 = {
+	.name		= "ipq4019_snd_card",
+	.dai_link	= ipq4019_snd_dai,
+	.num_links	= ARRAY_SIZE(ipq4019_snd_dai),
 };
 
 static struct snd_soc_card snd_soc_card_ipq8074 = {
@@ -65,6 +113,7 @@ static struct snd_soc_card snd_soc_card_ipq8074 = {
 };
 
 static const struct of_device_id ipq_audio_id_table[] = {
+	{ .compatible = "qca,ipq4019-audio", .data = &snd_soc_card_ipq4019 },
 	{ .compatible = "qca,ipq8074-audio", .data = &snd_soc_card_ipq8074 },
 	{},
 };

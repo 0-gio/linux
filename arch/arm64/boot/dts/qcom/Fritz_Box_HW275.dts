@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
 /dts-v1/;
-
-#include "ipq5018.dtsi"
-#include "ipq5018-avm-common.dtsi"
+/*
+ * Copyright (c) 2017, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+#include "qcom-ipq5018.dtsi"
+#include "qcom-ipq5018-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
 	model = "AVM FRITZ!Powerline 1240 AX";
@@ -16,16 +29,15 @@
 	MP_256;
 	/delete-property/ MP_512;
 
-	avm-portinfo {
-		p1 {
-			ifname = "eth0";
-			case_label = "LAN1";
-			description = "qca8337_1G_p3";
+	avm_netdev_map {
+		compatible = "avm,port_netdev";
+		plcport;
+
+		lan1 {
+			netdev = "eth0";
 		};
-		p2 {
-			ifname = "eth1";
-			case_label = "LAN2";
-			description = "qca8337_1G_p2";
+		lan2 {
+			netdev = "eth1";
 		};
 	};
 
@@ -103,26 +115,12 @@
 			status = "ok";
 			pinctrl-0 = <&mdio1_pins>;
 			pinctrl-names = "default";
-			/* The PHY and PLC reset signals get inverted, the PHYs
-			 * and PLC actually have an active-low reset.
-			 *
-			 * The PLC reset is specified here for the reset during
-			 * boot.
-			 */
-			phy-reset-gpio = <&tlmm 16 GPIO_ACTIVE_HIGH &tlmm 17 GPIO_ACTIVE_HIGH>;
-			avm,clk_div = <256>;
+			phy-reset-gpio = <&tlmm 16 1>;
+			avm,speed_div = <0xF>;
+			avm,phy-early-reset;
 
 			ethernet-phy@0 {
 				reg = <8>;
-				/* The PLC reset signal gets inverted, the PLC
-				 * chip actually has an active-low reset.
-				 *
-				 * This reset is specified for a reset during
-				 * runtime.
-				 */
-				reset-gpio = <&tlmm 17 GPIO_ACTIVE_HIGH>;
-				reset-assert-us = <100000>;
-				reset-deassert-us = <100000>;
 			};
 
 			ethernet-phy@1 {
@@ -192,6 +190,10 @@
 					};
 				};
 			};
+		};
+
+		qcom_q6v5_wcss@CD00000 {
+			memory-region = <&q6_region>, <&q6_etr_region>;
 		};
 
 		nss-common {
@@ -349,8 +351,16 @@
 		};
 	};
 
-/*
-	phy_pins: phy_pins {
+	avm_plc_pins: avm_plc_pins {
+		plc_reset {
+			pins = "gpio17";
+			function = "gpio";
+			drive-strength = <8>;
+			output-low;
+		};
+	};
+
+	/*phy_pins: phy_pins {
 		phy_reset {
 			pins = "gpio16";
 			function = "gpio";
@@ -358,8 +368,7 @@
 			bias-pull-up;
 			output-low;
 		};
-	};
-*/
+	};*/
 
 };
 
@@ -405,7 +414,6 @@
 	status = "ok";
 };
 
-/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -413,10 +421,9 @@
 &qgic_msi_1 {
 	status = "ok";
 };
-*/
 
-&q6v5_wcss {
-	memory-region = <&q6_region>, <&q6_etr_region>;
+&qcom_q6v5_wcss {
+	qcom,nosecure;
 	/* IPQ5018 */
 	q6v5_wcss_userpd1 {
 		m3_firmware = "IPQ5018/m3_fw.mdt";
@@ -438,11 +445,11 @@
 		qca,auto-restart;
 		qca,int_radio;
 	};
+
 };
 
 &wifi0 {
 	/* IPQ5018 */
-	mem-region = <&q6_region>;
 	qcom,tgt-mem-mode = <2>;
 	qcom,board_id = <0x24>;
 	qcom,bdf-addr = <0x4ba00000 0x4ba00000 0x4ba00000 0x0 0x0>;

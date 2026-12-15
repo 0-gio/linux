@@ -1,6 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2012-2014, 2016-2018 The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/slab.h>
@@ -72,6 +79,7 @@ static void diag_hsic_read_complete(void *ctxt, char *buf, int len,
 fail:
 	diagmem_free(driver, buf, ch->mempool);
 	queue_work(ch->hsic_wq, &ch->read_work);
+	return;
 }
 
 static void diag_hsic_write_complete(void *ctxt, char *buf, int len,
@@ -88,6 +96,7 @@ static void diag_hsic_write_complete(void *ctxt, char *buf, int len,
 
 	ch = &diag_hsic[index];
 	diag_remote_dev_write_done(ch->dev_id, buf, actual_size, ch->id);
+	return;
 }
 
 static int diag_hsic_suspend(void *ctxt)
@@ -166,7 +175,7 @@ static int hsic_open(int id)
 
 	err = diag_bridge_open(ch->id, &diag_hsic_ops[ch->id]);
 	if (err) {
-		pr_err("diag: Unable to open HSIC channel %d, err: %d\n",
+		pr_err("diag: Unable to open HSIC channel %d, err: %d",
 		       ch->id, err);
 		return err;
 	}
@@ -249,7 +258,7 @@ static void hsic_read_work_fn(struct work_struct *work)
 		}
 	} while (buf);
 
-	/* Read from the HSIC channel continuously if the channel is present */
+	/* Read from the HSIC channel continously if the channel is present */
 	if (!err)
 		queue_work(ch->hsic_wq, &ch->read_work);
 }
@@ -318,6 +327,7 @@ static struct platform_driver msm_hsic_ch_driver = {
 	.remove = diag_hsic_remove,
 	.driver = {
 		   .name = "diag_bridge",
+		   .owner = THIS_MODULE,
 		   .pm   = &diagfwd_hsic_dev_pm_ops,
 		   },
 };
@@ -387,7 +397,7 @@ static struct diag_remote_dev_ops diag_hsic_fwd_ops = {
 	.remote_proc_check = NULL,
 };
 
-int diag_hsic_init(void)
+int diag_hsic_init()
 {
 	int i;
 	int err = 0;
@@ -400,8 +410,8 @@ int diag_hsic_init(void)
 		INIT_WORK(&(ch->read_work), hsic_read_work_fn);
 		INIT_WORK(&(ch->open_work), hsic_open_work_fn);
 		INIT_WORK(&(ch->close_work), hsic_close_work_fn);
-		strlcpy(wq_name, "DIAG_HSIC_", sizeof(wq_name));
-		strlcat(wq_name, ch->name, sizeof(wq_name));
+		strlcpy(wq_name, "DIAG_HSIC_", DIAG_HSIC_STRING_SZ);
+		strlcat(wq_name, ch->name, sizeof(ch->name));
 		ch->hsic_wq = create_singlethread_workqueue(wq_name);
 		if (!ch->hsic_wq)
 			goto fail;
@@ -426,7 +436,7 @@ fail:
 	return -ENOMEM;
 }
 
-void diag_hsic_exit(void)
+void diag_hsic_exit()
 {
 	int i;
 	struct diag_hsic_info *ch = NULL;

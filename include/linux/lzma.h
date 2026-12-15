@@ -1,5 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-
 #ifndef __LZMA_H__
 #define __LZMA_H__
 

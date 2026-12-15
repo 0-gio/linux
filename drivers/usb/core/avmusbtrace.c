@@ -74,7 +74,8 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 		return;
 	}
 
-	skb->tstamp = ktime_get_clocktai_ns();
+	do_gettimeofday (&tv);
+	skb->tstamp = ktime_set (tv.tv_sec, tv.tv_usec * NSEC_PER_USEC);
 	usb_hdr = (struct pcap_usb_hdr_189 *) skb_put(skb, sizeof(*usb_hdr));
 
 	usb_hdr->id = (unsigned long)urb;

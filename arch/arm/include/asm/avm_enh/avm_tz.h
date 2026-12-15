@@ -4,21 +4,19 @@
 #define _AVM_TZ_H
 
 #include "avm_smc_ids.h"
-#include <linux/types.h>
 
 /*
  * AVM TrustZone feature detection: Use these macros and this function to detect
  * at runtime which TrustZone features are supported by the TZ currently in use.
  */
 
-#define AVM_TZ_IS_AVM_TZ                BIT(0)
-#define AVM_TZ_FEAT_FIQ                 BIT(1)
-#define AVM_TZ_FEAT_FIQ_PREEMPT         BIT(2)
-#define AVM_TZ_FEAT_SECURE_WDT          BIT(3)
-#define AVM_TZ_FEAT_ATF_LAST_LOG        BIT(4)
-#define AVM_TZ_FEAT_NO_SEC_WDT_ENABLED  BIT(5)
-#define AVM_TZ_FEAT_IPSEC_XPU_ENABLED   BIT(6)
-#define AVM_TZ_FEAT_LPM_NOC_XPU_ENABLED BIT(7)
+#define AVM_TZ_IS_AVM_TZ               BIT(0)
+#define AVM_TZ_FEAT_FIQ                BIT(1)
+#define AVM_TZ_FEAT_FIQ_PREEMPT        BIT(2)
+#define AVM_TZ_FEAT_SECURE_WDT         BIT(3)
+#define AVM_TZ_FEAT_ATF_LAST_LOG       BIT(4)
+#define AVM_TZ_FEAT_NO_SEC_WDT_ENABLED BIT(5)
+#define AVM_TZ_FEAT_IPSEC_XPU_ENABLED  BIT(6)
 
 #ifndef CONFIG_AVM_TZ_EXTENSIONS
 static inline uint64_t avm_tz_supported_features(void)
@@ -29,9 +27,15 @@ static inline bool avm_get_tz_version(char *buffer, size_t size)
 {
 	return false;
 };
+static inline int avm_tz_version_compare(const char *version1,
+						const char *version2)
+{
+	return 0;
+};
 #else
 uint64_t avm_tz_supported_features(void);
 bool avm_get_tz_version(char *buffer, size_t size);
+int avm_tz_version_compare(const char *version1);
 #endif
 
 /*

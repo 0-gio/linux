@@ -1,12 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
- *	Rate limiting for flooding
- *	Linux ethernet bridge
- *
- * 	Copyright (C) 2024 AVM GmbH (www.avm.de)
- *
- *	Authors:
- *	Thomas Martitz <tmartitz-oss@avm.de>
+ * Linux ethernet bridge, flood rate limiting
+ * 
+ * Copyright (c) 2016 AVM GmbH (www.avm.de)
+ * Author: Thomas Martitz (t.martitz@avm.de)
+ *  
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version
+ * 2 of the License, or (at your option) any later version.
  */
 
 #include <linux/module.h>
@@ -18,7 +19,7 @@
 
 #include "br_private.h"
 
-#define RECOVER_TICK (HZ / 4)
+#define RECOVER_TICK (HZ/4)
 
 /* Simple, credit based rate limiter
  *
@@ -30,17 +31,16 @@
  *
  * Once a packet is forwarded on the flood path, one credit is taken away and
  * the recovery timer is started. After HZ/4 the credit is balanced again.
- *
+ * 
  * Now if a Packet storm commences (caused by loop): A single packet is
- * forwarded on one port (starting the recovery timer) and immediately
- * received on another bridge port, and forwarded again (and so on). Each
- * received packet takes one credit but the packet rate is too high for the
- * recovery timer to balance the credit. Once the credit reaches zero, the
- * packet is simply dropped which immediately stops the packet storm.
+ * forwarded one one port (starting the recovery timer) and immediately received
+ * on another bridge port, and forwarded again (and so on). Each received packet
+ * takes one credit but the packet rate is too high for the recovery timer to balance
+ * the credit. Once the credit reaches zero, the packet is simly dropped which
+ * immediately stops the packet storm.
  *
- * For example, if the packet rate during the storm is 2 packet/ms:
- * The first packet starts the recovery timer. The balance after each
- * timer interval:
+ * In an approximation, assuming the packet rate during the storm is 2 packet/ms:
+ * The first packet starts the recovery timer. The balance after each timer interval:
  * 0.00s: ~2000
  * 0.25s: ~1500 + 250
  * 0.50s: ~1250 + 250
@@ -51,21 +51,18 @@
  * 1.75s:    ~0 + 250
  * 2.00s:    ~0 + 250
  *
- * Once the credit becomes zero, the effective packet rate is equal to the
- * recovery rate. After the storm ends, it takes ~8s to fully balance the
- * packet credits.
+ * Once the credit becomes zero, the effective packet rate is equal to the recovery rate.
+ * After the storm ends, it takes ~8s to fully balance the packet credits.
  */
 
-static void br_flood_rl_timer(struct timer_list *t)
+static void br_flood_rl_timer(unsigned long data)
 {
-	struct net_bridge *br = from_timer(br, t, avm_flood_rl_timer);
+	struct net_bridge *br = (struct net_bridge *) data;
 
-	unsigned long tdiff = jiffies - br->avm_flood_last_tick;
 	int curr = atomic_read(&br->avm_flood_credits);
 	int diff = br->avm_flood_credits_max - curr;
-	int rate = br->avm_flood_credits_recov_rate * tdiff / HZ;
+	int rate = br->avm_flood_credits_recov_rate * RECOVER_TICK / HZ;
 
-	br->avm_flood_last_tick = jiffies;
 	/* Reaching the maximum suspends the timer */
 	if (diff > rate)
 		mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
@@ -73,9 +70,7 @@ static void br_flood_rl_timer(struct timer_list *t)
 	atomic_add(min(rate, diff), &br->avm_flood_credits);
 }
 
-unsigned int br_flood_rl(struct net_bridge *br,
-			 struct sk_buff *skb,
-			 struct net_device *src_dev)
+unsigned int br_flood_rl(struct net_bridge *br, struct sk_buff *skb, struct net_device *src_dev)
 {
 	int flood;
 
@@ -84,8 +79,7 @@ unsigned int br_flood_rl(struct net_bridge *br,
 		return 1;
 
 	/* Packets are dropped once all credits are consumed
-	 * but the timer must be running regardless.
-	 */
+	 * but the timer must be running regardless. */
 	flood = atomic_dec_if_positive(&br->avm_flood_credits) > 0;
 
 	if (!timer_pending(&br->avm_flood_rl_timer))
@@ -95,31 +89,29 @@ unsigned int br_flood_rl(struct net_bridge *br,
 }
 
 static int br_flood_rl_dev_event(struct notifier_block *nb,
-				 unsigned long event,
-				 void *ptr)
+					unsigned long event,
+					void *netdev)
 {
 	struct net_bridge *br;
-	struct net_device *dev;
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0)
+	struct net_device *dev = (struct net_device *)netdev;
+#else
+	struct net_device *dev = netdev_notifier_info_to_dev((const struct netdev_notifier_info *)netdev);
+#endif
 	/* not a bridge device? */
-	dev = netdev_notifier_info_to_dev(ptr);
-	if (!netif_is_bridge_master(dev))
+	if ((dev->priv_flags & IFF_EBRIDGE) == 0)
 		return NOTIFY_DONE;
 
 	br = netdev_priv(dev);
 
 	/* Don't run timers for down bridges */
 	switch (event) {
-	case NETDEV_REGISTER:
-		timer_setup(&br->avm_flood_rl_timer, br_flood_rl_timer, TIMER_DEFERRABLE);
+		case NETDEV_UP:
+			mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
 		break;
-	case NETDEV_UP:
-		br->avm_flood_last_tick = jiffies;
-		mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
-		break;
-	case NETDEV_DOWN:
-		del_timer_sync(&br->avm_flood_rl_timer);
-		atomic_set(&br->avm_flood_credits, br->avm_flood_credits_max);
+		case NETDEV_DOWN:
+			del_timer(&br->avm_flood_rl_timer);
+			atomic_set(&br->avm_flood_credits, br->avm_flood_credits_max);
 		break;
 	}
 	return NOTIFY_DONE;
@@ -129,24 +121,28 @@ static struct notifier_block br_flood_rl_netdev_notifier = {
 	.notifier_call = br_flood_rl_dev_event,
 };
 
-int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
+ssize_t br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 {
 	if (v > INT_MAX)
 		return -EINVAL;
 
-	del_timer_sync(&br->avm_flood_rl_timer);
 	/* The maximum can be higher than the recovery rate. This allows for
-	 * higher, initial bursts. Zero disables the rate limiter.
-	 */
+	 * higher, initial bursts. Zero disables the rate limiter. */
 	br->avm_flood_credits_max = v;
 
-	if (v) {
-		br->avm_flood_last_tick = jiffies;
+	if (v)
 		mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
-	}
+	else
+		del_timer(&br->avm_flood_rl_timer);
 
-	br_notice(br, "Bridge flood ratelimiter new credits %d\n", (int) v);
 	return 0;
+}
+
+void br_flood_rl_setup(struct net_bridge *br)
+{
+	setup_timer(&br->avm_flood_rl_timer, br_flood_rl_timer, (unsigned long) br);
+	/* timer slack as an attempt to coalesce the timers of multiple bridges */
+	set_timer_slack(&br->avm_flood_rl_timer, RECOVER_TICK);
 }
 
 int __init br_flood_rl_init(void)
@@ -155,7 +151,7 @@ int __init br_flood_rl_init(void)
 
 	ret = register_netdevice_notifier(&br_flood_rl_netdev_notifier);
 
-	pr_notice("Bridge flood ratelimiter registered\n");
+	printk(KERN_NOTICE "Bridge broadcast ratelimiter registered\n");
 	return 0;
 }
 
