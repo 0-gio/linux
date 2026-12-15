@@ -1,4 +1,4 @@
-/* $Id: //depot/sw/releases/9.5.2/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/fsm.c#1 $
+/* $Id: fsm.c,v 1.14.6.4 2001/09/23 22:24:47 kai Exp $
  *
  * Finite state machine
  *
@@ -15,6 +15,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/slab.h>
 #include <linux/init.h>
 #include "hisax.h"
 

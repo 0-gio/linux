@@ -22,7 +22,7 @@
 
 /* Linux-specific socket ioctls */
 #define SIOCINQ		FIONREAD
-#define SIOCOUTQ	TIOCOUTQ
+#define SIOCOUTQ	TIOCOUTQ        /* output queue size (not sent + not acked) */
 
 /* Routing table calls. */
 #define SIOCADDRT	0x890B		/* add routing table entry	*/
@@ -83,6 +83,8 @@
 
 #define SIOCWANDEV	0x894A		/* get/set netdev parameters	*/
 
+#define SIOCOUTQNSD	0x894B		/* output queue size (not sent only) */
+
 /* ARP cache control calls. */
 		    /*  0x8950 - 0x8952  * obsolete calls, don't re-use */
 #define SIOCDARP	0x8953		/* delete ARP table entry	*/
@@ -126,10 +128,6 @@
 #define SIOCSHWTSTAMP   0x89b0
 
 /* Device private ioctl calls */
-/* added by yangxv for QoS */
-#define SIOCSIFPRIVFLAGS    0x89ba  /* set device priv_flags */
-#define SIOCGIFPRIVFLAGS    0x89bb  /* get device priv_flags */
-/* end added */
 
 /*
  *	These 16 ioctls are available to devices via the do_ioctl() device

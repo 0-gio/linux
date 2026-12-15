@@ -2,60 +2,8 @@
 #define __NF_CONNTRACK_SIP_H__
 #ifdef __KERNEL__
 
-/* 
- * brief	调试开关
- */
-#define SIP_ALG_DEBUG_MODE	0
-
-
-#if SIP_ALG_DEBUG_MODE
-#define SIP_ALG_DBG(x, args...)\
-	do\
-	{\
-		printk("%s():%d "x, __FUNCTION__, __LINE__, ##args);\
-		printk("\n"); \
-	}\
-	while(0) 
-#else
-#define SIP_ALG_DBG(x, args...)
-#endif /*SIP_ALG_DEBUG*/
-
-/* 
- * brief	Print tuple
- */
-#define SIP_ALG_DUMP_TPL(tp)	\
-SIP_ALG_DBG("------ src=%u.%u.%u.%u:%u  dst=%u.%u.%u.%u:%u\n",		\
-	NIPQUAD((tp)->src.u3.ip), ntohs((tp)->src.u.udp.port), 	\
-	NIPQUAD((tp)->dst.u3.ip), ntohs((tp)->dst.u.udp.port))
-
 #define SIP_PORT	5060
 #define SIP_TIMEOUT	3600
-
-/* 
- * brief	SIP 端口期待连接超时时间
- */
-#define SIP_EXPECT_SIGNALLING_TIMEOUT 	10
-/* 
- * brief	RTP 端口期待连接超时时间
- */
-#define SIP_EXPECT_MEIDA_TIMEOUT 	3*60
-
-#define MAX_SIP_INFO_NUM		100
-
-enum SIP_INFO_TYPE{
-	EXP_DST,
-	LOCAL	
-};
-
-struct sip_info 
-{
-	__be32 exp_dst_ip;
-	__be32 local_ip;
-	__be16 exp_dst_port;
-	__be16 local_port;
-	struct timer_list timeout;
-	struct list_head head;
-};
 
 struct nf_ct_sip_master {
 	unsigned int	register_cseq;
@@ -65,6 +13,8 @@ struct nf_ct_sip_master {
 enum sip_expectation_classes {
 	SIP_EXPECT_SIGNALLING,
 	SIP_EXPECT_AUDIO,
+	SIP_EXPECT_VIDEO,
+	SIP_EXPECT_IMAGE,
 	__SIP_EXPECT_MAX
 };
 #define SIP_EXPECT_MAX	(__SIP_EXPECT_MAX - 1)
@@ -85,10 +35,10 @@ struct sdp_media_type {
 struct sip_handler {
 	const char	*method;
 	unsigned int	len;
-	int		(*request)(struct sk_buff *skb,
+	int		(*request)(struct sk_buff *skb, unsigned int dataoff,
 				   const char **dptr, unsigned int *datalen,
 				   unsigned int cseq);
-	int		(*response)(struct sk_buff *skb,
+	int		(*response)(struct sk_buff *skb, unsigned int dataoff,
 				    const char **dptr, unsigned int *datalen,
 				    unsigned int cseq, unsigned int code);
 };
@@ -135,9 +85,11 @@ enum sip_header_types {
 	SIP_HDR_FROM,
 	SIP_HDR_TO,
 	SIP_HDR_CONTACT,
-	SIP_HDR_VIA,
+	SIP_HDR_VIA_UDP,
+	SIP_HDR_VIA_TCP,
 	SIP_HDR_EXPIRES,
 	SIP_HDR_CONTENT_LENGTH,
+	SIP_HDR_CALL_ID,
 };
 
 enum sdp_header_types {
@@ -151,33 +103,40 @@ enum sdp_header_types {
 };
 
 extern unsigned int (*nf_nat_sip_hook)(struct sk_buff *skb,
+				       unsigned int dataoff,
 				       const char **dptr,
 				       unsigned int *datalen);
+extern void (*nf_nat_sip_seq_adjust_hook)(struct sk_buff *skb, s16 off);
 extern unsigned int (*nf_nat_sip_expect_hook)(struct sk_buff *skb,
+					      unsigned int dataoff,
 					      const char **dptr,
 					      unsigned int *datalen,
 					      struct nf_conntrack_expect *exp,
 					      unsigned int matchoff,
 					      unsigned int matchlen);
 extern unsigned int (*nf_nat_sdp_addr_hook)(struct sk_buff *skb,
-					    const char **dptr,
 					    unsigned int dataoff,
+					    const char **dptr,
 					    unsigned int *datalen,
+					    unsigned int sdpoff,
 					    enum sdp_header_types type,
 					    enum sdp_header_types term,
 					    const union nf_inet_addr *addr);
 extern unsigned int (*nf_nat_sdp_port_hook)(struct sk_buff *skb,
+					    unsigned int dataoff,
 					    const char **dptr,
 					    unsigned int *datalen,
 					    unsigned int matchoff,
 					    unsigned int matchlen,
 					    u_int16_t port);
 extern unsigned int (*nf_nat_sdp_session_hook)(struct sk_buff *skb,
-					       const char **dptr,
 					       unsigned int dataoff,
+					       const char **dptr,
 					       unsigned int *datalen,
+					       unsigned int sdpoff,
 					       const union nf_inet_addr *addr);
 extern unsigned int (*nf_nat_sdp_media_hook)(struct sk_buff *skb,
+					     unsigned int dataoff,
 					     const char **dptr,
 					     unsigned int *datalen,
 					     struct nf_conntrack_expect *rtp_exp,
@@ -185,10 +144,6 @@ extern unsigned int (*nf_nat_sdp_media_hook)(struct sk_buff *skb,
 					     unsigned int mediaoff,
 					     unsigned int medialen,
 					     union nf_inet_addr *rtp_addr);
-extern unsigned int (*nf_nat_sip_response_expect_hook)(struct sk_buff *skb,
-				      const char **dptr,
-				      unsigned int *datalen,
-				      struct nf_conntrack_expect *exp);
 
 extern int ct_sip_parse_request(const struct nf_conn *ct,
 				const char *dptr, unsigned int datalen,
@@ -219,13 +174,6 @@ extern int ct_sip_get_sdp_header(const struct nf_conn *ct, const char *dptr,
 				 enum sdp_header_types type,
 				 enum sdp_header_types term,
 				 unsigned int *matchoff, unsigned int *matchlen);
-
-/*Han Jiayan@20130621 add*/
-extern int addSipInfo(__be32 dst_ip, __be16 dst_port,
-					__be32 local_ip, __be16 local_port, 
-					unsigned int expire);
-extern int map_addr_according_expectition(struct sk_buff *skb,
-			__be32 *addr, __be16 *port);
 
 #endif /* __KERNEL__ */
 #endif /* __NF_CONNTRACK_SIP_H__ */
