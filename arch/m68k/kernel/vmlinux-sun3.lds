@@ -12,7 +12,7 @@ SECTIONS
   . = 0xE002000;
   _text = .;			/* Text and read-only data */
   .text : {
-	HEAD_TEXT
+	*(.text.head)
 	TEXT_TEXT
 	SCHED_TEXT
 	LOCK_TEXT
@@ -33,7 +33,6 @@ SECTIONS
 	} :data
   /* End of data goes *here* so that freeing init code works properly. */
   _edata = .;
-  NOTES
 
   /* will be freed after init */
   . = ALIGN(PAGE_SIZE);	/* Init code and data */
@@ -77,6 +76,13 @@ __init_begin = .;
 
   _end = . ;
 
+  /* Sections to be discarded */
+  /DISCARD/ : {
+	EXIT_TEXT
+	EXIT_DATA
+	*(.exitcall.exit)
+	}
+
   .crap : {
 	/* Stabs debugging sections.  */
 	*(.stab)
@@ -89,6 +95,4 @@ __init_begin = .;
 	*(.note)
   }
 
-  /* Sections to be discarded */
-  DISCARDS
 }

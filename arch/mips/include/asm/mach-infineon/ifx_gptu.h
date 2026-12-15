@@ -98,9 +98,9 @@
 #define TIMER_FLAG_INT_SRC              0x0000
 #define TIMER_FLAG_EXT_SRC              0x1000
 
-#define IFX_GPTU_VER_MAJOR              2
-#define IFX_GPTU_VER_MID                0
-#define IFX_GPTU_VER_MINOR              1
+#define IFX_GPTU_VER_MAJOR              0
+#define IFX_GPTU_VER_MID                1
+#define IFX_GPTU_VER_MINOR              6
 
 /*!
   \addtogroup IFX_GPTU_STRUCT

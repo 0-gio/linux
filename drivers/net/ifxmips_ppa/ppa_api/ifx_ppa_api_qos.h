@@ -55,7 +55,6 @@
  * ####################################
  */
 #ifdef CONFIG_IFX_PPA_QOS
-extern int32_t ppa_ioctl_get_qos_status(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
 extern int32_t ifx_ppa_get_qos_qnum( uint32_t portid, uint32_t flag);
 extern int32_t ppa_ioctl_get_qos_qnum(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
 extern int32_t ifx_ppa_get_qos_mib( uint32_t portid, uint32_t queueid, PPA_QOS_MIB *mib, uint32_t flag);

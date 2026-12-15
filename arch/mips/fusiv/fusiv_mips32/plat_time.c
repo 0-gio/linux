@@ -22,6 +22,13 @@
 #include <timer.h>
 #include <exports.h>
 #include <linux/clockchips.h>
+#ifdef CONFIG_HIGH_RES_TIMERS
+#include <asm/mach_avm.h>
+#include <asm/time.h>
+#endif/*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
+
+extern void mips_timer_configure(void); /*--- MIPS-Timer auf Ikanos routen ---*/
+extern int cpu_wait_end(void);
 
 void fusiv_timer_interrupt(struct pt_regs *regs);
 irqreturn_t pit_irq_handler(int irq, void *regs);
@@ -43,6 +50,8 @@ struct irqaction fusiv_pit_action = {
         .dev_id         = NULL,
 };
 
+
+
 static volatile struct timer_regs *tregs = 
 			(volatile struct timer_regs *)KSEG1ADDR(0x19070000);
 
@@ -61,19 +70,26 @@ static void fusiv_set_mode(enum clock_event_mode mode,
 
 void fusiv_timer_interrupt(struct pt_regs *regs)
 {
-	u16 temp;
-
+    cpu_wait_end();
+#ifdef CONFIG_HIGH_RES_TIMERS
+    do_IRQ(MIPS_TIMER_INT);
+#else /*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
 	/* find out who has interrupted us */
-	temp = tregs->status & 0x1;
-	if(temp)  
-	{
+	if(tregs->status & 0x1)  {
 		/* acknowledge the interrupt(s) */
-		tregs->status = temp;
+		tregs->status = 1;
 		do_IRQ(GPT1_INT);
 	}
-	
-	return;
+#endif/*--- #else  ---*//*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
 }
+
+#ifdef CONFIG_HIGH_RES_TIMERS
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int get_c0_compare_int(void) {
+    return MIPS_TIMER_INT; 
+}
+#endif/*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
 
 irqreturn_t pit_irq_handler(int irq, void *regs)
 {
@@ -84,13 +100,15 @@ irqreturn_t pit_irq_handler(int irq, void *regs)
 	return IRQ_HANDLED;
 }
 
-/* In linux, the clock is set to a tick rate of 100 hz. */
+/* In linux, the clock is set to a tick rate of 1/HZ. */
 void plat_time_init(void)
 {
+#ifndef CONFIG_HIGH_RES_TIMERS
 	unsigned long period;
 	unsigned long width;
-	unsigned long flags;
 	struct irqaction *irq = &fusiv_pit_action;
+#endif/*--- #ifndef CONFIG_HIGH_RES_TIMERS ---*/
+	unsigned long flags;
 	struct clock_event_device *cd = &fusiv_clockevent_device;
 
 	unsigned int cpu = smp_processor_id();
@@ -99,7 +117,7 @@ void plat_time_init(void)
 
 	/* Lock Local Interrupts */
 	local_irq_save(flags);
-
+#ifndef CONFIG_HIGH_RES_TIMERS
 	tregs->status = 0x0200;
 
         /* I want to make sure that for timer interrupt, SA_INTERRUPT bit is always there
@@ -143,8 +161,11 @@ void plat_time_init(void)
 	setup_irq(GPT1_INT, irq);
 	
 	cd->mult = 1;
-	clockevents_register_device(cd);
-
+#else /*--- #ifndef CONFIG_HIGH_RES_TIMERS ---*/
+    mips_timer_configure(); /*--- MIPS-Timer auf Ikanos routen ---*/
+	mips_hpt_frequency = avm_get_clock(avm_clock_id_cpu) / 2;
+    printk(KERN_INFO"MIPS_Ikanos-HIRES-Support %d MHz\n", mips_hpt_frequency);
+#endif /*--- #else  ---*//*--- #ifndef CONFIG_HIGH_RES_TIMERS ---*/
 	/* Restore Interrupts */
 	local_irq_restore(flags);
 

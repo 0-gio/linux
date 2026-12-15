@@ -1,37 +1,4 @@
-/*
- * RTP Timestamp
- *
- * vim:set expandtab shiftwidth=3 softtabstop=3:
- *
- * Copyright (c) 2012-2013 AVM GmbH <info@avm.de>
- * All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions, and the following disclaimer,
- *    without modification.
- * 2. The name of the author may not be used to endorse or promote products
- *    derived from this software without specific prior written permission.
- *
- * Alternatively, this software may be distributed and/or modified under the
- * terms of the GNU General Public License as published by the Free Software
- * Foundation.
- *
- * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE FOR
- * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- */
- 
+
 #include <linux/version.h>
 #include <linux/types.h>
 #include <linux/jhash.h>
@@ -351,28 +318,67 @@ static void show_packet(char *s, unsigned char *data, size_t len)
 #endif
 
 
-static inline void rtp_skb_free(struct sk_buff *skb)
+static void rtp_skb_free(struct sk_buff *skb)
 {
    if (skb == 0)
    BUG();
-
-   dev_kfree_skb_any(skb);
+#if 0
+   printk(KERN_ERR "skb_free(%p) data=%p tail=%p len=%d destruct=%p end\n",
+          skb, skb->data, skb->tail, skb->len, skb->destructor);
+#endif
+   if (in_irq())
+      dev_kfree_skb_any(skb);
+   else
+      kfree_skb(skb);
 }
 
 
-static struct sk_buff *rtp_skb_resize(struct sk_buff *skb, int tdiff)
+static struct sk_buff *rtp_skb_resize(struct sk_buff *skb, int hdiff, int tdiff)
 {
+#if 0
+   printk(KERN_ERR "skb_resize(%p,%d,%d) data=%p tail=%p len=%d destruct=%p start\n",
+          skb, hdiff, tdiff, skb->data, skb->tail, skb->len, skb->destructor);
+#endif
+   if (hdiff != 0) {
+      if (hdiff > 0) {
+         if (skb_headroom(skb) < hdiff) {
+            struct sk_buff *nskb;
+            if ((nskb = skb_realloc_headroom(skb, (unsigned int)hdiff)) == 0) {
+                printk(KERN_ERR "skb_resize(%p,%d,%d): skb_realloc_headroom failed\n",
+                       skb, hdiff, tdiff);
+                rtp_skb_free(skb);
+                return 0;
+            }
+            //errmsg("skb_resize(%p,%d,%d): skb_realloc_headroom ok", skb, hdiff, tdiff);
+            //memset(nskb->cb, 0, sizeof(nskb->cb));
+            //PACKETCOPYINFO(nskb, skb);
+            //PACKETCOPYFLAGS(nskb, skb);
+            //copy all with memcpy
+            memcpy(nskb->cb, skb->cb, sizeof(nskb->cb));
+            rtp_skb_free(skb);
+            skb = nskb;
+         }
+         skb_push(skb, (unsigned int)(hdiff));
+      } else {
+         skb_pull(skb, (unsigned int)(-hdiff));
+      }
+   }
    if (tdiff != 0) {
       if (tdiff > 0) {
          if (skb_tailroom(skb) < tdiff) {
             struct sk_buff *nskb;
             if ((nskb = skb_copy_expand(skb, skb_headroom(skb),
                tdiff+SKB_DATA_ALIGN(32), GFP_ATOMIC)) == 0) {
-               printk(KERN_ERR "skb_resize(%p,%d): skb_copy_expand failed\n",
-                      skb, tdiff);
+               printk(KERN_ERR "skb_resize(%p,%d,%d): skb_copy_expand failed\n",
+                      skb, hdiff, tdiff);
                rtp_skb_free(skb);
                return 0;
             }
+            //errmsg("skb_resize(%p,%d,%d): skb_copy_expand ok", skb, hdiff, tdiff);
+
+            //memset(nskb->cb, 0, sizeof(nskb->cb));
+            //PACKETCOPYINFO(nskb, skb);
+            //PACKETCOPYFLAGS(nskb, skb);
             //copy all with memcpy
             memcpy(nskb->cb, skb->cb, sizeof(nskb->cb));
             rtp_skb_free(skb);
@@ -383,6 +389,10 @@ static struct sk_buff *rtp_skb_resize(struct sk_buff *skb, int tdiff)
          skb_trim(skb, skb->len+tdiff);
       }
    }
+#if 0
+   printk(KERN_ERR "skb_resize(%p,%d,%d) data=%p tail=%p len=%d destruct=%p end\n",
+   skb, hdiff, tdiff, skb->data, skb->tail, skb->len, skb->destructor);
+#endif
    return skb;
 }
 
@@ -493,6 +503,7 @@ static struct _rtp_timestamp_stat *parse_timestamp(unsigned short rtp_port, stru
    } else if(   (extract_le_unaligned_dword(&(pcmts->tsmstart)) == MAGIC_TIMESTAMP_START_HOST) 
              && (extract_le_unaligned_dword(&(pcmts->tsmend))   == MAGIC_TIMESTAMP_END_HOST)) {
       char buf[4];
+      /*--- die Daten liegen schon in 16 Bit-Hostformat vor: -> 16 Bit-Werte wieder in LE ---*/
       unsigned char *pdata = (unsigned char *)rtphdr;
       pdata = (unsigned char *)&(pcmts->tv.tv_sec);
       buf[0] = pdata[1], buf[1] = pdata[0], buf[2] = pdata[3], buf[3] = pdata[2];
@@ -550,7 +561,7 @@ void rtp_timestamp_start_stat(unsigned short rtp_port, int remove_stamp_on_egres
       RTP_TS_WRITE_UNLOCK();
       return;
    }
-
+   /* Session noch nicht vorhanden */
    for (i = 0; i < MAX_STAT_INSTANCE; i++) {
       if (ctx->timestamp_stat[i].session == 0) {
          ctx->timestamp_stat[i].state = remove_stamp_on_egress ? ts_running_with_stamp_remove : ts_running;
@@ -643,7 +654,7 @@ void rtp_timestamp_clear_stat(unsigned short rtp_port)
 }
 EXPORT_SYMBOL(rtp_timestamp_clear_stat);
 
-// insert in kdsld
+// insert im kdsld
 void rtp_timestamp_insert_in_skb(struct sk_buff *skb)
 {
    struct rtp_timestamp_global *ctx = &rtp_timestamp_glob;
@@ -714,7 +725,7 @@ void rtp_timestamp_insert_in_skb(struct sk_buff *skb)
    if (stat && stat->state != ts_stopped) {
       int new_udp_datalen, udp_datalen;
       struct rtp_header *rtphdr = (struct rtp_header *)(udphdr+1);
-      rtp_skb_resize(skb, sizeof(struct _magic_timestamp)+1); /* +1 -> len of timestamp */
+      rtp_skb_resize(skb, 0, sizeof(struct _magic_timestamp)+1); /* +1 -> len of timestamp */
       udp_datalen  = ntohs(udphdr->len)-sizeof(struct udphdr);
       new_udp_datalen = set_timestamp(rtphdr, udp_datalen);
       if (new_udp_datalen > udp_datalen) {
@@ -742,7 +753,7 @@ void rtp_timestamp_insert_in_skb(struct sk_buff *skb)
 }
 EXPORT_SYMBOL(rtp_timestamp_insert_in_skb);
 
-// insert in capi_codec
+// insert im capi_codec
 int rtp_timestamp_insert_in_rtp(unsigned short rtp_port, unsigned char *data, unsigned int datalen)
 {
    struct rtp_timestamp_global *ctx = &rtp_timestamp_glob;
@@ -765,6 +776,7 @@ EXPORT_SYMBOL(rtp_timestamp_insert_in_rtp);
 
 static void _rtp_timestamp_trace_session_from_skb(struct sk_buff *skb, unsigned short on_network_hdr, unsigned short with_ethernet_encap, unsigned short is_outgoing)
 {
+   // Je nach paket_type ist der rtp_port (session) an bestimmer Stelle im skb zu finden und das Padding Bit gesetzt.
    struct rtp_timestamp_global *ctx = &rtp_timestamp_glob;
    struct _rtp_timestamp_stat *stat;
    struct ethhdr *ethhdr;
@@ -834,7 +846,7 @@ static void _rtp_timestamp_trace_session_from_skb(struct sk_buff *skb, unsigned 
       } else if (proto == constant_htons(ETH_P_IP)) {
          iphdr = (struct iphdr *)data;
       } else {
-         return; /* only pppoe-session o. rbe */    
+         return; /* nur pppoe-session o. rbe */    
       }
    }
 #if defined(CONFIG_IPV6)
@@ -856,7 +868,7 @@ static void _rtp_timestamp_trace_session_from_skb(struct sk_buff *skb, unsigned 
       if (rtphdr->padbit) {
          int lendiff = sizeof(struct _magic_timestamp)+1; /* +1 -> len of timestamp */
          rtphdr->padbit = 0;
-         rtp_skb_resize(skb, -lendiff); 
+         rtp_skb_resize(skb, 0, -lendiff); 
          udphdr->len = htons(ntohs(udphdr->len)-lendiff);
 #if defined(CONFIG_IPV6)
          if (ipv6hdr) {
@@ -893,6 +905,7 @@ EXPORT_SYMBOL(rtp_timestamp_trace_session_from_skb_network);
 
 void rtp_timestamp_trace_session_from_rtp(unsigned short rtp_port, unsigned char *data, unsigned int *datalen, unsigned short is_outgoing)
 {
+   // Je nach paket_type ist der rtp_port (session) an bestimmer Stelle im skb zu finden und das Padding Bit gesetzt.
    struct rtp_timestamp_global *ctx = &rtp_timestamp_glob;
    struct _rtp_timestamp_stat *stat;
    struct rtp_header *rtphdr;
@@ -947,7 +960,7 @@ EXPORT_SYMBOL(get_padding_len);
 /*****************************************************************/
 
 
-typedef int ts_fprintf(void *, const char *, ...)
+typedef int pa_fprintf(void *, const char *, ...)
 #ifdef __GNUC__
         __attribute__ ((__format__(__printf__, 2, 3)))
 #endif
@@ -1045,7 +1058,7 @@ static int rtp_timestamp_write_cmds (struct file *file, const char *buffer,
 
 
 /* ------------------------------------------------------------------------ */
-static void rtp_timestamp_show_status(ts_fprintf fprintffunc, void *arg)
+static void rtp_timestamp_show_status(pa_fprintf fprintffunc, void *arg)
 
 {
    struct rtp_timestamp_global *ctx = &rtp_timestamp_glob;
@@ -1091,7 +1104,7 @@ static void rtp_timestamp_show_status(ts_fprintf fprintffunc, void *arg)
 
 static int status_show(struct seq_file *m, void *v)
 {
-   rtp_timestamp_show_status((ts_fprintf *)seq_printf, m);
+   rtp_timestamp_show_status((pa_fprintf *)seq_printf, m);
    return 0;
 }
 
@@ -1111,7 +1124,7 @@ static const struct file_operations status_show_fops = {
 };
 
 /* ------------------------------------------------------------------------ */
-static void rtp_timestamp_show_stats(ts_fprintf fprintffunc, void *arg)
+static void rtp_timestamp_show_stats(pa_fprintf fprintffunc, void *arg)
 {
    struct rtp_timestamp_global *ctx = &rtp_timestamp_glob;
    int i;
@@ -1151,7 +1164,7 @@ static void rtp_timestamp_show_stats(ts_fprintf fprintffunc, void *arg)
 
 static int stats_show(struct seq_file *m, void *v)
 {
-   rtp_timestamp_show_stats((ts_fprintf *)seq_printf, m);
+   rtp_timestamp_show_stats((pa_fprintf *)seq_printf, m);
    return 0;
 }
 

@@ -13,7 +13,7 @@
 *******************************************************************************/
 
 /** \defgroup IFX_BASIC_TYPES Basic IFX Data Types
-    This section describes the basic IFX data type definitions.*/
+    This section describes the Infineon basic data type definitions.*/
 /*@{*/
 
 /** This is the character datatype. */

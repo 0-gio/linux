@@ -148,8 +148,6 @@ char *avm_profile_data_short_names[] = {
     "ECPR", /*--- avm_profile_data_type_cpphyrx_end, ---*/
     "BFUN", /*--- avm_profile_data_type_func_begin, ---*/
     "EFUN", /*--- avm_profile_data_type_func_end, ---*/
-    "BTLT", /*--- avm_profile_data_type_trigger_tasklet_begin, ---*/
-    "ETLT", /*--- avm_profile_data_type_trigger_tasklet_end, ---*/
     "ERROR", /*--- avm_profile_data_type_unknown ---*/
     NULL
 };
@@ -178,8 +176,6 @@ char *avm_profile_data_long_names[] = {
     "end cpphy_rx", /*--- avm_profile_data_type_cpphyrx_end, ---*/
     "begin func", /*--- avm_profile_data_type_func_begin, ---*/
     "end func", /*--- avm_profile_data_type_func_end, ---*/
-    "begin tasklet-trigger", /*--- avm_profile_data_type_trigger_tasklet_begin, ---*/
-    "end tasklet-trigge", /*--- avm_profile_data_type_trigger_tasklet_end, ---*/
     "unknown", /*--- avm_profile_data_type_unknown ---*/
     NULL
 };
@@ -867,10 +863,6 @@ write_file:
                         goto print_work_trace;
                     case avm_profile_data_type_hi_tasklet_begin:
                     case avm_profile_data_type_hi_tasklet_end:
-                        description = "id:";
-                        goto print_work_trace;
-                    case avm_profile_data_type_trigger_tasklet_begin:
-                    case avm_profile_data_type_trigger_tasklet_end:
                         description = "id:";
                         goto print_work_trace;
                     case avm_profile_data_type_workitem_begin:

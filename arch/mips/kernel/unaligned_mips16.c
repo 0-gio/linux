@@ -34,7 +34,6 @@
 #include <asm/inst_mips16.h>
 #include <asm/uaccess.h>
 #include <asm/system.h>
-#include <linux/proc_fs.h>
 #include "unaligned.h"
 
 #define REG_SP 29
@@ -47,15 +46,14 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
 {
 	union mips16_instruction insn;
     char inst_buf[16];
-
+    
 #ifdef __BIG_ENDIAN
     short offset, rx, ry;
     unsigned char *base, *val;
     unsigned int dest = 0;
-    unsigned int res;
+	unsigned int res;
 #endif
 	siginfo_t info;
-
     inst_buf[0]   = 0;
 	regs->regs[0] = 0;
 
@@ -378,18 +376,17 @@ void emulate_load_store_insn_mips16(struct pt_regs *regs,
 	return;
 
 #ifdef __BIG_ENDIAN
-fault: 
+fault:
 	/*--- Did we have an exception handler installed? ---*/
 	if (fixup_exception(regs))
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
-
     info.si_signo = SIGSEGV;
     info.si_errno = 0;
     info.si_code = SEGV_MAPERR;
     info.si_addr = (void __user *) addr;
-	force_sig_info(SIGSEGV, &info, current);
+	send_sig_info(SIGSEGV, &info, current);
 
 	return;
 #endif /*--- #ifdef __BIG_ENDIAN ---*/
@@ -404,7 +401,7 @@ sigbus:
     info.si_errno = 0;
     info.si_code = BUS_ADRERR;
     info.si_addr = (void __user *) addr;
-	force_sig_info(SIGBUS, &info, current);
+	send_sig_info(SIGBUS, &info, current);
 
 	return;
 

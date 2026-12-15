@@ -54,12 +54,13 @@
  *             Declaration
  * ####################################
  */
-extern int32_t ifx_ppa_multifield_control(uint8_t enable, uint32_t flag) ;
+extern int32_t ifx_ppa_multifield_control(uint8_t enable, uint32_t flag);
 extern int32_t ifx_ppa_get_multifield_status(uint8_t *enable, uint32_t flag);
 extern int32_t ifx_ppa_get_multifield_max_flow(uint32_t flag);
-extern int32_t ifx_ppa_add_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, int32_t *index, uint32_t flag);   //hook
-extern int32_t ifx_ppa_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag );   //hook
-extern int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag) ;  //hook
+extern int32_t ifx_ppa_add_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, int32_t *index, uint32_t flag);
+extern int32_t ifx_ppa_del_multifield_flow( PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag );
+extern int32_t ifx_ppa_quick_del_multifield_flow( int32_t index, uint32_t flag);
+extern int32_t ifx_ppa_get_multifield_flow( int32_t index, PPA_MULTIFIELD_FLOW_INFO *p_multifield_info, uint32_t flag );
 extern int32_t ppa_ioctl_enable_multifield(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
 extern int32_t ppa_ioctl_get_multifield_status(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
 extern int32_t ppa_ioctl_get_multifield_max_entry(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);

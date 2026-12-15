@@ -1,6 +1,7 @@
 #ifndef _LINUX_BUG_H
 #define _LINUX_BUG_H
 
+#include <linux/module.h>
 #include <asm/bug.h>
 
 enum bug_trap_type {
@@ -23,16 +24,27 @@ const struct bug_entry *find_bug(unsigned long bugaddr);
 
 enum bug_trap_type report_bug(unsigned long bug_addr, struct pt_regs *regs);
 
+int  module_bug_finalize(const Elf_Ehdr *, const Elf_Shdr *,
+			 struct module *);
+void module_bug_cleanup(struct module *);
+
 /* These are defined by the architecture */
 int is_valid_bugaddr(unsigned long addr);
 
 #else	/* !CONFIG_GENERIC_BUG */
 
 static inline enum bug_trap_type report_bug(unsigned long bug_addr __attribute__ ((unused)),
-					    struct pt_regs *regs __attribute__ ((unused)))
+					                        struct pt_regs *regs __attribute__ ((unused)))
 {
 	return BUG_TRAP_TYPE_BUG;
 }
+static inline int  module_bug_finalize(const Elf_Ehdr *hdr __attribute__ ((unused)),
+					const Elf_Shdr *sechdrs __attribute__ ((unused)),
+					struct module *mod __attribute__ ((unused)))
+{
+	return 0;
+}
+static inline void module_bug_cleanup(struct module *mod __attribute__ ((unused))) {}
 
 #endif	/* CONFIG_GENERIC_BUG */
 #endif	/* _LINUX_BUG_H */

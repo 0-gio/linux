@@ -58,6 +58,7 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
+#include <linux/spinlock.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/nand.h>
 #include <linux/mtd/partitions.h>
@@ -70,24 +71,18 @@
 #include <ifx_types.h>
 #include <ifx_regs.h>
 #include <ifx_gpio.h>
-#include <ifx_pmu.h>
 #include <common_routines.h>
 
 
 #include "ifxmips_mtd_nand.h"
 
-/*--- #define DBG_NAND(args...)            printk(args) ---*/
-#define DBG_NAND(args...)
-
 #define IFX_MTD_NAND_BANK_NAME      "ifx_nand"   /* cmd line bank name should be the same */
 
 
-#define WRITE_NAND_COMMAND(d)   NAND_WRITE(NAND_WRITE_CMD,  (d));
-#define WRITE_NAND_ADDRESS(d)   NAND_WRITE(NAND_WRITE_ADDR, (d));
-#define WRITE_NAND(d)           NAND_WRITE(NAND_WRITE_DATA, (d))
-#define READ_NAND               *((volatile u8*)(NAND_BASE_ADDRESS | (NAND_READ_DATA)))
-
-#define RESET_CHIP()    { WRITE_NAND_COMMAND(NAND_WRITE_CMD_RESET); NAND_WAIT_READY(this); mb();} 
+#define WRITE_NAND_COMMAND(d) NAND_WRITE(NAND_WRITE_CMD,d);
+#define WRITE_NAND_ADDRESS(d) NAND_WRITE(NAND_WRITE_ADDR,d);
+#define WRITE_NAND(d) NAND_WRITE(NAND_WRITE_DATA,d);
+#define READ_NAND *((volatile u8*)(NAND_BASE_ADDRESS | (NAND_READ_DATA)))
 
 /* the following are NOP's in our implementation */
 #define NAND_CTL_CLRALE(nandptr)
@@ -101,6 +96,9 @@
 static struct mtd_info *ifx_nand_mtd = NULL;
 static u32 latchcmd=0;
 
+spinlock_t ifx_nand_spinlock = SPIN_LOCK_UNLOCKED;
+unsigned long ifx_nand_spinlock_flags;
+
 #ifdef CONFIG_MTD_PARTITIONS
 #ifdef CONFIG_MTD_CMDLINE_PARTS
 static const char *part_probes[] = { "cmdlinepart", NULL };
@@ -110,14 +108,12 @@ static const char *part_probes[] = { "cmdlinepart", NULL };
 /* Partition table, defined in platform_board.c */
 extern struct mtd_partition ifx_nand_partitions[IFX_MTD_NAND_PARTS];
 
-
 static inline void NAND_DISABLE_CE(struct nand_chip *nand) { IFX_REG_W32_MASK(NAND_CON_CE,0,IFX_EBU_NAND_CON); }
 static inline void NAND_ENABLE_CE(struct nand_chip *nand)  { IFX_REG_W32_MASK(0,NAND_CON_CE,IFX_EBU_NAND_CON); }
 
-static void __exit ifx_nand_exit(void);
 
-
-#if !defined(RDBY_NOT_USED)
+#if defined (CONFIG_DANUBE)
+#ifndef RDBY_NOT_USED	
 static void NAND_WAIT_READY(struct nand_chip *nand) 
 {
     while(!NAND_READY){} 
@@ -131,6 +127,20 @@ static int ifx_nand_ready(struct mtd_info *mtd)
       return 1;
 }
 #endif
+#else //AR9/VR9/ASE
+static void NAND_WAIT_READY(struct nand_chip *nand) 
+{
+    while(!NAND_READY){} 
+}
+
+static int ifx_nand_ready(struct mtd_info *mtd)
+{
+      struct nand_chip *nand = mtd->priv;
+
+      NAND_WAIT_READY(nand);
+      return 1;
+}
+#endif //(CONFIG_DANUBE)
 
 /*!
   \fn u_char ifx_nand_read_byte(struct mtd_info *mtd)
@@ -258,48 +268,17 @@ static void ifx_nand_cmd_ctrl(struct mtd_info *mtd, int data, unsigned int ctrl)
     struct nand_chip *this = mtd->priv;
 
     if (ctrl & NAND_CTRL_CHANGE){
-         if(ctrl & NAND_CLE) latchcmd=NAND_WRITE_CMD;
-	 else if(ctrl & NAND_ALE) latchcmd=NAND_WRITE_ADDR;
-       }
+        if(ctrl & NAND_CLE) latchcmd=NAND_WRITE_CMD;
+        else if(ctrl & NAND_ALE) latchcmd=NAND_WRITE_ADDR;
+    }
 
     if(data != NAND_CMD_NONE){
-	    *(volatile u8*)((u32)this->IO_ADDR_W | latchcmd)=data;
+        *(volatile u8*)((u32)this->IO_ADDR_W | latchcmd)=data;
         while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0);
     }
     return;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static struct nand_ecclayout nand_oob_64_NANDwithHWEcc_FAILURE = {
-    .eccbytes = 32,
-    .eccpos = {
-        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
-        0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
-        0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f},
-    .oobfree = {
-        {.offset = 0x04, .length = 4},
-        {.offset = 0x14, .length = 4},
-        {.offset = 0x24, .length = 4},
-        {.offset = 0x34, .length = 4}
-    }
-};
-static struct nand_ecclayout nand_oob_64_NANDwithHWEcc = {
-    .oobfree = {
-        {.offset = 0x04, .length = 4},
-        {.offset = 0x14, .length = 4},
-        {.offset = 0x24, .length = 4},
-        {.offset = 0x34, .length = 4}
-    }
-};
-
-struct _nand_probe_register_status_save {
-    unsigned int ifx_ebu_addsel0;
-    unsigned int ifx_ebu_addsel1;
-    unsigned int ifx_ebu_nand_con;
-    unsigned int ifx_ebu_buscon0;
-} nand_probe_register_status_save;
 
 /*!
   \fn void ifx_nand_chip_init(void)
@@ -308,38 +287,50 @@ struct _nand_probe_register_status_save {
   \param  none
   \return none
 */    
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct nand_ecclayout nand_oob_64_NANDwithHWEcc = {
+	.oobfree = {
+		    {.offset = 0x04, .length = 4},
+		    {.offset = 0x14, .length = 4},
+		    {.offset = 0x24, .length = 4},
+		    {.offset = 0x34, .length = 4}
+        }
+};
+
+struct _nand_probe_register_status_save {
+    unsigned int ifx_ebu_addsel0;
+    unsigned int ifx_ebu_nand_con;
+    unsigned int ifx_ebu_buscon0;
+} nand_probe_register_status_save;
+
 static void ifx_nand_chip_init(void)
 {
     u32 reg;
-
-    if(ifx_gpio_register(IFX_GPIO_MODULE_NAND) != IFX_SUCCESS) {
-        panic("[NAND]%s: ifx_gpio_register(IFX_GPIO_MODULE_NAND) failed\n", __func__);
-    }
-    EBU_PMU_SETUP(IFX_EBU_ENABLE);
-
-#if !defined(CONFIG_AR10)
+    
     /*P1.7 FL_CS1 used as output*/
-    ifx_gpio_pin_reserve(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_dir_out_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+	ifx_gpio_pin_reserve(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+	ifx_gpio_dir_out_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel0_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel1_clear(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
     ifx_gpio_open_drain_set(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
     
 	/*P1.8 FL_A23 NAND_CLE used as output*/
     ifx_gpio_pin_reserve(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_dir_out_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
+	ifx_gpio_dir_out_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel0_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel1_clear(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
     ifx_gpio_open_drain_set(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
 
     /*P0.13 FL_A24 used as output, set GPIO 13 to NAND_ALE*/
-    ifx_gpio_pin_reserve(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_dir_out_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
+  	ifx_gpio_pin_reserve(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
+	ifx_gpio_dir_out_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel0_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel1_clear(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
     ifx_gpio_open_drain_set(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
     
 #if defined(CONFIG_VR9) || defined(CONFIG_AR9)												
+
     /*P3.0 set as NAND Read Busy*/
     ifx_gpio_pin_reserve(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
     ifx_gpio_dir_in_set(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
@@ -348,43 +339,18 @@ static void ifx_nand_chip_init(void)
 
 	/*P3.1 set as NAND Read*/
     ifx_gpio_pin_reserve(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
-    ifx_gpio_dir_out_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
+	ifx_gpio_dir_out_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel0_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
     ifx_gpio_altsel1_clear(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
     ifx_gpio_open_drain_set(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
 #endif
-#endif /*--- #if !defined(CONFIG_AR10) ---*/
 
     nand_probe_register_status_save.ifx_ebu_addsel0 = IFX_REG_R32(IFX_EBU_ADDSEL0);
-    nand_probe_register_status_save.ifx_ebu_addsel1 = IFX_REG_R32(IFX_EBU_ADDSEL1);
-
-#if defined(CONFIG_NAND_CS1)
-    reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL1_MASK(2)| IFX_EBU_ADDSEL1_REGEN;
-    IFX_REG_W32(~IFX_EBU_ADDSEL1_REGEN, IFX_EBU_ADDSEL0);
-    IFX_REG_W32(reg, IFX_EBU_ADDSEL1);
-
-    reg = SM(IFX_EBU_NAND_CON_NANDM_ENABLE, IFX_EBU_NAND_CON_NANDM) |
-          SM(IFX_EBU_NAND_CON_CSMUX_E_ENABLE,IFX_EBU_NAND_CON_CSMUX_E) |
-          SM(IFX_EBU_NAND_CON_CS_P_LOW,IFX_EBU_NAND_CON_CS_P) |
-          SM(IFX_EBU_NAND_CON_SE_P_LOW,IFX_EBU_NAND_CON_SE_P) |
-          SM(IFX_EBU_NAND_CON_WP_P_LOW,IFX_EBU_NAND_CON_WP_P) |
-          SM(IFX_EBU_NAND_CON_PRE_P_LOW,IFX_EBU_NAND_CON_PRE_P) |
-          SM(IFX_EBU_NAND_CON_IN_CS1,IFX_EBU_NAND_CON_IN_CS) |
-          SM(IFX_EBU_NAND_CON_OUT_CS1,IFX_EBU_NAND_CON_OUT_CS);
-    IFX_REG_W32(reg,IFX_EBU_NAND_CON);         
-     /* byte swap;minimum delay*/
-    reg = IFX_EBU_BUSCON1_SETUP | 
-          SM(IFX_EBU_BUSCON1_ALEC3,IFX_EBU_BUSCON1_ALEC) |
-          SM(IFX_EBU_BUSCON1_BCGEN_RES,IFX_EBU_BUSCON1_BCGEN) |
-          SM(IFX_EBU_BUSCON1_WAITWRC2,IFX_EBU_BUSCON1_WAITWRC) |
-          SM(IFX_EBU_BUSCON1_WAITRDC2,IFX_EBU_BUSCON1_WAITRDC) |
-          SM(IFX_EBU_BUSCON1_HOLDC1,IFX_EBU_BUSCON1_HOLDC) |
-          SM(IFX_EBU_BUSCON1_RECOVC1,IFX_EBU_BUSCON1_RECOVC) |
-          SM(IFX_EBU_BUSCON1_CMULT4,IFX_EBU_BUSCON1_CMULT);
-    IFX_REG_W32(reg, IFX_EBU_BUSCON1);
-#else
     reg = (NAND_BASE_ADDRESS & 0x1fffff00)| IFX_EBU_ADDSEL0_MASK(3)| IFX_EBU_ADDSEL0_REGEN;
     IFX_REG_W32(reg, IFX_EBU_ADDSEL0);
+                   
+     /* byte swap;minimum delay*/
+    nand_probe_register_status_save.ifx_ebu_buscon0 = IFX_REG_R32(IFX_EBU_BUSCON0);
     reg = IFX_EBU_BUSCON1_SETUP | 
           SM(IFX_EBU_BUSCON1_ALEC3,IFX_EBU_BUSCON1_ALEC) |
           SM(IFX_EBU_BUSCON1_BCGEN_RES,IFX_EBU_BUSCON1_BCGEN) |
@@ -394,7 +360,8 @@ static void ifx_nand_chip_init(void)
           SM(IFX_EBU_BUSCON1_RECOVC1,IFX_EBU_BUSCON1_RECOVC) |
           SM(IFX_EBU_BUSCON1_CMULT4,IFX_EBU_BUSCON1_CMULT);
     IFX_REG_W32(reg, IFX_EBU_BUSCON0);
-
+        
+    nand_probe_register_status_save.ifx_ebu_nand_con = IFX_REG_R32(IFX_EBU_NAND_CON);
     reg = SM(IFX_EBU_NAND_CON_NANDM_ENABLE, IFX_EBU_NAND_CON_NANDM) |
           SM(IFX_EBU_NAND_CON_CSMUX_E_ENABLE,IFX_EBU_NAND_CON_CSMUX_E) |
           SM(IFX_EBU_NAND_CON_CS_P_LOW,IFX_EBU_NAND_CON_CS_P) |
@@ -404,34 +371,30 @@ static void ifx_nand_chip_init(void)
           SM(IFX_EBU_NAND_CON_IN_CS0,IFX_EBU_NAND_CON_IN_CS) |
           SM(IFX_EBU_NAND_CON_OUT_CS0,IFX_EBU_NAND_CON_OUT_CS);
     IFX_REG_W32(reg,IFX_EBU_NAND_CON);         
-#endif
+    
+     asm("sync");
+     /* Set bus signals to inactive */
 
-    mb();
-
-    /* Set bus signals to inactive */
-    NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
+     NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
+     while(!NAND_READY){} 
+     NAND_WRITE(NAND_WRITE_CMD, 0x81); // Reset nand chip
+     while(!NAND_READY){} 
+     NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
+     while(!NAND_READY){} 
+     NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
+     while(!NAND_READY){} 
+     NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
+     while(!NAND_READY){} 
+     NAND_WRITE(NAND_WRITE_CMD, NAND_WRITE_CMD_RESET); // Reset nand chip
+     while(!NAND_READY){} 
 }
 
 void ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
-#define PRINT_TO_SCREEN(...)    printk(KERN_ERR "[NAND] "); printk(__VA_ARGS__); printk("\n")
-#define MAX_HWECC_TRIES         10
-
-    // NAND-chip mehrmals resetten.
-    //  -speziell der MT29F hat Probleme, nach einem Kaltstart den Dienst aufzunehmen
-    {
-        char i;
-        
-        for(i=0; i<50; i++) {
-            RESET_CHIP();
-        }
-    }
-
     // NAND-Chip erkennen.
-    // Wenn MT29F1
-    //    HW-ECC des Chips nutzen, wenn das nicht geht -> software ECC mit fallback layout um die Daten noch lesen zu können
-    //    (dann natürlich nicht mehr ECC geschützt)
+    // Wenn MT29F4
+    //    HW-ECC des Chips nutzen, wenn das nicht geht -> software ECC
     // sonst
-    //    SW-ECC vom NAND-Treiber
+    //    SW-Ecc vom NAND-Treiber
     {
         unsigned char result = 0;
         unsigned char chip_maf_id;
@@ -445,10 +408,10 @@ void ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
 
         if(   (chip_maf_id == 0x2c)
            && (chip_dev_id == 0xf1)) {
-            int no_tries = 0;
-try_again:
+            printk(KERN_ERR "ECC-MODE=NONE\n");
+
             // use setfeature option to turn on internal ecc
-            WRITE_NAND_COMMAND(0xEF); // setFeature
+            WRITE_NAND_COMMAND(0xEF); // getFeature
             WRITE_NAND_ADDRESS(0x90); // array operation mode
             WRITE_NAND(0x08);
             WRITE_NAND(0x00);
@@ -456,64 +419,66 @@ try_again:
             WRITE_NAND(0x00);
             NAND_WAIT_READY(this);
 
-            // use getfeature to read result
+            // read result
             WRITE_NAND_COMMAND(0xEE); // getFeature
             WRITE_NAND_ADDRESS(0x90); // array operation mode
             NAND_WAIT_READY(this);
             // read 4 bytes...
             result = READ_NAND;
-
-            PRINT_TO_SCREEN("read feature bytes (after setting hw ecc): P1=0x%02x|P2=0x%02x|P3=0x%02x|P4=0x%02x",
-                    result,
-                    READ_NAND,
-                    READ_NAND,
-                    READ_NAND);
+            printk(KERN_ERR "[%s/%d] ::NAND feature bytes:: b1:%u|b2:%u|b3:%u|b4:%u\n",
+                   __FUNCTION__, __LINE__,
+                   result,
+                   READ_NAND,
+                   READ_NAND,
+                   READ_NAND);
             result &= 0x08;
 
             if(!result) {
-                no_tries++;
-                if(no_tries < MAX_HWECC_TRIES) {
-                    PRINT_TO_SCREEN("Could not activate HW ECC -> try: %u/%u",
-                            no_tries, MAX_HWECC_TRIES);
-                    RESET_CHIP();
-                    goto try_again;
-                }
+                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
+                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
+                printk(KERN_ERR "NAND MT29F4 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC\n");
+                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
+                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
             }
+        }
 
+        if(!result) {
+            printk(KERN_ERR "Hardware-ECC NOT activated\n");
+            this->ecc.mode = NAND_ECC_SOFT;
+        } else {
+            printk(KERN_ERR "Hardware-ECC activated\n");
             this->ecc.mode = NAND_ECC_NONE;
-            if(!result) {
-                this->ecc.layout = &nand_oob_64_NANDwithHWEcc_FAILURE;
-
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-                PRINT_TO_SCREEN("!! MT29F1 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC  !!");
-                PRINT_TO_SCREEN("!!   -Fallback-Layout wird genutzt, welches ein Lesen der Daten erlaubt           !!");
-                PRINT_TO_SCREEN("!!   -YAFFS wird trotzdem massenhaft Warnungen auswerfen -> ECC stimmt halt nicht !!");
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-            } else {
-                PRINT_TO_SCREEN("Hardware-ECC activated");
-                this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
-            }
+            this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
         }
     }
 }
 
 /*------------------------------------------------------------------------------------------*\
- * hbl: start
- * Section mismatch, weil __init eine __exit funktion aufgerufen hat
 \*------------------------------------------------------------------------------------------*/
-static inline void ifx_nand_cleanup(void)
-{
+static void ifx_nand_exit(void) {
+    // NAND_ALE
+    ifx_gpio_pin_free(IFX_NAND_ALE, IFX_GPIO_MODULE_NAND);
+    // NAND_CLE
+    ifx_gpio_pin_free(IFX_NAND_CLE, IFX_GPIO_MODULE_NAND);
+    // CS1
+    ifx_gpio_pin_free(IFX_NAND_CS1, IFX_GPIO_MODULE_NAND);
+    // READY
+    ifx_gpio_pin_free(IFX_NAND_RDY, IFX_GPIO_MODULE_NAND);
+    // READ
+    ifx_gpio_pin_free(IFX_NAND_RD, IFX_GPIO_MODULE_NAND);
+    
+    IFX_REG_W32(nand_probe_register_status_save.ifx_ebu_addsel0, IFX_EBU_ADDSEL0);
+    IFX_REG_W32(nand_probe_register_status_save.ifx_ebu_nand_con, IFX_EBU_NAND_CON);
+    IFX_REG_W32(nand_probe_register_status_save.ifx_ebu_buscon0, IFX_EBU_BUSCON0);
+
     /* Release resources, unregister device */
-    nand_release (ifx_nand_mtd);
-    ifx_gpio_deregister(IFX_GPIO_MODULE_NAND);
-    /* Free the MTD device structure */
-    kfree (ifx_nand_mtd);
+    if(ifx_nand_mtd) {
+        nand_release (ifx_nand_mtd);
+
+        /* Free the MTD device structure */
+        kfree (ifx_nand_mtd);
+    }
 }
-/*------------------------------------------------------------------------------------------*\
- * hbl: end
-\*------------------------------------------------------------------------------------------*/
 
 /*
  * Main initialization routine
@@ -526,83 +491,87 @@ static inline void ifx_nand_cleanup(void)
   \param  none
   \return error message
 */     
-static int __init ifx_nand_init(void)
-{
-        struct nand_chip *this;
-#if defined(CONFIG_MTD_PARTITIONS) && defined(CONFIG_MTD_CMDLINE_PARTS)
-        struct mtd_partition *mtd_parts = 0;
-#endif 
+static int __init ifx_nand_init(void) {
+    struct nand_chip *this;
+    //struct mtd_partition *mtd_parts = 0;
+    //void __iomem *nandaddr;
+    char *name = NULL;
 
-        int retval = 0;
+    int retval = 0;
+    extern unsigned long long ifxmips_flashsize_nand;
 
-        extern unsigned long long ifxmips_flashsize_nand;
+    printk(KERN_ERR "[NAND] nand_size = 0x%llx" , ifxmips_flashsize_nand);
+    if(ifxmips_flashsize_nand == 0ULL) {
+        printk(KERN_ERR "ifx_nand_init: no NAND\n");
+        return -ENXIO;
+    }
+    printk(KERN_ERR "ifx_nand_init scan for NAND\n");
 
-        printk(KERN_ERR "[NAND] nand_size = 0x%llx" , ifxmips_flashsize_nand);
-        if(ifxmips_flashsize_nand == 0ULL) {
-            printk(KERN_ERR "ifx_nand_init: no NAND\n");
-            return -ENXIO;
-        }
-        DBG_NAND(KERN_ERR "[NAND]%s: scan for NAND size=0x%llx\n", __func__, ifxmips_flashsize_nand);
+    ifx_nand_chip_init();
 
-        ifx_nand_chip_init();
+    /* Allocate memory for MTD device structure and private data */
+    ifx_nand_mtd = kmalloc(sizeof(struct mtd_info) + sizeof(struct nand_chip), GFP_KERNEL);
+    if (!ifx_nand_mtd) {
+        printk("Unable to allocate NAND MTD dev structure.\n");
+        return -ENOMEM;
+    }
 
-        /* Allocate memory for MTD device structure and private data */
-        ifx_nand_mtd = kmalloc(sizeof(struct mtd_info) + sizeof(struct nand_chip), GFP_KERNEL);
-        if (!ifx_nand_mtd) {
-                printk("Unable to allocate NAND MTD dev structure.\n");
-                return -ENOMEM;
-        }
+    /* Get pointer to private data */
+    this = (struct nand_chip *)(&ifx_nand_mtd[1]);
 
-        /* Get pointer to private data */
-        this = (struct nand_chip *)(&ifx_nand_mtd[1]);
+    /* Initialize structures */
+    memset(ifx_nand_mtd, 0, sizeof(struct mtd_info));
+    memset(this, 0, sizeof(struct nand_chip));
 
-        /* Initialize structures */
-        memset(ifx_nand_mtd, 0, sizeof(struct mtd_info));
-        memset(this, 0, sizeof(struct nand_chip));
 
-        ifx_nand_mtd->name = (char *) kmalloc (16, GFP_KERNEL);
-        if (ifx_nand_mtd->name == NULL) {
-            retval = -ENOMEM;
-            goto out;
-        }
-        memset ((void *) ifx_nand_mtd->name, 0, 16);
+    name = (char *) kmalloc (16, GFP_KERNEL);
+    if (name == NULL) {
+        retval = -ENOMEM;
+        goto out;
+    }
+    memset ((void *) name, 0, 16);
 
-        sprintf ((char *)ifx_nand_mtd->name, IFX_MTD_NAND_BANK_NAME);
-        
-        
-        /* Link the private data with the MTD structure */
-        ifx_nand_mtd->priv = this;
-        ifx_nand_mtd->owner = THIS_MODULE;
+    sprintf (name, IFX_MTD_NAND_BANK_NAME);
+    ifx_nand_mtd->name = name;
 
-         /* insert callbacks */
-        this->IO_ADDR_R = (void *)NAND_BASE_ADDRESS;
-        this->IO_ADDR_W = (void *)NAND_BASE_ADDRESS;
-        this->cmd_ctrl = ifx_nand_cmd_ctrl;
+    /* Link the private data with the MTD structure */
+    ifx_nand_mtd->priv = this;
+    ifx_nand_mtd->owner = THIS_MODULE;
+
+    /* insert callbacks */
+    this->IO_ADDR_R = (void *)NAND_BASE_ADDRESS;
+    this->IO_ADDR_W = (void *)NAND_BASE_ADDRESS;
+    this->cmd_ctrl = ifx_nand_cmd_ctrl;
 
 #if defined(CONFIG_AR9)
-        this->options|=NAND_USE_FLASH_BBT;
+    this->options|=NAND_USE_FLASH_BBT;
 #endif
-        /* 30 us command delay time */
-        this->chip_delay = 30;
-        this->ecc.mode = NAND_ECC_SOFT;
+    /* 30 us command delay time */
+    this->chip_delay = 30;
+    this->ecc.mode = NAND_ECC_SOFT;
 
-        this->read_byte=ifx_nand_read_byte;
-        this->read_buf=ifx_nand_read_buf;
-        this->write_buf=ifx_nand_write_buf;
-        this->verify_buf=ifx_nand_verify_buf;
-#if !defined(RDBY_NOT_USED)	    
-        this->dev_ready=ifx_nand_ready;
+    this->read_byte = ifx_nand_read_byte;
+    this->read_buf = ifx_nand_read_buf;
+    this->write_buf = ifx_nand_write_buf;
+    this->verify_buf = ifx_nand_verify_buf;
+#if defined (CONFIG_DANUBE)	    
+#ifndef RDBY_NOT_USED	    
+    this->dev_ready = ifx_nand_ready;
 #endif  
-        this->select_chip=ifx_nand_select_chip;
+#else
+    this->dev_ready = ifx_nand_ready;
+#endif //defined (CONFIG_DANUBE)
 
-        ifx_nand_avm_check_for_hweccnand(this);
-        
-        /* Scan to find existence of the device */
-        printk("Probe for NAND flash...\n");
-        if (nand_scan(ifx_nand_mtd, 1)) {
-                retval = -ENXIO;
-                goto out;
-        }
+    this->select_chip = ifx_nand_select_chip;
+
+    ifx_nand_avm_check_for_hweccnand(this);
+
+    /* Scan to find existence of the device */
+    printk("Probe for NAND flash...\n");
+    if (nand_scan(ifx_nand_mtd, 1)) {
+        retval = -ENXIO;
+        goto out;
+    }
 
 #ifdef CONFIG_MTD_PARTITIONS
 #ifdef CONFIG_MTD_CMDLINE_PARTS 
@@ -611,31 +580,26 @@ static int __init ifx_nand_init(void)
     /*
      * Select dynamic from cmdline partition definitions
      */
-     n= parse_mtd_partitions(ifx_nand_mtd, part_probes, &mtd_parts, 0);
+    n= parse_mtd_partitions(ifx_nand_mtd, part_probes, &mtd_parts, 0);
 
-     if (n<= 0) {
-			kfree(ifx_nand_mtd);
-            return retval;
-		 }
-     add_mtd_partitions(ifx_nand_mtd, mtd_parts,n);
-		 
+    if (n<= 0) {
+        kfree(ifx_nand_mtd);
+        return retval;
+    }
+    add_mtd_partitions(ifx_nand_mtd, mtd_parts,n);
+
 #else
-     retval=add_mtd_partitions(ifx_nand_mtd, ifx_nand_partitions, IFX_MTD_NAND_PARTS);
+    retval=add_mtd_partitions(ifx_nand_mtd, ifx_nand_partitions, IFX_MTD_NAND_PARTS);
 #endif //  CONFIG_MTD_CMDLINE_PARTS  	 
 #else
-       retval=add_mtd_device(ifx_nand_mtd);
+    retval=add_mtd_device(ifx_nand_mtd);
 #endif //CONFIG_MTD_PARTITIONS
 
 out:
     if(retval < 0) {
-        ifx_nand_cleanup();
+        ifx_nand_exit();
     }
     return retval;
-}
-
-static void __exit ifx_nand_exit(void)
-{
-    ifx_nand_cleanup();
 }
 
 

@@ -26,6 +26,9 @@ extern void security_fixup_ops(struct security_operations *ops);
 
 struct security_operations *security_ops;	/* Initialized to NULL */
 
+/* amount of vm to protect from userspace access */
+unsigned long mmap_min_addr = CONFIG_SECURITY_DEFAULT_MMAP_MIN_ADDR;
+
 static inline int verify(struct security_operations *ops)
 {
 	/* verify the security_operations structure exists */
@@ -124,9 +127,9 @@ int register_security(struct security_operations *ops)
 
 /* Security operations */
 
-int security_ptrace_access_check(struct task_struct *child, unsigned int mode)
+int security_ptrace_may_access(struct task_struct *child, unsigned int mode)
 {
-	return security_ops->ptrace_access_check(child, mode);
+	return security_ops->ptrace_may_access(child, mode);
 }
 
 int security_ptrace_traceme(struct task_struct *parent)
@@ -142,41 +145,25 @@ int security_capget(struct task_struct *target,
 	return security_ops->capget(target, effective, inheritable, permitted);
 }
 
-int security_capset(struct cred *new, const struct cred *old,
-		    const kernel_cap_t *effective,
-		    const kernel_cap_t *inheritable,
-		    const kernel_cap_t *permitted)
+int security_capset_check(struct task_struct *target,
+			   kernel_cap_t *effective,
+			   kernel_cap_t *inheritable,
+			   kernel_cap_t *permitted)
 {
-	return security_ops->capset(new, old,
-				    effective, inheritable, permitted);
+	return security_ops->capset_check(target, effective, inheritable, permitted);
 }
 
-int security_capable(int cap)
+void security_capset_set(struct task_struct *target,
+			  kernel_cap_t *effective,
+			  kernel_cap_t *inheritable,
+			  kernel_cap_t *permitted)
 {
-	return security_ops->capable(current, current_cred(), cap,
-				     SECURITY_CAP_AUDIT);
+	security_ops->capset_set(target, effective, inheritable, permitted);
 }
 
-int security_real_capable(struct task_struct *tsk, int cap)
+int security_capable(struct task_struct *tsk, int cap)
 {
-	const struct cred *cred;
-	int ret;
-
-	cred = get_task_cred(tsk);
-	ret = security_ops->capable(tsk, cred, cap, SECURITY_CAP_AUDIT);
-	put_cred(cred);
-	return ret;
-}
-
-int security_real_capable_noaudit(struct task_struct *tsk, int cap)
-{
-	const struct cred *cred;
-	int ret;
-
-	cred = get_task_cred(tsk);
-	ret = security_ops->capable(tsk, cred, cap, SECURITY_CAP_NOAUDIT);
-	put_cred(cred);
-	return ret;
+	return security_ops->capable(tsk, cap);
 }
 
 int security_acct(struct file *file)
@@ -228,24 +215,34 @@ int security_vm_enough_memory_kern(long pages)
 	return security_ops->vm_enough_memory(current->mm, pages);
 }
 
-int security_bprm_set_creds(struct linux_binprm *bprm)
+int security_bprm_alloc(struct linux_binprm *bprm)
 {
-	return security_ops->bprm_set_creds(bprm);
+	return security_ops->bprm_alloc_security(bprm);
+}
+
+void security_bprm_free(struct linux_binprm *bprm)
+{
+	security_ops->bprm_free_security(bprm);
+}
+
+void security_bprm_apply_creds(struct linux_binprm *bprm, int unsafe)
+{
+	security_ops->bprm_apply_creds(bprm, unsafe);
+}
+
+void security_bprm_post_apply_creds(struct linux_binprm *bprm)
+{
+	security_ops->bprm_post_apply_creds(bprm);
+}
+
+int security_bprm_set(struct linux_binprm *bprm)
+{
+	return security_ops->bprm_set_security(bprm);
 }
 
 int security_bprm_check(struct linux_binprm *bprm)
 {
 	return security_ops->bprm_check_security(bprm);
-}
-
-void security_bprm_committing_creds(struct linux_binprm *bprm)
-{
-	security_ops->bprm_committing_creds(bprm);
-}
-
-void security_bprm_committed_creds(struct linux_binprm *bprm)
-{
-	security_ops->bprm_committed_creds(bprm);
 }
 
 int security_bprm_secureexec(struct linux_binprm *bprm)
@@ -269,9 +266,9 @@ int security_sb_copy_data(char *orig, char *copy)
 }
 EXPORT_SYMBOL(security_sb_copy_data);
 
-int security_sb_kern_mount(struct super_block *sb, int flags, void *data)
+int security_sb_kern_mount(struct super_block *sb, void *data)
 {
-	return security_ops->sb_kern_mount(sb, flags, data);
+	return security_ops->sb_kern_mount(sb, data);
 }
 
 int security_sb_show_options(struct seq_file *m, struct super_block *sb)
@@ -370,79 +367,12 @@ int security_inode_init_security(struct inode *inode, struct inode *dir,
 }
 EXPORT_SYMBOL(security_inode_init_security);
 
-#ifdef CONFIG_SECURITY_PATH
-int security_path_mknod(struct path *path, struct dentry *dentry, int mode,
-			unsigned int dev)
-{
-	if (unlikely(IS_PRIVATE(path->dentry->d_inode)))
-		return 0;
-	return security_ops->path_mknod(path, dentry, mode, dev);
-}
-EXPORT_SYMBOL(security_path_mknod);
-
-int security_path_mkdir(struct path *path, struct dentry *dentry, int mode)
-{
-	if (unlikely(IS_PRIVATE(path->dentry->d_inode)))
-		return 0;
-	return security_ops->path_mkdir(path, dentry, mode);
-}
-
-int security_path_rmdir(struct path *path, struct dentry *dentry)
-{
-	if (unlikely(IS_PRIVATE(path->dentry->d_inode)))
-		return 0;
-	return security_ops->path_rmdir(path, dentry);
-}
-
-int security_path_unlink(struct path *path, struct dentry *dentry)
-{
-	if (unlikely(IS_PRIVATE(path->dentry->d_inode)))
-		return 0;
-	return security_ops->path_unlink(path, dentry);
-}
-
-int security_path_symlink(struct path *path, struct dentry *dentry,
-			  const char *old_name)
-{
-	if (unlikely(IS_PRIVATE(path->dentry->d_inode)))
-		return 0;
-	return security_ops->path_symlink(path, dentry, old_name);
-}
-
-int security_path_link(struct dentry *old_dentry, struct path *new_dir,
-		       struct dentry *new_dentry)
-{
-	if (unlikely(IS_PRIVATE(old_dentry->d_inode)))
-		return 0;
-	return security_ops->path_link(old_dentry, new_dir, new_dentry);
-}
-
-int security_path_rename(struct path *old_dir, struct dentry *old_dentry,
-			 struct path *new_dir, struct dentry *new_dentry)
-{
-	if (unlikely(IS_PRIVATE(old_dentry->d_inode) ||
-		     (new_dentry->d_inode && IS_PRIVATE(new_dentry->d_inode))))
-		return 0;
-	return security_ops->path_rename(old_dir, old_dentry, new_dir,
-					 new_dentry);
-}
-
-int security_path_truncate(struct path *path, loff_t length,
-			   unsigned int time_attrs)
-{
-	if (unlikely(IS_PRIVATE(path->dentry->d_inode)))
-		return 0;
-	return security_ops->path_truncate(path, length, time_attrs);
-}
-#endif
-
 int security_inode_create(struct inode *dir, struct dentry *dentry, int mode)
 {
 	if (unlikely(IS_PRIVATE(dir)))
 		return 0;
 	return security_ops->inode_create(dir, dentry, mode);
 }
-EXPORT_SYMBOL_GPL(security_inode_create);
 
 int security_inode_link(struct dentry *old_dentry, struct inode *dir,
 			 struct dentry *new_dentry)
@@ -473,7 +403,6 @@ int security_inode_mkdir(struct inode *dir, struct dentry *dentry, int mode)
 		return 0;
 	return security_ops->inode_mkdir(dir, dentry, mode);
 }
-EXPORT_SYMBOL_GPL(security_inode_mkdir);
 
 int security_inode_rmdir(struct inode *dir, struct dentry *dentry)
 {
@@ -519,6 +448,7 @@ int security_inode_permission(struct inode *inode, int mask)
 		return 0;
 	return security_ops->inode_permission(inode, mask);
 }
+EXPORT_SYMBOL(security_inode_permission);
 
 int security_inode_setattr(struct dentry *dentry, struct iattr *attr)
 {
@@ -674,9 +604,9 @@ int security_file_receive(struct file *file)
 	return security_ops->file_receive(file);
 }
 
-int security_dentry_open(struct file *file, const struct cred *cred)
+int security_dentry_open(struct file *file)
 {
-	return security_ops->dentry_open(file, cred);
+	return security_ops->dentry_open(file);
 }
 
 int security_task_create(unsigned long clone_flags)
@@ -684,44 +614,14 @@ int security_task_create(unsigned long clone_flags)
 	return security_ops->task_create(clone_flags);
 }
 
-int security_cred_alloc_blank(struct cred *cred, gfp_t gfp)
+int security_task_alloc(struct task_struct *p)
 {
-	return security_ops->cred_alloc_blank(cred, gfp);
+	return security_ops->task_alloc_security(p);
 }
 
-void security_cred_free(struct cred *cred)
+void security_task_free(struct task_struct *p)
 {
-	security_ops->cred_free(cred);
-}
-
-int security_prepare_creds(struct cred *new, const struct cred *old, gfp_t gfp)
-{
-	return security_ops->cred_prepare(new, old, gfp);
-}
-
-void security_commit_creds(struct cred *new, const struct cred *old)
-{
-	security_ops->cred_commit(new, old);
-}
-
-void security_transfer_creds(struct cred *new, const struct cred *old)
-{
-	security_ops->cred_transfer(new, old);
-}
-
-int security_kernel_act_as(struct cred *new, u32 secid)
-{
-	return security_ops->kernel_act_as(new, secid);
-}
-
-int security_kernel_create_files_as(struct cred *new, struct inode *inode)
-{
-	return security_ops->kernel_create_files_as(new, inode);
-}
-
-int security_kernel_module_request(void)
-{
-	return security_ops->kernel_module_request();
+	security_ops->task_free_security(p);
 }
 
 int security_task_setuid(uid_t id0, uid_t id1, uid_t id2, int flags)
@@ -729,10 +629,10 @@ int security_task_setuid(uid_t id0, uid_t id1, uid_t id2, int flags)
 	return security_ops->task_setuid(id0, id1, id2, flags);
 }
 
-int security_task_fix_setuid(struct cred *new, const struct cred *old,
-			     int flags)
+int security_task_post_setuid(uid_t old_ruid, uid_t old_euid,
+			       uid_t old_suid, int flags)
 {
-	return security_ops->task_fix_setuid(new, old, flags);
+	return security_ops->task_post_setuid(old_ruid, old_euid, old_suid, flags);
 }
 
 int security_task_setgid(gid_t id0, gid_t id1, gid_t id2, int flags)
@@ -814,9 +714,14 @@ int security_task_wait(struct task_struct *p)
 }
 
 int security_task_prctl(int option, unsigned long arg2, unsigned long arg3,
-			 unsigned long arg4, unsigned long arg5)
+			 unsigned long arg4, unsigned long arg5, long *rc_p)
 {
-	return security_ops->task_prctl(option, arg2, arg3, arg4, arg5);
+	return security_ops->task_prctl(option, arg2, arg3, arg4, arg5, rc_p);
+}
+
+void security_task_reparent_to_init(struct task_struct *p)
+{
+	security_ops->task_reparent_to_init(p);
 }
 
 void security_task_to_inode(struct task_struct *p, struct inode *inode)
@@ -974,24 +879,6 @@ void security_release_secctx(char *secdata, u32 seclen)
 }
 EXPORT_SYMBOL(security_release_secctx);
 
-int security_inode_notifysecctx(struct inode *inode, void *ctx, u32 ctxlen)
-{
-	return security_ops->inode_notifysecctx(inode, ctx, ctxlen);
-}
-EXPORT_SYMBOL(security_inode_notifysecctx);
-
-int security_inode_setsecctx(struct dentry *dentry, void *ctx, u32 ctxlen)
-{
-	return security_ops->inode_setsecctx(dentry, ctx, ctxlen);
-}
-EXPORT_SYMBOL(security_inode_setsecctx);
-
-int security_inode_getsecctx(struct inode *inode, void **ctx, u32 *ctxlen)
-{
-	return security_ops->inode_getsecctx(inode, ctx, ctxlen);
-}
-EXPORT_SYMBOL(security_inode_getsecctx);
-
 #ifdef CONFIG_SECURITY_NETWORK
 
 int security_unix_stream_connect(struct socket *sock, struct socket *other,
@@ -1037,6 +924,11 @@ int security_socket_listen(struct socket *sock, int backlog)
 int security_socket_accept(struct socket *sock, struct socket *newsock)
 {
 	return security_ops->socket_accept(sock, newsock);
+}
+
+void security_socket_post_accept(struct socket *sock, struct socket *newsock)
+{
+	security_ops->socket_post_accept(sock, newsock);
 }
 
 int security_socket_sendmsg(struct socket *sock, struct msghdr *msg, int size)
@@ -1145,24 +1037,6 @@ void security_inet_conn_established(struct sock *sk,
 	security_ops->inet_conn_established(sk, skb);
 }
 
-int security_tun_dev_create(void)
-{
-	return security_ops->tun_dev_create();
-}
-EXPORT_SYMBOL(security_tun_dev_create);
-
-void security_tun_dev_post_create(struct sock *sk)
-{
-	return security_ops->tun_dev_post_create(sk);
-}
-EXPORT_SYMBOL(security_tun_dev_post_create);
-
-int security_tun_dev_attach(struct sock *sk)
-{
-	return security_ops->tun_dev_attach(sk);
-}
-EXPORT_SYMBOL(security_tun_dev_attach);
-
 #endif	/* CONFIG_SECURITY_NETWORK */
 
 #ifdef CONFIG_SECURITY_NETWORK_XFRM
@@ -1247,10 +1121,9 @@ EXPORT_SYMBOL(security_skb_classify_flow);
 
 #ifdef CONFIG_KEYS
 
-int security_key_alloc(struct key *key, const struct cred *cred,
-		       unsigned long flags)
+int security_key_alloc(struct key *key, struct task_struct *tsk, unsigned long flags)
 {
-	return security_ops->key_alloc(key, cred, flags);
+	return security_ops->key_alloc(key, tsk, flags);
 }
 
 void security_key_free(struct key *key)
@@ -1259,21 +1132,14 @@ void security_key_free(struct key *key)
 }
 
 int security_key_permission(key_ref_t key_ref,
-			    const struct cred *cred, key_perm_t perm)
+			    struct task_struct *context, key_perm_t perm)
 {
-	return security_ops->key_permission(key_ref, cred, perm);
+	return security_ops->key_permission(key_ref, context, perm);
 }
 
 int security_key_getsecurity(struct key *key, char **_buffer)
 {
 	return security_ops->key_getsecurity(key, _buffer);
-}
-
-int security_key_session_to_parent(const struct cred *cred,
-				   const struct cred *parent_cred,
-				   struct key *key)
-{
-	return security_ops->key_session_to_parent(cred, parent_cred, key);
 }
 
 #endif	/* CONFIG_KEYS */

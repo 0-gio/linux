@@ -23,9 +23,9 @@
 
 
 
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
+
+
+
 
 #include <linux/module.h>
 #include <linux/types.h>
@@ -38,10 +38,18 @@
 #include <ifx_board.h>
 #include <irq.h>
 #include <ifx_gpio.h>
-#include <ifx_si.h>
 #include <ifx_ledc.h>
 #include <ifx_led.h>
 
+
+struct ifx_si_eiu_config g_si_eiu_config = {
+    .irq            = -1,   //  no serial input
+    .intsync        = 0,
+    .sampling_clk   = 0,
+    .shift_clk      = 0,
+    .group          = 0,
+    .active_high    = 0,
+};
 
 /* GPIO PIN to Module Mapping and default PIN configuration */
 struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
@@ -85,39 +93,11 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
 #endif /* CONFIG_USE_EMULATOR */
 
     /*
-     *  Serial In Controller
-     */
-#if defined(CONFIG_IFX_SI) || defined(CONFIG_IFX_SI_MODULE)
-    /* SIN_CE (CE#) */
-    {IFX_GPIO_MODULE_SI, IFX_GPIO_PIN_ID(0, 1), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    /* SIN_SH */
-    {IFX_GPIO_MODULE_SI, IFX_GPIO_PIN_ID(2, 2), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    /* SIN_ST (PE#) */
-    {IFX_GPIO_MODULE_SI, IFX_GPIO_PIN_ID(2, 3), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    /* SIN_SD */
-    {IFX_GPIO_MODULE_SI, IFX_GPIO_PIN_ID(2, 4), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
-#endif
-
-    /*
      *  LED Controller
      */
-#ifdef CONFIG_LTQ_RT288
-    {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(0, 4), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(0, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(1, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(2, 3), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-// RT288 , Turn on RT288 Internal GPHY LEDs , and take this advantege  , GPIO 7 config to output mode instead of default parking in CFRAME.
-    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 7), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(2, 12), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(2, 13), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-#else // GRX288
     {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 4), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
     {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
     {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LEDC, IFX_GPIO_PIN_ID(0, 7), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-//In all models except RT288 , change GPIO7's setting to general GPIO output mode.
-#endif
 
     /*
      *  Internal Switch
@@ -128,27 +108,19 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
      /*
      *  PAGE BUTTON DRIVER for DECT
      */
-#ifdef CONFIG_IFX_USIF_SPI
-    {IFX_GPIO_MODULE_PAGE, IFX_GPIO_PIN_ID(2, 7), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
-#else
     {IFX_GPIO_MODULE_PAGE, IFX_GPIO_PIN_ID(0, 11), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
-#endif
     /*
-     *  COSIC DRIVER for DECT
+     *  COSIC DRIVER for DECT 
      */
     /* DECT_SPI_INT use GPIO9 as Interrupt input */
     {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(0, 9), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDSEL_SET},
     /* DECT_SPI_CS use GPIO13 as SPI_CS3  */
     //{IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(0, 13), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET},
     // DECT_SPI_CS use GPIO22 as SPI_CS2  //Gene 12/18/2009
-#ifdef CONFIG_IFX_USIF_SPI
-    {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(2, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-#else
     {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(1, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
-#endif
     /* DECT_RESET uses GPIO14 as DECT reset */
     {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(0, 14), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-
+	
     /*
      *  USB
      */
@@ -161,98 +133,33 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
  #endif
 #endif
 
-#if 0
-    /*
-     *  DSL NTR
-     */
-    {IFX_GPIO_MODULE_DSL_NTR | IFX_GPIO_MODULE_EARLY_REGISTER, IFX_GPIO_PIN_ID(0, 14), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-#endif
-
     {IFX_GPIO_PIN_AVAILABLE, 0, 0},
 };
 EXPORT_SYMBOL(g_board_gpio_pin_map);
 
-#if defined(CONFIG_IFX_SI) || defined(CONFIG_IFX_SI_MODULE)
-ifx_si_config_param_t g_board_si_hw_config = {
-    .operation_mask         = IFX_SI_CFG_OP_UPDATE_SOURCE | IFX_SI_CFG_OP_UPDATE_MODE | IFX_SI_CFG_OP_UPDATE_GROUP | IFX_SI_CFG_OP_UPDATE_SHIFTCLKDIV,
-    .update_source_type     = IFX_SI_UPD_SRC_FPID,
-    .sampling_clk_div       = IFX_SI_FPI_SAMPLECLK_DIV_160,
-    .sync_mode              = IFX_SI_ASYNC_MODE,    //  AR9/VR9: 74HCT165 : Async Mode
-    .input_group_type       = IFX_SI_GROUP_08,
-    .shift_in_clk_div       = IFX_SI_FPI_SHIFTCLK_DIV_016,
-};
-EXPORT_SYMBOL(g_board_si_hw_config);
-#endif
-
 struct ifx_ledc_config_param g_board_ledc_hw_config = {
     .operation_mask         = IFX_LEDC_CFG_OP_UPDATE_SOURCE | IFX_LEDC_CFG_OP_BLINK | IFX_LEDC_CFG_OP_UPDATE_CLOCK | IFX_LEDC_CFG_OP_STORE_MODE | IFX_LEDC_CFG_OP_SHIFT_CLOCK | IFX_LEDC_CFG_OP_DATA_OFFSET | IFX_LEDC_CFG_OP_NUMBER_OF_LED | IFX_LEDC_CFG_OP_DATA | IFX_LEDC_CFG_OP_MIPS0_ACCESS | IFX_LEDC_CFG_OP_DATA_CLOCK_EDGE,
-    //.source_mask            = 0xFF,
-    //.source                 = 0xFF, //  LEDs controlled by EXT Src
-    //nsur
-    .source_mask            = 3,
-    .source                 = 0, //  by default ALL LEDs are controlled by LEDC DATA
+    .source_mask            = 0xFF,
+    .source                 = 0xFF, //  LEDs controlled by EXT Src
     .blink_mask             = (1 << 24) - 1,
     .blink                  = 0,    //  disable blink for all LEDs
-    .update_clock           = LED_CON1_UPDATE_SRC_SOFTWARE,
-    .fpid                   = 0,
+    .update_clock           = LED_CON1_UPDATE_SRC_FPI,
+    .fpid                   = 1,
     .store_mode             = 0,    //  single store
-    .fpis                   = 0,
+    .fpis                   = 2,
     .data_offset            = 0,
     .number_of_enabled_led  = 24,
     .data_mask              = (1 << 24) - 1,
-    .data                   = (1 << 0) | (1 << 1) | (1 << 14),  // LED0,1 - 1 is turning off, LED14 - Warning LED turns on by default
+    .data                   = 0,
     .mips0_access_mask      = (1 << 24) - 1,
     .mips0_access           = (1 << 24) - 1,
     .f_data_clock_on_rising = 0,    //  falling edge
 };
 EXPORT_SYMBOL(g_board_ledc_hw_config);
 
-#ifdef CONFIG_LTQ_RT288
 struct ifx_led_device g_board_led_hw_config[] = {
+#if 0
     {
-        .name               = "usb1_link_led",
-        .default_trigger    = NULL,
-        .phys_id            = 4,
-        .value_on           = 1,
-        .value_off          = 0,
-        //.flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
-        .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO,
-    },
-    {
-        .name               = "usb2_link_led",
-        .default_trigger    = NULL,
-        .phys_id            = 6,
-        .value_on           = 1,
-        .value_off          = 0,
-        //.flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
-        .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO,
-    },
-    {
-        .name               = "internet_led",
-        .default_trigger    = NULL,
-        .phys_id            = 22,
-        .value_on           = 0,
-        .value_off          = 1,
-        //.flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
-        .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO,
-    },
-    {
-        .name               = "wps_led",
-        .default_trigger    = NULL,
-        .phys_id            = 35,
-        .value_on           = 1,
-        .value_off          = 0,
-        //.flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
-        .flags              = IFX_LED_DEVICE_FLAG_PHYS_GPIO,
-    },
-    {
-        .flags              = IFX_LED_DEVICE_FLAG_INVALID,
-    }
-};
-#else
-struct ifx_led_device g_board_led_hw_config[] = {
-    {
-        .name               = "broadband_led",
         .default_trigger    = NULL,
         .phys_id            = 0,
         .value_on           = 0,
@@ -260,7 +167,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "internet_led",
         .default_trigger    = NULL,
         .phys_id            = 1,
         .value_on           = 0,
@@ -309,6 +215,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .value_off          = 0,
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
+#endif
     {
         .default_trigger    = NULL,
         .phys_id            = 8,
@@ -338,7 +245,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "wps_led",
         .default_trigger    = NULL,
         .phys_id            = 12,
         .value_on           = 1,
@@ -360,7 +266,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "usb2_link_led",
         .default_trigger    = NULL,
         .phys_id            = 15,
         .value_on           = 1,
@@ -382,7 +287,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "usb1_link_led",
         .default_trigger    = NULL,
         .phys_id            = 18,
         .value_on           = 1,
@@ -390,7 +294,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "fxo_act_led",
         .default_trigger    = NULL,
         .phys_id            = 19,
         .value_on           = 1,
@@ -398,7 +301,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "internet_red_led",
         .default_trigger    = NULL,
         .phys_id            = 20,
         .value_on           = 1,
@@ -406,7 +308,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "voip_led",
         .default_trigger    = NULL,
         .phys_id            = 21,
         .value_on           = 1,
@@ -414,7 +315,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_LEDC,
     },
     {
-        .name               = "warning_led",
         .default_trigger    = NULL,
         .phys_id            = 22,
         .value_on           = 1,
@@ -432,7 +332,6 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .flags              = IFX_LED_DEVICE_FLAG_INVALID,
     }
 };
-#endif
 EXPORT_SYMBOL(g_board_led_hw_config);
 
 #ifdef CONFIG_MTD_IFX_NOR
@@ -486,9 +385,9 @@ const struct mtd_partition g_ifx_mtd_nor_partitions[] = {
 #define IFX_MTD_NOR_PARTITION_SIZE    0x007A0000
 const struct mtd_partition g_ifx_mtd_nor_partitions[] = {
     {
-         .name    = "U-Boot",
-         .offset  = 0,
-         .size    = 0x00080000,
+	     .name    = "U-Boot",
+		 .offset  = 0,
+		 .size    = 0x00080000,
     },
     {
           .name    = "Linux",
@@ -537,14 +436,14 @@ EXPORT_SYMBOL(g_ifx_mtd_nor_partitions);
 const struct mtd_partition g_ifx_mtd_nand_partitions[] = {
 #if (CONFIG_MTD_IFX_NAND_FLASH_SIZE == 4)
     {
-       .name    = "U-Boot",
-       .offset  = 0x00000000,
-       .size    = 0x00080000,
-    },
-    {
-       .name    = "kernel",
-       .offset  = 0x00080000,
-       .size    = 0x00100000,
+	   .name    = "U-Boot",
+	   .offset  = 0x00000000,
+	   .size    = 0x00080000,
+	},
+	{
+	   .name    = "kernel",
+	   .offset  = 0x00080000,
+	   .size    = 0x00100000,
     },
     {
        .name    = "rootfs",
@@ -554,8 +453,8 @@ const struct mtd_partition g_ifx_mtd_nand_partitions[] = {
 #elif (CONFIG_MTD_IFX_NAND_FLASH_SIZE == 8)
     {
        .name    = "U-Boot",
-       .offset  = 0x00000000,
-       .size    = 0x00080000,
+	   .offset  = 0x00000000,
+	   .size    = 0x00080000,
     },
     {
        .name    = "kernel",
@@ -574,50 +473,6 @@ const int g_ifx_mtd_nand_partion_num = ARRAY_SIZE(g_ifx_mtd_nand_partitions);
 EXPORT_SYMBOL(g_ifx_mtd_nand_partion_num);
 EXPORT_SYMBOL(g_ifx_mtd_nand_partitions);
 #endif /* CONFIG_MTD_IFX_NAND */
-
-#if defined(CONFIG_MTD_IFX_HSNAND) && !defined(CONFIG_MTD_CMDLINE_PARTS)
-
-const struct mtd_partition g_ifx_mtd_nand_partitions[] = {
-#if (CONFIG_MTD_IFX_HSNAND_FLASH_SIZE == 4)
-    {
-       .name    = "U-Boot",
-       .offset  = 0x00000000,
-       .size    = 0x00080000,
-    },
-    {
-       .name    = "kernel",
-       .offset  = 0x00080000,
-       .size    = 0x00100000,
-    },
-    {
-       .name    = "rootfs",
-       .offset  = 0x00180000,
-       .size    = 0x00280000,
-    },
-#elif (CONFIG_MTD_IFX_HSNAND_FLASH_SIZE == 8)
-    {
-       .name    = "U-Boot",
-       .offset  = 0x00000000,
-       .size    = 0x00080000,
-    },
-    {
-       .name    = "kernel",
-       .offset  = 0x00080000,
-       .size    = 0x00200000,
-    },
-    {
-       .name    = "rootfs",
-       .offset  = 0x00280000,
-       .size    = 0x00580000,
-    },
-#endif
-};
-
-const int g_ifx_mtd_nand_partion_num = ARRAY_SIZE(g_ifx_mtd_nand_partitions);
-EXPORT_SYMBOL(g_ifx_mtd_nand_partion_num);
-EXPORT_SYMBOL(g_ifx_mtd_nand_partitions);
-#endif /* CONFIG_MTD_IFX_HSNAND */
-
 
 #if defined(CONFIG_IFX_SPI_FLASH) || defined (CONFIG_IFX_SPI_FLASH_MODULE) \
     || defined(CONFIG_IFX_USIF_SPI_FLASH) || defined (CONFIG_IFX_USIF_SPI_FLASH_MODULE)

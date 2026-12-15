@@ -41,5 +41,4 @@ const char linux_banner[] =
 	"Linux version " UTS_RELEASE " (" LINUX_COMPILER ") " UTS_VERSION "\n";
 
 const char linux_proc_banner[] =
-	"%s version %s"
-	" (" LINUX_COMPILER ") %s\n";
+	"%s version %s" " (" LINUX_COMPILER ") %s\n";

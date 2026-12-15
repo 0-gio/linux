@@ -1,6 +1,6 @@
 #############################################
 # Makefile: automaticly genereated by ./init_avm
-#           Fr 22. Mär 16:32:57 CET 2013
+#           Fr 7. Dez 12:39:55 CET 2012
 #############################################
 
 #####################################################################################
@@ -92,9 +92,6 @@ ifeq ($(CONFIG_MIPS_UR8),y)
 	avm-objs     += ar7wdt_hw_26.o
 endif
 ifeq ($(CONFIG_ARCH_PUMA5),y)
-	avm-objs     += ar7wdt_hw_26.o
-endif
-ifeq ($(CONFIG_MACH_PUMA6),y)
 	avm-objs     += ar7wdt_hw_26.o
 endif
 ifeq ($(CONFIG_MIPS_FUSIV),y)

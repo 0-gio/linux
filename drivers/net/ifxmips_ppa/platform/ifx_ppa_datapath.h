@@ -190,20 +190,6 @@ struct dscp_cos_req {
 
 
 
-typedef enum {  
-  PPA_GENERIC_DATAPATH_GET_PPE_VERION,  //for VR9 E5 only so far for there is two PP32 core
- 
-
-  /*make sure it is the last one */
-  PPA_GENERIC_DATAPATH_TSET,   //test only
-  PPA_GENERIC_DATAPATH_ADDR_TO_FPI_ADDR,  //change to FPI address
-
-
-  /*last one for place holder */
-  PPA_GENERIC_DATAPATH_MAX_FLAG
-} PPA_GENERIC_DATAPATH_HOOK_CMD;
- 
-
 /*
  * ####################################
  *             Declaration
@@ -225,23 +211,8 @@ typedef enum {
     extern int ephy_write_mdio_reg (int, int, u32);
     extern int ephy_auto_negotiate(int);
   #endif
-
-//import API from ifx_ppa_api_hook.c--start
-extern  int (*ifx_ppa_drv_get_dslwan_qid_with_vcc_hook)(PPA_VCC *);
-extern  int (*ifx_ppa_drv_get_netif_qid_with_pkt_hook)(struct sk_buff *, void *, int);
-extern  int (*ifx_ppa_drv_ppe_clk_change_hook)(unsigned int, unsigned int);
-extern int (*in_avm_ata_mode_hook)(void);
-
-
-#ifdef CONFIG_IFX_PPA_API_DIRECTPATH
-extern struct ppe_directpath_data *ifx_ppa_drv_g_ppe_directpath_data;
-extern  int (*ifx_ppa_drv_directpath_send_hook)(uint32_t, PPA_BUF *, int32_t, uint32_t);
-extern  int (*ifx_ppa_drv_directpath_rx_stop_hook)(uint32_t, uint32_t);
-extern  int (*ifx_ppa_drv_directpath_rx_start_hook)(uint32_t, uint32_t);
 #endif
 
-extern int32_t (*ifx_ppa_drv_datapath_generic_hook)(PPA_GENERIC_DATAPATH_HOOK_CMD cmd, void *buffer, uint32_t flag);
-extern int32_t (*ifx_ppa_drv_datapath_mac_entry_setting)(uint8_t  *mac, uint32_t fid, uint32_t portid, uint32_t agetime, uint32_t st_entry , uint32_t action) ; 
+
+
 #endif  // IFX_PPA_DATAPATH_H
-
-#endif

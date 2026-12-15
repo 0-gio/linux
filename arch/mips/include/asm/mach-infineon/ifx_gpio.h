@@ -74,7 +74,6 @@ enum {
     //  following are module_id used by component while registering
     IFX_GPIO_MODULE_TEST,
     IFX_GPIO_MODULE_MEI,
-    IFX_GPIO_MODULE_DSL_NTR,
     IFX_GPIO_MODULE_SSC,
     IFX_GPIO_MODULE_ASC0,
     IFX_GPIO_MODULE_SDIO,
@@ -82,7 +81,6 @@ enum {
     IFX_GPIO_MODULE_USB,
     IFX_GPIO_MODULE_INTERNAL_SWITCH,
     IFX_GPIO_MODULE_PCI,
-    IFX_GPIO_MODULE_PCIE,
     IFX_GPIO_MODULE_NAND,
     IFX_GPIO_MODULE_PPA,
     IFX_GPIO_MODULE_TAPI_VMMC,
@@ -101,24 +99,17 @@ enum {
     IFX_GPIO_MODULE_EXIN,   //  external interrupt detection unit
     IFX_GPIO_MODULE_PAGE,   //  page button gpio
     IFX_GPIO_MODULE_DECT,   //  DECT
-    IFX_GPIO_MODULE_SI,
-    IFX_GPIO_MODULE_SWRESET,// sw reset button
+    IFX_GPIO_MODULE_PCIE,
     IFX_GPIO_MODULE_PIGLET,
     IFX_GPIO_MODULE_PCMLINK,
-    IFX_GPIO_MODULE_TDMCHECK,
     IFX_GPIO_MODULE_SYSTEM,
     IFX_GPIO_MODULE_EXTPHY_INT,
     IFX_GPIO_MODULE_EXTPHY_MDIO,
     IFX_GPIO_MODULE_EXTPHY_RESET,
     IFX_GPIO_MODULE_EXTPHY_25MHZ_CLOCK,
     IFX_GPIO_MODULE_FPGA,
-    IFX_GPIO_MODULE_WLAN_OFFLOAD_WASP_RESET,
-    IFX_GPIO_MODULE_WLAN_PEACOCK_RESET,
-    IFX_GPIO_MODULE_PLL,
     //  add more component in the future
     IFX_GPIO_MODULE_MAX,
-    //  flag to init module during system bootup no matter whether this module is loaded or not
-    IFX_GPIO_MODULE_EARLY_REGISTER = 0x08000000,    //  this bit flag trigger pin init during system bootup
 };
 
 #define IFX_GPIO_DECLARE_MODULE_NAME(var)   \
@@ -126,7 +117,6 @@ enum {
         "Available",                        \
         "TEST",                             \
         "MEI",                              \
-        "DSL-NTR",                          \
         "SSC",                              \
         "ASC0",                             \
         "SDIO",                             \
@@ -134,7 +124,6 @@ enum {
         "USB",                              \
         "INT_SW",                           \
         "PCI",                              \
-        "PCIE",                             \
         "NAND",                             \
         "PPA",                              \
         "TAPI-VMMC",                        \
@@ -143,8 +132,8 @@ enum {
         "TAPI-DXT",                         \
         "TAPI-VCPE",                        \
         "VINAX",                            \
-        "USIF-UART",                        \
-        "USIF-SPI",                         \
+        "USIF_UART",                        \
+        "USIF_SPI",                         \
         "SFLASH",                           \
         "EEPROM",                           \
         "USIF-SFLASH",                      \
@@ -153,20 +142,15 @@ enum {
         "EXIN",                             \
         "PAGE_BUTTON",                      \
         "DECT",                             \
-        "SERIAL_IN",                        \
-        "SWRESET",                          \
+        "PCIE",                             \
         "PIGLET",                           \
         "PCMLINK",                          \
-        "TDMCHECK",                         \
         "SYSTEM",                           \
         "EXTPHY_INT",                       \
         "EXTPHY_MDIO",                      \
         "EXTPHY_RESET",                     \
-        "EXTPHY_25MHZ_CLOCK",               \
-        "FPGA",                             \
-        "WLAN_OFFLOAD_WASP_RESET",          \
-        "WLAN_PEACOCK_RESET",               \
-        "PLL"                               \
+        "EXTPHY_25MHZ_CLOCK"                \
+        "FPGA"                              \
     }
 
 
@@ -246,9 +230,6 @@ struct ifx_gpio_ioctl_pin_config {
 #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET   (1 << 14)   /*!< config flag, set Alternative Select 1 with value 1 */
 #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR (1 << 15)   /*!< config flag, set Alternative Select 1 with value 0 */
     unsigned int    config;     /*!< input, config flags */
-#ifdef CONFIG_AR9
-    char        *name;
-#endif
 };
 
 /*!

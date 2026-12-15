@@ -89,9 +89,6 @@ endif
 ifeq ($(CONFIG_ARCH_PUMA5),y)
 	avm-objs     += ar7wdt_hw_26.o
 endif
-ifeq ($(CONFIG_MACH_PUMA6),y)
-	avm-objs     += ar7wdt_hw_26.o
-endif
 ifeq ($(CONFIG_MIPS_FUSIV),y)
 	avm-objs     += ikan_wdt.o
 endif

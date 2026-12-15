@@ -115,10 +115,6 @@ extern u16 vlan_dev_vlan_id(const struct net_device *dev);
 extern int __vlan_hwaccel_rx(struct sk_buff *skb, struct vlan_group *grp,
 			     u16 vlan_tci, int polling);
 extern int vlan_hwaccel_do_receive(struct sk_buff *skb);
-extern int vlan_gro_receive(struct napi_struct *napi, struct vlan_group *grp,
-			    unsigned int vlan_tci, struct sk_buff *skb);
-extern int vlan_gro_frags(struct napi_struct *napi, struct vlan_group *grp,
-			  unsigned int vlan_tci);
 
 #else
 static inline struct net_device *vlan_dev_real_dev(const struct net_device *dev __attribute__ ((unused)))
@@ -133,8 +129,10 @@ static inline u16 vlan_dev_vlan_id(const struct net_device *dev __attribute__ ((
 	return 0;
 }
 
-static inline int __vlan_hwaccel_rx(struct sk_buff *skb __attribute__ ((unused)), struct vlan_group *grp __attribute__ ((unused)),
-				    u16 vlan_tci __attribute__ ((unused)), int polling __attribute__ ((unused)))
+static inline int __vlan_hwaccel_rx(struct sk_buff *skb __attribute__ ((unused)),
+                                    struct vlan_group *grp __attribute__ ((unused)),
+                                    u16 vlan_tci __attribute__ ((unused)),
+                                    int polling __attribute__ ((unused)))
 {
 	BUG();
 	return NET_XMIT_SUCCESS;
@@ -143,19 +141,6 @@ static inline int __vlan_hwaccel_rx(struct sk_buff *skb __attribute__ ((unused))
 static inline int vlan_hwaccel_do_receive(struct sk_buff *skb __attribute__ ((unused)))
 {
 	return 0;
-}
-
-static inline int vlan_gro_receive(struct napi_struct *napi __attribute__ ((unused)),
-				   struct vlan_group *grp __attribute__ ((unused)),
-				   unsigned int vlan_tci __attribute__ ((unused)), struct sk_buff *skb __attribute__ ((unused)))
-{
-	return NET_RX_DROP;
-}
-
-static inline int vlan_gro_frags(struct napi_struct *napi __attribute__ ((unused)),
-				 struct vlan_group *grp __attribute__ ((unused)), unsigned int vlan_tci __attribute__ ((unused)))
-{
-	return NET_RX_DROP;
 }
 #endif
 
@@ -208,7 +193,6 @@ static inline struct sk_buff *__vlan_put_tag(struct sk_buff *skb, u16 vlan_tci)
 
 	/* Move the mac addresses to the beginning of the new header. */
 	memmove(skb->data, skb->data + VLAN_HLEN, 2 * VLAN_ETH_ALEN);
-	skb->mac_header -= VLAN_HLEN;
 
 	/* first, the ethernet type */
 	veth->h_vlan_proto = htons(ETH_P_8021Q);

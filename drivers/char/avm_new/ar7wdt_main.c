@@ -122,7 +122,7 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i) {
         timer = &ar7wdt_timer;
 #if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS)
         default_time = 5;
-#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+#elif defined(CONFIG_ARCH_PUMA5)
         default_time = 10;
 #else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
         default_time = 20;
@@ -213,7 +213,7 @@ int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name, int 
 
 #ifdef CONFIG_MIPS_UR8
         hw_wdt_is_running = ar7wdt_hw_is_wdt_running();
-#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+#elif defined(CONFIG_ARCH_PUMA5)
         hw_wdt_is_running = ar7wdt_hw_is_wdt_running();
 #elif defined(CONFIG_MIPS_FUSIV)
         #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nicht implementiert!

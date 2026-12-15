@@ -175,14 +175,6 @@
 #define ASCFSTAT_TXFREEMASK             0x1F000000
 #define ASCFSTAT_TXFREEOFF              24
 #endif
-#ifdef CONFIG_AR10  /*--- kopie der VR9 Werte ---*/
-#define ASCFSTAT_RXFFLMASK              0x001F
-#define ASCFSTAT_TXFFLMASK              0x1F00
-#define ASCFSTAT_TXFFLOFF               8
-#define ASCFSTAT_RXFREEMASK             0x001F0000
-#define ASCFSTAT_TXFREEMASK             0x1F000000
-#define ASCFSTAT_TXFREEOFF              24
-#endif
 #ifdef CONFIG_AR9
 #define ASCFSTAT_RXFFLMASK              0x003F
 #define ASCFSTAT_TXFFLMASK              0x3F00
@@ -192,6 +184,7 @@
 #define ASCFSTAT_TXFREEOFF              24
 #endif
 
+static void uart_avm_console_putchar(struct uart_port *port, int ch);
 void get_fdv_and_reload_value(unsigned int baudrate, unsigned int *fdv, unsigned int *reload);
 
 
@@ -257,27 +250,8 @@ typedef struct ifx_asc_port_priv {               /* ifx_asc_port_priv_t */
 
 #if defined(CONFIG_VR9)
 #include <vr9/vr9.h>
-#define NR_UARTS	    	1
-#define ASC_CONSOLE_UART	0
-
-static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {
-    {
-        .base      /* Port base address */   = (ifx_asc_reg_t*)IFX_ASC1,  
-        .portwidth /* 8 or 32 */             = 8, 
-        .tir       /* TX interrupt */        = IFX_ASC1_TIR, 
-        .tbir      /* TX buffer interrupt */ = IFX_ASC1_TBIR, 
-        .rir       /* RX interrupt */        = IFX_ASC1_RIR, 
-        .eir       /* ERROR interrupt */     = IFX_ASC1_EIR, 
-        .tx_irq_name                         = "asc1_tx", 
-        .rx_irq_name                         = "asc1_rx", 
-        .err_irq_name                        = "asc1_err", 
-    }
-};
-
-#elif defined(CONFIG_AR10)
-#include <ar10/ar10.h>
-#define NR_UARTS		    1
-#define ASC_CONSOLE_UART	0
+#define NR_UARTS		1
+#define CONSOLE_UART	0
 
 static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {
     {
@@ -295,9 +269,8 @@ static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {
 
 #elif defined(CONFIG_AR9) /*--- #if defined(CONFIG_VR9) ---*/
 #include <ar9/ar9.h>
-#include <ifx_pmu.h>
-#define NR_UARTS		    2
-#define ASC_CONSOLE_UART	1
+#define NR_UARTS		2
+#define CONSOLE_UART	1
 static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {
     {
 		base:(ifx_asc_reg_t*)IFX_ASC0, 
@@ -322,8 +295,6 @@ static ifx_asc_port_priv_t ifx_asc_port_priv[NR_UARTS] = {
 		err_irq_name:"asc1_err"
 	}
 };
-#else
-#error unknown platform
 #endif /*--- #elif defined(CONFIG_AR9) ---*/
 
 #endif

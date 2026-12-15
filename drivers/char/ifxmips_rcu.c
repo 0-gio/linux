@@ -39,7 +39,7 @@
 
 #define IFX_RCU_VER_MAJOR               1
 #define IFX_RCU_VER_MID                 0
-#define IFX_RCU_VER_MINOR               7
+#define IFX_RCU_VER_MINOR               6
 
 
 
@@ -52,8 +52,6 @@
 /*
  *  Common Head File
  */
-#include <linux/version.h>
-#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/errno.h>
@@ -61,8 +59,8 @@
 #include <linux/init.h>
 #include <linux/ioctl.h>
 #include <linux/kallsyms.h>
-//#include <asm/semaphore.h>
-//#include <asm/uaccess.h>
+//#include <linux/semaphore.h>
+//#include <uaccess.h>
 #include <asm/delay.h>
 
 /*
@@ -686,14 +684,7 @@ static void __exit ifx_rcu_exit(void)
 
     proc_file_delete();
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-    if ( unregister_chrdev(IFX_RCU_MAJOR, "ifx_rcu") ) {
-        err("Can not register RCU device (major %d)!", IFX_RCU_MAJOR);
-        return;
-    }
-#else
     unregister_chrdev(IFX_RCU_MAJOR, "ifx_rcu");
-#endif
 
     for ( i = 0; i < NUM_ENTITY(g_rcu_domains); i++ ) {
         for ( p_free = p_cur = g_rcu_domains[i].handlers; p_cur != NULL; p_free = p_cur) {
@@ -703,6 +694,6 @@ static void __exit ifx_rcu_exit(void)
     }
 }
 
-pure_initcall(ifx_rcu_pre_init);   //  to be called earlier than other drivers as well as kernel modules
+postcore_initcall(ifx_rcu_pre_init);   //  to be called earlier than other drivers as well as kernel modules
 module_init(ifx_rcu_init);
 module_exit(ifx_rcu_exit);
