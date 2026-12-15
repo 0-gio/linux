@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _ARM_LIBFDT_ENV_H
 #define _ARM_LIBFDT_ENV_H
 
@@ -19,5 +20,9 @@ typedef __be64 fdt64_t;
 #define cpu_to_fdt32(x)		cpu_to_be32(x)
 #define fdt64_to_cpu(x)		be64_to_cpu(x)
 #define cpu_to_fdt64(x)		cpu_to_be64(x)
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+
+#undef memset
+#endif
 
 #endif

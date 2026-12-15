@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Definitions and Declarations for tuple.
  *
@@ -61,6 +62,12 @@ struct nf_conntrack_tuple {
 			struct {
 				__be16 key;
 			} gre;
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && \
+	(defined(CONFIG_NF_CT_PROTO_ESP) || defined(CONFIG_NF_CT_PROTO_ESP_MODULE))
+			struct {
+				__be16 spi;
+			} esp;
+#endif
 		} u;
 
 		/* The protocol. */
@@ -117,12 +124,6 @@ static inline void nf_ct_dump_tuple(const struct nf_conntrack_tuple *t)
 /* Connections have two entries in the hash table: one for each way */
 struct nf_conntrack_tuple_hash {
 	struct hlist_nulls_node hnnode;
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	struct list_head pp_session_list_head;
-	int              rst_tcp_win;
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-
 	struct nf_conntrack_tuple tuple;
 };
 

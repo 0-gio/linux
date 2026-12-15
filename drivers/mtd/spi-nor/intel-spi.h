@@ -1,7 +1,7 @@
 /*
  * Intel PCH/PCU SPI flash driver.
  *
- * Copyright (C) 2015, Intel Corporation
+ * Copyright (C) 2016, Intel Corporation
  * Author: Mika Westerberg <mika.westerberg@linux.intel.com>
  *
  * This program is free software; you can redistribute it and/or modify

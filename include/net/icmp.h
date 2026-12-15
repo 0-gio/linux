@@ -23,6 +23,9 @@
 #include <net/inet_sock.h>
 #include <net/snmp.h>
 #include <net/ip.h>
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+#include <net/bcm_icmp.h>
+#endif
 
 struct icmp_err {
   int		errno;

@@ -89,11 +89,7 @@
 #include <linux/random.h>
 #include "ubi.h"
 
-#ifdef CONFIG_MTD_UBI_DEBUG
 static int self_check_ai(struct ubi_device *ubi, struct ubi_attach_info *ai);
-#else
-#define  self_check_ai(ubi, ai) 0
-#endif
 
 #define AV_FIND		BIT(0)
 #define AV_ADD		BIT(1)
@@ -1663,7 +1659,6 @@ out_ai:
 	return err;
 }
 
-#ifdef CONFIG_MTD_UBI_DEBUG
 /**
  * self_check_ai - check the attaching information.
  * @ubi: UBI device description object
@@ -1938,4 +1933,3 @@ out:
 	dump_stack();
 	return -EINVAL;
 }
-#endif /* CONFIG_MTD_UBI_DEBUG */

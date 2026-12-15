@@ -78,9 +78,3 @@ config BRIDGE_VLAN_FILTERING
 	  Say N to exclude this support and reduce the binary size.
 
 	  If unsure, say Y.
-
-config LTQ_MCAST_SNOOPING
-	bool "MCAST Snooping support"
-	default n
-	help
-	  Lantiq Multicast Snooping support

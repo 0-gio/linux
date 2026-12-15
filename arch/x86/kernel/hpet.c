@@ -12,8 +12,6 @@
 #include <linux/cpu.h>
 #include <linux/pm.h>
 #include <linux/io.h>
-#include <linux/acpi.h>
-#include <acpi/acpi_bus.h>
 
 #include <asm/cpufeature.h>
 #include <asm/irqdomain.h>
@@ -184,151 +182,6 @@ do {								\
 
 static void hpet_reserve_msi_timers(struct hpet_data *hd);
 
-#if IS_ENABLED(CONFIG_HPET_NMI_TIMER)
-#include <linux/jiffies.h>
-
-static void hpet_stop_counter(void);
-static void hpet_reset_counter(void);
-static void hpet_start_counter(void);
-
-#define AVM_TIMER_NR    2
-static int avm_timer_irq = -ENODEV;
-
-static unsigned int avm_ticks;
-
-static irqreturn_t dummy_interrupt_handler(int irq, void *data)
-{
-	return IRQ_HANDLED;
-}
-
-static int avm_nmi_timer_request_irq(int timer)
-{
-	unsigned long int_route_cap;
-	int irq, ret;
-
-	int_route_cap = hpet_readl(HPET_Tn_CFG(timer)+4);
-
-	/* Try legacy interrupts only, since we are edge-triggered */
-	int_route_cap &= 0xffff;
-
-	ret = -ENODEV;
-	for_each_set_bit(irq, &int_route_cap, HPET_MAX_IRQ) {
-		ret = request_irq(irq, dummy_interrupt_handler,
-				IRQF_TIMER | IRQF_NOBALANCING,
-				"HPET NMI dummy", NULL);
-		if (ret == 0)
-			return irq;
-	}
-
-	return ret;
-}
-
-static void avm_nmi_timer_init(void)
-{
-	unsigned int cfg;
-	int irq;
-
-	irq = avm_nmi_timer_request_irq(AVM_TIMER_NR);
-	if (irq < 0) {
-		pr_err("hpet: Failed to register irq for avm watchdog: %d\n", irq);
-		return;
-	}
-
-	/*
-	 * Program the timer from scratch so that we're independent of
-	 * changes in mainline code.
-	 */
-	cfg = hpet_readl(HPET_Tn_CFG(AVM_TIMER_NR));
-	cfg &= ~(HPET_TN_ENABLE | HPET_TN_LEVEL | HPET_TN_FSB
-			| (HPET_TN_ROUTE << HPET_TN_ROUTE_SHIFT));
-	cfg |= HPET_TN_32BIT | (irq << HPET_TN_ROUTE_SHIFT);
-	hpet_writel(cfg, HPET_Tn_CFG(AVM_TIMER_NR));
-
-	pr_info("Using HPET timer %d for AVM NMI watchdog, irq %d.\n",
-			AVM_TIMER_NR, irq);
-
-	hpet_print_config();
-	avm_timer_irq = irq;
-}
-
-void avm_nmi_timer_update(void)
-{
-	unsigned int cmp, now;
-
-	now = hpet_readl(HPET_COUNTER);
-	cmp = now + avm_ticks;
-
-	hpet_writel(cmp, HPET_Tn_CMP(AVM_TIMER_NR));
-}
-EXPORT_SYMBOL(avm_nmi_timer_update);
-
-int avm_nmi_timer_start(int seconds, const cpumask_t *mask)
-{
-	unsigned long long ticks_per_sec;
-	unsigned int cfg, period;
-	int result;
-
-	result = 0;
-	if (seconds <= 0) {
-		result = -EINVAL;
-		goto err_out;
-	}
-
-	if (avm_timer_irq < 0)
-		return -ENODEV;
-
-	result = IO_APIC_enable_nmi(avm_timer_irq, mask);
-	if (result != 0) {
-		pr_err("[%s] Enabling NMI failed.\n", __func__);
-		goto err_out;
-	}
-
-	period = hpet_readl(HPET_PERIOD);
-	ticks_per_sec = DIV_ROUND_CLOSEST_ULL(FSEC_PER_SEC, period);
-	avm_ticks = seconds * ticks_per_sec;
-
-	pr_info("[%s] Starting AVM NMI timer on cpus #%*pbl. Period %d seconds, %d ticks\n",
-		__func__, cpumask_pr_args(mask), seconds, avm_ticks);
-
-	avm_nmi_timer_update();
-	cfg = hpet_readl(HPET_Tn_CFG(AVM_TIMER_NR));
-	cfg |= HPET_TN_ENABLE;
-
-	hpet_writel(cfg, HPET_Tn_CFG(AVM_TIMER_NR));
-	hpet_start_counter();
-
-err_out:
-	return result;
-}
-EXPORT_SYMBOL(avm_nmi_timer_start);
-
-void avm_nmi_timer_stop(void)
-{
-	unsigned int cfg;
-
-	cfg = hpet_readl(HPET_Tn_CFG(AVM_TIMER_NR));
-	cfg &= ~(HPET_TN_ENABLE);
-
-	hpet_writel(cfg, HPET_Tn_CFG(AVM_TIMER_NR));
-	if (avm_timer_irq >= 0) {
-		IO_APIC_disable_nmi(avm_timer_irq);
-		avm_timer_irq = -ENODEV;
-	}
-}
-EXPORT_SYMBOL(avm_nmi_timer_stop);
-
-bool avm_nmi_timer_expired(void)
-{
-	unsigned long cmp, now;
-
-	now = hpet_readl(HPET_COUNTER);
-	cmp = hpet_readl(HPET_Tn_CMP(AVM_TIMER_NR));
-
-	return time_after_eq(now, cmp);
-}
-EXPORT_SYMBOL(avm_nmi_timer_expired);
-#endif /* IS_ENABLED(CONFIG_HPET_NMI_TIMER) */
-
 static void hpet_reserve_platform_timers(unsigned int id)
 {
 	struct hpet __iomem *hpet = hpet_virt_address;
@@ -346,10 +199,6 @@ static void hpet_reserve_platform_timers(unsigned int id)
 
 #ifdef CONFIG_HPET_EMULATE_RTC
 	hpet_reserve_timer(&hd, 1);
-#endif
-
-#if IS_ENABLED(CONFIG_HPET_NMI_TIMER)
-	hpet_reserve_timer(&hd, AVM_TIMER_NR);
 #endif
 
 	/*
@@ -437,7 +286,7 @@ static void hpet_legacy_clockevent_register(void)
 	 * Start hpet with the boot cpu mask and make it
 	 * global after the IO_APIC has been initialized.
 	 */
-	hpet_clockevent.cpumask = cpumask_of(smp_processor_id());
+	hpet_clockevent.cpumask = cpumask_of(boot_cpu_data.cpu_index);
 	clockevents_config_and_register(&hpet_clockevent, hpet_freq,
 					HPET_MIN_PROG_DELTA, 0x7FFFFFFF);
 	global_clock_event = &hpet_clockevent;
@@ -497,21 +346,10 @@ static int hpet_shutdown(struct clock_event_device *evt, int timer)
 	return 0;
 }
 
-static int hpet_resume(struct clock_event_device *evt, int timer)
+static int hpet_resume(struct clock_event_device *evt)
 {
-	if (!timer) {
-		hpet_enable_legacy_int();
-	} else {
-		struct hpet_dev *hdev = EVT_TO_HPET_DEV(evt);
-
-		irq_domain_deactivate_irq(irq_get_irq_data(hdev->irq));
-		irq_domain_activate_irq(irq_get_irq_data(hdev->irq));
-		disable_hardirq(hdev->irq);
-		irq_set_affinity(hdev->irq, cpumask_of(hdev->cpu));
-		enable_irq(hdev->irq);
-	}
+	hpet_enable_legacy_int();
 	hpet_print_config();
-
 	return 0;
 }
 
@@ -569,7 +407,7 @@ static int hpet_legacy_set_periodic(struct clock_event_device *evt)
 
 static int hpet_legacy_resume(struct clock_event_device *evt)
 {
-	return hpet_resume(evt, 0);
+	return hpet_resume(evt);
 }
 
 static int hpet_legacy_next_event(unsigned long delta,
@@ -662,8 +500,14 @@ static int hpet_msi_set_periodic(struct clock_event_device *evt)
 static int hpet_msi_resume(struct clock_event_device *evt)
 {
 	struct hpet_dev *hdev = EVT_TO_HPET_DEV(evt);
+	struct irq_data *data = irq_get_irq_data(hdev->irq);
+	struct msi_msg msg;
 
-	return hpet_resume(evt, hdev->num);
+	/* Restore the MSI msg and unmask the interrupt */
+	irq_chip_compose_msi_msg(data, &msg);
+	hpet_msi_write(hdev, &msg);
+	hpet_msi_unmask(data);
+	return 0;
 }
 
 static int hpet_msi_next_event(unsigned long delta,
@@ -767,7 +611,7 @@ static void hpet_msi_capability_lookup(unsigned int start_timer)
 	if (!hpet_domain)
 		return;
 
-	hpet_devs = kzalloc(sizeof(struct hpet_dev) * num_timers, GFP_KERNEL);
+	hpet_devs = kcalloc(num_timers, sizeof(struct hpet_dev), GFP_KERNEL);
 	if (!hpet_devs)
 		return;
 
@@ -944,7 +788,7 @@ static union hpet_lock hpet __cacheline_aligned = {
 	{ .lock = __ARCH_SPIN_LOCK_UNLOCKED, },
 };
 
-static cycle_t read_hpet(struct clocksource *cs)
+static u64 read_hpet(struct clocksource *cs)
 {
 	unsigned long flags;
 	union hpet_lock old, new;
@@ -955,7 +799,7 @@ static cycle_t read_hpet(struct clocksource *cs)
 	 * Read HPET directly if in NMI.
 	 */
 	if (in_nmi())
-		return (cycle_t)hpet_readl(HPET_COUNTER);
+		return (u64)hpet_readl(HPET_COUNTER);
 
 	/*
 	 * Read the current state of the lock and HPET value atomically.
@@ -974,7 +818,7 @@ static cycle_t read_hpet(struct clocksource *cs)
 		WRITE_ONCE(hpet.value, new.value);
 		arch_spin_unlock(&hpet.lock);
 		local_irq_restore(flags);
-		return (cycle_t)new.value;
+		return (u64)new.value;
 	}
 	local_irq_restore(flags);
 
@@ -996,15 +840,15 @@ contended:
 		new.lockval = READ_ONCE(hpet.lockval);
 	} while ((new.value == old.value) && arch_spin_is_locked(&new.lock));
 
-	return (cycle_t)new.value;
+	return (u64)new.value;
 }
 #else
 /*
  * For UP or 32-bit.
  */
-static cycle_t read_hpet(struct clocksource *cs)
+static u64 read_hpet(struct clocksource *cs)
 {
-	return (cycle_t)hpet_readl(HPET_COUNTER);
+	return (u64)hpet_readl(HPET_COUNTER);
 }
 #endif
 
@@ -1020,7 +864,7 @@ static struct clocksource clocksource_hpet = {
 static int hpet_clocksource_register(void)
 {
 	u64 start, now;
-	cycle_t t1;
+	u64 t1;
 
 	/* Start the counter */
 	hpet_restart_counter();
@@ -1125,8 +969,8 @@ int __init hpet_enable(void)
 #endif
 
 	cfg = hpet_readl(HPET_CFG);
-	hpet_boot_cfg = kmalloc((last + 2) * sizeof(*hpet_boot_cfg),
-				GFP_KERNEL);
+	hpet_boot_cfg = kmalloc_array(last + 2, sizeof(*hpet_boot_cfg),
+				      GFP_KERNEL);
 	if (hpet_boot_cfg)
 		*hpet_boot_cfg = cfg;
 	else
@@ -1134,8 +978,7 @@ int __init hpet_enable(void)
 	cfg &= ~(HPET_CFG_ENABLE | HPET_CFG_LEGACY);
 	hpet_writel(cfg, HPET_CFG);
 	if (cfg)
-		pr_warn("HPET: Unrecognized bits %#x set in global cfg\n",
-			cfg);
+		pr_warn("Unrecognized bits %#x set in global cfg\n", cfg);
 
 	for (i = 0; i <= last; ++i) {
 		cfg = hpet_readl(HPET_Tn_CFG(i));
@@ -1147,14 +990,9 @@ int __init hpet_enable(void)
 			 | HPET_TN_64BIT_CAP | HPET_TN_32BIT | HPET_TN_ROUTE
 			 | HPET_TN_FSB | HPET_TN_FSB_CAP);
 		if (cfg)
-			pr_warn("HPET: Unrecognized bits %#x set in cfg#%u\n",
+			pr_warn("Unrecognized bits %#x set in cfg#%u\n",
 				cfg, i);
 	}
-
-#if defined(CONFIG_HPET_NMI_TIMER)
-	avm_nmi_timer_init();
-#endif
-
 	hpet_print_config();
 
 	if (hpet_clocksource_register())
@@ -1211,11 +1049,11 @@ static __init int hpet_late_init(void)
 		return 0;
 
 	/* This notifier should be called after workqueue is ready */
-	ret = cpuhp_setup_state(CPUHP_AP_X86_HPET_ONLINE, "AP_X86_HPET_ONLINE",
+	ret = cpuhp_setup_state(CPUHP_AP_X86_HPET_ONLINE, "x86/hpet:online",
 				hpet_cpuhp_online, NULL);
 	if (ret)
 		return ret;
-	ret = cpuhp_setup_state(CPUHP_X86_HPET_DEAD, "X86_HPET_DEAD", NULL,
+	ret = cpuhp_setup_state(CPUHP_X86_HPET_DEAD, "x86/hpet:dead", NULL,
 				hpet_cpuhp_dead);
 	if (ret)
 		goto err_cpuhp;

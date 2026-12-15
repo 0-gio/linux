@@ -23,8 +23,6 @@ enum {
 	PORT_CE4100,
 	PORT_LPT0,
 	PORT_LPT1,
-	PORT_PUMA7_0,
-	PORT_PUMA7_1,
 };
 
 struct pxa_spi_info {
@@ -44,6 +42,13 @@ struct pxa_spi_info {
 static struct dw_dma_slave byt_tx_param = { .dst_id = 0 };
 static struct dw_dma_slave byt_rx_param = { .src_id = 1 };
 
+static struct dw_dma_slave mrfld3_tx_param = { .dst_id = 15 };
+static struct dw_dma_slave mrfld3_rx_param = { .src_id = 14 };
+static struct dw_dma_slave mrfld5_tx_param = { .dst_id = 13 };
+static struct dw_dma_slave mrfld5_rx_param = { .src_id = 12 };
+static struct dw_dma_slave mrfld6_tx_param = { .dst_id = 11 };
+static struct dw_dma_slave mrfld6_rx_param = { .src_id = 10 };
+
 static struct dw_dma_slave bsw0_tx_param = { .dst_id = 0 };
 static struct dw_dma_slave bsw0_rx_param = { .src_id = 1 };
 static struct dw_dma_slave bsw1_tx_param = { .dst_id = 6 };
@@ -55,11 +60,6 @@ static struct dw_dma_slave lpt1_tx_param = { .dst_id = 0 };
 static struct dw_dma_slave lpt1_rx_param = { .src_id = 1 };
 static struct dw_dma_slave lpt0_tx_param = { .dst_id = 2 };
 static struct dw_dma_slave lpt0_rx_param = { .src_id = 3 };
-
-static struct dw_dma_slave puma7_0_tx_param = { .dst_id = 0 };
-static struct dw_dma_slave puma7_0_rx_param = { .src_id = 1 };
-static struct dw_dma_slave puma7_1_tx_param = { .dst_id = 6 };
-static struct dw_dma_slave puma7_1_rx_param = { .src_id = 7 };
 
 static bool lpss_dma_filter(struct dma_chan *chan, void *param)
 {
@@ -103,22 +103,39 @@ static int lpss_spi_setup(struct pci_dev *dev, struct pxa_spi_info *c)
 
 static int mrfld_spi_setup(struct pci_dev *dev, struct pxa_spi_info *c)
 {
+	struct pci_dev *dma_dev = pci_get_slot(dev->bus, PCI_DEVFN(21, 0));
+	struct dw_dma_slave *tx, *rx;
+
 	switch (PCI_FUNC(dev->devfn)) {
 	case 0:
 		c->port_id = 3;
 		c->num_chipselect = 1;
+		c->tx_param = &mrfld3_tx_param;
+		c->rx_param = &mrfld3_rx_param;
 		break;
 	case 1:
 		c->port_id = 5;
 		c->num_chipselect = 4;
+		c->tx_param = &mrfld5_tx_param;
+		c->rx_param = &mrfld5_rx_param;
 		break;
 	case 2:
 		c->port_id = 6;
 		c->num_chipselect = 1;
+		c->tx_param = &mrfld6_tx_param;
+		c->rx_param = &mrfld6_rx_param;
 		break;
 	default:
 		return -ENODEV;
 	}
+
+	tx = c->tx_param;
+	tx->dma_dev = &dma_dev->dev;
+
+	rx = c->rx_param;
+	rx->dma_dev = &dma_dev->dev;
+
+	c->dma_filter = lpss_dma_filter;
 	return 0;
 }
 
@@ -156,22 +173,6 @@ static struct pxa_spi_info spi_info_configs[] = {
 		.setup = lpss_spi_setup,
 		.tx_param = &bsw2_tx_param,
 		.rx_param = &bsw2_rx_param,
-	},
-	[PORT_PUMA7_0] = {
-		.type = LPSS_PUMA7_SSP,
-		.port_id = 0,
-		.setup = lpss_spi_setup,
-		.tx_param = &puma7_0_tx_param,
-		.rx_param = &puma7_0_rx_param,
-		.num_chipselect = 2,
-	},
-	[PORT_PUMA7_1] = {
-		.type = LPSS_PUMA7_SSP,
-		.port_id = 1,
-		.setup = lpss_spi_setup,
-		.tx_param = &puma7_1_tx_param,
-		.rx_param = &puma7_1_rx_param,
-		.num_chipselect = 2,
 	},
 	[PORT_MRFLD] = {
 		.type = PXA27x_SSP,
@@ -236,9 +237,15 @@ static int pxa2xx_spi_pci_probe(struct pci_dev *dev,
 	ssp = &spi_pdata.ssp;
 	ssp->phys_base = pci_resource_start(dev, 0);
 	ssp->mmio_base = pcim_iomap_table(dev)[0];
-	ssp->irq = dev->irq;
 	ssp->port_id = (c->port_id >= 0) ? c->port_id : dev->devfn;
 	ssp->type = c->type;
+
+	pci_set_master(dev);
+
+	ret = pci_alloc_irq_vectors(dev, 1, 1, PCI_IRQ_ALL_TYPES);
+	if (ret < 0)
+		return ret;
+	ssp->irq = pci_irq_vector(dev, 0);
 
 	snprintf(buf, sizeof(buf), "pxa2xx-spi.%d", ssp->port_id);
 	ssp->clk = clk_register_fixed_rate(&dev->dev, buf , NULL, 0,
@@ -286,9 +293,7 @@ static const struct pci_device_id pxa2xx_spi_pci_devices[] = {
 	{ PCI_VDEVICE(INTEL, 0x2e6a), PORT_CE4100 },
 	{ PCI_VDEVICE(INTEL, 0x9ce5), PORT_LPT0 },
 	{ PCI_VDEVICE(INTEL, 0x9ce6), PORT_LPT1 },
-	{ PCI_VDEVICE(INTEL, 0x2b8e), PORT_PUMA7_0 },
-	{ PCI_VDEVICE(INTEL, 0x2b90), PORT_PUMA7_1 },
-	{ },
+	{ }
 };
 MODULE_DEVICE_TABLE(pci, pxa2xx_spi_pci_devices);
 

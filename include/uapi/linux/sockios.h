@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0+ WITH Linux-syscall-note */
 /*
  * INET		An implementation of the TCP/IP protocol suite for the LINUX
  *		operating system.  INET is implemented using the  BSD Socket
@@ -23,6 +24,8 @@
 /* Linux-specific socket ioctls */
 #define SIOCINQ		FIONREAD
 #define SIOCOUTQ	TIOCOUTQ        /* output queue size (not sent + not acked) */
+
+#define SOCK_IOC_TYPE	0x89
 
 /* Routing table calls. */
 #define SIOCADDRT	0x890B		/* add routing table entry	*/
@@ -84,6 +87,7 @@
 #define SIOCWANDEV	0x894A		/* get/set netdev parameters	*/
 
 #define SIOCOUTQNSD	0x894B		/* output queue size (not sent only) */
+#define SIOCGSKNS	0x894C		/* get socket network namespace */
 
 /* ARP cache control calls. */
 		    /*  0x8950 - 0x8952  * obsolete calls, don't re-use */
@@ -124,21 +128,13 @@
 #define SIOCBRADDIF	0x89a2		/* add interface to bridge      */
 #define SIOCBRDELIF	0x89a3		/* remove interface from bridge */
 
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-/* bridge snooping */
-#define SIOCBRADDMGREC     0x89ab
-#define SIOCBRDELMGREC     0x89ac
-#define SIOCBRSETROUTERPORT    0x89ad
-#define SIOCBRENABLESNOOPING   0x89ae
-#endif
-
 /* hardware time stamping: parameters in linux/net_tstamp.h */
 #define SIOCSHWTSTAMP	0x89b0		/* set and get config		*/
 #define SIOCGHWTSTAMP	0x89b1		/* get config			*/
 
 /* applicaton mark. only implemented in CONFIG_AVM_SK_TC_INDEX kernels */
-#define SIOCSET_TC_INDEX	0x89d0	/* set tc_index for socket */
-#define SIOCGET_TC_INDEX	0x89d1	/* get tc_index for socket */
+#define SIOCSET_TC_INDEX    0x89d0  /* set tc_index for socket */
+#define SIOCGET_TC_INDEX    0x89d1  /* get tc_index for socket */
 
 /* Device private ioctl calls */
 

@@ -1,0 +1,11 @@
+obj-y   += avm_cycles.o
+obj-$(CONFIG_AVM_POWER)    += cpu_temperature.o
+obj-y   += avm_hw_config.o
+obj-y   += avm_gpio.o
+obj-$(CONFIG_AVM_ENHANCED) += bthelper.o
+obj-y                      += avm_fiqasm.o
+obj-y                      += avm_secmon.o
+obj-y                      += avm_gic_fiq.o
+obj-y                      += avm_fiq.o
+obj-y                      += avm_fiq_os.o
+obj-$(CONFIG_AVM_WP)       += avm_hw_breakpoint.o

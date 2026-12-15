@@ -19,6 +19,7 @@
 #include <linux/rtnetlink.h>
 #include <linux/spinlock.h>
 #include <linux/times.h>
+#include <linux/sched/signal.h>
 
 #include "br_private.h"
 
@@ -263,7 +264,7 @@ static ssize_t gc_timer_show(struct device *d, struct device_attribute *attr,
 			     char *buf)
 {
 	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%ld\n", br_timer_value(&br->gc_timer));
+	return sprintf(buf, "%ld\n", br_timer_value(&br->gc_work.timer));
 }
 static DEVICE_ATTR_RO(gc_timer);
 
@@ -271,10 +272,7 @@ static ssize_t group_addr_show(struct device *d,
 			       struct device_attribute *attr, char *buf)
 {
 	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%x:%x:%x:%x:%x:%x\n",
-		       br->group_addr[0], br->group_addr[1],
-		       br->group_addr[2], br->group_addr[3],
-		       br->group_addr[4], br->group_addr[5]);
+	return sprintf(buf, "%pM\n", br->group_addr);
 }
 
 static ssize_t group_addr_store(struct device *d,
@@ -283,14 +281,11 @@ static ssize_t group_addr_store(struct device *d,
 {
 	struct net_bridge *br = to_bridge(d);
 	u8 new_addr[6];
-	int i;
 
 	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
-	if (sscanf(buf, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
-		   &new_addr[0], &new_addr[1], &new_addr[2],
-		   &new_addr[3], &new_addr[4], &new_addr[5]) != 6)
+	if (!mac_pton(buf, new_addr))
 		return -EINVAL;
 
 	if (!is_link_local_ether_addr(new_addr))
@@ -305,8 +300,7 @@ static ssize_t group_addr_store(struct device *d,
 		return restart_syscall();
 
 	spin_lock_bh(&br->lock);
-	for (i = 0; i < 6; i++)
-		br->group_addr[i] = new_addr[i];
+	ether_addr_copy(br->group_addr, new_addr);
 	spin_unlock_bh(&br->lock);
 
 	br->group_addr_set = true;
@@ -742,73 +736,6 @@ static ssize_t nf_call_arptables_store(
 	return store_bridge_parm(d, buf, len, set_nf_call_arptables);
 }
 static DEVICE_ATTR_RW(nf_call_arptables);
-
-static ssize_t show_nf_disable_iptables(
-	struct device *d, struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%u\n", br->nf_disable_iptables);
-}
-
-static int set_nf_disable_iptables(struct net_bridge *br, unsigned long val)
-{
-	br->nf_disable_iptables = val ? true : false;
-	return 0;
-}
-
-static ssize_t store_nf_disable_iptables(
-	struct device *d, struct device_attribute *attr, const char *buf,
-	size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_nf_disable_iptables);
-}
-static DEVICE_ATTR(nf_disable_iptables, S_IRUGO | S_IWUSR,
-		   show_nf_disable_iptables, store_nf_disable_iptables);
-
-static ssize_t show_nf_disable_ip6tables(
-	struct device *d, struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%u\n", br->nf_disable_ip6tables);
-}
-
-static int set_nf_disable_ip6tables(struct net_bridge *br, unsigned long val)
-{
-	br->nf_disable_ip6tables = val ? true : false;
-	return 0;
-}
-
-static ssize_t store_nf_disable_ip6tables(
-	struct device *d, struct device_attribute *attr, const char *buf,
-	size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_nf_disable_ip6tables);
-}
-static DEVICE_ATTR(nf_disable_ip6tables, S_IRUGO | S_IWUSR,
-		   show_nf_disable_ip6tables, store_nf_disable_ip6tables);
-
-static ssize_t show_nf_disable_arptables(
-	struct device *d, struct device_attribute *attr, char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%u\n", br->nf_disable_arptables);
-}
-
-static int set_nf_disable_arptables(struct net_bridge *br, unsigned long val)
-{
-	br->nf_disable_arptables = val ? true : false;
-	return 0;
-}
-
-static ssize_t store_nf_disable_arptables(
-	struct device *d, struct device_attribute *attr, const char *buf,
-	size_t len)
-{
-	return store_bridge_parm(d, buf, len, set_nf_disable_arptables);
-}
-static DEVICE_ATTR(nf_disable_arptables, S_IRUGO | S_IWUSR,
-		   show_nf_disable_arptables, store_nf_disable_arptables);
-
 #endif
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 static ssize_t vlan_filtering_show(struct device *d,
@@ -879,30 +806,31 @@ static DEVICE_ATTR_RW(vlan_stats_enabled);
 #ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
 
 static ssize_t avm_flood_ratelimit_show(struct device *d,
-				   struct device_attribute *attr,
-				   char *buf)
+					struct device_attribute *attr,
+					char *buf)
 {
 	struct net_bridge *br = to_bridge(d);
+
 	return sprintf(buf, "%d\n%d\n", br->avm_flood_credits_max,
-	                                atomic_read(&br->avm_flood_credits));
+			atomic_read(&br->avm_flood_credits));
 }
 
 static ssize_t avm_flood_ratelimit_store(struct device *d,
-				    struct device_attribute *attr,
-				    const char *buf, size_t len)
+					 struct device_attribute *attr,
+					 const char *buf, size_t len)
 {
 	/* Specify an initial amount of packets that are not rate limited */
 	return store_bridge_parm(d, buf, len, br_flood_rl_set_credits);
 }
 
-static DEVICE_ATTR(avm_flood_ratelimit, S_IRUGO | S_IWUSR,
-		   avm_flood_ratelimit_show, avm_flood_ratelimit_store);
+static DEVICE_ATTR_RW(avm_flood_ratelimit);
 
 static ssize_t avm_flood_ratelimit_recover_rate_show(struct device *d,
 						     struct device_attribute *attr,
 						     char *buf)
 {
 	struct net_bridge *br = to_bridge(d);
+
 	return sprintf(buf, "%d\n", br->avm_flood_credits_recov_rate);
 }
 
@@ -916,16 +844,15 @@ static int set_rate(struct net_bridge *br, unsigned long v)
 }
 
 static ssize_t avm_flood_ratelimit_recover_rate_store(struct device *d,
-				    struct device_attribute *attr,
-				    const char *buf, size_t len)
+						      struct device_attribute *attr,
+						      const char *buf,
+						      size_t len)
 {
 	/* Specify packets per seconds */
 	return store_bridge_parm(d, buf, len, set_rate);
 }
 
-static DEVICE_ATTR(avm_flood_ratelimit_recover_rate, S_IRUGO | S_IWUSR,
-		   avm_flood_ratelimit_recover_rate_show,
-		   avm_flood_ratelimit_recover_rate_store);
+static DEVICE_ATTR_RW(avm_flood_ratelimit_recover_rate);
 #endif
 
 static struct attribute *bridge_attrs[] = {
@@ -973,9 +900,6 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_nf_call_iptables.attr,
 	&dev_attr_nf_call_ip6tables.attr,
 	&dev_attr_nf_call_arptables.attr,
-	&dev_attr_nf_disable_iptables.attr,
-	&dev_attr_nf_disable_ip6tables.attr,
-	&dev_attr_nf_disable_arptables.attr,
 #endif
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	&dev_attr_vlan_filtering.attr,
@@ -990,7 +914,7 @@ static struct attribute *bridge_attrs[] = {
 	NULL
 };
 
-static struct attribute_group bridge_group = {
+static const struct attribute_group bridge_group = {
 	.name = SYSFS_BRIDGE_ATTR,
 	.attrs = bridge_attrs,
 };
@@ -1025,7 +949,7 @@ static ssize_t brforward_read(struct file *filp, struct kobject *kobj,
 
 static struct bin_attribute bridge_forward = {
 	.attr = { .name = SYSFS_BRIDGE_FDB,
-		  .mode = S_IRUGO, },
+		  .mode = 0444, },
 	.read = brforward_read,
 };
 

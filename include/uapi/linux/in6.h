@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0+ WITH Linux-syscall-note */
 /*
  *	Types and definitions for AF_INET6 
  *	Linux INET6 implementation 
@@ -283,6 +284,8 @@ struct in6_flowlabel_req {
 #define IPV6_RECVORIGDSTADDR    IPV6_ORIGDSTADDR
 #define IPV6_TRANSPARENT        75
 #define IPV6_UNICAST_IF         76
+#define IPV6_RECVFRAGSIZE	77
+#define IPV6_FREEBIND		78
 
 /*
  * Multicast Routing:
@@ -292,17 +295,4 @@ struct in6_flowlabel_req {
  * ...
  * MRT6_MAX
  */
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-#define TI_IPV6_PKTINFO	81
-#endif
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-# ifndef TI_PKTINFO_STRUCT
-# define TI_PKTINFO_STRUCT
-struct ti_pktinfo
-{
-	int		ifcpe_side;
-    char    mac_addr[6];
-};
-# endif
-#endif
 #endif /* _UAPI_LINUX_IN6_H */
