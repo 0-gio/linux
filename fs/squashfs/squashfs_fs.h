@@ -23,6 +23,11 @@
  * squashfs_fs.h
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #define SQUASHFS_CACHED_FRAGMENTS	CONFIG_SQUASHFS_FRAGMENT_CACHE_SIZE
 #define SQUASHFS_MAJOR			4
 #define SQUASHFS_MINOR			0
@@ -38,7 +43,12 @@
 #define SQUASHFS_DEVBLK_SIZE 1024
 #endif
 
+#ifdef CONFIG_ARCH_AVALANCHE
+#define SQUASHFS_FILE_MAX_SIZE		CONFIG_SQUASHFS_MAX_BLOCK_SIZE
+#else
 #define SQUASHFS_FILE_MAX_SIZE		1048576
+#endif
+
 #define SQUASHFS_FILE_MAX_LOG		20
 
 /* Max length of filename (not 255) */
@@ -87,7 +97,7 @@
 #define SQUASHFS_COMP_OPTS(flags)		SQUASHFS_BIT(flags, \
 						SQUASHFS_COMP_OPT)
 
-/* Max number of types and file types */
+/* Inode types including extended types */
 #define SQUASHFS_DIR_TYPE		1
 #define SQUASHFS_REG_TYPE		2
 #define SQUASHFS_SYMLINK_TYPE		3
@@ -102,6 +112,9 @@
 #define SQUASHFS_LCHRDEV_TYPE		12
 #define SQUASHFS_LFIFO_TYPE		13
 #define SQUASHFS_LSOCKET_TYPE		14
+
+/* Max type value stored in directory entry */
+#define SQUASHFS_MAX_DIR_TYPE		7
 
 /* Xattr types */
 #define SQUASHFS_XATTR_USER             0
@@ -125,6 +138,23 @@
 						~SQUASHFS_COMPRESSED_BIT_BLOCK)
 
 #define SQUASHFS_COMPRESSED_BLOCK(B)	(!((B) & SQUASHFS_COMPRESSED_BIT_BLOCK))
+
+// AVM/TKL: support for native endian
+#ifdef CONFIG_SQUASHFS_NATIVE_ENDIAN
+#define sqsh16_to_cpu(x)    (x)
+#define sqsh32_to_cpu(x)    (x)
+#define sqsh64_to_cpu(x)    (x)
+#else
+#define sqsh16_to_cpu(x)    le16_to_cpu(x)
+#define sqsh32_to_cpu(x)    le32_to_cpu(x)
+#define sqsh64_to_cpu(x)    le64_to_cpu(x)
+#endif
+
+static inline int squashfs_block_size(__le32 raw)
+{
+	u32 size = sqsh32_to_cpu(raw);
+	return (size >> 25) ? -EIO : size;
+}
 
 /*
  * Inode number ops.  Inodes consist of a compressed block number, and an
@@ -237,6 +267,7 @@ struct meta_index {
 #define LZMA_COMPRESSION	2
 #define LZO_COMPRESSION		3
 #define XZ_COMPRESSION		4
+#define LZ4_COMPRESSION		5
 
 struct squashfs_super_block {
 	__le32			s_magic;

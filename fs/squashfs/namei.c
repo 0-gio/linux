@@ -79,7 +79,8 @@ static int get_dir_index_using_name(struct super_block *sb,
 			int len)
 {
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
-	int i, size, length = 0, err;
+	int i, length = 0, err;
+	unsigned int size;
 	struct squashfs_dir_index *index;
 	char *str;
 
@@ -102,7 +103,9 @@ static int get_dir_index_using_name(struct super_block *sb,
 			break;
 
 
-		size = squash_le32_to_cpu(index->size) + 1;
+		size = sqsh32_to_cpu(index->size) + 1;
+		if (size > SQUASHFS_NAME_LEN)
+			break;
 
 		err = squashfs_read_metadata(sb, index->name, &index_start,
 					&index_offset, size);
@@ -114,8 +117,8 @@ static int get_dir_index_using_name(struct super_block *sb,
 		if (strcmp(index->name, str) > 0)
 			break;
 
-		length = squash_le32_to_cpu(index->index);
-		*next_block = squash_le32_to_cpu(index->start_block) +
+		length = sqsh32_to_cpu(index->index);
+		*next_block = sqsh32_to_cpu(index->start_block) +
 					msblk->directory_table;
 	}
 
@@ -144,7 +147,8 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 	struct squashfs_dir_entry *dire;
 	u64 block = squashfs_i(dir)->start + msblk->directory_table;
 	int offset = squashfs_i(dir)->offset;
-	int err, length, dir_count, size;
+	int err, length;
+	unsigned int dir_count, size;
 
 	TRACE("Entered squashfs_lookup [%llx:%x]\n", block, offset);
 
@@ -175,7 +179,7 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 
 		length += sizeof(dirh);
 
-		dir_count = squash_le32_to_cpu(dirh.count) + 1;
+		dir_count = sqsh32_to_cpu(dirh.count) + 1;
 
 		if (dir_count > SQUASHFS_DIR_COUNT)
 			goto data_error;
@@ -189,7 +193,7 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 			if (err < 0)
 				goto read_failure;
 
-			size = squash_le16_to_cpu(dire->size) + 1;
+			size = sqsh16_to_cpu(dire->size) + 1;
 
 			/* size should never be larger than SQUASHFS_NAME_LEN */
 			if (size > SQUASHFS_NAME_LEN)
@@ -208,10 +212,10 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 			if (len == size && !strncmp(name, dire->name, len)) {
 				unsigned int blk, off, ino_num;
 				long long ino;
-				blk = squash_le32_to_cpu(dirh.start_block);
-				off = squash_le16_to_cpu(dire->offset);
-				ino_num = squash_le32_to_cpu(dirh.inode_number) +
-					(short) squash_le16_to_cpu(dire->inode_number);
+				blk = sqsh32_to_cpu(dirh.start_block);
+				off = sqsh16_to_cpu(dire->offset);
+				ino_num = sqsh32_to_cpu(dirh.inode_number) +
+					(short) sqsh16_to_cpu(dire->inode_number);
 				ino = SQUASHFS_MKINODE(blk, off);
 
 				TRACE("calling squashfs_iget for directory "
@@ -243,6 +247,5 @@ failed:
 
 const struct inode_operations squashfs_dir_inode_ops = {
 	.lookup = squashfs_lookup,
-	.getxattr = generic_getxattr,
 	.listxattr = squashfs_listxattr
 };
