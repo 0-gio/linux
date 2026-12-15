@@ -25,13 +25,11 @@
 #include <linux/interrupt.h>
 #include <linux/blkdev.h>
 #include <linux/delay.h>
-#include <linux/jiffies.h>
 
 #include <scsi/scsi.h>
 #include <scsi/scsi_cmnd.h>
 #include <scsi/scsi_dbg.h>
 #include <scsi/scsi_device.h>
-#include <scsi/scsi_driver.h>
 #include <scsi/scsi_eh.h>
 #include <scsi/scsi_transport.h>
 #include <scsi/scsi_host.h>
@@ -43,8 +41,6 @@
 
 #include <trace/events/scsi.h>
 
-static void scsi_eh_done(struct scsi_cmnd *scmd);
-
 #define SENSE_TIMEOUT		(10*HZ)
 
 /*
@@ -53,8 +49,6 @@ static void scsi_eh_done(struct scsi_cmnd *scmd);
  */
 #define BUS_RESET_SETTLE_TIME   (10)
 #define HOST_RESET_SETTLE_TIME  (10)
-
-static int scsi_eh_try_stu(struct scsi_cmnd *scmd);
 
 /* called with shost->host_lock held */
 void scsi_eh_wakeup(struct Scsi_Host *shost)
@@ -145,11 +139,11 @@ enum blk_eh_timer_return scsi_times_out(struct request *req)
 	else if (host->hostt->eh_timed_out)
 		rtn = host->hostt->eh_timed_out(scmd);
 
-	scmd->result |= DID_TIME_OUT << 16;
-
 	if (unlikely(rtn == BLK_EH_NOT_HANDLED &&
-		     !scsi_eh_scmd_add(scmd, SCSI_EH_CANCEL_CMD)))
+		     !scsi_eh_scmd_add(scmd, SCSI_EH_CANCEL_CMD))) {
+		scmd->result |= DID_TIME_OUT << 16;
 		rtn = BLK_EH_HANDLED;
+	}
 
 	return rtn;
 }
@@ -244,14 +238,6 @@ static int scsi_check_sense(struct scsi_cmnd *scmd)
 	if (! scsi_command_normalize_sense(scmd, &sshdr))
 		return FAILED;	/* no valid sense data */
 
-	if (scmd->cmnd[0] == TEST_UNIT_READY && scmd->scsi_done != scsi_eh_done)
-		/*
-		 * nasty: for mid-layer issued TURs, we need to return the
-		 * actual sense data without any recovery attempt.  For eh
-		 * issued ones, we need to try to recover and interpret
-		 */
-		return SUCCESS;
-
 	if (scsi_sense_is_deferred(&sshdr))
 		return NEEDS_RETRY;
 
@@ -305,16 +291,8 @@ static int scsi_check_sense(struct scsi_cmnd *scmd)
 		 * so that we can deal with it there.
 		 */
 		if (scmd->device->expecting_cc_ua) {
-			/*
-			 * Because some device does not queue unit
-			 * attentions correctly, we carefully check
-			 * additional sense code and qualifier so as
-			 * not to squash media change unit attention.
-			 */
-			if (sshdr.asc != 0x28 || sshdr.ascq != 0x00) {
-				scmd->device->expecting_cc_ua = 0;
-				return NEEDS_RETRY;
-			}
+			scmd->device->expecting_cc_ua = 0;
+			return NEEDS_RETRY;
 		}
 		/*
 		 * if the device is in the process of becoming ready, we
@@ -342,12 +320,6 @@ static int scsi_check_sense(struct scsi_cmnd *scmd)
 				    "operating parameters on this target have "
 				    "changed. The Linux SCSI layer does not "
 				    "automatically adjust these parameters.\n");
-
-		if (sshdr.asc == 0x38 && sshdr.ascq == 0x07)
-			scmd_printk(KERN_WARNING, scmd,
-				    "Warning! Received an indication that the "
-				    "LUN reached a thin provisioning soft "
-				    "threshold.\n");
 
 		/*
 		 * Pass the UA upwards for a determination in the completion
@@ -378,14 +350,6 @@ static int scsi_check_sense(struct scsi_cmnd *scmd)
 			return TARGET_ERROR;
 
 	case ILLEGAL_REQUEST:
-		if (sshdr.asc == 0x20 || /* Invalid command operation code */
-		    sshdr.asc == 0x21 || /* Logical block address out of range */
-		    sshdr.asc == 0x24 || /* Invalid field in cdb */
-		    sshdr.asc == 0x26) { /* Parameter value invalid */
-			return TARGET_ERROR;
-		}
-		return SUCCESS;
-
 	default:
 		return SUCCESS;
 	}
@@ -675,7 +639,7 @@ static void scsi_abort_eh_cmnd(struct scsi_cmnd *scmd)
 }
 
 /**
- * scsi_eh_prep_cmnd  - Save a scsi command info as part of error recovery
+ * scsi_eh_prep_cmnd  - Save a scsi command info as part of error recory
  * @scmd:       SCSI command structure to hijack
  * @ses:        structure to save restore information
  * @cmnd:       CDB to send. Can be NULL if no new cmnd is needed
@@ -750,7 +714,7 @@ void scsi_eh_prep_cmnd(struct scsi_cmnd *scmd, struct scsi_eh_save *ses,
 EXPORT_SYMBOL(scsi_eh_prep_cmnd);
 
 /**
- * scsi_eh_restore_cmnd  - Restore a scsi command info as part of error recovery
+ * scsi_eh_restore_cmnd  - Restore a scsi command info as part of error recory
  * @scmd:       SCSI command structure to restore
  * @ses:        saved information from a coresponding call to scsi_eh_prep_cmnd
  *
@@ -773,7 +737,7 @@ void scsi_eh_restore_cmnd(struct scsi_cmnd* scmd, struct scsi_eh_save *ses)
 EXPORT_SYMBOL(scsi_eh_restore_cmnd);
 
 /**
- * scsi_send_eh_cmnd  - submit a scsi command as part of error recovery
+ * scsi_send_eh_cmnd  - submit a scsi command as part of error recory
  * @scmd:       SCSI command structure to hijack
  * @cmnd:       CDB to send
  * @cmnd_size:  size in bytes of @cmnd
@@ -792,48 +756,32 @@ static int scsi_send_eh_cmnd(struct scsi_cmnd *scmd, unsigned char *cmnd,
 	struct scsi_device *sdev = scmd->device;
 	struct Scsi_Host *shost = sdev->host;
 	DECLARE_COMPLETION_ONSTACK(done);
-	unsigned long timeleft = timeout;
+	unsigned long timeleft;
 	struct scsi_eh_save ses;
-	const unsigned long stall_for = msecs_to_jiffies(100);
 	int rtn;
 
-retry:
 	scsi_eh_prep_cmnd(scmd, &ses, cmnd, cmnd_size, sense_bytes);
 	shost->eh_action = &done;
 
 	scsi_log_send(scmd);
 	scmd->scsi_done = scsi_eh_done;
-	rtn = shost->hostt->queuecommand(shost, scmd);
-	if (rtn) {
-		if (timeleft > stall_for) {
-			scsi_eh_restore_cmnd(scmd, &ses);
-			timeleft -= stall_for;
-			msleep(jiffies_to_msecs(stall_for));
-			goto retry;
-		}
-		/* signal not to enter either branch of the if () below */
-		timeleft = 0;
-		rtn = NEEDS_RETRY;
-	} else {
-		timeleft = wait_for_completion_timeout(&done, timeout);
-	}
+	shost->hostt->queuecommand(shost, scmd);
+
+	timeleft = wait_for_completion_timeout(&done, timeout);
 
 	shost->eh_action = NULL;
 
-	scsi_log_completion(scmd, rtn);
+	scsi_log_completion(scmd, SUCCESS);
 
 	SCSI_LOG_ERROR_RECOVERY(3,
 		printk("%s: scmd: %p, timeleft: %ld\n",
 			__func__, scmd, timeleft));
 
 	/*
-	 * If there is time left scsi_eh_done got called, and we will examine
-	 * the actual status codes to see whether the command actually did
-	 * complete normally, else if we have a zero return and no time left,
-	 * the command must still be pending, so abort it and return FAILED.
-	 * If we never actually managed to issue the command, because
-	 * ->queuecommand() kept returning non zero, use the rtn = FAILED
-	 * value above (so don't execute either branch of the if)
+	 * If there is time left scsi_eh_done got called, and we will
+	 * examine the actual status codes to see whether the command
+	 * actually did complete normally, else tell the host to forget
+	 * about this command.
 	 */
 	if (timeleft) {
 		rtn = scsi_eh_completed_normally(scmd);
@@ -854,19 +802,12 @@ retry:
 			rtn = FAILED;
 			break;
 		}
-	} else if (!rtn) {
+	} else {
 		scsi_abort_eh_cmnd(scmd);
 		rtn = FAILED;
 	}
 
 	scsi_eh_restore_cmnd(scmd, &ses);
-
-	if (scmd->request->cmd_type != REQ_TYPE_BLOCK_PC) {
-		struct scsi_driver *sdrv = scsi_cmd_to_driver(scmd);
-		if (sdrv->eh_action)
-			rtn = sdrv->eh_action(scmd, cmnd, cmnd_size, rtn);
-	}
-
 	return rtn;
 }
 
@@ -898,6 +839,7 @@ static int scsi_request_sense(struct scsi_cmnd *scmd)
  */
 void scsi_eh_finish_cmd(struct scsi_cmnd *scmd, struct list_head *done_q)
 {
+	scmd->device->host->host_failed--;
 	scmd->eh_eflags = 0;
 	list_move_tail(&scmd->eh_entry, done_q);
 }
@@ -999,48 +941,6 @@ retry_tur:
 }
 
 /**
- * scsi_eh_test_devices - check if devices are responding from error recovery.
- * @cmd_list:	scsi commands in error recovery.
- * @work_q:     queue for commands which still need more error recovery
- * @done_q:     queue for commands which are finished
- * @try_stu:    boolean on if a STU command should be tried in addition to TUR.
- *
- * Decription:
- *    Tests if devices are in a working state.  Commands to devices now in
- *    a working state are sent to the done_q while commands to devices which
- *    are still failing to respond are returned to the work_q for more
- *    processing.
- **/
-static int scsi_eh_test_devices(struct list_head *cmd_list,
-				struct list_head *work_q,
-				struct list_head *done_q, int try_stu)
-{
-	struct scsi_cmnd *scmd, *next;
-	struct scsi_device *sdev;
-	int finish_cmds;
-
-	while (!list_empty(cmd_list)) {
-		scmd = list_entry(cmd_list->next, struct scsi_cmnd, eh_entry);
-		sdev = scmd->device;
-
-		finish_cmds = !scsi_device_online(scmd->device) ||
-			(try_stu && !scsi_eh_try_stu(scmd) &&
-			 !scsi_eh_tur(scmd)) ||
-			!scsi_eh_tur(scmd);
-
-		list_for_each_entry_safe(scmd, next, cmd_list, eh_entry)
-			if (scmd->device == sdev) {
-				if (finish_cmds)
-					scsi_eh_finish_cmd(scmd, done_q);
-				else
-					list_move_tail(&scmd->eh_entry, work_q);
-			}
-	}
-	return list_empty(work_q);
-}
-
-
-/**
  * scsi_eh_abort_cmds - abort pending commands.
  * @work_q:	&list_head for pending commands.
  * @done_q:	&list_head for processed commands.
@@ -1056,7 +956,6 @@ static int scsi_eh_abort_cmds(struct list_head *work_q,
 			      struct list_head *done_q)
 {
 	struct scsi_cmnd *scmd, *next;
-	LIST_HEAD(check_list);
 	int rtn;
 
 	list_for_each_entry_safe(scmd, next, work_q, eh_entry) {
@@ -1068,10 +967,11 @@ static int scsi_eh_abort_cmds(struct list_head *work_q,
 		rtn = scsi_try_to_abort_cmd(scmd->device->host->hostt, scmd);
 		if (rtn == SUCCESS || rtn == FAST_IO_FAIL) {
 			scmd->eh_eflags &= ~SCSI_EH_CANCEL_CMD;
-			if (rtn == FAST_IO_FAIL)
+			if (!scsi_device_online(scmd->device) ||
+			    rtn == FAST_IO_FAIL ||
+			    !scsi_eh_tur(scmd)) {
 				scsi_eh_finish_cmd(scmd, done_q);
-			else
-				list_move_tail(&scmd->eh_entry, &check_list);
+			}
 		} else
 			SCSI_LOG_ERROR_RECOVERY(3, printk("%s: aborting"
 							  " cmd failed:"
@@ -1080,7 +980,7 @@ static int scsi_eh_abort_cmds(struct list_head *work_q,
 							  scmd));
 	}
 
-	return scsi_eh_test_devices(&check_list, work_q, done_q, 0);
+	return list_empty(work_q);
 }
 
 /**
@@ -1231,7 +1131,6 @@ static int scsi_eh_target_reset(struct Scsi_Host *shost,
 				struct list_head *done_q)
 {
 	LIST_HEAD(tmp_list);
-	LIST_HEAD(check_list);
 
 	list_splice_init(work_q, &tmp_list);
 
@@ -1256,9 +1155,9 @@ static int scsi_eh_target_reset(struct Scsi_Host *shost,
 			if (scmd_id(scmd) != id)
 				continue;
 
-			if (rtn == SUCCESS)
-				list_move_tail(&scmd->eh_entry, &check_list);
-			else if (rtn == FAST_IO_FAIL)
+			if ((rtn == SUCCESS || rtn == FAST_IO_FAIL)
+			    && (!scsi_device_online(scmd->device) ||
+				 rtn == FAST_IO_FAIL || !scsi_eh_tur(scmd)))
 				scsi_eh_finish_cmd(scmd, done_q);
 			else
 				/* push back on work queue for further processing */
@@ -1266,7 +1165,7 @@ static int scsi_eh_target_reset(struct Scsi_Host *shost,
 		}
 	}
 
-	return scsi_eh_test_devices(&check_list, work_q, done_q, 0);
+	return list_empty(work_q);
 }
 
 /**
@@ -1280,7 +1179,6 @@ static int scsi_eh_bus_reset(struct Scsi_Host *shost,
 			     struct list_head *done_q)
 {
 	struct scsi_cmnd *scmd, *chan_scmd, *next;
-	LIST_HEAD(check_list);
 	unsigned int channel;
 	int rtn;
 
@@ -1312,14 +1210,12 @@ static int scsi_eh_bus_reset(struct Scsi_Host *shost,
 		rtn = scsi_try_bus_reset(chan_scmd);
 		if (rtn == SUCCESS || rtn == FAST_IO_FAIL) {
 			list_for_each_entry_safe(scmd, next, work_q, eh_entry) {
-				if (channel == scmd_channel(scmd)) {
-					if (rtn == FAST_IO_FAIL)
+				if (channel == scmd_channel(scmd))
+					if (!scsi_device_online(scmd->device) ||
+					    rtn == FAST_IO_FAIL ||
+					    !scsi_eh_tur(scmd))
 						scsi_eh_finish_cmd(scmd,
 								   done_q);
-					else
-						list_move_tail(&scmd->eh_entry,
-							       &check_list);
-				}
 			}
 		} else {
 			SCSI_LOG_ERROR_RECOVERY(3, printk("%s: BRST"
@@ -1328,7 +1224,7 @@ static int scsi_eh_bus_reset(struct Scsi_Host *shost,
 							  channel));
 		}
 	}
-	return scsi_eh_test_devices(&check_list, work_q, done_q, 0);
+	return list_empty(work_q);
 }
 
 /**
@@ -1340,7 +1236,6 @@ static int scsi_eh_host_reset(struct list_head *work_q,
 			      struct list_head *done_q)
 {
 	struct scsi_cmnd *scmd, *next;
-	LIST_HEAD(check_list);
 	int rtn;
 
 	if (!list_empty(work_q)) {
@@ -1351,10 +1246,12 @@ static int scsi_eh_host_reset(struct list_head *work_q,
 						  , current->comm));
 
 		rtn = scsi_try_host_reset(scmd);
-		if (rtn == SUCCESS) {
-			list_splice_init(work_q, &check_list);
-		} else if (rtn == FAST_IO_FAIL) {
+		if (rtn == SUCCESS || rtn == FAST_IO_FAIL) {
 			list_for_each_entry_safe(scmd, next, work_q, eh_entry) {
+				if (!scsi_device_online(scmd->device) ||
+				    rtn == FAST_IO_FAIL ||
+				    (!scsi_eh_try_stu(scmd) && !scsi_eh_tur(scmd)) ||
+				    !scsi_eh_tur(scmd))
 					scsi_eh_finish_cmd(scmd, done_q);
 			}
 		} else {
@@ -1363,7 +1260,7 @@ static int scsi_eh_host_reset(struct list_head *work_q,
 							  current->comm));
 		}
 	}
-	return scsi_eh_test_devices(&check_list, work_q, done_q, 1);
+	return list_empty(work_q);
 }
 
 /**
@@ -1582,7 +1479,7 @@ int scsi_decide_disposition(struct scsi_cmnd *scmd)
 			 * Need to modify host byte to signal a
 			 * permanent target failure
 			 */
-			set_host_byte(scmd, DID_TARGET_FAILURE);
+			scmd->result |= (DID_TARGET_FAILURE << 16);
 			rtn = SUCCESS;
 		}
 		/* if rtn == FAILED, we have no sense information;
@@ -1602,7 +1499,7 @@ int scsi_decide_disposition(struct scsi_cmnd *scmd)
 	case RESERVATION_CONFLICT:
 		sdev_printk(KERN_INFO, scmd->device,
 			    "reservation conflict\n");
-		set_host_byte(scmd, DID_NEXUS_FAILURE);
+		scmd->result |= (DID_NEXUS_FAILURE << 16);
 		return SUCCESS; /* causes immediate i/o error */
 	default:
 		return FAILED;
@@ -1651,6 +1548,10 @@ static void scsi_eh_lock_door(struct scsi_device *sdev)
 	 * request becomes available
 	 */
 	req = blk_get_request(sdev->request_queue, READ, GFP_KERNEL);
+	/*== 20161124 AVM/WKR don't access empty req ==*/
+	if (!req) {
+		return;
+	}
 
 	req->cmd[0] = ALLOW_MEDIUM_REMOVAL;
 	req->cmd[1] = 0;
@@ -1688,10 +1589,8 @@ static void scsi_restart_operations(struct Scsi_Host *shost)
 	 * is no point trying to lock the door of an off-line device.
 	 */
 	shost_for_each_device(sdev, shost) {
-		if (scsi_device_online(sdev) && sdev->was_reset && sdev->locked) {
+		if (scsi_device_online(sdev) && sdev->locked)
 			scsi_eh_lock_door(sdev);
-			sdev->was_reset = 0;
-		}
 	}
 
 	/*
@@ -1717,20 +1616,6 @@ static void scsi_restart_operations(struct Scsi_Host *shost)
 	 * requests are started.
 	 */
 	scsi_run_host_queues(shost);
-
-	/*
-	 * if eh is active and host_eh_scheduled is pending we need to re-run
-	 * recovery.  we do this check after scsi_run_host_queues() to allow
-	 * everything pent up since the last eh run a chance to make forward
-	 * progress before we sync again.  Either we'll immediately re-run
-	 * recovery or scsi_device_unbusy() will wake us again when these
-	 * pending commands complete.
-	 */
-	spin_lock_irqsave(shost->host_lock, flags);
-	if (shost->host_eh_scheduled)
-		if (scsi_host_set_state(shost, SHOST_RECOVERY))
-			WARN_ON(scsi_host_set_state(shost, SHOST_CANCEL_RECOVERY));
-	spin_unlock_irqrestore(shost->host_lock, flags);
 }
 
 /**
@@ -1848,23 +1733,15 @@ int scsi_error_handler(void *data)
 	 * We never actually get interrupted because kthread_run
 	 * disables signal delivery for the created thread.
 	 */
-	while (true) {
-		/*
-		 * The sequence in kthread_stop() sets the stop flag first
-		 * then wakes the process.  To avoid missed wakeups, the task
-		 * should always be in a non running state before the stop
-		 * flag is checked
-		 */
-		set_current_state(TASK_INTERRUPTIBLE);
-		if (kthread_should_stop())
-			break;
-
+	set_current_state(TASK_INTERRUPTIBLE);
+	while (!kthread_should_stop()) {
 		if ((shost->host_failed == 0 && shost->host_eh_scheduled == 0) ||
 		    shost->host_failed != shost->host_busy) {
 			SCSI_LOG_ERROR_RECOVERY(1,
 				printk("Error handler scsi_eh_%d sleeping\n",
 					shost->host_no));
 			schedule();
+			set_current_state(TASK_INTERRUPTIBLE);
 			continue;
 		}
 
@@ -1878,7 +1755,7 @@ int scsi_error_handler(void *data)
 		 * what we need to do to get it up and online again (if we can).
 		 * If we fail, we end up taking the thing offline.
 		 */
-		if (!shost->eh_noresume && scsi_autopm_get_host(shost) != 0) {
+		if (scsi_autopm_get_host(shost) != 0) {
 			SCSI_LOG_ERROR_RECOVERY(1,
 				printk(KERN_ERR "Error handler scsi_eh_%d "
 						"unable to autoresume\n",
@@ -1891,9 +1768,6 @@ int scsi_error_handler(void *data)
 		else
 			scsi_unjam_host(shost);
 
-		/* All scmds have been handled */
-		shost->host_failed = 0;
-
 		/*
 		 * Note - if the above fails completely, the action is to take
 		 * individual devices offline and flush the queue of any
@@ -1902,8 +1776,8 @@ int scsi_error_handler(void *data)
 		 * which are still online.
 		 */
 		scsi_restart_operations(shost);
-		if (!shost->eh_noresume)
-			scsi_autopm_put_host(shost);
+		scsi_autopm_put_host(shost);
+		set_current_state(TASK_INTERRUPTIBLE);
 	}
 	__set_current_state(TASK_RUNNING);
 

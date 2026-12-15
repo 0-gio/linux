@@ -10,34 +10,44 @@
 #ifndef SH_DMA_H
 #define SH_DMA_H
 
-#include <linux/dmaengine.h>
 #include <linux/list.h>
-#include <linux/shdma-base.h>
-#include <linux/types.h>
-
-struct device;
+#include <linux/dmaengine.h>
 
 /* Used by slave DMA clients to request DMA to/from a specific peripheral */
 struct sh_dmae_slave {
-	struct shdma_slave		shdma_slave;	/* Set by the platform */
+	unsigned int			slave_id; /* Set by the platform */
+	struct device			*dma_dev; /* Set by the platform */
+	const struct sh_dmae_slave_config	*config;  /* Set by the driver */
 };
 
-/*
- * Supplied by platforms to specify, how a DMA channel has to be configured for
- * a certain peripheral
- */
+struct sh_dmae_regs {
+	u32 sar; /* SAR / source address */
+	u32 dar; /* DAR / destination address */
+	u32 tcr; /* TCR / transfer count */
+};
+
+struct sh_desc {
+	struct sh_dmae_regs hw;
+	struct list_head node;
+	struct dma_async_tx_descriptor async_tx;
+	enum dma_data_direction direction;
+	dma_cookie_t cookie;
+	size_t partial;
+	int chunks;
+	int mark;
+};
+
 struct sh_dmae_slave_config {
-	int		slave_id;
-	dma_addr_t	addr;
-	u32		chcr;
-	char		mid_rid;
+	unsigned int			slave_id;
+	dma_addr_t			addr;
+	u32				chcr;
+	char				mid_rid;
 };
 
 struct sh_dmae_channel {
 	unsigned int	offset;
 	unsigned int	dmars;
 	unsigned int	dmars_bit;
-	unsigned int	chclr_offset;
 };
 
 struct sh_dmae_pdata {
@@ -52,14 +62,6 @@ struct sh_dmae_pdata {
 	const unsigned int *ts_shift;
 	int ts_shift_num;
 	u16 dmaor_init;
-	unsigned int chcr_offset;
-	u32 chcr_ie_bit;
-
-	unsigned int dmaor_is_32bit:1;
-	unsigned int needs_tend_set:1;
-	unsigned int no_dmars:1;
-	unsigned int chclr_present:1;
-	unsigned int slave_only:1;
 };
 
 /* DMA register */
@@ -68,8 +70,6 @@ struct sh_dmae_pdata {
 #define TCR	0x08
 #define CHCR	0x0C
 #define DMAOR	0x40
-
-#define TEND	0x18 /* USB-DMAC */
 
 /* DMAOR definitions */
 #define DMAOR_AE	0x00000004
@@ -98,7 +98,5 @@ struct sh_dmae_pdata {
 #define CHCR_DE	0x00000001
 #define CHCR_TE	0x00000002
 #define CHCR_IE	0x00000004
-
-bool shdma_chan_filter(struct dma_chan *chan, void *arg);
 
 #endif

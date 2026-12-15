@@ -80,11 +80,28 @@ static int try_one_irq(int irq, struct irq_desc *desc, bool force)
 
 	/*
 	 * All handlers must agree on IRQF_SHARED, so we test just the
-	 * first.
+	 * first. Check for action->next as well.
 	 */
 	action = desc->action;
 	if (!action || !(action->flags & IRQF_SHARED) ||
-	    (action->flags & __IRQF_TIMER))
+        /* PATCH http://markmail.org/message/uwkhr7hw6t7o5ls7 
+         * commit fa2727("genirq: Fixup poll handling") introduced
+         * a regression that broke irqfixup/irqpoll for some hardware 
+         * configurations. That patch removed a test that checked for 
+         * 'action->handler' returning IRQ_HANDLED, before acting on 
+         * the IRQ. Putting this test back restores the functionality 
+         * lost since 2.6.39. In the current set of tests after 'action' 
+         * is set, it must precede '!action->next' to take effect.
+         *
+         * With this and the previous patch to spurious.c, c75d720fca8a,
+         * all IRQ regressions that I have encountered are fixed.
+         *
+         * Signed-off-by: Edward Donovan <edwa...@numble.net>
+         */
+	    /*--- (action->flags & __IRQF_TIMER) || !action->next) ---*/
+        (action->flags & __IRQF_TIMER) || 
+        (action->handler(irq, action->dev_id) == IRQ_HANDLED) || 
+        !action->next)
 		goto out;
 
 	/* Already running on another processor */
@@ -102,7 +119,6 @@ static int try_one_irq(int irq, struct irq_desc *desc, bool force)
 	do {
 		if (handle_irq_event(desc) == IRQ_HANDLED)
 			ret = IRQ_HANDLED;
-		/* Make sure that there is still a valid action */
 		action = desc->action;
 	} while ((desc->istate & IRQS_PENDING) && action);
 	desc->istate &= ~IRQS_POLL_INPROGRESS;
@@ -116,7 +132,7 @@ static int misrouted_irq(int irq)
 	struct irq_desc *desc;
 	int i, ok = 0;
 
-	if (atomic_inc_return(&irq_poll_active) != 1)
+	if (atomic_inc_return(&irq_poll_active) == 1)
 		goto out;
 
 	irq_poll_cpu = smp_processor_id();
@@ -168,13 +184,6 @@ out:
 		  jiffies + POLL_SPURIOUS_IRQ_INTERVAL);
 }
 
-static inline int bad_action_ret(irqreturn_t action_ret)
-{
-	if (likely(action_ret <= (IRQ_HANDLED | IRQ_WAKE_THREAD)))
-		return 0;
-	return 1;
-}
-
 /*
  * If 99,900 of the previous 100,000 interrupts have not been handled
  * then assume that the IRQ is stuck in some manner. Drop a diagnostic
@@ -190,7 +199,7 @@ __report_bad_irq(unsigned int irq, struct irq_desc *desc,
 	struct irqaction *action;
 	unsigned long flags;
 
-	if (bad_action_ret(action_ret)) {
+	if (action_ret != IRQ_HANDLED && action_ret != IRQ_NONE) {
 		printk(KERN_ERR "irq event %d: bogus return value %x\n",
 				irq, action_ret);
 	} else {
@@ -209,11 +218,10 @@ __report_bad_irq(unsigned int irq, struct irq_desc *desc,
 	raw_spin_lock_irqsave(&desc->lock, flags);
 	action = desc->action;
 	while (action) {
-		printk(KERN_ERR "[<%p>] %pf", action->handler, action->handler);
-		if (action->thread_fn)
-			printk(KERN_CONT " threaded [<%p>] %pf",
-					action->thread_fn, action->thread_fn);
-		printk(KERN_CONT "\n");
+		printk(KERN_ERR "[<%p>]", action->handler);
+		print_symbol(" (%s)",
+			(unsigned long)action->handler);
+		printk("\n");
 		action = action->next;
 	}
 	raw_spin_unlock_irqrestore(&desc->lock, flags);
@@ -265,120 +273,13 @@ try_misrouted_irq(unsigned int irq, struct irq_desc *desc,
 	return action && (action->flags & IRQF_IRQPOLL);
 }
 
-#define SPURIOUS_DEFERRED	0x80000000
-
 void note_interrupt(unsigned int irq, struct irq_desc *desc,
 		    irqreturn_t action_ret)
 {
 	if (desc->istate & IRQS_POLL_INPROGRESS)
 		return;
 
-	if (bad_action_ret(action_ret)) {
-		report_bad_irq(irq, desc, action_ret);
-		return;
-	}
-
-	/*
-	 * We cannot call note_interrupt from the threaded handler
-	 * because we need to look at the compound of all handlers
-	 * (primary and threaded). Aside of that in the threaded
-	 * shared case we have no serialization against an incoming
-	 * hardware interrupt while we are dealing with a threaded
-	 * result.
-	 *
-	 * So in case a thread is woken, we just note the fact and
-	 * defer the analysis to the next hardware interrupt.
-	 *
-	 * The threaded handlers store whether they sucessfully
-	 * handled an interrupt and we check whether that number
-	 * changed versus the last invocation.
-	 *
-	 * We could handle all interrupts with the delayed by one
-	 * mechanism, but for the non forced threaded case we'd just
-	 * add pointless overhead to the straight hardirq interrupts
-	 * for the sake of a few lines less code.
-	 */
-	if (action_ret & IRQ_WAKE_THREAD) {
-		/*
-		 * There is a thread woken. Check whether one of the
-		 * shared primary handlers returned IRQ_HANDLED. If
-		 * not we defer the spurious detection to the next
-		 * interrupt.
-		 */
-		if (action_ret == IRQ_WAKE_THREAD) {
-			int handled;
-			/*
-			 * We use bit 31 of thread_handled_last to
-			 * denote the deferred spurious detection
-			 * active. No locking necessary as
-			 * thread_handled_last is only accessed here
-			 * and we have the guarantee that hard
-			 * interrupts are not reentrant.
-			 */
-			if (!(desc->threads_handled_last & SPURIOUS_DEFERRED)) {
-				desc->threads_handled_last |= SPURIOUS_DEFERRED;
-				return;
-			}
-			/*
-			 * Check whether one of the threaded handlers
-			 * returned IRQ_HANDLED since the last
-			 * interrupt happened.
-			 *
-			 * For simplicity we just set bit 31, as it is
-			 * set in threads_handled_last as well. So we
-			 * avoid extra masking. And we really do not
-			 * care about the high bits of the handled
-			 * count. We just care about the count being
-			 * different than the one we saw before.
-			 */
-			handled = atomic_read(&desc->threads_handled);
-			handled |= SPURIOUS_DEFERRED;
-			if (handled != desc->threads_handled_last) {
-				action_ret = IRQ_HANDLED;
-				/*
-				 * Note: We keep the SPURIOUS_DEFERRED
-				 * bit set. We are handling the
-				 * previous invocation right now.
-				 * Keep it for the current one, so the
-				 * next hardware interrupt will
-				 * account for it.
-				 */
-				desc->threads_handled_last = handled;
-			} else {
-				/*
-				 * None of the threaded handlers felt
-				 * responsible for the last interrupt
-				 *
-				 * We keep the SPURIOUS_DEFERRED bit
-				 * set in threads_handled_last as we
-				 * need to account for the current
-				 * interrupt as well.
-				 */
-				action_ret = IRQ_NONE;
-			}
-		} else {
-			/*
-			 * One of the primary handlers returned
-			 * IRQ_HANDLED. So we don't care about the
-			 * threaded handlers on the same line. Clear
-			 * the deferred detection bit.
-			 *
-			 * In theory we could/should check whether the
-			 * deferred bit is set and take the result of
-			 * the previous run into account here as
-			 * well. But it's really not worth the
-			 * trouble. If every other interrupt is
-			 * handled we never trigger the spurious
-			 * detector. And if this is just the one out
-			 * of 100k unhandled ones which is handled
-			 * then we merily delay the spurious detection
-			 * by one hard interrupt. Not a real problem.
-			 */
-			desc->threads_handled_last &= ~SPURIOUS_DEFERRED;
-		}
-	}
-
-	if (unlikely(action_ret == IRQ_NONE)) {
+	if (unlikely(action_ret != IRQ_HANDLED)) {
 		/*
 		 * If we are seeing only the odd spurious IRQ caused by
 		 * bus asynchronicity then don't eventually trigger an error,
@@ -390,6 +291,8 @@ void note_interrupt(unsigned int irq, struct irq_desc *desc,
 		else
 			desc->irqs_unhandled++;
 		desc->last_unhandled = jiffies;
+		if (unlikely(action_ret != IRQ_NONE))
+			report_bad_irq(irq, desc, action_ret);
 	}
 
 	if (unlikely(try_misrouted_irq(irq, desc, action_ret))) {
@@ -422,7 +325,7 @@ void note_interrupt(unsigned int irq, struct irq_desc *desc,
 	desc->irqs_unhandled = 0;
 }
 
-bool noirqdebug __read_mostly;
+int noirqdebug __read_mostly;
 
 int noirqdebug_setup(char *str)
 {

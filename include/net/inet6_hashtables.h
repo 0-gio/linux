@@ -15,7 +15,7 @@
 #define _INET6_HASHTABLES_H
 
 
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined (CONFIG_IPV6_MODULE)
 #include <linux/in6.h>
 #include <linux/ipv6.h>
 #include <linux/types.h>
@@ -26,22 +26,18 @@
 #include <net/ipv6.h>
 #include <net/netns/hash.h>
 
-#ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#endif
-
 struct inet_hashinfo;
 
+/* I have no idea if this is a good hash for v6 or not. -DaveM */
 static inline unsigned int inet6_ehashfn(struct net *net,
 				const struct in6_addr *laddr, const u16 lport,
 				const struct in6_addr *faddr, const __be16 fport)
 {
-	u32 ports = (((u32)lport) << 16) | (__force u32)fport;
+	u32 ports = (lport ^ (__force u16)fport);
 
 	return jhash_3words((__force u32)laddr->s6_addr32[3],
-			    ipv6_addr_jhash(faddr),
-			    ports,
-			    inet_ehash_secret + net_hash_mix(net));
+			    (__force u32)faddr->s6_addr32[3],
+			    ports, inet_ehash_secret + net_hash_mix(net));
 }
 
 static inline int inet6_sk_ehashfn(const struct sock *sk)
@@ -75,8 +71,6 @@ extern struct sock *__inet6_lookup_established(struct net *net,
 
 extern struct sock *inet6_lookup_listener(struct net *net,
 					  struct inet_hashinfo *hashinfo,
-					  const struct in6_addr *saddr,
-					  const __be16 sport,
 					  const struct in6_addr *daddr,
 					  const unsigned short hnum,
 					  const int dif);
@@ -94,8 +88,7 @@ static inline struct sock *__inet6_lookup(struct net *net,
 	if (sk)
 		return sk;
 
-	return inet6_lookup_listener(net, hashinfo, saddr, sport,
-				     daddr, hnum, dif);
+	return inet6_lookup_listener(net, hashinfo, daddr, hnum, dif);
 }
 
 static inline struct sock *__inet6_lookup_skb(struct inet_hashinfo *hashinfo,
@@ -103,25 +96,29 @@ static inline struct sock *__inet6_lookup_skb(struct inet_hashinfo *hashinfo,
 					      const __be16 sport,
 					      const __be16 dport)
 {
-	struct sock *sk = skb_steal_sock(skb);
+	struct sock *sk;
 
-	if (sk)
+	if (unlikely(sk = skb_steal_sock(skb)))
 		return sk;
-
-	sk = __inet6_lookup(dev_net(skb_dst(skb)->dev), hashinfo,
-			      &ipv6_hdr(skb)->saddr, sport,
-			      &ipv6_hdr(skb)->daddr, ntohs(dport),
-			      inet6_iif(skb));
 #ifdef CONFIG_AVM_PA
+	sk = __inet6_lookup(dev_net(skb_dst(skb)->dev), hashinfo,
+				&ipv6_hdr(skb)->saddr, sport,
+				&ipv6_hdr(skb)->daddr, ntohs(dport),
+				inet6_iif(skb));
 	if (sk)
 		avm_pa_add_local_session(skb, sk);
-#endif
 	return sk;
+#else
+	return __inet6_lookup(dev_net(skb_dst(skb)->dev), hashinfo,
+					&ipv6_hdr(skb)->saddr, sport,
+					&ipv6_hdr(skb)->daddr, ntohs(dport),
+					inet6_iif(skb));
+#endif
 }
 
 extern struct sock *inet6_lookup(struct net *net, struct inet_hashinfo *hashinfo,
 				 const struct in6_addr *saddr, const __be16 sport,
 				 const struct in6_addr *daddr, const __be16 dport,
 				 const int dif);
-#endif /* IS_ENABLED(CONFIG_IPV6) */
+#endif /* defined(CONFIG_IPV6) || defined (CONFIG_IPV6_MODULE) */
 #endif /* _INET6_HASHTABLES_H */

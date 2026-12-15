@@ -14,12 +14,7 @@
 #include <linux/init.h>
 #include <asm/memory.h>
 
-	__CPUINIT
-
-ENTRY(shmobile_invalidate_start)
-	bl	v7_invalidate_l1
-	b	secondary_startup
-ENDPROC(shmobile_invalidate_start)
+	__INIT
 
 /*
  * Reset vector for secondary CPUs.
@@ -29,5 +24,4 @@ ENDPROC(shmobile_invalidate_start)
 	.align  12
 ENTRY(shmobile_secondary_vector)
 	ldr     pc, 1f
-1:	.long   shmobile_invalidate_start - PAGE_OFFSET + PLAT_PHYS_OFFSET
-ENDPROC(shmobile_secondary_vector)
+1:	.long   secondary_startup - PAGE_OFFSET + PHYS_OFFSET

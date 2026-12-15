@@ -15,7 +15,7 @@
 
 #include <plat/regs-serial.h>
 
-	.macro addruart, rp, rv, tmp
+	.macro addruart, rp, rv
 		mov	\rp, #0xE0000000
 		orr	\rp, \rp, #0x00100000
 		ldr	\rp, [\rp, #0x118 ]
@@ -30,4 +30,4 @@
 #endif
 	.endm
 
-#include <debug/samsung.S>
+#include <plat/debug-macro.S>

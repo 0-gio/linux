@@ -19,8 +19,9 @@
 #include <linux/pci.h>
 
 #include <asm/irq.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/setup.h>
+#include <asm/irq_controller.h>
 
 #ifdef CONFIG_OF
 extern int of_ioapic;
@@ -29,8 +30,19 @@ extern void add_dtb(u64 data);
 extern void x86_add_irq_domains(void);
 void __cpuinit x86_of_pci_init(void);
 void x86_dtb_init(void);
+
+static inline struct device_node *pci_device_to_OF_node(struct pci_dev *pdev)
+{
+	return pdev ? pdev->dev.of_node : NULL;
+}
+
+static inline struct device_node *pci_bus_to_OF_node(struct pci_bus *bus)
+{
+	return pci_device_to_OF_node(bus->self);
+}
+
 #else
-static inline void add_dtb(u64 data) { }
+static inline void add_dtb(u64 data __attribute__((unused))) { }
 static inline void x86_add_irq_domains(void) { }
 static inline void x86_of_pci_init(void) { }
 static inline void x86_dtb_init(void) { }
@@ -42,7 +54,21 @@ extern char cmd_line[COMMAND_LINE_SIZE];
 #define pci_address_to_pio pci_address_to_pio
 unsigned long pci_address_to_pio(phys_addr_t addr);
 
+/**
+ * irq_dispose_mapping - Unmap an interrupt
+ * @virq: linux virq number of the interrupt to unmap
+ *
+ * FIXME: We really should implement proper virq handling like power,
+ * but that's going to be major surgery.
+ */
+static inline void irq_dispose_mapping(unsigned int virq __attribute__((unused))) { }
+
+extern char *prom_getenv(char *name);
+
 #define HAVE_ARCH_DEVTREE_FIXUPS
+
+struct mtd_info;
+extern int init_wlan_dect_config(struct mtd_info *mtd);
 
 #endif /* __ASSEMBLY__ */
 #endif

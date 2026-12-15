@@ -23,6 +23,10 @@ struct notifier_block br_device_notifier = {
 	.notifier_call = br_device_event
 };
 
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
+
 /*
  * Handle changes in state of network devices enslaved to a bridge.
  *
@@ -31,26 +35,19 @@ struct notifier_block br_device_notifier = {
  */
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr)
 {
-#if 0
-	/* AVM: not present in 2.6.32: added around 3.10
-	 *
-	 * commit:
-	 * 351638e7deeed2ec8ce451b53d33921b3da68f83 net: pass info struct via netdevice notifier
-	 */
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
-#else
 	struct net_device *dev = ptr;
-#endif
 	struct net_bridge_port *p;
 	struct net_bridge *br;
-	bool changed_addr;
 	int err;
 
-	/* register of bridge completed, add sysfs entries */
-	if ((dev->priv_flags & IFF_EBRIDGE) && event == NETDEV_REGISTER) {
-		br_sysfs_addbr(dev);
-		return NOTIFY_DONE;
-	}
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+    /* Pass control to the unmanaged bridge handler. */
+    if (ti_unmanaged_bridge_handler(dev, event) == 0)
+    {
+        /* The event has been handled by the unmanaged bridge handler. */  
+        return NOTIFY_DONE;
+    }
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 	/* not a port of a bridge */
 	p = br_port_get_rtnl(dev);
@@ -67,12 +64,9 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_CHANGEADDR:
 		spin_lock_bh(&br->lock);
 		br_fdb_changeaddr(p, dev->dev_addr);
-		changed_addr = br_stp_recalculate_bridge_id(br);
+		if (!p->br->automatic_mac_disabled)
+			br_stp_recalculate_bridge_id(br);
 		spin_unlock_bh(&br->lock);
-
-		if (changed_addr)
-			call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
-
 		break;
 
 	case NETDEV_CHANGE:
@@ -80,7 +74,10 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_FEAT_CHANGE:
-		netdev_update_features(br->dev);
+		spin_lock_bh(&br->lock);
+		if (netif_running(br->dev))
+			br_features_recompute(br);
+		spin_unlock_bh(&br->lock);
 		break;
 
 	case NETDEV_DOWN:
@@ -91,7 +88,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_UP:
-		if (netif_running(br->dev) && netif_oper_up(dev)) {
+		if (netif_carrier_ok(dev) && (br->dev->flags & IFF_UP)) {
 			spin_lock_bh(&br->lock);
 			br_stp_enable_port(p);
 			spin_unlock_bh(&br->lock);
@@ -111,17 +108,6 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_PRE_TYPE_CHANGE:
 		/* Forbid underlaying device to change its type. */
 		return NOTIFY_BAD;
-#if 0
-	/* AVM: not present in 2.6.32, added around 3.11
-	 *
-	 * commit:
-	 * 4aa5dee4d9997879adff858514844efab5a15a01 net: convert resend IGMP to notifier event
-	 */
-	case NETDEV_RESEND_IGMP:
-		/* Propagate to master device */
-		call_netdevice_notifiers(event, br->dev);
-		break;
-#endif
 	}
 
 	/* Events that may cause spanning tree to refresh */

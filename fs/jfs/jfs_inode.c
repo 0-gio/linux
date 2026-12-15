@@ -95,7 +95,7 @@ struct inode *ialloc(struct inode *parent, umode_t mode)
 
 	if (insert_inode_locked(inode) < 0) {
 		rc = -EINVAL;
-		goto fail_put;
+		goto fail_unlock;
 	}
 
 	inode_init_owner(inode, parent, mode);
@@ -156,7 +156,8 @@ struct inode *ialloc(struct inode *parent, umode_t mode)
 fail_drop:
 	dquot_drop(inode);
 	inode->i_flags |= S_NOQUOTA;
-	clear_nlink(inode);
+fail_unlock:
+	inode->i_nlink = 0;
 	unlock_new_inode(inode);
 fail_put:
 	iput(inode);

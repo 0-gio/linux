@@ -32,7 +32,7 @@
 /* Revised by Kenneth Albanowski for m68knommu. Basic problem: unaligned access
  kills, so most of the assembly has to go. */
 
-#include <linux/export.h>
+#include <linux/module.h>
 #include <net/checksum.h>
 
 #include <asm/byteorder.h>
@@ -49,7 +49,7 @@ static inline unsigned short from32to16(unsigned int x)
 
 static unsigned int do_csum(const unsigned char *buff, int len)
 {
-	int odd;
+	int odd, count;
 	unsigned int result = 0;
 
 	if (len <= 0)
@@ -64,22 +64,25 @@ static unsigned int do_csum(const unsigned char *buff, int len)
 		len--;
 		buff++;
 	}
-	if (len >= 2) {
+	count = len >> 1;		/* nr of 16-bit words.. */
+	if (count) {
 		if (2 & (unsigned long) buff) {
 			result += *(unsigned short *) buff;
+			count--;
 			len -= 2;
 			buff += 2;
 		}
-		if (len >= 4) {
-			const unsigned char *end = buff + ((unsigned)len & ~3);
+		count >>= 1;		/* nr of 32-bit words.. */
+		if (count) {
 			unsigned int carry = 0;
 			do {
 				unsigned int w = *(unsigned int *) buff;
+				count--;
 				buff += 4;
 				result += carry;
 				result += w;
 				carry = (w > result);
-			} while (buff < end);
+			} while (count);
 			result += carry;
 			result = (result & 0xffff) + (result >> 16);
 		}
@@ -102,7 +105,6 @@ out:
 }
 #endif
 
-#ifndef ip_fast_csum
 /*
  *	This is a version of ip_compute_csum() optimized for IP headers,
  *	which always checksum on 4 octet boundaries.
@@ -112,7 +114,6 @@ __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 	return (__force __sum16)~do_csum(iph, ihl*4);
 }
 EXPORT_SYMBOL(ip_fast_csum);
-#endif
 
 /*
  * computes the checksum of a memory block at buff, length len,
@@ -181,15 +182,6 @@ csum_partial_copy(const void *src, void *dst, int len, __wsum sum)
 EXPORT_SYMBOL(csum_partial_copy);
 
 #ifndef csum_tcpudp_nofold
-static inline u32 from64to32(u64 x)
-{
-	/* add up 32-bit and 32-bit for 32+c bit */
-	x = (x & 0xffffffff) + (x >> 32);
-	/* add up carry.. */
-	x = (x & 0xffffffff) + (x >> 32);
-	return (u32)x;
-}
-
 __wsum csum_tcpudp_nofold(__be32 saddr, __be32 daddr,
 			unsigned short len,
 			unsigned short proto,
@@ -204,7 +196,8 @@ __wsum csum_tcpudp_nofold(__be32 saddr, __be32 daddr,
 #else
 	s += (proto + len) << 8;
 #endif
-	return (__force __wsum)from64to32(s);
+	s += (s >> 32);
+	return (__force __wsum)s;
 }
 EXPORT_SYMBOL(csum_tcpudp_nofold);
 #endif
