@@ -55,14 +55,6 @@ config AVM_WATCHDOG
 	help
 	  This driver provides the watchdog support.
 
-config AVM_WATCHDOG_SHIM
-	bool "Watchdog driver shim for standard watchdog drivers"
-	depends on AVM_WATCHDOG && AVM_WATCHDOG_SHIM_SUPPORT
-	help
-	  This watchdog sub-driver adds support for attaching the AVM ar7
-	  watchdog driver to any standard watchdog device driver supported by
-	  the watchdog core.
-
 config AVM_DEBUG
 	bool "support for AVM Debug"
 	depends on AVM_SAMMEL
@@ -117,13 +109,4 @@ config AVM_NET_EVENT
             generic event source (hardware independent) for AVM_EVENT, AVM_LED and AVM_POWER
             generic ethernet port handler for AVM_POWER. This driver relays on ethtool_ops.
 
-config AVM_KPI
-        bool "KPI Subsystem"
-	depends on AVM_SAMMEL
-	depends on SYSFS
-	default y
-	help
-	    This allows creating key performance indicators from kernel
-	    space. They are exposed at /sys/kernel/kpi. Consult
-	    include/linux/avm_kpi.h for usage information.
 endmenu

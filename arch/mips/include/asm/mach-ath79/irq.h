@@ -10,7 +10,7 @@
 #define __ASM_MACH_ATH79_IRQ_H
 
 #define MIPS_CPU_IRQ_BASE	0
-#define NR_IRQS			    51
+#define NR_IRQS			    91
 
 #define ATH79_CPU_IRQ(_x)	(MIPS_CPU_IRQ_BASE + (_x))
 
@@ -92,7 +92,7 @@
 #define ATH_MISC_IRQ_WATCHDOG		    __misc_int(WATCHDOG)
 #define ATH_MISC_IRQ_PERF_COUNTER	    __misc_int(PC)
 #define ATH_MISC_IRQ_UART1		        __misc_int(UART1)
-#define ATH_MISC_IRQ_HS_UART	        __misc_int(UART1)
+#define ATH_MISC_IRQ_HS_UART	        __misc_int(HS_UART)
 #define ATH_MISC_IRQ_DMA		        __misc_int(MBOX)
 #define ATH_MISC_IRQ_TIMER2		        __misc_int(TIMER2)
 #define ATH_MISC_IRQ_TIMER3		        __misc_int(TIMER3)

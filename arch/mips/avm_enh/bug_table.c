@@ -21,6 +21,7 @@
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <asm/avm_enh/bugtable.h>
+#include <asm/ptrace.h>
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -32,7 +33,6 @@ extern unsigned long __stop___bug_debug_table;
 
 #if defined(DEBUG_BUGINFO)
 #define DBG_TRC(args...) printk(KERN_INFO args)
-unsigned int kernel_buglist;
 #else/*--- #if defined(DEBUG_BUGINFO) ---*/
 #define DBG_TRC(args...)
 #endif/*--- #else ---*//*--- #if defined(DEBUG_BUGINFO) ---*/
@@ -81,12 +81,6 @@ static void display_bug_table(struct bug_debug_tables *T) {
 \*------------------------------------------------------------------------------------------*/
 void register_bug_debug_table(char *name, unsigned long start, unsigned long end) {
     unsigned int i;
-#if defined(DEBUG_BUGINFO)
-    if(kernel_buglist == 0) {
-        kernel_buglist = 1;
-        display_bug_table(&bug_debug_table[0]);
-    }
-#endif/*--- #if defined(DEBUG_BUGINFO) ---*/
     for(i = 0 ; i < MAX_BUG_TABLES ; i++) {
         struct bug_debug_tables *T = &bug_debug_table[i];
         if(T->name == NULL) {
@@ -174,3 +168,11 @@ void show_bug_by_bugtable(struct pt_regs *regs) {
         }
 #endif /*--- #ifdef CONFIG_BUG_EXTRA_INFO ---*/
 }
+#if defined(DEBUG_BUGINFO)
+static int __init display_kernel_buginfolist(void) {
+	display_bug_table(&bug_debug_table[0]);
+	return 0;
+
+}
+late_initcall(display_kernel_buginfolist);
+#endif

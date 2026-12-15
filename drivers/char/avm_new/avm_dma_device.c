@@ -39,9 +39,9 @@ static struct platform_device avm_dma_platform_device = {
 	.id                = 0,
 	.num_resources     = 0,
 	.dev  = {
-		.coherent_dma_mask = DMA_BIT_MASK(32),
-		.release           = dev_avm_dma_release,
-	}
+        .coherent_dma_mask = DMA_BIT_MASK(32),
+        .release           = dev_avm_dma_release,
+    }
 };
 struct device *avm_dma_device = &avm_dma_platform_device.dev;
 EXPORT_SYMBOL(avm_dma_device);

@@ -121,7 +121,7 @@ static struct notifier_block br_flood_rl_netdev_notifier = {
 	.notifier_call = br_flood_rl_dev_event,
 };
 
-int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
+ssize_t br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 {
 	if (v > INT_MAX)
 		return -EINVAL;

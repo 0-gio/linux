@@ -85,6 +85,9 @@ static ssize_t proc_mirror_write(struct file *filp, const char __user *buff, siz
 static int proc_ssm_open(struct inode *inode, struct file *file);
 static int proc_ssm_show(struct seq_file *seq, void *data);
 
+static void set_pce_set_bc_mc_class(const unsigned char class);
+static void set_pce_critical_mac(const u8 *mac, const u8 port, const u8 class);
+
 static const struct file_operations mac_table_fops =
 {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
@@ -440,8 +443,6 @@ int avmnet_swi_7port_init(avmnet_module_t *this)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void set_pce_critical_mac(const char *mac, const unsigned char port);
-const unsigned char wifi_mgm_mac[] = {0xba,0xdb,0xad,0xc0,0xff,0xee};
 
 int avmnet_swi_7port_setup(avmnet_module_t *this)
 {
@@ -551,7 +552,26 @@ int avmnet_swi_7port_setup(avmnet_module_t *this)
     avm_pa_multiplexer_register_instance( &avmnet_pce_pa );
     avmnet_cfg_add_seq_procentry(this, "pa_pce_sessions", &pa_sessions_fops);
 
-    set_pce_critical_mac(wifi_mgm_mac ,5);
+    /* 
+     * class 0 --> DMA-Chan 21 <--- default
+     * class 1 --> DMA-Chan 20 <--- broadcast multicast
+     * class 2 --> DMA-Chan 20 
+     * class 3 --> DMA-Chan  0 <--- wifi offload
+     */
+
+    for(i = 0; i < this->num_children; ++i){
+	avmnet_module_t *mac = this->children[i];
+	if (mac->num_children && mac->children[0] && mac->children[0]->device_id){
+		avmnet_device_t *dev = mac->children[0]->device_id;
+		if (dev->flags & AVMNET_DEVICE_FLAG_PHYS_OFFLOAD_LINK){
+    			set_pce_critical_mac(dev->offload_mac, 
+					     mac->initdata.mac.mac_nr, 3);
+		}
+	}
+    }
+
+    set_pce_set_bc_mc_class(1);
+
 #endif
 
     return 0;
@@ -1820,11 +1840,72 @@ static int set_pce_rules(struct avmnet_7port_pce_session *session)
 }
 
 
+
+/*
+ * setup own traffic class (and dma channel) for BC- and MC-packets,
+ * as we cannot use storm control 
+ *
+ * as we cannot afford more PCE rules, we only detect the following MACs
+ *
+ * x1:xx:xx:xx:xx:xx
+ * x3:xx:xx:xx:xx:xx
+ * xf:xx:xx:xx:xx:xx
+ *
+ */
+static void set_pce_set_bc_mc_class(const unsigned char class)
+{
+	unsigned int index;
+	unsigned int i;
+	u8 second_nibble[] = {0x01, 0x03, 0x0f};
+
+	for (i=0; i < ARRAY_SIZE(second_nibble); i++){
+
+		IFX_FLOW_PCE_rule_t d_rule;
+		memset(&d_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
+	
+		d_rule.pattern.bMAC_DstEnable = 1;
+		d_rule.pattern.nMAC_Dst[0] = (second_nibble[i] & 0x0f);
+		d_rule.pattern.nMAC_DstMask = ~(1 <<1);
+
+		d_rule.action.eTrafficClassAction =
+			IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_ALTERNATIVE;
+
+		d_rule.action.nTrafficClassAlternate = class;
+		d_rule.pattern.bEnable = 1;
+		
+		index = 0;
+		while (index < IFX_PCE_TBL_SIZE) {
+			if (pce_table.pce_tbl_used[index] == 0)
+				break;
+			++index;
+		}
+
+		// no free slot found, clean up and abort
+		if (index >= IFX_PCE_TBL_SIZE) {
+			AVMNET_ERR("[%s] No free slot in PCE table found.\n", __func__);
+			return;
+		}
+
+		d_rule.pattern.nIndex = index;
+
+		pr_info("[%s] setting mac_addr (%pM) class %u\n",
+		       __func__, d_rule.pattern.nMAC_Dst, (u32)class);
+
+		if (ifx_pce_rule_write(&pce_table, &d_rule) != 0) {
+			pr_err("[%s] setting mac_addr (%pM) class %u failed\n",
+			       __func__, d_rule.pattern.nMAC_Dst, (u32)class);
+		}
+	}
+
+}
+
 /*
  * setup a critical drop precedence for packets with this
  * (s-mac && s-port) || d-mac
  */
-void set_pce_critical_mac(const char *mac, const unsigned char port)
+static void set_pce_critical_mac(const u8 *mac_addr,
+			  const u8 mac_port,
+			  const u8 class)
 {
 	unsigned int index;
 
@@ -1834,30 +1915,26 @@ void set_pce_critical_mac(const char *mac, const unsigned char port)
 	memset(&s_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
 	memset(&d_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
 
-	pr_err("[%s] setting critical mac rule for %pM, sw-m-port=%u\n",
-	       __func__, mac, (u32)port);
+	pr_info("[%s] setting critical mac_addr rule for %pM, sw-m-port=%u\n",
+	       __func__, mac_addr, (u32)mac_port);
 
 	s_rule.pattern.bPortIdEnable = 1;
-	s_rule.pattern.nPortId = port;
+	s_rule.pattern.nPortId = mac_port;
 
 	s_rule.pattern.bMAC_SrcEnable = 1;
-	memcpy(s_rule.pattern.nMAC_Src, mac, 6);
-	s_rule.pattern.nMAC_SrcMask = ~GENMASK(ETH_ALEN * 2, 0);
+	memcpy(s_rule.pattern.nMAC_Src, mac_addr, 6);
+	s_rule.pattern.nMAC_SrcMask = (uint16_t)(~GENMASK(ETH_ALEN * 2, 0));
 
-	s_rule.action.eCritFrameAction =
-	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
 	s_rule.action.eTrafficClassAction =
 	        IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_ALTERNATIVE;
-	s_rule.action.nTrafficClassAlternate = 1;
+
+	s_rule.action.nTrafficClassAlternate = class;
 
 	s_rule.pattern.bEnable = 1;
 
 	d_rule.pattern.bMAC_DstEnable = 1;
-	memcpy(d_rule.pattern.nMAC_Dst, mac, 6);
-	d_rule.pattern.nMAC_DstMask = ~GENMASK(ETH_ALEN * 2, 0);
-
-	d_rule.action.eCritFrameAction =
-	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
+	memcpy(d_rule.pattern.nMAC_Dst, mac_addr, 6);
+	d_rule.pattern.nMAC_DstMask = (uint16_t)(~GENMASK(ETH_ALEN * 2, 0));
 
 	d_rule.pattern.bEnable = 1;
 
@@ -1878,9 +1955,22 @@ void set_pce_critical_mac(const char *mac, const unsigned char port)
 
 	s_rule.pattern.nIndex = index;
 
+#if 0
+	/* 
+	 * AVM/CBU: eCritFrameAction seems to have no effect, probably because
+	 * of DMA-drop.
+	 * We need DMA-drop (otherwise we suffer of HOL blocking in PPE). 
+	 */
+
+	s_rule.action.eCritFrameAction =
+	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
+	d_rule.action.eCritFrameAction =
+	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
+#endif
+
 	if (ifx_pce_rule_write(&pce_table, &s_rule) != 0) {
-		pr_err("[%s] setting critical mac (%pM) s_rule failed\n",
-		       __func__, mac);
+		pr_err("[%s] setting critical mac_addr (%pM) s_rule failed\n",
+		       __func__, mac_addr);
 	}
 
 	// find a free slot in the rules table
@@ -1901,8 +1991,8 @@ void set_pce_critical_mac(const char *mac, const unsigned char port)
 	d_rule.pattern.nIndex = index;
 
 	if (ifx_pce_rule_write(&pce_table, &d_rule) != 0) {
-		pr_err("[%s] setting critical mac (%pM) d_rule failed\n",
-		       __func__, mac);
+		pr_err("[%s] setting critical mac_addr (%pM) d_rule failed\n",
+		       __func__, mac_addr);
 	}
 }
 

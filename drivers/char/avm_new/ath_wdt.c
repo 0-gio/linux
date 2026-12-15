@@ -91,29 +91,11 @@ static struct notifier_block nmi_nb[2] = {
 
 #if defined(ATH_NO_NMI)
 /*--- wa wegen freezer ---*/
-static unsigned int ath_watchdog_mode = ATH_WD_ACT_RESET;
+#define ATH_WD_MODE ATH_WD_ACT_RESET
 #else
 /*--- default ---*/
-static unsigned int ath_watchdog_mode = ATH_WD_ACT_NMI;
+#define ATH_WD_MODE ATH_WD_ACT_NMI
 #endif
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-int ath_nmi_mode(char *str) {
-	switch(*str) {
-		case '0': ath_watchdog_mode = ATH_WD_ACT_RESET; return 0;
-		case '1': ath_watchdog_mode = ATH_WD_ACT_NMI; return 0;
-	}
-	return 1;
-}
-__setup("nmi=", ath_nmi_mode);
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-int ath_get_nmi_mode(void) {
-	return ath_watchdog_mode;
-}
-EXPORT_SYMBOL(ath_get_nmi_mode);
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
@@ -127,12 +109,7 @@ void ar7wdt_hw_init(void) {
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 		{
 		ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * get_ath_wdt_freq()));
-		wmb();
-		ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ath_watchdog_mode);
-		wmb();
-		if(ath_watchdog_mode == ATH_WD_ACT_NMI) {
-			pr_err("[ath:watchdog] activate nmi-mode\n");
-		}
+		ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_MODE);
 	}
 	DBG_ERR("[ath:watchdog] action: %u (hardware reset) - ticks: %u (= %u seconds * %u Hz)\n",
 		ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL),
@@ -165,7 +142,6 @@ void ar7wdt_hw_deinit(void) {
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 	{
 		ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
-		wmb();
 	}
 	atomic_set(&wdt_active, 0);
 	return;
@@ -199,7 +175,6 @@ void ar7wdt_hw_trigger(void) {
 				ticks_left / get_ath_wdt_freq(), (((ticks_left%get_ath_wdt_freq())*10U) / get_ath_wdt_freq()) % 10);
 #endif
 		ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * get_ath_wdt_freq()));
-		wmb();
 	}
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
@@ -219,13 +194,13 @@ static int nmi_notify_first(struct notifier_block *self __maybe_unused,
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
 	wmb();
 	memset(&nmi_workaround_func, 0, sizeof(struct _nmi_workaround_func));
-#elif defined(CONFIG_ATH79)
+#elif defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 	ath_reg_wr(ATH_WATCHDOG_TMR, (10 /* s */ * get_ath_wdt_freq()));
 	wmb();
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET);
 	wmb();
 	atomic_set(&wdt_active, 0);
-#endif /*--- #if defined(CONFIG_ATH79) ---*/
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	status = read_c0_status();
 	status &= ~(1 << 0);  /* disable all interrupts */
 	status &= ~(1 << 19); /* reset NMI status */

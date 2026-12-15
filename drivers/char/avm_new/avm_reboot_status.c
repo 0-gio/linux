@@ -22,7 +22,7 @@
  * 3.) handle panic-notifier 
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": reboot_status: " fmt
+
 
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -293,9 +293,6 @@ static void set_reboot_status(int nofix, enum _avm_reset_status status) {
 	arch_set_mailbox_msg(text);
 	#endif
 	write_reboot_counters(&mailbox[len + 1], 511 - len); /*--- dazwischen nullterminiert ---*/
-
-	arch_flush_mailbox(mailbox, 512U - 1U);
-
 	if (nofix == 0){
 		printk(KERN_ERR"%s: %s%s%s%s%s%s\n", __func__,
 			reboot_info[idx].printouttext,
@@ -340,18 +337,6 @@ static int avm_reboot_handler(struct notifier_block *nb __maybe_unused, unsigned
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_FASTIRQ)
-#ifdef CONFIG_ARCH_QCOM
-void avm_set_crashed_cpu(int cpu)
-{
-   SET_CRASHED_CPU(cpu);
-}
-int avm_get_crashed_cpu(void)
-{
-   return(GET_CRASHED_CPU());
-}
-#endif/*--- #ifdef CONFIG_ARCH_QCOM ---*/
-#endif/*--- #ifdef CONFIG_AVM_FASTIRQ ---*/
 static int panic_handler(struct notifier_block *notifier_block, unsigned long event, void *cause_string);
 static struct notifier_block panic_notifier = {
 	.notifier_call = panic_handler,

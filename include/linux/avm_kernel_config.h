@@ -4,7 +4,8 @@
 #include <linux/err.h>
 #include <linux/avm_kernel_config_device_tree.h>
 
-#define AVM_REBOOT_STRING_LOCATION  (0xa1000000 - AVM_REBOOT_STRING_SIZE)
+//Only used as fallback, if location is not stored in device-tree under reserved-memory with name 'avm_reboot_string'
+#define AVM_REBOOT_STRING_LOCATION  (0xa0001000) 
 #define AVM_REBOOT_STRING_SIZE      512
 
 

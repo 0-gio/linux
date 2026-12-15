@@ -1,8 +1,11 @@
 #include <linux/clk.h>
 #include "serial_avm_ath_hi.h"
-#include <atheros.h>
+#include <avm_atheros.h>
 #include <ar71xx_regs.h>
-#include "934x_clock.h"
+#if defined(CONFIG_ATH79_MACH_AVM_WASP)
+#include <934x_clock.h>
+#endif
+#include <asm/clock.h>
 
 struct _portath_hi_priv {
     struct avm_ath_hi_regs *regs;
@@ -391,9 +394,14 @@ static unsigned int uart_avm_ath_hi_tx_empty(struct uart_port *port) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if 0
+static void uart_avm_ath_hi_set_wordsize(struct uart_port *port __attribute__((unused)), int wordsize __attribute__((unused))) {
+/*--- 	struct avm_serial_priv *port_priv_data = port->private_data; ---*/
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static unsigned int uart_avm_ath_hi_get_serial_clock(void) {
-    union _934x_switch_clock_source_control *clk_ctrl = (union _934x_switch_clock_source_control *)((ATH_SWITCH_CLK_CONFIG) | KSEG1);
+    union _934x_switch_clock_source_control *clk_ctrl = (union _934x_switch_clock_source_control *)(ATH_PLL_SWITCH_CLOCK_CONTROL | KSEG1);
     /*--- printk(KERN_ERR "[%s] switch_clock_source_control (%p) 0x%x\n", __FUNCTION__, clk_ctrl, clk_ctrl->Register); ---*/
     if(clk_ctrl->Bits.uart1_clk_sel) {
         /*--- printk(KERN_ERR "[%s] uart1 clock is set to 100 MHz\n", __FUNCTION__); ---*/
@@ -412,22 +420,16 @@ static unsigned int uart_avm_ath_hi_get_serial_clock(void) {
     }
     return 0;
 }
-#endif
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void uart_avm_ath_hi_set_wordsize(struct uart_port *port __attribute__((unused)), int wordsize __attribute__((unused))) {
-/*--- 	struct avm_serial_priv *port_priv_data = port->private_data; ---*/
-}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void uart_avm_ath_hi_set_baudrate(struct uart_port *port) {
 	struct avm_serial_priv *port_priv_data = port->private_data;
     struct avm_ath_hi_regs *base_ath_hi = ((struct _portath_hi_priv *)(port_priv_data->port_specificdata))->regs;
     int baudClockFreq = port_priv_data->baudval;
-    int serialClockFreq = port->uartclk;
+    int serialClockFreq = uart_avm_ath_hi_get_serial_clock();
 
-    printk(KERN_ERR "[%s/%d] set baudrate to '%d' baud clock '%d' serial clock '%d'\n", __FUNCTION__, __LINE__, port_priv_data->baudval, baudClockFreq, serialClockFreq );
+    printk(KERN_ERR "[%s] set baudrate to '%d' baud clock '%d' serial clock '%d'\n", __FUNCTION__, port_priv_data->baudval, baudClockFreq, serialClockFreq );
     base_ath_hi->clock.Bits.clock_scale = ((serialClockFreq >> 17) * 1310) / baudClockFreq;
     base_ath_hi->clock.Bits.clock_step = ((128 * (baudClockFreq / 100) * (base_ath_hi->clock.Bits.clock_scale + 1)) << 10) / (serialClockFreq / 100);
     /*--- printk(KERN_ERR "[%s/%d] scale %d step %d\n", __FUNCTION__, __LINE__, base_ath_hi->clock.Bits.clock_scale, base_ath_hi->clock.Bits.clock_step); ---*/
@@ -447,7 +449,7 @@ static void uart_avm_ath_hi_console_putchar(struct uart_port *port, int ch) {
 static int uart_avm_ath_hi_setup_irq(struct uart_port *port, unsigned int on){
 	struct avm_serial_priv *port_priv_data = port->private_data;
     if(on) {
-        return request_irq(port->irq, uart_avm_ath_hi_irq, IRQF_DISABLED, port_priv_data->uart_avm_name, port);
+        return request_irq(port->irq, uart_avm_ath_hi_irq, 0, port_priv_data->uart_avm_name, port);
     }
 	disable_irq( port->irq);
 	free_irq( port->irq, port);
@@ -463,35 +465,27 @@ static void uart_avm_ath_hi_startup(struct uart_port *port) {
     struct avm_ath_hi_regs *base_ath_hi = ((struct _portath_hi_priv *)(port_priv_data->port_specificdata))->regs;
     union avm_ath_hi_regs_config config; 
     union avm_ath_hi_regs_irq_status enable;
-    union _934x_switch_clock_source_control *clk_ctrl = (union _934x_switch_clock_source_control *)((AR71XX_PLL_BASE | AR934X_PLL_SWITCH_CLOCK_CTRL_REG) | KSEG1);
+    union _934x_switch_clock_source_control *clk_ctrl = (union _934x_switch_clock_source_control *)(ATH_PLL_SWITCH_CLOCK_CONTROL | KSEG1);
     clk_ctrl->Bits.uart1_clk_sel = 1;
     wmb();
     ath_reg_rmw_clear(ATH_RESET, ATH_RESET_UART1);
 
     enable.Register = 0;
-    enable.Bits.tx_empty = 0;
-    enable.Bits.rx_full = 0;
-    enable.Bits.rx_break_off = 0;
-    enable.Bits.rx_break_on = 0;
-    enable.Bits.rx_parity_err = 0;
-    enable.Bits.tx_overflow_err = 0;
-    enable.Bits.rx_overflow_err = 0;
-    enable.Bits.rx_framing_err = 0;
-    enable.Bits.tx_ready_int = 0;
-    enable.Bits.tx_ready_int = 0;
-    enable.Bits.rx_valid_int = 0;
 
     config.Register = 0;
+
     config.Bits.flow_control = 3; /* reverse RTS/CTS flow control */
     /*--- config.Bits.flow_control = 2; ---*/ /* normal RTS/CTS flow control */
-    config.Bits.rx_ready_oride = 0; /*--- kein flow control immer ready ---*/
-    config.Bits.tx_ready_oride = 0; /*--- kein flow control immer ready ---*/
+
+    /*--- config.Register = 0 setzt alle Bits der union auf 0 ---*/
+    // config.Bits.rx_ready_oride = 0; /*--- kein flow control immer ready ---*/
+    // config.Bits.tx_ready_oride = 0; /*--- kein flow control immer ready ---*/
     /*------------------------------------------------------------------*\
      * ACHTUNG: Hier ist das Datenblatt falsch: 2 ist DTE Mode zumindest nach dem Applikation sheet
     \*------------------------------------------------------------------*/
     config.Bits.interface_mode = 2; /* DTE mode, tx on TD, rx on RD */
-    config.Bits.parity_mode = 0; /* keine parity */
-    config.Bits.irq_en = 0;
+    // config.Bits.parity_mode = 0; /* keine parity */
+    // config.Bits.irq_en = 0;
 
     wmb();
     base_ath_hi->enable = enable;

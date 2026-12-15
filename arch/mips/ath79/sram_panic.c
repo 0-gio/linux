@@ -35,7 +35,7 @@
 #include <linux/mtd/mtd.h>
 #include <linux/printk.h>
 
-#include <atheros.h>
+#include <avm_atheros.h>
 #include <asm/bootinfo.h>
 #include <asm/bugs.h>
 #include <asm/prom.h>
@@ -63,14 +63,14 @@ static const struct _reboot_info reboot_info[] = {
 
 /*--- use internal sram, but not at the begin, because here maybe data from mni-workarround (aprox first 0x500 bytes) ---*/
 #if defined(CONFIG_SOC_QCA953X)
-#define ATH_SRAM_PRINTKLEN      (ATH_SRAM_SIZE_HBEE / 2)
-#define ATH_REBOOT_LOGBUFFER    (ATH_SRAM_BASE_UNCACHED + ATH_SRAM_SIZE_HBEE - ATH_SRAM_PRINTKLEN)  	
+#define ATH_SRAM_PRINTKLEN      (AR934X_SRAM_SIZE_HBEE / 2)
+#define ATH_REBOOT_LOGBUFFER    (AR934X_SRAM_BASE_UNCACHED + AR934X_SRAM_SIZE_HBEE- ATH_SRAM_PRINTKLEN)
 #elif defined(CONFIG_SOC_AR934X)
 /*--- use internal sram, but not at the begin, because here maybe data from mni-workarround (aprox first 0x500 bytes) ---*/
-#define ATH_SRAM_PRINTKLEN      ((ATH_SRAM_SIZE / 2) + (ATH_SRAM_SIZE / 4))
-#define ATH_REBOOT_LOGBUFFER    (ATH_SRAM_BASE_UNCACHED + ATH_SRAM_SIZE - ATH_SRAM_PRINTKLEN)  	
+#define ATH_SRAM_PRINTKLEN      ((AR934X_SRAM_SIZE / 2) + (AR934X_SRAM_SIZE / 4))
+#define ATH_REBOOT_LOGBUFFER    (AR934X_SRAM_BASE_UNCACHED + AR934X_SRAM_SIZE - ATH_SRAM_PRINTKLEN)
 #else/*--- #if defined(CONFIG_SOC_AR934X) ---*/
-#undef ATH_SRAM_PRINTKLEN 
+#undef ATH_SRAM_PRINTKLEN
 #define ATH_REBOOT_LOGBUFFER    (0xA1000000 - 512)
 #endif/*--- #else ---*//*--- #if defined(CONFIG_SOC_AR934X) ---*/
 
@@ -103,9 +103,8 @@ void ath_savelog_to_ram(void) {
     struct _ram_print_data *psram_print = (struct _ram_print_data *)ATH_REBOOT_LOGBUFFER;
     char *pdata;
     unsigned long limit;
-    
-    do_posix_clock_monotonic_gettime(&uptime);
-    monotonic_to_bootbased(&uptime);
+
+    ktime_get_ts(&uptime);
     time_stamp_buf_len = snprintf(time_stamp_buf, sizeof(time_stamp_buf), "UPTIME: %lu\nSRAM LOG VERSION 1.0\n", (unsigned long) uptime.tv_sec);
 
     printk_avm_console_bend(0); /* force serial-output */
@@ -184,53 +183,7 @@ void ath_inval_log_from_ram(void) {
     psram_print->magic_word = 0;
 #endif/*--- #if defined(CONFIG_TFFS_PANIC_LOG) && defined(ATH_SRAM_PRINTKLEN) ---*/
 }
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void ath_save_rebootstatus_to_ram(unsigned int idx) {
-    struct _ram_print_data *pram_print = (struct _ram_print_data *)ATH_REBOOT_LOGBUFFER;
-    
-    if(!MAGIC_REBOOT_STATUS_WORD_CHECK(pram_print->rebootstatus)) {
-        pram_print->rebootstatus = MAGIC_REBOOT_STATUS_WORD_SET(idx);
-    }
-}
-enum _avm_reset_status ath_reboot_status;
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int ath_reboot_status_from_ram(void) {
-    unsigned int i;
-    struct _ram_print_data *pram_print = (struct _ram_print_data *)ATH_REBOOT_LOGBUFFER;
-    ath_reboot_status = RS_POWERON;
 
-    if(MAGIC_REBOOT_STATUS_WORD_CHECK(pram_print->rebootstatus)) {
-        ath_reboot_status =  pram_print->rebootstatus & 0xF;
-        pram_print->rebootstatus = MAGIC_REBOOT_STATUS_WORD_SET(RS_SHORTREBOOT);
-    }
-    for(i = 0; i < ARRAY_SIZE(reboot_info); i++) {
-        if(reboot_info[i].status == ath_reboot_status) {
-            break;
-        }
-    }
-    if(i >= ARRAY_SIZE(reboot_info)) {
-        i = 0;
-    }
-    printk(KERN_ERR"(c) AVM 2014, Reboot Status is: %s\n", reboot_info[i].printouttext);
-    /*--- ath_restore_log_from_ram(NULL, 0); ---*/
-    return 0;
-}
-arch_initcall(ath_reboot_status_from_ram);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-enum _avm_reset_status avm_reset_status(void){
-    return ath_reboot_status;
-}
-EXPORT_SYMBOL(avm_reset_status);
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void avm_set_reset_status(enum _avm_reset_status status) {
-    ath_save_rebootstatus_to_ram(status);
-}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void set_reboot_status_to_NMI(void) {
@@ -256,3 +209,22 @@ void set_reboot_status_to_BusError(void) {
 void set_reboot_status_to_SoftReboot(void) {
     avm_set_reset_status(RS_REBOOT);
 }
+
+/*------------------------------------------------------------------------------------------*\
+ *          Set MDIO Boot Register to a specific value to inform Host about status          *
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X)
+void ath79_set_boot_mdio_regs(unsigned int num_vals, uint16_t *vals)
+{
+    int i;
+    uint32_t *mdio_reg = (uint32_t *) KSEG1ADDR(AR934X_MDIO_BOOT_REG);
+
+    if (num_vals > 8)
+        num_vals = 8;
+
+    for (i = 0; i < num_vals; i++)
+        mdio_reg[i] = vals[i] & 0x0000ffff;
+    for (; i < 8; i++)
+        mdio_reg[i] = 0x00000000;
+}
+#endif /* defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X) */

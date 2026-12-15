@@ -130,11 +130,11 @@ void __init module_alloc_bootmem_init(struct resource *res) {
 	module_param.flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 
 	if (request_resource(res, &module_param)) {
-		pr_err("[module-alloc] failed 0x%x bytes at 0x%lx\n",
+		pr_err( "[module-alloc] failed 0x%x bytes at 0x%lx\n",
 		       module_alloc_size_list_size,
 		       module_alloc_size_list_base);
 	} else {
-		pr_err("[module-alloc] use 0x%x bytes at 0x%lx\n",
+		pr_err( "[module-alloc] use 0x%x bytes at 0x%lx\n",
 		       module_alloc_size_list_size,
 		       module_alloc_size_list_base);
 	}
@@ -206,7 +206,7 @@ int module_alloc_check_pointer(unsigned long addr, char **name) {
         *name = module_alloc_size_list[i].name;
         return -1;
     }
-    /*--- pr_err("[module-alloc-by-name] pointer 0x%lx isn't in unmapped-module-list\n", addr); ---*/
+    /*--- pr_err( "[module-alloc-by-name] pointer 0x%lx isn't in unmapped-module-list\n", addr); ---*/
     return 1;
 }
 #endif /*--- #if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE) ---*/
@@ -239,7 +239,7 @@ unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum 
         return 0L;
 
     if(module_is_blacklisted(name)) {
-        pr_err("[module-alloc-by-name] module '%s' on black list, use normal alloc\n", name);
+        pr_err( "[module-alloc-by-name] module '%s' on black list, use normal alloc\n", name);
         return 0UL;
     }
     DBG_TRC("[%s] next base is 0x%lx, rest size is 0x%x\n", __func__, module_alloc_size_list_base, 
@@ -267,7 +267,7 @@ unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum 
         }
     }
     if(i == ARRAY_SIZE(module_alloc_size_list)) {
-        pr_err("[module-alloc-by-name] module alloc table full\n");
+        pr_err( "[module-alloc-by-name] module alloc table full\n");
         mutex_unlock(&unmapped_module_mutex);
         return 0UL;
     }
@@ -288,7 +288,7 @@ unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum 
 
         aligned_module_size = module_alloc_get_reserved_size_by_name(module_alloc_size_list[i].name);
 
-        pr_err("[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s' (0x%x total bytes left)\n",
+        pr_err( "[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s' (0x%x total bytes left)\n",
 						module_alloc_size_list[i].size, module_alloc_size_list[i].addr, module_alloc_size_list[i].name,
 						module_alloc_size_list_size);
 		if(aligned_module_size > size) {
@@ -312,7 +312,7 @@ unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum 
 	}
     /*--- segment groesse überprüfen ---*/
     if(size > module_alloc_size_list[i].size) {
-        pr_err("[module-alloc-by-name] invalid size change 0x%lx bytes < 0x%lx bytes (module '%s')\n", 
+        pr_err( "[module-alloc-by-name] invalid size change 0x%lx bytes < 0x%lx bytes (module '%s')\n", 
                          module_alloc_size_list[i].size, size, module_alloc_size_list[i].name);
         mutex_unlock(&unmapped_module_mutex);
         return 0UL;

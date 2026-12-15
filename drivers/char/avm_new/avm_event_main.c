@@ -61,11 +61,11 @@ static unsigned int avm_check_event_msg;
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void dump_data(const char *prefix, const unsigned char *data, unsigned int len) {
-	DBG_TRC(KERN_ERR"%s: data %p len=%d:", prefix, data, len);
-	while(data && len--) {
-		DBG_TRC(KERN_CONT"%02x,",*data++);
-	}
-	DBG_TRC(KERN_ERR"\n");
+    DBG_TRC(KERN_ERR"%s: data %p len=%d:", prefix, data, len);
+    while(data && len--) {
+        DBG_TRC(KERN_CONT"%02x,",*data++);
+    }
+    DBG_TRC(KERN_ERR"\n");
 }
 #else/*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
 #define DBG_WARN(args...)
@@ -78,9 +78,9 @@ static void dump_data(const char *prefix, const unsigned char *data, unsigned in
 #define LOCAL_UNLOCK()                  spin_unlock_irqrestore(&avm_event_lock, flags)
 
 struct _dump_event_stat {
-	unsigned short count;
-	unsigned short max_datalength;
-	unsigned short max_linkcount;
+    unsigned short count;
+    unsigned short max_datalength;
+    unsigned short max_linkcount;
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -94,8 +94,8 @@ static struct _avm_event_source *avm_event_source[MAX_AVM_EVENT_SOURCES];
 \*--------------------------------------------------------------------------------*/
 struct _avm_event_id_mask *avm_event_build_id_mask(struct _avm_event_id_mask *id_mask, int num_ids, ... ) {
 	int i;
-	va_list listPointer;
-	va_start(listPointer, num_ids);
+    va_list listPointer;
+    va_start(listPointer, num_ids);
 	
 	DBG_TRC("%s: num_ids=%d\n", __func__, num_ids);
 	memset(id_mask, 0, sizeof(struct _avm_event_id_mask));
@@ -103,8 +103,8 @@ struct _avm_event_id_mask *avm_event_build_id_mask(struct _avm_event_id_mask *id
 		DBG_ERR("%s: invalid num_ids %d\n", __func__, num_ids);
 		return NULL;
 	}
-	for(i = 0; i < num_ids; i++ ) {
-		enum _avm_event_id id = va_arg( listPointer, enum _avm_event_id);
+    for(i = 0; i < num_ids; i++ ) {
+        enum _avm_event_id id = va_arg( listPointer, enum _avm_event_id);
 		DBG_TRC("%s: id=%u\n", __func__, id);
 		if((unsigned int)id >= avm_event_last) {
 			/*--- id out of range ---*/
@@ -113,8 +113,8 @@ struct _avm_event_id_mask *avm_event_build_id_mask(struct _avm_event_id_mask *id
 		}
 		id_mask->mask[AVM_EVENT_MASK_IDX(id)] |= (avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id);
 		DBG_TRC("%s: set idx=%u bit=%d (%LX)\n", __func__, AVM_EVENT_MASK_IDX(id), AVM_EVENT_MASK_BIT(id),
-									id_mask->mask[AVM_EVENT_MASK_IDX(id)]);
-	}
+                                                           id_mask->mask[AVM_EVENT_MASK_IDX(id)]);
+    }
 	va_end(listPointer);
 	return id_mask;
 }
@@ -125,7 +125,7 @@ static int check_id_masks(struct _avm_event_id_mask *id_mask1, struct _avm_event
 	int i;
 	for(i = 0; i < (int)ARRAY_EL(id_mask1->mask); i++) {
 		if(id_mask1->mask[i] & id_mask2->mask[i]) {
-			/*--- DBG_ERR("%s: i=%u (mask=%LX):  (mask=%LX) may cause conflicts\n", __func__, i, id_mask1->mask[i], id_mask2->mask[i]); ---*/
+            /*--- DBG_ERR("%s: i=%u (mask=%LX):  (mask=%LX) may cause conflicts\n", __func__, i, id_mask1->mask[i], id_mask2->mask[i]); ---*/
 			return i;
 		}
 	}
@@ -139,79 +139,79 @@ void avm_event_source_notify(enum _avm_event_id id);
  * Checke ob diese Eventmask bereits als Source angemeldet
 \*--------------------------------------------------------------------------------*/
 static int avm_event_check_source_mask(const char *prefix, char *name, struct _avm_event_id_mask *id_mask) {
-	unsigned int ret = 0;
-	unsigned int i;
-	int idx;
-	for(i = 0; i < ARRAY_EL(avm_event_source); i++) {
-		if(avm_event_source[i] && ((idx = check_id_masks(&avm_event_source[i]->event_mask, id_mask)) >= 0)) {
-			DBG_ERR("%s: warning: idx=%d %s(mask=%LX): double registered source: %s (mask=%LX) may cause conflicts\n",
-							prefix, idx, name, id_mask->mask[idx], avm_event_source[i]->Name,
-							avm_event_source[i]->event_mask.mask[idx]);
-			ret++;
-		}
-	}
-	return ret;
+    unsigned int ret = 0;
+    unsigned int i;
+   	int idx;
+    for(i = 0; i < ARRAY_EL(avm_event_source); i++) {
+        if(avm_event_source[i] && ((idx = check_id_masks(&avm_event_source[i]->event_mask, id_mask)) >= 0)) {
+            DBG_ERR("%s: warning: idx=%d %s(mask=%LX): double registered source: %s (mask=%LX) may cause conflicts\n",
+                                    prefix, idx, name, id_mask->mask[idx], avm_event_source[i]->Name,
+                                    avm_event_source[i]->event_mask.mask[idx]);
+            ret++;
+        }
+    }
+    return ret;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static struct _avm_event_source *alloc_local_event_source(struct _avm_event_source *new) {
-	unsigned int i;
-	for(i = 0; i < ARRAY_EL(avm_event_source); i++) {
-		if(atomic_test_and_set((unsigned long *)&avm_event_source[i], (unsigned long)new)) {
-			new->signatur   = AVM_EVENT_SIGNATUR;
-			break;
-		}
-	}
-	if(i == ARRAY_EL(avm_event_source)) {
-		return NULL;
-	}
-	return new;
+    unsigned int i;
+    for(i = 0; i < ARRAY_EL(avm_event_source); i++) {
+        if(atomic_test_and_set((unsigned long *)&avm_event_source[i], (unsigned long)new)) {
+            new->signatur   = AVM_EVENT_SIGNATUR;
+            break;
+        }
+    }
+    if(i == ARRAY_EL(avm_event_source)) {
+        return NULL;
+    }
+    return new;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int free_local_event_source(struct _avm_event_source *pevent) {
-	unsigned int i;
+    unsigned int i;
 
-	if(pevent == NULL) {
-		DBG_ERR("[%s]: null-pointer\n", __func__);
-		return -EFAULT;
-	}
-	if(pevent->signatur != AVM_EVENT_SIGNATUR) {
-		DBG_ERR("[%s]: invalid pointer %p \n", __func__, pevent);
-		return -EFAULT;
-	}
-	for(i = 0; i < ARRAY_EL(avm_event_source); i++) {
-		if(avm_event_source[i] == pevent) {
-			unsigned long flags;
-			LOCAL_LOCK();
-			avm_event_source[i] = NULL;
-			pevent->signatur    = 0;
-			LOCAL_UNLOCK();
-			kfree(pevent);
-			return 0;
-		}
-	}
-	DBG_ERR("[%s]: not found %p !\n", __func__, pevent);
-	return -EFAULT;
+    if(pevent == NULL) {
+        DBG_ERR("[%s]: null-pointer\n", __func__);
+        return -EFAULT;
+    }
+    if(pevent->signatur != AVM_EVENT_SIGNATUR) {
+        DBG_ERR("[%s]: invalid pointer %p \n", __func__, pevent);
+        return -EFAULT;
+    }
+    for(i = 0; i < ARRAY_EL(avm_event_source); i++) {
+        if(avm_event_source[i] == pevent) {
+ 			unsigned long flags;
+            LOCAL_LOCK();
+            avm_event_source[i] = NULL;
+            pevent->signatur    = 0;
+            LOCAL_UNLOCK();
+            kfree(pevent);
+            return 0;
+        }
+    }
+    DBG_ERR("[%s]: not found %p !\n", __func__, pevent);
+    return -EFAULT;
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void atomic_add_to_front_of_queue(struct _avm_event_open_data *open_data) {
 	unsigned long flags;
 
-	open_data->next = open_data->prev = NULL;
+    open_data->next = open_data->prev = NULL;
 
-	LOCAL_LOCK();
+    LOCAL_LOCK();
 
-	if(last == NULL) { /*--- aller erster Eintrag ---*/
-		last = open_data;
-	} else {
-		first->prev = open_data;
-		open_data->next = first;
-	}
-	first = open_data;
+    if(last == NULL) { /*--- aller erster Eintrag ---*/
+        last = open_data;
+    } else {
+        first->prev = open_data;
+        open_data->next = first;
+    }
+    first = open_data;
 
-	LOCAL_UNLOCK();
+    LOCAL_UNLOCK();
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -698,8 +698,7 @@ static int check_event_msg(enum _avm_event_id id, unsigned char *data, unsigned 
 		/*--- DBG_ERR("EventMsg id=%u(%s) ok (data_length=%u length=%u)\n", id, get_enum__avm_event_id_name(id), data_length, length); ---*/
 		return 0;
 	}
-	DBG_ERR("error: Event id=0x%x(%s) invalid struct - Msg-Len %u:\n", id,
-					get_enum__avm_event_id_name(id), data_length);
+	DBG_ERR("error: Event id=0x%x(%s) invalid struct - Msg-Len %u:\n", id, get_enum__avm_event_id_name(id), data_length);
 	while(data_length --) {
 		if(cr++ == 16) {
 			printk(KERN_CONT"\n");

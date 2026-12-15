@@ -5,9 +5,9 @@
 #####################################################################################
 
 #EXTRA_CFLAGS	+= -g -ggdb -O1
-EXTRA_CFLAGS	+= -Wall -Wextra
+EXTRA_CFLAGS	+= -Wall -Wextra -O2
 
-obj-$(CONFIG_AVM_POWER) += avm_power.o
+obj-$(CONFIG_AVM_POWER) += avm_power.o 
 
 ifeq ($(CONFIG_AVM_POWER),y)
 avm_power-objs	:=   avm_power_loadcontrol.o \
@@ -24,13 +24,13 @@ avm_power-objs	:=   avm_power_loadcontrol.o \
 					 avm_cpu_process.o
 
 ifeq ($(CONFIG_AVM_POWER_REMOTE_SOURCE),y)
-avm_power-objs	+= avm_power_remote_source.o
+avm_power-objs	+= avm_power_remote_source.o 
 else
 avm_power-objs	+= avm_power_pminfo.o \
 				   avm_power_if.o
 endif
 ifeq ($(CONFIG_AVM_POWER_REMOTE_SINK),y)
-avm_power-objs	+= avm_power_remote_sink.o
+avm_power-objs	+= avm_power_remote_sink.o 
 endif
 
 ifeq ($(CONFIG_AR10),y)

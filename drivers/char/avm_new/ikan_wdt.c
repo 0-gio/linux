@@ -75,20 +75,20 @@ static atomic_t wdt_active;
 \*------------------------------------------------------------------------------------------*/
 #if defined(WATCHDOG_USE_TIMER3)
 irqreturn_t ar7wdt_hw_irq(int irq, void *handle) {
-	extern void fusiv_set_irq_prio(unsigned int irq_nr, unsigned int prio);
-	static int count = 10;
-	*TIMER3_CPE_CLB_STS      = 1 << 2;  /*--- ack ---*/
-	if(count) {
-		count--;
-	} else {
-		/*--- *TIMER3_CPE_CLB_STS      = 1 << 13; ---*/
-		printk(KERN_ERR "INT_PRTY_2: 0x%08x ", *((volatile unsigned int *)(0xb9050108)));
-		fusiv_set_irq_prio(irq, 6);
-		printk(KERN_ERR "INT_PRTY_2: 0x%08x ", *((volatile unsigned int *)(0xb9050108)));
-	}
-	printk(KERN_ERR "################### IRQ Timer 3 %d #####################\n", count);
+    extern void fusiv_set_irq_prio(unsigned int irq_nr, unsigned int prio);
+    static int count = 10;
+    *TIMER3_CPE_CLB_STS      = 1 << 2;  /*--- ack ---*/
+    if(count) {
+        count--;
+    } else {
+        /*--- *TIMER3_CPE_CLB_STS      = 1 << 13; ---*/
+        printk(KERN_ERR "INT_PRTY_2: 0x%08x ", *((volatile unsigned int *)(0xb9050108)));
+        fusiv_set_irq_prio(irq, 6);
+        printk(KERN_ERR "INT_PRTY_2: 0x%08x ", *((volatile unsigned int *)(0xb9050108)));
+    }
+    printk(KERN_ERR "################### IRQ Timer 3 %d #####################\n", count);
 
-	return IRQ_HANDLED;
+    return IRQ_HANDLED;
 }
 
 #endif /*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
@@ -98,17 +98,17 @@ irqreturn_t ar7wdt_hw_irq(int irq, void *handle) {
  * System Clock: ca. 166 MHZ 
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
-	DBG_ERR( "[vx180:watchdog] start ...\n");
+    DBG_ERR( "[vx180:watchdog] start ...\n");
 #if defined(WATCHDOG_USE_TIMER3)
-	unsigned long addr;
-	unsigned long period;
-	unsigned long width;
-	int ret;
+    unsigned long addr;
+    unsigned long period;
+    unsigned long width;
+    int ret;
 
-	unsigned long sec = 10;
-	unsigned long hz = 166000000;
-	period = hz * sec;
-	width = period / 2;
+    unsigned long sec = 10;
+    unsigned long hz = 166000000;
+    period = hz * sec;
+    width = period / 2;
 
 #define TIMER3_CPE_CLB_STS      ((volatile unsigned short *)(TIMER3_BASE + 0x00))
 #define TIMER3_CPE_CFG          ((volatile unsigned short *)(TIMER3_BASE + 0x04))
@@ -119,7 +119,7 @@ void ar7wdt_hw_init(void) {
 #define TIMER3_CPE_WIDTH_LO     ((volatile unsigned short *)(TIMER3_BASE + 0x18))
 #define TIMER3_CPE_WIDTH_HI     ((volatile unsigned short *)(TIMER3_BASE + 0x1C))
 
-	ret = request_irq(GPT3_INT, ar7wdt_hw_irq, IRQF_DISABLED, "Watchdog", NULL);
+    ret = request_irq(GPT3_INT, ar7wdt_hw_irq, IRQF_DISABLED, "Watchdog", NULL);
 
 *TIMER3_CPE_CFG          = 0x1d;
 *TIMER3_CPE_PERIOD_HI    = (period >> 16);
@@ -128,23 +128,23 @@ void ar7wdt_hw_init(void) {
 *TIMER3_CPE_WIDTH_LO     = (width & 0x00FFFF);
 *TIMER3_CPE_CLB_STS      = 0x1000;
 #elif !defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	*FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_DISABLE | FUSIV_WDT_CTRL_RELOAD(0xFFFC); 
-	*FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_SERVICE | FUSIV_WDT_CTRL_RELOAD(0xFFFC); 
-	DBG_ERR( "[vx180:watchdog] status: 0x%x ...\n", *FUSIV_WDT_STAT);
-	enable_irq(INT_SCU);
+    *FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_DISABLE | FUSIV_WDT_CTRL_RELOAD(0xFFFC); 
+    *FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_SERVICE | FUSIV_WDT_CTRL_RELOAD(0xFFFC); 
+    DBG_ERR( "[vx180:watchdog] status: 0x%x ...\n", *FUSIV_WDT_STAT);
+    enable_irq(INT_SCU);
 #elif defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	*VX185_TOP_COUNT_BASE   = 1U << 31; /*--- 250 MHz: ca. 8,5 Sekunden ---*/
-	*VX185_CONTROL_WDT_BASE = VX185_CONTROL_WDT_TIMER_X_ENABLE | VX185_CONTROL_WDT_RESET_MASK | VX185_WDT_LOCKVALUE;
+    *VX185_TOP_COUNT_BASE   = 1U << 31; /*--- 250 MHz: ca. 8,5 Sekunden ---*/
+    *VX185_CONTROL_WDT_BASE = VX185_CONTROL_WDT_TIMER_X_ENABLE | VX185_CONTROL_WDT_RESET_MASK | VX185_WDT_LOCKVALUE;
 #else
 #error unknown platform
 #endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	atomic_set(&wdt_active, 1);
-	return;
+    atomic_set(&wdt_active, 1);
+    return;
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 int ar7wdt_hw_is_wdt_running(void) {
-	return atomic_read(&wdt_active);
+    return atomic_read(&wdt_active);
 }
 /**--------------------------------------------------------------------------------**\
  * dummy
@@ -154,59 +154,59 @@ void ar7wdt_hw_secure_wdt_disable(void) {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
-	DBG_ERR( "[vx180:watchdog] stop ...\n");
+    DBG_ERR( "[vx180:watchdog] stop ...\n");
 #if defined(WATCHDOG_USE_TIMER3)
 #elif !defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	*FUSIV_WDT_CTRL = FUSIV_WDT_CTRL_DISABLE | FUSIV_WDT_CTRL_SERVICE;
-	printk( "[vx180:watchdog] disabled status %x\n", *FUSIV_WDT_STAT);
+    *FUSIV_WDT_CTRL = FUSIV_WDT_CTRL_DISABLE | FUSIV_WDT_CTRL_SERVICE;
+    printk( "[vx180:watchdog] disabled status %x\n", *FUSIV_WDT_STAT);
 #elif defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	*VX185_CONTROL_WDT_BASE = VX185_WDT_LOCKVALUE;
+    *VX185_CONTROL_WDT_BASE = VX185_WDT_LOCKVALUE;
 #else
 #error unknown platform
 #endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	atomic_set(&wdt_active, 0);
-	return;
+    atomic_set(&wdt_active, 0);
+    return;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_reboot(void) {
-	DBG_ERR("ar7wdt_hw_reboot!!\n");
-	panic("ar7wdt_hw_reboot: watchdog expired\n");
+    DBG_ERR("ar7wdt_hw_reboot!!\n");
+    panic("ar7wdt_hw_reboot: watchdog expired\n");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
-	if(atomic_read(&wdt_active) == 0) {
-		return;
-	}
+    if(atomic_read(&wdt_active) == 0) {
+    	return;
+    }
 #if defined(WATCHDOG_USE_TIMER3)
 #elif !defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	{
-	unsigned int status;
-	status = *(volatile unsigned int *)FUSIV_WDT_STAT;
-	*FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_SERVICE; 
-	DBG_INFO( "[vx180:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s (errors %d)\n", 
-			status,
-			status >> 16,
-			status & (1 << 0) ? "warned " : "",
-			status & (1 << 1) ? "disabled " : "",
-			status & (1 << 2) ? "overflow" : "",
-			(status >> 3) & 0x3);
+    {
+    unsigned int status;
+    status = *(volatile unsigned int *)FUSIV_WDT_STAT;
+    *FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_SERVICE; 
+    DBG_INFO( "[vx180:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s (errors %d)\n", 
+            status,
+            status >> 16,
+            status & (1 << 0) ? "warned " : "",
+            status & (1 << 1) ? "disabled " : "",
+            status & (1 << 2) ? "overflow" : "",
+            (status >> 3) & 0x3);
 
-	status = *(volatile unsigned int *)FUSIV_WDT_STAT;
-	DBG_INFO( "[vx180:watchdog] after trigger (status=0x%x) timer 0x%x %s%s%s (errors %d)\n", 
-			status,
-			status >> 16,
-			status & (1 << 0) ? "warned " : "",
-			status & (1 << 1) ? "disabled " : "",
-			status & (1 << 2) ? "overflow" : "",
-			(status >> 3) & 0x3);
-	}
+    status = *(volatile unsigned int *)FUSIV_WDT_STAT;
+    DBG_INFO( "[vx180:watchdog] after trigger (status=0x%x) timer 0x%x %s%s%s (errors %d)\n", 
+            status,
+            status >> 16,
+            status & (1 << 0) ? "warned " : "",
+            status & (1 << 1) ? "disabled " : "",
+            status & (1 << 2) ? "overflow" : "",
+            (status >> 3) & 0x3);
+    }
 #elif defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-	/*--- printk(KERN_ERR"%s: %p %x %x %x\n", __func__, VX185_CONTROL_WDT_BASE, *VX185_CONTROL_WDT_BASE, *VX185_TOP_COUNT_BASE, *VX185_PET_WDT_BASE); ---*/
-	*VX185_PET_WDT_BASE = VX185_WDT_LOCKVALUE;
+    /*--- printk(KERN_ERR"%s: %p %x %x %x\n", __func__, VX185_CONTROL_WDT_BASE, *VX185_CONTROL_WDT_BASE, *VX185_TOP_COUNT_BASE, *VX185_PET_WDT_BASE); ---*/
+    *VX185_PET_WDT_BASE = VX185_WDT_LOCKVALUE;
 #else
 #error unknown platform
 #endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/

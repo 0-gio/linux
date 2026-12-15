@@ -5,6 +5,8 @@
 menuconfig NET
 	bool "Networking support"
 	select NLATTR
+	select GENERIC_NET_UTILS
+	select BPF
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -22,14 +24,6 @@ menuconfig NET
 	  <http://www.tldp.org/docs.html#howto>.
 
 if NET
-
-config NET_DEV_LOAD
-	bool "Automatic load of network device modules"
-    default n
-	help
-	  When this option is set access to a not existing network device,
-	  will trigger automatic module load for the network device.
-	  For desktop systems: say Y.
 
 config ETHERNET_PACKET_MANGLE
 	bool
@@ -57,18 +51,16 @@ config COMPAT_NETLINK_MESSAGES
 	  Newly written code should NEVER need this option but do
 	  compat-independent messages instead!
 
+config NET_INGRESS
+	bool
+
 menu "Networking options"
 
 source "net/avm_pa/Kconfig"
-
-config AVM_NET_SKB_INPUT_DEV
-	bool "Store input device in skb"
-	default y
-	help
-		AVM extension
-
-		Stores the lowest-level input device in skb, because iif gets overwritten as
-		the skb travels through the networking stack
+source "net/packet/Kconfig"
+source "net/unix/Kconfig"
+source "net/xfrm/Kconfig"
+source "net/iucv/Kconfig"
 
 config NET_DEBUG_SKBUFF_LEAK
 	bool "SKB leak debugging"
@@ -76,10 +68,19 @@ config NET_DEBUG_SKBUFF_LEAK
 	help
 		Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
-source "net/packet/Kconfig"
-source "net/unix/Kconfig"
-source "net/xfrm/Kconfig"
-source "net/iucv/Kconfig"
+config AVM_RECV_HOOKS
+	bool "Module hooks in for received packets (AVM)"
+	depends on AVM_ENHANCED
+
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	  AVM extension
+
+	  Stores the lowest-level input device in skb, because iif gets overwritten as
+	  the skb travels through the networking stack
 
 config INET
 	bool "TCP/IP networking"
@@ -112,13 +113,8 @@ source "net/netlabel/Kconfig"
 
 endif # if INET
 
-config AVM_GENERIC_CONNTRACK
-    bool "Generic connection tracking interface (AVM)"
-    help
-      This allows the use of a connection tracking with
-      a generic interface to access the connection tracking
-      entries. Do not use together with NETFILTER connection
-      tracking.
+config SOCK_DIAG
+	bool
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -127,14 +123,29 @@ config NETWORK_SECMARK
 	  to nfmark, but designated for security purposes.
 	  If you are unsure how to answer this question, answer N.
 
+config NET_PTP_CLASSIFY
+	def_bool n
+
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
+	select NET_PTP_CLASSIFY
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
+
+config AVM_GENERIC_CONNTRACK
+	bool "Generic connection tracking interface (AVM)"
+	depends on AVM_ENHANCED
+	default y
+	help
+	  This allows the use of a connection tracking with
+	  a generic interface to access the connection tracking
+	  entries. Do not use together with NETFILTER connection
+	  tracking.
+
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -210,10 +221,11 @@ config NETFILTER_ADVANCED
 	  If unsure, say Y.
 
 config BRIDGE_NETFILTER
-	bool "Bridged IP/ARP packets filtering"
-	depends on BRIDGE && NETFILTER && INET
+	tristate "Bridged IP/ARP packets filtering"
+	depends on BRIDGE
+	depends on NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default y
+	default m
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -248,6 +260,7 @@ source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
 source "net/phonet/Kconfig"
+source "net/6lowpan/Kconfig"
 source "net/ieee802154/Kconfig"
 source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
@@ -257,32 +270,47 @@ source "net/batman-adv/Kconfig"
 source "net/openvswitch/Kconfig"
 source "net/vmw_vsock/Kconfig"
 source "net/netlink/Kconfig"
+source "net/mpls/Kconfig"
+source "net/hsr/Kconfig"
+source "net/switchdev/Kconfig"
+source "net/l3mdev/Kconfig"
 
 config RPS
-	boolean
-	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
+	bool
+	depends on SMP && SYSFS
 	default y
 
 config RFS_ACCEL
-	boolean
-	depends on RPS && GENERIC_HARDIRQS
+	bool
+	depends on RPS
 	select CPU_RMAP
 	default y
 
 config XPS
-	boolean
-	depends on SMP && USE_GENERIC_SMP_HELPERS
+	bool
+	depends on SMP
 	default y
 
-config NETPRIO_CGROUP
-	tristate "Network priority cgroup"
+config CGROUP_NET_PRIO
+	bool "Network priority cgroup"
 	depends on CGROUPS
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis
+	  a per-interface basis.
+
+config CGROUP_NET_CLASSID
+	bool "Network classid cgroup"
+	depends on CGROUPS
+	---help---
+	  Cgroup subsystem for use as general purpose socket classid marker that is
+	  being used in cls_cgroup and for netfilter matching.
+
+config NET_RX_BUSY_POLL
+	bool
+	default y
 
 config BQL
-	boolean
+	bool
 	depends on SYSFS
 	select DQL
 	default y
@@ -298,11 +326,56 @@ config BPF_JIT
 	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
+config NET_FLOW_LIMIT
+	bool
+	depends on RPS
+	default y
+	---help---
+	  The network stack has to drop packets when a receive processing CPU's
+	  backlog reaches netdev_max_backlog. If a few out of many active flows
+	  generate the vast majority of load, drop their traffic earlier to
+	  maintain capacity for the other flows. This feature provides servers
+	  with many clients some protection against DoS by a single (spoofed)
+	  flow that greatly exceeds average workload.
+
+config SKB_RECYCLER
+	bool "Generic skb recycling"
+	default y
+	---help---
+	  SKB_RECYCLER is used to implement RX-to-RX skb recycling.
+	  This config enables the recycling scheme for bridging and
+	  routing workloads. It can reduce skbuff freeing or
+	  reallocation overhead.
+
+
+config SKB_RECYCLER_MULTI_CPU
+	bool "Cross-CPU recycling for CPU-locked workloads"
+	depends on SMP && SKB_RECYCLER
+	default n
+
+config SKB_RECYCLER_PREALLOC
+	bool "Enable preallocation of SKBs"
+	depends on SKB_RECYCLER
+	default n
+	---help---
+	 Preallocates SKBs in recycling lists and the number of
+	 SKBs are configured through CONFIG_SKB_RECYCLE_MAX_PREALLOC_SKBS.
+	 This needs SKB_RECYCLER to be enabled.
+	 The number of preallocated SKBs can be passed using
+	 SKB_RECYCLE_MAX_PREALLOC_SKBS.
+
+config SKB_RECYCLE_MAX_PREALLOC_SKBS
+	int "Number of SKBs to be preallocated"
+	depends on SKB_RECYCLER_PREALLOC
+	default 16384
+	---help---
+	 Number of SKBs each of 4K size to be preallocated for recycling
+
 menu "Network testing"
 
 config NET_PKTGEN
 	tristate "Packet Generator (USE WITH CAUTION)"
-	depends on PROC_FS
+	depends on INET && PROC_FS
 	---help---
 	  This module will inject preconfigured packets, at a configurable
 	  rate, out of a given interface.  It is used for network interface
@@ -347,10 +420,6 @@ endmenu
 
 endmenu
 
-config AVM_NET_LINK_AUDIO
-        tristate "The AVM netlink-audio driver"
-        default n
-
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
@@ -380,29 +449,28 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
-config AVM_SKB_CACHE_SPLIT
-	bool "dedicated skbuff_head_cache for every softirq."
-	depends on AVM_ENHANCED
-	default y
+config LWTUNNEL
+	bool "Network light weight tunnels"
 	---help---
-	  AVM extension
+	  This feature provides an infrastructure to support light weight
+	  tunnels like mpls. There is no netdevice associated with a light
+	  weight tunnel endpoint. Tunnel encapsulation parameters are stored
+	  with light weight tunnel state associated with fib routes.
 
-	  softirqs use their own, dedicated skbuff_head_cache (e.g. skbuff_hc_<tasklet_func>). 
-	  This can help to track down "use after free" issues.
+source "drivers/soc/qcom/ipc_router/Kconfig"
 
 config AVM_SK_TC_INDEX
 	bool "Store tc_index in struct sock"
 	depends on AVM_ENHANCED
 	default y
 	---help---
-	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	Skbs arriving on this socket will inherit this.
+	This allows applications to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	SKBs arriving on this socket will inherit this.
 	We need this to automatically give voice traffic better priority.
 
 	Say y
 
 endif   # if NET
-
 
 # Used by archs to tell that they support BPF_JIT
 config HAVE_BPF_JIT
