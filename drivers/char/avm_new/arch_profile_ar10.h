@@ -16,7 +16,7 @@
 
 #if defined(ARCH_MIPS_PROFILE_C)
 static const struct _cpucore_profile mips_cpu_config[1] = {
-    { cpu_nr_offset: 0, vpe_nr: 2, linux_os_mask: (0x1 << 0) | (0x1 << 1), next_core: NULL },
+	{ cpu_nr_offset: 0, vpe_nr: 2, linux_os_mask: (0x1 << 0) | (0x1 << 1), next_core: NULL },
 };
 
 static unsigned int next_cycle;
@@ -24,20 +24,20 @@ static unsigned int next_cycle;
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void arch_init_mips_cpu_config(void) {
-    cpu_nr_to_tc_and_core[0].core = 0;
-    cpu_nr_to_tc_and_core[0].tc   = 0;
-    cpu_nr_to_tc_and_core[1].core = 0;
-    cpu_nr_to_tc_and_core[1].tc   = 1;
+	cpu_nr_to_tc_and_core[0].core = 0;
+	cpu_nr_to_tc_and_core[0].tc   = 0;
+	cpu_nr_to_tc_and_core[1].core = 0;
+	cpu_nr_to_tc_and_core[1].tc   = 1;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void arch_set_next_trigger(unsigned int next_cnt) {
-    next_cycle = avm_get_cycles() + next_cnt;
+	next_cycle = avm_get_cycles() + next_cnt;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int arch_trigger_valid(void) {
-    return ((next_cycle - avm_get_cycles()) >= (1U << 31));
+	return ((next_cycle - avm_get_cycles()) >= (1U << 31));
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -57,14 +57,15 @@ static inline void arch_next_trigger_for_cpu(int cpu __maybe_unused, unsigned in
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline int arch_yield_map_setup(unsigned int cpu __maybe_unused, unsigned int irq __maybe_unused, unsigned int mode __maybe_unused, unsigned int pin __maybe_unused) {
-    return 0;
+static inline int arch_yield_map_setup(unsigned int cpu __maybe_unused,
+		unsigned int irq __maybe_unused, unsigned int mode __maybe_unused, unsigned int pin __maybe_unused) {
+	return 0;
 }
 /*--------------------------------------------------------------------------------*\
  * dummy
 \*--------------------------------------------------------------------------------*/
 static inline int arch_uart_init(unsigned int core __maybe_unused, unsigned int baud __maybe_unused) {
-    return 1;
+	return 1;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -76,23 +77,24 @@ static inline void arch_uart_send_word(unsigned int core __maybe_unused, unsigne
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline int request_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal, int (*yield_handler)(int signal, void *ref), void *ref){
-    return request_yield_handler(signal, yield_handler, ref);
+static inline int request_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal,
+		int (*yield_handler)(int signal, void *ref), void *ref){
+	return request_yield_handler(signal, yield_handler, ref);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline int free_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal, void *ref){
-     return free_yield_handler(signal, ref);
+	 return free_yield_handler(signal, ref);
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 void enable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal){
-    enable_yield_handler(signal);
+	enable_yield_handler(signal);
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 void disable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal){
-    disable_yield_handler(signal);
+	disable_yield_handler(signal);
 }
 #endif/*--- #if defined(ARCH_MIPS_PROFILE_C) ---*/
 

@@ -558,6 +558,10 @@ static inline void pcmlink_ul_alloc_exit(void *pmp){
 }
 #endif/*--- #else  ---*//*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
+static inline int pcmlink_ul_to_linux_sync_ipi(int timeout __maybe_unused) {
+    return 1;
+}
+
 /*--------------------------------------------------------------------------------*\
  * Registriert die DECT-Slot-Callback fuer den DECT-Daten-Pfad (non-PCM)
  * ref: private Data (!=NULL)

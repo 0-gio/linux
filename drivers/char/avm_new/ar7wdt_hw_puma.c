@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
+ *
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  \*------------------------------------------------------------------------------------------*/
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -44,7 +44,7 @@
 #if defined(AVM_WATCHDOG_DEBUG)
 #define DBG(...)  printk(KERN_INFO __VA_ARGS__)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
-#define DBG(...)  
+#define DBG(...)
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
 
@@ -55,9 +55,10 @@
 \*-----------------------------------------------------------------------------------------------*/
 int ar7wdt_hw_is_wdt_running(void)
 {
-    volatile PAL_SYS_WDTIMER_STRUCT_T *p_wdtimer = (volatile PAL_SYS_WDTIMER_STRUCT_T *)AVALANCHE_WATCHDOG_TIMER_BASE;
+	volatile PAL_SYS_WDTIMER_STRUCT_T *p_wdtimer =
+		(volatile PAL_SYS_WDTIMER_STRUCT_T *)AVALANCHE_WATCHDOG_TIMER_BASE;
 
-    return p_wdtimer->disable != 0;
+	return p_wdtimer->disable != 0;
 }
 /**--------------------------------------------------------------------------------**\
  * dummy
@@ -67,63 +68,64 @@ void ar7wdt_hw_secure_wdt_disable(void) {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
-    int result;
+	int result;
 
-    // get the watchdog module out of reset and initialize watchdog timer
-    PAL_sysResetCtrl(AVALANCHE_WDT_RESET, OUT_OF_RESET);
-    PAL_sysWdtimerInit(AVALANCHE_WATCHDOG_TIMER_BASE, PAL_sysClkcGetFreq(PAL_SYS_CLKC_WDT));
+	// get the watchdog module out of reset and initialize watchdog timer
+	PAL_sysResetCtrl(AVALANCHE_WDT_RESET, OUT_OF_RESET);
+	PAL_sysWdtimerInit(AVALANCHE_WATCHDOG_TIMER_BASE, PAL_sysClkcGetFreq(PAL_SYS_CLKC_WDT));
 
-    // disable watchdog timer
-    result = PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE);
-    if(result){
-        printk(KERN_ERR "[%s] Disabling watchdog timer failed, aborting!\n", __func__);
-        goto wdt_set_err;
-    }
+	// disable watchdog timer
+	result = PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE);
+	if(result){
+		printk(KERN_ERR "[%s] Disabling watchdog timer failed, aborting!\n", __func__);
+		goto wdt_set_err;
+	}
 
-    // set default timeout value in ms
-    result = PAL_sysWdtimerSetPeriod(AVALANCHE_WDT_MARGIN_MAX_VAL * 1000);
-    if(result){
-        printk(KERN_ERR "[%s] setting watchdog timer to %d seconds failed, aborting!\n", __func__, AVALANCHE_WDT_MARGIN_MAX_VAL);
-        goto wdt_set_err;
-    }
+	// set default timeout value in ms
+	result = PAL_sysWdtimerSetPeriod(AVALANCHE_WDT_MARGIN_MAX_VAL * 1000);
+	if(result){
+		printk(KERN_ERR "[%s] setting watchdog timer to %d seconds failed, aborting!\n", __func__,
+				AVALANCHE_WDT_MARGIN_MAX_VAL);
+		goto wdt_set_err;
+	}
 
-    // re-enable watchdog
-    result = PAL_sysWdtimerCtrl(AVALANCHE_WDT_ENABLE_VALUE);
-    if(result){
-        printk(KERN_ERR "[%s] Re-enabling watchdog timer failed, aborting!\n", __func__);
-        goto wdt_set_err;
-    }
+	// re-enable watchdog
+	result = PAL_sysWdtimerCtrl(AVALANCHE_WDT_ENABLE_VALUE);
+	if(result){
+		printk(KERN_ERR "[%s] Re-enabling watchdog timer failed, aborting!\n", __func__);
+		goto wdt_set_err;
+	}
 
-    // start watchdog by kicking it
-    result = PAL_sysWdtimerKick();
-    if(result){
-        printk(KERN_ERR "[%s] Kicking the watchdog timer failed!\n", __func__);
-    }
+	// start watchdog by kicking it
+	result = PAL_sysWdtimerKick();
+	if(result){
+		printk(KERN_ERR "[%s] Kicking the watchdog timer failed!\n", __func__);
+	}
 
 wdt_set_err:
-    return;
+	return;
 }
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void)
 {
-    int result;
+	int result;
 
-    DBG("stopping WDT\n");
+	DBG("stopping WDT\n");
 
-    result = PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE);
-    if(result){
-        printk(KERN_ERR "[%s] Disabling watchdog failed!\n", __func__);
-    }
+	result = PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE);
+	if(result){
+		printk(KERN_ERR "[%s] Disabling watchdog failed!\n", __func__);
+	}
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_reboot(void)
 {
-    DBG("ar7wdt_hw_reboot!!\n");
-    panic("ar7wdt_hw_reboot: watchdog expired\n");
+	DBG("ar7wdt_hw_reboot!!\n");
+	panic("ar7wdt_hw_reboot: watchdog expired\n");
 	
 }
 
@@ -131,16 +133,16 @@ void ar7wdt_hw_reboot(void)
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void)
 {
-    int result;
-    if(!ar7wdt_hw_is_wdt_running()) {
-        return;
-    }
-    DBG("ar7wdt_hw_trigger !!\n");
+	int result;
+	if(!ar7wdt_hw_is_wdt_running()) {
+		return;
+	}
+	DBG("ar7wdt_hw_trigger !!\n");
 
-    result = PAL_sysWdtimerKick();
-    if(result){
-        printk(KERN_ERR "[%s] Kicking the watchdog failed!\n", __func__);
-    }
+	result = PAL_sysWdtimerKick();
+	if(result){
+		printk(KERN_ERR "[%s] Kicking the watchdog failed!\n", __func__);
+	}
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 

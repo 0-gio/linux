@@ -12,23 +12,7 @@
 #ifndef _ASMARM_TIMEX_H
 #define _ASMARM_TIMEX_H
 
-#include <mach/timex.h>
-
 typedef unsigned long cycles_t;
-
-#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6)
-
-extern cycles_t get_puma_cpu_cycles(void);
-
-static inline cycles_t get_cycles(void) {
-	return get_puma_cpu_cycles();
-}
-#else
-
-static inline cycles_t get_cycles (void)
-{
-	return 0;
-}
-#endif
+#define get_cycles()	({ cycles_t c; read_current_timer(&c) ? 0 : c; })
 
 #endif

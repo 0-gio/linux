@@ -9,35 +9,35 @@
 #define UPDATE_REBOOT_STATUS_TEXT \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Firmware-Update", "")
 #define NMI_REBOOT_STATUS_TEXT \
-        _repeat3concat("(c) AVM 2017, Reboot Status is: NMI-Watchdog", "")
+		_repeat3concat("(c) AVM 2017, Reboot Status is: NMI-Watchdog", "")
 #define SOFTWATCHDOG_REBOOT_STATUS_TEXT \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Watchdog", "")
 #define POWERON_REBOOT_STATUS_TEXT \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Power-On-Reboot", "")
 #define TEMP_REBOOT_STATUS_TEXT \
-        _repeat3concat("(c) AVM 2017, Reboot Status is: Temperature-Reboot", "")
+		_repeat3concat("(c) AVM 2017, Reboot Status is: Temperature-Reboot", "")
 #define SOFT_REBOOT_STATUS_TEXT_PANIC \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-		       "\0(PANIC)")
+			   "\0(PANIC)")
 #define SOFT_REBOOT_STATUS_TEXT_OOM \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-		       "\0(OOM)")
+			   "\0(OOM)")
 #define SOFT_REBOOT_STATUS_TEXT_OOPS \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-		       "\0(OOPS)")
+			   "\0(OOPS)")
 #define SOFT_REBOOT_STATUS_TEXT_UPDATE \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-		       "\0(RESET-FOR-UPDATE)")
+			   "\0(RESET-FOR-UPDATE)")
 
 /*--- Achtung! Untermenge von obigen Einträgen: ---*/
 #define SOFT_REBOOT_STATUS_TEXT \
-        _repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", "")
+		_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", "")
 
 
 #define EFI_TFFS_TOKENSPACE \
-    EFI_GUID( 0x692cccd4, 0xd3b9, 0x5e94, 0xba, 0x7e, 0x50, 0xaa, 0xac, 0xd8, 0xa3, 0x8d )
+	EFI_GUID( 0x692cccd4, 0xd3b9, 0x5e94, 0xba, 0x7e, 0x50, 0xaa, 0xac, 0xd8, 0xa3, 0x8d )
 /*#define EFFI_REBOOT_TABLE_GUID \
-    EFI_GUID( 0x508f93b0, 0xa6ed, 0x5267, 0xaa, 0x17, 0xa7, 0x13, 0x90, 0x84, 0x75, 0x9b)*/
+	EFI_GUID( 0x508f93b0, 0xa6ed, 0x5267, 0xaa, 0x17, 0xa7, 0x13, 0x90, 0x84, 0x75, 0x9b)*/
 #define VARIABLE_NAME "reboot_status"
 
 
@@ -96,10 +96,10 @@ static int arch_set_mailbox_msg(const char *val)
 
 	result = efivar_entry_set_safe( efi_var->var.VariableName,
 					EFI_TFFS_TOKENSPACE,
-					(EFI_VARIABLE_NON_VOLATILE 
+					(EFI_VARIABLE_NON_VOLATILE
 					| EFI_VARIABLE_RUNTIME_ACCESS
 					| EFI_VARIABLE_BOOTSERVICE_ACCESS),
-                            		true,
+									true,
 					strlen(val) + 1,
 					(void*)val);
 	if(result != 0){

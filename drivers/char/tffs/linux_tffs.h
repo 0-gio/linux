@@ -121,6 +121,10 @@ extern int TFFS3_Close(struct tffs_core_handle *);
 extern int TFFS3_Read(struct tffs_core_handle *, unsigned char *, unsigned int *);
 extern int TFFS3_Write(struct tffs_core_handle *, unsigned char *, unsigned int, unsigned int);
 
+void TFFS3_panic_dummy_log(const char *txt);
+#else
+static inline void TFFS3_panic_dummy_log(const char *txt __maxbe_unused) {
+}
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
 
 #define TFFS_EVENT_BIT_TRIGGER  (BITS_PER_LONG - 1)
