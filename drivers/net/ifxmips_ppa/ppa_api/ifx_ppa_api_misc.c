@@ -124,12 +124,6 @@ int32_t ppa_ioctl_get_hook_list(unsigned int cmd, unsigned long arg, PPA_CMD_DAT
 int32_t ppa_ioctl_set_hook(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
 int32_t ppa_ioctl_get_max_entry(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
 int32_t ppa_ioctl_get_portid(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
-int32_t ppa_ioctl_del_session(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
-int32_t ppa_ioctl_add_session(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
-int32_t ppa_ioctl_modify_session(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
-int32_t ppa_ioctl_set_session_timer(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
-int32_t ppa_ioctl_get_session_timer(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
-
 
 /*
  * ####################################
@@ -155,14 +149,12 @@ static struct file_operations g_ppa_dev_ops = {
 static char ZeroMAC[]={0,0,0,0,0,0};
 
 
+
 /*
  * ####################################
  *           Extern Variable
  * ####################################
  */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-    extern struct proc_dir_entry proc_root;
-#endif
 
 
 
@@ -860,47 +852,42 @@ static int ppa_dev_ioctl(struct inode *inode, struct file *file, unsigned int cm
             else if( cmd == PPA_CMD_GET_WAN_SESSIONS )
                 session_flag = SESSION_WAN_ENTRY;
             else
-                goto EXIT_EIO;            
+                goto EXIT_EIO;
+
 
             if ( ppa_session_start_iteration(&pos, &pp_item) == IFX_SUCCESS && cmd_info->session_info.count_info.count )
             {
                 do
                 {   /*copy session information one by one to user space */
-                    if ( pp_item->flags & session_flag )
+                    if ( (pp_item->flags & session_flag) && (pp_item->flags & SESSION_ADDED_IN_HW) )
                     {
-                        if( cmd_info->session_info.count_info.flag == 0 ||/* get all LAN or WAN sessions */
-                            ( (cmd_info->session_info.count_info.flag == SESSION_ADDED_IN_HW) && (pp_item->flags & SESSION_ADDED_IN_HW) )  || /*get all accelerated sessions only */
-                            ( (cmd_info->session_info.count_info.flag == SESSION_NON_ACCE_MASK) && !(pp_item->flags & SESSION_ADDED_IN_HW ) ) ) /*get all non-acelerated sessions*/
+                        cmd_info->session_info.session_list[0].ip_proto = pp_item->ip_proto;
+                        cmd_info->session_info.session_list[0].ip_tos = pp_item->ip_tos;
+                        cmd_info->session_info.session_list[0].src_ip = pp_item->src_ip;
+                        cmd_info->session_info.session_list[0].src_port = pp_item->src_port;
+                        cmd_info->session_info.session_list[0].dst_ip = pp_item->dst_ip;
+                        cmd_info->session_info.session_list[0].dst_port = pp_item->dst_port;
+                        cmd_info->session_info.session_list[0].nat_ip = pp_item->nat_ip;
+                        cmd_info->session_info.session_list[0].nat_port= pp_item->nat_port;
+                        cmd_info->session_info.session_list[0].new_dscp= pp_item->new_dscp;
+                        cmd_info->session_info.session_list[0].new_vci = pp_item->new_vci;
+                        cmd_info->session_info.session_list[0].dslwan_qid = pp_item->dslwan_qid;
+                        cmd_info->session_info.session_list[0].dest_ifid = pp_item->dest_ifid;
+                        cmd_info->session_info.session_list[0].flags= pp_item->flags;
+                        cmd_info->session_info.session_list[0].mips_bytes = pp_item->bytes;
+			            cmd_info->session_info.session_list[0].hw_bytes = get_routing_entry_bytes(pp_item->routing_entry);
+
+                        ppa_strncpy( (void *)cmd_info->session_info.session_list[0].rx_if_name, (void *)ppa_get_netif_name(pp_item->rx_if), sizeof(cmd_info->session_info.session_list[0].rx_if_name) );
+                        ppa_strncpy( (void *)cmd_info->session_info.session_list[0].tx_if_name, (void *)ppa_get_netif_name(pp_item->tx_if), sizeof(cmd_info->session_info.session_list[0].tx_if_name) );
+
+                        if ( ppa_copy_to_user( ( (void *)arg) + ( (void *)cmd_info->session_info.session_list  - (void *)&cmd_info->session_info.count_info) + count * sizeof(cmd_info->session_info.session_list[0]) , cmd_info->session_info.session_list, sizeof(cmd_info->session_info.session_list[0])) != 0 )
                         {
-                            cmd_info->session_info.session_list[0].ip_proto = pp_item->ip_proto;
-                            cmd_info->session_info.session_list[0].ip_tos = pp_item->ip_tos;
-                            memcpy( &cmd_info->session_info.session_list[0].src_ip, &pp_item->src_ip, sizeof(cmd_info->session_info.session_list[0].src_ip) );
-                            cmd_info->session_info.session_list[0].src_port = pp_item->src_port;
-                            memcpy( &cmd_info->session_info.session_list[0].dst_ip, &pp_item->dst_ip, sizeof(cmd_info->session_info.session_list[0].dst_ip) );
-                            cmd_info->session_info.session_list[0].dst_port = pp_item->dst_port;
-                            memcpy( &cmd_info->session_info.session_list[0].nat_ip, &pp_item->nat_ip, sizeof(cmd_info->session_info.session_list[0].nat_ip) );;
-                            cmd_info->session_info.session_list[0].nat_port= pp_item->nat_port;
-                            cmd_info->session_info.session_list[0].new_dscp= pp_item->new_dscp;
-                            cmd_info->session_info.session_list[0].new_vci = pp_item->new_vci;
-                            cmd_info->session_info.session_list[0].dslwan_qid = pp_item->dslwan_qid;
-                            cmd_info->session_info.session_list[0].dest_ifid = pp_item->dest_ifid;
-                            cmd_info->session_info.session_list[0].flags= pp_item->flags;
-                            cmd_info->session_info.session_list[0].mips_bytes = pp_item->mips_bytes;
-                            cmd_info->session_info.session_list[0].hw_bytes = pp_item->acc_bytes;
-                            cmd_info->session_info.session_list[0].session = (uint32_t ) pp_item->session;
-
-                            ppa_strncpy( (void *)cmd_info->session_info.session_list[0].rx_if_name, (void *)ppa_get_netif_name(pp_item->rx_if), sizeof(cmd_info->session_info.session_list[0].rx_if_name) );
-                            ppa_strncpy( (void *)cmd_info->session_info.session_list[0].tx_if_name, (void *)ppa_get_netif_name(pp_item->tx_if), sizeof(cmd_info->session_info.session_list[0].tx_if_name) );
-
-                            if ( ppa_copy_to_user( ( (void *)arg) + ( (void *)cmd_info->session_info.session_list  - (void *)&cmd_info->session_info.count_info) + count * sizeof(cmd_info->session_info.session_list[0]) , cmd_info->session_info.session_list, sizeof(cmd_info->session_info.session_list[0])) != 0 )
-                            {
-                                ppa_session_stop_iteration();
-                                goto EXIT_EFAULT;
-                            }
-                            count ++;
-
-                            if( count == cmd_info->session_info.count_info.count ) break;  //buffer is full. We should stop now
+                            ppa_session_stop_iteration();
+                            goto EXIT_EFAULT;
                         }
+                        count ++;
+
+                        if( count == cmd_info->session_info.count_info.count ) break;  //buffer is full. We should stop now
                     }
                 } while ( ppa_session_iterate_next(&pos, &pp_item) == IFX_SUCCESS  );
             }
@@ -961,13 +948,6 @@ static int ppa_dev_ioctl(struct inode *inode, struct file *file, unsigned int cm
             get_firmware_id(0, &cmd_info->ver.ppe_fw_ver[0].family, &cmd_info->ver.ppe_fw_ver[0].type, &cmd_info->ver.ppe_fw_ver[0].itf, &cmd_info->ver.ppe_fw_ver[0].mode, &cmd_info->ver.ppe_fw_ver[0].major, &cmd_info->ver.ppe_fw_ver[0].minor);
             get_firmware_id(1, &cmd_info->ver.ppe_fw_ver[1].family, &cmd_info->ver.ppe_fw_ver[1].type, &cmd_info->ver.ppe_fw_ver[1].itf, &cmd_info->ver.ppe_fw_ver[1].mode, &cmd_info->ver.ppe_fw_ver[1].major, &cmd_info->ver.ppe_fw_ver[1].minor);
             ifx_ppa_subsystem_id(&cmd_info->ver.ppa_subsys_ver.family, &cmd_info->ver.ppa_subsys_ver.type, &cmd_info->ver.ppa_subsys_ver.itf, &cmd_info->ver.ppa_subsys_ver.mode, &cmd_info->ver.ppa_subsys_ver.major, &cmd_info->ver.ppa_subsys_ver.mid, &cmd_info->ver.ppa_subsys_ver.minor);
-             if( ifx_ppa_drv_hal_generic_hook ) 
-            {
-                ifx_ppa_drv_hal_generic_hook(PPA_GENERIC_WAN_INFO,(void *)&cmd_info->ver.ppa_wan_info, 0 ); 
-            }
-             else
-                dbg("Why ifx_ppa_drv_hal_generic_hook is NULL\n");
-    
             if ( ppa_copy_to_user(  (void *)arg, &cmd_info->ver, sizeof(cmd_info->ver)) != 0 )
                 goto EXIT_EFAULT;
             goto EXIT_ZERO;
@@ -1171,59 +1151,11 @@ static int ppa_dev_ioctl(struct inode *inode, struct file *file, unsigned int cm
     {
         res = ppa_ioctl_clear_dsl_mib(cmd, arg, cmd_info );
         break;        
-    }  
-    case PPA_CMD_DEL_SESSION:
-    {
-        res = ppa_ioctl_del_session(cmd, arg, cmd_info );
-        break;        
     }
-    case PPA_CMD_ADD_SESSION:
-    {
-        res = ppa_ioctl_add_session(cmd, arg, cmd_info );
-        break;        
-    }
-    case PPA_CMD_MODIFY_SESSION:
-    {
-        res = ppa_ioctl_modify_session(cmd, arg, cmd_info );
-        break;        
-    }
-    case PPA_CMD_SET_SESSION_TIMER:
-    {
-        res = ppa_ioctl_set_session_timer(cmd, arg, cmd_info );
-        break;        
-    }
-    case PPA_CMD_GET_SESSION_TIMER:
-    {
-        res = ppa_ioctl_get_session_timer(cmd, arg, cmd_info );
-        break;        
-    }    
-    case PPA_CMD_GET_PORT_MIB:
-    {
-        res = ppa_ioctl_get_port_mib(cmd, arg, cmd_info );
-        break;        
-    }
-    case PPA_CMD_CLEAR_PORT_MIB:
-    {
-        if ( ppa_copy_from_user(&cmd_info->port_mib_info, (void *)arg, sizeof(cmd_info->port_mib_info)) != 0 )
-                goto EXIT_EFAULT;
-        res = ppa_ioctl_clear_port_mib(cmd, arg, cmd_info );
-        break;        
-    }  
-    case PPA_CMD_SET_HAL_DBG_FLAG:
-    {
-        if ( ppa_copy_from_user(&cmd_info->genernal_enable_info, (void *)arg, sizeof(cmd_info->genernal_enable_info)) != 0 )
-                goto EXIT_EFAULT;
-        if( ifx_ppa_drv_hal_generic_hook ) 
-        {
-            ifx_ppa_drv_hal_generic_hook(PPA_GENERIC_HAL_SET_DEBUG,(void *)&cmd_info->genernal_enable_info.enable, 0 ); 
-        }
-         else
-            dbg("Why ifx_ppa_drv_hal_generic_hook is NULL\n");
-         break;
-    } 
+    
     
     default:
-        printk("wrong cmd:0x%0x(its nr value=0x%0x)\n", cmd, ppa_ioc_nr(cmd) );
+        printk("wrong cmd:0x%0x(its nr value=0x%0x\n", cmd, ppa_ioc_nr(cmd) );
         goto EXIT_ENOIOCTLCMD;
     }
     if ( res != IFX_SUCCESS )
@@ -1268,7 +1200,7 @@ static int32_t ppa_get_routing_session_count(uint16_t bf_lan, uint32_t count_fla
     else
     {
         session_flag = SESSION_WAN_ENTRY;
-    } 
+    }
 
     if ( ppa_session_start_iteration(&pos, &pp_item) != IFX_SUCCESS )
     {
@@ -1278,21 +1210,16 @@ static int32_t ppa_get_routing_session_count(uint16_t bf_lan, uint32_t count_fla
 
     do
     {
-        if ( pp_item->flags & session_flag )
+        if ( (pp_item->flags & session_flag) && (pp_item->flags & SESSION_ADDED_IN_HW) )
         {
-            if( count_flag == 0 ||/* get all LAN or WAN sessions */
-                ( (count_flag == SESSION_ADDED_IN_HW) && (pp_item->flags & SESSION_ADDED_IN_HW) )  || /*get all accelerated sessions only */
-                ( (count_flag == SESSION_NON_ACCE_MASK) && !(pp_item->flags & SESSION_ADDED_IN_HW ) ) )
-            {
-                count++;
-                dbg("ppa_get_routing_session_count=%d", count);
-            }
+            count++;
+            dbg("ppa_get_routing_session_count=%d", count);
         }
     } while ( ppa_session_iterate_next(&pos, &pp_item) == IFX_SUCCESS );
 
     ppa_session_stop_iteration();
 
-    dbg("ppa_get_routing_session_count=%d with count_flag=%x", count, count_flag);
+    dbg("ppa_get_routing_session_count=%d", count);
 
     return count;
 }
@@ -1454,8 +1381,7 @@ static int print_driver_ver(char *buf, int buf_len, char *title, unsigned int fa
         "Amazon-SE",
         NULL,
         "AR9",
-        "GR9",
-        "VR9"
+        "GR9"
     };
     static char * dr_ver_type_str[] = {
         "Normal Data Path",
@@ -1721,229 +1647,6 @@ int32_t ppa_ioctl_get_portid(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *
    return res;
 }
 
-int32_t ppa_ioctl_del_session(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info)
-{
-    struct session_list_item *pp_item=NULL, *del_pp_item=NULL;
-    uint32_t pos = 0;
-    PPA_IPADDR zero_ip={0};
-    uint8_t buf[100];
-    int del_times = 0;
-    
-    if ( ppa_copy_from_user(&cmd_info->session_info, (void *)arg, sizeof(cmd_info->session_info)) != 0 )
-        return IFX_FAILURE;
-
-    if( cmd_info->session_info.session_list[0].session != 0 )   {
-            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Try to delete: 0x%08x \n", cmd_info->session_info.session_list[0].session);
-            if ( ppa_session_start_iteration(&pos, &pp_item) == IFX_SUCCESS )  {   
-                do  {   /*copy session information one by one to user space */
-                    if( (uint32_t )pp_item->session == cmd_info->session_info.session_list[0].session ||
-                        cmd_info->session_info.session_list[0].session == (uint32_t)-1 )  {
-                        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"  Found and  delete: 0x%08x---\n\n", pp_item->session);
-                        ppa_hw_del_session(pp_item);
-                        if( cmd_info->session_info.session_list[0].session != (uint32_t)-1 )
-                        {                       
-                            del_times ++;
-                            if( del_times == 2 ) //at most there are two PPA session with one same netfilter sessions
-                            {
-                                ppa_session_stop_iteration();
-                                return IFX_SUCCESS;
-                            }
-                        }
-                    }
-                } while ( ppa_session_iterate_next(&pos, &pp_item) == IFX_SUCCESS  );
-        }
-        ppa_session_stop_iteration();
-    }
-    else {
-        if ( ppa_session_start_iteration(&pos, &pp_item) == IFX_SUCCESS )
-        {
-            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Try to delete via five tuple...\n");
-            do {   /*note, if the value is 0, it means match all related entries */
-                del_pp_item= NULL;
-
-                if( cmd_info->session_info.session_list[0].ip_proto != 0 && 
-                    cmd_info->session_info.session_list[0].ip_proto != pp_item->ip_proto)  {
-                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "  Delete Proto NOT match: %d_%d\n", cmd_info->session_info.session_list[0].ip_proto, pp_item->ip_proto );
-                    goto END_MATCH;
-                }
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"  Delete Proto match:%d\n", pp_item->ip_proto);
-                
-                if( ppa_ip_comare( cmd_info->session_info.session_list[0].src_ip, zero_ip, cmd_info->session_info.session_list[0].flags) != 0 && 
-                    ppa_ip_comare( cmd_info->session_info.session_list[0].src_ip, pp_item->src_ip, cmd_info->session_info.session_list[0].flags ) != 0 ) {
-                    ppa_ip_sprintf(buf, cmd_info->session_info.session_list[0].src_ip, cmd_info->session_info.session_list[0].flags  );
-                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "  Delete src_ip NOT match: %s_", buf); 
-                    ppa_ip_sprintf(buf, pp_item->src_ip, cmd_info->session_info.session_list[0].flags  );
-                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "%s\n", buf); 
-                    goto END_MATCH;
-                }
-                ppa_ip_sprintf(buf, cmd_info->session_info.session_list[0].src_ip, cmd_info->session_info.session_list[0].flags  );                       
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "  Delete src_ip match: %s\n", buf );
-
-                if( ppa_ip_comare(cmd_info->session_info.session_list[0].dst_ip, zero_ip, cmd_info->session_info.session_list[0].flags ) != 0 &&
-                    ppa_ip_comare( cmd_info->session_info.session_list[0].dst_ip, pp_item->dst_ip, cmd_info->session_info.session_list[0].flags )  != 0) {
-                    ppa_ip_sprintf(buf, cmd_info->session_info.session_list[0].dst_ip, cmd_info->session_info.session_list[0].flags  );
-                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "  Delete dst_ip NOT match: %s_", buf); 
-                    ppa_ip_sprintf(buf, pp_item->dst_ip, cmd_info->session_info.session_list[0].flags  );
-                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "%s\n", buf);
-                    goto END_MATCH;
-                }
-                ppa_ip_sprintf(buf, cmd_info->session_info.session_list[0].dst_ip, cmd_info->session_info.session_list[0].flags  );                       
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "  Delete dst_ip match: %s\n", buf );
-     
-
-                if( cmd_info->session_info.session_list[0].src_port!= 0 && 
-                    cmd_info->session_info.session_list[0].src_port != pp_item->src_port) {
-                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "  src_port NOT match: %d_%d\n", cmd_info->session_info.session_list[0].src_port, pp_item->src_port);
-                    goto END_MATCH;
-                }
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"  Delete src_port match:%d\n", cmd_info->session_info.session_list[0].src_port);
-
-                if( cmd_info->session_info.session_list[0].dst_port!= 0 && 
-                    cmd_info->session_info.session_list[0].dst_port != pp_item->dst_port) {
-                    ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "  dst_port NOT match: %d_%d\n", cmd_info->session_info.session_list[0].dst_port, pp_item->dst_port);
-                    goto END_MATCH;
-                }
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"  Delete dst_port match:%d\n", cmd_info->session_info.session_list[0].dst_port);
-                
-                del_pp_item = pp_item;
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"  Found and try to delete the session---\n\n");
-                
-    END_MATCH:
-                if( del_pp_item ) {
-                    ppa_hw_del_session(del_pp_item);
-                }           
-            }while ( ppa_session_iterate_next(&pos, &pp_item) == IFX_SUCCESS  );
-        }
-        ppa_session_stop_iteration();
-    }
-    
-    return IFX_SUCCESS;
-}
-
-
-int32_t ppa_ioctl_add_session(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info)
-{
-    #define TEST_INTERFACE_NAME "test"
-    struct session_list_item *p_item;
-    uint32_t pos = 0;
-
-    if ( ppa_copy_from_user(&cmd_info->detail_session_info, (void *)arg, sizeof(cmd_info->detail_session_info)) != 0 ) {
-        return IFX_FAILURE;
-    }
-
-    if ( ppa_session_start_iteration(&pos, &p_item) == IFX_SUCCESS )  {
-        do {
-            if( ppa_ip_comare( cmd_info->detail_session_info.src_ip, p_item->src_ip, cmd_info->detail_session_info.flags) == 0 && 
-                 ppa_ip_comare( cmd_info->detail_session_info.dst_ip, p_item->dst_ip, cmd_info->detail_session_info.flags) == 0 && 
-                 cmd_info->detail_session_info.src_port == p_item->src_port &&
-                 cmd_info->detail_session_info.dst_port == p_item->dst_port &&
-                 cmd_info->detail_session_info.dest_ifid == p_item->dest_ifid )  {
-                ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"Already exist\n");  
-                ppa_session_stop_iteration();
-                return IFX_SUCCESS;         
-            }            
-        } while ( ppa_session_iterate_next(&pos, &p_item) == IFX_SUCCESS  );
-    }
-    else { 
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"No session found. So can be added\n");
-    }
-    ppa_session_stop_iteration();
-   
-#ifdef CONFIG_IFX_PPA_IPv6_ENABLE
-    if( cmd_info->detail_session_info.flags & SESSION_IS_IPV6 ) {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "add session:%s from %04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d to %04x:%04x:%04x:%04x:%04x:%04x:%04x:%04x/%5d\n", 
-            (cmd_info->detail_session_info.ip_proto == IFX_IPPROTO_TCP)?"tcp":"udp",
-            NIP6(cmd_info->detail_session_info.src_ip.ip6), cmd_info->detail_session_info.src_port,
-            NIP6(cmd_info->detail_session_info.dst_ip.ip6), cmd_info->detail_session_info.dst_port);
-
-    }
-    else 
-#endif            
-    {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, "add session:%s from %u.%u.%u.%u/%5d to %u.%u.%u.%u/%5d\n", 
-            (cmd_info->detail_session_info.ip_proto == IFX_IPPROTO_TCP)?"tcp":"udp",
-            NIPQUAD(cmd_info->detail_session_info.src_ip), cmd_info->detail_session_info.src_port,
-            NIPQUAD(cmd_info->detail_session_info.dst_ip), cmd_info->detail_session_info.dst_port);
-    }
-    
-
-    
-    //Try to add
-    if( (p_item = ppa_alloc_session_list_item() ) == NULL  ) {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"ppa_malloc fail for session_list_item\n");
-        return IFX_FAILURE;
-    }
-    
-    p_item->session = (PPA_SESSION *)ppa_malloc( sizeof(PPA_SESSION) );
-    if( !p_item->session ) {
-        ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT,"ppa_malloc fail for ppa_session\n");
-        ppa_free_session_list_item(p_item);
-        return IFX_FAILURE;
-    }
-
-    p_item->dest_ifid = (uint16_t)cmd_info->detail_session_info.dest_ifid;
-    p_item->flags = cmd_info->detail_session_info.flags;
-    p_item->ip_proto = cmd_info->detail_session_info.ip_proto;
-    ppa_memcpy( &p_item->dst_ip, &cmd_info->detail_session_info.dst_ip, sizeof(p_item->dst_ip) );
-    p_item->dst_port = cmd_info->detail_session_info.dst_port;
-    ppa_memcpy( &p_item->src_ip, &cmd_info->detail_session_info.src_ip, sizeof(p_item->src_ip) );
-    p_item->src_port = cmd_info->detail_session_info.src_port;
-    ppa_memcpy(  p_item->src_mac, &cmd_info->detail_session_info.src_mac, sizeof(p_item->src_mac) );
-    ppa_memcpy(  p_item->dst_mac, &cmd_info->detail_session_info.dst_mac, sizeof(p_item->dst_mac) );
-    p_item->nat_ip = cmd_info->detail_session_info.nat_ip;
-    p_item->nat_port = cmd_info->detail_session_info.nat_port;
-    p_item->rx_if=(PPA_NETIF *)TEST_INTERFACE_NAME;
-    p_item->tx_if=(PPA_NETIF *)TEST_INTERFACE_NAME;
-    p_item->new_dscp = cmd_info->detail_session_info.new_dscp;
-    p_item->pppoe_session_id = cmd_info->detail_session_info.pppoe_session_id;
-    p_item->new_vci = cmd_info->detail_session_info.in_vci_vlanid;
-    p_item->out_vlan_tag = cmd_info->detail_session_info.out_vlan_tag;
-    p_item->mtu = DEFAULT_MTU;
-    p_item->dslwan_qid = cmd_info->detail_session_info.qid;
-    p_item->num_adds = 1;
-
-    ppa_insert_session_item( p_item ); //don't 
-    
-    ppa_hw_add_session( p_item, 1);
-    
-    return IFX_SUCCESS;
-}
-
-int32_t ppa_ioctl_modify_session(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info)
-{
-    int32_t res1, res2;
-    if ( ppa_copy_from_user(&cmd_info->session_extra_info, (void *)arg, sizeof(cmd_info->session_extra_info)) != 0 ) {
-        return IFX_FAILURE;
-    }
-
-    res1 = ifx_ppa_session_modify( (PPA_SESSION *)cmd_info->session_extra_info.session, &cmd_info->session_extra_info.session_extra, cmd_info->session_extra_info.flags );
-    res2 = ifx_ppa_session_modify( (PPA_SESSION *)cmd_info->session_extra_info.session, &cmd_info->session_extra_info.session_extra, cmd_info->session_extra_info.flags | PPA_F_SESSION_REPLY_DIR );
-
-    if( res1 != IFX_SUCCESS && res2 != IFX_SUCCESS ) return IFX_FAILURE;
-    return IFX_SUCCESS;
-}
-
-int32_t ppa_ioctl_set_session_timer(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info)
-{
-    if ( ppa_copy_from_user(&cmd_info->session_timer_info, (void *)arg, sizeof(cmd_info->session_timer_info)) != 0 ) {
-        return IFX_FAILURE;
-    }
-
-    if( ppa_hook_set_inactivity_fn ) 
-        return ppa_hook_set_inactivity_fn( (PPA_U_SESSION *)cmd_info->session_timer_info.session, cmd_info->session_timer_info.timer_in_sec);
-    else return IFX_FAILURE;
-}
-
-int32_t ppa_ioctl_get_session_timer(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info)
-{
-    ppa_memset(&cmd_info->session_timer_info, 0, sizeof(cmd_info->session_timer_info) );
-    cmd_info->session_timer_info.timer_in_sec = ppa_api_get_session_poll_timer();
-
-    if ( ppa_copy_to_user( (void *)arg, &cmd_info->session_timer_info, sizeof(cmd_info->session_timer_info)) != 0 )
-        return IFX_FAILURE;
-    else 
-        return IFX_SUCCESS;
-}
 
 /*
  * ####################################

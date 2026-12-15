@@ -82,13 +82,9 @@ static ssize_t  show_##name(struct device *dev,				\
 		struct device_attribute *attr, char *buf)		\
 {									\
 	struct usb_device *udev;					\
-	int retval;							\
 									\
 	udev = to_usb_device(dev);					\
-	usb_lock_device(udev);						\
-	retval = sprintf(buf, "%s\n", udev->name);			\
-	usb_unlock_device(udev);					\
-	return retval;							\
+	return sprintf(buf, "%s\n", udev->name);			\
 }									\
 static DEVICE_ATTR(name, S_IRUGO, show_##name, NULL);
 
@@ -114,12 +110,6 @@ show_speed(struct device *dev, struct device_attribute *attr, char *buf)
 		break;
 	case USB_SPEED_HIGH:
 		speed = "480";
-		break;
-	case USB_SPEED_VARIABLE:
-		speed = "480";
-		break;
-	case USB_SPEED_SUPER:
-		speed = "5000";
 		break;
 	default:
 		speed = "unknown";
@@ -370,19 +360,19 @@ set_level(struct device *dev, struct device_attribute *attr,
 			strncmp(buf, on_string, len) == 0) {
 		udev->autosuspend_disabled = 1;
 		udev->autoresume_disabled = 0;
-		rc = usb_external_resume_device(udev, PMSG_USER_RESUME);
+		rc = usb_external_resume_device(udev);
 
 	} else if (len == sizeof auto_string - 1 &&
 			strncmp(buf, auto_string, len) == 0) {
 		udev->autosuspend_disabled = 0;
 		udev->autoresume_disabled = 0;
-		rc = usb_external_resume_device(udev, PMSG_USER_RESUME);
+		rc = usb_external_resume_device(udev);
 
 	} else if (len == sizeof suspend_string - 1 &&
 			strncmp(buf, suspend_string, len) == 0) {
 		udev->autosuspend_disabled = 0;
 		udev->autoresume_disabled = 1;
-		rc = usb_external_suspend_device(udev, PMSG_USER_SUSPEND);
+		rc = usb_external_suspend_device(udev, PMSG_SUSPEND);
 
 	} else
 		rc = -EINVAL;
@@ -519,7 +509,7 @@ static DEVICE_ATTR(authorized, 0644,
 	    usb_dev_authorized_show, usb_dev_authorized_store);
 
 
-#if 1 /* == 20101129 AVM/WK Extension: prevent probing for a device */
+#if 1 /* == 20111018 AVM/WK Extension: prevent probing for a device */
 
 /* show if probing is allowed (0) or not allowed (1) for the device */
 static ssize_t usb_dev_noprobe_show(struct device *dev,
@@ -564,12 +554,13 @@ static ssize_t usb_dev_noprobe_store(struct device *dev,
 				}
 			}
 		} else {
-			usb_dev->noprobe = 1;
-			usb_set_configuration(usb_dev, -1);
-			/* == 20110923 AVM/WK noprobe: extra value 2 resets device */			
 			if (val == 2) {
-				usb_dev->noprobe = 2;
-				usb_reset_device (usb_dev);
+				usb_dev->noprobe = 1;
+				usb_set_configuration(usb_dev, -1);
+				usb_reset_device(usb_dev);
+			} else {
+				usb_dev->noprobe = 1;
+				usb_set_configuration(usb_dev, -1);
 			}
 		}
 		usb_unlock_device(usb_dev);
@@ -607,7 +598,9 @@ static struct attribute *dev_attrs[] = {
 	&dev_attr_authorized.attr,
 #if 1 /* AVM/WK Extension */
 	&dev_attr_noprobe.attr,
+
 #endif
+
 	NULL,
 };
 static struct attribute_group dev_attr_grp = {
@@ -627,8 +620,8 @@ static struct attribute *dev_string_attrs[] = {
 static mode_t dev_string_attrs_are_visible(struct kobject *kobj,
 		struct attribute *a, int n)
 {
-	struct device *dev = container_of(kobj, struct device, kobj);
-	struct usb_device *udev = to_usb_device(dev);
+	struct usb_device *udev = to_usb_device(
+			container_of(kobj, struct device, kobj));
 
 	if (a == &dev_attr_manufacturer.attr) {
 		if (udev->manufacturer == NULL)
@@ -648,7 +641,7 @@ static struct attribute_group dev_string_attr_grp = {
 	.is_visible =	dev_string_attrs_are_visible,
 };
 
-const struct attribute_group *usb_device_groups[] = {
+struct attribute_group *usb_device_groups[] = {
 	&dev_attr_grp,
 	&dev_string_attr_grp,
 	NULL
@@ -660,8 +653,8 @@ static ssize_t
 read_descriptors(struct kobject *kobj, struct bin_attribute *attr,
 		char *buf, loff_t off, size_t count)
 {
-	struct device *dev = container_of(kobj, struct device, kobj);
-	struct usb_device *udev = to_usb_device(dev);
+	struct usb_device *udev = to_usb_device(
+			container_of(kobj, struct device, kobj));
 	size_t nleft = count;
 	size_t srclen, n;
 	int cfgno;
@@ -705,6 +698,9 @@ int usb_create_sysfs_dev_files(struct usb_device *udev)
 	struct device *dev = &udev->dev;
 	int retval;
 
+	/* Unforunately these attributes cannot be created before
+	 * the uevent is broadcast.
+	 */
 	retval = device_create_bin_file(dev, &dev_bin_attr_descriptors);
 	if (retval)
 		goto error;
@@ -716,7 +712,11 @@ int usb_create_sysfs_dev_files(struct usb_device *udev)
 	retval = add_power_attributes(dev);
 	if (retval)
 		goto error;
-	return retval;
+
+	retval = usb_create_ep_files(dev, &udev->ep0, udev);
+	if (retval)
+		goto error;
+	return 0;
 error:
 	usb_remove_sysfs_dev_files(udev);
 	return retval;
@@ -726,6 +726,7 @@ void usb_remove_sysfs_dev_files(struct usb_device *udev)
 {
 	struct device *dev = &udev->dev;
 
+	usb_remove_ep_files(&udev->ep0);
 	remove_power_attributes(dev);
 	remove_persist_attributes(dev);
 	device_remove_bin_file(dev, &dev_bin_attr_descriptors);
@@ -861,8 +862,8 @@ static struct attribute *intf_assoc_attrs[] = {
 static mode_t intf_assoc_attrs_are_visible(struct kobject *kobj,
 		struct attribute *a, int n)
 {
-	struct device *dev = container_of(kobj, struct device, kobj);
-	struct usb_interface *intf = to_usb_interface(dev);
+	struct usb_interface *intf = to_usb_interface(
+			container_of(kobj, struct device, kobj));
 
 	if (intf->intf_assoc == NULL)
 		return 0;
@@ -874,35 +875,64 @@ static struct attribute_group intf_assoc_attr_grp = {
 	.is_visible =	intf_assoc_attrs_are_visible,
 };
 
-const struct attribute_group *usb_interface_groups[] = {
+struct attribute_group *usb_interface_groups[] = {
 	&intf_attr_grp,
 	&intf_assoc_attr_grp,
 	NULL
 };
 
+static inline void usb_create_intf_ep_files(struct usb_interface *intf,
+		struct usb_device *udev)
+{
+	struct usb_host_interface *iface_desc;
+	int i;
+
+	iface_desc = intf->cur_altsetting;
+	for (i = 0; i < iface_desc->desc.bNumEndpoints; ++i)
+		usb_create_ep_files(&intf->dev, &iface_desc->endpoint[i],
+				udev);
+}
+
+static inline void usb_remove_intf_ep_files(struct usb_interface *intf)
+{
+	struct usb_host_interface *iface_desc;
+	int i;
+
+	iface_desc = intf->cur_altsetting;
+	for (i = 0; i < iface_desc->desc.bNumEndpoints; ++i)
+		usb_remove_ep_files(&iface_desc->endpoint[i]);
+}
+
 int usb_create_sysfs_intf_files(struct usb_interface *intf)
 {
 	struct usb_device *udev = interface_to_usbdev(intf);
 	struct usb_host_interface *alt = intf->cur_altsetting;
-	int retval __maybe_unused__;
+	int retval;
 
 	if (intf->sysfs_files_created || intf->unregistering)
 		return 0;
 
+	/* The interface string may be present in some altsettings
+	 * and missing in others.  Hence its attribute cannot be created
+	 * before the uevent is broadcast.
+	 */
 	if (alt->string == NULL &&
 			!(udev->quirks & USB_QUIRK_CONFIG_INTF_STRINGS))
 		alt->string = usb_cache_string(udev, alt->desc.iInterface);
 	if (alt->string)
 		retval = device_create_file(&intf->dev, &dev_attr_interface);
+	usb_create_intf_ep_files(intf, udev);
 	intf->sysfs_files_created = 1;
 	return 0;
 }
 
 void usb_remove_sysfs_intf_files(struct usb_interface *intf)
 {
+	struct device *dev = &intf->dev;
+
 	if (!intf->sysfs_files_created)
 		return;
-
-	device_remove_file(&intf->dev, &dev_attr_interface);
+	usb_remove_intf_ep_files(intf);
+	device_remove_file(dev, &dev_attr_interface);
 	intf->sysfs_files_created = 0;
 }

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 #include <stdarg.h>
 #include <linux/delay.h>
@@ -65,7 +64,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
 static struct notifier_block reboot_notifier_block = {NULL, NULL, 0};
 
 #if defined(CONFIG_MIPS_UR8)
@@ -98,7 +97,7 @@ static struct resource cpmac_resource_nwss_free_buffer_queue = {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void cpphy_main_mac_address_set(cpmac_instance_t *cpphy_global __attribute__ ((unused)),
+static void cpphy_main_mac_address_set(cpphy_global_t *cpphy_global __attribute__ ((unused)),
                                        struct net_device *p_dev) {
 #   if defined(CONFIG_MIPS_UR8)
     unsigned int i;
@@ -119,7 +118,14 @@ static void cpphy_main_mac_address_set(cpmac_instance_t *cpphy_global __attribut
                                                              | (0 << 16)  /*--- funktion unbekannt ---*/
                                                              | (p_dev->dev_addr[4] <<  0)
                                                              | (p_dev->dev_addr[5] <<  8);
-#   elif defined(CONFIG_MIPS_UR8) /*--- #elif defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_AR7) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+    CPMAC_MACADDRLO_0(p_dev->base_addr) = p_dev->dev_addr[5];
+    CPMAC_MACADDRMID(p_dev->base_addr)  = p_dev->dev_addr[4];
+    CPMAC_MACADDRHI(p_dev->base_addr)   =    p_dev->dev_addr[0]
+                                          | (p_dev->dev_addr[1] <<  8)
+                                          | (p_dev->dev_addr[2] << 16)
+                                          | (p_dev->dev_addr[3] << 24);
+#   elif defined(CONFIG_MIPS_UR8) /*--- #elif defined(CONFIG_MIPS_AR7) ---*/
     /* Set the receive address */
     /*--- set receive-address ---*/
 
@@ -151,8 +157,8 @@ static void cpphy_main_mac_address_set(cpmac_instance_t *cpphy_global __attribut
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
-static void cpphy_main_config_apply(cpmac_instance_t *cpphy_global, struct net_device *p_dev) {
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+static void cpphy_main_config_apply(cpphy_global_t *cpphy_global, struct net_device *p_dev) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
     cpmac_capabilities_t *capabilities = &cpmac_priv->capabilities;
     unsigned int RxMbpEnable;
@@ -192,13 +198,13 @@ static void cpphy_main_config_apply(cpmac_instance_t *cpphy_global, struct net_d
     /* Enable MII and flow control in both directions */
     CPMAC_MACCONTROL(p_dev->base_addr) |= MII_EN | TX_FLOW_EN | RX_FLOW_EN;
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 #if defined(CONFIG_MIPS_UR8)
-static void cpphy_main_config_g_apply(cpmac_instance_t *cpphy_global, struct net_device *p_dev) {
+static void cpphy_main_config_g_apply(cpphy_global_t *cpphy_global, struct net_device *p_dev) {
     cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
     cpmac_capabilities_t *capabilities = &cpmac_priv->capabilities;
     struct __nwss_channel_cfg channel_cfg_tmp;
@@ -364,14 +370,14 @@ static void cpphy_main_close_cpmac (struct net_device *p_dev)
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_main_open(cpmac_instance_t *cpphy_global, struct net_device *p_dev) {
+cpmac_err_t cpphy_main_open(cpphy_global_t *cpphy_global, struct net_device *p_dev) {
     unsigned int i;
     cpmac_err_t ret = CPMAC_ERR_NOERR;
 
     /* Decide, which TxChannel to use for transfer */
     cpphy_global->cppi.TxChannel = 0;
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     /* After Reset clear the Transmit and Receive DMA Head Descriptor Pointers */
     for(i = 0; i < 8; i++) {
         CPMAC_TX_HDP(p_dev->base_addr, i) = 0;
@@ -381,17 +387,19 @@ cpmac_err_t cpphy_main_open(cpmac_instance_t *cpphy_global, struct net_device *p
     }
 
     CPMAC_RX_BUFFER_OFFSET(p_dev->base_addr) = 0;
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   warning "Cleanup of queues needed for unknown architecture?"
 #   endif /*--- #else ---*/
 
     cpphy_global->cppi.TxPrioQueues.NumberOfPrioQueues = CPPHY_PRIO_QUEUES;
+    atomic_set(&cpphy_global->cppi.TxPrioQueues.SummedFree, 0);
 
     cpphy_global->cppi.NeededDMAtcbs = 0;
     for(i = 0; i < CPPHY_PRIO_QUEUES; i++) {
         cpphy_global->cppi.TxPrioQueues.q[i].MaxSize = CPPHY_MAX_TX_PRIO_QUEUE_SIZE / (i + 1);
-        cpphy_global->cppi.TxPrioQueues.q[i].Free = cpphy_global->cppi.TxPrioQueues.q[i].MaxSize;
+        atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].Free, cpphy_global->cppi.TxPrioQueues.q[i].MaxSize);
+        atomic_add(cpphy_global->cppi.TxPrioQueues.q[i].MaxSize, &cpphy_global->cppi.TxPrioQueues.SummedFree);
         cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree = CPPHY_MAX_TX_DMA_PRIO_QUEUE_FACTOR * cpphy_global->cppi.TxPrioQueues.q[i].MaxSize;
         atomic_set(&cpphy_global->cppi.TxPrioQueues.q[i].DMAFree, cpphy_global->cppi.TxPrioQueues.q[i].MaxDMAFree);
         cpphy_global->cppi.TxPrioQueues.q[i].Pause = 0;
@@ -411,19 +419,19 @@ cpmac_err_t cpphy_main_open(cpmac_instance_t *cpphy_global, struct net_device *p
 
     /* Init Tx and Rx DMA */
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     CPMAC_TX_CONTROL(p_dev->base_addr) |= TX_EN;
     CPMAC_RX_CONTROL(p_dev->base_addr) |= RX_EN;
 
     /* Enable HostErr Ints (only for debugging) */
     CPMAC_MAC_INTMASK_SET(p_dev->base_addr) |= 2;
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   endif /*--- #else ---*/
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     cpphy_main_config_apply(cpphy_global, p_dev);  /* Apply Configuration Values to Device */
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     cpphy_main_config_g_apply(cpphy_global, p_dev);  /* Apply Configuration Values to Device */
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   warning "Might need configuration initialization for this architecture"
@@ -485,16 +493,16 @@ cpmac_err_t cpphy_main_close(cpphy_cppi_t *cppi) {
 
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
-cpmac_err_t cpphy_main_register(cpmac_instance_t *cpphy_global) {
+cpmac_err_t cpphy_main_register(cpphy_global_t *cpphy_global) {
     cpmac_service_funcs_t service_funcs;
 
     service_funcs.init = &cpphy_if_init;
     service_funcs.deinit = &cpphy_if_deinit;
     service_funcs.control_req = &cpphy_if_control_req;
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     service_funcs.data_to_phy = &cpphy_if_data_to_phy;
     service_funcs.isr_tasklet = &cpphy_if_isr_tasklet;
-#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     service_funcs.data_to_phy = &cpphy_if_g_data_to_phy;
     service_funcs.isr_tasklet = &cpphy_if_g_isr_tasklet;
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
@@ -506,5 +514,6 @@ cpmac_err_t cpphy_main_register(cpmac_instance_t *cpphy_global) {
     return cpmac_if_register(cpphy_global, &service_funcs);
 }
 EXPORT_SYMBOL(cpphy_main_register);
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 

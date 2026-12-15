@@ -15,10 +15,6 @@ struct flowi {
 	int	iif;
 	__u32	mark;
 
-#ifdef CONFIG_MAPPING
-	struct sk_buff *skb;
-#endif
-
 	union {
 		struct {
 			__be32			daddr;
@@ -88,13 +84,12 @@ struct flowi {
 #define FLOW_DIR_OUT	1
 #define FLOW_DIR_FWD	2
 
-struct net;
 struct sock;
-typedef int (*flow_resolve_t)(struct net *net, struct flowi *key, u16 family,
-			      u8 dir, void **objp, atomic_t **obj_refp);
+typedef int (*flow_resolve_t)(struct flowi *key, u16 family, u8 dir,
+			       void **objp, atomic_t **obj_refp);
 
-extern void *flow_cache_lookup(struct net *net, struct flowi *key, u16 family,
-			       u8 dir, flow_resolve_t resolver);
+extern void *flow_cache_lookup(struct flowi *key, u16 family, u8 dir,
+	 		       flow_resolve_t resolver);
 extern void flow_cache_flush(void);
 extern atomic_t flow_cache_genid;
 

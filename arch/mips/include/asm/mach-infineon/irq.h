@@ -38,8 +38,8 @@
 #define MIPS_CPU_IRQ_BASE               0
 
 #if defined(CONFIG_MIPS_MT_SMP)
-    #define MIPS_CPU_IPI_RESCHED_IRQ        0
-    #define MIPS_CPU_IPI_CALL_IRQ           1
+#define MIPS_CPU_IPI_RESCHED_IRQ        0
+#define MIPS_CPU_IPI_CALL_IRQ           1
 #endif /*--- #if defined(CONFIG_MIPS_MT_SMP) ---*/
 
 /*--- #define INT_NUM_IRQ0                    0x00 ---*/
@@ -231,7 +231,7 @@
 #define MIPSCPU_INT_BASE                (MIPS_CPU_TIMER_IRQ + 1)
 
 #ifdef CONFIG_MIPS_MT
-  #define NR_IRQS                       (MIPSCPU_INT_BASE + 2)  /* Largest number of ints of all machines plus timer + 2 software IRQs */
+#define NR_IRQS                       (MIPSCPU_INT_BASE + 2)  /* Largest number of ints of all machines plus timer + 2 software IRQs */
 #else
   #define NR_IRQS                       (MIPSCPU_INT_BASE)      /* Largest number of ints of all machines plus timer  */
 #endif
@@ -239,6 +239,16 @@
 #ifdef CONFIG_MIPS_MT_SMTC
 #define MIPSCPU_INT_CPUCTR            7
 #endif
+
+
+struct ifx_si_eiu_config {
+    int             irq;            //  irq triggered by serial input, negative value means no SI EIU support
+    unsigned int    intsync;        //  1: sync mode (74x166), 0: async mode (74x165)
+    unsigned int    sampling_clk;   //  maximum frequency of sampling clock
+    unsigned int    shift_clk;      //  maximum frequency of shift in clock
+    unsigned int    group;          //  0: disabled, 1: 8 inputs, 2: 16 inputs
+    unsigned int    active_high;    //  bit0-15: 0 - active low, 1 - active high
+};
 
 
 #if defined(CONFIG_DANUBE)
@@ -249,8 +259,6 @@
 #include "ar9/irq.h"
 #elif defined(CONFIG_VR9)
 #include "vr9/irq.h"
-#elif defined(CONFIG_AR10)
-#include "ar10/irq.h"
 #else
 #error unknown chip
 #endif

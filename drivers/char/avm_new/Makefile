@@ -1,6 +1,6 @@
 #############################################
-# Makefile: automaticly genereated by /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/drivers/char/avm_new/init_avm
-#           Fr 23. Mär 14:44:47 CET 2012
+# Makefile: automaticly genereated by ./init_avm
+#           Mi 2. Mai 15:36:11 CEST 2012
 #############################################
 
 #####################################################################################
@@ -122,4 +122,4 @@ obj-$(CONFIG_AVM_SAMMEL) += avm.o
 
 EXTRA_CFLAGS	+= -Wall -Wextra
 # EXTRA_CFLAGS	+= -g -ggdb -save-temps
-EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" \""
+EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" 110 156 171 137 168 122 139 145 167 150 152 165 154 141 135 146 153 143 144 136 160 164 170 161 175 177 181 183 185 189 178 179 188 180 96 184 190 172 173 120 147 148 149 \""

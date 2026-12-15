@@ -66,7 +66,7 @@
 #include "ifxmips_deu_danube.h"
 #elif defined(CONFIG_AR9)
 #include "ifxmips_deu_ar9.h"
-#elif defined(CONFIG_VR9) || defined(CONFIG_AR10)
+#elif defined(CONFIG_VR9)
 #include "ifxmips_deu_vr9.h"
 #else 
 #error "Platform unknown!"
@@ -81,7 +81,6 @@ int disable_deudma = 1;
 #else
 #ifdef CONFIG_CRYPTO_DEV_DMA
 static int init_dma = 0;
-void deu_dma_priv_init(void);
 #endif
 static u32 deu_power_flag = 0; 
 spinlock_t pwr_lock;
@@ -104,7 +103,7 @@ static int __init deu_init (void)
     int ret = -ENOSYS;
 
 #ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-    unsigned long flag;
+    u32 flag;
     printk("DEU is starting in Power Saving Mode\n");
 
     PWR_CRTCL_SECT_INIT;
@@ -114,26 +113,17 @@ static int __init deu_init (void)
   
     PWR_CRTCL_SECT_END;
 
-    /* Initialize the dma priv members 
-     * have to do here otherwise the tests will fail
-     * caused by exceptions. Only needed in DMA mode. */
-#ifdef CONFIG_CRYPTO_DEV_DMA
-    deu_dma_priv_init();
-#endif
-
 #else
 
     START_DEU_POWER;
-    printk("Line: %d, function: %s\n", __LINE__, __func__);
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
     deu_dma_init ();
 #endif
 
 #endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
-
     
-#define IFX_DEU_DRV_VERSION         "2.0.0"
+#define IFX_DEU_DRV_VERSION         "1.0.1"
          printk(KERN_INFO "Infineon Technologies DEU driver version %s \n", IFX_DEU_DRV_VERSION);
 
     FIND_DEU_CHIP_VERSION;
@@ -177,18 +167,6 @@ static int __init deu_init (void)
     }
 #endif
 
-#if defined(CONFIG_CRYPTO_ASYNC_AES)
-   if ((ret = lqdeu_async_aes_init())) {
-        printk (KERN_ERR "Lantiq async AES initialization failed!\n");
-    }
-#endif
-
-#if defined(CONFIG_CRYPTO_ASYNC_DES)
-   if ((ret = lqdeu_async_des_init())) {
-        printk (KERN_ERR "Lantiq async AES initialization failed!\n");
-    }
-#endif
-
     return ret;
 
 }
@@ -197,7 +175,7 @@ static int __init deu_init (void)
  *  \ingroup IFX_DEU_FUNCTIONS
  *  \brief remove the loaded crypto algorithms   
 */                                 
-void __exit deu_fini (void)
+static void __exit deu_fini (void)
 {
 //#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     #if defined(CONFIG_CRYPTO_DEV_DES)
@@ -227,11 +205,6 @@ void __exit deu_fini (void)
     ifxdeu_fini_dma();
     printk("DMA has deregistered successfully\n");
     #endif
-
-    #if defined(CONFIG_CRYPTO_ASYNC_AES)
-    lqdeu_fini_async_aes();
-    printk("Async AES has deregistered successfully\n");
-    #endif
 }
 
 
@@ -258,8 +231,7 @@ MODULE_PARM_DESC (disable_multiblock,
 
 void powerup_deu(int crypto)
 {
-    u32 temp;
-    unsigned long flag;
+    u32 flag, temp;
     PWR_CRTCL_SECT_START;
     temp = 0;
 
@@ -275,7 +247,7 @@ void powerup_deu(int crypto)
 
     switch (crypto)
     {
-#if  defined(CONFIG_CRYPTO_DEV_AES) || defined(CONFIG_ASYNC_AES)
+#ifdef CONFIG_CRYPTO_DEV_AES
         case AES_INIT:
             if (!(deu_power_flag & temp))
             {
@@ -285,7 +257,7 @@ void powerup_deu(int crypto)
             aes_chip_init();
             break;
 #endif
-#if defined(CONFIG_CRYPTO_DEV_DES) || defined(CONFIG_ASYNC_DES)
+#ifdef CONFIG_CRYPTO_DEV_DES
         case DES_INIT:
             if (!(deu_power_flag & temp))
             {
@@ -360,8 +332,7 @@ void powerup_deu(int crypto)
 void powerdown_deu(int crypto)
 {
 
-    u32 temp;
-    unsigned long flag;
+    u32 flag, temp;
     PWR_CRTCL_SECT_START;
     
     temp = 0;
@@ -375,7 +346,7 @@ void powerdown_deu(int crypto)
     }
      
     STOP_DEU_POWER;    
-    //printk("DEU Module is turned OFF.\n");
+    printk("DEU Module is turned OFF.\n");
     PWR_CRTCL_SECT_END;
 }
 #endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */

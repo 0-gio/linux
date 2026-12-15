@@ -1,1 +1,0 @@
-cmd_net/avm_pa/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_3370-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o net/avm_pa/built-in.o net/avm_pa/avm_pa.o 

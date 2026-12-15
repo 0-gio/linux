@@ -39,20 +39,11 @@
 */
 
 /* Project header files */ 
-
-#ifdef CONFIG_CRYPTO_DEV_DMA
-
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/delay.h>
-#include <linux/crypto.h>
-#include <linux/spinlock.h>
-#include <linux/smp_lock.h>
-#include <crypto/algapi.h>
-#include <crypto/scatterwalk.h>
-
 #include <asm/io.h> 
 #include <ifx_regs.h>
 #include <common_routines.h>
@@ -65,25 +56,16 @@
 #include "ifxmips_deu_danube.h"
 #elif defined(CONFIG_AR9)
 #include "ifxmips_deu_ar9.h"
-#elif defined(CONFIG_VR9) || defined(CONFIG_AR10)
+#elif defined(CONFIG_VR9)
 #include "ifxmips_deu_vr9.h"
 #else
 #error "Platform unknown!"
 #endif
 
 extern _ifx_deu_device ifx_deu[1];
-void aes_dma_memory_copy(u32 *outcopy, u32 *out_dma, u8 *out_arg, int nbytes);
-extern deu_drv_priv_t deu_dma_priv;
-#if defined(CONFIG_ASYNC_AES) 
-extern aes_priv_t *aes_queue;
-#endif
-#if defined(CONFIG_ASYNC_DES)
-extern des_priv_t *des_queue;
-#endif
+extern spinlock_t ifx_deu_lock;
 
-#if 1
-void hexdump(unsigned char *buf, unsigned int len); 
-#endif
+//extern deu_drv_priv_t deu_dma_priv;
 
 /*! \fn int deu_dma_intr_handler (struct dma_device_info *dma_dev, int status)
  *  \ingroup IFX_DMA_FUNCTIONS
@@ -93,58 +75,40 @@ void hexdump(unsigned char *buf, unsigned int len);
 */                                 
 int deu_dma_intr_handler (struct dma_device_info *dma_dev, int status)
 {
-#if !defined(CONFIG_CRYPTO_DEV_POLL_DMA) || defined(CONFIG_ASYNC_DES) || \
-     defined(CONFIG_ASYNC_AES)
-
+#if 0
+    int len = 0;
+    while (len <= 20000) { len++; }
     u8 *buf;
     int len = 0;
-    deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_dev->priv;
 
+
+    deu_drv_priv_t *deu_priv = (deu_drv_priv_t *)dma_dev->priv;
     //printk("status:%d \n",status);
     switch(status) {
         case RCV_INT:
-
             len = dma_device_read(dma_dev, (u8 **)&buf, NULL);
-            if (len < deu_priv->deu_rx_len) {
+            if ( len != deu_priv->deu_rx_len) {
                 printk(KERN_ERR "%s packet length %d is not equal to expect %d\n", 
                     __func__, len, deu_priv->deu_rx_len);
-                return -EINVAL;
+                return -1;
             }
-
-#if 0
-            printk(" **** dumping buf of addr: %08x **** \n", deu_priv->deu_rx_buf);
-            hexdump((char *)deu_priv->deu_rx_buf, deu_priv->deu_rx_len);
-#endif
             memcpy(deu_priv->deu_rx_buf, buf, deu_priv->deu_rx_len);
+            /* Reset for next usage */ 
             deu_priv->deu_rx_buf = NULL;
             deu_priv->deu_rx_len = 0;
-
-#if defined(CONFIG_ASYNC_DES) 
-            if (deu_priv->event_src == DES_ASYNC_EVENT) {
-                DEU_WAKEUP_EVENT(deu_dma_priv.deu_thread_wait, DES_ASYNC_EVENT, 
-                                 deu_dma_priv.des_event_flags);
-	        return 0;
-	    }
-#endif
-#if defined(CONFIG_ASYNC_AES) 
-            if (deu_priv->event_src == AES_ASYNC_EVENT) {
-                DEU_WAKEUP_EVENT(deu_dma_priv.deu_thread_wait, AES_ASYNC_EVENT, 
-                                 deu_dma_priv.aes_event_flags);
-	        return 0;
-	    }
-#endif
+            DEU_WAKEUP_EVENT(deu_priv->deu_thread_wait, DEU_EVENT, deu_priv->deu_event_flags);
             break;
         case TX_BUF_FULL_INT:
+             // delay for buffer to be cleared
+             while (len <= 20000) { len++; }
              break;
 
         case TRANSMIT_CPT_INT:
             break;
-
         default:
             break;
-    }
-#endif
-
+    } 
+#endif 
     return 0; 
 }
 
@@ -201,4 +165,4 @@ int deu_dma_buffer_free (u8 *dataptr, void *opt)
 #endif
     return 0;    
 }
-#endif /* CONFIG_CRYPTO_DEV_DMA */
+

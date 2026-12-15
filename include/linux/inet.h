@@ -8,31 +8,31 @@
  *		This work was derived from Ross Biro's inspirational work
  *		for the LINUX operating system.  His version numbers were:
  *
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- * 		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
- *		$Id: //depot/sw/releases/Sagittarius_9.1.0/linux/kernels/mips-linux-2.6.31/include/linux/inet.h#1 $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
  *
  *		This program is free software; you can redistribute it and/or
  *		modify it under the terms of the GNU General Public License

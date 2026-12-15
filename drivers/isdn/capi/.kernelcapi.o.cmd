@@ -1,1 +1,0 @@
-cmd_drivers/isdn/capi/kernelcapi.o := /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_3370-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/isdn/capi/kernelcapi.o drivers/isdn/capi/kcapi.o drivers/isdn/capi/capiutil.o drivers/isdn/capi/capilib.o drivers/isdn/capi/kcapi_proc.o 

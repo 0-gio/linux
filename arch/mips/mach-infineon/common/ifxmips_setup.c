@@ -35,6 +35,8 @@
 #include <asm/asm.h>
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
+#include <asm/cacheflush.h>
+#include <asm/traps.h>
 
 #include <ifx_types.h>
 #include <ifx_regs.h>
@@ -84,7 +86,7 @@ static inline long get_counter_resolution(void)
 #endif
 }
 
-void __init plat_time_init(void)
+static void platform_time_init(void)
 {
     u32 resolution = get_counter_resolution();
 
@@ -98,41 +100,32 @@ void __init plat_time_init(void)
 
     prom_printf("mips_hpt_frequency = %d, counter_resolution = %d\n", mips_hpt_frequency, resolution);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-    //  timer interrupt is wired to IP7
-    //  no matter what value is read by read_c0_intctl()
-    cp0_compare_irq = 7;
-#endif
-
 #ifdef CONFIG_MIPS_APSP_KSPD
     cpu_khz = ifx_get_cpu_hz() / 1000;
 #endif
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 /*
  * THe CPU counter for System timer, set to HZ
  * GPTU Timer 6 for high resolution timer, set to hr_time_resolution
  * Also misuse this routine to print out the CPU type and clock.
  */
+//void danube_timer_setup(struct irqaction *irq)
+#if 0
 void __init plat_timer_setup(struct irqaction *irq)
 {
     /* cpu counter for timer interrupts */
     setup_irq(MIPS_CPU_TIMER_IRQ, irq);
 }
-#else
-unsigned int __cpuinit get_c0_compare_int(void)
-{
-  return MIPS_CPU_TIMER_IRQ;
-}
 #endif
+
+void __init plat_time_init(void) {
+}
 
 void __init plat_mem_setup(void)
 {
     ifx_reboot_setup();
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-    board_time_init = plat_time_init;
-#endif
+    platform_time_init();
 
 #ifdef CONFIG_KGDB
     kgdb_serial_init();
@@ -140,7 +133,7 @@ void __init plat_mem_setup(void)
 #endif
 }
 
-static int __init power_managment_setup(void) {
+void __init power_managment_setup(void) {
     prom_printf("[%s] reset 'DSL, DFE, AFE, VOICE, DSLTC, ARC'\n", __FUNCTION__);
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLDFE, 0);
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLAFE, 0);
@@ -158,8 +151,6 @@ static int __init power_managment_setup(void) {
     ifx_pmu_set(IFX_PMU_MODULE_DSL_DFE, 0);
     prom_printf("[%s] disable power domain 'DSL + DFE'\n", __FUNCTION__);
     ifx_pmu_pg_dsl_dfe_disable();
-
-    return 0;
 }
 
 core_initcall(power_managment_setup);

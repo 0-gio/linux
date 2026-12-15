@@ -23,24 +23,21 @@
 
 
 
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kallsyms.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 
-#include <asm/ifx/ifx_regs.h>
-#include <asm/ifx/ifx_types.h>
-#include <asm/ifx/ifx_board.h>
-#include <asm/ifx/irq.h>
-#include <asm/ifx/ifx_gpio.h>
-#include <asm/ifx/ifx_ledc.h>
-#include <asm/ifx/ifx_led.h>
+#include <ifx_regs.h>
+#include <ifx_types.h>
+#include <ifx_board.h>
+#include <irq.h>
+#include <ifx_gpio.h>
+#include <ifx_ledc.h>
+#include <ifx_led.h>
 
-/*
+
 struct ifx_si_eiu_config g_si_eiu_config = {
     .irq            = -1,   //  no serial input
     .intsync        = 0,
@@ -49,7 +46,6 @@ struct ifx_si_eiu_config g_si_eiu_config = {
     .group          = 0,
     .active_high    = 0,
 };
-*/
 
 #if defined(IFX_LEDGPIO_USB_VBUS) || defined(IFX_LEDGPIO_USB_VBUS1) || defined(IFX_LEDGPIO_USB_VBUS2)
 	#undef IFX_GPIO_USB_VBUS

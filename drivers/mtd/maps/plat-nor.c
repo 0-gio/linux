@@ -61,7 +61,6 @@ struct plat_nor_info {
 \*------------------------------------------------------------------------------------------*/
 static map_word plat_nor_mtd_map_read(struct map_info * map, unsigned long ofs) {
 	map_word temp;
-
 	ifx_enable_ebu();
 	temp.x[0] = *(u16 *)(map->virt + ofs);
 	ifx_disable_ebu();
@@ -277,8 +276,7 @@ static int plat_nor_probe(struct platform_device *pdev) {
     /*--- printk(KERN_ERR "[%s/%s] setup map-functions\n", __FUNCTION__, pdev->name); ---*/
 
 	info->map.phys      = res->start;
-	info->map.size      = (res->end - res->start);
-    /*--- printk(KERN_ERR "[%s/%s] size %d\n", __FUNCTION__, pdev->name, info->map.size); ---*/
+	info->map.size      = (res->end - res->start) + 1;
     /*--- printk(KERN_ERR "[%s/%s] bankwidth %d\n", __FUNCTION__, pdev->name, pdata->width); ---*/
 	info->map.bankwidth = (int)(pdata->width);
 

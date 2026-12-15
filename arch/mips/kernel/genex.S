@@ -217,11 +217,7 @@ NESTED(handle_int, PT_SIZE, sp)
  * to fit into space reserved for the exception handler.
  */
 NESTED(except_vec4, 0, sp)
-FEXPORT(except_vec4_lui)
-	lui	k0, 0		/* Patched */
-FEXPORT(except_vec4_ori)
-	ori	k0, 0		/* Patched */
-	jr  k0
+1:	j	1b			/* Dummy, will be replaced */
 	END(except_vec4)
 
 /*
@@ -389,14 +385,10 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.endm
 
 	.macro	__build_clear_fpe
-	.set	push
-	/* gas fails to assemble cfc1 for some archs (octeon).*/ \
-	.set	mips1
 	cfc1	a1, fcr31
 	li	a2, ~(0x3f << 12)
 	and	a2, a1
 	ctc1	a2, fcr31
-	.set	pop
 	TRACE_IRQS_ON
 	STI
 	.endm
@@ -462,11 +454,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	BUILD_HANDLER fpe fpe fpe silent		/* #15 */
 	BUILD_HANDLER mdmx mdmx sti silent		/* #22 */
 #ifdef 	CONFIG_HARDWARE_WATCHPOINTS
-	/*
-	 * For watch, interrupts will be enabled after the watch
-	 * registers are read.
-	 */
-	BUILD_HANDLER watch watch cli silent		/* #23 */
+	BUILD_HANDLER watch watch sti silent		/* #23 */
 #else
 	BUILD_HANDLER watch watch sti verbose		/* #23 */
 #endif

@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 #ifndef _CPPHY_CPPI_H_
 #define _CPPHY_CPPI_H_
@@ -34,4 +33,3 @@ void cpphy_cppi_rx_dma_pause(cpphy_cppi_t *cppi);
 void cpphy_cppi_rx_dma_restart(cpphy_cppi_t *cppi);
 
 #endif
-
