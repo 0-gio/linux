@@ -68,6 +68,7 @@ extern void groups_free(struct group_info *);
 extern int set_current_groups(struct group_info *);
 extern int set_groups(struct cred *, struct group_info *);
 extern int groups_search(const struct group_info *, kgid_t);
+extern bool may_setgroups(void);
 
 /* access the groups "array" with this macro */
 #define GROUP_AT(gi, i) \
@@ -185,10 +186,11 @@ do {								\
 
 extern void validate_creds_for_do_exit(struct task_struct *);
 #else
-static inline void validate_creds(const struct cred *cred)
+static inline void validate_creds(const struct cred *cred __maybe_unused)
 {
 }
-static inline void validate_creds_for_do_exit(struct task_struct *tsk)
+static inline void validate_creds_for_do_exit(struct task_struct *tsk
+					      __maybe_unused)
 {
 }
 static inline void validate_process_creds(void)

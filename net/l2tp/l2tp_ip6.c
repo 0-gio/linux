@@ -197,7 +197,7 @@ pass_up:
 		read_unlock_bh(&l2tp_ip6_lock);
 	}
 
-	if (sk == NULL)
+	if (sk == NULL || sock_flag(sk, SOCK_DEAD))
 		goto discard;
 
 	sock_hold(sk);
@@ -447,12 +447,12 @@ static int l2tp_ip6_backlog_recv(struct sock *sk, struct sk_buff *skb)
 	if (rc < 0)
 		goto drop;
 
-	return 0;
+	return NET_RX_SUCCESS;
 
 drop:
 	IP_INC_STATS(&init_net, IPSTATS_MIB_INDISCARDS);
 	kfree_skb(skb);
-	return -1;
+	return NET_RX_DROP;
 }
 
 static int l2tp_ip6_push_pending_frames(struct sock *sk)
