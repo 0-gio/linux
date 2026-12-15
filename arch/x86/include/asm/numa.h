@@ -9,7 +9,6 @@
 #ifdef CONFIG_NUMA
 
 #define NR_NODE_MEMBLKS		(MAX_NUMNODES*2)
-#define ZONE_ALIGN (1UL << (MAX_ORDER+PAGE_SHIFT))
 
 /*
  * Too small node sizes may confuse the VM badly. Usually they
@@ -39,14 +38,14 @@ static inline void set_apicid_to_node(int apicid, s16 node)
 	__apicid_to_node[apicid] = node;
 }
 
-extern int __cpuinit numa_cpu_node(int cpu);
+extern int numa_cpu_node(int cpu);
 
 #else	/* CONFIG_NUMA */
-static inline void set_apicid_to_node(int apicid, s16 node)
+static inline void set_apicid_to_node(int apicid __maybe_unused, s16 node __maybe_unused)
 {
 }
 
-static inline int numa_cpu_node(int cpu)
+static inline int numa_cpu_node(int cpu __maybe_unused)
 {
 	return NUMA_NO_NODE;
 }
@@ -60,14 +59,14 @@ static inline int numa_cpu_node(int cpu)
 extern void numa_set_node(int cpu, int node);
 extern void numa_clear_node(int cpu);
 extern void __init init_cpu_to_node(void);
-extern void __cpuinit numa_add_cpu(int cpu);
-extern void __cpuinit numa_remove_cpu(int cpu);
+extern void numa_add_cpu(int cpu);
+extern void numa_remove_cpu(int cpu);
 #else	/* CONFIG_NUMA */
-static inline void numa_set_node(int cpu, int node)	{ }
-static inline void numa_clear_node(int cpu)		{ }
+static inline void numa_set_node(int cpu __maybe_unused, int node __maybe_unused)	{ }
+static inline void numa_clear_node(int cpu __maybe_unused)		{ }
 static inline void init_cpu_to_node(void)		{ }
-static inline void numa_add_cpu(int cpu)		{ }
-static inline void numa_remove_cpu(int cpu)		{ }
+static inline void numa_add_cpu(int cpu __maybe_unused)		{ }
+static inline void numa_remove_cpu(int cpu __maybe_unused)		{ }
 #endif	/* CONFIG_NUMA */
 
 #ifdef CONFIG_DEBUG_PER_CPU_MAPS

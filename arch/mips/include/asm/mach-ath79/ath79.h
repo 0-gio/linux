@@ -32,14 +32,8 @@ enum ath79_soc_type {
 	ATH79_SOC_AR9341,
 	ATH79_SOC_AR9342,
 	ATH79_SOC_AR9344,
-    ATH79_SOC_QCA9531,  // GJu: Honey Bee
 	ATH79_SOC_QCA9556,
 	ATH79_SOC_QCA9558,
-	ATH79_SOC_QCA956X,  // GJu: Dragonfly
-};
-
-struct clk {
-	unsigned long rate;
 };
 
 extern enum ath79_soc_type ath79_soc;
@@ -116,46 +110,14 @@ static inline int soc_is_qca9558(void)
 	return ath79_soc == ATH79_SOC_QCA9558;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-// GJu: Honey Bee
-static inline int is_qca9531(void) {
-	return ath79_soc == ATH79_SOC_QCA9531;
-}
-
-static inline int soc_is_qca953x(void) {
-	return is_qca9531();
-}
-
-static inline int soc_is_qca9531(void) {
-	return is_qca9531();
-}
-//
-
-static inline int is_qca9558(void) {
-	return ath79_soc == ATH79_SOC_QCA9558;
-}
-
-static inline int is_qca9556(void) {
-	return ath79_soc == ATH79_SOC_QCA9556;
-}
-
 static inline int soc_is_qca955x(void)
 {
 	return soc_is_qca9556() || soc_is_qca9558();
 }
 
-// GJu: Dragonfly
-static inline int is_qca956x(void) {
-	return ath79_soc == ATH79_SOC_QCA956X;
-}
+void ath79_ddr_wb_flush(unsigned int reg);
+void ath79_ddr_set_pci_windows(void);
 
-static inline int soc_is_qca956x(void) {
-	return is_qca956x();
-}
-//
-
-extern void __iomem *ath79_ddr_base;
 extern void __iomem *ath79_pll_base;
 extern void __iomem *ath79_reset_base;
 
@@ -172,6 +134,7 @@ static inline u32 ath79_pll_rr(unsigned reg)
 static inline void ath79_reset_wr(unsigned reg, u32 val)
 {
 	__raw_writel(val, ath79_reset_base + reg);
+	(void) __raw_readl(ath79_reset_base + reg); /* flush */
 }
 
 static inline u32 ath79_reset_rr(unsigned reg)
@@ -181,5 +144,9 @@ static inline u32 ath79_reset_rr(unsigned reg)
 
 void ath79_device_reset_set(u32 mask);
 void ath79_device_reset_clear(u32 mask);
+
+void ath79_cpu_irq_init(unsigned irq_wb_chan2, unsigned irq_wb_chan3);
+void ath79_misc_irq_init(void __iomem *regs, int irq,
+			int irq_base, bool is_ar71xx);
 
 #endif /* __ASM_MACH_ATH79_H */

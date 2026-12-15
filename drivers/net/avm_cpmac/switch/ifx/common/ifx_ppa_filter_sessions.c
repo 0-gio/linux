@@ -2,13 +2,9 @@
 #include <linux/module.h>
 #include <linux/inet.h>
 #include <linux/ktime.h>
-#include <avm/pa/avm_pa.h>
-#include <avm/pa/avm_pa_ifx_multiplexer.h>
-#if __has_include(<avm/sammel/simple_proc.h>)
-#include <avm/sammel/simple_proc.h>
-#else
+#include <linux/avm_pa.h>
 #include <linux/simple_proc.h>
-#endif
+#include <linux/avm_pa_ifx_multiplexer.h>
 #include <linux/ip.h>
 
 #define DO_SNAT_MATCH 0

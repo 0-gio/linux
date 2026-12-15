@@ -10,17 +10,19 @@
 #ifndef _LINUX_GENERIC_CT_H
 #define _LINUX_GENERIC_CT_H
 
-#include <linux/kconfig.h>
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
-/* temporary compat define for old network source */
-#define CONFIG_GENERIC_CONNTRACK
-#endif
-
 enum generic_ct_dir {
-	GENERIC_CT_DIR_ORIGINAL = 0,
-	GENERIC_CT_DIR_REPLY = 1,
-	GENERIC_CT_DIR_MAX = 2
+	GENERIC_CT_DIR_ORIGINAL = 0,    // AVM PA original
+	GENERIC_CT_DIR_REPLY = 1,       // AVM PA reply
+#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK_PP_SUPPORT)
+	GENERIC_CT_DIR_ORIGINAL_PP,     // Vendor PA (e.g. Puma7 PP) original
+	GENERIC_CT_DIR_REPLY_PP,        // Vendor PA (e.g. Puma7 PP) reply
+#endif
+	GENERIC_CT_DIR_MAX
 };
+
+#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK_PP_SUPPORT)
+#define GENERIC_CT_DIR_PP_OFFSET GENERIC_CT_DIR_ORIGINAL_PP
+#endif
 
 struct generic_ct;
 

@@ -4,8 +4,8 @@
 #include <linux/netdevice.h>
 
 #ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#include <avm/pa/avm_pa_hw.h>
+#include <linux/avm_pa.h>
+#include <linux/avm_pa_hw.h>
 #endif
 
 #include <avmnet_module.h>

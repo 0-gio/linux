@@ -75,6 +75,7 @@ int avmnet_vlan_master_init(avmnet_module_t *this)
 static int setup_children(avmnet_module_t *this)
 {
     int i, result;
+    bool was_up;
     struct avmnet_vlan_master_context *ctx;
 
     ctx = (struct avmnet_vlan_master_context *) this->priv;
@@ -94,10 +95,19 @@ static int setup_children(avmnet_module_t *this)
     ctx->setup_done = 1;
 
     /* change name of master device */
-    memcpy(ctx->oldname, ctx->master->master_dev->name, IFNAMSIZ);
-
     rtnl_lock();
+    memcpy(ctx->oldname, ctx->master->master_dev->name, IFNAMSIZ);
+    was_up = false;
+    if(ctx->master->master_dev->flags & IFF_UP){
+        was_up = true;
+        (void) dev_close(ctx->master->master_dev);
+    }
+
     result = dev_change_name(ctx->master->master_dev, "vlan_master%d");
+
+    if(was_up){
+        (void) dev_open(ctx->master->master_dev);
+    }
     rtnl_unlock();
 
     if(result != 0){
@@ -114,7 +124,7 @@ static int setup_children(avmnet_module_t *this)
         }
     }
 
-    result = avmnet_create_netdevices();
+    result = avmnet_create_netdevices(avmnet_create_vlan);
     if(result != 0){
         /* FIXME: BUG()? */
         goto err_out;
@@ -407,6 +417,11 @@ int avmnet_vlan_master_set_status(avmnet_module_t *this,
 
     old = device_id->status;
 
+    if (this->parent && this->parent->set_status)
+        this->parent->set_status(this->parent, device_id, status);
+    else
+        device_id->status = status;
+
     if(old.Status != status.Status){
         AVMNET_INFOTRC("[%s] status change for device %s\n",
                        __func__, device_id->device_name);
@@ -421,7 +436,6 @@ int avmnet_vlan_master_set_status(avmnet_module_t *this,
                 status.Details.flowcontrol, status.Details.fullduplex,
                 status.Details.speed);
 
-        device_id->status = status;
         avmnet_links_port_update(device_id);
     }
 
@@ -536,9 +550,17 @@ static int vlan_device_event(struct notifier_block *unused __maybe_unused,
                              unsigned long event,
                              void *ptr)
 {
-    struct net_device *dev = ptr;
+    struct net_device *dev;
     unsigned int idx;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,11,0)
+    struct netdev_notifier_info *info = ptr;
 
+    dev = info->dev;
+#else
+    dev = (struct net_device *) ptr;
+#endif
+
+    AVMNET_TRC("[%s] Event for device %s %p\n", __func__, dev->name, dev);
     for(idx = 0; idx < avmnet_hw_config_entry->nr_avm_devices; ++idx){
         if(dev == avmnet_hw_config_entry->avm_devices[idx]->device){
             break;

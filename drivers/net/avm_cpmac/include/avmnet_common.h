@@ -32,6 +32,7 @@ unsigned int calc_advertise_pause_param( unsigned int mac_support_sym, unsigned 
 	struct semaphore name = __SEMAPHORE_INITIALIZER(name, 1)
 #endif
 
+extern const char *avmnet_version;
 extern int avmnet_set_macaddr(int device_nr, struct net_device *dev);
 
 #endif

@@ -6,8 +6,8 @@
 #include <linux/workqueue.h>
 
 #ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#include <avm/pa/avm_pa_hw.h>
+#include <linux/avm_pa.h>
+#include <linux/avm_pa_hw.h>
 #include <switch_api/ifx_ethsw_pce.h>
 #endif
 

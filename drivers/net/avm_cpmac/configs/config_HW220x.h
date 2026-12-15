@@ -31,11 +31,6 @@ avmnet_device_t hw220x_avmnet_avm_device_0 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw220x_avmnet_avm_device_1 =
@@ -62,11 +57,6 @@ avmnet_device_t hw220x_avmnet_avm_device_1 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw220x_avmnet_avm_device_2 =
@@ -93,11 +83,6 @@ avmnet_device_t hw220x_avmnet_avm_device_2 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw220x_avmnet_avm_device_3 =
@@ -124,11 +109,6 @@ avmnet_device_t hw220x_avmnet_avm_device_3 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_UNTAGGED) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t *hw220x_avmnet_avm_devices[] = {
@@ -147,9 +127,10 @@ extern avmnet_module_t hw220x_ath_switch;
 avmnet_module_t hw220x_avmnet =
 {
     .name               = "vlan_master",
-    .type               = avmnet_modtype_switch,
+    .type               = avmnet_modtype_dev,
     .priv               = NULL,
-    .initdata.swi       = {
+    .initdata.dev       = {
+                            .init_name = "eth0",
                           },
     .init               = avmnet_vlan_master_init,
     .setup              = avmnet_vlan_master_setup,

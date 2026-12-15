@@ -37,13 +37,8 @@ avmnet_device_t hw223_avmnet_avm_device_0 =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = ifx_ppa_setup_eth,
    .device_setup_priv = ifx_ppa_setup_priv,
-   .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_WAN | AVMNET_CONFIG_FLAG_SWITCH_WAN | AVMNET_CONFIG_FLAG_USE_GPON,
+   .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_WAN | AVMNET_CONFIG_FLAG_SWITCH_WAN,
    .mac_module        = &hw223_avmnet_mac_7port_0,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw223_avmnet_avm_device_1 =
@@ -68,11 +63,6 @@ avmnet_device_t hw223_avmnet_avm_device_1 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw223_avmnet_mac_7port_4,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw223_avmnet_avm_device_2 =
@@ -97,11 +87,6 @@ avmnet_device_t hw223_avmnet_avm_device_2 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw223_avmnet_mac_7port_2,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -138,10 +123,6 @@ avmnet_device_t hw223_avmnet_avm_device_3 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw223_avmnet_avm_device_4 =
@@ -175,10 +156,6 @@ avmnet_device_t hw223_avmnet_avm_device_4 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw223_avmnet_avm_device_5 =
@@ -201,14 +178,8 @@ avmnet_device_t hw223_avmnet_avm_device_5 =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = ifx_ppa_setup_eth,
    .device_setup_priv = ifx_ppa_setup_priv,
-   .flags             = AVMNET_DEVICE_IFXPPA_ETH_LAN | AVMNET_DEVICE_FLAG_PHYS_OFFLOAD_LINK | AVMNET_DEVICE_FLAG_NO_MCFW,
-   .offload_mac       = {0xba,0xdb,0xad,0xc0,0xff,0xee},
+   .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN | AVMNET_DEVICE_FLAG_PHYS_OFFLOAD_LINK | AVMNET_DEVICE_FLAG_NO_MCFW,
    .mac_module        = &hw223_avmnet_mac_7port_5,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw223_avmnet_avm_device_6 =
@@ -234,11 +205,6 @@ avmnet_device_t hw223_avmnet_avm_device_6 =
    .device_setup_late = hw223_late_init,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw223_avmnet_mac_7port_1,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t *hw223_avmnet_avm_devices[] = {
