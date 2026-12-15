@@ -36,6 +36,7 @@ enum clock_event_nofitiers {
 	CLOCK_EVT_NOTIFY_BROADCAST_EXIT,
 	CLOCK_EVT_NOTIFY_SUSPEND,
 	CLOCK_EVT_NOTIFY_RESUME,
+	CLOCK_EVT_NOTIFY_CPU_DYING,
 	CLOCK_EVT_NOTIFY_CPU_DEAD,
 };
 
@@ -82,13 +83,13 @@ struct clock_event_device {
 	int			shift;
 	int			rating;
 	int			irq;
-	cpumask_t		cpumask;
+	const struct cpumask	*cpumask;
 	int			(*set_next_event)(unsigned long evt,
 						  struct clock_event_device *);
 	void			(*set_mode)(enum clock_event_mode mode,
 					    struct clock_event_device *);
 	void			(*event_handler)(struct clock_event_device *);
-	void			(*broadcast)(cpumask_t mask);
+	void			(*broadcast)(const struct cpumask *mask);
 	struct list_head	list;
 	enum clock_event_mode	mode;
 	ktime_t			next_event;
@@ -113,28 +114,6 @@ static inline unsigned long div_sc(unsigned long ticks, unsigned long nsec,
 	do_div(tmp, nsec);
 	return (unsigned long) tmp;
 }
-
-/**
- * clockevent_set_clock - calculates an appropriate shift
- * and mult values for a clockevent given a
- * known clock frequency
- * @dev: Clockevent device to initialize
- * @hz: Clockevent clock frequency in Hz
- */
-static inline void clockevent_set_clock(struct clock_event_device *dev, u32 hz)
-{
-    u64 temp;
-    u32 shift;
-    for (shift = 32; shift > 0; shift--) {
-        temp = (u64) hz << shift;
-        do_div(temp, NSEC_PER_SEC);
-        if ((temp >> 32) == 0)
-            break;
-    }
-    dev->shift = shift;
-    dev->mult = (u32) temp;
-}
-
 
 /* Clock event layer functions */
 extern unsigned long clockevent_delta2ns(unsigned long latch,

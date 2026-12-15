@@ -122,9 +122,8 @@
 #define SIOCBRADDIF	0x89a2		/* add interface to bridge      */
 #define SIOCBRDELIF	0x89a3		/* remove interface from bridge */
 
-/* applicaton mark */
-#define SIOCSET_TC_INDEX	0x89d0
-#define SIOCGET_TC_INDEX	0x89d1
+/* hardware time stamping: parameters in linux/net_tstamp.h */
+#define SIOCSHWTSTAMP   0x89b0
 
 /* Device private ioctl calls */
 

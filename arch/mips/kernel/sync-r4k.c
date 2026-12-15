@@ -1,7 +1,7 @@
 /*
  * Count register synchronisation.
  *
- * All CPUs will have their count registers synchronised to the CPU0 expirelo
+ * All CPUs will have their count registers synchronised to the CPU0 next time
  * value. This can cause a small timewarp for CPU0. All other CPU's should
  * not have done anything significant (but they may have had interrupts
  * enabled briefly - prom_smp_finish() should not be responsible for enabling
@@ -14,11 +14,10 @@
 #include <linux/init.h>
 #include <linux/irqflags.h>
 #include <linux/cpumask.h>
-#include <linux/r4k-timer.h>
 
+#include <asm/r4k-timer.h>
 #include <asm/atomic.h>
 #include <asm/barrier.h>
-#include <asm/cpumask.h>
 #include <asm/mipsregs.h>
 
 static atomic_t __cpuinitdata count_start_flag = ATOMIC_INIT(0);
@@ -29,7 +28,7 @@ static atomic_t __cpuinitdata count_reference = ATOMIC_INIT(0);
 #define COUNTON	100
 #define NR_LOOPS 5
 
-void __init synchronise_count_master(void)
+void __cpuinit synchronise_count_master(void)
 {
 	int i;
 	unsigned long flags;
@@ -46,7 +45,7 @@ void __init synchronise_count_master(void)
 
 	printk(KERN_INFO "Synchronize counters across %u CPUs: ",
 	       num_online_cpus());
- 
+
 	local_irq_save(flags);
 
 	/*
@@ -56,7 +55,7 @@ void __init synchronise_count_master(void)
 	atomic_set(&count_start_flag, 1);
 	smp_wmb();
 
-	/* Count will be initialised */
+	/* Count will be initialised to current timer for all CPU's */
 	initcount = read_c0_count();
 
 	/*
@@ -159,4 +158,3 @@ void __cpuinit synchronise_count_slave(void)
 	local_irq_restore(flags);
 }
 #undef NR_LOOPS
-#endif
