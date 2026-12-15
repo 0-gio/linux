@@ -30,10 +30,6 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
-#define NETLINK_IPTV		24
-#define NETLINK_WPORTAL 29
-
-
 #define MAX_LINKS 32		
 
 struct sockaddr_nl {

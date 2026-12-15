@@ -220,19 +220,6 @@ config BT_MRVL_SDIO
 	  Say Y here to compile support for Marvell BT-over-SDIO driver
 	  into the kernel or say M to compile it as module.
 
-config BT_MT76x2
-	tristate "MediaTek Bluetooth driver support"
-	default n
-	depends on USB
-	help
-	  The core driver to support MediaTek Bluetooth devices.
-
-	  This driver is required if you want to support
-	  MediaTek Bluetooth devices, such as 7662/7637/7657.
-
-	  Say Y here to compile MediaTek Bluetooth driver
-	  into the kernel or say M to compile it as module.
-
 config BT_ATH3K
 	tristate "Atheros firmware download driver"
 	depends on BT_HCIBTUSB

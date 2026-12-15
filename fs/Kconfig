@@ -67,7 +67,6 @@ source "fs/quota/Kconfig"
 
 source "fs/autofs4/Kconfig"
 source "fs/fuse/Kconfig"
-source "fs/overlayfs/Kconfig"
 
 config GENERIC_ACL
 	bool
@@ -94,7 +93,6 @@ menu "DOS/FAT/NT Filesystems"
 
 source "fs/fat/Kconfig"
 source "fs/ntfs/Kconfig"
-source "fs/exfat/Kconfig"
 
 endmenu
 endif # BLOCK
@@ -187,11 +185,9 @@ menuconfig MISC_FILESYSTEMS
 
 if MISC_FILESYSTEMS
 
-#source "fs/ufsd/Kconfig"
 source "fs/adfs/Kconfig"
 source "fs/affs/Kconfig"
 source "fs/ecryptfs/Kconfig"
-source "fs/unionfs/Kconfig"
 source "fs/hfs/Kconfig"
 source "fs/hfsplus/Kconfig"
 source "fs/befs/Kconfig"
@@ -216,7 +212,6 @@ source "fs/ufs/Kconfig"
 source "fs/exofs/Kconfig"
 source "fs/f2fs/Kconfig"
 source "fs/efivarfs/Kconfig"
-source "fs/aufs/Kconfig"
 
 endif # MISC_FILESYSTEMS
 

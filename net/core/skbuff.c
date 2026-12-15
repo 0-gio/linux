@@ -72,94 +72,9 @@
 #include <asm/uaccess.h>
 #include <trace/events/skb.h>
 #include <linux/highmem.h>
-#if defined (CONFIG_RA_HW_NAT)  || defined (CONFIG_RA_HW_NAT_MODULE)
-#include "../net/nat/hw_nat/ra_nat.h"
-#include "../net/nat/hw_nat/frame_engine.h"
-#endif
 
 struct kmem_cache *skbuff_head_cache __read_mostly;
 static struct kmem_cache *skbuff_fclone_cache __read_mostly;
-
-#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-static struct kmem_cache *skbuff_cb_store_cache __read_mostly;
-#endif
-
-#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-/* Control buffer save/restore for IMQ devices */
-struct skb_cb_table {
-	char			cb[48] __aligned(8);
-	void			*cb_next;
-	atomic_t		refcnt;
-};
-
-static DEFINE_SPINLOCK(skb_cb_store_lock);
-
-int skb_save_cb(struct sk_buff *skb)
-{
-	struct skb_cb_table *next;
-
-	next = kmem_cache_alloc(skbuff_cb_store_cache, GFP_ATOMIC);
-	if (!next)
-		return -ENOMEM;
-
-	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
-
-	memcpy(next->cb, skb->cb, sizeof(skb->cb));
-	next->cb_next = skb->cb_next;
-
-	atomic_set(&next->refcnt, 1);
-
-	skb->cb_next = next;
-	return 0;
-}
-EXPORT_SYMBOL(skb_save_cb);
-
-int skb_restore_cb(struct sk_buff *skb)
-{
-	struct skb_cb_table *next;
-
-	if (!skb->cb_next)
-		return 0;
-
-	next = skb->cb_next;
-
-	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
-
-	memcpy(skb->cb, next->cb, sizeof(skb->cb));
-	skb->cb_next = next->cb_next;
-
-	spin_lock(&skb_cb_store_lock);
-
-	if (atomic_dec_and_test(&next->refcnt))
-		kmem_cache_free(skbuff_cb_store_cache, next);
-
-	spin_unlock(&skb_cb_store_lock);
-
-	return 0;
-}
-EXPORT_SYMBOL(skb_restore_cb);
-
-static void skb_copy_stored_cb(struct sk_buff *new, const struct sk_buff *__old)
-{
-	struct skb_cb_table *next;
-	struct sk_buff *old;
-
-	if (!__old->cb_next) {
-		new->cb_next = NULL;
-		return;
-	}
-
-	spin_lock(&skb_cb_store_lock);
-
-	old = (struct sk_buff *)__old;
-
-	next = old->cb_next;
-	atomic_inc(&next->refcnt);
-	new->cb_next = next;
-
-	spin_unlock(&skb_cb_store_lock);
-}
-#endif
 
 /**
  *	skb_panic - private function for out-of-line support
@@ -576,11 +491,6 @@ static void skb_release_data(struct sk_buff *skb)
 				skb_frag_unref(skb, i);
 		}
 
-#if defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-		if(IS_MAGIC_TAG_VALID(skb) || (FOE_MAGIC_TAG(skb) == FOE_MAGIC_PPE))
-			memset(FOE_INFO_START_ADDR(skb), 0, FOE_INFO_LEN);
-#endif
-
 		/*
 		 * If skb buf is from userspace, we need to notify the caller
 		 * the lower device DMA has done;
@@ -644,30 +554,6 @@ static void skb_release_head_state(struct sk_buff *skb)
 		WARN_ON(in_irq());
 		skb->destructor(skb);
 	}
-#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-	/*
-	 * This should not happen. When it does, avoid memleak by restoring
-	 * the chain of cb-backups.
-	 */
-	while (skb->cb_next != NULL) {
-		if (net_ratelimit())
-			pr_warn("IMQ: kfree_skb: skb->cb_next: %08x\n",
-				(unsigned int)skb->cb_next);
-
-		skb_restore_cb(skb);
-	}
-	/*
-	 * This should not happen either, nf_queue_entry is nullified in
-	 * imq_dev_xmit(). If we have non-NULL nf_queue_entry then we are
-	 * leaking entry pointers, maybe memory. We don't know if this is
-	 * pointer to already freed memory, or should this be freed.
-	 * If this happens we need to add refcounting, etc for nf_queue_entry.
-	 */
-	if (skb->nf_queue_entry && net_ratelimit())
-		pr_warn("%s\n", "IMQ: kfree_skb: skb->nf_queue_entry != NULL");
-#endif	
-	
-	
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 	nf_conntrack_put(skb->nfct);
 #endif
@@ -702,18 +588,7 @@ static void skb_release_all(struct sk_buff *skb)
 
 void __kfree_skb(struct sk_buff *skb)
 {
-
-#if defined(CONFIG_RAETH_SKB_RECYCLE_2K)
-	skb_release_head_state(skb);
-	if (skb->skb_recycling_callback) {
-		if (skb->skb_recycling_callback(skb))
-			return;
-	}
-	skb->skb_recycling_callback = NULL;
-	skb_release_data(skb);
-#else
 	skb_release_all(skb);
-#endif
 	kfree_skbmem(skb);
 }
 EXPORT_SYMBOL(__kfree_skb);
@@ -804,20 +679,12 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	new->rxhash		= old->rxhash;
 	new->ooo_okay		= old->ooo_okay;
 	new->l4_rxhash		= old->l4_rxhash;
-		/* br-filter flag by tp */
-	new->extra_flag	= old->extra_flag;
 	new->no_fcs		= old->no_fcs;
 	new->encapsulation	= old->encapsulation;
 #ifdef CONFIG_XFRM
 	new->sp			= secpath_get(old->sp);
 #endif
 	memcpy(new->cb, old->cb, sizeof(old->cb));
-	
-	
-#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-	new->cb_next = NULL;
-	/*skb_copy_stored_cb(new, old);*/
-#endif
 	new->csum		= old->csum;
 	new->local_df		= old->local_df;
 	new->pkt_type		= old->pkt_type;
@@ -843,9 +710,6 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 #endif
 	new->vlan_proto		= old->vlan_proto;
 	new->vlan_tci		= old->vlan_tci;
-#if defined(CONFIG_RAETH_SKB_RECYCLE_2K)
-	new->skb_recycling_callback = NULL;
-#endif
 
 	skb_copy_secmark(new, old);
 }
@@ -869,10 +733,6 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 	n->cloned = 1;
 	n->nohdr = 0;
 	n->destructor = NULL;
-#if defined(CONFIG_RAETH_SKB_RECYCLE_2K)
-	n->skb_recycling_callback = NULL;
-	skb->skb_recycling_callback = NULL;
-#endif
 	C(tail);
 	C(end);
 	C(head);
@@ -1196,14 +1056,6 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	       skb_shinfo(skb),
 	       offsetof(struct skb_shared_info, frags[skb_shinfo(skb)->nr_frags]));
 
-#if defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-#if defined (HNAT_USE_HEADROOM)
-	memcpy(data, skb->head, FOE_INFO_LEN); //copy headroom
-#elif defined (HNAT_USE_TAILROOM)
-	memcpy( (data + size - FOE_INFO_LEN), (skb->end - FOE_INFO_LEN), FOE_INFO_LEN); //copy tailroom
-#endif
-#endif
-			
 	/*
 	 * if shinfo is shared we must drop the old head gracefully, but if it
 	 * is not we can just drop the old head and let the existing refcount
@@ -1218,11 +1070,6 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 
 		if (skb_has_frag_list(skb))
 			skb_clone_fraglist(skb);
-
-
-#if defined(CONFIG_RAETH_SKB_RECYCLE_2K)
-	skb->skb_recycling_callback = NULL;
-#endif
 
 		skb_release_data(skb);
 	} else {
@@ -3065,112 +2912,6 @@ err:
 }
 EXPORT_SYMBOL_GPL(skb_segment);
 
-#if defined(CONFIG_RAETH_SKB_RECYCLE_2K)
-#define SKBMGR_RX_BUF_LEN                       SKB_WITH_OVERHEAD(2048)
-#define SKBMGR_DEF_HOT_LIST_LEN                 512
-
-int skbmgr_hot_list_len = SKBMGR_DEF_HOT_LIST_LEN;
-int skbmgr_max_list_len = 0;
-
-struct sk_buff_head		rx0_recycle;
-
-struct sk_buff *skbmgr_alloc_skb2k(void)
-{
-        struct sk_buff *skb;
-	unsigned long flags;
-
-        if (skb_queue_len(&rx0_recycle)) {
-                unsigned int size;
-                struct skb_shared_info *shinfo;
-                u8 *data;
-
-		local_irq_save(flags);
-                skb = __skb_dequeue_tail(&rx0_recycle);
-		local_irq_restore(flags);
-
-                if (unlikely(skb == NULL))
-                        goto try_normal;
-                
-		size = skb->truesize - sizeof(struct sk_buff);
-                data = skb->head;
-		
-		/*
-                 * See comment in sk_buff definition, just before the 'tail' member
-                 */
-                memset(skb, 0, offsetof(struct sk_buff, tail));
-                skb->truesize = size + sizeof(struct sk_buff);
-                atomic_set(&skb->users, 1);
-                skb->head = data;
-                skb->data = data;
-                skb_reset_tail_pointer(skb);
-                skb->end = skb->tail + size;
-                /* make sure we initialize shinfo sequentially */
-                shinfo = skb_shinfo(skb);
-                atomic_set(&shinfo->dataref, 1);
-                shinfo->nr_frags  = 0;
-                shinfo->gso_size = 0;
-                shinfo->gso_segs = 0;
-                shinfo->gso_type = 0;
-                shinfo->ip6_frag_id = 0;
-                shinfo->frag_list = NULL;
-                skb->skb_recycling_callback = skbmgr_recycling_callback;
-
-                return skb;
-        }
-
-try_normal:
-        skb = alloc_skb(SKBMGR_RX_BUF_LEN, GFP_ATOMIC|__GFP_NOWARN);
-        if (likely(skb))
-                skb->skb_recycling_callback = skbmgr_recycling_callback;
-        return skb;
-}
-
-EXPORT_SYMBOL(skbmgr_alloc_skb2k);
-
-int skbmgr_recycling_callback(struct sk_buff *skb)
-{
-
-	unsigned long flags;
-        
-	if (skb_queue_len(&rx0_recycle) < skbmgr_hot_list_len) {
-
-                if ((skb->truesize - sizeof(struct sk_buff) != SKBMGR_RX_BUF_LEN) ||
-                        (skb_shinfo(skb)->nr_frags) ||
-                        (skb_shinfo(skb)->frag_list)) {
-                        return 0;
-                }
-
-                if (skb_queue_len(&rx0_recycle) > skbmgr_max_list_len)
-                        skbmgr_max_list_len = skb_queue_len(&rx0_recycle) + 1;
-
-		local_irq_save(flags);
-                __skb_queue_head(&rx0_recycle, skb);
-		local_irq_restore(flags);
-
-                return 1;
-        }
-
-        return 0;
-}
-
-EXPORT_SYMBOL(skbmgr_recycling_callback);
-
-void skbmgr_free_all_skbs(void)
-{
-        struct sk_buff *skb;
-        int i;
-
-        for (i=0; i<NR_CPUS; i++) {
-                while ((skb = skb_dequeue(&rx0_recycle)) != NULL) {
-                        skb->skb_recycling_callback = NULL;
-                        kfree_skbmem(skb);
-                }
-        }
-
-}
-
-#endif
-
 int skb_gro_receive(struct sk_buff **head, struct sk_buff *skb)
 {
 	struct sk_buff *p = *head;
@@ -3316,10 +3057,6 @@ EXPORT_SYMBOL_GPL(skb_gro_receive);
 
 void __init skb_init(void)
 {
-#if defined(CONFIG_RAETH_SKB_RECYCLE_2K)
-	skb_queue_head_init(&rx0_recycle);
-#endif
-
 	skbuff_head_cache = kmem_cache_create("skbuff_head_cache",
 					      sizeof(struct sk_buff),
 					      0,
@@ -3331,14 +3068,6 @@ void __init skb_init(void)
 						0,
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL);
-						
-#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
- skbuff_cb_store_cache = kmem_cache_create("skbuff_cb_store_cache",
- sizeof(struct skb_cb_table),
- 0,
- SLAB_HWCACHE_ALIGN|SLAB_PANIC,
- NULL);
-#endif
 }
 
 /**

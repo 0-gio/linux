@@ -279,11 +279,6 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 	return NULL;
 }
 
-/* export symbol for IPv6 passthrough function */
-EXPORT_SYMBOL(__br_fdb_get);
-
-
-
 #if IS_ENABLED(CONFIG_ATM_LANE)
 /* Interface used by ATM LANE hook to test
  * if an addr is on some other bridge port */

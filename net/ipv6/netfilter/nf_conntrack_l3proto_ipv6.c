@@ -33,10 +33,6 @@
 #include <net/netfilter/ipv6/nf_defrag_ipv6.h>
 #include <net/netfilter/nf_log.h>
 
-#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-#include "../../nat/hw_nat/ra_nat.h"
-#endif
-
 static bool ipv6_pkt_to_tuple(const struct sk_buff *skb, unsigned int nhoff,
 			      struct nf_conntrack_tuple *tuple)
 {
@@ -132,15 +128,6 @@ static unsigned int ipv6_helper(unsigned int hooknum,
 		pr_debug("proto header not found\n");
 		return NF_ACCEPT;
 	}
-
-#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-        if( IS_SPACE_AVAILABLED(skb)  &&
-                ((FOE_MAGIC_TAG(skb) == FOE_MAGIC_PCI) ||
-                 (FOE_MAGIC_TAG(skb) == FOE_MAGIC_WLAN) ||
-                 (FOE_MAGIC_TAG(skb) == FOE_MAGIC_GE))){
-            FOE_ALG(skb)=1;
-        }
-#endif
 
 	return helper->help(skb, protoff, ct, ctinfo);
 }

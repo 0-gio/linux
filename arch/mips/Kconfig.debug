@@ -67,13 +67,6 @@ config CMDLINE_OVERRIDE
 
 	  Normally, you will choose 'N' here.
 
-config UBOOT_CMDLINE
-	bool "Generate kernel command string passed from uboot"
-	default n
-	help
-	  On some occasions, it is better for the boot loader to pass arguments
-	  to the kernel. This option helps for the demand.
-
 config DEBUG_STACKOVERFLOW
 	bool "Check for stack overflows"
 	depends on DEBUG_KERNEL

@@ -226,9 +226,6 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->flags = 0;
 	br_init_port(p);
 	p->state = BR_STATE_DISABLED;
-#ifdef CONFIG_BRIDGE_VLAN_TP
-	p->vlan_id = 3;
-#endif
 	br_stp_port_timer_init(p);
 	br_multicast_add_port(p);
 
@@ -468,63 +465,3 @@ void __net_exit br_net_exit(struct net *net)
 	rtnl_unlock();
 
 }
-
-/*
- * br_port_dev_get()
- * 		Using the given addr, identify the port to which it is reachable,
- *		returning a reference to the net device associated with that port.
- *		Used in SFE module.
- *
- * NOTE: Return NULL if given dev is not a bridge or the mac has no associated port.
- *		 Only search in vlan 0.
- */
-struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr)
-{
-	struct net_bridge_fdb_entry *fdbe;
-	struct net_bridge *br;
-	struct net_device *netdev = NULL;
-
-	if (!dev || !(dev->priv_flags & IFF_EBRIDGE))
-	{
-		return NULL;
-	}
-
-	br = netdev_priv(dev);
-
-	rcu_read_lock();
-	fdbe = __br_fdb_get(br, addr, 0);
-	if (fdbe && fdbe->dst)
-	{
-		netdev = fdbe->dst->dev;
-		dev_hold(netdev);
-	}
-	rcu_read_unlock();
-
-	return netdev;
-}
-EXPORT_SYMBOL_GPL(br_port_dev_get);
-
-/* Update bridge statistics for bridge packets processed by offload engines */
-void br_dev_update_stats(struct net_device *dev, struct rtnl_link_stats64 *nlstats)
-{
-	struct net_bridge *br;
-	struct br_cpu_netstats *stats;
-
-	/*
-	 * Is this a bridge?
-	 */
-	if (!(dev->priv_flags & IFF_EBRIDGE))
-		return;
-
-	br = netdev_priv(dev);
-	stats = per_cpu_ptr(br->stats, 0);
-
-	u64_stats_update_begin(&stats->syncp);
-	stats->rx_packets += nlstats->rx_packets;
-	stats->rx_bytes += nlstats->rx_bytes;
-	stats->tx_packets += nlstats->tx_packets;
-	stats->tx_bytes += nlstats->tx_bytes;
-	u64_stats_update_end(&stats->syncp);
-}
-EXPORT_SYMBOL_GPL(br_dev_update_stats);
-

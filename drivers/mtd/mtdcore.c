@@ -1117,24 +1117,13 @@ EXPORT_SYMBOL_GPL(mtd_kmalloc_up_to);
 static int mtd_proc_show(struct seq_file *m, void *v)
 {
 	struct mtd_info *mtd;
-#if 0
+
 	seq_puts(m, "dev:    size   erasesize  name\n");
-#else
-	seq_puts(m, "dev:    size   erasesize  name offset\n");
-#endif
 	mutex_lock(&mtd_table_mutex);
-#if 0
 	mtd_for_each_device(mtd) {
 		seq_printf(m, "mtd%d: %8.8llx %8.8x \"%s\"\n",
 			   mtd->index, (unsigned long long)mtd->size,
 			   mtd->erasesize, mtd->name);
-#else
-	mtd_for_each_device(mtd) {
-		seq_printf(m, "mtd%d: %8.8llx %8.8x \"%s\" %8.8llx\n",
-			   mtd->index, (unsigned long long)mtd->size,
-			   mtd->erasesize, mtd->name, mtdpart_get_offset(mtd));
-#endif
-
 	}
 	mutex_unlock(&mtd_table_mutex);
 	return 0;

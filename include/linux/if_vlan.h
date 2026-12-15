@@ -30,14 +30,6 @@
 #define VLAN_ETH_DATA_LEN	1500	/* Max. octets in payload	 */
 #define VLAN_ETH_FRAME_LEN	1518	/* Max. octets in frame sans FCS */
 
-#ifdef CONFIG_VLAN_MULTICAST_IPTV
-struct tp_iptv_hooks{
-	int (*iptv_check_tag_hook)(u16 vlan_tci);
-	u16 (*iptv_handle_frame_hook)(struct sk_buff *skb, u16 vlan_tci, int flag);
-};
-extern const struct tp_iptv_hooks *iptv_hooks;
-#endif
-
 /*
  * 	struct vlan_hdr - vlan header
  * 	@h_vlan_TCI: priority and VLAN ID

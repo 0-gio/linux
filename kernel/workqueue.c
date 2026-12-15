@@ -47,7 +47,6 @@
 #include <linux/nodemask.h>
 #include <linux/moduleparam.h>
 #include <linux/uaccess.h>
-#include <asm-generic/topology.h>
 
 #include "workqueue_internal.h"
 

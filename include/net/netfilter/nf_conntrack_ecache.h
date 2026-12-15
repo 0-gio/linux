@@ -64,18 +64,12 @@ struct nf_ct_event {
 	int report;
 };
 
-#ifdef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
-extern struct atomic_notifier_head nf_conntrack_chain;
-extern int nf_conntrack_register_notifier(struct net *net, struct notifier_block *nb);
-extern int nf_conntrack_unregister_notifier(struct net *net, struct notifier_block *nb);
-#else
 struct nf_ct_event_notifier {
 	int (*fcn)(unsigned int events, struct nf_ct_event *item);
 };
 
 extern int nf_conntrack_register_notifier(struct net *net, struct nf_ct_event_notifier *nb);
 extern void nf_conntrack_unregister_notifier(struct net *net, struct nf_ct_event_notifier *nb);
-#endif
 
 extern void nf_ct_deliver_cached_events(struct nf_conn *ct);
 
@@ -85,10 +79,8 @@ nf_conntrack_event_cache(enum ip_conntrack_events event, struct nf_conn *ct)
 	struct net *net = nf_ct_net(ct);
 	struct nf_conntrack_ecache *e;
 
-#ifndef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
 	if (!rcu_access_pointer(net->ct.nf_conntrack_event_cb))
 		return;
-#endif
 
 	e = nf_ct_ecache_find(ct);
 	if (e == NULL)
@@ -105,15 +97,13 @@ nf_conntrack_eventmask_report(unsigned int eventmask,
 {
 	int ret = 0;
 	struct net *net = nf_ct_net(ct);
-	struct nf_conntrack_ecache *e;
-#ifndef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
 	struct nf_ct_event_notifier *notify;
+	struct nf_conntrack_ecache *e;
 
 	rcu_read_lock();
 	notify = rcu_dereference(net->ct.nf_conntrack_event_cb);
 	if (notify == NULL)
 		goto out_unlock;
-#endif
 
 	e = nf_ct_ecache_find(ct);
 	if (e == NULL)
@@ -131,10 +121,6 @@ nf_conntrack_eventmask_report(unsigned int eventmask,
 		if (!((eventmask | missed) & e->ctmask))
 			goto out_unlock;
 
-#ifdef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
-		atomic_notifier_call_chain(&nf_conntrack_chain, eventmask | missed, &item);
-#else
-
 		ret = notify->fcn(eventmask | missed, &item);
 		if (unlikely(ret < 0 || missed)) {
 			spin_lock_bh(&ct->lock);
@@ -151,12 +137,9 @@ nf_conntrack_eventmask_report(unsigned int eventmask,
 				e->missed &= ~missed;
 			spin_unlock_bh(&ct->lock);
 		}
-#endif
 	}
 out_unlock:
-#ifndef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
 	rcu_read_unlock();
-#endif
 	return ret;
 }
 

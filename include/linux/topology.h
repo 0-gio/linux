@@ -33,8 +33,6 @@
 #include <linux/smp.h>
 #include <linux/percpu.h>
 #include <asm/topology.h>
-#include <asm-generic/topology.h>
-
 
 #ifndef node_has_online_mem
 #define node_has_online_mem(nid) (1)

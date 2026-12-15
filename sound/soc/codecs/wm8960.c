@@ -14,7 +14,6 @@
 #include <linux/moduleparam.h>
 #include <linux/init.h>
 #include <linux/delay.h>
-#include <linux/regmap.h>
 #include <linux/pm.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
@@ -107,12 +106,6 @@ static const struct reg_default wm8960_reg_defaults[] = {
 	{ 0x37, 0x00e9 },
 };
 
-#if defined(CONFIG_SND_MT76XX_SOC)
-unsigned long reg_data[56];
-static unsigned long vol_linval = 0;
-static unsigned long vol_rinval = 0;
-#endif
-
 static bool wm8960_volatile(struct device *dev, unsigned int reg)
 {
 	switch (reg) {
@@ -124,11 +117,6 @@ static bool wm8960_volatile(struct device *dev, unsigned int reg)
 }
 
 struct wm8960_priv {
-#if defined(CONFIG_SND_MT76XX_SOC)
-        struct i2c_client *client;
-        struct device *dev;
-        const char *name;
-#endif
 	struct regmap *regmap;
 	int (*set_bias_level)(struct snd_soc_codec *,
 			      enum snd_soc_bias_level level);
@@ -138,142 +126,6 @@ struct wm8960_priv {
 	bool deemph;
 	int playback_fs;
 };
-
-#if defined(CONFIG_SND_MT76XX_SOC)
-struct wm8960_priv *wm_client;
-static void wm8960_write(u32 reg, u32 data)
-{
-        int ret;
-        struct i2c_msg msg;
-        u8 buf[2]={0};
-        unsigned int ext_flag = 0;
-
-        //ext_flag &= 0x7FFFFFFF;
-        //ext_flag |= I2C_POLLING_FLAG;
-
-        reg_data[reg] = data;
-		
-		if (reg == WM8960_LDAC)
-			vol_linval = data;
-		else if (reg == WM8960_RDAC)
-			vol_rinval = data;
-
-        buf[0]= (reg<<1)|(0x01&(data>>8));
-        buf[1]= (data&0xFF);
-
-        msg.addr = wm_client->client->addr;
-        msg.flags = 0;
-        msg.buf = (char *)buf;
-        msg.len = 2;
-        //msg.timing = 100;
-        //msg.ext_flag = ext_flag & 0x7FFFFFFF;
-
-        ret = i2c_transfer(wm_client->client->adapter, &msg, 1);// start transfer
-        //printk("[WM8960(%02X)=0x%08X]\n", reg, data);
-        if (ret < 0)
-        printk("%s: i2c write error: %d\n", __func__, ret);
-}
-
-static int wm8960_update(u32 reg, u32 mask, u32 value)
-{
-        int change;
-        u32 old, new;
-
-        old = reg_data[reg];
-        new = (old & ~mask) | (value & mask);
-        change = old != new;
-
-        if (change)
-                wm8960_write(reg, value);
-        return change;
-}
-
-static int wm8960_codec_write(struct snd_soc_codec *codec, unsigned int reg, unsigned int data)
-{
-        wm8960_write(reg,data);
-        return 0;
-}
-
-static unsigned int wm8960_codec_read(struct snd_soc_codec *codec, unsigned int reg)
-{
-        return reg_data[reg];
-}
-
-static int wm8960_preinit(void)
-{
-        //printk("****** %s ******\n", __func__);
-        wm8960_write(WM8960_RESET, 0);
-        memset(reg_data, 0 , sizeof(unsigned long)*55);
-        mdelay(500);
-
-        return 0;
-}
-
-static int wm8960_postinit(void)
-{
-        u32 data;
-        //printk("****** %s ******\n", __func__);
-        // In
-        data = reg_data[WM8960_POWER1];
-        wm8960_write(WM8960_POWER1, data|WM8960_PWR1_ADCL|WM8960_PWR1_ADCR|WM8960_PWR1_AINL |WM8960_PWR1_AINR|WM8960_PWR1_MICB);//0x19
-        data = reg_data[WM8960_ADDCTL1];
-        wm8960_write(WM8960_ADDCTL1, data|ADDITIONAL1_DATSEL(0x01));//0x17
-        wm8960_write(WM8960_LADC, LEFTGAIN_LDVU|LEFTGAIN_LDACVOL(0xbc));//0x15
-        wm8960_write(WM8960_RADC, LEFTGAIN_LDVU|LEFTGAIN_LDACVOL(0xbc));//0x16
-        wm8960_write(WM8960_LINPATH, 0x108);//0x20
-        wm8960_write(WM8960_RINPATH, 0x108);//0x21
-        wm8960_write(WM8960_POWER3, WM8960_PWR3_LMIC|WM8960_PWR3_RMIC);//0x2f
-
-        // Out
-        data = reg_data[WM8960_POWER2];
-        wm8960_write(WM8960_POWER2, data|WM8960_PWR2_DACL|WM8960_PWR2_DACR|WM8960_PWR2_LOUT1|WM8960_PWR2_ROUT1|WM8960_PWR2_SPKL|WM8960_PWR2_SPKR);//0x1a
-        mdelay(10);
-        wm8960_write(WM8960_IFACE2, 0x40);
-	if (vol_linval)
-		wm8960_write(WM8960_LDAC, vol_linval);
-	else
-        	wm8960_write(WM8960_LDAC, LEFTGAIN_LDVU|LEFTGAIN_LDACVOL(0xff));//0x0a
-
-	if (vol_rinval)
-        	wm8960_write(WM8960_RDAC, RIGHTGAIN_RDVU|RIGHTGAIN_RDACVOL(0xff));//0x0b
-	else
-		wm8960_write(WM8960_RDAC, vol_rinval);
-
-        wm8960_write(WM8960_LOUTMIX, 0x100);//0x22
-        wm8960_write(WM8960_ROUTMIX, 0x100);//0x25
-
-        data = reg_data[WM8960_POWER3];
-        wm8960_write(WM8960_POWER3, data|WM8960_PWR3_ROMIX|WM8960_PWR3_LOMIX);//0x2f
-
-        wm8960_write(WM8960_CLASSD1, 0xf7);//0x31
-        wm8960_write(WM8960_CLASSD3, 0xad);//0x33
-        wm8960_write(WM8960_DACCTL1,  0x000);//0x05
-
-        data = reg_data[WM8960_POWER1];
-        wm8960_write(WM8960_POWER1,  data|0x1c0);//0x19
-
-        wm8960_write(WM8960_LOUT1, LOUT1_LO1VU|LOUT1_LO1ZC|LOUT1_LOUT1VOL(120));//0x02
-        wm8960_write(WM8960_ROUT1, ROUT1_RO1VU|ROUT1_RO1ZC|ROUT1_ROUT1VOL(120));//0x03
-	
-	wm8960_write(WM8960_LOUT2, 0x17c); // 0x28
-	wm8960_write(WM8960_ROUT2, 0x17c); // 0x29
-
-	wm8960_write(WM8960_LINVOL, LINV_IPVU|LINV_LINVOL(35)); //LINV(0x00)=>0x12b. 
-	wm8960_write(WM8960_LINVOL, LINV_IPVU|LINV_LINVOL(35)); //LINV(0x00)=>0x12b.
-
-        return 0;
-}
-
-static int wm8960_close(void)
-{
-        wm8960_write(WM8960_DACCTL1,0x8); //0x05->0x08
-        wm8960_write(WM8960_POWER1, 0x000); //0x19->0x000
-        mdelay(300);
-        wm8960_write(WM8960_POWER2, 0x000); //0x1a->0x000
-
-        return 0;
-}
-#endif
 
 #define wm8960_reset(c)	snd_soc_write(c, WM8960_RESET, 0)
 
@@ -319,12 +171,8 @@ static int wm8960_set_deemph(struct snd_soc_codec *codec)
 
 	dev_dbg(codec->dev, "Set deemphasis %d\n", val);
 
-#if defined(CONFIG_SND_MT76XX_SOC)
-        return wm8960_update(WM8960_DACCTL1, 0x6, val);
-#else
 	return snd_soc_update_bits(codec, WM8960_DACCTL1,
 				   0x6, val);
-#endif
 }
 
 static int wm8960_get_deemph(struct snd_kcontrol *kcontrol,
@@ -354,16 +202,6 @@ static int wm8960_put_deemph(struct snd_kcontrol *kcontrol,
 
 static const DECLARE_TLV_DB_SCALE(adc_tlv, -9700, 50, 0);
 static const DECLARE_TLV_DB_SCALE(dac_tlv, -12700, 50, 1);
-
-static const struct snd_kcontrol_new wm8960_snd_controls[] = {
-SOC_DOUBLE_R_TLV("Capture Volume", WM8960_LINVOL, WM8960_RINVOL,
-		 0, 63, 0, adc_tlv),
-
-SOC_DOUBLE_R_TLV("Playback Volume", WM8960_LDAC, WM8960_RDAC,
-		 0, 255, 0, dac_tlv),
-
-};
-#if 0
 static const DECLARE_TLV_DB_SCALE(bypass_tlv, -2100, 300, 0);
 static const DECLARE_TLV_DB_SCALE(out_tlv, -12100, 100, 1);
 static const DECLARE_TLV_DB_SCALE(boost_tlv, -1200, 300, 1);
@@ -647,17 +485,13 @@ static int wm8960_add_widgets(struct snd_soc_codec *codec)
 	
 	return 0;
 }
-#endif
 
 static int wm8960_set_dai_fmt(struct snd_soc_dai *codec_dai,
 		unsigned int fmt)
 {
-#ifndef CONFIG_SND_MT76XX_SOC
 	struct snd_soc_codec *codec = codec_dai->codec;
-#endif
 	u16 iface = 0;
 
-printk("****** %s ******\n", __func__);
 	/* set master/slave audio interface */
 	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
 	case SND_SOC_DAIFMT_CBM_CFM:
@@ -707,14 +541,9 @@ printk("****** %s ******\n", __func__);
 	}
 
 	/* set iface */
-#if defined(CONFIG_SND_MT76XX_SOC)
-        wm8960_write(WM8960_IFACE1, iface);
-#else
 	snd_soc_write(codec, WM8960_IFACE1, iface);
-#endif
 	return 0;
 }
-
 
 static struct {
 	int rate;
@@ -737,15 +566,10 @@ static int wm8960_hw_params(struct snd_pcm_substream *substream,
 {
 	struct snd_soc_codec *codec = dai->codec;
 	struct wm8960_priv *wm8960 = snd_soc_codec_get_drvdata(codec);
-#if defined(CONFIG_SND_MT76XX_SOC)
-        u32 iface = reg_data[WM8960_IFACE1] & 0xfff3;
-#else
 	u16 iface = snd_soc_read(codec, WM8960_IFACE1) & 0xfff3;
-#endif
 	snd_pcm_format_t format = params_format(params);
 	int i;
 
-printk("****** %s ******\n", __func__);
 	/* bit size */
 	switch (format) {
 	case SNDRV_PCM_FORMAT_S16_LE:
@@ -771,83 +595,42 @@ printk("****** %s ******\n", __func__);
 	} else {
 		for (i = 0; i < ARRAY_SIZE(alc_rates); i++)
 			if (alc_rates[i].rate == params_rate(params))
-			{
-#if defined(CONFIG_SND_MT76XX_SOC)
-                                wm8960_update(WM8960_ADDCTL3, 0x7, alc_rates[i].val);
-#else
-				snd_soc_update_bits(codec, WM8960_ADDCTL3, 0x7,
+				snd_soc_update_bits(codec,
+						    WM8960_ADDCTL3, 0x7,
 						    alc_rates[i].val);
-#endif
-			}
 	}
 
 	/* set iface */
-#if defined(CONFIG_SND_MT76XX_SOC)
-        wm8960_write(WM8960_IFACE1, iface);
-        wm8960_postinit();
-#else
 	snd_soc_write(codec, WM8960_IFACE1, iface);
-#endif
-
-	//wm8960_postinit();
 	return 0;
 }
 
 static int wm8960_mute(struct snd_soc_dai *dai, int mute)
 {
-//      struct snd_soc_codec *codec = dai->codec;
+	struct snd_soc_codec *codec = dai->codec;
 
-#if defined(CONFIG_SND_MT76XX_SOC)
-        u32 data = reg_data[WM8960_DACCTL1] & 0xfff7;
-
-        //printk("****** %s ******\n", __func__);
-
-        if (mute)
-                wm8960_write(WM8960_DACCTL1, 0x8);
-        else
-                wm8960_write(WM8960_DACCTL1, data);
-#else
-        struct snd_soc_codec *codec = dai->codec;
-
-        if (mute)
-                snd_soc_update_bits(codec, WM8960_DACCTL1, 0x8, 0x8);
-        else
-                snd_soc_update_bits(codec, WM8960_DACCTL1, 0x8, 0);
-#endif
+	if (mute)
+		snd_soc_update_bits(codec, WM8960_DACCTL1, 0x8, 0x8);
+	else
+		snd_soc_update_bits(codec, WM8960_DACCTL1, 0x8, 0);
 	return 0;
 }
 
 static int wm8960_set_bias_level_out3(struct snd_soc_codec *codec,
 				      enum snd_soc_bias_level level)
 {
-#ifndef CONFIG_SND_MT76XX_SOC
 	struct wm8960_priv *wm8960 = snd_soc_codec_get_drvdata(codec);
-#endif
-
-#if defined(CONFIG_SND_MT76XX_SOC)
-        printk("****** %s ******\n", __func__);
-        printk("set level:%s\n", (level==SND_SOC_BIAS_ON)?"BIAS_ON":\
-                        (level==SND_SOC_BIAS_PREPARE)?"BIAS_PREPARE":\
-                        (level==SND_SOC_BIAS_STANDBY)?"BIAS_STANDBY":\
-                        (level==SND_SOC_BIAS_OFF)?"BIAS_OFF":"error");
-#endif
 
 	switch (level) {
 	case SND_SOC_BIAS_ON:
 		break;
 
 	case SND_SOC_BIAS_PREPARE:
-#if defined(CONFIG_SND_MT76XX_SOC)
-#else
 		/* Set VMID to 2x50k */
 		snd_soc_update_bits(codec, WM8960_POWER1, 0x180, 0x80);
-#endif
 		break;
 
 	case SND_SOC_BIAS_STANDBY:
-#if defined(CONFIG_SND_MT76XX_SOC)
-                wm8960_preinit();
-#else
 		if (codec->dapm.bias_level == SND_SOC_BIAS_OFF) {
 			regcache_sync(wm8960->regmap);
 
@@ -870,13 +653,9 @@ static int wm8960_set_bias_level_out3(struct snd_soc_codec *codec,
 
 		/* Set VMID to 2x250k */
 		snd_soc_update_bits(codec, WM8960_POWER1, 0x180, 0x100);
-#endif
 		break;
 
 	case SND_SOC_BIAS_OFF:
-#if defined(CONFIG_SND_MT76XX_SOC)
-                wm8960_close();
-#else
 		/* Enable anti-pop features */
 		snd_soc_write(codec, WM8960_APOP1,
 			     WM8960_POBCTRL | WM8960_SOFT_ST |
@@ -885,7 +664,6 @@ static int wm8960_set_bias_level_out3(struct snd_soc_codec *codec,
 		/* Disable VMID and VREF, let them discharge */
 		snd_soc_write(codec, WM8960_POWER1, 0);
 		msleep(600);
-#endif
 		break;
 	}
 
@@ -1066,13 +844,8 @@ static int wm8960_set_dai_pll(struct snd_soc_dai *codec_dai, int pll_id,
 
 	/* Disable the PLL: even if we are changing the frequency the
 	 * PLL needs to be disabled while we do so. */
-#if defined(SND_MT76xx_SOC)
-	wm8960_update(WM8960_CLOCK1, 0x1, 0);
-	wm8960_update(WM8960_POWER2, 0x1, 0);
-#else
 	snd_soc_update_bits(codec, WM8960_CLOCK1, 0x1, 0);
 	snd_soc_update_bits(codec, WM8960_POWER2, 0x1, 0);
-#endif
 
 	if (!freq_in || !freq_out)
 		return 0;
@@ -1081,21 +854,6 @@ static int wm8960_set_dai_pll(struct snd_soc_dai *codec_dai, int pll_id,
 	reg |= pll_div.pre_div << 4;
 	reg |= pll_div.n;
 
-#if defined(CONFIG_SND_MT76XX_SOC)
-	if (pll_div.k) {
-		reg |= 0x20;
-
-		wm8960_write(WM8960_PLL2, (pll_div.k >> 16) & 0xff);
-		wm8960_write(WM8960_PLL3, (pll_div.k >> 8) & 0xff);
-		wm8960_write(WM8960_PLL4, pll_div.k & 0xff);
-	}
-	wm8960_write(WM8960_PLL1, reg);
-
-	/* Turn it on */
-	wm8960_update(WM8960_POWER2, 0x1, 0x1);
-	msleep(250);
-	wm8960_update(WM8960_CLOCK1, 0x1, 0x1);
-#else
 	if (pll_div.k) {
 		reg |= 0x20;
 
@@ -1109,7 +867,6 @@ static int wm8960_set_dai_pll(struct snd_soc_dai *codec_dai, int pll_id,
 	snd_soc_update_bits(codec, WM8960_POWER2, 0x1, 0x1);
 	msleep(250);
 	snd_soc_update_bits(codec, WM8960_CLOCK1, 0x1, 0x1);
-#endif
 
 	return 0;
 }
@@ -1117,37 +874,10 @@ static int wm8960_set_dai_pll(struct snd_soc_dai *codec_dai, int pll_id,
 static int wm8960_set_dai_clkdiv(struct snd_soc_dai *codec_dai,
 		int div_id, int div)
 {
-//	struct snd_soc_codec *codec = codec_dai->codec;
-#if defined(CONFIG_SND_MT76XX_SOC)
-	u32 data;
-#else
 	struct snd_soc_codec *codec = codec_dai->codec;
 	u16 reg;
-#endif
 
 	switch (div_id) {
-#if defined(CONFIG_SND_MT76XX_SOC)
-	case WM8960_SYSCLKDIV:
-		data = reg_data[WM8960_CLOCK1] & 0x1f9;
-		wm8960_write(WM8960_CLOCK1, data | div);
-		break;
-	case WM8960_DACDIV:
-		data = reg_data[WM8960_CLOCK1];
-		wm8960_write(WM8960_CLOCK1, data | div);
-		break;
-	case WM8960_OPCLKDIV:
-		data = reg_data[WM8960_PLL1] & 0x03f;
-		wm8960_write(WM8960_PLL1, data | div);
-		break;
-	case WM8960_DCLKDIV:
-		data = reg_data[WM8960_CLOCK2] & 0x03f;
-		wm8960_write(WM8960_CLOCK2, data | div);
-		break;
-	case WM8960_TOCLKSEL:
-		data = reg_data[WM8960_ADDCTL1] & 0x1fd;
-		wm8960_write(WM8960_ADDCTL1, data | div);
-		break;
-#else
 	case WM8960_SYSCLKDIV:
 		reg = snd_soc_read(codec, WM8960_CLOCK1) & 0x1f9;
 		snd_soc_write(codec, WM8960_CLOCK1, reg | div);
@@ -1168,7 +898,6 @@ static int wm8960_set_dai_clkdiv(struct snd_soc_dai *codec_dai,
 		reg = snd_soc_read(codec, WM8960_ADDCTL1) & 0x1fd;
 		snd_soc_write(codec, WM8960_ADDCTL1, reg | div);
 		break;
-#endif
 	default:
 		return -EINVAL;
 	}
@@ -1235,18 +964,11 @@ static int wm8960_resume(struct snd_soc_codec *codec)
 static int wm8960_probe(struct snd_soc_codec *codec)
 {
 	struct wm8960_priv *wm8960 = snd_soc_codec_get_drvdata(codec);
-#ifndef CONFIG_SND_MT76XX_SOC
 	struct wm8960_data *pdata = dev_get_platdata(codec->dev);
 	int ret;
-#endif
-
-	printk("\n\n\n\n********* %s **********\n\n\n\n", __func__);
 
 	wm8960->set_bias_level = wm8960_set_bias_level_out3;
 
-#if defined(CONFIG_SND_MT76XX_SOC)
-
-#else
 	if (!pdata) {
 		dev_warn(codec->dev, "No platform data supplied\n");
 	} else {
@@ -1259,18 +981,15 @@ static int wm8960_probe(struct snd_soc_codec *codec)
 		dev_err(codec->dev, "Failed to set cache I/O: %d\n", ret);
 		return ret;
 	}
-	
+
 	ret = wm8960_reset(codec);
 	if (ret < 0) {
 		dev_err(codec->dev, "Failed to issue reset\n");
 		return ret;
 	}
-#endif
+
 	wm8960->set_bias_level(codec, SND_SOC_BIAS_STANDBY);
 
-#if defined(CONFIG_SND_MT76XX_SOC)
-
-#else
 	/* Latch the update bits */
 	snd_soc_update_bits(codec, WM8960_LINVOL, 0x100, 0x100);
 	snd_soc_update_bits(codec, WM8960_RINVOL, 0x100, 0x100);
@@ -1282,11 +1001,10 @@ static int wm8960_probe(struct snd_soc_codec *codec)
 	snd_soc_update_bits(codec, WM8960_ROUT1, 0x100, 0x100);
 	snd_soc_update_bits(codec, WM8960_LOUT2, 0x100, 0x100);
 	snd_soc_update_bits(codec, WM8960_ROUT2, 0x100, 0x100);
-#endif
 
 	snd_soc_add_codec_controls(codec, wm8960_snd_controls,
 				     ARRAY_SIZE(wm8960_snd_controls));
-	//wm8960_add_widgets(codec);
+	wm8960_add_widgets(codec);
 
 	return 0;
 }
@@ -1295,8 +1013,6 @@ static int wm8960_probe(struct snd_soc_codec *codec)
 static int wm8960_remove(struct snd_soc_codec *codec)
 {
 	struct wm8960_priv *wm8960 = snd_soc_codec_get_drvdata(codec);
-
-	printk("\n\n\n\n********* %s **********\n\n\n\n", __func__);
 
 	wm8960->set_bias_level(codec, SND_SOC_BIAS_OFF);
 	return 0;
@@ -1308,53 +1024,32 @@ static struct snd_soc_codec_driver soc_codec_dev_wm8960 = {
 	.suspend =	wm8960_suspend,
 	.resume =	wm8960_resume,
 	.set_bias_level = wm8960_set_bias_level,
-#if defined(CONFIG_SND_MT76XX_SOC)
-	.read = wm8960_codec_read,
-        .write = wm8960_codec_write,
-#endif
 };
 
 static const struct regmap_config wm8960_regmap = {
 	.reg_bits = 7,
 	.val_bits = 9,
 	.max_register = WM8960_PLL4,
+
 	.reg_defaults = wm8960_reg_defaults,
 	.num_reg_defaults = ARRAY_SIZE(wm8960_reg_defaults),
 	.cache_type = REGCACHE_RBTREE,
+
 	.volatile_reg = wm8960_volatile,
 };
 
 static int wm8960_i2c_probe(struct i2c_client *i2c,
 			    const struct i2c_device_id *id)
 {
-#ifndef CONFIG_SND_MT76XX_SOC
 	struct wm8960_data *pdata = dev_get_platdata(&i2c->dev);
-#endif
 	struct wm8960_priv *wm8960;
 	int ret;
 
-	printk("\n\n\n\n********* ALSA: %s **********\n\n\n\n", __func__);
-
-#if defined(CONFIG_SND_MT76XX_SOC)
-	if (!i2c_check_functionality(i2c->adapter, I2C_FUNC_I2C))
-	return -EIO;
-
 	wm8960 = devm_kzalloc(&i2c->dev, sizeof(struct wm8960_priv),
 			      GFP_KERNEL);
 	if (wm8960 == NULL)
 		return -ENOMEM;
-	
-	wm8960->client = i2c;
-	wm8960->dev = &i2c->dev;
-	wm8960->name = id->name;
-	
-	i2c_set_clientdata(i2c, wm8960);
-	wm_client = wm8960;
-#else	
-	wm8960 = devm_kzalloc(&i2c->dev, sizeof(struct wm8960_priv),
-			      GFP_KERNEL);
-	if (wm8960 == NULL)
-		return -ENOMEM;
+
 	wm8960->regmap = devm_regmap_init_i2c(i2c, &wm8960_regmap);
 	if (IS_ERR(wm8960->regmap))
 		return PTR_ERR(wm8960->regmap);
@@ -1368,8 +1063,9 @@ static int wm8960_i2c_probe(struct i2c_client *i2c,
 			return ret;
 		}
 	}
+
 	i2c_set_clientdata(i2c, wm8960);
-#endif
+
 	ret = snd_soc_register_codec(&i2c->dev,
 			&soc_codec_dev_wm8960, &wm8960_dai, 1);
 
@@ -1378,26 +1074,15 @@ static int wm8960_i2c_probe(struct i2c_client *i2c,
 
 static int wm8960_i2c_remove(struct i2c_client *client)
 {
-	printk("\n\n\n\n********* ALSA: %s **********\n\n\n\n", __func__);
 	snd_soc_unregister_codec(&client->dev);
 	return 0;
 }
-
-#if defined(CONFIG_SND_MT76XX_SOC)
-static struct i2c_board_info __initdata mt_audio_i2c_devs_info[] = {
-    {
-        I2C_BOARD_INFO("wm8960", (0x34>>1)),
-    }
-};
-#endif
 
 static const struct i2c_device_id wm8960_i2c_id[] = {
 	{ "wm8960", 0 },
 	{ }
 };
-#ifndef CONFIG_SND_MT76XX_SOC
 MODULE_DEVICE_TABLE(i2c, wm8960_i2c_id);
-#endif
 
 static struct i2c_driver wm8960_i2c_driver = {
 	.driver = {
@@ -1409,30 +1094,7 @@ static struct i2c_driver wm8960_i2c_driver = {
 	.id_table = wm8960_i2c_id,
 };
 
-#if defined(CONFIG_SND_MT76XX_SOC)
-static int __init wm8960_i2c_init(void)
-{
-	printk("\n\n\n\n********* ALSA: %s **********\n\n\n\n", __func__);
-	//mt_set_gpio_mode(GPIO57, GPIO_MODE_00);
-	//mt_set_gpio_mode(GPIO58, GPIO_MODE_00);
-	//mt_set_gpio_mode(GPIO242, GPIO_MODE_04);
-    	//mt_set_gpio_mode(GPIO243, GPIO_MODE_04);
-	
-	i2c_register_board_info(1, mt_audio_i2c_devs_info, ARRAY_SIZE(mt_audio_i2c_devs_info));
-	
-	return i2c_add_driver(&wm8960_i2c_driver);; 
-}
-
-static void __exit wm8960_i2c_exit(void)
-{
-	i2c_del_driver(&wm8960_i2c_driver);
-}
-
-module_init(wm8960_i2c_init);
-module_exit(wm8960_i2c_exit);
-#else
 module_i2c_driver(wm8960_i2c_driver);
-#endif
 
 MODULE_DESCRIPTION("ASoC WM8960 driver");
 MODULE_AUTHOR("Liam Girdwood");

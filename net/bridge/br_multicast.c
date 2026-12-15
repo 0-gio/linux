@@ -33,14 +33,6 @@
 #include "br_private.h"
 
 static void br_multicast_start_querier(struct net_bridge *br);
-static void br_ip4_multicast_leave_group(struct net_bridge *br,
-					 struct net_bridge_port *port,
-					 __be32 group, __u16 vid);
-static void br_ip6_multicast_leave_group(struct net_bridge *br,
-					 struct net_bridge_port *port,
-					 const struct in6_addr *group,
-					 __u16 vid);
-
 unsigned int br_mdb_rehash_seq;
 
 static inline int br_ip_equal(const struct br_ip *a, const struct br_ip *b)
@@ -951,13 +943,9 @@ static int br_ip4_multicast_igmp3_report(struct net_bridge *br,
 			continue;
 		}
 
-		if (type == IGMPV3_CHANGE_TO_INCLUDE && ntohs(grec->grec_nsrcs) == 0) {
-            br_ip4_multicast_leave_group(br, port, group, vid);
-		} else {
-            err = br_ip4_multicast_add_group(br, port, group, vid);
-			if (err)
-				break;
-		}
+		err = br_ip4_multicast_add_group(br, port, group, vid);
+		if (err)
+			break;
 	}
 
 	return err;
@@ -1017,17 +1005,10 @@ static int br_ip6_multicast_mld2_report(struct net_bridge *br,
 			continue;
 		}
 
-		if ((grec->grec_type == MLD2_CHANGE_TO_INCLUDE ||
-		     grec->grec_type == MLD2_MODE_IS_INCLUDE) &&
-		    ntohs(*nsrcs) == 0) {
-			br_ip6_multicast_leave_group(br, port, &grec->grec_mca, vid);
-		} 
-		else 
-		{
-			err = br_ip6_multicast_add_group(br, port, &grec->grec_mca, vid);
-			if (!err)
-				break;
-		}
+		err = br_ip6_multicast_add_group(br, port, &grec->grec_mca,
+						 vid);
+		if (err)
+			break;
 	}
 
 	return err;
@@ -1263,7 +1244,8 @@ static void br_multicast_leave_group(struct net_bridge *br,
 
 	spin_lock(&br->multicast_lock);
 	if (!netif_running(br->dev) ||
-	    (port && port->state == BR_STATE_DISABLED))
+	    (port && port->state == BR_STATE_DISABLED) ||
+	    timer_pending(&br->multicast_querier_timer))
 		goto out;
 
 	mdb = mlock_dereference(br->mdb, br);
@@ -1642,7 +1624,7 @@ void br_multicast_init(struct net_bridge *br)
 	br->hash_max = 512;
 
 	br->multicast_router = 1;
-	br->multicast_querier = 1;
+	br->multicast_querier = 0;
 	br->multicast_last_member_count = 2;
 	br->multicast_startup_query_count = 2;
 

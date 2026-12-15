@@ -23,12 +23,6 @@ menuconfig NET
 
 if NET
 
-config WPORTAL_FLAG
-	bool "wportal_flag in nf_conn"
-	help
-	  This is the wportal part in kernel. If the device don't have wportal
-	  module, disable it.
-
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -180,7 +174,7 @@ config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default n
+	default y
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -264,11 +258,6 @@ config BPF_JIT
 	  code when filter is loaded in memory. This should speedup
 	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
-
-config SPLICE_NET_SUPPORT
-	bool "NET SPLICE"
-	default n
-
 
 menu "Network testing"
 

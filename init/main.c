@@ -119,11 +119,6 @@ EXPORT_SYMBOL(system_state);
 #define MAX_INIT_ARGS CONFIG_INIT_ENV_ARG_LIMIT
 #define MAX_INIT_ENVS CONFIG_INIT_ENV_ARG_LIMIT
 
-#ifdef CONFIG_CMD_TEST_MODE
-bool test_mode_enable = false;
-EXPORT_SYMBOL(test_mode_enable);
-#endif
-
 extern void time_init(void);
 /* Default late time init is NULL. archs can override this later. */
 void (*__initdata late_time_init)(void);
@@ -516,11 +511,6 @@ asmlinkage void __init start_kernel(void)
 	page_alloc_init();
 
 	pr_notice("Kernel command line: %s\n", boot_command_line);
-#ifdef CONFIG_CMD_TEST_MODE
-	if (strstr(boot_command_line, "test_mode=enable")){
-		test_mode_enable = true;
-	}
-#endif
 	parse_early_param();
 	parse_args("Booting kernel", static_command_line, __start___param,
 		   __stop___param - __start___param,

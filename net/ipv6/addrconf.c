@@ -204,17 +204,6 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
-	//added by csj for wan6_dynamic_autoOrSlaac 161017	
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	.ndisc_mbit = -1,
-	.ndisc_obit = -1,
-#endif
-#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
-	.default_gateway = "",
-#endif
-#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
-    .sendrs =  1,
-#endif
 };
 
 static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
@@ -249,17 +238,6 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
-		//added by csj for wan6_dynamic_autoOrSlaac 161017	
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	.ndisc_mbit = -1,
-	.ndisc_obit = -1,
-#endif
-#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
-	.default_gateway = "",
-#endif
-#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
-    .sendrs =  1,
-#endif
 };
 
 /* IPv6 Wildcard Address and Loopback Address defined by RFC2553 */
@@ -4855,41 +4833,6 @@ int addrconf_sysctl_disable(ctl_table *ctl, int write,
 	return ret;
 }
 
-static int addrconf_sendrs(struct ctl_table *ctl, int write,
-			    void __user *buffer, size_t *lenp, loff_t *ppos)
-{
-	int *valp = ctl->data;
-	int ret = 0;
-
-	struct net *net = NULL;
-	struct inet6_ifaddr *ifp = NULL;
-	struct inet6_dev *i6dev = NULL;
-	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
-
-	if (write)
-	{
-		net = (struct net *)ctl->extra2;
-		i6dev = (struct inet6_dev *)ctl->extra1;
-		if (valp == &net->ipv6.devconf_dflt->sendrs)
-			return 0;
-
-		read_lock(&i6dev->lock);
-		list_for_each_entry(ifp, &i6dev->addr_list, if_list) 
-		{
-			if (ipv6_accept_ra(ifp->idev) && 0 == ifp->idev->cnf.disable_ipv6)
-			{
-				if (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)
-				{
-					ndisc_send_rs(i6dev->dev,&ifp->addr, &in6addr_linklocal_allrouters);
-				}
-			}
-		}
-		read_unlock(&i6dev->lock);
-		return 0;
-	}
-	return ret;
-}
-
 static struct addrconf_sysctl_table
 {
 	struct ctl_table_header *sysctl_header;
@@ -5118,41 +5061,6 @@ static struct addrconf_sysctl_table
 			.mode           = 0644,
 			.proc_handler   = proc_dointvec
 		},
-						//added by csj for wan6_dynamic_autoOrSlaac 161017		
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-		{
-			.procname	=	"ndisc_mbit",
-			.data			=		&ipv6_devconf.ndisc_mbit,
-			.maxlen 		=		sizeof(int),
-			.mode			=		0644,
-			.proc_handler	= proc_dointvec
-		},
-		{
-			.procname	=	"ndisc_obit",
-			.data			=		&ipv6_devconf.ndisc_obit,
-			.maxlen 		=		sizeof(int),
-			.mode			=		0644,
-			.proc_handler	= proc_dointvec
-		},
-#endif		
-#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
-		{
-			.procname	= "default_gateway",
-			.data		= &ipv6_devconf.default_gateway,
-			.maxlen 	= 64,
-			.mode		= 0444,
-			.proc_handler	= proc_dostring,
-		},
-#endif
-#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
-        {
-			.procname       = "sendrs",
-			.data           = &ipv6_devconf.sendrs,
-			.maxlen         = sizeof(int),
-			.mode           = 0644,
-			.proc_handler   = addrconf_sendrs,
-		},
-#endif	
 		{
 			/* sentinel */
 		}
