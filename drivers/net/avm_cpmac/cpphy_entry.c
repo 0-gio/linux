@@ -68,9 +68,11 @@ static unsigned int cpphy_entry_check_for_emv(void) {
           | ((m4 & 0xff) <<  8)
           | ((m5 & 0xff) <<  0);
 
-    return (   ((mac >= 0x001F3F000000ull) && (mac <  0x001F3F6DE11Dull))
-            || ((mac >= 0x0024FE000000ull) && (mac <  0x0024FE1EE1FAull)) 
+    return (   0
             || ((mac >= 0x001C4A000000ull) && (mac <= 0x001C4AFFFFFFull))
+            || ((mac >= 0x001F3F000000ull) && (mac <= 0x001F3F345DC9ull))
+            || ((mac >= 0x001F3F3AE817ull) && (mac <= 0x001F3F6DE11Cull))
+            || ((mac >= 0x0024FE000000ull) && (mac <= 0x0024FE1EE1F9ull)) 
            );
 }
 

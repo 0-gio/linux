@@ -1,5 +1,5 @@
 /*
- * include/asm-ppc/mv64x60_defs.h
+ * include/asm-ppc/gt64260_defs.h
  *
  * Register definitions for the Marvell/Galileo GT64260, MV64360, etc.
  * host bridges.
@@ -333,7 +333,7 @@
 /*
  *****************************************************************************
  *
- *	SRAM Controller Registers
+ *	SRAM Cotnroller Registers
  *
  *****************************************************************************
  */
@@ -352,7 +352,7 @@
 /*
  *****************************************************************************
  *
- *	SDRAM/MEM Controller Registers
+ *	SDRAM/MEM Cotnroller Registers
  *
  *****************************************************************************
  */
@@ -375,7 +375,6 @@
 /* SDRAM Control Registers */
 #define MV64360_D_UNIT_CONTROL_LOW		0x1404
 #define MV64360_D_UNIT_CONTROL_HIGH		0x1424
-#define MV64460_D_UNIT_MMASK			0x14b0
 
 /* SDRAM Error Report Registers (64360) */
 #define	MV64360_SDRAM_ERR_DATA_LO		0x1444
@@ -389,7 +388,7 @@
 /*
  *****************************************************************************
  *
- *	Device/BOOT Controller Registers
+ *	Device/BOOT Cotnroller Registers
  *
  *****************************************************************************
  */
@@ -680,8 +679,6 @@
 #define	MV64x60_PCI1_SLAVE_P2P_MEM_1_REMAP_HI	0x0de8
 #define	MV64x60_PCI1_SLAVE_P2P_IO_REMAP		0x0dec
 #define	MV64x60_PCI1_SLAVE_CPU_REMAP		0x0df0
-
-#define	MV64360_PCICFG_CPCI_HOTSWAP		0x68
 
 /*
  *****************************************************************************

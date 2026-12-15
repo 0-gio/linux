@@ -16,32 +16,24 @@ static void pci_free_resources(struct pci_dev *dev)
 	}
 }
 
-static void pci_stop_dev(struct pci_dev *dev)
+static void pci_destroy_dev(struct pci_dev *dev)
 {
-	if (!dev->global_list.next)
-		return;
-
 	if (!list_empty(&dev->global_list)) {
 		pci_proc_detach_device(dev);
 		pci_remove_sysfs_dev_files(dev);
 		device_unregister(&dev->dev);
-		down_write(&pci_bus_sem);
+		spin_lock(&pci_bus_lock);
 		list_del(&dev->global_list);
 		dev->global_list.next = dev->global_list.prev = NULL;
-		up_write(&pci_bus_sem);
+		spin_unlock(&pci_bus_lock);
 	}
-}
-
-static void pci_destroy_dev(struct pci_dev *dev)
-{
-	pci_stop_dev(dev);
 
 	/* Remove the device from the device lists, and prevent any further
 	 * list accesses from this device */
-	down_write(&pci_bus_sem);
+	spin_lock(&pci_bus_lock);
 	list_del(&dev->bus_list);
 	dev->bus_list.next = dev->bus_list.prev = NULL;
-	up_write(&pci_bus_sem);
+	spin_unlock(&pci_bus_lock);
 
 	pci_free_resources(dev);
 	pci_dev_put(dev);
@@ -56,7 +48,6 @@ static void pci_destroy_dev(struct pci_dev *dev)
  * in question is not being used by a driver.
  * Returns 0 on success.
  */
-#if 0
 int pci_remove_device_safe(struct pci_dev *dev)
 {
 	if (pci_dev_driver(dev))
@@ -64,15 +55,15 @@ int pci_remove_device_safe(struct pci_dev *dev)
 	pci_destroy_dev(dev);
 	return 0;
 }
-#endif  /*  0  */
+EXPORT_SYMBOL(pci_remove_device_safe);
 
 void pci_remove_bus(struct pci_bus *pci_bus)
 {
 	pci_proc_detach_bus(pci_bus);
 
-	down_write(&pci_bus_sem);
+	spin_lock(&pci_bus_lock);
 	list_del(&pci_bus->node);
-	up_write(&pci_bus_sem);
+	spin_unlock(&pci_bus_lock);
 	pci_remove_legacy_files(pci_bus);
 	class_device_remove_file(&pci_bus->class_dev,
 		&class_device_attr_cpuaffinity);
@@ -127,32 +118,5 @@ void pci_remove_behind_bridge(struct pci_dev *dev)
 	}
 }
 
-static void pci_stop_bus_devices(struct pci_bus *bus)
-{
-	struct list_head *l, *n;
-
-	list_for_each_safe(l, n, &bus->devices) {
-		struct pci_dev *dev = pci_dev_b(l);
-		pci_stop_bus_device(dev);
-	}
-}
-
-/**
- * pci_stop_bus_device - stop a PCI device and any children
- * @dev: the device to stop
- *
- * Stop a PCI device (detach the driver, remove from the global list
- * and so on). This also stop any subordinate buses and children in a
- * depth-first manner.
- */
-void pci_stop_bus_device(struct pci_dev *dev)
-{
-	if (dev->subordinate)
-		pci_stop_bus_devices(dev->subordinate);
-
-	pci_stop_dev(dev);
-}
-
 EXPORT_SYMBOL(pci_remove_bus_device);
 EXPORT_SYMBOL(pci_remove_behind_bridge);
-EXPORT_SYMBOL_GPL(pci_stop_bus_device);

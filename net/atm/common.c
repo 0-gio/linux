@@ -3,6 +3,7 @@
 /* Written 1995-2000 by Werner Almesberger, EPFL LRC/ICA */
 
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kmod.h>
 #include <linux/net.h>		/* struct socket, struct proto_ops */
@@ -30,10 +31,6 @@
 #include "addr.h"		/* address registry */
 #include "signaling.h"		/* for WAITING and sigd_attach */
 
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-extern int (*AtmUpdateNewVCInfo_ptr)(int encap, struct atm_vcc *atmvcc, int moduleId, char *ifname);
-extern int (*AtmDeleteVCInfo_ptr)(short vpi,int vci);
-#endif
 
 #if 0
 #define DPRINTK(format,args...) printk(KERN_DEBUG format,##args)
@@ -49,7 +46,7 @@ static void __vcc_insert_socket(struct sock *sk)
 	struct atm_vcc *vcc = atm_sk(sk);
 	struct hlist_head *head = &vcc_hash[vcc->vci &
 					(VCC_HTABLE_SIZE - 1)];
-	sk->sk_hash = vcc->vci & (VCC_HTABLE_SIZE - 1);
+	sk->sk_hashent = vcc->vci & (VCC_HTABLE_SIZE - 1);
 	sk_add_node(sk, head);
 }
 
@@ -176,14 +173,12 @@ static void vcc_destroy_socket(struct sock *sk)
 	set_bit(ATM_VF_CLOSE, &vcc->flags);
 	clear_bit(ATM_VF_READY, &vcc->flags);
 	if (vcc->dev) {
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-        if (AtmDeleteVCInfo_ptr)
-           (*AtmDeleteVCInfo_ptr)(vcc->vpi, vcc->vci);
-#endif
 		if (vcc->dev->ops->close)
 			vcc->dev->ops->close(vcc);
 		if (vcc->push)
 			vcc->push(vcc, NULL); /* atmarpd has no push */
+
+		vcc_remove_socket(sk);	/* no more receive */
 
 		while ((skb = skb_dequeue(&sk->sk_receive_queue)) != NULL) {
 			atm_return(vcc,skb->truesize);
@@ -193,9 +188,6 @@ static void vcc_destroy_socket(struct sock *sk)
 		module_put(vcc->dev->ops->owner);
 		atm_dev_put(vcc->dev);
 	}
-	printk(KERN_DEBUG "vcc_release(%d,%d) done.", vcc->vpi, vcc->vci);
-
-	vcc_remove_socket(sk);
 }
 
 
@@ -227,29 +219,6 @@ void vcc_release_async(struct atm_vcc *vcc, int reply)
 
 
 EXPORT_SYMBOL(vcc_release_async);
-
-
-void atm_dev_release_vccs(struct atm_dev *dev)
-{
-	int i;
-
-	write_lock_irq(&vcc_sklist_lock);
-	for (i = 0; i < VCC_HTABLE_SIZE; i++) {
-		struct hlist_head *head = &vcc_hash[i];
-		struct hlist_node *node, *tmp;
-		struct sock *s;
-		struct atm_vcc *vcc;
-
-		sk_for_each_safe(s, node, tmp, head) {
-			vcc = atm_sk(s);
-			if (vcc->dev == dev) {
-				vcc_release_async(vcc, -EPIPE);
-				sk_del_node_init(s);
-			}
-		}
-	}
-	write_unlock_irq(&vcc_sklist_lock);
-}
 
 
 static int adjust_tp(struct atm_trafprm *tp,unsigned char aal)
@@ -363,13 +332,12 @@ static int __vcc_connect(struct atm_vcc *vcc, struct atm_dev *dev, short vpi,
 		return -EINVAL;
 	if (vci > 0 && vci < ATM_NOT_RSV_VCI && !capable(CAP_NET_BIND_SERVICE))
 		return -EPERM;
-	error = -ENODEV;
+	error = 0;
 	if (!try_module_get(dev->ops->owner))
-		return error;
+		return -ENODEV;
 	vcc->dev = dev;
 	write_lock_irq(&vcc_sklist_lock);
-	if (test_bit(ATM_DF_REMOVED, &dev->flags) || 
-	    (error = find_ci(vcc, &vpi, &vci))) {
+	if ((error = find_ci(vcc, &vpi, &vci))) {
 		write_unlock_irq(&vcc_sklist_lock);
 		goto fail_module_put;
 	}
@@ -411,11 +379,6 @@ static int __vcc_connect(struct atm_vcc *vcc, struct atm_dev *dev, short vpi,
 		if ((error = dev->ops->open(vcc)))
 			goto fail;
 	}
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-	if (AtmUpdateNewVCInfo_ptr)
-       (*AtmUpdateNewVCInfo_ptr)(0, vcc, 0, "atm");
-#endif
-	printk(KERN_DEBUG "vcc_connect(%d,%d) done.", vcc->vpi, vcc->vci);
 	return 0;
 
 fail:
@@ -460,23 +423,33 @@ int vcc_connect(struct socket *sock, int itf, short vpi, int vci)
 	if (vcc->qos.txtp.traffic_class == ATM_ANYCLASS ||
 	    vcc->qos.rxtp.traffic_class == ATM_ANYCLASS)
 		return -EINVAL;
-	if (likely(itf != ATM_ITF_ANY)) {
-		dev = try_then_request_module(atm_dev_lookup(itf), "atm-device-%d", itf);
-	} else {
-		dev = NULL;
-		mutex_lock(&atm_dev_mutex);
-		if (!list_empty(&atm_devs)) {
-			dev = list_entry(atm_devs.next, struct atm_dev, dev_list);
-			atm_dev_hold(dev);
+	if (itf != ATM_ITF_ANY) {
+		dev = atm_dev_lookup(itf);
+		if (!dev)
+			return -ENODEV;
+		error = __vcc_connect(vcc, dev, vpi, vci);
+		if (error) {
+			atm_dev_put(dev);
+			return error;
 		}
-		mutex_unlock(&atm_dev_mutex);
-	}
-	if (!dev)
-		return -ENODEV;
-	error = __vcc_connect(vcc, dev, vpi, vci);
-	if (error) {
-		atm_dev_put(dev);
-		return error;
+	} else {
+		struct list_head *p, *next;
+
+		dev = NULL;
+		spin_lock(&atm_dev_lock);
+		list_for_each_safe(p, next, &atm_devs) {
+			dev = list_entry(p, struct atm_dev, dev_list);
+			atm_dev_hold(dev);
+			spin_unlock(&atm_dev_lock);
+			if (!__vcc_connect(vcc, dev, vpi, vci))
+				break;
+			atm_dev_put(dev);
+			dev = NULL;
+			spin_lock(&atm_dev_lock);
+		}
+		spin_unlock(&atm_dev_lock);
+		if (!dev)
+			return -ENODEV;
 	}
 	if (vpi == ATM_VPI_UNSPEC || vci == ATM_VCI_UNSPEC)
 		set_bit(ATM_VF_PARTIAL,&vcc->flags);
@@ -804,14 +777,8 @@ static int __init atm_init(void)
 		printk(KERN_ERR "atm_proc_init() failed with %d\n",error);
 		goto out_atmsvc_exit;
 	}
-        if ((error = atm_sysfs_init()) < 0) {
-		printk(KERN_ERR "atm_sysfs_init() failed with %d\n",error);
-		goto out_atmproc_exit;
-	}
 out:
 	return error;
-out_atmproc_exit:
-	atm_proc_exit();
 out_atmsvc_exit:
 	atmsvc_exit();
 out_atmpvc_exit:
@@ -824,7 +791,6 @@ out_unregister_vcc_proto:
 static void __exit atm_exit(void)
 {
 	atm_proc_exit();
-	atm_sysfs_exit();
 	atmsvc_exit();
 	atmpvc_exit();
 	proto_unregister(&vcc_proto);

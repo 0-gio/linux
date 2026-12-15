@@ -11,7 +11,7 @@
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
@@ -306,7 +306,7 @@ void capi_oslib_release_open_data(struct _capi_oslib_open_data *open_data) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int capi_oslib_dump_open_data(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
+int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *read_buffer, size_t max_read_length, loff_t *read_pos) {
     static struct _capi_oslib_open_data *O = NULL;
     static char Buffer[1024];
     unsigned int len;
@@ -360,7 +360,7 @@ copy_to_user_appl:
     len = strlen(Buffer);
     len = min(max_read_length, len);
 
-    copy_to_user(read_buffer, Buffer, len);
+    len -= copy_to_user(read_buffer, Buffer, len);
 
     *read_pos += (loff_t)len;
 

@@ -4,19 +4,16 @@
 
 #include <linux/mount.h>
 #include <linux/sched.h>
-#include <linux/nsproxy.h>
 
 struct namespace {
 	atomic_t		count;
 	struct vfsmount *	root;
 	struct list_head	list;
-	wait_queue_head_t poll;
-	int event;
+	struct rw_semaphore	sem;
 };
 
 extern int copy_namespace(int, struct task_struct *);
 extern void __put_namespace(struct namespace *namespace);
-extern struct namespace *dup_namespace(struct task_struct *, struct fs_struct *);
 
 static inline void put_namespace(struct namespace *namespace)
 {
@@ -27,8 +24,11 @@ static inline void put_namespace(struct namespace *namespace)
 
 static inline void exit_namespace(struct task_struct *p)
 {
-	struct namespace *namespace = p->nsproxy->namespace;
+	struct namespace *namespace = p->namespace;
 	if (namespace) {
+		task_lock(p);
+		p->namespace = NULL;
+		task_unlock(p);
 		put_namespace(namespace);
 	}
 }

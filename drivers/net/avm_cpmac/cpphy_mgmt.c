@@ -141,7 +141,7 @@ unsigned int cpphy_mgmt_check_link_orig(cpphy_mdio_t *mdio) {
     }
 
     for(port = 0; port < TANTOS_MAX_PORTS ; port++) {
-        unsigned int port_linked = (mdio->linked & (1 << port)) ? 1 : 0;
+        unsigned int port_linked = (mdio->linked & (1 << (port + mdio->led_port_offset))) ? 1 : 0;
         if(port < CPMAC_MAX_LED_HANDLES) {
             if(port_linked != mdio->cpmac_priv->led[port].on) {
                 mdio->cpmac_priv->led[port].on = port_linked;
@@ -376,7 +376,7 @@ void cpphy_mgmt_event_dataupdate(cpphy_mdio_t *mdio) {
             case AVM_CPMAC_SWITCH_ADM6996L:
             case AVM_CPMAC_SWITCH_TANTOS:
             case AVM_CPMAC_SWITCH_AR8216:
-                DEB_TRC("[cpphy_mgmt_event_dataupdate] Port stati: 0 %s%s%s 1 %s%s%s 2 %s%s%s 3 %s%s%s\n",
+                DEB_TRC("[cpphy_mgmt_event_dataupdate] Port stati: 0 %s%s%s 1 %s%s%s 2 %s%s%s 3 %s%s%s (linked = %#x)\n",
                         mdio->event_data.port[0].link ? "up" : "down",
                         mdio->event_data.port[0].link ? (mdio->event_data.port[0].speed100 ? " 100" : " 10") : "",
                         mdio->event_data.port[0].link ? (mdio->event_data.port[0].fullduplex ? " FD" : " HD") : "",
@@ -388,7 +388,8 @@ void cpphy_mgmt_event_dataupdate(cpphy_mdio_t *mdio) {
                         mdio->event_data.port[2].link ? (mdio->event_data.port[2].fullduplex ? " FD" : " HD") : "",
                         mdio->event_data.port[3].link ? "up" : "down",
                         mdio->event_data.port[3].link ? (mdio->event_data.port[3].speed100 ? " 100" : " 10") : "",
-                        mdio->event_data.port[3].link ? (mdio->event_data.port[3].fullduplex ? " FD" : " HD") : "");
+                        mdio->event_data.port[3].link ? (mdio->event_data.port[3].fullduplex ? " FD" : " HD") : "",
+                        mdio->linked);
                 break;
             case AVM_CPMAC_SWITCH_NONE:
             default:
@@ -477,20 +478,25 @@ void cpphy_mgmt_power_orig(cpphy_mdio_t *mdio) {
                     case AVM_CPMAC_SWITCH_ADM6996L:
                     case AVM_CPMAC_SWITCH_TANTOS:
                         adm_switch_port_power(mdio, port, turn_on);
+                        mdio->adm_power.port_on[port] = turn_on;
                         break;
                     case AVM_CPMAC_SWITCH_AR8216:
                         if(mdio->global_power == CPPHY_POWER_GLOBAL_ON) {
                             portset |= 1 << port;
                             break;
                         }
-                        ar_switch_port_power_orig(mdio, port, turn_on);
+                        /* Setting port 0 would reset all other ports! */
+                        if((port != 0) || turn_on || ((mdio->linked & 0xf) == 0)) {
+                            ar_switch_port_power_orig(mdio, port, turn_on);
+                            mdio->adm_power.port_on[port] = turn_on;
+                        }
                         break;
                     case AVM_CPMAC_SWITCH_ANY: /* How to do power control should be known */
                     case AVM_CPMAC_SWITCH_NONE:
                     default:
+                        mdio->adm_power.port_on[port] = turn_on;
                         break;
                 }
-                mdio->adm_power.port_on[port] = turn_on;
             }
         }
     }
@@ -732,7 +738,7 @@ int adm_power_config(int state) {
     }
 
     pstate.Register = state;
-    if((pstate.Bits.port < 0) || (pstate.Bits.port > 4)) {
+    if(pstate.Bits.port > 4) {
         DEB_ERR("adm_power_config tried to set mode for port %u\n", pstate.Bits.port);
         return -1;
     }
@@ -982,7 +988,7 @@ void cpphy_mgmt_support_data(cpphy_mdio_t *mdio) {
         unsigned int count = 0;
         DEB_SUPPORT("tx priority queue %u:\n", i);
         DEB_SUPPORT("    MaxSize       = %u\n", cppi->TxPrioQueues.q[i].MaxSize);
-        DEB_SUPPORT("    Free          = %u\n", cppi->TxPrioQueues.q[i].Free);
+        DEB_SUPPORT("    Free          = %u\n", atomic_read(&cppi->TxPrioQueues.q[i].Free));
         for(tcb = (cpphy_tcb_t *) cppi->TxPrioQueues.q[i].First; tcb != NULL; tcb = (cpphy_tcb_t *) tcb->Next, count++)
             ;
         DEB_SUPPORT("      Counted     = %u\n", count);

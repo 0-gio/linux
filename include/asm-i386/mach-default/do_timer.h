@@ -14,11 +14,11 @@
  *	timer interrupt as a means of triggering reschedules etc.
  **/
 
-static inline void do_timer_interrupt_hook(void)
+static inline void do_timer_interrupt_hook(struct pt_regs *regs)
 {
-	do_timer(1);
+	do_timer(regs);
 #ifndef CONFIG_SMP
-	update_process_times(user_mode(get_irq_regs()));
+	update_process_times(user_mode(regs));
 #endif
 /*
  * In the SMP case we use the local APIC timer interrupt to do the
@@ -26,10 +26,10 @@ static inline void do_timer_interrupt_hook(void)
  * system, in that case we have to call the local interrupt handler.
  */
 #ifndef CONFIG_X86_LOCAL_APIC
-	profile_tick(CPU_PROFILING);
+	profile_tick(CPU_PROFILING, regs);
 #else
 	if (!using_apic_timer)
-		smp_local_timer_interrupt();
+		smp_local_timer_interrupt(regs);
 #endif
 }
 

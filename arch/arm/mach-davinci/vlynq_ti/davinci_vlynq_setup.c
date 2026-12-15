@@ -14,8 +14,6 @@
 #include "davinci_vlynq_setup.h"
 #include <asm/cacheflush.h>
 #include "../clock.h"
-#include <linux/clk.h>
-#include <linux/err.h>
 
 #ifdef PSP_KERNEL_03
 #include <asm/arch/i2c-expander.h>
@@ -38,7 +36,7 @@
 #define VDD3P3V_PWDN  __REG(0x01C40048)
 
 static char *wlan_reset = "high";
-module_param(wlan_reset, charp, 0777);
+MODULE_PARM(wlan_reset, "s");
 MODULE_PARM_DESC(wlan_reset, "Wlan reset polarity (high/low)");
 
 #ifdef TI_BOARD_SETUP_PSC /*Sascha: Wird bei uns bereits in clocks.c definiert! */
@@ -73,13 +71,13 @@ int DaVinci_TNETW_Reset(int SetFlag)
 	}
     printk("Write the value %x to the I2C mosulde\n",val);
 
-    davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, WLAN_RESET, val);
+    davinci_i2c_expander_op(0x3a, WLAN_RESET, val);
 #if 0
     /* Configure U35 to mux the VLYNQ pins and take the TNET out of reset */
     printk("Put the TNET in reset and muxing the VLYNQ pins...\n");
     val = 0xfb;
 //    davinci_i2c_write(1, &val, 0x3a);
-	davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, WLAN_RESET, val);
+	davinci_i2c_expander_op(0x3a, WLAN_RESET, val);
 
     /* Delay to make sure GPIOs are stable */
     for (temp=0; temp<=20000;temp++);
@@ -89,7 +87,7 @@ int DaVinci_TNETW_Reset(int SetFlag)
 
     val = 0xcb;
 //    davinci_i2c_write(1, &val, 0x3a);
-	davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, WLAN_RESET, val);
+	davinci_i2c_expander_op(0x3a, WLAN_RESET, val);
 #endif
 
     for (temp=0; temp<=20000;temp++);
@@ -414,20 +412,8 @@ void vlynq_dev_init(void)
 void DaVinci_evm_vlynq_pins_config( void )
 {
     volatile unsigned int temp;
-	struct clk	*clk;
-	static const char __initdata err1[] =
-			KERN_ERR "Error %ld getting vlynq clock?\n";
-	/*--- static const char __initdata info1[] = ---*/
-			/*--- KERN_INFO "DaVinci: %d vlynq irqs\n"; ---*/
 
-	clk = clk_get(NULL, "VLYNQCLK");
-	if (IS_ERR(clk)) {
-		printk(err1, PTR_ERR(clk));
-		return 0;
-	}
-	clk_enable(clk);
-
-#if 0
+#if 1
     printk("changing GPIO19 direction form: %x \n",*DAVINCI_GPIO_DIR_REG); 
     *DAVINCI_GPIO_DIR_REG &= ~(0x00080000); /* GPIO19 to output mode */
     printk("To : %x\n",*DAVINCI_GPIO_DIR_REG);
@@ -437,26 +423,26 @@ void DaVinci_evm_vlynq_pins_config( void )
     printk("To : %x\n",*DAVINCI_GPIO_OUT_DATA);
 #endif
     
-    /*--- printk("Lighting some LED's...\n"); ---*/
+    printk("Lighting some LED's...\n");
 //    val = 0x55;
 //    davinci_i2c_write(1, &val, 0x38);
-//	davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, WLAN_RESET, val);
+//	davinci_i2c_expander_op(0x3a, WLAN_RESET, val);
 
 	/* Configure PinMux0 to use the vlynq pins and GPIOs 10-21 */
-    /*--- printk("Muxing the VLYNQ pins using PinMux0...\n"); ---*/
+    printk("Muxing the VLYNQ pins using PinMux0...\n");
     
 	/* Mask bits 0-15 in PinMux0 register */
-    /*--- *PINMUX0 &= ~0x0000ffff; ---*/
+    *PINMUX0 &= ~0x0000ffff;
 
-    /*--- Program the PinMux0 register ---*/
-    /*--- *PINMUX0 |= 0x0000d00b; ---*//*d00b*/
+    /* Program the PinMux0 register */
+    *PINMUX0 |= 0x0000d00b;/*d00b*/
 
-  	/*--- printk("Mux: PinMux0=%x\n",*PINMUX0); ---*/
+  	printk("Mux: PinMux0=%x\n",*PINMUX0);
 
     /* Delay to make sure GPIOs are stable */
     for (temp=0; temp<=20000;temp++);
 
-	/*--- davinci_i2c_expander_op(CONFIG_DAVINCI_I2C_EXPANDER_ADDR, VLYNQ_ON, 0); ---*/
+	davinci_i2c_expander_op(0x3a, VLYNQ_ON, 0);
 
     DaVinci_TNETW_Reset(OUT_OF_RESET);
 

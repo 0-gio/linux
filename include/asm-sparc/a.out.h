@@ -91,7 +91,7 @@ struct relocation_info /* used when header.a_machtype == M_SPARC */
 
 #include <asm/page.h>
 
-#define __STACK_TOP	(PAGE_OFFSET - PAGE_SIZE)
+#define STACK_TOP	(PAGE_OFFSET - PAGE_SIZE)
 
 #endif /* __KERNEL__ */
 

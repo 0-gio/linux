@@ -2,6 +2,7 @@
 #include <linux/mm.h>
 #include <linux/blkdev.h>
 #include <linux/sched.h>
+#include <linux/version.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
 
@@ -24,7 +25,7 @@
 #define DMA(ptr) ((a2091_scsiregs *)((ptr)->base))
 #define HDATA(ptr) ((struct WD33C93_hostdata *)((ptr)->hostdata))
 
-static irqreturn_t a2091_intr (int irq, void *_instance)
+static irqreturn_t a2091_intr (int irq, void *_instance, struct pt_regs *fp)
 {
     unsigned long flags;
     unsigned int status;
@@ -40,7 +41,7 @@ static irqreturn_t a2091_intr (int irq, void *_instance)
     return IRQ_HANDLED;
 }
 
-static int dma_setup(struct scsi_cmnd *cmd, int dir_in)
+static int dma_setup (Scsi_Cmnd *cmd, int dir_in)
 {
     unsigned short cntr = CNTR_PDMD | CNTR_INTEN;
     unsigned long addr = virt_to_bus(cmd->SCp.ptr);
@@ -115,7 +116,7 @@ static int dma_setup(struct scsi_cmnd *cmd, int dir_in)
     return 0;
 }
 
-static void dma_stop(struct Scsi_Host *instance, struct scsi_cmnd *SCpnt,
+static void dma_stop (struct Scsi_Host *instance, Scsi_Cmnd *SCpnt, 
 		      int status)
 {
     /* disable SCSI interrupts */
@@ -172,7 +173,7 @@ static void dma_stop(struct Scsi_Host *instance, struct scsi_cmnd *SCpnt,
     }
 }
 
-int __init a2091_detect(struct scsi_host_template *tpnt)
+int __init a2091_detect(Scsi_Host_Template *tpnt)
 {
     static unsigned char called = 0;
     struct Scsi_Host *instance;
@@ -208,7 +209,7 @@ int __init a2091_detect(struct scsi_host_template *tpnt)
 	regs.SASR = &(DMA(instance)->SASR);
 	regs.SCMD = &(DMA(instance)->SCMD);
 	wd33c93_init(instance, regs, dma_setup, dma_stop, WD33C93_FS_8_10);
-	request_irq(IRQ_AMIGA_PORTS, a2091_intr, IRQF_SHARED, "A2091 SCSI",
+	request_irq(IRQ_AMIGA_PORTS, a2091_intr, SA_SHIRQ, "A2091 SCSI",
 		    instance);
 	DMA(instance)->CNTR = CNTR_PDMD | CNTR_INTEN;
 	num_a2091++;
@@ -217,7 +218,7 @@ int __init a2091_detect(struct scsi_host_template *tpnt)
     return num_a2091;
 }
 
-static int a2091_bus_reset(struct scsi_cmnd *cmd)
+static int a2091_bus_reset(Scsi_Cmnd *cmd)
 {
 	/* FIXME perform bus-specific reset */
 
@@ -233,7 +234,7 @@ static int a2091_bus_reset(struct scsi_cmnd *cmd)
 
 #define HOSTS_C
 
-static struct scsi_host_template driver_template = {
+static Scsi_Host_Template driver_template = {
 	.proc_name		= "A2901",
 	.name			= "Commodore A2091/A590 SCSI",
 	.detect			= a2091_detect,

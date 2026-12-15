@@ -1,6 +1,6 @@
 /*
  * (C) Copyright IBM Corp. 2004   All Rights Reserved.
- * tape_class.h
+ * tape_class.h ($Revision: 1.4 $)
  *
  * Tape class device support
  *

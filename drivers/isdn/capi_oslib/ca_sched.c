@@ -6,11 +6,14 @@
 #include <linux/interrupt.h>
 #include <linux/timer.h>
 #include <asm/atomic.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
 #include <linux/ioport.h>
 #include <linux/workqueue.h>
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#include <irq.h>
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 #include "debug.h"
 #include "host.h"
 #include "ca.h"
@@ -82,7 +85,7 @@ EXPORT_SYMBOL(os_trigger_scheduler);
 
 /*--------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------*/
-static void capi_oslib_scheduler_timer_handler(unsigned long nr) {
+static void capi_oslib_scheduler_timer_handler(unsigned long nr __attribute__((unused))) {
 	capi_oslib_scheduler_timer_stop();
 	capi_oslib_scheduler_timer_start();
 	capi_oslib_trigger_scheduler();
@@ -132,7 +135,11 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
             p_scheduler_workqueue = create_singlethread_workqueue("capi_oslib");
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19)
             INIT_WORK(&scheduler_work, (void (*)(void *))scheduler_tasklet_func, NULL);
+#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+            INIT_WORK(&scheduler_work, (void (*)(struct work_struct *))scheduler_tasklet_func);
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
             return;
         } 
@@ -189,7 +196,7 @@ EXPORT_SYMBOL(os_disable_scheduler);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void capi_oslib_scheduler (unsigned long data) {
+static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
 	static atomic_t		running = ATOMIC_INIT (0);
     if(atomic_inc_return(&running) == 1) {
 		CA_TIMER_POLL();
@@ -203,7 +210,7 @@ static void capi_oslib_scheduler (unsigned long data) {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
 static irqreturn_t capi_oslib_irq_handler (int irq, void * args, struct pt_regs * regs) {
 #else/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
-static irqreturn_t capi_oslib_irq_handler (int irq, void * args) {
+static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void * args) {
 #endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19) ---*/
 
 	if (args != NULL) {
@@ -255,7 +262,11 @@ int capi_oslib_install_card (struct _stack_init_params * card) {
             result = request_irq (
                     card->irq_num,
                     &capi_oslib_irq_handler,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 19)
                     SA_INTERRUPT,
+#else/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+                    IRQF_DISABLED,
+#endif/*--- #else ---*//*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
                     "capi_oslib",
                     card
                     );
@@ -306,11 +317,12 @@ void capi_oslib_remove_card (struct _stack_init_params* card) {
 void  capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control)){
     if(capi_oslib_stack == NULL) {
         DEB_ERR("capioslib: not initialized\n");
+        return;
     }
     if(capi_oslib_stack->cm_ctrl_tasklet && tasklet_control) {
         DEB_ERR("capioslib: cm_ctrl_tasklet already initialized, ignore reinit!\n");
     }
-    capi_oslib_stack->cm_ctrl_tasklet = tasklet_control;
+    capi_oslib_stack->cm_ctrl_tasklet = (void *)tasklet_control;
     DEB_INFO("capioslib: cm_ctrl_tasklet with %p initialized\n", tasklet_control);
 }
 EXPORT_SYMBOL(capi_oslib_init_tasklet_control);
@@ -322,6 +334,8 @@ void EnterCritical (void) {
     /*--- printk("[EnterCritical]"); ---*/
     if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
 	    disable_irq (capi_oslib_init_params->irq_num);
+
+
     /*--- printk("1"); ---*/
     if(p_delic_tasklet)
         tasklet_disable (p_delic_tasklet);
@@ -337,7 +351,7 @@ EXPORT_SYMBOL(EnterCritical);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void _EnterCritical (char *File, int Line) {
+void _EnterCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
     EnterCritical();
 }
 EXPORT_SYMBOL(_EnterCritical);
@@ -348,6 +362,7 @@ void LeaveCritical (void) {
 
     /*--- printk("[LeaveCritical]"); ---*/
 	atomic_dec (&capi_oslib_crit_level);
+	BUG_ON( atomic_read(&capi_oslib_crit_level) < 0 );
     /*--- printk("1"); ---*/
     if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
 	    enable_irq (capi_oslib_init_params->irq_num);
@@ -363,7 +378,7 @@ EXPORT_SYMBOL(LeaveCritical);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void _LeaveCritical (char *File, int Line) {
+void _LeaveCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
     LeaveCritical();
 }
 EXPORT_SYMBOL(_LeaveCritical);

@@ -1,4 +1,6 @@
 /*
+ * arch/ppc/platforms/mvme5100.c
+ *
  * Board setup routines for the Motorola MVME5100.
  *
  * Author: Matt Porter <mporter@mvista.com>
@@ -9,6 +11,7 @@
  * or implied.
  */
 
+#include <linux/config.h>
 #include <linux/stddef.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -17,6 +20,7 @@
 #include <linux/initrd.h>
 #include <linux/console.h>
 #include <linux/delay.h>
+#include <linux/irq.h>
 #include <linux/ide.h>
 #include <linux/seq_file.h>
 #include <linux/kdev_t.h>
@@ -220,7 +224,11 @@ mvme5100_init_IRQ(void)
 	openpic_hookup_cascade(NUM_8259_INTERRUPTS, "82c59 cascade",
 			&i8259_irq);
 
-	i8259_init(0, 0);
+	/* Map i8259 interrupts. */
+	for (i = 0; i < NUM_8259_INTERRUPTS; i++)
+		irq_desc[i].handler = &i8259_pic;
+
+	i8259_init(0);
 #else
 	openpic_init(0);
 #endif

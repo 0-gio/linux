@@ -1,7 +1,7 @@
 #include <linux/autoconf.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 
 #include "debug.h"
 #include <linux/new_capi.h>
@@ -342,8 +342,8 @@ unsigned char *LOCAL_CAPI_GET_BUFFER(enum _capi_source capi_source, unsigned int
 unsigned int LOCAL_CAPI_PUT_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsigned char *CapiMessage) {
     /*--- unsigned char *Buffer; ---*/
     struct _local_capi_appl *LA;
-    unsigned int len = copy_word_from_le_unaligned(CapiMessage);
 #if defined(OSLIB_DEBUG)
+    unsigned int len = copy_word_from_le_unaligned(CapiMessage);
     CapiTrace(CapiMessage, printk);
 #endif/*--- #if defined(OSLIB_DEBUG) ---*/
 
@@ -459,8 +459,8 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source, unsigned int 
         return ERR_QueueEmpty;
 
     {
-        unsigned int len = copy_word_from_le_unaligned(*pCapiMessage);
 #if defined(OSLIB_DEBUG)
+        unsigned int len = copy_word_from_le_unaligned(*pCapiMessage);
         CapiTrace(*pCapiMessage, printk);
 #endif/*--- #if defined(OSLIB_DEBUG) ---*/
     }

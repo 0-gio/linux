@@ -21,14 +21,13 @@
  * In dieser Datei werden die moeglichen Blinkmodi definiert bzw. erzeugt.                  *
 \*------------------------------------------------------------------------------------------*/
 
+#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/timer.h>
-#include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/avm_led.h>
 #include <linux/avm_profile.h>
-#include <linux/avm_debug.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 #include <linux/kallsyms.h>
 #endif
@@ -62,16 +61,7 @@ int avm_led_profile_init(unsigned int table_index, struct _avm_virt_led *V) {
             return 4;
         case 4: /* display ASCII*/
             printk("[avm_led] profile_init: display ASCII\n");
-            return 5;
-        case 5: /* on (wraparround-mode) */
-            printk("[avm_led] profile_init: enable (wraparround-mode)\n");
-            return 6;
-        case 6: /* on skb trace */
-            printk("[avm_led] profile_init: enable skb trace\n");
-            return 7;
-        case 7: /* on skb trace (wraparround-mode) */
-            printk("[avm_led] profile_init: enable skb trace (wraparround-mode)\n");
-            return 8;
+            return 4;
         default:
             printk("[avm_led] profile_init: other %u\n", table_index);
             return 33;
@@ -157,9 +147,9 @@ char *avm_profile_data_long_names[] = {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avm_led_profile_action(int handle, unsigned int param1, unsigned int param2) {
-    /*--- extern struct _avm_profile_data **avm_simple_profiling_enable(unsigned int on, unsigned int *count, unsigned long *timediff); ---*/
-    unsigned int len, i, ii = 0;
+    unsigned int len, i;
     unsigned long timediff;
+    struct _avm_profile_data *data;
     static unsigned char Buffer[512], Symbols[256];
     static struct file *fp;
     mm_segment_t  oldfs;  
@@ -169,7 +159,7 @@ void avm_led_profile_action(int handle, unsigned int param1, unsigned int param2
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     void open_output_file(char *name) {
-        fp = filp_open(name, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        fp = filp_open(name, O_WRONLY | O_CREAT, 0666);
         if(IS_ERR(fp)) {
             printk(KERN_ERR "[avm_led] Failed: Could not open \"/var/profile.log\"\n");
             return;
@@ -196,18 +186,15 @@ void avm_led_profile_action(int handle, unsigned int param1, unsigned int param2
         default:
             break;
         case 1: /* disable */
-            avm_simple_profiling_enable(0, &len, &timediff);
+            data = avm_simple_profiling_enable(0, &len, &timediff);
             printk("[avm_led] profile_action: disable, %u entries recorded (output: 2: CSV, 3: ASCII)\n", len);
             return;
         case 2: /* enable */
-        case 6: /* enable wraparound */
-        case 7: /* enable skb trace */
-        case 8: /* enable skb trace wraparound */
-            avm_simple_profiling_enable(handle, &len, NULL);
+            data = avm_simple_profiling_enable(1, &len, NULL);
             printk("[avm_led] profile_action: enable\n");
             return;
         case 3: /* write CSV file */
-            avm_simple_profiling_enable(0, &len, &timediff);
+            data = avm_simple_profiling_enable(0, &len, &timediff);
             printk("[avm_led] profile_action: %u entries recorded, write CSV file\n", len);
             open_output_file("/var/profile.csv");
             sprintf(Buffer, "# measure time %lu msec\n", (timediff * 1000) / HZ);
@@ -215,136 +202,60 @@ void avm_led_profile_action(int handle, unsigned int param1, unsigned int param2
             goto write_file;
             return;
         case 4: /* write ASCII file */
-            avm_simple_profiling_enable(0, &len, &timediff);
+            data = avm_simple_profiling_enable(0, &len, &timediff);
             printk("[avm_led] profile_action: %u entries recorded, write ASCII file\n", len);
             open_output_file("/var/profile.txt");
             sprintf(Buffer, "# measure time %lu msec\n", (timediff * 1000) / HZ);
             p = &Buffer[strlen(Buffer)];
 write_file:
-
-            /*------------------------------------------------------------------------------*\
-            \*------------------------------------------------------------------------------*/
             for(i = 0 ; i < len ; i++) {
-                unsigned int _addr;
                 unsigned int len;
-                char *_text;
-                char *description = "";
-                struct _avm_profile_data *data;
-
-                data = avm_simple_profiling_by_idx(i);
-                if(data == NULL) {
-                    break;
-                }
-                /*--------------------------------------------------------------------------*\
-                \*------------------------------------------------------------------------------*/
-                if((data->type < avm_profile_data_type_free) || (data->type > avm_profile_data_type_func_end)) {
-                    printk("[profiling:%d] internal error data type %d unknown\n", i, data->type);
-                    continue;
-                }
-
-                /*--------------------------------------------------------------------------*\
-                \*------------------------------------------------------------------------------*/
-                /*--- if((data->curr < (struct task_struct *)0x94000000) || (data->curr > (struct task_struct *)0x96000000)) { ---*/
-                    /*--- if((data->curr < (struct task_struct *)0xC0000000) || (data->curr > (struct task_struct *)0xE0000000)) { ---*/
-                        /*--- printk("[profiling:%d %s] invallid current pointer 0x%x\n", i, ---*/ 
-                                /*--- avm_profile_data_short_names[data->type], ---*/ 
-                                /*--- (void *)data->curr); ---*/
-                        /*--- continue; ---*/
-                    /*--- } ---*/
-                /*--- } ---*/
-
-                /*--------------------------------------------------------------------------*\
-                \*------------------------------------------------------------------------------*/
-                /*--- if((data->addr < 0x94000000) || (data->addr > 0x96000000)) { ---*/
-                    /*--- printk("[profiling:%d %s] invallid addr pointer 0x%x\n", i, ---*/ 
-                            /*--- avm_profile_data_short_names[data->type], ---*/ 
-                            /*--- data->addr); ---*/
-                    /*--- continue; ---*/
-                /*--- } ---*/
-
-                /*--------------------------------------------------------------------------*\
-                \*------------------------------------------------------------------------------*/
-                switch(data->type) {
+                char *description;
+                switch(data[i].type) {
                     case avm_profile_data_type_free:
                     case avm_profile_data_type_unknown:
                     default:
-                        /*--- printk("x"); ---*/
+                        printk("x");
                         break;
                     case avm_profile_data_type_code_address_info:
-                        __sprint_symbol(Symbols, data->addr);
+                        __sprint_symbol(Symbols, data[i].addr);
                         switch(handle) {
                             case 3:
-                                sprintf(p, "0x%08X;0x%08X;0x%08X;CODE;0x%08x;%s;%.*s;%u\n", 
-                                        data->time, 
-                                        data->total_access, 
-                                        data->total_activate,
-                                        data->addr, Symbols, TASK_COMM_LEN, 
-                                        data->curr->comm, 
-                                        data->id);
+                                sprintf(p, "0x%08X;0x%08X;0x%08X;CODE;0x%08x;%s;%.*s;%u\n", data[i].time, 
+                                        data[i].total_access, data[i].total_activate,
+                                        data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, data[i].id);
                                 printk("c");
                                 break;
                             case 4:
-                                sprintf(p, "0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->time, 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, 
-                                        data->id);
+                                sprintf(p, "0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", data[i].time, data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, data[i].id);
                                 printk("c");
                                 break;
                             case 5:
-                                printk("0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->time, 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, 
-                                        data->id);
+                                printk("0x%08X: CODE 0x%08x %s (%.*s interrupted by irq %u)\n", data[i].time, data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, data[i].id);
                                 break;
                         }
                         break;
                     case avm_profile_data_type_data_address_info:
-                        __sprint_symbol(Symbols, data->addr);
+                        __sprint_symbol(Symbols, data[i].addr);
                         switch(handle) {
                             case 3:
-                                sprintf(p, "0x%08X;0x%08X;0x%08X;DATA;0x%08x;%s;%.*s;%u\n", 
-                                        data->total_access, 
-                                        data->total_activate, 
-                                        data->time, 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, 
-                                        data->id);
+                                sprintf(p, "0x%08X;0x%08X;0x%08X;DATA;0x%08x;%s;%.*s;%u\n", data[i].total_access, data[i].total_activate, data[i].time, data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, data[i].id);
                                 printk("d");
                                 break;
                             case 4:
-                                sprintf(p, "0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->time, 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, 
-                                        data->id);
+                                sprintf(p, "0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", data[i].time, data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, data[i].id);
                                 printk("d");
                                 break;
                             case 5:
-                                printk("0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", 
-                                        data->time, 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, 
-                                        data->id);
+                                printk("0x%08X: DATA 0x%08x %s (%.*s interrupted by irq %u)\n", data[i].time, data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, data[i].id);
                                 break;
                         }
                         break;
                     case avm_profile_data_type_trace_skb:
                         printk("s");
-                        goto print_work_trace;
+                        break;
                     case avm_profile_data_type_text:
-                        /*--- printk("t"); ---*/
+                        printk("t");
                         break;
                     case avm_profile_data_type_hw_irq_begin:
                     case avm_profile_data_type_hw_irq_end:
@@ -380,41 +291,19 @@ write_file:
                         goto print_work_trace;
 
 print_work_trace:
-                        __sprint_symbol(Symbols, data->addr);
+                        __sprint_symbol(Symbols, data[i].addr);
                         switch(handle) {
                             case 3:
-                                sprintf(p, "0x%08X;0x%08X;0x%08X;%s;0x%08x;%s;%.*s;%u;\n", 
-                                        data->time, 
-                                        data->total_access, 
-                                        data->total_activate, 
-                                        avm_profile_data_short_names[data->type], 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, 
-                                        data->id);
+                                sprintf(p, "0x%08X;0x%08X;0x%08X;%s;0x%08x;%s;%.*s;%u;\n", data[i].time, data[i].total_access, data[i].total_activate, 
+                                        avm_profile_data_short_names[data[i].type], data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, data[i].id);
                                 printk("d");
                                 break;
                             case 4:
-                                sprintf(p, "0x%08X:%s 0x%08x %s (%.*s %s %u);\n", 
-                                        data->time, 
-                                        avm_profile_data_short_names[data->type], 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, description, 
-                                        data->id);
+                                sprintf(p, "0x%08X:%s 0x%08x %s (%.*s %s %u);\n", data[i].time, avm_profile_data_short_names[data[i].type], data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, description, data[i].id);
                                 printk("d");
                                 break;
                             case 5:
-                                printk("0x%08X: %s 0x%08x %s (%.*s %s %u)\n", 
-                                        data->time, 
-                                        avm_profile_data_long_names[data->type], 
-                                        data->addr, 
-                                        Symbols, 
-                                        TASK_COMM_LEN, 
-                                        data->curr->comm, description, 
-                                        data->id);
+                                printk("0x%08X: %s 0x%08x %s (%.*s %s %u)\n", data[i].time, avm_profile_data_long_names[data[i].type], data[i].addr, Symbols, TASK_COMM_LEN, data[i].curr->comm, description, data[i].id);
                                 break;
                         }
                 }
@@ -434,7 +323,7 @@ print_work_trace:
             }
             if(handle != 5) {
                 close_output_file();
-                printk("\n[avm_led] file closed\n");
+                printk("[avm_led] file closed\n");
             }
             return;
     }
@@ -446,39 +335,3 @@ print_work_trace:
 void avm_led_profile_sync(int virt_led_handle) {
     return;
 }
-
-#if defined(CONFIG_AVM_DEBUG) || defined(CONFIG_AVM_DEBUG_MODULE)
-static void *profiler_DbgHandle;
-#define SKIP_SPACE(a)    while(*(a) && (*(a) == ' ' || *(a) == '\t')) (a)++ 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void cmdlineparse(char *cmdline, void *dummy) {
-    char *p = cmdline; 
-    unsigned int  val;
-    SKIP_SPACE(p);
-    if(*p) {
-        sscanf(p, "%x", &val);
-        avm_led_profile_action(val+1, 0, 0);
-    } else {
-        printk(KERN_ERR"0-disable,1-enable,2 write csv,3-write ascii,4-display ascii,5-enable+wraparound,6-enable skb,7-skb+wraparound\n");
-    }
-}
-/*--------------------------------------------------------------------------------*\
- * Das Led-Modul ist komplett ausgelagert worden, so ist es nun notwendig
- * den Profiler ebenfalls anders anzusteuern:
- * echo profiler <val> >/dev/debug
-\*--------------------------------------------------------------------------------*/
-void __init avm_profiler_init(void) {
-    profiler_DbgHandle = avm_DebugCallRegister("profiler", cmdlineparse, NULL);
-}
-#if defined(CONFIG_AVM_DEBUG_MODULE) && (CONFIG_AVM_DEBUG_MODULE == 1)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void avm_profiler_exit(void) {
-    if(profiler_DbgHandle) {
-        avm_DebugCallUnRegister(profiler_DbgHandle);
-        profiler_DbgHandle = NULL;
-    }
-}
-#endif/*--- #if defined(CONFIG_AVM_DEBUG_MODULE) && (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) || defined(CONFIG_AVM_DEBUG_MODULE) ---*/

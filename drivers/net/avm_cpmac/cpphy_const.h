@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -82,6 +82,7 @@
 #define CPPHY_VIRT_TO_PHYS(addr) CPHYSADDR((addr))
 #define CPPHY_PHYS_TO_VIRT_NO_CACHE(addr) KSEG1ADDR((addr))
 #define CPPHY_PHYS_TO_VIRT_CACHE(addr) KSEG0ADDR((addr))
+#define CPPHY_VIRT_TO_VIRT_NO_CACHE(addr) CPPHY_PHYS_TO_VIRT_NO_CACHE(CPPHY_VIRT_TO_PHYS((addr)))
 #endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 
 #endif

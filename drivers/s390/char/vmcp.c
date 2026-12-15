@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2004,2005 IBM Corporation
- * Interface implementation for communication with the z/VM control program
+ * Interface implementation for communication with the v/VM control program
  * Author(s): Christian Borntraeger <cborntra@de.ibm.com>
  *
  *
@@ -103,10 +103,8 @@ vmcp_write(struct file *file, const char __user * buff, size_t count,
 	}
 	cmd[count] = '\0';
 	session = (struct vmcp_session *)file->private_data;
-	if (down_interruptible(&session->mutex)) {
-		kfree(cmd);
+	if (down_interruptible(&session->mutex))
 		return -ERESTARTSYS;
-	}
 	if (!session->response)
 		session->response = (char *)__get_free_pages(GFP_KERNEL
 						| __GFP_REPEAT 	| GFP_DMA,

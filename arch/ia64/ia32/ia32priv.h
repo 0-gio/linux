@@ -1,6 +1,7 @@
 #ifndef _ASM_IA64_IA32_PRIV_H
 #define _ASM_IA64_IA32_PRIV_H
 
+#include <linux/config.h>
 
 #include <asm/ia32.h>
 
@@ -28,9 +29,9 @@
 struct partial_page {
 	struct partial_page	*next; /* linked list, sorted by address */
 	struct rb_node		pp_rb;
-	/* 64K is the largest "normal" page supported by ia64 ABI. So 4K*64
+	/* 64K is the largest "normal" page supported by ia64 ABI. So 4K*32
 	 * should suffice.*/
-	unsigned long		bitmap;
+	unsigned int		bitmap;
 	unsigned int		base;
 };
 
@@ -304,14 +305,8 @@ struct old_linux32_dirent {
 #define ELF_DATA	ELFDATA2LSB
 #define ELF_ARCH	EM_386
 
-#ifdef CONFIG_PAX_RANDUSTACK
-#define __IA32_DELTA_STACK	(current->mm->delta_stack)
-#else
-#define __IA32_DELTA_STACK	0UL
-#endif
-
-#define IA32_STACK_TOP		(IA32_PAGE_OFFSET - __IA32_DELTA_STACK)
-
+#define IA32_PAGE_OFFSET	0xc0000000
+#define IA32_STACK_TOP		IA32_PAGE_OFFSET
 #define IA32_GATE_OFFSET	IA32_PAGE_OFFSET
 #define IA32_GATE_END		IA32_PAGE_OFFSET + PAGE_SIZE
 

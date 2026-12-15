@@ -1,6 +1,7 @@
 #ifndef _ASM_X86_64_IA32_H
 #define _ASM_X86_64_IA32_H
 
+#include <linux/config.h>
 
 #ifdef CONFIG_IA32_EMULATION
 
@@ -156,13 +157,7 @@ struct ustat32 {
 	char			f_fpack[6];
 };
 
-#ifdef CONFIG_PAX_RANDUSTACK
-#define IA32_DELTA_STACK (current->mm->delta_stack)
-#else
-#define IA32_DELTA_STACK 0UL
-#endif
-
-#define IA32_STACK_TOP (IA32_PAGE_OFFSET - IA32_DELTA_STACK)
+#define IA32_STACK_TOP IA32_PAGE_OFFSET
 
 #ifdef __KERNEL__
 struct user_desc;
@@ -170,13 +165,6 @@ struct siginfo_t;
 int do_get_thread_area(struct thread_struct *t, struct user_desc __user *info);
 int do_set_thread_area(struct thread_struct *t, struct user_desc __user *info);
 int ia32_child_tls(struct task_struct *p, struct pt_regs *childregs);
-
-struct linux_binprm;
-extern int ia32_setup_arg_pages(struct linux_binprm *bprm,
-				unsigned long stack_top, int exec_stack);
-struct mm_struct;
-extern void ia32_pick_mmap_layout(struct mm_struct *mm);
-
 #endif
 
 #endif /* !CONFIG_IA32_SUPPORT */

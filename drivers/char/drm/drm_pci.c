@@ -37,7 +37,6 @@
  */
 
 #include <linux/pci.h>
-#include <linux/dma-mapping.h>
 #include "drmP.h"
 
 /**********************************************************************/
@@ -47,15 +46,11 @@
 /**
  * \brief Allocate a PCI consistent memory block, for DMA.
  */
-drm_dma_handle_t *drm_pci_alloc(drm_device_t * dev, size_t size, size_t align,
-				dma_addr_t maxaddr)
+void *drm_pci_alloc(drm_device_t * dev, size_t size, size_t align,
+		    dma_addr_t maxaddr, dma_addr_t * busaddr)
 {
-	drm_dma_handle_t *dmah;
-#if 1
-	unsigned long addr;
-	size_t sz;
-#endif
-#ifdef DRM_DEBUG_MEMORY
+	void *address;
+#if DRM_DEBUG_MEMORY
 	int area = DRM_MEM_DMA;
 
 	spin_lock(&drm_mem_lock);
@@ -79,19 +74,13 @@ drm_dma_handle_t *drm_pci_alloc(drm_device_t * dev, size_t size, size_t align,
 		return NULL;
 	}
 
-	dmah = kmalloc(sizeof(drm_dma_handle_t), GFP_KERNEL);
-	if (!dmah)
-		return NULL;
+	address = pci_alloc_consistent(dev->pdev, size, busaddr);
 
-	dmah->size = size;
-	dmah->vaddr = dma_alloc_coherent(&dev->pdev->dev, size, &dmah->busaddr, GFP_KERNEL | __GFP_COMP);
-
-#ifdef DRM_DEBUG_MEMORY
-	if (dmah->vaddr == NULL) {
+#if DRM_DEBUG_MEMORY
+	if (address == NULL) {
 		spin_lock(&drm_mem_lock);
 		++drm_mem_stats[area].fail_count;
 		spin_unlock(&drm_mem_lock);
-		kfree(dmah);
 		return NULL;
 	}
 
@@ -101,59 +90,37 @@ drm_dma_handle_t *drm_pci_alloc(drm_device_t * dev, size_t size, size_t align,
 	drm_ram_used += size;
 	spin_unlock(&drm_mem_lock);
 #else
-	if (dmah->vaddr == NULL) {
-		kfree(dmah);
+	if (address == NULL)
 		return NULL;
-	}
 #endif
 
-	memset(dmah->vaddr, 0, size);
+	memset(address, 0, size);
 
-	/* XXX - Is virt_to_page() legal for consistent mem? */
-	/* Reserve */
-	for (addr = (unsigned long)dmah->vaddr, sz = size;
-	     sz > 0; addr += PAGE_SIZE, sz -= PAGE_SIZE) {
-		SetPageReserved(virt_to_page(addr));
-	}
-
-	return dmah;
+	return address;
 }
-
 EXPORT_SYMBOL(drm_pci_alloc);
 
 /**
- * \brief Free a PCI consistent memory block without freeing its descriptor.
- *
- * This function is for internal use in the Linux-specific DRM core code.
+ * \brief Free a PCI consistent memory block.
  */
-void __drm_pci_free(drm_device_t * dev, drm_dma_handle_t * dmah)
+void
+drm_pci_free(drm_device_t * dev, size_t size, void *vaddr, dma_addr_t busaddr)
 {
-#if 1
-	unsigned long addr;
-	size_t sz;
-#endif
-#ifdef DRM_DEBUG_MEMORY
+#if DRM_DEBUG_MEMORY
 	int area = DRM_MEM_DMA;
 	int alloc_count;
 	int free_count;
 #endif
 
-	if (!dmah->vaddr) {
-#ifdef DRM_DEBUG_MEMORY
+	if (!vaddr) {
+#if DRM_DEBUG_MEMORY
 		DRM_MEM_ERROR(area, "Attempt to free address 0\n");
 #endif
 	} else {
-		/* XXX - Is virt_to_page() legal for consistent mem? */
-		/* Unreserve */
-		for (addr = (unsigned long)dmah->vaddr, sz = dmah->size;
-		     sz > 0; addr += PAGE_SIZE, sz -= PAGE_SIZE) {
-			ClearPageReserved(virt_to_page(addr));
-		}
-		dma_free_coherent(&dev->pdev->dev, dmah->size, dmah->vaddr,
-				  dmah->busaddr);
+		pci_free_consistent(dev->pdev, size, vaddr, busaddr);
 	}
 
-#ifdef DRM_DEBUG_MEMORY
+#if DRM_DEBUG_MEMORY
 	spin_lock(&drm_mem_lock);
 	free_count = ++drm_mem_stats[area].free_count;
 	alloc_count = drm_mem_stats[area].succeed_count;
@@ -168,16 +135,6 @@ void __drm_pci_free(drm_device_t * dev, drm_dma_handle_t * dmah)
 #endif
 
 }
-
-/**
- * \brief Free a PCI consistent memory block
- */
-void drm_pci_free(drm_device_t * dev, drm_dma_handle_t * dmah)
-{
-	__drm_pci_free(dev, dmah);
-	kfree(dmah);
-}
-
 EXPORT_SYMBOL(drm_pci_free);
 
 /*@}*/

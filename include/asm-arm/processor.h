@@ -49,12 +49,6 @@ struct thread_struct {
 
 #define INIT_THREAD  {	}
 
-#ifdef CONFIG_MMU
-#define nommu_start_thread(regs) do { } while (0)
-#else
-#define nommu_start_thread(regs) regs->ARM_r10 = current->mm->start_data
-#endif
-
 #define start_thread(regs,pc,sp)					\
 ({									\
 	unsigned long *stack = (unsigned long *)sp;			\
@@ -71,7 +65,6 @@ struct thread_struct {
 	regs->ARM_r2 = stack[2];	/* r2 (envp) */			\
 	regs->ARM_r1 = stack[1];	/* r1 (argv) */			\
 	regs->ARM_r0 = stack[0];	/* r0 (argc) */			\
-	nommu_start_thread(regs);					\
 })
 
 /* Forward declaration, a strange C thing */
@@ -92,18 +85,22 @@ unsigned long get_wchan(struct task_struct *p);
  */
 extern int kernel_thread(int (*fn)(void *), void *arg, unsigned long flags);
 
-#define task_pt_regs(p) \
-	((struct pt_regs *)(THREAD_START_SP + task_stack_page(p)) - 1)
-
-#define KSTK_EIP(tsk)	task_pt_regs(tsk)->ARM_pc
-#define KSTK_ESP(tsk)	task_pt_regs(tsk)->ARM_sp
+#define KSTK_REGS(tsk)	(((struct pt_regs *)(THREAD_START_SP + (unsigned long)(tsk)->thread_info)) - 1)
+#define KSTK_EIP(tsk)	KSTK_REGS(tsk)->ARM_pc
+#define KSTK_ESP(tsk)	KSTK_REGS(tsk)->ARM_sp
 
 /*
  * Prefetching support - only ARMv5.
  */
 #if __LINUX_ARM_ARCH__ >= 5
-
 #define ARCH_HAS_PREFETCH
+
+#if CONFIG_DEBUG_KERNEL     /*--- hschillert der GDB mag pld nicht ---*/
+#define prefetch(ptr)				\
+	({					\
+		__asm__ __volatile__( "nop" );  			\
+	})
+#else /*--- #if CONFIG_DEBUG_KERNEL ---*/
 #define prefetch(ptr)				\
 	({					\
 		__asm__ __volatile__(		\
@@ -112,13 +109,13 @@ extern int kernel_thread(int (*fn)(void *), void *arg, unsigned long flags);
 		: "o" (*(char *)(ptr))		\
 		: "cc");			\
 	})
+#endif /*--- #else ---*/ /*--- #if CONFIG_DEBUG_KERNEL ---*/
 
 #define ARCH_HAS_PREFETCHW
 #define prefetchw(ptr)	prefetch(ptr)
 
 #define ARCH_HAS_SPINLOCK_PREFETCH
 #define spin_lock_prefetch(x) do { } while (0)
-
 #endif
 
 #endif

@@ -7,12 +7,10 @@
  * 30 May 2002:	Cleanup, Robert M. Love <rml@tech9.net>
  */ 
 
-#include <linux/capability.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/security.h>
 #include <linux/syscalls.h>
-#include <linux/grsecurity.h>
 #include <asm/uaccess.h>
 
 unsigned securebits = SECUREBITS_DEFAULT; /* systemwide security settings */
@@ -47,7 +45,7 @@ asmlinkage long sys_capget(cap_user_header_t header, cap_user_data_t dataptr)
      int ret = 0;
      pid_t pid;
      __u32 version;
-     struct task_struct *target;
+     task_t *target;
      struct __user_cap_data_struct data;
 
      if (get_user(version, &header->version))
@@ -97,7 +95,7 @@ static inline int cap_set_pg(int pgrp, kernel_cap_t *effective,
 			      kernel_cap_t *inheritable,
 			      kernel_cap_t *permitted)
 {
-	struct task_struct *g, *target;
+	task_t *g, *target;
 	int ret = -EPERM;
 	int found = 0;
 
@@ -129,12 +127,12 @@ static inline int cap_set_all(kernel_cap_t *effective,
 			       kernel_cap_t *inheritable,
 			       kernel_cap_t *permitted)
 {
-     struct task_struct *g, *target;
+     task_t *g, *target;
      int ret = -EPERM;
      int found = 0;
 
      do_each_thread(g, target) {
-             if (target == current || is_init(target))
+             if (target == current || target->pid == 1)
                      continue;
              found = 1;
 	     if (security_capset_check(target, effective, inheritable,
@@ -173,7 +171,7 @@ asmlinkage long sys_capset(cap_user_header_t header, const cap_user_data_t data)
 {
      kernel_cap_t inheritable, permitted, effective;
      __u32 version;
-     struct task_struct *target;
+     task_t *target;
      int ret;
      pid_t pid;
 
@@ -234,31 +232,3 @@ out:
 
      return ret;
 }
-
-extern int gr_task_is_capable(struct task_struct *task, const int cap);
-extern int gr_is_capable_nolog(const int cap);
-
-int __capable(struct task_struct *t, int cap)
-{
-	if ((security_capable(t, cap) == 0) && gr_task_is_capable(t, cap)) {
-		t->flags |= PF_SUPERPRIV;
-		return 1;
-	}
-	return 0;
-}
-int capable_nolog(int cap)
-{
-	if ((security_capable(current, cap) == 0) && gr_is_capable_nolog(cap)) {
-		current->flags |= PF_SUPERPRIV;
-		return 1;
-	}
-	return 0;
-}
-EXPORT_SYMBOL(__capable);
-
-int capable(int cap)
-{
-	return __capable(current, cap);
-}
-EXPORT_SYMBOL(capable);
-EXPORT_SYMBOL(capable_nolog);

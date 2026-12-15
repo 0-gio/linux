@@ -9,17 +9,17 @@
 #define _LINUX_IOPORT_H
 
 #include <linux/compiler.h>
-#include <linux/types.h>
 /*
  * Resources are tree-like, allowing
  * nesting etc..
  */
 struct resource {
-	resource_size_t start;
-	resource_size_t end;
 	const char *name;
+	unsigned long start, end;
 	unsigned long flags;
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI)
     int (*alloc)(resource_size_t, resource_size_t, unsigned long);
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_ARCH_DAVINCI) ---*/
 	struct resource *parent, *sibling, *child;
 };
 
@@ -56,7 +56,6 @@ struct resource_list {
 #define IORESOURCE_IRQ_LOWEDGE		(1<<1)
 #define IORESOURCE_IRQ_HIGHLEVEL	(1<<2)
 #define IORESOURCE_IRQ_LOWLEVEL		(1<<3)
-#define IORESOURCE_IRQ_SHAREABLE	(1<<4)
 
 /* ISA PnP DMA specific bits (IORESOURCE_BITS) */
 #define IORESOURCE_DMA_TYPE_MASK	(3<<0)
@@ -103,50 +102,41 @@ extern struct resource nwss_free_packet_queue_resource;
 extern struct resource gpio_resource;
 extern struct resource timer_resource;
 #endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
-#if defined(CONFIG_ARCH_DAVINCI)
+#if defined(CONFIG_ARCH_DAVINCI) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
 extern struct resource gpio_resource;
 extern struct resource timer_resource;
-#endif /*--- #if defined(CONFIG_ARCH_DAVINCI) ---*/
-#ifdef CONFIG_MIPS_FUSIV
-extern struct resource gpio_resource;
-#endif/*--- #ifdef CONFIG_MIPS_FUSIV ---*/
+#endif /*--- #if defined(CONFIG_ARCH_DAVINCI) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
 
 extern int request_resource(struct resource *root, struct resource *new);
 extern struct resource * ____request_resource(struct resource *root, struct resource *new);
 extern int release_resource(struct resource *new);
 extern int insert_resource(struct resource *parent, struct resource *new);
 extern int allocate_resource(struct resource *root, struct resource *new,
-			     resource_size_t size, resource_size_t min,
-			     resource_size_t max, resource_size_t align,
+			     unsigned long size,
+			     unsigned long min, unsigned long max,
+			     unsigned long align,
 			     void (*alignf)(void *, struct resource *,
-					    resource_size_t, resource_size_t),
+					    unsigned long, unsigned long),
 			     void *alignf_data);
-int adjust_resource(struct resource *res, resource_size_t start,
-		    resource_size_t size);
-
-/* get registered SYSTEM_RAM resources in specified area */
-extern int find_next_system_ram(struct resource *res);
+int adjust_resource(struct resource *res, unsigned long start,
+		    unsigned long size);
 
 /* Convenience shorthand with allocation */
 #define request_region(start,n,name)	__request_region(&ioport_resource, (start), (n), (name))
 #define request_mem_region(start,n,name) __request_region(&iomem_resource, (start), (n), (name))
 #define rename_region(region, newname) do { (region)->name = (newname); } while (0)
 
-extern struct resource * __request_region(struct resource *,
-					resource_size_t start,
-					resource_size_t n, const char *name);
+extern struct resource * __request_region(struct resource *, unsigned long start, unsigned long n, const char *name);
 
 /* Compatibility cruft */
 #define release_region(start,n)	__release_region(&ioport_resource, (start), (n))
 #define check_mem_region(start,n)	__check_region(&iomem_resource, (start), (n))
 #define release_mem_region(start,n)	__release_region(&iomem_resource, (start), (n))
 
-extern int __check_region(struct resource *, resource_size_t, resource_size_t);
-extern void __release_region(struct resource *, resource_size_t,
-				resource_size_t);
+extern int __check_region(struct resource *, unsigned long, unsigned long);
+extern void __release_region(struct resource *, unsigned long, unsigned long);
 
-static inline int __deprecated check_region(resource_size_t s,
-						resource_size_t n)
+static inline int __deprecated check_region(unsigned long s, unsigned long n)
 {
 	return __check_region(&ioport_resource, s, n);
 }

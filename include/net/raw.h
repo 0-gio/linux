@@ -18,9 +18,8 @@
 #define _RAW_H
 
 
-#include <net/protocol.h>
-
 extern struct proto raw_prot;
+
 
 extern void 	raw_err(struct sock *, struct sk_buff *, u32 info);
 extern int 	raw_rcv(struct sock *, struct sk_buff *);
@@ -35,14 +34,9 @@ extern rwlock_t raw_v4_lock;
 
 
 extern struct sock *__raw_v4_lookup(struct sock *sk, unsigned short num,
-				    __be32 raddr, __be32 laddr,
+				    unsigned long raddr, unsigned long laddr,
 				    int dif);
 
-extern int raw_v4_input(struct sk_buff *skb, struct iphdr *iph, int hash);
-
-#ifdef CONFIG_PROC_FS
-extern int  raw_proc_init(void);
-extern void raw_proc_exit(void);
-#endif
+extern void raw_v4_input(struct sk_buff *skb, struct iphdr *iph, int hash);
 
 #endif	/* _RAW_H */

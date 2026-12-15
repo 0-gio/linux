@@ -6,7 +6,7 @@
 #include "debug.h"
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
-#include <asm/semaphore.h>
+#include <linux/semaphore.h>
 
 
 #include "capi_pipe.h"
@@ -220,11 +220,13 @@ Capi_Send_To_Pipe_restart:
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int Capi_Create_Pipe(struct capi_pipe *P, char *Name, unsigned char *Buffer, unsigned int BufferLen, int type, unsigned int MaxMessageLen, int Lock) {
+int Capi_Create_Pipe(struct capi_pipe *P, char *Name, unsigned char *Buffer, unsigned int BufferLen, int type __attribute__((unused)), unsigned int MaxMessageLen, int Lock) {
     int len;
     len = strlen(Name);
     P->Name = CA_MALLOC(len + 1);
-    strcpy(P->Name, Name);
+    if(P->Name) {
+        strcpy(P->Name, Name);
+    }
     P->Buffer = Buffer;
     P->BufferLen = BufferLen;
     P->MaxMessageLen = MaxMessageLen;

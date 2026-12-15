@@ -472,7 +472,7 @@ void __init ipic_init(phys_addr_t phys_addr,
 	ipic_write(primary_ipic->regs, IPIC_SEMSR, temp);
 
 	for (i = 0 ; i < NR_IPIC_INTS ; i++) {
-		irq_desc[i+irq_offset].chip = &ipic;
+		irq_desc[i+irq_offset].handler = &ipic;
 		irq_desc[i+irq_offset].status = IRQ_LEVEL;
 	}
 
@@ -601,7 +601,7 @@ void ipic_clear_mcp_status(u32 mask)
 }
 
 /* Return an interrupt vector or -1 if no interrupt is pending. */
-int ipic_get_irq(void)
+int ipic_get_irq(struct pt_regs *regs)
 {
 	int irq;
 

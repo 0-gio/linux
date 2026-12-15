@@ -10,6 +10,7 @@
  */
 #include <stdarg.h>
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/kernel.h>
@@ -25,14 +26,11 @@
 #include <linux/interrupt.h>
 #include <linux/kallsyms.h>
 #include <linux/init.h>
-#include <linux/cpu.h>
-#include <linux/elfcore.h>
-#include <linux/pm.h>
 
+#include <asm/system.h>
+#include <asm/io.h>
 #include <asm/leds.h>
 #include <asm/processor.h>
-#include <asm/system.h>
-#include <asm/thread_notify.h>
 #include <asm/uaccess.h>
 #include <asm/mach/time.h>
 
@@ -72,36 +70,8 @@ static int __init hlt_setup(char *__unused)
 __setup("nohlt", nohlt_setup);
 __setup("hlt", hlt_setup);
 
-void arm_machine_restart(char mode)
-{
-	/*
-	 * Clean and disable cache, and turn off interrupts
-	 */
-	cpu_proc_fin();
-
-	/*
-	 * Tell the mm system that we are going to reboot -
-	 * we may need it to insert some 1:1 mappings so that
-	 * soft boot works.
-	 */
-	setup_mm_for_reboot(mode);
-
-	/*
-	 * Now call the architecture specific reboot code.
-	 */
-	arch_reset(mode);
-
-	/*
-	 * Whoops - the architecture was unable to reboot.
-	 * Tell the user!
-	 */
-	mdelay(1000);
-	printk("Reboot failed -- System halted\n");
-	while (1);
-}
-
 /*
- * Function pointers to optional machine specific functions
+ * The following aren't currently used.
  */
 void (*pm_idle)(void);
 EXPORT_SYMBOL(pm_idle);
@@ -109,97 +79,19 @@ EXPORT_SYMBOL(pm_idle);
 void (*pm_power_off)(void);
 EXPORT_SYMBOL(pm_power_off);
 
-void (*arm_pm_restart)(char str) = arm_machine_restart;
-EXPORT_SYMBOL_GPL(arm_pm_restart);
-
-
 /*
  * This is our default idle handler.  We need to disable
  * interrupts here to ensure we don't miss a wakeup call.
  */
-static void default_idle(void)
+void default_idle(void)
 {
-	if (hlt_counter)
-		cpu_relax();
-	else {
-		local_irq_disable();
-		if (!need_resched()) {
-			timer_dyn_reprogram();
-			arch_idle();
-		}
-		local_irq_enable();
+	local_irq_disable();
+	if (!need_resched() && !hlt_counter) {
+		timer_dyn_reprogram();
+		arch_idle();
 	}
+	local_irq_enable();
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_CHECK_IDLE)
-#include <linux/check_idle.h>
-
-static struct _check_idle_action {
-    signed start_idle;
-    signed end_idle;
-    unsigned long run_time;
-    unsigned long idle_time;
-    signed last_report;
-    signed schwelle;
-    signed shift;
-    atomic_t idle; /* >0 if we are in idle */
-    void (*report_function)(unsigned long, unsigned long);
-    signed int (*timer_function)(void);
-} idle_action;
-
-void begin_check_idle(void) {
-    signed int time;
-    if(idle_action.report_function == NULL)
-        return;
-    idle_action.start_idle = (*idle_action.timer_function)();
-    time = idle_action.start_idle - idle_action.end_idle;
-    idle_action.run_time += time > 0 ? time : -time;
-    atomic_set(&idle_action.idle, 1);
-}
-
-void end_check_idle(void) {
-    signed int time;
-    if(atomic_read(&idle_action.idle) == 0) {
-        return;
-    }
-    if(idle_action.report_function == NULL)
-        return;
-    idle_action.end_idle = (*idle_action.timer_function)(); 
-    time = idle_action.end_idle - idle_action.start_idle;
-    idle_action.idle_time += time > 0 ? time : -time;
-
-    if(((signed)jiffies - idle_action.last_report) > idle_action.schwelle) {
-        idle_action.last_report = jiffies;
-        if(idle_action.report_function)
-            (*idle_action.report_function)(idle_action.idle_time, idle_action.run_time);
-        if(idle_action.shift == 0) {
-            idle_action.idle_time = 0;
-            idle_action.run_time  = 0;
-        } else {
-            idle_action.idle_time >>= idle_action.shift;
-            idle_action.run_time  >>= idle_action.shift;
-        }
-    }
-    atomic_set(&idle_action.idle, 0);
-}
-
-void init_check_idle(int shift, int schwelle, void (*report_function)(unsigned long, unsigned long), signed int (*timer_function)(void)) {
-    if(report_function && timer_function) {
-        idle_action.shift           = shift;
-        idle_action.schwelle        = schwelle;
-        idle_action.idle_time       = 0;
-        idle_action.run_time        = 0;
-        idle_action.timer_function  = timer_function;
-        idle_action.report_function = report_function;
-        idle_action.end_idle        = (*idle_action.timer_function)();
-        idle_action.last_report     = jiffies;
-        return;
-    }
-    idle_action.report_function = NULL;
-}
-#endif /*--- #if CONFIG_CHECK_IDLE ---*/
 
 /*
  * The idle thread.  We try to conserve power, while trying to keep
@@ -213,27 +105,15 @@ void cpu_idle(void)
 	/* endless idle loop with no priority at all */
 	while (1) {
 		void (*idle)(void) = pm_idle;
-
-#ifdef CONFIG_HOTPLUG_CPU
-		if (cpu_is_offline(smp_processor_id())) {
-			leds_event(led_idle_start);
-			cpu_die();
-		}
-#endif
-
 		if (!idle)
 			idle = default_idle;
-		leds_event(led_idle_start);
-		while (!need_resched()) {
-#if defined(CONFIG_CHECK_IDLE)
-            begin_check_idle();
-#endif /*--- #if CONFIG_CHECK_IDLE ---*/
-			idle();
-        }
-		leds_event(led_idle_end);
-		preempt_enable_no_resched();
-		schedule();
 		preempt_disable();
+		leds_event(led_idle_start);
+		while (!need_resched())
+			idle();
+		leds_event(led_idle_end);
+		preempt_enable();
+		schedule();
 	}
 }
 
@@ -258,9 +138,33 @@ void machine_power_off(void)
 		pm_power_off();
 }
 
+
 void machine_restart(char * __unused)
 {
-	arm_pm_restart(reboot_mode);
+	/*
+	 * Clean and disable cache, and turn off interrupts
+	 */
+	cpu_proc_fin();
+
+	/*
+	 * Tell the mm system that we are going to reboot -
+	 * we may need it to insert some 1:1 mappings so that
+	 * soft boot works.
+	 */
+	setup_mm_for_reboot(reboot_mode);
+
+	/*
+	 * Now call the architecture specific reboot code.
+	 */
+	arch_reset(reboot_mode);
+
+	/*
+	 * Whoops - the architecture was unable to reboot.
+	 * Tell the user!
+	 */
+	mdelay(1000);
+	printk("Reboot failed -- System halted\n");
+	while (1);
 }
 
 void __show_regs(struct pt_regs *regs)
@@ -295,26 +199,16 @@ void __show_regs(struct pt_regs *regs)
 		processor_modes[processor_mode(regs)],
 		thumb_mode(regs) ? " (T)" : "",
 		get_fs() == get_ds() ? "kernel" : "user");
-#if CONFIG_CPU_CP15
 	{
-		unsigned int ctrl;
+		unsigned int ctrl, transbase, dac;
 		  __asm__ (
 		"	mrc p15, 0, %0, c1, c0\n"
-		: "=r" (ctrl));
-		printk("Control: %04X\n", ctrl);
+		"	mrc p15, 0, %1, c2, c0\n"
+		"	mrc p15, 0, %2, c3, c0\n"
+		: "=r" (ctrl), "=r" (transbase), "=r" (dac));
+		printk("Control: %04X  Table: %08X  DAC: %08X\n",
+		  	ctrl, transbase, dac);
 	}
-#ifdef CONFIG_CPU_CP15_MMU
-	{
-		unsigned int transbase, dac;
-		  __asm__ (
-		"	mrc p15, 0, %0, c2, c0\n"
-		"	mrc p15, 0, %1, c3, c0\n"
-		: "=r" (transbase), "=r" (dac));
-		printk("Table: %08X  DAC: %08X\n",
-		  	transbase, dac);
-	}
-#endif
-#endif
 }
 
 void show_regs(struct pt_regs * regs)
@@ -357,12 +251,8 @@ void show_fpregs(struct user_fp *regs)
 /*
  * Task structure and kernel stack allocation.
  */
-struct thread_info_list {
-	unsigned long *head;
-	unsigned int nr;
-};
-
-static DEFINE_PER_CPU(struct thread_info_list, thread_info_list) = { NULL, 0 };
+static unsigned long *thread_info_head;
+static unsigned int nr_thread_info;
 
 #define EXTRA_TASK_STRUCT	4
 
@@ -371,15 +261,12 @@ struct thread_info *alloc_thread_info(struct task_struct *task)
 	struct thread_info *thread = NULL;
 
 	if (EXTRA_TASK_STRUCT) {
-		struct thread_info_list *th = &get_cpu_var(thread_info_list);
-		unsigned long *p = th->head;
+		unsigned long *p = thread_info_head;
 
 		if (p) {
-			th->head = (unsigned long *)p[0];
-			th->nr -= 1;
+			thread_info_head = (unsigned long *)p[0];
+			nr_thread_info -= 1;
 		}
-		put_cpu_var(thread_info_list);
-
 		thread = (struct thread_info *)p;
 	}
 
@@ -400,19 +287,13 @@ struct thread_info *alloc_thread_info(struct task_struct *task)
 
 void free_thread_info(struct thread_info *thread)
 {
-	if (EXTRA_TASK_STRUCT) {
-		struct thread_info_list *th = &get_cpu_var(thread_info_list);
-		if (th->nr < EXTRA_TASK_STRUCT) {
-			unsigned long *p = (unsigned long *)thread;
-			p[0] = (unsigned long)th->head;
-			th->head = p;
-			th->nr += 1;
-			put_cpu_var(thread_info_list);
-			return;
-		}
-		put_cpu_var(thread_info_list);
-	}
-	free_pages((unsigned long)thread, THREAD_SIZE_ORDER);
+	if (EXTRA_TASK_STRUCT && nr_thread_info < EXTRA_TASK_STRUCT) {
+		unsigned long *p = (unsigned long *)thread;
+		p[0] = (unsigned long)thread_info_head;
+		thread_info_head = p;
+		nr_thread_info += 1;
+	} else
+		free_pages((unsigned long)thread, THREAD_SIZE_ORDER);
 }
 
 /*
@@ -422,9 +303,13 @@ void exit_thread(void)
 {
 }
 
-ATOMIC_NOTIFIER_HEAD(thread_notify_head);
+static void default_fp_init(union fp_state *fp)
+{
+	memset(fp, 0, sizeof(union fp_state));
+}
 
-EXPORT_SYMBOL_GPL(thread_notify_head);
+void (*fp_init)(union fp_state *) = default_fp_init;
+EXPORT_SYMBOL(fp_init);
 
 void flush_thread(void)
 {
@@ -433,16 +318,23 @@ void flush_thread(void)
 
 	memset(thread->used_cp, 0, sizeof(thread->used_cp));
 	memset(&tsk->thread.debug, 0, sizeof(struct debug_info));
-	memset(&thread->fpstate, 0, sizeof(union fp_state));
-
-	thread_notify(THREAD_NOTIFY_FLUSH, thread);
+#if defined(CONFIG_IWMMXT)
+	iwmmxt_task_release(thread);
+#endif
+	fp_init(&thread->fpstate);
+#if defined(CONFIG_VFP)
+	vfp_flush_thread(&thread->vfpstate);
+#endif
 }
 
 void release_thread(struct task_struct *dead_task)
 {
-	struct thread_info *thread = task_thread_info(dead_task);
-
-	thread_notify(THREAD_NOTIFY_RELEASE, thread);
+#if defined(CONFIG_VFP)
+	vfp_release_thread(&dead_task->thread_info->vfpstate);
+#endif
+#if defined(CONFIG_IWMMXT)
+	iwmmxt_task_release(dead_task->thread_info);
+#endif
 }
 
 asmlinkage void ret_from_fork(void) __asm__("ret_from_fork");
@@ -451,9 +343,10 @@ int
 copy_thread(int nr, unsigned long clone_flags, unsigned long stack_start,
 	    unsigned long stk_sz, struct task_struct *p, struct pt_regs *regs)
 {
-	struct thread_info *thread = task_thread_info(p);
-	struct pt_regs *childregs = task_pt_regs(p);
+	struct thread_info *thread = p->thread_info;
+	struct pt_regs *childregs;
 
+	childregs = ((struct pt_regs *)((unsigned long)thread + THREAD_START_SP)) - 1;
 	*childregs = *regs;
 	childregs->ARM_r0 = 0;
 	childregs->ARM_sp = stack_start;
@@ -555,8 +448,8 @@ unsigned long get_wchan(struct task_struct *p)
 	if (!p || p == current || p->state == TASK_RUNNING)
 		return 0;
 
-	stack_start = (unsigned long)end_of_stack(p);
-	stack_end = (unsigned long)task_stack_page(p) + THREAD_SIZE;
+	stack_start = (unsigned long)(p->thread_info + 1);
+	stack_end = ((unsigned long)p->thread_info) + THREAD_SIZE;
 
 	fp = thread_saved_fp(p);
 	do {
@@ -569,3 +462,4 @@ unsigned long get_wchan(struct task_struct *p)
 	} while (count ++ < 16);
 	return 0;
 }
+EXPORT_SYMBOL(get_wchan);

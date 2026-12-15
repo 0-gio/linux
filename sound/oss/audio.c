@@ -1,5 +1,5 @@
 /*
- * sound/oss/audio.c
+ * sound/audio.c
  *
  * Device file manager for /dev/audio
  */

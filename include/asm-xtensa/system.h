@@ -11,6 +11,7 @@
 #ifndef _XTENSA_SYSTEM_H
 #define _XTENSA_SYSTEM_H
 
+#include <linux/config.h>
 #include <linux/stringify.h>
 
 #include <asm/processor.h>
@@ -55,7 +56,7 @@ static inline int irqs_disabled(void)
 
 #define clear_cpenable() __clear_cpenable()
 
-static inline void __clear_cpenable(void)
+extern __inline__ void __clear_cpenable(void)
 {
 #if XCHAL_HAVE_CP
 	unsigned long i = 0;
@@ -63,7 +64,7 @@ static inline void __clear_cpenable(void)
 #endif
 }
 
-static inline void enable_coprocessor(int i)
+extern __inline__ void enable_coprocessor(int i)
 {
 #if XCHAL_HAVE_CP
 	int cp;
@@ -73,7 +74,7 @@ static inline void enable_coprocessor(int i)
 #endif
 }
 
-static inline void disable_coprocessor(int i)
+extern __inline__ void disable_coprocessor(int i)
 {
 #if XCHAL_HAVE_CP
 	int cp;
@@ -99,6 +100,7 @@ static inline void disable_coprocessor(int i)
 #endif
 
 #define set_mb(var, value)	do { var = value; mb(); } while (0)
+#define set_wmb(var, value)	do { var = value; wmb(); } while (0)
 
 #if !defined (__ASSEMBLY__)
 
@@ -108,6 +110,8 @@ static inline void disable_coprocessor(int i)
 extern void *_switch_to(void *last, void *next);
 
 #endif	/* __ASSEMBLY__ */
+
+#define prepare_to_switch()	do { } while(0)
 
 #define switch_to(prev,next,last)		\
 do {						\
@@ -119,7 +123,7 @@ do {						\
  * cmpxchg
  */
 
-static inline unsigned long
+extern __inline__ unsigned long
 __cmpxchg_u32(volatile int *p, int old, int new)
 {
   __asm__ __volatile__("rsil    a15, "__stringify(LOCKLEVEL)"\n\t"
@@ -169,7 +173,7 @@ __cmpxchg(volatile void *ptr, unsigned long old, unsigned long new, int size)
  * where no register reference will cause an overflow.
  */
 
-static inline unsigned long xchg_u32(volatile int * m, unsigned long val)
+extern __inline__ unsigned long xchg_u32(volatile int * m, unsigned long val)
 {
   unsigned long tmp;
   __asm__ __volatile__("rsil    a15, "__stringify(LOCKLEVEL)"\n\t"
@@ -184,6 +188,20 @@ static inline unsigned long xchg_u32(volatile int * m, unsigned long val)
 }
 
 #define tas(ptr) (xchg((ptr),1))
+
+#if ( __XCC__ == 1 )
+
+/* xt-xcc processes __inline__ differently than xt-gcc and decides to
+ * insert an out-of-line copy of function __xchg.  This presents the
+ * unresolved symbol at link time of __xchg_called_with_bad_pointer,
+ * even though such a function would never be called at run-time.
+ * xt-gcc always inlines __xchg, and optimizes away the undefined
+ * bad_pointer function.
+ */
+
+#define xchg(ptr,x) xchg_u32(ptr,x)
+
+#else  /* assume xt-gcc */
 
 #define xchg(ptr,x) ((__typeof__(*(ptr)))__xchg((unsigned long)(x),(ptr),sizeof(*(ptr))))
 
@@ -205,6 +223,8 @@ __xchg(unsigned long x, volatile void * ptr, int size)
 	__xchg_called_with_bad_pointer();
 	return x;
 }
+
+#endif
 
 extern void set_except_vector(int n, void *addr);
 

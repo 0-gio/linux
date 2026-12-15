@@ -4,7 +4,6 @@
 #ifndef LINUX_NMI_H
 #define LINUX_NMI_H
 
-#include <linux/sched.h>
 #include <asm/irq.h>
 
 /**
@@ -17,7 +16,7 @@
 #ifdef ARCH_HAS_NMI_WATCHDOG
 extern void touch_nmi_watchdog(void);
 #else
-# define touch_nmi_watchdog() touch_softlockup_watchdog()
+# define touch_nmi_watchdog() do { } while(0)
 #endif
 
 #endif

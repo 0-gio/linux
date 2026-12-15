@@ -25,11 +25,13 @@
 /* Guard accelerator accesses with spin_lock_irqsave... */
 #undef MATROXFB_USE_SPINLOCKS
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/mm.h>
+#include <linux/tty.h>
 #include <linux/slab.h>
 #include <linux/delay.h>
 #include <linux/fb.h>
@@ -47,6 +49,8 @@
 #ifdef CONFIG_MTRR
 #include <asm/mtrr.h>
 #endif
+
+#include "../console/fbcon.h"
 
 #if defined(CONFIG_PPC_PMAC)
 #include <asm/prom.h>
@@ -268,6 +272,10 @@ struct matrox_DAC1064_features {
 	u_int8_t	xmiscctrl;
 };
 
+struct matrox_accel_features {
+	int		has_cacheflush;
+};
+
 /* current hardware status */
 struct mavenregs {
 	u_int8_t regs[256];
@@ -346,6 +354,8 @@ struct matrox_bios {
 		unsigned char state, tvout;
 		      } output;
 };
+
+extern struct display fb_display[];
 
 struct matrox_switch;
 struct matroxfb_driver;
@@ -430,6 +440,7 @@ struct matrox_fb_info {
 	struct {
 		struct matrox_pll_features pll;
 		struct matrox_DAC1064_features DAC1064;
+		struct matrox_accel_features accel;
 			      } features;
 	struct {
 		spinlock_t	DAC;
@@ -670,8 +681,6 @@ void matroxfb_unregister_driver(struct matroxfb_driver* drv);
 
 #define M_SEQ_INDEX	0x1FC4
 #define M_SEQ_DATA	0x1FC5
-#define     M_SEQ1		0x01
-#define        M_SEQ1_SCROFF		0x20
 
 #define M_MISC_REG_READ	0x1FCC
 

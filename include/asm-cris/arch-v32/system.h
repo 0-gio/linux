@@ -1,9 +1,10 @@
 #ifndef _ASM_CRIS_ARCH_SYSTEM_H
 #define _ASM_CRIS_ARCH_SYSTEM_H
 
+#include <linux/config.h>
 
 /* Read the CPU version register. */
-static inline unsigned long rdvr(void)
+extern inline unsigned long rdvr(void)
 {
 	unsigned char vr;
 
@@ -14,7 +15,7 @@ static inline unsigned long rdvr(void)
 #define cris_machine_name "crisv32"
 
 /* Read the user-mode stack pointer. */
-static inline unsigned long rdusp(void)
+extern inline unsigned long rdusp(void)
 {
 	unsigned long usp;
 
@@ -23,7 +24,7 @@ static inline unsigned long rdusp(void)
 }
 
 /* Read the current stack pointer. */
-static inline unsigned long rdsp(void)
+extern inline unsigned long rdsp(void)
 {
 	unsigned long sp;
 

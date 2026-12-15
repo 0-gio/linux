@@ -23,18 +23,18 @@
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/time.h>
-#include <linux/ioport.h>
 #include <sound/core.h>
 
-void release_and_free_resource(struct resource *res)
+int snd_task_name(struct task_struct *task, char *name, size_t size)
 {
-	if (res) {
-		release_resource(res);
-		kfree(res);
-	}
-}
+	unsigned int idx;
 
-EXPORT_SYMBOL(release_and_free_resource);
+	snd_assert(task != NULL && name != NULL && size >= 2, return -EINVAL);
+	for (idx = 0; idx < sizeof(task->comm) && idx + 1 < size; idx++)
+		name[idx] = task->comm[idx];
+	name[idx] = '\0';
+	return 0;
+}
 
 #ifdef CONFIG_SND_VERBOSE_PRINTK
 void snd_verbose_printk(const char *file, int line, const char *format, ...)
@@ -53,8 +53,6 @@ void snd_verbose_printk(const char *file, int line, const char *format, ...)
 	vprintk(format, args);
 	va_end(args);
 }
-
-EXPORT_SYMBOL(snd_verbose_printk);
 #endif
 
 #if defined(CONFIG_SND_DEBUG) && defined(CONFIG_SND_VERBOSE_PRINTK)
@@ -75,6 +73,4 @@ void snd_verbose_printd(const char *file, int line, const char *format, ...)
 	va_end(args);
 
 }
-
-EXPORT_SYMBOL(snd_verbose_printd);
 #endif

@@ -34,7 +34,7 @@ static int smb_rename(struct inode *, struct dentry *,
 static int smb_make_node(struct inode *,struct dentry *,int,dev_t);
 static int smb_link(struct dentry *, struct inode *, struct dentry *);
 
-const struct file_operations smb_dir_operations =
+struct file_operations smb_dir_operations =
 {
 	.read		= generic_read_dir,
 	.readdir	= smb_readdir,
@@ -209,8 +209,6 @@ init_cache:
 	ctl.valid  = 1;
 read_really:
 	result = server->ops->readdir(filp, dirent, filldir, &ctl);
-	if (result == -ERESTARTSYS && page)
-		ClearPageUptodate(page);
 	if (ctl.idx == -1)
 		goto invalid_cache;	/* retry */
 	ctl.head.end = ctl.fpos - 1;
@@ -219,8 +217,7 @@ finished:
 	if (page) {
 		cache->head = ctl.head;
 		kunmap(page);
-		if (result != -ERESTARTSYS)
-			SetPageUptodate(page);
+		SetPageUptodate(page);
 		unlock_page(page);
 		page_cache_release(page);
 	}
@@ -432,11 +429,6 @@ smb_lookup(struct inode *dir, struct dentry *dentry, struct nameidata *nd)
 
 	error = -ENAMETOOLONG;
 	if (dentry->d_name.len > SMB_MAXNAMELEN)
-		goto out;
-
-	/* Do not allow lookup of names with backslashes in */
-	error = -EINVAL;
-	if (memchr(dentry->d_name.name, '\\', dentry->d_name.len))
 		goto out;
 
 	lock_kernel();

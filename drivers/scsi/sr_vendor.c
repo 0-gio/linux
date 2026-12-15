@@ -34,6 +34,7 @@
  *              HP 6020 writers now supported.
  */
 
+#include <linux/config.h>
 #include <linux/cdrom.h>
 #include <linux/errno.h>
 #include <linux/string.h>
@@ -67,8 +68,8 @@ void sr_vendor_init(Scsi_CD *cd)
 #ifndef CONFIG_BLK_DEV_SR_VENDOR
 	cd->vendor = VENDOR_SCSI3;
 #else
-	const char *vendor = cd->device->vendor;
-	const char *model = cd->device->model;
+	char *vendor = cd->device->vendor;
+	char *model = cd->device->model;
 	
 	/* default */
 	cd->vendor = VENDOR_SCSI3;

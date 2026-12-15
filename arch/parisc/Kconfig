@@ -19,27 +19,17 @@ config MMU
 config STACK_GROWSUP
 	def_bool y
 
+config UID16
+	bool
+
 config RWSEM_GENERIC_SPINLOCK
 	def_bool y
 
 config RWSEM_XCHGADD_ALGORITHM
 	bool
 
-config GENERIC_FIND_NEXT_BIT
-	bool
-	default y
-
-config GENERIC_HWEIGHT
-	bool
-	default y
-
 config GENERIC_CALIBRATE_DELAY
 	bool
-	default y
-
-config TIME_LOW_RES
-	bool
-	depends on SMP
 	default y
 
 config GENERIC_ISA_DMA
@@ -51,20 +41,12 @@ config GENERIC_HARDIRQS
 config GENERIC_IRQ_PROBE
 	def_bool y
 
-config IRQ_PER_CPU
-	bool
-	default y
-
 # unless you want to implement ACPI on PA-RISC ... ;-)
 config PM
 	bool
 
 config ISA_DMA_API
 	bool
-
-config ARCH_MAY_HAVE_PC_FDC
-	bool
-	depends on BROKEN
 	default y
 
 source "init/Kconfig"
@@ -127,7 +109,7 @@ config PA11
 
 config PREFETCH
 	def_bool y
-	depends on PA8X00 || PA7200
+	depends on PA8X00
 
 config 64BIT
 	bool "64-bit kernel"
@@ -141,37 +123,6 @@ config 64BIT
 	  Since there is no 64bit userland on PA-RISC, there is no point to
 	  enable this option otherwise. The 64bit kernel is significantly bigger
 	  and slower than the 32bit one.
-
-choice
-	prompt "Kernel page size"
-	default PARISC_PAGE_SIZE_4KB  if !64BIT
-	default PARISC_PAGE_SIZE_4KB  if 64BIT
-#	default PARISC_PAGE_SIZE_16KB if 64BIT
-
-config PARISC_PAGE_SIZE_4KB
-	bool "4KB"
-	help
-	  This lets you select the page size of the kernel.  For best
-	  performance, a page size of 16KB is recommended.  For best
-	  compatibility with 32bit applications, a page size of 4KB should be
-	  selected (the vast majority of 32bit binaries work perfectly fine
-	  with a larger page size).
-
-	  4KB                For best 32bit compatibility
-	  16KB               For best performance
-	  64KB               For best performance, might give more overhead.
-
-	  If you don't know what to do, choose 4KB.
-
-config PARISC_PAGE_SIZE_16KB
-	bool "16KB (EXPERIMENTAL)"
-	depends on PA8X00 && EXPERIMENTAL
-
-config PARISC_PAGE_SIZE_64KB
-	bool "64KB (EXPERIMENTAL)"
-	depends on PA8X00 && EXPERIMENTAL
-
-endchoice
 
 config SMP
 	bool "Symmetric multi-processing support"
@@ -197,29 +148,21 @@ config HOTPLUG_CPU
 	default y if SMP
 	select HOTPLUG
 
-config ARCH_SELECT_MEMORY_MODEL
-	def_bool y
-	depends on 64BIT
-
 config ARCH_DISCONTIGMEM_ENABLE
-	def_bool y
-	depends on 64BIT
+	bool "Discontiguous memory support (EXPERIMENTAL)"
+	depends on EXPERIMENTAL
+	help
+	  Say Y to support efficient handling of discontiguous physical memory,
+	  for architectures which are either NUMA (Non-Uniform Memory Access)
+	  or have huge holes in the physical address space for other reasons.
+	  See <file:Documentation/vm/numa> for more.
 
-config ARCH_FLATMEM_ENABLE
-	def_bool y
-
-config ARCH_DISCONTIGMEM_DEFAULT
-	def_bool y
-	depends on ARCH_DISCONTIGMEM_ENABLE
-
-config NODES_SHIFT
-	int
-	default "3"
-	depends on NEED_MULTIPLE_NODES
-
-source "kernel/Kconfig.preempt"
-source "kernel/Kconfig.hz"
 source "mm/Kconfig"
+
+config PREEMPT
+	bool
+#	bool "Preemptible Kernel"
+	default n
 
 config COMPAT
 	def_bool y

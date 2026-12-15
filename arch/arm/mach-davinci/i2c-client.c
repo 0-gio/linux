@@ -18,33 +18,51 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/fs.h>
 #include <linux/vmalloc.h>
+#include <asm/semaphore.h>
 #include <linux/slab.h>
 #include <linux/proc_fs.h>
 #include <linux/ctype.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
-#include <linux/clk.h>
-#include <linux/env.h>
-
-#include <asm/semaphore.h>
 #include <asm/arch/i2c-client.h>
 
-static DEFINE_MUTEX(expander_lock);
-static struct i2c_client *client_handle;
+static unsigned long initialized;
+static struct semaphore expander_sema;
+
+struct davinci_bus_ops {
+	unsigned char version;
+	int (*init) (void);
+	void (*cleanup) (void);
+	int (*read) (u8 size, u8 * val, u16 addr);
+	int (*write) (u8 size, u8 * val, u16 addr);
+};
+
+struct davinci_i2c_param {
+	struct i2c_client client;
+	struct i2c_driver driver;
+};
+
+static struct davinci_i2c_param davinci_i2c_dev;
+
+static int davinci_i2c_client_init(void);
 
 /* This function is used for internal initialization */
 int davinci_i2c_read(u8 size, u8 * val, u16 client_addr)
 {
 	int err;
-	struct i2c_client *client = client_handle;
+	struct i2c_client *client = &davinci_i2c_dev.client;
 
 	struct i2c_msg msg[1];
 
 	if (!client->adapter)
 		return -ENODEV;
+
+	if (unlikely(!initialized))
+		davinci_i2c_client_init();
 
 	msg->addr = client_addr;
 	msg->flags = I2C_M_RD;
@@ -52,7 +70,7 @@ int davinci_i2c_read(u8 size, u8 * val, u16 client_addr)
 	msg->buf = val;
 
 	err = i2c_transfer(client->adapter, msg, 1);
-        /* printk("[davinci_i2c_read size:%d addr:0x%02x -> %d\n",size,client_addr,err ); */
+
 	if (err >= 0) {
 		return 0;
 	}
@@ -66,12 +84,15 @@ EXPORT_SYMBOL(davinci_i2c_read);
 int davinci_i2c_write(u8 size, u8 * val, u16 client_addr)
 {
 	int err;
-	struct i2c_client *client = client_handle;
+	struct i2c_client *client = &davinci_i2c_dev.client;
 
 	struct i2c_msg msg[1];
 
 	if (!client->adapter)
 		return -ENODEV;
+
+	if (unlikely(!initialized))
+		davinci_i2c_client_init();
 
 	msg->addr = client_addr;
 	msg->flags = 0;
@@ -79,7 +100,6 @@ int davinci_i2c_write(u8 size, u8 * val, u16 client_addr)
 	msg->buf = val;
 
 	err = i2c_transfer(client->adapter, msg, 1);
-        /* printk("[davinci_i2c_write] size:%d addr:0x%02x -> %d\n",size,client_addr,err ); */
 	if (err >= 0)
 		return 0;
 
@@ -94,117 +114,115 @@ int davinci_i2c_expander_op(u16 client_addr, u35_expander_ops pin, u8 val)
 	char cmd[4] = { 4, 6, 0x00, 0x09 };
 	u8 data_to_u35 = 0;
 
-    if(davinci_revision[1] > 0) {
-        printk("[davinci_i2c_expander_op] no io_expander on hw revision %d.%d.%d.%d.%d\n",
-            davinci_revision[0], davinci_revision[1], davinci_revision[2], davinci_revision[3], davinci_revision[4]);
-        return 0;
-    }
+	if (unlikely(!initialized))
+		davinci_i2c_client_init();
 
 	if (val > 1)
 		return -1;
 
-	mutex_lock(&expander_lock);
+	down(&expander_sema);
 
-	err = davinci_i2c_read(1, &data_to_u35, CONFIG_DAVINCI_I2C_EXPANDER_ADDR);
-        if(err < 0) {
-            printk(KERN_ERR "[davinci_i2c_expander_op] register read failed (status %d)\n", err);
-            return -1;
-        }
+	err = davinci_i2c_read(1, &data_to_u35, 0x3A);
 
-    printk("[davinci_i2c_expander_op] read 0x%x\n", data_to_u35);
-
-	if (client_addr == CONFIG_DAVINCI_I2C_EXPANDER_ADDR) {
-        unsigned int bit = (unsigned int)-1;
-        unsigned int reverse = 0;
+	if (client_addr == 0x3A) {
 		switch (pin) {
 		case USB_DRVVBUS:
-            bit = 0;
+			if (val)
+				data_to_u35 |= val;
+			else {
+				data_to_u35 &= (val | 0xFE);
+			}
 			break;
 		case VDDIMX_EN:
-            bit = 1;
+			if (val)
+				data_to_u35 |= (val << 1);
+			else {
+				data_to_u35 &= (val | 0xFD);
+			}
 			break;
 		case VLYNQ_ON:
-            bit = 2;
+			if (val)
+				data_to_u35 |= (val << 2);
+			else {
+				data_to_u35 &= (val | 0xFB);
+			}
 			break;
-		case EPHY_RESET:
-            bit = 3;
-            reverse = 1;
+#if 0
+		case CF_RESET:
+			if (val)
+				data_to_u35 |= (val << 3);
+			else {
+				data_to_u35 &= (val | 0xF7);
+			}
 			break;
+#endif
 		case WLAN_RESET:
-            bit = 5;
+			if (val)
+				data_to_u35 |= (val << 5);
+			else {
+				data_to_u35 &= (val | 0xDF);
+			}
 			break;
+#if 0
 		case ATA_SEL:
-            bit = 6;
+			if (val)
+				data_to_u35 |= (val << 6);
+			else {
+				data_to_u35 &= (val | 0xBF);
+			}
 			break;
+#endif
 		case CF_SEL:
 			davinci_i2c_write(4, cmd, 0x23);
-            bit = 7;
+			if (val)
+				data_to_u35 |= (val << 7);
+			else {
+				data_to_u35 &= (val | 0x7F);
+			}
 			break;
 		default:
+			printk("Warning: Nicht behandelter I2C Pin=%d verwendet!\n", pin);
 			break;
 		}
-        if(bit != (unsigned int)-1) {
-            if(reverse) val = !val;
-			if(val)
-				data_to_u35 |= 1 << bit;
-			else {
-				data_to_u35 &= ~(1 << bit);
-			}
-        }
 	} else {
-		printk("Only IO Expander at address 0x%x is suuported\n", CONFIG_DAVINCI_I2C_EXPANDER_ADDR);
-		mutex_unlock(&expander_lock);
-		return -EINVAL;
+		printk("Only IO Expander at address 0x3A is suuported\n");
+		up(&expander_sema);
+		return -1;
 	}
 
-    printk("[davinci_i2c_expander_op] write 0x%x\n", data_to_u35);
-	err = davinci_i2c_write(1, &data_to_u35, CONFIG_DAVINCI_I2C_EXPANDER_ADDR);
+	err = davinci_i2c_write(1, &data_to_u35, 0x3A);
 
-	mutex_unlock(&expander_lock);
+	up(&expander_sema);
 
 	return err;
 }
 
 EXPORT_SYMBOL(davinci_i2c_expander_op);
 
-static struct i2c_driver davinci_i2c_client_driver;
-
 static int davinci_i2c_attach_client(struct i2c_adapter *adap, int addr)
 {
-	struct i2c_client *client;
+	struct davinci_i2c_param *davinci_i2c_if = &davinci_i2c_dev;
+	struct i2c_client *client = &davinci_i2c_if->client;
 	int err;
-	u8 data_to_u35 = 0xf6;
-
-	if (!(client = kzalloc(sizeof(struct i2c_client), GFP_KERNEL))) {
-		err = -ENOMEM;
-		goto exit;
-	}
-	client_handle = client;
+	u8 data_to_u35 = 0x48;//0xF6;
 
 	if (client->adapter)
 		return -EBUSY;	/* our client is already attached */
 
 	client->addr = addr;
-	client->flags = 0;
-	client->driver = &davinci_i2c_client_driver;
+	client->flags = I2C_CLIENT_ALLOW_USE;
+	client->driver = &davinci_i2c_if->driver;
 	client->adapter = adap;
-	strlcpy(client->name, client->driver->driver.name, I2C_NAME_SIZE);
 
 	err = i2c_attach_client(client);
 	if (err) {
 		client->adapter = NULL;
-		goto exit_kfree;
+		return err;
 	}
 
-	err = davinci_i2c_write(1, &data_to_u35, CONFIG_DAVINCI_I2C_EXPANDER_ADDR);
-    printk("[davinci_i2c_attach_client] write 0x%x status 0x%x\n", data_to_u35, err);
+	err = davinci_i2c_write(1, &data_to_u35, 0x3A);
 
 	return 0;
-
- exit_kfree:
-	kfree(client);
- exit:
-	return err;
 }
 
 static int davinci_i2c_detach_client(struct i2c_client *client)
@@ -221,28 +239,42 @@ static int davinci_i2c_detach_client(struct i2c_client *client)
 
 static int davinci_i2c_probe_adapter(struct i2c_adapter *adap)
 {
-	return davinci_i2c_attach_client(adap, CONFIG_DAVINCI_I2C_EXPANDER_ADDR);
+	return davinci_i2c_attach_client(adap, 0x3A);
 }
 
-/* This is the driver that will be inserted */
-static struct i2c_driver davinci_i2c_client_driver = {
-	.driver = {
-		/* there are 3 expanders, one is leds-only ... */
-		.name	= "davinci_evm_expander1",
-	},
-	.attach_adapter	= davinci_i2c_probe_adapter,
-	.detach_client	= davinci_i2c_detach_client,
-};
-
-static int __init davinci_i2c_client_init(void)
+static int davinci_i2c_client_init(void)
 {
-	return i2c_add_driver(&davinci_i2c_client_driver);
+	int err;
+	struct i2c_driver *driver = &davinci_i2c_dev.driver;
+
+	if (likely(initialized))
+		return 0;
+	initialized = 1;
+
+	init_MUTEX (&expander_sema);
+
+	driver->owner = THIS_MODULE;
+	strlcpy(driver->name, "Davinci I2C driver", sizeof(driver->name));
+	driver->id = I2C_DRIVERID_EXP0;
+	driver->flags = I2C_DF_NOTIFY;
+	driver->attach_adapter = davinci_i2c_probe_adapter;
+	driver->detach_client = davinci_i2c_detach_client;
+
+	err = i2c_add_driver(driver);
+	if (err) {
+		printk(KERN_ERR "Failed to register Davinci I2C client.\n");
+		return err;
+	}
+
+	return 0;
 }
 
-static void __exit davinci_i2c_client_exit(void)
+static void davinci_i2c_client_cleanup(void)
 {
-	i2c_del_driver(&davinci_i2c_client_driver);
+	i2c_detach_client(&davinci_i2c_dev.client);
+	davinci_i2c_dev.client.adapter = NULL;
+
+	return;
 }
 
 module_init(davinci_i2c_client_init);
-module_exit(davinci_i2c_client_exit);

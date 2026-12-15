@@ -1,7 +1,7 @@
 
 TARGET		 := "isdn_oslib"
 
-EXTRA_CFLAGS += -D__CAPI_OSLIB__
+EXTRA_CFLAGS += -D__CAPI_OSLIB__ -Wall -Wextra
 
 ifneq ($(CONFIG_CAPI_OSLIB_DEBUG),y)
 EXTRA_CFLAGS		+= -DNDEBUG 

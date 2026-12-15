@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -201,4 +201,8 @@ cpmac_err_t cpmac_if_control_ind (cpmac_priv_t *cpmac_priv, cpmac_control_ind_t 
 
 /*--- cpphy driver informs about end of teardown ---*/
 cpmac_err_t cpmac_if_teardown_complete (cpmac_priv_t *cpmac_priv);
+
+/*--- configure cloning of broadcast packets on WAN ---*/
+void cpmac_wan_receive_clone_to_netif_rx(int on);
+
 #endif

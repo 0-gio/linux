@@ -22,6 +22,7 @@
  */
 
 
+#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/pci.h>
@@ -129,7 +130,7 @@ struct net_device *xpnet_device;
  */
 static u64 xpnet_broadcast_partitions;
 /* protect above */
-static DEFINE_SPINLOCK(xpnet_broadcast_lock);
+static spinlock_t xpnet_broadcast_lock = SPIN_LOCK_UNLOCKED;
 
 /*
  * Since the Block Transfer Engine (BTE) is being used for the transfer
@@ -225,7 +226,7 @@ xpnet_receive(partid_t partid, int channel, struct xpnet_message *msg)
 	skb_put(skb, (msg->size - msg->leadin_ignore - msg->tailout_ignore));
 
 	/*
-	 * Move the data over from the other side.
+	 * Move the data over from the the other side.
 	 */
 	if ((XPNET_VERSION_MINOR(msg->version) == 1) &&
 						(msg->embedded_bytes != 0)) {
@@ -634,10 +635,6 @@ xpnet_init(void)
 	u32 license_num;
 	int result = -ENOMEM;
 
-
-	if (!ia64_platform_is("sn2")) {
-		return -ENODEV;
-	}
 
 	dev_info(xpnet, "registering network device %s\n", XPNET_DEVICE_NAME);
 

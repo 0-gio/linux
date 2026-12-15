@@ -1,5 +1,5 @@
 /*
- * sound/oss/sb_common.c
+ * sound/sb_common.c
  *
  * Common routines for Sound Blaster compatible cards.
  *
@@ -26,6 +26,7 @@
  * Chris Rankin <rankinc@zipworld.com.au>
  */
 
+#include <linux/config.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
@@ -132,7 +133,7 @@ static void sb_intr (sb_devc *devc)
 
 		if (src & 4)						/* MPU401 interrupt */
 			if(devc->midi_irq_cookie)
-				uart401intr(devc->irq, devc->midi_irq_cookie);
+				uart401intr(devc->irq, devc->midi_irq_cookie, NULL);
 
 		if (!(src & 3))
 			return;	/* Not a DSP interrupt */
@@ -200,7 +201,7 @@ static void pci_intr(sb_devc *devc)
 		sb_intr(devc);
 }
 
-static irqreturn_t sbintr(int irq, void *dev_id)
+static irqreturn_t sbintr(int irq, void *dev_id, struct pt_regs *dummy)
 {
 	sb_devc *devc = dev_id;
 
@@ -677,7 +678,7 @@ int sb_dsp_init(struct address_info *hw_config, struct module *owner)
 		 *	will get shared PCI irq lines we must cope.
 		 */
 		 
-		int i=(devc->caps&SB_PCI_IRQ)?IRQF_SHARED:0;
+		int i=(devc->caps&SB_PCI_IRQ)?SA_SHIRQ:0;
 		
 		if (request_irq(hw_config->irq, sbintr, i, "soundblaster", devc) < 0)
 		{

@@ -11,6 +11,7 @@
  *  more details.
  */
 
+#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/mm.h>
 #include <linux/interrupt.h>
@@ -78,7 +79,7 @@ int macide_ack_intr(ide_hwif_t* hwif)
 }
 
 #ifdef CONFIG_BLK_DEV_MAC_MEDIABAY
-static void macide_mediabay_interrupt(int irq, void *dev_id)
+static void macide_mediabay_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	int state = baboon->mb_status & 0x04;
 

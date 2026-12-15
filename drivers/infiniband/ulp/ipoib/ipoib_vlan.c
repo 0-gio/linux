@@ -32,6 +32,7 @@
  * $Id: ipoib_vlan.c 1349 2004-12-16 21:09:43Z roland $
  */
 
+#include <linux/version.h>
 #include <linux/module.h>
 
 #include <linux/init.h>
@@ -63,7 +64,7 @@ int ipoib_vlan_add(struct net_device *pdev, unsigned short pkey)
 
 	ppriv = netdev_priv(pdev);
 
-	mutex_lock(&ppriv->vlan_mutex);
+	down(&ppriv->vlan_mutex);
 
 	/*
 	 * First ensure this isn't a duplicate. We check the parent device and
@@ -113,7 +114,8 @@ int ipoib_vlan_add(struct net_device *pdev, unsigned short pkey)
 
 	priv->parent = ppriv->dev;
 
-	ipoib_create_debug_files(priv->dev);
+	if (ipoib_create_debug_file(priv->dev))
+		goto debug_failed;
 
 	if (ipoib_add_pkey_attr(priv->dev))
 		goto sysfs_failed;
@@ -124,12 +126,14 @@ int ipoib_vlan_add(struct net_device *pdev, unsigned short pkey)
 
 	list_add_tail(&priv->list, &ppriv->child_intfs);
 
-	mutex_unlock(&ppriv->vlan_mutex);
+	up(&ppriv->vlan_mutex);
 
 	return 0;
 
 sysfs_failed:
-	ipoib_delete_debug_files(priv->dev);
+	ipoib_delete_debug_file(priv->dev);
+
+debug_failed:
 	unregister_netdev(priv->dev);
 
 register_failed:
@@ -139,7 +143,7 @@ device_init_failed:
 	free_netdev(priv->dev);
 
 err:
-	mutex_unlock(&ppriv->vlan_mutex);
+	up(&ppriv->vlan_mutex);
 	return result;
 }
 
@@ -153,19 +157,21 @@ int ipoib_vlan_delete(struct net_device *pdev, unsigned short pkey)
 
 	ppriv = netdev_priv(pdev);
 
-	mutex_lock(&ppriv->vlan_mutex);
+	down(&ppriv->vlan_mutex);
 	list_for_each_entry_safe(priv, tpriv, &ppriv->child_intfs, list) {
 		if (priv->pkey == pkey) {
 			unregister_netdev(priv->dev);
 			ipoib_dev_cleanup(priv->dev);
+
 			list_del(&priv->list);
-			free_netdev(priv->dev);
+
+			kfree(priv);
 
 			ret = 0;
 			break;
 		}
 	}
-	mutex_unlock(&ppriv->vlan_mutex);
+	up(&ppriv->vlan_mutex);
 
 	return ret;
 }

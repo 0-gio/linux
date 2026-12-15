@@ -1,6 +1,6 @@
 /******************************************************************************
      Copyright (c) 2004, Infineon Technologies.  All rights reserved.
-     Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
+     Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
 
                                No Warranty
    Because the program is licensed free of charge, there is no warranty for

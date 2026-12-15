@@ -49,6 +49,7 @@
 #include <linux/avm_cpmac.h>
 #include <linux/adm_reg.h>
 
+#include <asm/mips-boards/prom.h>
 #include "cpmac_if.h"
 #include "cpmac_const.h"
 #include "cpmac_debug.h"
@@ -593,6 +594,7 @@ unsigned long cpphy_mdio_tick(cpphy_mdio_t *mdio) {
 \*----------------------------------------------------------------------------------*/
 void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
     unsigned int port;
+    char *hwrev = prom_getenv("HWRevision");
 
     cpphy_mdio_t *mdio = &cpphy_global->mdio;
     cpmac_priv_t *cpmac_priv = cpphy_global->cpmac_priv;
@@ -630,13 +632,24 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
     mdio->half_duplex = 0;
     mdio->slow_speed = 0;
 
-    if(cpphy_global->high_phy) {
-        /* to check */
-        mdio->phy_num = 1;
-        mdio->inst = 1;
+    if(hwrev && !(strncmp("154 ", hwrev, 3))) {
+        if(cpphy_global->high_phy) {
+            /* to check */
+            mdio->phy_num = 1;
+            mdio->inst = 0;
+        } else {
+            mdio->phy_num = 31;
+            mdio->inst = 1;
+        }
     } else {
-        mdio->phy_num = 31;
-        mdio->inst = 0;
+        if(cpphy_global->high_phy) {
+            /* to check */
+            mdio->phy_num = 1;
+            mdio->inst = 1;
+        } else {
+            mdio->phy_num = 31;
+            mdio->inst = 0;
+        }
     }
 
     init_MUTEX(&mdio->semaphore);

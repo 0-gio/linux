@@ -9,6 +9,7 @@
  *
  */
 
+#include <linux/version.h>
 #include <linux/proc_fs.h>
 
 #include "isdn_divert.h"
@@ -592,7 +593,7 @@ static int put_address(char *st, u_char *p, int len)
 } /* put_address */
 
 /*************************************/
-/* report a successful interrogation */
+/* report a succesfull interrogation */
 /*************************************/
 static int interrogate_success(isdn_ctrl *ic, struct call_struc *cs)
 { char *src = ic->parm.dss1_io.data;

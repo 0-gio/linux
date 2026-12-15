@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2004 Topspin Communications.  All rights reserved.
- * Copyright (c) 2005 Sun Microsystems, Inc. All rights reserved.
  *
  * This software is available to you under a choice of one of two
  * licenses.  You may choose to be licensed under the terms of the GNU
@@ -38,7 +37,8 @@
 #include <linux/errno.h>
 #include <linux/slab.h>
 #include <linux/init.h>
-#include <linux/mutex.h>
+
+#include <asm/semaphore.h>
 
 #include "core_priv.h"
 
@@ -56,13 +56,13 @@ static LIST_HEAD(device_list);
 static LIST_HEAD(client_list);
 
 /*
- * device_mutex protects access to both device_list and client_list.
+ * device_sem protects access to both device_list and client_list.
  * There's no real point to using multiple locks or something fancier
  * like an rwsem: we always access both lists, and we're always
  * modifying one list or the other list.  In any case this is not a
  * hot path so there's no point in trying to optimize.
  */
-static DEFINE_MUTEX(device_mutex);
+static DECLARE_MUTEX(device_sem);
 
 static int ib_device_check_mandatory(struct ib_device *device)
 {
@@ -160,9 +160,17 @@ static int alloc_name(char *name)
  */
 struct ib_device *ib_alloc_device(size_t size)
 {
+	void *dev;
+
 	BUG_ON(size < sizeof (struct ib_device));
 
-	return kzalloc(size, GFP_KERNEL);
+	dev = kmalloc(size, GFP_KERNEL);
+	if (!dev)
+		return NULL;
+
+	memset(dev, 0, size);
+
+	return dev;
 }
 EXPORT_SYMBOL(ib_alloc_device);
 
@@ -220,7 +228,7 @@ int ib_register_device(struct ib_device *device)
 {
 	int ret;
 
-	mutex_lock(&device_mutex);
+	down(&device_sem);
 
 	if (strchr(device->name, '%')) {
 		ret = alloc_name(device->name);
@@ -258,7 +266,7 @@ int ib_register_device(struct ib_device *device)
 	}
 
  out:
-	mutex_unlock(&device_mutex);
+	up(&device_sem);
 	return ret;
 }
 EXPORT_SYMBOL(ib_register_device);
@@ -275,7 +283,7 @@ void ib_unregister_device(struct ib_device *device)
 	struct ib_client_data *context, *tmp;
 	unsigned long flags;
 
-	mutex_lock(&device_mutex);
+	down(&device_sem);
 
 	list_for_each_entry_reverse(client, &client_list, list)
 		if (client->remove)
@@ -283,7 +291,7 @@ void ib_unregister_device(struct ib_device *device)
 
 	list_del(&device->core_list);
 
-	mutex_unlock(&device_mutex);
+	up(&device_sem);
 
 	spin_lock_irqsave(&device->client_data_lock, flags);
 	list_for_each_entry_safe(context, tmp, &device->client_data_list, list)
@@ -311,14 +319,14 @@ int ib_register_client(struct ib_client *client)
 {
 	struct ib_device *device;
 
-	mutex_lock(&device_mutex);
+	down(&device_sem);
 
 	list_add_tail(&client->list, &client_list);
 	list_for_each_entry(device, &device_list, core_list)
 		if (client->add && !add_client_context(device, client))
 			client->add(device);
 
-	mutex_unlock(&device_mutex);
+	up(&device_sem);
 
 	return 0;
 }
@@ -338,7 +346,7 @@ void ib_unregister_client(struct ib_client *client)
 	struct ib_device *device;
 	unsigned long flags;
 
-	mutex_lock(&device_mutex);
+	down(&device_sem);
 
 	list_for_each_entry(device, &device_list, core_list) {
 		if (client->remove)
@@ -354,7 +362,7 @@ void ib_unregister_client(struct ib_client *client)
 	}
 	list_del(&client->list);
 
-	mutex_unlock(&device_mutex);
+	up(&device_sem);
 }
 EXPORT_SYMBOL(ib_unregister_client);
 
@@ -385,7 +393,7 @@ void *ib_get_client_data(struct ib_device *device, struct ib_client *client)
 EXPORT_SYMBOL(ib_get_client_data);
 
 /**
- * ib_set_client_data - Set IB client context
+ * ib_set_client_data - Get IB client context
  * @device:Device to set context for
  * @client:Client to set context for
  * @data:Context to set
@@ -505,12 +513,6 @@ int ib_query_port(struct ib_device *device,
 		  u8 port_num,
 		  struct ib_port_attr *port_attr)
 {
-	if (device->node_type == RDMA_NODE_IB_SWITCH) {
-		if (port_num)
-			return -EINVAL;
-	} else if (port_num < 1 || port_num > device->phys_port_cnt)
-		return -EINVAL;
-
 	return device->query_port(device, port_num, port_attr);
 }
 EXPORT_SYMBOL(ib_query_port);
@@ -580,12 +582,6 @@ int ib_modify_port(struct ib_device *device,
 		   u8 port_num, int port_modify_mask,
 		   struct ib_port_modify *port_modify)
 {
-	if (device->node_type == RDMA_NODE_IB_SWITCH) {
-		if (port_num)
-			return -EINVAL;
-	} else if (port_num < 1 || port_num > device->phys_port_cnt)
-		return -EINVAL;
-
 	return device->modify_port(device, port_num, port_modify_mask,
 				   port_modify);
 }

@@ -12,15 +12,6 @@
 #include <linux/netdevice.h>
 #include <linux/atmdev.h>
 
-
-//#ifdef CONFIG_MACH_ADI_FUSIV
-#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
-# define ADI_IPOA_MODULE 1
-# define ADI_BR2684_MODULE 2
-# define ADI_PPPOE_MODULE 3
-# define ADI_PPPOA_MODULE 4
-#endif
-
 /*
  * Appends all skbs from "from" to "to". The operation is atomic with respect
  * to all other skb operations on "from" or "to".

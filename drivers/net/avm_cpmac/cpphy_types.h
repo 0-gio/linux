@@ -139,7 +139,6 @@ typedef struct {
 
 typedef struct cpphy_mdio_t_struct {
     cpphy_mdio_state_t             state;
-    unsigned int                   testvalue; /* FIXME for testing */
     unsigned int                   nway_mode;
     unsigned int                   control;
     unsigned int                   timeout;
@@ -164,6 +163,7 @@ typedef struct cpphy_mdio_t_struct {
     cpphy_power_mode_t             global_power;
     cpphy_power_mode_t             global_power_off;
     unsigned int                   linked;
+    unsigned int                   led_port_offset; /* offset LED port 0 from physical port 0 */
     unsigned int                   half_duplex;
     unsigned int                   slow_speed;
     unsigned int                   mdix;
@@ -198,6 +198,7 @@ typedef struct cpphy_cppi_struct {
     volatile cpphy_tcb_t   *TxFirstFree;
     volatile cpphy_tcb_t   *TxLastFree;
     cpphy_tcb_prio_queues_t TxPrioQueues;
+    unsigned long           TxLastCompleted;
     unsigned int            NeededDMAtcbs;
     struct {
         unsigned int        tcbs_alloced;

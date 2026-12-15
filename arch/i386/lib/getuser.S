@@ -9,7 +9,6 @@
  * return value.
  */
 #include <asm/thread_info.h>
-#include <asm/segment.h>
 
 
 /*
@@ -31,12 +30,8 @@ __get_user_1:
 	GET_THREAD_INFO(%edx)
 	cmpl TI_addr_limit(%edx),%eax
 	jae bad_get_user
-	pushl $(__USER_DS)
-	popl %ds
 1:	movzbl (%eax),%edx
 	xorl %eax,%eax
-	pushl %ss
-	pop %ds
 	ret
 
 .align 4
@@ -47,11 +42,7 @@ __get_user_2:
 	GET_THREAD_INFO(%edx)
 	cmpl TI_addr_limit(%edx),%eax
 	jae bad_get_user
-	pushl $(__USER_DS)
-	popl %ds
 2:	movzwl -1(%eax),%edx
-	pushl %ss
-	pop %ds
 	xorl %eax,%eax
 	ret
 
@@ -63,17 +54,11 @@ __get_user_4:
 	GET_THREAD_INFO(%edx)
 	cmpl TI_addr_limit(%edx),%eax
 	jae bad_get_user
-	pushl $(__USER_DS)
-	popl %ds
 3:	movl -3(%eax),%edx
-	pushl %ss
-	pop %ds
 	xorl %eax,%eax
 	ret
 
 bad_get_user:
-	pushl %ss
-	pop %ds
 	xorl %edx,%edx
 	movl $-14,%eax
 	ret

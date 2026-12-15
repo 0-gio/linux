@@ -7,6 +7,7 @@
  *                           Hitoshi Yamamoto
  */
 
+#include <linux/config.h>
 #include <asm/m32r.h>
 #include <asm/page.h>
 #include <asm/io.h>
@@ -30,7 +31,7 @@ extern void pcc_iowrite(int, unsigned long, void *, size_t, size_t, int);
 
 static inline void *_port2addr(unsigned long port)
 {
-	return (void *)(port | NONCACHE_OFFSET);
+	return (void *)(port + NONCACHE_OFFSET);
 }
 
 static inline void *_port2addr_ne(unsigned long port)

@@ -66,10 +66,10 @@ void cpphy_if_g_free_rcb(cpphy_cppi_t *cppi) {
     rcb = cppi->RxPrevEnqueue;
     do {
         if(rcb->skb) {
-            dev_kfree_skb_any(rcb->skb);
+            dev_kfree_skb_any((struct sk_buff *) rcb->skb);
             rcb->skb = 0;
         }
-        rcb = rcb->Next;
+        rcb = (cpphy_rcb_t *) rcb->Next;
     } while(rcb && (rcb != cppi->RxPrevEnqueue));
 
     /* free up all desciptors at once */
@@ -80,11 +80,10 @@ void cpphy_if_g_free_rcb(cpphy_cppi_t *cppi) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_if_g_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
+void cpphy_if_g_data_to_phy_dma(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
 
     /* TODO Support for both EMACs and priorities */
-    dma_cache_wback_inv((unsigned long)(void *) tcb, sizeof(cpphy_tcb_t));
     cpmac_priv->UR8_QUEUE->tx_emac[0].prio[0] = CPPHY_VIRT_TO_PHYS(tcb);
 }
 
@@ -98,7 +97,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     cpphy_tcb_t *tcb;
 
     if(!cppi->TxOpen || cppi->TxTeardownPending || (mdio->state != CPPHY_MDIO_ST_LINKED)) {
-        DEB_INFO("[cpphy_if_g_data_to_phy] chan closing or not opened (%u:%u)\n",
+        DEB_INFO("[%s] chan closing or not opened (%u:%u)\n", __FUNCTION__,
             cppi->hw_state, cppi->TxTeardownPending);
         return CPMAC_ERR_CHAN_NOT_OPEN;
     }
@@ -111,8 +110,8 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     priority = skb->uniq_id >> 24;
     assert(priority < CPPHY_PRIO_QUEUES);
 
-    if(cppi->TxPrioQueues.q[priority].Free == 0) {
-        DEB_INFOTRC("[cpphy_if_g_data_to_phy] No priority queue (%u) entry free!\n", priority);
+    if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == 0) {
+        DEB_INFOTRC("[%s] No priority queue (%u) entry free!\n", __FUNCTION__, priority);
         return CPMAC_ERR_NO_BUFFER;
     }
 
@@ -120,7 +119,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     /* prepare tx data to be available for dma */
     dma_cache_wback_inv((unsigned long) skb->data, skb->len);
 
-    /*--- DEB_TRC("[cpphy_if_g_data_to_phy] (%u) %:24B ... \n", skb->len, skb->data); ---*/
+    /*--- DEB_TRC("[%s] (%u) %:24B ... \n", __FUNCTION__, skb->len, skb->data); ---*/
 
     /* supply min ether frame size */
     frame_length = skb->len;
@@ -131,7 +130,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     /* Allocate tcb, set it up with the skb data */
     tcb = cpphy_if_alloc_tcb(cppi);
     if(tcb == NULL) {
-        DEB_ERR("[cpphy_if_g_data_to_phy] Could not allocate tcb!\n");
+        DEB_ERR("[%s] Could not allocate tcb!\n", __FUNCTION__);
         return CPMAC_ERR_NO_BUFFER;
     }
 
@@ -145,8 +144,6 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     tcb->NextPacket         = NULL;
     tcb->NextDescr          = NULL;
     tcb->skb                = skb;
-    /* Cache write back happens directly before enqueueing the tcb to the DMA */
-    /*--- dma_cache_wback_inv((unsigned long)(void *) tcb, sizeof(cpphy_tcb_t)); ---*/
 
     /* Enqueue tcb to the corresponding priority queue */
     cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
@@ -176,9 +173,9 @@ cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) {
                                              CPPHY_TOTAL_RX_BUFFER_SIZE,
                                              CPPHY_TOTAL_RX_RESERVED,
                                              cppi->cpmac_priv->owner,
-                                             &rcb->skb);
+                                             (struct sk_buff **) &rcb->skb);
     if(!pBuf) {
-        DEB_ERR("[cpphy_if_g_enqueue_rcb] Not enough memory for receive buffers!\n");
+        DEB_ERR("[%s] Not enough memory for receive buffers!\n", __FUNCTION__);
         return CPMAC_ERR_NO_BUFFER;
     }
 
@@ -187,7 +184,6 @@ cpmac_err_t cpphy_if_g_enqueue_rcb(cpphy_cppi_t *cppi, cpphy_rcb_t *rcb) {
     /*--- rcb->Packet.Bits.buffer_length = CPPHY_MAX_RX_BUFFER_SIZE; ---*/
     rcb->Buffer.Bits.length = CPPHY_MAX_RX_BUFFER_SIZE;
     rcb->pData = CPPHY_VIRT_TO_PHYS(pBuf);
-    dma_cache_wback_inv((unsigned long)(void *) rcb, sizeof(cpphy_rcb_t));
 
     /* Enqueue packet descriptors */
     cppi->cpmac_priv->UR8_QUEUE->free_db_queue[UR8_RX_FREE_QUEUE].pointer = CPPHY_VIRT_TO_PHYS((unsigned int) rcb);
@@ -211,28 +207,27 @@ unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
         /*--- } ---*/
     /*--- } ---*/
 
-    rcb = (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_CACHE(cppi->cpmac_priv->UR8_QUEUE->rx_queue[UR8_RX_QUEUE].prio[0]);
+    rcb = (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE(cppi->cpmac_priv->UR8_QUEUE->rx_queue[UR8_RX_QUEUE].prio[0]);
 #   if defined(CONFIG_AVM_SIMPLE_PROFILING)
     avm_simple_profiling_log(avm_profile_data_type_cpphyrx_begin, (unsigned int)cpphy_if_g_rx_int, (unsigned int)rcb);
 #   endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-    if(rcb != (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_CACHE(0)) {
-        while(rcb != (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_CACHE(0)) {
-            dma_cache_inv((unsigned long)(void *) rcb, sizeof(cpphy_rcb_t));
+    if(rcb != (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE(0)) {
+        while(rcb != (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE(0)) {
             if(rcb->Buffer.Bits.offset != 0) { /* FIXME */
-                DEB_ERR("[cpphy_if_g_rx_int] did not expect offset in rx buffer: 0x%x\n", rcb->Buffer.Bits.offset);
+                DEB_ERR("[%s] did not expect offset in rx buffer: 0x%x\n", __FUNCTION__, rcb->Buffer.Bits.offset);
             }
             if(rcb->Buffer.Bits.length != rcb->Packet.Bits.buffer_length) {
-                DEB_ERR("[cpphy_if_g_rx_int] found different buffer lengths: buffer 0x%x, packet 0x%x\n",
+                DEB_ERR("[%s] found different buffer lengths: buffer 0x%x, packet 0x%x\n", __FUNCTION__,
                         rcb->Buffer.Bits.length, rcb->Packet.Bits.buffer_length);
             }
             if(rcb->NextDescr != NULL) { /* FIXME */
-                DEB_ERR("[cpphy_if_g_rx_int] did not expect further descriptors in rx buffer 0x%p\n", rcb->NextDescr);
+                DEB_ERR("[%s] did not expect further descriptors in rx buffer 0x%p\n", __FUNCTION__, rcb->NextDescr);
             }
             /* TODO Check, why there were four bytes too many UR8? Tantos? */
             skb_trace(rcb->skb, 22);
-            cpmac_if_data_from_phy(cppi->cpmac_priv, rcb->skb, rcb->Buffer.Bits.length - 4);
+            cpmac_if_data_from_phy(cppi->cpmac_priv, (struct sk_buff *) rcb->skb, rcb->Buffer.Bits.length - 4);
             last_rcb = rcb;
-            rcb = (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_CACHE((unsigned int) rcb->NextPacket);
+            rcb = (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE((unsigned int) rcb->NextPacket);
             cpphy_if_g_enqueue_rcb(cppi, last_rcb);
         }
         /* Acknowledge interrupt */
@@ -258,31 +253,30 @@ unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
             /*--- return CPMAC_ERR_NOERR; ---*/
         /*--- } ---*/
     }
-    tcb = (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_CACHE(cppi->cpmac_priv->UR8_QUEUE->tx_completion_queue[UR8_TX_COMPLETE]);
+    tcb = (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE(cppi->cpmac_priv->UR8_QUEUE->tx_completion_queue[UR8_TX_COMPLETE]);
 #   if defined(CONFIG_AVM_SIMPLE_PROFILING)
     avm_simple_profiling_log(avm_profile_data_type_cpphytx_begin, (unsigned int)cpphy_if_g_tx_int, (unsigned int)0);
 #   endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
     /* Walk the list of completed packets */
-    if(tcb != (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_CACHE(0)) {
-        while(tcb != (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_CACHE(0)) {
+    if(tcb != (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE(0)) {
+        while(tcb != (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE(0)) {
             if((unsigned int) tcb & 0x1) {
                 /* LSB is set to signal teardown complete */
-                DEB_ERR("[cpphy_if_g_tx_int] tx channel teardown complete!\n");
+                DEB_ERR("[%s] tx channel teardown complete!\n", __FUNCTION__);
                 tcb = (cpphy_tcb_t *) ((unsigned int) tcb ^ 0x1);
                 if(tcb == NULL) {
                     break;
                 }
             }
 
-            dma_cache_inv((unsigned long)(void *)tcb, sizeof(cpphy_tcb_t));
             if(tcb->NextDescr != NULL) {
                 /* We use single buffers to transmit packets */
-                DEB_ERR("[cpphy_if_g_tx_int] Did not expect tcb->NextDescr != NULL!\n");
+                DEB_ERR("[%s] Did not expect tcb->NextDescr != NULL!\n", __FUNCTION__);
             }
             cpphy_if_tx_complete(cppi, (struct sk_buff *) tcb->skb, CPMAC_ERR_NOERR);
             tcb->skb = NULL; /* tcb may be reused immediately */
-            next_tcb = (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_CACHE((unsigned int) tcb->NextPacket);
+            next_tcb = (cpphy_tcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE((unsigned int) tcb->NextPacket);
             cpphy_if_free_tcb(cppi, tcb);
             tcb = next_tcb;
         }
@@ -344,15 +338,19 @@ cpmac_err_t cpphy_if_g_init_rcb(cpphy_cppi_t *cppi, int Num) {
     if(!(AllRcb = (char *) kmalloc(size_malloc, GFP_KERNEL))) {
         ret = CPMAC_ERR_NOMEM;
     } else {
+        dma_cache_wback_inv((unsigned long) AllRcb, size_malloc);
         cppi->MaxNeedCount = Num - 1;   /* need one complete buff to still get rx int */
-        memset(AllRcb, 0, size_malloc);
+
         /* keep this address for freeing later */
         cppi->RcbStart = AllRcb;
+
+        AllRcb = (char *) CPPHY_VIRT_TO_VIRT_NO_CACHE(AllRcb);
+        memset(AllRcb, 0, size_malloc);
 
         /* align to cache line */
         AllRcb = (char *) (((unsigned int) AllRcb + 0x3f) & ~0x3f);
         rcb = (cpphy_rcb_t *) AllRcb;
-        DEB_TEST("[cpphy_if_g_init_rcb] Initialize rx free buffer/descriptor queue\n");
+        DEB_TEST("[%s] Initialize rx free buffer/descriptor queue\n", __FUNCTION__);
         cppi->cpmac_priv->UR8_QUEUE->free_db_queue[UR8_RX_FREE_QUEUE].size = CPPHY_MAX_RX_BUFFER_SIZE;
         for(i = 0; i < Num; i++) {
             if(CPMAC_ERR_NOERR != cpphy_if_g_enqueue_rcb(cppi, rcb)) {

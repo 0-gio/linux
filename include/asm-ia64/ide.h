@@ -13,8 +13,17 @@
 
 #ifdef __KERNEL__
 
+#include <linux/config.h>
 
 #include <linux/irq.h>
+
+#ifndef MAX_HWIFS
+# ifdef CONFIG_PCI
+#define MAX_HWIFS	10
+# else
+#define MAX_HWIFS	6
+# endif
+#endif
 
 #define IDE_ARCH_OBSOLETE_DEFAULTS
 

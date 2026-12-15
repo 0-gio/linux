@@ -14,6 +14,7 @@
  *   Copyright (C) 2000 Russell King
  */
 
+#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
@@ -34,6 +35,23 @@
 #include <asm/mmu_context.h>
 
 /*
+ * Get the address of the live pt_regs for the specified task.
+ * These are saved onto the top kernel stack when the process
+ * is not running.
+ *
+ * Note: if a user thread is execve'd from kernel space, the
+ * kernel stack will not be empty on entry to the kernel, so
+ * ptracing these tasks will fail.
+ */
+static inline struct pt_regs *
+get_user_regs(struct task_struct *task)
+{
+        return (struct pt_regs *)
+                ((unsigned long)task->thread_info + THREAD_SIZE
+                 - sizeof(struct pt_regs));
+}
+
+/*
  * This routine will get a word off of the process kernel stack.
  */
 static inline unsigned long int
@@ -41,7 +59,7 @@ get_stack_long(struct task_struct *task, int offset)
 {
 	unsigned long *stack;
 
-	stack = (unsigned long *)task_pt_regs(task);
+	stack = (unsigned long *)get_user_regs(task);
 
 	return stack[offset];
 }
@@ -54,7 +72,7 @@ put_stack_long(struct task_struct *task, int offset, unsigned long data)
 {
 	unsigned long *stack;
 
-	stack = (unsigned long *)task_pt_regs(task);
+	stack = (unsigned long *)get_user_regs(task);
 	stack[offset] = data;
 
 	return 0;
@@ -190,7 +208,7 @@ static int ptrace_write_user(struct task_struct *tsk, unsigned long off,
  */
 static int ptrace_getregs(struct task_struct *tsk, void __user *uregs)
 {
-	struct pt_regs *regs = task_pt_regs(tsk);
+	struct pt_regs *regs = get_user_regs(tsk);
 
 	return copy_to_user(uregs, regs, sizeof(struct pt_regs)) ? -EFAULT : 0;
 }
@@ -205,7 +223,7 @@ static int ptrace_setregs(struct task_struct *tsk, void __user *uregs)
 
 	ret = -EFAULT;
 	if (copy_from_user(&newregs, uregs, sizeof(struct pt_regs)) == 0) {
-		struct pt_regs *regs = task_pt_regs(tsk);
+		struct pt_regs *regs = get_user_regs(tsk);
 		*regs = newregs;
 		ret = 0;
 	}
@@ -738,22 +756,34 @@ do_ptrace(long request, struct task_struct *child, long addr, long data)
 	return ret;
 }
 
-asmlinkage long sys_ptrace(long request, long pid, long addr, long data)
+asmlinkage int sys_ptrace(long request, long pid, long addr, long data)
 {
 	struct task_struct *child;
 	int ret;
 
 	lock_kernel();
+	ret = -EPERM;
 	if (request == PTRACE_TRACEME) {
-		ret = ptrace_traceme();
+		/* are we already being traced? */
+		if (current->ptrace & PT_PTRACED)
+			goto out;
+		/* set the ptrace bit in the process flags. */
+		current->ptrace |= PT_PTRACED;
+		ret = 0;
 		goto out;
 	}
+	ret = -ESRCH;
+	read_lock(&tasklist_lock);
+	child = find_task_by_pid(pid);
+	if (child)
+		get_task_struct(child);
+	read_unlock(&tasklist_lock);
+	if (!child)
+		goto out;
 
-	child = ptrace_get_task_struct(pid);
-	if (IS_ERR(child)) {
-		ret = PTR_ERR(child);
+	ret = -EPERM;
+	if (pid == 1)		/* you may not mess with init */
 		goto out;
-	}
 
 	if (request == PTRACE_ATTACH) {
 		ret = ptrace_attach(child);

@@ -38,7 +38,7 @@ int vp7045_usb_op(struct dvb_usb_device *d, u8 cmd, u8 *out, int outlen, u8 *in,
 	deb_xfer("out buffer: ");
 	debug_dump(outbuf,outlen+1,deb_xfer);
 
-	if ((ret = mutex_lock_interruptible(&d->usb_mutex)))
+	if ((ret = down_interruptible(&d->usb_sem)))
 		return ret;
 
 	if (usb_control_msg(d->udev,
@@ -68,7 +68,7 @@ int vp7045_usb_op(struct dvb_usb_device *d, u8 cmd, u8 *out, int outlen, u8 *in,
 		memcpy(in,&inbuf[1],inlen);
 
 unlock:
-	mutex_unlock(&d->usb_mutex);
+	up(&d->usb_sem);
 
 	return ret;
 }
@@ -164,41 +164,42 @@ static int vp7045_read_eeprom(struct dvb_usb_device *d,u8 *buf, int len, int off
 	return 0;
 }
 
+
 static int vp7045_read_mac_addr(struct dvb_usb_device *d,u8 mac[6])
 {
 	return vp7045_read_eeprom(d,mac, 6, MAC_0_ADDR);
 }
 
-static int vp7045_frontend_attach(struct dvb_usb_adapter *adap)
+static int vp7045_frontend_attach(struct dvb_usb_device *d)
 {
 	u8 buf[255] = { 0 };
 
-	vp7045_usb_op(adap->dev,VENDOR_STRING_READ,NULL,0,buf,20,0);
+	vp7045_usb_op(d,VENDOR_STRING_READ,NULL,0,buf,20,0);
 	buf[10] = '\0';
 	deb_info("firmware says: %s ",buf);
 
-	vp7045_usb_op(adap->dev,PRODUCT_STRING_READ,NULL,0,buf,20,0);
+	vp7045_usb_op(d,PRODUCT_STRING_READ,NULL,0,buf,20,0);
 	buf[10] = '\0';
 	deb_info("%s ",buf);
 
-	vp7045_usb_op(adap->dev,FW_VERSION_READ,NULL,0,buf,20,0);
+	vp7045_usb_op(d,FW_VERSION_READ,NULL,0,buf,20,0);
 	buf[10] = '\0';
 	deb_info("v%s\n",buf);
 
 /*	Dump the EEPROM */
 /*	vp7045_read_eeprom(d,buf, 255, FX2_ID_ADDR); */
 
-	adap->fe = vp7045_fe_attach(adap->dev);
+	d->fe = vp7045_fe_attach(d);
 
 	return 0;
 }
 
-static struct dvb_usb_device_properties vp7045_properties;
+static struct dvb_usb_properties vp7045_properties;
 
 static int vp7045_usb_probe(struct usb_interface *intf,
 		const struct usb_device_id *id)
 {
-	return dvb_usb_device_init(intf,&vp7045_properties,THIS_MODULE,NULL);
+	return dvb_usb_device_init(intf,&vp7045_properties,THIS_MODULE);
 }
 
 static struct usb_device_id vp7045_usb_table [] = {
@@ -210,17 +211,24 @@ static struct usb_device_id vp7045_usb_table [] = {
 };
 MODULE_DEVICE_TABLE(usb, vp7045_usb_table);
 
-static struct dvb_usb_device_properties vp7045_properties = {
+static struct dvb_usb_properties vp7045_properties = {
+	.caps = 0,
+
 	.usb_ctrl = CYPRESS_FX2,
 	.firmware = "dvb-usb-vp7045-01.fw",
 
-	.num_adapters = 1,
-	.adapter = {
-		{
+	.power_ctrl       = vp7045_power_ctrl,
 	.frontend_attach  = vp7045_frontend_attach,
+	.read_mac_address = vp7045_read_mac_addr,
+
+	.rc_interval      = 400,
+	.rc_key_map       = vp7045_rc_keys,
+	.rc_key_map_size  = ARRAY_SIZE(vp7045_rc_keys),
+	.rc_query         = vp7045_rc_query,
+
 	/* parameter for the MPEG2-data transfer */
-			.stream = {
-				.type = USB_BULK,
+	.urb = {
+		.type = DVB_USB_BULK,
 		.count = 7,
 		.endpoint = 0x02,
 		.u = {
@@ -229,15 +237,6 @@ static struct dvb_usb_device_properties vp7045_properties = {
 			}
 		}
 	},
-		}
-	},
-	.power_ctrl       = vp7045_power_ctrl,
-	.read_mac_address = vp7045_read_mac_addr,
-
-	.rc_interval      = 400,
-	.rc_key_map       = vp7045_rc_keys,
-	.rc_key_map_size  = ARRAY_SIZE(vp7045_rc_keys),
-	.rc_query         = vp7045_rc_query,
 
 	.num_device_descs = 2,
 	.devices = {
@@ -249,16 +248,17 @@ static struct dvb_usb_device_properties vp7045_properties = {
 		  .cold_ids = { &vp7045_usb_table[2], NULL },
 		  .warm_ids = { &vp7045_usb_table[3], NULL },
 		},
-		{ NULL },
+		{ 0 },
 	}
 };
 
 /* usb specific object needed to register this driver with the usb subsystem */
 static struct usb_driver vp7045_usb_driver = {
+	.owner		= THIS_MODULE,
 	.name		= "dvb_usb_vp7045",
-	.probe		= vp7045_usb_probe,
+	.probe 		= vp7045_usb_probe,
 	.disconnect = dvb_usb_device_exit,
-	.id_table	= vp7045_usb_table,
+	.id_table 	= vp7045_usb_table,
 };
 
 /* module stuff */

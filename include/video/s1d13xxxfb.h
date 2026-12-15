@@ -1,4 +1,4 @@
-/* include/video/s1d13xxxfb.h
+/* drivers/video/s1d3xxxfb.h
  *
  * (c) 2004 Simtec Electronics
  * (c) 2005 Thibaut VARENE <varenet@parisc-linux.org>

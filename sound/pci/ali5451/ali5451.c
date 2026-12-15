@@ -33,7 +33,6 @@
 #include <linux/pci.h>
 #include <linux/slab.h>
 #include <linux/moduleparam.h>
-#include <linux/dma-mapping.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
 #include <sound/info.h>
@@ -46,24 +45,22 @@ MODULE_DESCRIPTION("ALI M5451");
 MODULE_LICENSE("GPL");
 MODULE_SUPPORTED_DEVICE("{{ALI,M5451,pci},{ALI,M5451}}");
 
-static int index = SNDRV_DEFAULT_IDX1;	/* Index */
-static char *id = SNDRV_DEFAULT_STR1;	/* ID for this card */
-static int pcm_channels = 32;
-static int spdif;
+static int index[SNDRV_CARDS] = SNDRV_DEFAULT_IDX;	/* Index 0-MAX */
+static char *id[SNDRV_CARDS] = SNDRV_DEFAULT_STR;	/* ID for this card */
+static int enable[SNDRV_CARDS] = SNDRV_DEFAULT_ENABLE_PNP;
+static int pcm_channels[SNDRV_CARDS] = {[0 ... (SNDRV_CARDS - 1)] = 32};
+static int spdif[SNDRV_CARDS] = {[0 ... (SNDRV_CARDS - 1)] = 0};
 
-module_param(index, int, 0444);
+module_param_array(index, int, NULL, 0444);
 MODULE_PARM_DESC(index, "Index value for ALI M5451 PCI Audio.");
-module_param(id, charp, 0444);
+module_param_array(id, charp, NULL, 0444);
 MODULE_PARM_DESC(id, "ID string for ALI M5451 PCI Audio.");
-module_param(pcm_channels, int, 0444);
+module_param_array(enable, bool, NULL, 0444);
+MODULE_PARM_DESC(enable, "Enable ALI 5451 PCI Audio.");
+module_param_array(pcm_channels, int, NULL, 0444);
 MODULE_PARM_DESC(pcm_channels, "PCM Channels");
-module_param(spdif, bool, 0444);
+module_param_array(spdif, bool, NULL, 0444);
 MODULE_PARM_DESC(spdif, "Support SPDIF I/O");
-
-/* just for backward compatibility */
-static int enable;
-module_param(enable, bool, 0444);
-
 
 /*
  *  Debug part definitions
@@ -81,7 +78,15 @@ module_param(enable, bool, 0444);
  *  Constants definition
  */
 
-#define DEVICE_ID_ALI5451	((PCI_VENDOR_ID_AL<<16)|PCI_DEVICE_ID_AL_M5451)
+#ifndef PCI_VENDOR_ID_ALI
+#define PCI_VENDOR_ID_ALI	0x10b9
+#endif
+
+#ifndef PCI_DEVICE_ID_ALI_5451
+#define PCI_DEVICE_ID_ALI_5451	0x5451
+#endif
+
+#define DEVICE_ID_ALI5451	((PCI_VENDOR_ID_ALI<<16)|PCI_DEVICE_ID_ALI_5451)
 
 
 #define ALI_CHANNELS		32
@@ -171,10 +176,10 @@ module_param(enable, bool, 0444);
 #define MAX_CODECS 2
 
 
-struct snd_ali;
-struct snd_ali_voice;
+typedef struct snd_stru_ali ali_t;
+typedef struct snd_ali_stru_voice snd_ali_voice_t;
 
-struct snd_ali_channel_control {
+typedef struct snd_ali_channel_control {
 	// register data
 	struct REGDATA {
 		unsigned int start;
@@ -193,9 +198,9 @@ struct snd_ali_channel_control {
 		unsigned int ac97write;
 	} regs;
 
-};
+} snd_ali_channel_control_t;
 
-struct snd_ali_voice {
+struct snd_ali_stru_voice {
 	unsigned int number;
 	unsigned int use: 1,
 	    pcm: 1,
@@ -204,9 +209,9 @@ struct snd_ali_voice {
 	    synth: 1;
 
 	/* PCM data */
-	struct snd_ali *codec;
-	struct snd_pcm_substream *substream;
-	struct snd_ali_voice *extra;
+	ali_t *codec;
+	snd_pcm_substream_t *substream;
+	snd_ali_voice_t *extra;
 	
 	unsigned int running: 1;
 
@@ -220,28 +225,28 @@ struct snd_ali_voice {
 };
 
 
-struct snd_alidev {
+typedef struct snd_stru_alidev {
 
-	struct snd_ali_voice voices[ALI_CHANNELS];	
+	snd_ali_voice_t voices[ALI_CHANNELS];	
 
 	unsigned int	chcnt;			/* num of opened channels */
 	unsigned int	chmap;			/* bitmap for opened channels */
 	unsigned int synthcount;
 
-};
+} alidev_t;
 
 
 #ifdef CONFIG_PM
 #define ALI_GLOBAL_REGS		56
 #define ALI_CHANNEL_REGS	8
-struct snd_ali_image {
+typedef struct snd_ali_image {
 	unsigned long regs[ALI_GLOBAL_REGS];
 	unsigned long channel_regs[ALI_CHANNELS][ALI_CHANNEL_REGS];
-};
+} ali_image_t;
 #endif
 
 
-struct snd_ali {
+struct snd_stru_ali {
 	unsigned long	irq;
 	unsigned long	port;
 	unsigned char	revision;
@@ -253,10 +258,10 @@ struct snd_ali {
 	struct pci_dev	*pci_m1533;
 	struct pci_dev	*pci_m7101;
 
-	struct snd_card	*card;
-	struct snd_pcm	*pcm[MAX_CODECS];
-	struct snd_alidev	synth;
-	struct snd_ali_channel_control chregs;
+	snd_card_t	*card;
+	snd_pcm_t	*pcm[MAX_CODECS];
+	alidev_t	synth;
+	snd_ali_channel_control_t chregs;
 
 	/* S/PDIF Mask */
 	unsigned int	spdif_mask;
@@ -266,8 +271,8 @@ struct snd_ali {
 
 	unsigned int num_of_codecs;
 
-	struct snd_ac97_bus *ac97_bus;
-	struct snd_ac97 *ac97[MAX_CODECS];
+	ac97_bus_t *ac97_bus;
+	ac97_t *ac97[MAX_CODECS];
 	unsigned short	ac97_ext_id;
 	unsigned short	ac97_ext_status;
 
@@ -275,19 +280,19 @@ struct snd_ali {
 	spinlock_t	voice_alloc;
 
 #ifdef CONFIG_PM
-	struct snd_ali_image *image;
+	ali_image_t *image;
 #endif
 };
 
 static struct pci_device_id snd_ali_ids[] = {
-	{PCI_DEVICE(PCI_VENDOR_ID_AL, PCI_DEVICE_ID_AL_M5451), 0, 0, 0},
+	{0x10b9, 0x5451, PCI_ANY_ID, PCI_ANY_ID, 0, 0, 0, },
 	{0, }
 };
 MODULE_DEVICE_TABLE(pci, snd_ali_ids);
 
-static void snd_ali_clear_voices(struct snd_ali *, unsigned int, unsigned int);
-static unsigned short snd_ali_codec_peek(struct snd_ali *, int, unsigned short);
-static void snd_ali_codec_poke(struct snd_ali *, int, unsigned short, unsigned short);
+static void snd_ali_clear_voices(ali_t *, unsigned int, unsigned int);
+static unsigned short snd_ali_codec_peek(ali_t *, int, unsigned short);
+static void snd_ali_codec_poke(ali_t *, int, unsigned short, unsigned short);
 
 /*
  *  Debug Part
@@ -295,7 +300,7 @@ static void snd_ali_codec_poke(struct snd_ali *, int, unsigned short, unsigned s
 
 #ifdef ALI_DEBUG
 
-static void ali_read_regs(struct snd_ali *codec, int channel)
+static void ali_read_regs(ali_t *codec, int channel)
 {
 	int i,j;
 	unsigned int dwVal;
@@ -321,12 +326,13 @@ static void ali_read_regs(struct snd_ali *codec, int channel)
 static void ali_read_cfg(unsigned int vendor, unsigned deviceid)
 {
 	unsigned int dwVal;
-	struct pci_dev *pci_dev;
+	struct pci_dev *pci_dev = NULL;
 	int i,j;
 
-	pci_dev = pci_get_device(vendor, deviceid, NULL);
-	if (pci_dev == NULL)
-		return ;
+
+        pci_dev = pci_find_device(vendor, deviceid, pci_dev);
+        if (pci_dev == NULL)
+                return ;
 
 	printk("\nM%x PCI CFG\n", deviceid);
 	printk("    ");
@@ -343,9 +349,8 @@ static void ali_read_cfg(unsigned int vendor, unsigned deviceid)
 		}
 		printk("\n");
 	}
-	pci_dev_put(pci_dev);
  }
-static void ali_read_ac97regs(struct snd_ali *codec, int secondary)
+static void ali_read_ac97regs(ali_t *codec, int secondary)
 {
 	unsigned short i,j;
 	unsigned short wVal;
@@ -374,38 +379,42 @@ static void ali_read_ac97regs(struct snd_ali *codec, int secondary)
  *  AC97 ACCESS
  */
 
-static inline unsigned int snd_ali_5451_peek(struct snd_ali *codec,
+static inline unsigned int snd_ali_5451_peek(ali_t *codec,
 						unsigned int port )
 {
 	return (unsigned int)inl(ALI_REG(codec, port)); 
 }
 
-static inline void snd_ali_5451_poke(	struct snd_ali *codec,
+static inline void snd_ali_5451_poke(	ali_t *codec,
 					unsigned int port,
 					unsigned int val )
 {
 	outl((unsigned int)val, ALI_REG(codec, port));
 }
 
-static int snd_ali_codec_ready(	struct snd_ali *codec,
-				unsigned int port )
+static int snd_ali_codec_ready(	ali_t *codec,
+				unsigned int port,
+				int sched )
 {
 	unsigned long end_time;
 	unsigned int res;
 	
-	end_time = jiffies + msecs_to_jiffies(250);
+	end_time = jiffies + 10 * msecs_to_jiffies(250);
 	do {
 		res = snd_ali_5451_peek(codec,port);
 		if (! (res & 0x8000))
 			return 0;
-		schedule_timeout_uninterruptible(1);
+		if (sched) {
+			set_current_state(TASK_UNINTERRUPTIBLE);
+			schedule_timeout(1);
+		}
 	} while (time_after_eq(end_time, jiffies));
 	snd_ali_5451_poke(codec, port, res & ~0x8000);
 	snd_printdd("ali_codec_ready: codec is not ready.\n ");
 	return -EIO;
 }
 
-static int snd_ali_stimer_ready(struct snd_ali *codec)
+static int snd_ali_stimer_ready(ali_t *codec, int sched)
 {
 	unsigned long end_time;
 	unsigned long dwChk1,dwChk2;
@@ -413,18 +422,21 @@ static int snd_ali_stimer_ready(struct snd_ali *codec)
 	dwChk1 = snd_ali_5451_peek(codec, ALI_STIMER);
 	dwChk2 = snd_ali_5451_peek(codec, ALI_STIMER);
 
-	end_time = jiffies + msecs_to_jiffies(250);
+	end_time = jiffies + 10 * msecs_to_jiffies(250);
 	do {
 		dwChk2 = snd_ali_5451_peek(codec, ALI_STIMER);
 		if (dwChk2 != dwChk1)
 			return 0;
-		schedule_timeout_uninterruptible(1);
+		if (sched) {
+			set_current_state(TASK_UNINTERRUPTIBLE);
+			schedule_timeout(1);
+		}
 	} while (time_after_eq(end_time, jiffies));
-	snd_printk(KERN_ERR "ali_stimer_read: stimer is not ready.\n");
+	snd_printk("ali_stimer_read: stimer is not ready.\n");
 	return -EIO;
 }
 
-static void snd_ali_codec_poke(struct snd_ali *codec,int secondary,
+static void snd_ali_codec_poke(ali_t *codec,int secondary,
 				     unsigned short reg,
 				     unsigned short val)
 {
@@ -432,15 +444,15 @@ static void snd_ali_codec_poke(struct snd_ali *codec,int secondary,
 	unsigned int port = 0;
 
 	if (reg >= 0x80) {
-		snd_printk(KERN_ERR "ali_codec_poke: reg(%xh) invalid.\n", reg);
+		snd_printk("ali_codec_poke: reg(%xh) invalid.\n", reg);
 		return;
 	}
 
 	port = codec->chregs.regs.ac97write;
 
-	if (snd_ali_codec_ready(codec, port) < 0)
+	if (snd_ali_codec_ready(codec, port, 0) < 0)
 		return;
-	if (snd_ali_stimer_ready(codec) < 0)
+	if (snd_ali_stimer_ready(codec, 0) < 0)
 		return;
 
 	dwVal  = (unsigned int) (reg & 0xff);
@@ -453,7 +465,7 @@ static void snd_ali_codec_poke(struct snd_ali *codec,int secondary,
 	return ;
 }
 
-static unsigned short snd_ali_codec_peek( struct snd_ali *codec,
+static unsigned short snd_ali_codec_peek( ali_t *codec,
 					  int secondary,
 					  unsigned short reg)
 {
@@ -461,15 +473,15 @@ static unsigned short snd_ali_codec_peek( struct snd_ali *codec,
 	unsigned int port = 0;
 
 	if (reg >= 0x80) {
-		snd_printk(KERN_ERR "ali_codec_peek: reg(%xh) invalid.\n", reg);
+		snd_printk("ali_codec_peek: reg(%xh) invalid.\n", reg);
 		return ~0;
 	}
 
 	port = codec->chregs.regs.ac97read;
 
-	if (snd_ali_codec_ready(codec, port) < 0)
+	if (snd_ali_codec_ready(codec, port, 0) < 0)
 		return ~0;
-	if (snd_ali_stimer_ready(codec) < 0)
+	if (snd_ali_stimer_ready(codec, 0) < 0)
 		return ~0;
 
 	dwVal  = (unsigned int) (reg & 0xff);
@@ -478,19 +490,19 @@ static unsigned short snd_ali_codec_peek( struct snd_ali *codec,
 
 	snd_ali_5451_poke(codec, port, dwVal);
 
-	if (snd_ali_stimer_ready(codec) < 0)
+	if (snd_ali_stimer_ready(codec, 0) < 0)
 		return ~0;
-	if (snd_ali_codec_ready(codec, port) < 0)
+	if (snd_ali_codec_ready(codec, port, 0) < 0)
 		return ~0;
 	
 	return (snd_ali_5451_peek(codec, port) & 0xffff0000)>>16;
 }
 
-static void snd_ali_codec_write(struct snd_ac97 *ac97,
+static void snd_ali_codec_write(ac97_t *ac97,
 				unsigned short reg,
 				unsigned short val )
 {
-	struct snd_ali *codec = ac97->private_data;
+	ali_t *codec = ac97->private_data;
 
 	snd_ali_printk("codec_write: reg=%xh data=%xh.\n", reg, val);
 	if(reg == AC97_GPIO_STATUS) {
@@ -503,9 +515,9 @@ static void snd_ali_codec_write(struct snd_ac97 *ac97,
 }
 
 
-static unsigned short snd_ali_codec_read(struct snd_ac97 *ac97, unsigned short reg)
+static unsigned short snd_ali_codec_read(ac97_t *ac97, unsigned short reg)
 {
-	struct snd_ali *codec = ac97->private_data;
+	ali_t *codec = ac97->private_data;
 
 	snd_ali_printk("codec_read reg=%xh.\n", reg);
 	return (snd_ali_codec_peek(codec, ac97->num, reg));
@@ -515,7 +527,7 @@ static unsigned short snd_ali_codec_read(struct snd_ac97 *ac97, unsigned short r
  *	AC97 Reset
  */
 
-static int snd_ali_reset_5451(struct snd_ali *codec)
+static int snd_ali_reset_5451(ali_t *codec)
 {
 	struct pci_dev *pci_dev = NULL;
 	unsigned short wCount, wReg;
@@ -553,7 +565,7 @@ static int snd_ali_reset_5451(struct snd_ali *codec)
 
 #ifdef CODEC_RESET
 
-static int snd_ali_reset_codec(struct snd_ali *codec)
+static int snd_ali_reset_codec(ali_t *codec)
 {
 	struct pci_dev *pci_dev = NULL;
 	unsigned char bVal = 0;
@@ -594,7 +606,7 @@ static int snd_ali_reset_codec(struct snd_ali *codec)
  *  ALI 5451 Controller
  */
 
-static void snd_ali_enable_special_channel(struct snd_ali *codec, unsigned int channel)
+static void snd_ali_enable_special_channel(ali_t *codec, unsigned int channel)
 {
 	unsigned long dwVal = 0;
 
@@ -603,7 +615,7 @@ static void snd_ali_enable_special_channel(struct snd_ali *codec, unsigned int c
 	outl(dwVal, ALI_REG(codec,ALI_GLOBAL_CONTROL));
 }
 
-static void snd_ali_disable_special_channel(struct snd_ali *codec, unsigned int channel)
+static void snd_ali_disable_special_channel(ali_t *codec, unsigned int channel)
 {
 	unsigned long dwVal = 0;
 
@@ -612,7 +624,7 @@ static void snd_ali_disable_special_channel(struct snd_ali *codec, unsigned int 
 	outl(dwVal, ALI_REG(codec,ALI_GLOBAL_CONTROL));
 }
 
-static void snd_ali_enable_address_interrupt(struct snd_ali * codec)
+static void snd_ali_enable_address_interrupt(ali_t * codec)
 {
 	unsigned int gc;
 
@@ -622,7 +634,7 @@ static void snd_ali_enable_address_interrupt(struct snd_ali * codec)
 	outl( gc, ALI_REG(codec, ALI_GC_CIR));
 }
 
-static void snd_ali_disable_address_interrupt(struct snd_ali * codec)
+static void snd_ali_disable_address_interrupt(ali_t * codec)
 {
 	unsigned int gc;
 
@@ -633,10 +645,10 @@ static void snd_ali_disable_address_interrupt(struct snd_ali * codec)
 }
 
 #if 0 // not used
-static void snd_ali_enable_voice_irq(struct snd_ali *codec, unsigned int channel)
+static void snd_ali_enable_voice_irq(ali_t *codec, unsigned int channel)
 {
 	unsigned int mask;
-	struct snd_ali_channel_control *pchregs = &(codec->chregs);
+	snd_ali_channel_control_t *pchregs = &(codec->chregs);
 
 	snd_ali_printk("enable_voice_irq channel=%d\n",channel);
 	
@@ -647,10 +659,10 @@ static void snd_ali_enable_voice_irq(struct snd_ali *codec, unsigned int channel
 }
 #endif
 
-static void snd_ali_disable_voice_irq(struct snd_ali *codec, unsigned int channel)
+static void snd_ali_disable_voice_irq(ali_t *codec, unsigned int channel)
 {
 	unsigned int mask;
-	struct snd_ali_channel_control *pchregs = &(codec->chregs);
+	snd_ali_channel_control_t *pchregs = &(codec->chregs);
 
 	snd_ali_printk("disable_voice_irq channel=%d\n",channel);
 
@@ -660,12 +672,12 @@ static void snd_ali_disable_voice_irq(struct snd_ali *codec, unsigned int channe
 	outl(pchregs->data.ainten,ALI_REG(codec,pchregs->regs.ainten));
 }
 
-static int snd_ali_alloc_pcm_channel(struct snd_ali *codec, int channel)
+static int snd_ali_alloc_pcm_channel(ali_t *codec, int channel)
 {
 	unsigned int idx =  channel & 0x1f;
 
 	if (codec->synth.chcnt >= ALI_CHANNELS){
-		snd_printk(KERN_ERR "ali_alloc_pcm_channel: no free channels.\n");
+		snd_printk("ali_alloc_pcm_channel: no free channels.\n");
 		return -1;
 	}
 
@@ -678,7 +690,7 @@ static int snd_ali_alloc_pcm_channel(struct snd_ali *codec, int channel)
 	return -1;
 }
 
-static int snd_ali_find_free_channel(struct snd_ali * codec, int rec)
+static int snd_ali_find_free_channel(ali_t * codec, int rec)
 {
 	int idx;
 	int result = -1;
@@ -696,7 +708,7 @@ static int snd_ali_find_free_channel(struct snd_ali * codec, int rec)
 		if ((result = snd_ali_alloc_pcm_channel(codec,idx)) >= 0) {
 			return result;
 		} else {
-			snd_printk(KERN_ERR "ali_find_free_channel: record channel is busy now.\n");
+			snd_printk("ali_find_free_channel: record channel is busy now.\n");
 			return -1;
 		}
 	}
@@ -708,7 +720,7 @@ static int snd_ali_find_free_channel(struct snd_ali * codec, int rec)
 		if ((result = snd_ali_alloc_pcm_channel(codec,idx)) >= 0) {
 			return result;
 		} else {
-			snd_printk(KERN_ERR "ali_find_free_channel: S/PDIF out channel is in busy now.\n");
+			snd_printk("ali_find_free_channel: S/PDIF out channel is in busy now.\n");
 		}
 	}
 
@@ -716,11 +728,11 @@ static int snd_ali_find_free_channel(struct snd_ali * codec, int rec)
 		if ((result = snd_ali_alloc_pcm_channel(codec,idx)) >= 0)
 			return result;
 	}
-	snd_printk(KERN_ERR "ali_find_free_channel: no free channels.\n");
+	snd_printk("ali_find_free_channel: no free channels.\n");
 	return -1;
 }
 
-static void snd_ali_free_channel_pcm(struct snd_ali *codec, int channel)
+static void snd_ali_free_channel_pcm(ali_t *codec, int channel)
 {
 	unsigned int idx = channel & 0x0000001f;
 
@@ -730,7 +742,7 @@ static void snd_ali_free_channel_pcm(struct snd_ali *codec, int channel)
 		return;
 
 	if (!(codec->synth.chmap & (1 << idx))) {
-		snd_printk(KERN_ERR "ali_free_channel_pcm: channel %d is not in use.\n",channel);
+		snd_printk("ali_free_channel_pcm: channel %d is not in use.\n",channel);
 		return;
 	} else {
 		codec->synth.chmap &= ~(1 << idx);
@@ -739,7 +751,7 @@ static void snd_ali_free_channel_pcm(struct snd_ali *codec, int channel)
 }
 
 #if 0 // not used
-static void snd_ali_start_voice(struct snd_ali * codec, unsigned int channel)
+static void snd_ali_start_voice(ali_t * codec, unsigned int channel)
 {
 	unsigned int mask = 1 << (channel & 0x1f);
 	
@@ -748,7 +760,7 @@ static void snd_ali_start_voice(struct snd_ali * codec, unsigned int channel)
 }
 #endif
 
-static void snd_ali_stop_voice(struct snd_ali * codec, unsigned int channel)
+static void snd_ali_stop_voice(ali_t * codec, unsigned int channel)
 {
 	unsigned int mask = 1 << (channel & 0x1f);
 
@@ -760,7 +772,7 @@ static void snd_ali_stop_voice(struct snd_ali * codec, unsigned int channel)
  *    S/PDIF Part
  */
 
-static void snd_ali_delay(struct snd_ali *codec,int interval)
+static void snd_ali_delay(ali_t *codec,int interval)
 {
 	unsigned long  begintimer,currenttimer;
 
@@ -768,13 +780,13 @@ static void snd_ali_delay(struct snd_ali *codec,int interval)
 	currenttimer = inl(ALI_REG(codec, ALI_STIMER));
 
 	while (currenttimer < begintimer + interval) {
-		if(snd_ali_stimer_ready(codec) < 0)
+		if(snd_ali_stimer_ready(codec, 1) < 0)
 			break;
 		currenttimer = inl(ALI_REG(codec,  ALI_STIMER));
 	}
 }
 
-static void snd_ali_detect_spdif_rate(struct snd_ali *codec)
+static void snd_ali_detect_spdif_rate(ali_t *codec)
 {
 	u16 wval  = 0;
 	u16 count = 0;
@@ -792,7 +804,7 @@ static void snd_ali_detect_spdif_rate(struct snd_ali *codec)
 	}
 
 	if (count > 50000) {
-		snd_printk(KERN_ERR "ali_detect_spdif_rate: timeout!\n");
+		snd_printk("ali_detect_spdif_rate: timeout!\n");
 		return;
 	}
 
@@ -805,7 +817,7 @@ static void snd_ali_detect_spdif_rate(struct snd_ali *codec)
 	}
 
 	if (count > 50000) {
-		snd_printk(KERN_ERR "ali_detect_spdif_rate: timeout!\n");
+		snd_printk("ali_detect_spdif_rate: timeout!\n");
 		return;
 	}
 
@@ -828,7 +840,7 @@ static void snd_ali_detect_spdif_rate(struct snd_ali *codec)
 	}
 }
 
-static unsigned int snd_ali_get_spdif_in_rate(struct snd_ali *codec)
+static unsigned int snd_ali_get_spdif_in_rate(ali_t *codec)
 {
 	u32	dwRate = 0;
 	u8	bval = 0;
@@ -850,7 +862,7 @@ static unsigned int snd_ali_get_spdif_in_rate(struct snd_ali *codec)
 	return dwRate;
 }
 
-static void snd_ali_enable_spdif_in(struct snd_ali *codec)
+static void snd_ali_enable_spdif_in(ali_t *codec)
 {	
 	unsigned int dwVal;
 
@@ -865,7 +877,7 @@ static void snd_ali_enable_spdif_in(struct snd_ali *codec)
 	snd_ali_enable_special_channel(codec, ALI_SPDIF_IN_CHANNEL);
 }
 
-static void snd_ali_disable_spdif_in(struct snd_ali *codec)
+static void snd_ali_disable_spdif_in(ali_t *codec)
 {
 	unsigned int dwVal;
 	
@@ -877,7 +889,7 @@ static void snd_ali_disable_spdif_in(struct snd_ali *codec)
 }
 
 
-static void snd_ali_set_spdif_out_rate(struct snd_ali *codec, unsigned int rate)
+static void snd_ali_set_spdif_out_rate(ali_t *codec, unsigned int rate)
 {
 	unsigned char  bVal;
 	unsigned int  dwRate = 0;
@@ -898,7 +910,7 @@ static void snd_ali_set_spdif_out_rate(struct snd_ali *codec, unsigned int rate)
 	outw(rate | 0x10, ALI_REG(codec, ALI_SPDIF_CS + 2));
 }
 
-static void snd_ali_enable_spdif_out(struct snd_ali *codec)
+static void snd_ali_enable_spdif_out(ali_t *codec)
 {
 	unsigned short wVal;
 	unsigned char bVal;
@@ -934,7 +946,7 @@ static void snd_ali_enable_spdif_out(struct snd_ali *codec)
    	}
 }
 
-static void snd_ali_enable_spdif_chnout(struct snd_ali *codec)
+static void snd_ali_enable_spdif_chnout(ali_t *codec)
 {
 	unsigned short wVal = 0;
 
@@ -952,7 +964,7 @@ static void snd_ali_enable_spdif_chnout(struct snd_ali *codec)
 	snd_ali_enable_special_channel(codec,ALI_SPDIF_OUT_CHANNEL);
 }
 
-static void snd_ali_disable_spdif_chnout(struct snd_ali *codec)
+static void snd_ali_disable_spdif_chnout(ali_t *codec)
 {
 	unsigned short wVal = 0;
   	wVal  = inw(ALI_REG(codec, ALI_GLOBAL_CONTROL));
@@ -962,7 +974,7 @@ static void snd_ali_disable_spdif_chnout(struct snd_ali *codec)
 	snd_ali_enable_special_channel(codec, ALI_SPDIF_OUT_CHANNEL);
 }
 
-static void snd_ali_disable_spdif_out(struct snd_ali *codec)
+static void snd_ali_disable_spdif_out(ali_t *codec)
 {
 	unsigned char  bVal;
 
@@ -972,11 +984,11 @@ static void snd_ali_disable_spdif_out(struct snd_ali *codec)
 	snd_ali_disable_spdif_chnout(codec);
 }
 
-static void snd_ali_update_ptr(struct snd_ali *codec,int channel)
+static void snd_ali_update_ptr(ali_t *codec,int channel)
 {
-	struct snd_ali_voice *pvoice = NULL;
-	struct snd_pcm_runtime *runtime;
-	struct snd_ali_channel_control *pchregs = NULL;
+	snd_ali_voice_t *pvoice = NULL;
+	snd_pcm_runtime_t *runtime;
+	snd_ali_channel_control_t *pchregs = NULL;
 	unsigned int old, mask;
 #ifdef ALI_DEBUG
 	unsigned int temp, cspf;
@@ -1027,11 +1039,11 @@ static void snd_ali_update_ptr(struct snd_ali *codec,int channel)
 	pchregs->data.aint = old & (~mask);
 }
 
-static void snd_ali_interrupt(struct snd_ali * codec)
+static void snd_ali_interrupt(ali_t * codec)
 {
 	int channel;
 	unsigned int audio_int;
-	struct snd_ali_channel_control *pchregs = NULL;
+	snd_ali_channel_control_t *pchregs = NULL;
 	pchregs = &(codec->chregs);
 
 	audio_int = inl(ALI_REG(codec, ALI_MISCINT));
@@ -1047,9 +1059,11 @@ static void snd_ali_interrupt(struct snd_ali * codec)
 }
 
 
-static irqreturn_t snd_ali_card_interrupt(int irq, void *dev_id)
+static irqreturn_t snd_ali_card_interrupt(int irq,
+				   void *dev_id,
+				   struct pt_regs *regs)
 {
-	struct snd_ali 	*codec = dev_id;
+	ali_t 	*codec = dev_id;
 
 	if (codec == NULL)
 		return IRQ_NONE;
@@ -1058,37 +1072,38 @@ static irqreturn_t snd_ali_card_interrupt(int irq, void *dev_id)
 }
 
 
-static struct snd_ali_voice *snd_ali_alloc_voice(struct snd_ali * codec, int type, int rec, int channel)
+static snd_ali_voice_t *snd_ali_alloc_voice(ali_t * codec, int type, int rec, int channel)
 {
-	struct snd_ali_voice *pvoice = NULL;
+	snd_ali_voice_t *pvoice = NULL;
+	unsigned long flags;
 	int idx;
 
 	snd_ali_printk("alloc_voice: type=%d rec=%d\n",type,rec);
 
-	spin_lock_irq(&codec->voice_alloc);
+	spin_lock_irqsave(&codec->voice_alloc, flags);
 	if (type == SNDRV_ALI_VOICE_TYPE_PCM) {
 		idx = channel > 0 ? snd_ali_alloc_pcm_channel(codec, channel) :
 			snd_ali_find_free_channel(codec,rec);
 		if(idx < 0) {
-			snd_printk(KERN_ERR "ali_alloc_voice: err.\n");
-			spin_unlock_irq(&codec->voice_alloc);
+			snd_printk("ali_alloc_voice: err.\n");
+			spin_unlock_irqrestore(&codec->voice_alloc, flags);
 			return NULL;
 		}
 		pvoice = &(codec->synth.voices[idx]);
-		pvoice->codec = codec;
 		pvoice->use = 1;
 		pvoice->pcm = 1;
 		pvoice->mode = rec;
-		spin_unlock_irq(&codec->voice_alloc);
+		spin_unlock_irqrestore(&codec->voice_alloc, flags);
 		return pvoice;
 	}
-	spin_unlock_irq(&codec->voice_alloc);
+	spin_unlock_irqrestore(&codec->voice_alloc, flags);
 	return NULL;
 }
 
 
-static void snd_ali_free_voice(struct snd_ali * codec, struct snd_ali_voice *pvoice)
+static void snd_ali_free_voice(ali_t * codec, snd_ali_voice_t *pvoice)
 {
+	unsigned long flags;
 	void (*private_free)(void *);
 	void *private_data;
 
@@ -1096,7 +1111,7 @@ static void snd_ali_free_voice(struct snd_ali * codec, struct snd_ali_voice *pvo
 	if (pvoice == NULL || !pvoice->use)
 		return;
 	snd_ali_clear_voices(codec, pvoice->number, pvoice->number);
-	spin_lock_irq(&codec->voice_alloc);
+	spin_lock_irqsave(&codec->voice_alloc, flags);
 	private_free = pvoice->private_free;
 	private_data = pvoice->private_data;
 	pvoice->private_free = NULL;
@@ -1106,13 +1121,13 @@ static void snd_ali_free_voice(struct snd_ali * codec, struct snd_ali_voice *pvo
 	}
 	pvoice->use = pvoice->pcm = pvoice->synth = 0;
 	pvoice->substream = NULL;
-	spin_unlock_irq(&codec->voice_alloc);
+	spin_unlock_irqrestore(&codec->voice_alloc, flags);
 	if (private_free)
 		private_free(private_data);
 }
 
 
-static void snd_ali_clear_voices(struct snd_ali * codec,
+static void snd_ali_clear_voices(ali_t * codec,
 			  unsigned int v_min,
 			  unsigned int v_max)
 {
@@ -1124,7 +1139,7 @@ static void snd_ali_clear_voices(struct snd_ali * codec,
 	}
 }
 
-static void snd_ali_write_voice_regs(struct snd_ali * codec,
+static void snd_ali_write_voice_regs(ali_t * codec,
 			 unsigned int Channel,
 			 unsigned int LBA,
 			 unsigned int CSO,
@@ -1191,10 +1206,10 @@ static unsigned int snd_ali_convert_rate(unsigned int rate, int rec)
 	return delta;
 }
 
-static unsigned int snd_ali_control_mode(struct snd_pcm_substream *substream)
+static unsigned int snd_ali_control_mode(snd_pcm_substream_t *substream)
 {
 	unsigned int CTRL;
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	snd_pcm_runtime_t *runtime = substream->runtime;
 
 	/* set ctrl mode
 	   CTRL default: 8-bit (unsigned) mono, loop mode enabled
@@ -1213,21 +1228,21 @@ static unsigned int snd_ali_control_mode(struct snd_pcm_substream *substream)
  *  PCM part
  */
 
-static int snd_ali_ioctl(struct snd_pcm_substream *substream,
+static int snd_ali_ioctl(snd_pcm_substream_t * substream,
 				  unsigned int cmd, void *arg)
 {
 	return snd_pcm_lib_ioctl(substream, cmd, arg);
 }
 
-static int snd_ali_trigger(struct snd_pcm_substream *substream,
+static int snd_ali_trigger(snd_pcm_substream_t *substream,
 			       int cmd)
 				    
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
+	ali_t *codec = snd_pcm_substream_chip(substream);
 	struct list_head *pos;
-	struct snd_pcm_substream *s;
+	snd_pcm_substream_t *s;
 	unsigned int what, whati, capture_flag;
-	struct snd_ali_voice *pvoice = NULL, *evoice = NULL;
+	snd_ali_voice_t *pvoice = NULL, *evoice = NULL;
 	unsigned int val;
 	int do_start;
 
@@ -1245,8 +1260,8 @@ static int snd_ali_trigger(struct snd_pcm_substream *substream,
 	what = whati = capture_flag = 0;
 	snd_pcm_group_for_each(pos, substream) {
 		s = snd_pcm_group_substream_entry(pos);
-		if ((struct snd_ali *) snd_pcm_substream_chip(s) == codec) {
-			pvoice = s->runtime->private_data;
+		if ((ali_t *) snd_pcm_substream_chip(s) == codec) {
+			pvoice = (snd_ali_voice_t *) s->runtime->private_data;
 			evoice = pvoice->extra;
 			what |= 1 << (pvoice->number & 0x1f);
 			if (evoice == NULL) {
@@ -1289,13 +1304,13 @@ static int snd_ali_trigger(struct snd_pcm_substream *substream,
 	return 0;
 }
 
-static int snd_ali_playback_hw_params(struct snd_pcm_substream *substream,
-				 struct snd_pcm_hw_params *hw_params)
+static int snd_ali_playback_hw_params(snd_pcm_substream_t * substream,
+				 snd_pcm_hw_params_t * hw_params)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_ali_voice *pvoice = runtime->private_data;
-	struct snd_ali_voice *evoice = pvoice->extra;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) runtime->private_data;
+	snd_ali_voice_t *evoice = pvoice->extra;
 	int err;
 	err = snd_pcm_lib_malloc_pages(substream, params_buffer_bytes(hw_params));
 	if (err < 0) return err;
@@ -1320,12 +1335,12 @@ static int snd_ali_playback_hw_params(struct snd_pcm_substream *substream,
 	return 0;
 }
 
-static int snd_ali_playback_hw_free(struct snd_pcm_substream *substream)
+static int snd_ali_playback_hw_free(snd_pcm_substream_t * substream)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_ali_voice *pvoice = runtime->private_data;
-	struct snd_ali_voice *evoice = pvoice ? pvoice->extra : NULL;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) runtime->private_data;
+	snd_ali_voice_t *evoice = pvoice ? pvoice->extra : NULL;
 
 	snd_pcm_lib_free_pages(substream);
 	if (evoice != NULL) {
@@ -1335,23 +1350,24 @@ static int snd_ali_playback_hw_free(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-static int snd_ali_hw_params(struct snd_pcm_substream *substream,
-				 struct snd_pcm_hw_params *hw_params)
+static int snd_ali_hw_params(snd_pcm_substream_t * substream,
+				 snd_pcm_hw_params_t * hw_params)
 {
 	return snd_pcm_lib_malloc_pages(substream, params_buffer_bytes(hw_params));
 }
 
-static int snd_ali_hw_free(struct snd_pcm_substream *substream)
+static int snd_ali_hw_free(snd_pcm_substream_t * substream)
 {
 	return snd_pcm_lib_free_pages(substream);
 }
 
-static int snd_ali_playback_prepare(struct snd_pcm_substream *substream)
+static int snd_ali_playback_prepare(snd_pcm_substream_t * substream)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_ali_voice *pvoice = runtime->private_data;
-	struct snd_ali_voice *evoice = pvoice->extra;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) runtime->private_data;
+	snd_ali_voice_t *evoice = pvoice->extra;
+	unsigned long flags;
 
 	unsigned int LBA;
 	unsigned int Delta;
@@ -1364,7 +1380,7 @@ static int snd_ali_playback_prepare(struct snd_pcm_substream *substream)
 	
 	snd_ali_printk("playback_prepare ...\n");
 
-	spin_lock_irq(&codec->reg_lock);	
+	spin_lock_irqsave(&codec->reg_lock, flags);	
 	
 	/* set Delta (rate) value */
 	Delta = snd_ali_convert_rate(runtime->rate, 0);
@@ -1429,16 +1445,17 @@ static int snd_ali_playback_prepare(struct snd_pcm_substream *substream)
 				     CTRL,
 				     EC);
 	}
-	spin_unlock_irq(&codec->reg_lock);
+	spin_unlock_irqrestore(&codec->reg_lock, flags);
 	return 0;
 }
 
 
-static int snd_ali_prepare(struct snd_pcm_substream *substream)
+static int snd_ali_prepare(snd_pcm_substream_t * substream)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_ali_voice *pvoice = runtime->private_data;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) runtime->private_data;
+	unsigned long flags;
 	unsigned int LBA;
 	unsigned int Delta;
 	unsigned int ESO;
@@ -1449,7 +1466,7 @@ static int snd_ali_prepare(struct snd_pcm_substream *substream)
 	unsigned int EC;
 	u8	 bValue;
 
-	spin_lock_irq(&codec->reg_lock);
+	spin_lock_irqsave(&codec->reg_lock, flags);
 
 	snd_ali_printk("ali_prepare...\n");
 
@@ -1464,20 +1481,19 @@ static int snd_ali_prepare(struct snd_pcm_substream *substream)
 
 		unsigned int rate;
 		
-		spin_unlock_irq(&codec->reg_lock);
-		if (codec->revision != ALI_5451_V02)
+		if (codec->revision != ALI_5451_V02) {
+			spin_unlock_irqrestore(&codec->reg_lock, flags);			
 			return -1;
-
+		}
 		rate = snd_ali_get_spdif_in_rate(codec);
 		if (rate == 0) {
-			snd_printk(KERN_WARNING "ali_capture_preapre: spdif rate detect err!\n");
+			snd_printk("ali_capture_preapre: spdif rate detect err!\n");
 			rate = 48000;
 		}
-		spin_lock_irq(&codec->reg_lock);
 		bValue = inb(ALI_REG(codec,ALI_SPDIF_CTRL));
 		if (bValue & 0x10) {
 			outb(bValue,ALI_REG(codec,ALI_SPDIF_CTRL));
-			printk(KERN_WARNING "clear SPDIF parity error flag.\n");
+			printk("clear SPDIF parity error flag.\n");
 		}
 
 		if (rate != 48000)
@@ -1515,17 +1531,17 @@ static int snd_ali_prepare(struct snd_pcm_substream *substream)
 				     EC);
 
 
-	spin_unlock_irq(&codec->reg_lock);
+	spin_unlock_irqrestore(&codec->reg_lock, flags);
 
 	return 0;
 }
 
 
-static snd_pcm_uframes_t snd_ali_playback_pointer(struct snd_pcm_substream *substream)
+static snd_pcm_uframes_t snd_ali_playback_pointer(snd_pcm_substream_t *substream)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_ali_voice *pvoice = runtime->private_data;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) runtime->private_data;
 	unsigned int cso;
 
 	spin_lock(&codec->reg_lock);
@@ -1542,26 +1558,27 @@ static snd_pcm_uframes_t snd_ali_playback_pointer(struct snd_pcm_substream *subs
 }
 
 
-static snd_pcm_uframes_t snd_ali_pointer(struct snd_pcm_substream *substream)
+static snd_pcm_uframes_t snd_ali_pointer(snd_pcm_substream_t *substream)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_ali_voice *pvoice = runtime->private_data;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) runtime->private_data;
 	unsigned int cso;
+	unsigned long flags;
 
-	spin_lock(&codec->reg_lock);
+	spin_lock_irqsave(&codec->reg_lock, flags);
 	if (!pvoice->running) {
-		spin_unlock_irq(&codec->reg_lock);
+		spin_unlock_irqrestore(&codec->reg_lock, flags);
 		return 0;
 	}
 	outb(pvoice->number, ALI_REG(codec, ALI_GC_CIR));
 	cso = inw(ALI_REG(codec, ALI_CSO_ALPHA_FMS + 2));
-	spin_unlock(&codec->reg_lock);
+	spin_unlock_irqrestore(&codec->reg_lock, flags);
 
 	return cso;
 }
 
-static struct snd_pcm_hardware snd_ali_playback =
+static snd_pcm_hardware_t snd_ali_playback =
 {
 	.info =			(SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 				 SNDRV_PCM_INFO_BLOCK_TRANSFER |
@@ -1587,7 +1604,7 @@ static struct snd_pcm_hardware snd_ali_playback =
  *  Capture support device description
  */
 
-static struct snd_pcm_hardware snd_ali_capture =
+static snd_pcm_hardware_t snd_ali_capture =
 {
 	.info =			(SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 				 SNDRV_PCM_INFO_BLOCK_TRANSFER |
@@ -1609,27 +1626,36 @@ static struct snd_pcm_hardware snd_ali_capture =
 	.fifo_size =		0,
 };
 
-static void snd_ali_pcm_free_substream(struct snd_pcm_runtime *runtime)
+static void snd_ali_pcm_free_substream(snd_pcm_runtime_t *runtime)
 {
-	struct snd_ali_voice *pvoice = runtime->private_data;
-	struct snd_ali *codec;
+	unsigned long flags;
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) runtime->private_data;
+	ali_t *codec;
 
 	if (pvoice) {
 		codec = pvoice->codec;
+		spin_lock_irqsave(&codec->reg_lock, flags);
 		snd_ali_free_voice(pvoice->codec, pvoice);
+		spin_unlock_irqrestore(&codec->reg_lock, flags);
 	}
 }
 
-static int snd_ali_open(struct snd_pcm_substream *substream, int rec, int channel,
-		struct snd_pcm_hardware *phw)
+static int snd_ali_open(snd_pcm_substream_t * substream, int rec, int channel,
+		snd_pcm_hardware_t *phw)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct snd_ali_voice *pvoice;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	snd_ali_voice_t *pvoice;
+	unsigned long flags = 0;
 
+	spin_lock_irqsave(&codec->reg_lock, flags);
 	pvoice = snd_ali_alloc_voice(codec, SNDRV_ALI_VOICE_TYPE_PCM, rec, channel);
-	if (pvoice == NULL)
+	if (pvoice == NULL) {
+		spin_unlock_irqrestore(&codec->reg_lock, flags);
 		return -EAGAIN;
+	}
+	pvoice->codec = codec;
+	spin_unlock_irqrestore(&codec->reg_lock, flags);
 
 	pvoice->substream = substream;
 	runtime->private_data = pvoice;
@@ -1641,32 +1667,32 @@ static int snd_ali_open(struct snd_pcm_substream *substream, int rec, int channe
 	return 0;
 }
 
-static int snd_ali_playback_open(struct snd_pcm_substream *substream)
+static int snd_ali_playback_open(snd_pcm_substream_t * substream)
 {
 	return snd_ali_open(substream, 0, -1, &snd_ali_playback);
 }
 
-static int snd_ali_capture_open(struct snd_pcm_substream *substream)
+static int snd_ali_capture_open(snd_pcm_substream_t * substream)
 {
 	return snd_ali_open(substream, 1, -1, &snd_ali_capture);
 }
 
-static int snd_ali_playback_close(struct snd_pcm_substream *substream)
+static int snd_ali_playback_close(snd_pcm_substream_t * substream)
 {
 	return 0;
 }
 
-static int snd_ali_close(struct snd_pcm_substream *substream)
+static int snd_ali_close(snd_pcm_substream_t * substream)
 {
-	struct snd_ali *codec = snd_pcm_substream_chip(substream);
-	struct snd_ali_voice *pvoice = substream->runtime->private_data;
+	ali_t *codec = snd_pcm_substream_chip(substream);
+	snd_ali_voice_t *pvoice = (snd_ali_voice_t *) substream->runtime->private_data;
 
 	snd_ali_disable_special_channel(codec,pvoice->number);
 
 	return 0;
 }
 
-static struct snd_pcm_ops snd_ali_playback_ops = {
+static snd_pcm_ops_t snd_ali_playback_ops = {
 	.open =		snd_ali_playback_open,
 	.close =	snd_ali_playback_close,
 	.ioctl =	snd_ali_ioctl,
@@ -1677,7 +1703,7 @@ static struct snd_pcm_ops snd_ali_playback_ops = {
 	.pointer =	snd_ali_playback_pointer,
 };
 
-static struct snd_pcm_ops snd_ali_capture_ops = {
+static snd_pcm_ops_t snd_ali_capture_ops = {
 	.open =		snd_ali_capture_open,
 	.close =	snd_ali_close,
 	.ioctl =	snd_ali_ioctl,
@@ -1692,17 +1718,17 @@ static struct snd_pcm_ops snd_ali_capture_ops = {
  * Modem PCM
  */
 
-static int snd_ali_modem_hw_params(struct snd_pcm_substream *substream,
-				 struct snd_pcm_hw_params *hw_params)
+static int snd_ali_modem_hw_params(snd_pcm_substream_t * substream,
+				 snd_pcm_hw_params_t * hw_params)
 {
-	struct snd_ali *chip = snd_pcm_substream_chip(substream);
+	ali_t *chip = snd_pcm_substream_chip(substream);
 	unsigned int modem_num = chip->num_of_codecs - 1;
 	snd_ac97_write(chip->ac97[modem_num], AC97_LINE1_RATE, params_rate(hw_params));
 	snd_ac97_write(chip->ac97[modem_num], AC97_LINE1_LEVEL, 0);
 	return snd_ali_hw_params(substream, hw_params);
 }
 
-static struct snd_pcm_hardware snd_ali_modem =
+static snd_pcm_hardware_t snd_ali_modem =
 {
 	.info =			(SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 				 SNDRV_PCM_INFO_BLOCK_TRANSFER |
@@ -1723,10 +1749,10 @@ static struct snd_pcm_hardware snd_ali_modem =
 	.fifo_size =		0,
 };
 
-static int snd_ali_modem_open(struct snd_pcm_substream *substream, int rec, int channel)
+static int snd_ali_modem_open(snd_pcm_substream_t * substream, int rec, int channel)
 {
 	static unsigned int rates [] = {8000,9600,12000,16000};
-	static struct snd_pcm_hw_constraint_list hw_constraint_rates = {
+	static snd_pcm_hw_constraint_list_t hw_constraint_rates = {
 		.count = ARRAY_SIZE(rates),
 		.list = rates,
 		.mask = 0,
@@ -1738,17 +1764,17 @@ static int snd_ali_modem_open(struct snd_pcm_substream *substream, int rec, int 
 			SNDRV_PCM_HW_PARAM_RATE, &hw_constraint_rates);
 }
 
-static int snd_ali_modem_playback_open(struct snd_pcm_substream *substream)
+static int snd_ali_modem_playback_open(snd_pcm_substream_t * substream)
 {
 	return snd_ali_modem_open(substream, 0, ALI_MODEM_OUT_CHANNEL);
 }
 
-static int snd_ali_modem_capture_open(struct snd_pcm_substream *substream)
+static int snd_ali_modem_capture_open(snd_pcm_substream_t * substream)
 {
 	return snd_ali_modem_open(substream, 1, ALI_MODEM_IN_CHANNEL);
 }
 
-static struct snd_pcm_ops snd_ali_modem_playback_ops = {
+static snd_pcm_ops_t snd_ali_modem_playback_ops = {
 	.open =		snd_ali_modem_playback_open,
 	.close =	snd_ali_close,
 	.ioctl =	snd_pcm_lib_ioctl,
@@ -1759,7 +1785,7 @@ static struct snd_pcm_ops snd_ali_modem_playback_ops = {
 	.pointer =	snd_ali_pointer,
 };
 
-static struct snd_pcm_ops snd_ali_modem_capture_ops = {
+static snd_pcm_ops_t snd_ali_modem_capture_ops = {
 	.open =		snd_ali_modem_capture_open,
 	.close =	snd_ali_close,
 	.ioctl =	snd_pcm_lib_ioctl,
@@ -1775,32 +1801,32 @@ struct ali_pcm_description {
 	char *name;
 	unsigned int playback_num;
 	unsigned int capture_num;
-	struct snd_pcm_ops *playback_ops;
-	struct snd_pcm_ops *capture_ops;
-	unsigned short class;
+	snd_pcm_ops_t *playback_ops;
+	snd_pcm_ops_t *capture_ops;
 };
 
 
-static void snd_ali_pcm_free(struct snd_pcm *pcm)
+static void snd_ali_pcm_free(snd_pcm_t *pcm)
 {
-	struct snd_ali *codec = pcm->private_data;
+	ali_t *codec = pcm->private_data;
 	codec->pcm[pcm->device] = NULL;
 }
 
 
-static int __devinit snd_ali_pcm(struct snd_ali * codec, int device, struct ali_pcm_description *desc)
+static int __devinit snd_ali_pcm(ali_t * codec, int device, struct ali_pcm_description *desc)
 {
-	struct snd_pcm *pcm;
+	snd_pcm_t *pcm;
 	int err;
 
 	err = snd_pcm_new(codec->card, desc->name, device,
 			  desc->playback_num, desc->capture_num, &pcm);
 	if (err < 0) {
-		snd_printk(KERN_ERR "snd_ali_pcm: err called snd_pcm_new.\n");
+		snd_printk("snd_ali_pcm: err called snd_pcm_new.\n");
 		return err;
 	}
 	pcm->private_data = codec;
 	pcm->private_free = snd_ali_pcm_free;
+	pcm->info_flags = 0;
 	if (desc->playback_ops)
 		snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_PLAYBACK, desc->playback_ops);
 	if (desc->capture_ops)
@@ -1810,19 +1836,18 @@ static int __devinit snd_ali_pcm(struct snd_ali * codec, int device, struct ali_
 					      snd_dma_pci_data(codec->pci), 64*1024, 128*1024);
 
 	pcm->info_flags = 0;
-	pcm->dev_class = desc->class;
 	pcm->dev_subclass = SNDRV_PCM_SUBCLASS_GENERIC_MIX;
 	strcpy(pcm->name, desc->name);
 	codec->pcm[0] = pcm;
 	return 0;
 }
 
-static struct ali_pcm_description ali_pcms[] = {
+struct ali_pcm_description ali_pcms[] = {
 	{ "ALI 5451", ALI_CHANNELS, 1, &snd_ali_playback_ops, &snd_ali_capture_ops },
-	{ "ALI 5451 modem", 1, 1, &snd_ali_modem_playback_ops, &snd_ali_modem_capture_ops, SNDRV_PCM_CLASS_MODEM }
+	{ "ALI 5451 modem", 1, 1, &snd_ali_modem_playback_ops, &snd_ali_modem_capture_ops }
 };
 
-static int __devinit snd_ali_build_pcms(struct snd_ali *codec)
+static int __devinit snd_ali_build_pcms(ali_t *codec)
 {
 	int i, err;
 	for(i = 0 ; i < codec->num_of_codecs && i < ARRAY_SIZE(ali_pcms) ; i++)
@@ -1837,7 +1862,7 @@ static int __devinit snd_ali_build_pcms(struct snd_ali *codec)
 .info = snd_ali5451_spdif_info, .get = snd_ali5451_spdif_get, \
 .put = snd_ali5451_spdif_put, .private_value = value}
 
-static int snd_ali5451_spdif_info(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_info *uinfo)
+static int snd_ali5451_spdif_info(snd_kcontrol_t *kcontrol, snd_ctl_elem_info_t *uinfo)
 {
         uinfo->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
         uinfo->count = 1;
@@ -1846,14 +1871,15 @@ static int snd_ali5451_spdif_info(struct snd_kcontrol *kcontrol, struct snd_ctl_
         return 0;
 }
 
-static int snd_ali5451_spdif_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+static int snd_ali5451_spdif_get(snd_kcontrol_t * kcontrol, snd_ctl_elem_value_t * ucontrol)
 {
-	struct snd_ali *codec = kcontrol->private_data;
+	unsigned long flags;
+	ali_t *codec = kcontrol->private_data;
 	unsigned int enable;
 
 	enable = ucontrol->value.integer.value[0] ? 1 : 0;
 
-	spin_lock_irq(&codec->reg_lock);
+	spin_lock_irqsave(&codec->reg_lock, flags);
 	switch(kcontrol->private_value) {
 	case 0:
 		enable = (codec->spdif_mask & 0x02) ? 1 : 0;
@@ -1868,18 +1894,19 @@ static int snd_ali5451_spdif_get(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 		break;
 	}
 	ucontrol->value.integer.value[0] = enable;
-	spin_unlock_irq(&codec->reg_lock);
+	spin_unlock_irqrestore(&codec->reg_lock, flags);
 	return 0;
 }
 
-static int snd_ali5451_spdif_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+static int snd_ali5451_spdif_put(snd_kcontrol_t * kcontrol, snd_ctl_elem_value_t * ucontrol)
 {
-	struct snd_ali *codec = kcontrol->private_data;
+	unsigned long flags;
+	ali_t *codec = kcontrol->private_data;
 	unsigned int change = 0, enable = 0;
 
 	enable = ucontrol->value.integer.value[0] ? 1 : 0;
 
-	spin_lock_irq(&codec->reg_lock);
+	spin_lock_irqsave(&codec->reg_lock, flags);
 	switch (kcontrol->private_value) {
 	case 0:
 		change = (codec->spdif_mask & 0x02) ? 1 : 0;
@@ -1924,39 +1951,39 @@ static int snd_ali5451_spdif_put(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 	default:
 		break;
 	}
-	spin_unlock_irq(&codec->reg_lock);
+	spin_unlock_irqrestore(&codec->reg_lock, flags);
 	
 	return change;
 }
 
-static struct snd_kcontrol_new snd_ali5451_mixer_spdif[] __devinitdata = {
+static snd_kcontrol_new_t snd_ali5451_mixer_spdif[] __devinitdata = {
 	/* spdif aplayback switch */
 	/* FIXME: "IEC958 Playback Switch" may conflict with one on ac97_codec */
-	ALI5451_SPDIF(SNDRV_CTL_NAME_IEC958("Output ",NONE,SWITCH), 0, 0),
+	ALI5451_SPDIF("IEC958 Output switch", 0, 0),
 	/* spdif out to spdif channel */
-	ALI5451_SPDIF(SNDRV_CTL_NAME_IEC958("Channel Output ",NONE,SWITCH), 0, 1),
+	ALI5451_SPDIF("IEC958 Channel Output Switch", 0, 1),
 	/* spdif in from spdif channel */
 	ALI5451_SPDIF(SNDRV_CTL_NAME_IEC958("",CAPTURE,SWITCH), 0, 2)
 };
 
-static void snd_ali_mixer_free_ac97_bus(struct snd_ac97_bus *bus)
+static void snd_ali_mixer_free_ac97_bus(ac97_bus_t *bus)
 {
-	struct snd_ali *codec = bus->private_data;
+	ali_t *codec = bus->private_data;
 	codec->ac97_bus = NULL;
 }
 
-static void snd_ali_mixer_free_ac97(struct snd_ac97 *ac97)
+static void snd_ali_mixer_free_ac97(ac97_t *ac97)
 {
-	struct snd_ali *codec = ac97->private_data;
+	ali_t *codec = ac97->private_data;
 	codec->ac97[ac97->num] = NULL;
 }
 
-static int __devinit snd_ali_mixer(struct snd_ali * codec)
+static int __devinit snd_ali_mixer(ali_t * codec)
 {
-	struct snd_ac97_template ac97;
+	ac97_template_t ac97;
 	unsigned int idx;
 	int i, err;
-	static struct snd_ac97_bus_ops ops = {
+	static ac97_bus_ops_t ops = {
 		.write = snd_ali_codec_write,
 		.read = snd_ali_codec_read,
 	};
@@ -1972,12 +1999,10 @@ static int __devinit snd_ali_mixer(struct snd_ali * codec)
 	for ( i = 0 ; i < codec->num_of_codecs ; i++) {
 		ac97.num = i;
 		if ((err = snd_ac97_mixer(codec->ac97_bus, &ac97, &codec->ac97[i])) < 0) {
-			snd_printk(KERN_ERR "ali mixer %d creating error.\n", i);
+			snd_printk("ali mixer %d creating error.\n", i);
 			if(i == 0)
-				return err;
-			codec->num_of_codecs = 1;
-			break;
-		}
+		return err;
+	}
 	}
 
 	if (codec->spdif_support) {
@@ -1990,21 +2015,21 @@ static int __devinit snd_ali_mixer(struct snd_ali * codec)
 }
 
 #ifdef CONFIG_PM
-static int ali_suspend(struct pci_dev *pci, pm_message_t state)
+static int ali_suspend(snd_card_t *card, pm_message_t state)
 {
-	struct snd_card *card = pci_get_drvdata(pci);
-	struct snd_ali *chip = card->private_data;
-	struct snd_ali_image *im;
+	ali_t *chip = card->pm_private_data;
+	ali_image_t *im;
 	int i, j;
 
 	im = chip->image;
 	if (! im)
 		return 0;
 
-	snd_power_change_state(card, SNDRV_CTL_POWER_D3hot);
 	for(i = 0 ; i < chip->num_of_codecs ; i++) {
-		snd_pcm_suspend_all(chip->pcm[i]);
-		snd_ac97_suspend(chip->ac97[i]);
+		if (chip->pcm[i])
+			snd_pcm_suspend_all(chip->pcm[i]);
+		if(chip->ac97[i])
+			snd_ac97_suspend(chip->ac97[i]);
 	}
 
 	spin_lock_irq(&chip->reg_lock);
@@ -2032,33 +2057,21 @@ static int ali_suspend(struct pci_dev *pci, pm_message_t state)
 	outl(0xffffffff, ALI_REG(chip, ALI_STOP));
 
 	spin_unlock_irq(&chip->reg_lock);
-
-	pci_disable_device(pci);
-	pci_save_state(pci);
-	pci_set_power_state(pci, pci_choose_state(pci, state));
+	pci_disable_device(chip->pci);
 	return 0;
 }
 
-static int ali_resume(struct pci_dev *pci)
+static int ali_resume(snd_card_t *card)
 {
-	struct snd_card *card = pci_get_drvdata(pci);
-	struct snd_ali *chip = card->private_data;
-	struct snd_ali_image *im;
+	ali_t *chip = card->pm_private_data;
+	ali_image_t *im;
 	int i, j;
 
 	im = chip->image;
 	if (! im)
 		return 0;
 
-	pci_set_power_state(pci, PCI_D0);
-	pci_restore_state(pci);
-	if (pci_enable_device(pci) < 0) {
-		printk(KERN_ERR "ali5451: pci_enable_device failed, "
-		       "disabling device\n");
-		snd_card_disconnect(card);
-		return -EIO;
-	}
-	pci_set_master(pci);
+	pci_enable_device(chip->pci);
 
 	spin_lock_irq(&chip->reg_lock);
 	
@@ -2082,14 +2095,14 @@ static int ali_resume(struct pci_dev *pci)
 	spin_unlock_irq(&chip->reg_lock);
 
 	for(i = 0 ; i < chip->num_of_codecs ; i++)
-		snd_ac97_resume(chip->ac97[i]);
+		if(chip->ac97[i])
+			snd_ac97_resume(chip->ac97[i]);
 	
-	snd_power_change_state(card, SNDRV_CTL_POWER_D0);
 	return 0;
 }
 #endif /* CONFIG_PM */
 
-static int snd_ali_free(struct snd_ali * codec)
+static int snd_ali_free(ali_t * codec)
 {
 	if (codec->hw_initialized)
 		snd_ali_disable_address_interrupt(codec);
@@ -2103,13 +2116,11 @@ static int snd_ali_free(struct snd_ali * codec)
 #ifdef CONFIG_PM
 	kfree(codec->image);
 #endif
-	pci_dev_put(codec->pci_m1533);
-	pci_dev_put(codec->pci_m7101);
 	kfree(codec);
 	return 0;
 }
 
-static int snd_ali_chip_init(struct snd_ali *codec)
+static int snd_ali_chip_init(ali_t *codec)
 {
 	unsigned int legacy;
 	unsigned char temp;
@@ -2118,7 +2129,7 @@ static int snd_ali_chip_init(struct snd_ali *codec)
 	snd_ali_printk("chip initializing ... \n");
 
 	if (snd_ali_reset_5451(codec)) {
-		snd_printk(KERN_ERR "ali_chip_init: reset 5451 error.\n");
+		snd_printk("ali_chip_init: reset 5451 error.\n");
 		return -1;
 	}
 
@@ -2168,22 +2179,22 @@ static int snd_ali_chip_init(struct snd_ali *codec)
 }
 
 /* proc for register dump */
-static void snd_ali_proc_read(struct snd_info_entry *entry, struct snd_info_buffer *buf)
+static void snd_ali_proc_read(snd_info_entry_t *entry, snd_info_buffer_t *buf)
 {
-	struct snd_ali *codec = entry->private_data;
+	ali_t *codec = entry->private_data;
 	int i;
 	for(i = 0 ; i < 256 ; i+= 4)
 		snd_iprintf(buf, "%02x: %08x\n", i, inl(ALI_REG(codec, i)));
 }
 
-static void __devinit snd_ali_proc_init(struct snd_ali *codec)
+static void __devinit snd_ali_proc_init(ali_t *codec)
 {
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 	if(!snd_card_proc_new(codec->card, "ali5451", &entry))
-		snd_info_set_text_ops(entry, codec, snd_ali_proc_read);
+		snd_info_set_text_ops(entry, codec, 1024, snd_ali_proc_read);
 }
 
-static int __devinit snd_ali_resources(struct snd_ali *codec)
+static int __devinit snd_ali_resources(ali_t *codec)
 {
 	int err;
 
@@ -2192,32 +2203,35 @@ static int __devinit snd_ali_resources(struct snd_ali *codec)
 		return err;
 	codec->port = pci_resource_start(codec->pci, 0);
 
-	if (request_irq(codec->pci->irq, snd_ali_card_interrupt, IRQF_DISABLED|IRQF_SHARED, "ALI 5451", (void *)codec)) {
-		snd_printk(KERN_ERR "Unable to request irq.\n");
+	if (request_irq(codec->pci->irq, snd_ali_card_interrupt, SA_INTERRUPT|SA_SHIRQ, "ALI 5451", (void *)codec)) {
+		snd_printk("Unable to request irq.\n");
 		return -EBUSY;
 	}
 	codec->irq = codec->pci->irq;
 	snd_ali_printk("resouces allocated.\n");
 	return 0;
 }
-static int snd_ali_dev_free(struct snd_device *device) 
+static int snd_ali_dev_free(snd_device_t *device) 
 {
-	struct snd_ali *codec=device->device_data;
+	ali_t *codec=device->device_data;
 	snd_ali_free(codec);
 	return 0;
 }
 
-static int __devinit snd_ali_create(struct snd_card *card,
+static int __devinit snd_ali_create(snd_card_t * card,
 				    struct pci_dev *pci,
 				    int pcm_streams,
 				    int spdif_support,
-				    struct snd_ali ** r_ali)
+				    ali_t ** r_ali)
 {
-	struct snd_ali *codec;
+	ali_t *codec;
 	int i, err;
-	unsigned short cmdw;
-	static struct snd_device_ops ops = {
-		.dev_free = snd_ali_dev_free,
+	unsigned short cmdw = 0;
+	struct pci_dev *pci_dev = NULL;
+        static snd_device_ops_t ops = {
+		(snd_dev_free_t *)snd_ali_dev_free,
+		NULL,
+		NULL
         };
 
 	*r_ali = NULL;
@@ -2228,14 +2242,14 @@ static int __devinit snd_ali_create(struct snd_card *card,
 	if ((err = pci_enable_device(pci)) < 0)
 		return err;
 	/* check, if we can restrict PCI DMA transfers to 31 bits */
-	if (pci_set_dma_mask(pci, DMA_31BIT_MASK) < 0 ||
-	    pci_set_consistent_dma_mask(pci, DMA_31BIT_MASK) < 0) {
-		snd_printk(KERN_ERR "architecture does not support 31bit PCI busmaster DMA\n");
+	if (pci_set_dma_mask(pci, 0x7fffffff) < 0 ||
+	    pci_set_consistent_dma_mask(pci, 0x7fffffff) < 0) {
+		snd_printk("architecture does not support 31bit PCI busmaster DMA\n");
 		pci_disable_device(pci);
 		return -ENXIO;
 	}
 
-	if ((codec = kzalloc(sizeof(*codec), GFP_KERNEL)) == NULL) {
+	if ((codec = kcalloc(1, sizeof(*codec), GFP_KERNEL)) == NULL) {
 		pci_disable_device(pci);
 		return -ENOMEM;
 	}
@@ -2291,14 +2305,16 @@ static int __devinit snd_ali_create(struct snd_card *card,
 	codec->chregs.data.ainten = 0x00;
 
 	/* M1533: southbridge */
-	codec->pci_m1533 = pci_get_device(0x10b9, 0x1533, NULL);
+       	pci_dev = pci_find_device(0x10b9, 0x1533, NULL);
+	codec->pci_m1533 = pci_dev;
 	if (! codec->pci_m1533) {
 		snd_printk(KERN_ERR "ali5451: cannot find ALi 1533 chip.\n");
 		snd_ali_free(codec);
 		return -ENODEV;
 	}
 	/* M7101: power management */
-	codec->pci_m7101 = pci_get_device(0x10b9, 0x7101, NULL);
+       	pci_dev = pci_find_device(0x10b9, 0x7101, NULL);
+	codec->pci_m7101 = pci_dev;
 	if (! codec->pci_m7101 && codec->revision == ALI_5451_V02) {
 		snd_printk(KERN_ERR "ali5451: cannot find ALi 7101 chip.\n");
 		snd_ali_free(codec);
@@ -2317,7 +2333,7 @@ static int __devinit snd_ali_create(struct snd_card *card,
 	}
 
 	if ((err = snd_ali_chip_init(codec)) < 0) {
-		snd_printk(KERN_ERR "ali create: chip init error.\n");
+		snd_printk("ali create: chip init error.\n");
 		return err;
 	}
 
@@ -2325,6 +2341,8 @@ static int __devinit snd_ali_create(struct snd_card *card,
 	codec->image = kmalloc(sizeof(*codec->image), GFP_KERNEL);
 	if (! codec->image)
 		snd_printk(KERN_WARNING "can't allocate apm buffer\n");
+	else
+		snd_card_set_pm_callback(card, ali_suspend, ali_resume, codec);
 #endif
 
 	snd_ali_enable_address_interrupt(codec);
@@ -2338,21 +2356,28 @@ static int __devinit snd_ali_create(struct snd_card *card,
 static int __devinit snd_ali_probe(struct pci_dev *pci,
 				   const struct pci_device_id *pci_id)
 {
-	struct snd_card *card;
-	struct snd_ali *codec;
+	static int dev;
+	snd_card_t *card;
+	ali_t *codec;
 	int err;
 
 	snd_ali_printk("probe ...\n");
 
-	card = snd_card_new(index, id, THIS_MODULE, 0);
+        if (dev >= SNDRV_CARDS)
+                return -ENODEV;
+	if (!enable[dev]) {
+		dev++;
+		return -ENOENT;
+	}
+
+	card = snd_card_new(index[dev], id[dev], THIS_MODULE, 0);
 	if (card == NULL)
 		return -ENOMEM;
 
-	if ((err = snd_ali_create(card, pci, pcm_channels, spdif, &codec)) < 0) {
+	if ((err = snd_ali_create(card, pci, pcm_channels[dev], spdif[dev], &codec)) < 0) {
 		snd_card_free(card);
 		return err;
 	}
-	card->private_data = codec;
 
 	snd_ali_printk("mixer building ...\n");
 	if ((err = snd_ali_mixer(codec)) < 0) {
@@ -2380,6 +2405,7 @@ static int __devinit snd_ali_probe(struct pci_dev *pci,
 		return err;
 	}
 	pci_set_drvdata(pci, card);
+	dev++;
 	return 0;
 }
 
@@ -2394,10 +2420,7 @@ static struct pci_driver driver = {
 	.id_table = snd_ali_ids,
 	.probe = snd_ali_probe,
 	.remove = __devexit_p(snd_ali_remove),
-#ifdef CONFIG_PM
-	.suspend = ali_suspend,
-	.resume = ali_resume,
-#endif
+	SND_PCI_PM_CALLBACKS
 };                                
 
 static int __init alsa_card_ali_init(void)

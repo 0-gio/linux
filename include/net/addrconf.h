@@ -61,9 +61,6 @@ extern int			addrconf_set_dstaddr(void __user *arg);
 extern int			ipv6_chk_addr(struct in6_addr *addr,
 					      struct net_device *dev,
 					      int strict);
-#ifdef CONFIG_IPV6_MIP6
-extern int			ipv6_chk_home_addr(struct in6_addr *addr);
-#endif
 extern struct inet6_ifaddr *	ipv6_get_ifaddr(struct in6_addr *addr,
 						struct net_device *dev,
 						int strict);
@@ -129,18 +126,20 @@ extern int unregister_inet6addr_notifier(struct notifier_block *nb);
 static inline struct inet6_dev *
 __in6_dev_get(struct net_device *dev)
 {
-	return rcu_dereference(dev->ip6_ptr);
+	return (struct inet6_dev *)dev->ip6_ptr;
 }
+
+extern rwlock_t addrconf_lock;
 
 static inline struct inet6_dev *
 in6_dev_get(struct net_device *dev)
 {
 	struct inet6_dev *idev = NULL;
-	rcu_read_lock();
-	idev = __in6_dev_get(dev);
+	read_lock(&addrconf_lock);
+	idev = dev->ip6_ptr;
 	if (idev)
 		atomic_inc(&idev->refcnt);
-	rcu_read_unlock();
+	read_unlock(&addrconf_lock);
 	return idev;
 }
 
@@ -238,11 +237,6 @@ static inline int ipv6_addr_is_ll_all_routers(const struct in6_addr *addr)
 		addr->s6_addr32[2] == 0 &&
 		addr->s6_addr32[3] == htonl(0x00000002));
 }
-
-#ifdef CONFIG_PROC_FS
-extern int if6_proc_init(void);
-extern void if6_proc_exit(void);
-#endif
 
 #endif
 #endif

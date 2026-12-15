@@ -1782,6 +1782,14 @@ static void adm_vlan_config(cpphy_mdio_t *mdio) {
             DEB_INFOTRC("[adm_new_vlan_config] Writing register %#x = %#x\n", target_register, vlan_mapping);
         }
     }
+
+    for(port = 0; port < mdio->switch_ports; port++) {
+        if(mdio->cpmac_priv->wanport == port) {
+            DEB_INFOTRC("[%s] Setting default WAN VID to %#x\n", 
+                        __FUNCTION__, mdio->switch_status.port[port].vid);
+            mdio->cpmac_priv->wanport_default_vid = mdio->switch_status.port[port].vid;
+        }
+    }
 }
 
 
@@ -1801,24 +1809,24 @@ struct net_device *find_or_register_device(char *name,
                                            cpmac_priv_t *cpmac_priv,
                                            unsigned short VID) {
     struct net_device *dev;
-    int i;
+    unsigned int i, is_wan = (strcmp(name, "wan") == 0) ? 1 : 0;
 
     for(i = 0; i < AVM_CPMAC_MAX_DEVS; i++) {
         dev = cpmac_priv->olddevs[i];
         if(dev && strcmp(dev->name, name) == 0) {
-            DEB_INFOTRC("Device configuration: Update '%s' with VID 0x%x\n", name, VID);
+            DEB_INFOTRC("[%s] Update '%s' with VID %#x (%u)\n", __FUNCTION__, name, VID, VID);
             cpmac_update_device(dev, VID);
             cpmac_priv->olddevs[i] = 0;
             return dev;
         }
     }
-    if(strcmp(name, "wan") != 0) {
+    if(!is_wan) {
         DEB_INFOTRC("Device configuration: Connect outgoing '%s' with VID 0x%x\n", name, VID);
         return cpmac_register_eth_device(name, cpmac_priv->owner, VID);
+    } else {
+        DEB_INFOTRC("Device configuration: Connect outgoing '%s' with VID 0x%x (WAN)\n", name, VID);
+        return cpmac_register_wan_device(name, cpmac_priv->owner, VID);
     }
-    DEB_INFOTRC("Device configuration: Connect outgoing '%s' with VID 0x%x (WAN)\n", name, VID);
-    cpmac_priv->wanport_default_vid = VID;
-    return cpmac_register_wan_device(name, cpmac_priv->owner, VID);
 }
 
 
@@ -2247,7 +2255,12 @@ cpmac_err_t adm_configure_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_stru
                     continue;
 
                 if(mdio->cpmac_switch == AVM_CPMAC_SWITCH_TANTOS) {
-                    vid = status->vlan[vid_group].VFL.Bits.VID;
+                    unsigned short vid_group2;
+                    for(vid_group2 = 0; vid_group2 < AVM_CPMAC_MAX_VLAN_GROUPS; vid_group2++) {
+                        if(mdio->switch_config[config->cpmac_mode].device[device].target_mask == status->vlan[vid_group2].VFH.Bits.M) {
+                            vid = status->vlan[vid_group2].VFL.Bits.VID;
+                        }
+                    }
                 } else {
                     vid = status->vlan[vid_group].vid;
                 }
@@ -2370,6 +2383,92 @@ cpmac_err_t adm_get_configured(cpphy_mdio_t *mdio, cpmac_switch_configuration_t 
 \*------------------------------------------------------------------------------------------*/
 cpmac_err_t adm_get_config_cpmac(cpphy_mdio_t *mdio, struct avm_cpmac_config_struct *config) {
     memcpy(config, &mdio->cpmac_config, sizeof(struct avm_cpmac_config_struct));
+    return CPMAC_ERR_NOERR;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+cpmac_err_t adm_add_port_to_wan(cpphy_mdio_t *mdio, unsigned char port, unsigned short vid) {
+    unsigned int group, found = 12345;
+    unsigned char wanport = mdio->switch_config[mdio->cpmac_config.cpmac_mode].wanport;
+
+    /* Check port */
+    if(port > 3) {
+        DEB_ERR("[%s] Illegal port %u given\n", __FUNCTION__, port);
+        return CPMAC_ERR_EXCEEDS_LIMIT;
+    }
+    /* This function is only intended for a kind of ATA mode */
+    if(wanport == 0xff) {
+        DEB_ERR("[%s] No WAN port defined!\n", __FUNCTION__);
+        return CPMAC_ERR_ILL_CONTROL;
+    }
+    /* Find group for this VID */
+    for(group = 0; group < AVM_CPMAC_MAX_VLAN_GROUPS; group++) {
+        if(!mdio->switch_status.vlan[group].VFL.Bits.VV)
+            continue;
+        /* VID == 0 => Use first VLAN group that includes the WAN port */
+        if((vid == 0) && (mdio->switch_status.vlan[group].VFH.Bits.M & (1 << wanport))) {
+            vid = mdio->switch_status.vlan[group].VFL.Bits.VID;
+        }
+        if(mdio->switch_status.vlan[group].VFL.Bits.VID != vid) 
+            continue;
+        found = group;
+        DEB_TRC("[%s] Found group %u for VID %u\n", __FUNCTION__, group, vid);
+        break;
+    }
+    if(found == 12345) {
+        DEB_ERR("[%s] Unknown VID %u given!\n", __FUNCTION__, vid);
+        return CPMAC_ERR_EXCEEDS_LIMIT;
+    }
+
+    /* Remove port from generic ethernet VLAN */
+    for(group = 0; group < AVM_CPMAC_MAX_VLAN_GROUPS; group++) {
+        unsigned int bit, count = 0;
+
+        /* Only valid groups are interesting */
+        if(!mdio->switch_status.vlan[group].VFL.Bits.VV)
+            continue;
+
+        /* Group should include port and exclude wanport */
+        if(   !(mdio->switch_status.vlan[group].VFH.Bits.M & (1 << port))
+           ||  (mdio->switch_status.vlan[group].VFH.Bits.M & (1 << wanport))) {
+            continue;
+        }
+
+        /* Group should include more than two ports */
+        for(bit = 0; bit < 16; bit++) {
+            if(mdio->switch_status.vlan[group].VFH.Bits.M & (1 << port))
+                count++;
+        }
+        if(count < 3)
+            continue;
+
+        /* Remove port from portmasks */
+        mdio->switch_status.vlan[group].VFH.Bits.M  &= ~(1 << port);
+        mdio->switch_status.vlan[group].VFH.Bits.TM &= ~(1 << port);
+        mdio->switch_status.vlan[group].written = 0;
+        DEB_TRC("[%s] VID group %u after port removal: M = %#x, TM = %#x\n",
+                __FUNCTION__, group,
+                mdio->switch_status.vlan[group].VFH.Bits.M,
+                mdio->switch_status.vlan[group].VFH.Bits.TM);
+    }
+
+    /* Add port to given VID */
+    mdio->switch_status.vlan[found].VFH.Bits.M |= 1 << port;
+    mdio->switch_status.vlan[found].written = 0;
+    DEB_TRC("[%s] VID group %u after port addition: M = %#x, TM = %#x\n",
+            __FUNCTION__, found,
+            mdio->switch_status.vlan[found].VFH.Bits.M,
+            mdio->switch_status.vlan[found].VFH.Bits.TM);
+
+    /* Change default VID for the given port */
+    mdio->switch_status.port[port].written = 0;
+    mdio->switch_status.port[port].vid = vid;
+    mdio->switch_status.port[port].keep_tag_outgoing = 0;
+    DEB_TRC("[%s] Setting default VID %u for port %u\n", __FUNCTION__, vid, port);
+
+    adm_vlan_config(mdio);
+
     return CPMAC_ERR_NOERR;
 }
 

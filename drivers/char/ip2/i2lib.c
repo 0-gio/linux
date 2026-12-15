@@ -655,7 +655,8 @@ i2QueueCommands(int type, i2ChanStrPtr pCh, int timeout, int nCommands,
 			timeout--;   // So negative values == forever
 		
 		if (!in_interrupt()) {
-			schedule_timeout_interruptible(1);	// short nap
+			current->state = TASK_INTERRUPTIBLE;
+			schedule_timeout(1);	// short nap 
 		} else {
 			// we cannot sched/sleep in interrrupt silly
 			return 0;   
@@ -854,7 +855,7 @@ i2Input(i2ChanStrPtr pCh)
 		count += IBUF_SIZE;
 	}
 	// Don't give more than can be taken by the line discipline
-	amountToMove = pCh->pTTY->receive_room;
+	amountToMove = pCh->pTTY->ldisc.receive_room( pCh->pTTY );
 	if (count > amountToMove) {
 		count = amountToMove;
 	}
@@ -1007,7 +1008,7 @@ i2InputAvailable(i2ChanStrPtr pCh)
 // applications that one cannot break out of.
 //******************************************************************************
 static int
-i2Output(i2ChanStrPtr pCh, const char *pSource, int count)
+i2Output(i2ChanStrPtr pCh, const char *pSource, int count, int user )
 {
 	i2eBordStrPtr pB;
 	unsigned char *pInsert;
@@ -1020,7 +1021,7 @@ i2Output(i2ChanStrPtr pCh, const char *pSource, int count)
 
 	int bailout = 10;
 
-	ip2trace (CHANN, ITRC_OUTPUT, ITRC_ENTER, 2, count, 0 );
+	ip2trace (CHANN, ITRC_OUTPUT, ITRC_ENTER, 2, count, user );
 
 	// Ensure channel structure seems real
 	if ( !i2Validate ( pCh ) ) 
@@ -1087,7 +1088,12 @@ i2Output(i2ChanStrPtr pCh, const char *pSource, int count)
 			DATA_COUNT_OF(pInsert)  = amountToMove;
 
 			// Move the data
-			memcpy( (char*)(DATA_OF(pInsert)), pSource, amountToMove );
+			if ( user ) {
+				rc = copy_from_user((char*)(DATA_OF(pInsert)), pSource,
+						amountToMove );
+			} else {
+				memcpy( (char*)(DATA_OF(pInsert)), pSource, amountToMove );
+			}
 			// Adjust pointers and indices
 			pSource					+= amountToMove;
 			pCh->Obuf_char_count	+= amountToMove;
@@ -1126,7 +1132,8 @@ i2Output(i2ChanStrPtr pCh, const char *pSource, int count)
 
 					ip2trace (CHANN, ITRC_OUTPUT, 61, 0 );
 
-					schedule_timeout_interruptible(2);
+					current->state = TASK_INTERRUPTIBLE;
+					schedule_timeout(2);
 					if (signal_pending(current)) {
 						break;
 					}

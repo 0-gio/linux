@@ -1,5 +1,5 @@
 /*
- * arch/xtensa/kernel/module.c
+ * arch/xtensa/kernel/platform.c
  *
  * Module support.
  *

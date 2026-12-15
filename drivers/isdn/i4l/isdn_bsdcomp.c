@@ -283,19 +283,23 @@ static void bsd_free (void *state)
 		/*
 		 * Release the dictionary
 		 */
-		vfree(db->dict);
-		db->dict = NULL;
+		if (db->dict) {
+			vfree (db->dict);
+			db->dict = NULL;
+		}
 
 		/*
 		 * Release the string buffer
 		 */
-		vfree(db->lens);
-		db->lens = NULL;
+		if (db->lens) {
+			vfree (db->lens);
+			db->lens = NULL;
+		}
 
 		/*
 		 * Finally release the structure itself.
 		 */
-		kfree(db);
+		kfree (db);
 	}
 }
 

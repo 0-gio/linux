@@ -33,7 +33,6 @@
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/pci.h>
-#include <linux/dma-mapping.h>
 #include <linux/slab.h>
 #include <linux/moduleparam.h>
 #include <sound/core.h>
@@ -196,26 +195,30 @@ MODULE_PARM_DESC(enable, "Enable the EMU10K1X soundcard.");
  * playback.
  */
 
-struct emu10k1x_voice {
-	struct emu10k1x *emu;
+typedef struct snd_emu10k1x_voice emu10k1x_voice_t;
+typedef struct snd_emu10k1x emu10k1x_t;
+typedef struct snd_emu10k1x_pcm emu10k1x_pcm_t;
+
+struct snd_emu10k1x_voice {
+	emu10k1x_t *emu;
 	int number;
 	int use;
   
-	struct emu10k1x_pcm *epcm;
+	emu10k1x_pcm_t *epcm;
 };
 
-struct emu10k1x_pcm {
-	struct emu10k1x *emu;
-	struct snd_pcm_substream *substream;
-	struct emu10k1x_voice *voice;
+struct snd_emu10k1x_pcm {
+	emu10k1x_t *emu;
+	snd_pcm_substream_t *substream;
+	emu10k1x_voice_t *voice;
 	unsigned short running;
 };
 
-struct emu10k1x_midi {
-	struct emu10k1x *emu;
-	struct snd_rawmidi *rmidi;
-	struct snd_rawmidi_substream *substream_input;
-	struct snd_rawmidi_substream *substream_output;
+typedef struct {
+	struct snd_emu10k1x *emu;
+	snd_rawmidi_t *rmidi;
+	snd_rawmidi_substream_t *substream_input;
+	snd_rawmidi_substream_t *substream_output;
 	unsigned int midi_mode;
 	spinlock_t input_lock;
 	spinlock_t output_lock;
@@ -223,12 +226,12 @@ struct emu10k1x_midi {
 	int tx_enable, rx_enable;
 	int port;
 	int ipr_tx, ipr_rx;
-	void (*interrupt)(struct emu10k1x *emu, unsigned int status);
-};
+	void (*interrupt)(emu10k1x_t *emu, unsigned int status);
+} emu10k1x_midi_t;
 
 // definition of the chip-specific record
-struct emu10k1x {
-	struct snd_card *card;
+struct snd_emu10k1x {
+	snd_card_t *card;
 	struct pci_dev *pci;
 
 	unsigned long port;
@@ -242,20 +245,20 @@ struct emu10k1x {
 	spinlock_t emu_lock;
 	spinlock_t voice_lock;
 
-	struct snd_ac97 *ac97;
-	struct snd_pcm *pcm;
+	ac97_t *ac97;
+	snd_pcm_t *pcm;
 
-	struct emu10k1x_voice voices[3];
-	struct emu10k1x_voice capture_voice;
+	emu10k1x_voice_t voices[3];
+	emu10k1x_voice_t capture_voice;
 	u32 spdif_bits[3]; // SPDIF out setup
 
 	struct snd_dma_buffer dma_buffer;
 
-	struct emu10k1x_midi midi;
+	emu10k1x_midi_t midi;
 };
 
 /* hardware definition */
-static struct snd_pcm_hardware snd_emu10k1x_playback_hw = {
+static snd_pcm_hardware_t snd_emu10k1x_playback_hw = {
 	.info =			(SNDRV_PCM_INFO_MMAP | 
 				 SNDRV_PCM_INFO_INTERLEAVED |
 				 SNDRV_PCM_INFO_BLOCK_TRANSFER |
@@ -274,7 +277,7 @@ static struct snd_pcm_hardware snd_emu10k1x_playback_hw = {
 	.fifo_size =		0,
 };
 
-static struct snd_pcm_hardware snd_emu10k1x_capture_hw = {
+static snd_pcm_hardware_t snd_emu10k1x_capture_hw = {
 	.info =			(SNDRV_PCM_INFO_MMAP | 
 				 SNDRV_PCM_INFO_INTERLEAVED |
 				 SNDRV_PCM_INFO_BLOCK_TRANSFER |
@@ -293,7 +296,7 @@ static struct snd_pcm_hardware snd_emu10k1x_capture_hw = {
 	.fifo_size =		0,
 };
 
-static unsigned int snd_emu10k1x_ptr_read(struct emu10k1x * emu, 
+static unsigned int snd_emu10k1x_ptr_read(emu10k1x_t * emu, 
 					  unsigned int reg, 
 					  unsigned int chn)
 {
@@ -309,7 +312,7 @@ static unsigned int snd_emu10k1x_ptr_read(struct emu10k1x * emu,
 	return val;
 }
 
-static void snd_emu10k1x_ptr_write(struct emu10k1x *emu, 
+static void snd_emu10k1x_ptr_write(emu10k1x_t *emu, 
 				   unsigned int reg, 
 				   unsigned int chn, 
 				   unsigned int data)
@@ -325,7 +328,7 @@ static void snd_emu10k1x_ptr_write(struct emu10k1x *emu,
 	spin_unlock_irqrestore(&emu->emu_lock, flags);
 }
 
-static void snd_emu10k1x_intr_enable(struct emu10k1x *emu, unsigned int intrenb)
+static void snd_emu10k1x_intr_enable(emu10k1x_t *emu, unsigned int intrenb)
 {
 	unsigned long flags;
 	unsigned int enable;
@@ -336,7 +339,7 @@ static void snd_emu10k1x_intr_enable(struct emu10k1x *emu, unsigned int intrenb)
 	spin_unlock_irqrestore(&emu->emu_lock, flags);
 }
 
-static void snd_emu10k1x_intr_disable(struct emu10k1x *emu, unsigned int intrenb)
+static void snd_emu10k1x_intr_disable(emu10k1x_t *emu, unsigned int intrenb)
 {
 	unsigned long flags;
 	unsigned int enable;
@@ -347,7 +350,7 @@ static void snd_emu10k1x_intr_disable(struct emu10k1x *emu, unsigned int intrenb
 	spin_unlock_irqrestore(&emu->emu_lock, flags);
 }
 
-static void snd_emu10k1x_gpio_write(struct emu10k1x *emu, unsigned int value)
+static void snd_emu10k1x_gpio_write(emu10k1x_t *emu, unsigned int value)
 {
 	unsigned long flags;
 
@@ -356,14 +359,14 @@ static void snd_emu10k1x_gpio_write(struct emu10k1x *emu, unsigned int value)
 	spin_unlock_irqrestore(&emu->emu_lock, flags);
 }
 
-static void snd_emu10k1x_pcm_free_substream(struct snd_pcm_runtime *runtime)
+static void snd_emu10k1x_pcm_free_substream(snd_pcm_runtime_t *runtime)
 {
 	kfree(runtime->private_data);
 }
 
-static void snd_emu10k1x_pcm_interrupt(struct emu10k1x *emu, struct emu10k1x_voice *voice)
+static void snd_emu10k1x_pcm_interrupt(emu10k1x_t *emu, emu10k1x_voice_t *voice)
 {
-	struct emu10k1x_pcm *epcm;
+	emu10k1x_pcm_t *epcm;
 
 	if ((epcm = voice->epcm) == NULL)
 		return;
@@ -379,11 +382,11 @@ static void snd_emu10k1x_pcm_interrupt(struct emu10k1x *emu, struct emu10k1x_voi
 }
 
 /* open callback */
-static int snd_emu10k1x_playback_open(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_playback_open(snd_pcm_substream_t *substream)
 {
-	struct emu10k1x *chip = snd_pcm_substream_chip(substream);
-	struct emu10k1x_pcm *epcm;
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	emu10k1x_t *chip = snd_pcm_substream_chip(substream);
+	emu10k1x_pcm_t *epcm;
+	snd_pcm_runtime_t *runtime = substream->runtime;
 	int err;
 
 	if ((err = snd_pcm_hw_constraint_integer(runtime, SNDRV_PCM_HW_PARAM_PERIODS)) < 0) {
@@ -392,7 +395,7 @@ static int snd_emu10k1x_playback_open(struct snd_pcm_substream *substream)
 	if ((err = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_BYTES, 64)) < 0)
                 return err;
 
-	epcm = kzalloc(sizeof(*epcm), GFP_KERNEL);
+	epcm = kcalloc(1, sizeof(*epcm), GFP_KERNEL);
 	if (epcm == NULL)
 		return -ENOMEM;
 	epcm->emu = chip;
@@ -407,17 +410,17 @@ static int snd_emu10k1x_playback_open(struct snd_pcm_substream *substream)
 }
 
 /* close callback */
-static int snd_emu10k1x_playback_close(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_playback_close(snd_pcm_substream_t *substream)
 {
 	return 0;
 }
 
 /* hw_params callback */
-static int snd_emu10k1x_pcm_hw_params(struct snd_pcm_substream *substream,
-				      struct snd_pcm_hw_params *hw_params)
+static int snd_emu10k1x_pcm_hw_params(snd_pcm_substream_t *substream,
+				      snd_pcm_hw_params_t * hw_params)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm = runtime->private_data;
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm = runtime->private_data;
 
 	if (! epcm->voice) {
 		epcm->voice = &epcm->emu->voices[substream->pcm->device];
@@ -430,10 +433,10 @@ static int snd_emu10k1x_pcm_hw_params(struct snd_pcm_substream *substream,
 }
 
 /* hw_free callback */
-static int snd_emu10k1x_pcm_hw_free(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_pcm_hw_free(snd_pcm_substream_t *substream)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm;
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm;
 
 	if (runtime->private_data == NULL)
 		return 0;
@@ -450,11 +453,11 @@ static int snd_emu10k1x_pcm_hw_free(struct snd_pcm_substream *substream)
 }
 
 /* prepare callback */
-static int snd_emu10k1x_pcm_prepare(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_pcm_prepare(snd_pcm_substream_t *substream)
 {
-	struct emu10k1x *emu = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm = runtime->private_data;
+	emu10k1x_t *emu = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm = runtime->private_data;
 	int voice = epcm->voice->number;
 	u32 *table_base = (u32 *)(emu->dma_buffer.area+1024*voice);
 	u32 period_size_bytes = frames_to_bytes(runtime, runtime->period_size);
@@ -479,12 +482,12 @@ static int snd_emu10k1x_pcm_prepare(struct snd_pcm_substream *substream)
 }
 
 /* trigger callback */
-static int snd_emu10k1x_pcm_trigger(struct snd_pcm_substream *substream,
+static int snd_emu10k1x_pcm_trigger(snd_pcm_substream_t *substream,
 				    int cmd)
 {
-	struct emu10k1x *emu = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm = runtime->private_data;
+	emu10k1x_t *emu = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm = runtime->private_data;
 	int channel = epcm->voice->number;
 	int result = 0;
 
@@ -513,11 +516,11 @@ static int snd_emu10k1x_pcm_trigger(struct snd_pcm_substream *substream,
 
 /* pointer callback */
 static snd_pcm_uframes_t
-snd_emu10k1x_pcm_pointer(struct snd_pcm_substream *substream)
+snd_emu10k1x_pcm_pointer(snd_pcm_substream_t *substream)
 {
-	struct emu10k1x *emu = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm = runtime->private_data;
+	emu10k1x_t *emu = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm = runtime->private_data;
 	int channel = epcm->voice->number;
 	snd_pcm_uframes_t ptr = 0, ptr1 = 0, ptr2= 0,ptr3 = 0,ptr4 = 0;
 
@@ -544,7 +547,7 @@ snd_emu10k1x_pcm_pointer(struct snd_pcm_substream *substream)
 }
 
 /* operators */
-static struct snd_pcm_ops snd_emu10k1x_playback_ops = {
+static snd_pcm_ops_t snd_emu10k1x_playback_ops = {
 	.open =        snd_emu10k1x_playback_open,
 	.close =       snd_emu10k1x_playback_close,
 	.ioctl =       snd_pcm_lib_ioctl,
@@ -556,11 +559,11 @@ static struct snd_pcm_ops snd_emu10k1x_playback_ops = {
 };
 
 /* open_capture callback */
-static int snd_emu10k1x_pcm_open_capture(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_pcm_open_capture(snd_pcm_substream_t *substream)
 {
-	struct emu10k1x *chip = snd_pcm_substream_chip(substream);
-	struct emu10k1x_pcm *epcm;
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	emu10k1x_t *chip = snd_pcm_substream_chip(substream);
+	emu10k1x_pcm_t *epcm;
+	snd_pcm_runtime_t *runtime = substream->runtime;
 	int err;
 
 	if ((err = snd_pcm_hw_constraint_integer(runtime, SNDRV_PCM_HW_PARAM_PERIODS)) < 0)
@@ -568,7 +571,7 @@ static int snd_emu10k1x_pcm_open_capture(struct snd_pcm_substream *substream)
 	if ((err = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_BYTES, 64)) < 0)
                 return err;
 
-	epcm = kzalloc(sizeof(*epcm), GFP_KERNEL);
+	epcm = kcalloc(1, sizeof(*epcm), GFP_KERNEL);
 	if (epcm == NULL)
 		return -ENOMEM;
 
@@ -584,17 +587,17 @@ static int snd_emu10k1x_pcm_open_capture(struct snd_pcm_substream *substream)
 }
 
 /* close callback */
-static int snd_emu10k1x_pcm_close_capture(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_pcm_close_capture(snd_pcm_substream_t *substream)
 {
 	return 0;
 }
 
 /* hw_params callback */
-static int snd_emu10k1x_pcm_hw_params_capture(struct snd_pcm_substream *substream,
-					      struct snd_pcm_hw_params *hw_params)
+static int snd_emu10k1x_pcm_hw_params_capture(snd_pcm_substream_t *substream,
+					      snd_pcm_hw_params_t * hw_params)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm = runtime->private_data;
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm = runtime->private_data;
 
 	if (! epcm->voice) {
 		if (epcm->emu->capture_voice.use)
@@ -609,11 +612,11 @@ static int snd_emu10k1x_pcm_hw_params_capture(struct snd_pcm_substream *substrea
 }
 
 /* hw_free callback */
-static int snd_emu10k1x_pcm_hw_free_capture(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_pcm_hw_free_capture(snd_pcm_substream_t *substream)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	snd_pcm_runtime_t *runtime = substream->runtime;
 
-	struct emu10k1x_pcm *epcm;
+	emu10k1x_pcm_t *epcm;
 
 	if (runtime->private_data == NULL)
 		return 0;
@@ -629,10 +632,10 @@ static int snd_emu10k1x_pcm_hw_free_capture(struct snd_pcm_substream *substream)
 }
 
 /* prepare capture callback */
-static int snd_emu10k1x_pcm_prepare_capture(struct snd_pcm_substream *substream)
+static int snd_emu10k1x_pcm_prepare_capture(snd_pcm_substream_t *substream)
 {
-	struct emu10k1x *emu = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	emu10k1x_t *emu = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
 
 	snd_emu10k1x_ptr_write(emu, CAPTURE_DMA_ADDR, 0, runtime->dma_addr);
 	snd_emu10k1x_ptr_write(emu, CAPTURE_BUFFER_SIZE, 0, frames_to_bytes(runtime, runtime->buffer_size)<<16); // buffer size in bytes
@@ -643,12 +646,12 @@ static int snd_emu10k1x_pcm_prepare_capture(struct snd_pcm_substream *substream)
 }
 
 /* trigger_capture callback */
-static int snd_emu10k1x_pcm_trigger_capture(struct snd_pcm_substream *substream,
+static int snd_emu10k1x_pcm_trigger_capture(snd_pcm_substream_t *substream,
 					    int cmd)
 {
-	struct emu10k1x *emu = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm = runtime->private_data;
+	emu10k1x_t *emu = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm = runtime->private_data;
 	int result = 0;
 
 	switch (cmd) {
@@ -673,11 +676,11 @@ static int snd_emu10k1x_pcm_trigger_capture(struct snd_pcm_substream *substream,
 
 /* pointer_capture callback */
 static snd_pcm_uframes_t
-snd_emu10k1x_pcm_pointer_capture(struct snd_pcm_substream *substream)
+snd_emu10k1x_pcm_pointer_capture(snd_pcm_substream_t *substream)
 {
-	struct emu10k1x *emu = snd_pcm_substream_chip(substream);
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct emu10k1x_pcm *epcm = runtime->private_data;
+	emu10k1x_t *emu = snd_pcm_substream_chip(substream);
+	snd_pcm_runtime_t *runtime = substream->runtime;
+	emu10k1x_pcm_t *epcm = runtime->private_data;
 	snd_pcm_uframes_t ptr;
 
 	if (!epcm->running)
@@ -690,7 +693,7 @@ snd_emu10k1x_pcm_pointer_capture(struct snd_pcm_substream *substream)
 	return ptr;
 }
 
-static struct snd_pcm_ops snd_emu10k1x_capture_ops = {
+static snd_pcm_ops_t snd_emu10k1x_capture_ops = {
 	.open =        snd_emu10k1x_pcm_open_capture,
 	.close =       snd_emu10k1x_pcm_close_capture,
 	.ioctl =       snd_pcm_lib_ioctl,
@@ -701,10 +704,10 @@ static struct snd_pcm_ops snd_emu10k1x_capture_ops = {
 	.pointer =     snd_emu10k1x_pcm_pointer_capture,
 };
 
-static unsigned short snd_emu10k1x_ac97_read(struct snd_ac97 *ac97,
+static unsigned short snd_emu10k1x_ac97_read(ac97_t *ac97,
 					     unsigned short reg)
 {
-	struct emu10k1x *emu = ac97->private_data;
+	emu10k1x_t *emu = ac97->private_data;
 	unsigned long flags;
 	unsigned short val;
   
@@ -715,10 +718,10 @@ static unsigned short snd_emu10k1x_ac97_read(struct snd_ac97 *ac97,
 	return val;
 }
 
-static void snd_emu10k1x_ac97_write(struct snd_ac97 *ac97,
+static void snd_emu10k1x_ac97_write(ac97_t *ac97,
 				    unsigned short reg, unsigned short val)
 {
-	struct emu10k1x *emu = ac97->private_data;
+	emu10k1x_t *emu = ac97->private_data;
 	unsigned long flags;
   
 	spin_lock_irqsave(&emu->emu_lock, flags);
@@ -727,12 +730,12 @@ static void snd_emu10k1x_ac97_write(struct snd_ac97 *ac97,
 	spin_unlock_irqrestore(&emu->emu_lock, flags);
 }
 
-static int snd_emu10k1x_ac97(struct emu10k1x *chip)
+static int snd_emu10k1x_ac97(emu10k1x_t *chip)
 {
-	struct snd_ac97_bus *pbus;
-	struct snd_ac97_template ac97;
+	ac97_bus_t *pbus;
+	ac97_template_t ac97;
 	int err;
-	static struct snd_ac97_bus_ops ops = {
+	static ac97_bus_ops_t ops = {
 		.write = snd_emu10k1x_ac97_write,
 		.read = snd_emu10k1x_ac97_read,
 	};
@@ -747,7 +750,7 @@ static int snd_emu10k1x_ac97(struct emu10k1x *chip)
 	return snd_ac97_mixer(pbus, &ac97, &chip->ac97);
 }
 
-static int snd_emu10k1x_free(struct emu10k1x *chip)
+static int snd_emu10k1x_free(emu10k1x_t *chip)
 {
 	snd_emu10k1x_ptr_write(chip, TRIGGER_CHANNEL, 0, 0);
 	// disable interrupts
@@ -756,8 +759,10 @@ static int snd_emu10k1x_free(struct emu10k1x *chip)
 	outl(HCFG_LOCKSOUNDCACHE, chip->port + HCFG);
 
 	// release the i/o port
-	release_and_free_resource(chip->res_port);
-
+	if (chip->res_port) {
+		release_resource(chip->res_port);
+		kfree_nocheck(chip->res_port);
+	}
 	// release the irq
 	if (chip->irq >= 0)
 		free_irq(chip->irq, (void *)chip);
@@ -774,66 +779,75 @@ static int snd_emu10k1x_free(struct emu10k1x *chip)
 	return 0;
 }
 
-static int snd_emu10k1x_dev_free(struct snd_device *device)
+static int snd_emu10k1x_dev_free(snd_device_t *device)
 {
-	struct emu10k1x *chip = device->device_data;
+	emu10k1x_t *chip = device->device_data;
 	return snd_emu10k1x_free(chip);
 }
 
-static irqreturn_t snd_emu10k1x_interrupt(int irq, void *dev_id)
+static irqreturn_t snd_emu10k1x_interrupt(int irq, void *dev_id,
+					  struct pt_regs *regs)
 {
 	unsigned int status;
 
-	struct emu10k1x *chip = dev_id;
-	struct emu10k1x_voice *pvoice = chip->voices;
+	emu10k1x_t *chip = dev_id;
+	emu10k1x_voice_t *pvoice = chip->voices;
 	int i;
 	int mask;
 
 	status = inl(chip->port + IPR);
 
-	if (! status)
-		return IRQ_NONE;
-
-	// capture interrupt
-	if (status & (IPR_CAP_0_LOOP | IPR_CAP_0_HALF_LOOP)) {
-		struct emu10k1x_voice *pvoice = &chip->capture_voice;
-		if (pvoice->use)
-			snd_emu10k1x_pcm_interrupt(chip, pvoice);
-		else
-			snd_emu10k1x_intr_disable(chip, 
-						  INTE_CAP_0_LOOP |
-						  INTE_CAP_0_HALF_LOOP);
-	}
-		
-	mask = IPR_CH_0_LOOP|IPR_CH_0_HALF_LOOP;
-	for (i = 0; i < 3; i++) {
-		if (status & mask) {
-			if (pvoice->use)
+	if(status) {
+		// capture interrupt
+		if(status & (IPR_CAP_0_LOOP | IPR_CAP_0_HALF_LOOP)) {
+			emu10k1x_voice_t *pvoice = &chip->capture_voice;
+			if(pvoice->use)
 				snd_emu10k1x_pcm_interrupt(chip, pvoice);
-			else 
-				snd_emu10k1x_intr_disable(chip, mask);
+			else
+				snd_emu10k1x_intr_disable(chip, 
+							  INTE_CAP_0_LOOP |
+							  INTE_CAP_0_HALF_LOOP);
 		}
-		pvoice++;
-		mask <<= 1;
-	}
 		
-	if (status & (IPR_MIDITRANSBUFEMPTY|IPR_MIDIRECVBUFEMPTY)) {
-		if (chip->midi.interrupt)
-			chip->midi.interrupt(chip, status);
-		else
-			snd_emu10k1x_intr_disable(chip, INTE_MIDITXENABLE|INTE_MIDIRXENABLE);
-	}
+		mask = IPR_CH_0_LOOP|IPR_CH_0_HALF_LOOP;
+		for(i = 0; i < 3; i++) {
+			if(status & mask) {
+				if(pvoice->use)
+					snd_emu10k1x_pcm_interrupt(chip, pvoice);
+				else 
+					snd_emu10k1x_intr_disable(chip, mask);
+			}
+			pvoice++;
+			mask <<= 1;
+		}
 		
-	// acknowledge the interrupt if necessary
-	outl(status, chip->port + IPR);
+		if (status & (IPR_MIDITRANSBUFEMPTY|IPR_MIDIRECVBUFEMPTY)) {
+			if (chip->midi.interrupt)
+				chip->midi.interrupt(chip, status);
+			else
+				snd_emu10k1x_intr_disable(chip, INTE_MIDITXENABLE|INTE_MIDIRXENABLE);
+		}
+		
+		// acknowledge the interrupt if necessary
+		if(status)
+			outl(status, chip->port+IPR);
 
-	// snd_printk(KERN_INFO "interrupt %08x\n", status);
+//		snd_printk(KERN_INFO "interrupt %08x\n", status);
+	}
+
 	return IRQ_HANDLED;
 }
 
-static int __devinit snd_emu10k1x_pcm(struct emu10k1x *emu, int device, struct snd_pcm **rpcm)
+static void snd_emu10k1x_pcm_free(snd_pcm_t *pcm)
 {
-	struct snd_pcm *pcm;
+	emu10k1x_t *emu = pcm->private_data;
+	emu->pcm = NULL;
+	snd_pcm_lib_preallocate_free_for_all(pcm);
+}
+
+static int __devinit snd_emu10k1x_pcm(emu10k1x_t *emu, int device, snd_pcm_t **rpcm)
+{
+	snd_pcm_t *pcm;
 	int err;
 	int capture = 0;
   
@@ -846,6 +860,7 @@ static int __devinit snd_emu10k1x_pcm(struct emu10k1x *emu, int device, struct s
 		return err;
   
 	pcm->private_data = emu;
+	pcm->private_free = snd_emu10k1x_pcm_free;
 	
 	switch(device) {
 	case 0:
@@ -883,34 +898,34 @@ static int __devinit snd_emu10k1x_pcm(struct emu10k1x *emu, int device, struct s
 	return 0;
 }
 
-static int __devinit snd_emu10k1x_create(struct snd_card *card,
+static int __devinit snd_emu10k1x_create(snd_card_t *card,
 					 struct pci_dev *pci,
-					 struct emu10k1x **rchip)
+					 emu10k1x_t **rchip)
 {
-	struct emu10k1x *chip;
+	emu10k1x_t *chip;
 	int err;
 	int ch;
-	static struct snd_device_ops ops = {
+	static snd_device_ops_t ops = {
 		.dev_free = snd_emu10k1x_dev_free,
 	};
-
+  
 	*rchip = NULL;
-
+  
 	if ((err = pci_enable_device(pci)) < 0)
 		return err;
-	if (pci_set_dma_mask(pci, DMA_28BIT_MASK) < 0 ||
-	    pci_set_consistent_dma_mask(pci, DMA_28BIT_MASK) < 0) {
+	if (pci_set_dma_mask(pci, 0x0fffffff) < 0 ||
+	    pci_set_consistent_dma_mask(pci, 0x0fffffff) < 0) {
 		snd_printk(KERN_ERR "error to set 28bit mask DMA\n");
 		pci_disable_device(pci);
 		return -ENXIO;
 	}
-
-	chip = kzalloc(sizeof(*chip), GFP_KERNEL);
+  
+	chip = kcalloc(1, sizeof(*chip), GFP_KERNEL);
 	if (chip == NULL) {
 		pci_disable_device(pci);
 		return -ENOMEM;
 	}
-
+  
 	chip->card = card;
 	chip->pci = pci;
 	chip->irq = -1;
@@ -927,7 +942,7 @@ static int __devinit snd_emu10k1x_create(struct snd_card *card,
 	}
 
 	if (request_irq(pci->irq, snd_emu10k1x_interrupt,
-			IRQF_DISABLED|IRQF_SHARED, "EMU10K1X",
+			SA_INTERRUPT|SA_SHIRQ, "EMU10K1X",
 			(void *)chip)) {
 		snd_printk(KERN_ERR "emu10k1x: cannot grab irq %d\n", pci->irq);
 		snd_emu10k1x_free(chip);
@@ -1004,10 +1019,10 @@ static int __devinit snd_emu10k1x_create(struct snd_card *card,
 	return 0;
 }
 
-static void snd_emu10k1x_proc_reg_read(struct snd_info_entry *entry, 
-				       struct snd_info_buffer *buffer)
+static void snd_emu10k1x_proc_reg_read(snd_info_entry_t *entry, 
+				       snd_info_buffer_t * buffer)
 {
-	struct emu10k1x *emu = entry->private_data;
+	emu10k1x_t *emu = entry->private_data;
 	unsigned long value,value1,value2;
 	unsigned long flags;
 	int i;
@@ -1032,10 +1047,10 @@ static void snd_emu10k1x_proc_reg_read(struct snd_info_entry *entry,
 	}
 }
 
-static void snd_emu10k1x_proc_reg_write(struct snd_info_entry *entry, 
-					struct snd_info_buffer *buffer)
+static void snd_emu10k1x_proc_reg_write(snd_info_entry_t *entry, 
+					snd_info_buffer_t *buffer)
 {
-	struct emu10k1x *emu = entry->private_data;
+	emu10k1x_t *emu = entry->private_data;
 	char line[64];
 	unsigned int reg, channel_id , val;
 
@@ -1049,12 +1064,13 @@ static void snd_emu10k1x_proc_reg_write(struct snd_info_entry *entry,
 	}
 }
 
-static int __devinit snd_emu10k1x_proc_init(struct emu10k1x * emu)
+static int __devinit snd_emu10k1x_proc_init(emu10k1x_t * emu)
 {
-	struct snd_info_entry *entry;
+	snd_info_entry_t *entry;
 	
 	if(! snd_card_proc_new(emu->card, "emu10k1x_regs", &entry)) {
-		snd_info_set_text_ops(entry, emu, snd_emu10k1x_proc_reg_read);
+		snd_info_set_text_ops(entry, emu, 1024, snd_emu10k1x_proc_reg_read);
+		entry->c.text.write_size = 64;
 		entry->c.text.write = snd_emu10k1x_proc_reg_write;
 		entry->mode |= S_IWUSR;
 		entry->private_data = emu;
@@ -1063,7 +1079,7 @@ static int __devinit snd_emu10k1x_proc_init(struct emu10k1x * emu)
 	return 0;
 }
 
-static int snd_emu10k1x_shared_spdif_info(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_info *uinfo)
+static int snd_emu10k1x_shared_spdif_info(snd_kcontrol_t *kcontrol, snd_ctl_elem_info_t * uinfo)
 {
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
 	uinfo->count = 1;
@@ -1072,20 +1088,20 @@ static int snd_emu10k1x_shared_spdif_info(struct snd_kcontrol *kcontrol, struct 
 	return 0;
 }
 
-static int snd_emu10k1x_shared_spdif_get(struct snd_kcontrol *kcontrol,
-					 struct snd_ctl_elem_value *ucontrol)
+static int snd_emu10k1x_shared_spdif_get(snd_kcontrol_t * kcontrol,
+					 snd_ctl_elem_value_t * ucontrol)
 {
-	struct emu10k1x *emu = snd_kcontrol_chip(kcontrol);
+	emu10k1x_t *emu = snd_kcontrol_chip(kcontrol);
 
 	ucontrol->value.integer.value[0] = (snd_emu10k1x_ptr_read(emu, SPDIF_SELECT, 0) == 0x700) ? 0 : 1;
 
 	return 0;
 }
 
-static int snd_emu10k1x_shared_spdif_put(struct snd_kcontrol *kcontrol,
-					 struct snd_ctl_elem_value *ucontrol)
+static int snd_emu10k1x_shared_spdif_put(snd_kcontrol_t * kcontrol,
+					 snd_ctl_elem_value_t * ucontrol)
 {
-	struct emu10k1x *emu = snd_kcontrol_chip(kcontrol);
+	emu10k1x_t *emu = snd_kcontrol_chip(kcontrol);
 	unsigned int val;
 	int change = 0;
 
@@ -1105,7 +1121,7 @@ static int snd_emu10k1x_shared_spdif_put(struct snd_kcontrol *kcontrol,
 	return change;
 }
 
-static struct snd_kcontrol_new snd_emu10k1x_shared_spdif __devinitdata =
+static snd_kcontrol_new_t snd_emu10k1x_shared_spdif __devinitdata =
 {
 	.iface =	SNDRV_CTL_ELEM_IFACE_MIXER,
 	.name =		"Analog/Digital Output Jack",
@@ -1114,17 +1130,17 @@ static struct snd_kcontrol_new snd_emu10k1x_shared_spdif __devinitdata =
 	.put =		snd_emu10k1x_shared_spdif_put
 };
 
-static int snd_emu10k1x_spdif_info(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_info *uinfo)
+static int snd_emu10k1x_spdif_info(snd_kcontrol_t *kcontrol, snd_ctl_elem_info_t * uinfo)
 {
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_IEC958;
 	uinfo->count = 1;
 	return 0;
 }
 
-static int snd_emu10k1x_spdif_get(struct snd_kcontrol *kcontrol,
-				  struct snd_ctl_elem_value *ucontrol)
+static int snd_emu10k1x_spdif_get(snd_kcontrol_t * kcontrol,
+				  snd_ctl_elem_value_t * ucontrol)
 {
-	struct emu10k1x *emu = snd_kcontrol_chip(kcontrol);
+	emu10k1x_t *emu = snd_kcontrol_chip(kcontrol);
 	unsigned int idx = snd_ctl_get_ioffidx(kcontrol, &ucontrol->id);
 
 	ucontrol->value.iec958.status[0] = (emu->spdif_bits[idx] >> 0) & 0xff;
@@ -1134,8 +1150,8 @@ static int snd_emu10k1x_spdif_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int snd_emu10k1x_spdif_get_mask(struct snd_kcontrol *kcontrol,
-				       struct snd_ctl_elem_value *ucontrol)
+static int snd_emu10k1x_spdif_get_mask(snd_kcontrol_t * kcontrol,
+				       snd_ctl_elem_value_t * ucontrol)
 {
 	ucontrol->value.iec958.status[0] = 0xff;
 	ucontrol->value.iec958.status[1] = 0xff;
@@ -1144,10 +1160,10 @@ static int snd_emu10k1x_spdif_get_mask(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int snd_emu10k1x_spdif_put(struct snd_kcontrol *kcontrol,
-				  struct snd_ctl_elem_value *ucontrol)
+static int snd_emu10k1x_spdif_put(snd_kcontrol_t * kcontrol,
+				  snd_ctl_elem_value_t * ucontrol)
 {
-	struct emu10k1x *emu = snd_kcontrol_chip(kcontrol);
+	emu10k1x_t *emu = snd_kcontrol_chip(kcontrol);
 	unsigned int idx = snd_ctl_get_ioffidx(kcontrol, &ucontrol->id);
 	int change;
 	unsigned int val;
@@ -1164,19 +1180,19 @@ static int snd_emu10k1x_spdif_put(struct snd_kcontrol *kcontrol,
 	return change;
 }
 
-static struct snd_kcontrol_new snd_emu10k1x_spdif_mask_control =
+static snd_kcontrol_new_t snd_emu10k1x_spdif_mask_control =
 {
 	.access =	SNDRV_CTL_ELEM_ACCESS_READ,
-	.iface =        SNDRV_CTL_ELEM_IFACE_PCM,
+	.iface =        SNDRV_CTL_ELEM_IFACE_MIXER,
 	.name =         SNDRV_CTL_NAME_IEC958("",PLAYBACK,MASK),
 	.count =	3,
 	.info =         snd_emu10k1x_spdif_info,
 	.get =          snd_emu10k1x_spdif_get_mask
 };
 
-static struct snd_kcontrol_new snd_emu10k1x_spdif_control =
+static snd_kcontrol_new_t snd_emu10k1x_spdif_control =
 {
-	.iface =	SNDRV_CTL_ELEM_IFACE_PCM,
+	.iface =	SNDRV_CTL_ELEM_IFACE_MIXER,
 	.name =         SNDRV_CTL_NAME_IEC958("",PLAYBACK,DEFAULT),
 	.count =	3,
 	.info =         snd_emu10k1x_spdif_info,
@@ -1184,11 +1200,11 @@ static struct snd_kcontrol_new snd_emu10k1x_spdif_control =
 	.put =          snd_emu10k1x_spdif_put
 };
 
-static int __devinit snd_emu10k1x_mixer(struct emu10k1x *emu)
+static int __devinit snd_emu10k1x_mixer(emu10k1x_t *emu)
 {
 	int err;
-	struct snd_kcontrol *kctl;
-	struct snd_card *card = emu->card;
+	snd_kcontrol_t *kctl;
+	snd_card_t *card = emu->card;
 
 	if ((kctl = snd_ctl_new1(&snd_emu10k1x_spdif_mask_control, emu)) == NULL)
 		return -ENOMEM;
@@ -1209,12 +1225,12 @@ static int __devinit snd_emu10k1x_mixer(struct emu10k1x *emu)
 #define EMU10K1X_MIDI_MODE_INPUT	(1<<0)
 #define EMU10K1X_MIDI_MODE_OUTPUT	(1<<1)
 
-static inline unsigned char mpu401_read(struct emu10k1x *emu, struct emu10k1x_midi *mpu, int idx)
+static inline unsigned char mpu401_read(emu10k1x_t *emu, emu10k1x_midi_t *mpu, int idx)
 {
 	return (unsigned char)snd_emu10k1x_ptr_read(emu, mpu->port + idx, 0);
 }
 
-static inline void mpu401_write(struct emu10k1x *emu, struct emu10k1x_midi *mpu, int data, int idx)
+static inline void mpu401_write(emu10k1x_t *emu, emu10k1x_midi_t *mpu, int data, int idx)
 {
 	snd_emu10k1x_ptr_write(emu, mpu->port + idx, 0, data);
 }
@@ -1231,7 +1247,7 @@ static inline void mpu401_write(struct emu10k1x *emu, struct emu10k1x_midi *mpu,
 #define MPU401_ENTER_UART	0x3f
 #define MPU401_ACK		0xfe
 
-static void mpu401_clear_rx(struct emu10k1x *emu, struct emu10k1x_midi *mpu)
+static void mpu401_clear_rx(emu10k1x_t *emu, emu10k1x_midi_t *mpu)
 {
 	int timeout = 100000;
 	for (; timeout > 0 && mpu401_input_avail(emu, mpu); timeout--)
@@ -1246,8 +1262,7 @@ static void mpu401_clear_rx(struct emu10k1x *emu, struct emu10k1x_midi *mpu)
 
  */
 
-static void do_emu10k1x_midi_interrupt(struct emu10k1x *emu,
-				       struct emu10k1x_midi *midi, unsigned int status)
+static void do_emu10k1x_midi_interrupt(emu10k1x_t *emu, emu10k1x_midi_t *midi, unsigned int status)
 {
 	unsigned char byte;
 
@@ -1280,13 +1295,12 @@ static void do_emu10k1x_midi_interrupt(struct emu10k1x *emu,
 	spin_unlock(&midi->output_lock);
 }
 
-static void snd_emu10k1x_midi_interrupt(struct emu10k1x *emu, unsigned int status)
+static void snd_emu10k1x_midi_interrupt(emu10k1x_t *emu, unsigned int status)
 {
 	do_emu10k1x_midi_interrupt(emu, &emu->midi, status);
 }
 
-static int snd_emu10k1x_midi_cmd(struct emu10k1x * emu,
-				  struct emu10k1x_midi *midi, unsigned char cmd, int ack)
+static void snd_emu10k1x_midi_cmd(emu10k1x_t * emu, emu10k1x_midi_t *midi, unsigned char cmd, int ack)
 {
 	unsigned long flags;
 	int timeout, ok;
@@ -1311,20 +1325,17 @@ static int snd_emu10k1x_midi_cmd(struct emu10k1x * emu,
 		ok = 1;
 	}
 	spin_unlock_irqrestore(&midi->input_lock, flags);
-	if (!ok) {
+	if (!ok)
 		snd_printk(KERN_ERR "midi_cmd: 0x%x failed at 0x%lx (status = 0x%x, data = 0x%x)!!!\n",
 			   cmd, emu->port,
 			   mpu401_read_stat(emu, midi),
 			   mpu401_read_data(emu, midi));
-		return 1;
-	}
-	return 0;
 }
 
-static int snd_emu10k1x_midi_input_open(struct snd_rawmidi_substream *substream)
+static int snd_emu10k1x_midi_input_open(snd_rawmidi_substream_t * substream)
 {
-	struct emu10k1x *emu;
-	struct emu10k1x_midi *midi = substream->rmidi->private_data;
+	emu10k1x_t *emu;
+	emu10k1x_midi_t *midi = (emu10k1x_midi_t *)substream->rmidi->private_data;
 	unsigned long flags;
 	
 	emu = midi->emu;
@@ -1334,23 +1345,18 @@ static int snd_emu10k1x_midi_input_open(struct snd_rawmidi_substream *substream)
 	midi->substream_input = substream;
 	if (!(midi->midi_mode & EMU10K1X_MIDI_MODE_OUTPUT)) {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
-		if (snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 1))
-			goto error_out;
-		if (snd_emu10k1x_midi_cmd(emu, midi, MPU401_ENTER_UART, 1))
-			goto error_out;
+		snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 1);
+		snd_emu10k1x_midi_cmd(emu, midi, MPU401_ENTER_UART, 1);
 	} else {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
 	}
 	return 0;
-
-error_out:
-	return -EIO;
 }
 
-static int snd_emu10k1x_midi_output_open(struct snd_rawmidi_substream *substream)
+static int snd_emu10k1x_midi_output_open(snd_rawmidi_substream_t * substream)
 {
-	struct emu10k1x *emu;
-	struct emu10k1x_midi *midi = substream->rmidi->private_data;
+	emu10k1x_t *emu;
+	emu10k1x_midi_t *midi = (emu10k1x_midi_t *)substream->rmidi->private_data;
 	unsigned long flags;
 
 	emu = midi->emu;
@@ -1360,25 +1366,19 @@ static int snd_emu10k1x_midi_output_open(struct snd_rawmidi_substream *substream
 	midi->substream_output = substream;
 	if (!(midi->midi_mode & EMU10K1X_MIDI_MODE_INPUT)) {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
-		if (snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 1))
-			goto error_out;
-		if (snd_emu10k1x_midi_cmd(emu, midi, MPU401_ENTER_UART, 1))
-			goto error_out;
+		snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 1);
+		snd_emu10k1x_midi_cmd(emu, midi, MPU401_ENTER_UART, 1);
 	} else {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
 	}
 	return 0;
-
-error_out:
-	return -EIO;
 }
 
-static int snd_emu10k1x_midi_input_close(struct snd_rawmidi_substream *substream)
+static int snd_emu10k1x_midi_input_close(snd_rawmidi_substream_t * substream)
 {
-	struct emu10k1x *emu;
-	struct emu10k1x_midi *midi = substream->rmidi->private_data;
+	emu10k1x_t *emu;
+	emu10k1x_midi_t *midi = (emu10k1x_midi_t *)substream->rmidi->private_data;
 	unsigned long flags;
-	int err = 0;
 
 	emu = midi->emu;
 	snd_assert(emu, return -ENXIO);
@@ -1388,19 +1388,18 @@ static int snd_emu10k1x_midi_input_close(struct snd_rawmidi_substream *substream
 	midi->substream_input = NULL;
 	if (!(midi->midi_mode & EMU10K1X_MIDI_MODE_OUTPUT)) {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
-		err = snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 0);
+		snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 0);
 	} else {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
 	}
-	return err;
+	return 0;
 }
 
-static int snd_emu10k1x_midi_output_close(struct snd_rawmidi_substream *substream)
+static int snd_emu10k1x_midi_output_close(snd_rawmidi_substream_t * substream)
 {
-	struct emu10k1x *emu;
-	struct emu10k1x_midi *midi = substream->rmidi->private_data;
+	emu10k1x_t *emu;
+	emu10k1x_midi_t *midi = (emu10k1x_midi_t *)substream->rmidi->private_data;
 	unsigned long flags;
-	int err = 0;
 
 	emu = midi->emu;
 	snd_assert(emu, return -ENXIO);
@@ -1410,17 +1409,17 @@ static int snd_emu10k1x_midi_output_close(struct snd_rawmidi_substream *substrea
 	midi->substream_output = NULL;
 	if (!(midi->midi_mode & EMU10K1X_MIDI_MODE_INPUT)) {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
-		err = snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 0);
+		snd_emu10k1x_midi_cmd(emu, midi, MPU401_RESET, 0);
 	} else {
 		spin_unlock_irqrestore(&midi->open_lock, flags);
 	}
-	return err;
+	return 0;
 }
 
-static void snd_emu10k1x_midi_input_trigger(struct snd_rawmidi_substream *substream, int up)
+static void snd_emu10k1x_midi_input_trigger(snd_rawmidi_substream_t * substream, int up)
 {
-	struct emu10k1x *emu;
-	struct emu10k1x_midi *midi = substream->rmidi->private_data;
+	emu10k1x_t *emu;
+	emu10k1x_midi_t *midi = (emu10k1x_midi_t *)substream->rmidi->private_data;
 	emu = midi->emu;
 	snd_assert(emu, return);
 
@@ -1430,10 +1429,10 @@ static void snd_emu10k1x_midi_input_trigger(struct snd_rawmidi_substream *substr
 		snd_emu10k1x_intr_disable(emu, midi->rx_enable);
 }
 
-static void snd_emu10k1x_midi_output_trigger(struct snd_rawmidi_substream *substream, int up)
+static void snd_emu10k1x_midi_output_trigger(snd_rawmidi_substream_t * substream, int up)
 {
-	struct emu10k1x *emu;
-	struct emu10k1x_midi *midi = substream->rmidi->private_data;
+	emu10k1x_t *emu;
+	emu10k1x_midi_t *midi = (emu10k1x_midi_t *)substream->rmidi->private_data;
 	unsigned long flags;
 
 	emu = midi->emu;
@@ -1470,31 +1469,30 @@ static void snd_emu10k1x_midi_output_trigger(struct snd_rawmidi_substream *subst
 
  */
 
-static struct snd_rawmidi_ops snd_emu10k1x_midi_output =
+static snd_rawmidi_ops_t snd_emu10k1x_midi_output =
 {
 	.open =		snd_emu10k1x_midi_output_open,
 	.close =	snd_emu10k1x_midi_output_close,
 	.trigger =	snd_emu10k1x_midi_output_trigger,
 };
 
-static struct snd_rawmidi_ops snd_emu10k1x_midi_input =
+static snd_rawmidi_ops_t snd_emu10k1x_midi_input =
 {
 	.open =		snd_emu10k1x_midi_input_open,
 	.close =	snd_emu10k1x_midi_input_close,
 	.trigger =	snd_emu10k1x_midi_input_trigger,
 };
 
-static void snd_emu10k1x_midi_free(struct snd_rawmidi *rmidi)
+static void snd_emu10k1x_midi_free(snd_rawmidi_t *rmidi)
 {
-	struct emu10k1x_midi *midi = rmidi->private_data;
+	emu10k1x_midi_t *midi = (emu10k1x_midi_t *)rmidi->private_data;
 	midi->interrupt = NULL;
 	midi->rmidi = NULL;
 }
 
-static int __devinit emu10k1x_midi_init(struct emu10k1x *emu,
-					struct emu10k1x_midi *midi, int device, char *name)
+static int __devinit emu10k1x_midi_init(emu10k1x_t *emu, emu10k1x_midi_t *midi, int device, char *name)
 {
-	struct snd_rawmidi *rmidi;
+	snd_rawmidi_t *rmidi;
 	int err;
 
 	if ((err = snd_rawmidi_new(emu->card, name, device, 1, 1, &rmidi)) < 0)
@@ -1515,9 +1513,9 @@ static int __devinit emu10k1x_midi_init(struct emu10k1x *emu,
 	return 0;
 }
 
-static int __devinit snd_emu10k1x_midi(struct emu10k1x *emu)
+static int __devinit snd_emu10k1x_midi(emu10k1x_t *emu)
 {
-	struct emu10k1x_midi *midi = &emu->midi;
+	emu10k1x_midi_t *midi = &emu->midi;
 	int err;
 
 	if ((err = emu10k1x_midi_init(emu, midi, 0, "EMU10K1X MPU-401 (UART)")) < 0)
@@ -1536,8 +1534,8 @@ static int __devinit snd_emu10k1x_probe(struct pci_dev *pci,
 					const struct pci_device_id *pci_id)
 {
 	static int dev;
-	struct snd_card *card;
-	struct emu10k1x *chip;
+	snd_card_t *card;
+	emu10k1x_t *chip;
 	int err;
 
 	if (dev >= SNDRV_CARDS)
@@ -1625,7 +1623,12 @@ static struct pci_driver driver = {
 // initialization of the module
 static int __init alsa_card_emu10k1x_init(void)
 {
-	return pci_register_driver(&driver);
+	int err;
+
+	if ((err = pci_register_driver(&driver)) > 0)
+		return err;
+
+	return 0;
 }
 
 // clean up the module

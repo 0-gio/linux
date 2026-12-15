@@ -35,14 +35,12 @@
 #include <linux/slab.h>
 #include <linux/stat.h>
 #include <linux/timer.h>
-#include <linux/types.h>
-#include <linux/usb_ch9.h>
 #include <linux/workqueue.h>
 
 #include "usbatm.h"
 
 #define DRIVER_AUTHOR	"Johan Verrept, Duncan Sands <duncan.sands@free.fr>"
-#define DRIVER_VERSION	"1.10"
+#define DRIVER_VERSION	"1.9"
 #define DRIVER_DESC	"Alcatel SpeedTouch USB driver version " DRIVER_VERSION
 
 static const char speedtch_driver_name[] = "speedtch";
@@ -55,6 +53,7 @@ static const char speedtch_driver_name[] = "speedtch";
 #define OFFSET_d	9		/* size 4 */
 #define OFFSET_e	13		/* size 1 */
 #define OFFSET_f	14		/* size 1 */
+#define TOTAL		15
 
 #define SIZE_7		1
 #define SIZE_b		8
@@ -67,80 +66,37 @@ static const char speedtch_driver_name[] = "speedtch";
 
 #define RESUBMIT_DELAY		1000	/* milliseconds */
 
-#define DEFAULT_BULK_ALTSETTING	1
-#define DEFAULT_ISOC_ALTSETTING	3
+#define DEFAULT_ALTSETTING	1
 #define DEFAULT_DL_512_FIRST	0
-#define DEFAULT_ENABLE_ISOC	0
 #define DEFAULT_SW_BUFFERING	0
 
-static unsigned int altsetting = 0; /* zero means: use the default */
+static int altsetting = DEFAULT_ALTSETTING;
 static int dl_512_first = DEFAULT_DL_512_FIRST;
-static int enable_isoc = DEFAULT_ENABLE_ISOC;
 static int sw_buffering = DEFAULT_SW_BUFFERING;
 
-#define DEFAULT_B_MAX_DSL	8128
-#define DEFAULT_MODEM_MODE	11
-#define MODEM_OPTION_LENGTH	16
-static const unsigned char DEFAULT_MODEM_OPTION[MODEM_OPTION_LENGTH] = {
-	0x10, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-};
-
-static unsigned int BMaxDSL = DEFAULT_B_MAX_DSL;
-static unsigned char ModemMode = DEFAULT_MODEM_MODE;
-static unsigned char ModemOption[MODEM_OPTION_LENGTH];
-static int num_ModemOption;
-
-module_param(altsetting, uint, S_IRUGO | S_IWUSR);
+module_param(altsetting, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(altsetting,
-		"Alternative setting for data interface (bulk_default: "
-		__MODULE_STRING(DEFAULT_BULK_ALTSETTING) "; isoc_default: "
-		__MODULE_STRING(DEFAULT_ISOC_ALTSETTING) ")");
+		 "Alternative setting for data interface (default: "
+		 __MODULE_STRING(DEFAULT_ALTSETTING) ")");
 
 module_param(dl_512_first, bool, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(dl_512_first,
 		 "Read 512 bytes before sending firmware (default: "
 		 __MODULE_STRING(DEFAULT_DL_512_FIRST) ")");
 
-module_param(enable_isoc, bool, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(enable_isoc,
-		"Use isochronous transfers if available (default: "
-		__MODULE_STRING(DEFAULT_ENABLE_ISOC) ")");
-
 module_param(sw_buffering, bool, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(sw_buffering,
 		 "Enable software buffering (default: "
 		 __MODULE_STRING(DEFAULT_SW_BUFFERING) ")");
 
-module_param(BMaxDSL, uint, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(BMaxDSL,
-		"default: " __MODULE_STRING(DEFAULT_B_MAX_DSL));
-
-module_param(ModemMode, byte, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(ModemMode,
-		"default: " __MODULE_STRING(DEFAULT_MODEM_MODE));
-
-module_param_array(ModemOption, byte, &num_ModemOption, S_IRUGO);
-MODULE_PARM_DESC(ModemOption, "default: 0x10,0x00,0x00,0x00,0x20");
-
-#define INTERFACE_DATA		1
 #define ENDPOINT_INT		0x81
-#define ENDPOINT_BULK_DATA	0x07
-#define ENDPOINT_ISOC_DATA	0x07
+#define ENDPOINT_DATA		0x07
 #define ENDPOINT_FIRMWARE	0x05
 
 #define hex2int(c) ( (c >= '0') && (c <= '9') ? (c - '0') : ((c & 0xf) + 9) )
 
-struct speedtch_params {
-	unsigned int altsetting;
-	unsigned int BMaxDSL;
-	unsigned char ModemMode;
-	unsigned char ModemOption[MODEM_OPTION_LENGTH];
-};
-
 struct speedtch_instance_data {
 	struct usbatm_data *usbatm;
-
-	struct speedtch_params params; /* set in probe, constant afterwards */
 
 	struct work_struct status_checker;
 
@@ -152,7 +108,7 @@ struct speedtch_instance_data {
 	struct urb *int_urb;
 	unsigned char int_data[16];
 
-	unsigned char scratch_buffer[16];
+	unsigned char scratch_buffer[TOTAL];
 };
 
 /***************
@@ -215,34 +171,6 @@ static void speedtch_test_sequence(struct speedtch_instance_data *instance)
 			      0x01, 0x40, 0x04, 0x00, buf, 3, CTRL_TIMEOUT);
 	if (ret < 0)
 		usb_warn(usbatm, "%s failed on URB150: %d\n", __func__, ret);
-
-	/* Extra initialisation in recent drivers - gives higher speeds */
-
-	/* URBext1 */
-	buf[0] = instance->params.ModemMode;
-	ret = usb_control_msg(usb_dev, usb_sndctrlpipe(usb_dev, 0),
-			      0x01, 0x40, 0x11, 0x00, buf, 1, CTRL_TIMEOUT);
-	if (ret < 0)
-		usb_warn(usbatm, "%s failed on URBext1: %d\n", __func__, ret);
-
-	/* URBext2 */
-	/* This seems to be the one which actually triggers the higher sync
-	   rate -- it does require the new firmware too, although it works OK
-	   with older firmware */
-	ret = usb_control_msg(usb_dev, usb_sndctrlpipe(usb_dev, 0),
-			      0x01, 0x40, 0x14, 0x00,
-			      instance->params.ModemOption,
-			      MODEM_OPTION_LENGTH, CTRL_TIMEOUT);
-	if (ret < 0)
-		usb_warn(usbatm, "%s failed on URBext2: %d\n", __func__, ret);
-
-	/* URBext3 */
-	buf[0] = instance->params.BMaxDSL & 0xff;
-	buf[1] = instance->params.BMaxDSL >> 8;
-	ret = usb_control_msg(usb_dev, usb_sndctrlpipe(usb_dev, 0),
-			      0x01, 0x40, 0x12, 0x00, buf, 2, CTRL_TIMEOUT);
-	if (ret < 0)
-		usb_warn(usbatm, "%s failed on URBext3: %d\n", __func__, ret);
 }
 
 static int speedtch_upload_firmware(struct speedtch_instance_data *instance,
@@ -277,7 +205,7 @@ static int speedtch_upload_firmware(struct speedtch_instance_data *instance,
 				   buffer, 0x200, &actual_length, 2000);
 
 		if (ret < 0 && ret != -ETIMEDOUT)
-			usb_warn(usbatm, "%s: read BLOCK0 from modem failed (%d)!\n", __func__, ret);
+			usb_dbg(usbatm, "%s: read BLOCK0 from modem failed (%d)!\n", __func__, ret);
 		else
 			usb_dbg(usbatm, "%s: BLOCK0 downloaded (%d bytes)\n", __func__, ret);
 	}
@@ -291,7 +219,7 @@ static int speedtch_upload_firmware(struct speedtch_instance_data *instance,
 				   buffer, thislen, &actual_length, DATA_TIMEOUT);
 
 		if (ret < 0) {
-			usb_err(usbatm, "%s: write BLOCK1 to modem failed (%d)!\n", __func__, ret);
+			usb_dbg(usbatm, "%s: write BLOCK1 to modem failed (%d)!\n", __func__, ret);
 			goto out_free;
 		}
 		usb_dbg(usbatm, "%s: BLOCK1 uploaded (%zu bytes)\n", __func__, fw1->size);
@@ -304,7 +232,7 @@ static int speedtch_upload_firmware(struct speedtch_instance_data *instance,
 			   buffer, 0x200, &actual_length, DATA_TIMEOUT);
 
 	if (ret < 0) {
-		usb_err(usbatm, "%s: read BLOCK2 from modem failed (%d)!\n", __func__, ret);
+		usb_dbg(usbatm, "%s: read BLOCK2 from modem failed (%d)!\n", __func__, ret);
 		goto out_free;
 	}
 	usb_dbg(usbatm, "%s: BLOCK2 downloaded (%d bytes)\n", __func__, actual_length);
@@ -318,7 +246,7 @@ static int speedtch_upload_firmware(struct speedtch_instance_data *instance,
 				   buffer, thislen, &actual_length, DATA_TIMEOUT);
 
 		if (ret < 0) {
-			usb_err(usbatm, "%s: write BLOCK3 to modem failed (%d)!\n", __func__, ret);
+			usb_dbg(usbatm, "%s: write BLOCK3 to modem failed (%d)!\n", __func__, ret);
 			goto out_free;
 		}
 	}
@@ -331,7 +259,7 @@ static int speedtch_upload_firmware(struct speedtch_instance_data *instance,
 			   buffer, 0x200, &actual_length, DATA_TIMEOUT);
 
 	if (ret < 0) {
-		usb_err(usbatm, "%s: read BLOCK4 from modem failed (%d)!\n", __func__, ret);
+		usb_dbg(usbatm, "%s: read BLOCK4 from modem failed (%d)!\n", __func__, ret);
 		goto out_free;
 	}
 
@@ -341,11 +269,6 @@ static int speedtch_upload_firmware(struct speedtch_instance_data *instance,
 	/* Delay to allow firmware to start up. We can do this here
 	   because we're in our own kernel thread anyway. */
 	msleep_interruptible(1000);
-
-	if ((ret = usb_set_interface(usb_dev, INTERFACE_DATA, instance->params.altsetting)) < 0) {
-		usb_err(usbatm, "%s: setting interface to %d failed (%d)!\n", __func__, instance->params.altsetting, ret);
-		goto out_free;
-	}
 
 	/* Enable software buffering, if requested */
 	if (sw_buffering)
@@ -362,8 +285,8 @@ out:
 	return ret;
 }
 
-static int speedtch_find_firmware(struct usbatm_data *usbatm, struct usb_interface *intf,
-				  int phase, const struct firmware **fw_p)
+static int speedtch_find_firmware(struct usb_interface *intf, int phase,
+				  const struct firmware **fw_p)
 {
 	struct device *dev = &intf->dev;
 	const u16 bcdDevice = le16_to_cpu(interface_to_usbdev(intf)->descriptor.bcdDevice);
@@ -372,24 +295,24 @@ static int speedtch_find_firmware(struct usbatm_data *usbatm, struct usb_interfa
 	char buf[24];
 
 	sprintf(buf, "speedtch-%d.bin.%x.%02x", phase, major_revision, minor_revision);
-	usb_dbg(usbatm, "%s: looking for %s\n", __func__, buf);
+	dev_dbg(dev, "%s: looking for %s\n", __func__, buf);
 
 	if (request_firmware(fw_p, buf, dev)) {
 		sprintf(buf, "speedtch-%d.bin.%x", phase, major_revision);
-		usb_dbg(usbatm, "%s: looking for %s\n", __func__, buf);
+		dev_dbg(dev, "%s: looking for %s\n", __func__, buf);
 
 		if (request_firmware(fw_p, buf, dev)) {
 			sprintf(buf, "speedtch-%d.bin", phase);
-			usb_dbg(usbatm, "%s: looking for %s\n", __func__, buf);
+			dev_dbg(dev, "%s: looking for %s\n", __func__, buf);
 
 			if (request_firmware(fw_p, buf, dev)) {
-				usb_err(usbatm, "%s: no stage %d firmware found!\n", __func__, phase);
+				dev_warn(dev, "no stage %d firmware found!\n", phase);
 				return -ENOENT;
 			}
 		}
 	}
 
-	usb_info(usbatm, "found stage %d firmware %s\n", phase, buf);
+	dev_info(dev, "found stage %d firmware %s\n", phase, buf);
 
 	return 0;
 }
@@ -400,16 +323,15 @@ static int speedtch_heavy_init(struct usbatm_data *usbatm, struct usb_interface 
 	struct speedtch_instance_data *instance = usbatm->driver_data;
 	int ret;
 
-	if ((ret = speedtch_find_firmware(usbatm, intf, 1, &fw1)) < 0)
-		return ret;
+	if ((ret = speedtch_find_firmware(intf, 1, &fw1)) < 0)
+			return ret;
 
-	if ((ret = speedtch_find_firmware(usbatm, intf, 2, &fw2)) < 0) {
+	if ((ret = speedtch_find_firmware(intf, 2, &fw2)) < 0) {
 		release_firmware(fw1);
 		return ret;
 	}
 
-	if ((ret = speedtch_upload_firmware(instance, fw1, fw2)) < 0)
-		usb_err(usbatm, "%s: firmware upload failed (%d)!\n", __func__, ret);
+	ret = speedtch_upload_firmware(instance, fw1, fw2);
 
 	release_firmware(fw2);
 	release_firmware(fw1);
@@ -429,7 +351,7 @@ static int speedtch_read_status(struct speedtch_instance_data *instance)
 	unsigned char *buf = instance->scratch_buffer;
 	int ret;
 
-	memset(buf, 0, 16);
+	memset(buf, 0, TOTAL);
 
 	ret = usb_control_msg(usb_dev, usb_rcvctrlpipe(usb_dev, 0),
 			      0x12, 0xc0, 0x07, 0x00, buf + OFFSET_7, SIZE_7,
@@ -506,9 +428,7 @@ static void speedtch_check_status(struct speedtch_instance_data *instance)
 	int down_speed, up_speed, ret;
 	unsigned char status;
 
-#ifdef VERBOSE_DEBUG
 	atm_dbg(usbatm, "%s entered\n", __func__);
-#endif
 
 	ret = speedtch_read_status(instance);
 	if (ret < 0) {
@@ -521,9 +441,9 @@ static void speedtch_check_status(struct speedtch_instance_data *instance)
 
 	status = buf[OFFSET_7];
 
-	if ((status != instance->last_status) || !status) {
-		atm_dbg(usbatm, "%s: line state 0x%02x\n", __func__, status);
+	atm_dbg(usbatm, "%s: line state %02x\n", __func__, status);
 
+	if ((status != instance->last_status) || !status) {
 		switch (status) {
 		case 0:
 			atm_dev->signal = ATM_PHY_SIG_LOST;
@@ -564,7 +484,7 @@ static void speedtch_check_status(struct speedtch_instance_data *instance)
 
 		default:
 			atm_dev->signal = ATM_PHY_SIG_UNKNOWN;
-			atm_info(usbatm, "unknown line state %02x\n", status);
+			atm_info(usbatm, "Unknown line state %02x\n", status);
 			break;
 		}
 
@@ -604,7 +524,7 @@ static void speedtch_resubmit_int(unsigned long data)
 	}
 }
 
-static void speedtch_handle_int(struct urb *int_urb)
+static void speedtch_handle_int(struct urb *int_urb, struct pt_regs *regs)
 {
 	struct speedtch_instance_data *instance = int_urb->context;
 	struct usbatm_data *usbatm = instance->usbatm;
@@ -612,9 +532,9 @@ static void speedtch_handle_int(struct urb *int_urb)
 	int ret = int_urb->status;
 
 	/* The magic interrupt for "up state" */
-	static const unsigned char up_int[6]   = { 0xa1, 0x00, 0x01, 0x00, 0x00, 0x00 };
+	const static unsigned char up_int[6]   = { 0xa1, 0x00, 0x01, 0x00, 0x00, 0x00 };
 	/* The magic interrupt for "down state" */
-	static const unsigned char down_int[6] = { 0xa1, 0x00, 0x00, 0x00, 0x00, 0x00 };
+	const static unsigned char down_int[6] = { 0xa1, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
 	atm_dbg(usbatm, "%s entered\n", __func__);
 
@@ -662,6 +582,11 @@ static int speedtch_atm_start(struct usbatm_data *usbatm, struct atm_dev *atm_de
 	unsigned char mac_str[13];
 
 	atm_dbg(usbatm, "%s entered\n", __func__);
+
+	if ((ret = usb_set_interface(usb_dev, 1, altsetting)) < 0) {
+		atm_dbg(usbatm, "%s: usb_set_interface returned %d!\n", __func__, ret);
+		return ret;
+	}
 
 	/* Set MAC address, it is stored in the serial number */
 	memset(atm_dev->esi, 0, sizeof(atm_dev->esi));
@@ -734,6 +659,7 @@ MODULE_DEVICE_TABLE(usb, speedtch_usb_ids);
 static int speedtch_usb_probe(struct usb_interface *, const struct usb_device_id *);
 
 static struct usb_driver speedtch_usb_driver = {
+	.owner		= THIS_MODULE,
 	.name		= speedtch_driver_name,
 	.probe		= speedtch_usb_probe,
 	.disconnect	= usbatm_usb_disconnect,
@@ -753,27 +679,20 @@ static void speedtch_release_interfaces(struct usb_device *usb_dev, int num_inte
 
 static int speedtch_bind(struct usbatm_data *usbatm,
 			 struct usb_interface *intf,
-			 const struct usb_device_id *id)
+			 const struct usb_device_id *id,
+			 int *need_heavy_init)
 {
 	struct usb_device *usb_dev = interface_to_usbdev(intf);
-	struct usb_interface *cur_intf, *data_intf;
+	struct usb_interface *cur_intf;
 	struct speedtch_instance_data *instance;
 	int ifnum = intf->altsetting->desc.bInterfaceNumber;
 	int num_interfaces = usb_dev->actconfig->desc.bNumInterfaces;
 	int i, ret;
-	int use_isoc;
 
 	usb_dbg(usbatm, "%s entered\n", __func__);
 
-	/* sanity checks */
-
 	if (usb_dev->descriptor.bDeviceClass != USB_CLASS_VENDOR_SPEC) {
-		usb_err(usbatm, "%s: wrong device class %d\n", __func__, usb_dev->descriptor.bDeviceClass);
-		return -ENODEV;
-	}
-
-	if (!(data_intf = usb_ifnum_to_if(usb_dev, INTERFACE_DATA))) {
-		usb_err(usbatm, "%s: data interface not found!\n", __func__);
+		usb_dbg(usbatm, "%s: wrong device class %d\n", __func__, usb_dev->descriptor.bDeviceClass);
 		return -ENODEV;
 	}
 
@@ -786,74 +705,24 @@ static int speedtch_bind(struct usbatm_data *usbatm,
 			ret = usb_driver_claim_interface(&speedtch_usb_driver, cur_intf, usbatm);
 
 			if (ret < 0) {
-				usb_err(usbatm, "%s: failed to claim interface %2d (%d)!\n", __func__, i, ret);
+				usb_dbg(usbatm, "%s: failed to claim interface %d (%d)\n", __func__, i, ret);
 				speedtch_release_interfaces(usb_dev, i);
 				return ret;
 			}
 		}
 	}
 
-	instance = kzalloc(sizeof(*instance), GFP_KERNEL);
+	instance = kmalloc(sizeof(*instance), GFP_KERNEL);
 
 	if (!instance) {
-		usb_err(usbatm, "%s: no memory for instance data!\n", __func__);
+		usb_dbg(usbatm, "%s: no memory for instance data!\n", __func__);
 		ret = -ENOMEM;
 		goto fail_release;
 	}
 
+	memset(instance, 0, sizeof(struct speedtch_instance_data));
+
 	instance->usbatm = usbatm;
-
-	/* module parameters may change at any moment, so take a snapshot */
-	instance->params.altsetting = altsetting;
-	instance->params.BMaxDSL = BMaxDSL;
-	instance->params.ModemMode = ModemMode;
-	memcpy(instance->params.ModemOption, DEFAULT_MODEM_OPTION, MODEM_OPTION_LENGTH);
-	memcpy(instance->params.ModemOption, ModemOption, num_ModemOption);
-	use_isoc = enable_isoc;
-
-	if (instance->params.altsetting)
-		if ((ret = usb_set_interface(usb_dev, INTERFACE_DATA, instance->params.altsetting)) < 0) {
-			usb_err(usbatm, "%s: setting interface to %2d failed (%d)!\n", __func__, instance->params.altsetting, ret);
-			instance->params.altsetting = 0; /* fall back to default */
-		}
-
-	if (!instance->params.altsetting && use_isoc)
-		if ((ret = usb_set_interface(usb_dev, INTERFACE_DATA, DEFAULT_ISOC_ALTSETTING)) < 0) {
-			usb_dbg(usbatm, "%s: setting interface to %2d failed (%d)!\n", __func__, DEFAULT_ISOC_ALTSETTING, ret);
-			use_isoc = 0; /* fall back to bulk */
-		}
-
-	if (use_isoc) {
-		const struct usb_host_interface *desc = data_intf->cur_altsetting;
-		const __u8 target_address = USB_DIR_IN | usbatm->driver->isoc_in;
-		int i;
-
-		use_isoc = 0; /* fall back to bulk if endpoint not found */
-
-		for (i=0; i<desc->desc.bNumEndpoints; i++) {
-			const struct usb_endpoint_descriptor *endpoint_desc = &desc->endpoint[i].desc;
-
-			if ((endpoint_desc->bEndpointAddress == target_address)) {
-				use_isoc = (endpoint_desc->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK) ==
-					USB_ENDPOINT_XFER_ISOC;
-				break;
-			}
-		}
-
-		if (!use_isoc)
-			usb_info(usbatm, "isochronous transfer not supported - using bulk\n");
-	}
-
-	if (!use_isoc && !instance->params.altsetting)
-		if ((ret = usb_set_interface(usb_dev, INTERFACE_DATA, DEFAULT_BULK_ALTSETTING)) < 0) {
-			usb_err(usbatm, "%s: setting interface to %2d failed (%d)!\n", __func__, DEFAULT_BULK_ALTSETTING, ret);
-			goto fail_free;
-		}
-
-	if (!instance->params.altsetting)
-		instance->params.altsetting = use_isoc ? DEFAULT_ISOC_ALTSETTING : DEFAULT_BULK_ALTSETTING;
-
-	usbatm->flags |= (use_isoc ? UDSL_USE_ISOC : 0);
 
 	INIT_WORK(&instance->status_checker, (void *)speedtch_check_status, instance);
 
@@ -881,15 +750,13 @@ static int speedtch_bind(struct usbatm_data *usbatm,
 			      0x12, 0xc0, 0x07, 0x00,
 			      instance->scratch_buffer + OFFSET_7, SIZE_7, 500);
 
-	usbatm->flags |= (ret == SIZE_7 ? UDSL_SKIP_HEAVY_INIT : 0);
+	*need_heavy_init = (ret != SIZE_7);
 
-	usb_dbg(usbatm, "%s: firmware %s loaded\n", __func__, usbatm->flags & UDSL_SKIP_HEAVY_INIT ? "already" : "not");
+	usb_dbg(usbatm, "%s: firmware %s loaded\n", __func__, need_heavy_init ? "not" : "already");
 
-	if (!(usbatm->flags & UDSL_SKIP_HEAVY_INIT))
-		if ((ret = usb_reset_device(usb_dev)) < 0) {
-			usb_err(usbatm, "%s: device reset failed (%d)!\n", __func__, ret);
+	if (*need_heavy_init)
+		if ((ret = usb_reset_device(usb_dev)) < 0)
 			goto fail_free;
-		}
 
         usbatm->driver_data = instance;
 
@@ -921,15 +788,15 @@ static void speedtch_unbind(struct usbatm_data *usbatm, struct usb_interface *in
 ***********/
 
 static struct usbatm_driver speedtch_usbatm_driver = {
+	.owner		= THIS_MODULE,
 	.driver_name	= speedtch_driver_name,
 	.bind		= speedtch_bind,
 	.heavy_init	= speedtch_heavy_init,
 	.unbind		= speedtch_unbind,
 	.atm_start	= speedtch_atm_start,
 	.atm_stop	= speedtch_atm_stop,
-	.bulk_in	= ENDPOINT_BULK_DATA,
-	.bulk_out	= ENDPOINT_BULK_DATA,
-	.isoc_in	= ENDPOINT_ISOC_DATA
+	.in		= ENDPOINT_DATA,
+	.out		= ENDPOINT_DATA
 };
 
 static int speedtch_usb_probe(struct usb_interface *intf, const struct usb_device_id *id)
