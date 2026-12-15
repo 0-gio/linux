@@ -30,7 +30,6 @@
 #include <linux/fs.h>
 #include <linux/oprofile.h>
 #include <linux/sched.h>
-#include <linux/gfp.h>
 
 #include "oprofile_stats.h"
 #include "event_buffer.h"
@@ -141,19 +140,25 @@ static struct notifier_block module_load_nb = {
 	.notifier_call = module_load_notify,
 };
 
-static void free_all_tasks(void)
+
+static void end_sync(void)
 {
+	end_cpu_work();
 	/* make sure we don't leak task structs */
 	process_task_mortuary();
 	process_task_mortuary();
 }
 
+
 int sync_start(void)
 {
 	int err;
 
-	if (!zalloc_cpumask_var(&marked_cpus, GFP_KERNEL))
+	if (!alloc_cpumask_var(&marked_cpus, GFP_KERNEL))
 		return -ENOMEM;
+	cpumask_clear(marked_cpus);
+
+	start_cpu_work();
 
 	err = task_handoff_register(&task_free_nb);
 	if (err)
@@ -168,8 +173,6 @@ int sync_start(void)
 	if (err)
 		goto out4;
 
-	start_cpu_work();
-
 out:
 	return err;
 out4:
@@ -178,8 +181,8 @@ out3:
 	profile_event_unregister(PROFILE_TASK_EXIT, &task_exit_nb);
 out2:
 	task_handoff_unregister(&task_free_nb);
-	free_all_tasks();
 out1:
+	end_sync();
 	free_cpumask_var(marked_cpus);
 	goto out;
 }
@@ -187,16 +190,11 @@ out1:
 
 void sync_stop(void)
 {
-	end_cpu_work();
 	unregister_module_notifier(&module_load_nb);
 	profile_event_unregister(PROFILE_MUNMAP, &munmap_nb);
 	profile_event_unregister(PROFILE_TASK_EXIT, &task_exit_nb);
 	task_handoff_unregister(&task_free_nb);
-	barrier();			/* do all of the above first */
-
-	flush_cpu_work();
-
-	free_all_tasks();
+	end_sync();
 	free_cpumask_var(marked_cpus);
 }
 
@@ -216,7 +214,7 @@ static inline unsigned long fast_get_dcookie(struct path *path)
 }
 
 
-/* Look up the dcookie for the task's mm->exe_file,
+/* Look up the dcookie for the task's first VM_EXECUTABLE mapping,
  * which corresponds loosely to "application name". This is
  * not strictly necessary but allows oprofile to associate
  * shared-library samples with particular applications
@@ -224,10 +222,21 @@ static inline unsigned long fast_get_dcookie(struct path *path)
 static unsigned long get_exec_dcookie(struct mm_struct *mm)
 {
 	unsigned long cookie = NO_COOKIE;
+	struct vm_area_struct *vma;
 
-	if (mm && mm->exe_file)
-		cookie = fast_get_dcookie(&mm->exe_file->f_path);
+	if (!mm)
+		goto out;
 
+	for (vma = mm->mmap; vma; vma = vma->vm_next) {
+		if (!vma->vm_file)
+			continue;
+		if (!(vma->vm_flags & VM_EXECUTABLE))
+			continue;
+		cookie = fast_get_dcookie(&vma->vm_file->f_path);
+		break;
+	}
+
+out:
 	return cookie;
 }
 

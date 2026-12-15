@@ -18,18 +18,14 @@
 #include <linux/list.h>
 #include <linux/errno.h>
 #include <linux/err.h>
-#include <linux/module.h>
 #include <linux/string.h>
 #include <linux/clk.h>
 #include <linux/mutex.h>
 #include <linux/io.h>
 
 #include <linux/of_platform.h>
-#include <asm/mpc5xxx.h>
-#include <asm/mpc5121.h>
+#include <asm/mpc512x.h>
 #include <asm/clk_interface.h>
-
-#include "mpc512x.h"
 
 #undef CLK_DEBUG
 
@@ -57,16 +53,14 @@ static DEFINE_MUTEX(clocks_mutex);
 static struct clk *mpc5121_clk_get(struct device *dev, const char *id)
 {
 	struct clk *p, *clk = ERR_PTR(-ENOENT);
-	int dev_match;
-	int id_match;
+	int dev_match = 0;
+	int id_match = 0;
 
 	if (dev == NULL || id == NULL)
-		return clk;
+		return NULL;
 
 	mutex_lock(&clocks_mutex);
 	list_for_each_entry(p, &clocks, node) {
-		dev_match = id_match = 0;
-
 		if (dev == p->dev)
 			dev_match++;
 		if (strcmp(id, p->name) == 0)
@@ -89,13 +83,13 @@ static void dump_clocks(void)
 	mutex_lock(&clocks_mutex);
 	printk(KERN_INFO "CLOCKS:\n");
 	list_for_each_entry(p, &clocks, node) {
-		pr_info("  %s=%ld", p->name, p->rate);
+		printk(KERN_INFO "  %s %ld", p->name, p->rate);
 		if (p->parent)
-			pr_cont(" %s=%ld", p->parent->name,
+			printk(KERN_INFO " %s %ld", p->parent->name,
 			       p->parent->rate);
 		if (p->flags & CLK_HAS_CTRL)
-			pr_cont(" reg/bit=%d/%d", p->reg, p->bit);
-		pr_cont("\n");
+			printk(KERN_INFO " reg/bit %d/%d", p->reg, p->bit);
+		printk("\n");
 	}
 	mutex_unlock(&clocks_mutex);
 }
@@ -125,7 +119,7 @@ struct mpc512x_clockctl {
 	u32 dccr;		/* DIU Clk Cnfg Reg */
 };
 
-static struct mpc512x_clockctl __iomem *clockctl;
+struct mpc512x_clockctl __iomem *clockctl;
 
 static int mpc5121_clk_enable(struct clk *clk)
 {
@@ -187,7 +181,7 @@ static unsigned long spmf_mult(void)
 		36, 40, 44, 48,
 		52, 56, 60, 64
 	};
-	int spmf = (in_be32(&clockctl->spmr) >> 24) & 0xf;
+	int spmf = (clockctl->spmr >> 24) & 0xf;
 	return spmf_to_mult[spmf];
 }
 
@@ -209,7 +203,7 @@ static unsigned long sysdiv_div_x_2(void)
 		52, 56, 58, 62,
 		60, 64, 66,
 	};
-	int sysdiv = (in_be32(&clockctl->scfr2) >> 26) & 0x3f;
+	int sysdiv = (clockctl->scfr2 >> 26) & 0x3f;
 	return sysdiv_to_div_x_2[sysdiv];
 }
 
@@ -233,7 +227,7 @@ static unsigned long sys_to_ref(unsigned long rate)
 
 static long ips_to_ref(unsigned long rate)
 {
-	int ips_div = (in_be32(&clockctl->scfr1) >> 23) & 0x7;
+	int ips_div = (clockctl->scfr1 >> 23) & 0x7;
 
 	rate *= ips_div;	/* csb_clk = ips_clk * ips_div */
 	rate *= 2;		/* sys_clk = csb_clk * 2 */
@@ -287,7 +281,7 @@ static struct clk sys_clk = {
 
 static void diu_clk_calc(struct clk *clk)
 {
-	int diudiv_x_2 = in_be32(&clockctl->scfr1) & 0xff;
+	int diudiv_x_2 = clockctl->scfr1 & 0xff;
 	unsigned long rate;
 
 	rate = sys_clk.rate;
@@ -298,15 +292,6 @@ static void diu_clk_calc(struct clk *clk)
 	clk->rate = rate;
 }
 
-static void viu_clk_calc(struct clk *clk)
-{
-	unsigned long rate;
-
-	rate = sys_clk.rate;
-	rate /= 2;
-	clk->rate = rate;
-}
-
 static void half_clk_calc(struct clk *clk)
 {
 	clk->rate = clk->parent->rate / 2;
@@ -314,7 +299,7 @@ static void half_clk_calc(struct clk *clk)
 
 static void generic_div_clk_calc(struct clk *clk)
 {
-	int div = (in_be32(&clockctl->scfr1) >> clk->div_shift) & 0x7;
+	int div = (clockctl->scfr1 >> clk->div_shift) & 0x7;
 
 	clk->rate = clk->parent->rate / div;
 }
@@ -332,7 +317,7 @@ static struct clk csb_clk = {
 
 static void e300_clk_calc(struct clk *clk)
 {
-	int spmf = (in_be32(&clockctl->spmr) >> 16) & 0xf;
+	int spmf = (clockctl->spmr >> 16) & 0xf;
 	int ratex2 = clk->parent->rate * spmf;
 
 	clk->rate = ratex2 / 2;
@@ -425,14 +410,6 @@ static struct clk diu_clk = {
 	.reg = 1,
 	.bit = 31,
 	.calc = diu_clk_calc,
-};
-
-static struct clk viu_clk = {
-	.name = "viu_clk",
-	.flags = CLK_HAS_CTRL,
-	.reg = 1,
-	.bit = 18,
-	.calc = viu_clk_calc,
 };
 
 static struct clk axe_clk = {
@@ -554,11 +531,10 @@ static struct clk ac97_clk = {
 	.calc = ac97_clk_calc,
 };
 
-static struct clk *rate_clks[] = {
+struct clk *rate_clks[] = {
 	&ref_clk,
 	&sys_clk,
 	&diu_clk,
-	&viu_clk,
 	&csb_clk,
 	&e300_clk,
 	&ips_clk,
@@ -610,7 +586,7 @@ static void rate_clks_init(void)
  * There are two clk enable registers with 32 enable bits each
  * psc clocks and device clocks are all stored in dev_clks
  */
-static struct clk dev_clks[2][32];
+struct clk dev_clks[2][32];
 
 /*
  * Given a psc number return the dev_clk
@@ -651,12 +627,12 @@ static void psc_calc_rate(struct clk *clk, int pscnum, struct device_node *np)
 	out_be32(&clockctl->pccr[pscnum], 0x00020000);
 	out_be32(&clockctl->pccr[pscnum], 0x00030000);
 
-	if (in_be32(&clockctl->pccr[pscnum]) & 0x80) {
+	if (clockctl->pccr[pscnum] & 0x80) {
 		clk->rate = spdif_rxclk.rate;
 		return;
 	}
 
-	switch ((in_be32(&clockctl->pccr[pscnum]) >> 14) & 0x3) {
+	switch ((clockctl->pccr[pscnum] >> 14) & 0x3) {
 	case 0:
 		mclk_src = sys_clk.rate;
 		break;
@@ -671,7 +647,7 @@ static void psc_calc_rate(struct clk *clk, int pscnum, struct device_node *np)
 		break;
 	}
 
-	mclk_div = ((in_be32(&clockctl->pccr[pscnum]) >> 17) & 0x7fff) + 1;
+	mclk_div = ((clockctl->pccr[pscnum] >> 17) & 0x7fff) + 1;
 	clk->rate = mclk_src / mclk_div;
 }
 
@@ -683,17 +659,13 @@ static void psc_calc_rate(struct clk *clk, int pscnum, struct device_node *np)
 static void psc_clks_init(void)
 {
 	struct device_node *np;
-	struct platform_device *ofdev;
-	u32 reg;
-	const char *psc_compat;
+	const u32 *cell_index;
+	struct of_device *ofdev;
 
-	psc_compat = mpc512x_select_psc_compat();
-	if (!psc_compat)
-		return;
-
-	for_each_compatible_node(np, NULL, psc_compat) {
-		if (!of_property_read_u32(np, "reg", &reg)) {
-			int pscnum = (reg & 0xf00) >> 8;
+	for_each_compatible_node(np, NULL, "fsl,mpc5121-psc") {
+		cell_index = of_get_property(np, "cell-index", NULL);
+		if (cell_index) {
+			int pscnum = *cell_index;
 			struct clk *clk = psc_dev_clk(pscnum);
 
 			clk->flags = CLK_HAS_RATE | CLK_HAS_CTRL;
@@ -703,7 +675,7 @@ static void psc_clks_init(void)
 			 * AC97 is special rate clock does
 			 * not go through normal path
 			 */
-			if (of_device_is_compatible(np, "fsl,mpc5121-psc-ac97"))
+			if (strcmp("ac97", np->name) == 0)
 				clk->rate = ac97_clk.rate;
 			else
 				psc_calc_rate(clk, pscnum, np);
@@ -726,7 +698,8 @@ static struct clk_interface mpc5121_clk_functions = {
 	.clk_get_parent		= NULL,
 };
 
-int __init mpc5121_clk_init(void)
+static int
+mpc5121_clk_init(void)
 {
 	struct device_node *np;
 
@@ -751,3 +724,6 @@ int __init mpc5121_clk_init(void)
 	clk_functions = mpc5121_clk_functions;
 	return 0;
 }
+
+
+arch_initcall(mpc5121_clk_init);

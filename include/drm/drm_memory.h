@@ -35,7 +35,7 @@
 
 #include <linux/highmem.h>
 #include <linux/vmalloc.h>
-#include <drm/drmP.h>
+#include "drmP.h"
 
 /**
  * Cut down version of drm_memory_debug.h, which used to be called
@@ -43,6 +43,8 @@
  */
 
 #if __OS_HAS_AGP
+
+#include <linux/vmalloc.h>
 
 #ifdef HAVE_PAGE_AGP
 #include <asm/agp.h>
