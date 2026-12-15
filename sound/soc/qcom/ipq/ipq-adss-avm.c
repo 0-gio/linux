@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0+
+/* SPDX-License-Identifier: GPL-2.0+ */
 #pragma GCC push_options
 #include <linux/init.h>
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -12,7 +12,8 @@
 #include <linux/device.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
-#include <linux/bootmem.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/pinctrl/pinctrl.h>
 #include <linux/reset.h>
 #include <linux/delay.h>
 #include <asm/io.h>
@@ -27,13 +28,16 @@
 #include "ipq-adss.h"
 #include "ipq-avm.h"
 #include <asm/mach_avm.h>
-#include <avm/sammel/helpers.h>
+#include <avm/enh/irq_on.h>
 
 #define DBG_TDM_RESIZE_CHECK
 
 #if defined(CONFIG_AVM_FASTIRQ)
 #include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq.h>
+
+#include <asm/avm_enh/avm_fiq_os.h>
+#include <asm/avm_enh/avm_gic_fiq.h>
 
 #define avm_rte_local_irq_save(flags)     firq_local_irq_save(flags)
 #define avm_rte_local_irq_restore(flags)  firq_local_irq_restore(flags)
@@ -44,16 +48,15 @@
 
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-#include <asm/avm_enh/avm_fiq_os.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
 
 static void __iomem *avm_adss_audio_local_base;
 static void __iomem *adss_pcm_base;
 static struct reset_control *audio_blk_rst;
+static struct gpio_chip *avm_adss_tdm_check_gpiochip; /* setting like lpass - todo! */
 static struct clk *pcm_clk;
 
 static void *DebugHandle;
-static void cmdlineparse(char *cmdline, void *dummy __attribute__((unused)));
+static void cmdlineparse(char *cmdline, void *dummy __maybe_unused);
 static unsigned int snprint_all_register(char **txt, unsigned int tx_size, unsigned int id_mask);
 
 static struct ipq_configs ipq4019_cfgs = {
@@ -77,7 +80,7 @@ static struct ipq_configs ipq4019_cfgs = {
 		.reg = ADSS_GLB_I2S_RST_REG,
 		.mask = GLB_I2S_RESET_VAL_4019,
 	},
-	.spdif_enable = 1,
+	/* .spdif_enable = 1, */
 };
 
 static struct ipq_configs ipq8074_cfgs = {
@@ -101,11 +104,11 @@ static struct ipq_configs ipq8074_cfgs = {
 		.reg = ADSS_GLB_I2S_RST_REG,
 		.mask = GLB_I2S_RESET_VAL_8074,
 	},
-	.spdif_enable = 0,
+	/* .spdif_enable = 0, */
 };
 static struct ipq_configs *ipq_cfgs;
 
-#define MBOX_PHYS_DMA_ADDRESS(pmbox, a) (((dma_addr_t)(a)) & pmbox->mbox_mask)
+#define MBOX_PHYS_DMA_ADDRESS(pmbox, a) (((phys_addr_t)(a)) & pmbox->mbox_mask)
 
 /*--- #define DBG_REGISTER ---*/
 /*--- #define DBG_IRQ_MEASURE ---*/
@@ -141,8 +144,8 @@ struct _mbox_desc {
 struct _mbox_dma {
 	/*--- dma-alloc-stuff ---*/
 	void *dma_pool;
-	dma_addr_t phys_desc;
-	dma_addr_t phys_buf[2];
+	phys_addr_t phys_desc;
+	phys_addr_t phys_buf[2];
 
 	/* Desc array in virtual space */
 	struct _mbox_desc *virt_desc;
@@ -245,10 +248,10 @@ static void mbox_dma_exit(struct _mbox_dma *pmbox_dma);
 			pr_err(args);						\
 	} while (0)
 
-#define ADSS_AUDIO_PCM_REGS(off)            (volatile unsigned int *)(adss_pcm_base + off)
-#define ADSS_AUDIO_GLB_REGS(off)            (volatile unsigned int *)(avm_adss_audio_local_base + off)
-#define ADSS_AUDIO_MBOX_REGS(idx, off)      (volatile unsigned int *)(mbox_data[idx].reg_base + off)
-#define ADSS_AUDIO_STEREO_REGS(idx, off)    (volatile unsigned int *)(stereo_base[idx] + off)
+#define ADSS_AUDIO_PCM_REGS(off)           ((volatile unsigned int *)(adss_pcm_base + off))
+#define ADSS_AUDIO_GLB_REGS(off)           ((volatile unsigned int *)(avm_adss_audio_local_base + off))
+#define ADSS_AUDIO_MBOX_REGS(idx, off)     ((volatile unsigned int *)(mbox_data[idx].reg_base + off))
+#define ADSS_AUDIO_STEREO_REGS(idx, off)   ((volatile unsigned int *)(stereo_base[idx] + off))
 
 /**
  * Hawkeye
@@ -576,7 +579,7 @@ static int intf_audio_adss_probe(struct platform_device *pdev)
 
 	adss_glb_i2s_interface_en(ENABLE);
 	adss_glb_audio_mode_B1K();
-	DBG_TRC("%s: adss_audio_local_base=%p(%x-%x)\n", __func__, avm_adss_audio_local_base, res->start, res->end);
+	DBG_TRC("%s: adss_audio_local_base=%p(%pa-%pa)\n", __func__, avm_adss_audio_local_base, &res->start, &res->end);
 	return 0;
 }
 
@@ -649,8 +652,8 @@ static int intf_pcm_driver_probe(struct platform_device *pdev)
 		pr_err("%s: Error in getting PCM Clk\n", __func__);
 		return PTR_ERR(pcm_clk);
 	}
-	DBG_TRC("%s: adss_pcm_base=%p(%x-%x) tx_channel=%u rx_channel=%u\n", __func__, adss_pcm_base,
-		res->start, res->end, tx_channel, rx_channel);
+	DBG_TRC("%s: adss_pcm_base=%p(%pa-%pa) tx_channel=%u rx_channel=%u\n", __func__, adss_pcm_base,
+		&res->start, &res->end, tx_channel, rx_channel);
 	return 0;
 }
 
@@ -1322,6 +1325,8 @@ static void mbox_dma_prepare_desc(struct _mbox_dma *pmbox_dma)
 	phys_desc = (struct _mbox_desc *)pmbox_dma->phys_desc;
 	virt_desc = pmbox_dma->virt_desc;
 	for (i = 0; i < pmbox_dma->ndescs; i++) {
+		phys_addr_t BufPtr;
+
 		virt_desc->OWN     = 1;
 		virt_desc->ei      = 1;
 		virt_desc->rsvd1   = virt_desc->EOM = 0;
@@ -1329,12 +1334,13 @@ static void mbox_dma_prepare_desc(struct _mbox_dma *pmbox_dma)
 		virt_desc->NextPtr = MBOX_PHYS_DMA_ADDRESS(pmbox_dma, ipq_desc_ptr(pmbox_dma, phys_desc, (i + 1) % pmbox_dma->ndescs));
 		virt_desc->size    = pmbox_dma->size;
 		virt_desc->length  = virt_desc->size;
-		DBG_TRC_DESC("[%u]desc[%p] BufPtr=%08x size=%u length=%u next_desc[%08x]\n", i,
+		BufPtr = MBOX_PHYS_DMA_ADDRESS(pmbox_dma, virt_desc->BufPtr);
+		DBG_TRC_DESC("[%u]desc[%p] BufPtr=%pa size=%u length=%u next_desc[%pa]\n", i,
 				&phys_desc[i],
-				MBOX_PHYS_DMA_ADDRESS(pmbox_dma, virt_desc->BufPtr),
+				&BufPtr,
 				virt_desc->size,
 				virt_desc->length,
-				virt_desc->NextPtr);
+				&virt_desc->NextPtr);
 		virt_desc  = ipq_desc_ptr(pmbox_dma, virt_desc, 1);
 	}
 	dmac_flush_range(pmbox_dma->virt_desc, ((unsigned char *)virt_desc) - 1);
@@ -1461,8 +1467,8 @@ static int intf_mbox_probe(struct platform_device *pdev)
 		of_node_put(pdev->dev.of_node);
 		return PTR_ERR(reg_base);
 	}
-	DBG_TRC("%s: reg_base=%p(%x-%x) irq=%u tx_channel=%u rx_channel=%u dma_id=%u\n", __func__,
-		reg_base, res->start, res->end, irq, tx_channel, rx_channel, id);
+	DBG_TRC("%s: reg_base=%p(%pa-%pa) irq=%u tx_channel=%u rx_channel=%u dma_id=%u\n", __func__,
+		reg_base, &res->start, &res->end, irq, tx_channel, rx_channel, id);
 
 	mbox_data[id].reg_base = reg_base;
 	mbox_data[id].irq      = irq;
@@ -1622,7 +1628,8 @@ static int intf_stereo_remove(struct platform_device *pdev)
 static int qca_pcm_avm_probe(struct platform_device *pdev)
 {
 	const struct of_device_id *match;
-	int intf, ret = -EINVAL;
+	enum _interface_id intf;
+	int ret = -EINVAL;
 
 	DBG_TRC("%s\n", __func__);
 	match = of_match_device(pcm_avm_id_table, &pdev->dev);
@@ -1630,7 +1637,7 @@ static int qca_pcm_avm_probe(struct platform_device *pdev)
 		pr_err("%s: match error\n", __func__);
 		return -ENODEV;
 	}
-	intf = (uint32_t)match->data;
+	intf = (enum _interface_id)match->data;
 	DBG_TRC("%s %u\n", __func__, intf);
 	switch (intf) {
 	case intf_audio_adss_ipq4019:
@@ -1671,7 +1678,8 @@ static int qca_pcm_avm_probe(struct platform_device *pdev)
 static int qca_pcm_avm_remove(struct platform_device *pdev)
 {
 	const struct of_device_id *match;
-	int intf, ret = -EINVAL;
+	unsigned long intf;
+	int ret = -EINVAL;
 
 	if (DebugHandle) {
 		avm_DebugCallUnRegister(DebugHandle);
@@ -1682,8 +1690,8 @@ static int qca_pcm_avm_remove(struct platform_device *pdev)
 		pr_err("%s: match error\n", __func__);
 		return -ENODEV;
 	}
-	intf = (uint32_t)match->data;
-	/*--- DBG_TRC("%s %u\n", __func__, intf); ---*/
+	intf = (unsigned long)match->data;
+	/*--- DBG_TRC("%s %lu\n", __func__, intf); ---*/
 	switch (intf) {
 	case intf_audio_adss_ipq4019:
 	case intf_audio_adss_ipq8074:
@@ -1907,7 +1915,6 @@ static void adss_glb_i2s_interface_en(int enable)
 	adss_audio_write(cfg, ADSS_GLB_CHIP_CTRL_I2S_REG);
 	usleep_range(4000, 5000);
 }
-EXPORT_SYMBOL(adss_glb_i2s_interface_en);
 
 /**
  *	Cross 1K Boundary
@@ -2322,6 +2329,15 @@ void tdm_if_adss_dma_irqcnt_reset(void)
 
 /**
  * \brief:
+ * get gpio_chip for fs-pin and clk-pin
+ */
+struct gpio_chip *tdm_if_adss_get_gpio_chip(void)
+{
+	return avm_adss_tdm_check_gpiochip;
+}
+
+/**
+ * \brief:
  * print tdm-interface registers
  *
  * txt: NULL -> use printk
@@ -2542,15 +2558,15 @@ static void write_register(char *name, unsigned int val, unsigned int id)
 #define SKIP_UNTIL_SPACE(a) { while (*(a) && *(a) != ' ' && *(a) != '\t') (a)++; }
 /**
  */
-const char *cpy_name(char *name, int name_len, const char *cmd)
+const char *cpy_name(char *name, size_t name_len, const char *cmd)
 {
 	const char *cmd_end;
-	int len;
+	size_t len;
 
 	SKIP_SPACE(cmd);
 	cmd_end = cmd;
 	SKIP_UNTIL_SPACE(cmd_end);
-	len = min(name_len - 1, cmd_end - cmd);
+	len = min_t(size_t, name_len - 1, cmd_end - cmd);
 
 	if (len == 0) {
 		return NULL;
@@ -2606,11 +2622,12 @@ int TestTxData(void *refhandle, void *buf)
 	p = (unsigned short *)buf;
 	if (jiffies - start_j > 5 * HZ) {
 		unsigned short *p = (unsigned short *)buf;
+		phys_addr_t pa = virt_to_phys(p);
 
-		pr_info("tx:%p(%x) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
+		pr_info("tx:%p(%pa) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x "
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x\n",
-			buf, virt_to_phys(buf),
+			buf, &pa,
 			pmbox_dma->irq_cnt, pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
 			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
 			p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20], p[21], p[22], p[23], p[24],
@@ -2632,11 +2649,12 @@ int TestRxData(void *refhandle, void *buf)
 
 	if (jiffies - start_j > 5 * HZ) {
 		unsigned short *p = (unsigned short *)buf;
+		phys_addr_t pa = virt_to_phys(p);
 
-		pr_info("rx:%p(%x) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
+		pr_info("rx:%p(%pa) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x "
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x\n",
-			buf, virt_to_phys(buf),
+			buf, &pa,
 			pmbox_dma->irq_cnt, pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
 			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
 			p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20], p[21], p[22], p[23], p[24],
@@ -2772,7 +2790,7 @@ static const struct _debugcmd_profile debug_cmd[] = {
 
 /**
  */
-static void cmdlineparse(char *cmdline, void *dummy __attribute__((unused)))
+static void cmdlineparse(char *cmdline, void *dummy __maybe_unused)
 {
 	char name[64];
 	unsigned int arg[3], scanned;

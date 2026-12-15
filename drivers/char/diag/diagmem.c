@@ -1,4 +1,4 @@
-/* Copyright (c) 2008-2014, 2016, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2008-2014, 2016-2017, 2019, 2021 The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -18,7 +18,7 @@
 #include <linux/of.h>
 #include <linux/kmemleak.h>
 #include <linux/ratelimit.h>
-#include <asm/atomic.h>
+#include <linux/atomic.h>
 #include <linux/slab.h>
 #include <linux/of.h>
 #include <linux/kmemleak.h>
@@ -85,6 +85,14 @@ struct diag_mempool_t diag_mempools[NUM_MEMORY_POOLS] = {
 		.count = 0
 	},
 	{
+                .id = POOL_TYPE_MDM3,
+                .name = "POOL_MDM3",
+                .pool = NULL,
+                .itemsize = 0,
+                .poolsize = 0,
+                .count = 0
+        },
+	{
 		.id = POOL_TYPE_MDM_DCI,
 		.name = "POOL_MDM_DCI",
 		.pool = NULL,
@@ -100,6 +108,14 @@ struct diag_mempool_t diag_mempools[NUM_MEMORY_POOLS] = {
 		.poolsize = 0,
 		.count = 0
 	},
+	{
+                .id = POOL_TYPE_MDM3_DCI,
+                .name = "POOL_MDM3_DCI",
+                .pool = NULL,
+                .itemsize = 0,
+                .poolsize = 0,
+                .count = 0
+        },
 	{
 		.id = POOL_TYPE_MDM_MUX,
 		.name = "POOL_MDM_MUX",
@@ -117,6 +133,14 @@ struct diag_mempool_t diag_mempools[NUM_MEMORY_POOLS] = {
 		.count = 0
 	},
 	{
+                .id = POOL_TYPE_MDM3_MUX,
+                .name = "POOL_MDM3_MUX",
+                .pool = NULL,
+                .itemsize = 0,
+                .poolsize = 0,
+                .count = 0
+        },
+	{
 		.id = POOL_TYPE_MDM_DCI_WRITE,
 		.name = "POOL_MDM_DCI_WRITE",
 		.pool = NULL,
@@ -132,6 +156,14 @@ struct diag_mempool_t diag_mempools[NUM_MEMORY_POOLS] = {
 		.poolsize = 0,
 		.count = 0
 	},
+	{
+                .id = POOL_TYPE_MDM3_DCI_WRITE,
+                .name = "POOL_MDM3_DCI_WRITE",
+                .pool = NULL,
+                .itemsize = 0,
+                .poolsize = 0,
+                .count = 0
+        },
 	{
 		.id = POOL_TYPE_QSC_MUX,
 		.name = "POOL_QSC_MUX",
@@ -152,6 +184,9 @@ void diagmem_setsize(int pool_idx, int itemsize, int poolsize)
 	}
 
 	diag_mempools[pool_idx].itemsize = itemsize;
+	if (diag_mempools[pool_idx].pool)
+		diag_mempools[pool_idx].pool->pool_data =
+			(void *)(uintptr_t)itemsize;
 	diag_mempools[pool_idx].poolsize = poolsize;
 	pr_debug("diag: Mempool %s sizes: itemsize %d poolsize %d\n",
 		 diag_mempools[pool_idx].name, diag_mempools[pool_idx].itemsize,
@@ -177,7 +212,9 @@ void *diagmem_alloc(struct diagchar_dev *driver, int size, int pool_type)
 					   mempool->name);
 			break;
 		}
-		if (size == 0 || size > mempool->itemsize) {
+		if (size == 0 || size > mempool->itemsize ||
+			size > (uintptr_t) mempool->pool->pool_data
+			) {
 			pr_err_ratelimited("diag: cannot alloc from mempool %s, invalid size: %d\n",
 					   mempool->name, size);
 			break;
@@ -221,7 +258,7 @@ void diagmem_free(struct diagchar_dev *driver, void *buf, int pool_type)
 			break;
 		}
 		spin_lock_irqsave(&mempool->lock, flags);
-		if (mempool->count > 0) {
+		if (mempool->count > 0 && buf) {
 			mempool_free(buf, mempool->pool);
 			atomic_add(-1, (atomic_t *)&mempool->count);
 		} else {
@@ -236,6 +273,7 @@ void diagmem_free(struct diagchar_dev *driver, void *buf, int pool_type)
 void diagmem_init(struct diagchar_dev *driver, int index)
 {
 	struct diag_mempool_t *mempool = NULL;
+
 	if (!driver)
 		return;
 
@@ -286,7 +324,7 @@ void diagmem_exit(struct diagchar_dev *driver, int index)
 		mempool_destroy(mempool->pool);
 		mempool->pool = NULL;
 	} else {
-		pr_err("diag: Unable to destory %s pool, count: %d\n",
+		pr_err("diag: Unable to destroy %s pool, count: %d\n",
 		       mempool->name, mempool->count);
 	}
 	spin_unlock_irqrestore(&mempool->lock, flags);

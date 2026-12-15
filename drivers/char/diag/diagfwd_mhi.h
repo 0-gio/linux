@@ -1,4 +1,4 @@
-/* Copyright (c) 2014-2018, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2014-2019, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -37,11 +37,17 @@
 enum {
 	MHI_1,
 	MHI_2,
+	MHI_3,
 #ifdef CONFIG_MHI_DCI
 	MHI_DCI_1,
 #endif
-	NUM_MHI_DEV
+	NUM_MHI_DEV,
 };
+
+#define MHI_1			0
+#define MHI_DCI_1		1
+#define MHI_3 			2
+#define NUM_MHI_DEV		3
 
 #define TYPE_MHI_READ_CH	0
 #define TYPE_MHI_WRITE_CH	1
@@ -79,6 +85,7 @@ struct diag_mhi_info {
 	wait_queue_head_t mhi_wait_q;
 	struct diag_mhi_ch_t read_ch;
 	struct diag_mhi_ch_t write_ch;
+	struct mutex ch_mutex;
 	spinlock_t lock;
 };
 

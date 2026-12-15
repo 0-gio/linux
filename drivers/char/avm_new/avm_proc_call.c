@@ -11,7 +11,6 @@
 #include <linux/skbuff.h>
 #include <linux/kallsyms.h>
 #include <avm/sammel/simple_proc.h>
-#include <avm/compat/misc.h>
 #include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/delay.h>
@@ -20,7 +19,6 @@
 #include <linux/kthread.h>
 #include <linux/random.h>
 #include <linux/mm.h>
-#include <linux/limits.h>
 
 #include <avm/event/event.h>
 #include <avm/enh/semi_seq.h>
@@ -33,10 +31,8 @@
 #endif
 
 #if defined(CONFIG_AVM_CORE_DEBUG_FIQ_COMMANDS)
-#if !defined(CONFIG_AVM_GENERIC_RTE)
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
-#endif
 #define DEBUG_FIQ_PIN 254
 
 #if defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) || defined(CONFIG_BCM96766)
@@ -440,9 +436,75 @@ static noinline void simulate_kernel_crash(void)
 	pr_info("%s count=%u result=%x\n", __func__, count, ret);
 }
 
-static void **memtable;
+/**
+ */
+static void event_dummy(void *context, enum _avm_event_id id)
+{
+}
 
-static void simulate_oom(unsigned int order,
+/**
+ */
+static void event_received(void *context, unsigned char *buf, unsigned int len)
+{
+	msleep(10); /*--- Abarbeitung kuenstlich verzoegern ---*/
+	/*---	pr_err("%s: %u:\n", __func__, __LINE__); ---*/
+};
+
+static struct task_struct *event_kthread;
+static unsigned int event_trigger_msec, event_trigger_count;
+
+/**
+ * use remote_watchdog-event (only used on puma6) to simulate event-overun or stress a little bit
+ */
+static int simulate_event_ovr_thread(void *data)
+{
+	void *sink_handle, *source_handle;
+	struct _avm_event_id_mask id_mask;
+	const struct _avm_event_remotewatchdog event = {
+		.event_header = { .id = avm_event_id_remotewatchdog },
+		.cmd = wdt_trigger,
+		.name = "DUMMY",
+	};
+	source_handle = avm_event_source_register("avm_event_remotewatchdog",
+						  avm_event_build_id_mask(&id_mask, 1,
+						  avm_event_id_remotewatchdog),
+		event_dummy, NULL);
+	sink_handle = avm_event_sink_register("avm_event_remotewatchdog_sink",
+					      avm_event_build_id_mask(&id_mask, 1,
+					      avm_event_id_remotewatchdog),
+		event_received, NULL);
+	if ((source_handle == NULL) || (sink_handle == NULL)) {
+		goto exit_thread;
+	}
+	while (!kthread_should_stop() && event_trigger_count) {
+		struct _avm_event_remotewatchdog *pevent = kmalloc(sizeof(struct _avm_event_remotewatchdog),
+								   GFP_KERNEL);
+
+		event_trigger_count--;
+		if (pevent == NULL) {
+			pr_warn("%s: can't alloc event\n", __func__);
+			break;
+		}
+		memcpy(pevent, &event,
+		       sizeof(struct _avm_event_remotewatchdog));
+		avm_event_source_trigger(source_handle, avm_event_id_remotewatchdog,
+					 sizeof(struct _avm_event_remotewatchdog), pevent);
+		msleep(event_trigger_msec);
+	}
+exit_thread:
+	if (source_handle)
+		avm_event_source_release(source_handle);
+	if (sink_handle)
+		avm_event_sink_release(sink_handle);
+
+	event_kthread = NULL;
+	return 0;
+}
+
+static void **memtable;
+static unsigned int free_type;
+
+static void simulate_oom(unsigned int slab, unsigned int order,
 			 unsigned int limit)
 {
 	ktime_t start_time, stop_time;
@@ -454,33 +516,43 @@ static void simulate_oom(unsigned int order,
 		i = 0;
 		start_time = ktime_get();
 		while (memtable[i]) {
-			kvfree(memtable[i]);
-			pr_debug("[%u]kvfree(%p)\n",  i, memtable[i]);
+			if (free_type) {
+				kfree(memtable[i]);
+			} else {
+				/*--- pr_info("[%u]vfree(%p)\n",  i, memtable[i]); ---*/
+				vfree(memtable[i]);
+			}
 			i++;
 		}
 		stop_time = ktime_get();
 		tdiff = ktime_us_delta(stop_time, start_time);
-		pr_info("%s: measured %lu ms (%lu us/free)\n", __func__, tdiff / 1000, tdiff / limit);
+		pr_err("%s: measured %lu ms (%lu us/free)\n", __func__, tdiff / 1000, tdiff / limit);
 
 		kfree(memtable);
 		memtable = NULL;
 	}
 	if (limit) {
 		memtable = kzalloc((limit + 1) * sizeof(void *), GFP_KERNEL);
+		free_type = slab;
 	} else {
-		limit = UINT_MAX;
+		limit = (unsigned int)-1;
 	}
 	start_time = ktime_get();
 	for (i = 0; i < limit; i++) {
 		unsigned int *p;
 
-		p = kvmalloc(size, GFP_KERNEL);
-
-		if (memtable) {
-			memtable[i] = p;
-			pr_debug("[%u]kvmalloc(%u) = %p\n",  i, size, memtable[i]);
+		if (slab) {
+			p = kmalloc(size, GFP_KERNEL);
+			if (memtable) {
+				memtable[i] = p;
+			}
+		} else {
+			p = vmalloc(size);
+			if (memtable) {
+				memtable[i] = p;
+				/*--- pr_info("[%u]vmalloc(%u) = %p\n",  i, size, memtable[i]); ---*/
+			}
 		}
-
 		if (p == NULL) {
 			break;
 		}
@@ -491,7 +563,7 @@ static void simulate_oom(unsigned int order,
 	stop_time = ktime_get();
 	tdiff = ktime_us_delta(stop_time, start_time);
 
-	pr_info("%s: measured %lu ms (%lu us/alloc)\n", __func__, tdiff / 1000, tdiff / limit);
+	pr_err("%s: measured %lu ms (%lu us/alloc)\n", __func__, tdiff / 1000, tdiff / limit);
 }
 
 static void knockout_cpu(void *dummy)
@@ -717,6 +789,20 @@ static int raddr_cmd(char *p)
 	return 0;
 }
 
+static int oomslab_cmd(char *p)
+{
+	unsigned int order = 0, limit = 0;
+
+	sscanf(p, "%u %u", &order, &limit);
+	if (order == 0) {
+		order = 14;
+	}
+	pr_err("\nSimulate OOM per kmalloc order=%u limit=%u\n", order, limit);
+	simulate_oom(1, order, limit);
+
+	return 0;
+}
+
 static int oom_cmd(char *p)
 {
 	unsigned int order = 0, limit = 0;
@@ -725,8 +811,8 @@ static int oom_cmd(char *p)
 	if (order == 0) {
 		order = 14;
 	}
-	pr_err("\nSimulate OOM per kvmalloc order=%u limit=%u\n", order, limit);
-	simulate_oom(order, limit);
+	pr_err("\nSimulate OOM per vmalloc order=%u limit=%u\n", order, limit);
+	simulate_oom(0, order, limit);
 
 	return 0;
 }
@@ -736,6 +822,24 @@ static int bug_on_cmd(char *p)
 	int is_true = false;
 
 	BUG_ON(is_true == false);
+
+	return 0;
+}
+
+static int event_ovr_cmd(char *p)
+{
+	sscanf(p, "%u %u", &event_trigger_msec, &event_trigger_count);
+	if (event_trigger_count == 0) {
+		event_trigger_count = 100;
+	}
+	if (event_trigger_msec > 1000) {
+		event_trigger_msec = 1000;
+	}
+	if (event_kthread) {
+		kthread_stop(event_kthread);
+	}
+	event_kthread =
+		kthread_run(simulate_event_ovr_thread, NULL, "event_ovr");
 
 	return 0;
 }
@@ -1721,9 +1825,11 @@ static struct cmd cmds[] = {
 #endif
 	SIM_CALL("waddr",        waddr_cmd,        "<addr> <val>",           "Write to address"),
 	SIM_CALL("raddr",        raddr_cmd,        "<addr> <count>",         "Read from address"),
+	SIM_CALL("oomslab",      oomslab_cmd,      "<order> <limit>",        "OOM via slab allocation"),
 	SIM_CALL("oomskb",       oomskb_cmd,       0,			     "check skb-oom limit=<count>"),
-	SIM_CALL("oom",          oom_cmd,          "<order> <limit>",        "OOM via kvmalloc"),
+	SIM_CALL("oom",          oom_cmd,          "<order> <limit>",        "OOM via vmalloc"),
 	SIM_CALL("bug_on",       bug_on_cmd,       0,                        "Trigger bug on"),
+	SIM_CALL("event_ovr",    event_ovr_cmd,    "<trigger_msec> <count>", 0),
 	SIM_CALL("kcrash",       kcrash_cmd,       0,                        "Trigger NULL-Pointer access"),
 	SIM_CALL("hw_wdog",      hw_wdog_cmd,      "[<cpu>]",                "Lock up all cpus/specific cpu"),
 #if IS_ENABLED(CONFIG_AVM_CORE_DEBUG_WASTE_TIME)

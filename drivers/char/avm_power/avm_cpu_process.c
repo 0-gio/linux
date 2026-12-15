@@ -592,10 +592,6 @@ static int get_softirq_percent(struct _softirq_stat *pss, unsigned long *_measur
 	freq_qot = avm_get_cyclefreq() / (1000 * PERCENT_TO_PRIV_SCALE(100)); /* normed for 100 * percent */
 	measuretime_msec = jiffies_to_msecs(jiffies - ts_start) | 0x1; /* not zero */
 
-	if (unlikely(freq_qot == 0)) { /* avm_get_cyclefreq() might not be initialized yet */
-		return 0;
-	}
-
 	if (_measuretime_msec) {
 		*_measuretime_msec = measuretime_msec;
 	}

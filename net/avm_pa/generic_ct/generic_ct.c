@@ -14,15 +14,11 @@
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
-#include <linux/rculist.h>
 
 #include "generic_ct.h"
 #include "generic_ct_ops.h"
-#include "generic_ct_events.h"
 
 static struct kmem_cache *generic_ct_cache __read_mostly;
-static LIST_HEAD(handlers);
-static DEFINE_SPINLOCK(handlers_lock);
 
 struct generic_ct *
 generic_ct_create(void *ct_ptr, struct generic_ct_ops *ops, gfp_t gfp_mask)
@@ -56,38 +52,4 @@ void __init generic_ct_init(void)
 					     sizeof(struct generic_ct),
 					     0, SLAB_HWCACHE_ALIGN | SLAB_PANIC,
 					     NULL);
-}
-
-int generic_ct_raise_exception(struct generic_ct *ct, enum generic_ct_exceptions e)
-{
-	struct generic_ct_event_ops *ops;
-	int handled = 0;
-
-	rcu_read_lock();
-	list_for_each_entry_rcu(ops, &handlers, list) {
-		if (ops->handle_exception && ops->handle_exception(ops, ct, e))
-			handled = 1;
-	}
-	rcu_read_unlock();
-
-	return handled;
-}
-EXPORT_SYMBOL(generic_ct_raise_exception);
-
-int generic_ct_register_event_ops(struct generic_ct_event_ops *ops)
-{
-	spin_lock(&handlers_lock);
-	list_add_rcu(&ops->list, &handlers);
-	spin_unlock(&handlers_lock);
-
-	return 0;
-}
-
-void generic_ct_deregister_event_ops(struct generic_ct_event_ops *ops)
-{
-	spin_lock(&handlers_lock);
-	list_del_rcu(&ops->list);
-	spin_unlock(&handlers_lock);
-
-	synchronize_rcu();
 }

@@ -19,9 +19,6 @@ enum _tffs_id {
 	 * Minor ID's  (0x0001 - 0x00FF)
 	\*-------------------------------------------------------------------------------------*/
 	/*--- 0x0050 bis 0x005A ist reserviert ---*/
-	/*-------------------------------------------------------------------------------------*\
-	 * Bei Werkseinstellungen werden alle IDs von 0x5B - 0xFF geloescht
-	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_USER2_LOG	     = 0x005B,
 	FLASH_FS_ID_USER_LOG	     = 0x005C,
 	FLASH_FS_ID_CRASH2_LOG	     = 0x005D,
@@ -32,6 +29,9 @@ enum _tffs_id {
 	FLASH_FS_ID_RC_USER	     = 0x0062,
 	FLASH_FS_ID_TEL_DEFAULT	     = 0x0063, /*--- /var/flash/fx_def ---*/
 
+	/*-------------------------------------------------------------------------------------*\
+	 * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF geloescht
+	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_TICFG = 0x0064,
 	/*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
 
@@ -206,7 +206,6 @@ enum _tffs_id {
 	FLASH_FS_ID_LRWPAN    = 0xDC, /* /var/flash/lrwpan.cfg Konfig SMART-HOME-Gateway */
 	FLASH_FS_ID_MOVETRACE = 0xDD, /* /var/flash/movetrace.cfg, Boxwechsel-Reporting */
 	FLASH_FS_ID_IPBLOCKLIST = 0xDE, /* /var/flash/ipblocklist.cfg */
-	FLASH_FS_ID_AUTODETECT = 0xDF,  /* /var/flash/autodetect.cfg */
 
 	/*-------------------------------------------------------------------------------------*\
 	 * Home automation,
@@ -461,29 +460,14 @@ static inline int provider_default_mapping(int id)
 	}
 }
 
-#define TFFS_MAX_ENV_ENTRY    256   /* Maximum number of environment entries */
+#define TFFS_MAX_ENV_ENTRY    256   /* Number of environment entries */
 #define URLADER_ENV_NAME_MAX  64    /* Maximum size of an env variable name, including nul */
 #define URLADER_ENV_VALUE_MAX 256   /* Maximum size of an env entry, including nul */
-
-/* Environment entry count for the current kernel, as per nametable */
-#define URLADER_ENV_NAMETABLE_SIZE						\
-	(sizeof((struct _TFFS_Name_Table[]) TFFS_NAMETABLE_INITIALIZER) /	\
-	 sizeof(struct _TFFS_Name_Table))
 
 struct _TFFS_Name_Table {
 	unsigned int id;
 	char Name[URLADER_ENV_NAME_MAX];
 };
-
-struct tffs_name_table_ondisk {
-	__be32 id;
-	char name[0];
-} __packed;
-
-struct __tffs_name_table_ondisk_storage {
-	__be32 id;
-	char name[URLADER_ENV_NAME_MAX];
-} __packed;
 
 /*
  * The AVM Urlader is not exactly userspace, but it needs a copy of the
@@ -630,7 +614,7 @@ struct _tffs_cmd {
 	_IOC(_IOC_READ | _IOC_WRITE, _TFFS_TYPE_RAW, _TFFS_CLEANUP, sizeof(struct _tffs_cmd))
 #define TFFS_INFO _IOC(_IOC_READ | _IOC_WRITE, _TFFS_TYPE_RAW, _TFFS_INFO, sizeof(struct _tffs_cmd))
 #define TFFS_WERKSEINSTELLUNG \
-	_IOC(_IOC_READ | _IOC_WRITE, _TFFS_TYPE_RAW, _TFFS_WERKSEINSTELLUNG, sizeof(struct _tffs_cmd))
+	_IOC(_IOC_READ | _IOC_WRITE, _TFFS_WERKSEINSTELLUNG, _TFFS_INFO, sizeof(struct _tffs_cmd))
 
 #define MAX_MINOR_100_BLOCK_SIZE (32 * 1024)
 

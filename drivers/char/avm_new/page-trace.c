@@ -4,16 +4,12 @@
 
 #include <avm/sammel/page-trace.h>
 
-struct _page_extension {
-	unsigned long pc;
-};
-
 struct _node_extension_table {
 	struct pglist_data *pgdat;
 	struct _page_extension *page_ext;
 };
 
-#define EXTENSION_TABLE_SIZE 2
+#define EXTENSION_TABLE_SIZE (IS_ENABLED(CONFIG_AVM_PAGE_TRACE) ? 2 : 0)
 static struct _node_extension_table node_extension_table[EXTENSION_TABLE_SIZE];
 
 static struct _page_extension *get_page_extension(struct page *page)
@@ -45,6 +41,9 @@ unsigned long avm_get_page_current_pc(struct page *page)
 	struct _page_extension *pg_ext;
 	struct page *head;
 
+	if (!IS_ENABLED(CONFIG_AVM_PAGE_TRACE))
+		return 0;
+
 	head = compound_head(page);
 	pg_ext = get_page_extension(head);
 
@@ -58,6 +57,9 @@ void avm_set_page_current_pc(struct page *page, unsigned long pc)
 {
 	struct _page_extension *pg_ext;
 
+	if (!IS_ENABLED(CONFIG_AVM_PAGE_TRACE))
+		return;
+
 	pg_ext = get_page_extension(page);
 
 	if (!pg_ext)
@@ -66,6 +68,7 @@ void avm_set_page_current_pc(struct page *page, unsigned long pc)
 	pg_ext->pc = pc;
 }
 
+#if IS_ENABLED(CONFIG_AVM_PAGE_TRACE)
 static int __init avm_alloc_page_extension(void)
 {
 	pg_data_t *pgdat;
@@ -100,3 +103,4 @@ static int __init avm_alloc_page_extension(void)
 }
 
 arch_initcall(avm_alloc_page_extension);
+#endif

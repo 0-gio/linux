@@ -6,14 +6,6 @@
 #include <linux/version.h>
 #include <linux/proc_fs.h>
 
-/* Since Linux v5.17 (commit 359745d78351 ("proc: remove PDE_DATA()
- * completely", 2022-01-21)), PDE_DATA() has been removed and its calls shall
- * be replaced by pde_data().
- */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 17, 0)
-#define pde_data PDE_DATA
-#endif
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
 /* Provide the new-style procfs kernel API for old kernels.
  *

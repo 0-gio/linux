@@ -49,9 +49,8 @@ our $prefix = "avm_event_";
 # 0x1001A: Erweiterung avm_event_id_fiber_set_arch, avm_event_id_fiber_get_arch (JZ-67871)
 # 0x1001B: Erweiterung enum wlan_info_special: STATUS_WPS_STOP (JZ-75951)
 # 0x1001C: avm_event_id_telephony_outgoing_call
-# 0x1001D: Entfernung von avm_event_id_powerline_status (JZ-130418)
 ##########################################################################################
-our $version = 0x0001001D;
+our $version = 0x0001001C;
 
 ##########################################################################################
 # includes

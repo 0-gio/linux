@@ -1,21 +1,6 @@
-/* Copyright (c) 2015, The Linux Foundation. All rights reserved.
- *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted, provided that the above
- * copyright notice and this permission notice appear in all copies.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- *
- */
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
 
 #include "../../../arm64/boot/dts/qcom/Fritz_Box_HW270.dts"
-#include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
 	model = "AVM FRITZ!Repeater 3000 AX";
@@ -24,10 +9,6 @@
 		compatible = "avm,avm_hw_revision";
 		revision = "270";
 		subrevision = "2";
-	};
-
-	avm_gpio {
-		compatible = "avm,avm_gpio_generic";
 	};
 
 	avm-hui {
@@ -45,7 +26,7 @@
 			error  = <0x8C>, <0x00>, <0x00>;
 		};
 
-		ms-connect {
+		repeater-connect {
 			compatible = "avm,hui-generic-button-gpio";
 			gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
 		};
@@ -67,9 +48,9 @@
 			pinctrl-0 = <&mdio1_pins>;
 			pinctrl-names = "default";
 			phy-reset-gpio = <&tlmm 39 0>;
-			avm,phy-early-reset;
 
 			ethernet-phy@0 {
+				max-speed = <1000>;
 				reg = <28>;
 			};
 		};
@@ -77,13 +58,58 @@
 		ess-instance {
 			ess-switch@0x39c00000 {
 				switch_mac_mode = <0xf>; /* mac mode for uniphy instance (PORT_WRAPPER_SGMII_CHANNEL0) */
+				/* We reproduce the list of clocks from qcom-ipq5018.dtsi here to append
+				 * GMAC1_RX_CLK_SRC and GMAC1_TX_CLK_SRC (and their names) at the end. */
+				clocks = <&gcc GCC_CMN_BLK_AHB_CLK>,
+				       <&gcc GCC_CMN_BLK_SYS_CLK>,
+				       <&gcc GCC_UNIPHY_AHB_CLK>,
+				       <&gcc GCC_UNIPHY_SYS_CLK>,
+				       <&gcc GCC_MDIO0_AHB_CLK>,
+				       <&gcc GCC_MDIO1_AHB_CLK>,
+				       <&gcc GCC_GMAC0_CFG_CLK>,
+				       <&gcc GCC_GMAC0_SYS_CLK>,
+				       <&gcc GCC_GMAC1_CFG_CLK>,
+				       <&gcc GCC_GMAC1_SYS_CLK>,
+				       <&gcc GCC_GEPHY_RX_CLK>,
+				       <&gcc GCC_GEPHY_TX_CLK>,
+				       <&gcc GCC_UNIPHY_RX_CLK>,
+				       <&gcc GCC_UNIPHY_TX_CLK>,
+				       <&gcc GCC_GMAC0_RX_CLK>,
+				       <&gcc GCC_GMAC0_TX_CLK>,
+				       <&gcc GCC_GMAC1_RX_CLK>,
+				       <&gcc GCC_GMAC1_TX_CLK>,
+				       <&gcc GCC_SNOC_GMAC0_AHB_CLK>,
+				       <&gcc GCC_SNOC_GMAC1_AHB_CLK>,
+				       <&gcc GCC_GMAC0_PTP_CLK>,
+				       <&gcc GCC_GMAC1_PTP_CLK>,
+				       <&gcc GMAC1_RX_CLK_SRC>,
+				       <&gcc GMAC1_TX_CLK_SRC>;
+				clock-names = "cmn_ahb_clk", "cmn_sys_clk",
+					"uniphy_ahb_clk", "uniphy_sys_clk",
+					"gcc_mdio0_ahb_clk",
+					"gcc_mdio1_ahb_clk",
+					"gcc_gmac0_cfg_clk",
+					"gcc_gmac0_sys_clk",
+					"gcc_gmac1_cfg_clk",
+					"gcc_gmac1_sys_clk",
+					"uniphy0_port1_rx_clk",
+					"uniphy0_port1_tx_clk",
+					"uniphy1_port5_rx_clk",
+					"uniphy1_port5_tx_clk",
+					"nss_port1_rx_clk", "nss_port1_tx_clk",
+					"nss_port2_rx_clk", "nss_port2_tx_clk",
+					"gcc_snoc_gmac0_ahb_clk",
+					"gcc_snoc_gmac1_ahb_clk",
+					"gcc_gmac0_ptp_clk",
+					"gcc_gmac1_ptp_clk",
+					"gmac1_rx_clk_src",
+					"gmac1_tx_clk_src";
 				qcom,port_phyinfo {
 					port@1 {
 						port_id = <2>;
 						phy_address = <28>;
 						mdiobus = <&mdio1>;
 						port_mac_sel = "QGMAC_PORT";
-						avm,qca8081,no_2500T;
 					};
 				};
 			};

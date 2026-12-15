@@ -4,10 +4,10 @@
 #define pr_fmt(fmt) "[brcm:watchdog] " fmt
 
 #ifdef CONFIG_AVM_FASTIRQ
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/avm_fiq_groups.h>
-#else
+#ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_fiq_groups.h>
+#else
+#include <mach/avm_fiq_groups.h>
 #endif
 #define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
 #endif
@@ -34,13 +34,16 @@
 #include <avm/rte/rte.h>
 
 #ifdef CONFIG_AVM_FASTIRQ
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/rte.h>
-#else
+#ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
+#else
+#include <mach/avm_gic.h>
+#include <mach/avm_gic_fiq.h>
+#include <mach/avm_fiq.h>
+#include <mach/avm_fiq_os.h>
 #endif
 #endif
 
@@ -72,6 +75,11 @@ typedef struct WDTimer {
 
 static WDTimer *WDTIMER0;
 static int wd_irq;
+static struct timer_list WDTimers[NR_CPUS];
+
+static atomic_t wdt_active;
+static unsigned int act_wdt_cpu;
+static atomic_t wdt_busy;
 
 static spinlock_t wd_lock;
 static atomic_t wd_sync;
@@ -145,16 +153,55 @@ int is_wdt_int(int intNr)
 	return intNr == wd_irq;
 }
 
-void ar7wdt_hw_trigger(void)
+/**
+ */
+static void wd_timer_function(struct timer_list *t)
 {
 	bcm_acknowledge_watchdog();
+	atomic_set(&wdt_busy, 0);
+
 	atomic_set(&wd_count, wd_retry_count);
+}
+
+/**
+ * \brief: jede CPU per roundrobin triggern
+ */
+unsigned int cancelled;
+void ar7wdt_hw_trigger(void)
+{
+	unsigned int cpu;
+
+	if (atomic_read(&wdt_active) == 0) {
+		return;
+	}
+	if (atomic_read(&wdt_busy)) {
+		return;
+	}
+	//pr_err("[%s]Trigger cpu=%u\n", __func__, act_wdt_cpu);
+	for (cpu = act_wdt_cpu; cpu < num_possible_cpus(); cpu++) {
+		if (!cpu_online(cpu)) {
+			continue;
+		}
+		atomic_set(&wdt_busy, cpu + 1);
+		if (cpu == smp_processor_id()) {
+			if (!cancelled)
+				wd_timer_function(0);
+			break;
+		}
+		WDTimers[cpu].expires = jiffies + 1;
+		del_timer(&WDTimers[cpu]);
+		add_timer_on(&WDTimers[cpu], cpu);
+		break;
+	}
+	if (++cpu >= num_possible_cpus())
+		cpu = 0;
+	act_wdt_cpu = cpu;
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 
 irqreturn_t wdt_isr(int irq, void *arg)
 {
-	struct pt_regs __maybe_unused regs, *pregs;
+	struct pt_regs regs, *pregs;
 
 	unsigned int limit;
 	unsigned int tstart;
@@ -349,12 +396,17 @@ err_out:
  */
 void ar7wdt_hw_init(void)
 {
+	unsigned int cpu;
+
 	pr_err("[%s]: Setting up watchdog for 32sec (bark) and 64sec (bite) ...\n",
 	       __func__);
 
 
 	if (wdt_of_init())
 		return;
+
+	for (cpu = 0; cpu < num_possible_cpus(); cpu++)
+		timer_setup(&WDTimers[cpu], wd_timer_function, 0);
 
 	__raw_rte_spin_lock_init(&wd_lock);
 	atomic_set(&wd_sync, 0);
@@ -372,14 +424,22 @@ void ar7wdt_hw_init(void)
 	bcm_start_watchdog(64);
 	atomic_set(&wd_count, wd_retry_count);
 	mdelay(100);
+	atomic_set(&wdt_active, 1);
 }
 
 /**
- * Disable hardware watchdog when the avm-watchdog is disabled.
+ */
+int ar7wdt_hw_is_wdt_running(void)
+{
+	return atomic_read(&wdt_active);
+}
+
+/**
+ * Disable hardware watchdog when the ar7wdt_no_reboot=2 cmdline parameter is set.
  * On 1200W7 this is required because u-boot enables the watchdog. On 7530 ax it's
  * not needed but also doesn't cause an issue.
  */
-void ar7wdt_hw_disable_noinit(void)
+void ar7wdt_hw_secure_wdt_disable(void)
 {
 	wdt_of_init();
 	ar7wdt_hw_deinit();
@@ -394,4 +454,16 @@ void ar7wdt_hw_deinit(void)
 	mdelay(100);
 	bcm_stop_watchdog();
 	mdelay(100);
+	atomic_set(&wdt_active, 0);
+}
+
+/**
+ */
+void ar7wdt_hw_reboot(void)
+{
+	pr_err("[%s]: triggered ...\n", __func__);
+	bcm_acknowledge_watchdog();
+	mdelay(100);
+	bcm_start_watchdog(10);
+	//panic("%s: Watchdog expired\n", __func__);
 }

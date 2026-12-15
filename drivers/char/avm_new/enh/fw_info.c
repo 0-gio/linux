@@ -43,9 +43,9 @@ static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
 	return memblock_virt_alloc(size, align);
 }
 #endif
-static __init inline void fw_info_dt_load(void);
+static inline void fw_info_dt_load(void);
 #else /* CONFIG_AVM_FW_INFO_DT */
-static __init inline void fw_info_dt_load(void)
+static inline void fw_info_dt_load(void)
 {
 }
 #endif /* CONFIG_AVM_FW_INFO_DT */
@@ -60,12 +60,30 @@ struct _avm_kernel_urlader_env *avm_fw_urlader_env(void)
 	return fw_info_embed_get(avm_kernel_config_tags_urlader_env);
 }
 
+static __init int fw_info_print_banner(void)
+{
+	const char *version = avm_fw_version();
+
+	if (!version)
+		version = "unknown";
+
+	if (avm_fw_buildnumber() == NULL)
+		pr_err("error: no buildnumber exists - Version %s\n", version);
+	else
+		pr_err("Version %s buildnr=%s buildtype=%d%s%s\n",
+			version, avm_fw_buildnumber(),
+			avm_fw_buildtype(),
+			avm_fw_is_internal() ? " internal" : "",
+			avm_fw_is_modified() ? " modified" : "");
+	return 0;
+}
+
 __init void avm_fw_info_init(void)
 {
 	// First load embedded info to allow DT to override values
 	fw_info_embed_load();
 	fw_info_dt_load();
-	avm_fw_info_print_banner();
+	fw_info_print_banner();
 }
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_EMBED_DTB)
@@ -143,7 +161,7 @@ __init void avm_fw_info_embed_relocate(unsigned long offset)
 #endif
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_DT)
-static __init void *early_kzalloc(u64 size)
+static void *early_kzalloc(u64 size)
 {
 	void *ptr;
 
@@ -156,7 +174,7 @@ static __init void *early_kzalloc(u64 size)
 	return ptr;
 }
 
-static __init inline void fw_info_dt_load(void)
+static inline void fw_info_dt_load(void)
 {
 	static struct avm_firmware_build_info bi;
 	const char *str = NULL;

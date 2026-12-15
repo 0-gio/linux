@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0+ */
 
 #ifndef _AVM_HELPERS_H_
-#include <linux/interrupt.h>
 #include <linux/version.h>
 #include <linux/ktime.h>
 #include <linux/fs.h>
@@ -22,10 +21,6 @@ int avm_read_from_file(const char *filename, char *str, int maxlen);
  *	= 0: Success
  */
 int avm_write_to_file(const char *filename, const char *str, int len);
-
-/*---  CPU-depend use of request_irq ---*/
-int request_irq_on(int cpu, unsigned int irq, irq_handler_t handler,
-		   unsigned long irqflags, const char *devname, void *dev_id);
 
 /**
  * register_simple_dma_device - Register a simple (dummy) device for DMA

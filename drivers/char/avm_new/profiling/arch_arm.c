@@ -36,11 +36,7 @@
 #if defined(PROFILING_PERFORMANCE_COUNTER_SUPPORT)
 
 #if defined(CONFIG_AVM_FASTIRQ) && defined(CONFIG_ARCH_ARM_QCOM)
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/avm_tz.h>
-#else
 #include <asm/avm_enh/avm_tz.h>
-#endif
 #endif
 
 static void arm_profiling_special_enable(enum _simple_profile_enable_mode on,

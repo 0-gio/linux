@@ -34,7 +34,7 @@ MODULE_DEVICE_TABLE(of, qtimer_match_table);
 
 void qtimer_set_next_event(qtimer qtim, unsigned int cycles)
 {
-	__raw_writel(cycles, apcs_qtmr_base + (qtim * 0x1000) + APCS_QTMR_CNTP_TVAL);
+	__raw_writel(cycles, (void *)(apcs_qtmr_base + (qtim * 0x1000) + APCS_QTMR_CNTP_TVAL));
 }
 
 void qtimer_enable(qtimer qtim, uint8_t enable, uint8_t mask_irq)
@@ -46,7 +46,7 @@ void qtimer_enable(qtimer qtim, uint8_t enable, uint8_t mask_irq)
 	if (mask_irq)
 		val |= 0x02;
 
-	__raw_writel(val, apcs_qtmr_base + (qtim * 0x1000) + APCS_QTMR_CNTP_CTL);
+	__raw_writel(val, (void *)(apcs_qtmr_base + (qtim * 0x1000) + APCS_QTMR_CNTP_CTL));
 }
 
 static int qtimer_probe(struct platform_device *pdev)

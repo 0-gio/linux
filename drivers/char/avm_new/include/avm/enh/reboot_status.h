@@ -54,10 +54,7 @@ extern void avm_set_reset_status(enum _avm_reset_status status);
 extern void avm_pltfm_set_reset_status(const struct avm_pltfm_reset_status *prs);
 #endif
 
-extern void avm_pltfm_reboot_status_notify(enum _avm_reset_status status);
-
 extern bool rebooting_after_panic(void);
-extern bool avm_reset_status_is_provisional(enum _avm_reset_status status);
 
 /* sysctl access */
 extern int avm_sysctl_set_reset_status(const char *status);
@@ -74,7 +71,6 @@ static inline enum _avm_reset_status avm_next_reset_status(void) { return RS_REB
 static inline void avm_set_reset_status(enum _avm_reset_status status) {}
 
 static inline bool rebooting_after_panic(void) { return false; }
-static inline bool avm_reset_status_is_provisional(enum _avm_reset_status status) { return false; }
 
 static inline int avm_sysctl_set_reset_status(const char *status) { return 0; }
 static inline const char *avm_sysctl_reset_status(void) { return ""; }

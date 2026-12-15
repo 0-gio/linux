@@ -41,9 +41,20 @@ struct _avm_kernel_urlader_env *avm_fw_urlader_env(void)
 	return avm_kernel_urlader_env;
 }
 
-static __init int avm_no_fw_info_init(void)
+static __init int fw_info_print_banner(void)
 {
-	avm_fw_info_print_banner();
+	const char *version = avm_fw_version();
+
+	if (!version)
+		version = "unknown";
+
+	if (avm_fw_is_internal())
+		pr_err("Version %s (internal only)\n", version);
+	else
+		pr_err("Version %s\n", version);
+
+	pr_debug("fw=%s buildnr=%s buildtype=%d builddirty=%d\n",
+		 version, avm_fw_buildnumber(), avm_fw_buildtype(), avm_fw_is_modified());
 	return 0;
 }
-postcore_initcall(avm_no_fw_info_init);
+postcore_initcall(fw_info_print_banner);

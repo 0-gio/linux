@@ -22,14 +22,14 @@
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
-#include <linux/seq_file.h>
+#include <asm/mach_avm.h>
 
-#include <avm/compat/misc.h>
+#include <linux/seq_file.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+/*--- #define TFFS_DEBUG ---*/
 #include "local.h"
-#include "nand_stat.h"
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -161,6 +161,7 @@ static int __tffs_init tffs_do_init(void)
 	/*--- reason = register_chrdev_region(tffs.device, 1, "tffs"); ---*/
 	reason = alloc_chrdev_region(&tffs.device, 0, 1, "tffs");
 	if (reason < 0) {
+		/*--- DBG((KERN_ERR "[tffs] alloc_chrdev_region failed: reason %d!\n", reason)); ---*/
 		pr_err("[%s] register_chrdev_region failed: reason %d!\n", __func__, reason);
 		return reason;
 	}
@@ -168,7 +169,7 @@ static int __tffs_init tffs_do_init(void)
 	tffs.cdev_ticfg = 0;
 	tffs.cdev	= cdev_alloc();
 	if (!tffs.cdev) {
-		pr_debug("[tffs] cdev_alloc failed!\n");
+		DBG((KERN_ERR "[tffs] cdev_alloc failed!\n"));
 		tffs_cleanup();
 		return -ENODEV;
 	}
@@ -178,7 +179,7 @@ static int __tffs_init tffs_do_init(void)
 	kobject_set_name(&(tffs.cdev->kobj), "tffs0");
 
 	if (cdev_add(tffs.cdev, tffs.device, 256)) {
-		pr_debug("[tffs] cdev_add failed!\n");
+		DBG((KERN_ERR "[tffs] cdev_add failed!\n"));
 		tffs_cleanup();
 		tffs_init_cleanup();
 		return -ENODEV;
@@ -189,11 +190,11 @@ static int __tffs_init tffs_do_init(void)
 	if (TFFS3_Init()) {
 		tffs_cleanup();
 		tffs_init_cleanup();
-		pr_debug("[tffs] TFFS_Init failed!\n");
+		DBG((KERN_ERR "[tffs] TFFS_Init failed!\n"));
 		return -ENODEV;
 	}
 
-	pr_debug("[tffs] Character device init successful\n");
+	DBG((KERN_INFO "[tffs] Character device init successfull \n"));
 
 	tffs.thread_state = tffs3_thread_state_off;
 	tffs.kthread	  = kthread_run(tffs_thread, (void *)&tffs, "tffsd");
@@ -205,7 +206,9 @@ static int __tffs_init tffs_do_init(void)
 	tffs_proc_init(&tffs);
 #endif
 
+#ifdef CONFIG_SYSCTL
 	avm_urlader_env_init();
+#endif /* CONFIG_SYSCTL */
 
 #if defined(CONFIG_TFFS_EFI_SYNC)
 	/* Check for TFFS marker set by bootloader. If this is found, the *\
@@ -221,9 +224,6 @@ static int __tffs_init tffs_do_init(void)
 	device_create(tffs.osclass, NULL, tffs.device, NULL, "tffs");
 	device_create(tffs.osclass, NULL, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_PANIC_LOG), NULL, "tffs_panic");
 	device_create(tffs.osclass, NULL, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_USER_LOG), NULL, "tffs_userlog");
-
-	if (tffs_erase_stat_init())
-		pr_err("[%s] Failed to init NAND erase_cnt stats\n", __func__);
 
 	return 0;
 }

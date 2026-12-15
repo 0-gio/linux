@@ -1,4 +1,4 @@
-/* Copyright (c) 2014-2015, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2014-2019, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -53,6 +53,7 @@ struct diag_usb_info {
 	atomic_t connected;
 	atomic_t diag_state;
 	atomic_t read_pending;
+	atomic_t disconnected;
 	int enabled;
 	int mempool;
 	int max_size;
@@ -70,6 +71,7 @@ struct diag_usb_info {
 	struct work_struct connect_work;
 	struct work_struct disconnect_work;
 	struct workqueue_struct *usb_wq;
+	wait_queue_head_t wait_q;
 };
 
 extern struct diag_usb_info diag_usb[NUM_DIAG_USB_DEV];
@@ -79,6 +81,8 @@ int diag_usb_queue_read(int id);
 int diag_usb_write(int id, unsigned char *buf, int len, int ctxt);
 void diag_usb_connect_all(void);
 void diag_usb_disconnect_all(void);
+void diag_usb_connect_device(int id);
+void diag_usb_disconnect_device(int id);
 void diag_usb_exit(int id);
 #else
 static inline int diag_usb_register(int id, int ctxt, struct diag_mux_ops *ops)
@@ -95,15 +99,18 @@ static inline int diag_usb_write(int id, unsigned char *buf, int len, int ctxt)
 }
 static inline void diag_usb_connect_all(void)
 {
-	return;
 }
 static inline void diag_usb_disconnect_all(void)
 {
-	return;
+}
+static inline void diag_usb_connect_device(int id)
+{
+}
+static inline void diag_usb_disconnect_device(int id)
+{
 }
 static inline void diag_usb_exit(int id)
 {
-	return;
 }
 #endif
 

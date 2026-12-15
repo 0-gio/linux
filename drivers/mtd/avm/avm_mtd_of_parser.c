@@ -10,6 +10,19 @@
 #include <linux/root_dev.h>
 #include <asm/mipsprom.h>
 
+struct device_node *of_get_compatible_child(const struct device_node *parent,
+					    const char *compatible)
+{
+	struct device_node *child;
+
+	for_each_child_of_node (parent, child) {
+		if (of_device_is_compatible(child, compatible))
+			break;
+	}
+
+	return child;
+}
+
 static int parse_env_part_range(const char *_env, u64 *start, u64 *end)
 {
 	int ret = 0;

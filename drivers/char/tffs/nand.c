@@ -18,7 +18,6 @@
 #include <avm/compat/misc.h>
 #include "local.h"
 #include "nand.h"
-#include "nand_stat.h"
 
 //#define DEBUG_CHAINS
 
@@ -156,8 +155,6 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 		// if the block is unusable, write marker and mark all chains containing entries from
 		// this block as corrupted.
 		if (blk_bad == -EIO) {
-			tffs_update_erase_cnt(blk->blk_addr, ctx->mtd,
-					      TFFS_BLOCK_BAD);
 			mtd_block_markbad(ctx->mtd, blk->blk_addr);
 			handle_corrupted_block(ctx, blk);
 			blk->state = tffs_blk_bad;
@@ -211,8 +208,6 @@ static int read_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, loff
 		// if the block is unusable, write marker and mark all chains containing entries from
 		// this block as corrupted.
 		if (blk_bad == -EIO) {
-			tffs_update_erase_cnt(blk->blk_addr, ctx->mtd,
-					      TFFS_BLOCK_BAD);
 			mtd_block_markbad(ctx->mtd, blk->blk_addr);
 			handle_corrupted_block(ctx, blk);
 			blk->state = tffs_blk_bad;
@@ -585,6 +580,7 @@ static int TFFS3_NAND_Write(struct tffs_module *this, void *handle, const uint8_
 	struct TFFS_NAND_Entry *entry;
 	struct TFFS_NAND_State *state;
 	int result;
+	struct timespec timestamp;
 
 #if 0
 	pr_err("[%s] called\n", __func__);
@@ -642,14 +638,14 @@ static int TFFS3_NAND_Write(struct tffs_module *this, void *handle, const uint8_
 
 	memset(entry, 0x0, sizeof(*entry));
 
+	getnstimeofday(&timestamp);
 	INIT_LIST_HEAD(&(entry->entry_list));
 	INIT_LIST_HEAD(&(entry->blk_entry_list));
 	INIT_LIST_HEAD(&(entry->segment_list));
 	entry->ID	  = state->id;
 	entry->Length	  = data_len;
 	entry->padded_len = padded_entry_len(entry->Length, ctx);
-	/* this timestamp will overflow in 2038 but the tffs header only has space for 32bit timestamps*/
-	entry->timestamp  = (uint32_t)ktime_get_real_seconds();
+	entry->timestamp  = timestamp.tv_sec;
 
 	if (state->curr_entry == NULL) {
 		/* since it is impossible to remove an entry by simply zeroing out its
@@ -1000,7 +996,7 @@ static int TFFS3_NAND_Read(struct tffs_module *this, void *handle, uint8_t *read
 					pr_err("[%s] ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 					       __func__, chain->ID, chain->revision,
 					       chain->complete, chain->corrupt_cnt, chain->prune,
-					       kref_read(&chain->refcnt));
+					       chain->refcnt.refcount.counter);
 				}
 			}
 #endif
@@ -1054,7 +1050,7 @@ static int TFFS3_NAND_Read(struct tffs_module *this, void *handle, uint8_t *read
 				pr_err("[%s] ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       __func__, chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 		free_entry(state->curr_entry);
@@ -1497,7 +1493,6 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
 
 	++(block->erase_cnt);
 	block->blkseq_nr = blkseq_nr;
-	tffs_update_erase_cnt(block->blk_addr, ctx->mtd, block->erase_cnt);
 
 	write_buff = kmalloc(ctx->mtd->writesize, GFP_KERNEL);
 	if (write_buff == NULL) {
@@ -2437,8 +2432,6 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
 		if (result == 0) {
 			list_add_tail(&(nand_blk->blk_list), &(ctx->blk_list));
 		} else {
-			tffs_update_erase_cnt(blk_addr, ctx->mtd,
-					      TFFS_BLOCK_BAD);
 			pr_warn("[TFFS3-NAND] Error scanning block at address 0x%llx\n", blk_addr);
 			kfree(nand_blk);
 		}
@@ -2510,10 +2503,6 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
 				__func__, nand_blk->blkseq_nr, nand_blk->blk_addr,
 				nand_blk->free_start, nand_blk->used_space);
 		}
-
-		// add to stats, since these are the functional blocks
-		tffs_update_erase_cnt(nand_blk->blk_addr, ctx->mtd,
-				      nand_blk->erase_cnt);
 	}
 
 	return result;
@@ -2556,7 +2545,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 				pr_err("[%s] ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       __func__, chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 	}
@@ -2617,7 +2606,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 				pr_err("[%s] ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       __func__, chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 	}
@@ -2634,7 +2623,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 				pr_err("[%s] ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       __func__, chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 	}
@@ -2812,16 +2801,16 @@ int TFFS3_NAND_Configure(struct tffs_module *this, struct mtd_info *mtd)
 
 	result = -EINVAL;
 
-	if (IS_ERR_OR_NULL(mtd)) {
-		pr_err("[TFFS3-NAND] Invalid pointer to mtd: %p\n", mtd);
-		result = -ENODEV;
-		goto err_out;
-	}
-
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
 	if (ctx == NULL) {
 		pr_err("[TFFS3-NAND] Out of memory during configuration\n");
 		result = -ENOMEM;
+		goto err_out;
+	}
+
+	if (IS_ERR_OR_NULL(mtd)) {
+		pr_err("[TFFS3-NAND] Invalid pointer to mtd: %p\n", mtd);
+		result = -ENODEV;
 		goto err_out;
 	}
 

@@ -306,19 +306,17 @@ struct __attribute__ ((packed)) _capi_message {
 		} interoperability_conf;
 			struct __attribute__ ((packed)) _data_b3_req {
 			unsigned int NCCI;
-			unsigned int Data;
+			unsigned char *Data;
 			unsigned short DataLen;
 			unsigned short Handle;
 			unsigned short Flags;
-			unsigned char *Data64;
 		} data_b3_req;
 			struct __attribute__ ((packed)) _data_b3_ind {
 			unsigned int NCCI;
-			unsigned int Data;
+			unsigned char *Data;
 			unsigned short DataLen;
 			unsigned short Handle;
 			unsigned short Flags;
-			unsigned char *Data64;
 		} data_b3_ind;
 			struct __attribute__ ((packed)) _data_b3_conf {
 			unsigned int NCCI;
@@ -510,27 +508,6 @@ struct __attribute__ ((packed)) _capi_message {
 };
 
 #pragma pack()
-
-#define set_data_b3_pointer(dst, src_ptr)                                                \
-	do {                                                                             \
-		if (sizeof(void *) == 4)                                                 \
-			(dst).Data = (unsigned int)(unsigned long)(src_ptr);             \
-		else                                                                     \
-			(dst).Data64 = (src_ptr);                                        \
-	} while (0)
-
-#define get_data_b3_pointer(src) ((sizeof(void *) == 4) ? (void *)(unsigned long)(src).Data : (src).Data64)
-
-#define copy_data_b3_pointer_from_le_aligned(src) ((sizeof(void *) == 4) ? \
-						   (void *)(unsigned long)copy_dword_from_le_aligned(((unsigned char *)&(src).Data)) : \
-						   (void *)(unsigned long)copy_qword_from_le_aligned((unsigned char *)&((src).Data64)))
-#define copy_data_b3_pointer_to_le_aligned(dst, src_ptr) ((sizeof(void *) == 4) ? \
-							 (void *)(unsigned long)copy_dword_to_le_aligned(((unsigned char *)&(dst).Data), (unsigned int)(unsigned long)(src_ptr)) : \
-							 copy_qword_to_le_aligned((unsigned char *)&((dst).Data64), (unsigned long)(src_ptr)))
-
-#define copy_data_b3_pointer_to_le_unaligned(dst, src_ptr) ((sizeof(void *) == 4) ? \
-							   copy_dword_to_le_unaligned(((unsigned char *)&(dst).Data), (unsigned int)(unsigned long)(src_ptr)) : \
-							   copy_qword_to_le_unaligned((unsigned char *)&((dst).Data64), (unsigned long)(src_ptr)))
 
 /**
  */

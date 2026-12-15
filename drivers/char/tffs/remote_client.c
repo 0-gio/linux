@@ -20,7 +20,6 @@
 #include <linux/list.h>
 #include <linux/crc32.h>
 #include <avm/sammel/helpers.h>
-#include <avm/enh/reboot_status.h>
 #include "local.h"
 #include "remote.h"
 
@@ -128,17 +127,17 @@ static int plaintext_to_sha1(uint8_t *plaintext, unsigned int plen, uint8_t *has
 
 static void tffs_dump_block(unsigned char *p, unsigned int len) {
 	int i, ii;
-	pr_debug("[dump] 0x%8p (%u bytes)\n", p, len);
+	printk("[dump] 0x%8p (%u bytes)\n", p, len);
 	for(i = 0 ; i < len ; i += 16, p += 16) {
-		pr_debug("\t0x%8p: ", p);
+		printk("\t0x%8p: ", p);
 		for(ii = 0 ; ii < 16 && (i + ii) < len ; ii++)
-			pr_cont("0x%02x ", p[ii]);
+			printk("0x%02x ", p[ii]);
 		for( ; ii < 16 ; ii++ )
-			pr_cont("     ");
-		pr_cont(" : ");
+			printk("     ");
+		printk(" : ");
 		for(ii = 0 ; ii < 16 && (i + ii) < len ; ii++)
-			pr_cont("%c ", p[ii] > ' ' ? p[ii] : '.');
-		pr_cont("\n");
+			printk("%c ", p[ii] > ' ' ? p[ii] : '.');
+		printk("\n");
 	}
 }
 
@@ -146,7 +145,7 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 	int i;
 #define dump_buffer_block_size 128
 	for(i = 0 ; i < len ; i += dump_buffer_block_size) {
-		pr_debug("%s(%u bytes): 0x%x: % *B\n",
+		printk("%s(%u bytes): 0x%x: % *B\n",
 			text,
 			len,
 			len,
@@ -154,7 +153,7 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 			buffer + i);
 	}
 }
-#endif
+#endif /*--- #if defined(TFFS_DEBUG) ---*/
 
 static void release_connection(struct kref *refcnt)
 {
@@ -724,16 +723,12 @@ static int write_paniclog(struct tffs_remote_ctx *ctx, const uint8_t *data_buf, 
 	snd_msg->src_id			 = ctx->node_id;
 	snd_msg->call.paniclog.buff_addr = dma_addr;
 	snd_msg->call.paniclog.len	 = data_len;
-	snd_msg->call.paniclog.reboot_status = avm_next_reset_status();
 
 	result = avm_event_tffs_call(ctx->node_priv, snd_msg);
 
 	if (result == 0) {
 		conn->seq_nr++;
 	}
-
-	pr_crit("TFFS panic log sent to remote\n");
-
 
 err_out:
 	/* we do not know when the buffer will be read on the other side, so we can not
@@ -1135,7 +1130,7 @@ static int TFFS3_REMOTE_Info(struct tffs_module *this, unsigned int *Fill)
 	return 0;
 }
 
-static void event_established_callback(void *priv, unsigned int param1, unsigned int param2)
+static void event_established_cb(void *priv, unsigned int param1, unsigned int param2)
 {
 	struct tffs_remote_ctx *ctx;
 
@@ -1281,7 +1276,7 @@ static int TFFS3_REMOTE_Setup(struct tffs_module *this)
 	BUG_ON(ctx == NULL);
 
 	ctx->state = tffs_remote_wait_node;
-	result	   = avm_event_node_established(event_established_callback, ctx, 0, 0);
+	result	   = avm_event_node_established(event_established_cb, ctx, 0, 0);
 	if (result != 0) {
 		pr_err("[%s] installing event node callback failed\n", __func__);
 		goto err_out;

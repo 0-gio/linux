@@ -33,16 +33,6 @@ static inline void put_task_stack(struct task_struct *tsk)
 }
 #endif
 
-#ifdef CONFIG_VMAP_STACK
-#define stack_addr_to_pfn(addr) vmalloc_to_pfn(addr)
-#elif defined(CONFIG_X86) || defined(CONFIG_MIPS) /* WTF, no virt_to_pfn */
-#define stack_addr_to_pfn(addr) PFN_DOWN(virt_to_phys(addr))
-#else
-#define stack_addr_to_pfn(addr) virt_to_pfn(addr)
-#endif
-#define stack_addr_valid(addr) pfn_valid(stack_addr_to_pfn(addr))
-
-
 /**
  * @brief check if stackpointer valid and no stack overflow detected
  * return 0 success
@@ -50,17 +40,15 @@ static inline void put_task_stack(struct task_struct *tsk)
  */
 static int check_task_stack_consistence(struct task_struct *task)
 {
-	void *stack_page = task_stack_page(task);
-
-	if (!stack_addr_valid(stack_page)) {
+	if (!virt_addr_valid(task_stack_page(task))) {
 		/*--- invalid stackpointer on task ---*/
 		pr_emerg("FATAL ERROR: task_struct maybe corrupt: invalid stackpointer on %s (%d) (stack=%p) task_struct: %pS(%80ph)\n",
-			 task->comm, task_pid_nr(task), stack_page, task, task);
+			 task->comm, task_pid_nr(task), task_stack_page(task), task, task);
 		return -EFAULT;
 	}
 	if (task != &init_task && task_stack_end_corrupted(task)) {
 		pr_emerg("FATAL ERROR: corrupt stack on %s (%d) (stack=%p)\n",
-			 task->comm, task_pid_nr(task), stack_page);
+			 task->comm, task_pid_nr(task), task_stack_page(task));
 		/* for overflow detection */
 		return -EINVAL;
 	}

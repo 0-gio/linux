@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
-
-#define pr_fmt(fmt) "[fw-info] " fmt
-
 #include <avm/enh/fw_info.h>
-#ifdef CONFIG_AVM_PROM_ENVIRONMENT
 #include <linux/env.h>
-#else
-#define prom_getenv(var) NULL
-#endif
 
 void avm_get_firmware_info(struct avm_firmware_info *fwinfo, unsigned int fwinfo_version)
 {
@@ -34,28 +27,6 @@ void avm_get_firmware_info(struct avm_firmware_info *fwinfo, unsigned int fwinfo
 	strlcpy(fwinfo->bootloader_version, s, sizeof(fwinfo->bootloader_version));
 
 	fwinfo->build = avm_fw_build_info;
-}
-
-__init int avm_fw_info_print_banner(void)
-{
-	const char *version = avm_fw_version();
-
-	if (!version)
-		version = "unknown";
-
-	/*
-	 * Note, Hochsee parses the fw_info string, so any formatting changes
-	 * need be orchestrated.
-	 */
-	if (avm_fw_buildnumber() == NULL)
-		pr_err("Version %s (no buildnumber found)\n", version);
-	else
-		pr_err("Version %s buildnr=%s buildtype=%d%s%s\n",
-			version, avm_fw_buildnumber(),
-			avm_fw_buildtype(),
-			avm_fw_is_internal() ? " internal" : "",
-			avm_fw_is_modified() ? " modified" : "");
-	return 0;
 }
 
 static size_t size_avail(const char *pos, const char *end)

@@ -4,12 +4,16 @@
 
 struct page;
 
-#if IS_ENABLED(CONFIG_AVM_PAGE_TRACE)
+struct _page_extension {
+	unsigned long pc;
+};
+
 unsigned long avm_get_page_current_pc(struct page *page);
+
+#if IS_ENABLED(CONFIG_AVM_SAMMEL)
 void avm_set_page_current_pc(struct page *page, unsigned long pc);
 #else
-static inline unsigned long avm_get_page_current_pc(struct page *page) { return 0; }
-static inline void avm_set_page_current_pc(struct page *page, unsigned long pc) { }
+static void avm_set_page_current_pc(struct page *page, unsigned long pc) { }
 #endif
 
 #endif

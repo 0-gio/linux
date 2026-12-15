@@ -474,6 +474,9 @@ int antfs_inode_init(struct inode **inode_in, enum antfs_inode_init_mode create)
 			} else {
 				/* Don't support symlinks here. */
 				make_bad_inode(inode);
+				/* Shut up unlock_new_inode in iget_failed. */
+				inode->i_state |= I_NEW;
+				err = -EPERM;
 				goto out;
 			}
 		} else if (ni->mrec->flags & MFT_RECORD_IS_DIRECTORY) {

@@ -35,13 +35,9 @@
 #ifndef _LINUX_AVM_PA_INTERN
 #define _LINUX_AVM_PA_INTERN
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
-#include <linux/processor.h> /* spin_until_cond */
-#endif
 #include <net/ip.h>
 #include <net/ipv6.h>
 #include <net/icmp.h>
-#include <net/inet_ecn.h>
 
 #define AVM_PA_AVOID_UNALIGNED    1
 #if AVM_PA_AVOID_UNALIGNED
@@ -155,9 +151,6 @@ union hdrunion {
 };
 
 typedef union hdrunion hdrunion_t;
-
-#define IPV6_VPFL_TC_OFFSET 20
-#define IPV6_VPFL_ECN_MASK (INET_ECN_MASK << IPV6_VPFL_TC_OFFSET)
 
 #define LISP_DATAHDR_SIZE     8
 
@@ -522,15 +515,8 @@ static inline bool avm_pa_session_valid(struct avm_pa_session *session)
 }
 
 enum avm_pa_session_flags {
-   PA_S_CREATING,     /* To serialize creation in face of multiple egress */
-   PA_S_CHANGING,     /* Ditto */
    PA_S_FLUSHED,
    PA_S_IN_HW,
-   PA_S_HW_BOUND,     /* Only if PA_S_IN_HW is set */
-   PA_S_HW_UNBOUND,   /* Only if PA_S_IN_HW is set */
-   PA_S_HW_VOID,      /* Only if PA_S_IN_HW is set */
-   PA_S_HW_REM_ASYNC, /* Only if PA_S_IN_HW is set */
-   PA_S_HW_LOCAL,     /* Only if PA_S_IN_HW is set */
    PA_S_NO_HW,
    PA_S_ROUTED,
    PA_S_REALTIME,
@@ -539,9 +525,6 @@ enum avm_pa_session_flags {
    PA_S_PRIOACK_ACK,
 };
 
-enum pa_egress_flags {
-   PA_EG_GSO_OK,
-};
 
 /* ------------------------------------------------------------------------ */
 
@@ -622,9 +605,6 @@ void avm_pa_sg_exit(void);
 /* ------------------------------------------------------------------------ */
 
 int avm_pa_netdev_init(void);
-
-int __init pa_dev_init(void);
-void __exit pa_dev_exit(void);
 
 /* ------------------------------------------------------------------------ */
 
@@ -799,24 +779,6 @@ struct proc_ops {
  * commit bfc18e389c7a atomics/treewide: Rename __atomic_add_unless() => atomic_fetch_add_unless()
  */
 #define atomic_fetch_add_unless(a,b,c) __atomic_add_unless(a,b,c)
-#endif
-
-#ifndef fallthrough /* Linux << v5.4 */
-#define fallthrough __attribute__((__fallthrough__))
-#endif
-
-
-#ifndef spin_until_cond
-#define spin_until_cond(cond) while(unlikely(!(cond))) { cpu_relax(); }
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
-static inline void skb_gso_reset(struct sk_buff *skb)
-{
-	skb_shinfo(skb)->gso_size = 0;
-	skb_shinfo(skb)->gso_segs = 0;
-	skb_shinfo(skb)->gso_type = 0;
-}
 #endif
 
 #endif /* _LINUX_AVM_PA_INTERN */

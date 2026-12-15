@@ -5,20 +5,8 @@
 
 struct notifier_block;
 
-#define ar7wdt_no_reboot (!ar7wdt_panic_on_timeout)
-
 #if IS_ENABLED(CONFIG_AVM_WATCHDOG)
 extern void AVM_WATCHDOG_emergency_retrigger(void);
-
-/**
- * \brief
- * Ping watchdog timer on the local cpu.
- *
- * Intended to be called in code paths that block softirqs for extended
- * periods, in order to avoid watchdog bites.
- */
-extern void AVM_WATCHDOG_local_trigger(void);
-
 /* An atomic notifier chain, called when the watchdog is about
  * to trigger a reboot */
 extern int AVM_WATCHDOG_register_reboot_notifier(struct notifier_block *nb);
@@ -56,7 +44,7 @@ void AVM_WATCHDOG_local_stop(void);
 
 /**
  */
-extern bool ar7wdt_panic_on_timeout;
+extern int ar7wdt_no_reboot;
 
 #if defined(CONFIG_AVM_FASTIRQ)
 /**
@@ -77,7 +65,7 @@ static inline int AVM_WATCHDOG_Crashlog_read_forbidden(void) { return 0; }
 static inline int AVM_WATCHDOG_register_reboot_notifier(struct notifier_block *nb) { return 0; }
 static inline int AVM_WATCHDOG_unregister_reboot_notifier(struct notifier_block *nb) { return 0; }
 
-#define ar7wdt_panic_on_timeout false
+#define ar7wdt_no_reboot 2
 
 #if defined(CONFIG_AVM_FASTIRQ)
 static inline int register_nmi_notifier(struct notifier_block *nb) { return -ENODEV; }

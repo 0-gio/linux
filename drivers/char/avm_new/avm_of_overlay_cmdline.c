@@ -8,7 +8,6 @@
 #include <linux/memblock.h>
 #include <linux/of.h>
 #include <linux/string.h>
-#include <avm/compat/misc.h>
 #include <avm/sammel/avm_of_overlay_cmdline.h>
 
 #if IS_ENABLED(CONFIG_AVM_OF_OVERLAY_EXPORT)
@@ -120,7 +119,7 @@ static __init int avm_of_overlay_cmdline_apply(void)
 		 * For now we can only cleanup if dtbo export is not enabled.
 		 */
 		if (!IS_ENABLED(CONFIG_AVM_OF_OVERLAY_EXPORT))
-			memblock_phys_free(mem->base, mem->size);
+			memblock_free(mem->base, mem->size);
 	}
 
 	return ret;

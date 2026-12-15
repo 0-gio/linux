@@ -37,13 +37,16 @@ struct _perfcount_options {
 #define PROFILING_TRIGGER_MASK                                                 \
 	((1 << PROFILING_TRIGGER_SHIFT) - 1) /*--- Range: 512 us ---*/
 
-#if defined(CONFIG_AVM_GENERIC_RTE)
-#include <avm/rte/rte.h>
-#else
+#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
 #include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_gic.h>
+#else
+#include <mach/avm_fiq_groups.h>
+#include <mach/avm_fiq_os.h>
+#include <mach/avm_gic_fiq.h>
+#include <mach/avm_gic.h>
 #endif
 
 /**

@@ -5,7 +5,7 @@
 
 #include <linux/vmalloc.h>
 #include <linux/mtd/mtd.h>
-#include <linux/blkdev.h>
+#include <linux/genhd.h>
 #include <linux/zlib.h>
 #include <linux/of.h>
 #include <linux/delay.h>
@@ -16,7 +16,7 @@
 #include <avm/enh/prom_config.h>
 #include "prom_config_internal.h"
 
-#define AVM_PROM_DEVICEWAIT_MS 5000
+#define AVM_PROM_DEVICEWAIT_MS 2000
 
 struct config_data {
 	loff_t offset;

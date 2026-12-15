@@ -157,7 +157,6 @@ struct cake_flow {
 #define CAKE_AVM_ACK_FLOW	1
 #define CAKE_AVM_EVAL_DONE	2
 #define CAKE_AVM_HASH_COLL	4
-#define CAKE_AVM_EVAL_FLUSH	8
 		u8	  flags;
 	} avm;
 }; /* please try to keep this structure <= 64 bytes */
@@ -1371,11 +1370,6 @@ static bool cake_tcph_may_drop(const struct tcphdr *tcph,
 	return true;
 }
 
-static unsigned int cake_is_ack_flow(struct cake_flow *flow, struct cake_sched_data *q)
-{
-	return ((flow->avm.tcp_acks * 100) / flow->avm.tcp_packets) > q->ack_thresh;
-}
-
 static int cake_ack_clfy(struct Qdisc *sch, struct sk_buff *skb,
 						 const struct iphdr *iph, const struct tcphdr *tcph,
 						 struct cake_flow *flow)
@@ -1383,9 +1377,7 @@ static int cake_ack_clfy(struct Qdisc *sch, struct sk_buff *skb,
 	struct cake_sched_data *q = qdisc_priv(sch);
 	struct ipv6hdr *ipv6h;
 	int seglen = 0;
-
-	if (!iph || !tcph)
-		return 0;
+	unsigned int is_ack_flow;
 
 	if (iph->version == 4) {
 		seglen = ntohs(iph->tot_len) -
@@ -1410,6 +1402,9 @@ static int cake_ack_clfy(struct Qdisc *sch, struct sk_buff *skb,
 		cobalt_set_pure_ack_info(skb, 1);
 	}
 
+	if(!q->ack_clfy)
+		return 0;
+
 	if (TC_H_MAJ(skb->priority) != sch->handle
 	    || TC_H_MIN(skb->priority) != q->ack_priomap[CAKE_PRIO_CLASSIFY_IDX]) {
 		return 0;
@@ -1431,31 +1426,27 @@ static int cake_ack_clfy(struct Qdisc *sch, struct sk_buff *skb,
 		return 0;
 	}
 
-	if (flow->avm.flags & CAKE_AVM_EVAL_DONE) {
-		/* JZ-141865 only flush if session exists */
-		if (flow->avm.flags & CAKE_AVM_EVAL_FLUSH && AVM_PKT_INFO(skb)->session_handle) {
+	if (!(flow->avm.flags & CAKE_AVM_EVAL_DONE) && flow->avm.tcp_packets >= q->ack_clfy_pkts) {
+			is_ack_flow = ((flow->avm.tcp_acks * 100) / flow->avm.tcp_packets) > q->ack_thresh;
+			flow->avm.flags |= CAKE_AVM_EVAL_DONE;
+			if (is_ack_flow)
+				flow->avm.flags |= CAKE_AVM_ACK_FLOW;
 			avm_pa_cake_flush_session(skb);
-			flow->avm.flags &= ~CAKE_AVM_EVAL_FLUSH;
-		}
-		skb->priority = TC_H_MAKE(skb->priority,
-					  q->ack_priomap[flow->avm.flags & CAKE_AVM_ACK_FLOW ?
-								 CAKE_PRIO_ACK_IDX :
-								 CAKE_PRIO_DEFAULT_IDX]);
-	} else if (flow->avm.tcp_packets >= q->ack_clfy_pkts) {
-		flow->avm.flags |= CAKE_AVM_EVAL_DONE | CAKE_AVM_EVAL_FLUSH;
-		if (cake_is_ack_flow(flow, q))
-			flow->avm.flags |= CAKE_AVM_ACK_FLOW;
-	} else {
-		/* cake may not be bypassed during evaluation */
+	} else if (flow->avm.flags & CAKE_AVM_EVAL_DONE) {
+		if(flow->avm.flags & CAKE_AVM_ACK_FLOW)
+			skb->priority = TC_H_MAKE(skb->priority, q->ack_priomap[CAKE_PRIO_ACK_IDX]);
+		else
+			skb->priority = TC_H_MAKE(skb->priority, q->ack_priomap[CAKE_PRIO_DEFAULT_IDX]);
+	} else if (! (flow->avm.flags & CAKE_AVM_EVAL_DONE)) {
+		/* set no_hw so avm_pa wont try to offload
+		 *  the session to hw acceleration
+		 */
 		AVM_PKT_INFO(skb)->no_hw = 1;
 	}
-
 	return 0;
 }
 
-static struct sk_buff *cake_ack_filter(struct Qdisc *sch, struct sk_buff *skb,
-				       const struct iphdr *iph,
-				       const struct tcphdr *tcph,
+static struct sk_buff *cake_ack_filter(struct Qdisc *sch,
 				       struct cake_flow *flow)
 {
 	struct cake_sched_data *q = qdisc_priv(sch);
@@ -1463,19 +1454,27 @@ static struct sk_buff *cake_ack_filter(struct Qdisc *sch, struct sk_buff *skb,
 	struct sk_buff *elig_ack = NULL, *elig_ack_prev = NULL;
 	struct sk_buff *skb_check, *skb_prev = NULL;
 	const struct ipv6hdr *ipv6h, *ipv6h_check;
-	unsigned char _tcph_check[64];
-	const struct tcphdr *tcph_check;
-	const struct iphdr *iph_check;
-	struct ipv6hdr _iph_check;
+	unsigned char _tcph[64], _tcph_check[64];
+	const struct tcphdr *tcph, *tcph_check;
+	const struct iphdr *iph, *iph_check;
+	struct ipv6hdr _iph, _iph_check;
+	struct sk_buff *skb;
 	int seglen, num_found = 0;
 	u32 tstamp = 0, tsecr = 0;
 	__be32 elig_flags = 0;
 	int sack_comp;
 
-	if (!tcph)
+	skb = flow->tail;
+	tcph = cake_get_tcphdr(skb, _tcph, sizeof(_tcph));
+	iph = cake_get_iphdr(skb, &_iph);
+	if (!iph || !tcph)
 		return NULL;
 
 	cake_tcph_get_tstamp(tcph, &tstamp, &tsecr);
+	cake_ack_clfy(sch, skb, iph, tcph, flow);
+
+	/* if(net_ratelimit())
+		pr_err("CAKE ACK_FILTER !!!\n"); */
 
 	/* no other possible ACKs to filter */
 	if (flow->head == flow->tail)
@@ -1663,13 +1662,6 @@ static u32 cake_overhead(struct cake_sched_data *q, const struct sk_buff *skb)
 	u32 off = skb_network_offset(skb);
 	u32 len = qdisc_pkt_len(skb);
 	u16 segs = 1;
-
-	/* NOTE we assume that this is always false for ingress
-	 * the vlan tag may or may not be already pushed into skb->data;
-	 * we need to account for it due to raw overhead calculation
-	 */
-	if (skb_vlan_tag_present(skb))
-		len += VLAN_HLEN;
 
 	q->avg_netoff = cake_ewma(q->avg_netoff, off << 16, 8);
 
@@ -1990,7 +1982,7 @@ static u32 cake_classify(struct Qdisc *sch, struct cake_tin_data **t,
 		goto hash;
 
 	*qerr = NET_XMIT_SUCCESS | __NET_XMIT_BYPASS;
-	result = tcf_classify(skb, q->block, filter, &res, false);
+	result = tcf_classify(skb, filter, &res, false);
 
 	if (result >= 0) {
 #ifdef CONFIG_NET_CLS_ACT
@@ -2119,21 +2111,8 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 		get_cobalt_cb(skb)->adjusted_len = cake_overhead(q, skb);
 		flow_queue_add(flow, skb);
 
-		if (q->ack_filter || q->ack_clfy) {
-			const struct tcphdr *tcph;
-			const struct iphdr *iph;
-			unsigned char _tcph[64];
-			struct ipv6hdr _iph;
-			tcph = cake_get_tcphdr(skb, _tcph, sizeof(_tcph));
-			iph = cake_get_iphdr(skb, &_iph);
-			if (q->ack_clfy)
-				cake_ack_clfy(sch, skb, iph, tcph, flow);
-			if (q->ack_filter) {
-				/* ack filter has no effect if traffic bypasses cake */
-				AVM_PKT_INFO(skb)->no_hw = 1;
-				ack = cake_ack_filter(sch, skb, iph, tcph, flow);
-			}
-		}
+		if (q->ack_filter || q->ack_clfy)
+			ack = cake_ack_filter(sch, flow);
 
 		if (ack) {
 			b->ack_drops++;

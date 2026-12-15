@@ -40,8 +40,10 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/random.h>
+#include <linux/of_reserved_mem.h>
 
-
+#define QTI_CMD_AES_CLEAR_KEY		10
+#define QTI_CMD_AES_DERIVE_KEY		9
 #define CLIENT_CMD_CRYPTO_AES_DECRYPT	8
 #define CLIENT_CMD_CRYPTO_AES_ENCRYPT	7
 #define CLIENT_CMD_CRYPTO_AES_64	6
@@ -60,21 +62,28 @@
 #define CLIENT_CMD53_RUN_LOG_BITMASK_TEST	53
 #define CLIENT_CMD18_RUN_FUSE_TEST	18
 #define CLIENT_CMD13_RUN_MISC_TEST	13
+#define CLIENT_CMD121_RUN_KEY_DERIVE_TEST	121
+#define CLIENT_CMD122_CLEAR_KEY		122
+
 #define MAX_INPUT_SIZE			4096
 #define QSEE_64				64
 #define QSEE_32				32
 #define AES_BLOCK_SIZE			16
+#define MAX_CONTEXT_BUFFER_LEN		64
+#define MAX_KEY_HANDLE_SIZE		8
 
 #define MAX_ENCRYPTED_DATA_SIZE  (2072 * sizeof(uint8_t))
 #define MAX_PLAIN_DATA_SIZE	 (2048 * sizeof(uint8_t))
-#define MAX_RSA_PLAIN_DATA_SIZE  (1792 * sizeof(uint8_t))
+#define MAX_RSA_PLAIN_DATA_SIZE  (8192 * sizeof(uint8_t))
 
 #define ENCRYPTED_DATA_HEADER \
 	(MAX_ENCRYPTED_DATA_SIZE - MAX_PLAIN_DATA_SIZE)
 
+#define DEFAULT_POLICY_DESTINATION	0x0
+#define DEFAULT_KEY_TYPE	0x2
 #define KEY_BLOB_SIZE		(56 * sizeof(uint8_t))
 #define KEY_SIZE		(32 * sizeof(uint8_t))
-#define MAX_FUSE_WRITE_VALUE    0xffffffffffffffff
+#define MAX_FUSE_WRITE_VALUE	0xffffffffffffff
 #define RSA_KEY_SIZE_MAX	((528) * sizeof(uint8_t))
 #define RSA_IV_LENGTH		(16 * sizeof(uint8_t))
 #define RSA_HMAC_LENGTH		(32 * sizeof(uint8_t))
@@ -84,141 +93,135 @@
 #define RSA_KEY_MATERIAL_SIZE	((528 + 2 + 5 + 1 + 528 + 2) * sizeof(uint8_t))
 #define MAX_RSA_SIGN_DATA_SIZE	(2048 * sizeof(uint8_t))
 #define RSA_PARAM_LEN		(5 * sizeof(uint8_t))
+#define INVALID_AES_KEY_HANDLE_VAL	117
 
 #define QSEE_LOG_BUF_SIZE		0x1000
+
+#define KEY_HANDLE_OUT_OF_SLOT		0x12C
 
 static int app_state;
 static int app_libs_state;
 struct qseecom_props *props;
 
-enum tz_crypto_service_aes_cmd_t {
-	TZ_CRYPTO_SERVICE_AES_ENC_ID = 0x1,
-	TZ_CRYPTO_SERVICE_AES_DEC_ID = 0x2,
+enum qti_crypto_service_aes_cmd_t {
+	QTI_CRYPTO_SERVICE_AES_ENC_ID = 0x1,
+	QTI_CRYPTO_SERVICE_AES_DEC_ID = 0x2,
 };
 
-enum tz_crypto_service_aes_type_t {
-	TZ_CRYPTO_SERVICE_AES_TYPE_SHK = 1,
-	TZ_CRYPTO_SERVICE_AES_TYPE_PHK,
-	TZ_CRYPTO_SERVICE_AES_TYPE_MAX,
+enum qti_crypto_service_aes_type_t {
+	QTI_CRYPTO_SERVICE_AES_TYPE_SHK = 1,
+	QTI_CRYPTO_SERVICE_AES_TYPE_PHK,
+	QTI_CRYPTO_SERVICE_AES_TYPE_MAX,
 };
 
-enum tz_crypto_service_aes_mode_t {
-	TZ_CRYPTO_SERVICE_AES_MODE_ECB = 0,
-	TZ_CRYPTO_SERVICE_AES_MODE_CBC,
-	TZ_CRYPTO_SERVICE_AES_MODE_MAX,
+enum qti_crypto_service_aes_mode_t {
+	QTI_CRYPTO_SERVICE_AES_MODE_ECB = 0,
+	QTI_CRYPTO_SERVICE_AES_MODE_CBC,
+	QTI_CRYPTO_SERVICE_AES_MODE_MAX,
 };
 
-enum tz_storage_service_cmd_t {
-	TZ_STOR_SVC_GENERATE_KEY = 0x00000001,
-	TZ_STOR_SVC_SEAL_DATA	 = 0x00000002,
-	TZ_STOR_SVC_UNSEAL_DATA	 = 0x00000003,
-	TZ_STOR_SVC_IMPORT_KEY	 = 0x00000004,
+enum qti_storage_service_cmd_t {
+	QTI_STOR_SVC_GENERATE_KEY = 0x00000001,
+	QTI_STOR_SVC_SEAL_DATA	 = 0x00000002,
+	QTI_STOR_SVC_UNSEAL_DATA	 = 0x00000003,
+	QTI_STOR_SVC_IMPORT_KEY	 = 0x00000004,
 };
 
-enum tz_storage_service_rsa_cmd_t {
-	TZ_STOR_SVC_RSA_GENERATE_KEY      = 0x00000001,
-	TZ_STOR_SVC_RSA_EXPORT_PUBLIC_KEY = 0x00000002,
-	TZ_STOR_SVC_RSA_SIGN_DATA         = 0x00000003,
-	TZ_STOR_SVC_RSA_VERIFY_SIGNATURE  = 0x00000004,
-	TZ_STOR_SVC_RSA_IMPORT_KEY        = 0x00000005,
+enum qti_storage_service_rsa_cmd_t {
+	QTI_STOR_SVC_RSA_GENERATE_KEY      = 0x00000001,
+	QTI_STOR_SVC_RSA_EXPORT_PUBLIC_KEY = 0x00000002,
+	QTI_STOR_SVC_RSA_SIGN_DATA         = 0x00000003,
+	QTI_STOR_SVC_RSA_VERIFY_SIGNATURE  = 0x00000004,
+	QTI_STOR_SVC_RSA_IMPORT_KEY        = 0x00000005,
 };
 
-enum tz_storage_service_digest_pad_algo_t {
-	TZ_STOR_SVC_RSA_DIGEST_PAD_NONE             = 0x00000000,
-	TZ_STOR_SVC_RSA_DIGEST_PAD_PKCS115_SHA2_256 = 0x00000001,
-	TZ_STOR_SVC_RSA_DIGEST_PAD_PSS_SHA2_256     = 0x00000002,
+enum qti_storage_service_digest_pad_algo_t {
+	QTI_STOR_SVC_RSA_DIGEST_PAD_NONE             = 0x00000000,
+	QTI_STOR_SVC_RSA_DIGEST_PAD_PKCS115_SHA2_256 = 0x00000001,
+	QTI_STOR_SVC_RSA_DIGEST_PAD_PSS_SHA2_256     = 0x00000002,
 };
 
-struct tz_storage_service_key_blob_32bit_t {
-        uint8_t *key_material;
-        uint32_t key_material_len;
+struct qti_storage_service_operation_policy {
+	uint32_t operations;
+	uint32_t algorithm;
 };
 
-struct tz_storage_service_key_blob_t {
+struct qti_storage_service_hwkey_policy {
+	struct qti_storage_service_operation_policy op_policy;
+	uint32_t kdf_depth;
+	uint32_t permissions;
+	uint32_t key_type;
+	uint32_t destination;
+};
+
+struct qti_storage_service_hwkey_bindings {
+	uint32_t bindings;
+	uint32_t context_len;
+	uint8_t context[MAX_CONTEXT_BUFFER_LEN];
+};
+
+struct qti_storage_service_derive_key_cmd_t {
+	struct qti_storage_service_hwkey_policy policy;
+	struct qti_storage_service_hwkey_bindings hw_key_bindings;
+	uint32_t source;
+	uint64_t mixing_key;
+	uint64_t key;
+};
+struct qti_storage_service_key_blob_t {
 	uint64_t key_material;
 	uint32_t key_material_len;
 };
 
-struct tz_storage_service_import_key_cmd_32bit_t {
-        enum tz_storage_service_cmd_t cmd_id;
-        struct tz_storage_service_key_blob_32bit_t key_blob;
-        uint8_t *input_key;
-        uint32_t input_key_len;
-};
-
-struct tz_storage_service_import_key_cmd_t {
-	enum tz_storage_service_cmd_t cmd_id;
-	struct tz_storage_service_key_blob_t key_blob;
+struct qti_storage_service_import_key_cmd_t {
+	enum qti_storage_service_cmd_t cmd_id;
+	struct qti_storage_service_key_blob_t key_blob;
 	uint64_t input_key;
 	uint32_t input_key_len;
 };
 
-struct tz_storage_service_gen_key_cmd_32bit_t {
-        enum tz_storage_service_cmd_t cmd_id;
-        struct tz_storage_service_key_blob_32bit_t key_blob;
+struct qti_storage_service_gen_key_cmd_t {
+	enum qti_storage_service_cmd_t cmd_id;
+	struct qti_storage_service_key_blob_t key_blob;
 };
 
-struct tz_storage_service_gen_key_cmd_t {
-	enum tz_storage_service_cmd_t cmd_id;
-	struct tz_storage_service_key_blob_t key_blob;
-};
-
-struct tz_storage_service_gen_key_resp_t {
-	enum tz_storage_service_cmd_t cmd_id;
+struct qti_storage_service_gen_key_resp_t {
+	enum qti_storage_service_cmd_t cmd_id;
 	int32_t status;
 	uint32_t key_blob_size;
 };
 
-struct tz_storage_service_seal_data_cmd_32bit_t {
-        enum tz_storage_service_cmd_t cmd_id;
-        struct tz_storage_service_key_blob_32bit_t key_blob;
-        uint8_t *plain_data;
-        uint32_t plain_data_len;
-        uint8_t *output_buffer;
-        uint32_t output_len;
-};
-
-struct tz_storage_service_seal_data_cmd_t {
-	enum tz_storage_service_cmd_t cmd_id;
-	struct tz_storage_service_key_blob_t key_blob;
+struct qti_storage_service_seal_data_cmd_t {
+	enum qti_storage_service_cmd_t cmd_id;
+	struct qti_storage_service_key_blob_t key_blob;
 	uint64_t plain_data;
 	uint32_t plain_data_len;
 	uint64_t output_buffer;
 	uint32_t output_len;
 };
 
-struct tz_storage_service_seal_data_resp_t {
-	enum tz_storage_service_cmd_t cmd_id;
+struct qti_storage_service_seal_data_resp_t {
+	enum qti_storage_service_cmd_t cmd_id;
 	int32_t status;
 	uint32_t sealed_data_len;
 };
 
-struct tz_storage_service_unseal_data_cmd_32bit_t {
-        enum tz_storage_service_cmd_t cmd_id;
-        struct tz_storage_service_key_blob_32bit_t key_blob;
-        uint8_t *sealed_data;
-        uint32_t sealed_dlen;
-        uint8_t *output_buffer;
-        uint32_t output_len;
-};
-
-struct tz_storage_service_unseal_data_cmd_t {
-	enum tz_storage_service_cmd_t cmd_id;
-	struct tz_storage_service_key_blob_t key_blob;
+struct qti_storage_service_unseal_data_cmd_t {
+	enum qti_storage_service_cmd_t cmd_id;
+	struct qti_storage_service_key_blob_t key_blob;
 	uint64_t sealed_data;
 	uint32_t sealed_dlen;
 	uint64_t output_buffer;
 	uint32_t output_len;
 };
 
-struct tz_storage_service_unseal_data_resp_t {
-	enum tz_storage_service_cmd_t cmd_id;
+struct qti_storage_service_unseal_data_resp_t {
+	enum qti_storage_service_cmd_t cmd_id;
 	int32_t status;
 	uint32_t unsealed_data_len;
 };
 
-struct tz_crypto_service_encrypt_data_cmd_t {
-	uint64_t  type;
+struct qti_crypto_service_encrypt_data_cmd_t {
+	uint64_t type;
 	uint64_t mode;
 	uint64_t plain_data;
 	uint64_t plain_data_len;
@@ -228,8 +231,13 @@ struct tz_crypto_service_encrypt_data_cmd_t {
 	uint64_t output_len;
 };
 
-struct tz_crypto_service_decrypt_data_cmd_t {
-	uint64_t  type;
+struct qti_crypto_service_encrypt_data_cmd_t_v2 {
+	uint64_t key_handle;
+	struct qti_crypto_service_encrypt_data_cmd_t v1;
+};
+
+struct qti_crypto_service_decrypt_data_cmd_t {
+	uint64_t type;
 	uint64_t mode;
 	uint64_t encrypted_data;
 	uint64_t encrypted_dlen;
@@ -239,10 +247,15 @@ struct tz_crypto_service_decrypt_data_cmd_t {
 	uint64_t output_len;
 };
 
-struct tz_storage_service_rsa_key_t {
+struct qti_crypto_service_decrypt_data_cmd_t_v2 {
+	uint64_t key_handle;
+	struct qti_crypto_service_decrypt_data_cmd_t v1;
+};
+
+struct qti_storage_service_rsa_key_t {
 	uint32_t magic_num;
 	uint32_t version;
-	enum tz_storage_service_digest_pad_algo_t pad_algo;
+	enum qti_storage_service_digest_pad_algo_t pad_algo;
 	uint8_t modulus[RSA_KEY_SIZE_MAX];
 	uint32_t modulus_len;
 	uint8_t public_exponent[RSA_KEY_SIZE_MAX];
@@ -253,56 +266,33 @@ struct tz_storage_service_rsa_key_t {
 	uint8_t hmac[RSA_HMAC_LENGTH];
 };
 
-struct tz_storage_service_rsa_key_blob_32bit_t {
-        struct tz_storage_service_rsa_key_t *key_material;
-        uint32_t key_material_len;
-};
-
-struct tz_storage_service_rsa_key_blob_t {
+struct qti_storage_service_rsa_key_blob_t {
 	uint64_t key_material;
 	uint32_t key_material_len;
 };
 
-#define RSA_KEY_BLOB_SIZE sizeof(struct tz_storage_service_rsa_key_t)
+#define RSA_KEY_BLOB_SIZE sizeof(struct qti_storage_service_rsa_key_t)
 
-struct tz_storage_service_rsa_keygen_params_t {
+struct qti_storage_service_rsa_keygen_params_t {
 	uint32_t modulus_size;
 	uint64_t public_exponent;
-	enum tz_storage_service_digest_pad_algo_t pad_algo;
+	enum qti_storage_service_digest_pad_algo_t pad_algo;
 };
 
-struct tz_storage_service_rsa_gen_key_cmd_32bit_t {
-        enum tz_storage_service_rsa_cmd_t cmd_id;
-        struct tz_storage_service_rsa_key_blob_32bit_t key_blob;
-        struct tz_storage_service_rsa_keygen_params_t rsa_params;
+struct qti_storage_service_rsa_gen_key_cmd_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
+	struct qti_storage_service_rsa_key_blob_t key_blob;
+	struct qti_storage_service_rsa_keygen_params_t rsa_params;
 };
 
-struct tz_storage_service_rsa_gen_key_cmd_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
-	struct tz_storage_service_rsa_key_blob_t key_blob;
-	struct tz_storage_service_rsa_keygen_params_t rsa_params;
-};
-
-struct tz_storage_service_rsa_gen_key_resp_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
+struct qti_storage_service_rsa_gen_key_resp_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
 	int32_t status;
 	uint32_t key_blob_size;
 };
 
-struct tz_storage_service_rsa_import_key_cmd_32bit_t {
-        enum tz_storage_service_rsa_cmd_t cmd_id;
-        uint8_t modulus[RSA_KEY_SIZE_MAX];
-        uint32_t modulus_len;
-        uint8_t public_exponent[RSA_PUB_EXP_SIZE_MAX];
-        uint32_t public_exponent_len;
-        uint8_t pvt_exponent[RSA_KEY_SIZE_MAX];
-        uint32_t pvt_exponent_len;
-        uint32_t digest_pad_type;
-        struct tz_storage_service_rsa_key_blob_32bit_t key_blob;
-};
-
-struct tz_storage_service_rsa_import_key_cmd_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
+struct qti_storage_service_rsa_import_key_cmd_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
 	uint8_t modulus[RSA_KEY_SIZE_MAX];
 	uint32_t modulus_len;
 	uint8_t public_exponent[RSA_PUB_EXP_SIZE_MAX];
@@ -310,69 +300,41 @@ struct tz_storage_service_rsa_import_key_cmd_t {
 	uint8_t pvt_exponent[RSA_KEY_SIZE_MAX];
 	uint32_t pvt_exponent_len;
 	uint32_t digest_pad_type;
-	struct tz_storage_service_rsa_key_blob_t key_blob;
+	struct qti_storage_service_rsa_key_blob_t key_blob;
 };
 
-struct tz_storage_service_rsa_import_key_resp_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
+struct qti_storage_service_rsa_import_key_resp_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
 	int32_t status;
 };
 
-struct tz_storage_service_rsa_sign_data_cmd_32bit_t {
-        enum tz_storage_service_rsa_cmd_t cmd_id;
-        struct tz_storage_service_rsa_key_blob_32bit_t key_blob;
-        uint8_t *plain_data;
-        uint32_t plain_data_len;
-        uint8_t *output_buffer;
-        uint32_t output_len;
-};
-
-struct tz_storage_service_rsa_sign_data_cmd_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
-	struct tz_storage_service_rsa_key_blob_t key_blob;
+struct qti_storage_service_rsa_sign_data_cmd_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
+	struct qti_storage_service_rsa_key_blob_t key_blob;
 	uint64_t plain_data;
 	uint32_t plain_data_len;
 	uint64_t output_buffer;
 	uint32_t output_len;
 };
 
-struct tz_storage_service_rsa_sign_data_resp_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
+struct qti_storage_service_rsa_sign_data_resp_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
 	uint32_t sealed_data_len;
 	int32_t status;
 };
 
-struct tz_storage_service_rsa_verify_data_cmd_32bit_t {
-        enum tz_storage_service_rsa_cmd_t cmd_id;
-        struct tz_storage_service_rsa_key_blob_32bit_t key_blob;
-        uint8_t *data;
-        uint32_t data_len;
-        uint8_t *signed_data;
-        uint32_t signed_dlen;
-};
-
-struct tz_storage_service_rsa_verify_data_cmd_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
-	struct tz_storage_service_rsa_key_blob_t key_blob;
+struct qti_storage_service_rsa_verify_data_cmd_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
+	struct qti_storage_service_rsa_key_blob_t key_blob;
 	uint64_t data;
 	uint32_t data_len;
 	uint64_t signed_data;
 	uint32_t signed_dlen;
 };
 
-struct tz_storage_service_rsa_verify_data_resp_t {
-	enum tz_storage_service_rsa_cmd_t cmd_id;
+struct qti_storage_service_rsa_verify_data_resp_t {
+	enum qti_storage_service_rsa_cmd_t cmd_id;
 	int32_t status;
-};
-
-struct qsee_32_send_cmd {
-	uint32_t cmd_id;
-	uint32_t data;
-	uint32_t data2;
-	uint32_t len;
-	uint32_t start_pkt;
-	uint32_t end_pkt;
-	uint32_t test_buf_size;
 };
 
 struct qsee_64_send_cmd {
@@ -396,7 +358,7 @@ enum qseecom_qceos_cmd_status {
 	QSEOS_RESULT_FAILURE	= 0xFFFFFFFF
 };
 
-struct tz_storage_service_rsa_message_type {
+struct qti_storage_service_rsa_message_type {
 	uint64_t input;
 	uint64_t input_len;
 	uint64_t label;
@@ -407,38 +369,38 @@ struct tz_storage_service_rsa_message_type {
 	uint64_t hashidx;
 };
 
-struct tz_storage_service_rsa_key_type {
+struct qti_storage_service_rsa_key_type {
 	uint64_t nbits;   //Number of bits in modulus
 	uint64_t n;  // Modulus
 	uint64_t e;  // Public Exponent
 	uint64_t d;  // Private Exponent
 };
 
-struct tz_storage_service_rsa_message_req {
+struct qti_storage_service_rsa_message_req {
 	uint64_t key_req;
 	uint64_t msg_req;
 	uint64_t operation;
 };
 
-struct tz_storage_service_fuse_blow_req {
+struct qti_storage_service_fuse_blow_req {
 	uint64_t addr;
 	uint64_t value;
 	uint64_t is_fec_enable;
 };
 
-enum tz_storage_service_rsa_operation_id {
-	TZ_APP_RSA_ENCRYPTION_ID = 0,
-	TZ_APP_RSA_DECRYPTION_ID
+enum qti_storage_service_rsa_operation_id {
+	QTI_APP_RSA_ENCRYPTION_ID = 0,
+	QTI_APP_RSA_DECRYPTION_ID
 };
 
-enum tz_storage_service_rsa_padding_type {
-	QSEE_RSA_PADDING_TYPE_PKCS = 0,
-	QSEE_RSA_PADDING_TYPE_OAEP,
+enum qti_storage_service_rsa_padding_type {
+	QSEE_RSA_PADDING_TYPE_OAEP = 0,
+	QSEE_RSA_PADDING_TYPE_PKCS,
 	QSEE_RSA_NO_PADDING,
 	QSEE_RSA_PADDING_TYPE_MAX
 };
 
-enum tz_storage_service_qsee_hash_id {
+enum qti_storage_service_qsee_hash_id {
 	QSEE_HASH_IDX_NULL = 1,
 	QSEE_HASH_IDX_SHA1,
 	QSEE_HASH_IDX_SHA256,
@@ -456,6 +418,8 @@ static unsigned long basic_output;
 static size_t enc_len;
 static size_t dec_len;
 static int basic_data_len;
+static int context_data_len;
+static int aes_context_data_len;
 static int mdt_size;
 static int seg_size;
 static int auth_size;
@@ -467,6 +431,9 @@ static uint64_t aes_encrypted_len;
 static uint8_t *aes_unsealed_buf;
 static uint64_t aes_decrypted_len;
 static uint8_t *aes_ivdata;
+static uint8_t aes_context_data[MAX_CONTEXT_BUFFER_LEN];
+static dma_addr_t __aligned(sizeof(dma_addr_t) * 8) aes_source_data;
+static dma_addr_t __aligned(sizeof(dma_addr_t) * 8) aes_bindings_data;
 static uint64_t aes_ivdata_len;
 static uint64_t aes_type;
 static uint64_t aes_mode;
@@ -489,6 +456,10 @@ static uint64_t fuse_addr;
 static uint64_t fuse_value;
 static uint64_t is_fec_enable;
 
+static uint8_t *key_handle;
+dma_addr_t dma_key_handle;
+static uint8_t *aes_key_handle;
+dma_addr_t dma_aes_key_handle;
 
 static struct kobject *sec_kobj;
 static uint8_t *key;
@@ -502,6 +473,9 @@ static size_t unseal_len;
 static uint64_t encrypted_len;
 static uint64_t decrypted_len;
 static uint8_t *ivdata;
+static uint8_t context_data[MAX_CONTEXT_BUFFER_LEN];
+static dma_addr_t __aligned(sizeof(dma_addr_t) * 8) source_data;
+static dma_addr_t __aligned(sizeof(dma_addr_t) * 8) bindings_data;
 static uint64_t type;
 static uint64_t mode;
 static uint64_t ivdata_len;
@@ -520,14 +494,64 @@ static size_t rsa_sign_data_len;
 static uint8_t *rsa_plain_data_buf;
 static size_t rsa_plain_data_len;
 
-struct kobject *tzapp_kobj;
-struct kobject *tzapp_aes_kobj;
-struct kobject *tzapp_rsa_kobj;
-struct kobject *tzapp_fuse_write_kobj;
 
-struct attribute_group tzapp_attr_grp;
+void *buf_rsa_key_blob = NULL;
+void *buf_rsa_import_modulus = NULL;
+void *buf_rsa_import_public_exponent = NULL;
+void *buf_rsa_import_pvt_exponent = NULL;
+void *buf_rsa_sign_data_buf = NULL;
+void *buf_rsa_plain_data_buf = NULL;
 
-static struct tzdbg_log_t *g_qsee_log;
+dma_addr_t dma_rsa_key_blob = 0;
+dma_addr_t dma_rsa_import_modulus = 0;
+dma_addr_t dma_rsa_import_public_exponent = 0;
+dma_addr_t dma_rsa_import_pvt_exponent = 0;
+dma_addr_t dma_rsa_sign_data_buf = 0;
+dma_addr_t dma_rsa_plain_data_buf = 0;
+
+void *buf_key = NULL;
+void *buf_key_blob = NULL;
+void *buf_sealed_buf = NULL;
+void *buf_unsealed_buf = NULL;
+void *buf_iv = NULL;
+
+dma_addr_t dma_key = 0;
+dma_addr_t dma_key_blob = 0;
+dma_addr_t dma_sealed_data = 0;
+dma_addr_t dma_unsealed_data = 0;
+dma_addr_t dma_iv_data = 0;
+
+void *buf_aes_sealed_buf = NULL;
+void *buf_aes_unsealed_buf = NULL;
+void *buf_aes_iv = NULL;
+
+dma_addr_t dma_aes_sealed_buf = 0;
+dma_addr_t dma_aes_unsealed_buf = 0;
+dma_addr_t dma_aes_ivdata = 0;
+
+void *buf_rsa_unsealed_buf = NULL;
+void *buf_rsa_sealed_buf = NULL;
+void *buf_rsa_label = NULL;
+void *buf_rsa_n_key = NULL;
+void *buf_rsa_e_key = NULL;
+void *buf_rsa_d_key = NULL;
+
+dma_addr_t dma_rsa_unsealed_buf = 0;
+dma_addr_t dma_rsa_sealed_buf = 0;
+dma_addr_t dma_rsa_label = 0;
+dma_addr_t dma_rsa_n_key = 0;
+dma_addr_t dma_rsa_e_key = 0;
+dma_addr_t dma_rsa_d_key = 0;
+
+struct kobject *qtiapp_kobj;
+struct attribute_group qtiapp_attr_grp;
+struct kobject *qtiapp_aes_kobj;
+struct kobject *qtiapp_rsa_kobj;
+struct kobject *qtiapp_fuse_write_kobj;
+
+static struct qtidbg_log_t *g_qsee_log;
+
+static struct device *qdev;
 
 /*
  * Array Length is 4096 bytes, since 4MB is the max input size
@@ -535,8 +559,6 @@ static struct tzdbg_log_t *g_qsee_log;
  */
 static uint8_t encrypt_text[MAX_INPUT_SIZE];
 static uint8_t decrypt_text[MAX_INPUT_SIZE];
-
-static struct device *qdev;
 
 #define MUL		0x1
 #define ENC		0x2
@@ -553,19 +575,21 @@ static struct device *qdev;
 #define FUSE_WRITE	0x1000
 
 #define RSA_KEY_ALIGN	8
-enum tz_app_cmd_ids {
-	TZ_APP_BASIC_DATA_TEST_ID = 1,
-	TZ_APP_ENC_TEST_ID,
-	TZ_APP_DEC_TEST_ID,
-	TZ_APP_CRYPTO_TEST_ID,
-	TZ_APP_AUTH_OTP_TEST_ID,
-	TZ_APP_LOG_BITMASK_TEST_ID,
-	TZ_APP_FUSE_TEST_ID,
-	TZ_APP_MISC_TEST_ID,
-	TZ_APP_AES_ENCRYPT_ID,
-	TZ_APP_AES_DECRYPT_ID,
-	TZ_APP_RSA_ENC_DEC_ID,
-	TZ_APP_FUSE_BLOW_ID
+enum qti_app_cmd_ids {
+	QTI_APP_BASIC_DATA_TEST_ID = 1,
+	QTI_APP_ENC_TEST_ID,
+	QTI_APP_DEC_TEST_ID,
+	QTI_APP_CRYPTO_TEST_ID,
+	QTI_APP_AUTH_OTP_TEST_ID,
+	QTI_APP_LOG_BITMASK_TEST_ID,
+	QTI_APP_FUSE_TEST_ID,
+	QTI_APP_MISC_TEST_ID,
+	QTI_APP_AES_ENCRYPT_ID,
+	QTI_APP_AES_DECRYPT_ID,
+	QTI_APP_RSA_ENC_DEC_ID,
+	QTI_APP_FUSE_BLOW_ID,
+	QTI_APP_KEY_DERIVE_TEST,
+	QTI_APP_CLEAR_KEY
 };
 
 static ssize_t show_qsee_app_log_buf(struct device *dev,
@@ -573,6 +597,17 @@ static ssize_t show_qsee_app_log_buf(struct device *dev,
 
 static ssize_t generate_key_blob(struct device *dev,
 				struct device_attribute *attr, char *buf);
+
+static ssize_t show_aes_derive_key(struct device *dev,
+				struct device_attribute *attr, char *buf);
+
+static ssize_t store_aes_derive_key(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
+
+static ssize_t store_aes_clear_key(struct device *dev,
+				struct device_attribute *attr,
+				const char* buf, size_t count);
 
 static ssize_t store_key(struct device *dev, struct device_attribute *attr,
 			const char *buf, size_t count);
@@ -605,6 +640,18 @@ static ssize_t store_aes_type(struct device *dev,
 static ssize_t store_aes_mode(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
+
+static ssize_t store_source_data(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
+
+static ssize_t store_context_data(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
+
+static ssize_t store_bindings_data(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
 
 static ssize_t store_iv_data(struct device *dev,
 				struct device_attribute *attr,
@@ -712,79 +759,102 @@ static ssize_t store_misc_input(struct device *dev,
 static ssize_t show_qsee_app_id(struct device *dev,
 				   struct device_attribute *attr, char *buf);
 
-static ssize_t store_aes_type_tzapp(struct device *dev,
+static ssize_t show_aes_derive_key_qtiapp(struct device *dev,
+				struct device_attribute *attr, char *buf);
+
+static ssize_t store_aes_derive_key_qtiapp(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count);
 
-static ssize_t store_aes_mode_tzapp(struct device *dev,
+static ssize_t store_aes_clear_key_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
 
-static ssize_t store_iv_data_tzapp(struct device *dev,
+static ssize_t store_aes_type_qtiapp(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count);
 
-static ssize_t show_aes_encrypted_data_tzapp(struct device *dev,
-				struct device_attribute *attr, char *buf);
+static ssize_t store_aes_mode_qtiapp(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count);
 
-static ssize_t store_aes_decrypted_data_tzapp(struct device *dev,
+static ssize_t store_source_data_qtiapp(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count);
 
-static ssize_t show_aes_decrypted_data_tzapp(struct device *dev,
+static ssize_t store_context_data_qtiapp(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
+
+static ssize_t store_bindings_data_qtiapp(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
+
+static ssize_t store_iv_data_qtiapp(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
+
+static ssize_t show_aes_encrypted_data_qtiapp(struct device *dev,
 				struct device_attribute *attr, char *buf);
 
-static ssize_t store_aes_encrypted_data_tzapp(struct device *dev,
+static ssize_t store_aes_decrypted_data_qtiapp(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count);
+
+static ssize_t show_aes_decrypted_data_qtiapp(struct device *dev,
+				struct device_attribute *attr, char *buf);
+
+static ssize_t store_aes_encrypted_data_qtiapp(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count);
 
 
-static ssize_t store_decrypted_rsa_data_tzapp(struct device *dev,
+static ssize_t store_decrypted_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t show_encrypted_rsa_data_tzapp(struct device *dev,
+static ssize_t show_encrypted_rsa_data_qtiapp(struct device *dev,
 				struct device_attribute *attr, char *buf);
-static ssize_t store_encrypted_rsa_data_tzapp(struct device *dev,
+static ssize_t store_encrypted_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t show_decrypted_rsa_data_tzapp(struct device *dev,
+static ssize_t show_decrypted_rsa_data_qtiapp(struct device *dev,
 				struct device_attribute *attr, char *buf);
 
-static ssize_t store_label_rsa_data_tzapp(struct device *dev,
+static ssize_t store_label_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_n_key_rsa_data_tzapp(struct device *dev,
+static ssize_t store_n_key_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_e_key_rsa_data_tzapp(struct device *dev,
+static ssize_t store_e_key_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_d_key_rsa_data_tzapp(struct device *dev,
+static ssize_t store_d_key_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_nbits_key_rsa_data_tzapp(struct device *dev,
+static ssize_t store_nbits_key_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_hashidx_rsa_data_tzapp(struct device *dev,
+static ssize_t store_hashidx_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_padding_type_rsa_data_tzapp(struct device *dev,
+static ssize_t store_padding_type_rsa_data_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_addr_fuse_write_tzapp(struct device *dev,
+static ssize_t store_addr_fuse_write_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_value_fuse_write_tzapp(struct device *dev,
+static ssize_t store_value_fuse_write_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_fec_enable_fuse_write_tzapp(struct device *dev,
+static ssize_t store_fec_enable_fuse_write_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
-static ssize_t store_blow_fuse_write_tzapp(struct device *dev,
+static ssize_t store_blow_fuse_write_qtiapp(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count);
 
-/* Tz app device attrs starts here....*/
+/* Qti app device attrs starts here....*/
 
 static DEVICE_ATTR(log_buf, 0644, show_qsee_app_log_buf, NULL);
 static DEVICE_ATTR(load_start, S_IWUSR, NULL, store_load_start);
@@ -798,30 +868,37 @@ static DEVICE_ATTR(fuse, 0644, NULL, store_fuse_input);
 static DEVICE_ATTR(misc, 0644, NULL, store_misc_input);
 static DEVICE_ATTR(qsee_app_id, 0644, show_qsee_app_id, NULL);
 
-static DEVICE_ATTR(encrypt_aes, 0644, show_aes_encrypted_data_tzapp, store_aes_decrypted_data_tzapp);
-static DEVICE_ATTR(decrypt_aes, 0644, show_aes_decrypted_data_tzapp, store_aes_encrypted_data_tzapp);
-static DEVICE_ATTR(ivdata_aes, 0644, NULL, store_iv_data_tzapp);
-static DEVICE_ATTR(type_aes, 0644, NULL, store_aes_type_tzapp);
-static DEVICE_ATTR(mode_aes, 0644, NULL, store_aes_mode_tzapp);
+static DEVICE_ATTR(derive_key_aes, 0644, show_aes_derive_key_qtiapp, store_aes_derive_key_qtiapp);
+static DEVICE_ATTR(clear_key_qtiapp, 0644, NULL, store_aes_clear_key_qtiapp);
+static DEVICE_ATTR(encrypt_aes, 0644, show_aes_encrypted_data_qtiapp, store_aes_decrypted_data_qtiapp);
+static DEVICE_ATTR(decrypt_aes, 0644, show_aes_decrypted_data_qtiapp, store_aes_encrypted_data_qtiapp);
+static DEVICE_ATTR(ivdata_aes, 0644, NULL, store_iv_data_qtiapp);
+static DEVICE_ATTR(type_aes, 0644, NULL, store_aes_type_qtiapp);
+static DEVICE_ATTR(mode_aes, 0644, NULL, store_aes_mode_qtiapp);
+static DEVICE_ATTR(context_data_aes, 0644, NULL, store_context_data_qtiapp);
+static DEVICE_ATTR(source_data_aes, 0644, NULL, store_source_data_qtiapp);
+static DEVICE_ATTR(bindings_data_aes, 0644, NULL, store_bindings_data_qtiapp);
 
-static DEVICE_ATTR(encrypt_rsa, 0644, show_encrypted_rsa_data_tzapp, store_decrypted_rsa_data_tzapp);
-static DEVICE_ATTR(decrypt_rsa, 0644, show_decrypted_rsa_data_tzapp, store_encrypted_rsa_data_tzapp);
-static DEVICE_ATTR(label_rsa, 0644, NULL, store_label_rsa_data_tzapp);
-static DEVICE_ATTR(modulus_key, 0644, NULL, store_n_key_rsa_data_tzapp);
-static DEVICE_ATTR(public_exponent_key, 0644, NULL, store_e_key_rsa_data_tzapp);
-static DEVICE_ATTR(private_exponent_key, 0644, NULL, store_d_key_rsa_data_tzapp);
-static DEVICE_ATTR(nbits_key, 0644, NULL, store_nbits_key_rsa_data_tzapp);
-static DEVICE_ATTR(hashidx, 0644, NULL, store_hashidx_rsa_data_tzapp);
-static DEVICE_ATTR(padding_type, 0644, NULL, store_padding_type_rsa_data_tzapp);
+static DEVICE_ATTR(encrypt_rsa, 0644, show_encrypted_rsa_data_qtiapp, store_decrypted_rsa_data_qtiapp);
+static DEVICE_ATTR(decrypt_rsa, 0644, show_decrypted_rsa_data_qtiapp, store_encrypted_rsa_data_qtiapp);
+static DEVICE_ATTR(label_rsa, 0644, NULL, store_label_rsa_data_qtiapp);
+static DEVICE_ATTR(modulus_key, 0644, NULL, store_n_key_rsa_data_qtiapp);
+static DEVICE_ATTR(public_exponent_key, 0644, NULL, store_e_key_rsa_data_qtiapp);
+static DEVICE_ATTR(private_exponent_key, 0644, NULL, store_d_key_rsa_data_qtiapp);
+static DEVICE_ATTR(nbits_key, 0644, NULL, store_nbits_key_rsa_data_qtiapp);
+static DEVICE_ATTR(hashidx, 0644, NULL, store_hashidx_rsa_data_qtiapp);
+static DEVICE_ATTR(padding_type, 0644, NULL, store_padding_type_rsa_data_qtiapp);
 
-static DEVICE_ATTR(addr, 0644, NULL, store_addr_fuse_write_tzapp);
-static DEVICE_ATTR(value, 0644, NULL, store_value_fuse_write_tzapp);
-static DEVICE_ATTR(fec_enable, 0644, NULL, store_fec_enable_fuse_write_tzapp);
-static DEVICE_ATTR(blow, 0644, NULL, store_blow_fuse_write_tzapp);
+static DEVICE_ATTR(addr, 0644, NULL, store_addr_fuse_write_qtiapp);
+static DEVICE_ATTR(value, 0644, NULL, store_value_fuse_write_qtiapp);
+static DEVICE_ATTR(fec_enable, 0644, NULL, store_fec_enable_fuse_write_qtiapp);
+static DEVICE_ATTR(blow, 0644, NULL, store_blow_fuse_write_qtiapp);
 
 /* Tz app device attrs ends here....*/
 
 static DEVICE_ATTR(generate, 0644, generate_key_blob, NULL);
+static DEVICE_ATTR(derive_aes_key, 0644, show_aes_derive_key, store_aes_derive_key);
+static DEVICE_ATTR(clear_key, 0644, NULL, store_aes_clear_key);
 static DEVICE_ATTR(import, 0644, import_key_blob, store_key);
 static DEVICE_ATTR(key_blob, 0644, NULL, store_key_blob);
 static DEVICE_ATTR(seal, 0644, show_sealed_data, store_unsealed_data);
@@ -829,6 +906,9 @@ static DEVICE_ATTR(unseal, 0644, show_unsealed_data, store_sealed_data);
 static DEVICE_ATTR(aes_encrypt, 0644, show_encrypted_data, store_decrypted_data);
 static DEVICE_ATTR(aes_decrypt, 0644, show_decrypted_data, store_encrypted_data);
 static DEVICE_ATTR(aes_ivdata, 0644, NULL, store_iv_data);
+static DEVICE_ATTR(context_data, 0644, NULL, store_context_data);
+static DEVICE_ATTR(source_data, 0644, NULL, store_source_data);
+static DEVICE_ATTR(bindings_data, 0644, NULL, store_bindings_data);
 static DEVICE_ATTR(aes_type, 0644, NULL, store_aes_type);
 static DEVICE_ATTR(aes_mode, 0644, NULL, store_aes_mode);
 
@@ -846,6 +926,15 @@ static struct attribute *sec_key_attrs[] = {
 	&dev_attr_key_blob.attr,
 	&dev_attr_seal.attr,
 	&dev_attr_unseal.attr,
+	NULL,
+};
+
+static struct attribute *sec_key_aesv2_attrs[] = {
+	&dev_attr_derive_aes_key.attr,
+	&dev_attr_clear_key.attr,
+	&dev_attr_context_data.attr,
+	&dev_attr_source_data.attr,
+	&dev_attr_bindings_data.attr,
 	&dev_attr_aes_encrypt.attr,
 	&dev_attr_aes_decrypt.attr,
 	&dev_attr_aes_ivdata.attr,
@@ -863,7 +952,7 @@ static struct attribute *rsa_sec_key_attrs[] = {
 	NULL,
 };
 
-static struct attribute *tzapp_aes_attrs[] = {
+static struct attribute *qtiapp_aes_attrs[] = {
 	&dev_attr_encrypt_aes.attr,
 	&dev_attr_decrypt_aes.attr,
 	&dev_attr_ivdata_aes.attr,
@@ -872,7 +961,16 @@ static struct attribute *tzapp_aes_attrs[] = {
 	NULL,
 };
 
-static struct attribute *tzapp_fuse_write_attrs[] = {
+static struct attribute *qtiapp_aesv2_attrs[] = {
+	&dev_attr_derive_key_aes.attr,
+	&dev_attr_clear_key_qtiapp.attr,
+	&dev_attr_context_data_aes.attr,
+	&dev_attr_source_data_aes.attr,
+	&dev_attr_bindings_data_aes.attr,
+	NULL,
+};
+
+static struct attribute *qtiapp_fuse_write_attrs[] = {
 	&dev_attr_addr.attr,
 	&dev_attr_value.attr,
 	&dev_attr_fec_enable.attr,
@@ -880,7 +978,7 @@ static struct attribute *tzapp_fuse_write_attrs[] = {
 	NULL,
 };
 
-static struct attribute *tzapp_rsa_attrs[] = {
+static struct attribute *qtiapp_rsa_attrs[] = {
 	&dev_attr_encrypt_rsa.attr,
 	&dev_attr_decrypt_rsa.attr,
 	&dev_attr_label_rsa.attr,
@@ -901,15 +999,22 @@ static struct attribute_group rsa_sec_key_attr_grp = {
 	.attrs = rsa_sec_key_attrs,
 };
 
-static struct attribute_group tzapp_aes_attr_grp = {
-	.attrs = tzapp_aes_attrs,
+static struct attribute_group sec_key_aesv2_attr_grp = {
+	.attrs = sec_key_aesv2_attrs,
 };
 
-static struct attribute_group tzapp_rsa_attr_grp = {
-	.attrs = tzapp_rsa_attrs,
+static struct attribute_group qtiapp_aes_attr_grp = {
+	.attrs = qtiapp_aes_attrs,
 };
-static struct attribute_group tzapp_fuse_write_attr_grp = {
-	.attrs = tzapp_fuse_write_attrs,
+
+static struct attribute_group qtiapp_rsa_attr_grp = {
+	.attrs = qtiapp_rsa_attrs,
+};
+static struct attribute_group qtiapp_fuse_write_attr_grp = {
+	.attrs = qtiapp_fuse_write_attrs,
+};
+static struct attribute_group qtiapp_aesv2_attr_grp = {
+	.attrs = qtiapp_aesv2_attrs,
 };
 
 

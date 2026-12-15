@@ -88,7 +88,7 @@ static int __avm_prom_config_open(enum avm_prom_config_type type,
 static int avm_prom_config_open_procfs(struct inode *inode, struct file *file)
 {
 	enum avm_prom_config_type type =
-		(enum avm_prom_config_type)pde_data(inode);
+		(enum avm_prom_config_type)PDE_DATA(inode);
 
 	return __avm_prom_config_open(type, inode, file);
 }

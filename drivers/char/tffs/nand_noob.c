@@ -21,7 +21,6 @@
 #include <avm/compat/misc.h>
 #include "local.h"
 #include "nand_noob.h"
-#include "nand_stat.h"
 
 #define TFFS_CRC_INIT_VAL -1
 
@@ -168,8 +167,6 @@ static int write_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lo
 		// if the block is unusable, write marker and mark all chains containing entries from
 		// this block as corrupted.
 		if (blk_bad == -EIO) {
-			tffs_update_erase_cnt(blk->blk_addr, ctx->mtd,
-					      TFFS_BLOCK_BAD);
 			mtd_block_markbad(ctx->mtd, blk->blk_addr);
 			handle_corrupted_block(ctx, blk);
 			blk->state = tffs_blk_bad;
@@ -226,8 +223,6 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 		// if the block is unusable, write marker and mark all chains containing entries from
 		// this block as corrupted.
 		if (blk_bad == -EIO) {
-			tffs_update_erase_cnt(blk->blk_addr, ctx->mtd,
-					      TFFS_BLOCK_BAD);
 			mtd_block_markbad(ctx->mtd, blk->blk_addr);
 			handle_corrupted_block(ctx, blk);
 			blk->state = tffs_blk_bad;
@@ -296,8 +291,6 @@ static int read_noob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
 		// if the block is unusable, write marker and mark all chains containing entries from
 		// this block as corrupted.
 		if (blk_bad == -EIO) {
-			tffs_update_erase_cnt(blk->blk_addr, ctx->mtd,
-					      TFFS_BLOCK_BAD);
 			mtd_block_markbad(ctx->mtd, blk->blk_addr);
 			handle_corrupted_block(ctx, blk);
 			blk->state = tffs_blk_bad;
@@ -1486,7 +1479,7 @@ static int TFFS3_NAND_Read(struct tffs_module *this, void *handle, uint8_t *read
 					pr_err("ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 					       chain->ID, chain->revision, chain->complete,
 					       chain->corrupt_cnt, chain->prune,
-					       kref_read(&chain->refcnt));
+					       chain->refcnt.refcount.counter);
 				}
 			}
 #endif
@@ -1541,7 +1534,7 @@ static int TFFS3_NAND_Read(struct tffs_module *this, void *handle, uint8_t *read
 				pr_err("ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 		free_entry(state->curr_entry);
@@ -2014,7 +2007,6 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
 
 	++(block->erase_cnt);
 	block->blkseq_nr = blkseq_nr;
-	tffs_update_erase_cnt(block->blk_addr, ctx->mtd, block->erase_cnt);
 
 	write_buff = kmalloc(ctx->buffer_size, GFP_KERNEL);
 	if (write_buff == NULL) {
@@ -3197,8 +3189,6 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
 		if (result == 0) {
 			list_add_tail(&(nand_blk->blk_list), &(ctx->blk_list));
 		} else {
-			tffs_update_erase_cnt(blk_addr, ctx->mtd,
-					      TFFS_BLOCK_BAD);
 			pr_warn("Error scanning block at address 0x%llx\n", blk_addr);
 			kfree(nand_blk);
 		}
@@ -3269,10 +3259,6 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
 				nand_blk->blkseq_nr, nand_blk->blk_addr, nand_blk->free_start,
 				nand_blk->used_space);
 		}
-
-		// add to stats, since these are the functional blocks
-		tffs_update_erase_cnt(nand_blk->blk_addr, ctx->mtd,
-				      nand_blk->erase_cnt);
 	}
 
 	return result;
@@ -3315,7 +3301,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 				pr_err("ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 	}
@@ -3375,7 +3361,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 				pr_err("ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 	}
@@ -3392,7 +3378,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 				pr_err("ID: 0x%x Revision: 0x%x Complete: 0x%x, CorruptCnt: 0x%x, Prunable: 0x%x, RefCnt: 0x%x\n",
 				       chain->ID, chain->revision, chain->complete,
 				       chain->corrupt_cnt, chain->prune,
-				       kref_read(&chain->refcnt));
+				       chain->refcnt.refcount.counter);
 			}
 		}
 	}
@@ -3617,13 +3603,6 @@ static int TFFS3_NAND_Setup(struct tffs_module *this)
 	}
 
 err_out:
-	if (ctx->flags.got_tffs31_blocks && ctx->flags.got_tffs30_blocks) {
-		pr_warn("!!!WARNING!!!: TFFS is in transient state: Found blocks of version 3.0 and 3.1. You sure this is ok?\n");
-		if (!IS_ENABLED(CONFIG_TFFS_V31_CONVERT)) {
-			pr_warn("TFFS3.0->3.1 conversion is disabled. Will return to TFFS3.0 eventually.\n");
-		}
-	}
-
 	if (result != 0) {
 		pr_info("Initialisation failed!\n");
 
@@ -3633,6 +3612,13 @@ err_out:
 		}
 		if (mtd != NULL && !IS_ERR(mtd)) {
 			__put_mtd_device(mtd);
+		}
+	}
+
+	if (ctx->flags.got_tffs31_blocks && ctx->flags.got_tffs30_blocks) {
+		pr_warn("!!!WARNING!!!: TFFS is in transient state: Found blocks of version 3.0 and 3.1. You sure this is ok?\n");
+		if (!IS_ENABLED(CONFIG_TFFS_V31_CONVERT)) {
+			pr_warn("TFFS3.0->3.1 conversion is disabled. Will return to TFFS3.0 eventually.\n");
 		}
 	}
 
@@ -3650,16 +3636,16 @@ int TFFS3_NAND_Configure(struct tffs_module *this, struct mtd_info *mtd)
 
 	result = -EINVAL;
 
-	if (IS_ERR_OR_NULL(mtd)) {
-		pr_err("Invalid pointer to mtd: %p\n", mtd);
-		result = -ENODEV;
-		goto err_out;
-	}
-
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
 	if (ctx == NULL) {
 		pr_err("Out of memory during configuration\n");
 		result = -ENOMEM;
+		goto err_out;
+	}
+
+	if (IS_ERR_OR_NULL(mtd)) {
+		pr_err("Invalid pointer to mtd: %p\n", mtd);
+		result = -ENODEV;
 		goto err_out;
 	}
 

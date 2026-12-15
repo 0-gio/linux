@@ -193,7 +193,6 @@ static int avm_event_check_source_mask(const char *prefix, char *name,
 }
 
 /**
- * Insert event source into the global avm_event_source[] array.
  */
 static struct _avm_event_source *
 alloc_local_event_source(struct _avm_event_source *new)
@@ -344,7 +343,8 @@ static void dump_pending_events(void)
 
 		if (I) {
 			snprintf(text, sizeof(text),
-				 "user %u \"%s\" pending events:\n", count, open_data->Name);
+				 "user %u \"%s\" pending events:\n", count,
+				 open_data->Name ? open_data->Name : "unknown");
 			i = 0;
 		} else {
 			text[0] = 0;
@@ -400,10 +400,6 @@ static void dump_pending_events(void)
 #define dump_pending_events()
 #endif /*--- #if !defined(CONFIG_NO_PRINTK) ---*/
 /**
- * Register an event.
- *
- * API weirdness alert: a userspace source event requires
- * avm_event_id_user_source_notify bit to be set in .event_mask_registered.
  */
 int avm_event_register(struct _avm_event_open_data *open_data,
 		       struct _avm_event_cmd_param_register *data)
@@ -419,14 +415,8 @@ int avm_event_register(struct _avm_event_open_data *open_data,
 	memcpy(&open_data->event_mask_registered, &data->mask,
 	       sizeof(data->mask));
 	for (id = 0; id < avm_event_last; id++) {
-		if (check_id_mask_with_id(&open_data->event_mask_registered, id)) {
-			/*
-			 * Notify all local source for event.
-			 *
-			 * Note: Remote sources are presented locally as local
-			 * ones (see handle_remote_source_register_request),
-			 * so they are included here!
-			 */
+		if (check_id_mask_with_id(&open_data->event_mask_registered,
+					  id)) {
 			avm_event_source_notify(id);
 		}
 	}
@@ -435,10 +425,7 @@ int avm_event_register(struct _avm_event_open_data *open_data,
 }
 
 /**
- * Process (read) incoming event data in the rx_buffer by calling the sink's
- * .event_received callback.
- *
- * Workerthread, called for kernel sinks when the source is triggered.
+ * workerthread
  */
 static void do_sink_event(struct work_struct *work)
 {
@@ -463,10 +450,7 @@ static void do_sink_event(struct work_struct *work)
 }
 
 /**
- * Event-Senke aus Kernelmode anmelden.
- *
- * This adds the file-context mechanics that userspace gets by opening the
- * device and calls avm_event_register().
+ * Event-Senke aus Kernelmode anmelden
  */
 void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
 			      void (*event_received)(void *context,
@@ -560,10 +544,7 @@ int avm_event_release(struct _avm_event_open_data *open_data,
 }
 
 /**
- * "Trigger" (call) event source notifier for an event, if the sink is
- * interested in; called from sink via avm_event_trigger().
- *
- * The notifier then fills in the event data.
+ * notifier triggern
  */
 int avm_event_local_notifier(struct _avm_event_open_data *open_data,
 			     struct _avm_event_cmd_param_trigger *data)
@@ -581,9 +562,7 @@ int avm_event_local_notifier(struct _avm_event_open_data *open_data,
 }
 
 /**
- * Grab a pointer to the rx buffer for a sink.
- *
- * MBahr: Den ersten Eintrag fuer den man benachrichtigt wurde holen
+ * Den ersten Eintrag fuer den man benachrichtigt wurde holen
  */
 int avm_event_get(struct _avm_event_open_data *open_data,
 		  unsigned char **rx_buffer, unsigned int *rx_buffer_length,
@@ -614,7 +593,7 @@ void avm_event_commit(struct _avm_event_open_data *open_data,
 	DBG_INFO("[%s]: Name=%s\n", __func__, open_data->Name);
 	if (I) { /*--- wenn ein event item vorhanden ---*/
 		/**
-		 * geschuetztes manipulieren der Liste (erstes Element entfernen)
+		 * geschuetztes manipulieren der Liste (erstes Element endfernen)
 		 */
 		spin_lock_irqsave(&avm_event_lock, flags);
 		open_data->item = I->next; /*--- das naechste Element ---*/
@@ -622,15 +601,58 @@ void avm_event_commit(struct _avm_event_open_data *open_data,
 		/*--- avm_event_free_data(I->data); ---*/
 		avm_event_free_item(I);
 	}
+	/**
+	 */
+	{
+		int count = 0;
+		unsigned char iii[64];
+
+		memset(iii, 0, sizeof(iii));
+		I = (struct _avm_event_item *)open_data->item;
+		while (I) {
+			if (I->data) {
+				struct _avm_event_header *event_header;
+
+				event_header = (struct _avm_event_header
+							*)(I->data->data);
+				iii[event_header->id]++;
+			}
+			I = (struct _avm_event_item *)I->next;
+			count++;
+		}
+		DBG_INFO("[%s]: Name=%s\n", __func__, open_data->Name);
+		for (count = 0; count < 64; count++) {
+			if (iii[count]) { /*--- BUG FIX, Events ---*/
+#if 0
+				if (iii[count] > 20) {
+					struct _avm_event_item *II = (struct _avm_event_item *)open_data->item;
+					int i;
+
+					for (i = 0; i < 15; i++) {
+						spin_lock_irqsave(&avm_event_lock, flags);
+						open_data->item = II->next; /*--- das naechste Element ---*/
+						spin_unlock_irqrestore(&avm_event_lock, flags);
+						avm_event_free_item(II);
+					}
+					pr_err("WARNING: id: %d: %d events pending, 15 event dropped\n",
+					       count, iii[count]);
+					iii[count] -= 15;
+				} else {
+#endif
+				DBG_INFO("\tid: %d: %d events\n", count,
+					 iii[count]);
+#if 0
+				}
+#endif
+			}
+		}
+	}
 	open_data->receive_count++;
 }
 
 /**
- * Call notifier for a local event source. It is expected to fill in event
- * data.
- *
- * MBahr: wird NUR im Kontext der sich registrierenden Applikation aufgerufen,
- * somit ist die 'avm_event_sema' gesetzt
+ * wird NUR im Kontext der sich registrierenden Applikation aufgerufen, somit ist die
+ * 'avm_event_sema' gesetzt
  */
 void avm_event_source_notify(enum _avm_event_id id)
 {
@@ -649,7 +671,7 @@ void avm_event_source_notify(enum _avm_event_id id)
 }
 
 /**
- * Register a local event source.
+ * nur lokal registrieren
  */
 void *
 avm_event_local_source_register(char *name, struct _avm_event_id_mask *id_mask,
@@ -697,8 +719,6 @@ int avm_event_local_source_release(void *handle)
 }
 
 /**
- * "Trigger" (fire) an event; called from sink context.
- * Runs the notifier of the event source.  Event source can be local or remote.
  */
 int avm_event_trigger(struct _avm_event_open_data *open_data,
 		      struct _avm_event_cmd_param_trigger *data)
@@ -714,12 +734,7 @@ int avm_event_trigger(struct _avm_event_open_data *open_data,
 }
 
 /**
- * Register a (local) event source, locally and at the remote.
- *
- * @id_mask: Events that the source may generate (?)
- * @notify:  Callback that generates the event data (?)
- *
- * MBahr: lokal und remote registrieren
+ * lokal und remote registrieren
  */
 void *avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask,
 				void (*notify)(void *, enum _avm_event_id),
@@ -754,20 +769,17 @@ EXPORT_SYMBOL(avm_event_source_register);
 void avm_event_source_release(void *handle)
 {
 	struct _avm_event_source *S = (struct _avm_event_source *)handle;
-	int err;
 
 	DBG_INFO("[%s]: handle=%p\n", __func__, handle);
 	if (S == NULL) {
 		DBG_ERR("[%s] %p failed.\n", __func__, S);
 		return;
 	}
-	err = avm_event_remote_source_release(S, &S->event_mask);
-	if (err != -ESHUTDOWN) {
-		DBG_ERR("[%s] %p avm_event_remote_source_release() failed: %d\n",
-			__func__, handle, err);
+	if (avm_event_remote_source_release(S, &S->event_mask)) {
+		DBG_ERR("[%s] %p avm_event_remote_source_release() failed.\n",
+			__func__, handle);
 	}
-	err = avm_event_local_source_release(handle);
-	if (err) {
+	if (avm_event_local_source_release(handle)) {
 		DBG_ERR("[%s] %p avm_event_local_source_release() failed.\n",
 			__func__, handle);
 		return;
@@ -838,13 +850,7 @@ static int check_event_msg(enum _avm_event_id id, unsigned char *data,
 }
 
 /**
- * "Trigger" all local sinks for an event, by calling their .event_received
- * callback (via workqueue, for kernel sinks) and waking the userspace tasks
- * that wait for the event.
- *
- * The sinks are expected to read the event data from the rx_buffer.
- *
- * MBahr: wird von beiden Kontexten aufgerufen
+ * wird von beiden Kontexten aufgerufen
  */
 int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 				   unsigned int data_length, void *data)
@@ -932,14 +938,6 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 }
 
 /**
- * "Trigger" an event by source handle, passing the event data to all sinks,
- * by calling avm_event_source_trigger_one() for local sinks and sending the
- * event data to the remote, so that remote sinks can read it.
- *
- * The event data has been generated beforehand.
- *
- * Typically, this is called from the notifier callback of the event source,
- * after it has generated the event data.
  */
 int avm_event_source_trigger(void *handle, enum _avm_event_id id,
 			     unsigned int data_length, void *data)
@@ -950,9 +948,8 @@ int avm_event_source_trigger(void *handle, enum _avm_event_id id,
 		handle, id, data_length,
 		data); /*--- schicke Event zur anderen CPU ---*/
 	if (result < 0) {
-		if (result != -ESHUTDOWN)
-			DBG_ERR("[%s] propagating event to remote nodes failed! (id=%u): %d\n",
-				__func__, id, result);
+		DBG_ERR("[%s] propagating event to remote nodes failed! (id=%u)\n",
+			__func__, id);
 		result = 0;
 	}
 	return avm_event_local_source_trigger(handle, id, data_length, data) +
@@ -961,9 +958,7 @@ int avm_event_source_trigger(void *handle, enum _avm_event_id id,
 EXPORT_SYMBOL(avm_event_source_trigger);
 
 /**
- * "Trigger" (read) an event for a local sink.
- *
- * MBahr: wird von beiden Kontexten aufgerufen
+ * wird von beiden Kontexten aufgerufen
  */
 int avm_event_source_trigger_one(struct _avm_event_open_data *O,
 				 struct _avm_event_data *D)
@@ -1003,10 +998,7 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O,
 	 */
 	O->queue_count++;
 	if (O->event_received) {
-		/*
-		 * Sink from kernel-context:
-		 * start workqueue, which runs do_sink_event().
-		 */
+		/*--- sink from kernel-context: start workqueue ---*/
 		if (O->pwq_sink_handle) {
 			queue_work(
 				(struct workqueue_struct *)O->pwq_sink_handle,
@@ -1014,7 +1006,6 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O,
 		}
 		return 0;
 	}
-	/* Handle user space sink */
 	DBG_INFO("[%s]: wake up '%s'\n", __func__, O->Name);
 	wake_up(&(O->wait_queue));
 	return 0;
@@ -1178,7 +1169,9 @@ int events_show(struct seq_file *seq, void *data)
 		I = (struct _avm_event_item *)open_data->item;
 		if (I) {
 			i = 0;
-			seq_printf(seq, "user %u \"%s\" pending events:\n", count, open_data->Name);
+			seq_printf(
+				seq, "user %u \"%s\" pending events:\n", count,
+				open_data->Name ? open_data->Name : "unknown");
 		}
 		while (I) {
 			struct _avm_event_header *event_header;

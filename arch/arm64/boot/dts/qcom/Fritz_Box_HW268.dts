@@ -1,22 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
 /dts-v1/;
-/*
- * Copyright (c) 2017, The Linux Foundation. All rights reserved.
- *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted, provided that the above
- * copyright notice and this permission notice appear in all copies.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- */
-#include "qcom-ipq5018.dtsi"
-#include "qcom-ipq5018-avm-common.dtsi"
-#include "../../../../include/linux/avm_hw_config_def.h"
+
+#include "ipq5018.dtsi"
+#include "ipq5018-avm-common.dtsi"
 
 / {
 	model = "AVM FRITZ!Repeater 1200 AX";
@@ -54,6 +41,11 @@
 	chosen {
 		bootargs-prepend = " swiotlb=1 slub_debug=- ";
 		stdout-path = "serial0";
+	};
+
+	avm-module-mem {
+		compatible = "avm,module-mem";
+		whitelist = "";
 	};
 
 	reserved-memory {
@@ -136,7 +128,6 @@
 			num_devices = <0x1>;
 			#address-cells = <1>;
 			#size-cells = <0>;
-
 			ess-switch@0x39c00000 {
 				switch_mac_mode = <0xff>; /* PORT_WRAPPER_MAX (nothing connected) */
 				cmnblk_clk = "internal_96MHz"; /* cmnblk clk*/
@@ -153,7 +144,7 @@
 			};
 		};
 
-		qcom_q6v5_wcss@CD00000 {
+		q6v5_wcss@CD00000 {
 			memory-region = <&q6_mem_regions>;
 		};
 
@@ -296,8 +287,8 @@
 };
 
 &pcie_x1_rp {
-    #address-cells = <5>;
-    #size-cells = <0>;
+	#address-cells = <5>;
+	#size-cells = <0>;
 	mhi_0: qcom,mhi@0 {
 		reg = <0 0 0 0 0 >;
 	};
@@ -311,6 +302,7 @@
 	status = "ok";
 };
 
+/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -318,8 +310,9 @@
 &qgic_msi_1 {
 	status = "ok";
 };
+*/
 
-&qcom_q6v5_wcss {
+&q6v5_wcss {
 	qcom,nosecure;
 	qcom,multipd_arch;
 	memory-region = <&q6_mem_regions>;

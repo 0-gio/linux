@@ -19,7 +19,6 @@
 #include <linux/poll.h>
 #include <linux/device.h>
 
-#include <avm/compat/misc.h>
 #include <avm/event/event.h>
 #include "internal.h"
 #include "remote.h"
@@ -241,11 +240,6 @@ static int avm_event_close(struct inode *inode, struct file *filp)
 }
 
 /**
- *
- * "Trigger" (call) notifier for event sources from user space.
- *
- * Runs only if .event_mask_registered & avm_event_id_user_source_notify is
- * set.
  */
 void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id)
 {

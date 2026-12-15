@@ -4,6 +4,7 @@
 #define _AVM_TZ_H
 
 #include "avm_smc_ids.h"
+#include <linux/types.h>
 
 /*
  * AVM TrustZone feature detection: Use these macros and this function to detect
@@ -27,15 +28,9 @@ static inline bool avm_get_tz_version(char *buffer, size_t size)
 {
 	return false;
 };
-static inline int avm_tz_version_compare(const char *version1,
-						const char *version2)
-{
-	return 0;
-};
 #else
 uint64_t avm_tz_supported_features(void);
 bool avm_get_tz_version(char *buffer, size_t size);
-int avm_tz_version_compare(const char *version1);
 #endif
 
 /*

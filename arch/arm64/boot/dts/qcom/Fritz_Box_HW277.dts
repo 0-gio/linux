@@ -1,22 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
 /dts-v1/;
-/*
- * Copyright (c) 2017, The Linux Foundation. All rights reserved.
- *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted, provided that the above
- * copyright notice and this permission notice appear in all copies.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- */
-#include "qcom-ipq5018.dtsi"
-#include "qcom-ipq5018-avm-common.dtsi"
-#include "../../../../include/linux/avm_hw_config_def.h"
+
+#include "ipq5018.dtsi"
+#include "ipq5018-avm-common.dtsi"
 #include <dt-bindings/pwm/pwm.h>
 
 / {
@@ -55,6 +42,20 @@
 	chosen {
 		bootargs-append = " swiotlb=1";
 		stdout-path = "serial0";
+	};
+
+	dect_gpio: dect-gpio {
+		compatible = "avm,gpio-aggregator";
+		gpios = <&tlmm 40 GPIO_ACTIVE_HIGH>,
+				<&tlmm 12 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "DECT_RST", "DECT_RD";
+	};
+	/* measure clock and fs from tdm-interface (piglet, pcmlink) */
+	tdmclkfs_gpio: tdmclkfs-gpio {
+		compatible = "avm,gpio-aggregator";
+		gpios = <&tlmm 29 GPIO_ACTIVE_HIGH>,
+			<&tlmm 27 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "TDM_FS", "TDM_CLK";
 	};
 
 	reserved-memory {
@@ -198,20 +199,27 @@
 			mdio-bus = <&mdio1>;
 			local-mac-address = [000000000000];
 			phy-mode = "sgmii";
-                };
+		};
 
 		qcom,test@0 {
 			status = "ok";
 		};
 
-		audio_mclk {
-			compatible = "avm,gpio-aggregator";
-			pinctrl-names = "default";
-			pinctrl-0 = <&audio_mclk_pins>;
 
-			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>,
-					<&tlmm 27 GPIO_ACTIVE_HIGH>;
-			gpio-line-names = "rxmclk_disabled", "txmclk_disabled";
+		lpass: lpass@0xA000000 {
+			status = "ok";
+		};
+
+		audio_mclk {
+			status = "ok";
+		};
+
+		pcm_avm: pcm_avm@0xA3C0000 {
+			status = "ok";
+		};
+
+		pcm_lb: pcm_lb@0 {
+			status = "ok";
 		};
 	};
 };
@@ -273,60 +281,27 @@
 		};
 	};
 
-	audio_mclk_pins: audio_mclk_pins {
-		audio_rxmclk {
-			pins = "gpio23";
-			function = "gpio";
-			output-low;
-			drive-strength = <2>;
-			bias-disable;
-		};
-		audio_txmclk {
-			pins = "gpio27";
-			function = "gpio";
-			output-low;
-			drive-strength = <2>;
-			bias-disable;
-		};
-	};
-
 	qspi_nand_pins: qspi_nand_pins {
 		qspi_clock {
-				pins = "gpio9";
-				function = "qspi_clk";
-				drive-strength = <8>;
-				bias-disable;
-			};
+			pins = "gpio9";
+			function = "qspi_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
 		qspi_cs {
-				pins = "gpio8";
-				function = "qspi_cs";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_0 {
-				pins = "gpio7";
-				function = "qspi0";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_1 {
-				pins = "gpio6";
-				function = "qspi1";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_2 {
-				pins = "gpio5";
-				function = "qspi2";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_3 {
-				pins = "gpio4";
-				function = "qspi3";
-				drive-strength = <8>;
-				bias-disable;
-			};
+			pins = "gpio8";
+			function = "qspi_cs";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		qspi_data {
+			pins = "gpio4", "gpio5", "gpio6", "gpio7";
+			function = "qspi_data";
+			drive-strength = <8>;
+			bias-disable;
+		};
 	};
 };
 
@@ -343,430 +318,8 @@
 };
 
 &pcie_x2 {
-	interrupts-extended = <&tlmm 19 GPIO_ACTIVE_HIGH>,
-				<&intc GIC_SPI 51 IRQ_TYPE_NONE>, <&intc GIC_SPI 52 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 448 IRQ_TYPE_NONE>, <&intc GIC_SPI 449 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 450 IRQ_TYPE_NONE>, <&intc GIC_SPI 451 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 452 IRQ_TYPE_NONE>, <&intc GIC_SPI 453 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 454 IRQ_TYPE_NONE>, <&intc GIC_SPI 455 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 456 IRQ_TYPE_NONE>, <&intc GIC_SPI 457 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 458 IRQ_TYPE_NONE>, <&intc GIC_SPI 459 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 460 IRQ_TYPE_NONE>, <&intc GIC_SPI 461 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 462 IRQ_TYPE_NONE>, <&intc GIC_SPI 463 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 464 IRQ_TYPE_NONE>, <&intc GIC_SPI 465 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 466 IRQ_TYPE_NONE>, <&intc GIC_SPI 467 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 468 IRQ_TYPE_NONE>, <&intc GIC_SPI 469 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 470 IRQ_TYPE_NONE>, <&intc GIC_SPI 471 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 472 IRQ_TYPE_NONE>, <&intc GIC_SPI 473 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 474 IRQ_TYPE_NONE>, <&intc GIC_SPI 475 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 476 IRQ_TYPE_NONE>, <&intc GIC_SPI 477 IRQ_TYPE_NONE>,
-				<&intc GIC_SPI 478 IRQ_TYPE_NONE>, <&intc GIC_SPI 479 IRQ_TYPE_NONE>;
-			interrupt-names = "wake_gpio", "global",
-					"msi", "msi_0", "msi_1",
-					"msi_2", "msi_3", "msi_4",
-					"msi_5", "msi_6", "msi_7",
-					"msi_8", "msi_9", "msi_10",
-					"msi_11", "msi_12", "msi_13",
-					"msi_14", "msi_15", "msi_16",
-					"msi_17", "msi_18", "msi_19",
-					"msi_20", "msi_21", "msi_22",
-					"msi_23", "msi_24", "msi_25",
-					"msi_26", "msi_27", "msi_28",
-					"msi_29", "msi_30", "msi_31";
-
 	status = "ok";
 	perst-gpio = <&tlmm 18 GPIO_ACTIVE_LOW>;
-	avm,quirk-slot-remove-on-linkdown;
-};
-
-&pcie_x2_rp {
-	status = "ok";
-	#address-cells = <5>;
-	#size-cells = <0>;
-	aliases {
-		mhi-netdev0 = &mhi_netdev_0;
-	};
-
-	mhi_1: qcom,mhi@1 {
-		reg = <0 0 0 0 0>;
-
-		/* controller specific configuration */
-		qcom,iommu-dma = "disabled";
-
-		/* mhi bus specific settings */
-		mhi,max-channels = <110>;
-		mhi,timeout = <60000>;
-		/* dont enable mhi,ssr-negotiate as it's only needed for 911 */
-
-		/* memory-region = <&mhi_region1>; */
-
-		mhi_channels: mhi_channels {
-			#address-cells = <1>;
-			#size-cells = <0>;
-
-			mhi_chan@0 {
-				reg = <0>;
-				label = "LOOPBACK";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <2>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@1 {
-				reg = <1>;
-				label = "LOOPBACK";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <2>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@2 {
-				reg = <2>;
-				label = "SAHARA";
-				mhi,num-elements = <128>;
-				mhi,event-ring = <1>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x2>;
-			};
-
-			mhi_chan@3 {
-				reg = <3>;
-				label = "SAHARA";
-				mhi,num-elements = <128>;
-				mhi,event-ring = <1>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x2>;
-			};
-
-			mhi_chan@4 {
-				reg = <4>;
-				label = "DIAG";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <1>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@5 {
-				reg = <5>;
-				label = "DIAG";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <3>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@14 {
-				reg = <14>;
-				label = "QMI0";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <1>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@15 {
-				reg = <15>;
-				label = "QMI0";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <2>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@16 {
-				reg = <16>;
-				label = "QMI1";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <3>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@17 {
-				reg = <17>;
-				label = "QMI1";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <3>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@18 {
-				reg = <18>;
-				label = "IP_CTRL";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <1>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@19 {
-				reg = <19>;
-				label = "IP_CTRL";
-				mhi,num-elements = <64>;
-				mhi,event-ring = <1>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-				mhi,auto-queue;
-			};
-
-			mhi_chan@46 {
-				reg = <46>;
-				label = "IP_SW0";
-				mhi,num-elements = <512>;
-				mhi,event-ring = <4>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <1>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@47 {
-				reg = <47>;
-				label = "IP_SW0";
-				mhi,num-elements = <512>;
-				mhi,event-ring = <5>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <4>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@100 {
-				reg = <100>;
-				label = "IP_HW0";
-				mhi,num-elements = <512>;
-				mhi,event-ring = <6>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <1>;
-				mhi,doorbell-mode = <3>;
-				mhi,ee = <0x4>;
-				mhi,db-mode-switch;
-			};
-
-			mhi_chan@101 {
-				reg = <101>;
-				label = "IP_HW0";
-				mhi,num-elements = <512>;
-				mhi,event-ring = <7>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <4>;
-				mhi,doorbell-mode = <3>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@105 {
-				reg = <105>;
-				label = "RMNET_CTL";
-				mhi,num-elements = <128>;
-				mhi,event-ring = <8>;
-				mhi,chan-dir = <1>;
-				mhi,data-type = <1>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-			mhi_chan@106 {
-				reg = <106>;
-				label = "RMNET_CTL";
-				mhi,num-elements = <128>;
-				mhi,event-ring = <9>;
-				mhi,chan-dir = <2>;
-				mhi,data-type = <0>;
-				mhi,doorbell-mode = <2>;
-				mhi,ee = <0x4>;
-			};
-
-		};
-
-		mhi_events: mhi_events {
-			#address-cells = <1>;
-			#size-cells = <0>;
-
-			mhi_event@0 {
-				reg = <0>;
-				mhi,num-elements = <32>;
-				mhi,intmod = <1>;
-				mhi,msi = <1>;
-				mhi,priority = <1>;
-				mhi,brstmode = <2>;
-				mhi,data-type = <1>;
-			};
-
-			mhi_event@1 {
-				mhi,num-elements = <256>;
-				mhi,intmod = <1>;
-				mhi,msi = <2>;
-				mhi,priority = <1>;
-				mhi,brstmode = <2>;
-			};
-
-			mhi_event@2 {
-				mhi,num-elements = <256>;
-				mhi,intmod = <1>;
-				mhi,msi = <3>;
-				mhi,priority = <1>;
-				mhi,brstmode = <2>;
-			};
-
-			mhi_event@3 {
-				mhi,num-elements = <256>;
-				mhi,intmod = <1>;
-				mhi,msi = <4>;
-				mhi,priority = <1>;
-				mhi,brstmode = <2>;
-			};
-
-			mhi_event@4 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <5>;
-				mhi,msi = <5>;
-				mhi,chan = <46>;
-				mhi,priority = <1>;
-				mhi,brstmode = <2>;
-			};
-
-			mhi_event@5 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <5>;
-				mhi,msi = <6>;
-				mhi,chan = <47>;
-				mhi,priority = <1>;
-				mhi,brstmode = <2>;
-				mhi,client-manage;
-			};
-
-
-			mhi_event@6 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <5>;
-				mhi,msi = <5>;
-				mhi,chan = <100>;
-				mhi,priority = <1>;
-				mhi,brstmode = <3>;
-				mhi,hw-ev;
-			};
-
-			mhi_event@7 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <5>;
-				mhi,msi = <6>;
-				mhi,chan = <101>;
-				mhi,priority = <1>;
-				mhi,brstmode = <3>;
-				mhi,client-manage;
-				mhi,hw-ev;
-			};
-
-
-			mhi_event@8 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <1>;
-				mhi,msi = <8>;
-				mhi,chan = <105>;
-				mhi,priority = <0>;
-				mhi,brstmode = <2>;
-				mhi,hw-ev;
-			};
-
-			mhi_event@9 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <0>;
-				mhi,msi = <9>;
-				mhi,chan = <106>;
-				mhi,priority = <0>;
-				mhi,brstmode = <2>;
-				mhi,hw-ev;
-			};
-
-			mhi_event@10 {
-				mhi,num-elements = <0>;
-				mhi,intmod = <0>;
-				mhi,msi = <0>;
-				mhi,chan = <102>;
-				mhi,priority = <1>;
-				mhi,brstmode = <3>;
-				mhi,hw-ev;
-				mhi,client-manage;
-				mhi,offload;
-			};
-
-			mhi_event@11 {
-				mhi,num-elements = <1024>;
-				mhi,intmod = <5>;
-				mhi,msi = <7>;
-				mhi,chan = <103>;
-				mhi,priority = <1>;
-				mhi,brstmode = <2>;
-				mhi,hw-ev;
-			};
-
-			mhi_event@12 {
-				mhi,num-elements = <0>;
-				mhi,intmod = <0>;
-				mhi,msi = <0>;
-				mhi,chan = <107>;
-				mhi,priority = <1>;
-				mhi,brstmode = <3>;
-				mhi,hw-ev;
-				mhi,client-manage;
-				mhi,offload;
-			};
-
-			mhi_event@13 {
-				mhi,num-elements = <0>;
-				mhi,intmod = <0>;
-				mhi,msi = <0>;
-				mhi,chan = <108>;
-				mhi,priority = <1>;
-				mhi,brstmode = <3>;
-				mhi,hw-ev;
-				mhi,client-manage;
-				mhi,offload;
-			};
-		};
-
-		mhi_devices: mhi_devices {
-			#address-cells = <1>;
-			#size-cells = <0>;
-
-			mhi_netdev_0: mhi_rmnet@0 {
-				reg = <0x0>;
-				mhi,chan = "IP_HW0";
-				mhi,interface-name = "rmnet_mhi";
-				mhi,mru = <0x8000>;
-				mhi,chain-skb;
-			};
-
-		};
-	};
 };
 
 &eud {
@@ -795,6 +348,7 @@
 	status = "ok";
 };
 
+/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -802,8 +356,9 @@
 &qgic_msi_1 {
 	status = "ok";
 };
+*/
 
-&qcom_q6v5_wcss {
+&q6v5_wcss {
 	qcom,nosecure;
 	qcom,multipd_arch;
 	memory-region = <&q6_mem_regions>;

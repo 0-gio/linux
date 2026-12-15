@@ -54,7 +54,6 @@ static int clear_local_only_ids(struct _avm_event_id_mask *id_mask)
 }
 
 /**
- * Register a local (!) event source with the remote.
  */
 int avm_event_remote_source_register(struct _avm_event_source *source_handle,
 				     char *name,
@@ -122,13 +121,11 @@ int avm_event_remote_source_trigger(struct _avm_event_source *event_source,
 		return -ENODEV;
 	}
 	ret = node_source_send(node_handle, id, data_length, data);
-	return (ret == 0) ? 1 : ret;
+	return (ret == 0) ? 1 : -ENODEV;
 }
 
 /**
- * Trigger local event source, called on request by remote node.
- *
- * MBahr: empfange notify-trigger: umsetzen auf dieser CPU
+ * empfange notify-trigger: umsetzen auf dieser CPU
  */
 void avm_event_remote_notifier_request(void *node_handle,
 				       enum _avm_event_id id)
@@ -149,8 +146,6 @@ void avm_event_remote_notifier_to_send(void *source_handle,
 }
 
 /**
- * Trigger a remote event source. Called from local sink via avm_event_trigger().
- *
  * Notifier auf anderen CPU triggern
  */
 int avm_event_remote_notifier(struct _avm_event_open_data *open_data,
@@ -170,12 +165,12 @@ int avm_event_remote_notifier(struct _avm_event_open_data *open_data,
 /**
  * erst wenn Remote-Eventschnittstelle running: Callback aufrufen
  */
-int avm_event_node_established(avm_event_established_cb callback,
-			       void *private,
-			       unsigned int param1,
-			       unsigned int param2)
+int avm_event_node_established(
+	void (*event_established_cb)(void *private, unsigned int param1,
+				     unsigned int param2),
+	void *private, unsigned int param1, unsigned int param2)
 {
-	return node_event_established_callback(callback, private,
+	return node_event_established_callback(event_established_cb, private,
 					       param1, param2);
 }
 EXPORT_SYMBOL(avm_event_node_established);

@@ -61,9 +61,7 @@ static int companion_self_panic_notify(struct notifier_block *nb,
 		 */
 		for (i = 0; i < ctx->sync && !gpiod_get_value(ctx->gpio_in); ++i)
 			udelay(1000);
-		if (i == ctx->sync)
-			pr_err("%s: WARNING: Companion SoC could not be reached to sync panic! Going down without regard for its state!\n",
-			       __func__);
+		WARN_ON(i == ctx->sync);
 	}
 
 	return NOTIFY_DONE;
