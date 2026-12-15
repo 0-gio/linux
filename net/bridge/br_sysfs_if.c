@@ -17,6 +17,10 @@
 
 #include "br_private.h"
 
+/* IMPORTANT: new bridge port options must be added with netlink support only
+ *            please do not add new sysfs entries
+ */
+
 struct brport_attribute {
 	struct attribute	attr;
 	ssize_t (*show)(struct net_bridge_port *, char *);
@@ -55,6 +59,7 @@ static BRPORT_ATTR(_name, 0644,					\
 static int store_flag(struct net_bridge_port *p, unsigned long v,
 		      unsigned long mask)
 {
+	struct netlink_ext_ack extack = {0};
 	unsigned long flags = p->flags;
 	int err;
 
@@ -64,9 +69,11 @@ static int store_flag(struct net_bridge_port *p, unsigned long v,
 		flags &= ~mask;
 
 	if (flags != p->flags) {
-		err = br_switchdev_set_port_flag(p, flags, mask);
-		if (err)
+		err = br_switchdev_set_port_flag(p, flags, mask, &extack);
+		if (err) {
+			netdev_err(p->dev, "%s\n", extack._msg);
 			return err;
+		}
 
 		p->flags = flags;
 		br_port_flags_change(p, mask);
@@ -222,30 +229,6 @@ static int store_backup_port(struct net_bridge_port *p, char *buf)
 }
 static BRPORT_ATTR_RAW(backup_port, 0644, show_backup_port, store_backup_port);
 
-static ssize_t show_sub_br_id(struct net_bridge_port *p, char *buf)
-{
-	return snprintf(buf, sizeof(u16), "%d\n", p->sub_br_id);
-}
-
-static BRPORT_ATTR(sub_br_id, 0644,
-		show_sub_br_id, br_port_set_sub_br_id);
-
-static ssize_t show_mac_lrn_limit(struct net_bridge_port *p, char *buf)
-{
-	return snprintf(buf, sizeof(u16), "%d\n", p->mac_lrn_limit);
-}
-
-static BRPORT_ATTR(mac_lrn_limit, 0644,
-			 show_mac_lrn_limit, br_port_set_mac_lrn_limit);
-
-static ssize_t show_mac_lrn_cnt(struct net_bridge_port *p, char *buf)
-{
-	return snprintf(buf, sizeof(u16), "%d\n", p->mac_lrn_cnt);
-}
-
-static BRPORT_ATTR(mac_lrn_cnt, 0444, show_mac_lrn_cnt, NULL);
-
-BRPORT_ATTR_FLAG(upstream_port, BR_UPSTREAM_PORT);
 BRPORT_ATTR_FLAG(hairpin_mode, BR_HAIRPIN_MODE);
 BRPORT_ATTR_FLAG(bpdu_guard, BR_BPDU_GUARD);
 BRPORT_ATTR_FLAG(root_block, BR_ROOT_BLOCK);
@@ -261,13 +244,13 @@ BRPORT_ATTR_FLAG(isolated, BR_ISOLATED);
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 static ssize_t show_multicast_router(struct net_bridge_port *p, char *buf)
 {
-	return sprintf(buf, "%d\n", p->multicast_router);
+	return sprintf(buf, "%d\n", p->multicast_ctx.multicast_router);
 }
 
 static int store_multicast_router(struct net_bridge_port *p,
 				      unsigned long v)
 {
-	return br_multicast_set_port_router(p, v);
+	return br_multicast_set_port_router(&p->multicast_ctx, v);
 }
 static BRPORT_ATTR(multicast_router, 0644, show_multicast_router,
 		   store_multicast_router);
@@ -310,10 +293,6 @@ static const struct brport_attribute *brport_attrs[] = {
 	&brport_attr_neigh_suppress,
 	&brport_attr_isolated,
 	&brport_attr_backup_port,
-	&brport_attr_sub_br_id,
-	&brport_attr_upstream_port,
-	&brport_attr_mac_lrn_limit,
-	&brport_attr_mac_lrn_cnt,
 	NULL
 };
 

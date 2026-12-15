@@ -11,7 +11,7 @@ then
 	echo "asm/inline/volatile keywords."
 	echo
 	echo "INFILE: header file to operate on"
-	echo "OUTFILE: output file which the processed header is writen to"
+	echo "OUTFILE: output file which the processed header is written to"
 
 	exit 1
 fi
@@ -81,19 +81,25 @@ arch/ia64/include/uapi/asm/cmpxchg.h:CONFIG_IA64_DEBUG_CMPXCHG
 arch/m68k/include/uapi/asm/ptrace.h:CONFIG_COLDFIRE
 arch/nios2/include/uapi/asm/swab.h:CONFIG_NIOS2_CI_SWAB_NO
 arch/nios2/include/uapi/asm/swab.h:CONFIG_NIOS2_CI_SWAB_SUPPORT
-arch/sh/include/uapi/asm/ptrace.h:CONFIG_CPU_SH5
-arch/sh/include/uapi/asm/sigcontext.h:CONFIG_CPU_SH5
-arch/sh/include/uapi/asm/stat.h:CONFIG_CPU_SH5
 arch/x86/include/uapi/asm/auxvec.h:CONFIG_IA32_EMULATION
 arch/x86/include/uapi/asm/auxvec.h:CONFIG_X86_64
 arch/x86/include/uapi/asm/mman.h:CONFIG_X86_INTEL_MEMORY_PROTECTION_KEYS
 include/uapi/asm-generic/fcntl.h:CONFIG_64BIT
 include/uapi/linux/atmdev.h:CONFIG_COMPAT
-include/uapi/linux/elfcore.h:CONFIG_BINFMT_ELF_FDPIC
 include/uapi/linux/eventpoll.h:CONFIG_PM_SLEEP
 include/uapi/linux/hw_breakpoint.h:CONFIG_HAVE_MIXED_BREAKPOINTS_REGS
 include/uapi/linux/pktcdvd.h:CONFIG_CDROM_PKTCDVD_WCACHE
-include/uapi/linux/raw.h:CONFIG_MAX_RAW_DEVS
+include/uapi/linux/if_ether.h:CONFIG_INTEL_PP_TUNNEL_SUPPORT
+include/uapi/linux/if_packet.h:CONFIG_TI_AUXDATA_SOCKOPT
+include/uapi/linux/if_packet.h:CONFIG_TI_META_DATA
+include/uapi/linux/in.h:CONFIG_TI_IP_PKTINFO_SOCKOPT
+include/uapi/linux/in.h:CONFIG_TI_META_DATA
+include/uapi/linux/in6.h:CONFIG_TI_IP_PKTINFO_SOCKOPT
+include/uapi/linux/netfilter.h:CONFIG_TI_PACKET_PROCESSOR
+include/uapi/linux/ti_ppm.h:CONFIG_INTEL_PP_TUNNEL_SUPPORT
+include/uapi/linux/ti_pp_path.h:CONFIG_FTRACE
+include/uapi/linux/mmc/mmc.h:CONFIG_ARCH_GEN3
+include/asm-arm/arch-avalanche/.*:CONFIG_.*
 "
 
 for c in $configs

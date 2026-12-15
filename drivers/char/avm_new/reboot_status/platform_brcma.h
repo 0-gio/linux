@@ -48,8 +48,7 @@ static int arch_brcma_die_notifier(struct notifier_block *self,
 #if defined(CONFIG_AVM_FASTIRQ)
 	tsk = current_thread_info_depend_on_context(regs)->task;
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-	this_cpu = atomic_read(&crashed_cpu);
-	this_cpu = (this_cpu != -1) ? this_cpu : 0;
+	this_cpu = get_cpu();
 	cpumask_clear(&cpu_mask);
 	cpumask_set_cpu(this_cpu, &cpu_mask);
 	put_cpu();
