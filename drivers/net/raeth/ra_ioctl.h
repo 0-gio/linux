@@ -69,15 +69,12 @@
 #if defined(CONFIG_RALINK_RT3352) || defined (CONFIG_RALINK_RT5350) || defined (CONFIG_RALINK_MT7628)
 #define REG_ESW_MAX			0x16C
 #elif defined (CONFIG_RALINK_RT6855) || defined(CONFIG_RALINK_RT6855A) || \
-      defined (CONFIG_RALINK_MT7620)
+      defined (CONFIG_RALINK_MT7620) || defined(CONFIG_RALINK_MT7621)
 #define REG_ESW_MAX			0x7FFFF
-#elif defined (CONFIG_RALINK_MT7621) //ASUS
-#define REG_ESW_MAX			0x7FFF
 #else //RT305x, RT3350
 #define REG_ESW_MAX			0xFC
 #endif
 #define REG_HQOS_MAX			0x3FFF
-
 
 typedef struct rt3052_esw_reg {
 	unsigned int off;
@@ -85,19 +82,19 @@ typedef struct rt3052_esw_reg {
 } esw_reg;
 
 typedef struct ralink_mii_ioctl_data {
-	__u32   phy_id;
-	__u32   reg_num;
-	__u32   val_in;
-	__u32   val_out;
-	__u32   port_num;
-	__u32   dev_addr;
-	__u32   reg_addr;
+	__u32  phy_id;
+	__u32  reg_num;
+	__u32  val_in;
+	__u32  val_out;
+	__u32  port_num;
+	__u32  dev_addr;
+	__u32  reg_addr;
 } ra_mii_ioctl_data;
 
 typedef struct rt335x_esw_reg {
 	unsigned int on_off;
 	unsigned int port;
-	unsigned int bw;/*Mbps*/
+	unsigned int bw; /*Mbps*/
 } esw_rate;
 
 

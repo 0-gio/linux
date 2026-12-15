@@ -1,4 +1,4 @@
-/*
+/* Modifications were made by Cisco Systems, Inc. on or before Wed Nov 30 13:28:05 PST 2011
  * RTSP extension for IP connection tracking
  * (C) 2003 by Tom Marshall <tmarshall at real.com>
  *
@@ -54,6 +54,7 @@
 #include <linux/netfilter_mime.h>
 
 #include <linux/ctype.h>
+#define MAX_SIMUL_SETUP 8 /* XXX: use max_outstanding */
 
 #define MAX_PORTS 8
 static int ports[MAX_PORTS];
@@ -116,17 +117,17 @@ EXPORT_SYMBOL_GPL(nf_nat_rtsp_hook);
  */
 static int
 rtsp_parse_message(char* ptcp, uint tcplen, uint* ptcpoff,
-		   uint* phdrsoff, uint* phdrslen,
-		   uint* pcseqoff, uint* pcseqlen,
-		   uint* transoff, uint* translen)
+                   uint* phdrsoff, uint* phdrslen,
+                   uint* pcseqoff, uint* pcseqlen,
+                   uint* transoff, uint* translen)
 {
-	uint	entitylen = 0;
-	uint	lineoff;
-	uint	linelen;
-	
+	uint    entitylen = 0;
+	uint    lineoff;
+	uint    linelen;
+
 	if (!nf_nextline(ptcp, tcplen, ptcpoff, &lineoff, &linelen))
 		return 0;
-	
+
 	*phdrsoff = *ptcpoff;
 	while (nf_mime_nextline(ptcp, tcplen, ptcpoff, &lineoff, &linelen)) {
 		if (linelen == 0) {
@@ -142,13 +143,13 @@ rtsp_parse_message(char* ptcp, uint tcplen, uint* ptcpoff,
 		if (nf_strncasecmp(ptcp+lineoff, "CSeq:", 5) == 0) {
 			*pcseqoff = lineoff;
 			*pcseqlen = linelen;
-		} 
+		}
 
 		if (nf_strncasecmp(ptcp+lineoff, "Transport:", 10) == 0) {
 			*transoff = lineoff;
 			*translen = linelen;
 		}
-		
+
 		if (nf_strncasecmp(ptcp+lineoff, "Content-Length:", 15) == 0) {
 			uint off = lineoff+15;
 			SKIP_WSPACE(ptcp+lineoff, linelen, off);
@@ -156,7 +157,7 @@ rtsp_parse_message(char* ptcp, uint tcplen, uint* ptcpoff,
 		}
 	}
 	*phdrslen = (*ptcpoff) - (*phdrsoff);
-	
+
 	return 1;
 }
 
@@ -176,37 +177,37 @@ rtsp_parse_message(char* ptcp, uint tcplen, uint* ptcpoff,
  */
 static int
 rtsp_parse_transport(char* ptran, uint tranlen,
-		     struct ip_ct_rtsp_expect* prtspexp)
+                     struct ip_ct_rtsp_expect* prtspexp)
 {
-	int  rc = 0;
-	uint off = 0;
-	
+	int     rc = 0;
+	uint    off = 0;
+
 	if (tranlen < 10 || !iseol(ptran[tranlen-1]) ||
 	    nf_strncasecmp(ptran, "Transport:", 10) != 0) {
 		pr_info("sanity check failed\n");
 		return 0;
 	}
-	
+
 	pr_debug("tran='%.*s'\n", (int)tranlen, ptran);
 	off += 10;
 	SKIP_WSPACE(ptran, tranlen, off);
-	
+
 	/* Transport: tran;field;field=val,tran;field;field=val,... */
 	while (off < tranlen) {
 		const char* pparamend;
 		uint        nextparamoff;
-		
+
 		pparamend = memchr(ptran+off, ',', tranlen-off);
 		pparamend = (pparamend == NULL) ? ptran+tranlen : pparamend+1;
 		nextparamoff = pparamend-ptran;
-		
+
 		while (off < nextparamoff) {
 			const char* pfieldend;
 			uint        nextfieldoff;
-			
+
 			pfieldend = memchr(ptran+off, ';', nextparamoff-off);
 			nextfieldoff = (pfieldend == NULL) ? nextparamoff : pfieldend-ptran+1;
-		   
+
 			if (strncmp(ptran+off, "client_port=", 12) == 0) {
 				u_int16_t   port;
 				uint        numlen;
@@ -225,7 +226,7 @@ rtsp_parse_transport(char* ptran, uint tranlen,
 						off += numlen;
 						prtspexp->pbtype = pb_range;
 						prtspexp->hiport = port;
-						
+
 						// If we have a range, assume rtp:
 						// loport must be even, hiport must be loport+1
 						if ((prtspexp->loport & 0x0001) != 0 ||
@@ -245,20 +246,20 @@ rtsp_parse_transport(char* ptran, uint tranlen,
 					rc = 1;
 				}
 			}
-			
+
 			/*
 			 * Note we don't look for the destination parameter here.
 			 * If we are using NAT, the NAT module will handle it.  If not,
 			 * and the client is sending packets elsewhere, the expectation
 			 * will quietly time out.
 			 */
-			
+
 			off = nextfieldoff;
 		}
-		
+
 		off = nextparamoff;
 	}
-	
+
 	return rc;
 }
 
@@ -277,7 +278,7 @@ help_out(struct sk_buff *skb, unsigned char *rb_ptr, unsigned int datalen,
 #endif
 {
 	struct ip_ct_rtsp_expect expinfo;
-	
+
 	int dir = CTINFO2DIR(ctinfo);   /* = IP_CT_DIR_ORIGINAL */
 	//struct  tcphdr* tcph = (void*)iph + iph->ihl * 4;
 	//uint    tcplen = pktlen - iph->ihl * 4;
@@ -295,17 +296,17 @@ help_out(struct sk_buff *skb, unsigned char *rb_ptr, unsigned int datalen,
 	typeof(nf_nat_rtsp_hook) nf_nat_rtsp;
 
 	memset(&expinfo, 0, sizeof(expinfo));
-	
+
 	while (dataoff < datalen) {
-		uint cmdoff = dataoff;
-		uint hdrsoff = 0;
-		uint hdrslen = 0;
-		uint cseqoff = 0;
-		uint cseqlen = 0;
-		uint transoff = 0;
-		uint translen = 0;
-		uint off;
-		
+		uint    cmdoff = dataoff;
+		uint    hdrsoff = 0;
+		uint    hdrslen = 0;
+		uint    cseqoff = 0;
+		uint    cseqlen = 0;
+		uint    transoff = 0;
+		uint    translen = 0;
+		uint    off;
+
 		if (!rtsp_parse_message(pdata, datalen, &dataoff,
 					&hdrsoff, &hdrslen,
 					&cseqoff, &cseqlen,
@@ -320,7 +321,6 @@ help_out(struct sk_buff *skb, unsigned char *rb_ptr, unsigned int datalen,
 
 		if (strncmp(pdata+cmdoff, "SETUP ", 6) != 0)
 			continue;   /* not a SETUP message */
-
 		pr_debug("found a setup message\n");
 
 		off = 0;
@@ -333,7 +333,7 @@ help_out(struct sk_buff *skb, unsigned char *rb_ptr, unsigned int datalen,
 		}
 
 		pr_debug("udp transport found, ports=(%d,%hu,%hu)\n",
-			 (int)expinfo.pbtype, expinfo.loport, expinfo.hiport);
+		       (int)expinfo.pbtype, expinfo.loport, expinfo.hiport);
 
 
 		be_loport = htons(expinfo.loport);
@@ -415,20 +415,19 @@ out1:
 		goto out;
 	}
 out:
-
 	return ret;
 }
 
 
 static inline int
 help_in(struct sk_buff *skb, size_t pktlen,
-	struct nf_conn* ct, enum ip_conntrack_info ctinfo)
+ struct nf_conn* ct, enum ip_conntrack_info ctinfo)
 {
-	return NF_ACCEPT;
+ return NF_ACCEPT;
 }
 
 static int help(struct sk_buff *skb, unsigned int protoff,
-		struct nf_conn *ct, enum ip_conntrack_info ctinfo) 
+		struct nf_conn *ct, enum ip_conntrack_info ctinfo)
 {
 	struct tcphdr _tcph, *th;
 	unsigned int dataoff, datalen;
@@ -436,18 +435,18 @@ static int help(struct sk_buff *skb, unsigned int protoff,
 	int ret = NF_DROP;
 
 	/* Until there's been traffic both ways, don't look in packets. */
-	if (ctinfo != IP_CT_ESTABLISHED && 
+	if (ctinfo != IP_CT_ESTABLISHED &&
 	    ctinfo != IP_CT_ESTABLISHED + IP_CT_IS_REPLY) {
 		pr_debug("conntrackinfo = %u\n", ctinfo);
 		return NF_ACCEPT;
-	} 
+	}
 
 	/* Not whole TCP header? */
-	th = skb_header_pointer(skb, protoff, sizeof(_tcph), &_tcph);
+	th = skb_header_pointer(skb,protoff, sizeof(_tcph), &_tcph);
 
 	if (!th)
 		return NF_ACCEPT;
-   
+
 	/* No data ? */
 	dataoff = protoff + th->doff*4;
 	datalen = skb->len - dataoff;
@@ -524,11 +523,11 @@ init(void)
 		return -EBUSY;
 	}
 
-	rtsp_exp_policy.max_expected = max_outstanding;
-	rtsp_exp_policy.timeout = setup_timeout;
-	
+  rtsp_exp_policy.max_expected = max_outstanding;
+  rtsp_exp_policy.timeout = setup_timeout;
+
 	rtsp_buffer = kmalloc(65536, GFP_KERNEL);
-	if (!rtsp_buffer) 
+	if (!rtsp_buffer)
 		return -ENOMEM;
 
 	/* If no port given, default to standard rtsp port */
@@ -543,6 +542,8 @@ init(void)
 		hlpr->tuple.src.l3num = AF_INET;
 		hlpr->tuple.src.u.tcp.port = htons(ports[i]);
 		hlpr->tuple.dst.protonum = IPPROTO_TCP;
+		//hlpr->mask.src.u.tcp.port = 0xFFFF;
+		//hlpr->mask.dst.protonum = 0xFF;
 		hlpr->expect_policy = &rtsp_exp_policy;
 		hlpr->me = THIS_MODULE;
 		hlpr->help = help;

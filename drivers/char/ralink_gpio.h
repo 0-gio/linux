@@ -34,7 +34,7 @@
 #ifndef __RALINK_GPIO_H__
 #define __RALINK_GPIO_H__
 
-#include <asm/rt2880/rt_mmap.h>
+#include <asm/mach-ralink/rt_mmap.h>
 
 
 #if defined (CONFIG_RALINK_RT3052)
@@ -75,7 +75,6 @@
 #define RALINK_GPIO_DISABLE_INTP	0x09
 #define RALINK_GPIO_REG_IRQ		0x0A
 #define RALINK_GPIO_LED_SET		0x41
-#define RALINK_GPIO_SET_MODE		0x60
 
 #if defined (RALINK_GPIO_HAS_2722)
 
@@ -561,6 +560,9 @@ typedef struct {
 	unsigned int blinks;		//number of blinking cycles
 	unsigned int rests;		//number of break cycles
 	unsigned int times;		//blinking times
+#ifdef CONFIG_LINKSYS_ETH_LED
+	int eth_act;
+#endif
 } ralink_gpio_led_info;
 
 

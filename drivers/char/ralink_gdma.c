@@ -52,7 +52,7 @@
   #include <asm/uaccess.h>
   #include <asm/addrspace.h>
 #endif
-#include <asm/rt2880/surfboardint.h>
+#include <asm/mach-ralink/surfboardint.h>
 
 #include "ralink_gdma.h"
 

@@ -25,10 +25,6 @@
 #include <net/inet_timewait_sock.h>
 #include <uapi/linux/tcp.h>
 
-#ifdef CONFIG_IP_NF_LFP
-#define TCP_LFP			0x12DAE8A
-#endif
-
 static inline struct tcphdr *tcp_hdr(const struct sk_buff *skb)
 {
 	return (struct tcphdr *)skb_transport_header(skb);

@@ -1326,18 +1326,14 @@ static void nand_release_device(struct ra_nand_chip *ra)
  *
  * Get the device and lock it for exclusive access
  */
-static int
+static void
 nand_get_device(struct ra_nand_chip *ra, int new_state)
 {
-	int ret = 0;
 
 #if !defined (__UBOOT__)
-	ret = mutex_lock_interruptible(ra->controller);
+	mutex_lock(ra->controller);
 #endif ///
-	if (!ret) 
-		ra->state = new_state;
-
-	return ret;
+	ra->state = new_state;
 
 }
 
@@ -1596,6 +1592,7 @@ int nand_erase_nand(struct ra_nand_chip *ra, struct erase_info *instr)
 
 #ifdef SKIP_BAD_BLOCK
 		do {
+			int newpage;
 #if defined (CONFIG_SUPPORT_OPENWRT)
 			if (((page << ra->page_shift) >= (int)rootfs_offset) && ((page << ra->page_shift) < (int)rootfs_data_offset))
 			{
@@ -1606,7 +1603,7 @@ int nand_erase_nand(struct ra_nand_chip *ra, struct erase_info *instr)
 				}
 			}
 #endif
-			int newpage = page_remap(ra, page);
+			newpage = page_remap(ra, page);
 
 			if (newpage < 0)
 			{

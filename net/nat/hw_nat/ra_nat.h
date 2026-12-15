@@ -100,11 +100,7 @@ enum DstPort {
 	DP_GMAC2 = 61,
 	DP_PCI = 62,
 	DP_USB = 63,
-#ifdef ASUS_EXT
-	MAX_IF_NUM = 128
-#else
 	MAX_IF_NUM
-#endif
 };
 
 typedef struct {
@@ -228,9 +224,9 @@ typedef struct {
 
 /* choose one of them to keep HNAT related information in somewhere. */
 #if defined (CONFIG_SUPPORT_OPENWRT)
-//#define HNAT_USE_HEADROOM
+#define HNAT_USE_HEADROOM
 //#define HNAT_USE_TAILROOM
-#define HNAT_USE_SKB_CB
+//#define HNAT_USE_SKB_CB
 #else
 //#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,5,0)) && defined (CONFIG_MT7621_ASIC)
 //#define HNAT_USE_TAILROOM

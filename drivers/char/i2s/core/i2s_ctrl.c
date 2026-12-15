@@ -18,7 +18,7 @@
 #include <linux/interrupt.h>
 #include <linux/mm.h>
 #include <linux/mm_types.h>
-#include <asm/rt2880/surfboardint.h>
+#include <asm/mach-ralink/surfboardint.h>
 #include <linux/pci.h>
 #include <linux/delay.h>
 #include "../../ralink_gdma.h"
@@ -462,6 +462,9 @@ int i2s_mem_unmap(i2s_config_type* ptri2s_config)
 	u32 page_size;
 
 	page_size = I2S_PAGE_SIZE;
+
+	if(ptri2s_config->mmap_index == 0)
+		return;
 
 	if(ptri2s_config->pMMAPBufPtr[0])
 	{	

@@ -282,6 +282,8 @@
 
 int sysctl_tcp_fin_timeout __read_mostly = TCP_FIN_TIMEOUT;
 
+int sysctl_tcp_min_tso_segs __read_mostly = 2;
+
 struct percpu_counter tcp_orphan_count;
 EXPORT_SYMBOL_GPL(tcp_orphan_count);
 
@@ -308,13 +310,6 @@ struct tcp_splice_state {
 	size_t len;
 	unsigned int flags;
 };
-
-#ifdef CONFIG_IP_NF_LFP
-extern unsigned int  lfp_ip;
-extern int lfp_add_port(unsigned int port);
-extern int lfp_del_port(unsigned int port);
-extern int lfp_query_port(unsigned int port);
-#endif
 
 /*
  * Pressure flag: try to collapse.
@@ -728,6 +723,12 @@ ssize_t tcp_splice_read(struct socket *sock, loff_t *ppos,
 				ret = -EAGAIN;
 				break;
 			}
+			/* if __tcp_splice_read() got nothing while we have
+			 * an skb in receive queue, we do not want to loop.
+			 * This might happen with URG data.
+			 */
+			if (!skb_queue_empty(&sk->sk_receive_queue))
+				break;
 			sk_wait_data(sk, &timeo);
 			if (signal_pending(current)) {
 				ret = sock_intr_errno(timeo);
@@ -793,14 +794,24 @@ static unsigned int tcp_xmit_size_goal(struct sock *sk, u32 mss_now,
 	xmit_size_goal = mss_now;
 
 	if (large_allowed && sk_can_gso(sk)) {
-		xmit_size_goal = ((sk->sk_gso_max_size - 1) -
-				  inet_csk(sk)->icsk_af_ops->net_header_len -
-				  inet_csk(sk)->icsk_ext_hdr_len -
-				  tp->tcp_header_len);
+		u32 gso_size, hlen;
 
-		/* TSQ : try to have two TSO segments in flight */
-		xmit_size_goal = min_t(u32, xmit_size_goal,
-				       sysctl_tcp_limit_output_bytes >> 1);
+		/* Maybe we should/could use sk->sk_prot->max_header here ? */
+		hlen = inet_csk(sk)->icsk_af_ops->net_header_len +
+		       inet_csk(sk)->icsk_ext_hdr_len +
+		       tp->tcp_header_len;
+
+		/* Goal is to send at least one packet per ms,
+		 * not one big TSO packet every 100 ms.
+		 * This preserves ACK clocking and is consistent
+		 * with tcp_tso_should_defer() heuristic.
+		 */
+		gso_size = sk->sk_pacing_rate / (2 * MSEC_PER_SEC);
+		gso_size = max_t(u32, gso_size,
+				 sysctl_tcp_min_tso_segs * mss_now);
+
+		xmit_size_goal = min_t(u32, gso_size,
+				       sk->sk_gso_max_size - 1 - hlen);
 
 		xmit_size_goal = tcp_bound_to_half_wnd(tp, xmit_size_goal);
 
@@ -996,7 +1007,8 @@ void tcp_free_fastopen_req(struct tcp_sock *tp)
 	}
 }
 
-static int tcp_sendmsg_fastopen(struct sock *sk, struct msghdr *msg, int *size)
+static int tcp_sendmsg_fastopen(struct sock *sk, struct msghdr *msg,
+				int *copied, size_t size)
 {
 	struct tcp_sock *tp = tcp_sk(sk);
 	int err, flags;
@@ -1011,11 +1023,12 @@ static int tcp_sendmsg_fastopen(struct sock *sk, struct msghdr *msg, int *size)
 	if (unlikely(tp->fastopen_req == NULL))
 		return -ENOBUFS;
 	tp->fastopen_req->data = msg;
+	tp->fastopen_req->size = size;
 
 	flags = (msg->msg_flags & MSG_DONTWAIT) ? O_NONBLOCK : 0;
 	err = __inet_stream_connect(sk->sk_socket, msg->msg_name,
 				    msg->msg_namelen, flags);
-	*size = tp->fastopen_req->copied;
+	*copied = tp->fastopen_req->copied;
 	tcp_free_fastopen_req(tp);
 	return err;
 }
@@ -1035,7 +1048,7 @@ int tcp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 
 	flags = msg->msg_flags;
 	if (flags & MSG_FASTOPEN) {
-		err = tcp_sendmsg_fastopen(sk, msg, &copied_syn);
+		err = tcp_sendmsg_fastopen(sk, msg, &copied_syn, size);
 		if (err == -EINPROGRESS && copied_syn > 0)
 			goto out;
 		else if (err)
@@ -1058,7 +1071,7 @@ int tcp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 	if (unlikely(tp->repair)) {
 		if (tp->repair_queue == TCP_RECV_QUEUE) {
 			copied = tcp_send_rcvq(sk, msg, size);
-			goto out;
+			goto out_nopush;
 		}
 
 		err = -EINVAL;
@@ -1231,6 +1244,7 @@ wait_for_memory:
 out:
 	if (copied)
 		tcp_push(sk, flags, mss_now, tp->nonagle);
+out_nopush:
 	release_sock(sk);
 	return copied + copied_syn;
 
@@ -1610,7 +1624,7 @@ int tcp_recvmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 		if (skb)
 			available = TCP_SKB_CB(skb)->seq + skb->len - (*seq);
 #if defined (CONFIG_SPLICE_NET_SUPPORT)
-		if (msg->msg_flags & MSG_KERNSPACE) {
+		if (flags & MSG_NETSPLICE) {
 			if ((available >= target) &&
 			   (len > sysctl_tcp_dma_copybreak) && !(flags & MSG_PEEK) &&
 			   !sysctl_tcp_low_latency &&
@@ -1693,7 +1707,7 @@ int tcp_recvmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 
 			if (sk->sk_err) {
 #if defined (CONFIG_SPLICE_NET_SUPPORT)
-				if ((msg->msg_flags & MSG_KERNSPACE) &&
+				if ((flags & MSG_NETSPLICE) &&
 					ECONNRESET == sk->sk_err )
 					printk("connection reset by peer.\n");
 #endif
@@ -1882,7 +1896,7 @@ do_prequeue:
 #endif
 			{
 #if defined (CONFIG_SPLICE_NET_SUPPORT)
-				if (msg->msg_flags & MSG_KERNSPACE)
+				if (flags & MSG_NETSPLICE)
 					err = skb_copy_datagram_iovec_kernel(skb, offset, msg->msg_iov, used);
 				else
 #endif
@@ -1954,7 +1968,7 @@ skip_copy:
 
 	if (tp->ucopy.pinned_list) {
 #if defined (CONFIG_SPLICE_NET_SUPPORT)
-		if (msg->msg_flags & MSG_KERNSPACE)
+		if (flags & MSG_NETSPLICE)
 			dma_unpin_kernel_iovec_pages(tp->ucopy.pinned_list);
 		else
 #endif
@@ -2099,10 +2113,6 @@ void tcp_close(struct sock *sk, long timeout)
 	struct sk_buff *skb;
 	int data_was_unread = 0;
 	int state;
-#ifdef CONFIG_IP_NF_LFP
-	struct inet_sock *inet = inet_sk(sk);
-	unsigned int port = 0;
-#endif
 
 	lock_sock(sk);
 	sk->sk_shutdown = SHUTDOWN_MASK;
@@ -2251,18 +2261,6 @@ adjudge_to_death:
 		}
 	}
 
-#ifdef CONFIG_IP_NF_LFP
-	if (lfp_ip) {
-		if (inet->inet_saddr == lfp_ip)
-			port = ntohs(inet->inet_sport);
-		else if (inet->inet_daddr == lfp_ip)
-			port = ntohs(inet->inet_dport);
-
-		if (port)
-			lfp_del_port(port);
-	}
-#endif
-
 	if (sk->sk_state == TCP_CLOSE) {
 		struct request_sock *req = tcp_sk(sk)->fastopen_rsk;
 		/* We could get here with a non-NULL req if the socket is
@@ -2346,9 +2344,15 @@ int tcp_disconnect(struct sock *sk, int flags)
 	tcp_set_ca_state(sk, TCP_CA_Open);
 	tcp_clear_retrans(tp);
 	inet_csk_delack_init(sk);
+	/* Initialize rcv_mss to TCP_MIN_MSS to avoid division by 0
+	 * issue in __tcp_select_window()
+	 */
+	icsk->icsk_ack.rcv_mss = TCP_MIN_MSS;
 	tcp_init_send_head(sk);
 	memset(&tp->rx_opt, 0, sizeof(tp->rx_opt));
 	__sk_dst_reset(sk);
+	dst_release(sk->sk_rx_dst);
+	sk->sk_rx_dst = NULL;
 
 	WARN_ON(inet->inet_num && !icsk->icsk_bind_hash);
 
@@ -2425,12 +2429,10 @@ static int tcp_repair_options_est(struct tcp_sock *tp,
 static int do_tcp_setsockopt(struct sock *sk, int level,
 		int optname, char __user *optval, unsigned int optlen)
 {
-	struct inet_sock *inet = inet_sk(sk);
 	struct tcp_sock *tp = tcp_sk(sk);
 	struct inet_connection_sock *icsk = inet_csk(sk);
 	int val;
 	int err = 0;
-	unsigned int port = 0;
 
 	/* These are data/string values, all the others are ints */
 	switch (optname) {
@@ -2503,10 +2505,11 @@ static int do_tcp_setsockopt(struct sock *sk, int level,
 	case TCP_THIN_DUPACK:
 		if (val < 0 || val > 1)
 			err = -EINVAL;
-		else
+		else {
 			tp->thin_dupack = val;
 			if (tp->thin_dupack)
 				tcp_disable_early_retrans(tp);
+		}
 		break;
 
 	case TCP_REPAIR:
@@ -2687,25 +2690,6 @@ static int do_tcp_setsockopt(struct sock *sk, int level,
 		else
 			tp->tsoffset = val - tcp_time_stamp;
 		break;
-#ifdef CONFIG_IP_NF_LFP
-	case TCP_LFP:
-		if (!lfp_ip)
-			break;
-
-		if (lfp_ip == inet->inet_saddr)
-			port = ntohs(inet->inet_sport);
-		else if (lfp_ip == inet->inet_daddr)
-			port = ntohs(inet->inet_dport);
-
-		if (!port)
-			break;
-
-		if (val)
-			lfp_add_port(port);
-		else
-			lfp_del_port(port);
-		break;
-#endif
 	default:
 		err = -ENOPROTOOPT;
 		break;
@@ -2812,10 +2796,6 @@ static int do_tcp_getsockopt(struct sock *sk, int level,
 {
 	struct inet_connection_sock *icsk = inet_csk(sk);
 	struct tcp_sock *tp = tcp_sk(sk);
-#ifdef CONFIG_IP_NF_LFP
-	struct inet_sock *inet = inet_sk(sk);
-	unsigned int port = 0;
-#endif
 	int val, len;
 
 	if (get_user(len, optlen))
@@ -2926,16 +2906,6 @@ static int do_tcp_getsockopt(struct sock *sk, int level,
 	case TCP_TIMESTAMP:
 		val = tcp_time_stamp + tp->tsoffset;
 		break;
-#ifdef CONFIG_IP_NF_LFP
-	case TCP_LFP:
-		val = 0;
-		if (lfp_ip == inet->inet_saddr)
-			port = ntohs(inet->inet_sport);
-		else if (lfp_ip == inet->inet_daddr)
-			port = ntohs(inet->inet_dport);
-		if (port && lfp_query_port(port) == 1)
-			val = 1;
-#endif
 	default:
 		return -ENOPROTOOPT;
 	}
@@ -2975,6 +2945,7 @@ struct sk_buff *tcp_tso_segment(struct sk_buff *skb,
 	netdev_features_t features)
 {
 	struct sk_buff *segs = ERR_PTR(-EINVAL);
+	unsigned int sum_truesize = 0;
 	struct tcphdr *th;
 	unsigned int thlen;
 	unsigned int seq;
@@ -3058,13 +3029,7 @@ struct sk_buff *tcp_tso_segment(struct sk_buff *skb,
 		if (copy_destructor) {
 			skb->destructor = gso_skb->destructor;
 			skb->sk = gso_skb->sk;
-			/* {tcp|sock}_wfree() use exact truesize accounting :
-			 * sum(skb->truesize) MUST be exactly be gso_skb->truesize
-			 * So we account mss bytes of 'true size' for each segment.
-			 * The last segment will contain the remaining.
-			 */
-			skb->truesize = mss;
-			gso_skb->truesize -= mss;
+			sum_truesize += skb->truesize;
 		}
 		skb = skb->next;
 		th = tcp_hdr(skb);
@@ -3081,7 +3046,9 @@ struct sk_buff *tcp_tso_segment(struct sk_buff *skb,
 	if (copy_destructor) {
 		swap(gso_skb->sk, skb->sk);
 		swap(gso_skb->destructor, skb->destructor);
-		swap(gso_skb->truesize, skb->truesize);
+		sum_truesize += skb->truesize;
+		atomic_add(sum_truesize - gso_skb->truesize,
+			   &skb->sk->sk_wmem_alloc);
 	}
 
 	delta = htonl(oldlen + (skb->tail - skb->transport_header) +

@@ -70,12 +70,6 @@
 #define MPHDRLEN	6	/* multilink protocol header length */
 #define MPHDRLEN_SSN	4	/* ditto with short sequence numbers */
 
-#define LCP_ECHO_DEBUG
-#define LCP_CONF_ACK	2	/* PPP LCP configure acknowledge */
-#define LCP_ECHO_REQ	9	/* PPP LCP echo request */
-#define LCP_ECHO_REPLY	10	/* PPP LCP echo reply */
-#define LCP_OPT_MAGIC	5	/* magic number */
-
 /*
  * An instance of /dev/ppp can be associated with either a ppp
  * interface unit or a ppp channel.  In both cases, file->private_data
@@ -188,7 +182,6 @@ struct channel {
 	u32		lastseq;	/* MP: last sequence # received */
 	int		speed;		/* speed of the corresponding ppp channel*/
 #endif /* CONFIG_PPP_MULTILINK */
-	__be32		magic;		/* channel magic number */
 };
 
 /*
@@ -608,7 +601,7 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			if (file == ppp->owner)
 				ppp_shutdown_interface(ppp);
 		}
-		if (atomic_long_read(&file->f_count) <= 2) {
+		if (atomic_long_read(&file->f_count) < 2) {
 			ppp_release(NULL, file);
 			err = 0;
 		} else
@@ -723,10 +716,8 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			val &= 0xffff;
 		}
 		vj = slhc_init(val2+1, val+1);
-		if (!vj) {
-			netdev_err(ppp->dev,
-				   "PPP: no memory (VJ compressor)\n");
-			err = -ENOMEM;
+		if (IS_ERR(vj)) {
+			err = PTR_ERR(vj);
 			break;
 		}
 		ppp_lock(ppp);
@@ -1653,75 +1644,6 @@ ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
 	}
 
 	proto = PPP_PROTO(skb);
-
-	/* lcp echo snooping */
-	if (proto == PPP_LCP && pskb_may_pull(skb, 6)) {
-		unsigned char *opt, *lcp = skb->data + 2;
-		int len;
-		__be32 magic;
-
-		switch (lcp[0]) {
-		case LCP_ECHO_REQ:
-			len = get_unaligned_be16(lcp + 2) - 4;
-			if (len < sizeof(__be32) || !pskb_may_pull(skb, 6 + len))
-				break;
-			magic = get_unaligned((__be32 *)(lcp + 4));
-#ifdef LCP_ECHO_DEBUG
-			if (!pch->ppp || pch->ppp->debug & 1) {
-				netdev_printk(KERN_DEBUG, pch->ppp->dev,
-					      "PPP: rcvd "
-					      "[LCP EchoReq id=0x%d <magic 0x%x>]\n",
-					      lcp[1], be32_to_cpu(magic));
-			}
-#endif
-			if (pch->magic && pch->magic == magic)
-				break;
-			spin_lock_bh(&pch->downl);
-			if (!pch->chan || !pch->ppp) {
-				spin_unlock_bh(&pch->downl);
-				break;
-			}
-			lcp[0] = LCP_ECHO_REPLY;
-			put_unaligned(pch->magic, (__be32 *)(lcp + 4));
-			if (!pch->chan->ops->start_xmit(pch->chan, skb))
-				skb_queue_head(&pch->file.xq, skb);
-			spin_unlock_bh(&pch->downl);
-#ifdef LCP_ECHO_DEBUG
-			if (!pch->ppp || pch->ppp->debug & 1) {
-				netdev_printk(KERN_DEBUG, pch->ppp->dev,
-					      "PPP: sent "
-					      "[LCP EchoRep id=0x%d <magic 0x%x>]\n",
-					      lcp[1], be32_to_cpu(pch->magic));
-			}
-#endif
-			goto done;
-
-		case LCP_CONF_ACK:
-			len = get_unaligned_be16(lcp + 2) - 4;
-			if (len < 2 + sizeof(__be32) || !pskb_may_pull(skb, 6 + len))
-				break;
-			opt = lcp + 4;
-			while (len >= 2 && opt[1] <= len) {
-				if (opt[0] == LCP_OPT_MAGIC &&
-				    opt[1] >= 2 + sizeof(__be32)) {
-					pch->magic = get_unaligned((__be32 *)(opt + 2));
-#ifdef LCP_ECHO_DEBUG
-					if (!pch->ppp || pch->ppp->debug & 1) {
-						netdev_printk(KERN_DEBUG, pch->ppp->dev,
-							      "PPP: rcvd "
-							      "[LCP ConfAck id=0x%d <magic 0x%x>]\n",
-							      lcp[1], be32_to_cpu(pch->magic));
-					}
-#endif
-					break;
-				}
-				len -= opt[1];
-				opt += opt[1];
-			}
-			break;
-		}
-	}
-
 	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG) {
 		/* put it on the channel queue */
 		skb_queue_tail(&pch->file.rq, skb);
@@ -2298,7 +2220,7 @@ int ppp_register_net_channel(struct net *net, struct ppp_channel *chan)
 
 	pch->ppp = NULL;
 	pch->chan = chan;
-	pch->chan_net = net;
+	pch->chan_net = get_net(net);
 	chan->ppp = pch;
 	init_ppp_file(&pch->file, CHANNEL);
 	pch->file.hdrlen = chan->hdrlen;
@@ -3001,6 +2923,9 @@ ppp_disconnect_channel(struct channel *pch)
  */
 static void ppp_destroy_channel(struct channel *pch)
 {
+	put_net(pch->chan_net);
+	pch->chan_net = NULL;
+
 	atomic_dec(&channel_count);
 
 	if (!pch->file.dead) {

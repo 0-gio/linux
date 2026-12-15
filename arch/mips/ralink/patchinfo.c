@@ -2,7 +2,7 @@
 #include <linux/string.h>
 #include <linux/module.h>
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,36)
-#include <asm/rt2880/prom.h>
+#include <asm/mach-ralink/prom.h>
 #define PRINT(fmt, args...) prom_printf(fmt, ##args)
 #else
 #if defined (CONFIG_RALINK_MT7620) || defined (CONFIG_RALINK_MT7621) || defined (CONFIG_RALINK_MT7628) || defined (CONFIG_RALINK_RT5350)

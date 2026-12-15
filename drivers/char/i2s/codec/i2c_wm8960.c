@@ -5,7 +5,7 @@
 #include <linux/slab.h>
 #include <linux/i2c.h>
 #if defined(CONFIG_ARCH_MT7623)
-#include <linux/autoconf.h>
+#include <generated/autoconf.h>
 #else
 #include <linux/config.h>
 #endif

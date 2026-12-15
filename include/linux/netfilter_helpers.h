@@ -1,4 +1,4 @@
-/*
+/* Modifications were made by Cisco Systems, Inc. on or before Wed Nov 30 13:28:05 PST 2011
  * Helpers for netfiler modules.  This file provides implementations for basic
  * functions such as strncasecmp(), etc.
  *

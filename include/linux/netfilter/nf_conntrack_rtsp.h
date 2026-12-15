@@ -1,4 +1,4 @@
-/*
+/* Modifications were made by Cisco Systems, Inc. on or before Wed Nov 30 13:28:05 PST 2011
  * RTSP extension for IP connection tracking.
  * (C) 2003 by Tom Marshall <tmarshall at real.com>
  * based on ip_conntrack_irc.h
@@ -64,6 +64,8 @@ extern unsigned int (*nf_nat_rtsp_hook)(struct sk_buff *skb,
 					struct ip_ct_rtsp_expect *prtspexp,
 					struct nf_conntrack_expect *rtp_exp,
 					struct nf_conntrack_expect *rtcp_exp);
+
+extern void (*nf_nat_rtsp_hook_expectfn)(struct nf_conn *ct, struct nf_conntrack_expect *exp);
 
 #define RTSP_PORT   554
 

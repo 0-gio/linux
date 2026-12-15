@@ -56,12 +56,6 @@
 #include <asm/gcmpregs.h>
 #endif
 
-#if !defined(CONFIG_RALINK_MT7620)
-#define UART_BAUDRATE	CONFIG_MT7621_BAUDRATE
-#else
-#define UART_BAUDRATE	CONFIG_MT7620_BAUDRATE
-#endif
-
 extern unsigned long surfboard_sysclk;
 extern void show_sdk_patch_info(void);
 //extern unsigned long mips_machgroup;
@@ -826,7 +820,11 @@ __init void prom_init(void)
 
 	set_io_port_base(KSEG1);
 	write_c0_wired(0);
-	serial_init(UART_BAUDRATE);
+#ifdef CONFIG_CONSOLE_BR_115200
+	serial_init(115200);
+#else
+	serial_init(57600);
+#endif
 
 	prom_init_serial_port();  /* Needed for Serial Console */
 

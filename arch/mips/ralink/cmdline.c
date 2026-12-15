@@ -41,29 +41,25 @@
 
 #include <asm/bootinfo.h>
 
-#define ROOT_MTD_DEV	"root=/dev/mtdblock4"
-
-#if defined(CONFIG_RALINK_MT7620)
-#if CONFIG_MT7620_BAUDRATE == 57600
-#define BAUDRATE "57600"
-#elif CONFIG_MT7620_BAUDRATE == 115200
-#define BAUDRATE "115200"
+#if defined (CONFIG_RT2880_ROOTFS_IN_FLASH)
+#ifdef CONFIG_SYSFS
+#ifdef CONFIG_CONSOLE_BR_115200
+char rt2880_cmdline[]="console=ttyS1,115200n8 root=/dev/mtdblock6 ro rootfstype=jffs2 init=/sbin/init";
 #else
-#error Invalid baudrate
+char rt2880_cmdline[]="console=ttyS1,57600n8 root=/dev/mtdblock5";
 #endif
-#endif 
-
-#if defined(CONFIG_RALINK_MT7621)
-#if CONFIG_MT7621_BAUDRATE == 57600
-#define BAUDRATE "57600"
-#elif CONFIG_MT7621_BAUDRATE == 115200
-#define BAUDRATE "115200"
 #else
-#error Invalid baudrate
+char rt2880_cmdline[]="console=ttyS1,57600n8 root=1f05";
 #endif
+#elif defined (CONFIG_RT2880_ROOTFS_IN_RAM)
+#ifdef CONFIG_CONSOLE_BR_115200
+char rt2880_cmdline[]="console=ttyS1,115200n8 root=/dev/ram0";
+#else
+char rt2880_cmdline[]="console=ttyS1,57600n8 root=/dev/ram0";
 #endif
-
-char rt2880_cmdline[]="console=ttyS1," BAUDRATE "n8 " ROOT_MTD_DEV " rootfstype=squashfs noinitrd";
+#else
+#error "RT2880 Root File System not defined"
+#endif
 
 extern int prom_argc;
 extern int *_prom_argv;
@@ -91,21 +87,23 @@ void  __init prom_init_cmdline(void)
 	cp = &(arcs_cmdline[0]);
 
 #ifdef CONFIG_UBOOT_CMDLINE
-	if(prom_argc > 1){
+	if(prom_argc < 2) {
+		strcpy(cp, rt2880_cmdline);
+		cp += strlen(rt2880_cmdline);
+		*cp++ = ' ';
+	} else {
 	while(actr < prom_argc) {
 	    strcpy(cp, prom_argv(actr));
 	    cp += strlen(prom_argv(actr));
 	    *cp++ = ' ';
 	    actr++;
+		}
 	}
-	}
-	else
-#endif
-	{
+#else
 	strcpy(cp, rt2880_cmdline);
 	cp += strlen(rt2880_cmdline);
 	*cp++ = ' ';
-	}
+#endif
 
 	if (cp != &(arcs_cmdline[0])) /* get rid of trailing space */
 	    --cp;

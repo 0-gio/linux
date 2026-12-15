@@ -43,7 +43,6 @@
 
 #include <linux/usb.h>
 #include <linux/usb/hcd.h>
-#include <linux/usb/usb-bus-stats.h>
 
 #include "usb.h"
 
@@ -351,33 +350,6 @@ MODULE_PARM_DESC(authorized_default,
 		"authorized, -1 is authorized except for wireless USB (default, "
 		"old behaviour");
 /*-------------------------------------------------------------------------*/
-#if defined(CONFIG_USB_BUS_STATS)
-static inline void account_usb_traffic(struct usb_hcd *hcd, struct urb *urb)
-{
-	int i;
-	struct usb_bus_stat_s *us = &usb_bus_stat[hcd->self.busnum];
-	unsigned long *p = &us->tx_bytes;
-	struct usb_iso_packet_descriptor *d;
-
-	if (unlikely(urb->status))
-		return;
-
-	if (urb->transfer_flags & URB_DIR_IN)
-		p = &us->rx_bytes;
-
-	*p += urb->actual_length;
-	if (likely(urb->number_of_packets <= 0))
-		return;
-
-	/* ISO. transfer */
-	for (i = 0, d = &urb->iso_frame_desc[0]; i < urb->number_of_packets; ++i, ++d) {
-		if (likely(!d->status))
-			*p += d->length;
-	}
-}
-#else
-static inline void account_usb_traffic(struct usb_hcd *hcd, struct urb *urb) { }
-#endif
 
 /**
  * ascii2desc() - Helper routine for producing UTF-16LE string descriptors
@@ -1621,6 +1593,7 @@ static int unlink1(struct usb_hcd *hcd, struct urb *urb, int status)
 int usb_hcd_unlink_urb (struct urb *urb, int status)
 {
 	struct usb_hcd		*hcd;
+	struct usb_device	*udev = urb->dev;
 	int			retval = -EIDRM;
 	unsigned long		flags;
 
@@ -1632,20 +1605,19 @@ int usb_hcd_unlink_urb (struct urb *urb, int status)
 	spin_lock_irqsave(&hcd_urb_unlink_lock, flags);
 	if (atomic_read(&urb->use_count) > 0) {
 		retval = 0;
-		usb_get_dev(urb->dev);
+		usb_get_dev(udev);
 	}
 	spin_unlock_irqrestore(&hcd_urb_unlink_lock, flags);
 	if (retval == 0) {
 		hcd = bus_to_hcd(urb->dev->bus);
 		retval = unlink1(hcd, urb, status);
-		usb_put_dev(urb->dev);
+		if (retval == 0)
+			retval = -EINPROGRESS;
+		else if (retval != -EIDRM && retval != -EBUSY)
+			dev_dbg(&udev->dev, "hcd_unlink_urb %p fail %d\n",
+					urb, retval);
+		usb_put_dev(udev);
 	}
-
-	if (retval == 0)
-		retval = -EINPROGRESS;
-	else if (retval != -EIDRM && retval != -EBUSY)
-		dev_dbg(&urb->dev->dev, "hcd_unlink_urb %p fail %d\n",
-				urb, retval);
 	return retval;
 }
 
@@ -1685,7 +1657,6 @@ void usb_hcd_giveback_urb(struct usb_hcd *hcd, struct urb *urb, int status)
 	/* pass ownership to the completion handler */
 	urb->status = status;
 	urb->complete (urb);
-	account_usb_traffic(hcd, urb);
 	atomic_dec (&urb->use_count);
 	if (unlikely(atomic_read(&urb->reject)))
 		wake_up (&usb_kill_urb_queue);
@@ -1976,6 +1947,8 @@ int usb_alloc_streams(struct usb_interface *interface,
 		return -EINVAL;
 	if (dev->speed != USB_SPEED_SUPER)
 		return -EINVAL;
+	if (dev->state < USB_STATE_CONFIGURED)
+		return -ENODEV;
 
 	/* Streams only apply to bulk endpoints. */
 	for (i = 0; i < num_eps; i++)

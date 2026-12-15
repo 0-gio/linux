@@ -1,4 +1,4 @@
-/*
+/* Modifications were made by Cisco Systems, Inc. on or before Wed Nov 30 13:28:05 PST 2011
  * RTSP extension for TCP NAT alteration
  * (C) 2003 by Tom Marshall <tmarshall at real.com>
  *
@@ -9,15 +9,15 @@
  *
  * based on ip_nat_irc.c
  *
- *	This program is free software; you can redistribute it and/or
- *	modify it under the terms of the GNU General Public License
- *	as published by the Free Software Foundation; either version
- *	2 of the License, or (at your option) any later version.
+ *      This program is free software; you can redistribute it and/or
+ *      modify it under the terms of the GNU General Public License
+ *      as published by the Free Software Foundation; either version
+ *      2 of the License, or (at your option) any later version.
  *
  * Module load syntax:
- *	insmod nf_nat_rtsp.o ports=port1,port2,...port<MAX_PORTS>
- *	                     stunaddr=<address>
- *	                     destaction=[auto|strip|none]
+ *      insmod nf_nat_rtsp.o ports=port1,port2,...port<MAX_PORTS>
+ *                           stunaddr=<address>
+ *                           destaction=[auto|strip|none]
  *
  * If no ports are specified, the default will be port 554 only.
  *
@@ -56,13 +56,13 @@
 #define NF_NEED_MIME_NEXTLINE
 #include <linux/netfilter_mime.h>
 
-#define MAX_PORTS     8
-#define DSTACT_AUTO   0
-#define DSTACT_STRIP  1
-#define DSTACT_NONE   2
+#define MAX_PORTS       8
+#define DSTACT_AUTO     0
+#define DSTACT_STRIP    1
+#define DSTACT_NONE     2
 
-static char* stunaddr = NULL;
-static char* destaction = NULL;
+static char*    stunaddr = NULL;
+static char*    destaction = NULL;
 
 static u_int32_t extip = 0;
 static int       dstact = 0;
@@ -84,11 +84,11 @@ MODULE_PARM_DESC(destaction, "Action for destination parameter (auto/strip/none)
 static void
 get_skb_tcpdata(struct sk_buff* skb, char** pptcpdata, uint* ptcpdatalen)
 {
-	struct iphdr*   iph  = ip_hdr(skb);
-	struct tcphdr*  tcph = (void *)iph + ip_hdrlen(skb);
+    struct iphdr*   iph  = ip_hdr(skb);
+    struct tcphdr*  tcph = (void *)iph + ip_hdrlen(skb);
 
-	*pptcpdata = (char*)tcph +  tcph->doff*4;
-	*ptcpdatalen = ((char*)skb_transport_header(skb) + skb->len) - *pptcpdata;
+    *pptcpdata = (char*)tcph +  tcph->doff*4;
+    *ptcpdatalen = ((char*)skb_transport_header(skb) + skb->len) - *pptcpdata;
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
@@ -134,7 +134,7 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
 		 struct nf_conntrack_expect* rtp_exp,
 		 struct nf_conntrack_expect* rtcp_exp,
 		 struct ip_ct_rtsp_expect* prtspexp,
-		 struct sk_buff* skb, uint tranoff, uint tranlen)
+                 struct sk_buff* skb, uint tranoff, uint tranlen)
 {
 	char*  ptcp;
 	uint   tcplen;
@@ -344,8 +344,8 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
 			const char* pfieldend;
 			uint        nextfieldoff;
 
-			pfieldend = memchr(ptran+off, ';', nextparamoff-off);
-			nextfieldoff = (pfieldend == NULL) ? nextparamoff : pfieldend-ptran+1;
+            pfieldend = memchr(ptran+off, ';', nextparamoff-off);
+            nextfieldoff = (pfieldend == NULL) ? nextparamoff : pfieldend-ptran+1;
 
 			if (strncmp(ptran+off, "client_port=", 12) == 0) {
 				u_int16_t port;
@@ -403,13 +403,13 @@ rtsp_mangle_tran(enum ip_conntrack_info ctinfo,
 				}
 			}
 
-			off = nextfieldoff;
-		}
+            off = nextfieldoff;
+        }
 
-		off = nextparamoff;
-	}
+        off = nextparamoff;
+    }
 
-	return 1;
+    return 1;
 }
 
 static uint
@@ -436,14 +436,14 @@ help_out(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
 	__be32 saddr = rtp_exp->master->tuplehash[dir].tuple.src.u3.ip;
 #endif
 
-	//struct iphdr* iph = (struct iphdr*)(*pskb)->nh.iph;
-	//struct tcphdr* tcph = (struct tcphdr*)((void*)iph + iph->ihl*4);
+    //struct iphdr* iph = (struct iphdr*)(*pskb)->nh.iph;
+    //struct tcphdr* tcph = (struct tcphdr*)((void*)iph + iph->ihl*4);
 
-	get_skb_tcpdata(skb, &ptcp, &tcplen);
-	hdrsoff = matchoff;//exp->seq - ntohl(tcph->seq);
-	hdrslen = matchlen;
-	off = hdrsoff;
-	pr_debug("NAT rtsp help_out\n");
+    get_skb_tcpdata(skb, &ptcp, &tcplen);
+    hdrsoff = matchoff;//exp->seq - ntohl(tcph->seq);
+    hdrslen = matchlen;
+    off = hdrsoff;
+    pr_debug("NAT rtsp help_out\n");
 
 	while (nf_mime_nextline(ptcp, hdrsoff+hdrslen, &off, &lineoff, &linelen)) {
 		if (linelen == 0)
@@ -529,7 +529,7 @@ nf_nat_rtsp(struct sk_buff *skb, enum ip_conntrack_info ctinfo,
 	}
 	//UNLOCK_BH(&ip_rtsp_lock);
 
-	return rc;
+    return rc;
 }
 
 static void nf_nat_rtsp_expected(struct nf_conn* ct, struct nf_conntrack_expect *exp)
@@ -600,7 +600,7 @@ static int __init init(void)
 		extip = in_aton(stunaddr);
 
 	if (destaction != NULL) {
-		if (strcmp(destaction, "auto") == 0)
+	        if (strcmp(destaction, "auto") == 0)
 			dstact = DSTACT_AUTO;
 
 		if (strcmp(destaction, "strip") == 0)

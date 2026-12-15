@@ -657,6 +657,44 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 		}
 	}
 
+	if (memcmp(slave->mtd.name, "Factory", 7) == 0) {
+#define PATTERN_MASK 0x80
+#define PATTERN_OFFSET 0x41
+#define RF_OFFSET 0x8000
+		uint8_t *buf = NULL;
+		uint64_t offs = 0;
+		size_t retlen;
+		int ret;
+
+		buf = kzalloc(master->writesize, GFP_KERNEL);
+		if (!buf)
+			goto out_register;
+
+		while(offs < slave->mtd.size) {
+			if (mtd_block_isbad(master, offs + slave->offset)) {
+				offs += master->erasesize;
+				continue;
+			}
+
+			ret = master->_read(master, offs + slave->offset + RF_OFFSET, master->writesize, &retlen, buf);
+
+			if (ret < 0) {
+				kfree(buf);
+				goto out_register;
+			}
+
+
+			if ((*(buf + PATTERN_OFFSET) & PATTERN_MASK) == PATTERN_MASK)
+			{
+				printk("Configure 'Factory' to readonly due to RF is lockdown\n");
+				slave->mtd.flags &= ~MTD_WRITEABLE;
+			}
+
+			break;
+		}
+		kfree(buf);
+	}
+
 out_register:
 	return slave;
 }
@@ -1066,8 +1104,10 @@ int add_mtd_partitions(struct mtd_info *master,
 
 	for (i = 0; i < nbparts; i++) {
 		slave = allocate_partition(master, parts + i, i, cur_offset);
-		if (IS_ERR(slave))
+		if (IS_ERR(slave)) {
+			del_mtd_partitions(master);
 			return PTR_ERR(slave);
+		}
 
 		mutex_lock(&mtd_partitions_mutex);
 		list_add(&slave->list, &mtd_partitions);

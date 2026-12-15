@@ -50,7 +50,7 @@
 #include <linux/init.h>
 #include <linux/mod_devicetable.h>
 #include <linux/delay.h>
-#include <asm/rt2880/surfboardint.h>
+#include <asm/mach-ralink/surfboardint.h>
 
 extern void pcie_phy_init(void);
 extern void chk_phy_pll(void);
@@ -886,7 +886,7 @@ void set_pcie_phy(u32 *addr, int start_b, int bits, int val)
 {
 	//printk("0x%p:", addr);
 	//printk(" %x", *addr);
-	*(unsigned int *)(addr) &= ~(((1<<bits) - 1)<<start_b);
+	*(unsigned int *)(addr) &= ~((((long long)1<<bits) - 1)<<start_b);
 	*(unsigned int *)(addr) |= val << start_b;
 	//printk(" -> %x\n", *addr);
 }

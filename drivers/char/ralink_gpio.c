@@ -34,7 +34,6 @@
 #include <linux/init.h>
 #include <linux/version.h>
 #include <linux/module.h>
-#include <linux/config.h>
 #include <linux/kernel.h>
 #include <linux/interrupt.h>
 #include <linux/fs.h>
@@ -45,7 +44,7 @@
 #include <asm/uaccess.h>
 #include "ralink_gpio.h"
 
-#include <asm/rt2880/surfboardint.h>
+#include <asm/mach-ralink/surfboardint.h>
 
 #ifdef  CONFIG_DEVFS_FS
 #include <linux/devfs_fs_kernel.h>
@@ -301,122 +300,6 @@ int ralink_gpio_led_set(ralink_gpio_led_info led)
 }
 EXPORT_SYMBOL(ralink_gpio_led_set);
 
-#if defined (CONFIG_RALINK_MT7621)
-static int mt7621_gpio_set_mode(unsigned long arg)
-{
-	int idx    = (arg >>  0) & 0xffff;
-	int isgpio = (arg >> 16) & 0xffff;
-	int regAddr, regData;
-
-	regAddr = RALINK_REG_GPIOMODE;
-	regData = le32_to_cpu(*(volatile u32 *)regAddr);
-
-	/* config multi-function pin to GPIO mode */
-	if(idx == 0)
-	{ // GPIO0
-	}
-	else if(idx >= 1 && idx <= 2)
-	{ // UART1_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_UART1;
-		else
-			regData = (regData & ~RALINK_GPIOMODE_UART1);
-	}
-	else if(idx >= 3 && idx <= 4)
-	{ // I2C_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_I2C;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_I2C);
-	}
-	else if(idx >= 5 && idx <= 8)
-	{ // UART3_GPIO_MODE
-		if(isgpio)
-			regData |=  RALINK_GPIOMODE_UART3;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_UART3);
-	}
-	else if(idx >= 9 && idx <= 12)
-	{ // UART2_GPIO_MODE
-		if(isgpio)
-			regData |=  RALINK_GPIOMODE_UART2;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_UART2);
-	}
-	else if(idx >= 13 && idx <= 17)
-	{ // JTAG_GPIO_MODE
-		if(isgpio)
-			regData |=  RALINK_GPIOMODE_JTAG;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_JTAG);
-	}
-	else if(idx == 18 )
-	{ // WDT_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_WDT;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_WDT);
-	}
-	else if(idx == 19)
-	{ // PERST_GPIO_MODE
-		if(isgpio)
-			regData |=  RALINK_GPIOMODE_PERST;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_PERST);
-	}
-	else if(idx >= 20 && idx <= 21)
-	{ // MDIO_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_MDIO;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_MDIO);
-	}
-	else if(idx >= 22 && idx <= 33)
-	{ // RGMII2_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_GE2;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_GE2);
-	}
-	else if(idx >= 34 && idx <= 40)
-	{ // SPI_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_SPI;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_SPI);
-	}
-	else if(idx >= 41 && idx <= 48)
-	{ // SDXC_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_SDXC;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_SDXC);
-	}
-	else if(idx >= 49 && idx <= 60)
-	{ // RGMII1_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_GE1;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_GE1);
-	}
-	else if(idx == 61)
-	{ // ESWINT_GPIO_MODE
-		if(isgpio)
-			regData |= RALINK_GPIOMODE_ESWINT;
-		else
-			regData =  (regData & ~RALINK_GPIOMODE_ESWINT);
-	}
-	else
-	{
-		printk("%s: ERROR idx(%d) no handler\n", __func__, idx);
-		return -1;
-	}
-
-	*(volatile u32 *)regAddr = cpu_to_le32(regData);
-	return 0;
-}
-#endif
-
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,35)
 long ralink_gpio_ioctl(struct file *file, unsigned int req,
 		unsigned long arg)
@@ -671,7 +554,7 @@ int ralink_gpio_ioctl(struct inode *inode, struct file *file, unsigned int req,
 		*(volatile u32 *)(RALINK_REG_PIO6332SET) = cpu_to_le32(arg);
 		break;
 	case RALINK_GPIO6332_CLEAR:
-		*(volatile u32 *)(RALINK_REG_PIO6332RESET) = cpu_to_le32(arg);
+		*(volatile u32 *)(RALINK_REG_PIO6332SET) = cpu_to_le32(arg);
 		break;
 	case RALINK_GPIO9564_SET_DIR:
 		*(volatile u32 *)(RALINK_REG_PIO9564DIR) = cpu_to_le32(arg);
@@ -926,13 +809,6 @@ int ralink_gpio_ioctl(struct inode *inode, struct file *file, unsigned int req,
 		printk(KERN_ERR NAME ": gpio led support not built\n");
 #endif
 		break;
-	case RALINK_GPIO_SET_MODE:
-#if defined (CONFIG_RALINK_MT7621)
-		mt7621_gpio_set_mode(arg);
-#else
-		printk("skip gpio mode\n");
-#endif
-		break;
 	default:
 		return -ENOIOCTLCMD;
 	}
@@ -977,8 +853,30 @@ struct file_operations ralink_gpio_fops =
 
 #if RALINK_GPIO_LED_LOW_ACT
 
+#ifdef CONFIG_LINKSYS_ETH_LED
+//oh, power led: gpio 10 is different.
+#define __LED_ON(gpio)      do { if(gpio != 10 && gpio != 5) {\
+					ra_gpio_led_clr |= RALINK_GPIO(gpio); \
+					ra_gpio_led_set &= ~(RALINK_GPIO(gpio)); \
+					}\
+					else {\
+					ra_gpio_led_set |= RALINK_GPIO(gpio); \
+					ra_gpio_led_clr &= ~(RALINK_GPIO(gpio)); \
+					}\
+				} while(0);
+#define __LED_OFF(gpio)      do { if(gpio != 10 && gpio != 5) {\
+					ra_gpio_led_set |= RALINK_GPIO(gpio); \
+					ra_gpio_led_clr &= ~(RALINK_GPIO(gpio)); \
+					}\
+					else {\
+					ra_gpio_led_clr |= RALINK_GPIO(gpio); \
+					ra_gpio_led_set &= ~(RALINK_GPIO(gpio)); \
+					}\
+				} while(0);
+#else
 #define __LED_ON(gpio)      ra_gpio_led_clr |= RALINK_GPIO(gpio);
 #define __LED_OFF(gpio)     ra_gpio_led_set |= RALINK_GPIO(gpio);
+#endif
 #define __LED2722_ON(gpio)  ra_gpio2722_led_clr |= RALINK_GPIO((gpio-22));
 #define __LED2722_OFF(gpio) ra_gpio2722_led_set |= RALINK_GPIO((gpio-22));
 #define __LED3924_ON(gpio)  ra_gpio3924_led_clr |= RALINK_GPIO((gpio-24));
@@ -2458,6 +2356,66 @@ static void ralink_gpio_led_do_timer(unsigned long unused)
 	__LED_ON(9);
 #endif
 
+#ifdef CONFIG_LINKSYS_ETH_LED
+    struct s_linksys_btn {
+        int gpio;
+        int act_sig1;
+        int act_sig2;
+        unsigned long hold_time;
+    };
+    static struct s_linksys_btn linksys_btn[] = { 
+        {12, 0, 0, 0}, {18, 0, 0, 0},
+        {-1, 0, 0, 0}
+    };
+
+    unsigned long TIME_SIG1 = msecs_to_jiffies(200);
+    unsigned long TIME_SIG2 = msecs_to_jiffies(10000);
+
+    u32 data = le32_to_cpu(*(volatile u32 *)RALINK_REG_PIODATA);
+    int k=0;
+
+    for (k=0; linksys_btn[k].gpio!=-1; k++)
+    {
+        int hold = (data & (1 << linksys_btn[k].gpio)) ? 0 : 1;
+
+        if (hold > 0)
+        {
+            linksys_btn[k].hold_time += RALINK_GPIO_LED_FREQ;
+        }
+        else
+        {
+            linksys_btn[k].hold_time = 0;
+
+            if (linksys_btn[k].act_sig1)
+            {
+                printk("one click\n");
+                schedule_work(&gpio_event_click);
+            }
+
+            linksys_btn[k].act_sig2 = 0;
+        }
+
+        if (linksys_btn[k].hold_time >= TIME_SIG1 && linksys_btn[k].hold_time < TIME_SIG2)
+        {
+            linksys_btn[k].act_sig1 = 1;
+        } 
+        else
+        {
+            linksys_btn[k].act_sig1 = 0;
+        }
+
+        if (linksys_btn[k].act_sig2 == 0 && linksys_btn[k].hold_time >= TIME_SIG2 && linksys_btn[k].gpio!=18)
+        {
+            linksys_btn[k].act_sig2 = 1;
+            printk("press for several seconds and trigger! ,gpio=%d \n",linksys_btn[k].gpio);
+            schedule_work(&gpio_event_hold);  //prevent crash on ea7300v2
+        }
+    }
+
+	if (ralink_gpio_led_data[10].gpio == -1)
+		__LED_OFF(10)
+#endif
+
 	*(volatile u32 *)(RALINK_REG_PIORESET) = ra_gpio_led_clr;
 	*(volatile u32 *)(RALINK_REG_PIOSET) = ra_gpio_led_set;
 #if defined (RALINK_GPIO_HAS_2722)
@@ -2594,6 +2552,25 @@ void ralink_gpio_led_init_timer(void)
 	ra_gpio9564_led_clr = 0xffffffff;
 #endif
 #endif // RALINK_GPIO_LED_LOW_ACT //
+#ifdef CONFIG_LINKSYS_ETH_LED
+	ralink_gpio_led_info led;
+	led.gpio = 10; /* power led */
+	led.on = 10;
+	led.off = 4;
+	led.blinks = 1;
+	led.rests = 1;
+	led.times = RALINK_GPIO_LED_INFINITY;
+	ralink_gpio_led_set(led);
+	printk("register power led blinking slow.\n");
+	led.gpio = 5; /* wps led */
+	led.on = 0;
+	led.off = RALINK_GPIO_LED_INFINITY;
+	led.blinks = 0;
+	led.rests = 0;
+	led.times = 0;
+	ralink_gpio_led_set(led);
+	printk("register wps led off.\n");
+#endif
 
 	init_timer(&ralink_gpio_led_timer);
 	ralink_gpio_led_timer.function = ralink_gpio_led_do_timer;
@@ -2633,17 +2610,12 @@ int __init ralink_gpio_init(void)
 	//config these pins to gpio mode
 	gpiomode = le32_to_cpu(*(volatile u32 *)(RALINK_REG_GPIOMODE));
 #if !defined (CONFIG_RALINK_RT2880)
-#if defined(CONFIG_MODEL_RPAC87)
-	 gpiomode &= ~0x1A;  //clear bit[1,3,4]UARTF_SHARE_MODE
-#else
-	 gpiomode &= ~0x1C;  //clear bit[2:4]UARTF_SHARE_MODE
-#endif	 
+	gpiomode &= ~0x1C;  //clear bit[2:4]UARTF_SHARE_MODE
 #endif
 #if defined (CONFIG_RALINK_MT7620)
 	gpiomode &= ~0x2000;  //clear bit[13] WLAN_LED
 #endif
 	gpiomode |= RALINK_GPIOMODE_DFT;
-
 	*(volatile u32 *)(RALINK_REG_GPIOMODE) = cpu_to_le32(gpiomode);
 
 	//enable gpio interrupt
@@ -2885,6 +2857,10 @@ irqreturn_t ralink_gpio_irq_handler(int irq, void *irqaction)
 			}
 			else {
 				record[i].rising = now;
+#ifdef CONFIG_LINKSYS_ETH_LED
+        /* skip buttons here due to we handle it in timer function instead. */
+        if (i != 12 && i != 18) {
+#endif
 				if (time_before(now, record[i].falling + 200L)) {
 					//one click
 					printk("one click\n");
@@ -2895,6 +2871,9 @@ irqreturn_t ralink_gpio_irq_handler(int irq, void *irqaction)
 					printk("press for several seconds\n");
 					schedule_work(&gpio_event_hold);
 				}
+#ifdef CONFIG_LINKSYS_ETH_LED
+              }
+#endif
 			}
 		}
 		else { //falling edge

@@ -1,0 +1,1 @@
+cmd_fs/nls/nls_iso8859-15.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/jekyll/output/production/ipcentral/publication/src/linux/extracted/linux-3.10.108/scripts/module-common.lds --build-id  -o fs/nls/nls_iso8859-15.ko fs/nls/nls_iso8859-15.o fs/nls/nls_iso8859-15.mod.o
