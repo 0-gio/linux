@@ -614,7 +614,7 @@ static int iw_handler_get_private(struct net_device *		dev,
  * The content of the file is basically the content of "struct iw_statistics".
  */
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 
 /* ---------------------------------------------------------------- */
 /*

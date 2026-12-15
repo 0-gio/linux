@@ -26,6 +26,14 @@
 #include <asm/ptrace.h>
 #include <asm/highmem.h>		/* For VMALLOC_END */
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+
+atomic_t page_faultlink;
+unsigned int page_faultlink_max;
+unsigned int page_faultlink_sum;
+unsigned int page_faultlink_cnt;
 /*
  * This routine handles page faults.  It determines the address,
  * and the problem, and then passes it off to one of the appropriate
@@ -39,7 +47,7 @@ asmlinkage void do_page_fault(struct pt_regs *regs, unsigned long write,
 	struct mm_struct *mm = tsk->mm;
 	const int field = sizeof(unsigned long) * 2;
 	siginfo_t info;
-	int fault;
+	int fault, max;
 
 #if 0
 	printk("Cpu%d[%s:%d:%0*lx:%ld:%0*lx]\n", raw_smp_processor_id(),
@@ -48,6 +56,8 @@ asmlinkage void do_page_fault(struct pt_regs *regs, unsigned long write,
 #endif
 
 	info.si_code = SEGV_MAPERR;
+
+    current->pg_faults++;
 
 	/*
 	 * We fault-in kernel-space virtual memory on-demand. The
@@ -108,7 +118,16 @@ good_area:
 	 * make sure we exit gracefully rather than endlessly redo
 	 * the fault.
 	 */
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+    max = atomic_inc_return(&page_faultlink);
 	fault = handle_mm_fault(mm, vma, address, write ? FAULT_FLAG_WRITE : 0);
+    atomic_dec(&page_faultlink);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
+#endif/*--- #endif ---*//*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+
 	if (unlikely(fault & VM_FAULT_ERROR)) {
 		if (fault & VM_FAULT_OOM)
 			goto out_of_memory;
@@ -121,6 +140,11 @@ good_area:
 	else
 		tsk->min_flt++;
 
+    if(unlikely(max > page_faultlink_max)) {
+        page_faultlink_max = max;
+    }
+    page_faultlink_sum += max;
+    page_faultlink_cnt++;
 	up_read(&mm->mmap_sem);
 	return;
 
@@ -159,7 +183,7 @@ no_context:
 		current->thread.cp0_baduaddr = address;
 		return;
 	}
-
+write_protect_die:
 	/*
 	 * Oops. The kernel tried to access some bad page. We'll have to
 	 * terminate things with extreme prejudice.
@@ -246,6 +270,11 @@ vmalloc_fault:
 		pte_k = pte_offset_kernel(pmd_k, address);
 		if (!pte_present(*pte_k))
 			goto no_context;
+
+        if(write && !pte_write(*pte_k)) {
+            printk(KERN_ALERT"----- VMALLOC-AREA WRITE-PROTECTED -----\n");
+            goto write_protect_die;
+        }
 		return;
 	}
 #endif
