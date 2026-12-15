@@ -50,6 +50,7 @@
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/slab.h>
+#include <linux/kref.h>
 #include <linux/usb.h>
 #include <linux/device.h>
 #include <linux/crc32.h>
@@ -816,13 +817,16 @@ static void mcs_send_irq(struct urb *urb)
 }
 
 /* Transmit callback funtion.  */
-static netdev_tx_t mcs_hard_xmit(struct sk_buff *skb,
-				       struct net_device *ndev)
+static int mcs_hard_xmit(struct sk_buff *skb, struct net_device *ndev)
 {
 	unsigned long flags;
 	struct mcs_cb *mcs;
 	int wraplen;
 	int ret = 0;
+
+
+	if (skb == NULL || ndev == NULL)
+		return -EINVAL;
 
 	netif_stop_queue(ndev);
 	mcs = netdev_priv(ndev);
@@ -866,7 +870,7 @@ static netdev_tx_t mcs_hard_xmit(struct sk_buff *skb,
 
 	dev_kfree_skb(skb);
 	spin_unlock_irqrestore(&mcs->lock, flags);
-	return NETDEV_TX_OK;
+	return ret;
 }
 
 static const struct net_device_ops mcs_netdev_ops = {

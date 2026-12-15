@@ -13,7 +13,6 @@
 #include <linux/module.h>
 #include <linux/signal.h>
 #include <linux/sched.h>
-#include <linux/smp.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/string.h>
@@ -27,7 +26,6 @@
 #include <linux/swap.h>
 #include <linux/proc_fs.h>
 #include <linux/pfn.h>
-#include <linux/hardirq.h>
 
 #include <asm/asm-offsets.h>
 #include <asm/bootinfo.h>
@@ -43,7 +41,7 @@
 #include <asm/fixmap.h>
 
 /* Atomicity and interruptability */
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
+#ifdef CONFIG_MIPS_MT_SMTC
 
 #include <asm/mipsmtregs.h>
 
@@ -133,10 +131,7 @@ void *kmap_coherent(struct page *page, unsigned long addr)
 	inc_preempt_count();
 	idx = (addr >> PAGE_SHIFT) & (FIX_N_COLOURS - 1);
 #ifdef CONFIG_MIPS_MT_SMTC
-	idx += FIX_N_COLOURS * smp_processor_id() +
-		(in_interrupt() ? (FIX_N_COLOURS * NR_CPUS) : 0);
-#else
-	idx += in_interrupt() ? FIX_N_COLOURS : 0;
+	idx += FIX_N_COLOURS * smp_processor_id();
 #endif
 	vaddr = __fix_to_virt(FIX_CMAP_END - idx);
 	pte = mk_pte(page, PAGE_KERNEL);
@@ -298,8 +293,7 @@ void __init fixrange_init(unsigned long start, unsigned long end,
 }
 
 #ifndef CONFIG_NEED_MULTIPLE_NODES
-/*--- static int __init page_is_ram(unsigned long pagenr) ---*/
-int page_is_ram(unsigned long pagenr)
+static int __init page_is_ram(unsigned long pagenr)
 {
 	int i;
 
@@ -324,7 +318,7 @@ int page_is_ram(unsigned long pagenr)
 void __init paging_init(void)
 {
 	unsigned long max_zone_pfns[MAX_NR_ZONES];
-	unsigned long lastpfn __maybe_unused__;
+	unsigned long lastpfn;
 
 	pagetable_init();
 
@@ -357,6 +351,7 @@ void __init paging_init(void)
 	free_area_init_nodes(max_zone_pfns);
 }
 
+static struct kcore_list kcore_mem, kcore_vmalloc;
 #ifdef CONFIG_64BIT
 static struct kcore_list kcore_kseg0;
 #endif
@@ -376,11 +371,8 @@ void __init mem_init(void)
 #endif
 	high_memory = (void *) __va(max_low_pfn << PAGE_SHIFT);
 
-    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 	totalram_pages += free_all_bootmem();
-    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 	totalram_pages -= setup_zero_pages();	/* Setup zeroed pages.  */
-    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 
 	reservedpages = ram = 0;
 	for (tmp = 0; tmp < max_low_pfn; tmp++)
@@ -390,8 +382,6 @@ void __init mem_init(void)
 				reservedpages++;
 		}
 	num_physpages = ram;
-    /*--- printk("[%s] num_physpages = 0x%lx\n", __FUNCTION__, num_physpages); ---*/
-    /*--- printk("[%s] reservedpages= 0x%lx\n", __FUNCTION__, reservedpages); ---*/
 
 #ifdef CONFIG_HIGHMEM
 	for (tmp = highstart_pfn; tmp < highend_pfn; tmp++) {
@@ -418,13 +408,15 @@ void __init mem_init(void)
 	if ((unsigned long) &_text > (unsigned long) CKSEG0)
 		/* The -4 is a hack so that user tools don't have to handle
 		   the overflow.  */
-		kclist_add(&kcore_kseg0, (void *) CKSEG0,
-				0x80000000 - 4, KCORE_TEXT);
+		kclist_add(&kcore_kseg0, (void *) CKSEG0, 0x80000000 - 4);
 #endif
+	kclist_add(&kcore_mem, __va(0), max_low_pfn << PAGE_SHIFT);
+	kclist_add(&kcore_vmalloc, (void *)VMALLOC_START,
+		   VMALLOC_END-VMALLOC_START);
 
 	printk(KERN_INFO "Memory: %luk/%luk available (%ldk kernel code, "
 	       "%ldk reserved, %ldk data, %ldk init, %ldk highmem)\n",
-	       nr_free_pages() << (PAGE_SHIFT-10),
+	       (unsigned long) nr_free_pages() << (PAGE_SHIFT-10),
 	       ram << (PAGE_SHIFT-10),
 	       codesize >> 10,
 	       reservedpages << (PAGE_SHIFT-10),
@@ -438,17 +430,10 @@ void free_init_pages(const char *what, unsigned long begin, unsigned long end)
 {
 	unsigned long pfn;
 
-    /*--- printk(KERN_ERR "[%s] free 0x%lx - 0x%lx  '%s'\n", __FUNCTION__, begin, end, what); ---*/
-    /*--- printk(KERN_ERR "[%s] pfn 0x%lx - 0x%lx\n", __FUNCTION__, PFN_UP(begin), PFN_DOWN(end)); ---*/
-    /*--- printk(KERN_ERR "[%s] first page 0x%p\n", __FUNCTION__, pfn_to_page(PFN_UP(begin))); ---*/
-
 	for (pfn = PFN_UP(begin); pfn < PFN_DOWN(end); pfn++) {
 		struct page *page = pfn_to_page(pfn);
 		void *addr = phys_to_virt(PFN_PHYS(pfn));
 
-        if (!PageReserved(page)) {
-            panic("try to free a non reserved page\n");
-        }
 		ClearPageReserved(page);
 		init_page_count(page);
 		memset(addr, POISON_FREE_INITMEM, PAGE_SIZE);
@@ -489,6 +474,9 @@ unsigned long pgd_current[NR_CPUS];
  */
 pgd_t swapper_pg_dir[_PTRS_PER_PGD] __page_aligned(_PGD_ORDER);
 #ifdef CONFIG_64BIT
+#ifdef MODULE_START
+pgd_t module_pg_dir[PTRS_PER_PGD] __page_aligned(PGD_ORDER);
+#endif
 pmd_t invalid_pmd_table[PTRS_PER_PMD] __page_aligned(PMD_ORDER);
 #endif
 pte_t invalid_pte_table[PTRS_PER_PTE] __page_aligned(PTE_ORDER);

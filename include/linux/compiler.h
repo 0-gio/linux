@@ -141,11 +141,7 @@ void ftrace_likely_update(struct ftrace_branch_data *f, int val, int expect);
 
 /* Optimization barrier */
 #ifndef barrier
-# ifdef CONFIG_MIPS
-# define barrier()   __sync_synchronize()
-# else
 # define barrier() __memory_barrier()
-# endif
 #endif
 
 #ifndef RELOC_HIDE
@@ -263,11 +259,6 @@ void ftrace_likely_update(struct ftrace_branch_data *f, int val, int expect);
 /* Simple shorthand for a section definition */
 #ifndef __section
 # define __section(S) __attribute__ ((__section__(#S)))
-#endif
-
-/* Are two types/vars the same type (ignoring qualifiers)? */
-#ifndef __same_type
-# define __same_type(a, b) __builtin_types_compatible_p(typeof(a), typeof(b))
 #endif
 
 /*

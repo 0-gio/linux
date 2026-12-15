@@ -49,11 +49,6 @@
 #include <net/slhc_vj.h>
 #include <asm/atomic.h>
 
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
-#include <atm/atmencap.h>
-struct ppp_channel *getPPPChannel(struct net_device *net_dev);
-#endif
-
 #include <linux/nsproxy.h>
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
@@ -956,7 +951,7 @@ out:
 /*
  * Network interface unit routines.
  */
-static netdev_tx_t
+static int
 ppp_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct ppp *ppp = netdev_priv(dev);
@@ -993,12 +988,12 @@ ppp_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	netif_stop_queue(dev);
 	skb_queue_tail(&ppp->file.xq, skb);
 	ppp_xmit_process(ppp);
-	return NETDEV_TX_OK;
+	return 0;
 
  outf:
 	kfree_skb(skb);
 	++dev->stats.tx_dropped;
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 static int
@@ -1059,7 +1054,6 @@ static void ppp_setup(struct net_device *dev)
 	dev->type = ARPHRD_PPP;
 	dev->flags = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;
 	dev->features |= NETIF_F_NETNS_LOCAL;
-	dev->priv_flags &= ~IFF_XMIT_DST_RELEASE;
 }
 
 /*
@@ -1220,17 +1214,6 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 		/* peek at outbound CCP frames */
 		ppp_ccp_peek(ppp, skb, 0);
 		break;
-#ifdef CONFIG_IFX_IPQOS
-//LCP prioritization hack	
-	case PPP_LCP:
-	case PPP_IPCP:
-	case PPP_PAP:
-	case PPP_CHAP:
-		/* MARK LCP frames with highest priority */
-		/* hack for QOS: if QOS is enabled, give highest priority to LCP control packets */
-		skb->priority = 7;
-		break;
-#endif
 	}
 
 	/* try to do packet compression */
@@ -1400,7 +1383,7 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 
 	/* create a	fragment for each channel */
 	bits = B;
-	while (len	> 0) {
+	while (nfree > 0 &&	len	> 0) {
 		list = list->next;
 		if (list ==	&ppp->channels)	{
 			i =	0;
@@ -1447,32 +1430,29 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 		*otherwise divide it according to the speed
 		*of the channel we are going to transmit on
 		*/
-		flen = len;
-		if (nfree > 0) {
-			if (pch->speed == 0) {
-				flen = totlen/nfree	;
-				if (nbigger > 0) {
-					flen++;
-					nbigger--;
-				}
-			} else {
-				flen = (((totfree - nzero)*(totlen + hdrlen*totfree)) /
-					((totspeed*totfree)/pch->speed)) - hdrlen;
-				if (nbigger > 0) {
-					flen += ((totfree - nzero)*pch->speed)/totspeed;
-					nbigger -= ((totfree - nzero)*pch->speed)/
-							totspeed;
-				}
+		if (pch->speed == 0) {
+			flen = totlen/nfree	;
+			if (nbigger > 0) {
+				flen++;
+				nbigger--;
 			}
-			nfree--;
+		} else {
+			flen = (((totfree - nzero)*(totlen + hdrlen*totfree)) /
+				((totspeed*totfree)/pch->speed)) - hdrlen;
+			if (nbigger > 0) {
+				flen += ((totfree - nzero)*pch->speed)/totspeed;
+				nbigger -= ((totfree - nzero)*pch->speed)/
+							totspeed;
+			}
 		}
+		nfree--;
 
 		/*
 		 *check	if we are on the last channel or
 		 *we exceded the lenght	of the data	to
 		 *fragment
 		 */
-		if ((nfree <= 0) || (flen > len))
+		if ((nfree == 0) || (flen > len))
 			flen = len;
 		/*
 		 *it is not worth to tx on slow channels:
@@ -1486,7 +1466,7 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 			continue;
 		}
 
-		mtu	= pch->chan->mtu - hdrlen;
+		mtu	= pch->chan->mtu + 2 - hdrlen;
 		if (mtu	< 4)
 			mtu	= 4;
 		if (flen > mtu)
@@ -1552,7 +1532,6 @@ ppp_channel_push(struct channel *pch)
 	if (pch->chan) {
 		while (!skb_queue_empty(&pch->file.xq)) {
 			skb = skb_dequeue(&pch->file.xq);
-			skb->priority = 7; /* For LCP Prioritization */
 			if (!pch->chan->ops->start_xmit(pch->chan, skb)) {
 				/* put the packet back and try again later */
 				skb_queue_head(&pch->file.xq, skb);
@@ -1682,9 +1661,6 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	struct sk_buff *ns;
 	int proto, len, npi;
 
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
-	unsigned char encap;
-#endif
 	/*
 	 * Decompress the frame, if compressed.
 	 * Note that some decompressors need to see uncompressed frames
@@ -1752,28 +1728,10 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	case PPP_CCP:
 		ppp_ccp_peek(ppp, skb, 1);
 		break;
-#ifdef CONFIG_IFX_IPQOS
-// LCP prioritization hack	
-	case PPP_LCP:
-	case PPP_IPCP:
-	case PPP_PAP:
-	case PPP_CHAP:
-		/* MARK LCP frames with highest priority */
-		/* hack for QOS: if QOS is enabled, give highest priority to LCP control packets */
-		skb->priority = 7;
-		break;
-#endif
 	}
 
 	++ppp->dev->stats.rx_packets;
 	ppp->dev->stats.rx_bytes += skb->len - 2;
-
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
-	encap = skb->encap;
-
-	if ((encap == ENCAPIDROUTEDLLCPPPOA) || (encap == ENCAPIDROUTEDVCPPPOA))
-		proto = PPP_IP;
-#endif
 
 	npi = proto_to_npindex(proto);
 	if (npi < 0) {
@@ -1821,11 +1779,6 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 		    || ppp->npmode[npi] != NPMODE_PASS) {
 			kfree_skb(skb);
 		} else {
-
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
-		if((encap != ENCAPIDROUTEDLLCPPPOA) &&
-			(encap != ENCAPIDROUTEDVCPPPOA))
-#endif
 			/* chop off protocol */
 			skb_pull_rcsum(skb, 2);
 			skb->dev = ppp->dev;
@@ -1987,15 +1940,8 @@ ppp_receive_mp_frame(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
 	}
 
 	/* Pull completed packets off the queue and receive them. */
-	while ((skb = ppp_mp_reconstruct(ppp))) {
-		if (pskb_may_pull(skb, 2))
-			ppp_receive_nonmp_frame(ppp, skb);
-		else {
-			++ppp->dev->stats.rx_length_errors;
-			kfree_skb(skb);
-			ppp_receive_error(ppp);
-		}
-	}
+	while ((skb = ppp_mp_reconstruct(ppp)))
+		ppp_receive_nonmp_frame(ppp, skb);
 
 	return;
 
@@ -2939,99 +2885,10 @@ static void *unit_find(struct idr *p, int n)
 	return idr_find(p, n);
 }
 
-#if (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
-
-#if (defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE))
-extern int32_t ppa_get_pppoe_info(struct net_device *dev, void *po, uint32_t pppoe_id, void *value);
-#endif
-#if (defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE))
-struct pppoatm_vcc;
-extern int32_t ppa_get_pppoa_info(struct net_device *dev, void *pvcc, uint32_t pppoa_id, void *value);
-#endif
-
-/*it's very unlikely we need lock_kernel here to prevent the device being destroyed*/
-int32_t ppa_ppp_get_info(struct net_device *ppp_dev, uint32_t ppp_info_id, void *value)
-{
-	struct ppp *ppp;
-	struct channel *pch;
-	struct list_head *list;
-	int32_t ret = -EFAULT;
-    struct ppp_net *pn;
-	
-	if(unlikely(!ppp_dev || !value)){
-		printk("PPP arg error\n");
-		return ret;
-	}
-
-    ppp = netdev_priv(ppp_dev);
-
-	if (unlikely(!(ppp_dev->flags & IFF_POINTOPOINT) || !ppp)){
-		printk("PPP device in abnormal status!\n");
-		return ret;
-	}
-
-	/*check ppp validity */
-
-	ppp_lock(ppp);
-	if(unlikely(ppp->file.dead || atomic_read(&ppp->file.refcnt) == 0 || !ppp->dev || ppp->n_channels == 0)){
-		printk("PPP device is dead, being destroyed!\n");
-		goto err_unlockppp;
-	}
-
-	/*don't support multipul link*/
-	if(unlikely(ppp->flags & SC_MULTILINK)){
-		printk("Don't support multiple link\n");
-		goto err_unlockppp;
-	}
-
-	list = &ppp->channels;
-	if(unlikely(list_empty(list))){
-		printk("PPP channel list empty!\n");
-		goto err_unlockppp;
-	}
-
-	list = list->next;
-	pch = list_entry(list, struct channel, clist);
-
-	if(unlikely(!pch->chan)){
-		printk("PPP cannot get channel!\n");
-		goto err_unlockppp;
-	}
-
-    pn = ppp_pernet(pch->chan_net);
-
-	spin_lock_bh(&pn->all_channels_lock); /* we only need to guarantee the channel won't be destroyed, release ppp's lock to increase speed */
-	ppp_unlock(ppp);
-	
-	if((ppp_info_id & PPA_PPP_MASK) == PPA_PPPOE_ID){
-#if (defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE))
-		ret = ppa_get_pppoe_info(ppp_dev, pch->chan->private, ppp_info_id >>PPA_PPP_MASK_LEN, value);
-#endif
-	}else{
-#if (defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE))
-		ret = ppa_get_pppoa_info(ppp_dev, pch->chan->private, ppp_info_id >>PPA_PPP_MASK_LEN, value);
-#endif
-	}
-	spin_unlock_bh(&pn->all_channels_lock);
-
-	return ret;
-
-
-err_unlockppp:
-	ppp_unlock(ppp);
-
-	return ret;
-}
-EXPORT_SYMBOL(ppa_ppp_get_info);
-
-#endif
 /* Module/initialization stuff */
 
 module_init(ppp_init);
 module_exit(ppp_cleanup);
-#if (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE) ) && defined(CONFIG_ATM)
-EXPORT_SYMBOL(getPPPChannel);
-#endif
 
 EXPORT_SYMBOL(ppp_register_net_channel);
 EXPORT_SYMBOL(ppp_register_channel);

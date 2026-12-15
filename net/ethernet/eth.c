@@ -305,14 +305,8 @@ EXPORT_SYMBOL(eth_mac_addr);
  */
 int eth_change_mtu(struct net_device *dev, int new_mtu)
 {
-#ifdef CONFIG_MACH_FUSIV
-    if (new_mtu < 68 || new_mtu > MAX_ETH_DATA_LEN)
-#else
-    if (new_mtu < 68 || new_mtu > ETH_DATA_LEN)
-#endif
-	{
+	if (new_mtu < 68 || new_mtu > ETH_DATA_LEN)
 		return -EINVAL;
-	}
 	dev->mtu = new_mtu;
 	return 0;
 }
@@ -343,6 +337,11 @@ const struct header_ops eth_header_ops ____cacheline_aligned = {
 void ether_setup(struct net_device *dev)
 {
 	dev->header_ops		= &eth_header_ops;
+#ifdef CONFIG_COMPAT_NET_DEV_OPS
+	dev->change_mtu		= eth_change_mtu;
+	dev->set_mac_address 	= eth_mac_addr;
+	dev->validate_addr	= eth_validate_addr;
+#endif
 	dev->type		= ARPHRD_ETHER;
 	dev->hard_header_len 	= ETH_HLEN;
 	dev->mtu		= ETH_DATA_LEN;
@@ -405,4 +404,4 @@ char *print_mac(char *buf, const unsigned char *addr)
 	_format_mac_addr(buf, MAC_BUF_SIZE, addr, ETH_ALEN);
 	return buf;
 }
-//deprecated: EXPORT_SYMBOL(print_mac);
+EXPORT_SYMBOL(print_mac);
