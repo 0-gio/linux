@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPMAC_MAIN_H_
 #define _CPMAC_MAIN_H_
 #include <linux/avm_event.h>
@@ -43,4 +42,3 @@ void cpmac_main_dev_init (struct net_device *dev);
 void cpmac_main_probe(void);
 
 #endif
-

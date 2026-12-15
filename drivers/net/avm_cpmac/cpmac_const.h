@@ -15,15 +15,12 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPMAC_CONST_H_
 #define _CPMAC_CONST_H_
 
 #include <linux/version.h>
 
-#define CPMAC_MAX_LED_HANDLES 4
-
-#define AVM_CPMAC_MAX_HWREV_LENGTH 20
+#define CPMAC_MAX_LED_HANDLES 4u
 
 #define CPMAC_TICK_LENGTH         (10 * HZ)
 

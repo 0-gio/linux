@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 #include <linux/interrupt.h>
 #include <linux/timer.h>
@@ -51,12 +50,6 @@
 #include <linux/avm_cpmac.h>
 #include <linux/adm_reg.h>
 
-#if defined(CONFIG_AR9)
-#include <ifx_types.h>
-#include <ifx_regs.h>
-#include <common_routines.h>
-#endif
-
 #include "cpmac_if.h"
 #include "cpmac_const.h"
 #include "cpmac_debug.h"
@@ -69,6 +62,8 @@
 #include "tantos.h"
 #include "cpphy_adm6996.h"
 #include "cpphy_ar8216.h"
+#include "cpmac_puma_if.h"
+#include "mii_reg.h"
 
 #if defined(CONFIG_AVM_LED_EVENTS) || defined(CONFIG_AVM_LED_EVENTS_MODULE)
 #include <linux/avm_led_event.h>
@@ -87,22 +82,23 @@ extern unsigned int cpmac_devices_installed;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned short mdio_read(unsigned short phy, unsigned short address) {
-    return cpphy_mdio_user_access_read(address, phy);
+unsigned short mdio_read(cpphy_mdio_t *mdio, unsigned short phy, unsigned short address) {
+    return cpphy_mdio_user_access_read(mdio, address, phy);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned short mdio_write(unsigned short phy, 
+unsigned short mdio_write(cpphy_mdio_t  *mdio, 
+                          unsigned short phy, 
                           unsigned short address,
                           unsigned short value) {
-    cpphy_mdio_user_access_write(address, phy, value);
+    cpphy_mdio_user_access_write(mdio, address, phy, value);
     return 0;
 }
 
 
-#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void cpphy_mdio_mdix_delay(cpphy_mdio_t *mdio) {
@@ -146,11 +142,14 @@ static void cpphy_mdio_user_access(cpphy_mdio_t   *mdio,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int cpphy_mdio_user_access_read(unsigned short  regadr, unsigned short  phyadr) {
+unsigned int cpphy_mdio_user_access_read(cpphy_mdio_t   *mdio,
+                                         unsigned short  regadr,
+                                         unsigned short  phyadr) {
     unsigned int value;
 
     if(down_interruptible(&mdio->semaphore)) {
         DEB_WARN("[%s] Could not obtain semaphore! Running anyway.\n", __FUNCTION__);
+        return 0;
     }
     cpphy_mdio_wait_for_access_complete(mdio);  /* Wait until UserAccess ready */
     cpphy_mdio_user_access(mdio, 0, regadr, phyadr, 0); /* no Write Bit */
@@ -164,11 +163,13 @@ unsigned int cpphy_mdio_user_access_read(unsigned short  regadr, unsigned short 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_user_access_write(unsigned short  regadr,
+void cpphy_mdio_user_access_write(cpphy_mdio_t   *mdio,
+                                  unsigned short  regadr,
                                   unsigned short  phyadr,
                                   unsigned short  data) {
     if(down_interruptible(&mdio->semaphore)) {
         DEB_WARN("[%s] Could not obtain semaphore! Running anyway.\n", __FUNCTION__);
+        return;
     }
     cpphy_mdio_wait_for_access_complete(mdio);  /* Wait until UserAccess ready */
     cpphy_mdio_user_access(mdio, MDIO_USER_ACCESS_WRITE, regadr, phyadr, data);
@@ -181,7 +182,7 @@ void cpphy_mdio_user_access_write(unsigned short  regadr,
  * Purpose       : Program EPHY registers                                                   *
  * Parameters    : PHY number, register ID, register value                                  *
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_OHIO)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static void cpphy_mdio_WriteEphyTestRegs(cpphy_mdio_t *mdio,
                                          unsigned int  MiiPhyNum,
                                          unsigned int  TestCfgRegNum,
@@ -199,15 +200,15 @@ static void cpphy_mdio_WriteEphyTestRegs(cpphy_mdio_t *mdio,
     /* Back to normal mode */
     cpphy_mdio_user_access_write(mdio, 20, MiiPhyNum, 0x0000);
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void cpphy_mdio_mdix_update(unsigned int On __attribute__ ((unused))) {
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     avm_gpio_out_bit(GPIO_BIT_MII_MDIX, On ? 1 : 0);
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 }
 
 
@@ -229,7 +230,7 @@ static void cpphy_mdio_timeout(cpphy_mdio_t *mdio) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_set_phy_led(cpphy_mdio_t *mdio) {
+static void cpphy_mdio_set_phy_led(cpphy_mdio_t *mdio) {
 #   if defined(CONFIG_AVM_LED)
     if(mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle != 0) {
         avm_led_action_with_handle(mdio->cpmac_priv->led[mdio->cpmac_priv->inst].handle,
@@ -249,6 +250,9 @@ void cpphy_mdio_set_phy_led(cpphy_mdio_t *mdio) {
         /* -> dont register low cpphy driver at cpmac */
         cpmac_global.event_data.port[mdio->inst].link = (mdio->state == CPPHY_MDIO_ST_LINKED);
         cpmac_global.event_data.port[mdio->inst].speed100 = !mdio->slow_speed;
+        cpmac_global.event_data.port[mdio->inst].speed =   (!mdio->slow_speed)
+                                                         ? avm_event_ethernet_speed_100M
+                                                         : avm_event_ethernet_speed_10M;
         cpmac_global.event_data.port[mdio->inst].fullduplex = !mdio->half_duplex;
     }
 }
@@ -310,12 +314,12 @@ static void cpphy_mdio_found_state(cpphy_mdio_t *mdio) {
     /* Reset the Phy and proceed with auto-negotiation */
     cpphy_mdio_reset_phy(mdio);
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     /* Fix phy according to TI */
     if(!mdio->switch_config.is_switch) {
         cpphy_mdio_WriteEphyTestRegs(mdio, 31, 0x16, TNETD73XX_EPHY_TRIM_VALUE);
     }
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
     /* Now setup the MDIOUserPhySel register */
     MDIO_USER_PHY_SELECT(mdio->inst) = mdio->phy_num;
@@ -407,7 +411,7 @@ static void cpphy_mdio_nway_wait_state(cpphy_mdio_t *mdio) {
         }
         if(PhyStatus & PHY_LINKED) {
             mdio->state = CPPHY_MDIO_ST_LINKED;
-            cpmac_global.linked = 1;
+            mdio->linked = 1;
             cpphy_mdio_set_phy_led(mdio);
             cpphy_mgmt_event_dataupdate(mdio); /* Status changed to LINKED */
         } else {
@@ -428,7 +432,7 @@ static void cpphy_mdio_link_wait_state(cpphy_mdio_t *mdio) {
     PhyStatus = cpphy_mdio_user_access_read(mdio, PHY_STATUS_REG, mdio->phy_num);
     if(PhyStatus & PHY_LINKED) {
         mdio->state = CPPHY_MDIO_ST_LINKED;
-        cpmac_global.linked = 1;
+        mdio->linked = 1;
         cpphy_mdio_set_phy_led(mdio);
         cpphy_mgmt_event_dataupdate(mdio); /* Status changed to LINKED */
 #       if defined(CONFIG_AVM_POWERMETER)
@@ -444,7 +448,7 @@ static void cpphy_mdio_link_wait_state(cpphy_mdio_t *mdio) {
 \*------------------------------------------------------------------------------------------*/
 static void cpphy_mdio_linked_state(cpphy_mdio_t *mdio) {
     if(!(MDIO_LINK & (1 << mdio->phy_num))) {
-        cpmac_global.linked = 0;
+        mdio->linked = 0;
         /* No switch, not linked */
         if(mdio->nway_mode & NWAY_AUTO) {
             mdio->state = CPPHY_MDIO_ST_NWAY_WAIT;
@@ -471,7 +475,7 @@ static void cpphy_mdio_default_state(cpphy_mdio_t *mdio __attribute__ ((unused))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_phy_tick(cpphy_mdio_t *mdio) {
+static void cpphy_mdio_phy_tick(cpphy_mdio_t *mdio) {
     unsigned int last_state = mdio->state;
 #   if defined(CPU_PROFILE_LOG)
     ohio_simple_profiling_text("cpphy_mdio_phy_tick");
@@ -511,7 +515,7 @@ void cpphy_mdio_phy_tick(cpphy_mdio_t *mdio) {
         DEB_INFO("[%s][%d]: state %u -> %u, MACCONTROL 0x%08X, %s\n", __FUNCTION__,
                  mdio->inst, last_state, mdio->state, mdio->cpmac_priv->CPGMAC_F->MAC_CONTROL.Reg,
                  (mdio->state == CPPHY_MDIO_ST_LINKED) ? "Linked" : "Not Linked");
-#       elif defined(CONFIG_MIPS_OHIO) /*--- #if defined(CONFIG_MIPS_UR8) ---*/
+#       elif defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) /*--- #if defined(CONFIG_MIPS_UR8) ---*/
         struct net_device *p_dev = mdio->cpmac_priv->owner;
         /* Phy State Change Detected */
         if((mdio->state == CPPHY_MDIO_ST_LINKED) && !mdio->half_duplex) {
@@ -521,7 +525,7 @@ void cpphy_mdio_phy_tick(cpphy_mdio_t *mdio) {
         DEB_INFO("[%s][%d]: state %u -> %u, MACCONTROL 0x%08X, %s\n", __FUNCTION__,
                  mdio->inst, last_state, mdio->state, CPMAC_MACCONTROL(p_dev->base_addr),
                  (mdio->state == CPPHY_MDIO_ST_LINKED) ? "Linked" : "Not Linked");
-#       endif /*--- #elif defined(CONFIG_MIPS_OHIO) ---*/ /*--- #if defined(CONFIG_MIPS_UR8) ---*/
+#       endif /*--- #elif defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/ /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
         /* If the state changed, we should check at once for another change */
         if(cpmac_global.power.timeout == CPMAC_TICK_LENGTH) {
@@ -552,16 +556,17 @@ void cpphy_mdio_phy_check_link(cpphy_mdio_t *mdio) {
     }
     cpphy_mdio_phy_tick(mdio);
 }
-#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+
+
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned long cpphy_mdio_tick(void) {
-    cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio; /* FIXME */
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
-    unsigned int old_linked = cpmac_global.linked;
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+unsigned long cpphy_mdio_tick(cpphy_mdio_t *mdio) {
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+    unsigned int old_linked = mdio->linked;
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 #   if defined(CPU_PROFILE_LOG)
     ohio_simple_profiling_text("cpphy_mdio_tick");
@@ -569,24 +574,24 @@ unsigned long cpphy_mdio_tick(void) {
     /* Update link information for switch products, if necessary */
     cpmac_global.power.timeout = CPMAC_TICK_LENGTH;
     cpphy_mgmt_check_link(mdio);
-    /*--- if(cpmac_global.phys > 1) { ---*/
-        /*--- cpphy_mgmt_check_link(&cpmac_global.cpphy[1].mdio); ---*/ /* FIXME */
-    /*--- } ---*/
+    if(cpmac_global.phys > 1) {
+        cpphy_mgmt_check_link(&cpmac_global.cpphy[1].mdio); /* FIXME */
+    }
     /* TODO Link management for FUSIV should turn off send queue, if needed */
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
-    if(cpmac_global.linked != old_linked) {
-        cpmac_main_handle_mdio_status_ind(mdio->cpmac_priv, cpmac_global.linked);
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+    if(mdio->linked != old_linked) {
+        cpmac_main_handle_mdio_status_ind(mdio->cpmac_priv, mdio->linked);
     }
     tasklet_schedule(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
     return cpmac_global.power.timeout;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_init_phy(phy_number_t phy_number __attribute__ ((unused))) {
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+void cpphy_mdio_init_phy(cpphy_mdio_t *mdio __attribute__ ((unused))) {
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
     /* If disabling the power_down for PHYs is needed */
     mdio->power_down = 1;
     mdio->state = CPPHY_MDIO_ST_FINDING;
@@ -595,254 +600,135 @@ void cpphy_mdio_init_phy(phy_number_t phy_number __attribute__ ((unused))) {
         /* only internal (low) phy can be handled with GPIO_BIT_MII_MDIX! */
         mdio->nway_mode |= NWAY_AUTOMDIX;
     }
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     avm_gpio_ctrl(GPIO_BIT_MII_MDIX, GPIO_PIN, GPIO_OUTPUT_PIN);
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     /* start with assumption: connected to pc with normal cable */
     cpphy_mdio_mdix_update(mdio->mdix);
     avm_gpio_out_bit(30, 0);   /* to check */
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     cpphy_mdio_WriteEphyTestRegs(mdio, 31, 0x16, TNETD73XX_EPHY_TRIM_VALUE);
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
     return;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_init_11G(unsigned char phy_number) {
-    DEB_INFOTRC("[%s] PHY %u, mdio address %u\n", __FUNCTION__, phy_number, 
-                cpmac_global.phy[phy_number].mdio_address);
-    cpmac_global.power.port_on[cpmac_global.phy[phy_number].port_offset] = 1;
+void cpphy_mdio_init_11G(cpphy_mdio_t *mdio) {
+    unsigned int mdio_address = mdio->phy_num; /* TODO Correct this! */
+    unsigned char tries = 0;
+
+    DEB_INFOTRC("[%s] PHY %u, mdio address %u\n", __FUNCTION__, mdio->phy_num, mdio->phy_num);
+    cpmac_global.power.port_on[mdio->inst] = 1; /* TODO */
+
+    while(1) {
+        if(0xffff != mdio_read(mdio, mdio_address, MII_REG_PHY_ID1)) {
+            break;
+        }
+        tries++;
+        if(tries >= 3) {
+            panic("[%s] Could not revive PHY after %u tries!\n", __FUNCTION__, tries);
+        }
+        DEB_WARN("[%s] Resetting PHY %u again\n", __FUNCTION__, mdio->phy_num);
+        cpphy_mgmt_device_power_up(mdio->reset_bit, 0);
+        ssleep(1);
+        cpphy_mgmt_device_power_up(mdio->reset_bit, 1);
+        ssleep(1);
+    }
+
+    mdio_write(mdio, mdio_address, MII_REG_CONTROL, MII_REG_CONTROL_RESET | MII_REG_CONTROL_AUTONEG_ENABLE);
+    msleep(500);
+    mdio_write(mdio, mdio_address, MII_REG_AUTONEG_ADV, 0x07e1);
     /* Declare PHY as part of a multi port device. Set MSPT according to Lantiq hint */
     /* (concerning link problems with GBit switches */
     /* Set MSPT according to Lantiq hint (concerning link problems with GBit switches */
     /* and activate GBit FD and HD for now */
-    mdio_write(cpmac_global.phy[phy_number].mdio_address, 0x09, 0x700);
+    mdio_write(mdio, mdio_address, MII_REG_1000BASET_CTRL,   MII_REG_1000BASET_CTRL_ADV_HD
+                                                           | MII_REG_1000BASET_CTRL_ADV_FD
+                                                           | MII_REG_1000BASET_CTRL_MSPT);
     /* Enable auto downshift from GBit/s to 100 MBit/s after three autoneg failures */
-    mdio_write(cpmac_global.phy[phy_number].mdio_address, 0x14, 0x8006);
+    mdio_write(mdio, mdio_address,0x14, 0x8006);
     /* Fix against bad links */
-    mdio_write(cpmac_global.phy[phy_number].mdio_address, 0x1d, 0x100);
+    mdio_write(mdio, mdio_address,0x1d, 0x100);
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_init_AR8030(unsigned char phy_number) {
-    cpmac_global.power.port_on[cpmac_global.phy[phy_number].port_offset] = 1;
-    DEB_INFOTRC("[%s] PHY %u, mdio address %u\n", __FUNCTION__, phy_number, 
-                cpmac_global.phy[phy_number].mdio_address);
-}
+void cpphy_mdio_init_vitesse(cpphy_mdio_t *mdio) {
+    unsigned short port = 1 - mdio->inst;
+    DEB_INFOTRC("[%s] PHY %u\n", __FUNCTION__, port);
+    cpmac_global.power.port_on[port] = 1;
 
+#define GIG_PORT0_BASE   0xb9110000
+#define GIG_PORT1_BASE   0xb9150000
+#define PORT_CFG_OFF     0x880
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_init_AR8035(unsigned char phy_number) {
-#   if defined(CONFIG_AR9)
-    unsigned int value, shift;
-    phy_global_t *phy = &cpmac_global.phy[phy_number];
-
-    value  = IFX_REG_R32(IFX_RCU_PPE_CONF);
-    shift = (phy_number == 1) ? 9 : 18;
-    value &= ~(0x7 << shift);
-    value |= (0x9 << shift);        /*--- Bypass DLL - no Delay ---*/
-    IFX_REG_W32(value, IFX_RCU_PPE_CONF);  
-
-    /*--- das Delay im PHY einstellen ---*/
-    mdio_write(phy->mdio_address, 0x1d, 5);         /*--- enable DebugRegister 5 ---*/
-    mdio_write(phy->mdio_address, 0x1e, 0x2d47);    /*--- 2n Delay im PHY setzen ---*/
-
-#   endif /*--- #if defined(CONFIG_AR9) ---*/
-    cpmac_global.power.port_on[cpmac_global.phy[phy_number].port_offset] = 1;
-    DEB_INFOTRC("[%s] PHY %u, mdio address %u\n", __FUNCTION__, phy_number, 
-                cpmac_global.phy[phy_number].mdio_address);
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpmac_ar9_set_port_link(void) {
-
-    if(cpmac_global.linked & 0x01) {
-        int RegData;
-        RegData = cpmac_ar9_get_switch_register(0x4);
-        RegData |= 0x1 << 18; /* Force MAC0 link up */
-        cpmac_ar9_set_switch_register(0x4, RegData);
+    /*--- nicht schön aber selten fix 10MBit Problem ---*/
+    if (port) {
+        *(volatile unsigned int *)(GIG_PORT1_BASE + PORT_CFG_OFF) &= ~(0x7<<9);
+        *(volatile unsigned int *)(GIG_PORT1_BASE + PORT_CFG_OFF) |=  (0x4<<9);
     } else {
-        int RegData;
-        RegData = cpmac_ar9_get_switch_register(0x4);
-        RegData &= ~(0x1 << 18); /* Force MAC0 link down */
-        cpmac_ar9_set_switch_register(0x4, RegData);
-    }
-    if(cpmac_global.linked & 0x02) {
-        int RegData;
-        RegData = cpmac_ar9_get_switch_register(0x8);
-        RegData |= 0x1 << 18; /* Force MAC1 link up */
-        cpmac_ar9_set_switch_register(0x8, RegData);
-    } else {
-        int RegData;
-        RegData = cpmac_ar9_get_switch_register(0x8);
-        RegData &= ~(0x1 << 18); /* Force MAC1 link down */
-        cpmac_ar9_set_switch_register(0x8, RegData);
+        *(volatile unsigned int *)(GIG_PORT0_BASE + PORT_CFG_OFF) &= ~(0x7<<9);
+        *(volatile unsigned int *)(GIG_PORT0_BASE + PORT_CFG_OFF) |=  (0x4<<9);
     }
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmac_ar9_set_port_speed(unsigned char port,
-                              unsigned char speed,
-                              unsigned char fullduplex);
-unsigned int cpphy_mdio_check_link_AR8035(phy_number_t phy_number) {
+unsigned int cpphy_mdio_check_link_11G(cpphy_mdio_t *mdio) {
     unsigned short link = 0;
+    unsigned char port = mdio->phy_num; /* TODO */
+#   if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5)
     unsigned char speed = 0, fullduplex = 0;
     unsigned int status = 0;
-    phy_global_t *phy = &cpmac_global.phy[phy_number];
-    unsigned char port = phy->port_offset;
+#   endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5) ---*/
 
-    DEB_TRC("[%s] Check link port %u (PHY number %u, mdio %u)\n", 
-            __FUNCTION__, phy->port_offset, phy_number, phy->mdio_address);
+    DEB_TRC("[%s] Check link port %u (PHY number %u)\n", __FUNCTION__, port, mdio->phy_num);
 
     if(!cpmac_global.power.port_on[port]) {
         /* Without power, the link information would be wrong */
         link = 0;
         DEB_TRC("[%s] Port %u is powered down\n", __FUNCTION__, port);
     } else {
-        /* Check real time link information */
-        status = mdio_read(phy->mdio_address, 0x11);
-        link = (status & (0x1 << 10)) ? 1 : 0;
-        speed = (status >> 14) & 0x3;
-        fullduplex = (status & (0x1 << 13)) ? 1 : 0;
-#       if defined(CONFIG_AR9)
-        cpmac_ar9_set_port_speed(phy_number - 1, speed, fullduplex);
-#       endif /*--- #if defined(CONFIG_AR9) ---*/
-        DEB_DEBUG("[%s] Port %u is %s linked %s (0x11 = %#x)\n", 
-                  __FUNCTION__, port, link ? "" : "not", 
-                  fullduplex ? "FD" : "HD", status);
-    }
-    cpmac_global.linked =   (cpmac_global.linked & ~(1 << port))
-                          | (link << port);
-    if(!link) {
-        speed = avm_event_ethernet_speed_no_link;
-    } else {
-        switch(speed) {
-            case 0: speed = avm_event_ethernet_speed_10M; break;
-            case 1: speed = avm_event_ethernet_speed_100M; break;
-            case 2: speed = avm_event_ethernet_speed_1G; break;
-            default:
-            case 3: speed = avm_event_ethernet_speed_error; break;
-        }
-    }
-    status = mdio_read(phy->mdio_address, 0x13);
-    if(status & 0x6c00) {
-        /* Recognize a link change that was too fast for the link status polling */
-        speed = avm_event_ethernet_speed_error;
-    }
-
-    if(   (cpmac_global.event_data.port[port].link == link)
-       && (cpmac_global.event_data.port[port].speed == speed)
-       && (cpmac_global.event_data.port[port].fullduplex == fullduplex)
-       && (speed != avm_event_ethernet_speed_error)) {
-        /* No link details changed */
-        DEB_DEBUG("[%s] Got port %u update without changes\n", __FUNCTION__, port);
-        return cpmac_global.linked;
-    }
-#   if defined(CONFIG_AR9)
-    cpmac_ar9_set_port_link();
-#   endif
-    cpmac_global.event_update_needed++;
-    cpmac_global.event_data.port[port].link = link;
-    cpmac_global.event_data.port[port].speed = speed;
-    cpmac_global.event_data.port[port].fullduplex = fullduplex;
-
-    if(!link) {
-        DEB_INFO("[%s] LINK change: Port Number %u\n", __FUNCTION__, port);
-        if(port >= 1) {
-            DEB_INFO("[%s] reset PHY %u\n", __FUNCTION__, port);
-            cpphy_mgmt_reset_port(phy_number, 1);
-            msleep(500);
-            cpphy_mgmt_reset_port(phy_number, 0);
-            if(phy->f->init_phy) {
-                phy->f->init_phy(phy_number);
-            }
-        }
-    }
-    return cpmac_global.linked;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned int cpphy_mdio_check_link_11G(phy_number_t phy_number) {
-    unsigned short link = 0;
-    phy_global_t *phy = &cpmac_global.phy[phy_number];
-    unsigned char port = phy->port_offset;
-
-    DEB_TRC("[%s] Check link port %u (PHY number %u)\n", __FUNCTION__, phy->port_offset, phy_number);
-
-    if(!cpmac_global.power.port_on[port]) {
-        /* Without power, the link information would be wrong */
-        link = 0;
-        DEB_TRC("[%s] Port %u is powered down\n", __FUNCTION__, port);
-    } else {
-        unsigned int status = 0;
-        unsigned char speed = 0, fullduplex = 0;
-
-        link = (mdio_read(port, 0x01) >> 2) & 0x1;
+        link = (mdio_read(mdio, port, 0x01) >> 2) & 0x1;
+#       if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5)
         if(link == 1) {
             /* Check real time link information */
-            status = mdio_read(port, 0x18);
+            status = mdio_read(mdio, port, 0x18);
             speed = status & 0x3;
             fullduplex = (status & 0x8) ? 1 : 0;
 #           if defined(CONFIG_AR9)
             cpmac_ar9_set_port_speed(port, speed, fullduplex);
-#           endif
+#           elif defined(CONFIG_ARCH_PUMA5) /*--- #if defined(CONFIG_AR9) ---*/
+            cpmac_puma_set_port_speed(port, speed, fullduplex);
+#           endif /*--- #elif defined(CONFIG_ARCH_PUMA5) ---*/
         }
         DEB_DEBUG("[%s] Port %u is %s linked %s (0x1c = %#x)\n", 
                   __FUNCTION__, port, link ? "" : "not", 
                   fullduplex ? "FD" : "HD", status);
+#       endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_ARCH_PUMA5) ---*/
     }
-    cpmac_global.linked =   (cpmac_global.linked & ~(1 << port))
-                          | (link << port);
+    mdio->linked =   (mdio->linked & ~(1 << port))
+                   | (link << port);
     if(cpmac_global.event_data.port[port].link != link) {
-#       if defined(CONFIG_AR9)
-        cpmac_ar9_set_port_link();
-#       endif
-        /* Link changed. Update link status */
-        /*--- status = mdio_read(port, 0x1c); ---*/
-        /*--- speed = (status >> 3) & 0x3; ---*/
-        /*--- cpmac_global.event_data.port[port].speed100 = (((status & ATHR_PHY_STATUS_SPEED_MASK) >> ATHR_PHY_STATUS_SPEED_SHIFT) == 1) ? 1 : 0; ---*/
-        /*--- cpmac_global.event_data.port[port].fullduplex = (status & ATHR_PHY_STATUS_DUPLEX) ? 1 : 0; ---*/
-        cpmac_global.event_update_needed++;
+        mdio->event_update_needed++;
     }
     cpmac_global.event_data.port[port].link = link;
 
-    return cpmac_global.linked;
+    return mdio->linked;
 }
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_mdio_init_vitesse(unsigned char phy_number) {
-    DEB_INFOTRC("[%s] PHY %u\n", __FUNCTION__, phy_number);
-    cpmac_global.power.port_on[cpmac_global.phy[phy_number].port_offset] = 1;
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpmac_fusiv_set_port_speed(cpphy_mdio_t *mdio,
-                                unsigned char speed,
-                                unsigned char fullduplex); /* FIXME */
-unsigned int cpphy_mdio_check_link_vitesse(phy_number_t phy_number) {
-    phy_global_t *phy = &cpmac_global.phy[phy_number];
-    unsigned char port = phy->port_offset;
-    unsigned short link = 0;
-#   if defined(CONFIG_FUSIV_VX180)
+unsigned int cpphy_mdio_check_link_vitesse(cpphy_mdio_t *mdio) {
+    unsigned short link = 0, port = 1 - mdio->inst;
     unsigned char fullduplex = 0;
-#   endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
-    /*--- DEB_TRC("[%s] Check link port %u (PHY nummer %u)\n", __FUNCTION__, port, mdio->phy_num); ---*/
+    DEB_DEBUG("[%s] Check link port %u (PHY nummer %u)\n", __FUNCTION__, port, mdio->phy_num);
 
     if(!cpmac_global.power.port_on[port]) {
         /* Without power, the link information would be wrong */
@@ -853,44 +739,54 @@ unsigned int cpphy_mdio_check_link_vitesse(phy_number_t phy_number) {
         unsigned char speed = 0;
 
         /* Check real time link information */
-        status = mdio_read(phy->mdio_address, 0x1);
+        status = mdio_read(&cpmac_global.cpphy[0].mdio, mdio->phy_num, 0x1);
         link = (status & 0x4) ? 1 : 0;
-        DEB_TEST("[%s] link status %#x\n", __FUNCTION__, status);
+        DEB_TEST("[%s] port %u link status %#x\n", __FUNCTION__, port, status);
 
         if(link) {
-            status = mdio_read(phy->mdio_address, 0x1c);
+            status = mdio_read(&cpmac_global.cpphy[0].mdio, mdio->phy_num, 0x1c);
             speed = (status >> 3) & 0x3;
-            if(speed == 0) { /* FIXME */
-                DEB_WARN("[%s] 10 MBit/s does not work yet!\n", __FUNCTION__);
+            switch(speed) {
+                case 0:
+                    speed = avm_event_ethernet_speed_10M;
+                    break;
+                case 1:
+                    speed = avm_event_ethernet_speed_100M;
+                    break;
+                case 2:
+                    speed = avm_event_ethernet_speed_1G;
+                    break;
+                default:
+                    DEB_ERR("[%s] Illegal speed value %u from port %u!\n", __FUNCTION__, speed, port);
+                    return mdio->linked;
             }
-#           if defined(CONFIG_FUSIV_VX180)
-            {
-                fullduplex = (status >> 5) & 0x1;
-                cpmac_fusiv_set_port_speed(mdio, speed, fullduplex);
-            }
-#           endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+            fullduplex = (status >> 5) & 0x1;
+            cpmac_global.event_data.port[port].speed = speed;
+            cpmac_global.event_data.port[port].fullduplex = fullduplex;
+#           if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+            cpmac_fusiv_set_port_speed(1 - port, speed, fullduplex);
+#           endif /*--- #if defined(CONFIG_FUSIV_VX180)  || defined(CONFIG_FUSIV_VX185)---*/
         }
         /*--- DEB_TRC("[%s] Port %u is %s linked %s (0x1c = %#x)\n", ---*/ 
                 /*--- __FUNCTION__, port, link ? "" : "not", ---*/ 
                 /*--- fullduplex ? "FD" : "HD", status); ---*/
     }
-    /*--- newlink =   (cpmac_global.linked & ~(1 << mdio->switch_config.external_port_offset)) ---*/ 
+    /*--- newlink =   (mdio->linked & ~(1 << mdio->switch_config.external_port_offset)) ---*/ 
               /*--- | (link << mdio->switch_config.external_port_offset); ---*/
-    cpmac_global.linked =   (cpmac_global.linked & ~(1 << port))
-                          | (link << port);
+    mdio->linked =   (mdio->linked & ~(1 << port))
+                   | (link << port);
     if(cpmac_global.event_data.port[port].link != link) {
         /* Link changed. Update link status */
-        /*--- status = mdio_read(port, 0x1c); ---*/
+        /*--- status = mdio_read(mdio, port, 0x1c); ---*/
         /*--- speed = (status >> 3) & 0x3; ---*/
         /*--- cpmac_global.event_data.port[port].speed100 = (((status & ATHR_PHY_STATUS_SPEED_MASK) >> ATHR_PHY_STATUS_SPEED_SHIFT) == 1) ? 1 : 0; ---*/
         /*--- cpmac_global.event_data.port[port].fullduplex = (status & ATHR_PHY_STATUS_DUPLEX) ? 1 : 0; ---*/
-        cpmac_global.event_update_needed++;
+        mdio->event_update_needed++;
     }
     cpmac_global.event_data.port[port].link = link;
 
-    return cpmac_global.linked;
+    return mdio->linked;
 }
-
 
 /*----------------------------------------------------------------------------------*\
   Start MDIO Negotiation
@@ -901,14 +797,14 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
     cpphy_mdio_t *mdio = &cpphy_global->mdio;
     cpmac_priv_t *cpmac_priv = cpphy_global->cpmac_priv;
 
-    cpmac_global.linked = 0;
+    mdio->linked = 0;
     mdio->cpmac_priv = cpmac_priv;
     for(port = 0; port < CPMAC_MAX_LED_HANDLES; port++) {
-        cpmac_global.led[port].handle = 0;
-        cpmac_global.led[port].on = 0;
+        mdio->cpmac_priv->led[port].handle = 0;
+        mdio->cpmac_priv->led[port].on = 0;
     }
 
-#   if defined(CONFIG_MIPS_OHIO)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     /*  MII not setup, Setup initial condition  */
     if(cpmac_devices_installed == 1) {
         /* reset only during the first cpphy driver registration */
@@ -919,7 +815,7 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
 
     /*--- MDIO_CR = MDIO_CR_ENABLE | MDIO_CR_CLKDIV((avm_get_clock(avm_clock_id_vbus) / CPPHY_CLK_FREQ) - 1); ---*/
     /*--- DEB_INFO("cpphy_mdio_init, vbus clk: %u\n", avm_get_clock(avm_clock_id_vbus)); ---*/
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 #ifdef undef
     /* int pacing: chance to reduce (high) number of ints -> better caching + less redundancy */
@@ -929,10 +825,10 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
     ohioint_ctrl_irq_pacing(OHIOINT_CPMAC0, 0, avm_get_clock(avm_clock_id_vbus) / (1000000 * 4 / 2), 2);
 #endif
 
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
     /* design: must contain NWAY_HD100 or NWAY_HD10 */
     mdio->nway_mode = NWAY_AUTO|NWAY_HD10|NWAY_HD100|NWAY_FD10|NWAY_FD100;
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
     mdio->half_duplex = 0;
     mdio->slow_speed = 0;
@@ -952,9 +848,11 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
     mdio->cpmac_irq = 0;
 
     if(mdio->inst == 0) {
+        cpphy_mgmt_init(mdio);
         cpphy_mgmt_power_init(mdio);
-        cpphy_mgmt_work_start();
-        cpphy_mgmt_work_add(CPMAC_WORK_TICK, cpphy_mdio_tick, 0);
+        cpphy_mgmt_work_start(mdio);
+
+        cpphy_mgmt_work_add(mdio, CPMAC_WORK_TICK, cpphy_mdio_tick, 0);
     }
 }
 
