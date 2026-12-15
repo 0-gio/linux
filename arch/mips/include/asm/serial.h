@@ -1,22 +1,18 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * This file is subject to the terms and conditions of the GNU General Public
- * License.  See the file "COPYING" in the main directory of this archive
- * for more details.
- *
- * Copyright (C) 1999 by Ralf Baechle
- * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
+ * Copyright (C) 2017 MIPS Tech, LLC
  */
-#ifndef _ASM_SERIAL_H
-#define _ASM_SERIAL_H
+#ifndef __ASM__SERIAL_H
+#define __ASM__SERIAL_H
 
-
+#ifdef CONFIG_MIPS_GENERIC
 /*
- * This assumes you have a 1.8432 MHz clock for your UART.
- *
- * It'd be nice if someone built a serial card with a 24.576 MHz
- * clock, since the 16550A is capable of handling a top speed of 1.5
- * megabits/second; but this requires the faster clock.
+ * Generic kernels cannot know a correct value for all platforms at
+ * compile time. Set it to 0 to prevent 8250_early using it
  */
-#define BASE_BAUD (1843200 / 16)
+#define BASE_BAUD 0
+#else
+#include <asm-generic/serial.h>
+#endif
 
-#endif /* _ASM_SERIAL_H */
+#endif /* __ASM__SERIAL_H */

@@ -1,11 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
 #
 # Makefile for the linux kernel, U300 machine.
 #
 
-obj-y		:= core.o clock.o timer.o gpio.o padmux.o
-obj-m		:=
-obj-n		:=
-obj-		:=
+obj-y		:= core.o
 
-obj-$(CONFIG_ARCH_U300)	          += u300.o
-obj-$(CONFIG_MMC)                 += mmc.o
+obj-$(CONFIG_REGULATOR_AB3100)    += regulator.o
