@@ -19,7 +19,6 @@
 
 #include <asm/uaccess.h>
 #include <asm/ucontext.h>
-#include <asm/syscalls.h>
 
 #define _BLOCKABLE (~(sigmask(SIGKILL) | sigmask(SIGSTOP)))
 
@@ -212,7 +211,7 @@ out:
 	return err;
 }
 
-static inline void setup_syscall_restart(struct pt_regs *regs)
+static inline void restart_syscall(struct pt_regs *regs)
 {
 	if (regs->r12 == -ERESTART_RESTARTBLOCK)
 		regs->r8 = __NR_restart_syscall;
@@ -296,7 +295,7 @@ int do_signal(struct pt_regs *regs, sigset_t *oldset, int syscall)
 			}
 			/* fall through */
 		case -ERESTARTNOINTR:
-			setup_syscall_restart(regs);
+			restart_syscall(regs);
 		}
 	}
 

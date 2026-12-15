@@ -282,6 +282,19 @@ __create_page_tables:
 	.endif
 	str	r6, [r0]
 
+#ifdef CONFIG_AVALANCHE_EVA
+	/*
+	 * Then map EVA config memory, it contains our boot params.
+	 */
+	add	r0, r4, #PAGE_OFFSET >> 18
+	add	r0, r0, #0x00600000 >> 18
+	orr	r6, r7, #(0x80600000 & 0xff000000)
+	.if	(0x80600000 & 0x00f00000)
+	orr	r6, r6, #(0x80600000 & 0x00f00000)
+	.endif
+	str	r6, [r0]
+#endif /*--- #ifdef CONFIG_AVALANCHE_EVA ---*/
+
 #ifdef CONFIG_DEBUG_LL
 	ldr	r7, [r10, #PROCINFO_IO_MMUFLAGS] @ io_mmuflags
 	/*

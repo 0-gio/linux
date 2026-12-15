@@ -1,6 +1,6 @@
 /*
   FUSE: Filesystem in Userspace
-  Copyright (C) 2001-2008  Miklos Szeredi <miklos@szeredi.hu>
+  Copyright (C) 2001-2006  Miklos Szeredi <miklos@szeredi.hu>
 
   This program can be distributed under the terms of the GNU GPL.
   See the file COPYING.
@@ -19,8 +19,6 @@
 #include <linux/backing-dev.h>
 #include <linux/mutex.h>
 #include <linux/rwsem.h>
-#include <linux/rbtree.h>
-#include <linux/poll.h>
 
 /** Max number of pages that can be used in a single read request */
 #define FUSE_MAX_PAGES_PER_REQ 32
@@ -97,39 +95,19 @@ struct fuse_inode {
 	struct list_head writepages;
 };
 
-struct fuse_conn;
-
 /** FUSE specific file data */
 struct fuse_file {
-	/** Fuse connection for this file */
-	struct fuse_conn *fc;
-
 	/** Request reserved for flush and release */
 	struct fuse_req *reserved_req;
-
-	/** Kernel file handle guaranteed to be unique */
-	u64 kh;
 
 	/** File handle used by userspace */
 	u64 fh;
 
-	/** Node id of this file */
-	u64 nodeid;
-
 	/** Refcount */
 	atomic_t count;
 
-	/** FOPEN_* flags returned by open */
-	u32 open_flags;
-
 	/** Entry on inode's write_files list */
 	struct list_head write_entry;
-
-	/** RB node to be linked on fuse_conn->polled_files */
-	struct rb_node polled_node;
-
-	/** Wait queue head for poll */
-	wait_queue_head_t poll_wait;
 };
 
 /** One input argument of a request */
@@ -196,6 +174,8 @@ enum fuse_req_state {
 	FUSE_REQ_FINISHED
 };
 
+struct fuse_conn;
+
 /**
  * A request to the client
  */
@@ -257,12 +237,11 @@ struct fuse_req {
 		struct fuse_forget_in forget_in;
 		struct {
 			struct fuse_release_in in;
-			struct path path;
+			struct vfsmount *vfsmount;
+			struct dentry *dentry;
 		} release;
 		struct fuse_init_in init_in;
 		struct fuse_init_out init_out;
-		struct cuse_init_in cuse_init_in;
-		struct cuse_init_out cuse_init_out;
 		struct {
 			struct fuse_read_in in;
 			u64 attr_ver;
@@ -343,12 +322,6 @@ struct fuse_conn {
 	/** The list of requests under I/O */
 	struct list_head io;
 
-	/** The next unique kernel file handle */
-	u64 khctr;
-
-	/** rbtree of fuse_files waiting for poll events indexed by ph */
-	struct rb_root polled_files;
-
 	/** Number of requests currently in the background */
 	unsigned num_background;
 
@@ -382,22 +355,19 @@ struct fuse_conn {
 	/** Connection failed (version mismatch).  Cannot race with
 	    setting other bitfields since it is only set once in INIT
 	    reply, before any other request, and never cleared */
-	unsigned conn_error:1;
+	unsigned conn_error : 1;
 
 	/** Connection successful.  Only set in INIT */
-	unsigned conn_init:1;
+	unsigned conn_init : 1;
 
 	/** Do readpages asynchronously?  Only set in INIT */
-	unsigned async_read:1;
+	unsigned async_read : 1;
 
 	/** Do not send separate SETATTR request before open(O_TRUNC)  */
-	unsigned atomic_o_trunc:1;
+	unsigned atomic_o_trunc : 1;
 
 	/** Filesystem supports NFS exporting.  Only set in INIT */
-	unsigned export_support:1;
-
-	/** Set if bdi is valid */
-	unsigned bdi_initialized:1;
+	unsigned export_support : 1;
 
 	/*
 	 * The following bitfields are only for optimization purposes
@@ -405,49 +375,43 @@ struct fuse_conn {
 	 */
 
 	/** Is fsync not implemented by fs? */
-	unsigned no_fsync:1;
+	unsigned no_fsync : 1;
 
 	/** Is fsyncdir not implemented by fs? */
-	unsigned no_fsyncdir:1;
+	unsigned no_fsyncdir : 1;
 
 	/** Is flush not implemented by fs? */
-	unsigned no_flush:1;
+	unsigned no_flush : 1;
 
 	/** Is setxattr not implemented by fs? */
-	unsigned no_setxattr:1;
+	unsigned no_setxattr : 1;
 
 	/** Is getxattr not implemented by fs? */
-	unsigned no_getxattr:1;
+	unsigned no_getxattr : 1;
 
 	/** Is listxattr not implemented by fs? */
-	unsigned no_listxattr:1;
+	unsigned no_listxattr : 1;
 
 	/** Is removexattr not implemented by fs? */
-	unsigned no_removexattr:1;
+	unsigned no_removexattr : 1;
 
 	/** Are file locking primitives not implemented by fs? */
-	unsigned no_lock:1;
+	unsigned no_lock : 1;
 
 	/** Is access not implemented by fs? */
-	unsigned no_access:1;
+	unsigned no_access : 1;
 
 	/** Is create not implemented by fs? */
-	unsigned no_create:1;
+	unsigned no_create : 1;
 
 	/** Is interrupt not implemented by fs? */
-	unsigned no_interrupt:1;
+	unsigned no_interrupt : 1;
 
 	/** Is bmap not implemented by fs? */
-	unsigned no_bmap:1;
-
-	/** Is poll not implemented by fs? */
-	unsigned no_poll:1;
+	unsigned no_bmap : 1;
 
 	/** Do multi-page cached writes */
-	unsigned big_writes:1;
-
-	/** Don't apply umask to creation modes */
-	unsigned dont_mask:1;
+	unsigned big_writes : 1;
 
 	/** The number of requests waiting for completion */
 	atomic_t num_waiting;
@@ -481,15 +445,6 @@ struct fuse_conn {
 
 	/** Version counter for attribute changes */
 	u64 attr_version;
-
-	/** Called on final put */
-	void (*release)(struct fuse_conn *);
-
-	/** Super block for this connection. */
-	struct super_block *sb;
-
-	/** Read/write semaphore to hold when accessing sb. */
-	struct rw_semaphore killsb;
 };
 
 static inline struct fuse_conn *get_fuse_conn_super(struct super_block *sb)
@@ -515,12 +470,7 @@ static inline u64 get_node_id(struct inode *inode)
 /** Device operations */
 extern const struct file_operations fuse_dev_operations;
 
-extern const struct dentry_operations fuse_dentry_operations;
-
-/**
- * Inode to nodeid comparison.
- */
-int fuse_inode_eq(struct inode *inode, void *_nodeidp);
+extern struct dentry_operations fuse_dentry_operations;
 
 /**
  * Get a filled in inode
@@ -542,36 +492,31 @@ void fuse_send_forget(struct fuse_conn *fc, struct fuse_req *req,
  * Initialize READ or READDIR request
  */
 void fuse_read_fill(struct fuse_req *req, struct file *file,
-		    loff_t pos, size_t count, int opcode);
+		    struct inode *inode, loff_t pos, size_t count, int opcode);
 
 /**
  * Send OPEN or OPENDIR request
  */
-int fuse_open_common(struct inode *inode, struct file *file, bool isdir);
+int fuse_open_common(struct inode *inode, struct file *file, int isdir);
 
-struct fuse_file *fuse_file_alloc(struct fuse_conn *fc);
-struct fuse_file *fuse_file_get(struct fuse_file *ff);
+struct fuse_file *fuse_file_alloc(void);
 void fuse_file_free(struct fuse_file *ff);
-void fuse_finish_open(struct inode *inode, struct file *file);
+void fuse_finish_open(struct inode *inode, struct file *file,
+		      struct fuse_file *ff, struct fuse_open_out *outarg);
 
-void fuse_sync_release(struct fuse_file *ff, int flags);
+/** Fill in ff->reserved_req with a RELEASE request */
+void fuse_release_fill(struct fuse_file *ff, u64 nodeid, int flags, int opcode);
 
 /**
  * Send RELEASE or RELEASEDIR request
  */
-void fuse_release_common(struct file *file, int opcode);
+int fuse_release_common(struct inode *inode, struct file *file, int isdir);
 
 /**
  * Send FSYNC or FSYNCDIR request
  */
 int fuse_fsync_common(struct file *file, struct dentry *de, int datasync,
 		      int isdir);
-
-/**
- * Notify poll wakeup
- */
-int fuse_notify_poll_wakeup(struct fuse_conn *fc,
-			    struct fuse_notify_poll_wakeup_out *outarg);
 
 /**
  * Initialize file operations on a regular file
@@ -648,20 +593,19 @@ void fuse_put_request(struct fuse_conn *fc, struct fuse_req *req);
 /**
  * Send a request (synchronous)
  */
-void fuse_request_send(struct fuse_conn *fc, struct fuse_req *req);
+void request_send(struct fuse_conn *fc, struct fuse_req *req);
 
 /**
  * Send a request with no reply
  */
-void fuse_request_send_noreply(struct fuse_conn *fc, struct fuse_req *req);
+void request_send_noreply(struct fuse_conn *fc, struct fuse_req *req);
 
 /**
  * Send a request in the background
  */
-void fuse_request_send_background(struct fuse_conn *fc, struct fuse_req *req);
+void request_send_background(struct fuse_conn *fc, struct fuse_req *req);
 
-void fuse_request_send_background_locked(struct fuse_conn *fc,
-					 struct fuse_req *req);
+void request_send_background_locked(struct fuse_conn *fc, struct fuse_req *req);
 
 /* Abort all requests */
 void fuse_abort_conn(struct fuse_conn *fc);
@@ -677,13 +621,6 @@ void fuse_invalidate_entry_cache(struct dentry *entry);
  * Acquire reference to fuse_conn
  */
 struct fuse_conn *fuse_conn_get(struct fuse_conn *fc);
-
-void fuse_conn_kill(struct fuse_conn *fc);
-
-/**
- * Initialize fuse_conn
- */
-void fuse_conn_init(struct fuse_conn *fc);
 
 /**
  * Release reference to fuse_conn
@@ -721,27 +658,5 @@ void fuse_set_nowrite(struct inode *inode);
 void fuse_release_nowrite(struct inode *inode);
 
 u64 fuse_get_attr_version(struct fuse_conn *fc);
-
-/**
- * File-system tells the kernel to invalidate cache for the given node id.
- */
-int fuse_reverse_inval_inode(struct super_block *sb, u64 nodeid,
-			     loff_t offset, loff_t len);
-
-/**
- * File-system tells the kernel to invalidate parent attributes and
- * the dentry matching parent/name.
- */
-int fuse_reverse_inval_entry(struct super_block *sb, u64 parent_nodeid,
-			     struct qstr *name);
-
-int fuse_do_open(struct fuse_conn *fc, u64 nodeid, struct file *file,
-		 bool isdir);
-ssize_t fuse_direct_io(struct file *file, const char __user *buf,
-		       size_t count, loff_t *ppos, int write);
-long fuse_do_ioctl(struct file *file, unsigned int cmd, unsigned long arg,
-		   unsigned int flags);
-unsigned fuse_file_poll(struct file *file, poll_table *wait);
-int fuse_dev_release(struct inode *inode, struct file *file);
 
 #endif /* _FS_FUSE_I_H */

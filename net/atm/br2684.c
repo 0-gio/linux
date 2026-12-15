@@ -26,6 +26,43 @@
 
 #include "common.h"
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+
+
+#if defined(CONFIG_MACH_FUSIV)
+static unsigned char   atmMacAddr[6] = {0x0,0x0,0x1,0x0,0x0,0x0};
+// ===========================================================================
+// Function name:       ATM_getPermanentMacAddress
+// Input Parameters:    none
+// Output Parameters:   mac address
+// Result:              none
+// Description:         Returns the mac address to be used for all ATM based
+//                      logical interfaces.
+// ===========================================================================
+void ATM_getPermanentMacAddress_local(unsigned char *macAddr)
+{
+    memcpy(macAddr, atmMacAddr, 6);
+}
+//extern int AtmUpdateNewVCInfo(int encap, struct atm_vcc *atmvcc, int moduleId,char *ifname);
+int (*AtmUpdateNewVCInfo_ptr)(int encap, struct atm_vcc *atmvcc, int moduleId, char *ifname) = NULL;
+int (*AtmUpdateVCInfo_ptr)(void *atmqos) = NULL;
+//extern int AtmDeleteVCInfo(short vpi,int vci);
+int (*AtmDeleteVCInfo_ptr)(short vpi,int vci) =NULL;
+//extern void ATM_getPermanentMacAddress(unsigned char *macAddr);
+#define ADI_BR2684_MODULE 2
+struct atm_vcc * adi_getvcc(char *ifname);
+#define LLC_BRIDGED_OVERHEAD 10
+#define VC_BRIDGED_OVERHEAD 2
+#define LLC_ROUTED_OVERHEAD 8
+#define VC_ROUTED_OVERHEAD 0
+#endif
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+int (*br2684AddMacAddrToAP_ptr)(unsigned char* dev_addr) = NULL;
+int (*br2684DelMacAddrFromAP_ptr)(unsigned char* dev_addr) = NULL;
+#endif
+
 #ifdef SKB_DEBUG
 static void skb_debug(const struct sk_buff *skb)
 {
@@ -39,6 +76,12 @@ static void skb_debug(const struct sk_buff *skb)
 }
 #else
 #define skb_debug(skb)	do {} while (0)
+#endif
+
+int (*getConfigModuleId_ptr)(int vpi,int vci) = NULL;
+
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+int (*checkPPPOERelayStatus_ptr)(char *name) = NULL;
 #endif
 
 #define BR2684_ETHERTYPE_LEN	2
@@ -78,11 +121,13 @@ struct br2684_vcc {
 	unsigned copies_needed, copies_failed;
 };
 
+static void br2684_close_vcc(struct br2684_vcc *brvcc);
 struct br2684_dev {
 	struct net_device *net_dev;
 	struct list_head br2684_devs;
 	int number;
 	struct list_head brvccs;	/* one device <=> one vcc (before xmas) */
+	struct net_device_stats stats;
 	int mac_was_set;
 	enum br2684_payload payload;
 };
@@ -100,7 +145,7 @@ static LIST_HEAD(br2684_devs);
 
 static inline struct br2684_dev *BRPRIV(const struct net_device *net_dev)
 {
-	return (struct br2684_dev *)netdev_priv(net_dev);
+	return (struct br2684_dev *)net_dev->priv;
 }
 
 static inline struct net_device *list_entry_brdev(const struct list_head *le)
@@ -147,10 +192,9 @@ static struct net_device *br2684_find_dev(const struct br2684_if_spec *s)
  * the way for multiple vcc's per itf.  Returns true if we can send,
  * otherwise false
  */
-static int br2684_xmit_vcc(struct sk_buff *skb, struct net_device *dev,
+static int br2684_xmit_vcc(struct sk_buff *skb, struct br2684_dev *brdev,
 			   struct br2684_vcc *brvcc)
 {
-	struct br2684_dev *brdev = BRPRIV(dev);
 	struct atm_vcc *atmvcc;
 	int minheadroom = (brvcc->encaps == e_llc) ? 10 : 2;
 
@@ -209,10 +253,12 @@ static int br2684_xmit_vcc(struct sk_buff *skb, struct net_device *dev,
 		dev_kfree_skb(skb);
 		return 0;
 	}
+#if !defined(CONFIG_MACH_FUSIV)
 	atomic_add(skb->truesize, &sk_atm(atmvcc)->sk_wmem_alloc);
+#endif
 	ATM_SKB(skb)->atm_options = atmvcc->atm_options;
-	dev->stats.tx_packets++;
-	dev->stats.tx_bytes += skb->len;
+	brdev->stats.tx_packets++;
+	brdev->stats.tx_bytes += skb->len;
 	atmvcc->send(atmvcc, skb);
 	return 1;
 }
@@ -228,19 +274,19 @@ static int br2684_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct br2684_dev *brdev = BRPRIV(dev);
 	struct br2684_vcc *brvcc;
 
-	pr_debug("br2684_start_xmit, skb_dst(skb)=%p\n", skb_dst(skb));
+	pr_debug("br2684_start_xmit, skb->dst=%p\n", skb->dst);
 	read_lock(&devs_lock);
 	brvcc = pick_outgoing_vcc(skb, brdev);
 	if (brvcc == NULL) {
 		pr_debug("no vcc attached to dev %s\n", dev->name);
-		dev->stats.tx_errors++;
-		dev->stats.tx_carrier_errors++;
+		brdev->stats.tx_errors++;
+		brdev->stats.tx_carrier_errors++;
 		/* netif_stop_queue(dev); */
 		dev_kfree_skb(skb);
 		read_unlock(&devs_lock);
 		return 0;
 	}
-	if (!br2684_xmit_vcc(skb, dev, brvcc)) {
+	if (!br2684_xmit_vcc(skb, brdev, brvcc)) {
 		/*
 		 * We should probably use netif_*_queue() here, but that
 		 * involves added complication.  We need to walk before
@@ -248,22 +294,44 @@ static int br2684_start_xmit(struct sk_buff *skb, struct net_device *dev)
 		 *
 		 * Don't free here! this pointer might be no longer valid!
 		 */
-		dev->stats.tx_errors++;
-		dev->stats.tx_fifo_errors++;
+		brdev->stats.tx_errors++;
+		brdev->stats.tx_fifo_errors++;
 	}
 	read_unlock(&devs_lock);
 	return 0;
+}
+
+static struct net_device_stats *br2684_get_stats(struct net_device *dev)
+{
+	pr_debug("br2684_get_stats\n");
+	return &BRPRIV(dev)->stats;
 }
 
 /*
  * We remember when the MAC gets set, so we don't override it later with
  * the ESI of the ATM card of the first VC
  */
+static int (*my_eth_mac_addr) (struct net_device *, void *);
 static int br2684_mac_addr(struct net_device *dev, void *p)
 {
-	int err = eth_mac_addr(dev, p);
+        int err = 0;
+        unsigned char old_mac[6];
+
+        memcpy(old_mac , dev->dev_addr , 6);
+
+	err = my_eth_mac_addr(dev, p);
 	if (!err)
-		BRPRIV(dev)->mac_was_set = 1;
+        {
+           BRPRIV(dev)->mac_was_set = 1;
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+         // delete the old mac in AP and add new one
+           if (br2684DelMacAddrFromAP_ptr)
+             br2684DelMacAddrFromAP_ptr(old_mac);
+           if (br2684AddMacAddrToAP_ptr)
+             br2684AddMacAddrToAP_ptr(dev->dev_addr);
+#endif
+        }
+
 	return err;
 }
 
@@ -333,8 +401,26 @@ static void br2684_close_vcc(struct br2684_vcc *brvcc)
 static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 {
 	struct br2684_vcc *brvcc = BR2684_VCC(atmvcc);
-	struct net_device *net_dev = brvcc->device;
-	struct br2684_dev *brdev = BRPRIV(net_dev);
+	int plen = sizeof(llc_oui_pid_pad) + ETH_HLEN;
+#if !defined(CONFIG_MACH_FUSIV)
+        struct net_device *net_dev = brvcc->device;
+        struct br2684_dev *brdev = BRPRIV(net_dev);
+#else
+        struct net_device *net_dev = NULL;
+        struct br2684_dev *brdev = NULL;
+
+        if (brvcc)
+        {
+            net_dev = brvcc->device;
+
+            if (net_dev)
+                brdev = BRPRIV(net_dev);
+            else
+                return;
+        }
+        else
+            return;
+#endif
 
 	pr_debug("br2684_push\n");
 
@@ -345,9 +431,25 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 			write_lock_irq(&devs_lock);
 			list_del(&brdev->br2684_devs);
 			write_unlock_irq(&devs_lock);
+#if defined(CONFIG_MACH_FUSIV)
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+                       if (br2684DelMacAddrFromAP_ptr)
+                       {
+                         br2684DelMacAddrFromAP_ptr(net_dev->dev_addr);
+                
+                       }
+#endif
+#endif
 			unregister_netdev(net_dev);
 			free_netdev(net_dev);
 		}
+
+#if defined(CONFIG_MACH_FUSIV)
+        if(AtmDeleteVCInfo_ptr != NULL)
+                (*AtmDeleteVCInfo_ptr)(atmvcc->vpi, atmvcc->vci);
+        else
+                printk("\nbr2684: atmdriver_lkm not initialized properly...\n");
+#endif
 		return;
 	}
 
@@ -355,7 +457,7 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	atm_return(atmvcc, skb->truesize);
 	pr_debug("skb from brdev %p\n", brdev);
 	if (brvcc->encaps == e_llc) {
-
+#if !defined(CONFIG_MACH_FUSIV)
 		if (skb->len > 7 && skb->data[7] == 0x01)
 			__skb_trim(skb, skb->len - 4);
 
@@ -389,8 +491,12 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 			skb->protocol = eth_type_trans(skb, net_dev);
 		} else
 			goto error;
-
+#else
+		skb->pkt_type = PACKET_HOST;
+		skb->protocol = eth_type_trans(skb, net_dev);
+#endif
 	} else { /* e_vc */
+#if !defined(CONFIG_MACH_FUSIV)
 		if (brdev->payload == p_routed) {
 			struct iphdr *iph;
 
@@ -410,6 +516,10 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 			skb_pull(skb, BR2684_PAD_LEN);
 			skb->protocol = eth_type_trans(skb, net_dev);
 		}
+#else
+		skb->pkt_type = PACKET_HOST;
+                skb->protocol = eth_type_trans(skb, net_dev);
+#endif
 	}
 
 #ifdef CONFIG_ATM_BR2684_IPFILTER
@@ -423,21 +533,104 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	/* sigh, interface is down? */
 	if (unlikely(!(net_dev->flags & IFF_UP)))
 		goto dropped;
-	net_dev->stats.rx_packets++;
-	net_dev->stats.rx_bytes += skb->len;
+	brdev->stats.rx_packets++;
+	brdev->stats.rx_bytes += skb->len;
 	memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
 	netif_rx(skb);
 	return;
 
 dropped:
-	net_dev->stats.rx_dropped++;
+	brdev->stats.rx_dropped++;
 	goto free_skb;
 error:
-	net_dev->stats.rx_errors++;
+	brdev->stats.rx_errors++;
 free_skb:
 	dev_kfree_skb(skb);
 	return;
 }
+
+#if defined(CONFIG_IFX_PPA_A6) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4)
+extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
+#endif
+
+#if defined(CONFIG_MACH_FUSIV)
+static int br2684_delete(struct atm_vcc *atmvcc, void __user *arg)
+{
+    int err,modId;
+    struct br2684_vcc *brvcc;
+    struct sk_buff_head copy;
+    struct sk_buff *skb;
+    struct br2684_dev *brdev;
+    struct net_device *net_dev;
+    struct atm_backend_br2684 be;
+
+    if (copy_from_user(&be, arg, sizeof be)) {
+        return -EFAULT;
+    }
+
+    atmvcc = adi_getvcc (be.ifspec.spec.ifname);
+
+    if (!atmvcc)
+    {
+        printk(" ATM VCC not configured \n");
+        return -EFAULT;
+    }
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+    if(getConfigModuleId_ptr == NULL || checkPPPOERelayStatus_ptr == NULL)
+    {
+        printk("\nbr2684: pppoerelay module not get initialized properly...\n");
+        return -1;
+    }
+    if ( (modId = (*getConfigModuleId_ptr)(atmvcc->vpi,atmvcc->vci))  != -1)
+    {
+        if ( modId == 5)
+        {
+            if( ((*checkPPPOERelayStatus_ptr)(be.ifspec.spec.ifname)) )
+            {
+                printk("Device %s is Busy.Disable PPPOE Relay and Delete %s interface from Relay\n",be.ifspec.spec.ifname,be.ifspec.spec.ifname);
+                return -EFAULT;
+            }
+        }
+    }
+#endif
+#if defined(CONFIG_MACH_FUSIV)
+    if(AtmDeleteVCInfo_ptr != NULL)
+    {
+        (*AtmDeleteVCInfo_ptr)(atmvcc->vpi, atmvcc->vci);
+    }
+    else
+        printk("\nbr2684: atmdriver_lkm not initialized properly...\n");
+ //   AtmDeleteVCInfo(atmvcc->vpi, atmvcc->vci);
+#endif
+
+    brvcc = BR2684_VCC(atmvcc);
+    net_dev = brvcc->device;
+    brdev = BRPRIV(net_dev);
+
+    br2684_close_vcc(brvcc);
+    if (list_empty(&brdev->brvccs))
+    {
+        read_lock(&devs_lock);
+        list_del(&brdev->br2684_devs);
+        read_unlock(&devs_lock);
+#if defined(CONFIG_MACH_FUSIV)
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+       if (br2684DelMacAddrFromAP_ptr)
+       {
+          br2684DelMacAddrFromAP_ptr(net_dev->dev_addr);
+       }
+#endif
+#endif
+        unregister_netdev(net_dev);
+        free_netdev(net_dev);
+    }
+
+    clear_bit(ATM_VF_READY, &atmvcc->flags);
+    clear_bit(ATM_VF_ADDR, &atmvcc->flags);
+
+    return 0;
+}
+#endif
 
 /*
  * Assign a vcc to a dev
@@ -445,10 +638,9 @@ free_skb:
  */
 static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 {
-	struct sk_buff_head queue;
 	int err;
 	struct br2684_vcc *brvcc;
-	struct sk_buff *skb, *tmp;
+	struct sk_buff *skb;
 	struct sk_buff_head *rq;
 	struct br2684_dev *brdev;
 	struct net_device *net_dev;
@@ -491,6 +683,10 @@ static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 		 be.encaps, brvcc);
 	if (list_empty(&brdev->brvccs) && !brdev->mac_was_set) {
 		unsigned char *esi = atmvcc->dev->esi;
+#if defined(CONFIG_MACH_FUSIV)
+                atmvcc->dev->esi[5] = 0x1+brdev->number;
+                esi = atmvcc->dev->esi;
+#endif
 		if (esi[0] | esi[1] | esi[2] | esi[3] | esi[4] | esi[5])
 			memcpy(net_dev->dev_addr, esi, net_dev->addr_len);
 		else
@@ -506,35 +702,72 @@ static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 	barrier();
 	atmvcc->push = br2684_push;
 
-	__skb_queue_head_init(&queue);
+#if defined(CONFIG_IFX_PPA_A6) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4)
+	if ( ppa_hook_mpoa_setup )
+		ppa_hook_mpoa_setup(atmvcc, brdev->payload == p_routed ? 3 : 0, brvcc->encaps == BR2684_ENCAPS_LLC ? 1 : 0);    //  IPoA or EoA w/o FCS
+#endif
+
 	rq = &sk_atm(atmvcc)->sk_receive_queue;
 
 	spin_lock_irqsave(&rq->lock, flags);
-	skb_queue_splice_init(rq, &queue);
+	if (skb_queue_empty(rq)) {
+		skb = NULL;
+	} else {
+		/* NULL terminate the list.  */
+		rq->prev->next = NULL;
+		skb = rq->next;
+	}
+	rq->prev = rq->next = (struct sk_buff *)rq;
+	rq->qlen = 0;
 	spin_unlock_irqrestore(&rq->lock, flags);
 
-	skb_queue_walk_safe(&queue, skb, tmp) {
-		struct net_device *dev = skb->dev;
+	while (skb) {
+		struct sk_buff *next = skb->next;
 
-		dev->stats.rx_bytes -= skb->len;
-		dev->stats.rx_packets--;
-
+		skb->next = skb->prev = NULL;
 		br2684_push(atmvcc, skb);
+		BRPRIV(skb->dev)->stats.rx_bytes -= skb->len;
+		BRPRIV(skb->dev)->stats.rx_packets--;
+
+		skb = next;
 	}
 	__module_get(THIS_MODULE);
+
+
+#if defined(CONFIG_MACH_FUSIV)
+    if(AtmUpdateNewVCInfo_ptr != NULL)
+    {
+        if((err =(*AtmUpdateNewVCInfo_ptr)(be.encaps,
+                        atmvcc,
+                        ADI_BR2684_MODULE,
+                        brdev->net_dev->name)) < 0)
+        {
+            return err;
+        }
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        if (br2684AddMacAddrToAP_ptr)
+        {
+            err = br2684AddMacAddrToAP_ptr( net_dev->dev_addr);
+            if (err < 0)
+                return err;
+        }
+        else
+        {
+            printk("\nbr2684AddMacToAP: Atmdriver_lkm not initialized properly\n");
+        }
+#endif
+    }
+    else
+        printk("\nbr2684: Atmdriver_lkm not initialized properly\n");
+#endif
+
+
 	return 0;
       error:
 	write_unlock_irq(&devs_lock);
 	kfree(brvcc);
 	return err;
 }
-
-static const struct net_device_ops br2684_netdev_ops = {
-	.ndo_start_xmit 	= br2684_start_xmit,
-	.ndo_set_mac_address	= br2684_mac_addr,
-	.ndo_change_mtu		= eth_change_mtu,
-	.ndo_validate_addr	= eth_validate_addr,
-};
 
 static void br2684_setup(struct net_device *netdev)
 {
@@ -543,7 +776,10 @@ static void br2684_setup(struct net_device *netdev)
 	ether_setup(netdev);
 	brdev->net_dev = netdev;
 
-	netdev->netdev_ops = &br2684_netdev_ops;
+	my_eth_mac_addr = netdev->set_mac_address;
+	netdev->set_mac_address = br2684_mac_addr;
+	netdev->hard_start_xmit = br2684_start_xmit;
+	netdev->get_stats = br2684_get_stats;
 
 	INIT_LIST_HEAD(&brdev->brvccs);
 }
@@ -554,8 +790,10 @@ static void br2684_setup_routed(struct net_device *netdev)
 	brdev->net_dev = netdev;
 
 	netdev->hard_header_len = 0;
-
-	netdev->netdev_ops = &br2684_netdev_ops;
+	my_eth_mac_addr = netdev->set_mac_address;
+	netdev->set_mac_address = br2684_mac_addr;
+	netdev->hard_start_xmit = br2684_start_xmit;
+	netdev->get_stats = br2684_get_stats;
 	netdev->addr_len = 0;
 	netdev->mtu = 1500;
 	netdev->type = ARPHRD_PPP;
@@ -651,6 +889,18 @@ static int br2684_ioctl(struct socket *sock, unsigned int cmd,
 
 		return err;
 #endif /* CONFIG_ATM_BR2684_IPFILTER */
+#if defined(CONFIG_MACH_FUSIV)
+        case ATM_DEL_INTERFACE:
+                {
+                    atm_backend_t b;
+                    err = get_user(b, (atm_backend_t __user *) argp);
+                    if (err)
+                        return -EFAULT;
+
+                    br2684_delete(atmvcc, argp);
+                }
+                return 0;
+#endif
 	}
 	return -ENOIOCTLCMD;
 }
@@ -685,11 +935,12 @@ static int br2684_seq_show(struct seq_file *seq, void *v)
 						    br2684_devs);
 	const struct net_device *net_dev = brdev->net_dev;
 	const struct br2684_vcc *brvcc;
+	DECLARE_MAC_BUF(mac);
 
-	seq_printf(seq, "dev %.16s: num=%d, mac=%pM (%s)\n",
+	seq_printf(seq, "dev %.16s: num=%d, mac=%s (%s)\n",
 		   net_dev->name,
 		   brdev->number,
-		   net_dev->dev_addr,
+		   print_mac(mac, net_dev->dev_addr),
 		   brdev->mac_was_set ? "set" : "auto");
 
 	list_for_each_entry(brvcc, &brdev->brvccs, brvccs) {
@@ -773,9 +1024,183 @@ static void __exit br2684_exit(void)
 	}
 }
 
+#if defined(CONFIG_MACH_FUSIV)
+/* Just temporary -need to modify a lot */
+struct atm_vcc * adi_getvcc(char *ifname)
+{
+    struct list_head  *lh;
+    struct br2684_dev *brdev;
+    struct br2684_vcc *br_vcc;
+    struct net_device *net_dev;
+
+    list_for_each(lh, &br2684_devs)
+    {
+        net_dev = list_entry_brdev(lh);
+        if (strcmp(net_dev->name, ifname) == 0 )
+        {
+            brdev = BRPRIV(net_dev);
+            br_vcc = list_entry_brvcc(brdev->brvccs.next);
+            return br_vcc->atmvcc;
+        }
+    }
+    return NULL;
+}
+
+int get_br2684_encap(struct atm_vcc *atmvcc)
+{
+   struct br2684_vcc *brvcc = BR2684_VCC(atmvcc);
+   if(brvcc->encaps == e_llc )
+     return 1;
+   else
+     return 0;
+}
+
+int get_br2684_overhead(struct net_device *net_dev)
+{
+    struct br2684_dev *brdev = NULL;
+    struct br2684_vcc *brvcc = NULL;
+
+    brdev = BRPRIV(net_dev);
+    if(brdev == NULL)
+	return 0;
+    else
+    {
+	brvcc = list_entry_brvcc(brdev->brvccs.next);
+	if(brvcc == NULL)
+	    return 0;
+    }
+    if(brdev->payload == BR2684_PAYLOAD_BRIDGED)
+    {
+        if (brvcc->encaps == e_llc)
+            return LLC_BRIDGED_OVERHEAD;
+        else
+            return VC_BRIDGED_OVERHEAD;
+    }
+    else
+    {
+        if (brvcc->encaps == e_llc)
+            return LLC_ROUTED_OVERHEAD;
+        else
+            return VC_ROUTED_OVERHEAD;
+    }
+}
+
+struct net_device* get_br2684_ifname(struct atm_vcc *atmvcc)
+{
+   struct br2684_vcc *brvcc = BR2684_VCC(atmvcc);
+
+   if (!brvcc)
+       return NULL;
+
+   /* Error checks before returning to l2Datareceived routine. 
+      Return NULL if device is not valid or if the device status is not 'UP */
+   if(!brvcc->device) 
+	return NULL;
+   if(!(brvcc->device->flags & IFF_UP))
+        return NULL;   
+   return brvcc->device;
+}
+
+EXPORT_SYMBOL(adi_getvcc);
+EXPORT_SYMBOL(get_br2684_encap);
+EXPORT_SYMBOL(get_br2684_overhead);
+EXPORT_SYMBOL(get_br2684_ifname);
+
+#endif
+
 module_init(br2684_init);
 module_exit(br2684_exit);
+
+#if defined(CONFIG_MACH_FUSIV)
+EXPORT_SYMBOL(AtmUpdateNewVCInfo_ptr);
+EXPORT_SYMBOL(AtmUpdateVCInfo_ptr);
+EXPORT_SYMBOL(AtmDeleteVCInfo_ptr);
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+EXPORT_SYMBOL(br2684AddMacAddrToAP_ptr);
+EXPORT_SYMBOL(br2684DelMacAddrFromAP_ptr);
+#endif
+#endif
+
+EXPORT_SYMBOL(getConfigModuleId_ptr);
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+EXPORT_SYMBOL(checkPPPOERelayStatus_ptr);
+#endif
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+int ppa_br2684_get_vcc(struct net_device *netif, struct atm_vcc **pvcc)
+{
+    if ( netif && (uint32_t)br2684_start_xmit == (uint32_t)netif->hard_start_xmit )
+    {
+        struct br2684_dev *brdev;
+        struct br2684_vcc *brvcc;
+
+  #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
+        brdev = (struct br2684_dev *)netif->priv;
+  #else
+        brdev = (struct br2684_dev *)((char *)(netif) - (unsigned long)(&((struct br2684_dev *)0)->net_dev));
+  #endif
+        brvcc = list_empty(&brdev->brvccs) ? NULL : list_entry(brdev->brvccs.next, struct br2684_vcc, brvccs);
+
+        if ( brvcc )
+        {
+            *pvcc = brvcc->atmvcc;
+            return 0;
+        }
+    }
+
+    return -1;
+}
+
+int32_t ppa_if_is_br2684(struct net_device *netif, char *ifname)
+{
+    if ( !netif )
+    {
+        netif = dev_get_by_name(ifname);
+        if ( !netif )
+            return 0;   //  can not get
+        else
+            dev_put(netif);
+    }
+
+    return (uint32_t)br2684_start_xmit == (uint32_t)netif->hard_start_xmit ? 1 : 0;
+}
+
+int32_t ppa_if_is_ipoa(struct net_device *netif, char *ifname)
+{
+    if ( !netif )
+    {
+        netif = dev_get_by_name(ifname);
+        if ( !netif )
+            return 0;
+        else
+            dev_put(netif);
+    }
+
+    if ( ppa_if_is_br2684(netif, ifname) )
+    {
+        struct br2684_dev *brdev;
+
+  #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
+        //brdev = (struct br2684_dev *)netif->priv;
+        brdev = BRPRIV(netif);
+  #else
+        brdev = (struct br2684_dev *)((char *)(netif) - (unsigned long)(&((struct br2684_dev *)0)->net_dev));
+  #endif
+
+        return brdev && brdev->payload == p_routed ? 1 : 0;
+    }
+
+    return 0;
+}
+#endif
+
 
 MODULE_AUTHOR("Marcell GAL");
 MODULE_DESCRIPTION("RFC2684 bridged protocols over ATM/AAL5");
 MODULE_LICENSE("GPL");
+
+#if defined(CONFIG_IFX_PPA_API_MODULE)
+  EXPORT_SYMBOL(ppa_if_is_ipoa);
+  EXPORT_SYMBOL(ppa_if_is_br2684);
+  EXPORT_SYMBOL(ppa_br2684_get_vcc);
+#endif

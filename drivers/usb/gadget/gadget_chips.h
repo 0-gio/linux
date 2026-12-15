@@ -110,10 +110,17 @@
 #define gadget_is_at91(g)	0
 #endif
 
+/* status unclear */
 #ifdef CONFIG_USB_GADGET_IMX
 #define gadget_is_imx(g)	!strcmp("imx_udc", (g)->name)
 #else
 #define gadget_is_imx(g)	0
+#endif
+
+#ifdef CONFIG_USB_GADGET_FSL_USB2
+#define gadget_is_fsl_usb2(g)	!strcmp("fsl-usb2-udc", (g)->name)
+#else
+#define gadget_is_fsl_usb2(g)	0
 #endif
 
 #ifdef CONFIG_USB_GADGET_FSL_USB2
@@ -137,12 +144,6 @@
 #define gadget_is_musbhdrc(g)	0
 #endif
 
-#ifdef CONFIG_USB_GADGET_LANGWELL
-#define gadget_is_langwell(g)	(!strcmp("langwell_udc", (g)->name))
-#else
-#define gadget_is_langwell(g)	0
-#endif
-
 /* from Montavista kernel (?) */
 #ifdef CONFIG_USB_GADGET_MPC8272
 #define gadget_is_mpc8272(g)	!strcmp("mpc8272_udc", (g)->name)
@@ -163,10 +164,17 @@
 #define gadget_is_fsl_qe(g)	0
 #endif
 
-#ifdef CONFIG_USB_GADGET_CI13XXX
-#define gadget_is_ci13xxx(g)	(!strcmp("ci13xxx_udc", (g)->name))
+
+#ifdef CONFIG_USB_GADGET_ARC
+#define	gadget_is_arcotg(g)	!strcmp("arc_udc", (g)->name)
 #else
-#define gadget_is_ci13xxx(g)	0
+#define	gadget_is_arcotg(g)	0
+#endif
+
+#ifdef CONFIG_USB_GADGET_MPC885ADS
+#define gadget_is_mpc885(g)	strstr((g)->name, "mpc885_udc")
+#else
+#define gadget_is_mpc885(g)	0
 #endif
 
 // CONFIG_USB_GADGET_SX2
@@ -235,10 +243,10 @@ static inline int usb_gadget_controller_number(struct usb_gadget *gadget)
 		return 0x21;
 	else if (gadget_is_fsl_qe(gadget))
 		return 0x22;
-	else if (gadget_is_ci13xxx(gadget))
-		return 0x23;
-	else if (gadget_is_langwell(gadget))
-		return 0x24;
+  	else if (gadget_is_arcotg(gadget))
+   		return 0x19;
+   	else if (gadget_is_mpc885(gadget))
+   		return 0x1a;
 	return -ENOENT;
 }
 

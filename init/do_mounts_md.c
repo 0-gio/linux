@@ -1,6 +1,5 @@
 #include <linux/delay.h>
-#include <linux/raid/md_u.h>
-#include <linux/raid/md_p.h>
+#include <linux/raid/md.h>
 
 #include "do_mounts.h"
 
@@ -112,6 +111,8 @@ static int __init md_setup(char *str)
 
 	return 1;
 }
+
+#define MdpMinorShift 6
 
 static void __init md_setup_drive(void)
 {
@@ -270,7 +271,7 @@ static int __init raid_setup(char *str)
 __setup("raid=", raid_setup);
 __setup("md=", md_setup);
 
-static void __init autodetect_raid(void)
+static void autodetect_raid(void)
 {
 	int fd;
 
@@ -280,9 +281,8 @@ static void __init autodetect_raid(void)
 	 */
 	printk(KERN_INFO "md: Waiting for all devices to be available before autodetect\n");
 	printk(KERN_INFO "md: If you don't use raid, use raid=noautodetect\n");
-
-	wait_for_device_probe();
-
+	while (driver_probe_done() < 0)
+		msleep(100);
 	fd = sys_open("/dev/md0", 0, 0);
 	if (fd >= 0) {
 		sys_ioctl(fd, RAID_AUTORUN, raid_autopart);

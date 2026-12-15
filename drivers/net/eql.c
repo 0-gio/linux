@@ -159,15 +159,8 @@ static void eql_timer(unsigned long param)
 	add_timer(&eql->timer);
 }
 
-static const char version[] __initconst =
+static char version[] __initdata =
 	"Equalizer2002: Simon Janes (simon@ncm.com) and David S. Miller (davem@redhat.com)\n";
-
-static const struct net_device_ops eql_netdev_ops = {
-	.ndo_open	= eql_open,
-	.ndo_stop	= eql_close,
-	.ndo_do_ioctl	= eql_ioctl,
-	.ndo_start_xmit	= eql_slave_xmit,
-};
 
 static void __init eql_setup(struct net_device *dev)
 {
@@ -182,7 +175,10 @@ static void __init eql_setup(struct net_device *dev)
 	INIT_LIST_HEAD(&eql->queue.all_slaves);
 	eql->queue.master_dev	= dev;
 
-	dev->netdev_ops		= &eql_netdev_ops;
+	dev->open		= eql_open;
+	dev->stop		= eql_close;
+	dev->do_ioctl		= eql_ioctl;
+	dev->hard_start_xmit	= eql_slave_xmit;
 
 	/*
 	 *	Now we undo some of the things that eth_setup does
@@ -194,7 +190,6 @@ static void __init eql_setup(struct net_device *dev)
 
 	dev->type       	= ARPHRD_SLIP;
 	dev->tx_queue_len 	= 5;		/* Hands them off fast */
-	dev->priv_flags	       &= ~IFF_XMIT_DST_RELEASE;
 }
 
 static int eql_open(struct net_device *dev)
@@ -542,8 +537,6 @@ static int eql_s_slave_cfg(struct net_device *dev, slave_config_t __user *scp)
 		}
 	}
 	spin_unlock_bh(&eql->queue.lock);
-
-	dev_put(slave_dev);
 
 	return ret;
 }

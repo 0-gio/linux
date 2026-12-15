@@ -17,6 +17,25 @@
  *  mapbase is the physical address of the IO port.
  *  membase is an 'ioremapped' cookie.
  */
+/* Copyright 2008, Texas Instruments Incorporated
+ *
+ * This program has been modified from its original operation by Texas Instruments
+ * to do the following:
+ * 1) Set uartclk in serial8250_resume_port to support arm frequency change in
+ * Puma5.
+ *
+ * THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
+ * "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
+ * OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+ * TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
+ * PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
+ * DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
+ * COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+ * See The GNU General Public License for more details.
+ *
+ * These changes are covered under version 2 of the GNU General Public License,
+ * dated June 1991.
+ */
 
 #if defined(CONFIG_SERIAL_8250_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
 #define SUPPORT_SYSRQ
@@ -48,6 +67,14 @@
 #include "suncore.h"
 #endif
 
+#ifdef CONFIG_FUSIV_VX185
+#include <asm/mach-fusiv/vx185_int.h>
+#endif
+
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+fusiv_irq_params_t      serial_fusiv_irq;
+#endif
+
 /*
  * Configuration:
  *   share_irqs - whether we pass IRQF_SHARED to request_irq().  This option
@@ -59,10 +86,22 @@ static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 
 static struct uart_driver serial8250_reg;
 
+#if 0	/* This piece of code is commented to resolve Bug# 24551 & 24334 */ 	
+#if defined (CONFIG_MACH_FUSIV)
+extern void fusiv_uart_get_options(struct uart_port *uart, int *baud,
+                           int *parity, int *bits);
+#endif
+#endif
+
 static int serial_index(struct uart_port *port)
 {
 	return (serial8250_reg.minor - 64) + port->line;
 }
+#if defined(CONFIG_SERIAL_8250_CONSOLE_MUTE)
+static unsigned int avm_serial_mute_flag = 1;
+#else /*--- #if defined(CONFIG_SERIAL_8250_CONSOLE_MUTE) ---*/
+static unsigned int avm_serial_mute_flag = 0;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_SERIAL_8250_CONSOLE_MUTE) ---*/
 
 /*
  * Debugging.
@@ -124,6 +163,28 @@ static unsigned long probe_rsa[PORT_RSA_MAX];
 static unsigned int probe_rsa_count;
 #endif /* CONFIG_SERIAL_8250_RSA  */
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#define USE_TEST_AND_SET
+#if defined(USE_TEST_AND_SET) 
+#if defined(CONFIG_ARM)
+#include <mach/hardware.h>
+#endif /*--- #if defined(CONFIG_ARM) ---*/
+#include <asm/atomic.h>
+/*--- #include <asm/arch/gpio.h> ---*/
+
+int atomic_test_and_set(volatile unsigned int *ptr) {
+	unsigned long flags;
+	unsigned int old;
+	raw_local_irq_save(flags);
+    old = *ptr;
+    *ptr = 1;
+	raw_local_irq_restore(flags);
+    return old;
+}
+
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
+
 struct uart_8250_port {
 	struct uart_port	port;
 	struct timer_list	timer;		/* "no irq" timer */
@@ -137,7 +198,6 @@ struct uart_8250_port {
 	unsigned char		mcr;
 	unsigned char		mcr_mask;	/* mask of user bits */
 	unsigned char		mcr_force;	/* mask of forced bits */
-	unsigned char		cur_iotype;	/* Running I/O type */
 
 	/*
 	 * Some bits in registers are cleared on a read, so they must
@@ -148,6 +208,7 @@ struct uart_8250_port {
 	unsigned char		lsr_saved_flags;
 #define MSR_SAVE_FLAGS UART_MSR_ANY_DELTA
 	unsigned char		msr_saved_flags;
+    volatile unsigned int tx_busy;
 
 	/*
 	 * We provide a per-port pm hook.
@@ -196,6 +257,34 @@ static const struct serial8250_config uart_config[] = {
 		.fifo_size	= 16,
 		.tx_loadsz	= 16,
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_PUMA5] = {
+		.name		= "PUMA5_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_OHIO] = {
+		.name		= "OHIO_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_UR8] = {
+		.name		= "UR8_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_DAVINCI] = {
+		.name		= "DAVINCI_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00 | UART_FCR_DMA_SELECT,
 		.flags		= UART_CAP_FIFO,
 	},
 	[PORT_CIRRUS] = {
@@ -280,20 +369,6 @@ static const struct serial8250_config uart_config[] = {
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
 		.flags		= UART_CAP_FIFO,
 	},
-	[PORT_OCTEON] = {
-		.name		= "OCTEON",
-		.fifo_size	= 64,
-		.tx_loadsz	= 64,
-		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
-		.flags		= UART_CAP_FIFO,
-	},
-	[PORT_AR7] = {
-		.name		= "AR7",
-		.fifo_size	= 16,
-		.tx_loadsz	= 16,
-		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00,
-		.flags		= UART_CAP_FIFO | UART_CAP_AFE,
-	},
 };
 
 #if defined (CONFIG_SERIAL_8250_AU1X00)
@@ -318,16 +393,16 @@ static const u8 au_io_out_map[] = {
 };
 
 /* sane hardware needs no mapping */
-static inline int map_8250_in_reg(struct uart_port *p, int offset)
+static inline int map_8250_in_reg(struct uart_8250_port *up, int offset)
 {
-	if (p->iotype != UPIO_AU)
+	if (up->port.iotype != UPIO_AU)
 		return offset;
 	return au_io_in_map[offset];
 }
 
-static inline int map_8250_out_reg(struct uart_port *p, int offset)
+static inline int map_8250_out_reg(struct uart_8250_port *up, int offset)
 {
-	if (p->iotype != UPIO_AU)
+	if (up->port.iotype != UPIO_AU)
 		return offset;
 	return au_io_out_map[offset];
 }
@@ -356,16 +431,16 @@ static const u8
 		[UART_SCR]	= 0x2c
 	};
 
-static inline int map_8250_in_reg(struct uart_port *p, int offset)
+static inline int map_8250_in_reg(struct uart_8250_port *up, int offset)
 {
-	if (p->iotype != UPIO_RM9000)
+	if (up->port.iotype != UPIO_RM9000)
 		return offset;
 	return regmap_in[offset];
 }
 
-static inline int map_8250_out_reg(struct uart_port *p, int offset)
+static inline int map_8250_out_reg(struct uart_8250_port *up, int offset)
 {
-	if (p->iotype != UPIO_RM9000)
+	if (up->port.iotype != UPIO_RM9000)
 		return offset;
 	return regmap_out[offset];
 }
@@ -378,173 +453,108 @@ static inline int map_8250_out_reg(struct uart_port *p, int offset)
 
 #endif
 
-static unsigned int hub6_serial_in(struct uart_port *p, int offset)
-{
-	offset = map_8250_in_reg(p, offset) << p->regshift;
-	outb(p->hub6 - 1 + offset, p->iobase);
-	return inb(p->iobase + 1);
-}
-
-static void hub6_serial_out(struct uart_port *p, int offset, int value)
-{
-	offset = map_8250_out_reg(p, offset) << p->regshift;
-	outb(p->hub6 - 1 + offset, p->iobase);
-	outb(value, p->iobase + 1);
-}
-
-static unsigned int mem_serial_in(struct uart_port *p, int offset)
-{
-	offset = map_8250_in_reg(p, offset) << p->regshift;
-	return readb(p->membase + offset);
-}
-
-static void mem_serial_out(struct uart_port *p, int offset, int value)
-{
-	offset = map_8250_out_reg(p, offset) << p->regshift;
-	writeb(value, p->membase + offset);
-}
-
-static void mem32_serial_out(struct uart_port *p, int offset, int value)
-{
-	offset = map_8250_out_reg(p, offset) << p->regshift;
-	writel(value, p->membase + offset);
-}
-
-static unsigned int mem32_serial_in(struct uart_port *p, int offset)
-{
-	offset = map_8250_in_reg(p, offset) << p->regshift;
-	return readl(p->membase + offset);
-}
-
-#ifdef CONFIG_SERIAL_8250_AU1X00
-static unsigned int au_serial_in(struct uart_port *p, int offset)
-{
-	offset = map_8250_in_reg(p, offset) << p->regshift;
-	return __raw_readl(p->membase + offset);
-}
-
-static void au_serial_out(struct uart_port *p, int offset, int value)
-{
-	offset = map_8250_out_reg(p, offset) << p->regshift;
-	__raw_writel(value, p->membase + offset);
-}
-#endif
-
-static unsigned int tsi_serial_in(struct uart_port *p, int offset)
+static unsigned int serial_in(struct uart_8250_port *up, int offset)
 {
 	unsigned int tmp;
-	offset = map_8250_in_reg(p, offset) << p->regshift;
-	if (offset == UART_IIR) {
-		tmp = readl(p->membase + (UART_IIR & ~3));
-		return (tmp >> 16) & 0xff; /* UART_IIR % 4 == 2 */
-	} else
-		return readb(p->membase + offset);
-}
+	offset = map_8250_in_reg(up, offset) << up->port.regshift;
 
-static void tsi_serial_out(struct uart_port *p, int offset, int value)
-{
-	offset = map_8250_out_reg(p, offset) << p->regshift;
-	if (!((offset == UART_IER) && (value & UART_IER_UUE)))
-		writeb(value, p->membase + offset);
-}
-
-static void dwapb_serial_out(struct uart_port *p, int offset, int value)
-{
-	int save_offset = offset;
-	offset = map_8250_out_reg(p, offset) << p->regshift;
-	/* Save the LCR value so it can be re-written when a
-	 * Busy Detect interrupt occurs. */
-	if (save_offset == UART_LCR) {
-		struct uart_8250_port *up = (struct uart_8250_port *)p;
-		up->lcr = value;
-	}
-	writeb(value, p->membase + offset);
-	/* Read the IER to ensure any interrupt is cleared before
-	 * returning from ISR. */
-	if (save_offset == UART_TX || save_offset == UART_IER)
-		value = p->serial_in(p, UART_IER);
-}
-
-static unsigned int io_serial_in(struct uart_port *p, int offset)
-{
-	offset = map_8250_in_reg(p, offset) << p->regshift;
-	return inb(p->iobase + offset);
-}
-
-static void io_serial_out(struct uart_port *p, int offset, int value)
-{
-	offset = map_8250_out_reg(p, offset) << p->regshift;
-	outb(value, p->iobase + offset);
-}
-
-static void set_io_from_upio(struct uart_port *p)
-{
-	struct uart_8250_port *up = (struct uart_8250_port *)p;
-	switch (p->iotype) {
+	switch (up->port.iotype) {
 	case UPIO_HUB6:
-		p->serial_in = hub6_serial_in;
-		p->serial_out = hub6_serial_out;
+		outb(up->port.hub6 - 1 + offset, up->port.iobase);
+		return inb(up->port.iobase + 1);
+
+	case UPIO_MEM:
+	case UPIO_DWAPB:
+		return readb(up->port.membase + offset);
+
+	case UPIO_RM9000:
+	case UPIO_MEM32:
+		return readl(up->port.membase + offset);
+
+#ifdef CONFIG_SERIAL_8250_AU1X00
+	case UPIO_AU:
+		return __raw_readl(up->port.membase + offset);
+#endif
+
+	case UPIO_TSI:
+		if (offset == UART_IIR) {
+			tmp = readl(up->port.membase + (UART_IIR & ~3));
+			return (tmp >> 16) & 0xff; /* UART_IIR % 4 == 2 */
+		} else
+			return readb(up->port.membase + offset);
+
+	default:
+		return inb(up->port.iobase + offset);
+	}
+}
+
+static void
+serial_out(struct uart_8250_port *up, int offset, int value)
+{
+	/* Save the offset before it's remapped */
+	int save_offset = offset;
+	offset = map_8250_out_reg(up, offset) << up->port.regshift;
+
+	switch (up->port.iotype) {
+	case UPIO_HUB6:
+		outb(up->port.hub6 - 1 + offset, up->port.iobase);
+		outb(value, up->port.iobase + 1);
 		break;
 
 	case UPIO_MEM:
-		p->serial_in = mem_serial_in;
-		p->serial_out = mem_serial_out;
+		writeb(value, up->port.membase + offset);
 		break;
 
 	case UPIO_RM9000:
 	case UPIO_MEM32:
-		p->serial_in = mem32_serial_in;
-		p->serial_out = mem32_serial_out;
+		writel(value, up->port.membase + offset);
 		break;
 
 #ifdef CONFIG_SERIAL_8250_AU1X00
 	case UPIO_AU:
-		p->serial_in = au_serial_in;
-		p->serial_out = au_serial_out;
+		__raw_writel(value, up->port.membase + offset);
 		break;
 #endif
 	case UPIO_TSI:
-		p->serial_in = tsi_serial_in;
-		p->serial_out = tsi_serial_out;
+		if (!((offset == UART_IER) && (value & UART_IER_UUE)))
+			writeb(value, up->port.membase + offset);
 		break;
 
 	case UPIO_DWAPB:
-		p->serial_in = mem_serial_in;
-		p->serial_out = dwapb_serial_out;
+		/* Save the LCR value so it can be re-written when a
+		 * Busy Detect interrupt occurs. */
+		if (save_offset == UART_LCR)
+			up->lcr = value;
+		writeb(value, up->port.membase + offset);
+		/* Read the IER to ensure any interrupt is cleared before
+		 * returning from ISR. */
+		if (save_offset == UART_TX || save_offset == UART_IER)
+			value = serial_in(up, UART_IER);
 		break;
 
 	default:
-		p->serial_in = io_serial_in;
-		p->serial_out = io_serial_out;
-		break;
+		outb(value, up->port.iobase + offset);
 	}
-	/* Remember loaded iotype */
-	up->cur_iotype = p->iotype;
 }
 
 static void
 serial_out_sync(struct uart_8250_port *up, int offset, int value)
 {
-	struct uart_port *p = &up->port;
-	switch (p->iotype) {
+	switch (up->port.iotype) {
 	case UPIO_MEM:
 	case UPIO_MEM32:
 #ifdef CONFIG_SERIAL_8250_AU1X00
 	case UPIO_AU:
 #endif
 	case UPIO_DWAPB:
-		p->serial_out(p, offset, value);
-		p->serial_in(p, UART_LCR);	/* safe, no side-effects */
+		serial_out(up, offset, value);
+		serial_in(up, UART_LCR);	/* safe, no side-effects */
 		break;
 	default:
-		p->serial_out(p, offset, value);
+		serial_out(up, offset, value);
 	}
 }
 
-#define serial_in(up, offset)		\
-	(up->port.serial_in(&(up)->port, (offset)))
-#define serial_out(up, offset, value)	\
-	(up->port.serial_out(&(up)->port, (offset), (value)))
 /*
  * We used to support using pause I/O for certain machines.  We
  * haven't supported this for a while, but just in case it's badly
@@ -935,7 +945,11 @@ static void autoconfig_16550a(struct uart_8250_port *up)
 	unsigned char status1, status2;
 	unsigned int iersave;
 
+#ifdef CONFIG_ARCH_DAVINCI
+	up->port.type = PORT_DAVINCI;
+#else /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
 	up->port.type = PORT_16550A;
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
 	up->capabilities |= UART_CAP_FIFO;
 
 	/*
@@ -1035,6 +1049,9 @@ static void autoconfig_16550a(struct uart_8250_port *up)
 		return;
 	}
 
+#ifdef CONFIG_ARCH_PUMA5
+    up->port.type = PORT_PUMA5;
+#else /*--- #ifdef CONFIG_ARCH_PUMA5 ---*/
 	/*
 	 * Try writing and reading the UART_IER_UUE bit (b6).
 	 * If it works, this is probably one of the Xscale platform's
@@ -1057,6 +1074,7 @@ static void autoconfig_16550a(struct uart_8250_port *up)
 			 * We'll leave the UART_IER_UUE bit set to 1 (enabled).
 			 */
 			DEBUG_AUTOCONF("Xscale ");
+
 			up->port.type = PORT_XSCALE;
 			up->capabilities |= UART_CAP_UUE;
 			return;
@@ -1069,6 +1087,7 @@ static void autoconfig_16550a(struct uart_8250_port *up)
 		DEBUG_AUTOCONF("Couldn't force IER_UUE to 0 ");
 	}
 	serial_outp(up, UART_IER, iersave);
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_ARCH_PUMA5 ---*/
 }
 
 /*
@@ -1305,10 +1324,12 @@ static void autoconfig_irq(struct uart_8250_port *up)
 
 static inline void __stop_tx(struct uart_8250_port *p)
 {
+#if !defined(USE_TEST_AND_SET)
 	if (p->ier & UART_IER_THRI) {
 		p->ier &= ~UART_IER_THRI;
 		serial_out(p, UART_IER, p->ier);
 	}
+#endif /*--- #if !defined(USE_TEST_AND_SET) ---*/
 }
 
 static void serial8250_stop_tx(struct uart_port *port)
@@ -1332,6 +1353,12 @@ static void serial8250_start_tx(struct uart_port *port)
 {
 	struct uart_8250_port *up = (struct uart_8250_port *)port;
 
+#if defined(CONFIG_DAVINCI_DRM_KUNDENVERSION)   /*--- keine Ausgaben auf der seriellen ---*/
+    if (port->irq == IRQ_UARTINT0) 
+        return;
+#endif
+
+#if !defined(USE_TEST_AND_SET)
 	if (!(up->ier & UART_IER_THRI)) {
 		up->ier |= UART_IER_THRI;
 		serial_out(up, UART_IER, up->ier);
@@ -1348,6 +1375,16 @@ static void serial8250_start_tx(struct uart_port *port)
 				transmit_chars(up);
 		}
 	}
+#else /*--- #if !defined(USE_TEST_AND_SET) ---*/
+    if((avm_serial_mute_flag & 0x01) == 0) {
+        if(atomic_test_and_set(&up->tx_busy) == 0) {
+            /*--- gpio_set(0); ---*/
+            transmit_chars(up);
+        }
+    } else {  /*--- wird sowieso verworfen ---*/
+        transmit_chars(up);
+    }
+#endif /*--- #else ---*/ /*--- #if !defined(USE_TEST_AND_SET) ---*/
 
 	/*
 	 * Re-enable the transmitter if we disabled it.
@@ -1388,9 +1425,9 @@ receive_chars(struct uart_8250_port *up, unsigned int *status)
 	char flag;
 
 	do {
-		if (likely(lsr & UART_LSR_DR))
+		if (likely(lsr & UART_LSR_DR)){
 			ch = serial_inp(up, UART_RX);
-		else
+        } else
 			/*
 			 * Intel 82571 has a Serial Over Lan device that will
 			 * set UART_LSR_BI without setting UART_LSR_DR when
@@ -1458,20 +1495,35 @@ ignore_char:
 static void transmit_chars(struct uart_8250_port *up)
 {
 	struct circ_buf *xmit = &up->port.info->xmit;
-	int count;
+    if((avm_serial_mute_flag & 0x01) == 0) {
+	    int count;
+
+#if defined(USE_TEST_AND_SET)
+        up->ier &= ~UART_IER_THRI;
+        serial_out(up, UART_IER, up->ier);
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
 
 	if (up->port.x_char) {
 		serial_outp(up, UART_TX, up->port.x_char);
 		up->port.icount.tx++;
 		up->port.x_char = 0;
+#if defined(USE_TEST_AND_SET)
+            up->ier |= UART_IER_THRI;
+            serial_out(up, UART_IER, up->ier);
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
 		return;
 	}
 	if (uart_tx_stopped(&up->port)) {
 		serial8250_stop_tx(&up->port);
+            printk("??? stoped ????\n");
 		return;
 	}
 	if (uart_circ_empty(xmit)) {
 		__stop_tx(up);
+#if defined(USE_TEST_AND_SET)
+            /*--- gpio_clear(0); ---*/
+            up->tx_busy = 0;
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
 		return;
 	}
 
@@ -1488,9 +1540,26 @@ static void transmit_chars(struct uart_8250_port *up)
 		uart_write_wakeup(&up->port);
 
 	DEBUG_INTR("THRE...");
+        /*--- printk("[THRE] ..."); ---*/
 
 	if (uart_circ_empty(xmit))
 		__stop_tx(up);
+
+#if defined(USE_TEST_AND_SET)
+        up->ier |= UART_IER_THRI;
+        serial_out(up, UART_IER, up->ier);
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
+    } else {
+        if (up->port.x_char) {
+            up->port.icount.tx++;
+            up->port.x_char = 0;
+        }
+        while(xmit->tail != xmit->head) {
+            up->port.icount.tx++;
+            xmit->tail++;
+            xmit->tail &= (UART_XMIT_SIZE - 1);
+        }
+    }
 }
 
 static unsigned int check_modem_status(struct uart_8250_port *up)
@@ -1555,7 +1624,11 @@ static void serial8250_handle_port(struct uart_8250_port *up)
  */
 static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
 {
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+	struct irq_info *i = (struct irq_info *) (((fusiv_irq_params_t *) dev_id)->priv);
+#else
 	struct irq_info *i = dev_id;
+#endif
 	struct list_head *l, *end = NULL;
 	int pass_counter = 0, handled = 0;
 
@@ -1678,8 +1751,15 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 		i->head = &up->list;
 		spin_unlock_irq(&i->lock);
 
+#if defined (CONFIG_FUSIV_VX185) && defined (CONFIG_CPU_MIPSR2_IRQ_VI)
+		serial_fusiv_irq.ipc_src = UART1_INT;
+		serial_fusiv_irq.priv = (void *) i;
+		ret = request_irq(up->port.irq, serial8250_interrupt,
+                                  irq_flags, "serial", &serial_fusiv_irq);
+#else
 		ret = request_irq(up->port.irq, serial8250_interrupt,
 				  irq_flags, "serial", i);
+#endif
 		if (ret < 0)
 			serial_do_unlink(i, up);
 	}
@@ -1689,7 +1769,7 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 
 static void serial_unlink_irq_chain(struct uart_8250_port *up)
 {
-	struct irq_info *i;
+	struct irq_info *i = NULL;
 	struct hlist_node *n;
 	struct hlist_head *h;
 
@@ -1703,6 +1783,7 @@ static void serial_unlink_irq_chain(struct uart_8250_port *up)
 			break;
 	}
 
+	BUG_ON(i == NULL);
 	BUG_ON(n == NULL);
 	BUG_ON(i->head == NULL);
 
@@ -1947,9 +2028,6 @@ static int serial8250_startup(struct uart_port *port)
 
 	up->capabilities = uart_config[up->port.type].flags;
 	up->mcr = 0;
-
-	if (up->port.iotype != up->cur_iotype)
-		set_io_from_upio(port);
 
 	if (up->port.type == PORT_16C950) {
 		/* Wake up and initialize UART */
@@ -2237,6 +2315,8 @@ static void
 serial8250_set_termios(struct uart_port *port, struct ktermios *termios,
 		       struct ktermios *old)
 {
+/* We commented below piece of code to resolve Bug# 24551 & 24334 */ 
+#if !defined(CONFIG_MACH_FUSIV)
 	struct uart_8250_port *up = (struct uart_8250_port *)port;
 	unsigned char cval, fcr = 0;
 	unsigned long flags;
@@ -2408,6 +2488,7 @@ serial8250_set_termios(struct uart_port *port, struct ktermios *termios,
 	/* Don't rewrite B0 */
 	if (tty_termios_baud_rate(termios))
 		tty_termios_encode_baud_rate(termios, baud, baud);
+#endif
 }
 
 static void
@@ -2577,9 +2658,6 @@ static void serial8250_config_port(struct uart_port *port, int flags)
 	if (ret < 0)
 		probeflags &= ~PROBE_RSA;
 
-	if (up->port.iotype != up->cur_iotype)
-		set_io_from_upio(port);
-
 	if (flags & UART_CONFIG_TYPE)
 		autoconfig(up, probeflags);
 	if (up->port.type != PORT_UNKNOWN && flags & UART_CONFIG_IRQ)
@@ -2677,7 +2755,6 @@ static void __init serial8250_isa_init_ports(void)
 		up->port.membase  = old_serial_port[i].iomem_base;
 		up->port.iotype   = old_serial_port[i].io_type;
 		up->port.regshift = old_serial_port[i].iomem_reg_shift;
-		set_io_from_upio(&up->port);
 		if (share_irqs)
 			up->port.flags |= UPF_SHARE_IRQ;
 	}
@@ -2687,11 +2764,6 @@ static void __init
 serial8250_register_ports(struct uart_driver *drv, struct device *dev)
 {
 	int i;
-
-	for (i = 0; i < nr_uarts; i++) {
-		struct uart_8250_port *up = &serial8250_ports[i];
-		up->cur_iotype = 0xFF;
-	}
 
 	serial8250_isa_init_ports();
 
@@ -2709,7 +2781,12 @@ static void serial8250_console_putchar(struct uart_port *port, int ch)
 {
 	struct uart_8250_port *up = (struct uart_8250_port *)port;
 
-	wait_for_xmitr(up, UART_LSR_THRE);
+
+#ifdef CONFIG_ARCH_PUMA5
+    wait_for_xmitr(up, BOTH_EMPTY);
+#else/*--- #ifdef CONFIG_ARCH_PUMA5 ---*/
+    wait_for_xmitr(up, UART_LSR_THRE);
+#endif/*--- #else ---*//*--- #ifdef CONFIG_ARCH_PUMA5 ---*/
 	serial_out(up, UART_TX, ch);
 }
 
@@ -2774,8 +2851,13 @@ serial8250_console_write(struct console *co, const char *s, unsigned int count)
 
 static int __init serial8250_console_setup(struct console *co, char *options)
 {
+#if defined(CONFIG_MACH_FUSIV) || defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MIPS_FUSIV) /*setup in loader */
+        /* use whatever bootloader settting */
+        return 0;
+#else
 	struct uart_port *port;
-	int baud = 9600;
+	/*--- int baud = 9600; ---*/
+	int baud = 115200;
 	int bits = 8;
 	int parity = 'n';
 	int flow = 'n';
@@ -2787,14 +2869,19 @@ static int __init serial8250_console_setup(struct console *co, char *options)
 	 */
 	if (co->index >= nr_uarts)
 		co->index = 0;
+
 	port = &serial8250_ports[co->index].port;
 	if (!port->iobase && !port->membase)
 		return -ENODEV;
 
 	if (options)
 		uart_parse_options(options, &baud, &parity, &bits, &flow);
-
+#if 0 //defined (CONFIG_MACH_FUSIV)
+	else
+		fusiv_uart_get_options(port, &baud, &parity, &bits);
+#endif
 	return uart_set_options(port, co, baud, parity, bits, flow);
+#endif
 }
 
 static int serial8250_console_early_setup(void)
@@ -2859,32 +2946,12 @@ static struct uart_driver serial8250_reg = {
  */
 int __init early_serial_setup(struct uart_port *port)
 {
-	struct uart_port *p;
-
 	if (port->line >= ARRAY_SIZE(serial8250_ports))
 		return -ENODEV;
 
 	serial8250_isa_init_ports();
-	p = &serial8250_ports[port->line].port;
-	p->iobase       = port->iobase;
-	p->membase      = port->membase;
-	p->irq          = port->irq;
-	p->uartclk      = port->uartclk;
-	p->fifosize     = port->fifosize;
-	p->regshift     = port->regshift;
-	p->iotype       = port->iotype;
-	p->flags        = port->flags;
-	p->mapbase      = port->mapbase;
-	p->private_data = port->private_data;
-	p->type		= port->type;
-	p->line		= port->line;
-
-	set_io_from_upio(p);
-	if (port->serial_in)
-		p->serial_in = port->serial_in;
-	if (port->serial_out)
-		p->serial_out = port->serial_out;
-
+	serial8250_ports[port->line].port	= *port;
+	serial8250_ports[port->line].port.ops	= &serial8250_pops;
 	return 0;
 }
 
@@ -2922,6 +2989,10 @@ void serial8250_resume_port(int line)
 
 		serial_outp(up, UART_LCR, 0);
 	}
+#ifdef CONFIG_ARCH_PUMA5
+    extern unsigned int avalanche_get_vbus_freq(void);
+    up->port.uartclk = avalanche_get_vbus_freq ();
+#endif
 	uart_resume_port(&serial8250_reg, &up->port);
 }
 
@@ -2949,9 +3020,6 @@ static int __devinit serial8250_probe(struct platform_device *dev)
 		port.mapbase		= p->mapbase;
 		port.hub6		= p->hub6;
 		port.private_data	= p->private_data;
-		port.type		= p->type;
-		port.serial_in		= p->serial_in;
-		port.serial_out		= p->serial_out;
 		port.dev		= &dev->dev;
 		if (share_irqs)
 			port.flags |= UPF_SHARE_IRQ;
@@ -3106,20 +3174,6 @@ int serial8250_register_port(struct uart_port *port)
 		if (port->dev)
 			uart->port.dev = port->dev;
 
-		if (port->flags & UPF_FIXED_TYPE) {
-			uart->port.type = port->type;
-			uart->port.fifosize = uart_config[port->type].fifo_size;
-			uart->capabilities = uart_config[port->type].flags;
-			uart->tx_loadsz = uart_config[port->type].tx_loadsz;
-		}
-
-		set_io_from_upio(&uart->port);
-		/* Possibly override default I/O functions.  */
-		if (port->serial_in)
-			uart->port.serial_in = port->serial_in;
-		if (port->serial_out)
-			uart->port.serial_out = port->serial_out;
-
 		ret = uart_add_one_port(&serial8250_reg, &uart->port);
 		if (ret == 0)
 			ret = uart->port.line;
@@ -3162,7 +3216,7 @@ static int __init serial8250_init(void)
 	if (nr_uarts > UART_NR)
 		nr_uarts = UART_NR;
 
-	printk(KERN_INFO "Serial: 8250/16550 driver, "
+	printk(KERN_INFO "Serial: 8250/16550 driver"
 		"%d ports, IRQ sharing %sabled\n", nr_uarts,
 		share_irqs ? "en" : "dis");
 

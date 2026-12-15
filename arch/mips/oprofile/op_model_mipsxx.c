@@ -11,7 +11,13 @@
 #include <linux/interrupt.h>
 #include <linux/smp.h>
 #include <asm/irq_regs.h>
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#include <irq.h>
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
+#include <asm/irq.h>
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #include "op_impl.h"
 
 #define M_PERFCTL_EXL			(1UL      <<  0)
@@ -374,12 +380,21 @@ static int __init mipsxx_init(void)
 	save_perf_irq = perf_irq;
 	perf_irq = mipsxx_perfcount_handler;
 
+    /*--- enable interrupt ---*/
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+    bsp_enable_irq(MIPS_CPU_CPUCTR_IRQ);
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
+
 	return 0;
 }
 
 static void mipsxx_exit(void)
 {
 	int counters = op_model_mipsxx_ops.num_counters;
+
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+    bsp_disable_irq(MIPS_CPU_CPUCTR_IRQ);
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 
 	counters = counters_per_cpu_to_total(counters);
 	on_each_cpu(reset_counters, (void *)(long)counters, 1);

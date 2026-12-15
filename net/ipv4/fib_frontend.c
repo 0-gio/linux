@@ -40,6 +40,7 @@
 #include <net/route.h>
 #include <net/tcp.h>
 #include <net/sock.h>
+#include <net/icmp.h>
 #include <net/arp.h>
 #include <net/ip_fib.h>
 #include <net/rtnetlink.h>
@@ -274,7 +275,7 @@ int fib_validate_source(__be32 src, __be32 dst, u8 tos, int oif,
 	fib_res_put(&res);
 	if (no_addr)
 		goto last_resort;
-	if (rpf == 1)
+	if (rpf)
 		goto e_inval;
 	fl.oif = dev->ifindex;
 
@@ -577,7 +578,7 @@ errout:
 	return err;
 }
 
-static int inet_rtm_delroute(struct sk_buff *skb, struct nlmsghdr *nlh, void *arg)
+static int inet_rtm_delroute(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 {
 	struct net *net = sock_net(skb->sk);
 	struct fib_config cfg;
@@ -599,7 +600,7 @@ errout:
 	return err;
 }
 
-static int inet_rtm_newroute(struct sk_buff *skb, struct nlmsghdr *nlh, void *arg)
+static int inet_rtm_newroute(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 {
 	struct net *net = sock_net(skb->sk);
 	struct fib_config cfg;
@@ -684,11 +685,13 @@ static void fib_magic(int cmd, int type, __be32 dst, int dst_len, struct in_ifad
 			.nl_net = net,
 		},
 	};
+	u32 n;
 
 	if (type == RTN_UNICAST)
-		tb = fib_new_table(net, RT_TABLE_MAIN);
+		n = IN_DEV_CONF_GET(ifa->ifa_dev, IFADDR_RTABLE);
 	else
-		tb = fib_new_table(net, RT_TABLE_LOCAL);
+		n = RT_TABLE_LOCAL;
+	tb = fib_new_table(net, n);
 
 	if (tb == NULL)
 		return;
@@ -902,7 +905,7 @@ static void fib_disable_ip(struct net_device *dev, int force)
 
 static int fib_inetaddr_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
-	struct in_ifaddr *ifa = (struct in_ifaddr *)ptr;
+	struct in_ifaddr *ifa = (struct in_ifaddr*)ptr;
 	struct net_device *dev = ifa->ifa_dev->dev;
 
 	switch (event) {
@@ -963,11 +966,11 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 }
 
 static struct notifier_block fib_inetaddr_notifier = {
-	.notifier_call = fib_inetaddr_event,
+	.notifier_call =fib_inetaddr_event,
 };
 
 static struct notifier_block fib_netdev_notifier = {
-	.notifier_call = fib_netdev_event,
+	.notifier_call =fib_netdev_event,
 };
 
 static int __net_init ip_fib_net_init(struct net *net)

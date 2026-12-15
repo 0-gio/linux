@@ -46,7 +46,7 @@
 /*
  * The High Precision Event Timer driver.
  * This driver is closely modelled after the rtc.c driver.
- * http://www.intel.com/hardwaredesign/hpetspec_1.pdf
+ * http://www.intel.com/hardwaredesign/hpetspec.htm
  */
 #define	HPET_USER_FREQ	(64)
 #define	HPET_DRIFT	(500)
@@ -72,7 +72,7 @@ static u32 hpet_nhpet, hpet_max_freq = HPET_USER_FREQ;
 #ifdef CONFIG_IA64
 static void __iomem *hpet_mctr;
 
-static cycle_t read_hpet(struct clocksource *cs)
+static cycle_t read_hpet(void)
 {
 	return (cycle_t)read_counter((void __iomem *)hpet_mctr);
 }
@@ -224,7 +224,7 @@ static void hpet_timer_set_irq(struct hpet_dev *devp)
 			break;
 		}
 
-		gsi = acpi_register_gsi(NULL, irq, ACPI_LEVEL_SENSITIVE,
+		gsi = acpi_register_gsi(irq, ACPI_LEVEL_SENSITIVE,
 					ACPI_ACTIVE_LOW);
 		if (gsi > 0)
 			break;
@@ -713,7 +713,7 @@ static struct ctl_table_header *sysctl_header;
  */
 #define	TICK_CALIBRATE	(1000UL)
 
-static unsigned long __hpet_calibrate(struct hpets *hpetp)
+static unsigned long hpet_calibrate(struct hpets *hpetp)
 {
 	struct hpet_timer __iomem *timer = NULL;
 	unsigned long t, m, count, i, flags, start;
@@ -748,26 +748,6 @@ static unsigned long __hpet_calibrate(struct hpets *hpetp)
 	local_irq_restore(flags);
 
 	return (m - start) / i;
-}
-
-static unsigned long hpet_calibrate(struct hpets *hpetp)
-{
-	unsigned long ret = -1;
-	unsigned long tmp;
-
-	/*
-	 * Try to calibrate until return value becomes stable small value.
-	 * If SMI interruption occurs in calibration loop, the return value
-	 * will be big. This avoids its impact.
-	 */
-	for ( ; ; ) {
-		tmp = __hpet_calibrate(hpetp);
-		if (ret <= tmp)
-			break;
-		ret = tmp;
-	}
-
-	return ret;
 }
 
 int hpet_alloc(struct hpet_data *hdp)
@@ -939,7 +919,7 @@ static acpi_status hpet_resources(struct acpi_resource *res, void *data)
 		irqp = &res->data.extended_irq;
 
 		for (i = 0; i < irqp->interrupt_count; i++) {
-			irq = acpi_register_gsi(NULL, irqp->interrupts[i],
+			irq = acpi_register_gsi(irqp->interrupts[i],
 				      irqp->triggering, irqp->polarity);
 			if (irq < 0)
 				return AE_ERROR;

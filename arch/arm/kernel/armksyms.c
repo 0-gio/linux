@@ -8,7 +8,6 @@
  * published by the Free Software Foundation.
  */
 #include <linux/module.h>
-#include <linux/sched.h>
 #include <linux/string.h>
 #include <linux/cryptohash.h>
 #include <linux/delay.h>
@@ -105,7 +104,20 @@ EXPORT_SYMBOL(__raw_writesl);
 	/* string / mem functions */
 EXPORT_SYMBOL(strchr);
 EXPORT_SYMBOL(strrchr);
+
+#ifdef __HAVE_ARCH_MEMSET
+void * memset(void *p, int v, __kernel_size_t n) {
+		if (n != 0) {
+			if (__builtin_constant_p(v) && v == 0)	
+				__memzero(p, n);
+			else
+				arm_memset(p , v, n);
+		}
+		return p;
+}
+#endif
 EXPORT_SYMBOL(memset);
+
 EXPORT_SYMBOL(memcpy);
 EXPORT_SYMBOL(memmove);
 EXPORT_SYMBOL(memchr);

@@ -194,7 +194,6 @@ static int ehci_bus_resume (struct usb_hcd *hcd)
 	u32			temp;
 	u32			power_okay;
 	int			i;
-	u8			resume_needed = 0;
 
 	if (time_before (jiffies, ehci->next_statechange))
 		msleep(5);
@@ -229,9 +228,7 @@ static int ehci_bus_resume (struct usb_hcd *hcd)
 
 	/* Some controller/firmware combinations need a delay during which
 	 * they set up the port statuses.  See Bugzilla #8190. */
-	spin_unlock_irq(&ehci->lock);
-	msleep(8);
-	spin_lock_irq(&ehci->lock);
+	mdelay(8);
 
 	/* manually resume the ports we suspended during bus_suspend() */
 	i = HCS_N_PORTS (ehci->hcs_params);
@@ -239,21 +236,12 @@ static int ehci_bus_resume (struct usb_hcd *hcd)
 		temp = ehci_readl(ehci, &ehci->regs->port_status [i]);
 		temp &= ~(PORT_RWC_BITS | PORT_WAKE_BITS);
 		if (test_bit(i, &ehci->bus_suspended) &&
-				(temp & PORT_SUSPEND)) {
+				(temp & PORT_SUSPEND))
 			temp |= PORT_RESUME;
-			resume_needed = 1;
-		}
 		ehci_writel(ehci, temp, &ehci->regs->port_status [i]);
 	}
-
-	/* msleep for 20ms only if code is trying to resume port */
-	if (resume_needed) {
-		spin_unlock_irq(&ehci->lock);
-		msleep(20);
-		spin_lock_irq(&ehci->lock);
-	}
-
 	i = HCS_N_PORTS (ehci->hcs_params);
+	mdelay (20);
 	while (i--) {
 		temp = ehci_readl(ehci, &ehci->regs->port_status [i]);
 		if (test_bit(i, &ehci->bus_suspended) &&
@@ -391,7 +379,7 @@ static inline void create_companion_file(struct ehci_hcd *ehci)
 
 	/* with integrated TT there is no companion! */
 	if (!ehci_is_TDI(ehci))
-		i = device_create_file(ehci_to_hcd(ehci)->self.controller,
+		i = device_create_file(ehci_to_hcd(ehci)->self.dev,
 				       &dev_attr_companion);
 }
 
@@ -399,7 +387,7 @@ static inline void remove_companion_file(struct ehci_hcd *ehci)
 {
 	/* with integrated TT there is no companion! */
 	if (!ehci_is_TDI(ehci))
-		device_remove_file(ehci_to_hcd(ehci)->self.controller,
+		device_remove_file(ehci_to_hcd(ehci)->self.dev,
 				   &dev_attr_companion);
 }
 
@@ -433,16 +421,22 @@ static int check_reset_complete (
 		port_status |= PORT_OWNER;
 		port_status &= ~PORT_RWC_BITS;
 		ehci_writel(ehci, port_status, status_reg);
-
-		/* ensure 440EPX ohci controller state is operational */
-		if (ehci->has_amcc_usb23)
-			set_ohci_hcfs(ehci, 1);
-	} else {
-		ehci_dbg (ehci, "port %d high speed\n", index + 1);
-		/* ensure 440EPx ohci controller state is suspended */
-		if (ehci->has_amcc_usb23)
-			set_ohci_hcfs(ehci, 0);
+	} else
+#ifdef CONFIG_FUSIV_VX185
+	/* Workaround-2: If no USB 1.1 device is connected on the other port, then suspend
+	 * the OHCI controller.
+	 */
+	{
+		if (!(*(volatile unsigned long *)0xb90000ec & (0x01000000))) {
+			if (index == 0 && !(*(volatile unsigned long *)0xb9120058 & PORT_OWNER))
+				*(volatile unsigned long *)0xb9110004 |= 0x000000c0;
+			if (index == 1 && !(*(volatile unsigned long *)0xb9120054 & PORT_OWNER))
+				*(volatile unsigned long *)0xb9110004 |= 0x000000c0;
+		}
 	}
+#else	
+		ehci_dbg (ehci, "port %d high speed\n", index + 1);
+#endif
 
 	return port_status;
 }
@@ -732,6 +726,26 @@ static int ehci_hub_control (
 			status |= 1 << USB_PORT_FEAT_C_RESET;
 			ehci->reset_done [wIndex] = 0;
 
+#ifdef CONFIG_FUSIV_VX180
+			/* == AVM/WK 20110801 FIX: improved PEC Error prevention   ==
+			**		               do very short PHY reset during USB reset **
+ 			** - (works for Brother Printers, too)
+ 			*/
+			{
+				int val = *((volatile int *)0xb90000dc);
+
+				// Reinit Phy Port 
+				val |= ((wIndex == 0) ?  0x00000010: 0x00000020);
+				*((volatile int *)0xb90000dc) = val;
+
+				udelay(200);
+
+				val &= ~((wIndex == 0) ? 0x00000010: 0x00000020);
+
+				*((volatile int *)0xb90000dc) = val;
+				udelay(500);
+			}
+#endif
 			/* force reset to complete */
 			ehci_writel(ehci, temp & ~(PORT_RWC_BITS | PORT_RESET),
 					status_reg);
@@ -746,6 +760,51 @@ static int ehci_hub_control (
 				goto error;
 			}
 
+#ifdef CONFIG_FUSIV_VX180
+			/* == AVM/WK 20110601 improved Workaround for Ikanos VX180 ==
+			* Phy reinit recovers from PEC error
+			* Will retry USB reset
+			*/
+			msleep(5);
+			{
+				unsigned temp2 = ehci_readl (ehci, status_reg);
+				if (temp2 & PORT_PEC) {
+					int val = *((volatile int *)0xb90000dc);
+
+					temp = ehci_readl (ehci, status_reg);
+					ehci_err (ehci, "AVM EHCI PEC Recovery for port %d, val %x\n", (wIndex + 1), temp);
+
+					/* Reinit Phy Port */
+					val &= ~((wIndex == 0) ? 0x00000002: 0x00000004);
+					*((volatile int *)0xb90000dc) = val;
+					msleep(5);
+
+					val |= ((wIndex == 0) ?  0x00000010: 0x00000020);
+					*((volatile int *)0xb90000dc) = val;
+					msleep(50);
+
+					val &= ~((wIndex == 0) ? 0x00000010: 0x00000020);
+					*((volatile int *)0xb90000dc) = val;
+					msleep(50);
+
+					val |= ((wIndex == 0) ?  0x00000002: 0x00000004);
+					*((volatile int *)0xb90000dc) = val;
+					msleep(5);
+
+					ehci_writel(ehci, PORT_PEC|(temp2 & ~(PORT_RWC_BITS)), status_reg);
+
+					/* let's repeat USB reset */
+					goto error;
+				}
+				/* == AVM/WK 20110601 FIX: Handle spurious disconnects ==*/
+				if ((temp2 & (PORT_CSC|PORT_CONNECT)) == (PORT_CSC|PORT_CONNECT)) {
+					ehci_err (ehci, "AVM EHCI spurious disconnect after reset port %d, val %x\n", (wIndex + 1), temp2);
+					/* let's repeat USB reset */
+					ehci_writel(ehci, PORT_CSC|(temp2 & ~(PORT_RWC_BITS)), status_reg);
+					goto error;
+				}
+			}
+#endif
 			/* see what we found out */
 			temp = check_reset_complete (ehci, wIndex, status_reg,
 					ehci_readl(ehci, status_reg));

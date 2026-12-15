@@ -40,7 +40,6 @@
 #include <linux/net.h>
 #include <linux/skbuff.h>
 #include <net/netlabel.h>
-#include <net/request_sock.h>
 #include <asm/atomic.h>
 
 /* known doi values */
@@ -132,8 +131,7 @@ extern int cipso_v4_rbm_strictvalid;
  */
 
 #ifdef CONFIG_NETLABEL
-int cipso_v4_doi_add(struct cipso_v4_doi *doi_def,
-		     struct netlbl_audit *audit_info);
+int cipso_v4_doi_add(struct cipso_v4_doi *doi_def);
 void cipso_v4_doi_free(struct cipso_v4_doi *doi_def);
 int cipso_v4_doi_remove(u32 doi, struct netlbl_audit *audit_info);
 struct cipso_v4_doi *cipso_v4_doi_getdef(u32 doi);
@@ -142,8 +140,7 @@ int cipso_v4_doi_walk(u32 *skip_cnt,
 		     int (*callback) (struct cipso_v4_doi *doi_def, void *arg),
 	             void *cb_arg);
 #else
-static inline int cipso_v4_doi_add(struct cipso_v4_doi *doi_def,
-				   struct netlbl_audit *audit_info)
+static inline int cipso_v4_doi_add(struct cipso_v4_doi *doi_def)
 {
 	return -ENOSYS;
 }
@@ -216,10 +213,6 @@ int cipso_v4_sock_setattr(struct sock *sk,
 			  const struct netlbl_lsm_secattr *secattr);
 void cipso_v4_sock_delattr(struct sock *sk);
 int cipso_v4_sock_getattr(struct sock *sk, struct netlbl_lsm_secattr *secattr);
-int cipso_v4_req_setattr(struct request_sock *req,
-			 const struct cipso_v4_doi *doi_def,
-			 const struct netlbl_lsm_secattr *secattr);
-void cipso_v4_req_delattr(struct request_sock *req);
 int cipso_v4_skbuff_setattr(struct sk_buff *skb,
 			    const struct cipso_v4_doi *doi_def,
 			    const struct netlbl_lsm_secattr *secattr);
@@ -250,18 +243,6 @@ static inline int cipso_v4_sock_getattr(struct sock *sk,
 					struct netlbl_lsm_secattr *secattr)
 {
 	return -ENOSYS;
-}
-
-static inline int cipso_v4_req_setattr(struct request_sock *req,
-				       const struct cipso_v4_doi *doi_def,
-				       const struct netlbl_lsm_secattr *secattr)
-{
-	return -ENOSYS;
-}
-
-static inline void cipso_v4_req_delattr(struct request_sock *req)
-{
-	return;
 }
 
 static inline int cipso_v4_skbuff_setattr(struct sk_buff *skb,

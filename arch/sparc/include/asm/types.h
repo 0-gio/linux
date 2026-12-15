@@ -11,7 +11,7 @@
 #if defined(__sparc__) && defined(__arch64__)
 
 /*** SPARC 64 bit ***/
-#include <asm-generic/int-ll64.h>
+#include <asm-generic/int-l64.h>
 
 #ifndef __ASSEMBLY__
 
@@ -20,6 +20,8 @@ typedef unsigned short umode_t;
 #endif /* __ASSEMBLY__ */
 
 #ifdef __KERNEL__
+
+#define BITS_PER_LONG 64
 
 #ifndef __ASSEMBLY__
 
@@ -43,6 +45,8 @@ typedef unsigned short umode_t;
 #endif /* __ASSEMBLY__ */
 
 #ifdef __KERNEL__
+
+#define BITS_PER_LONG 32
 
 #ifndef __ASSEMBLY__
 
