@@ -1,21 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2015, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
  */
 
 #include <linux/etherdevice.h>
+
 #include "dsa_priv.h"
 
 #define QCA_HDR_LEN	2
+#define QCA_4B_HDR_LEN	4
 #define QCA_HDR_VERSION	0x2
+
+/* 4bytes HDR type value, same in reg 0x98 set in qca8k */
+#define QCA_HDR_TYPE_VALUE	0xAAAA
+
+/**
+ * MHT port information placement in mark field.
+ */
+#define HOLB_MHT_VALID_TAG		0xBB
+#define HOLB_MHT_TAG_SHIFT		24
 
 #define QCA_HDR_RECV_VERSION_MASK	GENMASK(15, 14)
 #define QCA_HDR_RECV_VERSION_S		14
@@ -35,101 +38,146 @@
 #define QCA_HDR_XMIT_FROM_CPU		BIT(7)
 #define QCA_HDR_XMIT_DP_BIT_MASK	GENMASK(6, 0)
 
-static struct sk_buff *qca_tag_xmit(struct sk_buff *skb, struct net_device *dev)
+static struct sk_buff *_qca_tag_xmit(struct sk_buff *skb, struct net_device *dev,
+					uint32_t hdr_len)
 {
-	struct dsa_slave_priv *p = netdev_priv(dev);
-	u16 *phdr, hdr;
+	struct dsa_port *dp = dsa_slave_to_port(dev);
+	u16 *phdr;
 
-	if (skb_cow_head(skb, 0) < 0)
-		goto out_free;
+	/* when MHT HOLB enable, allow HW add hdr, not SW. 
+	 * also need set skb mark for HOLB.
+	 */
+	if (dp->ds->tx_hdr_offload == true){
+		skb->mark = ((HOLB_MHT_VALID_TAG << HOLB_MHT_TAG_SHIFT) | dp->index);
+		return skb;
+	}
 
-	skb_push(skb, QCA_HDR_LEN);
+	if (skb_cow_head(skb, hdr_len) < 0)
+		return NULL;
 
-	memmove(skb->data, skb->data + QCA_HDR_LEN, 2 * ETH_ALEN);
+	skb_push(skb, hdr_len);
+
+	memmove(skb->data, skb->data + hdr_len, 2 * ETH_ALEN);
 	phdr = (u16 *)(skb->data + 2 * ETH_ALEN);
 
-	/* Set the version field, and set destination port information */
-	hdr = QCA_HDR_VERSION << QCA_HDR_XMIT_VERSION_S |
-		QCA_HDR_XMIT_FROM_CPU |
-		BIT(p->port);
+	/* if 4 bytes len, need add hdr type value */
+	if (hdr_len == QCA_4B_HDR_LEN) {
+		*phdr = QCA_HDR_TYPE_VALUE;
+		phdr = phdr + 1;
+	}
 
-	*phdr = htons(hdr);
+	/* Set the version field, and set destination port information */
+	*phdr = QCA_HDR_VERSION << QCA_HDR_XMIT_VERSION_S |
+		QCA_HDR_XMIT_FROM_CPU | BIT(dp->index);
+
+	*phdr = htons(*phdr);
 
 	return skb;
-
-out_free:
-	kfree_skb(skb);
-	return NULL;
 }
 
-static int qca_tag_rcv(struct sk_buff *skb, struct net_device *dev,
-		       struct packet_type *pt, struct net_device *orig_dev)
+static struct sk_buff *_qca_tag_rcv(struct sk_buff *skb, struct net_device *dev,
+				   uint32_t hdr_len)
 {
-	struct dsa_switch_tree *dst = dev->dsa_ptr;
-	struct dsa_switch *ds;
 	u8 ver;
 	int port;
 	__be16 *phdr, hdr;
 
-	if (unlikely(!dst))
-		goto out_drop;
-
-	skb = skb_unshare(skb, GFP_ATOMIC);
-	if (!skb)
-		goto out;
-
-	if (unlikely(!pskb_may_pull(skb, QCA_HDR_LEN)))
-		goto out_drop;
+	if (unlikely(!pskb_may_pull(skb, hdr_len)))
+		return NULL;
 
 	/* The QCA header is added by the switch between src addr and Ethertype
 	 * At this point, skb->data points to ethertype so header should be
 	 * right before
 	 */
 	phdr = (__be16 *)(skb->data - 2);
+	if (hdr_len == QCA_4B_HDR_LEN)
+		phdr = phdr + 1;
+
 	hdr = ntohs(*phdr);
 
 	/* Make sure the version is correct */
 	ver = (hdr & QCA_HDR_RECV_VERSION_MASK) >> QCA_HDR_RECV_VERSION_S;
 	if (unlikely(ver != QCA_HDR_VERSION))
-		goto out_drop;
+		return NULL;
 
 	/* Remove QCA tag and recalculate checksum */
-	skb_pull_rcsum(skb, QCA_HDR_LEN);
-	memmove(skb->data - ETH_HLEN, skb->data - ETH_HLEN - QCA_HDR_LEN,
-		ETH_HLEN - QCA_HDR_LEN);
-
-	/* This protocol doesn't support cascading multiple switches so it's
-	 * safe to assume the switch is first in the tree
-	 */
-	ds = dst->ds[0];
-	if (!ds)
-		goto out_drop;
+	skb_pull_rcsum(skb, hdr_len);
+	memmove(skb->data - ETH_HLEN, skb->data - ETH_HLEN - hdr_len,
+		2 * ETH_ALEN);
 
 	/* Get source port information */
 	port = (hdr & QCA_HDR_RECV_SOURCE_PORT_MASK);
-	if (!ds->ports[port].netdev)
-		goto out_drop;
+	skb->dev = dsa_master_find_slave(dev, 0, port);
+	if (!skb->dev)
+		return NULL;
 
-	/* Update skb & forward the frame accordingly */
-	skb_push(skb, ETH_HLEN);
-	skb->pkt_type = PACKET_HOST;
-	skb->dev = ds->ports[port].netdev;
-	skb->protocol = eth_type_trans(skb, skb->dev);
+	return skb;
+}
 
-	skb->dev->stats.rx_packets++;
-	skb->dev->stats.rx_bytes += skb->len;
+static struct sk_buff *qca_tag_xmit(struct sk_buff *skb, struct net_device *dev)
+{
+	return _qca_tag_xmit(skb, dev, QCA_HDR_LEN);
+}
 
-	netif_receive_skb(skb);
+static struct sk_buff *qca_tag_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
+{
+	return _qca_tag_rcv(skb, dev, QCA_HDR_LEN);
+}
 
-	return 0;
+static struct sk_buff *qca_4b_tag_xmit(struct sk_buff *skb, struct net_device *dev)
+{
+	return _qca_tag_xmit(skb, dev, QCA_4B_HDR_LEN);
+}
 
-out_drop:
-	kfree_skb(skb);
-out:
+static struct sk_buff *qca_4b_tag_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
+{
+	return _qca_tag_rcv(skb, dev, QCA_4B_HDR_LEN);
+}
+
+static int qca_tag_flow_dissect(const struct sk_buff *skb, __be16 *proto,
+                                int *offset)
+{
+	*offset = QCA_HDR_LEN;
+	*proto = ((__be16 *)skb->data)[0];
+
 	return 0;
 }
 
-const struct dsa_device_ops qca_netdev_ops = {
+static int qca_4b_tag_flow_dissect(const struct sk_buff *skb, __be16 *proto,
+                                int *offset)
+{
+	*offset = QCA_4B_HDR_LEN;
+	*proto = ((__be16 *)skb->data)[1];
+
+	return 0;
+}
+
+static const struct dsa_device_ops qca_netdev_ops = {
+	.name	= "qca",
+	.proto	= DSA_TAG_PROTO_QCA,
 	.xmit	= qca_tag_xmit,
 	.rcv	= qca_tag_rcv,
+	.flow_dissect = qca_tag_flow_dissect,
+	.overhead = QCA_HDR_LEN,
 };
+MODULE_ALIAS_DSA_TAG_DRIVER(DSA_TAG_PROTO_QCA);
+DSA_TAG_DRIVER(qca_netdev_ops);
+
+static const struct dsa_device_ops qca_4b_netdev_ops = {
+	.name	= "qca_4b",
+	.proto	= DSA_TAG_PROTO_QCA_4B,
+	.xmit	= qca_4b_tag_xmit,
+	.rcv	= qca_4b_tag_rcv,
+	.flow_dissect = qca_4b_tag_flow_dissect,
+	.overhead = QCA_4B_HDR_LEN,
+};
+MODULE_ALIAS_DSA_TAG_DRIVER(DSA_TAG_PROTO_QCA_4B);
+DSA_TAG_DRIVER(qca_4b_netdev_ops);
+
+static struct dsa_tag_driver *qca_tag_drivers[] = {
+	&DSA_TAG_DRIVER_NAME(qca_netdev_ops),
+	&DSA_TAG_DRIVER_NAME(qca_4b_netdev_ops),
+};
+module_dsa_tag_drivers(qca_tag_drivers);
+
+MODULE_LICENSE("GPL");

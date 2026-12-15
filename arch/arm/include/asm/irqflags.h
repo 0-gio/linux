@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __ASM_ARM_IRQFLAGS_H
 #define __ASM_ARM_IRQFLAGS_H
 
@@ -19,6 +20,11 @@
 #endif
 
 #if __LINUX_ARM_ARCH__ >= 6
+
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#include <avm/profile/profile.h>
+#define  _local_RET_IP_	((unsigned long)__builtin_return_address(0))
+#endif
 
 #define arch_local_irq_save arch_local_irq_save
 static inline unsigned long arch_local_irq_save(void)
@@ -79,6 +85,12 @@ static inline unsigned long arch_local_irq_save(void)
 		: "=r" (flags), "=r" (temp)
 		:
 		: "memory", "cc");
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+here:
+	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
+					  flags & PSR_I_BIT, /* old-status */
+					  PSR_I_BIT          /* new-status */);
+#endif
 	return flags;
 }
 
@@ -88,6 +100,14 @@ static inline unsigned long arch_local_irq_save(void)
 #define arch_local_irq_enable arch_local_irq_enable
 static inline void arch_local_irq_enable(void)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	unsigned long flags = arch_local_save_flags();
+
+	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
+					  flags & PSR_I_BIT, /* old-status */
+					  0		     /* new-status */);
+here:
+#endif
 	unsigned long temp;
 	asm volatile(
 		"	mrs	%0, cpsr	@ arch_local_irq_enable\n"
@@ -167,6 +187,12 @@ static inline unsigned long arch_local_save_flags(void)
 #define arch_local_irq_restore arch_local_irq_restore
 static inline void arch_local_irq_restore(unsigned long flags)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
+					  PSR_I_BIT,	      /* old-status */
+					  (flags & PSR_I_BIT) /* new-status */);
+here:
+#endif
 	asm volatile(
 		"	msr	" IRQMASK_REG_NAME_W ", %0	@ local_irq_restore"
 		:

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  *
  *		SNMP MIB entries for the IP subsystem.
@@ -8,12 +9,6 @@
  *		be silly as SNMP is a pain in the backside in places). We do
  *		however need to collect the MIB statistics and export them
  *		out of /proc (eventually)
- *
- *		This program is free software; you can redistribute it and/or
- *		modify it under the terms of the GNU General Public License
- *		as published by the Free Software Foundation; either version
- *		2 of the License, or (at your option) any later version.
- *
  */
  
 #ifndef _SNMP_H
@@ -124,10 +119,8 @@ struct linux_xfrm_mib {
 	extern __typeof__(type) __percpu *name
 
 #ifdef CONFIG_PROC_STRIPPED
-#define __SNMP_STATS_DUMMY(mib)     \
-	do {                        \
-		(void)mib->mibs[0]; \
-	} while (0)
+#define __SNMP_STATS_DUMMY(mib)	\
+	do { (void) mib->mibs[0]; } while(0)
 
 #define __SNMP_INC_STATS(mib, field) __SNMP_STATS_DUMMY(mib)
 #define SNMP_INC_STATS_ATOMIC_LONG(mib, field) __SNMP_STATS_DUMMY(mib)
@@ -172,7 +165,7 @@ struct linux_xfrm_mib {
 
 #endif
 
-#if (BITS_PER_LONG == 32) && !defined(CONFIG_PROC_STRIPPED)
+#if (BITS_PER_LONG==32) && !defined(CONFIG_PROC_STRIPPED)
 
 #define __SNMP_ADD_STATS64(mib, field, addend) 				\
 	do {								\

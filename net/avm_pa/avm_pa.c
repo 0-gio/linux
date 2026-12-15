@@ -3879,8 +3879,9 @@ pa_session_activate(struct avm_pa_session *session)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *ipid, *epid;
-   struct avm_pa_session *s = NULL;
-   struct avm_pa_bsession *bs = NULL;
+   struct avm_pa_session *s;
+   struct avm_pa_bsession *bs;
+   int ret;
 
    ipid = PA_PID(ctx, session->ingress_pid_handle);
    epid = PA_PID(ctx, session->static_egress.pid_handle);
@@ -3914,16 +3915,18 @@ pa_session_activate(struct avm_pa_session *session)
       }
 #endif
       /* The sessions is now permanent, so are the sessions references to the pids. */
+      ret = AVM_PA_TX_SESSION_ADDED;
    } else {
       /* Session wasn't on state ACTIVE yet, so it's safe to kill without flush.
        * This will release the session's references as well
        */
       pa_session_kill_nolock(session, s ? "lost creation race" : "pid gone");
+      ret = AVM_PA_TX_ERROR_SESSION;
    }
 
    spin_unlock(&avm_pa_lock);
 
-   return s ? AVM_PA_TX_SESSION_EXISTS : AVM_PA_TX_SESSION_ADDED;
+   return ret;
 }
 
 
@@ -6771,7 +6774,7 @@ out:
         * either.
         */
       if (ret != AVM_HW_REM_OK)
-         pr_warn_ratelimited("remove_session failed, not retrying\n");
+         pr_debug_ratelimited("remove_session failed, not retrying\n");
       pa_hw_pa_put();
    }
 
@@ -9041,6 +9044,7 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          if (dev) {
             avm_pa_dev_unregister(AVM_PA_DEVINFO(dev), &done);
             ret = wait_for_completion_interruptible(&done);
+            dev_put(dev);
             if (ret != 0)
                 return ret;
          } else {

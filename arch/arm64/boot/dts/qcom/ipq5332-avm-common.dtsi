@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "ipq5332.dtsi"
+#include "avm-mac-address-definitions.dtsi"
+
+/ {
+	compatible = "qcom,ipq5332";
+	interrupt-parent = <&intc>;
+
+	aliases {
+		/*
+		 * We should use the debug uart without dma, otherwise console writes
+		 * could be dropped see JZ-125091 for more.
+		 */
+		serial0 = &blsp1_uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0";
+		bootargs-append = " clk_ignore_unused cryptomgr.notests rootflags=errors=panic";
+	};
+
+	avm_boot_shared_imem {
+		base_reg = <0x08600000>;
+		oem_base = <0x086006BC>;
+	};
+
+	avm-rt-framework {
+		compatible = "avm,rt_framework";
+
+		ipi-gic-sgi = <9>, <10>, <11>, <12>, <13>, <14>;
+	};
+
+	avm-module-mem {
+		compatible = "avm,module-mem";
+		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5", "krtp", "ulpcmlink", "nlaudio";
+	};
+
+	soc {
+		pinctrl@1000000 {
+			/* Debug UART */
+			serial_0_pins: serial0-pinmux {
+				pins = "gpio18", "gpio19";  /* RX, TX */
+				function = "blsp0_uart0";
+				drive-strength = <8>;
+				bias-pull-up;
+			};
+
+		};
+
+		avm-scm {
+			compatible = "avm,scm";
+		};
+	};
+};
+
+/* Debug UART */
+&blsp1_uart0 {
+	pinctrl-0 = <&serial_0_pins>;
+	pinctrl-names = "default";
+	status = "ok";
+
+};
+
+&watchdog {
+	wdt_secure_irq = <349>;
+};
+
+&gpio_keys {
+	status = "disabled";
+};
+
+&msm_imem {
+	tz-last-log-buf-addr@724 {
+		compatible = "qcom,msm-imem-tz-last-log-buf-addr";
+		reg = <0x724 4>;
+	};
+};
+
+&scm_restart_reason {
+	compatible = "qti,scm_restart_reason";
+	dload_status = <1>;
+	dload_sec_status = <1>;
+	dload_panic = <1>;
+};
+
+&license_manager {
+	license-feature = <1>;
+};
+
+/delete-node/ &qseecom;
