@@ -1384,9 +1384,12 @@ static unsigned int sd_check_events(struct gendisk *disk, unsigned int clearing)
 	retval = -ENODEV;
 
 	if (scsi_block_when_processing_errors(sdp)) {
-		sshdr  = kzalloc(sizeof(*sshdr), GFP_KERNEL);
-		retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES,
-					      sshdr);
+		/* == 20150928 AVM/WKR - STORAGE fix: TUR prevented STOP_UNIT on some hard_disks ==*/ 
+		retval = 0;
+		if (sdp->removable || !sdkp->media_present) {
+			sshdr  = kzalloc(sizeof(*sshdr), GFP_KERNEL);
+			retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES, sshdr);
+		}
 	}
 
 	/* failed to execute TUR, assume media not present */
