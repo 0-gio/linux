@@ -1,14 +1,10 @@
 #
 # Bridge netfilter configuration
 #
-#
-config NF_TABLES_BRIDGE
-	depends on NF_TABLES
-	tristate "Ethernet Bridge nf_tables support"
 
 menuconfig BRIDGE_NF_EBTABLES
 	tristate "Ethernet Bridge tables (ebtables) support"
-	depends on BRIDGE && NETFILTER
+	depends on BRIDGE && BRIDGE_NETFILTER
 	select NETFILTER_XTABLES
 	help
 	  ebtables is a general, extensible frame/packet identification

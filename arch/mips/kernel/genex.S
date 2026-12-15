@@ -5,9 +5,8 @@
  *
  * Copyright (C) 1994 - 2000, 2001, 2003 Ralf Baechle
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
+ * Copyright (C) 2001 MIPS Technologies, Inc.
  * Copyright (C) 2002, 2007  Maciej W. Rozycki
- * Copyright (C) 2001, 2012 MIPS Technologies, Inc.  All rights reserved.
- * Copyright (C) 2013 AVM GmbH
  */
 #include <linux/init.h>
 
@@ -20,15 +19,11 @@
 #include <asm/mipsregs.h>
 #include <asm/stackframe.h>
 #include <asm/war.h>
+#include <asm/page.h>
 #include <asm/thread_info.h>
-#if CONFIG_ATH_DDR_RELEASE_TIMER
-#include <atheros.h>
-#endif
 
-#ifdef CONFIG_MIPS_MT_SMTC
 #define PANIC_PIC(msg)					\
-		.set	push;				\
-		.set	nomicromips;			\
+		.set push;				\
 		.set	reorder;			\
 		PTR_LA	a0,8f;				\
 		.set	noat;				\
@@ -37,9 +32,16 @@
 9:		b	9b;				\
 		.set	pop;				\
 		TEXT(msg)
-#endif
 
 	__INIT
+
+NESTED(except_vec0_generic, 0, sp)
+	PANIC_PIC("Exception vector 0 called")
+	END(except_vec0_generic)
+
+NESTED(except_vec1_generic, 0, sp)
+	PANIC_PIC("Exception vector 1 called")
+	END(except_vec1_generic)
 
 /*
  * General exception vector for all other CPUs.
@@ -58,23 +60,6 @@ NESTED(except_vec3_generic, 0, sp)
 #ifdef CONFIG_64BIT
 	dsll	k1, k1, 1
 #endif
-#ifdef CONFIG_AVM_ENHANCED
-#ifdef CONFIG_MIPS_MT_SMTC
-#define FIRST_YIELD_TC	2
-	/*--------------------------------------------------------------------------------*\
-	 * AVM(mbahr): special exception handling for yield-context
-	\*--------------------------------------------------------------------------------*/
-	mfc0	k0, CP0_TCBIND
-	sra		k0, k0, TCBIND_CURTC_SHIFT
-   	andi	k0, k0, 0xff
-    slti	k0, k0, FIRST_YIELD_TC
-	bnez	k0, 1f
-	nop
-	j		yield_exception_handler
-	nop
-1:
-#endif
-#endif
 	PTR_L	k0, exception_handlers(k1)
 	jr	k0
 	.set	pop
@@ -88,7 +73,7 @@ NESTED(except_vec3_generic, 0, sp)
  */
 NESTED(except_vec3_r4000, 0, sp)
 	.set	push
-	.set	mips32r2
+	.set	mips3
 	.set	noat
 	mfc0	k1, CP0_CAUSE
 	li	k0, 31<<2
@@ -143,7 +128,7 @@ handle_vcei:
 	__FINIT
 
 	.align	5	/* 32 byte rollback region */
-LEAF(__r4k_wait)
+LEAF(r4k_wait)
 	.set	push
 	.set	noreorder
 	/* start of rollback region */
@@ -154,26 +139,20 @@ LEAF(__r4k_wait)
 	 nop
 	nop
 	nop
-#ifdef CONFIG_CPU_MICROMIPS
-	nop
-	nop
-	nop
-	nop
-#endif
+	.set	mips3
 	wait
 	/* end of rollback region (the region size must be power of two) */
+	.set	pop
 1:
 	jr	ra
-	nop
-	.set	pop
-	END(__r4k_wait)
+	END(r4k_wait)
 
 	.macro	BUILD_ROLLBACK_PROLOGUE handler
 	FEXPORT(rollback_\handler)
 	.set	push
 	.set	noat
 	MFC0	k0, CP0_EPC
-	PTR_LA	k1, __r4k_wait
+	PTR_LA	k1, r4k_wait
 	ori	k0, 0x1f	/* 32 byte rollback region */
 	xori	k0, 0x1f
 	bne	k0, k1, 9f
@@ -182,7 +161,7 @@ LEAF(__r4k_wait)
 	.set pop
 	.endm
 
-	.align	5
+	.align  5
 BUILD_ROLLBACK_PROLOGUE handle_int
 NESTED(handle_int, PT_SIZE, sp)
 #ifdef CONFIG_TRACE_IRQFLAGS
@@ -216,64 +195,6 @@ NESTED(handle_int, PT_SIZE, sp)
 1:
 	.set pop
 #endif
-
-#if CONFIG_ATH_DDR_RELEASE_TIMER
-	/* Check whether the MISC interrupt is enabled and present */
-	mfc0	k0,	CP0_STATUS,	0
-	mfc0	k1,	CP0_CAUSE,	0
-	and	k0,	k0,	k1
-	andi	k0,	k0,	CAUSEF_IP6
-	beqz	k0,	2f
-
-	/* Check whether the interrupt is Timer interrupt in the MISC space */
-	li	k0,	RST_GENERAL_BASE
-	lw	k1,	RST_MISC_INTERRUPT_STATUS_OFFSET(k0)
-	lw	k0,	RST_MISC_INTERRUPT_MASK_OFFSET(k0)
-	and	k0,	k0,	k1
-	andi	k0,	k0,	RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK
-	beqz	k0,	2f
-
-	/* Clear the interrupt */
-	li	k0,	RST_GENERAL_BASE
-	lw	k1,	RST_MISC_INTERRUPT_STATUS_OFFSET(k0)
-	ori	k1,	k1,	RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK
-	xori	k1,	k1,	RST_MISC_INTERRUPT_STATUS_TIMER2_INT_MASK
-	sw	k1,	RST_MISC_INTERRUPT_STATUS_OFFSET(k0)
-
-	/* Save GPRS a0, a1 for using them in this routine */
-	li	k0,	KSEG1ADDR(ATH_SRAM_BASE)
-	sw	a0,	0x0(k0)
-	sw	a1,	0x4(k0)
-
-	/* Reset the DDR Performance counters - Client is CPU */
-	li	k0,	DDR_CONFIG_BASE
-	li	k1,	0x7
-	sw	k1,	DDRMON_CTL_OFFSET(k0)
-	sw	$0,	DDRMON_CTL_OFFSET(k0)
-
-	/* Delay between reading the Performance counters while polling */
-	lw	k1,	DDRMON_GNT_OFFSET(k0)
-4:
-	ori	a0,	k1,	0x0
-	li	a1,	0x20
-12:
-	addiu	a1,	a1,	-1
-	bnez	a1,	12b
-
-	/* Read and compare whether the CPU didnt get any grant */
-	lw	k1,	DDRMON_GNT_OFFSET(k0)
-	bne	a0,	k1,	4b
-
-	/* Put the values back to a0 and a1 and continue  */
-	li	k0,	KSEG1ADDR(ATH_SRAM_BASE)
-	lw	a0,	0x0(k0)
-	lw	a1,	0x4(k0)
-
-5:
-	eret
-
-2:
-#endif
 	SAVE_ALL
 	CLI
 	TRACE_IRQS_OFF
@@ -281,11 +202,7 @@ NESTED(handle_int, PT_SIZE, sp)
 	LONG_L	s0, TI_REGS($28)
 	LONG_S	sp, TI_REGS($28)
 	PTR_LA	ra, ret_from_irq
-	PTR_LA  v0, plat_irq_dispatch
-	jr	v0
-#ifdef CONFIG_CPU_MICROMIPS
-	nop
-#endif
+	j	plat_irq_dispatch
 	END(handle_int)
 
 	__INIT
@@ -300,24 +217,17 @@ NESTED(handle_int, PT_SIZE, sp)
  * to fit into space reserved for the exception handler.
  */
 NESTED(except_vec4, 0, sp)
-FEXPORT(except_vec4_lui)
-	lui	k0, 0		/* Patched */
-FEXPORT(except_vec4_ori)
-	ori	k0, 0		/* Patched */
-	jr  k0
+1:	j	1b			/* Dummy, will be replaced */
 	END(except_vec4)
 
 /*
  * EJTAG debug exception handler.
  * The EJTAG debug exception entry point is 0xbfc00480, which
- * normally is in the boot PROM, so the boot PROM must do an
+ * normally is in the boot PROM, so the boot PROM must do a
  * unconditional jump to this vector.
  */
 NESTED(except_vec_ejtag_debug, 0, sp)
 	j	ejtag_debug_handler
-#ifdef CONFIG_CPU_MICROMIPS
-	 nop
-#endif
 	END(except_vec_ejtag_debug)
 
 	__FINIT
@@ -342,10 +252,9 @@ NESTED(except_vec_vi, 0, sp)
 FEXPORT(except_vec_vi_mori)
 	ori	a0, $0, 0
 #endif /* CONFIG_MIPS_MT_SMTC */
-	PTR_LA	v1, except_vec_vi_handler
 FEXPORT(except_vec_vi_lui)
 	lui	v0, 0		/* Patched */
-	jr	v1
+	j	except_vec_vi_handler
 FEXPORT(except_vec_vi_ori)
 	 ori	v0, 0		/* Patched */
 	.set	pop
@@ -422,7 +331,7 @@ NESTED(ejtag_debug_handler, PT_SIZE, sp)
 
 ejtag_return:
 	MFC0	k0, CP0_DESAVE
-	.set	mips32r2
+	.set	mips32
 	deret
 	.set pop
 	END(ejtag_debug_handler)
@@ -446,104 +355,18 @@ EXPORT(ejtag_debug_buffer)
  */
 NESTED(except_vec_nmi, 0, sp)
 	j	nmi_handler
-#ifdef CONFIG_CPU_MICROMIPS
-	 nop
-#endif
 	END(except_vec_nmi)
 
 	__FINIT
-#ifdef CONFIG_AVM_ENHANCED
-#ifdef CONFIG_MIPS_MT_SMTC
-/*--------------------------------------------------------------------------------*\
- * AVM(mbahr): special exception handling for yield-context
-\*--------------------------------------------------------------------------------*/
-NESTED(yield_exception_handler, PT_SIZE, sp)
-	.set	push
-	.set	noat
-	.set	mips32r2
- 	bgtz	sp, 2f	   /* < check for valid: YIELD-SP < KSEG0 -> pt_regs == NULL */
-  	lui		k0,0x9000  /* < check for valid: YIELD-SP >= KSEG1 -> pt_regs == NULL */ 
-   	sltu	k0, sp,k0
-   	beqz	k0, 2f
-	move	k0, sp
-	move	k1, sp
-	.set	noreorder
-	PTR_SUBU k1, PT_SIZE
-	move	sp, k1
-	LONG_S	k0,  PT_R29(sp)
-	LONG_S	$3,  PT_R3(sp)
-	LONG_S	$0,  PT_R0(sp)
-	mfc0	v1,  CP0_STATUS
-	LONG_S	$2,  PT_R2(sp)
-	LONG_S	v1,  PT_STATUS(sp)
-	mfc0	v1,  CP0_TCSTATUS
-	LONG_S	$4,  PT_R4(sp)
-	LONG_S	v1,  PT_TCSTATUS(sp)
-	mfc0	v1,  CP0_CAUSE
-	LONG_S	$5,  PT_R5(sp)
-	LONG_S	v1,  PT_CAUSE(sp)
-	LONG_S	$6,  PT_R6(sp)
-	MFC0	v1,  CP0_EPC
-	LONG_S	$7,  PT_R7(sp)
-	LONG_S	v1,  PT_EPC(sp)
-	LONG_S	$25, PT_R25(sp)
-	LONG_S	$28, PT_R28(sp)
-	MFC0	v1, CP0_BADVADDR
-	LONG_S	$31, PT_R31(sp)
-	PTR_S	v1, PT_BVADDR(sp)
-	SAVE_AT
-	SAVE_TEMP
-	SAVE_STATIC
-
-	jal	 do_yield
-	move a0, k1					/*  pt_reg */
-	move k0, v0					/*  new stackpointer */
-	LONG_L	v1,  PT_R4(sp)
-	LONG_L	v0,  PT_R3(sp)
-	PTR_ADDU sp, PT_SIZE
-   	beqz  k0, 1f
-	nop
-	move  sp, k0
-1: 
-	eret
-	nop
-2:
-	jal	 do_yield
-	move a0, zero
-	eret
-	nop
-	.set	pop
-	END(yield_exception_handler)
-#endif
-#endif
 
 NESTED(nmi_handler, PT_SIZE, sp)
 	.set	push
 	.set	noat
-		/* Clear ERL - restore segment mapping */
-		mfc0	k0, CP0_STATUS
-		ori     k0, k0, ST0_EXL
-		lui     k1, 0xffff & ~(ST0_BEV>>16)
-		ori     k1, k1, 0xffff & ~(ST0_ERL)
-		and     k0, k0, k1
-		mtc0    k0, CP0_STATUS
-		ehb
 	SAVE_ALL
-	move	a0, sp
-#ifdef CONFIG_AVM_ENHANCED
-    LONG_S	sp, TI_REGS($28)   /* important! set current_thread_info()->regs, so get_irq_regs() works also in nmi */
-#endif/*--- #ifdef CONFIG_AVM_ENHANCED ---*/
+ 	move	a0, sp
 	jal	nmi_exception_handler
 	RESTORE_ALL
-		/* Set ERL and clear EXL|NMI */
-		mfc0	k0, CP0_STATUS
-		ori     k0, k0, ST0_ERL
-		lui     k1, 0xffff & ~(ST0_NMI>>16)
-		ori     k1, k1, 0xffff & ~(ST0_EXL)
-		and     k0, k0, k1
-		mtc0    k0, CP0_STATUS
-		ehb
-	.set	mips32r2
+	.set	mips3
 	eret
 	.set	pop
 	END(nmi_handler)
@@ -563,6 +386,8 @@ NESTED(nmi_handler, PT_SIZE, sp)
 
 	.macro	__build_clear_fpe
 	.set	push
+	/* gas fails to assemble cfc1 for some archs (octeon).*/ \
+	.set	mips1
 	cfc1	a1, fcr31
 	li	a2, ~(0x3f << 12)
 	and	a2, a1
@@ -585,7 +410,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	   string escapes and emits bogus warnings if it believes to
 	   recognize an unknown escape code.  So make the arguments
 	   start with an n and gas will believe \n is ok ...  */
-	.macro	__BUILD_verbose nexception
+	.macro	__BUILD_verbose	nexception
 	LONG_L	a1, PT_EPC(sp)
 #ifdef CONFIG_32BIT
 	PRINT("Got \nexception at %08lx\012")
@@ -612,16 +437,13 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.set	at
 	__BUILD_\verbose \exception
 	move	a0, sp
-#ifdef CONFIG_AVM_ENHANCED
-    LONG_S	sp, TI_REGS($28)   /* important! set current_thread_info()->regs, so get_irq_regs() works also in exception */
-#endif/*--- #ifdef CONFIG_AVM_ENHANCED ---*/
 	PTR_LA	ra, ret_from_exception
 	j	do_\handler
 	END(handle_\exception)
 	.endm
 
 	.macro	BUILD_HANDLER exception handler clear verbose
-	__BUILD_HANDLER \exception \handler \clear \verbose _int
+	__BUILD_HANDLER	\exception \handler \clear \verbose _int
 	.endm
 
 	BUILD_HANDLER adel ade ade silent		/* #4  */
@@ -634,9 +456,8 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	BUILD_HANDLER ov ov sti silent			/* #12 */
 	BUILD_HANDLER tr tr sti silent			/* #13 */
 	BUILD_HANDLER fpe fpe fpe silent		/* #15 */
-	BUILD_HANDLER ftlb ftlb none silent             /* #16 */
 	BUILD_HANDLER mdmx mdmx sti silent		/* #22 */
-#ifdef	CONFIG_HARDWARE_WATCHPOINTS
+#ifdef 	CONFIG_HARDWARE_WATCHPOINTS
 	/*
 	 * For watch, interrupts will be enabled after the watch
 	 * registers are read.
@@ -662,8 +483,8 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	MFC0	k1, CP0_ENTRYHI
 	andi	k1, 0xff	/* ASID_MASK */
 	MFC0	k0, CP0_EPC
-	PTR_SRL k0, _PAGE_SHIFT + 1
-	PTR_SLL k0, _PAGE_SHIFT + 1
+	PTR_SRL	k0, PAGE_SHIFT + 1
+	PTR_SLL	k0, PAGE_SHIFT + 1
 	or	k1, k0
 	MTC0	k1, CP0_ENTRYHI
 	mtc0_tlbw_hazard
@@ -680,35 +501,13 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.set	push
 	.set	noat
 	.set	noreorder
-	/* MIPS32:    0x7c03e83b: rdhwr v1,$29 */
-	/* microMIPS: 0x007d6b3c: rdhwr v1,$29 */
+	/* 0x7c03e83b: rdhwr v1,$29 */
 	MFC0	k1, CP0_EPC
-#if defined(CONFIG_CPU_MICROMIPS) || defined(CONFIG_CPU_MIPS32_R2) || defined(CONFIG_CPU_MIPS64_R2)
-	and     k0, k1, 1
-	beqz    k0, 1f
-	xor     k1, k0
-	lhu     k0, (k1)
-	lhu     k1, 2(k1)
-	ins     k1, k0, 16, 16
-	lui     k0, 0x007d
-	b       docheck
-	ori     k0, 0x6b3c
-1:
-	lui     k0, 0x7c03
-	lw      k1, (k1)
-	ori     k0, 0xe83b
-#else
-	andi    k0, k1, 1
-	bnez    k0, handle_ri
-	lui     k0, 0x7c03
-	lw      k1, (k1)
-	ori     k0, 0xe83b
-#endif
-	.set    reorder
-docheck:
+	lui	k0, 0x7c03
+	lw	k1, (k1)
+	ori	k0, 0xe83b
+	.set	reorder
 	bne	k0, k1, handle_ri	/* if not ours */
-
-isrdhwr:
 	/* The insn is rdhwr.  No need to check CAUSE.BD here. */
 	get_saved_sp	/* k1 := current_thread_info */
 	.set	noreorder

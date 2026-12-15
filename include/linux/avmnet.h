@@ -1,1 +1,0 @@
-../../drivers/net/avm_cpmac/include/linux_avmnet.h
