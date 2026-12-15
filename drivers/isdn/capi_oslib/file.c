@@ -25,7 +25,6 @@
 #include "debug.h"
 #include <avm/capi_oslib/oslib.h>
 #include <avm/capi_oslib/new.h>
-#include <avm/compat/misc.h>
 #include "appl.h"
 #include "host.h"
 #include "capi_oslib.h"
