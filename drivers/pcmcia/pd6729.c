@@ -18,7 +18,9 @@
 #include <linux/io.h>
 
 #include <pcmcia/ss.h>
+#include <pcmcia/cs.h>
 
+#include <asm/system.h>
 
 #include "pd6729.h"
 #include "i82365.h"
@@ -589,7 +591,7 @@ static int pd6729_check_irq(int irq)
 	return 0;
 }
 
-static u_int pd6729_isa_scan(void)
+static u_int __devinit pd6729_isa_scan(void)
 {
 	u_int mask0, mask = 0;
 	int i;
@@ -620,7 +622,7 @@ static u_int pd6729_isa_scan(void)
 	return mask;
 }
 
-static int pd6729_pci_probe(struct pci_dev *dev,
+static int __devinit pd6729_pci_probe(struct pci_dev *dev,
 				      const struct pci_device_id *id)
 {
 	int i, j, ret;
@@ -724,22 +726,22 @@ static int pd6729_pci_probe(struct pci_dev *dev,
 
 	return 0;
 
-err_out_free_res2:
+ err_out_free_res2:
 	if (irq_mode == 1)
 		free_irq(dev->irq, socket);
 	else
 		del_timer_sync(&socket->poll_timer);
-err_out_free_res:
+ err_out_free_res:
 	pci_release_regions(dev);
-err_out_disable:
+ err_out_disable:
 	pci_disable_device(dev);
 
-err_out_free_mem:
+ err_out_free_mem:
 	kfree(socket);
 	return ret;
 }
 
-static void pd6729_pci_remove(struct pci_dev *dev)
+static void __devexit pd6729_pci_remove(struct pci_dev *dev)
 {
 	int i;
 	struct pd6729_socket *socket = pci_get_drvdata(dev);
@@ -762,8 +764,13 @@ static void pd6729_pci_remove(struct pci_dev *dev)
 	kfree(socket);
 }
 
-static DEFINE_PCI_DEVICE_TABLE(pd6729_pci_ids) = {
-	{ PCI_DEVICE(PCI_VENDOR_ID_CIRRUS, PCI_DEVICE_ID_CIRRUS_6729) },
+static struct pci_device_id pd6729_pci_ids[] = {
+	{
+		.vendor		= PCI_VENDOR_ID_CIRRUS,
+		.device		= PCI_DEVICE_ID_CIRRUS_6729,
+		.subvendor	= PCI_ANY_ID,
+		.subdevice	= PCI_ANY_ID,
+	},
 	{ }
 };
 MODULE_DEVICE_TABLE(pci, pd6729_pci_ids);
@@ -772,7 +779,7 @@ static struct pci_driver pd6729_pci_driver = {
 	.name		= "pd6729",
 	.id_table	= pd6729_pci_ids,
 	.probe		= pd6729_pci_probe,
-	.remove		= pd6729_pci_remove,
+	.remove		= __devexit_p(pd6729_pci_remove),
 };
 
 static int pd6729_module_init(void)

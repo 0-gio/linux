@@ -25,9 +25,9 @@
 #include <linux/major.h>
 #include <linux/slab.h>
 
-#include <linux/platform_data/video-msm_fb.h>
+#include <mach/msm_iomap.h>
+#include <mach/msm_fb.h>
 #include <linux/platform_device.h>
-#include <linux/export.h>
 
 #include "mdp_hw.h"
 
@@ -90,7 +90,7 @@ static int locked_disable_mdp_irq(struct mdp_info *mdp, uint32_t mask)
 	mdp_irq_mask &= ~(mask);
 	/* if no one is waiting on the interrupt, disable it */
 	if (!mdp_irq_mask) {
-		disable_irq_nosync(mdp->irq);
+		disable_irq(mdp->irq);
 		if (clk)
 			clk_disable(clk);
 	}
@@ -256,17 +256,19 @@ int get_img(struct mdp_img *img, struct fb_info *info,
 	    unsigned long *start, unsigned long *len,
 	    struct file **filep)
 {
-	int ret = 0;
-	struct fd f = fdget(img->memory_id);
-	if (f.file == NULL)
+	int put_needed, ret = 0;
+	struct file *file;
+
+	file = fget_light(img->memory_id, &put_needed);
+	if (file == NULL)
 		return -1;
 
-	if (MAJOR(file_inode(f.file)->i_rdev) == FB_MAJOR) {
+	if (MAJOR(file->f_dentry->d_inode->i_rdev) == FB_MAJOR) {
 		*start = info->fix.smem_start;
 		*len = info->fix.smem_len;
 	} else
 		ret = -1;
-	fdput(f);
+	fput_light(file, put_needed);
 
 	return ret;
 }
@@ -404,7 +406,8 @@ int mdp_probe(struct platform_device *pdev)
 		goto error_get_irq;
 	}
 
-	mdp->base = ioremap(resource->start, resource_size(resource));
+	mdp->base = ioremap(resource->start,
+			    resource->end - resource->start);
 	if (mdp->base == 0) {
 		printk(KERN_ERR "msmfb: cannot allocate mdp regs!\n");
 		ret = -ENOMEM;
@@ -419,11 +422,10 @@ int mdp_probe(struct platform_device *pdev)
 	clk = clk_get(&pdev->dev, "mdp_clk");
 	if (IS_ERR(clk)) {
 		printk(KERN_INFO "mdp: failed to get mdp clk");
-		ret = PTR_ERR(clk);
-		goto error_get_clk;
+		return PTR_ERR(clk);
 	}
 
-	ret = request_irq(mdp->irq, mdp_isr, 0, "msm_mdp", mdp);
+	ret = request_irq(mdp->irq, mdp_isr, IRQF_DISABLED, "msm_mdp", mdp);
 	if (ret)
 		goto error_request_irq;
 	disable_irq(mdp->irq);
@@ -480,7 +482,6 @@ int mdp_probe(struct platform_device *pdev)
 	/* register mdp device */
 	mdp->mdp_dev.dev.parent = &pdev->dev;
 	mdp->mdp_dev.dev.class = mdp_class;
-	dev_set_name(&mdp->mdp_dev.dev, "mdp%d", pdev->id);
 
 	/* if you can remove the platform device you'd have to implement
 	 * this:
@@ -494,7 +495,6 @@ int mdp_probe(struct platform_device *pdev)
 error_device_register:
 	free_irq(mdp->irq, mdp);
 error_request_irq:
-error_get_clk:
 	iounmap(mdp->base);
 error_get_irq:
 error_ioremap:

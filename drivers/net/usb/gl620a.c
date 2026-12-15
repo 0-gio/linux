@@ -91,9 +91,7 @@ static int genelink_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 	// get the packet count of the received skb
 	count = le32_to_cpu(header->packet_count);
 	if (count > GL_MAX_TRANSMIT_PACKETS) {
-		netdev_dbg(dev->net,
-			   "genelink: invalid received packet count %u\n",
-			   count);
+		dbg("genelink: invalid received packet count %u", count);
 		return 0;
 	}
 
@@ -109,8 +107,7 @@ static int genelink_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 
 		// this may be a broken packet
 		if (size > GL_MAX_PACKET_LEN) {
-			netdev_dbg(dev->net, "genelink: invalid rx length %d\n",
-				   size);
+			dbg("genelink: invalid rx length %d", size);
 			return 0;
 		}
 
@@ -136,8 +133,7 @@ static int genelink_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 	skb_pull(skb, 4);
 
 	if (skb->len > GL_MAX_PACKET_LEN) {
-		netdev_dbg(dev->net, "genelink: invalid rx length %d\n",
-			   skb->len);
+		dbg("genelink: invalid rx length %d", skb->len);
 		return 0;
 	}
 	return 1;
@@ -197,7 +193,7 @@ static int genelink_bind(struct usbnet *dev, struct usb_interface *intf)
 
 static const struct driver_info	genelink_info = {
 	.description =	"Genesys GeneLink",
-	.flags =	FLAG_POINTTOPOINT | FLAG_FRAMING_GL | FLAG_NO_SETINT,
+	.flags =	FLAG_FRAMING_GL | FLAG_NO_SETINT,
 	.bind =		genelink_bind,
 	.rx_fixup =	genelink_rx_fixup,
 	.tx_fixup =	genelink_tx_fixup,
@@ -229,10 +225,19 @@ static struct usb_driver gl620a_driver = {
 	.disconnect =	usbnet_disconnect,
 	.suspend =	usbnet_suspend,
 	.resume =	usbnet_resume,
-	.disable_hub_initiated_lpm = 1,
 };
 
-module_usb_driver(gl620a_driver);
+static int __init usbnet_init(void)
+{
+ 	return usb_register(&gl620a_driver);
+}
+module_init(usbnet_init);
+
+static void __exit usbnet_exit(void)
+{
+ 	usb_deregister(&gl620a_driver);
+}
+module_exit(usbnet_exit);
 
 MODULE_AUTHOR("Jiun-Jie Huang");
 MODULE_DESCRIPTION("GL620-USB-A Host-to-Host Link cables");

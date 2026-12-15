@@ -94,7 +94,7 @@ static void ck804xrom_cleanup(struct ck804xrom_window *window)
 		if (map->rsrc.parent)
 			release_resource(&map->rsrc);
 
-		mtd_device_unregister(map->mtd);
+		del_mtd_device(map->mtd);
 		map_destroy(map->mtd);
 		list_del(&map->list);
 		kfree(map);
@@ -112,8 +112,8 @@ static void ck804xrom_cleanup(struct ck804xrom_window *window)
 }
 
 
-static int ck804xrom_init_one(struct pci_dev *pdev,
-			      const struct pci_device_id *ent)
+static int __devinit ck804xrom_init_one (struct pci_dev *pdev,
+					 const struct pci_device_id *ent)
 {
 	static char *rom_probe_types[] = { "cfi_probe", "jedec_probe", NULL };
 	u8 byte;
@@ -178,8 +178,11 @@ static int ck804xrom_init_one(struct pci_dev *pdev,
 	if (request_resource(&iomem_resource, &window->rsrc)) {
 		window->rsrc.parent = NULL;
 		printk(KERN_ERR MOD_NAME
-		       " %s(): Unable to register resource %pR - kernel bug?\n",
-			__func__, &window->rsrc);
+			" %s(): Unable to register resource"
+			" 0x%.016llx-0x%.016llx - kernel bug?\n",
+			__func__,
+			(unsigned long long)window->rsrc.start,
+			(unsigned long long)window->rsrc.end);
 	}
 
 
@@ -291,7 +294,7 @@ static int ck804xrom_init_one(struct pci_dev *pdev,
 
 		/* Now that the mtd devices is complete claim and export it */
 		map->mtd->owner = THIS_MODULE;
-		if (mtd_device_register(map->mtd, NULL, 0)) {
+		if (add_mtd_device(map->mtd)) {
 			map_destroy(map->mtd);
 			map->mtd = NULL;
 			goto out;
@@ -308,7 +311,8 @@ static int ck804xrom_init_one(struct pci_dev *pdev,
 
  out:
 	/* Free any left over map structures */
-	kfree(map);
+	if (map)
+		kfree(map);
 
 	/* See if I have any map structures */
 	if (list_empty(&window->maps)) {
@@ -319,7 +323,7 @@ static int ck804xrom_init_one(struct pci_dev *pdev,
 }
 
 
-static void ck804xrom_remove_one(struct pci_dev *pdev)
+static void __devexit ck804xrom_remove_one (struct pci_dev *pdev)
 {
 	struct ck804xrom_window *window = &ck804xrom_window;
 

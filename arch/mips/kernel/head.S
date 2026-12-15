@@ -21,6 +21,7 @@
 #include <asm/asmmacro.h>
 #include <asm/irqflags.h>
 #include <asm/regdef.h>
+#include <asm/page.h>
 #include <asm/pgtable-bits.h>
 #include <asm/mipsregs.h>
 #include <asm/stackframe.h>
@@ -133,7 +134,7 @@ EXPORT(_stext)
 #ifdef CONFIG_BOOT_RAW
 	/*
 	 * Give us a fighting chance of running if execution beings at the
-	 * kernel load address.	 This is needed because this platform does
+	 * kernel load address.  This is needed because this platform does
 	 * not have a ELF loader yet.
 	 */
 FEXPORT(__kernel_entry)
@@ -142,13 +143,9 @@ FEXPORT(__kernel_entry)
 
 	__REF
 
-#ifdef CONFIG_EVA
-	.align  8
-#endif
-
 NESTED(kernel_entry, 16, sp)			# kernel entry point
 
-	kernel_entry_setup                      # cpu specific setup
+	kernel_entry_setup			# cpu specific setup
 
 	setup_c0_status_pri
 
@@ -156,9 +153,6 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 	   so we jump there.  */
 	PTR_LA	t0, 0f
 	jr	t0
-#ifdef CONFIG_EVA
-	.align  8
-#endif
 0:
 
 #ifdef CONFIG_MIPS_MT_SMTC
@@ -208,16 +202,10 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 
 #ifdef CONFIG_SMP
 /*
- * SMP slave cpus entry point.	Board specific code for bootstrap calls this
+ * SMP slave cpus entry point.  Board specific code for bootstrap calls this
  * function after setting up the stack and gp registers.
  */
-
-#ifdef CONFIG_EVA
-	.align  8
-#endif
-
 NESTED(smp_bootstrap, 16, sp)
-
 #ifdef CONFIG_MIPS_MT_SMTC
 	/*
 	 * Read-modify-writes of Status must be atomic, and this
@@ -229,10 +217,8 @@ NESTED(smp_bootstrap, 16, sp)
 	DMT	10	# dmt t2 /* t0, t1 are used by CLI and setup_c0_status() */
 	jal	mips_ihb
 #endif /* CONFIG_MIPS_MT_SMTC */
-
-	smp_slave_setup
 	setup_c0_status_sec
-
+	smp_slave_setup
 #ifdef CONFIG_MIPS_MT_SMTC
 	andi	t2, t2, VPECONTROL_TE
 	beqz	t2, 2f
@@ -240,9 +226,6 @@ NESTED(smp_bootstrap, 16, sp)
 2:
 #endif /* CONFIG_MIPS_MT_SMTC */
 	j	start_secondary
-#ifdef CONFIG_EVA
-	.align  8
-#endif
 	END(smp_bootstrap)
 #endif /* CONFIG_SMP */
 

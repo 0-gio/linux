@@ -24,6 +24,32 @@
 
 #define NF_CT_TUPLE_L3SIZE	ARRAY_SIZE(((union nf_inet_addr *)NULL)->all)
 
+/* The protocol-specific manipulable parts of the tuple: always in
+   network order! */
+union nf_conntrack_man_proto {
+	/* Add other protocols here. */
+	__be16 all;
+
+	struct {
+		__be16 port;
+	} tcp;
+	struct {
+		__be16 port;
+	} udp;
+	struct {
+		__be16 id;
+	} icmp;
+	struct {
+		__be16 port;
+	} dccp;
+	struct {
+		__be16 port;
+	} sctp;
+	struct {
+		__be16 key;	/* GRE key is 32bit, PPtP only uses 16bit */
+	} gre;
+};
+
 /* The manipulable part of the tuple. */
 struct nf_conntrack_man {
 	union nf_inet_addr u3;
@@ -78,6 +104,8 @@ struct nf_conntrack_tuple_mask {
 	} src;
 };
 
+#ifdef __KERNEL__
+
 static inline void nf_ct_dump_tuple_ip(const struct nf_conntrack_tuple *t)
 {
 #ifdef DEBUG
@@ -120,6 +148,8 @@ struct nf_conntrack_tuple_hash {
 	struct nf_conntrack_tuple tuple;
 };
 
+#endif /* __KERNEL__ */
+
 static inline bool __nf_ct_tuple_src_equal(const struct nf_conntrack_tuple *t1,
 					   const struct nf_conntrack_tuple *t2)
 { 
@@ -142,20 +172,6 @@ static inline bool nf_ct_tuple_equal(const struct nf_conntrack_tuple *t1,
 	return __nf_ct_tuple_src_equal(t1, t2) &&
 	       __nf_ct_tuple_dst_equal(t1, t2);
 }
-
-#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
-static inline int nf_ct_cone_tuple_equal(const struct nf_conntrack_tuple *t1,
-                                         const struct nf_conntrack_tuple *t2)
-{
-#if defined (CONFIG_NAT_FCONE)    /* Full Cone */
-        return __nf_ct_tuple_dst_equal(t1, t2);
-#elif defined (CONFIG_NAT_RCONE)  /* Restricted Cone */
-        return (__nf_ct_tuple_dst_equal(t1, t2) &&
-                nf_inet_addr_cmp(&t1->src.u3, &t2->src.u3)  &&
-                t1->src.l3num == t2->src.l3num);
-#endif
-}
-#endif
 
 static inline bool
 nf_ct_tuple_mask_equal(const struct nf_conntrack_tuple_mask *m1,

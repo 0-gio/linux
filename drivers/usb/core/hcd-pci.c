@@ -19,6 +19,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/pci.h>
+#include <linux/pm_runtime.h>
 #include <linux/usb.h>
 #include <linux/usb/hcd.h>
 
@@ -37,123 +38,119 @@
 
 /* PCI-based HCs are common, but plenty of non-PCI HCs are used too */
 
-/*
- * Coordinate handoffs between EHCI and companion controllers
- * during EHCI probing and system resume.
+#ifdef CONFIG_PM_SLEEP
+
+/* Coordinate handoffs between EHCI and companion controllers
+ * during system resume
  */
 
-static DECLARE_RWSEM(companions_rwsem);
+static DEFINE_MUTEX(companions_mutex);
 
 #define CL_UHCI		PCI_CLASS_SERIAL_USB_UHCI
 #define CL_OHCI		PCI_CLASS_SERIAL_USB_OHCI
 #define CL_EHCI		PCI_CLASS_SERIAL_USB_EHCI
 
-static inline int is_ohci_or_uhci(struct pci_dev *pdev)
-{
-	return pdev->class == CL_OHCI || pdev->class == CL_UHCI;
-}
+enum companion_action {
+	SET_HS_COMPANION, CLEAR_HS_COMPANION, WAIT_FOR_COMPANIONS
+};
 
-typedef void (*companion_fn)(struct pci_dev *pdev, struct usb_hcd *hcd,
-		struct pci_dev *companion, struct usb_hcd *companion_hcd);
-
-/* Iterate over PCI devices in the same slot as pdev and call fn for each */
-static void for_each_companion(struct pci_dev *pdev, struct usb_hcd *hcd,
-		companion_fn fn)
+static void companion_common(struct pci_dev *pdev, struct usb_hcd *hcd,
+		enum companion_action action)
 {
 	struct pci_dev		*companion;
 	struct usb_hcd		*companion_hcd;
 	unsigned int		slot = PCI_SLOT(pdev->devfn);
 
-	/*
-	 * Iterate through other PCI functions in the same slot.
-	 * If the function's drvdata isn't set then it isn't bound to
-	 * a USB host controller driver, so skip it.
+	/* Iterate through other PCI functions in the same slot.
+	 * If pdev is OHCI or UHCI then we are looking for EHCI, and
+	 * vice versa.
 	 */
 	companion = NULL;
 	for_each_pci_dev(companion) {
 		if (companion->bus != pdev->bus ||
 				PCI_SLOT(companion->devfn) != slot)
 			continue;
+
 		companion_hcd = pci_get_drvdata(companion);
 		if (!companion_hcd)
 			continue;
-		fn(pdev, hcd, companion, companion_hcd);
-	}
-}
 
-/*
- * We're about to add an EHCI controller, which will unceremoniously grab
- * all the port connections away from its companions.  To prevent annoying
- * error messages, lock the companion's root hub and gracefully unconfigure
- * it beforehand.  Leave it locked until the EHCI controller is all set.
- */
-static void ehci_pre_add(struct pci_dev *pdev, struct usb_hcd *hcd,
-		struct pci_dev *companion, struct usb_hcd *companion_hcd)
-{
-	struct usb_device *udev;
+		/* For SET_HS_COMPANION, store a pointer to the EHCI bus in
+		 * the OHCI/UHCI companion bus structure.
+		 * For CLEAR_HS_COMPANION, clear the pointer to the EHCI bus
+		 * in the OHCI/UHCI companion bus structure.
+		 * For WAIT_FOR_COMPANIONS, wait until the OHCI/UHCI
+		 * companion controllers have fully resumed.
+		 */
 
-	if (is_ohci_or_uhci(companion)) {
-		udev = companion_hcd->self.root_hub;
-		usb_lock_device(udev);
-		usb_set_configuration(udev, 0);
-	}
-}
+		if ((pdev->class == CL_OHCI || pdev->class == CL_UHCI) &&
+				companion->class == CL_EHCI) {
+			/* action must be SET_HS_COMPANION */
+			dev_dbg(&companion->dev, "HS companion for %s\n",
+					dev_name(&pdev->dev));
+			hcd->self.hs_companion = &companion_hcd->self;
 
-/*
- * Adding the EHCI controller has either succeeded or failed.  Set the
- * companion pointer accordingly, and in either case, reconfigure and
- * unlock the root hub.
- */
-static void ehci_post_add(struct pci_dev *pdev, struct usb_hcd *hcd,
-		struct pci_dev *companion, struct usb_hcd *companion_hcd)
-{
-	struct usb_device *udev;
-
-	if (is_ohci_or_uhci(companion)) {
-		if (dev_get_drvdata(&pdev->dev)) {	/* Succeeded */
-			dev_dbg(&pdev->dev, "HS companion for %s\n",
-					dev_name(&companion->dev));
-			companion_hcd->self.hs_companion = &hcd->self;
+		} else if (pdev->class == CL_EHCI &&
+				(companion->class == CL_OHCI ||
+				companion->class == CL_UHCI)) {
+			switch (action) {
+			case SET_HS_COMPANION:
+				dev_dbg(&pdev->dev, "HS companion for %s\n",
+						dev_name(&companion->dev));
+				companion_hcd->self.hs_companion = &hcd->self;
+				break;
+			case CLEAR_HS_COMPANION:
+				companion_hcd->self.hs_companion = NULL;
+				break;
+			case WAIT_FOR_COMPANIONS:
+				device_pm_wait_for_dev(&pdev->dev,
+						&companion->dev);
+				break;
+			}
 		}
-		udev = companion_hcd->self.root_hub;
-		usb_set_configuration(udev, 1);
-		usb_unlock_device(udev);
 	}
 }
 
-/*
- * We just added a non-EHCI controller.  Find the EHCI controller to
- * which it is a companion, and store a pointer to the bus structure.
- */
-static void non_ehci_add(struct pci_dev *pdev, struct usb_hcd *hcd,
-		struct pci_dev *companion, struct usb_hcd *companion_hcd)
+static void set_hs_companion(struct pci_dev *pdev, struct usb_hcd *hcd)
 {
-	if (is_ohci_or_uhci(pdev) && companion->class == CL_EHCI) {
-		dev_dbg(&pdev->dev, "FS/LS companion for %s\n",
-				dev_name(&companion->dev));
-		hcd->self.hs_companion = &companion_hcd->self;
-	}
+	mutex_lock(&companions_mutex);
+	dev_set_drvdata(&pdev->dev, hcd);
+	companion_common(pdev, hcd, SET_HS_COMPANION);
+	mutex_unlock(&companions_mutex);
 }
 
-/* We are removing an EHCI controller.  Clear the companions' pointers. */
-static void ehci_remove(struct pci_dev *pdev, struct usb_hcd *hcd,
-		struct pci_dev *companion, struct usb_hcd *companion_hcd)
+static void clear_hs_companion(struct pci_dev *pdev, struct usb_hcd *hcd)
 {
-	if (is_ohci_or_uhci(companion))
-		companion_hcd->self.hs_companion = NULL;
+	mutex_lock(&companions_mutex);
+	dev_set_drvdata(&pdev->dev, NULL);
+
+	/* If pdev is OHCI or UHCI, just clear its hs_companion pointer */
+	if (pdev->class == CL_OHCI || pdev->class == CL_UHCI)
+		hcd->self.hs_companion = NULL;
+
+	/* Otherwise search for companion buses and clear their pointers */
+	else
+		companion_common(pdev, hcd, CLEAR_HS_COMPANION);
+	mutex_unlock(&companions_mutex);
 }
 
-#ifdef	CONFIG_PM
-
-/* An EHCI controller must wait for its companions before resuming. */
-static void ehci_wait_for_companions(struct pci_dev *pdev, struct usb_hcd *hcd,
-		struct pci_dev *companion, struct usb_hcd *companion_hcd)
+static void wait_for_companions(struct pci_dev *pdev, struct usb_hcd *hcd)
 {
-	if (is_ohci_or_uhci(companion))
-		device_pm_wait_for_dev(&pdev->dev, &companion->dev);
+	/* Only EHCI controllers need to wait.
+	 * No locking is needed because a controller cannot be resumed
+	 * while one of its companions is getting unbound.
+	 */
+	if (pdev->class == CL_EHCI)
+		companion_common(pdev, hcd, WAIT_FOR_COMPANIONS);
 }
 
-#endif	/* CONFIG_PM */
+#else /* !CONFIG_PM_SLEEP */
+
+static inline void set_hs_companion(struct pci_dev *d, struct usb_hcd *h) {}
+static inline void clear_hs_companion(struct pci_dev *d, struct usb_hcd *h) {}
+static inline void wait_for_companions(struct pci_dev *d, struct usb_hcd *h) {}
+
+#endif /* !CONFIG_PM_SLEEP */
 
 /*-------------------------------------------------------------------------*/
 
@@ -177,7 +174,6 @@ int usb_hcd_pci_probe(struct pci_dev *dev, const struct pci_device_id *id)
 	struct hc_driver	*driver;
 	struct usb_hcd		*hcd;
 	int			retval;
-	int			hcd_irq = 0;
 
 	if (usb_disabled())
 		return -ENODEV;
@@ -192,25 +188,18 @@ int usb_hcd_pci_probe(struct pci_dev *dev, const struct pci_device_id *id)
 		return -ENODEV;
 	dev->current_state = PCI_D0;
 
-	/*
-	 * The xHCI driver has its own irq management
-	 * make sure irq setup is not touched for xhci in generic hcd code
-	 */
-	if ((driver->flags & HCD_MASK) != HCD_USB3) {
-		if (!dev->irq) {
-			dev_err(&dev->dev,
-			"Found HC with no IRQ. Check BIOS/PCI %s setup!\n",
-				pci_name(dev));
-			retval = -ENODEV;
-			goto disable_pci;
-		}
-		hcd_irq = dev->irq;
+	if (!dev->irq) {
+		dev_err(&dev->dev,
+			"Found HC with no IRQ.  Check BIOS/PCI %s setup!\n",
+			pci_name(dev));
+		retval = -ENODEV;
+		goto err1;
 	}
 
 	hcd = usb_create_hcd(driver, &dev->dev, pci_name(dev));
 	if (!hcd) {
 		retval = -ENOMEM;
-		goto disable_pci;
+		goto err1;
 	}
 
 	if (driver->flags & HCD_MEMORY) {
@@ -221,13 +210,13 @@ int usb_hcd_pci_probe(struct pci_dev *dev, const struct pci_device_id *id)
 				driver->description)) {
 			dev_dbg(&dev->dev, "controller already in use\n");
 			retval = -EBUSY;
-			goto put_hcd;
+			goto err2;
 		}
 		hcd->regs = ioremap_nocache(hcd->rsrc_start, hcd->rsrc_len);
 		if (hcd->regs == NULL) {
 			dev_dbg(&dev->dev, "error mapping memory\n");
 			retval = -EFAULT;
-			goto release_mem_region;
+			goto err3;
 		}
 
 	} else {
@@ -248,50 +237,32 @@ int usb_hcd_pci_probe(struct pci_dev *dev, const struct pci_device_id *id)
 		if (region == PCI_ROM_RESOURCE) {
 			dev_dbg(&dev->dev, "no i/o regions available\n");
 			retval = -EBUSY;
-			goto put_hcd;
+			goto err2;
 		}
 	}
 
 	pci_set_master(dev);
 
-	/* Note: dev_set_drvdata must be called while holding the rwsem */
-	if (dev->class == CL_EHCI) {
-		down_write(&companions_rwsem);
-		dev_set_drvdata(&dev->dev, hcd);
-		for_each_companion(dev, hcd, ehci_pre_add);
-		retval = usb_add_hcd(hcd, hcd_irq, IRQF_SHARED);
-		if (retval != 0)
-			dev_set_drvdata(&dev->dev, NULL);
-		for_each_companion(dev, hcd, ehci_post_add);
-		up_write(&companions_rwsem);
-	} else {
-		down_read(&companions_rwsem);
-		dev_set_drvdata(&dev->dev, hcd);
-		retval = usb_add_hcd(hcd, hcd_irq, IRQF_SHARED);
-		if (retval != 0)
-			dev_set_drvdata(&dev->dev, NULL);
-		else
-			for_each_companion(dev, hcd, non_ehci_add);
-		up_read(&companions_rwsem);
-	}
-
+	retval = usb_add_hcd(hcd, dev->irq, IRQF_DISABLED | IRQF_SHARED);
 	if (retval != 0)
-		goto unmap_registers;
+		goto err4;
+	set_hs_companion(dev, hcd);
 
 	if (pci_dev_run_wake(dev))
 		pm_runtime_put_noidle(&dev->dev);
 	return retval;
 
-unmap_registers:
+ err4:
 	if (driver->flags & HCD_MEMORY) {
 		iounmap(hcd->regs);
-release_mem_region:
+ err3:
 		release_mem_region(hcd->rsrc_start, hcd->rsrc_len);
 	} else
 		release_region(hcd->rsrc_start, hcd->rsrc_len);
-put_hcd:
+ err2:
+	clear_hs_companion(dev, hcd);
 	usb_put_hcd(hcd);
-disable_pci:
+ err1:
 	pci_disable_device(dev);
 	dev_err(&dev->dev, "init %s fail, %d\n", pci_name(dev), retval);
 	return retval;
@@ -332,29 +303,14 @@ void usb_hcd_pci_remove(struct pci_dev *dev)
 	usb_hcd_irq(0, hcd);
 	local_irq_enable();
 
-	/* Note: dev_set_drvdata must be called while holding the rwsem */
-	if (dev->class == CL_EHCI) {
-		down_write(&companions_rwsem);
-		for_each_companion(dev, hcd, ehci_remove);
-		usb_remove_hcd(hcd);
-		dev_set_drvdata(&dev->dev, NULL);
-		up_write(&companions_rwsem);
-	} else {
-		/* Not EHCI; just clear the companion pointer */
-		down_read(&companions_rwsem);
-		hcd->self.hs_companion = NULL;
-		usb_remove_hcd(hcd);
-		dev_set_drvdata(&dev->dev, NULL);
-		up_read(&companions_rwsem);
-	}
-
+	usb_remove_hcd(hcd);
 	if (hcd->driver->flags & HCD_MEMORY) {
 		iounmap(hcd->regs);
 		release_mem_region(hcd->rsrc_start, hcd->rsrc_len);
 	} else {
 		release_region(hcd->rsrc_start, hcd->rsrc_len);
 	}
-
+	clear_hs_companion(dev, hcd);
 	usb_put_hcd(hcd);
 	pci_disable_device(dev);
 }
@@ -373,14 +329,12 @@ void usb_hcd_pci_shutdown(struct pci_dev *dev)
 		return;
 
 	if (test_bit(HCD_FLAG_HW_ACCESSIBLE, &hcd->flags) &&
-			hcd->driver->shutdown) {
+			hcd->driver->shutdown)
 		hcd->driver->shutdown(hcd);
-		pci_disable_device(dev);
-	}
 }
 EXPORT_SYMBOL_GPL(usb_hcd_pci_shutdown);
 
-#ifdef	CONFIG_PM
+#ifdef	CONFIG_PM_OPS
 
 #ifdef	CONFIG_PPC_PMAC
 static void powermac_set_asic(struct pci_dev *pci_dev, int enable)
@@ -408,21 +362,14 @@ static int check_root_hub_suspended(struct device *dev)
 	struct pci_dev		*pci_dev = to_pci_dev(dev);
 	struct usb_hcd		*hcd = pci_get_drvdata(pci_dev);
 
-	if (HCD_RH_RUNNING(hcd)) {
+	if (!(hcd->state == HC_STATE_SUSPENDED ||
+			hcd->state == HC_STATE_HALT)) {
 		dev_warn(dev, "Root hub is not suspended\n");
 		return -EBUSY;
-	}
-	if (hcd->shared_hcd) {
-		hcd = hcd->shared_hcd;
-		if (HCD_RH_RUNNING(hcd)) {
-			dev_warn(dev, "Secondary root hub is not suspended\n");
-			return -EBUSY;
-		}
 	}
 	return 0;
 }
 
-#if defined(CONFIG_PM_SLEEP) || defined(CONFIG_PM_RUNTIME)
 static int suspend_common(struct device *dev, bool do_wakeup)
 {
 	struct pci_dev		*pci_dev = to_pci_dev(dev);
@@ -438,22 +385,17 @@ static int suspend_common(struct device *dev, bool do_wakeup)
 	if (retval)
 		return retval;
 
-	if (hcd->driver->pci_suspend && !HCD_DEAD(hcd)) {
+	if (hcd->driver->pci_suspend) {
 		/* Optimization: Don't suspend if a root-hub wakeup is
 		 * pending and it would cause the HCD to wake up anyway.
 		 */
 		if (do_wakeup && HCD_WAKEUP_PENDING(hcd))
 			return -EBUSY;
-		if (do_wakeup && hcd->shared_hcd &&
-				HCD_WAKEUP_PENDING(hcd->shared_hcd))
-			return -EBUSY;
 		retval = hcd->driver->pci_suspend(hcd, do_wakeup);
 		suspend_report_result(hcd->driver->pci_suspend, retval);
 
 		/* Check again in case wakeup raced with pci_suspend */
-		if ((retval == 0 && do_wakeup && HCD_WAKEUP_PENDING(hcd)) ||
-				(retval == 0 && do_wakeup && hcd->shared_hcd &&
-				 HCD_WAKEUP_PENDING(hcd->shared_hcd))) {
+		if (retval == 0 && do_wakeup && HCD_WAKEUP_PENDING(hcd)) {
 			if (hcd->driver->pci_resume)
 				hcd->driver->pci_resume(hcd, false);
 			retval = -EBUSY;
@@ -462,12 +404,7 @@ static int suspend_common(struct device *dev, bool do_wakeup)
 			return retval;
 	}
 
-	/* If MSI-X is enabled, the driver will have synchronized all vectors
-	 * in pci_suspend(). If MSI or legacy PCI is enabled, that will be
-	 * synchronized here.
-	 */
-	if (!hcd->msix_enabled)
-		synchronize_irq(pci_dev->irq);
+	synchronize_irq(pci_dev->irq);
 
 	/* Downstream ports from this root hub should already be quiesced, so
 	 * there will be no DMA activity.  Now we can shut down the upstream
@@ -484,9 +421,7 @@ static int resume_common(struct device *dev, int event)
 	struct usb_hcd		*hcd = pci_get_drvdata(pci_dev);
 	int			retval;
 
-	if (HCD_RH_RUNNING(hcd) ||
-			(hcd->shared_hcd &&
-			 HCD_RH_RUNNING(hcd->shared_hcd))) {
+	if (hcd->state != HC_STATE_SUSPENDED) {
 		dev_dbg(dev, "can't resume, not suspended!\n");
 		return 0;
 	}
@@ -499,29 +434,21 @@ static int resume_common(struct device *dev, int event)
 
 	pci_set_master(pci_dev);
 
-	if (hcd->driver->pci_resume && !HCD_DEAD(hcd)) {
+	clear_bit(HCD_FLAG_SAW_IRQ, &hcd->flags);
 
-		/*
-		 * Only EHCI controllers have to wait for their companions.
-		 * No locking is needed because PCI controller drivers do not
-		 * get unbound during system resume.
-		 */
-		if (pci_dev->class == CL_EHCI && event != PM_EVENT_AUTO_RESUME)
-			for_each_companion(pci_dev, hcd,
-					ehci_wait_for_companions);
+	if (hcd->driver->pci_resume) {
+		if (event != PM_EVENT_AUTO_RESUME)
+			wait_for_companions(pci_dev, hcd);
 
 		retval = hcd->driver->pci_resume(hcd,
 				event == PM_EVENT_RESTORE);
 		if (retval) {
 			dev_err(dev, "PCI post-resume error %d!\n", retval);
-			if (hcd->shared_hcd)
-				usb_hc_died(hcd->shared_hcd);
 			usb_hc_died(hcd);
 		}
 	}
 	return retval;
 }
-#endif	/* SLEEP || RUNTIME */
 
 #ifdef	CONFIG_PM_SLEEP
 
@@ -542,11 +469,10 @@ static int hcd_pci_suspend_noirq(struct device *dev)
 
 	pci_save_state(pci_dev);
 
-	/* If the root hub is dead rather than suspended, disallow remote
-	 * wakeup.  usb_hc_died() should ensure that both hosts are marked as
-	 * dying, so we only need to check the primary roothub.
+	/* If the root hub is HALTed rather than SUSPENDed,
+	 * disallow remote wakeup.
 	 */
-	if (HCD_DEAD(hcd))
+	if (hcd->state == HC_STATE_HALT)
 		device_set_wakeup_enable(dev, 0);
 	dev_dbg(dev, "wakeup: %d\n", device_may_wakeup(dev));
 
@@ -648,4 +574,4 @@ const struct dev_pm_ops usb_hcd_pci_pm_ops = {
 };
 EXPORT_SYMBOL_GPL(usb_hcd_pci_pm_ops);
 
-#endif	/* CONFIG_PM */
+#endif	/* CONFIG_PM_OPS */

@@ -3,6 +3,7 @@
 #
 config USB_DEBUG
 	bool "USB verbose debug messages"
+	depends on USB
 	help
 	  Say Y here if you want the USB core & hub drivers to produce a bunch
 	  of debug messages to the system log. Select this if you are having a
@@ -10,6 +11,7 @@ config USB_DEBUG
 
 config USB_ANNOUNCE_NEW_DEVICES
 	bool "USB announce new devices"
+	depends on USB
 	default N
 	help
 	  Say Y here if you want the USB core to always announce the
@@ -23,24 +25,11 @@ config USB_ANNOUNCE_NEW_DEVICES
 	  log, or have any doubts about this, say N here.
 
 comment "Miscellaneous USB options"
-
-config USB_DEFAULT_PERSIST
-	bool "Enable USB persist by default"
-	default y
-	help
-	  Say N here if you don't want USB power session persistance
-	  enabled by default.  If you say N it will make suspended USB
-	  devices that lose power get reenumerated as if they had been
-	  unplugged, causing any mounted filesystems to be lost.  The
-	  persist feature can still be enabled for individual devices
-	  through the power/persist sysfs node. See
-	  Documentation/usb/persist.txt for more info.
-
-	  If you have any questions about this, say Y here, only say N
-	  if you know exactly what you are doing.
+	depends on USB
 
 config USB_DEVICEFS
 	bool "USB device filesystem (DEPRECATED)"
+	depends on USB
 	---help---
 	  If you say Y here (and to "/proc file system support" in the "File
 	  systems" section, above), you will get a file /proc/bus/usb/devices
@@ -69,6 +58,7 @@ config USB_DEVICEFS
 
 config USB_DEVICE_CLASS
 	bool "USB device class-devices (DEPRECATED)"
+	depends on USB
 	default y
 	---help---
 	  Userspace access to USB devices is granted by device-nodes exported
@@ -91,6 +81,7 @@ config USB_DEVICE_CLASS
 
 config USB_DYNAMIC_MINORS
 	bool "Dynamic USB minor allocation"
+	depends on USB
 	help
 	  If you say Y here, the USB subsystem will use dynamic minor
 	  allocation for any device that uses the USB major number.
@@ -99,24 +90,34 @@ config USB_DYNAMIC_MINORS
 
 	  If you are unsure about this, say N here.
 
-config USB_OTG
-	bool "OTG support"
-	depends on PM_RUNTIME
-	default n
+config USB_SUSPEND
+	bool "USB runtime power management (autosuspend) and wakeup"
+	depends on USB && PM_RUNTIME
 	help
-	  The most notable feature of USB OTG is support for a
-	  "Dual-Role" device, which can act as either a device
-	  or a host. The initial role is decided by the type of
-	  plug inserted and can be changed later when two dual
-	  role devices talk to each other.
+	  If you say Y here, you can use driver calls or the sysfs
+	  "power/control" file to enable or disable autosuspend for
+	  individual USB peripherals (see
+	  Documentation/usb/power-management.txt for more details).
 
-	  Select this only if your board has Mini-AB/Micro-AB
-	  connector.
+	  Also, USB "remote wakeup" signaling is supported, whereby some
+	  USB devices (like keyboards and network adapters) can wake up
+	  their parent hub.  That wakeup cascades up the USB tree, and
+	  could wake the system from states like suspend-to-RAM.
+
+	  If you are unsure about this, say N here.
+
+config USB_OTG
+	bool
+	depends on USB && EXPERIMENTAL
+	depends on USB_SUSPEND
+	default n
+
 
 config USB_OTG_WHITELIST
 	bool "Rely on OTG Targeted Peripherals List"
-	depends on USB_OTG || EXPERT
+	depends on USB_OTG || EMBEDDED
 	default y if USB_OTG
+	default n if EMBEDDED
 	help
 	  If you say Y here, the "otg_whitelist.h" file will be used as a
 	  product whitelist, so USB peripherals not listed there will be
@@ -132,14 +133,10 @@ config USB_OTG_WHITELIST
 
 config USB_OTG_BLACKLIST_HUB
 	bool "Disable external hubs"
-	depends on USB_OTG || EXPERT
+	depends on USB_OTG || EMBEDDED
 	help
 	  If you say Y here, then Linux will refuse to enumerate
 	  external hubs.  OTG hosts are allowed to reduce hardware
 	  and software costs by not supporting external hubs.  So
 	  are "Embedded Hosts" that don't offer OTG support.
 
-config USB_BUS_STATS
-	bool "Account USB BUS traffic"
-	depends on USB
-	default n

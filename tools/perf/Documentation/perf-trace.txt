@@ -3,57 +3,68 @@ perf-trace(1)
 
 NAME
 ----
-perf-trace - strace inspired tool
+perf-trace - Read perf.data (created by perf record) and display trace output
 
 SYNOPSIS
 --------
 [verse]
-'perf trace'
+'perf trace' {record <script> | report <script> [args] }
 
 DESCRIPTION
 -----------
-This command will show the events associated with the target, initially
-syscalls, but other system events like pagefaults, task lifetime events,
-scheduling events, etc.
+This command reads the input file and displays the trace recorded.
 
-Initially this is a live mode only tool, but eventually will work with
-perf.data files like the other tools, allowing a detached 'record' from
-analysis phases.
+There are several variants of perf trace:
+
+  'perf trace' to see a detailed trace of the workload that was
+  recorded.
+
+  You can also run a set of pre-canned scripts that aggregate and
+  summarize the raw trace data in various ways (the list of scripts is
+  available via 'perf trace -l').  The following variants allow you to
+  record and run those scripts:
+
+  'perf trace record <script>' to record the events required for 'perf
+  trace report'.  <script> is the name displayed in the output of
+  'perf trace --list' i.e. the actual script name minus any language
+  extension.
+
+  'perf trace report <script>' to run and display the results of
+  <script>.  <script> is the name displayed in the output of 'perf
+  trace --list' i.e. the actual script name minus any language
+  extension.  The perf.data output from a previous run of 'perf trace
+  record <script>' is used and should be present for this command to
+  succeed.
+
+  See the 'SEE ALSO' section for links to language-specific
+  information on how to write and run your own trace scripts.
 
 OPTIONS
 -------
+-D::
+--dump-raw-trace=::
+        Display verbose dump of the trace data.
 
---all-cpus::
-        System-wide collection from all CPUs.
+-L::
+--Latency=::
+        Show latency attributes (irqs/preemption disabled, etc).
 
--p::
---pid=::
-	Record events on existing process ID (comma separated list).
+-l::
+--list=::
+        Display a list of available trace scripts.
 
---tid=::
-        Record events on existing thread ID (comma separated list).
+-s ['lang']::
+--script=::
+        Process trace data with the given script ([lang]:script[.ext]).
+	If the string 'lang' is specified in place of a script name, a
+        list of supported languages will be displayed instead.
 
---uid=::
-        Record events in threads owned by uid. Name or number.
-
---no-inherit::
-	Child tasks do not inherit counters.
-
---mmap-pages=::
-	Number of mmap data pages. Must be a power of two.
-
---cpu::
-Collect samples only on the list of CPUs provided. Multiple CPUs can be provided as a
-comma-separated list with no space: 0,1. Ranges of CPUs are specified with -: 0-2.
-In per-thread mode with inheritance mode on (default), Events are captured only when
-the thread executes on the designated CPUs. Default is to monitor all CPUs.
-
---duration:
-	Show only events that had a duration greater than N.M ms.
-
---sched:
-	Accrue thread runtime and provide a summary at the end of the session.
+-g::
+--gen-script=::
+        Generate perf-trace.[ext] starter script for given language,
+        using current perf.data.
 
 SEE ALSO
 --------
-linkperf:perf-record[1], linkperf:perf-script[1]
+linkperf:perf-record[1], linkperf:perf-trace-perl[1],
+linkperf:perf-trace-python[1]

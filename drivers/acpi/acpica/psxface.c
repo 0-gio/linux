@@ -5,7 +5,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2013, Intel Corp.
+ * Copyright (C) 2000 - 2010, Intel Corp.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -47,6 +47,7 @@
 #include "acdispat.h"
 #include "acinterp.h"
 #include "actables.h"
+#include "amlcode.h"
 
 #define _COMPONENT          ACPI_PARSER
 ACPI_MODULE_NAME("psxface")
@@ -66,7 +67,7 @@ acpi_ps_update_parameter_list(struct acpi_evaluate_info *info, u16 action);
  * PARAMETERS:  method_name     - Valid ACPI name string
  *              debug_level     - Optional level mask. 0 to use default
  *              debug_layer     - Optional layer mask. 0 to use default
- *              flags           - bit 1: one shot(1) or persistent(0)
+ *              Flags           - bit 1: one shot(1) or persistent(0)
  *
  * RETURN:      Status
  *
@@ -105,7 +106,7 @@ acpi_debug_trace(char *name, u32 debug_level, u32 debug_layer, u32 flags)
  *
  * FUNCTION:    acpi_ps_start_trace
  *
- * PARAMETERS:  info        - Method info struct
+ * PARAMETERS:  Info        - Method info struct
  *
  * RETURN:      None
  *
@@ -150,7 +151,7 @@ static void acpi_ps_start_trace(struct acpi_evaluate_info *info)
  *
  * FUNCTION:    acpi_ps_stop_trace
  *
- * PARAMETERS:  info        - Method info struct
+ * PARAMETERS:  Info        - Method info struct
  *
  * RETURN:      None
  *
@@ -193,10 +194,10 @@ static void acpi_ps_stop_trace(struct acpi_evaluate_info *info)
  *
  * FUNCTION:    acpi_ps_execute_method
  *
- * PARAMETERS:  info            - Method info block, contains:
- *                  node            - Method Node to execute
+ * PARAMETERS:  Info            - Method info block, contains:
+ *                  Node            - Method Node to execute
  *                  obj_desc        - Method object
- *                  parameters      - List of parameters to pass to the method,
+ *                  Parameters      - List of parameters to pass to the method,
  *                                    terminated by NULL. Params itself may be
  *                                    NULL if no parameters are being passed.
  *                  return_object   - Where to put method's return value (if
@@ -284,15 +285,15 @@ acpi_status acpi_ps_execute_method(struct acpi_evaluate_info *info)
 		goto cleanup;
 	}
 
-	if (info->obj_desc->method.info_flags & ACPI_METHOD_MODULE_LEVEL) {
+	if (info->obj_desc->method.flags & AOPOBJ_MODULE_LEVEL) {
 		walk_state->parse_flags |= ACPI_PARSE_MODULE_LEVEL;
 	}
 
 	/* Invoke an internal method if necessary */
 
-	if (info->obj_desc->method.info_flags & ACPI_METHOD_INTERNAL_ONLY) {
+	if (info->obj_desc->method.method_flags & AML_METHOD_INTERNAL_ONLY) {
 		status =
-		    info->obj_desc->method.dispatch.implementation(walk_state);
+		    info->obj_desc->method.extra.implementation(walk_state);
 		info->return_object = walk_state->return_desc;
 
 		/* Cleanup states */
@@ -361,9 +362,9 @@ acpi_status acpi_ps_execute_method(struct acpi_evaluate_info *info)
  *
  * FUNCTION:    acpi_ps_update_parameter_list
  *
- * PARAMETERS:  info            - See struct acpi_evaluate_info
+ * PARAMETERS:  Info            - See struct acpi_evaluate_info
  *                                (Used: parameter_type and Parameters)
- *              action          - Add or Remove reference
+ *              Action          - Add or Remove reference
  *
  * RETURN:      Status
  *
