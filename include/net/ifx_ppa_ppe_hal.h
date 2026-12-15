@@ -212,7 +212,6 @@ typedef enum {
   PPA_GENERIC_HAL_DEL_BRDG_VLAN_ALL_FITLER_MAP, //delete all vlan briding filter's mapping
   PPA_GENERIC_HAL_GET_MAX_VFILTER_ENTRY_NUM, //get the maxumum entry for vlan filter
   PPA_GENERIC_HAL_GET_IPV6_FLAG,  //get ipv6 status : enabled or disabled
-  PPA_GENERIC_HAL_ACTIVATE_ROUTE_ENTRY, //add an ipv4 routing entry
   PPA_GENERIC_HAL_ADD_ROUTE_ENTRY, //add an ipv4 routing entry
   PPA_GENERIC_HAL_DEL_ROUTE_ENTRY,  //del an ipv4 routing entry
   PPA_GENERIC_HAL_UPDATE_ROUTE_ENTRY,    //modify an ipv4 routing entry
@@ -278,9 +277,6 @@ typedef enum {
 #define IFX_PPA_PWM_LEVEL_D1                            1
 #define IFX_PPA_PWM_LEVEL_D2                            2
 #define IFX_PPA_PWM_LEVEL_D3                            3
-
-#define IFX_VIRT_DEV_OFFSET                             3
-#define IFX_VIRT_DEV_EXTENDED_OFFSET                    7
 
 
 

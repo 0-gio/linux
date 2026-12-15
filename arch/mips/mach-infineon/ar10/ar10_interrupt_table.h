@@ -1,7 +1,7 @@
-#ifndef AR10_INTERRUPT_TABLE__H
-#define AR10_INTERRUPT_TABLE__H
+#ifndef VR9_INTERRUPT_TABLE__H
+#define VR9_INTERRUPT_TABLE__H
 
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_VR9)
 
 #ifdef CONFIG_MIPS_MT
   #define NR_IRQS                       (MIPSCPU_INT_BASE + 2)  /* Largest number of ints of all machines plus timer + 2 software IRQs */
@@ -16,15 +16,15 @@ struct _infineon_irq_index {
     int second;
     int (*func)(int);
 } infineon_irq_index[NR_IRQS] = {
-    [INT_NUM_IM0_IRL0   ] = { .cpu_used = 1, .name = "MPS Status 0", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL1   ] = { .cpu_used = 1, .name = "MPS Status 1", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL2   ] = { .cpu_used = 1, .name = "MPS Status 2", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL3   ] = { .cpu_used = 1, .name = "MPS Status 3", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL4   ] = { .cpu_used = 1, .name = "MPS Status 4", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL5   ] = { .cpu_used = 1, .name = "MPS Status 5", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL6   ] = { .cpu_used = 1, .name = "MPS Status 6", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL7   ] = { .cpu_used = 1, .name = "MPS Semaphore", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM0_IRL8   ] = { .cpu_used = 1, .name = "MPS Global", .second = 0, .func = NULL, .cpu_mask = 2 },
+    /*--- [INT_NUM_IM0_IRL0   ] = { .cpu_used = 1, .name = "MPS Status 0", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL1   ] = { .cpu_used = 1, .name = "MPS Status 1", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL2   ] = { .cpu_used = 1, .name = "MPS Status 2", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL3   ] = { .cpu_used = 1, .name = "MPS Status 3", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL4   ] = { .cpu_used = 1, .name = "MPS Status 4", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL5   ] = { .cpu_used = 1, .name = "MPS Status 5", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL6   ] = { .cpu_used = 1, .name = "MPS Status 6", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL7   ] = { .cpu_used = 1, .name = "MPS Semaphore", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
+    /*--- [INT_NUM_IM0_IRL8   ] = { .cpu_used = 1, .name = "MPS Global", .second = 0, .func = NULL, .cpu_mask = 2 }, ---*/
     [INT_NUM_IM0_IRL9   ] = { .cpu_used = 1, .name = "PCIe_1_INTA", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL10  ] = { .cpu_used = 1, .name = "PCIe_1_INTB", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM0_IRL11  ] = { .cpu_used = 1, .name = "PCIe_1_INTC", .second = 0, .func = NULL, .cpu_mask = 3 },
@@ -36,9 +36,10 @@ struct _infineon_irq_index {
     [INT_NUM_IM0_IRL17  ] = { .cpu_used = 1, .name = "SPI Frame", .second = 0, .func = NULL, .cpu_mask = 3 },
     /*--- [INT_NUM_IM0_IRL18  ] = { .cpu_used = 1, .name = "SDIO 0", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
     [INT_NUM_IM0_IRL19  ] = { .cpu_used = 1, .name = "TOH_2.5 Volt Error", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM0_IRL20  ] = { .cpu_used = 2, .name = "PCMLINK_SMP", .second = 0, .func = NULL, .cpu_mask = 2 },
+    /*--- [INT_NUM_IM0_IRL20  ] = { .cpu_used = 1, .name = "SDIO Interface", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
     [INT_NUM_IM0_IRL21  ] = { .cpu_used = 1, .name = "USIF TX INT", .second = 0, .func = NULL, .cpu_mask = 1 },
     [INT_NUM_IM0_IRL22  ] = { .cpu_used = 1, .name = "EBU", .second = 0, .func = NULL, .cpu_mask = 3 },
+    [INT_NUM_IM0_IRL23  ] = { .cpu_used = 1, .name = "DFEIR", .second = 1, .func = NULL, .cpu_mask = 3 },
     /*--- [INT_NUM_IM0_IRL24  ] = { .cpu_used = 1, .name = "MBox 1", .second = 1, .func = NULL, .cpu_mask = 3 }, ---*/
     /*--- [INT_NUM_IM0_IRL25  ] = { .cpu_used = 1, .name = "FPI Master Bus BCU", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
     [INT_NUM_IM0_IRL26  ] = { .cpu_used = 1, .name = "WLAN_BMP", .second = 0, .func = NULL, .cpu_mask = 3 },
@@ -66,11 +67,11 @@ struct _infineon_irq_index {
     [INT_NUM_IM1_IRL16  ] = { .cpu_used = 1, .name = "GETH Switch", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL17  ] = { .cpu_used = 1, .name = "PCIe_1_IR", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL18  ] = { .cpu_used = 1, .name = "PCIe_1_Wake", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM1_IRL19  ] = { .cpu_used = 2, .name = "PCM Tx", .second = 0, .func = NULL, .cpu_mask = 2 },
-    [INT_NUM_IM1_IRL20  ] = { .cpu_used = 2, .name = "PCM Rx", .second = 0, .func = NULL, .cpu_mask = 2 },
+    [INT_NUM_IM1_IRL19  ] = { .cpu_used = 1, .name = "PCM Tx", .second = 0, .func = NULL, .cpu_mask = 3 },
+    [INT_NUM_IM1_IRL20  ] = { .cpu_used = 1, .name = "PCM Rx", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL21  ] = { .cpu_used = 1, .name = "DSL Dying Gasp", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL22  ] = { .cpu_used = 1, .name = "USB0", .second = 0, .func = NULL, .cpu_mask = 3 },
-    [INT_NUM_IM1_IRL23  ] = { .cpu_used = 1, .name = "DFEIR", .second = 0, .func = NULL, .cpu_mask = 3 },
+    /*--- [INT_NUM_IM1_IRL23  ] = { .cpu_used = 1, .name = "Digital frontend mailbox", .second = 0, .func = NULL, .cpu_mask = 3 }, ---*/
     [INT_NUM_IM1_IRL24  ] = { .cpu_used = 1, .name = "USB 1 Overcurrent detect", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL25  ] = { .cpu_used = 1, .name = "FPI slave BCU0", .second = 0, .func = NULL, .cpu_mask = 3 },
     [INT_NUM_IM1_IRL26  ] = { .cpu_used = 1, .name = "EIU 2", .second = 0, .func = NULL, .cpu_mask = 3 },
@@ -198,6 +199,6 @@ struct _infineon_irq_index {
     #endif /*--- #ifdef CONFIG_SMP ---*/
 };
 
-#endif /*--- #if defined(CONFIG_AR10) ---*/
+#endif /*--- #if defined(CONFIG_VR9) ---*/
 
-#endif /*--- #ifndef AR10_INTERRUPT_TABLE__H ---*/
+#endif /*--- #ifndef VR9_INTERRUPT_TABLE__H ---*/

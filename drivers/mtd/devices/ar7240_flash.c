@@ -41,7 +41,7 @@
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
 static spinlock_t nmi_lock = SPIN_LOCK_UNLOCKED;
 
-/*--- #define FLASH_ACCESS_STATISTIC ---*/
+#define FLASH_ACCESS_STATISTIC
 #if defined(FLASH_ACCESS_STATISTIC)
 struct _generic_stat {
     unsigned long long avg;

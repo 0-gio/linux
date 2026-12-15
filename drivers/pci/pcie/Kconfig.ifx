@@ -30,14 +30,6 @@ config IFX_PCIE_HW_SWAP
 	---help---
 	  This will enable PCIe Core 0 configuration, io/memory space swap. EP register read/write must swap
 
-config IFX_PCIE_INBOUND_NO_HW_SWAP
-	bool "IFX PCIE Core 0 Inbound Hardware Swap disabled"
-	depends on IFX_PCIE_1ST_CORE
-	default n
-	---help---
-	  This will disable PCIe Core 0 Inbound Hardware Swap. It should be only used together with VRX218
-
-
 config IFX_PCIE_VR9_A11_HRST
 	bool "IFX PCIE Core 0 VR9 A11 chip POR Hardware Reset Support"
 	depends on IFX_PCIE_1ST_CORE && VR9
@@ -60,9 +52,3 @@ config IFX_PCIE1_HW_SWAP
 	---help---
 	  This will enable PCIe Core 1 configuration, io/memory space swap. EP register read/write must swap
 
-config IFX_PCIE1_INBOUND_NO_HW_SWAP
-	bool "IFX PCIE Core 1 Inbound Hardware Swap Disabled"
-	depends on IFX_PCIE_2ND_CORE
-	default n
-	---help---
-	  This will disable PCIe Core 1 Inbound Hardware Swap. It should be only used together with VRX218

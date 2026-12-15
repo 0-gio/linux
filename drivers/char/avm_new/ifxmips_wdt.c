@@ -29,14 +29,11 @@
 #include <asm/prom.h>
 #include <linux/timer.h>
 #include "common_routines.h"
-#if defined(CONFIG_AR9)
+#ifdef CONFIG_AR9
 #include "ar9/ar9.h"
-#elif defined(CONFIG_VR9)
+#endif
+#ifdef CONFIG_VR9
 #include "vr9/vr9.h"
-#elif defined(CONFIG_AR10)
-#include "ar10/ar10.h"
-#else
-#error unknown platform 
 #endif
 #include <linux/ar7wdt.h>
 #include "avm_sammel.h"

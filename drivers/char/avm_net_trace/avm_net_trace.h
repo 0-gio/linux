@@ -5,7 +5,7 @@
 #include <linux/skbuff.h>
 #include <linux/avm_net_trace_ioctl.h>
 
-#define AVM_NET_TRACE_VERSION		3
+#define AVM_NET_TRACE_VERSION		2
 
 #define AVM_NET_TRACE_USE_SKB		0
 #define AVM_NET_TRACE_CLONE_SKB		1
@@ -14,17 +14,12 @@
 #define AVM_NET_TRACE_DIRECTION_HOST		0
 #define AVM_NET_TRACE_DIRECTION_OUTGOING 	1
 
-#define AVM_NET_TRACE_STATE_CHG_OPEN	0
-#define AVM_NET_TRACE_STATE_CHG_RELEASE	1
-
 #define PCAP_ENCAP_RFC1483	11
 #define PCAP_ENCAP_ETHER	1
 #define PCAP_ENCAP_PPP		9
 #define PCAP_ENCAP_IP		14
 #define PCAP_ENCAP_IEEE802_11	105
 #define PCAP_ENCAP_PRISM_HEADER	119
-
-struct avm_net_trace_device;
 
 struct avm_net_trace {
 	struct avm_net_trace_device 	*ntd;
@@ -34,7 +29,6 @@ struct avm_net_trace {
 	unsigned long			dropped;
 	wait_queue_head_t		recvwait;
 	struct sk_buff_head		recvqueue;
-	void				(*ant_state_change)(struct avm_net_trace_device *, int);
 };
 
 struct avm_net_trace_device {
@@ -90,9 +84,6 @@ static inline int avm_net_trace_func (
 
 extern int register_avm_net_trace_device (struct avm_net_trace_device *ntd);
 extern void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd);
-
-extern int register_avm_net_device_state_change_cb (struct avm_net_trace_device *ntd, void (*cb)(struct avm_net_trace_device *, int));
-extern int deregister_avm_net_device_state_change_cb (struct avm_net_trace_device *ntd);
 
 #else /* CONFIG_AVM_NET_TRACE  */
 

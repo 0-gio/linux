@@ -18,12 +18,12 @@ extern void prom_printf(const char * fmt, ...);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_hw_config_table avm_hw_config_tables[] = {
-    { .hwrev = 161, .table = avm_hardware_config_hw172 }, /*--- FRITZ!Box Bene ---*/
-    { .hwrev = 172, .table = avm_hardware_config_hw172 }, /*--- FRITZ!Box Fon WLAN 7320 ---*/
-    { .hwrev = 178, .table = avm_hardware_config_hw179 }, /*--- FRITZ!Box Fon WLAN 7313 (eingestellt)---*/
-    { .hwrev = 179, .table = avm_hardware_config_hw179 }, /*--- FRITZ!Box Fon WLAN 7330 ---*/
-    { .hwrev = 188, .table = avm_hardware_config_hw188 }, /*--- FRITZ!Box Fon WLAN 7330 SL ---*/
-    { .hwrev = 189, .table = avm_hardware_config_hw189 }, /*--- FRITZ!Box Fon WLAN 7312 ---*/
+    { 161, avm_hardware_config_hw172 }, /*--- FRITZ!Box Bene ---*/
+    { 172, avm_hardware_config_hw172 }, /*--- FRITZ!Box Fon WLAN 7320 ---*/
+    { 178, avm_hardware_config_hw179 }, /*--- FRITZ!Box Fon WLAN 7313 (eingestellt)---*/
+    { 179, avm_hardware_config_hw179 }, /*--- FRITZ!Box Fon WLAN 7330 ---*/
+    { 188, avm_hardware_config_hw188 }, /*--- FRITZ!Box Fon WLAN 7330 SL ---*/
+    { 189, avm_hardware_config_hw189 }, /*--- FRITZ!Box Fon WLAN 7312 ---*/
 };
 EXPORT_SYMBOL(avm_hw_config_tables);
 
@@ -45,7 +45,7 @@ EXPORT_SYMBOL(g_board_gpio_pin_map);
 struct _avm_hw_config *avm_get_hw_config_table(void)
 {
     static struct _avm_hw_config *current_config_table = NULL;
-    unsigned int hwrev, hwsubrev, i;
+    unsigned int hwrev, i;
     char *s;
 
     if(current_config_table) {
@@ -55,26 +55,16 @@ struct _avm_hw_config *avm_get_hw_config_table(void)
     s = prom_getenv("HWRevision");
     if (s) {
         hwrev = simple_strtoul(s, NULL, 10);
-    } else {
-        hwrev = 0;
-    }    
-    s = prom_getenv("HWSubRevision");
-    if (s) {
-        hwsubrev = simple_strtoul(s, NULL, 10);
-    } else {
-        hwsubrev = 0;
-    }    
-    if(hwrev == 0) {
-        prom_printf("[%s] error: no HWRevision detected in environment variables\n", __FUNCTION__);
+    }     
+    if((s == NULL) || (hwrev > 255)) {
+        prom_printf("[%s] error: %s HWRevision detected in environment variables: %s\n", __FUNCTION__, (s ? "invalid" : "no"), s);
         BUG_ON(1);
         return NULL;
     }
     for(i = 0; i < sizeof(avm_hw_config_tables)/sizeof(struct _avm_hw_config_table); i++) {
         if(avm_hw_config_tables[i].hwrev == hwrev) {
-            if((avm_hw_config_tables[i].hwsubrev == 0) || (avm_hw_config_tables[i].hwsubrev == hwsubrev)) {
-                current_config_table = avm_hw_config_tables[i].table;
-                return current_config_table;
-            }
+            current_config_table = avm_hw_config_tables[i].table;
+            return current_config_table;
         }
     }
     prom_printf("[%s] error: No hardware configuration defined for HWRevision %d\n", __FUNCTION__, hwrev);

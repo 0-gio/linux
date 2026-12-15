@@ -7,15 +7,6 @@
 // Der unten folgende Block exitiert auch in der Datei 'include/linux/env.h'.
 // Das ist gewollt, um Abhaengigkeiten zu den WLAN-Tools zu erfuellen.
 #if defined(CONFIG_MIPS_UR8_C55_MEMORY) && (CONFIG_MIPS_UR8_C55_MEMORY > 0)
-#define HAVE_prom_c55_get_base_memory
-#endif 
-
-#if defined(CONFIG_AR9VR9_C55_MEMORY_SIZE) && (CONFIG_AR9VR9_C55_MEMORY_SIZE != 0) && defined(CONFIG_AR9VR9_C55_MEMORY_START)
-#define HAVE_prom_c55_get_base_memory
-#endif 
-
-
-#ifdef HAVE_prom_c55_get_base_memory
 int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
 #else
 static inline int prom_c55_get_base_memory(unsigned int *base __attribute__ ((unused)), unsigned int *len __attribute__ ((unused))) { return -1; } 

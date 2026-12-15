@@ -108,13 +108,17 @@ static inline int ptrace_reparented(struct task_struct *child)
 static inline void ptrace_link(struct task_struct *child,
 			       struct task_struct *new_parent)
 {
+#ifndef CONFIG_ATH_2X8
 	if (unlikely(child->ptrace))
 		__ptrace_link(child, new_parent);
+#endif /* CONFIG_ATH_2X8 */
 }
 static inline void ptrace_unlink(struct task_struct *child)
 {
+#ifndef CONFIG_ATH_2X8
 	if (unlikely(child->ptrace))
 		__ptrace_unlink(child);
+#endif /* CONFIG_ATH_2X8 */
 }
 
 int generic_ptrace_peekdata(struct task_struct *tsk, long addr, long data);
@@ -146,11 +150,15 @@ static inline int task_ptrace(struct task_struct *task)
  */
 static inline int ptrace_event(int mask, int event, unsigned long message)
 {
+#ifdef CONFIG_ATH_2X8
+	return 0;
+#else /* CONFIG_ATH_2X8 */
 	if (mask && likely(!(current->ptrace & mask)))
 		return 0;
 	current->ptrace_message = message;
 	ptrace_notify((event << 8) | SIGTRAP);
 	return 1;
+#endif /* CONFIG_ATH_2X8 */
 }
 
 /**

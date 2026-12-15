@@ -76,7 +76,7 @@ typedef struct ifx_pmu_pg_priv {
 #include "ifxmips_pmu_amazon_se.h"
 #elif defined(CONFIG_AR9)
 #include "ifxmips_pmu_ar9.h"
-#elif defined(CONFIG_VR9) || defined(CONFIG_HN1)
+#elif defined(CONFIG_VR9)
 #include "ifxmips_pmu_vr9.h"
 #elif defined(CONFIG_AR10)
 #include "ifxmips_pmu_ar10.h"

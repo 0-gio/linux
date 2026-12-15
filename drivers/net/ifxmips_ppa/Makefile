@@ -1,6 +1,6 @@
 obj-$(CONFIG_IFX_PPA)		+= platform/ ppa_api/
 
-extra-y			+= ppacmd
+# extra-y			+= ppacmd
 
 
 $(src)/ppacmd: FORCE

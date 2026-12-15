@@ -114,14 +114,13 @@
 #define DBG_ENABLE_MASK_MFE                     (1 << 14)
 #define DBG_ENABLE_MASK_PRI_TEST                (1 << 15)
 #define DBG_ENABLE_MASK_AVM_PPA                 (1 << 16)
-#define DBG_ENABLE_MASK_VDEV_SESSION            (1 << 17)
 
 #define DBG_ENABLE_MASK_ALL                     (DBG_ENABLE_MASK_ERR | DBG_ENABLE_MASK_DEBUG_PRINT | DBG_ENABLE_MASK_ASSERT \
                                                 | DBG_ENABLE_MASK_DUMP_ROUTING_SESSION | DBG_ENABLE_MASK_DUMP_MC_GROUP      \
                                                 | DBG_ENABLE_MASK_DUMP_BRIDGING_SESSION                                     \
                                                 | DBG_ENABLE_MASK_DUMP_SKB_RX | DBG_ENABLE_MASK_DUMP_SKB_TX                 \
                                                 | DBG_ENABLE_MASK_DUMP_FLAG_HEADER | DBG_ENABLE_MASK_DUMP_INIT              \
-                                                | DBG_ENABLE_MASK_QOS | DBG_ENABLE_MASK_PWM | DBG_ENABLE_MASK_MFE | DBG_ENABLE_MASK_AVM_PPA | DBG_ENABLE_MASK_VDEV_SESSION )
+                                                | DBG_ENABLE_MASK_QOS | DBG_ENABLE_MASK_PWM | DBG_ENABLE_MASK_MFE | DBG_ENABLE_MASK_AVM_PPA )
 
 /*
  *  helper macro

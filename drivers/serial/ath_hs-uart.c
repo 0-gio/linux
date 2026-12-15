@@ -32,10 +32,9 @@ typedef struct {
 
 ath_hs_uart_softc_t	ath_hs_uart_softc;
 
-void ath_hs_uart_put(uint8_t byte);
-
 void ath_hs_uart_baud_init(unsigned int baud)
 {
+	extern uint32_t serial_inited;
 	u_int32_t data, serial_clk, clk_step, clk_scale;
 
 	/*
@@ -54,7 +53,7 @@ void ath_hs_uart_baud_init(unsigned int baud)
 	ath_reg_rmw_set(SWITCH_CLOCK_SPARE_ADDRESS,
 		SWITCH_CLOCK_SPARE_UART1_CLK_SEL_SET(1));
 
-	serial_clk = ATH_HS_SERIAL_CLOCK * 1000 * 1000;
+	serial_clk = 100 * 1000 * 1000;
 
 	//clk_scale = ((serial_clk / 128k) * 1310) / baudrate
 	clk_scale = ((serial_clk >> 17) * 1310) / baud;
@@ -71,12 +70,12 @@ void ath_hs_uart_baud_init(unsigned int baud)
 	// Enabling UART1_TD as output on GPIO10
 	data = ath_reg_rd(ATH_GPIO_OUT_FUNCTION2);
 	data = (data & ~GPIO_OUT_FUNCTION2_ENABLE_GPIO_10_MASK) |
-		GPIO_OUT_FUNCTION2_ENABLE_GPIO_10_SET(ATH_HS_UART1_TD);
+		GPIO_OUT_FUNCTION2_ENABLE_GPIO_10_SET(0x4f);
 	ath_reg_wr(ATH_GPIO_OUT_FUNCTION2, data);
 
 	data = ath_reg_rd(ATH_GPIO_OUT_FUNCTION3);
 	data = (data & ~GPIO_OUT_FUNCTION3_ENABLE_GPIO_12_MASK) |
-		GPIO_OUT_FUNCTION3_ENABLE_GPIO_12_SET(ATH_HS_UART1_RTS);
+		GPIO_OUT_FUNCTION3_ENABLE_GPIO_12_SET(0x50);
 	ath_reg_wr(ATH_GPIO_OUT_FUNCTION3, data);
 
 	// Enabling UART1_TD, UART1_RTS as outputs on GPIO10,12
@@ -95,54 +94,23 @@ void ath_hs_uart_baud_init(unsigned int baud)
 
 	ath_reg_wr(ATH_HS_UART_CS, 0x2188);
 #endif
-	ath_hs_uart_softc.inited = 1;
 
 	ath_sys_frequency();
 	printk("[%s] step 0x%x scale 0x%x\n", __FUNCTION__, clk_step, clk_scale);
-
-void ath_hs_uart_put(uint8_t byte)
-{
-	u_int32_t tx_data;
-
-	if (!ath_hs_uart_softc.inited) {
-		ath_hs_uart_init();
-	}
-
-
-	do {
-		tx_data = ath_reg_rd(UART1_REG_ADDRESS);	// UART DATA Reg
-	} while ((tx_data & 0x200) != 0x200);
-
-	tx_data = byte | 0x200;
-	ath_reg_wr(UART1_REG_ADDRESS, tx_data);
-	//tx_data = ath_reg_rd(UART1_REG_ADDRESS);
-}
-
-uint8_t ath_hs_uart_get_poll(void)
-{
-	uint8_t ch;
-	u_int32_t rx_data;
-
-	do {
-		rx_data = ath_reg_rd(UART1_REG_ADDRESS);	// UART DATA Reg
-	} while ((rx_data & 0x100) != 0x100);
-	ch = rx_data & 0xff;
-	ath_reg_wr(UART1_REG_ADDRESS, 0x100);
-
-	return ch;
 }
 
 
-#if !defined(CONFIG_SERIAL_8250) || (ATH_HS_UART_CONSOLE == 1)
+#if defined(CONFIG_ATH_HS_UART_CONSOLE)
 static void
 ath_hs_uart_console_write(struct console *co, const char *s, unsigned int count)
 {
+	extern void UartPut(u8);
 	unsigned int i;
 
 	for (i = 0; i < count; i++, s++) {
 		if (*s == '\n')
-			ath_hs_uart_put('\r');
-		ath_hs_uart_put(*s);
+			UartPut('\r');
+		UartPut(*s);
 	}
 }
 
@@ -174,7 +142,7 @@ static struct console ath_hs_uart_console = {
 	.index		= 1,
 	.data		= &ath_hs_uart_softc,
 };
-#endif /* !defined(CONFIG_SERIAL_8250) || (ATH_HS_UART_CONSOLE == 1) */
+#endif /*--- #if defined(CONFIG_ATH_HS_UART_CONSOLE) ---*/
 
 static int ath_hs_uart_open(struct tty_struct *tty, struct file *filp)
 {
@@ -231,11 +199,21 @@ static int ath_hs_uart_write_room(struct tty_struct *tty)
 
 static void ath_hs_uart_flush_chars(struct tty_struct *tty)
 {
-	ath_hs_uart_softc_t	*sc = tty->driver->driver_state;
+    ath_hs_uart_softc_t	*sc = tty->driver->driver_state;
 
-	while (sc->get < sc->put) {
-		ath_hs_uart_put(hs_get_char(sc));
-	}
+    while (sc->get < sc->put) {   /*--- code aus UartPut arch/mips/atheros/setup.c ---*/
+        unsigned int byte = hs_get_char(sc);
+        unsigned int tx_data;
+        do {
+            tx_data = ath_reg_rd(0xB8500000);	// UART DATA Reg
+        } while ((tx_data & 0x200) != 0x200);
+
+        tx_data = byte | 0x200;
+        ath_reg_wr(0xB8500000, tx_data);
+        //tx_data = ath_reg_rd(0xB8500000);
+
+    }
+    return;
 }
 
 static int
@@ -248,8 +226,6 @@ ath_hs_uart_ioctl(struct tty_struct *tty, struct file *filp, unsigned int cmd,
 		break;
 	case TCGETS:
 	case TCSETS:
-	case TCXONC:
-	case TCSETSW:
 		// allow the default handler to take care
 		return -ENOIOCTLCMD;
 	default:
@@ -303,7 +279,6 @@ static const struct tty_operations ath_hs_uart_ops = {
 	.break_ctl	= ath_hs_uart_break_ctl,
 	.wait_until_sent= ath_hs_uart_wait_until_sent,
 };
-#endif /* !defined(CONFIG_SERIAL_8250) || (ATH_HS_UART_CONSOLE == 1) */
 
 static irqreturn_t ath_hs_uart_isr(int irq, void *dev_id)
 {
@@ -376,7 +351,7 @@ static int __init ath_hs_uart_user_init(void)
 
 module_init(ath_hs_uart_user_init);
 
-#if !defined(CONFIG_SERIAL_8250) || (ATH_HS_UART_CONSOLE == 1)
+#if defined(CONFIG_ATH_HS_UART_CONSOLE)
 static int __init ath_hs_uart_console_init(void)
 {
 	register_console(&ath_hs_uart_console);
@@ -384,4 +359,4 @@ static int __init ath_hs_uart_console_init(void)
 }
 
 console_initcall(ath_hs_uart_console_init);
-#endif /* !defined(CONFIG_SERIAL_8250) && (ATH_HS_UART_CONSOLE == 1) */
+#endif /*--- #if defined(CONFIG_ATH_HS_UART_CONSOLE) ---*/

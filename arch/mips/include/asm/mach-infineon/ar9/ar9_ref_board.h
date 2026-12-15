@@ -26,9 +26,6 @@
 #ifndef AR9_REF_BOARD_H
 #define AR9_REF_BOARD_H
 
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
 
 #if defined(CONFIG_IFX_SPI_FLASH) || defined (CONFIG_IFX_SPI_FLASH_MODULE)
 #define IFX_MTD_SPI_PART_NB               3

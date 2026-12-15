@@ -19,7 +19,6 @@
 ** HISTORY
 ** $Date        $Author             $Comment
 ** 08,Sept 2009 Mohammad Firdaus    Initial UEIP release
-** 21,March 2011 Mohammad Firdaus   Changes for Kernel 2.6.32 and IPSec integration
 *******************************************************************************/
 /*!
   \defgroup IFX_DEU IFX_DEU_DRIVERS
@@ -75,11 +74,6 @@ static spinlock_t lock;
 #define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
 #define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
 
-#define MAX_MD5_HMAC_ALGO 1
-#define MD5_HMAC_STATUS   0
-
-static int algo_status[MAX_MD5_HMAC_ALGO];
-
 //#define CRYPTO_DEBUG
 #ifdef CRYPTO_DEBUG
 extern char debug_level;
@@ -101,6 +95,7 @@ struct md5_hmac_ctx {
 
 static u32 temp[MD5_HMAC_DBN_TEMP_SIZE];
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 void chip_version(void);
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
@@ -109,45 +104,9 @@ static int disable_deudma = 0;
 #else
 static int disable_deudma = 1;
 #endif
-
-void set_md5_hmac_algo_status(unsigned int md5_hmac_algo, int cmd)
-{
-#if 0
-    unsigned long flag;
-    CRTCL_SECT_START;
-
-    if (md5_hmac_algo > MAX_MD5_HMAC_ALGO) {
-        CRTCL_SECT_END;
-        printk("algo choice error!!\n");
-        return;
-    }
-    algo_status[md5_hmac_algo] = cmd;
-    CRTCL_SECT_END;
-#else
-    algo_status[md5_hmac_algo] = cmd;
-#endif
-}
-
-int read_md5_hmac_algo_status(void)
-{
-#if 0
-    int i;
-    unsigned long flag;
-    CRTCL_SECT_START;
-    for (i = 0; i < MAX_MD5_HMAC_ALGO; i++) {
-        if (algo_status[i] != CRYPTO_IDLE) {
-            CRTCL_SECT_END;
-            return CRYPTO_STARTED;
-         }
-    }
-    CRTCL_SECT_END;
-    return CRYPTO_IDLE;
 #else 
-    return algo_status[0];
-#endif
-
-}
-
+extern int disable_deudma;
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
 /*! \fn static u32 endian_swap(u32 input)
  *  \ingroup IFX_MD5_HMAC_FUNCTIONS
@@ -199,8 +158,9 @@ static int md5_hmac_setkey(struct crypto_shash *tfm, const u8 *key, unsigned int
 	return -EINVAL;
     }
  
-    set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(MD5_HMAC_INIT);
+#endif
 
     hash->KIDX |= 0x80000000; // reset all 16 words of the key to '0'
     memcpy(&mctx->key, key, keylen);
@@ -221,13 +181,11 @@ static int md5_hmac_setkey(struct crypto_shash *tfm, const u8 *key, unsigned int
 static int md5_hmac_setkey_hw(const u8 *key, unsigned int keylen)
 {
     volatile struct deu_hash_t *hash = (struct deu_hash_t *) HASH_START;
-    unsigned long flag;
     int i, j;
     u32 *in_key = (u32 *)key;        
 
     //printk("\nsetkey keylen: %d\n key: ", keylen);
-    
-    CRTCL_SECT_START;
+
     j = 0;
     for (i = 0; i < keylen; i+=4)
     {
@@ -237,7 +195,6 @@ static int md5_hmac_setkey_hw(const u8 *key, unsigned int keylen)
          asm("sync");
          j++;
     }
-    CRTCL_SECT_END;
 
     return 0;
 }
@@ -252,8 +209,9 @@ static int md5_hmac_init(struct shash_desc *desc)
 
     struct md5_hmac_ctx *mctx = crypto_shash_ctx(desc->tfm);
     
-    set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(MD5_HMAC_INIT);
+#endif
 
     mctx->dbn = 0; //dbn workaround
     md5_hmac_setkey_hw(mctx->key, mctx->keylen);
@@ -319,6 +277,7 @@ static int md5_hmac_final(struct shash_desc *desc, u8 *out)
     int dbn;
     u32 *in = &temp[0];
 
+
     *p++ = 0x80;
     if (padding < 0) {
         memset(p, 0x00, padding + sizeof (u64));
@@ -338,7 +297,7 @@ static int md5_hmac_final(struct shash_desc *desc, u8 *out)
     //printk("\ndbn = %d\n", mctx->dbn); 
     hashs->DBN = mctx->dbn;
     asm("sync");
-
+    
     *IFX_HASH_CON = 0x0703002D; //khs, go, init, ndc, endi, kyue, hmen, md5 	
 
     //wait for processing
@@ -385,8 +344,9 @@ static int md5_hmac_final(struct shash_desc *desc, u8 *out)
 
     CRTCL_SECT_END;
 
-    set_md5_hmac_algo_status(MD5_HMAC_STATUS, CRYPTO_IDLE);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(MD5_HMAC_INIT);
+#endif
 
    return 0;
 }
@@ -414,17 +374,6 @@ static struct shash_alg ifxdeu_md5_hmac_alg = {
         }
 };
 
-void ifx_md5_hmac_toggle_algo(int mode)
-{
-    if (mode) {
-	crypto_unregister_shash(&ifxdeu_md5_hmac_alg);
-	ifxdeu_md5_hmac_alg.base.cra_flags = CRYPTO_ALG_TYPE_DIGEST;
-    }
-    else
-	crypto_register_shash(&ifxdeu_md5_hmac_alg);
-}
-
-
 /*! \fn int __init ifxdeu_init_md5_hmac (void)
  *  \ingroup IFX_MD5_HMAC_FUNCTIONS
  *  \brief initialize md5 hmac driver   
@@ -432,18 +381,21 @@ void ifx_md5_hmac_toggle_algo(int mode)
 int __init ifxdeu_init_md5_hmac (void)
 {
 
-    int i, ret = -ENOSYS;
+    int ret = -ENOSYS;
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #define IFX_DEU_DRV_VERSION         "2.0.0"
     printk(KERN_INFO "Infineon Technologies DEU driver version %s \n", IFX_DEU_DRV_VERSION);
+
+#if 0
+    deu_dma_init ();
+#endif
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
     if ((ret = crypto_register_shash(&ifxdeu_md5_hmac_alg)))
         goto md5_hmac_err;
 
     CRTCL_SECT_INIT;
-
-    for (i = 0; i < MAX_MD5_HMAC_ALGO; i++)
-        set_md5_hmac_algo_status(i, CRYPTO_IDLE);
 
     printk (KERN_NOTICE "IFX DEU MD5_HMAC initialized%s.\n", disable_deudma ? "" : " (DMA)");
     return ret;
@@ -460,9 +412,11 @@ md5_hmac_err:
 void __exit ifxdeu_fini_md5_hmac (void)
 {
     crypto_unregister_shash(&ifxdeu_md5_hmac_alg);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #if defined(CONFIG_CRYPTO_DEV_DMA)
     printk("DMA has deregistered successfully\n");
 #endif
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }
 
 

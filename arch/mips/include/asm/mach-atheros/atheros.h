@@ -10,8 +10,6 @@
 #include <linux/autoconf.h>
 #include <asm/barrier.h>
 
-#ifndef __ASSEMBLY__
-
 /*
  * Set everything to zero. The corresponding header will
  * undef and re-define the appropriate ones
@@ -27,8 +25,6 @@
 #define is_ar9330()	(0)
 
 #define is_ar934x()	(0)
-#define is_ar934x_10()	(0)
-#define is_ar934x_11()	(0)
 #define is_ar934x_1_0() (0)
 #define is_ar934x_1_1() (0)
 #define is_ar934x_1_2() (0)
@@ -38,12 +34,7 @@
 
 #define is_wasp()	(0)
 
-
-#define is_qca955x()	(0)
-#define is_sco()	(0)
-
 #define ATH_CONSOLE_BAUD	115200
-#define ATH_MAX_PCI_BUS		1
 
 #ifdef CONFIG_ATH_EMULATION
 #define is_emu()	(1)
@@ -85,8 +76,6 @@ typedef unsigned int ath_reg_t;
 #define UART_READ(y)		ath_reg_rd((ATH_UART_BASE+y))
 #define UART_WRITE(x, z)	ath_reg_wr((ATH_UART_BASE+x), z)
 
-#endif /* __ASSEMBLY__ */
-
 #define REG_OFFSET		4
 
 #define OFS_RCV_BUFFER		(0 * REG_OFFSET)
@@ -106,27 +95,15 @@ typedef unsigned int ath_reg_t;
 #define OFS_DIVISOR_LSB		(0 * REG_OFFSET)
 #define OFS_DIVISOR_MSB		(1 * REG_OFFSET)
 
-#define RST_GENERAL_BASE		0xb8060000
-#define DDR_CONFIG_BASE			0xb8000000
-#define DDRMON_CTL_OFFSET		0x00e8
-#define DDRMON_GNT_OFFSET		0x00f8
-
 #if defined(CONFIG_MACH_AR724x)
 #	include <724x.h>
 #elif defined(CONFIG_MACH_AR933x)
 #	include <933x.h>
 #elif defined(CONFIG_MACH_AR934x)
 #	include <934x.h>
-#elif defined(CONFIG_MACH_QCA955x)
-#	ifndef CONFIG_CPU_HAS_DSP_ASE
-#	error "Cannot build for QCA 955x without DSP ASE support"
-#	endif
-#	include <955x.h>
 #else
 #	error "Building atheros BSP for unknown device"
 #endif
-
-#ifndef __ASSEMBLY__
 
 /*
  * GPIO Access & Control
@@ -160,10 +137,6 @@ void ath_gpio_drive_low(unsigned int mask);
 void ath_gpio_drive_high(unsigned int mask);
 
 unsigned int ath_gpio_float_high_test(unsigned int mask);
-
-void ath_gpio_config_output(int gpio);
-void ath_gpio_config_input(int gpio);
-void ath_gpio_set_fn(int gpio, int fn);
 
 /*
  * Software support of i2c on gpio 0/1
@@ -239,8 +212,7 @@ static inline void
 ath_spi_enable_cs1(void)
 {
 	unsigned int cs;
-#if defined(CONFIG_MACH_AR934x)	|| \
-    defined(CONFIG_MACH_QCA955x)
+#if defined(CONFIG_MACH_AR934x)
 	ath_spi_down();
 	ath_spi_init();
 	ath_spi_enable_soft_access();
@@ -357,8 +329,8 @@ ath_setup_for_stereo_slave(int ws)
 }
 
 void ath_reset(unsigned int mask);
-int ath_local_read_config(int bus, int where, int size, u32 *value);
-int ath_local_write_config(int bus, int where, int size, u32 value);
+int ath_local_read_config(int where, int size, u32 *value);
+int ath_local_write_config(int where, int size, u32 value);
 int ath_check_error(int verbose);
 unsigned char __ath_readb(const volatile void __iomem *p);
 unsigned short __ath_readw(const volatile void __iomem *p);
@@ -396,8 +368,5 @@ extern struct _nmi_workaround_func nmi_workaround_func;
 #define	ATH_NMI_TRIGGER			160     /*--- 40 MHZ-cycles (1 us == 40)  ---*/
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
-#endif /* __ASSEMBLY__ */
-
 extern void ath_restart(char *command);
-
 #endif /* _ATHEROS_H */

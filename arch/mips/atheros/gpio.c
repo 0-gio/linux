@@ -29,10 +29,8 @@
 
 
 struct _hw_gpio_irqhandle *ath_avm_gpio_first_handle;
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
 static struct _gpio_function *current_gpio_table;
 static unsigned int current_gpio_table_size;
-#endif
 unsigned int ath_gpio_int_both_edge;
 unsigned int ath_gpio_shiftreg_size = 0;
 unsigned int ath_gpio_shiftreg_clk_pin = -1;
@@ -45,7 +43,7 @@ unsigned int ath_gpio_shiftreg_din_pin = -1;
 
 
 void ath_gpio_config_output(int gpio) {
-    if(is_ar934x() || is_qca955x())
+    if(is_ar934x())
         ath_reg_rmw_clear(ATH_GPIO_OE, (1 << gpio));
     else
         ath_reg_rmw_set(ATH_GPIO_OE, (1 << gpio));
@@ -53,7 +51,7 @@ void ath_gpio_config_output(int gpio) {
 
 void ath_gpio_config_input(int gpio)
 {
-    if(is_ar934x() || is_qca955x())
+    if(is_ar934x())
         ath_reg_rmw_set(ATH_GPIO_OE, (1 << gpio));
     else
         ath_reg_rmw_clear(ATH_GPIO_OE, (1 << gpio));
@@ -79,13 +77,15 @@ static void ath_gpio_intr_enable(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
     /*--- printk(KERN_ERR "[%s] status=0x%x\n", __FUNCTION__, desc->status); ---*/
-    ath_reg_rmw_set(ATH_GPIO_INT_MASK, (1 << (irq - ATH_GPIO_IRQ_BASE)));
+    ath_reg_rmw_set(ATH_GPIO_INT_MASK, 
+                      (1 << (irq - ATH_GPIO_IRQ_BASE)));
 	desc->status &= ~IRQ_MASKED;
 }
 
 static void ath_gpio_intr_unmask(unsigned int irq)
 {
-    ath_reg_rmw_set(ATH_GPIO_INT_MASK, (1 << (irq - ATH_GPIO_IRQ_BASE)));
+    ath_reg_rmw_set(ATH_GPIO_INT_MASK, 
+                      (1 << (irq - ATH_GPIO_IRQ_BASE)));
 }
 
 static void ath_gpio_intr_mask(unsigned int irq)
@@ -95,7 +95,8 @@ static void ath_gpio_intr_mask(unsigned int irq)
 
 static void ath_gpio_intr_disable(unsigned int irq)
 {
-    ath_reg_rmw_clear(ATH_GPIO_INT_MASK, (1 << (irq - ATH_GPIO_IRQ_BASE)));
+    ath_reg_rmw_clear(ATH_GPIO_INT_MASK, 
+                        (1 << (irq - ATH_GPIO_IRQ_BASE)));
 }
 
 static unsigned int ath_gpio_intr_startup(unsigned int irq)
@@ -174,7 +175,7 @@ int ath_gpio_intr_set_type(unsigned int irq, unsigned int flow_type)
         case IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_TRIGGER_HIGH:
             /* both edge triggered & active high (emuliert, initial wie IRQF_TRIGGER_RISING) */
             ath_gpio_int_both_edge |= gpio_bit;
-            printk(KERN_ERR "[%s] gpio_bit=0x%x both_edge=0x%x", __FUNCTION__, gpio_bit, ath_gpio_int_both_edge);
+            printk(KERN_ERR "[%s] gpio_bit=9x%x both_edge=0x%x", __FUNCTION__, gpio_bit, ath_gpio_int_both_edge);
             ath_reg_rmw_clear(ATH_GPIO_INT_TYPE, gpio_bit);
             ath_reg_rmw_set (ATH_GPIO_INT_POLARITY, gpio_bit);
 	        spin_unlock(&desc->lock);  /*--- wir dürfen den Lock nicht behalten sonst haben wir einen deadlock ---*/
@@ -271,7 +272,7 @@ void ath_avm_gpio_dump_registers(const char *prefix) {
     printk( KERN_ERR "    ATH_GPIO_FUNCTIONS(%08x)        = 0x%08x\n", KSEG1ADDR(ATH_GPIO_FUNCTIONS), ath_reg_rd(ATH_GPIO_FUNCTIONS));
     printk( KERN_ERR "    ATH_GPIO_FUNCTION_2             = 0x%08x\n", ath_reg_rd(ATH_GPIO_FUNCTION_2));
 #endif /*--- #ifdef CONFIG_MACH_AR724x ---*/
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#ifdef CONFIG_MACH_AR934x
     printk( KERN_ERR "    ATH_GPIO_IN_ETH_SWITCH_LED(%08x)= 0x%08x\n",              KSEG1ADDR(ATH_GPIO_IN_ETH_SWITCH_LED), ath_reg_rd(ATH_GPIO_IN_ETH_SWITCH_LED));
     printk( KERN_ERR "    ATH_GPIO_OUT_FUNCTION0(%08x)    = 0x%08x (gpio 0-3)\n",   KSEG1ADDR(ATH_GPIO_OUT_FUNCTION0), ath_reg_rd(ATH_GPIO_OUT_FUNCTION0));
     printk( KERN_ERR "    ATH_GPIO_OUT_FUNCTION1(%08x)    = 0x%08x (gpio 4-7)\n",   KSEG1ADDR(ATH_GPIO_OUT_FUNCTION1), ath_reg_rd(ATH_GPIO_OUT_FUNCTION1));
@@ -294,7 +295,7 @@ void ath_avm_gpio_dump_registers(const char *prefix) {
 }
 EXPORT_SYMBOL(ath_avm_gpio_dump_registers);
 
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#ifdef CONFIG_MACH_AR934x
 /*--------------------------------------------------------------------------------*\
  * mbahr: Doppelbelegung erlaubt ?
  * was sind ATH_GPIO_IN_ENABLE5 - ATH_GPIO_IN_ENABLE8 ?? 
@@ -391,7 +392,6 @@ void ath_avm_gpio_init_functions(void)
     }
     if(i == sizeof(gpio_func_tables)/sizeof(struct _gpio_func_table)) {
         /*--- Kein Tabelleneintrag für HWRevsion ---*/
-        printk(KERN_ERR "[%s]<ERROR: KEIN EINTRAG gefunden>\n");
         return;
     }
 #if 0
@@ -420,6 +420,7 @@ void ath_avm_gpio_init_functions(void)
             ath_gpio_config_output(pin);
         }
     }
+
 }
 #endif/*--- #ifdef CONFIG_MACH_AR934x ---*/
 
@@ -457,14 +458,14 @@ void ath_gpio_shift_register_load(unsigned int mask, unsigned int values) {
 \*------------------------------------------------------------------------------------------*/
 int ath_gpio_setup_pin_mode(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir)
 {
-#if defined(CONFIG_MACH_AR724x)
+#ifdef CONFIG_MACH_AR724x
     unsigned int bits = 0;
     unsigned int bits2 = 0;
-#elif defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#elif defined(CONFIG_MACH_AR934x)
     unsigned int function = NO_FUNCTION;
 #endif
 
-#if defined(CONFIG_MACH_AR724x)
+#ifdef CONFIG_MACH_AR724x
 	switch (gpio_pin) {
 		case 0:
 			/* SPI Chip select on GPIO_0 [Bit 13] */
@@ -546,7 +547,7 @@ int ath_gpio_setup_pin_mode(unsigned int gpio_pin, enum _hw_gpio_function pin_mo
         if(bits2)
 		    ath_reg_rmw_set(ATH_GPIO_FUNCTION_2, bits2);
 	}
-#elif defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#elif defined(CONFIG_MACH_AR934x)
     /*--- die rein generische Loesung:  ---*/
     switch(pin_mode) {
         /*--- Sonderfaelle: ---*/
@@ -661,7 +662,7 @@ int ath_avm_gpio_init(void){
     printk("[%s]\n", __FUNCTION__);
     /*--- ath_avm_gpio_dump_registers(__func__); ---*/
     ath_avm_gpio_first_handle = NULL;
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#ifdef CONFIG_MACH_AR934x
     ath_avm_gpio_init_functions();
 
     avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_shift_clk", &ath_gpio_shiftreg_clk_pin, NULL);

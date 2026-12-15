@@ -464,7 +464,7 @@ extern void
 ftrace_special(unsigned long arg1, unsigned long arg2, unsigned long arg3);
 
 static inline void __attribute__ ((format (printf, 1, 2)))
-____trace_printk_check_format(const char *fmt __attribute__((unused)), ...)
+____trace_printk_check_format(const char *fmt, ...)
 {
 }
 #define __trace_printk_check_format(fmt, args...)			\

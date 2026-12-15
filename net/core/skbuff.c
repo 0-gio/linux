@@ -420,15 +420,6 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	if (!skb)
 		goto out;
 
-#if defined(CONFIG_IFX_PPA)
-#define MIN_IFX_ATM_SKB_SPACE   1564
-#define MAX_SKB_HEADROOM         256
-	{
-		int minsize = ( 1 << CONFIG_MIPS_L1_CACHE_SHIFT ) + NET_SKB_PAD_ALLOC + MIN_IFX_ATM_SKB_SPACE + MAX_SKB_HEADROOM;
-		if (size < minsize) size = minsize;
-	}
-#endif
-
 	size = SKB_DATA_ALIGN(size);
 #ifdef CONFIG_PRIV_SKB_MEM
     if (unlikely((size > PRIV_BUFSIZE_4K) || ((data = priv_skbmem_get(size + 

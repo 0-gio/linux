@@ -41,8 +41,6 @@
 #include <linux/mm.h>
 #include <linux/vmstat.h>
 
-static void AVM_WATCHDOG_check_all_triggered(void);
-
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_ARM)
@@ -84,9 +82,29 @@ static unsigned long get_act_pagefaults(void);
 \*------------------------------------------------------------------------------------------*/
 static void AVM_WATCHDOG_timer_handler_action(unsigned int handle);
 volatile unsigned int AVM_WATCHDOG_locked = 0;
+volatile unsigned int AVM_WATCHDOG_locked_action = 0;
 
-static DEFINE_SPINLOCK(ar7_wdt_lock);
-static DEFINE_SPINLOCK(ar7_wdt_timer_lock);
+#define AVM_WATCHDOG_LOCK()       if(down_interruptible(&ar7wdt_sema)) { \
+                                return -ERESTARTSYS; \
+                            } else { \
+                                AVM_WATCHDOG_locked = 1; \
+                            }
+#define AVM_WATCHDOG_LOCK_VOID()  if(down_interruptible(&ar7wdt_sema)) {  \
+                                return;  \
+                            } else { \
+                                AVM_WATCHDOG_locked = 1; \
+                            }
+#define AVM_WATCHDOG_UNLOCK()     { \
+                                unsigned int i; \
+                                for(i = 0 ; AVM_WATCHDOG_locked_action ; i++) { \
+                                    if(i == 32) i = 0; \
+                                    if(AVM_WATCHDOG_locked_action & (1 << i)) \
+                                        AVM_WATCHDOG_timer_handler_action(i); \
+                                } \
+                                AVM_WATCHDOG_locked = 0; \
+                                up(&ar7wdt_sema); \
+                            }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int _AVM_WATCHDOG_atoi(char *p) {
@@ -112,7 +130,6 @@ static int _AVM_WATCHDOG_atoi(char *p) {
 #define AVM_WATCHDOG_DEL_TIMER    0x01
 #define AVM_WATCHDOG_SET_TIMER    0x02
 static void _AVM_WATCHDOG_ctrl_timer(int flags, int i) {
-    unsigned long lockflags;
     struct timer_list *timer;
     int default_time;
 
@@ -120,9 +137,9 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i) {
 
     if(i == -1) {
         timer = &ar7wdt_timer;
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS)
         default_time = 5;
-#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+#elif defined(CONFIG_ARCH_PUMA5)
         default_time = 10;
 #else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
         default_time = 20;
@@ -131,14 +148,13 @@ static void _AVM_WATCHDOG_ctrl_timer(int flags, int i) {
         timer        = &(ar7wdt_data.appl[i].Timer);
         default_time = ar7wdt_data.appl[i].default_time;
     }
-    spin_lock_irqsave(&ar7_wdt_timer_lock, lockflags);
     if(flags & AVM_WATCHDOG_DEL_TIMER) {
         del_timer(timer);
     }
     if(flags & AVM_WATCHDOG_SET_TIMER) {
-        mod_timer(timer, jiffies + HZ * default_time);
+        timer->expires = jiffies + HZ * default_time;
+        add_timer(timer);
     }
-    spin_unlock_irqrestore(&ar7_wdt_timer_lock, lockflags);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -213,18 +229,20 @@ int AVM_WATCHDOG_init_start(int handle __attribute__((unused)), char *name, int 
 
 #ifdef CONFIG_MIPS_UR8
         hw_wdt_is_running = ar7wdt_hw_is_wdt_running();
-#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+#elif defined(CONFIG_ARCH_PUMA5)
         hw_wdt_is_running = ar7wdt_hw_is_wdt_running();
 #elif defined(CONFIG_MIPS_FUSIV)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nicht implementiert!
-#elif defined(CONFIG_LANTIQ)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nicht implementiert!
+        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
+#elif defined(CONFIG_AR9)
+        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
+#elif defined(CONFIG_VR9)
+        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
 #elif defined(CONFIG_MACH_ATHEROS)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nicht implementiert!
+        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
 #elif defined(CONFIG_ARCH_DAVINCI)
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nicht implementiert!
+        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
 #else
-        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nicht implementiert!
+        #warning WATCHDOG: Ein wiederholtes initialisieren des Watchdogs auf dieser HW nich implementiert!
 #endif
 
         if(!hw_wdt_is_running) {
@@ -280,62 +298,52 @@ void AVM_WATCHDOG_ungraceful_release(int handle)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AVM_WATCHDOG_register(int handle __attribute__((unused)), char *name, int len) {
-    unsigned long flags;
     int i;
-    DBG(KERN_INFO "%s(%s): start\n", __func__, name);
+    DBG(KERN_INFO "AVM_WATCHDOG_register(%s): start\n", name);
 
-    if(ar7wdt_no_reboot >= 2) {
-        return -EINVAL; /*--- inval argument ---*/
-    }
     len = AVM_WATCHDOG_strip_name(&name, len);
-
+    AVM_WATCHDOG_LOCK();
     for( i = 1 ; i < MAX_WDT_APPLS ; i++) {
-        spin_lock_irqsave(&ar7_wdt_lock, flags);
         if(ar7wdt_data.mask & (1 << i)) {
-            if(strcmp(ar7wdt_data.appl[i].Name, name)) {
-                spin_unlock_irqrestore(&ar7_wdt_lock, flags);
+            if(strcmp(ar7wdt_data.appl[i].Name, name))
                 continue;
-            }
-            spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-            DBG(KERN_INFO "%s(%s): already registered (accept) handle=%u\n", __func__, name, i + 1);
+            DBG(KERN_INFO "AVM_WATCHDOG_register(%s): already registered (accept) handle=%u\n", name, i + 1);
+            AVM_WATCHDOG_UNLOCK();
             return i + 1;
         }
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
     }
-    DBG(KERN_INFO "%s(%s): not yet registered\n", __func__, name);
+    DBG(KERN_INFO "AVM_WATCHDOG_register(%s): not yet registered\n", name);
 
     for( i = 1 ; i < MAX_WDT_APPLS ; i++) {
-        spin_lock_irqsave(&ar7_wdt_lock, flags);
         if(ar7wdt_data.mask & (1 << i)) {
-            spin_unlock_irqrestore(&ar7_wdt_lock, flags);
             continue;
         }
-        ar7wdt_data.mask      |=  (1 << i);
+        ar7wdt_data.mask |= (1 << i);
         ar7wdt_data.triggered &= ~(1 << i);
-        ar7wdt_data.requested |=  (1 << i);
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-
-	    init_timer(&(ar7wdt_data.appl[i].Timer));
-
-        ar7wdt_data.appl[i].req_jiffies = jiffies;
-        ar7wdt_data.appl[i].avg_trigger = 0;
-        ar7wdt_data.appl[i].pagefaults  = get_act_pagefaults();
-
+        ar7wdt_data.requested |= (1 << i);
         init_waitqueue_head(&(ar7wdt_data.appl[i].wait_queue));
         ar7wdt_data.appl[i].fasync = NULL;
         ar7wdt_data.appl[i].default_time = WDT_DEFAULT_TIME;
         ar7wdt_data.appl[i].Timer.function = AVM_WATCHDOG_timer_handler;
         ar7wdt_data.appl[i].Timer.data     = i + 1; /*--- handle ---*/
+
+	    init_timer(&(ar7wdt_data.appl[i].Timer));
+
         strncpy(ar7wdt_data.appl[i].Name, name, len);
         ar7wdt_data.appl[i].Name[len] = '\0';
+        ar7wdt_data.appl[i].req_jiffies = jiffies;
+        ar7wdt_data.appl[i].avg_trigger = 0;
+        ar7wdt_data.appl[i].pagefaults  = get_act_pagefaults();
 
         _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, i);
 
-        DBG(KERN_INFO "%s(%s): handle=%u mask=0x%08x\n", __func__, name, i + 1, ar7wdt_data.mask);
+        DBG(KERN_INFO "AVM_WATCHDOG_register(%s): handle=%u mask=0x%08x\n", name, i + 1, ar7wdt_data.mask);
 
+        AVM_WATCHDOG_UNLOCK();
         return i + 1;
     }
-    DBG(KERN_ERR "%s(%s): not registered, too many appls\n", __func__, name);
+    DBG(KERN_ERR "AVM_WATCHDOG_register(%s): not registered, too many appls\n", name);
+    AVM_WATCHDOG_UNLOCK();
     return -EUSERS; /*--- to many users ---*/
 }
 
@@ -387,12 +395,12 @@ int AVM_WATCHDOG_poll(int handle) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AVM_WATCHDOG_release(int handle, char *name, int len) {
-    unsigned long flags;
-    DBG(KERN_INFO "%s(hdl=%u): name='%s', len=%u\n", __func__, handle, name, len);
+
+    DBG(KERN_INFO "AVM_WATCHDOG_release(hdl=%u): name='%s', len=%u\n", handle, name, len);
     len = AVM_WATCHDOG_strip_name(&name, len);
 
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle\n", __func__, handle);
+        DBG(KERN_ERR "AVM_WATCHDOG_release(hdl=%u): invalid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
@@ -401,51 +409,47 @@ int AVM_WATCHDOG_release(int handle, char *name, int len) {
             DBG(KERN_INFO "AVM_WATCHDOG_release(hdl=%u): name='%s', len=%u (name and handle to not correspond)\n", handle, name, len);
             handle = AVM_WATCHDOG_find_handle(name, len);
             if(handle == 0) {
-                DBG(KERN_ERR "%s(hdl=%u): invalid name\n", __func__, handle + 1);
+                DBG(KERN_ERR "AVM_WATCHDOG_release(hdl=%u): invalid name\n", handle + 1);
                 return -EINVAL; /*--- inval argument ---*/
             }
             handle--;
         }
     }
-    spin_lock_irqsave(&ar7_wdt_lock, flags);
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle + 1);
+        DBG(KERN_ERR "AVM_WATCHDOG_release(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
+    /*--- timer stopen ---*/
+
+    AVM_WATCHDOG_LOCK();
+    _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, handle);
     ar7wdt_data.mask      &= ~(1 << handle);
     ar7wdt_data.requested &= ~(1 << handle);
     ar7wdt_data.states    &= ~(1 << handle);
     ar7wdt_data.triggered &= ~(1 << handle);
-    spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-
-    /*--- timer stoppen ---*/
-    _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, handle);
-
-    DBG(KERN_INFO "%s(hdl=%u): success\n", __func__, handle + 1);
+    AVM_WATCHDOG_UNLOCK();
+    DBG(KERN_INFO "AVM_WATCHDOG_release(hdl=%u): success\n", handle + 1);
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AVM_WATCHDOG_set_timeout(int handle, char *time, int len __attribute__((unused))) {
-    unsigned long flags;
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle\n", __func__, handle);
+        DBG(KERN_ERR "AVM_WATCHDOG_set_timeout(hdl=%u): invalid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
-    spin_lock_irqsave(&ar7_wdt_lock, flags);
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle\n", __func__, handle + 1);
+        DBG(KERN_ERR "AVM_WATCHDOG_set_timeout(hdl=%u): invalid handle\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
-    ar7wdt_data.appl[handle].default_time = _AVM_WATCHDOG_atoi(time) / 2; 
-    spin_unlock_irqrestore(&ar7_wdt_lock, flags);
+    AVM_WATCHDOG_LOCK();
+    ar7wdt_data.appl[handle].default_time = _AVM_WATCHDOG_atoi(time) / 2;
 
     _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER | AVM_WATCHDOG_DEL_TIMER, handle);
-    DBG(KERN_INFO "%s(hdl=%u): success (new timeout=%u)\n", __func__, handle + 1, ar7wdt_data.appl[handle].default_time);
+    AVM_WATCHDOG_UNLOCK();
+    DBG(KERN_INFO "AVM_WATCHDOG_set_timeout(hdl=%u): success (new timeout=%u)\n", handle + 1, ar7wdt_data.appl[handle].default_time);
     return handle + 1;
 }
 /*--------------------------------------------------------------------------------*\
@@ -462,27 +466,19 @@ static unsigned long get_act_pagefaults(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)), int len __attribute__((unused))) {
-    unsigned long flags;
-
-    if(ar7wdt_no_reboot >= 2) {
-        return -EINVAL; /*--- inval argument ---*/
-    }
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle\n", __func__, handle);
+        DBG(KERN_ERR "AVM_WATCHDOG_trigger(hdl=%u): invalid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
 
-    spin_lock_irqsave(&ar7_wdt_lock, flags);
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle + 1);
+        DBG(KERN_ERR "AVM_WATCHDOG_trigger(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
+    AVM_WATCHDOG_LOCK();
     ar7wdt_data.triggered |=  (1 << handle);
     ar7wdt_data.states    &= ~(1 << handle);
-    spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-
     if(likely(ar7wdt_data.appl[handle].avg_trigger)) {
         ar7wdt_data.appl[handle].avg_trigger += ((signed long)((jiffies - ar7wdt_data.appl[handle].req_jiffies) - ar7wdt_data.appl[handle].avg_trigger)) >> 3;
     } else {
@@ -492,36 +488,35 @@ int AVM_WATCHDOG_trigger(int handle, char *time __attribute__((unused)), int len
     ar7wdt_data.appl[handle].pagefaults  = get_act_pagefaults();
     /*--- timer neu aufsetzen ---*/
     _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER | AVM_WATCHDOG_SET_TIMER, handle);
+    AVM_WATCHDOG_UNLOCK();
     AVM_WATCHDOG_check_all_triggered();
+    DBG_TRIGGER(KERN_ERR "AVM_WATCHDOG_trigger(hdl=%u): %s avg_trigger = %lu success\n", handle + 1, ar7wdt_data.appl[handle].Name, ar7wdt_data.appl[handle].avg_trigger);
 
 #if defined(WATCHDOG_LIST_TASK_STATISTIC)
     show_task_statistic();
 #endif/*--- #if defined(WATCHDOG_LIST_TASK_STATISTIC) ---*/
-    DBG_TRIGGER(KERN_ERR "%s(hdl=%u): %s avg_trigger = %lu success\n", __func__, handle + 1, ar7wdt_data.appl[handle].Name, ar7wdt_data.appl[handle].avg_trigger);
     return handle + 1;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AVM_WATCHDOG_disable(int handle __attribute__((unused)), char *time __attribute__((unused)), int len __attribute__((unused))) {
-    unsigned long flags;
     int i;
-    printk(KERN_INFO "%s()\n", __func__);
+    printk(KERN_INFO "AVM_WATCHDOG_disable()\n");
     printk(KERN_INFO "registered appls:\n");
-    for (i = 0; i < MAX_WDT_APPLS; i++) {
-        spin_lock_irqsave(&ar7_wdt_lock, flags);
+    AVM_WATCHDOG_LOCK();
+    for (i = 0; i < MAX_WDT_APPLS; i++)
+    {
         if((ar7wdt_data.mask & (1 << i))) {
+            _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, i);
             ar7wdt_data.mask      &= ~(1 << i);
             ar7wdt_data.requested &= ~(1 << i);
             ar7wdt_data.states    &= ~(1 << i);
             ar7wdt_data.triggered &= ~(1 << i);
-            spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-            _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, i);
             printk(KERN_INFO "  hdl=%u, name=%s, disabled.\n", i + 1, ar7wdt_data.appl[i].Name);
-        } else {
-            spin_unlock_irqrestore(&ar7_wdt_lock, flags);
         }
     }
+    AVM_WATCHDOG_UNLOCK();
     _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, -1);
     ar7wdt_hw_deinit();
     ar7wdt_no_reboot = 3;
@@ -531,30 +526,27 @@ int AVM_WATCHDOG_disable(int handle __attribute__((unused)), char *time __attrib
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int AVM_WATCHDOG_read(int handle, char *Buffer, int max_len) {
-    unsigned long flags;
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle\n", __func__, handle);
+        DBG(KERN_ERR "AVM_WATCHDOG_read(hdl=%u): invalid handle\n", handle);
         return -EINVAL; /*--- inval argument ---*/
     }
     handle--;
-    spin_lock_irqsave(&ar7_wdt_lock, flags);
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle (not set in mask)\n", __func__, handle + 1);
+        DBG(KERN_ERR "AVM_WATCHDOG_read(hdl=%u): invalid handle (not set in mask)\n", handle + 1);
         return -EINVAL; /*--- inval argument ---*/
     }
     if((ar7wdt_data.requested & (1 << handle)) == 0) {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
         Buffer[0] = '\0';
-        DBG(KERN_INFO "%s(hdl=%u): no request\n", __func__, handle + 1);
+        DBG(KERN_INFO "AVM_WATCHDOG_read(hdl=%u): no request\n", handle + 1);
         return handle + 1;
     }
+    AVM_WATCHDOG_LOCK();
     ar7wdt_data.requested &= ~(1 << handle);
-    spin_unlock_irqrestore(&ar7_wdt_lock, flags);
     max_len = min(max_len - 1, (int)sizeof("alive ?"));
     strncpy(Buffer, "alive ?", max_len);
     Buffer[max_len] = '\0';
-    DBG(KERN_INFO "%s(hdl=%u): request='%s'\n", __func__, handle + 1, Buffer);
+    AVM_WATCHDOG_UNLOCK();
+    DBG(KERN_INFO "AVM_WATCHDOG_read(hdl=%u): request='%s'\n", handle + 1, Buffer);
     return handle + 1;
 }
 
@@ -937,13 +929,11 @@ int AVM_WATCHDOG_reboot(int handle) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void AVM_WATCHDOG_check_all_triggered(void) {
+void AVM_WATCHDOG_check_all_triggered(void) {
     int i;
     unsigned int mask    = 0;
     unsigned int trigger = 0;
-    unsigned long flags;
-
-    spin_lock_irqsave(&ar7_wdt_lock, flags);
+    AVM_WATCHDOG_LOCK_VOID();
     for( i = 0 ; i < MAX_WDT_APPLS ; i++) {
         if(ar7wdt_data.mask & (1 << i)) {
             mask |= 1 << i;
@@ -954,66 +944,71 @@ static void AVM_WATCHDOG_check_all_triggered(void) {
     }
     if(mask == trigger) {
         ar7wdt_data.triggered = 0;
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
         ar7wdt_hw_trigger();
     } else {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-        DBG(KERN_INFO "%s(): not triggered mask 0x%x\n", __func__, mask ^ trigger);
+        DBG(KERN_INFO "AVM_WATCHDOG_check_all_triggered(): not triggered mask 0x%x\n", mask ^ trigger);
     }
+    AVM_WATCHDOG_UNLOCK();
 }
+
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void AVM_WATCHDOG_timer_handler_action(unsigned int handle) {
-    unsigned long flags;
-    spin_lock_irqsave(&ar7_wdt_lock, flags);
     ar7wdt_data.states    |= 1 << handle;
     ar7wdt_data.requested |= 1 << handle;
-    spin_unlock_irqrestore(&ar7_wdt_lock, flags);
 
     if(ar7wdt_data.appl[handle].fasync) {
         kill_fasync(&(ar7wdt_data.appl[handle].fasync), SIGIO, POLL_IN);
     } else {
         wake_up_interruptible(&(ar7wdt_data.appl[handle].wait_queue));
     }
+
     _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, handle);
-    DBG_TRIGGER(KERN_INFO "%s(hdl=%u): timer triggered once\n", __func__, handle + 1);
+    AVM_WATCHDOG_locked_action &= ~(1 << handle);
+    /*--- AVM_WATCHDOG_UNLOCK(); ---*/
+    DBG_TRIGGER(KERN_INFO "AVM_WATCHDOG_timer_handler(hdl=%u): timer triggered once\n", handle + 1);
 }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void AVM_WATCHDOG_timer_handler(unsigned long _handle) {
-    unsigned long flags;
     int handle = (int)_handle;
 
-    DBG(KERN_INFO "%s(hdl=%d)\n", __func__, handle);
+    DBG(KERN_INFO "AVM_WATCHDOG_timer_handler(hdl=%d)\n", handle);
 
     if(handle == -1) {
         _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_SET_TIMER, handle);
+        /*--- AVM_WATCHDOG_check_all_triggered(); ---*/
         ar7wdt_hw_trigger();
         return;
     }
+
     if(handle < 1 || handle > MAX_WDT_APPLS) {
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle\n", __func__, handle);
+        DBG(KERN_ERR "AVM_WATCHDOG_timer_handler(hdl=%u): invalid handle\n", handle);
         return;
     }
     handle--;
-
-    spin_lock_irqsave(&ar7_wdt_lock, flags);
     if((ar7wdt_data.mask & (1 << handle)) == 0) {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-        DBG(KERN_ERR "%s(hdl=%u): invalid handle\n", __func__, handle + 1);
+        DBG(KERN_ERR "AVM_WATCHDOG_timer_handler(hdl=%u): invalid handle\n", handle + 1);
         return;
     }
     if(ar7wdt_data.states & (1 << handle)) {
-        spin_unlock_irqrestore(&ar7_wdt_lock, flags);
-        DBG(KERN_INFO "%s(hdl=%u): timer triggered twice (reboot)\n", __func__, handle + 1);
+        DBG(KERN_INFO "AVM_WATCHDOG_timer_handler(hdl=%u): timer triggered twice (reboot)\n", handle + 1);
         AVM_WATCHDOG_reboot(handle + 1);
         return;
     }
-    spin_unlock_irqrestore(&ar7_wdt_lock, flags);
+    /*--- AVM_WATCHDOG_LOCK_VOID(); ---*/
     _AVM_WATCHDOG_ctrl_timer(AVM_WATCHDOG_DEL_TIMER, handle);
+    if(AVM_WATCHDOG_locked) {
+        AVM_WATCHDOG_locked_action |= (1 << handle);
+        return;
+    }
+
     AVM_WATCHDOG_timer_handler_action(handle);
     return;
 }
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 EXPORT_SYMBOL(AVM_WATCHDOG_register);

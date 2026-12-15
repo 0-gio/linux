@@ -35,6 +35,9 @@
 #include <asm/irq.h>
 #include <asm/irq_cpu.h>
 #include <asm/traps.h>
+#ifdef CONFIG_KGDB
+#  include <asm/gdb-stub.h>
+#endif
 
 #include <ifx_types.h>
 #include <ifx_regs.h>
@@ -46,8 +49,6 @@
     #include "../ar9/ar9_interrupt_table.h"
 #elif defined(CONFIG_VR9) /*--- #if defined(CONFIG_AR9) ---*/
     #include "../vr9/vr9_interrupt_table.h"
-#elif defined(CONFIG_AR10) /*--- #if defined(CONFIG_AR9) ---*/
-    #include "../ar10/ar10_interrupt_table.h"
 #endif /*--- #elif defined(CONFIG_VR9) ---*/ /*--- #if defined(CONFIG_AR9) ---*/
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
@@ -472,9 +473,11 @@ inline int ifx_irq_to_eiu(u32 irq)
         IFX_EIU_IR0,
         IFX_EIU_IR1,
         IFX_EIU_IR2,
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
         IFX_EIU_IR3,
         IFX_EIU_IR4,
+#endif
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
         IFX_EIU_IR5,
 #endif
     };
@@ -1263,7 +1266,7 @@ int bus_error_handler(struct pt_regs *regs, int is_fixup)
     /*--- } ---*/
 /*--- #endif ---*/
     if (is_fixup) {
-        /*--- printk(KERN_INFO "Fixed Bus Error!\n"); ---*/
+        printk(KERN_INFO "Fixed Bus Error!\n");
         return MIPS_BE_FIXUP;
     } else {
 #ifdef CONFIG_IFX_PCI
@@ -1532,7 +1535,7 @@ void __init arch_init_irq(void)
         /* External interrupt */
         if ( i == IFX_EIU_IR0 || i == IFX_EIU_IR1 || i == IFX_EIU_IR2 )
             set_irq_chip(i, &bsp_eiu_irq_type);
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
         else if ( i == IFX_EIU_IR3 || i == IFX_EIU_IR4 || i == IFX_EIU_IR5 )
             set_irq_chip(i, &bsp_eiu_irq_type);
 #endif
@@ -1578,6 +1581,11 @@ void __init arch_init_irq(void)
     set_c0_status(IE_SW0 | IE_SW1 | IE_IRQ0 | IE_IRQ1 | IE_IRQ2 | IE_IRQ3 | IE_IRQ4 | IE_IRQ5);
 #endif
 
+#ifdef CONFIG_KGDB
+    set_debug_traps();
+    breakpoint();
+#endif
+
     ifx_drv_ver(ver_str, "ICU", IFX_ICU_VER_MAJOR, IFX_ICU_VER_MID, IFX_ICU_VER_MINOR);
 #if 0
     printk(KERN_INFO "%s", ver_str);
@@ -1620,7 +1628,7 @@ static void print_ifx_interrupt_register(char *prefix, unsigned int cpu) {
         printk(KERN_ERR "%p IM%d_IRSR %08x\n", &ifx_icu_p[cpu]->im[i].im_irsr, i, ifx_icu_p[cpu]->im[i].im_irsr);
         printk(KERN_ERR "%p IM%d_IMR  %08x\n", &ifx_icu_p[cpu]->im[i].im_imr,  i, ifx_icu_p[cpu]->im[i].im_imr);
     }
-    printk(KERN_ERR "%p ICU_IVEC  %08x\n", &ifx_icu_p[cpu]->ivec, ifx_icu_p[cpu]->ivec);
+    printk(KERN_ERR "%p ICU_IVEC  %08x\n", &ifx_icu_p[cpu]->ivec,  i,ifx_icu_p[cpu]->ivec);
 }
 
 /*------------------------------------------------------------------------------------------*\

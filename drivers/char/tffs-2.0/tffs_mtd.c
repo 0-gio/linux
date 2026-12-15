@@ -48,7 +48,7 @@ extern unsigned int tffs_panic_mode;
 int tffs_spi_read(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
 int tffs_spi_write(unsigned int address, unsigned int mtd_id, unsigned char *pdata, unsigned int len);
 
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
+#if defined(CONFIG_VR9) 
     #define SPI_PANIC_MODE      (tffs_panic_mode && tffs_spi_mode)
 #endif /*--- #if defined(CONFIG_VR9) ---*/
 

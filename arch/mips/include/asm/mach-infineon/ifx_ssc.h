@@ -108,23 +108,6 @@ typedef enum {
    IFX_SSC_HANDL_TYPE_ASYNC,     /*!< Only ASYNC handler which be used by async application */
 }IFX_SSC_HANDL_TYPE_t;
 
-/*! \enum  IFX_SSC_DLX_t  
-    \brief Set communication duplex mode of SSC connection
-    
-    The duplex mode is used to notify SSC bus driver by SSC device driver about what kind of 
-    communication mode should be used. Which duplex mode will be used depends on the SSC device
-    driver instead of SSC bus driver.
- */
-typedef enum{
-    IFX_SSC_HALF_DUPLEX = 0, /*!< Half Duplex. Interface is used in half duplex when
-                                  calling \ref ifx_sscTxRx or \ref ifx_sscAsyncTxRx.
-                                  The TX path is servered before the RX path. */
-    IFX_SSC_FULL_DUPLEX,     /*!< Full Duplex. Interface is used in full duplex when
-                                  calling \ref ifx_sscTxRx or \ref ifx_sscAsyncTxRx.
-                                  The TX-and RX- path is servered simultaneously. */
-}IFX_SSC_DLX_t;
-
-
 /*!< \typedef IFX_CS_DATA
      \brief Definition of device specific data for chip select
  */
@@ -205,7 +188,6 @@ typedef struct {
                                   */
     IFX_SSC_CS_CB_t csset_cb;   /*!< Function Callback called by SSC driver when it starts/stops to receive or transmit */
     IFX_CS_DATA     cs_data;    /*!< Parameter used for the function call of "csSet_cb". */
-    IFX_SSC_DLX_t   duplex_mode; /*!< Duplex Mode Selector. Connection used the SSC interface either in half- or full- duplex mode. */
 } IFX_SSC_CONFIGURE_t;
 
 /*! \typedef IFX_SSC_HANDLE

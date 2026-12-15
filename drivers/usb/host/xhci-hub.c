@@ -167,9 +167,6 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			status |= 1 << USB_PORT_FEAT_C_ENABLE;
 		if ((temp & PORT_OCC))
 			status |= 1 << USB_PORT_FEAT_C_OVER_CURRENT;
-		/* AVM/WK Workaround: tell USB core about RESET completion */
-		if (temp & PORT_RC)
-			status |= 1 << USB_PORT_FEAT_C_RESET;
 		/*
 		 * FIXME ignoring suspend, reset, and USB 2.1/3.0 specific
 		 * changes
@@ -244,8 +241,7 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			port_change_bit = "over-current";
 			break;
 		case USB_PORT_FEAT_ENABLE:
-			/* AVM/WK Workaround: USB 3.0 disable port is not possible, so do RESET */
-			status = PORT_RESET; 
+			status = 0;
 			temp &= ~((u32)PORT_PE);
 			port_change_bit = "enable";
 			break;
@@ -304,8 +300,7 @@ int xhci_hub_status_data(struct usb_hcd *hcd, char *buf)
 		addr = &xhci->op_regs->port_status_base +
 			NUM_PORT_REGS*i;
 		temp = xhci_readl(xhci, addr);
-		/* AVM/WK Workaround: PORT_RC added */
-		if (temp & (PORT_CSC | PORT_PEC | PORT_OCC|PORT_RC)) {
+		if (temp & (PORT_CSC | PORT_PEC | PORT_OCC)) {
 			if (i < 7)
 				buf[0] |= 1 << (i + 1);
 			else

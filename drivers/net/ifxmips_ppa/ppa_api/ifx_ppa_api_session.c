@@ -34,8 +34,6 @@
 #include <linux/autoconf.h>
 #include <linux/netdevice.h>
 #include <linux/vmalloc.h>
-#include <linux/types.h>
-#include <linux/spinlock.h>
 //#include <linux/kernel.h>
 //#include <linux/module.h>
 //#include <linux/version.h>
@@ -68,6 +66,13 @@
 #endif
 
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#include <linux/avm_pa_hw.h>
+#include <linux/avm_pa_intern.h>
+#include <linux/avm_pa_ifx_multiplexer.h>
+#endif
+
 
 
 /*
@@ -76,16 +81,18 @@
  * ####################################
  */
 
-#define DEFAULT_AVM_HIT_POLLING_TIME            1      //  10 seconds
+#define DEFAULT_AVM_HIT_POLLING_TIME            3      //  30 seconds
 
 /*
  *  hash calculation
  */
 
-#define SESSION_LIST_HASH_BIT_LENGTH            10
-#define SESSION_LIST_HASH_TABLE_SIZE            ( 1 << SESSION_LIST_HASH_BIT_LENGTH ) // 1024
-#define SESSION_LIST_HASH_MASK                  ( SESSION_LIST_HASH_TABLE_SIZE - 1)  // 0x3FF
-#define SESSION_LIST_HASH_VALUE(id)				( id & SESSION_LIST_HASH_MASK )
+/*--- #define SESSION_LIST_HASH_SHIFT                 8 ---*/
+#define SESSION_LIST_HASH_SHIFT                 0
+#define SESSION_LIST_HASH_BIT_LENGTH            9
+#define SESSION_LIST_HASH_MASK                  ((1 << SESSION_LIST_HASH_BIT_LENGTH) - 1)
+#define SESSION_LIST_HASH_TABLE_SIZE            (1 << (SESSION_LIST_HASH_BIT_LENGTH + 1))
+#define SESSION_LIST_HASH_VALUE(x, is_reply)    (((((uint32_t)(x) >> SESSION_LIST_HASH_SHIFT) & SESSION_LIST_HASH_MASK) << 1) | ((is_reply) ? 1 : 0))
 
 #define SESSION_LIST_MC_HASH_SHIFT              0
 #define SESSION_LIST_MC_HASH_BIT_LENGTH         6
@@ -99,66 +106,13 @@
 #define BRIDGING_SESSION_LIST_HASH_VALUE(x)     ( ( ((uint32_t)((uint8_t *)(x))[4] << 8) | ((uint8_t *)(x))[5] ) & BRIDGING_SESSION_LIST_HASH_MASK )
 
 
-/*------------------------------------------------------------------------------------------*\
- * setup use_avm_dest_port_map-Parameter: kann gesetzt werden in:
- *  - /sys/module/ifx_ppa_api/parameters/dest_port_map u.
- *  - kernel_cmd_line: ifx_ppa_api.dest_port_map
-\*------------------------------------------------------------------------------------------*/
 
-#if defined(CONFIG_AR9)
-int use_avm_dest_port_map = 0;
-#else
-int use_avm_dest_port_map = 1;
-#endif
+/*
+ * ####################################
+ *              Data Type
+ * ####################################
+ */
 
-module_param(use_avm_dest_port_map, int, S_IRUSR | S_IWUSR);
-
-int disable_lan_sessions = 0;
-module_param(disable_lan_sessions, int, S_IRUSR | S_IWUSR);
-
-int disable_wlan_egress_sessions = 0;
-module_param(disable_wlan_egress_sessions, int, S_IRUSR | S_IWUSR);
-
-int enable_wlan_dscp = 0;
-module_param(enable_wlan_dscp , int, S_IRUSR | S_IWUSR);
-
-int enable_wlan_qid = 0;
-module_param(enable_wlan_qid , int, S_IRUSR | S_IWUSR);
-
-
-
-static DEFINE_RWLOCK( lan_table_lock );
-static DEFINE_RWLOCK( wan_table_lock );
-
-#define RW_LOCK_DECLARE unsigned long flags
-
-#define LAN_TABLE_WRITE_LOCK() write_lock_irqsave(&lan_table_lock, flags)
-#define WAN_TABLE_WRITE_LOCK() write_lock_irqsave(&wan_table_lock, flags)
-
-#define LAN_TABLE_WRITE_UNLOCK() write_unlock_irqrestore(&lan_table_lock, flags)
-#define WAN_TABLE_WRITE_UNLOCK() write_unlock_irqrestore(&wan_table_lock, flags)
-
-#define LAN_TABLE_READ_LOCK() read_lock_irqsave(&lan_table_lock, flags)
-#define WAN_TABLE_READ_LOCK() read_lock_irqsave(&wan_table_lock, flags)
-
-#define LAN_TABLE_READ_UNLOCK() read_unlock_irqrestore(&lan_table_lock, flags)
-#define WAN_TABLE_READ_UNLOCK() read_unlock_irqrestore(&wan_table_lock, flags)
-
-static avm_session_handle *avm_sessionh_table_lan = NULL;
-unsigned int avm_sessionh_table_lan_size = 0;
-
-static avm_session_handle *avm_sessionh_table_wan = NULL;
-unsigned int avm_sessionh_table_wan_size = 0;
-
-#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
-unsigned int *avm_session_hit_count_lan_table = NULL;
-unsigned int *avm_session_hit_count_wan_table = NULL;
-
-EXPORT_SYMBOL(avm_session_hit_count_lan_table );
-EXPORT_SYMBOL(avm_session_hit_count_wan_table );
-EXPORT_SYMBOL(avm_sessionh_table_lan_size );
-EXPORT_SYMBOL(avm_sessionh_table_wan_size );
-#endif
 
 
 /*
@@ -187,8 +141,6 @@ static INLINE void ppa_free_mc_group_list_item(struct mc_group_list_item *);
 static INLINE void ppa_insert_mc_group_item(struct mc_group_list_item *);
 static INLINE void ppa_remove_mc_group_item(struct mc_group_list_item *);
 static void ppa_free_mc_group_list(void);
-
-static inline void avm_sessionh_table_set(unsigned int rout_table_entry, avm_session_handle sessionh, unsigned int is_lan, unsigned int is_mc );
 
 //  routing session timeout help function
 #if !defined(CONFIG_IFX_PPA_AVM_USAGE)
@@ -251,6 +203,13 @@ static uint32_t                             g_bridging_hit_polling_time = DEFAUL
 int global_session_count = 0;
 int global_fail_count = 0;
 
+/*
+ * ####################################
+ *           Extern Variable
+ * ####################################
+ */
+
+
 
 /*
  * ####################################
@@ -295,7 +254,7 @@ static INLINE void ppa_init_session_list_item(struct session_list_item *p_item)
 {
     uint32_t idx;
 
-    idx = SESSION_LIST_HASH_VALUE(p_item->session_id);
+    idx = SESSION_LIST_HASH_VALUE(p_item->session, p_item->flags & SESSION_IS_REPLY);
     ppa_lock_get(&g_session_list_lock);
     p_item->next = g_session_list_hash_table[idx];
     g_session_list_hash_table[idx] = p_item;
@@ -308,7 +267,7 @@ static INLINE void ppa_remove_session_item(struct session_list_item *p_item)
     uint32_t idx;
     struct session_list_item *p_prev, *p_cur;
 
-    idx = SESSION_LIST_HASH_VALUE(p_item->session_id);
+    idx = SESSION_LIST_HASH_VALUE(p_item->session, p_item->flags & SESSION_IS_REPLY);
     p_prev = NULL;
     ppa_lock_get(&g_session_list_lock);
     p_cur = g_session_list_hash_table[idx];
@@ -448,80 +407,23 @@ static INLINE uint32_t ppa_get_default_session_timeout(void)
     return DEFAULT_TIMEOUT_IN_SEC;
 }
 #endif
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if 0
-extern void dump_wan_routing_entry(uint32_t entry);
 
-void dump_sessions_with_src_ip_local(unsigned int src_v4_ip){
-    unsigned int i;
-    struct session_list_item *p_item;
-    ppa_lock_get( &g_session_list_lock );
-    for ( i = 0; i < NUM_ENTITY(g_session_list_hash_table); i++ ) {
-        for ( p_item = g_session_list_hash_table[i]; p_item; p_item = p_item->next ) {
-            if( p_item->src_ip.ip == src_v4_ip ) {
-               	printk(KERN_ERR "[%s] SRC_IP %#x in routing_entry %d (%s) \n", __FUNCTION__, src_v4_ip, ( p_item->routing_entry & 0x3FFFFFFF ) , ( p_item->flags & SESSION_LAN_ENTRY )?"LAN":"WAN");
-               	if (!((1 << 31) & p_item->routing_entry))
-               	    dump_wan_routing_entry(p_item->routing_entry & 0x3FFFFFFF );
-            }
-        }
-    }
-
-    ppa_lock_release( &g_session_list_lock );
-
-}
-#endif
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-
-avm_session_handle avm_session_handle_slow_lookup(unsigned int routing_entry, unsigned int is_lan, unsigned int is_mc) {
-    struct session_list_item *p_item;
-    uint32_t i;
-
-    if( is_mc ){
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] multicast sessions are not supported\n");
-        return INVALID_SESSION;
-    }
-
-    ppa_lock_get( &g_session_list_lock );
-    for ( i = 0; i < NUM_ENTITY(g_session_list_hash_table); i++ ) {
-        for ( p_item = g_session_list_hash_table[i]; p_item; p_item = p_item->next ) {
-            if( p_item->routing_entry == ( ( is_lan << 31) | routing_entry ) ){
-               	ppa_debug(DBG_ENABLE_MASK_VDEV_SESSION, "[%s] slow_lookup:avm_session_handle_found=%d routing_entry=%d\n", __FUNCTION__,p_item->session_id, routing_entry);
-                ppa_lock_release( &g_session_list_lock );
-                return p_item->session_id;
-            }
-        }
-    }
-
-    ppa_lock_release( &g_session_list_lock );
-   	ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] no avm_session_handle_found routing_entry=%d (%s)\n", __FUNCTION__, routing_entry, is_lan?"LAN":"WAN");
-   	ppa_debug(DBG_ENABLE_MASK_VDEV_SESSION, "%lu: avm_session_handle not_found routing_entry=%d (%s)\n", jiffies, routing_entry, is_lan?"LAN":"WAN");
-
-#if 0
-   	if ( !is_lan && (g_ppa_dbg_enable & DBG_ENABLE_MASK_VDEV_SESSION ) )
-        dump_wan_routing_entry(routing_entry);
-#endif
-
-    return INVALID_SESSION;
-
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static void ppa_check_hit_stat(unsigned long dummy) {
+static void ppa_check_hit_stat(unsigned long dummy)
+{
     struct session_list_item *p_item;
     uint32_t i;
     PPE_ROUTING_INFO route={0};
 
 #ifdef CONFIG_AVM_PA
     if(!in_atomic() && !in_interrupt() && !mutex_trylock( &g_session_list_lock )){
-        // still WAITING for AVM_PA to consume session_reports
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] still WAITING for AVM_PA to consume session_reports, in_atomic=%d, in_interrupt=%d\n", __FUNCTION__,  in_atomic(), in_interrupt() );
-        ppa_timer_add(&g_hit_stat_timer, 1);
-        return;
+    	// still WAITING for AVM_PA to consume session_reports
+       	ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] still WAITING for AVM_PA to consume session_reports, in_atomic=%d, in_interrupt=%d\n", __FUNCTION__,  in_atomic(), in_interrupt() );
+    	ppa_timer_add(&g_hit_stat_timer, 1);
+    	return;
     }
 #endif
 
@@ -534,11 +436,10 @@ static void ppa_check_hit_stat(unsigned long dummy) {
             route.entry = p_item->routing_entry;
             ifx_ppa_drv_test_and_clear_hit_stat( &route, 0);
             if ( route.f_hit )   {
-                ppa_debug(DBG_ENABLE_MASK_VDEV_SESSION, "%lu: hit routing_entry=%d (%s)\n", jiffies, p_item->routing_entry & 0x7FFFFFFF,( p_item->flags & SESSION_LAN_ENTRY )?"LAN":"WAN");
-                ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] session %d was hit\n", __FUNCTION__, p_item->session_id );
+            	ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] session %d was hit\n", __FUNCTION__, (unsigned int)p_item->session );
                 p_item->last_hit_time = ppa_get_time_in_sec();                
                 ifx_ppa_drv_get_routing_entry_bytes(&route, 0);
-
+                
                 if( route.bytes >= p_item->last_bytes) 
                     bytes_since_last_report = route.bytes - p_item->last_bytes;
                 else
@@ -546,9 +447,9 @@ static void ppa_check_hit_stat(unsigned long dummy) {
                 p_item->last_bytes = route.bytes;
                 p_item->acc_bytes += bytes_since_last_report;
 #ifdef CONFIG_AVM_PA
-                if ( p_item->session_id ){
-                    // send report to avm_pa (will acquire AVM_PA_LOCK (irqs disabled))
-                    avm_pa_hardware_session_report( p_item->session_id, 1, bytes_since_last_report );
+                if ( p_item->avm_pa_sessionh ){
+                	// send report to avm_pa (will acquire AVM_PA_LOCK (irqs disabled))
+                	avm_pa_hardware_session_report( p_item->avm_pa_sessionh, 1, bytes_since_last_report );
 
                 }
 #endif
@@ -858,7 +759,6 @@ static INLINE void ppa_remove_bridging_sessions_on_netif(PPA_IFNAME *ifname)
     }
 }
 
-#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -1331,7 +1231,6 @@ int proc_write_avm_add_session(struct file *file, const char *buf, unsigned long
 	vfree(proc_str_buf);
 	return count;
 }
-#endif //#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
 
 
 
@@ -1347,7 +1246,7 @@ int proc_write_avm_add_session(struct file *file, const char *buf, unsigned long
 
 #if defined(CONFIG_IFX_PPA_AVM_USAGE)
 
-int32_t avm_lookup_session(uint16_t session_id, struct session_list_item **pp_item){
+int32_t avm_lookup_session(int session_id, struct session_list_item **pp_item){
     int32_t ret;
     struct session_list_item *p_prev, *p_cur;
     struct session_list_item **pp_header;
@@ -1356,25 +1255,25 @@ int32_t avm_lookup_session(uint16_t session_id, struct session_list_item **pp_it
 
     ret = IFX_PPA_SESSION_NOT_ADDED;
 
-    pp_header = g_session_list_hash_table + SESSION_LIST_HASH_VALUE(session_id);
+    pp_header = g_session_list_hash_table + SESSION_LIST_HASH_VALUE(session_id, 0);
     p_prev = NULL;
     ppa_lock_get(&g_session_list_lock);
     p_cur = *pp_header;
-    while ( p_cur &&  (session_id != p_cur->session_id))
+    while ( p_cur &&  (session_id != (int)p_cur->session))
     {
-    	p_prev = p_cur;
-    	p_cur = p_cur->next;
+        p_prev = p_cur;
+        p_cur = p_cur->next;
     }
-    if ( p_cur ) // gefunden? dann kommt der eintrag an die erste stelle
+    if ( p_cur )
     {
-    	if ( p_prev )
-    	{
-    		p_prev->next = p_cur->next;
-    		p_cur->next = *pp_header;
-    		*pp_header = p_cur;
-    	}
+        if ( p_prev )
+        {
+            p_prev->next = p_cur->next;
+            p_cur->next = *pp_header;
+            *pp_header = p_cur;
+        }
 
-    	ret = IFX_PPA_SESSION_EXISTS;
+        ret = IFX_PPA_SESSION_EXISTS;
     }
     ppa_lock_release(&g_session_list_lock);
 
@@ -1383,8 +1282,543 @@ int32_t avm_lookup_session(uint16_t session_id, struct session_list_item **pp_it
     return ret;
 
 }
-#endif /*--- #if defined(CONFIG_IFX_PPA_AVM_USAGE) ---*/
 
+#else /*--- #if defined(CONFIG_IFX_PPA_AVM_USAGE) ---*/
+
+int32_t ppa_lookup_session(PPA_SESSION *p_session, uint32_t is_reply, struct session_list_item **pp_item)
+{
+    int32_t ret;
+    struct session_list_item *p_prev, *p_cur;
+    struct session_list_item **pp_header;
+
+    ASSERT(pp_item != NULL, "pp_item == NULL");
+
+    ret = IFX_PPA_SESSION_NOT_ADDED;
+
+    pp_header = g_session_list_hash_table + SESSION_LIST_HASH_VALUE(p_session, is_reply);
+    p_prev = NULL;
+    ppa_lock_get(&g_session_list_lock);
+    p_cur = *pp_header;
+    while ( p_cur && !ppa_is_session_equal(p_session, p_cur->session) )
+    {
+        p_prev = p_cur;
+        p_cur = p_cur->next;
+    }
+    if ( p_cur )
+    {
+        if ( p_prev )
+        {
+            p_prev->next = p_cur->next;
+            p_cur->next = *pp_header;
+            *pp_header = p_cur;
+        }
+
+        ret = IFX_PPA_SESSION_EXISTS;
+    }
+    ppa_lock_release(&g_session_list_lock);
+
+    *pp_item = p_cur;
+
+    return ret;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int32_t ppa_add_session(PPA_BUF *ppa_buf, PPA_SESSION *p_session, struct session_list_item **pp_item, uint32_t flags)
+{
+    struct session_list_item *p_item;
+
+    if ( !p_session )
+    {
+        p_session = ppa_get_session(ppa_buf);
+        if ( !p_session )
+            return -1;
+    }
+
+    p_item = ppa_alloc_session_list_item();
+    if ( !p_item )
+    {
+        err("failed in memory allocation");
+        return IFX_ENOMEM;
+    }
+
+    dump_list_item(p_item, "ppa_add_session (after init)");
+
+    dbg("ppa_get_session(ppa_buf) = %08X", (uint32_t)ppa_get_session(ppa_buf));
+
+    p_item->session       = p_session;
+
+    if ( (flags & PPA_F_SESSION_REPLY_DIR) )
+        p_item->flags    |= SESSION_IS_REPLY;
+
+    p_item->ip_proto      = ppa_get_pkt_ip_proto(ppa_buf);
+    p_item->ip_tos        = ppa_get_pkt_ip_tos(ppa_buf);
+    p_item->src_ip        = ppa_get_pkt_src_ip(ppa_buf);
+    p_item->src_port      = ppa_get_pkt_src_port(ppa_buf);
+    p_item->dst_ip        = ppa_get_pkt_dst_ip(ppa_buf);
+    p_item->dst_port      = ppa_get_pkt_dst_port(ppa_buf);
+    p_item->rx_if         = ppa_get_pkt_src_if(ppa_buf);
+    p_item->timeout       = ppa_get_default_session_timeout();
+    p_item->last_hit_time = ppa_get_time_in_sec();
+
+    if(ppa_is_pkt_ipv6(ppa_buf)){
+        p_item->flags |= SESSION_IS_IPV6;
+    }
+#if defined(SKB_PRIORITY_DEBUG) && SKB_PRIORITY_DEBUG
+    p_item->priority      = ppa_get_pkt_priority(ppa_buf);
+#endif
+    ppa_get_pkt_rx_src_mac_addr(ppa_buf, p_item->src_mac);
+
+    ppa_insert_session_item(p_item);
+
+    dump_list_item(p_item, "ppa_add_session (after setting)");
+
+    *pp_item = p_item;
+
+    return 0;
+}
+
+int32_t ppa_update_session(PPA_BUF *ppa_buf, struct session_list_item *p_item, uint32_t flags)
+{
+    int32_t ret = IFX_SUCCESS;
+    PPA_NETIF *netif;
+    PPA_IPADDR ip;
+    uint32_t port;
+    uint32_t dscp;
+    struct netif_info *rx_ifinfo, *tx_ifinfo;
+    //uint32_t vlan_tag;
+    int f_is_ipoa_or_pppoa = 0;
+    int qid;
+
+    p_item->tx_if = ppa_get_pkt_dst_if(ppa_buf);
+
+    /*
+     *  update and get rx/tx information
+     */
+
+    if ( ppa_netif_update(p_item->rx_if, NULL) != IFX_SUCCESS )
+    {
+        dbg("failed in collecting info of rx_if (%s)", ppa_get_netif_name(p_item->rx_if));
+        SET_DBG_FLAG(p_item, SESSION_DBG_RX_IF_UPDATE_FAIL);
+        return IFX_EAGAIN;
+    }
+
+    if ( ppa_netif_update(p_item->tx_if, NULL) != IFX_SUCCESS )
+    {
+        dbg("failed in collecting info of tx_if (%s)", ppa_get_netif_name(p_item->tx_if));
+        SET_DBG_FLAG(p_item, SESSION_DBG_TX_IF_UPDATE_FAIL);
+        return IFX_EAGAIN;
+    }
+
+    if ( ppa_netif_lookup(ppa_get_netif_name(p_item->rx_if), &rx_ifinfo) != IFX_SUCCESS )
+    {
+        dbg("failed in getting info structure of rx_if (%s)", ppa_get_netif_name(p_item->rx_if));
+        SET_DBG_FLAG(p_item, SESSION_DBG_RX_IF_NOT_IN_IF_LIST);
+        return IFX_ENOTPOSSIBLE;
+    }
+
+    if ( ppa_netif_lookup(ppa_get_netif_name(p_item->tx_if), &tx_ifinfo) != IFX_SUCCESS )
+    {
+        dbg("failed in getting info structure of tx_if (%s)", ppa_get_netif_name(p_item->tx_if));
+        SET_DBG_FLAG(p_item, SESSION_DBG_TX_IF_NOT_IN_IF_LIST);
+        ppa_netif_put(rx_ifinfo);
+        return IFX_ENOTPOSSIBLE;
+    }
+
+    /*
+     *  PPPoE is highest level, collect PPPoE information
+     */
+
+    p_item->flags &= ~SESSION_VALID_PPPOE;
+
+    if ( (rx_ifinfo->flags & (NETIF_WAN_IF | NETIF_PPPOE)) == (NETIF_WAN_IF | NETIF_PPPOE) )
+    {
+        //  src interface is WAN and PPPoE
+        p_item->pppoe_session_id = rx_ifinfo->pppoe_session_id;
+        p_item->flags |= SESSION_VALID_PPPOE;
+        SET_DBG_FLAG(p_item, SESSION_DBG_RX_PPPOE);
+    }
+
+    //  if destination interface is PPPoE, it covers the previous setting
+    if ( (tx_ifinfo->flags & (NETIF_WAN_IF | NETIF_PPPOE)) == (NETIF_WAN_IF | NETIF_PPPOE) )
+    {
+        ASSERT(!(p_item->flags & SESSION_VALID_PPPOE), "both interfaces are WAN PPPoE interface, not possible");
+        p_item->pppoe_session_id = tx_ifinfo->pppoe_session_id;
+        p_item->flags |= SESSION_VALID_PPPOE;
+        SET_DBG_FLAG(p_item, SESSION_DBG_TX_PPPOE);
+        //  adjust MTU to ensure ethernet frame size does not exceed 1518 (without VLAN)
+        p_item->mtu = 1492;
+    }
+
+    /*
+     *  detect bridge and get the real effective device under this bridge
+     *  do not support VLAN interface created on bridge
+     */
+
+    if ( (rx_ifinfo->flags & (NETIF_BRIDGE | NETIF_PPPOE)) == NETIF_BRIDGE )
+    //  can't handle PPPoE over bridge properly, because src mac info is corrupted
+    {
+        if ( !(rx_ifinfo->flags & NETIF_PHY_IF_GOT)
+            || (netif = ppa_get_netif(rx_ifinfo->phys_netif_name)) == NULL )
+        {
+            dbg("failed in get underlying interface of PPPoE interface (RX)");
+            ret = IFX_ENOTPOSSIBLE;
+            goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+        }
+        while ( (rx_ifinfo->flags & NETIF_BRIDGE) )
+        {
+            if ( (ret = ppa_get_br_dst_port_with_mac(netif, p_item->src_mac, &netif)) != IFX_SUCCESS )
+            {
+                SET_DBG_FLAG(p_item, SESSION_DBG_SRC_BRG_IF_NOT_IN_BRG_TBL);
+                if ( ret != IFX_EAGAIN )
+                    ret = IFX_FAILURE;
+                goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+            }+
+            else
+            {
+                CLR_DBG_FLAG(p_item, SESSION_DBG_SRC_BRG_IF_NOT_IN_BRG_TBL);
+            }
+
+            if ( ppa_netif_update(netif, NULL) != IFX_SUCCESS )
+            {
+                dbg("failed in collecting info of dst_rx_if (%s)", ppa_get_netif_name(netif));
+                SET_DBG_FLAG(p_item, SESSION_DBG_RX_IF_UPDATE_FAIL);
+                ret = IFX_EAGAIN;
+                goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+            }
+
+            ppa_netif_put(rx_ifinfo);
+
+            if ( ppa_netif_lookup(ppa_get_netif_name(netif), &rx_ifinfo) != IFX_SUCCESS )
+            {
+                dbg("failed in getting info structure of dst_rx_if (%s)", ppa_get_netif_name(netif));
+                SET_DBG_FLAG(p_item, SESSION_DBG_SRC_IF_NOT_IN_IF_LIST);
+                ppa_netif_put(tx_ifinfo);
+                return IFX_ENOTPOSSIBLE;
+            }
+        }
+    }
+
+    if ( (tx_ifinfo->flags & NETIF_BRIDGE) )
+    {
+        if ( !(tx_ifinfo->flags & NETIF_PHY_IF_GOT)
+            || (netif = ppa_get_netif(tx_ifinfo->phys_netif_name)) == NULL )
+        {
+            dbg("failed in get underlying interface of PPPoE interface (TX)");
+            ret = IFX_ENOTPOSSIBLE;
+            goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+        }
+        while ( (tx_ifinfo->flags & NETIF_BRIDGE) )
+        {
+            if ( (ret = ppa_get_br_dst_port(netif, ppa_buf, &netif)) != IFX_SUCCESS )
+            {
+                SET_DBG_FLAG(p_item, SESSION_DBG_DST_BRG_IF_NOT_IN_BRG_TBL);
+                if ( ret != IFX_EAGAIN )
+                    ret = IFX_FAILURE;
+                goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+            }
+            else
+            {
+                CLR_DBG_FLAG(p_item, SESSION_DBG_DST_BRG_IF_NOT_IN_BRG_TBL);
+            }
+
+            if ( ppa_netif_update(netif, NULL) != IFX_SUCCESS )
+            {
+                dbg("failed in collecting info of dst_tx_if (%s)", ppa_get_netif_name(netif));
+                SET_DBG_FLAG(p_item, SESSION_DBG_TX_IF_UPDATE_FAIL);
+                ret = IFX_EAGAIN;
+                goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+            }
+
+            ppa_netif_put(tx_ifinfo);
+
+            if ( ppa_netif_lookup(ppa_get_netif_name(netif), &tx_ifinfo) != IFX_SUCCESS )
+            {
+                dbg("failed in getting info structure of dst_tx_if (%s)", ppa_get_netif_name(netif));
+                SET_DBG_FLAG(p_item, SESSION_DBG_DST_IF_NOT_IN_IF_LIST);
+                ppa_netif_put(rx_ifinfo);
+                return IFX_ENOTPOSSIBLE;
+            }
+        }
+    }
+
+    /*
+     *  check whether physical port is determined or not
+     */
+
+    if ( !(tx_ifinfo->flags & NETIF_PHYS_PORT_GOT) )
+    {
+        ret = IFX_FAILURE;
+        goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+    }
+
+    /*
+     *  decide which table to insert session, LAN side table or WAN side table
+     */
+
+    if ( (rx_ifinfo->flags & (NETIF_LAN_IF | NETIF_WAN_IF)) == (NETIF_LAN_IF | NETIF_WAN_IF) )
+    {
+        switch ( tx_ifinfo->flags & (NETIF_LAN_IF | NETIF_WAN_IF) )
+        {
+        case NETIF_LAN_IF: p_item->flags |= SESSION_WAN_ENTRY; break;
+        case NETIF_WAN_IF: p_item->flags |= SESSION_LAN_ENTRY; break;
+        default:
+            ret = IFX_FAILURE;
+            goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+        }
+    }
+    else
+    {
+        switch ( rx_ifinfo->flags & (NETIF_LAN_IF | NETIF_WAN_IF) )
+        {
+        case NETIF_LAN_IF: p_item->flags |= SESSION_LAN_ENTRY; break;
+        case NETIF_WAN_IF: p_item->flags |= SESSION_WAN_ENTRY; break;
+        default:
+            ret = IFX_FAILURE;
+            goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+        }
+    }
+    
+    /*
+     *  Check 6RD
+     */
+    
+    if((p_item->flags & SESSION_LAN_ENTRY  && p_item->tx_if ->type == ARPHRD_SIT) || 
+        (p_item->flags & SESSION_WAN_ENTRY  && p_item->rx_if ->type == ARPHRD_SIT)){
+        p_item->flags |= SESSION_TUNNEL_6RD;
+    }
+
+    /*
+     *  collect VLAN information (outer/inner)
+     */
+
+    //  do not support VLAN interface created on bridge
+
+    if ( (rx_ifinfo->flags & NETIF_VLAN_CANT_SUPPORT) || (tx_ifinfo->flags & NETIF_VLAN_CANT_SUPPORT) )
+    {
+        dbg("physical interface has limited VLAN support");
+        p_item->flags |= SESSION_CAN_NOT_ACCEL;
+        goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+    }
+
+    if ( (rx_ifinfo->flags & NETIF_VLAN_OUTER) )
+        p_item->flags |= SESSION_VALID_OUT_VLAN_RM;
+    if ( (tx_ifinfo->flags & NETIF_VLAN_OUTER) )
+    {
+        if( tx_ifinfo->out_vlan_netif == NULL )
+        {
+            p_item->out_vlan_tag = tx_ifinfo->outer_vid; //  ignore prio and cfi
+        }
+        else
+        {
+            p_item->out_vlan_tag = ( tx_ifinfo->outer_vid & PPA_VLAN_TAG_MASK ) | ppa_vlan_dev_get_egress_qos_mask(tx_ifinfo->out_vlan_netif, ppa_buf);
+        }
+
+        p_item->flags |= SESSION_VALID_OUT_VLAN_INS;
+    }
+
+    if ( (rx_ifinfo->flags & NETIF_VLAN_INNER) )
+        p_item->flags |= SESSION_VALID_VLAN_RM;
+    if ( (tx_ifinfo->flags & NETIF_VLAN_INNER) )
+    {
+        if( tx_ifinfo->in_vlan_netif == NULL )
+        {
+            p_item->new_vci = tx_ifinfo->inner_vid ;     //  ignore prio and cfi
+        }
+        else
+        {
+            p_item->new_vci = ( tx_ifinfo->inner_vid & PPA_VLAN_TAG_MASK ) | ppa_vlan_dev_get_egress_qos_mask(tx_ifinfo->in_vlan_netif, ppa_buf);
+        }
+        p_item->flags |= SESSION_VALID_VLAN_INS;
+    }
+
+    /*
+     *  decide destination list
+     *  if tx interface is based on DSL, determine which PVC it is (QID)
+     */
+
+    p_item->dest_ifid = tx_ifinfo->phys_port;
+    if ( (tx_ifinfo->flags & NETIF_PHY_ATM) )
+    {
+        qid = ifx_ppa_drv_get_netif_qid_with_pkt(ppa_buf, tx_ifinfo->vcc, 1);
+        if ( qid >= 0 )
+            p_item->dslwan_qid = qid;
+        else
+            p_item->dslwan_qid = tx_ifinfo->dslwan_qid;
+        p_item->flags |= SESSION_VALID_DSLWAN_QID;
+        if ( (tx_ifinfo->flags & NETIF_EOA) )
+        {
+            SET_DBG_FLAG(p_item, SESSION_DBG_TX_BR2684_EOA);
+        }
+        else if ( (tx_ifinfo->flags & NETIF_IPOA) )
+        {
+            p_item->flags |= SESSION_TX_ITF_IPOA;
+            SET_DBG_FLAG(p_item, SESSION_TX_ITF_IPOA);
+            f_is_ipoa_or_pppoa = 1;
+        }
+        else if ( (tx_ifinfo->flags & NETIF_PPPOATM) )
+        {
+            p_item->flags |= SESSION_TX_ITF_PPPOA;
+            SET_DBG_FLAG(p_item, SESSION_TX_ITF_PPPOA);
+            f_is_ipoa_or_pppoa = 1;
+        }
+    }
+    else
+    {
+        netif = ppa_get_netif(tx_ifinfo->phys_netif_name);
+        
+        if ( g_ppa_dbg_enable & DBG_ENABLE_MASK_PRI_TEST ) //for test qos queue only depends on tos last 4 bits value
+        {
+            ppa_set_pkt_priority( ppa_buf, ppa_get_pkt_ip_tos(ppa_buf) % 8 );            
+        }
+        
+        qid = ifx_ppa_drv_get_netif_qid_with_pkt(ppa_buf, netif, 0);
+        if ( qid >= 0 )
+        {
+            p_item->dslwan_qid = qid;
+            p_item->flags |= SESSION_VALID_DSLWAN_QID;
+        }
+    }
+
+    /*
+     *  collect src IP/Port, dest IP/Port information
+     */
+
+    //  only port change with same IP not supported here, not really useful
+    ip = ppa_get_pkt_src_ip(ppa_buf);
+    if ( ppa_memcmp(&ip, &p_item->src_ip, ppa_get_pkt_ip_len(ppa_buf)) != 0 )
+    {
+        p_item->nat_ip = ip;
+        p_item->flags |= SESSION_VALID_NAT_IP;
+
+        port = ppa_get_pkt_src_port(ppa_buf);
+        if ( port != p_item->src_port )
+        {
+            p_item->nat_port = port;
+            p_item->flags |= SESSION_VALID_NAT_PORT | SESSION_VALID_NAT_SNAT;
+        }
+    }
+    else
+    {
+        ip = ppa_get_pkt_dst_ip(ppa_buf);
+        if ( ppa_memcmp(&ip, &p_item->dst_ip, ppa_get_pkt_ip_len(ppa_buf)) != 0 )
+        {
+            p_item->nat_ip = ip;
+            p_item->flags |= SESSION_VALID_NAT_IP;
+
+            port = ppa_get_pkt_dst_port(ppa_buf);
+            if ( port != p_item->dst_port )
+            {
+                p_item->nat_port = port;
+                p_item->flags |= SESSION_VALID_NAT_PORT;
+            }
+       }
+    }
+
+    /*
+     *  calculate new DSCP value if necessary
+     */
+
+    dscp = ppa_get_pkt_ip_tos(ppa_buf);
+    if ( dscp != p_item->ip_tos )
+    {
+        p_item->new_dscp = dscp >> 2;
+        p_item->flags |= SESSION_VALID_NEW_DSCP;
+    }
+
+    /*
+     *  IPoA/PPPoA does not have MAC address
+     */
+
+    if ( f_is_ipoa_or_pppoa )
+        goto PPA_UPDATE_SESSION_DONE_SHOTCUT;
+
+    /*
+     *  get new dest MAC address for ETH, EoA
+     */
+
+    if ( ppa_get_dst_mac(ppa_buf, p_item->dst_mac) != IFX_SUCCESS )
+    {
+        dbg("session:%x can not get dst mac!", (u32)ppa_get_session(ppa_buf));
+        SET_DBG_FLAG(p_item, SESSION_DBG_GET_DST_MAC_FAIL);
+        ret = IFX_EAGAIN;
+    }
+
+PPA_UPDATE_SESSION_DONE_SHOTCUT:
+    ppa_netif_put(rx_ifinfo);
+    ppa_netif_put(tx_ifinfo);
+    return ret;
+}
+
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_IFX_PPA_AVM_USAGE) ---*/
+
+int32_t ppa_update_session_extra(PPA_SESSION_EXTRA *p_extra, struct session_list_item *p_item, uint32_t flags)
+{
+    if ( (flags & PPA_F_SESSION_NEW_DSCP) )
+    {
+        if ( p_extra->dscp_remark )
+        {
+            p_item->flags |= SESSION_VALID_NEW_DSCP;
+            p_item->new_dscp = p_extra->new_dscp;
+        }
+        else
+            p_item->flags &= ~SESSION_VALID_NEW_DSCP;
+    }
+
+    if ( (flags & PPA_F_SESSION_VLAN) )
+    {
+        if ( p_extra->vlan_insert )
+        {
+            p_item->flags |= SESSION_VALID_VLAN_INS;
+            p_item->new_vci = ((uint32_t)p_extra->vlan_prio << 13) | ((uint32_t)p_extra->vlan_cfi << 12) | p_extra->vlan_id;
+        }
+        else
+        {
+            p_item->flags &= ~SESSION_VALID_VLAN_INS;
+            p_item->new_vci = 0;
+        }
+
+        if ( p_extra->vlan_remove )
+            p_item->flags |= SESSION_VALID_VLAN_RM;
+        else
+            p_item->flags &= ~SESSION_VALID_VLAN_RM;
+    }
+
+    if ( (flags & PPA_F_MTU) )
+    {
+        p_item->flags |= SESSION_VALID_MTU;
+        p_item->mtu = p_extra->mtu;
+    }
+
+    if ( (flags & PPA_F_SESSION_OUT_VLAN) )
+    {
+        if ( p_extra->out_vlan_insert )
+        {
+            p_item->flags |= SESSION_VALID_OUT_VLAN_INS;
+            p_item->out_vlan_tag = p_extra->out_vlan_tag;
+        }
+        else
+        {
+            p_item->flags &= ~SESSION_VALID_OUT_VLAN_INS;
+            p_item->out_vlan_tag = 0;
+        }
+
+        if ( p_extra->out_vlan_remove )
+            p_item->flags |= SESSION_VALID_OUT_VLAN_RM;
+        else
+            p_item->flags &= ~SESSION_VALID_OUT_VLAN_RM;
+    }
+
+    if ( (flags & PPA_F_ACCEL_MODE) ) //only for hook and ioctl, not for ppe fw and HAL 
+    {
+        if( p_extra->accel_enable )
+            p_item->flags &= ~SESSION_CAN_NOT_ACCEL;
+        else
+            p_item->flags |= SESSION_CAN_NOT_ACCEL;
+    }
+
+    return IFX_SUCCESS;
+}
 
 void ppa_remove_session(struct session_list_item *p_item)
 {
@@ -1405,7 +1839,7 @@ void dump_list_item(struct session_list_item *p_item, char *comment)
     else
         printk("dump_list_item\n");
     printk("  next             = %08X\n", (uint32_t)p_item->next);
-    printk("  session          = %d\n", (uint32_t)p_item->session_id);
+    printk("  session          = %08X\n", (uint32_t)p_item->session);
     printk("  ip_proto         = %08X\n", p_item->ip_proto);
     printk("  src_ip           = %s\n",   ppa_get_pkt_ip_string(p_item->src_ip, p_item->flags & SESSION_IS_IPV6, strbuf));
     printk("  src_port         = %d\n",   p_item->src_port);
@@ -1479,7 +1913,9 @@ int32_t ppa_session_iterate_next(uint32_t *ppos, struct session_list_item **pp_i
     }
     else
     {
-        for ( idx = SESSION_LIST_HASH_VALUE((*pp_item)->session_id) + 1; idx < NUM_ENTITY(g_session_list_hash_table); idx++ )
+        for ( idx = SESSION_LIST_HASH_VALUE((*pp_item)->session, (*pp_item)->flags & SESSION_IS_REPLY) + 1;
+              idx < NUM_ENTITY(g_session_list_hash_table);
+              idx++ )
             if ( g_session_list_hash_table[idx] != NULL )
             {
                 ++*ppos;
@@ -1641,12 +2077,9 @@ int32_t ppa_hw_add_session(struct session_list_item *p_item, uint32_t f_test)
         route.new_dscp = p_item->new_dscp;
 
     route.dest_list = 1 << p_item->dest_ifid;
-
-    if (use_avm_dest_port_map && p_item->dest_port_map){
-    		route.dest_list |= ((p_item->dest_port_map & 0x3F) << 2);
-    }
-
-    dbg("merged dest_list = %#x, dest_port_map=%#x", route.dest_list, p_item->dest_port_map);
+    if (p_item->dest_port_map)
+    	route.dest_list |= ((p_item->dest_port_map & 0x3F) << 2);
+    dbg("dest_list = %02X", route.dest_list);
 
     route.f_is_lan = p_item->flags & SESSION_LAN_ENTRY;
     ppa_memcpy(route.new_dst_mac, p_item->dst_mac, PPA_ETH_ALEN);
@@ -1681,23 +2114,12 @@ int32_t ppa_hw_add_session(struct session_list_item *p_item, uint32_t f_test)
 
         route.new_ip.f_ipv6 = 0;
     }
-
-    /*
-     * will be activated after session_hash_table update
-     * otherwise fist WLAN-Packets will be dropped, as session_id is unkown by kernel yet
-     */
-    route.active = 0;
-
-
-    if ( (ret = ifx_ppa_drv_add_routing_entry( &route, 0) ) == IFX_SUCCESS ) {
+     if ( (ret = ifx_ppa_drv_add_routing_entry( &route, 0) ) == IFX_SUCCESS )
+    {
         p_item->routing_entry = route.entry;
         p_item->flags |= SESSION_ADDED_IN_HW;
         dbg("add_routing_entry successful");
         global_session_count++;
-
-        avm_sessionh_table_set( p_item->routing_entry, p_item->session_id, (p_item->flags & SESSION_LAN_ENTRY), 0);
-
-        ifx_ppa_drv_activate_routing_entry( &route, 0);
         return IFX_SUCCESS;
     }
     
@@ -2698,10 +3120,10 @@ int32_t ppa_bridging_hw_add_session(struct bridging_session_list_item *p_item)
     {
         p_item->bridging_entry = br_mac.p_entry;
         p_item->flags |= SESSION_ADDED_IN_HW;
-        dbg("add_brdiging_entry successful");
+        /*--- dbg("add_brdiging_entry successful"); ---*/
         return IFX_SUCCESS;
     }
-    dbg("add_brdiging_entry failed");
+    /*--- dbg("add_brdiging_entry failed"); ---*/
     return IFX_FAILURE;
 }
 
@@ -2759,97 +3181,6 @@ void ppa_remove_sessions_on_netif(PPA_IFNAME *ifname, int f_is_lan)
 }
 
 
-static inline void avm_sessionh_table_remove(unsigned int rout_table_entry, unsigned int is_lan){
-    unsigned int index = rout_table_entry & 0x7FFFFFFF;
-    RW_LOCK_DECLARE;
-
-    if( is_lan ){
-        if (likely(index < avm_sessionh_table_lan_size )){
-            LAN_TABLE_WRITE_LOCK();
-            avm_sessionh_table_lan[index] = INVALID_SESSION;
-            LAN_TABLE_WRITE_UNLOCK();
-        }
-    }
-    else {
-        if (likely(index < avm_sessionh_table_wan_size )){
-            WAN_TABLE_WRITE_LOCK();
-            avm_sessionh_table_wan[index] = INVALID_SESSION;
-            WAN_TABLE_WRITE_UNLOCK();
-        }
-    }
-    return;
-}
-
-static inline void avm_sessionh_table_set(unsigned int rout_table_entry, avm_session_handle sessionh, unsigned int is_lan, unsigned int is_mc ){
-    unsigned int index = rout_table_entry & 0x7FFFFFFF;
-    RW_LOCK_DECLARE;
-
-    if ( is_mc )
-        return;
-
-    if( is_lan ){
-        if (likely(index < avm_sessionh_table_lan_size )){
-
-            LAN_TABLE_WRITE_LOCK();
-            avm_sessionh_table_lan[index] = sessionh;
-            LAN_TABLE_WRITE_UNLOCK();
-
-        } else {
-            printk(KERN_ERR "no space for index %d in lan session table\n", rout_table_entry);
-        }
-    }
-    else {
-        if (likely(index < avm_sessionh_table_wan_size )) {
-
-            WAN_TABLE_WRITE_LOCK();
-            avm_sessionh_table_wan[index] = sessionh;
-            WAN_TABLE_WRITE_UNLOCK();
-
-        } else {
-
-            printk(KERN_ERR "no space for index %d in wan session table\n", rout_table_entry);
-
-        }
-    }
-    return;
-}
-
-avm_session_handle avm_session_handle_fast_lookup( unsigned int rout_table_entry, unsigned int is_lan, unsigned int is_mc ){
-    unsigned int index = rout_table_entry & 0x7FFFFFFF;
-    RW_LOCK_DECLARE;
-
-    avm_session_handle res = INVALID_SESSION;
-    if ( unlikely(is_mc) )
-        goto SLOW_LOOKUP;
-
-
-    if( is_lan ) {
-        if (likely(index < avm_sessionh_table_lan_size )){
-            LAN_TABLE_READ_LOCK();
-            res = avm_sessionh_table_lan[index];
-            LAN_TABLE_READ_UNLOCK();
-#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
-            avm_session_hit_count_lan_table[index] += 1;
-#endif
-        }
-    }
-    else {
-        if (likely(index < avm_sessionh_table_wan_size )){
-
-            WAN_TABLE_READ_LOCK();
-            res = avm_sessionh_table_wan[index];
-            WAN_TABLE_READ_UNLOCK();
-#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
-            avm_session_hit_count_wan_table[index] += 1;
-#endif
-        }
-    }
-SLOW_LOOKUP:
-    if (res == INVALID_SESSION )
-        return avm_session_handle_slow_lookup(rout_table_entry, is_lan, is_mc);
-    else
-        return res;
-}
 
 
 /*
@@ -2860,52 +3191,11 @@ SLOW_LOOKUP:
 
 int32_t ppa_api_session_manager_init(void)
 {
-
-    PPA_MAX_ENTRY_INFO entry;
-
     //  start timer
     ppa_timer_init(&g_hit_stat_timer, ppa_check_hit_stat);
     ppa_timer_add(&g_hit_stat_timer, g_hit_polling_time);
     ppa_timer_init(&g_bridging_hit_stat_timer, ppa_bridging_check_hit_stat);
     ppa_timer_add(&g_bridging_hit_stat_timer, g_bridging_hit_polling_time);
-
-    /* setup avm_pa sessionh lookup_table */
-	printk(KERN_ERR "[%s] avm_pa sessionh_lookup table\n", __FUNCTION__);
-	ifx_ppa_drv_get_max_entries( &entry, 0);
-
-    printk(KERN_ERR "max_lan_entries       %d\n", entry.max_lan_entries       );
-    printk(KERN_ERR "max_wan_entries       %d\n", entry.max_wan_entries       );
-    printk(KERN_ERR "max_mc_entries        %d\n", entry.max_mc_entries        );
-    printk(KERN_ERR "max_bridging_entries  %d\n", entry.max_bridging_entries  );
-    printk(KERN_ERR "max_ipv6_addr_entries %d\n", entry.max_ipv6_addr_entries );
-    printk(KERN_ERR "max_fw_queue          %d\n", entry.max_fw_queue          );
-    printk(KERN_ERR "max_6rd_entries       %d\n", entry.max_6rd_entries       );
-
-    avm_sessionh_table_lan_size = entry.max_lan_entries;
-    avm_sessionh_table_wan_size = entry.max_wan_entries;
-
-    avm_sessionh_table_lan = kmalloc( avm_sessionh_table_lan_size * sizeof(avm_session_handle), GFP_KERNEL );
-    avm_sessionh_table_wan = kmalloc( avm_sessionh_table_wan_size * sizeof(avm_session_handle), GFP_KERNEL );
-
-    if ( !avm_sessionh_table_lan || !avm_sessionh_table_wan ){
-        printk(KERN_ERR "cannot alloc lan/wan-lookup table %d, %d\n", entry.max_lan_entries, entry.max_wan_entries);
-        BUG();
-    }
-    memset( avm_sessionh_table_lan, INVALID_SESSION, avm_sessionh_table_lan_size * sizeof(avm_session_handle) );
-    memset( avm_sessionh_table_wan, INVALID_SESSION, avm_sessionh_table_wan_size * sizeof(avm_session_handle) );
-
-#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
-    avm_session_hit_count_lan_table = kmalloc( avm_sessionh_table_lan_size * sizeof(unsigned int), GFP_KERNEL );
-    avm_session_hit_count_wan_table = kmalloc( avm_sessionh_table_wan_size * sizeof(unsigned int), GFP_KERNEL );
-    if ( !avm_session_hit_count_lan_table || !avm_session_hit_count_lan_table){
-        printk(KERN_ERR "cannot alloc hit_count_table table %d, %d\n", entry.max_lan_entries, entry.max_wan_entries);
-        BUG();
-    }
-    memset( avm_session_hit_count_lan_table, 0, avm_sessionh_table_lan_size * sizeof(unsigned int) );
-    memset( avm_session_hit_count_wan_table, 0, avm_sessionh_table_wan_size * sizeof(unsigned int) );
-#endif
-
-
 
     return IFX_SUCCESS;
 }
@@ -2922,22 +3212,6 @@ void ppa_api_session_manager_exit(void)
     ppa_kmem_cache_shrink(g_session_item_cache);
     ppa_kmem_cache_shrink(g_mc_group_item_cache);
     ppa_kmem_cache_shrink(g_bridging_session_item_cache);
-
-    /* free avm_pa sessionh lookup_table */
-    kfree (avm_sessionh_table_lan);
-    avm_sessionh_table_lan = NULL;
-
-    kfree (avm_sessionh_table_wan);
-    avm_sessionh_table_wan = NULL;
-
-#if defined(CONFIG_DEBUG_AVM_PPA_VDEV)
-    kfree (avm_session_hit_count_lan_table);
-    avm_session_hit_count_lan_table = NULL;
-
-    kfree (avm_session_hit_count_wan_table);
-    avm_session_hit_count_wan_table = NULL;
-#endif
-
 }
 
 int32_t ppa_api_session_manager_create(void)
@@ -3112,6 +3386,7 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
         goto ERR;
     }
 
+    ppa_lock_get(&g_session_list_lock);
     avm_lookup_session(session_id, &p_item);
 
     if(p_item){
@@ -3133,7 +3408,8 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
         ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] session item allocated, %p\n", __FUNCTION__, p_item);
     }
 
-    p_item->session_id = session_id;
+    p_item->session = (PPA_SESSION*)session_id;
+    p_item->avm_pa_sessionh = session_id;
 
     switch ( avm_session->ingress.pkttype & AVM_PA_PKTTYPE_PROTO_MASK ) {
         case IPPROTO_TCP:
@@ -3152,7 +3428,7 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 
     if (!ingress_hw || !egress_hw ) {
 
-    	ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "hw_pointer not valid: ingress_hw=%p, egress_hw=%p \n", ingress_hw, egress_hw);
+    	err("hw_pointer not valid ingress_hw=%p egress_hw=%p", ingress_hw, egress_hw);
     	goto ERR_FREE_PITEM;
     }
 
@@ -3161,48 +3437,12 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 
     p_item->dest_port_map = 0;
 
-
-    // OUTGOING VIRTUAL CHANNEL (e.g. WLAN)
-
-    if ( egress_hw->flags & AVMNET_DEVICE_IFXPPA_VIRT_TX ) {
-    	if ( disable_wlan_egress_sessions ){
-    		ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "wlan egress not enabled, yet\n");
-    		goto ERR_FREE_PITEM;
-    	}
-    	p_item->dest_ifid = egress_hw->virt_tx_dev->hw_dev_id + IFX_VIRT_DEV_OFFSET;
-    	p_item->dest_port_map = 0;
-
-    	if ( enable_wlan_dscp ) {
-    		p_item->new_dscp = enable_wlan_dscp;
-    		p_item->flags |= SESSION_VALID_NEW_DSCP;
-    	}
-    	if ( enable_wlan_qid ) {
-    		p_item->dslwan_qid = enable_wlan_qid;
-    		// p_item->flags |= SESSION_VALID_NEW_DSCP;
-    	}
-
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] xxx -> wlan (dest_ifid =%d) \n", __FUNCTION__ , p_item->dest_ifid);
-    }
-
-
     // OUTGOING ETHERNET
 
     if ( egress_hw->flags & ( AVMNET_DEVICE_IFXPPA_ETH_LAN | AVMNET_DEVICE_IFXPPA_ETH_WAN ) ) {
     	// XXX -> LAN
-    	if ( use_avm_dest_port_map ) {
-    		p_item->dest_ifid = 0;
-    		p_item->dest_port_map = (1 << egress_hw->mac_nr);
-    		p_item->flags  |= SESSION_VALID_AVM_PORTMAP;
-    	} else {
-    		if ( egress_hw->mac_nr < 2 ){
-    			p_item->dest_ifid = egress_hw->mac_nr;
-    			p_item->dest_port_map = 0;
-        		p_item->flags  &= ~SESSION_VALID_AVM_PORTMAP;
-    		} else {
-    			goto ERR_FREE_PITEM;
-    		}
-
-    	}
+		p_item->dest_ifid = 0;
+		p_item->dest_port_map = (1 << egress_hw->mac_nr);
         ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] xxx -> lan/ata (dstmac =%d) \n", __FUNCTION__ , egress_hw->mac_nr);
     }
 
@@ -3211,9 +3451,8 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
     if ( (ingress_hw->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN ) && in_avm_ata_mode()) {
    		// ATA -> XXX
     	p_item->flags |= SESSION_WAN_ENTRY;
-    } else if ( ingress_hw->flags & ( AVMNET_DEVICE_IFXPPA_ETH_LAN | AVMNET_DEVICE_IFXPPA_VIRT_RX )) {
-    	// (LAN | WLAN) -> XXX
-    	//TODO ADD WLAN-ATA-Mode-Handling
+    } else if ( ingress_hw->flags & AVMNET_DEVICE_IFXPPA_ETH_LAN ) {
+    	// LAN -> XXX
     	p_item->flags |= SESSION_LAN_ENTRY;
     }
 
@@ -3223,12 +3462,8 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
     	// (V/A)DSL-WAN -> LAN
 		p_item->flags |= SESSION_WAN_ENTRY;
         p_item->flags |= SESSION_VALID_DSLWAN_QID;
-        if ( ingress_hw->flags & AVMNET_DEVICE_IFXPPA_ATM_WAN ) {
-        	p_item->dslwan_qid = ifx_ppa_drv_get_dslwan_qid_with_vcc( (struct atm_vcc*)ingress_hw->atmvcc );
-        } else {
-        	p_item->dslwan_qid = 3; //TODO das scheint egal zu sein?!
-        }
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] dslwan -> lan: qid = %d \n", __FUNCTION__ , p_item->dslwan_qid);
+        p_item->dslwan_qid = 3; //TODO das scheint egal zu sein?!
+        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] dslwan -> lan \n", __FUNCTION__ );
     }
 
     //  DSL UPSTREAM
@@ -3255,11 +3490,6 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
         goto ERR_FREE_PITEM;
     }
 
-    if (( p_item->flags & SESSION_LAN_ENTRY ) && disable_lan_sessions){
-    	err("disable_lan_sessions is set");
-        goto ERR_FREE_PITEM;
-    }
-
     ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] Try to add session with if: ( %d  -> %d)\n", __FUNCTION__, ingress_hw->mac_nr, egress_hw->mac_nr);
 
     p_item->mtu = avm_session->egress[0].mtu;
@@ -3270,8 +3500,6 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
     for (n=0; n < avm_session->ingress.nmatch; n++) {
         struct avm_pa_match_info *p = &avm_session->ingress.match[n];
         hdrunion_t *hdr = (hdrunion_t *)&avm_session->ingress.hdrcopy[p->offset + avm_session->ingress.hdroff];
-    	int num_supported_ingerss_vlan_tags = (ingress_hw->flags & AVMNET_DEVICE_IFXPPA_ATM_WAN)? MAX_SUPPORTED_VLAN_TAGS : 1;
-
         switch (p->type) {
             case AVM_PA_ETH:
                 memcpy(&p_item->src_mac, &hdr->ethh.h_source, PPA_ETH_ALEN);
@@ -3320,10 +3548,10 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 
             case AVM_PA_VLAN:
                 dbg(" got incoming vlan id %d ", VLAN_ID( &hdr->vlanh ));
-                if ( nr_vlan_in < num_supported_ingerss_vlan_tags ) {
+                if ( nr_vlan_in < MAX_SUPPORTED_VLAN_TAGS ) {
                     incoming_vlan_tci[nr_vlan_in++] = htons(hdr->vlanh.vlan_tci);
                 } else {
-                    err("to many incoming vlan tags (>%d) ", num_supported_ingerss_vlan_tags);
+                    err("to many incoming vlan tags (>%d) ", MAX_SUPPORTED_VLAN_TAGS); 
                     goto ERR_FREE_PITEM;
                 }
                 break;
@@ -3381,17 +3609,15 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
     for (n=0; n < avm_session->egress[0].match.nmatch; n++) {
         struct avm_pa_match_info *p = avm_session->egress[0].match.match+n;
         hdrunion_t *hdr = (hdrunion_t *)&avm_session->egress[0].match.hdrcopy[p->offset + avm_session->egress[0].match.hdroff ];
-    	int num_supported_egerss_vlan_tags = (egress_hw->flags & AVMNET_DEVICE_IFXPPA_ATM_WAN)? MAX_SUPPORTED_VLAN_TAGS : 1;
-
 
         switch (p->type) {
 
             case AVM_PA_VLAN:
                 dbg(" egress vlan id %d ", VLAN_ID( &hdr->vlanh ));
-                if ( nr_vlan_out < num_supported_egerss_vlan_tags ) {
+                if ( nr_vlan_out < MAX_SUPPORTED_VLAN_TAGS ) {
                     outgoing_vlan_tci[nr_vlan_out++] = htons(hdr->vlanh.vlan_tci);
                 } else {
-                    err("to many outgoing vlan tags (>%d) ", num_supported_egerss_vlan_tags);
+                    err("to many outgoing vlan tags (>%d) ", MAX_SUPPORTED_VLAN_TAGS); 
                     goto ERR_FREE_PITEM;
                 }
                 break;
@@ -3490,31 +3716,71 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
     \*--------------------*/
 
     if ( nr_vlan_out || nr_vlan_in ) {
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] NR VLAN (in=%d, out=%d)\n", __FUNCTION__, nr_vlan_in , nr_vlan_out);
-
-        if ( nr_vlan_out > 0 ) {
+        if (nr_vlan_out == 0) {
+            p_item->out_vlan_tag = ( (ETH_P_8021Q << 16) | incoming_vlan_tci[0]);
+            p_item->flags |= SESSION_VALID_OUT_VLAN_RM;
+            if (nr_vlan_in > 1){ 
+                p_item->new_vci = ( (ETH_P_8021Q << 16) | incoming_vlan_tci[1]);
+                p_item->flags |= SESSION_VALID_VLAN_RM;
+            }
+        }
+        else if (nr_vlan_in == 0) {
             p_item->out_vlan_tag = ( (ETH_P_8021Q << 16) | outgoing_vlan_tci[0]);
             p_item->flags |= SESSION_VALID_OUT_VLAN_INS;
+            if (nr_vlan_out > 1){ 
+                p_item->new_vci = ( (ETH_P_8021Q << 16) | outgoing_vlan_tci[1]);
+                p_item->flags |= SESSION_VALID_VLAN_INS;
+            }
         }
+        else if ( nr_vlan_out == nr_vlan_in) {
+            int i;
+            for (i = 0; i < nr_vlan_in; i++) {
+                if ( outgoing_vlan_tci[i] != incoming_vlan_tci[i] ) {
+                    if (nr_vlan_out == 1 ) {
+                        p_item->out_vlan_tag = ( (ETH_P_8021Q << 16) | incoming_vlan_tci[i]);
+                        p_item->flags |= SESSION_VALID_OUT_VLAN_RM;
+                        p_item->new_vci = ( (ETH_P_8021Q << 16) | outgoing_vlan_tci[i]);
+                        p_item->flags |= SESSION_VALID_VLAN_INS;
+                    } else {
+                        err("if one vlan-tag changes(ingress -> egress), ifx supports no double-tagging"); 
+                        goto ERR_FREE_PITEM;
+                    }
+                }
+            }
+        }
+        else if ( nr_vlan_in > nr_vlan_out) {
+            if ( incoming_vlan_tci[0] == outgoing_vlan_tci[0]){
+                p_item->flags |= SESSION_VALID_VLAN_RM;
+                p_item->out_vlan_tag = (ETH_P_8021Q << 16) | incoming_vlan_tci[0];
+                p_item->new_vci = (ETH_P_8021Q << 16) | incoming_vlan_tci[1];
+            }
+            else if ( incoming_vlan_tci[1] == outgoing_vlan_tci[0]) { 
+                p_item->flags |= SESSION_VALID_OUT_VLAN_RM;
+                p_item->out_vlan_tag = (ETH_P_8021Q << 16) | incoming_vlan_tci[0];
+                p_item->new_vci = (ETH_P_8021Q << 16) | incoming_vlan_tci[1];
+            }
+            else {
+                err("if one vlan-tag changes(ingress -> egress), ifx supports no double-tagging"); 
+                goto ERR_FREE_PITEM;
+            }
+        }
+        else if ( nr_vlan_in < nr_vlan_out) {
+            if ( incoming_vlan_tci[0] == outgoing_vlan_tci[0]){
+                p_item->flags |= SESSION_VALID_VLAN_INS;
+                p_item->out_vlan_tag = (ETH_P_8021Q << 16) | outgoing_vlan_tci[0];
+                p_item->new_vci = (ETH_P_8021Q << 16) | outgoing_vlan_tci[1];
+            }
+            else if ( incoming_vlan_tci[0] == outgoing_vlan_tci[1]) {
+                p_item->flags |= SESSION_VALID_OUT_VLAN_INS;
+                p_item->out_vlan_tag = (ETH_P_8021Q << 16) | outgoing_vlan_tci[0];
+                p_item->new_vci = (ETH_P_8021Q << 16) | outgoing_vlan_tci[1];
+            }
+            else {
+                err("if one vlan-tag changes(ingress -> egress), ifx supports no double-tagging"); 
+                goto ERR_FREE_PITEM;
+            }
 
-       	if ( nr_vlan_out > 1 ) {
-            p_item->new_vci = outgoing_vlan_tci[1];
-            p_item->flags |= SESSION_VALID_VLAN_INS;
-       	}
-
-       	if ( nr_vlan_in == 2 ){
-       	    // In ATM this can not happen, because of num_supported_egerss_vlan_tags
-            p_item->flags |= SESSION_VALID_VLAN_RM;
-            p_item->flags |= SESSION_VALID_OUT_VLAN_RM;
-       	}
-
-       	if ( nr_vlan_in == 1 ) {
-       		if (ingress_hw->flags & AVMNET_DEVICE_IFXPPA_ATM_WAN)
-       			p_item->flags |= SESSION_VALID_VLAN_RM;
-       		else
-       			p_item->flags |= SESSION_VALID_OUT_VLAN_RM;
-       	}
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "[%s] flags=%#x (vlan_tag=%#x, new_vci=%#x)\n", __FUNCTION__, p_item->flags, p_item->out_vlan_tag, ((unsigned int)p_item->new_vci & 0xFFFF));
+        }
     }
 
     dump_list_item(p_item, "avm_pa_add_ifx_session (after setting)");
@@ -3529,12 +3795,9 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
         goto ERR_FREE_PITEM;
     }
 
-    avm_session->hw_session = p_item;
+    ppa_lock_release(&g_session_list_lock);
 
-   	ppa_debug(DBG_ENABLE_MASK_VDEV_SESSION, "%lu: add routing_entry=%d (%s)%s\n", jiffies,
-   	        p_item->routing_entry & 0x7FFFFFFF,
-   	        ( p_item->flags & SESSION_LAN_ENTRY )?"LAN":"WAN",
-   	        ( p_item->flags & SESSION_IS_IPV6)?"IPV6":"");
+    avm_session->hw_session = p_item;
     return AVM_PA_TX_SESSION_ADDED; //AVM_PA_SUCCESS;
 
 ERR_FREE_PITEM:
@@ -3546,6 +3809,7 @@ ERR_FREE_PITEM:
 ERR:
 
 	// print_flags( aass );
+	ppa_lock_release(&g_session_list_lock);
     return AVM_PA_TX_ERROR_SESSION; //AVM_PA_FAILURE;
 }
 
@@ -3555,26 +3819,14 @@ ERR:
 int avm_pa_remove_ifx_session ( struct avm_pa_session *avm_session ) {
     
 	struct session_list_item *p_item = avm_session->hw_session;
-	unsigned int store_routing_entry = p_item->routing_entry;
-	unsigned int store_is_lan = p_item->flags & SESSION_LAN_ENTRY;
 
     dump_list_item(p_item, "ifx_ppa_session_delete");
     
     ppa_debug( DBG_ENABLE_MASK_AVM_PPA, "[%s] remove session %p\n", __FUNCTION__, p_item );
-
-    ppa_remove_session_item(p_item);
-
-    ppa_hw_del_session(p_item);
-
-    ifx_ppa_pwm_deactivate_module();
-
-   	ppa_debug(DBG_ENABLE_MASK_VDEV_SESSION, "%lu: remove routing_entry=%d (%s)\n", jiffies, store_routing_entry & 0x7FFFFFFF,
-   	        store_is_lan?"LAN":"WAN");
-    avm_sessionh_table_remove( store_routing_entry, store_is_lan );
-
-    ppa_mem_cache_free(p_item, g_session_item_cache);
+    ppa_remove_session( p_item );
 
     ppa_debug( DBG_ENABLE_MASK_AVM_PPA, "[%s] deaktivate ppa pwm\n", __FUNCTION__ );
+    ifx_ppa_pwm_deactivate_module();
 
 	return IFX_SUCCESS;
 }
@@ -3609,7 +3861,6 @@ static struct avm_hardware_pa_instance ifx_pa = {
 
 void avm_pa_register_ifx_hw_ppa(void){
     avm_pa_multiplexer_register_instance( &ifx_pa );
-    ifx_lookup_routing_entry = avm_session_handle_fast_lookup;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -3617,7 +3868,6 @@ void avm_pa_register_ifx_hw_ppa(void){
 
 void avm_pa_unregister_ifx_hw_ppa(void){
     avm_pa_multiplexer_unregister_instance( &ifx_pa );
-    ifx_lookup_routing_entry = NULL;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -3631,11 +3881,8 @@ EXPORT_SYMBOL(avm_pa_unregister_ifx_hw_ppa);
     
 
 EXPORT_SYMBOL(ppa_bridging_session_start_iteration);
-
-#if defined(CONFIG_AVM_IFX_PA_ADD_SESSION_PROC)
 EXPORT_SYMBOL(proc_write_avm_add_session);
 EXPORT_SYMBOL(proc_write_avm_del_session);
-#endif
 EXPORT_SYMBOL(ppa_bridging_session_iterate_next);
 EXPORT_SYMBOL(ppa_bridging_session_stop_iteration);
 EXPORT_SYMBOL(ppa_session_start_iteration);

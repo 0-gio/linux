@@ -48,7 +48,7 @@
 /* Name of the DCDC device*/
 #define IFX_DCDC_DEV_NAME                "ifx_dcdc"
 #define IFX_DCDC_DEV_NAMSIZ              16
-#define IFX_DCDC_DRV_VERSION             "1.0.3"
+#define IFX_DCDC_DRV_VERSION             "1.0.2"
 #define IFX_SUCCESS                      0
 #define IFX_ERROR                        -1
 /* DCDC Converter Core Voltage Level: Table to Map the Power state to voltage
@@ -63,8 +63,6 @@
 #define   IFX_DCDC_CORE_VOLTAGE_1050              1050
 #define   IFX_DCDC_CORE_VOLTAGE_1175              1175        
 #define   IFX_DCDC_MAX_VOLTAGE_LEVELS             3
-#define   IFX_DIGREF_DEFAULT_VALUE                1000
-#define   IFX_DIGREF_DEFAULT_BITMASK              0x7f
                 
 /*Define Bit mask corrosponding to the core voltage*/
 #define   IFX_DCDC_CORE_VOLTAGE_930_BITMASK       0x0

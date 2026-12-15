@@ -92,7 +92,7 @@ enum _hw_gpio_function {
 #ifdef CONFIG_MACH_AR724x
     FUNCTION2_PIN = 2,
     FUNCTION3_PIN = 3,
-#elif defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#elif defined(CONFIG_MACH_AR934x)
     /*--- mit dem Wasp koennen beliebige Funktionen auf beliebige Pins multiplexed werden ---*/
     FUNCTION_TDM_FS   = 2,
     FUNCTION_TDM_CLK  = 3,
@@ -339,43 +339,6 @@ struct _gpio_func_table gpio_func_tables[] = {
     { 195, gpio_func_hw195, 23 }, /*--- FRITZ!Box 6842 LTE ---*/
 };
 #endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
-
-#if defined(CONFIG_MACH_QCA955x) 
-/*------------------------------------------------------------------------------------------*\
- * FRITZ!Repeater 450
-\*------------------------------------------------------------------------------------------*/
-struct _gpio_function gpio_func_hw200[] = {
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  0:  JTCK         ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  1:  JTDI         ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  2:  JTDO         ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN },  /*--- GPIO  3:  JTMS         ---*/
-    { IGNORE_FUNCTION,        GPIO_INPUT_PIN  },  /*--- GPIO  4:               ---*/
-    { GPIO_OUT_SPI_CS_0,      GPIO_OUTPUT_PIN },  /*--- GPIO  5:  SPI_CS       ---*/
-    { GPIO_OUT_SPI_CLK,       GPIO_OUTPUT_PIN },  /*--- GPIO  6:  SPI_CLK      ---*/
-    { GPIO_OUT_SPI_MOSI,      GPIO_OUTPUT_PIN },  /*--- GPIO  7:  SPI_MOSI     ---*/
-    { GPIO_IN_SPI_MISO,       GPIO_INPUT_PIN  },  /*--- GPIO  8:  SPI_MISO     ---*/
-    { GPIO_IN_UART0_SIN,      GPIO_INPUT_PIN  },  /*--- GPIO  9:  UART_RX      ---*/
-    { GPIO_OUT_UART0_SOUT,    GPIO_OUTPUT_PIN },  /*--- GPIO 10:  UART_TX      ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 11:  ETHER_INT    ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 12:  ETHER_RESET  ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 13:  FSI_LED0     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 14:  FSI_LED1     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 15:  FSI_LED2     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 16:  FSI_LED3     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 17:  FSI_LED4     ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 18:  LED_LAN      ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 19:  LED_STATUS1  ---*/
-    { NO_FUNCTION,            GPIO_OUTPUT_PIN },  /*--- GPIO 20:  LED_STATUS0  ---*/
-    { NO_FUNCTION,            GPIO_INPUT_PIN  },  /*--- GPIO 21:  BUTTON       ---*/
-    { IGNORE_FUNCTION,        GPIO_OUTPUT_PIN }   
-};
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _gpio_func_table gpio_func_tables[] = {
-    { 200, gpio_func_hw200, 23 }, /*--- FRITZ!Repeater 450 ---*/
-};
-#endif /*--- #if defined(CONFIG_MACH_QCA955x) ---*/ 
 
 #endif /*--- #ifdef GPIO_FUNCTION_TABLE ---*/
 

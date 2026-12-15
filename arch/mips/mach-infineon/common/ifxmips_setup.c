@@ -67,7 +67,7 @@ void __init bus_error_init(void)
 
 static inline long get_counter_resolution(void)
 {
-#if defined(CONFIG_DANUBE) || defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
     volatile long res;
     __asm__ __volatile__(
         ".set   push\n"
@@ -98,7 +98,7 @@ void __init plat_time_init(void)
     mips_hpt_frequency *= 25;
 #endif
 
-    /*--- prom_printf("mips_hpt_frequency = %d, counter_resolution = %d\n", mips_hpt_frequency, resolution); ---*/
+    prom_printf("mips_hpt_frequency = %d, counter_resolution = %d\n", mips_hpt_frequency, resolution);
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
     //  timer interrupt is wired to IP7
@@ -136,6 +136,10 @@ void __init plat_mem_setup(void)
     board_time_init = plat_time_init;
 #endif
 
+#ifdef CONFIG_KGDB
+    kgdb_serial_init();
+    prom_printf("\n===>Please connect GDB to console tty0\n");
+#endif
 }
 
 static int __init power_managment_setup(void) {

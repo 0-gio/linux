@@ -195,29 +195,28 @@ typedef struct
 
 typedef struct
 {
-	/* Packet length */
-	IFX_uint16_t	pkg_lng;
-	/* Packet length range, in number of bytes */
-	IFX_uint16_t	pkg_lng_rng;
+   /* Packet length */
+   IFX_uint16_t              pkg_lng;
+   /* Packet length range, in number of bytes */
+   IFX_uint16_t              pkg_lng_rng;
 }IFX_PCE_PKG_LNG_TBL_t;
 
 typedef struct
 {
-	/* MAC Address */
-	IFX_uint8_t	mac[6];
-	/* MAC Address Mask */
-	IFX_uint16_t	mac_mask;
-} IFX_PCE_DASA_MAC_TBL_t;
+   /* MAC Address */
+   IFX_uint8_t               mac[6];
+   /* MAC Address Mask */
+   IFX_uint16_t              mac_mask;
+}IFX_PCE_DASA_MAC_TBL_t;
 
 typedef struct
 {
-	/* Application data */
-	IFX_uint16_t	appl_data;
-	/* Mode = mask: Application data mask/ Mode = range: Application data range */
-	IFX_uint16_t	mask_range;
-	/* Type Flag:  0 --> Mask/ 11-->Range */
-	IFX_uint8_t		mask_range_type;
-} IFX_PCE_APPL_TBL_t;
+   /* Application data */
+   IFX_uint16_t              appl_data;
+   /* Mode = mask: Application data mask
+      Mode = range: Application data range */
+   IFX_uint16_t              mask_range;
+}IFX_PCE_APPL_TBL_t;
 
 typedef struct
 {
@@ -237,152 +236,173 @@ typedef struct
 
 typedef struct
 {
-	union {
-		/* Ethertype */
-		IFX_uint16_t	ethertype;
-		struct {
-			/* Protocol */
-			IFX_uint16_t	protocol:8;
-			/* Protocol Flags */
-			IFX_uint16_t	protocol_flags:8;
-		} prot;
-	} key;
-	union {
-		/* Ethertype Mask */
-		IFX_uint16_t	ethertype_mask;
-		struct {
-			/* reserved */
-			IFX_uint16_t	res:12;
-			/* Protocol Mask */
-			IFX_uint16_t	protocol_mask:2;
-			/* Protocol Flag Mask */
-			IFX_uint16_t	protocol_flag_mask:2;
-		} prot;
-	} mask;
+   union {
+      /* Ethertype */
+      IFX_uint16_t              ethertype;
+      struct {
+         /* Protocol */
+         IFX_uint16_t              protocol:8;
+         /* Protocol Flags */
+         IFX_uint16_t              protocol_flags:8;
+      }prot;
+   }key;
+   union {
+      /* Ethertype Mask */
+      IFX_uint16_t              ethertype_mask;
+      struct {
+         /* reserved */
+         IFX_uint16_t              res:12;
+         /* Protocol Mask */
+         IFX_uint16_t              protocol_mask:2;
+         /* Protocol Flag Mask */
+         IFX_uint16_t              protocol_flag_mask:2;
+      }prot;
+   }mask;
 }IFX_PCE_PTCL_TBL_t;
 
 typedef struct
 {
-	/* PPPoE session ID */
-	IFX_uint16_t	sess_id;
+   /* PPPoE session ID */
+   IFX_uint16_t              sess_id;
 }IFX_PCE_PPPOE_TBL_t;
 
 typedef struct
 {
-	/* DSCP value */
-	IFX_uint16_t	dscp:7;
-	/* PCP value */
-	IFX_uint16_t	pcp:4;
-	/* Packet length */
-	IFX_uint16_t	pkt_lng_idx:5;
-	/* Destination MAC address */
-	IFX_uint16_t	dst_mac_addr_idx:8;
-	/* Source MAC address */
-	IFX_uint16_t	src_mac_addr_idx:8;
-	/* Destination Application field */
-	IFX_uint16_t	dst_appl_fld_idx:8;
-	/* Source Application field */
-	IFX_uint16_t	src_appl_fld_idx:8;
-	/* DIP MSB */
-	IFX_uint16_t	dip_msb_idx:8;
-	/* DIP LSB */
-	IFX_uint16_t	dip_lsb_idx:8;
-	/* SIP MSB */
-	IFX_uint16_t	sip_msb_idx:8;
-	/* SIP LSB */
-	IFX_uint16_t	sip_lsb_idx:8;
-	/* IP protocol */
-	IFX_uint16_t	ip_prot_idx:8;
-	/* Ethertype */
-	IFX_uint16_t	ethertype_idx:8;
-	/* PPPoE */
-	IFX_uint16_t	pppoe_idx:5;
-	/* VLAN */
-	IFX_uint16_t	vlan_idx:7;
-	/* Port ID */
-	IFX_uint16_t	port_id:8;
+   /* VLAN ID */
+   IFX_uint16_t              vid;
+   /* reserved */
+   IFX_uint16_t              res:9;
+   /* Replacement Flag */
+   IFX_uint16_t              repl_flg:1;
+   /* FID */
+   IFX_uint16_t              fid:6;
+}IFX_PCE_VLAN_ACT_TBL_t;
+
+typedef struct
+{
+   /* DSCP value */
+   IFX_uint16_t                             dscp:7;
+   /* PCP value */
+   IFX_uint16_t                             pcp:4;
+   /* Packet length */
+   IFX_uint16_t                             pkt_lng_idx:5;
+   /* Destination MAC address */
+   IFX_uint16_t                             dst_mac_addr_idx:8;
+   /* Source MAC address */
+   IFX_uint16_t                             src_mac_addr_idx:8;
+   /* Destination Application field */
+   IFX_uint16_t                             dst_appl_fld_idx:8;
+   /* Source Application field */
+   IFX_uint16_t                             src_appl_fld_idx:8;
+   /* DIP MSB */
+   IFX_uint16_t                             dip_msb_idx:8;
+   /* DIP LSB */
+   IFX_uint16_t                             dip_lsb_idx:8;
+   /* SIP MSB */
+   IFX_uint16_t                             sip_msb_idx:8;
+   /* SIP LSB */
+   IFX_uint16_t                             sip_lsb_idx:8;
+   /* IP protocol */
+   IFX_uint16_t                             ip_prot_idx:8;
+   /* Ethertype */
+   IFX_uint16_t                             ethertype_idx:8;
+   /* PPPoE */
+   IFX_uint16_t                             pppoe_idx:5;
+   /* VLAN */
+   IFX_uint16_t                             vlan_idx:7;
+   /* Port ID */
+   IFX_uint16_t                             port_id:8;
 }IFX_PCE_TBL_t;
 
 typedef struct
 {
-	/* table reference counter */
-	IFX_uint16_t				pkg_lng_tbl_cnt[IFX_PCE_PKG_LNG_TBL_SIZE];
-	IFX_uint16_t				dasa_mac_tbl_cnt[IFX_PCE_DASA_MAC_TBL_SIZE];
-	IFX_uint16_t				appl_tbl_cnt[IFX_PCE_APPL_TBL_SIZE];
-	IFX_uint16_t				ip_dasa_msb_tbl_cnt[IFX_PCE_IP_DASA_MSB_TBL_SIZE];
-	IFX_uint16_t				ip_dasa_lsb_tbl_cnt[IFX_PCE_IP_DASA_LSB_TBL_SIZE];
-	IFX_uint16_t				ptcl_tbl_cnt[IFX_PCE_PTCL_TBL_SIZE];
-	IFX_uint16_t				pppoe_tbl_cnt[IFX_PCE_PPPOE_TBL_SIZE];
-	IFX_uint16_t				vlan_act_tbl_cnt[IFX_PCE_VLAN_ACT_TBL_SIZE];
-	/* cached tables */
-	IFX_PCE_PKG_LNG_TBL_t		pkg_lng_tbl[IFX_PCE_PKG_LNG_TBL_SIZE];
-	IFX_PCE_DASA_MAC_TBL_t		dasa_mac_tbl[IFX_PCE_DASA_MAC_TBL_SIZE];
-	IFX_PCE_APPL_TBL_t			appl_tbl[IFX_PCE_APPL_TBL_SIZE];
-	IFX_PCE_IP_DASA_MSB_TBL_t	ip_dasa_msb_tbl[IFX_PCE_IP_DASA_MSB_TBL_SIZE];
-	IFX_PCE_IP_DASA_LSB_TBL_t	ip_dasa_lsb_tbl[IFX_PCE_IP_DASA_LSB_TBL_SIZE];
-	IFX_PCE_PTCL_TBL_t			ptcl_tbl[IFX_PCE_PTCL_TBL_SIZE];
-	IFX_PCE_PPPOE_TBL_t			pppoe_tbl[IFX_PCE_PPPOE_TBL_SIZE];
+   /* table reference counter */
+   IFX_uint16_t               pkg_lng_tbl_cnt[IFX_PCE_PKG_LNG_TBL_SIZE];
+   IFX_uint16_t               dasa_mac_tbl_cnt[IFX_PCE_DASA_MAC_TBL_SIZE];
+   IFX_uint16_t               appl_tbl_cnt[IFX_PCE_APPL_TBL_SIZE];
+   IFX_uint16_t               ip_dasa_msb_tbl_cnt[IFX_PCE_IP_DASA_MSB_TBL_SIZE];
+   IFX_uint16_t               ip_dasa_lsb_tbl_cnt[IFX_PCE_IP_DASA_LSB_TBL_SIZE];
+   IFX_uint16_t               ptcl_tbl_cnt[IFX_PCE_PTCL_TBL_SIZE];
+   IFX_uint16_t               pppoe_tbl_cnt[IFX_PCE_PPPOE_TBL_SIZE];
+   IFX_uint16_t               vlan_act_tbl_cnt[IFX_PCE_VLAN_ACT_TBL_SIZE];
+
+   /* cached tables */
+   IFX_PCE_PKG_LNG_TBL_t     pkg_lng_tbl[IFX_PCE_PKG_LNG_TBL_SIZE];
+   IFX_PCE_DASA_MAC_TBL_t    dasa_mac_tbl[IFX_PCE_DASA_MAC_TBL_SIZE];
+   IFX_PCE_APPL_TBL_t        appl_tbl[IFX_PCE_APPL_TBL_SIZE];
+   IFX_PCE_IP_DASA_MSB_TBL_t      ip_dasa_msb_tbl[IFX_PCE_IP_DASA_MSB_TBL_SIZE];
+   IFX_PCE_IP_DASA_LSB_TBL_t      ip_dasa_lsb_tbl[IFX_PCE_IP_DASA_LSB_TBL_SIZE];
+   IFX_PCE_PTCL_TBL_t        ptcl_tbl[IFX_PCE_PTCL_TBL_SIZE];
+   IFX_PCE_PPPOE_TBL_t       pppoe_tbl[IFX_PCE_PPPOE_TBL_SIZE];
+   IFX_PCE_VLAN_ACT_TBL_t    vlan_act_tbl[IFX_PCE_VLAN_ACT_TBL_SIZE];
+
 }IFX_PCE_HANDLE_t;
 
 typedef struct
 {
-	/* Parameter for the sub-tables */
-	IFX_PCE_HANDLE_t		pce_sub_tbl;
-	IFX_PCE_TBL_t			pce_tbl[IFX_PCE_TBL_SIZE];
-	IFX_FLOW_PCE_action_t	pce_act[IFX_PCE_TBL_SIZE]; 
-	/* set if the entry is used */
-	IFX_uint8_t				pce_tbl_used[IFX_PCE_TBL_SIZE];
-} IFX_PCE_t;
+   /* Parameter for the sub-tables */
+   IFX_PCE_HANDLE_t                         pce_sub_tbl;
+
+   IFX_PCE_TBL_t                            pce_tbl[IFX_PCE_TBL_SIZE]; 
+   IFX_FLOW_PCE_action_t                    pce_act[IFX_PCE_TBL_SIZE]; 
+
+   /* set if the entry is used */
+   IFX_uint8_t                              pce_tbl_used[IFX_PCE_TBL_SIZE];
+}IFX_PCE_t;
 
 /* Function Declaration */
 IFX_int32_t ifx_pce_table_init(IFX_PCE_t *pPCEHandle);
+
 IFX_int32_t ifx_pce_tm_pkg_lng_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_PKG_LNG_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_pkg_lng_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_pkg_lng_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_pkg_lng_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_PKG_LNG_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_dasa_mac_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_DASA_MAC_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_dasa_mac_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_dasa_mac_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_dasa_mac_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_DASA_MAC_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_appl_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_APPL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_appl_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_appl_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_appl_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_APPL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_MSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_IP_DASA_MSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_LSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
-IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle,IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_IP_DASA_LSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ip_dasa_lsb_tbl_index_search(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_LSB_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ptcl_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_PTCL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_ptcl_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_ptcl_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_ptcl_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_PTCL_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_pppoe_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_PPPOE_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_pppoe_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_pppoe_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_tm_pppoe_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_PPPOE_TBL_t *pPar);
+IFX_int32_t ifx_pce_tm_vlan_act_tbl_write(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_VLAN_ACT_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_vlan_act_tbl_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+//IFX_int32_t ifx_pce_tm_vlan_act_tbl_idx_delete(IFX_PCE_HANDLE_t *pTmHandle, IFX_uint32_t index);
+IFX_int32_t ifx_pce_tm_vlan_act_tbl_read(IFX_PCE_HANDLE_t *pTmHandle, IFX_int32_t index, IFX_PCE_VLAN_ACT_TBL_t *pPar);
 IFX_int32_t ifx_pce_tm_print_tables(IFX_PCE_HANDLE_t *pTmHandle);
-IFX_int32_t get_ifx_pce_tm_vlan_act_tbl_index(IFX_PCE_HANDLE_t *pTmHandle,IFX_uint8_t index);
+
 IFX_int32_t ifx_pce_pattern_delete(IFX_PCE_t *pHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_action_delete(IFX_PCE_t *pHandle, IFX_uint32_t index);
 IFX_int32_t ifx_pce_rule_read(IFX_PCE_t *pHandle, IFX_FLOW_PCE_rule_t *pPar);
 IFX_int32_t ifx_pce_rule_write(IFX_PCE_t *pHandle, IFX_FLOW_PCE_rule_t *pPar);
+
 IFX_return_t ifx_ethsw_xwayflow_pce_table_write(IFX_void_t *pDevCtx, IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t *pData);
 IFX_return_t ifx_ethsw_xwayflow_pce_table_read(IFX_void_t *pDevCtx, IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t *pData);
 IFX_return_t ifx_ethsw_xwayflow_pce_table_cam_write(IFX_void_t *pDevCtx, IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t *pData);
 
-IFX_int32_t find_software_tbl_entry(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_LSB_TBL_t *pPar);
-IFX_int32_t find_software_msb_tbl_entry(IFX_PCE_HANDLE_t *pTmHandle, IFX_PCE_IP_DASA_MSB_TBL_t *pPar);
 extern IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value);
 extern IFX_return_t ifx_ethsw_ll_DirectAccessWrite(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t value);
 
 /* Micro Code Load */
-//IFX_return_t IFX_VR9_Switch_PCE_Micro_Code_Int(IFX_void_t);
-IFX_return_t IFX_VR9_Switch_PCE_Micro_Code_Int(IFX_void_t *pDevCtx);
+IFX_return_t IFX_VR9_Switch_PCE_Micro_Code_Int(IFX_void_t);
 
 /* Debug Funtion */
-IFX_int32_t ifx_pce_print_tables(IFX_PCE_t *pHandle);
-
-IFX_int32_t ifx_pce_tm_print_tables(IFX_PCE_HANDLE_t *pTmHandle);
 IFX_int32_t ifx_pce_print_tables(IFX_PCE_t *pHandle);
 #endif /* _IFX_ETHSW_PCE_H_ */

@@ -45,8 +45,8 @@
  */
 
 #define IFX_GPIO_VER_MAJOR              1
-#define IFX_GPIO_VER_MID                3
-#define IFX_GPIO_VER_MINOR              2
+#define IFX_GPIO_VER_MID                2
+#define IFX_GPIO_VER_MINOR              14
 
 /*
  * ####################################
@@ -61,7 +61,6 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
-#include <linux/ctype.h>
 #include <linux/errno.h>
 #include <linux/proc_fs.h>
 #include <linux/init.h>
@@ -166,8 +165,6 @@ static int proc_read_setup(char *buf, char **start, off_t offset, int count, int
 static int proc_read_module(char *buf, char **start, off_t offset, int count, int *eof, void *data);
 static int proc_write_module(struct file *file, const char *buf, unsigned long count, void *data);
 static int proc_read_board(char *buf, char **start, off_t offset, int count, int *eof, void *data);
-static int proc_read_slewrate(char *buf, char **start, off_t offset, int count, int *eof, void *data);
-static int proc_write_slewrate(struct file *file, const char *buf, unsigned long count, void *data);
 
 /*
  *  Proc File help functions
@@ -213,7 +210,6 @@ static struct file_operations g_gpio_fops = {
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
 
 static struct proc_dir_entry* g_gpio_dir = NULL;
-static struct proc_dir_entry* g_gpio_slewrate_dir = NULL;
 
 
 
@@ -403,7 +399,6 @@ static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int c
 static inline void proc_file_create(void)
 {
     struct proc_dir_entry *res;
-    int i;
 
     g_gpio_dir = proc_mkdir("driver/ifx_gpio", NULL);
 
@@ -440,38 +435,10 @@ static inline void proc_file_create(void)
                             g_gpio_dir,
                             proc_read_board,
                             NULL);
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-    if ( NUM_ENTITY(g_gpio_slewrate) ) {
-        g_gpio_slewrate_dir = proc_mkdir("slewrate", g_gpio_dir);
-        if ( g_gpio_slewrate_dir != NULL ) {
-            for ( i = 0; i < NUM_ENTITY(g_gpio_slewrate); i++ ) {
-                res = create_proc_entry(g_gpio_slewrate[i].name,
-                                        0,
-                                        g_gpio_slewrate_dir);
-                if ( res != NULL ) {
-                    res->read_proc  = proc_read_slewrate;
-                    res->write_proc = proc_write_slewrate;
-                    res->data       = &g_gpio_slewrate[i];
-                }
-            }
-        }
-    }
-#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
 }
 
 static inline void proc_file_delete(void)
 {
-    int i;
-
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-    if ( NUM_ENTITY(g_gpio_slewrate) && g_gpio_slewrate_dir != NULL ) {
-        for ( i = 0; i < NUM_ENTITY(g_gpio_slewrate); i++ )
-            remove_proc_entry(g_gpio_slewrate[i].name, g_gpio_slewrate_dir);
-
-        remove_proc_entry("slewrate", g_gpio_dir);
-    }
-#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
-
     remove_proc_entry("board", g_gpio_dir);
 
     remove_proc_entry("module", g_gpio_dir);
@@ -700,8 +667,8 @@ static int proc_read_module(char *buf, char **start, off_t offset, int count, in
     len += sprintf(buf + len,       "\nIFX GPIO Pin Usage\n");
 
     /* The first part */
-    len += sprintf(buf + len,       "    0           1           2           3           4           5           6           7\n");
-    len += sprintf(buf + len,       "----------------------------------------------------------------------------------------------------\n");
+    len += sprintf(buf + len,       "    0         1         2         3         4         5         6         7\n");
+    len += sprintf(buf + len,       "-------------------------------------------------------------------------------\n");
     for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
         len += sprintf(buf + len,   "P%d  ", i);
         for ( j = 0; j < 8; j++ ) {
@@ -711,17 +678,17 @@ static int proc_read_module(char *buf, char **start, off_t offset, int count, in
             }
             else
                 p = "N/A";
-            len += sprintf(buf + len, "%-12s", p);
+            len += sprintf(buf + len, "%-10s", p);
         }
         len += sprintf(buf + len, "\n");
     }
     len += sprintf(buf + len,       "\n");
-    len += sprintf(buf + len,       "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
+    len += sprintf(buf + len,       "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
     len += sprintf(buf + len,       "\n");
 
     /* The second part */
-    len += sprintf(buf + len,       "    8           9           10          11          12          13          14          15\n");
-    len += sprintf(buf + len,       "----------------------------------------------------------------------------------------------------\n");
+    len += sprintf(buf + len,       "    8         9         10        11        12        13        14        15\n");
+    len += sprintf(buf + len,       "-------------------------------------------------------------------------------\n");
     for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
         len += sprintf(buf + len,   "P%d  ", i);
         for ( j = 8; j < 16; j++ ) {
@@ -731,7 +698,7 @@ static int proc_read_module(char *buf, char **start, off_t offset, int count, in
             }
             else
                 p = "N/A";
-            len += sprintf(buf + len, "%-12s", p);
+            len += sprintf(buf + len, "%-10s", p);
         }
         len += sprintf(buf + len, "\n");
     }
@@ -867,59 +834,6 @@ PROC_READ_BOARD_OVERRUN_END:
 
     vfree(str);
     return len - llen - offset;
-}
-
-static int proc_read_slewrate(char *buf, char **start, off_t offset, int count, int *eof, void *data)
-{
-    //  2nd way of return data
-
-    int len = 0;
-    ifx_gpio_slewrate_pin_t *pin = (ifx_gpio_slewrate_pin_t *)data;
-    unsigned int num = (1 << pin->bit_num) - 1;
-
-    *start = (char *)1;
-    if ( offset <= num )
-        len = sprintf(buf, ((*(pin->reg) >> pin->bit_base) & num) == offset ? "[%s] : %s\n" : " %s  : %s\n", pin->values[offset].name, pin->values[offset].desc);
-    else
-        *eof = 1;
-
-    return len;
-}
-
-static int proc_write_slewrate(struct file *file, const char *buf, unsigned long count, void *data)
-{
-    char local_buf[2048];
-    int len;
-    char *p1, *p2;
-    int colon = 1;
-
-    ifx_gpio_slewrate_pin_t *pin = (ifx_gpio_slewrate_pin_t *)data;
-    unsigned int num = (1 << pin->bit_num) - 1;
-    unsigned int i;
-
-    len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count;
-    len = len - copy_from_user(local_buf, buf, len);
-    local_buf[len] = 0;
-
-    p1 = local_buf;
-    while ( get_token(&p1, &p2, &len, &colon) )
-    {
-        if ( isdigit(*p1) )
-            i = simple_strtoul(p1, NULL, 0);
-        else
-            for ( i = 0; i <= num && stricmp(p1, pin->values[i].name) != 0; i++ );
-
-        if ( i <= num ) {
-            dbg("IFX_REG_W32_MASK(0x%08x, 0x%08x, 0x%08x);", num << pin->bit_base, i << pin->bit_base, (unsigned int)pin->reg);
-            IFX_REG_W32_MASK(num << pin->bit_base, i << pin->bit_base, pin->reg);
-            return count;
-        }
-
-        p1 = p2;
-        colon = 1;
-    }
-
-    return count;
 }
 
 static inline int stricmp(const char *p1, const char *p2)
@@ -1666,6 +1580,7 @@ module_init(ifx_gpio_init);
 module_exit(ifx_gpio_exit);
 
 MODULE_LICENSE ("GPL");
-MODULE_AUTHOR ("Bing-Tao.Xu@lantiq.com");
-MODULE_SUPPORTED_DEVICE ("Lantiq CPE Reference Board");
-MODULE_DESCRIPTION ("Lantiq technologies GPIO device driver");
+MODULE_AUTHOR ("Bing-Tao.Xu@infineon.com");
+MODULE_SUPPORTED_DEVICE ("Infineon IFX CPE Reference Board");
+MODULE_DESCRIPTION ("Infineon technologies GPIO device driver");
+

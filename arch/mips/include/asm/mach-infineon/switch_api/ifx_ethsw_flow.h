@@ -65,9 +65,9 @@
 typedef struct
 {
    /** Register Address Offset for read or write access. */
-   IFX_uint16_t                                    nRegAddr;
+   IFX_uint16_t                                   nRegAddr;
    /** Value to write to or read from 'nRegAddr'. */
-   IFX_uint16_t                                    nData;
+   IFX_uint16_t                                   nData;
 }IFX_FLOW_register_t;
 
 /*@}*/ /* FLOW_IOCTL_DEBUG */
@@ -81,17 +81,17 @@ typedef enum
 {
    /** Wake-on-LAN Interrupt.
        The parameter 'nPortId' specifies the relative MAC port. */
-   IFX_FLOW_IRQ_WOL                                = 0,
+   IFX_FLOW_IRQ_WOL                               = 0,
    /** Port Limit Alert Interrupt. This interrupt is asserted when the number
        of learned MAC addresses exceeds the configured limit for
        the ingress port.
        The parameter 'nPortId' specifies the relative MAC port. */
-   IFX_FLOW_IRQ_LIMIT_ALERT                        = 1,
+   IFX_FLOW_IRQ_LIMIT_ALERT                       = 1,
    /** Port Lock Alert Interrupt.
        This interrupt is asserted when a source MAC address is learned on a
        locked port and is received on another port.
        The parameter 'nPortId' specifies the relative MAC port. */
-   IFX_FLOW_IRQ_LOCK_ALERT                         = 2
+   IFX_FLOW_IRQ_LOCK_ALERT                        = 2
 }IFX_FLOW_irqSrc_t;
 
 /** Interrupt bits. Depending on the hardware device type, not all interrupts might be available.
@@ -104,9 +104,9 @@ typedef struct
        available. This port parameter is needed for some interrupts
        that are specified by 'nIrqSrc'. For all other interrupts, this
        parameter is "don't care". */
-   IFX_uint32_t                                    nPortId;
+   IFX_uint32_t                                   nPortId;
    /** Interrupt source. */
-   IFX_FLOW_irqSrc_t                               eIrqSrc;
+   IFX_FLOW_irqSrc_t                              eIrqSrc;
 }IFX_FLOW_irq_t;
 
 /*@}*/ /* FLOW_IOCTL_IRQ */
@@ -119,11 +119,11 @@ typedef struct
 typedef enum
 {
    /** Rule Pattern for IP selection disabled. */
-   IFX_FLOW_PCE_IP_DISABLED                        = 0,
+   IFX_FLOW_PCE_IP_DISABLED                       = 0,
    /** Rule Pattern for IPv4. */
-   IFX_FLOW_PCE_IP_V4                              = 1,
+   IFX_FLOW_PCE_IP_V4                             = 1,
    /** Rule Pattern for IPv6. */
-   IFX_FLOW_PCE_IP_V6                              = 2
+   IFX_FLOW_PCE_IP_V6                             = 2
 }IFX_FLOW_PCE_IP_t;
 
 /** Packet Classification Engine Pattern Configuration.
@@ -131,146 +131,112 @@ typedef enum
 typedef struct
 {
    /** Index */
-   IFX_int32_t                                     nIndex;
+   IFX_uint32_t                                   nIndex;
 
    /** Index is used (enabled) or set to unused (disabled) */
-   IFX_boolean_t                                   bEnable;
+   IFX_boolean_t                                  bEnable;
 
    /** Port ID used */
-   IFX_boolean_t                                   bPortIdEnable;
+   IFX_boolean_t                                  bPortIdEnable;
    /** Port ID */
-   IFX_uint8_t                                     nPortId;
+   IFX_uint8_t                                    nPortId;
 
    /** DSCP value used */
-   IFX_boolean_t                                   bDSCP_Enable;
+   IFX_boolean_t                                  bDSCP_Enable;
    /** DSCP value */
-   IFX_uint8_t                                     nDSCP;
+   IFX_uint8_t                                    nDSCP;
 
    /** PCP value used */
-   IFX_boolean_t                                   bPCP_Enable;
+   IFX_boolean_t                                  bPCP_Enable;
    /** PCP value */
-   IFX_uint8_t                                     nPCP;
+   IFX_uint8_t                                    nPCP;
 
    /** Packet length used */
-   IFX_boolean_t                                   bPktLngEnable;
+   IFX_boolean_t                                  bPktLngEnable;
    /** Packet length */
-   IFX_uint16_t                                    nPktLng;
+   IFX_uint16_t                                   nPktLng;
    /** Packet length Range */
-   IFX_uint16_t                                    nPktLngRange;
+   IFX_uint16_t                                   nPktLngRange;
 
    /** Destination MAC address used */
-   IFX_boolean_t                                   bMAC_DstEnable;
+   IFX_boolean_t                                  bMAC_DstEnable;
    /** Destination MAC address */
-   IFX_uint8_t                                     nMAC_Dst[6];
-   /** Destination MAC address mask.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint16_t                                    nMAC_DstMask;
+   IFX_uint8_t                                    nMAC_Dst[6];
+   /** Destination MAC address mask */
+   IFX_uint16_t                                   nMAC_DstMask;
 
    /** Source MAC address used */
-   IFX_boolean_t                                   bMAC_SrcEnable;
+   IFX_boolean_t                                  bMAC_SrcEnable;
    /** Source MAC address */
-   IFX_uint8_t                                     nMAC_Src[6];
-   /** Source MAC address mask.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint16_t                                    nMAC_SrcMask;
+   IFX_uint8_t                                    nMAC_Src[6];
+   /** Source MAC address mask */
+   IFX_uint16_t                                   nMAC_SrcMask;
 
    /** MSB Application field used */
-   IFX_boolean_t                                   bAppDataMSB_Enable;
-   /** MSB Application field.
-       The first 2 bytes of the packet content following the IP header
-       for TCP/UDP packets (source port field), or the first 2 bytes of packet content
-       following the Ethertype for non-IP packets. Any part of this
-       content can be masked-out by a programmable bit
-       mask 'nAppMaskRangeMSB'. */
-   IFX_uint16_t                                    nAppDataMSB;
+   IFX_boolean_t                                  bAppDataMSB_Enable;
+   /** MSB Application field */
+   IFX_uint16_t                                   nAppDataMSB;
    /** MSB Application mask/range selection.
        If set to IFX_TRUE, the field 'nAppMaskRangeMSB' is used as a
        range parameter, otherwise it is used as a nibble mask field. */
-   IFX_boolean_t                                   bAppMaskRangeMSB_Select;
+   IFX_boolean_t                                  bAppMaskRangeMSB_Select;
    /** MSB Application mask/range. When used as a range parameter,
-       1 bit represents 1 nibble mask of the 'nAppDataMSB' field.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint16_t                                    nAppMaskRangeMSB;
+       1 bit represents 1 nibble mask of the 'nAppDataMSB' field. */
+   IFX_uint16_t                                   nAppMaskRangeMSB;
 
    /** LSB Application used */
-   IFX_boolean_t                                   bAppDataLSB_Enable;
-   /** LSB Application field.
-       The following 2 bytes of the packet behind the 'nAppDataMSB' field.
-       This is the destination port field for TCP/UDP packets,
-       or byte 3 and byte 4 of the packet content following the Ethertype
-       for non-IP packets. Any part of this content can be masked-out
-       by a programmable bit mask 'nAppMaskRangeLSB'. */
-   IFX_uint16_t                                    nAppDataLSB;
+   IFX_boolean_t                                  bAppDataLSB_Enable;
+   /** LSB Application field. */
+   IFX_uint16_t                                   nAppDataLSB;
    /** LSB Application mask/range selection.
        If set to IFX_TRUE, the field 'nAppMaskRangeLSB' is used as
        a range parameter, otherwise it is used as a nibble mask field. */
-   IFX_boolean_t                                   bAppMaskRangeLSB_Select;
+   IFX_boolean_t                                  bAppMaskRangeLSB_Select;
    /** LSB Application mask/range. When used as a range parameter,
-       1 bit represents 1 nibble mask of the 'nAppDataLSB' field.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint16_t                                    nAppMaskRangeLSB;
+       1 bit represents 1 nibble mask of the 'nAppDataLSB' field. */
+   IFX_uint16_t                                   nAppMaskRangeLSB;
 
    /** DIP Selection. */
-   IFX_FLOW_PCE_IP_t                               eDstIP_Select;
+   IFX_FLOW_PCE_IP_t                              eDstIP_Select;
    /** DIP */
-   IFX_ETHSW_IP_t                                  nDstIP;
+   IFX_ETHSW_IP_t                                 nDstIP;
    /** DIP Nibble Mask.
-       1 bit represents 1 nibble mask of the 'nDstIP' field.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint32_t                                    nDstIP_Mask;
+       1 bit represents 1 nibble mask of the 'nDstIP' field. */
+   IFX_uint32_t                                   nDstIP_MsbMask;
 
    /** SIP Selection. */
-   IFX_FLOW_PCE_IP_t                               eSrcIP_Select;
+   IFX_FLOW_PCE_IP_t                              eSrcIP_Select;
    /** SIP */
-   IFX_ETHSW_IP_t                                  nSrcIP;
+   IFX_ETHSW_IP_t                                 nSrcIP;
    /** SIP Nibble Mask.
-       1 bit represents 1 nibble mask of the 'nSrcIP' field.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint32_t                                    nSrcIP_Mask;
+       1 bit represents 1 nibble mask of the 'nSrcIP' field. */
+   IFX_uint32_t                                   nSrcIP_MsbMask;
 
    /** Ethertype used. */
-   IFX_boolean_t                                   bEtherTypeEnable;
+   IFX_boolean_t                                  bEtherTypeEnable;
    /** Ethertype */
-   IFX_uint16_t                                    nEtherType;
+   IFX_uint16_t                                   nEtherType;
    /** Ethertype Mask.
-       1 bit represents 1 nibble mask of the 'nEtherType' field.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint16_t                                    nEtherTypeMask;
+       (1 bit represents 1 nibble mask of the 'nEtherType' field) */
+   IFX_uint16_t                                   nEtherTypeMask;
 
    /** IP protocol used */
-   IFX_boolean_t                                   bProtocolEnable;
+   IFX_boolean_t                                  bProtocolEnable;
    /** IP protocol */
-   IFX_uint8_t                                     nProtocol;
+   IFX_uint8_t                                    nProtocol;
    /** IP protocol Mask.
-       1 bit represents 1 nibble mask of the 'nProtocol' field.
-       Please clear the bits of the nibbles that are not marked out and set all other bits.
-       The LSB bit represents the lowest data nibble, the next bit the next nibble,
-       and so on. */
-   IFX_uint8_t                                     nProtocolMask;
+       1 bit represents 1 nibble mask of the 'nProtocol' field. */
+   IFX_uint8_t                                    nProtocolMask;
 
    /** PPPoE used. */
-   IFX_boolean_t                                   bSessionIdEnable;
+   IFX_boolean_t                                  bSessionIdEnable;
    /** PPPoE */
-   IFX_uint16_t                                    nSessionId;
+   IFX_uint16_t                                   nSessionId;
 
    /** VLAN used. */
-   IFX_boolean_t                                   bVid;
+   IFX_boolean_t                                  bVid;
    /** VLAN */
-   IFX_uint16_t                                    nVid;
+   IFX_uint16_t                                   nVid;
 }IFX_FLOW_PCE_pattern_t;
 
 /** IGMP Snooping Control.
@@ -278,21 +244,17 @@ typedef struct
 typedef enum
 {
    /** Disabled. IGMP Snooping is disabled. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_DISABLE          = 0,
+   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_DISABLE         = 0,
    /** Default. Regular Packet. No IGMP Snooping action required. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_REGULAR          = 1,
+   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_REGULAR         = 1,
    /** IGMP Report/Join Message. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_REPORT           = 2,
+   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_REPORT          = 2,
    /** IGMP Leave Message. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_LEAVE            = 3,
-   /**  Router Solicitation/Advertisement message. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_AD               = 4,
+   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_LEAVE           = 3,
    /** IGMP Query Message. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_QUERY            = 5,
-   /** IGMP Group Specific Query Message. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_QUERY_GROUP      = 6,
-   /** IGMP General Query message without Router Solicitation. */
-   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_QUERY_NO_ROUTER = 7
+   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_QUERY           = 4,
+   /** Router Solicitation/Advertisement Message. */
+   IFX_FLOW_PCE_ACTION_IGMP_SNOOP_AD              = 5
 }IFX_FLOW_PCE_ActionIGMP_Snoop_t;
 
 /** MAC Address Learning control.
@@ -301,19 +263,19 @@ typedef enum
 {
    /** MAC Address Learning action is disabled. MAC address learning is
        not influenced by this rule. */
-   IFX_FLOW_PCE_ACTION_LEARNING_DISABLE            = 0,
+   IFX_FLOW_PCE_ACTION_LEARNING_DISABLE           = 0,
    /** Learning is based on the forwarding decision. If the packet is discarded,
        the address is not learned. If the packet is forwarded to any egress port,
        the address is learned. */
-   IFX_FLOW_PCE_ACTION_LEARNING_REGULAR            = 1,
+   IFX_FLOW_PCE_ACTION_LEARNING_REGULAR           = 1,
    /** Force No Learning. The address is not learned; forwarding decision
        ignored. */
-   IFX_FLOW_PCE_ACTION_LEARNING_FORCE_NOT          = 2,
+   IFX_FLOW_PCE_ACTION_LEARNING_FORCE_NOT         = 2,
    /** Force Learning. The address is learned, the forwarding decision ignored.
        Note: The MAC Learning Control signals delivered to Port-Map filtering
        and combined with Final Forwarding Decision. The result is used as a
        feedback for MAC Address learning in the Bridging Table. */
-   IFX_FLOW_PCE_ACTION_LEARNING_FORCE              = 3
+   IFX_FLOW_PCE_ACTION_LEARNING_FORCE             = 3
 }IFX_FLOW_PCE_ActionLearning_t;
 
 /** Flow Meter Assignment control.
@@ -321,14 +283,14 @@ typedef enum
 typedef enum
 {
    /** Action Disable. */
-   IFX_FLOW_PCE_ACTION_METER_DISABLE               = 0,
+   IFX_FLOW_PCE_ACTION_METER_DISABLE              = 0,
    /** Action Enable. Assign Flow-Meter-Num to Meter-ID-0. */
-   IFX_FLOW_PCE_ACTION_METER_1                     = 1,
+   IFX_FLOW_PCE_ACTION_METER_1                    = 1,
    /** Action Enable. Assign Flow-Meter-Num to Meter-ID-1. */
-   IFX_FLOW_PCE_ACTION_METER_2                     = 2,
+   IFX_FLOW_PCE_ACTION_METER_2                    = 2,
    /** Action Enable. Assign pair of meters: Flow-Meter-Num to Meter-ID-0.
        Flow-Meter-Num+1 to Meter-ID-1. */
-   IFX_FLOW_PCE_ACTION_METER_1_2                   = 3
+   IFX_FLOW_PCE_ACTION_METER_1_2                  = 3
 }IFX_FLOW_PCE_ActionMeter_t;
 
 /** Traffic Class Action Selector.
@@ -336,13 +298,13 @@ typedef enum
 typedef enum
 {
    /** Disabled. Traffic class action is disabled. */
-   IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_DISABLE       = 0,
+   IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_DISABLE      = 0,
    /** Regular Class. Traffic class action is enabled and the CoS
        classification traffic class is used. */
-   IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_REGULAR       = 1,
+   IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_REGULAR      = 1,
    /** Alternative Class. Traffic class action is enabled and the
        class of the 'nTrafficClassAlter' field is used. */
-   IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_ALTERNATIVE   = 2,
+   IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_ALTERNATIVE = 2,
 }IFX_FLOW_PCE_ActionTrafficClass_t;
 
 /** Interrupt Control Action Selector.
@@ -350,13 +312,13 @@ typedef enum
 typedef enum
 {
    /** Disabled. Interrupt Control Action is disabled for this rule. */
-   IFX_FLOW_PCE_ACTION_IRQ_DISABLE                 = 0,
+   IFX_FLOW_PCE_ACTION_IRQ_DISABLE                = 0,
    /** Regular Packet. The Interrupt Control Action is enabled, the packet is
        treated as a regular packet and no interrupt event is generated. */
-   IFX_FLOW_PCE_ACTION_IRQ_REGULAR                 = 1,
+   IFX_FLOW_PCE_ACTION_IRQ_REGULAR                = 1,
    /** Interrupt Event. The Interrupt Control Action is enabled and an
        interrupt event is generated. */
-   IFX_FLOW_PCE_ACTION_IRQ_EVENT                   = 2
+   IFX_FLOW_PCE_ACTION_IRQ_EVENT                  = 2
 }IFX_FLOW_PCE_ActionIrq_t;
 
 /** Cross State Action Selector.
@@ -364,15 +326,15 @@ typedef enum
 typedef enum
 {
    /** Disable. The Cross State Action is disabled. */
-   IFX_FLOW_PCE_ACTION_CROSS_STATE_DISABLE         = 0,
+   IFX_FLOW_PCE_ACTION_CROSS_STATE_DISABLE        = 0,
    /** Regular Packet. The Cross State Action is enabled and the packet is
        treated as a non-Cross-State packet (regular packet). Therefore it does
        not ignore Port-State filtering rules. */
-   IFX_FLOW_PCE_ACTION_CROSS_STATE_REGULAR         = 1,
+   IFX_FLOW_PCE_ACTION_CROSS_STATE_REGULAR        = 1,
    /** Cross-State packet. The Cross State Action is enabled and the packet is
        treated as a Cross-State packet. It ignores the Port-State
        filtering rules. */
-   IFX_FLOW_PCE_ACTION_CROSS_STATE_CROSS           = 2
+   IFX_FLOW_PCE_ACTION_CROSS_STATE_CROSS          = 2
 }IFX_FLOW_PCE_ActionCrossState_t;
 
 /** Critical Frame Action Selector.
@@ -380,13 +342,13 @@ typedef enum
 typedef enum
 {
    /** Disable. The Critical Frame Action is disabled. */
-   IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_DISABLE      = 0,
+   IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_DISABLE     = 0,
    /** Regular Packet. The Critical Frame Action is enabled and the packet is
        treated as a non-Critical Frame. */
-   IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_REGULAR      = 1,
+   IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_REGULAR     = 1,
    /** Critical Packet. The Critical Frame Action is enabled and the packet is
        treated as a Critical Frame. */
-   IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL     = 2
+   IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL    = 2
 }IFX_FLOW_PCE_ActionCriticalFrame_t;
 
 /** Timestamp Action Selector.
@@ -394,14 +356,14 @@ typedef enum
 typedef enum
 {
    /** Disable. Timestamp Action is disabled for this rule. */
-   IFX_FLOW_PCE_ACTION_TIMESTAMP_DISABLE           = 0,
+   IFX_FLOW_PCE_ACTION_TIMESTAMP_DISABLE          = 0,
    /** Regular Packet. The Timestamp Action is enabled for this rule.
        The packet is treated as a regular packet and no timing information
        is stored. */
-   IFX_FLOW_PCE_ACTION_TIMESTAMP_REGULAR           = 1,
+   IFX_FLOW_PCE_ACTION_TIMESTAMP_REGULAR          = 1,
    /** Receive/Transmit Timing packet. Ingress and Egress Timestamps for
        this packet should be stored. */
-   IFX_FLOW_PCE_ACTION_TIMESTAMP_STORED            = 2
+   IFX_FLOW_PCE_ACTION_TIMESTAMP_STORED           = 2
 }IFX_FLOW_PCE_ActionTimestamp_t;
 
 /** Forwarding Group Action Selector.
@@ -411,25 +373,19 @@ typedef enum
 typedef enum
 {
    /** Disable. Forwarding Group Action is disabled. */
-   IFX_FLOW_PCE_ACTION_PORTMAP_DISABLE             = 0,
+   IFX_FLOW_PCE_ACTION_PORTMAP_DISABLE            = 0,
    /** Regular Packet. Forwarding Action enabled. Select Default
        Port-Map (result of Default Forwarding Classification). */
-   IFX_FLOW_PCE_ACTION_PORTMAP_REGULAR             = 1,
+   IFX_FLOW_PCE_ACTION_PORTMAP_REGULAR            = 1,
    /** Discard. Discard the packets. */
-   IFX_FLOW_PCE_ACTION_PORTMAP_DISCARD             = 2,
+   IFX_FLOW_PCE_ACTION_PORTMAP_DISCARD            = 2,
    /** Forward to the CPU port. This requires that the CPU port is previously
        set by calling \ref IFX_ETHSW_CPU_PORT_CFG_SET. */
-   IFX_FLOW_PCE_ACTION_PORTMAP_CPU                 = 3,
+   IFX_FLOW_PCE_ACTION_PORTMAP_CPU                = 3,
    /** Forward to a portmap, selected by the parameter 'nForwardPortMap'.
        Please note that this feature is not supported by all
        hardware platforms. */
-   IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE         = 4,
-   /** The packet is treated as Multicast Router
-       Solicitation/Advertisement or Query packet. */
-   IFX_FLOW_PCE_ACTION_PORTMAP_MULTICAST_ROUTER    = 5,
-   /** The packet is interpreted as Multicast packet and learned in the
-       multicast group table. */
-   IFX_FLOW_PCE_ACTION_PORTMAP_MULTICAST_HW_TABLE = 6
+   IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE        = 4
 }IFX_FLOW_PCE_ActionPortmap_t;
 
 /** VLAN Group Action Selector.
@@ -437,14 +393,14 @@ typedef enum
 typedef enum
 {
    /** Disabled. The VLAN Action is disabled. */
-   IFX_FLOW_PCE_ACTION_VLAN_DISABLE                = 0,
+   IFX_FLOW_PCE_ACTION_VLAN_DISABLE               = 0,
    /** Regular VLAN. VLAN Action enabled. Select Default VLAN ID. */
-   IFX_FLOW_PCE_ACTION_VLAN_REGULAR                = 1,
+   IFX_FLOW_PCE_ACTION_VLAN_REGULAR               = 1,
    /** Alternative VLAN. VLAN Action enabled.
        Select Alternative VLAN as configured in 'nVLAN_Id'. It requires that
        this VLAN ID is configured by
        calling \ref IFX_ETHSW_VLAN_ID_CREATE in advance. */
-   IFX_FLOW_PCE_ACTION_VLAN_ALTERNATIVE            = 2
+   IFX_FLOW_PCE_ACTION_VLAN_ALTERNATIVE           = 2
 }IFX_FLOW_PCE_ActionVLAN_t;
 
 /** Cross VLAN Action Selector.
@@ -452,11 +408,11 @@ typedef enum
 typedef enum
 {
    /** Disabled. The Cross VLAN Action is disabled. */
-   IFX_FLOW_PCE_ACTION_CROSS_VLAN_DISABLE          = 0,
+   IFX_FLOW_PCE_ACTION_CROSS_VLAN_DISABLE         = 0,
    /** Regular VLAN Packet. Do not ignore VLAN filtering rules. */
-   IFX_FLOW_PCE_ACTION_CROSS_VLAN_REGULAR          = 1,
+   IFX_FLOW_PCE_ACTION_CROSS_VLAN_REGULAR         = 1,
    /** Cross-VLAN packet. Ignore VLAN filtering  rules.*/
-   IFX_FLOW_PCE_ACTION_CROSS_VLAN_CROSS            = 2
+   IFX_FLOW_PCE_ACTION_CROSS_VLAN_CROSS           = 2
 }IFX_FLOW_PCE_ActionCrossVLAN_t;
 
 /** Packet Classification Engine Action Configuration.
@@ -465,99 +421,99 @@ typedef struct
 {
    /** Action "Traffic Class" Group.
        Traffic class action enable */
-   IFX_FLOW_PCE_ActionTrafficClass_t               eTrafficClassAction;
+   IFX_FLOW_PCE_ActionTrafficClass_t              eTrafficClassAction;
    /** Alternative Traffic class */
-   IFX_uint8_t                                     nTrafficClassAlternate;
+   IFX_uint8_t                                    nTrafficClassAlternate;
 
    /** Action "IGMP Snooping" Group.
        IGMP Snooping control and enable. Please note that the 'nPortMapAction'
        configuration is ignored in case the IGMP snooping is enabled.
        Here, on read operations,
        'nPortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_DISABLE' is returned. */
-   IFX_FLOW_PCE_ActionIGMP_Snoop_t                 eSnoopingTypeAction;
+   IFX_FLOW_PCE_ActionIGMP_Snoop_t                eSnoopingTypeAction;
 
    /** Action "Learning" Group.
        Learning action control and enable */
-   IFX_FLOW_PCE_ActionLearning_t                   eLearningAction;
+   IFX_FLOW_PCE_ActionLearning_t                  eLearningAction;
 
    /** Action "Interrupt" Group.
        Interrupt action generate and enable */
-   IFX_FLOW_PCE_ActionIrq_t                        eIrqAction;
+   IFX_FLOW_PCE_ActionIrq_t                       eIrqAction;
 
    /** Action "Cross State" Group.
        Cross state action control and enable */
-   IFX_FLOW_PCE_ActionCrossState_t                 eCrossStateAction;
+   IFX_FLOW_PCE_ActionCrossState_t                eCrossStateAction;
 
    /** Action "Critical Frames" Group.
        Critical Frame action control and enable */
-   IFX_FLOW_PCE_ActionCriticalFrame_t              eCritFrameAction;
+   IFX_FLOW_PCE_ActionCriticalFrame_t             eCritFrameAction;
 
    /** Action "Timestamp" Group. Time stamp action control and enable */
-   IFX_FLOW_PCE_ActionTimestamp_t                  eTimestampAction;
+   IFX_FLOW_PCE_ActionTimestamp_t                 eTimestampAction;
 
    /** Action "Forwarding" Group.
        Port map action enable. This port forwarding configuration is ignored
        in case the action "IGMP Snooping" is enabled via the
        parameter 'nSnoopingTypeAction'. */
-   IFX_FLOW_PCE_ActionPortmap_t                    ePortMapAction;
+   IFX_FLOW_PCE_ActionPortmap_t                   ePortMapAction;
    /** Target portmap for forwarded packets, only used if selected by
        'nPortMapAction'. Forwarding is done
        if 'nPortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE'.
        Every bit in the portmap represents one port (port 0 = LSB bit). */
-   IFX_uint32_t                                    nForwardPortMap;
+   IFX_uint32_t                                   nForwardPortMap;
 
    /** Action "Remarking" Group. Remarking action enable */
-   IFX_boolean_t                                   bRemarkAction;
+   IFX_boolean_t                                  bRemarkAction;
    /** PCP remarking enable.
        Remarking enabling means that remarking is possible in case
        the port configuration or metering enables remarking on that
        packet. Disabling remarking means that it is forced to
        not remarking this packet, independent of any port remarking of
        metering configuration. */
-   IFX_boolean_t                                   bRemarkPCP;
+   IFX_boolean_t                                  bRemarkPCP;
    /** DSCP remarking enable
        Remarking enabling means that remarking is possible in case
        the port configuration or metering enables remarking on that
        packet. Disabling remarking means that it is forced to
        not remarking this packet, independent of any port remarking of
        metering configuration. */
-   IFX_boolean_t                                   bRemarkDSCP;
+   IFX_boolean_t                                  bRemarkDSCP;
    /** Class remarking enable
        Remarking enabling means that remarking is possible in case
        the port configuration or metering enables remarking on that
        packet. Disabling remarking means that it is forced to
        not remarking this packet, independent of any port remarking of
        metering configuration. */
-   IFX_boolean_t                                   bRemarkClass;
+   IFX_boolean_t                                  bRemarkClass;
 
    /** Action "Meter" Group. Meter action control and enable. */
-   IFX_FLOW_PCE_ActionMeter_t                      eMeterAction;
+   IFX_FLOW_PCE_ActionMeter_t                     eMeterAction;
    /** Meter ID */
-   IFX_uint8_t                                     nMeterId;
+   IFX_uint8_t                                    nMeterId;
 
    /** Action "RMON" Group. RMON action enable */
-   IFX_boolean_t                                   bRMON_Action;
-   /** Counter ID (The index starts counting from zero). */
-   IFX_uint8_t                                     nRMON_Id;
+   IFX_boolean_t                                  bRMON_Action;
+   /** Counter ID */
+   IFX_uint8_t                                    nRMON_Id;
 
    /** Action "VLAN" Group. VLAN action enable */
-   IFX_FLOW_PCE_ActionVLAN_t                       eVLAN_Action;
+   IFX_FLOW_PCE_ActionVLAN_t                      eVLAN_Action;
    /** Alternative VLAN Id */
-   IFX_uint16_t                                    nVLAN_Id;
+   IFX_uint16_t                                   nVLAN_Id;
 
    /** Action "Cross VLAN" Group. Cross VLAN action enable */
-   IFX_FLOW_PCE_ActionCrossVLAN_t                  eVLAN_CrossAction;
+   IFX_FLOW_PCE_ActionCrossVLAN_t                 eVLAN_CrossAction;
 
    /** Action "Flow ID".
        The Switch supports enhancing the egress packets by a device specific
        special tag header. This header contains detailed switch classification
-       results. One header file is a 'Flow ID', which can be explicitly set as
+       results. One header file is a 'Flow ID', which can be explicite set as
        flow table action when hitting a table rule.
        If selected, the Flow ID is given by the parameter 'nFlowID'. */
-   IFX_boolean_t                                   bFlowID_Action;
+   IFX_boolean_t                                  bFlowID_Action;
 
    /** Flow ID */
-   IFX_uint16_t                                    nFlowID;
+   IFX_uint16_t                                   nFlowID;
 }IFX_FLOW_PCE_action_t;
 
 /** Parameter to add/read a rule to/from the packet classification engine.
@@ -565,9 +521,9 @@ typedef struct
 typedef struct
 {
    /** Rule Pattern Part. */
-   IFX_FLOW_PCE_pattern_t                          pattern;
+   IFX_FLOW_PCE_pattern_t                         pattern;
    /** Rule Action Part. */
-   IFX_FLOW_PCE_action_t                           action;
+   IFX_FLOW_PCE_action_t                          action;
 }IFX_FLOW_PCE_rule_t;
 
 /** Parameter to delete a rule from the packet classification engine.
@@ -576,7 +532,7 @@ typedef struct
 {
    /** Action Index in the Packet Classification Engine.
        It corresponds to the table rule index. */
-   IFX_uint32_t                                    nIndex;
+   IFX_uint32_t                                   nIndex;
 }IFX_FLOW_PCE_ruleDelete_t;
 
 /*@}*/ /* FLOW_IOCTL_CLASSUNIT */
@@ -589,9 +545,9 @@ typedef struct
 typedef enum
 {
    /** Switch Macro reset */
-   IFX_FLOW_RESET_SWITCH                           = 0,
+   IFX_FLOW_RESET_SWITCH                          = 0,
    /** MDIO master interface reset */
-   IFX_FLOW_RESET_MDIO                             = 1,
+   IFX_FLOW_RESET_MDIO                            = 1,
 }IFX_FLOW_resetMode_t;
 
 /** Reset selection.
@@ -599,7 +555,7 @@ typedef enum
 typedef struct
 {
    /** Reset selection. */
-   IFX_FLOW_resetMode_t                            eReset;
+   IFX_FLOW_resetMode_t                           eReset;
 }IFX_FLOW_reset_t;
 
 /** Number of extended RMON counter. */
@@ -616,9 +572,9 @@ typedef struct
    /** Ethernet Port number (zero-based counting). The valid range is hardware
        dependent. An error code is delivered if the selected port is not
        available. */
-   IFX_uint8_t                                     nPortId;
+   IFX_uint8_t                                    nPortId;
    /** Traffic flow counters */
-   IFX_uint32_t                                    nTrafficFlowCnt[IFX_FLOW_RMON_EXTEND_NUM];
+   IFX_uint32_t                                   nTrafficFlowCnt[IFX_FLOW_RMON_EXTEND_NUM];
 }IFX_FLOW_RMON_extendGet_t;
 
 /*@}*/ /* FLOW_IOCTL_OAM */

@@ -3,7 +3,6 @@
 #include <linux/ioport.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <asm/prom.h>
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -18,7 +17,6 @@ static int var_is_in_area(unsigned long test, unsigned long range_min, unsigned 
     return 0;
 }
 
-#ifdef HAVE_prom_c55_get_base_memory
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int prom_c55_get_base_memory(unsigned int *base, unsigned int *len) {
@@ -27,7 +25,6 @@ int prom_c55_get_base_memory(unsigned int *base, unsigned int *len) {
     return 0;
 }
 EXPORT_SYMBOL(prom_c55_get_base_memory);
-#endif
 
 /*--------------------------------------------------------------------------------*\
  * keine Ueberschneidung mit Kernel!
@@ -52,7 +49,7 @@ EXPORT_SYMBOL(prom_c55_get_base_memory);
 #define SZ_1K                           0x00000400
 #define SZ_1M                           0x00100000
 #define ALIGN_16MBYTE(addr) ((addr) &  ~((16 * SZ_1M) - 1))
-extern unsigned long _text, _stext, _etext, __data_start, _end, __init_begin, __init_end;
+extern void _text, _stext, _etext, __data_start, _end, __init_begin, __init_end;
 struct resource *ar9vr9_alloc_c55_code(unsigned long ramstart, unsigned long ramend) {
 #if defined(CONFIG_AR9VR9_C55_MEMORY_SIZE) && (CONFIG_AR9VR9_C55_MEMORY_SIZE != 0) && defined(CONFIG_AR9VR9_C55_MEMORY_START)
     static struct resource c55_pram;

@@ -66,8 +66,8 @@
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
 #include "ifxmips_deu_dma.h"
-#include <irq.h>
-#include <ifx_dma_core.h>
+#include <asm/ifx/irq.h>
+#include <asm/ifx/ifx_dma_core.h>
 extern _ifx_deu_device ifx_deu[1];
 #endif /* CONFIG_CRYPTO_DEV_DMA */
 
@@ -93,31 +93,10 @@ extern _ifx_deu_device ifx_deu[1];
 #define AES_START IFX_AES_CON
 #define DES_3DES_START  IFX_DES_CON
 
-/* proc stuffs */
-void ifx_aes_toggle_algo (int mode);
-void ifx_des_toggle_algo (int mode);
-void ifx_md5_toggle_algo (int mode);
-void ifx_sha1_toggle_algo (int mode);
-
-#define MAX_DEU_ALGO 4
-struct deu_proc {
-    char name[10];
-    int deu_status;
-    void (*toggle_algo)(int mode);
-    int (*get_deu_algo_state)(void);
-};
-
-void ifx_aes_toggle_algo (int mode);
-void ifx_des_toggle_algo (int mode);
-void ifx_md5_toggle_algo (int mode);
-void ifx_sha1_toggle_algo (int mode);
-
-int read_aes_algo_status(void);
-int read_des_algo_status(void);
-int read_md5_algo_status(void);
-int read_sha1_algo_status(void);
-
-void md5_init_registers(void);
+#define AES_INIT 0
+#define DES_INIT 1
+#define SHA1_INIT 2 
+#define MD5_INIT 3
 
 #define WAIT_AES_DMA_READY()          \
     do { 			      \

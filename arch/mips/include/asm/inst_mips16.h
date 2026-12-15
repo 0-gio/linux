@@ -12,10 +12,7 @@
 #ifndef _ASM_INST_MIPS16_H
 #define _ASM_INST_MIPS16_H
 
-/*------------------------------------------------------------------------------------------*\
- * Binary-Register-Coding:   0 and 1 ==> 16, 17
-\*------------------------------------------------------------------------------------------*/
-#define MIPS16_REG(REG) (((REG) < 2) ? ((REG) | 0x10) : (REG))
+#define MIPS16_REG(REG) ((REG < 2) ? (REG | 0x10) : REG)
 
 #define MIPS16_INSN_SIZE(OPCODE) (((OPCODE == mips16_op_ext) || (OPCODE == mips16_op_jal)) ? 4 : 2)
 
@@ -236,12 +233,10 @@ static inline unsigned int compute_mips16_insn_size(unsigned int epc)
     unsigned short *mips16_epc = (unsigned short __user *)(epc & ~0x1);
 
     __get_user(insn.halfword[0], mips16_epc);
-#if 0
     printk(KERN_ERR "[%s] mips16_epc=0x%x %sopcode=0x%x op_size=%d\n", __FUNCTION__, (unsigned int)mips16_epc, 
             insn.gen_format.opcode == mips16_op_ext ? "extended_" : "", (unsigned int)insn.gen_format.opcode,
             MIPS16_INSN_SIZE(insn.gen_format.opcode));
 
-#endif
     return MIPS16_INSN_SIZE(insn.gen_format.opcode);
 }
 

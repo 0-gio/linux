@@ -28,21 +28,17 @@
 #include <asm/ioctl.h>
 #include <asm/errno.h>
 #include <asm/uaccess.h>
-#include <linux/timer.h>
-#include <linux/ar7wdt.h>
-#if defined(CONFIG_FUSIV_VX185)
-#include <vx185.h>
-#else /*--- #if defined(CONFIG_FUSIV_VX185) ---*/
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
 #include <asm/mips-boards/prom.h>
 #else
 #include <asm/prom.h>
 #endif
 #include <vx180.h>
+#include <linux/timer.h>
+#include <linux/ar7wdt.h>
+#include "avm_sammel.h"
 #include "ikan_wdt.h"
 #include "ikan6850.h"
-#endif/*--- #else  ---*//*--- #if defined(CONFIG_FUSIV_VX185) ---*/
-#include "avm_sammel.h"
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -126,17 +122,12 @@ void ar7wdt_hw_init(void) {
 *TIMER3_CPE_WIDTH_HI     = (width >> 16);
 *TIMER3_CPE_WIDTH_LO     = (width & 0x00FFFF);
 *TIMER3_CPE_CLB_STS      = 0x1000;
-#elif !defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
+#else /*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
     *FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_DISABLE | FUSIV_WDT_CTRL_RELOAD(0xFFFC); 
     *FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_SERVICE | FUSIV_WDT_CTRL_RELOAD(0xFFFC); 
     DBG_ERR( "[vx180:watchdog] status: 0x%x ...\n", *FUSIV_WDT_STAT);
     enable_irq(INT_SCU);
-#elif defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-    *VX185_TOP_COUNT_BASE   = 1U << 31; /*--- 250 MHz: ca. 8,5 Sekunden ---*/
-    *VX185_CONTROL_WDT_BASE = VX185_CONTROL_WDT_TIMER_X_ENABLE | VX185_CONTROL_WDT_RESET_MASK | VX185_WDT_LOCKVALUE;
-#else
-#error unknown platform
-#endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
     return;
 }
 
@@ -145,14 +136,9 @@ void ar7wdt_hw_init(void) {
 void ar7wdt_hw_deinit(void) {
     DBG_ERR( "[vx180:watchdog] stop ...\n");
 #if defined(WATCHDOG_USE_TIMER3)
-#elif !defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
+#else /*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
     *FUSIV_WDT_CTRL = FUSIV_WDT_CTRL_DISABLE | FUSIV_WDT_CTRL_SERVICE;
-    printk( "[vx180:watchdog] disabled status %x\n", *FUSIV_WDT_STAT);
-#elif defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-    *VX185_CONTROL_WDT_BASE = VX185_WDT_LOCKVALUE;
-#else
-#error unknown platform
-#endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
     return;
 }
 
@@ -167,7 +153,7 @@ void ar7wdt_hw_reboot(void) {
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
 #if defined(WATCHDOG_USE_TIMER3)
-#elif !defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
+#else /*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
     unsigned int status;
     status = *(volatile unsigned int *)FUSIV_WDT_STAT;
     *FUSIV_WDT_CTRL  = FUSIV_WDT_CTRL_SERVICE; 
@@ -187,13 +173,8 @@ void ar7wdt_hw_trigger(void) {
             status & (1 << 1) ? "disabled " : "",
             status & (1 << 2) ? "overflow" : "",
             (status >> 3) & 0x3);
-#elif defined(CONFIG_FUSIV_VX185)/*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
-    /*--- printk(KERN_ERR"%s: %p %x %x %x\n", __func__, VX185_CONTROL_WDT_BASE, *VX185_CONTROL_WDT_BASE, *VX185_TOP_COUNT_BASE, *VX185_PET_WDT_BASE); ---*/
-    *VX185_PET_WDT_BASE = VX185_WDT_LOCKVALUE;
-#else
-#error unknown platform
-#endif /*--- #elif !defined(CONFIG_FUSIV_VX185) ---*//*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
 
+#endif /*--- #else ---*/ /*--- #if defined(WATCHDOG_USE_TIMER3) ---*/
 }
 
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/

@@ -23,8 +23,6 @@
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kallsyms.h>
-#include <linux/delay.h>
-#include <linux/avm_hw_config.h>
 
 /*
  *  Chip Specific Head File
@@ -33,7 +31,6 @@
 #include <ifx_regs.h>
 #include <ifx_pmu.h>
 #include <common_routines.h>
-#include <asm/mipsmtregs.h>
 
 /*
  *  Chip Specific Variable/Function
@@ -103,111 +100,6 @@ void __init setup_nmi(void) {
 
 }
 
-/*
- * AVM/TKL: Update PLL0_CFG for cleaner 25MHz Phy-Clock.
- */
-#define BARRIER __asm__ __volatile__(".set noreorder\n\t" \
-                                     "nop; nop; nop; nop; nop; nop; nop; nop; nop;\n\t" \
-                                     "nop; nop; nop; nop; nop; nop; nop; nop; nop;\n\t" \
-                                     ".set reorder\n\t")
-#define MBX_BASEADDRESS                 0xBF200000
-#define MPS_MEM_SEG_DATASIZE            512
-#define PLL0_MASK                       0x40307ffd
-
-void __init ifx_enhance_phy_clock(void)
-{
-    void *start, *end;
-    u8 mbox[MPS_MEM_SEG_DATASIZE];
-    u32 reg_val;
-    int result, value;
-    enum _avm_hw_param pin_param;
-
-    value = 0;
-    result = avm_get_hw_config(AVM_HW_CONFIG_VERSION,
-                               "feature_avm_enhance_phy_clock",
-                               &value,
-                               &pin_param);
-
-    if(result < 0 || !value){
-        return;
-    }
-
-    prom_printf("[%s] PLL0_CFG: 0x%08x\n", __func__, IFX_REG_R32(IFX_CGU_PLL0_CFG));
-
-    /*
-     * only update if PLL0 still holds reset default values
-     */
-    if((IFX_REG_R32(IFX_CGU_PLL0_CFG) & PLL0_MASK) != (0x00b05f21 & PLL0_MASK)){
-        prom_printf("[%s] PLL0 already modified.\n", __func__);
-    } else {
-        prom_printf("[%s] Setting new PLL0_CFG for external PHY...\n", __func__);
-        local_irq_disable();
-
-        /*
-         * set new value. Won't take until a CGU update is triggered
-         */
-        reg_val = IFX_REG_R32(IFX_CGU_PLL0_CFG) & ~(PLL0_MASK);
-        reg_val |= (0x00b0660b & PLL0_MASK);
-        IFX_REG_W32(reg_val, IFX_CGU_PLL0_CFG);
-
-        /*
-         * Trigger CGU update. Save contents of MBOX SRAM, copy this code to it and execute
-         * there, then restore MBOX SRAM. Code blatantly stolen from ifxmips_clk.c
-         *
-         */
-        /* Cache the reset code of this function */
-        __asm__ __volatile__ (
-                "       .set    push                            \n"
-                "       .set    mips3                           \n"
-                "       la      %0,startpoint                   \n"
-                "       la      %1,endpoint                     \n"
-                "       .set    pop                             \n"
-                : "=r" (start), "=r" (end)
-                :
-        );
-        memcpy(&mbox[0], (u8*)MBX_BASEADDRESS, MPS_MEM_SEG_DATASIZE);
-        memcpy((u8*)MBX_BASEADDRESS, (u8*)start, (end - start));
-
-        __asm__("jr.hb     %0"::"r"(MBX_BASEADDRESS));
-        __asm__ __volatile__ (
-                "startpoint:                                    \n"
-        );
-
-        BARRIER;
-        *IFX_CGU_UPDATE = 0x01;
-        BARRIER;
-        __sync();
-
-        while((IFX_REG_R32(IFX_CGU_PLL0_CFG) & 0x2) == 0)
-            ;
-
-        __asm__("jr.hb     %0"::"r"( end + 16 ));
-
-        __asm__ __volatile__ (
-                "endpoint:                                      \n"
-        );
-
-        BARRIER;
-        memcpy((u8*)MBX_BASEADDRESS, &mbox[0], MPS_MEM_SEG_DATASIZE);
-#if 1
-        /* Put MVPE's into 'configuration state' */
-        set_c0_mvpcontrol(MVPCONTROL_VPC);
-
-        settc(1);
-
-        if ((read_tc_c0_tcstatus() & TCSTATUS_A) || !(read_tc_c0_tchalt() & TCHALT_H)) {
-            write_tc_c0_tchalt(read_tc_c0_tchalt() & ~TCHALT_H);
-            instruction_hazard();
-        }
-
-    /* take system out of configuration state */
-        clear_c0_mvpcontrol(MVPCONTROL_VPC);
-
-#endif
-
-        prom_printf("[%s] finished.\n", __func__);
-    }
-}
 
 void __init ifx_chip_setup(void)
 {
@@ -237,7 +129,7 @@ unsigned int avm_reset_status(void) {
 
 EXPORT_SYMBOL(avm_reset_status);
 
-const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n) = (const void (*)(unsigned int, int))0xbfc017c4;
+void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n) = (const void (*)(unsigned int, int))0xbfc017c4;
 EXPORT_SYMBOL(ifx_bsp_basic_mps_decrypt);
 
 

@@ -240,23 +240,23 @@ EXPORT_SYMBOL(avm_hardware_config_hw170);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _avm_hw_config_table avm_hw_config_tables[] = {
-    { .hwrev = 135, .table = avm_hardware_config_hw135 }, /*--- Speedport W 920V ---*/
-    { .hwrev = 136, .table = avm_hardware_config_hw136 }, /*--- Speedport W 503V ---*/
-    { .hwrev = 137, .table = avm_hardware_config_hw137 }, /*--- FRITZ!Box WLAN 3270 ---*/
-    { .hwrev = 138, .table = avm_hardware_config_hw138 }, /*--- FRITZ!WLAN Repeater N/G ---*/
-    { .hwrev = 139, .table = avm_hardware_config_hw139 }, /*--- FRITZ!Box Fon WLAN 7270 v2 16MB ---*/
-    { .hwrev = 141, .table = avm_hardware_config_hw141 }, /*--- FRITZ!Box Fon WLAN 7270 Annex A ---*/
-    { .hwrev = 143, .table = avm_hardware_config_hw143 }, /*--- Speedport W 101 Bridge ---*/
-    { .hwrev = 144, .table = avm_hardware_config_hw144 }, /*--- FRITZ!Box Fon WLAN 7240 ---*/
-    { .hwrev = 145, .table = avm_hardware_config_hw145 }, /*--- FRITZ!Box Fon WLAN 7270 v3 ---*/
-    { .hwrev = 146, .table = avm_hardware_config_hw146 }, /*--- FRITZ!Box Fon WLAN 7570 vDSL ---*/
-    { .hwrev = 153, .table = avm_hardware_config_hw153 }, /*--- Alice IAD 7570 vDSL ---*/
-    { .hwrev = 154, .table = avm_hardware_config_hw154 }, /*--- FRITZ!Box Fon WLAN 7212 ---*/
-    { .hwrev = 160, .table = avm_hardware_config_hw160 }, /*--- Speedport W 504V ---*/
-    { .hwrev = 164, .table = avm_hardware_config_hw164 }, /*--- FRITZ!Box Fon WLAN 504avm ---*/
-    { .hwrev = 167, .table = avm_hardware_config_hw167 }, /*--- FRITZ!Box Fon WLAN 7270 v4 ---*/
-    { .hwrev = 168, .table = avm_hardware_config_hw168 }, /*--- FRITZ!Box WLAN 3270 v3 ---*/
-    { .hwrev = 170, .table = avm_hardware_config_hw170 }, /*--- Speedport W 503V AVM ---*/
+    { 135, avm_hardware_config_hw135 }, /*--- Speedport W 920V ---*/
+    { 136, avm_hardware_config_hw136 }, /*--- Speedport W 503V ---*/
+    { 137, avm_hardware_config_hw137 }, /*--- FRITZ!Box WLAN 3270 ---*/
+    { 138, avm_hardware_config_hw138 }, /*--- FRITZ!WLAN Repeater N/G ---*/
+    { 139, avm_hardware_config_hw139 }, /*--- FRITZ!Box Fon WLAN 7270 v2 16MB ---*/
+    { 141, avm_hardware_config_hw141 }, /*--- FRITZ!Box Fon WLAN 7270 Annex A ---*/
+    { 143, avm_hardware_config_hw143 }, /*--- Speedport W 101 Bridge ---*/
+    { 144, avm_hardware_config_hw144 }, /*--- FRITZ!Box Fon WLAN 7240 ---*/
+    { 145, avm_hardware_config_hw145 }, /*--- FRITZ!Box Fon WLAN 7270 v3 ---*/
+    { 146, avm_hardware_config_hw146 }, /*--- FRITZ!Box Fon WLAN 7570 vDSL ---*/
+    { 153, avm_hardware_config_hw153 }, /*--- Alice IAD 7570 vDSL ---*/
+    { 154, avm_hardware_config_hw154 }, /*--- FRITZ!Box Fon WLAN 7212 ---*/
+    { 160, avm_hardware_config_hw160 }, /*--- Speedport W 504V ---*/
+    { 164, avm_hardware_config_hw164 }, /*--- FRITZ!Box Fon WLAN 504avm ---*/
+    { 167, avm_hardware_config_hw167 }, /*--- FRITZ!Box Fon WLAN 7270 v4 ---*/
+    { 168, avm_hardware_config_hw168 }, /*--- FRITZ!Box WLAN 3270 v3 ---*/
+    { 170, avm_hardware_config_hw170 }, /*--- Speedport W 503V AVM ---*/
 };
 EXPORT_SYMBOL(avm_hw_config_tables);
 
@@ -275,11 +275,9 @@ struct _avm_hw_config *avm_get_hw_config_table(void)
     s = prom_getenv("HWRevision");
     if (s) {
         hwrev = simple_strtoul(s, NULL, 10);
-    } else {
-        hwrev = 0;
-    }    
-    if(hwrev == 0) {
-        printk("[%s] error: no HWRevision detected in environment variables\n", __FUNCTION__);
+    }     
+    if((s == NULL) || (hwrev > 255)) {
+        printk("[%s] error: %s HWRevision detected in environment variables: %s\n", __FUNCTION__, (s ? "invalid" : "no"), s);
         BUG_ON(1);
         return NULL;
     }

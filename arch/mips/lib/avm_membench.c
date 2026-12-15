@@ -22,7 +22,7 @@
 #endif
 #if defined(CONFIG_MIPS_UR8)
     #include <ur8_clk.h>
-#elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x)
     #include <atheros.h>
     #include <asm/mach_avm.h>
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
@@ -41,21 +41,16 @@
     #define CPU_CLOCK           ath_cpu_freq
     #define BUS_CLOCK           ath_ddr_freq
     #define WORTBREITE          16
-#elif defined(CONFIG_MACH_AR934x) 
+#elif defined(CONFIG_MACH_AR934x)
     extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
     #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          (is_ar9341() ? 16 : 32)
-#elif defined(CONFIG_MACH_QCA955x)
-    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
-    #define CPU_CLOCK           500
-    #define BUS_CLOCK           250
-    #define WORTBREITE          16
 #elif defined(CONFIG_MIPS_UR8)
     #define CPU_CLOCK           ur8_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ur8_get_clock(avm_clock_id_vbus)
     #define WORTBREITE          16
-#elif defined(CONFIG_LANTIQ)
+#elif defined(CONFIG_AR9) || defined(CONFIG_VR9)
     extern u32 ifx_get_ddr_hz(void);
     extern unsigned int ifx_get_cpu_hz(void);
 

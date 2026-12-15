@@ -739,7 +739,7 @@ static void __cpuinit decode_configs(struct cpuinfo_mips *c)
 	mips_probe_watch_registers(c);
 }
 
-#ifdef CONFIG_CPU_MIPSR2
+#if defined(CONFIG_CPU_MIPSR2) && !defined(CONFIG_ATH_2X8)
 extern void spram_config(void);
 #else
 static inline void spram_config(void) {}

@@ -17,7 +17,7 @@
 **
 ** HISTORY
 ** $Date                $Author                 $Comment
-** 07 Dec 2010           Sameer Ahmad
+** 07 Dec 2010           Sameer Ahmad            
 *******************************************************************************/
 #include "linux/autoconf.h"
 #include "linux/module.h"
@@ -42,15 +42,15 @@ struct proc_dir_entry *ifx_dcdc_proc_entry = NULL;
 
 /* DCDC CONVERTER KERNEL APIs */
 #if 0
-Commenting out code for setting the POWER STATE as POWER STATE->VOLTAGE
+Commenting out code for setting the POWER STATE as POWER STATE->VOLTAGE 
 mapping table is to be maitained by the CPU driver
 
 /*==============================================================================
 *  Function:        ifx_dcdc_power_state_set
-*  Description :    function to adjust the core voltage with respect to the
+*  Description :    function to adjust the core voltage with respect to the 
 *                   Desired power state
 *  Params:
-*      power_state :  one of the defined power state in coc
+*      power_state :  one of the defined power state in coc     
 *  Return Value:    IFX_SUCCESS or IFX_ERROR
 *===============================================================================
 */
@@ -58,9 +58,9 @@ int ifx_dcdc_power_state_set ( int power_state )
 {
     unsigned long flags;
     int err;
-
+ 
     spin_lock_irqsave(&ifx_dcdc_dev->ifx_dcdc_lock, flags);
-
+    
     err = (*Ifx_dcdc_Platform_CallBack_table.Ifx_dcdc_voltage_set_cb )
           (power_state);
     if (err){
@@ -75,7 +75,7 @@ int ifx_dcdc_power_state_set ( int power_state )
     return IFX_SUCCESS;
 }
 EXPORT_SYMBOL(ifx_dcdc_power_state_set);
-#endif
+#endif 
 /*==============================================================================
 *  Function:        ifx_dcdc_power_voltage_set
 *  Description :    function to explicitly adjust the core voltage
@@ -90,20 +90,20 @@ int ifx_dcdc_power_voltage_set ( int voltage_value)
     int err = 0;
 
     spin_lock_irqsave (&ifx_dcdc_dev->ifx_dcdc_lock, flags);
-
+    
     err = (*Ifx_dcdc_Platform_CallBack_table.Ifx_dcdc_voltage_set_cb )(voltage_value);
     if (err){
        spin_unlock_irqrestore (&ifx_dcdc_dev->ifx_dcdc_lock, flags);
        printk("\%s:Failed to change the voltage",__FUNCTION__);
        return err;
     }
-    ifx_dcdc_dev->Current_voltage  =  (*Ifx_dcdc_Platform_CallBack_table.Ifx_dcdc_voltage_get_cb )();
+    ifx_dcdc_dev->Current_voltage  = voltage_value;
     spin_unlock_irqrestore (&ifx_dcdc_dev->ifx_dcdc_lock, flags);
-    return IFX_SUCCESS;
+    return IFX_SUCCESS;    
 }
 EXPORT_SYMBOL(ifx_dcdc_power_voltage_set);
 #if 0
-Commenting out the code for to query the current voltage as this now will be
+Commenting out the code for to query the current voltage as this now will be 
 supported by the PMCU driver
 
 /*==============================================================================
@@ -119,14 +119,14 @@ int ifx_dcdc_power_voltage_get ( int *voltage_value)
     unsigned long flags;
 
     spin_lock_irqsave (&ifx_dcdc_dev->ifx_dcdc_lock, flags);
-
+    
     *voltage_value =  ifx_dcdc_dev->Current_voltage;
-
+    
     spin_unlock_irqrestore (&ifx_dcdc_dev->ifx_dcdc_lock, flags);
     return IFX_SUCCESS;
 }
 EXPORT_SYMBOL(ifx_dcdc_power_voltage_get);
-#endif
+#endif 
 /*==============================================================================
 *  Function:        ifx_dcdc_duty_cycle_max_set
 *  Description :    function to set the duty cycle maximum satuation
@@ -185,7 +185,7 @@ EXPORT_SYMBOL(ifx_dcdc_pwm_switching_freq_set);
 *                   delay_n respectly for PMOS turn off to the NMOS turn on and
 *                   PMOS turn on to the NMOS turn off
 *  Params:
-*      non_ov_delay_value :  Two non-verlap time delay values
+*      non_ov_delay_value :  Two non-verlap time delay values 
 *  Return Value:    IFX_SUCCESS or IFX_ERROR
 *===============================================================================
 */
@@ -262,7 +262,7 @@ EXPORT_SYMBOL(ifx_dcdc_pfm_mode_disable);
 *  Return Value:    Returns Number of bytes written
 *===============================================================================
 */
-static int ifx_dcdc_read(char *buf, char **start, off_t off, int count,
+static int ifx_dcdc_read(char *buf, char **start, off_t off, int count, 
                          int *eof, void *data)
 {
     int len = 0;
@@ -297,7 +297,7 @@ static int ifx_dcdc_init_proc_entry(void)
 /*==============================================================================
 *  Function:        ifx_dcdc_open
 *  Description :    Open function for DCDC dev
-*  Params:
+*  Params:          
 *      inode :          inode pointer of DCDC dev
 *      filep :          file poiter of DCDC dev
 *  Return Value:    0 or error value
@@ -328,12 +328,12 @@ static int ifx_dcdc_release (struct inode *inode, struct file *filep)
 *  Params:
 *      inode :          inode pointer of DCDC dev
 *      filep :          file pointer of DCDC dev
-*      cmd   :          ioctl command
+*      cmd   :          ioctl command 
 *      arg   :          ioctl argument
 *  Return Value:    0 or error value
 *===============================================================================
 */
-static int ifx_dcdc_ioctl (struct inode *inode, struct file *filep,
+static int ifx_dcdc_ioctl (struct inode *inode, struct file *filep, 
                           unsigned int cmd, unsigned long arg)
 {
     IFX_DCDC_PRINT ("%s: Called\n",__FUNCTION__);
@@ -341,7 +341,7 @@ static int ifx_dcdc_ioctl (struct inode *inode, struct file *filep,
     switch (cmd){
         case IFX_DCDC_VERSION:
             /*Return DCDC driver version to user*/
-             copy_to_user((char*)arg, IFX_DCDC_DRV_VERSION,
+             copy_to_user((char*)arg, IFX_DCDC_DRV_VERSION, 
                            sizeof(IFX_DCDC_DRV_VERSION));
              break;
 #if 0
@@ -360,8 +360,8 @@ is not supposed to provide the power state query support
              /*Return the voltage level to user*/
              copy_to_user((int *)arg, &SupportedVoltageLevels, (sizeof(int) * IFX_DCDC_MAX_VOLTAGE_LEVELS));
              break;
-    }
-    ifx_dcdc_dump_regs ();
+    }   
+    ifx_dcdc_dump_regs (); 
     return 0;
 }
 /*
@@ -390,12 +390,12 @@ static int __init ifx_dcdc_init (void)
         printk("%s: Failed to allocate mem for dcdc dev", __FUNCTION__);
         return -ENOMEM;
     }
-
+    
     memset (ifx_dcdc_dev, 0, sizeof(DcDcDevt));
-    memcpy (ifx_dcdc_dev->name, IFX_DCDC_DEV_NAME, IFX_DCDC_DEV_NAMSIZ);
-
+    memcpy (ifx_dcdc_dev->name, IFX_DCDC_DEV_NAME, IFX_DCDC_DEV_NAMSIZ); 
+    
     ifx_dcdc_dev->ifx_dcdc_lock = SPIN_LOCK_UNLOCKED;
-
+    
     ret = register_chrdev(0, IFX_DCDC_DEV_NAME, &ifx_dcdc_fops);
     if (ret < 0){
         printk("%s: Dev registeration Failed", __FUNCTION__);
@@ -407,11 +407,11 @@ static int __init ifx_dcdc_init (void)
     ifx_dcdc_init_proc_entry ();
 
 /* Now read the current voltage from the DCDC converter*/
-    ifx_dcdc_dev->Current_voltage =
+    ifx_dcdc_dev->Current_voltage = 
                  (*Ifx_dcdc_Platform_CallBack_table.Ifx_dcdc_voltage_get_cb )();
-
+ 
     IFX_DCDC_PRINT ("IFX device registeration Successfull");
-    return 0;
+    return 0; 
 }
 /*==============================================================================
 *  Function:        ifx_dcdc_exit

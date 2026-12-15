@@ -5,11 +5,6 @@ config MIPS
 	select HAVE_IDE
 	select HAVE_OPROFILE
 	select HAVE_ARCH_KGDB
-	select HAVE_FUNCTION_TRACER
-	select HAVE_FUNCTION_TRACE_MCOUNT_TEST
-	select HAVE_DYNAMIC_FTRACE
-	select HAVE_FTRACE_MCOUNT_RECORD
-	select HAVE_FUNCTION_GRAPH_TRACER
 	# Horrible source of confusion.  Die, die, die ...
 	select EMBEDDED
 	select RTC_LIB if !LEMOTE_FULOONG2E
@@ -150,7 +145,6 @@ config MACH_FUSIV
 
 config LANTIQ
 	bool "Support for Lantiq chips"
-	select SYS_HAS_EARLY_PRINTK
 
 config MACH_DECSTATION
 	bool "DECstations"
@@ -208,7 +202,7 @@ config MACH_JAZZ
 	help
 	 This a family of machines based on the MIPS R4030 chipset which was
 	 used by several vendors to build RISC/os and Windows NT workstations.
-	 Members include the Acer PICA, MIPS Magnum 4000, MIPS Millennium and
+	 Members include the Acer PICA, MIPS Magnum 4000, MIPS Millenium and
 	 Olivetti M700-10 workstations.
 
 config LASAT
@@ -708,17 +702,6 @@ config CAVIUM_OCTEON_REFERENCE_BOARD
 		Hikari
 	  Say Y here for most Octeon reference boards.
 
-config  MACH_AR7100
-	bool "Support for Atheros ar7100 based boards"
-	select DMA_NONCOHERENT
-	select IRQ_CPU
-	select CEVT_R4K
-	select CSRC_R4K
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select HW_HAS_PCI
-
 config  MACH_AR7240
 	bool "Support for Atheros ar7240 based board"
 	select DMA_NONCOHERENT
@@ -754,7 +737,6 @@ config  MACH_AR724x
 	select SYS_SUPPORTS_BIG_ENDIAN
 	select HW_HAS_PCI
 	select HAVE_KERNEL_LZMA
-	select ATH_BSP
     select MACH_ATHEROS
 	select GENERIC_HARDIRQS_NO__DO_IRQ
 
@@ -770,7 +752,6 @@ config  MACH_AR933x
 	select SYS_SUPPORTS_32BIT_KERNEL
 	select SYS_SUPPORTS_BIG_ENDIAN
 	select HAVE_KERNEL_LZMA
-	select ATH_BSP
     select MACH_ATHEROS
 
 config  MACH_AR934x
@@ -785,25 +766,13 @@ config  MACH_AR934x
 	select SYS_SUPPORTS_BIG_ENDIAN
 	select HW_HAS_PCI
 	select HAVE_KERNEL_LZMA
-	select ATH_BSP
     select MACH_ATHEROS
 	select GENERIC_HARDIRQS_NO__DO_IRQ
 
-config  MACH_QCA955x
-	bool "Support for Atheros ar955x based board"
-	select DMA_NONCOHERENT
-	select IRQ_CPU
-	select CEVT_R4K
-	select CSRC_R4K
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select HW_HAS_PCI
-	select HAVE_KERNEL_LZMA
-	select ATH_BSP
-    select MACH_ATHEROS
-	select GENERIC_HARDIRQS_NO__DO_IRQ
+config  NMI_ARBITER_WORKAROUND
+	bool "Workaround for Atheros ar934x based board"
+	default y
+    depends on MACH_AR934x
 
 config  MACH_AR7100
     bool "Support for Atheros ar7100 based boards"
@@ -816,61 +785,62 @@ config  MACH_AR7100
     select SYS_SUPPORTS_BIG_ENDIAN
     select HW_HAS_PCI
 
+
+config  AR9100
+    bool "Support for Atheros ar9100 extenstions to ar7100"
+    depends on MACH_AR7100
+
+config  AR7100_LOW
+    bool "Support for loading AR7100 in low memory"
+    depends on MACH_AR7100
+
+config AR7100_EMULATION
+    bool "build system for AR7100 emulation board?"
+    depends on MACH_AR7100
+
 endchoice
 
-config  NMI_ARBITER_WORKAROUND
-	bool "Workaround for Atheros ar934x based board"
-	default y
-    depends on MACH_AR934x
+config ATH_SYS_TYPE
+	string "Atheros system type"
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x
+	default "Atheros AR7240" if MACH_AR7240
+	default "Atheros AR724x" if MACH_AR724x
+	default "Atheros AR9330 (Hornet)" if MACH_AR933x
+	default "Atheros AR934x" if MACH_AR934x
 
-
-config ATH_DDR_RELEASE_TIMER
-	int "Use RST Timer 2 to prevent CPU hogging the DDR"
-	depends on MACH_AR934x || MACH_QCA955x
-	default 0 if MACH_AR934x || MACH_QCA955x
-	help
-	  Use the second RST Timer to prevent CPU from hogging the DDR
-	  Set this to zero to turn off this feature
-
-config ATH_TURN_ON_DDR_HOG
-	bool "DDR Hog code [Debug helpers]"
-	depends on MACH_AR934x || MACH_QCA955x
-	default n
-	help
-	  DDR Hogging code snippets. This is used while testing
-	  to re-create USB Babble (or) SLIC/I2S failures.
-
-config ATH_TEST_TIMER
-	bool "Validate WDT and other timers"
-	depends on MACH_QCA955x
-	default n
-
+config ATH_MACH_TYPE
+	int "Atheros MIPS Mach type"
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x
+	default 1 if MACH_AR7240
+	default 1 if MACH_AR724x
+	default 2 if MACH_AR933x
+	default 3 if MACH_AR934x
 
 config ATH_EMULATION
 	bool "Build for Atheros emulation boards"
-	depends on MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR724x || MACH_AR933x || MACH_AR934x
 
 config INSMOD_KSEG0
 	bool "Allocation of code segment when inserting module from KSEG0"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x
 
 config PERICOM
 	bool "Pericom Switch support"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x
 
 config I2S
 	bool "I2s support"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x
 	default n
 
 config KMALLOC_MINALIGN_64BYTE
 	bool "64 byte min alignment for kmalloc"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x
 	default n
 
 config PRIV_SKB_MEM
 	bool "Use contiguous fixed memory pool for SKBs of size less than 4KB"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x
 	default n
 
 config PRIV_SKB_MEM_2K
@@ -883,19 +853,16 @@ config PRIV_SKB_MEM_4K
 	depends on PRIV_SKB_MEM
     default 9
 
-config WLAN_4K_SKB_OPT
-	bool "Allocate 4K-SKB with separate SKB shinfo to save memory"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
+config ATH_2X8
+	bool "Build for 2x8 config"
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x
+	select VIRT_CPU_ACCOUNTING
+	select KMALLOC_MINALIGN_64BYTE
 	default n
 
-config ATH_PERF
-	bool "Try to improve Performance"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
-	default n
-
-config ATH_HWCS
-	bool "Enable Atheros H/W Checksum Engine"
-	depends on MACH_AR934x || MACH_QCA955x
+config VIRT_CPU_ACCOUNTING
+	bool "Build for 2x8 config"
+	depends on ATH_2X8
 	default n
 
 config MACH_HORNET
@@ -913,7 +880,6 @@ config MACH_HORNET
 config HORNET_EMULATION
     bool "build system for Hornet emulation board?"
     depends on MACH_HORNET
-
 
 if LANTIQ
 #IFX platform specific
@@ -934,30 +900,6 @@ source "arch/mips/cavium-octeon/Kconfig"
 source "arch/mips/loongson/Kconfig"
 
 endmenu
-
-config ATH_BSP
-	bool
-
-config WATCHDOG_RESET_TIMER
-	bool "Support crash recovery depeding on watch dog"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_HORNET
-	default n
-
-config ATH_SYS_TYPE
-	string "Atheros system type"
-	depends on ATH_BSP
-	default "Atheros AR724x" if MACH_AR724x
-	default "Atheros AR9330 (Hornet)" if MACH_AR933x
-	default "Atheros AR934x" if MACH_AR934x
-	default "QCA955x" if MACH_QCA955x
-
-config ATH_MACH_TYPE
-	int "Atheros MIPS Mach type"
-	depends on ATH_BSP
-	default 1 if MACH_AR724x
-	default 2 if MACH_AR933x
-	default 3 if MACH_AR934x
-	default 4 if MACH_QCA955x
 
 config RWSEM_GENERIC_SPINLOCK
 	bool
@@ -2080,18 +2022,6 @@ config SIBYTE_DMA_PAGEOPS
 config CPU_HAS_PREFETCH
 	bool
 
-config AVM_WP
-    bool "AVM Watchpoint Handler for MIPS 34Kc"
-    depends on CPU_MIPS_34K
-
-config AVM_WP_PROC
-    bool "AVM Watchpoint Handler Proc-Interface"
-    depends on AVM_WP
-
-config DUMP_CP0
-    bool "Debug Dump of CP0 Registers"
-    depends on AVM_WP_PROC
-
 choice
 	prompt "MIPS MT options"
 
@@ -2646,21 +2576,11 @@ config HW_HAS_EISA
 config HW_HAS_PCI
 	bool
 
-config ATH_HAS_PCI_RC2
-	bool "Support for PCI controller RC2"
-	depends on HW_HAS_PCI
-	select PCI_DOMAINS
-	help
-	  Find out whether you have a RC2 in the system. RC2 is the name of a
-	  2nd PCIe Root Complex.Other default Root Complex is RC1.
-	  If you have RC2,say Y, otherwise N.
-
-
 config PCI
 	bool "Support for PCI controller"
 	depends on HW_HAS_PCI
 	select PCI_DOMAINS
-	select ARCH_SUPPORTS_MSI if ((VR9 || AR10) && IFX_PCIE)
+	select ARCH_SUPPORTS_MSI if (VR9 && IFX_PCIE)
 	help
 	  Find out whether you have a PCI motherboard. PCI is the name of a
 	  bus system, i.e. the way the CPU talks to the other stuff inside
@@ -2803,17 +2723,17 @@ source "drivers/cpuidle/Kconfig"
 
 config AVM_CPUFREQ
     bool "AVM CPUFREQ interface support"
-    depends on PM && (LANTIQ || MIPS_UR8)
+    depends on PM && (AR9 || VR9 || MIPS_UR8)
     default no
 	help
-	  This option will enable CPUFREQ interface support on LANTIQ/UR8
+	  This option will enable CPUFREQ interface support on AR9/VR9/UR8
 
 config AVM_CPUIDLE
     bool "AVM CPUIDLE interface support"
-    depends on PM && (LANTIQ || MIPS_UR8)
+    depends on PM && (AR9 || VR9 || MIPS_UR8)
     default no
 	help
-	  This option will enable CPUIDLE interface support on LANTIQ/UR8
+	  This option will enable CPUIDLE interface support on AR9/VR9/UR8
 
 endmenu
 

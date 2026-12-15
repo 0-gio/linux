@@ -134,10 +134,4 @@ config AVM_ARCH_STATIC_WLAN_MEMORY_SIZE
 	depends on AVM_ARCH_STATIC_WLAN_MEMORY
         default 0
 
-#
-# Whether Atheros AoW is supported for a given platform.
-#
-config HAVE_AOW_PLATFORM_SUPPORT
-	bool
-
 source "kernel/gcov/Kconfig"

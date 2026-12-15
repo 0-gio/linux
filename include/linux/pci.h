@@ -816,7 +816,6 @@ void pci_walk_bus(struct pci_bus *top, int (*cb)(struct pci_dev *, void *),
 int pci_cfg_space_size_ext(struct pci_dev *dev);
 int pci_cfg_space_size(struct pci_dev *dev);
 unsigned char pci_bus_max_busnr(struct pci_bus *bus);
-int pci_find_preexist_bus_nr(const struct pci_bus *from);
 int pcibios_host_nr(void);
 int pcibios_1st_host_bus_nr(void);
 
@@ -1236,7 +1235,11 @@ enum pci_fixup_pass {
 			suspend##vendor##device##hook, vendor, device, hook)
 
 
+#ifdef CONFIG_ATH_2X8
+#define pci_fixup_device(...)	/* nothing */
+#else
 void pci_fixup_device(enum pci_fixup_pass pass, struct pci_dev *dev);
+#endif
 
 void __iomem *pcim_iomap(struct pci_dev *pdev, int bar, unsigned long maxlen);
 void pcim_iounmap(struct pci_dev *pdev, void __iomem *addr);

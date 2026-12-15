@@ -26,6 +26,8 @@
 IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value) 
 {
 		IFX_uint32_t regValue, regAddr, mask;
+
+        /*--- printk(KERN_ERR "[%s] offset 0x%x << 0x%x size %d ", __FUNCTION__, Offset, Shift, Size); ---*/
 		
 		/* Prepare the register address */
 		regAddr = VR9_BASE_ADDRESS + (Offset * 4);
@@ -37,12 +39,14 @@ IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offs
 		/* Prepare the mask	*/
 		mask = (1 << Size) - 1 ;
 
-		/* Bit shifting to the exract bit field */
+		/* Bit shifting to the exact bit field */
 		regValue = (regValue >> Shift);
 		
 		*value = (regValue & mask);
+        /*--- printk("Value 0x%x\n", *value); ---*/
 
 //		printk(" >> ifx_switch_hw_ll_direct_access_read => value [%x]\n",*value);
+//
 	
 		return IFX_SUCCESS;
 }
@@ -59,6 +63,8 @@ IFX_return_t ifx_ethsw_ll_DirectAccessWrite(IFX_void_t *pDevCtx, IFX_int16_t Off
 {
 		IFX_uint32_t regValue, regAddr, mask;
 		
+        /*--- printk(KERN_ERR "[%s] offset 0x%x << 0x%d size %d Value 0x%x\n", __FUNCTION__, Offset, Shift, Size, value); ---*/
+
 		/* Prepare the register address */
 		regAddr = VR9_BASE_ADDRESS + (Offset * 4);
 		
@@ -76,7 +82,7 @@ IFX_return_t ifx_ethsw_ll_DirectAccessWrite(IFX_void_t *pDevCtx, IFX_int16_t Off
 		/*  Mask out the bit field from the read register and place in the new value */
 		value = ( regValue & ~mask ) | value ;
 		
-//		printk("write value = 0x%x\n", value);
+        /*--- printk(KERN_ERR "   ifx-ll-write 0x%x ---> 0x%x\n" , value, regAddr); ---*/
 		/* Write into register */
 		VR9_REG32_ACCESS(regAddr) = value ;
 //	*((volatile IFX_uint32_t *)(RegAddr)) = value;

@@ -29,7 +29,7 @@
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 
-#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+#if defined(CONFIG_ARCH_PUMA5)
 #include <asm/performance.h>
 static inline unsigned int avm_profile_counter(void) {
     return read_p15_cycle_counter() << 5; /*--- / 64 * 32 = takt / 2 ->  wie get_cycle() auf dem MIPS ---*/
@@ -72,7 +72,7 @@ static inline void avm_profile_counter_exit(void) {
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS)
 #include <asm/mipsregs.h>
 static inline void avm_profile_counter_init(void) { }
 static inline void avm_profile_counter_exit(void) { }
@@ -136,15 +136,12 @@ enum _avm_profile_data_type {
     avm_profile_data_type_cpphyrx_end = 20,
     avm_profile_data_type_func_begin = 21,
     avm_profile_data_type_func_end = 22,
-    avm_profile_data_type_trigger_tasklet_begin = 23,
-    avm_profile_data_type_trigger_tasklet_end = 24,
     avm_profile_data_type_unknown
 };
 
 struct _avm_profile_data {
     /* offset 0x00 */ struct task_struct *curr;
-    /* offset 0x04 */ enum _avm_profile_data_type type : 8;
-    /* offset 0x05 */ unsigned int cpu_id : 8;
+    /* offset 0x04 */ enum _avm_profile_data_type type : 16;
     /* offset 0x06 */ unsigned int id : 16;
     /* offset 0x08 */ unsigned int addr;  /* obersten 3 bit geben die quelle an */
     /* offset 0x0C */ unsigned int time;

@@ -53,9 +53,6 @@
 #define MACH_GROUP_IFX MACH_GROUP_AR9
 #define MACH_TYPE_IFX  MACH_AR9
 
-#if !defined(CONFIG_AR9)
-#error: obscure platform
-#endif/*--- #if defined(CONFIG_AR9) ---*/
 
 /***********************************************************************/
 /*  Module      :  WDT register address and bits                       */
@@ -1323,7 +1320,7 @@ enum {
 /*
  *  Routine for Voice
  */
-extern const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+extern void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
 
 
 #endif /* AR9_H */

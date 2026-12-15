@@ -111,22 +111,20 @@ static int
 ifx_pci_can_access(struct pci_bus *bus, int devfn, int where)
 {
     u32 devno;
+    devno = PCI_SLOT(devfn);
+    /*--- printk(KERN_ERR "[%s] devno %x ifx_pci_cfg_space 0x%x pci_config_addr(bus->number %d, devfn %p, where  0x%x) %x\n", ---*/
+        /*--- __FUNCTION__, devno, (u32)ifx_pci_cfg_space, bus->number, devfn, where, pci_config_addr(bus->number, devfn, where)); ---*/
 
     if (!(ifx_pci_bus_status & PCI_BUS_ENABLED))
         return 0;
 
     if (bus->number == 0) {
-        devno = PCI_SLOT(devfn);
         if (get_dbe(devno, (volatile u32*) ((u32)ifx_pci_cfg_space + pci_config_addr(bus->number, devfn, where)))) {
             return 0;
         } 
-        else {
-            return 1;
-        }
-    } 
-    else {
         return 1;
-    }
+    } 
+    return 1;
 }
 
 static inline void

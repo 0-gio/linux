@@ -10,7 +10,7 @@
  * alle Daten koennen mit cat /dev/debug abgeholt werden
 \*--------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...);
-int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker);
+int avm_DebugvPrintf(unsigned Mode, const char *format, va_list marker);
 
 /*-------------------------------------------------------------------------------------*\
  * Debug-Funktion am Treiber anmelden

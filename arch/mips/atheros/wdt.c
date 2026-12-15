@@ -59,7 +59,7 @@ static inline uint32_t ath_get_wd_timer(void)
 /* Set the timeout value in the watchdog register */
 void ath_set_wd_timer(uint32_t usec /* micro seconds */)
 {
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x)
+#ifdef CONFIG_MACH_AR934x
 	usec = usec * (ath_ref_freq / USEC_PER_SEC);
 #else
 	usec = usec * (ath_ahb_freq / USEC_PER_SEC);
@@ -103,7 +103,6 @@ static inline uint32_t ath_get_wd_timer_last(void)
 }
 #endif /* ATH_WDT_TEST_CODE */
 
-#ifndef CONFIG_WATCHDOG_RESET_TIMER
 irqreturn_t ath_wdt_isr(int cpl, void *dev_id)
 {
 	unsigned delay;
@@ -126,11 +125,10 @@ irqreturn_t ath_wdt_isr(int cpl, void *dev_id)
 		wake_up(&wdt->wq);
 	} else {
 		extern void ath_restart(char *);
-		ath_restart("watchdog");
+		ath_restart(NULL);
 	}
 	return IRQ_HANDLED;
 }
-#endif /* CONFIG_WATCHDOG_RESET_TIMER */
 
 static int athwdt_open(struct inode *inode, struct file *file)
 {
@@ -254,18 +252,10 @@ static struct miscdevice athwdt_miscdev = {
 	&athwdt_fops
 };
 
-#ifdef CONFIG_WATCHDOG_RESET_TIMER
-extern int athwdt_init(void);
-#else
 int __init athwdt_init(void)
 {
 	int ret;
-	uint32_t	*sram = KSEG1ADDR(ATH_SRAM_BASE + 0x934);
-
 	extern void ath_gpio_config_input(int);
-#ifdef CONFIG_MACH_AR934x
-	extern void athwdt_timer_init(void);
-#endif
 
 	printk("%s: Registering WDT ", __func__);
 	if ((ret = misc_register(&athwdt_miscdev))) {
@@ -275,22 +265,9 @@ int __init athwdt_init(void)
 		printk("success\n");
 	}
 
-	if (ath_reg_rd(RST_WATCHDOG_TIMER_CONTROL_ADDRESS) &
-		RST_WATCHDOG_TIMER_CONTROL_LAST_MASK) {
-		*sram = (*sram + 1);
-		printk("Watchdog Reset count: %u\n", *sram);
-	} else {
-		*sram = 0;
-	}
-
-
-#ifdef CONFIG_MACH_AR934x
-	athwdt_timer_init();
-#endif
 	ath_gpio_config_input(ATH_GPIO_RESET);
 
 	return 0;
 }
-#endif /* CONFIG_WATCHDOG_RESET_TIMER */
 
 late_initcall(athwdt_init);

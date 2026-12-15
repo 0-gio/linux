@@ -14,10 +14,7 @@
 #include <switch_api/ifx_ethsw_pce.h>
 #include <switch_api/ifx_ethsw_flow_ll.h>
 #include <switch_api/ifx_ethsw_core_platform.h>
-#ifdef IFX_ETHSW_API_COC
-	#include <switch_api/ifx_ethsw_pm.h>
-#endif
-#define MULTI_PCE_RULES_INDEX	40
+
 #define FLOW_TABLE_DEBUG	0
 /********************/
 /* Global Variables */
@@ -27,6 +24,13 @@ IFX_uint8_t VERSION_NAME[]= SWITCH_API_MODULE_NAME " for GSWITCH Platform";
 IFX_uint8_t VERSION_NUMBER[] = SWITCH_API_DRIVER_VERSION;
 IFX_uint8_t MICRO_CODE_VERSION_NAME[]= " GSWIP macro revision ID";
 IFX_uint8_t MICRO_CODE_VERSION_NUMBER[] = "0x"MICRO_CODE_VERSION;
+
+static IFX_uint16_t MULTICAST_TABLE_COUNTER = 0;
+static IFX_uint16_t MULTICAST_TABLE_PORT_INCLUDE = 0;
+static IFX_uint16_t MULTICAST_TABLE_PORT_EXCLUDE = 0;
+static IFX_boolean_t MULTICAST_TABLE_STATUS = IFX_DISABLE;
+static IFX_uint8_t  MULTICAST_ROUTERPORT_COUNTER = 0;
+static IFX_uint16_t METER_COUNTER = 0;
 static IFX_uint8_t PortRedirectFlag = 0;
 
 /******************************/
@@ -70,14 +74,13 @@ static IFX_ETHSW_CapDesc_t CAP_Description[] = {
 /*****************/
 /* Function Body */
 /*****************/
-#if defined (CONFIG_LTQ_MULTICAST ) && CONFIG_LTQ_MULTICAST
 #if defined(FLOW_TABLE_DEBUG) && FLOW_TABLE_DEBUG
 IFX_return_t IFX_FLOW_MULTICAST_SW_Table_Print(IFX_void_t)
 {
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i ;
-
+	
 	IFXOS_PRINT_INT_RAW("|======MULTICAST SW Table =======|\n");
 	for (i = 0; i < 64; i++) {
 		pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
@@ -91,13 +94,13 @@ IFX_return_t IFX_FLOW_MULTICAST_SW_Table_Print(IFX_void_t)
 	}
 	return IFX_SUCCESS;
 }   /* -----  end of function IP DA/SA LSB Table  ----- */
-#endif /* FLOW_TABLE_DEBUG */
-#endif /* CONFIG_LTQ_MULTICAST */
+#endif
+
 static void IFX_FLOW_PortCfg_Init (IFX_void_t *pDevCtx)
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint32_t i, value;
-
+	
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_PPORTS_OFFSET,	\
 			VR9_ETHSW_CAP_1_PPORTS_SHIFT, VR9_ETHSW_CAP_1_PPORTS_SIZE, &value);
 	pEthSWDev->nPortNumber = value;
@@ -107,259 +110,201 @@ static void IFX_FLOW_PortCfg_Init (IFX_void_t *pDevCtx)
 		pEthSWDev->PortConfig[i].bPortEnable = 1;
 	}
 	pEthSWDev->STP_8021x_Config.eForwardPort = IFX_ETHSW_PORT_FORWARD_DEFAULT;
-	pEthSWDev->STP_8021x_Config.n8021X_ForwardPortId = pEthSWDev->nCPU_Port/* VRX_PLATFORM_CPU_PORT */;
+	pEthSWDev->STP_8021x_Config.n8021X_ForwardPortId = VRX_PLATFORM_CPU_PORT;
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_VPORTS_OFFSET,	\
 			VR9_ETHSW_CAP_1_VPORTS_SHIFT, VR9_ETHSW_CAP_1_VPORTS_SIZE, &value);
 	pEthSWDev->nTotalPortNumber = value + pEthSWDev->nPortNumber;
-}   /* -----  end of function IFX_FLOW_PortCfg_Init  ----- */
-#if defined (CONFIG_LTQ_MULTICAST ) && CONFIG_LTQ_MULTICAST
+}   /* -----  end of function IFX_FLOW_VLAN_Table_Init  ----- */
+
 static void IFX_FLOW_MULTICAST_SW_Table_Init (IFX_void_t *pDevCtx)
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint32_t i,value;
-
+	
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_8_MCAST_OFFSET,	\
 			VR9_ETHSW_CAP_8_MCAST_SHIFT, VR9_ETHSW_CAP_8_MCAST_SIZE, &value);
-	memset(&pEthSWDev->IGMP_Flags, 0 , sizeof(IFX_FLOW_IGMP_t));
-	pEthSWDev->IGMP_Flags.nSwTblSize = value;
-	for ( i = 0; i < pEthSWDev->IGMP_Flags.nSwTblSize; i++ ) {
-		pEthSWDev->IGMP_Flags.multicast_sw_table[i].SrcIp_LSB_Index = 0x7F;
-		pEthSWDev->IGMP_Flags.multicast_sw_table[i].DisIp_LSB_Index = 0x7F;
-		pEthSWDev->IGMP_Flags.multicast_sw_table[i].SrcIp_MSB_Index = 0x1F;
-		pEthSWDev->IGMP_Flags.multicast_sw_table[i].DisIp_MSB_Index = 0x1F;
-	}
+		memset(&pEthSWDev->IGMP_Flags, 0 , sizeof(IFX_FLOW_IGMP_t));
+		pEthSWDev->IGMP_Flags.nSwTblSize = value;
+		for ( i = 0; i < pEthSWDev->IGMP_Flags.nSwTblSize; i++ ) {
+			pEthSWDev->IGMP_Flags.multicast_sw_table[i].SrcIp_LSB_Index = 0x3F;
+			pEthSWDev->IGMP_Flags.multicast_sw_table[i].DisIp_LSB_Index = 0x3F;
+			pEthSWDev->IGMP_Flags.multicast_sw_table[i].SrcIp_MSB_Index = 0x1F;
+			pEthSWDev->IGMP_Flags.multicast_sw_table[i].DisIp_MSB_Index = 0x1F;
+		}
 
-}   /* -----  end of function IFX_FLOW_MULTICAST_SW_Table_Init  ----- */
+}   /* -----  end of function IFX_FLOW_VLAN_Table_Init  ----- */
 
 /* Multicast Software Table Include/Exclude Add function */
 IFX_int32_t ifx_multicast_sw_table_write(IFX_void_t *pDevCtx, IFX_ETHSW_multicastTable_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pDEVHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_int32_t	i,j, exclude_rule=IFX_FALSE;
-	IFX_int32_t	Dip_lsb_tab_index = 0x7F,Dip_msb_tab_index = 0x7F,Sip_lsb_tab_index = 0x7F,Sip_msb_tab_index = 0x7F;
-	IFX_int32_t dip_lsb_ind = 0, dip_msb_ind = 0, sip_lsb_ind =0, sip_msb_ind = 0;
-	IFX_boolean_t new_entry=IFX_FALSE;
+	IFX_uint32_t    i,j, Dip_tab_index, Sip_tab_index = 0xFF, WildCard_tab_index = 0xFF;
+	IFX_boolean_t   DIP_SIP_MATCH = IFX_FALSE,WILDCARDFOUND = IFX_FALSE;
 	IFX_void_t *pDev = IFX_NULL;
 	IFX_PCE_t *pIPTmHandle = &pDEVHandle->PCE_Handler;
 	IFX_FLOW_IGMP_t *pIGMPTbHandle = &pDEVHandle->IGMP_Flags;
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
-	IFX_PCE_IP_DASA_LSB_TBL_t	dasa_lsb_tbl;
-	IFX_PCE_IP_DASA_MSB_TBL_t	dasa_msb_tbl;
+	IFX_PCE_IP_DASA_LSB_TBL_t  dasa_lsb_tbl;
 	
 	memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 	memset(&dasa_lsb_tbl, 0, sizeof(IFX_PCE_IP_DASA_LSB_TBL_t));
-	memset(&dasa_msb_tbl, 0, sizeof(IFX_PCE_IP_DASA_MSB_TBL_t));
-	if ((pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE)|| (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE)) {
-		if (pDEVHandle->IGMP_Flags.bIGMPv3 != IFX_TRUE) {
-			IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (The bIGMPv3 need to enable) \n", __FILE__, __FUNCTION__, __LINE__);
-			return IFX_ERROR;
-		}
+	if ((pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE)	\
+		|| (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE)) {
+			if (pDEVHandle->IGMP_Flags.bIGMPv3 != 1) {
+				IFXOS_PRINT_INT_RAW("The bIGMPv3 need to enable\n");
+				return IFX_ERROR;
+			}
 	}
-	if ( (pPar->eIPVersion != IFX_ETHSW_IP_SELECT_IPV4 ) && (pPar->eIPVersion != IFX_ETHSW_IP_SELECT_IPV6 ) ) {
-		IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IPv4/IPV6 need to enable) \n", __FILE__, __FUNCTION__, __LINE__);
-		return IFX_ERROR;
+	/* First, search for DIP in the DA/SA table (DIP LSB) */
+	for ( i = 0; i < 4 ; i++) {
+		dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gda.nIPv4 >> ( i * 8)) & 0xFF);
 	}
-	if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV4 /* IPv4 */) {
-		/* First, search for DIP in the DA/SA table (DIP LSB) */
-		for ( i = 0; i < 4 ; i++) {
-			dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gda.nIPv4 >> ( i * 8)) & 0xFF);
-		}
-		/* DIP LSB Nibble Mask */
-		dasa_lsb_tbl.mask = 0xFF00;
-	}
-	if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 /* IPv6 */) {
-		/* First, search for DIP in the DA/SA table (DIP MSB) */
-		for (i = 0, j = 7; i < 4; i++, j-=2) {
-			dasa_msb_tbl.ip_msb[j-1]= (pPar->uIP_Gda.nIPv6[i] & 0xFF);
-			dasa_msb_tbl.ip_msb[j]	= ((pPar->uIP_Gda.nIPv6[i] >> 8) & 0xFF);
-		}
-		dasa_msb_tbl.mask = 0;/* DIP MSB Nibble Mask */
-		Dip_msb_tab_index = find_software_msb_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_msb_tbl);
-		if (Dip_msb_tab_index == 0xFF ) {
-			Dip_msb_tab_index = ifx_pce_tm_ip_dasa_msb_tbl_write(&pIPTmHandle->pce_sub_tbl,&dasa_msb_tbl);
-			dip_msb_ind = 1;
-		} 
-		if (Dip_msb_tab_index < 0 ) {
-			IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Table full ) \n", __FILE__, __FUNCTION__, __LINE__);
-			return IFX_ERROR;
-		}
-		/* First, search for DIP in the DA/SA table (DIP LSB) */
-		for (i = 0, j =7; i < 4; i++, j-=2) {
-			dasa_lsb_tbl.ip_lsb[j-1]= (pPar->uIP_Gda.nIPv6[i+4] & 0xFF);
-			dasa_lsb_tbl.ip_lsb[j]	= ((pPar->uIP_Gda.nIPv6[i+4] >> 8) & 0xFF);
-		}
-		dasa_lsb_tbl.mask = 0;/* DIP LSB Nibble Mask */
-	}
-	Dip_lsb_tab_index = find_software_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
-	if (Dip_lsb_tab_index == 0xFF ) {
-		Dip_lsb_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
-		dip_lsb_ind = 1;
-	}
-	if (Dip_lsb_tab_index < 0 ) {
-		IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Table full ) \n", __FILE__, __FUNCTION__, __LINE__);
-		return IFX_ERROR;
-	}	
-	if ( ( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) || 	\
-		( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) ) {
-		if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV4 ) {
+	/* DIP LSB Nibble Mask */
+	dasa_lsb_tbl.mask = 0xFF00;
+	Dip_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+	if ((pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE)	\
+			|| (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE)) {
+		if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) {
 			/* Second, search for SIP in the DA/SA table ( SIP LSB) */
 			for ( i = 0; i < 4 ; i++) {
 				dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gsa.nIPv4 >> ( i * 8)) & 0xFF);
 			}
 			/* DIP LSB Nibble Mask */
 			dasa_lsb_tbl.mask = 0xFF00;
-			if ( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
-				if(dasa_lsb_tbl.ip_lsb[3] == 0 && dasa_lsb_tbl.ip_lsb[2] == 0 &&	\
-	   				dasa_lsb_tbl.ip_lsb[1] == 0 && dasa_lsb_tbl.ip_lsb[0] == 0) {
-	   				IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (Exclude Rule Source IP is Wildcard  ) \n", __FILE__, __FUNCTION__, __LINE__);
-	   				return IFX_ERROR;
-	   			}
-	   		}
-		}
-		if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6) {
-			int src_zero=0;
-				/* First, search for DIP in the DA/SA table (DIP MSB) */
-			for (i = 0,j=7; i < 4; i++,j-=2) {
-				dasa_msb_tbl.ip_msb[j-1]= (pPar->uIP_Gsa.nIPv6[i] & 0xFF);
-				dasa_msb_tbl.ip_msb[j]	= ((pPar->uIP_Gsa.nIPv6[i] >> 8) & 0xFF);
+			Sip_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+		} else {
+			/* Place the WildCard Entry */
+			for ( i = 0; i < 4 ; i++) {
+				dasa_lsb_tbl.ip_lsb[i] = 0;
 			}
-			dasa_msb_tbl.mask = 0;/* DIP MSB Nibble Mask */
-			if ( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
-				if(	dasa_msb_tbl.ip_msb[0] == 0 && dasa_msb_tbl.ip_msb[1] == 0 &&	\
-	   				dasa_msb_tbl.ip_msb[2] == 0 && dasa_msb_tbl.ip_msb[3] == 0 && 	\
-	   				dasa_msb_tbl.ip_msb[4] == 0 && dasa_msb_tbl.ip_msb[5] == 0 && 	\
-	   				dasa_msb_tbl.ip_msb[6] == 0 && dasa_msb_tbl.ip_msb[7] == 0 	) {
-	   					src_zero = 1;
-	   			}
-	   		}
-			/* First, search for DIP in the DA/SA table (DIP LSB) */
-			for (i = 0,j=7; i < 4; i++,j-=2) {
-				dasa_lsb_tbl.ip_lsb[j-1]		= (pPar->uIP_Gsa.nIPv6[i+4] & 0xFF);
-				dasa_lsb_tbl.ip_lsb[j]	= ((pPar->uIP_Gsa.nIPv6[i+4] >> 8) & 0xFF);
-			}
-			dasa_lsb_tbl.mask = 0;/* DIP LSB Nibble Mask */
-			if ( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
-				if(	dasa_lsb_tbl.ip_lsb[0] == 0 && dasa_lsb_tbl.ip_lsb[1] == 0 &&	\
-	   				dasa_lsb_tbl.ip_lsb[2] == 0 && dasa_lsb_tbl.ip_lsb[3] == 0 && 	\
-	   				dasa_lsb_tbl.ip_lsb[4] == 0 && dasa_lsb_tbl.ip_lsb[5] == 0 && 	\
-	   				dasa_lsb_tbl.ip_lsb[6] == 0 && dasa_lsb_tbl.ip_lsb[7] == 0 	) {
-	   				if ( src_zero) {
-	   					IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (Exclude Rule Source IP is Wildcard  ) \n", __FILE__, __FUNCTION__, __LINE__);
-	   					return IFX_ERROR;
-	   				}
-	   			}
-	   		}
-			Sip_msb_tab_index = find_software_msb_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_msb_tbl);
-			if (Sip_msb_tab_index == 0xFF ) {
-				Sip_msb_tab_index = ifx_pce_tm_ip_dasa_msb_tbl_write(&pIPTmHandle->pce_sub_tbl,&dasa_msb_tbl);
-				sip_msb_ind = 1;
-			}
-			if (Sip_msb_tab_index < 0 ) {
-				IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Table full ) \n", __FILE__, __FUNCTION__, __LINE__);
-				return IFX_ERROR;
-			}
-		}
-		Sip_lsb_tab_index = find_software_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
-		if (Sip_lsb_tab_index == 0xFF ) {
-			Sip_lsb_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
-			sip_lsb_ind = 1;
-		}
-		if (Sip_lsb_tab_index < 0 ) {
-			IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Table full ) \n", __FILE__, __FUNCTION__, __LINE__);
-			return IFX_ERROR;
+			dasa_lsb_tbl.mask = 0xFFFF;
+			WildCard_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+		/* SourceIP is wildcard, and start search for all DistIP and add the port entry */
+			for(i=0; i<pDEVHandle->IGMP_Flags.nSwTblSize; i++) {
+				/* Check if port was already exist */
+				if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_tab_index) &&	\
+						(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
+					switch (pIGMPTbHandle->multicast_sw_table[i].eModeMember ) {
+						case IFX_ETHSW_IGMP_MEMBER_DONT_CARE:
+							if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
+								pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[WildCard_tab_index]--;
+								return IFX_SUCCESS;
+							} else {
+							pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index]++;
+							}
+							/* Add the port */
+							pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
+							pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_DONT_CARE;
+							WILDCARDFOUND = IFX_TRUE;
+							/* Write Into HW Table */
+							pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = WildCard_tab_index;
+							pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
+							break;
+						case IFX_ETHSW_IGMP_MEMBER_EXCLUDE:
+							pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
+							/* Zero Port Map, delet the rule */
+							if (pIGMPTbHandle->multicast_sw_table[i].PortMap == 0) {
+								pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x3F;
+								pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = 0x3F;
+								pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
+								/* Delet the entry from Multicast sw Table */
+								pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
+							}
+							pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_EXCLUDE;
+							break;
+						case IFX_ETHSW_IGMP_MEMBER_INCLUDE:
+							if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
+								pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[WildCard_tab_index]--;
+								return IFX_SUCCESS;
+							} else {
+								pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index]++;
+								/* Add the port */
+								pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
+							}
+							pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_EXCLUDE;
+							break;
+					} /* end switch */
+					/* Now, we write into Multicast SW Table */
+					pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+					pData.table_index = i;
+					pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+					pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+					pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+					pData.valid = 1;
+					ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
+				}
 		}
 	}
-	/* update the entry for another port number if already exists*/
-	for(i=0; i<pDEVHandle->IGMP_Flags.nSwTblSize; i++) {
-		/* Check if port was already exist */
-		if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_lsb_tab_index) &&	\
-			(pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index == Dip_msb_tab_index) &&
-			(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == Sip_lsb_tab_index) &&	\
-			(pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index == Sip_msb_tab_index) &&
-			(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
-			if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
-				return IFX_SUCCESS;
+	/* Search all sw table for SrcIP && DisIP match */
+	for (i=0; i<pDEVHandle->IGMP_Flags.nSwTblSize; i++) {
+		if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_tab_index) &&	\
+			(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == Sip_tab_index) &&	\
+			( pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
+			if (pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) {
+				if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
+					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index]--;
+					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_tab_index]--;
+					return IFX_SUCCESS;
+				}
+				
+				/* Add the port */
+				pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
+				pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_INCLUDE;
+				DIP_SIP_MATCH = IFX_TRUE;
+				/* Write Into HW Table */
+				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = Sip_tab_index;
+				pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
+			} else if (pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
+				/* conflect rule replace by Include rule */
+				/* Add the port */
+				pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
+				pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_EXCLUDE;
+				DIP_SIP_MATCH = IFX_TRUE;
+				/* Write Into HW Table */
+				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = Sip_tab_index;
+				pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
 			}
-			switch (pIGMPTbHandle->multicast_sw_table[i].eModeMember ) {
-				case IFX_ETHSW_IGMP_MEMBER_DONT_CARE:
-					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index]++;
-					if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 )
-						pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index]++;
-					/* Add the port */
-					pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
-					break;
-				case IFX_ETHSW_IGMP_MEMBER_EXCLUDE:
-					exclude_rule = IFX_TRUE;
-				case IFX_ETHSW_IGMP_MEMBER_INCLUDE:
-					/* Add the port */
-					pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
-					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index]++;
-					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_lsb_tab_index]++;
-					if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 ) {
-						pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index]++;
-						pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Sip_msb_tab_index]++;
-					}
-					break;
-			} /* end switch */
 			/* Now, we write into Multicast SW Table */
-			memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 			pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
 			pData.table_index = i;
-			pData.key[1] = (pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index << 8)	\
-				| pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
-			pData.key[0] = (pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index << 8)	\
-				| pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
-			if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE)
-				pData.val[0] = (0 << pPar->nPortId);
-			else
-				pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+			pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+			pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+			pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
 			pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid;
 			ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
-			new_entry = IFX_TRUE;
-			if (exclude_rule == IFX_FALSE ) {
-				return IFX_SUCCESS;
-			}
-		}
-	}
-	
-	/* wildcard entry for EXCLUDE rule for  port number if already exists*/
-	if ((exclude_rule == IFX_TRUE) && (new_entry == IFX_TRUE) ) {
-		for(i=0; i<pDEVHandle->IGMP_Flags.nSwTblSize; i++) {
-			/* Check if port was already exist */
-			if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_lsb_tab_index) &&	\
-				(pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index == Dip_msb_tab_index) &&
-				(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == 0x7F) &&	\
-				(pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index == 0x7F) &&
-				(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
+		} else if((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_tab_index) &&	\
+			(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == WildCard_tab_index) &&	\
+			( pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
+			if (pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
 				if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
-					return IFX_SUCCESS;
-				} else {
-					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index]++;
-					if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 )
-						pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index]++;
-					/* Add the port */
-					pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
+					/* Found it, Remove the Port */
+					pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
+					/* check if the entry is empty port */
+					if (pIGMPTbHandle->multicast_sw_table[i].PortMap == 0) {
+						/* Remove the entry */
+						pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x3F;
+						pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = 0x3F;
+						pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
+						/* Delet the entry from Multicast sw Table */
+						pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
+					} else {
+						pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
+					}
+					/* Now, we write into Multicast SW Table */
+					pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+					pData.table_index = i;
+					pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+					pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+					pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+					pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid;
+					ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
 				}
-				pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_DONT_CARE;
-				memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-				pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
-				pData.table_index = i;
-				pData.key[1] = (pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index << 8)	\
-					| pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
-				pData.key[0] = (pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index << 8)	\
-					| pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
-				pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
-				pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid;
-				ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
-				return IFX_SUCCESS;
-						
 			}
 		}
 	}
-/* Create the new DstIP & SrcIP entry */
-	if (new_entry == IFX_FALSE ) {
-		if ( (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) ||	\
-				(pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) )	{
+	/* Create the new DstIP & SrcIP entry */
+	if ((WILDCARDFOUND == IFX_FALSE) && (DIP_SIP_MATCH == IFX_FALSE)) {
+		if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) {
 			i = 0;
 			while ( i < pDEVHandle->IGMP_Flags.nSwTblSize ) {
 				/* Find a new empty entry to add */
@@ -376,122 +321,192 @@ IFX_int32_t ifx_multicast_sw_table_write(IFX_void_t *pDevCtx, IFX_ETHSW_multicas
 				i--;
 			}
 		}
+	
 		if ( i >= 0 && i < pDEVHandle->IGMP_Flags.nSwTblSize) {
-			pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = Dip_lsb_tab_index;
-			pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index = Dip_msb_tab_index;
-			pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
-			if (dip_lsb_ind) {
-				pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index] = 1;
-			} else {
-				pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index]++;
-			}
-			if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 ) {
-				if (dip_msb_ind) {
-					pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index] = 1;
-				} else {
-					pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index]++;
-				}
-			}
-			pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
+			pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = Dip_tab_index;
+			if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE)
+				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = Sip_tab_index;
+			else if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE)
+				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = WildCard_tab_index;
 			pIGMPTbHandle->multicast_sw_table[i].eModeMember = pPar->eModeMember;
-			if ( (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) ||	\
-				(pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) ) {
-				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = Sip_lsb_tab_index;
-				pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index = Sip_msb_tab_index;
-				if (sip_lsb_ind) {
-					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_lsb_tab_index]=1;
-				} else {
-					pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_lsb_tab_index]++;
-				}
-				if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 ) {
-					if ( sip_msb_ind) {
-						pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Sip_msb_tab_index]=1;
-					} else {
-						pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Sip_msb_tab_index]++;
+			if (pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) {
+				/* additional search to attach the same GDA Wildcard port */
+				for ( (j=pDEVHandle->IGMP_Flags.nSwTblSize - 1); j > i; j--) {
+					if ((pIGMPTbHandle->multicast_sw_table[j].eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE) &&	\
+						(pIGMPTbHandle->multicast_sw_table[j].DisIp_LSB_Index == Dip_tab_index)) {
+							pIGMPTbHandle->multicast_sw_table[i].PortMap = pIGMPTbHandle->multicast_sw_table[j].PortMap;
+							break;
 					}
 				}
-			} else if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE) {
-				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x7F;
-				pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index = 0x7F;
 			}
+			pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
+			pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
+		} else {
+			IFXOS_PRINT_INT_RAW("The Multicast SW Table for wildcard add is full.\n");
+			return IFX_ERROR;
 		}
-		memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 		/* Now, we write into Multicast SW Table */
 		pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
 		pData.table_index = i;
-		pData.key[1] = (pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
-		pData.key[0] = (pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
-		if ( (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) ) {
-			pData.val[0] = (0 << pPar->nPortId);
-		} else {
-			pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
-		}
-		pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid ;
+		pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+		pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+		pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+		pData.valid = 1;
 		ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
-		
-		if ( (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) ) {
-				for(i=0; i<pDEVHandle->IGMP_Flags.nSwTblSize; i++) {
-				/* Check if port was already exist */
-				if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_lsb_tab_index) &&	\
-					(pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index == Dip_msb_tab_index) &&
-					(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == 0x7F) &&	\
-					(pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index == 0x7F) &&
-					(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
-					if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
-		  				return IFX_SUCCESS;
-		  			}
-		  			pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index]++;
-					if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 )
-						pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index]++;
-					pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_DONT_CARE;
-					/* Add the port */
-					pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
-					memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-					pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
-					pData.table_index = i;
-					pData.key[1] = (pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index << 8)	\
-						| pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
-					pData.key[0] = (pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index << 8)	\
-						| pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
-					pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
-					pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid ;
-					ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
-					return IFX_SUCCESS;	
-				}
-			}
-			i = 63;
-			while ( i > 0 ) {
-				/* Find a new empty entry to add */
-				if (pIGMPTbHandle->multicast_sw_table[i].valid == IFX_FALSE)
-					break;
-				i--;
-			}
-		if ( i >= 0 && i < pDEVHandle->IGMP_Flags.nSwTblSize) {
-				/* Now, we write into Multicast SW Table */
-			pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = Dip_lsb_tab_index;
-			pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index = Dip_msb_tab_index;
-			pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x7F;
-			pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index = 0x7F;
-			pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
-			pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_DONT_CARE;
-			pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
-			pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index]++;
-			if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 )
-				pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index]++;
-			memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-			pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
-			pData.table_index = i;
-			pData.key[1] = (pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
-			pData.key[0] = (pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
-			pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
-			pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid ;
-			ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
-			} else {
-				IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Table full ) \n", __FILE__, __FUNCTION__, __LINE__);
-			}
-		}
+	}
+	/* Check if there is still place for a new entry in the table */
+	i = 0;
+	while ( i < pDEVHandle->IGMP_Flags.nSwTblSize ) {
+		/* Find a new empty entry to add */
+		if (pIGMPTbHandle->multicast_sw_table[i].valid == IFX_FALSE)
+			break;
+		i++;
+	}
+	if ( i >= pDEVHandle->IGMP_Flags.nSwTblSize )
+		return IFX_ERROR;
+   } else if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
+   		/* SIP LSB */
+   		for ( i = 0; i < 4 ; i++) {
+   			dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gsa.nIPv4 >> ( i * 8)) & 0xFF);
+   		}
+   		/* DIP LSB Nibble Mask */
+   		dasa_lsb_tbl.mask = 0xFF00;
+   		if(dasa_lsb_tbl.ip_lsb[3] == 0 && dasa_lsb_tbl.ip_lsb[2] == 0 &&	\
+   			dasa_lsb_tbl.ip_lsb[1] == 0 && dasa_lsb_tbl.ip_lsb[0] == 0) {
+   			IFXOS_PRINT_INT_RAW("Exclude Rule Source IP is Wildcard. ERROR\n");
+   			return IFX_ERROR;
+   		}
+   		Sip_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+   		/* Search all sw table for SrcIP && DisIP match */
+   		for (i=0; i<pDEVHandle->IGMP_Flags.nSwTblSize; i++) {
+   			if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_tab_index) &&	\
+   				(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
+   				if (pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == Sip_tab_index) {
+   					/* Remove the port */
+   					pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
+   					pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_EXCLUDE;
+   					/* Now, we write into Multicast SW Table */
+   					pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+   					pData.table_index = i;
+   					pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+   					pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+   					pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+   					pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid;
+   					ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
+   					DIP_SIP_MATCH = IFX_TRUE;
+   				} else {
+   					pIGMPTbHandle->multicast_sw_table[i].PortMap |= (1 << pPar->nPortId);
+   					if ((pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE) ||	\
+   						(pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE)) {
+   						/* Now, we write into Multicast SW Table */
+   						pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+   						pData.table_index = i;
+   						pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+   						pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+   						pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+   						pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid;
+   						ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
+   						WILDCARDFOUND = IFX_TRUE;
+   					}
+   				}
+   			}
+  	 	}
+   		if ((DIP_SIP_MATCH == IFX_TRUE) && (WILDCARDFOUND == IFX_TRUE)) {
+   			pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index]--;
+   			pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_tab_index]--;
+   			return IFX_SUCCESS;
+   		}
+  	 	/* Add the new entry */
+  	 	if(DIP_SIP_MATCH == IFX_FALSE) {
+   			i = 0;
+   			while ( i < pDEVHandle->IGMP_Flags.nSwTblSize ) {
+   				/* Find a new empty entry to add */
+   				if (pIGMPTbHandle->multicast_sw_table[i].valid == IFX_FALSE)
+   					break;
+   				i++;
+   			}
+   			if ( i >= 0 && i < pDEVHandle->IGMP_Flags.nSwTblSize) {
+   				pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = Dip_tab_index;
+   				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = Sip_tab_index;
+   				pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
+   				pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_EXCLUDE;
+   				pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
+   				/* Now, we write into Multicast SW Table */
+   				pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+   				pData.table_index = i;
+   				pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+   				pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+   				pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+   				pData.valid = 1;
+   				ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
+   			} else {
+   				IFXOS_PRINT_INT_RAW("The Table is full.\n");
+   				return IFX_ERROR;
+   			}
+   			/* The While routine to re-org the table */
+  	 	}
+   		/* If no wildcard DisIP entry found, create one */
+		if (WILDCARDFOUND == IFX_FALSE) {
+   			/* Place the WildCard Entry */
+   			for ( i = 0; i < 4; i++ ) {
+   				dasa_lsb_tbl.ip_lsb[i] = 0;
+   			}
+   			dasa_lsb_tbl.mask = 0xFFFF;
+   			WildCard_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+   			i = 63;
+   			while ( i > 0 ) {
+   				/* Find a new empty entry to add */
+   				if (pIGMPTbHandle->multicast_sw_table[i].valid == IFX_FALSE)
+   					break;
+   				i--;
+   			}
+   			if ( i >= 0 && i < pDEVHandle->IGMP_Flags.nSwTblSize) {
+   				pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = Dip_tab_index;
+   				pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = WildCard_tab_index;
+   				pIGMPTbHandle->multicast_sw_table[i].PortMap = (1 << pPar->nPortId);
+   				pIGMPTbHandle->multicast_sw_table[i].eModeMember = IFX_ETHSW_IGMP_MEMBER_EXCLUDE;
+   				pIGMPTbHandle->multicast_sw_table[i].valid = IFX_TRUE;
+   				/* Now, we write into Multicast SW Table */
+   				pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+   				pData.table_index = i;
+   				pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+   				pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+   				pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+   				pData.valid = 1;
+   				ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
+   			} else {
+   				IFXOS_PRINT_INT_RAW("The Table is full.\n");
+   				return IFX_ERROR;
+   			}
+   		/* The While routine to re-org the table */
+  	 	}
 	}
 	/* Debug */
+#if defined(FLOW_TABLE_DEBUG) && FLOW_TABLE_DEBUG
+	IFXOS_PRINT_INT_RAW("Multicast SW Table Print\n");
+	IFXOS_PRINT_INT_RAW("========================\n");
+	for (i=0; i < 64 ;i++) {
+		/* Print out debug info first */
+		IFXOS_PRINT_INT_RAW("\t|Index = %d | Valid = %d | SIP_LSB = %03d | DIP_LSB = %03d | PortMAP = %02x\n",	\
+			i,pIGMPTbHandle->multicast_sw_table[i].valid,pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index,	\
+			pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index, pIGMPTbHandle->multicast_sw_table[i].PortMap);
+	}
+	/* Debug */
+	/* Print out the Multicast SW Table */
+	IFX_FLOW_MULTICAST_SW_Table_Print();
+	/* Print out the IP DA/SA Taboe */
+	IFX_FLOW_IP_DASA_LSB_Table_Print();
+	/* Print out debug info first */
+	IFXOS_PRINT_INT_RAW("|DEBUG: GroupIPv4 = %03d.%03d.%03d.%03d \n",	\
+		(pPar->uIP_Gda.nIPv4 & 0xFF),((pPar->uIP_Gda.nIPv4  >> 8) & 0xFF),	\
+		((pPar->uIP_Gda.nIPv4  >> 16) & 0xFF),((pPar->uIP_Gda.nIPv4  >> 24) & 0xFF));
+	 /* Print out debug info first */
+	 IFXOS_PRINT_INT_RAW("|DEBUG: SourceIPv4 = %03d.%03d.%03d.%03d \n",
+                       (pPar->uIP_Gsa.nIPv4 & 0xFF),
+                       ((pPar->uIP_Gsa.nIPv4  >> 8) & 0xFF),
+                       ((pPar->uIP_Gsa.nIPv4  >> 16) & 0xFF),
+                       ((pPar->uIP_Gsa.nIPv4  >> 24) & 0xFF));
+#endif /* FLOW_TABLE_DEBUG */
 	return IFX_SUCCESS;
 }
 
@@ -499,259 +514,200 @@ IFX_int32_t ifx_multicast_sw_table_write(IFX_void_t *pDevCtx, IFX_ETHSW_multicas
 IFX_int32_t ifx_multicast_sw_table_remove(IFX_void_t *pDevCtx, IFX_ETHSW_multicastTable_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pDEVHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_uint8_t	i, j;
+	IFX_uint8_t    i, j, k = 0;
+	// IFX_uint8_t table_index = 0;
+	IFX_uint32_t    Dip_tab_index, Sip_tab_index, WildCard_tab_index;
 	IFX_boolean_t   MATCH = IFX_FALSE;
 	IFX_void_t *pDev = IFX_NULL;
 	IFX_PCE_t *pIPTmHandle = &pDEVHandle->PCE_Handler;
 	IFX_FLOW_IGMP_t *pIGMPTbHandle = &pDEVHandle->IGMP_Flags;
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_PCE_IP_DASA_LSB_TBL_t  dasa_lsb_tbl;
-	IFX_PCE_IP_DASA_MSB_TBL_t	dasa_msb_tbl;
-	IFX_int32_t   Dip_lsb_tab_index = 0x7F,Dip_msb_tab_index = 0x7F,	\
-		Sip_lsb_tab_index = 0x7F,Sip_msb_tab_index = 0x7F;
+	
 	memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 	memset(&dasa_lsb_tbl, 0, sizeof(IFX_PCE_IP_DASA_LSB_TBL_t));
-	memset(&dasa_msb_tbl, 0, sizeof(IFX_PCE_IP_DASA_MSB_TBL_t));
-	
-	if ( (pPar->eIPVersion != IFX_ETHSW_IP_SELECT_IPV4 ) && (pPar->eIPVersion != IFX_ETHSW_IP_SELECT_IPV6 ) ) {
-		IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IPv4/IPV6 need to enable!!!) \n", __FILE__, __FUNCTION__, __LINE__);
-		return IFX_ERROR;
+	/* First, search for DIP in the DA/SA table,  DIP LSB */
+	for ( i = 0 ; i < 4 ; i++ ) {
+		dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gda.nIPv4 >> ( i * 8)) & 0xFF);
 	}
-	if ((pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) &&	\
-		(pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) &&	\
-		(pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE)) {
-		IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (The Mode Member ERROR !!!) \n", __FILE__, __FUNCTION__, __LINE__);
-		return IFX_ERROR;
+	/* DIP LSB Nibble Mask */
+	dasa_lsb_tbl.mask = 0xFF00;
+	Dip_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+	/* Place the WildCard Entry */
+	for ( i = 0 ; i < 4 ; i++ ) {
+		dasa_lsb_tbl.ip_lsb[i] = 0;
 	}
-	if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV4 /* IPv4 */) {
-		/* First, search for DIP in the DA/SA table (DIP LSB) */
-		for ( i = 0; i < 4 ; i++) {
-			dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gda.nIPv4 >> ( i * 8)) & 0xFF);
-		}
-		/* DIP LSB Nibble Mask */
-		dasa_lsb_tbl.mask = 0xFF00;
+	dasa_lsb_tbl.mask = 0xFFFF;
+	WildCard_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+	/* Second, search for SIP in the DA/SA table, SIP LSB */
+	memset(&dasa_lsb_tbl, 0, sizeof(IFX_PCE_IP_DASA_LSB_TBL_t));
+	for ( i = 0 ; i < 4 ; i++ ) {
+		dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gsa.nIPv4 >> ( i * 8)) & 0xFF);
 	}
-	if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 /* IPv6 */) {
-		/* First, search for DIP in the DA/SA table (DIP MSB) */
-		for (i = 0, j = 7; i < 4; i++, j-=2) {
-			dasa_msb_tbl.ip_msb[j-1]= (pPar->uIP_Gda.nIPv6[i] & 0xFF);
-			dasa_msb_tbl.ip_msb[j]	= ((pPar->uIP_Gda.nIPv6[i] >> 8) & 0xFF);
-		}
-		dasa_msb_tbl.mask = 0;/* DIP MSB Nibble Mask */
-		Dip_msb_tab_index = find_software_msb_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_msb_tbl);
-		if (Dip_msb_tab_index == 0xFF) {
-			IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Entry not found  ) \n", __FILE__, __FUNCTION__, __LINE__);
-			return IFX_ERROR;
-		}
-		/* First, search for DIP in the DA/SA table (DIP LSB) */
-		for (i = 0, j =7; i < 4; i++, j-=2) {
-			dasa_lsb_tbl.ip_lsb[j-1]= (pPar->uIP_Gda.nIPv6[i+4] & 0xFF);
-			dasa_lsb_tbl.ip_lsb[j]	= ((pPar->uIP_Gda.nIPv6[i+4] >> 8) & 0xFF);
-		}
-		dasa_lsb_tbl.mask = 0;/* DIP LSB Nibble Mask */
-	}
-	Dip_lsb_tab_index = find_software_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
-	if (Dip_lsb_tab_index == 0xFF) {
-		IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Entry not found  ) \n", __FILE__, __FUNCTION__, __LINE__);
-		return IFX_ERROR;
-	}
-	if ((pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) ||	\
-		(pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE)) {
-		if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV4 /* IPv4 */) {
-			/* First, search for DIP in the DA/SA table (DIP LSB) */
-			for ( i = 0; i < 4 ; i++) {
-				dasa_lsb_tbl.ip_lsb[i] = (( pPar->uIP_Gsa.nIPv4 >> ( i * 8)) & 0xFF);
-			}
-			/* DIP LSB Nibble Mask */
-			dasa_lsb_tbl.mask = 0xFF00;
-			if ( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
-				if(dasa_lsb_tbl.ip_lsb[3] == 0 && dasa_lsb_tbl.ip_lsb[2] == 0 &&	\
-	   				dasa_lsb_tbl.ip_lsb[1] == 0 && dasa_lsb_tbl.ip_lsb[0] == 0) {
-	   				IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (Exclude Rule Source IP is Wildcard  ) \n", __FILE__, __FUNCTION__, __LINE__);
-	   				return IFX_ERROR;
-	   			}
-	   		}
-		}
-		if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 /* IPv6 */) {
-			int src_zero=0;
-			/* First, search for DIP in the DA/SA table (DIP MSB) */
-			for (i = 0,j=7; i < 4; i++,j-=2) {
-				dasa_msb_tbl.ip_msb[j-1]= (pPar->uIP_Gsa.nIPv6[i] & 0xFF);
-				dasa_msb_tbl.ip_msb[j]	= ((pPar->uIP_Gsa.nIPv6[i] >> 8) & 0xFF);
-			}
-			dasa_msb_tbl.mask = 0;/* DIP MSB Nibble Mask */
-			if ( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
-				if(	dasa_msb_tbl.ip_msb[0] == 0 && dasa_msb_tbl.ip_msb[1] == 0 &&	\
-	   				dasa_msb_tbl.ip_msb[2] == 0 && dasa_msb_tbl.ip_msb[3] == 0 && 	\
-	   				dasa_msb_tbl.ip_msb[4] == 0 && dasa_msb_tbl.ip_msb[5] == 0 && 	\
-	   				dasa_msb_tbl.ip_msb[6] == 0 && dasa_msb_tbl.ip_msb[7] == 0 	) {
-	   					src_zero = 1;
-	   			}
-	   		}
-			Sip_msb_tab_index = find_software_msb_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_msb_tbl);
-			if (Sip_msb_tab_index == 0xFF) {
-				IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Entry not found  ) \n", __FILE__, __FUNCTION__, __LINE__);
-				return IFX_ERROR;
-			}
-			/* First, search for DIP in the DA/SA table (DIP LSB) */
-			for (i = 0,j=7; i < 4; i++,j-=2) {
-				dasa_lsb_tbl.ip_lsb[j-1]		= (pPar->uIP_Gsa.nIPv6[i+4] & 0xFF);
-				dasa_lsb_tbl.ip_lsb[j]	= ((pPar->uIP_Gsa.nIPv6[i+4] >> 8) & 0xFF);
-			}
-			dasa_lsb_tbl.mask = 0;/* DIP LSB Nibble Mask */
-			if ( pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
-				if(	dasa_lsb_tbl.ip_lsb[0] == 0 && dasa_lsb_tbl.ip_lsb[1] == 0 &&	\
-	   				dasa_lsb_tbl.ip_lsb[2] == 0 && dasa_lsb_tbl.ip_lsb[3] == 0 && 	\
-	   				dasa_lsb_tbl.ip_lsb[4] == 0 && dasa_lsb_tbl.ip_lsb[5] == 0 && 	\
-	   				dasa_lsb_tbl.ip_lsb[6] == 0 && dasa_lsb_tbl.ip_lsb[7] == 0 	) {
-	   				if ( src_zero) {
-	   					IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (Exclude Rule Source IP is Wildcard  ) \n", __FILE__, __FUNCTION__, __LINE__);
-	   					return IFX_ERROR;
-	   				}
-	   			}
-	   		}
-		}
-		Sip_lsb_tab_index = find_software_tbl_entry(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
-		if (Sip_lsb_tab_index == 0xFF) {
-			IFXOS_PRINT_INT_RAW(" ERROR: %s:%s:%d (IGMP Entry not found  ) \n", __FILE__, __FUNCTION__, __LINE__);
-			return IFX_ERROR;
-			
-		}
-	}
-	for ( i = 0; i < pDEVHandle->IGMP_Flags.nSwTblSize; i++ ) {
-		if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_lsb_tab_index) &&	\
-			(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == Sip_lsb_tab_index) &&	\
-			(pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index == Dip_msb_tab_index) &&	\
-			(pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index == Sip_msb_tab_index) &&	\
-			( pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
-			switch (pIGMPTbHandle->multicast_sw_table[i].eModeMember ) {
-				case IFX_ETHSW_IGMP_MEMBER_DONT_CARE:
-					if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
-						pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
-						if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index] > 0) {
-							ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_lsb_tab_index);
-							if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index] == 0) {
-								/* Delet the sub table */
-								ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_lsb_tab_index);
-							}
-						}
-						if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index] > 0) {
-							ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_msb_tab_index);
-							if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index] == 0) {
-							/* Delet the sub table */
-							if (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6 /* IPv6 */)
-								ifx_pce_tm_ip_dasa_msb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_msb_tab_index);
-							}
-						}
-						/* Check the port map status */
-						if (pIGMPTbHandle->multicast_sw_table[i].PortMap == 0) {
-							/* Delet the entry from Multicast sw Table */
-							pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
-						}
-						
-						MATCH = IFX_TRUE;
+	/* DIP LSB Nibble Mask */
+	dasa_lsb_tbl.mask = 0xFF00;
+	Sip_tab_index = ifx_pce_tm_ip_dasa_lsb_tbl_write(&pIPTmHandle->pce_sub_tbl, &dasa_lsb_tbl);
+	if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE) {
+		/* Search all sw table for SrcIP && DisIP match */
+		for ( i = 0; i < pDEVHandle->IGMP_Flags.nSwTblSize; i++ ) {
+			if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_tab_index) &&	\
+				(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
+				if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
+					// table_index = i;
+					pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
+					if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index] > 0) {
+						ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_tab_index);
 					}
-						break;
-				case IFX_ETHSW_IGMP_MEMBER_INCLUDE:
-				case IFX_ETHSW_IGMP_MEMBER_EXCLUDE:
-					if (((pIGMPTbHandle->multicast_sw_table[i].PortMap >> pPar->nPortId) & 0x1 )== 1) {
-						pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
-						if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index] > 0) {
-							ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_lsb_tab_index);
-							if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index] == 0) {
-								/* Delet the sub table */
-								ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_lsb_tab_index);
+					if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index] == 0) {
+						/* Delet the sub table */
+						ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_tab_index);
+					}
+					if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[WildCard_tab_index] > 0) {
+						ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, WildCard_tab_index);
+					}
+#if 0
+					if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[WildCard_tab_index] == 0) {
+						/* Delet the sub table */
+						IFXOS_PRINT_INT_RAW("WildCard delet\n");
+						ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, WildCard_tab_index);
+					}
+#endif
+					/* Check the port map status */
+					if (pIGMPTbHandle->multicast_sw_table[i].PortMap == 0) {
+						pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x3F;
+						pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = 0x3F;
+						pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
+						/* Delet the entry from Multicast sw Table */
+						pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
+					}
+					MATCH = IFX_TRUE;
+				}
+			}
+		}
+	} else if ((pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) ||	\
+		(pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE)) {
+		if (Sip_tab_index == WildCard_tab_index) {
+			IFXOS_PRINT_INT_RAW("The Source IP address should be specify\n");
+			return IFX_ERROR;
+		} else {
+			/* Search all sw table for SrcIP && DisIP match */
+			for (i=0; i<pDEVHandle->IGMP_Flags.nSwTblSize; i++) {
+				if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_tab_index) &&	\
+					(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == Sip_tab_index) &&	\
+					( pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) {
+					pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
+					/* Additional search to the WildCard entry if the Port are overlap */
+					if ((pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) &&	\
+						(pIGMPTbHandle->multicast_sw_table[i].PortMap != 0)) {
+						/* additional search to attach the same GDA Wildcard port */
+						for ( k=63 ; k > i; k--) {
+							if ((pIGMPTbHandle->multicast_sw_table[k].eModeMember == IFX_ETHSW_IGMP_MEMBER_DONT_CARE) &&	\
+								(pIGMPTbHandle->multicast_sw_table[k].DisIp_LSB_Index == Dip_tab_index) &&	\
+								(pIGMPTbHandle->multicast_sw_table[k].PortMap == pIGMPTbHandle->multicast_sw_table[i].PortMap)) {
+								pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
+								break;
 							}
 						}
-						if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index] > 0) {
-							ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_msb_tab_index);
-							if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index] == 0) {
+					}
+					if (pIGMPTbHandle->multicast_sw_table[i].PortMap == 0) {
+						ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_tab_index);
+						ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Sip_tab_index);
+						ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, WildCard_tab_index);
+						/* Found the match, check if the index still taken by others */
+						if ((pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index] == 0) &&	\
+							( pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_tab_index] == 0)) {
 							/* Delet the sub table */
-								ifx_pce_tm_ip_dasa_msb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_msb_tab_index);
-							}
-						}
-						if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_lsb_tab_index] > 0) {
-							ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Sip_lsb_tab_index);
-							if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Sip_lsb_tab_index] == 0) {
-								/* Delet the sub table */
-								ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Sip_lsb_tab_index);
-							}
-						}
-						if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Sip_msb_tab_index] > 0) {
-							ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Sip_msb_tab_index);
-							if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Sip_msb_tab_index] == 0) {
-							/* Delet the sub table */
-								ifx_pce_tm_ip_dasa_msb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Sip_msb_tab_index);
-							}
-						}
-						/* Check the port map status */
-						if (pIGMPTbHandle->multicast_sw_table[i].PortMap == 0) {
+							ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_tab_index);
+							ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Sip_tab_index);
 							/* Delet the entry from Multicast sw Table */
+							pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x3F;
+							pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = 0x3F;
+							pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
 							pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
 						}
-						MATCH = IFX_TRUE;
-						if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
-							for ( j = 0; j < pDEVHandle->IGMP_Flags.nSwTblSize; j++ ) {
-								if ((pIGMPTbHandle->multicast_sw_table[j].DisIp_LSB_Index == Dip_lsb_tab_index) &&	\
-									(pIGMPTbHandle->multicast_sw_table[j].SrcIp_LSB_Index == 0x7F) &&	\
-									(pIGMPTbHandle->multicast_sw_table[j].DisIp_MSB_Index == Dip_msb_tab_index) &&	\
-									(pIGMPTbHandle->multicast_sw_table[j].SrcIp_MSB_Index == 0x7F) &&	\
+						if (pIGMPTbHandle->multicast_sw_table[i].eModeMember == IFX_ETHSW_IGMP_MEMBER_INCLUDE) {
+							/* Delet the entry from Multicast sw Table */
+							pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x3F;
+							pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = 0x3F;
+							pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
+							pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
+						}
+					}
+					MATCH = IFX_TRUE;
+				}
+				if (pPar->eModeMember == IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
+					if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == Dip_tab_index) &&	\
+						(pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index == WildCard_tab_index) &&	\
+						( pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE))	{
+						pIGMPTbHandle->multicast_sw_table[i].PortMap &= ~(1 << pPar->nPortId);
+						if (pIGMPTbHandle->multicast_sw_table[i].PortMap == 0) {
+							/* Found the match, check if the index still taken by others */
+							if ((pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_tab_index] == 0) &&	\
+								( pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[WildCard_tab_index] == 0)) {
+								/* Delet the sub table */
+								ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_tab_index);
+								ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, WildCard_tab_index);
+							}
+							/* Delet the entry from Multicast sw Table */
+							pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index = 0x3F;
+							pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index = 0x3F;
+							pIGMPTbHandle->multicast_sw_table[i].PortMap = 0;
+							pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
+							
+							/* Change the Main entry to the include mode */
+							for (j=0; j < i; j ++) {
+								if ((pIGMPTbHandle->multicast_sw_table[j].DisIp_LSB_Index == Dip_tab_index) &&	\
+									(pIGMPTbHandle->multicast_sw_table[j].SrcIp_LSB_Index == Sip_tab_index) &&	\
 									( pIGMPTbHandle->multicast_sw_table[j].valid == IFX_TRUE)) {
-									if (((pIGMPTbHandle->multicast_sw_table[j].PortMap >> pPar->nPortId) & 0x1 )== 1) {
-										pIGMPTbHandle->multicast_sw_table[j].PortMap &= ~(1 << pPar->nPortId);
-										if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index] > 0) {
-											ifx_pce_tm_ip_dasa_lsb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_lsb_tab_index);
-											if (pIPTmHandle->pce_sub_tbl.ip_dasa_lsb_tbl_cnt[Dip_lsb_tab_index] == 0) {
-												/* Delet the sub table */
-												ifx_pce_tm_ip_dasa_lsb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_lsb_tab_index);
-											}
-										}
-									if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index] > 0) {
-										ifx_pce_tm_ip_dasa_msb_tbl_idx_delete(&pIPTmHandle->pce_sub_tbl, Dip_msb_tab_index);
-										if (pIPTmHandle->pce_sub_tbl.ip_dasa_msb_tbl_cnt[Dip_msb_tab_index] == 0) {
-											/* Delet the sub table */
-											ifx_pce_tm_ip_dasa_msb_tbl_delete(&pIPTmHandle->pce_sub_tbl, Dip_msb_tab_index);
-										}
-									}
-									/* Check the port map status */
+									pIGMPTbHandle->multicast_sw_table[j].eModeMember = IFX_ETHSW_IGMP_MEMBER_INCLUDE;
+									/* Check if there is still some other port used */
 									if (pIGMPTbHandle->multicast_sw_table[j].PortMap == 0) {
 										/* Delet the entry from Multicast sw Table */
+										pIGMPTbHandle->multicast_sw_table[j].SrcIp_LSB_Index = 0x3F;
+										pIGMPTbHandle->multicast_sw_table[j].DisIp_LSB_Index = 0x3F;
+										pIGMPTbHandle->multicast_sw_table[j].PortMap = 0;
 										pIGMPTbHandle->multicast_sw_table[j].valid = IFX_FALSE;
-										pIGMPTbHandle->multicast_sw_table[i].valid = IFX_FALSE;
 									}
-									memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-									pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
-									pData.table_index = j;
-									pData.key[1]= ((0x7F << 8) | 0x7F);
-									pData.key[0]= (pIGMPTbHandle->multicast_sw_table[j].DisIp_MSB_Index << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
-									pData.val[0]= pIGMPTbHandle->multicast_sw_table[j].PortMap;
-		 							pData.valid	= pIGMPTbHandle->multicast_sw_table[j].valid;
-									ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
 								}
 							}
 						}
 					}
 				}
-					break;
-				}
-			if (MATCH == IFX_TRUE ) {
-				memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-				pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
-				pData.table_index = i;
-				pData.key[1]= (pIGMPTbHandle->multicast_sw_table[i].SrcIp_MSB_Index << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
-				pData.key[0]= (pIGMPTbHandle->multicast_sw_table[i].DisIp_MSB_Index << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
-				pData.val[0]= pIGMPTbHandle->multicast_sw_table[i].PortMap;
-		 		pData.valid	= pIGMPTbHandle->multicast_sw_table[i].valid;
-				ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
 			}
 		}
-	}	
+	} else {
+		IFXOS_PRINT_INT_RAW("The Mode Member ERROR !!\n");
+	}
+	/* Now, we write into Multicast SW Table */
+	for (i=0; i < pDEVHandle->IGMP_Flags.nSwTblSize ;i++) {
+		pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+		pData.table_index = i;
+		pData.key[1] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+		pData.key[0] = (0x1f << 8) | pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index;
+		pData.val[0] = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+ 		pData.valid = pIGMPTbHandle->multicast_sw_table[i].valid;
+		ifx_ethsw_xwayflow_pce_table_write(pDev, &pData);
+	}
 	if (MATCH == IFX_FALSE)
 		IFXOS_PRINT_INT_RAW("The GIP/SIP not found\n");
+   /* Debug */
+#if defined(FLOW_TABLE_DEBUG) && FLOW_TABLE_DEBUG
+	IFXOS_PRINT_INT_RAW("Multicast SW Table Print\n");
+	IFXOS_PRINT_INT_RAW("========================\n");
+	for (i=0; i < 64 ;i++) {
+		/* Print out debug info first */
+		IFXOS_PRINT_INT_RAW("\t|Index = %d | Valid = %d | SIP_LSB = %03d | DIP_LSB = %03d | PortMAP = %02x\n",	\
+			i, pIGMPTbHandle->multicast_sw_table[i].valid,pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index,	\
+			pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index,pIGMPTbHandle->multicast_sw_table[i].PortMap);
+	}
+	/* Print out the Multicast SW Table */
+	IFX_FLOW_MULTICAST_SW_Table_Print();
+	/* Print out the IP DA/SA Taboe */
+	IFX_FLOW_IP_DASA_LSB_Table_Print();
+#endif	/* FLOW_TABLE_DEBUG */
    return IFX_SUCCESS;
 }
-#endif /*CONFIG_LTQ_MULTICAST */
-#if  ( (defined (CONFIG_LTQ_STP ) && CONFIG_LTQ_STP ) || (defined (CONFIG_LTQ_8021X ) && CONFIG_LTQ_8021X ) )
+
 /*
  *  Function:    Internal function to program the registers when 802.1x and STP API are called.
  *  Description: Referene the matrix table to program the LRNLIM, PSTATE and PEN bit
@@ -761,21 +717,17 @@ static void set_port_state(IFX_void_t *pDevCtx, IFX_uint32_t PortID, IFX_uint32_
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint32_t i;
-
+	
 	for (i = 0; i < sizeof(port_state_table)/sizeof(PORT_STATE_t); i++) {
 		PORT_STATE_t *pTable = &port_state_table[i];
 		if ((pTable->ifx_stp_state == ifx_stp_state) && (pTable->ifx_8021_state == ifx_8021_state)) {
+			pEthSWDevHandle->PortConfig[PortID].nLearningLimit = pTable->lrnlim;
 			pEthSWDevHandle->PortConfig[PortID].bPortEnable = pTable->pen_reg;
-			pEthSWDevHandle->PortConfig[PortID].nPortState = pTable->pstate_reg;	
+			pEthSWDevHandle->PortConfig[PortID].nPortState = pTable->pstate_reg;
 			/* Learning Limit */
-			if ( pTable->lrnlim == 0 ) {
-				ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCE_PCTRL_1_LRNLIM_OFFSET + (0xA * PortID)),	\
-					VR9_PCE_PCTRL_1_LRNLIM_SHIFT, VR9_PCE_PCTRL_1_LRNLIM_SIZE,0);
-			} else {
-				ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCE_PCTRL_1_LRNLIM_OFFSET + (0xA * PortID)),	\
-					VR9_PCE_PCTRL_1_LRNLIM_SHIFT, VR9_PCE_PCTRL_1_LRNLIM_SIZE,	\
-					pEthSWDevHandle->PortConfig[PortID].nLearningLimit);
-			}
+			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCE_PCTRL_1_LRNLIM_OFFSET + (0xA * PortID)),	\
+				VR9_PCE_PCTRL_1_LRNLIM_SHIFT, VR9_PCE_PCTRL_1_LRNLIM_SIZE,	\
+				pEthSWDevHandle->PortConfig[PortID].nLearningLimit);
 			/* Port State */
 			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCE_PCTRL_0_PSTATE_OFFSET + (0xA * PortID)),	\
 				VR9_PCE_PCTRL_0_PSTATE_SHIFT, VR9_PCE_PCTRL_0_PSTATE_SIZE,	\
@@ -787,8 +739,7 @@ static void set_port_state(IFX_void_t *pDevCtx, IFX_uint32_t PortID, IFX_uint32_
 		}
 	}
 }
-#endif /* CONFIG_LTQ_STP / CONFIG_LTQ_8021X */
-#if defined (CONFIG_LTQ_QOS ) && CONFIG_LTQ_QOS
+
 /*
  *  Function:    Internal function to calculate the Rate when Shaper and Meter API is called.
  *  Description: Calculate the Rate by input Ibs, Exp and Mant.
@@ -799,7 +750,7 @@ static IFX_uint32_t RateCalc(IFX_uint32_t pIbsIdx, IFX_uint32_t pExp, IFX_uint32
 	static const IFX_uint16_t ibs_table[] = {8*8, 32*8, 64*8, 96*8};
 	IFX_uint16_t ibs;
 	IFX_uint32_t Rate;
-
+	
 	if  ((pIbsIdx == 0) && (pExp == 0) && (pMant == 0))
 		return 0;
 	ibs = ibs_table[pIbsIdx];
@@ -816,13 +767,13 @@ static IFX_return_t calcToken(IFX_uint32_t Rate, IFX_uint32_t *pIbsIdx, IFX_uint
 {
 	static const IFX_uint16_t ibs_table[] = {8*8, 32*8, 64*8, 96*8};
 	IFX_uint8_t i;
-
+	
 	for (i = 3; i >= 0; i--) {
 		IFX_uint32_t exp;
 		IFX_uint16_t ibs = ibs_table[i];
 		for (exp = 0; exp < 16; exp++) {
-			IFX_uint32_t mant =  ((ibs * 25000) >> exp) / Rate ;
-			if (mant < (1 << 10) )  {
+			IFX_uint32_t mant = ((ibs * 25000) >> exp) / Rate;
+			if (mant < (1 << 10)) {
 				/* target is to get the biggest mantissa value that can be used for the 10-Bit register */
 				*pIbsIdx = i;
 				*pExp = exp;
@@ -832,25 +783,24 @@ static IFX_return_t calcToken(IFX_uint32_t Rate, IFX_uint32_t *pIbsIdx, IFX_uint
 		}
 	}
 }
-#endif /*CONFIG_LTQ_QOS */
-#if defined (CONFIG_LTQ_VLAN ) && CONFIG_LTQ_VLAN
+
 static void IFX_FLOW_VLAN_Table_Init ( IFX_void_t *pDevCtx)
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint16_t i;
-
+	
 	for ( i = 0; i < IFX_FLOW_VLAN_ENTRY_MAX; i++ ) {
 		memset(&pEthSWDev->VLAN_Table[i], 0, sizeof(IFX_FLOW_VLAN_tableEntry_t));
 	}
 }   /* -----  end of function IFX_FLOW_VLAN_Table_Init  ----- */
-#endif /*CONFIG_LTQ_VLAN*/
+
 #if defined(FLOW_TABLE_DEBUG) && FLOW_TABLE_DEBUG
 void IFX_FLOW_PCE_TRAFFIC_Table_Print(IFX_void_t)
 {
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i;
-
+	
 	IFXOS_PRINT_INT_RAW("|======PCE Traffic FLOW Table =======|\n");
 	for (i = 0; i < 64; i++) {
 		pData.table = IFX_ETHSW_PCE_TFLOW_INDEX;
@@ -891,7 +841,7 @@ void IFX_FLOW_MulticastHW_Table_Print(IFX_void_t)
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i, j, empty = 1, port = 0;
-
+	
 	IFXOS_PRINT_INT_RAW("|======Multicast Hardware Data Table =======|\n");
 	for (i = 0; i < 64; i++) {
 		pData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX;
@@ -915,7 +865,7 @@ void IFX_FLOW_PPPOE_Table_Print(IFX_void_t)
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i ;
-
+	
 	IFXOS_PRINT_INT_RAW("|======PPPoE Data Table =======|\n");
 	for (i = 0; i < 16; i++) {
 		pData.table = IFX_ETHSW_PCE_PPPOE_INDEX;
@@ -933,7 +883,7 @@ void IFX_FLOW_PROTOCOL_Table_Print(IFX_void_t)
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i ;
-
+	
 	IFXOS_PRINT_INT_RAW("|======Protocol Data Table =======|\n");
 	for (i = 0; i < 32; i++) {
 		pData.table = IFX_ETHSW_PCE_PROTOCOL_INDEX;
@@ -952,7 +902,7 @@ void IFX_FLOW_APP_DATA_MSB_LSB_Table_Print(IFX_void_t)
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i ;
-
+	
 	IFXOS_PRINT_INT_RAW("|======Application Data Table =======|\n");
 	for (i = 0; i < 64; i++) {
 		pData.table = IFX_ETHSW_PCE_APPLICATION_INDEX;
@@ -991,7 +941,7 @@ void IFX_FLOW_MAC_DASA_LSB_Table_Print(IFX_void_t)
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i ;
-
+	
 	IFXOS_PRINT_INT_RAW("|====== MAC DASA Table =======|\n");
 	for (i = 0; i < 64; i++) {
 		pData.table = IFX_ETHSW_PCE_MAC_DASA_INDEX;
@@ -1030,7 +980,7 @@ void IFX_FLOW_VLAN_ActionMappingTable_Print(IFX_void_t)
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_void_t *pDevCtx =IFX_NULL;
 	IFX_uint8_t i ;
-
+	
 	IFXOS_PRINT_INT_RAW("|======VLAN Action/Mapping Table =======|\n");
 	for (i = 0; i < IFX_FLOW_VLAN_ENTRY_MAX; i++) {
 		pData.table = IFX_ETHSW_PCE_ACTVLAN_INDEX; // PCE VLAN ACTIVE Table
@@ -1058,7 +1008,7 @@ void IFX_FLOW_VLAN_Table_Print ( IFX_void_t *pDevCtx )
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t i ;
-
+	
 	for ( i = 0; i < IFX_FLOW_VLAN_ENTRY_MAX; i += 1 ) {
 		IFXOS_PRINT_INT_RAW("entry[%2d]:\n", i);
 		IFXOS_PRINT_INT_RAW("            vid = %d\n", pEthSWDev->VLAN_Table[i].vid);
@@ -1069,7 +1019,7 @@ void IFX_FLOW_VLAN_Table_Print ( IFX_void_t *pDevCtx )
 	}
 }  /* -----  end of function IFX_FLOW_VLAN_Table_Print  ----- */
 #endif /* FLOW_TABLE_DEBUG) */
-#if defined (CONFIG_LTQ_VLAN ) && CONFIG_LTQ_VLAN
+
 IFX_uint8_t IFX_FLOW_VLAN_Table_Index_Find ( IFX_void_t *pDevCtx, IFX_uint16_t vid )
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
@@ -1087,8 +1037,8 @@ IFX_uint8_t IFX_FLOW_VLAN_Table_Empty_Entry_find ( IFX_void_t *pDevCtx  )
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t i, index = 0xFF;
-
-	for ( i = 1; i < IFX_FLOW_VLAN_ENTRY_MAX; i += 1 ) {
+	
+	for ( i = 1; i < IFX_FLOW_VLAN_ENTRY_MAX; i += 1 ) { 
 		if (pEthSWDev->VLAN_Table[i].valid == IFX_FALSE) {
 			index = i;
 			break;
@@ -1103,7 +1053,7 @@ static void IFX_FLOW_VLAN_Table_Entry_Set ( IFX_void_t *pDevCtx, IFX_uint8_t tab
 			IFX_FLOW_VLAN_tableEntry_t *pTable_Entry )
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
-
+	
 	pEthSWDev->VLAN_Table[table_index].valid = pTable_Entry->valid;
 	pEthSWDev->VLAN_Table[table_index].reserved = pTable_Entry->reserved;
 	pEthSWDev->VLAN_Table[table_index].vid = pTable_Entry->vid;
@@ -1117,7 +1067,7 @@ void IFX_FLOW_VLAN_Table_Entry_Get ( IFX_void_t *pDevCtx, IFX_uint8_t table_inde
 	IFX_FLOW_VLAN_tableEntry_t *pTable_Entry )
 {
 	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
-
+	
 	pTable_Entry->valid = pEthSWDev->VLAN_Table[table_index].valid;
 	pTable_Entry->reserved = pEthSWDev->VLAN_Table[table_index].reserved;
 	pTable_Entry->vid = pEthSWDev->VLAN_Table[table_index].vid;
@@ -1125,9 +1075,9 @@ void IFX_FLOW_VLAN_Table_Entry_Get ( IFX_void_t *pDevCtx, IFX_uint8_t table_inde
 	//  pTable_Entry->tf = pEthSWDev->VLAN_Table[table_index].tf;
 	pTable_Entry->pm = pEthSWDev->VLAN_Table[table_index].pm;
 	pTable_Entry->tm = pEthSWDev->VLAN_Table[table_index].tm;
-
+	
 }   /* -----  end of function IFX_FLOW_VLAN_Table_Entry_Get  ----- */
-#endif /* CONFIG_LTQ_VLAN */
+
 /**
 *	This is the switch core layer init function.
 *	\param pInit This parameter is a pointer to the switch core context.
@@ -1136,8 +1086,9 @@ void IFX_FLOW_VLAN_Table_Entry_Get ( IFX_void_t *pDevCtx, IFX_uint8_t table_inde
 IFX_void_t *IFX_FLOW_SwitchCoreInit(IFX_FLOW_switchCoreInit_t *pInit )
 {
 	IFX_FLOW_switchDev_t *pDev;
-
+	
 	pDev = (IFX_FLOW_switchDev_t*) IFXOS_BlockAlloc (sizeof (IFX_FLOW_switchDev_t));
+    printk(KERN_ERR "[%s]\n", __func__);
 	if (!pDev) {
     	IFXOS_PRINT_INT_RAW("ERROR: %s:%s:%d (memory allocation failed) \n", __FILE__, __FUNCTION__, __LINE__);
     	return pDev;
@@ -1148,26 +1099,15 @@ IFX_void_t *IFX_FLOW_SwitchCoreInit(IFX_FLOW_switchCoreInit_t *pInit )
 	pDev->eDev = pInit->eDev;
 	//   pDev->nPortNumber = IFX_FLOW_PORT_NUMBER_MAX;
 	/* -----  end switch  ----- */
-#if defined (CONFIG_LTQ_VLAN ) && CONFIG_LTQ_VLAN
 	IFX_FLOW_VLAN_Table_Init(pDev);
-#endif /* CONFIG_LTQ_VLAN */
 	IFX_FLOW_PortCfg_Init(pDev);
-#if defined (CONFIG_LTQ_MULTICAST ) && CONFIG_LTQ_MULTICAST
 	IFX_FLOW_MULTICAST_SW_Table_Init(pDev);
-#endif /*CONFIG_LTQ_MULTICAST*/
 	ifx_pce_table_init(&pDev->PCE_Handler);
 	pDev->bResetCalled = IFX_FALSE;
 	pDev->bHW_InitCalled = IFX_FALSE;
 	pDev->MAC_AgeTimer = DEFAULT_AGING_TIMEOUT;
 	IFXOS_PRINT_INT_RAW("Switch API: PCE MicroCode loaded !!\n");
-//	IFX_VR9_Switch_PCE_Micro_Code_Int();
-	IFX_VR9_Switch_PCE_Micro_Code_Int(pDev);
-#ifdef IFX_ETHSW_API_COC
-	pDev->pPMCtx = IFX_ETHSW_PM_powerManegementInit(pDev, IFX_ETHSW_PM_MODULENR_GSWIP);
-	if (pDev->pPMCtx == IFX_NULL) {
-		IFXOS_PRINT_INT_RAW("ERROR: %s:%s:%d (IFX_ETHSW_PM_powerManegementInit failed) \n", __FILE__, __FUNCTION__, __LINE__);
-	}
-#endif
+	IFX_VR9_Switch_PCE_Micro_Code_Int();
 	return pDev;
 }
 
@@ -1185,11 +1125,6 @@ void IFX_FLOW_SwitchCoreCleanUP(IFX_void_t )
 			IFXOS_BlockFree(pDev);
 			pDev = IFX_NULL;
 		}
-#ifdef IFX_ETHSW_API_COC
-		if (pDev->pPMCtx != IFX_NULL) {
-			IFX_ETHSW_PM_powerManegementCleanUp(pDev->pPMCtx);
-		}
-#endif
 	}
 }
 
@@ -1205,15 +1140,12 @@ IFX_return_t IFX_FLOW_MAC_TableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_table
 {
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 	IFX_uint32_t index = 0;
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-
-	if ( (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber) && ( !(pPar->nPortId & 0x80000000)) )
-		return IFX_ERROR;
 	pData.valid = 1;
-	for (;;) {
+    printk(KERN_ERR "[%s]\n", __func__);
+    for (;;) {
 		pData.table =IFX_ETHSW_PCE_MAC_BRIDGE_INDEX; // PCE MAC Table Address
 		pData.table_index = index;
-		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
+		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);	
 		if (pData.valid == 0) break;
 		index++;
 		if (index > IFX_HW_MAC_TABLE_MAX ) {
@@ -1229,12 +1161,13 @@ IFX_return_t IFX_FLOW_MAC_TableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_table
 	pData.key[3] = pPar->nFId;
 	pData.valid = 1;
 	if(pPar->bStaticEntry) {
-		if (pPar->nPortId & 0x80000000 ) { /*Port Map */
+		if (pPar->nPortId & 0x8000 ) { 
 			pData.val[0] = ( pPar->nPortId & 0x7FFF);
+			pData.val[1] = 1; 
 		} else {
 			pData.val[0] = (1 << pPar->nPortId);
+			pData.val[1] = 0x1; 
 		}
-		pData.val[1] = 1;
 	} else {
 		pData.val[0] =  ( ( (pPar->nPortId & 0xF)<< 4 ) | (pPar->nAgeTimer & 0xF) );
 	}
@@ -1242,9 +1175,10 @@ IFX_return_t IFX_FLOW_MAC_TableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_table
 	return IFX_SUCCESS;
 }
 
-
+#if 1
 IFX_return_t IFX_FLOW_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableRead_t *pPar)
 {
+
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
 
@@ -1261,41 +1195,19 @@ IFX_return_t IFX_FLOW_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tabl
 	pData.table = IFX_ETHSW_PCE_MAC_BRIDGE_INDEX;
 	do {
 		pData.table_index = pEthSWDevHandle->mac_table_index;
-		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
+		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);   
 		pEthSWDevHandle->mac_table_index++;
 		if (pData.valid != 0)
 			break;
 	}while (pEthSWDevHandle->mac_table_index < IFX_HW_MAC_TABLE_MAX);
-	if (pData.valid == 1) {
+	if (pData.valid != 0) {
 		pPar->nFId = pData.key[3] & 0x3F;
 		pPar->bStaticEntry = (pData.val[1] & 0x1) ;
 		if (pPar->bStaticEntry == 1) {
 			pPar->nAgeTimer = 0;
-			pPar->nPortId = pData.val[0] ;
+			pPar->nPortId = pData.val[0];
 		} else {
-			IFX_uint32_t mant,timer=300;
-			/* Aging Counter Mantissa Value */
-			ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_AGE_1_MANT_OFFSET,	\
-				VR9_PCE_AGE_1_MANT_SHIFT, VR9_PCE_AGE_1_MANT_SIZE, &mant);
-			switch(mant) {
-				case AGETIMER_1_DAY:
-					timer = 86400;
-					break;
-				case AGETIMER_1_HOUR:
-					timer = 3600;
-					break;
-				case AGETIMER_300_SEC:
-					timer = 300;
-					break;
-				case AGETIMER_10_SEC:
-					timer = 10;
-					break;
-				case AGETIMER_1_SEC:
-					timer = 1;
-					break;
-			}
 			pPar->nAgeTimer = pData.val[0] & 0xF;
-			pPar->nAgeTimer = (timer * pPar->nAgeTimer)/0xF;
  			pPar->nPortId = (pData.val[0] >> 4) & 0xF;
 		}
 		pPar->nMAC[0] = pData.key[2] >> 8;;
@@ -1311,81 +1223,90 @@ IFX_return_t IFX_FLOW_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tabl
 		pPar->bLast = IFX_TRUE;
 		pEthSWDevHandle->mac_table_index = 0;
 	}
-    // printk(KERN_ERR "port: %d\n", pPar->nPortId);
 	return IFX_SUCCESS;
 }
+#else
+IFX_return_t IFX_FLOW_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableRead_t *pPar)
+{
 
+	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
+	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
+
+	if (pPar->bInitial == IFX_TRUE) {
+		pEthSWDevHandle->mac_table_index = 0; /*Start from the index 0 */
+		pData.table = IFX_ETHSW_PCE_MAC_BRIDGE_INDEX;
+		pData.table_index = pEthSWDevHandle->mac_table_index;
+		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
+		if (pData.valid) {
+			pPar->nFId = pData.key[3] & 0x3F;
+			pPar->bStaticEntry = (pData.val[1] & 0x1) ;
+			if (pPar->bStaticEntry == 1) {
+				pPar->nAgeTimer = 0;
+				pPar->nPortId = pData.val[0];
+			} else {
+				pPar->nAgeTimer = pData.val[0] & 0xF;
+				pPar->nPortId = (pData.val[0] >> 4) & 0xF;
+			}
+			pPar->nMAC[0] = pData.key[2] >> 8;;
+			pPar->nMAC[1] = pData.key[2] & 0xFF;
+			pPar->nMAC[2] = pData.key[1] >> 8;
+			pPar->nMAC[3] = pData.key[1] & 0xFF;
+			pPar->nMAC[4] = pData.key[0] >> 8;
+			pPar->nMAC[5] = pData.key[0] & 0xFF;
+		}
+		pPar->bInitial = IFX_FALSE;
+		pPar->bLast = IFX_FALSE;
+	}
+	if ( (pPar->bLast != IFX_TRUE)  ) {
+		if (pEthSWDevHandle->mac_table_index < IFX_HW_MAC_TABLE_MAX) {
+			pEthSWDevHandle->mac_table_index++;
+			pData.table = IFX_ETHSW_PCE_MAC_BRIDGE_INDEX;
+			pData.table_index = pEthSWDevHandle->mac_table_index;
+			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);	
+			if (pData.valid) {
+			pPar->nFId = pData.key[3] & 0x3F;
+			pPar->bStaticEntry = (pData.val[1] & 0x1) ;
+			if (pPar->bStaticEntry == 1) {
+				pPar->nAgeTimer = 0;
+				pPar->nPortId = pData.val[0];
+			} else {
+				pPar->nAgeTimer = pData.val[0] & 0xF;
+				pPar->nPortId = (pData.val[0] >> 4) & 0xF;
+			}
+			pPar->nMAC[0] = pData.key[2] >> 8;;
+			pPar->nMAC[1] = pData.key[2] & 0xFF;
+			pPar->nMAC[2] = pData.key[1] >> 8;
+			pPar->nMAC[3] = pData.key[1] & 0xFF;
+			pPar->nMAC[4] = pData.key[0] >> 8;
+			pPar->nMAC[5] = pData.key[0] & 0xFF;
+			}
+		} else {
+			pPar->bLast = IFX_TRUE;
+			pEthSWDevHandle->mac_table_index = 0;
+		}
+	} 
+	
+	return IFX_SUCCESS;
+
+}
+#endif
 IFX_return_t IFX_FLOW_MAC_TableEntryQuery(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableQuery_t *pPar)
 {
-	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
-	int index;
-
-	pPar->bFound = IFX_FALSE;
-	memset(&pData, 0, sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-	pData.table = IFX_ETHSW_PCE_MAC_BRIDGE_INDEX;
-	index = 0;
-	do {
-		pData.table_index = index;
-		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
-		if (pData.valid == 1) {
-			if ( (pPar->nFId == (pData.key[3] & 0x3F) ) 	\
-				&& ( pPar->nMAC[0] == (pData.key[2] >> 8) )	\
-				&& ( pPar->nMAC[1] == (pData.key[2] & 0xFF))	\
-				&& ( pPar->nMAC[2] == (pData.key[1] >> 8) )	\
-				&& ( pPar->nMAC[3] == (pData.key[1] & 0xFF) ) \
-				&& ( pPar->nMAC[4] == (pData.key[0] >> 8) )	\
-				&& ( pPar->nMAC[5] == (pData.key[0] & 0xFF ) ) ) {
-					pPar->bFound = IFX_TRUE;
-					pPar->bStaticEntry = (pData.val[1] & 0x1) ;
-					if ((pData.val[1] & 0x1) == 1) {
-						pPar->nAgeTimer = 0;
-						pPar->nPortId = (pData.val[0] ); 
-					} else {
-						IFX_uint32_t mant,timer=300;
-						/* Aging Counter Mantissa Value */
-						ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_AGE_1_MANT_OFFSET,	\
-							VR9_PCE_AGE_1_MANT_SHIFT, VR9_PCE_AGE_1_MANT_SIZE, &mant);
-						switch(mant) {
-							case AGETIMER_1_DAY:
-								timer = 86400;
-								break;
-							case AGETIMER_1_HOUR:
-								timer = 3600;
-								break;
-							case AGETIMER_300_SEC:
-								timer = 300;
-								break;
-							case AGETIMER_10_SEC:
-								timer = 10;
-								break;
-							case AGETIMER_1_SEC:
-								timer = 1;
-								break;
-						}
-						pPar->nAgeTimer = pData.val[0] & 0xF;
-						pPar->nAgeTimer = (timer * pPar->nAgeTimer)/0xF;
-						pPar->nPortId = (pData.val[0] >> 4) & 0xF;
-					}
-					break;
-				}
-			}
-		index++;
-	} while (index < IFX_HW_MAC_TABLE_MAX);
-	return IFX_SUCCESS;
+   return IFX_ERROR;
 }
 
 IFX_return_t IFX_FLOW_MAC_TableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableRemove_t *pPar)
 {
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
-	IFX_uint32_t MAC_Table_Entry, value,RemoveFlag = 0 ;
-
+	IFX_uint32_t MAC_Table_Entry, value,RemoveFlag = 0,i ;
+    printk(KERN_ERR "[%s]\n", __func__);
+	
 	/* Learning Limit Port Lock */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_GCTRL_0_MTFL_OFFSET,	\
 		VR9_PCE_GCTRL_0_MTFL_SHIFT, VR9_PCE_GCTRL_0_MTFL_SIZE, &value);
 		/* Do nothing since the Delet all bit is set */
 	if (!value) { /*if value is 1 means, flush all entries from the MAC table */
-		for ( MAC_Table_Entry = 0; MAC_Table_Entry < IFX_HW_MAC_TABLE_MAX ; MAC_Table_Entry++) {
-			memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+		for ( MAC_Table_Entry = 0; MAC_Table_Entry < 2048 ; MAC_Table_Entry++) {
 			pData.table = IFX_ETHSW_PCE_MAC_BRIDGE_INDEX; // PCE MAC Table Address
 			pData.table_index = MAC_Table_Entry;
 			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
@@ -1393,7 +1314,8 @@ IFX_return_t IFX_FLOW_MAC_TableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_ta
 				&& (pPar->nMAC[2] == (pData.key[1] >> 8)) && (pPar->nMAC[3] == (pData.key[1] & 0xFF))	\
 				&& (pPar->nMAC[4] == (pData.key[0] >> 8)) && (pPar->nMAC[5] == (pData.key[0] & 0xFF))	\
 				&& (pPar->nFId == (pData.key[3] & 0x3F))) {
-				memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+					for (i=0; i < 4; i++ ) pData.key[i] = 0;
+					for (i=0; i < 2; i++ ) pData.val[i] = 0;
 				pData.table = IFX_ETHSW_PCE_MAC_BRIDGE_INDEX;
 				pData.table_index = MAC_Table_Entry;
 				ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pData);
@@ -1411,9 +1333,9 @@ IFX_return_t IFX_FLOW_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t portIdx = pPar->nPortId;
-	IFX_uint32_t value, Monitor_rx = 0, Monitor_tx = 0, PEN, EN;
+	IFX_uint32_t value, Monitor_rx = 0, Monitor_tx = 0, PEN, EN, PACT, RX, TX;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber)
 		return IFX_ERROR;
 	/* See if PORT enable or not */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_SDMA_PCTRL_PEN_OFFSET + (0x6 * portIdx)),	\
@@ -1421,7 +1343,7 @@ IFX_return_t IFX_FLOW_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_FDMA_PCTRL_EN_OFFSET + (0x6 * portIdx)),	\
 		VR9_FDMA_PCTRL_EN_SHIFT, VR9_FDMA_PCTRL_EN_SIZE, &EN);
 	/* Port Enable feature only support 6 port */
-	 if ( portIdx >= pEthSWDevHandle->nPortNumber ) {
+	 if ( portIdx > pEthSWDevHandle->nPortNumber ) {
 		pPar->eEnable = IFX_ENABLE;
 	} else {
 		if ((PEN == 1) && (EN == 1))
@@ -1437,7 +1359,7 @@ IFX_return_t IFX_FLOW_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PCE_PCTRL_1_LRNLIM_OFFSET + (0xA * portIdx)),	\
 		VR9_PCE_PCTRL_1_LRNLIM_SHIFT, VR9_PCE_PCTRL_1_LRNLIM_SIZE, &value);
 	pPar->nLearningLimit = value;
-	
+
 	/* Learning Limit Port Lock */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PCE_PCTRL_0_PLOCK_OFFSET + (0xA * portIdx)) ,	\
 		VR9_PCE_PCTRL_0_PLOCK_SHIFT, VR9_PCE_PCTRL_0_PLOCK_SIZE, &value);
@@ -1489,19 +1411,16 @@ IFX_return_t IFX_FLOW_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 		pPar->ePortMonitor = IFX_ETHSW_PORT_MONITOR_TX;
 	else
 		pPar->ePortMonitor = IFX_ETHSW_PORT_MONITOR_NONE;
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MAC_PSTAT_TXPAUEN_OFFSET + (0xC * portIdx)),	\
-		VR9_MAC_PSTAT_TXPAUEN_SHIFT, 2 , &value);
-	pPar->eFlowCtrl = value;
-#if 0
+
 	/* Flow Control */
-	if ( portIdx >= pEthSWDevHandle->nPortNumber ) {
+	if ( portIdx > pEthSWDevHandle->nPortNumber ) {
 		pPar->eFlowCtrl = IFX_ETHSW_FLOW_OFF;
 	} else {
 		/* Check MDC_CFG_0.PEN_x */
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDC_CFG_0_PEN_0_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_MDC_CFG_0_PEN_0_OFFSET,	\
 			(VR9_MDC_CFG_0_PEN_0_SHIFT + portIdx), VR9_MDC_CFG_0_PEN_0_SIZE, &PEN);
 		/* Check MDIO STAT.PACT */
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDIO_STAT_0_PACT_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET+ portIdx),	\
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDIO_STAT_0_PACT_OFFSET + portIdx),	\
 			VR9_MDIO_STAT_0_PACT_SHIFT, VR9_MDIO_STAT_0_PACT_SIZE, &PACT);
 	}
 	RX = 0; TX = 0;
@@ -1512,6 +1431,7 @@ IFX_return_t IFX_FLOW_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 			VR9_PHY_ADDR_0_ADDR_SHIFT, VR9_PHY_ADDR_0_ADDR_SIZE, &value);
 		mdio_data.nAddressDev = value;
 		mdio_data.nAddressReg = 0x0;
+		mdio_data.nData = 0;
 
 		IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
 
@@ -1528,7 +1448,6 @@ IFX_return_t IFX_FLOW_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 			VR9_MAC_CTRL_0_FCON_SHIFT, VR9_MAC_CTRL_0_FCON_SIZE, &value);
 		pPar->eFlowCtrl = value;
 	}
-#endif
 	return IFX_SUCCESS;
 }
 
@@ -1536,9 +1455,9 @@ IFX_return_t IFX_FLOW_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t portIdx = pPar->nPortId;
-	IFX_uint32_t value, EN, PEN, PACT, Monitor_rx, Monitor_tx;
+	IFX_uint32_t value, EN, PEN, PACT, RX, TX, Monitor_rx, Monitor_tx;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber )
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber )
 		return IFX_ERROR;
 
 	/* Learning Limit Port Lock */
@@ -1551,7 +1470,7 @@ IFX_return_t IFX_FLOW_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 		value = 0xFF;
 	else
 		value = pPar->nLearningLimit;
-	pEthSWDevHandle->PortConfig[pPar->nPortId].nLearningLimit = value;
+
 	/* Learning Limit */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCE_PCTRL_1_LRNLIM_OFFSET + (0xA * portIdx)),	\
 		VR9_PCE_PCTRL_1_LRNLIM_SHIFT, VR9_PCE_PCTRL_1_LRNLIM_SIZE, value);
@@ -1564,10 +1483,9 @@ IFX_return_t IFX_FLOW_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 		VR9_PCE_PMAP_3_UUCMAP_SHIFT, VR9_PCE_PMAP_3_UUCMAP_SIZE, &value);
 
 	if (pPar->bUnicastUnknownDrop == 1) {
-		/*
-		if ( portIdx >= pEthSWDevHandle->nPortNumber )
+		if ( portIdx > pEthSWDevHandle->nPortNumber )
 			return IFX_ERROR;
-		else */
+		else
 			value &= ~( 1 << portIdx);
 	} else {
 		value |= 1 << portIdx;
@@ -1581,9 +1499,9 @@ IFX_return_t IFX_FLOW_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 		VR9_PCE_PMAP_2_DMCPMAP_SHIFT, VR9_PCE_PMAP_2_DMCPMAP_SIZE, &value);
 
 	if (pPar->bMulticastUnknownDrop == 1) {
-/*		if ( portIdx >= pEthSWDevHandle->nPortNumber )
+		if ( portIdx > pEthSWDevHandle->nPortNumber )
 			return IFX_ERROR;
-		else */
+		else
 			value &= ~( 1 << portIdx);
 	} else {
 		value |= 1 << portIdx;
@@ -1598,70 +1516,52 @@ IFX_return_t IFX_FLOW_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 	/* Flow Control */
 	if ( portIdx < pEthSWDevHandle->nPortNumber) {
 		/* Check MDC_CFG_0.PEN_x */
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDC_CFG_0_PEN_0_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_MDC_CFG_0_PEN_0_OFFSET,	\
 			(VR9_MDC_CFG_0_PEN_0_SHIFT + portIdx), VR9_MDC_CFG_0_PEN_0_SIZE, &PEN);
+
 		/* Check MDIO STAT.PACT */
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDIO_STAT_0_PACT_OFFSET+ IFX_ETHSW_FLOW_TOP_REG_OFFSET + portIdx),	\
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDIO_STAT_0_PACT_OFFSET + portIdx),	\
 			VR9_MDIO_STAT_0_PACT_SHIFT, VR9_MDIO_STAT_0_PACT_SIZE, &PACT);
-
+		RX = 0; TX = 0;
 		if ((PEN == 1) && (PACT == 1)) {
-			/* PHY polling statemachine (of the MAC) is activated and
-				an external PHY reacts on the MDIO accesses.
-			   Therefore update the MDIO register of the attached PHY. */
-
 			IFX_ETHSW_MDIO_data_t mdio_data;
+			/* Write directly to MDIO register */
+			
 			/* Write directly to MDIO register */
 			ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PHY_ADDR_0_ADDR_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET - portIdx),	\
 				VR9_PHY_ADDR_0_ADDR_SHIFT, VR9_PHY_ADDR_0_ADDR_SIZE, &value);
 			mdio_data.nAddressDev = value;
+
 			mdio_data.nAddressReg = 0x4;
+			mdio_data.nData = 0;
+
 			IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-			mdio_data.nData &= ~(0xC00);
-			switch(pPar->eFlowCtrl) {
-				case IFX_ETHSW_FLOW_OFF:
-					break;
-				case IFX_ETHSW_FLOW_TX:
-					mdio_data.nData |= 0x800;
-					break;
-				case IFX_ETHSW_FLOW_RXTX:
-					mdio_data.nData |= 0x400;
-					break;
-				case IFX_ETHSW_FLOW_RX:
-				case IFX_ETHSW_FLOW_AUTO:
-					mdio_data.nData |= 0xC00;
-					break;
-			}
-			IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-			/* Restart Auto negotiation */
-			mdio_data.nAddressReg = 0x0;
-			IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-			mdio_data.nData |= 0x1200;
-			IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-		} else {
-			/* Either PHY polling statemachine (of the MAC) is disable,
-			   or the statemachine did not find any attached PHY. */
-			IFX_uint32_t RX = 0, TX = 0;
-			switch(pPar->eFlowCtrl) {
-				case IFX_ETHSW_FLOW_AUTO:
-				case IFX_ETHSW_FLOW_OFF:
-					RX=0;TX=0;
-					break;
-				case IFX_ETHSW_FLOW_RXTX:
-					RX=1;TX=1;
-					break;
-				case IFX_ETHSW_FLOW_RX:
-					RX=1;TX=0;
-					break;
-				case IFX_ETHSW_FLOW_TX:
-					RX=0;TX=1;
-					break;
-			}
-			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MAC_CTRL_0_FCON_OFFSET + ( 0xC * portIdx)),	\
-				VR9_MAC_CTRL_0_FCON_SHIFT, VR9_MAC_CTRL_0_FCON_SIZE, pPar->eFlowCtrl);
-			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_FCONTX_OFFSET - ( 0x1 * portIdx)),	\
-				VR9_PHY_ADDR_0_FCONTX_SHIFT, VR9_PHY_ADDR_0_FCONTX_SIZE , TX);
-			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_FCONRX_OFFSET - ( 0x1 * portIdx)),	\
-				VR9_PHY_ADDR_0_FCONRX_SHIFT, VR9_PHY_ADDR_0_FCONRX_SIZE, RX);
+
+			 mdio_data.nData |= 0xC00;
+
+		IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
+	} else {
+		if ((pPar->eFlowCtrl == IFX_ETHSW_FLOW_AUTO) && (pPar->eFlowCtrl == IFX_ETHSW_FLOW_OFF)) {
+			RX = 0;
+			TX = 0;
+		} else if (pPar->eFlowCtrl == IFX_ETHSW_FLOW_RX) {
+			RX = 1;
+			TX = 0;
+		} else if (pPar->eFlowCtrl == IFX_ETHSW_FLOW_TX) {
+			RX = 0;
+			TX = 1;
+		} else if (pPar->eFlowCtrl == IFX_ETHSW_FLOW_RXTX) {
+			RX = 1;
+			TX = 1;
+		}
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MAC_CTRL_0_FCON_OFFSET + ( 0xC * portIdx)),	\
+			VR9_MAC_CTRL_0_FCON_SHIFT, VR9_MAC_CTRL_0_FCON_SIZE, pPar->eFlowCtrl);
+
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_FCONTX_OFFSET - ( 0x1 * portIdx)),	\
+			VR9_PHY_ADDR_0_FCONTX_SHIFT, VR9_PHY_ADDR_0_FCONTX_SIZE , TX);
+
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_FCONRX_OFFSET - ( 0x1 * portIdx)),	\
+			VR9_PHY_ADDR_0_FCONRX_SHIFT, VR9_PHY_ADDR_0_FCONRX_SIZE, RX);
 		}
 	}
 	/* Port Monitor */
@@ -1703,12 +1603,12 @@ IFX_return_t IFX_FLOW_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar)
 		VR9_FDMA_PCTRL_EN_SHIFT, VR9_FDMA_PCTRL_EN_SIZE, EN);
 	return IFX_SUCCESS;
 }
-#if defined (CONFIG_LTQ_STP ) && CONFIG_LTQ_STP
+
 IFX_return_t IFX_FLOW_STP_BPDU_RuleGet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_BPDU_Rule_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_FLOW_STP_8021X_t *pStateHandle = &pEthSWDevHandle->STP_8021x_Config;
-
+	
 	pPar->eForwardPort = pStateHandle->eSTPPortState;
 	pPar->nForwardPortId = pStateHandle->nSTP_PortID;
 	return IFX_SUCCESS;
@@ -1719,7 +1619,7 @@ IFX_return_t IFX_FLOW_STP_BPDU_RuleSet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_BPDU_R
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_FLOW_STP_8021X_t *pStateHandle = &pEthSWDevHandle->STP_8021x_Config;
 	IFX_FLOW_PCE_rule_t PCE_rule;
-
+	
 	pStateHandle->eSTPPortState = pPar->eForwardPort;
 	pStateHandle->nSTP_PortID   = pPar->nForwardPortId;
 	memset(&PCE_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
@@ -1749,8 +1649,6 @@ IFX_return_t IFX_FLOW_STP_BPDU_RuleSet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_BPDU_R
 IFX_return_t IFX_FLOW_STP_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_portCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
 	pPar->ePortState = pEthSWDevHandle->PortConfig[pPar->nPortId].ifx_stp_state;
 	return IFX_SUCCESS;
 }
@@ -1758,22 +1656,20 @@ IFX_return_t IFX_FLOW_STP_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_portCfg_
 IFX_return_t IFX_FLOW_STP_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_portCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
 	pEthSWDevHandle->PortConfig[pPar->nPortId].ifx_stp_state = pPar->ePortState;
 	/* Config the Table */
 	set_port_state(pDevCtx, pPar->nPortId, pEthSWDevHandle->PortConfig[pPar->nPortId].ifx_stp_state,	\
 		pEthSWDevHandle->PortConfig[pPar->nPortId].ifx_8021x_state );
 	return IFX_SUCCESS;
 }
-#endif /* CONFIG_LTQ_STP */
-#if defined (CONFIG_LTQ_VLAN ) && CONFIG_LTQ_VLAN
+
 IFX_return_t IFX_FLOW_VLAN_IdCreate(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdCreate_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t table_index;
 	IFX_FLOW_VLAN_tableEntry_t VLAN_Table_Entry;
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
+	
 	/**  validation */
 	if (IFX_FLOW_VLAN_Table_Index_Find(pEthSWDevHandle, pPar->nVId) != 0xFF ) {
 		IFXOS_PRINT_INT_RAW("This vid exists\n");
@@ -1793,7 +1689,6 @@ IFX_return_t IFX_FLOW_VLAN_IdCreate(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdCreate
 	IFX_FLOW_VLAN_Table_Entry_Set(pEthSWDevHandle, table_index, &VLAN_Table_Entry);
 	/* write to ACTIVE VLAN Table */
 	/* We fill all the PCE table requirement data */
-	memset(&pcetable, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 	pcetable.table_index = table_index; //index of the VLAN ID configuration
 	pcetable.table = IFX_ETHSW_PCE_ACTVLAN_INDEX;
 	pcetable.key[0] = pPar->nVId;
@@ -1818,16 +1713,11 @@ IFX_return_t IFX_FLOW_VLAN_IdDelete(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdDelete
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
 	IFX_uint8_t table_index;
 	IFX_FLOW_VLAN_tableEntry_t VLAN_Table_Entry;
-	IFX_PCE_t *pVlanTmHandle = &pEthSWDevHandle->PCE_Handler;
-
+	
 	memset(&VLAN_Table_Entry, 0, sizeof(IFX_FLOW_VLAN_tableEntry_t));
 	table_index = IFX_FLOW_VLAN_Table_Index_Find(pEthSWDevHandle, pPar->nVId);
 	if (table_index == 0xFF) {
 		IFXOS_PRINT_INT_RAW("ERROR: (VID does not exists) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
-		return IFX_ERROR;
-	}
-	if ( get_ifx_pce_tm_vlan_act_tbl_index(&pVlanTmHandle->pce_sub_tbl,table_index)!= IFX_SUCCESS) {
-		IFXOS_PRINT_INT_RAW("ERROR: (VID: 0x%0x used by flow table) %s:%s:%d \n",pPar->nVId, __FILE__, __FUNCTION__, __LINE__);
 		return IFX_ERROR;
 	}
 	/*Remove the vlan entry from the Software index table */
@@ -1846,7 +1736,7 @@ IFX_return_t IFX_FLOW_VLAN_IdGet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdGet_t *pP
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t table_index;
 	IFX_FLOW_VLAN_tableEntry_t VLAN_Table_Entry;
-
+	
 	table_index = IFX_FLOW_VLAN_Table_Index_Find(pEthSWDevHandle, pPar->nVId);
 	if (table_index == 0xFF) {
 		IFXOS_PRINT_INT_RAW("ERROR: (VID does not exists) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
@@ -1864,15 +1754,13 @@ IFX_return_t IFX_FLOW_VLAN_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portCf
 	IFX_boolean_t bUVR, bVIMR, bVEMR;
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_FLOW_VLAN_tableEntry_t VLAN_Table_Entry;
-
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
+	
    /* nPortId:port identification (0...6)
     * nPVid: read from PCE_DEFPVID,
     * retrieve the corresponding VLAN ID from the Active VLAN Table */
     ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_DEFPVID_PVID_OFFSET + (10 * pPar->nPortId),	\
     		VR9_PCE_DEFPVID_PVID_SHIFT, VR9_PCE_DEFPVID_PVID_SIZE, &value);
-
+    		
     table_index = value;
     IFX_FLOW_VLAN_Table_Entry_Get ( pEthSWDevHandle, table_index, &VLAN_Table_Entry );
     pPar->nPortVId = VLAN_Table_Entry.vid;
@@ -1938,9 +1826,7 @@ IFX_return_t IFX_FLOW_VLAN_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portCf
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint32_t value;
 	IFX_uint8_t table_index;
-
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
+	
 	/**  nPortId: port identification (0...6)
 	* nPVid: write the VLAN index to PCE_DEFPVID */
 	table_index = IFX_FLOW_VLAN_Table_Index_Find(pEthSWDevHandle, pPar->nPortVId);
@@ -1955,7 +1841,7 @@ IFX_return_t IFX_FLOW_VLAN_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portCf
 	* write to PCE_VCTRL.VIMR/.UVR **/
 	value = 0;
 	if ( pPar->bVLAN_UnknownDrop == IFX_TRUE ) {
-		value = 1;
+		value = 1;	
 	}
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_VCTRL_UVR_OFFSET + (10 * pPar->nPortId),	\
 			VR9_PCE_VCTRL_UVR_SHIFT, VR9_PCE_VCTRL_UVR_SIZE, value);
@@ -2029,28 +1915,25 @@ IFX_return_t IFX_FLOW_VLAN_PortMemberAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_por
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
 	IFX_uint8_t table_index;
 	IFX_FLOW_VLAN_tableEntry_t VLAN_Table_Entry;
-
-	if ( (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber) && ( !(pPar->nPortId & 0x80000000)) )
-		return IFX_ERROR;
-
+	
 	table_index = IFX_FLOW_VLAN_Table_Index_Find(pEthSWDevHandle, pPar->nVId);
 	if (table_index == 0xFF) {
 		IFXOS_PRINT_INT_RAW("ERROR: (VID does not exists) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
 		return IFX_ERROR;
 	}
-	IFX_FLOW_VLAN_Table_Entry_Get(pEthSWDevHandle, table_index, &VLAN_Table_Entry);
+	IFX_FLOW_VLAN_Table_Entry_Get(pEthSWDevHandle, table_index, &VLAN_Table_Entry); 
 	if (VLAN_Table_Entry.reserved == IFX_TRUE) {
 		IFXOS_PRINT_INT_RAW("ERROR: (VID was already reserved) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
 		return IFX_ERROR;
 	}
-	/*  Support  portmap information.
+	/*  Support  portmap information. 
 	*  To differentiate between port index and portmap, the MSB (highest data bit) should be 1. */
-	if (pPar->nPortId & 0x80000000) { /*Port Map */
-		VLAN_Table_Entry.pm |= ( (pPar->nPortId) & 0x7FFF ) ;
+	if (pPar->nPortId & 0x80) {
+		VLAN_Table_Entry.pm |= ( (pPar->nPortId) & 0x7F ) ;
 		if (pPar->bVLAN_TagEgress)
-			VLAN_Table_Entry.tm |= ( (pPar->nPortId) & 0x7FFF ) ;
+			VLAN_Table_Entry.tm |= ( (pPar->nPortId) & 0x7F ) ;
 		else
-			VLAN_Table_Entry.tm &= ~((pPar->nPortId) & 0x7FFF);
+			VLAN_Table_Entry.tm &= ~((pPar->nPortId) & 0x7F);
 	} else {
 		VLAN_Table_Entry.pm |= 1 << pPar->nPortId; /*  single port index */
 		if (pPar->bVLAN_TagEgress)
@@ -2061,10 +1944,10 @@ IFX_return_t IFX_FLOW_VLAN_PortMemberAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_por
 	IFX_FLOW_VLAN_Table_Entry_Set(pEthSWDevHandle, table_index, &VLAN_Table_Entry);
 	/* Read VID from the table */
 	pcetable.table = IFX_ETHSW_PCE_VLANMAP_INDEX;
-	pcetable.table_index = table_index;
+	pcetable.table_index = table_index; 
 	ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
-	pcetable.table = IFX_ETHSW_PCE_VLANMAP_INDEX;
-	pcetable.table_index = table_index;
+	pcetable.table = IFX_ETHSW_PCE_VLANMAP_INDEX; 
+	pcetable.table_index = table_index; 
 	pcetable.val[1] = VLAN_Table_Entry.pm;
 	pcetable.val[2] = VLAN_Table_Entry.tm;
 	ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
@@ -2076,15 +1959,18 @@ IFX_return_t IFX_FLOW_VLAN_PortMemberRead(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_po
 
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
-
+	
 	if (pPar->bInitial == IFX_TRUE) {
 		pEthSWDevHandle->vlan_table_index = 0; /*Start from the index 0 */
 		pcetable.table = IFX_ETHSW_PCE_VLANMAP_INDEX;
 		pcetable.table_index = pEthSWDevHandle->vlan_table_index; /* vlan_index retrieved from the Active VLAN table */
 		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
 		pPar->nVId				= (pcetable.val[0] & 0xFFF);
-		pPar->nPortId			= (pcetable.val[1]);		/* | 0x80000000); Port Map */
-		pPar->nTagId			= (pcetable.val[2]);	/* | 0x80000000); Port Map */
+		pPar->nPortId			= (pcetable.val[1] & 0xFF);
+		if ( pcetable.val[2] )
+			pPar->nTagId = IFX_ENABLE;
+		else
+			pPar->nTagId = IFX_DISABLE;
 		pPar->bInitial = IFX_FALSE;
 		pPar->bLast = IFX_FALSE;
 	}
@@ -2096,13 +1982,16 @@ IFX_return_t IFX_FLOW_VLAN_PortMemberRead(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_po
 			pcetable.table_index = pEthSWDevHandle->vlan_table_index; /* vlan_index retrieved from the Active VLAN table */
 			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
 			pPar->nVId				= (pcetable.val[0] & 0xFFF);
-			pPar->nPortId			= (pcetable.val[1]);	/* | 0x80000000); Port Map */
-			pPar->nTagId			= (pcetable.val[2]);	/* | 0x80000000);Port Map */ 
+			pPar->nPortId			= (pcetable.val[1] & 0xFF);
+			if ( pcetable.val[2] )
+				pPar->nTagId = IFX_ENABLE;
+			else
+				pPar->nTagId = IFX_DISABLE;
 		} else {
 			pPar->bLast = IFX_TRUE;
 			pEthSWDevHandle->vlan_table_index = 0;
 		}
-	}
+	} 
 	return IFX_SUCCESS;
 }
 
@@ -2112,19 +2001,18 @@ IFX_return_t IFX_FLOW_VLAN_PortMemberRemove(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
 	IFX_FLOW_VLAN_tableEntry_t VLAN_Table_Entry;
 	IFX_uint8_t table_index;
-	if ( (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber) && ( !(pPar->nPortId & 0x80000000)) )
-		return IFX_ERROR;
+
 	table_index = IFX_FLOW_VLAN_Table_Index_Find(pEthSWDevHandle, pPar->nVId);
 	if (table_index == 0xFF) {
 		IFXOS_PRINT_INT_RAW("This vid doesn't exists\n");
 		return IFX_ERROR;
 	}
 	IFX_FLOW_VLAN_Table_Entry_Get(pEthSWDevHandle, table_index, &VLAN_Table_Entry);
-	/*  Support  portmap information.
-	*  To differentiate between port index and portmap, the MSB (highest data bit) should be 1.
+	/*  Support  portmap information. 
+	*  To differentiate between port index and portmap, the MSB (highest data bit) should be 1. 
 	*/
-	if (pPar->nPortId & 0x80000000) {
-		VLAN_Table_Entry.pm  &= ~( (pPar->nPortId) & 0x7FFF ) ;
+	if (pPar->nPortId & 0x80) {
+		VLAN_Table_Entry.pm  &= ~( (pPar->nPortId) & 0x7F ) ; 
 	} else {
 		VLAN_Table_Entry.pm &= ~(1 << pPar->nPortId);
 	}
@@ -2133,13 +2021,8 @@ IFX_return_t IFX_FLOW_VLAN_PortMemberRemove(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_
 	pcetable.table = IFX_ETHSW_PCE_VLANMAP_INDEX;
 	pcetable.table_index = table_index; //vlan_index retrieved from the Active VLAN table
 	ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
-	if (pPar->nPortId & 0x80000000) {
-		pcetable.val[1] &= ~((pPar->nPortId) & 0x7FFF);
-		pcetable.val[2] &= ~((pPar->nPortId) & 0x7FFF);
-	} else {
-		pcetable.val[1] &= ~(1 << pPar->nPortId);
-		pcetable.val[2] &= ~(1 << pPar->nPortId);
-	}
+	pcetable.val[1] &= ~(1 << pPar->nPortId);
+	pcetable.val[2] &= ~(1 << pPar->nPortId);
 	ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
 	return IFX_SUCCESS;
 }
@@ -2210,8 +2093,7 @@ IFX_return_t IFX_FLOW_VLAN_ReservedRemove(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_re
 	ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
 	return IFX_SUCCESS;
 }
-#endif /*CONFIG_LTQ_VLAN */
-#if defined (CONFIG_LTQ_QOS ) && CONFIG_LTQ_QOS
+
 IFX_return_t IFX_FLOW_QoS_MeterCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterCfg_t *pPar)
 {
 	IFX_uint32_t nMeterId = pPar->nMeterId;
@@ -2269,7 +2151,7 @@ IFX_return_t IFX_FLOW_QoS_MeterCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterCf
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_TCM_EBS_EBS_OFFSET + (nMeterId * 7),	\
 		VR9_PCE_TCM_EBS_EBS_SHIFT, VR9_PCE_TCM_EBS_EBS_SIZE, nEbs);
 	/* Calc the Rate and convert to MANT and EXP*/
-	rate = pPar->nRate;
+	rate = pPar->nRate; 
 	if (rate)
 		calcToken(rate, &ibs, &exp, &mant);
 	/* Rate Counter Exponent */
@@ -2293,7 +2175,9 @@ IFX_return_t IFX_FLOW_QoS_MeterPortAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_met
 	IFX_uint32_t  EgressPortId, IngressPortId, value1, value2;
 	IFX_boolean_t EntryFound_Tbl = IFX_FALSE;
 	IFX_boolean_t noEmptyEntry_Tb1 = IFX_FALSE;
+
 	memset(&pcetable, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+
 	value1 = 0;
 	while ( value1 < 8 ) {
 		pcetable.table = IFX_ETHSW_PCE_METER_INS_0_INDEX;
@@ -2351,6 +2235,17 @@ IFX_return_t IFX_FLOW_QoS_MeterPortAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_met
 						pcetable.key[0] = 0;
 						pcetable.mask = 5;
 				}
+#if 0
+				if (pPar->eDir == IFX_ETHSW_DIRECTION_BOTH )
+					 pcetable.key[0] = (((pPar->nPortEgressId & 0xF ) << 8) | ( pPar->nPortIngressId & 0xF));
+				else if (pPar->eDir == IFX_ETHSW_DIRECTION_EGRESS)
+					pcetable.key[0] = (((pPar->nPortEgressId & 0xF) << 8) | 0xF);
+				else if (pPar->eDir == IFX_ETHSW_DIRECTION_INGRESS)
+					pcetable.key[0] = (pPar->nPortIngressId & 0xF);
+				else
+					pcetable.key[0] = 0;
+				pcetable.mask = 0;
+#endif
 				pcetable.val[0] = pPar->nMeterId & 0x3F;
 				pcetable.valid = 1;
 				ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
@@ -2361,7 +2256,7 @@ IFX_return_t IFX_FLOW_QoS_MeterPortAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_met
 		if (value1 >= 8)
 			noEmptyEntry_Tb1 = IFX_TRUE;
 	}
-
+	
 	/* The Table 1 is full, We go search table 2 */
 	if ( (noEmptyEntry_Tb1 == IFX_TRUE) || (EntryFound_Tbl == IFX_TRUE)) {
 		value2 = 0;
@@ -2390,6 +2285,17 @@ IFX_return_t IFX_FLOW_QoS_MeterPortAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_met
 						pcetable.key[0] = 0;
 						pcetable.mask = 5;
 				}
+#if 0
+				if (pPar->eDir == IFX_ETHSW_DIRECTION_BOTH )
+					pcetable.key[0] = ((pPar->nPortEgressId << 8) | (pPar->nPortIngressId & 0xF));
+				else if (pPar->eDir == IFX_ETHSW_DIRECTION_EGRESS)
+					pcetable.key[0] = ((pPar->nPortEgressId << 8) | 0xF00);
+				else if (pPar->eDir == IFX_ETHSW_DIRECTION_INGRESS)
+					pcetable.key[0] = (pPar->nPortIngressId & 0xF);
+				else
+					pcetable.key[0] = 0;			
+				pcetable.mask = 0x5;
+#endif
 				pcetable.val[0] = pPar->nMeterId & 0x3F;
 				pcetable.valid = 1;
 				ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
@@ -2410,7 +2316,6 @@ IFX_return_t IFX_FLOW_QoS_MeterPortDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_m
 	IFX_uint32_t i, j;
 
 	for ( i = 0; i < 2;i++) {
-		memset(&pcetable, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 		if ( i == 0)
 			pcetable.table = IFX_ETHSW_PCE_METER_INS_0_INDEX;
 		else
@@ -2435,7 +2340,7 @@ IFX_return_t IFX_FLOW_QoS_MeterPortDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_m
 					EntryFound_Tbl = IFX_TRUE;
 					IFXOS_PRINT_INT_RAW("Found the entry, delet it\n");
 				}
-
+				
 			}
 		}
 	}
@@ -2447,40 +2352,33 @@ IFX_return_t IFX_FLOW_QoS_MeterPortDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_m
 IFX_return_t IFX_FLOW_QoS_MeterPortGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterPortGet_t *pPar)
 {
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
-	IFX_uint32_t value = 0;
-	IFX_FLOW_switchDev_t *pEthSWDev = (IFX_FLOW_switchDev_t*)pDevCtx;
+	
 	memset(&pcetable, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_3_METERS_OFFSET,	\
-				VR9_ETHSW_CAP_3_METERS_SHIFT, VR9_ETHSW_CAP_3_METERS_SIZE, &value);
-/*	IFXOS_PRINT_INT_RAW(" No of  Meters:%d,pEthSWDev->meter_cnt=%d \n", value,pEthSWDev->meter_cnt); */
 	if (pPar->bInitial == IFX_TRUE) {
-		pEthSWDev->meter_cnt = 0;
+		METER_COUNTER = 0;
 		pPar->bInitial = IFX_FALSE;
 	} else {
-		if ( pEthSWDev->meter_cnt > (value * 2))
+		if ( METER_COUNTER > 14)
 			pPar->bLast = IFX_TRUE;
 	}
-	if( pEthSWDev->meter_cnt > value)
+	if( METER_COUNTER > 7)
 		pcetable.table = IFX_ETHSW_PCE_METER_INS_1_INDEX;
 	else
 		pcetable.table = IFX_ETHSW_PCE_METER_INS_0_INDEX;
-	pcetable.table_index = pEthSWDev->meter_cnt;
+	pcetable.table_index = METER_COUNTER;
 	ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
-	if ( pcetable.valid) {
-		pPar->nMeterId = (pcetable.val[0] & 0x3F);
-		pPar->nPortEgressId = ((pcetable.key[0] >> 8) & 0xF);
-		pPar->nPortIngressId = (pcetable.key[0] & 0xF);
-		if ( (pcetable.mask & 0x5) == 0)
-				pPar->eDir = IFX_ETHSW_DIRECTION_BOTH;
-		else if ( (pcetable.mask & 0x5) == 1)
-			pPar->eDir = IFX_ETHSW_DIRECTION_EGRESS;
-		else if ( (pcetable.mask & 0x5) == 4)
-			pPar->eDir = IFX_ETHSW_DIRECTION_INGRESS;
-		else
-			pPar->eDir = IFX_ETHSW_DIRECTION_NONE;
-	}
-	pEthSWDev->meter_cnt++;
-/*	IFXOS_PRINT_INT_RAW(" aftterNo of  Meters:%d,pEthSWDev->meter_cnt=%d \n", value,pEthSWDev->meter_cnt); */
+	pPar->nMeterId = (pcetable.val[0] & 0x3F);
+	pPar->nPortEgressId = ((pcetable.key[0] >> 8) & 0xF);
+	pPar->nPortIngressId = (pcetable.key[0] & 0xF);
+	if ((pPar->nPortIngressId > 0) && (pPar->nPortEgressId > 0))
+		pPar->eDir = 3;
+	else if ((pPar->nPortIngressId == 0) && (pPar->nPortEgressId > 0))
+		pPar->eDir = 2;
+	else if ((pPar->nPortIngressId > 0) && (pPar->nPortEgressId == 0))
+		pPar->eDir = 1;
+	else
+		pPar->eDir = 0;
+	METER_COUNTER++;
 	return IFX_SUCCESS;
 }
 
@@ -2492,6 +2390,7 @@ IFX_return_t IFX_FLOW_QoS_DSCP_ClassGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_
 	for ( value =0; value <= 63; value++) {
 		pcetable.table = IFX_ETHSW_PCE_DSCP_INDEX;
 		pcetable.table_index = value; //index of the DSCP configuration
+	//    IFXOS_PRINT_INT_RAW("table_index = %d\n",value);
 		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
 		pPar->nTrafficClass[value] = pcetable.val[0] & 0xF;
 	}
@@ -2506,9 +2405,7 @@ IFX_return_t IFX_FLOW_QoS_DSCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_
 	for( value =0; value <= 63; value++) {
 		pcetable.table = IFX_ETHSW_PCE_DSCP_INDEX;
 		pcetable.table_index = value; //index of the DSCP configuration
-		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
-		pcetable.val[0] &= ~( 0xF  );
-		pcetable.val[0] |= (pPar->nTrafficClass[value] & 0xF );
+		pcetable.val[0] = pPar->nTrafficClass[value] | (1 << 6);
 		ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
 	}
 	return IFX_SUCCESS;
@@ -2548,42 +2445,23 @@ IFX_return_t IFX_FLOW_QoS_ClassDSCP_Set(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_Class
 
 IFX_return_t IFX_FLOW_QoS_DSCP_DropPrecedenceCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_DropPrecedenceCfg_t *pPar)
 {
-	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
-	IFX_uint32_t  value;
-
-	for ( value =0; value <= 63; value++) {
-		memset(&pcetable, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-		pcetable.table = IFX_ETHSW_PCE_DSCP_INDEX;
-		pcetable.table_index = value; //index of the DSCP configuration
-		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
-		pPar->nDSCP_DropPrecedence[value] = (pcetable.val[0] >> 4) & 0x3;
-	}
+	IFXOS_PRINT_INT_RAW(" %s:%s:%d (Not implemented) \n", __FILE__, __FUNCTION__, __LINE__);
 	return IFX_SUCCESS;
 }
 
 IFX_return_t IFX_FLOW_QoS_DSCP_DropPrecedenceCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_DropPrecedenceCfg_t *pPar)
 {
-	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
-	IFX_uint32_t  value;
-
-	for( value =0; value <= 63; value++) {
-		memset(&pcetable, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-		pcetable.table = IFX_ETHSW_PCE_DSCP_INDEX;
-		pcetable.table_index = value; //index of the DSCP configuration
-		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
-		pcetable.val[0] &= ~( 0x3 << 4 );
-		pcetable.val[0] |= ( (pPar->nDSCP_DropPrecedence[value] & 0x3) << 4);
-		ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
-	}
+	IFXOS_PRINT_INT_RAW(" %s:%s:%d (Not implemented) \n", __FILE__, __FUNCTION__, __LINE__);
 	return IFX_SUCCESS;
 }
 
 IFX_return_t IFX_FLOW_QoS_PortRemarkingCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portRemarkingCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
+	IFX_uint32_t nPortId = pPar->nPortId;
 	IFX_uint32_t  value, value_CLPEN=0, value_DPEN=0, value_DSCPMOD=0;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	if ( nPortId > pEthSWDevHandle->nPortNumber )
 		return IFX_ERROR;
 
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_PCTRL_0_CLPEN_OFFSET + (10 * pPar->nPortId),	\
@@ -2621,10 +2499,10 @@ IFX_return_t IFX_FLOW_QoS_PortRemarkingCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS
 
 IFX_return_t IFX_FLOW_QoS_PortRemarkingCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portRemarkingCfg_t *pPar)
 {
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
+	IFX_uint32_t nPortId = pPar->nPortId;
 	IFX_uint32_t  value, value_CLPEN=0, value_DPEN=0, value_DSCPMOD=0;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	if ( nPortId > 6 )
 		return IFX_ERROR;
 
 	switch (pPar->eDSCP_IngressRemarkingEnable) {
@@ -2745,6 +2623,7 @@ IFX_return_t IFX_FLOW_QoS_PCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP_Cl
 	for ( value = 0; value < 8; value++) {
 		pcetable.table = IFX_ETHSW_PCE_PCP_INDEX;
 		pcetable.table_index = value; //index of the PCP configuration
+		//pcetable.val[0] = pPar->nTrafficClass[value] | ( 1 << 4);
 		pcetable.val[0] = pPar->nTrafficClass[value] & 0xF;
 		ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pcetable);
 	}
@@ -2753,11 +2632,7 @@ IFX_return_t IFX_FLOW_QoS_PCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP_Cl
 
 IFX_return_t IFX_FLOW_QoS_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portCfg_t *pPar)
 {
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint32_t  value, value_DSCP, value_PCP;
-
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
 
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_PCTRL_2_DSCP_OFFSET + (10 * pPar->nPortId),	\
 		VR9_PCE_PCTRL_2_DSCP_SHIFT, VR9_PCE_PCTRL_2_DSCP_SIZE, &value_DSCP);
@@ -2785,10 +2660,6 @@ IFX_return_t IFX_FLOW_QoS_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portCfg_
 
 IFX_return_t IFX_FLOW_QoS_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portCfg_t *pPar)
 {
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
 
 	switch (pPar->eClassMode) {
 		case IFX_ETHSW_QOS_CLASS_SELECT_NO:
@@ -2831,32 +2702,7 @@ IFX_return_t IFX_FLOW_QoS_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portCfg_
 
 	return IFX_SUCCESS;
 }
-#if 0
-static IFX_return_t IFX_FLOW_QoS_Buffer_QueuePortGet(IFX_void_t *pDevCtx,IFX_uint8_t EgressPortId , IFX_uint8_t QueueId)
-{
-	IFX_uint32_t   value;
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_VAL_0_VAL0_OFFSET,	\
-		VR9_BM_RAM_VAL_0_VAL0_SHIFT, VR9_BM_RAM_VAL_0_VAL0_SIZE, EgressPortId);
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_ADDR_ADDR_OFFSET,	\
-		VR9_BM_RAM_ADDR_ADDR_SHIFT, VR9_BM_RAM_ADDR_ADDR_SIZE, QueueId);
-	/* Specify the Table Address */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_ADDR_OFFSET,	\
-		VR9_BM_RAM_CTRL_ADDR_SHIFT, VR9_BM_RAM_CTRL_ADDR_SIZE, 0xE);
-	/* Assign Read operation */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_OPMOD_OFFSET,	\
-		VR9_BM_RAM_CTRL_OPMOD_SHIFT, VR9_BM_RAM_CTRL_OPMOD_SIZE, 0);
-	value = 1;
-	/* Active */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
-		 VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
-	do {
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
-			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
-	} while(value);
-	
-	return IFX_SUCCESS;
-}
-#endif
+
 IFX_return_t IFX_FLOW_QoS_QueuePortGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_queuePort_t *pPar)
 {
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pcetable;
@@ -2897,10 +2743,10 @@ IFX_return_t IFX_FLOW_QoS_QueuePortSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_queueP
 	/* Active */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 		 VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
-	do {
+	while (value == 1) {
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
-	} while(value);
+	}
 	/* Specify the PQMCTXT = 0x9 */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_ADDR_OFFSET,	\
 		VR9_BM_RAM_CTRL_ADDR_SHIFT, VR9_BM_RAM_CTRL_ADDR_SIZE, 0);
@@ -2918,9 +2764,7 @@ IFX_return_t IFX_FLOW_QoS_SchedulerCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_sch
 	IFX_int32_t nQueueId = pPar->nQueueId;
 	IFX_uint32_t  value;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_QUEUE_OFFSET,	\
-		VR9_ETHSW_CAP_1_QUEUE_SHIFT, VR9_ETHSW_CAP_1_QUEUE_SIZE, &value);
-	if ( nQueueId >= value )
+	if( nQueueId > 31 )
 		return IFX_ERROR;
 	/* Set the BM RAM ADDR  */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_ADDR_ADDR_OFFSET,	\
@@ -2932,10 +2776,10 @@ IFX_return_t IFX_FLOW_QoS_SchedulerCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_sch
 	/* Active */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 		VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
-	do {
+	while (value == 1) {
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
-	} while(value);
+	}
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_VAL_0_VAL0_OFFSET,	\
 		VR9_BM_RAM_VAL_0_VAL0_SHIFT, VR9_BM_RAM_VAL_0_VAL0_SIZE, &value);
 	pPar->nWeight = value;
@@ -2951,10 +2795,7 @@ IFX_return_t IFX_FLOW_QoS_SchedulerCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_sch
 	IFX_int32_t nQueueId = pPar->nQueueId;
 	IFX_uint32_t  value;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_QUEUE_OFFSET,	\
-		VR9_ETHSW_CAP_1_QUEUE_SHIFT, VR9_ETHSW_CAP_1_QUEUE_SIZE, &value);
-
-	if ( nQueueId >= value )
+	if( nQueueId > 31 )
 		return IFX_ERROR;
 	/* Set the BM RAM ADDR  */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_ADDR_ADDR_OFFSET,	\
@@ -2975,10 +2816,10 @@ IFX_return_t IFX_FLOW_QoS_SchedulerCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_sch
 	/* Active */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 		VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
-	do {
+	while (value == 1) {
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
-	} while(value);
+	}
 	/* Specify the PQMCTXT = 0x9 */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_ADDR_OFFSET,	\
 		VR9_BM_RAM_CTRL_ADDR_SHIFT, VR9_BM_RAM_CTRL_ADDR_SIZE, 0);
@@ -2991,14 +2832,13 @@ IFX_return_t IFX_FLOW_QoS_SchedulerCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_sch
 	return IFX_SUCCESS;
 }
 
+
 IFX_return_t IFX_FLOW_QoS_ShaperCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ShaperCfg_t *pPar)
 {
 	IFX_int32_t nRateShaperId = pPar->nRateShaperId;
 	IFX_uint32_t  value, exp, mant, ibs;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_3_SHAPERS_OFFSET,	\
-		VR9_ETHSW_CAP_3_SHAPERS_SHIFT, VR9_ETHSW_CAP_3_SHAPERS_SIZE, &value);
-	if ( nRateShaperId >= value)
+	if ( nRateShaperId > 15)
 		return IFX_ERROR;
 	/* Enable/Disable the rate shaper  */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_RS_CTRL_RSEN_OFFSET + (nRateShaperId * 0x5),	\
@@ -3025,11 +2865,8 @@ IFX_return_t IFX_FLOW_QoS_ShaperCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_Shaper
 	IFX_int32_t nRateShaperId = pPar->nRateShaperId;
 	IFX_uint32_t  value, exp = 0, mant = 0, rate = 0, ibs = 0;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_3_SHAPERS_OFFSET,	\
-		VR9_ETHSW_CAP_3_SHAPERS_SHIFT, VR9_ETHSW_CAP_3_SHAPERS_SIZE, &value);
-	if ( nRateShaperId >= value)
+	if ( nRateShaperId > 15)
 		return IFX_ERROR;
-
 	/* Committed Burst Size */
 	if (pPar->nCbs > 0xFFC0)
 		value = 0x3FF;
@@ -3061,17 +2898,8 @@ IFX_return_t IFX_FLOW_QoS_ShaperQueueAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_S
 	IFX_uint8_t nQueueId = pPar->nQueueId;
 	IFX_uint32_t value1_RS, value1_ShaperId, value2_RS, value2_ShaperId;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_QUEUE_OFFSET,	\
-		VR9_ETHSW_CAP_1_QUEUE_SHIFT, VR9_ETHSW_CAP_1_QUEUE_SIZE, &value1_RS);
-
-	if ( nQueueId >= value1_RS )
+	if ( nQueueId > 31 )
 		return IFX_ERROR;
-
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_3_SHAPERS_OFFSET,	\
-		VR9_ETHSW_CAP_3_SHAPERS_SHIFT, VR9_ETHSW_CAP_3_SHAPERS_SIZE, &value1_RS);
-	if ( nRateShaperId >= value1_RS)
-		return IFX_ERROR;
-
 	/* Check Rate Shaper 1 Enable  */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PQM_RS_EN1_OFFSET + (nQueueId * 2),	\
 		VR9_PQM_RS_EN1_SHIFT, VR9_PQM_RS_EN1_SIZE, &value1_RS);
@@ -3091,14 +2919,14 @@ IFX_return_t IFX_FLOW_QoS_ShaperQueueAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_S
 			VR9_PQM_RS_RS1_SHIFT, VR9_PQM_RS_RS1_SIZE, nRateShaperId);
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PQM_RS_EN1_OFFSET + (nQueueId * 2),	\
 			VR9_PQM_RS_EN1_SHIFT, VR9_PQM_RS_EN1_SIZE, 0x1);
-		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_RS_CTRL_RSEN_OFFSET + (nRateShaperId * 0x5),	\
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_RS_CTRL_RSEN_OFFSET + (nQueueId * 0x5),	\
 			VR9_RS_CTRL_RSEN_SHIFT, VR9_RS_CTRL_RSEN_SIZE, 0x1);
 	} else if ( value2_RS == 0) {
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PQM_RS_RS2_OFFSET + (nQueueId * 2),	\
 			VR9_PQM_RS_RS2_SHIFT, VR9_PQM_RS_RS2_SIZE, nRateShaperId);
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PQM_RS_EN2_OFFSET + (nQueueId * 2),	\
 			VR9_PQM_RS_EN2_SHIFT, VR9_PQM_RS_EN2_SIZE, 0x1);
-		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_RS_CTRL_RSEN_OFFSET + (nRateShaperId * 0x5),	\
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_RS_CTRL_RSEN_OFFSET + (nQueueId * 0x5),	\
 			VR9_RS_CTRL_RSEN_SHIFT, VR9_RS_CTRL_RSEN_SIZE, 0x1);
 	} else {
 		return IFX_ERROR;
@@ -3113,13 +2941,7 @@ IFX_return_t IFX_FLOW_QoS_ShaperQueueDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS
 	IFX_uint32_t value1, value2;
 	IFX_uint32_t value3, value4;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_QUEUE_OFFSET,	\
-		VR9_ETHSW_CAP_1_QUEUE_SHIFT, VR9_ETHSW_CAP_1_QUEUE_SIZE, &value1);
-	if ( nQueueId >= value1 )
-		return IFX_ERROR;
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_3_SHAPERS_OFFSET,	\
-		VR9_ETHSW_CAP_3_SHAPERS_SHIFT, VR9_ETHSW_CAP_3_SHAPERS_SIZE, &value1);
-	if ( nRateShaperId >= value1)
+	if ( nQueueId > 31 )
 		return IFX_ERROR;
 	/* Rate Shaper 1 Read  */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PQM_RS_EN1_OFFSET + (nQueueId * 2),	\
@@ -3147,7 +2969,7 @@ IFX_return_t IFX_FLOW_QoS_ShaperQueueDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS
 		return IFX_ERROR;
 	}
 	if ((value1 == 0) && (value3 == 0)) {
-		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_RS_CTRL_RSEN_OFFSET + (nRateShaperId * 0x5),	\
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_RS_CTRL_RSEN_OFFSET + (nQueueId * 0x5),	\
 			VR9_RS_CTRL_RSEN_SHIFT, VR9_RS_CTRL_RSEN_SIZE, 0);
 	}
 	return IFX_SUCCESS;
@@ -3155,33 +2977,9 @@ IFX_return_t IFX_FLOW_QoS_ShaperQueueDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS
 
 IFX_return_t IFX_FLOW_QoS_ShaperQueueGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ShaperQueueGet_t *pPar)
 {
-	IFX_uint32_t value1_RS,value2_RS, value;
-	IFX_uint8_t nQueueId = pPar->nQueueId;
-
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_QUEUE_OFFSET,	\
-		VR9_ETHSW_CAP_1_QUEUE_SHIFT, VR9_ETHSW_CAP_1_QUEUE_SIZE, &value1_RS);
-	if ( nQueueId >= value1_RS )
-		return IFX_ERROR;
-	pPar->bAssigned = IFX_FALSE;
-	pPar->nRateShaperId = 0;
-	/* Check Rate Shaper 1 Enable  */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PQM_RS_EN1_OFFSET + (nQueueId * 2),	\
-		VR9_PQM_RS_EN1_SHIFT, VR9_PQM_RS_EN1_SIZE, &value1_RS);
-	if (value1_RS == 1 ) {
-		pPar->bAssigned = IFX_TRUE;
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PQM_RS_RS1_OFFSET + (nQueueId * 2),	\
-		VR9_PQM_RS_RS1_SHIFT, VR9_PQM_RS_RS1_SIZE, &value);
-		pPar->nRateShaperId = value;
-	}
-	/* Check Rate Shaper 2 Enable  */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PQM_RS_EN2_OFFSET + (nQueueId * 2),	\
-		VR9_PQM_RS_EN2_SHIFT, VR9_PQM_RS_EN2_SIZE, &value2_RS);
-	if (value1_RS == 2 ) {
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PQM_RS_RS2_OFFSET + (nQueueId * 2),	\
-		VR9_PQM_RS_RS2_SHIFT, VR9_PQM_RS_RS2_SIZE, &value);
-		pPar->nRateShaperId = value;
-	}
-	return IFX_SUCCESS;
+	/*TODO*/
+	IFXOS_PRINT_INT_RAW(" %s:%s:%d (Not implemented) \n", __FILE__, __FUNCTION__, __LINE__);
+	return IFX_ERROR;
 }
 
 IFX_return_t IFX_FLOW_QoS_StormCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_stormCfg_t *pPar)
@@ -3276,6 +3074,23 @@ IFX_return_t IFX_FLOW_QoS_StormCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_stormCf
 	return IFX_SUCCESS;
 }
 
+#if 0
+IFX_return_t IFX_FLOW_QoS_StormRemove(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_stormCfg_t *pPar)
+{
+	/* Todo: This API will remove in the next version of the header file update */
+	/* Meter instances used for broadcast traffic  */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_SCONBC_OFFSET,	\
+		VR9_PCE_GCTRL_0_SCONBC_SHIFT, VR9_PCE_GCTRL_0_SCONBC_SIZE, 0);
+	/* Meter instances used for multicast traffic  */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_SCONMC_OFFSET,	\
+		VR9_PCE_GCTRL_0_SCONMC_SHIFT, VR9_PCE_GCTRL_0_SCONMC_SIZE, 0);
+	/* Meter instances used for unknown unicast traffic  */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_SCONUC_OFFSET,	\
+		VR9_PCE_GCTRL_0_SCONUC_SHIFT, VR9_PCE_GCTRL_0_SCONUC_SIZE, 0);
+	return IFX_SUCCESS;
+}
+#endif
+
 IFX_return_t IFX_FLOW_QoS_WredCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_WRED_Cfg_t *pPar)
 {
 	/* Description: 'Drop Probability Profile' */
@@ -3338,10 +3153,7 @@ IFX_return_t IFX_FLOW_QoS_WredQueueCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_WRE
 	IFX_uint32_t  data0, data1;
 	IFX_uint8_t ColorCode;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_QUEUE_OFFSET,	\
-		VR9_ETHSW_CAP_1_QUEUE_SHIFT, VR9_ETHSW_CAP_1_QUEUE_SIZE, &value);
-
-	if ( nQueueId >= value )
+	if( nQueueId > 31 )
 		return IFX_ERROR;
 	/* For different color 0(not drop) 1(Green) 2(Yellow) 3(Red) */
 	for (ColorCode = 0; ColorCode < 4; ColorCode++) {
@@ -3356,10 +3168,11 @@ IFX_return_t IFX_FLOW_QoS_WredQueueCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_WRE
 		/* Active */
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
-		do {
+		while (value == 1) {
 			ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 				VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
-		} while(value);
+			value = value & 0x8000;
+		}
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_VAL_0_VAL0_OFFSET,	\
 			VR9_BM_RAM_VAL_0_VAL0_SHIFT, VR9_BM_RAM_VAL_0_VAL0_SIZE, &data0);
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_VAL_1_VAL1_OFFSET,	\
@@ -3389,6 +3202,12 @@ IFX_return_t IFX_FLOW_QoS_WredQueueCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_WRE
 			break;
 		}
 	}
+#if 0
+	/* Drop Probability Profile Get  */
+	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PQM_DP_DPROB_OFFSET + (nQueueId * 2),	\
+		VR9_PQM_DP_DPROB_SHIFT, VR9_PQM_DP_DPROB_SIZE, &value);
+	pPar->eProfile = value;
+#endif
 	return IFX_SUCCESS;
 }
 
@@ -3399,10 +3218,7 @@ IFX_return_t IFX_FLOW_QoS_WredQueueCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_WRE
 	IFX_uint32_t  data0 = 0, data1 = 0;
 	IFX_uint8_t ColorCode;
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_ETHSW_CAP_1_QUEUE_OFFSET,	\
-		VR9_ETHSW_CAP_1_QUEUE_SHIFT, VR9_ETHSW_CAP_1_QUEUE_SIZE, &value);
-
-	if ( nQueueId >= value )
+	if( nQueueId > 31 )
 		return IFX_ERROR;
 	/* For different color 0(not drop) 1(Green) 2(Yellow) 3(Red) */
 	for (ColorCode = 0; ColorCode < 4; ColorCode++) {
@@ -3444,10 +3260,10 @@ IFX_return_t IFX_FLOW_QoS_WredQueueCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_WRE
 		/* Active */
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
-		do {
+		while (value == 1) {
 			ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 				VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
-		} while(value);
+		}
 		/* Specify the PQMCTXT = 0x9 */
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_ADDR_OFFSET,	\
 			VR9_BM_RAM_CTRL_ADDR_SHIFT, VR9_BM_RAM_CTRL_ADDR_SIZE, 0);
@@ -3461,18 +3277,43 @@ IFX_return_t IFX_FLOW_QoS_WredQueueCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_WRE
 	/* Set the local threshold */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_QUEUE_GCTRL_GL_MOD_OFFSET,	\
 		VR9_BM_QUEUE_GCTRL_GL_MOD_SHIFT,VR9_BM_QUEUE_GCTRL_GL_MOD_SIZE, 0);
+#if 0
+	/* Drop Probability Profile Set  */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PQM_DP_DPROB_OFFSET + (nQueueId * 2),	\
+		VR9_PQM_DP_DPROB_SHIFT, VR9_PQM_DP_DPROB_SIZE, pPar->eProfile);
+#endif
+	/* Additional setting to the max value for all of the global threshold */
+	/* Description: 'Drop Probability Profile' */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_QUEUE_GCTRL_DPROB_OFFSET,	\
+		VR9_BM_QUEUE_GCTRL_DPROB_SHIFT, VR9_BM_QUEUE_GCTRL_DPROB_SIZE, 0);
+	/* WRED Red Threshold - Minimum */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_WRED_RTH_0_MINTH_OFFSET,	\
+		VR9_BM_WRED_RTH_0_MINTH_SHIFT, VR9_BM_WRED_RTH_0_MINTH_SIZE, 0x3FF);
+	/* WRED Red Threshold - Maximum */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_WRED_RTH_1_MAXTH_OFFSET,	\
+		VR9_BM_WRED_RTH_1_MAXTH_SHIFT, VR9_BM_WRED_RTH_1_MAXTH_SIZE, 0x3FF);
+	/* WRED Yellow Threshold - Minimum */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_WRED_YTH_0_MINTH_OFFSET,	\
+		VR9_BM_WRED_YTH_0_MINTH_SHIFT, VR9_BM_WRED_YTH_0_MINTH_SIZE, 0x3FF);
+	/* WRED Yellow Threshold - Maximum */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_WRED_YTH_1_MAXTH_OFFSET,	\
+		VR9_BM_WRED_YTH_1_MAXTH_SHIFT, VR9_BM_WRED_YTH_1_MAXTH_SIZE, 0x3FF);
+	/* WRED Green Threshold - Minimum */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_WRED_GTH_0_MINTH_OFFSET,	\
+		VR9_BM_WRED_GTH_0_MINTH_SHIFT, VR9_BM_WRED_GTH_0_MINTH_SIZE, 0x3FF);
+	/* WRED Green Threshold - Maximum */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_WRED_GTH_1_MAXTH_OFFSET,	\
+		VR9_BM_WRED_GTH_1_MAXTH_SHIFT, VR9_BM_WRED_GTH_1_MAXTH_SIZE, 0x3FF);
    return IFX_SUCCESS;
 }
-#endif  /* CONFIG_LTQ_QOS */
-#if defined (CONFIG_LTQ_MULTICAST ) && CONFIG_LTQ_MULTICAST
+
 IFX_return_t IFX_FLOW_MulticastRouterPortAdd(IFX_void_t *pDevCtx, IFX_ETHSW_multicastRouter_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_FLOW_IGMP_t      *pIGMPTbHandle   = &pEthSWDevHandle->IGMP_Flags;
 	IFX_uint32_t value;
 	IFX_uint8_t portIdx = pPar->nPortId;
-	
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+
+	if (portIdx > pEthSWDevHandle->nTotalPortNumber)
 		return IFX_ERROR;
 
 	/* Read the Default Router Port Map - DRPM */
@@ -3486,58 +3327,6 @@ IFX_return_t IFX_FLOW_MulticastRouterPortAdd(IFX_void_t *pDevCtx, IFX_ETHSW_mult
 		/* Write the Default Router Port Map - DRPM  */
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_DRPM_DRPM_OFFSET,	\
 			VR9_PCE_IGMP_DRPM_DRPM_SHIFT, VR9_PCE_IGMP_DRPM_DRPM_SIZE, value);
-	}
-	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
-		IFX_FLOW_PCE_rule_t PCE_rule;
-		int i;
-		for (i = 0; i <2; i++) {
-			memset(&PCE_rule, 0 , sizeof(IFX_FLOW_PCE_rule_t));
-			PCE_rule.pattern.bEnable = IFX_TRUE;	
-			PCE_rule.pattern.bProtocolEnable = IFX_TRUE;
-			switch(i) {
-				case 0:	
-				/*	Management port remaining IGMP packets (forwarding them to Router Ports) */
-					PCE_rule.pattern.nIndex = MULTI_PCE_RULES_INDEX;
-					PCE_rule.pattern.nProtocol		= 0x2; /* for IPv4 */
-					PCE_rule.pattern.bAppMaskRangeMSB_Select = IFX_TRUE;
-					PCE_rule.pattern.bAppDataMSB_Enable	= IFX_TRUE;
-					PCE_rule.pattern.nAppDataMSB		= 0x1200;
-					PCE_rule.pattern.nAppMaskRangeMSB	= 0x1DFF;
-					break;
-				case 1:
-					/* Management Port ICMPv6 Multicast Listerner Report & Leave (Avoiding Loopback abd Discard) */
-					PCE_rule.pattern.nIndex = MULTI_PCE_RULES_INDEX+3;
-					PCE_rule.pattern.bAppDataMSB_Enable	= IFX_TRUE;
-					PCE_rule.pattern.bAppMaskRangeMSB_Select = IFX_TRUE;
-					PCE_rule.pattern.nAppDataMSB		= 0x8300;
-					PCE_rule.pattern.nAppMaskRangeMSB	= 0x1FF;
-					PCE_rule.pattern.nProtocol			= 0x3A;  /*for IPv6*/
-					PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
-					PCE_rule.action.nForwardPortMap = value ;
-					break;
-			}
-			/* Router portmap */
-			PCE_rule.action.ePortMapAction	= IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
-			PCE_rule.action.nForwardPortMap = value ;
-			if (pIGMPTbHandle->nClassOfService != 0 ) {
-				PCE_rule.action.eTrafficClassAction = 1;
-				PCE_rule.action.nTrafficClassAlternate = pEthSWDevHandle->IGMP_Flags.nClassOfService;
-			}
-			/*  Set eForwardPort */
-			PCE_rule.pattern.bPortIdEnable	= IFX_TRUE;
-			if ( pIGMPTbHandle->eForwardPort == IFX_ETHSW_PORT_FORWARD_PORT ) {
-				PCE_rule.pattern.nPortId		= pIGMPTbHandle->nForwardPortId;
-			} else if ( pIGMPTbHandle->eForwardPort == IFX_ETHSW_PORT_FORWARD_CPU ) {
-				PCE_rule.pattern.nPortId		= (pEthSWDevHandle->nCPU_Port);
-			} 
-			if (pIGMPTbHandle->bCrossVLAN)
-				PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_CROSS;
-			else
-				PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_DISABLE;
-			/* We prepare everything and write into PCE Table */
-			if (0 != ifx_pce_rule_write(&pEthSWDevHandle->PCE_Handler,&PCE_rule))
-				return IFX_ERROR;
-		}
 	}
 	return IFX_SUCCESS;
 }
@@ -3556,21 +3345,20 @@ IFX_return_t IFX_FLOW_MulticastRouterPortRead(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 			VR9_PCE_IGMP_STAT_IGPM_SHIFT, VR9_PCE_IGMP_STAT_IGPM_SIZE, &value_2);
 		pEthSWDev->IGMP_Flags.eRouterPort = (value_1 | value_2);
 		pPar->bInitial = IFX_FALSE;
-		pEthSWDev->multi_routerport_counter = 0;
+		MULTICAST_ROUTERPORT_COUNTER = 0;
 	}
 	if (pPar->bLast == IFX_FALSE) {
 		/* Need to clarify the different between DRPM & IGPM */
-		while (((pEthSWDev->IGMP_Flags.eRouterPort >> pEthSWDev->multi_routerport_counter) & 0x1) == 0) {
-			pEthSWDev->multi_routerport_counter++;
-			if (pEthSWDev->multi_routerport_counter > (pEthSWDev->nTotalPortNumber-1)) {
+		while (((pEthSWDev->IGMP_Flags.eRouterPort >> MULTICAST_ROUTERPORT_COUNTER) & 0x1) == 0) {
+			MULTICAST_ROUTERPORT_COUNTER += 1;
+			if (MULTICAST_ROUTERPORT_COUNTER > 12) {
 				pPar->bLast = IFX_TRUE;
 				return IFX_SUCCESS;
 			}
 		}
-		pPar->nPortId = pEthSWDev->multi_routerport_counter;
-		
-		if (pEthSWDev->multi_routerport_counter < pEthSWDev->nTotalPortNumber )
-			pEthSWDev->multi_routerport_counter++;
+		pPar->nPortId = MULTICAST_ROUTERPORT_COUNTER;
+		if (MULTICAST_ROUTERPORT_COUNTER < 13)
+			MULTICAST_ROUTERPORT_COUNTER += 1;
 		else
 			pPar->bLast = IFX_TRUE;
 	}
@@ -3580,12 +3368,11 @@ IFX_return_t IFX_FLOW_MulticastRouterPortRead(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 IFX_return_t IFX_FLOW_MulticastRouterPortRemove(IFX_void_t *pDevCtx, IFX_ETHSW_multicastRouter_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_FLOW_IGMP_t      *pIGMPTbHandle   = &pEthSWDevHandle->IGMP_Flags;
 	IFX_uint32_t value_1, value_2;
 	IFX_uint8_t portIdx = pPar->nPortId;
 
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
+	if (portIdx > pEthSWDevHandle->nTotalPortNumber)
+	return IFX_ERROR;
 	/* Read the Default Router Port Map - DRPM */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_IGMP_DRPM_DRPM_OFFSET,	\
 		VR9_PCE_IGMP_DRPM_DRPM_SHIFT, VR9_PCE_IGMP_DRPM_DRPM_SIZE, &value_1);
@@ -3593,80 +3380,12 @@ IFX_return_t IFX_FLOW_MulticastRouterPortRemove(IFX_void_t *pDevCtx, IFX_ETHSW_m
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_IGMP_STAT_IGPM_OFFSET,	\
 		VR9_PCE_IGMP_STAT_IGPM_SHIFT, VR9_PCE_IGMP_STAT_IGPM_SIZE, &value_2);
 	if(((value_1 >> portIdx) & 0x1 ) == 0) {
-		IFXOS_PRINT_INT_RAW("Error: the port was not in the member\n");
-		return IFX_SUCCESS;
+	IFXOS_PRINT_INT_RAW("Error: the prot was not in the member\n");
 	} else {
 	value_1 = (value_1 & ~(1 << portIdx));
 	/* Write the Default Router Port Map - DRPM*/
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_DRPM_DRPM_OFFSET,	\
 		VR9_PCE_IGMP_DRPM_DRPM_SHIFT, VR9_PCE_IGMP_DRPM_DRPM_SIZE, value_1);
-	}
-	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
-		IFX_FLOW_PCE_rule_t PCE_rule;
-			int i;
-		if (value_1) {
-			for (i = 0; i <2; i++) {
-				memset(&PCE_rule, 0 , sizeof(IFX_FLOW_PCE_rule_t));
-				PCE_rule.pattern.bEnable = IFX_TRUE;	
-				PCE_rule.pattern.bProtocolEnable = IFX_TRUE;
-				switch(i) {
-					case 0:	
-					/*	Management port remaining IGMP packets (forwarding them to Router Ports) */
-						PCE_rule.pattern.nIndex = MULTI_PCE_RULES_INDEX;
-						PCE_rule.pattern.nProtocol		= 0x2; /* for IPv4 */
-						PCE_rule.pattern.bAppMaskRangeMSB_Select = IFX_TRUE;
-						PCE_rule.pattern.bAppDataMSB_Enable	= IFX_TRUE;
-						PCE_rule.pattern.nAppDataMSB		= 0x1200;
-						PCE_rule.pattern.nAppMaskRangeMSB	= 0x1DFF;
-						break;
-					case 1:
-						/* Management Port ICMPv6 Multicast Listerner Report & Leave (Avoiding Loopback abd Discard) */
-						PCE_rule.pattern.nIndex = MULTI_PCE_RULES_INDEX+3;
-						PCE_rule.pattern.bAppDataMSB_Enable	= IFX_TRUE;
-						PCE_rule.pattern.bAppMaskRangeMSB_Select = IFX_TRUE;
-						PCE_rule.pattern.nAppDataMSB		= 0x8300;
-						PCE_rule.pattern.nAppMaskRangeMSB	= 0x1FF;
-						PCE_rule.pattern.nProtocol			= 0x3A;  /*for IPv6*/
-						break;
-				}
-				/* Router portmap */
-				PCE_rule.action.ePortMapAction	= IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
-				PCE_rule.action.nForwardPortMap = value_1 ;
-				if (pIGMPTbHandle->nClassOfService != 0 ) {
-					PCE_rule.action.eTrafficClassAction = 1;
-					PCE_rule.action.nTrafficClassAlternate = pEthSWDevHandle->IGMP_Flags.nClassOfService;
-				}
-				/*  Set eForwardPort */
-				PCE_rule.pattern.bPortIdEnable	= IFX_TRUE;
-				if ( pIGMPTbHandle->eForwardPort == IFX_ETHSW_PORT_FORWARD_PORT ) {
-					PCE_rule.pattern.nPortId		= pIGMPTbHandle->nForwardPortId;
-				} else if ( pIGMPTbHandle->eForwardPort == IFX_ETHSW_PORT_FORWARD_CPU ) {
-					PCE_rule.pattern.nPortId		= (pEthSWDevHandle->nCPU_Port);
-				} 
-				if (pIGMPTbHandle->bCrossVLAN)
-					PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_CROSS;
-				else
-					PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_DISABLE;
-				/* We prepare everything and write into PCE Table */
-				if (0 != ifx_pce_rule_write(&pEthSWDevHandle->PCE_Handler,&PCE_rule))
-					return IFX_ERROR;
-			}
-		} else {
-			for (i = 0; i <2; i++) {
-				memset(&PCE_rule, 0 , sizeof(IFX_FLOW_PCE_rule_t));
-				switch(i) {
-					case 0:
-						PCE_rule.pattern.nIndex = MULTI_PCE_RULES_INDEX;
-						break;
-					case 1:
-						/* Management Port ICMPv6 Multicast Listerner Report & Leave (Avoiding Loopback abd Discard) */
-						PCE_rule.pattern.nIndex = MULTI_PCE_RULES_INDEX+3;
-						break;
-					}
-				if (0 != ifx_pce_pattern_delete(&pEthSWDevHandle->PCE_Handler, PCE_rule.pattern.nIndex))
-				return IFX_ERROR;
-			}
-		}
 	}
  	return IFX_SUCCESS;
 }
@@ -3727,10 +3446,11 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 
 IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multicastSnoopCfg_t *pPar)
 {
-	IFX_uint32_t i, data_1 = 0, data_2 = 0, pce_table_index= MULTI_PCE_RULES_INDEX ;
+	IFX_uint32_t data_1 = 0, data_2 = 0, portID = 6;
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_FLOW_PCE_rule_t PCE_rule;
-
+	IFX_uint32_t i, table_index_hw = 40, table_index_sw = 50;
+	
 	/* Choose IGMP Mode */
 	switch (pPar->eIGMP_Mode) {
 		case IFX_ETHSW_MULTICAST_SNOOP_MODE_DISABLED:
@@ -3739,7 +3459,7 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 				VR9_PCE_IGMP_CTRL_SRPEN_SHIFT, VR9_PCE_IGMP_CTRL_SRPEN_SIZE, 0);
 			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_IGMP_OFFSET,	\
 				VR9_PCE_GCTRL_0_IGMP_SHIFT, VR9_PCE_GCTRL_0_IGMP_SIZE, 0);
-			for (i = 0; i <= pEthSWDevHandle->nTotalPortNumber; i++) {
+			for (i = 0; i <= portID ; i++) {
 				ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_PCTRL_0_MCST_OFFSET + (0xA * i),	\
 					VR9_PCE_PCTRL_0_MCST_SHIFT, VR9_PCE_PCTRL_0_MCST_SIZE, 0);
 			}
@@ -3750,7 +3470,7 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 				VR9_PCE_GCTRL_0_IGMP_SHIFT, VR9_PCE_GCTRL_0_IGMP_SIZE, 0);
 			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_SRPEN_OFFSET,	\
 				VR9_PCE_IGMP_CTRL_SRPEN_SHIFT, VR9_PCE_IGMP_CTRL_SRPEN_SIZE, 1);
-			for (i = 0; i <= pEthSWDevHandle->nTotalPortNumber ; i++) {
+			for (i = 0; i <= portID ; i++) {
 				ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_PCTRL_0_MCST_OFFSET + (0xA * i),	\
 					VR9_PCE_PCTRL_0_MCST_SHIFT, VR9_PCE_PCTRL_0_MCST_SIZE, 1);
 			}
@@ -3761,7 +3481,7 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 				VR9_PCE_IGMP_CTRL_SRPEN_SHIFT, VR9_PCE_IGMP_CTRL_SRPEN_SIZE, 0);
 			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_IGMP_OFFSET,	\
 				VR9_PCE_GCTRL_0_IGMP_SHIFT, VR9_PCE_GCTRL_0_IGMP_SIZE, 1);
-			for (i = 0; i <= pEthSWDevHandle->nTotalPortNumber ; i++) {
+			for (i = 0; i <= portID ; i++) {
 				ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_PCTRL_0_MCST_OFFSET + (0xA * i),	\
 					VR9_PCE_PCTRL_0_MCST_SHIFT, VR9_PCE_PCTRL_0_MCST_SIZE, 1);
 			}
@@ -3769,103 +3489,124 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 		default:
 			IFXOS_PRINT_INT_RAW("This Mode doesn't exists\n");
 			return IFX_ERROR;
+			break;
 	} /* -----  end switch  ----- */
+
 	/* Set the Flag for eIGMP_Mode flag*/
 	pEthSWDevHandle->IGMP_Flags.eIGMP_Mode = pPar->eIGMP_Mode;
+
 	/* Set bIGMPv3 flag*/
 	pEthSWDevHandle->IGMP_Flags.bIGMPv3 =  pPar->bIGMPv3;
+
 	/* Set bCrossVLAN flag*/
 	pEthSWDevHandle->IGMP_Flags.bCrossVLAN = pPar->bCrossVLAN;
+
 	/* Set eForwardPort flag */
 	pEthSWDevHandle->IGMP_Flags.eForwardPort = pPar->eForwardPort;
 	/* Set nForwardPortId */
 	if ( pPar->eForwardPort == IFX_ETHSW_PORT_FORWARD_CPU) {
-		pEthSWDevHandle->IGMP_Flags.nForwardPortId = (1<< pEthSWDevHandle->nCPU_Port);
-	} else {
+		pEthSWDevHandle->IGMP_Flags.nForwardPortId = 6;
+	} else if ( pPar->eForwardPort == IFX_ETHSW_PORT_FORWARD_PORT) {
 		pEthSWDevHandle->IGMP_Flags.nForwardPortId = pPar->nForwardPortId;
-	}
-	pEthSWDevHandle->IGMP_Flags.nClassOfService = pPar->nClassOfService;
+	} else {
+		pEthSWDevHandle->IGMP_Flags.nForwardPortId = 0;
+	}pEthSWDevHandle->IGMP_Flags.nClassOfService = pPar->nClassOfService;
 /*** Prepare and write into PCE Traffic Table ***
 * We write the rule from the end of the Table
 * For Hardware snooping with 8 rule and software snooping with another 5 rule.*/
 	/* If IGMP mode set to AutoLearning then the following Rule have to add it */
 	if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING) {
-		for (i = pce_table_index; i <= (pce_table_index + 7); i++) {
+		for (i = table_index_hw; i <= (table_index_hw + 7); i++) {
 			memset(&PCE_rule, 0 , sizeof(IFX_FLOW_PCE_rule_t));
 			PCE_rule.pattern.nIndex = i;
 			PCE_rule.pattern.bEnable = IFX_TRUE;
-			PCE_rule.pattern.bAppDataMSB_Enable = IFX_TRUE;
-			if ((i == pce_table_index + 0) || (i == pce_table_index + 1) || (i == pce_table_index + 2))
-				PCE_rule.pattern.nAppDataMSB = 0x1100;
-			else if (i == pce_table_index + 3)
-				PCE_rule.pattern.nAppDataMSB = 0x1200;
-			else if (i == pce_table_index + 4)
-				PCE_rule.pattern.nAppDataMSB = 0x1600;
-			else if (i == pce_table_index + 5)
-				PCE_rule.pattern.nAppDataMSB = 0x1700;
-			else if (i == pce_table_index + 6)
-				PCE_rule.pattern.nAppDataMSB = 0x3100;
-			else if (i == pce_table_index + 7)
-				PCE_rule.pattern.nAppDataMSB = 0x3000;
+         PCE_rule.pattern.bAppDataMSB_Enable = IFX_TRUE;
+         if ((i == table_index_hw + 0) || (i == table_index_hw + 1) || (i == table_index_hw + 2))
+            PCE_rule.pattern.nAppDataMSB = 0x1100;
+         else if (i == table_index_hw + 3)
+            PCE_rule.pattern.nAppDataMSB = 0x1200;
+         else if (i == table_index_hw + 4)
+            PCE_rule.pattern.nAppDataMSB = 0x1600;
+         else if (i == table_index_hw + 5)
+            PCE_rule.pattern.nAppDataMSB = 0x1700;
+         else if (i == table_index_hw + 6)
+            PCE_rule.pattern.nAppDataMSB = 0x3100;
+         else if (i == table_index_hw + 7)
+            PCE_rule.pattern.nAppDataMSB = 0x3000;
 
-			PCE_rule.pattern.bAppMaskRangeMSB_Select = 0;
-			PCE_rule.pattern.nAppMaskRangeMSB = 0x3;
-			if ((i == pce_table_index + 0)|| (i == pce_table_index + 1) || (i == pce_table_index + 6)	\
-				|| (i == pce_table_index + 7))
-				PCE_rule.pattern.eDstIP_Select = IFX_TRUE;
-			if ((i == pce_table_index + 0) || (i == pce_table_index + 1))
-				PCE_rule.pattern.nDstIP.nIPv4 = 0xE0000001;
-			else if (i == pce_table_index + 6)
-				PCE_rule.pattern.nDstIP.nIPv4 = 0xE0000002;
-			else if (i == pce_table_index + 7)
-				PCE_rule.pattern.nDstIP.nIPv4 = 0xE00000A6;
-			PCE_rule.pattern.nDstIP_Mask = 0xFF00;
-			if (i == pce_table_index + 1)
-				PCE_rule.pattern.eSrcIP_Select = IFX_TRUE;
-			else
-				PCE_rule.pattern.eSrcIP_Select = 0;
-			if (i == pce_table_index + 1)
-				PCE_rule.pattern.nSrcIP_Mask = 0xFF00;
-			else
-				PCE_rule.pattern.nSrcIP_Mask = 0xFFFF;
-			PCE_rule.pattern.bProtocolEnable = IFX_TRUE;
-			PCE_rule.pattern.nProtocol = 0x2;
-			if (pEthSWDevHandle->IGMP_Flags.nClassOfService == 0 ) {
-				PCE_rule.action.eTrafficClassAction = 0;
-				PCE_rule.action.nTrafficClassAlternate = 0;
-			} else {
-				PCE_rule.action.eTrafficClassAction = 1;
-				PCE_rule.action.nTrafficClassAlternate = pEthSWDevHandle->IGMP_Flags.nClassOfService;
-			}
-			if (i == pce_table_index + 0)
-				PCE_rule.action.eSnoopingTypeAction =IFX_FLOW_PCE_ACTION_IGMP_SNOOP_QUERY;
-			else if (i == pce_table_index + 1)
-				PCE_rule.action.eSnoopingTypeAction = IFX_FLOW_PCE_ACTION_IGMP_SNOOP_QUERY_NO_ROUTER;
-			else if (i == pce_table_index + 2)
-				PCE_rule.action.eSnoopingTypeAction = IFX_FLOW_PCE_ACTION_IGMP_SNOOP_QUERY_GROUP;
-			else if (i == pce_table_index + 3)
-				PCE_rule.action.eSnoopingTypeAction = IFX_FLOW_PCE_ACTION_IGMP_SNOOP_REPORT;
-			else if (i == pce_table_index + 4)
-				PCE_rule.action.eSnoopingTypeAction = IFX_FLOW_PCE_ACTION_IGMP_SNOOP_REPORT;
-			else if (i == pce_table_index + 5)
-				PCE_rule.action.eSnoopingTypeAction = IFX_FLOW_PCE_ACTION_IGMP_SNOOP_LEAVE;
-			else if (i == pce_table_index + 6)
-				PCE_rule.action.eSnoopingTypeAction = IFX_FLOW_PCE_ACTION_IGMP_SNOOP_AD;
-			else if (i == pce_table_index + 7)
-				PCE_rule.action.eSnoopingTypeAction = IFX_FLOW_PCE_ACTION_IGMP_SNOOP_AD;
-/*			if ((i == pce_table_index + 3) || (i == pce_table_index + 4) || (i == pce_table_index + 5)) */
-			PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_MULTICAST_ROUTER;
-			if (pPar->bCrossVLAN)
-				PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_CROSS;
-			else
-				PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_DISABLE;
-			/* We prepare everything and write into PCE Table */
-			if (0 != ifx_pce_rule_write(&pEthSWDevHandle->PCE_Handler,&PCE_rule)) {
-				IFXOS_PRINT_INT_RAW("ERROR: : %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
-				return IFX_ERROR;
-			}
-		}
-	}
+         PCE_rule.pattern.bAppMaskRangeMSB_Select = 1;
+         PCE_rule.pattern.nAppMaskRangeMSB = 0x3;
+         if ((i == table_index_hw + 0)|| (i == table_index_hw + 1) || (i == table_index_hw + 6)	\
+         	|| (i == table_index_hw + 7))
+            PCE_rule.pattern.eDstIP_Select = IFX_TRUE;
+         else
+            PCE_rule.pattern.eDstIP_Select = 0;
+
+         if ((i == table_index_hw + 0) || (i == table_index_hw + 1))
+            PCE_rule.pattern.nDstIP.nIPv4 = 0xE0000001;
+         else if (i == table_index_hw + 6)
+            PCE_rule.pattern.nDstIP.nIPv4 = 0xE0000002;
+         else if (i == table_index_hw + 7)
+            PCE_rule.pattern.nDstIP.nIPv4 = 0xE00000A6;
+
+         PCE_rule.pattern.nDstIP_MsbMask = 0xFF00;
+         if (i == table_index_hw + 1)
+            PCE_rule.pattern.eSrcIP_Select = IFX_TRUE;
+         else
+            PCE_rule.pattern.eSrcIP_Select = 0;
+
+         if (i == table_index_hw + 1)
+            PCE_rule.pattern.nSrcIP.nIPv4 = 0x00000000;
+         else
+            PCE_rule.pattern.nSrcIP.nIPv4 = 0;
+
+         if (i == table_index_hw + 1)
+            PCE_rule.pattern.nSrcIP_MsbMask = 0xFF00;
+         else
+            PCE_rule.pattern.nSrcIP_MsbMask = 0xFFFF;
+
+         PCE_rule.pattern.bEtherTypeEnable = IFX_TRUE;
+         PCE_rule.pattern.nEtherType = 0x800;
+         PCE_rule.pattern.nEtherTypeMask = 0x0;
+         PCE_rule.pattern.bProtocolEnable = IFX_TRUE;
+         PCE_rule.pattern.nProtocol = 0x2;
+         if (pEthSWDevHandle->IGMP_Flags.nClassOfService == 0 ) {
+         	PCE_rule.action.eTrafficClassAction = 0;
+            PCE_rule.action.nTrafficClassAlternate = 0;
+        } else {
+        	PCE_rule.action.eTrafficClassAction = 1;
+            PCE_rule.action.nTrafficClassAlternate = pEthSWDevHandle->IGMP_Flags.nClassOfService;
+        }
+        if (i == table_index_hw + 0)
+            PCE_rule.action.eSnoopingTypeAction = 0x4;
+         else if (i == table_index_hw + 1)
+            PCE_rule.action.eSnoopingTypeAction = 0x6;
+         else if (i == table_index_hw + 2)
+            PCE_rule.action.eSnoopingTypeAction = 0x5;
+         else if (i == table_index_hw + 3)
+            PCE_rule.action.eSnoopingTypeAction = 0x1;
+         else if (i == table_index_hw + 4)
+            PCE_rule.action.eSnoopingTypeAction = 0x1;
+         else if (i == table_index_hw + 5)
+            PCE_rule.action.eSnoopingTypeAction = 0x2;
+         else if (i == table_index_hw + 6)
+            PCE_rule.action.eSnoopingTypeAction = 0x3;
+         else if (i == table_index_hw + 7)
+            PCE_rule.action.eSnoopingTypeAction = 0x3;
+
+         if ((i == table_index_hw + 3) || (i == table_index_hw + 4) || (i == table_index_hw + 5))
+            PCE_rule.action.ePortMapAction = 5;
+         if (pPar->bCrossVLAN)
+            PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_CROSS;
+         else
+            PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_DISABLE;
+
+         /* We prepare everything and write into PCE Table */
+         if (0 != ifx_pce_rule_write(&pEthSWDevHandle->PCE_Handler,&PCE_rule))
+            return IFX_ERROR;
+      }
+   }
+
 #if defined(FLOW_TABLE_DEBUG) && FLOW_TABLE_DEBUG
 	IFX_FLOW_PROTOCOL_Table_Print();
 	IFX_FLOW_IP_DASA_LSB_Table_Print();
@@ -3874,102 +3615,78 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 #endif
 	/* If IGMP mode set to forwarding then the following Rule have to add it */
 	if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
-		for (i = pce_table_index; i <= (pce_table_index + 7); i++) {
+		for (i = table_index_sw; i < (table_index_sw + 6); i++) {
 			memset(&PCE_rule, 0 , sizeof(IFX_FLOW_PCE_rule_t));
 			PCE_rule.pattern.nIndex = i;
-			PCE_rule.pattern.bEnable = IFX_TRUE;	
+			PCE_rule.pattern.bEnable = IFX_TRUE;
+			PCE_rule.pattern.bAppDataMSB_Enable = 1;
+			if (i == table_index_sw + 0)
+				PCE_rule.pattern.nAppDataMSB = 0x1200;
+			else if (i == table_index_sw + 1)
+				PCE_rule.pattern.nAppDataMSB = 0x1300;
+			else if (i == table_index_sw + 2)
+				PCE_rule.pattern.nAppDataMSB = 0x1600;
+			else if (i == table_index_sw + 3)
+				PCE_rule.pattern.nAppDataMSB = 0x1700;
+			else if (i == table_index_sw + 4)
+				PCE_rule.pattern.nAppDataMSB = 0x2200;
+			else if (i == table_index_sw + 5)
+				PCE_rule.pattern.nAppDataMSB = 0x1100;
+			PCE_rule.pattern.bAppMaskRangeMSB_Select = 1;
+			PCE_rule.pattern.nAppMaskRangeMSB = 0x3;
+			PCE_rule.pattern.bEtherTypeEnable = IFX_TRUE;
+			PCE_rule.pattern.nEtherType = 0x800;
 			PCE_rule.pattern.bProtocolEnable = IFX_TRUE;
-			switch(i - pce_table_index) {
-//				case 0:
-					/*Rule added by Router port ADD function based on router port for IPv4*/
-//					break;
-				case 1:
-					/*	Avoid IGMP Packets Redirection when seen on Management Port */
-					PCE_rule.pattern.nProtocol		= 0x2; /* for IPv4 */
-					PCE_rule.pattern.bPortIdEnable	= IFX_TRUE;
-					/* Action Enabled, no redirection (default portmap) */
-					PCE_rule.action.ePortMapAction	= IFX_FLOW_PCE_ACTION_PORTMAP_REGULAR; 
-					break;
-				case 2:
-					/* IGMPv1/2/3 IPv4 */
-					PCE_rule.pattern.nProtocol		= 0x2; /* for IPv4 */
-					PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
-					break;
-//				case 3:
-					/*Rules added by Router port ADD function based on router port for IPv6 */		
-//					break;
-				case 4:
-					/*	Managemnt Port Remaining ICMPv6/MLD packets(Avoiding Loopback and Disacard) */
-					PCE_rule.pattern.bPortIdEnable	= IFX_TRUE;
-					PCE_rule.pattern.nPortId		= pPar->nForwardPortId;
-					PCE_rule.pattern.nProtocol		= 0x3A;  /*for IPv6*/
-					PCE_rule.pattern.bPortIdEnable	= IFX_TRUE;
-					PCE_rule.action.ePortMapAction	= IFX_FLOW_PCE_ACTION_PORTMAP_REGULAR;
-					break;
-				case 5:
-					/* ICMPv6 Multicast Listener Query/Report/Done(Leave) */
-					PCE_rule.pattern.bAppDataMSB_Enable	= IFX_TRUE;
-					PCE_rule.pattern.bAppMaskRangeMSB_Select = IFX_TRUE;
-					PCE_rule.pattern.nAppDataMSB		= 0x8200;
-					PCE_rule.pattern.nAppMaskRangeMSB	= 0x2FF;
-					PCE_rule.pattern.nProtocol			= 0x3A;  /*for IPv6*/
-					PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
-					break;
-				case 6:
-					/* ICMPv6 Multicast Listener Report */
-					PCE_rule.pattern.bAppDataMSB_Enable	= IFX_TRUE;
-					PCE_rule.pattern.nAppDataMSB		= 0x8F00;
-					PCE_rule.pattern.nAppMaskRangeMSB	= 0x3;
-					PCE_rule.pattern.nProtocol			= 0x3A;  /*for IPv6*/
-					PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
-					break;
-				case 7:
-					/* ICMPv6 Multicast Router Advertisement/Solicitation/Termination */
-					PCE_rule.pattern.bAppDataMSB_Enable	= IFX_TRUE;
-					PCE_rule.pattern.bAppMaskRangeMSB_Select = IFX_TRUE;
-					PCE_rule.pattern.nAppDataMSB		= 0x9700; 
-					PCE_rule.pattern.nAppMaskRangeMSB	= 0x2FF;
-					PCE_rule.pattern.nProtocol			= 0x3A;  /*for IPv6*/
-					PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
-					break;
-				default:
-					continue;
-			}
+			PCE_rule.pattern.nProtocol = 0x2;
 			if (pEthSWDevHandle->IGMP_Flags.nClassOfService != 0 ) {
 				PCE_rule.action.eTrafficClassAction = 1;
 				PCE_rule.action.nTrafficClassAlternate = pEthSWDevHandle->IGMP_Flags.nClassOfService;
 			}
 			/*  Set eForwardPort */
-			if ( pPar->eForwardPort == IFX_ETHSW_PORT_FORWARD_PORT ) {
+			if ( pPar->eForwardPort == 3 ) {
+				PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
 				PCE_rule.action.nForwardPortMap = (1 << pPar->nForwardPortId);
-				PCE_rule.pattern.nPortId		= pPar->nForwardPortId;
-			} else if ( pPar->eForwardPort == IFX_ETHSW_PORT_FORWARD_CPU ) {
-				PCE_rule.action.nForwardPortMap = (1<< pEthSWDevHandle->nCPU_Port);
-				PCE_rule.pattern.nPortId		= pEthSWDevHandle->nCPU_Port;
-			} 
+			} else {
+				PCE_rule.action.ePortMapAction = IFX_FLOW_PCE_ACTION_PORTMAP_ALTERNATIVE;
+				PCE_rule.action.nForwardPortMap = 0x40;
+			}
 			if (pPar->bCrossVLAN)
 				PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_CROSS;
 			else
 				PCE_rule.action.eVLAN_CrossAction = IFX_FLOW_PCE_ACTION_CROSS_VLAN_DISABLE;
+
 			/* We prepare everything and write into PCE Table */
 			if (0 != ifx_pce_rule_write(&pEthSWDevHandle->PCE_Handler,&PCE_rule))
 				return IFX_ERROR;
 		}
+			
 #if defined(FLOW_TABLE_DEBUG) && FLOW_TABLE_DEBUG
 		IFX_FLOW_PROTOCOL_Table_Print();
 		IFX_FLOW_PCE_TRAFFIC_Table_Print();
 #endif
 	}
+
 	if(pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_DISABLED) {
-		pce_table_index = MULTI_PCE_RULES_INDEX;
-		for (i = pce_table_index; i <= (pce_table_index + 7); i++) {
+		table_index_hw = 40;
+		for (i = table_index_hw; i <= (table_index_hw + 7); i++) {
 			PCE_rule.pattern.nIndex = i;
 			PCE_rule.pattern.bEnable = IFX_FALSE;
 			/* We prepare everything and write into PCE Table */
 			if (0 != ifx_pce_pattern_delete(&pEthSWDevHandle->PCE_Handler, i))
 				return IFX_ERROR;
 		}
+
+		table_index_hw = 50;
+		for (i = table_index_hw; i < (table_index_hw + 6); i++) {
+			PCE_rule.pattern.nIndex = i;
+			PCE_rule.pattern.bEnable = IFX_FALSE;
+
+			/* We prepare everything and write into PCE Table */
+			if (0 != ifx_pce_pattern_delete(&pEthSWDevHandle->PCE_Handler, i))
+				return IFX_ERROR;
+		}
 	}
+
 	// Set nRobust
 	if ( pPar->nRobust < 4) {
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_ROB_OFFSET,	\
@@ -3978,6 +3695,7 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 		IFXOS_PRINT_INT_RAW("The Robust time would only support 0..3\n");
 		return IFX_ERROR;
 	}
+
 	// Set nQueryInterval
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_DMRTEN_OFFSET,	\
 		VR9_PCE_IGMP_CTRL_DMRTEN_OFFSET, VR9_PCE_IGMP_CTRL_DMRTEN_OFFSET, 1);
@@ -3999,6 +3717,8 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 				data_2 = 0;
 				data_1 = 0;
 				break;
+			default:
+				IFXOS_PRINT_INT_RAW("The Suppression Aggregation Options doesn't exists\n");
 		}       /* -----  end switch  ----- */
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_REPSUP_OFFSET,	\
 			VR9_PCE_IGMP_CTRL_REPSUP_SHIFT, VR9_PCE_IGMP_CTRL_REPSUP_SIZE, data_1);
@@ -4007,8 +3727,6 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 	}
 	// Set bFastLeave, supported only if SNOOPING MODE AUTOLEARNING
 	if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING) {
-		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_SRPEN_OFFSET,	\
-			VR9_PCE_IGMP_CTRL_SRPEN_SHIFT, VR9_PCE_IGMP_CTRL_SRPEN_SIZE, pPar->bLearningRouter);
 		if (pPar->bFastLeave == 1)
 			ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_FLEAVE_OFFSET,	\
 				VR9_PCE_IGMP_CTRL_FLEAVE_SHIFT, VR9_PCE_IGMP_CTRL_FLEAVE_SIZE, 1);
@@ -4019,6 +3737,11 @@ IFX_return_t IFX_FLOW_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multic
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_FLEAVE_OFFSET,	\
 			VR9_PCE_IGMP_CTRL_FLEAVE_SHIFT, VR9_PCE_IGMP_CTRL_FLEAVE_SIZE, 0);
 	}
+	// Set bLearningRouter, supported only if SNOOPING MODE AUTOLEARNING
+	if (pPar->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_CTRL_SRPEN_OFFSET,	\
+			VR9_PCE_IGMP_CTRL_SRPEN_SHIFT, VR9_PCE_IGMP_CTRL_SRPEN_SIZE, pPar->bLearningRouter);
+
 	return IFX_SUCCESS;
 }
 
@@ -4028,60 +3751,54 @@ IFX_return_t IFX_FLOW_MulticastTableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_mult
 	IFX_FLOW_IGMP_t      *pIGMPTbHandle   = &pEthSWDevHandle->IGMP_Flags;
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
-
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pwData;
+	IFX_uint32_t Index = 0, i;
+	
+	if (portIdx > pEthSWDevHandle->nTotalPortNumber)
 		return IFX_ERROR;
-	memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+	memset(&pwData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING) {
-		IFX_uint32_t index = 0, i, available= 0;
-		if ((pEthSWDevHandle->IGMP_Flags.bIGMPv3 == 1) || (pPar->eIPVersion == IFX_ETHSW_IP_SELECT_IPV6))
+		if (pEthSWDevHandle->IGMP_Flags.bIGMPv3 == 1)
 			return IFX_ERROR;
 		/* Read Out all of the HW Table */
 		for (i=0; i < IFX_FLOW_MULTICAST_HW_TBL_SIZE; i++) {
 			pData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX; //Multicast Table Address
 			pData.table_index = i;
 			ifx_ethsw_xwayflow_pce_table_read(pEthSWDevHandle, &pData);
-			if (pData.valid) {
-				if ( ( pData.key[0] == (pPar->uIP_Gda.nIPv4 & 0xFFFF) )	\
-					&&  (pData.key[1] == ((pPar->uIP_Gda.nIPv4 >> 16 ) & 0xFFFF) ) ) {
-					index = i;
-					available = 1;
-					break;
+			/* Fill into Structure */
+			pIGMPTbHandle->multicast_hw_table[i].uIP_Gda.nIPv4 = (pData.key[1] << 16) | pData.key[0] ;
+			pIGMPTbHandle->multicast_hw_table[i].bStatic = (pData.val[4] >> 14 ) & 0x1;
+		}
+		Index = 0;
+ 		while (Index < 64) {
+ 			if (pIGMPTbHandle->multicast_hw_table[Index].uIP_Gda.nIPv4 == pPar->uIP_Gda.nIPv4)
+ 				break;
+ 			Index++;
+ 		}
+ 		if (Index >= 63) {
+ 			for (i = 0; i < IFX_FLOW_MULTICAST_HW_TBL_SIZE; i++) {
+ 				if ((pIGMPTbHandle->multicast_hw_table[i].uIP_Gda.nIPv4 == 0 ) &&	\
+ 					(pIGMPTbHandle->multicast_hw_table[i].bStatic == 0)) {
+ 					Index = i;
+ 					break;
 				}
 			}
 		}
-		pData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX;
-		if (available == 0 ) {
-			index = IFX_FLOW_MULTICAST_HW_TBL_SIZE; /*Assume table is full */
-			for (i=0; i < IFX_FLOW_MULTICAST_HW_TBL_SIZE; i++) {
-				pData.table_index = i;
-				ifx_ethsw_xwayflow_pce_table_read(pEthSWDevHandle, &pData);
-				if (pData.valid == 0) {
-					index = i;  /* Free index */
-					break;
-				}
-			}
-		}
-		if ( index < IFX_FLOW_MULTICAST_HW_TBL_SIZE ) {
-			pData.table			= IFX_ETHSW_PCE_MULTICAST_HW_INDEX;
-			pData.table_index	= index;
-			pData.key[1]		= ((pPar->uIP_Gda.nIPv4 >> 16 ) & 0xFFFF);
-			pData.key[0]		= (pPar->uIP_Gda.nIPv4 & 0xFFFF);
-			pData.val[0]		|= (1 << portIdx);
-			pData.val[4]		|= (1 << 14);
-			pData.valid			= 1;
+		pwData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX; // PCE MAC Table Address
+		pwData.table_index = Index;
+		pwData.key[1] = ((pPar->uIP_Gda.nIPv4 >> 16 ) & 0xFFFF);
+		pwData.key[0] = (pPar->uIP_Gda.nIPv4 & 0xFFFF);
 #if defined(FLOW_TABLE_DEBUG) && FLOW_TABLE_DEBUG
 		/* Print out debug info first */
 		IFXOS_PRINT_INT_RAW("|DEBUG: GroupIPv4 = %03d.%03d.%03d.%03d \n",	\
 			(pData.key[1] >> 8) & 0xFF, (pData.key[1] & 0xFF),	\
 			(pData.key[0] >> 8) & 0xFF, (pData.key[0] & 0xFF));
 #endif
-			ifx_ethsw_xwayflow_pce_table_write(pEthSWDevHandle, &pData);
-		} else {
-			IFXOS_PRINT_INT_RAW("Error: (IGMP HW Table is full) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
-			return IFX_ERROR;
-		}
-
+		pIGMPTbHandle->multicast_hw_table[Index].nPortId |= (1 << portIdx);
+		pIGMPTbHandle->multicast_hw_table[Index].bStatic = 1;
+		pwData.val[0] = pIGMPTbHandle->multicast_hw_table[Index].nPortId;
+		pwData.val[4] |= (1 << 14);
+		ifx_ethsw_xwayflow_pce_table_write(pEthSWDevHandle, &pwData);
 	} else if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
 		/* Program the Multicast SW Table */
 		ifx_multicast_sw_table_write(pEthSWDevHandle, pPar);
@@ -4097,153 +3814,259 @@ IFX_return_t IFX_FLOW_MulticastTableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_mul
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_FLOW_IGMP_t      *pIGMPTbHandle   = &pEthSWDevHandle->IGMP_Flags;
 	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData;
+	IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData_IP_Table;
+	IFX_uint32_t Multicast_Table_Entry, i, j, m, n;
+	IFX_boolean_t WildCardCheck = IFX_FALSE;
 
-	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_DISABLED) {
-		IFXOS_PRINT_INT_RAW("Error: (IGMP snoop is not enabled) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
-		return IFX_ERROR;
-	}
-	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING) {
-		if (pPar->bInitial == IFX_TRUE) {
-			pEthSWDevHandle->multi_hw_table_index = 0; /*Start from the index 0 */
-			pPar->bInitial = IFX_FALSE;
-		}
-		if (pEthSWDevHandle->multi_hw_table_index >= IFX_FLOW_MULTICAST_HW_TBL_SIZE) {
-			memset(pPar, 0, sizeof(IFX_ETHSW_multicastTableRead_t));
-			pPar->bLast = IFX_TRUE;
-			pEthSWDevHandle->multi_hw_table_index = 0;
-			return IFX_SUCCESS;
-		}
-		
-		do {
-			memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-			pData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX;
-			pData.table_index = pEthSWDevHandle->multi_hw_table_index;
-			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
-			pEthSWDevHandle->multi_hw_table_index++;
-			if (pData.valid != 0)
-				break;
-		} while (pEthSWDevHandle->multi_hw_table_index < IFX_FLOW_MULTICAST_HW_TBL_SIZE);
-		if (pData.valid != 0) {
-			pPar->nPortId 		= pData.val[0] | 0x80000000;
-			pPar->uIP_Gda.nIPv4 = ( (pData.key[1] << 16) | pData.key[0] );
-			pPar->uIP_Gsa.nIPv4 = 0;
-			pPar->eModeMember 	= IFX_ETHSW_IGMP_MEMBER_DONT_CARE;
-			pPar->eIPVersion 	= IFX_ETHSW_IP_SELECT_IPV4;
-			pPar->bInitial = IFX_FALSE;
-			pPar->bLast = IFX_FALSE;
-		} else {
-			memset(pPar, 0, sizeof(IFX_ETHSW_multicastTableRead_t));
-			pPar->bLast = IFX_TRUE;
-			pEthSWDevHandle->multi_hw_table_index = 0;
-		}
-	}
-	/*Snooping in Forward mode */
-	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
-		IFX_uint32_t Dest_lsb_index, Src_lsb_index,Dest_msb_index, Src_msb_index;
-		if (pPar->bInitial == IFX_TRUE) {
-			pEthSWDevHandle->multi_sw_table_index = 0; /*Start from the index 0 */
-			pPar->bInitial = IFX_FALSE;
-		}
-		if (pEthSWDevHandle->multi_sw_table_index >= IFX_FLOW_MULTICAST_SW_TBL_SIZE) {
-			memset(pPar, 0, sizeof(IFX_ETHSW_multicastTableRead_t));
-			pPar->bLast = IFX_TRUE;
-			pEthSWDevHandle->multi_sw_table_index = 0;
-			return IFX_SUCCESS;
-		}
-		
-		do {
-			memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-			pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
-			pData.table_index = pEthSWDevHandle->multi_sw_table_index;
-			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
-			pEthSWDevHandle->multi_sw_table_index++;
-			if (pData.valid != 0)
-				break;
-		}while (pEthSWDevHandle->multi_sw_table_index < IFX_FLOW_MULTICAST_SW_TBL_SIZE);
-		if (pData.valid == 1) {
-			IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t pData_IP_Table;
-			pPar->nPortId 	= pData.val[0] | 0x80000000;
-			Dest_lsb_index	= pData.key[0] & 0xFF;
-			Dest_msb_index	= (pData.key[0] >> 8 ) & 0xFF;
-			Src_lsb_index	= pData.key[1] & 0xFF;
-			Src_msb_index	= (pData.key[1] >> 8 ) & 0xFF;
-			if (Dest_lsb_index <= 0x3F ) {
-				memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-				pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_LSB_INDEX;
-				/* Search the DIP */
-				pData_IP_Table.table_index = Dest_lsb_index;
-				ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
-				if (pData_IP_Table.valid == 1) {
-					if ( pData_IP_Table.mask  == 0xFF00 ) {
-						pPar->uIP_Gda.nIPv4 = (pData_IP_Table.key[1] << 16) | (pData_IP_Table.key[0] & 0xFFFF);
-						pPar->eIPVersion 	= IFX_ETHSW_IP_SELECT_IPV4;
-					} else if ( pData_IP_Table.mask  == 0x0 ) {
-						pPar->uIP_Gda.nIPv6[4] = (pData_IP_Table.key[3] & 0xFFFF);
-						pPar->uIP_Gda.nIPv6[5] = (pData_IP_Table.key[2] & 0xFFFF);
-						pPar->uIP_Gda.nIPv6[6] = (pData_IP_Table.key[1] & 0xFFFF);
-						pPar->uIP_Gda.nIPv6[7] = (pData_IP_Table.key[0] & 0xFFFF);
-						pPar->eIPVersion 	= IFX_ETHSW_IP_SELECT_IPV6;
+	memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+	if ((pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
+         || (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD)) {
+         if (pPar->bInitial == IFX_TRUE) {
+         	for (Multicast_Table_Entry = 0; Multicast_Table_Entry < 64; Multicast_Table_Entry++) {
+         		if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING)
+         			pData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX;
+         		else if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD)
+         			pData.table = IFX_ETHSW_PCE_MULTICAST_SW_INDEX;
+         		else
+         			pData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX;
+         		pData.table_index = Multicast_Table_Entry;
+         		ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData);
+         		if (pEthSWDevHandle->IGMP_Flags.eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING) {
+         			pIGMPTbHandle->multicast_hw_table[Multicast_Table_Entry].nPortId = pData.val[0];
+         			pIGMPTbHandle->multicast_hw_table[Multicast_Table_Entry].uIP_Gda.nIPv4 = 	\
+         				(pData.key[1] << 16) | pData.key[0];
+         			pIGMPTbHandle->multicast_hw_table[Multicast_Table_Entry].bStatic = (pData.val[4] >> 14 ) & 0x1;
+         		} else if (pEthSWDevHandle->IGMP_Flags.eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
+         			pIGMPTbHandle->multicast_sw_table[Multicast_Table_Entry].PortMap = pData.val[0];
+         			pIGMPTbHandle->multicast_sw_table[Multicast_Table_Entry].valid = pData.valid;
+         			if (pData.valid == 1) {
+         				pIGMPTbHandle->multicast_sw_table[Multicast_Table_Entry].DisIp_LSB_Index = pData.key[0] & 0x3F;
+         				pIGMPTbHandle->multicast_sw_table[Multicast_Table_Entry].SrcIp_LSB_Index = pData.key[1] & 0x3F;
+         			} else {
+         				pIGMPTbHandle->multicast_sw_table[Multicast_Table_Entry].DisIp_LSB_Index = 0x1F;
+         				pIGMPTbHandle->multicast_sw_table[Multicast_Table_Entry].SrcIp_LSB_Index = 0x1F;
+         			}
+         		}
+         	}
+         	MULTICAST_TABLE_COUNTER = 0;
+         	pPar->bInitial = IFX_FALSE;
+         	pPar->bLast = IFX_FALSE;
+        }
+        if (pPar->bLast == IFX_FALSE) {
+        	pPar->eIPVersion = IFX_ETHSW_IP_SELECT_IPV4;
+        	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING) {
+        		pPar->nPortId = pIGMPTbHandle->multicast_hw_table[MULTICAST_TABLE_COUNTER].nPortId;
+        		pPar->uIP_Gda.nIPv4 = pIGMPTbHandle->multicast_hw_table[MULTICAST_TABLE_COUNTER].uIP_Gda.nIPv4;
+        		pPar->uIP_Gsa.nIPv4 = 0;
+        		pPar->eModeMember = IFX_ETHSW_IGMP_MEMBER_DONT_CARE;
+        		if (MULTICAST_TABLE_COUNTER < 64)
+        			MULTICAST_TABLE_COUNTER = MULTICAST_TABLE_COUNTER + 1;
+        		else
+        			pPar->bLast = IFX_TRUE;
+        	} else if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_FORWARD) {
+        		/* Check the valid Entry */
+        		while(MULTICAST_TABLE_COUNTER < 64) {
+        			if (pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].valid != IFX_TRUE)
+        				MULTICAST_TABLE_COUNTER = MULTICAST_TABLE_COUNTER + 1;
+        			else if (pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember	== 	\
+        					IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
+        			memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+        			pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_LSB_INDEX;
+        			pData_IP_Table.table_index = pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].SrcIp_LSB_Index;
+        			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
+        			/* Find the Wildcard source IP for exclude rule*/
+        			if(((pData_IP_Table.key[1] & 0xFFFF) == 0 ) && ((pData_IP_Table.key[0] & 0xFFFF) == 0))
+        				MULTICAST_TABLE_COUNTER = MULTICAST_TABLE_COUNTER + 1;
+        			else
+        				break;
+        			} else
+        				break;
+        		}
+        		
+        		if (MULTICAST_TABLE_COUNTER > 63)
+        			pPar->bLast = IFX_TRUE;
+        		if ( MULTICAST_TABLE_COUNTER < 64) {
+        			/* Get the GDA/GSA Data */
+        		if (( pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].DisIp_LSB_Index < 0x7F)	\
+        			&& (pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].SrcIp_LSB_Index < 0x7F)) {
+        			memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+        			pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_LSB_INDEX;
+        			/* Search the DIP */
+        			pData_IP_Table.table_index = pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].DisIp_LSB_Index;
+        			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
+        			pPar->uIP_Gda.nIPv4 = (pData_IP_Table.key[1] << 16) | (pData_IP_Table.key[0] & 0xFFFF);
+        			memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+        			pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_LSB_INDEX;
+        			/* Search the SIP */
+        			pData_IP_Table.table_index = pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].SrcIp_LSB_Index;
+        			ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
+        			pPar->uIP_Gsa.nIPv4 = (pData_IP_Table.key[1] << 16) | (pData_IP_Table.key[0] & 0xFFFF);
+        			pPar->eModeMember = pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember;
+        		}
+        		if (MULTICAST_TABLE_STATUS == IFX_FALSE) {
+        			MULTICAST_TABLE_STATUS = IFX_TRUE;
+        			MULTICAST_TABLE_PORT_INCLUDE = pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].PortMap;
+        		}
+        		/* Include Rule check for Wildcard port */
+        		if ((pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember == 	\
+        				IFX_ETHSW_IGMP_MEMBER_INCLUDE) || \
+        				(pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember == 	\
+        					IFX_ETHSW_IGMP_MEMBER_EXCLUDE)) {
+        			for (m = 0; m < 12; m++) {
+        				n = 63;
+        				if ((( MULTICAST_TABLE_PORT_INCLUDE >> m) & 0x1) == 1) {
+        					while (n > MULTICAST_TABLE_COUNTER) {
+        						if ((pIGMPTbHandle->multicast_sw_table[n].eModeMember == 	\
+        							IFX_ETHSW_IGMP_MEMBER_DONT_CARE) &&	\
+        							(((pIGMPTbHandle->multicast_sw_table[n].PortMap >> m) & 0x1) == 1)) {
+        							MULTICAST_TABLE_PORT_INCLUDE &= ~(1 << m);
+        							WildCardCheck = IFX_TRUE;
+        							break;
+        						}  else {
+        							WildCardCheck = IFX_FALSE;
+        							n--;
+        						}
+        					}
+        				}
+        				if ( WildCardCheck == IFX_FALSE)
+        					break;
+        			}
+        		}
+        		if (pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember == 	\
+        			IFX_ETHSW_IGMP_MEMBER_DONT_CARE) {
+        			for (m = 0; m < 12; m++) {
+        				if ((( MULTICAST_TABLE_PORT_INCLUDE >> m) & 0x1) == 1) {
+        					n = 0;
+        					while (n < 63) {
+        						if ((pIGMPTbHandle->multicast_sw_table[n].eModeMember != 	\
+        							IFX_ETHSW_IGMP_MEMBER_DONT_CARE) &&	\
+        						(((pIGMPTbHandle->multicast_sw_table[n].PortMap >> m) & 0x1) == 1)) {
+        							n--;
+        						} else {
+        							MULTICAST_TABLE_PORT_INCLUDE &= ~(1 << m);
+        							break;
+        						}
+        					}
+        				}
+        			}
+        		}
+        		if ( MULTICAST_TABLE_PORT_INCLUDE > 0) {
+        			/* Get the port ID */
+        			for (j = 0; j < 12; j++) {
+        				if ((( MULTICAST_TABLE_PORT_INCLUDE >> j) & 0x1) == 1) {
+        					pPar->nPortId = j;
+        					if (pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember == 	\
+        							IFX_ETHSW_IGMP_MEMBER_DONT_CARE)
+        						pPar->eModeMember = IFX_ETHSW_IGMP_MEMBER_DONT_CARE;
+        					else
+        						pPar->eModeMember = IFX_ETHSW_IGMP_MEMBER_INCLUDE;
+        					MULTICAST_TABLE_PORT_INCLUDE &= ~(1 << j);
+        					if ((j >= 11) || (MULTICAST_TABLE_PORT_INCLUDE == 0)) {
+        						if (pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember ==	\
+        							IFX_ETHSW_IGMP_MEMBER_EXCLUDE)
+        						MULTICAST_TABLE_STATUS = IFX_TRUE;
+        					else
+        						MULTICAST_TABLE_STATUS = IFX_FALSE;
+        					}
+        					break;
+        				}
+        			}	
+        		} else {
+        			if (pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].eModeMember == 	\
+        					IFX_ETHSW_IGMP_MEMBER_EXCLUDE) {
+        				if (MULTICAST_TABLE_PORT_EXCLUDE == 0) {
+        					memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+        					pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_LSB_INDEX;
+        					pData_IP_Table.table_index = 	\
+        						pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].SrcIp_LSB_Index;
+        					ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
+        					/* Find the Wildcard source IP for exclude rule*/
+        					if(((pData_IP_Table.key[1] & 0xFFFF) == 0 ) && ((pData_IP_Table.key[0] & 0xFFFF) == 0)) {
+        						MULTICAST_TABLE_PORT_EXCLUDE = 0;
+        						MULTICAST_TABLE_STATUS = IFX_FALSE;
+        						if (MULTICAST_TABLE_COUNTER == 63)
+        							pPar->bLast = IFX_TRUE;
+        					}  else {
+        						/* Search for the same ModeMember but the GSA is wildcard */
+        						for (i=63; i > MULTICAST_TABLE_COUNTER; i--) {
+#if 0
+									if (((pIGMPTbHandle->multicast_sw_table[i].eModeMember == 	\
+											IFX_ETHSW_IGMP_MEMBER_EXCLUDE) ||	\
+										(pIGMPTbHandle->multicast_sw_table[i].eModeMember == 	\
+										IFX_ETHSW_IGMP_MEMBER_DONT_CARE)) &&	\
+										(pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index == 	\
+										pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].DisIp_LSB_Index) &&	\
+										(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) 
+#else
+									if ((pIGMPTbHandle->multicast_sw_table[i].DisIp_LSB_Index ==	\
+										pIGMPTbHandle->multicast_sw_table[MULTICAST_TABLE_COUNTER].DisIp_LSB_Index) &&	\
+										(pIGMPTbHandle->multicast_sw_table[i].valid == IFX_TRUE)) 
+#endif
+									{
+										memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
+										pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_LSB_INDEX;
+										pData_IP_Table.table_index = pIGMPTbHandle->multicast_sw_table[i].SrcIp_LSB_Index;
+										ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
+										/* Find the Wildcard source IP for exclude rule*/
+										if(((pData_IP_Table.key[1] & 0xFFFF) == 0 ) && 	\
+											((pData_IP_Table.key[0] & 0xFFFF) == 0)) {
+											MULTICAST_TABLE_PORT_EXCLUDE = pIGMPTbHandle->multicast_sw_table[i].PortMap;
+											/* Check and remove the WildCard Port */
+											for (m = 0; m < 12; m++) {
+												if ((( MULTICAST_TABLE_PORT_EXCLUDE >> m) & 0x1 )== 1) {
+													n = 0;
+													while (n < 63) {
+														if ((pIGMPTbHandle->multicast_sw_table[n].eModeMember != 	\
+															IFX_ETHSW_IGMP_MEMBER_DONT_CARE) &&	\
+															(((pIGMPTbHandle->multicast_sw_table[n].PortMap >> m) & 0x1) == 1)) {
+															MULTICAST_TABLE_PORT_EXCLUDE &= ~(1 << m);
+															break;
+														}
+													else
+														n++;
+													}
+												}
+											}
+											MULTICAST_TABLE_STATUS = IFX_TRUE;
+										}
+										break;
+									}
+								}
+							}
+						}
+						if ( MULTICAST_TABLE_PORT_EXCLUDE > 0) {
+							/* Get the port ID */
+							for (j = 0; j < 12; j++) {
+								if (((MULTICAST_TABLE_PORT_EXCLUDE >> j) & 0x1) == 1) {
+									pPar->nPortId = j;
+									pPar->eModeMember = IFX_ETHSW_IGMP_MEMBER_EXCLUDE;
+									MULTICAST_TABLE_PORT_EXCLUDE &= ~(1 << j);
+									if ((j >= 11) || (MULTICAST_TABLE_PORT_EXCLUDE == 0))
+										MULTICAST_TABLE_STATUS = IFX_FALSE;
+									//else
+									//   MULTICAST_TABLE_PORT_EXCLUDE &= ~(1 << j);
+									break;
+								}
+							}
+						} else
+							MULTICAST_TABLE_STATUS = IFX_FALSE;
 					}
+					 else
+						 MULTICAST_TABLE_STATUS = IFX_FALSE;
 				}
-			}
-			if (Src_lsb_index <= 0x3F ) {
-				memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-				pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_LSB_INDEX;
-				/* Search the SIP */
-				pData_IP_Table.table_index = Src_lsb_index;
-				ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
-				if (pData_IP_Table.valid == 1) {
-					if ( pData_IP_Table.mask  == 0xFF00 ) {
-						pPar->uIP_Gsa.nIPv4 = (pData_IP_Table.key[1] << 16) | (pData_IP_Table.key[0] & 0xFFFF);
-						pPar->eIPVersion 	= IFX_ETHSW_IP_SELECT_IPV4;
-					} else if ( pData_IP_Table.mask  == 0x0 ) {
-						pPar->uIP_Gsa.nIPv6[4] = (pData_IP_Table.key[3] & 0xFFFF);
-						pPar->uIP_Gsa.nIPv6[5] = (pData_IP_Table.key[2] & 0xFFFF);
-						pPar->uIP_Gsa.nIPv6[6] = (pData_IP_Table.key[1] & 0xFFFF);
-						pPar->uIP_Gsa.nIPv6[7] = (pData_IP_Table.key[0] & 0xFFFF);
-					}
-				}
-			}
-			if (Dest_msb_index <= 0xF ) {
-				memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-				pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_MSB_INDEX;
-				/* Search the DIP */
-				pData_IP_Table.table_index = Dest_msb_index;
-				ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
-				if (pData_IP_Table.valid == 1) {
-					if ( pData_IP_Table.mask  == 0 ) {
-						pPar->uIP_Gda.nIPv6[0] = (pData_IP_Table.key[3] & 0xFFFF);
-						pPar->uIP_Gda.nIPv6[1] = (pData_IP_Table.key[2] & 0xFFFF);
-						pPar->uIP_Gda.nIPv6[2] = (pData_IP_Table.key[1] & 0xFFFF);
-						pPar->uIP_Gda.nIPv6[3] = (pData_IP_Table.key[0] & 0xFFFF);
-					}
-				}
-			}
-			if (Src_msb_index <= 0xF ) {
-				memset(&pData_IP_Table, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
-				pData_IP_Table.table = IFX_ETHSW_PCE_IP_DASA_MSB_INDEX;
-				/* Search the DIP */
-				pData_IP_Table.table_index = Src_msb_index;
-				ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pData_IP_Table);
-				if (pData_IP_Table.valid == 1) {
-					if ( pData_IP_Table.mask  == 0 ) {
-						pPar->uIP_Gsa.nIPv6[0] = (pData_IP_Table.key[3] & 0xFFFF);
-						pPar->uIP_Gsa.nIPv6[1] = (pData_IP_Table.key[2] & 0xFFFF);
-						pPar->uIP_Gsa.nIPv6[2] = (pData_IP_Table.key[1] & 0xFFFF);
-						pPar->uIP_Gsa.nIPv6[3] = (pData_IP_Table.key[0] & 0xFFFF);
-					}
-				}
-			}
-			pPar->eModeMember = pIGMPTbHandle->multicast_sw_table[pEthSWDevHandle->multi_sw_table_index-1].eModeMember;
-			pPar->bInitial = IFX_FALSE;
-			pPar->bLast = IFX_FALSE;
-		} else {
-
-			memset(pPar, 0, sizeof(IFX_ETHSW_multicastTableRead_t));
-			pPar->bLast = IFX_TRUE;
-			pEthSWDevHandle->multi_sw_table_index = 0;
-		}
-	}
+				
+            }
+            /* We only increase the counter unless the status back to zero */
+            if (MULTICAST_TABLE_STATUS == IFX_FALSE)
+            	MULTICAST_TABLE_COUNTER = MULTICAST_TABLE_COUNTER + 1;
+            }
+        }
+    } else {
+    	MULTICAST_TABLE_COUNTER = 0;
+    	pPar->bLast = IFX_TRUE;
+    	pPar->bInitial = IFX_FALSE;
+    	IFXOS_PRINT_INT_RAW("Please configure the Multicast Snooping Config\n");
+    }
 	return IFX_SUCCESS;
 }
 
@@ -4256,8 +4079,8 @@ IFX_return_t IFX_FLOW_MulticastTableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_m
 	IFX_uint32_t i;
 	IFX_boolean_t DeletFlag = IFX_FALSE;
 	IFX_uint32_t port = 0;
-
-	if (pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	
+	if (portIdx > pEthSWDevHandle->nTotalPortNumber)
 		return IFX_ERROR;
 	memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 	if (pIGMPTbHandle->eIGMP_Mode == IFX_ETHSW_MULTICAST_SNOOP_MODE_AUTOLEARNING) {
@@ -4265,7 +4088,6 @@ IFX_return_t IFX_FLOW_MulticastTableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_m
 			return IFX_ERROR;
 		/* Read Out all of the HW Table */
 		for (i=0; i < IFX_FLOW_MULTICAST_HW_TBL_SIZE; i++) {
-			memset(&pData, 0 , sizeof(IFX_ETHSW_XWAYFLOW_PCE_TABLE_ENTRY_t));
 			pData.table = IFX_ETHSW_PCE_MULTICAST_HW_INDEX; //Multicast Table Address
 			pData.table_index = i;
 			ifx_ethsw_xwayflow_pce_table_read(pEthSWDevHandle, &pData);
@@ -4284,6 +4106,8 @@ IFX_return_t IFX_FLOW_MulticastTableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_m
 					ifx_ethsw_xwayflow_pce_table_write(pDevCtx, &pData);
 				}
 			}
+			pIGMPTbHandle->multicast_hw_table[i].uIP_Gda.nIPv4 = (pData.key[1] << 16) | pData.key[0] ;
+			pIGMPTbHandle->multicast_hw_table[i].bStatic = (pData.val[4] >> 14 ) & 0x1;
 		}
 		if (DeletFlag == IFX_FALSE)
 			IFXOS_PRINT_INT_RAW("The input did not found \n");
@@ -4293,7 +4117,7 @@ IFX_return_t IFX_FLOW_MulticastTableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_m
 	}
 	return IFX_SUCCESS;
 }
-#endif /*CONFIG_LTQ_MULTICAST*/
+
 IFX_return_t IFX_FLOW_CapGet(IFX_void_t *pDevCtx, IFX_ETHSW_cap_t *pPar)
 {
 	IFX_uint32_t value, data1, data2;
@@ -4395,7 +4219,7 @@ IFX_return_t IFX_FLOW_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
       pPar->eMAC_TableAgeTimer = IFX_ETHSW_AGETIMER_1_SEC;
    else
       pPar->eMAC_TableAgeTimer = 0;
-
+    
 
 	/* IGMP Group Aging Time Mantissa */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_IGMP_AGE_0_MANT_OFFSET,	\
@@ -4409,9 +4233,6 @@ IFX_return_t IFX_FLOW_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_GCTRL_0_VLAN_OFFSET,	\
 		VR9_PCE_GCTRL_0_VLAN_SHIFT, VR9_PCE_GCTRL_0_VLAN_SIZE, &value);
 	pPar->bVLAN_Aware = value;
-	/* MAC Address Learning Limitation Mode */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_GCTRL_0_PLIMMOD_OFFSET ,	\
-		VR9_PCE_GCTRL_0_PLIMMOD_SHIFT, VR9_PCE_GCTRL_0_PLIMMOD_SIZE, &pPar->bLearningLimitAction);
 
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_MAC_PFSA_0_PFAD_OFFSET,	\
 		VR9_MAC_PFSA_0_PFAD_SHIFT, VR9_MAC_PFSA_0_PFAD_SIZE, &value);
@@ -4426,6 +4247,11 @@ IFX_return_t IFX_FLOW_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
 		VR9_MAC_PFSA_2_PFAD_SHIFT, VR9_MAC_PFSA_2_PFAD_SIZE, &value);
 	pPar->nPauseMAC_Src[1] = value & 0xFF;
 	pPar->nPauseMAC_Src[0] = (value >> 8) & 0xFF;
+	/* MAC Address Learning Limitation Mode */
+    
+	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_GCTRL_0_PLIMMOD_OFFSET ,	\
+		VR9_PCE_GCTRL_0_PLIMMOD_SHIFT, VR9_PCE_GCTRL_0_PLIMMOD_SIZE, &pPar->bLearningLimitAction);
+
 	return IFX_SUCCESS;
 }
 
@@ -4452,12 +4278,9 @@ IFX_return_t IFX_FLOW_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
 			pEthSWDevHandle->MAC_AgeTimer = 3600;
 			break;
 		case IFX_ETHSW_AGETIMER_1_DAY:
-			MANT = AGETIMER_1_DAY; EXP = 0xA;
+			MANT = AGETIMER_1_DAY; EXP = 0x10;
 			pEthSWDevHandle->MAC_AgeTimer = 86400;
 			break;
-		default:
-			MANT = AGETIMER_300_SEC; EXP = 0x2;
-			pEthSWDevHandle->MAC_AgeTimer = 300;
 	}
 
 	/* Aging Counter Exponent Value */
@@ -4466,7 +4289,7 @@ IFX_return_t IFX_FLOW_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
 	/* Aging Counter Mantissa Value */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_AGE_1_MANT_OFFSET,	\
 		VR9_PCE_AGE_1_MANT_SHIFT, VR9_PCE_AGE_1_MANT_SIZE, MANT);
-
+	
 	/* IGMP Group Aging Time Exponent */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_IGMP_AGE_0_EXP_OFFSET,	\
 		VR9_PCE_IGMP_AGE_0_EXP_SHIFT, VR9_PCE_IGMP_AGE_0_EXP_SIZE, EXP);
@@ -4487,14 +4310,13 @@ IFX_return_t IFX_FLOW_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar)
 				VR9_MAC_CTRL_2_MLEN_SHIFT, VR9_MAC_CTRL_2_MLEN_SIZE, 1);
 		}
 	}
-	/* MAC Address Learning Limitation Mode */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_PLIMMOD_OFFSET ,	\
-		VR9_PCE_GCTRL_0_PLIMMOD_SHIFT, VR9_PCE_GCTRL_0_PLIMMOD_SIZE, pPar->bLearningLimitAction);
-
-
 	/* VLAN-aware Switching           */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_VLAN_OFFSET,	\
 		VR9_PCE_GCTRL_0_VLAN_SHIFT, VR9_PCE_GCTRL_0_VLAN_SIZE, pPar->bVLAN_Aware);
+
+/* MAC Address Learning Limitation Mode */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCE_GCTRL_0_PLIMMOD_OFFSET ,	\
+		VR9_PCE_GCTRL_0_PLIMMOD_SHIFT, VR9_PCE_GCTRL_0_PLIMMOD_SIZE, pPar->bLearningLimitAction);
 
 	/* MAC Source Address Mode */
 	if (pPar->bPauseMAC_ModeSrc == IFX_TRUE) {
@@ -4528,20 +4350,16 @@ IFX_return_t IFX_FLOW_HW_Init(IFX_void_t *pDevCtx, IFX_ETHSW_HW_Init_t *pPar)
 		pDev->bResetCalled = IFX_TRUE;
 	}
 */
-	platform_device_init(pDev);
+    printk(KERN_ERR "[%s]\n", __func__);
+	platform_device_init();
 	pDev->bHW_InitCalled = IFX_TRUE;
 	/* Software Table Init */
-#if defined (CONFIG_LTQ_VLAN ) && CONFIG_LTQ_VLAN
 	IFX_FLOW_VLAN_Table_Init(pDev);
-#endif /*CONFIG_LTQ_VLAN */
 	IFX_FLOW_PortCfg_Init(pDev);
-#if defined (CONFIG_LTQ_MULTICAST ) && CONFIG_LTQ_MULTICAST
 	IFX_FLOW_MULTICAST_SW_Table_Init(pDev);
-#endif /*CONFIG_LTQ_MULTICAST*/
 	ifx_pce_table_init(&pDev->PCE_Handler);
 	/* HW Init */
-//	IFX_VR9_Switch_PCE_Micro_Code_Int();
-	IFX_VR9_Switch_PCE_Micro_Code_Int(pDev);
+	IFX_VR9_Switch_PCE_Micro_Code_Int();
 	return IFX_SUCCESS;
 }
 
@@ -4552,7 +4370,7 @@ IFX_return_t IFX_FLOW_MDIO_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *pPa
 	/* Get MDC_CFG_1.FREQ value */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDC_CFG_1_FREQ_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
 		VR9_MDC_CFG_1_FREQ_SHIFT, VR9_MDC_CFG_1_FREQ_SIZE, &value);
-	pPar->nMDIO_Speed = value & 0xFF;
+	pPar->eMDIO_Speed = value & 0xFF;
 	/* Get MDC_CFG_1.MCEN value */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDC_CFG_1_MCEN_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
 		VR9_MDC_CFG_1_MCEN_SHIFT, VR9_MDC_CFG_1_MCEN_SIZE, &value);
@@ -4570,7 +4388,7 @@ IFX_return_t IFX_FLOW_MDIO_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *pPa
 
 	/* Set MDC_CFG_1.FREQ value */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MDC_CFG_1_FREQ_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_MDC_CFG_1_FREQ_SHIFT, VR9_MDC_CFG_1_FREQ_SIZE, pPar->nMDIO_Speed);
+		VR9_MDC_CFG_1_FREQ_SHIFT, VR9_MDC_CFG_1_FREQ_SIZE, pPar->eMDIO_Speed);
 	if (pPar->bMDIO_Enable)
 		value = 0x3F;
 	else
@@ -4629,81 +4447,16 @@ IFX_return_t IFX_FLOW_MDIO_DataWrite(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_data_t 
 	}
 	return IFX_SUCCESS;
 }
-IFX_return_t IFX_FLOW_MMD_MDIO_DataRead(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_data_t *pPar, IFX_uint8_t portIdx,IFX_uint8_t dev)
-{
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-//	IFX_uint32_t cfg_reg;
-	IFX_ETHSW_MDIO_data_t mmd_data;
 
-	/* Check MDC_CFG_0.PEN_x */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MDC_CFG_0_PEN_0_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_MDC_CFG_0_PEN_0_SHIFT, 6, 0); 
-	udelay(1000);
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xd;
-	mmd_data.nData = dev;
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mmd_data);
-	
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xe;
-	mmd_data.nData = pPar->nAddressReg;
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mmd_data);
-	
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xd;
-	mmd_data.nData = ( (0x4000) | (dev & 0x1F) );
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mmd_data);
-	
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MDC_CFG_0_PEN_0_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_MDC_CFG_0_PEN_0_SHIFT, 6, 0x3F);
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xe;
-	IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mmd_data);
-	pPar->nData = mmd_data.nData;
-	return IFX_SUCCESS;
-}
-
-IFX_return_t IFX_FLOW_MMD_MDIO_DataWrite(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_data_t *pPar,IFX_uint8_t portIdx,IFX_uint8_t dev)
-{
-//	IFX_uint32_t cfg_reg;
-	IFX_ETHSW_MDIO_data_t mmd_data;
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MDC_CFG_0_PEN_0_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_MDC_CFG_0_PEN_0_SHIFT, 6, 0); 
-	udelay(1000);
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xd;
-	mmd_data.nData = dev;
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mmd_data);
-	
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xe;
-	mmd_data.nData = pPar->nAddressReg;
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mmd_data);
-	
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xd;
-	mmd_data.nData = ( (0x4000) | (dev & 0x1F) );
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mmd_data);
-	
-	mmd_data.nAddressDev = pPar->nAddressDev;
-	mmd_data.nAddressReg = 0xe;
-	mmd_data.nData = pPar->nData;
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mmd_data);
-	
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MDC_CFG_0_PEN_0_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_MDC_CFG_0_PEN_0_SHIFT, 6, 0x3F); 
-	return IFX_SUCCESS;
-}
 IFX_return_t IFX_FLOW_MonitorPortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_monitorPortCfg_t *pPar)
 {
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_uint8_t portIdx = pPar->nPortId;
+   IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
+ IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
+
+   if( portIdx > pEthSWDevHandle->nPortNumber )
+      return IFX_ERROR;
 	/* Get PCE Port Map 1 */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_PMAP_1_MPMAP_OFFSET ,	\
 		VR9_PCE_PMAP_1_MPMAP_SHIFT, VR9_PCE_PMAP_1_MPMAP_SIZE, &value);
@@ -4716,12 +4469,13 @@ IFX_return_t IFX_FLOW_MonitorPortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_monitorPo
 
 IFX_return_t IFX_FLOW_MonitorPortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_monitorPortCfg_t *pPar)
 {
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_uint8_t portIdx = pPar->nPortId;
+ 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
+   IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
+
+	if( portIdx > pEthSWDevHandle->nPortNumber )
+      return IFX_ERROR;
 	/* Get PCE Port Map 1 */
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCE_PMAP_1_MPMAP_OFFSET ,	\
 		VR9_PCE_PMAP_1_MPMAP_SHIFT, VR9_PCE_PMAP_1_MPMAP_SIZE, &value);
@@ -4741,40 +4495,85 @@ IFX_return_t IFX_FLOW_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_
 	IFX_uint32_t value;
 	IFX_uint8_t portIdx = pPar->nPortId;
 
-	if( pPar->nPortId >= (pEthSWDevHandle->nPortNumber-1) )
+	if( portIdx > (pEthSWDevHandle->nPortNumber-1) )
 		return IFX_ERROR;
 	/* Duplex */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MAC_PSTAT_FDUP_OFFSET + (0xC * portIdx)),	\
-		VR9_MAC_PSTAT_FDUP_SHIFT, VR9_MAC_PSTAT_FDUP_SIZE , &value);
-	if (value) {
-		pPar->eDuplex = IFX_ETHSW_DUPLEX_FULL;
-	} else {
-		pPar->eDuplex = IFX_ETHSW_DUPLEX_HALF;
+	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PHY_ADDR_0_FDUP_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		VR9_PHY_ADDR_0_FDUP_SHIFT, VR9_PHY_ADDR_0_FDUP_SIZE, &value);
+	switch(value) {
+		case 0:
+			pPar->bDuplexForce = IFX_FALSE;
+			pPar->eDuplex = IFX_ETHSW_DUPLEX_FULL;
+			ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDIO_STAT_0_FDUP_OFFSET + (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+			VR9_MDIO_STAT_0_FDUP_SHIFT, VR9_MDIO_STAT_0_FDUP_SIZE, &value);
+			if ( value == 0)
+				pPar->eDuplex = IFX_ETHSW_DUPLEX_HALF;	
+			break;
+		case 1 : 
+			pPar->bDuplexForce = IFX_TRUE;
+			pPar->eDuplex = IFX_ETHSW_DUPLEX_FULL;
+			break;
+		case 3:
+			pPar->bDuplexForce = IFX_TRUE;
+			pPar->eDuplex = IFX_ETHSW_DUPLEX_HALF;
+			break;
+		default :
+			case 2:
+			IFXOS_PRINT_INT_RAW("WARNING: (Reserved bits) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
+//			return IFX_ERROR;
 	}
    /* Speed */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MAC_PSTAT_GBIT_OFFSET + (0xC * portIdx)),	\
-		VR9_MAC_PSTAT_GBIT_SHIFT, VR9_MAC_PSTAT_GBIT_SIZE , &value);
-	if (value) {
-		pPar->eSpeed = IFX_ETHSW_PORT_SPEED_1000;
-	} else {
-		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MAC_PSTAT_MBIT_OFFSET + (0xC * portIdx)),	\
-		VR9_MAC_PSTAT_MBIT_SHIFT, VR9_MAC_PSTAT_MBIT_SIZE , &value);
-		if (value) {
-			pPar->eSpeed = IFX_ETHSW_PORT_SPEED_100;
-		} else {
-			pPar->eSpeed = IFX_ETHSW_PORT_SPEED_10;
-		}
+	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PHY_ADDR_0_SPEED_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		VR9_PHY_ADDR_0_SPEED_SHIFT, VR9_PHY_ADDR_0_SPEED_SIZE, &value);
+	switch ( value) {
+		case 0:
+		case 1:
+		case 2:
+			pPar->bSpeedForce = IFX_TRUE;
+			break;
+		case 3: /*Auto polling mode */
+			pPar->bSpeedForce = IFX_FALSE;
+			ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDIO_STAT_0_SPEED_OFFSET + (0x1 * portIdx) + 	\
+				IFX_ETHSW_FLOW_TOP_REG_OFFSET),	VR9_MDIO_STAT_0_SPEED_SHIFT, VR9_MDIO_STAT_0_SPEED_SIZE, &value);
+			
+		break;
 	}
-	/* Low-power Idle Mode  configuration                                */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MAC_CTRL_4_LPIEN_OFFSET + ( 0xC * portIdx)),	\
-			VR9_MAC_CTRL_4_LPIEN_SHIFT, VR9_MAC_CTRL_4_LPIEN_SIZE, &pPar->bLPI);
+	pPar->eSpeed = IFX_ETHSW_PORT_SPEED_10;
+	switch (value) {
+		case 1:
+			pPar->eSpeed = IFX_ETHSW_PORT_SPEED_100;
+			break;
+		case 2:
+			pPar->eSpeed = IFX_ETHSW_PORT_SPEED_1000;
+			break;
+		default:
+			IFXOS_PRINT_INT_RAW("WARNING: (Reserved bits) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);	
+	}
 	/* State */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MAC_PSTAT_LSTAT_OFFSET + (0xC * portIdx)),	\
-		VR9_MAC_PSTAT_LSTAT_SHIFT, VR9_MAC_PSTAT_LSTAT_SIZE , &value);
-	if (value) {
-		pPar->eLink = IFX_ETHSW_PORT_LINK_UP;
-	} else {
-		pPar->eLink = IFX_ETHSW_PORT_LINK_DOWN;
+	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PHY_ADDR_0_LNKST_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		VR9_PHY_ADDR_0_LNKST_SHIFT, VR9_PHY_ADDR_0_LNKST_SIZE, &value);
+	switch(value) {
+		case 0:
+			pPar->bLinkForce = IFX_FALSE;
+			ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MDIO_STAT_0_LSTAT_OFFSET + (0x1 * portIdx) + 	\
+				IFX_ETHSW_FLOW_TOP_REG_OFFSET),	VR9_MDIO_STAT_0_LSTAT_SHIFT, VR9_MDIO_STAT_0_LSTAT_SIZE, &value);
+			break;
+		case 1:
+		case 2:
+			pPar->bLinkForce = IFX_TRUE;
+			break;
+		default :
+			IFXOS_PRINT_INT_RAW("WARNING: (Reserved) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
+			break;
+	}
+	switch(value) {
+		case 0:
+		case 2:
+			pPar->eLink = IFX_ETHSW_PORT_LINK_DOWN;
+			break;
+		case 1:
+			pPar->eLink = IFX_ETHSW_PORT_LINK_UP;
+			break;
 	}
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MII_CFG_0_MIIMODE_OFFSET + (0x2 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
 		VR9_MII_CFG_0_MIIMODE_SHIFT, VR9_MII_CFG_0_MIIMODE_SIZE, &value);
@@ -4798,7 +4597,7 @@ IFX_return_t IFX_FLOW_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_
 			break;
 		case 4:
 			pPar->eMII_Mode = IFX_ETHSW_PORT_HW_RGMII;
-			pPar->eMII_Type = IFX_ETHSW_PORT_MAC;
+			pPar->eMII_Type = IFX_ETHSW_PORT_PHY;
 			break;
 	}
 	pPar->eClkMode = IFX_ETHSW_PORT_CLK_NA;
@@ -4808,189 +4607,75 @@ IFX_return_t IFX_FLOW_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_
 		if (value == 1)
 			pPar->eClkMode = IFX_ETHSW_PORT_CLK_MASTER;
 		else
-			pPar->eClkMode = IFX_ETHSW_PORT_CLK_SLAVE;
+			pPar->eClkMode = IFX_ETHSW_PORT_CLK_SLAVE;	
 	}
 	return IFX_SUCCESS;
-}	
+}
 
 IFX_return_t IFX_FLOW_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_uint32_t data = DUPLEX_AUTO,phy_addr=0,phy_ctrl=0, duplex=DUPLEX_AUTO;
+	IFX_uint32_t data ;
 	IFX_uint8_t portIdx = pPar->nPortId;
-	IFX_ETHSW_MDIO_data_t mdio_data;
+/*	IFX_ETHSW_MDIO_data_t mdio_data; */
 
-	if( pPar->nPortId > (pEthSWDevHandle->nPortNumber-1) )
+	if( portIdx > (pEthSWDevHandle->nPortNumber-1) )
 		return IFX_ERROR;
-
-	/* ---------------------------------------------------------------- */
-	/* Duplex Mode configuration                                        */
-	/* ---------------------------------------------------------------- */
+	data = 0; /*default value */
 	if (pPar->bDuplexForce == IFX_TRUE) {
-		if( pPar->eDuplex == IFX_ETHSW_DUPLEX_FULL) {
-			data = DUPLEX_EN;
-			duplex = DUPLEX_EN;
-		} else {
-			data = DUPLEX_DIS;
-			duplex = DUPLEX_DIS;
-		}
-	} else {
-		data = DUPLEX_AUTO;
+		if( pPar->eDuplex == IFX_ETHSW_DUPLEX_HALF)
+			data = 1;
+		else
+			data = 3;
 	}
-/*	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_FDUP_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_PHY_ADDR_0_FDUP_SHIFT, VR9_PHY_ADDR_0_FDUP_SIZE, data); */
-	/* ---------------------------------------------------------------- */
-
-	/* ---------------------------------------------------------------- */
-	/* Speed configuration                                              */
-	/* ---------------------------------------------------------------- */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_FDUP_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		VR9_PHY_ADDR_0_FDUP_SHIFT, VR9_PHY_ADDR_0_FDUP_SIZE, data);
 	data = 3; /*default value*/
 	if (pPar->bSpeedForce == IFX_TRUE ) {
 		switch(pPar->eSpeed) {
 			case IFX_ETHSW_PORT_SPEED_10:
 				data = 0;
-				if (duplex == DUPLEX_DIS )
-					phy_ctrl = PHY_AN_ADV_10HDX;
-				else
-					phy_ctrl = PHY_AN_ADV_10FDX;
 				break;
 			case IFX_ETHSW_PORT_SPEED_100:
 				data = 1;
-				if (duplex == DUPLEX_DIS )
-					phy_ctrl = PHY_AN_ADV_100HDX;
-				else
-					phy_ctrl = PHY_AN_ADV_100FDX;
 				break;
 			case IFX_ETHSW_PORT_SPEED_200:
-				IFXOS_PRINT_INT_RAW("Error: (GSWITCH not supported) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
-				return IFX_ERROR;
-//				break;
+				IFXOS_PRINT_INT_RAW("Warning: (GSWITCH not supported) %s:%s:%d \n", __FILE__, __FUNCTION__, __LINE__);
+				break;
 			case IFX_ETHSW_PORT_SPEED_1000:
 				data = 2;
-				if (duplex == DUPLEX_DIS )
-					phy_ctrl = PHY_AN_ADV_1000HDX;
-				else
-					phy_ctrl = PHY_AN_ADV_1000FDX;
 				break;
 		}
 	}
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PHY_ADDR_0_ADDR_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET - portIdx),	\
-		VR9_PHY_ADDR_0_ADDR_SHIFT, VR9_PHY_ADDR_0_ADDR_SIZE, &phy_addr);
-	mdio_data.nAddressDev = phy_addr;
-	IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-	if ( (data == 0) || (data == 1) ) {
-		mdio_data.nAddressReg = 4;
-		IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-		mdio_data.nData &= ~(PHY_AN_ADV_10HDX | PHY_AN_ADV_10FDX |PHY_AN_ADV_100HDX | PHY_AN_ADV_100FDX );
-		mdio_data.nData |= phy_ctrl;
-		IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-		mdio_data.nAddressReg = 9;
-		IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-		mdio_data.nData &= ~(PHY_AN_ADV_1000HDX | PHY_AN_ADV_1000FDX);
-		IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-	}
-	if (data == 2 ) {
-		mdio_data.nAddressReg = 9;
-		IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-		mdio_data.nData &= ~(PHY_AN_ADV_1000HDX | PHY_AN_ADV_1000FDX);
-		mdio_data.nData |= phy_ctrl;
-		IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-		mdio_data.nAddressReg = 4;
-		IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-		mdio_data.nData &= ~(PHY_AN_ADV_10HDX | PHY_AN_ADV_10FDX |PHY_AN_ADV_100HDX | PHY_AN_ADV_100FDX );
-		IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-	}
-	if (data == 3) {
-		mdio_data.nAddressReg = 4;
-		IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-		if (duplex == DUPLEX_DIS) {
-			mdio_data.nData &=~(PHY_AN_ADV_10HDX | PHY_AN_ADV_10FDX |PHY_AN_ADV_100HDX | PHY_AN_ADV_100FDX );
-			mdio_data.nData |=(PHY_AN_ADV_10HDX | PHY_AN_ADV_100HDX );
-		} else {
-			mdio_data.nData |=(PHY_AN_ADV_10HDX | PHY_AN_ADV_10FDX |PHY_AN_ADV_100HDX | PHY_AN_ADV_100FDX );
-		}
-		IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-		
-		mdio_data.nAddressReg = 9;
-		IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-		if (duplex == DUPLEX_DIS) {
-			mdio_data.nData &=~(PHY_AN_ADV_1000HDX | PHY_AN_ADV_1000FDX  );
-			mdio_data.nData |=(PHY_AN_ADV_1000HDX);
-		} else {
-			mdio_data.nData |=(PHY_AN_ADV_1000HDX | PHY_AN_ADV_1000FDX );
-		}
-		IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-	}
-
-/*	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_SPEED_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_PHY_ADDR_0_SPEED_SHIFT, VR9_PHY_ADDR_0_SPEED_SIZE, data); */
-	/* ---------------------------------------------------------------- */
-	/* Low-power Idle Mode  configuration                                */
-	/* ---------------------------------------------------------------- */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MAC_CTRL_4_LPIEN_OFFSET + ( 0xC * portIdx)),	\
-		VR9_MAC_CTRL_4_LPIEN_SHIFT, VR9_MAC_CTRL_4_LPIEN_SIZE, pPar->bLPI);
-		/* LPI request controlled by data available for  port */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_FDMA_CTRL_LPI_MODE_OFFSET ),	\
-		VR9_FDMA_CTRL_LPI_MODE_SHIFT, VR9_FDMA_CTRL_LPI_MODE_SIZE, 0x4);
-	mdio_data.nAddressDev = phy_addr;
-	mdio_data.nAddressReg = 0x3C;
-	if ( pPar->bLPI == IFX_TRUE) {
-		mdio_data.nData = 0x6;
-		IFX_FLOW_MMD_MDIO_DataWrite(pEthSWDevHandle, &mdio_data,portIdx,0x07);
-	} else {
-		mdio_data.nData = 0x0;
-		IFX_FLOW_MMD_MDIO_DataWrite(pEthSWDevHandle, &mdio_data,portIdx,0x07);
-	}
-	/* ---------------------------------------------------------------- */
-	
-	/* ---------------------------------------------------------------- */
-	/* Link Status Control configuration                                */
-	/* ---------------------------------------------------------------- */
-	/* Specify PHY Address */
-/*	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PHY_ADDR_0_ADDR_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET - portIdx),	\
-		VR9_PHY_ADDR_0_ADDR_SHIFT, VR9_PHY_ADDR_0_ADDR_SIZE, &phy_addr); */
-	mdio_data.nAddressDev = phy_addr;
-	mdio_data.nAddressReg = 0;
-	IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-	mdio_data.nData = 0x1200;
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_SPEED_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		VR9_PHY_ADDR_0_SPEED_SHIFT, VR9_PHY_ADDR_0_SPEED_SIZE, data);
 	data = 0;
 	if(pPar->bLinkForce == IFX_TRUE ) {
-		if (pPar->eLink == IFX_ETHSW_PORT_LINK_UP ) {
+		if (pPar->eLink == IFX_ETHSW_PORT_LINK_UP )
 			data = 1;
-		} else {
+		else
 			data = 2;
-			mdio_data.nData =0x800;
-		}
-#ifdef IFX_ETHSW_API_COC
-		IFX_ETHSW_PM_linkForceSet(pEthSWDevHandle->pPMCtx, portIdx, IFX_TRUE);
-#endif
 	}
-	IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-	/* MAC */
-/*	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_LNKST_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_PHY_ADDR_0_LNKST_SHIFT, VR9_PHY_ADDR_0_LNKST_SIZE, data); */
-	/* ---------------------------------------------------------------- */
-
-	/* ---------------------------------------------------------------- */
-	/* RGMII/GMII/MII configuration                                     */
-	/* ---------------------------------------------------------------- */
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_LNKST_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		VR9_PHY_ADDR_0_LNKST_SHIFT, VR9_PHY_ADDR_0_LNKST_SIZE, data);
 	data = 4 /*IFX_ETHSW_PORT_HW_RGMII */; /*default mode */
 	switch(pPar->eMII_Mode) {
 		case IFX_ETHSW_PORT_HW_MII:
-			data = 1;
+			data = 0;
 			if (pPar->eMII_Type == IFX_ETHSW_PORT_PHY )
-				data = 0;
+				data = 1;	
 			break;
 		case IFX_ETHSW_PORT_HW_RMII:
-			data = 3;
+			data = 2;
 			if (pPar->eMII_Type == IFX_ETHSW_PORT_PHY )
-				data = 2;
+				data = 3;	
 			break;
 		case IFX_ETHSW_PORT_HW_RGMII:
 			data = 4;
 			break;
 		case IFX_ETHSW_PORT_HW_GMII:
-/*			data = 1; */
+/*hbl: Warnung befriedigt, der ganze Case war auskommentiert
+ *          data = 1; */
 			break;
 	}
 	if (! (pPar->eMII_Mode == IFX_ETHSW_PORT_HW_GMII) )
@@ -5004,8 +4689,6 @@ IFX_return_t IFX_FLOW_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MII_CFG_0_RMII_OFFSET+ (0x2 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
 			VR9_MII_CFG_0_RMII_SHIFT, VR9_MII_CFG_0_RMII_SIZE, data);
 	}
-	/* ---------------------------------------------------------------- */
-
 	return IFX_SUCCESS;
 }
 
@@ -5015,7 +4698,7 @@ IFX_return_t IFX_FLOW_PortPHY_AddrGet(IFX_void_t *pDevCtx, IFX_ETHSW_portPHY_Add
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
 
-	if( pPar->nPortId >= ( pEthSWDevHandle->nPortNumber - 1) )
+	if( portIdx > ( pEthSWDevHandle->nPortNumber - 1) )
 		return IFX_ERROR;
 
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PHY_ADDR_0_ADDR_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET - portIdx),	\
@@ -5030,7 +4713,7 @@ IFX_return_t IFX_FLOW_PortPHY_Query(IFX_void_t *pDevCtx, IFX_ETHSW_portPHY_Query
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
 
-	if( pPar->nPortId >= ( pEthSWDevHandle->nPortNumber - 1 ) )
+	if( portIdx > ( pEthSWDevHandle->nPortNumber - 1 ) )
 		return IFX_ERROR;
 
 	/* Read out the MAC_PSTAT.PACT */
@@ -5042,37 +4725,69 @@ IFX_return_t IFX_FLOW_PortPHY_Query(IFX_void_t *pDevCtx, IFX_ETHSW_portPHY_Query
 
 IFX_return_t IFX_FLOW_PortRGMII_ClkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portRGMII_ClkCfg_t *pPar)
 {
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
+	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
-
-	if( pPar->nPortId >= (pEthSWDevHandle->nPortNumber-1) )
+	
+	/* only for externl ports */
+	if ( !((portIdx == 0) || (portIdx == 1) || (portIdx == 5) ) ) {
 		return IFX_ERROR;
+	}
+	
+	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MII_CFG_0_MIIMODE_OFFSET + (0x2 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+		VR9_MII_CFG_0_MIIMODE_SHIFT, VR9_MII_CFG_0_MIIMODE_SIZE, &value);
+	
+	/* This is only for VRX platform architecture */
+	/* Require future update if other platform is add */
+	if (portIdx == 5) {
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PCDU_5_RXDLY_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+			VR9_PCDU_5_RXDLY_SHIFT, VR9_PCDU_5_RXDLY_SIZE, &value);
+		IFXOS_PRINT_INT_RAW("nDelayRx = %d\n",value);
+		pPar->nDelayRx = value;
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PCDU_5_TXDLY_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+			VR9_PCDU_5_TXDLY_SHIFT, VR9_PCDU_5_TXDLY_SIZE, &value);
+		IFXOS_PRINT_INT_RAW("nDelayTx = %d\n",value);
+		pPar->nDelayTx = value;
+	}
 
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCDU_0_RXDLY_OFFSET + (0x2 * pPar->nPortId) + IFX_ETHSW_FLOW_TOP_REG_OFFSET,	\
-		VR9_PCDU_0_RXDLY_SHIFT, VR9_PCDU_0_RXDLY_SIZE, &value);
-	IFXOS_PRINT_INT_RAW("nDelayRx = %d\n",value);
-	pPar->nDelayRx = value;
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCDU_0_TXDLY_OFFSET + (0x2 * pPar->nPortId) + IFX_ETHSW_FLOW_TOP_REG_OFFSET,	\
-		VR9_PCDU_0_TXDLY_SHIFT, VR9_PCDU_0_TXDLY_SIZE, &value);
-	IFXOS_PRINT_INT_RAW("nDelayTx = %d\n",value);
-	pPar->nDelayTx = value;
-
+	if((portIdx == 0) || (portIdx == 1)) {
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCDU_0_RXDLY_OFFSET + (0x2 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET,	\
+			VR9_PCDU_0_RXDLY_SHIFT, VR9_PCDU_0_RXDLY_SIZE, &value);
+		IFXOS_PRINT_INT_RAW("nDelayRx = %d\n",value);
+		pPar->nDelayRx = value;
+		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_PCDU_0_TXDLY_OFFSET + (0x2 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET,	\
+			VR9_PCDU_0_TXDLY_SHIFT, VR9_PCDU_0_TXDLY_SIZE, &value);
+		IFXOS_PRINT_INT_RAW("nDelayTx = %d\n",value);
+		pPar->nDelayTx = value;
+	}
 	return IFX_SUCCESS;
 }
 
 IFX_return_t IFX_FLOW_PortRGMII_ClkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portRGMII_ClkCfg_t *pPar)
 {
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-
-	if( pPar->nPortId >= (pEthSWDevHandle->nPortNumber - 1) )
+	IFX_uint8_t portIdx = pPar->nPortId;
+	IFX_uint32_t value;
+	/* only for externl ports */
+	if ( !((portIdx == 0) || (portIdx == 1) || (portIdx == 5) ) ) {
 		return IFX_ERROR;
-
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCDU_0_RXDLY_OFFSET + (0x2 * pPar->nPortId) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_PCDU_0_RXDLY_SHIFT, VR9_PCDU_0_RXDLY_SIZE, pPar->nDelayRx);
-
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCDU_0_TXDLY_OFFSET + (0x2 * pPar->nPortId) +IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
-		VR9_PCDU_0_TXDLY_SHIFT, VR9_PCDU_0_TXDLY_SIZE, pPar->nDelayTx);
-
+	}
+   /* This is only for VRX platform architecture */
+   /* Require future update if other platform is add */
+	if ((portIdx == 0) || (portIdx == 1)) {
+		value = pPar->nDelayRx;
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCDU_0_RXDLY_OFFSET + (0x2 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+			VR9_PCDU_0_RXDLY_SHIFT, VR9_PCDU_0_RXDLY_SIZE, value);
+		value = pPar->nDelayTx;
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PCDU_0_TXDLY_OFFSET + (0x2 * portIdx) +IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
+			VR9_PCDU_0_TXDLY_SHIFT, VR9_PCDU_0_TXDLY_SIZE, value);
+	}
+	if (portIdx == 5) {
+		value = pPar->nDelayRx;
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCDU_5_RXDLY_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET,	\
+			VR9_PCDU_5_RXDLY_SHIFT, VR9_PCDU_5_RXDLY_SIZE, value);
+		value = pPar->nDelayTx;
+		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_PCDU_5_TXDLY_OFFSET + IFX_ETHSW_FLOW_TOP_REG_OFFSET,	\
+			VR9_PCDU_5_TXDLY_SHIFT, VR9_PCDU_5_TXDLY_SIZE, value);
+	}
 	return IFX_SUCCESS;
 }
 
@@ -5082,7 +4797,7 @@ IFX_return_t IFX_FLOW_PortRedirectGet(IFX_void_t *pDevCtx, IFX_ETHSW_portRedirec
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber )
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber )
 		return IFX_ERROR;
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_PCE_PCTRL_3_EDIR_OFFSET + (0xA * portIdx)),	\
 		VR9_PCE_PCTRL_3_EDIR_SHIFT, VR9_PCE_PCTRL_3_EDIR_SIZE, &value);
@@ -5101,7 +4816,7 @@ IFX_return_t IFX_FLOW_PortRedirectSet(IFX_void_t *pDevCtx, IFX_ETHSW_portRedirec
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t RedirectPort = 0, value = 0, i;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber )
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber )
 		return IFX_ERROR;
 	/* The Redirect port need to set as monitor port */
 	/* Get PCE Port Map 1 */
@@ -5146,7 +4861,7 @@ IFX_return_t IFX_FLOW_RMON_Clear(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_clear_t *pP
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t portIdx = pPar->nPortId;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nPortNumber )
+	if( portIdx > pEthSWDevHandle->nPortNumber )
 		return IFX_ERROR;
 
 	/* Reset all RMON counter */
@@ -5169,7 +4884,7 @@ IFX_return_t IFX_FLOW_RMON_Get(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_cnt_t *pPar)
 	IFX_uint64_t  R_GoodByteCount_H = 0,  R_BadByteCount_H = 0, T_GoodByteCount_H = 0;
 	IFX_uint8_t i;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nPortNumber )
+	if( portIdx > pEthSWDevHandle->nPortNumber )
 		return IFX_ERROR;
 
 	/* Enable the RMON Counter  */
@@ -5192,7 +4907,7 @@ IFX_return_t IFX_FLOW_RMON_Get(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_cnt_t *pPar)
 			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
 		do {
 			ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
-				VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
+			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
 		} while(value);
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_VAL_0_VAL0_OFFSET,	\
 			VR9_BM_RAM_VAL_0_VAL0_SHIFT, VR9_BM_RAM_VAL_0_VAL0_SIZE, &data0);
@@ -5382,7 +5097,7 @@ IFX_return_t IFX_FLOW_RMON_Get(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_cnt_t *pPar)
 	pPar->nTxGoodBytes = (T_GoodByteCount_H << 32) | T_GoodByteCount_L;
 	return IFX_SUCCESS;
 }
-#if defined (CONFIG_LTQ_8021X ) && CONFIG_LTQ_8021X
+
 IFX_return_t IFX_FLOW_8021X_EAPOL_RuleGet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_EAPOL_Rule_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
@@ -5432,11 +5147,7 @@ IFX_return_t IFX_FLOW_8021X_EAPOL_RuleSet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_E
 IFX_return_t IFX_FLOW_8021X_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_portCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_FLOW_portConfig_t *pPortHandle ;
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
-/*	IFX_FLOW_portConfig_t *pPortHandle = &pEthSWDevHandle->PortConfig[pPar->nPortId]; */
-	pPortHandle = &pEthSWDevHandle->PortConfig[pPar->nPortId];
+	IFX_FLOW_portConfig_t *pPortHandle = &pEthSWDevHandle->PortConfig[pPar->nPortId];
 
 	pPar->eState = pPortHandle->ifx_8021x_state;
 	return IFX_SUCCESS;
@@ -5445,28 +5156,23 @@ IFX_return_t IFX_FLOW_8021X_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_port
 IFX_return_t IFX_FLOW_8021X_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_portCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	IFX_FLOW_portConfig_t *pPortHandle;
-
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
-		return IFX_ERROR;
-	pPortHandle = &pEthSWDevHandle->PortConfig[pPar->nPortId];
-/*	IFX_FLOW_portConfig_t *pPortHandle = &pEthSWDevHandle->PortConfig[pPar->nPortId]; */
+	IFX_FLOW_portConfig_t *pPortHandle = &pEthSWDevHandle->PortConfig[pPar->nPortId];
 
 	pPortHandle->ifx_8021x_state = pPar->eState;
 	/* Config the Table */
 	set_port_state(pDevCtx, pPar->nPortId, pPortHandle->ifx_stp_state, pPortHandle->ifx_8021x_state);
 	return IFX_SUCCESS;
 }
-#endif /*CONFIG_LTQ_8021X  */
+
 IFX_return_t IFX_FLOW_CPU_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortCfg_t *pPar)
 {
    IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
 
-   if( pPar->nPortId >= pEthSWDevHandle->nPortNumber )
+   if( portIdx > pEthSWDevHandle->nPortNumber )
       return IFX_ERROR;
-	if (portIdx ==  pEthSWDevHandle->nCPU_Port /* VRX_PLATFORM_CPU_PORT */)
+	if (portIdx == VRX_PLATFORM_CPU_PORT)
 		pPar->bCPU_PortValid = IFX_ENABLE;
 	else
 		pPar->bCPU_PortValid = IFX_DISABLE;
@@ -5486,9 +5192,6 @@ IFX_return_t IFX_FLOW_CPU_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortCfg_
 	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_MAC_CTRL_0_FCS_OFFSET + ( 0xC * portIdx)),	\
 		VR9_MAC_CTRL_0_FCS_SHIFT, VR9_MAC_CTRL_0_FCS_SIZE, &value);
 	pPar->bFcsGenerate = value;
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_FDMA_PCTRL_ST_TYPE_OFFSET + ( 0x6 * portIdx)),	\
-		VR9_FDMA_PCTRL_ST_TYPE_SHIFT, VR9_FDMA_PCTRL_ST_TYPE_SIZE, &value);
-	 pPar->bSpecialTagEthType = value  ;
 	return IFX_SUCCESS;
 }
 
@@ -5498,9 +5201,9 @@ IFX_return_t IFX_FLOW_CPU_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortCfg_
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t RST, AS, AST, RXSH;
 
-   if( pPar->nPortId >= pEthSWDevHandle->nPortNumber )
+   if( portIdx > pEthSWDevHandle->nPortNumber )
       return IFX_ERROR;
-	if (portIdx == pEthSWDevHandle->nCPU_Port /* VRX_PLATFORM_CPU_PORT */)
+	if (portIdx == VRX_PLATFORM_CPU_PORT)
 		pPar->bCPU_PortValid = IFX_ENABLE;
 	else
  		pPar->bCPU_PortValid = IFX_DISABLE;
@@ -5509,7 +5212,7 @@ IFX_return_t IFX_FLOW_CPU_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortCfg_
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_FDMA_PCTRL_STEN_OFFSET + ( 0x6 * portIdx)),	\
 		VR9_FDMA_PCTRL_STEN_SHIFT, VR9_FDMA_PCTRL_STEN_SIZE, pPar->bSpecialTagEgress);
 	/* VRX CPU port */
-	if ( portIdx == pEthSWDevHandle->nCPU_Port /* VRX_PLATFORM_CPU_PORT */ ) {
+	if ( portIdx == VRX_PLATFORM_CPU_PORT ) {
 		if (pPar->bSpecialTagEgress == IFX_FALSE) {
 			RST = 1;
 			AS = 0;
@@ -5543,13 +5246,6 @@ IFX_return_t IFX_FLOW_CPU_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortCfg_
 	/* FCS Generate */
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MAC_CTRL_0_FCS_OFFSET + ( 0xC * portIdx)),	\
 		VR9_MAC_CTRL_0_FCS_SHIFT, VR9_MAC_CTRL_0_FCS_SIZE, pPar->bFcsGenerate);
-	if ( pPar->bSpecialTagEthType == IFX_ETHSW_CPU_ETHTYPE_FLOWID ) {
-		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_FDMA_PCTRL_ST_TYPE_OFFSET + ( 0x6 * portIdx)),	\
-			VR9_FDMA_PCTRL_ST_TYPE_SHIFT, VR9_FDMA_PCTRL_ST_TYPE_SIZE, 1);
-	} else {
-		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_FDMA_PCTRL_ST_TYPE_OFFSET + ( 0x6 * portIdx)),	\
-			VR9_FDMA_PCTRL_ST_TYPE_SHIFT, VR9_FDMA_PCTRL_ST_TYPE_SIZE, 0);
-	}
 	return IFX_SUCCESS;
 }
 
@@ -5701,7 +5397,7 @@ IFX_return_t IFX_FLOW_CPU_PortExtendCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_Po
 		VR9_PMAC_EWAN_EWAN_SHIFT, VR9_PMAC_EWAN_EWAN_SIZE, pPar->nWAN_Ports);
 	return IFX_SUCCESS;
 }
-#if defined (CONFIG_LTQ_WOL ) && CONFIG_LTQ_WOL
+
 IFX_return_t IFX_FLOW_WoL_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pPar)
 {
 	IFX_uint32_t value;
@@ -5710,32 +5406,6 @@ IFX_return_t IFX_FLOW_WoL_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pPar)
 	VR9_WOL_GLB_CTRL_PASSEN_SHIFT, VR9_WOL_GLB_CTRL_PASSEN_SIZE, &value);
 	pPar->bWolPasswordEnable = value;
 	/* ToDo: Require future fill in the DstMac & Password */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_WOL_DA_2_DA2_OFFSET,VR9_WOL_DA_2_DA2_SHIFT,	\
-		VR9_WOL_DA_2_DA2_SIZE, &value );
-	pPar->nWolMAC[0] = (value >> 8 & 0xFF);
-	pPar->nWolMAC[1] = (value & 0xFF);
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_WOL_DA_1_DA1_OFFSET,VR9_WOL_DA_1_DA1_SHIFT,	\
-		VR9_WOL_DA_1_DA1_SIZE, &value );
-	pPar->nWolMAC[2] = (value >> 8 & 0xFF);
-	pPar->nWolMAC[3] = (value & 0xFF);
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_WOL_DA_0_DA0_OFFSET,VR9_WOL_DA_0_DA0_SHIFT,	\
-		VR9_WOL_DA_0_DA0_SIZE, &value );
-	pPar->nWolMAC[4] = (value >> 8 & 0xFF);
-	pPar->nWolMAC[5] = (value & 0xFF);
-
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_WOL_PW_2_PW2_OFFSET,VR9_WOL_PW_2_PW2_SHIFT,	\
-		VR9_WOL_PW_2_PW2_SIZE, &value );
-	pPar->nWolPassword[0] = (value >> 8 & 0xFF);
-	pPar->nWolPassword[1] = (value & 0xFF);
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_WOL_PW_1_PW1_OFFSET,VR9_WOL_PW_1_PW1_SHIFT,	\
-		VR9_WOL_PW_1_PW1_SIZE, &value );
-	pPar->nWolPassword[2] = (value >> 8 & 0xFF);
-	pPar->nWolPassword[3] = (value & 0xFF);
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_WOL_PW_0_PW0_OFFSET,VR9_WOL_PW_0_PW0_SHIFT,	\
-		VR9_WOL_PW_0_PW0_SIZE, &value );
-	pPar->nWolPassword[4] = (value >> 8 & 0xFF);
-	pPar->nWolPassword[5] = (value & 0xFF);
-
 	return IFX_SUCCESS;
 }
 
@@ -5744,47 +5414,44 @@ IFX_return_t IFX_FLOW_WoL_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pPar)
 	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_WOL_GLB_CTRL_PASSEN_OFFSET,	\
 		VR9_WOL_GLB_CTRL_PASSEN_SHIFT, VR9_WOL_GLB_CTRL_PASSEN_SIZE, pPar->bWolPasswordEnable);
 	/* ToDo: Require future fill in the DstMac & Password */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_WOL_DA_2_DA2_OFFSET, VR9_WOL_DA_2_DA2_SHIFT,	\
-		VR9_WOL_DA_2_DA2_SIZE, ( ( (pPar->nWolMAC[0] & 0xFF) << 8 )| (pPar->nWolMAC[1] & 0xFF) ) );
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_WOL_DA_1_DA1_OFFSET,VR9_WOL_DA_1_DA1_SHIFT,	\
-		VR9_WOL_DA_1_DA1_SIZE, ( ( (pPar->nWolMAC[2] &0xFF) << 8)| (pPar->nWolMAC[3] & 0xFF)) );
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_WOL_DA_0_DA0_OFFSET,VR9_WOL_DA_0_DA0_SHIFT,	\
-		VR9_WOL_DA_0_DA0_SIZE, ( ((pPar->nWolMAC[4] & 0xFF) << 8) | (pPar->nWolMAC[5] & 0xFF)) );
-
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_WOL_PW_2_PW2_OFFSET,VR9_WOL_PW_2_PW2_SHIFT,	\
-		VR9_WOL_PW_2_PW2_SIZE, ( ((pPar->nWolPassword[0] & 0xFF) << 8)| (pPar->nWolPassword[1] & 0xFF)) );
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_WOL_PW_1_PW1_OFFSET,VR9_WOL_PW_1_PW1_SHIFT,	\
-		VR9_WOL_PW_1_PW1_SIZE, (  ( (pPar->nWolPassword[2] & 0xFF) << 8) | (pPar->nWolPassword[3] & 0xFF)) );
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_WOL_PW_0_PW0_OFFSET,VR9_WOL_PW_0_PW0_SHIFT,	\
-		VR9_WOL_PW_0_PW0_SIZE, ( ( (pPar->nWolPassword[4] & 0xFF)  << 8 )| (pPar->nWolPassword[5] & 0xFF)));
 	return IFX_SUCCESS;
 }
 
 IFX_return_t IFX_FLOW_WoL_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_PortCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	IFX_uint8_t portIdx = pPar->nPortId;
+	IFX_uint32_t value;
+
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber)
 		return IFX_ERROR;
 	/* Read the WOL_CTRL.PORT */
-	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_WOL_CTRL_PORT_OFFSET + (0xA * pPar->nPortId)),	\
-		VR9_WOL_CTRL_PORT_SHIFT, VR9_WOL_CTRL_PORT_SIZE, &pPar->bWakeOnLAN_Enable);
+	ifx_ethsw_ll_DirectAccessRead(pDevCtx, (VR9_WOL_CTRL_PORT_OFFSET + (0xA * portIdx)),	\
+		VR9_WOL_CTRL_PORT_SHIFT, VR9_WOL_CTRL_PORT_SIZE, &value);
+	pPar->bWakeOnLAN_Enable = value;
 	return IFX_SUCCESS;
 }
 
 IFX_return_t IFX_FLOW_WoL_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_PortCfg_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber )
+	IFX_uint8_t portIdx = pPar->nPortId;
+
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber )
 		return IFX_ERROR;
+
 	/* Write to WOL_CTRL.PORT */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_WOL_CTRL_PORT_OFFSET + (0xA * pPar->nPortId)),	\
+	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_WOL_CTRL_PORT_OFFSET + (0xA * portIdx)),	\
 		VR9_WOL_CTRL_PORT_SHIFT, VR9_WOL_CTRL_PORT_SIZE, pPar->bWakeOnLAN_Enable);
 	return IFX_SUCCESS;
 }
-#endif /* CONFIG_LTQ_WOL */
+
 IFX_return_t IFX_FLOW_RegisterGet(IFX_void_t *pDevCtx, IFX_FLOW_register_t *pPar)
 {
-	IFX_uint32_t regValue, regAddr = pPar->nRegAddr;
+	IFX_uint32_t regValue;
+	IFX_uint32_t regAddr;
+
+	regAddr = pPar->nRegAddr;
 	regValue = VR9_REG32_ACCESS(VR9_BASE_ADDRESS + regAddr * 4);
 	pPar->nData = regValue;
 	return IFX_SUCCESS;
@@ -5792,6 +5459,7 @@ IFX_return_t IFX_FLOW_RegisterGet(IFX_void_t *pDevCtx, IFX_FLOW_register_t *pPar
 
 IFX_return_t IFX_FLOW_RegisterSet(IFX_void_t *pDevCtx, IFX_FLOW_register_t *pPar)
 {
+
 	IFX_uint32_t regValue = pPar->nData, regAddr = pPar->nRegAddr  ;
 	VR9_REG32_ACCESS(VR9_BASE_ADDRESS + regAddr * 4) = regValue;
 	return IFX_SUCCESS;
@@ -5800,7 +5468,9 @@ IFX_return_t IFX_FLOW_RegisterSet(IFX_void_t *pDevCtx, IFX_FLOW_register_t *pPar
 IFX_return_t IFX_FLOW_IrqGet(IFX_void_t *pDevCtx, IFX_FLOW_irq_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	IFX_uint8_t portIdx = pPar->nPortId;
+
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber)
 		return IFX_ERROR;
 	/* ToDo: Require future clarify for how to display */
 	return IFX_SUCCESS;
@@ -5812,7 +5482,7 @@ IFX_return_t IFX_FLOW_IrqMaskGet(IFX_void_t *pDevCtx, IFX_FLOW_irq_t *pPar)
 	IFX_uint8_t portIdx = pPar->nPortId;
 	IFX_uint32_t value;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber)
  		return IFX_ERROR;
 	/* Set PCE.PIER */
 	if (pPar->eIrqSrc == IFX_FLOW_IRQ_WOL) {
@@ -5836,7 +5506,7 @@ IFX_return_t IFX_FLOW_IrqMaskSet(IFX_void_t *pDevCtx, IFX_FLOW_irq_t *pPar)
 	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t portIdx = pPar->nPortId;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nTotalPortNumber)
+	if( portIdx > pEthSWDevHandle->nTotalPortNumber)
 		return IFX_ERROR;
 	/* Set PCE.PIER */
 	if (pPar->eIrqSrc == IFX_FLOW_IRQ_WOL) {
@@ -5900,14 +5570,14 @@ IFX_return_t IFX_FLOW_RMON_ExtendGet(IFX_void_t *pDevCtx, IFX_FLOW_RMON_extendGe
 	IFX_uint8_t   i;
 	IFX_uint32_t  data0, data1;
 
-	if( pPar->nPortId >= pEthSWDevHandle->nPortNumber )
+	if( portIdx > pEthSWDevHandle->nPortNumber )
 		return IFX_ERROR;
 	memset(pPar, 0 , sizeof(IFX_FLOW_RMON_extendGet_t));
 	for (i = 0; i < IFX_FLOW_RMON_EXTEND_NUM; i++) {
 		/* Set the BM RAM ADDR  */
 		/* Receive Frame Count  */
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_ADDR_ADDR_OFFSET,	\
-			VR9_BM_RAM_ADDR_ADDR_SHIFT, VR9_BM_RAM_ADDR_ADDR_SIZE, (i+RMON_EXTEND_TRAFFIC_FLOW_COUNT_1));
+			VR9_BM_RAM_ADDR_ADDR_SHIFT, VR9_BM_RAM_ADDR_ADDR_SIZE, i+0x28);
 		/* Specify the port ID */
  		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_ADDR_OFFSET,	\
  			VR9_BM_RAM_CTRL_ADDR_SHIFT, VR9_BM_RAM_CTRL_ADDR_SIZE, portIdx);
@@ -5915,10 +5585,6 @@ IFX_return_t IFX_FLOW_RMON_ExtendGet(IFX_void_t *pDevCtx, IFX_FLOW_RMON_extendGe
 		/* Active */
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
 			VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, value);
-		do {
-			ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_CTRL_BAS_OFFSET,	\
-				VR9_BM_RAM_CTRL_BAS_SHIFT, VR9_BM_RAM_CTRL_BAS_SIZE, &value);
-		} while(value);
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_VAL_0_VAL0_OFFSET,	\
 			VR9_BM_RAM_VAL_0_VAL0_SHIFT, VR9_BM_RAM_VAL_0_VAL0_SIZE, &data0);
 		ifx_ethsw_ll_DirectAccessRead(pDevCtx, VR9_BM_RAM_VAL_1_VAL1_OFFSET,	\
@@ -5932,6 +5598,7 @@ IFX_return_t IFX_FLOW_Reset(IFX_void_t *pDevCtx, IFX_FLOW_reset_t *pPar)
 {
 	IFX_FLOW_switchDev_t *pDev = (IFX_FLOW_switchDev_t*)pDevCtx;
 
+    printk(KERN_ERR "[%s]\n", __func__);
 	pDev->bResetCalled = IFX_TRUE;
 	pDev->bHW_InitCalled = IFX_FALSE;
 	/* Reset the Switch via RCU reset bit*/
@@ -5959,8 +5626,9 @@ IFX_return_t IFX_FLOW_Enable(IFX_void_t *pDevCtx)
 	IFX_FLOW_switchDev_t *pDev = (IFX_FLOW_switchDev_t*)pDevCtx;
 	IFX_uint8_t j;
 
+    printk(KERN_ERR "[%s]\n", __func__);
 	if (pDev->bHW_InitCalled == IFX_FALSE)
-		platform_device_init(pDev);
+		platform_device_init();
 	/* Enable all physical port - FDMA_PCTRL.EN & SDMA_PCTRL.PEN */
 	for (j =0; j < pDev->nPortNumber; j++) {
 		ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_FDMA_PCTRL_EN_OFFSET + (j * 0x6)),	\
@@ -5985,100 +5653,3 @@ IFX_return_t IFX_FLOW_Disable(IFX_void_t *pDevCtx)
 	}
 	return IFX_SUCCESS;
 }
-#ifdef IFX_ETHSW_API_COC
-/**
-   This is the switch core layer function to set PHY PD bit (Phy register 0:bit11)
-   \param pDevCtx  This parameter is a pointer to the switch device context.
-   \param nPHYAD  This parameter is phy address.
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-*/
-IFX_return_t IFX_FLOW_PHY_PDN_Set(IFX_void_t *pDevCtx, IFX_uint8_t nPHYAD)
-{
-	IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-    IFX_ETHSW_MDIO_data_t mdio_data;
-    mdio_data.nAddressDev = nPHYAD;
-    mdio_data.nAddressReg = 0;
-	IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-	/* SET_BITS(x, msb, lsb, value) */
-	 /*  Forces the PHY device into Power Down */
-    mdio_data.nData = SET_BITS(mdio_data.nData, 11, 11, 1);
-    IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-    return IFX_SUCCESS;
-}
-
-/**
-   This is the switch core layer function to clear PHY PDN bit
-   \param pDevCtx  This parameter is a pointer to the switch device context.
-   \param nPHYAD  This parameter is phy address.
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-*/
-IFX_return_t IFX_FLOW_PHY_PDN_Clear(IFX_void_t *pDevCtx, IFX_uint8_t nPHYAD)
-{
-    IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-    IFX_ETHSW_MDIO_data_t mdio_data;
-    mdio_data.nAddressDev = nPHYAD;
-    mdio_data.nAddressReg = 0;
-    IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-	/* SET_BITS(x, msb, lsb, value) */
-    mdio_data.nData = SET_BITS(mdio_data.nData, 11, 11, 0);
-    IFX_FLOW_MDIO_DataWrite(pEthSWDevHandle, &mdio_data);
-    return IFX_SUCCESS;
-}
-/**
-   This is the switch core layer function to get medium detect status
-   \param pDevCtx  This parameter is a pointer to the switch device context.
-   \param nPortID  This parameter is port id.
-   \return Return value as follows:
-   - IFX_TRUE: if exists
-   - IFX_FALSE: if non-exists
-*/
-IFX_boolean_t IFX_FLOW_PHY_mediumDetectStatusGet(IFX_void_t *pDevCtx, IFX_uint8_t nPortID)
-{
-	IFX_ETHSW_MDIO_data_t mdio_data;
-    IFX_uint32_t value;
-    IFX_boolean_t bLinkStatus;
-    IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-    mdio_data.nAddressDev = nPortID;
-    mdio_data.nAddressReg = 0x16;
-    IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-    value = GET_BITS(mdio_data.nData,10,10);
-    if (value)
-        bLinkStatus = IFX_TRUE;
-    else
-        bLinkStatus = IFX_FALSE;
-    return bLinkStatus;
-}
-
-IFX_boolean_t IFX_FLOW_PHY_Link_Status_Get(IFX_void_t *pDevCtx, IFX_uint8_t nPortID)
-{
-	IFX_ETHSW_MDIO_data_t mdio_data;
-    IFX_uint32_t value;
-    IFX_FLOW_switchDev_t *pEthSWDevHandle = (IFX_FLOW_switchDev_t*)pDevCtx;
-    mdio_data.nAddressDev = nPortID;
-    mdio_data.nAddressReg = 0x1;
-    IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
-    if (mdio_data.nData != 0xFFFF ) {
-	    value = GET_BITS(mdio_data.nData,2,2);
-	    if (value)
-	    	return (1);
-	    else
-	    	 return (0);
-	} else
-        return (0);
-}
-#if 0
-IFX_boolean_t IFX_FLOW_PHY_Link_LPI_Set(IFX_void_t *pDevCtx, IFX_uint8_t nPortID) {
-
-/* ---------------------------------------------------------------- */
-	/* Low-power Idle Mode  configuration                                */
-	/* ---------------------------------------------------------------- */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_MAC_CTRL_4_LPIEN_OFFSET + ( 0xC * portIdx)),	\
-		VR9_MAC_CTRL_4_LPIEN_SHIFT, VR9_MAC_CTRL_4_LPIEN_SIZE, pPar->bLPI);
-		/* LPI request controlled by data available for  port */
-	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_FDMA_CTRL_LPI_MODE_OFFSET ),	\
-		VR9_FDMA_CTRL_LPI_MODE_SHIFT, VR9_FDMA_CTRL_LPI_MODE_SIZE, 0x4);
-}
-#endif
-#endif /* IFX_ETHSW_API_COC */

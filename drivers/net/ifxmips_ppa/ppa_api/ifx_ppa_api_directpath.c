@@ -129,7 +129,6 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
     PPA_BUF *skb_list, *skb, *skb_list_bak;
     unsigned long sys_flag;
 
-    ppa_debug(DBG_ENABLE_MASK_AVM_PPA, "called by %pF\n", __builtin_return_address(0) );
     if ( p_if_id == NULL || !ifx_ppa_drv_g_ppe_directpath_data  )
         return IFX_EINVAL;
 
@@ -139,13 +138,9 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
             //  currently, only ethernet interface is supported
             return IFX_EINVAL;
 
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, " is ETH_ITF\n");
-
-        if ( !netif || !pDirectpathCb || !pDirectpathCb->rx_fn )
+        if ( !netif || !pDirectpathCb
+            || !pDirectpathCb->rx_fn )
             return IFX_EINVAL;
-
-        ppa_debug(DBG_ENABLE_MASK_AVM_PPA, " valid data, rx_fn=%pF\n", pDirectpathCb->rx_fn );
-
 
         if ( ppa_get_netif_hwaddr(netif, mac) != IFX_SUCCESS )
         {
@@ -183,7 +178,6 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
             ifx_ppa_drv_g_ppe_directpath_data[if_id].flags = tmp_flags;
             *p_if_id = if_id + g_start_ifid;
             ret = IFX_SUCCESS;
-            ppa_debug(DBG_ENABLE_MASK_DEBUG_PRINT, " successfully registered, flags=%#x \n", tmp_flags);
         }
         else
         {
@@ -234,16 +228,6 @@ int32_t ifx_ppa_directpath_register_dev(uint32_t *p_if_id, PPA_NETIF *netif, PPA
     }
 }
 
-static void printmac(char *mac){
-	int i;
-	for (i = 0; i < 6; i++){
-		printk("%02x", ((unsigned int)mac[i]) & 0xFF);
-		if (i < 6)
-			printk(":");
-	}
-}
-
-
 int32_t ifx_ppa_directpath_send(uint32_t rx_if_id, PPA_BUF *skb, int32_t len, uint32_t flags)
 {
 #if !defined(CONFIG_IFX_PPA_API_DIRECTPATH_BRIDGING)
@@ -260,13 +244,6 @@ int32_t ifx_ppa_directpath_send(uint32_t rx_if_id, PPA_BUF *skb, int32_t len, ui
 
 #if !defined(CONFIG_IFX_PPA_API_DIRECTPATH_BRIDGING)
     ppa_get_pkt_rx_dst_mac_addr(skb, mac);
-
-    printk(KERN_ERR "[%s] compare if%d ", __func__,rx_if_id);
-    printmac(mac);
-    printk(", and ");
-    printmac(ifx_ppa_drv_g_ppe_directpath_data[rx_if_id - g_start_ifid].mac);
-    printk("\n");
-
     if ( ppa_memcmp(mac, ifx_ppa_drv_g_ppe_directpath_data[rx_if_id - g_start_ifid].mac, PPA_ETH_ALEN) != 0 )
     {
         //  bridge
@@ -274,7 +251,6 @@ int32_t ifx_ppa_directpath_send(uint32_t rx_if_id, PPA_BUF *skb, int32_t len, ui
         if ( (ifx_ppa_drv_g_ppe_directpath_data[rx_if_id].flags & PPE_DIRECTPATH_DATA_RX_ENABLE) )
         {
             ifx_ppa_drv_g_ppe_directpath_data[rx_if_id].callback.rx_fn(ifx_ppa_drv_g_ppe_directpath_data[rx_if_id].netif, NULL, skb, len);
-            printk("[%s] bridge mode - calling %pF\n", __func__, ifx_ppa_drv_g_ppe_directpath_data[rx_if_id].callback.rx_fn );
             return IFX_SUCCESS;
         }
         else
@@ -286,7 +262,6 @@ int32_t ifx_ppa_directpath_send(uint32_t rx_if_id, PPA_BUF *skb, int32_t len, ui
   #warning CONFIG_IFX_PPA_API_DIRECTPATH_TASKLET not implemented yet
     return IFX_ENOTIMPL;
 #else
-    // printk("[%s] calling ifx_ppa_drv_directpath_send\n", __func__);
     return ifx_ppa_drv_directpath_send(rx_if_id, skb, len, flags);
 #endif
 }

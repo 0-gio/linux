@@ -36,7 +36,6 @@
 #include <ifx_regs.h>
 #include <ifx_gpio.h>
 
-#include <linux/avm_hw_config.h>
 
 /*== AVM/BC 20120130 Workaround: Some USB devices need a short port-reset before system reboot ==*/
 
@@ -44,22 +43,22 @@
 
 #include <linux/delay.h>
 
-#if defined(CONFIG_LANTIQ)
+#if defined(CONFIG_VR9) || defined(CONFIG_AR9)
 #define IFXUSB1_IOMEM_BASE  0x1E101000
 #define IFXUSB2_IOMEM_BASE  0x1E106000
 #else
 #error unknown machine type
 #endif
 
-#define IFXUSB1_HOST_PORT  (volatile unsigned long *)(CKSEG1ADDR(IFXUSB1_IOMEM_BASE + 0x440))
-#define IFXUSB2_HOST_PORT  (volatile unsigned long *)(CKSEG1ADDR(IFXUSB2_IOMEM_BASE + 0x440))
+#define IFXUSB1_HOST_PORT  (volatile u32*)(CKSEG1ADDR(IFXUSB1_IOMEM_BASE + 0x440))
+#define IFXUSB2_HOST_PORT  (volatile u32*)(CKSEG1ADDR(IFXUSB2_IOMEM_BASE + 0x440))
 
 #define IFXUSB_PORT_RESET_BIT 8
 #define IFXUSB_PORT_CONNECT_STATUS 0
 
 #define reset_usb_ports() do {     \
-    if (test_bit(IFXUSB_PORT_CONNECT_STATUS, (const volatile unsigned long *)IFXUSB2_HOST_PORT)       \
-        || test_bit(IFXUSB_PORT_CONNECT_STATUS, (const volatile unsigned long *)IFXUSB2_HOST_PORT)) { \
+    if (test_bit(IFXUSB_PORT_CONNECT_STATUS, IFXUSB2_HOST_PORT)       \
+        || test_bit(IFXUSB_PORT_CONNECT_STATUS, IFXUSB2_HOST_PORT)) { \
         set_bit(IFXUSB_PORT_RESET_BIT, IFXUSB1_HOST_PORT);            \
         set_bit(IFXUSB_PORT_RESET_BIT, IFXUSB2_HOST_PORT);            \
         mdelay(100);                                                  \
@@ -101,9 +100,7 @@ static void ifx_machine_halt(void)
 }
 
 /*--- #define POWER_OFF_GPIO      ((16 * 2) + 4) ---*/
-/*--- #define POWER_OFF_GPIO      45 ---*/   /*--- ((16 * 2) + 13) ---*/
-int POWER_OFF_GPIO;
-int ARC_TAG_OVERWRITE_GPIO;
+#define POWER_OFF_GPIO      45   /*--- ((16 * 2) + 13) ---*/
 
 static void ifx_machine_power_off(void)
 {
@@ -111,12 +108,10 @@ static void ifx_machine_power_off(void)
     local_irq_disable();
     reset_usb_ports();
     printk(KERN_NOTICE "Power is turned off now.\n");
-    if(POWER_OFF_GPIO != -1) {
-        if(ifx_gpio_output_set(POWER_OFF_GPIO, IFX_GPIO_MODULE_SYSTEM) == IFX_ERROR) {
-            printk(KERN_ERR "Power off failed.\n");
-        } else {
-            printk(KERN_ERR "Power should be off ????\n");
-        }
+    if(ifx_gpio_output_set(POWER_OFF_GPIO, IFX_GPIO_MODULE_SYSTEM) == IFX_ERROR) {
+        printk(KERN_ERR "Power off failed.\n");
+    } else {
+        printk(KERN_ERR "Power should be off ????\n");
     }
     for (;;) {
         ; /* Do nothing */
@@ -139,17 +134,7 @@ int __init ifx_system_gpio_setup(void) {
         printk(KERN_ERR "[%s] Error: Registering GPIO module ID %d failed!\n", __FUNCTION__, IFX_GPIO_MODULE_SYSTEM);
         panic("could not register power-ctrl-gpio\n");
     }
-    if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_system_power_off", &POWER_OFF_GPIO, NULL)) {
-        POWER_OFF_GPIO = -1;
-    }
-    if(POWER_OFF_GPIO != -1)
-        ifx_gpio_output_clear(POWER_OFF_GPIO, IFX_GPIO_MODULE_SYSTEM);
-
-    if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_arc_jtag_overwrite", &ARC_TAG_OVERWRITE_GPIO, NULL)) {
-        ARC_TAG_OVERWRITE_GPIO = -1;
-    }
-    if(ARC_TAG_OVERWRITE_GPIO != -1)
-        ifx_gpio_output_clear(ARC_TAG_OVERWRITE_GPIO , IFX_GPIO_MODULE_SYSTEM);
+    ifx_gpio_output_clear(POWER_OFF_GPIO, IFX_GPIO_MODULE_SYSTEM);
     return 0;
 }
 

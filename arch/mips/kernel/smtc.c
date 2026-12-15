@@ -504,7 +504,7 @@ void smtc_prepare_cpus(int cpus)
 			 * and set restricted interrupt enable/mask.
 			 */
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)   || defined(CONFIG_AR10)  || defined(CONFIG_HN1) // Enable IE and IM bits for all the intr lines.
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)  // Enable IE and IM bits for all the intr lines.
                         write_vpe_c0_status((read_vpe_c0_status()
                                 & ~(ST0_BEV | ST0_ERL | ST0_EXL))
                                 | (ST0_IM | ST0_IE));

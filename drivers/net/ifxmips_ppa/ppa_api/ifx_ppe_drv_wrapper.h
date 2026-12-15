@@ -71,7 +71,6 @@ extern uint32_t ifx_ppa_drv_get_max_vfilter_entries(PPE_VFILTER_COUNT_CFG *count
 
 extern uint32_t ifx_ppa_drv_is_ipv6_enabled(uint32_t flag);
 
-extern uint32_t ifx_ppa_drv_activate_routing_entry(PPE_ROUTING_INFO *entry , uint32_t flag);
 extern uint32_t ifx_ppa_drv_add_routing_entry(PPE_ROUTING_INFO *entry , uint32_t flag);
 extern uint32_t ifx_ppa_drv_del_routing_entry(PPE_ROUTING_INFO *entry, uint32_t flag);
 extern uint32_t ifx_ppa_drv_update_routing_entry(PPE_ROUTING_INFO *entry , uint32_t flag);
@@ -166,6 +165,8 @@ extern uint32_t ifx_ppa_drv_test_and_clear_bridging_hit_stat(PPE_BR_MAC_INFO *en
 extern uint32_t ifx_ppa_drv_hal_init(uint32_t flag);
 extern uint32_t ifx_ppa_drv_hal_exit(uint32_t flag);
 
+
+extern int in_avm_ata_mode(void);
 
 #endif //end of IFX_PPA_PPE_DRV_WRAPPER_2011_03_14
 

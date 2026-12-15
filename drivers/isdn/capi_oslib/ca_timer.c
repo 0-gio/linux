@@ -7,22 +7,23 @@
 #include "debug.h"
 #include "ca.h"
 
-static DEFINE_SPINLOCK(ca_timer_lock);
+
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 struct capi_timer *CA_TIMERS = 0;   /*--- local ---*/
-volatile unsigned int CA_TIMER_Anz    = 0;   /*--- local ---*/
+unsigned int CA_TIMER_Anz    = 0;   /*--- local ---*/
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 int CA_TIMER_NEW(unsigned int MaxTimer) {
+    CA_TIMER_Anz  = MaxTimer;
     CA_TIMERS     = (struct capi_timer *)CA_MALLOC(sizeof(struct capi_timer) * MaxTimer);
     if (CA_TIMERS == 0) {
         DEB_ERR("malloc failed");
+        CA_TIMER_Anz = 0;
         return 1;
     }
     DEB_INFO("[CA_TIMER_NEW] max %u timers\n", MaxTimer);
-    CA_TIMER_Anz  = MaxTimer;
     return 0;
 }
 EXPORT_SYMBOL(CA_TIMER_NEW);
@@ -31,14 +32,11 @@ EXPORT_SYMBOL(CA_TIMER_NEW);
 \*-------------------------------------------------------------------------------------*/
 void CA_TIMER_DELETE (void) {
     DEB_INFO("[CA_TIMER_DELETE]\n");
-
-    spin_lock(&ca_timer_lock);
-    CA_TIMER_Anz = 0;
     if (CA_TIMERS) {
         CA_FREE(CA_TIMERS);
     }
     CA_TIMERS = NULL;
-    spin_unlock(&ca_timer_lock);
+    CA_TIMER_Anz = 0;
 }
 EXPORT_SYMBOL(CA_TIMER_DELETE);
 
@@ -49,9 +47,7 @@ unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsig
     if (index >= CA_TIMER_Anz ) 
         return 1;
 
-    spin_lock(&ca_timer_lock);
     CA_TIMERS[index].Func  = NULL;
-    spin_unlock(&ca_timer_lock);
     CA_TIMERS[index].Start = CA_MSEC();
     CA_TIMERS[index].Tics  = TimeoutValue; 
     CA_TIMERS[index].Param = _Param;
@@ -65,9 +61,7 @@ EXPORT_SYMBOL(CA_TIMER_START);
 int CA_TIMER_STOP (unsigned index) {
     if (index >= CA_TIMER_Anz ) 
         return 1;
-    spin_lock(&ca_timer_lock);
     CA_TIMERS[index].Func = NULL;
-    spin_unlock(&ca_timer_lock);
     return 0;
 }
 EXPORT_SYMBOL(CA_TIMER_STOP );
@@ -78,8 +72,6 @@ void CA_TIMER_POLL (void) {
     unsigned i;
     struct capi_timer *T;
     unsigned int TimerValue;
-    enum CA_RESTARTTIMER (*tfunc)(unsigned int param);
-    unsigned int tparam;
 
     if(CA_TIMERS == NULL) 
         return;
@@ -90,18 +82,14 @@ void CA_TIMER_POLL (void) {
     CA_MSEC64();  /* ab und zu muss das gepollt werden */
 
     for(i = 0 ; i < CA_TIMER_Anz ; i++, T++) {
-        spin_lock(&ca_timer_lock);
-        tfunc  = T->Func;
-        tparam = T->Param;
-        if((tfunc != NULL) && (TimerValue - T->Start > T->Tics)) {
-            spin_unlock(&ca_timer_lock);
-            if(tfunc(tparam) == CA_TIMER_RESTART) {
-                T->Start = TimerValue = CA_MSEC();
-            } else {
-                T->Func = NULL;
+        if(T->Func != NULL) {
+            if(TimerValue - T->Start > T->Tics) {
+                if(T->Func(T->Param) == CA_TIMER_RESTART) {
+                    T->Start = TimerValue = CA_MSEC();
+                } else {
+                    T->Func = NULL;
+                }
             }
-        } else {
-            spin_unlock(&ca_timer_lock);
         }
     }
 }

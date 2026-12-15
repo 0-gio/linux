@@ -13,14 +13,14 @@
 #ifndef _IFX_ETHSW_PM_PMCU_H_
 #define _IFX_ETHSW_PM_PMCU_H_
 
-#include <ifx_ethsw_api.h>
+#include <switch_api/ifx_ethsw_api.h>
 #include <ifx_pmcu.h>
 
 /*********************************************/
 /* Structure and Enumeration Type Defintions */
 /*********************************************/
 typedef struct {
-	IFX_void_t          *pPMCtx;
+    IFX_void_t          *pPMCtx;
 	IFX_PMCU_STATE_t 	ePMCU_State;
 	IFX_uint8_t 		nModuleNr;
 } IFX_ETHSW_PM_PMCUCtx_t;

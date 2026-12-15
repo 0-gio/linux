@@ -80,8 +80,8 @@ extern int ifx_danube_pre_1_4;
 /* DMA related header and variables */
 #ifdef CONFIG_CRYPTO_DEV_DMA
 #include "ifxmips_deu_dma.h"
-#include <irq.h>
-#include <ifx_dma_core.h>
+#include <asm/ifx/irq.h>
+#include <asm/ifx/ifx_dma_core.h>
 extern _ifx_deu_device ifx_deu[1];
 extern u32 *aes_buff_in;
 extern u32 *aes_buff_out;
@@ -129,20 +129,13 @@ extern void ifx_deu_aes_core (void *ctx_arg, uint8_t *out_arg, const uint8_t *in
 #endif	
 /* End of function decleration */
 
-#define MAX_AES_ALGO        5
-#define AES_STATUS          0
-#define AES_ECB_STATUS      1
-#define AES_CBC_STATUS      2
-#define AES_CTR_STATUS      3
-#define AES_RFC3686_STATUS  4
-static int algo_status[MAX_AES_ALGO];
-
 struct aes_ctx {
     int key_length;
     u32 buf[AES_MAX_KEY_SIZE];
     u8 nonce[CTR_RFC3686_NONCE_SIZE];
 };
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 static int disable_multiblock = 0;
 extern void powerup_deu(int crypto);
 extern void powerdown_deu(int crypto);
@@ -152,41 +145,15 @@ extern void powerdown_deu(int crypto);
  MODULE_PARM_DESC(disable_multiblock, "Disable encryption of whole multiblock buffers");
  #endif
 void chip_version(void);
-#ifdef CONFIG_CRYPTO_DEV_DMA
-static int disable_deudma = 0;
-#else
-static int disable_deudma = 1;
-#endif /* CONFIG_CRYPTO_DEV_DMA */
-
-void set_aes_algo_status(unsigned int aes_algo, int cmd)
-{
-    unsigned long flag;
-    CRTCL_SECT_START;
-
-    if (aes_algo > MAX_AES_ALGO) {
-        CRTCL_SECT_END;
-        printk("algo choice error!!\n");
-	return;
-    }
-    algo_status[aes_algo] = cmd;
-    CRTCL_SECT_END;
-}
-
-int read_aes_algo_status(void)
-{
-    int i;
-    unsigned long flag;
-    CRTCL_SECT_START;
-    for (i = 0; i < MAX_AES_ALGO; i++) {
-        if (algo_status[i] != CRYPTO_IDLE) {
-            CRTCL_SECT_END;
-	    return CRYPTO_STARTED;
-         }
-    }
-    CRTCL_SECT_END;
-    return CRYPTO_IDLE;
-}
-
+ #ifdef CONFIG_CRYPTO_DEV_DMA
+ static int disable_deudma = 0;
+ #else
+ static int disable_deudma = 1;
+ #endif /* CONFIG_CRYPTO_DEV_DMA */
+#else 
+extern int disable_deudma;
+extern int disable_multiblock; 
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
 /*! \fn int aes_set_key (struct crypto_tfm *tfm, const uint8_t *in_key, unsigned int key_len)
  *  \ingroup IFX_AES_FUNCTIONS 
@@ -626,7 +593,6 @@ void aes_decrypt (struct crypto_tfm *tfm, uint8_t *out, const uint8_t *in)
 /* 
  * \brief AES function mappings 
 */
-
 struct crypto_alg ifxdeu_aes_alg = {
     .cra_name       =   "aes",
     .cra_driver_name    =   "ifxdeu-aes",
@@ -646,7 +612,6 @@ struct crypto_alg ifxdeu_aes_alg = {
     }
 };
 
-
 /*! \fn int ecb_aes_encrypt(struct blkcipher_desc *desc, struct scatterlist *dst, struct scatterlist *src, unsigned int nbytes)
  *  \ingroup IFX_AES_FUNCTIONS
  *  \brief ECB AES encrypt using linux crypto blkcipher    
@@ -664,9 +629,9 @@ int ecb_aes_encrypt(struct blkcipher_desc *desc,
     struct blkcipher_walk walk;
     int err;
     
-    set_aes_algo_status(AES_ECB_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
-
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -678,8 +643,9 @@ int ecb_aes_encrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_ECB_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -700,9 +666,9 @@ int ecb_aes_decrypt(struct blkcipher_desc *desc,
     struct blkcipher_walk walk;
     int err;
 
-    set_aes_algo_status(AES_ECB_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
-
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -714,8 +680,9 @@ int ecb_aes_decrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_ECB_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -742,6 +709,7 @@ struct crypto_alg ifxdeu_ecb_aes_alg = {
     }
 };
 
+
 /*! \fn int cbc_aes_encrypt(struct blkcipher_desc *desc, struct scatterlist *dst, struct scatterlist *src, unsigned int nbytes)
  *  \ingroup IFX_AES_FUNCTIONS
  *  \brief CBC AES encrypt using linux crypto blkcipher    
@@ -759,9 +727,9 @@ int cbc_aes_encrypt(struct blkcipher_desc *desc,
     struct blkcipher_walk walk;
     int err;
 
-    set_aes_algo_status(AES_CBC_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
-
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -774,8 +742,9 @@ int cbc_aes_encrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_CBC_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -796,8 +765,9 @@ int cbc_aes_decrypt(struct blkcipher_desc *desc,
     struct blkcipher_walk walk;
     int err;
 
-    set_aes_algo_status(AES_CBC_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -810,8 +780,9 @@ int cbc_aes_decrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_CBC_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -839,6 +810,7 @@ struct crypto_alg ifxdeu_cbc_aes_alg = {
     }
 };
 
+
 /*! \fn int ctr_basic_aes_encrypt(struct blkcipher_desc *desc, struct scatterlist *dst, struct scatterlist *src, unsigned int nbytes)
  *  \ingroup IFX_AES_FUNCTIONS
  *  \brief Counter mode AES encrypt using linux crypto blkcipher    
@@ -856,8 +828,9 @@ int ctr_basic_aes_encrypt(struct blkcipher_desc *desc,
     struct blkcipher_walk walk;
     int err;
 
-    set_aes_algo_status(AES_CTR_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -870,8 +843,9 @@ int ctr_basic_aes_encrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_CTR_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -892,8 +866,9 @@ int ctr_basic_aes_decrypt(struct blkcipher_desc *desc,
     struct blkcipher_walk walk;
     int err;
 
-    set_aes_algo_status(AES_CTR_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -906,8 +881,9 @@ int ctr_basic_aes_decrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_CTR_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -935,6 +911,7 @@ struct crypto_alg ifxdeu_ctr_basic_aes_alg = {
     }
 };
 
+
 /*! \fn  int ctr_rfc3686_aes_encrypt(struct blkcipher_desc *desc, struct scatterlist *dst, struct scatterlist *src, unsigned int nbytes)
  *  \ingroup IFX_AES_FUNCTIONS
  *  \brief Counter mode AES (rfc3686) encrypt using linux crypto blkcipher    
@@ -953,8 +930,9 @@ int ctr_rfc3686_aes_encrypt(struct blkcipher_desc *desc,
     int err;
     u8 rfc3686_iv[16];
 
-    set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
     
@@ -974,8 +952,9 @@ int ctr_rfc3686_aes_encrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
    
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -997,8 +976,9 @@ int ctr_rfc3686_aes_decrypt(struct blkcipher_desc *desc,
     int err;
     u8 rfc3686_iv[16];
 
-    set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_STARTED);
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerup_deu(AES_INIT);
+#endif
     blkcipher_walk_init(&walk, dst, src, nbytes);
     err = blkcipher_walk_virt(desc, &walk);
 
@@ -1018,8 +998,9 @@ int ctr_rfc3686_aes_decrypt(struct blkcipher_desc *desc,
         err = blkcipher_walk_done(desc, &walk, nbytes);
     }
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
     powerdown_deu(AES_INIT);
-    set_aes_algo_status(AES_RFC3686_STATUS, CRYPTO_IDLE);
+#endif
     return err;
 }
 
@@ -1047,66 +1028,6 @@ struct crypto_alg ifxdeu_ctr_rfc3686_aes_alg = {
     }
 };
 
-void ifx_aes_toggle_algo (int mode)
-{
-    int ret = 0;
-
-    printk("%s aes algo\n", mode ? "Unregister" : "Register");
-
-    if (mode) {
-         crypto_unregister_alg(&ifxdeu_aes_alg);
-         crypto_unregister_alg(&ifxdeu_ecb_aes_alg);
-         crypto_unregister_alg(&ifxdeu_cbc_aes_alg);
-         crypto_unregister_alg(&ifxdeu_ctr_basic_aes_alg);
-         crypto_unregister_alg(&ifxdeu_ctr_rfc3686_aes_alg);
-
-	 ifxdeu_aes_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-	 ifxdeu_ecb_aes_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-	 ifxdeu_cbc_aes_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
- 	 ifxdeu_ctr_basic_aes_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
- 	 ifxdeu_ctr_rfc3686_aes_alg.cra_flags = CRYPTO_ALG_TYPE_BLKCIPHER;
-    }
-    else {
-         ret = crypto_register_alg(&ifxdeu_aes_alg);
-         if (ret) 
-	     goto aes_err;
-         ret = crypto_register_alg(&ifxdeu_ecb_aes_alg);
-	 if (ret)
-	     goto ecb_aes_err;
-         ret = crypto_register_alg(&ifxdeu_cbc_aes_alg);
-         if (ret)
-	     goto cbc_aes_err;
-         ret = crypto_register_alg(&ifxdeu_ctr_basic_aes_alg);
-         if (ret)
-	     goto ctr_basic_aes_err;
-         ret = crypto_register_alg(&ifxdeu_ctr_rfc3686_aes_alg);
-         if (ret)
-	     goto ctr_rfc3686_aes_err;	
-    }
-
-    return;
-
-ctr_rfc3686_aes_err:
-    crypto_unregister_alg(&ifxdeu_ctr_rfc3686_aes_alg);
-    printk (KERN_ERR "IFX ctr_rfc3686_aes initialization failed!\n");
-    return;
-ctr_basic_aes_err:
-    crypto_unregister_alg(&ifxdeu_ctr_basic_aes_alg);
-    printk (KERN_ERR "IFX ctr_basic_aes initialization failed!\n");
-    return;
-cbc_aes_err:
-    crypto_unregister_alg(&ifxdeu_cbc_aes_alg);
-    printk (KERN_ERR "IFX cbc_aes initialization failed!\n");
-    return;
-ecb_aes_err:
-    crypto_unregister_alg(&ifxdeu_ecb_aes_alg);
-    printk (KERN_ERR "IFX aes initialization failed!\n");
-    return;
-aes_err:
-    printk(KERN_ERR "IFX DEU AES initialization failed!\n");
-
-}
-
 
 /*! \fn int __init ifxdeu_init_aes (void)
  *  \ingroup IFX_AES_FUNCTIONS
@@ -1115,11 +1036,19 @@ aes_err:
 */                                 
 int __init ifxdeu_init_aes (void)
 {
-    int i, ret = -ENOSYS;
+    int ret = -ENOSYS;
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE    
 #define IFX_DEU_DRV_VERSION  "2.0.0"
     printk(KERN_INFO "Lantiq Technologies DEU Driver version %s\n", IFX_DEU_DRV_VERSION);
 
+#if 0
+    deu_dma_init();
+#endif
+
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
+
+ 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(2,6,20))
     if (!disable_multiblock) {
         ifxdeu_aes_alg.cra_u.cipher.cia_max_nbytes = AES_BLOCK_SIZE;    //(size_t)-1;
@@ -1146,6 +1075,10 @@ int __init ifxdeu_init_aes (void)
     if ((ret = crypto_register_alg(&ifxdeu_ctr_rfc3686_aes_alg)))
         goto ctr_rfc3686_aes_err;
 
+#ifndef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
+    aes_chip_init ();
+#endif
+
     CRTCL_SECT_INIT;
 
 #ifdef CONFIG_CRYPTO_DEV_DMA
@@ -1158,10 +1091,6 @@ int __init ifxdeu_init_aes (void)
         goto ctr_rfc3686_aes_err;
     }
 #endif
-
-    for (i = 0; i < MAX_AES_ALGO; i++)
-        set_aes_algo_status(i, CRYPTO_IDLE);
-	
 
     printk (KERN_NOTICE "IFX DEU AES initialized%s%s.\n", disable_multiblock ? "" : " (multiblock)", disable_deudma ? "" : " (DMA)");
     return ret;
@@ -1200,10 +1129,12 @@ void __exit ifxdeu_fini_aes (void)
     crypto_unregister_alg (&ifxdeu_ctr_basic_aes_alg);
     crypto_unregister_alg (&ifxdeu_ctr_rfc3686_aes_alg);
 
+#ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #ifdef CONFIG_CRYPTO_DEV_DMA
     FREE_MEMORY(aes_buff_in);
     FREE_MEMORY(aes_buff_out);
 #endif
+#endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }
 
 

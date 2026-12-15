@@ -36,7 +36,7 @@
 #endif
 
 #ifdef CONFIG_MMU
-void *module_alloc(unsigned long size, char *name __attribute__ ((unused)), enum _module_alloc_type_ type __attribute__ ((unused)))
+void *module_alloc(unsigned long size)
 {
 	struct vm_struct *area;
 
@@ -51,7 +51,7 @@ void *module_alloc(unsigned long size, char *name __attribute__ ((unused)), enum
 	return __vmalloc_area(area, GFP_KERNEL, PAGE_KERNEL_EXEC);
 }
 #else /* CONFIG_MMU */
-void *module_alloc(unsigned long size, char *name __attribute__ ((unused)), enum _module_alloc_type_ type __attribute__ ((unused)))
+void *module_alloc(unsigned long size)
 {
 	return size == 0 ? NULL : vmalloc(size);
 }

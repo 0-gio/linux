@@ -1228,7 +1228,6 @@ int32_t get_ipv6_ip_entry(uint32_t entry,
   \param f_out_vlan_rm_enable   remove outer VLAN tag, this tag is used for PVCs differentiation of WAN side traffic
   \param dslwan_qid             destination WAN QID (PVC) or LAN QID (Switch Queue)
   \param dest_list              destination ports, bit 0: eth0, bit 1: eth1, bit 7: ATM
-  \param activate_at_once       1: activate routing entry,
   \param p_entry                a data pointer to get entry number
   \return 0: OK, otherwise: fail
  */
@@ -1257,9 +1256,7 @@ int32_t add_routing_entry(uint32_t f_is_lan,
                           uint32_t dslwan_qid,
                           uint32_t dest_list,
                           uint32_t tunnel_idx,
-                          uint32_t activate_at_once,
                           uint32_t *p_entry)
-
 {
     uint32_t sys_flag;
     PPA_LOCK *p_lock;
@@ -1507,8 +1504,7 @@ ADD_ROUTING_ENTRY_GOON:
     sys_flag = ppa_disable_int();
     *phit &= hitbit;
     paction->dest_list = dest_list;
-    if ( activate_at_once )
-        paction->entry_vld = 1;         //  enable this entry finally
+    paction->entry_vld = 1;         //  enable this entry finally
     ppa_enable_int(sys_flag);
 
     ppa_lock_release(p_lock);
@@ -1547,7 +1543,6 @@ int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
                                uint32_t dslwan_qid,
                                uint32_t dest_list,
                                uint32_t tunnel_idx,
-                               uint32_t activate_at_once,
                                uint32_t *p_entry)
 {
     uint32_t src_ip_entry, dst_ip_entry, entry;
@@ -1584,7 +1579,6 @@ int32_t add_ipv6_routing_entry(uint32_t f_is_lan,
                            dslwan_qid,
                            dest_list,
                            tunnel_idx,
-                           activate_at_once,
                            &entry)) != IFX_SUCCESS)
         goto ADD_ROUTING_ENTRY_FAIL;
 
@@ -1599,43 +1593,6 @@ ADD_DST_IP_FAIL:
     del_ipv6_ip_entry(src_ip_entry);
 ADD_SRC_IP_FAIL:
     return ret;
-}
-
-
-int32_t activate_routing_entry(uint32_t entry){
-    PPA_LOCK *p_lock;
-    volatile struct rout_forward_action_tbl *paction;
-    if ( (entry & 0x80000000) )
-    {
-        p_lock = &g_lan_routing_lock;
-        entry &= 0x7FFFFFFF;
-        if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
-        {
-            paction  = ROUT_LAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
-        }
-        else
-        {
-            paction  = ROUT_LAN_HASH_ACT_TBL(entry);
-        }
-    }
-    else
-    {
-        p_lock = &g_wan_routing_lock;
-        if ( entry >= MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK )
-        {
-            paction  = ROUT_WAN_COLL_ACT_TBL(entry - MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
-        }
-        else
-        {
-            paction  = ROUT_WAN_HASH_ACT_TBL(entry);
-        }
-    }
-
-    ppa_lock_get(p_lock);
-    paction->entry_vld = 1;
-    ppa_lock_release(p_lock);
-
-    return IFX_SUCCESS;
 }
 
 
@@ -4376,11 +4333,6 @@ static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint
             return is_ipv6_enabled();
         }
 
-    case PPA_GENERIC_HAL_ACTIVATE_ROUTE_ENTRY:
-        {
-            PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
-            return activate_routing_entry( route->entry );
-        }
     case PPA_GENERIC_HAL_ADD_ROUTE_ENTRY:
         {
             PPE_ROUTING_INFO *route=(PPE_ROUTING_INFO *)buffer;
@@ -4392,7 +4344,7 @@ static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint
                           route->new_dst_mac, route->src_mac.mac_ix, route->mtu_info.mtu_ix, route->f_new_dscp_enable, route->new_dscp,
                           route->f_vlan_ins_enable, route->new_vci, route->f_vlan_rm_enable, route->pppoe_mode, route->pppoe_info.pppoe_ix,
                           route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable,
-                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx, route->active, &route->entry );
+                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx, &route->entry );
             }
             else if( route->src_ip.f_ipv6 && route->dst_ip.f_ipv6 ) //both are IPV6
             { //late need to check 6rd ???
@@ -4401,7 +4353,7 @@ static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint
                           route->new_dst_mac, route->src_mac.mac_ix, route->mtu_info.mtu_ix, route->f_new_dscp_enable, route->new_dscp,
                           route->f_vlan_ins_enable, route->new_vci, route->f_vlan_rm_enable, route->pppoe_mode, route->pppoe_info.pppoe_ix,
                           route->f_out_vlan_ins_enable, route->out_vlan_info.vlan_entry, route->f_out_vlan_rm_enable,
-                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx, route->active, &route->entry );
+                          route->dslwan_qid,  route->dest_list, route->tnnl_info.tunnel_idx,&route->entry );
             }
             else
             {

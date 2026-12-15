@@ -82,7 +82,6 @@ enum {
     IFX_GPIO_MODULE_USB,
     IFX_GPIO_MODULE_INTERNAL_SWITCH,
     IFX_GPIO_MODULE_PCI,
-    IFX_GPIO_MODULE_PCIE,
     IFX_GPIO_MODULE_NAND,
     IFX_GPIO_MODULE_PPA,
     IFX_GPIO_MODULE_TAPI_VMMC,
@@ -102,10 +101,9 @@ enum {
     IFX_GPIO_MODULE_PAGE,   //  page button gpio
     IFX_GPIO_MODULE_DECT,   //  DECT
     IFX_GPIO_MODULE_SI,
-    IFX_GPIO_MODULE_SWRESET,// sw reset button
+    IFX_GPIO_MODULE_PCIE,
     IFX_GPIO_MODULE_PIGLET,
     IFX_GPIO_MODULE_PCMLINK,
-    IFX_GPIO_MODULE_TDMCHECK,
     IFX_GPIO_MODULE_SYSTEM,
     IFX_GPIO_MODULE_EXTPHY_INT,
     IFX_GPIO_MODULE_EXTPHY_MDIO,
@@ -134,7 +132,6 @@ enum {
         "USB",                              \
         "INT_SW",                           \
         "PCI",                              \
-        "PCIE",                             \
         "NAND",                             \
         "PPA",                              \
         "TAPI-VMMC",                        \
@@ -154,10 +151,9 @@ enum {
         "PAGE_BUTTON",                      \
         "DECT",                             \
         "SERIAL_IN",                        \
-        "SWRESET",                          \
+        "PCIE",                             \
         "PIGLET",                           \
         "PCMLINK",                          \
-        "TDMCHECK",                         \
         "SYSTEM",                           \
         "EXTPHY_INT",                       \
         "EXTPHY_MDIO",                      \

@@ -137,7 +137,7 @@ static int
 ath_flash_read(struct mtd_info *mtd, loff_t from, size_t len,
 		  size_t *retlen, u_char *buf)
 {
-	uint32_t addr = from | 0x9f000000;
+	uint32_t addr = from | 0xbf000000;
 
 	if (!len)
 		return (0);

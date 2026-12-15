@@ -111,9 +111,9 @@ MODULE_LICENSE("GPL");
 static volatile struct _power_managment_clients *PwClientAnker;
 static DEFINE_SPINLOCK(avmpower_lock);
 
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV)
 static unsigned int WyattEarpMode = 0x1FFF;
-#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_FUSIV_VX180) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV) ---*/
 
 int avm_power_disp_loadrate = 0; 
 #define ETH_THROTTLE_DEMAND     (0x1 << 2)
@@ -602,12 +602,12 @@ int __init avm_power_init(void) {
     pm_ressourceinfo_init();
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_FUSIV)
     {
         extern void Wyatt_Earp_Init_GPIO(void);
         Wyatt_Earp_Init_GPIO();
     }
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
     PowerManagmentRegister("avm_event", avm_power_event_Callback);
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
@@ -710,9 +710,9 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
     char Buffer[256], *p;
     unsigned int org_write_length __attribute__((unused));
     struct _power_managment_dest_entry *powermodetab = NULL;
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_FUSIV)
     int Mask;
-#endif/*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
      
     if(write_pos != NULL) {
         DEB_INFO("[%s]: write_length = %u *write_pos = 0x%LX\n", "avm_power_write", write_length, *write_pos);
@@ -760,7 +760,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
         }
         SKIP_SPACES(p);
         powermodetab = find_powermode(p, PM_ACESS_APPL);
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_MIPS_FUSIV)
     } else if(!strncmp(WE_CMD_MODE, p, sizeof(WE_CMD_MODE) - 1)) {
         p += sizeof(WE_CMD_MODE) - 1;
         if(avm_power_write_find_special_char(&p, '=')) {
@@ -777,7 +777,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             Wyatt_Earp(Mask);
         }
         return write_length;
-#endif /*--- defined(CONFIG_FUSIV_VX180) ---*/
+#endif /*--- defined(CONFIG_MIPS_FUSIV) ---*/
 #ifdef CONFIG_AVM_POWERMETER
     } else if(!strncmp(PMINFO_MODE, p, sizeof(PMINFO_MODE) - 1)) {
         p += sizeof(PMINFO_MODE) - 1;
@@ -906,7 +906,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 
 /*-------------------------------------------------------------------------------------*\
  * hier werden die Tabelleneintraege (struct _power_managment_dest_entry ...[]) 
- * "ausgeführt"
+ * "ausgeführt" 
 \*-------------------------------------------------------------------------------------*/
 static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
     struct _power_managment_clients *registered_client;

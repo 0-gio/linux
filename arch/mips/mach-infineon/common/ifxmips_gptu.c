@@ -226,7 +226,7 @@ static irqreturn_t timer_irq_handler(int irq, void *p)
 		/*  Clear interrupt.    */
 		ifxmips_w32(1 << timer, IFXMIPS_GPTU_IRNCR);
 
-		/*  Call user handler or signal. */
+		/*  Call user hanler or signal. */
 		flag = dev_timer->flag;
 		if (!(timer & 0x01)
 			|| TIMER_FLAG_MASK_SIZE(flag) == TIMER_FLAG_16BIT) {
@@ -436,7 +436,7 @@ int ifx_gptu_timer_request(unsigned int timer, unsigned int flag,
 	 *  Enable IRQ.
 	 */
 	if (TIMER_FLAG_MASK_HANDLE(flag) != TIMER_FLAG_NO_HANDLE) {
-		if (TIMER_FLAG_MASK_HANDLE(flag) == TIMER_FLAG_SIGNAL) {
+		if (TIMER_FLAG_MASK_HANDLE(flag) == TIMER_FLAG_SIGNAL)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 			timer_dev.timer[timer - FIRST_TIMER].arg1 =
 				(unsigned long) find_task_by_pid((int) arg1);
@@ -446,7 +446,7 @@ int ifx_gptu_timer_request(unsigned int timer, unsigned int flag,
 				(unsigned long) find_task_by_vpid((pid_t) arg1);
 			read_unlock(&tasklist_lock);
 #endif
-        }
+
 		irnen_reg = 1 << (timer - FIRST_TIMER);
 
 		if (TIMER_FLAG_MASK_HANDLE(flag) == TIMER_FLAG_SIGNAL
@@ -742,7 +742,7 @@ EXPORT_SYMBOL(ifx_gptu_countvalue_get);
 u32 ifx_gptu_divider_cal(unsigned long freq)
 {
 	u64 module_freq;
-#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_HN1)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
 	u64 fpi = cgu_get_fpi_bus_clock(2); //FIXME
 #else
         u64 fpi = cgu_get_fpi_bus_clock();
@@ -924,7 +924,7 @@ int __init ifx_gptu_init(void)
 	ifx_gptu_disable();
 	if (timer_dev.number_of_timers > MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2)
 		timer_dev.number_of_timers = MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2;
-    /*--- 	printk(KERN_INFO "gptu: totally %d 16-bit timers/counters\n", timer_dev.number_of_timers); ---*/
+	/*--- printk(KERN_INFO "gptu: totally %d 16-bit timers/counters\n", timer_dev.number_of_timers); ---*/
 
 	ret = misc_register(&gptu_miscdev);
 	if (ret) {
