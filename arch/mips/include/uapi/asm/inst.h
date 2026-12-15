@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  * Format of an instruction in memory.
  *
@@ -180,7 +179,7 @@ enum cop0_coi_func {
 	tlbr_op	      = 0x01, tlbwi_op	    = 0x02,
 	tlbwr_op      = 0x06, tlbp_op	    = 0x08,
 	rfe_op	      = 0x10, eret_op	    = 0x18,
-	wait_op       = 0x20, hypcall_op    = 0x28
+	wait_op       = 0x20,
 };
 
 /*
@@ -277,16 +276,9 @@ enum lx_func {
  */
 enum bshfl_func {
 	wsbh_op = 0x2,
+	dshd_op = 0x5,
 	seb_op  = 0x10,
 	seh_op  = 0x18,
-};
-
-/*
- * DBSHFL opcodes
- */
-enum dbshfl_func {
-	dsbh_op = 0x2,
-	dshd_op = 0x5,
 };
 
 /*

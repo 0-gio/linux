@@ -93,7 +93,7 @@ struct ieee80211_key {
 		} ccmp;
 		struct {
 			u8 rx_pn[IEEE80211_CMAC_PN_LEN];
-			struct crypto_shash *tfm;
+			struct crypto_cipher *tfm;
 			u32 replays; /* dot11RSNAStatsCMACReplays */
 			u32 icverrors; /* dot11RSNAStatsCMACICVErrors */
 		} aes_cmac;
@@ -126,6 +126,8 @@ struct ieee80211_key {
 		int cnt;
 	} debugfs;
 #endif
+
+	unsigned int color;
 
 	/*
 	 * key config, must be last because it contains key

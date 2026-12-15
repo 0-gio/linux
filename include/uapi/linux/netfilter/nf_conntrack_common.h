@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _UAPI_NF_CONNTRACK_COMMON_H
 #define _UAPI_NF_CONNTRACK_COMMON_H
 /* Connection state tracking for netfilter.  This is separated from,
@@ -29,14 +28,12 @@ enum ip_conntrack_info {
 	/* only for userspace compatibility */
 #ifndef __KERNEL__
 	IP_CT_NEW_REPLY = IP_CT_NUMBER,
-#else
-	IP_CT_UNTRACKED = 7,
 #endif
 };
 
 #define NF_CT_STATE_INVALID_BIT			(1 << 0)
 #define NF_CT_STATE_BIT(ctinfo)			(1 << ((ctinfo) % IP_CT_IS_REPLY + 1))
-#define NF_CT_STATE_UNTRACKED_BIT		(1 << 6)
+#define NF_CT_STATE_UNTRACKED_BIT		(1 << (IP_CT_NUMBER + 1))
 
 /* Bitset representing status of connection. */
 enum ip_conntrack_status {
@@ -93,39 +90,13 @@ enum ip_conntrack_status {
 	IPS_TEMPLATE_BIT = 11,
 	IPS_TEMPLATE = (1 << IPS_TEMPLATE_BIT),
 
-	/* Conntrack is a fake untracked entry.  Obsolete and not used anymore */
+	/* Conntrack is a fake untracked entry */
 	IPS_UNTRACKED_BIT = 12,
 	IPS_UNTRACKED = (1 << IPS_UNTRACKED_BIT),
 
 	/* Conntrack got a helper explicitly attached via CT target. */
 	IPS_HELPER_BIT = 13,
 	IPS_HELPER = (1 << IPS_HELPER_BIT),
-
-	/* Conntrack has been offloaded to flow table. */
-	IPS_OFFLOAD_BIT = 14,
-	IPS_OFFLOAD = (1 << IPS_OFFLOAD_BIT),
-
-#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
-	/* Conntrack eligible for Blogging */
-	IPS_BLOG_BIT = 15,
-	IPS_BLOG = (1 << IPS_BLOG_BIT),
-
-	/* ingress qos */
-	IPS_IQOS_BIT = 16,
-	IPS_IQOS = (1 << IPS_IQOS_BIT),
-#endif
-	/* Be careful here, modifying these bits can make things messy,
-	 * so don't let users modify them directly.
-	 */
-	IPS_UNCHANGEABLE_MASK = (IPS_NAT_DONE_MASK | IPS_NAT_MASK |
-				 IPS_EXPECTED | IPS_CONFIRMED | IPS_DYING |
-				 IPS_SEQ_ADJUST | IPS_TEMPLATE | IPS_OFFLOAD),
-
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	__IPS_MAX_BIT = 17,
-#else
-	__IPS_MAX_BIT = 15,
-#endif
 };
 
 /* Connection tracking event types */
@@ -142,13 +113,6 @@ enum ip_conntrack_events {
 	IPCT_NATSEQADJ = IPCT_SEQADJ,
 	IPCT_SECMARK,		/* new security mark has been set */
 	IPCT_LABEL,		/* new connlabel has been set */
-	IPCT_SYNPROXY,		/* synproxy has been set */
-#if defined(CONFIG_BCM_KF_DPI)
-	IPCT_DPI,		/* dpi classification for ct is complete */
-#endif
-#ifdef __KERNEL__
-	__IPCT_MAX
-#endif
 };
 
 enum ip_conntrack_expect_events {

@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _TOOLS_LINUX_ASM_MIPS_BARRIER_H
 #define _TOOLS_LINUX_ASM_MIPS_BARRIER_H
 /*
@@ -9,7 +8,7 @@
  * CONFIG_ needed for properly doing that.
  */
 #define mb()		asm volatile(					\
-				".set	mips2\n\t"			\
+				".set	mips32r2\n\t"			\
 				"sync\n\t"				\
 				".set	mips0"				\
 				: /* no output */			\

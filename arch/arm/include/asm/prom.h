@@ -11,10 +11,6 @@
 #ifndef __ASMARM_PROM_H
 #define __ASMARM_PROM_H
 
-#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
-#include <linux/env.h>
-#endif
-
 #ifdef CONFIG_OF
 
 extern const struct machine_desc *setup_machine_fdt(unsigned int dt_phys);

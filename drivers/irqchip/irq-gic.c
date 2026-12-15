@@ -20,12 +20,6 @@
  * As such, the enable set/clear, pending set/clear and active bit
  * registers are banked per-cpu for these sources.
  */
-
-#ifdef CONFIG_AVM_FASTIRQ
-#include <asm/avm_enh/avm_fiq_groups.h>
-#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
-#endif
-
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/err.h>
@@ -50,19 +44,9 @@
 
 #include <asm/cputype.h>
 #include <asm/irq.h>
-
-#if defined(CONFIG_BCM963138)
-#include <mach/hardware.h>
-#include <plat/ca9mpcore.h>
-#endif
-
 #include <asm/exception.h>
 #include <asm/smp_plat.h>
 #include <asm/virt.h>
-
-#include <avm/profile/profile.h>
-#include <avm/power/power.h>
-
 
 #include "irq-gic-common.h"
 
@@ -79,21 +63,6 @@ static void gic_check_cpu_features(void)
 #define gic_check_cpu_features()	do { } while(0)
 #endif
 
-#if defined(CONFIG_AVM_FASTIRQ)
-
-#include <asm/avm_enh/avm_gic_fiq.h>
-#include <asm/avm_enh/avm_gic.h>
-#include <asm/mach_avm.h>
-
-#include <asm/avm_enh/avm_fiq_os.h>
-#define __BUILD_AVM_CONTEXT_FUNC(func) firq_##func
-
-#else
-
-#define __BUILD_AVM_CONTEXT_FUNC(func) func
-
-#endif
-
 union gic_base {
 	void __iomem *common_base;
 	void __percpu * __iomem *percpu_base;
@@ -108,12 +77,10 @@ struct gic_chip_data {
 	u32 percpu_offset;
 #if defined(CONFIG_CPU_PM) || defined(CONFIG_ARM_GIC_PM)
 	u32 saved_spi_enable[DIV_ROUND_UP(1020, 32)];
-	u32 saved_spi_security[DIV_ROUND_UP(1020, 32)];
 	u32 saved_spi_active[DIV_ROUND_UP(1020, 32)];
 	u32 saved_spi_conf[DIV_ROUND_UP(1020, 16)];
 	u32 saved_spi_target[DIV_ROUND_UP(1020, 4)];
 	u32 __percpu *saved_ppi_enable;
-	u32 __percpu *saved_ppi_security;
 	u32 __percpu *saved_ppi_active;
 	u32 __percpu *saved_ppi_conf;
 #endif
@@ -126,15 +93,15 @@ struct gic_chip_data {
 
 #ifdef CONFIG_BL_SWITCHER
 
-DEFINE_RAW_SPINLOCK(cpu_map_lock);
+static DEFINE_RAW_SPINLOCK(cpu_map_lock);
 
 #define gic_lock_irqsave(f)		\
-	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&cpu_map_lock, (f)))
+	raw_spin_lock_irqsave(&cpu_map_lock, (f))
 #define gic_unlock_irqrestore(f)	\
-	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&cpu_map_lock, (f)))
+	raw_spin_unlock_irqrestore(&cpu_map_lock, (f))
 
-#define gic_lock()			__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock(&cpu_map_lock))
-#define gic_unlock()			__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock(&cpu_map_lock))
+#define gic_lock()			raw_spin_lock(&cpu_map_lock)
+#define gic_unlock()			raw_spin_unlock(&cpu_map_lock)
 
 #else
 
@@ -154,7 +121,7 @@ DEFINE_RAW_SPINLOCK(cpu_map_lock);
 #define NR_GIC_CPU_IF 8
 static u8 gic_cpu_map[NR_GIC_CPU_IF] __read_mostly;
 
-static DEFINE_STATIC_KEY_TRUE(supports_deactivate_key);
+static struct static_key supports_deactivate = STATIC_KEY_INIT_TRUE;
 
 static struct gic_chip_data gic_data[CONFIG_ARM_GIC_MAX_NR] __read_mostly;
 
@@ -191,40 +158,6 @@ static inline void gic_set_base_accessor(struct gic_chip_data *data,
 #define gic_data_cpu_base(d)	((d)->cpu_base.common_base)
 #define gic_set_base_accessor(d, f)
 #endif
-
-void __iomem * get_dist_base( unsigned int gic_nr )
-{
-	struct gic_chip_data *gic;
-
-	BUG_ON(gic_nr >= CONFIG_ARM_GIC_MAX_NR);
-
-	gic = &gic_data[gic_nr];
-
-	return(gic_data_dist_base(gic));
-}
-
-void __iomem * get_cpu_base( unsigned int gic_nr )
-{
-	struct gic_chip_data *gic;
-
-	BUG_ON(gic_nr >= CONFIG_ARM_GIC_MAX_NR);
-
-	gic = &gic_data[gic_nr];
-
-	return(gic_data_cpu_base(gic));
-}
-
-#ifndef CONFIG_AVM_FASTIRQ_TZ
-#define SCU_PHYS_BASE      0x8001e000
-#define DIST_BASE_PHY (SCU_PHYS_BASE + CA9MP_GIC_DIST_OFF)
-#define CPU_BASE_PHY (SCU_PHYS_BASE + CA9MP_GIC_CPUIF_OFF)
-#endif
-
-struct irq_domain *get_irq_domain( void )
-{
-	struct gic_chip_data *gic = &gic_data[0];
-	return( gic->domain );
-}
 
 static inline void __iomem *gic_dist_base(struct irq_data *d)
 {
@@ -271,9 +204,6 @@ static int gic_peek_irq(struct irq_data *d, u32 offset)
 
 static void gic_mask_irq(struct irq_data *d)
 {
-#if defined(CONFIG_AVM_FASTIRQ)
-	BUG_ON(avm_gic_fiq_is(gic_irq(d)));
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	gic_poke_irq(d, GIC_DIST_ENABLE_CLEAR);
 }
 
@@ -297,16 +227,9 @@ static void gic_unmask_irq(struct irq_data *d)
 	gic_poke_irq(d, GIC_DIST_ENABLE_SET);
 }
 
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-unsigned int avm_secmon_gate(unsigned int wr, unsigned int addr, unsigned int val);
-#endif
 static void gic_eoi_irq(struct irq_data *d)
 {
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-	(void)avm_secmon_gate(1, (CPU_BASE_PHY + GIC_CPU_EOI), gic_irq(d));
-#else
 	writel_relaxed(gic_irq(d), gic_cpu_base(d) + GIC_CPU_EOI);
-#endif
 }
 
 static void gic_eoimode1_eoi_irq(struct irq_data *d)
@@ -413,129 +336,30 @@ static int gic_set_affinity(struct irq_data *d, const struct cpumask *mask_val,
 		return -EINVAL;
 
 	writeb_relaxed(gic_cpu_map[cpu], reg);
-	irq_data_update_effective_affinity(d, cpumask_of(cpu));
 
 	return IRQ_SET_MASK_OK_DONE;
 }
 #endif
 
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-/*--------------------------------------------------------------------------------*\
- * Code, um aus dem IRQ in den FIQ zu wechseln und den FIQ-Handler anzuspringen   *
-\*--------------------------------------------------------------------------------*/
-
-static void noinline handle_FIQ(unsigned long flags)
-{
-	unsigned long addr;
-	unsigned long flags_save;
-
-	asm volatile(							\
-			"mrs	%1, cpsr			\n"	\
-			"bic    %1, %1, #0x1f			\n"	\
-			"orr    %1, %1, #0x11			\n"	\
-			"msr	cpsr_fsxc, %1			\n"	\
-			"isb					\n"	\
-			"msr	spsr_fsxc, %2			\n"	\
-			"movw	lr, #:lower16:2f		\n"	\
-			"movt	lr, #:upper16:2f		\n"	\
-			"ldr	%0, =avm_fiq_handler_begin	\n"	\
-			"bx	%0				\n"	\
-		"1:	 mov	pc, lr				\n"	\
-		"2:						\n"	\
-			:	"=r" (addr), "=&r" (flags_save)		\
-			:	"r" (flags)				\
-			:	"cc"					\
-		);
-}
-#endif
-
 static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 {
-	u32 irq_handled, irqstat, irqnr;
+	u32 irqstat, irqnr;
 	struct gic_chip_data *gic = &gic_data[0];
 	void __iomem *cpu_base = gic_data_cpu_base(gic);
-#ifndef CONFIG_AVM_FASTIRQ_TZ
-	unsigned long flags;
-#endif
-
-	avm_cpu_wait_end();  /*auch wenn es wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  */
-#if !defined(CONFIG_AVM_FASTIRQ)
-	/* trace code only if no fastirq-profiler exist */
-	avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
-#endif
-	irq_handled = 0;
 
 	do {
-		dsb();
-
-#if defined(CONFIG_AVM_FASTIRQ)
-
-		/* NON-SECURE - Zugriff zum Auslesen des Interrupts ... */
-#ifndef CONFIG_AVM_FASTIRQ_TZ
-		flags = avm_raw_local_fiq_and_iq_disable();
-
-		irqstat = avm_secmon_gate(0, (CPU_BASE_PHY + GIC_CPU_INTACK), 0);
-#else
-		irqstat = readl_relaxed(cpu_base + GIC_CPU_INTACK);
-#endif
-		irqnr = irqstat & GICC_IAR_INT_ID_MASK;
-
-#ifndef CONFIG_AVM_FASTIRQ_TZ
-		if (unlikely(irqnr >= 1020))//(unlikely(avm_gic_fiq_is(irqnr)))
-		{
-			irqstat = readl_relaxed(cpu_base + OFFSET_ICCHPIR);
-			irqnr = irqstat & GICC_IAR_INT_ID_MASK;
-
-			if (likely(avm_gic_fiq_is(irqnr)))
-			{
-				/* SECURE interrupt, passiert ungluecklicherweise ab und zu ... */
-				handle_FIQ(flags);	// avm_raw_local_fiq_and_iq_enable(flags) implizit bei Ruecksprung
-				// mit Modewechsel fuer flags
-				break;
-			}
-			else
-			{
-				avm_raw_local_fiq_and_iq_enable(flags);
-
-				/* Interrupt Nr 1020, 1021, 1022 und Nr > 1023 fuer NON-SECURE nicht definiert, einfach Beenden ... */
-				/* Spurious Interrupts zählen */
-				if(!irq_handled) {
-					__this_cpu_write(spurious_count, (__this_cpu_read(spurious_count) + 1));
-				}
-
-				break;
-			}
-		}
-
-		avm_raw_local_fiq_and_iq_enable(flags);
-#endif
-
-#else
 		irqstat = readl_relaxed(cpu_base + GIC_CPU_INTACK);
 		irqnr = irqstat & GICC_IAR_INT_ID_MASK;
-#endif
 
 		if (likely(irqnr > 15 && irqnr < 1020)) {
-			if (static_branch_likely(&supports_deactivate_key))
+			if (static_key_true(&supports_deactivate))
 				writel_relaxed(irqstat, cpu_base + GIC_CPU_EOI);
-			isb();
-
-			/* NON-SECURE interrupt */
-			avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)(irq_to_desc(irqnr)), irqnr);
 			handle_domain_irq(gic->domain, irqnr, regs);
-			avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)(irq_to_desc(irqnr)), irqnr);
-			irq_handled = 1;
 			continue;
 		}
-		if (likely(irqnr < 16)) {
-		   /* NON-SECURE IPI */
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-			(void)avm_secmon_gate(1, (CPU_BASE_PHY + GIC_CPU_EOI), irqstat);
-#else
+		if (irqnr < 16) {
 			writel_relaxed(irqstat, cpu_base + GIC_CPU_EOI);
-#endif
-
-			if (static_branch_likely(&supports_deactivate_key))
+			if (static_key_true(&supports_deactivate))
 				writel_relaxed(irqstat, cpu_base + GIC_CPU_DEACTIVATE);
 #ifdef CONFIG_SMP
 			/*
@@ -546,22 +370,11 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 			 * Pairs with the write barrier in gic_raise_softirq
 			 */
 			smp_rmb();
-			avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)(irq_to_desc(irqnr)), irqnr);
 			handle_IPI(irqnr, regs);
-			avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)(irq_to_desc(irqnr)), irqnr);
 #endif
-			irq_handled = 1;
 			continue;
 		}
-#if defined(CONFIG_AVM_FASTIRQ)
-		/* Interrupt Nr 1020, 1021, 1022 und Nr > 1023 fuer NON-SECURE nicht definiert, einfach Beenden ... */
-		/* Spurious Interrupts zählen */
-		if(!irq_handled) {
-			__this_cpu_inc(spurious_count);
-		}
-#endif
 		break;
-
 	} while (1);
 }
 
@@ -574,29 +387,23 @@ static void gic_handle_cascade_irq(struct irq_desc *desc)
 
 	chained_irq_enter(chip, desc);
 
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-	status = avm_secmon_gate(0, (CPU_BASE_PHY + GIC_CPU_INTACK), 0);
-#else
 	status = readl_relaxed(gic_data_cpu_base(chip_data) + GIC_CPU_INTACK);
-#endif
 
 	gic_irq = (status & GICC_IAR_INT_ID_MASK);
 	if (gic_irq == GICC_INT_SPURIOUS)
 		goto out;
 
 	cascade_irq = irq_find_mapping(chip_data->domain, gic_irq);
-	if (unlikely(gic_irq < 32 || gic_irq > 1020)) {
+	if (unlikely(gic_irq < 32 || gic_irq > 1020))
 		handle_bad_irq(desc);
-	} else {
-		isb();
+	else
 		generic_handle_irq(cascade_irq);
-	}
 
  out:
 	chained_irq_exit(chip, desc);
 }
 
-static const struct irq_chip gic_chip = {
+static struct irq_chip gic_chip = {
 	.irq_mask		= gic_mask_irq,
 	.irq_unmask		= gic_unmask_irq,
 	.irq_eoi		= gic_eoi_irq,
@@ -634,25 +441,14 @@ static u8 gic_get_cpumask(struct gic_chip_data *gic)
 	return mask;
 }
 
-static bool gic_check_gicv2(void __iomem *base)
-{
-	u32 val = readl_relaxed(base + GIC_CPU_IDENT);
-	return (val & 0xff0fff) == 0x02043B;
-}
-
 static void gic_cpu_if_up(struct gic_chip_data *gic)
 {
 	void __iomem *cpu_base = gic_data_cpu_base(gic);
 	u32 bypass = 0;
 	u32 mode = 0;
-	int i;
 
-	if (gic == &gic_data[0] && static_branch_likely(&supports_deactivate_key))
+	if (gic == &gic_data[0] && static_key_true(&supports_deactivate))
 		mode = GIC_CPU_CTRL_EOImodeNS;
-
-	if (gic_check_gicv2(cpu_base))
-		for (i = 0; i < 4; i++)
-			writel_relaxed(0, cpu_base + GIC_CPU_ACTIVEPRIO + i * 4);
 
 	/*
 	* Preserve bypass disable bits to be written back later
@@ -778,11 +574,6 @@ void gic_dist_save(struct gic_chip_data *gic)
 			readl_relaxed(dist_base + GIC_DIST_ENABLE_SET + i * 4);
 
 	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++)
-		gic->saved_spi_enable[i] =
-		gic->saved_spi_security[i] =
-			readl_relaxed(dist_base + GIC_DIST_IGROUP + i * 4);
-
-	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++)
 		gic->saved_spi_active[i] =
 			readl_relaxed(dist_base + GIC_DIST_ACTIVE_SET + i * 4);
 }
@@ -830,10 +621,6 @@ void gic_dist_restore(struct gic_chip_data *gic)
 			dist_base + GIC_DIST_ENABLE_SET + i * 4);
 	}
 
-	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++)
-		writel_relaxed(gic->saved_spi_security[i],
-			dist_base + GIC_DIST_IGROUP + i * 4);
-
 	for (i = 0; i < DIV_ROUND_UP(gic_irqs, 32); i++) {
 		writel_relaxed(GICD_INT_EN_CLR_X32,
 			dist_base + GIC_DIST_ACTIVE_CLEAR + i * 4);
@@ -867,10 +654,6 @@ void gic_cpu_save(struct gic_chip_data *gic)
 	ptr = raw_cpu_ptr(gic->saved_ppi_active);
 	for (i = 0; i < DIV_ROUND_UP(32, 32); i++)
 		ptr[i] = readl_relaxed(dist_base + GIC_DIST_ACTIVE_SET + i * 4);
-
-	ptr = raw_cpu_ptr(gic->saved_ppi_security);
-	for (i = 0; i < DIV_ROUND_UP(32, 32); i++)
-		ptr[i] = readl_relaxed(dist_base + GIC_DIST_IGROUP + i * 4);
 
 	ptr = raw_cpu_ptr(gic->saved_ppi_conf);
 	for (i = 0; i < DIV_ROUND_UP(32, 16); i++)
@@ -907,10 +690,6 @@ void gic_cpu_restore(struct gic_chip_data *gic)
 			       dist_base + GIC_DIST_ACTIVE_CLEAR + i * 4);
 		writel_relaxed(ptr[i], dist_base + GIC_DIST_ACTIVE_SET + i * 4);
 	}
-
-	ptr = raw_cpu_ptr(gic->saved_ppi_security);
-	for (i = 0; i < DIV_ROUND_UP(32, 32); i++)
-		writel_relaxed(ptr[i], dist_base + GIC_DIST_IGROUP + i * 4);
 
 	ptr = raw_cpu_ptr(gic->saved_ppi_conf);
 	for (i = 0; i < DIV_ROUND_UP(32, 16); i++)
@@ -971,10 +750,6 @@ static int gic_pm_init(struct gic_chip_data *gic)
 	if (WARN_ON(!gic->saved_ppi_active))
 		goto free_ppi_enable;
 
-	gic->saved_ppi_security = __alloc_percpu(DIV_ROUND_UP(32, 32) * 4,
-		sizeof(u32));
-	BUG_ON(!gic->saved_ppi_security);
-
 	gic->saved_ppi_conf = __alloc_percpu(DIV_ROUND_UP(32, 16) * 4,
 		sizeof(u32));
 	if (WARN_ON(!gic->saved_ppi_conf))
@@ -1025,11 +800,7 @@ static void gic_raise_softirq(const struct cpumask *mask, unsigned int irq)
 	dmb(ishst);
 
 	/* this always happens on GIC0 */
-#ifdef CONFIG_AVM_FASTIRQ_TZ
 	writel_relaxed(map << 16 | irq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT);
-#else
-	writel_relaxed(map << 16 | (1 << 15) | irq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT);
-#endif
 
 	gic_unlock_irqrestore(flags);
 }
@@ -1188,7 +959,6 @@ static int gic_irq_domain_map(struct irq_domain *d, unsigned int irq,
 		irq_domain_set_info(d, irq, hw, &gic->chip, d->host_data,
 				    handle_fasteoi_irq, NULL, NULL);
 		irq_set_probe(irq);
-		irqd_set_single_target(irq_desc_get_irq_data(irq_to_desc(irq)));
 	}
 	return 0;
 }
@@ -1217,9 +987,6 @@ static int gic_irq_domain_translate(struct irq_domain *d,
 			*hwirq += 16;
 
 		*type = fwspec->param[2] & IRQ_TYPE_SENSE_MASK;
-
-		/* Make it clear that broken DTs are... broken */
-		WARN_ON(*type == IRQ_TYPE_NONE);
 		return 0;
 	}
 
@@ -1229,8 +996,6 @@ static int gic_irq_domain_translate(struct irq_domain *d,
 
 		*hwirq = fwspec->param[0];
 		*type = fwspec->param[1];
-
-		WARN_ON(*type == IRQ_TYPE_NONE);
 		return 0;
 	}
 
@@ -1255,11 +1020,8 @@ static int gic_irq_domain_alloc(struct irq_domain *domain, unsigned int virq,
 	if (ret)
 		return ret;
 
-	for (i = 0; i < nr_irqs; i++) {
-		ret = gic_irq_domain_map(domain, virq + i, hwirq + i);
-		if (ret)
-			return ret;
-	}
+	for (i = 0; i < nr_irqs; i++)
+		gic_irq_domain_map(domain, virq + i, hwirq + i);
 
 	return 0;
 }
@@ -1422,14 +1184,14 @@ static int __init __gic_init_bases(struct gic_chip_data *gic,
 		set_smp_cross_call(gic_raise_softirq);
 #endif
 		cpuhp_setup_state_nocalls(CPUHP_AP_IRQ_GIC_STARTING,
-					  "irqchip/arm/gic:starting",
+					  "AP_IRQ_GIC_STARTING",
 					  gic_starting_cpu, NULL);
 		set_handle_irq(gic_handle_irq);
-		if (static_branch_likely(&supports_deactivate_key))
+		if (static_key_true(&supports_deactivate))
 			pr_info("GIC: Using split EOI/Deactivate mode\n");
 	}
 
-	if (static_branch_likely(&supports_deactivate_key) && gic == &gic_data[0]) {
+	if (static_key_true(&supports_deactivate) && gic == &gic_data[0]) {
 		name = kasprintf(GFP_KERNEL, "GICv2");
 		gic_init_chip(gic, NULL, name, true);
 	} else {
@@ -1456,7 +1218,7 @@ void __init gic_init(unsigned int gic_nr, int irq_start,
 	 * Non-DT/ACPI systems won't run a hypervisor, so let's not
 	 * bother with these...
 	 */
-	static_branch_disable(&supports_deactivate_key);
+	static_key_slow_dec(&supports_deactivate);
 
 	gic = &gic_data[gic_nr];
 	gic->raw_dist_base = dist_base;
@@ -1478,13 +1240,6 @@ static void gic_teardown(struct gic_chip_data *gic)
 
 #ifdef CONFIG_OF
 static int gic_cnt __initdata;
-static bool gicv2_force_probe;
-
-static int __init gicv2_force_probe_cfg(char *buf)
-{
-	return strtobool(buf, &gicv2_force_probe);
-}
-early_param("irqchip.gicv2_force_probe", gicv2_force_probe_cfg);
 
 static bool gic_check_eoimode(struct device_node *node, void __iomem **base)
 {
@@ -1494,60 +1249,20 @@ static bool gic_check_eoimode(struct device_node *node, void __iomem **base)
 
 	if (!is_hyp_mode_available())
 		return false;
-	if (resource_size(&cpuif_res) < SZ_8K) {
-		void __iomem *alt;
-		/*
-		 * Check for a stupid firmware that only exposes the
-		 * first page of a GICv2.
-		 */
-		if (!gic_check_gicv2(*base))
-			return false;
-
-		if (!gicv2_force_probe) {
-			pr_warn("GIC: GICv2 detected, but range too small and irqchip.gicv2_force_probe not set\n");
-			return false;
-		}
-
-		alt = ioremap(cpuif_res.start, SZ_8K);
-		if (!alt)
-			return false;
-		if (!gic_check_gicv2(alt + SZ_4K)) {
-			/*
-			 * The first page was that of a GICv2, and
-			 * the second was *something*. Let's trust it
-			 * to be a GICv2, and update the mapping.
-			 */
-			pr_warn("GIC: GICv2 at %pa, but range is too small (broken DT?), assuming 8kB\n",
-				&cpuif_res.start);
-			iounmap(*base);
-			*base = alt;
-			return true;
-		}
-
-		/*
-		 * We detected *two* initial GICv2 pages in a
-		 * row. Could be a GICv2 aliased over two 64kB
-		 * pages. Update the resource, map the iospace, and
-		 * pray.
-		 */
-		iounmap(alt);
-		alt = ioremap(cpuif_res.start, SZ_128K);
-		if (!alt)
-			return false;
-		pr_warn("GIC: Aliased GICv2 at %pa, trying to find the canonical range over 128kB\n",
-			&cpuif_res.start);
-		cpuif_res.end = cpuif_res.start + SZ_128K -1;
-		iounmap(*base);
-		*base = alt;
-	}
+	if (resource_size(&cpuif_res) < SZ_8K)
+		return false;
 	if (resource_size(&cpuif_res) == SZ_128K) {
+		u32 val_low, val_high;
+
 		/*
-		 * Verify that we have the first 4kB of a GICv2
+		 * Verify that we have the first 4kB of a GIC400
 		 * aliased over the first 64kB by checking the
 		 * GICC_IIDR register on both ends.
 		 */
-		if (!gic_check_gicv2(*base) ||
-		    !gic_check_gicv2(*base + 0xf000))
+		val_low = readl_relaxed(*base + GIC_CPU_IDENT);
+		val_high = readl_relaxed(*base + GIC_CPU_IDENT + 0xf000);
+		if ((val_low & 0xffff0fff) != 0x0202043B ||
+		    val_low != val_high)
 			return false;
 
 		/*
@@ -1636,8 +1351,7 @@ static void __init gic_of_setup_kvm_info(struct device_node *node)
 	if (ret)
 		return;
 
-	if (static_branch_likely(&supports_deactivate_key))
-		gic_set_kvm_info(&gic_v2_kvm_info);
+	gic_set_kvm_info(&gic_v2_kvm_info);
 }
 
 int __init
@@ -1663,7 +1377,7 @@ gic_of_init(struct device_node *node, struct device_node *parent)
 	 * or the CPU interface is too small.
 	 */
 	if (gic_cnt == 0 && !gic_check_eoimode(node, &gic->raw_cpu_base))
-		static_branch_disable(&supports_deactivate_key);
+		static_key_slow_dec(&supports_deactivate);
 
 	ret = __gic_init_bases(gic, -1, &node->fwnode);
 	if (ret) {
@@ -1844,7 +1558,7 @@ static int __init gic_v2_acpi_init(struct acpi_subtable_header *header,
 	 * interface will always be the right size.
 	 */
 	if (!is_hyp_mode_available())
-		static_branch_disable(&supports_deactivate_key);
+		static_key_slow_dec(&supports_deactivate);
 
 	/*
 	 * Initialize GIC instance zero (no multi-GIC support).
@@ -1869,8 +1583,7 @@ static int __init gic_v2_acpi_init(struct acpi_subtable_header *header,
 	if (IS_ENABLED(CONFIG_ARM_GIC_V2M))
 		gicv2m_init(NULL, gic_data[0].domain);
 
-	if (static_branch_likely(&supports_deactivate_key))
-		gic_acpi_setup_kvm_info();
+	gic_acpi_setup_kvm_info();
 
 	return 0;
 }

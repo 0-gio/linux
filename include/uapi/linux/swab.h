@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _UAPI_LINUX_SWAB_H
 #define _UAPI_LINUX_SWAB_H
 
@@ -135,9 +134,9 @@ static inline __attribute_const__ __u32 __fswahb32(__u32 val)
 
 static __always_inline unsigned long __swab(const unsigned long y)
 {
-#if __BITS_PER_LONG == 64
+#if BITS_PER_LONG == 64
 	return __swab64(y);
-#else /* __BITS_PER_LONG == 32 */
+#else /* BITS_PER_LONG == 32 */
 	return __swab32(y);
 #endif
 }

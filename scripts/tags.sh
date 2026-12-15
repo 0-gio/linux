@@ -29,16 +29,25 @@ fi
 ignore="$ignore ( -path ${tree}tools ) -prune -o"
 
 # get all AVM subprojects, with an optional path suffix
-avm_subprojects_path()
+path_for_each_avm_subproject()
 {
-	local suffix="$1"
+	local relpath="$1"
 	local path
 
 	for subproject in ${AVM_SUBPROJECTS_PATHS}; do
-		path="${tree}${subproject}/${suffix}"
+		path="${tree}${subproject}/${relpath}"
 		if [ -e "${path}" ]; then
 			echo "${path}"
 		fi
+	done
+}
+
+# Find all available archs
+find_all_archs()
+{
+	ALLSOURCE_ARCHS=""
+	for arch in `ls ${tree}arch`; do
+		ALLSOURCE_ARCHS="${ALLSOURCE_ARCHS} "${arch##\/}
 	done
 }
 
@@ -46,7 +55,7 @@ avm_subprojects_path()
 if [ "${ALLSOURCE_ARCHS}" = "" ]; then
 	ALLSOURCE_ARCHS=${SRCARCH}
 elif [ "${ALLSOURCE_ARCHS}" = "all" ]; then
-	ALLSOURCE_ARCHS=$(find ${tree}arch/ -mindepth 1 -maxdepth 1 -type d -printf '%f ')
+	find_all_archs
 fi
 
 # find sources in arch/$ARCH
@@ -73,7 +82,7 @@ find_arch_include_sources()
 # find sources in include/
 find_include_sources()
 {
-	find ${tree}include $(avm_subprojects_path include) $ignore \
+	find ${tree}include $(path_for_each_avm_subproject include) $ignore \
 		-name config -prune -o -name "$1" -not -type l -print;
 }
 
@@ -82,7 +91,7 @@ find_include_sources()
 find_other_sources()
 {
 	find ${tree}* $ignore \
-	     \( -path ${tree}include -o -path ${tree}arch -o -name '.tmp_*' \) -prune -o \
+	     \( -name include -o -name arch -o -name '.tmp_*' \) -prune -o \
 	       -name "$1" -not -type l -print;
 }
 
@@ -134,8 +143,6 @@ all_target_sources()
 
 all_kconfigs()
 {
-	find ${tree}arch/ -maxdepth 1 $ignore \
-	       -name "Kconfig*" -not -type l -print;
 	for arch in $ALLSOURCE_ARCHS; do
 		find_sources $arch 'Kconfig*'
 	done
@@ -166,7 +173,6 @@ regex_asm=(
 )
 regex_c=(
 	'/^SYSCALL_DEFINE[0-9](\([[:alnum:]_]*\).*/sys_\1/'
-	'/^BPF_CALL_[0-9](\([[:alnum:]_]*\).*/\1/'
 	'/^COMPAT_SYSCALL_DEFINE[0-9](\([[:alnum:]_]*\).*/compat_sys_\1/'
 	'/^TRACE_EVENT(\([[:alnum:]_]*\).*/trace_\1/'
 	'/^TRACE_EVENT(\([[:alnum:]_]*\).*/trace_\1_rcuidle/'
@@ -194,9 +200,9 @@ regex_c=(
 	'/\<CLEARPAGEFLAG_NOOP(\([[:alnum:]_]*\).*/ClearPage\1/'
 	'/\<__CLEARPAGEFLAG_NOOP(\([[:alnum:]_]*\).*/__ClearPage\1/'
 	'/\<TESTCLEARFLAG_FALSE(\([[:alnum:]_]*\).*/TestClearPage\1/'
-	'/^PAGE_TYPE_OPS(\([[:alnum:]_]*\).*/Page\1/'
-	'/^PAGE_TYPE_OPS(\([[:alnum:]_]*\).*/__SetPage\1/'
-	'/^PAGE_TYPE_OPS(\([[:alnum:]_]*\).*/__ClearPage\1/'
+	'/^PAGE_MAPCOUNT_OPS(\([[:alnum:]_]*\).*/Page\1/'
+	'/^PAGE_MAPCOUNT_OPS(\([[:alnum:]_]*\).*/__SetPage\1/'
+	'/^PAGE_MAPCOUNT_OPS(\([[:alnum:]_]*\).*/__ClearPage\1/'
 	'/^TASK_PFA_TEST([^,]*, *\([[:alnum:]_]*\))/task_\1/'
 	'/^TASK_PFA_SET([^,]*, *\([[:alnum:]_]*\))/task_set_\1/'
 	'/^TASK_PFA_CLEAR([^,]*, *\([[:alnum:]_]*\))/task_clear_\1/'
@@ -260,7 +266,7 @@ exuberant()
 {
 	setup_regex exuberant asm c
 	all_target_sources | xargs $1 -a                        \
-	-I __initdata,__exitdata,__initconst,__ro_after_init	\
+	-I __initdata,__exitdata,__initconst,			\
 	-I __initdata_memblock					\
 	-I __refdata,__attribute,__maybe_unused,__always_unused \
 	-I __acquires,__releases,__deprecated			\
@@ -313,26 +319,11 @@ if [ "${ARCH}" = "um" ]; then
 elif [ "${SRCARCH}" = "arm" -a "${SUBARCH}" != "" ]; then
 	subarchdir=$(find ${tree}arch/$SRCARCH/ -name "mach-*" -type d -o \
 							-name "plat-*" -type d);
-	mach_suffix=$SUBARCH
-	plat_suffix=$SUBARCH
-
-	# Special cases when $plat_suffix != $mach_suffix
-	case $mach_suffix in
-		"omap1" | "omap2")
-			plat_suffix="omap"
-			;;
-	esac
-
-	if [ ! -d ${tree}arch/$SRCARCH/mach-$mach_suffix ]; then
-		echo "Warning: arch/arm/mach-$mach_suffix/ not found." >&2
-		echo "         Fix your \$SUBARCH appropriately" >&2
-	fi
-
 	for i in $subarchdir; do
 		case "$i" in
-			*"mach-"${mach_suffix})
+			*"mach-"${SUBARCH})
 				;;
-			*"plat-"${plat_suffix})
+			*"plat-"${SUBARCH})
 				;;
 			*)
 				subarchprune="$subarchprune \
@@ -368,4 +359,18 @@ esac
 # Remove structure forward declarations.
 if [ -n "$remove_structs" ]; then
     LANG=C sed -i -e '/^\([a-zA-Z_][a-zA-Z0-9_]*\)\t.*\t\/\^struct \1;.*\$\/;"\tx$/d' $1
+fi
+
+if [ "$1" != "cscope" ] ; then
+	LANG=C sed -i -e '
+		# "original" location is now drivers/net/ethernet/avm/avm_cpmac/
+		s,\(drivers\/net\/\)\(avm_cpmac\/\),\1ethernet\/avm\/\2,;
+
+		# filter out some strange files that should not appear in tags
+		/\sdrivers\/char\/avm_new\/test_event.h\s/d;
+		/\sdrivers\/char\/flash_update\/urlader_eva\/include\//d;
+		/\sdrivers\/char\/flash_update\/urlader_eva\/src\//d;
+		/\sdrivers\/char\/flash_update\/urlader_eva\/tools\//d;
+		/\sdrivers\/char\/flash_update\/urlader_eva\/zlib-1.2.2\//d;
+	' $1
 fi
