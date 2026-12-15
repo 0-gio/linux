@@ -290,8 +290,6 @@ done:
 }
 EXPORT_SYMBOL_GPL(name_to_dev_t);
 
-/* this isn't static anymore, as we need to have this function available for
- * mtdram1= param parsing in our mtd code -PHU*/
 int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
@@ -441,6 +439,29 @@ out:
 	put_page(page);
 }
 
+#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
+static int __init mount_ubi_rootfs(void)
+{
+	int flags = MS_SILENT;
+	int err, tried = 0;
+
+	while (tried < 2) {
+		err = do_mount_root("ubi0:rootfs", "ubifs", flags,
+				    root_mount_data);
+		switch (err) {
+		case -EACCES:
+			flags |= MS_RDONLY;
+			tried++;
+			break;
+		default:
+			return err;
+		}
+	}
+
+	return -EINVAL;
+}
+#endif
+
 #ifdef CONFIG_ROOT_NFS
 
 #define NFSROOT_TIMEOUT_MIN	5
@@ -534,6 +555,10 @@ void __init mount_root(void)
 			change_floppy("root floppy");
 	}
 #endif
+#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
+	if (!mount_ubi_rootfs())
+		return;
+#endif
 #ifdef CONFIG_BLOCK
 	{
 		int err = create_dev("/dev/root", ROOT_DEV);
@@ -585,31 +610,12 @@ void __init prepare_namespace(void)
 		goto out;
 
 	/* wait for any asynchronous scanning to complete */
-	if ((ROOT_DEV == 0) && root_wait && saved_root_name[0]) {
+	if ((ROOT_DEV == 0) && root_wait) {
 		printk(KERN_INFO "Waiting for root device %s...\n",
 			saved_root_name);
 		while (driver_probe_done() != 0 ||
 			(ROOT_DEV = name_to_dev_t(saved_root_name)) == 0)
 			msleep(100);
-
-		async_synchronize_full();
-	} else if (config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
-			(ROOT_DEV == 0) && root_wait) {
-		pr_info(KERN_INFO "Waiting for root device ...\n");
-		/*
-		 * Though MMC devices get detected before kernel
-		 * reaches here, GPT partition table parsing happens
-		 * later. Since we assume the GPT partition "rootfs",
-		 * as the device to mount the Root FS from, the
-		 * "root=xxx" command line option might not be
-		 * present resulting in 'saved_root_name' being NULL.
-		 * Hence, don't try to do 'name_to_dev_t' on it.
-		 * Eventually, ROOT_DEV will get updated by the GPT
-		 * parsing code and we will break out of this loop.
-		 */
-		while (driver_probe_done() != 0 || ROOT_DEV == 0)
-			msleep(100);
-
 		async_synchronize_full();
 	}
 
@@ -654,7 +660,6 @@ int __init init_rootfs(void)
 	if (err)
 		return err;
 
-#if 0
 	if (IS_ENABLED(CONFIG_TMPFS) && !saved_root_name[0] &&
 		(!root_fs_names || strstr(root_fs_names, "tmpfs"))) {
 		err = shmem_init();
@@ -662,9 +667,6 @@ int __init init_rootfs(void)
 	} else {
 		err = init_ramfs_fs();
 	}
-#else
-	err = init_ramfs_fs();
-#endif
 
 	if (err)
 		unregister_filesystem(&rootfs_fs_type);

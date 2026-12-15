@@ -14,7 +14,6 @@
  *
  */
 
-#include <linux/module.h>
 #include <linux/err.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -55,6 +54,7 @@ static struct ion_platform_heap dummy_heaps[] = {
 			.name	= "chunk",
 			.size	= SZ_4M,
 			.align	= SZ_16K,
+			.priv	= (void *)(SZ_16K),
 		},
 };
 
@@ -63,11 +63,13 @@ static struct ion_platform_data dummy_ion_pdata = {
 	.heaps = dummy_heaps,
 };
 
-static int __init ion_dummy_init(struct platform_device *pdev)
+static int __init ion_dummy_init(void)
 {
 	int i, err;
 
 	idev = ion_device_create(NULL);
+	if (IS_ERR(idev))
+		return PTR_ERR(idev);
 	heaps = kcalloc(dummy_ion_pdata.nr, sizeof(struct ion_heap *),
 			GFP_KERNEL);
 	if (!heaps)
@@ -96,10 +98,8 @@ static int __init ion_dummy_init(struct platform_device *pdev)
 	for (i = 0; i < dummy_ion_pdata.nr; i++) {
 		struct ion_platform_heap *heap_data = &dummy_ion_pdata.heaps[i];
 
-		heap_data->priv = &pdev->dev;
-
 		if (heap_data->type == ION_HEAP_TYPE_CARVEOUT &&
-							!heap_data->base)
+		    !heap_data->base)
 			continue;
 
 		if (heap_data->type == ION_HEAP_TYPE_CHUNK && !heap_data->base)
@@ -108,13 +108,7 @@ static int __init ion_dummy_init(struct platform_device *pdev)
 		heaps[i] = ion_heap_create(heap_data);
 		if (IS_ERR_OR_NULL(heaps[i])) {
 			err = PTR_ERR(heaps[i]);
-			if (err == -EINVAL) {
-				pr_info("%s: Heap type is disabled: %d\n",
-					__func__, heap_data->type);
-				continue;
-			} else {
-				goto err;
-			}
+			goto err;
 		}
 		ion_device_add_heap(idev, heaps[i]);
 	}
@@ -126,18 +120,19 @@ err:
 
 	if (carveout_ptr) {
 		free_pages_exact(carveout_ptr,
-				dummy_heaps[ION_HEAP_TYPE_CARVEOUT].size);
+				 dummy_heaps[ION_HEAP_TYPE_CARVEOUT].size);
 		carveout_ptr = NULL;
 	}
 	if (chunk_ptr) {
 		free_pages_exact(chunk_ptr,
-				dummy_heaps[ION_HEAP_TYPE_CHUNK].size);
+				 dummy_heaps[ION_HEAP_TYPE_CHUNK].size);
 		chunk_ptr = NULL;
 	}
 	return err;
 }
+device_initcall(ion_dummy_init);
 
-static int __exit ion_dummy_exit(void)
+static void __exit ion_dummy_exit(void)
 {
 	int i;
 
@@ -149,30 +144,13 @@ static int __exit ion_dummy_exit(void)
 
 	if (carveout_ptr) {
 		free_pages_exact(carveout_ptr,
-				dummy_heaps[ION_HEAP_TYPE_CARVEOUT].size);
+				 dummy_heaps[ION_HEAP_TYPE_CARVEOUT].size);
 		carveout_ptr = NULL;
 	}
 	if (chunk_ptr) {
 		free_pages_exact(chunk_ptr,
-				dummy_heaps[ION_HEAP_TYPE_CHUNK].size);
+				 dummy_heaps[ION_HEAP_TYPE_CHUNK].size);
 		chunk_ptr = NULL;
 	}
-
-	return 0;
 }
-
-static const struct of_device_id qcom_ion_dt_match[] = {
-	{ .compatible = "ipq60xx-ion-dummy",},
-	{}
-};
-MODULE_DEVICE_TABLE(of, qcom_ion_dt_match);
-
-static struct platform_driver qcom_ion_dummy_driver = {
-	.probe = ion_dummy_init,
-	.remove = ion_dummy_exit,
-	.driver = {
-		.name   = KBUILD_MODNAME,
-		.of_match_table = qcom_ion_dt_match,
-	},
-};
-module_platform_driver(qcom_ion_dummy_driver);
+__exitcall(ion_dummy_exit);

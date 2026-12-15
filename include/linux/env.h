@@ -14,16 +14,15 @@
 extern unsigned int davinci_revision[5];
 
 enum _env_location {
-    ENV_LOCATION_FLASH = 0,
-    ENV_LOCATION_PHY_RAM = 1,
-    ENV_LOCATION_VIRT_RAM = 2,
-    ENV_LOCATION_AVM_CONF = 3
+	ENV_LOCATION_FLASH = 0,
+	ENV_LOCATION_PHY_RAM = 1,
+	ENV_LOCATION_VIRT_RAM = 2
 };
 
 #if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
 
-extern void env_init(int *penv, enum _env_location );
-extern char *prom_getenv(char *envname);
+extern void env_init(int *penv, enum _env_location);
+extern char *prom_getenv(const char *envname);
 extern char *getcmdline(void);
 
 #else
@@ -32,6 +31,8 @@ extern char *getcmdline(void);
 
 #include <avm/enh/prom_config.h>
 
+/*--- extern int prom_wlan_get_base_memory(unsigned int *base, unsigned int *len); ---*/
+
 #if IS_ENABLED(CONFIG_AVM_ENHANCED)
 #if IS_ENABLED(CONFIG_MIPS)
 #include <asm/prealloc_memory.h>
@@ -39,4 +40,3 @@ extern char *getcmdline(void);
 #endif
 
 #endif
-

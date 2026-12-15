@@ -14,19 +14,11 @@ config AVM_SIMPLE_PROFILING_YIELD_PCNT
 
 config BUG_EXTRA_INFO
 	bool "Smart BUG-handler with extra bugtable-section"
-	depends on AVM_ENHANCED 
+	depends on AVM_ENHANCED
 
 config AVM_WP
-	bool "AVM Watchpoint Handler for MIPS 34Kc"
-	depends on CPU_MIPS_34K || AVM_ENHANCED 
-
-config AVM_WP_PROC
-	bool "AVM Watchpoint Handler Proc-Interface"
-	depends on AVM_WP
-
-config DUMP_CP0
-	bool "Debug Dump of CP0 Registers"
-	depends on AVM_WP_PROC
+	bool "AVM Watchpoint Handler for MIPS 34Kc/InterAptiv"
+	depends on MIPS
 
 endmenu
 endif # AVM_KERNEL && MIPS

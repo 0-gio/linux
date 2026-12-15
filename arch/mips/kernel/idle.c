@@ -52,7 +52,6 @@ void r4k_wait(void)
 	local_irq_enable();
 	avm_cpu_wait_start();
 	__r4k_wait();
-	avm_cpu_wait_info();
 }
 
 /*
@@ -65,12 +64,14 @@ void r4k_wait(void)
 void r4k_wait_irqoff(void)
 {
 	avm_cpu_wait_start();
+
 	if (!need_resched())
 		__asm__(
 		"	.set	push		\n"
-		"	.set	"MIPS_ISA_ARCH_LEVEL"	\n"
+		"	.set	arch=mips32r2	\n"
 		"	wait			\n"
 		"	.set	pop		\n");
+
 	avm_cpu_wait_end();
 	local_irq_enable();
 	avm_cpu_wait_info();
@@ -85,7 +86,7 @@ static void rm7k_wait_irqoff(void)
 	if (!need_resched())
 		__asm__(
 		"	.set	push					\n"
-		"	.set	"MIPS_ISA_ARCH_LEVEL"				\n"
+		"	.set	arch=mips32r2				\n"
 		"	.set	noat					\n"
 		"	mfc0	$1, $12					\n"
 		"	sync						\n"
@@ -106,7 +107,7 @@ static void au1k_wait(void)
 	unsigned long c0status = read_c0_status() | 1;	/* irqs on */
 
 	__asm__(
-	"	.set	"MIPS_ISA_ARCH_LEVEL"			\n"
+	"	.set	arch=mips32r2			\n"
 	"	cache	0x14, 0(%0)		\n"
 	"	cache	0x14, 32(%0)		\n"
 	"	sync				\n"
@@ -187,6 +188,11 @@ void __init check_wait(void)
 	case CPU_XLP:
 		cpu_wait = r4k_wait;
 		break;
+	case CPU_LOONGSON3:
+		if ((c->processor_id & PRID_REV_MASK) >= PRID_REV_LOONGSON3A_R2)
+			cpu_wait = r4k_wait;
+		break;
+
 	case CPU_BMIPS5000:
 		cpu_wait = r4k_wait_irqoff;
 		break;

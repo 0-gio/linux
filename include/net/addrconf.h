@@ -1,8 +1,9 @@
 #ifndef _ADDRCONF_H
 #define _ADDRCONF_H
 
-#define MAX_RTR_SOLICITATIONS		3
+#define MAX_RTR_SOLICITATIONS		-1		/* unlimited */
 #define RTR_SOLICITATION_INTERVAL	(4*HZ)
+#define RTR_SOLICITATION_MAX_INTERVAL	(3600*HZ)	/* 1 hour */
 
 #define MIN_VALID_LIFETIME		(2*3600)	/* 2 hours */
 
@@ -89,9 +90,22 @@ int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
 		      u32 banned_flags);
 int ipv6_get_lladdr(struct net_device *dev, struct in6_addr *addr,
 		    u32 banned_flags);
-int ipv6_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2);
+int ipv4_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2,
+			 bool match_wildcard);
+int ipv6_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2,
+			 bool match_wildcard);
 void addrconf_join_solict(struct net_device *dev, const struct in6_addr *addr);
 void addrconf_leave_solict(struct inet6_dev *idev, const struct in6_addr *addr);
+
+void addrconf_add_linklocal(struct inet6_dev *idev,
+			    const struct in6_addr *addr, u32 flags);
+
+int addrconf_prefix_rcv_add_addr(struct net *net, struct net_device *dev,
+				 const struct prefix_info *pinfo,
+				 struct inet6_dev *in6_dev,
+				 const struct in6_addr *addr, int addr_type,
+				 u32 addr_flags, bool sllao, bool tokenized,
+				 __u32 valid_lft, u32 prefered_lft);
 
 static inline int addrconf_ifid_eui48(u8 *eui, struct net_device *dev)
 {
@@ -160,6 +174,8 @@ u32 ipv6_addr_label(struct net *net, const struct in6_addr *addr,
  */
 int ipv6_sock_mc_join(struct sock *sk, int ifindex,
 		      const struct in6_addr *addr);
+int ipv6_sock_mc_join_ssm(struct sock *sk, int ifindex,
+			  const struct in6_addr *addr, unsigned int mode);
 int ipv6_sock_mc_drop(struct sock *sk, int ifindex,
 		      const struct in6_addr *addr);
 void __ipv6_sock_mc_close(struct sock *sk);
@@ -353,17 +369,9 @@ static inline bool ipv6_addr_is_ll_all_nodes(const struct in6_addr *addr)
 	__be64 *p = (__be64 *)addr;
 	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) | (p[1] ^ cpu_to_be64(1))) == 0UL;
 #else
-	__be32 a0, a1, a2, a3;
-
-	a0 = addr->s6_addr32[0] ^ htonl(0xff020000);
-	__asm__ __volatile__("":::"memory");
-	a1 = addr->s6_addr32[1];
-	__asm__ __volatile__("":::"memory");
-	a2 = addr->s6_addr32[2];
-	__asm__ __volatile__("":::"memory");
-	a3 = addr->s6_addr32[3] ^ htonl(0x00000001);
-
-	return (a0 | a1 | a2 | a3) == 0;
+	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+		addr->s6_addr32[1] | addr->s6_addr32[2] |
+		(addr->s6_addr32[3] ^ htonl(0x00000001))) == 0;
 #endif
 }
 
@@ -373,17 +381,9 @@ static inline bool ipv6_addr_is_ll_all_routers(const struct in6_addr *addr)
 	__be64 *p = (__be64 *)addr;
 	return ((p[0] ^ cpu_to_be64(0xff02000000000000UL)) | (p[1] ^ cpu_to_be64(2))) == 0UL;
 #else
-	__be32 a0, a1, a2, a3;
-
-	a0 = addr->s6_addr32[0] ^ htonl(0xff020000);
-	__asm__ __volatile__("":::"memory");
-	a1 = addr->s6_addr32[1];
-	__asm__ __volatile__("":::"memory");
-	a2 = addr->s6_addr32[2];
-	__asm__ __volatile__("":::"memory");
-	a3 = addr->s6_addr32[3] ^ htonl(0x00000002);
-
-	return (a0 | a1 | a2 | a3) == 0;
+	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+		addr->s6_addr32[1] | addr->s6_addr32[2] |
+		(addr->s6_addr32[3] ^ htonl(0x00000002))) == 0;
 #endif
 }
 
@@ -400,21 +400,12 @@ static inline bool ipv6_addr_is_solict_mult(const struct in6_addr *addr)
 		((p[1] ^ cpu_to_be64(0x00000001ff000000UL)) &
 		 cpu_to_be64(0xffffffffff000000UL))) == 0UL;
 #else
-	__be32 a0, a1, a2, a12;
-
-	a0  = addr->s6_addr32[0] ^ htonl(0xff020000);
-	__asm__ __volatile__("":::"memory");
-	a1  = addr->s6_addr32[1];
-	__asm__ __volatile__("":::"memory");
-	a2  = addr->s6_addr32[2] ^ htonl(0x00000001);
-	__asm__ __volatile__("":::"memory");
-	a12 = addr->s6_addr[12] ^ 0xff;
-	return (a0 | a1 | a2 | a12) == 0;
+	return ((addr->s6_addr32[0] ^ htonl(0xff020000)) |
+		addr->s6_addr32[1] |
+		(addr->s6_addr32[2] ^ htonl(0x00000001)) |
+		(addr->s6_addr[12] ^ 0xff)) == 0;
 #endif
 }
-
-struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr,
-				 int strict);
 
 #ifdef CONFIG_PROC_FS
 int if6_proc_init(void);

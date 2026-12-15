@@ -31,7 +31,7 @@
 #include <linux/dma-mapping.h>
 
 #include <linux/fs_uart_pd.h>
-#include <asm/ucc_slow.h>
+#include <soc/fsl/qe/ucc_slow.h>
 
 #include <linux/firmware.h>
 #include <asm/reg.h>
@@ -1142,6 +1142,8 @@ static unsigned int soc_info(unsigned int *rev_h, unsigned int *rev_l)
 	if (!soc_string)
 		/* No compatible property, so try the name. */
 		soc_string = np->name;
+
+	of_node_put(np);
 
 	/* Extract the SOC number from the "PowerPC," string */
 	if ((sscanf(soc_string, "PowerPC,%u", &soc) != 1) || !soc)
