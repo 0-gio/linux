@@ -83,6 +83,9 @@
 #define WRITE_NAND(d) NAND_WRITE(NAND_WRITE_DATA,d);
 #define READ_NAND *((volatile u8*)(NAND_BASE_ADDRESS | (NAND_READ_DATA)))
 
+#define RESET_CHIP      WRITE_NAND_COMMAND(NAND_WRITE_CMD_RESET); \
+                        NAND_WAIT_READY(this);
+
 /* the following are NOP's in our implementation */
 #define NAND_CTL_CLRALE(nandptr)
 #define NAND_CTL_SETALE(nandptr)
@@ -280,13 +283,27 @@ static void ifx_nand_cmd_ctrl(struct mtd_info *mtd, int data, unsigned int ctrl)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+static struct nand_ecclayout nand_oob_64_NANDwithHWEcc_FAILURE = {
+    .eccbytes = 32,
+    .eccpos = {
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+        0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+        0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f},
+    .oobfree = {
+        {.offset = 0x04, .length = 4},
+        {.offset = 0x14, .length = 4},
+        {.offset = 0x24, .length = 4},
+        {.offset = 0x34, .length = 4}
+    }
+};
 static struct nand_ecclayout nand_oob_64_NANDwithHWEcc = {
-	.oobfree = {
-		    {.offset = 0x04, .length = 4},
-		    {.offset = 0x14, .length = 4},
-		    {.offset = 0x24, .length = 4},
-		    {.offset = 0x34, .length = 4}
-        }
+    .oobfree = {
+        {.offset = 0x04, .length = 4},
+        {.offset = 0x14, .length = 4},
+        {.offset = 0x24, .length = 4},
+        {.offset = 0x34, .length = 4}
+    }
 };
 
 struct _nand_probe_register_status_save {
@@ -376,11 +393,25 @@ static void ifx_nand_chip_init(void)
 }
 
 void ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
+#define PRINT_TO_SCREEN(...)    printk(KERN_ERR "[NAND] "); printk(__VA_ARGS__); printk("\n")
+#define MAX_HWECC_TRIES         10
+
+    // NAND-chip mehrmals resetten.
+    //  -speziell der MT29F hat Probleme, nach einem Kaltstart den Dienst aufzunehmen
+    {
+        char i;
+        
+        for(i=0; i<50; i++) {
+            RESET_CHIP;
+        }
+    }
+
     // NAND-Chip erkennen.
-    // Wenn MT29F4
-    //    HW-ECC des Chips nutzen, wenn das nicht geht -> software ECC
+    // Wenn MT29F1
+    //    HW-ECC des Chips nutzen, wenn das nicht geht -> software ECC mit fallback layout um die Daten noch lesen zu können
+    //    (dann natürlich nicht mehr ECC geschützt)
     // sonst
-    //    SW-Ecc vom NAND-Treiber
+    //    SW-ECC vom NAND-Treiber
     {
         unsigned char result = 0;
         unsigned char chip_maf_id;
@@ -394,10 +425,10 @@ void ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
 
         if(   (chip_maf_id == 0x2c)
            && (chip_dev_id == 0xf1)) {
-            printk(KERN_ERR "ECC-MODE=NONE\n");
-
+            int no_tries = 0;
+try_again:
             // use setfeature option to turn on internal ecc
-            WRITE_NAND_COMMAND(0xEF); // getFeature
+            WRITE_NAND_COMMAND(0xEF); // setFeature
             WRITE_NAND_ADDRESS(0x90); // array operation mode
             WRITE_NAND(0x08);
             WRITE_NAND(0x00);
@@ -405,36 +436,45 @@ void ifx_nand_avm_check_for_hweccnand(struct nand_chip *this) {
             WRITE_NAND(0x00);
             NAND_WAIT_READY(this);
 
-            // read result
+            // use getfeature to read result
             WRITE_NAND_COMMAND(0xEE); // getFeature
             WRITE_NAND_ADDRESS(0x90); // array operation mode
             NAND_WAIT_READY(this);
             // read 4 bytes...
             result = READ_NAND;
-            printk(KERN_ERR "[%s/%d] ::NAND feature bytes:: b1:%u|b2:%u|b3:%u|b4:%u\n",
-                   __FUNCTION__, __LINE__,
-                   result,
-                   READ_NAND,
-                   READ_NAND,
-                   READ_NAND);
+
+            PRINT_TO_SCREEN("read feature bytes (after setting hw ecc): P1=0x%02x|P2=0x%02x|P3=0x%02x|P4=0x%02x",
+                    result,
+                    READ_NAND,
+                    READ_NAND,
+                    READ_NAND);
             result &= 0x08;
 
             if(!result) {
-                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
-                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
-                printk(KERN_ERR "NAND MT29F4 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC\n");
-                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
-                printk(KERN_ERR "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
+                no_tries++;
+                if(no_tries < MAX_HWECC_TRIES) {
+                    PRINT_TO_SCREEN("Could not activate HW ECC -> try: %u/%u",
+                            no_tries, MAX_HWECC_TRIES);
+                    RESET_CHIP;
+                    goto try_again;
+                }
             }
-        }
 
-        if(!result) {
-            printk(KERN_ERR "Hardware-ECC NOT activated\n");
-            this->ecc.mode = NAND_ECC_SOFT;
-        } else {
-            printk(KERN_ERR "Hardware-ECC activated\n");
             this->ecc.mode = NAND_ECC_NONE;
-            this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
+            if(!result) {
+                this->ecc.layout = &nand_oob_64_NANDwithHWEcc_FAILURE;
+
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+                PRINT_TO_SCREEN("!! MT29F1 erkannt, konnte aber den Hardware-ECC nicht aktivieren -> nutze SW-ECC  !!");
+                PRINT_TO_SCREEN("!!   -Fallback-Layout wird genutzt, welches ein Lesen der Daten erlaubt           !!");
+                PRINT_TO_SCREEN("!!   -YAFFS wird trotzdem massenhaft Warnungen auswerfen -> ECC stimmt halt nicht !!");
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+                PRINT_TO_SCREEN("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+            } else {
+                PRINT_TO_SCREEN("Hardware-ECC activated");
+                this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
+            }
         }
     }
 }
@@ -550,7 +590,7 @@ static int __init ifx_nand_init(void)
 	
         this->select_chip=ifx_nand_select_chip;
 
-    ifx_nand_avm_check_for_hweccnand(this);
+        ifx_nand_avm_check_for_hweccnand(this);
         
         /* Scan to find existence of the device */
         printk("Probe for NAND flash...\n");

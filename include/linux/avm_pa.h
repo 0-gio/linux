@@ -62,6 +62,7 @@ struct avm_pa_stats {
    /* in avm_pa_pid_receive */
    u32 rx_pkts;
    u32 rx_bypass;
+   u32 rx_ttl;
    u32 rx_search;
    u32 rx_match;
    u32 rx_df;
@@ -244,10 +245,20 @@ int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
  *     0: hw info set
  *    <0: pid not registered
  */
+
+#ifdef CONFIG_IFX_PPA
+#define AVMNET_DEVICE_IFXPPA_ETH_WAN 				 (1 << 10)
+#define AVMNET_DEVICE_IFXPPA_ETH_LAN 				 (1 << 11)
+#define AVMNET_DEVICE_IFXPPA_PTM_WAN 				 (1 << 12)
+#define AVMNET_DEVICE_IFXPPA_ATM_WAN			     (1 << 13)
+#endif
+
+#define AVM_PA_HWINFO_HAS_ATMVCC
 struct avm_pa_pid_hwinfo {
-   int dummy;
-#ifdef CONFIG_IFX_PA
-   int if_id;
+   void *atmvcc; /* points to struct atm_vcc for ATM */
+#ifdef CONFIG_IFX_PPA
+   int mac_nr;
+   int flags;
 #endif
 };
 
@@ -450,6 +461,7 @@ struct avm_pa_pkt_info {
    struct avm_pa_pkt_match     match;
 };
 
+#define AVM_PA_RX_TTL               4  /* ttl/hoplimit is 1 */
 #define AVM_PA_RX_FRAGMENT          3  /* is fragment, cannot be accelerated */
 #define AVM_PA_RX_BYPASS            2  /* packet cannot be accelerated */
 #define AVM_PA_RX_OK                1  /* packet maybe be accelerated */

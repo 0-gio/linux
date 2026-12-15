@@ -1,7 +1,7 @@
 #include "cpphy_types.h"
 
 cpmac_product_struct cpmac_products = {
-    38,
+    39,
     {
         { /* Fritz_Box_DECT_W920V */
             .hwrev = "135 ",
@@ -2025,6 +2025,61 @@ cpmac_product_struct cpmac_products = {
                     .is_an_instance        = 1,
                     .connected_to_instance = 0x0,
                     .mdio_address          = 0x0
+                },
+                .phy[4] = {
+                    .type                  = CPMAC_PHY_TYPE_NONE,
+                    .config                = CPMAC_PHY_MODE_DEFAULT,
+                    .ports                 = 0x1,
+                    .reset_pin             = 0xffff,
+                    .mii_portmask          = 0x0,
+                    .is_an_instance        = 1,
+                    .connected_to_instance = 0x0,
+                    .mdio_address          = 0x0
+                }
+            }
+,
+        { /* Fritz_Box_HW196 */
+            .hwrev = "196 ",
+            .phys  = 4,
+                .phy[0] = {
+                    .type                  = CPMAC_PHY_TYPE_11G,
+                    .config                = CPMAC_PHY_MODE_DEFAULT,
+                    .ports                 = 0x1,
+                    .reset_pin             = 65535,
+                    .mii_portmask          = 0x0,
+                    .is_an_instance        = 1,
+                    .connected_to_instance = 0x0,
+                    .mdio_address          = 0x13
+                },
+                .phy[1] = {
+                    .type                  = CPMAC_PHY_TYPE_11G,
+                    .config                = CPMAC_PHY_MODE_DEFAULT,
+                    .ports                 = 0x1,
+                    .reset_pin             = 65535,
+                    .mii_portmask          = 0x0,
+                    .is_an_instance        = 1,
+                    .connected_to_instance = 0x0,
+                    .mdio_address          = 0x11
+                },
+                .phy[2] = {
+                    .type                  = CPMAC_PHY_TYPE_AR8030,
+                    .config                = CPMAC_PHY_MODE_DEFAULT,
+                    .ports                 = 0x1,
+                    .reset_pin             = 37,
+                    .mii_portmask          = 0x0,
+                    .is_an_instance        = 1,
+                    .connected_to_instance = 0x0,
+                    .mdio_address          = 0x0
+                },
+                .phy[3] = {
+                    .type                  = CPMAC_PHY_TYPE_AR8030,
+                    .config                = CPMAC_PHY_MODE_DEFAULT,
+                    .ports                 = 0x1,
+                    .reset_pin             = 44,
+                    .mii_portmask          = 0x0,
+                    .is_an_instance        = 1,
+                    .connected_to_instance = 0x0,
+                    .mdio_address          = 0x1
                 },
                 .phy[4] = {
                     .type                  = CPMAC_PHY_TYPE_NONE,

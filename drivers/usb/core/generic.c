@@ -127,7 +127,15 @@ int usb_choose_configuration(struct usb_device *udev)
 
 					{
 #if defined(CONFIG_AR9)
-						unsigned totalmA = PowerManagmentActivatePowerMode("usb_current_req");
+						unsigned totalmA;
+						unsigned avm_powerdevice;
+						/* set minimum power (100mA) first, then query power for both ports */
+						avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+						printk (KERN_INFO "Bus#%u config: AVM Powermeter biased to 100 mA\n", udev->bus->busnum);
+						PowerManagmentRessourceInfo(avm_powerdevice, 100);
+
+						/* fix: 100 mA off for this very port */
+						totalmA = PowerManagmentActivatePowerMode("usb_current_req") - 100;
 						if ((nextmA + totalmA) > 600) {
 							if (le16_to_cpu(udev->descriptor.idVendor) != 0x057C) {
 								printk (KERN_INFO "AVM: rejecting new USB device with %u mA; old power was %u mA!\n", nextmA, totalmA);
