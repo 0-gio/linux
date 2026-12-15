@@ -633,7 +633,7 @@ char *get_enum_avm_event_tffs_open_mode_name (enum avm_event_tffs_open_mode valu
 char *get_enum_avm_event_internet_new_ip_param_sel_name (enum avm_event_internet_new_ip_param_sel value);
 char *get_enum_avm_event_powermanagment_remote_action_name (enum avm_event_powermanagment_remote_action value);
 char *get_enum_avm_event_tffs_call_type_name (enum avm_event_tffs_call_type value);
-/* pos 9550 (Mon Aug 22 16:08:10 2016) */
+/* pos 9550 (Mon Aug 22 16:46:10 2016) */
 struct cpmac_port {
 	uint8_t cable;
 	uint8_t link;
@@ -643,13 +643,13 @@ struct cpmac_port {
 	enum _avm_event_ethernet_speed maxspeed;
 } __attribute__((packed));
 
-/* pos 9550 (Mon Aug 22 16:08:10 2016) */
+/* pos 9550 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_telephony_string {
 	unsigned int length;
 	unsigned char string[0];
 } __attribute__((packed));
 
-/* pos 9550 (Mon Aug 22 16:08:10 2016) */
+/* pos 9550 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_internet_new_ip_param_sel'
 -----------------------------------------------------------------------------------*/
@@ -660,7 +660,7 @@ union avm_event_internet_new_ip_param {
 	unsigned char ipv6[16];
 } __attribute__((packed));
 
-/* pos 9562.5 (Mon Aug 22 16:08:10 2016) */
+/* pos 9562.5 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_telephony_param_sel'
 -----------------------------------------------------------------------------------*/
@@ -677,13 +677,13 @@ union avm_event_telephony_call_params {
 	unsigned int id;
 } __attribute__((packed));
 
-/* pos 9562.5 (Mon Aug 22 16:08:10 2016) */
+/* pos 9562.5 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_powermanagment_remote_ressourceinfo {
 	enum _powermanagment_device device;
 	unsigned int power_rate;
 } __attribute__((packed));
 
-/* pos 9575 (Mon Aug 22 16:08:10 2016) */
+/* pos 9575 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_powermanagment_remote_action'
 -----------------------------------------------------------------------------------*/
@@ -694,13 +694,13 @@ union avm_event_powermanagment_remote_union {
 	char powermode[32];
 } __attribute__((packed));
 
-/* pos 9575 (Mon Aug 22 16:08:10 2016) */
+/* pos 9575 (Mon Aug 22 16:46:10 2016) */
 struct _avm_event_telephony_missed_call_params {
 	enum avm_event_telephony_param_sel id;
 	union avm_event_telephony_call_params params;
 } __attribute__((packed));
 
-/* pos 9575 (Mon Aug 22 16:08:10 2016) */
+/* pos 9575 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum _powermanagment_status_type_dsl'
 -----------------------------------------------------------------------------------*/
@@ -709,7 +709,7 @@ union __powermanagment_status_union {
 	unsigned int dsl_status;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_cpu_idle {
 	unsigned char cpu_idle;
 	unsigned char dsl_dsp_idle;
@@ -720,27 +720,27 @@ struct avm_event_cpu_idle {
 	enum _cputype cputype;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_remotepcmlink {
 	enum _avm_remotepcmlinktype type;
 	unsigned int sharedlen;
 	unsigned int sharedpointer;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_telephony_missed_call {
 	unsigned int length;
 	struct _avm_event_telephony_missed_call_params p[0];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_remotewatchdog {
 	enum _avm_remote_wdt_cmd cmd;
 	char name[16];
 	unsigned int param;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_led_info {
 	unsigned int mode;
 	unsigned int param1;
@@ -751,18 +751,18 @@ struct avm_event_led_info {
 	char name[MAX_EVENT_SOURCE_NAME_LEN];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_temperature {
 	int temperature;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_powermanagment_status {
 	enum _powermanagment_status_type substatus;
 	union __powermanagment_status_union param;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_mass_storage_mount {
 	unsigned long long size;
 	unsigned long long free;
@@ -770,7 +770,7 @@ struct avm_event_mass_storage_mount {
 	unsigned char name[0];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_rpc {
 	enum _avm_rpctype type;
 	unsigned int id;
@@ -778,14 +778,14 @@ struct avm_event_rpc {
 	unsigned char message[AVM_EVENT_RPC_MAX_MESSAGE_SIZE];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_firmware_update_available {
 	enum avm_event_firmware_type type;
 	unsigned int version_length;
 	unsigned char version[0];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_pm_info_stat {
 	unsigned char reserved1;
 	unsigned char rate_sumact;
@@ -823,19 +823,19 @@ struct avm_event_pm_info_stat {
 	unsigned char rate_dvbccum;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_powermanagment_remote {
 	enum avm_event_powermanagment_remote_action remote_action;
 	union avm_event_powermanagment_remote_union param;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_mass_storage_unmount {
 	unsigned int name_length;
 	unsigned char name[0];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_log {
 	enum _avm_logtype logtype;
 	unsigned int loglen;
@@ -844,7 +844,7 @@ struct avm_event_log {
 	unsigned int rebootflag;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_led_status {
 	enum avm_event_led_id led;
 	unsigned int state;
@@ -852,7 +852,7 @@ struct avm_event_led_status {
 	unsigned char params[AVM_LED_STATUS_MAX_PARAMLEN];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_smarthome_switch_status {
 	enum avm_event_switch_type type;
 	unsigned int value;
@@ -860,7 +860,7 @@ struct avm_event_smarthome_switch_status {
 	unsigned char ain[0];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_wlan {
 	char mac[6];
 	unsigned int u1;
@@ -874,30 +874,30 @@ struct avm_event_wlan {
 	unsigned int avm_capabilities;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct _cpmac_event_struct {
 	unsigned int ports;
 	struct cpmac_port port[AVM_EVENT_ETH_MAXPORTS];
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_telefonprofile {
 	unsigned int on;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_push_button {
 	enum _avm_event_push_button_key key;
 	uint32_t pressed;
 } __attribute__((packed));
 
-/* pos 9600 (Mon Aug 22 16:08:10 2016) */
+/* pos 9600 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_internet_new_ip {
 	enum avm_event_internet_new_ip_param_sel sel;
 	union avm_event_internet_new_ip_param params;
 } __attribute__((packed));
 
-/* pos 9650 (Mon Aug 22 16:08:10 2016) */
+/* pos 9650 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_data_type'
 -----------------------------------------------------------------------------------*/
@@ -952,44 +952,44 @@ union avm_event_data_union {
 	struct avm_event_mass_storage_unmount mass_storage_unmount;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_info {
 	uint32_t fill_level;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_data {
 	enum _avm_event_id id;
 	union avm_event_data_union data;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct _avm_event_id_mask {
 	avm_event_mask_fieldentry mask[avm_event_mask_fieldentries];
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_notify {
 	uint32_t id;
 	enum avm_event_tffs_notify_event event;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_reindex {
 	uint32_t dummy;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_cleanup {
 	uint32_t dummy;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_deinit {
 	uint32_t dummy;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_write {
 	uint64_t buff_addr;
 	uint64_t len;
@@ -998,21 +998,21 @@ struct avm_event_tffs_write {
 	int32_t crc;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_paniclog {
 	uint64_t buff_addr;
 	uint64_t len;
 	int32_t crc;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_open {
 	uint32_t id;
 	enum avm_event_tffs_open_mode mode;
 	uint32_t max_segment_size;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_read {
 	uint64_t buff_addr;
 	uint64_t len;
@@ -1020,18 +1020,18 @@ struct avm_event_tffs_read {
 	int32_t crc;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_init {
 	int64_t mem_offset;
 	uint32_t max_seg_size;
 } __attribute__((packed));
 
-/* pos 9700 (Mon Aug 22 16:08:10 2016) */
+/* pos 9700 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs_close {
 	uint32_t dummy;
 } __attribute__((packed));
 
-/* pos 9750 (Mon Aug 22 16:08:10 2016) */
+/* pos 9750 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum avm_event_tffs_call_type'
 -----------------------------------------------------------------------------------*/
@@ -1060,7 +1060,7 @@ union avm_event_tffs_call_union {
 	struct avm_event_tffs_paniclog paniclog;
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_tffs {
 	uint32_t src_id;
 	uint32_t dst_id;
@@ -1073,56 +1073,56 @@ struct avm_event_tffs {
 	union avm_event_tffs_call_union call;
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_source_notifier {
 	enum _avm_event_id id;
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct _avm_event_cmd_param_trigger {
 	enum _avm_event_id id;
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct _avm_event_cmd_param_source_trigger {
 	enum _avm_event_id id;
 	unsigned int data_length;
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_source_register {
 	struct _avm_event_id_mask id_mask;
 	char name[MAX_EVENT_SOURCE_NAME_LEN];
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct _avm_event_cmd_param_release {
 	char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_ping {
 	uint32_t seq;
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct _avm_event_cmd_param_register {
 	struct _avm_event_id_mask mask;
 	char Name[MAX_EVENT_CLIENT_NAME_LEN + 1];
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_source_unregister {
 	struct _avm_event_id_mask id_mask;
 	char name[MAX_EVENT_SOURCE_NAME_LEN];
 } __attribute__((packed));
 
-/* pos 9800 (Mon Aug 22 16:08:10 2016) */
+/* pos 9800 (Mon Aug 22 16:46:10 2016) */
 struct avm_event_remote_source_trigger_request {
 	struct avm_event_data data;
 } __attribute__((packed));
 
-/* pos 9900 (Mon Aug 22 16:08:10 2016) */
+/* pos 9900 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'enum __avm_event_cmd'
 -----------------------------------------------------------------------------------*/
@@ -1139,7 +1139,7 @@ union _avm_event_cmd_param {
 	struct _avm_event_cmd_param_source_trigger avm_event_cmd_param_source_trigger;
 } __attribute__((packed));
 
-/* pos 9900 (Mon Aug 22 16:08:10 2016) */
+/* pos 9900 (Mon Aug 22 16:46:10 2016) */
 /*-----------------------------------------------------------------------------------
 	union entry is select by variable of type 'avm_event_msg_type'
 -----------------------------------------------------------------------------------*/
@@ -1158,7 +1158,7 @@ union avm_event_message_union {
 	struct avm_event_tffs tffs;
 } __attribute__((packed));
 
-/* pos 9900 (Mon Aug 22 16:08:10 2016) */
+/* pos 9900 (Mon Aug 22 16:46:10 2016) */
 struct _avm_event_header {
 	enum _avm_event_id id;
 } __attribute__((packed));
