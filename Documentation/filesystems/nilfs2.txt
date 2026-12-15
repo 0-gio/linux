@@ -39,8 +39,9 @@ Features which NILFS2 does not support yet:
 	- extended attributes
 	- POSIX ACLs
 	- quotas
-	- fsck
-	- resize
+	- writable snapshots
+	- remote backup (CDP)
+	- data integrity
 	- defragmentation
 
 Mount options

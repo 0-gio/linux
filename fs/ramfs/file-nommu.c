@@ -20,7 +20,6 @@
 #include <linux/ramfs.h>
 #include <linux/pagevec.h>
 #include <linux/mman.h>
-#include <linux/sched.h>
 
 #include <asm/uaccess.h>
 #include "internal.h"
@@ -69,11 +68,14 @@ int ramfs_nommu_expand_for_mapping(struct inode *inode, size_t newsize)
 	/* make various checks */
 	order = get_order(newsize);
 	if (unlikely(order >= MAX_ORDER))
-		return -EFBIG;
+		goto too_big;
 
-	ret = inode_newsize_ok(inode, newsize);
-	if (ret)
-		return ret;
+	limit = current->signal->rlim[RLIMIT_FSIZE].rlim_cur;
+	if (limit != RLIM_INFINITY && newsize > limit)
+		goto fsize_exceeded;
+
+	if (newsize > inode->i_sb->s_maxbytes)
+		goto too_big;
 
 	i_size_write(inode, newsize);
 
@@ -111,12 +113,16 @@ int ramfs_nommu_expand_for_mapping(struct inode *inode, size_t newsize)
 		SetPageDirty(page);
 
 		unlock_page(page);
-		put_page(page);
 	}
 
 	return 0;
 
-add_error:
+ fsize_exceeded:
+	send_sig(SIGXFSZ, current, 0);
+ too_big:
+	return -EFBIG;
+
+ add_error:
 	while (loop < npages)
 		__free_page(pages + loop++);
 	return ret;

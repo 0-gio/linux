@@ -45,15 +45,12 @@
 */
 
 
-#ifdef STATIC
-#define PREBOOT
-#else
+#ifndef STATIC
 #include <linux/decompress/bunzip2.h>
-#include <linux/slab.h>
-#endif /* STATIC */
+#endif /* !STATIC */
 
-#include <linux/decompress/bunzip2_mm.h>
 #include <linux/decompress/mm.h>
+#include <linux/slab.h>
 
 #ifndef INT_MAX
 #define INT_MAX 0x7fffffff
@@ -684,7 +681,9 @@ STATIC int INIT bunzip2(unsigned char *buf, int len,
 	set_error_fn(error_fn);
 	if (flush)
 		outbuf = malloc(BZIP2_IOBUF_SIZE);
-
+	else
+		len -= 4; /* Uncompressed size hack active in pre-boot
+			     environment */
 	if (!outbuf) {
 		error("Could not allocate output bufer");
 		return -1;
@@ -734,14 +733,4 @@ exit_0:
 	return i;
 }
 
-#ifdef PREBOOT
-STATIC int INIT decompress(unsigned char *buf, int len,
-			int(*fill)(void*, unsigned int),
-			int(*flush)(void*, unsigned int),
-			unsigned char *outbuf,
-			int *pos,
-			void(*error_fn)(char *x))
-{
-	return bunzip2(buf, len - 4, fill, flush, outbuf, pos, error_fn);
-}
-#endif
+#define decompress bunzip2
