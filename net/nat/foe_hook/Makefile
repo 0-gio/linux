@@ -1,2 +1,2 @@
 obj-y += foe_hook.o
-foe_hook-objs := hook.o api.o
+foe_hook-objs := hook.o

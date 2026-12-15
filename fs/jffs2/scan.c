@@ -148,20 +148,15 @@ int jffs2_scan_medium(struct jffs2_sb_info *c)
 		/* reset summary info for next eraseblock scan */
 		jffs2_sum_reset_collected(s);
 
-#if defined(CONFIG_SUPPORT_OPENWRT)
 		if (c->flags & (1 << 7)) {
 			if (mtd_block_isbad(c->mtd, jeb->offset))
 				ret = BLK_STATE_BADBLOCK;
 			else
 				ret = BLK_STATE_ALLFF;
-		} else {
+		} else
 			ret = jffs2_scan_eraseblock(c, jeb, buf_size?flashbuf:(flashbuf+jeb->offset),
 							buf_size, s);
-		}
-#else
-		ret = jffs2_scan_eraseblock(c, jeb, buf_size?flashbuf:(flashbuf+jeb->offset),
-						buf_size, s);
-#endif
+
 		if (ret < 0)
 			goto out;
 
@@ -572,7 +567,6 @@ full_scan:
 			return err;
 	}
 
-#if defined(CONFIG_SUPPORT_OPENWRT)
 	if ((buf[0] == 0xde) &&
 		(buf[1] == 0xad) &&
 		(buf[2] == 0xc0) &&
@@ -583,7 +577,6 @@ full_scan:
 
 		return BLK_STATE_ALLFF;
 	}
-#endif
 
 	/* We temporarily use 'ofs' as a pointer into the buffer/jeb */
 	ofs = 0;
