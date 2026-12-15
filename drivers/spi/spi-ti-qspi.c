@@ -907,7 +907,7 @@ free_master:
 	return ret;
 }
 
-static void ti_qspi_remove(struct platform_device *pdev)
+static int ti_qspi_remove(struct platform_device *pdev)
 {
 	struct ti_qspi *qspi = platform_get_drvdata(pdev);
 
@@ -921,6 +921,8 @@ static void ti_qspi_remove(struct platform_device *pdev)
 	ti_qspi_dma_cleanup(qspi);
 
 	spi_master_put(qspi->master);
+
+	return 0;
 }
 
 static const struct dev_pm_ops ti_qspi_pm_ops = {
@@ -929,7 +931,7 @@ static const struct dev_pm_ops ti_qspi_pm_ops = {
 
 static struct platform_driver ti_qspi_driver = {
 	.probe	= ti_qspi_probe,
-	.remove_new = ti_qspi_remove,
+	.remove = ti_qspi_remove,
 	.driver = {
 		.name	= "ti-qspi",
 		.pm =   &ti_qspi_pm_ops,

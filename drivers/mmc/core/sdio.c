@@ -7,7 +7,6 @@
 
 #include <linux/err.h>
 #include <linux/pm_runtime.h>
-#include <linux/sysfs.h>
 
 #include <linux/mmc/host.h>
 #include <linux/mmc/card.h>
@@ -41,9 +40,9 @@ static ssize_t info##num##_show(struct device *dev, struct device_attribute *att
 												\
 	if (num > card->num_info)								\
 		return -ENODATA;								\
-	if (!card->info[num - 1][0])								\
+	if (!card->info[num-1][0])								\
 		return 0;									\
-	return sysfs_emit(buf, "%s\n", card->info[num - 1]);					\
+	return sprintf(buf, "%s\n", card->info[num-1]);						\
 }												\
 static DEVICE_ATTR_RO(info##num)
 
@@ -756,7 +755,7 @@ try_again:
 	 * Read CSD, before selecting the card
 	 */
 	if (!oldcard && card->type == MMC_TYPE_SD_COMBO) {
-		err = mmc_sd_get_csd(card);
+		err = mmc_sd_get_csd(host, card);
 		if (err)
 			goto remove;
 
@@ -946,9 +945,11 @@ static void mmc_sdio_detect(struct mmc_host *host)
 
 	/* Make sure card is powered before detecting it */
 	if (host->caps & MMC_CAP_POWER_OFF_CARD) {
-		err = pm_runtime_resume_and_get(&host->card->dev);
-		if (err < 0)
+		err = pm_runtime_get_sync(&host->card->dev);
+		if (err < 0) {
+			pm_runtime_put_noidle(&host->card->dev);
 			goto out;
+		}
 	}
 
 	mmc_claim_host(host);

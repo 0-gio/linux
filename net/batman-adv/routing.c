@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/* Copyright (C) B.A.T.M.A.N. contributors:
+/* Copyright (C) 2007-2020  B.A.T.M.A.N. contributors:
  *
  * Marek Lindner, Simon Wunderlich
  */
@@ -8,7 +8,6 @@
 #include "main.h"
 
 #include <linux/atomic.h>
-#include <linux/build_bug.h>
 #include <linux/byteorder/generic.h>
 #include <linux/compiler.h>
 #include <linux/errno.h>
@@ -30,6 +29,7 @@
 #include "distributed-arp-table.h"
 #include "fragmentation.h"
 #include "hard-interface.h"
+#include "icmp_socket.h"
 #include "log.h"
 #include "network-coding.h"
 #include "originator.h"
@@ -102,7 +102,8 @@ static void _batadv_update_route(struct batadv_priv *bat_priv,
 	}
 
 	/* decrease refcount of previous best neighbor */
-	batadv_neigh_node_put(curr_router);
+	if (curr_router)
+		batadv_neigh_node_put(curr_router);
 }
 
 /**
@@ -128,7 +129,8 @@ void batadv_update_route(struct batadv_priv *bat_priv,
 		_batadv_update_route(bat_priv, orig_node, recv_if, neigh_node);
 
 out:
-	batadv_neigh_node_put(router);
+	if (router)
+		batadv_neigh_node_put(router);
 }
 
 /**
@@ -207,58 +209,6 @@ bool batadv_check_management_packet(struct sk_buff *skb,
 }
 
 /**
- * batadv_skb_decrement_ttl() - decrement ttl in a batman-adv header, csum-safe
- * @skb: the received packet with @skb->data pointing to the batman-adv header
- *
- * Supports the following packet types, all of which carry the TTL at offset 2:
- *
- * - batadv_ogm_packet
- * - batadv_ogm2_packet
- * - batadv_icmp_header
- * - batadv_icmp_packet
- * - batadv_icmp_tp_packet
- * - batadv_icmp_packet_rr
- * - batadv_unicast_packet
- * - batadv_frag_packet
- * - batadv_bcast_packet
- * - batadv_mcast_packet
- * - batadv_coded_packet
- * - batadv_unicast_tvlv_packet
- *
- * Return: true if the packet may be forwarded (ttl decremented),
- *  false if it must be dropped (ttl would expire)
- */
-static bool batadv_skb_decrement_ttl(struct sk_buff *skb)
-{
-	static const size_t ttl_offset = 2;
-	u8 *ttl_pos;
-
-	BUILD_BUG_ON(offsetof(struct batadv_ogm_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_ogm2_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_icmp_header, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_icmp_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_icmp_tp_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_icmp_packet_rr, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_unicast_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_frag_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_bcast_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_coded_packet, ttl) != ttl_offset);
-	BUILD_BUG_ON(offsetof(struct batadv_unicast_tvlv_packet, ttl) != ttl_offset);
-
-	ttl_pos = skb->data + ttl_offset;
-
-	/* would expire on this hop -> drop, leave header + csum untouched */
-	if (*ttl_pos < 2)
-		return false;
-
-	skb_postpull_rcsum(skb, ttl_pos, 1);
-	(*ttl_pos)--;
-	skb_postpush_rcsum(skb, ttl_pos, 1);
-
-	return true;
-}
-
-/**
  * batadv_recv_my_icmp_packet() - receive an icmp packet locally
  * @bat_priv: the bat priv with all the soft interface information
  * @skb: icmp packet to process
@@ -277,6 +227,15 @@ static int batadv_recv_my_icmp_packet(struct batadv_priv *bat_priv,
 	icmph = (struct batadv_icmp_header *)skb->data;
 
 	switch (icmph->msg_type) {
+	case BATADV_ECHO_REPLY:
+	case BATADV_DESTINATION_UNREACHABLE:
+	case BATADV_TTL_EXCEEDED:
+		/* receive the packet */
+		if (skb_linearize(skb) < 0)
+			break;
+
+		batadv_socket_receive_packet(icmph, skb->len);
+		break;
 	case BATADV_ECHO_REQUEST:
 		/* answer echo request (ping) */
 		primary_if = batadv_primary_if_get_selected(bat_priv);
@@ -320,8 +279,10 @@ static int batadv_recv_my_icmp_packet(struct batadv_priv *bat_priv,
 		goto out;
 	}
 out:
-	batadv_hardif_put(primary_if);
-	batadv_orig_node_put(orig_node);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	if (orig_node)
+		batadv_orig_node_put(orig_node);
 
 	kfree_skb(skb);
 
@@ -373,8 +334,10 @@ static int batadv_recv_icmp_ttl_exceeded(struct batadv_priv *bat_priv,
 	skb = NULL;
 
 out:
-	batadv_hardif_put(primary_if);
-	batadv_orig_node_put(orig_node);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	if (orig_node)
+		batadv_orig_node_put(orig_node);
 
 	kfree_skb(skb);
 
@@ -472,7 +435,8 @@ int batadv_recv_icmp_packet(struct sk_buff *skb,
 	skb = NULL;
 
 put_orig_node:
-	batadv_orig_node_put(orig_node);
+	if (orig_node)
+		batadv_orig_node_put(orig_node);
 free_skb:
 	kfree_skb(skb);
 
@@ -559,7 +523,8 @@ batadv_last_bonding_replace(struct batadv_orig_node *orig_node,
 	orig_node->last_bonding_candidate = new_candidate;
 	spin_unlock_bh(&orig_node->neigh_list_lock);
 
-	batadv_orig_ifinfo_put(old_candidate);
+	if (old_candidate)
+		batadv_orig_ifinfo_put(old_candidate);
 }
 
 /**
@@ -701,7 +666,8 @@ next:
 		batadv_orig_ifinfo_put(next_candidate);
 	}
 
-	batadv_orig_ifinfo_put(last_candidate);
+	if (last_candidate)
+		batadv_orig_ifinfo_put(last_candidate);
 
 	return router;
 }
@@ -829,8 +795,10 @@ batadv_reroute_unicast_packet(struct batadv_priv *bat_priv, struct sk_buff *skb,
 
 	ret = true;
 out:
-	batadv_hardif_put(primary_if);
-	batadv_orig_node_put(orig_node);
+	if (primary_if)
+		batadv_hardif_put(primary_if);
+	if (orig_node)
+		batadv_orig_node_put(orig_node);
 
 	return ret;
 }
@@ -1074,7 +1042,8 @@ int batadv_recv_unicast_packet(struct sk_buff *skb,
 				    orig_node);
 
 rx_success:
-		batadv_orig_node_put(orig_node);
+		if (orig_node)
+			batadv_orig_node_put(orig_node);
 
 		return NET_RX_SUCCESS;
 	}
@@ -1223,9 +1192,9 @@ int batadv_recv_bcast_packet(struct sk_buff *skb,
 	struct batadv_bcast_packet *bcast_packet;
 	struct ethhdr *ethhdr;
 	int hdr_size = sizeof(*bcast_packet);
+	int ret = NET_RX_DROP;
 	s32 seq_diff;
 	u32 seqno;
-	int ret;
 
 	/* drop packet if it has not necessary minimum size */
 	if (unlikely(!pskb_may_pull(skb, hdr_size)))
@@ -1251,13 +1220,7 @@ int batadv_recv_bcast_packet(struct sk_buff *skb,
 	if (batadv_is_my_mac(bat_priv, bcast_packet->orig))
 		goto free_skb;
 
-	/* create a copy of the skb, if needed, to modify it. */
-	if (skb_cow(skb, ETH_HLEN) < 0)
-		goto free_skb;
-
-	bcast_packet = (struct batadv_bcast_packet *)skb->data;
-
-	if (!batadv_skb_decrement_ttl(skb))
+	if (bcast_packet->ttl < 2)
 		goto free_skb;
 
 	orig_node = batadv_orig_hash_find(bat_priv, bcast_packet->orig);
@@ -1296,9 +1259,7 @@ int batadv_recv_bcast_packet(struct sk_buff *skb,
 	batadv_skb_set_priority(skb, sizeof(struct batadv_bcast_packet));
 
 	/* rebroadcast packet */
-	ret = batadv_forw_bcast_packet(bat_priv, skb, 0, false);
-	if (ret == NETDEV_TX_BUSY)
-		goto free_skb;
+	batadv_add_bcast_packet_to_list(bat_priv, skb, 1, false);
 
 	/* don't hand the broadcast up if it is from an originator
 	 * from the same backbone.
@@ -1324,8 +1285,8 @@ spin_unlock:
 	spin_unlock_bh(&orig_node->bcast_seqno_lock);
 free_skb:
 	kfree_skb(skb);
-	ret = NET_RX_DROP;
 out:
-	batadv_orig_node_put(orig_node);
+	if (orig_node)
+		batadv_orig_node_put(orig_node);
 	return ret;
 }

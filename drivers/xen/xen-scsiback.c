@@ -33,6 +33,8 @@
 
 #define pr_fmt(fmt) "xen-pvscsi: " fmt
 
+#include <stdarg.h>
+
 #include <linux/module.h>
 #include <linux/utsname.h>
 #include <linux/interrupt.h>
@@ -220,10 +222,10 @@ static void scsiback_print_status(char *sense_buffer, int errors,
 {
 	struct scsiback_tpg *tpg = pending_req->v2p->tpg;
 
-	pr_err("[%s:%d] cmnd[0]=%02x -> st=%02x msg=%02x host=%02x\n",
+	pr_err("[%s:%d] cmnd[0]=%02x -> st=%02x msg=%02x host=%02x drv=%02x\n",
 	       tpg->tport->tport_name, pending_req->v2p->lun,
-	       pending_req->cmnd[0], errors & 0xff, COMMAND_COMPLETE,
-	       host_byte(errors));
+	       pending_req->cmnd[0], status_byte(errors), msg_byte(errors),
+	       host_byte(errors), driver_byte(errors));
 }
 
 static void scsiback_fast_flush_area(struct vscsibk_pend *req)
@@ -358,18 +360,21 @@ static void scsiback_cmd_exec(struct vscsibk_pend *pending_req)
 {
 	struct se_cmd *se_cmd = &pending_req->se_cmd;
 	struct se_session *sess = pending_req->v2p->tpg->tpg_nexus->tvn_se_sess;
+	int rc;
 
 	scsiback_get(pending_req->info);
 	se_cmd->tag = pending_req->rqid;
-	target_init_cmd(se_cmd, sess, pending_req->sense_buffer,
-			pending_req->v2p->lun, pending_req->data_len, 0,
-			pending_req->sc_data_direction, TARGET_SCF_ACK_KREF);
-
-	if (target_submit_prep(se_cmd, pending_req->cmnd, pending_req->sgl,
-			       pending_req->n_sg, NULL, 0, NULL, 0, GFP_KERNEL))
-		return;
-
-	target_submit(se_cmd);
+	rc = target_submit_cmd_map_sgls(se_cmd, sess, pending_req->cmnd,
+			pending_req->sense_buffer, pending_req->v2p->lun,
+			pending_req->data_len, 0,
+			pending_req->sc_data_direction, TARGET_SCF_ACK_KREF,
+			pending_req->sgl, pending_req->n_sg,
+			NULL, 0, NULL, 0);
+	if (rc < 0) {
+		transport_send_check_condition_and_sense(se_cmd,
+				TCM_LOGICAL_UNIT_COMMUNICATION_FAILURE, 0);
+		transport_generic_free_cmd(se_cmd, 0);
+	}
 }
 
 static int scsiback_gnttab_data_map_batch(struct gnttab_map_grant_ref *map,
@@ -548,25 +553,6 @@ static void scsiback_disconnect(struct vscsibk_info *info)
 	xenbus_unmap_ring_vfree(info->dev, info->ring.sring);
 }
 
-/*
- * Send the error response for a request that did not reach the target core
- * and return its tag.  Free the tag before the response drops the v2p
- * reference that keeps the session alive, and snapshot what the response
- * needs since returning the tag can let the slot be reused.
- */
-static void scsiback_resp_and_free(struct vscsibk_pend *pending_req,
-				   int32_t result)
-{
-	struct vscsibk_info *info = pending_req->info;
-	struct v2p_entry *v2p = pending_req->v2p;
-	struct se_session *se_sess = v2p->tpg->tpg_nexus->tvn_se_sess;
-	u16 rqid = pending_req->rqid;
-
-	target_free_tag(se_sess, &pending_req->se_cmd);
-	scsiback_send_response(info, NULL, result, 0, rqid);
-	kref_put(&v2p->kref, scsiback_free_translation_entry);
-}
-
 static void scsiback_device_action(struct vscsibk_pend *pending_req,
 	enum tcm_tmreq_table act, int tag)
 {
@@ -595,7 +581,7 @@ static void scsiback_device_action(struct vscsibk_pend *pending_req,
 	return;
 
 err:
-	scsiback_resp_and_free(pending_req, err);
+	scsiback_do_resp_with_sense(NULL, err, 0, pending_req);
 }
 
 /*
@@ -736,10 +722,10 @@ static int scsiback_do_cmd_fn(struct vscsibk_info *info,
 				result = DID_NO_CONNECT;
 				break;
 			default:
-				result = DID_ERROR;
+				result = DRIVER_ERROR;
 				break;
 			}
-			scsiback_send_response(info, NULL, result << 16, 0,
+			scsiback_send_response(info, NULL, result << 24, 0,
 					       ring_req.rqid);
 			return 1;
 		}
@@ -748,8 +734,9 @@ static int scsiback_do_cmd_fn(struct vscsibk_info *info,
 		case VSCSIIF_ACT_SCSI_CDB:
 			if (scsiback_gnttab_data_map(&ring_req, pending_req)) {
 				scsiback_fast_flush_area(pending_req);
-				scsiback_resp_and_free(pending_req,
-						       DID_ERROR << 16);
+				scsiback_do_resp_with_sense(NULL,
+						DRIVER_ERROR << 24, 0, pending_req);
+				transport_generic_free_cmd(&pending_req->se_cmd, 0);
 			} else {
 				scsiback_cmd_exec(pending_req);
 			}
@@ -763,7 +750,9 @@ static int scsiback_do_cmd_fn(struct vscsibk_info *info,
 			break;
 		default:
 			pr_err_ratelimited("invalid request\n");
-			scsiback_resp_and_free(pending_req, DID_ERROR << 16);
+			scsiback_do_resp_with_sense(NULL, DRIVER_ERROR << 24, 0,
+						    pending_req);
+			transport_generic_free_cmd(&pending_req->se_cmd, 0);
 			break;
 		}
 
@@ -810,7 +799,7 @@ static int scsiback_init_sring(struct vscsibk_info *info, grant_ref_t ring_ref,
 	sring = (struct vscsiif_sring *)area;
 	BACK_RING_INIT(&info->ring, sring, PAGE_SIZE);
 
-	err = bind_interdomain_evtchn_to_irq_lateeoi(info->dev, evtchn);
+	err = bind_interdomain_evtchn_to_irq_lateeoi(info->domid, evtchn);
 	if (err < 0)
 		goto unmap_page;
 
@@ -1416,7 +1405,8 @@ static int scsiback_queue_status(struct se_cmd *se_cmd)
 	if (se_cmd->sense_buffer &&
 	    ((se_cmd->se_cmd_flags & SCF_TRANSPORT_TASK_SENSE) ||
 	     (se_cmd->se_cmd_flags & SCF_EMULATED_TASK_SENSE)))
-		pending_req->result = SAM_STAT_CHECK_CONDITION;
+		pending_req->result = (DRIVER_SENSE << 24) |
+				      SAM_STAT_CHECK_CONDITION;
 	else
 		pending_req->result = se_cmd->scsi_status;
 

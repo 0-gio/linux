@@ -38,10 +38,10 @@ config USB_XHCI_DBGCAP
 	  before enabling this option. If unsure, say 'N'.
 
 config USB_XHCI_PCI
-	tristate
+	tristate "Support for XHCI USB controller on PCI"
 	depends on USB_PCI
 	depends on USB_XHCI_PCI_RENESAS || !USB_XHCI_PCI_RENESAS
-	default y
+	default n
 
 config USB_XHCI_PCI_RENESAS
 	tristate "Support for additional Renesas xHCI controller with firmware"
@@ -54,6 +54,8 @@ config USB_XHCI_PCI_RENESAS
 config USB_XHCI_PLATFORM
 	tristate "Generic xHCI driver for a platform device"
 	select USB_XHCI_RCAR if ARCH_RENESAS
+	depends on USB_XHCI_HCD
+	default y
 	help
 	  Adds an xHCI host driver for a generic platform device, which
 	  provides a memory space and an irq.
@@ -183,9 +185,18 @@ config USB_EHCI_TT_NEWSCHED
 if USB_EHCI_HCD
 
 config USB_EHCI_PCI
-	tristate
+	tristate "Support for EHCI USB controller on PCI"
 	depends on USB_PCI
-	default y
+	default n
+
+config USB_EHCI_HCD_PMC_MSP
+	tristate "EHCI support for on-chip PMC MSP71xx USB controller"
+	depends on MSP_HAS_USB
+	select USB_EHCI_BIG_ENDIAN_DESC
+	select USB_EHCI_BIG_ENDIAN_MMIO
+	help
+		Enables support for the onchip USB controller on the PMC_MSP7100 Family SoC's.
+		If unsure, say N.
 
 config XPS_USB_HCD_XILINX
 	bool "Use Xilinx usb host EHCI controller core"
@@ -200,6 +211,13 @@ config XPS_USB_HCD_XILINX
 
 config USB_EHCI_FSL
 	tristate "Support for Freescale on-chip EHCI USB controller"
+	select USB_EHCI_ROOT_HUB_TT
+	help
+	  Variation of ARC USB block used in some Freescale chips.
+
+config USB_EHCI_MXC
+	tristate "Support for Freescale i.MX on-chip EHCI USB controller"
+	depends on ARCH_MXC || COMPILE_TEST
 	select USB_EHCI_ROOT_HUB_TT
 	help
 	  Variation of ARC USB block used in some Freescale chips.
@@ -260,15 +278,10 @@ config USB_EHCI_HCD_AT91
 config USB_EHCI_TEGRA
 	tristate "NVIDIA Tegra HCD support"
 	depends on ARCH_TEGRA
-	select USB_CHIPIDEA
-	select USB_CHIPIDEA_HOST
-	select USB_CHIPIDEA_TEGRA
-	select USB_GADGET
+	select USB_EHCI_ROOT_HUB_TT
+	select USB_TEGRA_PHY
 	help
-	  This option is deprecated now and the driver was removed, use
-	  USB_CHIPIDEA_TEGRA instead.
-
-	  Enable support for the internal USB Host Controllers
+	  This driver enables support for the internal USB Host Controllers
 	  found in NVIDIA Tegra SoCs. The controllers are EHCI compliant.
 
 config USB_EHCI_HCD_PPC_OF
@@ -417,6 +430,11 @@ config USB_OHCI_HCD
 	  module will be called ohci-hcd.
 
 if USB_OHCI_HCD
+
+config USB_OHCI_PCI
+	tristate "Support for OHCI USB controller on PCI"
+	depends on USB_PCI
+	default n
 
 config USB_OHCI_HCD_OMAP1
 	tristate "OHCI support for OMAP1/2 chips"
@@ -729,6 +747,16 @@ config USB_RENESAS_USBHS_HCD
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called renesas-usbhs.
+
+config USB_IMX21_HCD
+	tristate "i.MX21 HCD support"
+	depends on ARM && ARCH_MXC
+	help
+	  This driver enables support for the on-chip USB host in the
+	  i.MX21 processor.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called "imx21-hcd".
 
 config USB_HCD_BCMA
 	tristate "BCMA usb host driver"

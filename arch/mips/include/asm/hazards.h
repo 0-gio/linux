@@ -160,7 +160,8 @@ do {									\
 
 #elif defined(CONFIG_MIPS_ALCHEMY) || defined(CONFIG_CPU_CAVIUM_OCTEON) || \
 	defined(CONFIG_CPU_LOONGSON2EF) || defined(CONFIG_CPU_LOONGSON64) || \
-	defined(CONFIG_CPU_R10000) || defined(CONFIG_CPU_R5500) || defined(CONFIG_CPU_XLR)
+	defined(CONFIG_CPU_R10000) || defined(CONFIG_CPU_R5500) || defined(CONFIG_CPU_XLR) || \
+	defined(CONFIG_CPU_RLX)
 
 /*
  * R10000 rocks - all hazards handled in hardware, so this becomes a nobrainer.
@@ -287,6 +288,11 @@ do {									\
 
 #define __disable_fpu_hazard						\
 	___ehb
+
+#elif defined(CONFIG_CPU_RLX)
+
+#define __enable_fpu_hazard
+#define __disable_fpu_hazard
 
 #else
 

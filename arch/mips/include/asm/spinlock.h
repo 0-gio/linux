@@ -5,11 +5,15 @@
  *
  * Copyright (C) 1999, 2000, 06 Ralf Baechle (ralf@linux-mips.org)
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
+ *
+ * Modified for RLX processors
+ * Copyright (C) 2008-2013 Tony Wu (tonywu@realtek.com)
  */
 #ifndef _ASM_SPINLOCK_H
 #define _ASM_SPINLOCK_H
 
 #include <asm/processor.h>
+#include <asm/qrwlock.h>
 
 #include <asm-generic/qspinlock_types.h>
 
@@ -26,6 +30,5 @@ static inline void queued_spin_unlock(struct qspinlock *lock)
 }
 
 #include <asm/qspinlock.h>
-#include <asm/qrwlock.h>
 
 #endif /* _ASM_SPINLOCK_H */

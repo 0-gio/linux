@@ -144,7 +144,7 @@ config USB_MV_OTG
 	depends on USB_GADGET || !USB_GADGET # if USB_GADGET=m, this can't be 'y'
 	select USB_PHY
 	help
-	  Say Y here if you want to build Marvell USB OTG transceiver
+	  Say Y here if you want to build Marvell USB OTG transciever
 	  driver in kernel (including PXA and MMP series). This driver
 	  implements role switch between EHCI host driver and gadget driver.
 
@@ -191,14 +191,5 @@ config JZ4770_PHY
 	help
 	  This driver provides PHY support for the USB controller found
 	  on the JZ-series and X-series SoCs from Ingenic.
-
-config INTEL_CHT_PHY
-	bool "Intel CherryTrail OTG Transceiver Driver"
-	depends on X86_PUMA7
-	depends on USB_OTG_FSM
-	select USB_PHY
-	help
-	  Enable this to support Intel USB OTG transceiver for CherryTrail/Broxton
-          platforms.
 
 endmenu

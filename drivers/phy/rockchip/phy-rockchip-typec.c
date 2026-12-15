@@ -820,10 +820,10 @@ static int tcphy_get_mode(struct rockchip_typec_phy *tcphy)
 	mode = MODE_DFP_USB;
 	id = EXTCON_USB_HOST;
 
-	if (ufp > 0) {
+	if (ufp) {
 		mode = MODE_UFP_USB;
 		id = EXTCON_USB;
-	} else if (dp > 0) {
+	} else if (dp) {
 		mode = MODE_DFP_DP;
 		id = EXTCON_DISP_DP;
 
@@ -1179,7 +1179,6 @@ static int rockchip_typec_phy_probe(struct platform_device *pdev)
 			dev_err(dev, "failed to create phy: %pOFn\n",
 				child_np);
 			pm_runtime_disable(dev);
-			of_node_put(child_np);
 			return PTR_ERR(phy);
 		}
 

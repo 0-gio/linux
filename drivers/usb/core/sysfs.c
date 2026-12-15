@@ -167,10 +167,7 @@ static ssize_t speed_show(struct device *dev, struct device_attribute *attr,
 		speed = "5000";
 		break;
 	case USB_SPEED_SUPER_PLUS:
-		if (udev->ssp_rate == USB_SSP_GEN_2x2)
-			speed = "20000";
-		else
-			speed = "10000";
+		speed = "10000";
 		break;
 	default:
 		speed = "unknown";
@@ -414,13 +411,6 @@ static ssize_t autosuspend_store(struct device *dev,
 			value <= -INT_MAX/1000)
 		return -EINVAL;
 
-/* == 20171115 AVM/VGJ Prevent suspension of blacklisted devices == */
-#if defined (CONFIG_AVM_USB_PM)
-	if (avm_usb_pm_is_blacklisted(to_usb_device(dev))) {
-		value = -1;
-	}
-#endif
-
 	pm_runtime_set_autosuspend_delay(dev, value * 1000);
 	return count;
 }
@@ -628,7 +618,7 @@ static struct attribute *usb2_hardware_lpm_attr[] = {
 	&dev_attr_usb2_lpm_besl.attr,
 	NULL,
 };
-static const struct attribute_group usb2_hardware_lpm_attr_group = {
+static struct attribute_group usb2_hardware_lpm_attr_group = {
 	.name	= power_group_name,
 	.attrs	= usb2_hardware_lpm_attr,
 };
@@ -638,7 +628,7 @@ static struct attribute *usb3_hardware_lpm_attr[] = {
 	&dev_attr_usb3_hardware_lpm_u2.attr,
 	NULL,
 };
-static const struct attribute_group usb3_hardware_lpm_attr_group = {
+static struct attribute_group usb3_hardware_lpm_attr_group = {
 	.name	= power_group_name,
 	.attrs	= usb3_hardware_lpm_attr,
 };
@@ -650,7 +640,7 @@ static struct attribute *power_attrs[] = {
 	&dev_attr_active_duration.attr,
 	NULL,
 };
-static const struct attribute_group power_attr_group = {
+static struct attribute_group power_attr_group = {
 	.name	= power_group_name,
 	.attrs	= power_attrs,
 };
@@ -783,68 +773,6 @@ static ssize_t remove_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_IGNORE_LOCKDEP(remove, S_IWUSR, NULL, remove_store);
 
-#if 1 /* == 20160222 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
-
-/* show if probing is allowed (0) or not allowed (1) for the device */
-static ssize_t usb_dev_noprobe_show(struct device *dev,
-				       struct device_attribute *attr,
-				       char *buf)
-{
-	struct usb_device *usb_dev = to_usb_device(dev);
-	return snprintf(buf, PAGE_SIZE, "%u\n", usb_dev->noprobe);
-}
-
-/*
- * Prevent probing for a device
- * (configures or deconfigures the device as a side effect)
- *
- * Writing a 0 allows probing and reconfigures the device
- * writing a 1 prevents probing and unconfigures the device it
- * writing a 2 prevents probing and resets the device
- * 
- */
-static ssize_t usb_dev_noprobe_store(struct device *dev,
-					struct device_attribute *attr,
-					const char *buf, size_t size)
-{
-	ssize_t result;
-	struct usb_device *usb_dev = to_usb_device(dev);
-	unsigned val;
-	result = sscanf(buf, "%u\n", &val);
-	if (result != 1)
-		result = -EINVAL;
-	else {
-		usb_lock_device(usb_dev);
-		if (val == 0) {
-			int c,err;
-			usb_dev->noprobe = 0;
-			c = usb_choose_configuration(usb_dev);
-			if (c >= 0) {
-				err = usb_set_configuration(usb_dev, c);
-				if (err) {
-					dev_err(&usb_dev->dev,
-						"can't set config #%d, error %d\n", c, err);
-					/* This need not be fatal.  The user can try to
-					 * set other configurations. */
-				}
-			}
-		} else {
-			usb_dev->noprobe = 1;
-			usb_set_configuration(usb_dev, -1);
-			/* == 20160219 AVM/VGJ - CHANGESET: noprobe: extra value 2 resets device */
-			if (val == 2) {
-				usb_reset_device (usb_dev);
-			}
-		}
-		usb_unlock_device(usb_dev);
-	}
-	return result < 0? result : size;
-}
-
-static DEVICE_ATTR(noprobe, 0644,
-	    usb_dev_noprobe_show, usb_dev_noprobe_store);
-
-#endif
 
 static struct attribute *dev_attrs[] = {
 	/* current configuration's attributes */
@@ -879,12 +807,9 @@ static struct attribute *dev_attrs[] = {
 #ifdef CONFIG_OF
 	&dev_attr_devspec.attr,
 #endif
-#if 1 /* == 20160222 AVM/VGJ - CHANGESET: noprobe Extension == */
-	&dev_attr_noprobe.attr,
-#endif
 	NULL,
 };
-static const struct attribute_group dev_attr_grp = {
+static struct attribute_group dev_attr_grp = {
 	.attrs = dev_attrs,
 };
 
@@ -917,7 +842,7 @@ static umode_t dev_string_attrs_are_visible(struct kobject *kobj,
 	return a->mode;
 }
 
-static const struct attribute_group dev_string_attr_grp = {
+static struct attribute_group dev_string_attr_grp = {
 	.attrs =	dev_string_attrs,
 	.is_visible =	dev_string_attrs_are_visible,
 };
@@ -1279,7 +1204,7 @@ static struct attribute *intf_attrs[] = {
 	&dev_attr_interface_authorized.attr,
 	NULL,
 };
-static const struct attribute_group intf_attr_grp = {
+static struct attribute_group intf_attr_grp = {
 	.attrs = intf_attrs,
 };
 
@@ -1303,7 +1228,7 @@ static umode_t intf_assoc_attrs_are_visible(struct kobject *kobj,
 	return a->mode;
 }
 
-static const struct attribute_group intf_assoc_attr_grp = {
+static struct attribute_group intf_assoc_attr_grp = {
 	.attrs =	intf_assoc_attrs,
 	.is_visible =	intf_assoc_attrs_are_visible,
 };

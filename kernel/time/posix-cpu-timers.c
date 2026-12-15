@@ -279,7 +279,7 @@ void thread_group_sample_cputime(struct task_struct *tsk, u64 *samples)
  * @tsk:	Task for which cputime needs to be started
  * @samples:	Storage for time samples
  *
- * The thread group cputime accounting is avoided when there are no posix
+ * The thread group cputime accouting is avoided when there are no posix
  * CPU timers armed. Before starting a timer it's required to check whether
  * the time accounting is active. If not, a full update of the atomic
  * accounting store needs to be done and the accounting enabled.
@@ -290,8 +290,6 @@ static void thread_group_start_cputime(struct task_struct *tsk, u64 *samples)
 {
 	struct thread_group_cputimer *cputimer = &tsk->signal->cputimer;
 	struct posix_cputimers *pct = &tsk->signal->posix_cputimers;
-
-	lockdep_assert_task_sighand_held(tsk);
 
 	/* Check if cputimer isn't running. This is accessed without locking. */
 	if (!READ_ONCE(pct->timers_active)) {
@@ -392,7 +390,7 @@ static int posix_cpu_timer_create(struct k_itimer *new_timer)
 	/*
 	 * If posix timer expiry is handled in task work context then
 	 * timer::it_lock can be taken without disabling interrupts as all
-	 * other locking happens in task context. This requires a separate
+	 * other locking happens in task context. This requires a seperate
 	 * lock class key otherwise regular posix timer expiry would record
 	 * the lock class being taken in interrupt context and generate a
 	 * false positive warning.
@@ -405,54 +403,6 @@ static int posix_cpu_timer_create(struct k_itimer *new_timer)
 	new_timer->it.cpu.pid = get_pid(pid);
 	rcu_read_unlock();
 	return 0;
-}
-
-static struct posix_cputimer_base *timer_base(struct k_itimer *timer,
-					      struct task_struct *tsk)
-{
-	int clkidx = CPUCLOCK_WHICH(timer->it_clock);
-
-	if (CPUCLOCK_PERTHREAD(timer->it_clock))
-		return tsk->posix_cputimers.bases + clkidx;
-	else
-		return tsk->signal->posix_cputimers.bases + clkidx;
-}
-
-/*
- * Force recalculating the base earliest expiration on the next tick.
- * This will also re-evaluate the need to keep around the process wide
- * cputime counter and tick dependency and eventually shut these down
- * if necessary.
- */
-static void trigger_base_recalc_expires(struct k_itimer *timer,
-					struct task_struct *tsk)
-{
-	struct posix_cputimer_base *base = timer_base(timer, tsk);
-
-	base->nextevt = 0;
-}
-
-/*
- * Dequeue the timer and reset the base if it was its earliest expiration.
- * It makes sure the next tick recalculates the base next expiration so we
- * don't keep the costly process wide cputime counter around for a random
- * amount of time, along with the tick dependency.
- *
- * If another timer gets queued between this and the next tick, its
- * expiration will update the base next event if necessary on the next
- * tick.
- */
-static void disarm_timer(struct k_itimer *timer, struct task_struct *p)
-{
-	struct cpu_timer *ctmr = &timer->it.cpu;
-	struct posix_cputimer_base *base;
-
-	if (!cpu_timer_dequeue(ctmr))
-		return;
-
-	base = timer_base(timer, p);
-	if (cpu_timer_getexpires(ctmr) == base->nextevt)
-		trigger_base_recalc_expires(timer, p);
 }
 
 /*
@@ -567,6 +517,7 @@ static struct task_struct *timer_lock_sighand(struct k_itimer *timer, unsigned l
  */
 static int posix_cpu_timer_del(struct k_itimer *timer)
 {
+	struct cpu_timer *ctmr = &timer->it.cpu;
 	struct task_struct *p;
 	unsigned long flags;
 	int ret = 0;
@@ -577,13 +528,13 @@ static int posix_cpu_timer_del(struct k_itimer *timer)
 		if (timer->it.cpu.firing)
 			ret = TIMER_RETRY;
 		else
-			disarm_timer(timer, p);
+			cpu_timer_dequeue(ctmr);
 
 		unlock_task_sighand(p, &flags);
 	}
 
 	if (!ret)
-		put_pid(timer->it.cpu.pid);
+		put_pid(ctmr->pid);
 
 	return ret;
 }
@@ -634,9 +585,15 @@ void posix_cpu_timers_exit_group(struct task_struct *tsk)
  */
 static void arm_timer(struct k_itimer *timer, struct task_struct *p)
 {
-	struct posix_cputimer_base *base = timer_base(timer, p);
+	int clkidx = CPUCLOCK_WHICH(timer->it_clock);
 	struct cpu_timer *ctmr = &timer->it.cpu;
 	u64 newexp = cpu_timer_getexpires(ctmr);
+	struct posix_cputimer_base *base;
+
+	if (CPUCLOCK_PERTHREAD(timer->it_clock))
+		base = p->posix_cputimers.bases + clkidx;
+	else
+		base = p->signal->posix_cputimers.bases + clkidx;
 
 	if (!cpu_timer_enqueue(&base->tqhead, ctmr))
 		return;
@@ -653,7 +610,7 @@ static void arm_timer(struct k_itimer *timer, struct task_struct *p)
 	if (CPUCLOCK_PERTHREAD(timer->it_clock))
 		tick_dep_set_task(p, TICK_DEP_BIT_POSIX_TIMER);
 	else
-		tick_dep_set_signal(p, TICK_DEP_BIT_POSIX_TIMER);
+		tick_dep_set_signal(p->signal, TICK_DEP_BIT_POSIX_TIMER);
 }
 
 /*
@@ -771,6 +728,7 @@ static int posix_cpu_timer_set(struct k_itimer *timer, int timer_flags,
 				old->it_value.tv_sec = 0;
 			}
 		}
+
 		old->it_interval = ns_to_timespec64(old_incr);
 	}
 
@@ -795,10 +753,9 @@ static int posix_cpu_timer_set(struct k_itimer *timer, int timer_flags,
 	 * arm the timer (we'll just fake it for timer_gettime).
 	 */
 	cpu_timer_setexpires(ctmr, new_expires);
-	if (new_expires != 0 && val < new_expires)
+	if (new_expires != 0 && val < new_expires) {
 		arm_timer(timer, p);
-	else
-		trigger_base_recalc_expires(timer, p);
+	}
 
 	/*
 	 * Install the new reload setting, and
@@ -818,11 +775,11 @@ static int posix_cpu_timer_set(struct k_itimer *timer, int timer_flags,
 
 	unlock_task_sighand(p, &flags);
 
-	if (new_expires && val >= new_expires) {
+	if (new_expires != 0 && !(val < new_expires)) {
 		/*
-		 * The designated time already passed, so we notify immediately,
-		 * even if the thread never runs to accumulate more time on this
-		 * clock.
+		 * The designated time already passed, so we notify
+		 * immediately, even if the thread never runs to
+		 * accumulate more time on this clock.
 		 */
 		cpu_timer_fire(timer);
 	}
@@ -1388,7 +1345,7 @@ static void handle_posix_cpu_timers(struct task_struct *tsk)
 		check_process_timers(tsk, &firing);
 
 		/*
-		 * The above timer checks have updated the expiry cache and
+		 * The above timer checks have updated the exipry cache and
 		 * because nothing can have queued or modified timers after
 		 * sighand lock was taken above it is guaranteed to be
 		 * consistent. So the next timer interrupt fastpath check
@@ -1529,8 +1486,9 @@ void set_process_cpu_timer(struct task_struct *tsk, unsigned int clkid,
 			}
 		}
 
-		if (*newval)
-			*newval += now;
+		if (!*newval)
+			return;
+		*newval += now;
 	}
 
 	/*
@@ -1540,7 +1498,7 @@ void set_process_cpu_timer(struct task_struct *tsk, unsigned int clkid,
 	if (*newval < *nextevt)
 		*nextevt = *newval;
 
-	tick_dep_set_signal(tsk, TICK_DEP_BIT_POSIX_TIMER);
+	tick_dep_set_signal(tsk->signal, TICK_DEP_BIT_POSIX_TIMER);
 }
 
 static int do_cpu_nanosleep(const clockid_t which_clock, int flags,

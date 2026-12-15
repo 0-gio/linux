@@ -279,11 +279,17 @@ bool dso__needs_decompress(struct dso *dso)
 		dso->symtab_type == DSO_BINARY_TYPE__GUEST_KMODULE_COMP;
 }
 
-int filename__decompress(const char *name, char *pathname,
-			 size_t len, int comp, int *err)
+static int decompress_kmodule(struct dso *dso, const char *name,
+			      char *pathname, size_t len)
 {
 	char tmpbuf[] = KMOD_DECOMP_NAME;
 	int fd = -1;
+
+	if (!dso__needs_decompress(dso))
+		return -1;
+
+	if (dso->comp == COMP_ID__NONE)
+		return -1;
 
 	/*
 	 * We have proper compression id for DSO and yet the file
@@ -298,17 +304,17 @@ int filename__decompress(const char *name, char *pathname,
 	 * To keep this transparent, we detect this and return the file
 	 * descriptor to the uncompressed file.
 	 */
-	if (!compressions[comp].is_compressed(name))
+	if (!compressions[dso->comp].is_compressed(name))
 		return open(name, O_RDONLY);
 
 	fd = mkstemp(tmpbuf);
 	if (fd < 0) {
-		*err = errno;
+		dso->load_errno = errno;
 		return -1;
 	}
 
-	if (compressions[comp].decompress(name, fd)) {
-		*err = DSO_LOAD_ERRNO__DECOMPRESSION_FAILURE;
+	if (compressions[dso->comp].decompress(name, fd)) {
+		dso->load_errno = DSO_LOAD_ERRNO__DECOMPRESSION_FAILURE;
 		close(fd);
 		fd = -1;
 	}
@@ -320,19 +326,6 @@ int filename__decompress(const char *name, char *pathname,
 		strlcpy(pathname, tmpbuf, len);
 
 	return fd;
-}
-
-static int decompress_kmodule(struct dso *dso, const char *name,
-			      char *pathname, size_t len)
-{
-	if (!dso__needs_decompress(dso))
-		return -1;
-
-	if (dso->comp == COMP_ID__NONE)
-		return -1;
-
-	return filename__decompress(name, pathname, len, dso->comp,
-				    &dso->load_errno);
 }
 
 int dso__decompress_kmodule_fd(struct dso *dso, const char *name)

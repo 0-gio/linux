@@ -181,11 +181,11 @@ int efx_set_mac_address(struct net_device *net_dev, void *data)
 
 	/* save old address */
 	ether_addr_copy(old_addr, net_dev->dev_addr);
-	eth_hw_addr_set(net_dev, new_addr);
+	ether_addr_copy(net_dev->dev_addr, new_addr);
 	if (efx->type->set_mac_address) {
 		rc = efx->type->set_mac_address(efx);
 		if (rc) {
-			eth_hw_addr_set(net_dev, old_addr);
+			ether_addr_copy(net_dev->dev_addr, old_addr);
 			return rc;
 		}
 	}
@@ -1162,9 +1162,8 @@ void efx_fini_io(struct efx_nic *efx)
 }
 
 #ifdef CONFIG_SFC_MCDI_LOGGING
-static ssize_t mcdi_logging_show(struct device *dev,
-				 struct device_attribute *attr,
-				 char *buf)
+static ssize_t show_mcdi_log(struct device *dev, struct device_attribute *attr,
+			     char *buf)
 {
 	struct efx_nic *efx = dev_get_drvdata(dev);
 	struct efx_mcdi_iface *mcdi = efx_mcdi(efx);
@@ -1172,9 +1171,8 @@ static ssize_t mcdi_logging_show(struct device *dev,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", mcdi->logging_enabled);
 }
 
-static ssize_t mcdi_logging_store(struct device *dev,
-				  struct device_attribute *attr,
-				  const char *buf, size_t count)
+static ssize_t set_mcdi_log(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
 {
 	struct efx_nic *efx = dev_get_drvdata(dev);
 	struct efx_mcdi_iface *mcdi = efx_mcdi(efx);
@@ -1184,7 +1182,7 @@ static ssize_t mcdi_logging_store(struct device *dev,
 	return count;
 }
 
-static DEVICE_ATTR_RW(mcdi_logging);
+static DEVICE_ATTR(mcdi_logging, 0644, show_mcdi_log, set_mcdi_log);
 
 void efx_init_mcdi_logging(struct efx_nic *efx)
 {

@@ -499,7 +499,7 @@ static int usx2y_urbs_start(struct snd_usx2y_substream *subs)
  cleanup:
 	if (err) {
 		usx2y_subs_startup_finish(usx2y);
-		usx2y_clients_stop(usx2y);	// something is completely wrong > stop everything
+		usx2y_clients_stop(usx2y);		// something is completely wroong > stop evrything
 	}
 	return err;
 }
@@ -990,7 +990,9 @@ static int usx2y_audio_stream_new(struct snd_card *card, int playback_endpoint, 
  */
 int usx2y_audio_create(struct snd_card *card)
 {
-	int err;
+	int err = 0;
+
+	INIT_LIST_HEAD(&usx2y(card)->pcm_list);
 
 	err = usx2y_audio_stream_new(card, 0xA, 0x8);
 	if (err < 0)

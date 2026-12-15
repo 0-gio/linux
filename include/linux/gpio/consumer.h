@@ -8,16 +8,27 @@
 #include <linux/err.h>
 
 struct device;
+
+/**
+ * Opaque descriptor for a GPIO. These are obtained using gpiod_get() and are
+ * preferable to the old integer-based handles.
+ *
+ * Contrary to integers, a pointer to a gpio_desc is guaranteed to be valid
+ * until the GPIO is released.
+ */
 struct gpio_desc;
+
+/**
+ * Opaque descriptor for a structure of GPIO array attributes.  This structure
+ * is attached to struct gpiod_descs obtained from gpiod_get_array() and can be
+ * passed back to get/set array functions in order to activate fast processing
+ * path if applicable.
+ */
 struct gpio_array;
 
 /**
- * struct gpio_descs - Struct containing an array of descriptors that can be
- *                     obtained using gpiod_get_array()
- *
- * @info:	Pointer to the opaque gpio_array structure
- * @ndescs:	Number of held descriptors
- * @desc:	Array of pointers to GPIO descriptors
+ * Struct containing an array of descriptors that can be obtained using
+ * gpiod_get_array().
  */
 struct gpio_descs {
 	struct gpio_array *info;
@@ -32,16 +43,8 @@ struct gpio_descs {
 #define GPIOD_FLAGS_BIT_NONEXCLUSIVE	BIT(4)
 
 /**
- * enum gpiod_flags - Optional flags that can be passed to one of gpiod_* to
- *                    configure direction and output value. These values
- *                    cannot be OR'd.
- *
- * @GPIOD_ASIS:			Don't change anything
- * @GPIOD_IN:			Set lines to input mode
- * @GPIOD_OUT_LOW:		Set lines to output and drive them low
- * @GPIOD_OUT_HIGH:		Set lines to output and drive them high
- * @GPIOD_OUT_LOW_OPEN_DRAIN:	Set lines to open-drain output and drive them low
- * @GPIOD_OUT_HIGH_OPEN_DRAIN:	Set lines to open-drain output and drive them high
+ * Optional flags that can be passed to one of gpiod_* to configure direction
+ * and output value. These values cannot be OR'd.
  */
 enum gpiod_flags {
 	GPIOD_ASIS	= 0,
@@ -155,7 +158,7 @@ int gpiod_set_raw_array_value_cansleep(unsigned int array_size,
 				       unsigned long *value_bitmap);
 
 int gpiod_set_config(struct gpio_desc *desc, unsigned long config);
-int gpiod_set_debounce(struct gpio_desc *desc, unsigned int debounce);
+int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce);
 int gpiod_set_transitory(struct gpio_desc *desc, bool transitory);
 void gpiod_toggle_active_low(struct gpio_desc *desc);
 
@@ -478,7 +481,7 @@ static inline int gpiod_set_config(struct gpio_desc *desc, unsigned long config)
 	return -ENOSYS;
 }
 
-static inline int gpiod_set_debounce(struct gpio_desc *desc, unsigned int debounce)
+static inline int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce)
 {
 	/* GPIO can never have been requested */
 	WARN_ON(desc);
@@ -606,7 +609,7 @@ struct gpio_desc *devm_fwnode_get_gpiod_from_child(struct device *dev,
 #if IS_ENABLED(CONFIG_GPIOLIB) && IS_ENABLED(CONFIG_OF_GPIO)
 struct device_node;
 
-struct gpio_desc *gpiod_get_from_of_node(const struct device_node *node,
+struct gpio_desc *gpiod_get_from_of_node(struct device_node *node,
 					 const char *propname, int index,
 					 enum gpiod_flags dflags,
 					 const char *label);
@@ -616,7 +619,7 @@ struct gpio_desc *gpiod_get_from_of_node(const struct device_node *node,
 struct device_node;
 
 static inline
-struct gpio_desc *gpiod_get_from_of_node(const struct device_node *node,
+struct gpio_desc *gpiod_get_from_of_node(struct device_node *node,
 					 const char *propname, int index,
 					 enum gpiod_flags dflags,
 					 const char *label)
@@ -630,7 +633,7 @@ struct gpio_desc *gpiod_get_from_of_node(const struct device_node *node,
 struct device_node;
 
 struct gpio_desc *devm_gpiod_get_from_of_node(struct device *dev,
-					      const struct device_node *node,
+					      struct device_node *node,
 					      const char *propname, int index,
 					      enum gpiod_flags dflags,
 					      const char *label);
@@ -641,7 +644,7 @@ struct device_node;
 
 static inline
 struct gpio_desc *devm_gpiod_get_from_of_node(struct device *dev,
-					      const struct device_node *node,
+					      struct device_node *node,
 					      const char *propname, int index,
 					      enum gpiod_flags dflags,
 					      const char *label)
@@ -677,9 +680,9 @@ struct acpi_gpio_mapping {
 	unsigned int quirks;
 };
 
-struct acpi_device;
-
 #if IS_ENABLED(CONFIG_GPIOLIB) && IS_ENABLED(CONFIG_ACPI)
+
+struct acpi_device;
 
 int acpi_dev_add_driver_gpios(struct acpi_device *adev,
 			      const struct acpi_gpio_mapping *gpios);
@@ -689,9 +692,9 @@ int devm_acpi_dev_add_driver_gpios(struct device *dev,
 				   const struct acpi_gpio_mapping *gpios);
 void devm_acpi_dev_remove_driver_gpios(struct device *dev);
 
-struct gpio_desc *acpi_get_and_request_gpiod(char *path, int pin, char *label);
-
 #else  /* CONFIG_GPIOLIB && CONFIG_ACPI */
+
+struct acpi_device;
 
 static inline int acpi_dev_add_driver_gpios(struct acpi_device *adev,
 			      const struct acpi_gpio_mapping *gpios)

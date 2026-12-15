@@ -64,6 +64,7 @@ static struct sas_domain_function_template mvs_transport_ops = {
 
 	.lldd_abort_task	= mvs_abort_task,
 	.lldd_abort_task_set    = mvs_abort_task_set,
+	.lldd_clear_aca         = mvs_clear_aca,
 	.lldd_clear_task_set    = mvs_clear_task_set,
 	.lldd_I_T_nexus_reset	= mvs_I_T_nexus_reset,
 	.lldd_lu_reset 		= mvs_lu_reset,
@@ -692,17 +693,22 @@ static struct pci_driver mvs_pci_driver = {
 	.remove		= mvs_pci_remove,
 };
 
-static ssize_t driver_version_show(struct device *cdev,
-				   struct device_attribute *attr, char *buffer)
+static ssize_t
+mvs_show_driver_version(struct device *cdev,
+		struct device_attribute *attr,  char *buffer)
 {
 	return sysfs_emit(buffer, "%s\n", DRV_VERSION);
 }
 
-static DEVICE_ATTR_RO(driver_version);
+static DEVICE_ATTR(driver_version,
+			 S_IRUGO,
+			 mvs_show_driver_version,
+			 NULL);
 
-static ssize_t interrupt_coalescing_store(struct device *cdev,
-					  struct device_attribute *attr,
-					  const char *buffer, size_t size)
+static ssize_t
+mvs_store_interrupt_coalescing(struct device *cdev,
+			struct device_attribute *attr,
+			const char *buffer, size_t size)
 {
 	unsigned int val = 0;
 	struct mvs_info *mvi = NULL;
@@ -740,13 +746,16 @@ static ssize_t interrupt_coalescing_store(struct device *cdev,
 	return strlen(buffer);
 }
 
-static ssize_t interrupt_coalescing_show(struct device *cdev,
-					 struct device_attribute *attr, char *buffer)
+static ssize_t mvs_show_interrupt_coalescing(struct device *cdev,
+			struct device_attribute *attr, char *buffer)
 {
 	return sysfs_emit(buffer, "%d\n", interrupt_coalescing);
 }
 
-static DEVICE_ATTR_RW(interrupt_coalescing);
+static DEVICE_ATTR(interrupt_coalescing,
+			 S_IRUGO|S_IWUSR,
+			 mvs_show_interrupt_coalescing,
+			 mvs_store_interrupt_coalescing);
 
 static int __init mvs_init(void)
 {

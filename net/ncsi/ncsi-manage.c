@@ -629,7 +629,7 @@ static int clear_one_vid(struct ncsi_dev_priv *ndp, struct ncsi_channel *nc,
 	return 0;
 }
 
-/* Find an outstanding VLAN tag and construct a "Set VLAN Filter - Enable"
+/* Find an outstanding VLAN tag and constuct a "Set VLAN Filter - Enable"
  * packet.
  */
 static int set_one_vid(struct ncsi_dev_priv *ndp, struct ncsi_channel *nc,
@@ -725,7 +725,7 @@ static int ncsi_oem_gma_handler_bcm(struct ncsi_cmd_arg *nca)
 	nca->payload = NCSI_OEM_BCM_CMD_GMA_LEN;
 
 	memset(data, 0, NCSI_OEM_BCM_CMD_GMA_LEN);
-	*(unsigned int *)data = ntohl((__force __be32)NCSI_OEM_MFR_BCM_ID);
+	*(unsigned int *)data = ntohl(NCSI_OEM_MFR_BCM_ID);
 	data[5] = NCSI_OEM_BCM_CMD_GMA;
 
 	nca->data = data;
@@ -749,7 +749,7 @@ static int ncsi_oem_gma_handler_mlx(struct ncsi_cmd_arg *nca)
 	nca->payload = NCSI_OEM_MLX_CMD_GMA_LEN;
 
 	memset(&u, 0, sizeof(u));
-	u.data_u32[0] = ntohl((__force __be32)NCSI_OEM_MFR_MLX_ID);
+	u.data_u32[0] = ntohl(NCSI_OEM_MFR_MLX_ID);
 	u.data_u8[5] = NCSI_OEM_MLX_CMD_GMA;
 	u.data_u8[6] = NCSI_OEM_MLX_CMD_GMA_PARAM;
 
@@ -772,7 +772,7 @@ static int ncsi_oem_smaf_mlx(struct ncsi_cmd_arg *nca)
 	int ret = 0;
 
 	memset(&u, 0, sizeof(u));
-	u.data_u32[0] = ntohl((__force __be32)NCSI_OEM_MFR_MLX_ID);
+	u.data_u32[0] = ntohl(NCSI_OEM_MFR_MLX_ID);
 	u.data_u8[5] = NCSI_OEM_MLX_CMD_SMAF;
 	u.data_u8[6] = NCSI_OEM_MLX_CMD_SMAF_PARAM;
 	memcpy(&u.data_u8[MLX_SMAF_MAC_ADDR_OFFSET],
@@ -791,36 +791,13 @@ static int ncsi_oem_smaf_mlx(struct ncsi_cmd_arg *nca)
 	return ret;
 }
 
-static int ncsi_oem_gma_handler_intel(struct ncsi_cmd_arg *nca)
-{
-	unsigned char data[NCSI_OEM_INTEL_CMD_GMA_LEN];
-	int ret = 0;
-
-	nca->payload = NCSI_OEM_INTEL_CMD_GMA_LEN;
-
-	memset(data, 0, NCSI_OEM_INTEL_CMD_GMA_LEN);
-	*(unsigned int *)data = ntohl((__force __be32)NCSI_OEM_MFR_INTEL_ID);
-	data[4] = NCSI_OEM_INTEL_CMD_GMA;
-
-	nca->data = data;
-
-	ret = ncsi_xmit_cmd(nca);
-	if (ret)
-		netdev_err(nca->ndp->ndev.dev,
-			   "NCSI: Failed to transmit cmd 0x%x during configure\n",
-			   nca->type);
-
-	return ret;
-}
-
 /* OEM Command handlers initialization */
 static struct ncsi_oem_gma_handler {
 	unsigned int	mfr_id;
 	int		(*handler)(struct ncsi_cmd_arg *nca);
 } ncsi_oem_gma_handlers[] = {
 	{ NCSI_OEM_MFR_BCM_ID, ncsi_oem_gma_handler_bcm },
-	{ NCSI_OEM_MFR_MLX_ID, ncsi_oem_gma_handler_mlx },
-	{ NCSI_OEM_MFR_INTEL_ID, ncsi_oem_gma_handler_intel }
+	{ NCSI_OEM_MFR_MLX_ID, ncsi_oem_gma_handler_mlx }
 };
 
 static int ncsi_gma_handler(struct ncsi_cmd_arg *nca, unsigned int mf_id)
@@ -1038,34 +1015,17 @@ static void ncsi_configure_channel(struct ncsi_dev_priv *ndp)
 			  : ncsi_dev_state_config_clear_vids;
 		break;
 	case ncsi_dev_state_config_oem_gma:
-		nd->state = ncsi_dev_state_config_apply_mac;
+		nd->state = ncsi_dev_state_config_clear_vids;
 
+		nca.type = NCSI_PKT_CMD_OEM;
 		nca.package = np->id;
 		nca.channel = nc->id;
 		ndp->pending_req_num = 1;
-		if (nc->version.major >= 1 && nc->version.minor >= 2) {
-			nca.type = NCSI_PKT_CMD_GMCMA;
-			ret = ncsi_xmit_cmd(&nca);
-		} else {
-			nca.type = NCSI_PKT_CMD_OEM;
-			ret = ncsi_gma_handler(&nca, nc->version.mf_id);
-		}
-		if (ret < 0) {
-			nd->state = ncsi_dev_state_config_clear_vids;
+		ret = ncsi_gma_handler(&nca, nc->version.mf_id);
+		if (ret < 0)
 			schedule_work(&ndp->work);
-		}
 
 		break;
-	case ncsi_dev_state_config_apply_mac:
-		rtnl_lock();
-		ret = dev_set_mac_address(dev, &ndp->pending_mac, NULL);
-		rtnl_unlock();
-		if (ret < 0)
-			netdev_warn(dev, "NCSI: 'Writing MAC address to device failed\n");
-
-		nd->state = ncsi_dev_state_config_clear_vids;
-
-		fallthrough;
 	case ncsi_dev_state_config_clear_vids:
 	case ncsi_dev_state_config_svf:
 	case ncsi_dev_state_config_ev:

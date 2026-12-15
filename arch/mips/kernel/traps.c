@@ -72,8 +72,6 @@
 
 #include <asm/mach-loongson64/cpucfg-emul.h>
 
-#include "access-helper.h"
-
 extern void check_wait(void);
 extern asmlinkage void rollback_handle_int(void);
 extern asmlinkage void handle_int(void);
@@ -110,8 +108,7 @@ void (*board_bind_eic_interrupt)(int irq, int regset);
 void (*board_ebase_setup)(void);
 void(*board_cache_error_setup)(void);
 
-static void show_raw_backtrace(unsigned long reg29, const char *loglvl,
-			       bool user)
+static void show_raw_backtrace(unsigned long reg29, const char *loglvl)
 {
 	unsigned long *sp = (unsigned long *)(reg29 & ~3);
 	unsigned long addr;
@@ -121,7 +118,9 @@ static void show_raw_backtrace(unsigned long reg29, const char *loglvl,
 	printk("%s\n", loglvl);
 #endif
 	while (!kstack_end(sp)) {
-		if (__get_addr(&addr, sp++, user)) {
+		unsigned long __user *p =
+			(unsigned long __user *)(unsigned long)sp++;
+		if (__get_user(addr, p)) {
 			printk("%s (Bad stack address)", loglvl);
 			break;
 		}
@@ -142,7 +141,7 @@ __setup("raw_show_trace", set_raw_show_trace);
 #endif
 
 static void show_backtrace(struct task_struct *task, const struct pt_regs *regs,
-			   const char *loglvl, bool user)
+			   const char *loglvl)
 {
 	unsigned long sp = regs->regs[29];
 	unsigned long ra = regs->regs[31];
@@ -152,7 +151,7 @@ static void show_backtrace(struct task_struct *task, const struct pt_regs *regs,
 		task = current;
 
 	if (raw_show_trace || user_mode(regs) || !__kernel_text_address(pc)) {
-		show_raw_backtrace(sp, loglvl, user);
+		show_raw_backtrace(sp, loglvl);
 		return;
 	}
 	printk("%sCall Trace:\n", loglvl);
@@ -168,12 +167,12 @@ static void show_backtrace(struct task_struct *task, const struct pt_regs *regs,
  * with at least a bit of error checking ...
  */
 static void show_stacktrace(struct task_struct *task,
-	const struct pt_regs *regs, const char *loglvl, bool user)
+	const struct pt_regs *regs, const char *loglvl)
 {
 	const int field = 2 * sizeof(unsigned long);
-	unsigned long stackdata;
+	long stackdata;
 	int i;
-	unsigned long *sp = (unsigned long *)regs->regs[29];
+	unsigned long __user *sp = (unsigned long __user *)regs->regs[29];
 
 	printk("%sStack :", loglvl);
 	i = 0;
@@ -187,7 +186,7 @@ static void show_stacktrace(struct task_struct *task,
 			break;
 		}
 
-		if (__get_addr(&stackdata, sp++, user)) {
+		if (__get_user(stackdata, sp++)) {
 			pr_cont(" (Bad stack address)");
 			break;
 		}
@@ -196,12 +195,13 @@ static void show_stacktrace(struct task_struct *task,
 		i++;
 	}
 	pr_cont("\n");
-	show_backtrace(task, regs, loglvl, user);
+	show_backtrace(task, regs, loglvl);
 }
 
 void show_stack(struct task_struct *task, unsigned long *sp, const char *loglvl)
 {
 	struct pt_regs regs;
+	mm_segment_t old_fs = get_fs();
 
 	regs.cp0_status = KSU_KERNEL;
 	if (sp) {
@@ -217,42 +217,68 @@ void show_stack(struct task_struct *task, unsigned long *sp, const char *loglvl)
 			prepare_frametrace(&regs);
 		}
 	}
-	show_stacktrace(task, &regs, loglvl, false);
+	/*
+	 * show_stack() deals exclusively with kernel mode, so be sure to access
+	 * the stack in the kernel (not user) address space.
+	 */
+	set_fs(KERNEL_DS);
+	show_stacktrace(task, &regs, loglvl);
+	set_fs(old_fs);
 }
 
-static void show_code(void *pc, bool user)
+static void show_code(unsigned int __user *pc)
 {
 	long i;
-	unsigned short *pc16 = NULL;
+	unsigned short __user *pc16 = NULL;
 
 	printk("Code:");
 
 	if ((unsigned long)pc & 1)
-		pc16 = (u16 *)((unsigned long)pc & ~1);
-
+		pc16 = (unsigned short __user *)((unsigned long)pc & ~1);
 	for(i = -3 ; i < 6 ; i++) {
-		if (pc16) {
-			u16 insn16;
-
-			if (__get_inst16(&insn16, pc16 + i, user))
-				goto bad_address;
-
-			pr_cont("%c%04x%c", (i?' ':'<'), insn16, (i?' ':'>'));
-		} else {
-			u32 insn32;
-
-			if (__get_inst32(&insn32, (u32 *)pc + i, user))
-				goto bad_address;
-
-			pr_cont("%c%08x%c", (i?' ':'<'), insn32, (i?' ':'>'));
+		unsigned int insn;
+		if (pc16 ? __get_user(insn, pc16 + i) : __get_user(insn, pc + i)) {
+			pr_cont(" (Bad address in epc)\n");
+			break;
 		}
+		pr_cont("%c%0*x%c", (i?' ':'<'), pc16 ? 4 : 8, insn, (i?' ':'>'));
 	}
 	pr_cont("\n");
-	return;
-
-bad_address:
-	pr_cont(" (Bad address in epc)\n\n");
 }
+
+#ifdef CONFIG_CPU_HAS_RADIAX
+static void __show_radiax(struct task_struct *tsk)
+{
+	struct mips_radiax_struct *regs = &tsk->thread.radiax;
+
+	printk("CBS0  : %08x\n", (uint32_t)regs->radiaxr[0]);
+	printk("CBS1  : %08x\n", (uint32_t)regs->radiaxr[1]);
+	printk("CBS2  : %08x\n", (uint32_t)regs->radiaxr[2]);
+	printk("CBE0  : %08x\n", (uint32_t)regs->radiaxr[3]);
+	printk("CBE1  : %08x\n", (uint32_t)regs->radiaxr[4]);
+	printk("CBE2  : %08x\n", (uint32_t)regs->radiaxr[5]);
+	printk("LPS0  : %08x\n", (uint32_t)regs->radiaxr[6]);
+	printk("LPE0  : %08x\n", (uint32_t)regs->radiaxr[7]);
+	printk("LPC0  : %08x\n", (uint32_t)regs->radiaxr[8]);
+	printk("MMD   : %08x\n", (uint32_t)regs->radiaxr[9]);
+	printk("M0LL  : %08x\n", (uint32_t)regs->radiaxr[10]);
+	printk("M0LH  : %08x\n", (uint32_t)regs->radiaxr[11]);
+	printk("M0HL  : %08x\n", (uint32_t)regs->radiaxr[12]);
+	printk("M0HH  : %08x\n", (uint32_t)regs->radiaxr[13]);
+	printk("M1LL  : %08x\n", (uint32_t)regs->radiaxr[14]);
+	printk("M1LH  : %08x\n", (uint32_t)regs->radiaxr[15]);
+	printk("M1HL  : %08x\n", (uint32_t)regs->radiaxr[16]);
+	printk("M1HH  : %08x\n", (uint32_t)regs->radiaxr[17]);
+	printk("M2LL  : %08x\n", (uint32_t)regs->radiaxr[18]);
+	printk("M2LH  : %08x\n", (uint32_t)regs->radiaxr[19]);
+	printk("M2HL  : %08x\n", (uint32_t)regs->radiaxr[20]);
+	printk("M2HH  : %08x\n", (uint32_t)regs->radiaxr[21]);
+	printk("M3LL  : %08x\n", (uint32_t)regs->radiaxr[22]);
+	printk("M3LH  : %08x\n", (uint32_t)regs->radiaxr[23]);
+	printk("M3HL  : %08x\n", (uint32_t)regs->radiaxr[24]);
+	printk("N3HH  : %08x\n", (uint32_t)regs->radiaxr[25]);
+}
+#endif
 
 static void __show_regs(const struct pt_regs *regs)
 {
@@ -350,6 +376,10 @@ static void __show_regs(const struct pt_regs *regs)
 
 	printk("PrId  : %08x (%s)\n", read_c0_prid(),
 	       cpu_name_string());
+
+#ifdef CONFIG_CPU_HAS_RADIAX
+	__show_radiax(current);
+#endif
 }
 
 /*
@@ -364,6 +394,7 @@ void show_regs(struct pt_regs *regs)
 void show_registers(struct pt_regs *regs)
 {
 	const int field = 2 * sizeof(unsigned long);
+	mm_segment_t old_fs = get_fs();
 
 	__show_regs(regs);
 	print_modules();
@@ -378,9 +409,13 @@ void show_registers(struct pt_regs *regs)
 			printk("*HwTLS: %0*lx\n", field, tls);
 	}
 
-	show_stacktrace(current, regs, KERN_DEFAULT, user_mode(regs));
-	show_code((void *)regs->cp0_epc, user_mode(regs));
+	if (!user_mode(regs))
+		/* Necessary for getting the correct stack content */
+		set_fs(KERNEL_DS);
+	show_stacktrace(current, regs, KERN_DEFAULT);
+	show_code((unsigned int __user *) regs->cp0_epc);
 	printk("\n");
+	set_fs(old_fs);
 }
 
 static DEFINE_RAW_SPINLOCK(die_lock);
@@ -505,6 +540,7 @@ out:
 #define FUNC   0x0000003f
 #define SYNC   0x0000000f
 #define RDHWR  0x0000003b
+#define MFLXC0 0x40634000
 
 /*  microMIPS definitions   */
 #define MM_POOL32A_FUNC 0xfc00ffff
@@ -663,6 +699,18 @@ static int simulate_rdhwr(struct pt_regs *regs, int rd, int rt)
 
 static int simulate_rdhwr_normal(struct pt_regs *regs, unsigned int opcode)
 {
+#ifdef CONFIG_CPU_RLX
+	if (opcode == MFLXC0) {
+		struct thread_info *ti = task_thread_info(current);
+		int rt = (opcode & RT) >> 16;
+
+		perf_sw_event(PERF_COUNT_SW_EMULATION_FAULTS,
+				1, regs, 0);
+
+		regs->regs[rt] = ti->tp_value;
+		return 0;
+	}
+#else
 	if ((opcode & OPCODE) == SPEC3 && (opcode & FUNC) == RDHWR) {
 		int rd = (opcode & RD) >> 11;
 		int rt = (opcode & RT) >> 16;
@@ -670,6 +718,7 @@ static int simulate_rdhwr_normal(struct pt_regs *regs, unsigned int opcode)
 		simulate_rdhwr(regs, rd, rt);
 		return 0;
 	}
+#endif
 
 	/* Not ours.  */
 	return -1;
@@ -784,6 +833,7 @@ void force_fcr31_sig(unsigned long fcr31, void __user *fault_addr,
 int process_fpemu_return(int sig, void __user *fault_addr, unsigned long fcr31)
 {
 	int si_code;
+	struct vm_area_struct *vma;
 
 	switch (sig) {
 	case 0:
@@ -799,7 +849,8 @@ int process_fpemu_return(int sig, void __user *fault_addr, unsigned long fcr31)
 
 	case SIGSEGV:
 		mmap_read_lock(current->mm);
-		if (vma_lookup(current->mm, (unsigned long)fault_addr))
+		vma = find_vma(current->mm, (unsigned long)fault_addr);
+		if (vma && (vma->vm_start <= (unsigned long)fault_addr))
 			si_code = SEGV_ACCERR;
 		else
 			si_code = SEGV_MAPERR;
@@ -1023,14 +1074,18 @@ asmlinkage void do_bp(struct pt_regs *regs)
 	unsigned long epc = msk_isa16_mode(exception_epc(regs));
 	unsigned int opcode, bcode;
 	enum ctx_state prev_state;
-	bool user = user_mode(regs);
+	mm_segment_t seg;
+
+	seg = get_fs();
+	if (!user_mode(regs))
+		set_fs(KERNEL_DS);
 
 	prev_state = exception_enter();
 	current->thread.trap_nr = (regs->cp0_cause >> 2) & 0x1f;
 	if (get_isa16_mode(regs->cp0_epc)) {
 		u16 instr[2];
 
-		if (__get_inst16(&instr[0], (u16 *)epc, user))
+		if (__get_user(instr[0], (u16 __user *)epc))
 			goto out_sigsegv;
 
 		if (!cpu_has_mmips) {
@@ -1041,13 +1096,13 @@ asmlinkage void do_bp(struct pt_regs *regs)
 			bcode = instr[0] & 0xf;
 		} else {
 			/* 32-bit microMIPS BREAK */
-			if (__get_inst16(&instr[1], (u16 *)(epc + 2), user))
+			if (__get_user(instr[1], (u16 __user *)(epc + 2)))
 				goto out_sigsegv;
 			opcode = (instr[0] << 16) | instr[1];
 			bcode = (opcode >> 6) & ((1 << 20) - 1);
 		}
 	} else {
-		if (__get_inst32(&opcode, (u32 *)epc, user))
+		if (__get_user(opcode, (unsigned int __user *)epc))
 			goto out_sigsegv;
 		bcode = (opcode >> 6) & ((1 << 20) - 1);
 	}
@@ -1097,6 +1152,7 @@ asmlinkage void do_bp(struct pt_regs *regs)
 	do_trap_or_bp(regs, bcode, TRAP_BRKPT, "Break");
 
 out:
+	set_fs(seg);
 	exception_exit(prev_state);
 	return;
 
@@ -1110,21 +1166,25 @@ asmlinkage void do_tr(struct pt_regs *regs)
 	u32 opcode, tcode = 0;
 	enum ctx_state prev_state;
 	u16 instr[2];
-	bool user = user_mode(regs);
+	mm_segment_t seg;
 	unsigned long epc = msk_isa16_mode(exception_epc(regs));
+
+	seg = get_fs();
+	if (!user_mode(regs))
+		set_fs(KERNEL_DS);
 
 	prev_state = exception_enter();
 	current->thread.trap_nr = (regs->cp0_cause >> 2) & 0x1f;
 	if (get_isa16_mode(regs->cp0_epc)) {
-		if (__get_inst16(&instr[0], (u16 *)(epc + 0), user) ||
-		    __get_inst16(&instr[1], (u16 *)(epc + 2), user))
+		if (__get_user(instr[0], (u16 __user *)(epc + 0)) ||
+		    __get_user(instr[1], (u16 __user *)(epc + 2)))
 			goto out_sigsegv;
 		opcode = (instr[0] << 16) | instr[1];
 		/* Immediate versions don't provide a code.  */
 		if (!(opcode & OPCODE))
 			tcode = (opcode >> 12) & ((1 << 4) - 1);
 	} else {
-		if (__get_inst32(&opcode, (u32 *)epc, user))
+		if (__get_user(opcode, (u32 __user *)epc))
 			goto out_sigsegv;
 		/* Immediate versions don't provide a code.  */
 		if (!(opcode & OPCODE))
@@ -1134,6 +1194,7 @@ asmlinkage void do_tr(struct pt_regs *regs)
 	do_trap_or_bp(regs, tcode, 0, "Trap");
 
 out:
+	set_fs(seg);
 	exception_exit(prev_state);
 	return;
 
@@ -1196,10 +1257,10 @@ no_r2_instr:
 		if (!cpu_has_llsc && status < 0)
 			status = simulate_llsc(regs, opcode);
 
-		if (status < 0)
+		if (!cpu_has_userlocal && status < 0)
 			status = simulate_rdhwr_normal(regs, opcode);
 
-		if (status < 0)
+		if (!cpu_has_sync && status < 0)
 			status = simulate_sync(regs, opcode);
 
 		if (status < 0)
@@ -1384,7 +1445,7 @@ out:
 	return 0;
 }
 
-#else /* !CONFIG_MIPS_FP_SUPPORT */
+#elif defined(CONFIG_CPU_HAS_MSA)
 
 static int enable_restore_fp_context(int msa)
 {
@@ -1480,7 +1541,6 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 		/* Send a signal if required.  */
 		if (!process_fpemu_return(sig, fault_addr, fcr31) && !err)
 			mt_ase_fp_affinity();
-
 		break;
 	}
 #else /* CONFIG_MIPS_FP_SUPPORT */
@@ -1498,6 +1558,7 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 	exception_exit(prev_state);
 }
 
+#ifdef CONFIG_CPU_HAS_MSA
 asmlinkage void do_msa_fpe(struct pt_regs *regs, unsigned int msacsr)
 {
 	enum ctx_state prev_state;
@@ -1538,7 +1599,9 @@ asmlinkage void do_msa(struct pt_regs *regs)
 out:
 	exception_exit(prev_state);
 }
+#endif
 
+#ifndef CONFIG_CPU_RLX
 asmlinkage void do_mdmx(struct pt_regs *regs)
 {
 	enum ctx_state prev_state;
@@ -1547,10 +1610,12 @@ asmlinkage void do_mdmx(struct pt_regs *regs)
 	force_sig(SIGILL);
 	exception_exit(prev_state);
 }
+#endif
 
 /*
  * Called with interrupts disabled.
  */
+#ifdef CONFIG_HARDWARE_WATCHPOINTS
 asmlinkage void do_watch(struct pt_regs *regs)
 {
 	enum ctx_state prev_state;
@@ -1577,11 +1642,14 @@ asmlinkage void do_watch(struct pt_regs *regs)
 	}
 	exception_exit(prev_state);
 }
+#endif
 
+#ifndef CONFIG_CPU_RLX
 asmlinkage void do_mcheck(struct pt_regs *regs)
 {
 	int multi_match = regs->cp0_status & ST0_TS;
 	enum ctx_state prev_state;
+	mm_segment_t old_fs = get_fs();
 
 	prev_state = exception_enter();
 	show_regs(regs);
@@ -1592,7 +1660,12 @@ asmlinkage void do_mcheck(struct pt_regs *regs)
 		dump_tlb_all();
 	}
 
-	show_code((void *)regs->cp0_epc, user_mode(regs));
+	if (!user_mode(regs))
+		set_fs(KERNEL_DS);
+
+	show_code((unsigned int __user *) regs->cp0_epc);
+
+	set_fs(old_fs);
 
 	/*
 	 * Some chips may have other causes of machine check (e.g. SB1
@@ -1602,7 +1675,9 @@ asmlinkage void do_mcheck(struct pt_regs *regs)
 	      "matching entries in the TLB.",
 	      (multi_match) ? "" : "not ");
 }
+#endif
 
+#ifdef CONFIG_MIPS_MT
 asmlinkage void do_mt(struct pt_regs *regs)
 {
 	int subcode;
@@ -1637,8 +1712,10 @@ asmlinkage void do_mt(struct pt_regs *regs)
 
 	force_sig(SIGILL);
 }
+#endif
 
 
+#ifdef CONFIG_CPU_HAS_DSP
 asmlinkage void do_dsp(struct pt_regs *regs)
 {
 	if (cpu_has_dsp)
@@ -1646,6 +1723,7 @@ asmlinkage void do_dsp(struct pt_regs *regs)
 
 	force_sig(SIGILL);
 }
+#endif
 
 asmlinkage void do_reserved(struct pt_regs *regs)
 {
@@ -1871,6 +1949,7 @@ asmlinkage void cache_parity_error(void)
 	panic("Can't handle the cache error!");
 }
 
+#ifndef CONFIG_CPU_RLX
 asmlinkage void do_ftlb(void)
 {
 	const int field = 2 * sizeof(unsigned long);
@@ -1993,22 +2072,14 @@ void __noreturn nmi_exception_handler(struct pt_regs *regs)
 	die(str, regs);
 	nmi_exit();
 }
+#endif
+
+#define VECTORSPACING 0x100	/* for EI/VI mode */
 
 unsigned long ebase;
 EXPORT_SYMBOL_GPL(ebase);
 unsigned long exception_handlers[32];
 unsigned long vi_handlers[64];
-
-void reserve_exception_space(phys_addr_t addr, unsigned long size)
-{
-	/*
-	 * reserve exception space on CPUs other than CPU0
-	 * is too late, since memblock is unavailable when APs
-	 * up
-	 */
-	if (smp_processor_id() == 0)
-		memblock_reserve(addr, size);
-}
 
 void __init *set_except_vector(int n, void *addr)
 {
@@ -2178,17 +2249,6 @@ EXPORT_SYMBOL_GPL(cp0_perfcount_irq);
 int cp0_fdc_irq;
 EXPORT_SYMBOL_GPL(cp0_fdc_irq);
 
-static int noulri;
-
-static int __init ulri_disable(char *s)
-{
-	pr_info("Disabling ulri\n");
-	noulri = 1;
-
-	return 1;
-}
-__setup("noulri", ulri_disable);
-
 /* configure STATUS register */
 static void configure_status(void)
 {
@@ -2226,7 +2286,7 @@ static void configure_hwrena(void)
 			  MIPS_HWRENA_CC |
 			  MIPS_HWRENA_CCRES;
 
-	if (!noulri && cpu_has_userlocal)
+	if (cpu_has_mips_r && cpu_has_userlocal)
 		hwrena |= MIPS_HWRENA_ULR;
 
 	if (hwrena)
@@ -2340,20 +2400,10 @@ void set_uncached_handler(unsigned long offset, void *addr,
 	memcpy((void *)(uncached_ebase + offset), addr, size);
 }
 
-static int __initdata rdhwr_noopt;
-static int __init set_rdhwr_noopt(char *str)
-{
-	rdhwr_noopt = 1;
-	return 1;
-}
-
-__setup("rdhwr_noopt", set_rdhwr_noopt);
-
 void __init trap_init(void)
 {
 	extern char except_vec3_generic;
 	extern char except_vec4;
-	extern char except_vec3_r4000;
 	unsigned long i, vec_size;
 	phys_addr_t ebase_pa;
 
@@ -2361,7 +2411,10 @@ void __init trap_init(void)
 
 	if (!cpu_has_mips_r2_r6) {
 		ebase = CAC_BASE;
+		ebase_pa = virt_to_phys((void *)ebase);
 		vec_size = 0x400;
+
+		memblock_reserve(ebase_pa, vec_size);
 	} else {
 		if (cpu_has_veic || cpu_has_vint)
 			vec_size = 0x200 + VECTORSPACING*64;
@@ -2427,8 +2480,10 @@ void __init trap_init(void)
 	/*
 	 * Only some CPUs have the watch exceptions.
 	 */
+#ifdef CONFIG_HARDWARE_WATCHPOINTS
 	if (cpu_has_watch)
 		set_except_vector(EXCCODE_WATCH, handle_watch);
+#endif
 
 	/*
 	 * Initialise interrupt handlers
@@ -2470,7 +2525,10 @@ void __init trap_init(void)
 	set_except_vector(EXCCODE_SYS, handle_sys);
 	set_except_vector(EXCCODE_BP, handle_bp);
 
-	if (rdhwr_noopt)
+#ifdef CONFIG_CPU_RLX
+	set_except_vector(EXCCODE_RI, handle_ri);
+#else
+	if (cpu_has_userlocal)
 		set_except_vector(EXCCODE_RI, handle_ri);
 	else {
 		if (cpu_has_vtag_icache)
@@ -2480,11 +2538,15 @@ void __init trap_init(void)
 		else
 			set_except_vector(EXCCODE_RI, handle_ri_rdhwr);
 	}
+#endif
 
 	set_except_vector(EXCCODE_CPU, handle_cpu);
 	set_except_vector(EXCCODE_OV, handle_ov);
-	set_except_vector(EXCCODE_TR, handle_tr);
-	set_except_vector(EXCCODE_MSAFPE, handle_msa_fpe);
+	if (cpu_has_tr)
+		set_except_vector(EXCCODE_TR, handle_tr);
+
+	if (cpu_has_msa)
+		set_except_vector(EXCCODE_MSAFPE, handle_msa_fpe);
 
 	if (board_nmi_handler_setup)
 		board_nmi_handler_setup();
@@ -2503,8 +2565,11 @@ void __init trap_init(void)
 		set_except_vector(EXCCODE_TLBXI, tlb_do_page_fault_0);
 	}
 
-	set_except_vector(EXCCODE_MSADIS, handle_msa);
-	set_except_vector(EXCCODE_MDMX, handle_mdmx);
+	if (cpu_has_msa)
+		set_except_vector(EXCCODE_MSADIS, handle_msa);
+
+	if (cpu_has_mdmx)
+		set_except_vector(EXCCODE_MDMX, handle_mdmx);
 
 	if (cpu_has_mcheck)
 		set_except_vector(EXCCODE_MCHECK, handle_mcheck);
@@ -2512,15 +2577,13 @@ void __init trap_init(void)
 	if (cpu_has_mipsmt)
 		set_except_vector(EXCCODE_THREAD, handle_mt);
 
-	set_except_vector(EXCCODE_DSPDIS, handle_dsp);
+	if (cpu_has_dsp)
+		set_except_vector(EXCCODE_DSPDIS, handle_dsp);
 
 	if (board_cache_error_setup)
 		board_cache_error_setup();
 
-	if (cpu_has_vce)
-		/* Special exception: R4[04]00 uses also the divec space. */
-		set_handler(0x180, &except_vec3_r4000, 0x100);
-	else if (cpu_has_4kex)
+	if (cpu_has_4kex)
 		set_handler(0x180, &except_vec3_generic, 0x80);
 	else
 		set_handler(0x080, &except_vec3_generic, 0x80);

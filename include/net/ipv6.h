@@ -5,10 +5,6 @@
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>
  */
- /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright 2018, Intel Corporation.
- */
 
 #ifndef _NET_IPV6_H
 #define _NET_IPV6_H
@@ -34,7 +30,6 @@
  */
 
 #define NEXTHDR_HOP		0	/* Hop-by-hop option header. */
-#define NEXTHDR_IPV4		4	/* IPv4 in IPv6 */
 #define NEXTHDR_TCP		6	/* TCP segment. */
 #define NEXTHDR_UDP		17	/* UDP message. */
 #define NEXTHDR_IPV6		41	/* IPv6 in IPv6 */
@@ -927,18 +922,10 @@ static inline int ip6_default_np_autolabel(struct net *net)
 #if IS_ENABLED(CONFIG_IPV6)
 static inline int ip6_multipath_hash_policy(const struct net *net)
 {
-	return READ_ONCE(net->ipv6.sysctl.multipath_hash_policy);
-}
-static inline u32 ip6_multipath_hash_fields(const struct net *net)
-{
-	return READ_ONCE(net->ipv6.sysctl.multipath_hash_fields);
+	return net->ipv6.sysctl.multipath_hash_policy;
 }
 #else
 static inline int ip6_multipath_hash_policy(const struct net *net)
-{
-	return 0;
-}
-static inline u32 ip6_multipath_hash_fields(const struct net *net)
 {
 	return 0;
 }
@@ -1001,7 +988,6 @@ int ip6_xmit(const struct sock *sk, struct sk_buff *skb, struct flowi6 *fl6,
 
 int ip6_find_1stfragopt(struct sk_buff *skb, u8 **nexthdr);
 
-void ip6_input_init(void);
 int ip6_append_data(struct sock *sk,
 		    int getfrag(void *from, char *to, int offset, int len,
 				int odd, struct sk_buff *skb),
@@ -1049,7 +1035,6 @@ struct dst_entry *ip6_blackhole_route(struct net *net,
 int ip6_output(struct net *net, struct sock *sk, struct sk_buff *skb);
 int ip6_forward(struct sk_buff *skb);
 int ip6_input(struct sk_buff *skb);
-int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb);
 int ip6_mc_input(struct sk_buff *skb);
 void ip6_protocol_deliver_rcu(struct net *net, struct sk_buff *skb, int nexthdr,
 			      bool have_final);

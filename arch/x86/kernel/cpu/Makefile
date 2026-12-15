@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Includes Intel Corporation's changes/modifications dated: 2017.
-# Changed/modified portions - Copyright (c) 2017, Intel Corporation.
-#
-
-#
 # Makefile for x86-compatible CPU details, features and quirks
 #
 
@@ -41,9 +36,7 @@ ifdef CONFIG_CPU_SUP_INTEL
 obj-y			+= intel.o intel_pconfig.o tsx.o
 obj-$(CONFIG_PM)	+= intel_epb.o
 endif
-ifdef CONFIG_X86_LOCAL_APIC
 obj-$(CONFIG_CPU_SUP_AMD)		+= amd.o
-endif
 obj-$(CONFIG_CPU_SUP_HYGON)		+= hygon.o
 obj-$(CONFIG_CPU_SUP_CYRIX_32)		+= cyrix.o
 obj-$(CONFIG_CPU_SUP_CENTAUR)		+= centaur.o
@@ -55,7 +48,6 @@ obj-$(CONFIG_X86_MCE)			+= mce/
 obj-$(CONFIG_MTRR)			+= mtrr/
 obj-$(CONFIG_MICROCODE)			+= microcode/
 obj-$(CONFIG_X86_CPU_RESCTRL)		+= resctrl/
-obj-$(CONFIG_X86_SGX)			+= sgx/
 
 obj-$(CONFIG_X86_LOCAL_APIC)		+= perfctr-watchdog.o
 

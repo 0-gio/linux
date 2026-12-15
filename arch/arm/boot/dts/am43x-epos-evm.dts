@@ -725,7 +725,7 @@
 	pinctrl-0 = <&display_mux_pins>;
 	status = "okay";
 
-	sel-lcd-hdmi-hog {
+	p1 {
 		/*
 		 * SelLCDorHDMI selects between display and audio paths:
 		 * Low: HDMI display with audio via HDMI
@@ -1017,8 +1017,4 @@
 
 &cpu {
 	cpu0-supply = <&dcdc2>;
-};
-
-&pruss1_mdio {
-	status = "disabled";
 };

@@ -131,7 +131,7 @@ static void keep_key_fresh(struct wg_peer *peer)
 	send = keypair && READ_ONCE(keypair->sending.is_valid) &&
 	       (atomic64_read(&keypair->sending_counter) > REKEY_AFTER_MESSAGES ||
 		(keypair->i_am_the_initiator &&
-		 wg_birthdate_has_expired(keypair->sending.birthdate, peer->rekey_after_time_interval)));
+		 wg_birthdate_has_expired(keypair->sending.birthdate, REKEY_AFTER_TIME)));
 	rcu_read_unlock_bh();
 
 	if (unlikely(send))
@@ -363,7 +363,7 @@ void wg_packet_send_staged_packets(struct wg_peer *peer)
 	if (unlikely(!READ_ONCE(keypair->sending.is_valid)))
 		goto out_nokey;
 	if (unlikely(wg_birthdate_has_expired(keypair->sending.birthdate,
-						peer->reject_after_time_interval)))
+					      REJECT_AFTER_TIME)))
 		goto out_invalid;
 
 	/* After we know we have a somewhat valid key, we now try to assign

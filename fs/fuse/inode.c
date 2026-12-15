@@ -69,24 +69,6 @@ struct fuse_forget_link *fuse_alloc_forget(void)
 	return kzalloc(sizeof(struct fuse_forget_link), GFP_KERNEL_ACCOUNT);
 }
 
-static struct fuse_submount_lookup *fuse_alloc_submount_lookup(void)
-{
-	struct fuse_submount_lookup *sl;
-
-	sl = kzalloc(sizeof(struct fuse_submount_lookup), GFP_KERNEL_ACCOUNT);
-	if (!sl)
-		return NULL;
-	sl->forget = fuse_alloc_forget();
-	if (!sl->forget)
-		goto out_free;
-
-	return sl;
-
-out_free:
-	kfree(sl);
-	return NULL;
-}
-
 static struct inode *fuse_alloc_inode(struct super_block *sb)
 {
 	struct fuse_inode *fi;
@@ -102,8 +84,8 @@ static struct inode *fuse_alloc_inode(struct super_block *sb)
 	fi->attr_version = 0;
 	fi->orig_ino = 0;
 	fi->state = 0;
-	fi->submount_lookup = NULL;
 	mutex_init(&fi->mutex);
+	init_rwsem(&fi->i_mmap_sem);
 	spin_lock_init(&fi->lock);
 	fi->forget = fuse_alloc_forget();
 	if (!fi->forget)
@@ -133,17 +115,6 @@ static void fuse_free_inode(struct inode *inode)
 	kmem_cache_free(fuse_inode_cachep, fi);
 }
 
-static void fuse_cleanup_submount_lookup(struct fuse_conn *fc,
-					 struct fuse_submount_lookup *sl)
-{
-	if (!refcount_dec_and_test(&sl->count))
-		return;
-
-	fuse_queue_forget(fc, sl->forget, sl->nodeid, 1);
-	sl->forget = NULL;
-	kfree(sl);
-}
-
 static void fuse_evict_inode(struct inode *inode)
 {
 	struct fuse_inode *fi = get_fuse_inode(inode);
@@ -162,11 +133,6 @@ static void fuse_evict_inode(struct inode *inode)
 			fuse_queue_forget(fc, fi->forget, fi->nodeid,
 					  fi->nlookup);
 			fi->forget = NULL;
-		}
-
-		if (fi->submount_lookup) {
-			fuse_cleanup_submount_lookup(fc, fi->submount_lookup);
-			fi->submount_lookup = NULL;
 		}
 	}
 	if (S_ISREG(inode->i_mode) && !fuse_is_bad(inode)) {
@@ -247,16 +213,6 @@ void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
 		inode->i_mode &= ~S_ISVTX;
 
 	fi->orig_ino = attr->ino;
-
-	/*
-	 * We are refreshing inode data and it is possible that another
-	 * client set suid/sgid or security.capability xattr. So clear
-	 * S_NOSEC. Ideally, we could have cleared it only if suid/sgid
-	 * was set or if security.capability xattr was set. But we don't
-	 * know if security.capability has been set or not. So clear it
-	 * anyway. Its less efficient but should be safe.
-	 */
-	inode->i_flags &= ~S_NOSEC;
 }
 
 void fuse_change_attributes(struct inode *inode, struct fuse_attr *attr,
@@ -312,13 +268,6 @@ void fuse_change_attributes(struct inode *inode, struct fuse_attr *attr,
 		if (inval)
 			invalidate_inode_pages2(inode->i_mapping);
 	}
-}
-
-static void fuse_init_submount_lookup(struct fuse_submount_lookup *sl,
-				      u64 nodeid)
-{
-	sl->nodeid = nodeid;
-	refcount_set(&sl->count, 1);
 }
 
 static void fuse_init_inode(struct inode *inode, struct fuse_attr *attr)
@@ -378,22 +327,12 @@ struct inode *fuse_iget(struct super_block *sb, u64 nodeid,
 	 */
 	if (fc->auto_submounts && (attr->flags & FUSE_ATTR_SUBMOUNT) &&
 	    S_ISDIR(attr->mode)) {
-		struct fuse_inode *fi;
-
 		inode = new_inode(sb);
 		if (!inode)
 			return NULL;
 
 		fuse_init_inode(inode, attr);
-		fi = get_fuse_inode(inode);
-		fi->nodeid = nodeid;
-		fi->submount_lookup = fuse_alloc_submount_lookup();
-		if (!fi->submount_lookup) {
-			iput(inode);
-			return NULL;
-		}
-		/* Sets nlookup = 1 on fi->submount_lookup->nlookup */
-		fuse_init_submount_lookup(fi->submount_lookup, nodeid);
+		get_fuse_inode(inode)->nodeid = nodeid;
 		inode->i_flags |= S_AUTOMOUNT;
 		goto done;
 	}
@@ -419,11 +358,11 @@ retry:
 			goto retry;
 		}
 	}
+done:
 	fi = get_fuse_inode(inode);
 	spin_lock(&fi->lock);
 	fi->nlookup++;
 	spin_unlock(&fi->lock);
-done:
 	fuse_change_attributes(inode, attr, attr_valid, attr_version);
 
 	return inode;
@@ -521,6 +460,13 @@ static void fuse_send_destroy(struct fuse_mount *fm)
 	}
 }
 
+static void fuse_put_super(struct super_block *sb)
+{
+	struct fuse_mount *fm = get_fuse_mount_super(sb);
+
+	fuse_mount_put(fm);
+}
+
 static void convert_fuse_statfs(struct kstatfs *stbuf, struct fuse_kstatfs *attr)
 {
 	stbuf->f_type    = FUSE_SUPER_MAGIC;
@@ -558,98 +504,6 @@ static int fuse_statfs(struct dentry *dentry, struct kstatfs *buf)
 	err = fuse_simple_request(fm, &args);
 	if (!err)
 		convert_fuse_statfs(buf, &outarg.st);
-	return err;
-}
-
-static struct fuse_sync_bucket *fuse_sync_bucket_alloc(void)
-{
-	struct fuse_sync_bucket *bucket;
-
-	bucket = kzalloc(sizeof(*bucket), GFP_KERNEL | __GFP_NOFAIL);
-	if (bucket) {
-		init_waitqueue_head(&bucket->waitq);
-		/* Initial active count */
-		atomic_set(&bucket->count, 1);
-	}
-	return bucket;
-}
-
-static void fuse_sync_fs_writes(struct fuse_conn *fc)
-{
-	struct fuse_sync_bucket *bucket, *new_bucket;
-	int count;
-
-	new_bucket = fuse_sync_bucket_alloc();
-	spin_lock(&fc->lock);
-	bucket = rcu_dereference_protected(fc->curr_bucket, 1);
-	count = atomic_read(&bucket->count);
-	WARN_ON(count < 1);
-	/* No outstanding writes? */
-	if (count == 1) {
-		spin_unlock(&fc->lock);
-		kfree(new_bucket);
-		return;
-	}
-
-	/*
-	 * Completion of new bucket depends on completion of this bucket, so add
-	 * one more count.
-	 */
-	atomic_inc(&new_bucket->count);
-	rcu_assign_pointer(fc->curr_bucket, new_bucket);
-	spin_unlock(&fc->lock);
-	/*
-	 * Drop initial active count.  At this point if all writes in this and
-	 * ancestor buckets complete, the count will go to zero and this task
-	 * will be woken up.
-	 */
-	atomic_dec(&bucket->count);
-
-	wait_event(bucket->waitq, atomic_read(&bucket->count) == 0);
-
-	/* Drop temp count on descendant bucket */
-	fuse_sync_bucket_dec(new_bucket);
-	kfree_rcu(bucket, rcu);
-}
-
-static int fuse_sync_fs(struct super_block *sb, int wait)
-{
-	struct fuse_mount *fm = get_fuse_mount_super(sb);
-	struct fuse_conn *fc = fm->fc;
-	struct fuse_syncfs_in inarg;
-	FUSE_ARGS(args);
-	int err;
-
-	/*
-	 * Userspace cannot handle the wait == 0 case.  Avoid a
-	 * gratuitous roundtrip.
-	 */
-	if (!wait)
-		return 0;
-
-	/* The filesystem is being unmounted.  Nothing to do. */
-	if (!sb->s_root)
-		return 0;
-
-	if (!fc->sync_fs)
-		return 0;
-
-	fuse_sync_fs_writes(fc);
-
-	memset(&inarg, 0, sizeof(inarg));
-	args.in_numargs = 1;
-	args.in_args[0].size = sizeof(inarg);
-	args.in_args[0].value = &inarg;
-	args.opcode = FUSE_SYNCFS;
-	args.nodeid = get_node_id(sb->s_root->d_inode);
-	args.out_numargs = 0;
-
-	err = fuse_simple_request(fm, &args);
-	if (err == -ENOSYS) {
-		fc->sync_fs = 0;
-		err = 0;
-	}
-
 	return err;
 }
 
@@ -880,34 +734,22 @@ void fuse_conn_init(struct fuse_conn *fc, struct fuse_mount *fm,
 	INIT_LIST_HEAD(&fc->mounts);
 	list_add(&fm->fc_entry, &fc->mounts);
 	fm->fc = fc;
+	refcount_set(&fm->count, 1);
 }
 EXPORT_SYMBOL_GPL(fuse_conn_init);
-
-static void delayed_release(struct rcu_head *p)
-{
-	struct fuse_conn *fc = container_of(p, struct fuse_conn, rcu);
-
-	put_user_ns(fc->user_ns);
-	fc->release(fc);
-}
 
 void fuse_conn_put(struct fuse_conn *fc)
 {
 	if (refcount_dec_and_test(&fc->count)) {
 		struct fuse_iqueue *fiq = &fc->iq;
-		struct fuse_sync_bucket *bucket;
 
 		if (IS_ENABLED(CONFIG_FUSE_DAX))
 			fuse_dax_conn_free(fc);
 		if (fiq->ops->release)
 			fiq->ops->release(fiq);
 		put_pid_ns(fc->pid_ns);
-		bucket = rcu_dereference_protected(fc->curr_bucket, 1);
-		if (bucket) {
-			WARN_ON(atomic_read(&bucket->count) != 1);
-			kfree(bucket);
-		}
-		call_rcu(&fc->rcu, delayed_release);
+		put_user_ns(fc->user_ns);
+		fc->release(fc);
 	}
 }
 EXPORT_SYMBOL_GPL(fuse_conn_put);
@@ -918,6 +760,23 @@ struct fuse_conn *fuse_conn_get(struct fuse_conn *fc)
 	return fc;
 }
 EXPORT_SYMBOL_GPL(fuse_conn_get);
+
+void fuse_mount_put(struct fuse_mount *fm)
+{
+	if (refcount_dec_and_test(&fm->count)) {
+		if (fm->fc)
+			fuse_conn_put(fm->fc);
+		kfree(fm);
+	}
+}
+EXPORT_SYMBOL_GPL(fuse_mount_put);
+
+struct fuse_mount *fuse_mount_get(struct fuse_mount *fm)
+{
+	refcount_inc(&fm->count);
+	return fm;
+}
+EXPORT_SYMBOL_GPL(fuse_mount_get);
 
 static struct inode *fuse_get_root_inode(struct super_block *sb, unsigned mode)
 {
@@ -1011,7 +870,7 @@ static int fuse_encode_fh(struct inode *inode, u32 *fh, int *max_len,
 	}
 
 	*max_len = len;
-	return parent ? FILEID_INO64_GEN_PARENT : FILEID_INO64_GEN;
+	return parent ? 0x82 : 0x81;
 }
 
 static struct dentry *fuse_fh_to_dentry(struct super_block *sb,
@@ -1019,8 +878,7 @@ static struct dentry *fuse_fh_to_dentry(struct super_block *sb,
 {
 	struct fuse_inode_handle handle;
 
-	if ((fh_type != FILEID_INO64_GEN &&
-	     fh_type != FILEID_INO64_GEN_PARENT) || fh_len < 3)
+	if ((fh_type != 0x81 && fh_type != 0x82) || fh_len < 3)
 		return NULL;
 
 	handle.nodeid = (u64) fid->raw[0] << 32;
@@ -1034,7 +892,7 @@ static struct dentry *fuse_fh_to_parent(struct super_block *sb,
 {
 	struct fuse_inode_handle parent;
 
-	if (fh_type != FILEID_INO64_GEN_PARENT || fh_len < 6)
+	if (fh_type != 0x82 || fh_len < 6)
 		return NULL;
 
 	parent.nodeid = (u64) fid->raw[3] << 32;
@@ -1050,13 +908,14 @@ static struct dentry *fuse_get_parent(struct dentry *child)
 	struct inode *inode;
 	struct dentry *parent;
 	struct fuse_entry_out outarg;
+	const struct qstr name = QSTR_INIT("..", 2);
 	int err;
 
 	if (!fc->export_support)
 		return ERR_PTR(-ESTALE);
 
 	err = fuse_lookup_name(child_inode->i_sb, get_node_id(child_inode),
-			       &dotdot_name, &outarg, &inode);
+			       &name, &outarg, &inode);
 	if (err) {
 		if (err == -ENOENT)
 			return ERR_PTR(-ESTALE);
@@ -1083,9 +942,9 @@ static const struct super_operations fuse_super_operations = {
 	.evict_inode	= fuse_evict_inode,
 	.write_inode	= fuse_write_inode,
 	.drop_inode	= generic_delete_inode,
+	.put_super	= fuse_put_super,
 	.umount_begin	= fuse_umount_begin,
 	.statfs		= fuse_statfs,
-	.sync_fs	= fuse_sync_fs,
 	.show_options	= fuse_show_options,
 };
 
@@ -1225,12 +1084,6 @@ static void process_init_reply(struct fuse_mount *fm, struct fuse_args *args,
 			    !fuse_dax_check_alignment(fc, arg->map_alignment)) {
 				ok = false;
 			}
-			if (arg->flags & FUSE_HANDLE_KILLPRIV_V2) {
-				fc->handle_killpriv_v2 = 1;
-				fm->sb->s_flags |= SB_NOSEC;
-			}
-			if (arg->flags & FUSE_SETXATTR_EXT)
-				fc->setxattr_ext = 1;
 		} else {
 			ra_pages = fc->max_read / PAGE_SIZE;
 			fc->no_lock = 1;
@@ -1273,8 +1126,7 @@ void fuse_send_init(struct fuse_mount *fm)
 		FUSE_WRITEBACK_CACHE | FUSE_NO_OPEN_SUPPORT |
 		FUSE_PARALLEL_DIROPS | FUSE_HANDLE_KILLPRIV | FUSE_POSIX_ACL |
 		FUSE_ABORT_ERROR | FUSE_MAX_PAGES | FUSE_CACHE_SYMLINKS |
-		FUSE_NO_OPENDIR_SUPPORT | FUSE_EXPLICIT_INVAL_DATA |
-		FUSE_HANDLE_KILLPRIV_V2 | FUSE_SETXATTR_EXT;
+		FUSE_NO_OPENDIR_SUPPORT | FUSE_EXPLICIT_INVAL_DATA;
 #ifdef CONFIG_FUSE_DAX
 	if (fm->fc->dax)
 		ia->in.flags |= FUSE_MAP_ALIGNMENT;
@@ -1305,7 +1157,7 @@ EXPORT_SYMBOL_GPL(fuse_send_init);
 void fuse_free_conn(struct fuse_conn *fc)
 {
 	WARN_ON(!list_empty(&fc->devices));
-	kfree(fc);
+	kfree_rcu(fc, rcu);
 }
 EXPORT_SYMBOL_GPL(fuse_free_conn);
 
@@ -1452,15 +1304,13 @@ static void fuse_sb_defaults(struct super_block *sb)
 		sb->s_xattr = fuse_no_acl_xattr_handlers;
 }
 
-static int fuse_fill_super_submount(struct super_block *sb,
-				    struct fuse_inode *parent_fi)
+int fuse_fill_super_submount(struct super_block *sb,
+			     struct fuse_inode *parent_fi)
 {
 	struct fuse_mount *fm = get_fuse_mount_super(sb);
 	struct super_block *parent_sb = parent_fi->inode.i_sb;
 	struct fuse_attr root_attr;
 	struct inode *root;
-	struct fuse_submount_lookup *sl;
-	struct fuse_inode *fi;
 
 	fuse_sb_defaults(sb);
 	fm->sb = sb;
@@ -1483,78 +1333,14 @@ static int fuse_fill_super_submount(struct super_block *sb,
 	 * its nlookup should not be incremented.  fuse_iget() does
 	 * that, though, so undo it here.
 	 */
-	fi = get_fuse_inode(root);
-	fi->nlookup--;
-
+	get_fuse_inode(root)->nlookup--;
 	sb->s_d_op = &fuse_dentry_operations;
 	sb->s_root = d_make_root(root);
 	if (!sb->s_root)
 		return -ENOMEM;
 
-	/*
-	 * Grab the parent's submount_lookup pointer and take a
-	 * reference on the shared nlookup from the parent.  This is to
-	 * prevent the last forget for this nodeid from getting
-	 * triggered until all users have finished with it.
-	 */
-	sl = parent_fi->submount_lookup;
-	WARN_ON(!sl);
-	if (sl) {
-		refcount_inc(&sl->count);
-		fi->submount_lookup = sl;
-	}
-
 	return 0;
 }
-
-/* Filesystem context private data holds the FUSE inode of the mount point */
-static int fuse_get_tree_submount(struct fs_context *fsc)
-{
-	struct fuse_mount *fm;
-	struct fuse_inode *mp_fi = fsc->fs_private;
-	struct fuse_conn *fc = get_fuse_conn(&mp_fi->inode);
-	struct super_block *sb;
-	int err;
-
-	fm = kzalloc(sizeof(struct fuse_mount), GFP_KERNEL);
-	if (!fm)
-		return -ENOMEM;
-
-	fm->fc = fuse_conn_get(fc);
-	fsc->s_fs_info = fm;
-	sb = sget_fc(fsc, NULL, set_anon_super_fc);
-	if (fsc->s_fs_info)
-		fuse_mount_destroy(fm);
-	if (IS_ERR(sb))
-		return PTR_ERR(sb);
-
-	/* Initialize superblock, making @mp_fi its root */
-	err = fuse_fill_super_submount(sb, mp_fi);
-	if (err) {
-		deactivate_locked_super(sb);
-		return err;
-	}
-
-	down_write(&fc->killsb);
-	list_add_tail(&fm->fc_entry, &fc->mounts);
-	up_write(&fc->killsb);
-
-	sb->s_flags |= SB_ACTIVE;
-	fsc->root = dget(sb->s_root);
-
-	return 0;
-}
-
-static const struct fs_context_operations fuse_context_submount_ops = {
-	.get_tree	= fuse_get_tree_submount,
-};
-
-int fuse_init_fs_context_submount(struct fs_context *fsc)
-{
-	fsc->ops = &fuse_context_submount_ops;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(fuse_init_fs_context_submount);
 
 int fuse_fill_super_common(struct super_block *sb, struct fuse_fs_context *ctx)
 {
@@ -1569,7 +1355,6 @@ int fuse_fill_super_common(struct super_block *sb, struct fuse_fs_context *ctx)
 	if (sb->s_flags & SB_MANDLOCK)
 		goto err;
 
-	rcu_assign_pointer(fc->curr_bucket, fuse_sync_bucket_alloc());
 	fuse_sb_defaults(sb);
 
 	if (ctx->is_bdev) {
@@ -1661,104 +1446,76 @@ EXPORT_SYMBOL_GPL(fuse_fill_super_common);
 static int fuse_fill_super(struct super_block *sb, struct fs_context *fsc)
 {
 	struct fuse_fs_context *ctx = fsc->fs_private;
+	struct file *file;
 	int err;
+	struct fuse_conn *fc;
+	struct fuse_mount *fm;
 
-	if (!ctx->file || !ctx->rootmode_present ||
-	    !ctx->user_id_present || !ctx->group_id_present)
-		return -EINVAL;
+	err = -EINVAL;
+	file = fget(ctx->fd);
+	if (!file)
+		goto err;
 
 	/*
 	 * Require mount to happen from the same user namespace which
 	 * opened /dev/fuse to prevent potential attacks.
 	 */
-	if ((ctx->file->f_op != &fuse_dev_operations) ||
-	    (ctx->file->f_cred->user_ns != sb->s_user_ns))
-		return -EINVAL;
-	ctx->fudptr = &ctx->file->private_data;
+	if ((file->f_op != &fuse_dev_operations) ||
+	    (file->f_cred->user_ns != sb->s_user_ns))
+		goto err_fput;
+	ctx->fudptr = &file->private_data;
+
+	fc = kmalloc(sizeof(*fc), GFP_KERNEL);
+	err = -ENOMEM;
+	if (!fc)
+		goto err_fput;
+
+	fm = kzalloc(sizeof(*fm), GFP_KERNEL);
+	if (!fm) {
+		kfree(fc);
+		goto err_fput;
+	}
+
+	fuse_conn_init(fc, fm, sb->s_user_ns, &fuse_dev_fiq_ops, NULL);
+	fc->release = fuse_free_conn;
+
+	sb->s_fs_info = fm;
 
 	err = fuse_fill_super_common(sb, ctx);
 	if (err)
-		return err;
-	/* file->private_data shall be visible on all CPUs after this */
-	smp_mb();
+		goto err_put_conn;
+	/*
+	 * atomic_dec_and_test() in fput() provides the necessary
+	 * memory barrier for file->private_data to be visible on all
+	 * CPUs after this
+	 */
+	fput(file);
 	fuse_send_init(get_fuse_mount_super(sb));
 	return 0;
-}
 
-/*
- * This is the path where user supplied an already initialized fuse dev.  In
- * this case never create a new super if the old one is gone.
- */
-static int fuse_set_no_super(struct super_block *sb, struct fs_context *fsc)
-{
-	return -ENOTCONN;
-}
-
-static int fuse_test_super(struct super_block *sb, struct fs_context *fsc)
-{
-
-	return fsc->sget_key == get_fuse_conn_super(sb);
+ err_put_conn:
+	fuse_mount_put(fm);
+	sb->s_fs_info = NULL;
+ err_fput:
+	fput(file);
+ err:
+	return err;
 }
 
 static int fuse_get_tree(struct fs_context *fsc)
 {
 	struct fuse_fs_context *ctx = fsc->fs_private;
-	struct fuse_dev *fud;
-	struct fuse_conn *fc;
-	struct fuse_mount *fm;
-	struct super_block *sb;
-	int err;
 
-	fc = kmalloc(sizeof(*fc), GFP_KERNEL);
-	if (!fc)
-		return -ENOMEM;
+	if (!ctx->fd_present || !ctx->rootmode_present ||
+	    !ctx->user_id_present || !ctx->group_id_present)
+		return -EINVAL;
 
-	fm = kzalloc(sizeof(*fm), GFP_KERNEL);
-	if (!fm) {
-		kfree(fc);
-		return -ENOMEM;
-	}
+#ifdef CONFIG_BLOCK
+	if (ctx->is_bdev)
+		return get_tree_bdev(fsc, fuse_fill_super);
+#endif
 
-	fuse_conn_init(fc, fm, fsc->user_ns, &fuse_dev_fiq_ops, NULL);
-	fc->release = fuse_free_conn;
-
-	fsc->s_fs_info = fm;
-
-	if (ctx->fd_present)
-		ctx->file = fget(ctx->fd);
-
-	if (IS_ENABLED(CONFIG_BLOCK) && ctx->is_bdev) {
-		err = get_tree_bdev(fsc, fuse_fill_super);
-		goto out;
-	}
-	/*
-	 * While block dev mount can be initialized with a dummy device fd
-	 * (found by device name), normal fuse mounts can't
-	 */
-	err = -EINVAL;
-	if (!ctx->file)
-		goto out;
-
-	/*
-	 * Allow creating a fuse mount with an already initialized fuse
-	 * connection
-	 */
-	fud = READ_ONCE(ctx->file->private_data);
-	if (ctx->file->f_op == &fuse_dev_operations && fud) {
-		fsc->sget_key = fud->fc;
-		sb = sget_fc(fsc, fuse_test_super, fuse_set_no_super);
-		err = PTR_ERR_OR_ZERO(sb);
-		if (!IS_ERR(sb))
-			fsc->root = dget(sb->s_root);
-	} else {
-		err = get_tree_nodev(fsc, fuse_fill_super);
-	}
-out:
-	if (fsc->s_fs_info)
-		fuse_mount_destroy(fm);
-	if (ctx->file)
-		fput(ctx->file);
-	return err;
+	return get_tree_nodev(fsc, fuse_fill_super);
 }
 
 static const struct fs_context_operations fuse_context_ops = {
@@ -1829,30 +1586,17 @@ void fuse_conn_destroy(struct fuse_mount *fm)
 }
 EXPORT_SYMBOL_GPL(fuse_conn_destroy);
 
-static void fuse_sb_destroy(struct super_block *sb)
+static void fuse_kill_sb_anon(struct super_block *sb)
 {
 	struct fuse_mount *fm = get_fuse_mount_super(sb);
 	bool last;
 
-	if (sb->s_root) {
+	if (fm) {
 		last = fuse_mount_remove(fm);
 		if (last)
 			fuse_conn_destroy(fm);
 	}
-}
-
-void fuse_mount_destroy(struct fuse_mount *fm)
-{
-	fuse_conn_put(fm->fc);
-	kfree_rcu(fm, rcu);
-}
-EXPORT_SYMBOL(fuse_mount_destroy);
-
-static void fuse_kill_sb_anon(struct super_block *sb)
-{
-	fuse_sb_destroy(sb);
 	kill_anon_super(sb);
-	fuse_mount_destroy(get_fuse_mount_super(sb));
 }
 
 static struct file_system_type fuse_fs_type = {
@@ -1868,9 +1612,15 @@ MODULE_ALIAS_FS("fuse");
 #ifdef CONFIG_BLOCK
 static void fuse_kill_sb_blk(struct super_block *sb)
 {
-	fuse_sb_destroy(sb);
+	struct fuse_mount *fm = get_fuse_mount_super(sb);
+	bool last;
+
+	if (sb->s_root) {
+		last = fuse_mount_remove(fm);
+		if (last)
+			fuse_conn_destroy(fm);
+	}
 	kill_block_super(sb);
-	fuse_mount_destroy(get_fuse_mount_super(sb));
 }
 
 static struct file_system_type fuseblk_fs_type = {

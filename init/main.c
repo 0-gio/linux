@@ -40,12 +40,9 @@
 #include <linux/security.h>
 #include <linux/smp.h>
 #include <linux/profile.h>
-#include <linux/kfence.h>
 #include <linux/rcupdate.h>
-#include <linux/srcu.h>
 #include <linux/moduleparam.h>
 #include <linux/kallsyms.h>
-#include <linux/buildid.h>
 #include <linux/writeback.h>
 #include <linux/cpu.h>
 #include <linux/cpuset.h>
@@ -61,6 +58,7 @@
 #include <linux/rmap.h>
 #include <linux/mempolicy.h>
 #include <linux/key.h>
+#include <linux/buffer_head.h>
 #include <linux/page_ext.h>
 #include <linux/debug_locks.h>
 #include <linux/debugobjects.h>
@@ -77,6 +75,7 @@
 #include <linux/kgdb.h>
 #include <linux/ftrace.h>
 #include <linux/async.h>
+#include <linux/sfi.h>
 #include <linux/shmem_fs.h>
 #include <linux/slab.h>
 #include <linux/perf_event.h>
@@ -89,7 +88,6 @@
 #include <linux/sched/task_stack.h>
 #include <linux/context_tracking.h>
 #include <linux/random.h>
-#include <linux/moduleloader.h>
 #include <linux/list.h>
 #include <linux/integrity.h>
 #include <linux/proc_ns.h>
@@ -99,9 +97,6 @@
 #include <linux/jump_label.h>
 #include <linux/kcsan.h>
 #include <linux/init_syscalls.h>
-#include <linux/stackdepot.h>
-#include <linux/randomize_kstack.h>
-#include <net/net_namespace.h>
 
 #include <asm/io.h>
 #include <asm/setup.h>
@@ -154,10 +149,10 @@ static char *extra_init_args;
 #ifdef CONFIG_BOOT_CONFIG
 /* Is bootconfig on command line? */
 static bool bootconfig_found;
-static size_t initargs_offs;
+static bool initargs_found;
 #else
 # define bootconfig_found false
-# define initargs_offs 0
+# define initargs_found false
 #endif
 
 static char *execute_command;
@@ -383,11 +378,21 @@ static char * __init xbc_make_cmdline(const char *key)
 	ret = xbc_snprint_cmdline(new_cmdline, len + 1, root);
 	if (ret < 0 || ret > len) {
 		pr_err("Failed to print extra kernel cmdline.\n");
-		memblock_free_ptr(new_cmdline, len + 1);
+		memblock_free(__pa(new_cmdline), len + 1);
 		return NULL;
 	}
 
 	return new_cmdline;
+}
+
+static u32 boot_config_checksum(unsigned char *p, u32 size)
+{
+	u32 ret = 0;
+
+	while (size--)
+		ret += *p++;
+
+	return ret;
 }
 
 static int __init bootconfig_params(char *param, char *val,
@@ -399,13 +404,7 @@ static int __init bootconfig_params(char *param, char *val,
 	return 0;
 }
 
-static int __init warn_bootconfig(char *str)
-{
-	/* The 'bootconfig' has been handled by bootconfig_params(). */
-	return 0;
-}
-
-static void __init setup_boot_config(void)
+static void __init setup_boot_config(const char *cmdline)
 {
 	static char tmp_cmdline[COMMAND_LINE_SIZE] __initdata;
 	const char *msg;
@@ -424,9 +423,9 @@ static void __init setup_boot_config(void)
 	if (IS_ERR(err) || !bootconfig_found)
 		return;
 
-	/* parse_args() stops at the next param of '--' and returns an address */
+	/* parse_args() stops at '--' and returns an address */
 	if (err)
-		initargs_offs = err - tmp_cmdline;
+		initargs_found = true;
 
 	if (!data) {
 		pr_err("'bootconfig' found on command line, but no bootconfig found\n");
@@ -439,7 +438,7 @@ static void __init setup_boot_config(void)
 		return;
 	}
 
-	if (xbc_calc_checksum(data, size) != csum) {
+	if (boot_config_checksum((unsigned char *)data, size) != csum) {
 		pr_err("bootconfig checksum failed\n");
 		return;
 	}
@@ -470,14 +469,9 @@ static void __init setup_boot_config(void)
 	return;
 }
 
-static void __init exit_boot_config(void)
-{
-	xbc_destroy_all();
-}
+#else
 
-#else	/* !CONFIG_BOOT_CONFIG */
-
-static void __init setup_boot_config(void)
+static void __init setup_boot_config(const char *cmdline)
 {
 	/* Remove bootconfig data from initrd */
 	get_boot_config_from_initrd(NULL, NULL);
@@ -488,12 +482,9 @@ static int __init warn_bootconfig(char *str)
 	pr_warn("WARNING: 'bootconfig' found on the kernel command line but CONFIG_BOOT_CONFIG is not set.\n");
 	return 0;
 }
-
-#define exit_boot_config()	do {} while (0)
-
-#endif	/* CONFIG_BOOT_CONFIG */
-
 early_param("bootconfig", warn_bootconfig);
+
+#endif
 
 /* Change NUL term back to "=", to make "param" the whole string. */
 static void __init repair_env_string(char *param, char *val)
@@ -548,10 +539,6 @@ static int __init unknown_bootoption(char *param, char *val,
 	 * 2. kexec/kdump (kexec-tools) pass "kexec".
 	 */
 	const char *bootloader[] = { "BOOT_IMAGE=", "kexec", NULL };
-
-	/* Handle params aliased to sysctls */
-	if (sysctl_is_alias(param))
-		return 0;
 
 	repair_env_string(param, val);
 
@@ -677,21 +664,16 @@ static void __init setup_command_line(char *command_line)
 		 * Append supplemental init boot args to saved_command_line
 		 * so that user can check what command line options passed
 		 * to init.
-		 * The order should always be
-		 * " -- "[bootconfig init-param][cmdline init-param]
 		 */
-		if (initargs_offs) {
-			len = xlen + initargs_offs;
-			strcpy(saved_command_line + len, extra_init_args);
-			len += ilen - 4;	/* strlen(extra_init_args) */
-			strcpy(saved_command_line + len,
-				boot_command_line + initargs_offs - 1);
+		len = strlen(saved_command_line);
+		if (initargs_found) {
+			saved_command_line[len++] = ' ';
 		} else {
-			len = strlen(saved_command_line);
 			strcpy(saved_command_line + len, " -- ");
 			len += 4;
-			strcpy(saved_command_line + len, extra_init_args);
 		}
+
+		strcpy(saved_command_line + len, extra_init_args);
 	}
 }
 
@@ -725,7 +707,6 @@ noinline void __ref rest_init(void)
 	 */
 	rcu_read_lock();
 	tsk = find_task_by_pid_ns(pid, &init_pid_ns);
-	tsk->flags |= PF_NO_SETAFFINITY;
 	set_cpus_allowed_ptr(tsk, cpumask_of(smp_processor_id()));
 	rcu_read_unlock();
 
@@ -811,8 +792,6 @@ void __init __weak poking_init(void) { }
 
 void __init __weak pgtable_cache_init(void) { }
 
-void __init __weak trap_init(void) { }
-
 bool initcall_debug;
 core_param(initcall_debug, initcall_debug, bool, 0644);
 
@@ -859,19 +838,15 @@ static void __init mm_init(void)
 	 * bigger than MAX_ORDER unless SPARSEMEM.
 	 */
 	page_ext_init_flatmem();
-	init_mem_debugging_and_hardening();
-	kfence_alloc_pool();
+	init_debug_pagealloc();
 	report_meminit();
-	stack_depot_init();
 	mem_init();
-	mem_init_print_info();
-	/* page_owner must be initialized after buddy is ready */
-	page_ext_init_flatmem_late();
 	kmem_cache_init();
 	kmemleak_init();
 	pgtable_init();
 	debug_objects_mem_init();
 	vmalloc_init();
+	ioremap_huge_init();
 	/* Should be run before the first non-init thread is created */
 	init_espfix_bsp();
 	/* Should be run after espfix64 is set up. */
@@ -879,80 +854,9 @@ static void __init mm_init(void)
 	mm_cache_init();
 }
 
-#ifdef CONFIG_HAVE_ARCH_RANDOMIZE_KSTACK_OFFSET
-DEFINE_STATIC_KEY_MAYBE_RO(CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT,
-			   randomize_kstack_offset);
-
-static int __init early_randomize_kstack_offset(char *buf)
-{
-	int ret;
-	bool bool_result;
-
-	ret = kstrtobool(buf, &bool_result);
-	if (ret)
-		return ret;
-
-	if (bool_result)
-		static_branch_enable(&randomize_kstack_offset);
-	else
-		static_branch_disable(&randomize_kstack_offset);
-	return 0;
-}
-early_param("randomize_kstack_offset", early_randomize_kstack_offset);
-#endif
-
 void __init __weak arch_call_rest_init(void)
 {
 	rest_init();
-}
-
-static void __init print_unknown_bootoptions(void)
-{
-	char *unknown_options;
-	char *end;
-	const char *const *p;
-	size_t len;
-
-	if (panic_later || (!argv_init[1] && !envp_init[2]))
-		return;
-
-	/*
-	 * Determine how many options we have to print out, plus a space
-	 * before each
-	 */
-	len = 1; /* null terminator */
-	for (p = &argv_init[1]; *p; p++) {
-		len++;
-		len += strlen(*p);
-	}
-	for (p = &envp_init[2]; *p; p++) {
-		len++;
-		len += strlen(*p);
-	}
-
-	unknown_options = memblock_alloc(len, SMP_CACHE_BYTES);
-	if (!unknown_options) {
-		pr_err("%s: Failed to allocate %zu bytes\n",
-			__func__, len);
-		return;
-	}
-	end = unknown_options;
-
-	for (p = &argv_init[1]; *p; p++)
-		end += sprintf(end, " %s", *p);
-	for (p = &envp_init[2]; *p; p++)
-		end += sprintf(end, " %s", *p);
-
-	/* Start at unknown_options[1] to skip the initial space */
-	pr_notice("Unknown kernel command line parameters \"%s\", will be passed to user space.\n",
-		&unknown_options[1]);
-	memblock_free_ptr(unknown_options, len);
-}
-
-static void avm_reset_console(void)
-{
-	if (IS_ENABLED(CONFIG_AVM_KERNEL))
-		pr_err("\e[mWelcome to the AVM F!OS Linux kernel!\n");
 }
 
 asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
@@ -963,9 +867,7 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 	set_task_stack_end_magic(&init_task);
 	smp_setup_processor_id();
 	debug_objects_early_init();
-	init_vmlinux_build_id();
 
-	avm_reset_console();
 	cgroup_init_early();
 
 	local_irq_disable();
@@ -980,7 +882,7 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 	pr_notice("%s", linux_banner);
 	early_security_init();
 	setup_arch(&command_line);
-	setup_boot_config();
+	setup_boot_config(command_line);
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
 	setup_per_cpu_areas();
@@ -998,7 +900,6 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 				  static_command_line, __start___param,
 				  __stop___param - __start___param,
 				  -1, -1, NULL, &unknown_bootoption);
-	print_unknown_bootoptions();
 	if (!IS_ERR_OR_NULL(after_dashes))
 		parse_args("Setting init args", after_dashes, NULL, 0, -1, -1,
 			   NULL, set_init_arg);
@@ -1061,11 +962,9 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 	tick_init();
 	rcu_init_nohz();
 	init_timers();
-	srcu_init();
 	hrtimers_init();
 	softirq_init();
 	timekeeping_init();
-	kfence_init();
 	time_init();
 
 	/*
@@ -1137,10 +1036,10 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 	fork_init();
 	proc_caches_init();
 	uts_ns_init();
+	buffer_init();
 	key_init();
 	security_init();
 	dbg_late_init();
-	net_ns_init();
 	vfs_caches_init();
 	pagecache_init();
 	signals_init();
@@ -1154,6 +1053,7 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 
 	acpi_subsystem_init();
 	arch_post_acpi_subsys_init();
+	sfi_init_late();
 	kcsan_init();
 
 	/* Do the rest non-__init'ed, we're now alive */
@@ -1165,13 +1065,7 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 /* Call all constructor functions linked into the kernel. */
 static void __init do_ctors(void)
 {
-/*
- * For UML, the constructors have already been called by the
- * normal setup code as it's just a normal ELF binary, so we
- * cannot do it again - but we do need CONFIG_CONSTRUCTORS
- * even on UML for modules.
- */
-#if defined(CONFIG_CONSTRUCTORS) && !defined(CONFIG_UML)
+#ifdef CONFIG_CONSTRUCTORS
 	ctor_fn_t *fn = (ctor_fn_t *) __ctors_start;
 
 	for (; fn < (ctor_fn_t *) __ctors_end; fn++)
@@ -1427,6 +1321,7 @@ static void __init do_basic_setup(void)
 	driver_init();
 	init_irq_proc();
 	do_ctors();
+	usermodehelper_enable();
 	do_initcalls();
 }
 
@@ -1487,11 +1382,11 @@ static void mark_readonly(void)
 	if (rodata_enabled) {
 		/*
 		 * load_module() results in W+X mappings, which are cleaned
-		 * up with init_free_wq. Let's make sure that queued work is
+		 * up with call_rcu().  Let's make sure that queued work is
 		 * flushed so that we don't hit false positives looking for
 		 * insecure pages which are W+X.
 		 */
-		flush_module_init_free_work();
+		rcu_barrier();
 		mark_rodata_ro();
 		rodata_test();
 	} else
@@ -1518,18 +1413,12 @@ static int __ref kernel_init(void *unused)
 {
 	int ret;
 
-	/*
-	 * Wait until kthreadd is all set-up.
-	 */
-	wait_for_completion(&kthreadd_done);
-
 	kernel_init_freeable();
 	/* need to finish all async __init code before freeing the memory */
 	async_synchronize_full();
 	kprobe_free_init_mem();
 	ftrace_free_init_mem();
 	kgdb_free_init_mem();
-	exit_boot_config();
 	free_initmem();
 	mark_readonly();
 
@@ -1604,6 +1493,11 @@ void __init console_on_rootfs(void)
 
 static noinline void __init kernel_init_freeable(void)
 {
+	/*
+	 * Wait until kthreadd is all set-up.
+	 */
+	wait_for_completion(&kthreadd_done);
+
 	/* Now the scheduler is fully set up and can do blocking allocations */
 	gfp_allowed_mask = __GFP_BITS_MASK;
 
@@ -1636,7 +1530,6 @@ static noinline void __init kernel_init_freeable(void)
 
 	kunit_run_all_tests();
 
-	wait_for_initramfs();
 	console_on_rootfs();
 
 	/*

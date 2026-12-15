@@ -68,10 +68,9 @@ SECTIONS
 		KPROBES_TEXT
 		IRQENTRY_TEXT
 		SOFTIRQENTRY_TEXT
+		*(.text.*)
 		*(.fixup)
 		*(.gnu.warning)
-		. = ALIGN(16);
-		*(.got)	/* Global offset table */
 	} :text = 0
 	_etext = .;	/* End of text section */
 
@@ -86,6 +85,33 @@ SECTIONS
 
 	_sdata = .;			/* Start of data section */
 	RO_DATA(4096)
+
+	. = ALIGN(4);
+	.nand_spif_probe_func : {
+		LS_start_of_nand_spif_probe_func = .;
+		*(.nand_spif_probe_func);
+		LS_end_of_nand_spif_probe_func = .;
+	}
+
+	. = ALIGN(4);
+	.snaf_init_rest_func : {
+		LS_start_of_snaf_init_rest_func = .;
+		KEEP(*(.snaf_init_rest_func));
+		LS_end_of_snaf_init_rest_func = .;
+	}
+
+	.onfi_probe_func : {
+		LS_start_of_nand_onfi_probe_func = .;
+		*(.onfi_probe_func);
+		LS_end_of_nand_onfi_probe_func = .;
+	}
+
+	.nor_spif_probe_func : {
+	 LS_start_of_nor_spif_probe_func = .;
+	 *(.nor_spif_probe_func);
+	 LS_end_of_nor_spif_probe_func = .;
+	}
+
 
 	/* writeable */
 	.data : {	/* Data */
@@ -141,13 +167,7 @@ SECTIONS
 	PERCPU_SECTION(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
 #endif
 
-	.rel.dyn : ALIGN(8) {
-		*(.rel)
-		*(.rel*)
-	}
-
 #ifdef CONFIG_MIPS_ELF_APPENDED_DTB
-	STRUCT_ALIGN();
 	.appended_dtb : AT(ADDR(.appended_dtb) - LOAD_OFFSET) {
 		*(.appended_dtb)
 		KEEP(*(.appended_dtb))
@@ -175,11 +195,6 @@ SECTIONS
 #endif
 
 #ifdef CONFIG_MIPS_RAW_APPENDED_DTB
-	.fill : {
-		FILL(0);
-		BYTE(0);
-		STRUCT_ALIGN();
-	}
 	__appended_dtb = .;
 	/* leave space for appended DTB */
 	. += 0x100000;
@@ -235,7 +250,6 @@ SECTIONS
 		/* ABI crap starts here */
 		*(.MIPS.abiflags)
 		*(.MIPS.options)
-		*(.gnu.attributes)
 		*(.options)
 		*(.pdr)
 		*(.reginfo)

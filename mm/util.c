@@ -311,18 +311,6 @@ int vma_is_stack_for_current(struct vm_area_struct *vma)
 	return (vma->vm_start <= KSTK_ESP(t) && vma->vm_end >= KSTK_ESP(t));
 }
 
-/*
- * Change backing file, only valid to use during initial VMA setup.
- */
-void vma_set_file(struct vm_area_struct *vma, struct file *file)
-{
-	/* Changing an anonymous vma with this is illegal */
-	get_file(file);
-	swap(vma->vm_file, file);
-	fput(file);
-}
-EXPORT_SYMBOL(vma_set_file);
-
 #ifndef STACK_RND_MASK
 #define STACK_RND_MASK (0x7ff >> (PAGE_SHIFT - 12))     /* 8MB of VA */
 #endif
@@ -814,6 +802,16 @@ struct address_space *page_mapping(struct page *page)
 }
 EXPORT_SYMBOL(page_mapping);
 
+/*
+ * For file cache pages, return the address_space, otherwise return NULL
+ */
+struct address_space *page_mapping_file(struct page *page)
+{
+	if (unlikely(PageSwapCache(page)))
+		return NULL;
+	return page_mapping(page);
+}
+
 /* Slow path of page_mapcount() for compound pages */
 int __page_mapcount(struct page *page)
 {
@@ -833,16 +831,6 @@ int __page_mapcount(struct page *page)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(__page_mapcount);
-
-void copy_huge_page(struct page *dst, struct page *src)
-{
-	unsigned i, nr = compound_nr(src);
-
-	for (i = 0; i < nr; i++) {
-		cond_resched();
-		copy_highpage(nth_page(dst, i), nth_page(src, i));
-	}
-}
 
 int sysctl_overcommit_memory __read_mostly = OVERCOMMIT_GUESS;
 int sysctl_overcommit_ratio __read_mostly = 50;
@@ -878,7 +866,7 @@ int overcommit_policy_handler(struct ctl_table *table, int write, void *buffer,
 	 * The deviation of sync_overcommit_as could be big with loose policy
 	 * like OVERCOMMIT_ALWAYS/OVERCOMMIT_GUESS. When changing policy to
 	 * strict OVERCOMMIT_NEVER, we need to reduce the deviation to comply
-	 * with the strict "NEVER", and to avoid possible race condition (even
+	 * with the strict "NEVER", and to avoid possible race condtion (even
 	 * though user usually won't too frequently do the switching to policy
 	 * OVERCOMMIT_NEVER), the switch is done in the following order:
 	 *	1. changing the batch
@@ -1117,143 +1105,4 @@ void vma_close(struct vm_area_struct *vma)
 		 */
 		vma->vm_ops = &dummy_vm_ops;
 	}
-}
-
-#ifdef CONFIG_PRINTK
-/**
- * mem_dump_obj - Print available provenance information
- * @object: object for which to find provenance information.
- *
- * This function uses pr_cont(), so that the caller is expected to have
- * printed out whatever preamble is appropriate.  The provenance information
- * depends on the type of object and on how much debugging is enabled.
- * For example, for a slab-cache object, the slab name is printed, and,
- * if available, the return address and stack trace from the allocation
- * and last free path of that object.
- */
-void mem_dump_obj(void *object)
-{
-	const char *type;
-
-	if (kmem_valid_obj(object)) {
-		kmem_dump_obj(object);
-		return;
-	}
-
-	if (vmalloc_dump_obj(object))
-		return;
-
-	if (is_vmalloc_addr(object))
-		type = "vmalloc memory";
-	else if (virt_addr_valid(object))
-		type = "non-slab/vmalloc memory";
-	else if (object == NULL)
-		type = "NULL pointer";
-	else if (object == ZERO_SIZE_PTR)
-		type = "zero-size pointer";
-	else
-		type = "non-paged memory";
-
-	pr_cont(" %s\n", type);
-}
-EXPORT_SYMBOL_GPL(mem_dump_obj);
-#endif
-
-/*
- * A driver might set a page logically offline -- PageOffline() -- and
- * turn the page inaccessible in the hypervisor; after that, access to page
- * content can be fatal.
- *
- * Some special PFN walkers -- i.e., /proc/kcore -- read content of random
- * pages after checking PageOffline(); however, these PFN walkers can race
- * with drivers that set PageOffline().
- *
- * page_offline_freeze()/page_offline_thaw() allows for a subsystem to
- * synchronize with such drivers, achieving that a page cannot be set
- * PageOffline() while frozen.
- *
- * page_offline_begin()/page_offline_end() is used by drivers that care about
- * such races when setting a page PageOffline().
- */
-static DECLARE_RWSEM(page_offline_rwsem);
-
-void page_offline_freeze(void)
-{
-	down_read(&page_offline_rwsem);
-}
-
-void page_offline_thaw(void)
-{
-	up_read(&page_offline_rwsem);
-}
-
-void page_offline_begin(void)
-{
-	down_write(&page_offline_rwsem);
-}
-EXPORT_SYMBOL(page_offline_begin);
-
-void page_offline_end(void)
-{
-	up_write(&page_offline_rwsem);
-}
-EXPORT_SYMBOL(page_offline_end);
-
-static void show_task_cmdline(struct task_struct *task)
-{
-	char comm[TASK_COMM_LEN];
-	char cmdline[0x7f];
-	char *arg;
-	int argsiz;
-
-	get_task_comm(comm, task);
-	argsiz = get_cmdline(task, cmdline, sizeof(cmdline));
-	if (argsiz < 0) {
-		pr_err("Error reading cmdline of task %d: %d\n",
-		       task_pid_nr(task), argsiz);
-		return;
-	}
-
-	/* Strip a terminating NUL, if present */
-	if (argsiz && argsiz < sizeof(cmdline) && cmdline[argsiz] == '\0')
-		--argsiz;
-
-	/* Replace embedded NUL chars */
-	arg = cmdline;
-	while ((arg = memchr(arg, '\0', cmdline + argsiz - arg)))
-		*arg = ' ';
-
-	pr_notice("  comm=%s[%d], cmdline: %.*s\n",
-		comm, task_pid_nr(task), argsiz, cmdline);
-}
-
-static struct task_struct *get_task_parent(struct task_struct *task)
-{
-	struct task_struct *parent;
-
-	rcu_read_lock();
-	parent = rcu_dereference(task->real_parent);
-	if (parent)
-		get_task_struct(parent);
-	rcu_read_unlock();
-
-	return parent;
-}
-
-void show_parent_tasks_cmdlines(struct task_struct *task)
-{
-	pr_notice("Parent process chain of PID %d:\n", task_pid_nr(task));
-
-	get_task_struct(task);
-	while (task && !is_global_init(task)) {
-		struct task_struct *parent;
-
-		show_task_cmdline(task);
-
-		parent = get_task_parent(task);
-		put_task_struct(task);
-		task = parent;
-	}
-	if (task)
-		put_task_struct(task);
 }

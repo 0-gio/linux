@@ -3,7 +3,7 @@
  *
  * Module Name: utinit - Common ACPI subsystem initialization
  *
- * Copyright (C) 2000 - 2021, Intel Corp.
+ * Copyright (C) 2000 - 2020, Intel Corp.
  *
  *****************************************************************************/
 
@@ -179,9 +179,7 @@ acpi_status acpi_ut_init_globals(void)
 	acpi_gbl_system_awake_and_running = TRUE;
 
 	/* Namespace */
-#ifdef CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
-	acpi_gbl_module_code_list = NULL;
-#endif
+
 	acpi_gbl_root_node = NULL;
 	acpi_gbl_root_node_struct.name.integer = ACPI_ROOT_NAME;
 	acpi_gbl_root_node_struct.descriptor_type = ACPI_DESC_TYPE_NAMED;

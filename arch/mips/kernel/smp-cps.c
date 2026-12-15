@@ -12,7 +12,6 @@
 #include <linux/slab.h>
 #include <linux/smp.h>
 #include <linux/types.h>
-#include <linux/irq.h>
 
 #include <asm/bcache.h>
 #include <asm/mips-cps.h>
@@ -380,9 +379,8 @@ static void cps_init_secondary(void)
 	if (cpu_has_veic)
 		clear_c0_status(ST0_IM);
 	else
-		change_c0_status(ST0_IM, STATUSF_IP2 | STATUSF_IP3 |
-					 STATUSF_IP4 | STATUSF_IP5 |
-					 STATUSF_IP6 | STATUSF_IP7);
+		/* Call platform init_secondary hook */
+		plat_smp_init_secondary();
 }
 
 static void cps_smp_finish(void)
@@ -456,6 +454,9 @@ static int cps_cpu_disable(void)
 	unsigned cpu = smp_processor_id();
 	struct core_boot_config *core_cfg;
 
+	if (!cpu)
+		return -EBUSY;
+
 	if (!cps_pm_support_state(CPS_PM_POWER_GATED))
 		return -EINVAL;
 
@@ -464,7 +465,6 @@ static int cps_cpu_disable(void)
 	smp_mb__after_atomic();
 	set_cpu_online(cpu, false);
 	calculate_cpu_foreign_map();
-	irq_migrate_all_off_this_cpu();
 
 	return 0;
 }

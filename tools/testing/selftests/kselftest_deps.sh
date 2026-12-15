@@ -135,11 +135,13 @@ l2_tests=$(grep -r --include=Makefile ": LDLIBS" | \
 		grep -v "$filter" | awk -F: '{print $1}' | uniq)
 
 # Level 3
-# memfd and others use pkg-config to find mount and fuse libs
+# gpio,  memfd and others use pkg-config to find mount and fuse libs
 # respectively and save it in VAR_LDLIBS. If pkg-config doesn't find
 # any, VAR_LDLIBS set to default.
 # Use the default value and filter out pkg-config for dependency check.
 # e.g:
+# gpio/Makefile
+#	VAR_LDLIBS := $(shell pkg-config --libs mount) 2>/dev/null)
 # memfd/Makefile
 #	VAR_LDLIBS := $(shell pkg-config fuse --libs 2>/dev/null)
 

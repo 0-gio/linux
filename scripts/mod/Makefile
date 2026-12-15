@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
 OBJECT_FILES_NON_STANDARD := y
-CFLAGS_REMOVE_empty.o += $(CC_FLAGS_LTO)
 
 hostprogs-always-y	+= modpost mk_elfconfig
 always-y		+= empty.o
@@ -13,6 +12,11 @@ $(obj)/$(devicetable-offsets-file): $(obj)/devicetable-offsets.s FORCE
 	$(call filechk,offsets,__DEVICETABLE_OFFSETS_H__)
 
 targets += $(devicetable-offsets-file) devicetable-offsets.s
+
+TMPHOST		:= $(shell uname | tr '[:upper:]' '[:lower:]')
+ifeq ($(TMPHOST),darwin)
+HOSTLDFLAGS	+= -Wl,-no_pie
+endif
 
 # dependencies on generated files need to be listed explicitly
 

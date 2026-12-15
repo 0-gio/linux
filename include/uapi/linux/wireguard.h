@@ -35,8 +35,6 @@
  *            WGPEER_A_PRESHARED_KEY: NLA_EXACT_LEN, len WG_KEY_LEN
  *            WGPEER_A_ENDPOINT: NLA_MIN_LEN(struct sockaddr), struct sockaddr_in or struct sockaddr_in6
  *            WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL: NLA_U16
- *            WGPEER_A_REKEY_AFTER_TIME_INTERVAL: NLA_U16, 0 to disable
- *            WGPEER_A_REJECT_AFTER_TIME_INTERVAL: NLA_U16, 0 to disable
  *            WGPEER_A_LAST_HANDSHAKE_TIME: NLA_EXACT_LEN, struct __kernel_timespec
  *            WGPEER_A_RX_BYTES: NLA_U64
  *            WGPEER_A_TX_BYTES: NLA_U64
@@ -98,8 +96,6 @@
  *            WGPEER_A_PRESHARED_KEY: len WG_KEY_LEN, all zeros to remove
  *            WGPEER_A_ENDPOINT: struct sockaddr_in or struct sockaddr_in6
  *            WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL: NLA_U16, 0 to disable
- *            WGPEER_A_REKEY_AFTER_TIME_INTERVAL: NLA_U16, 0 to disable
- *            WGPEER_A_REJECT_AFTER_TIME_INTERVAL: NLA_U16, 0 to disable
  *            WGPEER_A_ALLOWEDIPS: NLA_NESTED
  *                0: NLA_NESTED
  *                    WGALLOWEDIP_A_FAMILY: NLA_U16
@@ -179,8 +175,6 @@ enum wgpeer_attribute {
 	WGPEER_A_FLAGS,
 	WGPEER_A_ENDPOINT,
 	WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL,
-	WGPEER_A_REKEY_AFTER_TIME_INTERVAL,
-	WGPEER_A_REJECT_AFTER_TIME_INTERVAL,
 	WGPEER_A_LAST_HANDSHAKE_TIME,
 	WGPEER_A_RX_BYTES,
 	WGPEER_A_TX_BYTES,

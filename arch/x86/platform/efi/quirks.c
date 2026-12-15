@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-only
- /*
- * Includes Maxlinear's changes/modifications dated: 2022.
- * Changed/modified portions - Copyright (c) 2022 Maxlinear, Inc.
- */
 #define pr_fmt(fmt) "efi: " fmt
 
 #include <linux/init.h>
@@ -374,7 +370,6 @@ void __init efi_reserve_boot_services(void)
 	}
 }
 
-#ifndef CONFIG_X86_PUMA7
 /*
  * Apart from having VA mappings for EFI boot services code/data regions,
  * (duplicate) 1:1 mappings were also created as a quirk for buggy firmware. So,
@@ -400,7 +395,6 @@ static void __init efi_unmap_pages(efi_memory_desc_t *md)
 	if (kernel_unmap_pages_in_pgd(pgd, va, md->num_pages))
 		pr_err("Failed to unmap VA mapping for 0x%llx\n", va);
 }
-#endif
 
 struct efi_freeable_range {
 	u64 start;
@@ -447,19 +441,11 @@ void __init efi_unmap_boot_services(void)
 		}
 
 		/*
-		* Maxlinear:
-		* Since the memory reserved for efi is used (see efi.c).
-		* This function clears the memory that is no longer used in efi.
-		* Disable this function for puma7 to avoid a panic.
-		*/
-#ifndef CONFIG_X86_PUMA7
-		/*
 		 * Before calling set_virtual_address_map(), EFI boot services
 		 * code/data regions were mapped as a quirk for buggy firmware.
 		 * Unmap them from efi_pgd before freeing them up.
 		 */
 		efi_unmap_pages(md);
-#endif
 
 		/*
 		 * Nasty quirk: if all sub-1MB memory is used for boot
@@ -472,25 +458,13 @@ void __init efi_unmap_boot_services(void)
 		 * 1.4.4 with SGX enabled booting Linux via Fedora 24's
 		 * grub2-efi on a hard disk.  (And no, I don't know why
 		 * this happened, but Linux should still try to boot rather
-		 * panicking early.)
+		 * panicing early.)
 		 */
 		rm_size = real_mode_size_needed();
 		if (rm_size && (start + rm_size) < (1<<20) && size >= rm_size) {
 			set_real_mode_mem(start);
 			start += rm_size;
 			size -= rm_size;
-		}
-
-		/*
-		 * Don't free memory under 1M for two reasons:
-		 * - BIOS might clobber it
-		 * - Crash kernel needs it to be reserved
-		 */
-		if (start + size < SZ_1M)
-			continue;
-		if (start < SZ_1M) {
-			size -= (SZ_1M - start);
-			start = SZ_1M;
 		}
 
 		/*
@@ -763,25 +737,15 @@ int efi_capsule_setup_info(struct capsule_info *cap_info, void *kbuff,
  * @return: Returns, if the page fault is not handled. This function
  * will never return if the page fault is handled successfully.
  */
-void efi_crash_gracefully_on_page_fault(unsigned long phys_addr)
+void efi_recover_from_page_fault(unsigned long phys_addr)
 {
 	if (!IS_ENABLED(CONFIG_X86_64))
 		return;
 
 	/*
-	 * If we get an interrupt/NMI while processing an EFI runtime service
-	 * then this is a regular OOPS, not an EFI failure.
-	 */
-	if (in_interrupt())
-		return;
-
-	/*
 	 * Make sure that an efi runtime service caused the page fault.
-	 * READ_ONCE() because we might be OOPSing in a different thread,
-	 * and we don't want to trip KTSAN while trying to OOPS.
 	 */
-	if (READ_ONCE(efi_rts_work.efi_rts_id) == EFI_NONE ||
-	    current_work() != &efi_rts_work.work)
+	if (efi_rts_work.efi_rts_id == EFI_NONE)
 		return;
 
 	/*
@@ -802,7 +766,7 @@ void efi_crash_gracefully_on_page_fault(unsigned long phys_addr)
 	 * Buggy efi_reset_system() is handled differently from other EFI
 	 * Runtime Services as it doesn't use efi_rts_wq. Although,
 	 * native_machine_emergency_restart() says that machine_real_restart()
-	 * could fail, it's better not to complicate this fault handler
+	 * could fail, it's better not to compilcate this fault handler
 	 * because this case occurs *very* rarely and hence could be improved
 	 * on a need by basis.
 	 */
@@ -833,4 +797,6 @@ void efi_crash_gracefully_on_page_fault(unsigned long phys_addr)
 		set_current_state(TASK_IDLE);
 		schedule();
 	}
+
+	return;
 }

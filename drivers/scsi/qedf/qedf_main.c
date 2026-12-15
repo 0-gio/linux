@@ -318,18 +318,11 @@ static struct fc_seq *qedf_elsct_send(struct fc_lport *lport, u32 did,
 	 */
 	if (resp == fc_lport_flogi_resp) {
 		qedf->flogi_cnt++;
-		qedf->flogi_pending++;
-
-		if (test_bit(QEDF_UNLOADING, &qedf->flags)) {
-			QEDF_ERR(&qedf->dbg_ctx, "Driver unloading\n");
-			qedf->flogi_pending = 0;
-		}
-
 		if (qedf->flogi_pending >= QEDF_FLOGI_RETRY_CNT) {
 			schedule_delayed_work(&qedf->stag_work, 2);
 			return NULL;
 		}
-
+		qedf->flogi_pending++;
 		return fc_elsct_send(lport, did, fp, op, qedf_flogi_resp,
 		    arg, timeout);
 	}
@@ -918,13 +911,12 @@ void qedf_ctx_soft_reset(struct fc_lport *lport)
 	struct qedf_ctx *qedf;
 	struct qed_link_output if_link;
 
-	qedf = lport_priv(lport);
-
 	if (lport->vport) {
-		clear_bit(QEDF_STAG_IN_PROGRESS, &qedf->flags);
-		printk_ratelimited("Cannot issue host reset on NPIV port.\n");
+		QEDF_ERR(NULL, "Cannot issue host reset on NPIV port.\n");
 		return;
 	}
+
+	qedf = lport_priv(lport);
 
 	qedf->flogi_pending = 0;
 	/* For host reset, essentially do a soft link up/down */
@@ -945,7 +937,6 @@ void qedf_ctx_soft_reset(struct fc_lport *lport)
 	if (!if_link.link_up) {
 		QEDF_INFO(&qedf->dbg_ctx, QEDF_LOG_DISC,
 			  "Physical link is not up.\n");
-		clear_bit(QEDF_STAG_IN_PROGRESS, &qedf->flags);
 		return;
 	}
 	/* Flush and wait to make sure link down is processed */
@@ -958,7 +949,6 @@ void qedf_ctx_soft_reset(struct fc_lport *lport)
 		  "Queue link up work.\n");
 	queue_delayed_work(qedf->link_update_wq, &qedf->link_update,
 	    0);
-	clear_bit(QEDF_STAG_IN_PROGRESS, &qedf->flags);
 }
 
 /* Reset the host by gracefully logging out and then logging back in */
@@ -1728,9 +1718,6 @@ static void qedf_setup_fdmi(struct qedf_ctx *qedf)
 	    FW_MAJOR_VERSION, FW_MINOR_VERSION, FW_REVISION_VERSION,
 	    FW_ENGINEERING_VERSION);
 
-	snprintf(fc_host_vendor_identifier(lport->host),
-		FC_VENDOR_IDENTIFIER, "%s", "Marvell");
-
 }
 
 static int qedf_lport_setup(struct qedf_ctx *qedf)
@@ -1892,7 +1879,6 @@ static int qedf_vport_create(struct fc_vport *vport, bool disabled)
 	vn_port->host->max_lun = qedf_max_lun;
 	vn_port->host->sg_tablesize = QEDF_MAX_BDS_PER_CMD;
 	vn_port->host->max_cmd_len = QEDF_MAX_CDB_LEN;
-	vn_port->host->max_id = QEDF_MAX_SESSIONS;
 
 	rc = scsi_add_host(vn_port->host, &vport->dev);
 	if (rc) {
@@ -3451,16 +3437,6 @@ retry_probe:
 		goto err2;
 	}
 
-	if (mode != QEDF_MODE_RECOVERY) {
-		qedf->devlink = qed_ops->common->devlink_register(qedf->cdev);
-		if (IS_ERR(qedf->devlink)) {
-			QEDF_ERR(&qedf->dbg_ctx, "Cannot register devlink\n");
-			rc = PTR_ERR(qedf->devlink);
-			qedf->devlink = NULL;
-			goto err2;
-		}
-	}
-
 	/* Record BDQ producer doorbell addresses */
 	qedf->bdq_primary_prod = qedf->dev_info.primary_dbq_rq_addr;
 	qedf->bdq_secondary_prod = qedf->dev_info.secondary_bdq_rq_addr;
@@ -3574,7 +3550,6 @@ retry_probe:
 		host->transportt = qedf_fc_transport_template;
 		host->max_lun = qedf_max_lun;
 		host->max_cmd_len = QEDF_MAX_CDB_LEN;
-		host->max_id = QEDF_MAX_SESSIONS;
 		host->can_queue = FCOE_PARAMS_NUM_TASKS;
 		rc = scsi_add_host(host, &pdev->dev);
 		if (rc) {
@@ -3737,7 +3712,6 @@ static void __qedf_remove(struct pci_dev *pdev, int mode)
 {
 	struct qedf_ctx *qedf;
 	int rc;
-	int cnt = 0;
 
 	if (!pdev) {
 		QEDF_ERR(NULL, "pdev is NULL.\n");
@@ -3755,17 +3729,6 @@ static void __qedf_remove(struct pci_dev *pdev, int mode)
 		return;
 	}
 
-stag_in_prog:
-	if (test_bit(QEDF_STAG_IN_PROGRESS, &qedf->flags)) {
-		QEDF_ERR(&qedf->dbg_ctx, "Stag in progress, cnt=%d.\n", cnt);
-		cnt++;
-
-		if (cnt < 5) {
-			msleep(500);
-			goto stag_in_prog;
-		}
-	}
-
 	if (mode != QEDF_MODE_RECOVERY)
 		set_bit(QEDF_UNLOADING, &qedf->flags);
 
@@ -3775,7 +3738,7 @@ stag_in_prog:
 	else
 		fc_fabric_logoff(qedf->lport);
 
-	if (!qedf_wait_for_upload(qedf))
+	if (qedf_wait_for_upload(qedf) == false)
 		QEDF_ERR(&qedf->dbg_ctx, "Could not upload all sessions.\n");
 
 #ifdef CONFIG_DEBUG_FS
@@ -3851,11 +3814,6 @@ stag_in_prog:
 		QEDF_ERR(&(qedf->dbg_ctx),
 			"Failed to send drv state to MFW.\n");
 
-	if (mode != QEDF_MODE_RECOVERY && qedf->devlink) {
-		qed_ops->common->devlink_unregister(qedf->devlink);
-		qedf->devlink = NULL;
-	}
-
 	qed_ops->common->slowpath_stop(qedf->cdev);
 	qed_ops->common->remove(qedf->cdev);
 
@@ -3913,9 +3871,8 @@ void qedf_schedule_hw_err_handler(void *dev, enum qed_hw_err_type err_type)
 		/* Prevent HW attentions from being reasserted */
 		qed_ops->common->attn_clr_enable(qedf->cdev, true);
 
-		if (qedf_enable_recovery && qedf->devlink)
-			qed_ops->common->report_fatal_error(qedf->devlink,
-				err_type);
+		if (qedf_enable_recovery)
+			qed_ops->common->recovery_process(qedf->cdev);
 
 		break;
 	default:
@@ -4026,26 +3983,10 @@ void qedf_stag_change_work(struct work_struct *work)
 	    container_of(work, struct qedf_ctx, stag_work.work);
 
 	if (!qedf) {
-		QEDF_ERR(&qedf->dbg_ctx, "qedf is NULL");
+		QEDF_ERR(NULL, "qedf is NULL");
 		return;
 	}
-
-	if (test_bit(QEDF_IN_RECOVERY, &qedf->flags)) {
-		QEDF_ERR(&qedf->dbg_ctx,
-			 "Already is in recovery, hence not calling software context reset.\n");
-		return;
-	}
-
-	if (test_bit(QEDF_UNLOADING, &qedf->flags)) {
-		QEDF_ERR(&qedf->dbg_ctx, "Driver unloading\n");
-		return;
-	}
-
-	set_bit(QEDF_STAG_IN_PROGRESS, &qedf->flags);
-
-	printk_ratelimited("[%s]:[%s:%d]:%d: Performing software context reset.",
-			dev_name(&qedf->pdev->dev), __func__, __LINE__,
-			qedf->dbg_ctx.host_no);
+	QEDF_ERR(&qedf->dbg_ctx, "Performing software context reset.\n");
 	qedf_ctx_soft_reset(qedf->lport);
 }
 

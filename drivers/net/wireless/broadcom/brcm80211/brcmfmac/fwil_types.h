@@ -383,12 +383,7 @@ struct brcmf_scan_params_le {
 				 * fixed parameter portion is assumed, otherwise
 				 * ssid in the fixed portion is ignored
 				 */
-	union {
-		__le16 padding;	/* Reserve space for at least 1 entry for abort
-				 * which uses an on stack brcmf_scan_params_le
-				 */
-		DECLARE_FLEX_ARRAY(__le16, channel_list);	/* chanspecs */
-	};
+	__le16 channel_list[1];	/* list of chanspecs */
 };
 
 struct brcmf_scan_results {
@@ -755,34 +750,6 @@ struct brcmf_rev_info_le {
 struct brcmf_assoclist_le {
 	__le32 count;
 	u8 mac[BRCMF_MAX_ASSOCLIST][ETH_ALEN];
-};
-
-/**
- * struct brcmf_rssi_be - RSSI threshold event format
- *
- * @rssi: receive signal strength (in dBm)
- * @snr: signal-noise ratio
- * @noise: noise (in dBm)
- */
-struct brcmf_rssi_be {
-	__be32 rssi;
-	__be32 snr;
-	__be32 noise;
-};
-
-#define BRCMF_MAX_RSSI_LEVELS 8
-
-/**
- * struct brcm_rssi_event_le - rssi_event IOVAR format
- *
- * @rate_limit_msec: RSSI event rate limit
- * @rssi_level_num: number of supplied RSSI levels
- * @rssi_levels: RSSI levels in ascending order
- */
-struct brcmf_rssi_event_le {
-	__le32 rate_limit_msec;
-	s8 rssi_level_num;
-	s8 rssi_levels[BRCMF_MAX_RSSI_LEVELS];
 };
 
 /**

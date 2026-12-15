@@ -354,8 +354,8 @@ static void pci_fixup_video(struct pci_dev *pdev)
 		}
 	}
 }
-DECLARE_PCI_FIXUP_CLASS_HEADER(PCI_ANY_ID, PCI_ANY_ID,
-			       PCI_CLASS_DISPLAY_VGA, 8, pci_fixup_video);
+DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_ANY_ID, PCI_ANY_ID,
+				PCI_CLASS_DISPLAY_VGA, 8, pci_fixup_video);
 
 
 static const struct dmi_system_id msi_k8t_dmi_table[] = {
@@ -376,7 +376,7 @@ static const struct dmi_system_id msi_k8t_dmi_table[] = {
  * The BIOS only gives options "DISABLED" and "AUTO". This code sets
  * the corresponding register-value to enable the soundcard.
  *
- * The soundcard is only enabled, if the mainboard is identified
+ * The soundcard is only enabled, if the mainborad is identified
  * via DMI-tables and the soundcard is detected to be off.
  */
 static void pci_fixup_msi_k8t_onboard_sound(struct pci_dev *dev)
@@ -666,12 +666,6 @@ static void quirk_intel_th_dnv(struct pci_dev *dev)
 	}
 }
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x19e1, quirk_intel_th_dnv);
-
-#ifdef CONFIG_INTEL_PCI_MULTI_MSI
-/* By default enable multi msi support
-   for Wav500 card : pci vendor id = 0x1bef, pci device id = 0x0810 */
-DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_MTLK_LANTIQ, PCI_DEVICE_ID_WAVE_WAV500, pci_enable_multi_msi_support);
-#endif
 
 #ifdef CONFIG_PHYS_ADDR_T_64BIT
 

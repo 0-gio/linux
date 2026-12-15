@@ -31,7 +31,6 @@
 #include "../../../util/tsc.h"
 #include <internal/lib.h> // page_size
 #include "../../../util/intel-pt.h"
-#include <api/fs/fs.h>
 
 #define KiB(x) ((x) * 1024)
 #define MiB(x) ((x) * 1024 * 1024)
@@ -417,7 +416,7 @@ static int intel_pt_track_switches(struct evlist *evlist)
 	struct evsel *evsel;
 	int err;
 
-	if (!evlist__can_select_event(evlist, sched_switch))
+	if (!perf_evlist__can_select_event(evlist, sched_switch))
 		return -EPERM;
 
 	err = parse_events(evlist, sched_switch, NULL);
@@ -437,16 +436,6 @@ static int intel_pt_track_switches(struct evlist *evlist)
 	evsel->immediate = true;
 
 	return 0;
-}
-
-static bool intel_pt_exclude_guest(void)
-{
-	int pt_mode;
-
-	if (sysfs__read_int("module/kvm_intel/parameters/pt_mode", &pt_mode))
-		pt_mode = 0;
-
-	return pt_mode == 1;
 }
 
 static void intel_pt_valid_str(char *str, size_t len, u64 valid)
@@ -652,7 +641,6 @@ static int intel_pt_recording_options(struct auxtrace_record *itr,
 			}
 			evsel->core.attr.freq = 0;
 			evsel->core.attr.sample_period = 1;
-			evsel->core.attr.exclude_guest = intel_pt_exclude_guest();
 			evsel->no_aux_samples = true;
 			intel_pt_evsel = evsel;
 			opts->full_auxtrace = true;
@@ -788,13 +776,6 @@ static int intel_pt_recording_options(struct auxtrace_record *itr,
 		}
 	}
 
-	if (!opts->auxtrace_snapshot_mode && !opts->auxtrace_sample_mode) {
-		size_t aw = opts->auxtrace_mmap_pages * (size_t)page_size / 4;
-		u32 aux_watermark = aw > UINT_MAX ? UINT_MAX : aw;
-
-		intel_pt_evsel->core.attr.aux_watermark = aux_watermark;
-	}
-
 	intel_pt_parse_terms(intel_pt_pmu->name, &intel_pt_pmu->format,
 			     "tsc", &tsc_bit);
 
@@ -865,7 +846,7 @@ static int intel_pt_recording_options(struct auxtrace_record *itr,
 		 * To obtain the auxtrace buffer file descriptor, the auxtrace
 		 * event must come first.
 		 */
-		evlist__to_front(evlist, intel_pt_evsel);
+		perf_evlist__to_front(evlist, intel_pt_evsel);
 		/*
 		 * In the case of per-cpu mmaps, we need the CPU on the
 		 * AUX event.
@@ -884,7 +865,7 @@ static int intel_pt_recording_options(struct auxtrace_record *itr,
 
 		tracking_evsel = evlist__last(evlist);
 
-		evlist__set_tracking_event(evlist, tracking_evsel);
+		perf_evlist__set_tracking_event(evlist, tracking_evsel);
 
 		tracking_evsel->core.attr.freq = 0;
 		tracking_evsel->core.attr.sample_period = 1;

@@ -31,11 +31,6 @@
  *
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
- * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
- */
-
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -88,9 +83,6 @@
 #include <net/bonding.h>
 #include <net/bond_3ad.h>
 #include <net/bond_alb.h>
-#if IS_ENABLED(CONFIG_TLS_DEVICE)
-#include <net/tls.h>
-#endif
 
 #include "bonding_priv.h"
 
@@ -172,7 +164,7 @@ module_param(xmit_hash_policy, charp, 0);
 MODULE_PARM_DESC(xmit_hash_policy, "balance-alb, balance-tlb, balance-xor, 802.3ad hashing method; "
 				   "0 for layer 2 (default), 1 for layer 3+4, "
 				   "2 for layer 2+3, 3 for encap layer 2+3, "
-				   "4 for encap layer 3+4, 5 for vlan+srcmac");
+				   "4 for encap layer 3+4");
 module_param(arp_interval, int, 0);
 MODULE_PARM_DESC(arp_interval, "arp interval in milliseconds");
 module_param_array(arp_ip_target, charp, NULL, 0);
@@ -307,38 +299,6 @@ netdev_tx_t bond_dev_queue_xmit(struct bonding *bond, struct sk_buff *skb,
 		return bond_netpoll_send_skb(bond_get_slave_by_dev(bond, slave_dev), skb);
 
 	return dev_queue_xmit(skb);
-}
-
-bool bond_sk_check(struct bonding *bond)
-{
-	switch (BOND_MODE(bond)) {
-	case BOND_MODE_8023AD:
-	case BOND_MODE_XOR:
-		if (bond->params.xmit_policy == BOND_XMIT_POLICY_LAYER34)
-			return true;
-		fallthrough;
-	default:
-		return false;
-	}
-}
-
-static bool bond_xdp_check(struct bonding *bond)
-{
-	switch (BOND_MODE(bond)) {
-	case BOND_MODE_ROUNDROBIN:
-	case BOND_MODE_ACTIVEBACKUP:
-		return true;
-	case BOND_MODE_8023AD:
-	case BOND_MODE_XOR:
-		/* vlan+srcmac is not supported with XDP as in most cases the 802.1q
-		 * payload is not in the packet due to hardware offload.
-		 */
-		if (bond->params.xmit_policy != BOND_XMIT_POLICY_VLAN_SRCMAC)
-			return true;
-		fallthrough;
-	default:
-		return false;
-	}
 }
 
 /*---------------------------------- VLAN -----------------------------------*/
@@ -678,16 +638,6 @@ static int bond_update_speed_duplex(struct slave *slave)
 	struct ethtool_link_ksettings ecmd;
 	int res;
 
-	if (slave->man_link != -1)
-	{
-		slave->speed = slave->man_speed;
-		slave->duplex = slave->man_duplex;
-		return 1;
-	}
-
-	slave->speed = SPEED_UNKNOWN;
-	slave->duplex = DUPLEX_UNKNOWN;
-
 	res = __ethtool_get_link_ksettings(slave_dev, &ecmd);
 	if (res < 0)
 		goto speed_duplex_unknown;
@@ -764,7 +714,7 @@ static int bond_check_dev_link(struct bonding *bond,
 			BMSR_LSTATUS : 0;
 
 	/* Ethtool can't be used, fallback to MII ioctls. */
-	ioctl = slave_ops->ndo_eth_ioctl;
+	ioctl = slave_ops->ndo_do_ioctl;
 	if (ioctl) {
 		/* TODO: set pointer to correct ioctl on a per team member
 		 *       bases to make this more efficient. that is, once
@@ -779,7 +729,7 @@ static int bond_check_dev_link(struct bonding *bond,
 		 */
 
 		/* Yes, the mii is overlaid on the ifreq.ifr_ifru */
-		strscpy_pad(ifr.ifr_name, slave_dev->name, IFNAMSIZ);
+		strncpy(ifr.ifr_name, slave_dev->name, IFNAMSIZ);
 		mii = if_mii(&ifr);
 		if (ioctl(slave_dev, &ifr, SIOCGMIIPHY) == 0) {
 			mii->reg_num = MII_BMSR;
@@ -788,7 +738,7 @@ static int bond_check_dev_link(struct bonding *bond,
 		}
 	}
 
-	/* If reporting, report that either there's no ndo_eth_ioctl,
+	/* If reporting, report that either there's no dev->do_ioctl,
 	 * or both SIOCGMIIREG and get_link failed (meaning that we
 	 * cannot report link status).  If not reporting, pretend
 	 * we're ok.
@@ -1119,7 +1069,7 @@ static bool bond_should_notify_peers(struct bonding *bond)
 }
 
 /**
- * bond_change_active_slave - change the active slave into the specified one
+ * change_active_interface - change the active slave into the specified one
  * @bond: our bonding struct
  * @new_active: the new slave to make the active one
  *
@@ -1167,8 +1117,9 @@ void bond_change_active_slave(struct bonding *bond, struct slave *new_active)
 			if (bond_is_lb(bond))
 				bond_alb_handle_link_change(bond, new_active, BOND_LINK_UP);
 		} else {
-			if (bond_uses_primary(bond))
+			if (bond_uses_primary(bond)) {
 				slave_info(bond->dev, new_active->dev, "making interface the new active one\n");
+			}
 		}
 	}
 
@@ -1377,13 +1328,6 @@ static netdev_features_t bond_fix_features(struct net_device *dev,
 	struct list_head *iter;
 	netdev_features_t mask;
 	struct slave *slave;
-
-#if IS_ENABLED(CONFIG_TLS_DEVICE)
-	if (bond_sk_check(bond))
-		features |= BOND_TLS_FEATURES;
-	else
-		features &= ~BOND_TLS_FEATURES;
-#endif
 
 	mask = features;
 
@@ -1619,8 +1563,6 @@ static enum netdev_lag_hash bond_lag_hash_type(struct bonding *bond,
 		return NETDEV_LAG_HASH_E23;
 	case BOND_XMIT_POLICY_ENCAP34:
 		return NETDEV_LAG_HASH_E34;
-	case BOND_XMIT_POLICY_VLAN_SRCMAC:
-		return NETDEV_LAG_HASH_VLAN_SRCMAC;
 	default:
 		return NETDEV_LAG_HASH_UNKNOWN;
 	}
@@ -1752,34 +1694,6 @@ void bond_lower_state_changed(struct slave *slave)
 	netdev_lower_state_changed(slave->dev, &info);
 }
 
-#define BOND_NL_ERR(bond_dev, extack, errmsg) do {		\
-	if (extack)						\
-		NL_SET_ERR_MSG(extack, errmsg);			\
-	else							\
-		netdev_err(bond_dev, "Error: %s\n", errmsg);	\
-} while (0)
-
-#define SLAVE_NL_ERR(bond_dev, slave_dev, extack, errmsg) do {		\
-	if (extack)							\
-		NL_SET_ERR_MSG(extack, errmsg);				\
-	else								\
-		slave_err(bond_dev, slave_dev, "Error: %s\n", errmsg);	\
-} while (0)
-
-/* The bonding driver uses ether_setup() to convert a master bond device
- * to ARPHRD_ETHER, that resets the target netdevice's flags so we always
- * have to restore the IFF_MASTER flag, and only restore IFF_SLAVE and IFF_UP
- * if they were set
- */
-static void bond_ether_setup(struct net_device *bond_dev)
-{
-	unsigned int flags = bond_dev->flags & (IFF_SLAVE | IFF_UP);
-
-	ether_setup(bond_dev);
-	bond_dev->flags |= IFF_MASTER | flags;
-	bond_dev->priv_flags &= ~IFF_TX_SKB_SHARING;
-}
-
 /* enslave device <slave> to bond device <master> */
 int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 		 struct netlink_ext_ack *extack)
@@ -1791,34 +1705,23 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 	int link_reporting;
 	int res = 0, i;
 
-	if (slave_dev->type == ARPHRD_CAN) {
-		BOND_NL_ERR(bond_dev, extack,
-			    "CAN devices cannot be enslaved");
-		return -EPERM;
-	}
-
-	if (slave_dev->flags & IFF_MASTER &&
-	    !netif_is_bond_master(slave_dev)) {
-		BOND_NL_ERR(bond_dev, extack,
-			    "Device type (master device) cannot be enslaved");
-		return -EPERM;
-	}
-
 	if (!bond->params.use_carrier &&
 	    slave_dev->ethtool_ops->get_link == NULL &&
-	    slave_ops->ndo_eth_ioctl == NULL) {
+	    slave_ops->ndo_do_ioctl == NULL) {
 		slave_warn(bond_dev, slave_dev, "no link monitoring support\n");
 	}
 
 	/* already in-use? */
 	if (netdev_is_rx_handler_busy(slave_dev)) {
-		SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-			     "Device is in use and cannot be enslaved");
+		NL_SET_ERR_MSG(extack, "Device is in use and cannot be enslaved");
+		slave_err(bond_dev, slave_dev,
+			  "Error: Device is in use and cannot be enslaved\n");
 		return -EBUSY;
 	}
 
 	if (bond_dev == slave_dev) {
-		BOND_NL_ERR(bond_dev, extack, "Cannot enslave bond to itself.");
+		NL_SET_ERR_MSG(extack, "Cannot enslave bond to itself.");
+		netdev_err(bond_dev, "cannot enslave bond to itself.\n");
 		return -EPERM;
 	}
 
@@ -1827,8 +1730,8 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 	if (slave_dev->features & NETIF_F_VLAN_CHALLENGED) {
 		slave_dbg(bond_dev, slave_dev, "is NETIF_F_VLAN_CHALLENGED\n");
 		if (vlan_uses_dev(bond_dev)) {
-			SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-				     "Can not enslave VLAN challenged device to VLAN enabled bond");
+			NL_SET_ERR_MSG(extack, "Can not enslave VLAN challenged device to VLAN enabled bond");
+			slave_err(bond_dev, slave_dev, "Error: cannot enslave VLAN challenged slave on VLAN enabled bond\n");
 			return -EPERM;
 		} else {
 			slave_warn(bond_dev, slave_dev, "enslaved VLAN challenged slave. Adding VLANs will be blocked as long as it is part of bond.\n");
@@ -1846,8 +1749,8 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 	 * enslaving it; the old ifenslave will not.
 	 */
 	if (slave_dev->flags & IFF_UP) {
-		SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-			     "Device can not be enslaved while up");
+		NL_SET_ERR_MSG(extack, "Device can not be enslaved while up");
+		slave_err(bond_dev, slave_dev, "slave is up - this may be due to an out of date ifenslave\n");
 		return -EPERM;
 	}
 
@@ -1862,8 +1765,9 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 		if (bond_dev->type != slave_dev->type) {
 			if (slave_dev->type != ARPHRD_ETHER &&
 			    BOND_MODE(bond) == BOND_MODE_8023AD) {
-				SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-					     "8023AD mode requires Ethernet devices");
+				NL_SET_ERR_MSG(extack, "8023AD mode requires Ethernet devices");
+				slave_err(bond_dev, slave_dev,
+					  "Error: 8023AD mode requires Ethernet devices\n");
 				return -EINVAL;
 			}
 			slave_dbg(bond_dev, slave_dev, "change device type from %d to %d\n",
@@ -1883,22 +1787,26 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 
 			if (slave_dev->type != ARPHRD_ETHER)
 				bond_setup_by_slave(bond_dev, slave_dev);
-			else
-				bond_ether_setup(bond_dev);
+			else {
+				ether_setup(bond_dev);
+				bond_dev->priv_flags &= ~IFF_TX_SKB_SHARING;
+			}
 
 			call_netdevice_notifiers(NETDEV_POST_TYPE_CHANGE,
 						 bond_dev);
 		}
 	} else if (bond_dev->type != slave_dev->type) {
-		SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-			     "Device type is different from other slaves");
+		NL_SET_ERR_MSG(extack, "Device type is different from other slaves");
+		slave_err(bond_dev, slave_dev, "ether type (%d) is different from other slaves (%d), can not enslave it\n",
+			  slave_dev->type, bond_dev->type);
 		return -EINVAL;
 	}
 
 	if (slave_dev->type == ARPHRD_INFINIBAND &&
 	    BOND_MODE(bond) != BOND_MODE_ACTIVEBACKUP) {
-		SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-			     "Only active-backup mode is supported for infiniband slaves");
+		NL_SET_ERR_MSG(extack, "Only active-backup mode is supported for infiniband slaves");
+		slave_warn(bond_dev, slave_dev, "Type (%d) supports only active-backup mode\n",
+			   slave_dev->type);
 		res = -EOPNOTSUPP;
 		goto err_undo_flags;
 	}
@@ -1912,8 +1820,8 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 				bond->params.fail_over_mac = BOND_FOM_ACTIVE;
 				slave_warn(bond_dev, slave_dev, "Setting fail_over_mac to active for active-backup mode\n");
 			} else {
-				SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-					     "Slave device does not support setting the MAC address, but fail_over_mac is not set to active");
+				NL_SET_ERR_MSG(extack, "Slave device does not support setting the MAC address, but fail_over_mac is not set to active");
+				slave_err(bond_dev, slave_dev, "The slave device specified does not support setting the MAC address, but fail_over_mac is not set to active\n");
 				res = -EOPNOTSUPP;
 				goto err_undo_flags;
 			}
@@ -1936,30 +1844,6 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 	if (!new_slave) {
 		res = -ENOMEM;
 		goto err_undo_flags;
-	}
-
-	/* Create manual link params override sysfs */
-	new_slave->man_speed = SPEED_UNKNOWN;
-	new_slave->man_duplex = DUPLEX_UNKNOWN;
-	new_slave->man_link = -1; /* no define for unk */
-
-	sysfs_attr_init(&new_slave->man_linkprop.attr);
-	new_slave->man_linkprop.attr.name = kzalloc(strlen(slave_dev->name) + sizeof("_man_linkprop") + 1, GFP_KERNEL);
-	if (!new_slave->man_linkprop.attr.name) {
-		res = -ENOMEM;
-		goto err_undo_flags;
-	}
-	sprintf((char *)new_slave->man_linkprop.attr.name, "%s_man_linkprop", slave_dev->name);
-
-	new_slave->man_linkprop.attr.mode = 0644;
-	new_slave->man_linkprop.show = bonding_show_man_linkprop;
-	new_slave->man_linkprop.store = bonding_store_man_linkprop;
-
-	res = sysfs_add_file_to_group(&bond_dev->dev.kobj, &new_slave->man_linkprop.attr, bond_dev->sysfs_groups[0]->name);
-	if (res)
-	{
-		pr_debug("Error %d calling sysfs_add_file_to_group\n", res);
-		goto err_free;
 	}
 
 	/* Set the new_slave's queue_id to be zero.  Queue ID mapping
@@ -2174,8 +2058,6 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 		goto err_unregister;
 	}
 
-	bond_lower_state_changed(new_slave);
-
 	res = bond_sysfs_slave_add(new_slave);
 	if (res) {
 		slave_dbg(bond_dev, slave_dev, "Error %d calling bond_sysfs_slave_add\n", res);
@@ -2227,39 +2109,6 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 	if (bond_mode_can_use_xmit_hash(bond))
 		bond_update_slave_arr(bond, NULL);
 
-
-	if (!slave_dev->netdev_ops->ndo_bpf ||
-	    !slave_dev->netdev_ops->ndo_xdp_xmit) {
-		if (bond->xdp_prog) {
-			SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-				     "Slave does not support XDP");
-			res = -EOPNOTSUPP;
-			goto err_sysfs_del;
-		}
-	} else if (bond->xdp_prog) {
-		struct netdev_bpf xdp = {
-			.command = XDP_SETUP_PROG,
-			.flags   = 0,
-			.prog    = bond->xdp_prog,
-			.extack  = extack,
-		};
-
-		if (dev_xdp_prog_count(slave_dev) > 0) {
-			SLAVE_NL_ERR(bond_dev, slave_dev, extack,
-				     "Slave has XDP program loaded, please unload before enslaving");
-			res = -EOPNOTSUPP;
-			goto err_sysfs_del;
-		}
-
-		res = slave_dev->netdev_ops->ndo_bpf(slave_dev, &xdp);
-		if (res < 0) {
-			/* ndo_bpf() sets extack error message */
-			slave_dbg(bond_dev, slave_dev, "Error %d calling ndo_bpf\n", res);
-			goto err_sysfs_del;
-		}
-		if (bond->xdp_prog)
-			bpf_prog_inc(bond->xdp_prog);
-	}
 
 	slave_info(bond_dev, slave_dev, "Enslaving as %s interface with %s link\n",
 		   bond_is_active_slave(new_slave) ? "an active" : "a backup",
@@ -2316,8 +2165,6 @@ err_restore_mtu:
 	dev_set_mtu(slave_dev, new_slave->original_mtu);
 
 err_free:
-	if (new_slave->man_linkprop.attr.name)
-		kfree(new_slave->man_linkprop.attr.name);
 	kobject_put(&new_slave->kobj);
 
 err_undo_flags:
@@ -2328,7 +2175,9 @@ err_undo_flags:
 			eth_hw_addr_random(bond_dev);
 		if (bond_dev->type != ARPHRD_ETHER) {
 			dev_close(bond_dev);
-			bond_ether_setup(bond_dev);
+			ether_setup(bond_dev);
+			bond_dev->flags |= IFF_MASTER;
+			bond_dev->priv_flags &= ~IFF_TX_SKB_SHARING;
 		}
 	}
 
@@ -2379,17 +2228,6 @@ static int __bond_release_one(struct net_device *bond_dev,
 
 	/* recompute stats just before removing the slave */
 	bond_get_stats(bond->dev, &bond->bond_stats);
-
-	if (bond->xdp_prog) {
-		struct netdev_bpf xdp = {
-			.command = XDP_SETUP_PROG,
-			.flags   = 0,
-			.prog	 = NULL,
-			.extack  = NULL,
-		};
-		if (slave_dev->netdev_ops->ndo_bpf(slave_dev, &xdp))
-			slave_warn(bond_dev, slave_dev, "failed to unload XDP program\n");
-	}
 
 	/* unregister rx_handler early so bond_handle_frame wouldn't be called
 	 * for this slave anymore.
@@ -2508,9 +2346,6 @@ static int __bond_release_one(struct net_device *bond_dev,
 	if (!netif_is_bond_master(slave_dev))
 		slave_dev->priv_flags &= ~IFF_BONDING;
 
-	/* remove slave attribute from sysfs sysfs */
-	sysfs_remove_file_from_group(&bond_dev->dev.kobj, &slave->man_linkprop.attr, bond_dev->sysfs_groups[0]->name);
-	kfree(slave->man_linkprop.attr.name);
 	kobject_put(&slave->kobj);
 
 	return 0;
@@ -2545,7 +2380,6 @@ static int bond_release_and_destroy(struct net_device *bond_dev,
 static void bond_info_query(struct net_device *bond_dev, struct ifbond *info)
 {
 	struct bonding *bond = netdev_priv(bond_dev);
-
 	bond_fill_ifbond(bond, info);
 }
 
@@ -2591,15 +2425,7 @@ static int bond_miimon_inspect(struct bonding *bond)
 	bond_for_each_slave_rcu(bond, slave, iter) {
 		bond_propose_link_state(slave, BOND_LINK_NOCHANGE);
 
-		slave->link_new_state = BOND_LINK_NOCHANGE;
-
-		/* override, upcasting  */
-		if (slave->man_link != -1) {
-			link_state = slave->man_link ? BMSR_LSTATUS : 0;
-		}
-		else {
-			link_state = bond_check_dev_link(bond, slave->dev, 0);
-		}
+		link_state = bond_check_dev_link(bond, slave->dev, 0);
 
 		switch (slave->link) {
 		case BOND_LINK_UP:
@@ -2999,9 +2825,9 @@ static void bond_arp_send_all(struct bonding *bond, struct slave *slave)
 			 * probe to generate any traffic (arp_validate=0)
 			 */
 			if (bond->params.arp_validate)
-				pr_warn_once("%s: no route to arp_ip_target %pI4 and arp_validate is set\n",
-					     bond->dev->name,
-					     &targets[i]);
+				net_warn_ratelimited("%s: no route to arp_ip_target %pI4 and arp_validate is set\n",
+						     bond->dev->name,
+						     &targets[i]);
 			bond_arp_send(slave, ARPOP_REQUEST, targets[i],
 				      0, tags);
 			continue;
@@ -3218,8 +3044,8 @@ static void bond_loadbalance_arp_mon(struct bonding *bond)
 			 * when the source ip is 0, so don't take the link down
 			 * if we don't know our ip yet
 			 */
-			if (!bond_time_in_interval(bond, trans_start, bond->params.missed_max) ||
-			    !bond_time_in_interval(bond, slave->last_rx, bond->params.missed_max)) {
+			if (!bond_time_in_interval(bond, trans_start, 2) ||
+			    !bond_time_in_interval(bond, slave->last_rx, 2)) {
 
 				bond_propose_link_state(slave, BOND_LINK_DOWN);
 				slave_state_changed = 1;
@@ -3313,7 +3139,7 @@ static int bond_ab_arp_inspect(struct bonding *bond)
 
 		/* Backup slave is down if:
 		 * - No current_arp_slave AND
-		 * - more than (missed_max+1)*delta since last receive AND
+		 * - more than 3*delta since last receive AND
 		 * - the bond has an IP address
 		 *
 		 * Note: a non-null current_arp_slave indicates
@@ -3325,20 +3151,20 @@ static int bond_ab_arp_inspect(struct bonding *bond)
 		 */
 		if (!bond_is_active_slave(slave) &&
 		    !rcu_access_pointer(bond->current_arp_slave) &&
-		    !bond_time_in_interval(bond, last_rx, bond->params.missed_max + 1)) {
+		    !bond_time_in_interval(bond, last_rx, 3)) {
 			bond_propose_link_state(slave, BOND_LINK_DOWN);
 			commit++;
 		}
 
 		/* Active slave is down if:
-		 * - more than missed_max*delta since transmitting OR
-		 * - (more than missed_max*delta since receive AND
+		 * - more than 2*delta since transmitting OR
+		 * - (more than 2*delta since receive AND
 		 *    the bond has an IP address)
 		 */
 		trans_start = dev_trans_start(slave->dev);
 		if (bond_is_active_slave(slave) &&
-		    (!bond_time_in_interval(bond, trans_start, bond->params.missed_max) ||
-		     !bond_time_in_interval(bond, last_rx, bond->params.missed_max))) {
+		    (!bond_time_in_interval(bond, trans_start, 2) ||
+		     !bond_time_in_interval(bond, last_rx, 2))) {
 			bond_propose_link_state(slave, BOND_LINK_DOWN);
 			commit++;
 		}
@@ -3628,7 +3454,7 @@ static int bond_master_netdev_event(unsigned long event,
 	return NOTIFY_DONE;
 }
 
-int bond_slave_netdev_event(unsigned long event,
+static int bond_slave_netdev_event(unsigned long event,
 				   struct net_device *slave_dev)
 {
 	struct slave *slave = bond_slave_get_rtnl(slave_dev), *primary;
@@ -3781,113 +3607,66 @@ static struct notifier_block bond_netdev_notifier = {
 
 /*---------------------------- Hashing Policies -----------------------------*/
 
-/* Helper to access data in a packet, with or without a backing skb.
- * If skb is given the data is linearized if necessary via pskb_may_pull.
- */
-static inline const void *bond_pull_data(struct sk_buff *skb,
-					 const void *data, int hlen, int n)
-{
-	if (likely(n <= hlen))
-		return data;
-	else if (skb && likely(pskb_may_pull(skb, n)))
-		return skb->data;
-
-	return NULL;
-}
-
 /* L2 hash helper */
-static inline u32 bond_eth_hash(struct sk_buff *skb, const void *data, int mhoff, int hlen)
+static inline u32 bond_eth_hash(struct sk_buff *skb)
 {
-	struct ethhdr *ep;
+	struct ethhdr *ep, hdr_tmp;
 
-	data = bond_pull_data(skb, data, hlen, mhoff + sizeof(struct ethhdr));
-	if (!data)
-		return 0;
-
-	ep = (struct ethhdr *)(data + mhoff);
-	return ep->h_dest[5] ^ ep->h_source[5] ^ be16_to_cpu(ep->h_proto);
+	ep = skb_header_pointer(skb, 0, sizeof(hdr_tmp), &hdr_tmp);
+	if (ep)
+		return ep->h_dest[5] ^ ep->h_source[5] ^ ep->h_proto;
+	return 0;
 }
 
-static bool bond_flow_ip(struct sk_buff *skb, struct flow_keys *fk, const void *data,
-			 int hlen, __be16 l2_proto, int *nhoff, int *ip_proto, bool l34)
+static bool bond_flow_ip(struct sk_buff *skb, struct flow_keys *fk,
+			 int *noff, int *proto, bool l34)
 {
 	const struct ipv6hdr *iph6;
 	const struct iphdr *iph;
 
-	if (l2_proto == htons(ETH_P_IP)) {
-		data = bond_pull_data(skb, data, hlen, *nhoff + sizeof(*iph));
-		if (!data)
+	if (skb->protocol == htons(ETH_P_IP)) {
+		if (unlikely(!pskb_may_pull(skb, *noff + sizeof(*iph))))
 			return false;
-
-		iph = (const struct iphdr *)(data + *nhoff);
+		iph = (const struct iphdr *)(skb->data + *noff);
 		iph_to_flow_copy_v4addrs(fk, iph);
-		*nhoff += iph->ihl << 2;
+		*noff += iph->ihl << 2;
 		if (!ip_is_fragment(iph))
-			*ip_proto = iph->protocol;
-	} else if (l2_proto == htons(ETH_P_IPV6)) {
-		data = bond_pull_data(skb, data, hlen, *nhoff + sizeof(*iph6));
-		if (!data)
+			*proto = iph->protocol;
+	} else if (skb->protocol == htons(ETH_P_IPV6)) {
+		if (unlikely(!pskb_may_pull(skb, *noff + sizeof(*iph6))))
 			return false;
-
-		iph6 = (const struct ipv6hdr *)(data + *nhoff);
+		iph6 = (const struct ipv6hdr *)(skb->data + *noff);
 		iph_to_flow_copy_v6addrs(fk, iph6);
-		*nhoff += sizeof(*iph6);
-		*ip_proto = iph6->nexthdr;
+		*noff += sizeof(*iph6);
+		*proto = iph6->nexthdr;
 	} else {
 		return false;
 	}
 
-	if (l34 && *ip_proto >= 0)
-		fk->ports.ports = __skb_flow_get_ports(skb, *nhoff, *ip_proto, data, hlen);
+	if (l34 && *proto >= 0)
+		fk->ports.ports = skb_flow_get_ports(skb, *noff, *proto);
 
 	return true;
 }
 
-static u32 bond_vlan_srcmac_hash(struct sk_buff *skb, const void *data, int mhoff, int hlen)
-{
-	u32 srcmac_vendor = 0, srcmac_dev = 0;
-	struct ethhdr *mac_hdr;
-	u16 vlan = 0;
-	int i;
-
-	data = bond_pull_data(skb, data, hlen, mhoff + sizeof(struct ethhdr));
-	if (!data)
-		return 0;
-	mac_hdr = (struct ethhdr *)(data + mhoff);
-
-	for (i = 0; i < 3; i++)
-		srcmac_vendor = (srcmac_vendor << 8) | mac_hdr->h_source[i];
-
-	for (i = 3; i < ETH_ALEN; i++)
-		srcmac_dev = (srcmac_dev << 8) | mac_hdr->h_source[i];
-
-	if (skb && skb_vlan_tag_present(skb))
-		vlan = skb_vlan_tag_get(skb);
-
-	return vlan ^ srcmac_vendor ^ srcmac_dev;
-}
-
 /* Extract the appropriate headers based on bond's xmit policy */
-static bool bond_flow_dissect(struct bonding *bond, struct sk_buff *skb, const void *data,
-			      __be16 l2_proto, int nhoff, int hlen, struct flow_keys *fk)
+static bool bond_flow_dissect(struct bonding *bond, struct sk_buff *skb,
+			      struct flow_keys *fk)
 {
 	bool l34 = bond->params.xmit_policy == BOND_XMIT_POLICY_LAYER34;
-	int ip_proto = -1;
+	int noff, proto = -1;
 
-	switch (bond->params.xmit_policy) {
-	case BOND_XMIT_POLICY_ENCAP23:
-	case BOND_XMIT_POLICY_ENCAP34:
+	if (bond->params.xmit_policy > BOND_XMIT_POLICY_LAYER23) {
 		memset(fk, 0, sizeof(*fk));
 		return __skb_flow_dissect(dev_net(bond->dev), skb,
-					  &flow_keys_bonding, fk, data,
-					  l2_proto, nhoff, hlen, 0);
-	default:
-		break;
+					  &flow_keys_bonding, fk, NULL, 0, 0,
+					  0, 0);
 	}
 
 	fk->ports.ports = 0;
 	memset(&fk->icmp, 0, sizeof(fk->icmp));
-	if (!bond_flow_ip(skb, fk, data, hlen, l2_proto, &nhoff, &ip_proto, l34))
+	noff = skb_network_offset(skb);
+	if (!bond_flow_ip(skb, fk, &noff, &proto, l34))
 		return false;
 
 	/* ICMP error packets contains at least 8 bytes of the header
@@ -3895,68 +3674,25 @@ static bool bond_flow_dissect(struct bonding *bond, struct sk_buff *skb, const v
 	 * to correlate ICMP error packets within the same flow which
 	 * generated the error.
 	 */
-	if (ip_proto == IPPROTO_ICMP || ip_proto == IPPROTO_ICMPV6) {
-		skb_flow_get_icmp_tci(skb, &fk->icmp, data, nhoff, hlen);
-		if (ip_proto == IPPROTO_ICMP) {
+	if (proto == IPPROTO_ICMP || proto == IPPROTO_ICMPV6) {
+		skb_flow_get_icmp_tci(skb, &fk->icmp, skb->data,
+				      skb_transport_offset(skb),
+				      skb_headlen(skb));
+		if (proto == IPPROTO_ICMP) {
 			if (!icmp_is_err(fk->icmp.type))
 				return true;
 
-			nhoff += sizeof(struct icmphdr);
-		} else if (ip_proto == IPPROTO_ICMPV6) {
+			noff += sizeof(struct icmphdr);
+		} else if (proto == IPPROTO_ICMPV6) {
 			if (!icmpv6_is_err(fk->icmp.type))
 				return true;
 
-			nhoff += sizeof(struct icmp6hdr);
+			noff += sizeof(struct icmp6hdr);
 		}
-		return bond_flow_ip(skb, fk, data, hlen, l2_proto, &nhoff, &ip_proto, l34);
+		return bond_flow_ip(skb, fk, &noff, &proto, l34);
 	}
 
 	return true;
-}
-
-static u32 bond_ip_hash(u32 hash, struct flow_keys *flow, int xmit_policy)
-{
-	hash ^= (__force u32)flow_get_u32_dst(flow) ^
-		(__force u32)flow_get_u32_src(flow);
-	hash ^= (hash >> 16);
-	hash ^= (hash >> 8);
-
-	/* discard lowest hash bit to deal with the common even ports pattern */
-	if (xmit_policy == BOND_XMIT_POLICY_LAYER34 ||
-		xmit_policy == BOND_XMIT_POLICY_ENCAP34)
-		return hash >> 1;
-
-	return hash;
-}
-
-/* Generate hash based on xmit policy. If @skb is given it is used to linearize
- * the data as required, but this function can be used without it if the data is
- * known to be linear (e.g. with xdp_buff).
- */
-static u32 __bond_xmit_hash(struct bonding *bond, struct sk_buff *skb, const void *data,
-			    __be16 l2_proto, int mhoff, int nhoff, int hlen)
-{
-	struct flow_keys flow;
-	u32 hash;
-
-	if (bond->params.xmit_policy == BOND_XMIT_POLICY_VLAN_SRCMAC)
-		return bond_vlan_srcmac_hash(skb, data, mhoff, hlen);
-
-	if (bond->params.xmit_policy == BOND_XMIT_POLICY_LAYER2 ||
-	    !bond_flow_dissect(bond, skb, data, l2_proto, nhoff, hlen, &flow))
-		return bond_eth_hash(skb, data, mhoff, hlen);
-
-	if (bond->params.xmit_policy == BOND_XMIT_POLICY_LAYER23 ||
-	    bond->params.xmit_policy == BOND_XMIT_POLICY_ENCAP23) {
-		hash = bond_eth_hash(skb, data, mhoff, hlen);
-	} else {
-		if (flow.icmp.id)
-			memcpy(&hash, &flow.icmp, sizeof(hash));
-		else
-			memcpy(&hash, &flow.ports.ports, sizeof(hash));
-	}
-
-	return bond_ip_hash(hash, &flow, bond->params.xmit_policy);
 }
 
 /**
@@ -3969,33 +3705,32 @@ static u32 __bond_xmit_hash(struct bonding *bond, struct sk_buff *skb, const voi
  */
 u32 bond_xmit_hash(struct bonding *bond, struct sk_buff *skb)
 {
+	struct flow_keys flow;
+	u32 hash;
+
 	if (bond->params.xmit_policy == BOND_XMIT_POLICY_ENCAP34 &&
 	    skb->l4_hash)
 		return skb->hash;
 
-	return __bond_xmit_hash(bond, skb, skb->data, skb->protocol,
-				0, skb_network_offset(skb),
-				skb_headlen(skb));
-}
+	if (bond->params.xmit_policy == BOND_XMIT_POLICY_LAYER2 ||
+	    !bond_flow_dissect(bond, skb, &flow))
+		return bond_eth_hash(skb);
 
-/**
- * bond_xmit_hash_xdp - generate a hash value based on the xmit policy
- * @bond: bonding device
- * @xdp: buffer to use for headers
- *
- * The XDP variant of bond_xmit_hash.
- */
-static u32 bond_xmit_hash_xdp(struct bonding *bond, struct xdp_buff *xdp)
-{
-	struct ethhdr *eth;
+	if (bond->params.xmit_policy == BOND_XMIT_POLICY_LAYER23 ||
+	    bond->params.xmit_policy == BOND_XMIT_POLICY_ENCAP23) {
+		hash = bond_eth_hash(skb);
+	} else {
+		if (flow.icmp.id)
+			memcpy(&hash, &flow.icmp, sizeof(hash));
+		else
+			memcpy(&hash, &flow.ports.ports, sizeof(hash));
+	}
+	hash ^= (__force u32)flow_get_u32_dst(&flow) ^
+		(__force u32)flow_get_u32_src(&flow);
+	hash ^= (hash >> 16);
+	hash ^= (hash >> 8);
 
-	if (xdp->data + sizeof(struct ethhdr) > xdp->data_end)
-		return 0;
-
-	eth = (struct ethhdr *)xdp->data;
-
-	return __bond_xmit_hash(bond, NULL, xdp->data, eth->h_proto, 0,
-				sizeof(struct ethhdr), xdp->data_end - xdp->data);
+	return hash >> 1;
 }
 
 /*-------------------------- Device entry points ----------------------------*/
@@ -4026,12 +3761,6 @@ static int bond_open(struct net_device *bond_dev)
 	struct bonding *bond = netdev_priv(bond_dev);
 	struct list_head *iter;
 	struct slave *slave;
-
-	if (BOND_MODE(bond) == BOND_MODE_ROUNDROBIN && !bond->rr_tx_counter) {
-		bond->rr_tx_counter = alloc_percpu(u32);
-		if (!bond->rr_tx_counter)
-			return -ENOMEM;
-	}
 
 	/* reset slave->backup and slave->inactive */
 	if (bond_has_slaves(bond)) {
@@ -4215,13 +3944,20 @@ static void bond_get_stats(struct net_device *bond_dev,
 	rcu_read_unlock();
 }
 
-static int bond_eth_ioctl(struct net_device *bond_dev, struct ifreq *ifr, int cmd)
+static int bond_do_ioctl(struct net_device *bond_dev, struct ifreq *ifr, int cmd)
 {
 	struct bonding *bond = netdev_priv(bond_dev);
+	struct net_device *slave_dev = NULL;
+	struct ifbond k_binfo;
+	struct ifbond __user *u_binfo = NULL;
+	struct ifslave k_sinfo;
+	struct ifslave __user *u_sinfo = NULL;
 	struct mii_ioctl_data *mii = NULL;
-	int res;
+	struct bond_opt_value newval;
+	struct net *net;
+	int res = 0;
 
-	netdev_dbg(bond_dev, "bond_eth_ioctl: cmd=%d\n", cmd);
+	netdev_dbg(bond_dev, "bond_ioctl: cmd=%d\n", cmd);
 
 	switch (cmd) {
 	case SIOCGMIIPHY:
@@ -4246,28 +3982,7 @@ static int bond_eth_ioctl(struct net_device *bond_dev, struct ifreq *ifr, int cm
 		}
 
 		return 0;
-	default:
-		res = -EOPNOTSUPP;
-	}
-
-	return res;
-}
-
-static int bond_do_ioctl(struct net_device *bond_dev, struct ifreq *ifr, int cmd)
-{
-	struct bonding *bond = netdev_priv(bond_dev);
-	struct net_device *slave_dev = NULL;
-	struct ifbond k_binfo;
-	struct ifbond __user *u_binfo = NULL;
-	struct ifslave k_sinfo;
-	struct ifslave __user *u_sinfo = NULL;
-	struct bond_opt_value newval;
-	struct net *net;
-	int res = 0;
-
-	netdev_dbg(bond_dev, "bond_ioctl: cmd=%d\n", cmd);
-
-	switch (cmd) {
+	case BOND_INFO_QUERY_OLD:
 	case SIOCBONDINFOQUERY:
 		u_binfo = (struct ifbond __user *)ifr->ifr_data;
 
@@ -4279,6 +3994,7 @@ static int bond_do_ioctl(struct net_device *bond_dev, struct ifreq *ifr, int cmd
 			return -EFAULT;
 
 		return 0;
+	case BOND_SLAVE_INFO_QUERY_OLD:
 	case SIOCBONDSLAVEINFOQUERY:
 		u_sinfo = (struct ifslave __user *)ifr->ifr_data;
 
@@ -4308,15 +4024,19 @@ static int bond_do_ioctl(struct net_device *bond_dev, struct ifreq *ifr, int cmd
 	slave_dbg(bond_dev, slave_dev, "slave_dev=%p:\n", slave_dev);
 
 	switch (cmd) {
+	case BOND_ENSLAVE_OLD:
 	case SIOCBONDENSLAVE:
 		res = bond_enslave(bond_dev, slave_dev, NULL);
 		break;
+	case BOND_RELEASE_OLD:
 	case SIOCBONDRELEASE:
 		res = bond_release(bond_dev, slave_dev);
 		break;
+	case BOND_SETHWADDR_OLD:
 	case SIOCBONDSETHWADDR:
 		res = bond_set_dev_addr(bond_dev, slave_dev);
 		break;
+	case BOND_CHANGE_ACTIVE_OLD:
 	case SIOCBONDCHANGEACTIVE:
 		bond_opt_initstr(&newval, slave_dev->name);
 		res = __bond_opt_set_notify(bond, BOND_OPT_ACTIVE_SLAVE,
@@ -4327,29 +4047,6 @@ static int bond_do_ioctl(struct net_device *bond_dev, struct ifreq *ifr, int cmd
 	}
 
 	return res;
-}
-
-static int bond_siocdevprivate(struct net_device *bond_dev, struct ifreq *ifr,
-			       void __user *data, int cmd)
-{
-	struct ifreq ifrdata = { .ifr_data = data };
-
-	switch (cmd) {
-	case BOND_INFO_QUERY_OLD:
-		return bond_do_ioctl(bond_dev, &ifrdata, SIOCBONDINFOQUERY);
-	case BOND_SLAVE_INFO_QUERY_OLD:
-		return bond_do_ioctl(bond_dev, &ifrdata, SIOCBONDSLAVEINFOQUERY);
-	case BOND_ENSLAVE_OLD:
-		return bond_do_ioctl(bond_dev, ifr, SIOCBONDENSLAVE);
-	case BOND_RELEASE_OLD:
-		return bond_do_ioctl(bond_dev, ifr, SIOCBONDRELEASE);
-	case BOND_SETHWADDR_OLD:
-		return bond_do_ioctl(bond_dev, ifr, SIOCBONDSETHWADDR);
-	case BOND_CHANGE_ACTIVE_OLD:
-		return bond_do_ioctl(bond_dev, ifr, SIOCBONDCHANGEACTIVE);
-	}
-
-	return -EOPNOTSUPP;
 }
 
 static void bond_change_rx_flags(struct net_device *bond_dev, int change)
@@ -4621,16 +4318,16 @@ static u32 bond_rr_gen_slave_id(struct bonding *bond)
 		slave_id = prandom_u32();
 		break;
 	case 1:
-		slave_id = this_cpu_inc_return(*bond->rr_tx_counter);
+		slave_id = bond->rr_tx_counter;
 		break;
 	default:
 		reciprocal_packets_per_slave =
 			bond->params.reciprocal_packets_per_slave;
-		slave_id = this_cpu_inc_return(*bond->rr_tx_counter);
-		slave_id = reciprocal_divide(slave_id,
+		slave_id = reciprocal_divide(bond->rr_tx_counter,
 					     reciprocal_packets_per_slave);
 		break;
 	}
+	bond->rr_tx_counter++;
 
 	return slave_id;
 }
@@ -4673,47 +4370,6 @@ non_igmp:
 	return NULL;
 }
 
-static struct slave *bond_xdp_xmit_roundrobin_slave_get(struct bonding *bond,
-							struct xdp_buff *xdp)
-{
-	struct slave *slave;
-	int slave_cnt;
-	u32 slave_id;
-	const struct ethhdr *eth;
-	void *data = xdp->data;
-
-	if (data + sizeof(struct ethhdr) > xdp->data_end)
-		goto non_igmp;
-
-	eth = (struct ethhdr *)data;
-	data += sizeof(struct ethhdr);
-
-	/* See comment on IGMP in bond_xmit_roundrobin_slave_get() */
-	if (eth->h_proto == htons(ETH_P_IP)) {
-		const struct iphdr *iph;
-
-		if (data + sizeof(struct iphdr) > xdp->data_end)
-			goto non_igmp;
-
-		iph = (struct iphdr *)data;
-
-		if (iph->protocol == IPPROTO_IGMP) {
-			slave = rcu_dereference(bond->curr_active_slave);
-			if (slave)
-				return slave;
-			return bond_get_slave_by_id(bond, 0);
-		}
-	}
-
-non_igmp:
-	slave_cnt = READ_ONCE(bond->slave_cnt);
-	if (likely(slave_cnt)) {
-		slave_id = bond_rr_gen_slave_id(bond) % slave_cnt;
-		return bond_get_slave_by_id(bond, slave_id);
-	}
-	return NULL;
-}
-
 static netdev_tx_t bond_xmit_roundrobin(struct sk_buff *skb,
 					struct net_device *bond_dev)
 {
@@ -4727,7 +4383,8 @@ static netdev_tx_t bond_xmit_roundrobin(struct sk_buff *skb,
 	return bond_tx_drop(bond_dev, skb);
 }
 
-static struct slave *bond_xmit_activebackup_slave_get(struct bonding *bond)
+static struct slave *bond_xmit_activebackup_slave_get(struct bonding *bond,
+						      struct sk_buff *skb)
 {
 	return rcu_dereference(bond->curr_active_slave);
 }
@@ -4741,7 +4398,7 @@ static netdev_tx_t bond_xmit_activebackup(struct sk_buff *skb,
 	struct bonding *bond = netdev_priv(bond_dev);
 	struct slave *slave;
 
-	slave = bond_xmit_activebackup_slave_get(bond);
+	slave = bond_xmit_activebackup_slave_get(bond, skb);
 	if (slave)
 		return bond_dev_queue_xmit(bond, skb, slave->dev);
 
@@ -4850,7 +4507,9 @@ int bond_update_slave_arr(struct bonding *bond, struct slave *skipslave)
 	int agg_id = 0;
 	int ret = 0;
 
-	might_sleep();
+#ifdef CONFIG_LOCKDEP
+	WARN_ON(lockdep_is_held(&bond->mode_lock));
+#endif
 
 	usable_slaves = kzalloc(struct_size(usable_slaves, arr,
 					    bond->slave_cnt), GFP_KERNEL);
@@ -4863,9 +4522,7 @@ int bond_update_slave_arr(struct bonding *bond, struct slave *skipslave)
 	if (BOND_MODE(bond) == BOND_MODE_8023AD) {
 		struct ad_info ad_info;
 
-		spin_lock_bh(&bond->mode_lock);
 		if (bond_3ad_get_active_agg_info(bond, &ad_info)) {
-			spin_unlock_bh(&bond->mode_lock);
 			pr_debug("bond_3ad_get_active_agg_info failed\n");
 			/* No active aggragator means it's not safe to use
 			 * the previous array.
@@ -4873,7 +4530,6 @@ int bond_update_slave_arr(struct bonding *bond, struct slave *skipslave)
 			bond_reset_slave_arr(bond);
 			goto out;
 		}
-		spin_unlock_bh(&bond->mode_lock);
 		agg_id = ad_info.aggregator_id;
 	}
 	bond_for_each_slave(bond, slave, iter) {
@@ -4927,22 +4583,6 @@ static struct slave *bond_xmit_3ad_xor_slave_get(struct bonding *bond,
 
 	slave = slaves->arr[hash % count];
 	return slave;
-}
-
-static struct slave *bond_xdp_xmit_3ad_xor_slave_get(struct bonding *bond,
-						     struct xdp_buff *xdp)
-{
-	struct bond_up_slave *slaves;
-	unsigned int count;
-	u32 hash;
-
-	hash = bond_xmit_hash_xdp(bond, xdp);
-	slaves = rcu_dereference(bond->usable_slaves);
-	count = slaves ? READ_ONCE(slaves->count) : 0;
-	if (unlikely(!count))
-		return NULL;
-
-	return slaves->arr[hash % count];
 }
 
 /* Use this Xmit function for 3AD as well as XOR modes. The current
@@ -5069,7 +4709,7 @@ static struct net_device *bond_xmit_get_slave(struct net_device *master_dev,
 		slave = bond_xmit_roundrobin_slave_get(bond, skb);
 		break;
 	case BOND_MODE_ACTIVEBACKUP:
-		slave = bond_xmit_activebackup_slave_get(bond);
+		slave = bond_xmit_activebackup_slave_get(bond, skb);
 		break;
 	case BOND_MODE_8023AD:
 	case BOND_MODE_XOR:
@@ -5098,95 +4738,6 @@ static struct net_device *bond_xmit_get_slave(struct net_device *master_dev,
 	return NULL;
 }
 
-static void bond_sk_to_flow(struct sock *sk, struct flow_keys *flow)
-{
-	switch (sk->sk_family) {
-#if IS_ENABLED(CONFIG_IPV6)
-	case AF_INET6:
-		if (sk->sk_ipv6only ||
-		    ipv6_addr_type(&sk->sk_v6_daddr) != IPV6_ADDR_MAPPED) {
-			flow->control.addr_type = FLOW_DISSECTOR_KEY_IPV6_ADDRS;
-			flow->addrs.v6addrs.src = inet6_sk(sk)->saddr;
-			flow->addrs.v6addrs.dst = sk->sk_v6_daddr;
-			break;
-		}
-		fallthrough;
-#endif
-	default: /* AF_INET */
-		flow->control.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
-		flow->addrs.v4addrs.src = inet_sk(sk)->inet_rcv_saddr;
-		flow->addrs.v4addrs.dst = inet_sk(sk)->inet_daddr;
-		break;
-	}
-
-	flow->ports.src = inet_sk(sk)->inet_sport;
-	flow->ports.dst = inet_sk(sk)->inet_dport;
-}
-
-/**
- * bond_sk_hash_l34 - generate a hash value based on the socket's L3 and L4 fields
- * @sk: socket to use for headers
- *
- * This function will extract the necessary field from the socket and use
- * them to generate a hash based on the LAYER34 xmit_policy.
- * Assumes that sk is a TCP or UDP socket.
- */
-static u32 bond_sk_hash_l34(struct sock *sk)
-{
-	struct flow_keys flow;
-	u32 hash;
-
-	bond_sk_to_flow(sk, &flow);
-
-	/* L4 */
-	memcpy(&hash, &flow.ports.ports, sizeof(hash));
-	/* L3 */
-	return bond_ip_hash(hash, &flow, BOND_XMIT_POLICY_LAYER34);
-}
-
-static struct net_device *__bond_sk_get_lower_dev(struct bonding *bond,
-						  struct sock *sk)
-{
-	struct bond_up_slave *slaves;
-	struct slave *slave;
-	unsigned int count;
-	u32 hash;
-
-	slaves = rcu_dereference(bond->usable_slaves);
-	count = slaves ? READ_ONCE(slaves->count) : 0;
-	if (unlikely(!count))
-		return NULL;
-
-	hash = bond_sk_hash_l34(sk);
-	slave = slaves->arr[hash % count];
-
-	return slave->dev;
-}
-
-static struct net_device *bond_sk_get_lower_dev(struct net_device *dev,
-						struct sock *sk)
-{
-	struct bonding *bond = netdev_priv(dev);
-	struct net_device *lower = NULL;
-
-	rcu_read_lock();
-	if (bond_sk_check(bond))
-		lower = __bond_sk_get_lower_dev(bond, sk);
-	rcu_read_unlock();
-
-	return lower;
-}
-
-#if IS_ENABLED(CONFIG_TLS_DEVICE)
-static netdev_tx_t bond_tls_device_xmit(struct bonding *bond, struct sk_buff *skb,
-					struct net_device *dev)
-{
-	if (likely(bond_get_slave_by_dev(bond, tls_get_ctx(skb->sk)->netdev)))
-		return bond_dev_queue_xmit(bond, skb, tls_get_ctx(skb->sk)->netdev);
-	return bond_tx_drop(dev, skb);
-}
-#endif
-
 static netdev_tx_t __bond_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct bonding *bond = netdev_priv(dev);
@@ -5194,11 +4745,6 @@ static netdev_tx_t __bond_start_xmit(struct sk_buff *skb, struct net_device *dev
 	if (bond_should_override_tx_queue(bond) &&
 	    !bond_slave_override(bond, skb))
 		return NETDEV_TX_OK;
-
-#if IS_ENABLED(CONFIG_TLS_DEVICE)
-	if (skb->sk && tls_is_sk_tx_device_offloaded(skb->sk))
-		return bond_tls_device_xmit(bond, skb, dev);
-#endif
 
 	switch (BOND_MODE(bond)) {
 	case BOND_MODE_ROUNDROBIN:
@@ -5241,171 +4787,6 @@ static netdev_tx_t bond_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	rcu_read_unlock();
 
 	return ret;
-}
-
-static struct net_device *
-bond_xdp_get_xmit_slave(struct net_device *bond_dev, struct xdp_buff *xdp)
-{
-	struct bonding *bond = netdev_priv(bond_dev);
-	struct slave *slave;
-
-	/* Caller needs to hold rcu_read_lock() */
-
-	switch (BOND_MODE(bond)) {
-	case BOND_MODE_ROUNDROBIN:
-		slave = bond_xdp_xmit_roundrobin_slave_get(bond, xdp);
-		break;
-
-	case BOND_MODE_ACTIVEBACKUP:
-		slave = bond_xmit_activebackup_slave_get(bond);
-		break;
-
-	case BOND_MODE_8023AD:
-	case BOND_MODE_XOR:
-		slave = bond_xdp_xmit_3ad_xor_slave_get(bond, xdp);
-		break;
-
-	default:
-		if (net_ratelimit())
-			netdev_err(bond_dev, "Unknown bonding mode %d for xdp xmit\n",
-				   BOND_MODE(bond));
-		return NULL;
-	}
-
-	if (slave)
-		return slave->dev;
-
-	return NULL;
-}
-
-static int bond_xdp_xmit(struct net_device *bond_dev,
-			 int n, struct xdp_frame **frames, u32 flags)
-{
-	int nxmit, err = -ENXIO;
-
-	rcu_read_lock();
-
-	for (nxmit = 0; nxmit < n; nxmit++) {
-		struct xdp_frame *frame = frames[nxmit];
-		struct xdp_frame *frames1[] = {frame};
-		struct net_device *slave_dev;
-		struct xdp_buff xdp;
-
-		xdp_convert_frame_to_buff(frame, &xdp);
-
-		slave_dev = bond_xdp_get_xmit_slave(bond_dev, &xdp);
-		if (!slave_dev) {
-			err = -ENXIO;
-			break;
-		}
-
-		err = slave_dev->netdev_ops->ndo_xdp_xmit(slave_dev, 1, frames1, flags);
-		if (err < 1)
-			break;
-	}
-
-	rcu_read_unlock();
-
-	/* If error happened on the first frame then we can pass the error up, otherwise
-	 * report the number of frames that were xmitted.
-	 */
-	if (err < 0)
-		return (nxmit == 0 ? err : nxmit);
-
-	return nxmit;
-}
-
-static int bond_xdp_set(struct net_device *dev, struct bpf_prog *prog,
-			struct netlink_ext_ack *extack)
-{
-	struct bonding *bond = netdev_priv(dev);
-	struct list_head *iter;
-	struct slave *slave, *rollback_slave;
-	struct bpf_prog *old_prog;
-	struct netdev_bpf xdp = {
-		.command = XDP_SETUP_PROG,
-		.flags   = 0,
-		.prog    = prog,
-		.extack  = extack,
-	};
-	int err;
-
-	ASSERT_RTNL();
-
-	if (!bond_xdp_check(bond))
-		return -EOPNOTSUPP;
-
-	old_prog = bond->xdp_prog;
-	bond->xdp_prog = prog;
-
-	bond_for_each_slave(bond, slave, iter) {
-		struct net_device *slave_dev = slave->dev;
-
-		if (!slave_dev->netdev_ops->ndo_bpf ||
-		    !slave_dev->netdev_ops->ndo_xdp_xmit) {
-			SLAVE_NL_ERR(dev, slave_dev, extack,
-				     "Slave device does not support XDP");
-			err = -EOPNOTSUPP;
-			goto err;
-		}
-
-		if (dev_xdp_prog_count(slave_dev) > 0) {
-			SLAVE_NL_ERR(dev, slave_dev, extack,
-				     "Slave has XDP program loaded, please unload before enslaving");
-			err = -EOPNOTSUPP;
-			goto err;
-		}
-
-		err = slave_dev->netdev_ops->ndo_bpf(slave_dev, &xdp);
-		if (err < 0) {
-			/* ndo_bpf() sets extack error message */
-			slave_err(dev, slave_dev, "Error %d calling ndo_bpf\n", err);
-			goto err;
-		}
-		if (prog)
-			bpf_prog_inc(prog);
-	}
-
-	if (prog) {
-		static_branch_inc(&bpf_master_redirect_enabled_key);
-	} else if (old_prog) {
-		bpf_prog_put(old_prog);
-		static_branch_dec(&bpf_master_redirect_enabled_key);
-	}
-
-	return 0;
-
-err:
-	/* unwind the program changes */
-	bond->xdp_prog = old_prog;
-	xdp.prog = old_prog;
-	xdp.extack = NULL; /* do not overwrite original error */
-
-	bond_for_each_slave(bond, rollback_slave, iter) {
-		struct net_device *slave_dev = rollback_slave->dev;
-		int err_unwind;
-
-		if (slave == rollback_slave)
-			break;
-
-		err_unwind = slave_dev->netdev_ops->ndo_bpf(slave_dev, &xdp);
-		if (err_unwind < 0)
-			slave_err(dev, slave_dev,
-				  "Error %d when unwinding XDP program change\n", err_unwind);
-		else if (xdp.prog)
-			bpf_prog_inc(xdp.prog);
-	}
-	return err;
-}
-
-static int bond_xdp(struct net_device *dev, struct netdev_bpf *xdp)
-{
-	switch (xdp->command) {
-	case XDP_SETUP_PROG:
-		return bond_xdp_set(dev, xdp->prog, xdp->extack);
-	default:
-		return -EINVAL;
-	}
 }
 
 static u32 bond_mode_bcast_speed(struct slave *slave, u32 speed)
@@ -5475,9 +4856,7 @@ static const struct net_device_ops bond_netdev_ops = {
 	.ndo_start_xmit		= bond_start_xmit,
 	.ndo_select_queue	= bond_select_queue,
 	.ndo_get_stats64	= bond_get_stats,
-	.ndo_eth_ioctl		= bond_eth_ioctl,
-	.ndo_siocbond		= bond_do_ioctl,
-	.ndo_siocdevprivate	= bond_siocdevprivate,
+	.ndo_do_ioctl		= bond_do_ioctl,
 	.ndo_change_rx_flags	= bond_change_rx_flags,
 	.ndo_set_rx_mode	= bond_set_rx_mode,
 	.ndo_change_mtu		= bond_change_mtu,
@@ -5495,10 +4874,6 @@ static const struct net_device_ops bond_netdev_ops = {
 	.ndo_fix_features	= bond_fix_features,
 	.ndo_features_check	= passthru_features_check,
 	.ndo_get_xmit_slave	= bond_xmit_get_slave,
-	.ndo_sk_get_lower_dev	= bond_sk_get_lower_dev,
-	.ndo_bpf		= bond_xdp,
-	.ndo_xdp_xmit           = bond_xdp_xmit,
-	.ndo_xdp_get_xmit_slave = bond_xdp_get_xmit_slave,
 };
 
 static const struct device_type bond_type = {
@@ -5508,12 +4883,8 @@ static const struct device_type bond_type = {
 static void bond_destructor(struct net_device *bond_dev)
 {
 	struct bonding *bond = netdev_priv(bond_dev);
-
 	if (bond->wq)
 		destroy_workqueue(bond->wq);
-
-	if (bond->rr_tx_counter)
-		free_percpu(bond->rr_tx_counter);
 }
 
 void bond_setup(struct net_device *bond_dev)
@@ -5569,18 +4940,16 @@ void bond_setup(struct net_device *bond_dev)
 				NETIF_F_HW_VLAN_STAG_FILTER;
 
 	bond_dev->hw_features |= NETIF_F_GSO_ENCAP_ALL;
+#ifdef CONFIG_XFRM_OFFLOAD
+	bond_dev->hw_features |= BOND_XFRM_FEATURES;
+#endif /* CONFIG_XFRM_OFFLOAD */
 	bond_dev->features |= bond_dev->hw_features;
 	bond_dev->features |= NETIF_F_HW_VLAN_CTAG_TX | NETIF_F_HW_VLAN_STAG_TX;
 #ifdef CONFIG_XFRM_OFFLOAD
-	bond_dev->hw_features |= BOND_XFRM_FEATURES;
-	/* Only enable XFRM features if this is an active-backup config */
-	if (BOND_MODE(bond) == BOND_MODE_ACTIVEBACKUP)
-		bond_dev->features |= BOND_XFRM_FEATURES;
+	/* Disable XFRM features if this isn't an active-backup config */
+	if (BOND_MODE(bond) != BOND_MODE_ACTIVEBACKUP)
+		bond_dev->features &= ~BOND_XFRM_FEATURES;
 #endif /* CONFIG_XFRM_OFFLOAD */
-#if IS_ENABLED(CONFIG_TLS_DEVICE)
-	if (bond_sk_check(bond))
-		bond_dev->features |= BOND_TLS_FEATURES;
-#endif
 }
 
 /* Destroy a bonding device.
@@ -5966,12 +5335,10 @@ static int bond_check_params(struct bond_params *params)
 	params->arp_interval = arp_interval;
 	params->arp_validate = arp_validate_value;
 	params->arp_all_targets = arp_all_targets_value;
-	params->missed_max = 2;
 	params->updelay = updelay;
 	params->downdelay = downdelay;
 	params->peer_notif_delay = 0;
 	params->use_carrier = use_carrier;
-	params->lacp_active = 1;
 	params->lacp_fast = lacp_fast;
 	params->primary[0] = 0;
 	params->primary_reselect = primary_reselect_value;
@@ -5997,8 +5364,10 @@ static int bond_check_params(struct bond_params *params)
 			(struct reciprocal_value) { 0 };
 	}
 
-	if (primary)
-		strscpy_pad(params->primary, primary, sizeof(params->primary));
+	if (primary) {
+		strncpy(params->primary, primary, IFNAMSIZ);
+		params->primary[IFNAMSIZ - 1] = 0;
+	}
 
 	memcpy(params->arp_targets, arp_target, sizeof(arp_target));
 

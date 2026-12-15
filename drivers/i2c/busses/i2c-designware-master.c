@@ -23,13 +23,6 @@
 
 #include "i2c-designware-core.h"
 
-#define AMD_TIMEOUT_MIN_US	25
-#define AMD_TIMEOUT_MAX_US	250
-#define AMD_MASTERCFG_MASK	GENMASK(15, 0)
-#define TIMEOUT			20 /* ms */
-
-static int i2c_dw_xfer_polling(struct dw_i2c_dev *dev);
-
 static void i2c_dw_configure_fifo_master(struct dw_i2c_dev *dev)
 {
 	/* Configure Tx/Rx FIFO threshold levels */
@@ -42,21 +35,17 @@ static void i2c_dw_configure_fifo_master(struct dw_i2c_dev *dev)
 
 static int i2c_dw_set_timings_master(struct dw_i2c_dev *dev)
 {
+	const char *mode_str, *fp_str = "";
 	u32 comp_param1;
 	u32 sda_falling_time, scl_falling_time;
 	struct i2c_timings *t = &dev->timings;
-	const char *fp_str = "";
 	u32 ic_clk;
 	int ret;
 
-	/* if the host is shared between other units on the SoC */
-	if (dev->shared_host && dev->acquire_ownership) {
-		ret = dev->acquire_ownership();
-		if (ret < 0) {
-			dev_WARN(dev->dev, "couldnt acquire ownership\n");
-			return ret;
-		}
-	}
+	ret = i2c_dw_acquire_lock(dev);
+	if (ret)
+		return ret;
+
 	ret = regmap_read(dev->map, DW_IC_COMP_PARAM_1, &comp_param1);
 	i2c_dw_release_lock(dev);
 	if (ret)
@@ -89,7 +78,7 @@ static int i2c_dw_set_timings_master(struct dw_i2c_dev *dev)
 	 * difference is the timing parameter values since the registers are
 	 * the same.
 	 */
-	if (t->bus_freq_hz == I2C_MAX_FAST_MODE_PLUS_FREQ) {
+	if (t->bus_freq_hz == 1000000) {
 		/*
 		 * Check are Fast Mode Plus parameters available. Calculate
 		 * SCL timing parameters for Fast Mode Plus if not set.
@@ -165,70 +154,39 @@ static int i2c_dw_set_timings_master(struct dw_i2c_dev *dev)
 
 	ret = i2c_dw_set_sda_hold(dev);
 	if (ret)
-		return ret;
+		goto out;
 
-	dev_dbg(dev->dev, "Bus speed: %s\n", i2c_freq_mode_string(t->bus_freq_hz));
-	return 0;
+	switch (dev->master_cfg & DW_IC_CON_SPEED_MASK) {
+	case DW_IC_CON_SPEED_STD:
+		mode_str = "Standard Mode";
+		break;
+	case DW_IC_CON_SPEED_HIGH:
+		mode_str = "High Speed Mode";
+		break;
+	default:
+		mode_str = "Fast Mode";
+	}
+	dev_dbg(dev->dev, "Bus speed: %s%s\n", mode_str, fp_str);
+
+out:
+	return ret;
 }
 
 /**
- * i2c_dw_init_master() - Initialize the designware I2C master hardware
+ * i2c_dw_init() - Initialize the designware I2C master hardware
  * @dev: device private data
  *
  * This functions configures and enables the I2C master.
  * This function is called during I2C init function, and in case of timeout at
  * run time.
- * This function must be wrapped by acquire_ownership for shared host.
  */
 static int i2c_dw_init_master(struct dw_i2c_dev *dev)
 {
 	int ret;
-	int timeout = TIMEOUT;
-	u32 data = 0;
 
-	/*
-	 * acquire_ownership may disable local irq.
-	 * So release it first and do operations that might sleep.
-	 */
-	if (dev->shared_host && dev->release_ownership)
-		dev->release_ownership();
-
-	if (dev->shared_host && dev->acquire_ownership) {
-		ret = dev->acquire_ownership();
-		if (ret < 0) {
-			dev_WARN(dev->dev, "%s couldn't acquire ownership\n",
-					__func__);
+	ret = i2c_dw_acquire_lock(dev);
+	if (ret)
 		return ret;
-		}
-	}
-
-        do {
-                /*
-                 * We need to reset the controller if it's not accessible
-                 */
-                regmap_read(dev->map, DW_IC_COMP_TYPE, &data);
-                if (data == DW_IC_COMP_TYPE_VALUE)
-                        break;
-
-                /*
-                 * reset apb and clock domain
-                 */
-                regmap_write(dev->map, DW_IC_RESETS, 0);
-                regmap_write(dev->map, DW_IC_GENERAL, 0);
-                if (dev->polling)
-                    udelay(10);
-                else
-                    usleep_range(10, 100);
-                regmap_write(dev->map, DW_IC_RESETS, 
-                	DW_IC_RESETS_APB | DW_IC_RESETS_FUNC);
-                if (dev->polling)
-                    udelay(10);
-                else
-                    usleep_range(10, 100);
-        } while (--timeout);
-
-        if (unlikely(timeout == 0))
-                dev_err(dev->dev, "controller time out\n");
 
 	/* Disable the adapter */
 	__i2c_dw_disable(dev);
@@ -299,115 +257,7 @@ static void i2c_dw_xfer_init(struct dw_i2c_dev *dev)
 
 	/* Clear and enable interrupts */
 	regmap_read(dev->map, DW_IC_CLR_INTR, &dummy);
-	if (!dev->polling)
-		regmap_write(dev->map, DW_IC_INTR_MASK, DW_IC_INTR_MASTER_MASK);
-}
-
-static int i2c_dw_check_stopbit(struct dw_i2c_dev *dev)
-{
-	u32 val;
-	int ret;
-
-	ret = regmap_read_poll_timeout(dev->map, DW_IC_INTR_STAT, val,
-				       !(val & DW_IC_INTR_STOP_DET),
-					1100, 20000);
-	if (ret)
-		dev_err(dev->dev, "i2c timeout error %d\n", ret);
-
-	return ret;
-}
-
-static int i2c_dw_status(struct dw_i2c_dev *dev)
-{
-	int status;
-
-	status = i2c_dw_wait_bus_not_busy(dev);
-	if (status)
-		return status;
-
-	return i2c_dw_check_stopbit(dev);
-}
-
-/*
- * Initiate and continue master read/write transaction with polling
- * based transfer routine afterward write messages into the Tx buffer.
- */
-static int amd_i2c_dw_xfer_quirk(struct i2c_adapter *adap, struct i2c_msg *msgs, int num_msgs)
-{
-	struct dw_i2c_dev *dev = i2c_get_adapdata(adap);
-	int msg_wrt_idx, msg_itr_lmt, buf_len, data_idx;
-	int cmd = 0, status;
-	u8 *tx_buf;
-	u32 val;
-
-	/*
-	 * In order to enable the interrupt for UCSI i.e. AMD NAVI GPU card,
-	 * it is mandatory to set the right value in specific register
-	 * (offset:0x474) as per the hardware IP specification.
-	 */
-	regmap_write(dev->map, AMD_UCSI_INTR_REG, AMD_UCSI_INTR_EN);
-
-	dev->msgs = msgs;
-	dev->msgs_num = num_msgs;
-	dev->msg_write_idx = 0;
-	i2c_dw_xfer_init(dev);
-	i2c_dw_disable_int(dev);
-
-	/* Initiate messages read/write transaction */
-	for (msg_wrt_idx = 0; msg_wrt_idx < num_msgs; msg_wrt_idx++) {
-		tx_buf = msgs[msg_wrt_idx].buf;
-		buf_len = msgs[msg_wrt_idx].len;
-
-		if (!(msgs[msg_wrt_idx].flags & I2C_M_RD))
-			regmap_write(dev->map, DW_IC_TX_TL, buf_len - 1);
-		/*
-		 * Initiate the i2c read/write transaction of buffer length,
-		 * and poll for bus busy status. For the last message transfer,
-		 * update the command with stopbit enable.
-		 */
-		for (msg_itr_lmt = buf_len; msg_itr_lmt > 0; msg_itr_lmt--) {
-			if (msg_wrt_idx == num_msgs - 1 && msg_itr_lmt == 1)
-				cmd |= BIT(9);
-
-			if (msgs[msg_wrt_idx].flags & I2C_M_RD) {
-				/* Due to hardware bug, need to write the same command twice. */
-				regmap_write(dev->map, DW_IC_DATA_CMD, 0x100);
-				regmap_write(dev->map, DW_IC_DATA_CMD, 0x100 | cmd);
-				if (cmd) {
-					regmap_write(dev->map, DW_IC_TX_TL, 2 * (buf_len - 1));
-					regmap_write(dev->map, DW_IC_RX_TL, 2 * (buf_len - 1));
-					/*
-					 * Need to check the stop bit. However, it cannot be
-					 * detected from the registers so we check it always
-					 * when read/write the last byte.
-					 */
-					status = i2c_dw_status(dev);
-					if (status)
-						return status;
-
-					for (data_idx = 0; data_idx < buf_len; data_idx++) {
-						regmap_read(dev->map, DW_IC_DATA_CMD, &val);
-						tx_buf[data_idx] = val;
-					}
-					status = i2c_dw_check_stopbit(dev);
-					if (status)
-						return status;
-				}
-			} else {
-				regmap_write(dev->map, DW_IC_DATA_CMD, *tx_buf++ | cmd);
-				if (dev->polling) {
-				/* Wait less if it's a polling */
-					udelay(25);
-				} else
-					usleep_range(AMD_TIMEOUT_MIN_US, AMD_TIMEOUT_MAX_US);
-			}
-		}
-		status = i2c_dw_check_stopbit(dev);
-		if (status)
-			return status;
-	}
-
-	return 0;
+	regmap_write(dev->map, DW_IC_INTR_MASK, DW_IC_INTR_MASTER_MASK);
 }
 
 /*
@@ -539,8 +389,7 @@ i2c_dw_xfer_msg(struct dw_i2c_dev *dev)
 	if (dev->msg_err)
 		intr_mask = 0;
 
-	if (!dev->polling)
-		regmap_write(dev->map,  DW_IC_INTR_MASK, intr_mask);
+	regmap_write(dev->map,  DW_IC_INTR_MASK, intr_mask);
 }
 
 static u8
@@ -595,7 +444,6 @@ i2c_dw_read(struct dw_i2c_dev *dev)
 			u32 flags = msgs[dev->msg_read_idx].flags;
 
 			regmap_read(dev->map, DW_IC_DATA_CMD, &tmp);
-			tmp &= DW_IC_DATA_CMD_DAT;
 			/* Ensure length byte is a valid value */
 			if (flags & I2C_M_RECV_LEN) {
 				/*
@@ -637,20 +485,7 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 
 	dev_dbg(dev->dev, "%s: msgs: %d\n", __func__, num);
 
-	if (dev->shared_host)
-		usleep_range(10000, 12000);
-
 	pm_runtime_get_sync(dev->dev);
-
-	/*
-	 * Initiate I2C message transfer when AMD NAVI GPU card is enabled,
-	 * As it is polling based transfer mechanism, which does not support
-	 * interrupt based functionalities of existing DesignWare driver.
-	 */
-	if ((dev->flags & MODEL_MASK) == MODEL_AMD_NAVI_GPU) {
-		ret = amd_i2c_dw_xfer_quirk(adap, msgs, num);
-		goto done_nolock;
-	}
 
 	if (dev_WARN_ONCE(dev->dev, dev->suspended, "Transfer while suspended\n")) {
 		ret = -ESHUTDOWN;
@@ -668,14 +503,9 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 	dev->abort_source = 0;
 	dev->rx_outstanding = 0;
 
-	/* if the host is shared between other units on the SoC */
-	if (dev->shared_host && dev->acquire_ownership) {
-		ret = dev->acquire_ownership();
-		if (ret < 0) {
-			dev_WARN(dev->dev, "couldnt acquire ownership\n");
-			goto done_nolock;
-		}
-	}
+	ret = i2c_dw_acquire_lock(dev);
+	if (ret)
+		goto done_nolock;
 
 	ret = i2c_dw_wait_bus_not_busy(dev);
 	if (ret < 0)
@@ -684,9 +514,8 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 	/* Start the transfers */
 	i2c_dw_xfer_init(dev);
 
-	if (dev->polling)
-		ret = i2c_dw_xfer_polling(dev);
-	else if (!wait_for_completion_timeout(&dev->cmd_complete, adap->timeout)) { /* wait for tx to complete */
+	/* Wait for tx to complete */
+	if (!wait_for_completion_timeout(&dev->cmd_complete, adap->timeout)) {
 		dev_err(dev->dev, "controller timed out\n");
 		/* i2c_dw_init implicitly disables the adapter */
 		i2c_recover_bus(&dev->adapter);
@@ -729,9 +558,7 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 	ret = -EIO;
 
 done:
-	if (dev->shared_host && dev->release_ownership)
-		dev->release_ownership();
-
+	i2c_dw_release_lock(dev);
 
 done_nolock:
 	pm_runtime_mark_last_busy(dev->dev);
@@ -805,61 +632,14 @@ static u32 i2c_dw_read_clear_intrbits(struct dw_i2c_dev *dev)
 }
 
 /*
- * Return value resembles wait_for_completion_timeout.
- */
-static int i2c_dw_xfer_polling(struct dw_i2c_dev *dev)
-{
-	int ret = 1, timeout = 100000 /* 1 second timeout */;
-	u32 stat = 0;
-
-	while (--timeout) {
-		regmap_read(dev->map, DW_IC_RAW_INTR_STAT, &stat);
-		/* If error occurs, set cmd_err and go out. */
-		if (stat & DW_IC_INTR_TX_ABRT) {
-			dev->cmd_err |= DW_IC_ERR_TX_ABRT;
-			regmap_read(dev->map, DW_IC_TX_ABRT_SOURCE, &dev->abort_source);
-			dev->status = STATUS_IDLE;
-			goto out;
-		}
-
-		i2c_dw_read(dev);
-		i2c_dw_xfer_msg(dev);
-
-		if (stat & DW_IC_INTR_STOP_DET)
-			goto out;
-
-		udelay(10);
-	}
-
-	if (timeout ==  0)
-		ret = 0;
-out:
-	return ret;
-}
-
-/*
  * Interrupt service routine. This gets called whenever an I2C master interrupt
  * occurs.
  */
 static int i2c_dw_irq_handler_master(struct dw_i2c_dev *dev)
 {
 	u32 stat;
-	u32 data = 0;
 
 	stat = i2c_dw_read_clear_intrbits(dev);
-
-	if (!(dev->status & STATUS_ACTIVE)) {
-		/*
-		 * Unexpected interrupt in driver point of view. State
-		 * variables are either unset or stale so acknowledge and
-		 * disable interrupts for suppressing further interrupts if
-		 * interrupt really came from this HW (E.g. firmware has left
-		 * the HW active).
-		 */
-		regmap_write(dev->map, DW_IC_INTR_MASK, 0);
-		return 0;
-	}
-
 	if (stat & DW_IC_INTR_TX_ABRT) {
 		dev->cmd_err |= DW_IC_ERR_TX_ABRT;
 		dev->status = STATUS_IDLE;
@@ -885,20 +665,9 @@ static int i2c_dw_irq_handler_master(struct dw_i2c_dev *dev)
 	 */
 
 tx_aborted:
-	if ((stat & (DW_IC_INTR_TX_ABRT | DW_IC_INTR_STOP_DET)) || dev->msg_err) {
-		/*
-		 * Check DW_IC_RXFLR register and
-		 * read from the RX FIFO if it's not
-		 * empty.
-		*/
-		if (stat & DW_IC_INTR_STOP_DET) {
-			regmap_read(dev->map, DW_IC_RXFLR, &data);
-			if (data > 0)
-				i2c_dw_read(dev);
-		}
-
+	if ((stat & (DW_IC_INTR_TX_ABRT | DW_IC_INTR_STOP_DET)) || dev->msg_err)
 		complete(&dev->cmd_complete);
-	} else if (unlikely(dev->flags & ACCESS_INTR_MASK)) {
+	else if (unlikely(dev->flags & ACCESS_INTR_MASK)) {
 		/* Workaround to trigger pending interrupt */
 		regmap_read(dev->map, DW_IC_INTR_MASK, &stat);
 		i2c_dw_disable_int(dev);
@@ -994,20 +763,6 @@ static int i2c_dw_init_recovery_info(struct dw_i2c_dev *dev)
 	return 0;
 }
 
-static int amd_i2c_adap_quirk(struct dw_i2c_dev *dev)
-{
-	struct i2c_adapter *adap = &dev->adapter;
-	int ret;
-
-	pm_runtime_get_noresume(dev->dev);
-	ret = i2c_add_numbered_adapter(adap);
-	if (ret)
-		dev_err(dev->dev, "Failed to add adapter: %d\n", ret);
-	pm_runtime_put_noidle(dev->dev);
-
-	return ret;
-}
-
 int i2c_dw_probe_master(struct dw_i2c_dev *dev)
 {
 	struct i2c_adapter *adap = &dev->adapter;
@@ -1039,14 +794,10 @@ int i2c_dw_probe_master(struct dw_i2c_dev *dev)
 	snprintf(adap->name, sizeof(adap->name),
 		 "Synopsys DesignWare I2C adapter");
 	adap->retries = 3;
-    adap->timeout = 3 * HZ;
 	adap->algo = &i2c_dw_algo;
 	adap->quirks = &i2c_dw_quirks;
 	adap->dev.parent = dev->dev;
 	i2c_set_adapdata(adap, dev);
-
-	if ((dev->flags & MODEL_MASK) == MODEL_AMD_NAVI_GPU)
-		return amd_i2c_adap_quirk(dev);
 
 	if (dev->flags & ACCESS_NO_IRQ_SUSPEND) {
 		irq_flags = IRQF_NO_SUSPEND;

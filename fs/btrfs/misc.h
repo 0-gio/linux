@@ -5,7 +5,7 @@
 
 #include <linux/sched.h>
 #include <linux/wait.h>
-#include <linux/math64.h>
+#include <asm/div64.h>
 #include <linux/rbtree.h>
 
 static inline void cond_wake_up(struct wait_queue_head *wq)

@@ -6,7 +6,6 @@
 #include <linux/rtnetlink.h>
 #include <linux/net_tstamp.h>
 #include <linux/wireless.h>
-#include <linux/if_bridge.h>
 #include <net/dsa.h>
 #include <net/wext.h>
 
@@ -32,101 +31,47 @@ static int dev_ifname(struct net *net, struct ifreq *ifr)
  *	size eventually, and there is nothing I can do about it.
  *	Thus we will need a 'compatibility mode'.
  */
-int dev_ifconf(struct net *net, struct ifconf __user *uifc)
+
+int dev_ifconf(struct net *net, struct ifconf *ifc, int size)
 {
 	struct net_device *dev;
-	void __user *pos;
-	size_t size;
-	int len, total = 0, done;
+	char __user *pos;
+	int len;
+	int total;
 
-	/* both the ifconf and the ifreq structures are slightly different */
-	if (in_compat_syscall()) {
-		struct compat_ifconf ifc32;
+	/*
+	 *	Fetch the caller's info block.
+	 */
 
-		if (copy_from_user(&ifc32, uifc, sizeof(struct compat_ifconf)))
-			return -EFAULT;
+	pos = ifc->ifc_buf;
+	len = ifc->ifc_len;
 
-		pos = compat_ptr(ifc32.ifcbuf);
-		len = ifc32.ifc_len;
-		size = sizeof(struct compat_ifreq);
-	} else {
-		struct ifconf ifc;
+	/*
+	 *	Loop over the interfaces, and write an info block for each.
+	 */
 
-		if (copy_from_user(&ifc, uifc, sizeof(struct ifconf)))
-			return -EFAULT;
-
-		pos = ifc.ifc_buf;
-		len = ifc.ifc_len;
-		size = sizeof(struct ifreq);
-	}
-
-	/* Loop over the interfaces, and write an info block for each. */
-	rtnl_lock();
+	total = 0;
 	for_each_netdev(net, dev) {
+		int done;
 		if (!pos)
 			done = inet_gifconf(dev, NULL, 0, size);
 		else
 			done = inet_gifconf(dev, pos + total,
 					    len - total, size);
-		if (done < 0) {
-			rtnl_unlock();
+		if (done < 0)
 			return -EFAULT;
-		}
 		total += done;
 	}
-	rtnl_unlock();
 
-	return put_user(total, &uifc->ifc_len);
-}
+	/*
+	 *	All done.  Write the updated control block back to the caller.
+	 */
+	ifc->ifc_len = total;
 
-static int dev_getifmap(struct net_device *dev, struct ifreq *ifr)
-{
-	struct ifmap *ifmap = &ifr->ifr_map;
-
-	if (in_compat_syscall()) {
-		struct compat_ifmap *cifmap = (struct compat_ifmap *)ifmap;
-
-		cifmap->mem_start = dev->mem_start;
-		cifmap->mem_end   = dev->mem_end;
-		cifmap->base_addr = dev->base_addr;
-		cifmap->irq       = dev->irq;
-		cifmap->dma       = dev->dma;
-		cifmap->port      = dev->if_port;
-
-		return 0;
-	}
-
-	ifmap->mem_start  = dev->mem_start;
-	ifmap->mem_end    = dev->mem_end;
-	ifmap->base_addr  = dev->base_addr;
-	ifmap->irq        = dev->irq;
-	ifmap->dma        = dev->dma;
-	ifmap->port       = dev->if_port;
-
+	/*
+	 * 	Both BSD and Solaris return 0 here, so we do too.
+	 */
 	return 0;
-}
-
-static int dev_setifmap(struct net_device *dev, struct ifreq *ifr)
-{
-	struct compat_ifmap *cifmap = (struct compat_ifmap *)&ifr->ifr_map;
-
-	if (!dev->netdev_ops->ndo_set_config)
-		return -EOPNOTSUPP;
-
-	if (in_compat_syscall()) {
-		struct ifmap ifmap = {
-			.mem_start  = cifmap->mem_start,
-			.mem_end    = cifmap->mem_end,
-			.base_addr  = cifmap->base_addr,
-			.irq        = cifmap->irq,
-			.dma        = cifmap->dma,
-			.port       = cifmap->port,
-		};
-
-		return dev->netdev_ops->ndo_set_config(dev, &ifmap);
-	}
-
-	return dev->netdev_ops->ndo_set_config(dev, &ifr->ifr_map);
 }
 
 /*
@@ -159,7 +104,13 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 		break;
 
 	case SIOCGIFMAP:
-		return dev_getifmap(dev, ifr);
+		ifr->ifr_map.mem_start = dev->mem_start;
+		ifr->ifr_map.mem_end   = dev->mem_end;
+		ifr->ifr_map.base_addr = dev->base_addr;
+		ifr->ifr_map.irq       = dev->irq;
+		ifr->ifr_map.dma       = dev->dma;
+		ifr->ifr_map.port      = dev->if_port;
+		return 0;
 
 	case SIOCGIFINDEX:
 		ifr->ifr_ifindex = dev->ifindex;
@@ -240,19 +191,19 @@ static int net_hwtstamp_validate(struct ifreq *ifr)
 	return 0;
 }
 
-static int dev_eth_ioctl(struct net_device *dev,
-			 struct ifreq *ifr, unsigned int cmd)
+static int dev_do_ioctl(struct net_device *dev,
+			struct ifreq *ifr, unsigned int cmd)
 {
 	const struct net_device_ops *ops = dev->netdev_ops;
-	int err;
+	int err = -EOPNOTSUPP;
 
-	err = dsa_ndo_eth_ioctl(dev, ifr, cmd);
+	err = dsa_ndo_do_ioctl(dev, ifr, cmd);
 	if (err == 0 || err != -EOPNOTSUPP)
 		return err;
 
-	if (ops->ndo_eth_ioctl) {
+	if (ops->ndo_do_ioctl) {
 		if (netif_device_present(dev))
-			err = ops->ndo_eth_ioctl(dev, ifr, cmd);
+			err = ops->ndo_do_ioctl(dev, ifr, cmd);
 		else
 			err = -ENODEV;
 	}
@@ -260,55 +211,10 @@ static int dev_eth_ioctl(struct net_device *dev,
 	return err;
 }
 
-static int dev_siocbond(struct net_device *dev,
-			struct ifreq *ifr, unsigned int cmd)
-{
-	const struct net_device_ops *ops = dev->netdev_ops;
-
-	if (ops->ndo_siocbond) {
-		if (netif_device_present(dev))
-			return ops->ndo_siocbond(dev, ifr, cmd);
-		else
-			return -ENODEV;
-	}
-
-	return -EOPNOTSUPP;
-}
-
-static int dev_siocdevprivate(struct net_device *dev, struct ifreq *ifr,
-			      void __user *data, unsigned int cmd)
-{
-	const struct net_device_ops *ops = dev->netdev_ops;
-
-	if (ops->ndo_siocdevprivate) {
-		if (netif_device_present(dev))
-			return ops->ndo_siocdevprivate(dev, ifr, data, cmd);
-		else
-			return -ENODEV;
-	}
-
-	return -EOPNOTSUPP;
-}
-
-static int dev_siocwandev(struct net_device *dev, struct if_settings *ifs)
-{
-	const struct net_device_ops *ops = dev->netdev_ops;
-
-	if (ops->ndo_siocwandev) {
-		if (netif_device_present(dev))
-			return ops->ndo_siocwandev(dev, ifs);
-		else
-			return -ENODEV;
-	}
-
-	return -EOPNOTSUPP;
-}
-
 /*
  *	Perform the SIOCxIFxxx calls, inside rtnl_lock()
  */
-static int dev_ifsioc(struct net *net, struct ifreq *ifr, void __user *data,
-		      unsigned int cmd)
+static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 {
 	int err;
 	struct net_device *dev = __dev_get_by_name(net, ifr->ifr_name);
@@ -345,7 +251,12 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, void __user *data,
 		return 0;
 
 	case SIOCSIFMAP:
-		return dev_setifmap(dev, ifr);
+		if (ops->ndo_set_config) {
+			if (!netif_device_present(dev))
+				return -ENODEV;
+			return ops->ndo_set_config(dev, &ifr->ifr_map);
+		}
+		return -EOPNOTSUPP;
 
 	case SIOCADDMULTI:
 		if (!ops->ndo_set_rx_mode ||
@@ -372,9 +283,6 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, void __user *data,
 		ifr->ifr_newname[IFNAMSIZ-1] = '\0';
 		return dev_change_name(dev, ifr->ifr_newname);
 
-	case SIOCWANDEV:
-		return dev_siocwandev(dev, &ifr->ifr_settings);
-
 	case SIOCSHWTSTAMP:
 		err = net_hwtstamp_validate(ifr);
 		if (err)
@@ -385,29 +293,29 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, void __user *data,
 	 *	Unknown or private ioctl
 	 */
 	default:
-		if (cmd >= SIOCDEVPRIVATE &&
-		    cmd <= SIOCDEVPRIVATE + 15)
-			return dev_siocdevprivate(dev, ifr, data, cmd);
-
-		if (cmd == SIOCGMIIPHY ||
-		    cmd == SIOCGMIIREG ||
-		    cmd == SIOCSMIIREG ||
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-		    cmd == SIOCBRADDMGREC ||
-		    cmd == SIOCBRDELMGREC ||
-		    cmd == SIOCBRSETROUTERPORT ||
-			cmd == SIOCBRENABLESNOOPING ||
-#endif
-		    cmd == SIOCSHWTSTAMP ||
-		    cmd == SIOCGHWTSTAMP) {
-			err = dev_eth_ioctl(dev, ifr, cmd);
-		} else if (cmd == SIOCBONDENSLAVE ||
+		if ((cmd >= SIOCDEVPRIVATE &&
+		    cmd <= SIOCDEVPRIVATE + 15) ||
+		    cmd == SIOCBONDENSLAVE ||
 		    cmd == SIOCBONDRELEASE ||
 		    cmd == SIOCBONDSETHWADDR ||
 		    cmd == SIOCBONDSLAVEINFOQUERY ||
 		    cmd == SIOCBONDINFOQUERY ||
-		    cmd == SIOCBONDCHANGEACTIVE) {
-			err = dev_siocbond(dev, ifr, cmd);
+		    cmd == SIOCBONDCHANGEACTIVE ||
+		    cmd == SIOCGMIIPHY ||
+		    cmd == SIOCGMIIREG ||
+		    cmd == SIOCSMIIREG ||
+		    cmd == SIOCBRADDIF ||
+		    cmd == SIOCBRDELIF ||
+		    cmd == SIOCSHWTSTAMP ||
+		    cmd == SIOCGHWTSTAMP ||
+		/* Realtek start*/
+                    cmd == SIOCETHTEST  ||
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+		    cmd == SIOCSPEEDTEST ||
+#endif
+		/* Realtek end*/
+		    cmd == SIOCWANDEV) {
+			err = dev_do_ioctl(dev, ifr, cmd);
 		} else
 			err = -EINVAL;
 
@@ -460,8 +368,7 @@ EXPORT_SYMBOL(dev_load);
  *	positive or a negative errno code on error.
  */
 
-int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
-	      void __user *data, bool *need_copyout)
+int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr, bool *need_copyout)
 {
 	int ret;
 	char *colon;
@@ -512,7 +419,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 	case SIOCETHTOOL:
 		dev_load(net, ifr->ifr_name);
 		rtnl_lock();
-		ret = dev_ethtool(net, ifr, data);
+		ret = dev_ethtool(net, ifr);
 		rtnl_unlock();
 		if (colon)
 			*colon = ':';
@@ -531,7 +438,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 		rtnl_lock();
-		ret = dev_ifsioc(net, ifr, data, cmd);
+		ret = dev_ifsioc(net, ifr, cmd);
 		rtnl_unlock();
 		if (colon)
 			*colon = ':';
@@ -569,13 +476,13 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 	case SIOCBONDCHANGEACTIVE:
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-	case SIOCBRADDMGREC:
-	case SIOCBRDELMGREC:
-	case SIOCBRSETROUTERPORT:
-	case SIOCBRENABLESNOOPING:
-#endif
 	case SIOCSHWTSTAMP:
+/*Realtek start*/
+        case SIOCETHTEST:
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+        case SIOCSPEEDTEST:
+#endif
+/*Realtek end*/
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 		fallthrough;
@@ -583,10 +490,16 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 	case SIOCBONDINFOQUERY:
 		dev_load(net, ifr->ifr_name);
 		rtnl_lock();
-		ret = dev_ifsioc(net, ifr, data, cmd);
+		ret = dev_ifsioc(net, ifr, cmd);
 		rtnl_unlock();
 		if (need_copyout)
 			*need_copyout = false;
+#if 0//def CONFIG_RTK_HOST_SPEEDUP
+                if (!ret && (cmd == SIOCSPEEDTEST)) {
+                        if (copy_to_user(arg, &ifr, sizeof(struct ifreq)))
+                                ret = -EFAULT;
+                }
+#endif
 		return ret;
 
 	case SIOCGIFMEM:
@@ -608,7 +521,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 		     cmd <= SIOCDEVPRIVATE + 15)) {
 			dev_load(net, ifr->ifr_name);
 			rtnl_lock();
-			ret = dev_ifsioc(net, ifr, data, cmd);
+			ret = dev_ifsioc(net, ifr, cmd);
 			rtnl_unlock();
 			return ret;
 		}

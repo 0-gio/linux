@@ -7,10 +7,6 @@
  *
  *  MMC card bus driver model
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2011, 2017, 2018.
- * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
- */
 
 #include <linux/export.h>
 #include <linux/device.h>
@@ -19,7 +15,6 @@
 #include <linux/stat.h>
 #include <linux/of.h>
 #include <linux/pm_runtime.h>
-#include <linux/sysfs.h>
 
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
@@ -39,13 +34,13 @@ static ssize_t type_show(struct device *dev,
 
 	switch (card->type) {
 	case MMC_TYPE_MMC:
-		return sysfs_emit(buf, "MMC\n");
+		return sprintf(buf, "MMC\n");
 	case MMC_TYPE_SD:
-		return sysfs_emit(buf, "SD\n");
+		return sprintf(buf, "SD\n");
 	case MMC_TYPE_SDIO:
-		return sysfs_emit(buf, "SDIO\n");
+		return sprintf(buf, "SDIO\n");
 	case MMC_TYPE_SD_COMBO:
-		return sysfs_emit(buf, "SDcombo\n");
+		return sprintf(buf, "SDcombo\n");
 	default:
 		return -EFAULT;
 	}
@@ -145,12 +140,14 @@ static int mmc_bus_probe(struct device *dev)
 	return drv->probe(card);
 }
 
-static void mmc_bus_remove(struct device *dev)
+static int mmc_bus_remove(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
 	struct mmc_card *card = mmc_dev_to_card(dev);
 
 	drv->remove(card);
+
+	return 0;
 }
 
 static void mmc_bus_shutdown(struct device *dev)
@@ -160,16 +157,6 @@ static void mmc_bus_shutdown(struct device *dev)
 	struct mmc_host *host = card->host;
 	int ret;
 
-	/*
-	 * When typing 'reboot' on Atom shell, Atom is going down (and turn off
-	 * the eMMC) At the end it notify to the PMC on the reboot request,
-	 * then the PMC notify to the ARM, with RSWARN message,
-	 * then the ARM start the reboot process, but every access
-	 * to eMMC is failing. This work around will not turn off the eMMC
-	 * if the capability is set
-	 */
-	if (host->caps2 & MMC_CAP2_NO_SHUTDOWN_BUS)
-		return;
 	if (dev->driver && drv->shutdown)
 		drv->shutdown(card);
 

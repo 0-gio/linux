@@ -11,7 +11,7 @@
  * Copyright 2008 Jouni Malinen <jouni.malinen@atheros.com>
  * Copyright 2008 Colin McCabe <colin@cozybit.com>
  * Copyright 2015-2017	Intel Deutschland GmbH
- * Copyright (C) 2018-2021 Intel Corporation
+ * Copyright (C) 2018-2020 Intel Corporation
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -56,9 +56,6 @@
 #define NL80211_EDMG_BW_CONFIG_MAX	15
 #define NL80211_EDMG_CHANNELS_MIN	1
 #define NL80211_EDMG_CHANNELS_MAX	0x3c /* 0b00111100 */
-
-#define NL80211_MLD_MAX_NUM_LINKS	15 /* Max Num of MLD Links */
-#define NL80211_MLO_INVALID_LINK_ID	-1
 
 /**
  * DOC: Station handling
@@ -301,29 +298,6 @@
  * i.e. the configuration will be reset to default when the STA connects back
  * after disconnection/roaming, and this configuration will be cleared when
  * the interface goes down.
- */
-
-/**
- * DOC: FILS shared key crypto offload
- *
- * This feature is applicable to drivers running in AP mode.
- *
- * FILS shared key crypto offload can be advertised by drivers by setting
- * @NL80211_EXT_FEATURE_FILS_CRYPTO_OFFLOAD flag. The drivers that support
- * FILS shared key crypto offload should be able to encrypt and decrypt
- * association frames for FILS shared key authentication as per IEEE 802.11ai.
- * With this capability, for FILS key derivation, drivers depend on userspace.
- *
- * After FILS key derivation, userspace shares the FILS AAD details with the
- * driver and the driver stores the same to use in decryption of association
- * request and in encryption of association response. The below parameters
- * should be given to the driver in %NL80211_CMD_SET_FILS_AAD.
- *	%NL80211_ATTR_MAC - STA MAC address, used for storing FILS AAD per STA
- *	%NL80211_ATTR_FILS_KEK - Used for encryption or decryption
- *	%NL80211_ATTR_FILS_NONCES - Used for encryption or decryption
- *			(STA Nonce 16 bytes followed by AP Nonce 16 bytes)
- *
- * Once the association is done, the driver cleans the FILS AAD data.
  */
 
 /**
@@ -681,9 +655,6 @@
  *	When a security association was established on an 802.1X network using
  *	fast transition, this event should be followed by an
  *	%NL80211_CMD_PORT_AUTHORIZED event.
- *	Following a %NL80211_CMD_ROAM event userspace can issue
- *	%NL80211_CMD_GET_SCAN in order to obtain the scan information for the
- *	new BSS the card/driver roamed to.
  * @NL80211_CMD_DISCONNECT: drop a given connection; also used to notify
  *	userspace that a connection was dropped by the AP or due to other
  *	reasons, for this the %NL80211_ATTR_DISCONNECTED_BY_AP and
@@ -786,8 +757,7 @@
  *	of any other interfaces, and other interfaces will again take
  *	precedence when they are used.
  *
- * @NL80211_CMD_SET_WDS_PEER: Set the MAC address of the peer on a WDS interface
- *	(no longer supported).
+ * @NL80211_CMD_SET_WDS_PEER: Set the MAC address of the peer on a WDS interface.
  *
  * @NL80211_CMD_SET_MULTICAST_TO_UNICAST: Configure if this AP should perform
  *	multicast to unicast conversion. When enabled, all multicast packets
@@ -1207,31 +1177,6 @@
  *	includes the contents of the frame. %NL80211_ATTR_ACK flag is included
  *	if the recipient acknowledged the frame.
  *
- * @NL80211_CMD_SET_SAR_SPECS: SAR power limitation configuration is
- *	passed using %NL80211_ATTR_SAR_SPEC. %NL80211_ATTR_WIPHY is used to
- *	specify the wiphy index to be applied to.
- *
- * @NL80211_CMD_OBSS_COLOR_COLLISION: This notification is sent out whenever
- *	mac80211/drv detects a bss color collision.
- *
- * @NL80211_CMD_COLOR_CHANGE_REQUEST: This command is used to indicate that
- *	userspace wants to change the BSS color.
- *
- * @NL80211_CMD_COLOR_CHANGE_STARTED: Notify userland, that a color change has
- *	started
- *
- * @NL80211_CMD_COLOR_CHANGE_ABORTED: Notify userland, that the color change has
- *	been aborted
- *
- * @NL80211_CMD_COLOR_CHANGE_COMPLETED: Notify userland that the color change
- *	has completed
- *
- * @NL80211_CMD_SET_FILS_AAD: Set FILS AAD data to the driver using -
- *	&NL80211_ATTR_MAC - for STA MAC address
- *	&NL80211_ATTR_FILS_KEK - for KEK
- *	&NL80211_ATTR_FILS_NONCES - for FILS Nonces
- *		(STA Nonce 16 bytes followed by AP Nonce 16 bytes)
- *
  * @NL80211_CMD_MAX: highest used command number
  * @__NL80211_CMD_AFTER_LAST: internal use
  */
@@ -1461,20 +1406,6 @@ enum nl80211_commands {
 	NL80211_CMD_UNPROT_BEACON,
 
 	NL80211_CMD_CONTROL_PORT_FRAME_TX_STATUS,
-
-	NL80211_CMD_SET_SAR_SPECS,
-
-	NL80211_CMD_OBSS_COLOR_COLLISION,
-
-	NL80211_CMD_COLOR_CHANGE_REQUEST,
-
-	NL80211_CMD_COLOR_CHANGE_STARTED,
-	NL80211_CMD_COLOR_CHANGE_ABORTED,
-	NL80211_CMD_COLOR_CHANGE_COMPLETED,
-
-	NL80211_CMD_SET_FILS_AAD,
-
-	NL80211_CMD_ADD_LINK_STA = 150,
 
 	/* add new commands above here */
 
@@ -1819,9 +1750,8 @@ enum nl80211_commands {
  *	specify just a single bitrate, which is to be used for the beacon.
  *	The driver must also specify support for this with the extended
  *	features NL80211_EXT_FEATURE_BEACON_RATE_LEGACY,
- *	NL80211_EXT_FEATURE_BEACON_RATE_HT,
- *	NL80211_EXT_FEATURE_BEACON_RATE_VHT and
- *	NL80211_EXT_FEATURE_BEACON_RATE_HE.
+ *	NL80211_EXT_FEATURE_BEACON_RATE_HT and
+ *	NL80211_EXT_FEATURE_BEACON_RATE_VHT.
  *
  * @NL80211_ATTR_FRAME_MATCH: A binary attribute which typically must contain
  *	at least one byte, currently used with @NL80211_CMD_REGISTER_FRAME.
@@ -2025,15 +1955,8 @@ enum nl80211_commands {
  * @NL80211_ATTR_PROBE_RESP: Probe Response template data. Contains the entire
  *	probe-response frame. The DA field in the 802.11 header is zero-ed out,
  *	to be filled by the FW.
- * @NL80211_ATTR_DISABLE_HT: Force HT capable interfaces to disable
- *      this feature during association. This is a flag attribute.
- *	Currently only supported in mac80211 drivers.
- * @NL80211_ATTR_DISABLE_VHT: Force VHT capable interfaces to disable
- *      this feature during association. This is a flag attribute.
- *	Currently only supported in mac80211 drivers.
- * @NL80211_ATTR_DISABLE_HE: Force HE capable interfaces to disable
- *      this feature during association. This is a flag attribute.
- *	Currently only supported in mac80211 drivers.
+ * @NL80211_ATTR_DISABLE_HT:  Force HT capable interfaces to disable
+ *      this feature.  Currently, only supported in mac80211 drivers.
  * @NL80211_ATTR_HT_CAPABILITY_MASK: Specify which bits of the
  *      ATTR_HT_CAPABILITY to which attention should be paid.
  *      Currently, only mac80211 NICs support this feature.
@@ -2154,8 +2077,7 @@ enum nl80211_commands {
  *	until the channel switch event.
  * @NL80211_ATTR_CH_SWITCH_BLOCK_TX: flag attribute specifying that transmission
  *	must be blocked on the current channel (before the channel switch
- *	operation). Also included in the channel switch started event if quiet
- *	was requested by the AP.
+ *	operation).
  * @NL80211_ATTR_CSA_IES: Nested set of attributes containing the IE information
  *	for the time while performing a channel switch.
  * @NL80211_ATTR_CNTDWN_OFFS_BEACON: An array of offsets (u16) to the channel
@@ -2604,43 +2526,6 @@ enum nl80211_commands {
  * @NL80211_ATTR_S1G_CAPABILITY_MASK: S1G Capability Information element
  *	override mask. Used with NL80211_ATTR_S1G_CAPABILITY in
  *	NL80211_CMD_ASSOCIATE or NL80211_CMD_CONNECT.
- *
- * @NL80211_ATTR_SAE_PWE: Indicates the mechanism(s) allowed for SAE PWE
- *	derivation in WPA3-Personal networks which are using SAE authentication.
- *	This is a u8 attribute that encapsulates one of the values from
- *	&enum nl80211_sae_pwe_mechanism.
- *
- * @NL80211_ATTR_SAR_SPEC: SAR power limitation specification when
- *	used with %NL80211_CMD_SET_SAR_SPECS. The message contains fields
- *	of %nl80211_sar_attrs which specifies the sar type and related
- *	sar specs. Sar specs contains array of %nl80211_sar_specs_attrs.
- *
- * @NL80211_ATTR_RECONNECT_REQUESTED: flag attribute, used with deauth and
- *	disassoc events to indicate that an immediate reconnect to the AP
- *	is desired.
- *
- * @NL80211_ATTR_OBSS_COLOR_BITMAP: bitmap of the u64 BSS colors for the
- *	%NL80211_CMD_OBSS_COLOR_COLLISION event.
- *
- * @NL80211_ATTR_COLOR_CHANGE_COUNT: u8 attribute specifying the number of TBTT's
- *	until the color switch event.
- * @NL80211_ATTR_COLOR_CHANGE_COLOR: u8 attribute specifying the color that we are
- *	switching to
- * @NL80211_ATTR_COLOR_CHANGE_ELEMS: Nested set of attributes containing the IE
- *	information for the time while performing a color switch.
- *
- * @NL80211_ATTR_EHT_CAPABILITY: EHT Capability information element (from
- *	association request when used with NL80211_CMD_NEW_STATION). Can be set
- *	only if %NL80211_STA_FLAG_WME is set.
- *
- * @NL80211_ATTR_MLO_LINK_ID: A (u8) link ID for use with MLO, to be used with
- * 	various commands that need a link ID to operate.
- *
- * @NL80211_ATTR_MLD_MAC: MLD MAC address.
- * @NL80211_ATTR_MLD_REFERENCE: MLD Reference.
- * @NL80211_ATTR_MLD_LINK_IDS: nested attribute to hold MLD link-ids.
- * @NL80211_ATTR_MLD_LINK_MACS: nested attribute to hold MLD mac addrs.
- * @NL80211_ATTR_RECONFIG: whether the operation is reconfiguration or not
  *
  * @NUM_NL80211_ATTR: total number of nl80211_attrs available
  * @NL80211_ATTR_MAX: highest attribute number currently defined
@@ -3131,32 +3016,6 @@ enum nl80211_attrs {
 	NL80211_ATTR_S1G_CAPABILITY,
 	NL80211_ATTR_S1G_CAPABILITY_MASK,
 
-	NL80211_ATTR_SAE_PWE,
-
-	NL80211_ATTR_RECONNECT_REQUESTED,
-
-	NL80211_ATTR_SAR_SPEC,
-
-	NL80211_ATTR_DISABLE_HE,
-
-	NL80211_ATTR_OBSS_COLOR_BITMAP,
-
-	NL80211_ATTR_COLOR_CHANGE_COUNT,
-	NL80211_ATTR_COLOR_CHANGE_COLOR,
-	NL80211_ATTR_COLOR_CHANGE_ELEMS,
-
-	NL80211_ATTR_EHT_CAPABILITY = 310,
-	NL80211_ATTR_MLO_LINKS = 312,
-	NL80211_ATTR_MLO_LINK_ID = 313,
-	NL80211_ATTR_MLD_ADDR,
-
-	NL80211_ATTR_EHT_PUNCTURE_BITMAP = 350,
-	NL80211_ATTR_MLD_MAC,
-	NL80211_ATTR_MLD_REFERENCE,
-	NL80211_ATTR_MLD_LINK_IDS,
-	NL80211_ATTR_MLD_LINK_MACS,
-	NL80211_ATTR_RECONFIG,
-
 	/* add attributes here, update the policy in nl80211.c */
 
 	__NL80211_ATTR_AFTER_LAST,
@@ -3212,9 +3071,6 @@ enum nl80211_attrs {
 #define NL80211_HE_MAX_CAPABILITY_LEN           54
 #define NL80211_MAX_NR_CIPHER_SUITES		5
 #define NL80211_MAX_NR_AKM_SUITES		2
-
-#define NL80211_EHT_MIN_CAPABILITY_LEN          14
-#define NL80211_EHT_MAX_CAPABILITY_LEN          54
 
 #define NL80211_MIN_REMAIN_ON_CHANNEL_TIME	10
 
@@ -3757,14 +3613,6 @@ enum nl80211_mpath_info {
  *     defined
  * @NL80211_BAND_IFTYPE_ATTR_HE_6GHZ_CAPA: HE 6GHz band capabilities (__le16),
  *	given for all 6 GHz band channels
- * @NL80211_BAND_IFTYPE_ATTR_VENDOR_ELEMS: vendor element capabilities that are
- *	advertised on this band/for this iftype (binary)
- * @NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC: EHT MAC capabilities as in EHT
- * 	capabilities element
- * @NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY: EHT PHY capabilities as in EHT
- * 	capabilities element
- * @NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MCS_SET: EHT supported NSS/MCS as in EHT
- * 	capabilities element
  * @__NL80211_BAND_IFTYPE_ATTR_AFTER_LAST: internal use
  */
 enum nl80211_band_iftype_attr {
@@ -3776,10 +3624,6 @@ enum nl80211_band_iftype_attr {
 	NL80211_BAND_IFTYPE_ATTR_HE_CAP_MCS_SET,
 	NL80211_BAND_IFTYPE_ATTR_HE_CAP_PPE,
 	NL80211_BAND_IFTYPE_ATTR_HE_6GHZ_CAPA,
-	NL80211_BAND_IFTYPE_ATTR_VENDOR_ELEMS,
-	NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MAC,
-	NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY,
-	NL80211_BAND_IFTYPE_ATTR_EHT_CAP_MCS_SET,
 
 	/* keep last */
 	__NL80211_BAND_IFTYPE_ATTR_AFTER_LAST,
@@ -3924,7 +3768,6 @@ enum nl80211_wmm_rule {
  *	on this channel in current regulatory domain.
  * @NL80211_FREQUENCY_ATTR_16MHZ: 16 MHz operation is allowed
  *	on this channel in current regulatory domain.
- * @NL80211_FREQUENCY_ATTR_CHANNEL: HW value for frequency
  * @NL80211_FREQUENCY_ATTR_MAX: highest frequency attribute number
  *	currently defined
  * @__NL80211_FREQUENCY_ATTR_AFTER_LAST: internal use
@@ -3961,7 +3804,6 @@ enum nl80211_frequency_attr {
 	NL80211_FREQUENCY_ATTR_4MHZ,
 	NL80211_FREQUENCY_ATTR_8MHZ,
 	NL80211_FREQUENCY_ATTR_16MHZ,
-	NL80211_FREQUENCY_ATTR_CHANNEL = 28,
 
 	/* keep last */
 	__NL80211_FREQUENCY_ATTR_AFTER_LAST,
@@ -4675,8 +4517,6 @@ enum nl80211_key_mode {
  * @NL80211_CHAN_WIDTH_4: 4 MHz OFDM channel
  * @NL80211_CHAN_WIDTH_8: 8 MHz OFDM channel
  * @NL80211_CHAN_WIDTH_16: 16 MHz OFDM channel
- * @NL80211_CHAN_WIDTH_320: 320 MHz channel, the %NL80211_ATTR_CENTER_FREQ1
- *	attribute must be provided as well
  */
 enum nl80211_chan_width {
 	NL80211_CHAN_WIDTH_20_NOHT,
@@ -4692,7 +4532,6 @@ enum nl80211_chan_width {
 	NL80211_CHAN_WIDTH_4,
 	NL80211_CHAN_WIDTH_8,
 	NL80211_CHAN_WIDTH_16,
-	NL80211_CHAN_WIDTH_320,
 };
 
 /**
@@ -6057,33 +5896,6 @@ enum nl80211_feature_flags {
  * @NL80211_EXT_FEATURE_UNSOL_BCAST_PROBE_RESP: Driver/device supports
  *	unsolicited broadcast probe response transmission
  *
- * @NL80211_EXT_FEATURE_BEACON_RATE_HE: Driver supports beacon rate
- *	configuration (AP/mesh) with HE rates.
- *
- * @NL80211_EXT_FEATURE_SECURE_LTF: Device supports secure LTF measurement
- *      exchange protocol.
- *
- * @NL80211_EXT_FEATURE_SECURE_RTT: Device supports secure RTT measurement
- *      exchange protocol.
- *
- * @NL80211_EXT_FEATURE_PROT_RANGE_NEGO_AND_MEASURE: Device supports management
- *      frame protection for all management frames exchanged during the
- *      negotiation and range measurement procedure.
- *
- * @NL80211_EXT_FEATURE_BSS_COLOR: The driver supports BSS color collision
- *	detection and change announcemnts.
- *
- * @NL80211_EXT_FEATURE_FILS_CRYPTO_OFFLOAD: Driver running in AP mode supports
- *	FILS encryption and decryption for (Re)Association Request and Response
- *	frames. Userspace has to share FILS AAD details to the driver by using
- *	@NL80211_CMD_SET_FILS_AAD.
- *
- * @NL80211_EXT_FEATURE_MLO: Driver/Device support Multi-link Operation(MLO)
- *      feature.
- *
- * @NL80211_EXT_FEATURE_AUTH_TX_RANDOM_TA: Device supports randomized TA
- *	for authentication frames in @NL80211_CMD_FRAME.
- *
  * @NUM_NL80211_EXT_FEATURES: number of extended features.
  * @MAX_NL80211_EXT_FEATURES: highest extended feature index.
  */
@@ -6144,14 +5956,6 @@ enum nl80211_ext_feature_index {
 	NL80211_EXT_FEATURE_SAE_OFFLOAD_AP,
 	NL80211_EXT_FEATURE_FILS_DISCOVERY,
 	NL80211_EXT_FEATURE_UNSOL_BCAST_PROBE_RESP,
-	NL80211_EXT_FEATURE_BEACON_RATE_HE,
-	NL80211_EXT_FEATURE_SECURE_LTF,
-	NL80211_EXT_FEATURE_SECURE_RTT,
-	NL80211_EXT_FEATURE_PROT_RANGE_NEGO_AND_MEASURE,
-	NL80211_EXT_FEATURE_BSS_COLOR,
-	NL80211_EXT_FEATURE_FILS_CRYPTO_OFFLOAD,
-	NL80211_EXT_FEATURE_MLO = 72,
-	NL80211_EXT_FEATURE_AUTH_TX_RANDOM_TA,
 
 	/* add new features before the definition below */
 	NUM_NL80211_EXT_FEATURES,
@@ -6449,13 +6253,11 @@ struct nl80211_vendor_cmd_info {
  * @NL80211_TDLS_PEER_HT: TDLS peer is HT capable.
  * @NL80211_TDLS_PEER_VHT: TDLS peer is VHT capable.
  * @NL80211_TDLS_PEER_WMM: TDLS peer is WMM capable.
- * @NL80211_TDLS_PEER_HE: TDLS peer is HE capable.
  */
 enum nl80211_tdls_peer_capability {
 	NL80211_TDLS_PEER_HT = 1<<0,
 	NL80211_TDLS_PEER_VHT = 1<<1,
 	NL80211_TDLS_PEER_WMM = 1<<2,
-	NL80211_TDLS_PEER_HE = 1<<3,
 };
 
 /**
@@ -7047,12 +6849,6 @@ enum nl80211_peer_measurement_ftm_capa {
  *      if neither %NL80211_PMSR_FTM_REQ_ATTR_TRIGGER_BASED nor
  *	%NL80211_PMSR_FTM_REQ_ATTR_NON_TRIGGER_BASED is set, EDCA based
  *	ranging will be used.
- * @NL80211_PMSR_FTM_REQ_ATTR_LMR_FEEDBACK: negotiate for LMR feedback. Only
- *	valid if either %NL80211_PMSR_FTM_REQ_ATTR_TRIGGER_BASED or
- *	%NL80211_PMSR_FTM_REQ_ATTR_NON_TRIGGER_BASED is set.
- * @NL80211_PMSR_FTM_REQ_ATTR_BSS_COLOR: optional. The BSS color of the
- *	responder. Only valid if %NL80211_PMSR_FTM_REQ_ATTR_NON_TRIGGER_BASED
- *	or %NL80211_PMSR_FTM_REQ_ATTR_TRIGGER_BASED is set.
  *
  * @NUM_NL80211_PMSR_FTM_REQ_ATTR: internal
  * @NL80211_PMSR_FTM_REQ_ATTR_MAX: highest attribute number
@@ -7071,8 +6867,6 @@ enum nl80211_peer_measurement_ftm_req {
 	NL80211_PMSR_FTM_REQ_ATTR_REQUEST_CIVICLOC,
 	NL80211_PMSR_FTM_REQ_ATTR_TRIGGER_BASED,
 	NL80211_PMSR_FTM_REQ_ATTR_NON_TRIGGER_BASED,
-	NL80211_PMSR_FTM_REQ_ATTR_LMR_FEEDBACK,
-	NL80211_PMSR_FTM_REQ_ATTR_BSS_COLOR,
 
 	/* keep last */
 	NUM_NL80211_PMSR_FTM_REQ_ATTR,
@@ -7330,115 +7124,4 @@ enum nl80211_unsol_bcast_probe_resp_attributes {
 	NL80211_UNSOL_BCAST_PROBE_RESP_ATTR_MAX =
 		__NL80211_UNSOL_BCAST_PROBE_RESP_ATTR_LAST - 1
 };
-
-/**
- * enum nl80211_sae_pwe_mechanism - The mechanism(s) allowed for SAE PWE
- *	derivation. Applicable only when WPA3-Personal SAE authentication is
- *	used.
- *
- * @NL80211_SAE_PWE_UNSPECIFIED: not specified, used internally to indicate that
- *	attribute is not present from userspace.
- * @NL80211_SAE_PWE_HUNT_AND_PECK: hunting-and-pecking loop only
- * @NL80211_SAE_PWE_HASH_TO_ELEMENT: hash-to-element only
- * @NL80211_SAE_PWE_BOTH: both hunting-and-pecking loop and hash-to-element
- *	can be used.
- */
-enum nl80211_sae_pwe_mechanism {
-	NL80211_SAE_PWE_UNSPECIFIED,
-	NL80211_SAE_PWE_HUNT_AND_PECK,
-	NL80211_SAE_PWE_HASH_TO_ELEMENT,
-	NL80211_SAE_PWE_BOTH,
-};
-
-/**
- * enum nl80211_sar_type - type of SAR specs
- *
- * @NL80211_SAR_TYPE_POWER: power limitation specified in 0.25dBm unit
- *
- */
-enum nl80211_sar_type {
-	NL80211_SAR_TYPE_POWER,
-
-	/* add new type here */
-
-	/* Keep last */
-	NUM_NL80211_SAR_TYPE,
-};
-
-/**
- * enum nl80211_sar_attrs - Attributes for SAR spec
- *
- * @NL80211_SAR_ATTR_TYPE: the SAR type as defined in &enum nl80211_sar_type.
- *
- * @NL80211_SAR_ATTR_SPECS: Nested array of SAR power
- *	limit specifications. Each specification contains a set
- *	of %nl80211_sar_specs_attrs.
- *
- *	For SET operation, it contains array of %NL80211_SAR_ATTR_SPECS_POWER
- *	and %NL80211_SAR_ATTR_SPECS_RANGE_INDEX.
- *
- *	For sar_capa dump, it contains array of
- *	%NL80211_SAR_ATTR_SPECS_START_FREQ
- *	and %NL80211_SAR_ATTR_SPECS_END_FREQ.
- *
- * @__NL80211_SAR_ATTR_LAST: Internal
- * @NL80211_SAR_ATTR_MAX: highest sar attribute
- *
- * These attributes are used with %NL80211_CMD_SET_SAR_SPEC
- */
-enum nl80211_sar_attrs {
-	__NL80211_SAR_ATTR_INVALID,
-
-	NL80211_SAR_ATTR_TYPE,
-	NL80211_SAR_ATTR_SPECS,
-
-	__NL80211_SAR_ATTR_LAST,
-	NL80211_SAR_ATTR_MAX = __NL80211_SAR_ATTR_LAST - 1,
-};
-
-/**
- * enum nl80211_sar_specs_attrs - Attributes for SAR power limit specs
- *
- * @NL80211_SAR_ATTR_SPECS_POWER: Required (s32)value to specify the actual
- *	power limit value in units of 0.25 dBm if type is
- *	NL80211_SAR_TYPE_POWER. (i.e., a value of 44 represents 11 dBm).
- *	0 means userspace doesn't have SAR limitation on this associated range.
- *
- * @NL80211_SAR_ATTR_SPECS_RANGE_INDEX: Required (u32) value to specify the
- *	index of exported freq range table and the associated power limitation
- *	is applied to this range.
- *
- *	Userspace isn't required to set all the ranges advertised by WLAN driver,
- *	and userspace can skip some certain ranges. These skipped ranges don't
- *	have SAR limitations, and they are same as setting the
- *	%NL80211_SAR_ATTR_SPECS_POWER to any unreasonable high value because any
- *	value higher than regulatory allowed value just means SAR power
- *	limitation is removed, but it's required to set at least one range.
- *	It's not allowed to set duplicated range in one SET operation.
- *
- *	Every SET operation overwrites previous SET operation.
- *
- * @NL80211_SAR_ATTR_SPECS_START_FREQ: Required (u32) value to specify the start
- *	frequency of this range edge when registering SAR capability to wiphy.
- *	It's not a channel center frequency. The unit is kHz.
- *
- * @NL80211_SAR_ATTR_SPECS_END_FREQ: Required (u32) value to specify the end
- *	frequency of this range edge when registering SAR capability to wiphy.
- *	It's not a channel center frequency. The unit is kHz.
- *
- * @__NL80211_SAR_ATTR_SPECS_LAST: Internal
- * @NL80211_SAR_ATTR_SPECS_MAX: highest sar specs attribute
- */
-enum nl80211_sar_specs_attrs {
-	__NL80211_SAR_ATTR_SPECS_INVALID,
-
-	NL80211_SAR_ATTR_SPECS_POWER,
-	NL80211_SAR_ATTR_SPECS_RANGE_INDEX,
-	NL80211_SAR_ATTR_SPECS_START_FREQ,
-	NL80211_SAR_ATTR_SPECS_END_FREQ,
-
-	__NL80211_SAR_ATTR_SPECS_LAST,
-	NL80211_SAR_ATTR_SPECS_MAX = __NL80211_SAR_ATTR_SPECS_LAST - 1,
-};
-
 #endif /* __LINUX_NL80211_H */

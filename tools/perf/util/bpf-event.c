@@ -21,19 +21,6 @@
 #include "record.h"
 #include "util/synthetic-events.h"
 
-#ifndef HAVE_LIBBPF_BTF__LOAD_FROM_KERNEL_BY_ID
-struct btf *btf__load_from_kernel_by_id(__u32 id)
-{
-       struct btf *btf;
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-       int err = btf__get_from_id(id, &btf);
-#pragma GCC diagnostic pop
-
-       return err ? ERR_PTR(err) : btf;
-}
-#endif
-
 #define ptr_to_u64(ptr)    ((__u64)(unsigned long)(ptr))
 
 static int snprintf_hex(char *buf, size_t size, unsigned char *data, size_t len)
@@ -213,37 +200,30 @@ static int perf_event__synthesize_one_bpf_prog(struct perf_session *session,
 	}
 
 	if (info_linear->info_len < offsetof(struct bpf_prog_info, prog_tags)) {
-		free(info_linear);
 		pr_debug("%s: the kernel is too old, aborting\n", __func__);
 		return -2;
 	}
 
 	info = &info_linear->info;
-	if (!info->jited_ksyms) {
-		free(info_linear);
-		return -1;
-	}
 
 	/* number of ksyms, func_lengths, and tags should match */
 	sub_prog_cnt = info->nr_jited_ksyms;
 	if (sub_prog_cnt != info->nr_prog_tags ||
-	    sub_prog_cnt != info->nr_jited_func_lens) {
-		free(info_linear);
+	    sub_prog_cnt != info->nr_jited_func_lens)
 		return -1;
-	}
 
 	/* check BTF func info support */
 	if (info->btf_id && info->nr_func_info && info->func_info_rec_size) {
 		/* btf func info number should be same as sub_prog_cnt */
 		if (sub_prog_cnt != info->nr_func_info) {
 			pr_debug("%s: mismatch in BPF sub program count and BTF function info count, aborting\n", __func__);
-			free(info_linear);
-			return -1;
+			err = -1;
+			goto out;
 		}
-		btf = btf__load_from_kernel_by_id(info->btf_id);
-		if (libbpf_get_error(btf)) {
+		if (btf__get_from_id(info->btf_id, &btf)) {
 			pr_debug("%s: failed to get BTF of id %u, aborting\n", __func__, info->btf_id);
 			err = -1;
+			btf = NULL;
 			goto out;
 		}
 		perf_env__fetch_btf(env, info->btf_id, btf);
@@ -301,15 +281,9 @@ static int perf_event__synthesize_one_bpf_prog(struct perf_session *session,
 
 		info_node->info_linear = info_linear;
 		if (!perf_env__insert_bpf_prog_info(env, info_node)) {
-			/*
-			 * Insert failed, likely because of a duplicate event
-			 * made by the sideband thread. Ignore synthesizing the
-			 * metadata.
-			 */
+			free(info_linear);
 			free(info_node);
-			goto out;
 		}
-		/* info_linear is now owned by info_node and shouldn't be freed below. */
 		info_linear = NULL;
 
 		/*
@@ -322,7 +296,7 @@ static int perf_event__synthesize_one_bpf_prog(struct perf_session *session,
 
 out:
 	free(info_linear);
-	btf__free(btf);
+	free(btf);
 	return err ? -1 : 0;
 }
 
@@ -465,18 +439,18 @@ int perf_event__synthesize_bpf_events(struct perf_session *session,
 	return err;
 }
 
-static int perf_env__add_bpf_info(struct perf_env *env, u32 id)
+static void perf_env__add_bpf_info(struct perf_env *env, u32 id)
 {
 	struct bpf_prog_info_linear *info_linear;
 	struct bpf_prog_info_node *info_node;
 	struct btf *btf = NULL;
 	u64 arrays;
 	u32 btf_id;
-	int fd, err = 0;
+	int fd;
 
 	fd = bpf_prog_get_fd_by_id(id);
 	if (fd < 0)
-		return -EINVAL;
+		return;
 
 	arrays = 1UL << BPF_PROG_INFO_JITED_KSYMS;
 	arrays |= 1UL << BPF_PROG_INFO_JITED_FUNC_LENS;
@@ -489,7 +463,6 @@ static int perf_env__add_bpf_info(struct perf_env *env, u32 id)
 	info_linear = bpf_program__get_prog_info_linear(fd, arrays);
 	if (IS_ERR_OR_NULL(info_linear)) {
 		pr_debug("%s: failed to get BPF program info. aborting\n", __func__);
-		err = PTR_ERR(info_linear);
 		goto out;
 	}
 
@@ -499,46 +472,37 @@ static int perf_env__add_bpf_info(struct perf_env *env, u32 id)
 	if (info_node) {
 		info_node->info_linear = info_linear;
 		if (!perf_env__insert_bpf_prog_info(env, info_node)) {
-			pr_debug("%s: duplicate add bpf info request for id %u\n",
-				 __func__, btf_id);
 			free(info_linear);
 			free(info_node);
-			goto out;
 		}
-	} else {
+	} else
 		free(info_linear);
-		err = -ENOMEM;
-		goto out;
-	}
 
 	if (btf_id == 0)
 		goto out;
 
-	btf = btf__load_from_kernel_by_id(btf_id);
-	if (!btf) {
-		err = -errno;
-		pr_debug("%s: failed to get BTF of id %u %d\n", __func__, btf_id, err);
-	} else {
-		perf_env__fetch_btf(env, btf_id, btf);
+	if (btf__get_from_id(btf_id, &btf)) {
+		pr_debug("%s: failed to get BTF of id %u, aborting\n",
+			 __func__, btf_id);
+		goto out;
 	}
+	perf_env__fetch_btf(env, btf_id, btf);
 
 out:
-	btf__free(btf);
+	free(btf);
 	close(fd);
-	return err;
 }
 
 static int bpf_event__sb_cb(union perf_event *event, void *data)
 {
 	struct perf_env *env = data;
-	int ret = 0;
 
 	if (event->header.type != PERF_RECORD_BPF_EVENT)
 		return -1;
 
 	switch (event->bpf.type) {
 	case PERF_BPF_EVENT_PROG_LOAD:
-		ret = perf_env__add_bpf_info(env, event->bpf.id);
+		perf_env__add_bpf_info(env, event->bpf.id);
 
 	case PERF_BPF_EVENT_PROG_UNLOAD:
 		/*
@@ -552,7 +516,7 @@ static int bpf_event__sb_cb(union perf_event *event, void *data)
 		break;
 	}
 
-	return ret;
+	return 0;
 }
 
 int evlist__add_bpf_sb_event(struct evlist *evlist, struct perf_env *env)
@@ -572,7 +536,7 @@ int evlist__add_bpf_sb_event(struct evlist *evlist, struct perf_env *env)
 	 */
 	attr.wakeup_watermark = 1;
 
-	return evlist__add_sb_event(evlist, &attr, bpf_event__sb_cb, env);
+	return perf_evlist__add_sb_event(evlist, &attr, bpf_event__sb_cb, env);
 }
 
 void __bpf_event__print_bpf_prog_info(struct bpf_prog_info *info,

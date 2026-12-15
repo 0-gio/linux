@@ -54,12 +54,10 @@ static inline u16 nvmet_req_to_ctrl_id(struct nvmet_req *req)
 
 static inline void __assign_req_name(char *name, struct nvmet_req *req)
 {
-	if (!req->ns) {
+	if (req->ns)
+		strncpy(name, req->ns->device_path, DISK_NAME_LEN);
+	else
 		memset(name, 0, DISK_NAME_LEN);
-		return;
-	}
-
-	strscpy_pad(name, req->ns->device_path, DISK_NAME_LEN);
 }
 #endif
 

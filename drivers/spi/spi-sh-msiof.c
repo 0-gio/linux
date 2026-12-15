@@ -262,13 +262,11 @@ static const u32 sh_msiof_spi_div_array[] = {
 };
 
 static void sh_msiof_spi_set_clk_regs(struct sh_msiof_spi_priv *p,
-				      struct spi_transfer *t)
+				      unsigned long parent_rate, u32 spi_hz)
 {
-	unsigned long parent_rate = clk_get_rate(p->clk);
-	unsigned int div_pow = p->min_div_pow;
-	u32 spi_hz = t->speed_hz;
 	unsigned long div;
 	u32 brps, scr;
+	unsigned int div_pow = p->min_div_pow;
 
 	if (!spi_hz || !parent_rate) {
 		WARN(1, "Invalid clock rate parameters %lu and %u\n",
@@ -296,8 +294,6 @@ static void sh_msiof_spi_set_clk_regs(struct sh_msiof_spi_priv *p,
 		div_pow = 5;
 		brps = 32;
 	}
-
-	t->effective_speed_hz = parent_rate / (brps << div_pow);
 
 	scr = sh_msiof_spi_div_array[div_pow] | SISCR_BRPS(brps);
 	sh_msiof_write(p, SITSCR, scr);
@@ -856,10 +852,10 @@ stop_reset:
 	sh_msiof_spi_stop(p, rx);
 stop_dma:
 	if (tx)
-		dmaengine_terminate_sync(p->ctlr->dma_tx);
+		dmaengine_terminate_all(p->ctlr->dma_tx);
 no_dma_tx:
 	if (rx)
-		dmaengine_terminate_sync(p->ctlr->dma_rx);
+		dmaengine_terminate_all(p->ctlr->dma_rx);
 	sh_msiof_write(p, SIIER, 0);
 	return ret;
 }
@@ -933,7 +929,7 @@ static int sh_msiof_transfer_one(struct spi_controller *ctlr,
 
 	/* setup clocks (clock already enabled in chipselect()) */
 	if (!spi_controller_is_slave(p->ctlr))
-		sh_msiof_spi_set_clk_regs(p, t);
+		sh_msiof_spi_set_clk_regs(p, clk_get_rate(p->clk), t->speed_hz);
 
 	if (tx_buf)
 		max_wdlen = min(max_wdlen, p->tx_fifo_size);
@@ -1279,7 +1275,6 @@ static int sh_msiof_spi_probe(struct platform_device *pdev)
 	const struct sh_msiof_chipdata *chipdata;
 	struct sh_msiof_spi_info *info;
 	struct sh_msiof_spi_priv *p;
-	unsigned long clksrc;
 	int i;
 	int ret;
 
@@ -1358,9 +1353,6 @@ static int sh_msiof_spi_probe(struct platform_device *pdev)
 	/* init controller code */
 	ctlr->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH;
 	ctlr->mode_bits |= SPI_LSB_FIRST | SPI_3WIRE;
-	clksrc = clk_get_rate(p->clk);
-	ctlr->min_speed_hz = DIV_ROUND_UP(clksrc, 1024);
-	ctlr->max_speed_hz = DIV_ROUND_UP(clksrc, 1 << p->min_div_pow);
 	ctlr->flags = chipdata->ctlr_flags;
 	ctlr->bus_num = pdev->id;
 	ctlr->num_chipselect = p->info->num_chipselect;
