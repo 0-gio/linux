@@ -48,6 +48,11 @@ ifneq ($(SUBARCH),$(ARCH))
   endif
 endif
 
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+# removing -ffunction-sections from clfags-y
+cflags-y :=
+endif # BCM_KF # CONFIG_BCM_KF_MISC_MAKEFILE
+
 ifdef CONFIG_FUNCTION_GRAPH_TRACER
   ifndef KBUILD_MCOUNT_RA_ADDRESS
     ifeq ($(call cc-option-yn,-mmcount-ra-address), y)
@@ -76,8 +81,6 @@ endif
 all-$(CONFIG_BOOT_ELF32)	:= $(vmlinux-32)
 all-$(CONFIG_BOOT_ELF64)	:= $(vmlinux-64)
 all-$(CONFIG_SYS_SUPPORTS_ZBOOT)+= vmlinuz
-# Build the DT binary blobs if we have OF configured
-all-$(CONFIG_USE_OF)		+= dtbs
 
 #
 # GCC uses -G 0 -mabicalls -fpic as default.  We don't want PIC in the kernel
@@ -89,20 +92,11 @@ all-$(CONFIG_USE_OF)		+= dtbs
 # machines may also.  Since BFD is incredibly buggy with respect to
 # crossformat linking we rely on the elf2ecoff tool for format conversion.
 #
-cflags-y			+= -G 0 -mno-abicalls -fno-pic -pipe -mno-branch-likely
+cflags-y			+= -G 0 -mno-abicalls -fno-pic -pipe
 cflags-y			+= -msoft-float
-LDFLAGS_vmlinux			+= -G 0 -static -n -nostdlib --gc-sections
-ifdef CONFIG_64BIT
+LDFLAGS_vmlinux			+= -G 0 -static -n -nostdlib
 KBUILD_AFLAGS_MODULE		+= -mlong-calls
 KBUILD_CFLAGS_MODULE		+= -mlong-calls
-else
-KBUILD_AFLAGS_MODULE		+= -mno-long-calls
-KBUILD_CFLAGS_MODULE		+= -mno-long-calls
-endif
-
-ifndef CONFIG_FUNCTION_TRACER
-KBUILD_CFLAGS_KERNEL		+= -ffunction-sections -fdata-sections
-endif
 
 #
 # pass -msoft-float to GAS if it supports it.  However on newer binutils
@@ -130,11 +124,20 @@ undef-all += -UMIPSEB -U_MIPSEB -U__MIPSEB -U__MIPSEB__
 undef-all += -UMIPSEL -U_MIPSEL -U__MIPSEL -U__MIPSEL__
 predef-be += -DMIPSEB -D_MIPSEB -D__MIPSEB -D__MIPSEB__
 predef-le += -DMIPSEL -D_MIPSEL -D__MIPSEL -D__MIPSEL__
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+cflags-$(CONFIG_CPU_BIG_ENDIAN)		+= $(shell $(CC) -dumpmachine |grep -q 'mips.*el-.*' || echo -EB $(undef-all) $(predef-be))
+cflags-$(CONFIG_CPU_LITTLE_ENDIAN)	+= $(shell $(CC) -dumpmachine |grep -q 'mips.*el-.*' && echo -EL $(undef-all) $(predef-le))
+else # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 cflags-$(CONFIG_CPU_BIG_ENDIAN)		+= $(shell $(CC) -dumpmachine |grep -q 'mips.*el-.*' && echo -EB $(undef-all) $(predef-be))
 cflags-$(CONFIG_CPU_LITTLE_ENDIAN)	+= $(shell $(CC) -dumpmachine |grep -q 'mips.*el-.*' || echo -EL $(undef-all) $(predef-le))
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 
 cflags-$(CONFIG_SB1XXX_CORELIS)	+= $(call cc-option,-mno-sched-prolog) \
 				   -fno-omit-frame-pointer
+
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+cflags-$(CONFIG_REMOTE_DEBUG)	+= -ggdb
+endif # BCM_KF # CONFIG_BCM_KF_MISC_MAKEFILE
 #
 # CPU-dependent compiler/assembler options for optimization.
 #
@@ -148,12 +151,6 @@ cflags-$(CONFIG_CPU_TX49XX)	+= -march=r4600 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS32_R1)	+= $(call cc-option,-march=mips32,-mips32 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS32_R2)	+= $(call cc-option,-march=mips32r2,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-mips32r2 -Wa,--trap
-cflags-$(CONFIG_CPU_24K)	+= $(call cc-option,-march=mips24kc,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-mips32r2 -Wa,--trap
-cflags-$(CONFIG_CPU_34K)	+= $(call cc-option,-march=mips34kc,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
-			-Wa,-mips32r2 -Wa,--trap
-cflags-$(CONFIG_CPU_74K)	+= $(call cc-option,-march=mips74kc,-mips32r2 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32) \
 			-Wa,-mips32r2 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS32_R6)	+= -march=mips32r6 -Wa,--trap
 cflags-$(CONFIG_CPU_MIPS64_R1)	+= $(call cc-option,-march=mips64,-mips64 -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS64) \
@@ -198,6 +195,13 @@ cflags-$(CONFIG_CPU_R4000_WORKAROUNDS)	+= $(call cc-option,-mfix-r4000,)
 cflags-$(CONFIG_CPU_R4400_WORKAROUNDS)	+= $(call cc-option,-mfix-r4400,)
 cflags-$(CONFIG_CPU_DADDI_WORKAROUNDS)	+= $(call cc-option,-mno-daddi,)
 
+ifdef CONFIG_CPU_SB1
+ifdef CONFIG_SB1_PASS_1_WORKAROUNDS
+KBUILD_AFLAGS_MODULE += -msb1-pass1-workarounds
+KBUILD_CFLAGS_MODULE += -msb1-pass1-workarounds
+endif
+endif
+
 # For smartmips configurations, there are hundreds of warnings due to ISA overrides
 # in assembly and header files. smartmips is only supported for MIPS32r1 onwards
 # and there is no support for 64-bit. Various '.set mips2' or '.set mips3' or
@@ -226,11 +230,8 @@ endif
 #
 libs-$(CONFIG_FW_ARC)		+= arch/mips/fw/arc/
 libs-$(CONFIG_FW_CFE)		+= arch/mips/fw/cfe/
-libs-$(CONFIG_MYLOADER)		+= arch/mips/fw/myloader/
 libs-$(CONFIG_FW_SNIPROM)	+= arch/mips/fw/sni/
 libs-y				+= arch/mips/fw/lib/
-
-libs-$(CONFIG_AVM_ENHANCED)  += arch/mips/avm_enh/
 
 #
 # Kernel compression
@@ -301,7 +302,7 @@ OBJCOPYFLAGS		+= --remove-section=.reginfo
 head-y := arch/mips/kernel/head.o
 
 libs-y			+= arch/mips/lib/
-libs-$(CONFIG_MIPS_FPU_EMULATOR)	+= arch/mips/math-emu/
+libs-y			+= arch/mips/math-emu/
 
 # See arch/mips/Kbuild for content of core part of the kernel
 core-y += arch/mips/
@@ -379,16 +380,33 @@ CLEAN_FILES += vmlinux.32 vmlinux.64
 # device-trees
 core-$(CONFIG_BUILTIN_DTB) += arch/mips/boot/dts/
 
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+boot := arch/mips/boot
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+
 %.dtb %.dtb.S %.dtb.o: | scripts
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+	$(Q)$(MAKE) $(build)=$(boot)/dts $(boot)/dts/$@
+else  # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 	$(Q)$(MAKE) $(build)=arch/mips/boot/dts arch/mips/boot/dts/$@
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 
 PHONY += dtbs
+ifdef BCM_KF #defined (CONFIG_BCM_KF_MISC_MAKEFILE)
+dtbs: prepare scripts
+	$(Q)$(MAKE) $(build)=$(boot)/dts
+else # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 dtbs: scripts
 	$(Q)$(MAKE) $(build)=arch/mips/boot/dts
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 
 PHONY += dtbs_install
 dtbs_install:
+ifdef BCM_KF #defined (CONFIG_BCM_KF_MISC_MAKEFILE)
+	$(Q)$(MAKE) $(dtbinst)=$(boot)/dts
+else # BCM_KF #defined (CONFIG_BCM_KF_MISC_MAKEFILE)
 	$(Q)$(MAKE) $(dtbinst)=arch/mips/boot/dts
+endif # BCM_KF #defined (CONFIG_BCM_KF_MISC_MAKEFILE)
 
 archprepare:
 ifdef CONFIG_MIPS32_N32

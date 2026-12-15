@@ -207,7 +207,7 @@ static inline void *radix_tree_deref_slot(void **pslot)
  * must hold the tree lock to prevent parallel updates.
  */
 static inline void *radix_tree_deref_slot_protected(void **pslot,
-							spinlock_t *treelock)
+				    spinlock_t *treelock __maybe_unused)
 {
 	return rcu_dereference_protected(*pslot, lockdep_is_held(treelock));
 }
@@ -382,6 +382,7 @@ static inline __must_check
 void **radix_tree_iter_retry(struct radix_tree_iter *iter)
 {
 	iter->next_index = iter->index;
+	iter->tags = 0;
 	return NULL;
 }
 

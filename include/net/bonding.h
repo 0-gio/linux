@@ -29,7 +29,6 @@
 #include <net/bond_3ad.h>
 #include <net/bond_alb.h>
 #include <net/bond_options.h>
-#include <net/bond_l2da.h>
 
 #define BOND_MAX_ARP_TARGETS	16
 
@@ -87,8 +86,6 @@
 #define bond_for_each_slave_rcu(bond, pos, iter) \
 	netdev_for_each_lower_private_rcu((bond)->dev, pos, iter)
 
-extern struct bond_cb __rcu *bond_cb;
-
 #ifdef CONFIG_NET_POLL_CONTROLLER
 extern atomic_t netpoll_block_tx;
 
@@ -139,9 +136,6 @@ struct bond_params {
 	int packets_per_slave;
 	int tlb_dynamic_lb;
 	struct reciprocal_value reciprocal_packets_per_slave;
-	u16 ad_actor_sys_prio;
-	u16 ad_user_port_key;
-	u8 ad_actor_system[ETH_ALEN];
 };
 
 struct bond_parm_tbl {
@@ -228,7 +222,6 @@ struct bonding {
 	u32      rr_tx_counter;
 	struct   ad_bond_info ad_info;
 	struct   alb_bond_info alb_info;
-	struct   l2da_bond_info l2da_info;
 	struct   bond_params params;
 	struct   workqueue_struct *wq;
 	struct   delayed_work mii_work;
@@ -242,22 +235,10 @@ struct bonding {
 	struct	 dentry *debug_dir;
 #endif /* CONFIG_DEBUG_FS */
 	struct rtnl_link_stats64 bond_stats;
-	u32      id;
+#if defined(CONFIG_BCM_KF_KBONDING) && defined(CONFIG_BCM_KERNEL_BONDING)
+    int      master_id; /* Unique bonding group identifier to sync the groups between Ethernet & Bonding Driver */
+#endif /* defined(CONFIG_BCM_KF_KBONDING) && defined(CONFIG_BCM_KERNEL_BONDING) */
 };
-
-#pragma pack(1)
-struct arp_pkt {
-	__be16  hw_addr_space;
-	__be16  prot_addr_space;
-	u8      hw_addr_len;
-	u8      prot_addr_len;
-	__be16  op_code;
-	u8      mac_src[ETH_ALEN];	/* sender hardware address */
-	__be32  ip_src;			/* sender IP address */
-	u8      mac_dst[ETH_ALEN];	/* target hardware address */
-	__be32  ip_dst;			/* target IP address */
-};
-#pragma pack()
 
 #define bond_slave_get_rcu(dev) \
 	((struct slave *) rcu_dereference(dev->rx_handler_data))
@@ -300,11 +281,6 @@ static inline bool bond_is_lb(const struct bonding *bond)
 	       BOND_MODE(bond) == BOND_MODE_ALB;
 }
 
-static inline bool bond_is_l2da(const struct bonding *bond)
-{
-	return bond->params.mode == BOND_MODE_L2DA;
-}
-
 static inline bool bond_is_nondyn_tlb(const struct bonding *bond)
 {
 	return (BOND_MODE(bond) == BOND_MODE_TLB)  &&
@@ -333,13 +309,6 @@ static inline bool bond_mode_uses_primary(int mode)
 static inline bool bond_uses_primary(struct bonding *bond)
 {
 	return bond_mode_uses_primary(BOND_MODE(bond));
-}
-
-static inline struct net_device *bond_option_active_slave_get_rcu(struct bonding *bond)
-{
-	struct slave *slave = rcu_dereference(bond->curr_active_slave);
-
-	return bond_uses_primary(bond) && slave ? slave->dev : NULL;
 }
 
 static inline bool bond_slave_is_up(struct slave *slave)
@@ -590,11 +559,6 @@ struct bond_vlan_tag *bond_verify_device_path(struct net_device *start_dev,
 					      int level);
 int bond_update_slave_arr(struct bonding *bond, struct slave *skipslave);
 void bond_slave_arr_work_rearm(struct bonding *bond, unsigned long delay);
-uint32_t bond_xmit_hash_without_skb(uint8_t *src_mac, uint8_t *dst_mac,
-				    void *psrc, void *pdst, uint16_t protocol,
-				    struct net_device *bond_dev,
-				    __be16 *layer4hdr);
-void bond_notify_l2da(uint8_t *slave_mac_addr);
 
 #ifdef CONFIG_PROC_FS
 void bond_create_proc_entry(struct bonding *bond);

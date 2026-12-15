@@ -5,7 +5,7 @@
 #include <linux/avm_kernel_config_device_tree.h>
 
 //Only used as fallback, if location is not stored in device-tree under reserved-memory with name 'avm_reboot_string'
-#define AVM_REBOOT_STRING_LOCATION  (0xa0001000) 
+#define AVM_REBOOT_STRING_LOCATION  (0xa0001000)
 #define AVM_REBOOT_STRING_SIZE      512
 
 
@@ -33,10 +33,11 @@ struct _avm_kernel_urlader_env {
 };
 
 extern struct _avm_kernel_config **avm_kernel_config;
+#ifndef NO_EXTERN_CONFIG_MODULEMEM
 extern struct _avm_kernel_module_memory_config *avm_kernel_module_memory_config;
+#endif
 extern unsigned char *avm_kernel_config_device_tree[avm_subrev_max];
 extern struct _avm_kernel_version_info *avm_kernel_version_info;
-extern struct _avm_kernel_urlader_env *avm_kernel_urlader_env;
 
 static inline int init_avm_kernel_config_ptr(void)
 {

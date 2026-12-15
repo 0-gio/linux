@@ -728,19 +728,6 @@ u64 ata_tf_read_block(struct ata_taskfile *tf, struct ata_device *dev)
 	return block;
 }
 
-#ifdef CONFIG_ATA_LEDS
-#define LIBATA_BLINK_DELAY 20 /* ms */
-static inline void ata_led_act(struct ata_port *ap)
-{
-	unsigned long led_delay = LIBATA_BLINK_DELAY;
-
-	if (unlikely(!ap->ledtrig))
-		return;
-
-	led_trigger_blink_oneshot(ap->ledtrig, &led_delay, &led_delay, 0);
-}
-#endif
-
 /**
  *	ata_build_rw_tf - Build ATA taskfile for given read/write request
  *	@tf: Target ATA taskfile
@@ -3653,7 +3640,7 @@ int sata_link_resume(struct ata_link *link, const unsigned long *params,
  *	EH context.
  *
  *	RETURNS:
- *	0 on success, -errno otherwise.
+ *	0 on succes, -errno otherwise.
  */
 int sata_link_scr_lpm(struct ata_link *link, enum ata_lpm_policy policy,
 		      bool spm_wakeup)
@@ -4152,10 +4139,10 @@ static const struct ata_blacklist_entry ata_device_blacklist [] = {
 	{ "ST380013AS",		"3.20",		ATA_HORKAGE_MAX_SEC_1024 },
 
 	/*
-	 * These devices time out with higher max sects.
+	 * Device times out with higher max sects.
 	 * https://bugzilla.kernel.org/show_bug.cgi?id=121671
 	 */
-	{ "LITEON CX1-JB*-HP",	NULL,		ATA_HORKAGE_MAX_SEC_1024 },
+	{ "LITEON CX1-JB256-HP", NULL,		ATA_HORKAGE_MAX_SEC_1024 },
 
 	/* Devices we expect to fail diagnostics */
 
@@ -4772,7 +4759,6 @@ void swap_buf_le16(u16 *buf, unsigned int buf_words)
 /**
  *	ata_qc_new_init - Request an available ATA command, and initialize it
  *	@dev: Device from whom we request an available command structure
- *	@tag: tag
  *
  *	LOCKING:
  *	None.
@@ -4793,9 +4779,6 @@ struct ata_queued_cmd *ata_qc_new_init(struct ata_device *dev, int tag)
 		if (tag < 0)
 			return NULL;
 	}
-#ifdef CONFIG_ATA_LEDS
-	ata_led_act(ap);
-#endif
 
 	qc = __ata_qc_from_tag(ap, tag);
 	qc->tag = tag;
@@ -5693,9 +5676,6 @@ struct ata_port *ata_port_alloc(struct ata_host *host)
 	ap->stats.unhandled_irq = 1;
 	ap->stats.idle_irq = 1;
 #endif
-#ifdef CONFIG_ATA_LEDS
-	ap->ledtrig = kzalloc(sizeof(struct led_trigger), GFP_KERNEL);
-#endif
 	ata_sff_port_init(ap);
 
 	return ap;
@@ -5717,12 +5697,6 @@ static void ata_host_release(struct device *gendev, void *res)
 
 		kfree(ap->pmp_link);
 		kfree(ap->slave_link);
-#ifdef CONFIG_ATA_LEDS
-		if (ap->ledtrig) {
-			led_trigger_unregister(ap->ledtrig);
-			kfree(ap->ledtrig);
-		};
-#endif
 		kfree(ap);
 		host->ports[i] = NULL;
 	}
@@ -6169,23 +6143,7 @@ int ata_host_register(struct ata_host *host, struct scsi_host_template *sht)
 		host->ports[i]->print_id = atomic_inc_return(&ata_print_id);
 		host->ports[i]->local_port_no = i + 1;
 	}
-#ifdef CONFIG_ATA_LEDS
-	for (i = 0; i < host->n_ports; i++) {
-		if (unlikely(!host->ports[i]->ledtrig))
-			continue;
 
-		snprintf(host->ports[i]->ledtrig_name,
-			sizeof(host->ports[i]->ledtrig_name), "ata%u",
-			host->ports[i]->print_id);
-
-		host->ports[i]->ledtrig->name = host->ports[i]->ledtrig_name;
-
-		if (led_trigger_register(host->ports[i]->ledtrig)) {
-			kfree(host->ports[i]->ledtrig);
-			host->ports[i]->ledtrig = NULL;
-		}
-	}
-#endif
 	/* Create associated sysfs transport objects  */
 	for (i = 0; i < host->n_ports; i++) {
 		rc = ata_tport_add(host->dev,host->ports[i]);
@@ -6503,7 +6461,12 @@ static int __init ata_parse_force_one(char **cur,
 				      struct ata_force_ent *force_ent,
 				      const char **reason)
 {
-	static const struct ata_force_param force_tbl[] __initconst = {
+	/* FIXME: Currently, there's no way to tag init const data and
+	 * using __initdata causes build failure on some versions of
+	 * gcc.  Once __initdataconst is implemented, add const to the
+	 * following structure.
+	 */
+	static struct ata_force_param force_tbl[] __initdata = {
 		{ "40c",	.cbl		= ATA_CBL_PATA40 },
 		{ "80c",	.cbl		= ATA_CBL_PATA80 },
 		{ "short40c",	.cbl		= ATA_CBL_PATA40_SHORT },
@@ -6514,8 +6477,6 @@ static int __init ata_parse_force_one(char **cur,
 		{ "3.0Gbps",	.spd_limit	= 2 },
 		{ "noncq",	.horkage_on	= ATA_HORKAGE_NONCQ },
 		{ "ncq",	.horkage_off	= ATA_HORKAGE_NONCQ },
-		{ "noncqtrim",	.horkage_on	= ATA_HORKAGE_NO_NCQ_TRIM },
-		{ "ncqtrim",	.horkage_off	= ATA_HORKAGE_NO_NCQ_TRIM },
 		{ "dump_id",	.horkage_on	= ATA_HORKAGE_DUMP_ID },
 		{ "pio0",	.xfer_mask	= 1 << (ATA_SHIFT_PIO + 0) },
 		{ "pio1",	.xfer_mask	= 1 << (ATA_SHIFT_PIO + 1) },

@@ -26,9 +26,9 @@
 #include <linux/smpboot.h>
 #include <linux/tick.h>
 #include <linux/irq.h>
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <linux/avm_profile.h>
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/irq.h>
@@ -274,12 +274,12 @@ restart:
 
 		trace_softirq_entry(vec_nr);
 		#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-            avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin, (unsigned int)(h->action), (unsigned int)h);
+		avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin, (unsigned int)(h->action), (unsigned int)h);
 		#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 		h->action(h);
 		trace_softirq_exit(vec_nr);
 		#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-            avm_simple_profiling_log(avm_profile_data_type_sw_irq_end, (unsigned int)(h->action), (unsigned int)h);
+		avm_simple_profiling_log(avm_profile_data_type_sw_irq_end, (unsigned int)(h->action), (unsigned int)h);
 		#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 		if (unlikely(prev_count != preempt_count())) {
@@ -512,15 +512,13 @@ static void tasklet_action(struct softirq_action *a)
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED,
 							&t->state))
 					BUG();
-				trace_tlet_entry(t);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+				avm_simple_profiling_log(avm_profile_data_type_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				t->func(t->data);
-				trace_tlet_exit(t);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+				avm_simple_profiling_log(avm_profile_data_type_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				tasklet_unlock(t);
 				continue;
 			}
@@ -556,15 +554,13 @@ static void tasklet_hi_action(struct softirq_action *a)
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED,
 							&t->state))
 					BUG();
-				trace_tlet_entry(t);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+				avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				t->func(t->data);
-				trace_tlet_exit(t);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+				avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				tasklet_unlock(t);
 				continue;
 			}

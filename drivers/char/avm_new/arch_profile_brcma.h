@@ -18,14 +18,16 @@ struct _perfcount_options {
 #define PROFILING_PERF_REGISTERMASK     ((1 << 6) - 1)
 #define PROFILING_CYCLE_REGISTER        (PROFILING_MAX_PERF_REGISTER - 1) 
 
-#define PROFILING_TRIGGER_SHIFT      10
-#define PROFILING_TRIGGER_MASK       ((1 << PROFILING_TRIGGER_SHIFT) - 1)     /*--- Range: 1024 us ---*/
+#define PROFILING_TRIGGER_SHIFT      9
+#define PROFILING_TRIGGER_MASK       ((1 << PROFILING_TRIGGER_SHIFT) - 1)     /*--- Range: 512 us ---*/
 
 #if defined (CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_gic.h>
 #else
+#include <mach/avm_fiq_groups.h>
 #include <mach/avm_fiq_os.h>
 #include <mach/avm_gic_fiq.h>
 #include <mach/avm_gic.h>
@@ -112,12 +114,14 @@ static inline int arch_is_linux_cpu(unsigned int core __maybe_unused, unsigned i
 /*--------------------------------------------------------------------------------*\
  * benoetigt, da sonst irqs nicht angeschaltet werden
 \*--------------------------------------------------------------------------------*/
-static void dummy_timer_handler(int param __maybe_unused){
+static void dummy_timer_handler(unsigned long param __maybe_unused){
     printk(KERN_INFO"%s\n", __func__);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 #if defined(CONFIG_AVM_FASTIRQ)
+static int last_timer_id = -1;
+static int shared_timer = 0;
 static inline int arch_setup_timer_firq(int cpu, 
                                         irqreturn_t (*lfirqfunc)(int irq, void *handle),
                                         void *handle) {
@@ -125,18 +129,31 @@ static inline int arch_setup_timer_firq(int cpu,
     char txt[64];
     int timerid = ext_timer_alloc_only(-1, dummy_timer_handler, 0);
     if(timerid < 0) {
-        return timerid;
+        if( last_timer_id < 0 ) {
+           printk(KERN_ERR "no timer for cpu#%d\n", cpu);
+           return timerid;
+        }
+        else {
+           shared_timer = 1;
+           timerid = last_timer_id;
+        }
     }
+    last_timer_id = timerid;
     ext_timer_stop(timerid);
 	ext_timer_set_mode(timerid, EXT_TIMER_MODE_ONESHOT);
 
     irqid = INTERRUPT_ID_TIMER + timerid;
-    snprintf(txt, sizeof(txt), "profile/%u", cpu);
-    if(avm_request_fiq_on(cpu, irqid, lfirqfunc, 0, txt, handle) >= 0) {
-        avm_gic_fiq_setup(irqid, 1 << cpu, 0x20, 1, 0);
+    snprintf(txt, sizeof(txt), "Profiling");
+    if( avm_request_fiq_on(cpu, irqid, lfirqfunc, 0, txt, handle) >= 0 ) {
+        avm_gic_fiq_setup(irqid, 1 << cpu, FIQ_PRIO_PROFILING, 1, 0);
+        if(!shared_timer) {
+           printk(KERN_ERR "%s: timerid=%u irqid=%u cpu%u\n", __func__, timerid, irqid, cpu);
+        }
+        else {
+           printk(KERN_ERR "%s: timerid=%u irqid=%u additional cpu%u\n", __func__, timerid, irqid, cpu);
+        }
         return PROFILE_BUILD_ID(cpu, timerid, irqid);
     }
-    printk(KERN_INFO"%s: timerid=%u irqid=%u cpu%u\n", __func__, timerid, irqid, cpu);
     return -1;
 }
 /*--------------------------------------------------------------------------------*\
@@ -147,20 +164,29 @@ static inline void arch_free_timer_firq(int id, void *handle) {
     }
     avm_free_fiq_on(PROFILE_CPU_ID_BY_ID(id), PROFILE_IRQ_ID_BY_ID(id), handle);
     ext_timer_free(PROFILE_TIMER_ID_BY_ID(id));
+    last_timer_id = -1;
+    shared_timer = 0;
 }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 /*--------------------------------------------------------------------------------*\
  * timer in usec
 \*--------------------------------------------------------------------------------*/
 static inline void arch_set_next_trigger(unsigned int next_us, int id) {
+    int cpuid = PROFILE_CPU_ID_BY_ID(id);
     int timerid = PROFILE_TIMER_ID_BY_ID(id);
+    int irqid = PROFILE_IRQ_ID_BY_ID(id);
+    int c = 0;
     if(id < 0) {
         return;
     }
     /*--- printk(KERN_INFO"%s: id=%x -> timerid=%u\n", __func__, id, timerid); ---*/
     ext_timer_stop(timerid);
-	ext_timer_set_period(timerid, next_us);
-	ext_timer_start(timerid);
+
+    /* Target Routing Round Robin zur nächsten CPU stellen */
+    set_ICDIPTR(irqid, (1 << (((c = cpuid + 1) >= NR_CPUS) ? 0 : c)), IS_NOT_ATOMIC);
+
+    ext_timer_set_period(timerid, next_us);
+    ext_timer_start(timerid);
 }
 
 #endif/*--- #ifndef __arch_profile_brcma_h__ ---*/

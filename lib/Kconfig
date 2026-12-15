@@ -53,6 +53,9 @@ config GENERIC_IO
 config STMP_DEVICE
 	bool
 
+config PERCPU_RWSEM
+	bool
+
 config ARCH_USE_CMPXCHG_LOCKREF
 	bool
 
@@ -209,46 +212,28 @@ config RANDOM32_SELFTEST
 #
 # compression support is select'ed if needed
 #
-config 842_COMPRESS
-	select CRC32
-	tristate
-
-config 842_DECOMPRESS
-	select CRC32
-	tristate
-
 config ZLIB_INFLATE
-	tristate "ZLIB inflate support"
+	tristate
 
 config ZLIB_DEFLATE
-	tristate "ZLIB deflate support"
-	select BITREVERSE
+	tristate
 
 config LZO_COMPRESS
-	tristate "LZO compress support"
+	tristate
 
 config LZO_DECOMPRESS
-	tristate "LZO decompress support"
+	tristate
 
 config LZ4_COMPRESS
-	tristate "LZ4 compress support"
+	tristate
 
 config LZ4HC_COMPRESS
-	tristate "LZ4HC compress support"
+	tristate
 
 config LZ4_DECOMPRESS
-	tristate "LZ4 decompress support"
+	tristate
 
 source "lib/xz/Kconfig"
-
-config LZMA_COMPRESS
-    tristate
-
-config LZMA_DECOMPRESS
-    tristate
-
-config RLE_DECOMPRESS
-	tristate
 
 #
 # These all provide a common interface (hence the apparent duplication with
@@ -343,16 +328,16 @@ config BCH_CONST_T
 # Textsearch support is select'ed if needed
 #
 config TEXTSEARCH
-	boolean	"Textsearch support"
+	bool
 
 config TEXTSEARCH_KMP
-	tristate "Textsearch KMP"
+	tristate
 
 config TEXTSEARCH_BM
-	tristate "Textsearch BM"
+	tristate
 
 config TEXTSEARCH_FSM
-	tristate "Textsearch FSM"
+	tristate
 
 config BTREE
 	bool
@@ -469,6 +454,16 @@ config ARCH_HAS_ATOMIC64_DEC_IF_POSITIVE
 config LRU_CACHE
 	tristate
 
+config AVERAGE
+	bool "Averaging functions"
+	help
+	  This option is provided for the case where no in-kernel-tree
+	  modules require averaging functions, but a module built outside
+	  the kernel tree does. Such modules that use library averaging
+	  functions require Y here.
+
+	  If unsure, say N.
+
 config CLZ_TAB
 	bool
 
@@ -520,33 +515,11 @@ config UCS2_STRING
 
 source "lib/fonts/Kconfig"
 
-config SG_SPLIT
-	def_bool n
-	help
-	 Provides a heler to split scatterlists into chunks, each chunk being a
-	 scatterlist. This should be selected by a driver or an API which
-	 whishes to split a scatterlist amongst multiple DMA channel.
-
 #
 # sg chaining option
 #
 
 config ARCH_HAS_SG_CHAIN
 	def_bool n
-
-config ARCH_HAS_PMEM_API
-	bool
-
-config ARCH_HAS_MMIO_FLUSH
-	bool
-
-config QMI_ENCDEC
-	bool "QMI Encode/Decode Library"
-	help
-	 Library to encode & decode QMI messages from within
-	 the kernel. The kernel drivers encode the C structure into
-	 QMI message wire format and then send it over a transport.
-	 The kernel drivers receive the QMI message over a transport
-	 and then decode it into a C structure.
 
 endmenu

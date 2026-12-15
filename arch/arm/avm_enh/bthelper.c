@@ -302,7 +302,7 @@ static unsigned long show_unaligned_access_table(struct seq_file *seq, struct _u
     unsigned long sum = 0;
 
     if(table[0].unaligneds) {
-        seq_printf(seq, "%s:\nunaligneds\t unaligneds/time\t\n", usermode ? "User-Scorelist" : "System-Scorelist");
+    seq_printf(seq, "%s:\nunaligneds\t unaligneds/time\t\n", usermode ? "User-Scorelist" : "System-Scorelist");
     }
     for(i = 0; i < table_entries; i++) {
         if(table[i].unaligneds) {
@@ -322,7 +322,7 @@ static unsigned long show_unaligned_access_table(struct seq_file *seq, struct _u
                     tsk = NULL;
                 }
                 seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t %s(%u) pc=0x%lx ",
-                                                        table[i].unaligneds,
+                                                        table[i].unaligneds, 
                                                         ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
                                                         post_fix,
                                                         pcomm, 
@@ -965,5 +965,5 @@ void arch_show_register_memory_classifier(const struct pt_regs *regs) {
 			}
 			printk(KERN_ERR"%s: %08lx %s\n", reg_name[i], reg[i], txt);
 		}
-	}
+    }
 }

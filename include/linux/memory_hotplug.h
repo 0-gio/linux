@@ -11,7 +11,6 @@ struct zone;
 struct pglist_data;
 struct mem_section;
 struct memory_block;
-struct resource;
 
 #ifdef CONFIG_MEMORY_HOTPLUG
 
@@ -85,8 +84,7 @@ extern int zone_grow_waitqueues(struct zone *zone, unsigned long nr_pages);
 extern int add_one_highpage(struct page *page, int pfn, int bad_ppro);
 /* VM interface that may be used by firmware interface */
 extern int online_pages(unsigned long, unsigned long, int);
-extern int test_pages_in_a_zone(unsigned long start_pfn, unsigned long end_pfn,
-	unsigned long *valid_start, unsigned long *valid_end);
+extern int test_pages_in_a_zone(unsigned long, unsigned long);
 extern void __offline_isolated_pages(unsigned long, unsigned long);
 
 typedef void (*online_page_callback_t)(struct page *page);
@@ -201,21 +199,25 @@ void mem_hotplug_done(void);
 /*
  * Stub functions for when hotplug is off
  */
-static inline void pgdat_resize_lock(struct pglist_data *p, unsigned long *f) {}
-static inline void pgdat_resize_unlock(struct pglist_data *p, unsigned long *f) {}
-static inline void pgdat_resize_init(struct pglist_data *pgdat) {}
+static inline void pgdat_resize_lock(struct pglist_data *p __maybe_unused,
+				     unsigned long *f __maybe_unused) {}
+static inline void pgdat_resize_unlock(struct pglist_data *p __maybe_unused,
+				       unsigned long *f __maybe_unused) {}
+static inline void pgdat_resize_init(struct pglist_data *pgdat __maybe_unused)
+{}
 
-static inline unsigned zone_span_seqbegin(struct zone *zone)
+static inline unsigned zone_span_seqbegin(struct zone *zone __maybe_unused)
 {
 	return 0;
 }
-static inline int zone_span_seqretry(struct zone *zone, unsigned iv)
+static inline int zone_span_seqretry(struct zone *zone __maybe_unused,
+				     unsigned iv __maybe_unused)
 {
 	return 0;
 }
-static inline void zone_span_writelock(struct zone *zone) {}
-static inline void zone_span_writeunlock(struct zone *zone) {}
-static inline void zone_seqlock_init(struct zone *zone) {}
+static inline void zone_span_writelock(struct zone *zone __maybe_unused) {}
+static inline void zone_span_writeunlock(struct zone *zone __maybe_unused) {}
+static inline void zone_seqlock_init(struct zone *zone __maybe_unused) {}
 
 static inline int mhp_notimplemented(const char *func)
 {
@@ -224,11 +226,12 @@ static inline int mhp_notimplemented(const char *func)
 	return -ENOSYS;
 }
 
-static inline void register_page_bootmem_info_node(struct pglist_data *pgdat)
+static inline void register_page_bootmem_info_node(struct pglist_data *pgdat
+						   __maybe_unused)
 {
 }
 
-static inline int try_online_node(int nid)
+static inline int try_online_node(int nid __maybe_unused)
 {
 	return 0;
 }
@@ -249,29 +252,27 @@ extern int offline_pages(unsigned long start_pfn, unsigned long nr_pages);
 extern void remove_memory(int nid, u64 start, u64 size);
 
 #else
-static inline int is_mem_section_removable(unsigned long pfn,
-					unsigned long nr_pages)
+static inline int is_mem_section_removable(unsigned long pfn __maybe_unused,
+					unsigned long nr_pages __maybe_unused)
 {
 	return 0;
 }
 
-static inline void try_offline_node(int nid) {}
+static inline void try_offline_node(int nid __maybe_unused) {}
 
-static inline int offline_pages(unsigned long start_pfn, unsigned long nr_pages)
+static inline int offline_pages(unsigned long start_pfn __maybe_unused, unsigned long nr_pages __maybe_unused)
 {
 	return -EINVAL;
 }
 
-static inline void remove_memory(int nid, u64 start, u64 size) {}
+static inline void remove_memory(int nid __maybe_unused, u64 start __maybe_unused, u64 size __maybe_unused) {}
 #endif /* CONFIG_MEMORY_HOTREMOVE */
 
 extern int walk_memory_range(unsigned long start_pfn, unsigned long end_pfn,
 		void *arg, int (*func)(struct memory_block *, void *));
 extern int add_memory(int nid, u64 start, u64 size);
-extern int add_memory_resource(int nid, struct resource *resource);
-extern int zone_for_memory(int nid, u64 start, u64 size, int zone_default,
-		bool for_device);
-extern int arch_add_memory(int nid, u64 start, u64 size, bool for_device);
+extern int zone_for_memory(int nid, u64 start, u64 size, int zone_default);
+extern int arch_add_memory(int nid, u64 start, u64 size);
 extern int offline_pages(unsigned long start_pfn, unsigned long nr_pages);
 extern bool is_memblock_offlined(struct memory_block *mem);
 extern void remove_memory(int nid, u64 start, u64 size);

@@ -55,10 +55,6 @@ struct erase_info {
 	u_long priv;
 	u_char state;
 	struct erase_info *next;
-
-	u8 *erase_buf;
-	u32 erase_buf_ofs;
-	bool partial_start;
 };
 
 struct mtd_erase_region_info {
@@ -258,17 +254,6 @@ struct mtd_info {
 	int usecount;
 };
 
-static inline void mtd_set_of_node(struct mtd_info *mtd,
-				   struct device_node *np)
-{
-	mtd->dev.of_node = np;
-}
-
-static inline struct device_node *mtd_get_of_node(struct mtd_info *mtd)
-{
-	return mtd->dev.of_node;
-}
-
 int mtd_erase(struct mtd_info *mtd, struct erase_info *instr);
 int mtd_point(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
 	      void **virt, resource_size_t *phys);
@@ -347,24 +332,6 @@ static inline uint32_t mtd_mod_by_eb(uint64_t sz, struct mtd_info *mtd)
 	if (mtd->erasesize_shift)
 		return sz & mtd->erasesize_mask;
 	return do_div(sz, mtd->erasesize);
-}
-
-static inline uint64_t mtd_roundup_to_eb(uint64_t sz, struct mtd_info *mtd)
-{
-	if (mtd_mod_by_eb(sz, mtd) == 0)
-		return sz;
-
-	/* Round up to next erase block */
-	return (mtd_div_by_eb(sz, mtd) + 1) * mtd->erasesize;
-}
-
-static inline uint64_t mtd_rounddown_to_eb(uint64_t sz, struct mtd_info *mtd)
-{
-	if (mtd_mod_by_eb(sz, mtd) == 0)
-		return sz;
-
-	/* Round down to the start of the current erase block */
-	return (mtd_div_by_eb(sz, mtd)) * mtd->erasesize;
 }
 
 static inline uint32_t mtd_div_by_ws(uint64_t sz, struct mtd_info *mtd)

@@ -62,22 +62,22 @@ extern void vm_events_fold_cpu(int cpu);
 #else
 
 /* Disable counters */
-static inline void count_vm_event(enum vm_event_item item)
+static inline void count_vm_event(enum vm_event_item item __maybe_unused)
 {
 }
-static inline void count_vm_events(enum vm_event_item item, long delta)
+static inline void count_vm_events(enum vm_event_item item __maybe_unused, long delta __maybe_unused)
 {
 }
-static inline void __count_vm_event(enum vm_event_item item)
+static inline void __count_vm_event(enum vm_event_item item __maybe_unused)
 {
 }
-static inline void __count_vm_events(enum vm_event_item item, long delta)
+static inline void __count_vm_events(enum vm_event_item item __maybe_unused, long delta __maybe_unused)
 {
 }
-static inline void all_vm_events(unsigned long *ret)
+static inline void all_vm_events(unsigned long *ret __maybe_unused)
 {
 }
-static inline void vm_events_fold_cpu(int cpu)
+static inline void vm_events_fold_cpu(int cpu __maybe_unused)
 {
 }
 
@@ -165,8 +165,33 @@ static inline unsigned long zone_page_state_snapshot(struct zone *zone,
 }
 
 #ifdef CONFIG_NUMA
+/*
+ * Determine the per node value of a stat item. This function
+ * is called frequently in a NUMA machine, so try to be as
+ * frugal as possible.
+ */
+static inline unsigned long node_page_state(int node,
+				 enum zone_stat_item item)
+{
+	struct zone *zones = NODE_DATA(node)->node_zones;
 
-extern unsigned long node_page_state(int node, enum zone_stat_item item);
+	return
+#ifdef CONFIG_ZONE_DMA
+		zone_page_state(&zones[ZONE_DMA], item) +
+#endif
+#ifdef CONFIG_ZONE_DMA32
+		zone_page_state(&zones[ZONE_DMA32], item) +
+#endif
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_ZONE_ACP)
+		zone_page_state(&zones[ZONE_ACP], item) +
+#endif
+#ifdef CONFIG_HIGHMEM
+		zone_page_state(&zones[ZONE_HIGHMEM], item) +
+#endif
+		zone_page_state(&zones[ZONE_NORMAL], item) +
+		zone_page_state(&zones[ZONE_MOVABLE], item);
+}
+
 extern void zone_statistics(struct zone *, struct zone *, gfp_t gfp);
 
 #else
@@ -180,11 +205,11 @@ extern void zone_statistics(struct zone *, struct zone *, gfp_t gfp);
 #define sub_zone_page_state(__z, __i, __d) mod_zone_page_state(__z, __i, -(__d))
 
 #ifdef CONFIG_SMP
-void __mod_zone_page_state(struct zone *, enum zone_stat_item item, long);
+void __mod_zone_page_state(struct zone *, enum zone_stat_item item, int);
 void __inc_zone_page_state(struct page *, enum zone_stat_item);
 void __dec_zone_page_state(struct page *, enum zone_stat_item);
 
-void mod_zone_page_state(struct zone *, enum zone_stat_item, long);
+void mod_zone_page_state(struct zone *, enum zone_stat_item, int);
 void inc_zone_page_state(struct page *, enum zone_stat_item);
 void dec_zone_page_state(struct page *, enum zone_stat_item);
 
@@ -209,7 +234,7 @@ void set_pgdat_percpu_threshold(pg_data_t *pgdat,
  * The functions directly modify the zone and global counters.
  */
 static inline void __mod_zone_page_state(struct zone *zone,
-			enum zone_stat_item item, long delta)
+			enum zone_stat_item item, int delta)
 {
 	zone_page_state_add(delta, zone, item);
 }
@@ -251,6 +276,7 @@ static inline void __dec_zone_page_state(struct page *page,
 
 #define set_pgdat_percpu_threshold(pgdat, callback) { }
 
+static inline void refresh_cpu_vm_stats(int cpu) { }
 static inline void refresh_zone_stat_thresholds(void) { }
 static inline void cpu_vm_stats_fold(int cpu) { }
 
@@ -258,8 +284,8 @@ static inline void drain_zonestat(struct zone *zone,
 			struct per_cpu_pageset *pset) { }
 #endif		/* CONFIG_SMP */
 
-static inline void __mod_zone_freepage_state(struct zone *zone, int nr_pages,
-					     int migratetype)
+static inline void __mod_zone_freepage_state(struct zone *zone __maybe_unused, int nr_pages __maybe_unused,
+					     int migratetype __maybe_unused)
 {
 	__mod_zone_page_state(zone, NR_FREE_PAGES, nr_pages);
 	if (is_migrate_cma(migratetype))

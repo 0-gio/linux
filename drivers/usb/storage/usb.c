@@ -58,6 +58,10 @@
 #include <linux/mutex.h>
 #include <linux/utsname.h>
 
+#if defined(CONFIG_BCM_KF_USB_STORAGE)
+#include <linux/bcm_realtime.h>
+#endif
+
 #include <scsi/scsi.h>
 #include <scsi/scsi_cmnd.h>
 #include <scsi/scsi_device.h>
@@ -76,7 +80,8 @@
 #include "uas-detect.h"
 #endif
 
-#define DRV_NAME "usb-storage"
+/* == 20180328 AVM/VGJ - Include AVM USB Suspend functions == */
+#include "../core/usb.h"
 
 /* Some informational data */
 MODULE_AUTHOR("Matthew Dharm <mdharm-usb@one-eyed-alien.net>");
@@ -803,6 +808,14 @@ static int usb_stor_acquire_resources(struct us_data *us)
 				"Unable to start control thread\n");
 		return PTR_ERR(th);
 	}
+#if defined(CONFIG_BCM_KF_USB_STORAGE)
+    /*convert the thread to realtime RR thread */
+    {
+        struct sched_param param;
+        param.sched_priority = BCM_RTPRIO_DATA;
+        sched_setscheduler(th, SCHED_RR, &param);
+    }
+#endif
 	us->ctl_thread = th;
 
 	return 0;
@@ -855,19 +868,33 @@ static void quiesce_and_remove_host(struct us_data *us)
 		wake_up(&us->delay_wait);
 	}
 
+	/* == 20171214 AVM/VGJ - Inc USB use counter -> prevents suspension
+	 * Restore incremented counter to prevent suspension by default ==*/
+	avm_usb_suspend_get_locked(us->pusb_dev);
+
 	/* Prevent SCSI scanning (if it hasn't started yet)
 	 * or wait for the SCSI-scanning routine to stop.
 	 */
 	cancel_delayed_work_sync(&us->scan_dwork);
 
 	/* Balance autopm calls if scanning was cancelled */
-	if (test_bit(US_FLIDX_SCAN_PENDING, &us->dflags))
+	if (test_bit(US_FLIDX_SCAN_PENDING, &us->dflags)) {
 		usb_autopm_put_interface_no_suspend(us->pusb_intf);
+		/* == 20171214 AVM/VGJ - Dec USB use counter -> Driver was not yet probed ==*/
+		avm_usb_suspend_put_locked(us->pusb_dev);
+	}
 
 	/* Removing the host will perform an orderly shutdown: caches
 	 * synchronized, disks spun down, etc.
 	 */
+	/* == 20171214 AVM/WKR - FIX: Prevent deadlock with suspend_put in invoke_transport() == */
+#if defined (CONFIG_AVM_USB_SUSPEND)
+	usb_unlock_device(us->pusb_dev);
+#endif
 	scsi_remove_host(host);
+#if defined (CONFIG_AVM_USB_SUSPEND)
+	usb_lock_device(us->pusb_dev);
+#endif
 
 	/* Prevent any new commands from being accepted and cut short
 	 * reset delays.
@@ -918,6 +945,9 @@ static void usb_stor_scan_dwork(struct work_struct *work)
 	/* Should we unbind if no devices were detected? */
 
 	usb_autopm_put_interface(us->pusb_intf);
+	/* == 20171214 AVM/VGJ - Dec USB use counter -> allows suspension
+	 * Inc is done in usbcore to prevent suspension by default ==*/
+	avm_usb_suspend_put(us->pusb_dev);
 	clear_bit(US_FLIDX_SCAN_PENDING, &us->dflags);
 }
 
@@ -935,8 +965,7 @@ static unsigned int usb_stor_sg_tablesize(struct usb_interface *intf)
 int usb_stor_probe1(struct us_data **pus,
 		struct usb_interface *intf,
 		const struct usb_device_id *id,
-		struct us_unusual_dev *unusual_dev,
-		struct scsi_host_template *sht)
+		struct us_unusual_dev *unusual_dev)
 {
 	struct Scsi_Host *host;
 	struct us_data *us;
@@ -948,7 +977,7 @@ int usb_stor_probe1(struct us_data **pus,
 	 * Ask the SCSI layer to allocate a host structure, with extra
 	 * space at the end for our private us_data structure.
 	 */
-	host = scsi_host_alloc(sht, sizeof(*us));
+	host = scsi_host_alloc(&usb_stor_host_template, sizeof(*us));
 	if (!host) {
 		dev_warn(&intf->dev, "Unable to allocate the scsi host\n");
 		return -ENOMEM;
@@ -1059,10 +1088,6 @@ int usb_stor_probe2(struct us_data *us)
 
 	/* Submit the delayed_work for SCSI-device scanning */
 	usb_autopm_get_interface_no_resume(us->pusb_intf);
-#ifdef CONFIG_AVM_USB_PM
-	/* == 20170929 AVM/VGJ - the scsi child must be ignored for the device to suspend ==*/
-	pm_suspend_ignore_children(&us->pusb_intf->dev, true);
-#endif
 	set_bit(US_FLIDX_SCAN_PENDING, &us->dflags);
 
 	if (delay_use > 0)
@@ -1089,8 +1114,6 @@ void usb_stor_disconnect(struct usb_interface *intf)
 }
 EXPORT_SYMBOL_GPL(usb_stor_disconnect);
 
-static struct scsi_host_template usb_stor_host_template;
-
 /* The main probe routine for standard devices */
 static int storage_probe(struct usb_interface *intf,
 			 const struct usb_device_id *id)
@@ -1101,7 +1124,7 @@ static int storage_probe(struct usb_interface *intf,
 	int size;
 
 #if 1
-	/* == 20170809 AVM/VGJ - CHANGESET: STICK_AND_SURF ==
+	/* == 20160222 AVM/VGJ - CHANGESET: STICK_AND_SURF ==
 	 * Filter out all AVM (057C) mass storage devices...
 	 */
 	{
@@ -1148,8 +1171,7 @@ static int storage_probe(struct usb_interface *intf,
 			id->idVendor, id->idProduct);
 	}
 
-	result = usb_stor_probe1(&us, intf, id, unusual_dev,
-				 &usb_stor_host_template);
+	result = usb_stor_probe1(&us, intf, id, unusual_dev);
 	if (result)
 		return result;
 
@@ -1160,7 +1182,7 @@ static int storage_probe(struct usb_interface *intf,
 }
 
 static struct usb_driver usb_storage_driver = {
-	.name =		DRV_NAME,
+	.name =		"usb-storage",
 	.probe =	storage_probe,
 	.disconnect =	usb_stor_disconnect,
 	.suspend =	usb_stor_suspend,
@@ -1173,4 +1195,4 @@ static struct usb_driver usb_storage_driver = {
 	.soft_unbind =	1,
 };
 
-module_usb_stor_driver(usb_storage_driver, usb_stor_host_template, DRV_NAME);
+module_usb_driver(usb_storage_driver);

@@ -23,71 +23,12 @@
 #include <linux/scatterlist.h>
 
 struct dma_chan;
-struct spi_master;
-struct spi_transfer;
 
 /*
  * INTERFACES between SPI master-side drivers and SPI infrastructure.
  * (There's no SPI slave support for Linux yet...)
  */
 extern struct bus_type spi_bus_type;
-
-/**
- * struct spi_statistics - statistics for spi transfers
- * @lock:          lock protecting this structure
- *
- * @messages:      number of spi-messages handled
- * @transfers:     number of spi_transfers handled
- * @errors:        number of errors during spi_transfer
- * @timedout:      number of timeouts during spi_transfer
- *
- * @spi_sync:      number of times spi_sync is used
- * @spi_sync_immediate:
- *                 number of times spi_sync is executed immediately
- *                 in calling context without queuing and scheduling
- * @spi_async:     number of times spi_async is used
- *
- * @bytes:         number of bytes transferred to/from device
- * @bytes_tx:      number of bytes sent to device
- * @bytes_rx:      number of bytes received from device
- *
- * @transfer_bytes_histo:
- *                 transfer bytes histogramm
- */
-struct spi_statistics {
-	spinlock_t		lock; /* lock for the whole structure */
-
-	unsigned long		messages;
-	unsigned long		transfers;
-	unsigned long		errors;
-	unsigned long		timedout;
-
-	unsigned long		spi_sync;
-	unsigned long		spi_sync_immediate;
-	unsigned long		spi_async;
-
-	unsigned long long	bytes;
-	unsigned long long	bytes_rx;
-	unsigned long long	bytes_tx;
-
-#define SPI_STATISTICS_HISTO_SIZE 17
-	unsigned long transfer_bytes_histo[SPI_STATISTICS_HISTO_SIZE];
-};
-
-void spi_statistics_add_transfer_stats(struct spi_statistics *stats,
-				       struct spi_transfer *xfer,
-				       struct spi_master *master);
-
-#define SPI_STATISTICS_ADD_TO_FIELD(stats, field, count)	\
-	do {							\
-		unsigned long flags;				\
-		spin_lock_irqsave(&(stats)->lock, flags);	\
-		(stats)->field += count;			\
-		spin_unlock_irqrestore(&(stats)->lock, flags);	\
-	} while (0)
-
-#define SPI_STATISTICS_INCREMENT_FIELD(stats, field)	\
-	SPI_STATISTICS_ADD_TO_FIELD(stats, field, 1)
 
 /**
  * struct spi_device - Master side proxy for an SPI slave device
@@ -118,8 +59,6 @@ void spi_statistics_add_transfer_stats(struct spi_statistics *stats,
  *	for driver coldplugging, and in uevents used for hotplugging
  * @cs_gpio: gpio number of the chipselect line (optional, -ENOENT when
  *	when not using a GPIO line)
- *
- * @statistics: statistics for the spi_device
  *
  * A @spi_device is used to interchange data between an SPI slave
  * (usually a discrete chip) and CPU memory.
@@ -158,9 +97,6 @@ struct spi_device {
 	void			*controller_data;
 	char			modalias[SPI_NAME_SIZE];
 	int			cs_gpio;	/* chip select gpio */
-
-	/* the statistics */
-	struct spi_statistics	statistics;
 
 	/*
 	 * likely need more hooks for more protocol options affecting how
@@ -254,7 +190,7 @@ static inline struct spi_driver *to_spi_driver(struct device_driver *drv)
 	return drv ? container_of(drv, struct spi_driver, driver) : NULL;
 }
 
-extern int __spi_register_driver(struct module *owner, struct spi_driver *sdrv);
+extern int spi_register_driver(struct spi_driver *sdrv);
 
 /**
  * spi_unregister_driver - reverse effect of spi_register_driver
@@ -266,10 +202,6 @@ static inline void spi_unregister_driver(struct spi_driver *sdrv)
 	if (sdrv)
 		driver_unregister(&sdrv->driver);
 }
-
-/* use a define to avoid include chaining to get THIS_MODULE */
-#define spi_register_driver(driver) \
-	__spi_register_driver(THIS_MODULE, driver)
 
 /**
  * module_spi_driver() - Helper macro for registering a SPI driver
@@ -364,7 +296,6 @@ static inline void spi_unregister_driver(struct spi_driver *sdrv)
  * @cs_gpios: Array of GPIOs to use as chip select lines; one per CS
  *	number. Any individual value may be -ENOENT for CS lines that
  *	are not GPIOs (driven by the SPI controller itself).
- * @statistics: statistics for the spi_master
  * @dma_tx: DMA transmit channel
  * @dma_rx: DMA receive channel
  * @dummy_rx: dummy receive buffer for full-duplex devices
@@ -521,9 +452,6 @@ struct spi_master {
 	/* gpio chip select */
 	int			*cs_gpios;
 
-	/* statistics */
-	struct spi_statistics	statistics;
-
 	/* DMA channels for use with core dmaengine helpers */
 	struct dma_chan		*dma_tx;
 	struct dma_chan		*dma_rx;
@@ -577,12 +505,6 @@ extern void spi_unregister_master(struct spi_master *master);
 extern struct spi_master *spi_busnum_to_master(u16 busnum);
 
 /*---------------------------------------------------------------------------*/
-
-enum spi_transfer_type {
-	SPI_TRANSFER_GENERIC = 0,
-	SPI_TRANSFER_FLASH_READ_CMD,
-	SPI_TRANSFER_FLASH_READ_DATA,
-};
 
 /*
  * I/O INTERFACE between SPI controller and protocol drivers
@@ -696,17 +618,44 @@ struct spi_transfer {
 	unsigned	cs_change:1;
 	unsigned	tx_nbits:3;
 	unsigned	rx_nbits:3;
-	unsigned	verify:1;
-	unsigned	fast_write:1;
 #define	SPI_NBITS_SINGLE	0x01 /* 1bit transfer */
 #define	SPI_NBITS_DUAL		0x02 /* 2bits transfer */
 #define	SPI_NBITS_QUAD		0x04 /* 4bits transfer */
 	u8		bits_per_word;
 	u16		delay_usecs;
 	u32		speed_hz;
-	enum spi_transfer_type type;
-	bool dummy;
 
+#if defined(CONFIG_BCM_KF_SPI)
+	/* added for controllers that support an ignore count for read
+	 operations. This is useful if the read requires command bytes
+	 and you want to ignore the read data on the bus during the
+	 transmission of those bytes. Note that only prepend_cnt bytes
+	 of data will be written from tx_buf.
+	*/
+	u8  prepend_cnt;
+
+	/* added for multibit support
+	 @multi_bit_en - enable multibit operation for this transfer
+	 @multi_bit_start_offset - start offset for multibit data
+	*/
+	u8  multi_bit_en;
+	u8  multi_bit_start_offset;
+
+	/* added for controllers that do not support large transfers
+	 the controller will break up the transfer into smaller
+	 transfers to avoid additional data copies
+	 Note that hdr_len should not be included in len
+	 @hdr_len - length of header
+	 @unit_size - data for each transfer will be divided into multiples of
+	          unit_size
+	 @adr_len - length of address field (max 4 bytes)
+	 @adr_offset - offset of first addr byte in header
+	*/
+	u8  hdr_len;
+	u8  unit_size;
+	u8  addr_len;
+	u8  addr_offset;
+#endif
 	struct list_head transfer_list;
 };
 
@@ -745,7 +694,6 @@ struct spi_message {
 	struct spi_device	*spi;
 
 	unsigned		is_dma_mapped:1;
-	unsigned		fast_read:1;
 
 	/* REVISIT:  we might want a flag affecting the behavior of the
 	 * last transfer ... allowing things like "read 16 bit length L"
@@ -862,10 +810,8 @@ extern int spi_bus_unlock(struct spi_master *master);
  * @len: data buffer size
  * Context: can sleep
  *
- * This function writes the buffer @buf.
+ * This writes the buffer and returns zero or a negative error code.
  * Callable only from contexts that can sleep.
- *
- * Return: zero on success, else a negative error code.
  */
 static inline int
 spi_write(struct spi_device *spi, const void *buf, size_t len)
@@ -888,10 +834,8 @@ spi_write(struct spi_device *spi, const void *buf, size_t len)
  * @len: data buffer size
  * Context: can sleep
  *
- * This function reads the buffer @buf.
+ * This reads the buffer and returns zero or a negative error code.
  * Callable only from contexts that can sleep.
- *
- * Return: zero on success, else a negative error code.
  */
 static inline int
 spi_read(struct spi_device *spi, void *buf, size_t len)
@@ -918,7 +862,7 @@ spi_read(struct spi_device *spi, void *buf, size_t len)
  *
  * For more specific semantics see spi_sync().
  *
- * Return: Return: zero on success, else a negative error code.
+ * It returns zero on success, else a negative error code.
  */
 static inline int
 spi_sync_transfer(struct spi_device *spi, struct spi_transfer *xfers,
@@ -942,10 +886,9 @@ extern int spi_write_then_read(struct spi_device *spi,
  * @cmd: command to be written before data is read back
  * Context: can sleep
  *
- * Callable only from contexts that can sleep.
- *
- * Return: the (unsigned) eight bit number returned by the
- * device, or else a negative error code.
+ * This returns the (unsigned) eight bit number returned by the
+ * device, or else a negative error code.  Callable only from
+ * contexts that can sleep.
  */
 static inline ssize_t spi_w8r8(struct spi_device *spi, u8 cmd)
 {
@@ -964,13 +907,12 @@ static inline ssize_t spi_w8r8(struct spi_device *spi, u8 cmd)
  * @cmd: command to be written before data is read back
  * Context: can sleep
  *
+ * This returns the (unsigned) sixteen bit number returned by the
+ * device, or else a negative error code.  Callable only from
+ * contexts that can sleep.
+ *
  * The number is returned in wire-order, which is at least sometimes
  * big-endian.
- *
- * Callable only from contexts that can sleep.
- *
- * Return: the (unsigned) sixteen bit number returned by the
- * device, or else a negative error code.
  */
 static inline ssize_t spi_w8r16(struct spi_device *spi, u8 cmd)
 {
@@ -989,13 +931,13 @@ static inline ssize_t spi_w8r16(struct spi_device *spi, u8 cmd)
  * @cmd: command to be written before data is read back
  * Context: can sleep
  *
+ * This returns the (unsigned) sixteen bit number returned by the device in cpu
+ * endianness, or else a negative error code. Callable only from contexts that
+ * can sleep.
+ *
  * This function is similar to spi_w8r16, with the exception that it will
  * convert the read 16 bit data word from big-endian to native endianness.
  *
- * Callable only from contexts that can sleep.
- *
- * Return: the (unsigned) sixteen bit number returned by the device in cpu
- * endianness, or else a negative error code.
  */
 static inline ssize_t spi_w8r16be(struct spi_device *spi, u8 cmd)
 

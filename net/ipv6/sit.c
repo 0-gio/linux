@@ -56,6 +56,10 @@
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
+
 /*
    This version of net/ipv6/sit.c is cloned of net/ipv4/ip_gre.c
 
@@ -86,21 +90,6 @@ struct sit_net {
 
 	struct net_device *fb_tunnel_dev;
 };
-
-void ipip6_update_offload_stats(struct net_device *dev, void *ptr)
-{
-	struct pcpu_sw_netstats *tstats = per_cpu_ptr(dev->tstats, 0);
-	const struct pcpu_sw_netstats *offload_stats =
-					(struct pcpu_sw_netstats *)ptr;
-
-	u64_stats_update_begin(&tstats->syncp);
-	tstats->tx_packets += offload_stats->tx_packets;
-	tstats->tx_bytes   += offload_stats->tx_bytes;
-	tstats->rx_packets += offload_stats->rx_packets;
-	tstats->rx_bytes   += offload_stats->rx_bytes;
-	u64_stats_update_end(&tstats->syncp);
-}
-EXPORT_SYMBOL(ipip6_update_offload_stats);
 
 /*
  * Must be invoked with rcu_read_lock
@@ -575,13 +564,13 @@ static int ipip6_err(struct sk_buff *skb, u32 info)
 
 	if (type == ICMP_DEST_UNREACH && code == ICMP_FRAG_NEEDED) {
 		ipv4_update_pmtu(skb, dev_net(skb->dev), info,
-				 t->parms.link, 0, iph->protocol, 0);
+				 t->parms.link, 0, IPPROTO_IPV6, 0);
 		err = 0;
 		goto out;
 	}
 	if (type == ICMP_REDIRECT) {
 		ipv4_redirect(skb, dev_net(skb->dev), t->parms.link, 0,
-			      iph->protocol, 0);
+			      IPPROTO_IPV6, 0);
 		err = 0;
 		goto out;
 	}
@@ -696,15 +685,14 @@ static int ipip6_rcv(struct sk_buff *skb)
 		skb->mac_header = skb->network_header;
 		skb_reset_network_header(skb);
 		IPCB(skb)->flags = 0;
-		skb->dev = tunnel->dev;
+		skb->protocol = htons(ETH_P_IPV6);
 
 		if (packet_is_spoofed(skb, iph, tunnel)) {
 			tunnel->dev->stats.rx_errors++;
 			goto out;
 		}
 
-		if (iptunnel_pull_header(skb, 0, htons(ETH_P_IPV6)))
-			goto out;
+		__skb_tunnel_rx(skb, tunnel->dev, tunnel->net);
 
 		err = IP_ECN_decapsulate(iph, skb);
 		if (unlikely(err)) {
@@ -724,8 +712,12 @@ static int ipip6_rcv(struct sk_buff *skb)
 		tstats->rx_bytes += skb->len;
 		u64_stats_update_end(&tstats->syncp);
 
-		/* Reset the skb_iif to Tunnels interface index */
-		skb->skb_iif = tunnel->dev->ifindex;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		blog_lock();
+		blog_link(TOS_MODE, blog_ptr(skb), tunnel, DIR_RX, BLOG_TOS_FIXED);
+		blog_unlock();
+#endif
+
 		netif_rx(skb);
 
 		return 0;
@@ -760,7 +752,7 @@ static int ipip_rcv(struct sk_buff *skb)
 			goto drop;
 		if (iptunnel_pull_header(skb, 0, tpi.proto))
 			goto drop;
-		return ip_tunnel_rcv(tunnel, skb, &tpi, NULL, log_ecn_error);
+		return ip_tunnel_rcv(tunnel, skb, &tpi, log_ecn_error);
 	}
 
 	return 1;
@@ -1001,11 +993,36 @@ static netdev_tx_t ipip6_tunnel_xmit(struct sk_buff *skb,
 
 	skb_set_inner_ipproto(skb, IPPROTO_IPV6);
 
-	/* Reset the skb_iif to Tunnels interface index */
-	skb->skb_iif = tunnel->dev->ifindex;
-	err = iptunnel_xmit(NULL, rt, skb, fl4.saddr, fl4.daddr,
-			    protocol, tos, ttl, df,
-			    !net_eq(tunnel->net, dev_net(dev)));
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_lock();
+	blog_link(TOS_MODE, blog_ptr(skb), tunnel, DIR_TX, tunnel->parms.iph.tos);
+	blog_link(IF_DEVICE, blog_ptr(skb), (void*)dev, DIR_TX, skb->len);
+	blog_unlock();
+#endif
+
+#if defined(CONFIG_BCM_KF_IP)
+	/*
+	 *	cd-router #1329: DF flag should not be set
+	 *	RFC 3056 sec 4: DF flag should not be set
+	 *	RFC 4213 sec 3.2.1: DF flag MUST NOT be set for static MTU cases.
+	 *	RFC 4213 sec 3.2.2: For dynamic MTU cases, the algorithm should be:
+	 *	if ( (v4MTU-20) < 1280 ) {
+	 *	    if ( v6Pkt > 1280 ) send ICMPv6 "TooBig" with MTU=1280;
+	 *	    else encapsulate to v4 packet and DF flag MUST NOT be set
+	 *	}
+	 *	else {
+	 *	    if ( v6Pkt > (v4MTU-20) ) send ICMPv6 "TooBig" with MTU=(v4MTU-20);
+	 *	    else encapsulate to v4 packet and DF flag MUST be set
+	 *	}
+	 */
+	err = iptunnel_xmit(NULL, rt, skb, fl4.saddr, fl4.daddr, IPPROTO_IPV6, tos,
+			    ttl, 0, !net_eq(tunnel->net, dev_net(dev)));
+#else
+        err = iptunnel_xmit(NULL, rt, skb, fl4.saddr, fl4.daddr,
+                            protocol, tos, ttl, df,
+                            !net_eq(tunnel->net, dev_net(dev)));
+#endif
+
 	iptunnel_xmit_stats(err, &dev->stats, dev->tstats);
 	return NETDEV_TX_OK;
 
@@ -1408,7 +1425,6 @@ static int ipip6_tunnel_init(struct net_device *dev)
 	tunnel->dst_cache = alloc_percpu(struct ip_tunnel_dst);
 	if (!tunnel->dst_cache) {
 		free_percpu(dev->tstats);
-		dev->tstats = NULL;
 		return -ENOMEM;
 	}
 

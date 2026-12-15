@@ -30,8 +30,6 @@ static inline const char *printk_skip_level(const char *buffer)
 	return buffer;
 }
 
-#define CONSOLE_EXT_LOG_MAX	8192
-
 /* printk's without a loglevel use this.. */
 #define MESSAGE_LOGLEVEL_DEFAULT CONFIG_MESSAGE_LOGLEVEL_DEFAULT
 
@@ -109,7 +107,7 @@ struct va_format {
  * gcc's format and side-effect checking.
  */
 static inline __printf(1, 2)
-int no_printk(const char *fmt, ...)
+int no_printk(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }
@@ -122,7 +120,7 @@ static inline __printf(1, 2) __cold
 void early_printk(const char *s, ...) { }
 #endif
 
-typedef __printf(1, 0) int (*printk_func_t)(const char *fmt, va_list args);
+typedef int(*printk_func_t)(const char *fmt, va_list args);
 
 #ifdef CONFIG_PRINTK
 asmlinkage __printf(5, 0)
@@ -177,7 +175,7 @@ char *log_buf_addr_get(void);
 u32 log_buf_len_get(void);
 void log_buf_kexec_setup(void);
 void __init setup_log_buf(int early);
-__printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...);
+void dump_stack_set_arch_desc(const char *fmt, ...);
 void dump_stack_print_info(const char *log_lvl);
 void show_regs_print_info(const char *log_lvl);
 #else
@@ -252,7 +250,7 @@ static inline void setup_log_buf(int early)
 {
 }
 
-static inline __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...)
+static inline void dump_stack_set_arch_desc(const char *fmt, ...)
 {
 }
 
@@ -276,6 +274,10 @@ __attribute__((deprecated("Neuer Name 'printk_linux()'")));
 #endif
 
 extern asmlinkage void dump_stack(void) __cold;
+
+#if defined(CONFIG_BCM_KF_EXTRA_DEBUG)
+extern int bcm_printk(const char *fmt, ...);
+#endif
 
 #ifndef pr_fmt
 #define pr_fmt(fmt) fmt
@@ -449,10 +451,10 @@ do {									\
 	static DEFINE_RATELIMIT_STATE(_rs,				\
 				      DEFAULT_RATELIMIT_INTERVAL,	\
 				      DEFAULT_RATELIMIT_BURST);		\
-	DEFINE_DYNAMIC_DEBUG_METADATA(descriptor, pr_fmt(fmt));		\
+	DEFINE_DYNAMIC_DEBUG_METADATA(descriptor, fmt);			\
 	if (unlikely(descriptor.flags & _DPRINTK_FLAGS_PRINT) &&	\
 	    __ratelimit(&_rs))						\
-		__dynamic_pr_debug(&descriptor, pr_fmt(fmt), ##__VA_ARGS__);	\
+		__dynamic_pr_debug(&descriptor, fmt, ##__VA_ARGS__);	\
 } while (0)
 #elif defined(DEBUG)
 #define pr_debug_ratelimited(fmt, ...)					\
@@ -501,17 +503,11 @@ static inline void print_hex_dump_bytes(const char *prefix_str, int prefix_type,
 			     groupsize, buf, len, ascii)	\
 	dynamic_hex_dump(prefix_str, prefix_type, rowsize,	\
 			 groupsize, buf, len, ascii)
-#elif defined(DEBUG)
+#else
 #define print_hex_dump_debug(prefix_str, prefix_type, rowsize,		\
 			     groupsize, buf, len, ascii)		\
 	print_hex_dump(KERN_DEBUG, prefix_str, prefix_type, rowsize,	\
 		       groupsize, buf, len, ascii)
-#else
-static inline void print_hex_dump_debug(const char *prefix_str, int prefix_type,
-					int rowsize, int groupsize,
-					const void *buf, size_t len, bool ascii)
-{
-}
-#endif
+#endif /* defined(CONFIG_DYNAMIC_DEBUG) */
 
 #endif

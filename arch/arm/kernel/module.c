@@ -39,53 +39,39 @@
 #endif
 
 #ifdef CONFIG_MMU
-#if defined(CONFIG_AVM_ENHANCED)
-void *_module_alloc(unsigned long size)
-#else
+
+#if !defined(CONFIG_AVM_ENHANCED)
 void *module_alloc(unsigned long size)
-#endif
 {
-	unsigned long gfp_flags = GFP_KERNEL;
-	void *p;
-
-	if (IS_ENABLED(CONFIG_ARM_MODULE_PLTS))
-		gfp_flags = gfp_flags | __GFP_NOWARN;
-
-	p = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
-				gfp_flags, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
-				__builtin_return_address(0));
-
-	if (!IS_ENABLED(CONFIG_ARM_MODULE_PLTS) || p)
-		return p;
-
-	return __vmalloc_node_range(size, 1,  VMALLOC_START, VMALLOC_END,
+	return __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
 				GFP_KERNEL, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 }
-#if defined(CONFIG_AVM_ENHANCED)
+#else /*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type __attribute__ ((unused))) {
-    void *ptr = 0;
-#if defined(CONFIG_AVM_BOOTMEM)
+    void *ptr;
     ptr = (void *)module_alloc_size_list_alloc(size, name, type);
     if(ptr) {
         return ptr;
     }
-#endif
     switch(type) {
         case module_alloc_type_init:
-            ptr = _module_alloc(size);
+            ptr = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END, GFP_KERNEL, PAGE_KERNEL_EXEC, 0,
+                                       NUMA_NO_NODE, (void *)__builtin_return_address(0));
             break;
         case module_alloc_type_core:
             /*--- ptr = (void *)module_alloc_size_list_alloc(size, name, type); ---*/
             /*--- if(ptr == NULL) { ---*/
-            ptr = _module_alloc(size);
+                ptr = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END, GFP_KERNEL, PAGE_KERNEL_EXEC, 0,
+                                           NUMA_NO_NODE, (void *)__builtin_return_address(0));
             /*--- }     ---*/
             break;
         default:
         case module_alloc_type_page:
-            ptr = _module_alloc(size);
+            ptr = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END, GFP_KERNEL, PAGE_KERNEL_EXEC, 0,
+                                       NUMA_NO_NODE, (void *)__builtin_return_address(0));
             break;
     }
     /*--- do_memory_check(); ---*/
@@ -95,16 +81,14 @@ void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type
 /*--------------------------------------------------------------------------------*\
   Free memory returned from module_alloc
 \*--------------------------------------------------------------------------------*/
-void module_free(struct module *mod, void *module_region) {
-#ifdef CONFIG_AVM_BOOTMEM
+void module_memfree(void *module_region) {
     if(module_alloc_size_list_free((unsigned long)module_region) == 0) {
         return;
     }
-#endif /* CONFIG_AVM_BOOTMEM */
     vfree(module_region);
     return;
 }
-#endif/*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
+#endif/*--- #else  ---*//*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
 #endif
 
 int
@@ -144,10 +128,6 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 			return -ENOEXEC;
 		}
 
-		if ((IS_ERR_VALUE(sym->st_value) || !sym->st_value) &&
-		    ELF_ST_BIND(sym->st_info) == STB_WEAK)
-			continue;
-
 		loc = dstsec->sh_addr + rel->r_offset;
 
 		switch (ELF32_R_TYPE(rel->r_info)) {
@@ -175,20 +155,6 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 				offset -= 0x04000000;
 
 			offset += sym->st_value - loc;
-
-			/*
-			 * Route through a PLT entry if 'offset' exceeds the
-			 * supported range. Note that 'offset + loc + 8'
-			 * contains the absolute jump target, i.e.,
-			 * @sym + addend, corrected for the +8 PC bias.
-			 */
-			if (IS_ENABLED(CONFIG_ARM_MODULE_PLTS) &&
-			    (offset <= (s32)0xfe000000 ||
-			     offset >= (s32)0x02000000))
-				offset = get_module_plt(module, loc,
-							offset + loc + 8)
-					 - loc - 8;
-
 			if (offset <= (s32)0xfe000000 ||
 			    offset >= (s32)0x02000000) {
 				pr_err("%s: section %u reloc %u sym '%s': relocation %u out of range (%#lx -> %#x)\n",
@@ -281,17 +247,6 @@ apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,
 			if (offset & 0x01000000)
 				offset -= 0x02000000;
 			offset += sym->st_value - loc;
-
-			/*
-			 * Route through a PLT entry if 'offset' exceeds the
-			 * supported range.
-			 */
-			if (IS_ENABLED(CONFIG_ARM_MODULE_PLTS) &&
-			    (offset <= (s32)0xff000000 ||
-			     offset >= (s32)0x01000000))
-				offset = get_module_plt(module, loc,
-							offset + loc + 4)
-					 - loc - 4;
 
 			if (offset <= (s32)0xff000000 ||
 			    offset >= (s32)0x01000000) {
@@ -408,6 +363,10 @@ int module_finalize(const Elf32_Ehdr *hdr, const Elf_Shdr *sechdrs,
 			maps[ARM_SEC_UNLIKELY].unw_sec = s;
 		else if (strcmp(".ARM.exidx.text.hot", secname) == 0)
 			maps[ARM_SEC_HOT].unw_sec = s;
+		else if (strcmp(".ARM.exidx.text.fastpath", secname) == 0)
+			maps[ARM_SEC_FASTPATH].unw_sec = s;
+		else if (strcmp(".ARM.exidx.text.fastpath_host", secname) == 0)
+			maps[ARM_SEC_FASTPATH_HOST].unw_sec = s;
 		else if (strcmp(".init.text", secname) == 0)
 			maps[ARM_SEC_INIT].txt_sec = s;
 		else if (strcmp(".text", secname) == 0)
@@ -418,6 +377,10 @@ int module_finalize(const Elf32_Ehdr *hdr, const Elf_Shdr *sechdrs,
 			maps[ARM_SEC_UNLIKELY].txt_sec = s;
 		else if (strcmp(".text.hot", secname) == 0)
 			maps[ARM_SEC_HOT].txt_sec = s;
+		else if (strcmp(".text.fastpath", secname) == 0)
+			maps[ARM_SEC_FASTPATH].txt_sec = s;
+		else if (strcmp(".text.fastpath_host", secname) == 0)
+			maps[ARM_SEC_FASTPATH_HOST].txt_sec = s;
 	}
 
 	for (i = 0; i < ARM_SEC_MAX; i++)

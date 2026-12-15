@@ -1,4 +1,5 @@
 #include <linux/kernel.h>
+#include <linux/string.h>
 #include <linux/platform_device.h>
 extern struct resource avm_mtd_ram_resource[];
 static int __init prepare_ram_resource(char *p)

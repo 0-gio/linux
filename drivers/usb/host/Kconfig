@@ -27,19 +27,13 @@ config USB_XHCI_HCD
 if USB_XHCI_HCD
 
 config USB_XHCI_PCI
-       tristate "Generic xHCI driver for a PCI device"
+       tristate
        depends on PCI
        default y
 
 config USB_XHCI_PLATFORM
-	tristate "Generic xHCI driver for a platform device"
-	---help---
-	  Adds an xHCI host driver for a generic platform device, which
-	  provides a memory space and an irq.
-	  It is also a prerequisite for platform specific drivers that
-	  implement some extra quirks.
-
-	  If unsure, say N.
+	tristate
+	prompt "xHCI platform support" if BCM_KF_USB_HOSTS
 
 config USB_XHCI_MVEBU
 	tristate "xHCI support for Marvell Armada 375/38x"
@@ -118,7 +112,7 @@ config USB_FSL_MPH_DR_OF
 if USB_EHCI_HCD
 
 config USB_EHCI_PCI
-	tristate "EHCI PCI support needed ?"
+	tristate
 	depends on PCI
 	default y
 
@@ -144,7 +138,7 @@ config XPS_USB_HCD_XILINX
 		devices only.
 
 config USB_EHCI_FSL
-	tristate "Support for Freescale PPC on-chip EHCI USB controller"
+	bool "Support for Freescale PPC on-chip EHCI USB controller"
 	depends on FSL_SOC
 	select USB_EHCI_ROOT_HUB_TT
 	select USB_FSL_MPH_DR_OF if OF
@@ -276,12 +270,15 @@ config USB_CNS3XXX_EHCI
 	  It is needed for high-speed (480Mbit/sec) USB 2.0 device
 	  support.
 
-config USB_EHCI_HCD_ATH79
-	tristate "EHCI support for AR7XXX/AR9XXX SoCs"
-	depends on (SOC_AR71XX || SOC_AR724X || SOC_AR913X || SOC_AR933X || SOC_AR934X || SOC_QCA955X || SOC_QCA956X)
+config USB_EHCI_ATH79
+	bool "EHCI support for AR7XXX/AR9XXX SoCs (DEPRECATED)"
+	depends on (SOC_AR71XX || SOC_AR724X || SOC_AR913X || SOC_AR933X)
 	select USB_EHCI_ROOT_HUB_TT
+	select USB_EHCI_HCD_PLATFORM
 	default y
 	---help---
+	  This option is deprecated now and the driver was removed, use
+	  USB_EHCI_HCD_PLATFORM instead.
 
 	  Enables support for the built-in EHCI controller present
 	  on the Atheros AR7XXX/AR9XXX SoCs.
@@ -299,7 +296,7 @@ config USB_OCTEON_EHCI
 	bool "Octeon on-chip EHCI support (DEPRECATED)"
 	depends on CAVIUM_OCTEON_SOC
 	default n
-	select USB_EHCI_BIG_ENDIAN_MMIO if CPU_BIG_ENDIAN
+	select USB_EHCI_BIG_ENDIAN_MMIO
 	select USB_EHCI_HCD_PLATFORM
 	help
 	  This option is deprecated now and the driver was removed, use
@@ -344,6 +341,16 @@ config USB_ISP1362_HCD
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called isp1362-hcd.
+
+config USB_FUSBH200_HCD
+	tristate "FUSBH200 HCD support"
+	depends on USB
+	---help---
+	Faraday FUSBH200 is designed to meet USB2.0 EHCI specification
+	with minor modification.
+
+	To compile this driver as a module, choose M here: the
+	module will be called fusbh200-hcd.
 
 config USB_FOTG210_HCD
 	tristate "FOTG210 HCD support"
@@ -435,10 +442,10 @@ config USB_OHCI_HCD_PXA27X
 	  PXA27x/PXA3xx chips.
 
 config USB_OHCI_HCD_AT91
-	tristate "Support for Atmel on-chip OHCI USB controller"
-	depends on USB_OHCI_HCD && ARCH_AT91 && OF
-	default y
-	---help---
+        tristate "Support for Atmel on-chip OHCI USB controller"
+        depends on USB_OHCI_HCD && ARCH_AT91
+        default y
+        ---help---
           Enables support for the on-chip OHCI controller on
           Atmel chips.
 
@@ -562,7 +569,7 @@ config USB_OCTEON_OHCI
 	bool "Octeon on-chip OHCI support (DEPRECATED)"
 	depends on CAVIUM_OCTEON_SOC
 	default USB_OCTEON_EHCI
-	select USB_OHCI_BIG_ENDIAN_MMIO if CPU_BIG_ENDIAN
+	select USB_OHCI_BIG_ENDIAN_MMIO
 	select USB_OHCI_LITTLE_ENDIAN
 	select USB_OHCI_HCD_PLATFORM
 	help

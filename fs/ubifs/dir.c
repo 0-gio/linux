@@ -301,8 +301,9 @@ out_budg:
 	return err;
 }
 
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 static int do_tmpfile(struct inode *dir, struct dentry *dentry,
-		      umode_t mode, struct inode **whiteout)
+				umode_t mode, struct inode **whiteout)
 {
 	struct inode *inode;
 	struct ubifs_info *c = dir->i_sb->s_fs_info;
@@ -337,10 +338,10 @@ static int do_tmpfile(struct inode *dir, struct dentry *dentry,
 	ui = ubifs_inode(inode);
 
 	if (whiteout) {
-		init_special_inode(inode, inode->i_mode, WHITEOUT_DEV);
-		ubifs_assert(inode->i_op == &ubifs_file_inode_operations);
-	}
-
+ 		init_special_inode(inode, inode->i_mode, WHITEOUT_DEV);
+ 		ubifs_assert(inode->i_op == &ubifs_file_inode_operations);
+ 	}
+ 
 	err = ubifs_init_security(dir, inode, &dentry->d_name);
 	if (err)
 		goto out_inode;
@@ -348,13 +349,13 @@ static int do_tmpfile(struct inode *dir, struct dentry *dentry,
 	mutex_lock(&ui->ui_mutex);
 	insert_inode_hash(inode);
 
-	if (whiteout) {
-		mark_inode_dirty(inode);
-		drop_nlink(inode);
-		*whiteout = inode;
-	} else {
-		d_tmpfile(dentry, inode);
-	}
+ 	if (whiteout) {
+ 		mark_inode_dirty(inode);
+ 		drop_nlink(inode);
+ 		*whiteout = inode;
+ 	} else {
+ 		d_tmpfile(dentry, inode);
+ 	}
 	ubifs_assert(ui->dirty);
 
 	instantiated = 1;
@@ -385,10 +386,12 @@ out_budg:
 }
 
 static int ubifs_tmpfile(struct inode *dir, struct dentry *dentry,
-			 umode_t mode)
+ 			 umode_t mode)
 {
 	return do_tmpfile(dir, dentry, mode, NULL);
 }
+
+#endif
 
 /**
  * vfs_dent_type - get VFS directory entry type.
@@ -883,6 +886,9 @@ static int ubifs_mknod(struct inode *dir, struct dentry *dentry,
 
 	dbg_gen("dent '%pd' in dir ino %lu", dentry, dir->i_ino);
 
+	if (!new_valid_dev(rdev))
+		return -EINVAL;
+
 	if (S_ISBLK(mode) || S_ISCHR(mode)) {
 		dev = kmalloc(sizeof(union ubifs_dev_desc), GFP_NOFS);
 		if (!dev)
@@ -982,7 +988,6 @@ static int ubifs_symlink(struct inode *dir, struct dentry *dentry,
 
 	memcpy(ui->data, symname, len);
 	((char *)ui->data)[len] = '\0';
-	inode->i_link = ui->data;
 	/*
 	 * The terminating zero byte is not written to the flash media and it
 	 * is put just to make later in-memory string processing simpler. Thus,
@@ -1021,12 +1026,13 @@ out_budg:
 	return err;
 }
 
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 /**
  * lock_4_inodes - a wrapper for locking three UBIFS inodes.
  * @inode1: first inode
  * @inode2: second inode
  * @inode3: third inode
- * @inode4: fouth inode
+ * @inode4: forth inode
  *
  * This function is used for 'ubifs_rename()' and @inode1 may be the same as
  * @inode2 whereas @inode3 and @inode4 may be %NULL.
@@ -1044,7 +1050,7 @@ static void lock_4_inodes(struct inode *inode1, struct inode *inode2,
 	if (inode3)
 		mutex_lock_nested(&ubifs_inode(inode3)->ui_mutex, WB_MUTEX_3);
 	if (inode4)
-		mutex_lock_nested(&ubifs_inode(inode4)->ui_mutex, WB_MUTEX_4);
+ 		mutex_lock_nested(&ubifs_inode(inode4)->ui_mutex, WB_MUTEX_4);
 }
 
 /**
@@ -1052,30 +1058,77 @@ static void lock_4_inodes(struct inode *inode1, struct inode *inode2,
  * @inode1: first inode
  * @inode2: second inode
  * @inode3: third inode
- * @inode4: fouth inode
+ * @inode4: forth inode
  */
 static void unlock_4_inodes(struct inode *inode1, struct inode *inode2,
 			    struct inode *inode3, struct inode *inode4)
 {
 	if (inode4)
-		mutex_unlock(&ubifs_inode(inode4)->ui_mutex);
+ 		mutex_unlock(&ubifs_inode(inode4)->ui_mutex);
 	if (inode3)
 		mutex_unlock(&ubifs_inode(inode3)->ui_mutex);
 	if (inode1 != inode2)
 		mutex_unlock(&ubifs_inode(inode2)->ui_mutex);
 	mutex_unlock(&ubifs_inode(inode1)->ui_mutex);
 }
+#else
+/**
+ * lock_3_inodes - a wrapper for locking three UBIFS inodes.
+ * @inode1: first inode
+ * @inode2: second inode
+ * @inode3: third inode
+ *
+ * This function is used for 'ubifs_rename()' and @inode1 may be the same as
+ * @inode2 whereas @inode3 may be %NULL.
+ *
+ * We do not implement any tricks to guarantee strict lock ordering, because
+ * VFS has already done it for us on the @i_mutex. So this is just a simple
+ * wrapper function.
+ */
+static void lock_3_inodes(struct inode *inode1, struct inode *inode2,
+			  struct inode *inode3)
+{
+	mutex_lock_nested(&ubifs_inode(inode1)->ui_mutex, WB_MUTEX_1);
+	if (inode2 != inode1)
+		mutex_lock_nested(&ubifs_inode(inode2)->ui_mutex, WB_MUTEX_2);
+	if (inode3)
+		mutex_lock_nested(&ubifs_inode(inode3)->ui_mutex, WB_MUTEX_3);
+}
 
+/**
+ * unlock_3_inodes - a wrapper for unlocking three UBIFS inodes for rename.
+ * @inode1: first inode
+ * @inode2: second inode
+ * @inode3: third inode
+ */
+static void unlock_3_inodes(struct inode *inode1, struct inode *inode2,
+			    struct inode *inode3)
+{
+	if (inode3)
+		mutex_unlock(&ubifs_inode(inode3)->ui_mutex);
+	if (inode1 != inode2)
+		mutex_unlock(&ubifs_inode(inode2)->ui_mutex);
+	mutex_unlock(&ubifs_inode(inode1)->ui_mutex);
+}
+#endif
+
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 static int ubifs_rename(struct inode *old_dir, struct dentry *old_dentry,
 			struct inode *new_dir, struct dentry *new_dentry,
 			unsigned int flags)
+#else
+static int ubifs_rename(struct inode *old_dir, struct dentry *old_dentry,
+			struct inode *new_dir, struct dentry *new_dentry)
+#endif
 {
 	struct ubifs_info *c = old_dir->i_sb->s_fs_info;
 	struct inode *old_inode = d_inode(old_dentry);
 	struct inode *new_inode = d_inode(new_dentry);
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 	struct inode *whiteout = NULL;
-	struct ubifs_inode *old_inode_ui = ubifs_inode(old_inode);
 	struct ubifs_inode *whiteout_ui = NULL;
+#endif
+	struct ubifs_inode *old_inode_ui = ubifs_inode(old_inode);
 	int err, release, sync = 0, move = (new_dir != old_dir);
 	int is_dir = S_ISDIR(old_inode->i_mode);
 	int unlink = !!new_inode;
@@ -1097,13 +1150,16 @@ static int ubifs_rename(struct inode *old_dir, struct dentry *old_dentry,
 	 * separately.
 	 */
 
-	dbg_gen("dent '%pd' ino %lu in dir ino %lu to dent '%pd' in dir ino %lu flags 0x%x",
+	dbg_gen("dent '%pd' ino %lu in dir ino %lu to dent '%pd' in dir ino %lu",
 		old_dentry, old_inode->i_ino, old_dir->i_ino,
-		new_dentry, new_dir->i_ino, flags);
+		new_dentry, new_dir->i_ino);
 
+#if !defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
+	ubifs_assert(mutex_is_locked(&old_dir->i_mutex));
+	ubifs_assert(mutex_is_locked(&new_dir->i_mutex));
+#endif
 	if (unlink)
 		ubifs_assert(mutex_is_locked(&new_inode->i_mutex));
-
 
 	if (unlink && is_dir) {
 		err = check_dir_empty(c, new_inode);
@@ -1120,6 +1176,7 @@ static int ubifs_rename(struct inode *old_dir, struct dentry *old_dentry,
 		return err;
 	}
 
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 	if (flags & RENAME_WHITEOUT) {
 		union ubifs_dev_desc *dev = NULL;
 
@@ -1146,6 +1203,9 @@ static int ubifs_rename(struct inode *old_dir, struct dentry *old_dentry,
 	}
 
 	lock_4_inodes(old_dir, new_dir, new_inode, whiteout);
+#else
+	lock_3_inodes(old_dir, new_dir, new_inode);
+#endif
 
 	/*
 	 * Like most other Unix systems, set the @i_ctime for inodes on a
@@ -1216,6 +1276,7 @@ static int ubifs_rename(struct inode *old_dir, struct dentry *old_dentry,
 			sync = 1;
 	}
 
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 	if (whiteout) {
 		struct ubifs_budget_req wht_req = { .dirtied_ino = 1,
 				.dirtied_ino_d = \
@@ -1238,11 +1299,19 @@ static int ubifs_rename(struct inode *old_dir, struct dentry *old_dentry,
 	}
 
 	err = ubifs_jnl_rename(c, old_dir, old_dentry, new_dir, new_dentry, whiteout,
+				sync);
+#else
+	err = ubifs_jnl_rename(c, old_dir, old_dentry, new_dir, new_dentry,
 			       sync);
+#endif
 	if (err)
 		goto out_cancel;
 
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 	unlock_4_inodes(old_dir, new_dir, new_inode, whiteout);
+#else
+	unlock_3_inodes(old_dir, new_dir, new_inode);
+#endif
 	ubifs_release_budget(c, &req);
 
 	mutex_lock(&old_inode_ui->ui_mutex);
@@ -1275,16 +1344,22 @@ out_cancel:
 				inc_nlink(old_dir);
 		}
 	}
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 	if (whiteout) {
 		drop_nlink(whiteout);
 		iput(whiteout);
 	}
 	unlock_4_inodes(old_dir, new_dir, new_inode, whiteout);
+#else
+	unlock_3_inodes(old_dir, new_dir, new_inode);
+#endif
 	ubifs_release_budget(c, &ino_req);
 	ubifs_release_budget(c, &req);
 	return err;
 }
 
+
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 static int ubifs_xrename(struct inode *old_dir, struct dentry *old_dentry,
 			struct inode *new_dir, struct dentry *new_dentry)
 {
@@ -1343,6 +1418,8 @@ static int ubifs_rename2(struct inode *old_dir, struct dentry *old_dentry,
 	return ubifs_rename(old_dir, old_dentry, new_dir, new_dentry, flags);
 }
 
+#endif
+
 int ubifs_getattr(struct vfsmount *mnt, struct dentry *dentry,
 		  struct kstat *stat)
 {
@@ -1391,17 +1468,20 @@ const struct inode_operations ubifs_dir_inode_operations = {
 	.mkdir       = ubifs_mkdir,
 	.rmdir       = ubifs_rmdir,
 	.mknod       = ubifs_mknod,
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 	.rename2     = ubifs_rename2,
+#else
+	.rename      = ubifs_rename,
+#endif
 	.setattr     = ubifs_setattr,
 	.getattr     = ubifs_getattr,
 	.setxattr    = ubifs_setxattr,
 	.getxattr    = ubifs_getxattr,
 	.listxattr   = ubifs_listxattr,
 	.removexattr = ubifs_removexattr,
-#ifdef CONFIG_UBIFS_ATIME_SUPPORT
-	.update_time = ubifs_update_time,
-#endif
+#if defined(CONFIG_BCM_KF_UBIFS_OVERLAY_BACKPORTS)
 	.tmpfile     = ubifs_tmpfile,
+#endif
 };
 
 const struct file_operations ubifs_dir_operations = {

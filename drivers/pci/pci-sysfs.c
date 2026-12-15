@@ -216,10 +216,7 @@ static ssize_t numa_node_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	if ((node < 0 && node != NUMA_NO_NODE) || node >= MAX_NUMNODES)
-		return -EINVAL;
-
-	if (node != NUMA_NO_NODE && !node_online(node))
+	if (node >= MAX_NUMNODES || !node_online(node))
 		return -EINVAL;
 
 	add_taint(TAINT_FIRMWARE_WORKAROUND, LOCKDEP_STILL_OK);
@@ -321,32 +318,8 @@ static ssize_t bus_rescan_store(struct bus_type *bus, const char *buf,
 }
 static BUS_ATTR(rescan, (S_IWUSR|S_IWGRP), NULL, bus_rescan_store);
 
-#ifdef CONFIG_AVM_PCI_RECOVERY
-static ssize_t bus_down_store(struct bus_type *bus, const char *buf,
-				size_t count)
-{
-	ath_pci_down();
-
-	return count;
-}
-static BUS_ATTR(down, (S_IWUSR|S_IWGRP), NULL, bus_down_store);
-
-static ssize_t bus_up_store(struct bus_type *bus, const char *buf,
-				size_t count)
-{
-	ath_pci_up();
-
-	return count;
-}
-static BUS_ATTR(up, (S_IWUSR|S_IWGRP), NULL, bus_up_store);
-#endif
-
 static struct attribute *pci_bus_attrs[] = {
 	&bus_attr_rescan.attr,
-#ifdef CONFIG_AVM_PCI_RECOVERY
-	&bus_attr_down.attr,
-	&bus_attr_up.attr,
-#endif
 	NULL,
 };
 

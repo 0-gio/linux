@@ -23,9 +23,7 @@
 #include <asm/cacheflush.h>
 #include <linux/clocksource.h>
 
-#include "../../../fs/proc/internal.h"  // Eklig: Wird für PDE gebraucht.
-
-#if IS_ENABLED(CONFIG_ARCH_IPQ806X_DT)
+#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_MACH_BCM963138)
 #include <asm/mach_avm.h>
 #endif
 #if defined(CONFIG_MACH_BCM963138)
@@ -39,74 +37,41 @@
 
 #if defined(CONFIG_MACH_PUMA6)
 #include <arch-avalanche/generic/pal.h>
-static unsigned long membench_cpu_clock = 450 * 1000 * 1000;
-static unsigned long membench_bus_clock = 250 * 1000 * 1000;
-static unsigned long membench_wortbreite = 32;
+static unsigned long cpu_clock = 450 * 1000 * 1000;
+static unsigned long bus_clock = 250 * 1000 * 1000;
+static unsigned long wortbreite = 32;
 #elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA5)
-static unsigned long membench_cpu_clock = 400 * 1000 * 1000;
-static unsigned long membench_bus_clock = 200 * 1000 * 1000;
-static unsigned long membench_wortbreite = 16;
+static unsigned long cpu_clock = 400 * 1000 * 1000;
+static unsigned long bus_clock = 200 * 1000 * 1000;
+static unsigned long wortbreite = 16;
 #elif defined(CONFIG_ARCH_IPQ806X_DT)
-static unsigned long membench_cpu_clock = 1400 * 1000 * 1000;
-static unsigned long membench_bus_clock = 533 * 1000 * 1000 * 2;
-static unsigned long membench_wortbreite = 32;
+static unsigned long cpu_clock = 1400 * 1000 * 1000;
+static unsigned long bus_clock = 533 * 1000 * 1000 * 2;
+static unsigned long wortbreite = 32;
 #elif defined(CONFIG_MACH_BCM963138)
-static unsigned long membench_cpu_clock = 1000 * 1000 * 1000;
-static unsigned long membench_bus_clock = 800 * 1000 * 1000 * 2;
-static unsigned long membench_wortbreite = 16;
-#elif defined(CONFIG_ARCH_IPQ40XX)
-static unsigned long membench_cpu_clock = 7100 * 100 * 1000;
-static unsigned long membench_bus_clock = 5376 * 100 * 1000 * 2;
-static unsigned long membench_wortbreite = 16;
+static unsigned long cpu_clk = 1000 * 1000 * 1000;
+static unsigned long bus_clock = 800 * 1000 * 1000 * 2;
+static unsigned long wortbreite = 16;
 #else
 #warning "Unknown Architecture!!!"
-static unsigned long membench_cpu_clock = 0;
-static unsigned long membench_bus_clock = 0;
-static unsigned long membench_wortbreite = 0;
+static unsigned long cpu_clock = 0;
+static unsigned long bus_clock = 0;
+static unsigned long wortbreite = 0;
 #endif
 
 static uint32_t loops = 1;
-
-#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_MACH_BCM963138) | defined(CONFIG_ARCH_IPQ40XX)
-/*
-extern void v7_flush_kern_dcache_area(unsigned long page_address,
-				      ssize_t size);
-extern void v7_dma_flush_range(unsigned long start_virt_addr,
-			    unsigned long end_virt_addr);
-*/
-// Die folgenden 2 Definitionen funktionieren für Kernel 3.14 für dakota
-extern void v7_flush_kern_dcache_area(void* page_address,
-				      size_t size);
-extern void v7_dma_flush_range(const void* start_virt_addr,
-			    const void* end_virt_addr);
-
-static void dma_cache_inv(unsigned long start_virt_addr, size_t len)
-{
-	v7_dma_flush_range((const void*)start_virt_addr, (const void*)(start_virt_addr + len - 1));
-}
-
-/*
-static void (*dma_cache_wback_inv)(unsigned long page_address, ssize_t size) =
-		v7_flush_kern_dcache_area;
-*/
-
-static void dma_cache_wback_inv(unsigned long page_address, ssize_t size)
-{
-	v7_flush_kern_dcache_area((void*)page_address, size);
-}
-#endif
 
 static unsigned long Cycle_Shift = 0;
 
 static unsigned long long cycle_to_sec(unsigned long a) __attribute__((pure));
 static unsigned long long cycle_to_sec(unsigned long a)
 {
-	return ((a) * ((Cycle_Shift) ? membench_cpu_clock / 2 : membench_cpu_clock));
+	return ((a) * ((Cycle_Shift) ? cpu_clk / 2 : cpu_clk));
 }
 
 #ifdef CONFIG_MACH_BCM963138
 static void arm_performance_counter_init(void)
-{ 
+{
 }
 
 static inline unsigned long long arm_cpu_cycles(void)
@@ -114,13 +79,12 @@ static inline unsigned long long arm_cpu_cycles(void)
 	unsigned int count;
 
 	count = bcm63xx_read_timer_count2();
-	BUG_ON(membench_cpu_clock % 50000000);
-	return (unsigned long long)count * (membench_cpu_clock / 50000000);
+	BUG_ON(cpu_clk % 50000000);
+	return (unsigned long long)count * (cpu_clk / 50000000);
 }
-#elif defined(CONFIG_ARCH_IPQ806X_DT) 
+#elif defined(CONFIG_ARCH_IPQ806X_DT)
 static void arm_performance_counter_init(void)
 { }
-
 
 static inline unsigned long long arm_cpu_cycles(void)
 {
@@ -135,21 +99,8 @@ static inline unsigned long long arm_cpu_cycles(void)
 	}
 	last_timer_ticks = timer_ticks;
 
-	BUG_ON(membench_cpu_clock % timer_freq);
-	return ((unsigned long long)timer_ticks + timer_offset) * (membench_cpu_clock / timer_freq);
-}
-#elif defined(CONFIG_ARCH_IPQ40XX)
-extern u32 arch_timer_get_rate(void);
-extern u64 (*arch_timer_read_counter)(void);
-static void arm_performance_counter_init(void)
-{ }
-
-static inline unsigned long long arm_cpu_cycles(void)
-{
-    unsigned int timer_freq = arch_timer_get_rate();
-    u64 timer_ticks = arch_timer_read_counter();
-
-	return (timer_ticks * (membench_cpu_clock / timer_freq));
+	BUG_ON(cpu_clk % timer_freq);
+	return ((unsigned long long)timer_ticks + timer_offset) * (cpu_clk / timer_freq);
 }
 #else
 /*--------------------------------------------------------------------------------*\
@@ -180,7 +131,7 @@ static unsigned long long mess_laenge;
 
 static void mess_laenge_set(unsigned long seconds)
 {
-	mess_laenge = (membench_cpu_clock * seconds);
+	mess_laenge = (cpu_clk * seconds);
 }
 
 static unsigned long long div_mod_64_32(unsigned long long dividend,
@@ -271,7 +222,7 @@ static unsigned long worte_pro_clock_1(unsigned long kb, unsigned long loops,
 static unsigned long worte_pro_clock_1(unsigned long kb, unsigned long loops,
 				       unsigned wortbreite)
 {
-	return membench_bus_clock / worte_pro_sec(kb, loops, wortbreite);
+	return bus_clock / worte_pro_sec(kb, loops, wortbreite);
 }
 
 static unsigned long worte_pro_clock_10(unsigned long kb, unsigned long loops,
@@ -280,7 +231,7 @@ static unsigned long worte_pro_clock_10(unsigned long kb, unsigned long loops,
 static unsigned long worte_pro_clock_10(unsigned long kb, unsigned long loops,
 					unsigned long wortbreite)
 {
-	return (membench_bus_clock / (worte_pro_sec(kb, loops, wortbreite) / 1000)) % 1000;
+	return (bus_clock / (worte_pro_sec(kb, loops, wortbreite) / 1000)) % 1000;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -365,8 +316,12 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops)
 					 :
 					);
 			}
+
+			dma_cache_wback_inv((unsigned long)mem,
+					    TOTAL_BLOCKS * 1024);
+
 			measure_end = tick_value_end = arm_cpu_cycles();
-			
+
 			if (tick_value_end < tick_value)
 				pr_warn("%s: timer register overrun! Please "
 					"repeat benchmark!\n", __func__);
@@ -530,6 +485,9 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops)
 				__asm__ __volatile__ ("  ldr %0, [%1, #60]\n" : "=r" (dummy2) : "r" (p2));
 				__asm__ __volatile__ ("  ldr %0, [%1, #60]\n" : "=r" (dummy3) : "r" (p3));
 			}
+
+			dma_cache_wback_inv((unsigned long)mem,
+					    TOTAL_BLOCKS * 1024);
 
 			measure_end = tick_value_end = arm_cpu_cycles();
 
@@ -826,8 +784,8 @@ static void print_head(struct seq_file *m, int loops, int wortbreite)
 	seq_puts(m,   "AVM-RAM-Benchmark\n");
 	seq_puts(m,   "=============================================\n");
 	seq_puts(m,   "IRQs: off (alle Tests mit deaktivierten IRQs)\n");
-	seq_printf(m, "CPU-Clock: %lu\n", membench_cpu_clock);
-	seq_printf(m, "RAM-Clock: %lu (eff. Datentaktrate)\n", membench_bus_clock);
+	seq_printf(m, "CPU-Clock: %lu\n", cpu_clk);
+	seq_printf(m, "RAM-Clock: %lu (eff. Datentaktrate)\n", bus_clock);
 	seq_printf(m, "BUS-Breite (Word=): %d Bit\n", wortbreite);
 	seq_printf(m, "Measure-Time: %d * %llu.%llus\n\n", loops, zeit_s(), zeit_ms());
 
@@ -970,8 +928,8 @@ static int do_whatever(struct seq_file *m,
 		return -ENOMEM;
 	}
 
-	print_head(m, loops, membench_wortbreite);
-	func(m, loops, membench_wortbreite, kmem);
+	print_head(m, loops, wortbreite);
+	func(m, loops, wortbreite, kmem);
 
 	seq_puts(m, "\n\n");
 
@@ -1080,8 +1038,8 @@ static int performance_index(struct seq_file *m, void *data __maybe_unused)
 		   kb_value_pro_sec(loops, kb_w_burst_enh)/1000*2 +
 		   kb_value_pro_sec(loops, kb_rw)/1000*1 +
 		   kb_value_pro_sec(loops, kb_r)/1000*1);
-	seq_printf(m, "CPU-Clock: %lu MHz\n", membench_cpu_clock/(1000*1000));
-	seq_printf(m, "RAM-Clock: %lu MHz\n", membench_bus_clock/(1000*1000));
+	seq_printf(m, "CPU-Clock: %lu MHz\n", cpu_clk/(1000*1000));
+	seq_printf(m, "RAM-Clock: %lu MHz\n", bus_clock/(1000*1000));
 
 	kfree(kmem);
 
@@ -1110,7 +1068,7 @@ static struct proc_dir_entry *benchprocdir;
 
 static int proc_avm_membench_open(struct inode *inode, struct file *file)
 {
-	int (*show)(struct seq_file *, void *) = PDE(inode)->data;
+	int (*show)(struct seq_file *, void *) = PDE_DATA(inode);
 
 	return single_open(file, show, NULL);
 }
@@ -1207,8 +1165,8 @@ int __init avm_membench_init(void)
 	debugfs_dir = debugfs_create_dir("avm-membench", NULL);
 	add_simple_debugfs_file("counter", debugfs_dir, NULL, show_counter,
 				NULL);
-	debugfs_create_x32("membench_cpu_clock", 0600, debugfs_dir, (u32 *)&membench_cpu_clock);
-	debugfs_create_x32("membench_bus_clock", 0600, debugfs_dir, (u32 *)&membench_bus_clock);
+	debugfs_create_x32("cpu_clock", 0600, debugfs_dir, (u32 *)&cpu_clk);
+	debugfs_create_x32("bus_clock", 0600, debugfs_dir, (u32 *)&bus_clock);
 	debugfs_create_x64("mess_laenge", 0600, debugfs_dir, &mess_laenge);
 	debugfs_create_u32("loops", 0600, debugfs_dir, &loops);
 

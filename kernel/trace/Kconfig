@@ -86,31 +86,6 @@ config RING_BUFFER_ALLOW_SWAP
 	 Allow the use of ring_buffer_swap_cpu.
 	 Adds a very slight overhead to tracing when enabled.
 
-config IPC_LOGGING
-	bool "Debug Logging for IPC Drivers"
-	select GENERIC_TRACER
-	help
-	 This option allows the debug logging for IPC Drivers.
-
-	 If in doubt, say no.
-
-config QCOM_RTB
-	bool "Register tracing"
-	help
-	  Add support for logging different events to a small uncached
-	  region. This is designed to aid in debugging reset cases where the
-	  caches may not be flushed before the target resets.
-
-config QCOM_RTB_SEPARATE_CPUS
-	bool "Separate entries for each cpu"
-	depends on QCOM_RTB
-	depends on SMP
-	help
-	  Under some circumstances, it may be beneficial to give dedicated space
-	  for each cpu to log accesses. Selecting this option will log each cpu
-	  separately. This will guarantee that the last acesses for each cpu
-	  will be logged but there will be fewer entries per cpu
-
 # All tracer options should select GENERIC_TRACER. For those options that are
 # enabled by all tracers (context switch and event tracer) they select TRACING.
 # This allows those options to appear when no other tracer is selected. But the
@@ -459,7 +434,7 @@ config UPROBE_EVENT
 
 config BPF_EVENTS
 	depends on BPF_SYSCALL
-	depends on (KPROBE_EVENT || UPROBE_EVENT) && PERF_EVENTS
+	depends on KPROBE_EVENT
 	bool
 	default y
 	help
@@ -659,26 +634,6 @@ config TRACE_ENUM_MAP_FILE
 	increase the memory footprint of the running kernel.
 
 	If unsure, say N
-
-config TRACING_EVENTS_GPIO
-	bool "Trace gpio events"
-	depends on GPIOLIB
-	default y
-	help
-	  Enable tracing events for gpio subsystem
-
-config SRD_TRACE
-	bool "Record trace events in coherent memory"
-	depends on FTRACE
-	default n
-	help
-	  Normal tracing records the information in cacheable memory. In some
-	  scenarios where the system reboots unexpectedly, the cache is not
-	  flushed and the recorded information is lost. While doing the core
-	  dump analysis, the developer doesn't have the details about the
-	  functions that executed during the final moments before the reboot.
-	  With this option the information is recorded to coherent memory and
-	  the information is not lost even during an unexpected reboot.
 
 endif # FTRACE
 

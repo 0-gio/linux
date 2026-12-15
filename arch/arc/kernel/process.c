@@ -44,10 +44,7 @@ SYSCALL_DEFINE0(arc_gettls)
 void arch_cpu_idle(void)
 {
 	/* sleep, but enable all interrupts before committing */
-	__asm__ __volatile__(
-		"sleep %0	\n"
-		:
-		:"I"(ISA_SLEEP_ARG)); /* can't be "r" has to be embedded const */
+	__asm__("sleep 0x3");
 }
 
 asmlinkage void ret_from_fork(void);
@@ -64,7 +61,7 @@ asmlinkage void ret_from_fork(void);
  * ------------------
  * |     r25        |   <==== top of Stack (thread.ksp)
  * ~                ~
- * |    --to--      |   (CALLEE Regs of kernel mode)
+ * |    --to--      |   (CALLEE Regs of user mode)
  * |     r13        |
  * ------------------
  * |     fp         |
@@ -169,7 +166,8 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long usp)
 	 * [L] ZOL loop inhibited to begin with - cleared by a LP insn
 	 * Interrupts enabled
 	 */
-	regs->status32 = STATUS_U_MASK | STATUS_L_MASK | ISA_INIT_STATUS_BITS;
+	regs->status32 = STATUS_U_MASK | STATUS_L_MASK |
+			 STATUS_E1_MASK | STATUS_E2_MASK;
 
 	/* bogus seed values for debugging */
 	regs->lp_start = 0x10;
@@ -199,14 +197,11 @@ int elf_check_arch(const struct elf32_hdr *x)
 {
 	unsigned int eflags;
 
-	if (x->e_machine != EM_ARC_INUSE) {
-		pr_err("ELF not built for %s ISA\n",
-			is_isa_arcompact() ? "ARCompact":"ARCv2");
+	if (x->e_machine != EM_ARCOMPACT)
 		return 0;
-	}
 
 	eflags = x->e_flags;
-	if ((eflags & EF_ARC_OSABI_MSK) < EF_ARC_OSABI_CURRENT) {
+	if ((eflags & EF_ARC_OSABI_MSK) != EF_ARC_OSABI_CURRENT) {
 		pr_err("ABI mismatch - you need newer toolchain\n");
 		force_sigsegv(SIGSEGV, current);
 		return 0;

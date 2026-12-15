@@ -108,15 +108,7 @@ struct vlan_pcpu_stats {
 
 extern struct net_device *__vlan_find_dev_deep_rcu(struct net_device *real_dev,
 					       __be16 vlan_proto, u16 vlan_id);
-extern void __vlan_dev_update_accel_stats(struct net_device *dev,
-				    struct rtnl_link_stats64 *stats);
-
-extern u16 vlan_dev_get_egress_prio(struct net_device *dev, u32 skb_prio);
-
-extern struct net_device *__vlan_find_dev_deep(struct net_device *real_dev,
-					       __be16 vlan_proto, u16 vlan_id);
 extern struct net_device *vlan_dev_real_dev(const struct net_device *dev);
-extern struct net_device *vlan_dev_next_dev(const struct net_device *dev);
 extern u16 vlan_dev_vlan_id(const struct net_device *dev);
 extern __be16 vlan_dev_vlan_proto(const struct net_device *dev);
 
@@ -167,6 +159,15 @@ struct vlan_dev_priv {
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	struct netpoll				*netpoll;
 #endif
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	BlogStats_t bstats; /* stats when the blog promiscuous layer has consumed packets */
+	struct net_device_stats cstats; /* Cummulative Device stats (rx-bytes, tx-pkts, etc...) */
+#endif
+
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+    int nfmark_to_priority;
+#endif
 	unsigned int				nest_level;
 };
 
@@ -212,19 +213,6 @@ static inline int vlan_get_encap_level(struct net_device *dev)
 	return vlan_dev_priv(dev)->nest_level;
 }
 #else
-static inline void __vlan_dev_update_accel_stats(struct net_device *dev,
-					   struct rtnl_link_stats64 *stats)
-{
-
-}
-
-static inline u16 vlan_dev_get_egress_prio(struct net_device *dev,
-						u32 skb_prio)
-{
-	return 0;
-}
-
-
 static inline struct net_device *
 __vlan_find_dev_deep_rcu(struct net_device *real_dev,
 		     __be16 vlan_proto, u16 vlan_id)
@@ -355,6 +343,11 @@ static inline struct sk_buff *vlan_insert_tag(struct sk_buff *skb,
 {
 	int err;
 
+#if defined(CONFIG_BCM_KF_NBUFF)
+#if defined(CONFIG_BCM_KF_VLAN) && (defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE))
+	vlan_tci |= skb->cfi_save;
+#endif
+#endif
 	err = __vlan_insert_tag(skb, vlan_proto, vlan_tci);
 	if (err) {
 		dev_kfree_skb_any(skb);
@@ -437,7 +430,7 @@ static inline void __vlan_hwaccel_put_tag(struct sk_buff *skb,
 /**
  * __vlan_get_tag - get the VLAN ID that is part of the payload
  * @skb: skbuff to query
- * @vlan_tci: buffer to store value
+ * @vlan_tci: buffer to store vlaue
  *
  * Returns error if the skb is not of VLAN type
  */
@@ -456,7 +449,7 @@ static inline int __vlan_get_tag(const struct sk_buff *skb, u16 *vlan_tci)
 /**
  * __vlan_hwaccel_get_tag - get the VLAN ID that is in @skb->cb[]
  * @skb: skbuff to query
- * @vlan_tci: buffer to store value
+ * @vlan_tci: buffer to store vlaue
  *
  * Returns error if @skb->vlan_tci is not set correctly
  */
@@ -477,7 +470,7 @@ static inline int __vlan_hwaccel_get_tag(const struct sk_buff *skb,
 /**
  * vlan_get_tag - get the VLAN ID from the skb
  * @skb: skbuff to query
- * @vlan_tci: buffer to store value
+ * @vlan_tci: buffer to store vlaue
  *
  * Returns error if the skb is not VLAN tagged
  */
@@ -560,7 +553,7 @@ static inline void vlan_set_encap_proto(struct sk_buff *skb,
 	 */
 
 	proto = vhdr->h_vlan_encapsulated_proto;
-	if (eth_proto_is_802_3(proto)) {
+	if (ntohs(proto) >= ETH_P_802_3_MIN) {
 		skb->protocol = proto;
 		return;
 	}
@@ -649,24 +642,4 @@ static inline netdev_features_t vlan_features_check(const struct sk_buff *skb,
 	return features;
 }
 
-/**
- * compare_vlan_header - Compare two vlan headers
- * @h1: Pointer to vlan header
- * @h2: Pointer to vlan header
- *
- * Compare two vlan headers, returns 0 if equal.
- *
- * Please note that alignment of h1 & h2 are only guaranteed to be 16 bits.
- */
-static inline unsigned long compare_vlan_header(const struct vlan_hdr *h1,
-						const struct vlan_hdr *h2)
-{
-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
-	return *(u32 *)h1 ^ *(u32 *)h2;
-#else
-	return ((__force u32)h1->h_vlan_TCI ^ (__force u32)h2->h_vlan_TCI) |
-	       ((__force u32)h1->h_vlan_encapsulated_proto ^
-		(__force u32)h2->h_vlan_encapsulated_proto);
-#endif
-}
 #endif /* !(_LINUX_IF_VLAN_H_) */

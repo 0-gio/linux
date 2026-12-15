@@ -21,7 +21,6 @@
 #include <linux/cpu.h>
 #include <linux/seq_file.h>
 #include <linux/irq.h>
-#include <linux/nmi.h>
 #include <linux/percpu.h>
 #include <linux/clockchips.h>
 #include <linux/completion.h>
@@ -51,11 +50,6 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/ipi.h>
 
-#if defined(CONFIG_AVM_FASTIRQ)
-// Fuer 'bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs);'
-#include <asm/avm_enh/avm_fiq.h>
-#endif
-
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
  * so we need some other way of telling a new secondary core
@@ -78,14 +72,13 @@ enum ipi_msg_type {
 	IPI_CPU_STOP,
 	IPI_IRQ_WORK,
 	IPI_COMPLETION,
-	IPI_CPU_BACKTRACE = 15,
 };
 
 static DECLARE_COMPLETION(cpu_running);
 
 static struct smp_operations smp_ops;
 
-void __init smp_set_ops(const struct smp_operations *ops)
+void __init smp_set_ops(struct smp_operations *ops)
 {
 	if (ops)
 		smp_ops = *ops;
@@ -93,11 +86,9 @@ void __init smp_set_ops(const struct smp_operations *ops)
 
 static unsigned long get_arch_pgd(pgd_t *pgd)
 {
-#ifdef CONFIG_ARM_LPAE
-	return __phys_to_pfn(virt_to_phys(pgd));
-#else
-	return virt_to_phys(pgd);
-#endif
+	phys_addr_t pgdir = virt_to_idmap(pgd);
+	BUG_ON(pgdir & ARCH_PGD_MASK);
+	return pgdir >> ARCH_PGD_SHIFT;
 }
 
 int __cpu_up(unsigned int cpu, struct task_struct *idle)
@@ -117,7 +108,7 @@ int __cpu_up(unsigned int cpu, struct task_struct *idle)
 #endif
 
 #ifdef CONFIG_MMU
-	secondary_data.pgdir = virt_to_phys(idmap_pgd);
+	secondary_data.pgdir = get_arch_pgd(idmap_pgd);
 	secondary_data.swapper_pg_dir = get_arch_pgd(swapper_pg_dir);
 #endif
 	sync_cache_w(&secondary_data);
@@ -182,26 +173,13 @@ static int platform_cpu_disable(unsigned int cpu)
 	if (smp_ops.cpu_disable)
 		return smp_ops.cpu_disable(cpu);
 
-	return 0;
-}
-
-int platform_can_hotplug_cpu(unsigned int cpu)
-{
-	/* cpu_die must be specified to support hotplug */
-	if (!smp_ops.cpu_die)
-		return 0;
-
-	if (smp_ops.cpu_can_disable)
-		return smp_ops.cpu_can_disable(cpu);
-
 	/*
 	 * By default, allow disabling all CPUs except the first one,
 	 * since this is special on a lot of platforms, e.g. because
 	 * of clock tick interrupts.
 	 */
-	return cpu != 0;
+	return cpu == 0 ? -EPERM : 0;
 }
-
 /*
  * __cpu_disable runs on the processor to be shutdown.
  */
@@ -273,7 +251,7 @@ void __cpu_die(unsigned int cpu)
  * of the other hotplug-cpu capable cores, so presumably coming
  * out of idle fixes this.
  */
-void arch_cpu_idle_dead(void)
+void __ref cpu_die(void)
 {
 	unsigned int cpu = smp_processor_id();
 
@@ -405,7 +383,6 @@ asmlinkage void secondary_start_kernel(void)
 
 	local_irq_enable();
 	local_fiq_enable();
-	local_abt_enable();
 
 	/*
 	 * OK, it's off to the idle thread for us
@@ -474,6 +451,58 @@ void __init set_smp_cross_call(void (*fn)(const struct cpumask *, unsigned int))
 		__smp_cross_call = fn;
 }
 
+#if defined(CONFIG_BCM_ASTRA) && defined(CONFIG_BCM_KF_ASTRA)
+struct ipi {
+	const char *desc;
+	void (*handler)(void);
+};
+ 
+#define IPI_DESC_STRING_IPI_WAKEUP "CPU wakeup interrupts"
+#define IPI_DESC_STRING_IPI_TIMER "Timer broadcast interrupts"
+#define IPI_DESC_STRING_IPI_RESCHEDULE "Rescheduling interrupts"
+#define IPI_DESC_STRING_IPI_CALL_FUNC "Function call interrupts"
+#define IPI_DESC_STRING_IPI_CALL_FUNC_SINGLE "Single function call interrupts"
+#define IPI_DESC_STRING_IPI_CPU_STOP "CPU stop interrupts"
+#define IPI_DESC_STRING_IPI_IRQ_WORK "IRQ work interrupts"
+#define IPI_DESC_STRING_IPI_COMPLETION "completion interrupts"
+
+#define IPI_DESC_STR(x) IPI_DESC_STRING_ ## x
+
+static struct ipi ipi_types[NR_IPI] = {
+#define S(x, f)	[x].desc = IPI_DESC_STR(x), [x].handler = f
+	S(IPI_WAKEUP, NULL),
+	S(IPI_TIMER, NULL),
+	S(IPI_RESCHEDULE, NULL),
+	S(IPI_CALL_FUNC, NULL),
+	S(IPI_CALL_FUNC_SINGLE, NULL),
+	S(IPI_CPU_STOP, NULL),
+	S(IPI_IRQ_WORK, NULL),
+	S(IPI_COMPLETION, NULL),
+};
+
+static void smp_cross_call(const struct cpumask *target, unsigned int ipinr)
+{
+	trace_ipi_raise(target, ipi_types[ipinr].desc);
+	__smp_cross_call(target, ipinr);
+}
+
+void show_ipi_list(struct seq_file *p, int prec)
+{
+	unsigned int cpu, i;
+ 
+	for (i = 0; i < NR_IPI; i++) {
+		if (ipi_types[i].desc) {
+			seq_printf(p, "%*s%u: ", prec - 1, "IPI", i);
+
+			for_each_online_cpu(cpu)
+				seq_printf(p, "%10u ",
+					   __get_irq_stat(cpu, ipi_irqs[i]));
+
+			seq_printf(p, " %s\n", ipi_types[i].desc);
+		}
+	}
+}
+#else
 static const char *ipi_types[NR_IPI] __tracepoint_string = {
 #define S(x,s)	[x] = s
 	S(IPI_WAKEUP, "CPU wakeup interrupts"),
@@ -506,6 +535,7 @@ void show_ipi_list(struct seq_file *p, int prec)
 		seq_printf(p, " %s\n", ipi_types[i]);
 	}
 }
+#endif
 
 u64 smp_irq_stat_cpu(unsigned int cpu)
 {
@@ -598,10 +628,17 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 	unsigned int cpu = smp_processor_id();
 	struct pt_regs *old_regs = set_irq_regs(regs);
 
+#if defined(CONFIG_BCM_ASTRA) && defined(CONFIG_BCM_KF_ASTRA)
+	if ((unsigned)ipinr < NR_IPI) {
+		trace_ipi_entry_rcuidle(ipi_types[ipinr].desc);
+		__inc_irq_stat(cpu, ipi_irqs[ipinr]);
+	}
+#else
 	if ((unsigned)ipinr < NR_IPI) {
 		trace_ipi_entry_rcuidle(ipi_types[ipinr]);
 		__inc_irq_stat(cpu, ipi_irqs[ipinr]);
 	}
+#endif   
 
 	switch (ipinr) {
 	case IPI_WAKEUP:
@@ -651,22 +688,79 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 		irq_exit();
 		break;
 
-	case IPI_CPU_BACKTRACE:
-		irq_enter();
-		nmi_cpu_backtrace(regs);
-		irq_exit();
-		break;
-
 	default:
+#if defined(CONFIG_BCM_ASTRA) && defined(CONFIG_BCM_KF_ASTRA)
+		if (ipi_types[ipinr].handler) {
+			irq_enter();
+			(*ipi_types[ipinr].handler)();
+			irq_exit();
+		}
+		else
+#endif
 		pr_crit("CPU%u: Unknown IPI message 0x%x\n",
 		        cpu, ipinr);
 		break;
 	}
 
+#if defined(CONFIG_BCM_ASTRA) && defined(CONFIG_BCM_KF_ASTRA)
+	if ((unsigned)ipinr < NR_IPI)
+		trace_ipi_exit_rcuidle(ipi_types[ipinr].desc);
+#else
 	if ((unsigned)ipinr < NR_IPI)
 		trace_ipi_exit_rcuidle(ipi_types[ipinr]);
+#endif
 	set_irq_regs(old_regs);
 }
+
+#if defined(CONFIG_BCM_ASTRA) && defined(CONFIG_BCM_KF_ASTRA)
+/*
+ * set_ipi_handler:
+ * Interface provided for a kernel module to specify an IPI handler function.
+ */
+int set_ipi_handler(int ipinr, void *handler, char *desc)
+{
+	unsigned int cpu = smp_processor_id();
+
+	/* make sure index is within range and don't allow
+	   first 8 Linux handlers to be changed */
+	if ( (ipinr < 8) || (ipinr > (NR_IPI - 1)) )
+	{
+		return -1;
+	}
+
+
+	if (ipi_types[ipinr].handler) {
+		pr_crit("CPU%u: IPI handler 0x%x already registered to %pf\n",
+			cpu, ipinr, ipi_types[ipinr].handler);
+		return -1;
+	}
+
+	ipi_types[ipinr].handler = handler;
+	ipi_types[ipinr].desc = desc;
+
+	return 0;
+}
+EXPORT_SYMBOL(set_ipi_handler);
+
+/*
+ * clear_ipi_handler:
+ * Interface provided for a kernel module to clear an IPI handler function.
+ */
+int clear_ipi_handler(int ipinr)
+{
+	/* make sure index is within range and don't allow
+	   first 8 Linux handlers to be changed */
+	if ( (ipinr < 8) || (ipinr > (NR_IPI - 1)) )
+	{
+		return -1;
+	}
+
+	ipi_types[ipinr].handler = NULL;
+	ipi_types[ipinr].desc = NULL;
+	return 0;
+}
+EXPORT_SYMBOL(clear_ipi_handler);
+#endif
 
 void smp_send_reschedule(int cpu)
 {
@@ -751,28 +845,3 @@ static int __init register_cpufreq_notifier(void)
 core_initcall(register_cpufreq_notifier);
 
 #endif
-
-#if !defined(CONFIG_AVM_FASTIRQ)
-static void raise_nmi(cpumask_t *mask)
-{
-	/*
-	 * Generate the backtrace directly if we are running in a calling
-	 * context that is not preemptible by the backtrace IPI. Note
-	 * that nmi_cpu_backtrace() automatically removes the current cpu
-	 * from mask.
-	 */
-	if (cpumask_test_cpu(smp_processor_id(), mask) && irqs_disabled())
-		nmi_cpu_backtrace(NULL);
-
-	smp_cross_call(mask, IPI_CPU_BACKTRACE);
-}
-#endif
-
-void arch_trigger_all_cpu_backtrace(bool include_self)
-{
-#if defined(CONFIG_AVM_FASTIRQ)
-        (void)avm_trigger_all_cpu_backtrace(NULL, NULL);
-#else
-        nmi_trigger_all_cpu_backtrace(include_self, raise_nmi);
-#endif
-}

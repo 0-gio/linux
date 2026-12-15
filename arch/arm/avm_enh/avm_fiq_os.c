@@ -399,7 +399,7 @@ static int fastirq_to_linux_ipi_init(void) {
 
         fastirq_queue_init(pq, ipi_irq);
         /*--- printk(KERN_ERR"%s: cpu=%u install irq=%u\n", __func__, cpu, ipi_irq); ---*/
-        if(avm_request_fiq_on(cpu, ipi_irq, fastirq_to_linux_ipi_irq, 0, "FASTIRQ_TO_LINUX_IPI", pq) < 0) {
+        if(request_irq_on(cpu, ipi_irq, fastirq_to_linux_ipi_irq, IRQF_TRIGGER_RISING, "FASTIRQ_TO_LINUX_IPI", pq)) {
             printk(KERN_ERR"%s: error on install irq=%u\n", __func__, ipi_irq);
             return 1;
         } else {

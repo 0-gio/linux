@@ -27,14 +27,12 @@
 #include <asm/tlbflush.h>
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <linux/avm_profile.h>
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-#if defined(CONFIG_AVM_POWER) 
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#if defined(CONFIG_AVM_POWER)
 #include <linux/avm_power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
 
 #include "fault.h"
-
-#include <trace/events/exception.h>
 
 #ifdef CONFIG_MMU
 
@@ -171,8 +169,6 @@ __do_user_fault(struct task_struct *tsk, unsigned long addr,
 {
 	struct siginfo si;
 
-	trace_user_fault(tsk, addr, fsr);
-
 #ifdef CONFIG_DEBUG_USER
 	if (((user_debug & UDBG_SEGV) && (sig == SIGSEGV)) ||
 	    ((user_debug & UDBG_BUS)  && (sig == SIGBUS))) {
@@ -258,12 +254,12 @@ good_area:
 	 * sure we exit gracefully rather than endlessly redo the fault.
 	 */
 #if defined(CONFIG_AVM_POWER)
-    avm_page_statistic_fault_get();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+	avm_page_statistic_fault_get();
+#endif  /*--- #if defined(CONFIG_AVM_POWER) ---*/
 	fault = handle_mm_fault(mm, vma, addr & PAGE_MASK, flags);
 #if defined(CONFIG_AVM_POWER)
-    avm_page_statistic_fault_put();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+	avm_page_statistic_fault_put();
+#endif  /*--- #if defined(CONFIG_AVM_POWER) ---*/
 	return fault;
 
 check_stack:
@@ -283,9 +279,9 @@ do_page_fault(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	int fault, sig, code;
 	unsigned int flags = FAULT_FLAG_ALLOW_RETRY | FAULT_FLAG_KILLABLE;
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 	if (notify_page_fault(regs, fsr))
 		return 0;
@@ -301,7 +297,7 @@ do_page_fault(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	 * If we're in an interrupt or have no user
 	 * context, we must not take the fault..
 	 */
-	if (faulthandler_disabled() || !mm)
+	if (in_atomic() || !mm)
 		goto no_context;
 
 	if (user_mode(regs))
@@ -333,13 +329,13 @@ retry:
 #endif
 	}
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	fault = __do_page_fault(mm, addr, fsr, flags, tsk);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 	/* If we need to retry but a fatal signal is pending, handle the
 	 * signal first. We do not need to release the mmap_sem because
@@ -461,9 +457,9 @@ do_translation_fault(unsigned long addr, unsigned int fsr,
 	if (addr < TASK_SIZE)
 		return do_page_fault(addr, fsr, regs);
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
-#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
+#endif  /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 	if (user_mode(regs))
 		goto bad_area;
@@ -626,28 +622,6 @@ do_PrefetchAbort(unsigned long addr, unsigned int ifsr, struct pt_regs *regs)
 	info.si_code  = inf->code;
 	info.si_addr  = (void __user *)addr;
 	arm_notify_die("", regs, &info, ifsr, 0);
-}
-
-/*
- * Abort handler to be used only during first unmasking of asynchronous aborts
- * on the boot CPU. This makes sure that the machine will not die if the
- * firmware/bootloader left an imprecise abort pending for us to trip over.
- */
-static int __init early_abort_handler(unsigned long addr, unsigned int fsr,
-				      struct pt_regs *regs)
-{
-	pr_warn("Hit pending asynchronous external abort (FSR=0x%08x) during "
-		"first unmask, this is most likely caused by a "
-		"firmware/bootloader bug.\n", fsr);
-
-	return 0;
-}
-
-void __init early_abt_enable(void)
-{
-	fsr_info[FSR_FS_AEA].fn = early_abort_handler;
-	local_abt_enable();
-	fsr_info[FSR_FS_AEA].fn = do_bad;
 }
 
 #ifndef CONFIG_ARM_LPAE

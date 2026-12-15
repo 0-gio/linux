@@ -40,7 +40,7 @@
 #define OFFSET_ICCPMR  GIC_CPU_PRIMASK
 
 #ifdef CONFIG_ARCH_IPQ40XX
-#define AVM_IRQ_WD 35
+#define AVM_IRQ_WD 0x23
 #else
 #define AVM_IRQ_WD 0x30
 #endif

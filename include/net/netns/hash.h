@@ -5,7 +5,7 @@
 
 struct net;
 
-static inline u32 net_hash_mix(const struct net *net)
+static inline u32 net_hash_mix(const struct net *net __attribute__((unused)))
 {
 #ifdef CONFIG_NET_NS
 	/*

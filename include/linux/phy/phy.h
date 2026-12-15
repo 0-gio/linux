@@ -35,8 +35,6 @@ struct phy_ops {
 	int	(*exit)(struct phy *phy);
 	int	(*power_on)(struct phy *phy);
 	int	(*power_off)(struct phy *phy);
-	int	(*read)(struct phy *phy, u32 reg);
-	int	(*write)(struct phy *phy, u32 val, u32 reg);
 	struct module *owner;
 };
 
@@ -110,22 +108,6 @@ static inline void *phy_get_drvdata(struct phy *phy)
 	return dev_get_drvdata(&phy->dev);
 }
 
-static inline int phy_io_read(struct phy *phy, u32 reg)
-{
-	if (phy && phy->ops->read)
-		return phy->ops->read(phy, reg);
-
-	return -EINVAL;
-}
-
-static inline int phy_io_write(struct phy *phy, u32 val, u32 reg)
-{
-	if (phy && phy->ops->write)
-		return phy->ops->write(phy, val, reg);
-
-	return -EINVAL;
-}
-
 #if IS_ENABLED(CONFIG_GENERIC_PHY)
 int phy_pm_runtime_get(struct phy *phy);
 int phy_pm_runtime_get_sync(struct phy *phy);
@@ -151,8 +133,6 @@ struct phy *devm_phy_get(struct device *dev, const char *string);
 struct phy *devm_phy_optional_get(struct device *dev, const char *string);
 struct phy *devm_of_phy_get(struct device *dev, struct device_node *np,
 			    const char *con_id);
-struct phy *devm_of_phy_get_by_index(struct device *dev, struct device_node *np,
-				     int index);
 void phy_put(struct phy *phy);
 void devm_phy_put(struct device *dev, struct phy *phy);
 struct phy *of_phy_get(struct device_node *np, const char *con_id);
@@ -277,13 +257,6 @@ static inline struct phy *devm_phy_optional_get(struct device *dev,
 static inline struct phy *devm_of_phy_get(struct device *dev,
 					  struct device_node *np,
 					  const char *con_id)
-{
-	return ERR_PTR(-ENOSYS);
-}
-
-static inline struct phy *devm_of_phy_get_by_index(struct device *dev,
-						   struct device_node *np,
-						   int index)
 {
 	return ERR_PTR(-ENOSYS);
 }

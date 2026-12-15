@@ -78,7 +78,7 @@ struct llq_class
 	struct gnet_stats_basic_packed    bstats; /* enqueued bytes */
 	struct gnet_stats_queue           qstats;
 	struct gnet_stats_basic_packed    tbstats; /* transmitted bytes */
-	struct gnet_stats_rate_est64        rate_est;
+	struct gnet_stats_rate_est64      rate_est;
 
 	int                               refcnt;
 
@@ -219,7 +219,7 @@ static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 	/*
 	 * check classifiers
 	 */
-	if (llq->filter_list && tc_classify(skb, llq->filter_list, &res, false) == 0) {
+	if (llq->filter_list && tc_classify(skb, llq->filter_list, &res) == 0) {
 		if ((cl = llq_find(res.classid, sch)) != 0)
 			return cl;
 	}
@@ -672,7 +672,7 @@ llq_dump_class_stats(struct Qdisc *sch, unsigned long arg,
 
 	if (   gnet_stats_copy_basic(d, NULL, &cl->bstats) < 0
 	    || gnet_stats_copy_rate_est(d, &cl->bstats, &cl->rate_est) < 0
-	    || gnet_stats_copy_queue(d, NULL, &cl->qstats, cl->qstats.qlen) < 0)
+	    || gnet_stats_copy_queue(d, NULL, &cl->qstats, cl->q->q.qlen) < 0)
 		return -1;
 
 	return gnet_stats_copy_app(d, &cl->tbstats, sizeof(cl->tbstats));
@@ -887,7 +887,7 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 			printk(KERN_ERR "llq: too much different priorities\n");
 			return -ENOBUFS;
 		}
-		nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_KERNEL);
+		nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_ATOMIC);
 		if (nhead == 0)
 			return -ENOMEM;
 
@@ -959,7 +959,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 		llq_trace("llq_change_class: new class (prio %u, weight %u)",
 		          (unsigned)params->priority, (unsigned)params->weight);
 		err = -ENOMEM;
-		if ((cl = kmalloc(sizeof(*cl), GFP_KERNEL)) == 0)
+		if ((cl = kmalloc(sizeof(*cl), GFP_ATOMIC)) == 0)
 			goto failure;
 		memset(cl, 0, sizeof(*cl));
 		cl->refcnt = 1;
@@ -1162,7 +1162,7 @@ struct Qdisc_ops llq_qdisc_ops =
 
 static int __init llq_module_init(void)
 {
-	/*--- printk(KERN_INFO "sch_llq: %s %s\n", __DATE__, __TIME__); ---*/
+	printk(KERN_INFO "sch_llq: %s %s\n", __DATE__, __TIME__);
 	return register_qdisc(&llq_qdisc_ops);
 }
 static void __exit llq_module_exit(void)

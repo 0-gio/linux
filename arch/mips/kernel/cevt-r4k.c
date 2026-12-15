@@ -14,6 +14,10 @@
 
 #include <asm/time.h>
 #include <asm/cevt-r4k.h>
+#if defined(CONFIG_BCM_KF_POWER_SAVE) && (defined(CONFIG_BCM_HOSTMIPS_PWRSAVE) || defined(CONFIG_BCM_DDR_SELF_REFRESH_PWRSAVE))
+extern void BcmPwrMngtCheckWaitCount(void);
+#endif
+
 
 static int mips_next_event(unsigned long delta,
 			   struct clock_event_device *evt)
@@ -26,6 +30,12 @@ static int mips_next_event(unsigned long delta,
 	write_c0_compare(cnt);
 	res = ((int)(read_c0_count() - cnt) >= 0) ? -ETIME : 0;
 	return res;
+}
+
+void mips_set_clock_mode(enum clock_event_mode mode,
+				struct clock_event_device *evt)
+{
+	/* Nothing to do ...  */
 }
 
 DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
@@ -75,6 +85,9 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 		cd = &per_cpu(mips_clockevent_device, cpu);
 		cd->event_handler(cd);
 
+#if defined(CONFIG_BCM_KF_POWER_SAVE) && (defined(CONFIG_BCM_HOSTMIPS_PWRSAVE) || defined(CONFIG_BCM_DDR_SELF_REFRESH_PWRSAVE))
+		BcmPwrMngtCheckWaitCount();
+#endif
 		return IRQ_HANDLED;
 	}
 
@@ -168,11 +181,6 @@ int c0_compare_int_usable(void)
 	return 1;
 }
 
-unsigned int __weak get_c0_compare_int(void)
-{
-	return MIPS_CPU_IRQ_BASE + cp0_compare_irq;
-}
-
 int r4k_clockevent_init(void)
 {
 	unsigned int cpu = smp_processor_id();
@@ -188,9 +196,11 @@ int r4k_clockevent_init(void)
 	/*
 	 * With vectored interrupts things are getting platform specific.
 	 * get_c0_compare_int is a hook to allow a platform to return the
-	 * interrupt number of its liking.
+	 * interrupt number of it's liking.
 	 */
-	irq = get_c0_compare_int();
+	irq = MIPS_CPU_IRQ_BASE + cp0_compare_irq;
+	if (get_c0_compare_int)
+		irq = get_c0_compare_int();
 
 	cd = &per_cpu(mips_clockevent_device, cpu);
 
@@ -209,6 +219,7 @@ int r4k_clockevent_init(void)
 	cd->irq			= irq;
 	cd->cpumask		= cpumask_of(cpu);
 	cd->set_next_event	= mips_next_event;
+	cd->set_mode		= mips_set_clock_mode;
 	cd->event_handler	= mips_event_handler;
 
 	clockevents_register_device(cd);

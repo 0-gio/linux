@@ -122,7 +122,11 @@ enum kprobe_slot_state {
 
 static void *alloc_insn_page(void)
 {
-	return module_alloc(PAGE_SIZE);
+	return module_alloc(PAGE_SIZE
+#if defined(CONFIG_AVM_ENHANCED)
+	, "kprobes" , module_alloc_type_page
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+		);
 }
 
 static void free_insn_page(void *page)
@@ -1332,7 +1336,7 @@ bool __weak arch_within_kprobe_blacklist(unsigned long addr)
 	       addr < (unsigned long)__kprobes_text_end;
 }
 
-bool within_kprobe_blacklist(unsigned long addr)
+static bool within_kprobe_blacklist(unsigned long addr)
 {
 	struct kprobe_blacklist_entry *ent;
 

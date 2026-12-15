@@ -55,7 +55,6 @@ struct pci_controller {
  * Used by boards to register their PCI busses before the actual scanning.
  */
 extern void register_pci_controller(struct pci_controller *hose);
-extern void unregister_pci_controller(struct pci_controller *hose);
 
 /*
  * board supplied pci irq fixup routine
@@ -100,7 +99,7 @@ static inline void pci_resource_to_user(const struct pci_dev *dev, int bar,
 
 #include <linux/types.h>
 #include <linux/slab.h>
-#include <linux/scatterlist.h>
+#include <asm/scatterlist.h>
 #include <linux/string.h>
 #include <asm/io.h>
 #include <asm-generic/pci-bridge.h>
@@ -114,6 +113,16 @@ struct pci_dev;
  */
 extern unsigned int PCI_DMA_BUS_IS_PHYS;
 
+#ifdef CONFIG_PCI
+static inline void pci_dma_burst_advice(struct pci_dev *pdev,
+					enum pci_dma_burst_strategy *strat,
+					unsigned long *strategy_parameter)
+{
+	*strat = PCI_DMA_BURST_INFINITY;
+	*strategy_parameter = ~0UL;
+}
+#endif
+
 #ifdef CONFIG_PCI_DOMAINS
 #define pci_domain_nr(bus) ((struct pci_controller *)(bus)->sysdata)->index
 
@@ -123,14 +132,6 @@ static inline int pci_proc_domain(struct pci_bus *bus)
 	return hose->need_domain_info;
 }
 #endif /* CONFIG_PCI_DOMAINS */
-
-extern void pcibios_reset_busno(void);
-
-#ifdef CONFIG_AVM_PCI_RECOVERY
-extern void ath_pci_reset(void);
-extern void ath_pci_down(void);
-extern void ath_pci_up(void);
-#endif
 
 #endif /* __KERNEL__ */
 

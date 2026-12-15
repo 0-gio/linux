@@ -137,7 +137,6 @@ struct cred {
 	kernel_cap_t	cap_permitted;	/* caps we're permitted */
 	kernel_cap_t	cap_effective;	/* caps we can actually use */
 	kernel_cap_t	cap_bset;	/* capability bounding set */
-	kernel_cap_t	cap_ambient;	/* Ambient capability set */
 #ifdef CONFIG_KEYS
 	unsigned char	jit_keyring;	/* default keyring to attach requested
 					 * keys to */
@@ -202,23 +201,17 @@ do {								\
 
 extern void validate_creds_for_do_exit(struct task_struct *);
 #else
-static inline void validate_creds(const struct cred *cred)
+static inline void validate_creds(const struct cred *cred __maybe_unused)
 {
 }
-static inline void validate_creds_for_do_exit(struct task_struct *tsk)
+static inline void validate_creds_for_do_exit(struct task_struct *tsk
+					      __maybe_unused)
 {
 }
 static inline void validate_process_creds(void)
 {
 }
 #endif
-
-static inline bool cap_ambient_invariant_ok(const struct cred *cred)
-{
-	return cap_issubset(cred->cap_ambient,
-			    cap_intersect(cred->cap_permitted,
-					  cred->cap_inheritable));
-}
 
 /**
  * get_new_cred - Get a reference on a new set of credentials
@@ -377,10 +370,7 @@ extern struct user_namespace init_user_ns;
 #ifdef CONFIG_USER_NS
 #define current_user_ns()	(current_cred_xxx(user_ns))
 #else
-static inline struct user_namespace *current_user_ns(void)
-{
-	return &init_user_ns;
-}
+#define current_user_ns()	(&init_user_ns)
 #endif
 
 

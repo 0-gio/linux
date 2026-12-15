@@ -9,7 +9,6 @@
  */
 #include <linux/preempt.h>
 #include <linux/smp.h>
-#include <linux/uaccess.h>
 
 #include <asm/smp_plat.h>
 #include <asm/tlbflush.h>
@@ -41,11 +40,8 @@ static inline void ipi_flush_tlb_mm(void *arg)
 static inline void ipi_flush_tlb_page(void *arg)
 {
 	struct tlb_args *ta = (struct tlb_args *)arg;
-	unsigned int __ua_flags = uaccess_save_and_enable();
 
 	local_flush_tlb_page(ta->ta_vma, ta->ta_start);
-
-	uaccess_restore(__ua_flags);
 }
 
 static inline void ipi_flush_tlb_kernel_page(void *arg)
@@ -58,11 +54,8 @@ static inline void ipi_flush_tlb_kernel_page(void *arg)
 static inline void ipi_flush_tlb_range(void *arg)
 {
 	struct tlb_args *ta = (struct tlb_args *)arg;
-	unsigned int __ua_flags = uaccess_save_and_enable();
 
 	local_flush_tlb_range(ta->ta_vma, ta->ta_start, ta->ta_end);
-
-	uaccess_restore(__ua_flags);
 }
 
 static inline void ipi_flush_tlb_kernel_range(void *arg)
@@ -99,6 +92,19 @@ void erratum_a15_798181_init(void)
 	unsigned int midr = read_cpuid_id();
 	unsigned int revidr = read_cpuid(CPUID_REVIDR);
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
+	/* specifically for the B15 used in BCM63148 */
+	if (midr == 0x420f00f3) {
+		if ((revidr & 0x210) == 0x210)
+			return;
+		if (revidr & 0x10)
+			erratum_a15_798181_handler = erratum_a15_798181_partial;
+		else
+			erratum_a15_798181_handler = erratum_a15_798181_broadcast;
+		return;
+	}
+#endif
+	
 	/* Brahma-B15 r0p0..r0p2 affected
 	 * Cortex-A15 r0p0..r3p2 w/o ECO fix affected */
 	if ((midr & 0xff0ffff0) == 0x420f00f0 && midr <= 0x420f00f2)

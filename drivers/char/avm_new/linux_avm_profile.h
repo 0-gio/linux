@@ -78,7 +78,9 @@ struct _avm_profile_data {
 } __attribute__((packed));
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 
-#include <linux/skbuff.h>
+struct sk_buff;
+#include <linux/spinlock.h>
+#include <linux/smp.h>
 #include <linux/version.h>
 
 #define profile_DataSetsPerBlock        ((1 << PAGE_SHIFT) / sizeof(struct _avm_profile_data))

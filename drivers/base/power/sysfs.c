@@ -95,7 +95,6 @@
 const char power_group_name[] = "power";
 EXPORT_SYMBOL_GPL(power_group_name);
 
-#if !defined(CONFIG_AVM_THIN_SYSFS)
 static const char ctrl_auto[] = "auto";
 static const char ctrl_on[] = "on";
 
@@ -214,7 +213,6 @@ static ssize_t autosuspend_delay_ms_store(struct device *dev,
 
 static DEVICE_ATTR(autosuspend_delay_ms, 0644, autosuspend_delay_ms_show,
 		autosuspend_delay_ms_store);
-#endif
 
 static ssize_t pm_qos_resume_latency_show(struct device *dev,
 					  struct device_attribute *attr,
@@ -633,7 +631,6 @@ static struct attribute_group pm_wakeup_attr_group = {
 };
 
 static struct attribute *runtime_attrs[] = {
-#if !defined(CONFIG_AVM_THIN_SYSFS)
 #ifndef CONFIG_PM_ADVANCED_DEBUG
 	&dev_attr_runtime_status.attr,
 #endif
@@ -641,7 +638,6 @@ static struct attribute *runtime_attrs[] = {
 	&dev_attr_runtime_suspended_time.attr,
 	&dev_attr_runtime_active_time.attr,
 	&dev_attr_autosuspend_delay_ms.attr,
-#endif
 	NULL,
 };
 static struct attribute_group pm_runtime_attr_group = {
@@ -740,17 +736,6 @@ int pm_qos_sysfs_add_flags(struct device *dev)
 void pm_qos_sysfs_remove_flags(struct device *dev)
 {
 	sysfs_unmerge_group(&dev->kobj, &pm_qos_flags_attr_group);
-}
-
-int pm_qos_sysfs_add_latency_tolerance(struct device *dev)
-{
-	return sysfs_merge_group(&dev->kobj,
-				 &pm_qos_latency_tolerance_attr_group);
-}
-
-void pm_qos_sysfs_remove_latency_tolerance(struct device *dev)
-{
-	sysfs_unmerge_group(&dev->kobj, &pm_qos_latency_tolerance_attr_group);
 }
 
 void rpm_sysfs_remove(struct device *dev)

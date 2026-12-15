@@ -297,10 +297,11 @@ unsigned int get_ICCPMR(gic_reg_atomic_t is_atomic)
     if(CPU_BASE)
 #endif
     {
-#if CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
        unsigned int ret = smc_gicc_read(OFFSET_ICCPMR);
 #else
        unsigned int ret = readl_relaxed(CPU_BASE + OFFSET_ICCPMR);
+       dmb();
 #endif
        return( ret );
     }
@@ -315,7 +316,7 @@ void set_ICCPMR(unsigned int val, gic_reg_atomic_t is_atomic)
     if(CPU_BASE)
 #endif
     {
-#if CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
        smc_gicc_write(OFFSET_ICCPMR, val);
 #else
        writel_relaxed(val, CPU_BASE + OFFSET_ICCPMR);
@@ -334,10 +335,11 @@ unsigned int get_ICCHPIR(gic_reg_atomic_t is_atomic)
     if(CPU_BASE)
 #endif
     {
-#if CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
        unsigned int ret = smc_gicc_read(OFFSET_ICCHPIR);
 #else
        unsigned int ret = readl_relaxed(CPU_BASE + OFFSET_ICCHPIR);
+       dmb();
 #endif
        return( ret );
     }
@@ -351,10 +353,11 @@ unsigned int get_ICCIAR(gic_reg_atomic_t is_atomic)
     if(CPU_BASE)
 #endif
     {
-#if CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
        unsigned int ret = smc_gicc_read(OFFSET_ICCIAR);
 #else
-       unsigned int ret = readl(CPU_BASE + OFFSET_ICCIAR);
+       unsigned int ret = readl_relaxed(CPU_BASE + OFFSET_ICCIAR);
+       dmb();
 #endif
        return( ret );
     }
@@ -368,7 +371,7 @@ void set_ICCEOIR(unsigned int val, gic_reg_atomic_t is_atomic)
     if(CPU_BASE)
 #endif
     {
-#if CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
        smc_gicc_write(OFFSET_ICCEOIR, val);
 #else
        writel_relaxed(val, CPU_BASE + OFFSET_ICCEOIR);
@@ -386,7 +389,7 @@ void set_ICCICR(unsigned int val)
     if(CPU_BASE)
 #endif
     {
-#if CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
        smc_gicc_write(0, val);
 #else
        writel_relaxed(val, CPU_BASE);
@@ -488,7 +491,7 @@ void avm_gic_fiq_init(void)
 {
    unsigned int gic_irqs;
 
-#if CONFIG_AVM_FASTIRQ_TZ
+#ifdef CONFIG_AVM_FASTIRQ_TZ
    DIST_BASE = 0;
    CPU_BASE = 0;
 

@@ -1330,12 +1330,6 @@ UNUSUAL_DEV( 0x0af0, 0x8304, 0x0000, 0x0000,
 		USB_SC_DEVICE, USB_PR_DEVICE, NULL,
 		0 ),
 
-UNUSUAL_DEV( 0x0af0, 0x9300, 0x0000, 0x0000,
-		"Option",
-		"Globetrotter 66xxWFS SD-Card",
-		USB_SC_DEVICE, USB_PR_DEVICE, NULL,
-		0 ),
-
 UNUSUAL_DEV( 0x0af0, 0xc100, 0x0000, 0x0000,
 		"Option",
 		"GI 070x SD-Card",
@@ -2092,17 +2086,6 @@ UNUSUAL_DEV(  0x1b1c, 0x1ab5, 0x0200, 0x0200,
 		USB_SC_DEVICE, USB_PR_DEVICE, NULL,
 		US_FL_INITIAL_READ10 ),
 
-/* Reported by Hans de Goede <hdegoede@redhat.com>
- * These are mini projectors using USB for both power and video data transport
- * The usb-storage interface is a virtual windows driver CD, which the gm12u320
- * driver automatically converts into framebuffer & kms dri device nodes.
- */
-UNUSUAL_DEV( 0x1de1, 0xc102, 0x0000, 0xffff,
-		"Grain-media Technology Corp.",
-		"USB3.0 Device GM12U320",
-		USB_SC_DEVICE, USB_PR_DEVICE, NULL,
-		US_FL_IGNORE_DEVICE ),
-
 /* Patch by Richard Schütz <r.schtz@t-online.de>
  * This external hard drive enclosure uses a JMicron chip which
  * needs the US_FL_IGNORE_RESIDUE flag to work properly. */
@@ -2140,13 +2123,6 @@ UNUSUAL_DEV(  0x22b8, 0x3010, 0x0001, 0x0001,
 		"RAZR V3x",
 		USB_SC_DEVICE, USB_PR_DEVICE, NULL,
 		US_FL_FIX_CAPACITY | US_FL_IGNORE_RESIDUE ),
-
-/* Reported-by George Cherian <george.cherian@cavium.com> */
-UNUSUAL_DEV(0x152d, 0x9561, 0x0000, 0x9999,
-		"JMicron",
-		"JMS56x",
-		USB_SC_DEVICE, USB_PR_DEVICE, NULL,
-		US_FL_NO_REPORT_OPCODES),
 
 /*
  * Patch by Constantin Baranov <const@tltsu.ru>

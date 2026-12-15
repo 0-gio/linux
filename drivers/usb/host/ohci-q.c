@@ -408,8 +408,7 @@ static struct ed *ed_get (
 
 	spin_lock_irqsave (&ohci->lock, flags);
 
-	ed = ep->hcpriv;
-	if (!ed) {
+	if (!(ed = ep->hcpriv)) {
 		struct td	*td;
 		int		is_out;
 		u32		info;

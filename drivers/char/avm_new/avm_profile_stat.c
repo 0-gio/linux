@@ -208,6 +208,11 @@ static inline __u64 _CLK_TO_USEC(__u64 cycles) {
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
+static inline __u32 _CLK_TO_NSEC(__u32 cycles) {
+	return (cycles * 1000) / gCycle_per_usec;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 static inline __u32 CLK_TO_USEC(__u32 cycles) {
     return cycles / gCycle_per_usec;
 }
@@ -1485,10 +1490,11 @@ static char *human_time(__u64 cycles, char *buf) {
         sprintf(buf, "%3u.%02u  s", usec / (1000 * 1000),  frac % 100);
     } else if(usec >= 1000) {
         sprintf(buf, "%3u.%02u ms", usec / 1000,  (usec % 1000) / 10);
-    } else if (cycles >= 1000) {
-        sprintf(buf, "   %3u us", usec);
+    } else if (usec >= 1) {
+        __u32  nsec = _CLK_TO_NSEC((__u32)cycles);
+        sprintf(buf, "%3u.%02u us", usec, (nsec % 1000) / 10);
     } else {
-        sprintf(buf, "   %3llu cy", cycles);
+        sprintf(buf, "%3u    ns", _CLK_TO_NSEC((__u32)cycles));
     }
     return buf;
 }

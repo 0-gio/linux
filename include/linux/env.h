@@ -4,31 +4,26 @@
 #ifndef _ENV_H_
 #define _ENV_H_
 
-/*------------------------------------------------------------------------------------------*\
- * [0] : 123
- * [1] : 1=paged flash, 0 restricted flash
- * [2] : 0=normal audio I2C adr, 1=altenative audio I2C adr
- * [3] : unused
- * [4] : unused
-\*------------------------------------------------------------------------------------------*/
-extern unsigned int davinci_revision[5];
+#ifdef CONFIG_OF
 
-enum _env_location {
-    ENV_LOCATION_FLASH = 0,
-    ENV_LOCATION_PHY_RAM = 1,
-    ENV_LOCATION_VIRT_RAM = 2,
-    ENV_LOCATION_AVM_CONF = 3
+extern const struct machine_desc *setup_machine_fdt(unsigned int dt_phys);
+extern void __init arm_dt_init_cpu_maps(void);
+
+#if defined(CONFIG_EARLY_PRINTK)
+extern int prom_printf(const char *fmt, ...);
+#else/*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
+#define prom_printf(arg...)
+#endif/*--- #else ---*//*--- #if defined(CONFIG_EARLY_PRINTK) ---*/
+
+extern char *prom_getenv(char *name);
+
+/* Memory descriptor management. */
+#define PROM_MAX_PMEMBLOCKS    32
+struct prom_pmemblock {
+        unsigned long base; /* Within KSEG0. */
+        unsigned int size;  /* In bytes. */
+        unsigned int type;  /* free or prom memory */
 };
-
-#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
-
-extern void env_init(int *penv, enum _env_location );
-extern char *prom_getenv(char *envname);
-extern char *getcmdline(void);
-
-#else
-#warning AVM PROM environment support is NOT enabled!
-#endif
 
 /*------------------------------------------------------------------------------------------*\
  * Header WLAN - DECT - Config
@@ -36,30 +31,17 @@ extern char *getcmdline(void);
 #define AVM_MAX_CONFIG_ENTRIES  8
 
 enum wlan_dect_type {
-	WLAN = 0,
-	DECT = 1,
-	WLAN2 = 2,
-	ZERTIFIKATE = 3,
-	DOCSIS = 4,
-	DSL = 5,
-	PROLIFIC = 6,
-	WLAN_ZIP = 7,
-	WLAN2_ZIP = 8,
-	ZERTIFIKATE2 = 9,
-	ZERTIFIKATE3 = 10,
-	ZERTIFIKATE4 = 11,
-	FINAL = 12,
-	PRODCERT1 = 13,
-	PRODCERT2 = 14,
-	PRODCERT3 = 15,
-	PRODCERT4 = 16,
-	PRODENV = 17,
-#define AVM_CALIB_WLAN3
-	WLAN3_ZIP = 18,
-	WLAN3 = 19,
-	MAX_TYPE
+    WLAN,           /*--- 0 ---*/
+    DECT,           /*--- 1 ---*/
+    WLAN2,          /*--- 2 ---*/
+    ZERTIFIKATE,    /*--- 3 ---*/
+    DOCSIS,         /*--- 4 ---*/
+    DSL,            /*--- 5 ---*/
+    PROLIFIC,       /*--- 6 ---*/
+    WLAN_ZIP,       /*--- 7 ---*/
+    WLAN2_ZIP,      /*--- 8 ---*/
+    MAX_TYPE        /*--- 9 ---*/
 };
-
 
 struct __attribute__ ((packed)) wlan_dect_config {
 	unsigned char		Version;	/*--- z.Z. 1 ---*/
@@ -67,17 +49,19 @@ struct __attribute__ ((packed)) wlan_dect_config {
 	unsigned short		Len;		/*--- 384 - WLAN, 128 - DECT ---*/
 };
 
-extern int set_wlan_dect_config_address(unsigned int *pConfig);
+extern void set_wlan_dect_config_address(unsigned int value);
 extern int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned int len);
+extern int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
 
-/*--- extern int prom_wlan_get_base_memory(unsigned int *base, unsigned int *len); ---*/
+#else /* CONFIG_OF */
 
+static inline const struct machine_desc *setup_machine_fdt(unsigned int dt_phys)
+{
+	return NULL;
+}
 
-#if IS_ENABLED(CONFIG_AVM_ENHANCED)
-#if IS_ENABLED(CONFIG_MIPS)
-#include <asm/prealloc_memory.h>
+static inline void arm_dt_init_cpu_maps(void) { }
+
 #endif
-#endif
-
 #endif
 

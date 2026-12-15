@@ -18,25 +18,8 @@
 #ifndef __ASM_ARCH_MSM_HSUSB_H
 #define __ASM_ARCH_MSM_HSUSB_H
 
-#include <linux/extcon.h>
 #include <linux/types.h>
-#include <linux/usb/ch9.h>
-#include <linux/usb/gadget.h>
 #include <linux/usb/otg.h>
-/*
- * The following are bit fields describing the usb_request.udc_priv word.
- * These bit fields are set by function drivers that wish to queue
- * usb_requests with sps/bam parameters.
- */
-#define MSM_PIPE_ID_MASK		(0x1F)
-#define MSM_TX_PIPE_ID_OFS		(16)
-#define MSM_SPS_MODE			BIT(5)
-#define MSM_IS_FINITE_TRANSFER		BIT(6)
-#define MSM_PRODUCER			BIT(7)
-#define MSM_DISABLE_WB			BIT(8)
-#define MSM_ETD_IOC			BIT(9)
-#define MSM_INTERNAL_MEM		BIT(10)
-#define MSM_VENDOR_ID			BIT(16)
 #include <linux/clk.h>
 
 /**
@@ -72,15 +55,6 @@ enum msm_usb_phy_type {
 
 #define IDEV_CHG_MAX	1500
 #define IUNIT		100
-
-/* phy related flags */
-#define ENABLE_DP_MANUAL_PULLUP		BIT(0)
-#define ENABLE_SECONDARY_PHY		BIT(1)
-#define PHY_HOST_MODE			BIT(2)
-#define PHY_CHARGER_CONNECTED		BIT(3)
-#define PHY_VBUS_VALID_OVERRIDE		BIT(4)
-#define DEVICE_IN_SS_MODE		BIT(5)
-#define USB_NUM_BUS_CLOCKS		3
 
 /**
  * Different states involved in USB charger detection.
@@ -124,26 +98,6 @@ enum usb_chg_type {
 };
 
 /**
- * Supported USB controllers
- */
-
-enum usb_ctrl {
-	DWC3_CTRL = 0,	/* DWC3 controller */
-	CI_CTRL,	/* ChipIdea controller */
-	HSIC_CTRL,	/* HSIC controller */
-	NUM_CTRL,
-};
-
-
-/**
- * USB ID state
- */
-enum usb_id_state {
-	USB_ID_GROUND = 0,
-	USB_ID_FLOAT,
-};
-
-/**
  * struct msm_otg_platform_data - platform device data
  *              for msm_otg driver.
  * @phy_init_seq: PHY configuration sequence values. Value of -1 is reserved as
@@ -166,17 +120,6 @@ struct msm_otg_platform_data {
 };
 
 /**
- * struct msm_usb_cable - structure for exteternal connector cable
- *			  state tracking
- * @nb: hold event notification callback
- * @conn: used for notification registration
- */
-struct msm_usb_cable {
-	struct notifier_block		nb;
-	struct extcon_dev		*extcon;
-};
-
-/**
  * struct msm_otg: OTG driver data. Shared by HCD and DCD.
  * @otg: USB OTG Transceiver structure.
  * @pdata: otg device platform data.
@@ -195,15 +138,6 @@ struct msm_usb_cable {
  * @chg_type: The type of charger attached.
  * @dcd_retires: The retry count used to track Data contact
  *               detection process.
- * @manual_pullup: true if VBUS is not routed to USB controller/phy
- *	and controller driver therefore enables pull-up explicitly before
- *	starting controller using usbcmd run/stop bit.
- * @vbus: VBUS signal state trakining, using extcon framework
- * @id: ID signal state trakining, using extcon framework
- * @switch_gpio: Descriptor for GPIO used to control external Dual
- *               SPDT USB Switch.
- * @reboot: Used to inform the driver to route USB D+/D- line to Device
- *	    connector
  */
 struct msm_otg {
 	struct usb_phy phy;
@@ -232,14 +166,6 @@ struct msm_otg {
 	struct reset_control *phy_rst;
 	struct reset_control *link_rst;
 	int vdd_levels[3];
-
-	bool manual_pullup;
-
-	struct msm_usb_cable vbus;
-	struct msm_usb_cable id;
-
-	struct gpio_desc *switch_gpio;
-	struct notifier_block reboot;
 };
 
 #endif

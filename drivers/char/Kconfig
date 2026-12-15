@@ -4,20 +4,6 @@
 
 menu "Character devices"
 
-# AVM(begin)
-source "drivers/char/dect_io/Kconfig"
-source "drivers/char/avm_power/Kconfig"
-source "drivers/char/avm_new/Kconfig"
-source "drivers/char/avm_net_trace/Kconfig"
-source "drivers/char/Piglet_noemif/Kconfig"
-source "drivers/char/ubik2/Kconfig"
-source "drivers/char/tffs/Kconfig"
-# AVM(end)
-
-config AVM_FLASH_UPDATE
-	tristate "FLASH_UPDATE Driver Support (AVM)"
-	default n
-
 source "drivers/tty/Kconfig"
 
 config DEVMEM
@@ -61,8 +47,6 @@ config SGI_MBCS
          say Y or M here, otherwise say N.
 
 source "drivers/tty/serial/Kconfig"
-
-source "drivers/char/diag/Kconfig"
 
 config TTY_PRINTK
 	tristate "TTY driver to output user messages via printk"
@@ -606,13 +590,30 @@ config DEVPORT
 
 source "drivers/s390/char/Kconfig"
 
-config RAMOOPS
-	tristate "Log panic/oops to a RAM buffer"
-	depends on HAS_IOMEM
+source "drivers/char/avm_power/Kconfig"
+
+# AVM NET_TRACE Beginn
+source "drivers/char/avm_net_trace/Kconfig"
+# AVM NET_TRACE Ende
+
+# AVM SAMMEL Beginn
+source "drivers/char/avm_new/Kconfig"
+# AVM SAMMEL Ende
+
+# AVM TFFS Beginn
+source "drivers/char/tffs/Kconfig"
+# AVM TFFS Ende
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/dect_io/Kconfig"
+
+
+config MSM_SMD_PKT
+	bool "Enable device interface for some SMD packet ports"
 	default n
+	depends on MSM_SMD
 	help
-	  This enables panic and oops messages to be logged to a circular
-	  buffer in RAM where it can be read back at some later point.
+	  Enables userspace clients to read and write to some packet SMD
+	  ports via device interface for MSM chipset.
 
 config TILE_SROM
 	bool "Character-device access via hypervisor to the Tilera SPI ROM"
@@ -626,15 +627,6 @@ config TILE_SROM
 	  how to partition a single ROM for multiple purposes.
 
 source "drivers/char/xillybus/Kconfig"
-
-config MSM_SMD_PKT
-	bool "Enable device interface for some SMD packet ports"
-	default n
-	depends on MSM_SMD
-	help
-	  Enables userspace clients to read and write to some packet SMD
-	  ports via device interface for MSM chipset.
-
 
 endmenu
 

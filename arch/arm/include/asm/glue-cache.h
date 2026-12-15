@@ -134,18 +134,18 @@ static inline void nop_flush_icache_all(void) { }
 static inline void nop_flush_kern_cache_all(void) { }
 static inline void nop_flush_kern_cache_louis(void) { }
 static inline void nop_flush_user_cache_all(void) { }
-static inline void nop_flush_user_cache_range(unsigned long a,
-		unsigned long b, unsigned int c) { }
+static inline void nop_flush_user_cache_range(unsigned long a __maybe_unused,
+		unsigned long b __maybe_unused, unsigned int c __maybe_unused) { }
 
-static inline void nop_coherent_kern_range(unsigned long a, unsigned long b) { }
-static inline int nop_coherent_user_range(unsigned long a,
-		unsigned long b) { return 0; }
-static inline void nop_flush_kern_dcache_area(void *a, size_t s) { }
+static inline void nop_coherent_kern_range(unsigned long a __maybe_unused, unsigned long b __maybe_unused) { }
+static inline int nop_coherent_user_range(unsigned long a __maybe_unused,
+		unsigned long b __maybe_unused) { return 0; }
+static inline void nop_flush_kern_dcache_area(void *a __maybe_unused, size_t s __maybe_unused) { }
 
-static inline void nop_dma_flush_range(const void *a, const void *b) { }
+static inline void nop_dma_flush_range(const void *a __maybe_unused, const void *b __maybe_unused) { }
 
-static inline void nop_dma_map_area(const void *s, size_t l, int f) { }
-static inline void nop_dma_unmap_area(const void *s, size_t l, int f) { }
+static inline void nop_dma_map_area(const void *s __maybe_unused, size_t l __maybe_unused, int f __maybe_unused) { }
+static inline void nop_dma_unmap_area(const void *s __maybe_unused, size_t l __maybe_unused, int f __maybe_unused) { }
 #endif
 
 #ifndef MULTI_CACHE
@@ -158,9 +158,9 @@ static inline void nop_dma_unmap_area(const void *s, size_t l, int f) { }
 #define __cpuc_coherent_user_range	__glue(_CACHE,_coherent_user_range)
 #define __cpuc_flush_dcache_area	__glue(_CACHE,_flush_kern_dcache_area)
 
+#define dmac_map_area			__glue(_CACHE,_dma_map_area)
+#define dmac_unmap_area			__glue(_CACHE,_dma_unmap_area)
 #define dmac_flush_range		__glue(_CACHE,_dma_flush_range)
-#define dmac_inv_range			__glue(_CACHE, _dma_inv_range)
-#define dmac_clean_range		__glue(_CACHE, _dma_clean_range)
 #endif
 
 #endif
