@@ -60,6 +60,7 @@ struct mousedev {
 	int exist;
 	int open;
 	int minor;
+	char name[16];
 	struct input_handle handle;
 	wait_queue_head_t wait;
 	struct list_head client_list;
@@ -862,17 +863,19 @@ static struct mousedev *mousedev_create(struct input_dev *dev,
 	init_waitqueue_head(&mousedev->wait);
 
 	if (minor == MOUSEDEV_MIX)
-		dev_set_name(&mousedev->dev, "mice");
+		strlcpy(mousedev->name, "mice", sizeof(mousedev->name));
 	else
-		dev_set_name(&mousedev->dev, "mouse%d", minor);
+		snprintf(mousedev->name, sizeof(mousedev->name),
+			 "mouse%d", minor);
 
 	mousedev->minor = minor;
 	mousedev->exist = 1;
 	mousedev->handle.dev = input_get_device(dev);
-	mousedev->handle.name = dev_name(&mousedev->dev);
+	mousedev->handle.name = mousedev->name;
 	mousedev->handle.handler = handler;
 	mousedev->handle.private = mousedev;
 
+	dev_set_name(&mousedev->dev, mousedev->name);
 	mousedev->dev.class = &input_class;
 	if (dev)
 		mousedev->dev.parent = &dev->dev;

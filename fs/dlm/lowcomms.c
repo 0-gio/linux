@@ -309,20 +309,6 @@ static void lowcomms_state_change(struct sock *sk)
 		lowcomms_write_space(sk);
 }
 
-int dlm_lowcomms_connect_node(int nodeid)
-{
-	struct connection *con;
-
-	if (nodeid == dlm_our_nodeid())
-		return 0;
-
-	con = nodeid2con(nodeid, GFP_NOFS);
-	if (!con)
-		return -ENOMEM;
-	lowcomms_connect_sock(con);
-	return 0;
-}
-
 /* Make a socket active */
 static int add_sock(struct socket *sock, struct connection *con)
 {
@@ -500,7 +486,7 @@ static void process_sctp_notification(struct connection *con,
 				return;
 			}
 
-			new_con = nodeid2con(nodeid, GFP_NOFS);
+			new_con = nodeid2con(nodeid, GFP_KERNEL);
 			if (!new_con)
 				return;
 
@@ -736,7 +722,7 @@ static int tcp_accept_from_sock(struct connection *con)
 	 *  the same time and the connections cross on the wire.
 	 *  In this case we store the incoming one in "othercon"
 	 */
-	newcon = nodeid2con(nodeid, GFP_NOFS);
+	newcon = nodeid2con(nodeid, GFP_KERNEL);
 	if (!newcon) {
 		result = -ENOMEM;
 		goto accept_err;
@@ -746,7 +732,7 @@ static int tcp_accept_from_sock(struct connection *con)
 		struct connection *othercon = newcon->othercon;
 
 		if (!othercon) {
-			othercon = kmem_cache_zalloc(con_cache, GFP_NOFS);
+			othercon = kmem_cache_zalloc(con_cache, GFP_KERNEL);
 			if (!othercon) {
 				log_print("failed to allocate incoming socket");
 				mutex_unlock(&newcon->sock_mutex);
@@ -902,7 +888,7 @@ static void tcp_connect_to_sock(struct connection *con)
 	int result = -EHOSTUNREACH;
 	struct sockaddr_storage saddr, src_addr;
 	int addr_len;
-	struct socket *sock = NULL;
+	struct socket *sock;
 
 	if (con->nodeid == 0) {
 		log_print("attempt to connect sock 0 foiled");
@@ -962,8 +948,6 @@ out_err:
 	if (con->sock) {
 		sock_release(con->sock);
 		con->sock = NULL;
-	} else if (sock) {
-		sock_release(sock);
 	}
 	/*
 	 * Some errors are fatal and this list might need adjusting. For other
@@ -1437,7 +1421,7 @@ static int work_start(void)
 static void stop_conn(struct connection *con)
 {
 	con->flags |= 0x0F;
-	if (con->sock && con->sock->sk)
+	if (con->sock)
 		con->sock->sk->sk_user_data = NULL;
 }
 

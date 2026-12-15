@@ -60,30 +60,16 @@ void *module_alloc(unsigned long size)
 #else
 	if (size == 0)
 		return NULL;
-#ifndef CONFIG_INSMOD_KSEG0
 	return vmalloc(size);
-#else
-	return (void *)alloc_pages_exact((size_t) size, GFP_KERNEL);
-#endif
 #endif
 }
 
 /* Free memory returned from module_alloc */
 void module_free(struct module *mod, void *module_region)
 {
-#ifndef CONFIG_INSMOD_KSEG0
 	vfree(module_region);
-#else
-	unsigned long size;
-	if(mod->module_core == module_region) {
-		size = (unsigned long)mod->core_size;
-		free_pages_exact((void *)module_region, (size_t)size);
-	}
-	else if(mod->module_init == module_region) {
-		size = (unsigned long)mod->init_size;
-		free_pages_exact((void *)module_region, (size_t)size);
-	}
-#endif
+	/* FIXME: If module_region == mod->init_region, trim exception
+           table entries. */
 }
 
 int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
@@ -114,8 +100,7 @@ static int apply_r_mips_32_rela(struct module *me, u32 *location, Elf_Addr v)
 static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 {
 	if (v % 4) {
-		pr_err("module %s: dangerous R_MIPS_26 REL relocation\n",
-		       me->name);
+		printk(KERN_ERR "module %s: dangerous relocation\n", me->name);
 		return -ENOEXEC;
 	}
 
@@ -135,8 +120,7 @@ static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 static int apply_r_mips_26_rela(struct module *me, u32 *location, Elf_Addr v)
 {
 	if (v % 4) {
-		pr_err("module %s: dangerous R_MIPS_26 RELArelocation\n",
-		       me->name);
+		printk(KERN_ERR "module %s: dangerous relocation\n", me->name);
 		return -ENOEXEC;
 	}
 
@@ -240,7 +224,7 @@ static int apply_r_mips_lo16_rel(struct module *me, u32 *location, Elf_Addr v)
 	return 0;
 
 out_danger:
-	pr_err("module %s: dangerous R_MIPS_LO16 REL relocation\n", me->name);
+	printk(KERN_ERR "module %s: dangerous " "relocation\n", me->name);
 
 	return -ENOEXEC;
 }
@@ -319,7 +303,7 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		/* This is the symbol it is referring to */
 		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
 			+ ELF_MIPS_R_SYM(rel[i]);
-		if (IS_ERR_VALUE(sym->st_value)) {
+		if (!sym->st_value) {
 			/* Ignore unresolved weak symbol */
 			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
 				continue;
@@ -359,7 +343,7 @@ int apply_relocate_add(Elf_Shdr *sechdrs, const char *strtab,
 		/* This is the symbol it is referring to */
 		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
 			+ ELF_MIPS_R_SYM(rel[i]);
-		if (IS_ERR_VALUE(sym->st_value)) {
+		if (!sym->st_value) {
 			/* Ignore unresolved weak symbol */
 			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
 				continue;

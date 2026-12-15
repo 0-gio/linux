@@ -114,6 +114,7 @@ struct net_device *alloc_ieee80211(int sizeof_priv)
 		goto failed;
 	}
 	ieee = netdev_priv(dev);
+	dev->hard_start_xmit = ieee80211_xmit;
 
 	ieee->dev = dev;
 

@@ -17,7 +17,8 @@ ENTRY(_start)
 jiffies = jiffies_64 + 4;
 
 SECTIONS {
-	. = CONFIG_KERNEL_START;
+	. = CONFIG_KERNEL_BASE_ADDR;
+
 	.text : {
 		_text = . ;
 		_stext = . ;
@@ -62,8 +63,7 @@ SECTIONS {
 
 	_sdata = . ;
 	.data ALIGN (4096) : { /* page aligned when MMU used - origin 0x4 */
-		DATA_DATA
-		CONSTRUCTORS
+		*(.data)
 	}
 	. = ALIGN(32);
 	.data.cacheline_aligned : { *(.data.cacheline_aligned) }
@@ -99,13 +99,13 @@ SECTIONS {
 	. = ALIGN(4096);
 	.init.text : {
 		_sinittext = . ;
-		INIT_TEXT
+		*(.init.text)
+		*(.exit.text)
+		*(.exit.data)
 		_einittext = .;
 	}
 
-	.init.data : {
-		INIT_DATA
-	}
+	.init.data : { *(.init.data) }
 
 	. = ALIGN(4);
 	.init.ivt : {
@@ -131,8 +131,6 @@ SECTIONS {
 		*(.con_initcall.init)
 		__con_initcall_end = .;
 	}
-
-	SECURITY_INIT
 
 	__init_end_before_initramfs = .;
 

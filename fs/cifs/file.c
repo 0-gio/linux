@@ -241,7 +241,7 @@ static inline int cifs_open_inode_helper(struct inode *inode, struct file *file,
 	/* BB need same check in cifs_create too? */
 	/* if not oplocked, invalidate inode pages if mtime or file
 	   size changed */
-	temp = cifs_NTtimeToUnix(buf->LastWriteTime);
+	temp = cifs_NTtimeToUnix(le64_to_cpu(buf->LastWriteTime));
 	if (timespec_equal(&file->f_path.dentry->d_inode->i_mtime, &temp) &&
 			   (file->f_path.dentry->d_inode->i_size ==
 			    (loff_t)le64_to_cpu(buf->EndOfFile))) {
@@ -300,16 +300,14 @@ int cifs_open(struct inode *inode, struct file *file)
 	pCifsInode = CIFS_I(file->f_path.dentry->d_inode);
 	pCifsFile = cifs_fill_filedata(file);
 	if (pCifsFile) {
-		rc = 0;
 		FreeXid(xid);
-		return rc;
+		return 0;
 	}
 
 	full_path = build_path_from_dentry(file->f_path.dentry);
 	if (full_path == NULL) {
-		rc = -ENOMEM;
 		FreeXid(xid);
-		return rc;
+		return -ENOMEM;
 	}
 
 	cFYI(1, ("inode = 0x%p file flags are 0x%x for %s",
@@ -448,9 +446,9 @@ int cifs_open(struct inode *inode, struct file *file)
 				.mtime	= NO_CHANGE_64,
 				.device	= 0,
 			};
-			CIFSSMBUnixSetPathInfo(xid, tcon, full_path, &args,
-					       cifs_sb->local_nls,
-					       cifs_sb->mnt_cifs_flags &
+			CIFSSMBUnixSetInfo(xid, tcon, full_path, &args,
+					    cifs_sb->local_nls,
+					    cifs_sb->mnt_cifs_flags &
 						CIFS_MOUNT_MAP_SPECIAL_CHR);
 		}
 	}
@@ -496,9 +494,8 @@ static int cifs_reopen_file(struct file *file, bool can_flush)
 	mutex_lock(&pCifsFile->fh_mutex);
 	if (!pCifsFile->invalidHandle) {
 		mutex_unlock(&pCifsFile->fh_mutex);
-		rc = 0;
 		FreeXid(xid);
-		return rc;
+		return 0;
 	}
 
 	if (file->f_path.dentry == NULL) {
@@ -848,9 +845,8 @@ int cifs_lock(struct file *file, int cmd, struct file_lock *pfLock)
 	tcon = cifs_sb->tcon;
 
 	if (file->private_data == NULL) {
-		rc = -EBADF;
 		FreeXid(xid);
-		return rc;
+		return -EBADF;
 	}
 	netfid = ((struct cifsFileInfo *)file->private_data)->netfid;
 
@@ -1809,9 +1805,8 @@ ssize_t cifs_user_read(struct file *file, char __user *read_data,
 	pTcon = cifs_sb->tcon;
 
 	if (file->private_data == NULL) {
-		rc = -EBADF;
 		FreeXid(xid);
-		return rc;
+		return -EBADF;
 	}
 	open_file = (struct cifsFileInfo *)file->private_data;
 
@@ -1890,9 +1885,8 @@ static ssize_t cifs_read(struct file *file, char *read_data, size_t read_size,
 	pTcon = cifs_sb->tcon;
 
 	if (file->private_data == NULL) {
-		rc = -EBADF;
 		FreeXid(xid);
-		return rc;
+		return -EBADF;
 	}
 	open_file = (struct cifsFileInfo *)file->private_data;
 
@@ -2025,9 +2019,8 @@ static int cifs_readpages(struct file *file, struct address_space *mapping,
 
 	xid = GetXid();
 	if (file->private_data == NULL) {
-		rc = -EBADF;
 		FreeXid(xid);
-		return rc;
+		return -EBADF;
 	}
 	open_file = (struct cifsFileInfo *)file->private_data;
 	cifs_sb = CIFS_SB(file->f_path.dentry->d_sb);
@@ -2192,9 +2185,8 @@ static int cifs_readpage(struct file *file, struct page *page)
 	xid = GetXid();
 
 	if (file->private_data == NULL) {
-		rc = -EBADF;
 		FreeXid(xid);
-		return rc;
+		return -EBADF;
 	}
 
 	cFYI(1, ("readpage %p at offset %d 0x%x\n",

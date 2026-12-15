@@ -8,7 +8,7 @@
  * (C) Copyright: put under GNU GPL in 10/96				*
  *				(see Documentation/scsi/tmscsim.txt)	*
  ************************************************************************
- * $Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/drivers/scsi/tmscsim.c#1 $		*
+ * $Id: tmscsim.c,v 2.60.2.30 2000/12/20 01:07:12 garloff Exp $		*
  *	Enhancements and bugfixes by					*
  *	Kurt Garloff <kurt@garloff.de>	<garloff@suse.de>		*
  ************************************************************************

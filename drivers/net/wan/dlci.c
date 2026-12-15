@@ -205,15 +205,15 @@ static int dlci_transmit(struct sk_buff *skb, struct net_device *dev)
 	{
 		case DLCI_RET_OK:
 			dev->stats.tx_packets++;
-			ret = NETDEV_TX_OK;
+			ret = 0;
 			break;
 			case DLCI_RET_ERR:
 			dev->stats.tx_errors++;
-			ret = NETDEV_TX_OK;
+			ret = 0;
 			break;
 			case DLCI_RET_DROP:
 			dev->stats.tx_dropped++;
-			ret = NETDEV_TX_BUSY;
+			ret = 1;
 			break;
 	}
 	/* Alan Cox recommends always returning 0, and always freeing the packet */

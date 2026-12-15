@@ -51,9 +51,9 @@
 
                 $RCSfile: EplTimeruLinuxKernel.c,v $
 
-                $Author: lance $
+                $Author: D.Krueger $
 
-                $Revision: #1 $  $Date: 2012/02/01 $
+                $Revision: 1.6 $  $Date: 2008/04/17 21:36:32 $
 
                 $State: Exp $
 

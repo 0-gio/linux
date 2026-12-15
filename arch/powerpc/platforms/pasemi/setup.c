@@ -71,25 +71,20 @@ static void pas_restart(char *cmd)
 }
 
 #ifdef CONFIG_SMP
-static raw_spinlock_t timebase_lock;
+static DEFINE_SPINLOCK(timebase_lock);
 static unsigned long timebase;
 
 static void __devinit pas_give_timebase(void)
 {
-	unsigned long flags;
-
-	local_irq_save(flags);
-	hard_irq_disable();
-	__raw_spin_lock(&timebase_lock);
+	spin_lock(&timebase_lock);
 	mtspr(SPRN_TBCTL, TBCTL_FREEZE);
 	isync();
 	timebase = get_tb();
-	__raw_spin_unlock(&timebase_lock);
+	spin_unlock(&timebase_lock);
 
 	while (timebase)
 		barrier();
 	mtspr(SPRN_TBCTL, TBCTL_RESTART);
-	local_irq_restore(flags);
 }
 
 static void __devinit pas_take_timebase(void)
@@ -97,10 +92,10 @@ static void __devinit pas_take_timebase(void)
 	while (!timebase)
 		smp_rmb();
 
-	__raw_spin_lock(&timebase_lock);
+	spin_lock(&timebase_lock);
 	set_tb(timebase >> 32, timebase & 0xffffffff);
 	timebase = 0;
-	__raw_spin_unlock(&timebase_lock);
+	spin_unlock(&timebase_lock);
 }
 
 struct smp_ops_t pas_smp_ops = {

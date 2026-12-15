@@ -13,6 +13,7 @@
 #include <asm/segment.h>
 #include <asm/page_types.h>
 #include <asm/pgtable_types.h>
+#include <asm/desc.h>
 #include <asm/cache.h>
 #include <asm/thread_info.h>
 #include <asm/asm-offsets.h>
@@ -261,7 +262,9 @@ page_pde_offset = (__PAGE_OFFSET >> 20);
  * which will be freed later
  */
 
-__CPUINIT
+#ifndef CONFIG_HOTPLUG_CPU
+.section .init.text,"ax",@progbits
+#endif
 
 #ifdef CONFIG_SMP
 ENTRY(startup_32_smp)
@@ -600,10 +603,17 @@ ignore_int:
 #endif
 	iret
 
-	__REFDATA
+.section .cpuinit.data,"wa"
 .align 4
 ENTRY(initial_code)
 	.long i386_start_kernel
+
+.section .text
+/*
+ * Real beginning of normal "text" segment
+ */
+ENTRY(stext)
+ENTRY(_stext)
 
 /*
  * BSS section

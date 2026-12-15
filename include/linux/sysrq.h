@@ -1,6 +1,6 @@
 /* -*- linux-c -*-
  *
- *	$Id: //depot/sw/releases/9.5/linux/kernels/mips-linux-2.6.31/include/linux/sysrq.h#1 $
+ *	$Id: sysrq.h,v 1.3 1997/07/17 11:54:33 mj Exp $
  *
  *	Linux Magic System Request Key Hacks
  *
@@ -13,8 +13,6 @@
 
 #ifndef _LINUX_SYSRQ_H
 #define _LINUX_SYSRQ_H
-
-#include <linux/errno.h>
 
 struct pt_regs;
 struct tty_struct;

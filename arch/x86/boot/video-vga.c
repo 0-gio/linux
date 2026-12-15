@@ -2,7 +2,6 @@
  *
  *   Copyright (C) 1991, 1992 Linus Torvalds
  *   Copyright 2007 rPath, Inc. - All Rights Reserved
- *   Copyright 2009 Intel Corporation; author H. Peter Anvin
  *
  *   This file is part of the Linux kernel, and is made available under
  *   the terms of the GNU General Public License version 2.
@@ -40,30 +39,32 @@ static __videocard video_vga;
 /* Set basic 80x25 mode */
 static u8 vga_set_basic_mode(void)
 {
-	struct biosregs ireg, oreg;
 	u16 ax;
 	u8 rows;
 	u8 mode;
 
-	initregs(&ireg);
-
 #ifdef CONFIG_VIDEO_400_HACK
 	if (adapter >= ADAPTER_VGA) {
-		ireg.ax = 0x1202;
-		ireg.bx = 0x0030;
-		intcall(0x10, &ireg, NULL);
+		ax = 0x1202;
+		asm volatile(INT10
+			     : "+a" (ax)
+			     : "b" (0x0030)
+			     : "ecx", "edx", "esi", "edi");
 	}
 #endif
 
 	ax = 0x0f00;
-	intcall(0x10, &ireg, &oreg);
-	mode = oreg.al;
+	asm volatile(INT10
+		     : "+a" (ax)
+		     : : "ebx", "ecx", "edx", "esi", "edi");
+
+	mode = (u8)ax;
 
 	set_fs(0);
 	rows = rdfs8(0x484);	/* rows minus one */
 
 #ifndef CONFIG_VIDEO_400_HACK
-	if ((oreg.ax == 0x5003 || oreg.ax == 0x5007) &&
+	if ((ax == 0x5003 || ax == 0x5007) &&
 	    (rows == 0 || rows == 24))
 		return mode;
 #endif
@@ -72,78 +73,69 @@ static u8 vga_set_basic_mode(void)
 		mode = 3;
 
 	/* Set the mode */
-	ireg.ax = mode;		/* AH=0: set mode */
-	intcall(0x10, &ireg, NULL);
+	ax = mode;
+	asm volatile(INT10
+		     : "+a" (ax)
+		     : : "ebx", "ecx", "edx", "esi", "edi");
 	do_restore = 1;
 	return mode;
 }
 
 static void vga_set_8font(void)
 {
-	/* Set 8x8 font - 80x43 on EGA, 80x50 on VGA */
-	struct biosregs ireg;
+	u16 ax;
 
-	initregs(&ireg);
+	/* Set 8x8 font - 80x43 on EGA, 80x50 on VGA */
 
 	/* Set 8x8 font */
-	ireg.ax = 0x1112;
-	/* ireg.bl = 0; */
-	intcall(0x10, &ireg, NULL);
+	ax = 0x1112;
+	asm volatile(INT10 : "+a" (ax) : "b" (0));
 
 	/* Use alternate print screen */
-	ireg.ax = 0x1200;
-	ireg.bl = 0x20;
-	intcall(0x10, &ireg, NULL);
+	ax = 0x1200;
+	asm volatile(INT10 : "+a" (ax) : "b" (0x20));
 
 	/* Turn off cursor emulation */
-	ireg.ax = 0x1201;
-	ireg.bl = 0x34;
-	intcall(0x10, &ireg, NULL);
+	ax = 0x1201;
+	asm volatile(INT10 : "+a" (ax) : "b" (0x34));
 
 	/* Cursor is scan lines 6-7 */
-	ireg.ax = 0x0100;
-	ireg.cx = 0x0607;
-	intcall(0x10, &ireg, NULL);
+	ax = 0x0100;
+	asm volatile(INT10 : "+a" (ax) : "c" (0x0607));
 }
 
 static void vga_set_14font(void)
 {
-	/* Set 9x14 font - 80x28 on VGA */
-	struct biosregs ireg;
+	u16 ax;
 
-	initregs(&ireg);
+	/* Set 9x14 font - 80x28 on VGA */
 
 	/* Set 9x14 font */
-	ireg.ax = 0x1111;
-	/* ireg.bl = 0; */
-	intcall(0x10, &ireg, NULL);
+	ax = 0x1111;
+	asm volatile(INT10 : "+a" (ax) : "b" (0));
 
 	/* Turn off cursor emulation */
-	ireg.ax = 0x1201;
-	ireg.bl = 0x34;
-	intcall(0x10, &ireg, NULL);
+	ax = 0x1201;
+	asm volatile(INT10 : "+a" (ax) : "b" (0x34));
 
 	/* Cursor is scan lines 11-12 */
-	ireg.ax = 0x0100;
-	ireg.cx = 0x0b0c;
-	intcall(0x10, &ireg, NULL);
+	ax = 0x0100;
+	asm volatile(INT10 : "+a" (ax) : "c" (0x0b0c));
 }
 
 static void vga_set_80x43(void)
 {
-	/* Set 80x43 mode on VGA (not EGA) */
-	struct biosregs ireg;
+	u16 ax;
 
-	initregs(&ireg);
+	/* Set 80x43 mode on VGA (not EGA) */
 
 	/* Set 350 scans */
-	ireg.ax = 0x1201;
-	ireg.bl = 0x30;
-	intcall(0x10, &ireg, NULL);
+	ax = 0x1201;
+	asm volatile(INT10 : "+a" (ax) : "b" (0x30));
 
 	/* Reset video mode */
-	ireg.ax = 0x0003;
-	intcall(0x10, &ireg, NULL);
+	ax = 0x0003;
+	asm volatile(INT10 : "+a" (ax));
 
 	vga_set_8font();
 }
@@ -250,6 +242,8 @@ static int vga_set_mode(struct mode_info *mode)
  */
 static int vga_probe(void)
 {
+	u16 ax, ega_bx;
+
 	static const char *card_name[] = {
 		"CGA/MDA/HGC", "EGA", "VGA"
 	};
@@ -263,26 +257,27 @@ static int vga_probe(void)
 		sizeof(ega_modes)/sizeof(struct mode_info),
 		sizeof(vga_modes)/sizeof(struct mode_info),
 	};
+	u8 vga_flag;
 
-	struct biosregs ireg, oreg;
-
-	initregs(&ireg);
-
-	ireg.ax = 0x1200;
-	ireg.bl = 0x10;		/* Check EGA/VGA */
-	intcall(0x10, &ireg, &oreg);
+	ax = 0x1200;
+	asm(INT10
+	    : "+a" (ax), "=b" (ega_bx)
+	    : "b" (0x10) /* Check EGA/VGA */
+	    : "ecx", "edx", "esi", "edi");
 
 #ifndef _WAKEUP
-	boot_params.screen_info.orig_video_ega_bx = oreg.bx;
+	boot_params.screen_info.orig_video_ega_bx = ega_bx;
 #endif
 
 	/* If we have MDA/CGA/HGC then BL will be unchanged at 0x10 */
-	if (oreg.bl != 0x10) {
+	if ((u8)ega_bx != 0x10) {
 		/* EGA/VGA */
-		ireg.ax = 0x1a00;
-		intcall(0x10, &ireg, &oreg);
+		asm(INT10
+		    : "=a" (vga_flag)
+		    : "a" (0x1a00)
+		    : "ebx", "ecx", "edx", "esi", "edi");
 
-		if (oreg.al == 0x1a) {
+		if (vga_flag == 0x1a) {
 			adapter = ADAPTER_VGA;
 #ifndef _WAKEUP
 			boot_params.screen_info.orig_video_isVGA = 1;

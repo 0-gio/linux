@@ -14,11 +14,16 @@
 #include <linux/kernel.h>
 #include <linux/param.h>
 #include <linux/init.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <asm/machdep.h>
 #include <asm/coldfire.h>
 #include <asm/mcfsim.h>
 #include <asm/mcfuart.h>
+
+/***************************************************************************/
+
+void coldfire_reset(void);
 
 /***************************************************************************/
 
@@ -164,17 +169,9 @@ void mcf_autovector(unsigned int vec)
 
 /***************************************************************************/
 
-static void m520x_cpu_reset(void)
-{
-	local_irq_disable();
-	__raw_writeb(MCF_RCR_SWRESET, MCF_RCR);
-}
-
-/***************************************************************************/
-
 void __init config_BSP(char *commandp, int size)
 {
-	mach_reset = m520x_cpu_reset;
+	mach_reset = coldfire_reset;
 	m520x_uarts_init();
 	m520x_fec_init();
 }

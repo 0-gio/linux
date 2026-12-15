@@ -51,9 +51,9 @@
 
                 $RCSfile: EplPdou.h,v $
 
-                $Author: lance $
+                $Author: D.Krueger $
 
-                $Revision: #1 $  $Date: 2012/02/01 $
+                $Revision: 1.5 $  $Date: 2008/11/19 17:14:38 $
 
                 $State: Exp $
 

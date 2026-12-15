@@ -43,7 +43,7 @@ static int xen_suspend(void *data)
 	if (err) {
 		printk(KERN_ERR "xen_suspend: sysdev_suspend failed: %d\n",
 			err);
-		dpm_resume_noirq(PMSG_RESUME);
+		device_power_up(PMSG_RESUME);
 		return err;
 	}
 
@@ -69,7 +69,7 @@ static int xen_suspend(void *data)
 	}
 
 	sysdev_resume();
-	dpm_resume_noirq(PMSG_RESUME);
+	device_power_up(PMSG_RESUME);
 
 	return 0;
 }
@@ -92,18 +92,19 @@ static void do_suspend(void)
 	}
 #endif
 
-	err = dpm_suspend_start(PMSG_SUSPEND);
+	err = device_suspend(PMSG_SUSPEND);
 	if (err) {
-		printk(KERN_ERR "xen suspend: dpm_suspend_start %d\n", err);
+		printk(KERN_ERR "xen suspend: device_suspend %d\n", err);
 		goto out;
 	}
 
-	printk(KERN_DEBUG "suspending xenstore...\n");
-	xs_suspend();
+	printk("suspending xenbus...\n");
+	/* XXX use normal device tree? */
+	xenbus_suspend();
 
-	err = dpm_suspend_noirq(PMSG_SUSPEND);
+	err = device_power_down(PMSG_SUSPEND);
 	if (err) {
-		printk(KERN_ERR "dpm_suspend_noirq failed: %d\n", err);
+		printk(KERN_ERR "device_power_down failed: %d\n", err);
 		goto resume_devices;
 	}
 
@@ -115,14 +116,14 @@ static void do_suspend(void)
 
 	if (!cancelled) {
 		xen_arch_resume();
-		xs_resume();
+		xenbus_resume();
 	} else
-		xs_suspend_cancel();
+		xenbus_suspend_cancel();
 
-	dpm_resume_noirq(PMSG_RESUME);
+	device_power_up(PMSG_RESUME);
 
 resume_devices:
-	dpm_resume_end(PMSG_RESUME);
+	device_resume(PMSG_RESUME);
 
 	/* Make sure timer events get retriggered on all CPUs */
 	clock_was_set();

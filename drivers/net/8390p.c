@@ -79,8 +79,14 @@ EXPORT_SYMBOL(eip_netdev_ops);
 struct net_device *__alloc_eip_netdev(int size)
 {
 	struct net_device *dev = ____alloc_ei_netdev(size);
-	if (dev)
-		dev->netdev_ops = &eip_netdev_ops;
+#ifdef CONFIG_COMPAT_NET_DEV_OPS
+	if (dev) {
+		dev->hard_start_xmit = eip_start_xmit;
+		dev->get_stats	= eip_get_stats;
+		dev->set_multicast_list = eip_set_multicast_list;
+		dev->tx_timeout = eip_tx_timeout;
+	}
+#endif
 	return dev;
 }
 EXPORT_SYMBOL(__alloc_eip_netdev);
@@ -91,15 +97,16 @@ void NS8390p_init(struct net_device *dev, int startp)
 }
 EXPORT_SYMBOL(NS8390p_init);
 
-static int __init NS8390p_init_module(void)
+#if defined(MODULE)
+
+int init_module(void)
 {
 	return 0;
 }
 
-static void __exit NS8390p_cleanup_module(void)
+void cleanup_module(void)
 {
 }
 
-module_init(NS8390p_init_module);
-module_exit(NS8390p_cleanup_module);
+#endif /* MODULE */
 MODULE_LICENSE("GPL");

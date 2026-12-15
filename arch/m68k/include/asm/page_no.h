@@ -72,6 +72,6 @@ extern unsigned long memory_end;
 
 #endif /* __ASSEMBLY__ */
 
-#include <asm-generic/getorder.h>
+#include <asm-generic/page.h>
 
 #endif /* _M68KNOMMU_PAGE_H */

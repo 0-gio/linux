@@ -422,7 +422,8 @@ retry_pte:
 	return hole_next_pfn - pgdat->node_start_pfn;
 }
 
-int __init create_mem_map_page_table(u64 start, u64 end, void *arg)
+int __init
+create_mem_map_page_table (u64 start, u64 end, void *arg)
 {
 	unsigned long address, start_page, end_page;
 	struct page *map_start, *map_end;
@@ -468,7 +469,7 @@ struct memmap_init_callback_data {
 };
 
 static int __meminit
-virtual_memmap_init(u64 start, u64 end, void *arg)
+virtual_memmap_init (u64 start, u64 end, void *arg)
 {
 	struct memmap_init_callback_data *args;
 	struct page *map_start, *map_end;
@@ -530,7 +531,8 @@ ia64_pfn_valid (unsigned long pfn)
 }
 EXPORT_SYMBOL(ia64_pfn_valid);
 
-int __init find_largest_hole(u64 start, u64 end, void *arg)
+int __init
+find_largest_hole (u64 start, u64 end, void *arg)
 {
 	u64 *max_gap = arg;
 
@@ -546,7 +548,8 @@ int __init find_largest_hole(u64 start, u64 end, void *arg)
 
 #endif /* CONFIG_VIRTUAL_MEM_MAP */
 
-int __init register_active_ranges(u64 start, u64 len, int nid)
+int __init
+register_active_ranges(u64 start, u64 len, int nid)
 {
 	u64 end = start + len;
 
@@ -564,7 +567,7 @@ int __init register_active_ranges(u64 start, u64 len, int nid)
 }
 
 static int __init
-count_reserved_pages(u64 start, u64 end, void *arg)
+count_reserved_pages (u64 start, u64 end, void *arg)
 {
 	unsigned long num_reserved = 0;
 	unsigned long *count = arg;
@@ -577,7 +580,7 @@ count_reserved_pages(u64 start, u64 end, void *arg)
 }
 
 int
-find_max_min_low_pfn (u64 start, u64 end, void *arg)
+find_max_min_low_pfn (unsigned long start, unsigned long end, void *arg)
 {
 	unsigned long pfn_start, pfn_end;
 #ifdef CONFIG_FLATMEM
