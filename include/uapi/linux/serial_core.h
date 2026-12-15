@@ -17,10 +17,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2017.
-Changed/modified portions - Copyright © 2017, Intel Corporation.
-*/
 #ifndef _UAPILINUX_SERIAL_CORE_H
 #define _UAPILINUX_SERIAL_CORE_H
 
@@ -58,10 +54,8 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 #define PORT_ALTR_16550_F32 26	/* Altera 16550 UART with 32 FIFOs */
 #define PORT_ALTR_16550_F64 27	/* Altera 16550 UART with 64 FIFOs */
 #define PORT_ALTR_16550_F128 28 /* Altera 16550 UART with 128 FIFOs */
-#define PORT_RT2880	29	/* Ralink RT2880 internal UART */
-#define PORT_16550A_FSL64 30	/* Freescale 16550 UART with 64 FIFOs */
-#define PORT_TI_16550A  31
-#define PORT_MAX_8250	31	/* max port ID */
+#define PORT_UR8	29
+#define PORT_MAX_8250	29	/* max port ID */
 
 /*
  * ARM specific type numbers.  These are not currently guaranteed
@@ -181,7 +175,7 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 
 #define PORT_S3C6400	84
 
-/* NWPSERIAL, now removed */
+/* NWPSERIAL */
 #define PORT_NWPSERIAL	85
 
 /* MAX3100 */
@@ -218,7 +212,7 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 /* VIA VT8500 SoC */
 #define PORT_VT8500	97
 
-/* Cadence (Xilinx Zynq) UART */
+/* Xilinx PSS UART */
 #define PORT_XUARTPS	98
 
 /* Atheros AR933X SoC */
@@ -233,46 +227,9 @@ Changed/modified portions - Copyright © 2017, Intel Corporation.
 /* Rocketport EXPRESS/INFINITY */
 #define PORT_RP2	102
 
-/* Freescale lpuart */
-#define PORT_LPUART	103
+#define PORT_IFX_ASC	103
 
-/* SH-SCI */
-#define PORT_HSCIF	104
-
-/* ST ASC type numbers */
-#define PORT_ASC       105
-
-/* Tilera TILE-Gx UART */
-#define PORT_TILEGX	106
-
-/* MEN 16z135 UART */
-#define PORT_MEN_Z135	107
-
-/* SC16IS74xx */
-#define PORT_SC16IS7XX   108
-
-/* MESON */
-#define PORT_MESON	109
-
-/* Conexant Digicolor */
-#define PORT_DIGICOLOR	110
-
-/* SPRD SERIAL  */
-#define PORT_SPRD	111
-
-/* Cris v10 / v32 SoC */
-#define PORT_CRIS	112
-
-/* STM32 USART */
-#define PORT_STM32	113
-
-/* MVEBU UART */
-#define PORT_MVEBU	114
-
-/* Microchip PIC32 UART */
-#define PORT_PIC32	115
-
-/* MPS2 UART */
-#define PORT_MPS2UART	116
+/* Atheros High Speed UART */
+#define PORT_ATHEROS_HI	104
 
 #endif /* _UAPILINUX_SERIAL_CORE_H */

@@ -6,6 +6,13 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
+/**
+ * Some part of this file is modified by Ikanos Communications.
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -124,6 +131,13 @@ policy_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		ret = info->flags & XT_POLICY_MATCH_NONE ? true : false;
 	else if (info->flags & XT_POLICY_MATCH_NONE)
 		ret = false;
+#ifdef CONFIG_IPSEC_AP_SUPPORT
+	if (info->flags & XT_POLICY_MATCH_IN)
+	{
+	    if((skb->apFlowData.flags1 & (1 << AP_FLAG1_IS_IPSEC_DECRYPTED_BIT )))
+	        ret = true;
+	}
+#endif
 
 	return ret;
 }
