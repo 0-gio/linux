@@ -9,3 +9,7 @@
 		subrevision = "4";
 	};
 };
+
+&power_alert_gpio {
+	status = "disabled";
+};
