@@ -12,6 +12,11 @@
  * Modeled after usb's driverfs.c
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ */
+
 #include <linux/bitfield.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -470,7 +475,7 @@ static ssize_t remove_store(struct device *dev, struct device_attribute *attr,
 		pci_stop_and_remove_bus_device_locked(to_pci_dev(dev));
 	return count;
 }
-static DEVICE_ATTR_IGNORE_LOCKDEP(remove, 0220, NULL,
+static DEVICE_ATTR_IGNORE_LOCKDEP(remove, 0200, NULL,
 				  remove_store);
 
 static ssize_t bus_rescan_store(struct device *dev,

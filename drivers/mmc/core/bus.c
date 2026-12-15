@@ -7,13 +7,10 @@
  *
  *  MMC card bus driver model
  */
-
 /*
  * Includes Intel Corporation's changes/modifications dated: 2011, 2017, 2018.
  * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
  */
-
-
 
 #include <linux/export.h>
 #include <linux/device.h>
@@ -155,7 +152,6 @@ static void mmc_bus_remove(struct device *dev)
 	drv->remove(card);
 }
 
-#ifndef CONFIG_ARCH_GEN3
 static void mmc_bus_shutdown(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
@@ -163,6 +159,16 @@ static void mmc_bus_shutdown(struct device *dev)
 	struct mmc_host *host = card->host;
 	int ret;
 
+	/*
+	 * When typing 'reboot' on Atom shell, Atom is going down (and turn off
+	 * the eMMC) At the end it notify to the PMC on the reboot request,
+	 * then the PMC notify to the ARM, with RSWARN message,
+	 * then the ARM start the reboot process, but every access
+	 * to eMMC is failing. This work around will not turn off the eMMC
+	 * if the capability is set
+	 */
+	if (host->caps2 & MMC_CAP2_NO_SHUTDOWN_BUS)
+		return;
 	if (dev->driver && drv->shutdown)
 		drv->shutdown(card);
 
@@ -173,7 +179,6 @@ static void mmc_bus_shutdown(struct device *dev)
 				mmc_hostname(host), ret);
 	}
 }
-#endif
 
 #ifdef CONFIG_PM_SLEEP
 static int mmc_bus_suspend(struct device *dev)
@@ -239,10 +244,7 @@ static struct bus_type mmc_bus_type = {
 	.uevent		= mmc_bus_uevent,
 	.probe		= mmc_bus_probe,
 	.remove		= mmc_bus_remove,
-#ifndef CONFIG_ARCH_GEN3
-	/* exclude eMMC mmc_bus_shutdown for ARM */
 	.shutdown	= mmc_bus_shutdown,
-#endif
 	.pm		= &mmc_bus_pm_ops,
 };
 

@@ -7,12 +7,6 @@
  *
  *  Note: this file should not be included by non-asm/.h files
  */
-
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef __ASM_ARM_MEMORY_H
 #define __ASM_ARM_MEMORY_H
 
@@ -160,11 +154,7 @@ extern unsigned long vectors_base;
  * have CONFIG_ARM_PATCH_PHYS_VIRT. Assembly code must always use
  * PLAT_PHYS_OFFSET and not PHYS_OFFSET.
  */
-#ifdef CONFIG_ARCH_AVALANCHE
-#define PLAT_PHYS_OFFSET        UL(CONFIG_ARM_AVALANCHE_SDRAM_ADDRESS)
-#else
 #define PLAT_PHYS_OFFSET	UL(CONFIG_PHYS_OFFSET)
-#endif
 
 #ifndef __ASSEMBLY__
 

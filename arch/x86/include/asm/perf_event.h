@@ -433,6 +433,13 @@ static inline u32 get_ibs_caps(void) { return 0; }
 static inline int forward_event_to_ibs(struct perf_event *event) { return -ENOENT; }
 #endif
 
+struct x86_pmu_lbr {
+	unsigned int	nr;
+	unsigned int	from;
+	unsigned int	to;
+	unsigned int	info;
+};
+
 #ifdef CONFIG_PERF_EVENTS
 extern void perf_events_lapic_init(void);
 
@@ -474,13 +481,6 @@ extern unsigned long perf_misc_flags(struct pt_regs *regs);
 struct perf_guest_switch_msr {
 	unsigned msr;
 	u64 host, guest;
-};
-
-struct x86_pmu_lbr {
-	unsigned int	nr;
-	unsigned int	from;
-	unsigned int	to;
-	unsigned int	info;
 };
 
 extern void perf_get_x86_pmu_capability(struct x86_pmu_capability *cap);

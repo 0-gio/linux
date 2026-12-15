@@ -7,12 +7,6 @@
  * This code generates raw asm output which is post-processed to extract
  * and format the required data.
  */
-
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include <linux/compiler.h>
 #include <linux/sched.h>
 #include <linux/mm.h>

@@ -1,6 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Includes Intel Corporation's changes/modifications dated: 2014.
-# Changed/modified portions - Copyright © 2014, Intel Corporation.
 #
 # Multimedia Video device configuration
 #
@@ -34,7 +32,7 @@ comment "audio, video and radio I2C drivers auto-selected by 'Autoselect ancilla
 #
 
 menu "Audio decoders, processors and mixers"
-	depends on !MEDIA_HIDE_ANCILLARY_SUBDRV
+	visible if !MEDIA_HIDE_ANCILLARY_SUBDRV
 
 config VIDEO_TVAUDIO
 	tristate "Simple audio decoder chips"

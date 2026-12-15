@@ -406,7 +406,7 @@ static int dump_task(struct task_struct *p, void *arg)
 	pr_warn("[%7d] %5d %5d %8lu %8lu %8ld %8lu         %5hd %s\n",
 #else
 	pr_info("[%7d] %5d %5d %8lu %8lu %8ld %8lu         %5hd %s\n",
-#endif
+#endif 
 		task->pid, from_kuid(&init_user_ns, task_uid(task)),
 		task->tgid, task->mm->total_vm, get_mm_rss(task->mm),
 		mm_pgtables_bytes(task->mm),
