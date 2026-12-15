@@ -1,17 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2007-2014 Nicira, Inc.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of version 2 of the GNU General Public
+ * License as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+ * 02110-1301, USA
  */
-
-/*
- * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
- * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
- */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023.
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
 
 #include <linux/etherdevice.h>
 #include <linux/if.h>
@@ -97,7 +100,6 @@ EXPORT_SYMBOL_GPL(ovs_vport_ops_unregister);
 /**
  *	ovs_vport_locate - find a port that has already been created
  *
- * @net: network namespace
  * @name: name of port to find
  *
  * Must be called with ovs or RCU read lock.
@@ -107,8 +109,7 @@ struct vport *ovs_vport_locate(const struct net *net, const char *name)
 	struct hlist_head *bucket = hash_bucket(net, name);
 	struct vport *vport;
 
-	hlist_for_each_entry_rcu(vport, bucket, hash_node,
-				 lockdep_ovsl_is_held())
+	hlist_for_each_entry_rcu(vport, bucket, hash_node)
 		if (!strcmp(name, ovs_vport_name(vport)) &&
 		    net_eq(ovs_dp_get_net(vport->dp), net))
 			return vport;
@@ -116,35 +117,19 @@ struct vport *ovs_vport_locate(const struct net *net, const char *name)
 	return NULL;
 }
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-static void release_vport(struct kobject *kobj)
-{
-	pr_info("Open vSwitch release_vport\n");
-}
-
-static struct kobj_type brport_ktype = {
-#ifdef CONFIG_SYSFS
-	.sysfs_ops = &ovs_brport_sysfs_ops,
-#endif
-	.release = release_vport
-};
-#endif
-
 /**
  *	ovs_vport_alloc - allocate and initialize new vport
  *
  * @priv_size: Size of private data area to allocate.
  * @ops: vport device ops
- * @parms: information about new vport.
  *
  * Allocate and initialize a new vport defined by @ops.  The vport will contain
  * a private data area of size @priv_size that can be accessed using
- * vport_priv().  Some parameters of the vport will be initialized from @parms.
- * @vports that are no longer needed should be released with
+ * vport_priv().  vports that are no longer needed should be released with
  * vport_free().
  */
 struct vport *ovs_vport_alloc(int priv_size, const struct vport_ops *ops,
-			      const struct vport_parms *parms)
+			  const struct vport_parms *parms)
 {
 	struct vport *vport;
 	size_t alloc_size;
@@ -163,13 +148,6 @@ struct vport *ovs_vport_alloc(int priv_size, const struct vport_ops *ops,
 	vport->port_no = parms->port_no;
 	vport->ops = ops;
 	INIT_HLIST_NODE(&vport->dp_hash_node);
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	/* Initialize kobject for bridge.  This will be added as
-	 * /sys/class/net/<devname>/brport later, if sysfs is enabled. */
-	vport->kobj.kset = NULL;
-	kobject_init(&vport->kobj, &brport_ktype);
-#endif
 
 	if (ovs_vport_set_upcall_portids(vport, parms->upcall_portids)) {
 		kfree(vport);
@@ -196,9 +174,6 @@ void ovs_vport_free(struct vport *vport)
 	 * it is safe to use raw dereference.
 	 */
 	kfree(rcu_dereference_raw(vport->upcall_portids));
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	kobject_put(&vport->kobj);
-#endif
 	kfree(vport);
 }
 EXPORT_SYMBOL_GPL(ovs_vport_free);
@@ -286,6 +261,8 @@ int ovs_vport_set_options(struct vport *vport, struct nlattr *options)
  */
 void ovs_vport_del(struct vport *vport)
 {
+	ASSERT_OVSL();
+
 	hlist_del_rcu(&vport->hash_node);
 	module_put(vport->ops->owner);
 	vport->ops->destroy(vport);
@@ -342,7 +319,7 @@ int ovs_vport_get_options(const struct vport *vport, struct sk_buff *skb)
 	if (!vport->ops->get_options)
 		return 0;
 
-	nla = nla_nest_start_noflag(skb, OVS_VPORT_ATTR_OPTIONS);
+	nla = nla_nest_start(skb, OVS_VPORT_ATTR_OPTIONS);
 	if (!nla)
 		return -EMSGSIZE;
 
@@ -433,8 +410,7 @@ int ovs_vport_get_upcall_portids(const struct vport *vport,
  *
  * Returns the portid of the target socket.  Must be called with rcu_read_lock.
  */
-u32 ovs_vport_find_upcall_portid(const struct vport *vport,
-				 struct sk_buff *skb)
+u32 ovs_vport_find_upcall_portid(const struct vport *vport, struct sk_buff *skb)
 {
 	struct vport_portids *ids;
 	u32 ids_index;
@@ -442,9 +418,8 @@ u32 ovs_vport_find_upcall_portid(const struct vport *vport,
 
 	ids = rcu_dereference(vport->upcall_portids);
 
-	/* If there is only one portid, select it in the fast-path. */
-	if (ids->n_ids == 1)
-		return ids->ids[0];
+	if (ids->n_ids == 1 && ids->ids[0] == 0)
+		return 0;
 
 	hash = skb_get_hash(skb);
 	ids_index = hash - ids->n_ids * reciprocal_divide(hash, ids->rn_ids);
@@ -456,7 +431,7 @@ u32 ovs_vport_find_upcall_portid(const struct vport *vport,
  *
  * @vport: vport that received the packet
  * @skb: skb that was received
- * @tun_info: tunnel (if any) that carried packet
+ * @tun_key: tunnel (if any) that carried packet
  *
  * Must be called with rcu_read_lock.  The packet cannot be shared and
  * skb->data should point to the Ethernet header.
@@ -531,17 +506,14 @@ void ovs_vport_send(struct vport *vport, struct sk_buff *skb, u8 mac_proto)
 
 	if (unlikely(packet_length(skb, vport->dev) > mtu &&
 		     !skb_is_gso(skb))) {
+		net_warn_ratelimited("%s: dropped over-mtu packet: %d > %d\n",
+				     vport->dev->name,
+				     packet_length(skb, vport->dev), mtu);
 		vport->dev->stats.tx_errors++;
-		if (vport->dev->flags & IFF_UP)
-			net_warn_ratelimited("%s: dropped over-mtu packet: "
-					     "%d > %d\n", vport->dev->name,
-					     packet_length(skb, vport->dev),
-					     mtu);
 		goto drop;
 	}
 
 	skb->dev = vport->dev;
-	skb->tstamp = 0;
 	vport->ops->send(skb);
 	return;
 

@@ -59,7 +59,7 @@
 
 #endif
 
-#if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) || defined(CONFIG_BCM96766)
+#if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764)
 #include "arch_brcma.h"
 #endif /*--- #if defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) ---*/
 

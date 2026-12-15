@@ -1,7 +1,7 @@
 /*
  * Intel PCH/PCU SPI flash platform driver.
  *
- * Copyright (C) 2015, Intel Corporation
+ * Copyright (C) 2016, Intel Corporation
  * Author: Mika Westerberg <mika.westerberg@linux.intel.com>
  *
  * This program is free software; you can redistribute it and/or modify
@@ -44,7 +44,9 @@ static int intel_spi_platform_remove(struct platform_device *pdev)
 static struct platform_driver intel_spi_platform_driver = {
 	.probe = intel_spi_platform_probe,
 	.remove = intel_spi_platform_remove,
-	.driver.name = "intel-spi",
+	.driver = {
+		.name = "intel-spi",
+	},
 };
 
 module_platform_driver(intel_spi_platform_driver);

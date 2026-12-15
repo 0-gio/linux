@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * INET		802.1Q VLAN
  *		Ethernet-type device handling.
@@ -12,6 +11,11 @@
  *		Add HW acceleration hooks - David S. Miller <davem@redhat.com>;
  *		Correct all the locking - David S. Miller <davem@redhat.com>;
  *		Use hash table for VLAN groups - David S. Miller <davem@redhat.com>
+ *
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -33,9 +37,6 @@
 #include <linux/uaccess.h>
 
 #include <linux/if_vlan.h>
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
 #include "vlan.h"
 #include "vlanproc.h"
 
@@ -54,39 +55,24 @@ static int vlan_group_prealloc_vid(struct vlan_group *vg,
 				   __be16 vlan_proto, u16 vlan_id)
 {
 	struct net_device **array;
-	unsigned int vidx;
+	unsigned int pidx, vidx;
 	unsigned int size;
-	int pidx;
 
 	ASSERT_RTNL();
 
 	pidx  = vlan_proto_idx(vlan_proto);
-	if (pidx < 0)
-		return -EINVAL;
-
 	vidx  = vlan_id / VLAN_GROUP_ARRAY_PART_LEN;
 	array = vg->vlan_devices_arrays[pidx][vidx];
 	if (array != NULL)
 		return 0;
 
 	size = sizeof(struct net_device *) * VLAN_GROUP_ARRAY_PART_LEN;
-	array = kzalloc(size, GFP_KERNEL_ACCOUNT);
+	array = kzalloc(size, GFP_KERNEL);
 	if (array == NULL)
 		return -ENOBUFS;
 
-	/* paired with smp_rmb() in __vlan_group_get_device() */
-	smp_wmb();
-
 	vg->vlan_devices_arrays[pidx][vidx] = array;
 	return 0;
-}
-
-static void vlan_stacked_transfer_operstate(const struct net_device *rootdev,
-					    struct net_device *dev,
-					    struct vlan_dev_priv *vlan)
-{
-	if (!(vlan->flags & VLAN_FLAG_BRIDGE_BINDING))
-		netif_stacked_transfer_operstate(rootdev, dev);
 }
 
 void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
@@ -101,9 +87,7 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 
 	vlan_info = rtnl_dereference(real_dev->vlan_info);
 	BUG_ON(!vlan_info);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	ti_hil_pp_event(TI_VLAN_DEV_DELETED, (void *)dev);
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
+
 	grp = &vlan_info->grp;
 
 	grp->nr_vlan_devs--;
@@ -128,6 +112,9 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 	}
 
 	vlan_vid_del(real_dev, vlan->vlan_proto, vlan_id);
+
+	/* Get rid of the vlan's reference to real_dev */
+	dev_put(real_dev);
 }
 
 int vlan_check_real_dev(struct net_device *real_dev,
@@ -181,6 +168,7 @@ int register_vlan_dev(struct net_device *dev, struct netlink_ext_ack *extack)
 	if (err < 0)
 		goto out_uninit_mvrp;
 
+	vlan->nest_level = dev_get_nest_level(real_dev) + 1;
 	err = register_netdevice(dev);
 	if (err < 0)
 		goto out_uninit_mvrp;
@@ -189,7 +177,10 @@ int register_vlan_dev(struct net_device *dev, struct netlink_ext_ack *extack)
 	if (err)
 		goto out_unregister_netdev;
 
-	vlan_stacked_transfer_operstate(real_dev, dev, vlan);
+	/* Account for reference in struct vlan_dev_priv */
+	dev_hold(real_dev);
+
+	netif_stacked_transfer_operstate(real_dev, dev);
 	linkwatch_fire_event(dev); /* _MUST_ call rfc2863_policy() */
 
 	/* So, got the sucker initialized, now lets place
@@ -198,12 +189,6 @@ int register_vlan_dev(struct net_device *dev, struct netlink_ext_ack *extack)
 	vlan_group_set_device(grp, vlan->vlan_proto, vlan_id, dev);
 	grp->nr_vlan_devs++;
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* Packet processor info needs to be copied from the base interface to the
-	 * new VLAN interface in order to support acceleration on VLAN interface */
-	ti_hil_clone_netdev_pp_info(dev, real_dev);
-	ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)dev);
-#endif
 	return 0;
 
 out_unregister_netdev:
@@ -288,74 +273,14 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	err = register_vlan_dev(new_dev, NULL);
 	if (err < 0)
 		goto out_free_newdev;
+
 	return 0;
 
 out_free_newdev:
-	free_netdev(new_dev);
+	if (new_dev->reg_state == NETREG_UNINITIALIZED ||
+	    new_dev->reg_state == NETREG_UNREGISTERED)
+		free_netdev(new_dev);
 	return err;
-}
-
-/*------------------------------------------------------------------------------------------*\
-AVM/TKL: AVMNET VLAN extension
-\*------------------------------------------------------------------------------------------*/
-int avm_register_vlan_device(struct net_device *real_dev, uint16_t vlan_id, const char *name, struct net_device **vlan_dev)
-{
-    struct net_device *new_dev;
-    struct net *net = dev_net(real_dev);
-    int err;
-
-    if(vlan_dev != NULL){
-        *vlan_dev = NULL;
-    }
-
-    if (vlan_id >= VLAN_VID_MASK)
-        return -ERANGE;
-
-#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
-    err = vlan_check_real_dev(real_dev, htons(ETH_P_8021Q), vlan_id, NULL);
-#else
-    err = vlan_check_real_dev(real_dev, htons(ETH_P_8021AD), vlan_id, NULL);
-#endif
-    if (err < 0)
-        return err;
-
-    new_dev = alloc_netdev(sizeof(struct vlan_dev_priv), name,
-		    NET_NAME_UNKNOWN, vlan_setup);
-
-    if (new_dev == NULL)
-        return -ENOBUFS;
-
-    dev_net_set(new_dev, net);
-    /* need 4 bytes for extra VLAN header info,
-     * hope the underlying device can handle it.
-     */
-    new_dev->mtu = real_dev->mtu;
-    new_dev->priv_flags |= (real_dev->priv_flags & IFF_UNICAST_FLT);
-
-#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
-    vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021Q);
-#else
-    vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021AD);
-#endif
-    vlan_dev_priv(new_dev)->vlan_id = vlan_id;
-    vlan_dev_priv(new_dev)->real_dev = real_dev;
-    vlan_dev_priv(new_dev)->dent = NULL;
-    vlan_dev_priv(new_dev)->flags = VLAN_FLAG_REORDER_HDR;
-
-    new_dev->rtnl_link_ops = &vlan_link_ops;
-    err = register_vlan_dev(new_dev, NULL);
-    if (err < 0)
-        goto out_free_newdev;
-
-    if(vlan_dev != NULL){
-        *vlan_dev = new_dev;
-    }
-
-    return 0;
-
-out_free_newdev:
-    free_netdev(new_dev);
-    return err;
 }
 
 static void vlan_sync_address(struct net_device *dev,
@@ -406,7 +331,6 @@ static void vlan_transfer_features(struct net_device *dev,
 
 	vlandev->priv_flags &= ~IFF_XMIT_DST_RELEASE;
 	vlandev->priv_flags |= (vlan->real_dev->priv_flags & IFF_XMIT_DST_RELEASE);
-	vlandev->hw_enc_features = vlan_tnl_features(vlan->real_dev);
 
 	netdev_update_features(vlandev);
 }
@@ -434,7 +358,6 @@ static int __vlan_device_event(struct net_device *dev, unsigned long event)
 static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 			     void *ptr)
 {
-	struct netlink_ext_ack *extack = netdev_notifier_info_to_extack(ptr);
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 	struct vlan_group *grp;
 	struct vlan_info *vlan_info;
@@ -475,8 +398,7 @@ static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 	case NETDEV_CHANGE:
 		/* Propagate real device state to vlan devices */
 		vlan_group_for_each_dev(grp, i, vlandev)
-			vlan_stacked_transfer_operstate(dev, vlandev,
-							vlan_dev_priv(vlandev));
+			netif_stacked_transfer_operstate(dev, vlandev);
 		break;
 
 	case NETDEV_CHANGEADDR:
@@ -523,8 +445,7 @@ static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 		dev_close_many(&close_list, false);
 
 		list_for_each_entry_safe(vlandev, tmp, &close_list, close_list) {
-			vlan_stacked_transfer_operstate(dev, vlandev,
-							vlan_dev_priv(vlandev));
+			netif_stacked_transfer_operstate(dev, vlandev);
 			list_del_init(&vlandev->close_list);
 		}
 		list_del(&close_list);
@@ -539,9 +460,8 @@ static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 
 			vlan = vlan_dev_priv(vlandev);
 			if (!(vlan->flags & VLAN_FLAG_LOOSE_BINDING))
-				dev_change_flags(vlandev, flgs | IFF_UP,
-						 extack);
-			vlan_stacked_transfer_operstate(dev, vlandev, vlan);
+				dev_change_flags(vlandev, flgs | IFF_UP);
+			netif_stacked_transfer_operstate(dev, vlandev);
 		}
 		break;
 
@@ -705,8 +625,7 @@ static int vlan_ioctl_handler(struct net *net, void __user *arg)
 
 	case GET_VLAN_REALDEV_NAME_CMD:
 		err = 0;
-		vlan_dev_get_realdev_name(dev, args.u.device2,
-					  sizeof(args.u.device2));
+		vlan_dev_get_realdev_name(dev, args.u.device2);
 		if (copy_to_user(arg, &args,
 				 sizeof(struct vlan_ioctl_args)))
 			err = -EFAULT;
@@ -728,6 +647,93 @@ out:
 	rtnl_unlock();
 	return err;
 }
+
+static struct sk_buff *vlan_gro_receive(struct list_head *head,
+					struct sk_buff *skb)
+{
+	const struct packet_offload *ptype;
+	unsigned int hlen, off_vlan;
+	struct sk_buff *pp = NULL;
+	struct vlan_hdr *vhdr;
+	struct sk_buff *p;
+	__be16 type;
+	int flush = 1;
+
+	off_vlan = skb_gro_offset(skb);
+	hlen = off_vlan + sizeof(*vhdr);
+	vhdr = skb_gro_header_fast(skb, off_vlan);
+	if (skb_gro_header_hard(skb, hlen)) {
+		vhdr = skb_gro_header_slow(skb, hlen, off_vlan);
+		if (unlikely(!vhdr))
+			goto out;
+	}
+
+	type = vhdr->h_vlan_encapsulated_proto;
+
+	rcu_read_lock();
+	ptype = gro_find_receive_by_type(type);
+	if (!ptype)
+		goto out_unlock;
+
+	flush = 0;
+
+	list_for_each_entry(p, head, list) {
+		struct vlan_hdr *vhdr2;
+
+		if (!NAPI_GRO_CB(p)->same_flow)
+			continue;
+
+		vhdr2 = (struct vlan_hdr *)(p->data + off_vlan);
+		if (compare_vlan_header(vhdr, vhdr2))
+			NAPI_GRO_CB(p)->same_flow = 0;
+	}
+
+	skb_gro_pull(skb, sizeof(*vhdr));
+	skb_gro_postpull_rcsum(skb, vhdr, sizeof(*vhdr));
+	pp = call_gro_receive(ptype->callbacks.gro_receive, head, skb);
+
+out_unlock:
+	rcu_read_unlock();
+out:
+	skb_gro_flush_final(skb, pp, flush);
+
+	return pp;
+}
+
+static int vlan_gro_complete(struct sk_buff *skb, int nhoff)
+{
+	struct vlan_hdr *vhdr = (struct vlan_hdr *)(skb->data + nhoff);
+	__be16 type = vhdr->h_vlan_encapsulated_proto;
+	struct packet_offload *ptype;
+	int err = -ENOENT;
+
+	rcu_read_lock();
+	ptype = gro_find_complete_by_type(type);
+	if (ptype)
+		err = ptype->callbacks.gro_complete(skb, nhoff + sizeof(*vhdr));
+
+	rcu_read_unlock();
+	return err;
+}
+
+static struct packet_offload vlan_packet_offloads[] __read_mostly = {
+	{
+		.type = cpu_to_be16(ETH_P_8021Q),
+		.priority = 10,
+		.callbacks = {
+			.gro_receive = vlan_gro_receive,
+			.gro_complete = vlan_gro_complete,
+		},
+	},
+	{
+		.type = cpu_to_be16(ETH_P_8021AD),
+		.priority = 10,
+		.callbacks = {
+			.gro_receive = vlan_gro_receive,
+			.gro_complete = vlan_gro_complete,
+		},
+	},
+};
 
 static int __net_init vlan_init_net(struct net *net)
 {
@@ -756,6 +762,7 @@ static struct pernet_operations vlan_net_ops = {
 static int __init vlan_proto_init(void)
 {
 	int err;
+	unsigned int i;
 
 	pr_info("%s v%s\n", vlan_fullname, vlan_version);
 
@@ -779,6 +786,9 @@ static int __init vlan_proto_init(void)
 	if (err < 0)
 		goto err5;
 
+	for (i = 0; i < ARRAY_SIZE(vlan_packet_offloads); i++)
+		dev_add_offload(&vlan_packet_offloads[i]);
+
 	vlan_ioctl_set(vlan_ioctl_handler);
 	return 0;
 
@@ -796,7 +806,12 @@ err0:
 
 static void __exit vlan_cleanup_module(void)
 {
+	unsigned int i;
+
 	vlan_ioctl_set(NULL);
+
+	for (i = 0; i < ARRAY_SIZE(vlan_packet_offloads); i++)
+		dev_remove_offload(&vlan_packet_offloads[i]);
 
 	vlan_netlink_fini();
 

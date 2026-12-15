@@ -1,17 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2007-2012 Nicira, Inc.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of version 2 of the GNU General Public
+ * License as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+ * 02110-1301, USA
  */
-
-/*
- * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
- * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
- */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023.
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
 
 #include <linux/netdevice.h>
 #include <net/genetlink.h>
@@ -58,7 +61,7 @@ void ovs_dp_notify_wq(struct work_struct *work)
 				if (vport->ops->type == OVS_VPORT_TYPE_INTERNAL)
 					continue;
 
-				if (!(netif_is_ovs_port(vport->dev)))
+				if (!(vport->dev->priv_flags & IFF_OVS_DATAPATH))
 					dp_detach_port_notify(vport);
 			}
 		}
@@ -78,28 +81,7 @@ static int dp_device_event(struct notifier_block *unused, unsigned long event,
 
 	if (!vport)
 		return NOTIFY_DONE;
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	switch (event) {
-	case NETDEV_UNREGISTER:
-		{
-			if (brc_handle_event_hook)
-				brc_handle_event_hook(dev, NETDEV_UNREGISTER);
-			/* upper_dev_unlink and decrement promisc immediately */
-			ovs_netdev_detach_dev(vport);
 
-			/* schedule vport destroy, dev_put and genl notification */
-			ovs_net = net_generic(dev_net(dev), ovs_net_id);
-			queue_work(system_wq, &ovs_net->dp_notify_work);
-		}
-		break;
-
-	case NETDEV_CHANGENAME:
-		if (vport->port_no != OVSP_LOCAL) {
-			ovs_dp_sysfs_del_if(vport);
-			ovs_dp_sysfs_add_if(vport, NULL);
-		}
-		break;
-#else
 	if (event == NETDEV_UNREGISTER) {
 		/* upper_dev_unlink and decrement promisc immediately */
 		ovs_netdev_detach_dev(vport);
@@ -107,7 +89,6 @@ static int dp_device_event(struct notifier_block *unused, unsigned long event,
 		/* schedule vport destroy, dev_put and genl notification */
 		ovs_net = net_generic(dev_net(dev), ovs_net_id);
 		queue_work(system_wq, &ovs_net->dp_notify_work);
-#endif
 	}
 
 	return NOTIFY_DONE;

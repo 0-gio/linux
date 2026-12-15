@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  lpc_ich.c - LPC interface for Intel ICH
  *
@@ -11,6 +10,15 @@
 
  *  Copyright (c) 2011 Extreme Engineering Solution, Inc.
  *  Author: Aaron Sierra <asierra@xes-inc.com>
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License 2 as published
+ *  by the Free Software Foundation.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
  *
  *  This driver supports the following I/O Controller hubs:
  *	(See the intel documentation on http://developer.intel.com.)
@@ -63,8 +71,6 @@
 #define SPIBASE_BYT		0x54
 #define SPIBASE_BYT_SZ		512
 #define SPIBASE_BYT_EN		BIT(1)
-#define BYT_BCR			0xfc
-#define BYT_BCR_WPD		BIT(0)
 
 #define SPIBASE_LPT		0x3800
 #define SPIBASE_LPT_SZ		512
@@ -222,8 +228,7 @@ enum lpc_chipsets {
 	LPC_9S,		/* 9 Series */
 	LPC_APL,	/* Apollo Lake SoC */
 	LPC_GLK,	/* Gemini Lake SoC */
-	LPC_PUMA7,/* Puma7 SoC */
-	LPC_CHERRYTRAIL,/* Cherry Trail SoC */
+	LPC_COUGARMOUNTAIN,/* Cougar Mountain SoC*/
 };
 
 static struct lpc_ich_info lpc_chipset_info[] = {
@@ -492,7 +497,6 @@ static struct lpc_ich_info lpc_chipset_info[] = {
 	[LPC_DH89XXCC] = {
 		.name = "DH89xxCC",
 		.iTCO_version = 2,
-		.gpio_version = ICH_V5_GPIO,
 	},
 	[LPC_PPT] = {
 		.name = "Panther Point",
@@ -557,12 +561,8 @@ static struct lpc_ich_info lpc_chipset_info[] = {
 		.name = "Gemini Lake SoC",
 		.spi_type = INTEL_SPI_BXT,
 	},
-	[LPC_PUMA7] = {
-		.name = "Puma7 SoC",
-		.iTCO_version = 3,
-	},
-	[LPC_CHERRYTRAIL] = {
-		.name = "Cherry Trail SoC",
+	[LPC_COUGARMOUNTAIN] = {
+		.name = "Cougar Mountain SoC",
 		.iTCO_version = 3,
 	},
 };
@@ -645,7 +645,6 @@ static const struct pci_device_id lpc_ich_ids[] = {
 	{ PCI_VDEVICE(INTEL, 0x1f3a), LPC_AVN},
 	{ PCI_VDEVICE(INTEL, 0x1f3b), LPC_AVN},
 	{ PCI_VDEVICE(INTEL, 0x229c), LPC_BRASWELL},
-	{ PCI_VDEVICE(INTEL, 0x229c), LPC_CHERRYTRAIL},
 	{ PCI_VDEVICE(INTEL, 0x2310), LPC_DH89XXCC},
 	{ PCI_VDEVICE(INTEL, 0x2390), LPC_COLETO},
 	{ PCI_VDEVICE(INTEL, 0x2410), LPC_ICH},
@@ -695,7 +694,7 @@ static const struct pci_device_id lpc_ich_ids[] = {
 	{ PCI_VDEVICE(INTEL, 0x2918), LPC_ICH9},
 	{ PCI_VDEVICE(INTEL, 0x2919), LPC_ICH9M},
 	{ PCI_VDEVICE(INTEL, 0x3197), LPC_GLK},
-	{ PCI_VDEVICE(INTEL, 0x2b9c), LPC_PUMA7},
+	{ PCI_VDEVICE(INTEL, 0x2b9c), LPC_COUGARMOUNTAIN},
 	{ PCI_VDEVICE(INTEL, 0x3a14), LPC_ICH10DO},
 	{ PCI_VDEVICE(INTEL, 0x3a16), LPC_ICH10R},
 	{ PCI_VDEVICE(INTEL, 0x3a18), LPC_ICH10},
@@ -1092,57 +1091,12 @@ wdt_done:
 	return ret;
 }
 
-static bool lpc_ich_byt_set_writeable(void __iomem *base, void *data)
-{
-	u32 val;
-
-	val = readl(base + BYT_BCR);
-	if (!(val & BYT_BCR_WPD)) {
-		val |= BYT_BCR_WPD;
-		writel(val, base + BYT_BCR);
-		val = readl(base + BYT_BCR);
-	}
-
-	return val & BYT_BCR_WPD;
-}
-
-static bool lpc_ich_lpt_set_writeable(void __iomem *base, void *data)
-{
-	struct pci_dev *pdev = data;
-	u32 bcr;
-
-	pci_read_config_dword(pdev, BCR, &bcr);
-	if (!(bcr & BCR_WPD)) {
-		bcr |= BCR_WPD;
-		pci_write_config_dword(pdev, BCR, bcr);
-		pci_read_config_dword(pdev, BCR, &bcr);
-	}
-
-	return bcr & BCR_WPD;
-}
-
-static bool lpc_ich_bxt_set_writeable(void __iomem *base, void *data)
-{
-	unsigned int spi = PCI_DEVFN(13, 2);
-	struct pci_bus *bus = data;
-	u32 bcr;
-
-	pci_bus_read_config_dword(bus, spi, BCR, &bcr);
-	if (!(bcr & BCR_WPD)) {
-		bcr |= BCR_WPD;
-		pci_bus_write_config_dword(bus, spi, BCR, bcr);
-		pci_bus_read_config_dword(bus, spi, BCR, &bcr);
-	}
-
-	return bcr & BCR_WPD;
-}
-
 static int lpc_ich_init_spi(struct pci_dev *dev)
 {
 	struct lpc_ich_priv *priv = pci_get_drvdata(dev);
 	struct resource *res = &intel_spi_res[0];
 	struct intel_spi_boardinfo *info;
-	u32 spi_base, rcba;
+	u32 spi_base, rcba, bcr;
 
 	info = devm_kzalloc(&dev->dev, sizeof(*info), GFP_KERNEL);
 	if (!info)
@@ -1156,8 +1110,6 @@ static int lpc_ich_init_spi(struct pci_dev *dev)
 		if (spi_base & SPIBASE_BYT_EN) {
 			res->start = spi_base & ~(SPIBASE_BYT_SZ - 1);
 			res->end = res->start + SPIBASE_BYT_SZ - 1;
-
-			info->set_writeable = lpc_ich_byt_set_writeable;
 		}
 		break;
 
@@ -1168,8 +1120,8 @@ static int lpc_ich_init_spi(struct pci_dev *dev)
 			res->start = spi_base + SPIBASE_LPT;
 			res->end = res->start + SPIBASE_LPT_SZ - 1;
 
-			info->set_writeable = lpc_ich_lpt_set_writeable;
-			info->data = dev;
+			pci_read_config_dword(dev, BCR, &bcr);
+			info->writeable = !!(bcr & BCR_WPD);
 		}
 		break;
 
@@ -1190,8 +1142,8 @@ static int lpc_ich_init_spi(struct pci_dev *dev)
 			res->start = spi_base & 0xfffffff0;
 			res->end = res->start + SPIBASE_APL_SZ - 1;
 
-			info->set_writeable = lpc_ich_bxt_set_writeable;
-			info->data = bus;
+			pci_bus_read_config_dword(bus, spi, BCR, &bcr);
+			info->writeable = !!(bcr & BCR_WPD);
 		}
 
 		pci_bus_write_config_byte(bus, p2sb, 0xe1, 0x1);

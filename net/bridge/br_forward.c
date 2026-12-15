@@ -1,16 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Forwarding decision
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
-
-/*
- *  Includes MaxLinear's changes dated: 2021, 2022, 2023.
- *  Changed portions - Copyright 2021-2023, MaxLinear, Inc.
-*/
 
 #include <linux/err.h>
 #include <linux/slab.h>
@@ -20,50 +19,12 @@
 #include <linux/skbuff.h>
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
-#include <linux/ti_hil.h>
 #include "br_private.h"
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
 
 #include <avm/pa/avm_pa.h>
-
-struct net_bridge_port *(*ovs_port_get_rcu)(const struct net_device *dev) = NULL;
-EXPORT_SYMBOL(ovs_port_get_rcu);
-
-#if IS_ENABLED(CONFIG_MCAST_HELPER) && IS_ENABLED(CONFIG_BRIDGE_IGMP_SNOOPING)
-void (*mcast_helper_br_learning_hook)(struct sk_buff *skb,
-				      struct net_device *mem_dev,
-				      unsigned long flags, u8 *mac) = NULL;
-EXPORT_SYMBOL(mcast_helper_br_learning_hook);
-
-/* Helper learning - called only from bridge flood path */
-void mcast_helper_learning(struct sk_buff *skb,
-				  struct net_device *mem_dev, u8 *host_mac)
-{
-	struct net_bridge_port *iif_port;
-	unsigned long port_flag = 0;
-
-	if (!mcast_helper_br_learning_hook)
-		return;
-
-	/* XXX: broadcast MAC indicates mdb not added from JOIN */
-	if (!mem_dev || !host_mac || is_broadcast_ether_addr(host_mac))
-		return;
-
-	if (netif_is_any_bridge_port(skb->dev)) {
-		iif_port = br_port_get_rcu(skb->dev);
-		if (iif_port)
-			port_flag = iif_port->flags;
-	}
-
-	/* Send five tuple & host info to mcast helper for learning */
-	if ((skb->protocol == htons(ETH_P_IP) &&
-	    (ip_hdr(skb)->protocol == IPPROTO_UDP)) ||
-	    ((skb->protocol == htons(ETH_P_IPV6)) &&
-	    (ipv6_hdr(skb)->nexthdr == IPPROTO_UDP))) {
-		mcast_helper_br_learning_hook(skb, mem_dev, port_flag, host_mac);
-	}
-}
-EXPORT_SYMBOL(mcast_helper_learning);
-#endif
 
 /* Don't forward packets to originating port or forwarding disabled */
 static inline int should_deliver(const struct net_bridge_port *p,
@@ -73,8 +34,14 @@ static inline int should_deliver(const struct net_bridge_port *p,
 
 	vg = nbp_vlan_group_rcu(p);
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		p->state == BR_STATE_FORWARDING && br_allowed_egress(vg, skb) &&
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+		br_allowed_egress(vg, skb) && (p->state == BR_STATE_FORWARDING || bcm_hook_br_should_deliver(skb, p->state)) &&
+		/* The RUNNER cannot flood to a WAN port so we allow flood to it */
+		(nbp_switchdev_allowed_egress(p, skb) || is_netdev_wan(p->dev)) &&
+#else
+		br_allowed_egress(vg, skb) && p->state == BR_STATE_FORWARDING &&
 		nbp_switchdev_allowed_egress(p, skb) &&
+#endif
 		!br_skb_isolated(p, skb);
 }
 
@@ -87,16 +54,15 @@ int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb
 	br_drop_fake_rtable(skb);
 
 	if (skb->ip_summed == CHECKSUM_PARTIAL &&
-	    eth_type_vlan(skb->protocol)) {
+	    (skb->protocol == htons(ETH_P_8021Q) ||
+	     skb->protocol == htons(ETH_P_8021AD))) {
 		int depth;
 
-		if (!vlan_get_protocol_and_depth(skb, skb->protocol, &depth))
+		if (!__vlan_get_protocol(skb, skb->protocol, &depth))
 			goto drop;
 
 		skb_set_network_header(skb, depth);
 	}
-
-	br_switchdev_frame_set_offload_fwd_mark(skb);
 
 	dev_queue_xmit(skb);
 
@@ -125,11 +91,6 @@ static void __br_forward(const struct net_bridge_port *to,
 	struct net_device *indev;
 	struct net *net;
 	int br_hook;
-
-	/* Mark the skb for forwarding offload early so that br_handle_vlan()
-	 * can know whether to pop the VLAN header on egress or keep it.
-	 */
-	nbp_switchdev_frame_mark_tx_fwd_offload(to, skb);
 
 	vg = nbp_vlan_group_rcu(to);
 	skb = br_handle_vlan(to->br, to, vg, skb);
@@ -169,13 +130,19 @@ static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb, bool local_orig)
 {
 	struct net_device *dev = BR_INPUT_SKB_CB(skb)->brdev;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	struct sk_buff *orig_skb = skb;
+#endif
 
 	skb = skb_clone(skb, GFP_ATOMIC);
 	if (!skb) {
-		DEV_STATS_INC(dev, tx_dropped);
+		dev->stats.tx_dropped++;
 		return -ENOMEM;
 	}
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_clone(orig_skb, blog_ptr(skb));
+#endif
 	__br_forward(prev, skb, local_orig);
 	return 0;
 }
@@ -223,13 +190,10 @@ static struct net_bridge_port *maybe_deliver(
 	struct net_bridge_port *prev, struct net_bridge_port *p,
 	struct sk_buff *skb, bool local_orig)
 {
-	u8 igmp_type = br_multicast_igmp_type(skb);
 	int err;
 
 	if (!should_deliver(p, skb))
 		return prev;
-
-	nbp_switchdev_frame_mark_tx_fwd_to_hwdom(p, skb);
 
 	if (!prev)
 		goto out;
@@ -237,9 +201,8 @@ static struct net_bridge_port *maybe_deliver(
 	err = deliver_clone(prev, skb, local_orig);
 	if (err)
 		return ERR_PTR(err);
-out:
-	br_multicast_count(p->br, p, skb, igmp_type, BR_MCAST_DIR_TX);
 
+out:
 	return p;
 }
 
@@ -247,15 +210,21 @@ out:
 void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	      enum br_pkt_type pkt_type, bool local_rcv, bool local_orig)
 {
+	u8 igmp_type = br_multicast_igmp_type(skb);
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port *p;
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
-#endif// CONFIG_TI_PACKET_PROCESSOR
-
 	if (!local_orig && !br_flood_rl(br, skb, skb->dev))
 		goto out;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	Blog_t * blog_p = blog_ptr(skb);
+
+	if (blog_p && !blog_p->rx.multicast)
+	{
+		blog_skip(skb, blog_skip_reason_br_flood);
+	}
+#endif
 
 	avm_pa_do_not_accelerate(skb);
 
@@ -288,6 +257,9 @@ void br_flood(struct net_bridge *br, struct sk_buff *skb,
 		prev = maybe_deliver(prev, p, skb, local_orig);
 		if (IS_ERR(prev))
 			goto out;
+		if (prev == p)
+			br_multicast_count(p->br, p, skb, igmp_type,
+					   BR_MCAST_DIR_TX);
 	}
 
 	if (!prev)
@@ -320,7 +292,7 @@ static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
 
 	skb = skb_copy(skb, GFP_ATOMIC);
 	if (!skb) {
-		DEV_STATS_INC(dev, tx_dropped);
+		dev->stats.tx_dropped++;
 		return;
 	}
 
@@ -333,34 +305,22 @@ static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
 /* called with rcu_read_lock */
 void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 			struct sk_buff *skb,
-			struct net_bridge_mcast *brmctx,
 			bool local_rcv, bool local_orig)
 {
+	struct net_device *dev = BR_INPUT_SKB_CB(skb)->brdev;
+	u8 igmp_type = br_multicast_igmp_type(skb);
+	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port_group *p;
-	bool allow_mode_include = true;
 	struct hlist_node *rp;
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-	u8 igmp_type = br_multicast_igmp_type(skb);
-	u8 *host_mac = NULL;
-#endif
 
-	rp = br_multicast_get_first_rport_node(brmctx, skb);
-
-	if (mdst) {
-		p = rcu_dereference(mdst->ports);
-		if (br_multicast_should_handle_mode(brmctx, mdst->addr.proto) &&
-		    br_multicast_is_star_g(&mdst->addr))
-			allow_mode_include = false;
-	} else {
-		p = NULL;
-	}
-
+	rp = rcu_dereference(hlist_first_rcu(&br->router_list));
+	p = mdst ? rcu_dereference(mdst->ports) : NULL;
 	while (p || rp) {
 		struct net_bridge_port *port, *lport, *rport;
 
-		lport = p ? p->key.port : NULL;
-		rport = br_multicast_rport_from_node_skb(rp, skb);
+		lport = p ? p->port : NULL;
+		rport = hlist_entry_safe(rp, struct net_bridge_port, rlist);
 
 		if ((unsigned long)lport > (unsigned long)rport) {
 			port = lport;
@@ -370,35 +330,18 @@ void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 						   local_orig);
 				goto delivered;
 			}
-			if ((!allow_mode_include &&
-			     p->filter_mode == MCAST_INCLUDE) ||
-			    (p->flags & MDB_PG_FLAGS_BLOCKED))
-				goto delivered;
 		} else {
 			port = rport;
 		}
 
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-		/* For each host - learn and assign GID if deliverable */
-		if (!igmp_type && prev && host_mac)
-			mcast_helper_learning(skb, prev->dev, host_mac);
-#endif
-
 		prev = maybe_deliver(prev, port, skb, local_orig);
+delivered:
 		if (IS_ERR(prev))
 			goto out;
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-		/* If not delivered, prev != port. Same way multicast stats
-		 * not collected above. So, stop learning when not delivered.
-		 */
-		if (p && (prev == port) &&
-		    ((unsigned long)lport >= (unsigned long)rport))
-			host_mac = p->eth_addr;
-		else
-			host_mac = NULL;
-#endif
+		if (prev == port)
+			br_multicast_count(port->br, port, skb, igmp_type,
+					   BR_MCAST_DIR_TX);
 
-delivered:
 		if ((unsigned long)lport >= (unsigned long)port)
 			p = rcu_dereference(p->next);
 		if ((unsigned long)rport >= (unsigned long)port)
@@ -407,12 +350,6 @@ delivered:
 
 	if (!prev)
 		goto out;
-
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-	/* For each host - learn and assign GID before delivery */
-	if (!igmp_type && host_mac)
-		mcast_helper_learning(skb, prev->dev, host_mac);
-#endif
 
 	if (local_rcv)
 		deliver_clone(prev, skb, local_orig);

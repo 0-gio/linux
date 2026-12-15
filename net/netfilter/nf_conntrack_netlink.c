@@ -14,10 +14,6 @@
  * This software may be used and distributed according to the terms
  * of the GNU General Public License, incorporated herein by reference.
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
- */
 
 #include <linux/init.h>
 #include <linux/module.h>
@@ -50,19 +46,17 @@
 #include <net/netfilter/nf_conntrack_timestamp.h>
 #include <net/netfilter/nf_conntrack_labels.h>
 #include <net/netfilter/nf_conntrack_synproxy.h>
-#if IS_ENABLED(CONFIG_NF_NAT)
-#include <net/netfilter/nf_nat.h>
+#ifdef CONFIG_NF_NAT_NEEDED
+#include <net/netfilter/nf_nat_core.h>
+#include <net/netfilter/nf_nat_l4proto.h>
 #include <net/netfilter/nf_nat_helper.h>
 #endif
 
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
-
-#include "nf_internals.h"
-
-#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
-#include <linux/ti_hil.h>
-#endif /* CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL */
+#ifdef CONFIG_BCM_KF_NETFILTER
+#include <linux/netfilter/bcm_nfnetlink_conntrack.h>
+#endif
 
 MODULE_LICENSE("GPL");
 
@@ -73,7 +67,7 @@ static int ctnetlink_dump_tuples_proto(struct sk_buff *skb,
 	int ret = 0;
 	struct nlattr *nest_parms;
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_PROTO);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_PROTO | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (nla_put_u8(skb, CTA_PROTO_NUM, tuple->dst.protonum))
@@ -114,7 +108,7 @@ static int ctnetlink_dump_tuples_ip(struct sk_buff *skb,
 	int ret = 0;
 	struct nlattr *nest_parms;
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_IP);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_IP | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 
@@ -145,7 +139,8 @@ static int ctnetlink_dump_tuples(struct sk_buff *skb,
 	ret = ctnetlink_dump_tuples_ip(skb, tuple);
 
 	if (ret >= 0) {
-		l4proto = nf_ct_l4proto_find(tuple->dst.protonum);
+		l4proto = __nf_ct_l4proto_find(tuple->src.l3num,
+					       tuple->dst.protonum);
 		ret = ctnetlink_dump_tuples_proto(skb, tuple, l4proto);
 	}
 	rcu_read_unlock();
@@ -175,13 +170,9 @@ nla_put_failure:
 	return -1;
 }
 
-static int ctnetlink_dump_timeout(struct sk_buff *skb, const struct nf_conn *ct,
-				  bool skip_zero)
+static int ctnetlink_dump_timeout(struct sk_buff *skb, const struct nf_conn *ct)
 {
 	long timeout = nf_ct_expires(ct) / HZ;
-
-	if (skip_zero && timeout == 0)
-		return 0;
 
 	if (nla_put_be32(skb, CTA_TIMEOUT, htonl(timeout)))
 		goto nla_put_failure;
@@ -191,22 +182,21 @@ nla_put_failure:
 	return -1;
 }
 
-static int ctnetlink_dump_protoinfo(struct sk_buff *skb, struct nf_conn *ct,
-				    bool destroy)
+static int ctnetlink_dump_protoinfo(struct sk_buff *skb, struct nf_conn *ct)
 {
 	const struct nf_conntrack_l4proto *l4proto;
 	struct nlattr *nest_proto;
 	int ret;
 
-	l4proto = nf_ct_l4proto_find(nf_ct_protonum(ct));
+	l4proto = __nf_ct_l4proto_find(nf_ct_l3num(ct), nf_ct_protonum(ct));
 	if (!l4proto->to_nlattr)
 		return 0;
 
-	nest_proto = nla_nest_start(skb, CTA_PROTOINFO);
+	nest_proto = nla_nest_start(skb, CTA_PROTOINFO | NLA_F_NESTED);
 	if (!nest_proto)
 		goto nla_put_failure;
 
-	ret = l4proto->to_nlattr(skb, nest_proto, ct, destroy);
+	ret = l4proto->to_nlattr(skb, nest_proto, ct);
 
 	nla_nest_end(skb, nest_proto);
 
@@ -226,12 +216,11 @@ static int ctnetlink_dump_helpinfo(struct sk_buff *skb,
 	if (!help)
 		return 0;
 
-	rcu_read_lock();
 	helper = rcu_dereference(help->helper);
 	if (!helper)
 		goto out;
 
-	nest_helper = nla_nest_start(skb, CTA_HELP);
+	nest_helper = nla_nest_start(skb, CTA_HELP | NLA_F_NESTED);
 	if (!nest_helper)
 		goto nla_put_failure;
 	if (nla_put_string(skb, CTA_HELP_NAME, helper->name))
@@ -242,16 +231,17 @@ static int ctnetlink_dump_helpinfo(struct sk_buff *skb,
 
 	nla_nest_end(skb, nest_helper);
 out:
-	rcu_read_unlock();
 	return 0;
 
 nla_put_failure:
-	rcu_read_unlock();
 	return -1;
 }
 
 static int
 dump_counters(struct sk_buff *skb, struct nf_conn_acct *acct,
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	      const struct nf_conn *ct,
+#endif
 	      enum ip_conntrack_dir dir, int type)
 {
 	enum ctattr_type attr = dir ? CTA_COUNTERS_REPLY: CTA_COUNTERS_ORIG;
@@ -266,8 +256,21 @@ dump_counters(struct sk_buff *skb, struct nf_conn_acct *acct,
 		pkts = atomic64_read(&counter[dir].packets);
 		bytes = atomic64_read(&counter[dir].bytes);
 	}
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+/*TODO: support CTRZERO for fast_stats */
 
-	nest_count = nla_nest_start(skb, attr);
+	{
+		BlogFcStats_t fast_stats = {0};
+
+		blog_ct_get_stats(ct, ct->bcm_ext.blog_key[dir], dir,
+				  &fast_stats);
+
+		pkts  += fast_stats.rx_packets;
+		bytes += fast_stats.rx_bytes;
+	}
+#endif
+
+	nest_count = nla_nest_start(skb, attr | NLA_F_NESTED);
 	if (!nest_count)
 		goto nla_put_failure;
 
@@ -293,10 +296,17 @@ ctnetlink_dump_acct(struct sk_buff *skb, const struct nf_conn *ct, int type)
 	if (!acct)
 		return 0;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (dump_counters(skb, acct, ct, IP_CT_DIR_ORIGINAL, type) < 0)
+		return -1;
+	if (dump_counters(skb, acct, ct, IP_CT_DIR_REPLY, type) < 0)
+		return -1;
+#else
 	if (dump_counters(skb, acct, IP_CT_DIR_ORIGINAL, type) < 0)
 		return -1;
 	if (dump_counters(skb, acct, IP_CT_DIR_REPLY, type) < 0)
 		return -1;
+#endif
 
 	return 0;
 }
@@ -311,7 +321,7 @@ ctnetlink_dump_timestamp(struct sk_buff *skb, const struct nf_conn *ct)
 	if (!tstamp)
 		return 0;
 
-	nest_count = nla_nest_start(skb, CTA_TIMESTAMP);
+	nest_count = nla_nest_start(skb, CTA_TIMESTAMP | NLA_F_NESTED);
 	if (!nest_count)
 		goto nla_put_failure;
 
@@ -330,15 +340,9 @@ nla_put_failure:
 }
 
 #ifdef CONFIG_NF_CONNTRACK_MARK
-static int ctnetlink_dump_mark(struct sk_buff *skb, const struct nf_conn *ct,
-			       bool dump)
+static int ctnetlink_dump_mark(struct sk_buff *skb, const struct nf_conn *ct)
 {
-	u32 mark = READ_ONCE(ct->mark);
-
-	if (!mark && !dump)
-		return 0;
-
-	if (nla_put_be32(skb, CTA_MARK, htonl(mark)))
+	if (nla_put_be32(skb, CTA_MARK, htonl(ct->mark)))
 		goto nla_put_failure;
 	return 0;
 
@@ -346,7 +350,7 @@ nla_put_failure:
 	return -1;
 }
 #else
-#define ctnetlink_dump_mark(a, b, c) (0)
+#define ctnetlink_dump_mark(a, b) (0)
 #endif
 
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
@@ -361,7 +365,7 @@ static int ctnetlink_dump_secctx(struct sk_buff *skb, const struct nf_conn *ct)
 		return 0;
 
 	ret = -1;
-	nest_secctx = nla_nest_start(skb, CTA_SECCTX);
+	nest_secctx = nla_nest_start(skb, CTA_SECCTX | NLA_F_NESTED);
 	if (!nest_secctx)
 		goto nla_put_failure;
 
@@ -421,7 +425,7 @@ static int ctnetlink_dump_master(struct sk_buff *skb, const struct nf_conn *ct)
 	if (!(ct->status & IPS_EXPECTED))
 		return 0;
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_MASTER);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_MASTER | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, master_tuple(ct)) < 0)
@@ -439,7 +443,7 @@ dump_ct_seq_adj(struct sk_buff *skb, const struct nf_ct_seqadj *seq, int type)
 {
 	struct nlattr *nest_parms;
 
-	nest_parms = nla_nest_start(skb, type);
+	nest_parms = nla_nest_start(skb, type | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 
@@ -491,7 +495,7 @@ static int ctnetlink_dump_ct_synproxy(struct sk_buff *skb, struct nf_conn *ct)
 	if (!synproxy)
 		return 0;
 
-	nest_parms = nla_nest_start(skb, CTA_SYNPROXY);
+	nest_parms = nla_nest_start(skb, CTA_SYNPROXY | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 
@@ -522,7 +526,7 @@ nla_put_failure:
 
 static int ctnetlink_dump_use(struct sk_buff *skb, const struct nf_conn *ct)
 {
-	if (nla_put_be32(skb, CTA_USE, htonl(refcount_read(&ct->ct_general.use))))
+	if (nla_put_be32(skb, CTA_USE, htonl(atomic_read(&ct->ct_general.use))))
 		goto nla_put_failure;
 	return 0;
 
@@ -530,62 +534,29 @@ nla_put_failure:
 	return -1;
 }
 
-/* all these functions access ct->ext. Caller must either hold a reference
- * on ct or prevent its deletion by holding either the bucket spinlock or
- * pcpu dying list lock.
- */
-static int ctnetlink_dump_extinfo(struct sk_buff *skb,
-				  struct nf_conn *ct, u32 type)
-{
-	if (ctnetlink_dump_acct(skb, ct, type) < 0 ||
-	    ctnetlink_dump_timestamp(skb, ct) < 0 ||
-	    ctnetlink_dump_helpinfo(skb, ct) < 0 ||
-	    ctnetlink_dump_labels(skb, ct) < 0 ||
-	    ctnetlink_dump_ct_seq_adj(skb, ct) < 0 ||
-	    ctnetlink_dump_ct_synproxy(skb, ct) < 0)
-		return -1;
-
-	return 0;
-}
-
-static int ctnetlink_dump_info(struct sk_buff *skb, struct nf_conn *ct)
-{
-	if (ctnetlink_dump_status(skb, ct) < 0 ||
-	    ctnetlink_dump_mark(skb, ct, true) < 0 ||
-	    ctnetlink_dump_secctx(skb, ct) < 0 ||
-	    ctnetlink_dump_id(skb, ct) < 0 ||
-	    ctnetlink_dump_use(skb, ct) < 0 ||
-	    ctnetlink_dump_master(skb, ct) < 0)
-		return -1;
-
-	if (!test_bit(IPS_OFFLOAD_BIT, &ct->status) &&
-	    (ctnetlink_dump_timeout(skb, ct, false) < 0 ||
-	     ctnetlink_dump_protoinfo(skb, ct, false) < 0))
-		return -1;
-
-	return 0;
-}
-
 static int
 ctnetlink_fill_info(struct sk_buff *skb, u32 portid, u32 seq, u32 type,
-		    struct nf_conn *ct, bool extinfo, unsigned int flags)
+		    struct nf_conn *ct)
 {
 	const struct nf_conntrack_zone *zone;
 	struct nlmsghdr *nlh;
+	struct nfgenmsg *nfmsg;
 	struct nlattr *nest_parms;
-	unsigned int event;
+	unsigned int flags = portid ? NLM_F_MULTI : 0, event;
 
-	if (portid)
-		flags |= NLM_F_MULTI;
 	event = nfnl_msg_type(NFNL_SUBSYS_CTNETLINK, IPCTNL_MSG_CT_NEW);
-	nlh = nfnl_msg_put(skb, portid, seq, event, flags, nf_ct_l3num(ct),
-			   NFNETLINK_V0, 0);
-	if (!nlh)
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(*nfmsg), flags);
+	if (nlh == NULL)
 		goto nlmsg_failure;
+
+	nfmsg = nlmsg_data(nlh);
+	nfmsg->nfgen_family = nf_ct_l3num(ct);
+	nfmsg->version      = NFNETLINK_V0;
+	nfmsg->res_id	    = 0;
 
 	zone = nf_ct_zone(ct);
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_ORIG);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_ORIG | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, nf_ct_tuple(ct, IP_CT_DIR_ORIGINAL)) < 0)
@@ -595,7 +566,7 @@ ctnetlink_fill_info(struct sk_buff *skb, u32 portid, u32 seq, u32 type,
 		goto nla_put_failure;
 	nla_nest_end(skb, nest_parms);
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_REPLY);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_REPLY | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, nf_ct_tuple(ct, IP_CT_DIR_REPLY)) < 0)
@@ -609,10 +580,29 @@ ctnetlink_fill_info(struct sk_buff *skb, u32 portid, u32 seq, u32 type,
 				   NF_CT_DEFAULT_ZONE_DIR) < 0)
 		goto nla_put_failure;
 
-	if (ctnetlink_dump_info(skb, ct) < 0)
+	if (ctnetlink_dump_status(skb, ct) < 0 ||
+	    ctnetlink_dump_acct(skb, ct, type) < 0 ||
+	    ctnetlink_dump_timestamp(skb, ct) < 0 ||
+	    ctnetlink_dump_helpinfo(skb, ct) < 0 ||
+	    ctnetlink_dump_mark(skb, ct) < 0 ||
+	    ctnetlink_dump_secctx(skb, ct) < 0 ||
+	    ctnetlink_dump_labels(skb, ct) < 0 ||
+	    ctnetlink_dump_id(skb, ct) < 0 ||
+	    ctnetlink_dump_use(skb, ct) < 0 ||
+	    ctnetlink_dump_master(skb, ct) < 0 ||
+	    ctnetlink_dump_ct_seq_adj(skb, ct) < 0 ||
+	    ctnetlink_dump_ct_synproxy(skb, ct) < 0)
 		goto nla_put_failure;
-	if (extinfo && ctnetlink_dump_extinfo(skb, ct, type) < 0)
+
+	if (!test_bit(IPS_OFFLOAD_BIT, &ct->status) &&
+	    (ctnetlink_dump_timeout(skb, ct) < 0 ||
+	     ctnetlink_dump_protoinfo(skb, ct) < 0))
 		goto nla_put_failure;
+
+#ifdef CONFIG_BCM_KF_NETFILTER
+	if (bcm_ctnetlink_dump(skb, ct) < 0)
+		goto nla_put_failure;
+#endif
 
 	nlmsg_end(skb, nlh);
 	return skb->len;
@@ -639,7 +629,7 @@ static size_t ctnetlink_proto_size(const struct nf_conn *ct)
 	len = nla_policy_len(cta_ip_nla_policy, CTA_IP_MAX + 1);
 	len *= 3u; /* ORIG, REPLY, MASTER */
 
-	l4proto = nf_ct_l4proto_find(nf_ct_protonum(ct));
+	l4proto = __nf_ct_l4proto_find(nf_ct_l3num(ct), nf_ct_protonum(ct));
 	len += l4proto->nlattr_size;
 	if (l4proto->nlattr_tuple_size) {
 		len4 = l4proto->nlattr_tuple_size();
@@ -704,7 +694,7 @@ static size_t ctnetlink_nlmsg_size(const struct nf_conn *ct)
 	       + nla_total_size(0) /* CTA_HELP */
 	       + nla_total_size(NF_CT_HELPER_NAME_LEN) /* CTA_HELP_NAME */
 	       + ctnetlink_secctx_size(ct)
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 	       + 2 * nla_total_size(0) /* CTA_NAT_SEQ_ADJ_ORIG|REPL */
 	       + 6 * nla_total_size(sizeof(u_int32_t)) /* CTA_NAT_SEQ_OFFSET */
 #endif
@@ -716,15 +706,19 @@ static size_t ctnetlink_nlmsg_size(const struct nf_conn *ct)
 #endif
 	       + ctnetlink_proto_size(ct)
 	       + ctnetlink_label_size(ct)
+#ifdef CONFIG_BCM_KF_NETFILTER
+	       + bcm_ctnetlink_size(ct)
+#endif
 	       ;
 }
 
 static int
-ctnetlink_conntrack_event(unsigned int events, const struct nf_ct_event *item)
+ctnetlink_conntrack_event(unsigned int events, struct nf_ct_event *item)
 {
 	const struct nf_conntrack_zone *zone;
 	struct net *net;
 	struct nlmsghdr *nlh;
+	struct nfgenmsg *nfmsg;
 	struct nlattr *nest_parms;
 	struct nf_conn *ct = item->ct;
 	struct sk_buff *skb;
@@ -754,14 +748,18 @@ ctnetlink_conntrack_event(unsigned int events, const struct nf_ct_event *item)
 		goto errout;
 
 	type = nfnl_msg_type(NFNL_SUBSYS_CTNETLINK, type);
-	nlh = nfnl_msg_put(skb, item->portid, 0, type, flags, nf_ct_l3num(ct),
-			   NFNETLINK_V0, 0);
-	if (!nlh)
+	nlh = nlmsg_put(skb, item->portid, 0, type, sizeof(*nfmsg), flags);
+	if (nlh == NULL)
 		goto nlmsg_failure;
+
+	nfmsg = nlmsg_data(nlh);
+	nfmsg->nfgen_family = nf_ct_l3num(ct);
+	nfmsg->version	= NFNETLINK_V0;
+	nfmsg->res_id	= 0;
 
 	zone = nf_ct_zone(ct);
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_ORIG);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_ORIG | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, nf_ct_tuple(ct, IP_CT_DIR_ORIGINAL)) < 0)
@@ -771,7 +769,7 @@ ctnetlink_conntrack_event(unsigned int events, const struct nf_ct_event *item)
 		goto nla_put_failure;
 	nla_nest_end(skb, nest_parms);
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_REPLY);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_REPLY | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, nf_ct_tuple(ct, IP_CT_DIR_REPLY)) < 0)
@@ -792,19 +790,15 @@ ctnetlink_conntrack_event(unsigned int events, const struct nf_ct_event *item)
 		goto nla_put_failure;
 
 	if (events & (1 << IPCT_DESTROY)) {
-		if (ctnetlink_dump_timeout(skb, ct, true) < 0)
-			goto nla_put_failure;
-
 		if (ctnetlink_dump_acct(skb, ct, type) < 0 ||
-		    ctnetlink_dump_timestamp(skb, ct) < 0 ||
-		    ctnetlink_dump_protoinfo(skb, ct, true) < 0)
+		    ctnetlink_dump_timestamp(skb, ct) < 0)
 			goto nla_put_failure;
 	} else {
-		if (ctnetlink_dump_timeout(skb, ct, false) < 0)
+		if (ctnetlink_dump_timeout(skb, ct) < 0)
 			goto nla_put_failure;
 
-		if (events & (1 << IPCT_PROTOINFO) &&
-		    ctnetlink_dump_protoinfo(skb, ct, false) < 0)
+		if (events & (1 << IPCT_PROTOINFO)
+		    && ctnetlink_dump_protoinfo(skb, ct) < 0)
 			goto nla_put_failure;
 
 		if ((events & (1 << IPCT_HELPER) || nfct_help(ct))
@@ -834,7 +828,12 @@ ctnetlink_conntrack_event(unsigned int events, const struct nf_ct_event *item)
 	}
 
 #ifdef CONFIG_NF_CONNTRACK_MARK
-	if (ctnetlink_dump_mark(skb, ct, events & (1 << IPCT_MARK)))
+	if ((events & (1 << IPCT_MARK) || ct->mark)
+	    && ctnetlink_dump_mark(skb, ct) < 0)
+		goto nla_put_failure;
+#endif
+#ifdef CONFIG_BCM_KF_NETFILTER
+	if (bcm_ctnetlink_dump(skb, ct) < 0)
 		goto nla_put_failure;
 #endif
 	nlmsg_end(skb, nlh);
@@ -865,192 +864,39 @@ static int ctnetlink_done(struct netlink_callback *cb)
 	return 0;
 }
 
-struct ctnetlink_filter_u32 {
-	u32 val;
-	u32 mask;
-};
-
 struct ctnetlink_filter {
-	u8 family;
-
-	u_int32_t orig_flags;
-	u_int32_t reply_flags;
-
-	struct nf_conntrack_tuple orig;
-	struct nf_conntrack_tuple reply;
-	struct nf_conntrack_zone zone;
-
-	struct ctnetlink_filter_u32 mark;
-	struct ctnetlink_filter_u32 status;
+	struct {
+		u_int32_t val;
+		u_int32_t mask;
+	} mark;
 };
-
-static const struct nla_policy cta_filter_nla_policy[CTA_FILTER_MAX + 1] = {
-	[CTA_FILTER_ORIG_FLAGS]		= { .type = NLA_U32 },
-	[CTA_FILTER_REPLY_FLAGS]	= { .type = NLA_U32 },
-};
-
-static int ctnetlink_parse_filter(const struct nlattr *attr,
-				  struct ctnetlink_filter *filter)
-{
-	struct nlattr *tb[CTA_FILTER_MAX + 1];
-	int ret = 0;
-
-	ret = nla_parse_nested(tb, CTA_FILTER_MAX, attr, cta_filter_nla_policy,
-			       NULL);
-	if (ret)
-		return ret;
-
-	if (tb[CTA_FILTER_ORIG_FLAGS]) {
-		filter->orig_flags = nla_get_u32(tb[CTA_FILTER_ORIG_FLAGS]);
-		if (filter->orig_flags & ~CTA_FILTER_F_ALL)
-			return -EOPNOTSUPP;
-	}
-
-	if (tb[CTA_FILTER_REPLY_FLAGS]) {
-		filter->reply_flags = nla_get_u32(tb[CTA_FILTER_REPLY_FLAGS]);
-		if (filter->reply_flags & ~CTA_FILTER_F_ALL)
-			return -EOPNOTSUPP;
-	}
-
-	return 0;
-}
-
-static int ctnetlink_parse_zone(const struct nlattr *attr,
-				struct nf_conntrack_zone *zone);
-static int ctnetlink_parse_tuple_filter(const struct nlattr * const cda[],
-					 struct nf_conntrack_tuple *tuple,
-					 u32 type, u_int8_t l3num,
-					 struct nf_conntrack_zone *zone,
-					 u_int32_t flags);
-
-static int ctnetlink_filter_parse_mark(struct ctnetlink_filter_u32 *mark,
-				       const struct nlattr * const cda[])
-{
-#ifdef CONFIG_NF_CONNTRACK_MARK
-	if (cda[CTA_MARK]) {
-		mark->val = ntohl(nla_get_be32(cda[CTA_MARK]));
-
-		if (cda[CTA_MARK_MASK])
-			mark->mask = ntohl(nla_get_be32(cda[CTA_MARK_MASK]));
-		else
-			mark->mask = 0xffffffff;
-	} else if (cda[CTA_MARK_MASK]) {
-		return -EINVAL;
-	}
-#endif
-	return 0;
-}
-
-static int ctnetlink_filter_parse_status(struct ctnetlink_filter_u32 *status,
-					 const struct nlattr * const cda[])
-{
-	if (cda[CTA_STATUS]) {
-		status->val = ntohl(nla_get_be32(cda[CTA_STATUS]));
-		if (cda[CTA_STATUS_MASK])
-			status->mask = ntohl(nla_get_be32(cda[CTA_STATUS_MASK]));
-		else
-			status->mask = status->val;
-
-		/* status->val == 0? always true, else always false. */
-		if (status->mask == 0)
-			return -EINVAL;
-	} else if (cda[CTA_STATUS_MASK]) {
-		return -EINVAL;
-	}
-
-	/* CTA_STATUS is NLA_U32, if this fires UAPI needs to be extended */
-	BUILD_BUG_ON(__IPS_MAX_BIT >= 32);
-	return 0;
-}
 
 static struct ctnetlink_filter *
-ctnetlink_alloc_filter(const struct nlattr * const cda[], u8 family)
+ctnetlink_alloc_filter(const struct nlattr * const cda[])
 {
+#ifdef CONFIG_NF_CONNTRACK_MARK
 	struct ctnetlink_filter *filter;
-	int err;
-
-#ifndef CONFIG_NF_CONNTRACK_MARK
-	if (cda[CTA_MARK] || cda[CTA_MARK_MASK])
-		return ERR_PTR(-EOPNOTSUPP);
-#endif
 
 	filter = kzalloc(sizeof(*filter), GFP_KERNEL);
 	if (filter == NULL)
 		return ERR_PTR(-ENOMEM);
 
-	filter->family = family;
-
-	err = ctnetlink_filter_parse_mark(&filter->mark, cda);
-	if (err)
-		goto err_filter;
-
-	err = ctnetlink_filter_parse_status(&filter->status, cda);
-	if (err)
-		goto err_filter;
-
-	if (!cda[CTA_FILTER])
-		return filter;
-
-	err = ctnetlink_parse_zone(cda[CTA_ZONE], &filter->zone);
-	if (err < 0)
-		goto err_filter;
-
-	err = ctnetlink_parse_filter(cda[CTA_FILTER], filter);
-	if (err < 0)
-		goto err_filter;
-
-	if (filter->orig_flags) {
-		if (!cda[CTA_TUPLE_ORIG]) {
-			err = -EINVAL;
-			goto err_filter;
-		}
-
-		err = ctnetlink_parse_tuple_filter(cda, &filter->orig,
-						   CTA_TUPLE_ORIG,
-						   filter->family,
-						   &filter->zone,
-						   filter->orig_flags);
-		if (err < 0)
-			goto err_filter;
-	}
-
-	if (filter->reply_flags) {
-		if (!cda[CTA_TUPLE_REPLY]) {
-			err = -EINVAL;
-			goto err_filter;
-		}
-
-		err = ctnetlink_parse_tuple_filter(cda, &filter->reply,
-						   CTA_TUPLE_REPLY,
-						   filter->family,
-						   &filter->zone,
-						   filter->reply_flags);
-		if (err < 0)
-			goto err_filter;
-	}
+	filter->mark.val = ntohl(nla_get_be32(cda[CTA_MARK]));
+	filter->mark.mask = ntohl(nla_get_be32(cda[CTA_MARK_MASK]));
 
 	return filter;
-
-err_filter:
-	kfree(filter);
-
-	return ERR_PTR(err);
-}
-
-static bool ctnetlink_needs_filter(u8 family, const struct nlattr * const *cda)
-{
-	return family || cda[CTA_MARK] || cda[CTA_FILTER] || cda[CTA_STATUS];
+#else
+	return ERR_PTR(-EOPNOTSUPP);
+#endif
 }
 
 static int ctnetlink_start(struct netlink_callback *cb)
 {
 	const struct nlattr * const *cda = cb->data;
 	struct ctnetlink_filter *filter = NULL;
-	struct nfgenmsg *nfmsg = nlmsg_data(cb->nlh);
-	u8 family = nfmsg->nfgen_family;
 
-	if (ctnetlink_needs_filter(family, cda)) {
-		filter = ctnetlink_alloc_filter(cda, family);
+	if (cda[CTA_MARK] && cda[CTA_MARK_MASK]) {
+		filter = ctnetlink_alloc_filter(cda);
 		if (IS_ERR(filter))
 			return PTR_ERR(filter);
 	}
@@ -1059,130 +905,30 @@ static int ctnetlink_start(struct netlink_callback *cb)
 	return 0;
 }
 
-static int ctnetlink_filter_match_tuple(struct nf_conntrack_tuple *filter_tuple,
-					struct nf_conntrack_tuple *ct_tuple,
-					u_int32_t flags, int family)
-{
-	switch (family) {
-	case NFPROTO_IPV4:
-		if ((flags & CTA_FILTER_FLAG(CTA_IP_SRC)) &&
-		    filter_tuple->src.u3.ip != ct_tuple->src.u3.ip)
-			return  0;
-
-		if ((flags & CTA_FILTER_FLAG(CTA_IP_DST)) &&
-		    filter_tuple->dst.u3.ip != ct_tuple->dst.u3.ip)
-			return  0;
-		break;
-	case NFPROTO_IPV6:
-		if ((flags & CTA_FILTER_FLAG(CTA_IP_SRC)) &&
-		    !ipv6_addr_cmp(&filter_tuple->src.u3.in6,
-				   &ct_tuple->src.u3.in6))
-			return 0;
-
-		if ((flags & CTA_FILTER_FLAG(CTA_IP_DST)) &&
-		    !ipv6_addr_cmp(&filter_tuple->dst.u3.in6,
-				   &ct_tuple->dst.u3.in6))
-			return 0;
-		break;
-	}
-
-	if ((flags & CTA_FILTER_FLAG(CTA_PROTO_NUM)) &&
-	    filter_tuple->dst.protonum != ct_tuple->dst.protonum)
-		return 0;
-
-	switch (ct_tuple->dst.protonum) {
-	case IPPROTO_TCP:
-	case IPPROTO_UDP:
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_SRC_PORT)) &&
-		    filter_tuple->src.u.tcp.port != ct_tuple->src.u.tcp.port)
-			return 0;
-
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_DST_PORT)) &&
-		    filter_tuple->dst.u.tcp.port != ct_tuple->dst.u.tcp.port)
-			return 0;
-		break;
-	case IPPROTO_ICMP:
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_ICMP_TYPE)) &&
-		    filter_tuple->dst.u.icmp.type != ct_tuple->dst.u.icmp.type)
-			return 0;
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_ICMP_CODE)) &&
-		    filter_tuple->dst.u.icmp.code != ct_tuple->dst.u.icmp.code)
-			return 0;
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_ICMP_ID)) &&
-		    filter_tuple->src.u.icmp.id != ct_tuple->src.u.icmp.id)
-			return 0;
-		break;
-	case IPPROTO_ICMPV6:
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_ICMPV6_TYPE)) &&
-		    filter_tuple->dst.u.icmp.type != ct_tuple->dst.u.icmp.type)
-			return 0;
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_ICMPV6_CODE)) &&
-		    filter_tuple->dst.u.icmp.code != ct_tuple->dst.u.icmp.code)
-			return 0;
-		if ((flags & CTA_FILTER_FLAG(CTA_PROTO_ICMPV6_ID)) &&
-		    filter_tuple->src.u.icmp.id != ct_tuple->src.u.icmp.id)
-			return 0;
-		break;
-	}
-
-	return 1;
-}
-
 static int ctnetlink_filter_match(struct nf_conn *ct, void *data)
 {
 	struct ctnetlink_filter *filter = data;
-	struct nf_conntrack_tuple *tuple;
-	u32 status;
 
 	if (filter == NULL)
-		goto out;
-
-	/* Match entries of a given L3 protocol number.
-	 * If it is not specified, ie. l3proto == 0,
-	 * then match everything.
-	 */
-	if (filter->family && nf_ct_l3num(ct) != filter->family)
-		goto ignore_entry;
-
-	if (filter->orig_flags) {
-		tuple = nf_ct_tuple(ct, IP_CT_DIR_ORIGINAL);
-		if (!ctnetlink_filter_match_tuple(&filter->orig, tuple,
-						  filter->orig_flags,
-						  filter->family))
-			goto ignore_entry;
-	}
-
-	if (filter->reply_flags) {
-		tuple = nf_ct_tuple(ct, IP_CT_DIR_REPLY);
-		if (!ctnetlink_filter_match_tuple(&filter->reply, tuple,
-						  filter->reply_flags,
-						  filter->family))
-			goto ignore_entry;
-	}
+		return 1;
 
 #ifdef CONFIG_NF_CONNTRACK_MARK
-	if ((READ_ONCE(ct->mark) & filter->mark.mask) != filter->mark.val)
-		goto ignore_entry;
+	if ((ct->mark & filter->mark.mask) == filter->mark.val)
+		return 1;
 #endif
-	status = (u32)READ_ONCE(ct->status);
-	if ((status & filter->status.mask) != filter->status.val)
-		goto ignore_entry;
 
-out:
-	return 1;
-
-ignore_entry:
 	return 0;
 }
 
 static int
 ctnetlink_dump_table(struct sk_buff *skb, struct netlink_callback *cb)
 {
-	unsigned int flags = cb->data ? NLM_F_DUMP_FILTERED : 0;
 	struct net *net = sock_net(skb->sk);
 	struct nf_conn *ct, *last;
 	struct nf_conntrack_tuple_hash *h;
 	struct hlist_nulls_node *n;
+	struct nfgenmsg *nfmsg = nlmsg_data(cb->nlh);
+	u_int8_t l3proto = nfmsg->nfgen_family;
 	struct nf_conn *nf_ct_evict[8];
 	int res, i;
 	spinlock_t *lockp;
@@ -1213,7 +959,7 @@ restart:
 			ct = nf_ct_tuplehash_to_ctrack(h);
 			if (nf_ct_is_expired(ct)) {
 				if (i < ARRAY_SIZE(nf_ct_evict) &&
-				    refcount_inc_not_zero(&ct->ct_general.use))
+				    atomic_inc_not_zero(&ct->ct_general.use))
 					nf_ct_evict[i++] = ct;
 				continue;
 			}
@@ -1221,6 +967,11 @@ restart:
 			if (!net_eq(net, nf_ct_net(ct)))
 				continue;
 
+			/* Dump entries of a given L3 protocol number.
+			 * If it is not specified, ie. l3proto == 0,
+			 * then dump everything. */
+			if (l3proto && nf_ct_l3num(ct) != l3proto)
+				continue;
 			if (cb->args[1]) {
 				if (ct != last)
 					continue;
@@ -1229,11 +980,13 @@ restart:
 			if (!ctnetlink_filter_match(ct, cb->data))
 				continue;
 
+			rcu_read_lock();
 			res =
 			ctnetlink_fill_info(skb, NETLINK_CB(cb->skb).portid,
 					    cb->nlh->nlmsg_seq,
 					    NFNL_MSG_TYPE(cb->nlh->nlmsg_type),
-					    ct, true, flags);
+					    ct);
+			rcu_read_unlock();
 			if (res < 0) {
 				nf_conntrack_get(&ct->ct_general);
 				cb->args[1] = (unsigned long)ct;
@@ -1268,69 +1021,50 @@ out:
 }
 
 static int ipv4_nlattr_to_tuple(struct nlattr *tb[],
-				struct nf_conntrack_tuple *t,
-				u_int32_t flags)
+				struct nf_conntrack_tuple *t)
 {
-	if (flags & CTA_FILTER_FLAG(CTA_IP_SRC)) {
-		if (!tb[CTA_IP_V4_SRC])
-			return -EINVAL;
+	if (!tb[CTA_IP_V4_SRC] || !tb[CTA_IP_V4_DST])
+		return -EINVAL;
 
-		t->src.u3.ip = nla_get_in_addr(tb[CTA_IP_V4_SRC]);
-	}
-
-	if (flags & CTA_FILTER_FLAG(CTA_IP_DST)) {
-		if (!tb[CTA_IP_V4_DST])
-			return -EINVAL;
-
-		t->dst.u3.ip = nla_get_in_addr(tb[CTA_IP_V4_DST]);
-	}
+	t->src.u3.ip = nla_get_in_addr(tb[CTA_IP_V4_SRC]);
+	t->dst.u3.ip = nla_get_in_addr(tb[CTA_IP_V4_DST]);
 
 	return 0;
 }
 
 static int ipv6_nlattr_to_tuple(struct nlattr *tb[],
-				struct nf_conntrack_tuple *t,
-				u_int32_t flags)
+				struct nf_conntrack_tuple *t)
 {
-	if (flags & CTA_FILTER_FLAG(CTA_IP_SRC)) {
-		if (!tb[CTA_IP_V6_SRC])
-			return -EINVAL;
+	if (!tb[CTA_IP_V6_SRC] || !tb[CTA_IP_V6_DST])
+		return -EINVAL;
 
-		t->src.u3.in6 = nla_get_in6_addr(tb[CTA_IP_V6_SRC]);
-	}
-
-	if (flags & CTA_FILTER_FLAG(CTA_IP_DST)) {
-		if (!tb[CTA_IP_V6_DST])
-			return -EINVAL;
-
-		t->dst.u3.in6 = nla_get_in6_addr(tb[CTA_IP_V6_DST]);
-	}
+	t->src.u3.in6 = nla_get_in6_addr(tb[CTA_IP_V6_SRC]);
+	t->dst.u3.in6 = nla_get_in6_addr(tb[CTA_IP_V6_DST]);
 
 	return 0;
 }
 
 static int ctnetlink_parse_tuple_ip(struct nlattr *attr,
-				    struct nf_conntrack_tuple *tuple,
-				    u_int32_t flags)
+				    struct nf_conntrack_tuple *tuple)
 {
 	struct nlattr *tb[CTA_IP_MAX+1];
 	int ret = 0;
 
-	ret = nla_parse_nested_deprecated(tb, CTA_IP_MAX, attr, NULL, NULL);
+	ret = nla_parse_nested(tb, CTA_IP_MAX, attr, NULL, NULL);
 	if (ret < 0)
 		return ret;
 
-	ret = nla_validate_nested_deprecated(attr, CTA_IP_MAX,
-					     cta_ip_nla_policy, NULL);
+	ret = nla_validate_nested(attr, CTA_IP_MAX,
+				  cta_ip_nla_policy, NULL);
 	if (ret)
 		return ret;
 
 	switch (tuple->src.l3num) {
 	case NFPROTO_IPV4:
-		ret = ipv4_nlattr_to_tuple(tb, tuple, flags);
+		ret = ipv4_nlattr_to_tuple(tb, tuple);
 		break;
 	case NFPROTO_IPV6:
-		ret = ipv6_nlattr_to_tuple(tb, tuple, flags);
+		ret = ipv6_nlattr_to_tuple(tb, tuple);
 		break;
 	}
 
@@ -1342,35 +1076,29 @@ static const struct nla_policy proto_nla_policy[CTA_PROTO_MAX+1] = {
 };
 
 static int ctnetlink_parse_tuple_proto(struct nlattr *attr,
-				       struct nf_conntrack_tuple *tuple,
-				       u_int32_t flags)
+				       struct nf_conntrack_tuple *tuple)
 {
 	const struct nf_conntrack_l4proto *l4proto;
 	struct nlattr *tb[CTA_PROTO_MAX+1];
 	int ret = 0;
 
-	ret = nla_parse_nested_deprecated(tb, CTA_PROTO_MAX, attr,
-					  proto_nla_policy, NULL);
+	ret = nla_parse_nested(tb, CTA_PROTO_MAX, attr, proto_nla_policy,
+			       NULL);
 	if (ret < 0)
 		return ret;
 
-	if (!(flags & CTA_FILTER_FLAG(CTA_PROTO_NUM)))
-		return 0;
-
 	if (!tb[CTA_PROTO_NUM])
 		return -EINVAL;
-
 	tuple->dst.protonum = nla_get_u8(tb[CTA_PROTO_NUM]);
 
 	rcu_read_lock();
-	l4proto = nf_ct_l4proto_find(tuple->dst.protonum);
+	l4proto = __nf_ct_l4proto_find(tuple->src.l3num, tuple->dst.protonum);
 
 	if (likely(l4proto->nlattr_to_tuple)) {
-		ret = nla_validate_nested_deprecated(attr, CTA_PROTO_MAX,
-						     l4proto->nla_policy,
-						     NULL);
+		ret = nla_validate_nested(attr, CTA_PROTO_MAX,
+					  l4proto->nla_policy, NULL);
 		if (ret == 0)
-			ret = l4proto->nlattr_to_tuple(tb, tuple, flags);
+			ret = l4proto->nlattr_to_tuple(tb, tuple);
 	}
 
 	rcu_read_unlock();
@@ -1421,59 +1149,40 @@ static const struct nla_policy tuple_nla_policy[CTA_TUPLE_MAX+1] = {
 	[CTA_TUPLE_ZONE]	= { .type = NLA_U16 },
 };
 
-#define CTA_FILTER_F_ALL_CTA_PROTO \
-  (CTA_FILTER_F_CTA_PROTO_SRC_PORT | \
-   CTA_FILTER_F_CTA_PROTO_DST_PORT | \
-   CTA_FILTER_F_CTA_PROTO_ICMP_TYPE | \
-   CTA_FILTER_F_CTA_PROTO_ICMP_CODE | \
-   CTA_FILTER_F_CTA_PROTO_ICMP_ID | \
-   CTA_FILTER_F_CTA_PROTO_ICMPV6_TYPE | \
-   CTA_FILTER_F_CTA_PROTO_ICMPV6_CODE | \
-   CTA_FILTER_F_CTA_PROTO_ICMPV6_ID)
-
 static int
-ctnetlink_parse_tuple_filter(const struct nlattr * const cda[],
-			      struct nf_conntrack_tuple *tuple, u32 type,
-			      u_int8_t l3num, struct nf_conntrack_zone *zone,
-			      u_int32_t flags)
+ctnetlink_parse_tuple(const struct nlattr * const cda[],
+		      struct nf_conntrack_tuple *tuple, u32 type,
+		      u_int8_t l3num, struct nf_conntrack_zone *zone)
 {
 	struct nlattr *tb[CTA_TUPLE_MAX+1];
 	int err;
 
 	memset(tuple, 0, sizeof(*tuple));
 
-	err = nla_parse_nested_deprecated(tb, CTA_TUPLE_MAX, cda[type],
-					  tuple_nla_policy, NULL);
+	err = nla_parse_nested(tb, CTA_TUPLE_MAX, cda[type], tuple_nla_policy,
+			       NULL);
 	if (err < 0)
 		return err;
+
+	if (!tb[CTA_TUPLE_IP])
+		return -EINVAL;
 
 	if (l3num != NFPROTO_IPV4 && l3num != NFPROTO_IPV6)
 		return -EOPNOTSUPP;
 	tuple->src.l3num = l3num;
 
-	if (flags & CTA_FILTER_FLAG(CTA_IP_DST) ||
-	    flags & CTA_FILTER_FLAG(CTA_IP_SRC)) {
-		if (!tb[CTA_TUPLE_IP])
-			return -EINVAL;
+	err = ctnetlink_parse_tuple_ip(tb[CTA_TUPLE_IP], tuple);
+	if (err < 0)
+		return err;
 
-		err = ctnetlink_parse_tuple_ip(tb[CTA_TUPLE_IP], tuple, flags);
-		if (err < 0)
-			return err;
-	}
-
-	if (flags & CTA_FILTER_FLAG(CTA_PROTO_NUM)) {
-		if (!tb[CTA_TUPLE_PROTO])
-			return -EINVAL;
-
-		err = ctnetlink_parse_tuple_proto(tb[CTA_TUPLE_PROTO], tuple, flags);
-		if (err < 0)
-			return err;
-	} else if (flags & CTA_FILTER_FLAG(ALL_CTA_PROTO)) {
-		/* Can't manage proto flags without a protonum  */
+	if (!tb[CTA_TUPLE_PROTO])
 		return -EINVAL;
-	}
 
-	if ((flags & CTA_FILTER_FLAG(CTA_TUPLE_ZONE)) && tb[CTA_TUPLE_ZONE]) {
+	err = ctnetlink_parse_tuple_proto(tb[CTA_TUPLE_PROTO], tuple);
+	if (err < 0)
+		return err;
+
+	if (tb[CTA_TUPLE_ZONE]) {
 		if (!zone)
 			return -EINVAL;
 
@@ -1492,15 +1201,6 @@ ctnetlink_parse_tuple_filter(const struct nlattr * const cda[],
 	return 0;
 }
 
-static int
-ctnetlink_parse_tuple(const struct nlattr * const cda[],
-		      struct nf_conntrack_tuple *tuple, u32 type,
-		      u_int8_t l3num, struct nf_conntrack_zone *zone)
-{
-	return ctnetlink_parse_tuple_filter(cda, tuple, type, l3num, zone,
-					    CTA_FILTER_FLAG(ALL));
-}
-
 static const struct nla_policy help_nla_policy[CTA_HELP_MAX+1] = {
 	[CTA_HELP_NAME]		= { .type = NLA_NUL_STRING,
 				    .len = NF_CT_HELPER_NAME_LEN - 1 },
@@ -1512,8 +1212,7 @@ static int ctnetlink_parse_help(const struct nlattr *attr, char **helper_name,
 	int err;
 	struct nlattr *tb[CTA_HELP_MAX+1];
 
-	err = nla_parse_nested_deprecated(tb, CTA_HELP_MAX, attr,
-					  help_nla_policy, NULL);
+	err = nla_parse_nested(tb, CTA_HELP_MAX, attr, help_nla_policy, NULL);
 	if (err < 0)
 		return err;
 
@@ -1548,54 +1247,47 @@ static const struct nla_policy ct_nla_policy[CTA_MAX+1] = {
 				    .len = NF_CT_LABELS_MAX_SIZE },
 	[CTA_LABELS_MASK]	= { .type = NLA_BINARY,
 				    .len = NF_CT_LABELS_MAX_SIZE },
-	[CTA_FILTER]		= { .type = NLA_NESTED },
-	[CTA_STATUS_MASK]	= { .type = NLA_U32 },
 };
 
 static int ctnetlink_flush_iterate(struct nf_conn *ct, void *data)
 {
+	if (test_bit(IPS_OFFLOAD_BIT, &ct->status))
+		return 0;
+
 	return ctnetlink_filter_match(ct, data);
 }
 
 static int ctnetlink_flush_conntrack(struct net *net,
 				     const struct nlattr * const cda[],
-				     u32 portid, int report, u8 family)
+				     u32 portid, int report)
 {
 	struct ctnetlink_filter *filter = NULL;
 
-	if (ctnetlink_needs_filter(family, cda)) {
-		if (cda[CTA_FILTER])
-			return -EOPNOTSUPP;
-
-		filter = ctnetlink_alloc_filter(cda, family);
+	if (cda[CTA_MARK] && cda[CTA_MARK_MASK]) {
+		filter = ctnetlink_alloc_filter(cda);
 		if (IS_ERR(filter))
 			return PTR_ERR(filter);
 	}
-#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
-	/* For PP on ATOM, all active PP sessions to be deleted and disable PP to
-	 * avoid any new session creation when connection tracking entry is getting
-	 * flushed. This change is specific to PP on ATOM configuration only. */
-	ti_hil_pp_event (NETFILTER_CT_FLUSH_START, (void *)NULL);
-#endif
+
 	nf_ct_iterate_cleanup_net(net, ctnetlink_flush_iterate, filter,
 				  portid, report);
-#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
-	ti_hil_pp_event (NETFILTER_CT_FLUSH_END, (void *)NULL);
-#endif
 	kfree(filter);
 
 	return 0;
 }
 
-static int ctnetlink_del_conntrack(struct sk_buff *skb,
-				   const struct nfnl_info *info,
-				   const struct nlattr * const cda[])
+static int ctnetlink_del_conntrack(struct net *net, struct sock *ctnl,
+				   struct sk_buff *skb,
+				   const struct nlmsghdr *nlh,
+				   const struct nlattr * const cda[],
+				   struct netlink_ext_ack *extack)
 {
-	u8 family = info->nfmsg->nfgen_family;
 	struct nf_conntrack_tuple_hash *h;
 	struct nf_conntrack_tuple tuple;
-	struct nf_conntrack_zone zone;
 	struct nf_conn *ct;
+	struct nfgenmsg *nfmsg = nlmsg_data(nlh);
+	u_int8_t u3 = nfmsg->nfgen_family;
+	struct nf_conntrack_zone zone;
 	int err;
 
 	err = ctnetlink_parse_zone(cda[CTA_ZONE], &zone);
@@ -1604,26 +1296,29 @@ static int ctnetlink_del_conntrack(struct sk_buff *skb,
 
 	if (cda[CTA_TUPLE_ORIG])
 		err = ctnetlink_parse_tuple(cda, &tuple, CTA_TUPLE_ORIG,
-					    family, &zone);
+					    u3, &zone);
 	else if (cda[CTA_TUPLE_REPLY])
 		err = ctnetlink_parse_tuple(cda, &tuple, CTA_TUPLE_REPLY,
-					    family, &zone);
+					    u3, &zone);
 	else {
-		u_int8_t u3 = info->nfmsg->version ? family : AF_UNSPEC;
-
-		return ctnetlink_flush_conntrack(info->net, cda,
+		return ctnetlink_flush_conntrack(net, cda,
 						 NETLINK_CB(skb).portid,
-						 nlmsg_report(info->nlh), u3);
+						 nlmsg_report(nlh));
 	}
 
 	if (err < 0)
 		return err;
 
-	h = nf_conntrack_find_get(info->net, &zone, &tuple);
+	h = nf_conntrack_find_get(net, &zone, &tuple);
 	if (!h)
 		return -ENOENT;
 
 	ct = nf_ct_tuplehash_to_ctrack(h);
+
+	if (test_bit(IPS_OFFLOAD_BIT, &ct->status)) {
+		nf_ct_put(ct);
+		return -EBUSY;
+	}
 
 	if (cda[CTA_ID]) {
 		__be32 id = nla_get_be32(cda[CTA_ID]);
@@ -1634,25 +1329,28 @@ static int ctnetlink_del_conntrack(struct sk_buff *skb,
 		}
 	}
 
-	nf_ct_delete(ct, NETLINK_CB(skb).portid, nlmsg_report(info->nlh));
+	nf_ct_delete(ct, NETLINK_CB(skb).portid, nlmsg_report(nlh));
 	nf_ct_put(ct);
 
 	return 0;
 }
 
-static int ctnetlink_get_conntrack(struct sk_buff *skb,
-				   const struct nfnl_info *info,
-				   const struct nlattr * const cda[])
+static int ctnetlink_get_conntrack(struct net *net, struct sock *ctnl,
+				   struct sk_buff *skb,
+				   const struct nlmsghdr *nlh,
+				   const struct nlattr * const cda[],
+				   struct netlink_ext_ack *extack)
 {
-	u_int8_t u3 = info->nfmsg->nfgen_family;
 	struct nf_conntrack_tuple_hash *h;
 	struct nf_conntrack_tuple tuple;
-	struct nf_conntrack_zone zone;
-	struct sk_buff *skb2;
 	struct nf_conn *ct;
+	struct sk_buff *skb2 = NULL;
+	struct nfgenmsg *nfmsg = nlmsg_data(nlh);
+	u_int8_t u3 = nfmsg->nfgen_family;
+	struct nf_conntrack_zone zone;
 	int err;
 
-	if (info->nlh->nlmsg_flags & NLM_F_DUMP) {
+	if (nlh->nlmsg_flags & NLM_F_DUMP) {
 		struct netlink_dump_control c = {
 			.start = ctnetlink_start,
 			.dump = ctnetlink_dump_table,
@@ -1660,7 +1358,7 @@ static int ctnetlink_get_conntrack(struct sk_buff *skb,
 			.data = (void *)cda,
 		};
 
-		return netlink_dump_start(info->sk, skb, info->nlh, &c);
+		return netlink_dump_start(ctnl, skb, nlh, &c);
 	}
 
 	err = ctnetlink_parse_zone(cda[CTA_ZONE], &zone);
@@ -1679,29 +1377,38 @@ static int ctnetlink_get_conntrack(struct sk_buff *skb,
 	if (err < 0)
 		return err;
 
-	h = nf_conntrack_find_get(info->net, &zone, &tuple);
+	h = nf_conntrack_find_get(net, &zone, &tuple);
 	if (!h)
 		return -ENOENT;
 
 	ct = nf_ct_tuplehash_to_ctrack(h);
 
+	err = -ENOMEM;
 	skb2 = nlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
-	if (!skb2) {
+	if (skb2 == NULL) {
 		nf_ct_put(ct);
 		return -ENOMEM;
 	}
 
-	err = ctnetlink_fill_info(skb2, NETLINK_CB(skb).portid,
-				  info->nlh->nlmsg_seq,
-				  NFNL_MSG_TYPE(info->nlh->nlmsg_type), ct,
-				  true, 0);
+	rcu_read_lock();
+	err = ctnetlink_fill_info(skb2, NETLINK_CB(skb).portid, nlh->nlmsg_seq,
+				  NFNL_MSG_TYPE(nlh->nlmsg_type), ct);
+	rcu_read_unlock();
 	nf_ct_put(ct);
-	if (err <= 0) {
-		kfree_skb(skb2);
-		return -ENOMEM;
-	}
+	if (err <= 0)
+		goto free;
 
-	return nfnetlink_unicast(skb2, info->net, NETLINK_CB(skb).portid);
+	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid, MSG_DONTWAIT);
+	if (err < 0)
+		goto out;
+
+	return 0;
+
+free:
+	kfree_skb(skb2);
+out:
+	/* this avoids a loop in nfnetlink. */
+	return err == -EAGAIN ? -ENOBUFS : err;
 }
 
 static int ctnetlink_done_list(struct netlink_callback *cb)
@@ -1748,20 +1455,14 @@ restart:
 					continue;
 				cb->args[1] = 0;
 			}
-
-			/* We can't dump extension info for the unconfirmed
-			 * list because unconfirmed conntracks can have
-			 * ct->ext reallocated (and thus freed).
-			 *
-			 * In the dying list case ct->ext can't be free'd
-			 * until after we drop pcpu->lock.
-			 */
+			rcu_read_lock();
 			res = ctnetlink_fill_info(skb, NETLINK_CB(cb->skb).portid,
 						  cb->nlh->nlmsg_seq,
 						  NFNL_MSG_TYPE(cb->nlh->nlmsg_type),
-						  ct, dying ? true : false, 0);
+						  ct);
+			rcu_read_unlock();
 			if (res < 0) {
-				if (!refcount_inc_not_zero(&ct->ct_general.use))
+				if (!atomic_inc_not_zero(&ct->ct_general.use))
 					continue;
 				cb->args[0] = cpu;
 				cb->args[1] = (unsigned long)ct;
@@ -1789,16 +1490,18 @@ ctnetlink_dump_dying(struct sk_buff *skb, struct netlink_callback *cb)
 	return ctnetlink_dump_list(skb, cb, true);
 }
 
-static int ctnetlink_get_ct_dying(struct sk_buff *skb,
-				  const struct nfnl_info *info,
-				  const struct nlattr * const cda[])
+static int ctnetlink_get_ct_dying(struct net *net, struct sock *ctnl,
+				  struct sk_buff *skb,
+				  const struct nlmsghdr *nlh,
+				  const struct nlattr * const cda[],
+				  struct netlink_ext_ack *extack)
 {
-	if (info->nlh->nlmsg_flags & NLM_F_DUMP) {
+	if (nlh->nlmsg_flags & NLM_F_DUMP) {
 		struct netlink_dump_control c = {
 			.dump = ctnetlink_dump_dying,
 			.done = ctnetlink_done_list,
 		};
-		return netlink_dump_start(info->sk, skb, info->nlh, &c);
+		return netlink_dump_start(ctnl, skb, nlh, &c);
 	}
 
 	return -EOPNOTSUPP;
@@ -1810,29 +1513,30 @@ ctnetlink_dump_unconfirmed(struct sk_buff *skb, struct netlink_callback *cb)
 	return ctnetlink_dump_list(skb, cb, false);
 }
 
-static int ctnetlink_get_ct_unconfirmed(struct sk_buff *skb,
-					const struct nfnl_info *info,
-					const struct nlattr * const cda[])
+static int ctnetlink_get_ct_unconfirmed(struct net *net, struct sock *ctnl,
+					struct sk_buff *skb,
+					const struct nlmsghdr *nlh,
+					const struct nlattr * const cda[],
+					struct netlink_ext_ack *extack)
 {
-	if (info->nlh->nlmsg_flags & NLM_F_DUMP) {
+	if (nlh->nlmsg_flags & NLM_F_DUMP) {
 		struct netlink_dump_control c = {
 			.dump = ctnetlink_dump_unconfirmed,
 			.done = ctnetlink_done_list,
 		};
-		return netlink_dump_start(info->sk, skb, info->nlh, &c);
+		return netlink_dump_start(ctnl, skb, nlh, &c);
 	}
 
 	return -EOPNOTSUPP;
 }
 
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 static int
 ctnetlink_parse_nat_setup(struct nf_conn *ct,
 			  enum nf_nat_manip_type manip,
 			  const struct nlattr *attr)
-	__must_hold(RCU)
 {
-	const struct nf_nat_hook *nat_hook;
+	struct nf_nat_hook *nat_hook;
 	int err;
 
 	nat_hook = rcu_dereference(nf_nat_hook);
@@ -1918,7 +1622,7 @@ ctnetlink_change_status(struct nf_conn *ct, const struct nlattr * const cda[])
 static int
 ctnetlink_setup_nat(struct nf_conn *ct, const struct nlattr * const cda[])
 {
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 	int ret;
 
 	if (!cda[CTA_NAT_DST] && !cda[CTA_NAT_SRC])
@@ -2011,29 +1715,13 @@ static int ctnetlink_change_timeout(struct nf_conn *ct,
 
 	if (timeout > INT_MAX)
 		timeout = INT_MAX;
-	WRITE_ONCE(ct->timeout, nfct_time_stamp + (u32)timeout);
+	ct->timeout = nfct_time_stamp + (u32)timeout;
 
 	if (test_bit(IPS_DYING_BIT, &ct->status))
 		return -ETIME;
 
 	return 0;
 }
-
-#if defined(CONFIG_NF_CONNTRACK_MARK)
-static void ctnetlink_change_mark(struct nf_conn *ct,
-				    const struct nlattr * const cda[])
-{
-	u32 mark, newmark, mask = 0;
-
-	if (cda[CTA_MARK_MASK])
-		mask = ~ntohl(nla_get_be32(cda[CTA_MARK_MASK]));
-
-	mark = ntohl(nla_get_be32(cda[CTA_MARK]));
-	newmark = (READ_ONCE(ct->mark) & mask) ^ mark;
-	if (newmark != READ_ONCE(ct->mark))
-		WRITE_ONCE(ct->mark, newmark);
-}
-#endif
 
 static const struct nla_policy protoinfo_policy[CTA_PROTOINFO_MAX+1] = {
 	[CTA_PROTOINFO_TCP]	= { .type = NLA_NESTED },
@@ -2049,14 +1737,16 @@ static int ctnetlink_change_protoinfo(struct nf_conn *ct,
 	struct nlattr *tb[CTA_PROTOINFO_MAX+1];
 	int err = 0;
 
-	err = nla_parse_nested_deprecated(tb, CTA_PROTOINFO_MAX, attr,
-					  protoinfo_policy, NULL);
+	err = nla_parse_nested(tb, CTA_PROTOINFO_MAX, attr, protoinfo_policy,
+			       NULL);
 	if (err < 0)
 		return err;
 
-	l4proto = nf_ct_l4proto_find(nf_ct_protonum(ct));
+	rcu_read_lock();
+	l4proto = __nf_ct_l4proto_find(nf_ct_l3num(ct), nf_ct_protonum(ct));
 	if (l4proto->from_nlattr)
 		err = l4proto->from_nlattr(tb, ct);
+	rcu_read_unlock();
 
 	return err;
 }
@@ -2073,8 +1763,7 @@ static int change_seq_adj(struct nf_ct_seqadj *seq,
 	int err;
 	struct nlattr *cda[CTA_SEQADJ_MAX+1];
 
-	err = nla_parse_nested_deprecated(cda, CTA_SEQADJ_MAX, attr,
-					  seqadj_policy, NULL);
+	err = nla_parse_nested(cda, CTA_SEQADJ_MAX, attr, seqadj_policy, NULL);
 	if (err < 0)
 		return err;
 
@@ -2151,9 +1840,8 @@ static int ctnetlink_change_synproxy(struct nf_conn *ct,
 	if (!synproxy)
 		return 0;
 
-	err = nla_parse_nested_deprecated(tb, CTA_SYNPROXY_MAX,
-					  cda[CTA_SYNPROXY], synproxy_policy,
-					  NULL);
+	err = nla_parse_nested(tb, CTA_SYNPROXY_MAX, cda[CTA_SYNPROXY],
+			       synproxy_policy, NULL);
 	if (err < 0)
 		return err;
 
@@ -2230,7 +1918,7 @@ ctnetlink_change_conntrack(struct nf_conn *ct,
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	if (cda[CTA_MARK])
-		ctnetlink_change_mark(ct, cda);
+		ct->mark = ntohl(nla_get_be32(cda[CTA_MARK]));
 #endif
 
 	if (cda[CTA_SEQ_ADJ_ORIG] || cda[CTA_SEQ_ADJ_REPLY]) {
@@ -2250,6 +1938,12 @@ ctnetlink_change_conntrack(struct nf_conn *ct,
 		if (err < 0)
 			return err;
 	}
+
+#ifdef CONFIG_BCM_KF_NETFILTER
+	err = bcm_ctnetlink_change(ct, cda);
+	if (err < 0)
+		return err;
+#endif
 
 	return 0;
 }
@@ -2323,8 +2017,7 @@ ctnetlink_create_conntrack(struct net *net,
 			if (helper->from_nlattr)
 				helper->from_nlattr(helpinfo, ct);
 
-			/* disable helper auto-assignment for this entry */
-			ct->status |= IPS_HELPER;
+			/* not in hash table yet so not strictly necessary */
 			RCU_INIT_POINTER(help->helper, helper);
 		}
 	} else {
@@ -2375,7 +2068,7 @@ ctnetlink_create_conntrack(struct net *net,
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	if (cda[CTA_MARK])
-		ctnetlink_change_mark(ct, cda);
+		ct->mark = ntohl(nla_get_be32(cda[CTA_MARK]));
 #endif
 
 	/* setup master conntrack: this is a confirmed expectation */
@@ -2404,15 +2097,12 @@ ctnetlink_create_conntrack(struct net *net,
 
 	err = nf_conntrack_hash_check_insert(ct);
 	if (err < 0)
-		goto err3;
+		goto err2;
 
 	rcu_read_unlock();
 
 	return ct;
 
-err3:
-	if (ct->master)
-		nf_ct_put(ct->master);
 err2:
 	rcu_read_unlock();
 err1:
@@ -2420,15 +2110,18 @@ err1:
 	return ERR_PTR(err);
 }
 
-static int ctnetlink_new_conntrack(struct sk_buff *skb,
-				   const struct nfnl_info *info,
-				   const struct nlattr * const cda[])
+static int ctnetlink_new_conntrack(struct net *net, struct sock *ctnl,
+				   struct sk_buff *skb,
+				   const struct nlmsghdr *nlh,
+				   const struct nlattr * const cda[],
+				   struct netlink_ext_ack *extack)
 {
 	struct nf_conntrack_tuple otuple, rtuple;
 	struct nf_conntrack_tuple_hash *h = NULL;
-	u_int8_t u3 = info->nfmsg->nfgen_family;
-	struct nf_conntrack_zone zone;
+	struct nfgenmsg *nfmsg = nlmsg_data(nlh);
 	struct nf_conn *ct;
+	u_int8_t u3 = nfmsg->nfgen_family;
+	struct nf_conntrack_zone zone;
 	int err;
 
 	err = ctnetlink_parse_zone(cda[CTA_ZONE], &zone);
@@ -2450,13 +2143,13 @@ static int ctnetlink_new_conntrack(struct sk_buff *skb,
 	}
 
 	if (cda[CTA_TUPLE_ORIG])
-		h = nf_conntrack_find_get(info->net, &zone, &otuple);
+		h = nf_conntrack_find_get(net, &zone, &otuple);
 	else if (cda[CTA_TUPLE_REPLY])
-		h = nf_conntrack_find_get(info->net, &zone, &rtuple);
+		h = nf_conntrack_find_get(net, &zone, &rtuple);
 
 	if (h == NULL) {
 		err = -ENOENT;
-		if (info->nlh->nlmsg_flags & NLM_F_CREATE) {
+		if (nlh->nlmsg_flags & NLM_F_CREATE) {
 			enum ip_conntrack_events events;
 
 			if (!cda[CTA_TUPLE_ORIG] || !cda[CTA_TUPLE_REPLY])
@@ -2464,8 +2157,8 @@ static int ctnetlink_new_conntrack(struct sk_buff *skb,
 			if (otuple.dst.protonum != rtuple.dst.protonum)
 				return -EINVAL;
 
-			ct = ctnetlink_create_conntrack(info->net, &zone, cda,
-							&otuple, &rtuple, u3);
+			ct = ctnetlink_create_conntrack(net, &zone, cda, &otuple,
+							&rtuple, u3);
 			if (IS_ERR(ct))
 				return PTR_ERR(ct);
 
@@ -2488,7 +2181,7 @@ static int ctnetlink_new_conntrack(struct sk_buff *skb,
 						      (1 << IPCT_SYNPROXY) |
 						      events,
 						      ct, NETLINK_CB(skb).portid,
-						      nlmsg_report(info->nlh));
+						      nlmsg_report(nlh));
 			nf_ct_put(ct);
 		}
 
@@ -2498,7 +2191,7 @@ static int ctnetlink_new_conntrack(struct sk_buff *skb,
 
 	err = -EEXIST;
 	ct = nf_ct_tuplehash_to_ctrack(h);
-	if (!(info->nlh->nlmsg_flags & NLM_F_EXCL)) {
+	if (!(nlh->nlmsg_flags & NLM_F_EXCL)) {
 		err = ctnetlink_change_conntrack(ct, cda);
 		if (err == 0) {
 			nf_conntrack_eventmask_report((1 << IPCT_REPLY) |
@@ -2510,7 +2203,7 @@ static int ctnetlink_new_conntrack(struct sk_buff *skb,
 						      (1 << IPCT_MARK) |
 						      (1 << IPCT_SYNPROXY),
 						      ct, NETLINK_CB(skb).portid,
-						      nlmsg_report(info->nlh));
+						      nlmsg_report(nlh));
 		}
 	}
 
@@ -2523,17 +2216,23 @@ ctnetlink_ct_stat_cpu_fill_info(struct sk_buff *skb, u32 portid, u32 seq,
 				__u16 cpu, const struct ip_conntrack_stat *st)
 {
 	struct nlmsghdr *nlh;
+	struct nfgenmsg *nfmsg;
 	unsigned int flags = portid ? NLM_F_MULTI : 0, event;
 
 	event = nfnl_msg_type(NFNL_SUBSYS_CTNETLINK,
 			      IPCTNL_MSG_CT_GET_STATS_CPU);
-	nlh = nfnl_msg_put(skb, portid, seq, event, flags, AF_UNSPEC,
-			   NFNETLINK_V0, htons(cpu));
-	if (!nlh)
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(*nfmsg), flags);
+	if (nlh == NULL)
 		goto nlmsg_failure;
+
+	nfmsg = nlmsg_data(nlh);
+	nfmsg->nfgen_family = AF_UNSPEC;
+	nfmsg->version      = NFNETLINK_V0;
+	nfmsg->res_id	    = htons(cpu);
 
 	if (nla_put_be32(skb, CTA_STATS_FOUND, htonl(st->found)) ||
 	    nla_put_be32(skb, CTA_STATS_INVALID, htonl(st->invalid)) ||
+	    nla_put_be32(skb, CTA_STATS_IGNORE, htonl(st->ignore)) ||
 	    nla_put_be32(skb, CTA_STATS_INSERT, htonl(st->insert)) ||
 	    nla_put_be32(skb, CTA_STATS_INSERT_FAILED,
 				htonl(st->insert_failed)) ||
@@ -2541,11 +2240,7 @@ ctnetlink_ct_stat_cpu_fill_info(struct sk_buff *skb, u32 portid, u32 seq,
 	    nla_put_be32(skb, CTA_STATS_EARLY_DROP, htonl(st->early_drop)) ||
 	    nla_put_be32(skb, CTA_STATS_ERROR, htonl(st->error)) ||
 	    nla_put_be32(skb, CTA_STATS_SEARCH_RESTART,
-				htonl(st->search_restart)) ||
-	    nla_put_be32(skb, CTA_STATS_CLASH_RESOLVE,
-				htonl(st->clash_resolve)) ||
-	    nla_put_be32(skb, CTA_STATS_CHAIN_TOOLONG,
-			 htonl(st->chaintoolong)))
+				htonl(st->search_restart)))
 		goto nla_put_failure;
 
 	nlmsg_end(skb, nlh);
@@ -2584,15 +2279,17 @@ ctnetlink_ct_stat_cpu_dump(struct sk_buff *skb, struct netlink_callback *cb)
 	return skb->len;
 }
 
-static int ctnetlink_stat_ct_cpu(struct sk_buff *skb,
-				 const struct nfnl_info *info,
-				 const struct nlattr * const cda[])
+static int ctnetlink_stat_ct_cpu(struct net *net, struct sock *ctnl,
+				 struct sk_buff *skb,
+				 const struct nlmsghdr *nlh,
+				 const struct nlattr * const cda[],
+				 struct netlink_ext_ack *extack)
 {
-	if (info->nlh->nlmsg_flags & NLM_F_DUMP) {
+	if (nlh->nlmsg_flags & NLM_F_DUMP) {
 		struct netlink_dump_control c = {
 			.dump = ctnetlink_ct_stat_cpu_dump,
 		};
-		return netlink_dump_start(info->sk, skb, info->nlh, &c);
+		return netlink_dump_start(ctnl, skb, nlh, &c);
 	}
 
 	return 0;
@@ -2602,17 +2299,21 @@ static int
 ctnetlink_stat_ct_fill_info(struct sk_buff *skb, u32 portid, u32 seq, u32 type,
 			    struct net *net)
 {
-	unsigned int flags = portid ? NLM_F_MULTI : 0, event;
-	unsigned int nr_conntracks;
 	struct nlmsghdr *nlh;
+	struct nfgenmsg *nfmsg;
+	unsigned int flags = portid ? NLM_F_MULTI : 0, event;
+	unsigned int nr_conntracks = atomic_read(&net->ct.count);
 
 	event = nfnl_msg_type(NFNL_SUBSYS_CTNETLINK, IPCTNL_MSG_CT_GET_STATS);
-	nlh = nfnl_msg_put(skb, portid, seq, event, flags, AF_UNSPEC,
-			   NFNETLINK_V0, 0);
-	if (!nlh)
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(*nfmsg), flags);
+	if (nlh == NULL)
 		goto nlmsg_failure;
 
-	nr_conntracks = nf_conntrack_count(net);
+	nfmsg = nlmsg_data(nlh);
+	nfmsg->nfgen_family = AF_UNSPEC;
+	nfmsg->version      = NFNETLINK_V0;
+	nfmsg->res_id	    = 0;
+
 	if (nla_put_be32(skb, CTA_STATS_GLOBAL_ENTRIES, htonl(nr_conntracks)))
 		goto nla_put_failure;
 
@@ -2628,8 +2329,10 @@ nlmsg_failure:
 	return -1;
 }
 
-static int ctnetlink_stat_ct(struct sk_buff *skb, const struct nfnl_info *info,
-			     const struct nlattr * const cda[])
+static int ctnetlink_stat_ct(struct net *net, struct sock *ctnl,
+			     struct sk_buff *skb, const struct nlmsghdr *nlh,
+			     const struct nlattr * const cda[],
+			     struct netlink_ext_ack *extack)
 {
 	struct sk_buff *skb2;
 	int err;
@@ -2639,15 +2342,23 @@ static int ctnetlink_stat_ct(struct sk_buff *skb, const struct nfnl_info *info,
 		return -ENOMEM;
 
 	err = ctnetlink_stat_ct_fill_info(skb2, NETLINK_CB(skb).portid,
-					  info->nlh->nlmsg_seq,
-					  NFNL_MSG_TYPE(info->nlh->nlmsg_type),
+					  nlh->nlmsg_seq,
+					  NFNL_MSG_TYPE(nlh->nlmsg_type),
 					  sock_net(skb->sk));
-	if (err <= 0) {
-		kfree_skb(skb2);
-		return -ENOMEM;
-	}
+	if (err <= 0)
+		goto free;
 
-	return nfnetlink_unicast(skb2, info->net, NETLINK_CB(skb).portid);
+	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid, MSG_DONTWAIT);
+	if (err < 0)
+		goto out;
+
+	return 0;
+
+free:
+	kfree_skb(skb2);
+out:
+	/* this avoids a loop in nfnetlink. */
+	return err == -EAGAIN ? -ENOBUFS : err;
 }
 
 static const struct nla_policy exp_nla_policy[CTA_EXPECT_MAX+1] = {
@@ -2686,9 +2397,7 @@ ctnetlink_glue_build_size(const struct nf_conn *ct)
 	       + nla_total_size(0) /* CTA_HELP */
 	       + nla_total_size(NF_CT_HELPER_NAME_LEN) /* CTA_HELP_NAME */
 	       + ctnetlink_secctx_size(ct)
-	       + ctnetlink_acct_size(ct)
-	       + ctnetlink_timestamp_size(ct)
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 	       + 2 * nla_total_size(0) /* CTA_NAT_SEQ_ADJ_ORIG|REPL */
 	       + 6 * nla_total_size(sizeof(u_int32_t)) /* CTA_NAT_SEQ_OFFSET */
 #endif
@@ -2699,7 +2408,16 @@ ctnetlink_glue_build_size(const struct nf_conn *ct)
 	       + nla_total_size(sizeof(u_int16_t)) /* CTA_ZONE|CTA_TUPLE_ZONE */
 #endif
 	       + ctnetlink_proto_size(ct)
+#ifdef CONFIG_BCM_KF_NETFILTER
+	       + bcm_ctnetlink_size(ct)
+#endif
 	       ;
+}
+
+static struct nf_conn *ctnetlink_glue_get_ct(const struct sk_buff *skb,
+					     enum ip_conntrack_info *ctinfo)
+{
+	return nf_ct_get(skb, ctinfo);
 }
 
 static int __ctnetlink_glue_build(struct sk_buff *skb, struct nf_conn *ct)
@@ -2709,7 +2427,7 @@ static int __ctnetlink_glue_build(struct sk_buff *skb, struct nf_conn *ct)
 
 	zone = nf_ct_zone(ct);
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_ORIG);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_ORIG | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, nf_ct_tuple(ct, IP_CT_DIR_ORIGINAL)) < 0)
@@ -2719,7 +2437,7 @@ static int __ctnetlink_glue_build(struct sk_buff *skb, struct nf_conn *ct)
 		goto nla_put_failure;
 	nla_nest_end(skb, nest_parms);
 
-	nest_parms = nla_nest_start(skb, CTA_TUPLE_REPLY);
+	nest_parms = nla_nest_start(skb, CTA_TUPLE_REPLY | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, nf_ct_tuple(ct, IP_CT_DIR_REPLY)) < 0)
@@ -2739,14 +2457,10 @@ static int __ctnetlink_glue_build(struct sk_buff *skb, struct nf_conn *ct)
 	if (ctnetlink_dump_status(skb, ct) < 0)
 		goto nla_put_failure;
 
-	if (ctnetlink_dump_timeout(skb, ct, false) < 0)
+	if (ctnetlink_dump_timeout(skb, ct) < 0)
 		goto nla_put_failure;
 
-	if (ctnetlink_dump_protoinfo(skb, ct, false) < 0)
-		goto nla_put_failure;
-
-	if (ctnetlink_dump_acct(skb, ct, IPCTNL_MSG_CT_GET) < 0 ||
-	    ctnetlink_dump_timestamp(skb, ct) < 0)
+	if (ctnetlink_dump_protoinfo(skb, ct) < 0)
 		goto nla_put_failure;
 
 	if (ctnetlink_dump_helpinfo(skb, ct) < 0)
@@ -2767,11 +2481,15 @@ static int __ctnetlink_glue_build(struct sk_buff *skb, struct nf_conn *ct)
 		goto nla_put_failure;
 
 #ifdef CONFIG_NF_CONNTRACK_MARK
-	if (ctnetlink_dump_mark(skb, ct, true) < 0)
+	if (ct->mark && ctnetlink_dump_mark(skb, ct) < 0)
 		goto nla_put_failure;
 #endif
 	if (ctnetlink_dump_labels(skb, ct) < 0)
 		goto nla_put_failure;
+#ifdef CONFIG_BCM_KF_NETFILTER
+	if (bcm_ctnetlink_dump(skb, ct) < 0)
+		goto nla_put_failure;
+#endif
 	return 0;
 
 nla_put_failure:
@@ -2785,7 +2503,7 @@ ctnetlink_glue_build(struct sk_buff *skb, struct nf_conn *ct,
 {
 	struct nlattr *nest_parms;
 
-	nest_parms = nla_nest_start(skb, ct_attr);
+	nest_parms = nla_nest_start(skb, ct_attr | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 
@@ -2854,7 +2572,14 @@ ctnetlink_glue_parse_ct(const struct nlattr *cda[], struct nf_conn *ct)
 	}
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	if (cda[CTA_MARK]) {
-		ctnetlink_change_mark(ct, cda);
+		u32 mask = 0, mark, newmark;
+		if (cda[CTA_MARK_MASK])
+			mask = ~ntohl(nla_get_be32(cda[CTA_MARK_MASK]));
+
+		mark = ntohl(nla_get_be32(cda[CTA_MARK]));
+		newmark = (ct->mark & mask) ^ mark;
+		if (newmark != ct->mark)
+			ct->mark = newmark;
 	}
 #endif
 	return 0;
@@ -2866,8 +2591,7 @@ ctnetlink_glue_parse(const struct nlattr *attr, struct nf_conn *ct)
 	struct nlattr *cda[CTA_MAX+1];
 	int ret;
 
-	ret = nla_parse_nested_deprecated(cda, CTA_MAX, attr, ct_nla_policy,
-					  NULL);
+	ret = nla_parse_nested(cda, CTA_MAX, attr, ct_nla_policy, NULL);
 	if (ret < 0)
 		return ret;
 
@@ -2900,8 +2624,8 @@ ctnetlink_glue_attach_expect(const struct nlattr *attr, struct nf_conn *ct,
 	struct nf_conntrack_expect *exp;
 	int err;
 
-	err = nla_parse_nested_deprecated(cda, CTA_EXPECT_MAX, attr,
-					  exp_nla_policy, NULL);
+	err = nla_parse_nested(cda, CTA_EXPECT_MAX, attr, exp_nla_policy,
+			       NULL);
 	if (err < 0)
 		return err;
 
@@ -2924,7 +2648,7 @@ ctnetlink_glue_attach_expect(const struct nlattr *attr, struct nf_conn *ct,
 	if (IS_ERR(exp))
 		return PTR_ERR(exp);
 
-	err = nf_ct_expect_related_report(exp, portid, report, 0);
+	err = nf_ct_expect_related_report(exp, portid, report);
 	nf_ct_expect_put(exp);
 	return err;
 }
@@ -2938,7 +2662,8 @@ static void ctnetlink_glue_seqadj(struct sk_buff *skb, struct nf_conn *ct,
 	nf_ct_tcp_seqadj_set(skb, ct, ctinfo, diff);
 }
 
-static const struct nfnl_ct_hook ctnetlink_glue_hook = {
+static struct nfnl_ct_hook ctnetlink_glue_hook = {
+	.get_ct		= ctnetlink_glue_get_ct,
 	.build_size	= ctnetlink_glue_build_size,
 	.build		= ctnetlink_glue_build,
 	.parse		= ctnetlink_glue_parse,
@@ -2957,7 +2682,7 @@ static int ctnetlink_exp_dump_tuple(struct sk_buff *skb,
 {
 	struct nlattr *nest_parms;
 
-	nest_parms = nla_nest_start(skb, type);
+	nest_parms = nla_nest_start(skb, type | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 	if (ctnetlink_dump_tuples(skb, tuple) < 0)
@@ -2982,18 +2707,18 @@ static int ctnetlink_exp_dump_mask(struct sk_buff *skb,
 	memset(&m, 0xFF, sizeof(m));
 	memcpy(&m.src.u3, &mask->src.u3, sizeof(m.src.u3));
 	m.src.u.all = mask->src.u.all;
-	m.src.l3num = tuple->src.l3num;
 	m.dst.protonum = tuple->dst.protonum;
 
-	nest_parms = nla_nest_start(skb, CTA_EXPECT_MASK);
+	nest_parms = nla_nest_start(skb, CTA_EXPECT_MASK | NLA_F_NESTED);
 	if (!nest_parms)
 		goto nla_put_failure;
 
 	rcu_read_lock();
 	ret = ctnetlink_dump_tuples_ip(skb, &m);
 	if (ret >= 0) {
-		l4proto = nf_ct_l4proto_find(tuple->dst.protonum);
-		ret = ctnetlink_dump_tuples_proto(skb, &m, l4proto);
+		l4proto = __nf_ct_l4proto_find(tuple->src.l3num,
+					       tuple->dst.protonum);
+	ret = ctnetlink_dump_tuples_proto(skb, &m, l4proto);
 	}
 	rcu_read_unlock();
 
@@ -3008,9 +2733,7 @@ nla_put_failure:
 	return -1;
 }
 
-#if IS_ENABLED(CONFIG_NF_NAT)
 static const union nf_inet_addr any_addr;
-#endif
 
 static __be32 nf_expect_get_id(const struct nf_conntrack_expect *exp)
 {
@@ -3038,7 +2761,7 @@ ctnetlink_exp_dump_expect(struct sk_buff *skb,
 	struct nf_conn *master = exp->master;
 	long timeout = ((long)exp->timeout.expires - (long)jiffies) / HZ;
 	struct nf_conn_help *help;
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 	struct nlattr *nest_parms;
 	struct nf_conntrack_tuple nat_tuple = {};
 #endif
@@ -3056,10 +2779,10 @@ ctnetlink_exp_dump_expect(struct sk_buff *skb,
 				 CTA_EXPECT_MASTER) < 0)
 		goto nla_put_failure;
 
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 	if (!nf_inet_addr_cmp(&exp->saved_addr, &any_addr) ||
 	    exp->saved_proto.all) {
-		nest_parms = nla_nest_start(skb, CTA_EXPECT_NAT);
+		nest_parms = nla_nest_start(skb, CTA_EXPECT_NAT | NLA_F_NESTED);
 		if (!nest_parms)
 			goto nla_put_failure;
 
@@ -3107,13 +2830,18 @@ ctnetlink_exp_fill_info(struct sk_buff *skb, u32 portid, u32 seq,
 			int event, const struct nf_conntrack_expect *exp)
 {
 	struct nlmsghdr *nlh;
+	struct nfgenmsg *nfmsg;
 	unsigned int flags = portid ? NLM_F_MULTI : 0;
 
 	event = nfnl_msg_type(NFNL_SUBSYS_CTNETLINK_EXP, event);
-	nlh = nfnl_msg_put(skb, portid, seq, event, flags,
-			   exp->tuple.src.l3num, NFNETLINK_V0, 0);
-	if (!nlh)
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(*nfmsg), flags);
+	if (nlh == NULL)
 		goto nlmsg_failure;
+
+	nfmsg = nlmsg_data(nlh);
+	nfmsg->nfgen_family = exp->tuple.src.l3num;
+	nfmsg->version	    = NFNETLINK_V0;
+	nfmsg->res_id	    = 0;
 
 	if (ctnetlink_exp_dump_expect(skb, exp) < 0)
 		goto nla_put_failure;
@@ -3129,11 +2857,12 @@ nla_put_failure:
 
 #ifdef CONFIG_NF_CONNTRACK_EVENTS
 static int
-ctnetlink_expect_event(unsigned int events, const struct nf_exp_event *item)
+ctnetlink_expect_event(unsigned int events, struct nf_exp_event *item)
 {
 	struct nf_conntrack_expect *exp = item->exp;
 	struct net *net = nf_ct_exp_net(exp);
 	struct nlmsghdr *nlh;
+	struct nfgenmsg *nfmsg;
 	struct sk_buff *skb;
 	unsigned int type, group;
 	int flags = 0;
@@ -3156,10 +2885,14 @@ ctnetlink_expect_event(unsigned int events, const struct nf_exp_event *item)
 		goto errout;
 
 	type = nfnl_msg_type(NFNL_SUBSYS_CTNETLINK_EXP, type);
-	nlh = nfnl_msg_put(skb, item->portid, 0, type, flags,
-			   exp->tuple.src.l3num, NFNETLINK_V0, 0);
-	if (!nlh)
+	nlh = nlmsg_put(skb, item->portid, 0, type, sizeof(*nfmsg), flags);
+	if (nlh == NULL)
 		goto nlmsg_failure;
+
+	nfmsg = nlmsg_data(nlh);
+	nfmsg->nfgen_family = exp->tuple.src.l3num;
+	nfmsg->version	    = NFNETLINK_V0;
+	nfmsg->res_id	    = 0;
 
 	if (ctnetlink_exp_dump_expect(skb, exp) < 0)
 		goto nla_put_failure;
@@ -3325,28 +3058,29 @@ static int ctnetlink_dump_exp_ct(struct net *net, struct sock *ctnl,
 	return err;
 }
 
-static int ctnetlink_get_expect(struct sk_buff *skb,
-				const struct nfnl_info *info,
-				const struct nlattr * const cda[])
+static int ctnetlink_get_expect(struct net *net, struct sock *ctnl,
+				struct sk_buff *skb, const struct nlmsghdr *nlh,
+				const struct nlattr * const cda[],
+				struct netlink_ext_ack *extack)
 {
-	u_int8_t u3 = info->nfmsg->nfgen_family;
 	struct nf_conntrack_tuple tuple;
 	struct nf_conntrack_expect *exp;
-	struct nf_conntrack_zone zone;
 	struct sk_buff *skb2;
+	struct nfgenmsg *nfmsg = nlmsg_data(nlh);
+	u_int8_t u3 = nfmsg->nfgen_family;
+	struct nf_conntrack_zone zone;
 	int err;
 
-	if (info->nlh->nlmsg_flags & NLM_F_DUMP) {
+	if (nlh->nlmsg_flags & NLM_F_DUMP) {
 		if (cda[CTA_EXPECT_MASTER])
-			return ctnetlink_dump_exp_ct(info->net, info->sk, skb,
-						     info->nlh, cda,
-						     info->extack);
+			return ctnetlink_dump_exp_ct(net, ctnl, skb, nlh, cda,
+						     extack);
 		else {
 			struct netlink_dump_control c = {
 				.dump = ctnetlink_exp_dump_table,
 				.done = ctnetlink_exp_done,
 			};
-			return netlink_dump_start(info->sk, skb, info->nlh, &c);
+			return netlink_dump_start(ctnl, skb, nlh, &c);
 		}
 	}
 
@@ -3366,7 +3100,7 @@ static int ctnetlink_get_expect(struct sk_buff *skb,
 	if (err < 0)
 		return err;
 
-	exp = nf_ct_expect_find_get(info->net, &zone, &tuple);
+	exp = nf_ct_expect_find_get(net, &zone, &tuple);
 	if (!exp)
 		return -ENOENT;
 
@@ -3379,24 +3113,32 @@ static int ctnetlink_get_expect(struct sk_buff *skb,
 		}
 	}
 
+	err = -ENOMEM;
 	skb2 = nlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
-	if (!skb2) {
+	if (skb2 == NULL) {
 		nf_ct_expect_put(exp);
-		return -ENOMEM;
+		goto out;
 	}
 
 	rcu_read_lock();
 	err = ctnetlink_exp_fill_info(skb2, NETLINK_CB(skb).portid,
-				      info->nlh->nlmsg_seq, IPCTNL_MSG_EXP_NEW,
-				      exp);
+				      nlh->nlmsg_seq, IPCTNL_MSG_EXP_NEW, exp);
 	rcu_read_unlock();
 	nf_ct_expect_put(exp);
-	if (err <= 0) {
-		kfree_skb(skb2);
-		return -ENOMEM;
-	}
+	if (err <= 0)
+		goto free;
 
-	return nfnetlink_unicast(skb2, info->net, NETLINK_CB(skb).portid);
+	err = netlink_unicast(ctnl, skb2, NETLINK_CB(skb).portid, MSG_DONTWAIT);
+	if (err < 0)
+		goto out;
+
+	return 0;
+
+free:
+	kfree_skb(skb2);
+out:
+	/* this avoids a loop in nfnetlink. */
+	return err == -EAGAIN ? -ENOBUFS : err;
 }
 
 static bool expect_iter_name(struct nf_conntrack_expect *exp, void *data)
@@ -3414,13 +3156,15 @@ static bool expect_iter_all(struct nf_conntrack_expect *exp, void *data)
 	return true;
 }
 
-static int ctnetlink_del_expect(struct sk_buff *skb,
-				const struct nfnl_info *info,
-				const struct nlattr * const cda[])
+static int ctnetlink_del_expect(struct net *net, struct sock *ctnl,
+				struct sk_buff *skb, const struct nlmsghdr *nlh,
+				const struct nlattr * const cda[],
+				struct netlink_ext_ack *extack)
 {
-	u_int8_t u3 = info->nfmsg->nfgen_family;
 	struct nf_conntrack_expect *exp;
 	struct nf_conntrack_tuple tuple;
+	struct nfgenmsg *nfmsg = nlmsg_data(nlh);
+	u_int8_t u3 = nfmsg->nfgen_family;
 	struct nf_conntrack_zone zone;
 	int err;
 
@@ -3436,7 +3180,7 @@ static int ctnetlink_del_expect(struct sk_buff *skb,
 			return err;
 
 		/* bump usage count to 2 */
-		exp = nf_ct_expect_find_get(info->net, &zone, &tuple);
+		exp = nf_ct_expect_find_get(net, &zone, &tuple);
 		if (!exp)
 			return -ENOENT;
 
@@ -3452,7 +3196,7 @@ static int ctnetlink_del_expect(struct sk_buff *skb,
 		spin_lock_bh(&nf_conntrack_expect_lock);
 		if (del_timer(&exp->timeout)) {
 			nf_ct_unlink_expect_report(exp, NETLINK_CB(skb).portid,
-						   nlmsg_report(info->nlh));
+						   nlmsg_report(nlh));
 			nf_ct_expect_put(exp);
 		}
 		spin_unlock_bh(&nf_conntrack_expect_lock);
@@ -3462,14 +3206,14 @@ static int ctnetlink_del_expect(struct sk_buff *skb,
 	} else if (cda[CTA_EXPECT_HELP_NAME]) {
 		char *name = nla_data(cda[CTA_EXPECT_HELP_NAME]);
 
-		nf_ct_expect_iterate_net(info->net, expect_iter_name, name,
+		nf_ct_expect_iterate_net(net, expect_iter_name, name,
 					 NETLINK_CB(skb).portid,
-					 nlmsg_report(info->nlh));
+					 nlmsg_report(nlh));
 	} else {
 		/* This basically means we have to flush everything*/
-		nf_ct_expect_iterate_net(info->net, expect_iter_all, NULL,
+		nf_ct_expect_iterate_net(net, expect_iter_all, NULL,
 					 NETLINK_CB(skb).portid,
-					 nlmsg_report(info->nlh));
+					 nlmsg_report(nlh));
 	}
 
 	return 0;
@@ -3489,25 +3233,23 @@ ctnetlink_change_expect(struct nf_conntrack_expect *x,
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_NF_NAT)
 static const struct nla_policy exp_nat_nla_policy[CTA_EXPECT_NAT_MAX+1] = {
 	[CTA_EXPECT_NAT_DIR]	= { .type = NLA_U32 },
 	[CTA_EXPECT_NAT_TUPLE]	= { .type = NLA_NESTED },
 };
-#endif
 
 static int
 ctnetlink_parse_expect_nat(const struct nlattr *attr,
 			   struct nf_conntrack_expect *exp,
 			   u_int8_t u3)
 {
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 	struct nlattr *tb[CTA_EXPECT_NAT_MAX+1];
 	struct nf_conntrack_tuple nat_tuple = {};
 	int err;
 
-	err = nla_parse_nested_deprecated(tb, CTA_EXPECT_NAT_MAX, attr,
-					  exp_nat_nla_policy, NULL);
+	err = nla_parse_nested(tb, CTA_EXPECT_NAT_MAX, attr,
+			       exp_nat_nla_policy, NULL);
 	if (err < 0)
 		return err;
 
@@ -3658,7 +3400,7 @@ ctnetlink_create_expect(struct net *net,
 		goto err_rcu;
 	}
 
-	err = nf_ct_expect_related_report(exp, portid, report, 0);
+	err = nf_ct_expect_related_report(exp, portid, report);
 	nf_ct_expect_put(exp);
 err_rcu:
 	rcu_read_unlock();
@@ -3667,13 +3409,15 @@ err_ct:
 	return err;
 }
 
-static int ctnetlink_new_expect(struct sk_buff *skb,
-				const struct nfnl_info *info,
-				const struct nlattr * const cda[])
+static int ctnetlink_new_expect(struct net *net, struct sock *ctnl,
+				struct sk_buff *skb, const struct nlmsghdr *nlh,
+				const struct nlattr * const cda[],
+				struct netlink_ext_ack *extack)
 {
-	u_int8_t u3 = info->nfmsg->nfgen_family;
 	struct nf_conntrack_tuple tuple;
 	struct nf_conntrack_expect *exp;
+	struct nfgenmsg *nfmsg = nlmsg_data(nlh);
+	u_int8_t u3 = nfmsg->nfgen_family;
 	struct nf_conntrack_zone zone;
 	int err;
 
@@ -3692,20 +3436,20 @@ static int ctnetlink_new_expect(struct sk_buff *skb,
 		return err;
 
 	spin_lock_bh(&nf_conntrack_expect_lock);
-	exp = __nf_ct_expect_find(info->net, &zone, &tuple);
+	exp = __nf_ct_expect_find(net, &zone, &tuple);
 	if (!exp) {
 		spin_unlock_bh(&nf_conntrack_expect_lock);
 		err = -ENOENT;
-		if (info->nlh->nlmsg_flags & NLM_F_CREATE) {
-			err = ctnetlink_create_expect(info->net, &zone, cda, u3,
+		if (nlh->nlmsg_flags & NLM_F_CREATE) {
+			err = ctnetlink_create_expect(net, &zone, cda, u3,
 						      NETLINK_CB(skb).portid,
-						      nlmsg_report(info->nlh));
+						      nlmsg_report(nlh));
 		}
 		return err;
 	}
 
 	err = -EEXIST;
-	if (!(info->nlh->nlmsg_flags & NLM_F_EXCL))
+	if (!(nlh->nlmsg_flags & NLM_F_EXCL))
 		err = ctnetlink_change_expect(exp, cda);
 	spin_unlock_bh(&nf_conntrack_expect_lock);
 
@@ -3717,14 +3461,19 @@ ctnetlink_exp_stat_fill_info(struct sk_buff *skb, u32 portid, u32 seq, int cpu,
 			     const struct ip_conntrack_stat *st)
 {
 	struct nlmsghdr *nlh;
+	struct nfgenmsg *nfmsg;
 	unsigned int flags = portid ? NLM_F_MULTI : 0, event;
 
 	event = nfnl_msg_type(NFNL_SUBSYS_CTNETLINK,
 			      IPCTNL_MSG_EXP_GET_STATS_CPU);
-	nlh = nfnl_msg_put(skb, portid, seq, event, flags, AF_UNSPEC,
-			   NFNETLINK_V0, htons(cpu));
-	if (!nlh)
+	nlh = nlmsg_put(skb, portid, seq, event, sizeof(*nfmsg), flags);
+	if (nlh == NULL)
 		goto nlmsg_failure;
+
+	nfmsg = nlmsg_data(nlh);
+	nfmsg->nfgen_family = AF_UNSPEC;
+	nfmsg->version      = NFNETLINK_V0;
+	nfmsg->res_id	    = htons(cpu);
 
 	if (nla_put_be32(skb, CTA_STATS_EXP_NEW, htonl(st->expect_new)) ||
 	    nla_put_be32(skb, CTA_STATS_EXP_CREATE, htonl(st->expect_create)) ||
@@ -3766,15 +3515,17 @@ ctnetlink_exp_stat_cpu_dump(struct sk_buff *skb, struct netlink_callback *cb)
 	return skb->len;
 }
 
-static int ctnetlink_stat_exp_cpu(struct sk_buff *skb,
-				  const struct nfnl_info *info,
-				  const struct nlattr * const cda[])
+static int ctnetlink_stat_exp_cpu(struct net *net, struct sock *ctnl,
+				  struct sk_buff *skb,
+				  const struct nlmsghdr *nlh,
+				  const struct nlattr * const cda[],
+				  struct netlink_ext_ack *extack)
 {
-	if (info->nlh->nlmsg_flags & NLM_F_DUMP) {
+	if (nlh->nlmsg_flags & NLM_F_DUMP) {
 		struct netlink_dump_control c = {
 			.dump = ctnetlink_exp_stat_cpu_dump,
 		};
-		return netlink_dump_start(info->sk, skb, info->nlh, &c);
+		return netlink_dump_start(ctnl, skb, nlh, &c);
 	}
 
 	return 0;
@@ -3782,77 +3533,44 @@ static int ctnetlink_stat_exp_cpu(struct sk_buff *skb,
 
 #ifdef CONFIG_NF_CONNTRACK_EVENTS
 static struct nf_ct_event_notifier ctnl_notifier = {
-	.ct_event = ctnetlink_conntrack_event,
-	.exp_event = ctnetlink_expect_event,
+	.fcn = ctnetlink_conntrack_event,
+};
+
+static struct nf_exp_event_notifier ctnl_notifier_exp = {
+	.fcn = ctnetlink_expect_event,
 };
 #endif
 
 static const struct nfnl_callback ctnl_cb[IPCTNL_MSG_MAX] = {
-	[IPCTNL_MSG_CT_NEW]	= {
-		.call		= ctnetlink_new_conntrack,
-		.type		= NFNL_CB_MUTEX,
-		.attr_count	= CTA_MAX,
-		.policy		= ct_nla_policy
-	},
-	[IPCTNL_MSG_CT_GET]	= {
-		.call		= ctnetlink_get_conntrack,
-		.type		= NFNL_CB_MUTEX,
-		.attr_count	= CTA_MAX,
-		.policy		= ct_nla_policy
-	},
-	[IPCTNL_MSG_CT_DELETE]	= {
-		.call		= ctnetlink_del_conntrack,
-		.type		= NFNL_CB_MUTEX,
-		.attr_count	= CTA_MAX,
-		.policy		= ct_nla_policy
-	},
-	[IPCTNL_MSG_CT_GET_CTRZERO] = {
-		.call		= ctnetlink_get_conntrack,
-		.type		= NFNL_CB_MUTEX,
-		.attr_count	= CTA_MAX,
-		.policy		= ct_nla_policy
-	},
-	[IPCTNL_MSG_CT_GET_STATS_CPU] = {
-		.call		= ctnetlink_stat_ct_cpu,
-		.type		= NFNL_CB_MUTEX,
-	},
-	[IPCTNL_MSG_CT_GET_STATS] = {
-		.call		= ctnetlink_stat_ct,
-		.type		= NFNL_CB_MUTEX,
-	},
-	[IPCTNL_MSG_CT_GET_DYING] = {
-		.call		= ctnetlink_get_ct_dying,
-		.type		= NFNL_CB_MUTEX,
-	},
-	[IPCTNL_MSG_CT_GET_UNCONFIRMED]	= {
-		.call		= ctnetlink_get_ct_unconfirmed,
-		.type		= NFNL_CB_MUTEX,
-	},
+	[IPCTNL_MSG_CT_NEW]		= { .call = ctnetlink_new_conntrack,
+					    .attr_count = CTA_MAX,
+					    .policy = ct_nla_policy },
+	[IPCTNL_MSG_CT_GET] 		= { .call = ctnetlink_get_conntrack,
+					    .attr_count = CTA_MAX,
+					    .policy = ct_nla_policy },
+	[IPCTNL_MSG_CT_DELETE]  	= { .call = ctnetlink_del_conntrack,
+					    .attr_count = CTA_MAX,
+					    .policy = ct_nla_policy },
+	[IPCTNL_MSG_CT_GET_CTRZERO] 	= { .call = ctnetlink_get_conntrack,
+					    .attr_count = CTA_MAX,
+					    .policy = ct_nla_policy },
+	[IPCTNL_MSG_CT_GET_STATS_CPU]	= { .call = ctnetlink_stat_ct_cpu },
+	[IPCTNL_MSG_CT_GET_STATS]	= { .call = ctnetlink_stat_ct },
+	[IPCTNL_MSG_CT_GET_DYING]	= { .call = ctnetlink_get_ct_dying },
+	[IPCTNL_MSG_CT_GET_UNCONFIRMED]	= { .call = ctnetlink_get_ct_unconfirmed },
 };
 
 static const struct nfnl_callback ctnl_exp_cb[IPCTNL_MSG_EXP_MAX] = {
-	[IPCTNL_MSG_EXP_GET] = {
-		.call		= ctnetlink_get_expect,
-		.type		= NFNL_CB_MUTEX,
-		.attr_count	= CTA_EXPECT_MAX,
-		.policy		= exp_nla_policy
-	},
-	[IPCTNL_MSG_EXP_NEW] = {
-		.call		= ctnetlink_new_expect,
-		.type		= NFNL_CB_MUTEX,
-		.attr_count	= CTA_EXPECT_MAX,
-		.policy		= exp_nla_policy
-	},
-	[IPCTNL_MSG_EXP_DELETE] = {
-		.call		= ctnetlink_del_expect,
-		.type		= NFNL_CB_MUTEX,
-		.attr_count	= CTA_EXPECT_MAX,
-		.policy		= exp_nla_policy
-	},
-	[IPCTNL_MSG_EXP_GET_STATS_CPU] = {
-		.call		= ctnetlink_stat_exp_cpu,
-		.type		= NFNL_CB_MUTEX,
-	},
+	[IPCTNL_MSG_EXP_GET]		= { .call = ctnetlink_get_expect,
+					    .attr_count = CTA_EXPECT_MAX,
+					    .policy = exp_nla_policy },
+	[IPCTNL_MSG_EXP_NEW]		= { .call = ctnetlink_new_expect,
+					    .attr_count = CTA_EXPECT_MAX,
+					    .policy = exp_nla_policy },
+	[IPCTNL_MSG_EXP_DELETE]		= { .call = ctnetlink_del_expect,
+					    .attr_count = CTA_EXPECT_MAX,
+					    .policy = exp_nla_policy },
+	[IPCTNL_MSG_EXP_GET_STATS_CPU]	= { .call = ctnetlink_stat_exp_cpu },
 };
 
 static const struct nfnetlink_subsystem ctnl_subsys = {
@@ -3876,21 +3594,52 @@ MODULE_ALIAS_NFNL_SUBSYS(NFNL_SUBSYS_CTNETLINK_EXP);
 static int __net_init ctnetlink_net_init(struct net *net)
 {
 #ifdef CONFIG_NF_CONNTRACK_EVENTS
-	nf_conntrack_register_notifier(net, &ctnl_notifier);
+	int ret;
+
+	ret = nf_conntrack_register_notifier(net, &ctnl_notifier);
+	if (ret < 0) {
+		pr_err("ctnetlink_init: cannot register notifier.\n");
+		goto err_out;
+	}
+
+	ret = nf_ct_expect_register_notifier(net, &ctnl_notifier_exp);
+	if (ret < 0) {
+		pr_err("ctnetlink_init: cannot expect register notifier.\n");
+		goto err_unreg_notifier;
+	}
 #endif
 	return 0;
+
+#ifdef CONFIG_NF_CONNTRACK_EVENTS
+err_unreg_notifier:
+	nf_conntrack_unregister_notifier(net, &ctnl_notifier);
+err_out:
+	return ret;
+#endif
 }
 
-static void ctnetlink_net_pre_exit(struct net *net)
+static void ctnetlink_net_exit(struct net *net)
 {
 #ifdef CONFIG_NF_CONNTRACK_EVENTS
-	nf_conntrack_unregister_notifier(net);
+	nf_ct_expect_unregister_notifier(net, &ctnl_notifier_exp);
+	nf_conntrack_unregister_notifier(net, &ctnl_notifier);
 #endif
+}
+
+static void __net_exit ctnetlink_net_exit_batch(struct list_head *net_exit_list)
+{
+	struct net *net;
+
+	list_for_each_entry(net, net_exit_list, exit_list)
+		ctnetlink_net_exit(net);
+
+	/* wait for other cpus until they are done with ctnl_notifiers */
+	synchronize_rcu();
 }
 
 static struct pernet_operations ctnetlink_net_ops = {
 	.init		= ctnetlink_net_init,
-	.pre_exit	= ctnetlink_net_pre_exit,
+	.exit_batch	= ctnetlink_net_exit_batch,
 };
 
 static int __init ctnetlink_init(void)

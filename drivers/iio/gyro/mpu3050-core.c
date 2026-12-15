@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * MPU3050 gyroscope driver
  *
@@ -13,7 +12,6 @@
  * TODO: add support for setting up the low pass 3dB frequency.
  */
 
-#include <linux/bitfield.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/err.h>
@@ -272,16 +270,7 @@ static int mpu3050_read_raw(struct iio_dev *indio_dev,
 	case IIO_CHAN_INFO_OFFSET:
 		switch (chan->type) {
 		case IIO_TEMP:
-			/*
-			 * The temperature scaling is (x+23000)/280 Celsius
-			 * for the "best fit straight line" temperature range
-			 * of -30C..85C.  The 23000 includes room temperature
-			 * offset of +35C, 280 is the precision scale and x is
-			 * the 16-bit signed integer reported by hardware.
-			 *
-			 * Temperature value itself represents temperature of
-			 * the sensor die.
-			 */
+			/* The temperature scaling is (x+23000)/280 Celsius */
 			*val = 23000;
 			return IIO_VAL_INT;
 		default:
@@ -338,7 +327,7 @@ static int mpu3050_read_raw(struct iio_dev *indio_dev,
 				goto out_read_raw_unlock;
 			}
 
-			*val = (s16)be16_to_cpu(raw_val);
+			*val = be16_to_cpu(raw_val);
 			ret = IIO_VAL_INT;
 
 			goto out_read_raw_unlock;
@@ -553,7 +542,7 @@ static irqreturn_t mpu3050_trigger_handler(int irq, void *p)
 				toread = bytes_per_datum;
 				offset = 1;
 				/* Put in some dummy value */
-				fifo_values[0] = cpu_to_be16(0xAAAA);
+				fifo_values[0] = 0xAAAA;
 			}
 
 			ret = regmap_bulk_read(mpu3050->map,
@@ -674,6 +663,8 @@ static int mpu3050_buffer_postdisable(struct iio_dev *indio_dev)
 
 static const struct iio_buffer_setup_ops mpu3050_buffer_setup_ops = {
 	.preenable = mpu3050_buffer_preenable,
+	.postenable = iio_triggered_buffer_postenable,
+	.predisable = iio_triggered_buffer_predisable,
 	.postdisable = mpu3050_buffer_postdisable,
 };
 
@@ -796,8 +787,7 @@ static int mpu3050_read_mem(struct mpu3050 *mpu3050,
 static int mpu3050_hw_init(struct mpu3050 *mpu3050)
 {
 	int ret;
-	__le64 otp_le;
-	u64 otp;
+	u8 otp[8];
 
 	/* Reset */
 	ret = regmap_update_bits(mpu3050->map,
@@ -828,31 +818,29 @@ static int mpu3050_hw_init(struct mpu3050 *mpu3050)
 				MPU3050_MEM_USER_BANK |
 				MPU3050_MEM_OTP_BANK_0),
 			       0,
-			       sizeof(otp_le),
-			       (u8 *)&otp_le);
+			       sizeof(otp),
+			       otp);
 	if (ret)
 		return ret;
 
 	/* This is device-unique data so it goes into the entropy pool */
-	add_device_randomness(&otp_le, sizeof(otp_le));
-
-	otp = le64_to_cpu(otp_le);
+	add_device_randomness(otp, sizeof(otp));
 
 	dev_info(mpu3050->dev,
-		 "die ID: %04llX, wafer ID: %02llX, A lot ID: %04llX, "
-		 "W lot ID: %03llX, WP ID: %01llX, rev ID: %02llX\n",
+		 "die ID: %04X, wafer ID: %02X, A lot ID: %04X, "
+		 "W lot ID: %03X, WP ID: %01X, rev ID: %02X\n",
 		 /* Die ID, bits 0-12 */
-		 FIELD_GET(GENMASK_ULL(12, 0), otp),
+		 (otp[1] << 8 | otp[0]) & 0x1fff,
 		 /* Wafer ID, bits 13-17 */
-		 FIELD_GET(GENMASK_ULL(17, 13), otp),
+		 ((otp[2] << 8 | otp[1]) & 0x03e0) >> 5,
 		 /* A lot ID, bits 18-33 */
-		 FIELD_GET(GENMASK_ULL(33, 18), otp),
+		 ((otp[4] << 16 | otp[3] << 8 | otp[2]) & 0x3fffc) >> 2,
 		 /* W lot ID, bits 34-45 */
-		 FIELD_GET(GENMASK_ULL(45, 34), otp),
+		 ((otp[5] << 8 | otp[4]) & 0x3ffc) >> 2,
 		 /* WP ID, bits 47-49 */
-		 FIELD_GET(GENMASK_ULL(49, 47), otp),
+		 ((otp[6] << 8 | otp[5]) & 0x0380) >> 7,
 		 /* rev ID, bits 50-55 */
-		 FIELD_GET(GENMASK_ULL(55, 50), otp));
+		 otp[6] >> 2);
 
 	return 0;
 }
@@ -876,11 +864,10 @@ static int mpu3050_power_up(struct mpu3050 *mpu3050)
 	ret = regmap_update_bits(mpu3050->map, MPU3050_PWR_MGM,
 				 MPU3050_PWR_MGM_SLEEP, 0);
 	if (ret) {
-		regulator_bulk_disable(ARRAY_SIZE(mpu3050->regs), mpu3050->regs);
 		dev_err(mpu3050->dev, "error setting power mode\n");
 		return ret;
 	}
-	usleep_range(10000, 20000);
+	msleep(10);
 
 	return 0;
 }
@@ -1059,7 +1046,7 @@ static int mpu3050_trigger_probe(struct iio_dev *indio_dev, int irq)
 	mpu3050->trig = devm_iio_trigger_alloc(&indio_dev->dev,
 					       "%s-dev%d",
 					       indio_dev->name,
-					       iio_device_id(indio_dev));
+					       indio_dev->id);
 	if (!mpu3050->trig)
 		return -ENOMEM;
 
@@ -1165,7 +1152,8 @@ int mpu3050_common_probe(struct device *dev,
 	mpu3050->divisor = 99;
 
 	/* Read the mounting matrix, if present */
-	ret = iio_read_mount_matrix(dev, &mpu3050->orientation);
+	ret = of_iio_read_mount_matrix(dev, "mount-matrix",
+				       &mpu3050->orientation);
 	if (ret)
 		return ret;
 
@@ -1212,6 +1200,7 @@ int mpu3050_common_probe(struct device *dev,
 	if (ret)
 		goto err_power_down;
 
+	indio_dev->dev.parent = dev;
 	indio_dev->channels = mpu3050_channels;
 	indio_dev->num_channels = ARRAY_SIZE(mpu3050_channels);
 	indio_dev->info = &mpu3050_info;

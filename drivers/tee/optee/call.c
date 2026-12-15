@@ -1,21 +1,30 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015, Linaro Limited
+ *
+ * This software is licensed under the terms of the GNU General Public
+ * License version 2, as published by the Free Software Foundation, and
+ * may be copied, distributed, and modified under those terms.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
  */
 #include <linux/arm-smccc.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/errno.h>
 #include <linux/mm.h>
-#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/tee_drv.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
 #include "optee_private.h"
 #include "optee_smc.h"
-#define CREATE_TRACE_POINTS
-#include "optee_trace.h"
+#if defined(CONFIG_BCM_KF_OPTEE)
+#include <linux/sched.h>
+#endif
 
 struct optee_call_waiter {
 	struct list_head list_node;
@@ -140,11 +149,9 @@ u32 optee_do_call_with_arg(struct tee_context *ctx, phys_addr_t parg)
 	while (true) {
 		struct arm_smccc_res res;
 
-		trace_optee_invoke_fn_begin(&param);
 		optee->invoke_fn(param.a0, param.a1, param.a2, param.a3,
 				 param.a4, param.a5, param.a6, param.a7,
 				 &res);
-		trace_optee_invoke_fn_end(&param, &res);
 
 		if (res.a0 == OPTEE_SMC_RETURN_ETHREAD_LIMIT) {
 			/*
@@ -153,7 +160,6 @@ u32 optee_do_call_with_arg(struct tee_context *ctx, phys_addr_t parg)
 			 */
 			optee_cq_wait_for_completion(&optee->call_queue, &w);
 		} else if (OPTEE_SMC_RETURN_IS_RPC(res.a0)) {
-			cond_resched();
 			param.a0 = res.a0;
 			param.a1 = res.a1;
 			param.a2 = res.a2;
@@ -184,7 +190,7 @@ static struct tee_shm *get_msg_arg(struct tee_context *ctx, size_t num_params,
 	struct optee_msg_arg *ma;
 
 	shm = tee_shm_alloc(ctx, OPTEE_MSG_GET_ARG_SIZE(num_params),
-			    TEE_SHM_MAPPED | TEE_SHM_PRIV);
+			    TEE_SHM_MAPPED);
 	if (IS_ERR(shm))
 		return shm;
 
@@ -220,7 +226,9 @@ int optee_open_session(struct tee_context *ctx,
 	struct optee_msg_arg *msg_arg;
 	phys_addr_t msg_parg;
 	struct optee_session *sess = NULL;
-	uuid_t client_uuid;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* +2 for the meta parameters added below */
 	shm = get_msg_arg(ctx, arg->num_params + 2, &msg_arg, &msg_parg);
@@ -229,6 +237,9 @@ int optee_open_session(struct tee_context *ctx,
 
 	msg_arg->cmd = OPTEE_MSG_CMD_OPEN_SESSION;
 	msg_arg->cancel_id = arg->cancel_id;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = process_id;
+#endif
 
 	/*
 	 * Initialize and add the meta parameters needed when opening a
@@ -239,13 +250,8 @@ int optee_open_session(struct tee_context *ctx,
 	msg_arg->params[1].attr = OPTEE_MSG_ATTR_TYPE_VALUE_INPUT |
 				  OPTEE_MSG_ATTR_META;
 	memcpy(&msg_arg->params[0].u.value, arg->uuid, sizeof(arg->uuid));
+	memcpy(&msg_arg->params[1].u.value, arg->uuid, sizeof(arg->clnt_uuid));
 	msg_arg->params[1].u.value.c = arg->clnt_login;
-
-	rc = tee_session_calc_client_uuid(&client_uuid, arg->clnt_login,
-					  arg->clnt_uuid);
-	if (rc)
-		goto out;
-	export_uuid(msg_arg->params[1].u.octets, &client_uuid);
 
 	rc = optee_to_msg_param(msg_arg->params + 2, arg->num_params, param);
 	if (rc)
@@ -265,6 +271,9 @@ int optee_open_session(struct tee_context *ctx,
 	if (msg_arg->ret == TEEC_SUCCESS) {
 		/* A new session has been created, add it to the list. */
 		sess->session_id = msg_arg->session;
+#if defined(CONFIG_BCM_KF_OPTEE)
+		sess->session_pid = process_id;
+#endif
 		mutex_lock(&ctxdata->mutex);
 		list_add(&sess->list_node, &ctxdata->sess_list);
 		mutex_unlock(&ctxdata->mutex);
@@ -295,6 +304,9 @@ int optee_close_session(struct tee_context *ctx, u32 session)
 	struct optee_msg_arg *msg_arg;
 	phys_addr_t msg_parg;
 	struct optee_session *sess;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* Check that the session is valid and remove it from the list */
 	mutex_lock(&ctxdata->mutex);
@@ -304,6 +316,10 @@ int optee_close_session(struct tee_context *ctx, u32 session)
 	mutex_unlock(&ctxdata->mutex);
 	if (!sess)
 		return -EINVAL;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	if(process_id != sess->session_pid)
+		return -EINVAL;
+#endif
 	kfree(sess);
 
 	shm = get_msg_arg(ctx, 0, &msg_arg, &msg_parg);
@@ -312,6 +328,9 @@ int optee_close_session(struct tee_context *ctx, u32 session)
 
 	msg_arg->cmd = OPTEE_MSG_CMD_CLOSE_SESSION;
 	msg_arg->session = session;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = sess->session_pid;
+#endif
 	optee_do_call_with_arg(ctx, msg_parg);
 
 	tee_shm_free(shm);
@@ -327,6 +346,9 @@ int optee_invoke_func(struct tee_context *ctx, struct tee_ioctl_invoke_arg *arg,
 	phys_addr_t msg_parg;
 	struct optee_session *sess;
 	int rc;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* Check that the session is valid */
 	mutex_lock(&ctxdata->mutex);
@@ -334,6 +356,10 @@ int optee_invoke_func(struct tee_context *ctx, struct tee_ioctl_invoke_arg *arg,
 	mutex_unlock(&ctxdata->mutex);
 	if (!sess)
 		return -EINVAL;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	if(process_id != sess->session_pid)
+		return -EINVAL;
+#endif
 
 	shm = get_msg_arg(ctx, arg->num_params, &msg_arg, &msg_parg);
 	if (IS_ERR(shm))
@@ -342,6 +368,9 @@ int optee_invoke_func(struct tee_context *ctx, struct tee_ioctl_invoke_arg *arg,
 	msg_arg->func = arg->func;
 	msg_arg->session = arg->session;
 	msg_arg->cancel_id = arg->cancel_id;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = sess->session_pid;
+#endif
 
 	rc = optee_to_msg_param(msg_arg->params, arg->num_params, param);
 	if (rc)
@@ -371,6 +400,9 @@ int optee_cancel_req(struct tee_context *ctx, u32 cancel_id, u32 session)
 	struct optee_msg_arg *msg_arg;
 	phys_addr_t msg_parg;
 	struct optee_session *sess;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* Check that the session is valid */
 	mutex_lock(&ctxdata->mutex);
@@ -378,6 +410,10 @@ int optee_cancel_req(struct tee_context *ctx, u32 cancel_id, u32 session)
 	mutex_unlock(&ctxdata->mutex);
 	if (!sess)
 		return -EINVAL;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	if(process_id != sess->session_pid)
+		return -EINVAL;
+#endif
 
 	shm = get_msg_arg(ctx, 0, &msg_arg, &msg_parg);
 	if (IS_ERR(shm))
@@ -386,6 +422,9 @@ int optee_cancel_req(struct tee_context *ctx, u32 cancel_id, u32 session)
 	msg_arg->cmd = OPTEE_MSG_CMD_CANCEL;
 	msg_arg->session = session;
 	msg_arg->cancel_id = cancel_id;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = sess->session_pid;
+#endif
 	optee_do_call_with_arg(ctx, msg_parg);
 
 	tee_shm_free(shm);
@@ -416,13 +455,11 @@ void optee_enable_shm_cache(struct optee *optee)
 }
 
 /**
- * __optee_disable_shm_cache() - Disables caching of some shared memory
- *                               allocation in OP-TEE
+ * optee_disable_shm_cache() - Disables caching of some shared memory allocation
+ *			      in OP-TEE
  * @optee:	main service struct
- * @is_mapped:	true if the cached shared memory addresses were mapped by this
- *		kernel, are safe to dereference, and should be freed
  */
-static void __optee_disable_shm_cache(struct optee *optee, bool is_mapped)
+void optee_disable_shm_cache(struct optee *optee)
 {
 	struct optee_call_waiter w;
 
@@ -441,13 +478,6 @@ static void __optee_disable_shm_cache(struct optee *optee, bool is_mapped)
 		if (res.result.status == OPTEE_SMC_RETURN_OK) {
 			struct tee_shm *shm;
 
-			/*
-			 * Shared memory references that were not mapped by
-			 * this kernel must be ignored to prevent a crash.
-			 */
-			if (!is_mapped)
-				continue;
-
 			shm = reg_pair_to_ptr(res.result.shm_upper32,
 					      res.result.shm_lower32);
 			tee_shm_free(shm);
@@ -456,27 +486,6 @@ static void __optee_disable_shm_cache(struct optee *optee, bool is_mapped)
 		}
 	}
 	optee_cq_wait_final(&optee->call_queue, &w);
-}
-
-/**
- * optee_disable_shm_cache() - Disables caching of mapped shared memory
- *                             allocations in OP-TEE
- * @optee:	main service struct
- */
-void optee_disable_shm_cache(struct optee *optee)
-{
-	return __optee_disable_shm_cache(optee, true);
-}
-
-/**
- * optee_disable_unmapped_shm_cache() - Disables caching of shared memory
- *                                      allocations in OP-TEE which are not
- *                                      currently mapped
- * @optee:	main service struct
- */
-void optee_disable_unmapped_shm_cache(struct optee *optee)
-{
-	return __optee_disable_shm_cache(optee, false);
 }
 
 #define PAGELIST_ENTRIES_PER_PAGE				\
@@ -596,17 +605,10 @@ static int check_mem_type(unsigned long start, size_t num_pages)
 	struct mm_struct *mm = current->mm;
 	int rc;
 
-	/*
-	 * Allow kernel address to register with OP-TEE as kernel
-	 * pages are configured as normal memory only.
-	 */
-	if (virt_addr_valid(start))
-		return 0;
-
-	mmap_read_lock(mm);
+	down_read(&mm->mmap_sem);
 	rc = __check_mem_type(find_vma(mm, start),
 			      start + num_pages * PAGE_SIZE);
-	mmap_read_unlock(mm);
+	up_read(&mm->mmap_sem);
 
 	return rc;
 }

@@ -541,7 +541,6 @@ static int qe_ep_init(struct qe_udc *udc,
 			case USB_SPEED_HIGH:
 			if ((max == 128) || (max == 256) || (max == 512))
 				break;
-			fallthrough;
 			default:
 				switch (max) {
 				case 4:
@@ -563,11 +562,9 @@ static int qe_ep_init(struct qe_udc *udc,
 			case USB_SPEED_HIGH:
 				if (max <= 1024)
 					break;
-				fallthrough;
 			case USB_SPEED_FULL:
 				if (max <= 64)
 					break;
-				fallthrough;
 			default:
 				if (max <= 8)
 					break;
@@ -582,11 +579,9 @@ static int qe_ep_init(struct qe_udc *udc,
 			case USB_SPEED_HIGH:
 				if (max <= 1024)
 					break;
-				fallthrough;
 			case USB_SPEED_FULL:
 				if (max <= 1023)
 					break;
-				fallthrough;
 			default:
 				goto en_done;
 			}
@@ -610,7 +605,6 @@ static int qe_ep_init(struct qe_udc *udc,
 				default:
 					goto en_done;
 				}
-				fallthrough;
 			case USB_SPEED_LOW:
 				switch (max) {
 				case 1:
@@ -929,9 +923,9 @@ static int qe_ep_rxframe_handle(struct qe_ep *ep)
 	return 0;
 }
 
-static void ep_rx_tasklet(struct tasklet_struct *t)
+static void ep_rx_tasklet(unsigned long data)
 {
-	struct qe_udc *udc = from_tasklet(udc, t, rx_tasklet);
+	struct qe_udc *udc = (struct qe_udc *)data;
 	struct qe_ep *ep;
 	struct qe_frame *pframe;
 	struct qe_bd __iomem *bd;
@@ -1956,12 +1950,8 @@ static void ch9getstatus(struct qe_udc *udc, u8 request_type, u16 value,
 	} else if ((request_type & USB_RECIP_MASK) == USB_RECIP_ENDPOINT) {
 		/* Get endpoint status */
 		int pipe = index & USB_ENDPOINT_NUMBER_MASK;
-		struct qe_ep *target_ep;
+		struct qe_ep *target_ep = &udc->eps[pipe];
 		u16 usep;
-
-		if (pipe >= USB_MAX_ENDPOINTS)
-			goto stall;
-		target_ep = &udc->eps[pipe];
 
 		/* stall if endpoint doesn't exist */
 		if (!target_ep->ep.desc)
@@ -2563,7 +2553,8 @@ static int qe_udc_probe(struct platform_device *ofdev)
 					DMA_TO_DEVICE);
 	}
 
-	tasklet_setup(&udc->rx_tasklet, ep_rx_tasklet);
+	tasklet_init(&udc->rx_tasklet, ep_rx_tasklet,
+			(unsigned long)udc);
 	/* request irq and disable DR  */
 	udc->usb_irq = irq_of_parse_and_map(np, 0);
 	if (!udc->usb_irq) {
