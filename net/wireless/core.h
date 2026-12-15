@@ -2,7 +2,6 @@
  * Wireless configuration interface internals.
  *
  * Copyright 2006-2010	Johannes Berg <johannes@sipsolutions.net>
- * Copyright (C) 2018 Intel Corporation
  */
 #ifndef __NET_WIRELESS_CORE_H
 #define __NET_WIRELESS_CORE_H
@@ -51,9 +50,10 @@ struct cfg80211_registered_device {
 	/* wiphy index, internal only */
 	int wiphy_idx;
 
-	/* protected by RTNL */
+	/* associated wireless interfaces, protected by rtnl or RCU */
+	struct list_head wdev_list;
 	int devlist_generation, wdev_id;
-	int opencount;
+	int opencount; /* also protected by devlist_mtx */
 	wait_queue_head_t dev_wait;
 
 	struct list_head beacon_registrations;
@@ -66,7 +66,6 @@ struct cfg80211_registered_device {
 	/* protected by RTNL only */
 	int num_running_ifaces;
 	int num_running_monitor_ifaces;
-	u64 cookie_counter;
 
 	/* BSSes/scanning */
 	spinlock_t bss_lock;
@@ -98,12 +97,6 @@ struct cfg80211_registered_device {
 	struct work_struct destroy_work;
 
 	struct work_struct sched_scan_stop_wk;
-
-	struct cfg80211_chan_def radar_chandef;
-	struct work_struct propagate_radar_detect_wk;
-
-	struct cfg80211_chan_def cac_done_chandef;
-	struct work_struct propagate_cac_done_wk;
 
 	/* must be last because of the way we do wiphy_priv(),
 	 * and it should at least be aligned to NETDEV_ALIGN */
@@ -137,16 +130,6 @@ cfg80211_rdev_free_wowlan(struct cfg80211_registered_device *rdev)
 #endif
 }
 
-static inline u64 cfg80211_assign_cookie(struct cfg80211_registered_device *rdev)
-{
-	u64 r = ++rdev->cookie_counter;
-
-	if (WARN_ON(r == 0))
-		r = ++rdev->cookie_counter;
-
-	return r;
-}
-
 extern struct workqueue_struct *cfg80211_wq;
 extern struct list_head cfg80211_rdev_list;
 extern int cfg80211_rdev_list_generation;
@@ -159,18 +142,6 @@ struct cfg80211_internal_bss {
 	unsigned long ts;
 	unsigned long refcount;
 	atomic_t hold;
-
-	/* time at the start of the reception of the first octet of the
-	 * timestamp field of the last beacon/probe received for this BSS.
-	 * The time is the TSF of the BSS specified by %parent_bssid.
-	 */
-	u64 parent_tsf;
-
-	/* the BSS according to which %parent_tsf is set. This is set to
-	 * the BSS that the interface that requested the scan was connected to
-	 * when the beacon/probe was received.
-	 */
-	u8 parent_bssid[ETH_ALEN] __aligned(2);
 
 	/* must be last because of priv member */
 	struct cfg80211_bss pub;
@@ -238,7 +209,14 @@ struct cfg80211_event {
 	enum cfg80211_event_type type;
 
 	union {
-		struct cfg80211_connect_resp_params cr;
+		struct {
+			u8 bssid[ETH_ALEN];
+			const u8 *req_ie;
+			const u8 *resp_ie;
+			size_t req_ie_len;
+			size_t resp_ie_len;
+			u16 status;
+		} cr;
 		struct {
 			const u8 *req_ie;
 			const u8 *resp_ie;
@@ -260,9 +238,9 @@ struct cfg80211_event {
 };
 
 struct cfg80211_cached_keys {
-	struct key_params params[CFG80211_MAX_WEP_KEYS];
-	u8 data[CFG80211_MAX_WEP_KEYS][WLAN_KEY_LEN_WEP104];
-	int def;
+	struct key_params params[6];
+	u8 data[6][WLAN_MAX_KEY_LEN];
+	int def, defmgmt;
 };
 
 enum cfg80211_chan_mode {
@@ -394,9 +372,11 @@ int cfg80211_connect(struct cfg80211_registered_device *rdev,
 		     struct cfg80211_connect_params *connect,
 		     struct cfg80211_cached_keys *connkeys,
 		     const u8 *prev_bssid);
-void __cfg80211_connect_result(struct net_device *dev,
-			       struct cfg80211_connect_resp_params *params,
-			       bool wextev);
+void __cfg80211_connect_result(struct net_device *dev, const u8 *bssid,
+			       const u8 *req_ie, size_t req_ie_len,
+			       const u8 *resp_ie, size_t resp_ie_len,
+			       u16 status, bool wextev,
+			       struct cfg80211_bss *bss);
 void __cfg80211_disconnected(struct net_device *dev, const u8 *ie,
 			     size_t ie_len, u16 reason, bool from_ap);
 int cfg80211_disconnect(struct cfg80211_registered_device *rdev,
@@ -439,6 +419,13 @@ int cfg80211_change_iface(struct cfg80211_registered_device *rdev,
 void cfg80211_process_rdev_events(struct cfg80211_registered_device *rdev);
 void cfg80211_process_wdev_events(struct wireless_dev *wdev);
 
+int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
+				 struct wireless_dev *wdev,
+				 enum nl80211_iftype iftype,
+				 struct ieee80211_channel *chan,
+				 enum cfg80211_chan_mode chanmode,
+				 u8 radar_detect);
+
 /**
  * cfg80211_chandef_dfs_usable - checks if chandef is DFS usable
  * @wiphy: the wiphy to validate against
@@ -461,16 +448,6 @@ void cfg80211_dfs_channels_update_work(struct work_struct *work);
 unsigned int
 cfg80211_chandef_dfs_cac_time(struct wiphy *wiphy,
 			      const struct cfg80211_chan_def *chandef);
-
-void cfg80211_sched_dfs_chan_update(struct cfg80211_registered_device *rdev);
-
-bool cfg80211_any_wiphy_oper_chan(struct wiphy *wiphy,
-				  struct ieee80211_channel *chan);
-
-bool cfg80211_beaconing_iface_active(struct wireless_dev *wdev);
-
-bool cfg80211_is_sub_chan(struct cfg80211_chan_def *chandef,
-			  struct ieee80211_channel *chan);
 
 static inline unsigned int elapsed_jiffies_msecs(unsigned long start)
 {
@@ -509,9 +486,6 @@ void cfg80211_leave(struct cfg80211_registered_device *rdev,
 void cfg80211_stop_p2p_device(struct cfg80211_registered_device *rdev,
 			      struct wireless_dev *wdev);
 
-void cfg80211_stop_nan(struct cfg80211_registered_device *rdev,
-		       struct wireless_dev *wdev);
-
 #define CFG80211_MAX_NUM_DIFFERENT_CHANNELS 10
 
 #ifdef CONFIG_CFG80211_DEVELOPER_WARNINGS
@@ -524,9 +498,5 @@ void cfg80211_stop_nan(struct cfg80211_registered_device *rdev,
  */
 #define CFG80211_DEV_WARN_ON(cond)	({bool __r = (cond); __r; })
 #endif
-
-void cfg80211_release_pmsr(struct wireless_dev *wdev, u32 portid);
-void cfg80211_pmsr_wdev_down(struct wireless_dev *wdev);
-void cfg80211_pmsr_free_wk(struct work_struct *work);
 
 #endif /* __NET_WIRELESS_CORE_H */

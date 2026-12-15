@@ -127,8 +127,7 @@ static int get_from_target(struct task_struct *target, unsigned long uaddr,
 		if (copy_from_user(kbuf, (void __user *) uaddr, len))
 			return -EFAULT;
 	} else {
-		int len2 = access_process_vm(target, uaddr, kbuf, len,
-				FOLL_FORCE);
+		int len2 = access_process_vm(target, uaddr, kbuf, len, 0);
 		if (len2 != len)
 			return -EFAULT;
 	}
@@ -142,8 +141,7 @@ static int set_to_target(struct task_struct *target, unsigned long uaddr,
 		if (copy_to_user((void __user *) uaddr, kbuf, len))
 			return -EFAULT;
 	} else {
-		int len2 = access_process_vm(target, uaddr, kbuf, len,
-				FOLL_FORCE | FOLL_WRITE);
+		int len2 = access_process_vm(target, uaddr, kbuf, len, 1);
 		if (len2 != len)
 			return -EFAULT;
 	}
@@ -507,8 +505,7 @@ static int genregs32_get(struct task_struct *target,
 				if (access_process_vm(target,
 						      (unsigned long)
 						      &reg_window[pos],
-						      k, sizeof(*k),
-						      FOLL_FORCE)
+						      k, sizeof(*k), 0)
 				    != sizeof(*k))
 					return -EFAULT;
 				k++;
@@ -533,13 +530,17 @@ static int genregs32_get(struct task_struct *target,
 			for (; count > 0 && pos < 32; count--) {
 				if (access_process_vm(target,
 						      (unsigned long)
-						      &reg_window[pos++],
-						      &reg, sizeof(reg),
-						      FOLL_FORCE)
+						      &reg_window[pos],
+						      &reg, sizeof(reg), 0)
 				    != sizeof(reg))
 					return -EFAULT;
-				if (put_user(reg, u++))
+				if (access_process_vm(target,
+						      (unsigned long) u,
+						      &reg, sizeof(reg), 1)
+				    != sizeof(reg))
 					return -EFAULT;
+				pos++;
+				u++;
 			}
 		}
 	}
@@ -614,8 +615,7 @@ static int genregs32_set(struct task_struct *target,
 						      (unsigned long)
 						      &reg_window[pos],
 						      (void *) k,
-						      sizeof(*k),
-						      FOLL_FORCE | FOLL_WRITE)
+						      sizeof(*k), 1)
 				    != sizeof(*k))
 					return -EFAULT;
 				k++;
@@ -639,13 +639,16 @@ static int genregs32_set(struct task_struct *target,
 			}
 		} else {
 			for (; count > 0 && pos < 32; count--) {
-				if (get_user(reg, u++))
+				if (access_process_vm(target,
+						      (unsigned long)
+						      u,
+						      &reg, sizeof(reg), 0)
+				    != sizeof(reg))
 					return -EFAULT;
 				if (access_process_vm(target,
 						      (unsigned long)
 						      &reg_window[pos],
-						      &reg, sizeof(reg),
-						      FOLL_FORCE | FOLL_WRITE)
+						      &reg, sizeof(reg), 1)
 				    != sizeof(reg))
 					return -EFAULT;
 				pos++;

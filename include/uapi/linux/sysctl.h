@@ -22,9 +22,11 @@
 #ifndef _UAPI_LINUX_SYSCTL_H
 #define _UAPI_LINUX_SYSCTL_H
 
-#include <linux/const.h>
+#include <linux/kernel.h>
 #include <linux/types.h>
 #include <linux/compiler.h>
+
+struct completion;
 
 #define CTL_MAXNAME 10		/* how many path components do we allow in a
 				   call to sysctl?   In other words, what is
@@ -768,13 +770,6 @@ enum {
 	NET_SCTP_SACK_TIMEOUT		 = 16,
 	NET_SCTP_RCVBUF_POLICY		 = 17,
 };
-
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-enum {
-	NET_BRIDGE_IGMP_SNOOPING = 1,
-	NET_BRIDGE_MLD_SNOOPING = 2,
-};
-#endif
 
 /* /proc/sys/net/bridge */
 enum {

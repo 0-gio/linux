@@ -18,7 +18,6 @@
 #include <linux/mm.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
-#include <linux/time64.h>
 
 #include <asm/uaccess.h>
 
@@ -93,8 +92,8 @@ struct mon_bin_hdr {
 	unsigned short busnum;	/* Bus number */
 	char flag_setup;
 	char flag_data;
-	s64 ts_sec;		/* getnstimeofday64 */
-	s32 ts_usec;		/* getnstimeofday64 */
+	s64 ts_sec;		/* gettimeofday */
+	s32 ts_usec;		/* gettimeofday */
 	int status;
 	unsigned int len_urb;	/* Length of data (submitted or actual) */
 	unsigned int len_cap;	/* Delivered length */
@@ -484,7 +483,7 @@ static void mon_bin_event(struct mon_reader_bin *rp, struct urb *urb,
     char ev_type, int status)
 {
 	const struct usb_endpoint_descriptor *epd = &urb->ep->desc;
-	struct timespec64 ts;
+	struct timeval ts;
 	unsigned long flags;
 	unsigned int urb_length;
 	unsigned int offset;
@@ -495,7 +494,7 @@ static void mon_bin_event(struct mon_reader_bin *rp, struct urb *urb,
 	struct mon_bin_hdr *ep;
 	char data_tag = 0;
 
-	getnstimeofday64(&ts);
+	do_gettimeofday(&ts);
 
 	spin_lock_irqsave(&rp->b_lock, flags);
 
@@ -569,7 +568,7 @@ static void mon_bin_event(struct mon_reader_bin *rp, struct urb *urb,
 	ep->busnum = urb->dev->bus->busnum;
 	ep->id = (unsigned long) urb;
 	ep->ts_sec = ts.tv_sec;
-	ep->ts_usec = ts.tv_nsec / NSEC_PER_USEC;
+	ep->ts_usec = ts.tv_usec;
 	ep->status = status;
 	ep->len_urb = urb_length;
 	ep->len_cap = length + lendesc;
@@ -630,12 +629,12 @@ static void mon_bin_complete(void *data, struct urb *urb, int status)
 static void mon_bin_error(void *data, struct urb *urb, int error)
 {
 	struct mon_reader_bin *rp = data;
-	struct timespec64 ts;
+	struct timeval ts;
 	unsigned long flags;
 	unsigned int offset;
 	struct mon_bin_hdr *ep;
 
-	getnstimeofday64(&ts);
+	do_gettimeofday(&ts);
 
 	spin_lock_irqsave(&rp->b_lock, flags);
 
@@ -657,7 +656,7 @@ static void mon_bin_error(void *data, struct urb *urb, int error)
 	ep->busnum = urb->dev->bus->busnum;
 	ep->id = (unsigned long) urb;
 	ep->ts_sec = ts.tv_sec;
-	ep->ts_usec = ts.tv_nsec / NSEC_PER_USEC;
+	ep->ts_usec = ts.tv_usec;
 	ep->status = error;
 
 	ep->flag_setup = '-';
@@ -1002,9 +1001,7 @@ static long mon_bin_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		break;
 
 	case MON_IOCQ_RING_SIZE:
-		mutex_lock(&rp->fetch_lock);
 		ret = rp->b_size;
-		mutex_unlock(&rp->fetch_lock);
 		break;
 
 	case MON_IOCT_RING_SIZE:
@@ -1036,18 +1033,12 @@ static long mon_bin_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 
 		mutex_lock(&rp->fetch_lock);
 		spin_lock_irqsave(&rp->b_lock, flags);
-		if (rp->mmap_active) {
-			mon_free_buff(vec, size/CHUNK_SIZE);
-			kfree(vec);
-			ret = -EBUSY;
-		} else {
-			mon_free_buff(rp->b_vec, rp->b_size/CHUNK_SIZE);
-			kfree(rp->b_vec);
-			rp->b_vec  = vec;
-			rp->b_size = size;
-			rp->b_read = rp->b_in = rp->b_out = rp->b_cnt = 0;
-			rp->cnt_lost = 0;
-		}
+		mon_free_buff(rp->b_vec, rp->b_size/CHUNK_SIZE);
+		kfree(rp->b_vec);
+		rp->b_vec  = vec;
+		rp->b_size = size;
+		rp->b_read = rp->b_in = rp->b_out = rp->b_cnt = 0;
+		rp->cnt_lost = 0;
 		spin_unlock_irqrestore(&rp->b_lock, flags);
 		mutex_unlock(&rp->fetch_lock);
 		}
@@ -1219,21 +1210,13 @@ mon_bin_poll(struct file *file, struct poll_table_struct *wait)
 static void mon_bin_vma_open(struct vm_area_struct *vma)
 {
 	struct mon_reader_bin *rp = vma->vm_private_data;
-	unsigned long flags;
-
-	spin_lock_irqsave(&rp->b_lock, flags);
 	rp->mmap_active++;
-	spin_unlock_irqrestore(&rp->b_lock, flags);
 }
 
 static void mon_bin_vma_close(struct vm_area_struct *vma)
 {
-	unsigned long flags;
-
 	struct mon_reader_bin *rp = vma->vm_private_data;
-	spin_lock_irqsave(&rp->b_lock, flags);
 	rp->mmap_active--;
-	spin_unlock_irqrestore(&rp->b_lock, flags);
 }
 
 /*

@@ -21,10 +21,7 @@
 
 #ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-#ifdef AVM_PA_LOCAL_OUT_RECEIVE
-#define AVM_PA_XFRM
 static struct avm_pa_dev_info xfrm_out_dev_info;
-#endif
 #endif
 
 static int xfrm_output2(struct net *net, struct sock *sk, struct sk_buff *skb);
@@ -107,9 +104,6 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 
 		skb_dst_force(skb);
 
-		/* Inner headers are invalid now. */
-		skb->encapsulation = 0;
-
 		err = x->type->output(x, skb);
 		if (err == -EINPROGRESS)
 			goto out;
@@ -147,7 +141,7 @@ int xfrm_output_resume(struct sk_buff *skb, int err)
 	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
 		nf_reset_no_generic_ct(skb);
 
-#ifdef AVM_PA_XFRM
+#ifdef CONFIG_AVM_PA
 		/* Now encrypted, try to accelerate the other half.
 		 * Reset ingress_pid_handle to allow for a secondary session.
 		 */
@@ -240,7 +234,7 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
 	struct net *net = dev_net(skb_dst(skb)->dev);
 	int err;
 
-#ifdef AVM_PA_XFRM
+#ifdef CONFIG_AVM_PA
 	avm_pa_add_xfrm_session(&xfrm_out_dev_info, skb, skb_dst(skb)->xfrm);
 #endif
 
@@ -282,8 +276,7 @@ void xfrm_local_error(struct sk_buff *skb, int mtu)
 
 	if (skb->protocol == htons(ETH_P_IP))
 		proto = AF_INET;
-	else if (skb->protocol == htons(ETH_P_IPV6) &&
-		 skb->sk->sk_family == AF_INET6)
+	else if (skb->protocol == htons(ETH_P_IPV6))
 		proto = AF_INET6;
 	else
 		return;
@@ -297,7 +290,7 @@ void xfrm_local_error(struct sk_buff *skb, int mtu)
 }
 EXPORT_SYMBOL_GPL(xfrm_local_error);
 
-#ifdef AVM_PA_XFRM
+#ifdef CONFIG_AVM_PA
 static void xfrm_out_transmit(void *arg, struct sk_buff *skb)
 {
 	int ret;
@@ -325,7 +318,7 @@ static void __init xfrm_output_avm_pa_register(void)
 
 void __init xfrm_output_init(void)
 {
-#ifdef AVM_PA_XFRM
+#ifdef CONFIG_AVM_PA
 	xfrm_output_avm_pa_register();
 #endif
 }

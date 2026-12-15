@@ -8,6 +8,7 @@
 #include <linux/highmem.h>
 #include <linux/pagemap.h>
 #include <linux/spinlock.h>
+#include <linux/module.h>
 
 #include <asm/pgtable.h>
 #include <asm/pgalloc.h>
@@ -17,9 +18,7 @@
 #include <asm/tlbflush.h>
 #include <asm/io.h>
 
-/* AVM: default vmalloc reservation is increased 128 → 512MB, cp. JZ-38453 */
-/* AVM: default vmalloc reservation is decreased 512 → 256MB, cp. JZ-42707 */
-unsigned int __VMALLOC_RESERVE = 256 << 20;
+unsigned int __VMALLOC_RESERVE = 128 << 20;
 
 /*
  * Associate a virtual page frame with a given physical page frame 
@@ -48,7 +47,7 @@ void set_pte_vaddr(unsigned long vaddr, pte_t pteval)
 		return;
 	}
 	pte = pte_offset_kernel(pmd, vaddr);
-	if (!pte_none(pteval))
+	if (pte_val(pteval))
 		set_pte_at(&init_mm, vaddr, pte, pteval);
 	else
 		pte_clear(&init_mm, vaddr, pte);
@@ -67,8 +66,6 @@ EXPORT_SYMBOL(__FIXADDR_TOP);
  * vmalloc=size forces the vmalloc area to be exactly 'size'
  * bytes. This can be used to increase (or decrease) the
  * vmalloc area - the default is 128m.
- *
- * AVM: default vmalloc reservation increased to 512MB, cp. JZ-38453
  */
 static int __init parse_vmalloc(char *arg)
 {

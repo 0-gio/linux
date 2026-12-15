@@ -83,7 +83,7 @@ enum {
 /* Internet address. */
 struct in_addr {
 	__be32	s_addr;
-};
+} __attribute__((packed, aligned(2)));
 #endif
 
 #define IP_TOS		1
@@ -117,14 +117,6 @@ struct in_addr {
 #define IP_NODEFRAG     22
 #define IP_CHECKSUM	23
 #define IP_BIND_ADDRESS_NO_PORT	24
-
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-#define TI_IP_PKTINFO	25
-#endif /* CONFIG_TI_IP_PKTINFO_SOCKOPT */
-
-#ifdef CONFIG_TI_META_DATA
-#define TI_IP_META_DATA 26
-#endif /* CONFIG_TI_META_DATA */
 
 /* IP_MTU_DISCOVER values */
 #define IP_PMTUDISC_DONT		0	/* Never send DF frames */
@@ -218,16 +210,6 @@ struct group_filter {
 	__u32				 gf_numsrc;	/* number of sources */
 	struct __kernel_sockaddr_storage gf_slist[1];	/* interface index */
 };
-#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
-#ifndef TI_PKTINFO_STRUCT
-#define TI_PKTINFO_STRUCT
-struct ti_pktinfo
-{
-	int		ifcpe_side;
-    char    mac_addr[6];
-};
-#endif
-#endif
 
 #define GROUP_FILTER_SIZE(numsrc) \
 	(sizeof(struct group_filter) - sizeof(struct __kernel_sockaddr_storage) \

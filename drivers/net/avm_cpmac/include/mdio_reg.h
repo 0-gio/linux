@@ -30,25 +30,22 @@ static inline int avmnet_mdio_write(avmnet_module_t *this, unsigned int reg,
 static inline unsigned int avmnet_mdio_read(avmnet_module_t *this,
                                             unsigned int reg)
 {
-    unsigned int val;
-    BUG_ON(!this || !this->parent);
-    BUG_ON(!this->parent->reg_read);
+        BUG_ON(!this || !this->parent);
+        BUG_ON(!this->parent->reg_read);
 
-    val = this->parent->reg_read(this->parent,
-                                 this->initdata.phy.mdio_addr, reg);
-
-    return val;
+        return this->parent->reg_read(this->parent,
+                                      this->initdata.phy.mdio_addr, reg);
 }
 
 static inline int avmnet_mdio_write(avmnet_module_t *this, unsigned int reg,
                                     unsigned int value)
 {
-    BUG_ON(!this || !this->parent);
-    BUG_ON(!this->parent->reg_write);
+        BUG_ON(!this || !this->parent);
+        BUG_ON(!this->parent->reg_write);
 
-    return this->parent->reg_write(this->parent,
-                                   this->initdata.phy.mdio_addr, reg,
-                                   value);
+        return this->parent->reg_write(this->parent,
+                                       this->initdata.phy.mdio_addr, reg,
+                                       value);
 }
 
 

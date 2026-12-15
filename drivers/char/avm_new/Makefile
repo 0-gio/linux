@@ -74,9 +74,12 @@ avm-objs-$(CONFIG_MACH_PUMA6) += ar7wdt_hw_puma.o checkpoint_proc.o
 # CONFIG_ARCH_AVALANCHE=y => Puma 7/ARM
 avm-objs-$(CONFIG_ARCH_AVALANCHE) += ar7wdt_hw_puma.o checkpoint_proc.o
 
-avm-objs-$(CONFIG_AVM_WATCHDOG_GRX500) += grx_wdt.o
+ifeq ($(CONFIG_LANTIQ),y)
+avm-objs-$(CONFIG_SOC_GRX500) += grx_wdt.o
 
-avm-objs-$(CONFIG_AVM_WATCHDOG_IFXMIPS) += ifxmips_wdt.o
+# CONFIG_LANTIQ && !CONFIG_SOC_GRX500
+avm-objs-$(if $(filter y,$(CONFIG_SOC_GRX500)),,y) += ifxmips_wdt.o
+endif
 
 avm-objs-$(CONFIG_ATH79) += ath_wdt.o
 # On Wasp, Honeybee and Scorpion access to invalid addresses may freeze the cpu
@@ -107,7 +110,6 @@ avm-objs-$(CONFIG_AVM_NET_EVENT) += avm_net_event.o
 
 ### special compile flag handling
 ccflags-y	+= -Wall -Wextra -Wno-unused-parameter
-ccflags-$(CONFIG_AVM_EVENT_20) += -I$(objtree)/$(obj)/avm_dist_event/
 
 ### AVM KPI
 # Test module wird nur gebaut und kann zum testen auf die box geladen werden

@@ -4,12 +4,6 @@ set -eu
 
 mkdir -p "${INSTALL_DIR}/include/avm/event/"
 
-# Set default kbuild variables
-: ${srctree:="${LINUX_SOURCE_ROOT%/}"}
-: ${objtree:="${srctree}"}
-: ${obj:=$(realpath --relative-to="${objtree}" ~+)}
-export objtree obj srctree
-
 # Generate header and put it into the source dir
 ./generate-event-types $(pwd) > "include/uapi/avm/event/gen-types.h"
 

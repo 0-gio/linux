@@ -20,3 +20,10 @@ obj-$(CONFIG_MTD_POWERNV_FLASH)	+= powernv_flash.o
 
 
 CFLAGS_docg3.o			+= -I$(src)
+
+obj-$(CONFIG_MTD_ATH_FLASH)		+= ath_flash.o
+
+ifeq ($(ATH_SST_FLASH), y)
+CFLAGS_ar7240_flash.o		+= -DATH_SST_FLASH=1
+CFLAGS_ath_flash.o			+= -DATH_SST_FLASH=1
+endif

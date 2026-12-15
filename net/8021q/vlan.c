@@ -37,9 +37,6 @@
 #include <asm/uaccess.h>
 
 #include <linux/if_vlan.h>
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
 #include "vlan.h"
 #include "vlanproc.h"
 
@@ -90,9 +87,7 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 
 	vlan_info = rtnl_dereference(real_dev->vlan_info);
 	BUG_ON(!vlan_info);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	ti_hil_pp_event(TI_VLAN_DEV_DELETED, (void *)dev);
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
+
 	grp = &vlan_info->grp;
 
 	grp->nr_vlan_devs--;
@@ -116,7 +111,12 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 		vlan_gvrp_uninit_applicant(real_dev);
 	}
 
-	vlan_vid_del(real_dev, vlan->vlan_proto, vlan_id);
+	/* Take it out of our own structures, but be sure to interlock with
+	 * HW accelerating devices or SW vlan input packet processing if
+	 * VLAN is not 0 (leave it there for 802.1p).
+	 */
+	if (vlan_id)
+		vlan_vid_del(real_dev, vlan->vlan_proto, vlan_id);
 
 	/* Get rid of the vlan's reference to real_dev */
 	dev_put(real_dev);
@@ -169,7 +169,7 @@ int register_vlan_dev(struct net_device *dev)
 	if (err < 0)
 		goto out_uninit_mvrp;
 
-	vlan->nest_level = dev_get_nest_level(real_dev) + 1;
+	vlan->nest_level = dev_get_nest_level(real_dev, is_vlan_dev) + 1;
 	err = register_netdevice(dev);
 	if (err < 0)
 		goto out_uninit_mvrp;
@@ -190,12 +190,6 @@ int register_vlan_dev(struct net_device *dev)
 	vlan_group_set_device(grp, vlan->vlan_proto, vlan_id, dev);
 	grp->nr_vlan_devs++;
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* Packet processor info needs to be copied from the base interface to the
-	 * new VLAN interface in order to support acceleration on VLAN interface */
-	ti_hil_clone_netdev_pp_info(dev, real_dev);
-	ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)dev);
-#endif
 	return 0;
 
 out_unregister_netdev:
@@ -267,6 +261,7 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	 * hope the underlying device can handle it.
 	 */
 	new_dev->mtu = real_dev->mtu;
+	new_dev->priv_flags |= (real_dev->priv_flags & IFF_UNICAST_FLT);
 
 	vlan = vlan_dev_priv(new_dev);
 	vlan->vlan_proto = htons(ETH_P_8021Q);
@@ -279,76 +274,12 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	err = register_vlan_dev(new_dev);
 	if (err < 0)
 		goto out_free_newdev;
+
 	return 0;
 
 out_free_newdev:
-	if (new_dev->reg_state == NETREG_UNINITIALIZED)
-		free_netdev(new_dev);
+	free_netdev(new_dev);
 	return err;
-}
-
-/*------------------------------------------------------------------------------------------*\
-AVM/TKL: AVMNET VLAN extension
-\*------------------------------------------------------------------------------------------*/
-int avm_register_vlan_device(struct net_device *real_dev, uint16_t vlan_id, const char *name, struct net_device **vlan_dev)
-{
-    struct net_device *new_dev;
-    struct net *net = dev_net(real_dev);
-    int err;
-
-    if(vlan_dev != NULL){
-        *vlan_dev = NULL;
-    }
-
-    if (vlan_id >= VLAN_VID_MASK)
-        return -ERANGE;
-
-#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
-    err = vlan_check_real_dev(real_dev, htons(ETH_P_8021Q), vlan_id);
-#else
-    err = vlan_check_real_dev(real_dev, htons(ETH_P_8021AD), vlan_id);
-#endif
-    if (err < 0)
-        return err;
-
-    new_dev = alloc_netdev(sizeof(struct vlan_dev_priv), name,
-		    NET_NAME_UNKNOWN, vlan_setup);
-
-    if (new_dev == NULL)
-        return -ENOBUFS;
-
-    dev_net_set(new_dev, net);
-    /* need 4 bytes for extra VLAN header info,
-     * hope the underlying device can handle it.
-     */
-    new_dev->mtu = real_dev->mtu;
-    new_dev->priv_flags |= (real_dev->priv_flags & IFF_UNICAST_FLT);
-    new_dev->priv_flags |= IFF_AVM_INTERNAL_VLAN_DEV;
-
-#if defined(CONFIG_AVMNET_VLAN_MASTER_STAG_8021Q)
-    vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021Q);
-#else
-    vlan_dev_priv(new_dev)->vlan_proto = htons(ETH_P_8021AD);
-#endif
-    vlan_dev_priv(new_dev)->vlan_id = vlan_id;
-    vlan_dev_priv(new_dev)->real_dev = real_dev;
-    vlan_dev_priv(new_dev)->dent = NULL;
-    vlan_dev_priv(new_dev)->flags = VLAN_FLAG_REORDER_HDR;
-
-    new_dev->rtnl_link_ops = &vlan_link_ops;
-    err = register_vlan_dev(new_dev);
-    if (err < 0)
-        goto out_free_newdev;
-
-    if(vlan_dev != NULL){
-        *vlan_dev = new_dev;
-    }
-
-    return 0;
-
-out_free_newdev:
-    free_netdev(new_dev);
-    return err;
 }
 
 static void vlan_sync_address(struct net_device *dev,
@@ -359,10 +290,6 @@ static void vlan_sync_address(struct net_device *dev,
 	/* May be called without an actual change */
 	if (ether_addr_equal(vlan->real_dev_addr, dev->dev_addr))
 		return;
-
-	/* vlan continues to inherit address of lower device */
-	if (vlan_dev_inherit_address(vlandev, dev))
-		goto out;
 
 	/* vlan address was different from the old address and is equal to
 	 * the new address */
@@ -376,7 +303,6 @@ static void vlan_sync_address(struct net_device *dev,
 	    !ether_addr_equal(vlandev->dev_addr, dev->dev_addr))
 		dev_uc_add(dev, vlandev->dev_addr);
 
-out:
 	ether_addr_copy(vlan->real_dev_addr, dev->dev_addr);
 }
 
@@ -386,7 +312,6 @@ static void vlan_transfer_features(struct net_device *dev,
 	struct vlan_dev_priv *vlan = vlan_dev_priv(vlandev);
 
 	vlandev->gso_max_size = dev->gso_max_size;
-	vlandev->gso_max_segs = dev->gso_max_segs;
 
 	if (vlan_hw_offload_capable(dev->features, vlan->vlan_proto))
 		vlandev->hard_header_len = dev->hard_header_len;
@@ -445,9 +370,6 @@ static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 			dev->name);
 		vlan_vid_add(dev, htons(ETH_P_8021Q), 0);
 	}
-	if (event == NETDEV_DOWN &&
-	    (dev->features & NETIF_F_HW_VLAN_CTAG_FILTER))
-		vlan_vid_del(dev, htons(ETH_P_8021Q), 0);
 
 	vlan_info = rtnl_dereference(dev->vlan_info);
 	if (!vlan_info)
@@ -494,6 +416,9 @@ static int vlan_device_event(struct notifier_block *unused, unsigned long event,
 	case NETDEV_DOWN: {
 		struct net_device *tmp;
 		LIST_HEAD(close_list);
+
+		if (dev->features & NETIF_F_HW_VLAN_CTAG_FILTER)
+			vlan_vid_del(dev, htons(ETH_P_8021Q), 0);
 
 		/* Put all VLANs for this dev in the down state too.  */
 		vlan_group_for_each_dev(grp, i, vlandev) {

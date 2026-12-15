@@ -72,8 +72,8 @@ struct diag_usb_info {
 	struct workqueue_struct *usb_wq;
 };
 
-extern struct diag_usb_info diag_usb[NUM_DIAG_USB_DEV];
 #ifdef CONFIG_DIAG_OVER_USB
+extern struct diag_usb_info diag_usb[NUM_DIAG_USB_DEV];
 int diag_usb_register(int id, int ctxt, struct diag_mux_ops *ops);
 int diag_usb_queue_read(int id);
 int diag_usb_write(int id, unsigned char *buf, int len, int ctxt);
@@ -81,27 +81,27 @@ void diag_usb_connect_all(void);
 void diag_usb_disconnect_all(void);
 void diag_usb_exit(int id);
 #else
-static inline int diag_usb_register(int id, int ctxt, struct diag_mux_ops *ops)
+int diag_usb_register(int id, int ctxt, struct diag_mux_ops *ops)
 {
 	return 0;
 }
-static inline int diag_usb_queue_read(int id)
+int diag_usb_queue_read(int id)
 {
 	return 0;
 }
-static inline int diag_usb_write(int id, unsigned char *buf, int len, int ctxt)
+int diag_usb_write(int id, unsigned char *buf, int len, int ctxt)
 {
 	return 0;
 }
-static inline void diag_usb_connect_all(void)
+void diag_usb_connect_all(void)
 {
 	return;
 }
-static inline void diag_usb_disconnect_all(void)
+void diag_usb_disconnect_all(void)
 {
 	return;
 }
-static inline void diag_usb_exit(int id)
+void diag_usb_exit(int id)
 {
 	return;
 }

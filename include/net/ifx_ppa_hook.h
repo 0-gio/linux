@@ -1,1 +1,3 @@
-../../drivers/net/avm_cpmac/include/linux_ifx_ppa_hook.h
+#ifdef __KERNEL__
+#include <avm/net/ifx_ppa_hook.h>
+#endif

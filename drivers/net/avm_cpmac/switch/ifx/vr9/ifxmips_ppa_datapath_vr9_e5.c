@@ -97,9 +97,9 @@
 #include <linux/interrupt.h>
 #include <linux/errno.h>
 #include <linux/xfrm.h>
-#include <linux/avm_pa_ifx_multiplexer.h>
+#include <avm/pa/avm_pa_ifx_multiplexer.h>
 #include <net/pkt_sched.h>
-#include <linux/avmnet.h>
+#include <avm/net/net.h>
 #include <linux/mii.h>
 
 /*
@@ -118,10 +118,10 @@
 
 #include <switch_api/ifx_ethsw_kernel_api.h>
 #include <switch_api/ifx_ethsw_api.h>
-#include <net/ifx_ppa_stack_al.h>
-#include <net/ifx_ppa_api_directpath.h>
-#include <net/ifx_ppa_api.h>
-#include <net/ifx_ppa_ppe_hal.h>
+#include <avm/net/ifx_ppa_stack_al.h>
+#include <avm/net/ifx_ppa_api_directpath.h>
+#include <avm/net/ifx_ppa_api.h>
+#include <avm/net/ifx_ppa_ppe_hal.h>
 
 #include <avmnet_config.h>
 #if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
@@ -139,7 +139,7 @@
 #include "../7port/ifxmips_ppa_datapath_7port_common.h"
 
 #if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
-#include <net/ltq_eth_oam_handler.h>
+#include <avm/net/ltq_eth_oam_handler.h>
 #endif
 /*
  *  Bonding Data Structure Header File
@@ -375,7 +375,7 @@ MODULE_PARM_DESC(qos_queue_len, "QoS queue's length for each QoS queue");
 #define IDLE_CYCLE_NUMBER                       30000
 
 /*change DMA packet size for IP tunnelling feature */
-#define DMA_PACKET_SIZE                         1600    //  ((1518 + 62 + 8) + 31) & ~31
+#define DMA_PACKET_SIZE                         1664        //  ((1590 + 62 + 8) + 31) & ~31
 #define DMA_RX_ALIGNMENT                        128
 #define DMA_TX_ALIGNMENT                        32
 #define DMA_RX_ALIGNED(x)                          (((unsigned int)(x) + DMA_RX_ALIGNMENT - 1) & ~(DMA_RX_ALIGNMENT - 1))
@@ -384,7 +384,7 @@ MODULE_PARM_DESC(qos_queue_len, "QoS queue's length for each QoS queue");
  *  Ethernet Frame Definitions
  */
 #define ETH_CRC_LENGTH                          4
-#define ETH_MAX_DATA_LENGTH                     ETH_DATA_LEN
+#define ETH_MAX_DATA_LENGTH                     MAC_FLEN_MAX_SIZE
 #define ETH_MIN_TX_PACKET_LENGTH                ETH_ZLEN
 
 /*
@@ -821,8 +821,16 @@ static inline int ifx_mei_atm_showtime_check(int *is_showtime, struct port_cell_
 
 
 #if defined( AVM_NET_TRACE_DUMP ) && AVM_NET_TRACE_DUMP && defined(CONFIG_AVM_NET_TRACE)
+#if __has_include(<avm/net_trace/net_trace.h>)
+#include <avm/net_trace/net_trace.h>
+#else
 #include <linux/avm_net_trace.h>
+#endif
+#if __has_include(<avm/net_trace/ioctl.h>)
+#include <avm/net_trace/ioctl.h>
+#else
 #include <linux/avm_net_trace_ioctl.h>
+#endif
 
 struct avm_net_trace_device ifx_ant_e5 = {
 	.name = "ifx_e5_dma2",
@@ -1203,7 +1211,6 @@ static int ifx_ppa_ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *d
 	 */
 	if (skb->len < ETH_MIN_TX_PACKET_LENGTH ){
 		if ( skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH - skb->len )){
-			skb = NULL;
 			goto PTM_HARD_START_PAD_FAIL;
 		}
 		skb->len = ETH_MIN_TX_PACKET_LENGTH;
@@ -1465,7 +1472,6 @@ static int ifx_ppa_eth_qos_hard_start_xmit_e5(struct sk_buff *skb, struct net_de
 	 */
 	if (skb->len < ETH_MIN_TX_PACKET_LENGTH ){
 		if ( skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH - skb->len )){
-			skb = NULL;
 			goto ETH_PAD_DROP;
 		}
 		skb->len = ETH_MIN_TX_PACKET_LENGTH;
@@ -2364,8 +2370,8 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 
 			int dst_id;
 
-			for (dst_id = 3; dst_id < 7; dst_id++) {
-				if ((fheader->dest_list & (1 << dst_id))) //  3...6 (einschliesslich 3 u. 6)
+			for (dst_id = IFX_VIRT_DEV_OFFSET; dst_id < IFX_VIRT_DEV_OFFSET + MAX_PPA_PUSHTHROUGH_DEVICES; dst_id++) {
+				if ((fheader->dest_list & (1 << dst_id))) //  3...5 (einschliesslich 3 u. 5)
 				{
 					int if_id = HW_DEV_ID(dst_id);
 
@@ -2761,8 +2767,11 @@ static INLINE void init_internal_tantos(void) {
 	for (i = 6; i < 12; i++)
 		*PCE_PCTRL_REG(i, 0) |= 1 << 11; //  ingress special tag
 
-	*MAC_FLEN_REG = 1518 + 8 + 4 * 2; //  MAC frame + 8-byte special tag + 4-byte VLAN tag * 2
+	*MAC_FLEN_REG = MAC_FLEN_MAX_SIZE + 8 + 4 * 2; //  MAC frame + 8-byte special tag + 4-byte VLAN tag * 2
 	*MAC_CTRL_REG(6, 2) |= 1 << 3; //  enable jumbo frame
+	for ( i = 0; i < 6; i++) {
+	    *MAC_CTRL_REG(i, 2) |= 1 << 3; //  enable jumbo frame
+    	}
 
 //    for ( i = 0; i < 7; i++ )
 //        *PCE_PCTRL_REG(i, 2) |= 3;  //  highest class, mapped to RX channel 0

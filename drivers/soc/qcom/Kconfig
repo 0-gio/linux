@@ -62,7 +62,7 @@ config QCOM_SMEM_STATE
 	bool
 
 config QCOM_SMP2P
-	bool "QTI Shared Memory Point to Point support"
+	bool "Qualcomm Shared Memory Point to Point support"
 	depends on QCOM_SMEM
 	depends on MAILBOX
 	select QCOM_SMEM_STATE
@@ -72,7 +72,7 @@ config QCOM_SMP2P
 	  protocol.
 
 config QCOM_DCC
-	bool "QTI Data Capture and Compare enigne support"
+	bool "QCOM Data Capture and Compare enigne support"
 	help
 	  This option enables driver for Data Capture and Compare engine. DCC
 	  driver provides interface to configure DCC block and read back
@@ -185,7 +185,7 @@ config MSM_RPM_GLINK
 	 module. This will build a module called "qcom-rpm-glink".
 
 config MSM_RPM_LOG
-	tristate "QTI Resource Power Manager Log Driver"
+	tristate "QCOM Resource Power Manager Log Driver"
 	depends on MFD_QCOM_RPM
 	help
 	 This option enables a driver which can read from a circular buffer
@@ -228,7 +228,7 @@ config IPQ_TCSR
           functions for various peripherals.
 
 config QCOM_CACHE_DUMP
-        bool "QTI cache dumping support"
+        bool "QCOM cache dumping support"
         depends on ARCH_QCOM
         help
           Say y here to enable cache dumping support. This adds infrastructure
@@ -248,7 +248,7 @@ config QCOM_CACHE_DUMP_ON_PANIC
 if ARCH_QCOM
 
 config QCOM_MEMORY_DUMP_V2
-	bool "QTI Memory Dump V2 Support"
+	bool "QCOM Memory Dump V2 Support"
 	help
 	  This enables memory dump feature. It allows various client
 	  subsystems to register respective dump regions. At the time
@@ -311,7 +311,6 @@ config QCOM_QMI_HELPERS
 	tristate
 	depends on ARCH_QCOM || COMPILE_TEST
 	depends on NET
-	default y
 	help
 	  Helper library for handling QMI encoded messages.  QMI encoded
 	  messages are used in communication between the majority of QRTR
@@ -326,11 +325,3 @@ config QCOM_GLINK_SSR
 	  Say y here to enable GLINK SSR support. The GLINK SSR driver
 	  implements the SSR protocol for notifying the remote processor about
 	  neighboring subsystems going up or down.
-
-config QTI_ADSPRPC_LOADER
-	tristate "IPQ subsystem adsp loader driver"
-	depends on MSM_ADSPRPC
-	default n
-	help
-	  Say y here to enable ADSP loader support. The ADSP loader driver
-	  provides the support to take adsp out of reset.

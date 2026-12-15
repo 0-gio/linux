@@ -1,27 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2018-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/watchdog.h>
 #include <linux/module.h>
 #include <avm/watchdog/watchdog.h>
 #include <linux/kdebug.h>
 #include <linux/sched.h>
 #include <linux/nmi.h>
-#include <asm/traps.h>
-#include <asm/hpet.h>
-#ifdef CONFIG_X86
 #include <asm/nmi.h>
-#endif
-#pragma GCC pop_options
+#include <asm/hpet.h>
 
 #include <asm/avm_enh/avm_enh.h>
 #include <avm/enh/reboot_status.h>
 #include "avm_sammel.h"
 
 #define DRV_NAME "ar7wdt_hw_shim"
-#define MAX_WDTS  NR_CPUS
 
 enum wdt_target {
 	AR7WDT_TARGET_READY = 0,
@@ -30,8 +23,7 @@ enum wdt_target {
 };
 
 struct ar7wdt_shim_info {
-	struct watchdog_device *watchdog[MAX_WDTS];
-	int			nwdts;
+	struct watchdog_device *watchdog;
 	enum wdt_target         wdt_target;
 	struct notifier_block   wdt_device_notifier;
 	struct mutex            lock;
@@ -41,7 +33,6 @@ static struct ar7wdt_shim_info ar7wdt_shim_info = {
 	.lock = __MUTEX_INITIALIZER(ar7wdt_shim_info.lock),
 };
 
-#ifdef CONFIG_AVM_LOCKUP_DETECTOR
 static atomic64_t watchdog_touch_ts;
 static u64 watchdog_bark_delay __read_mostly;
 static int watchdog_cpu __read_mostly;
@@ -156,14 +147,23 @@ static void watchdog_nmi_disable(void)
 	unregister_nmi_handler(NMI_LOCAL, "nmi_wd");
 }
 
-static void backtrace_all_cpus(void)
+static int nmi_notify(struct notifier_block *self,
+		      unsigned long unused, void *unused2)
 {
 	struct cpu_context *ctx;
 	int this_cpu, cpu;
 
 	this_cpu = smp_processor_id();
+	avm_set_reset_status(RS_NMIWATCHDOG);
 
 	oops_enter();
+	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
+
+	printk_avm_console_bend(0); /* force serial-output */
+	console_verbose();
+	bust_spinlocks(1);
+
+	avm_stack_check(NULL);
 
 	ctx = nmi_get_context(this_cpu);
 	if (!ctx->task) {
@@ -193,66 +193,17 @@ static void backtrace_all_cpus(void)
 
 	avm_oom_show_memstat(0x1);
 
-	oops_exit(); /* This triggers kmsg_dump */
-}
-#else /* !CONFIG_AVM_LOCKUP_DETECTOR */
-static void hit_watchdog_snooze_button(void) { }
-static void watchdog_nmi_enable(void) { }
-static void watchdog_nmi_disable(void) { }
-#endif
-
-/* avm_tick_jiffies_update() is not present in all F!B kernels */
-void __weak avm_tick_jiffies_update(void) { }
-
-static void cpu_self_stop(void)
-{
-	while (true)
-		cpu_relax();
-}
-
-static int nmi_notify_first(struct notifier_block *self,
-			    unsigned long unused, void *unused2)
-{
-	static atomic_t oneshot_lock = ATOMIC_INIT(0);
-
-	if (atomic_xchg(&oneshot_lock, 1))
-		cpu_self_stop();
-
-	printk_avm_console_bend(0);
-	bust_spinlocks(1);
-	console_verbose();
-
-	avm_set_reset_status(RS_NMIWATCHDOG);
-	avm_tick_jiffies_update();
-
-	return NOTIFY_OK;
-}
-
-static int nmi_notify_last(struct notifier_block *self,
-			   unsigned long unused, void *unused2)
-{
-
-	avm_stack_check(NULL);
-
-#ifdef CONFIG_AVM_WATCHDOG_SHIM_LOCKUP_PANIC
-	backtrace_all_cpus();
-
-	/* Tainting the kernel avoids an extra stack dump */
-	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
+	/* oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log */
+	oops_exit();
 
 	panic("Fatal exception: NMI");
-#endif
-	return NOTIFY_OK;
+
+	return NOTIFY_STOP;
 }
 
-static struct notifier_block nmi_exception_nb[] = {
-	{
-		.notifier_call = nmi_notify_first,
-		.priority = INT_MAX,
-	}, {
-		.notifier_call = nmi_notify_last,
-		.priority = 0,
-	}
+static struct notifier_block nmi_nb = {
+	.notifier_call = nmi_notify,
+	.priority = INT_MAX
 };
 
 static struct ar7wdt_shim_info *ar7wdt_hw_get_shim(void)
@@ -263,10 +214,11 @@ static struct ar7wdt_shim_info *ar7wdt_hw_get_shim(void)
 static int ar7wdt_hw_shim_get_device(struct ar7wdt_shim_info *shim,
 				     struct watchdog_device *wdd)
 {
-	if (shim->nwdts == MAX_WDTS) {
+	/* Currently this just grabs the first watchdog device seen. */
+	if (shim->watchdog) {
 		pr_info("%s: Ignoring extra watchdog device (%s)\n", DRV_NAME,
 			wdd->info->identity);
-		return -ENOMEM;
+		return -EEXIST;
 	}
 
 	BUG_ON(!wdd->ops->avm_hw_ping);
@@ -277,28 +229,22 @@ static int ar7wdt_hw_shim_get_device(struct ar7wdt_shim_info *shim,
 		return -ENODEV;
 	}
 
-	shim->watchdog[shim->nwdts++] = wdd;
-	pr_info("%s: Device #%d attached (%s)\n", DRV_NAME, wdd->id,
-			wdd->info->identity);
+	wmb();
+	shim->watchdog = wdd;
+	pr_info("%s: Device attached (%s)\n", DRV_NAME, wdd->info->identity);
 
 	return 0;
 }
 
 static int ar7wdt_hw_shim_start_watchdog(struct ar7wdt_shim_info *shim)
 {
-	struct watchdog_device *wdd;
-	int i, ret;
+	int ret;
 
 	pr_info("%s: Starting watchdog\n", DRV_NAME);
-
-	for (i = 0; i < shim->nwdts; ++i) {
-		wdd = shim->watchdog[i];
-
-		ret = watchdog_start(wdd);
-		if (ret) {
-			pr_err("%s: Starting watchdog failed: %d\n", DRV_NAME, ret);
-			return ret;
-		}
+	ret = watchdog_start(shim->watchdog);
+	if (ret) {
+		pr_err("%s: Starting watchdog failed: %d\n", DRV_NAME, ret);
+		return ret;
 	}
 
 	watchdog_nmi_enable();
@@ -308,21 +254,16 @@ static int ar7wdt_hw_shim_start_watchdog(struct ar7wdt_shim_info *shim)
 
 static int ar7wdt_hw_shim_stop_watchdog(struct ar7wdt_shim_info *shim)
 {
-	struct watchdog_device *wdd;
-	int i, ret;
+	int ret;
 
-	if (!shim->nwdts)
+	if (!shim->watchdog)
 		return 0;
 
 	pr_info("%s: Stopping watchdog\n", DRV_NAME);
-	for (i = 0; i < shim->nwdts; ++i) {
-		wdd = shim->watchdog[i];
-
-		ret = watchdog_stop(wdd);
-		if (ret) {
-			pr_err("%s: Error stopping watchdog: %d\n", DRV_NAME, ret);
-			return ret;
-		}
+	ret = watchdog_stop(shim->watchdog);
+	if (ret) {
+		pr_err("%s: Error stopping watchdog: %d\n", DRV_NAME, ret);
+		return ret;
 	}
 
 	watchdog_nmi_disable();
@@ -334,11 +275,13 @@ static int ar7wdt_hw_shim_put_device(struct ar7wdt_shim_info *shim)
 {
 	struct watchdog_device *wdd;
 
-	while (shim->nwdts) {
-		wdd = shim->watchdog[--shim->nwdts];
-		wmb();
-		module_put(wdd->ops->owner);
-	}
+	wdd = shim->watchdog;
+	if (!wdd)
+		return 0;
+
+	shim->watchdog = NULL;
+	wmb();
+	module_put(wdd->ops->owner);
 
 	return 0;
 }
@@ -393,7 +336,6 @@ static int __init ar7wdt_hw_shim_init(void)
 void ar7wdt_hw_init(void)
 {
 	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
-	int i;
 
 	mutex_lock(&shim->lock);
 
@@ -401,7 +343,7 @@ void ar7wdt_hw_init(void)
 		goto out;
 	shim->wdt_target = AR7WDT_TARGET_ACTIVE;
 
-	if (shim->nwdts)
+	if (shim->watchdog)
 		ar7wdt_hw_shim_start_watchdog(shim);
 	else
 		pr_info("%s: %s: No watchdog device available (yet)\n",
@@ -409,25 +351,20 @@ void ar7wdt_hw_init(void)
 out:
 	mutex_unlock(&shim->lock);
 
-	for (i = 0; i < ARRAY_SIZE(nmi_exception_nb); ++i)
-		register_nmi_notifier(&nmi_exception_nb[i]);
+	register_nmi_notifier(&nmi_nb);
 }
 
 int ar7wdt_hw_is_wdt_running(void)
 {
 	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
-	struct watchdog_device *wdd;
-	bool active = false;
-	int i;
+	bool active;
 
 	mutex_lock(&shim->lock);
 
-	for (i = 0; i < shim->nwdts; ++i) {
-		wdd = shim->watchdog[i];
-		active = watchdog_active(wdd);
-		if (active)
-			break;
-	}
+	if (shim->watchdog)
+		active = watchdog_active(shim->watchdog);
+	else
+		active = false;
 
 	mutex_unlock(&shim->lock);
 
@@ -471,15 +408,11 @@ void ar7wdt_hw_reboot(void)
 void ar7wdt_hw_trigger(void)
 {
 	struct ar7wdt_shim_info *shim = ar7wdt_hw_get_shim();
-	struct watchdog_device *wdd;
-	int i;
+	struct watchdog_device *wdd = shim->watchdog;
 
 	/* This must not sleep or take locks */
-	for (i = 0; i < shim->nwdts; ++i) {
-		wdd = shim->watchdog[i];
-
+	if (wdd && wdd->ops->avm_hw_ping)
 		wdd->ops->avm_hw_ping(wdd);
-	}
 
 	hit_watchdog_snooze_button();
 }

@@ -18,7 +18,6 @@
 #include <linux/times.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
-#include <linux/ti_hil.h>
 #include <linux/jhash.h>
 #include <linux/random.h>
 #include <linux/slab.h>
@@ -27,9 +26,6 @@
 #include <linux/if_vlan.h>
 #include <net/switchdev.h>
 #include "br_private.h"
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-static int fdb_insert_cnt = 0;
-#endif
 
 #ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
@@ -157,7 +153,6 @@ static void fdb_del_external_learn(struct net_bridge_fdb_entry *f)
 {
 	struct switchdev_obj_port_fdb fdb = {
 		.obj = {
-			.orig_dev = f->dst->dev,
 			.id = SWITCHDEV_OBJ_ID_PORT_FDB,
 			.flags = SWITCHDEV_F_DEFER,
 		},
@@ -166,6 +161,22 @@ static void fdb_del_external_learn(struct net_bridge_fdb_entry *f)
 
 	ether_addr_copy(fdb.addr, f->addr.addr);
 	switchdev_port_obj_del(f->dst->dev, &fdb.obj);
+}
+
+static void fdb_delete_recipient(struct net_bridge *br, struct net_bridge_fdb_entry *f)
+{
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+	struct net_bridge_group_recipient *pos;
+	struct hlist_node *temp;
+	/* When deleting the fdb update each net_bridge_group_recipient which
+	 * has it as recipient. Do so in an RCU-safe manner because the recipients
+	 * might be walked concurrently in br_forward_as_unicast(). the pg_list updaters
+	 * operate so under the br->multicast_lock so sync with that*/
+	spin_lock_bh(&br->multicast_lock);
+	hlist_for_each_entry_safe(pos, temp, &f->pg_list, fdb_list)
+		br_multicast_delete_recipient(pos);
+	spin_unlock_bh(&br->multicast_lock);
+#endif
 }
 
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
@@ -178,12 +189,8 @@ static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 
 	hlist_del_rcu(&f->hlist);
 	fdb_notify(br, f, RTM_DELNEIGH);
+	fdb_delete_recipient(br, f);
 	call_rcu(&f->rcu, fdb_rcu_free);
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-	if (fdb_insert_cnt >= 1) {
-		fdb_insert_cnt--;
-	}
-#endif
 }
 
 /* Delete a local entry if no other port had the same address. */
@@ -294,7 +301,7 @@ void br_fdb_change_mac_address(struct net_bridge *br, const u8 *newaddr)
 
 	/* If old entry was unassociated with any port, then delete it. */
 	f = __br_fdb_get(br, br->dev->dev_addr, 0);
-	if (f && f->is_local && !f->dst && !f->added_by_user)
+	if (f && f->is_local && !f->dst)
 		fdb_delete_local(br, NULL, f);
 
 	fdb_insert(br, NULL, newaddr, 0);
@@ -309,7 +316,7 @@ void br_fdb_change_mac_address(struct net_bridge *br, const u8 *newaddr)
 		if (!br_vlan_should_use(v))
 			continue;
 		f = __br_fdb_get(br, br->dev->dev_addr, v->vid);
-		if (f && f->is_local && !f->dst && !f->added_by_user)
+		if (f && f->is_local && !f->dst)
 			fdb_delete_local(br, NULL, f);
 		fdb_insert(br, NULL, newaddr, v->vid);
 	}
@@ -337,6 +344,7 @@ void br_fdb_cleanup(unsigned long _data)
 	unsigned long delay = hold_time(br);
 	unsigned long next_timer = jiffies + br->ageing_time;
 	int i;
+	struct br_fdb_event fdb_event;
 
 	spin_lock(&br->hash_lock);
 	for (i = 0; i < BR_HASH_SIZE; i++) {
@@ -351,22 +359,15 @@ void br_fdb_cleanup(unsigned long _data)
 				continue;
 			this_timer = f->updated + delay;
 			if (time_before_eq(this_timer, jiffies)) {
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-				if(!f->is_local)
-					ti_hil_pp_event(TI_BRIDGE_FDB_DELETED, (void*)f);
-				if (!(f->ti_pp_fdb_status & TI_PP_FDB_ACTIVE)) {
-					atomic_notifier_call_chain(&br_fdb_update_notifier_list,
-								   0, (void *)f->addr.addr);
-					fdb_delete(br, f);
-				}
-#else
-				atomic_notifier_call_chain(&br_fdb_update_notifier_list,
-							   0, (void *)f->addr.addr);
+				memset(&fdb_event, 0, sizeof(fdb_event));
+				ether_addr_copy(fdb_event.addr, f->addr.addr);
 				fdb_delete(br, f);
-#endif
-			}
-			else if (time_before(this_timer, next_timer))
+				atomic_notifier_call_chain(
+					&br_fdb_update_notifier_list, 0,
+					(void *)&fdb_event);
+			} else if (time_before(this_timer, next_timer)) {
 				next_timer = this_timer;
+			}
 		}
 	}
 	spin_unlock(&br->hash_lock);
@@ -444,6 +445,7 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 
 	return NULL;
 }
+EXPORT_SYMBOL_GPL(__br_fdb_get);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 /* Interface used by ATM LANE hook to test
@@ -558,12 +560,6 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 {
 	struct net_bridge_fdb_entry *fdb;
 
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-    if (fdb_insert_cnt >= CONFIG_INTEL_MAX_BRIDGE_MACS) {
-        printk(KERN_WARNING "\n fdb_create reached max bridge macs limit \n");
-		return 0;
-    }
-#endif
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
@@ -574,17 +570,10 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->added_by_user = 0;
 		fdb->added_by_external_learn = 0;
 		fdb->updated = fdb->used = jiffies;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-        fdb->ti_pp_fdb_status = TI_PP_FDB_INACTIVE;
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+		INIT_HLIST_HEAD(&fdb->pg_list);
 #endif
 		hlist_add_head_rcu(&fdb->hlist, head);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-        if (!fdb->is_local)
-            ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
-#endif
-#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
-        fdb_insert_cnt++;
-#endif
 	}
 	return fdb;
 }
@@ -632,12 +621,21 @@ int br_fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 	return ret;
 }
 
+/* Get the bridge device */
+struct net_device *br_fdb_bridge_dev_get_and_hold(struct net_bridge *br)
+{
+	dev_hold(br->dev);
+	return br->dev;
+}
+EXPORT_SYMBOL_GPL(br_fdb_bridge_dev_get_and_hold);
+
 void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		   const unsigned char *addr, u16 vid, bool added_by_user)
 {
 	struct hlist_head *head = &br->hash[br_mac_hash(addr, vid)];
 	struct net_bridge_fdb_entry *fdb;
 	bool fdb_modified = false;
+	struct br_fdb_event fdb_event;
 
 	/* some users want to always flood. */
 	if (hold_time(br) == 0)
@@ -659,18 +657,18 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		} else {
 			/* fastpath: update of existing entry */
 			if (unlikely(source != fdb->dst)) {
-				unsigned char addr_copy[ETH_ALEN];
+				ether_addr_copy(fdb_event.addr, addr);
+				fdb_event.br = br;
+				fdb_event.orig_dev = fdb->dst->dev;
+				fdb_event.dev = source->dev;
 				fdb->dst = source;
 				fdb_modified = true;
 
-				memcpy(addr_copy, addr, ETH_ALEN);
 				atomic_notifier_call_chain(
-					&br_fdb_update_notifier_list, 0, addr_copy);
+					&br_fdb_update_notifier_list,
+					0, (void *)&fdb_event);
 			}
 			fdb->updated = jiffies;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-			ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
-#endif
 			if (unlikely(added_by_user))
 				fdb->added_by_user = 1;
 			if (unlikely(fdb_modified))
@@ -693,6 +691,26 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	}
 }
 
+/* Refresh FDB entries for bridge packets being forwarded by offload engines */
+void br_refresh_fdb_entry(struct net_device *dev, const char *addr)
+{
+	struct net_bridge_port *p = br_port_get_rcu(dev);
+
+	if (!p || p->state == BR_STATE_DISABLED)
+		return;
+
+	if (!is_valid_ether_addr(addr)) {
+		pr_info("bridge: Attempt to refresh with invalid ether address %pM\n",
+			addr);
+		return;
+	}
+
+	rcu_read_lock();
+	br_fdb_update(p->br, p, addr, 0, true);
+	rcu_read_unlock();
+}
+EXPORT_SYMBOL_GPL(br_refresh_fdb_entry);
+
 /* Look up the MAC address in the device's bridge fdb table */
 struct net_bridge_fdb_entry *br_fdb_has_entry(struct net_device *dev,
 					      const char *addr, __u16 vid)
@@ -712,7 +730,7 @@ struct net_bridge_fdb_entry *br_fdb_has_entry(struct net_device *dev,
 EXPORT_SYMBOL_GPL(br_fdb_has_entry);
 
 static int fdb_to_nud(const struct net_bridge *br,
-		      const struct net_bridge_fdb_entry *fdb)
+			const struct net_bridge_fdb_entry *fdb)
 {
 	if (fdb->is_local)
 		return NUD_PERMANENT;
@@ -784,12 +802,6 @@ static void fdb_notify(struct net_bridge *br,
 	struct sk_buff *skb;
 	int err = -ENOBUFS;
 
-#ifdef CONFIG_AVM_PA
-#ifdef AVM_PA_FLUSH_SESSIONS_FOR_MAC
-	/* fdb changed port or was deleted, must cancel any existing bypass. */
-	avm_pa_flush_sessions_for_mac(fdb->addr.addr);
-#endif
-#endif
 	if (fdb->dst) {
 		int event;
 		struct br_fdb_event fdb_event;
@@ -807,6 +819,11 @@ static void fdb_notify(struct net_bridge *br,
 					   (void *)&fdb_event);
 	}
 
+#ifdef CONFIG_AVM_PA
+	/* fdb changed port or was deleted, must cancel any existing bypass. */
+	avm_pa_flush_sessions_for_mac(fdb->addr.addr);
+#endif
+
 	skb = nlmsg_new(fdb_nlmsg_size(), GFP_ATOMIC);
 	if (skb == NULL)
 		goto errout;
@@ -818,6 +835,7 @@ static void fdb_notify(struct net_bridge *br,
 		kfree_skb(skb);
 		goto errout;
 	}
+	__br_notify(RTNLGRP_NEIGH, type, fdb);
 	rtnl_notify(skb, net, 0, RTNLGRP_NEIGH, NULL, GFP_ATOMIC);
 	return;
 errout:
@@ -829,27 +847,22 @@ int br_fdb_dump(struct sk_buff *skb,
 		struct netlink_callback *cb,
 		struct net_device *dev,
 		struct net_device *filter_dev,
-		int *idx)
+		int idx)
 {
 	struct net_bridge *br = netdev_priv(dev);
-	int err = 0;
 	int i;
 
 	if (!(dev->priv_flags & IFF_EBRIDGE))
 		goto out;
 
-	if (!filter_dev) {
-		err = ndo_dflt_fdb_dump(skb, cb, dev, NULL, idx);
-		if (err < 0)
-			goto out;
-	}
+	if (!filter_dev)
+		idx = ndo_dflt_fdb_dump(skb, cb, dev, NULL, idx);
 
 	for (i = 0; i < BR_HASH_SIZE; i++) {
 		struct net_bridge_fdb_entry *f;
 
 		hlist_for_each_entry_rcu(f, &br->hash[i], hlist) {
-
-			if (*idx < cb->args[2])
+			if (idx < cb->args[0])
 				goto skip;
 
 			if (filter_dev &&
@@ -867,41 +880,35 @@ int br_fdb_dump(struct sk_buff *skb,
 			if (!filter_dev && f->dst)
 				goto skip;
 
-			err = fdb_fill_info(skb, br, f,
-					    NETLINK_CB(cb->skb).portid,
-					    cb->nlh->nlmsg_seq,
-					    RTM_NEWNEIGH,
-					    NLM_F_MULTI);
-			if (err < 0)
-				goto out;
+			if (fdb_fill_info(skb, br, f,
+					  NETLINK_CB(cb->skb).portid,
+					  cb->nlh->nlmsg_seq,
+					  RTM_NEWNEIGH,
+					  NLM_F_MULTI) < 0)
+				break;
 skip:
-			*idx += 1;
+			++idx;
 		}
 	}
 
 out:
-	return err;
+	return idx;
 }
 
 /* Update (create or replace) forwarding database entry */
-static int fdb_add_entry(struct net_bridge *br, struct net_bridge_port *source,
-			 const __u8 *addr, __u16 state, __u16 flags, __u16 vid)
+static int fdb_add_entry(struct net_bridge_port *source, const __u8 *addr,
+			 __u16 state, __u16 flags, __u16 vid)
 {
+	struct net_bridge *br = source->br;
 	struct hlist_head *head = &br->hash[br_mac_hash(addr, vid)];
 	struct net_bridge_fdb_entry *fdb;
 	bool modified = false;
 
 	/* If the port cannot learn allow only local and static entries */
-	if (source && !(state & NUD_PERMANENT) && !(state & NUD_NOARP) &&
+	if (!(state & NUD_PERMANENT) && !(state & NUD_NOARP) &&
 	    !(source->state == BR_STATE_LEARNING ||
 	      source->state == BR_STATE_FORWARDING))
 		return -EPERM;
-
-	if (!source && !(state & NUD_PERMANENT)) {
-		pr_info("bridge: RTM_NEWNEIGH %s without NUD_PERMANENT\n",
-			br->dev->name);
-		return -EINVAL;
-	}
 
 	fdb = fdb_find(head, addr, vid);
 	if (fdb == NULL) {
@@ -957,28 +964,22 @@ static int fdb_add_entry(struct net_bridge *br, struct net_bridge_port *source,
 	return 0;
 }
 
-static int __br_fdb_add(struct ndmsg *ndm, struct net_bridge *br,
-			struct net_bridge_port *p, const unsigned char *addr,
-			u16 nlh_flags, u16 vid)
+static int __br_fdb_add(struct ndmsg *ndm, struct net_bridge_port *p,
+	       const unsigned char *addr, u16 nlh_flags, u16 vid)
 {
 	int err = 0;
 
 	if (ndm->ndm_flags & NTF_USE) {
-		if (!p) {
-			pr_info("bridge: RTM_NEWNEIGH %s with NTF_USE is not supported\n",
-				br->dev->name);
-			return -EINVAL;
-		}
 		local_bh_disable();
 		rcu_read_lock();
-		br_fdb_update(br, p, addr, vid, true);
+		br_fdb_update(p->br, p, addr, vid, true);
 		rcu_read_unlock();
 		local_bh_enable();
 	} else {
-		spin_lock_bh(&br->hash_lock);
-		err = fdb_add_entry(br, p, addr, ndm->ndm_state,
+		spin_lock_bh(&p->br->hash_lock);
+		err = fdb_add_entry(p, addr, ndm->ndm_state,
 				    nlh_flags, vid);
-		spin_unlock_bh(&br->hash_lock);
+		spin_unlock_bh(&p->br->hash_lock);
 	}
 
 	return err;
@@ -1015,7 +1016,6 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 				dev->name);
 			return -EINVAL;
 		}
-		br = p->br;
 		vg = nbp_vlan_group(p);
 	}
 
@@ -1027,9 +1027,15 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 		}
 
 		/* VID was specified, so use it. */
-		err = __br_fdb_add(ndm, br, p, addr, nlh_flags, vid);
+		if (dev->priv_flags & IFF_EBRIDGE)
+			err = br_fdb_insert(br, NULL, addr, vid);
+		else
+			err = __br_fdb_add(ndm, p, addr, nlh_flags, vid);
 	} else {
-		err = __br_fdb_add(ndm, br, p, addr, nlh_flags, 0);
+		if (dev->priv_flags & IFF_EBRIDGE)
+			err = br_fdb_insert(br, NULL, addr, 0);
+		else
+			err = __br_fdb_add(ndm, p, addr, nlh_flags, 0);
 		if (err || !vg || !vg->num_vlans)
 			goto out;
 
@@ -1040,7 +1046,11 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 		list_for_each_entry(v, &vg->vlan_list, vlist) {
 			if (!br_vlan_should_use(v))
 				continue;
-			err = __br_fdb_add(ndm, br, p, addr, nlh_flags, v->vid);
+			if (dev->priv_flags & IFF_EBRIDGE)
+				err = br_fdb_insert(br, NULL, addr, v->vid);
+			else
+				err = __br_fdb_add(ndm, p, addr, nlh_flags,
+						   v->vid);
 			if (err)
 				goto out;
 		}
@@ -1102,122 +1112,6 @@ static int __br_fdb_delete(struct net_bridge_port *p,
 
 	return err;
 }
-
-/* This function has to be called only for bridge-port netdevs.*/
-/* For bridge netdev br_fdb_delete has to be called.*/
-int br_fdb_delete_by_netdev(struct net_device *dev,
-			    const unsigned char *addr, u16 vid)
-{
-	int err;
-	struct net_bridge_vlan_group *vg;
-	struct net_bridge_vlan *v;
-	struct net_bridge_port *p = br_port_get_rcu(dev);
-
-	if (!p) {
-		pr_info("bridge: %s not a bridge port\n",
-			dev->name);
-		return -EINVAL;
-	}
-	vg = nbp_vlan_group(p);
-
-	if (vid) {
-		v = br_vlan_find(vg, vid);
-		if (!v) {
-			pr_info("bridge: with unconfigured vlan %d on %s\n"
-				, vid, dev->name);
-			return -EINVAL;
-		}
-
-		return __br_fdb_delete(p, addr, vid);
-	}
-	err = __br_fdb_delete(p, addr, 0);
-
-	if (!vg || !vg->num_vlans)
-		return err;
-
-	list_for_each_entry(v, &vg->vlan_list, vlist) {
-		if (!br_vlan_should_use(v))
-			continue;
-		err &= __br_fdb_delete(p, addr, v->vid);
-	}
-	return err;
-}
-EXPORT_SYMBOL_GPL(br_fdb_delete_by_netdev);
-
-/* This function creates a new FDB entry.
- * The caller can specify the FDB entry type like static,
- * local or external entry.
- * This has to be called only for bridge-port netdevs.
- */
-int br_fdb_add_or_refresh_by_netdev(struct net_device *dev,
-				    const unsigned char *addr, u16 vid,
-				    u16 state)
-{
-	struct net_bridge_fdb_entry *fdb = NULL;
-	struct net_bridge *br = NULL;
-	struct hlist_head *head = NULL;
-	int err = 0;
-	u16 nlh_flags = NLM_F_CREATE;
-	struct net_bridge_port *p = NULL;
-
-	if (!dev) {
-		pr_info("bridge: netdevice is NULL\n");
-		return -EINVAL;
-	}
-
-	rcu_read_lock();
-	p = br_port_get_check_rcu(dev);
-	if (!p) {
-		rcu_read_unlock();
-		pr_info("bridge: %s not a bridge port\n",
-			dev->name);
-		return -EINVAL;
-	}
-
-	br = p->br;
-	head = &br->hash[br_mac_hash(addr, vid)];
-
-	spin_lock_bh(&p->br->hash_lock);
-	fdb = fdb_find(head, addr, vid);
-	if (!fdb) {
-		err = fdb_add_entry(br, p, addr, state,
-				    nlh_flags, vid);
-	} else {
-		fdb->updated = jiffies;
-	}
-	spin_unlock_bh(&p->br->hash_lock);
-	rcu_read_unlock();
-
-	return err;
-}
-EXPORT_SYMBOL_GPL(br_fdb_add_or_refresh_by_netdev);
-
-#if IS_ENABLED(CONFIG_DIRECTCONNECT_DP_API)
-int dc_dp_br_fdb_delete(struct net_device *dev, const unsigned char *addr)
-{
-	struct net_bridge_port *p;
-	int err = 0;
-
-	if (!dev)
-		return -EINVAL;
-
-	if (!br_port_exists(dev))
-		return -EINVAL;
-
-	rcu_read_lock();
-	p = br_port_get_rcu(dev);
-	if (p) {
-		if (addr)
-			err = __br_fdb_delete(p, addr, 0);
-		else
-			br_fdb_delete_by_port(p->br, p, 0, 0);
-	}
-	rcu_read_unlock();
-
-	return err;
-}
-EXPORT_SYMBOL(dc_dp_br_fdb_delete);
-#endif
 
 /* Remove neighbor entry with RTM_DELNEIGH */
 int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],

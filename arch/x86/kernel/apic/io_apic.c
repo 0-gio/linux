@@ -32,7 +32,6 @@
 
 #include <linux/mm.h>
 #include <linux/interrupt.h>
-#include <linux/irq.h>
 #include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/sched.h>
@@ -40,7 +39,7 @@
 #include <linux/mc146818rtc.h>
 #include <linux/compiler.h>
 #include <linux/acpi.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/syscore_ops.h>
 #include <linux/freezer.h>
 #include <linux/kthread.h>
@@ -982,7 +981,7 @@ static int alloc_irq_from_domain(struct irq_domain *domain, int ioapic, u32 gsi,
 
 	return __irq_domain_alloc_irqs(domain, irq, 1,
 				       ioapic_alloc_attr_node(info),
-				       info, legacy, NULL);
+				       info, legacy);
 }
 
 /*
@@ -1015,8 +1014,7 @@ static int alloc_isa_irq_from_domain(struct irq_domain *domain,
 					  info->ioapic_pin))
 			return -ENOMEM;
 	} else {
-		irq = __irq_domain_alloc_irqs(domain, irq, 1, node, info, true,
-					      NULL);
+		irq = __irq_domain_alloc_irqs(domain, irq, 1, node, info, true);
 		if (irq >= 0) {
 			irq_data = irq_domain_get_irq_data(domain, irq);
 			data = irq_data->chip_data;
@@ -1456,7 +1454,7 @@ void native_disable_io_apic(void)
 		ioapic_write_entry(ioapic_i8259.apic, ioapic_i8259.pin, entry);
 	}
 
-	if (boot_cpu_has(X86_FEATURE_APIC) || apic_from_smp_config())
+	if (cpu_has_apic || apic_from_smp_config())
 		disconnect_bsp_APIC(ioapic_i8259.pin != -1);
 }
 
@@ -1594,7 +1592,7 @@ void __init setup_ioapic_ids_from_mpc(void)
 	 * no meaning without the serial APIC bus.
 	 */
 	if (!(boot_cpu_data.x86_vendor == X86_VENDOR_INTEL)
-		|| APIC_XAPIC(boot_cpu_apic_version))
+		|| APIC_XAPIC(apic_version[boot_cpu_physical_apicid]))
 		return;
 	setup_ioapic_ids_from_mpc_nocheck();
 }
@@ -1712,10 +1710,9 @@ static bool io_apic_level_ack_pending(struct mp_chip_data *data)
 
 static inline bool ioapic_irqd_mask(struct irq_data *data)
 {
-	/* If we are moving the IRQ we need to mask it */
+	/* If we are moving the irq we need to mask it */
 	if (unlikely(irqd_is_setaffinity_pending(data))) {
-		if (!irqd_irq_masked(data))
-			mask_ioapic_irq(data);
+		mask_ioapic_irq(data);
 		return true;
 	}
 	return false;
@@ -1752,9 +1749,7 @@ static inline void ioapic_irqd_unmask(struct irq_data *data, bool masked)
 		 */
 		if (!io_apic_level_ack_pending(data->chip_data))
 			irq_move_masked_irq(data);
-		/* If the IRQ is masked in the core, leave it: */
-		if (!irqd_irq_masked(data))
-			unmask_ioapic_irq(data);
+		unmask_ioapic_irq(data);
 	}
 }
 #else
@@ -1880,7 +1875,6 @@ static struct irq_chip ioapic_chip __read_mostly = {
 	.irq_ack		= irq_chip_ack_parent,
 	.irq_eoi		= ioapic_ack_level,
 	.irq_set_affinity	= ioapic_set_affinity,
-	.irq_retrigger		= irq_chip_retrigger_hierarchy,
 	.flags			= IRQCHIP_SKIP_SET_WAKE,
 };
 
@@ -1892,7 +1886,6 @@ static struct irq_chip ioapic_ir_chip __read_mostly = {
 	.irq_ack		= irq_chip_ack_parent,
 	.irq_eoi		= ioapic_ir_ack_level,
 	.irq_set_affinity	= ioapic_set_affinity,
-	.irq_retrigger		= irq_chip_retrigger_hierarchy,
 	.flags			= IRQCHIP_SKIP_SET_WAKE,
 };
 
@@ -2120,7 +2113,7 @@ static inline void __init check_timer(void)
 			int idx;
 			idx = find_irq_entry(apic1, pin1, mp_INT);
 			if (idx != -1 && irq_trigger(idx))
-				unmask_ioapic_irq(irq_get_irq_data(0));
+				unmask_ioapic_irq(irq_get_chip_data(0));
 		}
 		irq_domain_deactivate_irq(irq_data);
 		irq_domain_activate_irq(irq_data);
@@ -2349,13 +2342,7 @@ unsigned int arch_dynirq_lower_bound(unsigned int from)
 	 * dmar_alloc_hwirq() may be called before setup_IO_APIC(), so use
 	 * gsi_top if ioapic_dynirq_base hasn't been initialized yet.
 	 */
-	if (!ioapic_initialized)
-		return gsi_top;
-	/*
-	 * For DT enabled machines ioapic_dynirq_base is irrelevant and not
-	 * updated. So simply return @from if ioapic_dynirq_base == 0.
-	 */
-	return ioapic_dynirq_base ? : from;
+	return ioapic_initialized ? ioapic_dynirq_base : gsi_top;
 }
 
 #ifdef CONFIG_X86_32
@@ -2437,7 +2424,7 @@ static int io_apic_get_unique_id(int ioapic, int apic_id)
 static u8 io_apic_unique_id(int idx, u8 id)
 {
 	if ((boot_cpu_data.x86_vendor == X86_VENDOR_INTEL) &&
-	    !APIC_XAPIC(boot_cpu_apic_version))
+	    !APIC_XAPIC(apic_version[boot_cpu_physical_apicid]))
 		return io_apic_get_unique_id(idx, id);
 	else
 		return id;
@@ -2582,25 +2569,29 @@ static struct resource * __init ioapic_setup_resources(void)
 	unsigned long n;
 	struct resource *res;
 	char *mem;
-	int i;
+	int i, num = 0;
 
-	if (nr_ioapics == 0)
+	for_each_ioapic(i)
+		num++;
+	if (num == 0)
 		return NULL;
 
 	n = IOAPIC_RESOURCE_NAME_SIZE + sizeof(struct resource);
-	n *= nr_ioapics;
+	n *= num;
 
 	mem = alloc_bootmem(n);
 	res = (void *)mem;
 
-	mem += sizeof(struct resource) * nr_ioapics;
+	mem += sizeof(struct resource) * num;
 
+	num = 0;
 	for_each_ioapic(i) {
-		res[i].name = mem;
-		res[i].flags = IORESOURCE_MEM | IORESOURCE_BUSY;
+		res[num].name = mem;
+		res[num].flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 		snprintf(mem, IOAPIC_RESOURCE_NAME_SIZE, "IOAPIC %u", i);
 		mem += IOAPIC_RESOURCE_NAME_SIZE;
-		ioapics[i].iomem_res = &res[i];
+		num++;
+		ioapics[i].iomem_res = res;
 	}
 
 	ioapic_resources = res;
@@ -3024,53 +3015,3 @@ const struct irq_domain_ops mp_ioapic_irqdomain_ops = {
 	.activate	= mp_irqdomain_activate,
 	.deactivate	= mp_irqdomain_deactivate,
 };
-
-#if IS_ENABLED(CONFIG_AVM_ENHANCED)
-int IO_APIC_enable_nmi(int irq, const cpumask_t *mask)
-{
-	struct mp_chip_data *data;
-	struct irq_pin_list *pin;
-	struct IO_APIC_route_entry entry;
-	unsigned int dest;
-	unsigned long flags;
-	int result;
-
-	result = 0;
-
-	if (cpumask_empty(mask)) {
-		result = -EINVAL;
-		goto err_out;
-	}
-	apic->cpu_mask_to_apicid_and(mask, mask, &dest);
-
-	data = irq_get_chip_data(irq);
-	if (!data) {
-		result = -EINVAL;
-		goto err_out;
-	}
-
-	raw_spin_lock_irqsave(&ioapic_lock, flags);
-
-	/* TODO: somehow save pin config(s) for restore on disable. */
-	for_each_irq_pin(pin, data->irq_2_pin) {
-		entry = __ioapic_read_entry(pin->apic, pin->pin);
-		entry.dest = dest;
-		entry.delivery_mode = APIC_MODE_NMI;
-		entry.dest_mode = 1; /* logical, i.e. target mask */
-		__ioapic_write_entry(pin->apic, pin->pin, entry);
-	}
-
-	raw_spin_unlock_irqrestore(&ioapic_lock, flags);
-
-err_out:
-	return result;
-}
-EXPORT_SYMBOL(IO_APIC_enable_nmi);
-
-int IO_APIC_disable_nmi(int irq)
-{
-	/* TODO: either restore to default or do an explicit save/restore. */
-	return 0;
-}
-EXPORT_SYMBOL(IO_APIC_disable_nmi);
-#endif /* IS_ENABLED(CONFIG_AVM_ENHANCED) */

@@ -1,1 +1,3 @@
-../../drivers/net/avm_cpmac/include/linux_ltq_eth_oam_handler.h
+#ifdef __KERNEL__
+#include <avm/net/ltq_eth_oam_handler.h>
+#endif

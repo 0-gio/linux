@@ -36,7 +36,6 @@ struct ramdump_device {
 	unsigned int data_ready;
 	unsigned int consumer_present;
 	int ramdump_status;
-	int index;
 
 	struct completion ramdump_complete;
 	wait_queue_head_t dump_wait_q;
@@ -44,7 +43,7 @@ struct ramdump_device {
 	struct ramdump_segment *segments;
 	size_t elfcore_size;
 	char *elfcore_buf;
-	//struct dma_attrs attrs;
+	struct dma_attrs attrs;
 };
 static struct class *dump_class;
 static struct ramdump_device *g_rd_dev[MAX_DEVICE];
@@ -177,8 +176,8 @@ static ssize_t ramdump_read(struct file *filep, char __user *buf, size_t count,
 	copy_size = min(count, (size_t)MAX_IOREMAP_SIZE);
 	copy_size = min((unsigned long)copy_size, data_left);
 
-	//init_dma_attrs(&rd_dev->attrs);
-	//dma_set_attr(DMA_ATTR_SKIP_ZEROING, &rd_dev->attrs);
+	init_dma_attrs(&rd_dev->attrs);
+	dma_set_attr(DMA_ATTR_SKIP_ZEROING, &rd_dev->attrs);
 	device_mem = vaddr;
 	//device_mem = vaddr ?: dma_remap(rd_dev->device.parent, NULL, addr,
 	//					copy_size, &rd_dev->attrs);
@@ -288,7 +287,7 @@ void *create_ramdump_device(const char *dev_name, struct device *parent)
 			__func__);
 		return NULL;
 	}
-	rd_dev->index = device_index;
+
 	g_rd_dev[device_index++] = rd_dev;
 	snprintf(rd_dev->name, ARRAY_SIZE(rd_dev->name), "ramdump_%s",
 		 dev_name);
@@ -327,9 +326,8 @@ int create_ramdump_device_file(void *handle)
 		goto class_failed;
 	}
 
-	dump_dev = device_create(dump_class, NULL,
-				 MKDEV(dump_major, rd_dev->index), rd_dev,
-				 rd_dev->name);
+	dump_dev = device_create(dump_class, NULL, MKDEV(dump_major, 0), rd_dev,
+			rd_dev->name);
 	if (IS_ERR(dump_dev)) {
 		pr_err("Unable to create a device");
 		ret = PTR_ERR(dump_dev);

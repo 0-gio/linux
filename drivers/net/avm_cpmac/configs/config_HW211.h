@@ -3,8 +3,8 @@
 /* avmnet configuration for FB4080 */
 
 #ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#include <linux/avm_pa_hw.h>
+#include <avm/pa/avm_pa.h>
+#include <avm/pa/avm_pa_hw.h>
 #endif
 
 #include <avmnet_module.h>

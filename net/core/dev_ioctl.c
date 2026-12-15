@@ -28,7 +28,6 @@ static int dev_ifname(struct net *net, struct ifreq __user *arg)
 
 	if (copy_from_user(&ifr, arg, sizeof(struct ifreq)))
 		return -EFAULT;
-	ifr.ifr_name[IFNAMSIZ-1] = 0;
 
 	error = netdev_get_name(net, ifr.ifr_name, ifr.ifr_ifindex);
 	if (error)
@@ -330,11 +329,6 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		    cmd == SIOCSMIIREG ||
 		    cmd == SIOCBRADDIF ||
 		    cmd == SIOCBRDELIF ||
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-		    cmd == SIOCBRADDMGREC ||
-		    cmd == SIOCBRDELMGREC ||
-		    cmd == SIOCBRSETROUTERPORT ||
-#endif
 		    cmd == SIOCSHWTSTAMP ||
 		    cmd == SIOCGHWTSTAMP ||
 		    cmd == SIOCWANDEV) {
@@ -527,11 +521,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBONDCHANGEACTIVE:
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-	case SIOCBRADDMGREC:
-	case SIOCBRDELMGREC:
-	case SIOCBRSETROUTERPORT:
-#endif
 	case SIOCSHWTSTAMP:
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;

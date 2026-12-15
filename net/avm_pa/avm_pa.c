@@ -5597,14 +5597,10 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    ipid = PA_PID(ctx, info->ingress_pid_handle);
    ethh = pa_get_ethhdr(epid->egress_framing, pkt);
 
-   /* Bypass SYN packets but allow session creation by SYN+ACK (no payload),
-    * such that the first data segment can be accelerated. After TCP handshake
-    * any packet except FIN (or RST) can create sessions.
-    */
-   if ((info->match.syn && !info->match.ack_only) || info->match.fin) {
+   if (info->match.syn || info->match.fin) {
       ctx->stats.tx_bypass++;
       if (ctx->dbgnosession) {
-         pa_printk(KERN_DEBUG, "Bypass         : %s\n", info->match.fin ? "Fin" : "Syn");
+         pa_printk(KERN_DEBUG, "Bypass         : %s\n", info->match.syn ? "Syn" : "Fin");
          data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
          pa_printk(KERN_DEBUG, "Data           : %s\n", buf);
          pa_printk(KERN_DEBUG, "<- pkt_info  ->\n");
@@ -7782,53 +7778,21 @@ avm_pa_flush_sessions_with_destmac(struct avm_pa_macaddr *destmac)
 void
 avm_pa_flush_sessions_for_mac(const unsigned char mac[ETH_ALEN])
 {
-   bool fn(struct avm_pa_session *session, va_list args)
-   {
-      struct avm_pa_egress *egress;
-      struct ethhdr *ethh;
-      u8 *mac = (u8 *) va_arg(args, u8 *);
-      struct avm_pa_pkt_match  *match = &session->ingress;
-      struct avm_pa_match_info *info = &match->match[0];
+   struct avm_pa_global *ctx = &pa_glob;
+   u32 hash = macaddr_hash(mac);
+   struct avm_pa_macaddr *p;
 
-      if (info->type == AVM_PA_ETH) {
-         /* We want to flush all sessions that belong to the mac address.
-          * That means we check both source and dest of the ingress.
-          *
-          * We also have to check each egress:
-          * 1) In typical NAT scenarios both source and dest change
-          * 2) In typical MAT scenarios the source changes
-          */
-         ethh = (struct ethhdr *) (HDRCOPY(match) + info->offset);
-         if (ether_addr_equal(mac, ethh->h_source))
-            return true;
-         if (ether_addr_equal(mac, ethh->h_dest))
-            return true;
+   rcu_read_lock();
+   for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
+      if (memcmp(mac, &p->mac, ETH_ALEN) == 0) {
+         avm_pa_flush_sessions_with_destmac(p);
+         break;
       }
-
-      if (session->bsession) /* egress doesn't change for bsessions */
-         return false;
-
-      avm_pa_for_each_egress(egress, session) {
-         match = &egress->match;
-         info = &match->match[0];
-
-         if (egress->destmac && info->type == AVM_PA_ETH) {
-            ethh = (struct ethhdr *) (HDRCOPY(match) + info->offset);
-            if (ether_addr_equal(mac, ethh->h_source))
-               return true;
-            if (ether_addr_equal(mac, ethh->h_dest))
-               return true;
-         }
-      }
-      return false;
    }
-   /* enforce alignment required by ether_addr_equal() */
-   u8 mac_tmp[ETH_ALEN] __aligned(2);
-   memcpy(mac_tmp, mac, ETH_ALEN);
-
-   pa_flush_sessions_selective(fn, "mac flush", &mac_tmp);
+   rcu_read_unlock();
 }
 EXPORT_SYMBOL(avm_pa_flush_sessions_for_mac);
+
 
 static void avm_pa_sip_is_active(int state)
 {
@@ -9438,12 +9402,6 @@ static ssize_t avm_pa_write_cmds(struct file *file,
       } else if (strcmp(argv[0], "prioack") == 0) {
          unsigned val = 0;
 
-         /* With add_session_skb it's impossible to do prioack_check */
-         if (pa_hw_pa_valid(&ctx->hardware_pa) && ctx->hardware_pa.add_session_skb) {
-            pr_warn_once("prioack interface not supported, request ignored\n");
-            return -ENOTSUPP;
-         }
-
          if (argv[1]) {
             pr_debug("avm_pa: prioack %s %s %s\n",
                      argv[1], argv[2] ? argv[2] : "", argv[3] ? argv[3] : "");
@@ -9505,13 +9463,6 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          }
       /* The priomap interface supersedes the old prioack interface. */
       } else if (strcmp(argv[0], "priomap") == 0) {
-
-         /* With add_session_skb it's impossible to do prioack_check */
-         if (pa_hw_pa_valid(&ctx->hardware_pa) && ctx->hardware_pa.add_session_skb) {
-            pr_warn_once("priomap interface not supported, request ignored\n");
-            return -ENOTSUPP;
-         }
-
          if (argv[1] && argv[2] && argv[3]) {
             unsigned short prio_map = simple_strtoul(argv[1], 0, 0);
             if ((pid_handle = pa_find_pid_by_name(argv[2])) != 0) {

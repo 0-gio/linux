@@ -10,10 +10,6 @@
  *
  *  MMC card bus driver model
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2011, 2017, 2018.
- * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
- */
 
 #include <linux/export.h>
 #include <linux/device.h>
@@ -136,16 +132,6 @@ static void mmc_bus_shutdown(struct device *dev)
 	struct mmc_host *host = card->host;
 	int ret;
 
-	/*
-	 * When typing 'reboot' on Atom shell, Atom is going down (and turn off
-	 * the eMMC) At the end it notify to the PMC on the reboot request,
-	 * then the PMC notify to the ARM, with RSWARN message,
-	 * then the ARM start the reboot process, but every access
-	 * to eMMC is failing. This work around will not turn off the eMMC
-	 * if the capability is set
-	 */
-	if (host->caps2 & MMC_CAP2_NO_SHUTDOWN_BUS)
-		return;
 	if (dev->driver && drv->shutdown)
 		drv->shutdown(card);
 
@@ -169,9 +155,6 @@ static int mmc_bus_suspend(struct device *dev)
 		return ret;
 
 	ret = host->bus_ops->suspend(host);
-	if (ret)
-		pm_generic_resume(dev);
-
 	return ret;
 }
 
@@ -349,13 +332,12 @@ int mmc_add_card(struct mmc_card *card)
 			mmc_card_ddr52(card) ? "DDR " : "",
 			type);
 	} else {
-		pr_info("%s: new %s%s%s%s%s%s card at address %04x\n",
+		pr_info("%s: new %s%s%s%s%s card at address %04x\n",
 			mmc_hostname(card->host),
 			mmc_card_uhs(card) ? "ultra high speed " :
 			(mmc_card_hs(card) ? "high speed " : ""),
 			mmc_card_hs400(card) ? "HS400 " :
 			(mmc_card_hs200(card) ? "HS200 " : ""),
-			mmc_card_hs400es(card) ? "Enhanced strobe " : "",
 			mmc_card_ddr52(card) ? "DDR " : "",
 			uhs_bus_speed_mode, type, card->rca);
 	}
@@ -366,8 +348,6 @@ int mmc_add_card(struct mmc_card *card)
 	mmc_init_context_info(card->host);
 
 	card->dev.of_node = mmc_of_find_child_device(card->host, 0);
-
-	device_enable_async_suspend(&card->dev);
 
 	ret = device_add(&card->dev);
 	if (ret)

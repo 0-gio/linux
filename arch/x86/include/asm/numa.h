@@ -41,11 +41,11 @@ static inline void set_apicid_to_node(int apicid, s16 node)
 extern int numa_cpu_node(int cpu);
 
 #else	/* CONFIG_NUMA */
-static inline void set_apicid_to_node(int apicid __maybe_unused, s16 node __maybe_unused)
+static inline void set_apicid_to_node(int apicid, s16 node)
 {
 }
 
-static inline int numa_cpu_node(int cpu __maybe_unused)
+static inline int numa_cpu_node(int cpu)
 {
 	return NUMA_NO_NODE;
 }
@@ -62,11 +62,11 @@ extern void __init init_cpu_to_node(void);
 extern void numa_add_cpu(int cpu);
 extern void numa_remove_cpu(int cpu);
 #else	/* CONFIG_NUMA */
-static inline void numa_set_node(int cpu __maybe_unused, int node __maybe_unused)	{ }
-static inline void numa_clear_node(int cpu __maybe_unused)		{ }
+static inline void numa_set_node(int cpu, int node)	{ }
+static inline void numa_clear_node(int cpu)		{ }
 static inline void init_cpu_to_node(void)		{ }
-static inline void numa_add_cpu(int cpu __maybe_unused)		{ }
-static inline void numa_remove_cpu(int cpu __maybe_unused)		{ }
+static inline void numa_add_cpu(int cpu)		{ }
+static inline void numa_remove_cpu(int cpu)		{ }
 #endif	/* CONFIG_NUMA */
 
 #ifdef CONFIG_DEBUG_PER_CPU_MAPS

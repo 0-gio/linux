@@ -109,7 +109,7 @@ static inline int lookup_symbol_attrs(unsigned long addr, unsigned long *size, u
 
 /* This macro allows us to keep printk typechecking */
 static __printf(1, 2)
-void __check_printsym_format(const char *fmt __maybe_unused, ...)
+void __check_printsym_format(const char *fmt, ...)
 {
 }
 

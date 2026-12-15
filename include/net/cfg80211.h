@@ -5,7 +5,7 @@
  *
  * Copyright 2006-2010	Johannes Berg <johannes@sipsolutions.net>
  * Copyright 2013-2014 Intel Mobile Communications GmbH
- * Copyright 2015-2016	Intel Deutschland GmbH
+ * Copyright 2015	Intel Deutschland GmbH
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -82,7 +82,6 @@ enum ieee80211_band {
 	IEEE80211_BAND_2GHZ = NL80211_BAND_2GHZ,
 	IEEE80211_BAND_5GHZ = NL80211_BAND_5GHZ,
 	IEEE80211_BAND_60GHZ = NL80211_BAND_60GHZ,
-	IEEE80211_BAND_6GHZ = NL80211_BAND_6GHZ,
 
 	/* keep last */
 	IEEE80211_NUM_BANDS
@@ -168,7 +167,7 @@ enum ieee80211_channel_flags {
  * @dfs_cac_ms: DFS CAC time in milliseconds, this is valid for DFS channels.
  */
 struct ieee80211_channel {
-	enum nl80211_band band;
+	enum ieee80211_band band;
 	u16 center_freq;
 	u16 hw_value;
 	u32 flags;
@@ -305,95 +304,6 @@ struct ieee80211_sta_vht_cap {
 	struct ieee80211_vht_mcs_info vht_mcs;
 };
 
-#define IEEE80211_HE_PPE_THRES_MAX_LEN		25
-
-/**
- * struct ieee80211_sta_he_cap - STA's HE capabilities
- *
- * This structure describes most essential parameters needed
- * to describe 802.11ax HE capabilities for a STA.
- *
- * @has_he: true iff HE data is valid.
- * @he_cap_elem: Fixed portion of the HE capabilities element.
- * @he_mcs_nss_supp: The supported NSS/MCS combinations.
- * @ppe_thres: Holds the PPE Thresholds data.
- */
-struct ieee80211_sta_he_cap {
-	bool has_he;
-	struct ieee80211_he_cap_elem he_cap_elem;
-	struct ieee80211_he_mcs_nss_supp he_mcs_nss_supp;
-	u8 ppe_thres[IEEE80211_HE_PPE_THRES_MAX_LEN];
-};
-
-/**
- * struct ieee80211_sband_iftype_data
- *
- * This structure encapsulates sband data that is relevant for the
- * interface types defined in @types_mask.  Each type in the
- * @types_mask must be unique across all instances of iftype_data.
- *
- * @types_mask: interface types mask
- * @he_cap: holds the HE capabilities
- */
-struct ieee80211_sband_iftype_data {
-	u16 types_mask;
-	struct ieee80211_sta_he_cap he_cap;
-};
-
-/**
- * enum ieee80211_edmg_bw_config - allowed channel bandwidth configurations
- *
- * @IEEE80211_EDMG_BW_CONFIG_4: 2.16GHz
- * @IEEE80211_EDMG_BW_CONFIG_5: 2.16GHz and 4.32GHz
- * @IEEE80211_EDMG_BW_CONFIG_6: 2.16GHz, 4.32GHz and 6.48GHz
- * @IEEE80211_EDMG_BW_CONFIG_7: 2.16GHz, 4.32GHz, 6.48GHz and 8.64GHz
- * @IEEE80211_EDMG_BW_CONFIG_8: 2.16GHz and 2.16GHz + 2.16GHz
- * @IEEE80211_EDMG_BW_CONFIG_9: 2.16GHz, 4.32GHz and 2.16GHz + 2.16GHz
- * @IEEE80211_EDMG_BW_CONFIG_10: 2.16GHz, 4.32GHz, 6.48GHz and 2.16GHz+2.16GHz
- * @IEEE80211_EDMG_BW_CONFIG_11: 2.16GHz, 4.32GHz, 6.48GHz, 8.64GHz and
- *	2.16GHz+2.16GHz
- * @IEEE80211_EDMG_BW_CONFIG_12: 2.16GHz, 2.16GHz + 2.16GHz and
- *	4.32GHz + 4.32GHz
- * @IEEE80211_EDMG_BW_CONFIG_13: 2.16GHz, 4.32GHz, 2.16GHz + 2.16GHz and
- *	4.32GHz + 4.32GHz
- * @IEEE80211_EDMG_BW_CONFIG_14: 2.16GHz, 4.32GHz, 6.48GHz, 2.16GHz + 2.16GHz
- *	and 4.32GHz + 4.32GHz
- * @IEEE80211_EDMG_BW_CONFIG_15: 2.16GHz, 4.32GHz, 6.48GHz, 8.64GHz,
- *	2.16GHz + 2.16GHz and 4.32GHz + 4.32GHz
- */
-enum ieee80211_edmg_bw_config {
-	IEEE80211_EDMG_BW_CONFIG_4	= 4,
-	IEEE80211_EDMG_BW_CONFIG_5	= 5,
-	IEEE80211_EDMG_BW_CONFIG_6	= 6,
-	IEEE80211_EDMG_BW_CONFIG_7	= 7,
-	IEEE80211_EDMG_BW_CONFIG_8	= 8,
-	IEEE80211_EDMG_BW_CONFIG_9	= 9,
-	IEEE80211_EDMG_BW_CONFIG_10	= 10,
-	IEEE80211_EDMG_BW_CONFIG_11	= 11,
-	IEEE80211_EDMG_BW_CONFIG_12	= 12,
-	IEEE80211_EDMG_BW_CONFIG_13	= 13,
-	IEEE80211_EDMG_BW_CONFIG_14	= 14,
-	IEEE80211_EDMG_BW_CONFIG_15	= 15,
-};
-
-/**
- * struct ieee80211_edmg - EDMG configuration
- *
- * This structure describes most essential parameters needed
- * to describe 802.11ay EDMG configuration
- *
- * @channels: bitmap that indicates the 2.16 GHz channel(s)
- *	that are allowed to be used for transmissions.
- *	Bit 0 indicates channel 1, bit 1 indicates channel 2, etc.
- *	Set to 0 indicate EDMG not supported.
- * @bw_config: Channel BW Configuration subfield encodes
- *	the allowed channel bandwidth configurations
- */
-struct ieee80211_edmg {
-	u8 channels;
-	enum ieee80211_edmg_bw_config bw_config;
-};
-
 /**
  * struct ieee80211_supported_band - frequency band definition
  *
@@ -410,70 +320,16 @@ struct ieee80211_edmg {
  * @n_bitrates: Number of bitrates in @bitrates
  * @ht_cap: HT capabilities in this band
  * @vht_cap: VHT capabilities in this band
- * @edmg_cap: EDMG capabilities in this band
- * @n_iftype_data: number of iftype data entries
- * @iftype_data: interface type data entries.  Note that the bits in
- *	@types_mask inside this structure cannot overlap (i.e. only
- *	one occurrence of each type is allowed across all instances of
- *	iftype_data).
  */
 struct ieee80211_supported_band {
 	struct ieee80211_channel *channels;
 	struct ieee80211_rate *bitrates;
-	enum nl80211_band band;
+	enum ieee80211_band band;
 	int n_channels;
 	int n_bitrates;
 	struct ieee80211_sta_ht_cap ht_cap;
 	struct ieee80211_sta_vht_cap vht_cap;
-	struct ieee80211_edmg edmg_cap;
-	u16 n_iftype_data;
-	const struct ieee80211_sband_iftype_data *iftype_data;
 };
-
-/**
- * ieee80211_get_sband_iftype_data - return sband data for a given iftype
- * @sband: the sband to search for the STA on
- * @iftype: enum nl80211_iftype
- *
- * Return: pointer to struct ieee80211_sband_iftype_data, or NULL is none found
- */
-static inline const struct ieee80211_sband_iftype_data *
-ieee80211_get_sband_iftype_data(const struct ieee80211_supported_band *sband,
-				u8 iftype)
-{
-	int i;
-
-	if (WARN_ON(iftype >= NL80211_IFTYPE_MAX))
-		return NULL;
-
-	for (i = 0; i < sband->n_iftype_data; i++)  {
-		const struct ieee80211_sband_iftype_data *data =
-			&sband->iftype_data[i];
-
-		if (data->types_mask & BIT(iftype))
-			return data;
-	}
-
-	return NULL;
-}
-
-/**
- * ieee80211_get_he_sta_cap - return HE capabilities for an sband's STA
- * @sband: the sband to search for the STA on
- *
- * Return: pointer to the struct ieee80211_sta_he_cap, or NULL is none found
- */
-static inline const struct ieee80211_sta_he_cap *
-ieee80211_get_he_sta_cap(const struct ieee80211_supported_band *sband)
-{
-	const struct ieee80211_sband_iftype_data *data =
-		ieee80211_get_sband_iftype_data(sband, NL80211_IFTYPE_STATION);
-
-	if (data && data->he_cap.has_he)
-		return &data->he_cap;
-
-	return NULL;
-}
 
 /*
  * Wireless hardware/device configuration structures and methods
@@ -494,9 +350,6 @@ ieee80211_get_he_sta_cap(const struct ieee80211_supported_band *sband)
  * in a separate chapter.
  */
 
-#define VHT_MUMIMO_GROUPS_DATA_LEN (WLAN_MEMBERSHIP_LEN +\
-				    WLAN_USER_POSITION_LEN)
-
 /**
  * struct vif_params - describes virtual interface parameters
  * @use_4addr: use 4-address frames
@@ -506,13 +359,10 @@ ieee80211_get_he_sta_cap(const struct ieee80211_supported_band *sband)
  *	This feature is only fully supported by drivers that enable the
  *	%NL80211_FEATURE_MAC_ON_CREATE flag.  Others may support creating
  **	only p2p devices with specified MAC.
- * @vht_mumimo_groups: MU-MIMO groupID. used for monitoring only
- *	 packets belonging to that MU-MIMO groupID.
  */
 struct vif_params {
-	int use_4addr;
-	u8 macaddr[ETH_ALEN];
-	u8 vht_mumimo_groups[VHT_MUMIMO_GROUPS_DATA_LEN];
+       int use_4addr;
+       u8 macaddr[ETH_ALEN];
 };
 
 /**
@@ -527,14 +377,12 @@ struct vif_params {
  *	with the get_key() callback, must be in little endian,
  *	length given by @seq_len.
  * @seq_len: length of @seq.
- * @vlan_id: vlan_id for VLAN group key (if nonzero)
  */
 struct key_params {
 	const u8 *key;
 	const u8 *seq;
 	int key_len;
 	int seq_len;
-	u16 vlan_id;
 	u32 cipher;
 };
 
@@ -545,17 +393,12 @@ struct key_params {
  * @center_freq1: center frequency of first segment
  * @center_freq2: center frequency of second segment
  *	(only with 80+80 MHz)
- * @edmg: define the EDMG channels configuration.
- *	If edmg is requested (i.e. the .channels member is non-zero),
- *	chan will define the primary channel and all other
- *	parameters are ignored.
  */
 struct cfg80211_chan_def {
 	struct ieee80211_channel *chan;
 	enum nl80211_chan_width width;
 	u32 center_freq1;
 	u32 center_freq2;
-	struct ieee80211_edmg edmg;
 };
 
 /**
@@ -627,19 +470,6 @@ cfg80211_chandef_identical(const struct cfg80211_chan_def *chandef1,
 		chandef1->width == chandef2->width &&
 		chandef1->center_freq1 == chandef2->center_freq1 &&
 		chandef1->center_freq2 == chandef2->center_freq2);
-}
-
-/**
- * cfg80211_chandef_is_edmg - check if chandef represents an EDMG channel
- *
- * @chandef: the channel definition
- *
- * Return: %true if EDMG defined, %false otherwise.
- */
-static inline bool
-cfg80211_chandef_is_edmg(const struct cfg80211_chan_def *chandef)
-{
-	return chandef->edmg.channels || chandef->edmg.bw_config;
 }
 
 /**
@@ -793,8 +623,6 @@ struct survey_info {
 	s8 noise;
 };
 
-#define CFG80211_MAX_WEP_KEYS	4
-
 /**
  * struct cfg80211_crypto_settings - Crypto settings
  * @wpa_versions: indicates which, if any, WPA versions are enabled
@@ -812,13 +640,6 @@ struct survey_info {
  *	allowed through even on unauthorized ports
  * @control_port_no_encrypt: TRUE to prevent encryption of control port
  *	protocol frames.
- * @wep_keys: static WEP keys, if not NULL points to an array of
- *	CFG80211_MAX_WEP_KEYS WEP keys
- * @wep_tx_key: key index (0..3) of the default TX static WEP key
- * @sae_pwe: value indicates the SAE mechanism used for PWE derivation
- *     0 = hunting-and-pecking loop only
- *     1 = hash-to-element only
- *     2 = both hunting-and-pecking loop and hash-to-element enabled
  */
 struct cfg80211_crypto_settings {
 	u32 wpa_versions;
@@ -830,9 +651,6 @@ struct cfg80211_crypto_settings {
 	bool control_port;
 	__be16 control_port_ethertype;
 	bool control_port_no_encrypt;
-	struct key_params *wep_keys;
-	int wep_tx_key;
-	u16 sae_pwe;
 };
 
 /**
@@ -853,12 +671,6 @@ struct cfg80211_crypto_settings {
  * @assocresp_ies_len: length of assocresp_ies in octets
  * @probe_resp_len: length of probe response template (@probe_resp)
  * @probe_resp: probe response template (AP mode only)
- * @ftm_responder: enable FTM responder functionality; -1 for no change
- *	(which also implies no change in LCI/civic location data)
- * @lci: LCI subelement content
- * @civicloc: Civic location subelement content
- * @lci_len: LCI data length
- * @civicloc_len: Civic location data length
  */
 struct cfg80211_beacon_data {
 	const u8 *head, *tail;
@@ -866,17 +678,12 @@ struct cfg80211_beacon_data {
 	const u8 *proberesp_ies;
 	const u8 *assocresp_ies;
 	const u8 *probe_resp;
-	const u8 *lci;
-	const u8 *civicloc;
-	s8 ftm_responder;
 
 	size_t head_len, tail_len;
 	size_t beacon_ies_len;
 	size_t proberesp_ies_len;
 	size_t assocresp_ies_len;
 	size_t probe_resp_len;
-	size_t lci_len;
-	size_t civicloc_len;
 };
 
 struct mac_address {
@@ -897,18 +704,6 @@ struct cfg80211_acl_data {
 
 	/* Keep it last */
 	struct mac_address mac_addrs[];
-};
-
-/*
- * cfg80211_bitrate_mask - masks for bitrate control
- */
-struct cfg80211_bitrate_mask {
-	struct {
-		u32 legacy;
-		u8 ht_mcs[IEEE80211_HT_MCS_MASK_LEN];
-		u16 vht_mcs[NL80211_VHT_NSS_MAX];
-		enum nl80211_txrate_gi gi;
-	} control[NUM_NL80211_BANDS];
 };
 
 /**
@@ -935,12 +730,6 @@ struct cfg80211_bitrate_mask {
  *	MAC address based access control
  * @pbss: If set, start as a PCP instead of AP. Relevant for DMG
  *	networks.
- * @ht_cap: HT capabilities (or %NULL if HT isn't enabled)
- * @vht_cap: VHT capabilities (or %NULL if VHT isn't enabled)
- * @he_cap: HE capabilities (or %NULL if HE isn't enabled)
- * @ht_required: stations must support HT
- * @vht_required: stations must support VHT
- * @beacon_rate: bitrate to be used for beacons
  */
 struct cfg80211_ap_settings {
 	struct cfg80211_chan_def chandef;
@@ -960,11 +749,6 @@ struct cfg80211_ap_settings {
 	bool p2p_opp_ps;
 	const struct cfg80211_acl_data *acl;
 	bool pbss;
-	const struct ieee80211_ht_cap *ht_cap;
-	const struct ieee80211_vht_cap *vht_cap;
-	const struct ieee80211_he_cap_elem *he_cap;
-	bool ht_required, vht_required;
-	struct cfg80211_bitrate_mask beacon_rate;
 };
 
 /**
@@ -1021,13 +805,11 @@ enum station_parameters_apply_mask {
  *	(or NULL for no change)
  * @supported_rates_len: number of supported rates
  * @sta_flags_mask: station flags that changed
- *	(bitmask of BIT(%NL80211_STA_FLAG_...))
+ *	(bitmask of BIT(NL80211_STA_FLAG_...))
  * @sta_flags_set: station flags values
- *	(bitmask of BIT(%NL80211_STA_FLAG_...))
+ *	(bitmask of BIT(NL80211_STA_FLAG_...))
  * @listen_interval: listen interval or -1 for no change
  * @aid: AID or zero for no change
- * @peer_aid: mesh peer AID or zero for no change
- * @vlan_id: VLAN ID for station (if nonzero)
  * @plink_action: plink action to take
  * @plink_state: set the peer link state for a station
  * @ht_capa: HT capabilities of station
@@ -1050,9 +832,6 @@ enum station_parameters_apply_mask {
  * @supported_oper_classes_len: number of supported operating classes
  * @opmode_notif: operating mode field from Operating Mode Notification
  * @opmode_notif_used: information if operating mode field is used
- * @support_p2p_ps: information if station supports P2P PS mechanism
- * @he_capa: HE capabilities of station
- * @he_capa_len: the length of the HE capabilities
  */
 struct station_parameters {
 	const u8 *supported_rates;
@@ -1061,8 +840,6 @@ struct station_parameters {
 	u32 sta_modify_mask;
 	int listen_interval;
 	u16 aid;
-	u16 peer_aid;
-	u16 vlan_id;
 	u8 supported_rates_len;
 	u8 plink_action;
 	u8 plink_state;
@@ -1080,9 +857,6 @@ struct station_parameters {
 	u8 supported_oper_classes_len;
 	u8 opmode_notif;
 	bool opmode_notif_used;
-	int support_p2p_ps;
-	const struct ieee80211_he_cap_elem *he_capa;
-	u8 he_capa_len;
 };
 
 /**
@@ -1156,19 +930,13 @@ int cfg80211_check_station_change(struct wiphy *wiphy,
  * @RATE_INFO_FLAGS_MCS: mcs field filled with HT MCS
  * @RATE_INFO_FLAGS_VHT_MCS: mcs field filled with VHT MCS
  * @RATE_INFO_FLAGS_SHORT_GI: 400ns guard interval
- * @RATE_INFO_FLAGS_60G: 60GHz MCS (deprecated)
- * @RATE_INFO_FLAGS_DMG: 60GHz MCS
- * @RATE_INFO_FLAGS_HE_MCS: HE MCS information
- * @RATE_INFO_FLAGS_EDMG: 60GHz MCS in EDMG mode
+ * @RATE_INFO_FLAGS_60G: 60GHz MCS
  */
 enum rate_info_flags {
 	RATE_INFO_FLAGS_MCS			= BIT(0),
 	RATE_INFO_FLAGS_VHT_MCS			= BIT(1),
 	RATE_INFO_FLAGS_SHORT_GI		= BIT(2),
-	RATE_INFO_FLAGS_DMG			= BIT(3),
-	RATE_INFO_FLAGS_60G			= RATE_INFO_FLAGS_DMG,
-	RATE_INFO_FLAGS_HE_MCS			= BIT(4),
-	RATE_INFO_FLAGS_EDMG			= BIT(5),
+	RATE_INFO_FLAGS_60G			= BIT(3),
 };
 
 /**
@@ -1182,16 +950,14 @@ enum rate_info_flags {
  * @RATE_INFO_BW_40: 40 MHz bandwidth
  * @RATE_INFO_BW_80: 80 MHz bandwidth
  * @RATE_INFO_BW_160: 160 MHz bandwidth
- * @RATE_INFO_BW_HE_RU: bandwidth determined by HE RU allocation
  */
 enum rate_info_bw {
-	RATE_INFO_BW_20 = 0,
 	RATE_INFO_BW_5,
 	RATE_INFO_BW_10,
+	RATE_INFO_BW_20,
 	RATE_INFO_BW_40,
 	RATE_INFO_BW_80,
 	RATE_INFO_BW_160,
-	RATE_INFO_BW_HE_RU,
 };
 
 /**
@@ -1200,15 +966,10 @@ enum rate_info_bw {
  * Information about a receiving or transmitting bitrate
  *
  * @flags: bitflag of flags from &enum rate_info_flags
- * @mcs: mcs index if struct describes an HT/VHT/HE rate
+ * @mcs: mcs index if struct describes a 802.11n bitrate
  * @legacy: bitrate in 100kbit/s for 802.11abg
- * @nss: number of streams (VHT & HE only)
+ * @nss: number of streams (VHT only)
  * @bw: bandwidth (from &enum rate_info_bw)
- * @he_gi: HE guard interval (from &enum nl80211_he_gi)
- * @he_dcm: HE DCM value
- * @he_ru_alloc: HE RU allocation (from &enum nl80211_he_ru_alloc,
- *	only valid if bw is %RATE_INFO_BW_HE_RU)
- * @n_bonded_ch: In case of EDMG the number of bonded channels (1-4)
  */
 struct rate_info {
 	u8 flags;
@@ -1216,10 +977,6 @@ struct rate_info {
 	u16 legacy;
 	u8 nss;
 	u8 bw;
-	u8 he_gi;
-	u8 he_dcm;
-	u8 he_ru_alloc;
-	u8 n_bonded_ch;
 };
 
 /**
@@ -1322,12 +1079,11 @@ struct cfg80211_tid_stats {
  * @rx_beacon: number of beacons received from this peer
  * @rx_beacon_signal_avg: signal strength average (in dBm) for beacons received
  *	from this peer
- * @rx_duration: aggregate PPDU duration(usecs) for all the frames from a peer
  * @pertid: per-TID statistics, see &struct cfg80211_tid_stats, using the last
  *	(IEEE80211_NUM_TIDS) index for MSDUs not encapsulated in QoS-MPDUs.
  */
 struct station_info {
-	u64 filled;
+	u32 filled;
 	u32 connected_time;
 	u32 inactive_time;
 	u64 rx_bytes;
@@ -1366,12 +1122,10 @@ struct station_info {
 	u32 expected_throughput;
 
 	u64 rx_beacon;
-	u64 rx_duration;
 	u8 rx_beacon_signal_avg;
 	struct cfg80211_tid_stats pertid[IEEE80211_NUM_TIDS + 1];
 };
 
-#if IS_ENABLED(CONFIG_CFG80211)
 /**
  * cfg80211_get_station - retrieve information about a given station
  * @dev: the device where the station is supposed to be connected to
@@ -1384,14 +1138,6 @@ struct station_info {
  */
 int cfg80211_get_station(struct net_device *dev, const u8 *mac_addr,
 			 struct station_info *sinfo);
-#else
-static inline int cfg80211_get_station(struct net_device *dev,
-				       const u8 *mac_addr,
-				       struct station_info *sinfo)
-{
-	return -ENOENT;
-}
-#endif
 
 /**
  * enum monitor_flags - monitor flags
@@ -1620,7 +1366,6 @@ struct mesh_config {
  * @beacon_interval: beacon interval to use
  * @mcast_rate: multicat rate for Mesh Node [6Mbps is the default for 802.11a]
  * @basic_rates: basic rates to use when creating the mesh
- * @beacon_rate: bitrate to be used for beacons
  *
  * These parameters are fixed when the mesh is created.
  */
@@ -1639,9 +1384,8 @@ struct mesh_setup {
 	bool user_mpm;
 	u8 dtim_period;
 	u16 beacon_interval;
-	int mcast_rate[NUM_NL80211_BANDS];
+	int mcast_rate[IEEE80211_NUM_BANDS];
 	u32 basic_rates;
-	struct cfg80211_bitrate_mask beacon_rate;
 };
 
 /**
@@ -1706,21 +1450,6 @@ struct cfg80211_ssid {
 };
 
 /**
- * struct cfg80211_scan_info - information about completed scan
- * @scan_start_tsf: scan start time in terms of the TSF of the BSS that the
- *	wireless device that requested the scan is connected to. If this
- *	information is not available, this field is left zero.
- * @tsf_bssid: the BSSID according to which %scan_start_tsf is set.
- * @aborted: set to true if the scan was aborted for any reason,
- *	userspace will be notified of that
- */
-struct cfg80211_scan_info {
-	u64 scan_start_tsf;
-	u8 tsf_bssid[ETH_ALEN] __aligned(2);
-	bool aborted;
-};
-
-/**
  * struct cfg80211_scan_request - scan request description
  *
  * @ssids: SSIDs to scan for (active scan only)
@@ -1730,24 +1459,18 @@ struct cfg80211_scan_info {
  * @scan_width: channel width for scanning
  * @ie: optional information element(s) to add into Probe Request or %NULL
  * @ie_len: length of ie in octets
- * @duration: how long to listen on each channel, in TUs. If
- *	%duration_mandatory is not set, this is the maximum dwell time and
- *	the actual dwell time may be shorter.
- * @duration_mandatory: if set, the scan duration must be as specified by the
- *	%duration field.
  * @flags: bit field of flags controlling operation
  * @rates: bitmap of rates to advertise for each band
  * @wiphy: the wiphy this was for
  * @scan_start: time (in jiffies) when the scan started
  * @wdev: the wireless device to scan for
- * @info: (internal) information about completed scan
+ * @aborted: (internal) scan request was notified as aborted
  * @notified: (internal) scan request was notified as done or aborted
  * @no_cck: used to send probe requests at non CCK rate in 2GHz band
  * @mac_addr: MAC address used with randomisation
  * @mac_addr_mask: MAC address mask used with randomisation, bits that
  *	are 0 in the mask should be randomised, bits that are 1 should
  *	be taken from the @mac_addr
- * @bssid: BSSID to scan for (most commonly, the wildcard BSSID)
  */
 struct cfg80211_scan_request {
 	struct cfg80211_ssid *ssids;
@@ -1756,23 +1479,19 @@ struct cfg80211_scan_request {
 	enum nl80211_bss_scan_width scan_width;
 	const u8 *ie;
 	size_t ie_len;
-	u16 duration;
-	bool duration_mandatory;
 	u32 flags;
 
-	u32 rates[NUM_NL80211_BANDS];
+	u32 rates[IEEE80211_NUM_BANDS];
 
 	struct wireless_dev *wdev;
 
 	u8 mac_addr[ETH_ALEN] __aligned(2);
 	u8 mac_addr_mask[ETH_ALEN] __aligned(2);
-	u8 bssid[ETH_ALEN] __aligned(2);
 
 	/* internal */
 	struct wiphy *wiphy;
 	unsigned long scan_start;
-	struct cfg80211_scan_info info;
-	bool notified;
+	bool aborted, notified;
 	bool no_cck;
 
 	/* keep last */
@@ -1905,23 +1624,16 @@ enum cfg80211_signal_type {
  *	buffered on the device) and be accurate to about 10ms.
  *	If the frame isn't buffered, just passing the return value of
  *	ktime_get_boot_ns() is likely appropriate.
- * @parent_tsf: the time at the start of reception of the first octet of the
- *	timestamp field of the frame. The time is the TSF of the BSS specified
- *	by %parent_bssid.
- * @parent_bssid: the BSS according to which %parent_tsf is set. This is set to
- *	the BSS that requested the scan in which the beacon/probe was received.
  */
 struct cfg80211_inform_bss {
 	struct ieee80211_channel *chan;
 	enum nl80211_bss_scan_width scan_width;
 	s32 signal;
 	u64 boottime_ns;
-	u64 parent_tsf;
-	u8 parent_bssid[ETH_ALEN] __aligned(2);
 };
 
 /**
- * struct cfg80211_bss_ies - BSS entry IE data
+ * struct cfg80211_bss_ie_data - BSS entry IE data
  * @tsf: TSF contained in the frame that carried these IEs
  * @rcu_head: internal use, for freeing
  * @len: length of the IEs
@@ -2055,12 +1767,7 @@ enum cfg80211_assoc_req_flags {
  * @ie_len: Length of ie buffer in octets
  * @use_mfp: Use management frame protection (IEEE 802.11w) in this association
  * @crypto: crypto settings
- * @prev_bssid: previous BSSID, if not %NULL use reassociate frame. This is used
- *	to indicate a request to reassociate within the ESS instead of a request
- *	do the initial association with the ESS. When included, this is set to
- *	the BSSID of the current association, i.e., to the value that is
- *	included in the Current AP address field of the Reassociation Request
- *	frame.
+ * @prev_bssid: previous BSSID, if not %NULL use reassociate frame
  * @flags:  See &enum cfg80211_assoc_req_flags
  * @ht_capa:  HT Capabilities over-rides.  Values set in ht_capa_mask
  *	will be used in ht_capa.  Un-supported values will be ignored.
@@ -2165,36 +1872,9 @@ struct cfg80211_ibss_params {
 	bool privacy;
 	bool control_port;
 	bool userspace_handles_dfs;
-	int mcast_rate[NUM_NL80211_BANDS];
+	int mcast_rate[IEEE80211_NUM_BANDS];
 	struct ieee80211_ht_cap ht_capa;
 	struct ieee80211_ht_cap ht_capa_mask;
-};
-
-/**
- * struct cfg80211_bss_select_adjust - BSS selection with RSSI adjustment.
- *
- * @band: band of BSS which should match for RSSI level adjustment.
- * @delta: value of RSSI level adjustment.
- */
-struct cfg80211_bss_select_adjust {
-	enum nl80211_band band;
-	s8 delta;
-};
-
-/**
- * struct cfg80211_bss_selection - connection parameters for BSS selection.
- *
- * @behaviour: requested BSS selection behaviour.
- * @param: parameters for requestion behaviour.
- * @band_pref: preferred band for %NL80211_BSS_SELECT_ATTR_BAND_PREF.
- * @adjust: parameters for %NL80211_BSS_SELECT_ATTR_RSSI_ADJUST.
- */
-struct cfg80211_bss_selection {
-	enum nl80211_bss_select_attr behaviour;
-	union {
-		enum nl80211_band band_pref;
-		struct cfg80211_bss_select_adjust adjust;
-	} param;
 };
 
 /**
@@ -2234,29 +1914,6 @@ struct cfg80211_bss_selection {
  * @vht_capa_mask: The bits of vht_capa which are to be used.
  * @pbss: if set, connect to a PCP instead of AP. Valid for DMG
  *	networks.
- * @bss_select: criteria to be used for BSS selection.
- * @prev_bssid: previous BSSID, if not %NULL use reassociate frame. This is used
- *	to indicate a request to reassociate within the ESS instead of a request
- *	do the initial association with the ESS. When included, this is set to
- *	the BSSID of the current association, i.e., to the value that is
- *	included in the Current AP address field of the Reassociation Request
- *	frame.
- * @fils_erp_username: EAP re-authentication protocol (ERP) username part of the
- *	NAI or %NULL if not specified. This is used to construct FILS wrapped
- *	data IE.
- * @fils_erp_username_len: Length of @fils_erp_username in octets.
- * @fils_erp_realm: EAP re-authentication protocol (ERP) realm part of NAI or
- *	%NULL if not specified. This specifies the domain name of ER server and
- *	is used to construct FILS wrapped data IE.
- * @fils_erp_realm_len: Length of @fils_erp_realm in octets.
- * @fils_erp_next_seq_num: The next sequence number to use in the FILS ERP
- *	messages. This is also used to construct FILS wrapped data IE.
- * @fils_erp_rrk: ERP re-authentication Root Key (rRK) used to derive additional
- *	keys in FILS or %NULL if not specified.
- * @fils_erp_rrk_len: Length of @fils_erp_rrk in octets.
- * @edmg: define the EDMG channels.
- *	This may specify multiple channels and bonding options for the driver
- *	to choose from, based on BSS configuration.
  */
 struct cfg80211_connect_params {
 	struct ieee80211_channel *channel;
@@ -2280,16 +1937,6 @@ struct cfg80211_connect_params {
 	struct ieee80211_vht_cap vht_capa;
 	struct ieee80211_vht_cap vht_capa_mask;
 	bool pbss;
-	struct cfg80211_bss_selection bss_select;
-	const u8 *prev_bssid;
-	const u8 *fils_erp_username;
-	size_t fils_erp_username_len;
-	const u8 *fils_erp_realm;
-	size_t fils_erp_realm_len;
-	u16 fils_erp_next_seq_num;
-	const u8 *fils_erp_rrk;
-	size_t fils_erp_rrk_len;
-	struct ieee80211_edmg edmg;
 };
 
 /**
@@ -2310,33 +1957,29 @@ enum wiphy_params_flags {
 	WIPHY_PARAM_DYN_ACK		= 1 << 5,
 };
 
+/*
+ * cfg80211_bitrate_mask - masks for bitrate control
+ */
+struct cfg80211_bitrate_mask {
+	struct {
+		u32 legacy;
+		u8 ht_mcs[IEEE80211_HT_MCS_MASK_LEN];
+		u16 vht_mcs[NL80211_VHT_NSS_MAX];
+		enum nl80211_txrate_gi gi;
+	} control[IEEE80211_NUM_BANDS];
+};
 /**
  * struct cfg80211_pmksa - PMK Security Association
  *
  * This structure is passed to the set/del_pmksa() method for PMKSA
  * caching.
  *
- * @bssid: The AP's BSSID (may be %NULL).
- * @pmkid: The identifier to refer a PMKSA.
- * @pmk: The PMK for the PMKSA identified by @pmkid. This is used for key
- *	derivation by a FILS STA. Otherwise, %NULL.
- * @pmk_len: Length of the @pmk. The length of @pmk can differ depending on
- *	the hash algorithm used to generate this.
- * @ssid: SSID to specify the ESS within which a PMKSA is valid when using FILS
- *	cache identifier (may be %NULL).
- * @ssid_len: Length of the @ssid in octets.
- * @cache_id: 2-octet cache identifier advertized by a FILS AP identifying the
- *	scope of PMKSA. This is valid only if @ssid_len is non-zero (may be
- *	%NULL).
+ * @bssid: The AP's BSSID.
+ * @pmkid: The PMK material itself.
  */
 struct cfg80211_pmksa {
 	const u8 *bssid;
 	const u8 *pmkid;
-	const u8 *pmk;
-	size_t pmk_len;
-	const u8 *ssid;
-	size_t ssid_len;
-	const u8 *cache_id;
 };
 
 /**
@@ -2606,98 +2249,6 @@ struct cfg80211_qos_map {
 };
 
 /**
- * struct cfg80211_nan_conf - NAN configuration
- *
- * This struct defines NAN configuration parameters
- *
- * @master_pref: master preference (1 - 255)
- * @dual: dual band operation mode, see &enum nl80211_nan_dual_band_conf
- */
-struct cfg80211_nan_conf {
-	u8 master_pref;
-	u8 dual;
-};
-
-/**
- * enum cfg80211_nan_conf_changes - indicates changed fields in NAN
- * configuration
- *
- * @CFG80211_NAN_CONF_CHANGED_PREF: master preference
- * @CFG80211_NAN_CONF_CHANGED_DUAL: dual band operation
- */
-enum cfg80211_nan_conf_changes {
-	CFG80211_NAN_CONF_CHANGED_PREF = BIT(0),
-	CFG80211_NAN_CONF_CHANGED_DUAL = BIT(1),
-};
-
-/**
- * struct cfg80211_nan_func_filter - a NAN function Rx / Tx filter
- *
- * @filter: the content of the filter
- * @len: the length of the filter
- */
-struct cfg80211_nan_func_filter {
-	const u8 *filter;
-	u8 len;
-};
-
-/**
- * struct cfg80211_nan_func - a NAN function
- *
- * @type: &enum nl80211_nan_function_type
- * @service_id: the service ID of the function
- * @publish_type: &nl80211_nan_publish_type
- * @close_range: if true, the range should be limited. Threshold is
- *	implementation specific.
- * @publish_bcast: if true, the solicited publish should be broadcasted
- * @subscribe_active: if true, the subscribe is active
- * @followup_id: the instance ID for follow up
- * @followup_reqid: the requestor instance ID for follow up
- * @followup_dest: MAC address of the recipient of the follow up
- * @ttl: time to live counter in DW.
- * @serv_spec_info: Service Specific Info
- * @serv_spec_info_len: Service Specific Info length
- * @srf_include: if true, SRF is inclusive
- * @srf_bf: Bloom Filter
- * @srf_bf_len: Bloom Filter length
- * @srf_bf_idx: Bloom Filter index
- * @srf_macs: SRF MAC addresses
- * @srf_num_macs: number of MAC addresses in SRF
- * @rx_filters: rx filters that are matched with corresponding peer's tx_filter
- * @tx_filters: filters that should be transmitted in the SDF.
- * @num_rx_filters: length of &rx_filters.
- * @num_tx_filters: length of &tx_filters.
- * @instance_id: driver allocated id of the function.
- * @cookie: unique NAN function identifier.
- */
-struct cfg80211_nan_func {
-	enum nl80211_nan_function_type type;
-	u8 service_id[NL80211_NAN_FUNC_SERVICE_ID_LEN];
-	u8 publish_type;
-	bool close_range;
-	bool publish_bcast;
-	bool subscribe_active;
-	u8 followup_id;
-	u8 followup_reqid;
-	struct mac_address followup_dest;
-	u32 ttl;
-	const u8 *serv_spec_info;
-	u8 serv_spec_info_len;
-	bool srf_include;
-	const u8 *srf_bf;
-	u8 srf_bf_len;
-	u8 srf_bf_idx;
-	struct mac_address *srf_macs;
-	int srf_num_macs;
-	struct cfg80211_nan_func_filter *rx_filters;
-	struct cfg80211_nan_func_filter *tx_filters;
-	u8 num_tx_filters;
-	u8 num_rx_filters;
-	u8 instance_id;
-	u64 cookie;
-};
-
-/**
  * struct cfg80211_external_auth_params - Trigger External authentication.
  *
  * Commonly used across the external auth request and event interfaces.
@@ -2722,250 +2273,6 @@ struct cfg80211_external_auth_params {
 	struct cfg80211_ssid ssid;
 	unsigned int key_mgmt_suite;
 	u16 status;
-};
-
-/**
- * cfg80211_ftm_responder_stats - FTM responder statistics
- *
- * @filled: bitflag of flags using the bits of &enum nl80211_ftm_stats to
- *	indicate the relevant values in this struct for them
- * @success_num: number of FTM sessions in which all frames were successfully
- *	answered
- * @partial_num: number of FTM sessions in which part of frames were
- *	successfully answered
- * @failed_num: number of failed FTM sessions
- * @asap_num: number of ASAP FTM sessions
- * @non_asap_num: number of  non-ASAP FTM sessions
- * @total_duration_ms: total sessions durations - gives an indication
- *	of how much time the responder was busy
- * @unknown_triggers_num: number of unknown FTM triggers - triggers from
- *	initiators that didn't finish successfully the negotiation phase with
- *	the responder
- * @reschedule_requests_num: number of FTM reschedule requests - initiator asks
- *	for a new scheduling although it already has scheduled FTM slot
- * @out_of_window_triggers_num: total FTM triggers out of scheduled window
- */
-struct cfg80211_ftm_responder_stats {
-	u32 filled;
-	u32 success_num;
-	u32 partial_num;
-	u32 failed_num;
-	u32 asap_num;
-	u32 non_asap_num;
-	u64 total_duration_ms;
-	u32 unknown_triggers_num;
-	u32 reschedule_requests_num;
-	u32 out_of_window_triggers_num;
-};
-
-/**
- * struct cfg80211_pmsr_ftm_result - FTM result
- * @failure_reason: if this measurement failed (PMSR status is
- *	%NL80211_PMSR_STATUS_FAILURE), this gives a more precise
- *	reason than just "failure"
- * @burst_index: if reporting partial results, this is the index
- *	in [0 .. num_bursts-1] of the burst that's being reported
- * @num_ftmr_attempts: number of FTM request frames transmitted
- * @num_ftmr_successes: number of FTM request frames acked
- * @busy_retry_time: if failure_reason is %NL80211_PMSR_FTM_FAILURE_PEER_BUSY,
- *	fill this to indicate in how many seconds a retry is deemed possible
- *	by the responder
- * @num_bursts_exp: actual number of bursts exponent negotiated
- * @burst_duration: actual burst duration negotiated
- * @ftms_per_burst: actual FTMs per burst negotiated
- * @lci_len: length of LCI information (if present)
- * @civicloc_len: length of civic location information (if present)
- * @lci: LCI data (may be %NULL)
- * @civicloc: civic location data (may be %NULL)
- * @rssi_avg: average RSSI over FTM action frames reported
- * @rssi_spread: spread of the RSSI over FTM action frames reported
- * @tx_rate: bitrate for transmitted FTM action frame response
- * @rx_rate: bitrate of received FTM action frame
- * @rtt_avg: average of RTTs measured (must have either this or @dist_avg)
- * @rtt_variance: variance of RTTs measured (note that standard deviation is
- *	the square root of the variance)
- * @rtt_spread: spread of the RTTs measured
- * @dist_avg: average of distances (mm) measured
- *	(must have either this or @rtt_avg)
- * @dist_variance: variance of distances measured (see also @rtt_variance)
- * @dist_spread: spread of distances measured (see also @rtt_spread)
- * @num_ftmr_attempts_valid: @num_ftmr_attempts is valid
- * @num_ftmr_successes_valid: @num_ftmr_successes is valid
- * @rssi_avg_valid: @rssi_avg is valid
- * @rssi_spread_valid: @rssi_spread is valid
- * @tx_rate_valid: @tx_rate is valid
- * @rx_rate_valid: @rx_rate is valid
- * @rtt_avg_valid: @rtt_avg is valid
- * @rtt_variance_valid: @rtt_variance is valid
- * @rtt_spread_valid: @rtt_spread is valid
- * @dist_avg_valid: @dist_avg is valid
- * @dist_variance_valid: @dist_variance is valid
- * @dist_spread_valid: @dist_spread is valid
- */
-struct cfg80211_pmsr_ftm_result {
-	const u8 *lci;
-	const u8 *civicloc;
-	unsigned int lci_len;
-	unsigned int civicloc_len;
-	enum nl80211_peer_measurement_ftm_failure_reasons failure_reason;
-	u32 num_ftmr_attempts, num_ftmr_successes;
-	s16 burst_index;
-	u8 busy_retry_time;
-	u8 num_bursts_exp;
-	u8 burst_duration;
-	u8 ftms_per_burst;
-	s32 rssi_avg;
-	s32 rssi_spread;
-	struct rate_info tx_rate, rx_rate;
-	s64 rtt_avg;
-	s64 rtt_variance;
-	s64 rtt_spread;
-	s64 dist_avg;
-	s64 dist_variance;
-	s64 dist_spread;
-
-	u16 num_ftmr_attempts_valid:1,
-	    num_ftmr_successes_valid:1,
-	    rssi_avg_valid:1,
-	    rssi_spread_valid:1,
-	    tx_rate_valid:1,
-	    rx_rate_valid:1,
-	    rtt_avg_valid:1,
-	    rtt_variance_valid:1,
-	    rtt_spread_valid:1,
-	    dist_avg_valid:1,
-	    dist_variance_valid:1,
-	    dist_spread_valid:1;
-};
-
-/**
- * struct cfg80211_pmsr_result - peer measurement result
- * @addr: address of the peer
- * @host_time: host time (use ktime_get_boottime() adjust to the time when the
- *	measurement was made)
- * @ap_tsf: AP's TSF at measurement time
- * @status: status of the measurement
- * @final: if reporting partial results, mark this as the last one; if not
- *	reporting partial results always set this flag
- * @ap_tsf_valid: indicates the @ap_tsf value is valid
- * @type: type of the measurement reported, note that we only support reporting
- *	one type at a time, but you can report multiple results separately and
- *	they're all aggregated for userspace.
- */
-struct cfg80211_pmsr_result {
-	u64 host_time, ap_tsf;
-	enum nl80211_peer_measurement_status status;
-
-	u8 addr[ETH_ALEN];
-
-	u8 final:1,
-	   ap_tsf_valid:1;
-
-	enum nl80211_peer_measurement_type type;
-
-	union {
-		struct cfg80211_pmsr_ftm_result ftm;
-	};
-};
-
-/**
- * struct cfg80211_pmsr_ftm_request_peer - FTM request data
- * @requested: indicates FTM is requested
- * @preamble: frame preamble to use
- * @burst_period: burst period to use
- * @asap: indicates to use ASAP mode
- * @num_bursts_exp: number of bursts exponent
- * @burst_duration: burst duration
- * @ftms_per_burst: number of FTMs per burst
- * @ftmr_retries: number of retries for FTM request
- * @request_lci: request LCI information
- * @request_civicloc: request civic location information
- *
- * See also nl80211 for the respective attribute documentation.
- */
-struct cfg80211_pmsr_ftm_request_peer {
-	enum nl80211_preamble preamble;
-	u16 burst_period;
-	u8 requested:1,
-	   asap:1,
-	   request_lci:1,
-	   request_civicloc:1;
-	u8 num_bursts_exp;
-	u8 burst_duration;
-	u8 ftms_per_burst;
-	u8 ftmr_retries;
-};
-
-/**
- * struct cfg80211_pmsr_request_peer - peer data for a peer measurement request
- * @addr: MAC address
- * @chandef: channel to use
- * @report_ap_tsf: report the associated AP's TSF
- * @ftm: FTM data, see &struct cfg80211_pmsr_ftm_request_peer
- */
-struct cfg80211_pmsr_request_peer {
-	u8 addr[ETH_ALEN];
-	struct cfg80211_chan_def chandef;
-	u8 report_ap_tsf:1;
-	struct cfg80211_pmsr_ftm_request_peer ftm;
-};
-
-/**
- * struct cfg80211_pmsr_request - peer measurement request
- * @cookie: cookie, set by cfg80211
- * @nl_portid: netlink portid - used by cfg80211
- * @drv_data: driver data for this request, if required for aborting,
- *	not otherwise freed or anything by cfg80211
- * @mac_addr: MAC address used for (randomised) request
- * @mac_addr_mask: MAC address mask used for randomisation, bits that
- *	are 0 in the mask should be randomised, bits that are 1 should
- *	be taken from the @mac_addr
- * @list: used by cfg80211 to hold on to the request
- * @timeout: timeout (in milliseconds) for the whole operation, if
- *	zero it means there's no timeout
- * @n_peers: number of peers to do measurements with
- * @peers: per-peer measurement request data
- */
-struct cfg80211_pmsr_request {
-	u64 cookie;
-	void *drv_data;
-	u32 n_peers;
-	u32 nl_portid;
-
-	u32 timeout;
-
-	u8 mac_addr[ETH_ALEN] __aligned(2);
-	u8 mac_addr_mask[ETH_ALEN] __aligned(2);
-
-	struct list_head list;
-
-	struct cfg80211_pmsr_request_peer peers[];
-};
-
-/**
- * struct cfg80211_update_owe_info - OWE Information
- *
- * This structure provides information needed for the drivers to offload OWE
- * (Opportunistic Wireless Encryption) processing to the user space.
- *
- * Commonly used across update_owe_info request and event interfaces.
- *
- * @peer: MAC address of the peer device for which the OWE processing
- *	has to be done.
- * @status: status code, %WLAN_STATUS_SUCCESS for successful OWE info
- *	processing, use %WLAN_STATUS_UNSPECIFIED_FAILURE if user space
- *	cannot give you the real status code for failures. Used only for
- *	OWE update request command interface (user space to driver).
- * @ie: IEs obtained from the peer or constructed by the user space. These are
- *	the IEs of the remote peer in the event from the host driver and
- *	the constructed IEs by the user space in the request interface.
- * @ie_len: Length of IEs in octets.
- */
-struct cfg80211_update_owe_info {
-	u8 peer[ETH_ALEN] __aligned(2);
-	u16 status;
-	const u8 *ie;
-	size_t ie_len;
 };
 
 /**
@@ -3015,8 +2322,6 @@ struct cfg80211_update_owe_info {
  * @set_default_key: set the default key on an interface
  *
  * @set_default_mgmt_key: set the default management frame key on an interface
-
- * @set_default_beacon_key: set default Beacon frame key on an interface
  *
  * @set_rekey_data: give the data necessary for GTK rekeying to the driver
  *
@@ -3083,26 +2388,11 @@ struct cfg80211_update_owe_info {
  *	(invoked with the wireless_dev mutex held)
  *
  * @connect: Connect to the ESS with the specified parameters. When connected,
- *	call cfg80211_connect_result()/cfg80211_connect_bss() with status code
- *	%WLAN_STATUS_SUCCESS. If the connection fails for some reason, call
- *	cfg80211_connect_result()/cfg80211_connect_bss() with the status code
- *	from the AP or cfg80211_connect_timeout() if no frame with status code
- *	was received.
- *	The driver is allowed to roam to other BSSes within the ESS when the
- *	other BSS matches the connect parameters. When such roaming is initiated
- *	by the driver, the driver is expected to verify that the target matches
- *	the configured security parameters and to use Reassociation Request
- *	frame instead of Association Request frame.
- *	The connect function can also be used to request the driver to perform a
- *	specific roam when connected to an ESS. In that case, the prev_bssid
- *	parameter is set to the BSSID of the currently associated BSS as an
- *	indication of requesting reassociation.
- *	In both the driver-initiated and new connect() call initiated roaming
- *	cases, the result of roaming is indicated with a call to
- *	cfg80211_roamed() or cfg80211_roamed_bss().
+ *	call cfg80211_connect_result() with status code %WLAN_STATUS_SUCCESS.
+ *	If the connection fails for some reason, call cfg80211_connect_result()
+ *	with the status from the AP.
  *	(invoked with the wireless_dev mutex held)
- * @disconnect: Disconnect from the BSS/ESS. Once done, call
- *	cfg80211_disconnected().
+ * @disconnect: Disconnect from the BSS/ESS.
  *	(invoked with the wireless_dev mutex held)
  *
  * @join_ibss: Join the specified IBSS (or create if necessary). Once done, call
@@ -3258,34 +2548,11 @@ struct cfg80211_update_owe_info {
  *	and returning to the base channel for communication with the AP.
  * @tdls_cancel_channel_switch: Stop channel-switching with a TDLS peer. Both
  *	peers must be on the base channel when the call completes.
- * @start_nan: Start the NAN interface.
- * @stop_nan: Stop the NAN interface.
- * @add_nan_func: Add a NAN function. Returns negative value on failure.
- *	On success @nan_func ownership is transferred to the driver and
- *	it may access it outside of the scope of this function. The driver
- *	should free the @nan_func when no longer needed by calling
- *	cfg80211_free_nan_func().
- *	On success the driver should assign an instance_id in the
- *	provided @nan_func.
- * @del_nan_func: Delete a NAN function.
- * @nan_change_conf: changes NAN configuration. The changed parameters must
- *	be specified in @changes (using &enum cfg80211_nan_conf_changes);
- *	All other parameters must be ignored.
  *
  * @external_auth: indicates result of offloaded authentication processing from
  *     user space
- *
- * @get_ftm_responder_stats: Retrieve FTM responder statistics, if available.
- *	Statistics should be cumulative, currently no way to reset is provided.
- * @start_pmsr: start peer measurement (e.g. FTM)
- * @abort_pmsr: abort peer measurement
- *
- * @update_owe_info: Provide updated OWE info to driver. Driver implementing SME
- *	but offloading OWE processing to the user space will get the updated
- *	DH IE through this interface.
- *
- * @probe_mesh_link: Probe direct Mesh peer's link quality by sending data frame
- *	and overrule HWMP path selection algorithm.
+ * @set_fils_aad: Set FILS AAD data to driver so that driver can use those to
+ *      encrypt/decrypt (Re)Association Request/Response frame.
  */
 struct cfg80211_ops {
 	int	(*suspend)(struct wiphy *wiphy, struct cfg80211_wowlan *wow);
@@ -3320,9 +2587,6 @@ struct cfg80211_ops {
 	int	(*set_default_mgmt_key)(struct wiphy *wiphy,
 					struct net_device *netdev,
 					u8 key_index);
-	int	(*set_default_beacon_key)(struct wiphy *wiphy,
-					  struct net_device *netdev,
-					  u8 key_index);
 
 	int	(*start_ap)(struct wiphy *wiphy, struct net_device *dev,
 			    struct cfg80211_ap_settings *settings);
@@ -3411,7 +2675,7 @@ struct cfg80211_ops {
 	int	(*leave_ibss)(struct wiphy *wiphy, struct net_device *dev);
 
 	int	(*set_mcast_rate)(struct wiphy *wiphy, struct net_device *dev,
-				  int rate[NUM_NL80211_BANDS]);
+				  int rate[IEEE80211_NUM_BANDS]);
 
 	int	(*set_wiphy_params)(struct wiphy *wiphy, u32 changed);
 
@@ -3554,34 +2818,11 @@ struct cfg80211_ops {
 	void	(*tdls_cancel_channel_switch)(struct wiphy *wiphy,
 					      struct net_device *dev,
 					      const u8 *addr);
-	int	(*set_fils_aad)(struct wiphy *wiphy, struct net_device *dev,
-				struct cfg80211_fils_aad *fils_aad);
-	int	(*start_nan)(struct wiphy *wiphy, struct wireless_dev *wdev,
-			     struct cfg80211_nan_conf *conf);
-	void	(*stop_nan)(struct wiphy *wiphy, struct wireless_dev *wdev);
-	int	(*add_nan_func)(struct wiphy *wiphy, struct wireless_dev *wdev,
-				struct cfg80211_nan_func *nan_func);
-	void	(*del_nan_func)(struct wiphy *wiphy, struct wireless_dev *wdev,
-			       u64 cookie);
-	int	(*nan_change_conf)(struct wiphy *wiphy,
-				   struct wireless_dev *wdev,
-				   struct cfg80211_nan_conf *conf,
-				   u32 changes);
 	int     (*external_auth)(struct wiphy *wiphy, struct net_device *dev,
 				 struct cfg80211_external_auth_params *params);
 
-	int	(*get_ftm_responder_stats)(struct wiphy *wiphy,
-				struct net_device *dev,
-				struct cfg80211_ftm_responder_stats *ftm_stats);
-
-	int	(*start_pmsr)(struct wiphy *wiphy, struct wireless_dev *wdev,
-			      struct cfg80211_pmsr_request *request);
-	void	(*abort_pmsr)(struct wiphy *wiphy, struct wireless_dev *wdev,
-			      struct cfg80211_pmsr_request *request);
-	int	(*update_owe_info)(struct wiphy *wiphy, struct net_device *dev,
-				   struct cfg80211_update_owe_info *owe_info);
-	int	(*probe_mesh_link)(struct wiphy *wiphy, struct net_device *dev,
-				   const u8 *buf, size_t len);
+	int	(*set_fils_aad)(struct wiphy *wiphy, struct net_device *dev,
+				struct cfg80211_fils_aad *fils_aad);
 };
 
 /*
@@ -3628,8 +2869,6 @@ struct cfg80211_ops {
  * @WIPHY_FLAG_SUPPORTS_5_10_MHZ: Device supports 5 MHz and 10 MHz channels.
  * @WIPHY_FLAG_HAS_CHANNEL_SWITCH: Device supports channel switch in
  *	beaconing mode (AP, IBSS, Mesh, ...).
- * @WIPHY_FLAG_HAS_STATIC_WEP: The device supports static WEP key installation
- *	before connection.
  */
 enum wiphy_flags {
 	/* use hole at 0 */
@@ -3655,7 +2894,6 @@ enum wiphy_flags {
 	WIPHY_FLAG_HAS_REMAIN_ON_CHANNEL	= BIT(21),
 	WIPHY_FLAG_SUPPORTS_5_10_MHZ		= BIT(22),
 	WIPHY_FLAG_HAS_CHANNEL_SWITCH		= BIT(23),
-	WIPHY_FLAG_HAS_STATIC_WEP		= BIT(24),
 };
 
 /**
@@ -3688,54 +2926,47 @@ struct ieee80211_iface_limit {
  *
  * 1. Allow #STA <= 1, #AP <= 1, matching BI, channels = 1, 2 total:
  *
- *    .. code-block:: c
- *
- *	struct ieee80211_iface_limit limits1[] = {
- *		{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION), },
- *		{ .max = 1, .types = BIT(NL80211_IFTYPE_AP}, },
- *	};
- *	struct ieee80211_iface_combination combination1 = {
- *		.limits = limits1,
- *		.n_limits = ARRAY_SIZE(limits1),
- *		.max_interfaces = 2,
- *		.beacon_int_infra_match = true,
- *	};
+ *  struct ieee80211_iface_limit limits1[] = {
+ *	{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION), },
+ *	{ .max = 1, .types = BIT(NL80211_IFTYPE_AP}, },
+ *  };
+ *  struct ieee80211_iface_combination combination1 = {
+ *	.limits = limits1,
+ *	.n_limits = ARRAY_SIZE(limits1),
+ *	.max_interfaces = 2,
+ *	.beacon_int_infra_match = true,
+ *  };
  *
  *
  * 2. Allow #{AP, P2P-GO} <= 8, channels = 1, 8 total:
  *
- *    .. code-block:: c
- *
- *	struct ieee80211_iface_limit limits2[] = {
- *		{ .max = 8, .types = BIT(NL80211_IFTYPE_AP) |
- *				     BIT(NL80211_IFTYPE_P2P_GO), },
- *	};
- *	struct ieee80211_iface_combination combination2 = {
- *		.limits = limits2,
- *		.n_limits = ARRAY_SIZE(limits2),
- *		.max_interfaces = 8,
- *		.num_different_channels = 1,
- *	};
+ *  struct ieee80211_iface_limit limits2[] = {
+ *	{ .max = 8, .types = BIT(NL80211_IFTYPE_AP) |
+ *			     BIT(NL80211_IFTYPE_P2P_GO), },
+ *  };
+ *  struct ieee80211_iface_combination combination2 = {
+ *	.limits = limits2,
+ *	.n_limits = ARRAY_SIZE(limits2),
+ *	.max_interfaces = 8,
+ *	.num_different_channels = 1,
+ *  };
  *
  *
  * 3. Allow #STA <= 1, #{P2P-client,P2P-GO} <= 3 on two channels, 4 total.
  *
- *    This allows for an infrastructure connection and three P2P connections.
+ * This allows for an infrastructure connection and three P2P connections.
  *
- *    .. code-block:: c
- *
- *	struct ieee80211_iface_limit limits3[] = {
- *		{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION), },
- *		{ .max = 3, .types = BIT(NL80211_IFTYPE_P2P_GO) |
- *				     BIT(NL80211_IFTYPE_P2P_CLIENT), },
- *	};
- *	struct ieee80211_iface_combination combination3 = {
- *		.limits = limits3,
- *		.n_limits = ARRAY_SIZE(limits3),
- *		.max_interfaces = 4,
- *		.num_different_channels = 2,
- *	};
- *
+ *  struct ieee80211_iface_limit limits3[] = {
+ *	{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION), },
+ *	{ .max = 3, .types = BIT(NL80211_IFTYPE_P2P_GO) |
+ *			     BIT(NL80211_IFTYPE_P2P_CLIENT), },
+ *  };
+ *  struct ieee80211_iface_combination combination3 = {
+ *	.limits = limits3,
+ *	.n_limits = ARRAY_SIZE(limits3),
+ *	.max_interfaces = 4,
+ *	.num_different_channels = 2,
+ *  };
  */
 struct ieee80211_iface_combination {
 	const struct ieee80211_iface_limit *limits;
@@ -3870,60 +3101,6 @@ struct wiphy_vendor_command {
 };
 
 /**
- * struct wiphy_iftype_ext_capab - extended capabilities per interface type
- * @iftype: interface type
- * @extended_capabilities: extended capabilities supported by the driver,
- *	additional capabilities might be supported by userspace; these are the
- *	802.11 extended capabilities ("Extended Capabilities element") and are
- *	in the same format as in the information element. See IEEE Std
- *	802.11-2012 8.4.2.29 for the defined fields.
- * @extended_capabilities_mask: mask of the valid values
- * @extended_capabilities_len: length of the extended capabilities
- */
-struct wiphy_iftype_ext_capab {
-	enum nl80211_iftype iftype;
-	const u8 *extended_capabilities;
-	const u8 *extended_capabilities_mask;
-	u8 extended_capabilities_len;
-};
-
-/**
- * struct cfg80211_pmsr_capabilities - cfg80211 peer measurement capabilities
- * @max_peers: maximum number of peers in a single measurement
- * @report_ap_tsf: can report assoc AP's TSF for radio resource measurement
- * @randomize_mac_addr: can randomize MAC address for measurement
- * @ftm.supported: FTM measurement is supported
- * @ftm.asap: ASAP-mode is supported
- * @ftm.non_asap: non-ASAP-mode is supported
- * @ftm.request_lci: can request LCI data
- * @ftm.request_civicloc: can request civic location data
- * @ftm.preambles: bitmap of preambles supported (&enum nl80211_preamble)
- * @ftm.bandwidths: bitmap of bandwidths supported (&enum nl80211_chan_width)
- * @ftm.max_bursts_exponent: maximum burst exponent supported
- *	(set to -1 if not limited; note that setting this will necessarily
- *	forbid using the value 15 to let the responder pick)
- * @ftm.max_ftms_per_burst: maximum FTMs per burst supported (set to 0 if
- *	not limited)
- */
-struct cfg80211_pmsr_capabilities {
-	unsigned int max_peers;
-	u8 report_ap_tsf:1,
-	   randomize_mac_addr:1;
-
-	struct {
-		u32 preambles;
-		u32 bandwidths;
-		s8 max_bursts_exponent;
-		u8 max_ftms_per_burst;
-		u8 supported:1,
-		   asap:1,
-		   non_asap:1,
-		   request_lci:1,
-		   request_civicloc:1;
-	} ftm;
-};
-
-/**
  * struct wiphy - wireless hardware description
  * @reg_notifier: the driver's regulatory notification callback,
  *	note that if your driver uses wiphy_apply_custom_regulatory()
@@ -4033,9 +3210,6 @@ struct cfg80211_pmsr_capabilities {
  * @vht_capa_mod_mask:  Specify what VHT capabilities can be over-ridden.
  *	If null, then none can be over-ridden.
  *
- * @wdev_list: the list of associated (virtual) interfaces; this list must
- *	not be modified by the driver, but can be read with RTNL/RCU protection.
- *
  * @max_acl_mac_addrs: Maximum number of MAC addresses that the device
  *	supports for ACL.
  *
@@ -4043,14 +3217,9 @@ struct cfg80211_pmsr_capabilities {
  *	additional capabilities might be supported by userspace; these are
  *	the 802.11 extended capabilities ("Extended Capabilities element")
  *	and are in the same format as in the information element. See
- *	802.11-2012 8.4.2.29 for the defined fields. These are the default
- *	extended capabilities to be used if the capabilities are not specified
- *	for a specific interface type in iftype_ext_capab.
+ *	802.11-2012 8.4.2.29 for the defined fields.
  * @extended_capabilities_mask: mask of the valid values
  * @extended_capabilities_len: length of the extended capabilities
- * @iftype_ext_capab: array of extended capabilities per interface type
- * @num_iftype_ext_capab: number of interface types for which extended
- *	capabilities are specified separately.
  * @coalesce: packet coalescing support information
  *
  * @vendor_commands: array of vendor commands supported by the hardware
@@ -4073,13 +3242,6 @@ struct cfg80211_pmsr_capabilities {
  *	low rssi when a frame is heard on different channel, then it should set
  *	this variable to the maximal offset for which it can compensate.
  *	This value should be set in MHz.
- * @bss_select_support: bitmask indicating the BSS selection criteria supported
- *	by the driver in the .connect() callback. The bit position maps to the
- *	attribute indices defined in &enum nl80211_bss_select_attr.
- *
- * @cookie_counter: unique generic cookie counter, used to identify objects.
- *
- * @pmsr_capa: peer measurement capabilities
  */
 struct wiphy {
 	/* assign these fields before you register the wiphy */
@@ -4154,9 +3316,6 @@ struct wiphy {
 	const u8 *extended_capabilities, *extended_capabilities_mask;
 	u8 extended_capabilities_len;
 
-	const struct wiphy_iftype_ext_capab *iftype_ext_capab;
-	unsigned int num_iftype_ext_capab;
-
 	/* If multiple wiphys are registered and you're handed e.g.
 	 * a regular netdev with assigned ieee80211_ptr, you won't
 	 * know whether it points to a wiphy your driver has registered
@@ -4164,7 +3323,7 @@ struct wiphy {
 	 * help determine whether you own this wiphy or not. */
 	const void *privid;
 
-	struct ieee80211_supported_band *bands[NUM_NL80211_BANDS];
+	struct ieee80211_supported_band *bands[IEEE80211_NUM_BANDS];
 
 	/* Lets us get back the wiphy on the callback */
 	void (*reg_notifier)(struct wiphy *wiphy,
@@ -4187,8 +3346,6 @@ struct wiphy {
 	const struct ieee80211_ht_cap *ht_capa_mod_mask;
 	const struct ieee80211_vht_cap *vht_capa_mod_mask;
 
-	struct list_head wdev_list;
-
 	/* the network namespace this phy lives in currently */
 	possible_net_t _net;
 
@@ -4206,12 +3363,6 @@ struct wiphy {
 
 	u8 max_num_csa_counters;
 	u8 max_adj_channel_rssi_comp;
-
-	u32 bss_select_support;
-
-	u64 cookie_counter;
-
-	const struct cfg80211_pmsr_capabilities *pmsr_capa;
 
 	char priv[0] __aligned(NETDEV_ALIGN);
 };
@@ -4393,7 +3544,6 @@ struct cfg80211_cached_keys;
  *	beacons, 0 when not valid
  * @address: The address for this device, valid only if @netdev is %NULL
  * @p2p_started: true if this is a P2P Device that has been started
- * @nan_started: true if this is a NAN interface that has been started
  * @cac_started: true if DFS channel availability check has been started
  * @cac_start_time: timestamp (jiffies) when the dfs state was entered.
  * @cac_time_ms: CAC time in ms
@@ -4412,9 +3562,6 @@ struct cfg80211_cached_keys;
  * @event_list: (private) list for internal event processing
  * @event_lock: (private) lock for event list
  * @owner_nlportid: (private) owner socket port ID
- * @pmsr_list: (private) peer measurement requests
- * @pmsr_lock: (private) peer measurements requests/results lock
- * @pmsr_free_wk: (private) peer measurements cleanup work
  */
 struct wireless_dev {
 	struct wiphy *wiphy;
@@ -4431,7 +3578,7 @@ struct wireless_dev {
 
 	struct mutex mtx;
 
-	bool use_4addr, p2p_started, nan_started;
+	bool use_4addr, p2p_started;
 
 	u8 address[ETH_ALEN] __aligned(sizeof(u16));
 
@@ -4483,12 +3630,6 @@ struct wireless_dev {
 		bool prev_bssid_valid;
 	} wext;
 #endif
-
-	struct cfg80211_cqm_config *cqm_config;
-
-	struct list_head pmsr_list;
-	spinlock_t pmsr_lock;
-	struct work_struct pmsr_free_wk;
 };
 
 static inline u8 *wdev_address(struct wireless_dev *wdev)
@@ -4522,7 +3663,7 @@ static inline void *wdev_priv(struct wireless_dev *wdev)
  * @band: band, necessary due to channel number overlap
  * Return: The corresponding frequency (in MHz), or 0 if the conversion failed.
  */
-int ieee80211_channel_to_frequency(int chan, enum nl80211_band band);
+int ieee80211_channel_to_frequency(int chan, enum ieee80211_band band);
 
 /**
  * ieee80211_frequency_to_channel - convert frequency to channel number
@@ -4703,29 +3844,14 @@ unsigned int ieee80211_get_mesh_hdrlen(struct ieee80211s_hdr *meshhdr);
  */
 
 /**
- * ieee80211_data_to_8023_exthdr - convert an 802.11 data frame to 802.3
- * @skb: the 802.11 data frame
- * @ehdr: pointer to a &struct ethhdr that will get the header, instead
- *	of it being pushed into the SKB
- * @addr: the device MAC address
- * @iftype: the virtual interface type
- * Return: 0 on success. Non-zero on error.
- */
-int ieee80211_data_to_8023_exthdr(struct sk_buff *skb, struct ethhdr *ehdr,
-				  const u8 *addr, enum nl80211_iftype iftype);
-
-/**
  * ieee80211_data_to_8023 - convert an 802.11 data frame to 802.3
  * @skb: the 802.11 data frame
  * @addr: the device MAC address
  * @iftype: the virtual interface type
  * Return: 0 on success. Non-zero on error.
  */
-static inline int ieee80211_data_to_8023(struct sk_buff *skb, const u8 *addr,
-					 enum nl80211_iftype iftype)
-{
-	return ieee80211_data_to_8023_exthdr(skb, NULL, addr, iftype);
-}
+int ieee80211_data_to_8023(struct sk_buff *skb, const u8 *addr,
+			   enum nl80211_iftype iftype);
 
 /**
  * ieee80211_data_from_8023 - convert an 802.3 frame to 802.11
@@ -4743,23 +3869,22 @@ int ieee80211_data_from_8023(struct sk_buff *skb, const u8 *addr,
 /**
  * ieee80211_amsdu_to_8023s - decode an IEEE 802.11n A-MSDU frame
  *
- * Decode an IEEE 802.11 A-MSDU and convert it to a list of 802.3 frames.
- * The @list will be empty if the decode fails. The @skb must be fully
- * header-less before being passed in here; it is freed in this function.
+ * Decode an IEEE 802.11n A-MSDU frame and convert it to a list of
+ * 802.3 frames. The @list will be empty if the decode fails. The
+ * @skb is consumed after the function returns.
  *
- * @skb: The input A-MSDU frame without any headers.
+ * @skb: The input IEEE 802.11n A-MSDU frame.
  * @list: The output list of 802.3 frames. It must be allocated and
  *	initialized by by the caller.
  * @addr: The device MAC address.
  * @iftype: The device interface type.
  * @extra_headroom: The hardware extra headroom for SKBs in the @list.
- * @check_da: DA to check in the inner ethernet header, or NULL
- * @check_sa: SA to check in the inner ethernet header, or NULL
+ * @has_80211_header: Set it true if SKB is with IEEE 802.11 header.
  */
 void ieee80211_amsdu_to_8023s(struct sk_buff *skb, struct sk_buff_head *list,
 			      const u8 *addr, enum nl80211_iftype iftype,
 			      const unsigned int extra_headroom,
-			      const u8 *check_da, const u8 *check_sa);
+			      bool has_80211_header);
 
 /**
  * cfg80211_classify8021d - determine the 802.1p/1d tag for a data frame
@@ -4769,34 +3894,6 @@ void ieee80211_amsdu_to_8023s(struct sk_buff *skb, struct sk_buff_head *list,
  */
 unsigned int cfg80211_classify8021d(struct sk_buff *skb,
 				    struct cfg80211_qos_map *qos_map);
-
-/**
- * cfg80211_find_ie_match - match information element and byte array in data
- *
- * @eid: element ID
- * @ies: data consisting of IEs
- * @len: length of data
- * @match: byte array to match
- * @match_len: number of bytes in the match array
- * @match_offset: offset in the IE where the byte array should match.
- *	If match_len is zero, this must also be set to zero.
- *	Otherwise this must be set to 2 or more, because the first
- *	byte is the element id, which is already compared to eid, and
- *	the second byte is the IE length.
- *
- * Return: %NULL if the element ID could not be found or if
- * the element is invalid (claims to be longer than the given
- * data) or if the byte array doesn't match, or a pointer to the first
- * byte of the requested element, that is the byte containing the
- * element ID.
- *
- * Note: There are no checks on the element length other than
- * having to fit into the given data and being large enough for the
- * byte array to match.
- */
-const u8 *cfg80211_find_ie_match(u8 eid, const u8 *ies, int len,
-				 const u8 *match, int match_len,
-				 int match_offset);
 
 /**
  * cfg80211_find_ie - find information element in data
@@ -4813,37 +3910,13 @@ const u8 *cfg80211_find_ie_match(u8 eid, const u8 *ies, int len,
  * Note: There are no checks on the element length other than
  * having to fit into the given data.
  */
-static inline const u8 *cfg80211_find_ie(u8 eid, const u8 *ies, int len)
-{
-	return cfg80211_find_ie_match(eid, ies, len, NULL, 0, 0);
-}
-
-/**
- * cfg80211_find_ext_ie - find information element with EID Extension in data
- *
- * @ext_eid: element ID Extension
- * @ies: data consisting of IEs
- * @len: length of data
- *
- * Return: %NULL if the extended element ID could not be found or if
- * the element is invalid (claims to be longer than the given
- * data), or a pointer to the first byte of the requested
- * element, that is the byte containing the element ID.
- *
- * Note: There are no checks on the element length other than
- * having to fit into the given data.
- */
-static inline const u8 *cfg80211_find_ext_ie(u8 ext_eid, const u8 *ies, int len)
-{
-	return cfg80211_find_ie_match(WLAN_EID_EXTENSION, ies, len,
-				      &ext_eid, 1, 2);
-}
+const u8 *cfg80211_find_ie(u8 eid, const u8 *ies, int len);
 
 /**
  * cfg80211_find_vendor_ie - find vendor specific information element in data
  *
  * @oui: vendor OUI
- * @oui_type: vendor-specific OUI type (must be < 0xff), negative means any
+ * @oui_type: vendor-specific OUI type
  * @ies: data consisting of IEs
  * @len: length of data
  *
@@ -4855,19 +3928,8 @@ static inline const u8 *cfg80211_find_ext_ie(u8 ext_eid, const u8 *ies, int len)
  * Note: There are no checks on the element length other than having to fit into
  * the given data.
  */
-const u8 *cfg80211_find_vendor_ie(unsigned int oui, int oui_type,
+const u8 *cfg80211_find_vendor_ie(unsigned int oui, u8 oui_type,
 				  const u8 *ies, int len);
-
-/**
- * cfg80211_send_layer2_update - send layer 2 update frame
- *
- * @dev: network device
- * @addr: STA MAC address
- *
- * Wireless drivers can use this function to update forwarding tables in bridge
- * devices upon STA association.
- */
-void cfg80211_send_layer2_update(struct net_device *dev, const u8 *addr);
 
 /**
  * DOC: Regulatory enforcement infrastructure
@@ -4987,10 +4049,10 @@ const char *reg_initiator_name(enum nl80211_reg_initiator initiator);
  * cfg80211_scan_done - notify that scan finished
  *
  * @request: the corresponding scan request
- * @info: information about the completed scan
+ * @aborted: set to true if the scan was aborted for any reason,
+ *	userspace will be notified of that
  */
-void cfg80211_scan_done(struct cfg80211_scan_request *request,
-			struct cfg80211_scan_info *info);
+void cfg80211_scan_done(struct cfg80211_scan_request *request, bool aborted);
 
 /**
  * cfg80211_sched_scan_results - notify that new scan results are available
@@ -5624,136 +4686,6 @@ static inline void cfg80211_testmode_event(struct sk_buff *skb, gfp_t gfp)
 #endif
 
 /**
- * struct cfg80211_connect_resp_params - Connection response params
- * @status: Status code, %WLAN_STATUS_SUCCESS for successful connection, use
- *	%WLAN_STATUS_UNSPECIFIED_FAILURE if your device cannot give you
- *	the real status code for failures. If this call is used to report a
- *	failure due to a timeout (e.g., not receiving an Authentication frame
- *	from the AP) instead of an explicit rejection by the AP, -1 is used to
- *	indicate that this is a failure, but without a status code.
- * @bssid: The BSSID of the AP (may be %NULL)
- * @bss: Entry of bss to which STA got connected to, can be obtained through
- *	cfg80211_get_bss() (may be %NULL). Only one parameter among @bssid and
- *	@bss needs to be specified.
- * @req_ie: Association request IEs (may be %NULL)
- * @req_ie_len: Association request IEs length
- * @resp_ie: Association response IEs (may be %NULL)
- * @resp_ie_len: Association response IEs length
- * @fils_kek: KEK derived from a successful FILS connection (may be %NULL)
- * @fils_kek_len: Length of @fils_kek in octets
- * @update_erp_next_seq_num: Boolean value to specify whether the value in
- *	@fils_erp_next_seq_num is valid.
- * @fils_erp_next_seq_num: The next sequence number to use in ERP message in
- *	FILS Authentication. This value should be specified irrespective of the
- *	status for a FILS connection.
- * @pmk: A new PMK if derived from a successful FILS connection (may be %NULL).
- * @pmk_len: Length of @pmk in octets
- * @pmkid: A new PMKID if derived from a successful FILS connection or the PMKID
- *	used for this FILS connection (may be %NULL).
- */
-struct cfg80211_connect_resp_params {
-	int status;
-	const u8 *bssid;
-	struct cfg80211_bss *bss;
-	const u8 *req_ie;
-	size_t req_ie_len;
-	const u8 *resp_ie;
-	size_t resp_ie_len;
-	const u8 *fils_kek;
-	size_t fils_kek_len;
-	bool update_erp_next_seq_num;
-	u16 fils_erp_next_seq_num;
-	const u8 *pmk;
-	size_t pmk_len;
-	const u8 *pmkid;
-};
-
-/**
- * cfg80211_connect_done - notify cfg80211 of connection result
- *
- * @dev: network device
- * @params: connection response parameters
- * @gfp: allocation flags
- *
- * It should be called by the underlying driver once execution of the connection
- * request from connect() has been completed. This is similar to
- * cfg80211_connect_bss(), but takes a structure pointer for connection response
- * parameters. Only one of the functions among cfg80211_connect_bss(),
- * cfg80211_connect_result(), cfg80211_connect_timeout(),
- * and cfg80211_connect_done() should be called.
- */
-void cfg80211_connect_done(struct net_device *dev,
-			   struct cfg80211_connect_resp_params *params,
-			   gfp_t gfp);
-
-/**
- * cfg80211_connect_result - notify cfg80211 of connection result
- *
- * @dev: network device
- * @bssid: the BSSID of the AP
- * @req_ie: association request IEs (maybe be %NULL)
- * @req_ie_len: association request IEs length
- * @resp_ie: association response IEs (may be %NULL)
- * @resp_ie_len: assoc response IEs length
- * @status: status code, 0 for successful connection, use
- *      %WLAN_STATUS_UNSPECIFIED_FAILURE if your device cannot give you
- *      the real status code for failures.
- * @gfp: allocation flags
- *
- * It should be called by the underlying driver whenever connect() has
- * succeeded.
- */
-void cfg80211_connect_result(struct net_device *dev, const u8 *bssid,
-                             const u8 *req_ie, size_t req_ie_len,
-                             const u8 *resp_ie, size_t resp_ie_len,
-                             u16 status, gfp_t gfp);
-
-
-/**
- * cfg80211_connect_bss - notify cfg80211 of connection result
- *
- * @dev: network device
- * @bssid: the BSSID of the AP
- * @bss: entry of bss to which STA got connected to, can be obtained
- *	through cfg80211_get_bss (may be %NULL)
- * @req_ie: association request IEs (maybe be %NULL)
- * @req_ie_len: association request IEs length
- * @resp_ie: association response IEs (may be %NULL)
- * @resp_ie_len: assoc response IEs length
- * @status: status code, 0 for successful connection, use
- *      %WLAN_STATUS_UNSPECIFIED_FAILURE if your device cannot give you
- *      the real status code for failures.
- * @gfp: allocation flags
- *
- * It should be called by the underlying driver once execution of the connection
- * request from connect() has been completed. This is similar to
- * cfg80211_connect_result(), but with the option of identifying the exact bss
- * entry for the connection. Only one of the functions among
- * cfg80211_connect_bss(), cfg80211_connect_result(),
- * cfg80211_connect_timeout(), and cfg80211_connect_done() should be called.
- */
-static inline void
-cfg80211_connect_bss(struct net_device *dev, const u8 *bssid,
-		     struct cfg80211_bss *bss, const u8 *req_ie,
-		     size_t req_ie_len, const u8 *resp_ie,
-		     size_t resp_ie_len, int status, gfp_t gfp)
-{
-	struct cfg80211_connect_resp_params params;
-
-	memset(&params, 0, sizeof(params));
-	params.status = status;
-	params.bssid = bssid;
-	params.bss = bss;
-	params.req_ie = req_ie;
-	params.req_ie_len = req_ie_len;
-	params.resp_ie = resp_ie;
-	params.resp_ie_len = resp_ie_len;
-
-	cfg80211_connect_done(dev, &params, gfp);
-}
-
-#if 0
-/**
  * cfg80211_connect_result - notify cfg80211 of connection result
  *
  * @dev: network device
@@ -5767,46 +4699,13 @@ cfg80211_connect_bss(struct net_device *dev, const u8 *bssid,
  *	the real status code for failures.
  * @gfp: allocation flags
  *
- * It should be called by the underlying driver once execution of the connection
- * request from connect() has been completed. This is similar to
- * cfg80211_connect_bss() which allows the exact bss entry to be specified. Only
- * one of the functions among cfg80211_connect_bss(), cfg80211_connect_result(),
- * cfg80211_connect_timeout(), and cfg80211_connect_done() should be called.
+ * It should be called by the underlying driver whenever connect() has
+ * succeeded.
  */
-static inline void
-cfg80211_connect_result(struct net_device *dev, const u8 *bssid,
-			const u8 *req_ie, size_t req_ie_len,
-			const u8 *resp_ie, size_t resp_ie_len,
-			u16 status, gfp_t gfp)
-{
-	cfg80211_connect_bss(dev, bssid, NULL, req_ie, req_ie_len, resp_ie,
-			     resp_ie_len, status, gfp);
-}
-#endif
-/**
- * cfg80211_connect_timeout - notify cfg80211 of connection timeout
- *
- * @dev: network device
- * @bssid: the BSSID of the AP
- * @req_ie: association request IEs (maybe be %NULL)
- * @req_ie_len: association request IEs length
- * @gfp: allocation flags
- *
- * It should be called by the underlying driver whenever connect() has failed
- * in a sequence where no explicit authentication/association rejection was
- * received from the AP. This could happen, e.g., due to not being able to send
- * out the Authentication or Association Request frame or timing out while
- * waiting for the response. Only one of the functions among
- * cfg80211_connect_bss(), cfg80211_connect_result(),
- * cfg80211_connect_timeout(), and cfg80211_connect_done() should be called.
- */
-static inline void
-cfg80211_connect_timeout(struct net_device *dev, const u8 *bssid,
-			 const u8 *req_ie, size_t req_ie_len, gfp_t gfp)
-{
-	cfg80211_connect_bss(dev, bssid, NULL, req_ie, req_ie_len, NULL, 0, -1,
-			     gfp);
-}
+void cfg80211_connect_result(struct net_device *dev, const u8 *bssid,
+			     const u8 *req_ie, size_t req_ie_len,
+			     const u8 *resp_ie, size_t resp_ie_len,
+			     u16 status, gfp_t gfp);
 
 /**
  * cfg80211_roamed - notify cfg80211 of roaming
@@ -6206,7 +5105,7 @@ void cfg80211_ch_switch_started_notify(struct net_device *dev,
  * Returns %true if the conversion was successful, %false otherwise.
  */
 bool ieee80211_operating_class_to_band(u8 operating_class,
-				       enum nl80211_band *band);
+				       enum ieee80211_band *band);
 
 /**
  * ieee80211_chandef_to_operating_class - convert chandef to operation class
@@ -6361,11 +5260,8 @@ size_t ieee80211_ie_split_ric(const u8 *ies, size_t ielen,
  * buffer starts, which may be @ielen if the entire (remainder)
  * of the buffer should be used.
  */
-static inline size_t ieee80211_ie_split(const u8 *ies, size_t ielen,
-					const u8 *ids, int n_ids, size_t offset)
-{
-	return ieee80211_ie_split_ric(ies, ielen, ids, n_ids, NULL, 0, offset);
-}
+size_t ieee80211_ie_split(const u8 *ies, size_t ielen,
+			  const u8 *ids, int n_ids, size_t offset);
 
 /**
  * cfg80211_report_wowlan_wakeup - report wakeup from WoWLAN
@@ -6494,6 +5390,9 @@ static inline void wiphy_ext_feature_set(struct wiphy *wiphy,
 {
 	u8 *ft_byte;
 
+	if (ftidx >= NUM_NL80211_EXT_FEATURES)
+		return;
+
 	ft_byte = &wiphy->ext_features[ftidx / 8];
 	*ft_byte |= BIT(ftidx % 8);
 }
@@ -6513,70 +5412,12 @@ wiphy_ext_feature_isset(struct wiphy *wiphy,
 {
 	u8 ft_byte;
 
+	if (ftidx >= NUM_NL80211_EXT_FEATURES)
+		return false;
+
 	ft_byte = wiphy->ext_features[ftidx / 8];
 	return (ft_byte & BIT(ftidx % 8)) != 0;
 }
-
-/**
- * cfg80211_free_nan_func - free NAN function
- * @f: NAN function that should be freed
- *
- * Frees all the NAN function and all it's allocated members.
- */
-void cfg80211_free_nan_func(struct cfg80211_nan_func *f);
-
-/**
- * struct cfg80211_nan_match_params - NAN match parameters
- * @type: the type of the function that triggered a match. If it is
- *	 %NL80211_NAN_FUNC_SUBSCRIBE it means that we replied to a subscriber.
- *	 If it is %NL80211_NAN_FUNC_PUBLISH, it means that we got a discovery
- *	 result.
- *	 If it is %NL80211_NAN_FUNC_FOLLOW_UP, we received a follow up.
- * @inst_id: the local instance id
- * @peer_inst_id: the instance id of the peer's function
- * @addr: the MAC address of the peer
- * @info_len: the length of the &info
- * @info: the Service Specific Info from the peer (if any)
- * @cookie: unique identifier of the corresponding function
- */
-struct cfg80211_nan_match_params {
-	enum nl80211_nan_function_type type;
-	u8 inst_id;
-	u8 peer_inst_id;
-	const u8 *addr;
-	u8 info_len;
-	const u8 *info;
-	u64 cookie;
-};
-
-/**
- * cfg80211_nan_match - report a match for a NAN function.
- * @wdev: the wireless device reporting the match
- * @match: match notification parameters
- * @gfp: allocation flags
- *
- * This function reports that the a NAN function had a match. This
- * can be a subscribe that had a match or a solicited publish that
- * was sent. It can also be a follow up that was received.
- */
-void cfg80211_nan_match(struct wireless_dev *wdev,
-			struct cfg80211_nan_match_params *match, gfp_t gfp);
-
-/**
- * cfg80211_nan_func_terminated - notify about NAN function termination.
- *
- * @wdev: the wireless device reporting the match
- * @inst_id: the local instance id
- * @reason: termination reason (one of the NL80211_NAN_FUNC_TERM_REASON_*)
- * @cookie: unique NAN function identifier
- * @gfp: allocation flags
- *
- * This function reports that the a NAN function is terminated.
- */
-void cfg80211_nan_func_terminated(struct wireless_dev *wdev,
-				  u8 inst_id,
-				  enum nl80211_nan_func_term_reason reason,
-				  u64 cookie, gfp_t gfp);
 
 /* ethtool helper */
 void cfg80211_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *info);
@@ -6591,31 +5432,6 @@ void cfg80211_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *info);
 int cfg80211_external_auth_request(struct net_device *netdev,
 				   struct cfg80211_external_auth_params *params,
 				   gfp_t gfp);
-
-/**
- * cfg80211_pmsr_report - report peer measurement result data
- * @wdev: the wireless device reporting the measurement
- * @req: the original measurement request
- * @result: the result data
- * @gfp: allocation flags
- */
-void cfg80211_pmsr_report(struct wireless_dev *wdev,
-			  struct cfg80211_pmsr_request *req,
-			  struct cfg80211_pmsr_result *result,
-			  gfp_t gfp);
-
-/**
- * cfg80211_pmsr_complete - report peer measurement completed
- * @wdev: the wireless device reporting the measurement
- * @req: the original measurement request
- * @gfp: allocation flags
- *
- * Report that the entire measurement completed, after this
- * the request pointer will no longer be valid.
- */
-void cfg80211_pmsr_complete(struct wireless_dev *wdev,
-			    struct cfg80211_pmsr_request *req,
-			    gfp_t gfp);
 
 /* Logging, debugging and troubleshooting/diagnostic helpers. */
 
@@ -6662,15 +5478,5 @@ void cfg80211_pmsr_complete(struct wireless_dev *wdev,
  */
 #define wiphy_WARN(wiphy, format, args...)			\
 	WARN(1, "wiphy: %s\n" format, wiphy_name(wiphy), ##args);
-
-/**
- * cfg80211_update_owe_info_event - Notify the peer's OWE info to user space
- * @netdev: network device
- * @owe_info: peer's owe info
- * @gfp: allocation flags
- */
-void cfg80211_update_owe_info_event(struct net_device *netdev,
-				    struct cfg80211_update_owe_info *owe_info,
-				    gfp_t gfp);
 
 #endif /* __NET_CFG80211_H */
