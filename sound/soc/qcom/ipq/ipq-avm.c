@@ -8,9 +8,9 @@
  *
  * txt: NULL -> use printk
  */
-void tdm_if_print_status(const char *prefix, char *txt, size_t txt_size)
+void tdm_if_print_status(const char *prefix, char *txt, unsigned int txt_size)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		tdm_if_lpass_print_status(prefix, txt, txt_size);
 	else
 		tdm_if_adss_print_status(prefix, txt, txt_size);
@@ -29,7 +29,7 @@ EXPORT_SYMBOL(tdm_if_print_status);
  */
 int tdm_if_config_init(unsigned int slots, unsigned int rxdelay, unsigned int txdelay, unsigned int master)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		return tdm_if_lpass_config_init(slots, rxdelay, txdelay, 16, master);
 
 	return tdm_if_adss_config_init(slots, rxdelay, txdelay, master);
@@ -43,7 +43,7 @@ EXPORT_SYMBOL(tdm_if_config_init);
  */
 void tdm_if_config_exit(void)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		tdm_if_lpass_config_exit();
 	else
 		tdm_if_adss_config_exit();
@@ -79,7 +79,7 @@ int tdm_if_dma_init(void *refhandle,
 		    unsigned int desc_num
 		   )
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		return tdm_if_lpass_dma_init(refhandle,
 			  TxData,
 			  RxData,
@@ -104,7 +104,7 @@ EXPORT_SYMBOL(tdm_if_dma_init);
  */
 void tdm_if_dma_start(void)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		tdm_if_lpass_dma_start();
 	else
 		tdm_if_adss_dma_start();
@@ -117,7 +117,7 @@ EXPORT_SYMBOL(tdm_if_dma_start);
  */
 void tdm_if_dma_stop(void)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		tdm_if_lpass_dma_stop();
 	else
 		tdm_if_adss_dma_stop();
@@ -130,7 +130,7 @@ EXPORT_SYMBOL(tdm_if_dma_stop);
  */
 void tdm_if_dma_exit(void)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		tdm_if_lpass_dma_exit();
 	else
 		tdm_if_adss_dma_exit();
@@ -145,7 +145,7 @@ EXPORT_SYMBOL(tdm_if_dma_exit);
  */
 void tdm_if_dma_irqcnt(unsigned long *rx_irqcnt, unsigned long *tx_irqcnt)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		tdm_if_lpass_dma_irqcnt(rx_irqcnt, tx_irqcnt);
 	else
 		tdm_if_adss_dma_irqcnt(rx_irqcnt, tx_irqcnt);
@@ -158,32 +158,9 @@ EXPORT_SYMBOL(tdm_if_dma_irqcnt);
  */
 void tdm_if_dma_irqcnt_reset(void)
 {
-	if (is_IPQ5018_or_IPQ9574())
+	if (is_IPQ5018())
 		tdm_if_lpass_dma_irqcnt_reset();
 	else
 		tdm_if_adss_dma_irqcnt_reset();
 }
 EXPORT_SYMBOL(tdm_if_dma_irqcnt_reset);
-
-/**
- * \brief:
- * measure clk and fs for TDM-Interface
- *
- * \param[in] prefix:   for printout
- * \param[in] txt:      buffer for printout (NULL: use printk)
- * \param[in] txt_size: buffersize for printout
- *
- * \retval 0: ok
- */
-int tdm_if_check_tdmclkfs(const char *prefix, char *txt, size_t txt_size)
-{
-	struct gpio_chip *pgpio_chip;
-
-	if (is_IPQ5018_or_IPQ9574())
-		pgpio_chip = tdm_if_lpass_get_gpio_chip();
-	else
-		pgpio_chip = tdm_if_adss_get_gpio_chip();
-
-	return measure_tdmclkfs(pgpio_chip, prefix, txt, txt_size);
-}
-EXPORT_SYMBOL(tdm_if_check_tdmclkfs);

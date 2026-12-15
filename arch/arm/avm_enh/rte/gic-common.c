@@ -253,7 +253,7 @@ void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
 		       unsigned int mode)
 {
 	unsigned long flags;
-	unsigned int val = 0;
+	unsigned int cpu, val = 0;
 
 	raw_spin_lock_irqsave(&irq_controller_lock, flags);
 	pr_debug("irq=%u cpumask=%*pbl prio=%u config=%u mode=%u\n",

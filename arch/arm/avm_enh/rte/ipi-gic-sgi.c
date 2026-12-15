@@ -148,8 +148,7 @@ int avm_rte_ipi_request(int ipi, avm_rte_ipi_handler_t handler, void *ctx,
 	 */
 	on_each_cpu(setup_ipi, desc, true);
 
-	pr_notice("Requested ipi %s (nr=%d, prio=%02x, flags=0x%08x)\n",
-		    desc->name, desc->nr, desc->prio, desc->flags);
+	pr_notice("Requested ipi %s (nr=%d, prio=%02x, flags=0x%08x)\n", desc->name, desc->nr, desc->prio, desc->flags);
 
 	desc->flags |= _IPI_FLAG_BUSY;
 
@@ -246,9 +245,9 @@ int __init avm_rte_ipi_init(void)
 	struct device_node *np;
 	int i, count, usable = 0;
 
-	for (i = IPI_MIN_USABLE; i <= IPI_MAX_USABLE; i++)
+	for (i = IPI_MIN_USABLE; i <= IPI_MAX_USABLE; i++) {
 		ipi_descs[IPI_IDX(i)].nr = i;
-
+	}
 
 	np = of_find_compatible_node(NULL, NULL, "avm,rt_framework");
 	if (!np)

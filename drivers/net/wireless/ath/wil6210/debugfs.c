@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: ISC
 /*
  * Copyright (c) 2012-2017 Qualcomm Atheros, Inc.
  * Copyright (c) 2018-2019, The Linux Foundation. All rights reserved.
- *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted, provided that the above
- * copyright notice and this permission notice appear in all copies.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
 #include <linux/module.h>
@@ -110,6 +99,22 @@ static void wil_print_ring(struct seq_file *s, struct wil6210_priv *wil,
 
 		v = (ring_id % 2 ? (v >> 16) : (v & 0xffff));
 		seq_printf(s, "  hwhead = %u\n", v);
+		if (!ring->is_rx) {
+			struct wil_ring_tx_data *txdata =
+				&wil->ring_tx_data[ring_id];
+
+			seq_printf(s, "  available = %d\n",
+				   wil_ring_avail_tx(ring) -
+				   txdata->tx_reserved_count);
+			seq_printf(s, "  used = %d\n",
+				   wil_ring_used_tx(ring));
+			seq_printf(s, "\n  tx_res_count = %d\n",
+				   txdata->tx_reserved_count);
+			seq_printf(s, "  tx_res_count_used = %d\n",
+				   txdata->tx_reserved_count_used);
+			seq_printf(s, "  tx_res_count_unavail = %d\n",
+				   txdata->tx_reserved_count_not_avail);
+		}
 	}
 	seq_printf(s, "  hwtail = [0x%08x] -> ", ring->hwtail);
 	x = wmi_addr(wil, ring->hwtail);
@@ -140,7 +145,7 @@ static void wil_print_ring(struct seq_file *s, struct wil6210_priv *wil,
 	seq_puts(s, "}\n");
 }
 
-static int ring_show(struct seq_file *s, void *data)
+static int wil_ring_debugfs_show(struct seq_file *s, void *data)
 {
 	uint i;
 	struct wil6210_priv *wil = s->private;
@@ -178,7 +183,7 @@ static int ring_show(struct seq_file *s, void *data)
 
 			snprintf(name, sizeof(name), "tx_%2d", i);
 
-			if (cid < wil->max_assoc_sta)
+			if (cid < max_assoc_sta)
 				seq_printf(s,
 					   "\n%pM CID %d TID %d 1x%s BACK([%u] %u TU A%s) [%3d|%3d] idle %s\n",
 					   wil->sta[cid].addr, cid, tid,
@@ -199,7 +204,18 @@ static int ring_show(struct seq_file *s, void *data)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(ring);
+
+static int wil_ring_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_ring_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_ring = {
+	.open		= wil_ring_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 static void wil_print_sring(struct seq_file *s, struct wil6210_priv *wil,
 			    struct wil_status_ring *sring)
@@ -259,7 +275,7 @@ static void wil_print_sring(struct seq_file *s, struct wil6210_priv *wil,
 	seq_puts(s, "}\n");
 }
 
-static int srings_show(struct seq_file *s, void *data)
+static int wil_srings_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	int i = 0;
@@ -270,12 +286,23 @@ static int srings_show(struct seq_file *s, void *data)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(srings);
+
+static int wil_srings_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_srings_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_srings = {
+	.open		= wil_srings_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 static void wil_seq_hexdump(struct seq_file *s, void *p, int len,
-			    const char *prefix)
+			    const char *prefix, bool ascii)
 {
-	seq_hex_dump(s, prefix, DUMP_PREFIX_NONE, 16, 1, p, len, false);
+	seq_hex_dump(s, prefix, DUMP_PREFIX_NONE, 16, 1, p, len, ascii);
 }
 
 static void wil_print_mbox_ring(struct seq_file *s, const char *prefix,
@@ -350,7 +377,8 @@ static void wil_print_mbox_ring(struct seq_file *s, const char *prefix,
 				 * reading header
 				 */
 				wil_memcpy_fromio_32(databuf, src, len);
-				wil_seq_hexdump(s, databuf, len, "      : ");
+				wil_seq_hexdump(s, databuf, len, "      : ",
+						false);
 			}
 		} else {
 			seq_puts(s, "\n");
@@ -362,7 +390,7 @@ static void wil_print_mbox_ring(struct seq_file *s, const char *prefix,
 	wil_halp_unvote(wil);
 }
 
-static int mbox_show(struct seq_file *s, void *data)
+static int wil_mbox_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	int ret;
@@ -380,7 +408,18 @@ static int mbox_show(struct seq_file *s, void *data)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(mbox);
+
+static int wil_mbox_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_mbox_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_mbox = {
+	.open		= wil_mbox_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 static int wil_debugfs_iomem_x32_set(void *data, u64 val)
 {
@@ -393,8 +432,7 @@ static int wil_debugfs_iomem_x32_set(void *data, u64 val)
 	if (ret < 0)
 		return ret;
 
-	writel_relaxed(val, (void __iomem *)d->offset);
-
+	writel(val, (void __iomem *)d->offset);
 	wmb(); /* make sure write propagated to HW */
 
 	wil_pm_runtime_put(wil);
@@ -420,21 +458,27 @@ static int wil_debugfs_iomem_x32_get(void *data, u64 *val)
 	return 0;
 }
 
-DEFINE_DEBUGFS_ATTRIBUTE(fops_iomem_x32, wil_debugfs_iomem_x32_get,
-			 wil_debugfs_iomem_x32_set, "0x%08llx\n");
+DEFINE_SIMPLE_ATTRIBUTE(fops_iomem_x32, wil_debugfs_iomem_x32_get,
+			wil_debugfs_iomem_x32_set, "0x%08llx\n");
 
-static void wil_debugfs_create_iomem_x32(const char *name, umode_t mode,
-					 struct dentry *parent, void *value,
-					 struct wil6210_priv *wil)
+static struct dentry *wil_debugfs_create_iomem_x32(const char *name,
+						   umode_t mode,
+						   struct dentry *parent,
+						   void *value,
+						   struct wil6210_priv *wil)
 {
+	struct dentry *file;
 	struct wil_debugfs_iomem_data *data = &wil->dbg_data.data_arr[
 					      wil->dbg_data.iomem_data_count];
 
 	data->wil = wil;
 	data->offset = value;
 
-	debugfs_create_file_unsafe(name, mode, parent, data, &fops_iomem_x32);
-	wil->dbg_data.iomem_data_count++;
+	file = debugfs_create_file(name, mode, parent, data, &fops_iomem_x32);
+	if (!IS_ERR_OR_NULL(file))
+		wil->dbg_data.iomem_data_count++;
+
+	return file;
 }
 
 static int wil_debugfs_ulong_set(void *data, u64 val)
@@ -449,8 +493,15 @@ static int wil_debugfs_ulong_get(void *data, u64 *val)
 	return 0;
 }
 
-DEFINE_DEBUGFS_ATTRIBUTE(wil_fops_ulong, wil_debugfs_ulong_get,
-			 wil_debugfs_ulong_set, "0x%llx\n");
+DEFINE_SIMPLE_ATTRIBUTE(wil_fops_ulong, wil_debugfs_ulong_get,
+			wil_debugfs_ulong_set, "0x%llx\n");
+
+static struct dentry *wil_debugfs_create_ulong(const char *name, umode_t mode,
+					       struct dentry *parent,
+					       ulong *value)
+{
+	return debugfs_create_file(name, mode, parent, value, &wil_fops_ulong);
+}
 
 /**
  * wil6210_debugfs_init_offset - create set of debugfs files
@@ -468,30 +519,37 @@ static void wil6210_debugfs_init_offset(struct wil6210_priv *wil,
 	int i;
 
 	for (i = 0; tbl[i].name; i++) {
+		struct dentry *f;
+
 		switch (tbl[i].type) {
 		case doff_u32:
-			debugfs_create_u32(tbl[i].name, tbl[i].mode, dbg,
-					   base + tbl[i].off);
+			f = debugfs_create_u32(tbl[i].name, tbl[i].mode, dbg,
+					       base + tbl[i].off);
 			break;
 		case doff_x32:
-			debugfs_create_x32(tbl[i].name, tbl[i].mode, dbg,
-					   base + tbl[i].off);
+			f = debugfs_create_x32(tbl[i].name, tbl[i].mode, dbg,
+					       base + tbl[i].off);
 			break;
 		case doff_ulong:
-			debugfs_create_file_unsafe(tbl[i].name, tbl[i].mode,
-						   dbg, base + tbl[i].off,
-						   &wil_fops_ulong);
+			f = wil_debugfs_create_ulong(tbl[i].name, tbl[i].mode,
+						     dbg, base + tbl[i].off);
 			break;
 		case doff_io32:
-			wil_debugfs_create_iomem_x32(tbl[i].name, tbl[i].mode,
-						     dbg, base + tbl[i].off,
-						     wil);
+			f = wil_debugfs_create_iomem_x32(tbl[i].name,
+							 tbl[i].mode, dbg,
+							 base + tbl[i].off,
+							 wil);
 			break;
 		case doff_u8:
-			debugfs_create_u8(tbl[i].name, tbl[i].mode, dbg,
-					  base + tbl[i].off);
+			f = debugfs_create_u8(tbl[i].name, tbl[i].mode, dbg,
+					      base + tbl[i].off);
 			break;
+		default:
+			f = ERR_PTR(-EINVAL);
 		}
+		if (IS_ERR_OR_NULL(f))
+			wil_err(wil, "Create file \"%s\": err %ld\n",
+				tbl[i].name, PTR_ERR(f));
 	}
 }
 
@@ -506,14 +564,19 @@ static const struct dbg_off isr_off[] = {
 	{},
 };
 
-static void wil6210_debugfs_create_ISR(struct wil6210_priv *wil,
-				       const char *name, struct dentry *parent,
-				       u32 off)
+static int wil6210_debugfs_create_ISR(struct wil6210_priv *wil,
+				      const char *name,
+				      struct dentry *parent, u32 off)
 {
 	struct dentry *d = debugfs_create_dir(name, parent);
 
+	if (IS_ERR_OR_NULL(d))
+		return -ENODEV;
+
 	wil6210_debugfs_init_offset(wil, d, (void * __force)wil->csr + off,
 				    isr_off);
+
+	return 0;
 }
 
 static const struct dbg_off pseudo_isr_off[] = {
@@ -523,13 +586,18 @@ static const struct dbg_off pseudo_isr_off[] = {
 	{},
 };
 
-static void wil6210_debugfs_create_pseudo_ISR(struct wil6210_priv *wil,
-					      struct dentry *parent)
+static int wil6210_debugfs_create_pseudo_ISR(struct wil6210_priv *wil,
+					     struct dentry *parent)
 {
 	struct dentry *d = debugfs_create_dir("PSEUDO_ISR", parent);
 
+	if (IS_ERR_OR_NULL(d))
+		return -ENODEV;
+
 	wil6210_debugfs_init_offset(wil, d, (void * __force)wil->csr,
 				    pseudo_isr_off);
+
+	return 0;
 }
 
 static const struct dbg_off lgc_itr_cnt_off[] = {
@@ -577,9 +645,13 @@ static int wil6210_debugfs_create_ITR_CNT(struct wil6210_priv *wil,
 	struct dentry *d, *dtx, *drx;
 
 	d = debugfs_create_dir("ITR_CNT", parent);
+	if (IS_ERR_OR_NULL(d))
+		return -ENODEV;
 
 	dtx = debugfs_create_dir("TX", d);
 	drx = debugfs_create_dir("RX", d);
+	if (IS_ERR_OR_NULL(dtx) || IS_ERR_OR_NULL(drx))
+		return -ENODEV;
 
 	wil6210_debugfs_init_offset(wil, d, (void * __force)wil->csr,
 				    lgc_itr_cnt_off);
@@ -592,7 +664,7 @@ static int wil6210_debugfs_create_ITR_CNT(struct wil6210_priv *wil,
 	return 0;
 }
 
-static int memread_show(struct seq_file *s, void *data)
+static int wil_memread_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	void __iomem *a;
@@ -616,11 +688,23 @@ static int memread_show(struct seq_file *s, void *data)
 		seq_printf(s, "[0x%08x] = INVALID\n", mem_addr);
 
 	wil_mem_access_unlock(wil);
+
 	wil_pm_runtime_put(wil);
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(memread);
+
+static int wil_memread_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_memread_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_memread = {
+	.open		= wil_memread_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 static ssize_t wil_read_file_ioblob(struct file *file, char __user *user_buf,
 				    size_t count, loff_t *ppos)
@@ -709,10 +793,16 @@ static ssize_t wil_write_file_rxon(struct file *file, const char __user *buf,
 	long channel;
 	bool on;
 
-	char *kbuf = memdup_user_nul(buf, len);
+	char *kbuf = kmalloc(len + 1, GFP_KERNEL);
 
-	if (IS_ERR(kbuf))
-		return PTR_ERR(kbuf);
+	if (!kbuf)
+		return -ENOMEM;
+	if (copy_from_user(kbuf, buf, len)) {
+		kfree(kbuf);
+		return -EIO;
+	}
+
+	kbuf[len] = '\0';
 	rc = kstrtol(kbuf, 0, &channel);
 	kfree(kbuf);
 	if (rc)
@@ -842,7 +932,7 @@ static ssize_t wil_write_back(struct file *file, const char __user *buf,
 				"BACK: del_rx require at least 2 params\n");
 			return -EINVAL;
 		}
-		if (p1 < 0 || p1 >= wil->max_assoc_sta) {
+		if (p1 < 0 || p1 >= max_assoc_sta) {
 			wil_err(wil, "BACK: invalid CID %d\n", p1);
 			return -EINVAL;
 		}
@@ -982,16 +1072,20 @@ static ssize_t wil_write_file_txmgmt(struct file *file, const char __user *buf,
 	struct wireless_dev *wdev = wil->main_ndev->ieee80211_ptr;
 	struct cfg80211_mgmt_tx_params params;
 	int rc;
-	void *frame;
+	void *frame = kmalloc(len, GFP_KERNEL);
+
+	if (!frame)
+		return -ENOMEM;
 
 	memset(&params, 0, sizeof(params));
 
 	if (!len)
 		return -EINVAL;
 
-	frame = memdup_user(buf, len);
-	if (IS_ERR(frame))
-		return PTR_ERR(frame);
+	if (copy_from_user(frame, buf, len)) {
+		kfree(frame);
+		return -EIO;
+	}
 
 	params.buf = frame;
 	params.len = len;
@@ -1021,14 +1115,20 @@ static ssize_t wil_write_file_wmi(struct file *file, const char __user *buf,
 	void *cmd;
 	int cmdlen = len - sizeof(struct wmi_cmd_hdr);
 	u16 cmdid;
-	int rc1;
+	int rc, rc1;
 
-	if (cmdlen < 0 || *ppos != 0)
+	if (cmdlen < 0)
 		return -EINVAL;
 
-	wmi = memdup_user(buf, len);
-	if (IS_ERR(wmi))
-		return PTR_ERR(wmi);
+	wmi = kmalloc(len, GFP_KERNEL);
+	if (!wmi)
+		return -ENOMEM;
+
+	rc = simple_write_to_buffer(wmi, len, ppos, buf, len);
+	if (rc < 0) {
+		kfree(wmi);
+		return rc;
+	}
 
 	cmd = (cmdlen > 0) ? &wmi[1] : NULL;
 	cmdid = le16_to_cpu(wmi->command_id);
@@ -1038,7 +1138,7 @@ static ssize_t wil_write_file_wmi(struct file *file, const char __user *buf,
 
 	wil_info(wil, "0x%04x[%d] -> %d\n", cmdid, cmdlen, rc1);
 
-	return len;
+	return rc;
 }
 
 static const struct file_operations fops_wmi = {
@@ -1054,23 +1154,24 @@ static void wil_seq_print_skb(struct seq_file *s, struct sk_buff *skb)
 	int nr_frags = skb_shinfo(skb)->nr_frags;
 
 	seq_printf(s, "    len = %d\n", len);
-	wil_seq_hexdump(s, p, len, "      : ");
+	wil_seq_hexdump(s, p, len, "      : ", false);
 
 	if (nr_frags) {
 		seq_printf(s, "    nr_frags = %d\n", nr_frags);
 		for (i = 0; i < nr_frags; i++) {
-			const skb_frag_t *frag = &skb_shinfo(skb)->frags[i];
+			const struct skb_frag_struct *frag =
+					&skb_shinfo(skb)->frags[i];
 
 			len = skb_frag_size(frag);
 			p = skb_frag_address_safe(frag);
 			seq_printf(s, "    [%2d] : len = %d\n", i, len);
-			wil_seq_hexdump(s, p, len, "      : ");
+			wil_seq_hexdump(s, p, len, "      : ", false);
 		}
 	}
 }
 
 /*---------Tx/Rx descriptor------------*/
-static int txdesc_show(struct seq_file *s, void *data)
+static int wil_txdesc_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	struct wil_ring *ring;
@@ -1162,10 +1263,21 @@ static int txdesc_show(struct seq_file *s, void *data)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(txdesc);
+
+static int wil_txdesc_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_txdesc_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_txdesc = {
+	.open		= wil_txdesc_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 /*---------Tx/Rx status message------------*/
-static int status_msg_show(struct seq_file *s, void *data)
+static int wil_status_msg_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	int sring_idx = dbg_sring_index;
@@ -1208,7 +1320,19 @@ static int status_msg_show(struct seq_file *s, void *data)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(status_msg);
+
+static int wil_status_msg_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_status_msg_debugfs_show,
+			   inode->i_private);
+}
+
+static const struct file_operations fops_status_msg = {
+	.open		= wil_status_msg_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 static int wil_print_rx_buff(struct seq_file *s, struct list_head *lh)
 {
@@ -1226,7 +1350,7 @@ static int wil_print_rx_buff(struct seq_file *s, struct list_head *lh)
 	return i;
 }
 
-static int rx_buff_mgmt_show(struct seq_file *s, void *data)
+static int wil_rx_buff_mgmt_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	struct wil_rx_buff_mgmt *rbm = &wil->rx_buff_mgmt;
@@ -1251,7 +1375,19 @@ static int rx_buff_mgmt_show(struct seq_file *s, void *data)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(rx_buff_mgmt);
+
+static int wil_rx_buff_mgmt_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_rx_buff_mgmt_debugfs_show,
+			   inode->i_private);
+}
+
+static const struct file_operations fops_rx_buff_mgmt = {
+	.open		= wil_rx_buff_mgmt_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 /*---------beamforming------------*/
 static char *wil_bfstatus_str(u32 status)
@@ -1281,7 +1417,7 @@ static bool is_all_zeros(void * const x_, size_t sz)
 	return true;
 }
 
-static int bf_show(struct seq_file *s, void *data)
+static int wil_bf_debugfs_show(struct seq_file *s, void *data)
 {
 	int rc;
 	int i;
@@ -1297,7 +1433,7 @@ static int bf_show(struct seq_file *s, void *data)
 
 	memset(&reply, 0, sizeof(reply));
 
-	for (i = 0; i < wil->max_assoc_sta; i++) {
+	for (i = 0; i < ARRAY_SIZE(wil->sta); i++) {
 		u32 status;
 
 		cmd.cid = i;
@@ -1335,7 +1471,18 @@ static int bf_show(struct seq_file *s, void *data)
 	}
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(bf);
+
+static int wil_bf_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_bf_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_bf = {
+	.open		= wil_bf_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 /*---------temp------------*/
 static void print_temp(struct seq_file *s, const char *prefix, s32 t)
@@ -1352,7 +1499,7 @@ static void print_temp(struct seq_file *s, const char *prefix, s32 t)
 	}
 }
 
-static int temp_show(struct seq_file *s, void *data)
+static int wil_temp_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	int rc, i;
@@ -1392,33 +1539,51 @@ static int temp_show(struct seq_file *s, void *data)
 	}
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(temp);
+
+static int wil_temp_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_temp_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_temp = {
+	.open		= wil_temp_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 /*---------freq------------*/
-static int freq_show(struct seq_file *s, void *data)
+static int wil_freq_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	struct wireless_dev *wdev = wil->main_ndev->ieee80211_ptr;
-	u32 freq = wdev->chandef.chan ? wdev->chandef.chan->center_freq : 0;
+	u16 freq = wdev->chandef.chan ? wdev->chandef.chan->center_freq : 0;
 
 	seq_printf(s, "Freq = %d\n", freq);
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(freq);
+
+static int wil_freq_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_freq_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_freq = {
+	.open		= wil_freq_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 /*---------link------------*/
-static int link_show(struct seq_file *s, void *data)
+static int wil_link_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
-	struct station_info *sinfo;
-	int i, rc = 0;
+	struct station_info sinfo;
+	int i, rc;
 
-	sinfo = kzalloc(sizeof(*sinfo), GFP_KERNEL);
-	if (!sinfo)
-		return -ENOMEM;
-
-	for (i = 0; i < wil->max_assoc_sta; i++) {
+	for (i = 0; i < ARRAY_SIZE(wil->sta); i++) {
 		struct wil_sta_info *p = &wil->sta[i];
 		char *status = "unknown";
 		struct wil6210_vif *vif;
@@ -1444,26 +1609,35 @@ static int link_show(struct seq_file *s, void *data)
 
 		vif = (mid < GET_MAX_VIFS(wil)) ? wil->vifs[mid] : NULL;
 		if (vif) {
-			rc = wil_cid_fill_sinfo(vif, i, sinfo);
+			rc = wil_cid_fill_sinfo(vif, i, &sinfo);
 			if (rc)
-				goto out;
+				return rc;
 
-			seq_printf(s, "  Tx_mcs = %d\n", sinfo->txrate.mcs);
-			seq_printf(s, "  Rx_mcs = %d\n", sinfo->rxrate.mcs);
-			seq_printf(s, "  SQ     = %d\n", sinfo->signal);
+			seq_printf(s, "  Tx_mcs = %d\n", sinfo.txrate.mcs);
+			seq_printf(s, "  Rx_mcs = %d\n", sinfo.rxrate.mcs);
+			seq_printf(s, "  SQ     = %d\n", sinfo.signal);
 		} else {
 			seq_puts(s, "  INVALID MID\n");
 		}
 	}
 
-out:
-	kfree(sinfo);
-	return rc;
+	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(link);
+
+static int wil_link_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_link_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_link = {
+	.open		= wil_link_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 /*---------info------------*/
-static int info_show(struct seq_file *s, void *data)
+static int wil_info_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	struct net_device *ndev = wil->main_ndev;
@@ -1498,7 +1672,18 @@ static int info_show(struct seq_file *s, void *data)
 #undef CHECK_QSTATE
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(info);
+
+static int wil_info_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_info_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_info = {
+	.open		= wil_info_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
 
 /*---------recovery------------*/
 /* mode = [manual|auto]
@@ -1614,13 +1799,13 @@ has_keys:
 	seq_puts(s, "\n");
 }
 
-static int sta_show(struct seq_file *s, void *data)
+static int wil_sta_debugfs_show(struct seq_file *s, void *data)
 __acquires(&p->tid_rx_lock) __releases(&p->tid_rx_lock)
 {
 	struct wil6210_priv *wil = s->private;
 	int i, tid, mcs;
 
-	for (i = 0; i < wil->max_assoc_sta; i++) {
+	for (i = 0; i < ARRAY_SIZE(wil->sta); i++) {
 		struct wil_sta_info *p = &wil->sta[i];
 		char *status = "unknown";
 		u8 aid = 0;
@@ -1696,9 +1881,20 @@ __acquires(&p->tid_rx_lock) __releases(&p->tid_rx_lock)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(sta);
 
-static int mids_show(struct seq_file *s, void *data)
+static int wil_sta_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_sta_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_sta = {
+	.open		= wil_sta_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
+
+static int wil_mids_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
 	struct wil6210_vif *vif;
@@ -1721,125 +1917,96 @@ static int mids_show(struct seq_file *s, void *data)
 
 	return 0;
 }
-DEFINE_SHOW_ATTRIBUTE(mids);
 
-static int wil_tx_latency_debugfs_show(struct seq_file *s, void *data)
-__acquires(&p->tid_rx_lock) __releases(&p->tid_rx_lock)
+static int wil_mids_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_mids_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_mids = {
+	.open		= wil_mids_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
+
+static int wil_umac_debugfs_show(struct seq_file *s, void *data)
 {
 	struct wil6210_priv *wil = s->private;
-	int i, bin;
+	struct wil_umac *umac = wil->umac_handle;
+	struct wil_umac_vap *vap;
+	int bkt, i;
+	struct hlist_node *tmp_node;
+	struct wil_umac_node *node;
 
-	for (i = 0; i < wil->max_assoc_sta; i++) {
-		struct wil_sta_info *p = &wil->sta[i];
-		char *status = "unknown";
-		u8 aid = 0;
-		u8 mid;
+	if (!wil->umac_handle)
+		return 0;
 
-		if (!p->tx_latency_bins)
+	for (i = 0; i < umac->max_vaps; i++) {
+		vap = &umac->vaps[i];
+		if (!vap->valid)
 			continue;
 
-		switch (p->status) {
-		case wil_sta_unused:
-			status = "unused   ";
-			break;
-		case wil_sta_conn_pending:
-			status = "pending  ";
-			break;
-		case wil_sta_connected:
-			status = "connected";
-			aid = p->aid;
-			break;
+		seq_printf(s, "VAP %s, mac %pM",
+			   vap->ndev->name, vap->ndev->dev_addr);
+		if (vap->ap_started) {
+			seq_printf(s, ", channel %d, privacy%s\n",
+				   vap->channel, vap->privacy ? "+" : "-");
+		} else {
+			seq_puts(s, "\n");
+			continue;
 		}
-		mid = (p->status != wil_sta_unused) ? p->mid : U8_MAX;
-		seq_printf(s, "[%d] %pM %s MID %d AID %d\n", i, p->addr, status,
-			   mid, aid);
+		wil_seq_hexdump(s, vap->ssid, vap->ssid_len, "ssid: ", true);
+		seq_printf(s, "    Broadcast TX: packets %zu bytes %zu\n",
+			   vap->stats.bcast_tx_packets,
+			   vap->stats.bcast_tx_bytes);
+		hash_for_each_safe(umac->node_hash,
+				   bkt, tmp_node, node, hlist) {
+			ktime_t assoc_time, no_rx_time, no_tx_time;
 
-		if (p->status == wil_sta_connected) {
-			u64 num_packets = 0;
-			u64 tx_latency_avg = p->stats.tx_latency_total_us;
-
-			seq_puts(s, "Tx/Latency bin:");
-			for (bin = 0; bin < WIL_NUM_LATENCY_BINS; bin++) {
-				seq_printf(s, " %lld",
-					   p->tx_latency_bins[bin]);
-				num_packets += p->tx_latency_bins[bin];
-			}
-			seq_puts(s, "\n");
-			if (!num_packets)
+			if (node->vap != vap)
 				continue;
-			do_div(tx_latency_avg, num_packets);
-			seq_printf(s, "Tx/Latency min/avg/max (us): %d/%lld/%d",
-				   p->stats.tx_latency_min_us,
-				   tx_latency_avg,
-				   p->stats.tx_latency_max_us);
+			seq_printf(s, "  Node %pM, aid %d, state %d, rssi: last %d min %d max %d\n",
+				   node->mac, node->aid, node->state,
+				   node->last_rssi, node->rssi_min,
+				   node->rssi_max);
+			if (node->state != WIL_UMAC_NODE_STATE_ASSOCIATED &&
+			    node->state != WIL_UMAC_NODE_STATE_8021X_OPEN)
+				continue;
 
-			seq_puts(s, "\n");
+			assoc_time = ktime_sub(ktime_get(), node->assoc_ts);
+			seq_printf(s, "       associated %ldsec\n",
+				   (long)ktime_to_ms(assoc_time) /
+					MSEC_PER_SEC);
+			seq_printf(s, "       RX: packets %zu bytes %zu, TX: packets %zu bytes %zu\n",
+				   node->stats.rx.packets,
+				   node->stats.rx.bytes,
+				   node->stats.tx.packets,
+				   node->stats.tx.bytes);
+			no_rx_time = ktime_sub(ktime_get(),
+					       node->stats.rx.last_activity);
+			no_tx_time = ktime_sub(ktime_get(),
+					       node->stats.tx.last_activity);
+			seq_printf(s, "       RX: last activity %ldsec ago, TX: last activity %ldsec ago\n",
+				   (long)ktime_to_ms(no_rx_time) /
+					MSEC_PER_SEC,
+				   (long)ktime_to_ms(no_tx_time) /
+					MSEC_PER_SEC);
 		}
 	}
 
 	return 0;
 }
 
-static int wil_tx_latency_seq_open(struct inode *inode, struct file *file)
+static int wil_umac_seq_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, wil_tx_latency_debugfs_show,
-			   inode->i_private);
+	return single_open(file, wil_umac_debugfs_show, inode->i_private);
 }
 
-static ssize_t wil_tx_latency_write(struct file *file, const char __user *buf,
-				    size_t len, loff_t *ppos)
-{
-	struct seq_file *s = file->private_data;
-	struct wil6210_priv *wil = s->private;
-	int val, rc, i;
-	bool enable;
-
-	rc = kstrtoint_from_user(buf, len, 0, &val);
-	if (rc) {
-		wil_err(wil, "Invalid argument\n");
-		return rc;
-	}
-	if (val == 1)
-		/* default resolution */
-		val = 500;
-	if (val && (val < 50 || val > 1000)) {
-		wil_err(wil, "Invalid resolution %d\n", val);
-		return -EINVAL;
-	}
-
-	enable = !!val;
-	if (wil->tx_latency == enable)
-		return len;
-
-	wil_info(wil, "%s TX latency measurements (resolution %dusec)\n",
-		 enable ? "Enabling" : "Disabling", val);
-
-	if (enable) {
-		size_t sz = sizeof(u64) * WIL_NUM_LATENCY_BINS;
-
-		wil->tx_latency_res = val;
-		for (i = 0; i < wil->max_assoc_sta; i++) {
-			struct wil_sta_info *sta = &wil->sta[i];
-
-			kfree(sta->tx_latency_bins);
-			sta->tx_latency_bins = kzalloc(sz, GFP_KERNEL);
-			if (!sta->tx_latency_bins)
-				return -ENOMEM;
-			sta->stats.tx_latency_min_us = U32_MAX;
-			sta->stats.tx_latency_max_us = 0;
-			sta->stats.tx_latency_total_us = 0;
-		}
-	}
-	wil->tx_latency = enable;
-
-	return len;
-}
-
-static const struct file_operations fops_tx_latency = {
-	.open		= wil_tx_latency_seq_open,
+static const struct file_operations fops_umac = {
+	.open		= wil_umac_seq_open,
 	.release	= single_release,
 	.read		= seq_read,
-	.write		= wil_tx_latency_write,
 	.llseek		= seq_lseek,
 };
 
@@ -1903,7 +2070,7 @@ static void wil_link_stats_debugfs_show_vif(struct wil6210_vif *vif,
 	}
 
 	seq_printf(s, "TSF %lld\n", vif->fw_stats_tsf);
-	for (i = 0; i < wil->max_assoc_sta; i++) {
+	for (i = 0; i < ARRAY_SIZE(wil->sta); i++) {
 		if (wil->sta[i].status == wil_sta_unused)
 			continue;
 		if (wil->sta[i].mid != vif->mid)
@@ -2060,6 +2227,126 @@ static const struct file_operations fops_link_stats_global = {
 	.llseek		= seq_lseek,
 };
 
+static int wil_tx_latency_debugfs_show(struct seq_file *s, void *data)
+__acquires(&p->tid_rx_lock) __releases(&p->tid_rx_lock)
+{
+	struct wil6210_priv *wil = s->private;
+	int i, bin;
+
+	for (i = 0; i < ARRAY_SIZE(wil->sta); i++) {
+		struct wil_sta_info *p = &wil->sta[i];
+		char *status = "unknown";
+		u8 aid = 0;
+		u8 mid;
+
+		if (!p->tx_latency_bins)
+			continue;
+
+		switch (p->status) {
+		case wil_sta_unused:
+			status = "unused   ";
+			break;
+		case wil_sta_conn_pending:
+			status = "pending  ";
+			break;
+		case wil_sta_connected:
+			status = "connected";
+			aid = p->aid;
+			break;
+		}
+		mid = (p->status != wil_sta_unused) ? p->mid : U8_MAX;
+		seq_printf(s, "[%d] %pM %s MID %d AID %d\n", i, p->addr, status,
+			   mid, aid);
+
+		if (p->status == wil_sta_connected) {
+			u64 num_packets = 0;
+			u64 tx_latency_avg = p->stats.tx_latency_total_us;
+
+			seq_puts(s, "Tx/Latency bin:");
+			for (bin = 0; bin < WIL_NUM_LATENCY_BINS; bin++) {
+				seq_printf(s, " %lld",
+					   p->tx_latency_bins[bin]);
+				num_packets += p->tx_latency_bins[bin];
+			}
+			seq_puts(s, "\n");
+			if (!num_packets)
+				continue;
+			do_div(tx_latency_avg, num_packets);
+			seq_printf(s, "Tx/Latency min/avg/max (us): %d/%lld/%d",
+				   p->stats.tx_latency_min_us,
+				   tx_latency_avg,
+				   p->stats.tx_latency_max_us);
+
+			seq_puts(s, "\n");
+		}
+	}
+
+	return 0;
+}
+
+static int wil_tx_latency_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_tx_latency_debugfs_show,
+			   inode->i_private);
+}
+
+static ssize_t wil_tx_latency_write(struct file *file, const char __user *buf,
+				    size_t len, loff_t *ppos)
+{
+	struct seq_file *s = file->private_data;
+	struct wil6210_priv *wil = s->private;
+	int val, rc, i;
+	bool enable;
+
+	rc = kstrtoint_from_user(buf, len, 0, &val);
+	if (rc) {
+		wil_err(wil, "Invalid argument\n");
+		return rc;
+	}
+	if (val == 1)
+		/* default resolution */
+		val = 500;
+	if (val && (val < 50 || val > 1000)) {
+		wil_err(wil, "Invalid resolution %d\n", val);
+		return -EINVAL;
+	}
+
+	enable = !!val;
+	if (wil->tx_latency == enable)
+		return len;
+
+	wil_info(wil, "%s TX latency measurements (resolution %dusec)\n",
+		 enable ? "Enabling" : "Disabling", val);
+
+	if (enable) {
+		size_t sz = sizeof(u64) * WIL_NUM_LATENCY_BINS;
+
+		wil->tx_latency_res = val;
+		for (i = 0; i < ARRAY_SIZE(wil->sta); i++) {
+			struct wil_sta_info *sta = &wil->sta[i];
+
+			kfree(sta->tx_latency_bins);
+			sta->tx_latency_bins = kzalloc(sz, GFP_KERNEL);
+			if (!sta->tx_latency_bins)
+				return -ENOMEM;
+			sta->stats.tx_latency_min_us = U32_MAX;
+			sta->stats.tx_latency_max_us = 0;
+			sta->stats.tx_latency_total_us = 0;
+		}
+	}
+	wil->tx_latency = enable;
+
+	return len;
+}
+
+static const struct file_operations fops_tx_latency = {
+	.open		= wil_tx_latency_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.write		= wil_tx_latency_write,
+	.llseek		= seq_lseek,
+};
+
 static ssize_t wil_read_file_led_cfg(struct file *file, char __user *user_buf,
 				     size_t count, loff_t *ppos)
 {
@@ -2107,6 +2394,29 @@ static const struct file_operations fops_led_cfg = {
 	.open  = simple_open,
 };
 
+int wil_led_blink_set(struct wil6210_priv *wil, const char *buf)
+{
+	int rc;
+
+	/* "<blink_on_slow> <blink_off_slow> <blink_on_med> <blink_off_med>
+	 * <blink_on_fast> <blink_off_fast>"
+	 */
+	rc = sscanf(buf, "%u %u %u %u %u %u",
+		    &led_blink_time[WIL_LED_TIME_SLOW].on_ms,
+		    &led_blink_time[WIL_LED_TIME_SLOW].off_ms,
+		    &led_blink_time[WIL_LED_TIME_MED].on_ms,
+		    &led_blink_time[WIL_LED_TIME_MED].off_ms,
+		    &led_blink_time[WIL_LED_TIME_FAST].on_ms,
+		    &led_blink_time[WIL_LED_TIME_FAST].off_ms);
+
+	if (rc < 0)
+		return rc;
+	if (rc < 6)
+		return -EINVAL;
+
+	return 0;
+}
+
 /* led_blink_time, write:
  * "<blink_on_slow> <blink_off_slow> <blink_on_med> <blink_off_med> <blink_on_fast> <blink_off_fast>
  */
@@ -2114,6 +2424,7 @@ static ssize_t wil_write_led_blink_time(struct file *file,
 					const char __user *buf,
 					size_t len, loff_t *ppos)
 {
+	struct wil6210_priv *wil = file->private_data;
 	int rc;
 	char *kbuf = kmalloc(len + 1, GFP_KERNEL);
 
@@ -2127,19 +2438,11 @@ static ssize_t wil_write_led_blink_time(struct file *file,
 	}
 
 	kbuf[len] = '\0';
-	rc = sscanf(kbuf, "%d %d %d %d %d %d",
-		    &led_blink_time[WIL_LED_TIME_SLOW].on_ms,
-		    &led_blink_time[WIL_LED_TIME_SLOW].off_ms,
-		    &led_blink_time[WIL_LED_TIME_MED].on_ms,
-		    &led_blink_time[WIL_LED_TIME_MED].off_ms,
-		    &led_blink_time[WIL_LED_TIME_FAST].on_ms,
-		    &led_blink_time[WIL_LED_TIME_FAST].off_ms);
+	rc = wil_led_blink_set(wil, kbuf);
 	kfree(kbuf);
 
 	if (rc < 0)
 		return rc;
-	if (rc < 6)
-		return -EINVAL;
 
 	return len;
 }
@@ -2336,6 +2639,65 @@ static const struct file_operations fops_compressed_rx_status = {
 	.llseek	= seq_lseek,
 };
 
+/*---------Survey results------------*/
+static int wil_survey_debugfs_show(struct seq_file *s, void *data)
+{
+	struct wil6210_priv *wil = s->private;
+	int i, n_ch;
+	u16 filled;
+
+	if (!wil->survey_ready) {
+		seq_puts(s, "Survey not ready\n");
+		return 0;
+	}
+	seq_printf(s, "dwell_time : %d\n",
+		   le32_to_cpu(wil->survey_reply.evt.dwell_time));
+	filled = le16_to_cpu(wil->survey_reply.evt.filled);
+	n_ch = min_t(int, wil->survey_reply.evt.num_scanned_channels,
+		     ARRAY_SIZE(wil->survey_reply.ch_info));
+
+#define ACS_FILLED(x) (filled & WMI_ACS_INFO_BITMASK_ ## x) ? \
+	" " __stringify(x) : ""
+	seq_printf(s, "Filled : 0x%04x%s%s%s%s%s\n", filled,
+		   ACS_FILLED(BEACON_FOUND),
+		   ACS_FILLED(BUSY_TIME),
+		   ACS_FILLED(TX_TIME),
+		   ACS_FILLED(RX_TIME),
+		   ACS_FILLED(NOISE)
+		  );
+#undef ACS_FILLED
+	seq_printf(s, "Channels [%d] {\n", n_ch);
+	for (i = 0; i < n_ch; i++) {
+		struct scan_acs_info *ch = &wil->survey_reply.ch_info[i];
+
+		seq_printf(s, "  [%d]", ch->channel);
+#define ACS_PRINT(x, str, field) do { if (filled & WMI_ACS_INFO_BITMASK_ ## x) \
+		seq_printf(s, " %s : %d", str, field); \
+	} while (0)
+		ACS_PRINT(BEACON_FOUND, "bcon", ch->beacon_found);
+		ACS_PRINT(BUSY_TIME, "busy", le16_to_cpu(ch->busy_time));
+		ACS_PRINT(TX_TIME, "tx", le16_to_cpu(ch->tx_time));
+		ACS_PRINT(RX_TIME, "rx", le16_to_cpu(ch->rx_time));
+		ACS_PRINT(NOISE, "noise", ch->noise);
+#undef ACS_PRINT
+		seq_puts(s, "\n");
+	}
+	seq_puts(s, "}\n");
+	return 0;
+}
+
+static int wil_survey_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, wil_survey_debugfs_show, inode->i_private);
+}
+
+static const struct file_operations fops_survey = {
+	.open		= wil_survey_seq_open,
+	.release	= single_release,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+};
+
 /*----------------*/
 static void wil6210_debugfs_init_blobs(struct wil6210_priv *wil,
 				       struct dentry *dbg)
@@ -2365,13 +2727,13 @@ static const struct {
 	umode_t mode;
 	const struct file_operations *fops;
 } dbg_files[] = {
-	{"mbox",	0444,		&mbox_fops},
-	{"rings",	0444,		&ring_fops},
-	{"stations", 0444,		&sta_fops},
-	{"mids",	0444,		&mids_fops},
-	{"desc",	0444,		&txdesc_fops},
-	{"bf",		0444,		&bf_fops},
-	{"mem_val",	0644,		&memread_fops},
+	{"mbox",	0444,		&fops_mbox},
+	{"rings",	0444,		&fops_ring},
+	{"stations", 0444,		&fops_sta},
+	{"mids",	0444,		&fops_mids},
+	{"desc",	0444,		&fops_txdesc},
+	{"bf",		0444,		&fops_bf},
+	{"mem_val",	0644,		&fops_memread},
 	{"rxon",	0244,		&fops_rxon},
 	{"tx_mgmt",	0244,		&fops_txmgmt},
 	{"wmi_send", 0244,		&fops_wmi},
@@ -2379,10 +2741,10 @@ static const struct {
 	{"pmccfg",	0644,		&fops_pmccfg},
 	{"pmcdata",	0444,		&fops_pmcdata},
 	{"pmcring",	0444,		&fops_pmcring},
-	{"temp",	0444,		&temp_fops},
-	{"freq",	0444,		&freq_fops},
-	{"link",	0444,		&link_fops},
-	{"info",	0444,		&info_fops},
+	{"temp",	0444,		&fops_temp},
+	{"freq",	0444,		&fops_freq},
+	{"link",	0444,		&fops_link},
+	{"info",	0444,		&fops_info},
 	{"recovery", 0644,		&fops_recovery},
 	{"led_cfg",	0644,		&fops_led_cfg},
 	{"led_blink_time",	0644,	&fops_led_blink_time},
@@ -2390,12 +2752,14 @@ static const struct {
 	{"fw_version",	0444,		&fops_fw_version},
 	{"suspend_stats",	0644,	&fops_suspend_stats},
 	{"compressed_rx_status", 0644,	&fops_compressed_rx_status},
-	{"srings",	0444,		&srings_fops},
-	{"status_msg",	0444,		&status_msg_fops},
-	{"rx_buff_mgmt",	0444,	&rx_buff_mgmt_fops},
-	{"tx_latency",	0644,		&fops_tx_latency},
+	{"survey",	0444,		&fops_survey},
+	{"umac",	0444,		&fops_umac},
+	{"srings",	0444,		&fops_srings},
+	{"status_msg",	0444,		&fops_status_msg},
+	{"rx_buff_mgmt",	0444,	&fops_rx_buff_mgmt},
 	{"link_stats",	0644,		&fops_link_stats},
 	{"link_stats_global",	0644,	&fops_link_stats_global},
+	{"tx_latency",	0644,		&fops_tx_latency},
 	{"rbufcap",	0244,		&fops_rbufcap},
 };
 
@@ -2443,11 +2807,14 @@ static const struct dbg_off dbg_wil_off[] = {
 	WIL_FIELD(abft_len, 0644,		doff_u8),
 	WIL_FIELD(wakeup_trigger, 0644,		doff_u8),
 	WIL_FIELD(ring_idle_trsh, 0644,	doff_u32),
+	WIL_FIELD(force_edmg_channel, 0644,	doff_u8),
 	WIL_FIELD(num_rx_status_rings, 0644,	doff_u8),
 	WIL_FIELD(rx_status_ring_order, 0644,	doff_u32),
 	WIL_FIELD(tx_status_ring_order, 0644,	doff_u32),
 	WIL_FIELD(rx_buff_id_count, 0644,	doff_u32),
 	WIL_FIELD(amsdu_en, 0644,	doff_u8),
+	WIL_FIELD(tx_reserved_entries, 0644, doff_u32),
+	WIL_FIELD(fail_iface_updown_on_fw_assert, 0644, doff_u8),
 	{},
 };
 
@@ -2467,7 +2834,6 @@ static const struct dbg_off dbg_statics[] = {
 	{"led_polarity", 0644, (ulong)&led_polarity, doff_u8},
 	{"status_index", 0644, (ulong)&dbg_status_msg_index, doff_u32},
 	{"sring_index",	0644, (ulong)&dbg_sring_index, doff_u32},
-	{"drop_if_ring_full", 0644, (ulong)&drop_if_ring_full, doff_u8},
 	{},
 };
 
@@ -2521,7 +2887,7 @@ void wil6210_debugfs_remove(struct wil6210_priv *wil)
 	wil->debug = NULL;
 
 	kfree(wil->dbg_data.data_arr);
-	for (i = 0; i < wil->max_assoc_sta; i++)
+	for (i = 0; i < ARRAY_SIZE(wil->sta); i++)
 		kfree(wil->sta[i].tx_latency_bins);
 
 	/* free pmc memory without sending command to fw, as it will

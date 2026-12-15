@@ -4,7 +4,6 @@
 #define _AVM_TZ_H
 
 #include "avm_smc_ids.h"
-#include <linux/types.h>
 
 /*
  * AVM TrustZone feature detection: Use these macros and this function to detect

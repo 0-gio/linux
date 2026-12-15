@@ -47,26 +47,54 @@
  *
  */
 
-#if defined(CONFIG_ARCH_IPQ9574) || defined(CONFIG_ARCH_IPQ8074) \
-	|| defined(CONFIG_ARCH_IPQ5018) || defined(CONFIG_ARCH_IPQ5332)
+/**
+ * IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX
+ *  and
+ * IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018
+ */
+#if defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5018) \
+	|| defined(CONFIG_ARCH_IPQ8074)
 #include <linux/types.h>
 #include <clocksource/arm_arch_timer.h>
 
 #define avm_cycles_cpuclock_depend()	0
-extern unsigned int ipq_get_cyclefreq(void);
-#define avm_get_cyclefreq	ipq_get_cyclefreq
+extern unsigned int ipq40xx_get_cyclefreq(void);
+#define avm_get_cyclefreq	ipq40xx_get_cyclefreq
 #define avm_get_clock		avm_get_cyclefreq
-extern unsigned int ipq_get_cycles(void);
-#define avm_get_cycles		ipq_get_cycles
-extern unsigned long ipq_cycles_to_usec(unsigned long cycle);
-#define avm_cycles_to_usec	ipq_cycles_to_usec
+extern unsigned int ipq40xx_get_cycles(void);
+#define avm_get_cycles		ipq40xx_get_cycles
+extern unsigned long ipq40xx_cycles_to_usec(unsigned long cycle);
+#define avm_cycles_to_usec	ipq40xx_cycles_to_usec
 
 #define avm_get_profiling_clk()	(avm_get_profiling_clk_rate_MHzX10() / 10)
+
+
+#include <mach/avm_gpio.h>
+
+#define avm_gpio_init                dakota_gpio_init
+#define avm_gpio_ctrl                dakota_gpio_ctrl
+#define avm_gpio_out_bit             dakota_gpio_out_bit
+#define avm_gpio_out_bit_no_sched    dakota_gpio_out_bit_no_sched
+#define avm_gpio_in_bit              dakota_gpio_in_bit
+#define avm_gpio_get_membase         dakota_gpio_get_membase
+#define avm_gpio_in_bit_fast         dakota_gpio_in_bit_fast
+#define avm_gpio_pinconfig           dakota_gpio_pinconfig
+static inline void avm_gpio_set_bitmask(uint64_t mask __maybe_unused, uint64_t value __maybe_unused) {};
 
 /**
  * jiffies-correction in FASTIRQ-(NMI-)Handler
  */
 extern void avm_tick_jiffies_update(void);
+
+/**
+ * folgende Funktionen muessen vom Kernel bereitgestellt werden (fuer Piglet-Treiber)
+ */
+extern void msm_dectuart_init(unsigned int baud, int mode);
+extern void msm_dectuart_exit(void);
+extern int msm_dectuart_get_char(void);
+extern void msm_dectuart_put_char(unsigned char c);
+extern void msm_console_stop(void);
+extern void msm_console_start(void);
 
 /**
  * folgende Funktionen muessen vom snd_soc_ipq40xx_avm bereitgestellt werden (fuer pcmlink-Treiber)
@@ -86,10 +114,16 @@ void tdm_if_dma_stop(void);
 void tdm_if_dma_exit(void);
 void tdm_if_dma_irqcnt(unsigned long *rx_irqcnt, unsigned long *tx_irqcnt);
 void tdm_if_dma_irqcnt_reset(void);
-void tdm_if_print_status(const char *prefix, char *txt, size_t txt_size);
-int tdm_if_check_tdmclkfs(const char *prefix, char *txt, size_t txt_size);
+void tdm_if_print_status(const char *prefix, char *txt, unsigned int txt_size);
 
-#endif/*--- #ifdef CONFIG_ARCH_IPQXXXX ---*/
+#endif/*--- #ifdef CONFIG_ARCH_IPQ40XX ---*/
+
+
+#ifdef CONFIG_ARM
+void avm_dma_pool_init(unsigned char *base, unsigned int size);
+void *avm_dma_pool_alloc(unsigned int size, dma_addr_t *physaddr);
+void avm_dma_pool_free(void *vaddr);
+#endif /*--- #ifdef CONFIG_ARM ---*/
 
 //Only used as fallback, if location is not stored in device-tree under reserved-memory with name 'avm_reboot_string'
 #define AVM_REBOOT_STRING_LOCATION  (0xa0001000)

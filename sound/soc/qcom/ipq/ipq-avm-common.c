@@ -1,11 +1,6 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
+// SPDX-License-Identifier: GPL-2.0+
 #include "linux/kernel.h"
-#include <linux/spinlock.h>
-#include <linux/gpio.h>
 #include "linux/string.h"
-#include <linux/err.h>
-#include <asm/mach_avm.h>
-
 #include "ipq-avm.h"
 
 #define SKIP_UNTIL_SPACE(a) { while (*(a) && *(a) != ' ' && *(a) != '\t') (a)++; }
@@ -34,7 +29,7 @@ static const char *extract_param(const char *bitformat, char *name, int name_len
 	if (p > end_separate || *p != '(') {
 		return NULL;
 	}
-	len = min_t(size_t, p - bitformat, name_len - 1);
+	len = min(p - bitformat, name_len - 1);
 	if (len) {
 		memcpy(name, bitformat, len);
 		name[len] = 0;
@@ -165,68 +160,3 @@ unsigned char debugcmd_get_param(const struct _debugcmd_profile *pcmd_table,
 	return '?';
 }
 
-static DEFINE_SPINLOCK(fsclk_lock);
-/**
- * it is possible to detect toggeling without changing gpio-function-mode
- */
-static unsigned long measure_pin_toggeling_per_timewindow(struct gpio_chip *pgpio_chip,
-							  unsigned int offset, unsigned long msecs)
-{
-	unsigned int value, oldvalue = 0;
-	unsigned long long end_time_diff;
-	unsigned long end_time, toggle = 0;
-	int (*pgpio_get)(struct gpio_chip *chip, unsigned int offset) = pgpio_chip->get;
-
-	end_time_diff = (unsigned long long)avm_get_cyclefreq() * msecs;
-	do_div(end_time_diff, 1000);
-	oldvalue = value = pgpio_get(pgpio_chip, offset);
-	end_time = avm_get_cycles() + (unsigned long)end_time_diff;
-	for (;;) {
-		value  = pgpio_get(pgpio_chip, offset);
-		if (value != oldvalue) {
-			oldvalue = value;
-			toggle++;
-		}
-		if (avm_get_cycles() >= end_time)
-			break;
-	}
-	return toggle;
-}
-
-#define print_output(txt, txt_size, args...) ((txt) ? snprintf(txt, txt_size, args) : pr_err(args))
-
-#define MEASURE_TIME_MS	100
-#define VALUE_TO_FREQ(number)   ((number) * (1000 / MEASURE_TIME_MS) / 2)
-/**
- * \brief:
- * measure clk and fs for tdm-interface
- * ret: 0 ok
- */
-int measure_tdmclkfs(struct gpio_chip *pgpio_chip, const char *prefix, char *txt, size_t txt_size)
-{
-	unsigned long flags;
-	int ret = 0;
-	unsigned long sum_clk, sum_fs, clk_freq, fs_freq;
-
-	if (pgpio_chip == NULL || pgpio_chip->get == NULL) {
-		print_output(txt, txt_size,
-			     "%sno valid gpio_chip for tmd-clk and tdm-fs-pins - please add to devicetree\n",
-			     prefix);
-		return (-EINVAL);
-	}
-	spin_lock_irqsave(&fsclk_lock, flags);
-	sum_fs  = measure_pin_toggeling_per_timewindow(pgpio_chip, 0, MEASURE_TIME_MS);
-	sum_clk = measure_pin_toggeling_per_timewindow(pgpio_chip, 1, MEASURE_TIME_MS);
-	spin_unlock_irqrestore(&fsclk_lock, flags);
-
-	clk_freq = VALUE_TO_FREQ(sum_clk);
-	fs_freq  = VALUE_TO_FREQ(sum_fs);
-
-	print_output(txt, txt_size, "%sTDM: FS: %lu Hz CLK: %lu Hz\n",
-		     prefix, fs_freq, clk_freq);
-	if (fs_freq <= (8000 / 2))
-		ret = 1;
-	if (clk_freq <= (1024000 / 2))
-		ret |= 2;
-	return ret;
-}

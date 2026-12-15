@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012-2014, 2017-2019 Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2014, 2017-2019, Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -88,6 +88,19 @@ static rwlock_t dbg_lock = __RW_LOCK_UNLOCKED(lck);
 static unsigned int enable_dbg = 1;
 module_param(enable_dbg, uint, 0644);
 
+/*get_timestamp - returns time of day in us */
+static unsigned int get_timestamp(void)
+{
+	struct timeval	tval;
+	unsigned int	stamp;
+
+	do_gettimeofday(&tval);
+	/* 2^32 = 4294967296. Limit to 4096s. */
+	stamp = tval.tv_sec & 0xFFF;
+	stamp = stamp * 1000000 + tval.tv_usec;
+	return stamp;
+}
+
 static void dbg_inc(unsigned int *idx)
 {
 	*idx = (*idx + 1) % (DBG_MAX_MSG - 1);
@@ -102,8 +115,8 @@ dbg_log_event(struct ks_bridge *ksb, char *event, int d1, int d2)
 		return;
 
 	write_lock_irqsave(&dbg_lock, flags);
-	scnprintf(dbgbuf[dbg_idx], DBG_MSG_LEN, "%s:%x:%x",
-			event, d1, d2);
+	scnprintf(dbgbuf[dbg_idx], DBG_MSG_LEN, "%u:%s:%x:%x",
+			get_timestamp(), event, d1, d2);
 
 	dbg_inc(&dbg_idx);
 	write_unlock_irqrestore(&dbg_lock, flags);
@@ -918,8 +931,6 @@ static void ksb_debugfs_exit(void) { }
 static const struct usb_device_id ksb_usb_ids[] = {
 
 	{ USB_DEVICE_INTERFACE_NUMBER(0x5c6, 0x9008, 0),
-	.driver_info = DEV_ID(0), },
-	{ USB_DEVICE_INTERFACE_NUMBER(0x5c6, 0x90DB, 0),
 	.driver_info = DEV_ID(0), },
 	{ USB_DEVICE_INTERFACE_NUMBER(0x5c6, 0x901F, 0),
         .driver_info = DEV_ID(0), },

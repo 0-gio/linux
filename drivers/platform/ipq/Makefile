@@ -3,5 +3,5 @@
 #
 
 obj-$(CONFIG_BOOTCONFIG_PARTITION) += bootconfig.o
-# AVM: Disable qcom debug features
+# AVM
 # obj-y				+= sec-upgrade.o

@@ -2,8 +2,9 @@
 
 /dts-v1/;
 
-#include "ipq5018.dtsi"
-#include "ipq5018-avm-common.dtsi"
+#include "qcom-ipq5018.dtsi"
+#include "qcom-ipq5018-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 #include <dt-bindings/pwm/pwm.h>
 
 / {
@@ -16,20 +17,6 @@
 
 	/delete-property/ MP_256;
 	MP_512;
-
-	dect_gpio: dect-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 44 GPIO_ACTIVE_HIGH>,
-				<&tlmm 12 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "DECT_RST", "DECT_RD";
-	};
-	/* measure clock and fs from tdm-interface (piglet, pcmlink) */
-	tdmclkfs_gpio: tdmclkfs-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>,
-			<&tlmm 24 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "TDM_FS", "TDM_CLK";
-	};
 
 	avm_netdev_map {
 		compatible = "avm,port_netdev";
@@ -133,83 +120,6 @@
 			ds-gpios = <&tlmm 18 GPIO_ACTIVE_LOW>;
 			stcp-gpios = <&tlmm 40 GPIO_ACTIVE_LOW>;
 			num-registers = <1>;
-	};
-
-	avm-dectstub-uart {
-		compatible = "avm,dectstub_uart";
-		/* ttyMSM1 */
-		line = <1>;
-	};
-
-	avm-hui {
-		compatible = "avm,hui";
-		pinctrl-0 = <&avm_led_pins>;
-		pinctrl-names = "default";
-		status = "ok";
-
-
-		dim_leds: dim-leds {
-			brightness-range = <0>, <255>;
-			compatible = "avm,hui-generic-led-pwm";
-			led-type = "always-on";
-			/* GPIO 10 is channel 0 */
-			pwms = <&pwm 0 100000 0>;
-			dimmable;
-		};
-
-		box-power@0 {
-			compatible = "avm,hui-generic-led-gpio";
-			gpios = <&avm_gpio_74hc595 5 GPIO_ACTIVE_LOW>;
-			location = <1>;
-		};
-
-		box-wlan@0 {
-			compatible = "avm,hui-generic-led-gpio";
-			gpios = <&avm_gpio_74hc595 4 GPIO_ACTIVE_LOW>;
-			location = <2>;
-		};
-
-		box-fon-dect@0 {
-			compatible = "avm,hui-generic-led-gpio";
-			gpios = <&avm_gpio_74hc595 3 GPIO_ACTIVE_LOW>;
-			location = <3>;
-		};
-
-		connect@0 {
-			compatible = "avm,hui-generic-led-gpio";
-			gpios = <&avm_gpio_74hc595 2 GPIO_ACTIVE_LOW>;
-			location = <4>;
-		};
-
-		box_info: info {
-			compatible = "avm,hui-generic-led-gpio";
-			gpios = <&avm_gpio_74hc595 0 GPIO_ACTIVE_LOW>,
-					<&avm_gpio_74hc595 1 GPIO_ACTIVE_LOW>;
-			location = <5>;
-			colors {
-					normal = <0x00>, <0xFF>, <0x00>;
-					error  = <0xFF>, <0x00>, <0x00>;
-			};
-		};
-
-		box-wlan@1 {
-			compatible = "avm,hui-generic-button-gpio";
-			gpios = <&tlmm 13 GPIO_ACTIVE_LOW>;
-		};
-
-		box-fon@1 {
-			compatible = "avm,hui-generic-button-gpio";
-			gpios = <&tlmm 17 GPIO_ACTIVE_LOW>;
-		};
-
-		box-connect@1 {
-			compatible = "avm,hui-generic-button-gpio";
-			gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
-		};
-	};
-
-	pmuv8: pmu {
-		compatible = "arm,cortex-a7-pmu";
 	};
 
 	soc {
@@ -343,7 +253,7 @@
 			};
 		};
 
-		q6v5_wcss@CD00000 {
+		qcom_q6v5_wcss@CD00000 {
 			memory-region = <&q6_mem_regions>;
 		};
 
@@ -432,30 +342,15 @@
 			status = "ok";
 		};
 
-		lpass: lpass@0xA000000 {
-			status = "ok";
-		};
-
 		audio_mclk {
-			status = "ok";
+			compatible = "avm,gpio-aggregator";
+			pinctrl-names = "default";
+			pinctrl-0 = <&audio_mclk_pins>;
+
+			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>,
+					<&tlmm 27 GPIO_ACTIVE_HIGH>;
+			gpio-line-names = "rxmclk_disabled", "txmclk_disabled";
 		};
-
-		pcm_avm: pcm_avm@0xA3C0000 {
-			status = "ok";
-		};
-
-		pcm_lb: pcm_lb@0 {
-			status = "ok";
-		};
-	};
-
-	avm-usb-en-gpio {
-		compatible = "avm,gpio-aggregator";
-		pinctrl-0 = <&usb_pw_en_pins>;
-		pinctrl-names = "default";
-
-		gpios = <&tlmm 45 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "usb-pwr-en";
 	};
 };
 
@@ -490,27 +385,60 @@
 		};
 	};
 
+	audio_mclk_pins: audio_mclk_pins {
+		audio_rxmclk {
+			pins = "gpio23";
+			function = "gpio";
+			output-low;
+			drive-strength = <2>;
+			bias-disable;
+		};
+		audio_txmclk {
+			pins = "gpio27";
+			function = "gpio";
+			output-low;
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
 	qspi_nand_pins: qspi_nand_pins {
 		qspi_clock {
-			pins = "gpio9";
-			function = "qspi_clk";
-			drive-strength = <8>;
-			bias-disable;
-		};
-
+				pins = "gpio9";
+				function = "qspi_clk";
+				drive-strength = <8>;
+				bias-disable;
+			};
 		qspi_cs {
-			pins = "gpio8";
-			function = "qspi_cs";
-			drive-strength = <8>;
-			bias-disable;
-		};
-
-		qspi_data {
-			pins = "gpio4", "gpio5", "gpio6", "gpio7";
-			function = "qspi_data";
-			drive-strength = <8>;
-			bias-disable;
-		};
+				pins = "gpio8";
+				function = "qspi_cs";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_0 {
+				pins = "gpio7";
+				function = "qspi0";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_1 {
+				pins = "gpio6";
+				function = "qspi1";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_2 {
+				pins = "gpio5";
+				function = "qspi2";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_3 {
+				pins = "gpio4";
+				function = "qspi3";
+				drive-strength = <8>;
+				bias-disable;
+			};
 	};
 
 	mdio1_pins: mdio_pinmux {
@@ -530,18 +458,11 @@
 	};
 
 	pwm_pins: pwm_pinmux {
-		mux_1 {
-			pins = "gpio10";
-			function = "pwm0";
-			drive-strength = <16>;
-		};
-	};
-
-	usb_pw_en_pins: usb_pwr_en_pinmux {
-		pins = "gpio45";
-		function = "gpio";
-		drive-strength = <8>;
-		bias-disable;
+			mux_1 {
+					pins = "gpio10";
+					function = "pwm0";
+					drive-strength = <16>;
+			};
 	};
 
 	avm_led_pins: avm_led_pins {
@@ -576,7 +497,6 @@
 
 &pcie_x2 {
 	status = "disabled";
-	perst-gpio = <&tlmm 0 GPIO_ACTIVE_LOW>;
 };
 
 &eud {
@@ -613,7 +533,6 @@
 	status = "ok";
 };
 
-/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -621,9 +540,8 @@
 &qgic_msi_1 {
 	status = "ok";
 };
-*/
 
-&q6v5_wcss {
+&qcom_q6v5_wcss {
 	qcom,nosecure;
 	qcom,multipd_arch;
 	memory-region = <&q6_mem_regions>;

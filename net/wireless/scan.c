@@ -1,11 +1,8 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * cfg80211 scan result handling
  *
  * Copyright 2008 Johannes Berg <johannes@sipsolutions.net>
  * Copyright 2013-2014  Intel Mobile Communications GmbH
- * Copyright 2016	Intel Deutschland GmbH
- * Copyright (C) 2018-2019 Intel Corporation
  */
 #include <linux/kernel.h>
 #include <linux/slab.h>
@@ -14,7 +11,6 @@
 #include <linux/wireless.h>
 #include <linux/nl80211.h>
 #include <linux/etherdevice.h>
-#include <linux/bitfield.h>
 #include <net/arp.h>
 #include <net/cfg80211.h>
 #include <net/cfg80211-wext.h>
@@ -105,12 +101,12 @@ static inline void bss_ref_get(struct cfg80211_registered_device *rdev,
 	lockdep_assert_held(&rdev->bss_lock);
 
 	bss->refcount++;
-
-	if (bss->pub.hidden_beacon_bss)
-		bss_from_pub(bss->pub.hidden_beacon_bss)->refcount++;
-
-	if (bss->pub.transmitted_bss)
-		bss_from_pub(bss->pub.transmitted_bss)->refcount++;
+	if (bss->pub.hidden_beacon_bss) {
+		bss = container_of(bss->pub.hidden_beacon_bss,
+				   struct cfg80211_internal_bss,
+				   pub);
+		bss->refcount++;
+	}
 }
 
 static inline void bss_ref_put(struct cfg80211_registered_device *rdev,
@@ -127,18 +123,6 @@ static inline void bss_ref_put(struct cfg80211_registered_device *rdev,
 		if (hbss->refcount == 0)
 			bss_free(hbss);
 	}
-
-	if (bss->pub.transmitted_bss) {
-		struct cfg80211_internal_bss *tbss;
-
-		tbss = container_of(bss->pub.transmitted_bss,
-				    struct cfg80211_internal_bss,
-				    pub);
-		tbss->refcount--;
-		if (tbss->refcount == 0)
-			bss_free(tbss);
-	}
-
 	bss->refcount--;
 	if (bss->refcount == 0)
 		bss_free(bss);
@@ -164,7 +148,6 @@ static bool __cfg80211_unlink_bss(struct cfg80211_registered_device *rdev,
 	}
 
 	list_del_init(&bss->list);
-	list_del_init(&bss->pub.nontrans_list);
 	rb_erase(&bss->rbn, &rdev->bss_tree);
 	rdev->bss_entries--;
 	WARN_ONCE((rdev->bss_entries == 0) ^ list_empty(&rdev->bss_list),
@@ -172,367 +155,6 @@ static bool __cfg80211_unlink_bss(struct cfg80211_registered_device *rdev,
 		  rdev->bss_entries, list_empty(&rdev->bss_list));
 	bss_ref_put(rdev, bss);
 	return true;
-}
-
-bool cfg80211_is_element_inherited(const struct element *elem,
-				   const struct element *non_inherit_elem)
-{
-	u8 id_len, ext_id_len, i, loop_len, id;
-	const u8 *list;
-
-	if (elem->id == WLAN_EID_MULTIPLE_BSSID)
-		return false;
-
-	if (!non_inherit_elem || non_inherit_elem->datalen < 2)
-		return true;
-
-	/*
-	 * non inheritance element format is:
-	 * ext ID (56) | IDs list len | list | extension IDs list len | list
-	 * Both lists are optional. Both lengths are mandatory.
-	 * This means valid length is:
-	 * elem_len = 1 (extension ID) + 2 (list len fields) + list lengths
-	 */
-	id_len = non_inherit_elem->data[1];
-	if (non_inherit_elem->datalen < 3 + id_len)
-		return true;
-
-	ext_id_len = non_inherit_elem->data[2 + id_len];
-	if (non_inherit_elem->datalen < 3 + id_len + ext_id_len)
-		return true;
-
-	if (elem->id == WLAN_EID_EXTENSION) {
-		if (!ext_id_len)
-			return true;
-		loop_len = ext_id_len;
-		list = &non_inherit_elem->data[3 + id_len];
-		id = elem->data[0];
-	} else {
-		if (!id_len)
-			return true;
-		loop_len = id_len;
-		list = &non_inherit_elem->data[2];
-		id = elem->id;
-	}
-
-	for (i = 0; i < loop_len; i++) {
-		if (list[i] == id)
-			return false;
-	}
-
-	return true;
-}
-EXPORT_SYMBOL(cfg80211_is_element_inherited);
-
-/**
- * cfg80211_handle_rnr_ie_for_mbssid() - parse and modify RNR IE for MBSSID
- *                                       feature
- * @elem: The pointer to RNR IE
- * @bssid_index: BSSID index from MBSSID index IE
- * @pos: The buffer pointer to save the transformed RNR IE, caller is expected
- *       to supply a buffer that is at least as big as @elem
- *
- * Per the description about Neighbor AP Information field about MLD
- * parameters subfield in section 9.4.2.170.2 of Draft P802.11be_D1.4.
- * If the reported AP is affiliated with the same MLD of the reporting AP,
- * the TBTT information is skipped; If the reported AP is affiliated with
- * the same MLD of the nontransmitted BSSID, the TBTT information is copied
- * and the MLD ID is changed to 0.
- *
- * Return: Length of the element written to @pos
- */
-static size_t cfg80211_handle_rnr_ie_for_mbssid(const struct element *elem,
-						u8 bssid_index, u8 *pos)
-{
-	size_t rnr_len;
-	const u8 *rnr, *data, *rnr_end;
-	u8 *rnr_new, *tbtt_info_field;
-	u8 tbtt_type, tbtt_len, tbtt_count;
-	u8 mld_pos, mld_id;
-	u32 i, copy_len;
-	/* The count of TBTT info field whose MLD ID equals to 0 in a neighbor
-	 * AP information field.
-	 */
-	u32 tbtt_info_field_count;
-	/* The total bytes of TBTT info fields whose MLD ID equals to 0 in
-	 * current RNR IE.
-	 */
-	u32 tbtt_info_field_len = 0;
-
-	rnr_new = pos;
-	rnr = (u8 *)elem;
-	rnr_len = elem->datalen;
-	rnr_end = rnr + rnr_len + 2;
-
-	/* Copy the header bytes for new rnr element */
-	pos[0] = rnr[0]; pos[1] = rnr[1];
-	pos += 2;
-	data = elem->data;
-	while (data < rnr_end) {
-		tbtt_type = u8_get_bits(data[0], IEEE80211_TBTT_TYPE_MASK);
-		tbtt_count = u8_get_bits(data[0], IEEE80211_TBTT_COUNT_MASK);
-		tbtt_len = data[1];
-
-		copy_len = tbtt_len * (tbtt_count + 1) +
-			   IEEE80211_NBR_AP_INFO_LEN;
-		if (data + copy_len > rnr_end)
-			return 0;
-
-		if (tbtt_len >=
-		    IEEE80211_TBTT_INFO_BSSID_SSID_BSS_PARAM_PSD_MLD_PARAM)
-			mld_pos =
-			    IEEE80211_TBTT_INFO_BSSID_SSID_BSS_PARAM_PSD;
-		else
-			mld_pos = 0;
-		/* If MLD params do not exist, copy this neighbor AP
-		 * information field.
-		 * Draft P802.11be_D1.4, tbtt_type value 1, 2 and 3
-		 * are reserved.
-		 */
-		if (mld_pos == 0 || tbtt_type != 0) {
-			memcpy(pos, data, copy_len);
-			pos += copy_len;
-			data += copy_len;
-			continue;
-		}
-
-		/* Copy neighbor_ap_info field as a per-byte
-		 * assignment to aboid memcopy.
-		 */
-		pos[0] = data[0];  pos[1] = data[1];
-		pos[2] = data[2];  pos[3] = data[3];
-		tbtt_info_field = pos;
-		pos += IEEE80211_NBR_AP_INFO_LEN;
-		data += IEEE80211_NBR_AP_INFO_LEN;
-
-		tbtt_info_field_count = 0;
-		for (i = 0; i < tbtt_count + 1; i++) {
-			mld_id = data[mld_pos];
-			/* Refer to Draft P802.11be_D1.4
-			 * 9.4.2.170.2 Neighbor AP Information field about
-			 * MLD parameters subfield
-			 */
-			if (mld_id == 0) {
-				/* Skip this TBTT information since this
-				 * reported AP is affiliated with the same MLD
-				 * of the reporting AP who sending the frame
-				 * carrying this element.
-				 */
-				tbtt_info_field_len += tbtt_len;
-				data += tbtt_len;
-				tbtt_info_field_count++;
-			} else if (mld_id == bssid_index) {
-				/* Copy this TBTT information and change MLD
-				 * to 0 as this reported AP is affiliated with
-				 * the same MLD of the nontransmitted BSSID.
-				 */
-				memcpy(pos, data, tbtt_len);
-				pos[mld_pos] = 0;
-				data += tbtt_len;
-				pos += tbtt_len;
-			} else {
-				memcpy(pos, data, tbtt_len);
-				data += tbtt_len;
-				pos += tbtt_len;
-			}
-		}
-		if (tbtt_info_field_count == (tbtt_count + 1)) {
-			/* If all the TBTT informations are skipped, then also
-			 * revert the neighbor AP info which has been copied.
-			 */
-			pos -= IEEE80211_NBR_AP_INFO_LEN;
-			tbtt_info_field_len += IEEE80211_NBR_AP_INFO_LEN;
-		} else {
-			u8p_replace_bits(&tbtt_info_field[0],
-					 tbtt_count - tbtt_info_field_count,
-					 IEEE80211_TBTT_COUNT_MASK);
-		}
-	}
-
-	rnr_new[1] = rnr_len - tbtt_info_field_len;
-	if (rnr_new[1] == 0)
-		pos = rnr_new;
-
-	return pos - rnr_new;
-}
-
-static size_t cfg80211_gen_new_ie(const u8 *ie, size_t ielen,
-				  const u8 *subelement, size_t subie_len,
-				  u8 *new_ie, u8 bssid_index, gfp_t gfp)
-{
-	u8 *pos, *tmp;
-	const u8 *tmp_old, *tmp_new;
-	const struct element *non_inherit_elem;
-	u8 *sub_copy;
-
-	/* copy subelement as we need to change its content to
-	 * mark an ie after it is processed.
-	 */
-	sub_copy = kmemdup(subelement, subie_len, gfp);
-	if (!sub_copy)
-		return 0;
-
-	pos = &new_ie[0];
-
-	/* set new ssid */
-	tmp_new = cfg80211_find_ie(WLAN_EID_SSID, sub_copy, subie_len);
-	if (tmp_new) {
-		memcpy(pos, tmp_new, tmp_new[1] + 2);
-		pos += (tmp_new[1] + 2);
-	}
-
-	/* get non inheritance list if exists */
-	non_inherit_elem =
-		cfg80211_find_ext_elem(WLAN_EID_EXT_NON_INHERITANCE,
-				       sub_copy, subie_len);
-
-	/* go through IEs in ie (skip SSID) and subelement,
-	 * merge them into new_ie
-	 */
-	tmp_old = cfg80211_find_ie(WLAN_EID_SSID, ie, ielen);
-	tmp_old = (tmp_old) ? tmp_old + tmp_old[1] + 2 : ie;
-
-	while (tmp_old + tmp_old[1] + 2 - ie <= ielen) {
-		if (tmp_old[0] == 0) {
-			tmp_old++;
-			continue;
-		}
-
-		if (tmp_old[0] == WLAN_EID_EXTENSION)
-			tmp = (u8 *)cfg80211_find_ext_ie(tmp_old[2], sub_copy,
-							 subie_len);
-		else
-			tmp = (u8 *)cfg80211_find_ie(tmp_old[0], sub_copy,
-						     subie_len);
-
-		if (!tmp) {
-			const struct element *old_elem = (void *)tmp_old;
-
-			/* ie in old ie but not in subelement */
-			if (tmp_old[0] == WLAN_EID_REDUCED_NEIGHBOR_REPORT) {
-				pos +=
-				  cfg80211_handle_rnr_ie_for_mbssid(old_elem,
-								    bssid_index,
-								    pos);
-			} else if (cfg80211_is_element_inherited(old_elem,
-								 non_inherit_elem)) {
-				memcpy(pos, tmp_old, tmp_old[1] + 2);
-				pos += tmp_old[1] + 2;
-			}
-		} else {
-			/* ie in transmitting ie also in subelement,
-			 * copy from subelement and flag the ie in subelement
-			 * as copied (by setting eid field to WLAN_EID_SSID,
-			 * which is skipped anyway).
-			 * For vendor ie, compare OUI + type + subType to
-			 * determine if they are the same ie.
-			 */
-			if (tmp_old[0] == WLAN_EID_VENDOR_SPECIFIC) {
-				if (!memcmp(tmp_old + 2, tmp + 2, 5)) {
-					/* same vendor ie, copy from
-					 * subelement
-					 */
-					memcpy(pos, tmp, tmp[1] + 2);
-					pos += tmp[1] + 2;
-					tmp[0] = WLAN_EID_SSID;
-				} else {
-					memcpy(pos, tmp_old, tmp_old[1] + 2);
-					pos += tmp_old[1] + 2;
-				}
-			} else {
-				/* copy ie from subelement into new ie */
-				memcpy(pos, tmp, tmp[1] + 2);
-				pos += tmp[1] + 2;
-				tmp[0] = WLAN_EID_SSID;
-			}
-		}
-
-		if (tmp_old + tmp_old[1] + 2 - ie == ielen)
-			break;
-
-		tmp_old += tmp_old[1] + 2;
-	}
-
-	/* go through subelement again to check if there is any ie not
-	 * copied to new ie, skip ssid, capability, bssid-index ie
-	 */
-	tmp_new = sub_copy;
-	while (tmp_new + tmp_new[1] + 2 - sub_copy <= subie_len) {
-		if (!(tmp_new[0] == WLAN_EID_NON_TX_BSSID_CAP ||
-		      tmp_new[0] == WLAN_EID_SSID)) {
-			memcpy(pos, tmp_new, tmp_new[1] + 2);
-			pos += tmp_new[1] + 2;
-		}
-		if (tmp_new + tmp_new[1] + 2 - sub_copy == subie_len)
-			break;
-		tmp_new += tmp_new[1] + 2;
-	}
-
-	kfree(sub_copy);
-	return pos - new_ie;
-}
-
-static bool is_bss(struct cfg80211_bss *a, const u8 *bssid,
-		   const u8 *ssid, size_t ssid_len)
-{
-	const struct cfg80211_bss_ies *ies;
-	const u8 *ssidie;
-
-	if (bssid && !ether_addr_equal(a->bssid, bssid))
-		return false;
-
-	if (!ssid)
-		return true;
-
-	ies = rcu_access_pointer(a->ies);
-	if (!ies)
-		return false;
-	ssidie = cfg80211_find_ie(WLAN_EID_SSID, ies->data, ies->len);
-	if (!ssidie)
-		return false;
-	if (ssidie[1] != ssid_len)
-		return false;
-	return memcmp(ssidie + 2, ssid, ssid_len) == 0;
-}
-
-static int
-cfg80211_add_nontrans_list(struct cfg80211_bss *trans_bss,
-			   struct cfg80211_bss *nontrans_bss)
-{
-	const u8 *ssid;
-	size_t ssid_len;
-	struct cfg80211_bss *bss = NULL;
-
-	rcu_read_lock();
-	ssid = ieee80211_bss_get_ie(nontrans_bss, WLAN_EID_SSID);
-	if (!ssid) {
-		rcu_read_unlock();
-		return -EINVAL;
-	}
-	ssid_len = ssid[1];
-	ssid = ssid + 2;
-
-	/* check if nontrans_bss is in the list */
-	list_for_each_entry(bss, &trans_bss->nontrans_list, nontrans_list) {
-		if (is_bss(bss, nontrans_bss->bssid, ssid, ssid_len)) {
-			rcu_read_unlock();
-			return 0;
-		}
-	}
-
-	rcu_read_unlock();
-
-	/* This is a bit weird - it's not on the list, but already on another
-	 * one! The only way that could happen is if there's some BSSID/SSID
-	 * shared by multiple APs in their multi-BSSID profiles, potentially
-	 * with hidden SSID mixed in ... ignore it.
-	 */
-	if (!list_empty(&nontrans_bss->nontrans_list))
-		return -EINVAL;
-
-	/* add to the list */
-	list_add_tail(&nontrans_bss->nontrans_list, &trans_bss->nontrans_list);
-	return 0;
 }
 
 static void __cfg80211_bss_expire(struct cfg80211_registered_device *rdev,
@@ -604,7 +226,7 @@ void ___cfg80211_scan_done(struct cfg80211_registered_device *rdev,
 	ASSERT_RTNL();
 
 	if (rdev->scan_msg) {
-		nl80211_send_scan_msg(rdev, rdev->scan_msg);
+		nl80211_send_scan_result(rdev, rdev->scan_msg);
 		rdev->scan_msg = NULL;
 		return;
 	}
@@ -623,7 +245,7 @@ void ___cfg80211_scan_done(struct cfg80211_registered_device *rdev,
 	if (wdev->netdev)
 		cfg80211_sme_scan_done(wdev->netdev);
 
-	if (!request->info.aborted &&
+	if (!request->aborted &&
 	    request->flags & NL80211_SCAN_FLAG_FLUSH) {
 		/* flush entries from previous scans */
 		spin_lock_bh(&rdev->bss_lock);
@@ -631,10 +253,10 @@ void ___cfg80211_scan_done(struct cfg80211_registered_device *rdev,
 		spin_unlock_bh(&rdev->bss_lock);
 	}
 
-	msg = nl80211_build_scan_msg(rdev, wdev, request->info.aborted);
+	msg = nl80211_build_scan_msg(rdev, wdev, request->aborted);
 
 #ifdef CONFIG_CFG80211_WEXT
-	if (wdev->netdev && !request->info.aborted) {
+	if (wdev->netdev && !request->aborted) {
 		memset(&wrqu, 0, sizeof(wrqu));
 
 		wireless_send_event(wdev->netdev, SIOCGIWSCAN, &wrqu, NULL);
@@ -650,7 +272,7 @@ void ___cfg80211_scan_done(struct cfg80211_registered_device *rdev,
 	if (!send_message)
 		rdev->scan_msg = msg;
 	else
-		nl80211_send_scan_msg(rdev, msg);
+		nl80211_send_scan_result(rdev, msg);
 }
 
 void __cfg80211_scan_done(struct work_struct *wk)
@@ -665,178 +287,101 @@ void __cfg80211_scan_done(struct work_struct *wk)
 	rtnl_unlock();
 }
 
-void cfg80211_scan_done(struct cfg80211_scan_request *request,
-			struct cfg80211_scan_info *info)
+void cfg80211_scan_done(struct cfg80211_scan_request *request, bool aborted)
 {
-	trace_cfg80211_scan_done(request, info);
+	trace_cfg80211_scan_done(request, aborted);
 	WARN_ON(request != wiphy_to_rdev(request->wiphy)->scan_req);
 
-	request->info = *info;
+	request->aborted = aborted;
 	request->notified = true;
 	queue_work(cfg80211_wq, &wiphy_to_rdev(request->wiphy)->scan_done_wk);
 }
 EXPORT_SYMBOL(cfg80211_scan_done);
 
-void cfg80211_add_sched_scan_req(struct cfg80211_registered_device *rdev,
-				 struct cfg80211_sched_scan_request *req)
-{
-	ASSERT_RTNL();
-
-	list_add_rcu(&req->list, &rdev->sched_scan_req_list);
-}
-
-static void cfg80211_del_sched_scan_req(struct cfg80211_registered_device *rdev,
-					struct cfg80211_sched_scan_request *req)
-{
-	ASSERT_RTNL();
-
-	list_del_rcu(&req->list);
-	kfree_rcu(req, rcu_head);
-}
-
-static struct cfg80211_sched_scan_request *
-cfg80211_find_sched_scan_req(struct cfg80211_registered_device *rdev, u64 reqid)
-{
-	struct cfg80211_sched_scan_request *pos;
-
-	WARN_ON_ONCE(!rcu_read_lock_held() && !lockdep_rtnl_is_held());
-
-	list_for_each_entry_rcu(pos, &rdev->sched_scan_req_list, list) {
-		if (pos->reqid == reqid)
-			return pos;
-	}
-	return NULL;
-}
-
-/*
- * Determines if a scheduled scan request can be handled. When a legacy
- * scheduled scan is running no other scheduled scan is allowed regardless
- * whether the request is for legacy or multi-support scan. When a multi-support
- * scheduled scan is running a request for legacy scan is not allowed. In this
- * case a request for multi-support scan can be handled if resources are
- * available, ie. struct wiphy::max_sched_scan_reqs limit is not yet reached.
- */
-int cfg80211_sched_scan_req_possible(struct cfg80211_registered_device *rdev,
-				     bool want_multi)
-{
-	struct cfg80211_sched_scan_request *pos;
-	int i = 0;
-
-	list_for_each_entry(pos, &rdev->sched_scan_req_list, list) {
-		/* request id zero means legacy in progress */
-		if (!i && !pos->reqid)
-			return -EINPROGRESS;
-		i++;
-	}
-
-	if (i) {
-		/* no legacy allowed when multi request(s) are active */
-		if (!want_multi)
-			return -EINPROGRESS;
-
-		/* resource limit reached */
-		if (i == rdev->wiphy.max_sched_scan_reqs)
-			return -ENOSPC;
-	}
-	return 0;
-}
-
-void cfg80211_sched_scan_results_wk(struct work_struct *work)
+void __cfg80211_sched_scan_results(struct work_struct *wk)
 {
 	struct cfg80211_registered_device *rdev;
-	struct cfg80211_sched_scan_request *req, *tmp;
+	struct cfg80211_sched_scan_request *request;
 
-	rdev = container_of(work, struct cfg80211_registered_device,
-			   sched_scan_res_wk);
+	rdev = container_of(wk, struct cfg80211_registered_device,
+			    sched_scan_results_wk);
 
 	rtnl_lock();
-	list_for_each_entry_safe(req, tmp, &rdev->sched_scan_req_list, list) {
-		if (req->report_results) {
-			req->report_results = false;
-			if (req->flags & NL80211_SCAN_FLAG_FLUSH) {
-				/* flush entries from previous scans */
-				spin_lock_bh(&rdev->bss_lock);
-				__cfg80211_bss_expire(rdev, req->scan_start);
-				spin_unlock_bh(&rdev->bss_lock);
-				req->scan_start = jiffies;
-			}
-			nl80211_send_sched_scan(req,
-						NL80211_CMD_SCHED_SCAN_RESULTS);
+
+	request = rtnl_dereference(rdev->sched_scan_req);
+
+	/* we don't have sched_scan_req anymore if the scan is stopping */
+	if (request) {
+		if (request->flags & NL80211_SCAN_FLAG_FLUSH) {
+			/* flush entries from previous scans */
+			spin_lock_bh(&rdev->bss_lock);
+			__cfg80211_bss_expire(rdev, request->scan_start);
+			spin_unlock_bh(&rdev->bss_lock);
+			request->scan_start = jiffies;
 		}
+		nl80211_send_sched_scan_results(rdev, request->dev);
 	}
+
 	rtnl_unlock();
 }
 
-void cfg80211_sched_scan_results(struct wiphy *wiphy, u64 reqid)
+void cfg80211_sched_scan_results(struct wiphy *wiphy)
 {
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-	struct cfg80211_sched_scan_request *request;
-
-	trace_cfg80211_sched_scan_results(wiphy, reqid);
+	trace_cfg80211_sched_scan_results(wiphy);
 	/* ignore if we're not scanning */
 
-	rcu_read_lock();
-	request = cfg80211_find_sched_scan_req(rdev, reqid);
-	if (request) {
-		request->report_results = true;
-		queue_work(cfg80211_wq, &rdev->sched_scan_res_wk);
-	}
-	rcu_read_unlock();
+	if (rcu_access_pointer(wiphy_to_rdev(wiphy)->sched_scan_req))
+		queue_work(cfg80211_wq,
+			   &wiphy_to_rdev(wiphy)->sched_scan_results_wk);
 }
 EXPORT_SYMBOL(cfg80211_sched_scan_results);
 
-void cfg80211_sched_scan_stopped_rtnl(struct wiphy *wiphy, u64 reqid)
+void cfg80211_sched_scan_stopped_rtnl(struct wiphy *wiphy)
 {
 	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
 
 	ASSERT_RTNL();
 
-	trace_cfg80211_sched_scan_stopped(wiphy, reqid);
+	trace_cfg80211_sched_scan_stopped(wiphy);
 
-	__cfg80211_stop_sched_scan(rdev, reqid, true);
+	__cfg80211_stop_sched_scan(rdev, true);
 }
 EXPORT_SYMBOL(cfg80211_sched_scan_stopped_rtnl);
 
-void cfg80211_sched_scan_stopped(struct wiphy *wiphy, u64 reqid)
+void cfg80211_sched_scan_stopped(struct wiphy *wiphy)
 {
 	rtnl_lock();
-	cfg80211_sched_scan_stopped_rtnl(wiphy, reqid);
+	cfg80211_sched_scan_stopped_rtnl(wiphy);
 	rtnl_unlock();
 }
 EXPORT_SYMBOL(cfg80211_sched_scan_stopped);
 
-int cfg80211_stop_sched_scan_req(struct cfg80211_registered_device *rdev,
-				 struct cfg80211_sched_scan_request *req,
-				 bool driver_initiated)
+int __cfg80211_stop_sched_scan(struct cfg80211_registered_device *rdev,
+			       bool driver_initiated)
 {
+	struct cfg80211_sched_scan_request *sched_scan_req;
+	struct net_device *dev;
+
 	ASSERT_RTNL();
 
+	if (!rdev->sched_scan_req)
+		return -ENOENT;
+
+	sched_scan_req = rtnl_dereference(rdev->sched_scan_req);
+	dev = sched_scan_req->dev;
+
 	if (!driver_initiated) {
-		int err = rdev_sched_scan_stop(rdev, req->dev, req->reqid);
+		int err = rdev_sched_scan_stop(rdev, dev);
 		if (err)
 			return err;
 	}
 
-	nl80211_send_sched_scan(req, NL80211_CMD_SCHED_SCAN_STOPPED);
+	nl80211_send_sched_scan(rdev, dev, NL80211_CMD_SCHED_SCAN_STOPPED);
 
-	cfg80211_del_sched_scan_req(rdev, req);
+	RCU_INIT_POINTER(rdev->sched_scan_req, NULL);
+	kfree_rcu(sched_scan_req, rcu_head);
 
 	return 0;
-}
-
-int __cfg80211_stop_sched_scan(struct cfg80211_registered_device *rdev,
-			       u64 reqid, bool driver_initiated)
-{
-	struct cfg80211_sched_scan_request *sched_scan_req;
-
-	ASSERT_RTNL();
-
-	sched_scan_req = cfg80211_find_sched_scan_req(rdev, reqid);
-	if (!sched_scan_req)
-		return -ENOENT;
-
-	return cfg80211_stop_sched_scan_req(rdev, sched_scan_req,
-					    driver_initiated);
 }
 
 void cfg80211_bss_age(struct cfg80211_registered_device *rdev,
@@ -856,43 +401,70 @@ void cfg80211_bss_expire(struct cfg80211_registered_device *rdev)
 	__cfg80211_bss_expire(rdev, jiffies - IEEE80211_SCAN_RESULT_EXPIRE);
 }
 
-const struct element *
-cfg80211_find_elem_match(u8 eid, const u8 *ies, unsigned int len,
-			 const u8 *match, unsigned int match_len,
-			 unsigned int match_offset)
+const u8 *cfg80211_find_ie_match(u8 eid, const u8 *ies, int len,
+				 const u8 *match, int match_len,
+				 int match_offset)
 {
-	const struct element *elem;
+	/* match_offset can't be smaller than 2, unless match_len is
+	 * zero, in which case match_offset must be zero as well.
+	 */
+	if (WARN_ON((match_len && match_offset < 2) ||
+		    (!match_len && match_offset)))
+		return NULL;
 
-	for_each_element_id(elem, eid, ies, len) {
-		if (elem->datalen >= match_offset + match_len &&
-		    !memcmp(elem->data + match_offset, match, match_len))
-			return elem;
+	while (len >= 2 && len >= ies[1] + 2) {
+		if ((ies[0] == eid) &&
+		    (ies[1] + 2 >= match_offset + match_len) &&
+		    !memcmp(ies + match_offset, match, match_len))
+			return ies;
+
+		len -= ies[1] + 2;
+		ies += ies[1] + 2;
 	}
 
 	return NULL;
 }
-EXPORT_SYMBOL(cfg80211_find_elem_match);
+EXPORT_SYMBOL(cfg80211_find_ie_match);
 
-const struct element *cfg80211_find_vendor_elem(unsigned int oui, int oui_type,
-						const u8 *ies,
-						unsigned int len)
+const u8 *cfg80211_find_vendor_ie(unsigned int oui, u8 oui_type,
+				  const u8 *ies, int len)
 {
-	const struct element *elem;
+	const u8 *ie;
 	u8 match[] = { oui >> 16, oui >> 8, oui, oui_type };
 	int match_len = (oui_type < 0) ? 3 : sizeof(match);
 
-	if (WARN_ON(oui_type > 0xff))
+	ie = cfg80211_find_ie_match(WLAN_EID_VENDOR_SPECIFIC, ies, len,
+				    match, match_len, 2);
+
+	if (ie && (ie[1] < 4))
 		return NULL;
 
-	elem = cfg80211_find_elem_match(WLAN_EID_VENDOR_SPECIFIC, ies, len,
-					match, match_len, 0);
-
-	if (!elem || elem->datalen < 4)
-		return NULL;
-
-	return elem;
+	return ie;
 }
-EXPORT_SYMBOL(cfg80211_find_vendor_elem);
+EXPORT_SYMBOL(cfg80211_find_vendor_ie);
+
+static bool is_bss(struct cfg80211_bss *a, const u8 *bssid,
+		   const u8 *ssid, size_t ssid_len)
+{
+	const struct cfg80211_bss_ies *ies;
+	const u8 *ssidie;
+
+	if (bssid && !ether_addr_equal(a->bssid, bssid))
+		return false;
+
+	if (!ssid)
+		return true;
+
+	ies = rcu_access_pointer(a->ies);
+	if (!ies)
+		return false;
+	ssidie = cfg80211_find_ie(WLAN_EID_SSID, ies->data, ies->len);
+	if (!ssidie)
+		return false;
+	if (ssidie[1] != ssid_len)
+		return false;
+	return memcmp(ssidie + 2, ssid, ssid_len) == 0;
+}
 
 /**
  * enum bss_compare_mode - BSS compare mode
@@ -1007,7 +579,7 @@ static int cmp_bss(struct cfg80211_bss *a,
 }
 
 static bool cfg80211_bss_type_match(u16 capability,
-				    enum nl80211_band band,
+				    enum ieee80211_band band,
 				    enum ieee80211_bss_type bss_type)
 {
 	bool ret = true;
@@ -1016,7 +588,7 @@ static bool cfg80211_bss_type_match(u16 capability,
 	if (bss_type == IEEE80211_BSS_TYPE_ANY)
 		return ret;
 
-	if (band == NL80211_BAND_60GHZ) {
+	if (band == IEEE80211_BAND_60GHZ) {
 		mask = WLAN_CAPABILITY_DMG_TYPE_MASK;
 		switch (bss_type) {
 		case IEEE80211_BSS_TYPE_ESS:
@@ -1228,111 +800,18 @@ static bool cfg80211_combine_bsses(struct cfg80211_registered_device *rdev,
 	return true;
 }
 
-struct cfg80211_non_tx_bss {
-	struct cfg80211_bss *tx_bss;
-	u8 max_bssid_indicator;
-	u8 bssid_index;
-};
-
-static bool
-cfg80211_update_known_bss(struct cfg80211_registered_device *rdev,
-			  struct cfg80211_internal_bss *known,
-			  struct cfg80211_internal_bss *new,
-			  bool signal_valid)
-{
-	lockdep_assert_held(&rdev->bss_lock);
-
-	/* Update IEs */
-	if (rcu_access_pointer(new->pub.proberesp_ies)) {
-		const struct cfg80211_bss_ies *old;
-
-		old = rcu_access_pointer(known->pub.proberesp_ies);
-
-		rcu_assign_pointer(known->pub.proberesp_ies,
-				   new->pub.proberesp_ies);
-		/* Override possible earlier Beacon frame IEs */
-		rcu_assign_pointer(known->pub.ies,
-				   new->pub.proberesp_ies);
-		if (old)
-			kfree_rcu((struct cfg80211_bss_ies *)old, rcu_head);
-	} else if (rcu_access_pointer(new->pub.beacon_ies)) {
-		const struct cfg80211_bss_ies *old;
-		struct cfg80211_internal_bss *bss;
-
-		if (known->pub.hidden_beacon_bss &&
-		    !list_empty(&known->hidden_list)) {
-			const struct cfg80211_bss_ies *f;
-
-			/* The known BSS struct is one of the probe
-			 * response members of a group, but we're
-			 * receiving a beacon (beacon_ies in the new
-			 * bss is used). This can only mean that the
-			 * AP changed its beacon from not having an
-			 * SSID to showing it, which is confusing so
-			 * drop this information.
-			 */
-
-			f = rcu_access_pointer(new->pub.beacon_ies);
-			kfree_rcu((struct cfg80211_bss_ies *)f, rcu_head);
-			return false;
-		}
-
-		old = rcu_access_pointer(known->pub.beacon_ies);
-
-		rcu_assign_pointer(known->pub.beacon_ies, new->pub.beacon_ies);
-
-		/* Override IEs if they were from a beacon before */
-		if (old == rcu_access_pointer(known->pub.ies))
-			rcu_assign_pointer(known->pub.ies, new->pub.beacon_ies);
-
-		/* Assign beacon IEs to all sub entries */
-		list_for_each_entry(bss, &known->hidden_list, hidden_list) {
-			const struct cfg80211_bss_ies *ies;
-
-			ies = rcu_access_pointer(bss->pub.beacon_ies);
-			WARN_ON(ies != old);
-
-			rcu_assign_pointer(bss->pub.beacon_ies,
-					   new->pub.beacon_ies);
-		}
-
-		if (old)
-			kfree_rcu((struct cfg80211_bss_ies *)old, rcu_head);
-	}
-
-	known->pub.beacon_interval = new->pub.beacon_interval;
-
-	/* don't update the signal if beacon was heard on
-	 * adjacent channel.
-	 */
-	if (signal_valid)
-		known->pub.signal = new->pub.signal;
-	known->pub.capability = new->pub.capability;
-	known->ts = new->ts;
-	known->ts_boottime = new->ts_boottime;
-	known->parent_tsf = new->parent_tsf;
-	known->pub.chains = new->pub.chains;
-	memcpy(known->pub.chain_signal, new->pub.chain_signal,
-	       IEEE80211_MAX_CHAINS);
-	ether_addr_copy(known->parent_bssid, new->parent_bssid);
-	known->pub.max_bssid_indicator = new->pub.max_bssid_indicator;
-	known->pub.bssid_index = new->pub.bssid_index;
-
-	return true;
-}
-
 /* Returned bss is reference counted and must be cleaned up appropriately. */
-struct cfg80211_internal_bss *
+static struct cfg80211_internal_bss *
 cfg80211_bss_update(struct cfg80211_registered_device *rdev,
 		    struct cfg80211_internal_bss *tmp,
-		    bool signal_valid, unsigned long ts)
+		    bool signal_valid)
 {
 	struct cfg80211_internal_bss *found = NULL;
 
 	if (WARN_ON(!tmp->pub.channel))
 		return NULL;
 
-	tmp->ts = ts;
+	tmp->ts = jiffies;
 
 	spin_lock_bh(&rdev->bss_lock);
 
@@ -1344,8 +823,81 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
 	found = rb_find_bss(rdev, tmp, BSS_CMP_REGULAR);
 
 	if (found) {
-		if (!cfg80211_update_known_bss(rdev, found, tmp, signal_valid))
-			goto drop;
+		/* Update IEs */
+		if (rcu_access_pointer(tmp->pub.proberesp_ies)) {
+			const struct cfg80211_bss_ies *old;
+
+			old = rcu_access_pointer(found->pub.proberesp_ies);
+
+			rcu_assign_pointer(found->pub.proberesp_ies,
+					   tmp->pub.proberesp_ies);
+			/* Override possible earlier Beacon frame IEs */
+			rcu_assign_pointer(found->pub.ies,
+					   tmp->pub.proberesp_ies);
+			if (old)
+				kfree_rcu((struct cfg80211_bss_ies *)old,
+					  rcu_head);
+		} else if (rcu_access_pointer(tmp->pub.beacon_ies)) {
+			const struct cfg80211_bss_ies *old;
+			struct cfg80211_internal_bss *bss;
+
+			if (found->pub.hidden_beacon_bss &&
+			    !list_empty(&found->hidden_list)) {
+				const struct cfg80211_bss_ies *f;
+
+				/*
+				 * The found BSS struct is one of the probe
+				 * response members of a group, but we're
+				 * receiving a beacon (beacon_ies in the tmp
+				 * bss is used). This can only mean that the
+				 * AP changed its beacon from not having an
+				 * SSID to showing it, which is confusing so
+				 * drop this information.
+				 */
+
+				f = rcu_access_pointer(tmp->pub.beacon_ies);
+				kfree_rcu((struct cfg80211_bss_ies *)f,
+					  rcu_head);
+				goto drop;
+			}
+
+			old = rcu_access_pointer(found->pub.beacon_ies);
+
+			rcu_assign_pointer(found->pub.beacon_ies,
+					   tmp->pub.beacon_ies);
+
+			/* Override IEs if they were from a beacon before */
+			if (old == rcu_access_pointer(found->pub.ies))
+				rcu_assign_pointer(found->pub.ies,
+						   tmp->pub.beacon_ies);
+
+			/* Assign beacon IEs to all sub entries */
+			list_for_each_entry(bss, &found->hidden_list,
+					    hidden_list) {
+				const struct cfg80211_bss_ies *ies;
+
+				ies = rcu_access_pointer(bss->pub.beacon_ies);
+				WARN_ON(ies != old);
+
+				rcu_assign_pointer(bss->pub.beacon_ies,
+						   tmp->pub.beacon_ies);
+			}
+
+			if (old)
+				kfree_rcu((struct cfg80211_bss_ies *)old,
+					  rcu_head);
+		}
+
+		found->pub.beacon_interval = tmp->pub.beacon_interval;
+		/*
+		 * don't update the signal if beacon was heard on
+		 * adjacent channel.
+		 */
+		if (signal_valid)
+			found->pub.signal = tmp->pub.signal;
+		found->pub.capability = tmp->pub.capability;
+		found->ts = tmp->ts;
+		found->ts_boottime = tmp->ts_boottime;
 	} else {
 		struct cfg80211_internal_bss *new;
 		struct cfg80211_internal_bss *hidden;
@@ -1370,9 +922,6 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
 		memcpy(new, tmp, sizeof(*new));
 		new->refcount = 1;
 		INIT_LIST_HEAD(&new->hidden_list);
-		INIT_LIST_HEAD(&new->pub.nontrans_list);
-		/* we'll set this later if it was non-NULL */
-		new->pub.transmitted_bss = NULL;
 
 		if (rcu_access_pointer(tmp->pub.proberesp_ies)) {
 			hidden = rb_find_bss(rdev, tmp, BSS_CMP_HIDE_ZLEN);
@@ -1395,26 +944,17 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
 			 * be grouped with this beacon for updates ...
 			 */
 			if (!cfg80211_combine_bsses(rdev, new)) {
-				bss_ref_put(rdev, new);
+				kfree(new);
 				goto drop;
 			}
 		}
 
 		if (rdev->bss_entries >= bss_entries_limit &&
 		    !cfg80211_bss_expire_oldest(rdev)) {
-			bss_ref_put(rdev, new);
+			if (!list_empty(&new->hidden_list))
+				list_del(&new->hidden_list);
+			kfree(new);
 			goto drop;
-		}
-
-		/* This must be before the call to bss_ref_get */
-		if (tmp->pub.transmitted_bss) {
-			struct cfg80211_internal_bss *pbss =
-				container_of(tmp->pub.transmitted_bss,
-					     struct cfg80211_internal_bss,
-					     pub);
-
-			new->pub.transmitted_bss = tmp->pub.transmitted_bss;
-			bss_ref_get(rdev, pbss);
 		}
 
 		list_add_tail(&new->list, &rdev->bss_list);
@@ -1433,23 +973,16 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
 	return NULL;
 }
 
-/*
- * Update RX channel information based on the available frame payload
- * information. This is mainly for the 2.4 GHz band where frames can be received
- * from neighboring channels and the Beacon frames use the DSSS Parameter Set
- * element to indicate the current (transmitting) channel, but this might also
- * be needed on other bands if RX frequency does not match with the actual
- * operating channel of a BSS.
- */
 static struct ieee80211_channel *
 cfg80211_get_bss_channel(struct wiphy *wiphy, const u8 *ie, size_t ielen,
-			 struct ieee80211_channel *channel,
-			 enum nl80211_bss_scan_width scan_width)
+			 struct ieee80211_channel *channel)
 {
 	const u8 *tmp;
 	u32 freq;
 	int channel_number = -1;
-	struct ieee80211_channel *alt_channel;
+
+	if (channel->band != IEEE80211_BAND_2GHZ)
+		return channel;
 
 	tmp = cfg80211_find_ie(WLAN_EID_DS_PARAMS, ie, ielen);
 	if (tmp && tmp[1] == 1) {
@@ -1463,64 +996,32 @@ cfg80211_get_bss_channel(struct wiphy *wiphy, const u8 *ie, size_t ielen,
 		}
 	}
 
-	if (channel_number < 0) {
-		/* No channel information in frame payload */
+	if (channel_number < 0)
 		return channel;
-	}
 
 	freq = ieee80211_channel_to_frequency(channel_number, channel->band);
-	alt_channel = ieee80211_get_channel(wiphy, freq);
-	if (!alt_channel) {
-		if (channel->band == NL80211_BAND_2GHZ) {
-			/*
-			 * Better not allow unexpected channels when that could
-			 * be going beyond the 1-11 range (e.g., discovering
-			 * BSS on channel 12 when radio is configured for
-			 * channel 11.
-			 */
-			return NULL;
-		}
-
-		/* No match for the payload channel number - ignore it */
-		return channel;
-	}
-
-	if (scan_width == NL80211_BSS_CHAN_WIDTH_10 ||
-	    scan_width == NL80211_BSS_CHAN_WIDTH_5) {
-		/*
-		 * Ignore channel number in 5 and 10 MHz channels where there
-		 * may not be an n:1 or 1:n mapping between frequencies and
-		 * channel numbers.
-		 */
-		return channel;
-	}
-
-	/*
-	 * Use the channel determined through the payload channel number
-	 * instead of the RX channel reported by the driver.
-	 */
-	if (alt_channel->flags & IEEE80211_CHAN_DISABLED)
+	channel = ieee80211_get_channel(wiphy, freq);
+	if (!channel)
 		return NULL;
-	return alt_channel;
+	if (channel->flags & IEEE80211_CHAN_DISABLED)
+		return NULL;
+	return channel;
 }
 
 /* Returned bss is reference counted and must be cleaned up appropriately. */
-static struct cfg80211_bss *
-cfg80211_inform_single_bss_data(struct wiphy *wiphy,
-				struct cfg80211_inform_bss *data,
-				enum cfg80211_bss_frame_type ftype,
-				const u8 *bssid, u64 tsf, u16 capability,
-				u16 beacon_interval, const u8 *ie, size_t ielen,
-				struct cfg80211_non_tx_bss *non_tx_data,
-				gfp_t gfp)
+struct cfg80211_bss *
+cfg80211_inform_bss_data(struct wiphy *wiphy,
+			 struct cfg80211_inform_bss *data,
+			 enum cfg80211_bss_frame_type ftype,
+			 const u8 *bssid, u64 tsf, u16 capability,
+			 u16 beacon_interval, const u8 *ie, size_t ielen,
+			 gfp_t gfp)
 {
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
 	struct cfg80211_bss_ies *ies;
 	struct ieee80211_channel *channel;
 	struct cfg80211_internal_bss tmp = {}, *res;
 	int bss_type;
 	bool signal_valid;
-	unsigned long ts;
 
 	if (WARN_ON(!wiphy))
 		return NULL;
@@ -1529,8 +1030,7 @@ cfg80211_inform_single_bss_data(struct wiphy *wiphy,
 		    (data->signal < 0 || data->signal > 100)))
 		return NULL;
 
-	channel = cfg80211_get_bss_channel(wiphy, ie, ielen, data->chan,
-					   data->scan_width);
+	channel = cfg80211_get_bss_channel(wiphy, ie, ielen, data->chan);
 	if (!channel)
 		return NULL;
 
@@ -1541,14 +1041,6 @@ cfg80211_inform_single_bss_data(struct wiphy *wiphy,
 	tmp.pub.beacon_interval = beacon_interval;
 	tmp.pub.capability = capability;
 	tmp.ts_boottime = data->boottime_ns;
-	if (non_tx_data) {
-		tmp.pub.transmitted_bss = non_tx_data->tx_bss;
-		ts = bss_from_pub(non_tx_data->tx_bss)->ts;
-		tmp.pub.bssid_index = non_tx_data->bssid_index;
-		tmp.pub.max_bssid_indicator = non_tx_data->max_bssid_indicator;
-	} else {
-		ts = jiffies;
-	}
 
 	/*
 	 * If we do not know here whether the IEs are from a Beacon or Probe
@@ -1569,7 +1061,7 @@ cfg80211_inform_single_bss_data(struct wiphy *wiphy,
 	switch (ftype) {
 	case CFG80211_BSS_FTYPE_BEACON:
 		ies->from_beacon = true;
-		/* fall through */
+		/* fall through to assign */
 	case CFG80211_BSS_FTYPE_UNKNOWN:
 		rcu_assign_pointer(tmp.pub.beacon_ies, ies);
 		break;
@@ -1581,11 +1073,11 @@ cfg80211_inform_single_bss_data(struct wiphy *wiphy,
 
 	signal_valid = abs(data->chan->center_freq - channel->center_freq) <=
 		wiphy->max_adj_channel_rssi_comp;
-	res = cfg80211_bss_update(wiphy_to_rdev(wiphy), &tmp, signal_valid, ts);
+	res = cfg80211_bss_update(wiphy_to_rdev(wiphy), &tmp, signal_valid);
 	if (!res)
 		return NULL;
 
-	if (channel->band == NL80211_BAND_60GHZ) {
+	if (channel->band == IEEE80211_BAND_60GHZ) {
 		bss_type = res->pub.capability & WLAN_CAPABILITY_DMG_TYPE_MASK;
 		if (bss_type == WLAN_CAPABILITY_DMG_TYPE_AP ||
 		    bss_type == WLAN_CAPABILITY_DMG_TYPE_PBSS)
@@ -1595,361 +1087,19 @@ cfg80211_inform_single_bss_data(struct wiphy *wiphy,
 			regulatory_hint_found_beacon(wiphy, channel, gfp);
 	}
 
-	if (non_tx_data) {
-		/* this is a nontransmitting bss, we need to add it to
-		 * transmitting bss' list if it is not there
-		 */
-		spin_lock_bh(&rdev->bss_lock);
-		if (cfg80211_add_nontrans_list(non_tx_data->tx_bss,
-					       &res->pub)) {
-			if (__cfg80211_unlink_bss(rdev, res)) {
-				rdev->bss_generation++;
-				res = NULL;
-			}
-		}
-		spin_unlock_bh(&rdev->bss_lock);
-
-		if (!res)
-			return NULL;
-	}
-
 	trace_cfg80211_return_bss(&res->pub);
 	/* cfg80211_bss_update gives us a referenced result */
 	return &res->pub;
 }
-
-static const struct element
-*cfg80211_get_profile_continuation(const u8 *ie, size_t ielen,
-				   const struct element *mbssid_elem,
-				   const struct element *sub_elem)
-{
-	const u8 *mbssid_end = mbssid_elem->data + mbssid_elem->datalen;
-	const struct element *next_mbssid;
-	const struct element *next_sub;
-
-	next_mbssid = cfg80211_find_elem(WLAN_EID_MULTIPLE_BSSID,
-					 mbssid_end,
-					 ielen - (mbssid_end - ie));
-
-	/*
-	 * If is is not the last subelement in current MBSSID IE or there isn't
-	 * a next MBSSID IE - profile is complete.
-	*/
-	if ((sub_elem->data + sub_elem->datalen < mbssid_end - 1) ||
-	    !next_mbssid)
-		return NULL;
-
-	/* For any length error, just return NULL */
-
-	if (next_mbssid->datalen < 4)
-		return NULL;
-
-	next_sub = (void *)&next_mbssid->data[1];
-
-	if (next_mbssid->data + next_mbssid->datalen <
-	    next_sub->data + next_sub->datalen)
-		return NULL;
-
-	if (next_sub->id != 0 || next_sub->datalen < 2)
-		return NULL;
-
-	/*
-	 * Check if the first element in the next sub element is a start
-	 * of a new profile
-	 */
-	return next_sub->data[0] == WLAN_EID_NON_TX_BSSID_CAP ?
-	       NULL : next_mbssid;
-}
-
-size_t cfg80211_merge_profile(const u8 *ie, size_t ielen,
-			      const struct element *mbssid_elem,
-			      const struct element *sub_elem,
-			      u8 *merged_ie, size_t max_copy_len)
-{
-	size_t copied_len = sub_elem->datalen;
-	const struct element *next_mbssid;
-
-	if (sub_elem->datalen > max_copy_len)
-		return 0;
-
-	memcpy(merged_ie, sub_elem->data, sub_elem->datalen);
-
-	while ((next_mbssid = cfg80211_get_profile_continuation(ie, ielen,
-								mbssid_elem,
-								sub_elem))) {
-		const struct element *next_sub = (void *)&next_mbssid->data[1];
-
-		if (copied_len + next_sub->datalen > max_copy_len)
-			break;
-		memcpy(merged_ie + copied_len, next_sub->data,
-		       next_sub->datalen);
-		copied_len += next_sub->datalen;
-	}
-
-	return copied_len;
-}
-EXPORT_SYMBOL(cfg80211_merge_profile);
-
-static void cfg80211_parse_mbssid_data(struct wiphy *wiphy,
-				       struct cfg80211_inform_bss *data,
-				       enum cfg80211_bss_frame_type ftype,
-				       const u8 *bssid, u64 tsf,
-				       u16 beacon_interval, const u8 *ie,
-				       size_t ielen,
-				       struct cfg80211_non_tx_bss *non_tx_data,
-				       gfp_t gfp)
-{
-	const u8 *mbssid_index_ie;
-	const struct element *elem, *sub;
-	size_t new_ie_len;
-	u8 new_bssid[ETH_ALEN];
-	u8 *new_ie, *profile;
-	u64 seen_indices = 0;
-	u16 capability;
-	struct cfg80211_bss *bss;
-	u8 bssid_index;
-
-	if (!non_tx_data)
-		return;
-	if (!cfg80211_find_ie(WLAN_EID_MULTIPLE_BSSID, ie, ielen))
-		return;
-	if (!wiphy->support_mbssid)
-		return;
-	if (wiphy->support_only_he_mbssid &&
-	    !cfg80211_find_ext_ie(WLAN_EID_EXT_HE_CAPABILITY, ie, ielen))
-		return;
-
-	new_ie = kmalloc(IEEE80211_MAX_DATA_LEN, gfp);
-	if (!new_ie)
-		return;
-
-	profile = kmalloc(ielen, gfp);
-	if (!profile)
-		goto out;
-
-	for_each_element_id(elem, WLAN_EID_MULTIPLE_BSSID, ie, ielen) {
-		if (elem->datalen < 4)
-			continue;
-		if (elem->data[0] < 1 || (int)elem->data[0] > 8)
-			continue;
-		for_each_element(sub, elem->data + 1, elem->datalen - 1) {
-			u8 profile_len;
-
-			if (sub->id != 0 || sub->datalen < 4) {
-				/* not a valid BSS profile */
-				continue;
-			}
-
-			if (sub->data[0] != WLAN_EID_NON_TX_BSSID_CAP ||
-			    sub->data[1] != 2) {
-				/* The first element within the Nontransmitted
-				 * BSSID Profile is not the Nontransmitted
-				 * BSSID Capability element.
-				 */
-				continue;
-			}
-
-			memset(profile, 0, ielen);
-			profile_len = cfg80211_merge_profile(ie, ielen,
-							     elem,
-							     sub,
-							     profile,
-							     ielen);
-
-			/* found a Nontransmitted BSSID Profile */
-			mbssid_index_ie = cfg80211_find_ie
-				(WLAN_EID_MULTI_BSSID_IDX,
-				 profile, profile_len);
-			if (!mbssid_index_ie || mbssid_index_ie[1] < 1 ||
-			    mbssid_index_ie[2] == 0 ||
-			    mbssid_index_ie[2] > 46) {
-				/* No valid Multiple BSSID-Index element */
-				continue;
-			}
-
-			if (seen_indices & BIT_ULL(mbssid_index_ie[2]))
-				/* We don't support legacy split of a profile */
-				net_dbg_ratelimited("Partial info for BSSID index %d\n",
-						    mbssid_index_ie[2]);
-
-			seen_indices |= BIT_ULL(mbssid_index_ie[2]);
-
-			non_tx_data->bssid_index = mbssid_index_ie[2];
-			non_tx_data->max_bssid_indicator = elem->data[0];
-			bssid_index = non_tx_data->bssid_index;
-
-			cfg80211_gen_new_bssid(bssid,
-					       non_tx_data->max_bssid_indicator,
-					       non_tx_data->bssid_index,
-					       new_bssid);
-			memset(new_ie, 0, IEEE80211_MAX_DATA_LEN);
-			new_ie_len = cfg80211_gen_new_ie(ie, ielen,
-							 profile,
-							 profile_len, new_ie,
-							 bssid_index, gfp);
-			if (!new_ie_len)
-				continue;
-
-			capability = get_unaligned_le16(profile + 2);
-			bss = cfg80211_inform_single_bss_data(wiphy, data,
-							      ftype,
-							      new_bssid, tsf,
-							      capability,
-							      beacon_interval,
-							      new_ie,
-							      new_ie_len,
-							      non_tx_data,
-							      gfp);
-			if (!bss)
-				break;
-			cfg80211_put_bss(wiphy, bss);
-		}
-	}
-
-out:
-	kfree(new_ie);
-	kfree(profile);
-}
-
-struct cfg80211_bss *
-cfg80211_inform_bss_data(struct wiphy *wiphy,
-			 struct cfg80211_inform_bss *data,
-			 enum cfg80211_bss_frame_type ftype,
-			 const u8 *bssid, u64 tsf, u16 capability,
-			 u16 beacon_interval, const u8 *ie, size_t ielen,
-			 gfp_t gfp)
-{
-	struct cfg80211_bss *res;
-	struct cfg80211_non_tx_bss non_tx_data;
-
-	res = cfg80211_inform_single_bss_data(wiphy, data, ftype, bssid, tsf,
-					      capability, beacon_interval, ie,
-					      ielen, NULL, gfp);
-	if (!res)
-		return NULL;
-	non_tx_data.tx_bss = res;
-	cfg80211_parse_mbssid_data(wiphy, data, ftype, bssid, tsf,
-				   beacon_interval, ie, ielen, &non_tx_data,
-				   gfp);
-	return res;
-}
 EXPORT_SYMBOL(cfg80211_inform_bss_data);
 
-static void
-cfg80211_parse_mbssid_frame_data(struct wiphy *wiphy,
-				 struct cfg80211_inform_bss *data,
-				 struct ieee80211_mgmt *mgmt, size_t len,
-				 struct cfg80211_non_tx_bss *non_tx_data,
-				 gfp_t gfp)
-{
-	enum cfg80211_bss_frame_type ftype;
-	const u8 *ie = mgmt->u.probe_resp.variable;
-	size_t ielen = len - offsetof(struct ieee80211_mgmt,
-				      u.probe_resp.variable);
-
-	ftype = ieee80211_is_beacon(mgmt->frame_control) ?
-		CFG80211_BSS_FTYPE_BEACON : CFG80211_BSS_FTYPE_PRESP;
-
-	cfg80211_parse_mbssid_data(wiphy, data, ftype, mgmt->bssid,
-				   le64_to_cpu(mgmt->u.probe_resp.timestamp),
-				   le16_to_cpu(mgmt->u.probe_resp.beacon_int),
-				   ie, ielen, non_tx_data, gfp);
-}
-
-static void
-cfg80211_update_notlisted_nontrans(struct wiphy *wiphy,
-				   struct cfg80211_bss *nontrans_bss,
-				   struct ieee80211_mgmt *mgmt, size_t len)
-{
-	u8 *ie, *new_ie, *pos;
-	const u8 *nontrans_ssid, *trans_ssid, *mbssid;
-	size_t ielen = len - offsetof(struct ieee80211_mgmt,
-				      u.probe_resp.variable);
-	size_t new_ie_len;
-	struct cfg80211_bss_ies *new_ies;
-	const struct cfg80211_bss_ies *old;
-	size_t cpy_len;
-
-	lockdep_assert_held(&wiphy_to_rdev(wiphy)->bss_lock);
-
-	ie = mgmt->u.probe_resp.variable;
-
-	new_ie_len = ielen;
-	trans_ssid = cfg80211_find_ie(WLAN_EID_SSID, ie, ielen);
-	if (!trans_ssid)
-		return;
-	new_ie_len -= trans_ssid[1];
-	mbssid = cfg80211_find_ie(WLAN_EID_MULTIPLE_BSSID, ie, ielen);
-	/*
-	 * It's not valid to have the MBSSID element before SSID
-	 * ignore if that happens - the code below assumes it is
-	 * after (while copying things inbetween).
-	 */
-	if (!mbssid || mbssid < trans_ssid)
-		return;
-	new_ie_len -= mbssid[1];
-
-	nontrans_ssid = ieee80211_bss_get_ie(nontrans_bss, WLAN_EID_SSID);
-	if (!nontrans_ssid)
-		return;
-
-	new_ie_len += nontrans_ssid[1];
-
-	/* generate new ie for nontrans BSS
-	 * 1. replace SSID with nontrans BSS' SSID
-	 * 2. skip MBSSID IE
-	 */
-	new_ie = kzalloc(new_ie_len, GFP_ATOMIC);
-	if (!new_ie)
-		return;
-
-	new_ies = kzalloc(sizeof(*new_ies) + new_ie_len, GFP_ATOMIC);
-	if (!new_ies)
-		goto out_free;
-
-	pos = new_ie;
-
-	/* copy the nontransmitted SSID */
-	cpy_len = nontrans_ssid[1] + 2;
-	memcpy(pos, nontrans_ssid, cpy_len);
-	pos += cpy_len;
-	/* copy the IEs between SSID and MBSSID */
-	cpy_len = trans_ssid[1] + 2;
-	memcpy(pos, (trans_ssid + cpy_len), (mbssid - (trans_ssid + cpy_len)));
-	pos += (mbssid - (trans_ssid + cpy_len));
-	/* copy the IEs after MBSSID */
-	cpy_len = mbssid[1] + 2;
-	memcpy(pos, mbssid + cpy_len, ((ie + ielen) - (mbssid + cpy_len)));
-
-	/* update ie */
-	new_ies->len = new_ie_len;
-	new_ies->tsf = le64_to_cpu(mgmt->u.probe_resp.timestamp);
-	new_ies->from_beacon = ieee80211_is_beacon(mgmt->frame_control);
-	memcpy(new_ies->data, new_ie, new_ie_len);
-	if (ieee80211_is_probe_resp(mgmt->frame_control)) {
-		old = rcu_access_pointer(nontrans_bss->proberesp_ies);
-		rcu_assign_pointer(nontrans_bss->proberesp_ies, new_ies);
-		rcu_assign_pointer(nontrans_bss->ies, new_ies);
-		if (old)
-			kfree_rcu((struct cfg80211_bss_ies *)old, rcu_head);
-	} else {
-		old = rcu_access_pointer(nontrans_bss->beacon_ies);
-		rcu_assign_pointer(nontrans_bss->beacon_ies, new_ies);
-		rcu_assign_pointer(nontrans_bss->ies, new_ies);
-		if (old)
-			kfree_rcu((struct cfg80211_bss_ies *)old, rcu_head);
-	}
-
-out_free:
-	kfree(new_ie);
-}
-
 /* cfg80211_inform_bss_width_frame helper */
-static struct cfg80211_bss *
-cfg80211_inform_single_bss_frame_data(struct wiphy *wiphy,
-				      struct cfg80211_inform_bss *data,
-				      struct ieee80211_mgmt *mgmt, size_t len,
-				      gfp_t gfp)
+struct cfg80211_bss *
+cfg80211_inform_bss_frame_data(struct wiphy *wiphy,
+			       struct cfg80211_inform_bss *data,
+			       struct ieee80211_mgmt *mgmt, size_t len,
+			       gfp_t gfp)
+
 {
 	struct cfg80211_internal_bss tmp = {}, *res;
 	struct cfg80211_bss_ies *ies;
@@ -1978,7 +1128,7 @@ cfg80211_inform_single_bss_frame_data(struct wiphy *wiphy,
 		return NULL;
 
 	channel = cfg80211_get_bss_channel(wiphy, mgmt->u.beacon.variable,
-					   ielen, data->chan, data->scan_width);
+					   ielen, data->chan);
 	if (!channel)
 		return NULL;
 
@@ -1995,7 +1145,7 @@ cfg80211_inform_single_bss_frame_data(struct wiphy *wiphy,
 	else
 		rcu_assign_pointer(tmp.pub.beacon_ies, ies);
 	rcu_assign_pointer(tmp.pub.ies, ies);
-
+	
 	memcpy(tmp.pub.bssid, mgmt->bssid, ETH_ALEN);
 	tmp.pub.channel = channel;
 	tmp.pub.scan_width = data->scan_width;
@@ -2003,19 +1153,14 @@ cfg80211_inform_single_bss_frame_data(struct wiphy *wiphy,
 	tmp.pub.beacon_interval = le16_to_cpu(mgmt->u.probe_resp.beacon_int);
 	tmp.pub.capability = le16_to_cpu(mgmt->u.probe_resp.capab_info);
 	tmp.ts_boottime = data->boottime_ns;
-	tmp.parent_tsf = data->parent_tsf;
-	tmp.pub.chains = data->chains;
-	memcpy(tmp.pub.chain_signal, data->chain_signal, IEEE80211_MAX_CHAINS);
-	ether_addr_copy(tmp.parent_bssid, data->parent_bssid);
 
 	signal_valid = abs(data->chan->center_freq - channel->center_freq) <=
 		wiphy->max_adj_channel_rssi_comp;
-	res = cfg80211_bss_update(wiphy_to_rdev(wiphy), &tmp, signal_valid,
-				  jiffies);
+	res = cfg80211_bss_update(wiphy_to_rdev(wiphy), &tmp, signal_valid);
 	if (!res)
 		return NULL;
 
-	if (channel->band == NL80211_BAND_60GHZ) {
+	if (channel->band == IEEE80211_BAND_60GHZ) {
 		bss_type = res->pub.capability & WLAN_CAPABILITY_DMG_TYPE_MASK;
 		if (bss_type == WLAN_CAPABILITY_DMG_TYPE_AP ||
 		    bss_type == WLAN_CAPABILITY_DMG_TYPE_PBSS)
@@ -2028,56 +1173,6 @@ cfg80211_inform_single_bss_frame_data(struct wiphy *wiphy,
 	trace_cfg80211_return_bss(&res->pub);
 	/* cfg80211_bss_update gives us a referenced result */
 	return &res->pub;
-}
-
-struct cfg80211_bss *
-cfg80211_inform_bss_frame_data(struct wiphy *wiphy,
-			       struct cfg80211_inform_bss *data,
-			       struct ieee80211_mgmt *mgmt, size_t len,
-			       gfp_t gfp)
-{
-	struct cfg80211_bss *res, *tmp_bss;
-	const u8 *ie = mgmt->u.probe_resp.variable;
-	const struct cfg80211_bss_ies *ies1, *ies2;
-	size_t ielen = len - offsetof(struct ieee80211_mgmt,
-				      u.probe_resp.variable);
-	struct cfg80211_non_tx_bss non_tx_data;
-
-	res = cfg80211_inform_single_bss_frame_data(wiphy, data, mgmt,
-						    len, gfp);
-	if (!res || !wiphy->support_mbssid ||
-	    !cfg80211_find_ie(WLAN_EID_MULTIPLE_BSSID, ie, ielen))
-		return res;
-	if (wiphy->support_only_he_mbssid &&
-	    !cfg80211_find_ext_ie(WLAN_EID_EXT_HE_CAPABILITY, ie, ielen))
-		return res;
-
-	non_tx_data.tx_bss = res;
-	/* process each non-transmitting bss */
-	cfg80211_parse_mbssid_frame_data(wiphy, data, mgmt, len,
-					 &non_tx_data, gfp);
-
-	spin_lock_bh(&wiphy_to_rdev(wiphy)->bss_lock);
-
-	/* check if the res has other nontransmitting bss which is not
-	 * in MBSSID IE
-	 */
-	ies1 = rcu_access_pointer(res->ies);
-
-	/* go through nontrans_list, if the timestamp of the BSS is
-	 * earlier than the timestamp of the transmitting BSS then
-	 * update it
-	 */
-	list_for_each_entry(tmp_bss, &res->nontrans_list,
-			    nontrans_list) {
-		ies2 = rcu_access_pointer(tmp_bss->ies);
-		if (ies2->tsf < ies1->tsf)
-			cfg80211_update_notlisted_nontrans(wiphy, tmp_bss,
-							   mgmt, len);
-	}
-	spin_unlock_bh(&wiphy_to_rdev(wiphy)->bss_lock);
-
-	return res;
 }
 EXPORT_SYMBOL(cfg80211_inform_bss_frame_data);
 
@@ -2116,8 +1211,7 @@ EXPORT_SYMBOL(cfg80211_put_bss);
 void cfg80211_unlink_bss(struct wiphy *wiphy, struct cfg80211_bss *pub)
 {
 	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-	struct cfg80211_internal_bss *bss, *tmp1;
-	struct cfg80211_bss *nontrans_bss, *tmp;
+	struct cfg80211_internal_bss *bss;
 
 	if (WARN_ON(!pub))
 		return;
@@ -2125,128 +1219,13 @@ void cfg80211_unlink_bss(struct wiphy *wiphy, struct cfg80211_bss *pub)
 	bss = container_of(pub, struct cfg80211_internal_bss, pub);
 
 	spin_lock_bh(&rdev->bss_lock);
-	if (list_empty(&bss->list))
-		goto out;
-
-	list_for_each_entry_safe(nontrans_bss, tmp,
-				 &pub->nontrans_list,
-				 nontrans_list) {
-		tmp1 = container_of(nontrans_bss,
-				    struct cfg80211_internal_bss, pub);
-		if (__cfg80211_unlink_bss(rdev, tmp1))
+	if (!list_empty(&bss->list)) {
+		if (__cfg80211_unlink_bss(rdev, bss))
 			rdev->bss_generation++;
 	}
-
-	if (__cfg80211_unlink_bss(rdev, bss))
-		rdev->bss_generation++;
-out:
 	spin_unlock_bh(&rdev->bss_lock);
 }
 EXPORT_SYMBOL(cfg80211_unlink_bss);
-
-void cfg80211_bss_iter(struct wiphy *wiphy,
-		       struct cfg80211_chan_def *chandef,
-		       void (*iter)(struct wiphy *wiphy,
-				    struct cfg80211_bss *bss,
-				    void *data),
-		       void *iter_data)
-{
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-	struct cfg80211_internal_bss *bss;
-
-	spin_lock_bh(&rdev->bss_lock);
-
-	list_for_each_entry(bss, &rdev->bss_list, list) {
-		if (!chandef || cfg80211_is_sub_chan(chandef, bss->pub.channel))
-			iter(wiphy, &bss->pub, iter_data);
-	}
-
-	spin_unlock_bh(&rdev->bss_lock);
-}
-EXPORT_SYMBOL(cfg80211_bss_iter);
-
-void cfg80211_update_assoc_bss_entry(struct wireless_dev *wdev,
-				     struct ieee80211_channel *chan)
-{
-	struct wiphy *wiphy = wdev->wiphy;
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-	struct cfg80211_internal_bss *cbss = wdev->current_bss;
-	struct cfg80211_internal_bss *new = NULL;
-	struct cfg80211_internal_bss *bss;
-	struct cfg80211_bss *nontrans_bss;
-	struct cfg80211_bss *tmp;
-
-	spin_lock_bh(&rdev->bss_lock);
-
-	/*
-	 * Some APs use CSA also for bandwidth changes, i.e., without actually
-	 * changing the control channel, so no need to update in such a case.
-	 */
-	if (cbss->pub.channel == chan)
-		goto done;
-
-	/* use transmitting bss */
-	if (cbss->pub.transmitted_bss)
-		cbss = container_of(cbss->pub.transmitted_bss,
-				    struct cfg80211_internal_bss,
-				    pub);
-
-	cbss->pub.channel = chan;
-
-	list_for_each_entry(bss, &rdev->bss_list, list) {
-		if (!cfg80211_bss_type_match(bss->pub.capability,
-					     bss->pub.channel->band,
-					     wdev->conn_bss_type))
-			continue;
-
-		if (bss == cbss)
-			continue;
-
-		if (!cmp_bss(&bss->pub, &cbss->pub, BSS_CMP_REGULAR)) {
-			new = bss;
-			break;
-		}
-	}
-
-	if (new) {
-		/* to save time, update IEs for transmitting bss only */
-		if (cfg80211_update_known_bss(rdev, cbss, new, false)) {
-			new->pub.proberesp_ies = NULL;
-			new->pub.beacon_ies = NULL;
-		}
-
-		list_for_each_entry_safe(nontrans_bss, tmp,
-					 &new->pub.nontrans_list,
-					 nontrans_list) {
-			bss = container_of(nontrans_bss,
-					   struct cfg80211_internal_bss, pub);
-			if (__cfg80211_unlink_bss(rdev, bss))
-				rdev->bss_generation++;
-		}
-
-		WARN_ON(atomic_read(&new->hold));
-		if (!WARN_ON(!__cfg80211_unlink_bss(rdev, new)))
-			rdev->bss_generation++;
-	}
-
-	rb_erase(&cbss->rbn, &rdev->bss_tree);
-	rb_insert_bss(rdev, cbss);
-	rdev->bss_generation++;
-
-	list_for_each_entry_safe(nontrans_bss, tmp,
-				 &cbss->pub.nontrans_list,
-				 nontrans_list) {
-		bss = container_of(nontrans_bss,
-				   struct cfg80211_internal_bss, pub);
-		bss->pub.channel = chan;
-		rb_erase(&bss->rbn, &rdev->bss_tree);
-		rb_insert_bss(rdev, bss);
-		rdev->bss_generation++;
-	}
-
-done:
-	spin_unlock_bh(&rdev->bss_lock);
-}
 
 #ifdef CONFIG_CFG80211_WEXT
 static struct cfg80211_registered_device *
@@ -2277,7 +1256,7 @@ int cfg80211_wext_siwscan(struct net_device *dev,
 	struct iw_scan_req *wreq = NULL;
 	struct cfg80211_scan_request *creq = NULL;
 	int i, err, n_channels = 0;
-	enum nl80211_band band;
+	enum ieee80211_band band;
 
 	if (!netif_running(dev))
 		return -ENETDOWN;
@@ -2321,7 +1300,7 @@ int cfg80211_wext_siwscan(struct net_device *dev,
 
 	/* translate "Scan on frequencies" request */
 	i = 0;
-	for (band = 0; band < NUM_NL80211_BANDS; band++) {
+	for (band = 0; band < IEEE80211_NUM_BANDS; band++) {
 		int j;
 
 		if (!wiphy->bands[band])
@@ -2381,11 +1360,9 @@ int cfg80211_wext_siwscan(struct net_device *dev,
 			creq->n_ssids = 0;
 	}
 
-	for (i = 0; i < NUM_NL80211_BANDS; i++)
+	for (i = 0; i < IEEE80211_NUM_BANDS; i++)
 		if (wiphy->bands[i])
 			creq->rates[i] = (1 << wiphy->bands[i]->n_bitrates) - 1;
-
-	eth_broadcast_addr(creq->bssid);
 
 	rdev->scan_req = creq;
 	err = rdev_scan(rdev, creq);

@@ -34,8 +34,7 @@ typedef irqreturn_t (*avm_rte_ipi_handler_t)(unsigned int ipi, struct pt_regs *r
  * @param name Informal name used in procfs
  * @returns Positive IPI number or negative error
  */
-extern int avm_rte_ipi_request(int ipi, avm_rte_ipi_handler_t handler, void *ctx, int flags,
-				unsigned int prio, const char *name);
+extern int avm_rte_ipi_request(int ipi, avm_rte_ipi_handler_t handler, void *ctx, int flags, unsigned int prio, const char *name);
 
 /**
  * Free a previously requested IPI.

@@ -38,12 +38,12 @@
 #include <linux/mm_types.h>
 #include <linux/string.h>
 #include <linux/errno.h>
-#include <linux/sched/task_stack.h>
 #include <avm/sammel/simple_mempool.h>
 #include <avm/sammel/debug.h>
 #include <asm/sections.h>
 #include <asm/unwind.h>
 #include <asm/avm_enh/avm_enh.h>
+#include <avm/sammel/page_statistics.h>
 
 #include <avm/rte/ipi.h>
 
@@ -145,32 +145,28 @@ static inline long get_cpsr_reg(void)
 
 /**
  */
-static int __get_userinfo(char *buf, unsigned int maxbuflen,
-			  struct mm_struct *mmm, unsigned long addr)
+static int __get_userinfo(char *buf, unsigned int maxbuflen, struct mm_struct *mmm, unsigned long addr)
 {
 	struct vm_area_struct *vm;
 	struct vm_area_struct *vm_last = NULL;
 	unsigned int i = 0;
 
-	if (!virt_addr_valid(mmm))
+	if (!virt_addr_valid(mmm)) {
 		return 1;
-
+	}
 	vm = mmm->mmap;
 	while (vm) {
-		pr_debug("%s[%lx]:%p %lx - %lx vm_mm %p\n",
-			    __func__, addr, vm, vm->vm_start, vm->vm_end, vm->vm_mm);
+		/*--- pr_err("%s[%x]:%p %x - %x vm_mm %p\n", __func__, addr, vm, vm->vm_start, vm->vm_end, vm->vm_mm); ---*/
 		if (!virt_addr_valid(vm)) {
-			snprintf(buf, maxbuflen, "%s: error: corrupt vm %p vm_last=%pS\n",
-				    __func__, vm, vm_last);
+			snprintf(buf, maxbuflen, "%s: error: corrupt vm %p vm_last=%pS\n", __func__, vm, vm_last);
 			return 1;
 		}
 		if ((addr >= vm->vm_start) && (addr < vm->vm_end)) {
-			snprintf(buf, maxbuflen, "seg=%3u of=0x%08lx/0x%lx [%s]", i,
-					addr - (unsigned long)vm->vm_start,
+			snprintf(buf, maxbuflen, "seg=%3u of=0x%08lx/0x%lx [%s]", i, addr - (unsigned long)vm->vm_start,
 					(unsigned long)vm->vm_end - (unsigned long)vm->vm_start,
-					(vm->vm_file && vm->vm_file->f_path.dentry) ?
-					(char *)vm->vm_file->f_path.dentry->d_name.name : ""
+					(vm->vm_file && vm->vm_file->f_path.dentry) ? (char *)vm->vm_file->f_path.dentry->d_name.name : ""
 					);
+			/*--- pr_err("%s", buf); ---*/
 			return 0;
 		}
 		vm_last = vm;
@@ -183,8 +179,7 @@ static int __get_userinfo(char *buf, unsigned int maxbuflen,
 /**
  *  Schwachstelle: thread/task nicht mehr valid (in dem Moment freigegeben)
  */
-static char *get_user_symbol(char *txt, unsigned int maxttxlen,
-			     struct thread_info *thread, unsigned long addr)
+static char *get_user_symbol(char *txt, unsigned int maxttxlen, struct thread_info *thread, unsigned long addr)
 {
 	struct task_struct *task = NULL;
 	unsigned long flags;
@@ -204,9 +199,7 @@ static char *get_user_symbol(char *txt, unsigned int maxttxlen,
 		return txt;
 	}
 	if (firq_spin_trylock(&task->alloc_lock)) {
-		/* kritisch: mmput()/get_task_mm() darf im FIrq-Kontext nicht verwendet werden,
-		 * mmput hoffentlich nur im task_lock()
-		 */
+		/*--- kritisch: mmput()/get_task_mm() darf im FIrq-Kontext nicht verwendet werden, mmput hoffentlich nur im task_lock() ---*/
 		__get_userinfo(txt, maxttxlen, task->mm, addr);
 		firq_spin_unlock(&task->alloc_lock);
 	}
@@ -222,8 +215,9 @@ static noinline void monitor_ipi_firq_context(struct _monitor_ipi *m_ipi)
 	struct pt_regs *pregs;
 	unsigned int cpu = raw_smp_processor_id();
 
-	if (atomic_read(&m_ipi->ready))
+	if (atomic_read(&m_ipi->ready)) {
 		return;
+	}
 
 	switch (m_ipi->type) {
 	case monitor_bt:
@@ -285,7 +279,7 @@ static void dump_instr(const char *lvl, struct pt_regs *regs)
 			break;
 		}
 	}
-	pr_info("%sCode: %s\n", lvl, str);
+	printk("%sCode: %s\n", lvl, str);
 
 	set_fs(fs);
 }
@@ -305,9 +299,8 @@ struct _unaligned_access_score_entry {
 /**
  * usermode: 0 Kernel
  */
-static void add_unaligned_access_to_table(unsigned long pc,
-					  struct _unaligned_access_score_entry table[],
-					  unsigned int table_entries, unsigned int usermode)
+static void add_unaligned_access_to_table(unsigned long pc, struct _unaligned_access_score_entry table[],
+						unsigned int table_entries, unsigned int usermode)
 {
 	unsigned int ts_idx = 0, ts_score = 0;
 	unsigned int i;
@@ -315,15 +308,18 @@ static void add_unaligned_access_to_table(unsigned long pc,
 	for (i = 0; i < table_entries; i++) {
 		if (table[i].unaligneds) {
 			if (usermode) {
-				if (task_pid_nr(current) != table[i].pid)
+				if (task_pid_nr(current) != table[i].pid) {
 					continue;
+				}
 			}
 			if (pc == table[i].pc) {
 				table[i].unaligneds++;
+				/*--- pr_err("%s:[%u]add %s %s pid=%u pc=0x%lx %lu\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, table[i].pid, pc, table[i].unaligneds); ---*/
 				return;
 			}
 			continue;
 		}
+		/*--- pr_err("%s:[%u]initial %s %s pc=0x%lx pid=%u\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, pc, table[i].pid); ---*/
 		ts_idx = i;
 		goto table_settings;
 	}
@@ -331,14 +327,13 @@ static void add_unaligned_access_to_table(unsigned long pc,
 	for (i = 0; i < table_entries; i++) {
 		unsigned long diff = jiffies - table[i].ts;
 		unsigned int score = diff / (table[i].unaligneds | 0x1);
-
-		pr_debug("%s:[%u]score %u diff %lu unaligneds=%lu ts_score %u idx=%u\n",
-			    __func__,  i, score, diff, table[i].unaligneds, ts_score, ts_idx);
+		/*--- pr_err("%s:[%u]score %d diff %u unaligneds=%lu ts_score %u idx=%u\n", __func__,  i, score, diff, table[i].unaligneds, ts_score, ts_idx); ---*/
 		if (score > ts_score) {
 			ts_score = score;
 			ts_idx = i;
 		}
 	}
+	/*--- pr_err("%s:[%u]replace %s old: unaligneds=%lu pc=0x%lx pid=%u ts_score=%u new=%s pc=0x%lx\n", __func__, ts_idx, usermode ? "USER" : "KERNEL", table[ts_idx].unaligneds, table[ts_idx].pc, table[ts_idx].pid, ts_score, current->comm, pc); ---*/
 table_settings:
 	table[ts_idx].unaligneds = 1;
 	table[ts_idx].pc         = pc;
@@ -365,17 +360,15 @@ static const char *norm_ai(unsigned long *ai, unsigned int sec)
 
 /**
  */
-static unsigned long show_unaligned_access_table(struct seq_file *seq,
-						 struct _unaligned_access_score_entry table[],
-						 unsigned int table_entries, unsigned int usermode)
+static unsigned long show_unaligned_access_table(struct seq_file *seq, struct _unaligned_access_score_entry table[],
+						unsigned int table_entries, unsigned int usermode)
 {
 	unsigned int i;
 	unsigned long sum = 0;
 
-	if (table[0].unaligneds)
-		seq_printf(seq, "%s:\nunaligneds\t unaligneds/time\t\n",
-			    usermode ? "User-Scorelist" : "System-Scorelist");
-
+	if (table[0].unaligneds) {
+		seq_printf(seq, "%s:\nunaligneds\t unaligneds/time\t\n", usermode ? "User-Scorelist" : "System-Scorelist");
+	}
 	for (i = 0; i < table_entries; i++) {
 		if (table[i].unaligneds) {
 			unsigned long ai_per_time = table[i].unaligneds;
@@ -391,9 +384,9 @@ static unsigned long show_unaligned_access_table(struct seq_file *seq,
 				char *pcomm;
 
 				ppid = find_get_pid(table[i].pid);
-				if (ppid)
+				if (ppid) {
 					tsk = get_pid_task(ppid, PIDTYPE_PID);
-
+				}
 				if (tsk) {
 					pcomm = tsk->comm;
 				} else {
@@ -402,23 +395,20 @@ static unsigned long show_unaligned_access_table(struct seq_file *seq,
 				}
 				seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t %s(%u) pc=0x%lx ",
 						table[i].unaligneds,
-						ai_per_time / sec,
-						((ai_per_time * 100) / sec) % 100,
+						ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
 						post_fix,
 						pcomm,
 						table[i].pid, table[i].pc);
-				if (tsk)
+				if (tsk) {
 					put_task_struct(tsk);
-
-				if (ppid)
+				}
+				if (ppid) {
 					put_pid(ppid);
-
+				}
 				seq_puts(seq, "\n");
 			} else {
-				seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t 0x%lx(%pS) ",
-						table[i].unaligneds,
-						ai_per_time / sec,
-						((ai_per_time * 100) / sec) % 100,
+				seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t 0x%lx(%pS) ", table[i].unaligneds,
+						ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
 						post_fix,
 						table[i].pc, (void *)table[i].pc);
 				seq_puts(seq, "\n");
@@ -449,7 +439,7 @@ static void dump_mem(const char *lvl, const char *str, unsigned long bottom,
 	fs = get_fs();
 	set_fs(KERNEL_DS);
 
-	pr_info("%s%s(0x%08lx to 0x%08lx)\n", lvl, str, bottom, top);
+	printk("%s%s(0x%08lx to 0x%08lx)\n", lvl, str, bottom, top);
 
 	for (first = bottom & ~31; first < top; first += 32) {
 		unsigned long p;
@@ -468,7 +458,7 @@ static void dump_mem(const char *lvl, const char *str, unsigned long bottom,
 					sprintf(str + i * 9, " ????????");
 			}
 		}
-		pr_info("%s%04lx:%s\n", lvl, first & 0xffff, str);
+		printk("%s%04lx:%s\n", lvl, first & 0xffff, str);
 	}
 
 	set_fs(fs);
@@ -482,14 +472,13 @@ static void dump_mem(const char *lvl, const char *str, unsigned long bottom,
  */
 static void monitor_ipi_direct_context(struct _monitor_ipi *m_ipi, struct pt_regs *exception_regs)
 {
-	unsigned long current_sp;
+	register unsigned long current_sp asm ("sp");
 	struct pt_regs *regs;
 	unsigned int cpu = raw_smp_processor_id();
 
-	__asm__ __volatile__ ("mov %0, sp" : "=r"(current_sp));
-
-	if (atomic_read(&m_ipi->ready))
+	if (atomic_read(&m_ipi->ready)) {
 		return;
+	}
 
 	switch (m_ipi->type) {
 	case monitor_bt:
@@ -497,18 +486,15 @@ static void monitor_ipi_direct_context(struct _monitor_ipi *m_ipi, struct pt_reg
 		if (exception_regs) {
 			/*--- watchdog, panic or exception-context ---*/
 			regs = get_fiq_regs_save();
-			pr_info("[%s] MONITOR_BT exception_regs, regs=0x%p\n",
-				__func__, (void *)regs);
-		} else if (in_irq() || in_nmi()) {
+			pr_info("[%s] MONITOR_BT exception_regs, regs=0x%p\n", __func__, (void *)regs);
+		} else if (in_interrupt()) {
 			/*--- irq-context ---*/
 			regs = get_irq_regs();
-			pr_info("[%s] MONITOR_BT %s==True, regs=0x%p\n",
-				__func__, in_irq() ? "in_irq()" : "in_nmi()",(void *)regs);
+			pr_info("[%s] MONITOR_BT in_interrupt()==True, regs=0x%p\n", __func__, (void *)regs);
 		} else if (!in_avm_crash_handling()) {
 			/*--- direct synchronous call (current context) ---*/
 			regs = get_fiq_regs_save();
-			pr_info("[%s] MONITOR_BT direct synchronous call, regs=0x%p\n",
-				__func__, (void *)regs);
+			pr_info("[%s] MONITOR_BT direct synchronous call, regs=0x%p\n", __func__, (void *)regs);
 		} else {
 			regs = NULL;
 			pr_info("[%s] MONITOR_BT regs=NULL!\n", __func__);
@@ -540,10 +526,9 @@ static void monitor_ipi_direct_context(struct _monitor_ipi *m_ipi, struct pt_reg
 			m_ipi->buf.bt.ptregs.ARM_lr   = _RET_IP_;
 			m_ipi->buf.bt.ptregs.ARM_sp   = current_sp;
 			m_ipi->buf.bt.ptregs.ARM_cpsr = get_cpsr_reg();
-			m_ipi->buf.bt.all_register_valid = 0; /*--- Registerdump sinnfrei ---*/
+			m_ipi->buf.bt.all_register_valid = 0;         /*--- Registerdump sinnfrei ---*/
 			m_ipi->buf.bt.svc_sp = current_sp;
-			pr_info("[%s] NO_EXCEPTION/IRQ/SYNCHRONOUS CONTEXT, TRY CURRENT! BT register set not valid!\n",
-				__func__);
+			pr_info("[%s] NO_EXCEPTION/IRQ/SYNCHRONOUS CONTEXT, TRY CURRENT! BT register set not valid!\n", __func__);
 		}
 		get_cp15_register(&m_ipi->buf.bt);
 		break;
@@ -570,30 +555,32 @@ static irqreturn_t firq_monitor(unsigned int ipi, struct pt_regs *regs, void *ct
  * Absetzen eines Monitor-Befehls um synchron Infos von anderen CPU's zu erhalten
  * ret: 0 ok
  */
-static noinline int trigger_firq_monitor(unsigned int cpu, enum _monitor_ipi_type type,
-					 void *buf, struct pt_regs *exception_regs)
+static noinline int trigger_firq_monitor(unsigned int cpu, enum _monitor_ipi_type type, void *buf, struct pt_regs *exception_regs)
 {
 	int ret = 0, os_context;
 	unsigned long flags = 0, retry = 1000;
 	struct _monitor_ipi *m_ipi = &IPI_Monitor[cpu];
 
-	if (cpu > ARRAY_SIZE(IPI_Monitor))
+	if (cpu > ARRAY_SIZE(IPI_Monitor)) {
 		return -EINVAL;
-
-	if (m_ipi->init == 0)
+	}
+	if (m_ipi->init == 0) {
 		return -EACCES;
-
+	}
 	os_context = !firq_is_avm_rte();
-	if (os_context)
+	if (os_context) {
 		spin_lock_irqsave(&m_ipi->lock, flags);
-
+	}
 	atomic_set(&m_ipi->ready, 0);
 	m_ipi->type = type;
 	if (raw_smp_processor_id() == cpu) {
-		if (is_cpu_mode_fiq()) /* sind auf dieser CPU im fastirq */
+		if (is_cpu_mode_fiq()) {
+			/*--- sind auf dieser CPU im fastirq ---*/
 			monitor_ipi_firq_context(m_ipi);
-		else /* sind auf dieser CPU (irq oder normaler kernel-kontext) */
+		} else {
+			/*--- sind auf dieser CPU (irq oder normaler kernel-kontext) ---*/
 			monitor_ipi_direct_context(m_ipi, exception_regs);
+		}
 	} else {
 		avm_rte_ipi_trigger_on(cpu, rte_monitor_ipi);
 	}
@@ -611,21 +598,19 @@ static noinline int trigger_firq_monitor(unsigned int cpu, enum _monitor_ipi_typ
 			break;
 		}
 	} else {
-		pr_err("%s: for cpu%u on cpu%u%s timeout-error\n", __func__, cpu,
-			raw_smp_processor_id(), os_context ? "" : "(fiq-context)");
+		pr_err("%s: for cpu%u on cpu%u%s timeout-error\n", __func__, cpu, raw_smp_processor_id(), os_context ? "" : "(fiq-context)");
 		ret = -EACCES;
 	}
-	pr_debug("%s: retry=%lu\n", __func__, retry);
-	if (os_context)
+	/*--- pr_err("%s: retry=%lu\n", __func__, retry); ---*/
+	if (os_context) {
 		spin_unlock_irqrestore(&m_ipi->lock, flags);
-
+	}
 	return ret;
 }
 
 /**
  */
-static void _bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *pthread,
-			  struct task_struct *curr_tsk)
+static void _bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *pthread, struct task_struct *curr_tsk)
 {
 	int os_context;
 	unsigned int all_register_valid;
@@ -639,8 +624,9 @@ static void _bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *
 	regs               = &pbt->ptregs;
 	all_register_valid = pbt->all_register_valid;
 
-	if (os_context)
+	if (os_context) {
 		firq_local_irq_save(flag);
+	}
 
 	pr_err("\n");
 	pr_err("CPU: %d Pid: %d, comm: %20s\n", cpu, (curr_tsk ? task_pid_nr(curr_tsk) : -1),
@@ -649,13 +635,11 @@ static void _bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *
 			(int)strcspn(init_utsname()->version, " "),
 			init_utsname()->version);
 	if (user_mode(regs)) {
-		pr_err("PC is at %s\n", get_user_symbol(txtbuf, sizeof(txtbuf),
-							pthread, regs->ARM_pc));
-		pr_err("LC is at %s\n", get_user_symbol(txtbuf, sizeof(txtbuf),
-							pthread, regs->ARM_lr));
+		pr_err("PC is at %s\n", get_user_symbol(txtbuf, sizeof(txtbuf), pthread, regs->ARM_pc));
+		pr_err("LC is at %s\n", get_user_symbol(txtbuf, sizeof(txtbuf), pthread, regs->ARM_lr));
 	} else {
-		pr_err("PC is at %pS\n", (void *)instruction_pointer(regs));
-		pr_err("LR is at %pS\n", (void *)regs->ARM_lr);
+		print_symbol("PC is at %s\n", instruction_pointer(regs));
+		print_symbol("LR is at %s\n", regs->ARM_lr);
 	}
 	if (all_register_valid) {
 		pr_err("pc :[<%08lx>] lr :[<%08lx>] psr: %08lx\n"
@@ -689,7 +673,7 @@ static void _bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *
 		fast_interrupts_enabled(regs) ? "n" : "ff",
 		processor_modes[processor_mode(regs)],
 		isa_modes[isa_mode(regs)],
-		(pthread ? ((pthread->addr_limit == KERNEL_DS) ? "kernel" : "user") : "?"));
+		(pthread ? ((pthread->addr_limit == get_ds()) ? "kernel" : "user") : "?"));
 #ifdef CONFIG_CPU_CP15
 		buf[0] = '\0';
 #ifdef CONFIG_CPU_CP15_MMU
@@ -698,8 +682,9 @@ static void _bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *
 		pr_err("Control: %08lx%s\n", pbt->ctrl, buf);
 #endif
 
-	if (os_context)
+	if (os_context) {
 		firq_local_irq_restore(flag);
+	}
 }
 
 /**
@@ -716,15 +701,17 @@ static void bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *p
 	regs		= &pbt->ptregs;
 	curr_tsk	= pthread->task;
 
-	if (os_context)
+	if (os_context) {
 		firq_local_irq_save(flag);
+	}
 
 	_bt_show_regs(cpu, pbt, pthread, curr_tsk);
 
 	arch_show_register_memoryclassifier(regs);
 
-	if (os_context)
+	if (os_context) {
 		firq_local_irq_restore(flag);
+	}
 }
 
 /**
@@ -736,7 +723,7 @@ static void bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *p
 #define AVM_SAVE_BT_REGS()						\
 	do {								\
 		asm volatile(						\
-			"push	{r0-r7}\n"				\
+			"push	{r0-r7}				\n"	\
 			:						\
 			:						\
 			: "memory", "cc"				\
@@ -746,7 +733,7 @@ static void bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *p
 #define AVM_RESTORE_BT_REGS()						\
 	do {								\
 		asm volatile(						\
-			"pop	{r0-r7}\n"				\
+			"pop	{r0-r7}				\n"	\
 			:						\
 			:						\
 			: "memory", "cc"				\
@@ -771,17 +758,17 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 	else
 		cpumask_setall(&cpu_bt_stat);
 
-	if (atomic_add_return(1, &backtrace_busy) > 1)
+	if (atomic_add_return(1, &backtrace_busy) > 1) {
 		return 0;
-
+	}
 	for_each_present_cpu(cpu) {
 		unsigned long sp;
 		struct thread_info *pthread = NULL;
 		struct task_struct *curr_tsk = NULL;
 
-		if (cpu_mask && (cpumask_test_cpu(cpu, cpu_mask) == 0))
+		if (cpu_mask && (cpumask_test_cpu(cpu, cpu_mask) == 0)) {
 			continue;
-
+		}
 		memset(&bt, 0, sizeof(bt));
 		if (trigger_firq_monitor(cpu, monitor_bt, &bt, exception_regs)) {
 			cpumask_clear_cpu(cpu, &cpu_bt_stat);
@@ -790,11 +777,11 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 		sp = bt.svc_sp;
 		if (virt_addr_valid(sp)) {
 			pthread = thread_info_by_sp(sp);
-			if (virt_addr_valid(pthread))
+			if (virt_addr_valid(pthread)) {
 				curr_tsk = pthread->task;
-			else
+			} else {
 				pthread = NULL;
-
+			}
 		}
 		if (!virt_addr_valid(curr_tsk)) {
 			_bt_show_regs(cpu, &bt, pthread, NULL);
@@ -814,9 +801,9 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 #else
 			show_stack(curr_tsk, (void *)bt.ptregs.ARM_sp);
 #endif/*--- #ifdef CONFIG_ARM_UNWIND ---*/
-			if (!is_cpu_mode_fiq())
+			if (!is_cpu_mode_fiq()) {
 				dump_instr(KERN_ERR, &bt.ptregs);
-
+			}
 			dump_mem(KERN_ERR, "Stack: ", bt.ptregs.ARM_sp,
 					min((bt.ptregs.ARM_sp & (~(THREAD_SIZE - 1))) + THREAD_SIZE,
 						(bt.ptregs.ARM_sp + (PAGE_SIZE >> 1))));
@@ -843,8 +830,7 @@ static int monitor_ipi_init(void)
 		IPI_Monitor[cpu].init = 0;
 	}
 
-	ret = avm_rte_ipi_request(AVM_RTE_IPI_ALLOC_NR, firq_monitor, NULL,
-				    AVM_RTE_IPI_SECURE, 0x0, "RTE monitor");
+	ret = avm_rte_ipi_request(AVM_RTE_IPI_ALLOC_NR, firq_monitor, NULL, AVM_RTE_IPI_SECURE, 0x0, "RTE monitor");
 
 	if (ret)
 		rte_monitor_ipi = ret;
@@ -980,6 +966,8 @@ static char *print_vmflags(char *txt, unsigned int txtlen, unsigned long vm_flag
 		snprintf_add(txt, txtlen, "vmap ");
 	if (vm_flags & VM_USERMAP)
 		snprintf_add(txt, txtlen, "user ");
+	if (vm_flags & VM_VPAGES)
+		snprintf_add(txt, txtlen, "vpages ");
 	if (vm_flags & VM_KASAN)
 		snprintf_add(txt, txtlen, "kasan ");
 	if (txt_start[0] == 0)
@@ -1018,13 +1006,19 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 		if (modname) {
 			snprintf_add(txt, txtlen, " [%s]", modname);
 		}
+#else
+#if defined(CONFIG_AVM_BOOTMEM)
+		if (!IS_ERR(module_alloc_find_module_name)) {
+			module_alloc_find_module_name(txt, txt + txtlen, addr);
+		}
+#endif /*--- #if defined(CONFIG_AVM_BOOTMEM) ---*/
 #endif
 		return txt_start;
 	case IS_VMALLOC_ADDR:
 #if defined(CONFIG_AVM_FASTIRQ)
-		if (is_cpu_mode_fiq())
+		if (is_cpu_mode_fiq()) {
 			return txt_start;
-
+		}
 #endif
 		start = get_vmap_area(addr, &caller, &size, &vmflags);
 		if (start) {
@@ -1046,11 +1040,11 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 #ifdef CONFIG_AVM_RTE
 	start = get_simplemempool_area(addr, &caller, txtbuf, sizeof(txtbuf), &size, &freed);
 	if (start) {
-		if (caller)
+		if (caller) {
 			snprintf(sym, sizeof(sym), " allocated by:%pS ", (void *)caller);
-		else
+		} else {
 			sym[0] = 0;
-
+		}
 		snprintf(txt, txtlen, "[smempool: type:%s size:%lu start:%p%c0x%lx %s%s]", txtbuf,
 							size,
 							(void *)start,
@@ -1062,9 +1056,9 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 							freed == 2   ? "ctrl" : "padding");
 		return txt_start;
 	}
-	if (is_cpu_mode_fiq())
+	if (is_cpu_mode_fiq()) {
 		return txt_start;
-
+	}
 #endif
 	page = memory_page_classifier(addr);
 	if (!page) {
@@ -1088,13 +1082,10 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 		}
 	} else if (PageReserved(page)) {
 		snprintf(txt, txtlen, "[page: type:reserved]");
-	} else if ((atomic_read(&page->_refcount))) {
+	} else if ((atomic_read(&page->_count))) {
+		unsigned long current_pc = avm_get_page_current_pc(page);
 		char ordertxt[32];
 		unsigned int order;
-		unsigned long current_pc = 0;
-#if defined(CONFIG_AVM_PAGE_TRACE)
-		current_pc = avm_get_page_current_pc(page);
-#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 
 		if (current_pc) {
 			snprintf(sym, sizeof(sym), " by:%pS", (void *)current_pc);

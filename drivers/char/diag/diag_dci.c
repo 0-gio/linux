@@ -25,8 +25,6 @@
 #include <linux/ratelimit.h>
 #include <linux/reboot.h>
 #include <asm/current.h>
-#include <linux/sched/signal.h>
-#include <linux/vmalloc.h>
 #ifdef CONFIG_DIAG_OVER_USB
 #include <linux/usb/usbdiag.h>
 #endif
@@ -37,7 +35,9 @@
 #include "diagfwd_cntl.h"
 #include "diag_dci.h"
 #include "diag_masks.h"
+#ifdef CONFIG_DIAGFWD_BRIDGE_CODE
 #include "diagfwd_bridge.h"
+#endif
 #include "diagfwd_peripheral.h"
 #include "diag_ipc_logging.h"
 
@@ -114,7 +114,6 @@ void diag_dci_record_traffic(int read_bytes, uint8_t ch_type,
 	static int curr_dci_data;
 	static unsigned long iteration;
 	struct diag_dci_data_info *temp_data = dci_traffic;
-
 	if (!temp_data)
 		return;
 	mutex_lock(&dci_stat_mutex);
@@ -133,38 +132,8 @@ void diag_dci_record_traffic(int read_bytes, uint8_t ch_type,
 }
 #else
 void diag_dci_record_traffic(int read_bytes, uint8_t ch_type,
-			     uint8_t peripheral, uint8_t proc)
-{ }
+			     uint8_t peripheral, uint8_t proc) { }
 #endif
-
-static int check_peripheral_dci_support(int peripheral_id, int dci_proc_id)
-{
-	int dci_peripheral_list = 0;
-
-	if (dci_proc_id < 0 || dci_proc_id >= NUM_DCI_PROC) {
-		pr_err("diag:In %s,not a supported DCI proc id\n", __func__);
-		return 0;
-	}
-	if (peripheral_id < 0 || peripheral_id >= NUM_PERIPHERALS) {
-		pr_err("diag:In %s,not a valid peripheral id\n", __func__);
-		return 0;
-	}
-	dci_peripheral_list = dci_ops_tbl[dci_proc_id].peripheral_status;
-
-	if (dci_peripheral_list <= 0 || dci_peripheral_list > DIAG_CON_ALL) {
-		pr_err("diag:In %s,not a valid dci peripheral mask\n",
-			 __func__);
-		return 0;
-	}
-	/* Remove APSS bit mask information */
-	dci_peripheral_list = dci_peripheral_list >> 1;
-
-	if ((1 << peripheral_id) & (dci_peripheral_list))
-		return 1;
-	else
-		return 0;
-}
-
 static void create_dci_log_mask_tbl(unsigned char *mask, uint8_t dirty)
 {
 	unsigned char *temp = mask;
@@ -190,7 +159,7 @@ static void create_dci_event_mask_tbl(unsigned char *tbl_buf)
 		memset(tbl_buf, 0, DCI_EVENT_MASK_SIZE);
 }
 
-void dci_drain_data(struct timer_list *t)
+void dci_drain_data(unsigned long data)
 {
 	queue_work(driver->diag_dci_wq, &dci_data_drain_work);
 }
@@ -241,8 +210,12 @@ static void dci_handshake_work_fn(struct work_struct *work)
 		  jiffies + msecs_to_jiffies(DCI_HANDSHAKE_WAIT_TIME));
 }
 
-static void dci_chk_handshake(struct timer_list *t)
+static void dci_chk_handshake(unsigned long data)
 {
+	int index = (int)data;
+
+	if (index < 0 || index >= NUM_DCI_PROC)
+		return;
 
 }
 #endif
@@ -255,7 +228,7 @@ static int diag_dci_init_buffer(struct diag_dci_buffer_t *buffer, int type)
 	switch (type) {
 	case DCI_BUF_PRIMARY:
 		buffer->capacity = IN_BUF_SIZE;
-		buffer->data = vzalloc(buffer->capacity);
+		buffer->data = kzalloc(buffer->capacity, GFP_KERNEL);
 		if (!buffer->data)
 			return -ENOMEM;
 		break;
@@ -265,7 +238,7 @@ static int diag_dci_init_buffer(struct diag_dci_buffer_t *buffer, int type)
 		break;
 	case DCI_BUF_CMD:
 		buffer->capacity = DIAG_MAX_REQ_SIZE + DCI_BUF_SIZE;
-		buffer->data = vzalloc(buffer->capacity);
+		buffer->data = kzalloc(buffer->capacity, GFP_KERNEL);
 		if (!buffer->data)
 			return -ENOMEM;
 		break;
@@ -365,7 +338,7 @@ static int diag_dci_get_buffer(struct diag_dci_client_tbl *client,
 	return -EIO;
 }
 
-void diag_dci_wakeup_clients(void)
+void diag_dci_wakeup_clients()
 {
 	struct list_head *start, *temp;
 	struct diag_dci_client_tbl *entry = NULL;
@@ -446,13 +419,10 @@ static int diag_process_single_dci_pkt(unsigned char *buf, int len,
 
 	switch (cmd_code) {
 	case LOG_CMD_CODE:
-		extract_dci_log(buf, len, data_source, token, NULL);
+		extract_dci_log(buf, len, data_source, token);
 		break;
 	case EVENT_CMD_CODE:
-		extract_dci_events(buf, len, data_source, token, NULL);
-		break;
-	case EXT_HDR_CMD_CODE:
-		extract_dci_ext_pkt(buf, len, data_source, token);
+		extract_dci_events(buf, len, data_source, token);
 		break;
 	case DCI_PKT_RSP_CODE:
 	case DCI_DELAYED_RSP_CODE:
@@ -601,6 +571,7 @@ end:
 	/* wake up all sleeping DCI clients which have some data */
 	diag_dci_wakeup_clients();
 	dci_check_drain_timer();
+	return;
 }
 
 /* Process the data read from the peripheral dci channels */
@@ -663,6 +634,7 @@ void diag_dci_process_peripheral_data(struct diagfwd_info *p_info, void *buf,
 	/* wake up all sleeping DCI clients which have some data */
 	diag_dci_wakeup_clients();
 	dci_check_drain_timer();
+	return;
 }
 
 int diag_dci_query_log_mask(struct diag_dci_client_tbl *entry,
@@ -721,44 +693,29 @@ int diag_dci_query_event_mask(struct diag_dci_client_tbl *entry,
 	return ((*event_mask_ptr & byte_mask) == byte_mask) ? 1 : 0;
 }
 
-static int diag_dci_filter_commands(struct diag_pkt_header_t *header,
-	int header_len)
+static int diag_dci_filter_commands(struct diag_pkt_header_t *header)
 {
 	if (!header)
 		return -ENOMEM;
 
-	if (header_len <= 0)
-		return -EIO;
-
-	if (header_len) {
-		switch (header->cmd_code) {
-		case 0x7d: /* Msg Mask Configuration */
-		case 0x73: /* Log Mask Configuration */
-		case 0x81: /* Event Mask Configuration */
-		case 0x82: /* Event Mask Change */
-		case 0x60: /* Event Mask Toggle */
-			DIAG_LOG(DIAG_DEBUG_DCI,
-				"diag: command not supported: %d\n",
-				header->cmd_code);
-			return 1;
-		}
+	switch (header->cmd_code) {
+	case 0x7d: /* Msg Mask Configuration */
+	case 0x73: /* Log Mask Configuration */
+	case 0x81: /* Event Mask Configuration */
+	case 0x82: /* Event Mask Change */
+	case 0x60: /* Event Mask Toggle */
+		return 1;
 	}
 
-	if (header_len >= (3*sizeof(uint8_t))) {
-		if (header->cmd_code == 0x4b && header->subsys_id == 0x12) {
-			switch (header->subsys_cmd_code) {
-			case 0x60: /* Extended Event Mask Config */
-			case 0x61: /* Extended Msg Mask Config */
-			case 0x62: /* Extended Log Mask Config */
-			case 0x20C: /* Set current Preset ID */
-			case 0x20D: /* Get current Preset ID */
-			case 0x218: /* HDLC Disabled Command */
-				DIAG_LOG(DIAG_DEBUG_DCI,
-					"diag: command not supported %d %d %d\n",
-					header->cmd_code, header->subsys_id,
-					header->subsys_cmd_code);
-				return 1;
-			}
+	if (header->cmd_code == 0x4b && header->subsys_id == 0x12) {
+		switch (header->subsys_cmd_code) {
+		case 0x60: /* Extended Event Mask Config */
+		case 0x61: /* Extended Msg Mask Config */
+		case 0x62: /* Extended Log Mask Config */
+		case 0x20C: /* Set current Preset ID */
+		case 0x20D: /* Get current Preset ID */
+		case 0x218: /* HDLC Disabled Command */
+			return 1;
 		}
 	}
 
@@ -769,7 +726,6 @@ static struct dci_pkt_req_entry_t *diag_register_dci_transaction(int uid,
 								 int client_id)
 {
 	struct dci_pkt_req_entry_t *entry = NULL;
-
 	entry = kzalloc(sizeof(struct dci_pkt_req_entry_t), GFP_KERNEL);
 	if (!entry)
 		return NULL;
@@ -789,7 +745,6 @@ static struct dci_pkt_req_entry_t *diag_dci_get_request_entry(int tag)
 {
 	struct list_head *start, *temp;
 	struct dci_pkt_req_entry_t *entry = NULL;
-
 	list_for_each_safe(start, temp, &driver->dci_req_list) {
 		entry = list_entry(start, struct dci_pkt_req_entry_t, track);
 		if (entry->tag == tag)
@@ -802,7 +757,6 @@ static int diag_dci_remove_req_entry(unsigned char *buf, int len,
 				     struct dci_pkt_req_entry_t *entry)
 {
 	uint16_t rsp_count = 0, delayed_rsp_id = 0;
-
 	if (!buf || len <= 0 || !entry) {
 		pr_err("diag: In %s, invalid input buf: %pK, len: %d, entry: %pK\n",
 			__func__, buf, len, entry);
@@ -928,13 +882,15 @@ static void dci_process_ctrl_handshake_pkt(unsigned char *buf, int len,
 	if (header->magic == DCI_MAGIC) {
 		dci_channel_status[token].open = 1;
 		err = dci_ops_tbl[token].send_log_mask(token);
-		if (err && err != DIAG_DCI_NO_ERROR)
+		if (err) {
 			pr_err("diag: In %s, unable to send log mask to token: %d, err: %d\n",
 			       __func__, token, err);
+		}
 		err = dci_ops_tbl[token].send_event_mask(token);
-		if (err && err != DIAG_DCI_NO_ERROR)
+		if (err) {
 			pr_err("diag: In %s, unable to send event mask to token: %d, err: %d\n",
 			       __func__, token, err);
+		}
 	}
 }
 
@@ -993,7 +949,6 @@ void extract_dci_pkt_rsp(unsigned char *buf, int len, int data_source,
 	unsigned char *temp = buf;
 	int save_req_uid = 0;
 	struct diag_dci_pkt_rsp_header_t pkt_rsp_header;
-	int header_len = sizeof(struct diag_dci_pkt_rsp_header_t);
 
 	if (!buf || len <= 0) {
 		pr_err("diag: Invalid pointer in %s\n", __func__);
@@ -1067,24 +1022,23 @@ void extract_dci_pkt_rsp(unsigned char *buf, int len, int data_source,
 	mutex_lock(&rsp_buf->data_mutex);
 	/*
 	 * Check if we can fit the data in the rsp buffer. The total length of
-	 * the rsp is the rsp length (write_len) + dci response packet header
-	 * length (sizeof(struct diag_dci_pkt_rsp_header_t))
+	 * the rsp is the rsp length (write_len) + DCI_PKT_RSP_TYPE header (int)
+	 * + field for length (int) + delete_flag (uint8_t)
 	 */
-	if ((rsp_buf->data_len + header_len + rsp_len) > rsp_buf->capacity) {
+	if ((rsp_buf->data_len + 9 + rsp_len) > rsp_buf->capacity) {
 		pr_alert("diag: create capacity for pkt rsp\n");
-		temp_buf = vzalloc(rsp_buf->capacity + header_len + rsp_len);
+		rsp_buf->capacity += 9 + rsp_len;
+		temp_buf = krealloc(rsp_buf->data, rsp_buf->capacity,
+				    GFP_KERNEL);
 		if (!temp_buf) {
 			pr_err("diag: DCI realloc failed\n");
 			mutex_unlock(&rsp_buf->data_mutex);
 			mutex_unlock(&entry->buffers[data_source].buf_mutex);
 			mutex_unlock(&driver->dci_mutex);
 			return;
+		} else {
+			rsp_buf->data = temp_buf;
 		}
-		rsp_buf->capacity += header_len + rsp_len;
-		if (rsp_buf->capacity > rsp_buf->data_len)
-			memcpy(temp_buf, rsp_buf->data, rsp_buf->data_len);
-		vfree(rsp_buf->data);
-		rsp_buf->data = temp_buf;
 	}
 
 	/* Fill in packet response header information */
@@ -1093,8 +1047,9 @@ void extract_dci_pkt_rsp(unsigned char *buf, int len, int data_source,
 	pkt_rsp_header.length = rsp_len + sizeof(int);
 	pkt_rsp_header.delete_flag = delete_flag;
 	pkt_rsp_header.uid = save_req_uid;
-	memcpy(rsp_buf->data + rsp_buf->data_len, &pkt_rsp_header, header_len);
-	rsp_buf->data_len += header_len;
+	memcpy(rsp_buf->data + rsp_buf->data_len, &pkt_rsp_header,
+		sizeof(struct diag_dci_pkt_rsp_header_t));
+	rsp_buf->data_len += sizeof(struct diag_dci_pkt_rsp_header_t);
 	memcpy(rsp_buf->data + rsp_buf->data_len, temp, rsp_len);
 	rsp_buf->data_len += rsp_len;
 	rsp_buf->data_source = data_source;
@@ -1111,24 +1066,8 @@ void extract_dci_pkt_rsp(unsigned char *buf, int len, int data_source,
 	mutex_unlock(&driver->dci_mutex);
 }
 
-static void copy_ext_hdr(struct diag_dci_buffer_t *data_buffer, void *ext_hdr)
-{
-	if (!data_buffer) {
-		pr_err("diag: In %s, data buffer is NULL", __func__);
-		return;
-	}
-
-	*(int *)(data_buffer->data + data_buffer->data_len) =
-			DCI_EXT_HDR_TYPE;
-	data_buffer->data_len += sizeof(int);
-	memcpy(data_buffer->data + data_buffer->data_len, ext_hdr,
-			EXT_HDR_LEN);
-	data_buffer->data_len += EXT_HDR_LEN;
-}
-
 static void copy_dci_event(unsigned char *buf, int len,
-			struct diag_dci_client_tbl *client, int data_source,
-			void *ext_hdr)
+			   struct diag_dci_client_tbl *client, int data_source)
 {
 	struct diag_dci_buffer_t *data_buffer = NULL;
 	struct diag_dci_buf_peripheral_t *proc_buf = NULL;
@@ -1140,8 +1079,6 @@ static void copy_dci_event(unsigned char *buf, int len,
 	}
 
 	total_len = sizeof(int) + len;
-	if (ext_hdr)
-		total_len += sizeof(int) + EXT_HDR_LEN;
 
 	proc_buf = &client->buffers[data_source];
 	mutex_lock(&proc_buf->buf_mutex);
@@ -1164,9 +1101,6 @@ static void copy_dci_event(unsigned char *buf, int len,
 	mutex_unlock(&proc_buf->buf_mutex);
 
 	mutex_lock(&data_buffer->data_mutex);
-	if (ext_hdr)
-		copy_ext_hdr(data_buffer, ext_hdr);
-
 	*(int *)(data_buffer->data + data_buffer->data_len) = DCI_EVENT_TYPE;
 	data_buffer->data_len += sizeof(int);
 	memcpy(data_buffer->data + data_buffer->data_len, buf, len);
@@ -1176,8 +1110,7 @@ static void copy_dci_event(unsigned char *buf, int len,
 
 }
 
-void extract_dci_events(unsigned char *buf, int len, int data_source,
-		int token, void *ext_hdr)
+void extract_dci_events(unsigned char *buf, int len, int data_source, int token)
 {
 	uint16_t event_id, event_id_packet, length, temp_len;
 	uint8_t payload_len, payload_len_field;
@@ -1194,7 +1127,7 @@ void extract_dci_events(unsigned char *buf, int len, int data_source,
 	/*
 	 * 1 byte for event code and 2 bytes for the length field.
 	 * The length field indicates the total length removing the cmd_code
-	 * and the length field. The event parsing in that case should happen
+	 * and the lenght field. The event parsing in that case should happen
 	 * till the end.
 	 */
 	if (len < 3) {
@@ -1300,15 +1233,13 @@ void extract_dci_events(unsigned char *buf, int len, int data_source,
 		}
 
 		/* 2 bytes for the event id & timestamp len is hard coded to 8,
-		 * as individual events have full timestamp.
-		 */
+		   as individual events have full timestamp */
 		*(uint16_t *)(event_data) = 10 +
 					payload_len_field + payload_len;
 		*(uint16_t *)(event_data + 2) = event_id_packet & 0x7FFF;
 		memcpy(event_data + 4, timestamp, 8);
 		/* 2 bytes for the event length field which is added to
-		 * the event data.
-		 */
+		   the event data */
 		total_event_len = 2 + 10 + payload_len_field + payload_len;
 		/* parse through event mask tbl of each client and check mask */
 		mutex_lock(&driver->dci_mutex);
@@ -1320,7 +1251,7 @@ void extract_dci_events(unsigned char *buf, int len, int data_source,
 			if (diag_dci_query_event_mask(entry, event_id)) {
 				/* copy to client buffer */
 				copy_dci_event(event_data, total_event_len,
-					       entry, data_source, ext_hdr);
+					       entry, data_source);
 			}
 		}
 		mutex_unlock(&driver->dci_mutex);
@@ -1328,8 +1259,7 @@ void extract_dci_events(unsigned char *buf, int len, int data_source,
 }
 
 static void copy_dci_log(unsigned char *buf, int len,
-			 struct diag_dci_client_tbl *client, int data_source,
-			 void *ext_hdr)
+			 struct diag_dci_client_tbl *client, int data_source)
 {
 	uint16_t log_length = 0;
 	struct diag_dci_buffer_t *data_buffer = NULL;
@@ -1348,8 +1278,6 @@ static void copy_dci_log(unsigned char *buf, int len,
 		return;
 	}
 	total_len = sizeof(int) + log_length;
-	if (ext_hdr)
-		total_len += sizeof(int) + EXT_HDR_LEN;
 
 	/* Check if we are within the len. The check should include the
 	 * first 4 bytes for the Log code(2) and the length bytes (2)
@@ -1384,8 +1312,6 @@ static void copy_dci_log(unsigned char *buf, int len,
 		mutex_unlock(&data_buffer->data_mutex);
 		return;
 	}
-	if (ext_hdr)
-		copy_ext_hdr(data_buffer, ext_hdr);
 
 	*(int *)(data_buffer->data + data_buffer->data_len) = DCI_LOG_TYPE;
 	data_buffer->data_len += sizeof(int);
@@ -1396,8 +1322,7 @@ static void copy_dci_log(unsigned char *buf, int len,
 	mutex_unlock(&data_buffer->data_mutex);
 }
 
-void extract_dci_log(unsigned char *buf, int len, int data_source, int token,
-			void *ext_hdr)
+void extract_dci_log(unsigned char *buf, int len, int data_source, int token)
 {
 	uint16_t log_code, read_bytes = 0;
 	struct list_head *start, *temp;
@@ -1430,50 +1355,10 @@ void extract_dci_log(unsigned char *buf, int len, int data_source, int token,
 			pr_debug("\t log code %x needed by client %d",
 				 log_code, entry->client->tgid);
 			/* copy to client buffer */
-			copy_dci_log(buf, len, entry, data_source, ext_hdr);
+			copy_dci_log(buf, len, entry, data_source);
 		}
 	}
 	mutex_unlock(&driver->dci_mutex);
-}
-
-void extract_dci_ext_pkt(unsigned char *buf, int len, int data_source,
-		int token)
-{
-	uint8_t version, pkt_cmd_code = 0;
-	unsigned char *pkt = NULL;
-
-	if (!buf) {
-		pr_err("diag: In %s buffer is NULL\n", __func__);
-		return;
-	}
-	if (len < (EXT_HDR_LEN + sizeof(uint8_t))) {
-		pr_err("diag: In %s invalid len: %d\n", __func__, len);
-		return;
-	}
-
-	version = *(uint8_t *)buf + 1;
-	if (version < EXT_HDR_VERSION)  {
-		pr_err("diag: %s, Extended header with invalid version: %d\n",
-			__func__, version);
-		return;
-	}
-
-	pkt = buf + EXT_HDR_LEN;
-	pkt_cmd_code = *(uint8_t *)pkt;
-	len -= EXT_HDR_LEN;
-
-	switch (pkt_cmd_code) {
-	case LOG_CMD_CODE:
-		extract_dci_log(pkt, len, data_source, token, buf);
-		break;
-	case EVENT_CMD_CODE:
-		extract_dci_events(pkt, len, data_source, token, buf);
-		break;
-	default:
-		pr_err("diag: %s unsupported cmd_code: %d, data_source: %d\n",
-			__func__, pkt_cmd_code, data_source);
-		return;
-	}
 }
 
 void diag_dci_channel_open_work(struct work_struct *work)
@@ -1532,14 +1417,12 @@ void diag_dci_channel_open_work(struct work_struct *work)
 
 void diag_dci_notify_client(int peripheral_mask, int data, int proc)
 {
-	int stat = 0;
-	struct kernel_siginfo info;
+	int stat;
+	struct siginfo info;
 	struct list_head *start, *temp;
 	struct diag_dci_client_tbl *entry = NULL;
-	struct pid *pid_struct = NULL;
-	struct task_struct *dci_task = NULL;
 
-	memset(&info, 0, sizeof(struct kernel_siginfo));
+	memset(&info, 0, sizeof(struct siginfo));
 	info.si_code = SI_QUEUE;
 	info.si_int = (peripheral_mask | data);
 	if (data == DIAG_STATUS_OPEN)
@@ -1555,36 +1438,20 @@ void diag_dci_notify_client(int peripheral_mask, int data, int proc)
 			continue;
 		if (entry->client_info.notification_list & peripheral_mask) {
 			info.si_signo = entry->client_info.signal_type;
-			pid_struct = find_get_pid(entry->tgid);
-			if (pid_struct) {
-				dci_task = get_pid_task(pid_struct,
-						PIDTYPE_PID);
-				if (!dci_task) {
-					DIAG_LOG(DIAG_DEBUG_PERIPHERALS,
-						"diag: dci client with pid = %d Exited..\n",
-						entry->tgid);
-					put_pid(pid_struct);
-					mutex_unlock(&driver->dci_mutex);
-					return;
-				}
-				if (entry->client &&
-					entry->tgid == dci_task->tgid) {
-					DIAG_LOG(DIAG_DEBUG_DCI,
-						"entry tgid = %d, dci client tgid = %d\n",
-						entry->tgid, dci_task->tgid);
-					stat = send_sig_info(
-						entry->client_info.signal_type,
-						&info, dci_task);
-					if (stat)
-						pr_err("diag: Err sending dci signal to client, signal data: 0x%x, stat: %d\n",
+			if (entry->client &&
+				entry->tgid == entry->client->tgid) {
+				DIAG_LOG(DIAG_DEBUG_DCI,
+					"entry tgid = %d, dci client tgid = %d\n",
+					entry->tgid, entry->client->tgid);
+				stat = send_sig_info(
+					entry->client_info.signal_type,
+					&info, entry->client);
+				if (stat)
+					pr_err("diag: Err sending dci signal to client, signal data: 0x%x, stat: %d\n",
 							info.si_int, stat);
-				} else {
-					pr_err("diag: client data is corrupted, signal data: 0x%x, stat: %d\n",
-						info.si_int, stat);
-				}
-				put_task_struct(dci_task);
-				put_pid(pid_struct);
-			}
+			} else
+				pr_err("diag: client data is corrupted, signal data: 0x%x\n",
+						info.si_int);
 		}
 	}
 	mutex_unlock(&driver->dci_mutex);
@@ -1612,6 +1479,7 @@ static int diag_send_dci_pkt(struct diag_cmd_reg_t *entry,
 		return -EIO;
 	}
 
+	mutex_lock(&driver->dci_mutex);
 	/* prepare DCI packet */
 	header.start = CONTROL_CHAR;
 	header.version = 1;
@@ -1620,7 +1488,7 @@ static int diag_send_dci_pkt(struct diag_cmd_reg_t *entry,
 	header.tag = tag;
 	memcpy(driver->apps_dci_buf, &header, sizeof(header));
 	write_len += sizeof(header);
-	memcpy(driver->apps_dci_buf + write_len, buf, len);
+	memcpy(driver->apps_dci_buf + write_len , buf, len);
 	write_len += len;
 	*(uint8_t *)(driver->apps_dci_buf + write_len) = CONTROL_CHAR;
 	write_len += sizeof(uint8_t);
@@ -1630,6 +1498,7 @@ static int diag_send_dci_pkt(struct diag_cmd_reg_t *entry,
 		diag_update_pkt_buffer(driver->apps_dci_buf, write_len,
 				       DCI_PKT_TYPE);
 		diag_update_sleeping_process(entry->pid, DCI_PKT_TYPE);
+		mutex_unlock(&driver->dci_mutex);
 		return DIAG_DCI_NO_ERROR;
 	}
 
@@ -1649,13 +1518,14 @@ static int diag_send_dci_pkt(struct diag_cmd_reg_t *entry,
 		       entry->proc);
 		status = DIAG_DCI_SEND_DATA_FAIL;
 	}
+	mutex_unlock(&driver->dci_mutex);
 	return status;
 }
 
 #ifdef CONFIG_DIAGFWD_BRIDGE_CODE
 unsigned char *dci_get_buffer_from_bridge(int token)
 {
-	uint8_t retries = 0, max_retries = 50;
+	uint8_t retries = 0, max_retries = 3;
 	unsigned char *buf = NULL;
 	unsigned long flags;
 
@@ -1683,7 +1553,6 @@ int diag_dci_write_done_bridge(int index, unsigned char *buf, int len)
 {
 	unsigned long flags;
 	int token = BRIDGE_TO_TOKEN(index);
-
 	if (!VALID_DCI_TOKEN(token)) {
 		pr_err("diag: Invalid DCI token %d in %s\n", token, __func__);
 		return -EINVAL;
@@ -1833,26 +1702,22 @@ int diag_dci_send_handshake_pkt(int index)
 
 static int diag_dci_process_apps_pkt(struct diag_pkt_header_t *pkt_header,
 				     unsigned char *req_buf, int req_len,
-				     int tag, int pkt_header_len)
+				     int tag)
 {
-	uint8_t cmd_code = 0, subsys_id = 0, i, goto_download = 0;
+	uint8_t cmd_code, subsys_id, i, goto_download = 0;
 	uint8_t header_len = sizeof(struct diag_dci_pkt_header_t);
-	uint16_t ss_cmd_code = 0;
+	uint16_t ss_cmd_code;
 	uint32_t write_len = 0;
 	unsigned char *dest_buf = driver->apps_dci_buf;
 	unsigned char *payload_ptr = driver->apps_dci_buf + header_len;
 	struct diag_dci_pkt_header_t dci_header;
 
-	if (!pkt_header || !req_buf || req_len <= 0 || tag < 0 ||
-		pkt_header_len <= 0)
+	if (!pkt_header || !req_buf || req_len <= 0 || tag < 0)
 		return -EIO;
 
-	if (pkt_header_len >= (sizeof(uint8_t)))
-		cmd_code = pkt_header->cmd_code;
-	if (pkt_header_len >= (2 * sizeof(uint8_t)))
-		subsys_id = pkt_header->subsys_id;
-	if (pkt_header_len >= (3 * sizeof(uint8_t)))
-		ss_cmd_code = pkt_header->subsys_cmd_code;
+	cmd_code = pkt_header->cmd_code;
+	subsys_id = pkt_header->subsys_id;
+	ss_cmd_code = pkt_header->subsys_cmd_code;
 
 	if (cmd_code == DIAG_CMD_DOWNLOAD) {
 		*payload_ptr = DIAG_CMD_DOWNLOAD;
@@ -1894,8 +1759,7 @@ static int diag_dci_process_apps_pkt(struct diag_pkt_header_t *pkt_header,
 							DIAG_MAX_REQ_SIZE;
 			write_len += sizeof(uint32_t);
 		} else if (ss_cmd_code == DIAG_DIAG_STM) {
-			write_len = diag_process_stm_cmd(req_buf, req_len,
-				payload_ptr);
+			write_len = diag_process_stm_cmd(req_buf, payload_ptr);
 		}
 	} else if (subsys_id == DIAG_SS_PARAMS) {
 		if (ss_cmd_code == DIAG_DIAG_POLL) {
@@ -1960,7 +1824,6 @@ fill_buffer:
 			 */
 			usleep_range(5000, 5100);
 			/* call download API */
-			pr_alert("diag: download mode set, Rebooting SoC..\n");
 			kernel_restart(NULL);
 		}
 		return DIAG_DCI_NO_ERROR;
@@ -1972,14 +1835,13 @@ fill_buffer:
 static int diag_process_dci_pkt_rsp(unsigned char *buf, int len)
 {
 	int ret = DIAG_DCI_TABLE_ERR;
-	int common_cmd = 0, header_len = 0;
-	int req_tag = 0;
+	int common_cmd = 0;
 	struct diag_pkt_header_t *header = NULL;
 	unsigned char *temp = buf;
 	unsigned char *req_buf = NULL;
 	uint8_t retry_count = 0, max_retries = 3;
 	uint32_t read_len = 0, req_len = len;
-	struct dci_pkt_req_entry_t *req_entry = NULL, *test_entry = NULL;
+	struct dci_pkt_req_entry_t *req_entry = NULL;
 	struct diag_dci_client_tbl *dci_entry = NULL;
 	struct dci_pkt_req_t req_hdr;
 	struct diag_cmd_reg_t *reg_item;
@@ -1989,8 +1851,7 @@ static int diag_process_dci_pkt_rsp(unsigned char *buf, int len)
 	if (!buf)
 		return -EIO;
 
-	if (len < sizeof(struct dci_pkt_req_t) ||
-		len > DCI_REQ_BUF_SIZE) {
+	if (len <= sizeof(struct dci_pkt_req_t) || len > DCI_REQ_BUF_SIZE) {
 		pr_err("diag: dci: Invalid length %d len in %s", len, __func__);
 		return -EIO;
 	}
@@ -2000,6 +1861,14 @@ static int diag_process_dci_pkt_rsp(unsigned char *buf, int len)
 	read_len += sizeof(struct dci_pkt_req_t);
 	req_len -= sizeof(struct dci_pkt_req_t);
 	req_buf = temp; /* Start of the Request */
+	header = (struct diag_pkt_header_t *)temp;
+	temp += sizeof(struct diag_pkt_header_t);
+	read_len += sizeof(struct diag_pkt_header_t);
+	if (read_len >= DCI_REQ_BUF_SIZE) {
+		pr_err("diag: dci: In %s, invalid read_len: %d\n", __func__,
+		       read_len);
+		return -EIO;
+	}
 
 	mutex_lock(&driver->dci_mutex);
 	dci_entry = diag_dci_get_client_entry(req_hdr.client_id);
@@ -2010,40 +1879,11 @@ static int diag_process_dci_pkt_rsp(unsigned char *buf, int len)
 		return DIAG_DCI_NO_REG;
 	}
 
-	header = (void *)temp;
-	header_len = len - sizeof(struct dci_pkt_req_t);
-	if (header_len <= 0) {
-		mutex_unlock(&driver->dci_mutex);
-		return -EIO;
-	}
-	if (header_len >= sizeof(uint8_t)) {
-		header->cmd_code = (uint16_t)(*(uint8_t *)temp);
-		read_len += sizeof(uint8_t);
-	}
-	if (header_len >= (2 * sizeof(uint8_t))) {
-		temp += sizeof(uint8_t);
-		header->subsys_id = (uint16_t)(*(uint8_t *)temp);
-		read_len += sizeof(uint8_t);
-	}
-	if (header_len == (3 * sizeof(uint8_t))) {
-		temp += sizeof(uint8_t);
-		header->subsys_cmd_code = (uint16_t)(*(uint8_t *)temp);
-		read_len += sizeof(uint8_t);
-	} else if (header_len >=
-		(2 * sizeof(uint8_t)) + sizeof(uint16_t)) {
-		temp += sizeof(uint8_t);
-		header->subsys_cmd_code = (uint16_t)(*(uint16_t *)temp);
-		read_len += sizeof(uint16_t);
-	}
-	if (read_len > DCI_REQ_BUF_SIZE) {
-		pr_err("diag: dci: In %s, invalid read_len: %d\n", __func__,
-		       read_len);
-		mutex_unlock(&driver->dci_mutex);
-		return -EIO;
-	}
-
 	/* Check if the command is allowed on DCI */
-	if (diag_dci_filter_commands(header, header_len)) {
+	if (diag_dci_filter_commands(header)) {
+		pr_debug("diag: command not supported %d %d %d",
+			 header->cmd_code, header->subsys_id,
+			 header->subsys_cmd_code);
 		mutex_unlock(&driver->dci_mutex);
 		return DIAG_DCI_SEND_DATA_FAIL;
 	}
@@ -2083,7 +1923,6 @@ static int diag_process_dci_pkt_rsp(unsigned char *buf, int len)
 		mutex_unlock(&driver->dci_mutex);
 		return DIAG_DCI_NO_REG;
 	}
-	req_tag = req_entry->tag;
 	mutex_unlock(&driver->dci_mutex);
 
 	/*
@@ -2091,44 +1930,29 @@ static int diag_process_dci_pkt_rsp(unsigned char *buf, int len)
 	 * remote processor
 	 */
 	if (dci_entry->client_info.token > 0) {
-		ret = diag_send_dci_pkt_remote(req_buf, req_len, req_tag,
+		ret = diag_send_dci_pkt_remote(req_buf, req_len, req_entry->tag,
 					       dci_entry->client_info.token);
 		return ret;
 	}
 
 	/* Check if it is a dedicated Apps command */
 	ret = diag_dci_process_apps_pkt(header, req_buf, req_len,
-					req_tag, header_len);
+					req_entry->tag);
 	if ((ret == DIAG_DCI_NO_ERROR && !common_cmd) || ret < 0)
 		return ret;
 
-	reg_entry.cmd_code = 0;
-	reg_entry.subsys_id = 0;
-	reg_entry.cmd_code_hi = 0;
-	reg_entry.cmd_code_lo = 0;
-
-	if (header_len >= (sizeof(uint8_t)))
-		reg_entry.cmd_code = header->cmd_code;
-	if (header_len >= (2 * sizeof(uint8_t)))
-		reg_entry.subsys_id = header->subsys_id;
-	if (header_len >= (3 * sizeof(uint8_t))) {
-		reg_entry.cmd_code_hi = header->subsys_cmd_code;
-		reg_entry.cmd_code_lo = header->subsys_cmd_code;
-	}
+	reg_entry.cmd_code = header->cmd_code;
+	reg_entry.subsys_id = header->subsys_id;
+	reg_entry.cmd_code_hi = header->subsys_cmd_code;
+	reg_entry.cmd_code_lo = header->subsys_cmd_code;
 
 	mutex_lock(&driver->cmd_reg_mutex);
 	temp_entry = diag_cmd_search(&reg_entry, ALL_PROC);
 	if (temp_entry) {
 		reg_item = container_of(temp_entry, struct diag_cmd_reg_t,
 								entry);
-		mutex_lock(&driver->dci_mutex);
-		test_entry = diag_dci_get_request_entry(req_tag);
-		if (test_entry)
-			ret = diag_send_dci_pkt(reg_item, req_buf, req_len,
-					test_entry->tag);
-		else
-			ret = -EIO;
-		mutex_unlock(&driver->dci_mutex);
+		ret = diag_send_dci_pkt(reg_item, req_buf, req_len,
+					req_entry->tag);
 	} else {
 		DIAG_LOG(DIAG_DEBUG_DCI, "Command not found: %02x %02x %02x\n",
 				reg_entry.cmd_code, reg_entry.subsys_id,
@@ -2160,8 +1984,7 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 		return diag_process_dci_pkt_rsp(buf, len);
 	} else if (*(int *)temp == DCI_LOG_TYPE) {
 		/* Minimum length of a log mask config is 12 + 2 bytes for
-		 * atleast one log code to be set or reset.
-		 */
+		   atleast one log code to be set or reset */
 		if (len < DCI_LOG_CON_MIN_LEN || len > USER_SPACE_DATA) {
 			pr_err("diag: dci: Invalid length in %s\n", __func__);
 			return -EIO;
@@ -2180,7 +2003,7 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 		temp += sizeof(int);
 		read_len += sizeof(int);
 
-		/* Find client table entry */
+		/* find client table entry */
 		mutex_lock(&driver->dci_mutex);
 		dci_entry = diag_dci_get_client_entry(client_id);
 		if (!dci_entry) {
@@ -2237,11 +2060,12 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 					pr_debug("diag: find equip id = %x at %pK\n",
 						 equip_id, log_mask_ptr);
 					break;
+				} else {
+					pr_debug("diag: did not find equip id = %x at %d\n",
+						 equip_id, *log_mask_ptr);
+					log_mask_ptr += 514;
+					offset += 514;
 				}
-				pr_debug("diag: did not find equip id = %x at %d\n",
-					 equip_id, *log_mask_ptr);
-				log_mask_ptr += 514;
-				offset += 514;
 			}
 			if (!found) {
 				pr_err("diag: dci equip id not found\n");
@@ -2271,8 +2095,7 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 		mutex_unlock(&driver->dci_mutex);
 	} else if (*(int *)temp == DCI_EVENT_TYPE) {
 		/* Minimum length of a event mask config is 12 + 4 bytes for
-		 * atleast one event id to be set or reset.
-		 */
+		  atleast one event id to be set or reset. */
 		if (len < DCI_EVENT_CON_MIN_LEN || len > USER_SPACE_DATA) {
 			pr_err("diag: dci: Invalid length in %s\n", __func__);
 			return -EIO;
@@ -2302,9 +2125,8 @@ int diag_process_dci_transaction(unsigned char *buf, int len)
 		client_token = dci_entry->client_info.token;
 
 		/* Check for positive number of event ids. Also, the number of
-		 * event ids should fit in the buffer along with set_mask and
-		 * num_codes which are 4 bytes each.
-		 */
+		   event ids should fit in the buffer along with set_mask and
+		   num_codes which are 4 bytes each */
 		if (num_codes == 0 || (num_codes >= (USER_SPACE_DATA - 8)/2)) {
 			pr_err("diag: dci: Invalid number of event ids %d\n",
 								num_codes);
@@ -2370,7 +2192,6 @@ struct diag_dci_client_tbl *diag_dci_get_client_entry(int client_id)
 {
 	struct list_head *start, *temp;
 	struct diag_dci_client_tbl *entry = NULL;
-
 	list_for_each_safe(start, temp, &driver->dci_client_list) {
 		entry = list_entry(start, struct diag_dci_client_tbl, track);
 		if (entry->client_info.client_id == client_id)
@@ -2400,18 +2221,11 @@ struct diag_dci_client_tbl *dci_lookup_client_entry_pid(int tgid)
 			DIAG_LOG(DIAG_DEBUG_DCI,
 				"diag: valid task doesn't exist for pid = %d\n",
 				entry->tgid);
-			put_pid(pid_struct);
 			continue;
 		}
-		if (task_s == entry->client) {
-			if (entry->client->tgid == tgid) {
-				put_task_struct(task_s);
-				put_pid(pid_struct);
+		if (task_s == entry->client)
+			if (entry->client->tgid == tgid)
 				return entry;
-			}
-		}
-		put_task_struct(task_s);
-		put_pid(pid_struct);
 	}
 	return NULL;
 }
@@ -2581,12 +2395,10 @@ int diag_send_dci_event_mask(int token)
 		 * is down. It may also mean that the peripheral doesn't
 		 * support DCI.
 		 */
-		if (check_peripheral_dci_support(i, DCI_LOCAL_PROC)) {
-			err = diag_dci_write_proc(i, DIAG_CNTL_TYPE, buf,
-				  header_size + DCI_EVENT_MASK_SIZE);
-			if (err != DIAG_DCI_NO_ERROR)
-				ret = DIAG_DCI_SEND_DATA_FAIL;
-		}
+		err = diag_dci_write_proc(i, DIAG_CNTL_TYPE, buf,
+					  header_size + DCI_EVENT_MASK_SIZE);
+		if (err != DIAG_DCI_NO_ERROR)
+			ret = DIAG_DCI_SEND_DATA_FAIL;
 	}
 
 	mutex_unlock(&event_mask.lock);
@@ -2667,7 +2479,7 @@ static int dci_fill_log_mask(unsigned char *dest_ptr, unsigned char *src_ptr)
 	int header_len = sizeof(struct diag_ctrl_log_mask);
 
 	header.cmd_type = DIAG_CTRL_MSG_LOG_MASK;
-	header.num_items = LOG_SIZE_TO_ITEMS(DCI_MAX_ITEMS_PER_LOG_CODE);
+	header.num_items = DCI_MAX_ITEMS_PER_LOG_CODE;
 	header.data_len = 11 + DCI_MAX_ITEMS_PER_LOG_CODE;
 	header.stream_id = DCI_MASK_STREAM;
 	header.status = 3;
@@ -2772,13 +2584,11 @@ int diag_send_dci_log_mask(int token)
 		}
 		write_len = dci_fill_log_mask(buf, log_mask_ptr);
 		for (j = 0; j < NUM_PERIPHERALS && write_len; j++) {
-			if (check_peripheral_dci_support(j, DCI_LOCAL_PROC)) {
-				err = diag_dci_write_proc(j, DIAG_CNTL_TYPE,
-					buf, write_len);
-				if (err != DIAG_DCI_NO_ERROR) {
-					updated = 0;
-					ret = DIAG_DCI_SEND_DATA_FAIL;
-				}
+			err = diag_dci_write_proc(j, DIAG_CNTL_TYPE, buf,
+						  write_len);
+			if (err != DIAG_DCI_NO_ERROR) {
+				updated = 0;
+				ret = DIAG_DCI_SEND_DATA_FAIL;
 			}
 		}
 		if (updated)
@@ -2811,7 +2621,7 @@ static void diag_dci_init_handshake_remote(void)
 		temp = &dci_channel_status[i];
 		temp->id = i;
 		INIT_WORK(&temp->handshake_work, dci_handshake_work_fn);
-		timer_setup(&temp->wait_time, dci_chk_handshake, 0);
+		setup_timer(&temp->wait_time, dci_chk_handshake, i);
 	}
 }
 
@@ -2829,9 +2639,11 @@ int diag_dci_init_remote(void)
 		create_dci_event_mask_tbl(temp->event_mask_composite);
 	}
 
-	partial_pkt.data = vzalloc(MAX_DCI_PACKET_SZ);
-	if (!partial_pkt.data)
+	partial_pkt.data = kzalloc(MAX_DCI_PACKET_SZ, GFP_KERNEL);
+	if (!partial_pkt.data) {
+		pr_err("diag: Unable to create partial pkt data\n");
 		return -ENOMEM;
+	}
 
 	partial_pkt.total_len = 0;
 	partial_pkt.read_len = 0;
@@ -2864,11 +2676,10 @@ err:
 
 int diag_dci_init(void)
 {
-	int ret = 0, i;
+	int ret = 0;
 
 	driver->dci_tag = 0;
-	for (i = 0; i < MAX_DCI_CLIENTS; i++)
-		driver->dci_client_id[i] = 0;
+	driver->dci_client_id = 0;
 	driver->num_dci_client = 0;
 	mutex_init(&driver->dci_mutex);
 	mutex_init(&dci_log_mask_mutex);
@@ -2881,7 +2692,7 @@ int diag_dci_init(void)
 		goto err;
 
 	if (driver->apps_dci_buf == NULL) {
-		driver->apps_dci_buf = vzalloc(DCI_BUF_SIZE);
+		driver->apps_dci_buf = kzalloc(DCI_BUF_SIZE, GFP_KERNEL);
 		if (driver->apps_dci_buf == NULL)
 			goto err;
 	}
@@ -2894,16 +2705,16 @@ int diag_dci_init(void)
 
 	INIT_WORK(&dci_data_drain_work, dci_data_drain_work_fn);
 
-	timer_setup(&dci_drain_timer, dci_drain_data, 0);
+	setup_timer(&dci_drain_timer, dci_drain_data, 0);
 	return DIAG_DCI_NO_ERROR;
 err:
 	pr_err("diag: Could not initialize diag DCI buffers");
-	vfree(driver->apps_dci_buf);
+	kfree(driver->apps_dci_buf);
 	driver->apps_dci_buf = NULL;
 
 	if (driver->diag_dci_wq)
 		destroy_workqueue(driver->diag_dci_wq);
-	vfree(partial_pkt.data);
+	kfree(partial_pkt.data);
 	partial_pkt.data = NULL;
 	mutex_destroy(&driver->dci_mutex);
 	mutex_destroy(&dci_log_mask_mutex);
@@ -2923,9 +2734,9 @@ void diag_dci_channel_init(void)
 
 void diag_dci_exit(void)
 {
-	vfree(partial_pkt.data);
+	kfree(partial_pkt.data);
 	partial_pkt.data = NULL;
-	vfree(driver->apps_dci_buf);
+	kfree(driver->apps_dci_buf);
 	driver->apps_dci_buf = NULL;
 	mutex_destroy(&driver->dci_mutex);
 	mutex_destroy(&dci_log_mask_mutex);
@@ -3037,12 +2848,13 @@ int diag_dci_register_client(struct diag_dci_reg_tbl_t *reg_entry)
 		return DIAG_DCI_NO_REG;
 
 	new_entry = kzalloc(sizeof(struct diag_dci_client_tbl), GFP_KERNEL);
-	if (!new_entry)
+	if (new_entry == NULL) {
+		pr_err("diag: unable to alloc memory\n");
 		return DIAG_DCI_NO_REG;
+	}
 
 	mutex_lock(&driver->dci_mutex);
 
-	get_task_struct(current);
 	new_entry->client = current;
 	new_entry->tgid = current->tgid;
 	new_entry->client_info.notification_list =
@@ -3064,22 +2876,25 @@ int diag_dci_register_client(struct diag_dci_reg_tbl_t *reg_entry)
 	new_entry->in_service = 0;
 	INIT_LIST_HEAD(&new_entry->list_write_buf);
 	mutex_init(&new_entry->write_buf_mutex);
-	new_entry->dci_log_mask =  vzalloc(DCI_LOG_MASK_SIZE);
+	new_entry->dci_log_mask =  kzalloc(DCI_LOG_MASK_SIZE, GFP_KERNEL);
 	if (!new_entry->dci_log_mask) {
-		pr_err("diag: Unable to create log mask for DCI client, tgid: %d\n",
-			current->tgid);
+		pr_err("diag: Unable to create log mask for client, %d",
+							driver->dci_client_id);
 		goto fail_alloc;
 	}
 	create_dci_log_mask_tbl(new_entry->dci_log_mask, DCI_LOG_MASK_CLEAN);
 
-	new_entry->dci_event_mask =  vzalloc(DCI_EVENT_MASK_SIZE);
-	if (!new_entry->dci_event_mask)
+	new_entry->dci_event_mask =  kzalloc(DCI_EVENT_MASK_SIZE, GFP_KERNEL);
+	if (!new_entry->dci_event_mask) {
+		pr_err("diag: Unable to create event mask for client, %d",
+							driver->dci_client_id);
 		goto fail_alloc;
+	}
 	create_dci_event_mask_tbl(new_entry->dci_event_mask);
 
-	new_entry->buffers = kcalloc(new_entry->num_buffers,
+	new_entry->buffers = kzalloc(new_entry->num_buffers *
 				     sizeof(struct diag_dci_buf_peripheral_t),
-					GFP_KERNEL);
+				     GFP_KERNEL);
 	if (!new_entry->buffers) {
 		pr_err("diag: Unable to allocate buffers for peripherals in %s\n",
 								__func__);
@@ -3103,7 +2918,7 @@ int diag_dci_register_client(struct diag_dci_reg_tbl_t *reg_entry)
 		if (!proc_buf->buf_primary)
 			goto fail_alloc;
 		proc_buf->buf_cmd = kzalloc(sizeof(struct diag_dci_buffer_t),
-					GFP_KERNEL);
+					    GFP_KERNEL);
 		if (!proc_buf->buf_cmd)
 			goto fail_alloc;
 		err = diag_dci_init_buffer(proc_buf->buf_primary,
@@ -3116,24 +2931,17 @@ int diag_dci_register_client(struct diag_dci_reg_tbl_t *reg_entry)
 		proc_buf->buf_curr = proc_buf->buf_primary;
 	}
 
-	for (i = 0; i < MAX_DCI_CLIENTS; i++) {
-		if (driver->dci_client_id[i] == 0)
-			break;
-	}
-
-	if (i == MAX_DCI_CLIENTS)
-		goto fail_alloc;
-	driver->dci_client_id[i] = 1;
-	new_entry->client_info.client_id = i+1;
-	reg_entry->client_id = i+1;
-	driver->num_dci_client++;
 	list_add_tail(&new_entry->track, &driver->dci_client_list);
+	driver->dci_client_id++;
+	new_entry->client_info.client_id = driver->dci_client_id;
+	reg_entry->client_id = driver->dci_client_id;
+	driver->num_dci_client++;
 	if (driver->num_dci_client == 1)
 		diag_update_proc_vote(DIAG_PROC_DCI, VOTE_UP, reg_entry->token);
 	queue_work(driver->diag_real_time_wq, &driver->diag_real_time_work);
 	mutex_unlock(&driver->dci_mutex);
 
-	return reg_entry->client_id;
+	return driver->dci_client_id;
 
 fail_alloc:
 	if (new_entry) {
@@ -3143,7 +2951,7 @@ fail_alloc:
 			if (proc_buf) {
 				mutex_destroy(&proc_buf->health_mutex);
 				if (proc_buf->buf_primary) {
-					vfree(proc_buf->buf_primary->data);
+					kfree(proc_buf->buf_primary->data);
 					proc_buf->buf_primary->data = NULL;
 					mutex_destroy(
 					   &proc_buf->buf_primary->data_mutex);
@@ -3151,7 +2959,7 @@ fail_alloc:
 				kfree(proc_buf->buf_primary);
 				proc_buf->buf_primary = NULL;
 				if (proc_buf->buf_cmd) {
-					vfree(proc_buf->buf_cmd->data);
+					kfree(proc_buf->buf_cmd->data);
 					proc_buf->buf_cmd->data = NULL;
 					mutex_destroy(
 					   &proc_buf->buf_cmd->data_mutex);
@@ -3160,9 +2968,9 @@ fail_alloc:
 				proc_buf->buf_cmd = NULL;
 			}
 		}
-		vfree(new_entry->dci_event_mask);
+		kfree(new_entry->dci_event_mask);
 		new_entry->dci_event_mask = NULL;
-		vfree(new_entry->dci_log_mask);
+		kfree(new_entry->dci_log_mask);
 		new_entry->dci_log_mask = NULL;
 		kfree(new_entry->buffers);
 		new_entry->buffers = NULL;
@@ -3192,34 +3000,29 @@ int diag_dci_deinit_client(struct diag_dci_client_tbl *entry)
 	 */
 	if (!list_empty(&entry->track))
 		list_del(&entry->track);
-
-	if (entry->client_info.client_id > MAX_DCI_CLIENTS)
-		return DIAG_DCI_NO_REG;
 	driver->num_dci_client--;
-	driver->dci_client_id[entry->client_info.client_id - 1] = 0;
-
-	put_task_struct(entry->client);
-	entry->client = NULL;
 	/*
 	 * Clear the client's log and event masks, update the cumulative
 	 * masks and send the masks to peripherals
 	 */
-	vfree(entry->dci_log_mask);
+	kfree(entry->dci_log_mask);
 	entry->dci_log_mask = NULL;
 	diag_dci_invalidate_cumulative_log_mask(token);
 	if (token == DCI_LOCAL_PROC)
 		diag_update_userspace_clients(DCI_LOG_MASKS_TYPE);
 	ret = dci_ops_tbl[token].send_log_mask(token);
-	if (ret != DIAG_DCI_NO_ERROR)
+	if (ret != DIAG_DCI_NO_ERROR) {
 		return ret;
-	vfree(entry->dci_event_mask);
+	}
+	kfree(entry->dci_event_mask);
 	entry->dci_event_mask = NULL;
 	diag_dci_invalidate_cumulative_event_mask(token);
 	if (token == DCI_LOCAL_PROC)
 		diag_update_userspace_clients(DCI_EVENT_MASKS_TYPE);
 	ret = dci_ops_tbl[token].send_event_mask(token);
-	if (ret != DIAG_DCI_NO_ERROR)
+	if (ret != DIAG_DCI_NO_ERROR) {
 		return ret;
+	}
 
 	list_for_each_safe(start, req_temp, &driver->dci_req_list) {
 		req_entry = list_entry(start, struct dci_pkt_req_entry_t,
@@ -3275,12 +3078,12 @@ int diag_dci_deinit_client(struct diag_dci_client_tbl *entry)
 		}
 
 		mutex_lock(&proc_buf->buf_primary->data_mutex);
-		vfree(proc_buf->buf_primary->data);
+		kfree(proc_buf->buf_primary->data);
 		proc_buf->buf_primary->data = NULL;
 		mutex_unlock(&proc_buf->buf_primary->data_mutex);
 
 		mutex_lock(&proc_buf->buf_cmd->data_mutex);
-		vfree(proc_buf->buf_cmd->data);
+		kfree(proc_buf->buf_cmd->data);
 		proc_buf->buf_cmd->data = NULL;
 		mutex_unlock(&proc_buf->buf_cmd->data_mutex);
 

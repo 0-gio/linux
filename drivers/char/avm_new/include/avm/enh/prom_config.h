@@ -4,16 +4,47 @@
 #define __AVM_PROM_CONFIG_H__
 
 #include <linux/types.h>
-#include <uapi/avm/enh/prom_uapi.h>
-/* including legacy to both include old names and avm_prom_config_type */
-#include <avm/enh/prom_config_legacy.h>
 
 struct mtd_info;
 struct block_device;
 
+enum avm_prom_config_type {
+	WLAN = 0,
+	DECT = 1,
+	WLAN2 = 2,
+	ZERTIFIKATE = 3,
+	DOCSIS = 4,
+	DSL = 5,
+	PROLIFIC = 6,
+	WLAN_ZIP = 7,
+	WLAN2_ZIP = 8,
+	ZERTIFIKATE2 = 9,
+	ZERTIFIKATE3 = 10,
+	ZERTIFIKATE4 = 11,
+	FINAL = 12,
+	PRODCERT1 = 13,
+	PRODCERT2 = 14,
+	PRODCERT3 = 15,
+	PRODCERT4 = 16,
+	PRODENV = 17,
+	WLAN3_ZIP = 18,
+	WLAN3 = 19,
+	AVMZERTIFIKATE = 20,
+	LRWPAN = 21,
+	DTB_OVERLAY = 22,
+	AVM_PROM_NUM_TYPES,
+};
+
 #define AVM_PROM_CONFIG_NONE 0xff
 
-extern const char *const avm_prom_config_type_name[AVM_PROM_MAX_TYPE];
+/* The on-disk header format. Note that Urlader and ar7-manager use this. */
+struct avm_prom_config_hdr {
+	u8 version;
+	u8 type;
+	__be16 len;
+} __packed;
+
+extern const char *const avm_prom_config_type_name[AVM_PROM_NUM_TYPES];
 
 /* For legacy devices w/o devicetree: */
 #define AVM_PROM_CONFIG_LEGACY_ENTRY_COUNT 8

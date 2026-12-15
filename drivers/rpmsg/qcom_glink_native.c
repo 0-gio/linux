@@ -19,6 +19,7 @@
 #include <linux/slab.h>
 #include <linux/workqueue.h>
 #include <linux/mailbox_client.h>
+#include <linux/delay.h>
 
 #include "rpmsg_internal.h"
 #include "qcom_glink_native.h"
@@ -176,7 +177,6 @@ struct glink_channel {
 	struct idr liids;
 	struct idr riids;
 	struct work_struct intent_work;
-	struct workqueue_struct *intent_wq;
 	struct list_head done_intents;
 
 	struct glink_core_rx_intent *buf;
@@ -267,13 +267,6 @@ static struct glink_channel *qcom_glink_alloc_channel(struct qcom_glink *glink,
 	INIT_LIST_HEAD(&channel->done_intents);
 	INIT_WORK(&channel->intent_work, qcom_glink_rx_done_work);
 
-	channel->intent_wq = alloc_workqueue("intent_wq", WQ_UNBOUND, 1);
-	if (!channel->intent_wq) {
-		pr_err("failed to create %s channel intent work queue\n",
-							channel->name);
-		return ERR_PTR(-ENOMEM);
-	}
-
 	idr_init(&channel->liids);
 	idr_init(&channel->riids);
 	kref_init(&channel->refcount);
@@ -312,8 +305,6 @@ static void qcom_glink_channel_release(struct kref *ref)
 		kfree(tmp);
 	idr_destroy(&channel->riids);
 	spin_unlock_irqrestore(&channel->intent_lock, flags);
-
-	destroy_workqueue(channel->intent_wq);
 
 	kfree(channel->name);
 	kfree(channel);
@@ -490,8 +481,8 @@ static int qcom_glink_send_open_req(struct qcom_glink *glink,
 		struct glink_msg msg;
 		u8 name[GLINK_NAME_SIZE];
 	} __packed req;
-	size_t name_len = strlen(channel->name) + 1;
-	size_t req_len = ALIGN(sizeof(req.msg) + name_len, 8);
+	int name_len = strlen(channel->name) + 1;
+	int req_len = ALIGN(sizeof(req.msg) + name_len, 8);
 	int ret;
 	unsigned long flags;
 
@@ -510,9 +501,8 @@ static int qcom_glink_send_open_req(struct qcom_glink *glink,
 	req.msg.cmd = cpu_to_le16(RPM_CMD_OPEN);
 	req.msg.param1 = cpu_to_le16(channel->lcid);
 	req.msg.param2 = cpu_to_le32(name_len);
-	strcpy(req.name, channel->name);
+	strlcpy(req.name, channel->name, GLINK_NAME_SIZE);
 
-	req_len = (req_len > sizeof(req)) ? sizeof(req) : req_len;
 	ret = qcom_glink_tx(glink, &req, req_len, NULL, 0, true);
 	if (ret)
 		goto remove_idr;
@@ -613,7 +603,7 @@ static void qcom_glink_rx_done(struct qcom_glink *glink,
 	list_add_tail(&intent->node, &channel->done_intents);
 	spin_unlock(&channel->intent_lock);
 
-	queue_work(channel->intent_wq, &channel->intent_work);
+	schedule_work(&channel->intent_work);
 }
 
 /**
@@ -976,7 +966,6 @@ static int qcom_glink_rx_data(struct qcom_glink *glink, size_t avail)
 			dev_err(glink->dev,
 				"no intent found for channel %s intent %d",
 				channel->name, liid);
-			ret = -ENOENT;
 			goto advance_rx;
 		}
 	}
@@ -1039,7 +1028,7 @@ static void qcom_glink_handle_intent(struct qcom_glink *glink,
 		struct intent_pair intents[];
 	} __packed * msg;
 
-	const size_t msglen = struct_size(msg, intents, count);
+	const size_t msglen = sizeof(*msg) + sizeof(struct intent_pair) * count;
 	int ret;
 	int i;
 	unsigned long flags;
@@ -1097,7 +1086,7 @@ static int qcom_glink_rx_open_ack(struct qcom_glink *glink, unsigned int lcid)
 		return -EINVAL;
 	}
 
-	complete_all(&channel->open_ack);
+	complete(&channel->open_ack);
 
 	return 0;
 }
@@ -1132,14 +1121,7 @@ static irqreturn_t qcom_glink_native_intr(int irq, void *data)
 		if (avail < sizeof(msg)) {
 			glinkintr[glinkintrindex].rxtail = *(pipe->tail);
 			glinkintr[glinkintrindex].rxhead = *(pipe->head);
-			if (global_timer_base) {
-				glinkintr[glinkintrindex].global_timer_lo =
-					readl_relaxed(global_timer_base + GLOBAL_TIMER_LO) - 0x13;
-				glinkintr[glinkintrindex].global_timer_hi =
-					readl_relaxed(global_timer_base + GLOBAL_TIMER_HI);
-			}
-			ret = -1;
-			goto log_kernel_ts;
+			break;
 		}
 		glinkintr[glinkintrindex].rxtail = *(pipe->tail);
 		glinkintr[glinkintrindex].rxhead = *(pipe->head);
@@ -1210,7 +1192,7 @@ static irqreturn_t qcom_glink_native_intr(int irq, void *data)
 			ret = -EINVAL;
 			break;
 		}
-log_kernel_ts:
+
 		glinkintr[glinkintrindex++].timestamp =
 			ktime_to_ms(ktime_get());
 		glinkintrindex &= (RPMLOG_SIZE - 1);
@@ -1353,7 +1335,7 @@ static int qcom_glink_announce_create(struct rpmsg_device *rpdev)
 	__be32 *val = defaults;
 	int size;
 
-	if (glink->intentless || !completion_done(&channel->open_ack))
+	if (glink->intentless)
 		return 0;
 
 	prop = of_find_property(np, "qcom,intents", NULL);
@@ -1588,7 +1570,7 @@ static int qcom_glink_rx_open(struct qcom_glink *glink, unsigned int rcid,
 	channel->rcid = ret;
 	spin_unlock_irqrestore(&glink->idr_lock, flags);
 
-	complete_all(&channel->open_req);
+	complete(&channel->open_req);
 
 	if (create_device) {
 		rpdev = kzalloc(sizeof(*rpdev), GFP_KERNEL);
@@ -1598,7 +1580,7 @@ static int qcom_glink_rx_open(struct qcom_glink *glink, unsigned int rcid,
 		}
 
 		rpdev->ept = &channel->ept;
-		strncpy(rpdev->id.name, name, RPMSG_NAME_SIZE);
+		strlcpy(rpdev->id.name, name, RPMSG_NAME_SIZE);
 		rpdev->src = RPMSG_ADDR_ANY;
 		rpdev->dst = RPMSG_ADDR_ANY;
 		rpdev->ops = &glink_device_ops;
@@ -1646,7 +1628,7 @@ static void qcom_glink_rx_close(struct qcom_glink *glink, unsigned int rcid)
 	cancel_work_sync(&channel->intent_work);
 
 	if (channel->rpdev) {
-		strncpy(chinfo.name, channel->name, sizeof(chinfo.name));
+		strlcpy(chinfo.name, channel->name, sizeof(chinfo.name));
 		chinfo.src = RPMSG_ADDR_ANY;
 		chinfo.dst = RPMSG_ADDR_ANY;
 
@@ -1804,7 +1786,6 @@ struct qcom_glink *qcom_glink_native_probe(struct device *dev,
 	idr_init(&glink->lcids);
 	idr_init(&glink->rcids);
 
-	spin_lock_init(&glink->irq_lock);
 	ret = of_property_read_string(dev->of_node, "label", &glink->name);
 	if (ret < 0)
 		glink->name = dev->of_node->name;

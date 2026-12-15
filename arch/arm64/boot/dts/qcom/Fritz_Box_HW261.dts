@@ -1,11 +1,24 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
 /dts-v1/;
-
-#include "ipq8074.dtsi"
-#include "ipq8074-audio.dtsi"
-#include "ipq8074-hk-cpu.dtsi"
-#include "ipq8074-avm-common.dtsi"
+/*
+ * Copyright (c) 2017, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+#include "qcom-ipq807x-soc.dtsi"
+#include "qcom-ipq807x-audio.dtsi"
+#include "qcom-ipq807x-hk-cpu.dtsi"
+#include "qcom-ipq807x-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
 	model = "AVM FRITZ!Box 4060";
@@ -32,36 +45,15 @@
 		compatible = "avm,rt_framework";
 		ipi-gic-sgi = <9>, <10>, <11>, <12>, <13>, <14>;
 	};
-
-	dect_gpio: dect-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 51 GPIO_ACTIVE_HIGH>,
-				<&tlmm 48 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "DECT_RST", "DECT_RD";
-	};
-	/* measure clock and fs from tdm-interface (piglet, pcmlink) */
-	tdmclkfs_gpio: tdmclkfs-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>,
-			<&tlmm 30 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "TDM_FS", "TDM_CLK";
-	};
 };
 
 &soc {
-	qtimer {
-		compatible ="qcom,qtimer";
-		reg = <0x0B120000 0x9000>;
-		avm,clk-rate = <192>;
-	};
-
 	mdio@90000 {
 		#address-cells = <1>;
 		#size-cells = <0>;
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
 		phy-reset-gpio = <&tlmm 37 0 &tlmm 43 1>;
-		
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};
@@ -137,7 +129,7 @@
 		qcom,mactype = <0>;  /* QCOM GMAC */
 		local-mac-address = [000000000000];
 		macname = "maca";
-		devname = "eth0";
+		devname = "eth2";
 		qcom,link-poll = <1>;
 		qcom,phy-mdio-addr = <0>;
 		phy-mode = "sgmii";
@@ -165,7 +157,7 @@
 		qcom,mactype = <0>;
 		local-mac-address = [000000000000];
 		macname = "usb_rndis_mac";
-		devname = "eth2";
+		devname = "eth0";
 		qcom,link-poll = <1>;
 		qcom,phy-mdio-addr = <2>;
 		phy-mode = "sgmii";
@@ -185,8 +177,6 @@
 		phy-mode = "sgmii"; /* Not used? */
 	};
 };
-
-/delete-node/ &hsuart_pins;
 
 &tlmm {
 	pwm_pins: pwm_pinmux {
@@ -276,7 +266,7 @@
 &i2c_0 {
 	pinctrl-0 = <&i2c_0_pins>;
 	pinctrl-names = "default";
-	status = "disable";
+	status = "disabled";
 };
 
 &i2c_1 {
@@ -322,7 +312,7 @@
 	};
 };
 
-&q6v5_wcss {
+&qcom_q6v5_wcss {
 	qcom,nosecure;
 };
 

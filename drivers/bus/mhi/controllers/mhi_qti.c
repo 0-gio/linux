@@ -20,29 +20,16 @@
 #include <linux/notifier.h>
 #include <linux/io.h>
 #include <linux/gpio/consumer.h>
-#include <linux/of_gpio.h>
 #include "mhi_qti.h"
-#include "../core/internal.h"
-#include "../../../pci/controller/dwc/pcie-designware.h"
+#include "../core/mhi_internal.h"
 
 #define WDOG_TIMEOUT	30
 #define MHI_PANIC_TIMER_STEP	1000
+
 volatile int mhi_panic_timeout;
-volatile int force_graceful = 0;
-volatile int force_pcie_ssr = 0;
-volatile int ssr_mode = 0;
 
-static int ap2mdm_gpio, mdm2ap_gpio;
-
-#define	SDX55	0x0306
-#define	SDX65	0x0308
-
+int ap2mdm_gpio, mdm2ap_gpio;
 bool mhi_ssr_negotiate;
-
-static int mhi_nr_tre_update[50] = { -1 };
-static int mhi_nr_tre_update_argc = 0;
-module_param_array(mhi_nr_tre_update, int, &mhi_nr_tre_update_argc, 0644);
-MODULE_PARM_DESC(mhi_nr_tre_update, "MHI nr_tre update array");
 
 void __iomem *wdt;
 
@@ -74,517 +61,16 @@ static ssize_t sysfs_store(struct kobject *kobj, struct kobj_attribute *attr,
 	return count;
 }
 
-static ssize_t force_graceful_sysfs_show(struct kobject *kobj, struct kobj_attribute *attr,
-			  char *buf)
-{
-	return snprintf(buf, PAGE_SIZE, "%d\n", force_graceful);
-}
-
-static ssize_t force_graceful_sysfs_store(struct kobject *kobj, struct kobj_attribute *attr,
-			   const char *buf, size_t count)
-{
-	if (sscanf(buf, "%du", &force_graceful) != 1) {
-		pr_err("failed to read force graceful value from string\n");
-		return -EINVAL;
-	}
-	return count;
-}
-static struct kobj_attribute force_graceful_attr =
-	__ATTR(force_graceful, 0660, force_graceful_sysfs_show, force_graceful_sysfs_store);
-
 struct firmware_info {
 	unsigned int dev_id;
 	const char *fw_image;
 	const char *edl_image;
 };
 
-/* set ptr to control private data */
-static inline void mhi_controller_set_devdata(struct mhi_controller *mhi_cntrl,
-					      void *priv)
-{
-	mhi_cntrl->priv_data = priv;
-}
-
-static struct mhi_channel_config mhi_sdx_mhi_channels[] = {
-	{
-		.num = 0,
-		.name = "LOOPBACK",
-		.num_elements = 32,
-		.event_ring = 0,
-		.dir = DMA_TO_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 1,
-		.name = "LOOPBACK",
-		.num_elements = 32,
-		.event_ring = 0,
-		.dir = DMA_FROM_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 2,
-		.name = "SAHARA",
-		.num_elements = 64,
-		.event_ring = 1,
-		.dir = DMA_TO_DEVICE,
-		.ee_mask = BIT(MHI_EE_SBL),
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 3,
-		.name = "SAHARA",
-		.num_elements = 64,
-		.event_ring = 1,
-		.dir = DMA_FROM_DEVICE,
-		.ee_mask = BIT(MHI_EE_SBL),
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 4,
-		.name = "DIAG",
-		.num_elements = 128,
-		.event_ring = 2,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 5,
-		.name = "DIAG",
-		.num_elements = 128,
-		.event_ring = 2,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 14,
-		.name = "QMI0",
-		.num_elements = 64,
-		.event_ring = 1,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 15,
-		.name = "QMI0",
-		.num_elements = 64,
-		.event_ring = 2,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 16,
-		.name = "QMI1",
-		.num_elements = 64,
-		.event_ring = 3,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 17,
-		.name = "QMI1",
-		.num_elements = 64,
-		.event_ring = 3,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 18,
-		.name = "IP_CTRL",
-		.num_elements = 64,
-		.event_ring = 1,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 19,
-		.name = "IP_CTRL",
-		.num_elements = 64,
-		.event_ring = 1,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = true,
-		.auto_start = false,
-	},
-	{
-		.num = 20,
-		.name = "IPCR",
-		.num_elements = 64,
-		.event_ring = 2,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = true,
-	},
-	{
-		.num = 21,
-		.name = "IPCR",
-		.num_elements = 64,
-		.event_ring = 2,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = true,
-		.auto_start = true,
-	},
-	{
-		.num = 32,
-		.name = "DUN",
-		.num_elements = 32,
-		.event_ring = 3,
-		.dir = DMA_TO_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 33,
-		.name = "DUN",
-		.num_elements = 32,
-		.event_ring = 3,
-		.dir = DMA_FROM_DEVICE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 34,
-		.name = "FIREHOSE",
-		.num_elements = 32,
-		.event_ring = 1,
-		.dir = DMA_TO_DEVICE,
-		.ee_mask = BIT(MHI_EE_FP),
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 35,
-		.name = "FIREHOSE",
-		.num_elements = 32,
-		.event_ring = 1,
-		.dir = DMA_FROM_DEVICE,
-		.ee_mask = BIT(MHI_EE_FP),
-		.pollcfg = 0,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 46,
-		.name = "IP_SW0",
-		.num_elements = 512,
-		.event_ring = 4,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 47,
-		.name = "IP_SW0",
-		.num_elements = 512,
-		.event_ring = 5,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 100,
-		.name = "IP_HW0",
-		.num_elements = 512,
-		.event_ring = 6,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_ENABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = true,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 101,
-		.name = "IP_HW0",
-		.num_elements =  512,
-		.event_ring = 7,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_ENABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 105,
-		.name = "RMNET_CTL",
-		.num_elements =  128,
-		.event_ring = 8,
-		.dir = DMA_TO_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-	{
-		.num = 106,
-		.name = "RMNET_CTL",
-		.num_elements =  128,
-		.event_ring = 9,
-		.dir = DMA_FROM_DEVICE,
-		.doorbell = MHI_DB_BRST_DISABLE,
-		.ee_mask = 0x4,
-		.pollcfg = 0,
-		.lpm_notify = false,
-		.offload_channel = false,
-		.doorbell_mode_switch = false,
-		.auto_queue = false,
-		.auto_start = false,
-	},
-
-};
-
-static struct mhi_event_config mhi_sdx_mhi_events[] = {
-	{
-		.num_elements = 32,
-		.irq_moderation_ms = 1,
-		.irq = 1,
-		.mode = MHI_DB_BRST_DISABLE,
-		.data_type = MHI_ER_CTRL,
-		.hardware_event = false,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 256,
-		.irq_moderation_ms = 1,
-		.irq = 2,
-		.mode = MHI_DB_BRST_DISABLE,
-		.hardware_event = false,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 256,
-		.irq_moderation_ms = 1,
-		.irq = 3,
-		.mode = MHI_DB_BRST_DISABLE,
-		.hardware_event = false,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 256,
-		.irq_moderation_ms = 1,
-		.irq = 4,
-		.mode = MHI_DB_BRST_DISABLE,
-		.hardware_event = false,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 1024,
-		.irq_moderation_ms = 5,
-		.irq = 5,
-		.channel = 46,
-		.mode = MHI_DB_BRST_DISABLE,
-		.hardware_event = false,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 1024,
-		.irq_moderation_ms = 5,
-		.irq = 6,
-		.channel = 47,
-		.mode = MHI_DB_BRST_DISABLE,
-		.hardware_event = false,
-		.client_managed = true,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 1024,
-		.irq_moderation_ms = 5,
-		.irq = 5,
-		.channel = 100,
-		.mode = MHI_DB_BRST_ENABLE,
-		.hardware_event = true,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 1024,
-		.irq_moderation_ms = 5,
-		.irq = 6,
-		.channel = 101,
-		.mode = MHI_DB_BRST_ENABLE,
-		.hardware_event = true,
-		.client_managed = true,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 1024,
-		.irq_moderation_ms = 1,
-		.irq = 8,
-		.channel = 105,
-		.mode = MHI_DB_BRST_DISABLE,
-		.hardware_event = true,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-	{
-		.num_elements = 1024,
-		.irq_moderation_ms = 0,
-		.irq = 9,
-		.channel = 106,
-		.mode = MHI_DB_BRST_DISABLE,
-		.hardware_event = true,
-		.client_managed = false,
-		.offload_channel = false,
-	},
-};
-
-static struct mhi_controller_config mhi_sdx_mhi_config = {
-	.max_channels = 128,
-	.timeout_ms = 6000,
-	.use_bounce_buf = false,
-	.buf_len = 0,
-	.num_channels = ARRAY_SIZE(mhi_sdx_mhi_channels),
-	.ch_cfg = mhi_sdx_mhi_channels,
-	.num_events = ARRAY_SIZE(mhi_sdx_mhi_events),
-	.event_cfg = mhi_sdx_mhi_events,
-};
-
 static const struct firmware_info firmware_table[] = {
 	{.dev_id = 0x306, .fw_image = "sdx55m/sbl1.mbn"},
 	{.dev_id = 0x305, .fw_image = "sdx50m/sbl1.mbn"},
 	{.dev_id = 0x304, .fw_image = "sbl.mbn", .edl_image = "edl.mbn"},
-	{.dev_id = 0x308, .edl_image = "edl.mbn"},
 	/* default, set to debug.mbn */
 	{.fw_image = "debug.mbn"},
 };
@@ -602,7 +88,6 @@ int mhi_debugfs_trigger_m0(void *data, u64 val)
 	pm_runtime_get(&mhi_dev->pci_dev->dev);
 	pm_runtime_put(&mhi_dev->pci_dev->dev);
 #endif
-
 	return 0;
 }
 DEFINE_SIMPLE_ATTRIBUTE(debugfs_trigger_m0_fops, NULL,
@@ -618,7 +103,6 @@ int mhi_debugfs_trigger_m3(void *data, u64 val)
 	pm_runtime_mark_last_busy(&mhi_dev->pci_dev->dev);
 	pm_request_autosuspend(&mhi_dev->pci_dev->dev);
 #endif
-
 	return 0;
 }
 DEFINE_SIMPLE_ATTRIBUTE(debugfs_trigger_m3_fops, NULL,
@@ -651,7 +135,7 @@ static int mhi_init_pci_dev(struct mhi_controller *mhi_cntrl)
 	struct pci_dev *pci_dev = mhi_dev->pci_dev;
 	int ret;
 	resource_size_t len;
-	int i, nr_vectors;
+	int i;
 
 	mhi_dev->resn = MHI_PCI_BAR_NUM;
 	ret = pci_assign_resource(pci_dev, mhi_dev->resn);
@@ -682,34 +166,23 @@ static int mhi_init_pci_dev(struct mhi_controller *mhi_cntrl)
 		goto error_ioremap;
 	}
 
-	/*
-	 * Alloc one MSI vector for BHI + one vector per event ring, ideally...
-	 */
-	mhi_cntrl->nr_irqs = mhi_sdx_mhi_config.num_events + 1;
-	mhi_cntrl->nr_irqs = 1U << get_count_order(mhi_cntrl->nr_irqs);
-
-	nr_vectors = pci_alloc_irq_vectors(pci_dev, 1, mhi_cntrl->nr_irqs,
-				    PCI_IRQ_MSI);
-	if (nr_vectors < 0) {
-		MHI_ERR("Error allocating MSI vectors, ret:%d\n", nr_vectors);
+	ret = pci_alloc_irq_vectors(pci_dev, mhi_cntrl->msi_required,
+				    mhi_cntrl->msi_required, PCI_IRQ_NOMSIX);
+	if (IS_ERR_VALUE((ulong)ret) || ret < mhi_cntrl->msi_required) {
+		MHI_ERR("Failed to enable MSI, ret:%d\n", ret);
 		goto error_req_msi;
 	}
 
-	if (nr_vectors < mhi_cntrl->nr_irqs) {
-		MHI_LOG("Not enough MSI vectors (%d/%d), use shared MHI\n",
-			nr_vectors, mhi_sdx_mhi_config.num_events);
-	}
-
-	mhi_cntrl->irq = kmalloc_array(mhi_cntrl->nr_irqs,
+	mhi_cntrl->msi_allocated = ret;
+	mhi_cntrl->irq = kmalloc_array(mhi_cntrl->msi_allocated,
 				       sizeof(*mhi_cntrl->irq), GFP_KERNEL);
 	if (!mhi_cntrl->irq) {
 		ret = -ENOMEM;
 		goto error_alloc_msi_vec;
 	}
 
-	for (i = 0; i < mhi_cntrl->nr_irqs; i++) {
-		int vector = i >= nr_vectors ? (nr_vectors - 1) : i;
-		mhi_cntrl->irq[i] = pci_irq_vector(pci_dev, vector);
+	for (i = 0; i < mhi_cntrl->msi_allocated; i++) {
+		mhi_cntrl->irq[i] = pci_irq_vector(pci_dev, i);
 		if (mhi_cntrl->irq[i] < 0) {
 			ret = mhi_cntrl->irq[i];
 			goto error_get_irq_vec;
@@ -723,7 +196,6 @@ static int mhi_init_pci_dev(struct mhi_controller *mhi_cntrl)
 	pm_runtime_set_autosuspend_delay(&pci_dev->dev, MHI_RPM_SUSPEND_TMR_MS);
 	pm_runtime_use_autosuspend(&pci_dev->dev);
 	pm_suspend_ignore_children(&pci_dev->dev, true);
-
 	/*
 	 * pci framework will increment usage count (twice) before
 	 * calling local device driver probe function.
@@ -798,6 +270,8 @@ exit_runtime_suspend:
 
 static int mhi_runtime_idle(struct device *dev)
 {
+	struct mhi_controller *mhi_cntrl = dev_get_drvdata(dev);
+
 	MHI_LOG("Entered returning -EBUSY\n");
 
 	/*
@@ -849,6 +323,7 @@ rpm_resume_exit:
 static int mhi_system_resume(struct device *dev)
 {
 	int ret = 0;
+	struct mhi_controller *mhi_cntrl = dev_get_drvdata(dev);
 
 	ret = mhi_runtime_resume(dev);
 	if (ret) {
@@ -863,6 +338,7 @@ static int mhi_system_resume(struct device *dev)
 
 int mhi_system_suspend(struct device *dev)
 {
+	struct mhi_controller *mhi_cntrl = dev_get_drvdata(dev);
 	int ret;
 
 	MHI_LOG("Entered\n");
@@ -884,9 +360,84 @@ int mhi_system_suspend(struct device *dev)
 }
 #endif
 
+/* checks if link is down */
+static int mhi_link_status(struct mhi_controller *mhi_cntrl)
+{
+	struct mhi_dev *mhi_dev = mhi_cntrl->priv_data;
+	u16 dev_id;
+	int ret;
+
+	/* try reading device id, if dev id don't match, link is down */
+	ret = pci_read_config_word(mhi_dev->pci_dev, PCI_DEVICE_ID, &dev_id);
+
+	return (ret || dev_id != mhi_cntrl->dev_id) ? -EIO : 0;
+}
+
+/* disable PCIe L1 */
+static int mhi_lpm_disable(struct mhi_controller *mhi_cntrl)
+{
+	struct mhi_dev *mhi_dev = mhi_cntrl->priv_data;
+	struct pci_dev *pci_dev = mhi_dev->pci_dev;
+	int lnkctl = pci_dev->pcie_cap + PCI_EXP_LNKCTL;
+	u8 val;
+	int ret;
+
+	ret = pci_read_config_byte(pci_dev, lnkctl, &val);
+	if (ret) {
+		MHI_ERR("Error reading LNKCTL, ret:%d\n", ret);
+		return ret;
+	}
+
+	/* L1 is not supported or already disabled */
+	if (!(val & PCI_EXP_LNKCTL_ASPM_L1))
+		return 0;
+
+	val &= ~PCI_EXP_LNKCTL_ASPM_L1;
+	ret = pci_write_config_byte(pci_dev, lnkctl, val);
+	if (ret) {
+		MHI_ERR("Error writing LNKCTL to disable LPM, ret:%d\n", ret);
+		return ret;
+	}
+
+	mhi_dev->lpm_disabled = true;
+
+	return ret;
+}
+
+/* enable PCIe L1 */
+static int mhi_lpm_enable(struct mhi_controller *mhi_cntrl)
+{
+	struct mhi_dev *mhi_dev = mhi_cntrl->priv_data;
+	struct pci_dev *pci_dev = mhi_dev->pci_dev;
+	int lnkctl = pci_dev->pcie_cap + PCI_EXP_LNKCTL;
+	u8 val;
+	int ret;
+
+	/* L1 is not supported or already disabled */
+	if (!mhi_dev->lpm_disabled)
+		return 0;
+
+	ret = pci_read_config_byte(pci_dev, lnkctl, &val);
+	if (ret) {
+		MHI_ERR("Error reading LNKCTL, ret:%d\n", ret);
+		return ret;
+	}
+
+	val |= PCI_EXP_LNKCTL_ASPM_L1;
+	ret = pci_write_config_byte(pci_dev, lnkctl, val);
+	if (ret) {
+		MHI_ERR("Error writing LNKCTL to enable LPM, ret:%d\n", ret);
+		return ret;
+	}
+
+	mhi_dev->lpm_disabled = false;
+
+	return ret;
+}
+
 static int mhi_power_up(struct mhi_controller *mhi_cntrl)
 {
-	enum mhi_state dev_state = mhi_get_mhi_state(mhi_cntrl);
+	enum mhi_dev_state dev_state = mhi_get_mhi_state(mhi_cntrl);
 	const u32 delayus = 10;
 	int itr = DIV_ROUND_UP(mhi_cntrl->timeout_ms * 1000, delayus);
 	int ret;
@@ -903,7 +454,6 @@ static int mhi_power_up(struct mhi_controller *mhi_cntrl)
 			dev_state = mhi_get_mhi_state(mhi_cntrl);
 			if (dev_state != MHI_STATE_SYS_ERR)
 				break;
-			mhi_set_mhi_state(mhi_cntrl, MHI_STATE_RESET);
 			usleep_range(delayus, delayus << 1);
 		}
 		/* device still in error state, abort power up */
@@ -913,27 +463,15 @@ static int mhi_power_up(struct mhi_controller *mhi_cntrl)
 
 	ret = mhi_async_power_up(mhi_cntrl);
 
+	/* power up create the dentry */
+	if (mhi_cntrl->dentry) {
+		debugfs_create_file("m0", 0444, mhi_cntrl->dentry, mhi_cntrl,
+				    &debugfs_trigger_m0_fops);
+		debugfs_create_file("m3", 0444, mhi_cntrl->dentry, mhi_cntrl,
+				    &debugfs_trigger_m3_fops);
+	}
+
 	return ret;
-}
-
-int __must_check mhi_sdx_read_reg(struct mhi_controller *mhi_cntrl,
-                                  void __iomem *addr, u32 *out)
-{
-        u32 tmp = readl(addr);
-
-        /* If the value is invalid, the link is down */
-        if (tmp == U32_MAX)
-                return -EIO;
-
-        *out = tmp;
-
-        return 0;
-}
-
-void mhi_sdx_write_reg(struct mhi_controller *mhi_cntrl, void __iomem *addr,
-                       u32 val)
-{
-        writel(val, addr);
 }
 
 #ifdef CONFIG_PM
@@ -952,10 +490,12 @@ static void mhi_runtime_put(struct mhi_controller *mhi_cntrl)
 
 	pm_runtime_put_noidle(dev);
 }
+#endif
 
 static void mhi_status_cb(struct mhi_controller *mhi_cntrl,
 			  enum mhi_callback reason)
 {
+#ifdef CONFIG_PM
 	struct mhi_dev *mhi_dev = mhi_cntrl->priv_data;
 	struct device *dev = &mhi_dev->pci_dev->dev;
 
@@ -964,8 +504,14 @@ static void mhi_status_cb(struct mhi_controller *mhi_cntrl,
 		pm_runtime_mark_last_busy(dev);
 		pm_request_autosuspend(dev);
 	}
-}
 #endif
+}
+
+/* capture host SoC XO time in ticks */
+static u64 mhi_time_get(struct mhi_controller *mhi_cntrl)
+{
+	return arch_counter_get_cntvct();
+}
 
 static ssize_t timeout_ms_show(struct device *dev,
 			       struct device_attribute *attr,
@@ -1023,37 +569,30 @@ static const struct attribute_group mhi_group = {
 	.attrs = mhi_attrs,
 };
 
-/* allocate mhi controller to register */
-struct mhi_controller *mhi_alloc_dev_and_controller(size_t size)
-{
-	struct mhi_controller *mhi_cntrl;
-
-	mhi_cntrl = kzalloc(size + sizeof(*mhi_cntrl), GFP_KERNEL);
-
-	if (mhi_cntrl && size)
-		mhi_controller_set_devdata(mhi_cntrl, mhi_cntrl + 1);
-
-	return mhi_cntrl;
-}
-
 static struct mhi_controller *dt_register_mhi_controller(struct pci_dev *pci_dev)
 {
 	struct mhi_controller *mhi_cntrl;
 	struct mhi_dev *mhi_dev;
 	struct device_node *of_node = pci_dev->dev.of_node;
+	const struct firmware_info *firmware_info;
 	bool use_bb;
 	u64 addr_win[2];
-	int ret;
+	int ret, i;
 
 	if (!of_node)
 		return ERR_PTR(-ENODEV);
 
-	mhi_cntrl = mhi_alloc_dev_and_controller(sizeof(*mhi_dev));
+	mhi_cntrl = mhi_alloc_controller(sizeof(*mhi_dev));
 	if (!mhi_cntrl)
 		return ERR_PTR(-ENOMEM);
 
 	mhi_dev = mhi_controller_get_devdata(mhi_cntrl);
-	mhi_cntrl->cntrl_dev = &pci_dev->dev;
+
+	mhi_cntrl->domain = pci_domain_nr(pci_dev->bus);
+	mhi_cntrl->dev_id = pci_dev->device;
+	mhi_cntrl->bus = pci_dev->bus->number;
+	mhi_cntrl->slot = PCI_SLOT(pci_dev->devfn);
+	mhi_cntrl->dev = &pci_dev->dev;
 
 	use_bb = of_property_read_bool(of_node, "mhi,use-bb");
 
@@ -1066,11 +605,11 @@ static struct mhi_controller *dt_register_mhi_controller(struct pci_dev *pci_dev
 		ret = of_property_count_elems_of_size(of_node, "qti,addr-win",
 						      sizeof(addr_win));
 		if (ret != 1)
-			return ERR_PTR(-EINVAL);
+			goto error_register;
 		ret = of_property_read_u64_array(of_node, "qti,addr-win",
 						 addr_win, 2);
 		if (ret)
-			return ERR_PTR(-EINVAL);
+			goto error_register;
 	} else {
 		addr_win[0] = memblock_start_of_DRAM();
 		addr_win[1] = memblock_end_of_DRAM();
@@ -1094,82 +633,100 @@ static struct mhi_controller *dt_register_mhi_controller(struct pci_dev *pci_dev
 
 	mhi_dev->pci_dev = pci_dev;
 
-#ifdef CONFIG_PM
 	/* setup power management apis */
 	mhi_cntrl->status_cb = mhi_status_cb;
+#ifdef CONFIG_PM
 	mhi_cntrl->runtime_get = mhi_runtime_get;
 	mhi_cntrl->runtime_put = mhi_runtime_put;
 #endif
-	mhi_cntrl->read_reg = mhi_sdx_read_reg;
-	mhi_cntrl->write_reg = mhi_sdx_write_reg;
+	mhi_cntrl->link_status = mhi_link_status;
+
+	mhi_cntrl->lpm_disable = mhi_lpm_disable;
+	mhi_cntrl->lpm_enable = mhi_lpm_enable;
+	mhi_cntrl->time_get = mhi_time_get;
+
+	ret = of_register_mhi_controller(mhi_cntrl);
+	if (ret)
+		goto error_register;
+
+	for (i = 0; i < ARRAY_SIZE(firmware_table); i++) {
+		firmware_info = firmware_table + i;
+
+		/* debug mode always use default */
+		if (!debug_mode && mhi_cntrl->dev_id == firmware_info->dev_id)
+			break;
+	}
+
+	mhi_cntrl->fw_image = firmware_info->fw_image;
+	mhi_cntrl->edl_image = firmware_info->edl_image;
+
+	if (sysfs_create_group(&mhi_cntrl->mhi_dev->dev.kobj, &mhi_group))
+		MHI_ERR("Error while creating the sysfs group\n");
 
 	return mhi_cntrl;
+
+error_register:
+	mhi_free_controller(mhi_cntrl);
+
+	return ERR_PTR(-EINVAL);
 }
 
 static int mhi_panic_handler(struct notifier_block *this,
 			     unsigned long event, void *ptr)
 {
 	int mdmreboot = 0, i;
-	struct gpio_desc *ap2mdm = NULL, *mdm2ap = NULL;
-	struct mhi_controller *mhi_cntrl = container_of(this, struct mhi_controller, mhi_panic_notifier);
+	struct gpio_desc *ap2mdm, *mdm2ap;
+	struct mhi_controller *mhi_cntrl = container_of(this,
+		       struct mhi_controller, mhi_panic_notifier);
 
-	pr_debug("SSR_mode = %d \n", ssr_mode);
-	if (ssr_mode) {
-		ap2mdm = gpio_to_desc(ap2mdm_gpio);
-		if (IS_ERR(ap2mdm))
-			return PTR_ERR(ap2mdm);
+	ap2mdm = gpio_to_desc(ap2mdm_gpio);
+	if (IS_ERR(ap2mdm))
+		return PTR_ERR(ap2mdm);
 
-		mdm2ap = gpio_to_desc(mdm2ap_gpio);
-		if (IS_ERR(mdm2ap))
-			return PTR_ERR(mdm2ap);
+	mdm2ap = gpio_to_desc(mdm2ap_gpio);
+	if (IS_ERR(mdm2ap))
+		return PTR_ERR(mdm2ap);
 
-		/*
-		 * ap2mdm_status is set to 0 to indicate the SDX
-		 * that IPQ has crashed. Now the SDX has to take
-		 * dump.
-		 */
-		gpiod_set_value(ap2mdm, 0);
-		pr_debug("HOST is going down.\n");
-	}
+
+	/*
+	 * ap2mdm_status is set to 0 to indicate the SDX
+	 * that IPQ has crashed. Now the SDX has to take
+	 * dump.
+	 */
+	gpiod_set_value(ap2mdm, 0);
+
 	if (mhi_panic_timeout) {
-		if (mhi_panic_timeout > WDOG_TIMEOUT) {
-			pr_debug("Panic timeout set = %d \n", mhi_panic_timeout);
+		if (mhi_panic_timeout > WDOG_TIMEOUT)
 			writel(0, wdt);
-		}
 
 		for (i = 0; i < mhi_panic_timeout; i++) {
+
 			/*
 			 * Waiting for the mdm2ap status to be 0
 			 * which indicates that SDX is rebooting and entering
 			 * the crashdump path.
 			 */
-			if (!mdmreboot &&
-			    (ssr_mode ? !gpiod_get_value(mdm2ap) : mhi_cntrl->ee == MHI_EE_RDDM)) {
+			if (!mdmreboot && !gpiod_get_value(mdm2ap)) {
 				MHI_LOG("MDM is rebooting and entering the crashdump path\n");
-				pr_debug("value(mdm2ap) = %d\n", gpiod_get_value(mdm2ap));
 				mdmreboot = 1;
 			}
+
 
 			/*
 			 * Waiting for the mdm2ap status to be 1
 			 * which indicates that SDX has completed crashdump
 			 * collection and booted successfully.
 			 */
-			if (mdmreboot &&
-			    (ssr_mode ? gpiod_get_value(mdm2ap) : mhi_cntrl->ee == MHI_EE_AMSS)) {
+			if (mdmreboot && gpiod_get_value(mdm2ap)) {
 				MHI_LOG("MDM has completed crashdump collection and booted successfully\n");
-				pr_debug("value(mdm2ap) = %d\n", gpiod_get_value(mdm2ap));
 				break;
 			}
-
 
 			mdelay(MHI_PANIC_TIMER_STEP);
 		}
 
-		if (mhi_panic_timeout > WDOG_TIMEOUT) {
-			pr_debug("Enabling Watchdog once SDX cdump is collection done and Modem is ON \n");
+		if (mhi_panic_timeout > WDOG_TIMEOUT)
 			writel(1, wdt);
-		}
 	}
 
 	return NOTIFY_DONE;
@@ -1182,53 +739,22 @@ void mhi_wdt_panic_handler(void)
 }
 EXPORT_SYMBOL(mhi_wdt_panic_handler);
 
-static int __init pcie_ssr(char *str)
-{
-	force_pcie_ssr = 1;
-	pr_info("forcing pcie_ssr\n");
-	return 0;
-}
-
-early_param("force_pcie_ssr", pcie_ssr);
-
 int mhi_pci_probe(struct pci_dev *pci_dev,
 		  const struct pci_device_id *device_id)
 {
 	struct mhi_controller *mhi_cntrl;
-	const struct firmware_info *firmware_info;
+	u32 domain = pci_domain_nr(pci_dev->bus);
+	u32 bus = pci_dev->bus->number;
+	u32 dev_id = pci_dev->device;
+	u32 slot = PCI_SLOT(pci_dev->devfn);
 	struct mhi_dev *mhi_dev;
-	int i, ret;
+	int ret;
 
-	/* update nr_tre for ch & event cfg via bootargs */
-	if (mhi_nr_tre_update[0] != -1) {
-		int idx = 0;
-		for (i = 0; i < mhi_sdx_mhi_config.num_channels; i++) {
-			if (mhi_sdx_mhi_config.ch_cfg[i].num ==
-					mhi_nr_tre_update[idx]) {
-				mhi_sdx_mhi_channels[i].num_elements =
-					mhi_nr_tre_update[idx+1];
-				idx += 2;
-				if (idx == mhi_nr_tre_update_argc)
-					break;
-			}
-		}
+	/* see if we already registered */
+	mhi_cntrl = mhi_bdf_to_controller(domain, bus, slot, dev_id);
+	if (!mhi_cntrl)
+		mhi_cntrl = dt_register_mhi_controller(pci_dev);
 
-		idx = 0;
-		for (i = 0; i < mhi_sdx_mhi_config.num_events; i++) {
-			if (mhi_sdx_mhi_config.event_cfg[i].channel ==
-					mhi_nr_tre_update[idx]) {
-				mhi_sdx_mhi_events[i].num_elements =
-					(mhi_nr_tre_update[idx+1] << 1);
-
-				idx += 2;
-				if (idx == mhi_nr_tre_update_argc)
-					break;
-			}
-		}
-	}
-
-	/* Fix me: Add check to see if already registered */
-	mhi_cntrl = dt_register_mhi_controller(pci_dev);
 	if (IS_ERR(mhi_cntrl))
 		return PTR_ERR(mhi_cntrl);
 
@@ -1239,26 +765,10 @@ int mhi_pci_probe(struct pci_dev *pci_dev,
 	if (ret)
 		return ret;
 
-	mhi_cntrl->cntrl_dev = &pci_dev->dev;
+	mhi_cntrl->dev = &pci_dev->dev;
 	ret = mhi_init_pci_dev(mhi_cntrl);
 	if (ret)
 		goto error_init_pci;
-
-	ret = mhi_register_controller(mhi_cntrl, &mhi_sdx_mhi_config);
-	if (ret)
-		goto error_register;
-
-	for (i = 0; i < ARRAY_SIZE(firmware_table); i++) {
-		firmware_info = firmware_table + i;
-		/* debug mode always use default */
-		if (!debug_mode && pci_dev->device == firmware_info->dev_id)
-			break;
-	}
-	mhi_cntrl->fw_image = firmware_info->fw_image;
-	mhi_cntrl->edl_image = firmware_info->edl_image;
-
-	if (sysfs_create_group(&mhi_cntrl->mhi_dev->dev.kobj, &mhi_group))
-		MHI_ERR("Error while creating the sysfs group\n");
 
 	/* start power up sequence */
 	if (!debug_mode) {
@@ -1274,34 +784,17 @@ int mhi_pci_probe(struct pci_dev *pci_dev,
 
 	mhi_ssr_negotiate = of_property_read_bool(mhi_cntrl->of_node, "mhi,ssr-negotiate");
 
-	pr_debug("mhi_ssr_negotiate status for GPIO based SSR = %d\n", mhi_ssr_negotiate);
-	ap2mdm_gpio = of_get_named_gpio(mhi_cntrl->of_node, "ap2mdm-gpio", 0);
-	mdm2ap_gpio = of_get_named_gpio(mhi_cntrl->of_node, "mdm2ap-gpio", 0);
-
-	if (of_property_read_bool(mhi_cntrl->of_node, "ap2mdm-x65-gpio") &&
-	    of_property_read_bool(mhi_cntrl->of_node, "mdm2ap-x65-gpio") &&
-	    SDX65 == pci_dev->device) {
-		ap2mdm_gpio = of_get_named_gpio(mhi_cntrl->of_node, "ap2mdm-x65-gpio", 0);
-		mdm2ap_gpio = of_get_named_gpio(mhi_cntrl->of_node, "mdm2ap-x65-gpio", 0);
-	}
-
-	if (ap2mdm_gpio < 0 && mdm2ap_gpio < 0)
-		pr_err("AP2MDM and MDMD2AP GPIO not configured\n");
-
-	pr_debug("Acquired ssr gpios ap2mdm_gpio = %d mdm2ap_gpio = %d" ,
-			ap2mdm_gpio, mdm2ap_gpio);
-	/*
-	 * If ap2mdm and mdm2ap are available,
-	 * then check whether to proceed in PCIE or
-	 * GPIO based SSR. Else default is PCIE based
-	 * SSR.
-	 * ssr_mode - 0-PCIE, 1-GPIO
-	 */
-	ssr_mode = (ap2mdm_gpio && mdm2ap_gpio) &&
-			(force_pcie_ssr ? 0 : 1);
-	MHI_LOG(" SSR mode selected = %d", ssr_mode);
-
 	if (mhi_ssr_negotiate) {
+		ret = of_property_read_u32(mhi_cntrl->of_node, "ap2mdm",
+						&ap2mdm_gpio);
+		if (ret != 0)
+			pr_err("AP2MDM GPIO not configured\n");
+
+		ret = of_property_read_u32(mhi_cntrl->of_node, "mdm2ap",
+						&mdm2ap_gpio);
+		if (ret != 0)
+			pr_err("MDM2AP GPIO not configured\n");
+
 		mhi_cntrl->mhi_panic_notifier.notifier_call = mhi_panic_handler;
 
 		global_mhi_panic_notifier = &(mhi_cntrl->mhi_panic_notifier);
@@ -1321,24 +814,17 @@ int mhi_pci_probe(struct pci_dev *pci_dev,
 				MHI_ERR("Cannot create sysfs file for mhi_panic_timeout\n");
 				kobject_put(mhi_kobj);
 			}
-			/* Creating sysfs file for force_graceful */
-			if (sysfs_create_file(mhi_kobj, &force_graceful_attr.attr)) {
-				MHI_ERR("Cannot create sysfs file for force_graceful\n");
-				kobject_put(mhi_kobj);
-			}
 		} else {
 			MHI_ERR("Unable to create mhi sysfs entry\n");
 		}
 	}
+
 	MHI_LOG("Return successful\n");
 
 	return 0;
 
 error_power_up:
 	mhi_deinit_pci_dev(mhi_cntrl);
-
-error_register:
-	mhi_free_controller(mhi_cntrl);
 
 error_init_pci:
 	mhi_arch_pcie_deinit(mhi_cntrl);
@@ -1349,38 +835,14 @@ error_init_pci:
 void mhi_pci_device_removed(struct pci_dev *pci_dev)
 {
 	struct mhi_controller *mhi_cntrl;
-	struct device *pdev = &pci_dev->bus->parent->dev;
+	u32 domain = pci_domain_nr(pci_dev->bus);
+	u32 bus = pci_dev->bus->number;
+	u32 dev_id = pci_dev->device;
+	u32 slot = PCI_SLOT(pci_dev->devfn);
 	struct gpio_desc *mdm2ap;
-	static int e911_gpio, e911;
-	bool graceful;
-	struct pcie_port *pp;
-	struct dw_pcie *dw_pci;
+	bool graceful = 0;
 
-	pp = pci_dev->bus->sysdata;
-	dw_pci = to_dw_pcie_from_pp(pp);
-	graceful = SDX55 == pci_dev->device ? 0 : 1;
-	pr_debug("Graceful removal based on modem initialised = %d\n", graceful);
-
-	mhi_cntrl = dev_get_drvdata(&pci_dev->dev);
-
-	if (pci_dev->device == SDX65) {
-		e911_gpio = of_get_named_gpio(pdev->of_node, "e911-gpio", 0);
-		if (of_property_read_bool(pdev->of_node, "e911_x65-gpio"))
-			e911_gpio = of_get_named_gpio(pdev->of_node,
-						      "e911_x65-gpio", 0);
-		if (e911_gpio < 0) {
-			MHI_LOG("e911-gpio not configured");
-		} else {
-			e911 = gpio_get_value(e911_gpio);
-			pr_debug("e911 gpio value = %d\n",e911);
-			if(ssr_mode == 1 && !e911 && dw_pcie_link_up(dw_pci) == 0)
-				graceful = 0;
-			pr_debug("X65 modem - graceful removal = %d,"
-				"mhi_cntrl->dev_state = %d"
-				"dw_pcie_link_up(dw_pci)==%d\n", graceful,
-				mhi_cntrl->dev_state, dw_pcie_link_up(dw_pci));
-		}
-	}
+	mhi_cntrl = mhi_bdf_to_controller(domain, bus, slot, dev_id);
 
 	if (mhi_cntrl) {
 
@@ -1392,7 +854,6 @@ void mhi_pci_device_removed(struct pci_dev *pci_dev)
 		/* if link is in drv suspend, wake it up */
 		pm_runtime_get_sync(&pci_dev->dev);
 #endif
-
 		mutex_lock(&mhi_cntrl->pm_mutex);
 		if (!mhi_dev->powered_on) {
 			MHI_LOG("Not in active state\n");
@@ -1405,22 +866,14 @@ void mhi_pci_device_removed(struct pci_dev *pci_dev)
 		mhi_dev->powered_on = false;
 		mutex_unlock(&mhi_cntrl->pm_mutex);
 
-#ifdef CONFIG_PM
 		pm_runtime_put_noidle(&pci_dev->dev);
-#endif
 
 		if (mhi_ssr_negotiate) {
-			MHI_LOG("mhi_ssr_negotite status = %d \n",
-				mhi_ssr_negotiate);
-			if (SDX55 == pci_dev->device) {
-				mdm2ap = gpio_to_desc(mdm2ap_gpio);
-				if (IS_ERR(mdm2ap))
-					MHI_ERR("Unable to acquire mdm2ap_gpio");
+			mdm2ap = gpio_to_desc(mdm2ap_gpio);
+			if (IS_ERR(mdm2ap))
+				MHI_ERR("Unable to acquire mdm2ap_gpio");
 
-				graceful = gpiod_get_value(mdm2ap);
-			}
-			if(force_graceful)
-				graceful = 1;
+			graceful = gpiod_get_value(mdm2ap);
 		}
 
 		MHI_LOG("Triggering shutdown process\n");
@@ -1435,10 +888,9 @@ void mhi_pci_device_removed(struct pci_dev *pci_dev)
 #ifdef CONFIG_PM
 		pm_relax(&mhi_cntrl->mhi_dev->dev);
 #endif
-
 		kobject_put(mhi_kobj);
 
-		mhi_unregister_controller(mhi_cntrl);
+		mhi_unregister_mhi_controller(mhi_cntrl);
 	}
 }
 
@@ -1459,6 +911,9 @@ static struct pci_device_id mhi_pcie_device_id[] = {
 	{PCI_DEVICE(MHI_PCIE_VENDOR_ID, 0x0305)},
 	{PCI_DEVICE(MHI_PCIE_VENDOR_ID, 0x0306)},
 	{PCI_DEVICE(MHI_PCIE_VENDOR_ID, 0x0308)},
+	{PCI_DEVICE(0x1eac, 0x1001)}, /* EM120 */
+	{PCI_DEVICE(0x1eac, 0x1002)}, /* EM160 */
+	{PCI_DEVICE(0x1eac, 0x1004)}, /* RM520 */
 	{PCI_DEVICE(MHI_PCIE_VENDOR_ID, MHI_PCIE_DEBUG_ID)},
 	{0},
 };
@@ -1468,11 +923,12 @@ static struct pci_driver mhi_pcie_driver = {
 	.id_table = mhi_pcie_device_id,
 	.probe = mhi_pci_probe,
 	.remove = mhi_pci_device_removed,
-#ifdef CONFIG_PM
 	.driver = {
+#ifdef CONFIG_PM
 		.pm = &pm_ops
-	}
 #endif
+	}
 };
 
 module_pci_driver(mhi_pcie_driver);
+

@@ -1,9 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0
 /* ePAPR hypervisor byte channel device driver
  *
  * Copyright 2009-2011 Freescale Semiconductor, Inc.
  *
  * Author: Timur Tabi <timur@freescale.com>
+ *
+ * This file is licensed under the terms of the GNU General Public License
+ * version 2.  This program is licensed "as is" without any warranty of any
+ * kind, whether express or implied.
  *
  * This driver support three distinct interfaces, all of which are related to
  * ePAPR hypervisor byte channels.
@@ -20,6 +23,7 @@
  * byte channel used for the console is designated as the default tty.
  */
 
+#include <linux/module.h>
 #include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/err.h>
@@ -119,7 +123,7 @@ static int find_console_handle(void)
 
 	stdout_irq = irq_of_parse_and_map(np, 0);
 	if (stdout_irq == NO_IRQ) {
-		pr_err("ehv-bc: no 'interrupts' property in %pOF node\n", np);
+		pr_err("ehv-bc: no 'interrupts' property in %s node\n", np->full_name);
 		return 0;
 	}
 
@@ -128,8 +132,8 @@ static int find_console_handle(void)
 	 */
 	iprop = of_get_property(np, "hv-handle", NULL);
 	if (!iprop) {
-		pr_err("ehv-bc: no 'hv-handle' property in %pOFn node\n",
-		       np);
+		pr_err("ehv-bc: no 'hv-handle' property in %s node\n",
+		       np->name);
 		return 0;
 	}
 	stdout_bc = be32_to_cpu(*iprop);
@@ -340,7 +344,7 @@ console_initcall(ehv_bc_console_init);
 /******************************** TTY DRIVER ********************************/
 
 /*
- * byte channel receive interrupt handler
+ * byte channel receive interupt handler
  *
  * This ISR is called whenever data is available on a byte channel.
  */
@@ -440,7 +444,7 @@ static void ehv_bc_tx_dequeue(struct ehv_bc_data *bc)
 }
 
 /*
- * byte channel transmit interrupt handler
+ * byte channel transmit interupt handler
  *
  * This ISR is called whenever space becomes available for transmitting
  * characters on a byte channel.
@@ -676,8 +680,8 @@ static int ehv_bc_tty_probe(struct platform_device *pdev)
 
 	iprop = of_get_property(np, "hv-handle", NULL);
 	if (!iprop) {
-		dev_err(&pdev->dev, "no 'hv-handle' property in %pOFn node\n",
-			np);
+		dev_err(&pdev->dev, "no 'hv-handle' property in %s node\n",
+			np->name);
 		return -ENODEV;
 	}
 
@@ -697,8 +701,8 @@ static int ehv_bc_tty_probe(struct platform_device *pdev)
 	bc->rx_irq = irq_of_parse_and_map(np, 0);
 	bc->tx_irq = irq_of_parse_and_map(np, 1);
 	if ((bc->rx_irq == NO_IRQ) || (bc->tx_irq == NO_IRQ)) {
-		dev_err(&pdev->dev, "no 'interrupts' property in %pOFn node\n",
-			np);
+		dev_err(&pdev->dev, "no 'interrupts' property in %s node\n",
+			np->name);
 		ret = -ENODEV;
 		goto error;
 	}
@@ -730,6 +734,19 @@ error:
 	return ret;
 }
 
+static int ehv_bc_tty_remove(struct platform_device *pdev)
+{
+	struct ehv_bc_data *bc = dev_get_drvdata(&pdev->dev);
+
+	tty_unregister_device(ehv_bc_driver, bc - bcs);
+
+	tty_port_destroy(&bc->port);
+	irq_dispose_mapping(bc->tx_irq);
+	irq_dispose_mapping(bc->rx_irq);
+
+	return 0;
+}
+
 static const struct of_device_id ehv_bc_tty_of_ids[] = {
 	{ .compatible = "epapr,hv-byte-channel" },
 	{}
@@ -739,15 +756,15 @@ static struct platform_driver ehv_bc_tty_driver = {
 	.driver = {
 		.name = "ehv-bc",
 		.of_match_table = ehv_bc_tty_of_ids,
-		.suppress_bind_attrs = true,
 	},
 	.probe		= ehv_bc_tty_probe,
+	.remove		= ehv_bc_tty_remove,
 };
 
 /**
  * ehv_bc_init - ePAPR hypervisor byte channel driver initialization
  *
- * This function is called when this driver is loaded.
+ * This function is called when this module is loaded.
  */
 static int __init ehv_bc_init(void)
 {
@@ -769,14 +786,14 @@ static int __init ehv_bc_init(void)
 	 * array, then you can use pointer math (e.g. "bc - bcs") to get its
 	 * tty index.
 	 */
-	bcs = kcalloc(count, sizeof(struct ehv_bc_data), GFP_KERNEL);
+	bcs = kzalloc(count * sizeof(struct ehv_bc_data), GFP_KERNEL);
 	if (!bcs)
 		return -ENOMEM;
 
 	ehv_bc_driver = alloc_tty_driver(count);
 	if (!ehv_bc_driver) {
 		ret = -ENOMEM;
-		goto err_free_bcs;
+		goto error;
 	}
 
 	ehv_bc_driver->driver_name = "ehv-bc";
@@ -790,25 +807,46 @@ static int __init ehv_bc_init(void)
 	ret = tty_register_driver(ehv_bc_driver);
 	if (ret) {
 		pr_err("ehv-bc: could not register tty driver (ret=%i)\n", ret);
-		goto err_put_tty_driver;
+		goto error;
 	}
 
 	ret = platform_driver_register(&ehv_bc_tty_driver);
 	if (ret) {
 		pr_err("ehv-bc: could not register platform driver (ret=%i)\n",
 		       ret);
-		goto err_deregister_tty_driver;
+		goto error;
 	}
 
 	return 0;
 
-err_deregister_tty_driver:
-	tty_unregister_driver(ehv_bc_driver);
-err_put_tty_driver:
-	put_tty_driver(ehv_bc_driver);
-err_free_bcs:
+error:
+	if (ehv_bc_driver) {
+		tty_unregister_driver(ehv_bc_driver);
+		put_tty_driver(ehv_bc_driver);
+	}
+
 	kfree(bcs);
 
 	return ret;
 }
-device_initcall(ehv_bc_init);
+
+
+/**
+ * ehv_bc_exit - ePAPR hypervisor byte channel driver termination
+ *
+ * This function is called when this driver is unloaded.
+ */
+static void __exit ehv_bc_exit(void)
+{
+	platform_driver_unregister(&ehv_bc_tty_driver);
+	tty_unregister_driver(ehv_bc_driver);
+	put_tty_driver(ehv_bc_driver);
+	kfree(bcs);
+}
+
+module_init(ehv_bc_init);
+module_exit(ehv_bc_exit);
+
+MODULE_AUTHOR("Timur Tabi <timur@freescale.com>");
+MODULE_DESCRIPTION("ePAPR hypervisor byte channel driver");
+MODULE_LICENSE("GPL v2");
