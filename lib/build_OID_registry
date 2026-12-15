@@ -1,4 +1,4 @@
-#!/usr/bin/env perl -w
+#!/usr/bin/perl -w
 #
 # Build a static ASN.1 Object Identified (OID) registry
 #
@@ -49,8 +49,6 @@ print C_FILE " */\n";
 my @indices = ();
 my @lengths = ();
 my $total_length = 0;
-
-print "Compiling ", $#names + 1, " OIDs\n";
 
 for (my $i = 0; $i <= $#names; $i++) {
     my $name = $names[$i];

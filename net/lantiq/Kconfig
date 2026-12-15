@@ -1,0 +1,15 @@
+#
+# mcast_helper configuration
+#
+
+config LANTIQ_MCAST_HELPER
+	tristate "Multicast Helper support"
+	default n
+	help
+	    mcast_helper support
+
+config LANTIQ_MCAST_HELPER_ACL
+	bool "Multicast Helper ACL support"
+        default n
+	help
+	    mcast_helper ACL support

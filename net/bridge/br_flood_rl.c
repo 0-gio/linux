@@ -141,8 +141,6 @@ int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 void br_flood_rl_setup(struct net_bridge *br)
 {
 	setup_timer(&br->avm_flood_rl_timer, br_flood_rl_timer, (unsigned long) br);
-	/* timer slack as an attempt to coalesce the timers of multiple bridges */
-	set_timer_slack(&br->avm_flood_rl_timer, RECOVER_TICK);
 }
 
 int __init br_flood_rl_init(void)

@@ -2,8 +2,8 @@
 #define __AVM_NET_CFG_HW175_
 
 #ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#include <avm/pa/avm_pa_hw.h>
+#include <linux/avm_pa.h>
+#include <linux/avm_pa_hw.h>
 #endif
 
 #include <avmnet_module.h>
@@ -40,11 +40,6 @@ avmnet_device_t hw175_avmnet_avm_device_0 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw175_avmnet_mac_7port_4,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw175_avmnet_avm_device_1 =
@@ -69,11 +64,6 @@ avmnet_device_t hw175_avmnet_avm_device_1 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw175_avmnet_mac_7port_2,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw175_avmnet_avm_device_2 =
@@ -98,11 +88,6 @@ avmnet_device_t hw175_avmnet_avm_device_2 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw175_avmnet_mac_7port_0,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw175_avmnet_avm_device_3 =
@@ -127,11 +112,6 @@ avmnet_device_t hw175_avmnet_avm_device_3 =
    .device_setup_priv = ifx_ppa_setup_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
    .mac_module        = &hw175_avmnet_mac_7port_1,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_AVMNET_STATS,
-                            .gather_hw_stats = create_7port_rmon_cnt,
-                        },
 };
 avmnet_device_t hw175_avmnet_avm_device_4 =
 {

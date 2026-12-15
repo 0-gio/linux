@@ -6,5 +6,5 @@ config_data.gz
 timeconst.h
 hz.bc
 
-# AVM subproject
+# AVM kernel subproject
 /rte/

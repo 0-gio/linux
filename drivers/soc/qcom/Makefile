@@ -1,2 +1,14 @@
 obj-$(CONFIG_QCOM_GSBI)	+=	qcom_gsbi.o
-obj-$(CONFIG_QCOM_TCSR)	+=	qcom_tcsr.o
+obj-$(CONFIG_QCOM_PM)	+=	spm.o
+obj-$(CONFIG_QCOM_SMD) +=	smd.o
+obj-$(CONFIG_QCOM_SMD_RPM)	+= smd-rpm.o
+obj-$(CONFIG_QCOM_SMEM) +=	smem.o
+obj-$(CONFIG_QCOM_SMEM_STATE) += smem_state.o
+obj-$(CONFIG_QCOM_SMP2P)	+= smp2p.o
+obj-$(CONFIG_QCOM_SMSM)	+= smsm.o
+obj-$(CONFIG_QCOM_WCNSS_CTRL) += wcnss_ctrl.o
+obj-$(CONFIG_IPQ_SUBSYSTEM_RESTART) += subsystem_notif.o
+obj-$(CONFIG_IPQ_SUBSYSTEM_RESTART) += subsystem_restart.o
+obj-$(CONFIG_IPQ_SUBSYSTEM_RESTART) += ramdump.o
+obj-y += qcom_qmi_interface.o
+obj-y += qmi_encdec.o

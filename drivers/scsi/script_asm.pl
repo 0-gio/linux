@@ -1,4 +1,4 @@
-#!/usr/bin/env perl -s
+#!/usr/bin/perl -s
 
 # NCR 53c810 script assembler
 # Sponsored by 

@@ -15,12 +15,14 @@
 #include <asm/fpregdef.h>
 #include <asm/mipsregs.h>
 #include <asm/asm-offsets.h>
-#include <asm/pgtable-bits.h>
 #include <asm/regdef.h>
 #include <asm/stackframe.h>
 #include <asm/thread_info.h>
 
 #include <asm/asmmacro.h>
+
+/* preprocessor replaces the fp in ".set fp=64" with $30 otherwise */
+#undef fp
 
 /*
  * Offset to the current process status flags, the first 32 bytes of the
@@ -28,19 +30,10 @@
  */
 #define ST_OFF (_THREAD_SIZE - 32 - PT_SIZE + PT_STATUS)
 
-/*
- * FPU context is saved iff the process has used it's FPU in the current
- * time slice as indicated by _TIF_USEDFPU.  In any case, the CU1 bit for user
- * space STATUS register should be 0, so that a process *always* starts its
- * userland with FPU disabled after each context switch.
- *
- * FPU will be enabled as soon as the process accesses FPU again, through
- * do_cpu() trap.
- */
-
+#ifndef USE_ALTERNATE_RESUME_IMPL
 /*
  * task_struct *resume(task_struct *prev, task_struct *next,
- *		       struct thread_info *next_ti, int usedfpu)
+ *		       struct thread_info *next_ti)
  */
 	.align	5
 	LEAF(resume)
@@ -49,60 +42,12 @@
 	cpu_save_nonscratch a0
 	LONG_S	ra, THREAD_REG31(a0)
 
-	/*
-	 * check if we need to save FPU registers
-	 */
-
-	beqz	a3, 1f
-
-	PTR_L	t3, TASK_THREAD_INFO(a0)
-	/*
-	 * clear saved user stack CU1 bit
-	 */
-	LONG_L	t0, ST_OFF(t3)
-	li	t1, ~ST0_CU1
-	and	t0, t0, t1
-	LONG_S	t0, ST_OFF(t3)
-
-	/* Now copy FR from it */
-
-#if defined(CONFIG_CPU_MIPS32_R2) || defined(CONFIG_64BIT)
-#ifdef CONFIG_MIPS_MT_SMTC
-
-	li      t3, ST0_FR
-	mfc0    t2, CP0_TCSTATUS
-	nor     t1, $0, t3
-	and     t0, t0, t3                      # extract FR from prev
-	and     t3, t2, t1
-	or      t0, t0, t3
-	mtc0    t0, CP0_TCSTATUS
-	enable_fpu_hazard
-
-	fpu_save_double a0 t0 t1                # c0_status passed in t0
-						# clobbers t1
-	mtc0    t2, CP0_TCSTATUS
-#else
-	li      t3, ST0_FR
-	mfc0    t2, CP0_STATUS
-	nor     t1, $0, t3
-	and     t0, t0, t3                      # extract FR from prev
-	and     t3, t2, t1
-	or      t0, t0, t3
-	mtc0    t0, CP0_STATUS
-	enable_fpu_hazard
-
-	fpu_save_double a0 t0 t1                # c0_status passed in t0
-						# clobbers t1
-	mtc0    t2, CP0_STATUS
-
-#endif /* CONFIG_MIPS_MT_SMTC */
-#else
-
-	fpu_save_double a0 t0 t1		# c0_status passed in t0
-						# clobbers t1
+#if defined(CONFIG_CC_STACKPROTECTOR) && !defined(CONFIG_SMP)
+	PTR_LA	t8, __stack_chk_guard
+	LONG_L	t9, TASK_STACK_CANARY(a1)
+	LONG_S	t9, 0(t8)
 #endif
 
-1:
 	/*
 	 * The order of restoring the registers takes care of the race
 	 * updating $28, $29 and kernelsp without disabling ints.
@@ -112,18 +57,6 @@
 
 	PTR_ADDU	t0, $28, _THREAD_SIZE - 32
 	set_saved_sp	t0, t1, t2
-#ifdef CONFIG_MIPS_MT_SMTC
-	/* Read-modify-writes of Status must be atomic on a VPE */
-	mfc0	t2, CP0_TCSTATUS
-	ori	t1, t2, TCSTATUS_IXMT
-	mtc0	t1, CP0_TCSTATUS
-	andi	t2, t2, TCSTATUS_IXMT
-	_ehb
-	DMT	8				# dmt	t0
-	move	t1,ra
-	jal	mips_ihb
-	move	ra,t1
-#endif /* CONFIG_MIPS_MT_SMTC */
 	mfc0	t1, CP0_STATUS		/* Do we really need this? */
 	li	a3, 0xff01
 	and	t1, a3
@@ -132,25 +65,11 @@
 	and	a2, a3
 	or	a2, t1
 	mtc0	a2, CP0_STATUS
-#ifdef CONFIG_MIPS_MT_SMTC
-	_ehb
-	andi	t0, t0, VPECONTROL_TE
-	beqz	t0, 1f
-	emt
-1:
-	mfc0	t1, CP0_TCSTATUS
-	xori	t1, t1, TCSTATUS_IXMT
-	or	t1, t1, t2
-	mtc0	t1, CP0_TCSTATUS
-#endif /* CONFIG_MIPS_MT_SMTC */
 	move	v0, a0
-#ifdef CPU_MIPSR2
-	jr.hb   ra
-#else
-	_ehb
-	jr      ra
-#endif
+	jr	ra
 	END(resume)
+
+#endif /* USE_ALTERNATE_RESUME_IMPL */
 
 /*
  * Save a thread's fp context.
@@ -176,59 +95,57 @@ LEAF(_restore_fp)
 	jr	ra
 	END(_restore_fp)
 
+#ifdef CONFIG_CPU_HAS_MSA
+
+/*
+ * Save a thread's MSA vector context.
+ */
+LEAF(_save_msa)
+	msa_save_all	a0
+	jr	ra
+	END(_save_msa)
+
+/*
+ * Restore a thread's MSA vector context.
+ */
+LEAF(_restore_msa)
+	msa_restore_all	a0
+	jr	ra
+	END(_restore_msa)
+
+LEAF(_init_msa_upper)
+	msa_init_all_upper
+	jr	ra
+	END(_init_msa_upper)
+
+#endif
+
 /*
  * Load the FPU with signalling NANS.  This bit pattern we're using has
  * the property that no matter whether considered as single or as double
  * precision represents signaling NANS.
  *
- * We initialize fcr31 to rounding to nearest, no exceptions.
+ * The value to initialize fcr31 to comes in $a0.
  */
 
 	.set push
 	SET_HARDFLOAT
 
 LEAF(_init_fpu)
-#ifdef CONFIG_MIPS_MT_SMTC
-	/* Rather than manipulate per-VPE Status, set per-TC bit in TCStatus */
-	mfc0	t0, CP0_TCSTATUS
-	/* Bit position is the same for Status, TCStatus */
-	li	t1, ST0_CU1
-	or	t0, t1
-	mtc0	t0, CP0_TCSTATUS
-#else /* Normal MIPS CU1 enable */
 	mfc0	t0, CP0_STATUS
 	li	t1, ST0_CU1
 	or	t0, t1
 	mtc0	t0, CP0_STATUS
-#endif /* CONFIG_MIPS_MT_SMTC */
 	enable_fpu_hazard
 
-#if defined(CONFIG_CPU_MIPS32) || defined(CONFIG_CPU_MIPS64)
-	li      t2, MIPS_FPIR_HAS2008
-	cfc1    t1, CP1_REVISION
-	and     t2, t2, t1
-	li      t1, FPU_CSR_DEFAULT
-	beq     t2, $0, 3f
-	li      t1, FPU_CSR_DEFAULT|FPU_CSR_MAC2008|FPU_CSR_ABS2008|FPU_CSR_NAN2008
-3:
-#endif
-	ctc1    t1, fcr31
+	ctc1	a0, fcr31
 
-	li      t1, -1                          # SNaN MIPS, DP or SP or DP+SP
+	li	t1, -1				# SNaN
 
 #ifdef CONFIG_64BIT
-	sll     t0, t0, 31 - _ST0_FR
+	sll	t0, t0, 5
 	bgez	t0, 1f				# 16 / 32 register mode?
 
-#ifdef CONFIG_CPU_MIPSR2
-	enable_fpu_hazard
-	li      t2, FPU_CSR_NAN2008
-	cfc1    t3, fcr31
-	and     t2, t2, t3
-	beq     t2, $0, 2f
-	dli     t1, 0x7ff000007fa00000          # SNaN 2008, DP + SP
-2:
-#endif
 	dmtc1	t1, $f1
 	dmtc1	t1, $f3
 	dmtc1	t1, $f5
@@ -246,22 +163,9 @@ LEAF(_init_fpu)
 	dmtc1	t1, $f29
 	dmtc1	t1, $f31
 1:
-#endif /* CONFIG_64BIT */
+#endif
 
 #ifdef CONFIG_CPU_MIPS32
-#ifdef CONFIG_CPU_MIPS32_R2
-	sll     t0, t0, 31 - _ST0_FR
-	bgez    t0, 2f                          # 16 / 32 register mode?
-
-	enable_fpu_hazard
-	li      t2, FPU_CSR_NAN2008
-	cfc1    t3, fcr31
-	and     t2, t2, t3
-	move    t3, t1                          # SNaN MIPS, DP high word
-	beq     t2, $0, 2f
-	li      t1, 0x7fa00000                  # SNaN 2008, SP
-	li      t3, 0x7ff00000                  # SNaN 2008, DP high word
-2:
 	mtc1	t1, $f0
 	mtc1	t1, $f1
 	mtc1	t1, $f2
@@ -294,17 +198,14 @@ LEAF(_init_fpu)
 	mtc1	t1, $f29
 	mtc1	t1, $f30
 	mtc1	t1, $f31
-#endif
+
 #if defined(CONFIG_CPU_MIPS32_R2) || defined(CONFIG_CPU_MIPS32_R6)
 	.set    push
-	.set    mips0
+	.set    MIPS_ISA_LEVEL_RAW
 	.set	fp=64
 	sll     t0, t0, 5			# is Status.FR set?
 	bgez    t0, 1f				# no: skip setting upper 32b
 
-	move    t1, t3                          # move SNaN, DP high word
-/*	.set    push	 */
-/*	.set    mips64r2 */
 	mthc1   t1, $f0
 	mthc1   t1, $f1
 	mthc1   t1, $f2
@@ -337,11 +238,10 @@ LEAF(_init_fpu)
 	mthc1   t1, $f29
 	mthc1   t1, $f30
 	mthc1   t1, $f31
-	.set    pop
-1:
+1:	.set    pop
 #endif /* CONFIG_CPU_MIPS32_R2 || CONFIG_CPU_MIPS32_R6 */
 #else
-	.set	mips3
+	.set	MIPS_ISA_ARCH_LEVEL_RAW
 	dmtc1	t1, $f0
 	dmtc1	t1, $f2
 	dmtc1	t1, $f4

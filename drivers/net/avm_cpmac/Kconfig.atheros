@@ -55,9 +55,6 @@ config AR8033_PHY
 config ATHRS27_PHY
 	bool "Atheros S27 internal Phy"
 
-config LANTIQ_11G_PHY
-	bool "Lantiq 11G Phy"
-
 config WLAN_OFFLOAD_PHY
 	bool "WLAN Offload Phy"
 	depends on LANTIQ
