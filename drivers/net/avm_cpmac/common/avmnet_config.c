@@ -1096,9 +1096,6 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
     }
 #endif
     avm_dev->device->features |= avm_dev->net_dev_features;
-#ifdef NETIF_F_VLAN_FEATURES
-    avm_dev->device->hw_features |= avm_dev->net_dev_features & NETIF_F_VLAN_FEATURES;
-#endif
 
     AVMNET_INFO("[%s] register_netdev %s \n", __func__, avm_dev->device_name);
 
@@ -1150,8 +1147,8 @@ static int avmnet_create_netdevice(avmnet_device_t *avm_dev)
         }
 
         pid_cfg->default_mtu = 1590;
-        vpid_cfg->v4_mtu = 1500;    /*--- JZ-49321 ---*/
-        vpid_cfg->v6_mtu = 1500;
+        vpid_cfg->v4_mtu = 1590;
+        vpid_cfg->v6_mtu = 1590;
         pid_cfg->framing = avm_pa_framing_dev;
         snprintf(pid_cfg->name, sizeof(pid_cfg->name), "%s", avm_dev->device->name);
         snprintf(vpid_cfg->name, sizeof(pid_cfg->name), "%s", avm_dev->device->name);

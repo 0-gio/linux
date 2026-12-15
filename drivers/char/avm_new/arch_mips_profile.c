@@ -11,14 +11,11 @@
 #include <linux/avm_profile.h>
 #include <linux/avm_debug.h>
 #include <linux/kallsyms.h>
+#include <linux/avm_power.h>
 #include <asm/uaccess.h>
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
 #include <asm/mach_avm.h>
-
-#if defined(CONFIG_AVM_POWER)
-#include <linux/avm_power.h>
-#endif
 
 #include "avm_profile.h"
 #define ARCH_MIPS_PROFILE_C
@@ -2128,9 +2125,7 @@ static void mips_profiling_special_enable(enum _simple_profile_enable_mode on, u
         if(on == sp_enable_off) {
             if(profile_entry->yield_mode & YIELD_TRACE_ON) {
                 profile_entry->yield_mode &= ~YIELD_TRACE_ON;
-#if defined(CONFIG_AVM_POWER)
                 PowerManagmentActivatePowerMode("unlock_governor");
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
             }
             if(profile_entry->yield_handle >= 0) {
                 if(profile_entry->uart_trace) {
@@ -2187,9 +2182,7 @@ static void mips_profiling_special_enable(enum _simple_profile_enable_mode on, u
                 /*--- printk(KERN_ERR "[simple-profiling]yield-handler 0x%x installed -> ignore\n", profile_entry->yield_handle); ---*/
                 if((profile_entry->yield_mode & YIELD_TRACE_ON) == 0) {
                     profile_entry->yield_mode |= YIELD_TRACE_ON;
-#if defined(CONFIG_AVM_POWER)
                     PowerManagmentActivatePowerMode("lock_governor");
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
                 }
                 enable_yield_handler_on(profile_entry->linux_os_cpu, profile_entry->profiling_tc, 
                                         profile_entry->yield_signal);
@@ -2204,9 +2197,7 @@ static void mips_profiling_special_enable(enum _simple_profile_enable_mode on, u
             if(profile_entry->yield_handle >= 0) {
                 if((profile_entry->yield_mode & YIELD_TRACE_ON) == 0) {
                     profile_entry->yield_mode |= YIELD_TRACE_ON;
-#if defined(CONFIG_AVM_POWER)
                     PowerManagmentActivatePowerMode("lock_governor");
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
                 }
                 arch_yield_map_setup(YIELD_CPU_BY_ID(profile_entry->yield_profile_id), 
                               YIELD_IRQ_BY_ID(profile_entry->yield_profile_id), 
@@ -2248,6 +2239,7 @@ static int __init arch_mips_profiler_init(void) {
                                                                         perf_count, new_34k ? "NEW_34K":"OLD_34K" );
 #if defined(PROFILING_IN_YIELD)
     mips_profiling_special_init();
+#endif/*--- #if defined(PROFILING_IN_YIELD) ---*/
     if(perf_count) {
         unsigned int tc, ntc = supported_tcs();
         for(tc = 0; tc < ntc; tc++) {
@@ -2276,16 +2268,13 @@ static int __init arch_mips_profiler_init(void) {
             for(i = 0; i < ARRAY_SIZE(gYieldProfiler); i++) {
                 struct _yield_profiling *profile_entry = &gYieldProfiler[i];
                 if(profile_entry->yield_mode & YIELD_TRACE_ON) {
-#if defined(CONFIG_AVM_POWER)
                     PowerManagmentActivatePowerMode("unlock_governor");
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
                 }
                 profile_entry->yield_mode = YIELD_NOT_STOP;
             }
         }
 #endif/*--- #if defined(CONFIG_SOC_GRX500) ---*/
     }
-#endif/*--- #if defined(PROFILING_IN_YIELD) ---*/
     return 0;
 }
 device_initcall(arch_mips_profiler_init);

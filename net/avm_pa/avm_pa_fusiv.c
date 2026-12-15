@@ -82,13 +82,13 @@
 /* --------------------------------------------------------------------------- */
 
 #if defined(AVM_PA_FUSIV_DEBUG)
-#define AVM_PA_FUSIV_DBG(a...) pr_err("[avm_pa_fusiv] " a);
+#define AVM_PA_FUSIV_DBG(a...) printk(KERN_ERR "[avm_pa_fusiv] " a);
 #else
 #define AVM_PA_FUSIV_DBG(a...)
 #endif
 
 #if defined(AVM_PA_FUSIV_TRACE)
-#define AVM_PA_FUSIV_TRC(a...) pr_err("[avm_pa_fusiv] " a);
+#define AVM_PA_FUSIV_TRC(a...) printk(KERN_ERR "[avm_pa_fusiv] " a);
 #else
 #define AVM_PA_FUSIV_TRC(a...)
 #endif
@@ -211,8 +211,8 @@ void handle_fp_bridge_pkt(apPreHeader_t * apBuf, struct net_device *dev)
 
       if (unlikely(!avm_pa_fusiv_session_valid(fusiv_session))) {
          if (net_ratelimit())
-            pr_err("handle_fp_bridge_pkt: avm session invalid %p\n",
-                   fusiv_session);
+            printk(KERN_ERR "handle_fp_bridge_pkt: avm session invalid %p\n",
+                            fusiv_session);
          putCluster(apBuf);
          return;
       }
@@ -259,8 +259,8 @@ void handle_fp_route_pkt(apPreHeader_t * apBuf, struct net_device *dev)
 
       if (unlikely(!avm_pa_fusiv_session_valid(fusiv_session))) {
          if (net_ratelimit())
-            pr_err("handle_fp_route_pkt: avm session invalid %p\n",
-                   fusiv_session);
+            printk(KERN_ERR "handle_fp_route_pkt: avm session invalid %p\n",
+                            fusiv_session);
          putCluster(apBuf);
          return;
       }
@@ -388,7 +388,7 @@ static int avm_pa_fusiv_add_bridge_session(struct avm_pa_session *avm_session)
    } else {
       UINT32 moved;
       apDeleteBridgeEntry(1, hash, newBridgeEntry, &moved);
-      pr_crit("session add failed - double call for add by avm_pa?!");
+      printk(KERN_CRIT "session add failed - double call for add by avm_pa?!");
       dump_stack();
    }
    // release_session_lock
@@ -721,7 +721,7 @@ static int avm_pa_fusiv_add_session_v4(struct avm_pa_session *avm_session)
             fusiv_session->flow.v4 = newflow;
          }
       }
-      pr_crit("session add failed - double call for add by avm_pa?!");
+      printk(KERN_CRIT "session add failed - double call for add by avm_pa?!");
       dump_stack();
    }
    // release_session_lock
@@ -1009,7 +1009,7 @@ static int avm_pa_fusiv_add_session_v6(struct avm_pa_session *avm_session)
             fusiv_session->flow.v6 = newflow;
          }
       }
-      pr_crit("session add failed - double call for add by avm_pa?!");
+      printk(KERN_CRIT "session add failed - double call for add by avm_pa?!");
       dump_stack();
    }
    // release_session_lock
@@ -1396,12 +1396,12 @@ static void avm_pa_check_stat(unsigned long dummy)
           && avm_pa_fusiv_get_stat(session, &bytes, &packets) == 0) {
 #if 0
 
-         pr_err("avm_pa_hardware_session_report(%u): rxId %u txId %u pkts %lu bytes %llu\n",
-                session->avm_session->session_handle,
-                (unsigned)session->rxApId,
-                (unsigned)session->txApId,
-                packets,
-                bytes);
+         printk(KERN_ERR "avm_pa_hardware_session_report(%u): rxId %u txId %u pkts %lu bytes %llu\n",
+                         session->avm_session->session_handle,
+                         (unsigned)session->rxApId,
+                         (unsigned)session->txApId,
+                         packets,
+                         bytes);
 #endif
          if (packets || bytes)
             avm_pa_hardware_session_report(handle, packets, bytes);

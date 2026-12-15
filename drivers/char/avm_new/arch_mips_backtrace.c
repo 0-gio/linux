@@ -23,7 +23,6 @@
 //#include <asm/mipsregs.h>
 //#include <asm/mipsmtregs.h>
 //#include <asm/mach_avm.h>
-#include <asm/ptrace.h>
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 //ORINGINAL: mips_frame_info [arch/mips/kernel/process.c +207]

@@ -34,7 +34,7 @@ int __io_remap_setwriteprotect(unsigned char *virt_addr, unsigned int len, unsig
             ptep_set_wrprotect(&init_mm, (unsigned int)virt_addr, pte);
         } else {
             pte_t old_pte = *pte;
-            set_pte_at(&init_mm, (unsigned long)virt_addr, pte, pte_mkwrite(old_pte));
+            set_pte_at(&init_mm, virt_addr, pte, pte_mkwrite(old_pte));
         }
         pte_unmap_unlock(pte, ptl);
         virt_addr += PAGE_SIZE;

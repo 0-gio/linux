@@ -26,7 +26,7 @@
 avm-objs	:= avm_proc_calib.o avm_sammel.o simple_proc.o \
 			   avm_irq_on.o simple_mempool.o avm_reboot_status.o \
 			   avm_oom_status.o avm_stack_usage.o \
-			   avm_proc_call.o avm_page_statistic.o avm_helpers.o
+			   avm_proc_call.o	avm_page_statistic.o
 
 
 ######################################################################################

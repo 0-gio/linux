@@ -4,8 +4,7 @@
 
 struct _avm_kernel_config **avm_kernel_config;
 struct _avm_kernel_version_info *avm_kernel_version_info;
-struct _avm_kernel_urlader_env *avm_kernel_urlader_env;
-struct _avm_kernel_module_memory_config *avm_kernel_module_memory_config;
+struct _kernel_modulmemory_config *kernel_modulmemory_config;
 unsigned char *avm_kernel_config_device_tree[avm_subrev_max];
 
 void init_avm_kernel_config(void) {
@@ -20,7 +19,6 @@ void init_avm_kernel_config(void) {
 
     p = *avm_kernel_config;
 
-    avm_kernel_urlader_env = NULL;
 
     if (p == NULL)
         return;
@@ -33,11 +31,11 @@ void init_avm_kernel_config(void) {
             case avm_kernel_config_tags_undef:
                 pr_err("[%s] %s: undef entry\n", __func__, intro);
                 break;
-            case avm_kernel_config_tags_module_memory:
+            case avm_kernel_config_tags_modulememory:
                 pr_err("[%s] %s: module memory entry\n", __func__,
                         intro);
-                avm_kernel_module_memory_config =
-                    (struct _avm_kernel_module_memory_config *)(p->config);
+                kernel_modulmemory_config =
+                    (struct _kernel_modulmemory_config *)(p->config);
                 break;
 	    case avm_kernel_config_tags_version_info:
                 pr_err("[%s] %s: version info entry\n", __func__,
@@ -57,10 +55,6 @@ void init_avm_kernel_config(void) {
             case avm_kernel_config_tags_cache_config:
                 pr_err("[%s] %s: unhandled cache_config entry\n",
                         __func__, intro);
-                break;
-            case avm_kernel_config_tags_urlader_env:
-                pr_err("[%s] %s: Urlader environment entry\n", __func__, intro);
-                avm_kernel_urlader_env = (struct _avm_kernel_urlader_env *)(p->config);
                 break;
             case avm_kernel_config_tags_device_tree_subrev_0 ... avm_kernel_config_tags_device_tree_subrev_last: {
                      unsigned int index = p->tag - avm_kernel_config_tags_device_tree_subrev_0;

@@ -4,19 +4,192 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/env.h>
-#include <linux/avm_kernel_config.h>
 
 #include <asm/prom.h>
+#define EMIF_ADDRESS
+#define phys_to_virt	/*--- nur beim ARM notwendig ---*/
 
+#if defined(DEBUG) || defined(DEBUG_PROM_INIT)
+static const int debug_prom_init = 1;
+#else
+static const int debug_prom_init;
+#endif
 
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
+
+static char env_buffer[2048];
+static char *_local_envp[64 * 2];
+unsigned long fritz_box_hw_revision;
+static int *_prom_envp;
+
+static void _env_debug_print_env(char **myenv)
+{
+	int i;
+
+	if (!debug_prom_init)
+		return;
+
+	pr_err("myenvp=%p\n", myenv);
+
+	for (i = 0; myenv[i] && myenv[i + 1]; i += 2)
+		pr_err("(%p)%s : (%p)%s\n",
+		       myenv[i], myenv[i], myenv[i + 1], myenv[i + 1]);
+}
+
+static void _env_debug_print_cmdline(int argc, char **argv)
+{
+	int i;
+
+	if (!debug_prom_init)
+		return;
+
+	pr_err("argc=%d argv=%p\n", argc, argv);
+
+	for (i = 0; i < argc; i++)
+		pr_err("[%d]: %s\n", i, argv[i]);
+}
+
+static void _env_debug_env_location(const char *prefix,
+				    enum _env_location env_location, int *envp,
+				    int index)
+{
+	if (!debug_prom_init)
+		return;
+
+	switch (env_location) {
+	case ENV_LOCATION_FLASH:
+		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n",
+		       prefix, index,
+		       (char *)phys_to_virt(envp[index]),
+		       (char *)EMIF_ADDRESS(envp[index + 1]));
+		break;
+
+	case ENV_LOCATION_PHY_RAM:
+		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n",
+		       prefix, index,
+		       (char *)phys_to_virt(envp[index]),
+		       (char *)phys_to_virt(envp[index + 1]));
+		break;
+
+	default:
+		pr_err("[%s] envp[%u]= \"%s\"=\"%s\"\n",
+		       prefix, index,
+		       (char *)envp[index],
+		       (char *)envp[index + 1]);
+	}
+}
+
+extern unsigned long fw_arg0, fw_arg1;
+
+void __init env_init(int *fw_arg2, enum _env_location env_location)
+{
+	unsigned int i;
+	char *p;
+	static unsigned int once;
+	int err;
+
+	if (once)
+		return;
+
+	once = 1;
+
+	_prom_envp = fw_arg2;
+
+	_env_debug_print_env((char **)_prom_envp);
+	_env_debug_print_cmdline(fw_arg0, (char **)fw_arg1);
+
+	pr_info("[%s] 0x%08x[0]\n", __func__, _prom_envp[0]);
+	pr_info("[%s] 0x%08x[1]\n", __func__, _prom_envp[1]);
+	pr_info("[%s] 0x%08x[2]\n", __func__, _prom_envp[2]);
+
+	if (((_prom_envp[1] & 0xC0000000) == 0x80000000) &&
+	    ((_prom_envp[2] & 0xC0000000) == 0x80000000)) {
+		pr_info("[%s] switch to ram location\n", __func__);
+		env_location = ENV_LOCATION_PHY_RAM;
+	} else {
+		pr_info("[%s] switch to flash location\n", __func__);
+		env_location = ENV_LOCATION_FLASH;
+	}
+
+	/*------------------------------------------------------------------*\
+	\*------------------------------------------------------------------*/
+	env_buffer[0] = '\0';
+	p = env_buffer;
+
+	/*------------------------------------------------------------------*\
+	 * copy envp values from urlader memory to (non init) kernel memory *
+	\*------------------------------------------------------------------*/
+	for (i = 0; _prom_envp && _prom_envp[i] && _prom_envp[i + 1]; i += 2) {
+		_env_debug_env_location(__func__, env_location, _prom_envp, i);
+
+		_local_envp[i] = p;
+		strcat(p, (char *)phys_to_virt(_prom_envp[i]));
+		p += strlen((char *)phys_to_virt(_prom_envp[i])) + 1;
+
+		while ((unsigned int)p & 0x3)	/* align auf naechstes wort */
+			*p++ = '\0';
+
+		_local_envp[i + 1] = p;
+		switch (env_location) {
+		case ENV_LOCATION_FLASH:
+			strcat(p, (char *)EMIF_ADDRESS(_prom_envp[i + 1]));
+			p += strlen((char *)EMIF_ADDRESS(_prom_envp[i + 1])) +
+			    1;
+			break;
+		case ENV_LOCATION_PHY_RAM:
+			strcat(p, (char *)phys_to_virt(_prom_envp[i + 1]));
+			p += strlen((char *)phys_to_virt(_prom_envp[i + 1])) +
+			    1;
+			break;
+		case ENV_LOCATION_VIRT_RAM:
+			strcat(p, (char *)(_prom_envp[i + 1]));
+			p += strlen((char *)(_prom_envp[i + 1])) + 1;
+			break;
+		}
+		while ((unsigned int)p & 0x3)	/* align auf naechstes wort */
+			*p++ = '\0';
+	}
+
+	_local_envp[i] = NULL;
+	_local_envp[i + 1] = NULL;
+	_prom_envp = (int *)_local_envp;
+
+	err = kstrtoul(prom_getenv("HWRevision"), 10, &fritz_box_hw_revision);
+	if (err)
+		pr_err("%s: Unable to get hardware revision (HWRevision) from "
+		       "PROM (error: %d)\n", __func__, err);
+}
+
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+const char *_ipq806x_dt_dummy_prom_env[] = {
+#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY)
+    "HWRevision",       "211",
+    "HWSubRevision",    "1",
+    "ProductID",        "QCA_ARM",
+    "SerialNumber",     "0000000000000000",
+    "maca",             "00:03:7f:ba:db:00",
+    "macb",             "00:03:7f:ba:db:01",
+    "usb_board_mac",    "00:03:7f:ba:db:02",
+    "usb_rndis_mac",    "00:03:7f:ba:db:03",
+    "macdsl",           "00:03:7f:ba:db:04",
+    "linux_fs_start",   "1",
+    "mtd0",             "0x00000000,0x10000000",        // dummy, UBI volume
+    "mtd1",             "0x01740000,0x01f40000",  // kernel 0
+    "mtd2",             "0x00000000,0x01340000",        // Urlader
+    "mtd3",             "0x01340000,0x01740000",  // NAND-TFFS
+    "mtd4",             "0x01f40000,0x02740000",  // kernel 1
+    "mtd5",             "0x02740000,0x10000000", // UBI
+    NULL,			    NULL
+#endif
+};
 #if IS_ENABLED(CONFIG_OF_AVM_DT_ENV)
 #include <linux/of_fdt.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 /*
- *  Retrieves the AVM Environment Variables from the Device Tree
+ *  Retrieves the AMV Environment Variables from the Device Tree
  */
 char *__must_check prom_getenv_device_tree(char *envname){
     //Check if we have a device tree
@@ -43,124 +216,7 @@ char *__must_check prom_getenv_device_tree(char *envname){
         pr_err("Device Tree not populated\n");
         return NULL;
     }
-}
 
-#else
-/* === Support for old urlader env mechanism used for scorpion et al. === */
-#include <asm/prom.h>
-
-char *dst_env[64 * 2] __attribute__ ((section(".init.data")));
-char *dst_config[4] __attribute__ ((section(".init.data")));
-char dst_env_buff[2048] __attribute__((section(".init.data")));
-char *dst_cmdline[COMMAND_LINE_SIZE] __attribute__ ((section(".init.data")));
-char dst_cmdline_buff[64 *1024] __attribute__((section(".init.data")));
-
-/* --- #define DEBUG_PROM_INIT --- */
-
-#if defined(DEBUG_PROM_INIT)
-	#define PROM_PRINTK(...) printk(__VA_ARGS__)
-#else
-	#define PROM_PRINTK(...)
-#endif
-
-#define prom_envp(index) ((char *)(long)_prom_envp[(index)])
-
-static char env_buffer[2048];
-static char *_local_envp[64 * 2];
-unsigned int fritz_box_hw_revision = 0;
-int *_prom_envp;
-
-#if defined(DEBUG_PROM_INIT)
-void print_env( char **myenv ){
-    int i = 0;
-    PROM_PRINTK( "myenvp=%p\n", myenv );
-    while ( myenv[i] && myenv[i+1] ) {
-        PROM_PRINTK( "(%p)%s : (%p)%s\n", myenv[i], myenv[i], myenv[i+1],myenv[i+1]);
-        i += 2;
-    }
-}
-
-void print_cmdline( int argc, char **argv ){
-    
-    int i = 0;
-    PROM_PRINTK( "argc=%d argv=%p\n", argc, argv );
-    for (i = 0; i < argc; i++) {
-       PROM_PRINTK ( "[%d]: %s \n", i, argv[i]);
-    }
-}
-
-extern unsigned long fw_arg0, fw_arg1;
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
-
-void __init env_init(int *fw_arg2, enum _env_location env_location) {
-    unsigned int i;
-    char *p;
-    struct _avm_kernel_urlader_env *urlader_env;
-    static unsigned int once = 0;
-    if(once)
-        return;
-    once = 1;
-
-    if(env_location == ENV_LOCATION_AVM_CONF) {
-        urlader_env = (struct _avm_kernel_urlader_env *) fw_arg2;
-        for(i = 0; urlader_env[i].name[0] && i < 64; i++) {
-            _local_envp[2*i] = (urlader_env[i].name);
-            _local_envp[2*i + 1] = (urlader_env[i].value);
-        }
-        i *= 2;
-    } else {
-       _prom_envp = fw_arg2;
-
-#if defined(DEBUG_PROM_INIT)
-        print_env( (char **)_prom_envp );
-        print_cmdline( fw_arg0, (char**)fw_arg1 );
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
-
-        PROM_PRINTK("[prom_init] 0\n");
-
-        env_buffer[0] = '\0';
-        p = env_buffer;
-
-        /*--------------------------------------------------------------------------------------*\
-         * copy envp values from urlader memory to (non init) kernel memory
-        \*--------------------------------------------------------------------------------------*/
-        for(i = 0 ; _prom_envp && _prom_envp[i] && _prom_envp[i + 1] ; i += 2) {
-#if defined(DEBUG_PROM_INIT)
-            PROM_PRINTK("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, (char *)_prom_envp[i], (char *)_prom_envp[i + 1]);
-#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
-            _local_envp[i] = p;
-            strcat(p, (char *)(_prom_envp[i]));
-            p += strlen((char *)(_prom_envp[i])) + 1;
-            while((unsigned int)p & 0x3)  /*--- align auf naechstes wort ---*/
-                *p++ = '\0';
-
-            _local_envp[i + 1] = p;
-            switch(env_location) {
-                case ENV_LOCATION_FLASH:
-                    strcat(p, (char *)_prom_envp[i + 1]);
-                    p += strlen((char *)_prom_envp[i + 1]) + 1;
-                    break;
-                case ENV_LOCATION_PHY_RAM:
-                    strcat(p, (char *)phys_to_virt(_prom_envp[i + 1]));
-                    p += strlen((char *)phys_to_virt(_prom_envp[i + 1])) + 1;
-                    break;
-                case ENV_LOCATION_VIRT_RAM:
-                    strcat(p, (char *)(_prom_envp[i + 1]));
-                    p += strlen((char *)(_prom_envp[i + 1])) + 1;
-                    break;
-                case ENV_LOCATION_AVM_CONF:
-                    /* Can not happen !! */
-                    break;
-            }
-            while((unsigned int)p & 0x3)  /*--- align auf naechstes wort ---*/
-                *p++ = '\0';
-        }
-    }
-    _local_envp[i] = NULL;
-    _local_envp[i + 1] = NULL;
-    _prom_envp = (int *)_local_envp;
-
-    fritz_box_hw_revision = simple_strtoul(prom_getenv("HWRevision"), NULL, 10);
 }
 #endif
 
@@ -178,21 +234,40 @@ char *__must_check prom_getenv(char *envname)
     pr_debug("Retrieving %s from device tree\n", envname);
     return prom_getenv_device_tree(envname);
 #else
-    int i, index=0;
+	int i;
+	int index = 0;
+#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY)
+	if (IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY)) {
+		union {
+			int *i;
+			const char **s;
+		} dummy_prom_env;
 
-    if(!_prom_envp)
-        return NULL;
+		pr_info("%s: Querying '%s' in IPQ806x dummy environment.\n",
+			__func__, envname);
 
-    i = strlen(envname);
+		dummy_prom_env.s = _ipq806x_dt_dummy_prom_env;
+		_prom_envp = dummy_prom_env.i;
+	}
+#endif
 
-    while (prom_envp(index)) {
-        if(strncmp(envname, prom_envp(index), i) == 0) {
-            return (prom_envp(index+1));
-        }
-        index += 2;
-    }
+	if (!_prom_envp)
+		return NULL;
 
-    return NULL;
+	i = strlen(envname);
+
+	for (i = strlen(envname); _prom_envp[index]; index += 2) {
+		char *env_str = (char *)_prom_envp[index];
+
+		if (strncmp(envname, env_str, i) == 0)
+			return (char *)_prom_envp[index + 1];
+	}
+
+	if (IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY))
+		pr_err("%s: name '%s' is not in IPQ806x dummy environment.\n",
+		       __func__, envname);
+
+	return NULL;
 #endif
 }
 EXPORT_SYMBOL(prom_getenv);
@@ -210,13 +285,15 @@ EXPORT_SYMBOL(prom_getenv);
 #include <linux/mtd/partitions.h>
 #include <linux/vmalloc.h>
 #include <linux/zlib.h>
+#include <asm/byteorder.h>
+
 extern struct mtd_info *urlader_mtd;
 static unsigned int wlan_dect_config[AVM_MAX_CONFIG_ENTRIES];
 
 /*--------------------------------------------------------------------------------*\
  * Sets the WLAN config pointers from the wlan_dect_configs entry in the device tree
 \*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_ARCH_QCOM) || defined (CONFIG_OF_AVM_DT_ENV)
+#if defined(CONFIG_ARCH_QCOM)
 int __init set_wlan_dect_config_address(unsigned int *pConfig __attribute__((unused))) {
     int i = 0;
     uint32_t _len;
@@ -253,12 +330,6 @@ int __init set_wlan_dect_config_address(unsigned int *pConfig __attribute__((unu
     }
     return 0;
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int __init wlan_dect_config_init(void) {
-    return set_wlan_dect_config_address(NULL);
-}
-late_initcall(wlan_dect_config_init); //initialisation via late initcall
 #else /*--- #if defined(CONFIG_ARCH_QCOM) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -277,6 +348,7 @@ int __init set_wlan_dect_config_address(unsigned int *pConfig) {
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_ARCH_QCOM) ---*/
 
 /*------------------------------------------------------------------------------------------*\
+ * config->Len ist schon auf CPU-Byteorder korrigiert
 \*------------------------------------------------------------------------------------------*/
 static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, unsigned char *buffer, unsigned int bufferlen) {
 
@@ -293,10 +365,9 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
         return -1;
     }
 
-    DBG_WLAN_DECT("[%s] Reading from 0x%x\n", __FUNCTION__, offset);
-    urlader_mtd->_read(urlader_mtd, offset & ~1, configlen + sizeof(unsigned int), &readlen, tmpbuffer);
+    mtd_read(urlader_mtd, offset & ~1, configlen + sizeof(unsigned int) + (offset & 1), &readlen, tmpbuffer);
 
-    if (readlen != (configlen + sizeof(unsigned int))) {
+    if (readlen != (configlen + sizeof(unsigned int) + (offset & 1))) {
         printk(KERN_ERR"[%s] ERROR: read Data\n", __FUNCTION__);
         return -5;
     }
@@ -315,22 +386,22 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
 
         zlib_inflateInit(&stream);
 
-        memcpy(buffer, &tmpbuffer[offset & 1], sizeof(struct wlan_dect_config));
+        memcpy(buffer, tmpbuffer + (offset & 1), sizeof(struct wlan_dect_config));
 
-        stream.next_in  = &tmpbuffer[offset & 1] + sizeof(struct wlan_dect_config);
+        stream.next_in  = tmpbuffer + (offset & 1) + sizeof(struct wlan_dect_config);
         stream.avail_in = config->Len;
 
         stream.next_out  = buffer + sizeof(struct wlan_dect_config);
         stream.avail_out = bufferlen - sizeof(struct wlan_dect_config);
 
         status = zlib_inflate(&stream, Z_SYNC_FLUSH);
-        if (status == Z_STREAM_END) {
-            status = zlib_inflateEnd(&stream);
-        }
-
-        if (unlikely(status != Z_OK)) {
-            pr_err("[%s:%d] ERROR: zlib_inflate Type %d %s %d\n",
-                    __func__, __LINE__, config->Type, stream.msg, status);
+        switch (status) {
+            case Z_STREAM_END:
+                zlib_inflateEnd(&stream);
+            case Z_OK:
+                break;
+            default:
+                printk(KERN_ERR "[%s] ERROR: zlib_inflate Type %d %s %d\n", __func__, config->Type, stream.msg, status);
         }
         vfree(stream.workspace);
 
@@ -341,10 +412,16 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
         else
             config->Type = pconfig->Type = WLAN2;
     } else {
-        memcpy(buffer, config, sizeof(struct wlan_dect_config));
-        memcpy(&buffer[sizeof(struct wlan_dect_config)], 
-               &tmpbuffer[(offset & 1) + sizeof(struct wlan_dect_config)], 
-               config->Len);
+        memcpy(buffer, &tmpbuffer[offset & 1], config->Len + sizeof(struct wlan_dect_config));
+        
+#if defined(__LITTLE_ENDIAN)
+        {
+            struct wlan_dect_config *pconfig = (struct wlan_dect_config *)buffer;
+            unsigned short tmp = be16_to_cpu(pconfig->Len);
+            pconfig->Len = tmp;
+        }
+#endif
+
     }
     vfree(tmpbuffer);
 
@@ -357,6 +434,7 @@ static int wlan_dect_read_config(struct wlan_dect_config *config, int offset, un
         printk("\n");
     }
 #endif
+    
     return 0;
 
 }
@@ -378,7 +456,7 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
         DBG_WLAN_DECT("[%s] wlan_dect_config[%d] 0x%x\n", __FUNCTION__, i , wlan_dect_config[i]);
         if (wlan_dect_config[i]) {    /*--- Eintrag vorhanden und nicht leer ---*/
             offset = wlan_dect_config[i];
-            urlader_mtd->_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
+            mtd_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
             DBG_WLAN_DECT("[%s] offset 0x%x readlen %d\n", __FUNCTION__, offset, readlen);
 
             if (readlen != 2 * sizeof(struct wlan_dect_config)) {
@@ -386,7 +464,15 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                 return -1;
             }
             memcpy(&config, &tmpbuffer[offset & 1], sizeof(struct wlan_dect_config));
-            config.Len = be16_to_cpu(config.Len);
+
+#if defined(__LITTLE_ENDIAN)
+            {
+                /*--- der Header wird immer in BIG_ENDIAN gespeichert ---*/
+                unsigned short tmp = be16_to_cpu(config.Len);
+                config.Len = tmp;
+            }
+#endif
+
             DBG_WLAN_DECT("[%s] Version 0x%x Type %d Len 0x%x\n", __FUNCTION__, config.Version, config.Type, config.Len);
             switch (config.Version) {
 	            case 1:
@@ -440,9 +526,6 @@ int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsign
                         return -5;
                     }
                     return 0;
-		case 0xFF:
-                    DBG_WLAN_DECT("[%s] Config Empty %x\n", __FUNCTION__, config.Version);
-		    break;
                 default:
                     DBG_WLAN_DECT("[%s] unknown Version %x\n", __FUNCTION__, config.Version);
                     return -3;
@@ -470,14 +553,21 @@ static int search_wlan_dect_config(enum wlan_dect_type Type, struct wlan_dect_co
         DBG_WLAN_DECT("[%s] wlan_dect_config[%d] 0x%x\n", __FUNCTION__, i , wlan_dect_config[i]);
         if (wlan_dect_config[i]) {    /*--- Eintrag vorhanden und nicht leer ---*/
             offset = wlan_dect_config[i];
-            urlader_mtd->_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
+            mtd_read(urlader_mtd, offset & ~1, 2 * sizeof(struct wlan_dect_config), &readlen, tmpbuffer);
             if (readlen != 2 * sizeof(struct wlan_dect_config)) {
                 DBG_WLAN_DECT("[%s] ERROR: read wlan_dect_config\n", __FUNCTION__);
                 return -2;
             }
 
             memcpy(config, &tmpbuffer[offset & 1], sizeof(struct wlan_dect_config));
-            config->Len = be16_to_cpu(config->Len);
+
+#if defined(__LITTLE_ENDIAN)
+            {
+                /*--- der Header wird immer in BIG_ENDIAN gespeichert ---*/
+                unsigned short len = be16_to_cpu(config->Len);
+                config->Len = len;
+            }
+#endif
 
             switch (config->Version) {
 	            case 1:
@@ -544,9 +634,6 @@ int test_wlan_dect_config(char *buffer, size_t *bufferlen) {
                             error = -1;
                     }
                     break;
-		case 0xFF:
-                    DBG_WLAN_DECT("[%s] Config Empty 0x%x\n", __func__, config.Version);
-		    break;
                 default:
                     printk( KERN_ERR "[%s] ERROR: unknown ConfigVersion 0x%x\n", __FUNCTION__, config.Version);
                     error = -1;
@@ -620,6 +707,7 @@ int copy_wlan_dect_config2user(char *buffer, size_t bufferlen) {
         return -1;  /*--- keine Config gefunden ---*/
     }
 
+    /*--- config.Len ist hier schon in CPU-Byteorder! ---*/
     configlen = config.Len + sizeof(struct wlan_dect_config);     /*--- wir müssen den Header mitlesen ---*/
 
     fp = filp_open(p, O_CREAT, FMODE_READ|FMODE_WRITE);  /*--- open read/write ---*/
@@ -668,4 +756,4 @@ EXPORT_SYMBOL(test_wlan_dect_config);
 EXPORT_SYMBOL(get_wlan_dect_config);
 EXPORT_SYMBOL(set_wlan_dect_config_address);
 
-/* vim: set noexpandtab sw=4 ts=4 sts=0: */
+/* vim: set noexpandtab sw=8 ts=8 sts=0: */

@@ -35,28 +35,31 @@
 
 #include <linux/avm_kernel_config.h>
 #include <asm/reboot.h>
-#include <asm/bootinfo.h>
+
+#if defined(CONFIG_OF_AVM_DT)
+#include <linux/of_fdt.h>
+#endif /* defined(CONFIG_OF_AVM_DT) */
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static char *arch_get_mailbox(void){
     static char *mailbox = 0;
-    const struct boot_mem_map_entry *mailbox_resource;
-
-
+    unsigned int k;
     if(mailbox) {
         return mailbox;
     }
-
-    mailbox_resource = find_reserved_memory("avm_reboot_string");
-    if (mailbox_resource)
-        mailbox = (void *)KSEG1ADDR(mailbox_resource->addr);
-
-    if (!mailbox) {
-        mailbox = (char *)  AVM_REBOOT_STRING_LOCATION;
-        pr_err("Didn't found avm_reboot_string, setting mailbox to fallback 0x%08x \n",(uint32_t)  mailbox);
+#if defined(CONFIG_OF_AVM_DT)
+    //try to find the reserved entry for 'avm_reboot_string'
+    for(k = 0; k < reserved_resources_used; k++){
+        if(!strcmp(reserved_resources[k].name, "avm_reboot_string")){
+            mailbox = (char *) KSEG1ADDR(reserved_resources[k].start);        
+            /*--- pr_info("Found avm_reboot_string, setting mailbox to 0x%08x \n",(uint32_t) mailbox); ---*/
+            return mailbox;
+        }
     }
-
+#endif /* defined(CONFIG_OF_AVM_DT) */
+    mailbox = (char *)  AVM_REBOOT_STRING_LOCATION;
+    pr_err("Didn't found avm_reboot_string, setting mailbox to fallback 0x%08x \n",(uint32_t)  mailbox);
     return mailbox;
 }
 

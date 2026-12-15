@@ -62,8 +62,6 @@
 #endif
 #endif
 
-#include "avm_sammel.h"
-
 void bcm_init_watchdog(void);
 void bcm_configure_watchdog( unsigned int enabled, unsigned int timer, unsigned int userMode, unsigned int userThreshold );
 void bcm_acknowledge_watchdog( void );

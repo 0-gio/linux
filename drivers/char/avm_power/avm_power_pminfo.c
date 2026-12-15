@@ -142,7 +142,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
 
     MessureSamples = PM_TIME_DIFF((long)jiffies, (long)pm_info->LastMessureTimeStamp) / HZ;
     if(MessureSamples == 0) {
-        /*--- ein Messpunkt pro Sekunde: wenn rate_.. max. 100: 40 * 10e6 Samples (kein Overflow zu berÃ¼cksichtigen!) ---*/
+        /*--- ein Messpunkt pro Sekunde: wenn rate_.. max. 100: 40 * 10e6 Samples (kein Overflow zu berücksichtigen!) ---*/
         return;
     }
     pm_info->LastMessureTimeStamp = jiffies;
@@ -153,7 +153,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         tail_messure = min(MessureSampleperPeriod - pcum->messure_count, MessureSamples);
 /*--- printk("[%ld j:%ld]Samples: %ld tail_messure: %d act_entry %ld cnt %d\n", pm_info->LastMessureTimeStamp, jiffies, MessureSamples,  tail_messure, pm_info->ActTimeEntry, pcum->messure_count); ---*/
         if(tail_messure) {
-            /*--- die Werte Ã¼ber Restmesspunkte dieses Teilzeitfensters integrieren ---*/
+            /*--- die Werte über Restmesspunkte dieses Teilzeitfensters integrieren ---*/
             pcum->rate_sum          =  PM_CALC_SUM(pcum->rate_sum,    pm_info->stat.rate_sumact,    tail_messure);
             pcum->rate_system       =  PM_CALC_SUM(pcum->rate_system, pm_info->stat.rate_systemact, tail_messure);
             pcum->rate_dsp          =  PM_CALC_SUM(pcum->rate_dsp,    pm_info->stat.rate_dspact,    tail_messure);
@@ -177,7 +177,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         MessureSamples      -= tail_messure;
         pcum->messure_count += tail_messure;
         if(MessureSamples) {
-            /*--- Ã¼berlauf in neues Teilzeitfenster  ---*/
+            /*--- Überlauf in neues Teilzeitfenster  ---*/
             pm_info->ActTimeEntry++;
             if(pm_info->ActTimeEntry >= PM_TIME_ENTRIES) {
                 pm_info->ActTimeEntry = 0;
@@ -218,8 +218,8 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
 /*--- printk("intervall: %d\n", intervall); ---*/
     if(intervall) {
         pm_info->stat.rate_sumcum        = (unsigned char)min(100, rate_sumcum     / intervall);  /*--- kumulierter Energieverbrauch in Prozent ---*/
-        pm_info->stat.rate_systemcum     = (unsigned char)min(100, rate_systemcum  / intervall);  /*--- (gewichtete) kumulierte AktivitÃ¤t MIPS, System und idle in Prozent ---*/
-        pm_info->stat.rate_dspcum        = (unsigned char)min(100, rate_dspcum     / intervall);  /*--- kumulierte AktivitÃ¤t DSP in Prozent ---*/
+        pm_info->stat.rate_systemcum     = (unsigned char)min(100, rate_systemcum  / intervall);  /*--- (gewichtete) kumulierte Aktivität MIPS, System und idle in Prozent ---*/
+        pm_info->stat.rate_dspcum        = (unsigned char)min(100, rate_dspcum     / intervall);  /*--- kumulierte Aktivität DSP in Prozent ---*/
         pm_info->stat.rate_wlancum       = (unsigned char)min(100, rate_wlancum    / intervall);  /*--- kumulierter Verbrauch WLAN in Prozent ---*/
         pm_info->stat.rate_ethcum        = (unsigned char)min(100, rate_ethcum     / intervall);  /*--- kumulierter Ethernet-Verbrauch ---*/
         pm_info->stat.rate_abcum         = (unsigned char)min(100, rate_abcum      / intervall);  /*--- kumulierter Nebenstellen-Verbrauch in Prozent ---*/
@@ -346,7 +346,7 @@ static int pm_ressourceinfo_thread( void *data ) {
 /*--- printk("rate: %d norm_p %d\n", rate, norm_p); ---*/
         pm_info->stat.rate_systemact = (rate * 100) / (norm_p | 1);
         pm_info->stat.system_status = 0xFF;  /*--- unbekannt ---*/
-        pm_info->stat.rate_dspact   = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dsl].power_rate);          /*--- aktueller AktivitÃ¤t DSL in Prozent ---*/
+        pm_info->stat.rate_dspact   = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dsl].power_rate);          /*--- aktueller Aktivität DSL in Prozent ---*/
         pm_info->stat.rate_wlanact  = PM_GET_RATE(pm_info->deviceinfo[powerdevice_wlan].power_rate);         /*--- aktueller Verbrauch WLAN in Prozent ---*/
         pm_info->stat.wlan_devices  = PM_WLAN_GET_DEVICES(pm_info->deviceinfo[powerdevice_wlan].power_rate); /*--- angemeldete WLAN-Devices ---*/
         pm_info->stat.wlan_status   = PM_WLAN_GET_ECO(pm_info->deviceinfo[powerdevice_wlan].power_rate);     /*--- WLAN-Status (1= ECO) ---*/
@@ -476,6 +476,21 @@ int pm_ressourceinfo_init(void) {
     PowerManagmentRessourceInfo_Init();
     return 0;
 }
+#ifdef CONFIG_AVM_POWER_MODULE
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void pm_ressourceinfo_exit(void) {
+    if(pm_ressourceinfo.kthread) {
+        kthread_stop((struct task_struct *)pm_ressourceinfo.kthread);
+    }
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
+    if(pm_ressourceinfo.event_handle) { 
+      avm_event_source_release(pm_ressourceinfo.event_handle);
+      pm_ressourceinfo.event_handle = NULL;
+    }
+#endif
+}
+#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
 /*--------------------------------------------------------------------------------*\
  * Zeilenaufbau: alle Werte dezimal (line steht hinter '=')
  * PMINFO= device, act_power_rate

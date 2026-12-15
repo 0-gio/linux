@@ -591,57 +591,6 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv, const cha
 	put_cpu();
 	return text_len;
 }
-/*
- * - rate limiting
- * @rs: ratelimit_state data
- * @func: name of calling function
- *
- * This enforces a rate limit: not more than @rs->burst callbacks
- * in every @rs->interval
- *
- * RETURNS:
- * 0 means callbacks will be suppressed.
- * 1 means go ahead and do it.
- */
-int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *func) {
-	unsigned long flags;
-	int ret;
-
-	if (!rs->interval)
-		return 1;
-
-	/*
-	 * If we contend on this state's lock then almost
-	 * by definition we are too busy to print a message,
-	 * in addition to the one that will be printed by
-	 * the entity that is holding the lock already:
-	 */
-	if (!__BUILD_AVM_CONTEXT_FUNC(raw_spin_trylock_irqsave)(&rs->lock, flags))
-		return 0;
-
-	if (!rs->begin)
-		rs->begin = jiffies;
-
-	if (time_is_before_jiffies(rs->begin + rs->interval)) {
-		if (rs->missed)
-			avm_logger_printk(handle, KERN_WARNING "%s: %d callbacks suppressed\n",
-				func, rs->missed);
-		rs->begin   = 0;
-		rs->printed = 0;
-		rs->missed  = 0;
-	}
-	if (rs->burst && rs->burst > rs->printed) {
-		rs->printed++;
-		ret = 1;
-	} else {
-		rs->missed++;
-		ret = 0;
-	}
-	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore)(&rs->lock, flags);
-
-	return ret;
-}
-EXPORT_SYMBOL(avm_logger_ratelimit);
 /**
  * @brief logger - output also to printk
  * @param handle logger-handle from avm_logger_create()

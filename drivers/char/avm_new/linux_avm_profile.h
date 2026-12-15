@@ -56,8 +56,6 @@ enum _avm_profile_data_type {
     avm_profile_data_type_code_end              = 21,
     avm_profile_data_type_trace_spinlock        = 22,
     avm_profile_data_type_backtrace             = 23,
-    avm_profile_data_type_exception_begin	= 24,
-    avm_profile_data_type_exception_end		= 25,
     avm_profile_data_type_unknown
 };
 struct _avm_profile_data {
@@ -67,8 +65,8 @@ struct _avm_profile_data {
     unsigned int cpu_id              :  3;
     unsigned int id                  : 16;
     unsigned int stack_pos;
-    unsigned long addr;
-    unsigned long lr;
+    unsigned int addr;
+    unsigned int lr;
     unsigned int time;
     unsigned int total_access;
     unsigned int total_activate;

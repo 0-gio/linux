@@ -1,10 +1,10 @@
 /*-------------------------------------------------------------------------------------*\
 
-	$Id: transparent.h 1.1 2004/04/21 12:39:43Z strevisany Exp $
+    $Id: transparent.h 1.1 2004/04/21 12:39:43Z strevisany Exp $
 
-	$Log: transparent.h $
-	Revision 1.1  2004/04/21 12:39:43Z  strevisany
-	Initial revision
+    $Log: transparent.h $
+    Revision 1.1  2004/04/21 12:39:43Z  strevisany
+    Initial revision
 
 \*-------------------------------------------------------------------------------------*/
 extern unsigned int E1Tx_OpenTransparent(void);

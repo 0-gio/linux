@@ -7,7 +7,6 @@
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/notifier.h>
-#include <linux/ratelimit.h>
 #include <stdarg.h>
 
 /*--------------------------------------------------------------------------------*\
@@ -139,17 +138,7 @@ void avm_logger_close(void *handle);
  */
 asmlinkage __printf(2, 3) 
 int avm_logger_printk(void *handle, const char *fmt, ...);
-int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *func);
 
-#define avm_logger_printk_ratelimited(handle, fmt, ...)				\
-({																	\
-	static DEFINE_RATELIMIT_STATE(_avmlogger_rs,					\
-				      DEFAULT_RATELIMIT_INTERVAL,					\
-				      DEFAULT_RATELIMIT_BURST);						\
-																	\
-	if (avm_logger_ratelimit(handle, &_avmlogger_rs, __func__))		\
-		avm_logger_printk(handle, fmt, ##__VA_ARGS__);				\
-})
 #else/*--- #if defined(CONFIG_PROC_FS) ---*/
 static inline void *avm_logger_create(size_t ringbuf_size __maybe_unused, const char *logger_name __maybe_unused, 
 					enum _avm_logger_flag flag __maybe_unused){
@@ -157,7 +146,6 @@ static inline void *avm_logger_create(size_t ringbuf_size __maybe_unused, const 
 }
 static inline void avm_logger_close(void *handle __maybe_unused) { }
 #define avm_logger_printk(handle, fmt, ...)  printk(fmt)
-#define avm_logger_printk_ratelimited(handle, fmt, ...)  printk_ratelimited(fmt)
 
 #endif/*--- #else ---*//*--- #if defined(CONFIG_PROC_FS) ---*/
 

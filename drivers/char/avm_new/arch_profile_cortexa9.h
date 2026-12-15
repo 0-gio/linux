@@ -6,10 +6,8 @@
 #include <clocksource/qcom-qtimer.h>
 
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(4,4,0))
-#include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
 
 #include <linux/qcom_scm.h>
 #else
@@ -141,14 +139,11 @@ static inline int arch_setup_timer_firq(int cpu,
     if(pfirq->enable_id < 0) {
        pfirq->firqfunc  = lfirqfunc;
        pfirq->handle    = handle;
-#if defined(CONFIG_AVM_FASTIRQ)
        if(!avm_request_fiq_on(cpu, pfirq->fiq, pfirq->firqfunc, FIQ_EDGE | FIQ_HWIRQ, pfirq->fiq_name, pfirq->handle)){
-           avm_gic_fiq_setup(pfirq->fiq, 1 << cpu, FIQ_PRIO_PROFILING, (FIQ_EDGE << 1), 0);
            /*--- printk(KERN_INFO"%s: %u %pS %p success\n", __func__, cpu, lfirqfunc, handle); ---*/
            pfirq->enable_id = cpu;
            qtimer_ipq40xx_enable(pfirq->qtim, 1, 0);
        }
-#endif
     }
     return pfirq->enable_id;
 }
@@ -164,11 +159,9 @@ static inline void arch_free_timer_firq(int id, void *handle) {
     }
     cpu              = pfirq->enable_id;
     pfirq->enable_id = -1;
-#if defined(CONFIG_AVM_FASTIRQ)
     qtimer_ipq40xx_enable(pfirq->qtim, 0, 0);
     avm_free_fiq_on(cpu, pfirq->fiq, handle);
     /*--- printk(KERN_INFO"%s: %u %p done\n", __func__, id, handle); ---*/
-#endif
 }
 /*--------------------------------------------------------------------------------*\
  * timer in usec
@@ -180,8 +173,6 @@ static inline void arch_set_next_trigger(unsigned int next_us, int id) {
         /*--- printk(KERN_ERR"%s: false id=%u\n", __func__, id); ---*/
         return;
     }
-#if defined(CONFIG_AVM_FASTIRQ)
     qtimer_ipq40xx_set_next_event(pfirq->qtim, PROFILING_USEC_TO_TIMER(next_us));
-#endif
 }
 #endif/*--- #ifndef __arch_profile_cortexa_h__ ---*/

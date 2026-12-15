@@ -41,10 +41,8 @@ our $prefix = "avm_event_";
 # 0x10012: add: struct avm_event_wlan_credentials 
 # 0x10013: Eventerweiterung fuer DFS/PreCAC wait period (JZ-45011)
 # 0x10014: neues Event avm_event_wlan_power (JZ-46387)
-# 0x10015: neues Event wlan_event_data_client_state_idle
-# 0x10016: neues Event wlan_event_data_radio_recovery (JZ-50403)
 ##########################################################################################
-our $version = 0x00010016;
+our $version = 0x00010014;
 
 ##########################################################################################
 # includes

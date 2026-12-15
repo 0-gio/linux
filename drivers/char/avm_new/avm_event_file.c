@@ -347,7 +347,7 @@ void avm_event_source_user_mode_notify(void *Context, enum _avm_event_id id) {
         }
         N->header.id   = avm_event_id_user_source_notify;
         N->id          = id;
-        atomic_set(&D->link_count, 0); 
+        D->link_count  = 0; 
         D->data        = N;
         D->data_length = sizeof(struct _avm_event_user_mode_source_notify);
         avm_event_source_trigger_one(O, D);
@@ -480,7 +480,7 @@ avm_event_read_retry:
     }
     avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
     /*--------------------------------------------------------------------------------------*\
-     * sind ueberhaupt Daten vorhanden
+     * sind überhaupt Daten vorhanden
     \*--------------------------------------------------------------------------------------*/
     if(rx_buffer_length) {
         DBG_TRC("%s: '%s' rx_buffer_length = %u *read_pos = %Lu (%s)\n", __func__, open_data->Name, rx_buffer_length, *read_pos, current->comm);

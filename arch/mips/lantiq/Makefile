@@ -4,9 +4,17 @@
 # under the terms of the GNU General Public License version 2 as published
 # by the Free Software Foundation.
 
+ifeq ($(CONFIG_AR10)$(CONFIG_VR9),)
 obj-y := irq.o clk.o prom.o
+else
+obj-y := clk.o
+endif
+
 
 obj-$(CONFIG_EARLY_PRINTK) += early_printk.o
 
 obj-$(CONFIG_SOC_TYPE_XWAY) += xway/
 obj-$(CONFIG_SOC_FALCON) += falcon/
+
+obj-$(CONFIG_AR10)	+= ar10/ common/
+obj-$(CONFIG_VR9)	+= vr9/ common/

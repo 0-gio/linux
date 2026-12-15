@@ -152,8 +152,6 @@ extern struct _endian_convert convert_message_struct_wlan_event_data[];
 extern struct _endian_convert convert_message_struct_wlan_event_data_client_common[];
 extern struct _endian_convert convert_message_struct_wlan_event_data_client_connect_info[];
 extern struct _endian_convert convert_message_struct_wlan_event_data_client_state_change[];
-extern struct _endian_convert convert_message_struct_wlan_event_data_client_state_idle[];
-extern struct _endian_convert convert_message_struct_wlan_event_data_radio_recovery[];
 extern struct _endian_convert convert_message_struct_wlan_event_data_scan_common[];
 extern struct _endian_convert convert_message_struct_wlan_event_data_scan_event_info[];
 extern struct _endian_convert convert_message_struct_wlan_event_def[];

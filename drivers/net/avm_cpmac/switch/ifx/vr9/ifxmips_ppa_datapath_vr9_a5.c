@@ -2033,6 +2033,7 @@ int ifx_ppa_eth_qos_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *d
 	len = skb->len;
 	if (skb->len < ETH_MIN_TX_PACKET_LENGTH ){
 		if ( skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH - skb->len )){
+			skb = NULL;
 			goto ETH_PAD_DROP;
 		}
 		len = ETH_MIN_TX_PACKET_LENGTH;
@@ -3967,8 +3968,8 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 
 			int dst_id;
 
-			for (dst_id = IFX_VIRT_DEV_OFFSET; dst_id < IFX_VIRT_DEV_OFFSET + MAX_PPA_PUSHTHROUGH_DEVICES; dst_id++) {
-				if ((fheader->dest_list & (1 << dst_id))) //  3...5 (einschliesslich 3 u. 5)
+			for (dst_id = 3; dst_id < 7; dst_id++) {
+				if ((fheader->dest_list & (1 << dst_id))) //  3...6 (einschliesslich 3 u. 6)
 				{
 					int if_id = HW_DEV_ID(dst_id);
 

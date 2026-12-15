@@ -332,7 +332,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     TFFS3_Close(handle);
     if(result == 0){
         parse_crash_env(crashenv, &saved_checksum[0]);
-        /*--- snprintf_add(plog, log_len, "crashreport: read crash-variable '%s' \n", crashenv); ---*/
+        snprintf_add(plog, log_len, "crashreport: readed crash-variable '%s' \n", crashenv);
     } else {
         snprintf_add(plog, log_len, "crashreport: FLASH_FS_CRASH: TFFS3_Read() -> result=%d \n", result);
     }
@@ -343,10 +343,8 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     if((len = tffs_panic_log_read(buf, buf_len, id)) > 0) {
         unsigned int new_sum = calc_sum_and_correct(buf, len, 1);
         /*--- printk(KERN_INFO"%s: sum=%x len=%d\n", __func__, new_sum, len); ---*/
-#if 0
         snprintf_add(plog, log_len, "crashreport: old parsed checksum[%u].cs = %08x new_sum=%08x (new_len=%u)\n", 
                                      map_idx, saved_checksum[map_idx].cs, new_sum, len); 
-#endif
         if(new_sum != saved_checksum[map_idx].cs) {
             /*--- new panic-log: set struct ---*/
             new_read_mask                    = crashreport ? READ_BY_CR : (READ_BY_SD | FIRST_READ_BY_SD);
@@ -410,7 +408,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     if(result < 0) {
         snprintf_add(plog, log_len, "crashreport: FLASH_FS_CRASH: TFFS3_Write() -> result=%d \n", result);
     } else {
-        /*--- snprintf_add(plog, log_len, "crashreport: crash-variable set to '%s' \n", crashenv); ---*/
+        snprintf_add(plog, log_len, "crashreport: crash-variable set to '%s' \n", crashenv);
     }
     sprintf(&buf[len], "-----\n%s(first) sent on: %s\n", log, timestart);
     result = single_open(file, paniclog_show, buf);

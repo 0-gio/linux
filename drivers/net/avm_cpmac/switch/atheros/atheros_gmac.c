@@ -824,27 +824,9 @@ int athr_gmac_hard_start(struct sk_buff *skb, struct net_device *device) {
     athr_gmac_desc_t    *ds;
 #endif
 
-    /* Emulate vlan offloading, a requirement for bridged vlan avm_pa sessions. */
-    if (!(skb = vlan_hwaccel_push_inside(skb))) {
-        net_err_ratelimited("[%s] failed to insert vlan, dropping skb %p.\n", __func__, skb);
-        goto dropit;
-    }
-
     if(skb->len < 16) {
         AVMNET_DEBUG("[%s] skb->len %u < 16. Dropping skb %p.\n", __func__, skb->len, skb);
         goto dropit;
-    }
-
-#define AVM_PPE_PAD_TO 64
-    /*---  == AVM/CBU 2017-02-14 short packet drop issue == ---*/
-    /*---     we need frames >= 64 bytes, otherwise  ---*/
-    /*---     we might drop frames in (WLAN -> DSL_WAN_DHCP) scenarios ---*/
-    if (skb->len < AVM_PPE_PAD_TO) {
-        if (skb_padto(skb, AVM_PPE_PAD_TO)){
-            pr_err("[%s] no more memory for padding\n", __func__);
-            goto dropit;
-        }
-        skb->len = AVM_PPE_PAD_TO;
     }
 
 #if (AVMNET_USE_DEBUG_LEVEL_DEBUG != 0)
@@ -1057,12 +1039,6 @@ void athr_gmac_tx_timeout(struct net_device *device) {
 
     del_timer(&mac->txreaptimer);
     athr_gmac_fast_reset(mac);
-#if defined(CONFIG_ATH79_MACH_AVM_HW238)
-    {
-        uint16_t bad_net_magic[2] = {0xDEAD, 0x6B1F};
-        ath79_set_boot_mdio_regs(2, bad_net_magic);
-    }
-#endif
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1718,15 +1694,6 @@ process_pkts:
         athr_nat_process_ingress_pkts(mac->mac_unit, skb, ds);
 #endif
 
-        /* Emulate vlan offloading, a requirement for bridged vlan avm_pa sessions. */
-        if (vlan_hw_offload_capable(dev->features, skb->protocol)) {
-            skb->mac_len = ETH_HLEN; /* must be set for skb_vlan_untag() */
-            if (!(skb = skb_vlan_untag(skb))) {
-                pr_err("[%s] out of memory during vlan strip\n", __func__);
-                continue;
-            }
-        }
-
 #if defined(CONFIG_AVM_PA)
         if(unlikely(avm_pa_dev_receive(AVM_PA_DEVINFO(dev), skb) != AVM_PA_RX_ACCELERATED)) {
             netif_receive_skb(skb);
@@ -1940,8 +1907,7 @@ void athr_gmac_setup_eth( struct net_device* device) {
     ether_setup(device);           /*--- setup eth-defaults ---*/
 
     device->hard_header_len += 48;
-    /* needed for vlan offload emulation in transmit path */
-    device->needed_headroom = VLAN_HLEN;
+
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -2072,7 +2038,11 @@ int athmac_gmac_setup(avmnet_module_t *this) {
     napi_enable(&mac->napi);
 
     if (this->initdata.mac.flags & AVMNET_CONFIG_FLAG_IRQ) {
-        result = request_irq(mac->irq, athr_gmac_intr, IRQF_TRIGGER_RISING, this->name, this);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4,1,0)
+        result = request_irq(mac->irq, athr_gmac_intr, IRQF_DISABLED, this->name, this);
+#else
+        result = request_irq(mac->irq, athr_gmac_intr, 0, this->name, this);
+#endif
         if(result < 0) {
             AVMNET_ERR("[%s] <ERROR: request irq %s - %d failed>\n", __func__, this->name, mac->irq);
             return -EINTR;
@@ -2169,8 +2139,6 @@ int athmac_gmac_init(avmnet_module_t *this) {
 
     device->netdev_ops = &athmac_device_ops;
     this->priv = netdev_priv( device );
-
-    memset(this->priv, 0, sizeof(struct athmac_context));
 
     mac = (struct athmac_context *)this->priv;
 
@@ -2387,12 +2355,9 @@ struct avmnet_hw_rmon_counter *create_athr_rmon_cnt(avmnet_device_t *avm_dev)
 {
     avmnet_module_t *this;
     struct avmnet_hw_rmon_counter *res;
-
-    if (!avm_dev)
-        return NULL;
-
     this = avm_dev->mac_module;
-    if (!this)
+
+    if (!avm_dev || !this)
         return NULL;
 
     res = kzalloc(sizeof(struct avmnet_hw_rmon_counter),GFP_KERNEL);

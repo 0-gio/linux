@@ -82,7 +82,6 @@ ln -fs "${relative_header_source}"/linux_simple_proc.h  ../../../include/linux/s
 ln -fs "${relative_header_source}"/linux_simple_mempool.h ../../../include/linux/simple_mempool.h  
 ln -fs "${relative_header_source}"/linux_irq_on.h  ../../../include/linux/irq_on.h  
 ln -fs "${relative_header_source}"/linux_avm_reboot_status.h  ../../../include/linux/avm_reboot_status.h  
-ln -fs "${relative_header_source}"/linux_avm_helpers.h  ../../../include/linux/avm_helpers.h
 
 if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
     if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
@@ -96,7 +95,6 @@ if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
     cp -vf ${PWD}/linux_simple_mempool.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/simple_mempool.h    
     cp -vf ${PWD}/linux_irq_on.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/irq_on.h    
     cp -vf ${PWD}/linux_avm_reboot_status.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_reboot_status.h    
-    cp -vf ${PWD}/linux_avm_helpers.h  $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/avm_helpers.h
 fi
 
 exit 0 

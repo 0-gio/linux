@@ -530,18 +530,13 @@ pid_selector_setup(struct pa_selector_entry *sel, int argc, const char **argv, c
 static int
 pid_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
 {
-   int dir = sel->data.pid_data.dir;
+   int i, dir = sel->data.pid_data.dir;
    avm_pid_handle pid = sel->data.pid_data.pid;
-   struct avm_pa_egress *egress;
 
    if (pid == sess->ingress_pid_handle && dir != 1)
       return 1;
-
-   if (dir == 1)
-      return 0;
-
-   hlist_for_each_entry_rcu_bh(egress, &sess->egress_head, egress_list) {
-      if (pid == egress->pid_handle)
+   for (i = 0; i < sess->negress && (dir != -1); i++) {
+      if (pid == sess->egress[i].pid_handle)
          return 1;
    }
 
@@ -551,18 +546,13 @@ pid_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
 static int
 vpid_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
 {
-   int dir = sel->data.pid_data.dir;
+   int i, dir = sel->data.pid_data.dir;
    avm_vpid_handle vpid = sel->data.pid_data.pid;
-   struct avm_pa_egress *egress;
 
    if (vpid == sess->ingress_vpid_handle && dir != 1)
       return 1;
-
-   if (dir == 1)
-      return 0;
-
-   hlist_for_each_entry_rcu_bh(egress, &sess->egress_head, egress_list) {
-      if (vpid == egress->vpid_handle)
+   for (i = 0; i < sess->negress && (dir != -1); i++) {
+      if (vpid == sess->egress[i].vpid_handle)
          return 1;
    }
 
@@ -821,7 +811,7 @@ avm_pa_parse_selector(struct list_head *selector_list, const char *buffer)
       argv[argc++] = curr;
 
       if (argc >= ARRAY_SIZE(argv)) {
-         pr_err("avm_pa: too many parameters dropping the command\n");
+         printk(KERN_ERR "avm_pa: too many parameters dropping the command\n");
          return -EIO;
       }
 

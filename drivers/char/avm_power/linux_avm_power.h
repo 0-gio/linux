@@ -40,8 +40,8 @@
  *  0 normal clocks
  *  1 high clocks 
  *  2 low  clocks 
- *  0x10 Abfrage ob Piglet unabhÃ¤ngig von Systemfrequenz liefere 1 sonst 0
- *  verodert mit 0x80: Moeglichkeit testen, wenn mÃ¶glich, so werden die Codecs allerdings auch gleich gestoppt!
+ *  0x10 Abfrage ob Piglet unabhängig von Systemfrequenz liefere 1 sonst 0
+ *  verodert mit 0x80: Moeglichkeit testen, wenn möglich, so werden die Codecs allerdings auch gleich gestoppt!
  *  UR8:
  *  0x100: 40V disable
  *  0x101: 40V enable
@@ -65,7 +65,7 @@
  *  0 normal clocks
  *  1 high clocks 
  *  2 low  clocks 
- *  0x8x setze clock (0,1,2) - ab jetzt kein idleabhÃ¤ngiges Speedup-Control
+ *  0x8x setze clock (0,1,2) - ab jetzt kein idleabhängiges Speedup-Control
  *  0x10x Setzen der unterstuetzten Modi: (1 Fast, 2 Slow (verodern))
  *  0x18x Setzen der unterstuezten Modi - allerdings nur manuelle Switching (idleunabhaengig)
  *  0x201 kein speed-down mehr - nur noch speedup (Telefonapplikation)
@@ -75,7 +75,7 @@
  *  0x800 speed-down entlocken
  *  0x1001 kein speedup/down       (ATM-Treiber)
  *  0x1000 speed-down entlocken
- * Initial sind Ã„nderungen an der Clock nicht freigeschaltet
+ * Initial sind Änderungen an der Clock nicht freigeschaltet
  *  ethernet: 
  *  siehe union  _powermanagment_ethernet_state
  *
@@ -146,7 +146,7 @@ union  _powermanagment_ethernet_state {
     } Bits;
 };
 /*-------------------------------------------------------------------------------------*\
- * vom Kernel den Powermode Ã¤ndern
+ * vom Kernel den Powermode ändern
  * Returnwert: 0 ok sonst Abbruch mit Fehler
 \*-------------------------------------------------------------------------------------*/
 int PowerManagmentActivatePowerMode(char *powermodename);
@@ -287,7 +287,7 @@ void TemperaturSensorDeregister(void *handle);
  
     index: z.Z. auf 0 setzten
     name:  liefert einen Zeiger auf den Namen.
-    value: liefert die Temperatur in 1/10Â°C
+    value: liefert die Temperatur in 1/10°C
 \**--------------------------------------------------------------------------------**/
 int TemperatureSensorGetCurrentTemp(const int index, const char const **name, int *value);
 #endif /*--- #if defined(__KERNEL__) ---*/

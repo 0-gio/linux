@@ -143,19 +143,6 @@ struct walk_private {
 	u64 pss;
 };
 
-/**
- * @brief mmput() with none-forced might_sleep()
- * it's dirty but mmput() is also called from timer or nmi-context 
- * so have to prevent might_sleep() if not necessary
- */
-void mmput_avm_context(struct mm_struct *mm) {
-	if (unlikely(atomic_dec_and_test(&mm->mm_users))) {
-		/*--- we hold the last reference: cleanup necessary ---*/
-		atomic_inc(&mm->mm_users);
-		mmput(mm);
-	}
-}
-
 static void walk_pte_entry(pte_t *pte, unsigned long addr, struct mm_walk *walk) {
 	struct walk_private *data = walk->private;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
@@ -346,7 +333,7 @@ static int dump_task_memory(struct notifier_block *block, unsigned long event, v
 			thread_name  = task->comm;
 #endif /* LOOKUP_PROCESS_NAME */
 
-			mmput_avm_context(mm);
+			mmput(mm);
 			pr("%6d %5lu %6lu %6lu %6lu %6lu %6lu %6lu "
 									"%6lu %6lu "
 									"%s%s%s%s\n",
@@ -363,7 +350,7 @@ static int dump_task_memory(struct notifier_block *block, unsigned long event, v
 									process_name
 									);
 		} else if(mm) {
-			mmput_avm_context(mm);
+			mmput(mm);
 		}
 	} while_each_thread(g, task);
 	pr("kthreads %lu childs %lu\n", no_mm, child);

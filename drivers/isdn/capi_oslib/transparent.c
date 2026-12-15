@@ -87,23 +87,23 @@ static void Read(struct socket *sock, unsigned char* buffer, unsigned *length, i
 		return;
 	}
 
-	iov.iov_base = (void *)buffer;
-	iov.iov_len = *length;
-	msg.msg_name     = 0;
-	msg.msg_namelen  = 0;
+    iov.iov_base = (void *)buffer;
+    iov.iov_len = *length;
+    msg.msg_name     = 0;
+    msg.msg_namelen  = 0;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-	msg.msg_iov	 = &iov;
-	msg.msg_iovlen   = 1;
+    msg.msg_iov	 = &iov;
+    msg.msg_iovlen   = 1;
 #else
-	iov_iter_init(&msg.msg_iter, READ, &iov, 1, iov.iov_len);
+    iov_iter_init(&msg.msg_iter, READ, &iov, 1, iov.iov_len);
 #endif
-	msg.msg_control  = NULL;
-	msg.msg_controllen = 0;
-	msg.msg_flags    = MSG_DONTWAIT;
+    msg.msg_control  = NULL;
+    msg.msg_controllen = 0;
+    msg.msg_flags    = MSG_DONTWAIT;
 
-	oldfs = get_fs(); set_fs(KERNEL_DS);
-	*length = sock_recvmsg(sock,&msg,*length,wait ? 0 : MSG_DONTWAIT);
-	set_fs(oldfs);
+    oldfs = get_fs(); set_fs(KERNEL_DS);
+    *length = sock_recvmsg(sock,&msg,*length,wait ? 0 : MSG_DONTWAIT);
+    set_fs(oldfs);
 }
 
 /*-------------------------------------------------------------------------------------*\
@@ -118,29 +118,29 @@ static unsigned int Write(struct socket *sock, unsigned char* buffer, unsigned l
 		return 0;
 	}
 
-	iov.iov_base = (void *)buffer;
-	iov.iov_len = length;
+    iov.iov_base = (void *)buffer;
+    iov.iov_len = length;
 
-	msg.msg_name = NULL;
-	msg.msg_namelen = 0;
+    msg.msg_name = NULL;
+    msg.msg_namelen = 0;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-	msg.msg_iov = &iov;
-	msg.msg_iovlen = 1;
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
 #else
-	iov_iter_init(&msg.msg_iter, WRITE, &iov, 1, iov.iov_len);
+    iov_iter_init(&msg.msg_iter, WRITE, &iov, 1, iov.iov_len);
 #endif
-	msg.msg_control = NULL;
-	msg.msg_controllen = 0;
+    msg.msg_control = NULL;
+    msg.msg_controllen = 0;
 	msg.msg_flags    = wait ? 0 : MSG_DONTWAIT;
 
-	oldfs = get_fs(); set_fs(KERNEL_DS);
+    oldfs = get_fs(); set_fs(KERNEL_DS);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-	length = sock_sendmsg(sock, &msg, length);
+    length = sock_sendmsg(sock, &msg, length);
 #else
-	length = sock_sendmsg(sock, &msg);
+    length = sock_sendmsg(sock, &msg);
 #endif
-	set_fs(oldfs);
-	return length;
+    set_fs(oldfs);
+    return length;
 }
 
 /*-------------------------------------------------------------------------------------*\
@@ -151,16 +151,16 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 	
 	int len;
 	char buf[128];
-	struct sockaddr_in addr;
-	int transp_open; 
+    struct sockaddr_in addr;
+    int transp_open; 
 
 	transp_open = 0;
 
 	for (;(exit_transp == 0);) {
-		if (transp_open == 0) {
-			wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ*10)); /*--- Verbindunsaufbau nur alle 10s ---*/
-			tx_wait_condition = 0;
-		} else transp_open = 0;
+        if (transp_open == 0) {
+            wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ*10)); /*--- Verbindunsaufbau nur alle 10s ---*/
+            tx_wait_condition = 0;
+        } else transp_open = 0;
 
 		if (sock_create(PF_INET,SOCK_STREAM,IPPROTO_TCP,&MainSocket)<0)
 		{
@@ -174,7 +174,7 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 		addr.sin_family = AF_INET;
 		addr.sin_port = htons((unsigned short)1011);
 		addr.sin_addr.s_addr = htonl(0x7F000001);
-	
+    
 		if (MainSocket->ops->connect(MainSocket, (struct sockaddr*)&addr, sizeof(addr), O_RDWR)) {
 #if defined(TRANSP_DEBUG)
 			CA_PRINTF("E1Tx_Transparent(): connect error\n");
@@ -186,8 +186,8 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("E1Tx_Transparent(): connect done\n");
 #endif
-	
-		while (!kthread_should_stop()) {
+    
+        while (!kthread_should_stop()) {
 #if 0
 			if (signal_pending (current)) {
 				sigset_t these;
@@ -220,13 +220,13 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 			if ((MainSocket->sk->state != TCP_ESTABLISHED
 				 /*&& MainSocket->sk->state != TCP_CLOSE_WAIT */) ||
 				(exit_transp) || ((transp_open) && (close_transp))
-				/*--- || signal_pending (current) ---*/
+    			/*--- || signal_pending (current) ---*/
 				)
 #else
 			if ((MainSocket->sk->sk_state != TCP_ESTABLISHED
 				 /*&& MainSocket->sk->sk_state != TCP_CLOSE_WAIT */) ||
 				(exit_transp) || ((transp_open) && (close_transp))
-				/*--- || signal_pending (current) ---*/
+    			/*--- || signal_pending (current) ---*/
 				)
 #endif
 			{
@@ -247,10 +247,10 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 			}
 
 			if (close_transp) {
-				wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ*10)); /*--- Keepalivetest alle 10s ---*/
-				tx_wait_condition = 0;
+                wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ*10)); /*--- Keepalivetest alle 10s ---*/
+                tx_wait_condition = 0;
 #if defined(TRANSP_DEBUG)
-				/*--- CA_PRINTF("E1Tx_Transparent(): wakup2\n"); ---*/
+                /*--- CA_PRINTF("E1Tx_Transparent(): wakup2\n"); ---*/
 #endif
 				continue;
 			}
@@ -273,12 +273,12 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 #if defined(TRANSP_DEBUG)
 					CA_PRINTF("E1Tx_Transparent(): %d bytes not sent\n", len);
 #endif
-					wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ/100)); /*--- Aufwachen nach 10ms ---*/
-					tx_wait_condition = 0;
+                    wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ/100)); /*--- Aufwachen nach 10ms ---*/
+                    tx_wait_condition = 0;
 				}
 			} else {
-				wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ/100)); /*--- Aufwachen nach 10ms ---*/
-				tx_wait_condition = 0;
+                wait_event_interruptible_timeout(tx_wait, tx_wait_condition, (HZ/100)); /*--- Aufwachen nach 10ms ---*/
+                tx_wait_condition = 0;
 			}
 			len = 128;
 			Read(MainSocket, buf, &len, 0);
@@ -289,7 +289,7 @@ static int E1Tx_Transparent(void *unused __attribute__((unused)))
 				if (CAP_DataInd != NULL) CAP_DataInd(buf, len);
 			}
 		}
-	}
+    }
 #if defined(TRANSP_DEBUG)
 	CA_PRINTF("E1Tx_Transparent(): Close done!\n");
 #endif
@@ -301,10 +301,10 @@ EXPORT_SYMBOL(E1Tx_Transparent);
 \*-------------------------------------------------------------------------------------*/
 unsigned int E1Tx_OpenTransparent(void) {
 
-	pcmlink_ul_assert_on_yield_context();
+    pcmlink_ul_assert_on_yield_context();
 	if (close_transp == 0) {
 #if defined(TRANSP_DEBUG)
-		CA_PRINTF("E1Tx_OpenTransparent(): Error already open\n");
+    	CA_PRINTF("E1Tx_OpenTransparent(): Error already open\n");
 #endif
 		return 1;
 	}
@@ -315,9 +315,9 @@ unsigned int E1Tx_OpenTransparent(void) {
 	if ((MainSocket == NULL) || (MainSocket->sk==NULL) || (MainSocket->sk->sk_state != TCP_ESTABLISHED)) {
 #endif
 #if defined(TRANSP_DEBUG)
-		CA_PRINTF("E1Tx_OpenTransparent(): Error no socket open\n");
+    	CA_PRINTF("E1Tx_OpenTransparent(): Error no socket open\n");
 #endif
-		tx_wait_condition = 1;
+        tx_wait_condition = 1;
 		wake_up_interruptible (&tx_wait);
 		return 1;
 	}
@@ -337,20 +337,20 @@ EXPORT_SYMBOL(E1Tx_OpenTransparent);
 \*-------------------------------------------------------------------------------------*/
 unsigned int E1Tx_CloseTransparent(void) {
 
-	pcmlink_ul_assert_on_yield_context();
+    pcmlink_ul_assert_on_yield_context();
 	if (close_transp == 0) {
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("E1Tx_CloseTransparent(): Start close!\n");
 #endif
 		close_transp = 1;
-		tx_wait_condition = 1;
+        tx_wait_condition = 1;
 		wake_up_interruptible (&tx_wait);
-	}
+    }
 #if defined(TRANSP_DEBUG)
 	else
 		CA_PRINTF("E1Tx_CloseTransparent(): Not open!\n");
 #endif
-	return 0;
+    return 0;
 }
 EXPORT_SYMBOL(E1Tx_CloseTransparent);
 
@@ -358,7 +358,7 @@ EXPORT_SYMBOL(E1Tx_CloseTransparent);
 \*-------------------------------------------------------------------------------------*/
 unsigned int E1Tx_SendTransparent(unsigned char *Buffer, unsigned int BufferLength) {
 	int len;
-	pcmlink_ul_assert_on_yield_context();
+    pcmlink_ul_assert_on_yield_context();
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)
 	if ((close_transp) || (MainSocket == NULL) || (MainSocket->sk==NULL) || (MainSocket->sk->state != TCP_ESTABLISHED)) {
 #else
@@ -367,7 +367,7 @@ unsigned int E1Tx_SendTransparent(unsigned char *Buffer, unsigned int BufferLeng
 #if defined(TRANSP_DEBUG)
 		CA_PRINTF("E1Tx_SendTransparent(): MainSocket == NULL (%u bytes)\n", BufferLength);
 #endif
-		tx_wait_condition = 1;
+        tx_wait_condition = 1;
 		wake_up_interruptible (&tx_wait);
 		return 1;
 	}
@@ -400,7 +400,7 @@ unsigned int E1Tx_SendTransparent(unsigned char *Buffer, unsigned int BufferLeng
 #endif
 		txin_count = len;
 	}
-	tx_wait_condition = 1;
+    tx_wait_condition = 1;
 	wake_up_interruptible (&tx_wait);
 
 	return 0;
@@ -416,16 +416,16 @@ int Transparent_Init(void (*DataInd)(const unsigned char *, int)) {
 	exit_transp = 0;
 
 	CAP_DataInd = DataInd;
-	tx_wait_condition = 0;
+    tx_wait_condition = 0;
 	init_waitqueue_head (&tx_wait);
 
 	thread_pid = kthread_run(E1Tx_Transparent, NULL, "capitransp");
 	if((thread_pid == NULL) || IS_ERR(thread_pid)) {
 #if defined(TRANSP_DEBUG)
-		CA_PRINTF("Transparent_Init(): Error during kernel thread creation = %d\n", pid);
+        CA_PRINTF("Transparent_Init(): Error during kernel thread creation = %d\n", pid);
 #endif
-		CAP_DataInd = NULL;
-		return 1;
+        CAP_DataInd = NULL;
+        return 1;
 	}
 	return 0; 
 }
@@ -438,18 +438,18 @@ void Transparent_Deinit(void) {
 #if defined(TRANSP_DEBUG)
 	CA_PRINTF("Transparent_Deinit(): Start \n");
 #endif
-	if(CAP_DataInd == NULL) {
-		return;
-	}
+    if(CAP_DataInd == NULL) {
+        return;
+    }
 	close_transp = 1;
 	exit_transp = 1;
-	tx_wait_condition = 1;
+    tx_wait_condition = 1;
 	wake_up_interruptible (&tx_wait);
 
-	if(thread_pid) {
-		kthread_stop(thread_pid);
-		thread_pid = NULL;
-	}
+    if(thread_pid) {
+        kthread_stop(thread_pid);
+        thread_pid = NULL;
+    }
 	CAP_DataInd = NULL;
 }
 EXPORT_SYMBOL(Transparent_Deinit);

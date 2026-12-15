@@ -220,7 +220,7 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
             cpy_symbols(Symbols,LrSymbols,act_pid,data->addr,data->lr);
             switch(mode) {
                 case 3:
-                    seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u\n",
+                    seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08x;%s;0x%08x;%s;%.*s;%u\n", 
                             data->cpu_id, 
                             data->core_id,
                             data->tc_id,
@@ -244,7 +244,7 @@ unsigned int format_profile_line(struct seq_file *seq, struct _avm_profile_data 
             cpy_symbols(traceSymbols1,traceSymbols2,act_pid,data->total_access, data->total_activate);
             switch(mode) {
                 case 3:
-                    seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08x;0x%08x;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u;0x%08x;%s;0x%08x;%s\n",
+                    seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08x;0x%08x;%s;0x%08x;%s;0x%08x;%s;%.*s;%u;0x%08x;%s;0x%08x;%s\n", 
                             data->cpu_id, 
                             data->core_id,
                             data->tc_id,
@@ -297,7 +297,7 @@ print_work_trace:
             }
             switch(mode) {
                 case 3:
-                    seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08lx;%s;0x%08lx;%s;%.*s;%u;\n",
+                    seq_printf(seq, "%x;C%x;T%x;S0x%08lx;0x%08X;0x%08X;0x%08X;%s;0x%08x;%s;0x%08x;%s;%.*s;%u;\n", 
                             data->cpu_id, 
                             data->core_id,
                             data->tc_id,
@@ -509,7 +509,7 @@ static const struct file_operations profilestat_fops = {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static char *name_trace(char *text, unsigned int txt_len, unsigned int tracemask) {
-    snprintf(text, txt_len, "%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s",
+    snprintf(text, txt_len, "%s%s%s%s%s%s%s%s%s%s%s%s%s%s",
                      tracemask & (1 << avm_profile_data_type_code_address_info)       ? " CODE" : "",
                      tracemask & (1 << avm_profile_data_type_backtrace)               ? " BACKTRACE" : "",
                      tracemask & (1 << avm_profile_data_type_trace_skb)               ? " SKB" : "",
@@ -523,7 +523,6 @@ static char *name_trace(char *text, unsigned int txt_len, unsigned int tracemask
                      tracemask & (1 << avm_profile_data_type_trigger_tasklet_begin)   ? " TRGTSKLT" : "",
                      tracemask & (1 << avm_profile_data_type_trigger_user_begin)      ? " TRGUSER" : "",
                      tracemask & (1 << avm_profile_data_type_code_begin)              ? " SCHED" : "",
-                     tracemask & (1 << avm_profile_data_type_exception_begin)         ? " EXCEPTION" : "",
                      tracemask & (1 << avm_profile_data_type_func_begin)              ? " FUNC" : "");
     return text;
 }
@@ -541,8 +540,6 @@ static struct _profile_helper {
                                     (1 << avm_profile_data_type_trace_skb) |
                                     (1 << avm_profile_data_type_hw_irq_begin) |
                                     (1 << avm_profile_data_type_hw_irq_end) |
-				    (1 << avm_profile_data_type_exception_begin) |
-				    (1 << avm_profile_data_type_exception_end) |
                                     (1 << avm_profile_data_type_sw_irq_begin) |
                                     (1 << avm_profile_data_type_sw_irq_end) |
                                     (1 << avm_profile_data_type_timer_begin) |
@@ -569,8 +566,6 @@ static struct _profile_helper {
                                     (1 << avm_profile_data_type_trace_skb) |
                                     (1 << avm_profile_data_type_hw_irq_begin) |
                                     (1 << avm_profile_data_type_hw_irq_end) |
-				    (1 << avm_profile_data_type_exception_begin) |
-				    (1 << avm_profile_data_type_exception_end) |
                                     (1 << avm_profile_data_type_sw_irq_begin) |
                                     (1 << avm_profile_data_type_sw_irq_end) |
                                     (1 << avm_profile_data_type_timer_begin) |
@@ -613,9 +608,6 @@ static struct _profile_helper {
     { action: "hwirq", help: "hardware irqs",
                        tracemask: 1 << avm_profile_data_type_hw_irq_begin | 
                                   1 <<  avm_profile_data_type_hw_irq_end,               mode: sp_enable_on },
-    { action: "exception",    help: "user defined function",
-                         tracemask: 1 << avm_profile_data_type_exception_begin |
-                                    1 << avm_profile_data_type_exception_end,          mode: sp_enable_on },
     { action: "swirq", help: "software irqs",
                        tracemask: 1 << avm_profile_data_type_sw_irq_begin | 
                                   1 <<  avm_profile_data_type_sw_irq_end,               mode: sp_enable_on },
@@ -826,8 +818,6 @@ static int __init boot_profiling_start(void) {
     unsigned int tracemask = (1 << avm_profile_data_type_code_address_info) |
                              (1 << avm_profile_data_type_hw_irq_begin) |
                              (1 << avm_profile_data_type_hw_irq_end) |
-                             (1 << avm_profile_data_type_exception_begin) |
-                             (1 << avm_profile_data_type_exception_end) |
                              (1 << avm_profile_data_type_sw_irq_begin) |
                              (1 << avm_profile_data_type_sw_irq_end) |
                              (1 << avm_profile_data_type_timer_begin) |

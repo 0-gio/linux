@@ -132,6 +132,23 @@ int avm_power_remote_source_temperature_init(void) {
     return -1;
 #endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_EVENT) ---*/
 }
+#ifdef CONFIG_AVM_POWER_MODULE
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void avm_power_remote_source_exit(void) {
+    if(pw_remote_source.remote_event_handle) {
+        avm_event_source_release(pw_remote_source.remote_event_handle);
+        pw_remote_source.remote_event_handle = NULL;
+    }
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void avm_power_temperature_remote_source_exit(void) {
+    if(pw_remote_source.kthread) {
+        kthread_stop((struct task_struct *)pw_remote_source.kthread);
+    }
+}
+#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
 \*--------------------------------------------------------------------------------*/

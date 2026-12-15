@@ -147,6 +147,19 @@ int __init avm_power_file_init(void) {
 }
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_AVM_POWER_MODULE
+void avm_power_file_exit(void) {
+    DEB_INFO("[%s]: unregister_chrdev(%u)\n", MODULE_NAME, MAJOR(avm_power.device));
+#if defined(AVM_POWER_UDEV)
+    device_destroy(avm_power.osclass, 1);
+    class_destroy(avm_power.osclass);
+#endif/*--- #if defined(AVM_POWER_UDEV) ---*/
+    cdev_del(avm_power.cdev); /* Delete char device */
+    unregister_chrdev_region(avm_power.device, 1);
+}
+#endif /*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
 static int avm_power_open(struct inode *inode __attribute__((unused)), struct file *filp) {
     struct _avm_power_open_data *open_data;
 
@@ -377,6 +390,38 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
     }
 #endif/*--- #if !defined(CONFIG_AVM_POWER_REMOTE_SOURCE) ---*/
     return write_length;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen) {
+    struct file *fp;
+    mm_segment_t oldfs;
+    int bytesRead;
+
+    fp = filp_open(filename, O_RDONLY, 00);
+    if(IS_ERR(fp) || (fp->f_op == 0)) {
+        str[0] = 0;
+        /*--- printk(KERN_ERR " failed: open: %s\n", filename); ---*/
+        return 0;
+    }
+    /* Lesezugriff auf File(system) erlaubt? */
+    if (fp->f_op->read == NULL) {
+        str[0] = 0;
+        /*--- printk(KERN_ERR "[avm_power]failed: read %s\n", filename); ---*/
+        filp_close(fp, NULL);
+        return 0;
+    }
+    oldfs = get_fs();
+    set_fs(KERNEL_DS);
+    fp->f_pos = 0; /* Von Anfang an lesen */
+    bytesRead = fp->f_op->read(fp, str, maxlen, &fp->f_pos);
+    if(bytesRead < 0) {
+        bytesRead = 0;
+    }
+    str[bytesRead] = 0;
+    set_fs(oldfs);
+    filp_close(fp, NULL); /* Close the file */
+    return bytesRead;
 }
 /*--------------------------------------------------------------------------------*\
  * aktuell max. 4 CPU's

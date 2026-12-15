@@ -42,8 +42,8 @@
 #else
 #define is_yield_context()  0
 #endif
-#include <linux/simple_mempool.h>
 #include <linux/avm_debug.h>
+#include <linux/simple_mempool.h>
 #include <asm/mach_avm.h>
 #include <asm/sections.h>
 #include <asm/page.h>
@@ -61,16 +61,25 @@ extern void show_backtrace(struct task_struct *task, const struct pt_regs *regs)
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 void print_cp0_status(unsigned int cp0_status) {
-	printk(KERN_ERR"Status:  %08x %s%s%s%s%s%s%s\n", cp0_status, 
-											(cp0_status & ST0_KX) ? "KX " : "",
-											(cp0_status & ST0_SX) ? "SX " : "",
-											(cp0_status & ST0_UX) ? "UX " : "",
-											(cp0_status & ST0_KSU) == KSU_USER       ? "USER "       : 
-											(cp0_status & ST0_KSU) == KSU_SUPERVISOR ? "SUPERVISOR " : 
-											(cp0_status & ST0_KSU) == KSU_KERNEL     ? "KERNEL "     : "BAD MODE ",
-											(cp0_status & ST0_ERL) ? "ERL " : "",
-											(cp0_status & ST0_EXL) ? "EXL " : "",
-											(cp0_status & ST0_IE)  ? "IE"  : "");
+	if (current_cpu_data.isa_level == MIPS_CPU_ISA_I) {
+        printk(KERN_ERR"Status:  %08x %s%s%s%s%s\n", cp0_status, 
+                                                    (cp0_status & ST0_KUO) ? "KUo " : "",
+                                                    (cp0_status & ST0_IEO) ? "IEo " : "",
+                                                    (cp0_status & ST0_KUP) ? "KUp " : "",
+                                                    (cp0_status & ST0_IEP) ? "IEp " : "",
+                                                    (cp0_status & ST0_IEC) ? "IEc " : "");
+	} else {
+        printk(KERN_ERR"Status:  %08x %s%s%s%s%s%s%s\n", cp0_status, 
+                                                        (cp0_status & ST0_KX) ? "KX " : "",
+                                                        (cp0_status & ST0_SX) ? "SX " : "",
+                                                        (cp0_status & ST0_UX) ? "UX " : "",
+                                                        (cp0_status & ST0_KSU) == KSU_USER       ? "USER "       : 
+                                                        (cp0_status & ST0_KSU) == KSU_SUPERVISOR ? "SUPERVISOR " : 
+                                                        (cp0_status & ST0_KSU) == KSU_KERNEL     ? "KERNEL "     : "BAD MODE ",
+                                                        (cp0_status & ST0_ERL) ? "ERL " : "",
+                                                        (cp0_status & ST0_EXL) ? "EXL " : "",
+                                                        (cp0_status & ST0_IE)  ? "IE"  : "");
+	}
 }
 #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
 extern unsigned long kernelsp[NR_CPUS];
@@ -191,7 +200,7 @@ char *get_user_symbol(char *txt, unsigned int maxttxlen, unsigned long gp, unsig
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-bool arch_trigger_all_cpu_backtrace(void) {
+bool arch_trigger_all_cpu_backtrace(cpumask_t *cpu_mask) {
 #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
     struct task_struct *task = NULL;
 	char txtbuf[2][64];
@@ -212,6 +221,10 @@ bool arch_trigger_all_cpu_backtrace(void) {
         if(cur_tc == 0) {
             gp = pregs->regs[28]; /*--- kseg0-gp ermitteln ---*/
             if(tc < NR_CPUS) {
+				if(cpu_mask && (cpumask_test_cpu(tc, cpu_mask) == 0)) {
+					tc++;
+					continue;
+				}
                 printk(KERN_ERR"CPU_ID=%u TC%u ----- (LINUX)\n", tc, tc);
                 print_cp0_status(pregs->cp0_status);
             } else {
@@ -428,21 +441,20 @@ static struct page *memory_page_classifier(unsigned long addr) {
 static char *print_vmflags(char *txt, unsigned int txtlen, unsigned long vm_flags) {
 	char *txt_start = txt;
 	txt[0] = 0;
-	if (vm_flags & VM_IOREMAP) {snprintf_add(txt, txtlen, "ioremap ")};
-	if (vm_flags & VM_ALLOC)   {snprintf_add(txt, txtlen, "vmalloc ")};
-	if (vm_flags & VM_MAP)	   {snprintf_add(txt, txtlen, "vmap ")};
-	if (vm_flags & VM_USERMAP) {snprintf_add(txt, txtlen, "user ")};
-	if (vm_flags & VM_VPAGES)  {snprintf_add(txt, txtlen, "vpages ")};
+	if (vm_flags & VM_IOREMAP){snprintf_add(txt, txtlen, "ioremap ")};
+	if (vm_flags & VM_ALLOC)  {snprintf_add(txt, txtlen, "vmalloc ")};
+	if (vm_flags & VM_MAP)	  {snprintf_add(txt, txtlen, "vmap ")};
+	if (vm_flags & VM_USERMAP){snprintf_add(txt, txtlen, "user ")};
+	if (vm_flags & VM_VPAGES) {snprintf_add(txt, txtlen, "vpages ")};
 	return txt_start;
 }
 /**
  */
 char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long addr, int include_addr_prefix) {
-	char *modname __maybe_unused;
-	char sym[KSYM_SYMBOL_LEN];
 	char txtbuf[TASK_COMM_LEN + 16];
+	char sym[KSYM_SYMBOL_LEN], *modname;
 	char *txt_start = txt;
-	unsigned long caller, size, offset __maybe_unused, start, flags, vmflags;
+	unsigned long caller, size, offset, start, flags, vmflags;
 	int freed, type;
 	const char *name;
 	struct page *page;
@@ -466,12 +478,6 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 			if(modname) {
 				snprintf_add(txt, txtlen, " [%s]", modname);
 			}
-#else
-#if defined(CONFIG_AVM_BOOTMEM)
-			if(!IS_ERR(module_alloc_find_module_name)) {
-				module_alloc_find_module_name(txt, txt + txtlen, addr);
-			}
-#endif /*--- #if defined(CONFIG_AVM_BOOTMEM) ---*/
 #endif
 			return txt_start;
 		case IS_VMALLOC_ADDR:
@@ -493,7 +499,6 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 		snprintf(txt, txtlen, "[%s: %p+0x%lx]", txtbuf, (void *)start, addr - start);
 		return txt_start;	
 	}
-#if defined(CONFIG_AVM_IPI_YIELD) || defined(CONFIG_AVM_FASTIRQ)
 	if((start = get_simplemempool_area(addr, &caller, txtbuf, sizeof(txtbuf), &size, &freed))) {
 		if(caller) {
 			snprintf(sym, sizeof(sym), " allocated by:%pS ", (void *)caller);
@@ -514,7 +519,6 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 	if(is_yield_context()) {
 		return txt_start;
 	}
-#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) || defined(CONFIG_AVM_FASTIRQ) ---*/
 	page = memory_page_classifier(addr);
 	if(!page) {
 		return txt_start;
@@ -573,7 +577,7 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 	unsigned long data_hist[40];
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int start = 0, limit = 0;
-	long stackdata;
+	unsigned long stackdata;
 	unsigned long __user *sp = (unsigned long __user *)pregs->regs[29];
 	mm_segment_t old_fs = get_fs();
 
@@ -598,8 +602,8 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 			if(start == 0) {
 				printk(KERN_ERR"Classified pointer on stack:\n");
 			}
-			start++;
 			printk(KERN_ERR"%08lx %s\n", stackdata, txt);
+			start++;
 		}
 		set_fs(old_fs);
 		limit++;

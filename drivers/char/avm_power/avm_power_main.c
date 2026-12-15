@@ -23,13 +23,20 @@ enum _init_power_type {
     pw_end          = (0x0),
 };
                         
+#ifdef CONFIG_AVM_POWER_MODULE
+#define functiontabset(typ, init, exit) { type: typ, init_func: init, exit_func: exit}
+#else
 #define functiontabset(typ, init, exit) { type: typ, init_func: init}
+#endif
 /*--------------------------------------------------------------------------------*\
  * Event/Managment-Notifierlist
 \*--------------------------------------------------------------------------------*/
 static const struct _initlist {
     enum _init_power_type type;
     int  (*init_func)(void);
+#ifdef CONFIG_AVM_POWER_MODULE
+    void (*exit_func)(void);
+#endif
 } ginitFunclist[] = {
     functiontabset(pw_wlan,         avm_power_wlan_init,            avm_power_wlan_exit             ),
     functiontabset(pw_usb,          avm_power_usb_init,             avm_power_usb_exit              ),
@@ -129,3 +136,18 @@ int __init avm_power_init(void) {
     return 0;
 }
 module_init(avm_power_init);
+#ifdef CONFIG_AVM_POWER_MODULE
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
+void __exit avm_power_cleanup(void) {
+    struct _initlist *pinitlist = &ginitFunclist[0];
+    avm_power_file_exit();
+    while(pinitlist->type != pw_end) {
+        if(gInitFuncListMask & pinitlist->type) {
+            pinitlist->exit_func();
+        }
+        pinitlist++;
+    }
+}
+module_exit(avm_power_cleanup);
+#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/

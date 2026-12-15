@@ -34,8 +34,6 @@
 #include <asm/avm_enh/avm_enh.h>
 #include <asm/mach_avm.h>
 
-extern void show_registers(const struct pt_regs *regs);
-
 #if defined(CONFIG_AVM_WP)
 
 #define SET_WATCHPOINT_FAIL_WRONG_TYPE 	-1
@@ -936,7 +934,6 @@ int __init avm_wp_init(void) {
 late_initcall(avm_wp_init);
 
 #if defined(CONFIG_DUMP_CP0)
-#error bla
 #define NR_CP0_REGS 80
 int cp0_dump_array[NR_CP0_REGS];
 
@@ -1043,18 +1040,34 @@ static int proc_read_cp0(char *page, char **start __attribute__ ((unused)),
 	*eof = 1;
 	return len;
 }
+#endif
 
+#if defined(CONFIG_AVM_WP_PROC)
 static int __init setup_proc_wp(void){
 
 	struct proc_dir_entry *res = NULL;
+	res = create_proc_entry("watchpoint", 0, NULL);
 
+	if (res) {
+		res->read_proc = proc_read_wp;
+		res->write_proc = proc_write_wp;
+	}
+
+#if defined(CONFIG_DUMP_CP0)
 	res = create_proc_entry("dump_cp0", 0, NULL);
 
 	if (res) {
 		res->read_proc = proc_read_cp0;
 		res->write_proc = NULL;
 	}
+#endif
 
+	res = create_proc_entry("directmem", 0, NULL);
+
+	if (res) {
+		res->read_proc = proc_read_mem;
+		res->write_proc = proc_write_mem;
+	}
 	return 0;
 }
 

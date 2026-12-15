@@ -75,13 +75,6 @@ void show_avm_page_statistic(int complete);
 void avm_oom_show_memstat(unsigned int force);
 
 /**
- * @brief mmput() with none-forced might_sleep()
- * it's dirty but mmput() is also called from timer or nmi-context 
- * so have to prevent might_sleep() if not necessary
- */
-void mmput_avm_context(struct mm_struct *mm);
-
-/**
  * @brief stack checking
  * @param task == NULL over all threads
  */

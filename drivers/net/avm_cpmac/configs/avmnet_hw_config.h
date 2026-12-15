@@ -34,7 +34,6 @@
 
 #if defined(CONFIG_VR9) && defined(CONFIG_ATHRS17_PHY)
 #include "config_HW223.h"
-#include "config_HW243.h"
 #endif
 
 #if defined(CONFIG_AR9)
@@ -73,7 +72,6 @@
 
 #if defined(CONFIG_SOC_QCN550X)
 #include "config_HW240.h"
-#include "config_HW241.h"
 #endif
 
 #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA953x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA953X))
@@ -248,18 +246,11 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
 #endif // defined(CONFIG_VR9)
 #if defined(CONFIG_VR9) && defined(CONFIG_ATHRS17_PHY)
     {
-         // 5490-Fiber
+         // 7490-Fiber
         .hw_id = 223,
         .config = &hw223_avmnet,
         .nr_avm_devices = NUM_ENTITY( hw223_avmnet_avm_devices ),
         .avm_devices = hw223_avmnet_avm_devices
-    },
-    {
-         // 5491-Fiber
-        .hw_id = 243,
-        .config = &hw243_avmnet,
-        .nr_avm_devices = NUM_ENTITY( hw243_avmnet_avm_devices ),
-        .avm_devices = hw243_avmnet_avm_devices
     },
 #endif
 #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_AR724x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_AR724X))
@@ -403,18 +394,11 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
 #endif /*--- #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA953x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA953X)) ---*/
 #if defined(CONFIG_SOC_QCN550X)
     {
-        // Repeater 600
+        // Repeater 320
         .hw_id = 240,
         .config = &avmnet_hw240,
         .nr_avm_devices = NUM_ENTITY( avmnet_hw240_avm_devices ),
         .avm_devices = avmnet_hw240_avm_devices
-    },
-    {
-        // Repeater 600
-        .hw_id = 241,
-        .config = &avmnet_hw241,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw241_avm_devices ),
-        .avm_devices = avmnet_hw241_avm_devices
     },
 #endif
 

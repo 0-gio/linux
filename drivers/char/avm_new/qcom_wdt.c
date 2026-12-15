@@ -49,8 +49,6 @@
 #include <asm/avm_enh/avm_tz.h>
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
-#include <asm/avm_enh/avm_fiq_groups.h>
 #else
 #include <mach/avm_tz.h>
 #include <mach/avm_fiq.h>
@@ -128,8 +126,8 @@ static int qcom_wdt_start(struct qcom_wdt *wdt)
 
 	writel(0, wdt->wdt_enable);
 	writel(1, wdt->wdt_reset);
-	writel(wdt->timeout * wdt->rate, wdt->wdt_bark_time);
-	writel(wdt->timeout * 2 * wdt->rate, wdt->wdt_bite_time);
+	writel((wdt->timeout - 2) * wdt->rate, wdt->wdt_bark_time);
+	writel(wdt->timeout * wdt->rate, wdt->wdt_bite_time);
 	writel(1, wdt->wdt_enable);
 	return 0;
 }
@@ -305,27 +303,13 @@ static irqreturn_t wdt_secure_bark_isr(int irq __attribute__((unused)), void *ar
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void register_wdt_bark_irq(int irq, struct qcom_wdt *wdt) {
-    uint32_t tz_version, modified;
 	int ret;
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if( ! avm_get_tz_version(&tz_version, &modified)){
-        ret  = avm_request_fiq_on((1 << NR_CPUS) - 1, irq, wdt_bark_isr, FIQ_CPUMASK, "watchdog", wdt);
-        if( ! ret) {
-            if (tz_version <= 10148) {
-               // We need to alter the WDOG priority to the highest possible, as the TZ registers
-               // all interrupts with it and there is a high chance that these interrupts prevent the wdog interrupt.
-               // This is neccessary till we decide for a TZ update.
-               avm_gic_fiq_setup(irq,  (1<< NR_CPUS) - 1, FIQ_PRIO_MONITOR, 0, 0);
-               pr_err("[%s] watchdog as fastirq(%u) on all cpus registered with highest prio\n", __func__, irq);
-               return;
-            } else {
-               // Set watchdog to its default priority
-               avm_gic_fiq_setup(irq,  (1<< NR_CPUS) - 1, FIQ_PRIO_WATCHDOG, 0, 0);
-               pr_err("[%s] watchdog as fastirq(%u) on all cpus registered with its default prio\n", __func__, irq);
-               return;
-            }
-        }
+    ret  = avm_request_fiq_on((1 << NR_CPUS) - 1, irq, wdt_bark_isr, FIQ_CPUMASK, "watchdog", wdt);
+    if(!ret) {
+        pr_err("[%s] watchdog as fastirq(%u) on all cpus registered\n", __func__, irq);
+        return;
     }
 #endif
     ret = request_irq(irq, wdt_bark_isr, IRQF_TRIGGER_HIGH, "watchdog", wdt);

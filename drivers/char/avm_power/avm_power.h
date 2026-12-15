@@ -209,6 +209,7 @@ void avm_power_remote_sink_exit(void);
 extern unsigned int avm_power_disp_loadrate; 
 extern int avm_power_file_init(void);
 extern void avm_power_file_exit(void);
+unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen);
 char *display_per_cpurate(char *txt, int txt_len, unsigned int cpuspowerrate);
 
 /*--------------------------------------------------------------------------------*\

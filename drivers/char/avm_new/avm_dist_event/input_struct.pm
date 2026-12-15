@@ -1112,15 +1112,6 @@ $struct{wlan_event_data_client_connect_info} = {
     ]
 };
 
-$struct{wlan_event_data_client_state_idle} = {
-    "priority" => 10000,
-    "name" => "wlan_event_data_client_state_idle",
-    "struct" => [
-        { "type" => "struct wlan_event_data_client_common", "name" => "common" },
-        { "type" => "uint8_t", "name" => "idle" },
-    ]
-};
-
 
 $struct{wlan_event_data_scan_common} = {
     "priority" => 10000,
@@ -1137,15 +1128,6 @@ $struct{wlan_event_data_scan_event_info} = {
     "struct" => [
         { "type" => "struct wlan_event_data_scan_common", "name" => "common" },
         { "type" => "enum wlan_event_scan_type",          "name" => "event_type" },
-    ]
-};
-
-$struct{wlan_event_data_radio_recovery} = {
-    "priority" => 10000,
-    "name" => "wlan_event_data_radio_recovery",
-    "struct" => [
-        { "type" => "int"                                 , "name" => "radio_id" },
-        { "type" => "enum wlan_event_radio_recovery_state", "name" => "state"    },
     ]
 };
 
