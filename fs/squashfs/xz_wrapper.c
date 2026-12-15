@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010
  * Phillip Lougher <phillip@squashfs.org.uk>
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2,
+ * or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  * xz_wrapper.c
  */
@@ -26,45 +39,37 @@ struct squashfs_xz {
 	struct xz_buf buf;
 };
 
-struct disk_comp_opts_legacy {
+/*
+ * These changes are needed for OpenWrt till and including version 15.5 CC
+ * because the default squashfs tool uses a different format. Upstream squashfs
+ * tools and the squashfs tools shipped with LEDE are using the default format.
+ * If this is not fixed, Squash over UBIFS will fail to mount.
+ * Use the GCC version to detect if we are in a OpenWrt CC environment or in
+ * something else, GCC version < 5 means we are in OpenWrt CC.
+ * TODO: try to get rid of this hack
+ */
+#if GCC_VERSION < 50000
+struct disk_comp_opts {
 	__le32 flags;
 	__le16 bit_opts;
 	__le16 fb;
 	__le32 dictionary_size;
 };
-
+#else
 struct disk_comp_opts {
 	__le32 dictionary_size;
 	__le32 flags;
 };
+#endif
 
 struct comp_opts {
 	int dict_size;
 };
 
-struct dco_version {
-	void *ptr;
-	int len;
-	int off;
-};
-
-#define DCO_VERSION(s, p)				\
-{							\
-	.ptr = p,					\
-	.len = sizeof(struct s),			\
-	.off = offsetof(struct s, dictionary_size)	\
-}
-
-#define DCO_VER_DICT_SIZE(v)				\
-	(*(__le32 *)(((uint8_t *)v.ptr) + v.off))	\
-
 static void *squashfs_xz_comp_opts(struct squashfs_sb_info *msblk,
 	void *buff, int len)
 {
-	const struct dco_version vers[] = {
-		DCO_VERSION(disk_comp_opts, buff),
-		DCO_VERSION(disk_comp_opts_legacy, buff),
-	};
+	struct disk_comp_opts *comp_opts = buff;
 	struct comp_opts *opts;
 	int err = 0, n;
 
@@ -74,31 +79,26 @@ static void *squashfs_xz_comp_opts(struct squashfs_sb_info *msblk,
 		goto out2;
 	}
 
-	if (buff) {
-		int i;
-
-		for (i = 0; i < ARRAY_SIZE(vers); i++) {
-			/* check compressor options are the expected length */
-			if (len < vers[i].len)
-				continue;
-
-			opts->dict_size =
-				le32_to_cpu(DCO_VER_DICT_SIZE(vers[i]));
-
-			/* the dictionary size should be 2^n or 2^n+2^(n+1) */
-			n = ffs(opts->dict_size) - 1;
-			if (opts->dict_size != (1 << n) && opts->dict_size !=
-					(1 << n) + (1 << (n + 1)))
-				continue;
-
-			return opts;
+	if (comp_opts) {
+		/* check compressor options are the expected length */
+		if (len < sizeof(*comp_opts)) {
+			err = -EIO;
+			goto out;
 		}
-		err = -EIO;
-		goto out;
+
+		opts->dict_size = le32_to_cpu(comp_opts->dictionary_size);
+
+		/* the dictionary size should be 2^n or 2^n+2^(n+1) */
+		n = ffs(opts->dict_size) - 1;
+		if (opts->dict_size != (1 << n) && opts->dict_size != (1 << n) +
+						(1 << (n + 1))) {
+			err = -EIO;
+			goto out;
+		}
 	} else
 		/* use defaults */
 		opts->dict_size = max_t(int, msblk->block_size,
-						SQUASHFS_METADATA_SIZE);
+							SQUASHFS_METADATA_SIZE);
 
 	return opts;
 

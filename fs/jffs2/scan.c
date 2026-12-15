@@ -136,7 +136,7 @@ int jffs2_scan_medium(struct jffs2_sb_info *c)
 		if (!s) {
 			JFFS2_WARNING("Can't allocate memory for summary\n");
 			ret = -ENOMEM;
-			goto out_buf;
+			goto out;
 		}
 	}
 
@@ -154,8 +154,8 @@ int jffs2_scan_medium(struct jffs2_sb_info *c)
 			else
 				ret = BLK_STATE_ALLFF;
 		} else
-			ret = jffs2_scan_eraseblock(c, jeb, buf_size?flashbuf:(flashbuf+jeb->offset),
-							buf_size, s);
+			ret = jffs2_scan_eraseblock(c, jeb, buf_size ? flashbuf : (flashbuf + jeb->offset),
+						    buf_size, s);
 
 		if (ret < 0)
 			goto out;
@@ -280,15 +280,13 @@ int jffs2_scan_medium(struct jffs2_sb_info *c)
 	}
 	ret = 0;
  out:
-	jffs2_sum_reset_collected(s);
-	kfree(s);
- out_buf:
 	if (buf_size)
 		kfree(flashbuf);
 #ifndef __ECOS
 	else
 		mtd_unpoint(c->mtd, 0, c->mtd->size);
 #endif
+	kfree(s);
 	return ret;
 }
 
@@ -535,11 +533,8 @@ static int jffs2_scan_eraseblock (struct jffs2_sb_info *c, struct jffs2_eraseblo
 					err = jffs2_fill_scan_buf(c, sumptr, 
 								  jeb->offset + c->sector_size - sumlen,
 								  sumlen - buf_len);				
-					if (err) {
-						if (sumlen > buf_size)
-							kfree(sumptr);
+					if (err)
 						return err;
-					}
 				}
 			}
 
@@ -573,9 +568,9 @@ full_scan:
 	}
 
 	if ((buf[0] == 0xde) &&
-		(buf[1] == 0xad) &&
-		(buf[2] == 0xc0) &&
-		(buf[3] == 0xde)) {
+	    (buf[1] == 0xad) &&
+	    (buf[2] == 0xc0) &&
+	    (buf[3] == 0xde)) {
 		/* end of filesystem. erase everything after this point */
 		printk("%s(): End of filesystem marker found at 0x%x\n", __func__, jeb->offset);
 		c->flags |= (1 << 7);

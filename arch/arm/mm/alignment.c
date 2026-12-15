@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/arch/arm/mm/alignment.c
  *
@@ -7,17 +6,20 @@
  *  Thumb alignment fault fixups (c) 2004 MontaVista Software, Inc.
  *  - Adapted from gdb/sim/arm/thumbemu.c -- Thumb instruction emulation.
  *    Copyright (C) 1996, Cygnus Software Technologies Ltd.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 #include <linux/moduleparam.h>
 #include <linux/compiler.h>
 #include <linux/kernel.h>
-#include <linux/sched/debug.h>
 #include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/init.h>
-#include <linux/sched/signal.h>
+#include <linux/sched.h>
 #include <linux/uaccess.h>
 
 #include <asm/cp15.h>
@@ -27,10 +29,7 @@
 
 #include "fault.h"
 #include "mm.h"
-#if defined(CONFIG_ARM_UNWIND)
-#include <asm/unwind.h>
-#endif/*--- #if defined(CONFIG_ARM_UNWIND) ---*/
- 
+
 /*
  * 32-bit misaligned trap handler (c) 1998 San Mehat (CCC) -July 1998
  * /proc/sys/debug/alignment, modified and integrated into
@@ -76,6 +75,8 @@
 #define IS_T32(hi16) \
 	(((hi16) & 0xe000) == 0xe000 && ((hi16) & 0x1800))
 
+static unsigned long ai_user;
+static unsigned long ai_sys;
 static void *ai_sys_last_pc;
 static unsigned long ai_skipped;
 static unsigned long ai_half;
@@ -90,62 +91,6 @@ core_param(alignment, ai_usermode, int, 0600);
 #define UM_WARN		(1 << 0)
 #define UM_FIXUP	(1 << 1)
 #define UM_SIGNAL	(1 << 2)
-
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-static struct _ai_info {
-    unsigned long ai_count;
-    unsigned long last_pc;
-    char          last_comm[TASK_COMM_LEN];
-} ai_info[2];
-
-#define UM_BT   	(1 << 3)
-
-#define AI_SYS  0
-#define AI_USER 1
-
-#define ai_user ai_info[AI_USER].ai_count
-#define ai_sys  ai_info[AI_SYS].ai_count
-
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static inline void inc_ai_info(int ai_idx, unsigned long pc) {
-    ai_info[ai_idx].ai_count++;
-    ai_info[ai_idx].last_pc = pc;
-    memcpy(ai_info[ai_idx].last_comm, current->comm, TASK_COMM_LEN);
-    ai_add_to_scorelist(pc, (ai_idx == AI_USER) ? 1 : 0);
-}
-/**--------------------------------------------------------------------------------**\
- * \\brief: 
- * Liefere Unaligned-Daten 
- * user: 0 Kernel 1 Userland
- * ret: Zeiger auf last_comm des Userprozesses
-\**--------------------------------------------------------------------------------**/
-const char *get_last_unaligned_info(unsigned long *ai_count, unsigned long *last_pc, int user) {
-    int idx = user ? AI_USER : AI_SYS;
-    if(ai_count) *ai_count = ai_info[idx].ai_count;
-    if(last_pc)  *last_pc  = ai_info[idx].last_pc;
-    return ai_info[idx].last_comm;
-}
-static int ai_kernelmode = UM_FIXUP;
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static char *map_mode(char *txt, int mode) {
-    int len = sprintf(txt, "%s%s%s%s%s",
-                            (mode == 0)        ? "ignore "    : "",
-                            (mode & UM_FIXUP)  ? "fixup+"     : "",
-                            (mode & UM_SIGNAL) ? "signal+"    : "",
-                            (mode & UM_WARN)   ? "warn+"      : "",
-                            (mode & UM_BT)     ? "backtrace " : "" );
-    txt[len-1] = 0;
-    return txt;
-}
-#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-static unsigned long ai_user;
-static unsigned long ai_sys;
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
 
 /* Return true if and only if the ARMv6 unaligned access model is in use. */
 static bool cpu_is_v6_unaligned(void)
@@ -187,7 +132,7 @@ static const char *usermode_action[] = {
 static int alignment_proc_show(struct seq_file *m, void *v)
 {
 	seq_printf(m, "User:\t\t%lu\n", ai_user);
-	seq_printf(m, "System:\t\t%lu (%pS)\n", ai_sys, ai_sys_last_pc);
+	seq_printf(m, "System:\t\t%lu (%pF)\n", ai_sys, ai_sys_last_pc);
 	seq_printf(m, "Skipped:\t%lu\n", ai_skipped);
 	seq_printf(m, "Half:\t\t%lu\n", ai_half);
 	seq_printf(m, "Word:\t\t%lu\n", ai_word);
@@ -196,19 +141,6 @@ static int alignment_proc_show(struct seq_file *m, void *v)
 	seq_printf(m, "Multi:\t\t%lu\n", ai_multi);
 	seq_printf(m, "User faults:\t%i (%s)\n", ai_usermode,
 			usermode_action[ai_usermode]);
-#if defined(CONFIG_AVM_ENHANCED)
-    {
-        char txt[64];
-        int ret;
-        seq_printf(m, "Kernel faults:\t%i (%s)\n", min(8,ai_kernelmode + 4), map_mode(txt, ai_kernelmode));
-        if((ret = ai_show_scorelist(m, 1)) != ai_user) {
-            if(ret) seq_printf(m, "... only the newest user-unaligneds shown\n");
-        }
-        if((ret = ai_show_scorelist(m, 0)) != ai_sys) {
-            if(ret) seq_printf(m, "... only the newest kernel-unaligneds shown\n");
-        }
-    }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	return 0;
 }
@@ -222,38 +154,12 @@ static ssize_t alignment_proc_write(struct file *file, const char __user *buffer
 				    size_t count, loff_t *pos)
 {
 	char mode;
-#if defined(CONFIG_AVM_ENHANCED)
-    char txt[4][64];
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	if (count > 0) {
 		if (get_user(mode, buffer))
 			return -EFAULT;
-		if (mode >= '0' && mode <= '5') {
+		if (mode >= '0' && mode <= '5')
 			ai_usermode = safe_usermode(mode - '0', true);
-#if defined(CONFIG_AVM_ENHANCED)
-            pr_err("set user unaligned-mode: %s\n", map_mode(txt[0], ai_usermode));
-        } else if (mode >= '6' && mode <= '8') {
-            ai_kernelmode = mode == '6' ? UM_FIXUP : 
-                            mode == '7' ? UM_FIXUP | UM_WARN : UM_FIXUP | UM_WARN | UM_BT;
-            pr_err("set kernel unaligned-mode: %s\n", map_mode(txt[0], ai_kernelmode));
-        } else {
-            pr_err("parameter: user   '2' %s '3' %s '4' %s '5' %s \n", map_mode(txt[0], UM_FIXUP), 
-                                                                                map_mode(txt[1], UM_FIXUP | UM_WARN), 
-                                                                                map_mode(txt[2], UM_SIGNAL), 
-                                                                                map_mode(txt[3], UM_SIGNAL | UM_WARN));
-            pr_err("           system '6' %s '7' %s"
-#if defined(CONFIG_ARM_UNWIND)
-                                                 " '8' %s"
-#endif/*--- #if defined(CONFIG_ARM_UNWIND) ---*/
-                                                 "\n",              map_mode(txt[0], UM_FIXUP), 
-                                                                    map_mode(txt[1], UM_FIXUP | UM_WARN)
-#if defined(CONFIG_ARM_UNWIND)
-                                                                   ,map_mode(txt[2], UM_FIXUP | UM_WARN | UM_BT)
-#endif/*--- #if defined(CONFIG_ARM_UNWIND) ---*/
-                                                                        );
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-        }
 	}
 	return count;
 }
@@ -420,7 +326,7 @@ union offset_union {
 	__put32_unaligned_check("strbt", val, addr)
 
 static void
-do_alignment_finish_ldst(unsigned long addr, u32 instr, struct pt_regs *regs, union offset_union offset)
+do_alignment_finish_ldst(unsigned long addr, unsigned long instr, struct pt_regs *regs, union offset_union offset)
 {
 	if (!LDST_U_BIT(instr))
 		offset.un = -offset.un;
@@ -433,7 +339,7 @@ do_alignment_finish_ldst(unsigned long addr, u32 instr, struct pt_regs *regs, un
 }
 
 static int
-do_alignment_ldrhstrh(unsigned long addr, u32 instr, struct pt_regs *regs)
+do_alignment_ldrhstrh(unsigned long addr, unsigned long instr, struct pt_regs *regs)
 {
 	unsigned int rd = RD_BITS(instr);
 
@@ -482,7 +388,8 @@ do_alignment_ldrhstrh(unsigned long addr, u32 instr, struct pt_regs *regs)
 }
 
 static int
-do_alignment_ldrdstrd(unsigned long addr, u32 instr, struct pt_regs *regs)
+do_alignment_ldrdstrd(unsigned long addr, unsigned long instr,
+		      struct pt_regs *regs)
 {
 	unsigned int rd = RD_BITS(instr);
 	unsigned int rd2;
@@ -544,7 +451,7 @@ do_alignment_ldrdstrd(unsigned long addr, u32 instr, struct pt_regs *regs)
 }
 
 static int
-do_alignment_ldrstr(unsigned long addr, u32 instr, struct pt_regs *regs)
+do_alignment_ldrstr(unsigned long addr, unsigned long instr, struct pt_regs *regs)
 {
 	unsigned int rd = RD_BITS(instr);
 
@@ -593,7 +500,7 @@ do_alignment_ldrstr(unsigned long addr, u32 instr, struct pt_regs *regs)
  * PU = 10             A                    B
  */
 static int
-do_alignment_ldmstm(unsigned long addr, u32 instr, struct pt_regs *regs)
+do_alignment_ldmstm(unsigned long addr, unsigned long instr, struct pt_regs *regs)
 {
 	unsigned int rd, rn, correction, nr_regs, regbits;
 	unsigned long eaddr, newaddr;
@@ -634,7 +541,7 @@ do_alignment_ldmstm(unsigned long addr, u32 instr, struct pt_regs *regs)
 	 * processor for us.
 	 */
 	if (addr != eaddr) {
-		pr_err("LDMSTM: PC = %08lx, instr = %08x, "
+		pr_err("LDMSTM: PC = %08lx, instr = %08lx, "
 			"addr = %08lx, eaddr = %08lx\n",
 			 instruction_pointer(regs), instr, addr, eaddr);
 		show_regs(regs);
@@ -790,7 +697,7 @@ thumb2arm(u16 tinstr)
 			return subset[(L<<1) | ((tinstr & (1<<8)) >> 8)] |
 			    (tinstr & 255);		/* register_list */
 		}
-		/* Else, fall through - for illegal instruction case */
+		/* Else fall through for illegal instruction case */
 
 	default:
 		return BAD_INSTR;
@@ -811,10 +718,10 @@ thumb2arm(u16 tinstr)
  * 2. Register name Rt from ARMv7 is same as Rd from ARMv6 (Rd is Rt)
  */
 static void *
-do_alignment_t32_to_handler(u32 *pinstr, struct pt_regs *regs,
+do_alignment_t32_to_handler(unsigned long *pinstr, struct pt_regs *regs,
 			    union offset_union *poffset)
 {
-	u32 instr = *pinstr;
+	unsigned long instr = *pinstr;
 	u16 tinst1 = (instr >> 16) & 0xffff;
 	u16 tinst2 = instr & 0xffff;
 
@@ -846,8 +753,6 @@ do_alignment_t32_to_handler(u32 *pinstr, struct pt_regs *regs,
 	case 0xe8e0:
 	case 0xe9e0:
 		poffset->un = (tinst2 & 0xff) << 2;
-		/* Fall through */
-
 	case 0xe940:
 	case 0xe9c0:
 		return do_alignment_ldrdstrd;
@@ -862,7 +767,7 @@ do_alignment_t32_to_handler(u32 *pinstr, struct pt_regs *regs,
 	return NULL;
 }
 
-static int alignment_get_arm(struct pt_regs *regs, u32 *ip, u32 *inst)
+static int alignment_get_arm(struct pt_regs *regs, u32 *ip, unsigned long *inst)
 {
 	u32 instr = 0;
 	int fault;
@@ -896,10 +801,9 @@ static int
 do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 {
 	union offset_union uninitialized_var(offset);
-	unsigned long instrptr;
-	int (*handler)(unsigned long addr, u32 instr, struct pt_regs *regs);
+	unsigned long instr = 0, instrptr;
+	int (*handler)(unsigned long addr, unsigned long instr, struct pt_regs *regs);
 	unsigned int type;
-	u32 instr = 0;
 	u16 tinstr = 0;
 	int isize = 4;
 	int thumb2_32b = 0;
@@ -939,40 +843,7 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	if (user_mode(regs))
 		goto user;
 
-#if defined(CONFIG_AVM_ENHANCED)
-    inc_ai_info(AI_SYS, instrptr);
-    if(ai_kernelmode & UM_WARN) {
-		pr_err("Kernel Alignment trap %lu: %s (%d) PC=0x%lxS Instr=0x%0*x "
-		       "Address=0x%08lx FSR 0x%03x\n", ai_sys, current->comm,
-                                               task_pid_nr(current), instrptr,
-                                               isize << 1,
-                                               isize == 2 ? tinstr : instr,
-                                               addr, fsr);
-        print_code_range(NULL, "Kernel Alignment trap:", instrptr, thumb_mode(regs));
-    }
-#if defined(CONFIG_ARM_UNWIND)
-    if(ai_kernelmode & UM_BT) {
-        unwind_backtrace(regs, NULL);
-    }
-#endif/*--- #if defined(CONFIG_ARM_UNWIND) ---*/
-    if(ai_kernelmode & UM_FIXUP) {
-        goto fixup;
-    }
-    if(ai_kernelmode & UM_SIGNAL) {
-		struct kernel_siginfo info;
-
-		info.si_signo = SIGBUS;
-		info.si_errno = 0;
-		info.si_code = BUS_ADRALN;
-		info.si_addr = (void __user *)addr;
-
-		force_sig_info(&info);
-    }
-	goto bad;
-#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	ai_sys += 1;
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
- 
 	ai_sys_last_pc = (void *)instruction_pointer(regs);
 
  fixup:
@@ -1064,9 +935,6 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	if (type == TYPE_LDST)
 		do_alignment_finish_ldst(addr, instr, regs, offset);
 
-	if (thumb_mode(regs))
-		regs->ARM_cpsr = it_advance(regs->ARM_cpsr);
-
 	return 0;
 
  bad_or_fault:
@@ -1086,21 +954,17 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	 * Oops, we didn't handle the instruction.
 	 */
 	pr_err("Alignment trap: not handling instruction "
-		"%0*x at [<%08lx>]\n",
+		"%0*lx at [<%08lx>]\n",
 		isize << 1,
 		isize == 2 ? tinstr : instr, instrptr);
 	ai_skipped += 1;
 	return 1;
 
  user:
-#if defined(CONFIG_AVM_ENHANCED)
-    inc_ai_info(AI_USER, instrptr);
-#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	ai_user += 1;
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	if (ai_usermode & UM_WARN)
-		pr_err("User-Alignment trap: %s (%d) PC=0x%08lx Instr=0x%0*x "
+		printk("Alignment trap: %s (%d) PC=0x%08lx Instr=0x%0*lx "
 		       "Address=0x%08lx FSR 0x%03x\n", current->comm,
 			task_pid_nr(current), instrptr,
 			isize << 1,
@@ -1111,7 +975,14 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 		goto fixup;
 
 	if (ai_usermode & UM_SIGNAL) {
-		force_sig_fault(SIGBUS, BUS_ADRALN, (void __user *)addr);
+		siginfo_t si;
+
+		si.si_signo = SIGBUS;
+		si.si_errno = 0;
+		si.si_code = BUS_ADRALN;
+		si.si_addr = (void __user *)addr;
+
+		force_sig_info(si.si_signo, &si, current);
 	} else {
 		/*
 		 * We're about to disable the alignment trap and return to

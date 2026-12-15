@@ -1,12 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Functions for working with the Flattened Device Tree data format
  *
  * Copyright 2009 Benjamin Herrenschmidt, IBM Corp
  * benh@kernel.crashing.org
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation.
  */
 
-#define pr_fmt(fmt)	"OF: fdt: " fmt
+#define pr_fmt(fmt)	"OF: fdt:" fmt
 
 #include <linux/crc32.h>
 #include <linux/kernel.h>
@@ -24,12 +27,9 @@
 #include <linux/debugfs.h>
 #include <linux/serial_core.h>
 #include <linux/sysfs.h>
-#include <linux/random.h>
 
 #include <asm/setup.h>  /* for COMMAND_LINE_SIZE */
 #include <asm/page.h>
-
-#include "of_private.h"
 
 /*
  * of_fdt_limit_memory - limit the number of regions in the /memory node
@@ -39,15 +39,15 @@
  * memory entries in the /memory node. This function may be called
  * any time after initial_boot_param is set.
  */
-void __init of_fdt_limit_memory(int limit)
+void of_fdt_limit_memory(int limit)
 {
 	int memory;
 	int len;
 	const void *val;
 	int nr_address_cells = OF_ROOT_NODE_ADDR_CELLS_DEFAULT;
 	int nr_size_cells = OF_ROOT_NODE_SIZE_CELLS_DEFAULT;
-	const __be32 *addr_prop;
-	const __be32 *size_prop;
+	const uint32_t *addr_prop;
+	const uint32_t *size_prop;
 	int root_offset;
 	int cell_size;
 
@@ -79,17 +79,76 @@ void __init of_fdt_limit_memory(int limit)
 	}
 }
 
-static bool of_fdt_device_is_available(const void *blob, unsigned long node)
+/**
+ * of_fdt_is_compatible - Return true if given node from the given blob has
+ * compat in its compatible list
+ * @blob: A device tree blob
+ * @node: node to test
+ * @compat: compatible string to compare with compatible list.
+ *
+ * On match, returns a non-zero value with smaller values returned for more
+ * specific compatible values.
+ */
+int of_fdt_is_compatible(const void *blob,
+		      unsigned long node, const char *compat)
 {
-	const char *status = fdt_getprop(blob, node, "status", NULL);
+	const char *cp;
+	int cplen;
+	unsigned long l, score = 0;
 
-	if (!status)
+	cp = fdt_getprop(blob, node, "compatible", &cplen);
+	if (cp == NULL)
+		return 0;
+	while (cplen > 0) {
+		score++;
+		if (of_compat_cmp(cp, compat, strlen(compat)) == 0)
+			return score;
+		l = strlen(cp) + 1;
+		cp += l;
+		cplen -= l;
+	}
+
+	return 0;
+}
+
+/**
+ * of_fdt_is_big_endian - Return true if given node needs BE MMIO accesses
+ * @blob: A device tree blob
+ * @node: node to test
+ *
+ * Returns true if the node has a "big-endian" property, or if the kernel
+ * was compiled for BE *and* the node has a "native-endian" property.
+ * Returns false otherwise.
+ */
+bool of_fdt_is_big_endian(const void *blob, unsigned long node)
+{
+	if (fdt_getprop(blob, node, "big-endian", NULL))
 		return true;
-
-	if (!strcmp(status, "ok") || !strcmp(status, "okay"))
+	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN) &&
+	    fdt_getprop(blob, node, "native-endian", NULL))
 		return true;
-
 	return false;
+}
+
+/**
+ * of_fdt_match - Return true if node matches a list of compatible values
+ */
+int of_fdt_match(const void *blob, unsigned long node,
+                 const char *const *compat)
+{
+	unsigned int tmp, score = 0;
+
+	if (!compat)
+		return 0;
+
+	while (*compat) {
+		tmp = of_fdt_is_compatible(blob, node, *compat);
+		if (tmp && (score == 0 || (tmp < score)))
+			score = tmp;
+		compat++;
+	}
+
+	return score;
 }
 
 static void *unflatten_dt_alloc(void **mem, unsigned long size,
@@ -205,24 +264,52 @@ static void populate_properties(const void *blob,
 		*pprev = NULL;
 }
 
-static bool populate_node(const void *blob,
-			  int offset,
-			  void **mem,
-			  struct device_node *dad,
-			  struct device_node **pnp,
-			  bool dryrun)
+static unsigned int populate_node(const void *blob,
+				  int offset,
+				  void **mem,
+				  struct device_node *dad,
+				  unsigned int fpsize,
+				  struct device_node **pnp,
+				  bool dryrun)
 {
 	struct device_node *np;
 	const char *pathp;
 	unsigned int l, allocl;
+	int new_format = 0;
 
 	pathp = fdt_get_name(blob, offset, &l);
 	if (!pathp) {
 		*pnp = NULL;
-		return false;
+		return 0;
 	}
 
 	allocl = ++l;
+
+	/* version 0x10 has a more compact unit name here instead of the full
+	 * path. we accumulate the full path size using "fpsize", we'll rebuild
+	 * it later. We detect this because the first character of the name is
+	 * not '/'.
+	 */
+	if ((*pathp) != '/') {
+		new_format = 1;
+		if (fpsize == 0) {
+			/* root node: special case. fpsize accounts for path
+			 * plus terminating zero. root node only has '/', so
+			 * fpsize should be 2, but we want to avoid the first
+			 * level nodes to have two '/' so we use fpsize 1 here
+			 */
+			fpsize = 1;
+			allocl = 2;
+			l = 1;
+			pathp = "";
+		} else {
+			/* account for '/' and path size minus terminal 0
+			 * already in 'l'
+			 */
+			fpsize += l;
+			allocl = fpsize;
+		}
+	}
 
 	np = unflatten_dt_alloc(mem, sizeof(struct device_node) + allocl,
 				__alignof__(struct device_node));
@@ -230,7 +317,21 @@ static bool populate_node(const void *blob,
 		char *fn;
 		of_node_init(np);
 		np->full_name = fn = ((char *)np) + sizeof(*np);
-
+		if (new_format) {
+			/* rebuild full path for new format */
+			if (dad && dad->parent) {
+				strcpy(fn, dad->full_name);
+#ifdef DEBUG
+				if ((strlen(fn) + l + 1) != allocl) {
+					pr_debug("%s: p: %d, l: %d, a: %d\n",
+						pathp, (int)strlen(fn),
+						l, allocl);
+				}
+#endif
+				fn += strlen(fn);
+			}
+			*(fn++) = '/';
+		}
 		memcpy(fn, pathp, l);
 
 		if (dad != NULL) {
@@ -243,12 +344,16 @@ static bool populate_node(const void *blob,
 	populate_properties(blob, offset, mem, np, pathp, dryrun);
 	if (!dryrun) {
 		np->name = of_get_property(np, "name", NULL);
+		np->type = of_get_property(np, "device_type", NULL);
+
 		if (!np->name)
 			np->name = "<NULL>";
+		if (!np->type)
+			np->type = "<NULL>";
 	}
 
 	*pnp = np;
-	return true;
+	return fpsize;
 }
 
 static void reverse_nodes(struct device_node *parent)
@@ -292,6 +397,7 @@ static int unflatten_dt_nodes(const void *blob,
 	struct device_node *root;
 	int offset = 0, depth = 0, initial_depth = 0;
 #define FDT_MAX_DEPTH	64
+	unsigned int fpsizes[FDT_MAX_DEPTH];
 	struct device_node *nps[FDT_MAX_DEPTH];
 	void *base = mem;
 	bool dryrun = !base;
@@ -310,6 +416,7 @@ static int unflatten_dt_nodes(const void *blob,
 		depth = initial_depth = 1;
 
 	root = dad;
+	fpsizes[depth] = dad ? strlen(of_node_full_name(dad)) : 0;
 	nps[depth] = dad;
 
 	for (offset = 0;
@@ -318,12 +425,11 @@ static int unflatten_dt_nodes(const void *blob,
 		if (WARN_ON_ONCE(depth >= FDT_MAX_DEPTH))
 			continue;
 
-		if (!IS_ENABLED(CONFIG_OF_KOBJ) &&
-		    !of_fdt_device_is_available(blob, offset))
-			continue;
-
-		if (!populate_node(blob, offset, &mem, nps[depth],
-				   &nps[depth+1], dryrun))
+		fpsizes[depth+1] = populate_node(blob, offset, &mem,
+						 nps[depth],
+						 fpsizes[depth],
+						 &nps[depth+1], dryrun);
+		if (!fpsizes[depth+1])
 			return mem - base;
 
 		if (!dryrun && nodepp && !*nodepp)
@@ -359,16 +465,15 @@ static int unflatten_dt_nodes(const void *blob,
  * @mynodes: The device_node tree created by the call
  * @dt_alloc: An allocator that provides a virtual address to memory
  * for the resulting tree
- * @detached: if true set OF_DETACHED on @mynodes
  *
  * Returns NULL on failure or the memory chunk containing the unflattened
  * device tree on success.
  */
-void *__unflatten_device_tree(const void *blob,
-			      struct device_node *dad,
-			      struct device_node **mynodes,
-			      void *(*dt_alloc)(u64 size, u64 align),
-			      bool detached)
+static void *__unflatten_device_tree(const void *blob,
+				     struct device_node *dad,
+				     struct device_node **mynodes,
+				     void *(*dt_alloc)(u64 size, u64 align),
+				     bool detached)
 {
 	int size;
 	void *mem;
@@ -464,24 +569,29 @@ EXPORT_SYMBOL_GPL(of_fdt_unflatten_tree);
 int __initdata dt_root_addr_cells;
 int __initdata dt_root_size_cells;
 
-void *initial_boot_params __ro_after_init;
+void *initial_boot_params;
 
 #ifdef CONFIG_OF_EARLY_FLATTREE
 
 static u32 of_fdt_crc32;
 
+struct early_init_dt_scan_reserved_iter {
+	void (*func)(struct early_init_dt_scan_reserved_iter *self, u64 base, u64 size);
+	int found;
+};
+
 /**
  * res_mem_reserve_reg() - reserve all memory described in 'reg' property
  */
 static int __init __reserved_mem_reserve_reg(unsigned long node,
-					     const char *uname)
+					     const char *uname,
+					     struct early_init_dt_scan_reserved_iter *iter)
 {
 	int t_len = (dt_root_addr_cells + dt_root_size_cells) * sizeof(__be32);
 	phys_addr_t base, size;
 	int len;
 	const __be32 *prop;
-	int first = 1;
-	bool nomap;
+	int nomap, first = 1;
 
 	prop = of_get_flat_dt_prop(node, "reg", &len);
 	if (!prop)
@@ -498,6 +608,12 @@ static int __init __reserved_mem_reserve_reg(unsigned long node,
 	while (len >= t_len) {
 		base = dt_mem_next_cell(dt_root_addr_cells, &prop);
 		size = dt_mem_next_cell(dt_root_size_cells, &prop);
+
+		if (iter) {
+			iter->func(iter, base, size);
+			len -= t_len;
+			continue;
+		}
 
 		if (size &&
 		    early_init_dt_reserve_memory_arch(base, size, nomap) == 0)
@@ -545,35 +661,101 @@ static int __init __reserved_mem_check_root(unsigned long node)
 static int __init __fdt_scan_reserved_mem(unsigned long node, const char *uname,
 					  int depth, void *data)
 {
-	static int found;
+	struct early_init_dt_scan_reserved_iter *iter = data;
+	static int global_found;
+	int *found;
+	const char *status;
 	int err;
 
-	if (!found && depth == 1 && strcmp(uname, "reserved-memory") == 0) {
+	if (iter)
+		found = &iter->found;
+	else
+		found = &global_found;
+
+	if (!*found && depth == 1 && strcmp(uname, "reserved-memory") == 0) {
 		if (__reserved_mem_check_root(node) != 0) {
 			pr_err("Reserved memory: unsupported node format, ignoring\n");
 			/* break scan */
 			return 1;
 		}
-		found = 1;
+		*found = 1;
 		/* scan next node */
 		return 0;
-	} else if (!found) {
+	} else if (!*found) {
 		/* scan next node */
 		return 0;
-	} else if (found && depth < 2) {
+	} else if (*found && depth < 2) {
 		/* scanning of /reserved-memory has been finished */
 		return 1;
 	}
 
-	if (!of_fdt_device_is_available(initial_boot_params, node))
+	status = of_get_flat_dt_prop(node, "status", NULL);
+	if (status && strcmp(status, "okay") != 0 && strcmp(status, "ok") != 0)
 		return 0;
 
-	err = __reserved_mem_reserve_reg(node, uname);
-	if (err == -ENOENT && of_get_flat_dt_prop(node, "size", NULL))
+	err = __reserved_mem_reserve_reg(node, uname, iter);
+	if (err == -ENOENT && of_get_flat_dt_prop(node, "size", NULL) && !iter)
 		fdt_reserved_mem_save_node(node, uname, 0, 0);
 
 	/* scan next node */
 	return 0;
+}
+
+/**
+ * fdt_scan_reserved_mem_prop_avm() - scan a property of the reserved memory node in
+ * legacy avm format
+ */
+static int __init __fdt_scan_reserved_mem_prop_avm(const __be32 *prop, const char *uname, u32 len,
+					  void *data)
+{
+	int t_len = (dt_root_addr_cells + dt_root_size_cells) * sizeof(__be32);
+	phys_addr_t base, size;
+	struct early_init_dt_scan_reserved_iter *iter = data;
+
+	if (!strcmp(uname, "#size-cells") || !strcmp(uname, "#address-cells") || !strcmp(uname, "ranges")) {
+		/* scan next prop */
+		return 0;
+	}
+
+	if (len != t_len) {
+		pr_err("Reserved memory (avm): invalid reg property (length=%d) in '%s', skipping property.\n",
+				len, uname);
+		/* scan next prop */
+		return 0;
+	}
+
+	base = dt_mem_next_cell(dt_root_addr_cells, &prop);
+	size = dt_mem_next_cell(dt_root_size_cells, &prop) + 1;
+
+	if (size && iter)
+		iter->func(iter, base, size);
+	else if (size && (early_init_dt_reserve_memory_arch(base, size, 0) == 0))
+		pr_err("Reserved memory (avm): reserved region for property '%s': base %pa, size %pa\n",
+				uname, &base, &size);
+	else
+		pr_err("Reserved memory (avm): failed to reserve memory for property '%s': base %pa, size %pa\n",
+				uname, &base, &size);
+
+	/* scan next prop */
+	return 0;
+}
+
+/**
+ * fdt_scan_reserved_mem_avm() - scan a single FDT node for reserved memory in
+ * legacy avm format
+ */
+static int __init __fdt_scan_reserved_mem_avm(unsigned long node, const char *uname,
+					  int depth, void *data)
+{
+	if (depth != 1 || strcmp(uname, "reserved-memory") != 0) {
+		/* scan next node */
+		return 0;
+	}
+
+	of_scan_flat_dt_nodeprops(node, __fdt_scan_reserved_mem_prop_avm, data);
+
+	/* scanning of /reserved-memory has been finished */
+	return 1;
 }
 
 /**
@@ -596,11 +778,12 @@ void __init early_init_fdt_scan_reserved_mem(void)
 		fdt_get_mem_rsv(initial_boot_params, n, &base, &size);
 		if (!size)
 			break;
-		early_init_dt_reserve_memory_arch(base, size, false);
+		early_init_dt_reserve_memory_arch(base, size, 0);
 	}
 
 	of_scan_flat_dt(__fdt_scan_reserved_mem, NULL);
 	fdt_init_reserved_mem();
+	of_scan_flat_dt(__fdt_scan_reserved_mem_avm, NULL);
 }
 
 /**
@@ -614,7 +797,7 @@ void __init early_init_fdt_reserve_self(void)
 	/* Reserve the dtb region */
 	early_init_dt_reserve_memory_arch(__pa(initial_boot_params),
 					  fdt_totalsize(initial_boot_params),
-					  false);
+					  0);
 }
 
 /**
@@ -651,33 +834,34 @@ int __init of_scan_flat_dt(int (*it)(unsigned long node,
 }
 
 /**
- * of_scan_flat_dt_subnodes - scan sub-nodes of a node call callback on each.
+ * of_scan_flat_dt - scan flattened tree blob and call callback on each.
  * @it: callback function
  * @data: context data pointer
  *
- * This function is used to scan sub-nodes of a node.
+ * This function is used to scan the flattened device-tree, it is
+ * used to extract the memory information at boot before we can
+ * unflatten the tree
  */
-int __init of_scan_flat_dt_subnodes(unsigned long parent,
-				    int (*it)(unsigned long node,
-					      const char *uname,
-					      void *data),
-				    void *data)
+int __init of_scan_flat_dt_nodeprops(unsigned long node, int (*it)(const __be32 *prop,
+				     const char *uname, unsigned int len, void *data),
+			   void *data)
 {
 	const void *blob = initial_boot_params;
-	int node;
+	const __be32 *propp;
+	const char *namep;
+	int offset, rc = 0, len;
 
-	fdt_for_each_subnode(node, blob, parent) {
-		const char *pathp;
-		int rc;
+	if (!blob)
+		return 0;
 
-		pathp = fdt_get_name(blob, node, NULL);
-		if (*pathp == '/')
-			pathp = kbasename(pathp);
-		rc = it(node, pathp, data);
-		if (rc)
-			return rc;
+	for (offset = fdt_first_property_offset(blob, node);
+	     offset >= 0 && offset >= node && !rc;
+	     offset = fdt_next_property_offset(blob, offset)) {
+
+		propp = fdt_getprop_by_offset(blob, offset, &namep, &len);
+		rc = it(propp, namep, len, data);
 	}
-	return 0;
+	return rc;
 }
 
 /**
@@ -688,7 +872,7 @@ int __init of_scan_flat_dt_subnodes(unsigned long parent,
  * @return offset of the subnode, or -FDT_ERR_NOTFOUND if there is none
  */
 
-int __init of_get_flat_dt_subnode_by_name(unsigned long node, const char *uname)
+int of_get_flat_dt_subnode_by_name(unsigned long node, const char *uname)
 {
 	return fdt_subnode_offset(initial_boot_params, node, uname);
 }
@@ -699,6 +883,14 @@ int __init of_get_flat_dt_subnode_by_name(unsigned long node, const char *uname)
 unsigned long __init of_get_flat_dt_root(void)
 {
 	return 0;
+}
+
+/**
+ * of_get_flat_dt_size - Return the total size of the FDT
+ */
+int __init of_get_flat_dt_size(void)
+{
+	return fdt_totalsize(initial_boot_params);
 }
 
 /**
@@ -714,38 +906,6 @@ const void *__init of_get_flat_dt_prop(unsigned long node, const char *name,
 }
 
 /**
- * of_fdt_is_compatible - Return true if given node from the given blob has
- * compat in its compatible list
- * @blob: A device tree blob
- * @node: node to test
- * @compat: compatible string to compare with compatible list.
- *
- * On match, returns a non-zero value with smaller values returned for more
- * specific compatible values.
- */
-static int of_fdt_is_compatible(const void *blob,
-		      unsigned long node, const char *compat)
-{
-	const char *cp;
-	int cplen;
-	unsigned long l, score = 0;
-
-	cp = fdt_getprop(blob, node, "compatible", &cplen);
-	if (cp == NULL)
-		return 0;
-	while (cplen > 0) {
-		score++;
-		if (of_compat_cmp(cp, compat, strlen(compat)) == 0)
-			return score;
-		l = strlen(cp) + 1;
-		cp += l;
-		cplen -= l;
-	}
-
-	return 0;
-}
-
-/**
  * of_flat_dt_is_compatible - Return true if given node has compat in compatible list
  * @node: node to test
  * @compat: compatible string to compare with compatible list.
@@ -758,29 +918,9 @@ int __init of_flat_dt_is_compatible(unsigned long node, const char *compat)
 /**
  * of_flat_dt_match - Return true if node matches a list of compatible values
  */
-static int __init of_flat_dt_match(unsigned long node, const char *const *compat)
+int __init of_flat_dt_match(unsigned long node, const char *const *compat)
 {
-	unsigned int tmp, score = 0;
-
-	if (!compat)
-		return 0;
-
-	while (*compat) {
-		tmp = of_fdt_is_compatible(initial_boot_params, node, *compat);
-		if (tmp && (score == 0 || (tmp < score)))
-			score = tmp;
-		compat++;
-	}
-
-	return score;
-}
-
-/**
- * of_get_flat_dt_prop - Given a node in the flat blob, return the phandle
- */
-uint32_t __init of_get_flat_dt_phandle(unsigned long node)
-{
-	return fdt_get_phandle(initial_boot_params, node);
+	return of_fdt_match(initial_boot_params, node, compat);
 }
 
 struct fdt_scan_status {
@@ -853,20 +993,15 @@ const void * __init of_flat_dt_match_machine(const void *default_match,
 }
 
 #ifdef CONFIG_BLK_DEV_INITRD
+#ifndef __early_init_dt_declare_initrd
 static void __early_init_dt_declare_initrd(unsigned long start,
 					   unsigned long end)
 {
-	/* ARM64 would cause a BUG to occur here when CONFIG_DEBUG_VM is
-	 * enabled since __va() is called too early. ARM64 does make use
-	 * of phys_initrd_start/phys_initrd_size so we can skip this
-	 * conversion.
-	 */
-	if (!IS_ENABLED(CONFIG_ARM64)) {
-		initrd_start = (unsigned long)__va(start);
-		initrd_end = (unsigned long)__va(end);
-		initrd_below_start_ok = 1;
-	}
+	initrd_start = (unsigned long)__va(start);
+	initrd_end = (unsigned long)__va(end);
+	initrd_below_start_ok = 1;
 }
+#endif
 
 /**
  * early_init_dt_check_for_initrd - Decode initrd location from flat tree
@@ -891,8 +1026,6 @@ static void __init early_init_dt_check_for_initrd(unsigned long node)
 	end = of_read_number(prop, len/4);
 
 	__early_init_dt_declare_initrd(start, end);
-	phys_initrd_start = start;
-	phys_initrd_size = end - start;
 
 	pr_debug("initrd_start=0x%llx  initrd_end=0x%llx\n",
 		 (unsigned long long)start, (unsigned long long)end);
@@ -990,19 +1123,30 @@ u64 __init dt_mem_next_cell(int s, const __be32 **cellp)
 	return of_read_number(p, s);
 }
 
+struct early_init_dt_scan_memory_iter {
+	void (*func)(struct early_init_dt_scan_memory_iter *self, u64 base, u64 size);
+};
+
 /**
- * early_init_dt_scan_memory - Look for and parse memory nodes
+ * early_init_dt_scan_memory - Look for an parse memory nodes
  */
 int __init early_init_dt_scan_memory(unsigned long node, const char *uname,
 				     int depth, void *data)
 {
+	struct early_init_dt_scan_memory_iter *iter = data;
 	const char *type = of_get_flat_dt_prop(node, "device_type", NULL);
 	const __be32 *reg, *endp;
 	int l;
-	bool hotpluggable;
 
 	/* We are scanning "memory" nodes only */
-	if (type == NULL || strcmp(type, "memory") != 0)
+	if (type == NULL) {
+		/*
+		 * The longtrail doesn't have a device_type on the
+		 * /memory node, so look for the node called /memory@0.
+		 */
+		if (!IS_ENABLED(CONFIG_PPC32) || depth != 1 || strcmp(uname, "memory@0") != 0)
+			return 0;
+	} else if (strcmp(type, "memory") != 0)
 		return 0;
 
 	reg = of_get_flat_dt_prop(node, "linux,usable-memory", &l);
@@ -1012,7 +1156,6 @@ int __init early_init_dt_scan_memory(unsigned long node, const char *uname,
 		return 0;
 
 	endp = reg + (l / sizeof(__be32));
-	hotpluggable = of_get_flat_dt_prop(node, "hotpluggable", NULL);
 
 	pr_debug("memory scan node %s, reg size %d,\n", uname, l);
 
@@ -1027,17 +1170,103 @@ int __init early_init_dt_scan_memory(unsigned long node, const char *uname,
 		pr_debug(" - %llx ,  %llx\n", (unsigned long long)base,
 		    (unsigned long long)size);
 
-		early_init_dt_add_memory_arch(base, size);
-
-		if (!hotpluggable)
-			continue;
-
-		if (early_init_dt_mark_hotplug_memory_arch(base, size))
-			pr_warn("failed to mark hotplug range 0x%llx - 0x%llx\n",
-				base, base + size);
+		if (iter)
+			iter->func(iter, base, size);
+		else
+			early_init_dt_add_memory_arch(base, size);
 	}
 
 	return 0;
+}
+
+struct early_init_dt_is_available_memory_scan_data {
+	struct early_init_dt_scan_memory_iter ram_iter;
+	struct early_init_dt_scan_reserved_iter reserved_iter;
+
+	phys_addr_t base;
+	phys_addr_t size;
+
+	bool in_ram;
+	bool in_reserved;
+};
+
+static void __init
+__early_init_dt_is_available_memory_iter(struct early_init_dt_scan_memory_iter *iter,
+					 u64 base, u64 size)
+{
+	struct early_init_dt_is_available_memory_scan_data *data =
+		container_of(iter, struct early_init_dt_is_available_memory_scan_data, ram_iter);
+	phys_addr_t ram_base = base, ram_end = base + size, chk_end = data->base + data->size;
+
+	if (data->base >= base && data->base + data->size < base + size)
+		data->in_ram = true;
+	else
+		pr_err("[%pa, %pa) is not contained in the RAM region at [%pa, %pa)\n",
+		       &data->base, &chk_end, &ram_base, &ram_end);
+}
+
+static void __init
+__early_init_dt_is_reserved_memory_iter(struct early_init_dt_scan_reserved_iter *iter,
+					u64 base, u64 size)
+{
+	struct early_init_dt_is_available_memory_scan_data *data =
+		container_of(iter, struct early_init_dt_is_available_memory_scan_data, reserved_iter);
+	phys_addr_t res_base = base, res_end = base + size, chk_end = data->base + data->size;
+
+	if (!(base + size < data->base || base >= data->base + data->size)) {
+		pr_err("[%pa, %pa) overlaps the reserved region at [%pa, %pa)\n",
+		       &data->base, &chk_end, &res_base, &res_end);
+		data->in_reserved = true;
+	}
+}
+
+bool __init early_init_dt_is_available_memory(phys_addr_t base,
+					      phys_addr_t size)
+{
+	phys_addr_t end = base + size;
+	phys_addr_t fdt_base = __pa(initial_boot_params);
+	phys_addr_t fdt_size = fdt_totalsize(initial_boot_params);
+	struct early_init_dt_is_available_memory_scan_data scan_data = {
+		.ram_iter.func = __early_init_dt_is_available_memory_iter,
+		.reserved_iter.func = __early_init_dt_is_reserved_memory_iter,
+		.base = base,
+		.size = size,
+		.in_ram = false,
+		.in_reserved = false,
+	};
+	int n;
+
+	for (n = 0; ; n++) {
+		unsigned long long rsv_base, rsv_size;
+
+		fdt_get_mem_rsv(initial_boot_params, n, &rsv_base, &rsv_size);
+		if (!rsv_size)
+			break;
+
+		if (!(end < rsv_base || base >= rsv_base + rsv_size)) {
+			phys_addr_t pa_rsv_base = rsv_base;
+			phys_addr_t pa_rsv_end = rsv_base + rsv_size;
+
+			pr_err("found overlapping memory at [%pa, %pa) (/memreserve/)\n",
+			       &pa_rsv_base, &pa_rsv_end);
+			return false;
+		}
+	}
+
+	if (!(end < fdt_base || base >= fdt_base + fdt_size)) {
+		phys_addr_t fdt_end = fdt_base + fdt_size;
+
+		pr_err("found overlapping memory at [%pa, %pa) (fdt)\n",
+		       &fdt_base, &fdt_end);
+		return false;
+	}
+
+	of_scan_flat_dt(__fdt_scan_reserved_mem, &scan_data.reserved_iter);
+	of_scan_flat_dt(__fdt_scan_reserved_mem_avm, &scan_data.reserved_iter);
+
+	of_scan_flat_dt(early_init_dt_scan_memory, &scan_data.ram_iter);
+
+	return scan_data.in_ram && !scan_data.in_reserved;
 }
 
 int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
@@ -1045,8 +1274,6 @@ int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 {
 	int l;
 	const char *p;
-	const void *rng_seed;
-	char *q = data;
 
 	pr_debug("search \"chosen\", depth: %d, uname: %s\n", depth, uname);
 
@@ -1059,17 +1286,10 @@ int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 	/* Retrieve command line */
 	p = of_get_flat_dt_prop(node, "bootargs", &l);
 	if (p != NULL && l > 0)
-		strlcpy(data, p, min(l, COMMAND_LINE_SIZE));
+		strlcpy(data, p, min((int)l, COMMAND_LINE_SIZE));
 	p = of_get_flat_dt_prop(node, "bootargs-append", &l);
 	if (p != NULL && l > 0)
 		strlcat(data, p, min_t(int, strlen(data) + (int)l, COMMAND_LINE_SIZE));
-	p = of_get_flat_dt_prop(node, "bootargs-prepend", &l);
-	if (p != NULL && l > 0 && l < COMMAND_LINE_SIZE) {
-		/* XXX: This may truncate the command line. */
-		memmove(&q[l - 1], q, COMMAND_LINE_SIZE - l + 1);
-		memcpy(q, p, l - 1);
-		q[COMMAND_LINE_SIZE - 1] = 0;
-	}
 
 	/*
 	 * CONFIG_CMDLINE is meant to be a default in case nothing else
@@ -1091,22 +1311,11 @@ int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 
 	pr_debug("Command line is: %s\n", (char*)data);
 
-	rng_seed = of_get_flat_dt_prop(node, "rng-seed", &l);
-	if (rng_seed && l > 0) {
-		add_bootloader_randomness(rng_seed, l);
-
-		/* try to clear seed so it won't be found. */
-		fdt_nop_property(initial_boot_params, node, "rng-seed");
-
-		/* update CRC check value */
-		of_fdt_crc32 = crc32_be(~0, initial_boot_params,
-				fdt_totalsize(initial_boot_params));
-	}
-
 	/* break now */
 	return 1;
 }
 
+#ifdef CONFIG_HAVE_MEMBLOCK
 #ifndef MIN_MEMBLOCK_ADDR
 #define MIN_MEMBLOCK_ADDR	__pa(PAGE_OFFSET)
 #endif
@@ -1118,30 +1327,15 @@ void __init __weak early_init_dt_add_memory_arch(u64 base, u64 size)
 {
 	const u64 phys_offset = MIN_MEMBLOCK_ADDR;
 
-	if (size < PAGE_SIZE - (base & ~PAGE_MASK)) {
-		pr_warn("Ignoring memory block 0x%llx - 0x%llx\n",
-			base, base + size);
-		return;
-	}
-
 	if (!PAGE_ALIGNED(base)) {
+		if (size < PAGE_SIZE - (base & ~PAGE_MASK)) {
+			pr_warn("Ignoring memory block 0x%llx - 0x%llx\n",
+				base, base + size);
+			return;
+		}
 		size -= PAGE_SIZE - (base & ~PAGE_MASK);
 		base = PAGE_ALIGN(base);
 	}
-
-
-#ifndef CONFIG_PHYS_ADDR_T_64BIT
-	if (base + size > ULONG_MAX) {
-		pr_crit("Truncating memory at 0x%08llx to fit in 32-bit physical address space\n",
-				(long long)base);
-		/*
-		 * To ensure bank->start + bank->size is representable in
-		 * 32 bits, we use ULONG_MAX as the upper limit rather than 4GB.
-		 * This means we lose a page after masking.
-		 */
-		size = ULONG_MAX - base;
-	}
-#endif
 	size &= PAGE_MASK;
 
 	if (base > MAX_MEMBLOCK_ADDR) {
@@ -1170,11 +1364,6 @@ void __init __weak early_init_dt_add_memory_arch(u64 base, u64 size)
 	memblock_add(base, size);
 }
 
-int __init __weak early_init_dt_mark_hotplug_memory_arch(u64 base, u64 size)
-{
-	return memblock_mark_hotplug(base, size);
-}
-
 int __init __weak early_init_dt_reserve_memory_arch(phys_addr_t base,
 					phys_addr_t size, bool nomap)
 {
@@ -1183,16 +1372,34 @@ int __init __weak early_init_dt_reserve_memory_arch(phys_addr_t base,
 	return memblock_reserve(base, size);
 }
 
-static void * __init early_init_dt_alloc_memory_arch(u64 size, u64 align)
+/*
+ * called from unflatten_device_tree() to bootstrap devicetree itself
+ * Architectures can override this definition if memblock isn't used
+ */
+void * __init __weak early_init_dt_alloc_memory_arch(u64 size, u64 align)
 {
-	void *ptr = memblock_alloc(size, align);
-
-	if (!ptr)
-		panic("%s: Failed to allocate %llu bytes align=0x%llx\n",
-		      __func__, size, align);
-
-	return ptr;
+	return __va(memblock_alloc(size, align));
 }
+#else
+void __init __weak early_init_dt_add_memory_arch(u64 base, u64 size)
+{
+	WARN_ON(1);
+}
+
+int __init __weak early_init_dt_reserve_memory_arch(phys_addr_t base,
+					phys_addr_t size, bool nomap)
+{
+	pr_err("Reserved memory not supported, ignoring range %pa - %pa%s\n",
+		  &base, &size, nomap ? " (nomap)" : "");
+	return -ENOSYS;
+}
+
+void * __init __weak early_init_dt_alloc_memory_arch(u64 size, u64 align)
+{
+	WARN_ON(1);
+	return NULL;
+}
+#endif
 
 bool __init early_init_dt_verify(void *params)
 {
@@ -1213,12 +1420,8 @@ bool __init early_init_dt_verify(void *params)
 
 void __init early_init_dt_scan_nodes(void)
 {
-	int rc = 0;
-
 	/* Retrieve various information from the /chosen node */
-	rc = of_scan_flat_dt(early_init_dt_scan_chosen, boot_command_line);
-	if (!rc)
-		pr_warn("No chosen node found, continuing without\n");
+	of_scan_flat_dt(early_init_dt_scan_chosen, boot_command_line);
 
 	/* Initialize {size,address}-cells info */
 	of_scan_flat_dt(early_init_dt_scan_root, NULL);
@@ -1254,8 +1457,6 @@ void __init unflatten_device_tree(void)
 
 	/* Get pointer to "/chosen" and "/aliases" nodes for use everywhere */
 	of_alias_scan(early_init_dt_alloc_memory_arch);
-
-	unittest_unflatten_overlay_base();
 }
 
 /**

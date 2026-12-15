@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-only
 #
 # 802.1d Ethernet Bridging
 #
@@ -18,7 +17,7 @@ config BRIDGE
 	  other third party bridge products.
 
 	  In order to use the Ethernet bridge, you'll need the bridge
-	  configuration tools; see <file:Documentation/networking/bridge.rst>
+	  configuration tools; see <file:Documentation/networking/bridge.txt>
 	  for location. Please read the Bridge mini-HOWTO for more
 	  information.
 
@@ -36,6 +35,7 @@ config BRIDGE
 
 config AVM_BRIDGE_FLOOD_RATELIMITER
 	bool "Port flood rate limiting"
+	depends on AVM_ENHANCED
 	depends on BRIDGE
 	default y
 	---help---
@@ -91,3 +91,16 @@ config BRIDGE_DEFAULT_FDB_MAX_LEARNED
 	  The default of 0 disables the limit.
 
 	  If unsure, say 0.
+
+config MCAST_PROXY
+	tristate "MCAST Proxy support"
+	depends on m
+	default n
+	help
+	  Lantiq Multicast Proxy support
+
+config MCAST_SNOOPING
+	bool "MCAST Snooping support"
+	default n
+	help
+	  Lantiq Multicast Snooping support

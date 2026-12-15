@@ -37,6 +37,9 @@
 	mfc0	t0, CP0_STATUS
 	or	t0, ST0_CU0|\set|0x1f|\clr
 	xor	t0, 0x1f|\clr
+#ifdef CONFIG_CPU_HAS_DSP_ASE
+	or      t0, ST0_MX
+#endif
 	mtc0	t0, CP0_STATUS
 	.set	noreorder
 	sll	zero,3				# ehb
@@ -47,7 +50,11 @@
 #ifdef CONFIG_64BIT
 	setup_c0_status ST0_KX 0
 #else
+#ifdef CONFIG_CPU_HAS_DSP_ASE
+	setup_c0_status ST0_MX 0
+#else
 	setup_c0_status 0 0
+#endif
 #endif
 	.endm
 
@@ -77,7 +84,7 @@ EXPORT(_stext)
 	 */
 FEXPORT(__kernel_entry)
 	j	kernel_entry
-#endif /* CONFIG_BOOT_RAW */
+#endif
 
 #ifdef CONFIG_IMAGE_CMDLINE_HACK
 	.ascii	"CMDLINE:"
@@ -88,7 +95,15 @@ EXPORT(__image_cmdline)
 	__REF
 
 NESTED(kernel_entry, 16, sp)			# kernel entry point
+#ifdef CONFIG_AVM_FW_INFO_EMBED
+	b   9f
+	nop
 
+	.word	__avm_kernel_config_start
+
+
+9:
+#endif
 	kernel_entry_setup			# cpu specific setup
 
 	setup_c0_status_pri
@@ -100,26 +115,24 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 0:
 
 #ifdef CONFIG_USE_OF
-#if defined(CONFIG_MIPS_RAW_APPENDED_DTB) || \
-	defined(CONFIG_MIPS_ELF_APPENDED_DTB)
-
+#ifdef CONFIG_MIPS_RAW_APPENDED_DTB
 	PTR_LA		t2, __appended_dtb
 
 #ifdef CONFIG_CPU_BIG_ENDIAN
 	li		t1, 0xd00dfeed
-#else  /* !CONFIG_CPU_BIG_ENDIAN */
+#else
 	li		t1, 0xedfe0dd0
-#endif /* !CONFIG_CPU_BIG_ENDIAN */
+#endif
 	lw		t0, (t2)
 	beq		t0, t1, dtb_found
-#endif /* CONFIG_MIPS_RAW_APPENDED_DTB || CONFIG_MIPS_ELF_APPENDED_DTB */
+#endif
 	li		t1, -2
 	move		t2, a1
 	beq		a0, t1, dtb_found
 
 	li		t2, 0
 dtb_found:
-#endif /* CONFIG_USE_OF */
+#endif
 	PTR_LA		t0, __bss_start		# clear .bss
 	LONG_S		zero, (t0)
 	PTR_LA		t1, __bss_stop - LONGSIZE
@@ -164,9 +177,9 @@ dtb_found:
 	 * newly sync'd icache.
 	 */
 	jr.hb		v0
-#else  /* !CONFIG_RELOCATABLE */
+#else
 	j		start_kernel
-#endif /* !CONFIG_RELOCATABLE */
+#endif
 	END(kernel_entry)
 
 #ifdef CONFIG_SMP
@@ -174,9 +187,18 @@ dtb_found:
  * SMP slave cpus entry point.	Board specific code for bootstrap calls this
  * function after setting up the stack and gp registers.
  */
+.global smp_bootstrap_end
+
 NESTED(smp_bootstrap, 16, sp)
 	smp_slave_setup
 	setup_c0_status_sec
-	j	start_secondary
-	END(smp_bootstrap)
+#ifdef CONFIG_EVA
+	PTR_LA  t9, start_secondary
+	jr      t9
+	.align  8
+#else
+	j       start_secondary
+#endif /* CONFIG_EVA */
+        END(smp_bootstrap)
+smp_bootstrap_end:
 #endif /* CONFIG_SMP */

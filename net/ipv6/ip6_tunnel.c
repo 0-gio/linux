@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	IPv6 tunneling device
  *	Linux INET6 implementation
@@ -12,8 +11,13 @@
  *
  *      RFC 2473
  *
- *      Changes:
- *      Steven Barth <cyrus@openwrt.org>:           MAP-E FMR support
+ *	This program is free software; you can redistribute it and/or
+ *      modify it under the terms of the GNU General Public License
+ *      as published by the Free Software Foundation; either version
+ *      2 of the License, or (at your option) any later version.
+ *
+ *	Changes:
+ * Steven Barth <cyrus@openwrt.org>:		MAP-E FMR support
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -39,8 +43,8 @@
 #include <linux/slab.h>
 #include <linux/hash.h>
 #include <linux/etherdevice.h>
-
-#include <linux/uaccess.h>
+#include <linux/inet.h>
+#include <asm/uaccess.h>
 #include <linux/atomic.h>
 
 #include <net/icmp.h>
@@ -80,8 +84,14 @@ static u32 HASH(const struct in6_addr *addr)
 static int ip6_tnl_dev_init(struct net_device *dev);
 static void ip6_tnl_dev_setup(struct net_device *dev);
 static struct rtnl_link_ops ip6_link_ops __read_mostly;
+static int ipmap_parm_from_user(struct map_rule_parm *p_rule,
+				struct __ip6_tnl_parm *p2, struct net *net, struct ip6_tnl **tl);
+static void ipmap_parm_to_user(struct __ip6_tnl_fmr *fmrs,
+			       struct map_rule_parm *p_rule);
+static int del_fmr(struct map_rule_parm *p_rule, struct net *net);
+static int if_map_parm_unique(struct ip6_tnl *t, struct map_rule_parm *p_rule);
 
-static unsigned int ip6_tnl_net_id __read_mostly;
+static int ip6_tnl_net_id __read_mostly;
 struct ip6_tnl_net {
 	/* the IPv6 tunnel fallback device */
 	struct net_device *fb_tnl_dev;
@@ -122,24 +132,6 @@ static struct net_device_stats *ip6_get_stats(struct net_device *dev)
 	return &dev->stats;
 }
 
-/*
- * Update offload stats
- */
-void ip6_update_offload_stats(struct net_device *dev, void *ptr)
-{
-	struct pcpu_sw_netstats *tstats = per_cpu_ptr(dev->tstats, 0);
-	const struct pcpu_sw_netstats *offload_stats =
-					(struct pcpu_sw_netstats *)ptr;
-
-	u64_stats_update_begin(&tstats->syncp);
-	tstats->tx_packets += offload_stats->tx_packets;
-	tstats->tx_bytes   += offload_stats->tx_bytes;
-	tstats->rx_packets += offload_stats->rx_packets;
-	tstats->rx_bytes   += offload_stats->rx_bytes;
-	u64_stats_update_end(&tstats->syncp);
-}
-EXPORT_SYMBOL(ip6_update_offload_stats);
-
 /**
  * ip6_tnl_lookup - fetch tunnel matching the end-point addresses
  *   @remote: the address of the tunnel exit-point
@@ -165,7 +157,7 @@ ip6_tnl_lookup(struct net *net, const struct in6_addr *remote, const struct in6_
 
 	for_each_ip6_tunnel_rcu(ip6n->tnls_r_l[hash]) {
 		if (!ipv6_addr_equal(local, &t->parms.laddr) ||
-				!(t->dev->flags & IFF_UP))
+		    !(t->dev->flags & IFF_UP))
 			continue;
 
 		if (ipv6_addr_equal(remote, &t->parms.raddr))
@@ -173,7 +165,7 @@ ip6_tnl_lookup(struct net *net, const struct in6_addr *remote, const struct in6_
 
 		for (fmr = t->parms.fmrs; fmr; fmr = fmr->next) {
 			if (ipv6_prefix_equal(remote, &fmr->ip6_prefix,
-					fmr->ip6_prefix_len))
+					      fmr->ip6_prefix_len))
 				return t;
 		}
 	}
@@ -196,7 +188,7 @@ ip6_tnl_lookup(struct net *net, const struct in6_addr *remote, const struct in6_
 	}
 
 	t = rcu_dereference(ip6n->collect_md_tun);
-	if (t && t->dev->flags & IFF_UP)
+	if (t)
 		return t;
 
 	t = rcu_dereference(ip6n->tnls_wc[0]);
@@ -279,6 +271,7 @@ static void ip6_dev_free(struct net_device *dev)
 	gro_cells_destroy(&t->gro_cells);
 	dst_cache_destroy(&t->dst_cache);
 	free_percpu(dev->tstats);
+	free_netdev(dev);
 }
 
 static int ip6_tnl_create2(struct net_device *dev)
@@ -348,7 +341,7 @@ static struct ip6_tnl *ip6_tnl_create(struct net *net, struct __ip6_tnl_parm *p)
 	return t;
 
 failed_free:
-	free_netdev(dev);
+	ip6_dev_free(dev);
 failed:
 	return ERR_PTR(err);
 }
@@ -451,7 +444,7 @@ __u16 ip6_tnl_parse_tlv_enc_lim(struct sk_buff *skb, __u8 *raw)
 				break;
 			optlen = 8;
 		} else if (nexthdr == NEXTHDR_AUTH) {
-			optlen = ipv6_authlen(hdr);
+			optlen = (hdr->hdrlen + 2) << 2;
 		} else {
 			optlen = ipv6_optlen(hdr);
 		}
@@ -504,16 +497,15 @@ static int
 ip6_tnl_err(struct sk_buff *skb, __u8 ipproto, struct inet6_skb_parm *opt,
 	    u8 *type, u8 *code, int *msg, __u32 *info, int offset)
 {
-	const struct ipv6hdr *ipv6h = (const struct ipv6hdr *)skb->data;
-	struct net *net = dev_net(skb->dev);
+	const struct ipv6hdr *ipv6h = (const struct ipv6hdr *) skb->data;
+	struct ip6_tnl *t;
+	int rel_msg = 0;
 	u8 rel_type = ICMPV6_DEST_UNREACH;
 	u8 rel_code = ICMPV6_ADDR_UNREACH;
-	__u32 rel_info = 0;
-	struct ip6_tnl *t;
-	int err = -ENOENT;
-	int rel_msg = 0;
 	u8 tproto;
+	__u32 rel_info = 0;
 	__u16 len;
+	int err = -ENOENT;
 
 	/* If the packet doesn't contain the original IPv6 header we are
 	   in trouble since we might need the source address for further
@@ -524,15 +516,16 @@ ip6_tnl_err(struct sk_buff *skb, __u8 ipproto, struct inet6_skb_parm *opt,
 	if (!t)
 		goto out;
 
-	tproto = READ_ONCE(t->parms.proto);
+	tproto = ACCESS_ONCE(t->parms.proto);
 	if (tproto != ipproto && tproto != 0)
 		goto out;
 
 	err = 0;
 
 	switch (*type) {
+		__u32 teli;
 		struct ipv6_tlv_tnl_enc_lim *tel;
-		__u32 mtu, teli;
+		__u32 mtu;
 	case ICMPV6_DEST_UNREACH:
 		net_dbg_ratelimited("%s: Path to destination invalid or inactive!\n",
 				    t->parms.name);
@@ -563,11 +556,11 @@ ip6_tnl_err(struct sk_buff *skb, __u8 ipproto, struct inet6_skb_parm *opt,
 		}
 		break;
 	case ICMPV6_PKT_TOOBIG:
-		ip6_update_pmtu(skb, net, htonl(*info), 0, 0,
-				sock_net_uid(net, NULL));
 		mtu = *info - offset;
 		if (mtu < IPV6_MIN_MTU)
 			mtu = IPV6_MIN_MTU;
+		t->dev->mtu = mtu;
+
 		len = sizeof(*ipv6h) + ntohs(ipv6h->payload_len);
 		if (len > mtu) {
 			rel_type = ICMPV6_PKT_TOOBIG;
@@ -575,10 +568,6 @@ ip6_tnl_err(struct sk_buff *skb, __u8 ipproto, struct inet6_skb_parm *opt,
 			rel_info = mtu;
 			rel_msg = 1;
 		}
-		break;
-	case NDISC_REDIRECT:
-		ip6_redirect(skb, net, skb->dev->ifindex, 0,
-			     sock_net_uid(net, NULL));
 		break;
 	}
 
@@ -596,12 +585,13 @@ static int
 ip4ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
 	   u8 type, u8 code, int offset, __be32 info)
 {
-	__u32 rel_info = ntohl(info);
-	const struct iphdr *eiph;
-	struct sk_buff *skb2;
-	int err, rel_msg = 0;
+	int rel_msg = 0;
 	u8 rel_type = type;
 	u8 rel_code = code;
+	__u32 rel_info = ntohl(info);
+	int err;
+	struct sk_buff *skb2;
+	const struct iphdr *eiph;
 	struct rtable *rt;
 	struct flowi4 fl4;
 
@@ -626,6 +616,9 @@ ip4ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
 		rel_type = ICMP_DEST_UNREACH;
 		rel_code = ICMP_FRAG_NEEDED;
 		break;
+	case NDISC_REDIRECT:
+		rel_type = ICMP_REDIRECT;
+		rel_code = ICMP_REDIR_HOST;
 	default:
 		return 0;
 	}
@@ -644,26 +637,33 @@ ip4ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
 	eiph = ip_hdr(skb2);
 
 	/* Try to guess incoming interface */
-	rt = ip_route_output_ports(dev_net(skb->dev), &fl4, NULL, eiph->saddr,
-				   0, 0, 0, IPPROTO_IPIP, RT_TOS(eiph->tos), 0);
+	rt = ip_route_output_ports(dev_net(skb->dev), &fl4, NULL,
+				   eiph->saddr, 0,
+				   0, 0,
+				   IPPROTO_IPIP, RT_TOS(eiph->tos), 0);
 	if (IS_ERR(rt))
 		goto out;
 
 	skb2->dev = rt->dst.dev;
-	ip_rt_put(rt);
 
 	/* route "incoming" packet */
 	if (rt->rt_flags & RTCF_LOCAL) {
+		ip_rt_put(rt);
+		rt = NULL;
 		rt = ip_route_output_ports(dev_net(skb->dev), &fl4, NULL,
-					   eiph->daddr, eiph->saddr, 0, 0,
-					   IPPROTO_IPIP, RT_TOS(eiph->tos), 0);
-		if (IS_ERR(rt) || rt->dst.dev->type != ARPHRD_TUNNEL6) {
+					   eiph->daddr, eiph->saddr,
+					   0, 0,
+					   IPPROTO_IPIP,
+					   RT_TOS(eiph->tos), 0);
+		if (IS_ERR(rt) ||
+		    rt->dst.dev->type != ARPHRD_TUNNEL6) {
 			if (!IS_ERR(rt))
 				ip_rt_put(rt);
 			goto out;
 		}
 		skb_dst_set(skb2, &rt->dst);
 	} else {
+		ip_rt_put(rt);
 		if (ip_route_input(skb2, eiph->daddr, eiph->saddr, eiph->tos,
 				   skb2->dev) ||
 		    skb_dst(skb2)->dev->type != ARPHRD_TUNNEL6)
@@ -675,8 +675,10 @@ ip4ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
 		if (rel_info > dst_mtu(skb_dst(skb2)))
 			goto out;
 
-		skb_dst_update_pmtu_no_confirm(skb2, rel_info);
+		skb_dst(skb2)->ops->update_pmtu(skb_dst(skb2), NULL, skb2, rel_info);
 	}
+	if (rel_type == ICMP_REDIRECT)
+		skb_dst(skb2)->ops->redirect(skb_dst(skb2), NULL, skb2);
 
 	icmp_send(skb2, rel_type, rel_code, htonl(rel_info));
 
@@ -689,10 +691,11 @@ static int
 ip6ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
 	   u8 type, u8 code, int offset, __be32 info)
 {
-	__u32 rel_info = ntohl(info);
-	int err, rel_msg = 0;
+	int rel_msg = 0;
 	u8 rel_type = type;
 	u8 rel_code = code;
+	__u32 rel_info = ntohl(info);
+	int err;
 
 	err = ip6_tnl_err(skb, IPPROTO_IPV6, opt, &rel_type, &rel_code,
 			  &rel_msg, &rel_info, offset);
@@ -712,7 +715,7 @@ ip6ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
 
 		/* Try to guess incoming interface */
 		rt = rt6_lookup(dev_net(skb->dev), &ipv6_hdr(skb2)->saddr,
-				NULL, 0, skb2, 0);
+				NULL, 0, 0);
 
 		if (rt && rt->dst.dev)
 			skb2->dev = rt->dst.dev;
@@ -791,11 +794,8 @@ int ip6_tnl_rcv_ctl(struct ip6_tnl *t,
 			ldev = dev_get_by_index_rcu(net, p->link);
 
 		if ((ipv6_addr_is_multicast(laddr) ||
-		     likely(ipv6_chk_addr_and_flags(net, laddr, ldev, false,
-						    0, IFA_F_TENTATIVE))) &&
-		    ((p->flags & IP6_TNL_F_ALLOW_LOCAL_REMOTE) ||
-		     likely(!ipv6_chk_addr_and_flags(net, raddr, ldev, true,
-						     0, IFA_F_TENTATIVE))))
+		     likely(ipv6_chk_addr(net, laddr, ldev, 0))) &&
+		    likely(!ipv6_chk_addr(net, raddr, NULL, 0)))
 			ret = 1;
 	}
 	return ret;
@@ -810,27 +810,22 @@ EXPORT_SYMBOL_GPL(ip6_tnl_rcv_ctl);
  *   @xmit: Calculate for xmit or rcv
  **/
 static void ip4ip6_fmr_calc(struct in6_addr *dest,
-		const struct iphdr *iph, const uint8_t *end,
-		const struct __ip6_tnl_fmr *fmr, bool xmit, bool draft03)
+			    const struct iphdr *iph, const uint8_t *end,
+			    const struct __ip6_tnl_fmr *fmr, bool xmit)
 {
 	int psidlen = fmr->ea_len - (32 - fmr->ip4_prefix_len);
 	u8 *portp = NULL;
 	bool use_dest_addr;
 	const struct iphdr *dsth = iph;
 
-	if ((u8*)dsth >= end)
+	if ((u8 *)dsth >= end)
 		return;
 
 	/* find significant IP header */
 	if (iph->protocol == IPPROTO_ICMP) {
-		struct icmphdr *ih = (struct icmphdr*)(((u8*)dsth) + dsth->ihl * 4);
-		if (ih && ((u8*)&ih[1]) <= end && (
-			ih->type == ICMP_DEST_UNREACH ||
-			ih->type == ICMP_SOURCE_QUENCH ||
-			ih->type == ICMP_TIME_EXCEEDED ||
-			ih->type == ICMP_PARAMETERPROB ||
-			ih->type == ICMP_REDIRECT))
-				dsth = (const struct iphdr*)&ih[1];
+		struct icmphdr *ih = (struct icmphdr *)(((u8 *)dsth) + dsth->ihl * 4);
+		if (ih && ((u8 *)&ih[1]) <= end && (ih->type == ICMP_DEST_UNREACH || ih->type == ICMP_SOURCE_QUENCH || ih->type == ICMP_TIME_EXCEEDED || ih->type == ICMP_PARAMETERPROB || ih->type == ICMP_REDIRECT))
+			dsth = (const struct iphdr *)&ih[1];
 	}
 
 	/* in xmit-path use dest port by default and source port only if
@@ -838,41 +833,36 @@ static void ip4ip6_fmr_calc(struct in6_addr *dest,
 	use_dest_addr = (xmit && dsth == iph) || (!xmit && dsth != iph);
 
 	/* get dst port */
-	if (((u8 *)&dsth[1]) <= end && (
-		dsth->protocol == IPPROTO_UDP ||
-		dsth->protocol == IPPROTO_TCP ||
-		dsth->protocol == IPPROTO_SCTP ||
-		dsth->protocol == IPPROTO_DCCP)) {
-			/* for UDP, TCP, SCTP and DCCP source and dest port
+	if (((u8 *)&dsth[1]) <= end && (dsth->protocol == IPPROTO_UDP ||
+					dsth->protocol == IPPROTO_TCP ||
+					dsth->protocol == IPPROTO_SCTP ||
+					dsth->protocol == IPPROTO_DCCP)) {
+		/* for UDP, TCP, SCTP and DCCP source and dest port
 			follow IPv4 header directly */
-			portp = ((u8*)dsth) + dsth->ihl * 4;
+		portp = ((u8 *)dsth) + dsth->ihl * 4;
 
-			if (use_dest_addr)
-				portp += sizeof(u16);
+		if (use_dest_addr)
+			portp += sizeof(u16);
 	} else if (iph->protocol == IPPROTO_ICMP) {
-		struct icmphdr *ih = (struct icmphdr*)(((u8*)dsth) + dsth->ihl * 4);
+		struct icmphdr *ih = (struct icmphdr *)(((u8 *)dsth) + dsth->ihl * 4);
 
 		/* use icmp identifier as port */
-		if (((u8 *)ih) <= end && (
-			(use_dest_addr && (
-			ih->type == ICMP_ECHOREPLY ||
-			ih->type == ICMP_TIMESTAMPREPLY ||
-			ih->type == ICMP_INFO_REPLY ||
-			ih->type == ICMP_ADDRESSREPLY)) ||
-			(!use_dest_addr && (
-			ih->type == ICMP_ECHO ||
-			ih->type == ICMP_TIMESTAMP ||
-			ih->type == ICMP_INFO_REQUEST ||
-			ih->type == ICMP_ADDRESS)
-			)))
-				portp = (u8*)&ih->un.echo.id;
+		if (((u8 *)&ih) <= end && ((use_dest_addr && (ih->type == ICMP_ECHOREPLY ||
+							      ih->type == ICMP_TIMESTAMPREPLY ||
+							      ih->type == ICMP_INFO_REPLY ||
+							      ih->type == ICMP_ADDRESSREPLY)) ||
+					   (!use_dest_addr && (ih->type == ICMP_ECHO ||
+							       ih->type == ICMP_TIMESTAMP ||
+							       ih->type == ICMP_INFO_REQUEST ||
+							       ih->type == ICMP_ADDRESS))))
+			portp = (u8 *)&ih->un.echo.id;
 	}
 
 	if ((portp && &portp[2] <= end) || psidlen == 0) {
 		int frombyte = fmr->ip6_prefix_len / 8;
 		int fromrem = fmr->ip6_prefix_len % 8;
 		int bytes = sizeof(struct in6_addr) - frombyte;
-		const u32 *addr = (use_dest_addr) ? &dsth->daddr : &dsth->saddr;
+		const u32 *addr = (use_dest_addr) ? &iph->daddr : &iph->saddr;
 		u64 eabits = ((u64)ntohl(*addr)) << (32 + fmr->ip4_prefix_len);
 		u64 t = 0;
 
@@ -896,28 +886,9 @@ static void ip4ip6_fmr_calc(struct in6_addr *dest,
 		/* insert eabits */
 		memcpy(&t, &dest->s6_addr[frombyte], bytes);
 		t = be64_to_cpu(t) & ~(((((u64)1) << fmr->ea_len) - 1)
-			<< (64 - fmr->ea_len - fromrem));
+				       << (64 - fmr->ea_len - fromrem));
 		t = cpu_to_be64(t | (eabits >> fromrem));
 		memcpy(&dest->s6_addr[frombyte], &t, bytes);
-		if (draft03) {
-			/**
-			 * Draft03 IPv6 address format
-			 * +--+---+---+---+---+---+---+---+---+
-			 * |PL|   8  16  24  32   40  48  56  |
-			 * +--+---+---+---+---+---+---+---+---+
-			 * |64| u | IPv4 address  |PSID   |0  |
-			 * +--+---+---+---+---+---+---+---+---+
-			 * Final specification IPv6 address format
-			 * +--+---+---+---+---+---+---+---+---+
-			 * |PL|   8  16  24  32   40  48  56  |
-			 * +--+---+---+---+---+---+---+---+---+
-			 * |64|   0   | IPv4 address  |PSID   |
-			 * +--+---+---+---+---+---+---+---+---+
-			 * We need move last six Bytes 1 byte forward
-			 */
-			memmove(&dest->s6_addr[9], &dest->s6_addr[10], 6);
-			dest->s6_addr[15] = 0;
-		}
 	}
 }
 
@@ -974,25 +945,22 @@ static int __ip6_tnl_rcv(struct ip6_tnl *tunnel, struct sk_buff *skb,
 	memset(skb->cb, 0, sizeof(struct inet6_skb_parm));
 
 	if (tpi->proto == htons(ETH_P_IP) && tunnel->parms.fmrs &&
-		!ipv6_addr_equal(&ipv6h->saddr, &tunnel->parms.raddr)) {
-			/* Packet didn't come from BR, so lookup FMR */
-			struct __ip6_tnl_fmr *fmr;
-			struct in6_addr expected = tunnel->parms.raddr;
-			for (fmr = tunnel->parms.fmrs; fmr; fmr = fmr->next)
-				if (ipv6_prefix_equal(&ipv6h->saddr,
-					&fmr->ip6_prefix, fmr->ip6_prefix_len))
-						break;
+	    !ipv6_addr_equal(&ipv6h->saddr, &tunnel->parms.raddr)) {
+		/* Packet didn't come from BR, so lookup FMR */
+		struct __ip6_tnl_fmr *fmr;
+		struct in6_addr expected = tunnel->parms.raddr;
+		for (fmr = tunnel->parms.fmrs; fmr; fmr = fmr->next)
+			if (ipv6_prefix_equal(&ipv6h->saddr,
+					      &fmr->ip6_prefix, fmr->ip6_prefix_len))
+				break;
 
-			/* Check that IPv6 matches IPv4 source to prevent spoofing */
-			if (fmr)
-				ip4ip6_fmr_calc(&expected, ip_hdr(skb),
-						skb_tail_pointer(skb), fmr, false,
-						tunnel->parms.draft03);
+		/* Check that IPv6 matches IPv4 source to prevent spoofing */
+		if (fmr)
+			ip4ip6_fmr_calc(&expected, ip_hdr(skb),
+					skb_tail_pointer(skb), fmr, false);
 
-			if (!ipv6_addr_equal(&ipv6h->saddr, &expected)) {
-				rcu_read_unlock();
-				goto drop;
-			}
+		if (!ipv6_addr_equal(&ipv6h->saddr, &expected))
+			goto drop;
 	}
 
 	__skb_tunnel_rx(skb, tunnel->dev, tunnel->net);
@@ -1021,15 +989,10 @@ static int __ip6_tnl_rcv(struct ip6_tnl *tunnel, struct sk_buff *skb,
 	if (tun_dst)
 		skb_dst_set(skb, (struct dst_entry *)tun_dst);
 
-	/* Reset the skb_iif to Tunnels interface index */
-	skb->skb_iif = tunnel->dev->ifindex;
-
 	gro_cells_receive(&tunnel->gro_cells, skb);
 	return 0;
 
 drop:
-	if (tun_dst)
-		dst_release((struct dst_entry *)tun_dst);
 	kfree_skb(skb);
 	return 0;
 }
@@ -1047,7 +1010,7 @@ int ip6_tnl_rcv(struct ip6_tnl *t, struct sk_buff *skb,
 	if (tpi->proto == htons(ETH_P_IP))
 		dscp_ecn_decapsulate = ip4ip6_dscp_ecn_decapsulate;
 
-	return __ip6_tnl_rcv(t, skb, tpi, tun_dst, dscp_ecn_decapsulate,
+	return __ip6_tnl_rcv(t, skb, tpi, NULL, dscp_ecn_decapsulate,
 			     log_ecn_err);
 }
 EXPORT_SYMBOL(ip6_tnl_rcv);
@@ -1077,7 +1040,7 @@ static int ipxip6_rcv(struct sk_buff *skb, u8 ipproto,
 	t = ip6_tnl_lookup(dev_net(skb->dev), &ipv6h->saddr, &ipv6h->daddr);
 
 	if (t) {
-		u8 tproto = READ_ONCE(t->parms.proto);
+		u8 tproto = ACCESS_ONCE(t->parms.proto);
 
 		if (tproto != ipproto && tproto != 0)
 			goto drop;
@@ -1100,6 +1063,7 @@ static int ipxip6_rcv(struct sk_buff *skb, u8 ipproto,
 	rcu_read_unlock();
 
 	return ret;
+
 drop:
 	rcu_read_unlock();
 	kfree_skb(skb);
@@ -1133,10 +1097,9 @@ static void init_tel_txopt(struct ipv6_tel_txoption *opt, __u8 encap_limit)
 	opt->dst_opt[5] = IPV6_TLV_PADN;
 	opt->dst_opt[6] = 1;
 
-	opt->ops.dst1opt = (struct ipv6_opt_hdr *) opt->dst_opt;
+	opt->ops.dst1opt = (struct ipv6_opt_hdr *)opt->dst_opt;
 	opt->ops.opt_nflen = 8;
 }
-
 
 /**
  * ip6_tnl_addr_conflict - compare packet addresses to tunnel's own
@@ -1166,9 +1129,6 @@ int ip6_tnl_xmit_ctl(struct ip6_tnl *t,
 	int ret = 0;
 	struct net *net = t->net;
 
-	if (t->parms.collect_md)
-		return 1;
-
 	if ((p->flags & IP6_TNL_F_CAP_XMIT) ||
 	    ((p->flags & IP6_TNL_F_CAP_PER_PACKET) &&
 	     (ip6_tnl_get_cap(t, laddr, raddr) & IP6_TNL_F_CAP_XMIT))) {
@@ -1178,16 +1138,13 @@ int ip6_tnl_xmit_ctl(struct ip6_tnl *t,
 		if (p->link)
 			ldev = dev_get_by_index_rcu(net, p->link);
 
-		if (unlikely(!ipv6_chk_addr_and_flags(net, laddr, ldev, false,
-						      0, IFA_F_TENTATIVE)))
-			pr_warn_ratelimited("%s xmit: Local address not yet configured!\n",
-					    p->name);
-		else if (!(p->flags & IP6_TNL_F_ALLOW_LOCAL_REMOTE) &&
-			 !ipv6_addr_is_multicast(raddr) &&
-			 unlikely(ipv6_chk_addr_and_flags(net, raddr, ldev,
-							  true, 0, IFA_F_TENTATIVE)))
-			pr_warn_ratelimited("%s xmit: Routing loop! Remote address found on this node!\n",
-					    p->name);
+		if (unlikely(!ipv6_chk_addr(net, laddr, ldev, 0)))
+			pr_warn("%s xmit: Local address not yet configured!\n",
+				p->name);
+		else if (!ipv6_addr_is_multicast(raddr) &&
+			 unlikely(ipv6_chk_addr(net, raddr, NULL, 0)))
+			pr_warn("%s xmit: Routing loop! Remote address found on this node!\n",
+				p->name);
 		else
 			ret = 1;
 		rcu_read_unlock();
@@ -1296,7 +1253,7 @@ route_lookup:
 			dst = NULL;
 			goto tx_err_link_failure;
 		}
-		if (t->parms.collect_md && ipv6_addr_any(&fl6->saddr) &&
+		if (t->parms.collect_md &&
 		    ipv6_dev_get_saddr(net, ip6_dst_idev(dst)->dev,
 				       &fl6->daddr, 0, &fl6->saddr))
 			goto tx_err_link_failure;
@@ -1319,12 +1276,20 @@ route_lookup:
 	mtu = max(mtu, skb->protocol == htons(ETH_P_IPV6) ?
 		       IPV6_MIN_MTU : IPV4_MIN_MTU);
 
-	skb_dst_update_pmtu_no_confirm(skb, mtu);
+	if (skb_dst(skb) && !t->parms.collect_md)
+		skb_dst(skb)->ops->update_pmtu(skb_dst(skb), NULL, skb, mtu);
 	if (skb->len - t->tun_hlen - eth_hlen > mtu && !skb_is_gso(skb)) {
+		if ((fl6->flowi6_proto == IPPROTO_IPIP)) {
+			struct iphdr *ipv4h = ip_hdr(skb);
+			if (!(ipv4h->frag_off & htons(IP_DF)))
+				goto ipv6_frag;
+		}
 		*pmtu = mtu;
 		err = -EMSGSIZE;
 		goto tx_err_dst_release;
 	}
+
+ipv6_frag:
 
 	if (t->err_count > 0) {
 		if (time_before(jiffies,
@@ -1367,15 +1332,6 @@ route_lookup:
 	}
 	skb_dst_set(skb, dst);
 
-	if (hop_limit == 0) {
-		if (skb->protocol == htons(ETH_P_IP))
-			hop_limit = ip_hdr(skb)->ttl;
-		else if (skb->protocol == htons(ETH_P_IPV6))
-			hop_limit = ipv6_hdr(skb)->hop_limit;
-		else
-			hop_limit = ip6_dst_hoplimit(dst);
-	}
-
 	/* Calculate max headroom for all the headers and adjust
 	 * needed_headroom if necessary.
 	 */
@@ -1402,9 +1358,11 @@ route_lookup:
 	ipv6h->nexthdr = proto;
 	ipv6h->saddr = fl6->saddr;
 	ipv6h->daddr = fl6->daddr;
-
-	/* Reset the skb_iif to Tunnels interface index */
-	skb->skb_iif = dev->ifindex;
+	if (fl6->flowi6_proto == IPPROTO_IPIP &&
+	    skb->dev->type == ARPHRD_TUNNEL6 &&
+	    (skb->len > ip6_skb_dst_mtu(skb))) {
+		skb->ignore_df = 1;
+	}
 	ip6tunnel_xmit(NULL, skb, dev);
 	return 0;
 tx_err_link_failure:
@@ -1421,18 +1379,22 @@ ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct ip6_tnl *t = netdev_priv(dev);
 	const struct iphdr  *iph;
+	struct __ip6_tnl_fmr *fmr;
 	int encap_limit = -1;
 	struct flowi6 fl6;
 	__u8 dsfield;
 	__u32 mtu;
 	u8 tproto;
 	int err;
-	struct __ip6_tnl_fmr *fmr;
+
+	/* ensure we can access the full inner ip header */
+	if (!pskb_may_pull(skb, sizeof(struct iphdr)))
+		return -1;
 
 	iph = ip_hdr(skb);
 	memset(&(IPCB(skb)->opt), 0, sizeof(IPCB(skb)->opt));
 
-	tproto = READ_ONCE(t->parms.proto);
+	tproto = ACCESS_ONCE(t->parms.proto);
 	if (tproto != IPPROTO_IPIP && tproto != 0)
 		return -1;
 
@@ -1447,7 +1409,6 @@ ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 		key = &tun_info->key;
 		memset(&fl6, 0, sizeof(fl6));
 		fl6.flowi6_proto = IPPROTO_IPIP;
-		fl6.saddr = key->u.ipv6.src;
 		fl6.daddr = key->u.ipv6.dst;
 		fl6.flowlabel = key->label;
 		dsfield =  key->tos;
@@ -1464,25 +1425,23 @@ ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 			dsfield = ip6_tclass(t->parms.flowinfo);
 		if (t->parms.flags & IP6_TNL_F_USE_ORIG_FWMARK)
 			fl6.flowi6_mark = skb->mark;
-		else
-			fl6.flowi6_mark = t->parms.fwmark;
 	}
 
 	fl6.flowi6_uid = sock_net_uid(dev_net(dev), NULL);
 	dsfield = INET_ECN_encapsulate(dsfield, ipv4_get_dsfield(iph));
 
-	/* try to find matching FMR */
+	/* try to find matching FMR (Forwarding Mapping Rules) */
 	for (fmr = t->parms.fmrs; fmr; fmr = fmr->next) {
 		unsigned mshift = 32 - fmr->ip4_prefix_len;
 		if (ntohl(fmr->ip4_prefix.s_addr) >> mshift ==
-				ntohl(ip_hdr(skb)->daddr) >> mshift)
+		    ntohl(ip_hdr(skb)->daddr) >> mshift)
 			break;
 	}
 
 	/* change dstaddr according to FMR */
 	if (fmr)
-		ip4ip6_fmr_calc(&fl6.daddr, ip_hdr(skb), skb_tail_pointer(skb), fmr,
-				true, t->parms.draft03);
+		ip4ip6_fmr_calc(&fl6.daddr, ip_hdr(skb),
+				skb_tail_pointer(skb), fmr, true);
 
 	if (iptunnel_handle_offloads(skb, SKB_GSO_IPXIP6))
 		return -1;
@@ -1507,6 +1466,7 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct ip6_tnl *t = netdev_priv(dev);
 	struct ipv6hdr *ipv6h;
+	struct __ip6_tnl_fmr *fmr;
 	int encap_limit = -1;
 	__u16 offset;
 	struct flowi6 fl6;
@@ -1515,8 +1475,11 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 	u8 tproto;
 	int err;
 
+	if (unlikely(!pskb_may_pull(skb, sizeof(*ipv6h))))
+		return -1;
+
 	ipv6h = ipv6_hdr(skb);
-	tproto = READ_ONCE(t->parms.proto);
+	tproto = ACCESS_ONCE(t->parms.proto);
 	if ((tproto != IPPROTO_IPV6 && tproto != 0) ||
 	    ip6_tnl_addr_conflict(t, ipv6h))
 		return -1;
@@ -1532,7 +1495,6 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 		key = &tun_info->key;
 		memset(&fl6, 0, sizeof(fl6));
 		fl6.flowi6_proto = IPPROTO_IPV6;
-		fl6.saddr = key->u.ipv6.src;
 		fl6.daddr = key->u.ipv6.dst;
 		fl6.flowlabel = key->label;
 		dsfield = key->tos;
@@ -1565,13 +1527,23 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 			fl6.flowlabel |= ip6_flowlabel(ipv6h);
 		if (t->parms.flags & IP6_TNL_F_USE_ORIG_FWMARK)
 			fl6.flowi6_mark = skb->mark;
-		else
-			fl6.flowi6_mark = t->parms.fwmark;
 	}
 
 	fl6.flowi6_uid = sock_net_uid(dev_net(dev), NULL);
 	dsfield = INET_ECN_encapsulate(dsfield, ipv6_get_dsfield(ipv6h));
 
+	/* try to find matching FMR */
+	for (fmr = t->parms.fmrs; fmr; fmr = fmr->next) {
+		unsigned mshift = 32 - fmr->ip4_prefix_len;
+		if (ntohl(fmr->ip4_prefix.s_addr) >> mshift ==
+		    ntohl(ip_hdr(skb)->daddr) >> mshift)
+			break;
+	}
+
+	/* change dstaddr according to FMR */
+	if (fmr)
+		ip4ip6_fmr_calc(&fl6.daddr, ip_hdr(skb),
+				skb_tail_pointer(skb), fmr, true);
 
 	if (iptunnel_handle_offloads(skb, SKB_GSO_IPXIP6))
 		return -1;
@@ -1595,9 +1567,6 @@ ip6_tnl_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct ip6_tnl *t = netdev_priv(dev);
 	struct net_device_stats *stats = &t->dev->stats;
 	int ret;
-
-	if (!pskb_inet_may_pull(skb))
-		goto tx_err;
 
 	switch (skb->protocol) {
 	case htons(ETH_P_IP):
@@ -1661,7 +1630,7 @@ static void ip6_tnl_link_config(struct ip6_tnl *t)
 
 		struct rt6_info *rt = rt6_lookup(t->net,
 						 &p->raddr, &p->laddr,
-						 p->link, NULL, strict);
+						 p->link, strict);
 
 		if (!rt)
 			return;
@@ -1701,7 +1670,6 @@ ip6_tnl_change(struct ip6_tnl *t, const struct __ip6_tnl_parm *p)
 	t->parms.flowinfo = p->flowinfo;
 	t->parms.link = p->link;
 	t->parms.proto = p->proto;
-	t->parms.fwmark = p->fwmark;
 
 	while (t->parms.fmrs) {
 		struct __ip6_tnl_fmr *next = t->parms.fmrs->next;
@@ -1766,6 +1734,134 @@ ip6_tnl_parm_to_user(struct ip6_tnl_parm *u, const struct __ip6_tnl_parm *p)
 	memcpy(u->name, p->name, sizeof(u->name));
 }
 
+static int if_map_parm_unique(struct ip6_tnl *t, struct map_rule_parm *p_rule)
+{
+	struct __ip6_tnl_fmr *fmr = NULL;
+	fmr = t->parms.fmrs;
+	while (fmr) {
+		/*Compare v6 prefix, v4 prefix and ea-length*/
+		if ((ipv6_prefix_equal(&p_rule->ipv6_prefix, &fmr->ip6_prefix,
+				       p_rule->ipv6_prefix_length)) &&
+		    ((ntohl(fmr->ip4_prefix.s_addr) >> (32 - fmr->ip4_prefix_len)) == ((ntohl(p_rule->ipv4_prefix)) >> (32 - p_rule->ipv4_prefix_length))) && (fmr->ea_len == p_rule->ea_length)) {
+			return 1;
+		}
+		fmr = fmr->next;
+	}
+	return 0;
+}
+
+static void ipmap_parm_to_user(struct __ip6_tnl_fmr *fmrs,
+			       struct map_rule_parm *p_rule)
+{
+	p_rule->ipv6_prefix_length = fmrs->ip6_prefix_len;
+	p_rule->ipv4_prefix_length = fmrs->ip4_prefix_len;
+	p_rule->ea_length = fmrs->ea_len;
+	p_rule->psid_offset = 6; /* fix 6 bits for offset */
+	memcpy(&p_rule->ipv6_prefix, &fmrs->ip6_prefix,
+	       sizeof(fmrs->ip6_prefix));
+	memcpy(&p_rule->ipv4_prefix, &fmrs->ip4_prefix,
+	       sizeof(fmrs->ip4_prefix));
+}
+
+static int ipmap_parm_from_user(struct map_rule_parm *p_rule,
+				struct __ip6_tnl_parm *p2, struct net *net, struct ip6_tnl **tnl)
+{
+	struct __ip6_tnl_fmr *t_parm = NULL, *fmr_node = NULL;
+	struct ip6_tnl *t = NULL;
+	p2->laddr = p_rule->laddr;
+	p2->raddr = p_rule->raddr;
+
+	t = ip6_tnl_locate(net, p2, 0);
+	if (!IS_ERR(t)) {
+		if (if_map_parm_unique(t, p_rule))
+			return -EINVAL;
+		p2->fmrs = kzalloc(sizeof(struct __ip6_tnl_fmr), GFP_KERNEL);
+		if (!p2->fmrs)
+			return -ENOMEM;
+		p2->fmrs->next = NULL;
+		p2->fmrs->ip6_prefix_len = p_rule->ipv6_prefix_length;
+		p2->fmrs->ip4_prefix_len = p_rule->ipv4_prefix_length;
+		p2->fmrs->ea_len = p_rule->ea_length;
+		p2->fmrs->offset = p_rule->psid_offset;
+		memcpy(&p2->fmrs->ip6_prefix, &p_rule->ipv6_prefix,
+		       sizeof(p2->fmrs->ip6_prefix));
+		memcpy(&p2->fmrs->ip4_prefix, &p_rule->ipv4_prefix,
+		       sizeof(p2->fmrs->ip4_prefix));
+		p2->laddr = t->parms.laddr;
+		p2->raddr = t->parms.raddr;
+		p2->flags = t->parms.flags;
+		p2->hop_limit = t->parms.hop_limit;
+		p2->encap_limit = t->parms.encap_limit;
+		p2->flowinfo = t->parms.flowinfo;
+		p2->link = t->parms.link;
+		p2->proto = t->parms.proto;
+		memcpy(p2->name, t->parms.name, sizeof(t->parms.name));
+		t_parm = t->parms.fmrs;
+
+		/* Copy fmr link list from the tunnel parm*/
+		while (t_parm != NULL) {
+			fmr_node = kzalloc(sizeof(struct __ip6_tnl_fmr),
+					   GFP_KERNEL);
+			if (!fmr_node)
+				return -ENOMEM;
+			memcpy(fmr_node, t_parm, sizeof(struct __ip6_tnl_fmr));
+			fmr_node->next = p2->fmrs;
+			p2->fmrs = fmr_node;
+			t_parm = t_parm->next;
+		}
+	} else {
+		return -1;
+	}
+	*tnl = t;
+	return 0;
+}
+
+static int del_fmr(struct map_rule_parm *p_rule, struct net *net)
+{
+	int fmr_del = -ENOENT;
+	struct ip6_tnl *t = NULL;
+	struct __ip6_tnl_parm p2;
+	struct __ip6_tnl_fmr *prev_fmrs = NULL, *fmrs = NULL, *temp = NULL;
+	memcpy(&p2.laddr, &p_rule->laddr, sizeof(p2.laddr));
+	memcpy(&p2.raddr, &p_rule->raddr, sizeof(p2.raddr));
+
+	/* Locate the tunnel from the given remote and local address*/
+	t = ip6_tnl_locate(net, &p2, 0);
+	if (!IS_ERR(t))
+		return -ENOENT;
+	fmrs = t->parms.fmrs;
+	temp = t->parms.fmrs;
+	prev_fmrs = t->parms.fmrs;
+
+	/* Find the node by matching the Param "IPv6 Prefix,
+		IPv4 Prefix & EA LENGTH" */
+	if (t->parms.fmrs) {
+		if (((ipv6_prefix_equal(&p_rule->ipv6_prefix,
+					&fmrs->ip6_prefix, p_rule->ipv6_prefix_length))) &&
+		    ((ntohl(fmrs->ip4_prefix.s_addr) >> (32 - fmrs->ip4_prefix_len)) == ((ntohl(p_rule->ipv4_prefix)) >> (32 - p_rule->ipv4_prefix_length))) && (fmrs->ea_len == p_rule->ea_length)) {
+			fmr_del = 1;
+			t->parms.fmrs = fmrs->next;
+			kfree(fmrs);
+		} else {
+			while (fmrs != NULL) {
+				if (((ipv6_prefix_equal(&p_rule->ipv6_prefix,
+							&fmrs->ip6_prefix,
+							p_rule->ipv6_prefix_length))) &&
+				    ((ntohl(fmrs->ip4_prefix.s_addr) >> (32 - fmrs->ip4_prefix_len)) == ((ntohl(p_rule->ipv4_prefix)) >> (32 - p_rule->ipv4_prefix_length))) && (fmrs->ea_len == p_rule->ea_length)) {
+					prev_fmrs->next = fmrs->next;
+					kfree(fmrs);
+					fmr_del = 1;
+					break;
+				}
+				prev_fmrs = fmrs;
+				fmrs = fmrs->next;
+			}
+		}
+	}
+
+	return fmr_del;
+}
+
 /**
  * ip6_tnl_ioctl - configure ipv6 tunnels from userspace
  *   @dev: virtual device associated with tunnel
@@ -1797,12 +1893,15 @@ ip6_tnl_parm_to_user(struct ip6_tnl_parm *u, const struct __ip6_tnl_parm *p)
 static int
 ip6_tnl_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
-	int err = 0;
+	int err = 0, fmrs_count = 0, i;
 	struct ip6_tnl_parm p;
-	struct __ip6_tnl_parm p1;
+	struct __ip6_tnl_parm p1, p2;
 	struct ip6_tnl *t = netdev_priv(dev);
+	struct __ip6_tnl_fmr *temp = NULL;
 	struct net *net = t->net;
 	struct ip6_tnl_net *ip6n = net_generic(net, ip6_tnl_net_id);
+	struct map_parm *pptr, pParm;
+	struct map_rule_parm *p_rule;
 
 	memset(&p1, 0, sizeof(p1));
 
@@ -1825,6 +1924,7 @@ ip6_tnl_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 			err = -EFAULT;
 		}
 		break;
+
 	case SIOCADDTUNNEL:
 	case SIOCCHGTUNNEL:
 		err = -EPERM;
@@ -1884,6 +1984,99 @@ ip6_tnl_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 		err = 0;
 		unregister_netdevice(dev);
 		break;
+	case SIOCGETRULES:
+	case SIOCGETPRL:
+		if (t == NULL)
+			t = netdev_priv(dev);
+		if (t != NULL) {
+			if (cmd == SIOCGETRULES) {
+				if (t->parms.fmrs != NULL) {
+					temp = t->parms.fmrs;
+					while (temp != NULL) {
+						temp = temp->next;
+						fmrs_count++;
+					}
+					if (!fmrs_count)
+						err = ENOENT;
+					pParm.rule_num = fmrs_count;
+					if (copy_to_user(ifr->ifr_ifru.ifru_data,
+							 &pParm,
+							 sizeof(struct map_parm)))
+						err = -EFAULT;
+				} else {
+					err = ENOENT;
+				}
+			}
+			if (cmd == SIOCGETPRL) {
+				temp = t->parms.fmrs;
+				while (temp != NULL) {
+					temp = temp->next;
+					fmrs_count++;
+				}
+				pptr = kzalloc(sizeof(struct map_parm) + (sizeof(struct map_rule_parm) * fmrs_count), GFP_KERNEL);
+				if (!pptr)
+					break;
+				temp = t->parms.fmrs;
+				for (i = 0; i < fmrs_count; i++) {
+					if (temp != NULL) {
+						ipmap_parm_to_user(temp,
+								   &pptr->rule[i]);
+						temp = temp->next;
+					}
+				}
+				pptr->rule_num = fmrs_count;
+				if (copy_to_user(ifr->ifr_ifru.ifru_data, pptr,
+						 sizeof(struct map_parm) + (sizeof(struct map_rule_parm) * fmrs_count)))
+					err = -EFAULT;
+				if (pptr != NULL)
+					kfree(pptr);
+			}
+		} else {
+			err = -EINVAL;
+		}
+		break;
+	case SIOCADDPRL:
+		err = -EPERM;
+		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
+			break;
+		pptr = kzalloc(sizeof(struct map_parm) + sizeof(struct map_rule_parm), GFP_KERNEL);
+		if (!pptr)
+			break;
+		memset(&p2, 0, sizeof(p2));
+		if (copy_from_user(pptr, ifr->ifr_ifru.ifru_data,
+				   sizeof(struct map_parm) + sizeof(struct map_rule_parm)))
+			break;
+		p_rule = &pptr->rule[0];
+
+		if (ipmap_parm_from_user(p_rule, &p2, net, &t) == 0) {
+			err = ip6_tnl_update(t, &p2);
+			ipmap_parm_to_user(t->parms.fmrs, p_rule);
+			if (copy_to_user(ifr->ifr_ifru.ifru_data,
+					 pptr, sizeof(struct map_parm) + sizeof(struct map_rule_parm)))
+				err = -EFAULT;
+
+		} else {
+			err = -ENOENT;
+		}
+		kfree(pptr);
+		break;
+	case SIOCDELPRL:
+		err = -EPERM;
+		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
+			break;
+		pptr = kzalloc(sizeof(struct map_parm) + sizeof(struct map_rule_parm), GFP_KERNEL);
+		if (!pptr)
+			break;
+		memset(&p2, 0, sizeof(p2));
+		if (copy_from_user(pptr, ifr->ifr_ifru.ifru_data,
+				   sizeof(struct map_parm) + sizeof(struct map_rule_parm)))
+			break;
+		p_rule = &pptr->rule[0];
+		err = 0;
+		if (!del_fmr(p_rule, net))
+			err = -ENOENT;
+		kfree(pptr);
+		break;
 	default:
 		err = -EINVAL;
 	}
@@ -1904,20 +2097,15 @@ int ip6_tnl_change_mtu(struct net_device *dev, int new_mtu)
 {
 	struct ip6_tnl *tnl = netdev_priv(dev);
 
-	if (tnl->parms.proto == IPPROTO_IPV6) {
+	if (tnl->parms.proto == IPPROTO_IPIP) {
+		if (new_mtu < 68)
+			return -EINVAL;
+	} else {
 		if (new_mtu < IPV6_MIN_MTU)
 			return -EINVAL;
-	} else {
-		if (new_mtu < ETH_MIN_MTU)
-			return -EINVAL;
 	}
-	if (tnl->parms.proto == IPPROTO_IPV6 || tnl->parms.proto == 0) {
-		if (new_mtu > IP6_MAX_MTU - dev->hard_header_len)
-			return -EINVAL;
-	} else {
-		if (new_mtu > IP_MAX_MTU - dev->hard_header_len)
-			return -EINVAL;
-	}
+	if (new_mtu > 0xFFF8 - dev->hard_header_len)
+		return -EINVAL;
 	dev->mtu = new_mtu;
 	return 0;
 }
@@ -1990,7 +2178,6 @@ static const struct net_device_ops ip6_tnl_netdev_ops = {
 	.ndo_start_xmit = ip6_tnl_start_xmit,
 	.ndo_do_ioctl	= ip6_tnl_ioctl,
 	.ndo_change_mtu = ip6_tnl_change_mtu,
-	.ndo_get_stats64 = ip_tunnel_get_stats64,
 	.ndo_get_stats	= ip6_get_stats,
 	.ndo_get_iflink = ip6_tnl_get_iflink,
 };
@@ -2012,8 +2199,7 @@ static const struct net_device_ops ip6_tnl_netdev_ops = {
 static void ip6_tnl_dev_setup(struct net_device *dev)
 {
 	dev->netdev_ops = &ip6_tnl_netdev_ops;
-	dev->needs_free_netdev = true;
-	dev->priv_destructor = ip6_dev_free;
+	dev->destructor = ip6_dev_free;
 
 	dev->type = ARPHRD_TUNNEL6;
 	dev->flags |= IFF_NOARP;
@@ -2065,8 +2251,6 @@ ip6_tnl_dev_init_gen(struct net_device *dev)
 	dev->mtu = ETH_DATA_LEN - t_hlen;
 	if (!(t->parms.flags & IP6_TNL_F_IGN_ENCAP_LIMIT))
 		dev->mtu -= 8;
-	dev->min_mtu = ETH_MIN_MTU;
-	dev->max_mtu = IP6_MAX_MTU - dev->hard_header_len;
 
 	dev_hold(dev);
 	return 0;
@@ -2117,8 +2301,7 @@ static int __net_init ip6_fb_tnl_dev_init(struct net_device *dev)
 	return 0;
 }
 
-static int ip6_tnl_validate(struct nlattr *tb[], struct nlattr *data[],
-			    struct netlink_ext_ack *extack)
+static int ip6_tnl_validate(struct nlattr *tb[], struct nlattr *data[])
 {
 	u8 proto;
 
@@ -2178,21 +2361,15 @@ static void ip6_tnl_netlink_parms(struct nlattr *data[],
 	if (data[IFLA_IPTUN_COLLECT_METADATA])
 		parms->collect_md = true;
 
-	if (data[IFLA_IPTUN_FWMARK])
-		parms->fwmark = nla_get_u32(data[IFLA_IPTUN_FWMARK]);
-
-	if (data[IFLA_IPTUN_DRAFT03])
-		parms->draft03 = nla_get_u8(data[IFLA_IPTUN_DRAFT03]);
-
 	if (data[IFLA_IPTUN_FMRS]) {
 		unsigned rem;
 		struct nlattr *fmr;
-		nla_for_each_nested(fmr, data[IFLA_IPTUN_FMRS], rem) {
+		nla_for_each_nested (fmr, data[IFLA_IPTUN_FMRS], rem) {
 			struct nlattr *fmrd[IFLA_IPTUN_FMR_MAX + 1], *c;
 			struct __ip6_tnl_fmr *nfmr;
 
-			nla_parse_nested_deprecated(fmrd, IFLA_IPTUN_FMR_MAX,
-				fmr, ip6_tnl_fmr_policy, NULL);
+			nla_parse_nested(fmrd, IFLA_IPTUN_FMR_MAX,
+					 fmr, ip6_tnl_fmr_policy);
 
 			if (!(nfmr = kzalloc(sizeof(*nfmr), GFP_KERNEL)))
 				continue;
@@ -2201,11 +2378,11 @@ static void ip6_tnl_netlink_parms(struct nlattr *data[],
 
 			if ((c = fmrd[IFLA_IPTUN_FMR_IP6_PREFIX]))
 				nla_memcpy(&nfmr->ip6_prefix, fmrd[IFLA_IPTUN_FMR_IP6_PREFIX],
-					sizeof(nfmr->ip6_prefix));
+					   sizeof(nfmr->ip6_prefix));
 
 			if ((c = fmrd[IFLA_IPTUN_FMR_IP4_PREFIX]))
 				nla_memcpy(&nfmr->ip4_prefix, fmrd[IFLA_IPTUN_FMR_IP4_PREFIX],
-					sizeof(nfmr->ip4_prefix));
+					   sizeof(nfmr->ip4_prefix));
 
 			if ((c = fmrd[IFLA_IPTUN_FMR_IP6_PREFIX_LEN]))
 				nfmr->ip6_prefix_len = nla_get_u8(c);
@@ -2259,8 +2436,7 @@ static bool ip6_tnl_netlink_encap_parms(struct nlattr *data[],
 }
 
 static int ip6_tnl_newlink(struct net *src_net, struct net_device *dev,
-			   struct nlattr *tb[], struct nlattr *data[],
-			   struct netlink_ext_ack *extack)
+			   struct nlattr *tb[], struct nlattr *data[])
 {
 	struct net *net = dev_net(dev);
 	struct ip6_tnl_net *ip6n = net_generic(net, ip6_tnl_net_id);
@@ -2295,8 +2471,7 @@ static int ip6_tnl_newlink(struct net *src_net, struct net_device *dev,
 }
 
 static int ip6_tnl_changelink(struct net_device *dev, struct nlattr *tb[],
-			      struct nlattr *data[],
-			      struct netlink_ext_ack *extack)
+			      struct nlattr *data[])
 {
 	struct ip6_tnl *t = netdev_priv(dev);
 	struct __ip6_tnl_parm p;
@@ -2371,8 +2546,6 @@ static size_t ip6_tnl_get_size(const struct net_device *dev)
 		nla_total_size(2) +
 		/* IFLA_IPTUN_COLLECT_METADATA */
 		nla_total_size(0) +
-		/* IFLA_IPTUN_FWMARK */
-		nla_total_size(4) +
 		/* IFLA_IPTUN_FMRS */
 		nla_total_size(0) +
 		(
@@ -2389,8 +2562,8 @@ static size_t ip6_tnl_get_size(const struct net_device *dev)
 			/* IFLA_IPTUN_FMR_IP4_PREFIX_LEN */
 			nla_total_size(1) +
 			/* IFLA_IPTUN_FMR_OFFSET */
-			nla_total_size(1)
-		) * fmrs +
+			nla_total_size(1)) *
+			fmrs +
 		0;
 }
 
@@ -2410,22 +2583,21 @@ static int ip6_tnl_fill_info(struct sk_buff *skb, const struct net_device *dev)
 	    nla_put_be32(skb, IFLA_IPTUN_FLOWINFO, parm->flowinfo) ||
 	    nla_put_u32(skb, IFLA_IPTUN_FLAGS, parm->flags) ||
 	    nla_put_u8(skb, IFLA_IPTUN_PROTO, parm->proto) ||
-	    nla_put_u32(skb, IFLA_IPTUN_FWMARK, parm->fwmark) ||
 	    !(fmrs = nla_nest_start(skb, IFLA_IPTUN_FMRS)))
 		goto nla_put_failure;
 
 	for (c = parm->fmrs; c; c = c->next) {
 		struct nlattr *fmr = nla_nest_start(skb, ++fmrcnt);
 		if (!fmr ||
-			nla_put(skb, IFLA_IPTUN_FMR_IP6_PREFIX,
-				sizeof(c->ip6_prefix), &c->ip6_prefix) ||
-			nla_put(skb, IFLA_IPTUN_FMR_IP4_PREFIX,
-				sizeof(c->ip4_prefix), &c->ip4_prefix) ||
-			nla_put_u8(skb, IFLA_IPTUN_FMR_IP6_PREFIX_LEN, c->ip6_prefix_len) ||
-			nla_put_u8(skb, IFLA_IPTUN_FMR_IP4_PREFIX_LEN, c->ip4_prefix_len) ||
-			nla_put_u8(skb, IFLA_IPTUN_FMR_EA_LEN, c->ea_len) ||
-			nla_put_u8(skb, IFLA_IPTUN_FMR_OFFSET, c->offset))
-				goto nla_put_failure;
+		    nla_put(skb, IFLA_IPTUN_FMR_IP6_PREFIX,
+			    sizeof(c->ip6_prefix), &c->ip6_prefix) ||
+		    nla_put(skb, IFLA_IPTUN_FMR_IP4_PREFIX,
+			    sizeof(c->ip4_prefix), &c->ip4_prefix) ||
+		    nla_put_u8(skb, IFLA_IPTUN_FMR_IP6_PREFIX_LEN, c->ip6_prefix_len) ||
+		    nla_put_u8(skb, IFLA_IPTUN_FMR_IP4_PREFIX_LEN, c->ip4_prefix_len) ||
+		    nla_put_u8(skb, IFLA_IPTUN_FMR_EA_LEN, c->ea_len) ||
+		    nla_put_u8(skb, IFLA_IPTUN_FMR_OFFSET, c->offset))
+			goto nla_put_failure;
 
 		nla_nest_end(skb, fmr);
 	}
@@ -2440,7 +2612,6 @@ static int ip6_tnl_fill_info(struct sk_buff *skb, const struct net_device *dev)
 	if (parm->collect_md)
 		if (nla_put_flag(skb, IFLA_IPTUN_COLLECT_METADATA))
 			goto nla_put_failure;
-
 	return 0;
 
 nla_put_failure:
@@ -2455,42 +2626,21 @@ struct net *ip6_tnl_get_link_net(const struct net_device *dev)
 }
 EXPORT_SYMBOL(ip6_tnl_get_link_net);
 
-bool ip6_tunnel_is_fallback_dev(struct net_device *dev)
-{
-	struct net *net;
-	struct ip6_tnl_net *ip6n;
-	struct net_device *fb_tnl_dev;
-
-	net = dev_net(dev);
-	if (!net)
-		return false;
-
-	ip6n = net_generic(net, ip6_tnl_net_id);
-	if (!ip6n)
-		return false;
-
-	fb_tnl_dev = ip6n->fb_tnl_dev;
-
-	return (fb_tnl_dev == dev);
-}
-EXPORT_SYMBOL(ip6_tunnel_is_fallback_dev);
-
 static const struct nla_policy ip6_tnl_policy[IFLA_IPTUN_MAX + 1] = {
-	[IFLA_IPTUN_LINK]		= { .type = NLA_U32 },
-	[IFLA_IPTUN_LOCAL]		= { .len = sizeof(struct in6_addr) },
-	[IFLA_IPTUN_REMOTE]		= { .len = sizeof(struct in6_addr) },
-	[IFLA_IPTUN_TTL]		= { .type = NLA_U8 },
-	[IFLA_IPTUN_ENCAP_LIMIT]	= { .type = NLA_U8 },
-	[IFLA_IPTUN_FLOWINFO]		= { .type = NLA_U32 },
-	[IFLA_IPTUN_FLAGS]		= { .type = NLA_U32 },
-	[IFLA_IPTUN_PROTO]		= { .type = NLA_U8 },
-	[IFLA_IPTUN_ENCAP_TYPE]		= { .type = NLA_U16 },
-	[IFLA_IPTUN_ENCAP_FLAGS]	= { .type = NLA_U16 },
-	[IFLA_IPTUN_ENCAP_SPORT]	= { .type = NLA_U16 },
-	[IFLA_IPTUN_ENCAP_DPORT]	= { .type = NLA_U16 },
-	[IFLA_IPTUN_COLLECT_METADATA]	= { .type = NLA_FLAG },
-	[IFLA_IPTUN_FWMARK]		= { .type = NLA_U32 },
-	[IFLA_IPTUN_FMRS]		= { .type = NLA_NESTED },
+	[IFLA_IPTUN_LINK] = { .type = NLA_U32 },
+	[IFLA_IPTUN_LOCAL] = { .len = sizeof(struct in6_addr) },
+	[IFLA_IPTUN_REMOTE] = { .len = sizeof(struct in6_addr) },
+	[IFLA_IPTUN_TTL] = { .type = NLA_U8 },
+	[IFLA_IPTUN_ENCAP_LIMIT] = { .type = NLA_U8 },
+	[IFLA_IPTUN_FLOWINFO] = { .type = NLA_U32 },
+	[IFLA_IPTUN_FLAGS] = { .type = NLA_U32 },
+	[IFLA_IPTUN_PROTO] = { .type = NLA_U8 },
+	[IFLA_IPTUN_ENCAP_TYPE] = { .type = NLA_U16 },
+	[IFLA_IPTUN_ENCAP_FLAGS] = { .type = NLA_U16 },
+	[IFLA_IPTUN_ENCAP_SPORT] = { .type = NLA_U16 },
+	[IFLA_IPTUN_ENCAP_DPORT] = { .type = NLA_U16 },
+	[IFLA_IPTUN_COLLECT_METADATA] = { .type = NLA_FLAG },
+	[IFLA_IPTUN_FMRS] = { .type = NLA_NESTED },
 };
 
 static struct rtnl_link_ops ip6_link_ops __read_mostly = {
@@ -2520,16 +2670,17 @@ static struct xfrm6_tunnel ip6ip6_handler __read_mostly = {
 	.priority	=	1,
 };
 
-static void __net_exit ip6_tnl_destroy_tunnels(struct net *net, struct list_head *list)
+static void __net_exit ip6_tnl_destroy_tunnels(struct net *net)
 {
 	struct ip6_tnl_net *ip6n = net_generic(net, ip6_tnl_net_id);
 	struct net_device *dev, *aux;
 	int h;
 	struct ip6_tnl *t;
+	LIST_HEAD(list);
 
 	for_each_netdev_safe(net, dev, aux)
 		if (dev->rtnl_link_ops == &ip6_link_ops)
-			unregister_netdevice_queue(dev, list);
+			unregister_netdevice_queue(dev, &list);
 
 	for (h = 0; h < IP6_TUNNEL_HASH_SIZE; h++) {
 		t = rtnl_dereference(ip6n->tnls_r_l[h]);
@@ -2538,20 +2689,12 @@ static void __net_exit ip6_tnl_destroy_tunnels(struct net *net, struct list_head
 			 * been added to the list by the previous loop.
 			 */
 			if (!net_eq(dev_net(t->dev), net))
-				unregister_netdevice_queue(t->dev, list);
+				unregister_netdevice_queue(t->dev, &list);
 			t = rtnl_dereference(t->next);
 		}
 	}
 
-	t = rtnl_dereference(ip6n->tnls_wc[0]);
-	while (t) {
-		/* If dev is in the same netns, it has already
-		 * been added to the list by the previous loop.
-		 */
-		if (!net_eq(dev_net(t->dev), net))
-			unregister_netdevice_queue(t->dev, list);
-		t = rtnl_dereference(t->next);
-	}
+	unregister_netdevice_many(&list);
 }
 
 static int __net_init ip6_tnl_init_net(struct net *net)
@@ -2563,8 +2706,6 @@ static int __net_init ip6_tnl_init_net(struct net *net)
 	ip6n->tnls[0] = ip6n->tnls_wc;
 	ip6n->tnls[1] = ip6n->tnls_r_l;
 
-	if (!net_has_fallback_tunnels(net))
-		return 0;
 	err = -ENOMEM;
 	ip6n->fb_tnl_dev = alloc_netdev(sizeof(struct ip6_tnl), "ip6tnl0",
 					NET_NAME_UNKNOWN, ip6_tnl_dev_setup);
@@ -2592,26 +2733,21 @@ static int __net_init ip6_tnl_init_net(struct net *net)
 	return 0;
 
 err_register:
-	free_netdev(ip6n->fb_tnl_dev);
+	ip6_dev_free(ip6n->fb_tnl_dev);
 err_alloc_dev:
 	return err;
 }
 
-static void __net_exit ip6_tnl_exit_batch_net(struct list_head *net_list)
+static void __net_exit ip6_tnl_exit_net(struct net *net)
 {
-	struct net *net;
-	LIST_HEAD(list);
-
 	rtnl_lock();
-	list_for_each_entry(net, net_list, exit_list)
-		ip6_tnl_destroy_tunnels(net, &list);
-	unregister_netdevice_many(&list);
+	ip6_tnl_destroy_tunnels(net);
 	rtnl_unlock();
 }
 
 static struct pernet_operations ip6_tnl_net_ops = {
 	.init = ip6_tnl_init_net,
-	.exit_batch = ip6_tnl_exit_batch_net,
+	.exit = ip6_tnl_exit_net,
 	.id   = &ip6_tnl_net_id,
 	.size = sizeof(struct ip6_tnl_net),
 };

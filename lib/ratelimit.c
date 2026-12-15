@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * ratelimit.c - Do something with rate limit.
  *
@@ -6,12 +5,15 @@
  *
  * 2008-05-01 rewrite the function and use a ratelimit_state data struct as
  * parameter. Now every user can use their own standalone ratelimit_state.
+ *
+ * This file is released under the GPLv2.
  */
 
 #include <linux/ratelimit.h>
 #include <linux/jiffies.h>
 #include <linux/export.h>
-#include <avm/rte/rte.h>
+
+#include <asm/yield_context.h>
 
 /*
  * __ratelimit - rate limiting
@@ -27,16 +29,10 @@
  */
 int ___ratelimit(struct ratelimit_state *rs, const char *func)
 {
-	/* Paired with WRITE_ONCE() in .proc_handler().
-	 * Changing two values seperately could be inconsistent
-	 * and some message could be lost.  (See: net_ratelimit_state).
-	 */
-	int interval = READ_ONCE(rs->interval);
-	int burst = READ_ONCE(rs->burst);
 	unsigned long flags;
 	int ret;
 
-	if (!interval)
+	if (!rs->interval)
 		return 1;
 
 	/*
@@ -45,13 +41,13 @@ int ___ratelimit(struct ratelimit_state *rs, const char *func)
 	 * in addition to the one that will be printed by
 	 * the entity that is holding the lock already:
 	 */
-	if (!__raw_rte_raw_spin_trylock_irqsave(&rs->lock, flags))
+	if (!yield_raw_spin_trylock_irqsave(&rs->lock, flags))
 		return 0;
 
 	if (!rs->begin)
 		rs->begin = jiffies;
 
-	if (time_is_before_jiffies(rs->begin + interval)) {
+	if (time_is_before_jiffies(rs->begin + rs->interval)) {
 		if (rs->missed) {
 			if (!(rs->flags & RATELIMIT_MSG_ON_RELEASE)) {
 				printk_deferred(KERN_WARNING
@@ -63,14 +59,14 @@ int ___ratelimit(struct ratelimit_state *rs, const char *func)
 		rs->begin   = jiffies;
 		rs->printed = 0;
 	}
-	if (burst && burst > rs->printed) {
+	if (rs->burst && rs->burst > rs->printed) {
 		rs->printed++;
 		ret = 1;
 	} else {
 		rs->missed++;
 		ret = 0;
 	}
-	__raw_rte_raw_spin_unlock_irqrestore(&rs->lock, flags);
+	yield_raw_spin_unlock_irqrestore(&rs->lock, flags);
 
 	return ret;
 }

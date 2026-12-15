@@ -83,16 +83,14 @@ void inc_children(struct dm_transaction_manager *tm, struct btree_node *n,
 }
 
 static int insert_at(size_t value_size, struct btree_node *node, unsigned index,
-		     uint64_t key, void *value)
-	__dm_written_to_disk(value)
+		      uint64_t key, void *value)
+		      __dm_written_to_disk(value)
 {
 	uint32_t nr_entries = le32_to_cpu(node->header.nr_entries);
-	uint32_t max_entries = le32_to_cpu(node->header.max_entries);
 	__le64 key_le = cpu_to_le64(key);
 
 	if (index > nr_entries ||
-	    index >= max_entries ||
-	    nr_entries >= max_entries) {
+	    index >= le32_to_cpu(node->header.max_entries)) {
 		DMERR("too many entries in btree node for insert");
 		__dm_unbless_for_disk(value);
 		return -ENOMEM;
@@ -274,12 +272,7 @@ int dm_btree_del(struct dm_btree_info *info, dm_block_t root)
 	int r;
 	struct del_stack *s;
 
-	/*
-	 * dm_btree_del() is called via an ioctl, as such should be
-	 * considered an FS op.  We can't recurse back into the FS, so we
-	 * allocate GFP_NOFS.
-	 */
-	s = kmalloc(sizeof(*s), GFP_NOFS);
+	s = kmalloc(sizeof(*s), GFP_NOIO);
 	if (!s)
 		return -ENOMEM;
 	s->info = info;
@@ -1135,17 +1128,6 @@ int dm_btree_cursor_next(struct dm_btree_cursor *c)
 	return r;
 }
 EXPORT_SYMBOL_GPL(dm_btree_cursor_next);
-
-int dm_btree_cursor_skip(struct dm_btree_cursor *c, uint32_t count)
-{
-	int r = 0;
-
-	while (count-- && !r)
-		r = dm_btree_cursor_next(c);
-
-	return r;
-}
-EXPORT_SYMBOL_GPL(dm_btree_cursor_skip);
 
 int dm_btree_cursor_get_value(struct dm_btree_cursor *c, uint64_t *key, void *value_le)
 {

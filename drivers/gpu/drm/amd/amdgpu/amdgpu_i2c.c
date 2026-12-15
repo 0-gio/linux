@@ -23,10 +23,9 @@
  * Authors: Dave Airlie
  *          Alex Deucher
  */
-
 #include <linux/export.h>
-#include <linux/pci.h>
 
+#include <drm/drmP.h>
 #include <drm/drm_edid.h>
 #include <drm/amdgpu_drm.h>
 #include "amdgpu.h"
@@ -232,7 +231,8 @@ void amdgpu_i2c_init(struct amdgpu_device *adev)
 	if (amdgpu_hw_i2c)
 		DRM_INFO("hw_i2c forced on, you may experience display detection problems!\n");
 
-	amdgpu_atombios_i2c_init(adev);
+	if (adev->is_atom_bios)
+		amdgpu_atombios_i2c_init(adev);
 }
 
 /* remove all the buses */
@@ -339,7 +339,7 @@ static void amdgpu_i2c_put_byte(struct amdgpu_i2c_chan *i2c_bus,
 void
 amdgpu_i2c_router_select_ddc_port(const struct amdgpu_connector *amdgpu_connector)
 {
-	u8 val = 0;
+	u8 val;
 
 	if (!amdgpu_connector->router.ddc_valid)
 		return;
