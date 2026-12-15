@@ -793,10 +793,7 @@ static inline bool bio_check_ro(struct bio *bio, struct hd_struct *part)
 
 		if (op_is_flush(bio->bi_opf) && !bio_sectors(bio))
 			return false;
-
-		WARN_ONCE(1,
-		       "generic_make_request: Trying to write "
-			"to read-only block-device %s (partno %d)\n",
+		pr_warn("Trying to write to read-only block-device %s (partno %d)\n",
 			bio_devname(bio, b), part->partno);
 		/* Older lvm-tools actually trigger this */
 		return false;
@@ -834,7 +831,7 @@ static inline int bio_check_eod(struct bio *bio, sector_t maxsector)
 /*
  * Remap block n of partition p to block n+start(p) of the disk.
  */
-int blk_partition_remap(struct bio *bio)
+static inline int blk_partition_remap(struct bio *bio)
 {
 	struct hd_struct *p;
 	int ret = -EIO;
@@ -865,7 +862,6 @@ out:
 	rcu_read_unlock();
 	return ret;
 }
-EXPORT_SYMBOL(blk_partition_remap);
 
 static noinline_for_stack bool
 generic_make_request_checks(struct bio *bio)

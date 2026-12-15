@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2024 AIROHA Inc
+*/
+
+
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+/dts-v1/;
+
+#include "an7583_evb_common.dtsi"
+#include "an7583_partion.dtsi"
+
+/ {
+	compatible = "airoha,an7583";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	led99 {
+		compatible = "gpio-leds";
+
+		sled0{
+			label = "sled:0";
+			gpios = <&sgpio 0 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled1{
+			label = "sled:1";
+			gpios = <&sgpio 1 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled2{
+			label = "sled:2";
+			gpios = <&sgpio 2 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled3{
+			label = "sled:3";
+			gpios = <&sgpio 3 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled4{
+			label = "sled:4";
+			gpios = <&sgpio 4 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled5{
+			label = "sled:5";
+			gpios = <&sgpio 5 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled6{
+			label = "sled:6";
+			gpios = <&sgpio 6 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled7{
+			label = "sled:7";
+			gpios = <&sgpio 7 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled8{
+			label = "sled:8";
+			gpios = <&sgpio 8 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled9{
+			label = "sled:9";
+			gpios = <&sgpio 9 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled10{
+			label = "sled:10";
+			gpios = <&sgpio 10 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled11{
+			label = "sled:11";
+			gpios = <&sgpio 11 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled12{
+			label = "sled:12";
+			gpios = <&sgpio 12 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled13{
+			label = "sled:13";
+			gpios = <&sgpio 13 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled14{
+			label = "sled:14";
+			gpios = <&sgpio 14 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled15{
+			label = "sled:15";
+			gpios = <&sgpio 15 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+		sled16{
+			label = "sled:16";
+			gpios = <&sgpio 16 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+	};
+
+	gpio-keys-polled {
+		compatible = "gpio-keys-polled";
+		poll-interval = <100>;
+
+		reset_ {
+			label = "reset_";
+			linux,code = <BTN_0>;
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+		};
+	};
+};
+
+&sgpio {
+	status = "okay";
+};

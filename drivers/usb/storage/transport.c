@@ -48,7 +48,7 @@
 #include <linux/blkdev.h>
 #include "../../scsi/sd.h"
 
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_USB_ENHANCEMENT)
 /* 20171012 AVM/VGJ USB KPI */
 #include <linux/module.h>
 
@@ -1075,7 +1075,7 @@ Retry_Sense:
 		scsi_unlock(us_to_host(us));
 		us->transport_reset(us);
 	} else {
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_USB_ENHANCEMENT)
 		/* 20171012 AVM/VGJ Increment reset counter */
 		pr_err("USB Storage device reset\n");
 		reset_count++;
@@ -1376,7 +1376,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 			}
 		}
 
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_USB_ENHANCEMENT)
 		/* == 20171116 == AVM/WK detect read error faster, skip 30s timeout == */
 		if (result == USB_STOR_XFER_SHORT &&
 				srb->sc_data_direction == DMA_FROM_DEVICE &&
@@ -1494,7 +1494,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				return USB_STOR_TRANSPORT_NO_SENSE;
 			}
 
-#if defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_AVM_USB_ENHANCEMENT)
 			/* 20171012 AVM/VGJ Increment bytes transferred counters */
 			bytes_transferred += transfer_length;
 			if (bytes_transferred > BYTES_PER_GB) {

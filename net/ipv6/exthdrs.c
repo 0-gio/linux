@@ -803,18 +803,22 @@ drop:
 
 static const struct tlvtype_proc tlvprochopopt_lst[] = {
 	{
-		.type	= IPV6_TLV_ROUTERALERT,
-		.func	= ipv6_hop_ra,
+		.type = IPV6_TLV_ROUTERALERT,
+		.func = ipv6_hop_ra,
 	},
 	{
-		.type	= IPV6_TLV_JUMBO,
-		.func	= ipv6_hop_jumbo,
+		.type = IPV6_TLV_JUMBO,
+		.func = ipv6_hop_jumbo,
 	},
+#if !IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
 	{
-		.type	= IPV6_TLV_CALIPSO,
-		.func	= ipv6_hop_calipso,
+		.type = IPV6_TLV_CALIPSO,
+		.func = ipv6_hop_calipso,
 	},
-	{ -1, }
+#endif
+	{
+		-1,
+	}
 };
 
 int ipv6_parse_hopopts(struct sk_buff *skb)

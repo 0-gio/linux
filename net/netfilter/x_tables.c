@@ -748,7 +748,7 @@ void xt_compat_match_from_user(struct xt_entry_match *m, void **dstptr,
 	m->u.user.match_size = msize;
 	strlcpy(name, match->name, sizeof(name));
 	module_put(match->me);
-	strlcpy(m->u.user.name, name, sizeof(m->u.user.name));
+	strncpy(m->u.user.name, name, sizeof(m->u.user.name));
 
 	*size += off;
 	*dstptr += msize;
@@ -1128,7 +1128,7 @@ void xt_compat_target_from_user(struct xt_entry_target *t, void **dstptr,
 	t->u.user.target_size = tsize;
 	strlcpy(name, target->name, sizeof(name));
 	module_put(target->me);
-	strlcpy(t->u.user.name, name, sizeof(t->u.user.name));
+	strncpy(t->u.user.name, name, sizeof(t->u.user.name));
 
 	*size += off;
 	*dstptr += tsize;

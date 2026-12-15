@@ -35,6 +35,7 @@
 #include <linux/prefetch.h>
 #include <linux/memcontrol.h>
 #include <linux/random.h>
+#include <linux/sort.h>
 
 #include <trace/events/kmem.h>
 
@@ -120,7 +121,8 @@
 static inline int kmem_cache_fastdebug(struct kmem_cache *s)
 {
 #ifdef CONFIG_SLUB_DEBUG
-	return (s->flags & SLAB_AVM_STORE_USER_LITE) && !(s->flags & (SLAB_RED_ZONE | SLAB_POISON | SLAB_TRACE));
+	return (s->flags & SLAB_STORE_USER_LITE) &&
+	       !(s->flags & (SLAB_RED_ZONE | SLAB_POISON | SLAB_TRACE));
 #else
 	return 0;
 #endif
@@ -180,14 +182,16 @@ static inline bool kmem_cache_has_cpu_partial(struct kmem_cache *s)
  */
 #define MAX_PARTIAL 10
 
-#define DEBUG_DEFAULT_FLAGS (SLAB_CONSISTENCY_CHECKS | SLAB_AVM_STORE_USER_LITE)
+#define DEBUG_DEFAULT_FLAGS (SLAB_CONSISTENCY_CHECKS | SLAB_RED_ZONE | \
+				SLAB_POISON | SLAB_STORE_USER | \
+				SLAB_STORE_USER_LITE)
 
 /*
  * These debug flags cannot use CMPXCHG because there might be consistency
  * issues when checking or reading debug information
  */
 #define SLAB_NO_CMPXCHG (SLAB_CONSISTENCY_CHECKS | SLAB_STORE_USER | \
-				SLAB_TRACE)
+			 SLAB_STORE_USER_LITE | SLAB_TRACE)
 
 
 /*
@@ -196,7 +200,7 @@ static inline bool kmem_cache_has_cpu_partial(struct kmem_cache *s)
  * metadata.
  */
 #define DEBUG_METADATA_FLAGS (SLAB_RED_ZONE | SLAB_POISON | \
-			      SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)
+			      SLAB_STORE_USER | SLAB_STORE_USER_LITE)
 
 #define OO_SHIFT	16
 #define OO_MASK		((1 << OO_SHIFT) - 1)
@@ -211,14 +215,10 @@ static inline bool kmem_cache_has_cpu_partial(struct kmem_cache *s)
 /*
  * Tracking user of a slab.
  */
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-#define TRACK_ADDRS_COUNT 4
-#else
-#define TRACK_ADDRS_COUNT 8
-#endif
+#define TRACK_ADDRS_COUNT 16
 struct track {
 	unsigned long addr;	/* Called from address */
-#ifdef CONFIG_STACKTRACE
+#ifdef CONFIG_SLUB_STACKTRACE
 	unsigned long addrs[TRACK_ADDRS_COUNT];	/* Called from address */
 #endif
 	int cpu;		/* Was running on cpu */
@@ -226,21 +226,12 @@ struct track {
 	unsigned long when;	/* When did the operation occur */
 };
 
-static inline size_t track_size(unsigned int slab_flag)
-{
-	size_t len = sizeof(struct track);
+enum track_item { TRACK_ALLOC, TRACK_FREE, __MAX_TRACK_ITEM };
 
-#ifdef CONFIG_STACKTRACE
-	if (slab_flag & SLAB_STORE_USER) {
-		return len;
-	}
-	/* unused stack-unwind-data for SLAB_AVM_STORE_USER_LITE */
-	len = offsetof(struct track, addrs[0]);
-#endif
-	return len;
-}
-
-enum track_item { TRACK_ALLOC, TRACK_FREE };
+struct track_oob {
+	void *freelist;
+	struct track track[];
+};
 
 #ifdef CONFIG_SYSFS
 static int sysfs_slab_add(struct kmem_cache *);
@@ -390,6 +381,35 @@ static __always_inline void slab_unlock(struct page *page)
 	__bit_spin_unlock(PG_locked, &page->flags);
 }
 
+static inline bool uses_oob(const struct kmem_cache *s)
+{
+#ifdef CONFIG_SLUB_DEBUG
+	return s->flags & SLAB_STORE_USER_OOB;
+#else
+	return false;
+#endif
+}
+
+static inline void *page_get_freelist(struct page *page)
+{
+	struct kmem_cache *s = page->slab_cache;
+
+	if (uses_oob(s))
+		return ((struct track_oob *)page->freelist)->freelist;
+	else
+		return page->freelist;
+}
+
+static inline void page_set_freelist(struct page *page, void *v)
+{
+	struct kmem_cache *s = page->slab_cache;
+
+	if (uses_oob(s))
+		((struct track_oob *)page->freelist)->freelist = v;
+	else
+		page->freelist = v;
+}
+
 /* Interrupts must be disabled (for the fallback code to work right) */
 static inline bool __cmpxchg_double_slab(struct kmem_cache *s, struct page *page,
 		void *freelist_old, unsigned long counters_old,
@@ -399,7 +419,7 @@ static inline bool __cmpxchg_double_slab(struct kmem_cache *s, struct page *page
 	VM_BUG_ON(!irqs_disabled());
 #if defined(CONFIG_HAVE_CMPXCHG_DOUBLE) && \
     defined(CONFIG_HAVE_ALIGNED_STRUCT_PAGE)
-	if (s->flags & __CMPXCHG_DOUBLE) {
+	if (s->flags & __CMPXCHG_DOUBLE && !uses_oob(s)) {
 		if (cmpxchg_double(&page->freelist, &page->counters,
 				   freelist_old, counters_old,
 				   freelist_new, counters_new))
@@ -408,9 +428,9 @@ static inline bool __cmpxchg_double_slab(struct kmem_cache *s, struct page *page
 #endif
 	{
 		slab_lock(page);
-		if (page->freelist == freelist_old &&
-					page->counters == counters_old) {
-			page->freelist = freelist_new;
+		if (page_get_freelist(page) == freelist_old &&
+		    page->counters == counters_old) {
+			page_set_freelist(page, freelist_new);
 			page->counters = counters_new;
 			slab_unlock(page);
 			return true;
@@ -435,7 +455,7 @@ static inline bool cmpxchg_double_slab(struct kmem_cache *s, struct page *page,
 {
 #if defined(CONFIG_HAVE_CMPXCHG_DOUBLE) && \
     defined(CONFIG_HAVE_ALIGNED_STRUCT_PAGE)
-	if (s->flags & __CMPXCHG_DOUBLE) {
+	if (s->flags & __CMPXCHG_DOUBLE && !uses_oob(s)) {
 		if (cmpxchg_double(&page->freelist, &page->counters,
 				   freelist_old, counters_old,
 				   freelist_new, counters_new))
@@ -447,9 +467,9 @@ static inline bool cmpxchg_double_slab(struct kmem_cache *s, struct page *page,
 
 		local_irq_save(flags);
 		slab_lock(page);
-		if (page->freelist == freelist_old &&
-					page->counters == counters_old) {
-			page->freelist = freelist_new;
+		if (page_get_freelist(page) == freelist_old &&
+		    page->counters == counters_old) {
+			page_set_freelist(page, freelist_new);
 			page->counters = counters_new;
 			slab_unlock(page);
 			local_irq_restore(flags);
@@ -470,16 +490,6 @@ static inline bool cmpxchg_double_slab(struct kmem_cache *s, struct page *page,
 }
 
 #ifdef CONFIG_SLUB_DEBUG
-
-static void delayed_slub_corruption_handler(struct work_struct *work);
-static DECLARE_DELAYED_WORK(delayed_bug, delayed_slub_corruption_handler);
-
-static void delayed_slub_corruption_handler(struct work_struct *work)
-{
-	pr_err("slub corruption: intentional crash in workqueue\n");
-	BUG();
-}
-
 /*
  * Determine a map of object in use on a page.
  *
@@ -491,7 +501,7 @@ static void get_map(struct kmem_cache *s, struct page *page, unsigned long *map)
 	void *p;
 	void *addr = page_address(page);
 
-	for (p = page->freelist; p; p = get_freepointer(s, p))
+	for (p = page_get_freelist(page); p; p = get_freepointer(s, p))
 		set_bit(slab_index(p, s, addr), map);
 }
 
@@ -511,19 +521,13 @@ static inline void *restore_red_left(struct kmem_cache *s, void *p)
 	return p;
 }
 
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-#define DEBUG_MIN_FLAGS		(SLAB_AVM_STORE_USER_LITE | SLAB_CONSISTENCY_CHECKS)
-#else
-#define DEBUG_MIN_FLAGS		0x0
-#endif
-
 /*
  * Debug settings:
  */
 #if defined(CONFIG_SLUB_DEBUG_ON)
 static slab_flags_t slub_debug = DEBUG_DEFAULT_FLAGS;
 #else
-static slab_flags_t slub_debug = DEBUG_MIN_FLAGS;
+static slab_flags_t slub_debug;
 #endif
 
 static char *slub_debug_slabs;
@@ -603,106 +607,94 @@ static struct track *get_track(struct kmem_cache *s, void *object,
 {
 	struct track *p;
 
-	p = object + get_info_end(s);
+	if (uses_oob(s)) {
+		struct track_oob *oob;
+		struct page *page;
+		unsigned int idx;
+		void *base;
 
-	return (void *)p + (alloc ? track_size(s->flags) : 0);
+		page = virt_to_head_page(object);
+
+		base = page_address(page);
+		idx = slab_index(object, s, base);
+
+		oob = page->freelist;
+		p = &oob->track[idx * __MAX_TRACK_ITEM];
+	} else {
+		p = object + get_info_end(s);
+	}
+
+	return p + alloc;
 }
 
-/**
- * ret: old_addr-value
- */
-static inline unsigned long reset_track(struct kmem_cache *s, void *object,
-			enum track_item alloc)
+static inline bool is_double_free(struct kmem_cache *s, void *object)
 {
-	unsigned long old_addr;
-	struct track *p = get_track(s, object, alloc);
+	struct track *p = get_track(s, object, TRACK_ALLOC);
+
 	/*
 	 * Tracks for free_calls must be initialized with a known value for the
 	 * address so that objects for which alloc was called but never free
 	 * be recognized.
 	 */
-	/*---  todo use: cmpxchg() ---*/
-	old_addr = xchg(&p->addr, 0L);
-#ifdef CONFIG_STACKTRACE
-	if (unlikely(s->flags & SLAB_STORE_USER))
-		p->addrs[0] = 0L;
-#endif
-	return old_addr;
+	return xchg(&p->addr, 0UL) == 0UL;
 }
 
-/**
- * special case or TRACK_FREE!
- *
- * if alloc == TRACK_FREE:
- * (a) clear alloc-addr
- * (b) set free-addr ... - but only if old-alloc-addr exist
- * (c) deliver old-alloc-addr
- *
- */
-static unsigned long set_track(struct kmem_cache *s, void *object,
+static void set_track(struct kmem_cache *s, void *object,
 			enum track_item alloc, unsigned long addr)
 {
-	unsigned long alloc_addr = 0;
 	struct track *p = get_track(s, object, alloc);
 
-	if (alloc == TRACK_FREE) {
-		/* use alloc-addr as indicator for an alloced object */
-		alloc_addr = reset_track(s, object, TRACK_ALLOC);
-		if (alloc_addr == 0)
-			/* it should be double-freed */
-			return alloc_addr;
-	}
-	p->addr = addr;
-	p->cpu  = smp_processor_id();
-	p->pid  = current->pid;
+	if (addr) {
+#ifdef CONFIG_SLUB_STACKTRACE
+		if (unlikely(s->flags & SLAB_STORE_USER)) {
+			unsigned int nr_entries;
 
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-	if (likely(!slab_track_time))
-		/* do not track initial for slab_allocator (too much entries) */
-		p->when = 0;
-	else
+			metadata_access_enable();
+			nr_entries = stack_trace_save(p->addrs,
+						      TRACK_ADDRS_COUNT, 3);
+			metadata_access_disable();
+
+			if (nr_entries < TRACK_ADDRS_COUNT)
+				p->addrs[nr_entries] = 0;
+		}
 #endif
+		p->addr = addr;
+		p->cpu = smp_processor_id();
+		p->pid = current->pid;
 		p->when = jiffies;
 
-#ifdef CONFIG_STACKTRACE
-	if (unlikely(s->flags & SLAB_STORE_USER)) {
-		unsigned int nr_entries;
-
-		metadata_access_enable();
-		nr_entries = stack_trace_save(p->addrs, TRACK_ADDRS_COUNT, 3);
-		metadata_access_disable();
-
-		if (nr_entries < TRACK_ADDRS_COUNT)
-			p->addrs[nr_entries] = 0;
-		p->when = jiffies;
-	}
+#ifdef CONFIG_SLUB_AVM_ALLOC_LIST
+		if (unlikely(!READ_ONCE(slab_track_active)))
+			/*
+			 * do not track initial for slab_allocator
+			 * (too many entries)
+			 */
+			p->when = 0;
 #endif
-	return alloc_addr;
+	} else {
+		memset(p, 0, sizeof(struct track));
+	}
 }
 
 static void init_tracking(struct kmem_cache *s, void *object)
 {
-	if (!(s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)))
+	if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)))
 		return;
 
-	reset_track(s, object, TRACK_FREE);
-	reset_track(s, object, TRACK_ALLOC);
+	set_track(s, object, TRACK_FREE, 0UL);
+	set_track(s, object, TRACK_ALLOC, 0UL);
 }
 
-static void print_track(const char *s, struct track *t, unsigned long pr_time,
-		unsigned int flags)
+static void print_track(const char *s, struct track *t, unsigned long pr_time)
 {
 	if (!t->addr)
 		return;
 
 	pr_err("INFO: %s in %pS age=%lu cpu=%u pid=%d\n",
 	       s, (void *)t->addr, pr_time - t->when, t->cpu, t->pid);
-#ifdef CONFIG_STACKTRACE
+#ifdef CONFIG_SLUB_STACKTRACE
 	{
 		int i;
-
-		if (!(flags & SLAB_STORE_USER))
-			return;
 		for (i = 0; i < TRACK_ADDRS_COUNT; i++)
 			if (t->addrs[i])
 				pr_err("\t%pS\n", (void *)t->addrs[i]);
@@ -715,19 +707,18 @@ static void print_track(const char *s, struct track *t, unsigned long pr_time,
 static void print_tracking(struct kmem_cache *s, void *object)
 {
 	unsigned long pr_time = jiffies;
-	if (!(s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)))
+	if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)))
 		return;
 
-	print_track("Allocated", get_track(s, object, TRACK_ALLOC), pr_time,
-			s->flags);
-	print_track("Freed", get_track(s, object, TRACK_FREE), pr_time,
-			s->flags);
+	print_track("Allocated", get_track(s, object, TRACK_ALLOC), pr_time);
+	print_track("Freed", get_track(s, object, TRACK_FREE), pr_time);
 }
 
 static void print_page_info(struct page *page)
 {
 	pr_err("INFO: Slab 0x%p objects=%u used=%u fp=0x%p flags=0x%04lx\n",
-	       page, page->objects, page->inuse, page->freelist, page->flags);
+	       page, page->objects, page->inuse, page_get_freelist(page),
+	       page->flags);
 
 }
 
@@ -799,8 +790,8 @@ static void print_trailer(struct kmem_cache *s, struct page *page, u8 *p)
 
 	off = get_info_end(s);
 
-	if (s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE))
-		off += 2 * track_size(s->flags);
+	if (s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE) && !uses_oob(s))
+		off += 2 * sizeof(struct track);
 
 	off += kasan_metadata_size(s);
 
@@ -816,7 +807,12 @@ void object_err(struct kmem_cache *s, struct page *page,
 			u8 *object, char *reason)
 {
 	slab_bug(s, "%s", reason);
-	print_trailer(s, page, object);
+	if (!object || !check_valid_pointer(s, page, object)) {
+		print_page_info(page);
+		pr_err("Invalid pointer 0x%p\n", object);
+	} else {
+		print_trailer(s, page, object);
+	}
 }
 
 static __printf(3, 4) void slab_err(struct kmem_cache *s, struct page *page,
@@ -831,6 +827,14 @@ static __printf(3, 4) void slab_err(struct kmem_cache *s, struct page *page,
 	slab_bug(s, "%s", buf);
 	print_page_info(page);
 	dump_stack();
+}
+
+static void maybe_bug_slub_corruption(struct kmem_cache *s)
+{
+	if (s->flags & SLAB_PANIC_CORRUPTION) {
+		pr_err("slub corruption\n");
+		BUG();
+	}
 }
 
 static void init_object(struct kmem_cache *s, void *object, u8 val)
@@ -880,10 +884,6 @@ static int check_bytes_and_report(struct kmem_cache *s, struct page *page,
 
 	restore_bytes(s, what, value, fault, end);
 
-	if (s->flags & SLAB_AVM_PANIC_CORRUPTION) {
-		pr_err("slub corruption: schedule delayed BUG()\n");
-		schedule_delayed_work(&delayed_bug, 1000);
-	}
 	return 0;
 }
 
@@ -929,9 +929,9 @@ static int check_pad_bytes(struct kmem_cache *s, struct page *page, u8 *p)
 {
 	unsigned long off = get_info_end(s);	/* The end of info */
 
-	if (s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE))
+	if (s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE) && !uses_oob(s))
 		/* We also have user information there */
-		off += 2 * track_size(s->flags);
+		off += 2 * sizeof(struct track);
 
 	off += kasan_metadata_size(s);
 
@@ -1010,7 +1010,8 @@ static int check_object(struct kmem_cache *s, struct page *page,
 		/*
 		 * check_pad_bytes cleans up on its own.
 		 */
-		check_pad_bytes(s, page, p);
+		if (!check_pad_bytes(s, page, p))
+			return 0;
 	}
 
 	if (!freeptr_outside_object(s) && val == SLUB_RED_ACTIVE)
@@ -1072,7 +1073,7 @@ static int on_freelist(struct kmem_cache *s, struct page *page, void *search)
 	void *object = NULL;
 	int max_objects;
 
-	fp = page->freelist;
+	fp = page_get_freelist(page);
 	while (fp && nr <= page->objects) {
 		if (fp == search)
 			return 1;
@@ -1083,7 +1084,7 @@ static int on_freelist(struct kmem_cache *s, struct page *page, void *search)
 				set_freepointer(s, object, NULL);
 			} else {
 				slab_err(s, page, "Freepointer corrupt");
-				page->freelist = NULL;
+				page_set_freelist(page, NULL);
 				page->inuse = page->objects;
 				slab_fix(s, "Freelist cleared");
 				return 0;
@@ -1122,7 +1123,7 @@ static void trace(struct kmem_cache *s, struct page *page, void *object,
 			s->name,
 			alloc ? "alloc" : "free",
 			object, page->inuse,
-			page->freelist);
+			page_get_freelist(page));
 
 		if (!alloc)
 			print_section(KERN_INFO, "Object ", (void *)object,
@@ -1194,7 +1195,8 @@ static inline void dec_slabs_node(struct kmem_cache *s, int node, int objects)
 static void setup_object_debug(struct kmem_cache *s, struct page *page,
 								void *object)
 {
-	if (!(s->flags & (SLAB_STORE_USER|SLAB_AVM_STORE_USER_LITE|SLAB_RED_ZONE|__OBJECT_POISON)))
+	if (!(s->flags & (SLAB_STORE_USER|SLAB_STORE_USER_LITE|SLAB_RED_ZONE|
+			  __OBJECT_POISON)))
 		return;
 
 	init_object(s, object, SLUB_RED_INACTIVE);
@@ -1223,10 +1225,7 @@ static inline int alloc_consistency_checks(struct kmem_cache *s,
 		return 0;
 	}
 
-	if (!check_object(s, page, object, SLUB_RED_INACTIVE))
-		return 0;
-
-	return 1;
+	return check_object(s, page, object, SLUB_RED_INACTIVE);
 }
 
 static noinline int alloc_debug_processing(struct kmem_cache *s,
@@ -1237,6 +1236,8 @@ static noinline int alloc_debug_processing(struct kmem_cache *s,
 		if (!alloc_consistency_checks(s, page, object))
 			goto bad;
 	}
+
+	/* Success perform special debug activities for allocs */
 	trace(s, page, object, 1);
 	init_object(s, object, SLUB_RED_ACTIVE);
 	return 1;
@@ -1250,7 +1251,7 @@ bad:
 		 */
 		slab_fix(s, "Marking all objects used");
 		page->inuse = page->objects;
-		page->freelist = NULL;
+		page_set_freelist(page, NULL);
 	}
 	return 0;
 }
@@ -1294,33 +1295,41 @@ static noinline int free_debug_processing(
 	unsigned long addr)
 {
 	struct kmem_cache_node *n = get_node(s, page_to_nid(page));
+	bool inconsistent = false;
 	void *object = head;
 	int cnt = 0;
-	unsigned long uninitialized_var(flags);
+	unsigned long flags;
 	int ret = 0;
 
 	spin_lock_irqsave(&n->list_lock, flags);
 	slab_lock(page);
 
 	if (s->flags & SLAB_CONSISTENCY_CHECKS) {
-		if (!check_slab(s, page))
+		if (!check_slab(s, page)) {
+			inconsistent = true;
 			goto out;
+		}
 	}
 
 next_object:
 	cnt++;
 
 	if (s->flags & SLAB_CONSISTENCY_CHECKS) {
-		if (!free_consistency_checks(s, page, object, addr))
-			goto out;
-	}
-
-	if (s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)) {
-		if (unlikely(set_track(s, object, TRACK_FREE, addr) == 0)) {
-			object_err(s, page, object, "Object already free");
+		if (!free_consistency_checks(s, page, object, addr)) {
+			inconsistent = true;
 			goto out;
 		}
 	}
+
+	if (s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)) {
+		if (unlikely(is_double_free(s, object))) {
+			object_err(s, page, object, "Object already free");
+			goto out;
+		}
+
+		set_track(s, object, TRACK_FREE, addr);
+	}
+
 	trace(s, page, object, 0);
 	/* Freepointer not overwritten by init_object(), SLAB_POISON moved it */
 	init_object(s, object, SLUB_RED_INACTIVE);
@@ -1341,29 +1350,41 @@ out:
 	spin_unlock_irqrestore(&n->list_lock, flags);
 	if (!ret)
 		slab_fix(s, "Object at 0x%p not freed", object);
+
+	if (inconsistent)
+		maybe_bug_slub_corruption(s);
+
 	return ret;
 }
 
+/*
+ * Faster check of free-processing for the main case (one object) not in case of
+ * poisoning and redzone
+ */
 static int free_debug_processing_fast(struct kmem_cache *s, struct page *page,
-				      void *object,
-				      unsigned long addr)
+				      void *object, unsigned long addr)
 {
 	if (s->flags & SLAB_CONSISTENCY_CHECKS) {
-
-		if (unlikely((s != page->slab_cache) || !check_valid_pointer(s, page, object))) {
+		if (unlikely(s != page->slab_cache ||
+			     !check_valid_pointer(s, page, object))) {
 			/* force complete check with locks */
-			if (!free_debug_processing(s, page, object, object, addr, 1))
-				return 0;
+			return free_debug_processing(s, page, object, object,
+						     1, addr);
 		}
 	}
-	if (s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)) {
-		if (unlikely(set_track(s, object, TRACK_FREE, addr) == 0)) {
+
+	if (s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)) {
+		if (unlikely(is_double_free(s, object))) {
 			object_err(s, page, object, "Object already free");
 			return 0;
 		}
+
+		set_track(s, object, TRACK_FREE, addr);
 	}
+
 	return 1;
 }
+
 static int __init setup_slub_debug(char *str)
 {
 	slub_debug = DEBUG_DEFAULT_FLAGS;
@@ -1411,7 +1432,7 @@ static int __init setup_slub_debug(char *str)
 			slub_debug |= SLAB_FAILSLAB;
 			break;
 		case 'l':
-			slub_debug |= SLAB_AVM_STORE_USER_LITE;
+			slub_debug |= SLAB_STORE_USER_LITE;
 			break;
 		case 'o':
 			/*
@@ -1421,7 +1442,7 @@ static int __init setup_slub_debug(char *str)
 			disable_higher_order_debug = 1;
 			break;
 		case 'c':
-			slub_debug |= SLAB_AVM_PANIC_CORRUPTION;
+			slub_debug |= SLAB_PANIC_CORRUPTION;
 			break;
 		default:
 			pr_err("slub_debug option '%c' unknown. skipped\n",
@@ -1437,15 +1458,6 @@ out:
 	     static_branch_unlikely(&init_on_free)) &&
 	    (slub_debug & SLAB_POISON))
 		pr_info("mem auto-init: SLAB_POISON will take precedence over init_on_alloc/init_on_free\n");
-
-	pr_err("%s: slub_debug =%s%s%s%s%s%s%s\n", __func__,
-			(slub_debug & SLAB_CONSISTENCY_CHECKS)	? " CONSISTENCY_CHECKS" : "",
-			(slub_debug & SLAB_RED_ZONE)		? " RED_ZONE" : "",
-			(slub_debug & SLAB_POISON)		? " POISON" : "",
-			(slub_debug & SLAB_STORE_USER)		? " STORE_USER" : "",
-			(slub_debug & SLAB_TRACE)		? " TRACE" : "",
-			(slub_debug & SLAB_FAILSLAB)		? " FAILSLAB" : "",
-			(slub_debug & SLAB_AVM_STORE_USER_LITE)	? " STORE_USER_LITE" : "");
 	return 1;
 }
 
@@ -1497,14 +1509,6 @@ slab_flags_t kmem_cache_flags(unsigned int object_size,
 			break;
 		iter = end + 1;
 	}
-	pr_debug("%s: flags =%s%s%s%s%s%s%s\n", __func__,
-		 (flags & SLAB_CONSISTENCY_CHECKS) ? " CONSISTENCY_CHECKS" : "",
-		 (flags & SLAB_RED_ZONE)		  ? " RED_ZONE" : "",
-		 (flags & SLAB_POISON)		  ? " POISON" : "",
-		 (flags & SLAB_STORE_USER)	  ? " STORE_USER" : "",
-		 (flags & SLAB_TRACE)		  ? " TRACE" : "",
-		 (flags & SLAB_FAILSLAB)		  ? " FAILSLAB" : "",
-		 (flags & SLAB_AVM_STORE_USER_LITE)	  ? " STORE_USER_LITE" : "");
 	return flags;
 }
 #else /* !CONFIG_SLUB_DEBUG */
@@ -1520,16 +1524,21 @@ static inline int free_debug_processing(
 	struct kmem_cache *s, struct page *page,
 	void *head, void *tail, int bulk_cnt,
 	unsigned long addr) { return 0; }
-static int free_debug_processing_fast(struct kmem_cache *s, struct page *page,
-				      void *object,
-				      unsigned long addr)
-			{ return 1; }
+
+static inline int free_debug_processing_fast(struct kmem_cache *s,
+					     struct page *page, void *object,
+					     unsigned long addr)
+{
+	return 1;
+}
+
 static inline int slab_pad_check(struct kmem_cache *s, struct page *page)
 			{ return 1; }
+static inline void maybe_bug_slub_corruption(struct kmem_cache *s) {};
 static inline int check_object(struct kmem_cache *s, struct page *page,
 			void *object, u8 val) { return 1; }
-static inline unsigned long set_track(struct kmem_cache *s, void *object,
-			enum track_item alloc, unsigned long addr) { return 1; }
+static inline void set_track(struct kmem_cache *s, void *object,
+			     enum track_item alloc, unsigned long addr) {}
 static inline void add_full(struct kmem_cache *s, struct kmem_cache_node *n,
 					struct page *page) {}
 static inline void remove_full(struct kmem_cache *s, struct kmem_cache_node *n,
@@ -1672,7 +1681,8 @@ static void *setup_object(struct kmem_cache *s, struct page *page,
  * Slab allocation and freeing
  */
 static inline struct page *alloc_slab_page(struct kmem_cache *s,
-		gfp_t flags, int node, struct kmem_cache_order_objects oo)
+		gfp_t flags, int node, struct kmem_cache_order_objects oo,
+		unsigned long pc)
 {
 	struct page *page;
 	unsigned int order = oo_order(oo);
@@ -1680,7 +1690,7 @@ static inline struct page *alloc_slab_page(struct kmem_cache *s,
 	if (node == NUMA_NO_NODE)
 		page = alloc_pages(flags, order);
 	else
-		page = __alloc_pages_node(node, flags, order);
+		page = __alloc_pages_node(node, flags, order, pc);
 
 	if (page && charge_slab_page(page, flags, order, s)) {
 		__free_pages(page, order);
@@ -1774,7 +1784,7 @@ static bool shuffle_freelist(struct kmem_cache *s, struct page *page)
 	cur = next_freelist_entry(s, page, &pos, start, page_limit,
 				freelist_count);
 	cur = setup_object(s, page, cur);
-	page->freelist = cur;
+	page_set_freelist(page, cur);
 
 	for (idx = 1; idx < page->objects; idx++) {
 		next = next_freelist_entry(s, page, &pos, start, page_limit,
@@ -1799,13 +1809,41 @@ static inline bool shuffle_freelist(struct kmem_cache *s, struct page *page)
 }
 #endif /* CONFIG_SLAB_FREELIST_RANDOM */
 
+static int alloc_track_oob(struct kmem_cache *s, struct page *page, gfp_t flags)
+{
+	if (!uses_oob(s))
+		return 0;
+
+	page->freelist = kmem_cache_alloc(s->meta, flags);
+	if (!page->freelist)
+		return -ENOMEM;
+
+	((struct track_oob *)page->freelist)->freelist = NULL;
+	return 0;
+}
+
+static void free_track_oob(struct kmem_cache *s, struct page *page)
+{
+	if (!uses_oob(s))
+		return;
+
+	if (!page->freelist) {
+		pr_warn("SLUB: %s: %s: meta page freelist is NULL\n",
+			s->name, s->meta->name);
+		return;
+	}
+
+	kmem_cache_free(s->meta, page->freelist);
+	page->freelist = NULL;
+}
+
 static struct page *allocate_slab(struct kmem_cache *s, gfp_t flags, int node)
 {
 	struct page *page;
 	struct kmem_cache_order_objects oo = s->oo;
 	gfp_t alloc_gfp;
 	void *start, *p, *next;
-	int idx;
+	int idx, err;
 	bool shuffle;
 
 	flags &= gfp_allowed_mask;
@@ -1823,7 +1861,7 @@ static struct page *allocate_slab(struct kmem_cache *s, gfp_t flags, int node)
 	if ((alloc_gfp & __GFP_DIRECT_RECLAIM) && oo_order(oo) > oo_order(s->min))
 		alloc_gfp = (alloc_gfp | __GFP_NOMEMALLOC) & ~(__GFP_RECLAIM|__GFP_NOFAIL);
 
-	page = alloc_slab_page(s, alloc_gfp, node, oo);
+	page = alloc_slab_page(s, alloc_gfp, node, oo, _RET_IP_);
 	if (unlikely(!page)) {
 		oo = s->min;
 		alloc_gfp = flags;
@@ -1831,10 +1869,21 @@ static struct page *allocate_slab(struct kmem_cache *s, gfp_t flags, int node)
 		 * Allocation may have failed due to fragmentation.
 		 * Try a lower order alloc if possible
 		 */
-		page = alloc_slab_page(s, alloc_gfp, node, oo);
+		page = alloc_slab_page(s, alloc_gfp, node, oo, _RET_IP_);
 		if (unlikely(!page))
 			goto out;
 		stat(s, ORDER_FALLBACK);
+	}
+
+	err = alloc_track_oob(s, page, flags);
+	if (err) {
+		/*
+		 * Allocation for out-of-band tracking failed. Free the already
+		 * allocated pages and let the upper layers handle the error.
+		 */
+		__free_pages(page, oo_order(oo));
+		page = NULL;
+		goto out;
 	}
 
 	page->objects = oo_objects(oo);
@@ -1855,7 +1904,7 @@ static struct page *allocate_slab(struct kmem_cache *s, gfp_t flags, int node)
 	if (!shuffle) {
 		start = fixup_red_left(s, start);
 		start = setup_object(s, page, start);
-		page->freelist = start;
+		page_set_freelist(page, start);
 		for (idx = 0, p = start; idx < page->objects - 1; idx++) {
 			next = p + s->size;
 			next = setup_object(s, page, next);
@@ -1903,9 +1952,12 @@ static void __free_slab(struct kmem_cache *s, struct page *page)
 
 		slab_pad_check(s, page);
 		for_each_object(p, s, page_address(page),
-						page->objects)
-			check_object(s, page, p, SLUB_RED_INACTIVE);
+						page->objects) {
+			if (!check_object(s, page, p, SLUB_RED_INACTIVE))
+				maybe_bug_slub_corruption(s);
+		}
 	}
+	free_track_oob(s, page);
 
 	__ClearPageSlabPfmemalloc(page);
 	__ClearPageSlab(page);
@@ -1987,7 +2039,7 @@ static inline void *acquire_slab(struct kmem_cache *s,
 	 * The old freelist is the list of objects for the
 	 * per cpu allocation list.
 	 */
-	freelist = page->freelist;
+	freelist = page_get_freelist(page);
 	counters = page->counters;
 	new.counters = counters;
 	*objects = new.objects - new.inuse;
@@ -2231,7 +2283,7 @@ static void deactivate_slab(struct kmem_cache *s, struct page *page,
 	struct page new;
 	struct page old;
 
-	if (page->freelist) {
+	if (page_get_freelist(page)) {
 		stat(s, DEACTIVATE_REMOTE_FREES);
 		tail = DEACTIVATE_TO_TAIL;
 	}
@@ -2257,7 +2309,7 @@ static void deactivate_slab(struct kmem_cache *s, struct page *page,
 			break;
 
 		do {
-			prior = page->freelist;
+			prior = page_get_freelist(page);
 			counters = page->counters;
 			set_freepointer(s, freelist, prior);
 			new.counters = counters;
@@ -2288,7 +2340,7 @@ static void deactivate_slab(struct kmem_cache *s, struct page *page,
 	 */
 redo:
 
-	old.freelist = page->freelist;
+	old.freelist = page_get_freelist(page);
 	old.counters = page->counters;
 	VM_BUG_ON(!old.frozen);
 
@@ -2397,7 +2449,7 @@ static void unfreeze_partials(struct kmem_cache *s,
 
 		do {
 
-			old.freelist = page->freelist;
+			old.freelist = page_get_freelist(page);
 			old.counters = page->counters;
 			VM_BUG_ON(!old.frozen);
 
@@ -2655,8 +2707,8 @@ static inline void *new_slab_objects(struct kmem_cache *s, gfp_t flags,
 		 * No other reference to the page yet so we can
 		 * muck around with it freely without cmpxchg
 		 */
-		freelist = page->freelist;
-		page->freelist = NULL;
+		freelist = page_get_freelist(page);
+		page_set_freelist(page, NULL);
 
 		stat(s, ALLOC_SLAB);
 		c->page = page;
@@ -2691,7 +2743,7 @@ static inline void *get_freelist(struct kmem_cache *s, struct page *page)
 	void *freelist;
 
 	do {
-		freelist = page->freelist;
+		freelist = page_get_freelist(page);
 		counters = page->counters;
 
 		new.counters = counters;
@@ -2815,14 +2867,18 @@ new_slab:
 	}
 
 	page = c->page;
-	if (pfmemalloc_match(page, gfpflags)) {
-		if (likely(!kmem_cache_debug(s)))
+	if (likely(!kmem_cache_debug(s))) {
+		if (likely(pfmemalloc_match(page, gfpflags)))
 			goto load_freelist;
+	} else {
 		/* Only entered in the debug case */
 		if (!alloc_debug_processing(s, page, freelist, addr))
-			goto new_slab;	/* Slab failed checks. Next slab needed */
-		if (kmem_cache_fastdebug(s))
-			/* deactivate_slab() is very expensive, switch off fastpath ! */
+			/* Slab failed checks. Next slab needed */
+			goto new_slab;
+
+		if (kmem_cache_fastdebug(s)
+			&& likely(pfmemalloc_match(page, gfpflags)))
+			/* deactivate_slab() is very expensive, goto fastpath */
 			goto load_freelist;
 	}
 
@@ -2955,11 +3011,10 @@ redo:
 		stat(s, ALLOC_FASTPATH);
 	}
 
-#ifdef CONFIG_SLUB_DEBUG
-	if ((s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)) && object)
-		set_track(s, object, TRACK_ALLOC, addr);
-#endif
 	maybe_wipe_obj_freeptr(s, object);
+
+	if ((s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)) && object)
+		set_track(s, object, TRACK_ALLOC, addr);
 
 	if (unlikely(slab_want_init_on_alloc(gfpflags, s)) && object)
 		memset(object, 0, s->object_size);
@@ -3044,21 +3099,23 @@ static void __slab_free(struct kmem_cache *s, struct page *page,
 	struct page new;
 	unsigned long counters;
 	struct kmem_cache_node *n = NULL;
-	unsigned long uninitialized_var(flags);
+	unsigned long flags;
 
 	stat(s, FREE_SLOWPATH);
 
 	if (kmem_cache_debug(s)) {
-		if (!kmem_cache_fastdebug(s) || (cnt > 1))
-			if(!free_debug_processing(s, page, head, tail, cnt, addr))
+		if (!kmem_cache_fastdebug(s) || cnt > 1)
+			if (!free_debug_processing(s, page, head, tail, cnt,
+						   addr))
 				return;
 	}
+
 	do {
 		if (unlikely(n)) {
 			spin_unlock_irqrestore(&n->list_lock, flags);
 			n = NULL;
 		}
-		prior = page->freelist;
+		prior = page_get_freelist(page);
 		counters = page->counters;
 		set_freepointer(s, tail, prior);
 		new.counters = counters;
@@ -3171,10 +3228,11 @@ static __always_inline void do_slab_free(struct kmem_cache *s,
 	struct kmem_cache_cpu *c;
 	unsigned long tid;
 
-	if ((kmem_cache_fastdebug(s)) && (cnt == 1)) {
+	if ((kmem_cache_fastdebug(s)) && cnt == 1) {
 		if (!free_debug_processing_fast(s, page, tail_obj, addr))
 			return;
 	}
+
 redo:
 	/*
 	 * Determine the currently cpus per cpu slab.
@@ -3389,7 +3447,7 @@ int kmem_cache_alloc_bulk(struct kmem_cache *s, gfp_t flags, size_t size,
 			if (unlikely(!p[i]))
 				goto error;
 
-			if (s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE))
+			if (s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE))
 				set_track(s, p[i], TRACK_ALLOC, _RET_IP_);
 			c = this_cpu_ptr(s->cpu_slab);
 			maybe_wipe_obj_freeptr(s, p[i]);
@@ -3398,8 +3456,6 @@ int kmem_cache_alloc_bulk(struct kmem_cache *s, gfp_t flags, size_t size,
 		}
 		c->freelist = get_freepointer(s, object);
 		p[i] = object;
-		if (s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE))
-			set_track(s, p[i], TRACK_ALLOC, _RET_IP_);
 		maybe_wipe_obj_freeptr(s, p[i]);
 	}
 	c->tid = next_tid(c->tid);
@@ -3608,7 +3664,7 @@ static void early_kmem_cache_node_alloc(int node)
 		pr_err("SLUB: Allocating a useless per node structure in order to be able to continue\n");
 	}
 
-	n = page->freelist;
+	n = page_get_freelist(page);
 	BUG_ON(!n);
 #ifdef CONFIG_SLUB_DEBUG
 	init_object(kmem_cache_node, n, SLUB_RED_ACTIVE);
@@ -3616,7 +3672,7 @@ static void early_kmem_cache_node_alloc(int node)
 #endif
 	n = kasan_kmalloc(kmem_cache_node, n, sizeof(struct kmem_cache_node),
 		      GFP_KERNEL);
-	page->freelist = get_freepointer(kmem_cache_node, n);
+	page_set_freelist(page, get_freepointer(kmem_cache_node, n));
 	page->inuse = 1;
 	page->frozen = 0;
 	kmem_cache_node->node[node] = n;
@@ -3782,12 +3838,12 @@ static int calculate_sizes(struct kmem_cache *s, int forced_order)
 	}
 
 #ifdef CONFIG_SLUB_DEBUG
-	if (flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE))
+	if (flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE) && !uses_oob(s))
 		/*
 		 * Need to store information about allocs and frees after
 		 * the object.
 		 */
-		size += 2 * track_size(flags);
+		size += 2 * sizeof(struct track);
 #endif
 
 	kasan_cache_create(s, &size, &s->flags);
@@ -4535,6 +4591,37 @@ __kmem_cache_alias(const char *name, unsigned int size, unsigned int align,
 	return s;
 }
 
+void __init create_kmalloc_oob(struct kmem_cache *s, const char *name,
+			       slab_flags_t flags)
+{
+	struct kmem_cache *meta;
+	unsigned int size;
+
+	if (!uses_oob(s))
+		return;
+
+	if (s->meta) {
+		pr_warn("SLUB: %s: meta cache is not NULL (%p)\n",
+			s->name, s->meta);
+		return;
+	}
+
+	meta = kmem_cache_zalloc(kmem_cache, GFP_NOWAIT);
+	if (!meta)
+		panic("Out of memory when creating oob slab %s\n", name);
+
+	size = sizeof(void *) + __MAX_TRACK_ITEM * sizeof(struct track) *
+	       oo_objects(s->oo);
+	create_boot_cache(meta, name, size, flags & ~SLAB_STORE_USER_OOB, 0,
+			  size);
+
+	list_add(&meta->list, &slab_caches);
+	memcg_link_cache(meta, NULL);
+	meta->refcount = 1;
+
+	s->meta = meta;
+}
+
 int __kmem_cache_create(struct kmem_cache *s, slab_flags_t flags)
 {
 	int err;
@@ -4574,6 +4661,67 @@ void *__kmalloc_track_caller(size_t size, gfp_t gfpflags, unsigned long caller)
 	trace_kmalloc(caller, ret, size, s->size, gfpflags);
 
 	return ret;
+}
+
+/**
+ * kmem_cache_from_addr - finds the kmem cache @addr belongs to
+ * @addr: pointer to slab allocated memory
+ * @start: store the address where the slab object begins that contains @addr
+ *
+ * Carefully examine the address of @addr and work backwards through the page
+ * allocator to find the kmem cache the slab page belongs to.
+ *
+ * Return: The kmem cache on success, NULL otherwise.
+ */
+static struct kmem_cache *kmem_cache_from_addr(void *addr, unsigned long *start)
+{
+	struct kmem_cache *s;
+	struct page *page;
+	unsigned int idx;
+	void *base;
+
+	if (!virt_addr_valid(addr))
+		return NULL;
+
+	page = virt_to_head_page(addr);
+	if (unlikely(!PageSlab(page)))
+		return NULL;
+
+	s = page->slab_cache;
+	if (!virt_addr_valid(s))
+		return NULL;
+
+	base = page_address(page);
+	if (addr < base || addr >= base + page->objects * s->size)
+		return NULL;
+
+	if (start) {
+		idx = slab_index(addr, s, base);
+		*start = (unsigned long)fixup_red_left(s, base + s->size * idx);
+	}
+
+	return s;
+}
+
+/**
+ * get_kmem_cache_area - finds the kmem cache area @addr belongs to and return
+ * its configuration
+ * @addr: address of slab allocated memory
+ * @s: store the kmem cache @addr was allocated from
+ * @start: store the address where the slab object begins that contains @addr
+ * @size: store the full object size of @s including padding, aligning, etc.
+ *
+ * Return: 0 on success, negative error value otherwise.
+ */
+int get_kmem_cache_area(unsigned long addr, struct kmem_cache **s,
+			unsigned long *start, unsigned long *size)
+{
+	*s = kmem_cache_from_addr((void *)addr, start);
+	if (!*s)
+		return -EINVAL;
+
+	*size = (*s)->size;
+	return 0;
 }
 
 #ifdef CONFIG_NUMA
@@ -4650,9 +4798,14 @@ static int validate_slab(struct kmem_cache *s, struct page *page,
 static void validate_slab_slab(struct kmem_cache *s, struct page *page,
 						unsigned long *map)
 {
+	int ret;
+
 	slab_lock(page);
-	validate_slab(s, page, map);
+	ret = validate_slab(s, page, map);
 	slab_unlock(page);
+
+	if (!ret)
+		maybe_bug_slub_corruption(s);
 }
 
 static int validate_slab_node(struct kmem_cache *s,
@@ -4672,7 +4825,7 @@ static int validate_slab_node(struct kmem_cache *s,
 		pr_err("SLUB %s: %ld partial slabs counted but counter=%ld\n",
 		       s->name, count, n->nr_partial);
 
-	if (!(s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)))
+	if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)))
 		goto out;
 
 	list_for_each_entry(page, &n->full, slab_list) {
@@ -5463,6 +5616,25 @@ static ssize_t poison_store(struct kmem_cache *s,
 }
 SLAB_ATTR(poison);
 
+static ssize_t panic_corruption_show(struct kmem_cache *s, char *buf)
+{
+	return sprintf(buf, "%d\n", !!(s->flags & SLAB_PANIC_CORRUPTION));
+}
+
+static ssize_t panic_corruption_store(struct kmem_cache *s,
+				      const char *buf, size_t length)
+{
+	if (any_slab_objects(s))
+		return -EBUSY;
+
+	s->flags &= ~SLAB_PANIC_CORRUPTION;
+	if (buf[0] == '1')
+		s->flags |= SLAB_PANIC_CORRUPTION;
+
+	return length;
+}
+SLAB_ATTR(panic_corruption);
+
 static ssize_t store_user_show(struct kmem_cache *s, char *buf)
 {
 	return sprintf(buf, "%d\n", !!(s->flags & SLAB_STORE_USER));
@@ -5484,10 +5656,9 @@ static ssize_t store_user_store(struct kmem_cache *s,
 }
 SLAB_ATTR(store_user);
 
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
 static ssize_t store_user_lite_show(struct kmem_cache *s, char *buf)
 {
-	return sprintf(buf, "%d\n", !!(s->flags & SLAB_AVM_STORE_USER_LITE));
+	return sprintf(buf, "%d\n", !!(s->flags & SLAB_STORE_USER_LITE));
 }
 
 static ssize_t store_user_lite_store(struct kmem_cache *s,
@@ -5496,16 +5667,23 @@ static ssize_t store_user_lite_store(struct kmem_cache *s,
 	if (any_slab_objects(s))
 		return -EBUSY;
 
-	s->flags &= ~SLAB_AVM_STORE_USER_LITE;
+	s->flags &= ~SLAB_STORE_USER_LITE;
 	if (buf[0] == '1') {
 		s->flags &= ~__CMPXCHG_DOUBLE;
-		s->flags |= SLAB_AVM_STORE_USER_LITE;
+		s->flags |= SLAB_STORE_USER_LITE;
 	}
 	calculate_sizes(s, -1);
 	return length;
 }
 SLAB_ATTR(store_user_lite);
-#endif/* #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) */
+
+static ssize_t store_user_oob_show(struct kmem_cache *s, char *buf)
+{
+	if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)))
+		return -EINVAL;
+	return sprintf(buf, "%d\n", !!(s->flags & SLAB_STORE_USER_OOB));
+}
+SLAB_ATTR_RO(store_user_oob);
 
 static ssize_t validate_show(struct kmem_cache *s, char *buf)
 {
@@ -5711,10 +5889,10 @@ static struct attribute *slab_attrs[] = {
 	&trace_attr.attr,
 	&red_zone_attr.attr,
 	&poison_attr.attr,
+	&panic_corruption_attr.attr,
 	&store_user_attr.attr,
-#ifdef CONFIG_SLUB_AVM_ALLOC_LIST
 	&store_user_lite_attr.attr,
-#endif
+	&store_user_oob_attr.attr,
 	&validate_attr.attr,
 	&alloc_calls_attr.attr,
 	&free_calls_attr.attr,
@@ -6198,400 +6376,414 @@ ssize_t slabinfo_write(struct file *file, const char __user *buffer,
 {
 	return -EIO;
 }
+
+/**
+ * kmem_cache_addr_caller - exposes tracking information of @object if
+ * available
+ *
+ * @s: a kmem cache
+ * @addr: memory allocated from @s
+ * @caller: store alloc or free caller address of @object
+ * @allocated: store if @addr was last allocated or freed
+ *
+ * Return: Zero on success. -EINVAL if no tracking information is present.
+ * @caller and @allocated only contain useful information in the success case.
+ */
+int kmem_cache_addr_caller(struct kmem_cache *s, unsigned long addr,
+			   unsigned long *caller, bool *allocated)
+{
+	unsigned long object_start, alloc_addr, free_addr;
+
+	if (kmem_cache_from_addr((void *)addr, &object_start) != s)
+		return -EINVAL;
+
+	if (!(s->flags & (SLAB_STORE_USER | SLAB_STORE_USER_LITE)))
+		return -EOPNOTSUPP;
+
+	alloc_addr = get_track(s, (void *)object_start, TRACK_ALLOC)->addr;
+	free_addr = get_track(s, (void *)object_start, TRACK_FREE)->addr;
+
+	*caller = alloc_addr ? : free_addr;
+	*allocated = alloc_addr != 0;
+
+	return 0;
+}
 #endif /* CONFIG_SLUB_DEBUG */
 
-#if defined(CONFIG_AVM_ENHANCED)
-/**
- * @brief get kmemalloc-area if addr in range
- *		  attention! function unsaved for cachep - zone-page-spinlock necessary
- * @return start (zero if not exist)
- */
-unsigned long get_kmemalloc_area(unsigned long addr,
-				 unsigned long *caller,
-				 const char **cache_name,
-				 unsigned long *size, int *freed)
-{
-	void *object;
-	unsigned long alloc_caller = 0, free_caller = 0;
-	unsigned int obj_idx;
-	void *base;
-	void *kstart;
-	struct page *page;
+#ifdef CONFIG_SLUB_AVM_ALLOC_LIST
+struct page_cb_ctx;
+typedef int (*page_cb_t)(struct page_cb_ctx *ctx, struct page *page);
+
+struct page_cb_ctx {
 	struct kmem_cache *s;
+	page_cb_t cb;
+};
 
-	object =  (void *)addr;
-	page = virt_to_head_page(object);
-	if (!virt_addr_valid(page))
-		return 0;
-	if (unlikely(!PageSlab(page)))
-		return 0;
-
-	s = page->slab_cache;
-	if (!virt_addr_valid(s))
-		return 0;
-
-	base = page_address(page);
-	if ((object < base) || (object >= base + page->objects * s->size))
-		return 0;
-
-	obj_idx = slab_index(object, s, base);
-	kstart  = base + (s->size * obj_idx);
-	if (cache_name)
-		*cache_name = s->name;
-	if (size)
-		*size = s->size;
-#ifdef CONFIG_SLUB_DEBUG
-	if (s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE)) {
-		alloc_caller = get_track(s, kstart, TRACK_ALLOC)->addr;
-		free_caller = get_track(s, kstart, TRACK_FREE)->addr;
-	}
-#endif
-	if (freed)
-		*freed = alloc_caller ? 0 : 1;
-	if (caller)
-		*caller = alloc_caller ? : free_caller;
-	return (unsigned long)kstart;
-}
-#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-
-/*--- #define DBG_TRC(args...)	pr_info(args) ---*/
-#define DBG_TRC(args...)	no_printk(args)
-
-/**
- * @brief
- * Die geallocten slab's werden nur fuer Debugzwecken in list->full und list->parital gehalten.
- * Diese Listen sind also je nach verwendeten Slub-Debugoptionen unvollständig.
- * In dieser Funktion wird deshalb brute-force alle existierenden Pages nach Slab-Pages durchforstet.
- * Falls eine Page entsprechend dem Cachepool gefunden wird, so wird die Callback aufgerufen.
- *
- * @param s       kmem_cache-pool
- * @param ref     reference for callback
- * @param page_cb callback - called if page from kmem_cache-pool
- * @return slab_count
- */
-static unsigned int kmem_cache_parse_all_pages(struct kmem_cache *s, void *ref,
-					       int (*page_cb)(void *ref, struct kmem_cache *s, struct page *page))
+static int kmem_cache_parse_page(pg_data_t *pgdat,
+				 unsigned long *page_count,
+				 unsigned long *slab_count,
+				 struct page_cb_ctx *ctx)
 {
-	unsigned int slab_count = 0;
-	unsigned int order;
-	unsigned long flags;
-	unsigned int _count;
+	unsigned long flags, order;
 	struct page *page;
 	struct zone *zone;
-	pg_data_t *pgdat;
-	unsigned int page_count;
+	int ret = 0;
 
-	for (pgdat = first_online_pgdat(); pgdat; pgdat = next_online_pgdat(pgdat)) {
+	/*
+	 * skip gaps in page struct table, caused by gaps in the underlying
+	 * memory
+	 */
+	if (!pfn_valid(pgdat->node_start_pfn + *page_count))
+		return 0;
 
-		if (pgdat_is_empty(pgdat)) {
-			DBG_TRC("[%s] pgdat 0x%lx is empty\n", __func__, (unsigned long)pgdat);
-			continue;
+	page = pgdat_page_nr(pgdat, *page_count);
+	zone = page_zone(page);
+	spin_lock_irqsave(&zone->lock, flags);
+
+	/* if not PageHead(page), order is 0 */
+	order = compound_order(page);
+
+	/* don't touch this page */
+	if (PageReserved(page)) {
+		pr_debug("[%s]: Reserved: page=0x%p pfn=%lu (addr=0x%p) order=%2lu\n",
+			 __func__, page, page_to_pfn(page), page_address(page),
+			 order);
+
+		goto update_count;
+	}
+
+	if (PageBuddy(page)) {
+		/*
+		 * special case: the order in the buddy system is given by the
+		 * private value
+		 */
+		order = page_private(page);
+		if (likely(order <= MAX_ORDER)) {
+			pr_debug("[%s]: Buddy: page=0x%p pfn=%lu-%lu (addr=0x%p) order %2lu\n",
+				 __func__, page, page_to_pfn(page),
+				 page_to_pfn(page) + (1 << order) - 1,
+				 page_address(page), order);
+		} else {
+			pr_warn_ratelimited("[%s]: obscure Buddy: page=0x%p pfn=%lu (addr=0x%p) order %2lu\n",
+					    __func__, page, page_to_pfn(page),
+					    page_address(page), order);
+
+			/* don't change page_count */
+			goto unlock;
 		}
-		DBG_TRC("[%s] scan pgdat: start 0x%lx(mem_map=0x%p) present 0x%lx spanned 0x%lx\n",
-			__func__, pgdat->node_start_pfn,
-			pgdat_page_nr(pgdat, 0), pgdat->node_present_pages,
-			pgdat->node_spanned_pages);
 
-		for (page_count = 0; page_count < pgdat->node_spanned_pages; page_count++) {
+		goto update_count;
+	}
 
-			if (!pfn_valid(pgdat->node_start_pfn + page_count)) {
-				/* es kann gaps in der page struct-Table geben,
-				 * da auch der memory gaps enthalten kann !
-				 */
-				continue;
-			}
-			page = pgdat_page_nr(pgdat, page_count);
-			zone = page_zone(page);
-			spin_lock_irqsave(&zone->lock, flags);
+	if (PageHead(page)) {
+		int ref_count;
 
-			if (PageBuddy(page)) {
-				order = page_private(page); /*--- PageBuddy must check ! ---*/
-				spin_unlock_irqrestore(&zone->lock, flags);
-				if (likely(order <= MAX_ORDER)) {
-					DBG_TRC("Buddy: page=0x%p pfn=%lu-%lu (addr=0x%p) order %2u\n",
-						page, page_to_pfn(page),
-						page_to_pfn(page) + (1 << order) - 1,
-						page_address(page), order);
-					page_count += (1 << order) - 1;
-				} else {
-					pr_warn_ratelimited("obscure Buddy: page=0x%p pfn=%lu (addr=0x%p) order %2u\n",
-							    page, page_to_pfn(page),
-							    page_address(page), order);
-				}
-				continue;
-			}
-			order = 0;
-			if (PageHead(page)) {
-				order = compound_order(page);
-				if (unlikely(order > MAX_ORDER)) {
-					spin_unlock_irqrestore(&zone->lock, flags);
-					pr_warn_ratelimited("obscure Head: page=0x%p pfn=%lu (addr=0x%p) invalid order %2u\n",
-							    page, page_to_pfn(page),
-							    page_address(page), order);
-					continue;
-				}
-				_count = page_ref_count(page);
-				if (unlikely(_count == 0)) {
-					pr_warn_ratelimited("obscure Head: page=0x%p pfn=%lu (addr=0x%p) order %2u invalid _count=%u\n",
-							    page, page_to_pfn(page),
-							    page_address(page),
-							    order, _count);
-				} else {
-					DBG_TRC("Head: page=0x%p pfn=%lu (addr=0x%p) order=%2u\n",
-						page, page_to_pfn(page),
-						page_address(page), order);
-				}
-			}
-			if (PageSlab(page) && (page->slab_cache == s)) {
-				slab_count++;
-				if (page_cb(ref, s, page)) {
-					spin_unlock_irqrestore(&zone->lock, flags);
-					pgdat = NULL;
-					break;
-				}
-			} else if (PageReserved(page)) {
-				order = compound_order(page);
-				DBG_TRC("Reserved: page=0x%p pfn=%lu (addr=0x%p) order=%2u\n",
-					page, page_to_pfn(page),
-					page_address(page), order);
-			}
-			page_count += (1 << order) - 1;
-			spin_unlock_irqrestore(&zone->lock, flags);
+		if (unlikely(order > MAX_ORDER)) {
+			pr_warn_ratelimited("[%s]: obscure Head: page=0x%p pfn=%lu (addr=0x%p) invalid order %2lu\n",
+					    __func__, page, page_to_pfn(page),
+					    page_address(page), order);
+
+			/* don't change page_count */
+			goto unlock;
+		}
+
+		ref_count = page_ref_count(page);
+		if (unlikely(!ref_count)) {
+			pr_warn_ratelimited("[%s]: obscure Head: page=0x%p pfn=%lu (addr=0x%p) order %2lu invalid ref_count=%d\n",
+					    __func__, page, page_to_pfn(page),
+					    page_address(page), order,
+					    ref_count);
+		} else {
+			pr_debug("[%s]: Head: page=0x%p pfn=%lu (addr=0x%p) order=%2lu\n",
+				 __func__, page, page_to_pfn(page),
+				 page_address(page), order);
 		}
 	}
+
+	if (PageSlab(page) && page->slab_cache == ctx->s) {
+		*slab_count += 1;
+
+		ret = ctx->cb(ctx, page);
+
+		/* don't change page_count */
+		goto unlock;
+	}
+
+update_count:
+	*page_count += (1 << order) - 1;
+unlock:
+	spin_unlock_irqrestore(&zone->lock, flags);
+
+	return ret;
+}
+
+/**
+ * kmem_cache_parse_all_pages - invoke a callback for every slab page belonging
+ * to @ctx->s
+ * @ctx: the search context, containing the kmem cache and callback
+ *
+ * The allocated slab pages of a kmem cache are only part of list->full and
+ * list->partial for debug purposes. Thus, the completeness of them is
+ * dependent on the flags set for a kmem cache.
+ *
+ * To still being able to find all slab pages belonging to @ctx->s, iterate
+ * over all pages. If a page belongs to @ctx->s, call the callback function.
+ *
+ * Return: The count of found slab pages
+ */
+static unsigned long kmem_cache_parse_all_pages(struct page_cb_ctx *ctx)
+{
+	unsigned long page_count, slab_count = 0;
+	pg_data_t *pgdat;
+	int ret;
+
+	for_each_online_pgdat(pgdat) {
+		if (pgdat_is_empty(pgdat)) {
+			pr_debug("[%s] pgdat 0x%lx is empty\n", __func__,
+				 (unsigned long)pgdat);
+			continue;
+		}
+
+		pr_debug("[%s] scan pgdat: start 0x%lx(mem_map=0x%p) present 0x%lx spanned 0x%lx\n",
+			 __func__, pgdat->node_start_pfn,
+			 pgdat_page_nr(pgdat, 0), pgdat->node_present_pages,
+			 pgdat->node_spanned_pages);
+
+		for (page_count = 0; page_count < pgdat->node_spanned_pages;
+		     page_count++) {
+			ret = kmem_cache_parse_page(pgdat, &page_count,
+						    &slab_count, ctx);
+			if (ret)
+				goto exit;
+		}
+	}
+
+exit:
 	return slab_count;
 }
 
-/**
- * @brief sorted on caller
- * divide et impera to make caller-history (like add_caller()-function but this struct ;-)*
- * @param ptoplist			pointer for toplist to fill
- * @param caller			caller
- * @return != 0 if no place in toplist
+/*
+ * Add a caller address to the top list. Expects a list already sorted by the
+ * caller address in ascending order. If the caller is not in the list already,
+ * insert a new entry at the correct position. Otherwise increase the count and
+ * total time of the existing entry.
  */
-#define TOP_TOIDX(p) ((p) - (&ptoplist->entry[0]))
-static int mark_in_toplist(struct _slab_avm_topalloclist *ptoplist, unsigned long caller, unsigned long act_diff)
+static void add_to_top_alloc_list(struct slab_alloc_list *top_list,
+				  unsigned long caller, unsigned long diff)
 {
-	unsigned int i, elements, idx;
-	struct _slab_avm_alloc_entry *q, *p;
+	struct rb_node **new = &top_list->root.rb_node, *parent = NULL;
+	struct slab_alloc_entry *entry;
 
-	elements = ptoplist->entries;
-	p = &ptoplist->entry[0];
-	while (elements) {
-		i = elements / 2;
-		q = &p[i];
-		if (q->caller == caller) {
-			q->count++;
-			q->sum_time += (unsigned long long)act_diff;
-		return 0;
-	}
-		if (q->caller > caller) {
-			elements = i;
+	/* figure out where to put new node */
+	while (*new) {
+		entry = container_of(*new, struct slab_alloc_entry, node);
+
+		parent = *new;
+		if (entry->caller < caller) {
+			new = &((*new)->rb_left);
+		} else if (entry->caller > caller) {
+			new = &((*new)->rb_right);
 		} else {
-			p         = q + 1;
-			elements -= i + 1;
+			entry->count += 1;
+			entry->sum_time += diff;
+			return;
 		}
 	}
-	if (ptoplist->entries >= ARRAY_SIZE(ptoplist->entry)) {
-		ptoplist->ignored++;
-		return 1;
-	}
-	idx = TOP_TOIDX(p);
-	memmove(&p[1], p, (ptoplist->entries - idx) * sizeof(ptoplist->entry[0]));
-	ptoplist->entries++;
-	ptoplist->entry[idx].caller   = caller;
-	ptoplist->entry[idx].sum_time = act_diff;
-	ptoplist->entry[idx].count  = 1;
-		return 0;
+
+	if (top_list->entries >= ARRAY_SIZE(top_list->entry)) {
+		top_list->ignored++;
+		return;
 	}
 
-/**
- * @brief sum caller-toplist entries
- * @param ptoplistpointer
- * @return void
- */
-static unsigned long sum_toplist_entries(struct _slab_avm_topalloclist *ptoplist)
-{
-	unsigned long sum_count = 0;
-	unsigned int i;
+	entry = &top_list->entry[top_list->entries];
+	entry->caller = caller;
+	entry->sum_time = diff;
+	entry->count = 1;
 
-	for (i = 0; i < ptoplist->entries; i++) {
-		sum_count += ptoplist->entry[i].count;
-}
-	return sum_count;
-}
-/**
- * @brief sort caller-toplist (greater first)
- * @param ptoplistpointer for toplist to fill
- * @return void
- */
-static void sort_topalloclist(struct _slab_avm_topalloclist *ptoplist)
-{
-	unsigned int i, max_count, max_idx, idx = 0;
+	/* add new node and rebalance tree */
+	rb_link_node(&entry->node, parent, new);
+	rb_insert_color(&entry->node, &top_list->root);
 
-	for (;;) {
-		struct _slab_avm_alloc_entry tmp;
-
-		max_count = 0;
-		for (i = idx; i < ptoplist->entries; i++) {
-			if (ptoplist->entry[i].count > max_count) {
-				max_count = ptoplist->entry[i].count;
-				max_idx   = i;
-			}
-		}
-		if (max_count == 0) {
-			break;
-		}
-		/*--- swap ---*/
-		memcpy(&tmp, &ptoplist->entry[idx], sizeof(tmp));
-		memcpy(&ptoplist->entry[idx], &ptoplist->entry[max_idx], sizeof(tmp));
-		memcpy(&ptoplist->entry[max_idx], &tmp, sizeof(tmp));
-		idx++;
-	}
+	top_list->entries += 1;
 }
 
-struct _avm_topalloc_list_ref {
-	signed long tresh_jiffiesdiff;
-	struct _slab_avm_topalloclist *ptoplist;
-	unsigned long act_jiffies;
+struct top_alloc_ctx {
+	struct page_cb_ctx ctx;
+
+	unsigned long start;
+	struct slab_alloc_list *top_list;
 };
 
-/**
- * callback for kmem_cache_parse_all_pages() - called from cache_avm_topalloc_list()
+/*
+ * callback passed to kmem_cache_parse_all_pages() in cache_avm_topalloc_list()
  */
-static int avm_topalloc_list_cb(void *ref, struct kmem_cache *s, struct page *page)
+static int avm_topalloc_list_cb(struct page_cb_ctx *ctx, struct page *page)
 {
-	struct _avm_topalloc_list_ref *ptref = (struct _avm_topalloc_list_ref *)ref;
-	signed long act_diff;
+	struct top_alloc_ctx *tctx = container_of(ctx, struct top_alloc_ctx,
+						  ctx);
 	struct track *pt;
 	void *addr, *p;
 
 	slab_lock(page);
 	addr = page_address(page);
 
-	for_each_object(p, s, addr, page->objects) {
-		if (on_freelist(s, page, p))
+	for_each_object(p, ctx->s, addr, page->objects) {
+		if (on_freelist(ctx->s, page, p))
 			continue;
 
-		if (!(s->flags & (SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE))) {
-			/* no track-info exist */
-			ptref->ptoplist->ignored++;
+		/* check if track info exist */
+		if (!(ctx->s->flags & (SLAB_STORE_USER |
+				       SLAB_STORE_USER_LITE))) {
+			tctx->top_list->ignored++;
 			continue;
 		}
-		pt = get_track(s, p, TRACK_ALLOC);
-		if ((pt->addr == 0) || (pt->when == 0)) {
-			/* all pt->when with zero: do not trace initial alloc's (see set_track)*/
+
+		pt = get_track(ctx->s, p, TRACK_ALLOC);
+		/*
+		 * Only add pt if it has an address and the allocation or
+		 * free happened in the interval [init done, tctx->start]. If
+		 * it happened before init was done, pt->when is set to 0.
+		 */
+		if (!pt->addr || !pt->when ||
+		    !time_before_eq(pt->when, tctx->start))
 			continue;
-		}
-		act_diff = ptref->act_jiffies - pt->when;
-		if (act_diff < ptref->tresh_jiffiesdiff) {
-			/*--- too young ---*/
-			continue;
-		}
-		mark_in_toplist(ptref->ptoplist, pt->addr, act_diff);
+
+		add_to_top_alloc_list(tctx->top_list, pt->addr,
+				      tctx->start - pt->when);
 	}
+
 	slab_unlock(page);
 	return 0;
 }
 
-/**
- * @brief fill allocator-toplist for cachep
- * @param ptoplist			pointer for toplist to fill
- * @param cachep			cachepool
- * @param tresh_jiffiesdiff only if caller older than ...
- * @return void
- */
-void cache_avm_topalloc_list(struct _slab_avm_topalloclist *ptoplist,
-			    struct kmem_cache *s,
-			    unsigned long tresh_jiffiesdiff)
+static int sort_cmp_count(const void *a, const void *b)
 {
-	struct _avm_topalloc_list_ref tref;
-	int node;
+	/*
+	 * search() only differentiates between ==0 (same elements), >0
+	 * (a before b), <0 (b > a)
+	 * the result needs to be sorted by count in descending order
+	 */
+	return ((const struct slab_alloc_entry *)b)->count -
+	       ((const struct slab_alloc_entry *)a)->count;
+}
+
+/**
+ * kmem_cache_top_alloc - fill alloc caller top list for @s
+ * @s: kmem cache
+ * @top_list: an empty list to fill
+ *
+ * This function uses kmem_cache_parse_all_pages() to loop over all pages.
+ * Depending on the "popularity" of @s this may take a while.
+ */
+void kmem_cache_top_alloc(struct kmem_cache *s,
+			  struct slab_alloc_list *top_list)
+{
+	struct top_alloc_ctx tctx = {
+		.ctx = { .s = s, .cb = avm_topalloc_list_cb },
+		.start = jiffies,
+		.top_list = top_list,
+	};
+	unsigned long slab_count, nr_slabs = 0;
 	struct kmem_cache_node *n;
-	unsigned int nr_slabs = 0;
+	unsigned int i;
+	int node;
 
-	memset(ptoplist, 0, sizeof(*ptoplist));
-	tref.act_jiffies       = jiffies;
-	tref.ptoplist	       = ptoplist;
-	tref.tresh_jiffiesdiff = (signed long)tresh_jiffiesdiff > 0 ? (signed long)tresh_jiffiesdiff : 0;
-
-	flush_all(s); /* be sure that all objects in lists (flush freelist's) */
+	/* be sure that all objects in lists (flush freelist's) */
+	flush_all(s);
 	for_each_kmem_cache_node(s, node, n)
 		nr_slabs += node_nr_slabs(n);
 
-	if (nr_slabs) {
-		unsigned int slab_count __maybe_unused;
+	if (!nr_slabs)
+		return;
 
-		slab_count = kmem_cache_parse_all_pages(s, &tref, avm_topalloc_list_cb);
-		if (nr_slabs != slab_count) {
-			pr_debug("%s: %s slb_nr=%u versus counted slabs=%u\n", __func__, s->name, nr_slabs, slab_count);
-		}
-		sort_topalloclist(ptoplist);
-		ptoplist->sum_count = sum_toplist_entries(ptoplist) + ptoplist->ignored;
-	}
+	slab_count = kmem_cache_parse_all_pages(&tctx.ctx);
+	if (nr_slabs != slab_count)
+		pr_debug("[%s]: %s nr_slabs=%lu versus counted slabs=%lu\n",
+			 __func__, s->name, nr_slabs, slab_count);
+
+	/*
+	 * The rb tree is sorted by caller address, but the return list should
+	 * be sorted by caller count. After sort(), the rb tree is destroyed,
+	 * but that is ok since we don't need it anymore. Reset the root to
+	 * make that explizit.
+	 */
+	sort(top_list->entry, top_list->entries,
+	     sizeof(top_list->entry[0]), sort_cmp_count, NULL);
+	top_list->root = RB_ROOT;
+
+	top_list->sum_count = top_list->ignored;
+	for (i = 0; i < top_list->entries; i++)
+		top_list->sum_count += top_list->entry[i].count;
 }
 
-struct _all_object_cb_ref {
+struct avm_all_objects_ctx {
+	struct page_cb_ctx ctx;
+
 	void *ref;
 	int (*object_pointer)(void *ref, void *p);
 };
 
-/**
- * callback for kmem_cache_parse_all_pages() - called from kmem_cache_list_all_objects()
+/*
+ * callback passed to kmem_cache_parse_all_pages() in
+ * kmem_cache_list_all_objects()
  */
-static int all_object_cb(void *ref, struct kmem_cache *s, struct page *page)
+static int all_object_cb(struct page_cb_ctx *ctx, struct page *page)
 {
-	struct _all_object_cb_ref *pcref = (struct _all_object_cb_ref *)ref;
+	struct avm_all_objects_ctx *octx =
+		container_of(ctx, struct avm_all_objects_ctx, ctx);
 	void *addr, *p;
 	int ret = 0;
 
 	slab_lock(page);
 	addr = page_address(page);
 
-	for_each_object(p, s, addr, page->objects) {
-		if (on_freelist(s, page, p))
+	for_each_object(p, ctx->s, addr, page->objects) {
+		if (on_freelist(ctx->s, page, p))
 			continue;
 
-		if (pcref->object_pointer(pcref->ref, p)) {
+		if (octx->object_pointer(octx->ref, p)) {
 			ret = 1;
 			break;
 		}
 	}
+
 	slab_unlock(page);
 	return ret;
 }
 
 /**
- * @brief
- * deliver all active object-pointer from kmem_cache-pool s
+ * kmem_cache_list_all_objects - a wrapper to call a caller supplied function
+ * on all active pages belonging to @s
+ * @s: kmem cache
+ * @ref: reference for callback
+ * @object_pointer: callback to execute on active page
  *
- * if callback returns non-zero: stop listing
+ * This function uses kmem_cache_parse_all_pages() to loop over all pages.
+ * Depending on the "popularity" of @s this may take a while.
  */
 void kmem_cache_list_all_objects(struct kmem_cache *s,
 				 void *ref,
 				 int (*object_pointer)(void *ref, void *p))
 {
-	struct _all_object_cb_ref cref;
+	struct avm_all_objects_ctx octx = {
+		.ctx = { .s = s, .cb = all_object_cb },
+		.ref = ref,
+		.object_pointer = object_pointer,
+	};
+	unsigned long slab_count, nr_slabs = 0;
+	struct kmem_cache_node *n;
 	int node;
-	unsigned int nr_slabs = 0;
-	struct kmem_cache_node *n = NULL;
-
-	cref.ref	    = ref;
-	cref.object_pointer = object_pointer;
 
 	flush_all(s); /* be sure that all objects in lists (flush freelist's) */
-	for_each_kmem_cache_node(s, node, n) {
+	for_each_kmem_cache_node(s, node, n)
 		nr_slabs += node_nr_slabs(n);
-	}
-	if (nr_slabs) {
-		unsigned int slab_count __maybe_unused;
 
-		slab_count = kmem_cache_parse_all_pages(s, &cref, all_object_cb);
-		if (nr_slabs != slab_count) {
-			pr_debug("%s: %s slb_nr=%u versus counted slabs=%u\n", __func__, s->name, nr_slabs, slab_count);
-		}
-	}
+	if (!nr_slabs)
+		return;
+
+	slab_count = kmem_cache_parse_all_pages(&octx.ctx);
+	if (nr_slabs != slab_count)
+		pr_debug("%s: %s slb_nr=%lu versus counted slabs=%lu\n",
+			 __func__, s->name, nr_slabs, slab_count);
 }
-#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
+#endif /* CONFIG_SLUB_AVM_ALLOC_LIST */

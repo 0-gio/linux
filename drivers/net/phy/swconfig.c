@@ -27,7 +27,7 @@
 #include <linux/version.h>
 #include <uapi/linux/mii.h>
 
-#define SWCONFIG_DEVNAME	"switch%d"
+#define SWCONFIG_DEVNAME "switch%d"
 
 #include "swconfig_leds.c"
 
@@ -104,7 +104,7 @@ swconfig_set_vlan_ports(struct switch_dev *dev, const struct switch_attr *attr,
 
 static int
 swconfig_set_pvid(struct switch_dev *dev, const struct switch_attr *attr,
-			struct switch_val *val)
+		  struct switch_val *val)
 {
 	if (val->port_vlan >= dev->ports)
 		return -EINVAL;
@@ -117,7 +117,7 @@ swconfig_set_pvid(struct switch_dev *dev, const struct switch_attr *attr,
 
 static int
 swconfig_get_pvid(struct switch_dev *dev, const struct switch_attr *attr,
-			struct switch_val *val)
+		  struct switch_val *val)
 {
 	if (val->port_vlan >= dev->ports)
 		return -EINVAL;
@@ -130,7 +130,7 @@ swconfig_get_pvid(struct switch_dev *dev, const struct switch_attr *attr,
 
 static int
 swconfig_set_link(struct switch_dev *dev, const struct switch_attr *attr,
-			struct switch_val *val)
+		  struct switch_val *val)
 {
 	if (!dev->ops->set_port_link)
 		return -EOPNOTSUPP;
@@ -140,7 +140,7 @@ swconfig_set_link(struct switch_dev *dev, const struct switch_attr *attr,
 
 static int
 swconfig_get_link(struct switch_dev *dev, const struct switch_attr *attr,
-			struct switch_val *val)
+		  struct switch_val *val)
 {
 	struct switch_port_link *link = val->value.link;
 
@@ -156,7 +156,7 @@ swconfig_get_link(struct switch_dev *dev, const struct switch_attr *attr,
 
 static int
 swconfig_apply_config(struct switch_dev *dev, const struct switch_attr *attr,
-			struct switch_val *val)
+		      struct switch_val *val)
 {
 	/* don't complain if not supported by the switch driver */
 	if (!dev->ops->apply_config)
@@ -167,7 +167,7 @@ swconfig_apply_config(struct switch_dev *dev, const struct switch_attr *attr,
 
 static int
 swconfig_reset_switch(struct switch_dev *dev, const struct switch_attr *attr,
-			struct switch_val *val)
+		      struct switch_val *val)
 {
 	/* don't complain if not supported by the switch driver */
 	if (!dev->ops->reset_switch)
@@ -234,7 +234,7 @@ static struct switch_attr default_vlan[] = {
 
 static const struct switch_attr *
 swconfig_find_attr_by_name(const struct switch_attrlist *alist,
-				const char *name)
+			   const char *name)
 {
 	int i;
 
@@ -268,10 +268,9 @@ static void swconfig_defaults_init(struct switch_dev *dev)
 	set_bit(GLOBAL_RESET, &dev->def_global);
 }
 
-
 static struct genl_family switch_fam;
 
-static const struct nla_policy switch_policy[SWITCH_ATTR_MAX+1] = {
+static const struct nla_policy switch_policy[SWITCH_ATTR_MAX + 1] = {
 	[SWITCH_ATTR_ID] = { .type = NLA_U32 },
 	[SWITCH_ATTR_OP_ID] = { .type = NLA_U32 },
 	[SWITCH_ATTR_OP_PORT] = { .type = NLA_U32 },
@@ -279,11 +278,10 @@ static const struct nla_policy switch_policy[SWITCH_ATTR_MAX+1] = {
 	[SWITCH_ATTR_OP_VALUE_INT] = { .type = NLA_U32 },
 	[SWITCH_ATTR_OP_VALUE_STR] = { .type = NLA_NUL_STRING },
 	[SWITCH_ATTR_OP_VALUE_PORTS] = { .type = NLA_NESTED },
-	[SWITCH_ATTR_OP_VALUE_EXT] = { .type = NLA_NESTED },
 	[SWITCH_ATTR_TYPE] = { .type = NLA_U32 },
 };
 
-static const struct nla_policy port_policy[SWITCH_PORT_ATTR_MAX+1] = {
+static const struct nla_policy port_policy[SWITCH_PORT_ATTR_MAX + 1] = {
 	[SWITCH_PORT_ID] = { .type = NLA_U32 },
 	[SWITCH_PORT_FLAG_TAGGED] = { .type = NLA_FLAG },
 };
@@ -292,11 +290,6 @@ static struct nla_policy link_policy[SWITCH_LINK_ATTR_MAX] = {
 	[SWITCH_LINK_FLAG_DUPLEX] = { .type = NLA_FLAG },
 	[SWITCH_LINK_FLAG_ANEG] = { .type = NLA_FLAG },
 	[SWITCH_LINK_SPEED] = { .type = NLA_U32 },
-};
-
-static const struct nla_policy ext_policy[SWITCH_EXT_ATTR_MAX+1] = {
-	[SWITCH_EXT_NAME] = { .type = NLA_NUL_STRING },
-	[SWITCH_EXT_VALUE] = { .type = NLA_NUL_STRING },
 };
 
 static inline void
@@ -355,7 +348,7 @@ swconfig_dump_attr(struct swconfig_callback *cb, void *arg)
 	void *hdr;
 
 	hdr = genlmsg_put(msg, info->snd_portid, info->snd_seq, &switch_fam,
-			NLM_F_MULTI, SWITCH_CMD_NEW_ATTR);
+			  NLM_F_MULTI, SWITCH_CMD_NEW_ATTR);
 	if (IS_ERR(hdr))
 		return -1;
 
@@ -367,7 +360,7 @@ swconfig_dump_attr(struct swconfig_callback *cb, void *arg)
 		goto nla_put_failure;
 	if (op->description)
 		if (nla_put_string(msg, SWITCH_ATTR_OP_DESCRIPTION,
-			op->description))
+				   op->description))
 			goto nla_put_failure;
 
 	genlmsg_end(msg, hdr);
@@ -470,7 +463,7 @@ swconfig_list_attrs(struct sk_buff *skb, struct genl_info *info)
 		if (alist->attr[i].disabled)
 			continue;
 		cb.args[0] = i;
-		err = swconfig_send_multipart(&cb, (void *) &alist->attr[i]);
+		err = swconfig_send_multipart(&cb, (void *)&alist->attr[i]);
 		if (err < 0)
 			goto error;
 	}
@@ -480,7 +473,7 @@ swconfig_list_attrs(struct sk_buff *skb, struct genl_info *info)
 		if (!test_bit(i, def_active))
 			continue;
 		cb.args[0] = SWITCH_ATTR_DEFAULTS_OFFSET + i;
-		err = swconfig_send_multipart(&cb, (void *) &def_list[i]);
+		err = swconfig_send_multipart(&cb, (void *)&def_list[i]);
 		if (err < 0)
 			goto error;
 	}
@@ -501,7 +494,7 @@ out:
 
 static const struct switch_attr *
 swconfig_lookup_attr(struct switch_dev *dev, struct genl_info *info,
-		struct switch_val *val)
+		     struct switch_val *val)
 {
 	struct genlmsghdr *hdr = nlmsg_data(info->nlhdr);
 	const struct switch_attrlist *alist;
@@ -582,14 +575,14 @@ done:
 
 static int
 swconfig_parse_ports(struct sk_buff *msg, struct nlattr *head,
-		struct switch_val *val, int max)
+		     struct switch_val *val, int max)
 {
 	struct nlattr *nla;
 	int rem;
 
 	val->len = 0;
 	nla_for_each_nested(nla, head, rem) {
-		struct nlattr *tb[SWITCH_PORT_ATTR_MAX+1];
+		struct nlattr *tb[SWITCH_PORT_ATTR_MAX + 1];
 		struct switch_port *port;
 
 		if (val->len >= max)
@@ -598,7 +591,7 @@ swconfig_parse_ports(struct sk_buff *msg, struct nlattr *head,
 		port = &val->value.ports[val->len];
 
 		if (nla_parse_nested_deprecated(tb, SWITCH_PORT_ATTR_MAX, nla,
-				port_policy, NULL))
+						port_policy, NULL))
 			return -EINVAL;
 
 		if (!tb[SWITCH_PORT_ID])
@@ -607,47 +600,6 @@ swconfig_parse_ports(struct sk_buff *msg, struct nlattr *head,
 		port->id = nla_get_u32(tb[SWITCH_PORT_ID]);
 		if (tb[SWITCH_PORT_FLAG_TAGGED])
 			port->flags |= (1 << SWITCH_PORT_FLAG_TAGGED);
-		val->len++;
-	}
-
-	return 0;
-}
-
-static int
-swconfig_parse_ext(struct sk_buff *msg, struct nlattr *head,
-		struct switch_val *val, int max)
-{
-	struct nlattr *nla;
-	struct switch_ext *switch_ext_p, *switch_ext_tmp;
-	int rem;
-
-	val->len = 0;
-	switch_ext_p = val->value.ext_val;
-	nla_for_each_nested(nla, head, rem) {
-		struct nlattr *tb[SWITCH_EXT_ATTR_MAX+1];
-
-		switch_ext_tmp = kzalloc(sizeof(struct switch_ext), GFP_KERNEL);
-		if (!switch_ext_tmp)
-			return -ENOMEM;
-
-		if (nla_parse_nested_deprecated(tb, SWITCH_EXT_ATTR_MAX, nla,
-				ext_policy, NULL))
-			return -EINVAL;
-
-		if (!tb[SWITCH_EXT_NAME])
-			return -EINVAL;
-		switch_ext_tmp->option_name = nla_data(tb[SWITCH_EXT_NAME]);
-
-		if (!tb[SWITCH_EXT_VALUE])
-			return -EINVAL;
-		switch_ext_tmp->option_value = nla_data(tb[SWITCH_EXT_VALUE]);
-
-		if(!switch_ext_p)
-			val->value.ext_val = switch_ext_tmp;
-		else
-			switch_ext_p->next = switch_ext_tmp;
-		switch_ext_p=switch_ext_tmp;
-
 		val->len++;
 	}
 
@@ -676,7 +628,6 @@ swconfig_set_attr(struct sk_buff *skb, struct genl_info *info)
 	const struct switch_attr *attr;
 	struct switch_dev *dev;
 	struct switch_val val;
-	struct switch_ext *switch_ext_p;
 	int err = -EINVAL;
 
 	if (!capable(CAP_NET_ADMIN))
@@ -710,13 +661,13 @@ swconfig_set_attr(struct sk_buff *skb, struct genl_info *info)
 	case SWITCH_TYPE_PORTS:
 		val.value.ports = dev->portbuf;
 		memset(dev->portbuf, 0,
-			sizeof(struct switch_port) * dev->ports);
+		       sizeof(struct switch_port) * dev->ports);
 
 		/* TODO: implement multipart? */
 		if (info->attrs[SWITCH_ATTR_OP_VALUE_PORTS]) {
 			err = swconfig_parse_ports(skb,
-				info->attrs[SWITCH_ATTR_OP_VALUE_PORTS],
-				&val, dev->ports);
+						   info->attrs[SWITCH_ATTR_OP_VALUE_PORTS],
+						   &val, dev->ports);
 			if (err < 0)
 				goto error;
 		} else {
@@ -739,35 +690,12 @@ swconfig_set_attr(struct sk_buff *skb, struct genl_info *info)
 			err = 0;
 		}
 		break;
-	case SWITCH_TYPE_EXT:
-		if (info->attrs[SWITCH_ATTR_OP_VALUE_EXT]) {
-			err = swconfig_parse_ext(skb,
-				info->attrs[SWITCH_ATTR_OP_VALUE_EXT], &val, dev->ports);
-			if (err < 0)
-				goto error;
-		} else {
-			val.len = 0;
-			err = 0;
-		}
-		break;
 	default:
 		goto error;
 	}
 
 	err = attr->set(dev, attr, &val);
 error:
-	/* free memory if necessary */
-	if(attr) {
-		switch(attr->type) {
-		case SWITCH_TYPE_EXT:
-			switch_ext_p = val.value.ext_val;
-			while(switch_ext_p) {
-				struct switch_ext *ext_value_p = switch_ext_p;
-				switch_ext_p = switch_ext_p->next;
-				kfree(ext_value_p);
-			}
-		}
-	}
 	swconfig_put_dev(dev);
 	return err;
 }
@@ -807,7 +735,7 @@ swconfig_send_port(struct swconfig_callback *cb, void *arg)
 	return 0;
 
 nla_put_failure:
-		nla_nest_cancel(cb->msg, p);
+	nla_nest_cancel(cb->msg, p);
 error:
 	nla_nest_cancel(cb->msg, cb->nest[0]);
 	return -1;
@@ -815,7 +743,7 @@ error:
 
 static int
 swconfig_send_ports(struct sk_buff **msg, struct genl_info *info, int attr,
-		const struct switch_val *val)
+		    const struct switch_val *val)
 {
 	struct swconfig_callback cb;
 	int err = 0;
@@ -915,7 +843,7 @@ swconfig_get_attr(struct sk_buff *skb, struct genl_info *info)
 	if (attr->type == SWITCH_TYPE_PORTS) {
 		val.value.ports = dev->portbuf;
 		memset(dev->portbuf, 0,
-			sizeof(struct switch_port) * dev->ports);
+		       sizeof(struct switch_port) * dev->ports);
 	} else if (attr->type == SWITCH_TYPE_LINK) {
 		val.value.link = &dev->linkbuf;
 		memset(&dev->linkbuf, 0, sizeof(struct switch_port_link));
@@ -930,7 +858,7 @@ swconfig_get_attr(struct sk_buff *skb, struct genl_info *info)
 		goto error;
 
 	hdr = genlmsg_put(msg, info->snd_portid, info->snd_seq, &switch_fam,
-			0, cmd);
+			  0, cmd);
 	if (IS_ERR(hdr))
 		goto nla_put_failure;
 
@@ -945,7 +873,7 @@ swconfig_get_attr(struct sk_buff *skb, struct genl_info *info)
 		break;
 	case SWITCH_TYPE_PORTS:
 		err = swconfig_send_ports(&msg, info,
-				SWITCH_ATTR_OP_VALUE_PORTS, &val);
+					  SWITCH_ATTR_OP_VALUE_PORTS, &val);
 		if (err < 0)
 			goto nla_put_failure;
 		break;
@@ -980,14 +908,14 @@ error:
 
 static int
 swconfig_send_switch(struct sk_buff *msg, u32 pid, u32 seq, int flags,
-		const struct switch_dev *dev)
+		     const struct switch_dev *dev)
 {
 	struct nlattr *p = NULL, *m = NULL;
 	void *hdr;
 	int i;
 
 	hdr = genlmsg_put(msg, pid, seq, &switch_fam, flags,
-			SWITCH_CMD_NEW_ATTR);
+			  SWITCH_CMD_NEW_ATTR);
 	if (IS_ERR(hdr))
 		return -1;
 
@@ -1015,10 +943,10 @@ swconfig_send_switch(struct sk_buff *msg, u32 pid, u32 seq, int flags,
 			continue;
 		if (dev->portmap[i].s) {
 			if (nla_put_string(msg, SWITCH_PORTMAP_SEGMENT,
-						dev->portmap[i].s))
+					   dev->portmap[i].s))
 				goto nla_put_failure;
 			if (nla_put_u32(msg, SWITCH_PORTMAP_VIRT,
-						dev->portmap[i].virt))
+					dev->portmap[i].virt))
 				goto nla_put_failure;
 		}
 		nla_nest_end(msg, p);
@@ -1032,7 +960,7 @@ nla_put_failure:
 }
 
 static int swconfig_dump_switches(struct sk_buff *skb,
-		struct netlink_callback *cb)
+				  struct netlink_callback *cb)
 {
 	struct switch_dev *dev;
 	int start = cb->args[0];
@@ -1043,8 +971,8 @@ static int swconfig_dump_switches(struct sk_buff *skb,
 		if (++idx <= start)
 			continue;
 		if (swconfig_send_switch(skb, NETLINK_CB(cb->skb).portid,
-				cb->nlh->nlmsg_seq, NLM_F_MULTI,
-				dev) < 0)
+					 cb->nlh->nlmsg_seq, NLM_F_MULTI,
+					 dev) < 0)
 			break;
 	}
 	swconfig_unlock();
@@ -1128,8 +1056,7 @@ static struct genl_family switch_fam = {
 };
 
 #ifdef CONFIG_OF
-void
-of_switch_load_portmap(struct switch_dev *dev)
+void of_switch_load_portmap(struct switch_dev *dev)
 {
 	struct device_node *port;
 
@@ -1153,27 +1080,26 @@ of_switch_load_portmap(struct switch_dev *dev)
 
 		if (size != (2 * sizeof(*prop))) {
 			pr_err("%s: failed to parse port mapping\n",
-					port->name);
+			       port->name);
 			continue;
 		}
 
 		phys = be32_to_cpup(prop++);
 		if ((phys < 0) | (phys >= dev->ports)) {
 			pr_err("%s: physical port index out of range\n",
-					port->name);
+			       port->name);
 			continue;
 		}
 
 		dev->portmap[phys].s = kstrdup(segment, GFP_KERNEL);
 		dev->portmap[phys].virt = be32_to_cpup(prop);
 		pr_debug("Found port: %s, physical: %d, virtual: %d\n",
-			segment, phys, dev->portmap[phys].virt);
+			 segment, phys, dev->portmap[phys].virt);
 	}
 }
 #endif
 
-int
-register_switch(struct switch_dev *dev, struct net_device *netdev)
+int register_switch(struct switch_dev *dev, struct net_device *netdev)
 {
 	struct switch_dev *sdev;
 	const int max_switches = 8 * sizeof(unsigned long);
@@ -1196,11 +1122,13 @@ register_switch(struct switch_dev *dev, struct net_device *netdev)
 
 	if (dev->ports > 0) {
 		dev->portbuf = kzalloc(sizeof(struct switch_port) *
-				dev->ports, GFP_KERNEL);
+					       dev->ports,
+				       GFP_KERNEL);
 		if (!dev->portbuf)
 			return -ENOMEM;
 		dev->portmap = kzalloc(sizeof(struct switch_portmap) *
-				dev->ports, GFP_KERNEL);
+					       dev->ports,
+				       GFP_KERNEL);
 		if (!dev->portmap) {
 			kfree(dev->portbuf);
 			return -ENOMEM;
@@ -1245,8 +1173,7 @@ register_switch(struct switch_dev *dev, struct net_device *netdev)
 }
 EXPORT_SYMBOL_GPL(register_switch);
 
-void
-unregister_switch(struct switch_dev *dev)
+void unregister_switch(struct switch_dev *dev)
 {
 	swconfig_destroy_led_trigger(dev);
 	kfree(dev->portbuf);
@@ -1258,9 +1185,8 @@ unregister_switch(struct switch_dev *dev)
 }
 EXPORT_SYMBOL_GPL(unregister_switch);
 
-int
-switch_generic_set_link(struct switch_dev *dev, int port,
-			struct switch_port_link *link)
+int switch_generic_set_link(struct switch_dev *dev, int port,
+			    struct switch_port_link *link)
 {
 	if (WARN_ON(!dev->ops->phy_write16))
 		return -ENOTSUPP;

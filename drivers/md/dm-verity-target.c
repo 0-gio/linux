@@ -36,7 +36,9 @@
 #define DM_VERITY_OPTS_MAX		(3 + DM_VERITY_OPTS_FEC + \
 					 DM_VERITY_ROOT_HASH_VERIFICATION_OPTS)
 
+extern u32 GET_NP_SCU_EMMC(void);
 static unsigned dm_verity_prefetch_cluster = DM_VERITY_DEFAULT_PREFETCH_SIZE;
+struct dm_dev *artBdev;
 
 module_param_named(prefetch_cluster, dm_verity_prefetch_cluster, uint, S_IRUGO | S_IWUSR);
 
@@ -206,9 +208,57 @@ static void verity_hash_at_level(struct dm_verity *v, sector_t block, int level,
 		*offset = idx << (v->hash_dev_block_bits - v->hash_per_block_bits);
 }
 
-/*
- * Handle verification errors.
- */
+/* airohaBootFlagSwap
+   returns void
+   does the bootflag swapping
+*/
+static void airohaBootFlagSwap(struct dm_verity *v)
+{
+	static bool doOnce = false;
+	char bootFlag = '0';
+	struct dm_buffer *buf;
+	void *bufData;
+	int artBootFlagSector = 0, mtdFlagOffset = 0x40000, mmcFlagOffset = 0x4c0000;
+	sector_t deviceSize = 0;
+	unsigned blockSize = 0;
+
+	/*compute the write offset this times 8 the actual sector offset*/
+	struct dm_bufio_client *bufio_client = dm_bufio_client_create(
+		artBdev->bdev,
+		1 << v->hash_dev_block_bits, // these settings are the
+		1,
+		sizeof(struct buffer_aux),
+		dm_bufio_alloc_callback,
+		NULL // same as filesystem block
+	);
+
+	if (doOnce)
+		return;
+	doOnce = true;
+
+	printk("ARHT BOOTFLAG SWAP\n");
+	deviceSize = dm_bufio_get_device_size(bufio_client);
+	blockSize = dm_bufio_get_block_size(bufio_client);
+	if (GET_NP_SCU_EMMC())
+		artBootFlagSector = (deviceSize * blockSize - mmcFlagOffset) / 512;
+	else
+		artBootFlagSector = (deviceSize * blockSize - mtdFlagOffset) / 512;
+
+	bufData = dm_bufio_read(bufio_client, (sector_t)artBootFlagSector / 8, &buf);
+	bootFlag = *((char *)bufData);
+	*((char *)bufData) = (bootFlag == '0') ? '1' : '0';
+
+	/*push into write queue*/
+	dm_bufio_mark_buffer_dirty(buf);
+	dm_bufio_release(buf);
+	dm_bufio_write_dirty_buffers(bufio_client);
+
+	/*restart kernel*/
+	kernel_restart(NULL);
+	return;
+}
+
+/* Handle verification errors. */
 static int verity_handle_err(struct dm_verity *v, enum verity_block_type type,
 			     unsigned long long block)
 {
@@ -238,7 +288,7 @@ static int verity_handle_err(struct dm_verity *v, enum verity_block_type type,
 
 	DMERR_LIMIT("%s: %s block %llu is corrupted", v->data_dev->name,
 		    type_str, block);
-
+	airohaBootFlagSwap(v);
 	if (v->corrupted_errs == DM_VERITY_MAX_CORRUPTED_ERRS)
 		DMERR("%s: reached maximum errors", v->data_dev->name);
 
@@ -471,13 +521,14 @@ static int verity_verify_io(struct dm_verity_io *io)
 	struct bvec_iter start;
 	unsigned b;
 	struct crypto_wait wait;
+	struct bio *bio = dm_bio_from_per_bio_data(io, v->ti->per_io_data_size);
 
 	for (b = 0; b < io->n_blocks; b++) {
 		int r;
 		sector_t cur_block = io->block + b;
 		struct ahash_request *req = verity_io_hash_req(v, io);
 
-		if (v->validated_blocks &&
+		if (v->validated_blocks && bio->bi_status == BLK_STS_OK &&
 		    likely(test_bit(cur_block, v->validated_blocks))) {
 			verity_bv_skip_block(v, io, &io->iter);
 			continue;
@@ -486,8 +537,11 @@ static int verity_verify_io(struct dm_verity_io *io)
 		r = verity_hash_for_block(v, io, cur_block,
 					  verity_io_want_digest(v, io),
 					  &is_zero);
-		if (unlikely(r < 0))
+
+		if (unlikely(r < 0)) {
+			airohaBootFlagSwap(v);
 			return r;
+		}
 
 		if (is_zero) {
 			/*
@@ -525,9 +579,17 @@ static int verity_verify_io(struct dm_verity_io *io)
 		else if (verity_fec_decode(v, io, DM_VERITY_BLOCK_TYPE_DATA,
 					   cur_block, NULL, &start) == 0)
 			continue;
-		else if (verity_handle_err(v, DM_VERITY_BLOCK_TYPE_DATA,
-					   cur_block))
-			return -EIO;
+		else {
+			if (bio->bi_status) {
+				/*
+				 * Error correction failed; Just return error
+				 */
+				return -EIO;
+			}
+			if (verity_handle_err(v, DM_VERITY_BLOCK_TYPE_DATA,
+					      cur_block))
+				return -EIO;
+		}
 	}
 
 	return 0;
@@ -570,7 +632,9 @@ static void verity_end_io(struct bio *bio)
 	struct dm_verity_io *io = bio->bi_private;
 
 	if (bio->bi_status &&
-	    (!verity_fec_is_enabled(io->v) || verity_is_system_shutting_down())) {
+	    (!verity_fec_is_enabled(io->v) ||
+	     verity_is_system_shutting_down() ||
+	     (bio->bi_opf & REQ_RAHEAD))) {
 		verity_finish_io(io, bio->bi_status);
 		return;
 	}
@@ -1001,6 +1065,12 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 	r = dm_get_device(ti, argv[1], FMODE_READ, &v->data_dev);
 	if (r) {
 		ti->error = "Data device lookup failed";
+		goto bad;
+	}
+
+	r = dm_get_device(ti, "PARTLABEL=art", FMODE_READ | FMODE_WRITE, &artBdev);
+	if (r) {
+		ti->error = "ART device lookup failed";
 		goto bad;
 	}
 

@@ -22,13 +22,17 @@
 #include <asm/system_misc.h>
 #include <asm/system_info.h>
 #include <asm/tlbflush.h>
-#include <avm/profile/profile.h>
-#include <avm/rte/avm_crash_handling.h>
-#include <avm/sammel/system_load.h>
 
 #include "fault.h"
 
 #ifdef CONFIG_MMU
+
+bool copy_from_kernel_nofault_allowed(const void *unsafe_src, size_t size)
+{
+	unsigned long addr = (unsigned long)unsafe_src;
+
+	return addr >= TASK_SIZE && ULONG_MAX - addr >= size;
+}
 
 /*
  * This is useful to dump out the page tables associated with
@@ -118,8 +122,6 @@ __do_kernel_fault(struct mm_struct *mm, unsigned long addr, unsigned int fsr,
 	/*
 	 * No handler, we'll have to terminate things with extreme prejudice.
 	 */
-	start_avm_crash_path(regs);
-
 	bust_spinlocks(1);
 	pr_alert("8<--- cut here ---\n");
 	pr_alert("Unable to handle kernel %s at virtual address %08lx\n",
@@ -129,7 +131,7 @@ __do_kernel_fault(struct mm_struct *mm, unsigned long addr, unsigned int fsr,
 	show_pte(KERN_ALERT, mm, addr);
 	die("Oops", regs, fsr);
 	bust_spinlocks(0);
-	do_exit(SIGKILL);
+	make_task_dead(SIGKILL);
 }
 
 /*
@@ -228,10 +230,7 @@ good_area:
 		goto out;
 	}
 
-	pagefault_pending_inc();
-	fault = handle_mm_fault(vma, addr & PAGE_MASK, flags);
-	pagefault_pending_dec();
-	goto out;
+	return handle_mm_fault(vma, addr & PAGE_MASK, flags);
 
 check_stack:
 	/* Don't allow expansion below FIRST_USER_ADDRESS */
@@ -251,7 +250,6 @@ do_page_fault(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	vm_fault_t fault;
 	unsigned int flags = FAULT_FLAG_ALLOW_RETRY | FAULT_FLAG_KILLABLE;
 
-	avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
 	if (kprobe_page_fault(regs, fsr))
 		return 0;
 
@@ -298,9 +296,7 @@ retry:
 #endif
 	}
 
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
 	fault = __do_page_fault(mm, addr, fsr, flags, tsk);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->ARM_pc, AVM_PROFILE_PAGE_FAULT_ID);
 
 	/* If we need to retry but a fatal signal is pending, handle the
 	 * signal first. We do not need to release the mmap_sem because
@@ -422,7 +418,6 @@ do_translation_fault(unsigned long addr, unsigned int fsr,
 	pud_t *pud, *pud_k;
 	pmd_t *pmd, *pmd_k;
 
-	avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
 	if (addr < TASK_SIZE)
 		return do_page_fault(addr, fsr, regs);
 
@@ -548,9 +543,6 @@ do_DataAbort(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 	pr_alert("8<--- cut here ---\n");
 	pr_alert("Unhandled fault: %s (0x%03x) at 0x%08lx\n",
 		inf->name, fsr, addr);
-
-	start_avm_crash_path(regs);
-
 	show_pte(KERN_ALERT, current->mm, addr);
 
 	arm_notify_die("", regs, inf->sig, inf->code, (void __user *)addr,
@@ -578,10 +570,9 @@ do_PrefetchAbort(unsigned long addr, unsigned int ifsr, struct pt_regs *regs)
 	if (!inf->fn(addr, ifsr | FSR_LNX_PF, regs))
 		return;
 
+	pr_alert("8<--- cut here ---\n");
 	pr_alert("Unhandled prefetch abort: %s (0x%03x) at 0x%08lx\n",
 		inf->name, ifsr, addr);
-
-	start_avm_crash_path(regs);
 
 	arm_notify_die("", regs, inf->sig, inf->code, (void __user *)addr,
 		       ifsr, 0);

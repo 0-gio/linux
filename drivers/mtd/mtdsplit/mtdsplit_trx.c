@@ -8,7 +8,7 @@
  *
  */
 
-#define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/module.h>
 #include <linux/init.h>
@@ -21,7 +21,7 @@
 
 #include "mtdsplit.h"
 
-#define TRX_MAGIC   0x30524448  /* "HDR0" */
+#define TRX_MAGIC 0x30524448 /* "HDR0" */
 
 struct trx_header {
 	__le32 magic;
@@ -33,7 +33,7 @@ struct trx_header {
 
 static int
 read_trx_header(struct mtd_info *mtd, size_t offset,
-		   struct trx_header *header)
+		struct trx_header *header)
 {
 	size_t header_len;
 	size_t retlen;
@@ -41,7 +41,7 @@ read_trx_header(struct mtd_info *mtd, size_t offset,
 
 	header_len = sizeof(*header);
 	ret = mtd_read(mtd, offset, header_len, &retlen,
-		       (unsigned char *) header);
+		       (unsigned char *)header);
 	if (ret) {
 		pr_debug("read error in \"%s\"\n", mtd->name);
 		return ret;
@@ -85,7 +85,7 @@ mtdsplit_parse_trx(struct mtd_info *master,
 
 		if (hdr.magic != cpu_to_le32(TRX_MAGIC)) {
 			pr_debug("no valid trx header found in \"%s\" at offset %llx\n",
-				 master->name, (unsigned long long) offset);
+				 master->name, (unsigned long long)offset);
 			continue;
 		}
 

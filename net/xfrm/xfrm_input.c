@@ -20,6 +20,12 @@
 #include <net/xfrm.h>
 #include <net/ip_tunnels.h>
 #include <net/ip6_tunnel.h>
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+#include <ecnt_hook/ecnt_hook_ipsec.h>
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+#include <ecnt_hook/ecnt_hook_crypto.h>
+#endif
 
 #include "xfrm_inout.h"
 
@@ -50,6 +56,15 @@ static struct gro_cells gro_cells;
 static struct net_device xfrm_napi_dev;
 
 static DEFINE_PER_CPU(struct xfrm_trans_tasklet, xfrm_trans_tasklet);
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+/* gro_cells is a static structure, so make a wrapper for gro_cells_receive() */
+int arht_gro_cells_receive(struct sk_buff *skb)
+{
+	return gro_cells_receive(&gro_cells, skb);
+}
+EXPORT_SYMBOL(arht_gro_cells_receive);
+#endif
 
 int xfrm_input_register_afinfo(const struct xfrm_input_afinfo *afinfo)
 {
@@ -277,8 +292,7 @@ static int xfrm6_remove_tunnel_encap(struct xfrm_state *x, struct sk_buff *skb)
 		goto out;
 
 	if (x->props.flags & XFRM_STATE_DECAP_DSCP)
-		ipv6_copy_dscp(ipv6_get_dsfield(ipv6_hdr(skb)),
-			       ipipv6_hdr(skb));
+		ipv6_copy_dscp(XFRM_MODE_SKB_CB(skb)->tos, ipipv6_hdr(skb));
 	if (!(x->props.flags & XFRM_STATE_NOECN))
 		ipip6_ecn_decapsulate(skb);
 
@@ -398,11 +412,15 @@ static int xfrm_prepare_input(struct xfrm_state *x, struct sk_buff *skb)
  */
 static int xfrm4_transport_input(struct xfrm_state *x, struct sk_buff *skb)
 {
+	struct xfrm_offload *xo = xfrm_offload(skb);
 	int ihl = skb->data - skb_transport_header(skb);
 
 	if (skb->transport_header != skb->network_header) {
 		memmove(skb_transport_header(skb),
 			skb_network_header(skb), ihl);
+		if (xo)
+			xo->orig_mac_len =
+				skb_mac_header_was_set(skb) ? skb_mac_header_len(skb) : 0;
 		skb->network_header = skb->transport_header;
 	}
 	ip_hdr(skb)->tot_len = htons(skb->len + ihl);
@@ -413,11 +431,15 @@ static int xfrm4_transport_input(struct xfrm_state *x, struct sk_buff *skb)
 static int xfrm6_transport_input(struct xfrm_state *x, struct sk_buff *skb)
 {
 #if IS_ENABLED(CONFIG_IPV6)
+	struct xfrm_offload *xo = xfrm_offload(skb);
 	int ihl = skb->data - skb_transport_header(skb);
 
 	if (skb->transport_header != skb->network_header) {
 		memmove(skb_transport_header(skb),
 			skb_network_header(skb), ihl);
+		if (xo)
+			xo->orig_mac_len =
+				skb_mac_header_was_set(skb) ? skb_mac_header_len(skb) : 0;
 		skb->network_header = skb->transport_header;
 	}
 	ipv6_hdr(skb)->payload_len = htons(skb->len + ihl -
@@ -454,6 +476,17 @@ static int xfrm_inner_mode_input(struct xfrm_state *x,
 
 	return -EOPNOTSUPP;
 }
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+/* xfrm_inner_mode_input is a static function, so make a function to export it */
+int arht_xfrm_inner_mode_input(struct xfrm_state *x,
+			       const struct xfrm_mode *inner_mode,
+			       struct sk_buff *skb)
+{
+	return xfrm_inner_mode_input(x, inner_mode, skb);
+}
+EXPORT_SYMBOL(arht_xfrm_inner_mode_input);
+#endif
 
 int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 {
@@ -640,11 +673,33 @@ lock:
 
 		if (crypto_done)
 			nexthdr = x->type_offload->input_tail(x, skb);
-		else
-			nexthdr = x->type->input(x, skb);
+		else {
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+			if ((x->alg_soe_support == ALG_SOE_SUPPORT) && (x->props.mode == XFRM_MODE_TUNNEL)) {
+				nexthdr = IPSEC_API_SEND_PACKET_TO_SOE(skb, x, DECR_DIR);
+				if (nexthdr == ECNT_HOOK_ERROR) {
+					nexthdr = NET_XMIT_DROP;
+					goto drop;
+				}
+			} else {
+#endif
+				nexthdr = x->type->input(x, skb);
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+			}
+#endif
+		}
 
-		if (nexthdr == -EINPROGRESS)
+		if (nexthdr == -EINPROGRESS) {
+			dev_put(skb->dev);
 			return 0;
+		}
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+		if (CRYPTO_API_GET_XFRM_INPUT_RET(ECNT_CRYPTO, nexthdr) == ECNT_RETURN_DROP) {
+			dev_put(skb->dev);
+			goto drop;
+		}
+#endif
 resume:
 		dev_put(skb->dev);
 

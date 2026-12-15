@@ -11,6 +11,12 @@
 #include <linux/netfilter_ipv6.h>
 #include <linux/netfilter_ipv6/ip6t_NPT.h>
 #include <linux/netfilter/x_tables.h>
+#include "ecnt_netfilter_ipv6.h"
+
+static void ip6t_npt_destroy(const struct xt_tgdtor_param *par)
+{
+	nf_ct_netns_put(par->net, par->family);
+}
 
 static int ip6t_npt_checkentry(const struct xt_tgchk_param *par)
 {
@@ -33,7 +39,7 @@ static int ip6t_npt_checkentry(const struct xt_tgchk_param *par)
 	dst_sum = csum_partial(&npt->dst_pfx.in6, sizeof(npt->dst_pfx.in6), 0);
 
 	npt->adjustment = ~csum_fold(csum_sub(src_sum, dst_sum));
-	return 0;
+	return nf_ct_netns_get(par->net, par->family);
 }
 
 static bool ip6t_npt_map_pfx(const struct ip6t_npt_tginfo *npt,
@@ -87,6 +93,9 @@ ip6t_snpt_tg(struct sk_buff *skb, const struct xt_action_param *par)
 			    offsetof(struct ipv6hdr, saddr));
 		return NF_DROP;
 	}
+
+	enct_ip6t_snpt_tg_inline_hook(skb);
+
 	return XT_CONTINUE;
 }
 
@@ -105,28 +114,30 @@ ip6t_dnpt_tg(struct sk_buff *skb, const struct xt_action_param *par)
 
 static struct xt_target ip6t_npt_target_reg[] __read_mostly = {
 	{
-		.name		= "SNPT",
-		.table		= "mangle",
-		.target		= ip6t_snpt_tg,
-		.targetsize	= sizeof(struct ip6t_npt_tginfo),
-		.usersize	= offsetof(struct ip6t_npt_tginfo, adjustment),
-		.checkentry	= ip6t_npt_checkentry,
-		.family		= NFPROTO_IPV6,
-		.hooks		= (1 << NF_INET_LOCAL_IN) |
-				  (1 << NF_INET_POST_ROUTING),
-		.me		= THIS_MODULE,
+		.name = "SNPT",
+		.table = "mangle",
+		.target = ip6t_snpt_tg,
+		.targetsize = sizeof(struct ip6t_npt_tginfo),
+		.usersize = offsetof(struct ip6t_npt_tginfo, adjustment),
+		.checkentry = ip6t_npt_checkentry,
+		.destroy = ip6t_npt_destroy,
+		.family = NFPROTO_IPV6,
+		.hooks = (1 << NF_INET_LOCAL_IN) |
+			 (1 << NF_INET_POST_ROUTING),
+		.me = THIS_MODULE,
 	},
 	{
-		.name		= "DNPT",
-		.table		= "mangle",
-		.target		= ip6t_dnpt_tg,
-		.targetsize	= sizeof(struct ip6t_npt_tginfo),
-		.usersize	= offsetof(struct ip6t_npt_tginfo, adjustment),
-		.checkentry	= ip6t_npt_checkentry,
-		.family		= NFPROTO_IPV6,
-		.hooks		= (1 << NF_INET_PRE_ROUTING) |
-				  (1 << NF_INET_LOCAL_OUT),
-		.me		= THIS_MODULE,
+		.name = "DNPT",
+		.table = "mangle",
+		.target = ip6t_dnpt_tg,
+		.targetsize = sizeof(struct ip6t_npt_tginfo),
+		.usersize = offsetof(struct ip6t_npt_tginfo, adjustment),
+		.checkentry = ip6t_npt_checkentry,
+		.destroy = ip6t_npt_destroy,
+		.family = NFPROTO_IPV6,
+		.hooks = (1 << NF_INET_PRE_ROUTING) |
+			 (1 << NF_INET_LOCAL_OUT),
+		.me = THIS_MODULE,
 	},
 };
 

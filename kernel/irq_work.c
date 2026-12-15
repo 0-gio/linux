@@ -19,6 +19,7 @@
 #include <linux/notifier.h>
 #include <linux/smp.h>
 #include <asm/processor.h>
+#include <avm/rte/rte_work.h>
 
 
 static DEFINE_PER_CPU(struct llist_head, raised_list);
@@ -179,6 +180,7 @@ void irq_work_run(void)
 {
 	irq_work_run_list(this_cpu_ptr(&raised_list));
 	irq_work_run_list(this_cpu_ptr(&lazy_list));
+	rte_work_run();
 }
 EXPORT_SYMBOL_GPL(irq_work_run);
 

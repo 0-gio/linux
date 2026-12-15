@@ -49,3 +49,21 @@ obj-$(CONFIG_ARM64) += pci-thunder-ecam.o
 obj-$(CONFIG_ARM64) += pci-thunder-pem.o
 obj-$(CONFIG_ARM64) += pci-xgene.o
 endif
+
+ifeq ($(CONFIG_TCSUPPORT_CPU_AN7583),)
+ifneq ($(CONFIG_TCSUPPORT_CPU_EN7581),)
+	obj-$(CONFIG_PCI) += pcie-ecnt-phy_hook.o
+	obj-$(CONFIG_PCI) += pcie-ecnt-phy_7581.o
+else
+	obj-$(CONFIG_PCI) += pcie-ecnt-phy.o
+endif
+endif
+
+ifeq ($(CONFIG_TCSUPPORT_CPU_AN7583),)
+obj-$(CONFIG_PCI) += pcie-ecnt.o
+obj-$(CONFIG_PCI) += pci-7512api.o
+else
+obj-$(CONFIG_PCI) += ../controller_7583/pcie-ecnt.o
+obj-$(CONFIG_PCI) += ../controller_7583/pcie-ecnt2.o
+obj-$(CONFIG_PCI) += ../controller_7583/pci-7512api.o
+endif

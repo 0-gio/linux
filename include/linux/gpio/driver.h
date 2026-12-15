@@ -372,13 +372,12 @@ struct gpio_chip {
 	void			(*dbg_show)(struct seq_file *s,
 						struct gpio_chip *chip);
 
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
 	int			(*set_function)(struct gpio_chip *chip,
 						unsigned int offset, unsigned int function);
 	int			(*get_function)(struct gpio_chip *chip,
 						unsigned int offset);
 #endif
-
 	int			(*init_valid_mask)(struct gpio_chip *chip,
 						   unsigned long *valid_mask,
 						   unsigned int ngpios);
@@ -507,7 +506,8 @@ static inline int gpiochip_add(struct gpio_chip *chip)
 extern void gpiochip_remove(struct gpio_chip *chip);
 extern int devm_gpiochip_add_data(struct device *dev, struct gpio_chip *chip,
 				  void *data);
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
 extern struct gpio_chip *gpiochip_avm_find_by_name(const char *name);
 #endif
 extern struct gpio_chip *gpiochip_find(void *data,

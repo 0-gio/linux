@@ -354,6 +354,7 @@ config SERIAL_MAX310X
 	depends on SPI_MASTER
 	select SERIAL_CORE
 	select REGMAP_SPI if SPI_MASTER
+	select REGMAP_I2C if I2C
 	help
 	  This selects support for an advanced UART from Maxim (Dallas).
 	  Supported ICs are MAX3107, MAX3108, MAX3109, MAX14830.
@@ -749,17 +750,6 @@ config SERIAL_CORE_CONSOLE
 
 config CONSOLE_POLL
 	bool
-
-config SERIAL_68328
-	bool "68328 serial support"
-	depends on M68328 || M68EZ328 || M68VZ328
-	help
-	  This driver supports the built-in serial port of the Motorola 68328
-	  (standard, EZ and VZ varieties).
-
-config SERIAL_68328_RTS_CTS
-	bool "Support RTS/CTS on 68328 serial port"
-	depends on SERIAL_68328
 
 config AVM_TTY_POLLING
 	bool "Support polling I/O for in-kernel users"
@@ -1233,6 +1223,20 @@ config SERIAL_ALTERA_UART_CONSOLE
 	select SERIAL_EARLYCON
 	help
 	  Enable a Altera UART port to be the system console.
+
+config SERIAL_TC3162
+	bool "TC3162/TC3262 serial port support"
+	select SERIAL_CORE
+	depends on MIPS_TC3262
+
+config SERIAL_ECNT
+	bool "ECNT serial port 1 support"
+	select SERIAL_CORE
+	select SERIAL_CORE_CONSOLE
+	select SERIAL_EARLYCON
+	depends on (ARCH_ECONET)
+	help
+	  ECNT uart 1
 
 config SERIAL_IFX6X60
         tristate "SPI protocol driver for Infineon 6x60 modem (EXPERIMENTAL)"

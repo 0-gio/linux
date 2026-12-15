@@ -40,6 +40,7 @@
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 #include <linux/netfilter/nf_conntrack_common.h>
 #endif
+#include <linux/ecnt_skbuff.h>
 
 /* Do not include avm_pa.h to avoid include cycle. Since we can't determine
  * the size here we reserve some space, including some extra space for future
@@ -251,14 +252,6 @@ struct avm_pa_pkt_info;
 			 SKB_DATA_ALIGN(sizeof(struct sk_buff)) +	\
 			 SKB_DATA_ALIGN(sizeof(struct skb_shared_info)))
 
-#define SKB_SAWF_VALID_TAG		0xAA
-#define SKB_SAWF_TAG_SHIFT		24
-#define SKB_SAWF_SERVICE_CLASS_SHIFT	16
-#define SKB_SAWF_SERVICE_CLASS_MASK	0xff
-
-#define SKB_GET_SAWF_TAG(x) ((x) >> SKB_SAWF_TAG_SHIFT)
-#define SKB_GET_SAWF_SERVICE_CLASS(x) (((x) >> SKB_SAWF_SERVICE_CLASS_SHIFT) & SKB_SAWF_SERVICE_CLASS_MASK)
-
 struct net_device;
 struct scatterlist;
 struct pipe_inode_info;
@@ -278,6 +271,7 @@ struct nf_bridge_info {
 	u8			pkt_otherhost:1;
 	u8			in_prerouting:1;
 	u8			bridged_dnat:1;
+	u8			sabotage_in_done:1;
 	__u16			frag_max_size;
 	struct net_device	*physindev;
 
@@ -654,7 +648,6 @@ typedef unsigned char *sk_buff_data_t;
  *	@offload_fwd_mark: Packet was L2-forwarded in hardware
  *	@offload_l3_fwd_mark: Packet was L3-forwarded in hardware
  *	@tc_skip_classify: do not classify packet. set by IFB device
- *	@tc_skip_classify_offload: do not classify packet set by offload IFB device
  *	@tc_at_ingress: used within tc_classify to distinguish in/egress
  *	@redirected: packet was redirected by packet classifier
  *	@from_ingress: packet was redirected from the ingress path
@@ -681,6 +674,7 @@ typedef unsigned char *sk_buff_data_t;
  *	@wifi_acked: whether frame was acked on wifi or not
  *	@no_fcs:  Request NIC to treat last 4 bytes as Ethernet FCS
  *	@csum_not_inet: use CRC32c to resolve CHECKSUM_PARTIAL
+ *	@scm_io_uring: SKB holds io_uring registered files
  *	@dst_pending_confirm: need to confirm neighbour
  *	@decrypted: Decrypted SKB
  *	@napi_id: id of the NAPI struct this skb came from
@@ -724,23 +718,12 @@ struct sk_buff {
 		struct list_head	list;
 	};
 
-	union {
-		struct sock		*sk;
-		int			ip_defrag_offset;
-	};
+	struct sock		*sk;
 
 	union {
 		ktime_t		tstamp;
 		u64		skb_mstamp_ns; /* earliest departure time */
 	};
-
-#ifdef CONFIG_SKB_TIMESTAMP
-	struct {
-		u64		delta_ts0;
-		u64		delta_ts1;
-	};
-#endif
-
 	/*
 	 * This is the control buffer. It is free to use for every
 	 * layer. Please put your private variables there. If you
@@ -851,7 +834,6 @@ struct sk_buff {
 #ifdef CONFIG_NET_CLS_ACT
 	__u8			tc_skip_classify:1;
 	__u8			tc_at_ingress:1;
-	__u8			tc_skip_classify_offload:1;
 #endif
 #ifdef CONFIG_NET_REDIRECT
 	__u8			redirected:1;
@@ -860,22 +842,7 @@ struct sk_buff {
 #ifdef CONFIG_TLS_DEVICE
 	__u8			decrypted:1;
 #endif
-	__u8			gro_skip:1;
-	__u8			fast_forwarded:1;
-	/* Linear packets processed by dev_fast_xmit() */
-	__u8			fast_xmit:1;
-	/* Flag to check if skb is allocated from recycler */
-	__u8			is_from_recycler:1;
-	/* Flag for fast recycle in fast xmit path */
-	__u8			fast_recycled:1;
-
-	/* Flag for recycle in PPE DS */
-	__u8			recycled_for_ds:1;
-	/* 1 or 3 bit hole */
-	__u8			fast_qdisc:1;
-	/* Packets processed in dev_fast_xmit_qdisc() path */
-	__u8			int_pri:4;
-	/* Priority info for hardware qdiscs */
+	__u8			scm_io_uring:1;
 
 #ifdef CONFIG_NET_SCHED
 	__u16			tc_index;	/* traffic control index */
@@ -903,10 +870,11 @@ struct sk_buff {
 	__u32		secmark;
 #endif
 
-	union {
-		__u32		mark;
-		__u32		reserved_tailroom;
-	};
+	/*union {*/
+	__u32 mark;
+	__u32 dropcount;
+	__u32 reserved_tailroom;
+	/*};*/
 
 	union {
 		__be16		inner_protocol;
@@ -922,6 +890,11 @@ struct sk_buff {
 	__u16			network_header;
 	__u16			mac_header;
 
+#if IS_ENABLED(CONFIG_AVM_SKB_MARK)
+	/* AVM FRITZ!OS EXTENSION */
+	__u32			fritz_os_mark;
+#endif
+
 	/* private: */
 	__u32			headers_end[0];
 
@@ -932,6 +905,128 @@ struct sk_buff {
 #define AVM_PKT_INFO(skb)	((struct avm_pa_pkt_info *) NULL)
 #endif
 	/* public: */
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	int (*skb_recycling_callback)(struct sk_buff *skb);
+	int skb_recycling_ind;
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_RA_HWNAT)
+	char foe[8];
+	__u8 smac[6]; /* restore rx smac address */
+#endif
+#define BRIDGE_INTERFACE 1
+#define ROUTE_INTERFACE 2
+	__u8 bridge_flag;
+	unsigned long int adapterAddr; /* for crypto's private adapter address */
+	__u8 ipsec_pt_flag;
+	union {
+		struct {
+			__u16 gem_type; // 0:unicast, 1:multicast
+			__u16 gem_port; // gpon mapping gem port id
+		};
+
+		struct {
+			__u8 epon_queue;
+			__u8 epon_pbit;
+			__u16 epon_reserved;
+		};
+
+		__u32 xpon_raw_info;
+	};
+	__u32 pon_mark; // upstream use for tse/tsid, downstream use for gpon ds mapping pkt_from_wan/pkt_down_mapping_flag/down queue id.
+	__u8 v_if; // virtual interface. (GPON MAC bridge or EPON LLID)
+	__u32 pon_vlan_flag;
+	struct net_device *original_dev;
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER)
+	__u32 pon_mac_filter_flag;
+#endif
+	__u16 vlan_tags[2];
+	__u32 vlan_tag_flag;
+	__u16 pon_vlan_tpid[4]; // index = 0 mean inner tag,4 mean outer tag
+	__u16 pon_vlan_tci[4];
+	__u8 pon_tag_num;
+#if /*TCSUPPORT_COMPILE*/ !IS_ENABLED(CONFIG_TCSUPPORT_CF_ENV)
+	__u32 xpon_igmp_flag;
+#endif /*TCSUPPORT_COMPILE*/
+	/* IS_ENABLED(CONFIG_TCSUPPORT_VLAN_ACCESS_TRUNK) start */
+	struct net_device *wan_dev;
+	/* IS_ENABLED(CONFIG_TCSUPPORT_VLAN_ACCESS_TRUNK) end */
+	struct net_device *orig_dev;
+#if IS_ENABLED(CONFIG_TCSUPPORT_PORTBIND)
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT)
+	__u32 portbind_mark;
+#else /*TCSUPPORT_COMPILE*/
+#define MASK_ORIGIN_DEV 0x1 /* flag for port bind set origin dev name */
+#define MASK_OUT_DEV 0x2 /* flag for port bind set origin dev name */
+#define IFNAMSIZ 16
+	__u32 portbind_mark;
+	char orig_dev_name[IFNAMSIZ];
+#endif /*TCSUPPORT_COMPILE*/
+#endif
+#define PON_CLASSIFICATION_REMARK (1 << 16)
+	/*#if IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN) || IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER) || (IS_ENABLED(CONFIG_TCSUPPORT_GPON_MAPPING) && IS_ENABLED(CONFIG_TCSUPPORT_GPON_DOWNSTREAM_MAPPING))*/
+	__u8 ppe_info_flag;
+	__u16 ppe_magic;
+	__u8 ppe_ai;
+	__u16 ppe_foe_entry;
+	/*#endif*/
+
+#if /*TCSUPPORT_COMPILE*/ !IS_ENABLED(CONFIG_TCSUPPORT_CF_ENV)
+	__u16 lan_vlan_tci; // store the tci of pkt from lan port
+	__u8 lan_vlan_tci_valid; // indicate whether the above "lan_vlan_tci"field is valid
+#endif /*TCSUPPORT_COMPILE*/
+
+	/*IS_ENABLED(CONFIG_TCSUPPORT_DLF_CTRL) start*/
+	__u16 dlf_resv0; /*stroe special tag*/
+	__u32 dlf_resv1; /*store vlan1,vlan2*/
+	__u8 dlf_resv2; /*store vpm and vlan layer*/
+	/*IS_ENABLED(CONFIG_TCSUPPORT_DLF_CTRL) end*/
+	__u8 is_unknown_mul;
+
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT_SWQOS) || IS_ENABLED(CONFIG_TCSUPPORT_XPON_HAL_API_QOS) || IS_ENABLED(CONFIG_TCSUPPORT_XPON_HAL_API_EXT)
+	__u8 qosEnque; /*0:enqueu flag, 1: from hw_nat flag for PON, 4-7: qos queue index for PON*/
+#endif /*TCSUPPORT_COMPILE*/
+	__u8 macEnque;
+
+	/* IS_ENABLED(CONFIG_TCSUPPORT_SWNAT) */
+	int hash_index;
+	__u8 sw_nat_flag;
+	__u8 foe_tbl_index;
+	__u8 igmp_leave_drop_flag;
+	/* IS_ENABLED(CONFIG_TCSUPPORT_SWNAT) end */
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7516) || IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7527) || IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7580)
+#define TSO_ENABLE_MARK 0x1
+	__u8 tso_mark;
+#endif
+	__u8 smbd_on_speed; /* 1: pkt from samba shortcut */
+	__u8 shortcut_on_speed; /* 1: pkt from app shortcut */
+	/*
+	bit0-bit3  :  queue mapping index
+	bit4-bit10 :  dscp remark
+	bit11-bit13:  xfi lan index
+	bit14: approute math
+	bit15: skb from wifi ,set in hostadpt, checked in hw_nat
+	bit16-bit30: soe info
+	bit31: skb from wifi 7993 ,set in hostadpt, checked in hw_nat
+	*/
+#define APPROUTE_MATCH_BIT (1 << 14)
+#define SKB_FROM_WIFI_BIT (1 << 15)
+#define SKB_FROM_WIFI_SLOW_BIT (1 << 31)
+	__u32 mark2;
+	ecnt_sk_buff_t ecnt_sk_buff;
+
+	__u32 ecnt_asym_mark;
+	__u32 fe_resource_mark;
+
+	/* Add new elements before pAd */
+#if IS_ENABLED(CONFIG_TCSUPPORT_WLAN_SW_RPS)
+	void *pAd;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7581)
+	__u8 rxBlk[200]; // size 200 should larger than sizeof(RX_BLK) in wifi driver
+#else
+	__u8 rxBlk[150]; // size 150 should larger than sizeof(RX_BLK) in wifi driver
+#endif
+#endif
 
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	sk_buff_data_t		tail;
@@ -944,13 +1039,6 @@ struct sk_buff {
 #ifdef CONFIG_SKB_EXTENSIONS
 	/* only useable after checking ->active_extensions != 0 */
 	struct skb_ext		*extensions;
-#endif
-
-#ifdef CONFIG_DEBUG_OBJECTS_SKBUFF
-#define DEBUG_OBJECTS_SKBUFF_STACKSIZE	20
-	void			*free_addr[DEBUG_OBJECTS_SKBUFF_STACKSIZE];
-	void			*alloc_addr[DEBUG_OBJECTS_SKBUFF_STACKSIZE];
-	u32			sum;
 #endif
 };
 
@@ -1089,13 +1177,9 @@ void kfree_skb_list(struct sk_buff *segs);
 void skb_dump(const char *level, const struct sk_buff *skb, bool full_pkt);
 void skb_tx_error(struct sk_buff *skb);
 void consume_skb(struct sk_buff *skb);
-void consume_skb_list_fast(struct sk_buff_head *skb_list);
-void check_skb_fast_recyclable(struct sk_buff *skb);
 void __consume_stateless_skb(struct sk_buff *skb);
 void  __kfree_skb(struct sk_buff *skb);
 extern struct kmem_cache *skbuff_head_cache;
-extern void kfree_skbmem(struct sk_buff *skb);
-extern void skb_release_data(struct sk_buff *skb);
 
 void kfree_skb_partial(struct sk_buff *skb, bool head_stolen);
 bool skb_try_coalesce(struct sk_buff *to, struct sk_buff *from,
@@ -1188,6 +1272,7 @@ static inline struct sk_buff *__pskb_copy(struct sk_buff *skb, int headroom,
 int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail, gfp_t gfp_mask);
 struct sk_buff *skb_realloc_headroom(struct sk_buff *skb,
 				     unsigned int headroom);
+struct sk_buff *skb_expand_head(struct sk_buff *skb, unsigned int headroom);
 struct sk_buff *skb_copy_expand(const struct sk_buff *skb, int newheadroom,
 				int newtailroom, gfp_t priority);
 int __must_check skb_to_sgvec_nomark(struct sk_buff *skb, struct scatterlist *sg,
@@ -1213,12 +1298,6 @@ static inline int skb_pad(struct sk_buff *skb, int pad)
 	return __skb_pad(skb, pad, true);
 }
 #define dev_kfree_skb(a)	consume_skb(a)
-#define dev_kfree_skb_list_fast(a)	consume_skb_list_fast(a)
-#if defined(CONFIG_SKB_FAST_RECYCLABLE_DEBUG_ENABLE)
-#define dev_check_skb_fast_recyclable(a)       check_skb_fast_recyclable(a)
-#else
-#define dev_check_skb_fast_recyclable(a)
-#endif
 
 int skb_append_pagefrags(struct sk_buff *skb, struct page *page,
 			 int offset, size_t size);
@@ -2394,25 +2473,6 @@ static inline int pskb_may_pull(struct sk_buff *skb, unsigned int len)
 void skb_condense(struct sk_buff *skb);
 
 /**
- *	skb_set_int_pri - sets the int_pri field in skb with given value.
- *	@skb: buffer to fill
- *	@int_pri: value that is to be filled
- */
-static inline void skb_set_int_pri(struct sk_buff *skb, uint8_t int_pri)
-{
-	skb->int_pri = int_pri;
-}
-
-/**
- *	skb_get_int_pri - gets the int_pri value from the given skb.
- *	@skb: buffer to check
- */
-static inline uint8_t skb_get_int_pri(struct sk_buff *skb)
-{
-	return skb->int_pri;
-}
-
-/**
  *	skb_headroom - bytes at buffer head
  *	@skb: buffer to check
  *
@@ -2587,6 +2647,29 @@ static inline void skb_reset_transport_header(struct sk_buff *skb)
 	skb->transport_header = skb->data - skb->head;
 }
 
+/**
+ * skb_reset_transport_header_careful - conditionally reset transport header
+ * @skb: buffer to alter
+ *
+ * Hardened version of skb_reset_transport_header().
+ *
+ * Returns: true if the operation was a success.
+ */
+static inline bool __must_check
+skb_reset_transport_header_careful(struct sk_buff *skb)
+{
+	long offset = skb->data - skb->head;
+
+	if (unlikely(offset != (typeof(skb->transport_header))offset))
+		return false;
+
+	if (unlikely(offset == (typeof(skb->transport_header))~0U))
+		return false;
+
+	skb->transport_header = offset;
+	return true;
+}
+
 static inline void skb_set_transport_header(struct sk_buff *skb,
 					    const int offset)
 {
@@ -2665,6 +2748,21 @@ static inline void skb_mac_header_rebuild(struct sk_buff *skb)
 
 		skb_set_mac_header(skb, -skb->mac_len);
 		memmove(skb_mac_header(skb), old_mac, skb->mac_len);
+	}
+}
+
+/* Move the full mac header up to current network_header.
+ * Leaves skb->data pointing at offset skb->mac_len into the mac_header.
+ * Must be provided the complete mac header length.
+ */
+static inline void skb_mac_header_rebuild_full(struct sk_buff *skb, u32 full_mac_len)
+{
+	if (skb_mac_header_was_set(skb)) {
+		const unsigned char *old_mac = skb_mac_header(skb);
+
+		skb_set_mac_header(skb, -full_mac_len);
+		memmove(skb_mac_header(skb), old_mac, full_mac_len);
+		__skb_push(skb, full_mac_len - skb->mac_len);
 	}
 }
 
@@ -2753,7 +2851,7 @@ static inline int pskb_network_may_pull(struct sk_buff *skb, unsigned int len)
  * NET_IP_ALIGN(2) + ethernet_header(14) + IP_header(20/40) + ports(8)
  */
 #ifndef NET_SKB_PAD
-#define NET_SKB_PAD	max(64, L1_CACHE_BYTES)
+#define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
 #endif
 
 int ___pskb_trim(struct sk_buff *skb, unsigned int len);
@@ -2785,10 +2883,6 @@ static inline int pskb_trim(struct sk_buff *skb, unsigned int len)
 {
 	return (len < skb->len) ? __pskb_trim(skb, len) : 0;
 }
-
-extern struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev,
-		unsigned int length, gfp_t gfp);
-
 
 /**
  *	pskb_trim_unique - remove end from a paged unique (not cloned) buffer
@@ -2888,12 +2982,6 @@ void *netdev_alloc_frag(unsigned int fragsz);
 struct sk_buff *__netdev_alloc_skb(struct net_device *dev, unsigned int length,
 				   gfp_t gfp_mask);
 
-struct sk_buff *__netdev_alloc_skb_fast(struct net_device *dev, unsigned int length,
-				   gfp_t gfp_mask);
-
-struct sk_buff *__netdev_alloc_skb_no_skb_reset(struct net_device *dev, unsigned int length,
-				   gfp_t gfp_mask);
-
 /**
  *	netdev_alloc_skb - allocate an skbuff for rx on a specific device
  *	@dev: network device to receive on
@@ -2913,23 +3001,6 @@ static inline struct sk_buff *netdev_alloc_skb(struct net_device *dev,
 	return __netdev_alloc_skb(dev, length, GFP_ATOMIC);
 }
 
-/**
- *	netdev_alloc_skb_fast - allocate an skbuff for rx on a specific device
- *	@dev: network device to receive on
- *	@length: length to allocate
- *
- *      This API is same as netdev_alloc_skb except for the fact that it retains
- *      the recycler fast flags.
- *
- *	%NULL is returned if there is no free memory. Although this function
- *	allocates memory it can be called from an interrupt.
- */
-static inline struct sk_buff *netdev_alloc_skb_fast(struct net_device *dev,
-						    unsigned int length)
-{
-	return __netdev_alloc_skb_fast(dev, length, GFP_ATOMIC);
-}
-
 /* legacy helper around __netdev_alloc_skb() */
 static inline struct sk_buff *__dev_alloc_skb(unsigned int length,
 					      gfp_t gfp_mask)
@@ -2943,6 +3014,16 @@ static inline struct sk_buff *dev_alloc_skb(unsigned int length)
 	return netdev_alloc_skb(NULL, length);
 }
 
+
+static inline struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev,
+		unsigned int length, gfp_t gfp)
+{
+	struct sk_buff *skb = __netdev_alloc_skb(dev, length + NET_IP_ALIGN, gfp);
+
+	if (NET_IP_ALIGN && skb)
+		skb_reserve(skb, NET_IP_ALIGN);
+	return skb;
+}
 
 static inline struct sk_buff *netdev_alloc_skb_ip_align(struct net_device *dev,
 		unsigned int length)
@@ -3146,7 +3227,13 @@ static inline void *skb_frag_address(const skb_frag_t *frag)
  */
 static inline void *skb_frag_address_safe(const skb_frag_t *frag)
 {
-	void *ptr = page_address(skb_frag_page(frag));
+	struct page *page = skb_frag_page(frag);
+	void *ptr;
+
+	if (!page)
+		return NULL;
+
+	ptr = page_address(page);
 	if (unlikely(!ptr))
 		return NULL;
 
@@ -4366,9 +4453,118 @@ static inline void nf_reset_ct(struct sk_buff *skb)
 
 static inline void nf_reset_trace(struct sk_buff *skb)
 {
-#if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE) || defined(CONFIG_NF_TABLES)
+#if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE) || IS_ENABLED(CONFIG_NF_TABLES)
 	skb->nf_trace = 0;
 #endif
+}
+
+static inline void ecnt_nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+				bool copy)
+{
+#if IS_ENABLED(CONFIG_TCSUPPORT_RA_HWNAT)
+	if (ra_sw_nat_hook_xfer)
+		ra_sw_nat_hook_xfer(dst, src);
+	memcpy(dst->smac, src->smac, 6);
+#endif
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_VLAN_ACCESS_TRUNK)
+	dst->wan_dev = src->wan_dev;
+#endif
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT)
+#if IS_ENABLED(CONFIG_TCSUPPORT_PORTBIND) // CONFIG_PORT_BINDING
+	dst->portbind_mark = src->portbind_mark;
+	// memcpy(dst->orig_dev_name, src->orig_dev_name, IFNAMSIZ);
+	// dst->orig_if = src->orig_if;
+	// dst->orig_dev = src->orig_dev;
+#endif
+#else /*TCSUPPORT_COMPILE*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_PORTBIND) /*CONFIG_PORT_BINDING*/
+	dst->portbind_mark = src->portbind_mark;
+	memcpy(dst->orig_dev_name, src->orig_dev_name, IFNAMSIZ);
+#endif
+#endif /*TCSUPPORT_COMPILE*/
+	dst->orig_dev = src->orig_dev;
+#if IS_ENABLED(CONFIG_TCSUPPORT_VLAN_TAG) || IS_ENABLED(CONFIG_TCSUPPORT_CT_VLAN_TAG) || IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN)
+	dst->vlan_tags[0] = src->vlan_tags[0];
+	dst->vlan_tags[1] = src->vlan_tags[1];
+	dst->vlan_tag_flag = src->vlan_tag_flag;
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN)
+	dst->pon_vlan_tpid[0] = src->pon_vlan_tpid[0];
+	dst->pon_vlan_tpid[1] = src->pon_vlan_tpid[1];
+	dst->pon_vlan_tpid[2] = src->pon_vlan_tpid[2];
+	dst->pon_vlan_tpid[3] = src->pon_vlan_tpid[3];
+
+	dst->pon_vlan_tci[0] = src->pon_vlan_tci[0];
+	dst->pon_vlan_tci[1] = src->pon_vlan_tci[1];
+	dst->pon_vlan_tci[2] = src->pon_vlan_tci[2];
+	dst->pon_vlan_tci[3] = src->pon_vlan_tci[3];
+
+	dst->pon_tag_num = src->pon_tag_num;
+	dst->pon_vlan_flag = src->pon_vlan_flag;
+#endif
+	dst->original_dev = src->original_dev;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_XPON_IGMP_CHT)
+	dst->xpon_igmp_flag = src->xpon_igmp_flag;
+#endif
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER)
+	dst->pon_mac_filter_flag = src->pon_mac_filter_flag;
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN) || IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER) || (IS_ENABLED(CONFIG_TCSUPPORT_GPON_MAPPING) && IS_ENABLED(CONFIG_TCSUPPORT_GPON_DOWNSTREAM_MAPPING))
+	dst->ppe_info_flag = src->ppe_info_flag;
+	dst->ppe_magic = src->ppe_magic;
+	dst->ppe_ai = src->ppe_ai;
+	dst->ppe_foe_entry = src->ppe_foe_entry;
+#endif
+#if (IS_ENABLED(CONFIG_TCSUPPORT_WAN_GPON) || IS_ENABLED(CONFIG_TCSUPPORT_WAN_EPON))
+	dst->xpon_raw_info = src->xpon_raw_info;
+	dst->pon_mark = src->pon_mark;
+	dst->v_if = src->v_if;
+#endif
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_UPSTREAM_VLAN_POLICER)
+	dst->up_strm_policer_flag = src->up_strm_policer_flag;
+	dst->up_strm_policer_trtcm_id = src->up_strm_policer_trtcm_id;
+#endif // #if IS_ENABLED(CONFIG_TCSUPPORT_UPSTREAM_VLAN_POLICER)
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_LAN_VLAN) || IS_ENABLED(CONFIG_TCSUPPORT_LAN_VLAN_RANGE) || IS_ENABLED(CONFIG_TCSUPPORT_CMCC) || IS_ENABLED(CONFIG_TCSUPPORT_CT_CONGW_CH) || IS_ENABLED(CONFIG_TCSUPPORT_CT_VLAN_BIND)
+	dst->lan_vlan_tci = src->lan_vlan_tci;
+	dst->lan_vlan_tci_valid = src->lan_vlan_tci_valid;
+#endif
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT_SWQOS)
+	dst->qosEnque = src->qosEnque; /*0:enqueu flag, 1: from hw_nat flag for PON, 4-7: qos queue index for PON*/
+#endif /*TCSUPPORT_COMPILE*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_RA_HWNAT)
+	dst->bridge_flag = src->bridge_flag;
+#endif
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_DLF_CTRL)
+	dst->dlf_resv0 = src->dlf_resv0;
+	dst->dlf_resv1 = src->dlf_resv1;
+	dst->dlf_resv2 = src->dlf_resv2;
+#endif /*TCSUPPORT_COMPILE*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_TSO_ENABLE)
+	dst->tso_mark = src->tso_mark;
+#endif
+	dst->is_unknown_mul = src->is_unknown_mul;
+	dst->mark2 = src->mark2;
+	dst->smbd_on_speed = src->smbd_on_speed;
+	dst->shortcut_on_speed = src->shortcut_on_speed;
+
+	dst->adapterAddr = src->adapterAddr;
+	dst->ipsec_pt_flag = src->ipsec_pt_flag;
+	dst->hash_index = src->hash_index;
+	dst->sw_nat_flag = src->sw_nat_flag;
+	dst->foe_tbl_index = src->foe_tbl_index;
+	dst->igmp_leave_drop_flag = src->igmp_leave_drop_flag;
+	dst->fe_resource_mark = src->fe_resource_mark;
+	memcpy(&dst->ecnt_sk_buff, &src->ecnt_sk_buff, sizeof(ecnt_sk_buff_t));
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_ASYM_VOD)
+	dst->ecnt_asym_mark = src->ecnt_asym_mark;
+#endif
+	dst->macEnque = src->macEnque;
 }
 
 static inline void ipvs_reset(struct sk_buff *skb)
@@ -4386,10 +4582,11 @@ static inline void __nf_copy_no_generic_ct(struct sk_buff *dst, const struct sk_
 	dst->_nfct = src->_nfct;
 	nf_conntrack_get(skb_nfct(src));
 #endif
-#if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE) || defined(CONFIG_NF_TABLES)
+#if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE) || IS_ENABLED(CONFIG_NF_TABLES)
 	if (copy)
 		dst->nf_trace = src->nf_trace;
 #endif
+	ecnt_nf_copy(dst, src, copy);
 }
 
 /* Note: This doesn't put any conntrack and bridge info in dst. */
@@ -4728,6 +4925,58 @@ static inline void skb_reset_redirect(struct sk_buff *skb)
 	skb->redirected = 0;
 #endif
 }
+#if IS_ENABLED(CONFIG_TCSUPPORT_MAX_PACKET_2000)
+#define SKBMGR_RX_BUF_LEN 2048
+#else
+#define SKBMGR_RX_BUF_LEN SKB_WITH_OVERHEAD(2048)
+#endif
+// use for wifi driver, size 3840 is accord to wifi driver RX_BUFFER_AGGRESIZE.
+#if IS_ENABLED(CONFIG_TCSUPPORT_MBUF_ENHANCE)
+#define SKBMGR_4K_RX_BUF_LEN SKB_WITH_OVERHEAD(4096)
+#else
+#define SKBMGR_4K_RX_BUF_LEN SKB_WITH_OVERHEAD(4352)
+#endif
+
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+struct sk_buff *skbmgr_alloc_skb2k(void);
+int skbmgr_recycling_callback(struct sk_buff *skb);
+
+static inline struct sk_buff *skbmgr_dev_alloc_skb2k(void)
+{
+	struct sk_buff *skb = skbmgr_alloc_skb2k();
+	if (likely(skb))
+		skb_reserve(skb, NET_SKB_PAD);
+	return skb;
+}
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_LRO_ENABLE)
+
+#define SKBMGR_LRO_RX_BUF_LEN SKB_WITH_OVERHEAD(46000)
+
+__IMEM struct sk_buff *skbmgr_alloc_skb_lro(void);
+__IMEM int skbmgr_lro_recycling_callback(struct sk_buff *skb);
+
+static inline struct sk_buff *skbmgr_dev_alloc_skb_lro(void)
+{
+	struct sk_buff *skb = skbmgr_alloc_skb_lro();
+	if (likely(skb))
+		skb_reserve(skb, NET_SKB_PAD);
+	return skb;
+}
+#endif
+
+struct sk_buff *skbmgr_alloc_skb4k(void);
+
+int skbmgr_4k_recycling_callback(struct sk_buff *skb);
+
+static inline struct sk_buff *skbmgr_dev_alloc_skb4k(void)
+{
+	struct sk_buff *skb = skbmgr_alloc_skb4k();
+	if (likely(skb))
+		skb_reserve(skb, NET_SKB_PAD);
+	return skb;
+}
+#endif
 
 #endif	/* __KERNEL__ */
 #endif	/* _LINUX_SKBUFF_H */

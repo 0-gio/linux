@@ -245,8 +245,7 @@ not_angel:
 		mov	r4, pc
 		and	r4, r4, #0xf8000000
 		/* Determine final kernel image address. */
-		ldr	r0, =TEXT_OFFSET
-		add	r4, r4, r0
+		add	r4, r4, #TEXT_OFFSET
 #else
 		ldr	r4, =zreladdr
 #endif

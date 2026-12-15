@@ -28,10 +28,10 @@
 
 #include "rtl8366_smi.h"
 
-#define RTL8366_SMI_ACK_RETRY_COUNT         5
+#define RTL8366_SMI_ACK_RETRY_COUNT 5
 
-#define RTL8366_SMI_HW_STOP_DELAY		25	/* msecs */
-#define RTL8366_SMI_HW_START_DELAY		100	/* msecs */
+#define RTL8366_SMI_HW_STOP_DELAY 25 /* msecs */
+#define RTL8366_SMI_HW_START_DELAY 100 /* msecs */
 
 static inline void rtl8366_smi_clk_delay(struct rtl8366_smi *smi)
 {
@@ -104,7 +104,7 @@ static void rtl8366_smi_write_bits(struct rtl8366_smi *smi, u32 data, u32 len)
 		rtl8366_smi_clk_delay(smi);
 
 		/* prepare data */
-		gpio_set_value(sda, !!(data & ( 1 << (len - 1))));
+		gpio_set_value(sda, !!(data & (1 << (len - 1))));
 		rtl8366_smi_clk_delay(smi);
 
 		/* clocking */
@@ -230,29 +230,29 @@ static int __rtl8366_smi_read_reg(struct rtl8366_smi *smi, u32 addr, u32 *data)
 	/* read DATA[15:8] */
 	rtl8366_smi_read_byte1(smi, &hi);
 
-	*data = ((u32) lo) | (((u32) hi) << 8);
+	*data = ((u32)lo) | (((u32)hi) << 8);
 
 	ret = 0;
 
- out:
+out:
 	rtl8366_smi_stop(smi);
 	spin_unlock_irqrestore(&smi->lock, flags);
 
 	return ret;
 }
 /* Read/write via mdiobus */
-#define MDC_MDIO_CTRL0_REG		31
-#define MDC_MDIO_START_REG		29
-#define MDC_MDIO_CTRL1_REG		21
-#define MDC_MDIO_ADDRESS_REG		23
-#define MDC_MDIO_DATA_WRITE_REG		24
-#define MDC_MDIO_DATA_READ_REG		25
+#define MDC_MDIO_CTRL0_REG 31
+#define MDC_MDIO_START_REG 29
+#define MDC_MDIO_CTRL1_REG 21
+#define MDC_MDIO_ADDRESS_REG 23
+#define MDC_MDIO_DATA_WRITE_REG 24
+#define MDC_MDIO_DATA_READ_REG 25
 
-#define MDC_MDIO_START_OP		0xFFFF
-#define MDC_MDIO_ADDR_OP		0x000E
-#define MDC_MDIO_READ_OP		0x0001
-#define MDC_MDIO_WRITE_OP		0x0003
-#define MDC_REALTEK_PHY_ADDR		0x0
+#define MDC_MDIO_START_OP 0xFFFF
+#define MDC_MDIO_ADDR_OP 0x000E
+#define MDC_MDIO_READ_OP 0x0001
+#define MDC_MDIO_WRITE_OP 0x0003
+#define MDC_REALTEK_PHY_ADDR 0x0
 
 int __rtl8366_mdio_read_reg(struct rtl8366_smi *smi, u32 addr, u32 *data)
 {
@@ -377,7 +377,7 @@ static int __rtl8366_smi_write_reg(struct rtl8366_smi *smi,
 
 	ret = 0;
 
- out:
+out:
 	rtl8366_smi_stop(smi);
 	spin_unlock_irqrestore(&smi->lock, flags);
 
@@ -410,7 +410,6 @@ int rtl8366_smi_rmwr(struct rtl8366_smi *smi, u32 addr, u32 mask, u32 data)
 
 	err = rtl8366_smi_write_reg(smi, addr, (t & ~mask) | data);
 	return err;
-
 }
 EXPORT_SYMBOL_GPL(rtl8366_smi_rmwr);
 
@@ -707,8 +706,8 @@ int rtl8366_debugfs_open(struct inode *inode, struct file *file)
 EXPORT_SYMBOL_GPL(rtl8366_debugfs_open);
 
 static ssize_t rtl8366_read_debugfs_vlan_mc(struct file *file,
-					      char __user *user_buf,
-					      size_t count, loff_t *ppos)
+					    char __user *user_buf,
+					    size_t count, loff_t *ppos)
 {
 	struct rtl8366_smi *smi = (struct rtl8366_smi *)file->private_data;
 	int i, len = 0;
@@ -716,7 +715,7 @@ static ssize_t rtl8366_read_debugfs_vlan_mc(struct file *file,
 
 	len += snprintf(buf + len, sizeof(smi->buf) - len,
 			"%2s %6s %4s %6s %6s %3s\n",
-			"id", "vid","prio", "member", "untag", "fid");
+			"id", "vid", "prio", "member", "untag", "fid");
 
 	for (i = 0; i < smi->num_vlan_mc; ++i) {
 		struct rtl8366_vlan_mc vlanmc;
@@ -732,8 +731,8 @@ static ssize_t rtl8366_read_debugfs_vlan_mc(struct file *file,
 	return simple_read_from_buffer(user_buf, count, ppos, buf, len);
 }
 
-#define RTL8366_VLAN4K_PAGE_SIZE	64
-#define RTL8366_VLAN4K_NUM_PAGES	(4096 / RTL8366_VLAN4K_PAGE_SIZE)
+#define RTL8366_VLAN4K_PAGE_SIZE 64
+#define RTL8366_VLAN4K_NUM_PAGES (4096 / RTL8366_VLAN4K_PAGE_SIZE)
 
 static ssize_t rtl8366_read_debugfs_vlan_4k(struct file *file,
 					    char __user *user_buf,
@@ -788,18 +787,18 @@ static ssize_t rtl8366_read_debugfs_pvid(struct file *file,
 		err = rtl8366_get_pvid(smi, i, &pvid);
 		if (err)
 			len += snprintf(buf + len, sizeof(smi->buf) - len,
-				"%4d error\n", i);
+					"%4d error\n", i);
 		else
 			len += snprintf(buf + len, sizeof(smi->buf) - len,
-				"%4d %4d\n", i, pvid);
+					"%4d %4d\n", i, pvid);
 	}
 
 	return simple_read_from_buffer(user_buf, count, ppos, buf, len);
 }
 
 static ssize_t rtl8366_read_debugfs_reg(struct file *file,
-					 char __user *user_buf,
-					 size_t count, loff_t *ppos)
+					char __user *user_buf,
+					size_t count, loff_t *ppos)
 {
 	struct rtl8366_smi *smi = (struct rtl8366_smi *)file->private_data;
 	u32 t, reg = smi->dbg_reg;
@@ -822,8 +821,8 @@ static ssize_t rtl8366_read_debugfs_reg(struct file *file,
 }
 
 static ssize_t rtl8366_write_debugfs_reg(struct file *file,
-					  const char __user *user_buf,
-					  size_t count, loff_t *ppos)
+					 const char __user *user_buf,
+					 size_t count, loff_t *ppos)
 {
 	struct rtl8366_smi *smi = (struct rtl8366_smi *)file->private_data;
 	unsigned long data;
@@ -841,7 +840,6 @@ static ssize_t rtl8366_write_debugfs_reg(struct file *file,
 	buf[len] = '\0';
 	if (len > 0 && buf[len - 1] == '\n')
 		buf[len - 1] = '\0';
-
 
 	if (kstrtoul(buf, 16, &data)) {
 		dev_err(smi->parent, "Invalid reg value %s\n", buf);
@@ -899,28 +897,28 @@ static ssize_t rtl8366_read_debugfs_mibs(struct file *file,
 }
 
 static const struct file_operations fops_rtl8366_regs = {
-	.read	= rtl8366_read_debugfs_reg,
-	.write	= rtl8366_write_debugfs_reg,
-	.open	= rtl8366_debugfs_open,
-	.owner	= THIS_MODULE
+	.read = rtl8366_read_debugfs_reg,
+	.write = rtl8366_write_debugfs_reg,
+	.open = rtl8366_debugfs_open,
+	.owner = THIS_MODULE
 };
 
 static const struct file_operations fops_rtl8366_vlan_mc = {
-	.read	= rtl8366_read_debugfs_vlan_mc,
-	.open	= rtl8366_debugfs_open,
-	.owner	= THIS_MODULE
+	.read = rtl8366_read_debugfs_vlan_mc,
+	.open = rtl8366_debugfs_open,
+	.owner = THIS_MODULE
 };
 
 static const struct file_operations fops_rtl8366_vlan_4k = {
-	.read	= rtl8366_read_debugfs_vlan_4k,
-	.open	= rtl8366_debugfs_open,
-	.owner	= THIS_MODULE
+	.read = rtl8366_read_debugfs_vlan_4k,
+	.open = rtl8366_debugfs_open,
+	.owner = THIS_MODULE
 };
 
 static const struct file_operations fops_rtl8366_pvid = {
-	.read	= rtl8366_read_debugfs_pvid,
-	.open	= rtl8366_debugfs_open,
-	.owner	= THIS_MODULE
+	.read = rtl8366_read_debugfs_pvid,
+	.open = rtl8366_debugfs_open,
+	.owner = THIS_MODULE
 };
 
 static const struct file_operations fops_rtl8366_mibs = {
@@ -969,7 +967,7 @@ static void rtl8366_debugfs_init(struct rtl8366_smi *smi)
 	}
 
 	node = debugfs_create_u8("vlan_4k_page", S_IRUGO | S_IWUSR, root,
-				  &smi->dbg_vlan_4k_page);
+				 &smi->dbg_vlan_4k_page);
 	if (!node) {
 		dev_err(smi->parent, "Creating debugfs file '%s' failed\n",
 			"vlan_4k_page");
@@ -1007,8 +1005,12 @@ static void rtl8366_debugfs_remove(struct rtl8366_smi *smi)
 	}
 }
 #else
-static inline void rtl8366_debugfs_init(struct rtl8366_smi *smi) {}
-static inline void rtl8366_debugfs_remove(struct rtl8366_smi *smi) {}
+static inline void rtl8366_debugfs_init(struct rtl8366_smi *smi)
+{
+}
+static inline void rtl8366_debugfs_remove(struct rtl8366_smi *smi)
+{
+}
 #endif /* CONFIG_RTL8366_SMI_DEBUG_FS */
 
 static int rtl8366_smi_mii_init(struct rtl8366_smi *smi)
@@ -1027,7 +1029,7 @@ static int rtl8366_smi_mii_init(struct rtl8366_smi *smi)
 		goto err;
 	}
 
-	smi->mii_bus->priv = (void *) smi;
+	smi->mii_bus->priv = (void *)smi;
 	smi->mii_bus->name = dev_name(smi->parent);
 	smi->mii_bus->read = smi->ops->mii_read;
 	smi->mii_bus->write = smi->ops->mii_write;
@@ -1048,9 +1050,9 @@ static int rtl8366_smi_mii_init(struct rtl8366_smi *smi)
 
 	return 0;
 
- err_free:
+err_free:
 	mdiobus_free(smi->mii_bus);
- err:
+err:
 	return ret;
 }
 
@@ -1134,8 +1136,8 @@ int rtl8366_sw_get_port_mib(struct switch_dev *dev,
 EXPORT_SYMBOL_GPL(rtl8366_sw_get_port_mib);
 
 int rtl8366_sw_get_port_stats(struct switch_dev *dev, int port,
-				struct switch_port_stats *stats,
-				int txb_id, int rxb_id)
+			      struct switch_port_stats *stats,
+			      int txb_id, int rxb_id)
 {
 	struct rtl8366_smi *smi = sw_to_rtl8366_smi(dev);
 	unsigned long long counter = 0;
@@ -1222,7 +1224,8 @@ int rtl8366_sw_get_vlan_ports(struct switch_dev *dev, struct switch_val *val)
 
 		port->id = i;
 		port->flags = (vlan4k.untag & BIT(i)) ?
-					0 : BIT(SWITCH_PORT_FLAG_TAGGED);
+				      0 :
+				      BIT(SWITCH_PORT_FLAG_TAGGED);
 		val->len++;
 		port++;
 	}
@@ -1376,14 +1379,14 @@ static int __rtl8366_smi_init(struct rtl8366_smi *smi, const char *name)
 		err = gpio_request(smi->gpio_sda, name);
 		if (err) {
 			printk(KERN_ERR "rtl8366_smi: gpio_request failed for %u, err=%d\n",
-				smi->gpio_sda, err);
+			       smi->gpio_sda, err);
 			goto err_out;
 		}
 
 		err = gpio_request(smi->gpio_sck, name);
 		if (err) {
 			printk(KERN_ERR "rtl8366_smi: gpio_request failed for %u, err=%d\n",
-				smi->gpio_sck, err);
+			       smi->gpio_sck, err);
 			goto err_free_sda;
 		}
 	}
@@ -1398,9 +1401,9 @@ static int __rtl8366_smi_init(struct rtl8366_smi *smi, const char *name)
 
 	return 0;
 
- err_free_sda:
+err_free_sda:
 	gpio_free(smi->gpio_sda);
- err_out:
+err_out:
 	return err;
 }
 
@@ -1425,7 +1428,7 @@ enum rtl8366_type rtl8366_smi_detect(struct rtl8366_platform_data *pdata)
 	smi.gpio_sda = pdata->gpio_sda;
 	smi.gpio_sck = pdata->gpio_sck;
 	smi.clk_delay = 10;
-	smi.cmd_read  = 0xa9;
+	smi.cmd_read = 0xa9;
 	smi.cmd_write = 0xa8;
 
 	if (__rtl8366_smi_init(&smi, "rtl8366"))
@@ -1434,7 +1437,7 @@ enum rtl8366_type rtl8366_smi_detect(struct rtl8366_platform_data *pdata)
 	if (rtl8366_smi_read_reg(&smi, 0x5c, &reg))
 		goto cleanup;
 
-	switch(reg) {
+	switch (reg) {
 	case 0x6027:
 		printk("Found an RTL8366S switch\n");
 		type = RTL8366_TYPE_S;
@@ -1506,9 +1509,9 @@ int rtl8366_smi_init(struct rtl8366_smi *smi)
 
 	return 0;
 
- err_free_sck:
+err_free_sck:
 	__rtl8366_smi_cleanup(smi);
- err_out:
+err_out:
 	return err;
 }
 EXPORT_SYMBOL_GPL(rtl8366_smi_init);
@@ -1546,7 +1549,7 @@ int rtl8366_smi_probe_of(struct platform_device *pdev, struct rtl8366_smi *smi)
 	smi->ext_mbus = of_mdio_find_bus(mdio_node);
 	if (!smi->ext_mbus) {
 		dev_info(&pdev->dev,
-			"cannot find mdio bus from bus handle (yet)");
+			 "cannot find mdio bus from bus handle (yet)");
 		goto try_gpio;
 	}
 
@@ -1592,7 +1595,6 @@ int rtl8366_smi_probe_plat(struct platform_device *pdev, struct rtl8366_smi *smi
 
 	return 0;
 }
-
 
 struct rtl8366_smi *rtl8366_smi_probe(struct platform_device *pdev)
 {

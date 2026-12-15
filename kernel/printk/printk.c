@@ -17,11 +17,6 @@
  *	01Mar01 Andrew Morton
  */
 
-#ifdef CONFIG_AVM_FASTIRQ
-#include <avm/rte/avm_fiq_groups.h>
-#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
-#endif
-
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/kernel.h>
@@ -54,14 +49,13 @@
 #include <linux/sched/debug.h>
 #include <linux/sched/task_stack.h>
 
-#include <avm/rte/rte.h>
-
 #include <linux/uaccess.h>
 #include <asm/sections.h>
 
 #include <trace/events/initcall.h>
 #define CREATE_TRACE_POINTS
 #include <trace/events/printk.h>
+#include <avm/rte/rte.h>
 
 #include "console_cmdline.h"
 #include "braille.h"
@@ -239,7 +233,7 @@ static int nr_ext_console_drivers;
  * macros instead of functions so that _RET_IP_ contains useful information.
  */
 #define down_console_sem() do { \
-	__raw_rte_down(&console_sem);\
+	down(&console_sem);\
 	mutex_acquire(&console_lock_dep_map, 0, 0, _RET_IP_);\
 } while (0)
 
@@ -254,13 +248,12 @@ static int __down_trylock_console_sem(unsigned long ip)
 	 * deadlock in printk()->down_trylock_console_sem() otherwise.
 	 */
 	printk_safe_enter_irqsave(flags);
-	lock_failed = __raw_rte_down_trylock(&console_sem);
+	lock_failed = down_trylock(&console_sem);
 	printk_safe_exit_irqrestore(flags);
 
 	if (lock_failed)
 		return 1;
-	if (!__raw_is_rte_context())
-		mutex_acquire(&console_lock_dep_map, 0, 1, ip);
+	mutex_acquire(&console_lock_dep_map, 0, 1, ip);
 	return 0;
 }
 #define down_trylock_console_sem() __down_trylock_console_sem(_RET_IP_)
@@ -269,11 +262,10 @@ static void __up_console_sem(unsigned long ip)
 {
 	unsigned long flags;
 
-	if (!__raw_is_rte_context())
-		mutex_release(&console_lock_dep_map, 1, ip);
+	mutex_release(&console_lock_dep_map, 1, ip);
 
 	printk_safe_enter_irqsave(flags);
-	__raw_rte_up(&console_sem);
+	up(&console_sem);
 	printk_safe_exit_irqrestore(flags);
 }
 #define up_console_sem() __up_console_sem(_RET_IP_)
@@ -418,24 +410,24 @@ DEFINE_RAW_SPINLOCK(logbuf_lock);
 #define logbuf_lock_irq()				\
 	do {						\
 		printk_safe_enter_irq();		\
-		__raw_rte_raw_spin_lock(&logbuf_lock);		\
+		raw_spin_lock(&logbuf_lock);		\
 	} while (0)
 
 #define logbuf_unlock_irq()				\
 	do {						\
-		__raw_rte_raw_spin_unlock(&logbuf_lock);		\
+		raw_spin_unlock(&logbuf_lock);		\
 		printk_safe_exit_irq();			\
 	} while (0)
 
 #define logbuf_lock_irqsave(flags)			\
 	do {						\
 		printk_safe_enter_irqsave(flags);	\
-		__raw_rte_raw_spin_lock(&logbuf_lock);		\
+		raw_spin_lock(&logbuf_lock);		\
 	} while (0)
 
 #define logbuf_unlock_irqrestore(flags)		\
 	do {						\
-		__raw_rte_raw_spin_unlock(&logbuf_lock);		\
+		raw_spin_unlock(&logbuf_lock);		\
 		printk_safe_exit_irqrestore(flags);	\
 	} while (0)
 
@@ -477,11 +469,10 @@ static u32 clear_idx;
 /* record buffer */
 #define LOG_ALIGN __alignof__(struct printk_log)
 #define __LOG_BUF_LEN (1 << CONFIG_LOG_BUF_SHIFT)
-#define LOG_BUF_LEN_MAX (u32)(1 << 31)
+#define LOG_BUF_LEN_MAX ((u32)1 << 31)
 static char __log_buf[__LOG_BUF_LEN] __aligned(LOG_ALIGN);
 static char *log_buf = __log_buf;
-u32 log_buf_len = __LOG_BUF_LEN;
-EXPORT_SYMBOL(log_buf_len);
+static u32 log_buf_len = __LOG_BUF_LEN;
 
 /*
  * We cannot access per-CPU data (e.g. per-CPU flush irq_work) before
@@ -683,7 +674,7 @@ static int log_store(u32 caller_id, int facility, int level,
 	if (ts_nsec > 0)
 		msg->ts_nsec = ts_nsec;
 	else
-		msg->ts_nsec = __raw_rte_local_clock();
+		msg->ts_nsec = local_clock();
 #ifdef CONFIG_PRINTK_CALLER
 	msg->caller_id = caller_id;
 #endif
@@ -1810,6 +1801,12 @@ static int console_trylock_spinning(void)
 	 */
 	mutex_acquire(&console_lock_dep_map, 0, 1, _THIS_IP_);
 
+	/*
+	 * Update @console_may_schedule for trylock because the previous
+	 * owner may have been schedulable.
+	 */
+	console_may_schedule = 0;
+
 	return 1;
 }
 
@@ -1819,8 +1816,7 @@ static int console_trylock_spinning(void)
  * The console_lock must be held.
  */
 static void call_console_drivers(const char *ext_text, size_t ext_len,
-				 const char *text, size_t len,
-				 bool skip_consoles)
+				 const char *text, size_t len)
 {
 	struct console *con;
 
@@ -1830,8 +1826,6 @@ static void call_console_drivers(const char *ext_text, size_t ext_len,
 		return;
 
 	for_each_console(con) {
-		if (skip_consoles && !con->pstore_console)
-			continue;
 		if (exclusive_console && con != exclusive_console)
 			continue;
 		if (!(con->flags & CON_ENABLED))
@@ -1913,7 +1907,7 @@ static bool cont_add(u32 caller_id, int facility, int level,
 		cont.facility = facility;
 		cont.level = level;
 		cont.caller_id = caller_id;
-		cont.ts_nsec = __raw_rte_local_clock();
+		cont.ts_nsec = local_clock();
 		cont.flags = flags;
 	}
 
@@ -2002,6 +1996,7 @@ int vprintk_store(int facility, int level,
 			text += 2;
 		}
 	}
+	lflags |= LOG_CONT;
 
 	if (level == LOGLEVEL_DEFAULT)
 		level = default_message_loglevel;
@@ -2121,14 +2116,6 @@ asmlinkage __visible int printk(const char *fmt, ...)
 	return r;
 }
 EXPORT_SYMBOL(printk);
-
-#ifdef CONFIG_QCA_MINIDUMP
-void minidump_get_log_buf_info(uint64_t *plog_buf, uint64_t *plog_buf_len)
-{
-	*plog_buf = (uint64_t)(uintptr_t)log_buf;
-	*plog_buf_len = (uint64_t)__pa(&log_buf_len);
-}
-#endif /* CONFIG_QCA_MINIDUMP */
 
 #else /* CONFIG_PRINTK */
 
@@ -2449,8 +2436,7 @@ void console_unlock(void)
 	static char ext_text[CONSOLE_EXT_LOG_MAX];
 	static char text[LOG_LINE_MAX + PREFIX_MAX];
 	unsigned long flags;
-	bool do_cond_resched, retry, suppress, have_pstore_console;
-	struct console *con;
+	bool do_cond_resched, retry;
 
 	if (console_suspended) {
 		up_console_sem();
@@ -2486,17 +2472,13 @@ again:
 		return;
 	}
 
-	for_each_console(con) {
-		have_pstore_console |= con->pstore_console;
-	}
-
 	for (;;) {
 		struct printk_log *msg;
 		size_t ext_len = 0;
 		size_t len;
 
 		printk_safe_enter_irqsave(flags);
-		__raw_rte_raw_spin_lock(&logbuf_lock);
+		raw_spin_lock(&logbuf_lock);
 		if (console_seq < log_first_seq) {
 			len = sprintf(text,
 				      "** %llu printk messages dropped **\n",
@@ -2513,9 +2495,7 @@ skip:
 			break;
 
 		msg = log_from_idx(console_idx);
-
-		suppress = suppress_message_printing(msg->level);
-		if (!have_pstore_console && suppress) {
+		if (suppress_message_printing(msg->level)) {
 			/*
 			 * Skip record we have buffered and already printed
 			 * directly to the console when we received it, and
@@ -2546,7 +2526,7 @@ skip:
 		}
 		console_idx = log_next(console_idx);
 		console_seq++;
-		__raw_rte_raw_spin_unlock(&logbuf_lock);
+		raw_spin_unlock(&logbuf_lock);
 
 		/*
 		 * While actively printing out messages, if another printk()
@@ -2556,9 +2536,9 @@ skip:
 		 */
 		console_lock_spinning_enable();
 
-		__raw_rte_stop_critical_timings();	/* don't trace print latency */
-		call_console_drivers(ext_text, ext_len, text, len, suppress);
-		__raw_rte_start_critical_timings();
+		stop_critical_timings();	/* don't trace print latency */
+		call_console_drivers(ext_text, ext_len, text, len);
+		start_critical_timings();
 
 		if (console_lock_spinning_disable_and_check()) {
 			printk_safe_exit_irqrestore(flags);
@@ -2573,7 +2553,7 @@ skip:
 
 	console_locked = 0;
 
-	__raw_rte_raw_spin_unlock(&logbuf_lock);
+	raw_spin_unlock(&logbuf_lock);
 
 	up_console_sem();
 
@@ -2583,9 +2563,9 @@ skip:
 	 * there's a new owner and the console_unlock() from them will do the
 	 * flush, no worries.
 	 */
-	__raw_rte_raw_spin_lock(&logbuf_lock);
+	raw_spin_lock(&logbuf_lock);
 	retry = console_seq != log_next_seq;
-	__raw_rte_raw_spin_unlock(&logbuf_lock);
+	raw_spin_unlock(&logbuf_lock);
 	printk_safe_exit_irqrestore(flags);
 
 	if (retry && console_trylock())
@@ -2639,6 +2619,8 @@ void console_unblank(void)
  */
 void console_flush_on_panic(enum con_flush_mode mode)
 {
+	unsigned long timeout = USEC_PER_SEC;
+
 	/*
 	 * If someone else is holding the console lock, trylock will fail
 	 * and may_schedule may be set.  Ignore and proceed to unlock so
@@ -2646,7 +2628,9 @@ void console_flush_on_panic(enum con_flush_mode mode)
 	 * context and we don't want to get preempted while flushing,
 	 * ensure may_schedule is cleared.
 	 */
-	console_trylock();
+	while (!console_trylock() && timeout--)
+		udelay(1);
+
 	console_may_schedule = 0;
 
 	if (mode == CONSOLE_REPLAY_ALL) {
@@ -2900,7 +2884,7 @@ EXPORT_SYMBOL(register_console);
 
 int unregister_console(struct console *console)
 {
-	struct console *a, *b;
+        struct console *a, *b;
 	int res;
 
 	pr_info("%sconsole [%s%d] disabled\n",

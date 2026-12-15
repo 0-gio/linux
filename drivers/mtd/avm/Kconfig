@@ -1,0 +1,6 @@
+config AVM_MTD_HANDLER
+	bool "Enable the AVM specific MTD device handling"
+	help
+	  This enables the rootfs and TFFS discovery on AVM platforms
+	  based on the MTD device name and the currently configured A-B
+	  partition selection.

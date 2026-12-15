@@ -27,7 +27,6 @@
 #include <linux/bitmap.h>
 #include <linux/phy.h>
 #include <linux/phy_led_triggers.h>
-#include <linux/sfp.h>
 #include <linux/mdio.h>
 #include <linux/io.h>
 #include <linux/uaccess.h>
@@ -412,8 +411,7 @@ int phy_unregister_fixup(const char *bus_id, u32 phy_uid, u32 phy_uid_mask)
 		fixup = list_entry(pos, struct phy_fixup, list);
 
 		if ((!strcmp(fixup->bus_id, bus_id)) &&
-		    ((fixup->phy_uid & phy_uid_mask) ==
-		     (phy_uid & phy_uid_mask))) {
+		    phy_id_compare(fixup->phy_uid, phy_uid, phy_uid_mask)) {
 			list_del(&fixup->list);
 			kfree(fixup);
 			ret = 0;
@@ -449,8 +447,8 @@ static int phy_needs_fixup(struct phy_device *phydev, struct phy_fixup *fixup)
 		if (strcmp(fixup->bus_id, PHY_ANY_ID) != 0)
 			return 0;
 
-	if ((fixup->phy_uid & fixup->phy_uid_mask) !=
-	    (phydev->phy_id & fixup->phy_uid_mask))
+	if (!phy_id_compare(phydev->phy_id, fixup->phy_uid,
+			    fixup->phy_uid_mask))
 		if (fixup->phy_uid != PHY_ANY_UID)
 			return 0;
 
@@ -479,34 +477,55 @@ static int phy_scan_fixups(struct phy_device *phydev)
 	return 0;
 }
 
+/**
+ * genphy_match_phy_device - match a PHY device with a PHY driver
+ * @phydev: target phy_device struct
+ * @phydrv: target phy_driver struct
+ *
+ * Description: Checks whether the given PHY device matches the specified
+ * PHY driver. For Clause 45 PHYs, iterates over the available device
+ * identifiers and compares them against the driver's expected PHY ID,
+ * applying the provided mask. For Clause 22 PHYs, a direct ID comparison
+ * is performed.
+ *
+ * Return: 1 if the PHY device matches the driver, 0 otherwise.
+ */
+int genphy_match_phy_device(struct phy_device *phydev,
+			    const struct phy_driver *phydrv)
+{
+	if (phydev->is_c45) {
+		const int num_ids = ARRAY_SIZE(phydev->c45_ids.device_ids);
+		int i;
+
+		for (i = 1; i < num_ids; i++) {
+			if (phydev->c45_ids.device_ids[i] == 0xffffffff)
+				continue;
+
+			if (phy_id_compare(phydev->c45_ids.device_ids[i],
+					   phydrv->phy_id, phydrv->phy_id_mask))
+				return 1;
+		}
+
+		return 0;
+	}
+
+	return phy_id_compare(phydev->phy_id, phydrv->phy_id,
+			      phydrv->phy_id_mask);
+}
+EXPORT_SYMBOL_GPL(genphy_match_phy_device);
+
 static int phy_bus_match(struct device *dev, struct device_driver *drv)
 {
 	struct phy_device *phydev = to_phy_device(dev);
-	struct phy_driver *phydrv = to_phy_driver(drv);
-	const int num_ids = ARRAY_SIZE(phydev->c45_ids.device_ids);
-	int i;
+	const struct phy_driver *phydrv = to_phy_driver(drv);
 
 	if (!(phydrv->mdiodrv.flags & MDIO_DEVICE_IS_PHY))
 		return 0;
 
 	if (phydrv->match_phy_device)
-		return phydrv->match_phy_device(phydev);
+		return phydrv->match_phy_device(phydev, phydrv);
 
-	if (phydev->is_c45) {
-		for (i = 1; i < num_ids; i++) {
-			if (phydev->c45_ids.device_ids[i] == 0xffffffff)
-				continue;
-
-			if ((phydrv->phy_id & phydrv->phy_id_mask) ==
-			    (phydev->c45_ids.device_ids[i] &
-			     phydrv->phy_id_mask))
-				return 1;
-		}
-		return 0;
-	} else {
-		return (phydrv->phy_id & phydrv->phy_id_mask) ==
-			(phydev->phy_id & phydrv->phy_id_mask);
-	}
+	return genphy_match_phy_device(phydev, phydrv);
 }
 
 static ssize_t
@@ -675,16 +694,14 @@ EXPORT_SYMBOL(phy_device_create);
 static int get_phy_c45_devs_in_pkg(struct mii_bus *bus, int addr, int dev_addr,
 				   u32 *devices_in_package)
 {
-	int phy_reg, reg_addr;
+	int phy_reg;
 
-	reg_addr = MII_ADDR_C45 | dev_addr << 16 | MDIO_DEVS2;
-	phy_reg = mdiobus_read(bus, addr, reg_addr);
+	phy_reg = mdiobus_c45_read(bus, addr, dev_addr, MDIO_DEVS2);
 	if (phy_reg < 0)
 		return -EIO;
 	*devices_in_package = phy_reg << 16;
 
-	reg_addr = MII_ADDR_C45 | dev_addr << 16 | MDIO_DEVS1;
-	phy_reg = mdiobus_read(bus, addr, reg_addr);
+	phy_reg = mdiobus_c45_read(bus, addr, dev_addr, MDIO_DEVS1);
 	if (phy_reg < 0)
 		return -EIO;
 	*devices_in_package |= phy_reg;
@@ -709,11 +726,11 @@ static int get_phy_c45_devs_in_pkg(struct mii_bus *bus, int addr, int dev_addr,
  *
  */
 static int get_phy_c45_ids(struct mii_bus *bus, int addr, u32 *phy_id,
-			   struct phy_c45_device_ids *c45_ids) {
-	int phy_reg;
-	int i, reg_addr;
+			   struct phy_c45_device_ids *c45_ids)
+{
 	const int num_ids = ARRAY_SIZE(c45_ids->device_ids);
 	u32 *devs = &c45_ids->devices_in_package;
+	int i, phy_reg;
 
 	/* Find first non-zero Devices In package. Device zero is reserved
 	 * for 802.3 c45 complied PHYs, so don't probe it at first.
@@ -747,14 +764,12 @@ static int get_phy_c45_ids(struct mii_bus *bus, int addr, u32 *phy_id,
 		if (!(c45_ids->devices_in_package & (1 << i)))
 			continue;
 
-		reg_addr = MII_ADDR_C45 | i << 16 | MII_PHYSID1;
-		phy_reg = mdiobus_read(bus, addr, reg_addr);
+		phy_reg = mdiobus_c45_read(bus, addr, i, MII_PHYSID1);
 		if (phy_reg < 0)
 			return -EIO;
 		c45_ids->device_ids[i] = phy_reg << 16;
 
-		reg_addr = MII_ADDR_C45 | i << 16 | MII_PHYSID2;
-		phy_reg = mdiobus_read(bus, addr, reg_addr);
+		phy_reg = mdiobus_c45_read(bus, addr, i, MII_PHYSID2);
 		if (phy_reg < 0)
 			return -EIO;
 		c45_ids->device_ids[i] |= phy_reg;
@@ -1186,65 +1201,6 @@ phy_standalone_show(struct device *dev, struct device_attribute *attr,
 static DEVICE_ATTR_RO(phy_standalone);
 
 /**
- * phy_sfp_attach - attach the SFP bus to the PHY upstream network device
- * @upstream: pointer to the phy device
- * @bus: sfp bus representing cage being attached
- *
- * This is used to fill in the sfp_upstream_ops .attach member.
- */
-void phy_sfp_attach(void *upstream, struct sfp_bus *bus)
-{
-	struct phy_device *phydev = upstream;
-
-	if (phydev->attached_dev)
-		phydev->attached_dev->sfp_bus = bus;
-	phydev->sfp_bus_attached = true;
-}
-EXPORT_SYMBOL(phy_sfp_attach);
-
-/**
- * phy_sfp_detach - detach the SFP bus from the PHY upstream network device
- * @upstream: pointer to the phy device
- * @bus: sfp bus representing cage being attached
- *
- * This is used to fill in the sfp_upstream_ops .detach member.
- */
-void phy_sfp_detach(void *upstream, struct sfp_bus *bus)
-{
-	struct phy_device *phydev = upstream;
-
-	if (phydev->attached_dev)
-		phydev->attached_dev->sfp_bus = NULL;
-	phydev->sfp_bus_attached = false;
-}
-EXPORT_SYMBOL(phy_sfp_detach);
-
-/**
- * phy_sfp_probe - probe for a SFP cage attached to this PHY device
- * @phydev: Pointer to phy_device
- * @ops: SFP's upstream operations
- */
-int phy_sfp_probe(struct phy_device *phydev,
-		  const struct sfp_upstream_ops *ops)
-{
-	struct sfp_bus *bus;
-	int ret;
-
-	if (phydev->mdio.dev.fwnode) {
-		bus = sfp_bus_find_fwnode(phydev->mdio.dev.fwnode);
-		if (IS_ERR(bus))
-			return PTR_ERR(bus);
-
-		phydev->sfp_bus = bus;
-
-		ret = sfp_bus_add_upstream(bus, phydev, ops);
-		sfp_bus_put(bus);
-	}
-	return 0;
-}
-EXPORT_SYMBOL(phy_sfp_probe);
-
-/**
  * phy_attach_direct - attach a network device to a given PHY device pointer
  * @dev: network device to attach
  * @phydev: Pointer to phy_device to attach
@@ -1273,8 +1229,10 @@ int phy_attach_direct(struct net_device *dev, struct phy_device *phydev,
 	 * our own module->refcnt here, otherwise we would not be able to
 	 * unload later on.
 	 */
-	if (dev)
-		ndev_owner = dev->dev.parent->driver->owner;
+	if (dev) {
+		if (dev->dev.parent != NULL && dev->dev.parent->driver != NULL)
+			ndev_owner = dev->dev.parent->driver->owner;
+	}
 	if (ndev_owner != bus->owner && !try_module_get(bus->owner)) {
 		phydev_err(phydev, "failed to get the bus module\n");
 		return -EIO;
@@ -1320,9 +1278,6 @@ int phy_attach_direct(struct net_device *dev, struct phy_device *phydev,
 		phydev->attached_dev = dev;
 		dev->phydev = phydev;
 	}
-
-	if (phydev->sfp_bus_attached)
-		dev->sfp_bus = phydev->sfp_bus;
 
 	/* Some Ethernet drivers try to connect to a PHY device before
 	 * calling register_netdevice() -> netdev_register_kobject() and
@@ -1375,6 +1330,7 @@ error:
 
 error_module_put:
 	module_put(d->driver->owner);
+	d->driver = NULL;
 error_put_device:
 	put_device(d);
 	if (ndev_owner != bus->owner)
@@ -1465,9 +1421,6 @@ void phy_detach(struct phy_device *phydev)
 	struct module *ndev_owner = NULL;
 	struct mii_bus *bus;
 
-	if (phydev->drv && phydev->drv->detach)
-		phydev->drv->detach(phydev);
-
 	if (phydev->sysfs_links) {
 		if (dev)
 			sysfs_remove_link(&dev->dev.kobj, "phydev");
@@ -1500,7 +1453,8 @@ void phy_detach(struct phy_device *phydev)
 		device_release_driver(&phydev->mdio.dev);
 
 	/* Assert the reset signal */
-	phy_device_reset(phydev, 1);
+	if (!phydev->drv || !(phydev->drv->flags & PHY_DETACH_NO_HW_RESET))
+		phy_device_reset(phydev, 1);
 
 	/*
 	 * The phydev might go away on the put_device() below, so avoid
@@ -1509,8 +1463,10 @@ void phy_detach(struct phy_device *phydev)
 	bus = phydev->mdio.bus;
 
 	put_device(&phydev->mdio.dev);
-	if (dev)
-		ndev_owner = dev->dev.parent->driver->owner;
+	if (dev) {
+		if (dev->dev.parent != NULL && dev->dev.parent->driver != NULL)
+			ndev_owner = dev->dev.parent->driver->owner;
+	}
 	if (ndev_owner != bus->owner)
 		module_put(bus->owner);
 }
@@ -1685,40 +1641,6 @@ static int genphy_config_advert(struct phy_device *phydev)
 }
 
 /**
- * genphy_c37_config_advert - sanitize and advertise auto-negotiation parameters
- * @phydev: target phy_device struct
- *
- * Description: Writes MII_ADVERTISE with the appropriate values,
- *   after sanitizing the values to make sure we only advertise
- *   what is supported.  Returns < 0 on error, 0 if the PHY's advertisement
- *   hasn't changed, and > 0 if it has changed. This function is intended
- *   for Clause 37 1000Base-X mode.
- */
-static int genphy_c37_config_advert(struct phy_device *phydev)
-{
-	u16 adv = 0;
-
-	/* Only allow advertising what this PHY supports */
-	linkmode_and(phydev->advertising, phydev->advertising,
-		     phydev->supported);
-
-	if (linkmode_test_bit(ETHTOOL_LINK_MODE_1000baseX_Full_BIT,
-			      phydev->advertising))
-		adv |= ADVERTISE_1000XFULL;
-	if (linkmode_test_bit(ETHTOOL_LINK_MODE_Pause_BIT,
-			      phydev->advertising))
-		adv |= ADVERTISE_1000XPAUSE;
-	if (linkmode_test_bit(ETHTOOL_LINK_MODE_Asym_Pause_BIT,
-			      phydev->advertising))
-		adv |= ADVERTISE_1000XPSE_ASYM;
-
-	return phy_modify_changed(phydev, MII_ADVERTISE,
-				  ADVERTISE_1000XFULL | ADVERTISE_1000XPAUSE |
-				  ADVERTISE_1000XHALF | ADVERTISE_1000XPSE_ASYM,
-				  adv);
-}
-
-/**
  * genphy_config_eee_advert - disable unwanted eee mode advertisement
  * @phydev: target phy_device struct
  *
@@ -1825,54 +1747,6 @@ int __genphy_config_aneg(struct phy_device *phydev, bool changed)
 	return changed ? genphy_restart_aneg(phydev) : 0;
 }
 EXPORT_SYMBOL(__genphy_config_aneg);
-
-/**
- * genphy_c37_config_aneg - restart auto-negotiation or write BMCR
- * @phydev: target phy_device struct
- *
- * Description: If auto-negotiation is enabled, we configure the
- *   advertising, and then restart auto-negotiation.  If it is not
- *   enabled, then we write the BMCR. This function is intended
- *   for use with Clause 37 1000Base-X mode.
- */
-int genphy_c37_config_aneg(struct phy_device *phydev)
-{
-	int err, changed;
-
-	if (phydev->autoneg != AUTONEG_ENABLE)
-		return genphy_setup_forced(phydev);
-
-	err = phy_modify(phydev, MII_BMCR, BMCR_SPEED1000 | BMCR_SPEED100,
-			 BMCR_SPEED1000);
-	if (err)
-		return err;
-
-	changed = genphy_c37_config_advert(phydev);
-	if (changed < 0) /* error */
-		return changed;
-
-	if (!changed) {
-		/* Advertisement hasn't changed, but maybe aneg was never on to
-		 * begin with?  Or maybe phy was isolated?
-		 */
-		int ctl = phy_read(phydev, MII_BMCR);
-
-		if (ctl < 0)
-			return ctl;
-
-		if (!(ctl & BMCR_ANENABLE) || (ctl & BMCR_ISOLATE))
-			changed = 1; /* do restart aneg */
-	}
-
-	/* Only restart aneg if we are advertising something different
-	 * than we were before.
-	 */
-	if (changed > 0)
-		return genphy_restart_aneg(phydev);
-
-	return 0;
-}
-EXPORT_SYMBOL(genphy_c37_config_aneg);
 
 /**
  * genphy_aneg_done - return auto-negotiation status
@@ -2045,63 +1919,6 @@ int genphy_read_status(struct phy_device *phydev)
 	return 0;
 }
 EXPORT_SYMBOL(genphy_read_status);
-
-/**
- * genphy_c37_read_status - check the link status and update current link state
- * @phydev: target phy_device struct
- *
- * Description: Check the link, then figure out the current state
- *   by comparing what we advertise with what the link partner
- *   advertises. This function is for Clause 37 1000Base-X mode.
- */
-int genphy_c37_read_status(struct phy_device *phydev)
-{
-	int lpa, err, old_link = phydev->link;
-
-	/* Update the link, but return if there was an error */
-	err = genphy_update_link(phydev);
-	if (err)
-		return err;
-
-	/* why bother the PHY if nothing can have changed */
-	if (phydev->autoneg == AUTONEG_ENABLE && old_link && phydev->link)
-		return 0;
-
-	phydev->duplex = DUPLEX_UNKNOWN;
-	phydev->pause = 0;
-	phydev->asym_pause = 0;
-
-	if (phydev->autoneg == AUTONEG_ENABLE && phydev->autoneg_complete) {
-		lpa = phy_read(phydev, MII_LPA);
-		if (lpa < 0)
-			return lpa;
-
-		linkmode_mod_bit(ETHTOOL_LINK_MODE_Autoneg_BIT,
-				 phydev->lp_advertising, lpa & LPA_LPACK);
-		linkmode_mod_bit(ETHTOOL_LINK_MODE_1000baseX_Full_BIT,
-				 phydev->lp_advertising, lpa & LPA_1000XFULL);
-		linkmode_mod_bit(ETHTOOL_LINK_MODE_Pause_BIT,
-				 phydev->lp_advertising, lpa & LPA_1000XPAUSE);
-		linkmode_mod_bit(ETHTOOL_LINK_MODE_Asym_Pause_BIT,
-				 phydev->lp_advertising,
-				 lpa & LPA_1000XPAUSE_ASYM);
-
-		phy_resolve_aneg_linkmode(phydev);
-	} else if (phydev->autoneg == AUTONEG_DISABLE) {
-		int bmcr = phy_read(phydev, MII_BMCR);
-
-		if (bmcr < 0)
-			return bmcr;
-
-		if (bmcr & BMCR_FULLDPLX)
-			phydev->duplex = DUPLEX_FULL;
-		else
-			phydev->duplex = DUPLEX_HALF;
-	}
-
-	return 0;
-}
-EXPORT_SYMBOL(genphy_c37_read_status);
 
 /**
  * genphy_soft_reset - software reset the PHY via BMCR_RESET bit
@@ -2495,9 +2312,6 @@ static int phy_remove(struct device *dev)
 	mutex_lock(&phydev->lock);
 	phydev->state = PHY_DOWN;
 	mutex_unlock(&phydev->lock);
-
-	sfp_bus_del_upstream(phydev->sfp_bus);
-	phydev->sfp_bus = NULL;
 
 	if (phydev->drv && phydev->drv->remove) {
 		phydev->drv->remove(phydev);

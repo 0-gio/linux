@@ -222,14 +222,6 @@ config PWM_IMX_TPM
 	  To compile this driver as a module, choose M here: the module
 	  will be called pwm-imx-tpm.
 
-config PWM_IPQ
-	tristate "IPQ PWM support"
-	depends on ARCH_QCOM
-	help
-	  Generic PWM framework driver for IPQ PWM block which supports
-	  4 pwm channels. Each of the these channels can be configured
-	  independent of each other.
-
 config PWM_JZ4740
 	tristate "Ingenic JZ47xx PWM support"
 	depends on MACH_INGENIC
@@ -323,6 +315,30 @@ config PWM_MEDIATEK
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called pwm-mediatek.
+
+config PWM_AIROHA
+	tristate "Airoha PWM support"
+        depends on ARCH_ECONET
+        default ARCH_ECONET
+        help
+          Generic PWM framework driver for Airoha ARM SoC.
+
+          To compile this driver as a module, choose M here: the module
+          will be called pwm-airoha.
+
+config PWM_AIROHA_QUIRK_NO_PIN_GROUP_VALIDATION
+	bool "Airoha PWM Quirk: Disable Pin Group Validation"
+	depends on PWM_AIROHA
+	default n
+	help
+	  The Airoha PWM driver is limited by hardware to only allow for
+	  a single configuration across a pin group. Changes to the PWM
+	  configuration that do not match with the current configuration
+	  of other active pins within the same pin group, are discarded.
+
+	  This quirk disables said validation and allows any configuration
+	  to be applied regardless of other pins that are active within
+	  the same pin group.
 
 config PWM_MXS
 	tristate "Freescale MXS PWM support"

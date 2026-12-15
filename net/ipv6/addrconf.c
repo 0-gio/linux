@@ -89,6 +89,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/export.h>
+#include "ecnt_net_ipv6.h"
 
 #define	INFINITY_LIFE_TIME	0xFFFFFFFF
 
@@ -138,7 +139,7 @@ static inline void addrconf_sysctl_unregister(struct inet6_dev *idev)
 static void ipv6_regen_rndid(struct inet6_dev *idev);
 static void ipv6_try_regen_rndid(struct inet6_dev *idev, struct in6_addr *tmpaddr);
 
-static int ipv6_generate_eui64(u8 *eui, struct net_device *dev);
+int ipv6_generate_eui64(u8 *eui, struct net_device *dev);
 static int ipv6_count_addresses(const struct inet6_dev *idev);
 static int ipv6_generate_stable_address(struct in6_addr *addr,
 					u8 dad_count,
@@ -185,111 +186,151 @@ static void inet6_prefix_notify(int event, struct inet6_dev *idev,
 				struct prefix_info *pinfo);
 
 static struct ipv6_devconf ipv6_devconf __read_mostly = {
-	.forwarding		= 0,
-	.hop_limit		= IPV6_DEFAULT_HOPLIMIT,
-	.mtu6			= IPV6_MIN_MTU,
-	.accept_ra		= 1,
-	.accept_redirects	= 1,
-	.autoconf		= 1,
-	.force_mld_version	= 0,
+	.forwarding = 0,
+	.hop_limit = IPV6_DEFAULT_HOPLIMIT,
+	.mtu6 = IPV6_MIN_MTU,
+	.accept_ra = 1,
+	.accept_redirects = 1,
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	.autoconf = 0,
+#else
+	.autoconf = 1,
+#endif
+	.force_mld_version = 0,
 	.mldv1_unsolicited_report_interval = 10 * HZ,
 	.mldv2_unsolicited_report_interval = HZ,
-	.dad_transmits		= 1,
-	.rtr_solicits		= MAX_RTR_SOLICITATIONS,
-	.rtr_solicit_interval	= RTR_SOLICITATION_INTERVAL,
+	.dad_transmits = 1,
+	.rtr_solicits = MAX_RTR_SOLICITATIONS,
+	.rtr_solicit_interval = RTR_SOLICITATION_INTERVAL,
 	.rtr_solicit_max_interval = RTR_SOLICITATION_MAX_INTERVAL,
-	.rtr_solicit_delay	= MAX_RTR_SOLICITATION_DELAY,
-	.use_tempaddr		= 0,
-	.temp_valid_lft		= TEMP_VALID_LIFETIME,
-	.temp_prefered_lft	= TEMP_PREFERRED_LIFETIME,
-	.regen_max_retry	= REGEN_MAX_RETRY,
-	.max_desync_factor	= MAX_DESYNC_FACTOR,
-	.max_addresses		= IPV6_MAX_ADDRESSES,
-	.accept_ra_defrtr	= 1,
-	.accept_ra_from_local	= 0,
-	.accept_ra_min_hop_limit= 1,
-	.accept_ra_pinfo	= 1,
+	.rtr_solicit_delay = MAX_RTR_SOLICITATION_DELAY,
+	.use_tempaddr = 0,
+	.temp_valid_lft = TEMP_VALID_LIFETIME,
+	.temp_prefered_lft = TEMP_PREFERRED_LIFETIME,
+	.regen_max_retry = REGEN_MAX_RETRY,
+	.max_desync_factor = MAX_DESYNC_FACTOR,
+	.max_addresses = IPV6_MAX_ADDRESSES,
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT) && !IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	.accept_ra_defrtr = 0,
+#else
+	.accept_ra_defrtr = 1,
+#endif
+	.accept_ra_from_local = 0,
+	.accept_ra_min_hop_limit = 1,
+	.accept_ra_pinfo = 1,
 #ifdef CONFIG_IPV6_ROUTER_PREF
-	.accept_ra_rtr_pref	= 1,
-	.rtr_probe_interval	= 60 * HZ,
+	.accept_ra_rtr_pref = 1,
+	.rtr_probe_interval = 60 * HZ,
 #ifdef CONFIG_IPV6_ROUTE_INFO
 	.accept_ra_rt_info_min_plen = 0,
 	.accept_ra_rt_info_max_plen = 0,
 #endif
 #endif
-	.proxy_ndp		= 0,
-	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
-	.disable_ipv6		= 0,
-	.accept_dad		= 0,
-	.suppress_frag_ndisc	= 1,
-	.accept_ra_mtu		= 1,
-	.stable_secret		= {
+	.proxy_ndp = 0,
+	.accept_source_route = 0, /* we do not accept RH0 by default. */
+	.disable_ipv6 = 0,
+	.accept_dad = 0,
+	.suppress_frag_ndisc = 1,
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	.slaac_addr = "",
+#endif
+	.accept_ra_mtu = 1,
+	.stable_secret = {
 		.initialized = false,
 	},
-	.use_oif_addrs_only	= 0,
+	.use_oif_addrs_only = 0,
 	.ignore_routes_with_linkdown = 0,
-	.keep_addr_on_down	= 0,
-	.seg6_enabled		= 0,
+	.keep_addr_on_down = 0,
+	.seg6_enabled = 0,
 #ifdef CONFIG_IPV6_SEG6_HMAC
-	.seg6_require_hmac	= 0,
+	.seg6_require_hmac = 0,
 #endif
-	.enhanced_dad           = 1,
-	.addr_gen_mode		= IN6_ADDR_GEN_MODE_EUI64,
-	.disable_policy		= 0,
+	.enhanced_dad = 1,
+	.addr_gen_mode = IN6_ADDR_GEN_MODE_EUI64,
+	.disable_policy = 0,
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_WAN_CHILD_PREFIX) || IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	.child_prefix_orign = 0,
+	.child_prefix = "", /*used to calulate the new prefix in ra*/
+	.parent_pd_prefix = "", /*used to calulate the new prefix in ra*/
+	.slaac_prefix = "", /*get current ra prefix*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	.slaac_lflag = 1,
+#endif
+#endif
 };
 
 static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
-	.forwarding		= 0,
-	.hop_limit		= IPV6_DEFAULT_HOPLIMIT,
-	.mtu6			= IPV6_MIN_MTU,
-	.accept_ra		= 1,
-	.accept_redirects	= 1,
-	.autoconf		= 1,
-	.force_mld_version	= 0,
+	.forwarding = 0,
+	.hop_limit = IPV6_DEFAULT_HOPLIMIT,
+	.mtu6 = IPV6_MIN_MTU,
+	.accept_ra = 1,
+	.accept_redirects = 1,
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	.autoconf = 0,
+#else
+	.autoconf = 1,
+#endif
+	.force_mld_version = 0,
 	.mldv1_unsolicited_report_interval = 10 * HZ,
 	.mldv2_unsolicited_report_interval = HZ,
-	.dad_transmits		= 1,
-	.rtr_solicits		= MAX_RTR_SOLICITATIONS,
-	.rtr_solicit_interval	= RTR_SOLICITATION_INTERVAL,
+	.dad_transmits = 1,
+	.rtr_solicits = MAX_RTR_SOLICITATIONS,
+	.rtr_solicit_interval = RTR_SOLICITATION_INTERVAL,
 	.rtr_solicit_max_interval = RTR_SOLICITATION_MAX_INTERVAL,
-	.rtr_solicit_delay	= MAX_RTR_SOLICITATION_DELAY,
-	.use_tempaddr		= 0,
-	.temp_valid_lft		= TEMP_VALID_LIFETIME,
-	.temp_prefered_lft	= TEMP_PREFERRED_LIFETIME,
-	.regen_max_retry	= REGEN_MAX_RETRY,
-	.max_desync_factor	= MAX_DESYNC_FACTOR,
-	.max_addresses		= IPV6_MAX_ADDRESSES,
-	.accept_ra_defrtr	= 1,
-	.accept_ra_from_local	= 0,
-	.accept_ra_min_hop_limit= 1,
-	.accept_ra_pinfo	= 1,
+	.rtr_solicit_delay = MAX_RTR_SOLICITATION_DELAY,
+	.use_tempaddr = 0,
+	.temp_valid_lft = TEMP_VALID_LIFETIME,
+	.temp_prefered_lft = TEMP_PREFERRED_LIFETIME,
+	.regen_max_retry = REGEN_MAX_RETRY,
+	.max_desync_factor = MAX_DESYNC_FACTOR,
+	.max_addresses = IPV6_MAX_ADDRESSES,
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT) && !IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	.accept_ra_defrtr = 0,
+#else
+	.accept_ra_defrtr = 1,
+#endif
+	.accept_ra_from_local = 0,
+	.accept_ra_min_hop_limit = 1,
+	.accept_ra_pinfo = 1,
 #ifdef CONFIG_IPV6_ROUTER_PREF
-	.accept_ra_rtr_pref	= 1,
-	.rtr_probe_interval	= 60 * HZ,
+	.accept_ra_rtr_pref = 1,
+	.rtr_probe_interval = 60 * HZ,
 #ifdef CONFIG_IPV6_ROUTE_INFO
 	.accept_ra_rt_info_min_plen = 0,
 	.accept_ra_rt_info_max_plen = 0,
 #endif
 #endif
-	.proxy_ndp		= 0,
-	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
-	.disable_ipv6		= 0,
-	.accept_dad		= 1,
-	.suppress_frag_ndisc	= 1,
-	.accept_ra_mtu		= 1,
-	.stable_secret		= {
+	.proxy_ndp = 0,
+	.accept_source_route = 0, /* we do not accept RH0 by default. */
+	.disable_ipv6 = 0,
+	.accept_dad = 1,
+	.suppress_frag_ndisc = 1,
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	.slaac_addr = "",
+#endif
+	.accept_ra_mtu = 1,
+	.stable_secret = {
 		.initialized = false,
 	},
-	.use_oif_addrs_only	= 0,
+	.use_oif_addrs_only = 0,
 	.ignore_routes_with_linkdown = 0,
-	.keep_addr_on_down	= 0,
-	.seg6_enabled		= 0,
+	.keep_addr_on_down = 0,
+	.seg6_enabled = 0,
 #ifdef CONFIG_IPV6_SEG6_HMAC
-	.seg6_require_hmac	= 0,
+	.seg6_require_hmac = 0,
 #endif
-	.enhanced_dad           = 1,
-	.addr_gen_mode		= IN6_ADDR_GEN_MODE_EUI64,
-	.disable_policy		= 0,
+	.enhanced_dad = 1,
+	.addr_gen_mode = IN6_ADDR_GEN_MODE_EUI64,
+	.disable_policy = 0,
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_WAN_CHILD_PREFIX) || IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	.child_prefix_orign = 0,
+	.child_prefix = "", /*used to calulate the new prefix in ra*/
+	.parent_pd_prefix = "", /*used to calulate the new prefix in ra*/
+	.slaac_prefix = "", /*get current ra prefix*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	.slaac_lflag = 1,
+#endif
+#endif
 };
 
 /* Check if link is ready: is it up and is a valid qdisc available */
@@ -310,12 +351,11 @@ static void addrconf_del_dad_work(struct inet6_ifaddr *ifp)
 		__in6_ifa_put(ifp);
 }
 
-static void addrconf_mod_rs_timer(struct inet6_dev *idev,
-				  unsigned long when)
+void addrconf_mod_rs_timer(struct inet6_dev *idev,
+			   unsigned long when)
 {
-	if (!timer_pending(&idev->rs_timer))
+	if (!mod_timer(&idev->rs_timer, jiffies + when))
 		in6_dev_hold(idev);
-	mod_timer(&idev->rs_timer, jiffies + when);
 }
 
 static void addrconf_mod_dad_work(struct inet6_ifaddr *ifp,
@@ -697,6 +737,22 @@ errout:
 	return err;
 }
 
+/* Combine dev_addr_genid and dev_base_seq to detect changes.
+ */
+static u32 inet6_base_seq(const struct net *net)
+{
+	u32 res = atomic_read(&net->ipv6.dev_addr_genid) +
+		  net->dev_base_seq;
+
+	/* Must not return 0 (see nl_dump_check_consistent()).
+	 * Chose a value far away from 0.
+	 */
+	if (!res)
+		res = 0x80000000;
+	return res;
+}
+
+
 static int inet6_netconf_dump_devconf(struct sk_buff *skb,
 				      struct netlink_callback *cb)
 {
@@ -730,8 +786,7 @@ static int inet6_netconf_dump_devconf(struct sk_buff *skb,
 		idx = 0;
 		head = &net->dev_index_head[h];
 		rcu_read_lock();
-		cb->seq = atomic_read(&net->ipv6.dev_addr_genid) ^
-			  net->dev_base_seq;
+		cb->seq = inet6_base_seq(net);
 		hlist_for_each_entry_rcu(dev, head, index_hlist) {
 			if (idx < s_idx)
 				goto cont;
@@ -1368,7 +1423,7 @@ retry:
 	 * idev->desync_factor if it's larger
 	 */
 	cnf_temp_preferred_lft = READ_ONCE(idev->cnf.temp_prefered_lft);
-	max_desync_factor = min_t(__u32,
+	max_desync_factor = min_t(long,
 				  idev->cnf.max_desync_factor,
 				  cnf_temp_preferred_lft - regen_advance);
 
@@ -1815,7 +1870,8 @@ int ipv6_dev_get_saddr(struct net *net, const struct net_device *dst_dev,
 							    master, &dst,
 							    scores, hiscore_idx);
 
-			if (scores[hiscore_idx].ifa)
+			if (scores[hiscore_idx].ifa &&
+			    scores[hiscore_idx].scopedist >= 0)
 				goto out;
 		}
 
@@ -2012,9 +2068,10 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net, const struct in6_addr *add
 		if (ipv6_addr_equal(&ifp->addr, addr)) {
 			if (!dev || ifp->idev->dev == dev ||
 			    !(ifp->scope&(IFA_LINK|IFA_HOST) || strict)) {
-				result = ifp;
-				in6_ifa_hold(ifp);
-				break;
+				if (in6_ifa_hold_safe(ifp)) {
+					result = ifp;
+					break;
+				}
 			}
 		}
 	}
@@ -2022,35 +2079,6 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net, const struct in6_addr *add
 
 	return result;
 }
-
-/* ipv6_dev_find()
- *	Find (and hold) net device that has the given address.
- *	Or NULL on failure.
- */
-struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr,
-				 int strict)
-{
-	struct inet6_ifaddr *ifp;
-	struct net_device *dev;
-
-	ifp = ipv6_get_ifaddr(net, addr, NULL, strict);
-	if (!ifp)
-		return NULL;
-
-	if (!ifp->idev) {
-		in6_ifa_put(ifp);
-		return NULL;
-	}
-
-	dev = ifp->idev->dev;
-	if (dev)
-		dev_hold(dev);
-
-	in6_ifa_put(ifp);
-
-	return dev;
-}
-EXPORT_SYMBOL(ipv6_dev_find);
 
 /* Gets referenced address, destroys ifaddr */
 
@@ -2317,7 +2345,7 @@ static int addrconf_ifid_ip6tnl(u8 *eui, struct net_device *dev)
 	return 0;
 }
 
-static int ipv6_generate_eui64(u8 *eui, struct net_device *dev)
+int ipv6_generate_eui64(u8 *eui, struct net_device *dev)
 {
 	switch (dev->type) {
 	case ARPHRD_ETHER:
@@ -2571,12 +2599,18 @@ static void manage_tempaddrs(struct inet6_dev *idev,
 			ipv6_ifa_notify(0, ift);
 	}
 
-	if ((create || list_empty(&idev->tempaddr_list)) &&
-	    idev->cnf.use_tempaddr > 0) {
+	/* Also create a temporary address if it's enabled but no temporary
+	 * address currently exists.
+	 * However, we get called with valid_lft == 0, prefered_lft == 0, create == false
+	 * as part of cleanup (ie. deleting the mngtmpaddr).
+	 * We don't want that to result in creating a new temporary ip address.
+	 */
+	if (list_empty(&idev->tempaddr_list) && (valid_lft || prefered_lft))
+		create = true;
+
+	if (create && idev->cnf.use_tempaddr > 0) {
 		/* When a new public address is created as described
 		 * in [ADDRCONF], also create a new temporary address.
-		 * Also create a temporary address if it's enabled but
-		 * no temporary address currently exists.
 		 */
 		read_unlock_bh(&idev->lock);
 		ipv6_create_tempaddr(ifp, NULL, false);
@@ -2838,6 +2872,9 @@ ok:
 					      tokenized, valid_lft,
 					      prefered_lft,
 					      dev_addr_generated);
+		ecnt_addrconf_prefix_rcv_inline_hook(in6_dev, pinfo, addr);
+	} else {
+		ecnt_addrconf_prefix_rcv_inline_hook1(in6_dev, pinfo);
 	}
 	inet6_prefix_notify(RTM_NEWPREFIX, in6_dev, pinfo);
 put:
@@ -3407,6 +3444,8 @@ static void addrconf_dev_config(struct net_device *dev)
 	    idev->cnf.addr_gen_mode == IN6_ADDR_GEN_MODE_EUI64)
 		idev->cnf.addr_gen_mode = IN6_ADDR_GEN_MODE_RANDOM;
 
+	if (ecnt_addrconf_dev_config_if_inline_hook(dev, idev) == 0)
+		return;
 	addrconf_addr_gen(idev, false);
 }
 
@@ -3927,11 +3966,14 @@ static void addrconf_rs_timer(struct timer_list *t)
 	if (idev->dead || !(idev->if_flags & IF_READY))
 		goto out;
 
-	if (!ipv6_accept_ra(idev))
+	if (ecnt_addrconf_rs_timer_if_inline_hook(idev))
 		goto out;
 
 	/* Announcement received after solicitation was sent */
 	if (idev->if_flags & IF_RA_RCVD)
+		goto out;
+
+	if (0 == ecnt_addrconf_ppp_ondemand_config_inline_hook((struct net_device *)idev, idev))
 		goto out;
 
 	if (idev->rs_probes++ < idev->cnf.rtr_solicits || idev->cnf.rtr_solicits < 0) {
@@ -4178,6 +4220,8 @@ static void addrconf_dad_work(struct work_struct *w)
 
 	/* send a neighbour solicitation for our addr */
 	addrconf_addr_solict_mult(&ifp->addr, &mcaddr);
+
+	ecnt_addrconf_dad_work_inline_hook(ifp);
 	ndisc_send_ns(ifp->idev->dev, &ifp->addr, &mcaddr, &in6addr_any,
 		      ifp->dad_nonce);
 out:
@@ -4224,8 +4268,8 @@ static void addrconf_dad_completed(struct inet6_ifaddr *ifp, bool bump_id,
 
 	read_lock_bh(&ifp->idev->lock);
 	send_mld = ifp->scope == IFA_LINK && ipv6_lonely_lladdr(ifp);
-	send_rs = send_mld &&
-		  ipv6_accept_ra(ifp->idev) &&
+
+	send_rs = send_mld && (ecnt_addrconf_dad_complete_if_inline_hook(ifp)) &&
 		  ifp->idev->cnf.rtr_solicits != 0 &&
 		  (dev->flags & IFF_LOOPBACK) == 0 &&
 		  (dev->type != ARPHRD_TUNNEL);
@@ -4255,17 +4299,20 @@ static void addrconf_dad_completed(struct inet6_ifaddr *ifp, bool bump_id,
 		 */
 		if (ipv6_get_lladdr(dev, &lladdr, IFA_F_TENTATIVE))
 			return;
-		ndisc_send_rs(dev, &lladdr, &in6addr_linklocal_allrouters);
 
-		write_lock_bh(&ifp->idev->lock);
-		spin_lock(&ifp->lock);
-		ifp->idev->rs_interval = rfc3315_s14_backoff_init(
-			ifp->idev->cnf.rtr_solicit_interval);
-		ifp->idev->rs_probes = 1;
-		ifp->idev->if_flags |= IF_RS_SENT;
-		addrconf_mod_rs_timer(ifp->idev, ifp->idev->rs_interval);
-		spin_unlock(&ifp->lock);
-		write_unlock_bh(&ifp->idev->lock);
+		if (0 == ecnt_addrconf_ppp_ondemand_down_inline_hook(dev, ifp)) {
+			ndisc_send_rs(dev, &lladdr, &in6addr_linklocal_allrouters);
+
+			write_lock_bh(&ifp->idev->lock);
+			spin_lock(&ifp->lock);
+			ifp->idev->rs_interval = rfc3315_s14_backoff_init(
+				ifp->idev->cnf.rtr_solicit_interval);
+			ifp->idev->rs_probes = 1;
+			ifp->idev->if_flags |= IF_RS_SENT;
+			addrconf_mod_rs_timer(ifp->idev, ifp->idev->rs_interval);
+			spin_unlock(&ifp->lock);
+			write_unlock_bh(&ifp->idev->lock);
+		}
 	}
 
 	if (bump_id)
@@ -4490,6 +4537,7 @@ restart:
 			spin_lock(&ifp->lock);
 			/* We try to batch several events at once. */
 			age = (now - ifp->tstamp + ADDRCONF_TIMER_FUZZ_MINUS) / HZ;
+			ecnt_addrconf_verify_rtnl_inline_hook(ifp, age);
 
 			if (ifp->valid_lft != INFINITY_LIFE_TIME &&
 			    age >= ifp->valid_lft) {
@@ -5256,7 +5304,7 @@ static int inet6_dump_addr(struct sk_buff *skb, struct netlink_callback *cb,
 	}
 
 	rcu_read_lock();
-	cb->seq = atomic_read(&tgt_net->ipv6.dev_addr_genid) ^ tgt_net->dev_base_seq;
+	cb->seq = inet6_base_seq(tgt_net);
 	for (h = s_h; h < NETDEV_HASHENTRIES; h++, s_idx = 0) {
 		idx = 0;
 		head = &tgt_net->dev_index_head[h];
@@ -5389,9 +5437,10 @@ static int inet6_rtm_getaddr(struct sk_buff *in_skb, struct nlmsghdr *nlh,
 	}
 
 	addr = extract_addr(tb[IFA_ADDRESS], tb[IFA_LOCAL], &peer);
-	if (!addr)
-		return -EINVAL;
-
+	if (!addr) {
+		err = -EINVAL;
+		goto errout;
+	}
 	ifm = nlmsg_data(nlh);
 	if (ifm->ifa_index)
 		dev = dev_get_by_index(tgt_net, ifm->ifa_index);
@@ -5606,6 +5655,27 @@ static void snmp6_fill_stats(u64 *stats, struct inet6_dev *idev, int attrtype,
 	}
 }
 
+static int inet6_fill_ifla6_stats_attrs(struct sk_buff *skb,
+					struct inet6_dev *idev)
+{
+	struct nlattr *nla;
+
+	nla = nla_reserve(skb, IFLA_INET6_STATS, IPSTATS_MIB_MAX * sizeof(u64));
+	if (!nla)
+		goto nla_put_failure;
+	snmp6_fill_stats(nla_data(nla), idev, IFLA_INET6_STATS, nla_len(nla));
+
+	nla = nla_reserve(skb, IFLA_INET6_ICMP6STATS, ICMP6_MIB_MAX * sizeof(u64));
+	if (!nla)
+		goto nla_put_failure;
+	snmp6_fill_stats(nla_data(nla), idev, IFLA_INET6_ICMP6STATS, nla_len(nla));
+
+	return 0;
+
+nla_put_failure:
+	return -EMSGSIZE;
+}
+
 static int inet6_fill_ifla6_attrs(struct sk_buff *skb, struct inet6_dev *idev,
 				  u32 ext_filter_mask)
 {
@@ -5627,18 +5697,10 @@ static int inet6_fill_ifla6_attrs(struct sk_buff *skb, struct inet6_dev *idev,
 
 	/* XXX - MC not implemented */
 
-	if (ext_filter_mask & RTEXT_FILTER_SKIP_STATS)
-		return 0;
-
-	nla = nla_reserve(skb, IFLA_INET6_STATS, IPSTATS_MIB_MAX * sizeof(u64));
-	if (!nla)
-		goto nla_put_failure;
-	snmp6_fill_stats(nla_data(nla), idev, IFLA_INET6_STATS, nla_len(nla));
-
-	nla = nla_reserve(skb, IFLA_INET6_ICMP6STATS, ICMP6_MIB_MAX * sizeof(u64));
-	if (!nla)
-		goto nla_put_failure;
-	snmp6_fill_stats(nla_data(nla), idev, IFLA_INET6_ICMP6STATS, nla_len(nla));
+	if (!(ext_filter_mask & RTEXT_FILTER_SKIP_STATS)) {
+		if (inet6_fill_ifla6_stats_attrs(skb, idev) < 0)
+			goto nla_put_failure;
+	}
 
 	nla = nla_reserve(skb, IFLA_INET6_TOKEN, sizeof(struct in6_addr));
 	if (!nla)
@@ -6001,11 +6063,7 @@ static int inet6_fill_prefix(struct sk_buff *skb, struct inet6_dev *idev,
 	pmsg->prefix_len = pinfo->prefix_len;
 	pmsg->prefix_type = pinfo->type;
 	pmsg->prefix_pad3 = 0;
-	pmsg->prefix_flags = 0;
-	if (pinfo->onlink)
-		pmsg->prefix_flags |= IF_PREFIX_ONLINK;
-	if (pinfo->autoconf)
-		pmsg->prefix_flags |= IF_PREFIX_AUTOCONF;
+	pmsg->prefix_flags = pinfo->flags;
 
 	if (nla_put(skb, PREFIX_ADDRESS, sizeof(pinfo->prefix), &pinfo->prefix))
 		goto nla_put_failure;
@@ -6538,380 +6596,422 @@ static const int two_five_five = 255;
 
 static const struct ctl_table addrconf_sysctl[] = {
 	{
-		.procname	= "forwarding",
-		.data		= &ipv6_devconf.forwarding,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= addrconf_sysctl_forward,
+		.procname = "forwarding",
+		.data = &ipv6_devconf.forwarding,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = addrconf_sysctl_forward,
 	},
 	{
-		.procname	= "hop_limit",
-		.data		= &ipv6_devconf.hop_limit,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= (void *)SYSCTL_ONE,
-		.extra2		= (void *)&two_five_five,
+		.procname = "hop_limit",
+		.data = &ipv6_devconf.hop_limit,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_minmax,
+		.extra1 = (void *)SYSCTL_ONE,
+		.extra2 = (void *)&two_five_five,
 	},
 	{
-		.procname	= "mtu",
-		.data		= &ipv6_devconf.mtu6,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= addrconf_sysctl_mtu,
+		.procname = "mtu",
+		.data = &ipv6_devconf.mtu6,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = addrconf_sysctl_mtu,
 	},
 	{
-		.procname	= "accept_ra",
-		.data		= &ipv6_devconf.accept_ra,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_ra",
+		.data = &ipv6_devconf.accept_ra,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "accept_redirects",
-		.data		= &ipv6_devconf.accept_redirects,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_redirects",
+		.data = &ipv6_devconf.accept_redirects,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "autoconf",
-		.data		= &ipv6_devconf.autoconf,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "autoconf",
+		.data = &ipv6_devconf.autoconf,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "dad_transmits",
-		.data		= &ipv6_devconf.dad_transmits,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "dad_transmits",
+		.data = &ipv6_devconf.dad_transmits,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "router_solicitations",
-		.data		= &ipv6_devconf.rtr_solicits,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= &minus_one,
+		.procname = "router_solicitations",
+		.data = &ipv6_devconf.rtr_solicits,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_minmax,
+		.extra1 = &minus_one,
 	},
 	{
-		.procname	= "router_solicitation_interval",
-		.data		= &ipv6_devconf.rtr_solicit_interval,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_jiffies,
+		.procname = "router_solicitation_interval",
+		.data = &ipv6_devconf.rtr_solicit_interval,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_jiffies,
 	},
 	{
-		.procname	= "router_solicitation_max_interval",
-		.data		= &ipv6_devconf.rtr_solicit_max_interval,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_jiffies,
+		.procname = "router_solicitation_max_interval",
+		.data = &ipv6_devconf.rtr_solicit_max_interval,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_jiffies,
 	},
 	{
-		.procname	= "router_solicitation_delay",
-		.data		= &ipv6_devconf.rtr_solicit_delay,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_jiffies,
+		.procname = "router_solicitation_delay",
+		.data = &ipv6_devconf.rtr_solicit_delay,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_jiffies,
 	},
 	{
-		.procname	= "force_mld_version",
-		.data		= &ipv6_devconf.force_mld_version,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "force_mld_version",
+		.data = &ipv6_devconf.force_mld_version,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "mldv1_unsolicited_report_interval",
-		.data		=
+		.procname = "mldv1_unsolicited_report_interval",
+		.data =
 			&ipv6_devconf.mldv1_unsolicited_report_interval,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_ms_jiffies,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_ms_jiffies,
 	},
 	{
-		.procname	= "mldv2_unsolicited_report_interval",
-		.data		=
+		.procname = "mldv2_unsolicited_report_interval",
+		.data =
 			&ipv6_devconf.mldv2_unsolicited_report_interval,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_ms_jiffies,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_ms_jiffies,
 	},
 	{
-		.procname	= "use_tempaddr",
-		.data		= &ipv6_devconf.use_tempaddr,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "use_tempaddr",
+		.data = &ipv6_devconf.use_tempaddr,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "temp_valid_lft",
-		.data		= &ipv6_devconf.temp_valid_lft,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "temp_valid_lft",
+		.data = &ipv6_devconf.temp_valid_lft,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "temp_prefered_lft",
-		.data		= &ipv6_devconf.temp_prefered_lft,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "temp_prefered_lft",
+		.data = &ipv6_devconf.temp_prefered_lft,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "regen_max_retry",
-		.data		= &ipv6_devconf.regen_max_retry,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "regen_max_retry",
+		.data = &ipv6_devconf.regen_max_retry,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "max_desync_factor",
-		.data		= &ipv6_devconf.max_desync_factor,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "max_desync_factor",
+		.data = &ipv6_devconf.max_desync_factor,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "max_addresses",
-		.data		= &ipv6_devconf.max_addresses,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "max_addresses",
+		.data = &ipv6_devconf.max_addresses,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "accept_ra_defrtr",
-		.data		= &ipv6_devconf.accept_ra_defrtr,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_ra_defrtr",
+		.data = &ipv6_devconf.accept_ra_defrtr,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "accept_ra_min_hop_limit",
-		.data		= &ipv6_devconf.accept_ra_min_hop_limit,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_ra_min_hop_limit",
+		.data = &ipv6_devconf.accept_ra_min_hop_limit,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "accept_ra_pinfo",
-		.data		= &ipv6_devconf.accept_ra_pinfo,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_ra_pinfo",
+		.data = &ipv6_devconf.accept_ra_pinfo,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 #ifdef CONFIG_IPV6_ROUTER_PREF
 	{
-		.procname	= "accept_ra_rtr_pref",
-		.data		= &ipv6_devconf.accept_ra_rtr_pref,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_ra_rtr_pref",
+		.data = &ipv6_devconf.accept_ra_rtr_pref,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "router_probe_interval",
-		.data		= &ipv6_devconf.rtr_probe_interval,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_jiffies,
+		.procname = "router_probe_interval",
+		.data = &ipv6_devconf.rtr_probe_interval,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_jiffies,
 	},
 #ifdef CONFIG_IPV6_ROUTE_INFO
 	{
-		.procname	= "accept_ra_rt_info_min_plen",
-		.data		= &ipv6_devconf.accept_ra_rt_info_min_plen,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_ra_rt_info_min_plen",
+		.data = &ipv6_devconf.accept_ra_rt_info_min_plen,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "accept_ra_rt_info_max_plen",
-		.data		= &ipv6_devconf.accept_ra_rt_info_max_plen,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_ra_rt_info_max_plen",
+		.data = &ipv6_devconf.accept_ra_rt_info_max_plen,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 #endif
 #endif
 	{
-		.procname	= "proxy_ndp",
-		.data		= &ipv6_devconf.proxy_ndp,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= addrconf_sysctl_proxy_ndp,
+		.procname = "proxy_ndp",
+		.data = &ipv6_devconf.proxy_ndp,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = addrconf_sysctl_proxy_ndp,
 	},
 	{
-		.procname	= "accept_source_route",
-		.data		= &ipv6_devconf.accept_source_route,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_source_route",
+		.data = &ipv6_devconf.accept_source_route,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 #ifdef CONFIG_IPV6_OPTIMISTIC_DAD
 	{
-		.procname	= "optimistic_dad",
-		.data		= &ipv6_devconf.optimistic_dad,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler   = proc_dointvec,
+		.procname = "optimistic_dad",
+		.data = &ipv6_devconf.optimistic_dad,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "use_optimistic",
-		.data		= &ipv6_devconf.use_optimistic,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "use_optimistic",
+		.data = &ipv6_devconf.use_optimistic,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 #endif
 #ifdef CONFIG_IPV6_MROUTE
 	{
-		.procname	= "mc_forwarding",
-		.data		= &ipv6_devconf.mc_forwarding,
-		.maxlen		= sizeof(int),
-		.mode		= 0444,
-		.proc_handler	= proc_dointvec,
+		.procname = "mc_forwarding",
+		.data = &ipv6_devconf.mc_forwarding,
+		.maxlen = sizeof(int),
+		.mode = 0444,
+		.proc_handler = proc_dointvec,
 	},
 #endif
 	{
-		.procname	= "disable_ipv6",
-		.data		= &ipv6_devconf.disable_ipv6,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= addrconf_sysctl_disable,
+		.procname = "disable_ipv6",
+		.data = &ipv6_devconf.disable_ipv6,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = addrconf_sysctl_disable,
 	},
 	{
-		.procname	= "accept_dad",
-		.data		= &ipv6_devconf.accept_dad,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "accept_dad",
+		.data = &ipv6_devconf.accept_dad,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
+	},
+	{ .procname = "force_tllao",
+	  .data = &ipv6_devconf.force_tllao,
+	  .maxlen = sizeof(int),
+	  .mode = 0644,
+	  .proc_handler = proc_dointvec },
+	{ .procname = "ndisc_notify",
+	  .data = &ipv6_devconf.ndisc_notify,
+	  .maxlen = sizeof(int),
+	  .mode = 0644,
+	  .proc_handler = proc_dointvec },
+	{ .procname = "suppress_frag_ndisc",
+	  .data = &ipv6_devconf.suppress_frag_ndisc,
+	  .maxlen = sizeof(int),
+	  .mode = 0644,
+	  .proc_handler = proc_dointvec },
+	{
+		.procname = "accept_ra_from_local",
+		.data = &ipv6_devconf.accept_ra_from_local,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
+	},
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	{
+		.procname = "slaac_addr",
+		.data = &ipv6_devconf.slaac_addr,
+		.maxlen = 64,
+		.mode = 0644,
+		.proc_handler = &proc_dostring,
+	},
+#endif
+	{
+		.procname = "accept_ra_mtu",
+		.data = &ipv6_devconf.accept_ra_mtu,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "force_tllao",
-		.data		= &ipv6_devconf.force_tllao,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec
+		.procname = "stable_secret",
+		.data = &ipv6_devconf.stable_secret,
+		.maxlen = IPV6_MAX_STRLEN,
+		.mode = 0600,
+		.proc_handler = addrconf_sysctl_stable_secret,
 	},
 	{
-		.procname	= "ndisc_notify",
-		.data		= &ipv6_devconf.ndisc_notify,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec
+		.procname = "use_oif_addrs_only",
+		.data = &ipv6_devconf.use_oif_addrs_only,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "suppress_frag_ndisc",
-		.data		= &ipv6_devconf.suppress_frag_ndisc,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec
+		.procname = "ignore_routes_with_linkdown",
+		.data = &ipv6_devconf.ignore_routes_with_linkdown,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = addrconf_sysctl_ignore_routes_with_linkdown,
 	},
 	{
-		.procname	= "accept_ra_from_local",
-		.data		= &ipv6_devconf.accept_ra_from_local,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "drop_unicast_in_l2_multicast",
+		.data = &ipv6_devconf.drop_unicast_in_l2_multicast,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "accept_ra_mtu",
-		.data		= &ipv6_devconf.accept_ra_mtu,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "drop_unsolicited_na",
+		.data = &ipv6_devconf.drop_unsolicited_na,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname	= "stable_secret",
-		.data		= &ipv6_devconf.stable_secret,
-		.maxlen		= IPV6_MAX_STRLEN,
-		.mode		= 0600,
-		.proc_handler	= addrconf_sysctl_stable_secret,
-	},
-	{
-		.procname	= "use_oif_addrs_only",
-		.data		= &ipv6_devconf.use_oif_addrs_only,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
-	},
-	{
-		.procname	= "ignore_routes_with_linkdown",
-		.data		= &ipv6_devconf.ignore_routes_with_linkdown,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= addrconf_sysctl_ignore_routes_with_linkdown,
-	},
-	{
-		.procname	= "drop_unicast_in_l2_multicast",
-		.data		= &ipv6_devconf.drop_unicast_in_l2_multicast,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
-	},
-	{
-		.procname	= "drop_unsolicited_na",
-		.data		= &ipv6_devconf.drop_unsolicited_na,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
-	},
-	{
-		.procname	= "keep_addr_on_down",
-		.data		= &ipv6_devconf.keep_addr_on_down,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "keep_addr_on_down",
+		.data = &ipv6_devconf.keep_addr_on_down,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 
 	},
 	{
-		.procname	= "seg6_enabled",
-		.data		= &ipv6_devconf.seg6_enabled,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "seg6_enabled",
+		.data = &ipv6_devconf.seg6_enabled,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 #ifdef CONFIG_IPV6_SEG6_HMAC
 	{
-		.procname	= "seg6_require_hmac",
-		.data		= &ipv6_devconf.seg6_require_hmac,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec,
+		.procname = "seg6_require_hmac",
+		.data = &ipv6_devconf.seg6_require_hmac,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 #endif
 	{
-		.procname       = "enhanced_dad",
-		.data           = &ipv6_devconf.enhanced_dad,
-		.maxlen         = sizeof(int),
-		.mode           = 0644,
-		.proc_handler   = proc_dointvec,
+		.procname = "enhanced_dad",
+		.data = &ipv6_devconf.enhanced_dad,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec,
 	},
 	{
-		.procname		= "addr_gen_mode",
-		.data			= &ipv6_devconf.addr_gen_mode,
-		.maxlen			= sizeof(int),
-		.mode			= 0644,
-		.proc_handler	= addrconf_sysctl_addr_gen_mode,
+		.procname = "addr_gen_mode",
+		.data = &ipv6_devconf.addr_gen_mode,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = addrconf_sysctl_addr_gen_mode,
 	},
 	{
-		.procname       = "disable_policy",
-		.data           = &ipv6_devconf.disable_policy,
-		.maxlen         = sizeof(int),
-		.mode           = 0644,
-		.proc_handler   = addrconf_sysctl_disable_policy,
+		.procname = "disable_policy",
+		.data = &ipv6_devconf.disable_policy,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = addrconf_sysctl_disable_policy,
 	},
 	{
-		.procname	= "ndisc_tclass",
-		.data		= &ipv6_devconf.ndisc_tclass,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= (void *)SYSCTL_ZERO,
-		.extra2		= (void *)&two_five_five,
+		.procname = "ndisc_tclass",
+		.data = &ipv6_devconf.ndisc_tclass,
+		.maxlen = sizeof(int),
+		.mode = 0644,
+		.proc_handler = proc_dointvec_minmax,
+		.extra1 = (void *)SYSCTL_ZERO,
+		.extra2 = (void *)&two_five_five,
 	},
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_WAN_CHILD_PREFIX) || IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	{
+		.procname = "child_prefix_orign",
+		.data = &ipv6_devconf.child_prefix_orign,
+		.maxlen = sizeof(int),
+		.mode = 0666,
+		.proc_handler = proc_dointvec,
+	},
+	{
+		.procname = "child_prefix",
+		.data = &ipv6_devconf.child_prefix,
+		.maxlen = 64,
+		.mode = 0666,
+		.proc_handler = &proc_dostring,
+	},
+	{
+		.procname = "parent_pd_prefix",
+		.data = &ipv6_devconf.parent_pd_prefix,
+		.maxlen = 64,
+		.mode = 0666,
+		.proc_handler = &proc_dostring,
+	},
+	{
+		.procname = "slaac_prefix",
+		.data = &ipv6_devconf.slaac_prefix,
+		.maxlen = 64,
+		.mode = 0666,
+		.proc_handler = &proc_dostring,
+	},
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	{
+		.procname = "slaac_lflag",
+		.data = &ipv6_devconf.slaac_lflag,
+		.maxlen = sizeof(int),
+		.mode = 0666,
+		.proc_handler = &proc_dointvec,
+	},
+#endif
+#endif
 	{
 		/* sentinel */
 	}
@@ -7003,7 +7103,6 @@ static void addrconf_sysctl_unregister(struct inet6_dev *idev)
 				     idev->dev->ifindex);
 	neigh_sysctl_unregister(idev->nd_parms);
 }
-
 
 #endif
 

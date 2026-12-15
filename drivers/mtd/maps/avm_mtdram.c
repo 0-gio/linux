@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/kernel.h>
 #include <linux/io.h>
+#include <linux/memblock.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/map.h>
 #include <linux/slab.h>
-#include <linux/version.h>
-#include <linux/memblock.h>
 
 #define MAX_AVM_MTD_NAME_LENGTH 64
 #define AVM_MTDRAM1_NAME "update-image.0"

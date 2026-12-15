@@ -61,7 +61,6 @@ static inline unsigned int filter_irq_stacks(unsigned long *entries,
 	return nr_entries;
 }
 
-#ifdef CONFIG_STACKDEPOT
 static inline depot_stack_handle_t save_stack(gfp_t flags)
 {
 	unsigned long entries[KASAN_STACK_DEPTH];
@@ -71,14 +70,11 @@ static inline depot_stack_handle_t save_stack(gfp_t flags)
 	nr_entries = filter_irq_stacks(entries, nr_entries);
 	return stack_depot_save(entries, nr_entries, flags);
 }
-#endif
 
 static inline void set_track(struct kasan_track *track, gfp_t flags)
 {
 	track->pid = current->pid;
-#ifdef CONFIG_STACKDEPOT
 	track->stack = save_stack(flags);
-#endif
 }
 
 void kasan_enable_current(void)
@@ -481,7 +477,7 @@ static bool __kasan_slab_free(struct kmem_cache *cache, void *object,
 
 bool kasan_slab_free(struct kmem_cache *cache, void *object, unsigned long ip)
 {
-	return __kasan_slab_free(cache, object, ip, false);
+	return __kasan_slab_free(cache, object, ip, true);
 }
 
 static void *__kasan_kmalloc(struct kmem_cache *cache, const void *object,

@@ -704,16 +704,9 @@ void set_kernel_text_ro(void)
 static inline void fix_kernmem_perms(void) { }
 #endif /* CONFIG_STRICT_KERNEL_RWX */
 
-#if defined(CONFIG_AVM_ENHANCED)
-void __init avm_mtd_cleanup(void);
-#endif
 void free_initmem(void)
 {
 	fix_kernmem_perms();
-
-#if defined(CONFIG_AVM_ENHANCED)
-    avm_mtd_cleanup();
-#endif
 
 	poison_init_mem(__init_begin, __init_end - __init_begin);
 	if (!machine_is_integrator() && !machine_is_cintegrator())
@@ -732,11 +725,3 @@ void free_initrd_mem(unsigned long start, unsigned long end)
 	free_reserved_area((void *)start, (void *)end, -1, "initrd");
 }
 #endif
-
-#ifdef CONFIG_QCA_MINIDUMP
-void minidump_get_pgd_info(uint64_t *pt_start, uint64_t *pt_len)
-{
-	*pt_start = (uintptr_t)swapper_pg_dir;
-	*pt_len = SZ_16K;
-}
-#endif /* CONFIG_QCA_MINIDUMP */

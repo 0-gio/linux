@@ -27,6 +27,7 @@ struct mempolicy;
  * parent, but "subdir" is empty for all non-directory entries).
  * subdir_node is used to build the rb tree "subdir" of the parent.
  */
+#if 0 // defined in include/linux/proc_fs.h
 struct proc_dir_entry {
 	/*
 	 * number of callers into module in progress;
@@ -61,6 +62,7 @@ struct proc_dir_entry {
 	u8 namelen;
 	char inline_name[];
 } __randomize_layout;
+#endif
 
 #define SIZEOF_PDE	(				\
 	sizeof(struct proc_dir_entry) < 128 ? 128 :	\
@@ -73,6 +75,7 @@ struct proc_dir_entry {
 extern struct kmem_cache *proc_dir_entry_cache;
 void pde_free(struct proc_dir_entry *pde);
 
+#if 0 // defined in include/linux/proc_fs.h
 union proc_op {
 	int (*proc_get_link)(struct dentry *, struct path *);
 	int (*proc_show)(struct seq_file *m,
@@ -92,7 +95,7 @@ struct proc_inode {
 	const struct proc_ns_operations *ns_ops;
 	struct inode vfs_inode;
 } __randomize_layout;
-
+#endif
 /*
  * General functions
  */

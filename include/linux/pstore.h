@@ -96,7 +96,6 @@ struct pstore_record {
  *
  * @read_mutex:	serializes @open, @read, @close, and @erase callbacks
  * @flags:	bitfield of frontends the backend can accept writes for
- * @num_pmsg: amount of pmsg instances
  * @data:	backend-private pointer passed back during callbacks
  *
  * Callbacks:
@@ -180,7 +179,6 @@ struct pstore_info {
 	struct mutex	read_mutex;
 
 	int		flags;
-	unsigned int	num_pmsg;
 	void		*data;
 
 	int		(*open)(struct pstore_info *psi);
@@ -189,8 +187,6 @@ struct pstore_info {
 	int		(*write)(struct pstore_record *record);
 	int		(*write_user)(struct pstore_record *record,
 				      const char __user *buf);
-	ssize_t		(*copy)(enum pstore_type_id type, u64 id, void **buf,
-			struct pstore_info *psi);
 	int		(*erase)(struct pstore_record *record);
 };
 
@@ -279,6 +275,4 @@ pstore_ftrace_write_timestamp(struct pstore_ftrace_record *rec, u64 val)
 }
 #endif
 
-#define pstore_copy pstore_copy
-extern ssize_t pstore_copy(enum pstore_type_id type, u64 id, void **buf);
 #endif /*_LINUX_PSTORE_H*/

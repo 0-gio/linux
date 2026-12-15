@@ -96,6 +96,24 @@ config GPIO_74XX_MMIO
 	    8 bits:	74244 (Input), 74273 (Output)
 	    16 bits:	741624 (Input), 7416374 (Output)
 
+config GPIO_AIROHA
+	tristate "Airoha GPIO support"
+	depends on ARCH_ECONET
+	default ARCH_ECONET
+	select GPIO_GENERIC
+	select GPIOLIB_IRQCHIP
+	help
+	  Say Y or M here to support the GPIO controller block on the
+	  Airoha EN7523 SoC. It supports two banks of 32 GPIOs.
+
+config SGPIO_AIROHA
+	tristate "Airoha SGPIO support"
+	depends on ARCH_ECONET
+	default ARCH_ECONET
+	help
+	  Say Y or M here to support the SGPIO controller block on the
+	  Airoha SoC.
+
 config GPIO_ALTERA
 	tristate "Altera GPIO"
 	depends on OF_GPIO
@@ -199,6 +217,16 @@ config GPIO_EM
 	depends on (ARCH_EMEV2 || COMPILE_TEST) && OF_GPIO
 	help
 	  Say yes here to support GPIO on Renesas Emma Mobile SoCs.
+
+config GPIO_EN7523
+	tristate "Airoha GPIO support"
+	depends on ARCH_ECONET
+	default ARCH_ECONET
+	select GPIO_GENERIC
+	select GPIOLIB_IRQCHIP
+	help
+	  Say Y or M here to support the GPIO controller block on the
+	  Airoha EN7523 SoC. It supports two banks of 32 GPIOs.
 
 config GPIO_EP93XX
 	def_bool y
@@ -1230,7 +1258,7 @@ config GPIO_TPS68470
 	  drivers are loaded.
 
 config GPIO_TQMX86
-	tristate "TQ-Systems QTMX86 GPIO"
+	tristate "TQ-Systems TQMx86 GPIO"
 	depends on MFD_TQMX86 || COMPILE_TEST
 	depends on HAS_IOPORT_MAP
 	select GPIOLIB_IRQCHIP
@@ -1419,13 +1447,6 @@ config GPIO_74X164
 	help
 	  Driver for 74x164 compatible serial-in/parallel-out 8-outputs
 	  shift registers. This driver can be used to provide access
-	  to more gpio outputs.
-
-config GPIO_AVM_74HC595
-	tristate "74HC595 serial-in/parallel-out 8-bits shift register"
-	help
-	  Driver for 74HC595 serial-in/parallel-out 8-outputs shift
-	  registers. This driver can be used to provide access
 	  to more gpio outputs.
 
 config GPIO_MAX3191X

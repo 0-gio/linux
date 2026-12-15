@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
+
+source "drivers/tty/serial/Kconfig"
+
 config TTY
 	bool "Enable TTY" if EXPERT
 	default y
@@ -476,16 +479,5 @@ config LDISC_AUTOLOAD
 	  This functionality can be changed at runtime with the
 	  dev.tty.ldisc_autoload sysctl, this configuration option will
 	  only set the default value of this functionality.
-
-config JTAGRTT
-	bool "AVM JTAGRTT console and tty driver"
-	default n
-	help
-	  Kernel driver for a console and TTY over a JTAG-RTT link.
-	  Provides the "ttyRTT" console device as well as /dev/ttyRTT*
-	  tty devices.
-
-	  Enabled via a device tree node under "/reserved-memory/" that
-	  is compatible with "avm,jtagrtt-console".
 
 endif # TTY

@@ -33,7 +33,7 @@
 
 /* Undefine this to use trailer mode instead.
  * I don't know if header mode works with all chips */
-#define HEADER_MODE	1
+#define HEADER_MODE 1
 
 MODULE_DESCRIPTION("Marvell 88E6060 Switch driver");
 MODULE_AUTHOR("Felix Fietkau");
@@ -46,7 +46,7 @@ struct mvswitch_priv {
 	u8 vlans[16];
 };
 
-#define to_mvsw(_phy) ((struct mvswitch_priv *) (_phy)->priv)
+#define to_mvsw(_phy) ((struct mvswitch_priv *)(_phy)->priv)
 
 static inline u16
 r16(struct phy_device *phydev, int addr, int reg)
@@ -63,7 +63,6 @@ w16(struct phy_device *phydev, int addr, int reg, u16 val)
 
 	bus->write(bus, addr, reg, val);
 }
-
 
 static struct sk_buff *
 mvswitch_mangle_tx(struct net_device *dev, struct sk_buff *skb)
@@ -121,19 +120,16 @@ mvswitch_mangle_tx(struct net_device *dev, struct sk_buff *skb)
 	if (!buf)
 		goto error;
 
-
 #ifdef HEADER_MODE
 	/* prepend the tag */
-	*((__be16 *) buf) = cpu_to_be16(
+	*((__be16 *)buf) = cpu_to_be16(
 		((vid << MV_HEADER_VLAN_S) & MV_HEADER_VLAN_M) |
-		((priv->vlans[vid] << MV_HEADER_PORTS_S) & MV_HEADER_PORTS_M)
-	);
+		((priv->vlans[vid] << MV_HEADER_PORTS_S) & MV_HEADER_PORTS_M));
 #else
 	/* append the tag */
-	*((__be32 *) buf) = cpu_to_be32((
+	*((__be32 *)buf) = cpu_to_be32((
 		(MV_TRAILER_OVERRIDE << MV_TRAILER_FLAGS_S) |
-		((priv->vlans[vid] & MV_TRAILER_PORTS_M) << MV_TRAILER_PORTS_S)
-	));
+		((priv->vlans[vid] & MV_TRAILER_PORTS_M) << MV_TRAILER_PORTS_S)));
 #endif
 
 	return skb;
@@ -181,7 +177,6 @@ mvswitch_mangle_rx(struct net_device *dev, struct sk_buff *skb)
 	__vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q), vlan);
 }
 
-
 static int
 mvswitch_wait_mask(struct phy_device *pdev, int addr, int reg, u16 mask, u16 val)
 {
@@ -192,7 +187,7 @@ mvswitch_wait_mask(struct phy_device *pdev, int addr, int reg, u16 mask, u16 val
 		r = r16(pdev, addr, reg) & mask;
 		if (r == val)
 			return 0;
-	} while(--i > 0);
+	} while (--i > 0);
 	return -ETIMEDOUT;
 }
 
@@ -238,21 +233,20 @@ mvswitch_config_init(struct phy_device *pdev)
 
 	/* set the ATU flags */
 	w16(pdev, MV_SWITCHREG(ATU_CTRL),
-		MV_ATUCTL_NO_LEARN |
-		MV_ATUCTL_ATU_1K |
-		MV_ATUCTL_AGETIME(MV_ATUCTL_AGETIME_MIN) /* minimum without disabling ageing */
+	    MV_ATUCTL_NO_LEARN |
+		    MV_ATUCTL_ATU_1K |
+		    MV_ATUCTL_AGETIME(MV_ATUCTL_AGETIME_MIN) /* minimum without disabling ageing */
 	);
 
 	/* initialize the cpu port */
 	w16(pdev, MV_PORTREG(CONTROL, MV_CPUPORT),
 #ifdef HEADER_MODE
-		MV_PORTCTRL_HEADER |
+	    MV_PORTCTRL_HEADER |
 #else
-		MV_PORTCTRL_RXTR |
-		MV_PORTCTRL_TXTR |
+	    MV_PORTCTRL_RXTR |
+		    MV_PORTCTRL_TXTR |
 #endif
-		MV_PORTCTRL_ENABLED
-	);
+		    MV_PORTCTRL_ENABLED);
 	/* wait for the phy change to settle in */
 	msleep(2);
 	for (i = 0; i < MV_PORTS; i++) {
@@ -280,32 +274,27 @@ mvswitch_config_init(struct phy_device *pdev)
 
 		/* apply vlan settings */
 		w16(pdev, MV_PORTREG(VLANMAP, i),
-			MV_PORTVLAN_PORTS(vlmap) |
-			MV_PORTVLAN_ID(i)
-		);
+		    MV_PORTVLAN_PORTS(vlmap) |
+			    MV_PORTVLAN_ID(i));
 
 		/* re-enable port */
 		w16(pdev, MV_PORTREG(CONTROL, i),
-			MV_PORTCTRL_ENABLED
-		);
+		    MV_PORTCTRL_ENABLED);
 	}
 
 	w16(pdev, MV_PORTREG(VLANMAP, MV_CPUPORT),
-		MV_PORTVLAN_ID(MV_CPUPORT)
-	);
+	    MV_PORTVLAN_ID(MV_CPUPORT));
 
 	/* set the port association vector */
 	for (i = 0; i <= MV_PORTS; i++) {
 		w16(pdev, MV_PORTREG(ASSOC, i),
-			MV_PORTASSOC_PORTS(1 << i)
-		);
+		    MV_PORTASSOC_PORTS(1 << i));
 	}
 
 	/* init switch control */
 	w16(pdev, MV_SWITCHREG(CTRL),
-		MV_SWITCHCTL_MSIZE |
-		MV_SWITCHCTL_DROP
-	);
+	    MV_SWITCHCTL_MSIZE |
+		    MV_SWITCHCTL_DROP);
 
 	dev->eth_mangle_rx = mvswitch_mangle_rx;
 	dev->eth_mangle_tx = mvswitch_mangle_tx;
@@ -337,9 +326,8 @@ mvswitch_read_status(struct phy_device *pdev)
 
 	/* flush the ATU */
 	w16(pdev, MV_SWITCHREG(ATU_OP),
-		MV_ATUOP_INPROGRESS |
-		MV_ATUOP_FLUSH_ALL
-	);
+	    MV_ATUOP_INPROGRESS |
+		    MV_ATUOP_FLUSH_ALL);
 
 	/* wait for operation to complete */
 	mvswitch_wait_mask(pdev, MV_SWITCHREG(ATU_OP), MV_ATUOP_INPROGRESS, 0);
@@ -350,7 +338,7 @@ mvswitch_read_status(struct phy_device *pdev)
 static int
 mvswitch_aneg_done(struct phy_device *phydev)
 {
-	return 1;	/* Return any positive value */
+	return 1; /* Return any positive value */
 }
 
 static int
@@ -414,19 +402,18 @@ mvswitch_fixup(struct phy_device *dev)
 	return 0;
 }
 
-
 static struct phy_driver mvswitch_driver = {
-	.name		= "Marvell 88E6060",
-	.phy_id		= MVSWITCH_MAGIC,
-	.phy_id_mask	= 0xffffffff,
-	.features	= PHY_BASIC_FEATURES,
-	.probe		= &mvswitch_probe,
-	.remove		= &mvswitch_remove,
-	.detach		= &mvswitch_detach,
-	.config_init	= &mvswitch_config_init,
-	.config_aneg	= &mvswitch_config_aneg,
-	.aneg_done	= &mvswitch_aneg_done,
-	.read_status	= &mvswitch_read_status,
+	.name = "Marvell 88E6060",
+	.phy_id = MVSWITCH_MAGIC,
+	.phy_id_mask = 0xffffffff,
+	.features = PHY_BASIC_FEATURES,
+	.probe = &mvswitch_probe,
+	.remove = &mvswitch_remove,
+	.detach = &mvswitch_detach,
+	.config_init = &mvswitch_config_init,
+	.config_aneg = &mvswitch_config_aneg,
+	.aneg_done = &mvswitch_aneg_done,
+	.read_status = &mvswitch_read_status,
 };
 
 static int __init

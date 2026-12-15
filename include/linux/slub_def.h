@@ -139,6 +139,7 @@ struct kmem_cache {
 	unsigned int useroffset;	/* Usercopy region offset */
 	unsigned int usersize;		/* Usercopy region size */
 
+	struct kmem_cache *meta;
 	struct kmem_cache_node *node[MAX_NUMNODES];
 };
 

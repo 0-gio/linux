@@ -2851,7 +2851,7 @@ int usb_add_hcd(struct usb_hcd *hcd,
 	}
 
 #ifdef AVM_USB_TRACE
-	avm_usb_register_trace_device(hcd);
+	avm_usb_register_trace_device (hcd);
 #endif
 
 	return retval;
@@ -2952,7 +2952,7 @@ void usb_remove_hcd(struct usb_hcd *hcd)
 	}
 
 #ifdef AVM_USB_TRACE
-	avm_usb_deregister_trace_device(hcd);
+	avm_usb_deregister_trace_device (hcd);
 #endif
 
 	usb_deregister_bus(&hcd->self);

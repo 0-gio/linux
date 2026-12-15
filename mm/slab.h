@@ -109,6 +109,7 @@ struct memcg_cache_params {
 #include <linux/kmemleak.h>
 #include <linux/random.h>
 #include <linux/sched/mm.h>
+#include <linux/rbtree.h>
 
 /*
  * State of the slab allocator.
@@ -140,6 +141,7 @@ extern struct kmem_cache *kmem_cache;
 /* A table of kmalloc cache names and sizes */
 extern const struct kmalloc_info_struct {
 	const char *name;
+	const char *oob_name;
 	unsigned int size;
 } kmalloc_info[];
 
@@ -147,6 +149,8 @@ extern const struct kmalloc_info_struct {
 /* Kmalloc array related functions */
 void setup_kmalloc_cache_index_table(void);
 void create_kmalloc_caches(slab_flags_t);
+void create_kmalloc_oob(struct kmem_cache *s, const char *name,
+			slab_flags_t flags);
 
 /* Find the kmalloc slab corresponding for a certain size */
 struct kmem_cache *kmalloc_slab(size_t, gfp_t);
@@ -156,9 +160,9 @@ struct kmem_cache *kmalloc_slab(size_t, gfp_t);
 /* Functions provided by the slab allocators */
 int __kmem_cache_create(struct kmem_cache *, slab_flags_t flags);
 
-struct kmem_cache *create_kmalloc_cache(const char *name, unsigned int size,
-			slab_flags_t flags, unsigned int useroffset,
-			unsigned int usersize);
+struct kmem_cache *create_kmalloc_cache(const char *name, const char *oob_name,
+			unsigned int size, slab_flags_t flags,
+			unsigned int useroffset, unsigned int usersize);
 extern void create_boot_cache(struct kmem_cache *, const char *name,
 			unsigned int size, slab_flags_t flags,
 			unsigned int useroffset, unsigned int usersize);
@@ -197,7 +201,8 @@ static inline slab_flags_t kmem_cache_flags(unsigned int object_size,
 #if defined(CONFIG_DEBUG_SLAB)
 #define SLAB_DEBUG_FLAGS (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER)
 #elif defined(CONFIG_SLUB_DEBUG)
-#define SLAB_DEBUG_FLAGS (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER | \
+#define SLAB_DEBUG_FLAGS (SLAB_RED_ZONE | SLAB_POISON | \
+			  SLAB_STORE_USER | SLAB_STORE_USER_LITE | \
 			  SLAB_TRACE | SLAB_CONSISTENCY_CHECKS)
 #else
 #define SLAB_DEBUG_FLAGS (0)
@@ -222,7 +227,7 @@ static inline slab_flags_t kmem_cache_flags(unsigned int object_size,
 			      SLAB_RED_ZONE | \
 			      SLAB_POISON | \
 			      SLAB_STORE_USER | \
-			      SLAB_AVM_STORE_USER_LITE | \
+			      SLAB_STORE_USER_LITE | \
 			      SLAB_TRACE | \
 			      SLAB_CONSISTENCY_CHECKS | \
 			      SLAB_MEM_SPREAD | \
@@ -546,7 +551,8 @@ static inline size_t slab_ksize(const struct kmem_cache *s)
 	 * back there or track user information then we can
 	 * only use the space before that information.
 	 */
-	if (s->flags & (SLAB_TYPESAFE_BY_RCU | SLAB_STORE_USER | SLAB_AVM_STORE_USER_LITE))
+	if (s->flags & (SLAB_TYPESAFE_BY_RCU | SLAB_STORE_USER |
+			SLAB_STORE_USER_LITE))
 		return s->inuse;
 	/*
 	 * Else we can use all the padding etc for the allocation
@@ -691,25 +697,27 @@ static inline bool slab_want_init_on_free(struct kmem_cache *c)
 			 (c->flags & (SLAB_TYPESAFE_BY_RCU | SLAB_POISON)));
 	return false;
 }
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-extern unsigned int slab_track_time;
 
-struct _slab_avm_alloc_entry {
+struct slab_alloc_entry {
+	struct rb_node node;
 	unsigned long caller;
 	unsigned int count;
 	unsigned long long sum_time;
 };
 
-struct _slab_avm_topalloclist {
-	struct _slab_avm_alloc_entry entry[128];
+struct slab_alloc_list {
+	struct rb_root root;
+	struct slab_alloc_entry entry[128];
 	unsigned int entries;
-	unsigned int ignored;	/*--- not enough entries ---*/
-	unsigned long sum_count; /*--- all caller-count + ignored ---*/
+	unsigned int ignored;	 /* not enough entries */
+	unsigned long sum_count; /* all caller-count + ignored */
 };
 
-void cache_avm_topalloc_list(struct _slab_avm_topalloclist *ptoplist,
-			    struct kmem_cache *cachep,
-				 unsigned long tresh_jiffiesdiff);
-#endif/* #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) */
+#ifdef CONFIG_SLUB_AVM_ALLOC_LIST
+extern bool slab_track_active;
+
+void kmem_cache_top_alloc(struct kmem_cache *s,
+			  struct slab_alloc_list *top_list);
+#endif /* CONFIG_SLUB_AVM_ALLOC_LIST */
 
 #endif /* MM_SLAB_H */

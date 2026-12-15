@@ -59,6 +59,12 @@ enum {
 	NEIGH_VAR_QUEUE_LEN, /* same data as NEIGH_VAR_QUEUE_LEN_BYTES */
 	NEIGH_VAR_RETRANS_TIME_MS, /* same data as NEIGH_VAR_RETRANS_TIME */
 	NEIGH_VAR_BASE_REACHABLE_TIME_MS, /* same data as NEIGH_VAR_BASE_REACHABLE_TIME */
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	NEIGH_VAR_DEFAULT_ROUTE,
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	NEIGH_VAR_RA_FLAGS,
+#endif
 	/* Following are used by "default" only */
 	NEIGH_VAR_GC_INTERVAL,
 	NEIGH_VAR_GC_THRESH1,
@@ -82,6 +88,13 @@ struct neigh_parms {
 
 	int	reachable_time;
 	int	data[NEIGH_VAR_DATA_MAX];
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT) || IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	char dlf_route[64];
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	int ra_flags;
+#define RA_FLAGS_ZEROLIFE (1 << 8)
+#endif
+#endif
 	DECLARE_BITMAP(data_state, NEIGH_VAR_DATA_MAX);
 };
 
@@ -174,7 +187,7 @@ struct pneigh_entry {
 	struct net_device	*dev;
 	u8			flags;
 	u8			protocol;
-	u8			key[0];
+	u32			key[];
 };
 
 /*
@@ -241,11 +254,6 @@ static inline int neigh_parms_family(struct neigh_parms *p)
 	return p->tbl->family;
 }
 
-struct neigh_mac_update {
-	unsigned char old_mac[ALIGN(MAX_ADDR_LEN, sizeof(unsigned long))];
-	unsigned char update_mac[ALIGN(MAX_ADDR_LEN, sizeof(unsigned long))];
-};
-
 #define NEIGH_PRIV_ALIGN	sizeof(long long)
 #define NEIGH_ENTRY_SIZE(size)	ALIGN((size), NEIGH_PRIV_ALIGN)
 
@@ -264,11 +272,6 @@ static inline void *neighbour_priv(const struct neighbour *n)
 #define NEIGH_UPDATE_F_ADMIN			0x80000000
 
 extern const struct nla_policy nda_policy[];
-
-static inline bool neigh_key_eq16(const struct neighbour *n, const void *pkey)
-{
-	return *(const u16 *)n->primary_key == *(const u16 *)pkey;
-}
 
 static inline bool neigh_key_eq32(const struct neighbour *n, const void *pkey)
 {
@@ -319,8 +322,6 @@ void neigh_table_init(int index, struct neigh_table *tbl);
 int neigh_table_clear(int index, struct neigh_table *tbl);
 struct neighbour *neigh_lookup(struct neigh_table *tbl, const void *pkey,
 			       struct net_device *dev);
-struct neighbour *neigh_lookup_nodev(struct neigh_table *tbl, struct net *net,
-				     const void *pkey);
 struct neighbour *__neigh_create(struct neigh_table *tbl, const void *pkey,
 				 struct net_device *dev, bool want_ref);
 static inline struct neighbour *neigh_create(struct neigh_table *tbl,
@@ -380,9 +381,6 @@ void __neigh_for_each_release(struct neigh_table *tbl,
 int neigh_xmit(int fam, struct net_device *, const void *, struct sk_buff *);
 void pneigh_for_each(struct neigh_table *tbl,
 		     void (*cb)(struct pneigh_entry *));
-
-extern void neigh_mac_update_register_notify(struct notifier_block *nb);
-extern void neigh_mac_update_unregister_notify(struct notifier_block *nb);
 
 struct neigh_seq_state {
 	struct seq_net_private p;
@@ -447,7 +445,7 @@ static inline struct neighbour * neigh_clone(struct neighbour *neigh)
 static inline int neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 {
 	unsigned long now = jiffies;
-
+	
 	if (READ_ONCE(neigh->used) != now)
 		WRITE_ONCE(neigh->used, now);
 	if (!(neigh->nud_state&(NUD_CONNECTED|NUD_DELAY|NUD_PROBE)))

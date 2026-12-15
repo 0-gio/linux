@@ -225,17 +225,12 @@ static int msm_config_reg(struct msm_pinctrl *pctrl,
 		*bit = g->pull_bit;
 		*mask = 3;
 		break;
-	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
-		*bit = g->od_bit;
-		*mask = 1;
-		break;
 	case PIN_CONFIG_DRIVE_STRENGTH:
 		*bit = g->drv_bit;
 		*mask = 7;
 		break;
 	case PIN_CONFIG_OUTPUT:
 	case PIN_CONFIG_INPUT_ENABLE:
-	case PIN_CONFIG_OUTPUT_ENABLE:
 		*bit = g->oe_bit;
 		*mask = 1;
 		break;
@@ -269,10 +264,6 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 	unsigned bit;
 	int ret;
 	u32 val;
-
-	/* Pin information can only be requested from valid pin groups */
-	if (!gpiochip_line_is_valid(&pctrl->chip, group))
-		return -EINVAL;
 
 	g = &pctrl->soc->groups[group];
 
@@ -311,12 +302,6 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 		if (!arg)
 			return -EINVAL;
 		break;
-	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
-		/* Pin is not open-drain */
-		if (!arg)
-			return -EINVAL;
-		arg = 1;
-		break;
 	case PIN_CONFIG_DRIVE_STRENGTH:
 		arg = msm_regval_to_drive(arg);
 		break;
@@ -328,9 +313,11 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 		val = msm_readl_io(pctrl, g);
 		arg = !!(val & BIT(g->in_bit));
 		break;
-	case PIN_CONFIG_OUTPUT_ENABLE:
-		if (!arg)
+	case PIN_CONFIG_INPUT_ENABLE:
+		/* Pin is output */
+		if (arg)
 			return -EINVAL;
+		arg = 1;
 		break;
 	default:
 		return -ENOTSUPP;
@@ -387,9 +374,6 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 			else
 				arg = MSM_PULL_UP;
 			break;
-		case PIN_CONFIG_DRIVE_OPEN_DRAIN:
-			arg = 1;
-			break;
 		case PIN_CONFIG_DRIVE_STRENGTH:
 			/* Check for invalid values */
 			if (arg > 16 || arg < 2 || (arg % 2) != 0)
@@ -412,35 +396,8 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 			arg = 1;
 			break;
 		case PIN_CONFIG_INPUT_ENABLE:
-			/*
-			 * According to pinctrl documentation this should
-			 * actually be a no-op.
-			 *
-			 * The docs are explicit that "this does not affect
-			 * the pin's ability to drive output" but what we do
-			 * here is to modify the output enable bit. Thus, to
-			 * follow the docs we should remove that.
-			 *
-			 * The docs say that we should enable any relevant
-			 * input buffer, but TLMM there is no input buffer that
-			 * can be enabled/disabled. It's always on.
-			 *
-			 * The points above, explain why this _should_ be a
-			 * no-op. However, for historical reasons and to
-			 * support old device trees, we'll violate the docs
-			 * still affect the output.
-			 *
-			 * It should further be noted that this old historical
-			 * behavior actually overrides arg to 0. That means
-			 * that "input-enable" and "input-disable" in a device
-			 * tree would _both_ disable the output. We'll
-			 * continue to preserve this behavior as well since
-			 * we have no other use for this attribute.
-			 */
+			/* disable output */
 			arg = 0;
-			break;
-		case PIN_CONFIG_OUTPUT_ENABLE:
-			arg = !!arg;
 			break;
 		default:
 			dev_err(pctrl->dev, "Unsupported config parameter: %x\n",
@@ -564,41 +521,6 @@ static void msm_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 
 	raw_spin_unlock_irqrestore(&pctrl->lock, flags);
 }
-
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
-static int msm_gpio_set_mux(struct gpio_chip *chip, unsigned int group, unsigned int function)
-{
-	struct msm_pinctrl *pctrl = container_of(chip, struct msm_pinctrl, chip);
-	const struct msm_pingroup *g;
-
-	if (group >= pctrl->soc->ngroups) {
-		return -EINVAL;
-	}
-
-	g = &pctrl->soc->groups[group];
-
-	if (function >= g->nfuncs)
-		return -EINVAL;
-
-	return msm_pinmux_set_mux(pctrl->pctrl, g->funcs[function], group);
-}
-
-static int msm_gpio_get_func(struct gpio_chip *chip, unsigned int offset)
-{
-	u32 ctl_reg, func;
-	const struct msm_pingroup *g;
-	struct msm_pinctrl *pctrl = container_of(chip, struct msm_pinctrl, chip);
-
-	if (offset >= pctrl->soc->ngroups)
-		return -EINVAL;
-
-	g = &pctrl->soc->groups[offset];
-	ctl_reg = msm_readl_ctl(pctrl, g);
-	func = (ctl_reg >> g->mux_bit) & 7;
-
-	return (int)func;
-}
-#endif
 
 #ifdef CONFIG_DEBUG_FS
 #include <linux/seq_file.h>
@@ -731,10 +653,6 @@ static const struct gpio_chip msm_gpio_template = {
 	.request          = gpiochip_generic_request,
 	.free             = gpiochip_generic_free,
 	.dbg_show         = msm_gpio_dbg_show,
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
-	.set_function	  = msm_gpio_set_mux,
-	.get_function	  = msm_gpio_get_func,
-#endif
 };
 
 /* For dual-edge interrupts in software, since some hardware has no
@@ -770,7 +688,7 @@ static void msm_gpio_update_dual_edge_pos(struct msm_pinctrl *pctrl,
 
 		pol = msm_readl_intr_cfg(pctrl, g);
 		pol ^= BIT(g->intr_polarity_bit);
-		msm_writel_intr_cfg(val, pctrl, g);
+		msm_writel_intr_cfg(pol, pctrl, g);
 
 		val2 = msm_readl_io(pctrl, g) & BIT(g->in_bit);
 		intstat = msm_readl_intr_status(pctrl, g);
@@ -892,6 +810,25 @@ static void msm_gpio_irq_ack(struct irq_data *d)
 		msm_gpio_update_dual_edge_pos(pctrl, g, d);
 
 	raw_spin_unlock_irqrestore(&pctrl->lock, flags);
+}
+
+static void msm_gpio_irq_init_valid_mask(struct gpio_chip *gc,
+					 unsigned long *valid_mask,
+					 unsigned int ngpios)
+{
+	struct msm_pinctrl *pctrl = gpiochip_get_data(gc);
+	const struct msm_pingroup *g;
+	int i;
+
+	bitmap_fill(valid_mask, ngpios);
+
+	for (i = 0; i < ngpios; i++) {
+		g = &pctrl->soc->groups[i];
+
+		if (g->intr_detection_width != 1 &&
+		    g->intr_detection_width != 2)
+			clear_bit(i, valid_mask);
+	}
 }
 
 static int msm_gpio_irq_set_type(struct irq_data *d, unsigned int type)
@@ -1121,6 +1058,7 @@ static int msm_gpio_init(struct msm_pinctrl *pctrl)
 	girq->default_type = IRQ_TYPE_NONE;
 	girq->handler = handle_bad_irq;
 	girq->parents[0] = pctrl->irq;
+	girq->init_valid_mask = msm_gpio_irq_init_valid_mask;
 
 	ret = gpiochip_add_data(&pctrl->chip, pctrl);
 	if (ret) {

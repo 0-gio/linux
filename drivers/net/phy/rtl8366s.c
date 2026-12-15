@@ -21,222 +21,218 @@
 
 #include "rtl8366_smi.h"
 
-#define RTL8366S_DRIVER_DESC	"Realtek RTL8366S ethernet switch driver"
-#define RTL8366S_DRIVER_VER	"0.2.2"
+#define RTL8366S_DRIVER_DESC "Realtek RTL8366S ethernet switch driver"
+#define RTL8366S_DRIVER_VER "0.2.2"
 
-#define RTL8366S_PHY_NO_MAX	4
-#define RTL8366S_PHY_PAGE_MAX	7
-#define RTL8366S_PHY_ADDR_MAX	31
+#define RTL8366S_PHY_NO_MAX 4
+#define RTL8366S_PHY_PAGE_MAX 7
+#define RTL8366S_PHY_ADDR_MAX 31
 
 /* Switch Global Configuration register */
-#define RTL8366S_SGCR				0x0000
-#define RTL8366S_SGCR_EN_BC_STORM_CTRL		BIT(0)
-#define RTL8366S_SGCR_MAX_LENGTH(_x)		(_x << 4)
-#define RTL8366S_SGCR_MAX_LENGTH_MASK		RTL8366S_SGCR_MAX_LENGTH(0x3)
-#define RTL8366S_SGCR_MAX_LENGTH_1522		RTL8366S_SGCR_MAX_LENGTH(0x0)
-#define RTL8366S_SGCR_MAX_LENGTH_1536		RTL8366S_SGCR_MAX_LENGTH(0x1)
-#define RTL8366S_SGCR_MAX_LENGTH_1552		RTL8366S_SGCR_MAX_LENGTH(0x2)
-#define RTL8366S_SGCR_MAX_LENGTH_16000		RTL8366S_SGCR_MAX_LENGTH(0x3)
-#define RTL8366S_SGCR_EN_VLAN			BIT(13)
+#define RTL8366S_SGCR 0x0000
+#define RTL8366S_SGCR_EN_BC_STORM_CTRL BIT(0)
+#define RTL8366S_SGCR_MAX_LENGTH(_x) (_x << 4)
+#define RTL8366S_SGCR_MAX_LENGTH_MASK RTL8366S_SGCR_MAX_LENGTH(0x3)
+#define RTL8366S_SGCR_MAX_LENGTH_1522 RTL8366S_SGCR_MAX_LENGTH(0x0)
+#define RTL8366S_SGCR_MAX_LENGTH_1536 RTL8366S_SGCR_MAX_LENGTH(0x1)
+#define RTL8366S_SGCR_MAX_LENGTH_1552 RTL8366S_SGCR_MAX_LENGTH(0x2)
+#define RTL8366S_SGCR_MAX_LENGTH_16000 RTL8366S_SGCR_MAX_LENGTH(0x3)
+#define RTL8366S_SGCR_EN_VLAN BIT(13)
 
 /* Port Enable Control register */
-#define RTL8366S_PECR				0x0001
+#define RTL8366S_PECR 0x0001
 
 /* Green Ethernet Feature (based on GPL_BELKIN_F5D8235-4_v1000 v1.01.24) */
-#define RTL8366S_GREEN_ETHERNET_CTRL_REG	0x000a
-#define RTL8366S_GREEN_ETHERNET_CTRL_MASK	0x0018
-#define RTL8366S_GREEN_ETHERNET_TX_BIT		(1 << 3)
-#define RTL8366S_GREEN_ETHERNET_RX_BIT		(1 << 4)
+#define RTL8366S_GREEN_ETHERNET_CTRL_REG 0x000a
+#define RTL8366S_GREEN_ETHERNET_CTRL_MASK 0x0018
+#define RTL8366S_GREEN_ETHERNET_TX_BIT (1 << 3)
+#define RTL8366S_GREEN_ETHERNET_RX_BIT (1 << 4)
 
 /* Switch Security Control registers */
-#define RTL8366S_SSCR0				0x0002
-#define RTL8366S_SSCR1				0x0003
-#define RTL8366S_SSCR2				0x0004
-#define RTL8366S_SSCR2_DROP_UNKNOWN_DA		BIT(0)
+#define RTL8366S_SSCR0 0x0002
+#define RTL8366S_SSCR1 0x0003
+#define RTL8366S_SSCR2 0x0004
+#define RTL8366S_SSCR2_DROP_UNKNOWN_DA BIT(0)
 
-#define RTL8366S_RESET_CTRL_REG			0x0100
-#define RTL8366S_CHIP_CTRL_RESET_HW		1
-#define RTL8366S_CHIP_CTRL_RESET_SW		(1 << 1)
+#define RTL8366S_RESET_CTRL_REG 0x0100
+#define RTL8366S_CHIP_CTRL_RESET_HW 1
+#define RTL8366S_CHIP_CTRL_RESET_SW (1 << 1)
 
-#define RTL8366S_CHIP_VERSION_CTRL_REG		0x0104
-#define RTL8366S_CHIP_VERSION_MASK		0xf
-#define RTL8366S_CHIP_ID_REG			0x0105
-#define RTL8366S_CHIP_ID_8366			0x8366
+#define RTL8366S_CHIP_VERSION_CTRL_REG 0x0104
+#define RTL8366S_CHIP_VERSION_MASK 0xf
+#define RTL8366S_CHIP_ID_REG 0x0105
+#define RTL8366S_CHIP_ID_8366 0x8366
 
 /* PHY registers control */
-#define RTL8366S_PHY_ACCESS_CTRL_REG		0x8028
-#define RTL8366S_PHY_ACCESS_DATA_REG		0x8029
+#define RTL8366S_PHY_ACCESS_CTRL_REG 0x8028
+#define RTL8366S_PHY_ACCESS_DATA_REG 0x8029
 
-#define RTL8366S_PHY_CTRL_READ			1
-#define RTL8366S_PHY_CTRL_WRITE			0
+#define RTL8366S_PHY_CTRL_READ 1
+#define RTL8366S_PHY_CTRL_WRITE 0
 
-#define RTL8366S_PHY_REG_MASK			0x1f
-#define RTL8366S_PHY_PAGE_OFFSET		5
-#define RTL8366S_PHY_PAGE_MASK			(0x7 << 5)
-#define RTL8366S_PHY_NO_OFFSET			9
-#define RTL8366S_PHY_NO_MASK			(0x1f << 9)
+#define RTL8366S_PHY_REG_MASK 0x1f
+#define RTL8366S_PHY_PAGE_OFFSET 5
+#define RTL8366S_PHY_PAGE_MASK (0x7 << 5)
+#define RTL8366S_PHY_NO_OFFSET 9
+#define RTL8366S_PHY_NO_MASK (0x1f << 9)
 
 /* Green Ethernet Feature for PHY ports */
-#define RTL8366S_PHY_POWER_SAVING_CTRL_REG	12
-#define RTL8366S_PHY_POWER_SAVING_MASK		0x1000
+#define RTL8366S_PHY_POWER_SAVING_CTRL_REG 12
+#define RTL8366S_PHY_POWER_SAVING_MASK 0x1000
 
 /* LED control registers */
-#define RTL8366S_LED_BLINKRATE_REG		0x0420
-#define RTL8366S_LED_BLINKRATE_BIT		0
-#define RTL8366S_LED_BLINKRATE_MASK		0x0007
+#define RTL8366S_LED_BLINKRATE_REG 0x0420
+#define RTL8366S_LED_BLINKRATE_BIT 0
+#define RTL8366S_LED_BLINKRATE_MASK 0x0007
 
-#define RTL8366S_LED_CTRL_REG			0x0421
-#define RTL8366S_LED_0_1_CTRL_REG		0x0422
-#define RTL8366S_LED_2_3_CTRL_REG		0x0423
+#define RTL8366S_LED_CTRL_REG 0x0421
+#define RTL8366S_LED_0_1_CTRL_REG 0x0422
+#define RTL8366S_LED_2_3_CTRL_REG 0x0423
 
-#define RTL8366S_MIB_COUNT			33
-#define RTL8366S_GLOBAL_MIB_COUNT		1
-#define RTL8366S_MIB_COUNTER_PORT_OFFSET	0x0040
-#define RTL8366S_MIB_COUNTER_BASE		0x1000
-#define RTL8366S_MIB_COUNTER_PORT_OFFSET2	0x0008
-#define RTL8366S_MIB_COUNTER_BASE2		0x1180
-#define RTL8366S_MIB_CTRL_REG			0x11F0
-#define RTL8366S_MIB_CTRL_USER_MASK		0x01FF
-#define RTL8366S_MIB_CTRL_BUSY_MASK		0x0001
-#define RTL8366S_MIB_CTRL_RESET_MASK		0x0002
+#define RTL8366S_MIB_COUNT 33
+#define RTL8366S_GLOBAL_MIB_COUNT 1
+#define RTL8366S_MIB_COUNTER_PORT_OFFSET 0x0040
+#define RTL8366S_MIB_COUNTER_BASE 0x1000
+#define RTL8366S_MIB_COUNTER_PORT_OFFSET2 0x0008
+#define RTL8366S_MIB_COUNTER_BASE2 0x1180
+#define RTL8366S_MIB_CTRL_REG 0x11F0
+#define RTL8366S_MIB_CTRL_USER_MASK 0x01FF
+#define RTL8366S_MIB_CTRL_BUSY_MASK 0x0001
+#define RTL8366S_MIB_CTRL_RESET_MASK 0x0002
 
-#define RTL8366S_MIB_CTRL_GLOBAL_RESET_MASK	0x0004
-#define RTL8366S_MIB_CTRL_PORT_RESET_BIT	0x0003
-#define RTL8366S_MIB_CTRL_PORT_RESET_MASK	0x01FC
+#define RTL8366S_MIB_CTRL_GLOBAL_RESET_MASK 0x0004
+#define RTL8366S_MIB_CTRL_PORT_RESET_BIT 0x0003
+#define RTL8366S_MIB_CTRL_PORT_RESET_MASK 0x01FC
 
+#define RTL8366S_PORT_VLAN_CTRL_BASE 0x0058
+#define RTL8366S_PORT_VLAN_CTRL_REG(_p) \
+	(RTL8366S_PORT_VLAN_CTRL_BASE + (_p) / 4)
+#define RTL8366S_PORT_VLAN_CTRL_MASK 0xf
+#define RTL8366S_PORT_VLAN_CTRL_SHIFT(_p) (4 * ((_p) % 4))
 
-#define RTL8366S_PORT_VLAN_CTRL_BASE		0x0058
-#define RTL8366S_PORT_VLAN_CTRL_REG(_p)  \
-		(RTL8366S_PORT_VLAN_CTRL_BASE + (_p) / 4)
-#define RTL8366S_PORT_VLAN_CTRL_MASK		0xf
-#define RTL8366S_PORT_VLAN_CTRL_SHIFT(_p)	(4 * ((_p) % 4))
+#define RTL8366S_VLAN_TABLE_READ_BASE 0x018B
+#define RTL8366S_VLAN_TABLE_WRITE_BASE 0x0185
 
+#define RTL8366S_VLAN_TB_CTRL_REG 0x010F
 
-#define RTL8366S_VLAN_TABLE_READ_BASE		0x018B
-#define RTL8366S_VLAN_TABLE_WRITE_BASE		0x0185
+#define RTL8366S_TABLE_ACCESS_CTRL_REG 0x0180
+#define RTL8366S_TABLE_VLAN_READ_CTRL 0x0E01
+#define RTL8366S_TABLE_VLAN_WRITE_CTRL 0x0F01
 
-#define RTL8366S_VLAN_TB_CTRL_REG		0x010F
+#define RTL8366S_VLAN_MC_BASE(_x) (0x0016 + (_x) * 2)
 
-#define RTL8366S_TABLE_ACCESS_CTRL_REG		0x0180
-#define RTL8366S_TABLE_VLAN_READ_CTRL		0x0E01
-#define RTL8366S_TABLE_VLAN_WRITE_CTRL		0x0F01
+#define RTL8366S_VLAN_MEMBERINGRESS_REG 0x0379
 
-#define RTL8366S_VLAN_MC_BASE(_x)		(0x0016 + (_x) * 2)
+#define RTL8366S_PORT_LINK_STATUS_BASE 0x0060
+#define RTL8366S_PORT_STATUS_SPEED_MASK 0x0003
+#define RTL8366S_PORT_STATUS_DUPLEX_MASK 0x0004
+#define RTL8366S_PORT_STATUS_LINK_MASK 0x0010
+#define RTL8366S_PORT_STATUS_TXPAUSE_MASK 0x0020
+#define RTL8366S_PORT_STATUS_RXPAUSE_MASK 0x0040
+#define RTL8366S_PORT_STATUS_AN_MASK 0x0080
 
-#define RTL8366S_VLAN_MEMBERINGRESS_REG		0x0379
+#define RTL8366S_PORT_NUM_CPU 5
+#define RTL8366S_NUM_PORTS 6
+#define RTL8366S_NUM_VLANS 16
+#define RTL8366S_NUM_LEDGROUPS 4
+#define RTL8366S_NUM_VIDS 4096
+#define RTL8366S_PRIORITYMAX 7
+#define RTL8366S_FIDMAX 7
 
-#define RTL8366S_PORT_LINK_STATUS_BASE		0x0060
-#define RTL8366S_PORT_STATUS_SPEED_MASK		0x0003
-#define RTL8366S_PORT_STATUS_DUPLEX_MASK	0x0004
-#define RTL8366S_PORT_STATUS_LINK_MASK		0x0010
-#define RTL8366S_PORT_STATUS_TXPAUSE_MASK	0x0020
-#define RTL8366S_PORT_STATUS_RXPAUSE_MASK	0x0040
-#define RTL8366S_PORT_STATUS_AN_MASK		0x0080
+#define RTL8366S_PORT_1 (1 << 0) /* In userspace port 0 */
+#define RTL8366S_PORT_2 (1 << 1) /* In userspace port 1 */
+#define RTL8366S_PORT_3 (1 << 2) /* In userspace port 2 */
+#define RTL8366S_PORT_4 (1 << 3) /* In userspace port 3 */
 
+#define RTL8366S_PORT_UNKNOWN (1 << 4) /* No known connection */
+#define RTL8366S_PORT_CPU (1 << 5) /* CPU port */
 
-#define RTL8366S_PORT_NUM_CPU		5
-#define RTL8366S_NUM_PORTS		6
-#define RTL8366S_NUM_VLANS		16
-#define RTL8366S_NUM_LEDGROUPS		4
-#define RTL8366S_NUM_VIDS		4096
-#define RTL8366S_PRIORITYMAX		7
-#define RTL8366S_FIDMAX			7
+#define RTL8366S_PORT_ALL (RTL8366S_PORT_1 |       \
+			   RTL8366S_PORT_2 |       \
+			   RTL8366S_PORT_3 |       \
+			   RTL8366S_PORT_4 |       \
+			   RTL8366S_PORT_UNKNOWN | \
+			   RTL8366S_PORT_CPU)
 
+#define RTL8366S_PORT_ALL_BUT_CPU (RTL8366S_PORT_1 | \
+				   RTL8366S_PORT_2 | \
+				   RTL8366S_PORT_3 | \
+				   RTL8366S_PORT_4 | \
+				   RTL8366S_PORT_UNKNOWN)
 
-#define RTL8366S_PORT_1			(1 << 0) /* In userspace port 0 */
-#define RTL8366S_PORT_2			(1 << 1) /* In userspace port 1 */
-#define RTL8366S_PORT_3			(1 << 2) /* In userspace port 2 */
-#define RTL8366S_PORT_4			(1 << 3) /* In userspace port 3 */
+#define RTL8366S_PORT_ALL_EXTERNAL (RTL8366S_PORT_1 | \
+				    RTL8366S_PORT_2 | \
+				    RTL8366S_PORT_3 | \
+				    RTL8366S_PORT_4)
 
-#define RTL8366S_PORT_UNKNOWN		(1 << 4) /* No known connection */
-#define RTL8366S_PORT_CPU		(1 << 5) /* CPU port */
+#define RTL8366S_PORT_ALL_INTERNAL (RTL8366S_PORT_UNKNOWN | \
+				    RTL8366S_PORT_CPU)
 
-#define RTL8366S_PORT_ALL		(RTL8366S_PORT_1 |	\
-					 RTL8366S_PORT_2 |	\
-					 RTL8366S_PORT_3 |	\
-					 RTL8366S_PORT_4 |	\
-					 RTL8366S_PORT_UNKNOWN | \
-					 RTL8366S_PORT_CPU)
+#define RTL8366S_VLAN_VID_MASK 0xfff
+#define RTL8366S_VLAN_PRIORITY_SHIFT 12
+#define RTL8366S_VLAN_PRIORITY_MASK 0x7
+#define RTL8366S_VLAN_MEMBER_MASK 0x3f
+#define RTL8366S_VLAN_UNTAG_SHIFT 6
+#define RTL8366S_VLAN_UNTAG_MASK 0x3f
+#define RTL8366S_VLAN_FID_SHIFT 12
+#define RTL8366S_VLAN_FID_MASK 0x7
 
-#define RTL8366S_PORT_ALL_BUT_CPU	(RTL8366S_PORT_1 |	\
-					 RTL8366S_PORT_2 |	\
-					 RTL8366S_PORT_3 |	\
-					 RTL8366S_PORT_4 |	\
-					 RTL8366S_PORT_UNKNOWN)
-
-#define RTL8366S_PORT_ALL_EXTERNAL	(RTL8366S_PORT_1 |	\
-					 RTL8366S_PORT_2 |	\
-					 RTL8366S_PORT_3 |	\
-					 RTL8366S_PORT_4)
-
-#define RTL8366S_PORT_ALL_INTERNAL	(RTL8366S_PORT_UNKNOWN | \
-					 RTL8366S_PORT_CPU)
-
-#define RTL8366S_VLAN_VID_MASK		0xfff
-#define RTL8366S_VLAN_PRIORITY_SHIFT	12
-#define RTL8366S_VLAN_PRIORITY_MASK	0x7
-#define RTL8366S_VLAN_MEMBER_MASK	0x3f
-#define RTL8366S_VLAN_UNTAG_SHIFT	6
-#define RTL8366S_VLAN_UNTAG_MASK	0x3f
-#define RTL8366S_VLAN_FID_SHIFT		12
-#define RTL8366S_VLAN_FID_MASK		0x7
-
-#define RTL8366S_MIB_RXB_ID		0	/* IfInOctets */
-#define RTL8366S_MIB_TXB_ID		20	/* IfOutOctets */
+#define RTL8366S_MIB_RXB_ID 0 /* IfInOctets */
+#define RTL8366S_MIB_TXB_ID 20 /* IfOutOctets */
 
 static struct rtl8366_mib_counter rtl8366s_mib_counters[] = {
-	{ 0,  0, 4, "IfInOctets"				},
-	{ 0,  4, 4, "EtherStatsOctets"				},
-	{ 0,  8, 2, "EtherStatsUnderSizePkts"			},
-	{ 0, 10, 2, "EtherFragments"				},
-	{ 0, 12, 2, "EtherStatsPkts64Octets"			},
-	{ 0, 14, 2, "EtherStatsPkts65to127Octets"		},
-	{ 0, 16, 2, "EtherStatsPkts128to255Octets"		},
-	{ 0, 18, 2, "EtherStatsPkts256to511Octets"		},
-	{ 0, 20, 2, "EtherStatsPkts512to1023Octets"		},
-	{ 0, 22, 2, "EtherStatsPkts1024to1518Octets"		},
-	{ 0, 24, 2, "EtherOversizeStats"			},
-	{ 0, 26, 2, "EtherStatsJabbers"				},
-	{ 0, 28, 2, "IfInUcastPkts"				},
-	{ 0, 30, 2, "EtherStatsMulticastPkts"			},
-	{ 0, 32, 2, "EtherStatsBroadcastPkts"			},
-	{ 0, 34, 2, "EtherStatsDropEvents"			},
-	{ 0, 36, 2, "Dot3StatsFCSErrors"			},
-	{ 0, 38, 2, "Dot3StatsSymbolErrors"			},
-	{ 0, 40, 2, "Dot3InPauseFrames"				},
-	{ 0, 42, 2, "Dot3ControlInUnknownOpcodes"		},
-	{ 0, 44, 4, "IfOutOctets"				},
-	{ 0, 48, 2, "Dot3StatsSingleCollisionFrames"		},
-	{ 0, 50, 2, "Dot3StatMultipleCollisionFrames"		},
-	{ 0, 52, 2, "Dot3sDeferredTransmissions"		},
-	{ 0, 54, 2, "Dot3StatsLateCollisions"			},
-	{ 0, 56, 2, "EtherStatsCollisions"			},
-	{ 0, 58, 2, "Dot3StatsExcessiveCollisions"		},
-	{ 0, 60, 2, "Dot3OutPauseFrames"			},
-	{ 0, 62, 2, "Dot1dBasePortDelayExceededDiscards"	},
+	{ 0, 0, 4, "IfInOctets" },
+	{ 0, 4, 4, "EtherStatsOctets" },
+	{ 0, 8, 2, "EtherStatsUnderSizePkts" },
+	{ 0, 10, 2, "EtherFragments" },
+	{ 0, 12, 2, "EtherStatsPkts64Octets" },
+	{ 0, 14, 2, "EtherStatsPkts65to127Octets" },
+	{ 0, 16, 2, "EtherStatsPkts128to255Octets" },
+	{ 0, 18, 2, "EtherStatsPkts256to511Octets" },
+	{ 0, 20, 2, "EtherStatsPkts512to1023Octets" },
+	{ 0, 22, 2, "EtherStatsPkts1024to1518Octets" },
+	{ 0, 24, 2, "EtherOversizeStats" },
+	{ 0, 26, 2, "EtherStatsJabbers" },
+	{ 0, 28, 2, "IfInUcastPkts" },
+	{ 0, 30, 2, "EtherStatsMulticastPkts" },
+	{ 0, 32, 2, "EtherStatsBroadcastPkts" },
+	{ 0, 34, 2, "EtherStatsDropEvents" },
+	{ 0, 36, 2, "Dot3StatsFCSErrors" },
+	{ 0, 38, 2, "Dot3StatsSymbolErrors" },
+	{ 0, 40, 2, "Dot3InPauseFrames" },
+	{ 0, 42, 2, "Dot3ControlInUnknownOpcodes" },
+	{ 0, 44, 4, "IfOutOctets" },
+	{ 0, 48, 2, "Dot3StatsSingleCollisionFrames" },
+	{ 0, 50, 2, "Dot3StatMultipleCollisionFrames" },
+	{ 0, 52, 2, "Dot3sDeferredTransmissions" },
+	{ 0, 54, 2, "Dot3StatsLateCollisions" },
+	{ 0, 56, 2, "EtherStatsCollisions" },
+	{ 0, 58, 2, "Dot3StatsExcessiveCollisions" },
+	{ 0, 60, 2, "Dot3OutPauseFrames" },
+	{ 0, 62, 2, "Dot1dBasePortDelayExceededDiscards" },
 
 	/*
 	 * The following counters are accessible at a different
 	 * base address.
 	 */
-	{ 1,  0, 2, "Dot1dTpPortInDiscards"			},
-	{ 1,  2, 2, "IfOutUcastPkts"				},
-	{ 1,  4, 2, "IfOutMulticastPkts"			},
-	{ 1,  6, 2, "IfOutBroadcastPkts"			},
+	{ 1, 0, 2, "Dot1dTpPortInDiscards" },
+	{ 1, 2, 2, "IfOutUcastPkts" },
+	{ 1, 4, 2, "IfOutMulticastPkts" },
+	{ 1, 6, 2, "IfOutBroadcastPkts" },
 };
 
-#define REG_WR(_smi, _reg, _val)					\
-	do {								\
-		err = rtl8366_smi_write_reg(_smi, _reg, _val);		\
-		if (err)						\
-			return err;					\
+#define REG_WR(_smi, _reg, _val)                               \
+	do {                                                   \
+		err = rtl8366_smi_write_reg(_smi, _reg, _val); \
+		if (err)                                       \
+			return err;                            \
 	} while (0)
 
-#define REG_RMW(_smi, _reg, _mask, _val)				\
-	do {								\
-		err = rtl8366_smi_rmwr(_smi, _reg, _mask, _val);	\
-		if (err)						\
-			return err;					\
+#define REG_RMW(_smi, _reg, _mask, _val)                         \
+	do {                                                     \
+		err = rtl8366_smi_rmwr(_smi, _reg, _mask, _val); \
+		if (err)                                         \
+			return err;                              \
 	} while (0)
 
 static int rtl8366s_reset_chip(struct rtl8366_smi *smi)
@@ -468,7 +464,7 @@ static int rtl8366_get_mib_counter(struct rtl8366_smi *smi, int counter,
 
 	case 1:
 		addr = RTL8366S_MIB_COUNTER_BASE2 +
-			RTL8366S_MIB_COUNTER_PORT_OFFSET2 * port;
+		       RTL8366S_MIB_COUNTER_PORT_OFFSET2 * port;
 		break;
 
 	default:
@@ -487,7 +483,7 @@ static int rtl8366_get_mib_counter(struct rtl8366_smi *smi, int counter,
 		return err;
 
 	/* read MIB control register */
-	err =  rtl8366_smi_read_reg(smi, RTL8366S_MIB_CTRL_REG, &data);
+	err = rtl8366_smi_read_reg(smi, RTL8366S_MIB_CTRL_REG, &data);
 	if (err)
 		return err;
 
@@ -547,7 +543,7 @@ static int rtl8366s_get_vlan_4k(struct rtl8366_smi *smi, u32 vid,
 			RTL8366S_VLAN_UNTAG_MASK;
 	vlan4k->member = data[1] & RTL8366S_VLAN_MEMBER_MASK;
 	vlan4k->fid = (data[1] >> RTL8366S_VLAN_FID_SHIFT) &
-			RTL8366S_VLAN_FID_MASK;
+		      RTL8366S_VLAN_FID_MASK;
 
 	return 0;
 }
@@ -567,10 +563,8 @@ static int rtl8366s_set_vlan_4k(struct rtl8366_smi *smi,
 
 	data[0] = vlan4k->vid & RTL8366S_VLAN_VID_MASK;
 	data[1] = (vlan4k->member & RTL8366S_VLAN_MEMBER_MASK) |
-		  ((vlan4k->untag & RTL8366S_VLAN_UNTAG_MASK) <<
-			RTL8366S_VLAN_UNTAG_SHIFT) |
-		  ((vlan4k->fid & RTL8366S_VLAN_FID_MASK) <<
-			RTL8366S_VLAN_FID_SHIFT);
+		  ((vlan4k->untag & RTL8366S_VLAN_UNTAG_MASK) << RTL8366S_VLAN_UNTAG_SHIFT) |
+		  ((vlan4k->fid & RTL8366S_VLAN_FID_MASK) << RTL8366S_VLAN_FID_SHIFT);
 
 	for (i = 0; i < 2; i++) {
 		err = rtl8366_smi_write_reg(smi,
@@ -635,13 +629,10 @@ static int rtl8366s_set_vlan_mc(struct rtl8366_smi *smi, u32 index,
 		return -EINVAL;
 
 	data[0] = (vlanmc->vid & RTL8366S_VLAN_VID_MASK) |
-		  ((vlanmc->priority & RTL8366S_VLAN_PRIORITY_MASK) <<
-			RTL8366S_VLAN_PRIORITY_SHIFT);
+		  ((vlanmc->priority & RTL8366S_VLAN_PRIORITY_MASK) << RTL8366S_VLAN_PRIORITY_SHIFT);
 	data[1] = (vlanmc->member & RTL8366S_VLAN_MEMBER_MASK) |
-		  ((vlanmc->untag & RTL8366S_VLAN_UNTAG_MASK) <<
-			RTL8366S_VLAN_UNTAG_SHIFT) |
-		  ((vlanmc->fid & RTL8366S_VLAN_FID_MASK) <<
-			RTL8366S_VLAN_FID_SHIFT);
+		  ((vlanmc->untag & RTL8366S_VLAN_UNTAG_MASK) << RTL8366S_VLAN_UNTAG_SHIFT) |
+		  ((vlanmc->fid & RTL8366S_VLAN_FID_MASK) << RTL8366S_VLAN_FID_SHIFT);
 
 	for (i = 0; i < 2; i++) {
 		err = rtl8366_smi_write_reg(smi,
@@ -679,10 +670,8 @@ static int rtl8366s_set_mc_index(struct rtl8366_smi *smi, int port, int index)
 		return -EINVAL;
 
 	return rtl8366_smi_rmwr(smi, RTL8366S_PORT_VLAN_CTRL_REG(port),
-				RTL8366S_PORT_VLAN_CTRL_MASK <<
-					RTL8366S_PORT_VLAN_CTRL_SHIFT(port),
-				(index & RTL8366S_PORT_VLAN_CTRL_MASK) <<
-					RTL8366S_PORT_VLAN_CTRL_SHIFT(port));
+				RTL8366S_PORT_VLAN_CTRL_MASK << RTL8366S_PORT_VLAN_CTRL_SHIFT(port),
+				(index & RTL8366S_PORT_VLAN_CTRL_MASK) << RTL8366S_PORT_VLAN_CTRL_SHIFT(port));
 }
 
 static int rtl8366s_enable_vlan(struct rtl8366_smi *smi, int enable)
@@ -740,8 +729,8 @@ static int rtl8366s_sw_get_blinkrate(struct switch_dev *dev,
 }
 
 static int rtl8366s_sw_set_blinkrate(struct switch_dev *dev,
-				    const struct switch_attr *attr,
-				    struct switch_val *val)
+				     const struct switch_attr *attr,
+				     struct switch_val *val)
 {
 	struct rtl8366_smi *smi = sw_to_rtl8366_smi(dev);
 
@@ -754,8 +743,8 @@ static int rtl8366s_sw_set_blinkrate(struct switch_dev *dev,
 }
 
 static int rtl8366s_sw_get_max_length(struct switch_dev *dev,
-					const struct switch_attr *attr,
-					struct switch_val *val)
+				      const struct switch_attr *attr,
+				      struct switch_val *val)
 {
 	struct rtl8366_smi *smi = sw_to_rtl8366_smi(dev);
 	u32 data;
@@ -768,32 +757,32 @@ static int rtl8366s_sw_get_max_length(struct switch_dev *dev,
 }
 
 static int rtl8366s_sw_set_max_length(struct switch_dev *dev,
-					const struct switch_attr *attr,
-					struct switch_val *val)
+				      const struct switch_attr *attr,
+				      struct switch_val *val)
 {
 	struct rtl8366_smi *smi = sw_to_rtl8366_smi(dev);
 	char length_code;
 
 	switch (val->value.i) {
-		case 0:
-			length_code = RTL8366S_SGCR_MAX_LENGTH_1522;
-			break;
-		case 1:
-			length_code = RTL8366S_SGCR_MAX_LENGTH_1536;
-			break;
-		case 2:
-			length_code = RTL8366S_SGCR_MAX_LENGTH_1552;
-			break;
-		case 3:
-			length_code = RTL8366S_SGCR_MAX_LENGTH_16000;
-			break;
-		default:
-			return -EINVAL;
+	case 0:
+		length_code = RTL8366S_SGCR_MAX_LENGTH_1522;
+		break;
+	case 1:
+		length_code = RTL8366S_SGCR_MAX_LENGTH_1536;
+		break;
+	case 2:
+		length_code = RTL8366S_SGCR_MAX_LENGTH_1552;
+		break;
+	case 3:
+		length_code = RTL8366S_SGCR_MAX_LENGTH_16000;
+		break;
+	default:
+		return -EINVAL;
 	}
 
 	return rtl8366_smi_rmwr(smi, RTL8366S_SGCR,
-			RTL8366S_SGCR_MAX_LENGTH_MASK,
-			length_code);
+				RTL8366S_SGCR_MAX_LENGTH_MASK,
+				length_code);
 }
 
 static int rtl8366s_sw_get_learning_enable(struct switch_dev *dev,
@@ -803,12 +792,11 @@ static int rtl8366s_sw_get_learning_enable(struct switch_dev *dev,
 	struct rtl8366_smi *smi = sw_to_rtl8366_smi(dev);
 	u32 data;
 
-	rtl8366_smi_read_reg(smi,RTL8366S_SSCR0, &data);
+	rtl8366_smi_read_reg(smi, RTL8366S_SSCR0, &data);
 	val->value.i = !data;
 
 	return 0;
 }
-
 
 static int rtl8366s_sw_set_learning_enable(struct switch_dev *dev,
 					   const struct switch_attr *attr,
@@ -831,8 +819,8 @@ static int rtl8366s_sw_set_learning_enable(struct switch_dev *dev,
 }
 
 static int rtl8366s_sw_get_green(struct switch_dev *dev,
-			      const struct switch_attr *attr,
-			      struct switch_val *val)
+				 const struct switch_attr *attr,
+				 struct switch_val *val)
 {
 	struct rtl8366_smi *smi = sw_to_rtl8366_smi(dev);
 	u32 data;
@@ -980,16 +968,15 @@ static int rtl8366s_sw_reset_port_mibs(struct switch_dev *dev,
 	if (val->port_vlan >= RTL8366S_NUM_PORTS)
 		return -EINVAL;
 
-
 	return rtl8366_smi_rmwr(smi, RTL8366S_MIB_CTRL_REG,
 				0, (1 << (val->port_vlan + 3)));
 }
 
 static int rtl8366s_sw_get_port_stats(struct switch_dev *dev, int port,
-                                        struct switch_port_stats *stats)
+				      struct switch_port_stats *stats)
 {
 	return (rtl8366_sw_get_port_stats(dev, port, stats,
-				RTL8366S_MIB_TXB_ID, RTL8366S_MIB_RXB_ID));
+					  RTL8366S_MIB_TXB_ID, RTL8366S_MIB_RXB_ID));
 }
 
 static struct switch_attr rtl8366s_globals[] = {
@@ -1000,44 +987,44 @@ static struct switch_attr rtl8366s_globals[] = {
 		.set = rtl8366s_sw_set_learning_enable,
 		.get = rtl8366s_sw_get_learning_enable,
 		.max = 1,
-	}, {
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_vlan",
-		.description = "Enable VLAN mode",
-		.set = rtl8366_sw_set_vlan_enable,
-		.get = rtl8366_sw_get_vlan_enable,
-		.max = 1,
-		.ofs = 1
-	}, {
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_vlan4k",
-		.description = "Enable VLAN 4K mode",
-		.set = rtl8366_sw_set_vlan_enable,
-		.get = rtl8366_sw_get_vlan_enable,
-		.max = 1,
-		.ofs = 2
-	}, {
+	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_vlan",
+	  .description = "Enable VLAN mode",
+	  .set = rtl8366_sw_set_vlan_enable,
+	  .get = rtl8366_sw_get_vlan_enable,
+	  .max = 1,
+	  .ofs = 1 },
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_vlan4k",
+	  .description = "Enable VLAN 4K mode",
+	  .set = rtl8366_sw_set_vlan_enable,
+	  .get = rtl8366_sw_get_vlan_enable,
+	  .max = 1,
+	  .ofs = 2 },
+	{
 		.type = SWITCH_TYPE_NOVAL,
 		.name = "reset_mibs",
 		.description = "Reset all MIB counters",
 		.set = rtl8366s_sw_reset_mibs,
-	}, {
-		.type = SWITCH_TYPE_INT,
-		.name = "blinkrate",
-		.description = "Get/Set LED blinking rate (0 = 43ms, 1 = 84ms,"
-		" 2 = 120ms, 3 = 170ms, 4 = 340ms, 5 = 670ms)",
-		.set = rtl8366s_sw_set_blinkrate,
-		.get = rtl8366s_sw_get_blinkrate,
-		.max = 5
-	}, {
+	},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "blinkrate",
+	  .description = "Get/Set LED blinking rate (0 = 43ms, 1 = 84ms,"
+			 " 2 = 120ms, 3 = 170ms, 4 = 340ms, 5 = 670ms)",
+	  .set = rtl8366s_sw_set_blinkrate,
+	  .get = rtl8366s_sw_get_blinkrate,
+	  .max = 5 },
+	{
 		.type = SWITCH_TYPE_INT,
 		.name = "max_length",
 		.description = "Get/Set the maximum length of valid packets"
-		" (0 = 1522, 1 = 1536, 2 = 1552, 3 = 16000 (9216?))",
+			       " (0 = 1522, 1 = 1536, 2 = 1552, 3 = 16000 (9216?))",
 		.set = rtl8366s_sw_set_max_length,
 		.get = rtl8366s_sw_get_max_length,
 		.max = 3,
-	}, {
+	},
+	{
 		.type = SWITCH_TYPE_INT,
 		.name = "green_mode",
 		.description = "Get/Set the router green feature",
@@ -1053,21 +1040,24 @@ static struct switch_attr rtl8366s_port[] = {
 		.name = "reset_mib",
 		.description = "Reset single port MIB counters",
 		.set = rtl8366s_sw_reset_port_mibs,
-	}, {
+	},
+	{
 		.type = SWITCH_TYPE_STRING,
 		.name = "mib",
 		.description = "Get MIB counters for port",
 		.max = 33,
 		.set = NULL,
 		.get = rtl8366_sw_get_port_mib,
-	}, {
+	},
+	{
 		.type = SWITCH_TYPE_INT,
 		.name = "led",
 		.description = "Get/Set port group (0 - 3) led mode (0 - 15)",
 		.max = 15,
 		.set = rtl8366s_sw_set_port_led,
 		.get = rtl8366s_sw_get_port_led,
-	}, {
+	},
+	{
 		.type = SWITCH_TYPE_INT,
 		.name = "green_port",
 		.description = "Get/Set port green feature (0 - 1)",
@@ -1085,7 +1075,8 @@ static struct switch_attr rtl8366s_vlan[] = {
 		.max = 1,
 		.set = NULL,
 		.get = rtl8366_sw_get_vlan_info,
-	}, {
+	},
+	{
 		.type = SWITCH_TYPE_INT,
 		.name = "fid",
 		.description = "Get/Set vlan FID",
@@ -1163,7 +1154,7 @@ static int rtl8366s_mii_write(struct mii_bus *bus, int addr, int reg, u16 val)
 
 	err = rtl8366s_write_phy_reg(smi, addr, 0, reg, val);
 	/* flush write */
-	(void) rtl8366s_read_phy_reg(smi, addr, 0, reg, &t);
+	(void)rtl8366s_read_phy_reg(smi, addr, 0, reg, &t);
 
 	return err;
 }
@@ -1202,24 +1193,24 @@ static int rtl8366s_detect(struct rtl8366_smi *smi)
 }
 
 static struct rtl8366_smi_ops rtl8366s_smi_ops = {
-	.detect		= rtl8366s_detect,
-	.reset_chip	= rtl8366s_reset_chip,
-	.setup		= rtl8366s_setup,
+	.detect = rtl8366s_detect,
+	.reset_chip = rtl8366s_reset_chip,
+	.setup = rtl8366s_setup,
 
-	.mii_read	= rtl8366s_mii_read,
-	.mii_write	= rtl8366s_mii_write,
+	.mii_read = rtl8366s_mii_read,
+	.mii_write = rtl8366s_mii_write,
 
-	.get_vlan_mc	= rtl8366s_get_vlan_mc,
-	.set_vlan_mc	= rtl8366s_set_vlan_mc,
-	.get_vlan_4k	= rtl8366s_get_vlan_4k,
-	.set_vlan_4k	= rtl8366s_set_vlan_4k,
-	.get_mc_index	= rtl8366s_get_mc_index,
-	.set_mc_index	= rtl8366s_set_mc_index,
+	.get_vlan_mc = rtl8366s_get_vlan_mc,
+	.set_vlan_mc = rtl8366s_set_vlan_mc,
+	.get_vlan_4k = rtl8366s_get_vlan_4k,
+	.set_vlan_4k = rtl8366s_set_vlan_4k,
+	.get_mc_index = rtl8366s_get_mc_index,
+	.set_mc_index = rtl8366s_set_mc_index,
 	.get_mib_counter = rtl8366_get_mib_counter,
-	.is_vlan_valid	= rtl8366s_is_vlan_valid,
-	.enable_vlan	= rtl8366s_enable_vlan,
-	.enable_vlan4k	= rtl8366s_enable_vlan4k,
-	.enable_port	= rtl8366s_enable_port,
+	.is_vlan_valid = rtl8366s_is_vlan_valid,
+	.enable_vlan = rtl8366s_enable_vlan,
+	.enable_vlan4k = rtl8366s_enable_vlan4k,
+	.enable_port = rtl8366s_enable_port,
 };
 
 static int rtl8366s_probe(struct platform_device *pdev)
@@ -1230,7 +1221,7 @@ static int rtl8366s_probe(struct platform_device *pdev)
 
 	if (!rtl8366_smi_version_printed++)
 		printk(KERN_NOTICE RTL8366S_DRIVER_DESC
-		       " version " RTL8366S_DRIVER_VER"\n");
+		       " version " RTL8366S_DRIVER_VER "\n");
 
 	smi = rtl8366_smi_probe(pdev);
 	if (IS_ERR(smi))
@@ -1258,10 +1249,10 @@ static int rtl8366s_probe(struct platform_device *pdev)
 
 	return 0;
 
- err_clear_drvdata:
+err_clear_drvdata:
 	platform_set_drvdata(pdev, NULL);
 	rtl8366_smi_cleanup(smi);
- err_free_smi:
+err_free_smi:
 	kfree(smi);
 	return err;
 }
@@ -1290,14 +1281,14 @@ MODULE_DEVICE_TABLE(of, rtl8366s_match);
 
 static struct platform_driver rtl8366s_driver = {
 	.driver = {
-		.name		= RTL8366S_DRIVER_NAME,
-		.owner		= THIS_MODULE,
+		.name = RTL8366S_DRIVER_NAME,
+		.owner = THIS_MODULE,
 #ifdef CONFIG_OF
 		.of_match_table = of_match_ptr(rtl8366s_match),
 #endif
 	},
-	.probe		= rtl8366s_probe,
-	.remove		= rtl8366s_remove,
+	.probe = rtl8366s_probe,
+	.remove = rtl8366s_remove,
 };
 
 static int __init rtl8366s_module_init(void)

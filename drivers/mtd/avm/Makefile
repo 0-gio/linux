@@ -1,3 +1,1 @@
-obj-$(CONFIG_AVM_ENHANCED) += avm_mtd.o
-
-CFLAGS_avm_mtd.o := -DDEBUG
+obj-$(CONFIG_AVM_MTD_HANDLER)	+= avm_mtd.o

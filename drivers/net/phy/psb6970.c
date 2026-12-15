@@ -7,7 +7,7 @@
  * under  the terms of the GNU General Public License v2 as published by the
  * Free Software Foundation.
  *
- * The switch programming done in this driver follows the 
+ * The switch programming done in this driver follows the
  * "Ethernet Traffic Separation using VLAN" Application Note as
  * published by Lantiq.
  */
@@ -18,45 +18,45 @@
 #include <linux/phy.h>
 #include <linux/version.h>
 
-#define PSB6970_MAX_VLANS		16
-#define PSB6970_NUM_PORTS		7
-#define PSB6970_DEFAULT_PORT_CPU	6
-#define PSB6970_IS_CPU_PORT(x)		((x) > 4)
+#define PSB6970_MAX_VLANS 16
+#define PSB6970_NUM_PORTS 7
+#define PSB6970_DEFAULT_PORT_CPU 6
+#define PSB6970_IS_CPU_PORT(x) ((x) > 4)
 
-#define PHYADDR(_reg)		((_reg >> 5) & 0xff), (_reg & 0x1f)
+#define PHYADDR(_reg) ((_reg >> 5) & 0xff), (_reg & 0x1f)
 
 /* --- Identification --- */
-#define PSB6970_CI0		0x0100
-#define PSB6970_CI0_MASK	0x000f
-#define PSB6970_CI1		0x0101
-#define PSB6970_CI1_VAL		0x2599
-#define PSB6970_CI1_MASK	0xffff
+#define PSB6970_CI0 0x0100
+#define PSB6970_CI0_MASK 0x000f
+#define PSB6970_CI1 0x0101
+#define PSB6970_CI1_VAL 0x2599
+#define PSB6970_CI1_MASK 0xffff
 
 /* --- VLAN filter table --- */
-#define PSB6970_VFxL(i)		((i)*2+0x10)	/* VLAN Filter Low */
-#define PSB6970_VFxL_VV		(1 << 15)	/* VLAN_Valid */
+#define PSB6970_VFxL(i) ((i) * 2 + 0x10) /* VLAN Filter Low */
+#define PSB6970_VFxL_VV (1 << 15) /* VLAN_Valid */
 
-#define PSB6970_VFxH(i)		((i)*2+0x11)	/* VLAN Filter High */
-#define PSB6970_VFxH_TM_SHIFT	7		/* Tagged Member */
+#define PSB6970_VFxH(i) ((i) * 2 + 0x11) /* VLAN Filter High */
+#define PSB6970_VFxH_TM_SHIFT 7 /* Tagged Member */
 
 /* --- Port registers --- */
-#define PSB6970_EC(p)		((p)*0x20+2)	/* Extended Control */
-#define PSB6970_EC_IFNTE	(1 << 1)	/* Input Force No Tag Enable */
+#define PSB6970_EC(p) ((p) * 0x20 + 2) /* Extended Control */
+#define PSB6970_EC_IFNTE (1 << 1) /* Input Force No Tag Enable */
 
-#define PSB6970_PBVM(p)		((p)*0x20+3)	/* Port Base VLAN Map */
-#define PSB6970_PBVM_VMCE	(1 << 8)
-#define PSB6970_PBVM_AOVTP	(1 << 9)
-#define PSB6970_PBVM_VSD	(1 << 10)
-#define PSB6970_PBVM_VC		(1 << 11)	/* VID Check with VID table */
-#define PSB6970_PBVM_TBVE	(1 << 13)	/* Tag-Based VLAN enable */
+#define PSB6970_PBVM(p) ((p) * 0x20 + 3) /* Port Base VLAN Map */
+#define PSB6970_PBVM_VMCE (1 << 8)
+#define PSB6970_PBVM_AOVTP (1 << 9)
+#define PSB6970_PBVM_VSD (1 << 10)
+#define PSB6970_PBVM_VC (1 << 11) /* VID Check with VID table */
+#define PSB6970_PBVM_TBVE (1 << 13) /* Tag-Based VLAN enable */
 
-#define PSB6970_DVID(p)		((p)*0x20+4)	/* Default VLAN ID & Priority */
+#define PSB6970_DVID(p) ((p) * 0x20 + 4) /* Default VLAN ID & Priority */
 
 struct psb6970_priv {
 	struct switch_dev dev;
 	struct phy_device *phy;
-	u16 (*read) (struct phy_device* phydev, int reg);
-	void (*write) (struct phy_device* phydev, int reg, u16 val);
+	u16 (*read)(struct phy_device *phydev, int reg);
+	void (*write)(struct phy_device *phydev, int reg, u16 val);
 	struct mutex reg_mutex;
 
 	/* all fields below are cleared on reset */
@@ -139,27 +139,25 @@ psb6970_get_vid(struct switch_dev *dev, const struct switch_attr *attr,
 }
 
 static struct switch_attr psb6970_globals[] = {
-	{
-	 .type = SWITCH_TYPE_INT,
-	 .name = "enable_vlan",
-	 .description = "Enable VLAN mode",
-	 .set = psb6970_set_vlan,
-	 .get = psb6970_get_vlan,
-	 .max = 1},
+	{ .type = SWITCH_TYPE_INT,
+	  .name = "enable_vlan",
+	  .description = "Enable VLAN mode",
+	  .set = psb6970_set_vlan,
+	  .get = psb6970_get_vlan,
+	  .max = 1 },
 };
 
-static struct switch_attr psb6970_port[] = {
-};
+static struct switch_attr psb6970_port[] = {};
 
 static struct switch_attr psb6970_vlan[] = {
 	{
-	 .type = SWITCH_TYPE_INT,
-	 .name = "vid",
-	 .description = "VLAN ID (0-4094)",
-	 .set = psb6970_set_vid,
-	 .get = psb6970_get_vid,
-	 .max = 4094,
-	 },
+		.type = SWITCH_TYPE_INT,
+		.name = "vid",
+		.description = "VLAN ID (0-4094)",
+		.set = psb6970_set_vid,
+		.get = psb6970_get_vid,
+		.max = 4094,
+	},
 };
 
 static int psb6970_get_ports(struct switch_dev *dev, struct switch_val *val)
@@ -231,12 +229,9 @@ static int psb6970_hw_apply(struct switch_dev *dev)
 				priv->write(priv->phy, PSB6970_VFxL(j),
 					    PSB6970_VFxL_VV | priv->vlan_id[j]);
 				priv->write(priv->phy, PSB6970_VFxH(j),
-					    ((vp & priv->
-					      vlan_tagged) <<
-					     PSB6970_VFxH_TM_SHIFT) | vp);
-			} else	/* clear VLAN Valid flag for unused vlans */
+					    ((vp & priv->vlan_tagged) << PSB6970_VFxH_TM_SHIFT) | vp);
+			} else /* clear VLAN Valid flag for unused vlans */
 				priv->write(priv->phy, PSB6970_VFxL(j), 0);
-
 		}
 	}
 
@@ -272,8 +267,7 @@ static int psb6970_reset_switch(struct switch_dev *dev)
 
 	mutex_lock(&priv->reg_mutex);
 
-	memset(&priv->vlan, 0, sizeof(struct psb6970_priv) -
-	       offsetof(struct psb6970_priv, vlan));
+	memset(&priv->vlan, 0, sizeof(struct psb6970_priv) - offsetof(struct psb6970_priv, vlan));
 
 	for (i = 0; i < PSB6970_MAX_VLANS; i++)
 		priv->vlan_id[i] = i;
@@ -285,17 +279,17 @@ static int psb6970_reset_switch(struct switch_dev *dev)
 
 static const struct switch_dev_ops psb6970_ops = {
 	.attr_global = {
-			.attr = psb6970_globals,
-			.n_attr = ARRAY_SIZE(psb6970_globals),
-			},
+		.attr = psb6970_globals,
+		.n_attr = ARRAY_SIZE(psb6970_globals),
+	},
 	.attr_port = {
-		      .attr = psb6970_port,
-		      .n_attr = ARRAY_SIZE(psb6970_port),
-		      },
+		.attr = psb6970_port,
+		.n_attr = ARRAY_SIZE(psb6970_port),
+	},
 	.attr_vlan = {
-		      .attr = psb6970_vlan,
-		      .n_attr = ARRAY_SIZE(psb6970_vlan),
-		      },
+		.attr = psb6970_vlan,
+		.n_attr = ARRAY_SIZE(psb6970_vlan),
+	},
 	.get_port_pvid = psb6970_get_pvid,
 	.set_port_pvid = psb6970_set_pvid,
 	.get_vlan_ports = psb6970_get_ports,

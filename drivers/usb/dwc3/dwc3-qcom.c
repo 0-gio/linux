@@ -8,23 +8,17 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/clk.h>
-#include <linux/gpio.h>
 #include <linux/irq.h>
 #include <linux/clk-provider.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
-#if defined(CONFIG_IPQ_DWC3_QTI_EXTCON)
 #include <linux/extcon.h>
-#endif
 #include <linux/of_platform.h>
-#include <linux/of_gpio.h>
 #include <linux/platform_device.h>
 #include <linux/phy/phy.h>
 #include <linux/usb/of.h>
 #include <linux/reset.h>
 #include <linux/iopoll.h>
-#include <linux/regmap.h>
-#include <linux/mfd/syscon.h>
 
 #include "core.h"
 
@@ -72,29 +66,16 @@ struct dwc3_qcom {
 	int			dm_hs_phy_irq;
 	int			ss_phy_irq;
 
-#if defined(CONFIG_IPQ_DWC3_QTI_EXTCON)
 	struct extcon_dev	*edev;
 	struct extcon_dev	*host_edev;
 	struct notifier_block	vbus_nb;
 	struct notifier_block	host_nb;
-
-	bool			vbus_status;
-	bool			id_status;
-	struct work_struct	vbus_work;
-	struct work_struct	host_work;
-	struct workqueue_struct	*dwc3_wq;
-#endif
 
 	const struct dwc3_acpi_pdata *acpi_pdata;
 
 	enum usb_dr_mode	mode;
 	bool			is_suspended;
 	bool			pm_suspended;
-	bool			phy_mux;
-	struct regmap		*phy_mux_map;
-	u32			phy_mux_reg;
-
-	struct gpio_desc *device_power_gpio;
 };
 
 static inline void dwc3_qcom_setbits(void __iomem *base, u32 offset, u32 val)
@@ -121,18 +102,14 @@ static inline void dwc3_qcom_clrbits(void __iomem *base, u32 offset, u32 val)
 	readl(base + offset);
 }
 
-static void dwc3_qcom_vbus_overrride_enable(struct dwc3_qcom *qcom, bool enable)
+static void dwc3_qcom_vbus_override_enable(struct dwc3_qcom *qcom, bool enable)
 {
 	if (enable) {
-		gpiod_set_value(qcom->device_power_gpio, 1);
-
 		dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_SS_PHY_CTRL,
 				  LANE0_PWR_PRESENT);
 		dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
 				  UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL);
 	} else {
-		gpiod_set_value(qcom->device_power_gpio, 0);
-
 		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_SS_PHY_CTRL,
 				  LANE0_PWR_PRESENT);
 		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
@@ -140,64 +117,13 @@ static void dwc3_qcom_vbus_overrride_enable(struct dwc3_qcom *qcom, bool enable)
 	}
 }
 
-#if defined(CONFIG_IPQ_DWC3_QTI_EXTCON)
-static void dwc3_otg_start_peripheral(struct work_struct *w)
-{
-	struct dwc3_qcom *qcom = container_of(w, struct dwc3_qcom, vbus_work);
-	struct dwc3 *dwc = platform_get_drvdata(qcom->dwc3);
-	int ret;
-
-	dwc3_qcom_vbus_overrride_enable(qcom, qcom->vbus_status);
-	if (qcom->vbus_status) {
-		dev_dbg(qcom->dev, "turn on dwc3 gadget\n");
-		dwc3_set_mode(dwc, DWC3_GCTL_PRTCAP_DEVICE);
-		ret = usb_gadget_vbus_connect(&dwc->gadget);
-		if (ret)
-			dev_err(qcom->dev, "%s: vbus connect  failed\n",
-								__func__);
-	} else {
-		dev_dbg(qcom->dev, "turn off dwc3 gadget\n");
-		ret = usb_gadget_vbus_disconnect(&dwc->gadget);
-		if (ret)
-			dev_err(qcom->dev, "%s: vbus disconnect failed\n",
-								__func__);
-	}
-}
-
-static void dwc3_otg_start_host(struct work_struct *w)
-{
-	struct dwc3_qcom *qcom = container_of(w, struct dwc3_qcom, host_work);
-	struct dwc3 *dwc = platform_get_drvdata(qcom->dwc3);
-	int ret;
-
-	dwc3_qcom_vbus_overrride_enable(qcom, qcom->id_status);
-	if (qcom->id_status) {
-		dev_dbg(qcom->dev, "turn on dwc3 host\n");
-		dwc3_set_mode(dwc, DWC3_GCTL_PRTCAP_HOST);
-		ret = dwc3_host_init(dwc);
-		if (ret)
-			dev_err(dwc->dev, "failed to register xHCI device\n");
-
-	} else {
-		dev_dbg(qcom->dev, "turn off dwc3 host\n");
-		dwc3_host_exit(dwc);
-	}
-}
-
-
 static int dwc3_qcom_vbus_notifier(struct notifier_block *nb,
 				   unsigned long event, void *ptr)
 {
 	struct dwc3_qcom *qcom = container_of(nb, struct dwc3_qcom, vbus_nb);
 
-	if (qcom->vbus_status == event)
-		return NOTIFY_DONE;
-
-	qcom->vbus_status = event;
-	queue_work(qcom->dwc3_wq, &qcom->vbus_work);
-
 	/* enable vbus override for device mode */
-	dwc3_qcom_vbus_overrride_enable(qcom, event);
+	dwc3_qcom_vbus_override_enable(qcom, event);
 	qcom->mode = event ? USB_DR_MODE_PERIPHERAL : USB_DR_MODE_HOST;
 
 	return NOTIFY_DONE;
@@ -208,14 +134,8 @@ static int dwc3_qcom_host_notifier(struct notifier_block *nb,
 {
 	struct dwc3_qcom *qcom = container_of(nb, struct dwc3_qcom, host_nb);
 
-	if (qcom->vbus_status == event)
-		return NOTIFY_DONE;
-
-	qcom->vbus_status = event;
-	queue_work(qcom->dwc3_wq, &qcom->vbus_work);
-
 	/* disable vbus override in host mode */
-	dwc3_qcom_vbus_overrride_enable(qcom, !event);
+	dwc3_qcom_vbus_override_enable(qcom, !event);
 	qcom->mode = event ? USB_DR_MODE_HOST : USB_DR_MODE_PERIPHERAL;
 
 	return NOTIFY_DONE;
@@ -269,60 +189,62 @@ static int dwc3_qcom_register_extcon(struct dwc3_qcom *qcom)
 
 	return 0;
 }
-#endif
 
 /* Only usable in contexts where the role can not change. */
 static bool dwc3_qcom_is_host(struct dwc3_qcom *qcom)
 {
-	struct dwc3 *dwc = platform_get_drvdata(qcom->dwc3);
+	struct dwc3 *dwc;
+
+	/*
+	 * FIXME: Fix this layering violation.
+	 */
+	dwc = platform_get_drvdata(qcom->dwc3);
+
+	/* Core driver may not have probed yet. */
+	if (!dwc)
+		return false;
 
 	return dwc->xhci;
 }
 
+static void dwc3_qcom_enable_wakeup_irq(int irq)
+{
+	if (!irq)
+		return;
+
+	enable_irq(irq);
+	enable_irq_wake(irq);
+}
+
+static void dwc3_qcom_disable_wakeup_irq(int irq)
+{
+	if (!irq)
+		return;
+
+	disable_irq_wake(irq);
+	disable_irq_nosync(irq);
+}
+
 static void dwc3_qcom_disable_interrupts(struct dwc3_qcom *qcom)
 {
-	if (qcom->hs_phy_irq) {
-		disable_irq_wake(qcom->hs_phy_irq);
-		disable_irq_nosync(qcom->hs_phy_irq);
-	}
+	dwc3_qcom_disable_wakeup_irq(qcom->hs_phy_irq);
 
-	if (qcom->dp_hs_phy_irq) {
-		disable_irq_wake(qcom->dp_hs_phy_irq);
-		disable_irq_nosync(qcom->dp_hs_phy_irq);
-	}
+	dwc3_qcom_disable_wakeup_irq(qcom->dp_hs_phy_irq);
 
-	if (qcom->dm_hs_phy_irq) {
-		disable_irq_wake(qcom->dm_hs_phy_irq);
-		disable_irq_nosync(qcom->dm_hs_phy_irq);
-	}
+	dwc3_qcom_disable_wakeup_irq(qcom->dm_hs_phy_irq);
 
-	if (qcom->ss_phy_irq) {
-		disable_irq_wake(qcom->ss_phy_irq);
-		disable_irq_nosync(qcom->ss_phy_irq);
-	}
+	dwc3_qcom_disable_wakeup_irq(qcom->ss_phy_irq);
 }
 
 static void dwc3_qcom_enable_interrupts(struct dwc3_qcom *qcom)
 {
-	if (qcom->hs_phy_irq) {
-		enable_irq(qcom->hs_phy_irq);
-		enable_irq_wake(qcom->hs_phy_irq);
-	}
+	dwc3_qcom_enable_wakeup_irq(qcom->hs_phy_irq);
 
-	if (qcom->dp_hs_phy_irq) {
-		enable_irq(qcom->dp_hs_phy_irq);
-		enable_irq_wake(qcom->dp_hs_phy_irq);
-	}
+	dwc3_qcom_enable_wakeup_irq(qcom->dp_hs_phy_irq);
 
-	if (qcom->dm_hs_phy_irq) {
-		enable_irq(qcom->dm_hs_phy_irq);
-		enable_irq_wake(qcom->dm_hs_phy_irq);
-	}
+	dwc3_qcom_enable_wakeup_irq(qcom->dm_hs_phy_irq);
 
-	if (qcom->ss_phy_irq) {
-		enable_irq(qcom->ss_phy_irq);
-		enable_irq_wake(qcom->ss_phy_irq);
-	}
+	dwc3_qcom_enable_wakeup_irq(qcom->ss_phy_irq);
 }
 
 static int dwc3_qcom_suspend(struct dwc3_qcom *qcom)
@@ -420,9 +342,9 @@ static int dwc3_qcom_get_irq(struct platform_device *pdev,
 	int ret;
 
 	if (np)
-		ret = platform_get_irq_byname_optional(pdev, name);
+		ret = platform_get_irq_byname(pdev, name);
 	else
-		ret = platform_get_irq_optional(pdev, num);
+		ret = platform_get_irq(pdev, num);
 
 	return ret;
 }
@@ -439,7 +361,7 @@ static int dwc3_qcom_setup_irq(struct platform_device *pdev)
 		irq_set_status_flags(irq, IRQ_NOAUTOEN);
 		ret = devm_request_threaded_irq(qcom->dev, irq, NULL,
 					qcom_dwc3_resume_irq,
-					IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
+					IRQF_ONESHOT,
 					"qcom_dwc3 HS", qcom);
 		if (ret) {
 			dev_err(qcom->dev, "hs_phy_irq failed: %d\n", ret);
@@ -454,7 +376,7 @@ static int dwc3_qcom_setup_irq(struct platform_device *pdev)
 		irq_set_status_flags(irq, IRQ_NOAUTOEN);
 		ret = devm_request_threaded_irq(qcom->dev, irq, NULL,
 					qcom_dwc3_resume_irq,
-					IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
+					IRQF_ONESHOT,
 					"qcom_dwc3 DP_HS", qcom);
 		if (ret) {
 			dev_err(qcom->dev, "dp_hs_phy_irq failed: %d\n", ret);
@@ -469,7 +391,7 @@ static int dwc3_qcom_setup_irq(struct platform_device *pdev)
 		irq_set_status_flags(irq, IRQ_NOAUTOEN);
 		ret = devm_request_threaded_irq(qcom->dev, irq, NULL,
 					qcom_dwc3_resume_irq,
-					IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
+					IRQF_ONESHOT,
 					"qcom_dwc3 DM_HS", qcom);
 		if (ret) {
 			dev_err(qcom->dev, "dm_hs_phy_irq failed: %d\n", ret);
@@ -484,7 +406,7 @@ static int dwc3_qcom_setup_irq(struct platform_device *pdev)
 		irq_set_status_flags(irq, IRQ_NOAUTOEN);
 		ret = devm_request_threaded_irq(qcom->dev, irq, NULL,
 					qcom_dwc3_resume_irq,
-					IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
+					IRQF_ONESHOT,
 					"qcom_dwc3 SS", qcom);
 		if (ret) {
 			dev_err(qcom->dev, "ss_phy_irq failed: %d\n", ret);
@@ -631,6 +553,7 @@ static int dwc3_qcom_of_register_core(struct platform_device *pdev)
 	if (!qcom->dwc3) {
 		ret = -ENODEV;
 		dev_err(dev, "failed to get dwc3 platform device\n");
+		of_platform_depopulate(dev);
 	}
 
 node_put:
@@ -649,44 +572,13 @@ static const struct dwc3_acpi_pdata sdm845_acpi_pdata = {
 	.ss_phy_irq_index = 2
 };
 
-static int dwc3_qcom_phy_sel(struct dwc3_qcom *qcom)
-{
-	struct of_phandle_args args;
-	int ret;
-
-	ret = of_parse_phandle_with_fixed_args(qcom->dev->of_node,
-			"qcom,phy-mux-regs", 1, 0, &args);
-	if (ret) {
-		dev_err(qcom->dev, "failed to parse qcom,phy-mux-regs\n");
-		return ret;
-	}
-
-	qcom->phy_mux_map = syscon_node_to_regmap(args.np);
-	of_node_put(args.np);
-	if (IS_ERR(qcom->phy_mux_map)) {
-		pr_err("phy mux regs map failed:%ld\n",
-						PTR_ERR(qcom->phy_mux_map));
-		return PTR_ERR(qcom->phy_mux_map);
-	}
-
-	qcom->phy_mux_reg = args.args[0];
-	/*usb phy mux sel*/
-	ret = regmap_write(qcom->phy_mux_map, qcom->phy_mux_reg, 0x1);
-	if (ret) {
-		dev_err(qcom->dev,
-			"Not able to configure phy mux selection:%d\n", ret);
-		return ret;
-	}
-
-	return 0;
-}
-
 static int dwc3_qcom_probe(struct platform_device *pdev)
 {
 	struct device_node	*np = pdev->dev.of_node;
 	struct device		*dev = &pdev->dev;
 	struct dwc3_qcom	*qcom;
 	struct resource		*res, *parent_res = NULL;
+	struct resource		local_res;
 	int			ret, i;
 	bool			ignore_pipe_clk;
 
@@ -704,25 +596,6 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 			return -EINVAL;
 		}
 	}
-
-	qcom->device_power_gpio = devm_gpiod_get_optional(dev, "device-power",
-							  GPIOD_OUT_HIGH);
-
-	qcom->phy_mux = device_property_read_bool(dev,
-				"qcom,multiplexed-phy");
-	if (qcom->phy_mux)
-		dwc3_qcom_phy_sel(qcom);
-
-#if defined(CONFIG_IPQ_DWC3_QTI_EXTCON)
-	INIT_WORK(&qcom->vbus_work, dwc3_otg_start_peripheral);
-	INIT_WORK(&qcom->host_work, dwc3_otg_start_host);
-
-	qcom->dwc3_wq = alloc_ordered_workqueue("dwc3_wq", 0);
-	if (!qcom->dwc3_wq) {
-		pr_err("%s: Unable to create workqueue dwc3_wq\n", __func__);
-		return -ENOMEM;
-	}
-#endif
 
 	qcom->resets = devm_reset_control_array_get_optional_exclusive(dev);
 	if (IS_ERR(qcom->resets)) {
@@ -742,28 +615,22 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	ret = reset_control_deassert(qcom->resets);
 	if (ret) {
 		dev_err(&pdev->dev, "failed to deassert resets, err=%d\n", ret);
-		goto reset_assert;
+		return ret;
 	}
 
 	ret = dwc3_qcom_clk_init(qcom, of_clk_get_parent_count(np));
 	if (ret) {
 		dev_err(dev, "failed to get clocks\n");
-		goto reset_assert;
+		return ret;
 	}
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!res) {
-		dev_err(&pdev->dev, "failed to get memory resource\n");
-		ret = -ENODEV;
-		goto clk_disable;
-	}
 
 	if (np) {
 		parent_res = res;
 	} else {
-		parent_res = kmemdup(res, sizeof(struct resource), GFP_KERNEL);
-		if (!parent_res)
-			return -ENOMEM;
+		memcpy(&local_res, res, sizeof(struct resource));
+		parent_res = &local_res;
 
 		parent_res->start = res->start +
 			qcom->acpi_pdata->qscratch_base_offset;
@@ -800,23 +667,19 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 
 	if (ret) {
 		dev_err(dev, "failed to register DWC3 Core, err=%d\n", ret);
-		goto depopulate;
+		goto clk_disable;
 	}
 
 	qcom->mode = usb_get_dr_mode(&qcom->dwc3->dev);
 
 	/* enable vbus override for device mode */
-	if (qcom->mode == USB_DR_MODE_PERIPHERAL)
-		dwc3_qcom_vbus_overrride_enable(qcom, true);
+	if (qcom->mode != USB_DR_MODE_HOST)
+		dwc3_qcom_vbus_override_enable(qcom, true);
 
-	gpiod_set_value(qcom->device_power_gpio, 0);
-
-#if defined(CONFIG_IPQ_DWC3_QTI_EXTCON)
 	/* register extcon to override sw_vbus on Vbus change later */
 	ret = dwc3_qcom_register_extcon(qcom);
 	if (ret)
 		goto depopulate;
-#endif
 
 	device_init_wakeup(&pdev->dev, 1);
 	qcom->is_suspended = false;
@@ -830,55 +693,38 @@ depopulate:
 	if (np)
 		of_platform_depopulate(&pdev->dev);
 	else
-		platform_device_put(pdev);
+		platform_device_del(qcom->dwc3);
+	platform_device_put(qcom->dwc3);
 clk_disable:
 	for (i = qcom->num_clocks - 1; i >= 0; i--) {
 		clk_disable_unprepare(qcom->clks[i]);
 		clk_put(qcom->clks[i]);
 	}
-reset_assert:
-	reset_control_assert(qcom->resets);
 
-#if defined(CONFIG_IPQ_DWC3_QTI_EXTCON)
-	destroy_workqueue(qcom->dwc3_wq);
-#endif
 	return ret;
 }
 
 static int dwc3_qcom_remove(struct platform_device *pdev)
 {
 	struct dwc3_qcom *qcom = platform_get_drvdata(pdev);
+	struct device_node *np = pdev->dev.of_node;
 	struct device *dev = &pdev->dev;
-	int i, ret;
+	int i;
 
-#if defined(CONFIG_IPQ_DWC3_QTI_EXTCON)
-	extcon_unregister_notifier(qcom->edev, EXTCON_USB, &qcom->vbus_nb);
-	extcon_unregister_notifier(qcom->host_edev, EXTCON_USB_HOST,
-				   &qcom->host_nb);
-	destroy_workqueue(qcom->dwc3_wq);
-#endif
-	of_platform_depopulate(dev);
-
-	reset_control_assert(qcom->resets);
-
-	if (qcom->phy_mux) {
-		/*usb phy mux deselection*/
-		ret = regmap_write(qcom->phy_mux_map, qcom->phy_mux_reg,
-					0x0);
-		if (ret)
-			dev_err(qcom->dev,
-			  "Not able to configure phy mux selection:%d\n", ret);
-	}
-
-	pm_runtime_allow(dev);
-	pm_runtime_disable(dev);
+	if (np)
+		of_platform_depopulate(&pdev->dev);
+	else
+		platform_device_del(qcom->dwc3);
+	platform_device_put(qcom->dwc3);
 
 	for (i = qcom->num_clocks - 1; i >= 0; i--) {
-		if (!qcom->is_suspended)
-			clk_disable_unprepare(qcom->clks[i]);
+		clk_disable_unprepare(qcom->clks[i]);
 		clk_put(qcom->clks[i]);
 	}
 	qcom->num_clocks = 0;
+
+	pm_runtime_allow(dev);
+	pm_runtime_disable(dev);
 
 	return 0;
 }
@@ -932,10 +778,6 @@ static const struct of_device_id dwc3_qcom_of_match[] = {
 	{ .compatible = "qcom,msm8996-dwc3" },
 	{ .compatible = "qcom,msm8998-dwc3" },
 	{ .compatible = "qcom,sdm845-dwc3" },
-	{ .compatible = "qcom,ipq6018-dwc3" },
-	{ .compatible = "qcom,ipq807x-dwc3" },
-	{ .compatible = "qcom,ipq5018-dwc3" },
-	{ .compatible = "qcom,ipq9574-dwc3" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, dwc3_qcom_of_match);

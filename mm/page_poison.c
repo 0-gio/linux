@@ -88,9 +88,6 @@ static void check_poison_mem(unsigned char *mem, size_t bytes)
 	else
 		pr_err("pagealloc: memory corruption\n");
 
-    // Also print phys start and end adresses
-    pr_err("Physical mem range: 0x%08x -- 0x%08x\n", virt_to_phys(start), virt_to_phys(end));
-
 	print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16, 1, start,
 			end - start + 1, 1);
 	dump_stack();

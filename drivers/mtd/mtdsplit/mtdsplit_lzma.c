@@ -19,8 +19,8 @@
 
 #include "mtdsplit.h"
 
-#define LZMA_NR_PARTS		2
-#define LZMA_PROPERTIES_SIZE	5
+#define LZMA_NR_PARTS 2
+#define LZMA_PROPERTIES_SIZE 5
 
 struct lzma_header {
 	u8 props[LZMA_PROPERTIES_SIZE];
@@ -40,7 +40,7 @@ static int mtdsplit_parse_lzma(struct mtd_info *master,
 	int err;
 
 	hdr_len = sizeof(hdr);
-	err = mtd_read(master, 0, hdr_len, &retlen, (void *) &hdr);
+	err = mtd_read(master, 0, hdr_len, &retlen, (void *)&hdr);
 	if (err)
 		return err;
 

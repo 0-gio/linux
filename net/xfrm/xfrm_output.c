@@ -15,6 +15,12 @@
 #include <net/dst.h>
 #include <net/inet_ecn.h>
 #include <net/xfrm.h>
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+#include <ecnt_hook/ecnt_hook_ipsec.h>
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+#include <ecnt_hook/ecnt_hook_crypto.h>
+#endif
 #include <linux/indirect_call_wrapper.h>
 #include <avm/pa/avm_pa.h>
 
@@ -197,11 +203,20 @@ static int xfrm4_tunnel_encap_add(struct xfrm_state *x, struct sk_buff *skb)
 	struct dst_entry *dst = skb_dst(skb);
 	struct iphdr *top_iph;
 	int flags;
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	int header_len;
+#endif
 
 	skb_set_inner_network_header(skb, skb_network_offset(skb));
 	skb_set_inner_transport_header(skb, skb_transport_offset(skb));
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	header_len = x->props.header_len;
+	CRYPTO_API_GET_XFRM_HEADER_LEN(ECNT_CRYPTO, x, &header_len);
+	skb_set_network_header(skb, -header_len);
+#else
 	skb_set_network_header(skb, -x->props.header_len);
+#endif
 	skb->mac_header = skb->network_header +
 			  offsetof(struct iphdr, protocol);
 	skb->transport_header = skb->network_header + sizeof(*top_iph);
@@ -399,6 +414,14 @@ static int xfrm_outer_mode_output(struct xfrm_state *x, struct sk_buff *skb)
 
 	return -EOPNOTSUPP;
 }
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+/* xfrm_outer_mode_output is a static function, so make a function to export it */
+int arht_xfrm_outer_mode_output(struct xfrm_state *x, struct sk_buff *skb)
+{
+	return xfrm_outer_mode_output(x, skb);
+}
+EXPORT_SYMBOL(arht_xfrm_outer_mode_output);
+#endif
 
 #if IS_ENABLED(CONFIG_NET_PKTGEN)
 int pktgen_xfrm_outer_mode_output(struct xfrm_state *x, struct sk_buff *skb)
@@ -416,6 +439,12 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 
 	if (err <= 0)
 		goto resume;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	err = CRYPTO_API_ESP_OUTPUT_PT_LEARN(ECNT_CRYPTO, x, skb);
+	if (err != ECNT_CONTINUE)
+		return err;
+#endif
 
 	do {
 		err = xfrm_skb_check_space(skb);
@@ -469,8 +498,19 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 		} else {
 			/* Inner headers are invalid now. */
 			skb->encapsulation = 0;
-
-			err = x->type->output(x, skb);
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+			if ((x->alg_soe_support == ALG_SOE_SUPPORT) && (x->props.mode == XFRM_MODE_TUNNEL)) {
+				err = IPSEC_API_SEND_PACKET_TO_SOE(skb, x, ENCR_DIR);
+				if (err == ECNT_HOOK_ERROR) {
+					err = NET_XMIT_DROP;
+					goto error_nolock;
+				}
+			} else {
+#endif
+				err = x->type->output(x, skb);
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+			}
+#endif
 			if (err == -EINPROGRESS)
 				goto out;
 		}
@@ -604,7 +644,7 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
 		xfrm_state_hold(x);
 
 		if (skb_is_gso(skb)) {
-			if (skb->inner_protocol)
+			if (skb->inner_protocol && x->props.mode == XFRM_MODE_TUNNEL)
 				return xfrm_output_gso(net, sk, skb);
 
 			skb_shinfo(skb)->gso_type |= SKB_GSO_ESP;
