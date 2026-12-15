@@ -80,6 +80,11 @@ register struct thread_info *__current_thread_info __asm__("$28");
 #define THREAD_SIZE_ORDER (0)
 #endif
 
+#ifdef CONFIG_THREAD_SIZE_ORDER
+#undef THREAD_SIZE_ORDER
+#define THREAD_SIZE_ORDER (CONFIG_THREAD_SIZE_ORDER)
+#endif /*--- #ifdef CONFIG_THREAD_SIZE_ORDER ---*/
+
 #define THREAD_SIZE (PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_MASK (THREAD_SIZE - 1UL)
 

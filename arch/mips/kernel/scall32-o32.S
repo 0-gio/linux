@@ -263,7 +263,11 @@ einval:	li	v0, -ENOSYS
 	sys	sys_setuid		1
 	sys	sys_getuid		0
 	sys	sys_stime		1	/* 4025 */
+#ifdef CONFIG_ATH_2X8
+	sys	sys_ni_syscall		0	/* was sys_fstat */
+#else /* CONFIG_ATH_2X8 */
 	sys	sys_ptrace		4
+#endif /* CONFIG_ATH_2X8 */
 	sys	sys_alarm		1
 	sys	sys_ni_syscall		0	/* was sys_fstat */
 	sys	sys_pause		0

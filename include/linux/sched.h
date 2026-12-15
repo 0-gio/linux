@@ -159,16 +159,13 @@ extern void
 print_cfs_rq(struct seq_file *m, int cpu, struct cfs_rq *cfs_rq);
 #else
 static inline void
-proc_sched_show_task(struct task_struct *p, struct seq_file *m)
-{
-}
-static inline void proc_sched_set_task(struct task_struct *p)
-{
-}
+proc_sched_show_task(struct task_struct *p __attribute__ ((unused)), struct seq_file *m __attribute__ ((unused)))
+{ }
+static inline void proc_sched_set_task(struct task_struct *p __attribute__ ((unused)))
+{ }
 static inline void
-print_cfs_rq(struct seq_file *m, int cpu, struct cfs_rq *cfs_rq)
-{
-}
+print_cfs_rq(struct seq_file *m __attribute__ ((unused)), int cpu __attribute__ ((unused)), struct cfs_rq *cfs_rq __attribute__ ((unused)))
+{ }
 #endif
 
 extern unsigned long long time_sync_thresh;
@@ -269,7 +266,7 @@ extern cpumask_var_t nohz_cpu_mask;
 extern int select_nohz_load_balancer(int cpu);
 extern int get_nohz_load_balancer(void);
 #else
-static inline int select_nohz_load_balancer(int cpu)
+static inline int select_nohz_load_balancer(int cpu __attribute__ ((unused)))
 {
 	return 0;
 }
@@ -628,6 +625,9 @@ struct signal_struct {
 	cputime_t utime, stime, cutime, cstime;
 	cputime_t gtime;
 	cputime_t cgtime;
+#ifndef CONFIG_VIRT_CPU_ACCOUNTING
+	cputime_t prev_utime, prev_stime;
+#endif
 	unsigned long nvcsw, nivcsw, cnvcsw, cnivcsw;
 	unsigned long min_flt, maj_flt, cmin_flt, cmaj_flt;
 	unsigned long inblock, oublock, cinblock, coublock;
@@ -864,7 +864,10 @@ static inline int sd_balance_for_mc_power(void)
 	if (sched_smt_power_savings)
 		return SD_POWERSAVINGS_BALANCE;
 
-	return SD_PREFER_SIBLING;
+	if (!sched_mc_power_savings)
+		return SD_PREFER_SIBLING;
+
+	return 0;
 }
 
 static inline int sd_balance_for_package_power(void)
@@ -1033,8 +1036,8 @@ unsigned long default_scale_smt_power(struct sched_domain *sd, int cpu);
 struct sched_domain_attr;
 
 static inline void
-partition_sched_domains(int ndoms_new, struct cpumask *doms_new,
-			struct sched_domain_attr *dattr_new)
+partition_sched_domains(int ndoms_new __attribute__ ((unused)), struct cpumask *doms_new __attribute__ ((unused)),
+			struct sched_domain_attr *dattr_new __attribute__ ((unused)))
 {
 }
 #endif	/* !CONFIG_SMP */
@@ -1046,7 +1049,7 @@ struct io_context;			/* See blkdev.h */
 #ifdef ARCH_HAS_PREFETCH_SWITCH_STACK
 extern void prefetch_stack(struct task_struct *t);
 #else
-static inline void prefetch_stack(struct task_struct *t) { }
+static inline void prefetch_stack(struct task_struct *t __attribute__ ((unused))) { }
 #endif
 
 struct audit_context;		/* See audit.c */
@@ -1509,6 +1512,7 @@ struct task_struct {
 	int latency_record_count;
 	struct latency_record latency_record[LT_SAVECOUNT];
 #endif
+    unsigned int pg_faults;
 	/*
 	 * time slack values; these are used to round up poll() and
 	 * select() etc timeout values. These are in nanoseconds.
@@ -1538,7 +1542,6 @@ struct task_struct {
 	/* bitmask of trace recursion */
 	unsigned long trace_recursion;
 #endif /* CONFIG_TRACING */
-	unsigned long stack_start;
 };
 
 /* Future-safe accessor for struct task_struct's cpus_allowed. */
@@ -1723,6 +1726,7 @@ static inline void put_task_struct(struct task_struct *t)
 extern cputime_t task_utime(struct task_struct *p);
 extern cputime_t task_stime(struct task_struct *p);
 extern cputime_t task_gtime(struct task_struct *p);
+extern void thread_group_times(struct task_struct *p, cputime_t *ut, cputime_t *st);
 
 /*
  * Per process flags
@@ -1800,7 +1804,7 @@ static inline void rcu_copy_process(struct task_struct *p)
 
 #else
 
-static inline void rcu_copy_process(struct task_struct *p)
+static inline void rcu_copy_process(struct task_struct *p __attribute__ ((unused)))
 {
 }
 
@@ -1810,7 +1814,7 @@ static inline void rcu_copy_process(struct task_struct *p)
 extern int set_cpus_allowed_ptr(struct task_struct *p,
 				const struct cpumask *new_mask);
 #else
-static inline int set_cpus_allowed_ptr(struct task_struct *p,
+static inline int set_cpus_allowed_ptr(struct task_struct *p __attribute__ ((unused)),
 				       const struct cpumask *new_mask)
 {
 	if (!cpumask_test_cpu(0, new_mask))
@@ -1850,7 +1854,7 @@ static inline void sched_clock_idle_sleep_event(void)
 {
 }
 
-static inline void sched_clock_idle_wakeup_event(u64 delta_ns)
+static inline void sched_clock_idle_wakeup_event(u64 delta_ns __attribute__ ((unused)))
 {
 }
 #else
@@ -1890,7 +1894,7 @@ extern void sched_idle_next(void);
 #if defined(CONFIG_NO_HZ) && defined(CONFIG_SMP)
 extern void wake_up_idle_cpu(int cpu);
 #else
-static inline void wake_up_idle_cpu(int cpu) { }
+static inline void wake_up_idle_cpu(int cpu __attribute__ ((unused))) { }
 #endif
 
 extern unsigned int sysctl_sched_latency;
@@ -2022,7 +2026,7 @@ extern void wake_up_new_task(struct task_struct *tsk,
 #ifdef CONFIG_SMP
  extern void kick_process(struct task_struct *tsk);
 #else
- static inline void kick_process(struct task_struct *tsk) { }
+ static inline void kick_process(struct task_struct *tsk __attribute__ ((unused))) { }
 #endif
 extern void sched_fork(struct task_struct *p, int clone_flags);
 extern void sched_dead(struct task_struct *p);
@@ -2157,9 +2161,9 @@ extern char *get_task_comm(char *to, struct task_struct *tsk);
 extern void wait_task_context_switch(struct task_struct *p);
 extern unsigned long wait_task_inactive(struct task_struct *, long match_state);
 #else
-static inline void wait_task_context_switch(struct task_struct *p) {}
-static inline unsigned long wait_task_inactive(struct task_struct *p,
-					       long match_state)
+static inline void wait_task_context_switch(struct task_struct *p __attribute__ ((unused))) {}
+static inline unsigned long wait_task_inactive(struct task_struct *p __attribute__ ((unused)),
+					       long match_state __attribute__ ((unused)))
 {
 	return 1;
 }
@@ -2409,7 +2413,7 @@ extern int __cond_resched_softirq(void);
  * task waiting?: (technically does not depend on CONFIG_PREEMPT,
  * but a general need for low latency)
  */
-static inline int spin_needbreak(spinlock_t *lock)
+static inline int spin_needbreak(spinlock_t *lock __attribute__ ((unused)))
 {
 #ifdef CONFIG_PREEMPT
 	return spin_is_contended(lock);
@@ -2431,7 +2435,7 @@ static inline void thread_group_cputime_init(struct signal_struct *sig)
 	sig->cputimer.running = 0;
 }
 
-static inline void thread_group_cputime_free(struct signal_struct *sig)
+static inline void thread_group_cputime_free(struct signal_struct *sig __attribute__ ((unused)))
 {
 }
 
@@ -2460,12 +2464,12 @@ extern void set_task_cpu(struct task_struct *p, unsigned int cpu);
 
 #else
 
-static inline unsigned int task_cpu(const struct task_struct *p)
+static inline unsigned int task_cpu(const struct task_struct *p __attribute__ ((unused)))
 {
 	return 0;
 }
 
-static inline void set_task_cpu(struct task_struct *p, unsigned int cpu)
+static inline void set_task_cpu(struct task_struct *p __attribute__ ((unused)), unsigned int cpu __attribute__ ((unused)))
 {
 }
 
@@ -2479,8 +2483,8 @@ __trace_special(void *__tr, void *__data,
 		unsigned long arg1, unsigned long arg2, unsigned long arg3);
 #else
 static inline void
-__trace_special(void *__tr, void *__data,
-		unsigned long arg1, unsigned long arg2, unsigned long arg3)
+__trace_special(void *__tr __attribute__ ((unused)), void *__data __attribute__ ((unused)),
+		unsigned long arg1 __attribute__ ((unused)), unsigned long arg2 __attribute__ ((unused)), unsigned long arg3 __attribute__ ((unused)))
 {
 }
 #endif
@@ -2540,19 +2544,19 @@ static inline void inc_syscw(struct task_struct *tsk)
 	tsk->ioac.syscw++;
 }
 #else
-static inline void add_rchar(struct task_struct *tsk, ssize_t amt)
+static inline void add_rchar(struct task_struct *tsk __attribute__ ((unused)), ssize_t amt __attribute__ ((unused)))
 {
 }
 
-static inline void add_wchar(struct task_struct *tsk, ssize_t amt)
+static inline void add_wchar(struct task_struct *tsk __attribute__ ((unused)), ssize_t amt __attribute__ ((unused)))
 {
 }
 
-static inline void inc_syscr(struct task_struct *tsk)
+static inline void inc_syscr(struct task_struct *tsk __attribute__ ((unused)))
 {
 }
 
-static inline void inc_syscw(struct task_struct *tsk)
+static inline void inc_syscw(struct task_struct *tsk __attribute__ ((unused)))
 {
 }
 #endif
@@ -2572,11 +2576,11 @@ extern void task_oncpu_function_call(struct task_struct *p,
 extern void mm_update_next_owner(struct mm_struct *mm);
 extern void mm_init_owner(struct mm_struct *mm, struct task_struct *p);
 #else
-static inline void mm_update_next_owner(struct mm_struct *mm)
+static inline void mm_update_next_owner(struct mm_struct *mm __attribute__ ((unused)))
 {
 }
 
-static inline void mm_init_owner(struct mm_struct *mm, struct task_struct *p)
+static inline void mm_init_owner(struct mm_struct *mm __attribute__ ((unused)), struct task_struct *p __attribute__ ((unused)))
 {
 }
 #endif /* CONFIG_MM_OWNER */
