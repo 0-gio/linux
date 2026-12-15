@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPMAC_IF_H_
 #define _CPMAC_IF_H_
 
@@ -37,9 +36,9 @@
 #if defined(CONFIG_MIPS_UR8)
 #include <asm/mach-ur8/hw_nwss.h>
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-#if defined(CONFIG_FUSIV_VX180)
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
 #include "cpmac_fusiv_if.h"
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
 
 typedef enum {
   CPMAC_ERR_NOERR = 0,
@@ -72,13 +71,14 @@ typedef struct {
 } cpmac_capabilities_t;
 
 typedef struct {
-#   if defined(CONFIG_FUSIV_VX180)
+#   if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
     struct {
-        void               *port;
-        fusiv_mdio_read_t   mdio_read;
-        fusiv_mdio_write_t  mdio_write;
+        void                   *port;
+        fusiv_mdio_read_t       mdio_read;
+        fusiv_mdio_write_t      mdio_write;
+        fusiv_set_port_speed_t  set_port_speed;
     } fusiv;
-#   endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
+#   endif /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
 #   if defined(CONFIG_ARCH_PUMA5)
 #   endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 #   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))
@@ -88,6 +88,10 @@ typedef struct {
     unsigned int intr;
     unsigned int inst;
     struct cpphy_cppi_struct *cppi;
+    struct {
+        int           handle;
+        unsigned char on;
+    } led[CPMAC_MAX_LED_HANDLES];
     int irq_pace_handle;
     char irq_pace_value;
     struct net_device *owner;
@@ -200,6 +204,10 @@ cpmac_err_t cpmac_if_control_ind (cpmac_priv_t *cpmac_priv, cpmac_control_ind_t 
 
 /*--- cpphy driver informs about end of teardown ---*/
 cpmac_err_t cpmac_if_teardown_complete (cpmac_priv_t *cpmac_priv);
+
+#ifdef CONFIG_AVM_PA
+void cpmac_pa_dev_transmit(void *arg, struct sk_buff *skb);
 #endif
 
+#endif
 

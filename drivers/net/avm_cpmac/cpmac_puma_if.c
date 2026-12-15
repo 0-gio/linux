@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,...,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 #if defined(CONFIG_ARCH_PUMA5)
 
@@ -34,6 +33,10 @@
 #include <asm/mach_avm.h>
 #include "cpphy_mgmt.h"
 #include <mach/hw_gpio.h>
+#include <linux/ar_reg.h>
+#ifdef CONFIG_INET_LRO 
+#include <linux/inet_lro.h>
+#endif
 #include "../avalanche_cpgmac_f/mdio.h"
 #include "../avalanche_cpgmac_f/cpgmac_f_NetLx.h"
 
@@ -62,7 +65,7 @@ static struct resource cpmac_resource_mdio_switch_gpio = {
 
 static struct mdio_regs *MDIO = (struct mdio_regs *)&(*(volatile unsigned int *) AVALANCHE_MDIO_BASE);
 cpmac_priv_t puma_cpmac_priv;
-void * puma_phy_dev = NULL;
+void *puma_phy_dev = NULL;
 extern cpmac_global_t cpmac_global;
 
 /*------------------------------------------------------------------------------------------*\
@@ -76,21 +79,30 @@ void cpmac_puma_init(struct net_device *dev __attribute__ ((unused)),
         puma_phy_dev = phy_dev;
     }
     cpmac_global.cpphy[0].cpmac_priv = &puma_cpmac_priv;
-    if(request_resource(&gpio_resource, &cpmac_resource_mdio_switch_gpio)) {
-        DEB_ERR("[%s] GPIO resource not available!\n", __FUNCTION__);
+
+    if(cpmac_global.cpphy[0].config->type == CPMAC_PHY_TYPE_AR8316) {
+        if(request_resource(&gpio_resource, &cpmac_resource_mdio_switch_gpio)) {
+            DEB_ERR("[%s] GPIO resource not available!\n", __FUNCTION__);
+        }
+        local_irq_disable();
+        avm_gpio_ctrl(CPMAC_MAGPIE_MDC, GPIO_PIN, GPIO_OUTPUT_PIN);
+        avm_gpio_out_bit(CPMAC_MAGPIE_MDC, 0);
+        avm_gpio_ctrl(CPMAC_MAGPIE_MDIO, GPIO_PIN, GPIO_OUTPUT_PIN);
+        avm_gpio_out_bit(CPMAC_MAGPIE_MDIO, 1);
+        avm_gpio_ctrl(CPMAC_MAGPIE_RESET, GPIO_PIN, GPIO_OUTPUT_PIN);
+        avm_gpio_out_bit(CPMAC_MAGPIE_RESET, 0);
+        local_irq_enable();
+        msleep(1000);
     }
-    local_irq_disable();
-    avm_gpio_ctrl(CPMAC_MAGPIE_MDC, GPIO_PIN, GPIO_OUTPUT_PIN);
-    avm_gpio_out_bit(CPMAC_MAGPIE_MDC, 0);
-    avm_gpio_ctrl(CPMAC_MAGPIE_MDIO, GPIO_PIN, GPIO_OUTPUT_PIN);
-    avm_gpio_out_bit(CPMAC_MAGPIE_MDIO, 1);
-    avm_gpio_ctrl(CPMAC_MAGPIE_RESET, GPIO_PIN, GPIO_OUTPUT_PIN);
-    avm_gpio_out_bit(CPMAC_MAGPIE_RESET, 0);
-    local_irq_enable();
-    msleep(1000);
+    cpmac_global.cpphy[0].mdio.switch_config.mdio_target = CPMAC_MDIO_TARGET_SWITCH;
 
     cpmac_global.cpphy[0].f->cpmac_transfer_startstop = cpmac_puma_transfer_startstop;
+
     cpphy_mdio_init(&cpmac_global.cpphy[0]);
+
+    if(cpmac_global.cpphy[0].config->type == CPMAC_PHY_TYPE_AR8316) {
+        ar_ar8316_mac5_enable(&cpmac_global.cpphy[0].mdio, 0);
+    }
 }
 EXPORT_SYMBOL(cpmac_puma_init);
 
@@ -99,9 +111,14 @@ EXPORT_SYMBOL(cpmac_puma_init);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_puma_set_dev(struct net_device *dev) {
-    DEB_TRC("[%s]\n", __FUNCTION__);
+    DEB_TRC("[%s] '%s'\n", __FUNCTION__, dev->name);
     puma_cpmac_priv.owner = dev;
 }
+
+struct net_device *cpmac_puma_get_dev(void) {
+   return puma_cpmac_priv.owner;
+}
+
 EXPORT_SYMBOL(cpmac_puma_set_dev);
 
 
@@ -110,16 +127,23 @@ EXPORT_SYMBOL(cpmac_puma_set_dev);
 void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value) {
     cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
 
+    if(cpmac_global.cpphy[0].config->type != CPMAC_PHY_TYPE_AR8316) {
+        return;
+    }
+
     if(   (value == CPMAC_MAGPIE_RESET_ON)
        || (value == CPMAC_MAGPIE_RESET_PULSE)) {
         DEB_INFOTRC("[%s] Putting Magpie into reset\n", __FUNCTION__);
         mdio->switch_config.magpie_reset = CPMAC_MAGPIE_RESET_ON;
         avm_gpio_out_bit(CPMAC_MAGPIE_RESET, 0);
+        ar_ar8316_mac5_enable(mdio, 0);
         msleep(1000);
     }
     if(   (value == CPMAC_MAGPIE_RESET_OFF)
        || (value == CPMAC_MAGPIE_RESET_PULSE)) {
         DEB_INFOTRC("[%s] Getting Magpie out of reset\n", __FUNCTION__);
+        ar_ar8316_mac5_enable(mdio, 1);
+        msleep(500);
         avm_gpio_out_bit(CPMAC_MAGPIE_RESET, 1);
         msleep(500);
         mdio->switch_config.magpie_reset = CPMAC_MAGPIE_RESET_OFF;
@@ -261,21 +285,17 @@ unsigned int cpphy_mdio_user_access_read(cpphy_mdio_t  *mdio __attribute__ ((unu
 #endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 
 
-#if defined(CONFIG_FUSIV_VX180)
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpmac_set_puma_port(sra_port_t *pPort) {
-    puma_cpmac_priv.vx180_port = pPort;
-    cpmac_puma_init();
-}
-EXPORT_SYMBOL(cpmac_set_puma_port);
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
-
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_puma_transfer_startstop(unsigned int start) {
     cpmac_global.cpphy[0].mdio.switch_config.is_being_configured = start ? 0 : 1;
+    if(puma_cpmac_priv.owner) {
+        if(start) {
+            netif_start_queue(puma_cpmac_priv.owner);
+        } else {
+            netif_stop_queue(puma_cpmac_priv.owner);
+        }
+    }
 }
 
 
@@ -290,16 +310,44 @@ EXPORT_SYMBOL(cpmac_puma_set_puma_functions);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_puma_open(void) {
-    cpmac_global.cpphy[0].is_open = 1;
+    DEB_INFOTRC("[%s]\n", __FUNCTION__);
+
+    if(cpmac_global.cpphy[0].is_open == 0) {
+        cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
+
+        cpmac_global.cpphy[0].is_open = 1;
+
+        /* TODO Find cleaner solution for the power on */
+        cpphy_mgmt_work_stop(&cpmac_global.cpphy[0].mdio);
+        cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_ON);
+        cpphy_mgmt_process_global_power(&cpmac_global.cpphy[0].mdio);
+        cpphy_mgmt_work_start(&cpmac_global.cpphy[0].mdio);
+        cpphy_mgmt_work_schedule(&cpmac_global.cpphy[0].mdio, 0, 0);
+
+        if(strcmp(puma_cpmac_priv.owner->name, "eth0") == 0) {
+            mdio->switch_config.devices = 1;
+            mdio->switch_config.device[0].net_device = puma_cpmac_priv.owner;
+            mdio->switch_config.device[0].portset = 0x1;
+        }
+    }
+}
+EXPORT_SYMBOL(cpmac_puma_open);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_puma_close(void) {
+    DEB_INFOTRC("[%s]\n", __FUNCTION__);
+
+    cpmac_global.cpphy[0].is_open = 0;
 
     /* TODO Find cleaner solution for the power on */
     cpphy_mgmt_work_stop(&cpmac_global.cpphy[0].mdio);
-    cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_ON);
+    cpphy_mgmt_global_power_set(CPPHY_POWER_GLOBAL_OFF);
     cpphy_mgmt_process_global_power(&cpmac_global.cpphy[0].mdio);
     cpphy_mgmt_work_start(&cpmac_global.cpphy[0].mdio);
-    cpphy_mgmt_work_schedule(&cpmac_global.cpphy[0].mdio, CPMAC_WORK_TICK, 0);
+    cpphy_mgmt_work_schedule(&cpmac_global.cpphy[0].mdio, 0, 0);
 }
-EXPORT_SYMBOL(cpmac_puma_open);
+EXPORT_SYMBOL(cpmac_puma_close);
 
 #ifdef CONFIG_TI_DEVICE_PROTOCOL_HANDLING
 extern int ti_protocol_handler (struct net_device* dev, struct sk_buff *skb);
@@ -310,15 +358,25 @@ extern int ti_protocol_handler (struct net_device* dev, struct sk_buff *skb);
 \*------------------------------------------------------------------------------------------*/
 void cpmac_puma_if_rx(struct sk_buff *skb) {
     cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
-    unsigned char port, is_wan = 0;
+    unsigned char port = 0xff, is_wan = 0;
     struct net_device *p_dev;
-    /*--- int hlen = skb->data - skb->mac.raw; ---*/
+#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+#   if(LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28))
+    int hlen = skb->data - skb->mac.raw;
+#   else /*--- #if(LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)) ---*/
+    int hlen = skb->data - skb_mac_header(skb);
+#   endif /*--- #else ---*/ /*--- #if(LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)) ---*/
+#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
     if(mdio->switch_config.is_being_configured) {
         dev_kfree_skb_any(skb);
         /* TODO Count the dropped packets */
         return;
     }
+#   ifdef CONFIG_AVM_PA
+    if(avm_pa_dev_receive(AVM_PA_DEVINFO(puma_cpmac_priv.owner), skb) == 0)
+        return; /* skb accelerated */
+#   endif /*--- #ifdef CONFIG_AVM_PA ---*/
     if(mdio->f->get_phy_port) {
         port = mdio->f->get_phy_port(mdio, skb);
         if(port == 100) {
@@ -354,23 +412,47 @@ void cpmac_puma_if_rx(struct sk_buff *skb) {
         } else {
             skb->dev = puma_cpmac_priv.owner;
         }
-        /*--- DEB_TRC("[%s] p%u - %u (%s): %u %:24B ... \n", ---*/ 
-        /*--- __FUNCTION__, ---*/
-        /*--- port, ---*/ 
-        /*--- mdio->switch_config.map_port_to_dev[port], ---*/
-        /*--- skb->dev->name, ---*/
-        /*--- skb->len, ---*/ 
-        /*--- skb->mac.raw); ---*/
+        DEB_DEBUG("[%s] p%u - dev %u (%p) (%s): %u %*pB ... \n", 
+        __FUNCTION__,
+        port, 
+        mdio->switch_config.map_port_to_dev[port],
+        skb->dev,
+        skb->dev->name,
+        skb->len, 
+        min(24u, skb->len), 
+        skb->data);
 
     }
 
-    /*--- skb_push(skb, hlen); ---*/
-    /*--- mcfw_snoop_recv(&puma_cpmac_priv.vx180_priv->mcfwdrv, (skb->uniq_id >> 24) & 0xff, skb); ---*/
-    /*--- skb_pull(skb, hlen); ---*/
-    if(is_wan && mdio->switch_config.wan_receive_function) {
-        mdio->switch_config.wan_receive_function(skb);
+    if((port < AVM_CPMAC_MAX_PORTS) && (cpmac_global.ffw_rx_ptr[port] != NULL)) {
+        DEB_DEBUG("[%s] fast forwarding packet for port %u\n", __FUNCTION__, port);
+        cpmac_global.ffw_rx_ptr[port](skb);
+
+#if 0
+    } else if (port == 5) {
+        extern void wlanni_packet_received(struct sk_buff *);
+        skb->dev = 0;
+        wlanni_packet_received(skb);
+#endif
     } else {
+#       if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+        if(port == 0xff) {
+            port = 0;
+        }
+        skb_push(skb, hlen);
+        mcfw_snoop_recv(cpmac_mcfw_netdrv, port, skb);
+        skb_pull(skb, hlen);
+#       endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+#       ifdef CONFIG_INET_LRO 
+        if(skb->dev->features & NETIF_F_LRO) {
+            CpmacNetDevice *hDDA = netdev_priv(skb->dev);
+            lro_receive_skb(&hDDA->lro_mgr, skb, (void *) hDDA);
+        } else {
+            netif_receive_skb(skb);
+        }
+#       else /*--- #ifdef CONFIG_INET_LRO ---*/ 
         netif_receive_skb(skb);
+#       endif /*--- #else ---*/ /*--- #ifdef CONFIG_INET_LRO ---*/ 
     }
 }
 EXPORT_SYMBOL(cpmac_puma_if_rx);
@@ -407,20 +489,20 @@ int cpmac_puma_ioctl(struct net_device *dev __attribute__ ((unused)),
 EXPORT_SYMBOL(cpmac_puma_ioctl);
 
 
-#if 0
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned short cpmac_puma_portset_to_vlan(mcfw_portset portset) {
-    unsigned short vid;
-    portset &= AVM_CPMAC_MAX_PORTSET;
-    vid = cpmac_global.cpphy[0].mdio.switch_config.map_portset_out[portset];
-    if(vid == 0) {
-        DEB_ERR("[%s] The portset %#x spans more than one device!\n", __FUNCTION__, (unsigned int) portset);
-    }
-    return vid;
+unsigned int cpmac_register_magpie_receive(cpmac_fast_forward_rx_func_ptr magpie_receive) {
+    return cpphy_switch_register_ffw_port(magpie_receive, CPMAC_PUMA_MAGPIE_PORT);
 }
-EXPORT_SYMBOL(cpmac_puma_portset_to_vlan);
-#endif /*--- #if 0 ---*/
+EXPORT_SYMBOL(cpmac_register_magpie_receive);
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_unregister_magpie_receive(void) {
+    cpphy_switch_unregister_ffw_port(CPMAC_PUMA_MAGPIE_PORT);
+}
+EXPORT_SYMBOL(cpmac_unregister_magpie_receive);
 
 
 /*------------------------------------------------------------------------------------------*\

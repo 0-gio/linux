@@ -1,1 +1,1 @@
-cmd_fs/squashfs/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7322-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o fs/squashfs/built-in.o fs/squashfs/squashfs.o 
+cmd_fs/squashfs/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ld  -m elf32ltsmip   -r -o fs/squashfs/built-in.o fs/squashfs/squashfs.o 

@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
