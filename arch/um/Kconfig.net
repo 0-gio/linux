@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0
 
 menu "UML Network Devices"
 	depends on NET
@@ -158,7 +157,7 @@ config UML_NET_MCAST
 
 config UML_NET_PCAP
 	bool "pcap transport"
-	depends on UML_NET
+	depends on UML_NET && EXPERIMENTAL
 	help
 	The pcap transport makes a pcap packet stream on the host look
 	like an ethernet device inside UML.  This is useful for making

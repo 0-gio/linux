@@ -10,6 +10,7 @@
 
 #include <linux/gfp.h>
 #include <linux/kernel.h>
+#include <linux/init.h>
 #include <linux/tty.h>
 #include <linux/module.h>
 #include <linux/usb.h>
@@ -17,7 +18,7 @@
 
 #define USB_DEBUG_MAX_PACKET_SIZE	8
 #define USB_DEBUG_BRK_SIZE		8
-static const char USB_DEBUG_BRK[USB_DEBUG_BRK_SIZE] = {
+static char USB_DEBUG_BRK[USB_DEBUG_BRK_SIZE] = {
 	0x00,
 	0xff,
 	0x01,
@@ -32,20 +33,15 @@ static const struct usb_device_id id_table[] = {
 	{ USB_DEVICE(0x0525, 0x127a) },
 	{ },
 };
+MODULE_DEVICE_TABLE(usb, id_table);
 
-static const struct usb_device_id dbc_id_table[] = {
-	{ USB_DEVICE(0x1d6b, 0x0010) },
-	{ USB_DEVICE(0x1d6b, 0x0011) },
-	{ },
+static struct usb_driver debug_driver = {
+	.name =		"debug",
+	.probe =	usb_serial_probe,
+	.disconnect =	usb_serial_disconnect,
+	.id_table =	id_table,
+	.no_dynamic_id =	1,
 };
-
-static const struct usb_device_id id_table_combined[] = {
-	{ USB_DEVICE(0x0525, 0x127a) },
-	{ USB_DEVICE(0x1d6b, 0x0010) },
-	{ USB_DEVICE(0x1d6b, 0x0011) },
-	{ },
-};
-MODULE_DEVICE_TABLE(usb, id_table_combined);
 
 /* This HW really does not support a serial break, so one will be
  * emulated when ever the break state is set to true.
@@ -78,26 +74,32 @@ static struct usb_serial_driver debug_device = {
 		.name =		"debug",
 	},
 	.id_table =		id_table,
+	.usb_driver =		&debug_driver,
 	.num_ports =		1,
 	.bulk_out_size =	USB_DEBUG_MAX_PACKET_SIZE,
 	.break_ctl =		usb_debug_break_ctl,
 	.process_read_urb =	usb_debug_process_read_urb,
 };
 
-static struct usb_serial_driver dbc_device = {
-	.driver = {
-		.owner =	THIS_MODULE,
-		.name =		"xhci_dbc",
-	},
-	.id_table =		dbc_id_table,
-	.num_ports =		1,
-	.break_ctl =		usb_debug_break_ctl,
-	.process_read_urb =	usb_debug_process_read_urb,
-};
+static int __init debug_init(void)
+{
+	int retval;
 
-static struct usb_serial_driver * const serial_drivers[] = {
-	&debug_device, &dbc_device, NULL
-};
+	retval = usb_serial_register(&debug_device);
+	if (retval)
+		return retval;
+	retval = usb_register(&debug_driver);
+	if (retval)
+		usb_serial_deregister(&debug_device);
+	return retval;
+}
 
-module_usb_serial_driver(serial_drivers, id_table_combined);
+static void __exit debug_exit(void)
+{
+	usb_deregister(&debug_driver);
+	usb_serial_deregister(&debug_device);
+}
+
+module_init(debug_init);
+module_exit(debug_exit);
 MODULE_LICENSE("GPL");

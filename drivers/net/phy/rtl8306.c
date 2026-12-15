@@ -1,7 +1,7 @@
 /*
  * rtl8306.c: RTL8306S switch driver
  *
- * Copyright (C) 2009 Felix Fietkau <nbd@nbd.name>
+ * Copyright (C) 2009 Felix Fietkau <nbd@openwrt.org>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -22,10 +22,9 @@
 #include <linux/netdevice.h>
 #include <linux/netlink.h>
 #include <net/genetlink.h>
-#include <linux/switch.h>
+#include <net/switch.h>
 #include <linux/delay.h>
 #include <linux/phy.h>
-#include <linux/version.h>
 
 //#define DEBUG 1
 
@@ -127,7 +126,6 @@ enum rtl_regidx {
 	RTL_REG_EN_TAG_CLR,
 	RTL_REG_EN_TAG_IN,
 	RTL_REG_TRAP_CPU,
-	RTL_REG_CPU_LINKUP,
 	RTL_REG_TRUNK_PORTSEL,
 	RTL_REG_EN_TRUNK,
 	RTL_REG_RESET,
@@ -196,7 +194,6 @@ static const struct rtl_reg rtl_regs[] = {
 	[RTL_REG_RESET]          = { 0, 0, 16,  1, 12, 0 },
 
 	[RTL_REG_TRAP_CPU]       = { 3, 2, 22,  1,  6, 0 },
-	[RTL_REG_CPU_LINKUP]     = { 0, 6, 22,  1, 15, 0 },
 
 	[RTL_REG_VLAN_TAG_ONLY]  = { 0, 0, 16,  1,  8, 1 },
 	[RTL_REG_VLAN_FILTER]    = { 0, 0, 16,  1,  9, 1 },
@@ -436,8 +433,6 @@ rtl_hw_apply(struct switch_dev *dev)
 	rtl_set(dev, RTL_REG_TRUNK_PORTSEL, trunk_psel);
 	rtl_phy_restore(dev, 5, &port5);
 
-	rtl_set(dev, RTL_REG_CPU_LINKUP, 1);
-
 	return 0;
 }
 
@@ -524,7 +519,7 @@ rtl_get_cpuport(struct switch_dev *dev, const struct switch_attr *attr, struct s
 #endif
 
 static int
-rtl_reset(struct switch_dev *dev)
+rtl_reset(struct switch_dev *dev, const struct switch_attr *attr, struct switch_val *val)
 {
 	rtl_hw_init(dev);
 	return 0;
@@ -587,31 +582,6 @@ rtl_attr_get_port_int(struct switch_dev *dev, const struct switch_attr *attr, st
 	return rtl_attr_get_int(dev, attr, val);
 }
 
-static int 
-rtl_get_port_link(struct switch_dev *dev, int port, struct switch_port_link *link)
-{
-	if (port >= RTL8306_NUM_PORTS)
-		return -EINVAL;
-
-	/* in case the link changes from down to up, the register is only updated on read */
-	link->link = rtl_get(dev, RTL_PORT_REG(port, LINK));
-	if (!link->link)
-		link->link = rtl_get(dev, RTL_PORT_REG(port, LINK));
-
-	if (!link->link)
-		return 0;
-
-	link->duplex = rtl_get(dev, RTL_PORT_REG(port, DUPLEX));
-	link->aneg = rtl_get(dev, RTL_PORT_REG(port, NWAY));
-
-	if (rtl_get(dev, RTL_PORT_REG(port, SPEED)))
-		link->speed = SWITCH_PORT_SPEED_100;
-	else
-		link->speed = SWITCH_PORT_SPEED_10;
-
-	return 0;
-}
-
 static int
 rtl_attr_set_vlan_int(struct switch_dev *dev, const struct switch_attr *attr, struct switch_val *val)
 {
@@ -644,8 +614,7 @@ rtl_get_ports(struct switch_dev *dev, struct switch_val *val)
 
 		port = &val->value.ports[val->len];
 		port->id = i;
-		if (rtl_get(dev, RTL_PORT_REG(i, TAG_INSERT)) == 2 || i == dev->cpu_port)
-			port->flags = (1 << SWITCH_PORT_FLAG_TAGGED);
+		port->flags = 0;
 		val->len++;
 	}
 
@@ -684,8 +653,7 @@ rtl_set_vlan(struct switch_dev *dev, const struct switch_attr *attr, struct swit
 static int
 rtl_get_vlan(struct switch_dev *dev, const struct switch_attr *attr, struct switch_val *val)
 {
-	val->value.i = rtl_get(dev, RTL_REG_VLAN_ENABLE);
-	return 0;
+	return rtl_get(dev, RTL_REG_VLAN_ENABLE);
 }
 
 static int
@@ -738,6 +706,12 @@ rtl_set_ports(struct switch_dev *dev, struct switch_val *val)
 }
 
 static struct switch_attr rtl_globals[] = {
+	{
+		.type = SWITCH_TYPE_INT,
+		.name = "reset",
+		.description = "Reset the switch",
+		.set = rtl_reset,
+	},
 	{
 		.type = SWITCH_TYPE_INT,
 		.name = "enable_vlan",
@@ -808,6 +782,13 @@ static struct switch_attr rtl_port[] = {
 		.description = "Port VLAN ID",
 		.max = RTL8306_NUM_VLANS - 1,
 	},
+	{
+		RTL_PORT_REGATTR(LINK),
+		.name = "link",
+		.description = "get the current link state",
+		.max = 1,
+		.set = NULL,
+	},
 #ifdef DEBUG
 	{
 		RTL_PORT_REGATTR(NULL_VID_REPLACE),
@@ -834,6 +815,18 @@ static struct switch_attr rtl_port[] = {
 		.max = 3,
 	},
 #endif
+	{
+		RTL_PORT_REGATTR(SPEED),
+		.name = "speed",
+		.description = "current link speed",
+		.max = 1,
+	},
+	{
+		RTL_PORT_REGATTR(NWAY),
+		.name = "nway",
+		.description = "enable autonegotiation",
+		.max = 1,
+	},
 };
 
 static struct switch_attr rtl_vlan[] = {
@@ -862,8 +855,6 @@ static const struct switch_dev_ops rtl8306_ops = {
 	.get_vlan_ports = rtl_get_ports,
 	.set_vlan_ports = rtl_set_ports,
 	.apply_config = rtl_hw_apply,
-	.reset_switch = rtl_reset,
-	.get_port_link = rtl_get_port_link,
 };
 
 static int
@@ -877,7 +868,7 @@ rtl8306_config_init(struct phy_device *pdev)
 	int err;
 
 	/* Only init the switch for the primary PHY */
-	if (pdev->mdio.addr != 0)
+	if (pdev->addr != 0)
 		return 0;
 
 	val.value.i = 1;
@@ -887,7 +878,7 @@ rtl8306_config_init(struct phy_device *pdev)
 	priv->dev.ops = &rtl8306_ops;
 	priv->do_cpu = 0;
 	priv->page = -1;
-	priv->bus = pdev->mdio.bus;
+	priv->bus = pdev->bus;
 
 	chipid = rtl_get(dev, RTL_REG_CHIPID);
 	chipver = rtl_get(dev, RTL_REG_CHIPVER);
@@ -933,13 +924,13 @@ rtl8306_fixup(struct phy_device *pdev)
 	u16 chipid;
 
 	/* Attach to primary LAN port and WAN port */
-	if (pdev->mdio.addr != 0 && pdev->mdio.addr != 4)
+	if (pdev->addr != 0 && pdev->addr != 4)
 		return 0;
 
 	memset(&priv, 0, sizeof(priv));
 	priv.fixup = true;
 	priv.page = -1;
-	priv.bus = pdev->mdio.bus;
+	priv.bus = pdev->bus;
 	chipid = rtl_get(&priv.dev, RTL_REG_CHIPID);
 	if (chipid == 0x5988)
 		pdev->phy_id = RTL8306_MAGIC;
@@ -957,14 +948,14 @@ rtl8306_probe(struct phy_device *pdev)
 		 * share one rtl_priv instance between virtual phy
 		 * devices on the same bus
 		 */
-		if (priv->bus == pdev->mdio.bus)
+		if (priv->bus == pdev->bus)
 			goto found;
 	}
 	priv = kzalloc(sizeof(struct rtl_priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
 
-	priv->bus = pdev->mdio.bus;
+	priv->bus = pdev->bus;
 
 found:
 	pdev->priv = priv;
@@ -985,7 +976,7 @@ rtl8306_config_aneg(struct phy_device *pdev)
 	struct rtl_priv *priv = pdev->priv;
 
 	/* Only for WAN */
-	if (pdev->mdio.addr == 0)
+	if (pdev->addr == 0)
 		return 0;
 
 	/* Restart autonegotiation */
@@ -1001,7 +992,7 @@ rtl8306_read_status(struct phy_device *pdev)
 	struct rtl_priv *priv = pdev->priv;
 	struct switch_dev *dev = &priv->dev;
 
-	if (pdev->mdio.addr == 4) {
+	if (pdev->addr == 4) {
 		/* WAN */
 		pdev->speed = rtl_get(dev, RTL_PORT_REG(4, SPEED)) ? SPEED_100 : SPEED_10;
 		pdev->duplex = rtl_get(dev, RTL_PORT_REG(4, DUPLEX)) ? DUPLEX_FULL : DUPLEX_HALF;
@@ -1033,9 +1024,7 @@ rtl8306_read_status(struct phy_device *pdev)
 
 static struct phy_driver rtl8306_driver = {
 	.name		= "Realtek RTL8306S",
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,13,0))
 	.flags		= PHY_HAS_MAGICANEG,
-#endif
 	.phy_id		= RTL8306_MAGIC,
 	.phy_id_mask	= 0xffffffff,
 	.features	= PHY_BASIC_FEATURES,
@@ -1044,6 +1033,7 @@ static struct phy_driver rtl8306_driver = {
 	.config_init	= &rtl8306_config_init,
 	.config_aneg	= &rtl8306_config_aneg,
 	.read_status	= &rtl8306_read_status,
+	.driver		= { .owner = THIS_MODULE,},
 };
 
 
@@ -1051,7 +1041,7 @@ static int __init
 rtl_init(void)
 {
 	phy_register_fixup_for_id(PHY_ANY_ID, rtl8306_fixup);
-	return phy_driver_register(&rtl8306_driver, THIS_MODULE);
+	return phy_driver_register(&rtl8306_driver);
 }
 
 static void __exit

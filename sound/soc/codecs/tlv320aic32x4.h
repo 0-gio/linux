@@ -1,6 +1,8 @@
 /*
  * tlv320aic32x4.h
  *
+ * Copyright (c) 2013 The Linux Foundation. All rights reserved.
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
@@ -9,13 +11,6 @@
 
 #ifndef _TLV320AIC32X4_H
 #define _TLV320AIC32X4_H
-
-struct device;
-struct regmap_config;
-
-extern const struct regmap_config aic32x4_regmap_config;
-int aic32x4_probe(struct device *dev, struct regmap *regmap);
-int aic32x4_remove(struct device *dev);
 
 /* tlv320aic32x4 register space (in decimal to match datasheet) */
 
@@ -44,11 +39,8 @@ int aic32x4_remove(struct device *dev);
 #define AIC32X4_IFACE4		31
 #define AIC32X4_IFACE5		32
 #define AIC32X4_IFACE6		33
-#define AIC32X4_GPIOCTL		52
 #define AIC32X4_DOUTCTL		53
 #define AIC32X4_DINCTL		54
-#define AIC32X4_MISOCTL		55
-#define AIC32X4_SCLKCTL		56
 #define AIC32X4_DACSPB		60
 #define AIC32X4_ADCSPB		61
 #define AIC32X4_DACSETUP	63
@@ -95,7 +87,9 @@ int aic32x4_remove(struct device *dev);
 #define AIC32X4_LMICPGAVOL	(AIC32X4_PAGE1 + 59)
 #define AIC32X4_RMICPGAVOL	(AIC32X4_PAGE1 + 60)
 
+#define AIC32X4_FREQ_11289600 11289600
 #define AIC32X4_FREQ_12000000 12000000
+#define AIC32X4_FREQ_12288000 12288000
 #define AIC32X4_FREQ_24000000 24000000
 #define AIC32X4_FREQ_25000000 25000000
 
@@ -103,9 +97,6 @@ int aic32x4_remove(struct device *dev);
 #define AIC32X4_WORD_LEN_20BITS		0x01
 #define AIC32X4_WORD_LEN_24BITS		0x02
 #define AIC32X4_WORD_LEN_32BITS		0x03
-
-#define AIC32X4_LADC_EN			(1 << 7)
-#define AIC32X4_RADC_EN			(1 << 6)
 
 #define AIC32X4_I2S_MODE		0x00
 #define AIC32X4_DSP_MODE		0x01
@@ -130,9 +121,7 @@ int aic32x4_remove(struct device *dev);
 #define AIC32X4_MICBIAS_2075V		0x60
 
 #define AIC32X4_LMICPGANIN_IN2R_10K	0x10
-#define AIC32X4_LMICPGANIN_CM1L_10K	0x40
 #define AIC32X4_RMICPGANIN_IN1L_10K	0x10
-#define AIC32X4_RMICPGANIN_CM1R_10K	0x40
 
 #define AIC32X4_LMICPGAVOL_NOGAIN	0x80
 #define AIC32X4_RMICPGAVOL_NOGAIN	0x80
@@ -150,7 +139,6 @@ int aic32x4_remove(struct device *dev);
 #define AIC32X4_LDAC2RCHN		(0x02 << 4)
 #define AIC32X4_LDAC2LCHN		(0x01 << 4)
 #define AIC32X4_RDAC2RCHN		(0x01 << 2)
-#define AIC32X4_DAC_CHAN_MASK		0x3c
 
 #define AIC32X4_SSTEP2WCLK		0x01
 #define AIC32X4_MUTEON			0x0C

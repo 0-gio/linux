@@ -229,6 +229,7 @@ static int dma;
 #include <linux/bitops.h>
 #include <linux/gfp.h>
 
+#include <asm/system.h>
 #include <asm/dma.h>
 #include <asm/io.h>
 
@@ -1231,9 +1232,9 @@ static struct net_device *dev_ltpc;
 
 MODULE_LICENSE("GPL");
 module_param(debug, int, 0);
-module_param_hw(io, int, ioport, 0);
-module_param_hw(irq, int, irq, 0);
-module_param_hw(dma, int, dma, 0);
+module_param(io, int, 0);
+module_param(irq, int, 0);
+module_param(dma, int, 0);
 
 
 static int __init ltpc_module_init(void)
@@ -1243,7 +1244,9 @@ static int __init ltpc_module_init(void)
 		       "ltpc: Autoprobing is not recommended for modules\n");
 
 	dev_ltpc = ltpc_probe();
-	return PTR_ERR_OR_ZERO(dev_ltpc);
+	if (IS_ERR(dev_ltpc))
+		return PTR_ERR(dev_ltpc);
+	return 0;
 }
 module_init(ltpc_module_init);
 #endif

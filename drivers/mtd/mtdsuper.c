@@ -17,8 +17,6 @@
 #include <linux/export.h>
 #include <linux/ctype.h>
 #include <linux/slab.h>
-#include <linux/major.h>
-#include <linux/backing-dev.h>
 
 /*
  * compare superblocks to see if they're equivalent
@@ -39,8 +37,6 @@ static int get_sb_mtd_compare(struct super_block *sb, void *_mtd)
 	return 0;
 }
 
-extern struct backing_dev_info *mtd_bdi;
-
 /*
  * mark the superblock by the MTD device it is using
  * - set the device number to be the correct MTD block device for pesuperstence
@@ -52,8 +48,7 @@ static int get_sb_mtd_set(struct super_block *sb, void *_mtd)
 
 	sb->s_mtd = mtd;
 	sb->s_dev = MKDEV(MTD_BLOCK_MAJOR, mtd->index);
-	sb->s_bdi = bdi_get(mtd_bdi);
-
+	sb->s_bdi = mtd->backing_dev_info;
 	return 0;
 }
 
@@ -68,7 +63,7 @@ static struct dentry *mount_mtd_aux(struct file_system_type *fs_type, int flags,
 	struct super_block *sb;
 	int ret;
 
-	sb = sget(fs_type, get_sb_mtd_compare, get_sb_mtd_set, flags, mtd);
+	sb = sget(fs_type, get_sb_mtd_compare, get_sb_mtd_set, mtd);
 	if (IS_ERR(sb))
 		goto out_error;
 
@@ -78,6 +73,8 @@ static struct dentry *mount_mtd_aux(struct file_system_type *fs_type, int flags,
 	/* fresh new superblock */
 	pr_debug("MTDSB: New superblock for device %d (\"%s\")\n",
 	      mtd->index, mtd->name);
+
+	sb->s_flags = flags;
 
 	ret = fill_super(sb, data, flags & MS_SILENT ? 1 : 0);
 	if (ret < 0) {

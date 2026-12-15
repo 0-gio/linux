@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __LINUX_SPI_GPIO_H
 #define __LINUX_SPI_GPIO_H
 
@@ -63,8 +62,8 @@
  */
 struct spi_gpio_platform_data {
 	unsigned	sck;
-	unsigned long	mosi;
-	unsigned long	miso;
+	unsigned	mosi;
+	unsigned	miso;
 
 	u16		num_chipselect;
 };

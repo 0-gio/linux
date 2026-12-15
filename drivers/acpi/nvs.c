@@ -12,8 +12,8 @@
 #include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/acpi.h>
-
-#include "internal.h"
+#include <linux/acpi_io.h>
+#include <acpi/acpiosxf.h>
 
 /* ACPI NVS regions, APEI may use it */
 
@@ -95,8 +95,8 @@ static int suspend_nvs_register(unsigned long start, unsigned long size)
 {
 	struct nvs_page *entry, *next;
 
-	pr_info("PM: Registering ACPI NVS region [mem %#010lx-%#010lx] (%ld bytes)\n",
-		start, start + size - 1, size);
+	pr_info("PM: Registering ACPI NVS region at %lx (%ld bytes)\n",
+		start, size);
 
 	while (size > 0) {
 		unsigned int nr_bytes;
@@ -139,8 +139,8 @@ void suspend_nvs_free(void)
 					iounmap(entry->kaddr);
 					entry->unmap = false;
 				} else {
-					acpi_os_unmap_iomem(entry->kaddr,
-							    entry->size);
+					acpi_os_unmap_memory(entry->kaddr,
+							     entry->size);
 				}
 				entry->kaddr = NULL;
 			}

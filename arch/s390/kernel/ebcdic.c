@@ -1,16 +1,16 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
+ *  arch/s390/kernel/ebcdic.c
  *    ECBDIC -> ASCII, ASCII -> ECBDIC,
  *    upper to lower case (EBCDIC) conversion tables.
  *
  *  S390 version
- *    Copyright IBM Corp. 1999
+ *    Copyright (C) 1999 IBM Deutschland Entwicklung GmbH, IBM Corporation
  *    Author(s): Martin Schwidefsky <schwidefsky@de.ibm.com>
  *               Martin Peschke <peschke@fh-brandenburg.de>
  */
 
-#include <linux/types.h>
-#include <linux/export.h>
+#include <linux/module.h>
+#include <asm/types.h>
 #include <asm/ebcdic.h>
 
 /*

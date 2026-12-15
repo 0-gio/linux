@@ -4,7 +4,7 @@
  * Copyright (C) 2008 Panasas Inc.  All rights reserved.
  *
  * Authors:
- *   Boaz Harrosh <ooo@electrozaur.com>
+ *   Boaz Harrosh <bharrosh@panasas.com>
  *   Benny Halevy <bhalevy@panasas.com>
  *
  * This program is free software; you can redistribute it and/or modify
@@ -14,8 +14,8 @@
 #ifndef __OSD_INITIATOR_H__
 #define __OSD_INITIATOR_H__
 
-#include <scsi/osd_protocol.h>
-#include <scsi/osd_types.h>
+#include "osd_protocol.h"
+#include "osd_types.h"
 
 #include <linux/blkdev.h>
 #include <scsi/scsi_device.h>
@@ -157,7 +157,7 @@ struct osd_request {
 
 	osd_req_done_fn *async_done;
 	void *async_private;
-	blk_status_t async_error;
+	int async_error;
 	int req_errors;
 };
 

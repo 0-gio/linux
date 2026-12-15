@@ -1,8 +1,6 @@
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
-#define DPRINTK(fmt, ...)				\
-	pr_debug("(%s:%d) " fmt "\n",			\
-		 __func__, __LINE__, ##__VA_ARGS__)
+#define DPRINTK(fmt, args...)				\
+	pr_debug("xenbus_probe (%s:%d) " fmt ".\n",	\
+		 __func__, __LINE__, ##args)
 
 #include <linux/kernel.h>
 #include <linux/err.h>
@@ -23,12 +21,11 @@
 #include <xen/xenbus.h>
 #include <xen/events.h>
 #include <xen/page.h>
-#include <xen/xen.h>
 
 #include <xen/platform_pci.h>
 
-#include "xenbus.h"
-
+#include "xenbus_comms.h"
+#include "xenbus_probe.h"
 
 
 /* device/<type>/<id> => <type>-<id> */
@@ -36,13 +33,13 @@ static int frontend_bus_id(char bus_id[XEN_BUS_ID_SIZE], const char *nodename)
 {
 	nodename = strchr(nodename, '/');
 	if (!nodename || strlen(nodename + 1) >= XEN_BUS_ID_SIZE) {
-		pr_warn("bad frontend %s\n", nodename);
+		printk(KERN_WARNING "XENBUS: bad frontend %s\n", nodename);
 		return -EINVAL;
 	}
 
 	strlcpy(bus_id, nodename + 1, XEN_BUS_ID_SIZE);
 	if (!strchr(bus_id, '/')) {
-		pr_warn("bus_id %s no slash\n", bus_id);
+		printk(KERN_WARNING "XENBUS: bus_id %s no slash\n", bus_id);
 		return -EINVAL;
 	}
 	*strchr(bus_id, '/') = '-';
@@ -55,12 +52,6 @@ static int xenbus_probe_frontend(struct xen_bus_type *bus, const char *type,
 {
 	char *nodename;
 	int err;
-
-	/* ignore console/0 */
-	if (!strncmp(type, "console", 7) && !strncmp(name, "0", 1)) {
-		DPRINTK("Ignoring buggy device entry console/0");
-		return 0;
-	}
 
 	nodename = kasprintf(GFP_KERNEL, "%s/%s/%s", bus->root, type, name);
 	if (!nodename)
@@ -86,48 +77,14 @@ static int xenbus_uevent_frontend(struct device *_dev,
 
 
 static void backend_changed(struct xenbus_watch *watch,
-			    const char *path, const char *token)
+			    const char **vec, unsigned int len)
 {
-	xenbus_otherend_changed(watch, path, token, 1);
-}
-
-static void xenbus_frontend_delayed_resume(struct work_struct *w)
-{
-	struct xenbus_device *xdev = container_of(w, struct xenbus_device, work);
-
-	xenbus_dev_resume(&xdev->dev);
-}
-
-static int xenbus_frontend_dev_resume(struct device *dev)
-{
-	/*
-	 * If xenstored is running in this domain, we cannot access the backend
-	 * state at the moment, so we need to defer xenbus_dev_resume
-	 */
-	if (xen_store_domain_type == XS_LOCAL) {
-		struct xenbus_device *xdev = to_xenbus_device(dev);
-
-		schedule_work(&xdev->work);
-
-		return 0;
-	}
-
-	return xenbus_dev_resume(dev);
-}
-
-static int xenbus_frontend_dev_probe(struct device *dev)
-{
-	if (xen_store_domain_type == XS_LOCAL) {
-		struct xenbus_device *xdev = to_xenbus_device(dev);
-		INIT_WORK(&xdev->work, xenbus_frontend_delayed_resume);
-	}
-
-	return xenbus_dev_probe(dev);
+	xenbus_otherend_changed(watch, vec, len, 1);
 }
 
 static const struct dev_pm_ops xenbus_pm_ops = {
 	.suspend	= xenbus_dev_suspend,
-	.resume		= xenbus_frontend_dev_resume,
+	.resume		= xenbus_dev_resume,
 	.freeze		= xenbus_dev_suspend,
 	.thaw		= xenbus_dev_cancel,
 	.restore	= xenbus_dev_resume,
@@ -143,21 +100,21 @@ static struct xen_bus_type xenbus_frontend = {
 		.name		= "xen",
 		.match		= xenbus_match,
 		.uevent		= xenbus_uevent_frontend,
-		.probe		= xenbus_frontend_dev_probe,
+		.probe		= xenbus_dev_probe,
 		.remove		= xenbus_dev_remove,
 		.shutdown	= xenbus_dev_shutdown,
-		.dev_groups	= xenbus_dev_groups,
+		.dev_attrs	= xenbus_dev_attrs,
 
 		.pm		= &xenbus_pm_ops,
 	},
 };
 
 static void frontend_changed(struct xenbus_watch *watch,
-			     const char *path, const char *token)
+			     const char **vec, unsigned int len)
 {
 	DPRINTK("");
 
-	xenbus_dev_changed(path, &xenbus_frontend);
+	xenbus_dev_changed(vec[XS_WATCH_PATH], &xenbus_frontend);
 }
 
 
@@ -237,13 +194,15 @@ static int print_device_status(struct device *dev, void *data)
 
 	if (!dev->driver) {
 		/* Information only: is this too noisy? */
-		pr_info("Device with no driver: %s\n", xendev->nodename);
+		printk(KERN_INFO "XENBUS: Device with no driver: %s\n",
+		       xendev->nodename);
 	} else if (xendev->state < XenbusStateConnected) {
 		enum xenbus_state rstate = XenbusStateUnknown;
 		if (xendev->otherend)
 			rstate = xenbus_read_driver_state(xendev->otherend);
-		pr_warn("Timeout connecting to device: %s (local state %d, remote state %d)\n",
-			xendev->nodename, xendev->state, rstate);
+		printk(KERN_WARNING "XENBUS: Timeout connecting "
+		       "to device: %s (local state %d, remote state %d)\n",
+		       xendev->nodename, xendev->state, rstate);
 	}
 
 	return 0;
@@ -257,13 +216,12 @@ static bool wait_loop(unsigned long start, unsigned int max_delay,
 {
 	if (time_after(jiffies, start + (*seconds_waited+5)*HZ)) {
 		if (!*seconds_waited)
-			pr_warn("Waiting for devices to initialise: ");
+			printk(KERN_WARNING "XENBUS: Waiting for "
+			       "devices to initialise: ");
 		*seconds_waited += 5;
-		pr_cont("%us...", max_delay - *seconds_waited);
-		if (*seconds_waited == max_delay) {
-			pr_cont("\n");
+		printk("%us...", max_delay - *seconds_waited);
+		if (*seconds_waited == max_delay)
 			return true;
-		}
 	}
 
 	schedule_timeout_interruptible(HZ/10);
@@ -309,15 +267,13 @@ static void wait_for_devices(struct xenbus_driver *xendrv)
 			 print_device_status);
 }
 
-int __xenbus_register_frontend(struct xenbus_driver *drv, struct module *owner,
-			       const char *mod_name)
+int xenbus_register_frontend(struct xenbus_driver *drv)
 {
 	int ret;
 
 	drv->read_otherend_details = read_backend_details;
 
-	ret = xenbus_register_driver_common(drv, &xenbus_frontend,
-					    owner, mod_name);
+	ret = xenbus_register_driver_common(drv, &xenbus_frontend);
 	if (ret)
 		return ret;
 
@@ -326,19 +282,17 @@ int __xenbus_register_frontend(struct xenbus_driver *drv, struct module *owner,
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(__xenbus_register_frontend);
+EXPORT_SYMBOL_GPL(xenbus_register_frontend);
 
 static DECLARE_WAIT_QUEUE_HEAD(backend_state_wq);
 static int backend_state;
 
 static void xenbus_reset_backend_state_changed(struct xenbus_watch *w,
-					const char *path, const char *token)
+					const char **v, unsigned int l)
 {
-	if (xenbus_scanf(XBT_NIL, path, "", "%i",
-			 &backend_state) != 1)
-		backend_state = XenbusStateUnknown;
+	xenbus_scanf(XBT_NIL, v[XS_WATCH_PATH], "", "%i", &backend_state);
 	printk(KERN_DEBUG "XENBUS: backend %s %s\n",
-	       path, xenbus_strstate(backend_state));
+			v[XS_WATCH_PATH], xenbus_strstate(backend_state));
 	wake_up(&backend_state_wq);
 }
 
@@ -348,7 +302,7 @@ static void xenbus_reset_wait_for_backend(char *be, int expected)
 	timeout = wait_event_interruptible_timeout(backend_state_wq,
 			backend_state == expected, 5 * HZ);
 	if (timeout <= 0)
-		pr_info("backend %s timed out\n", be);
+		printk(KERN_INFO "XENBUS: backend %s timed out.\n", be);
 }
 
 /*
@@ -371,7 +325,7 @@ static void xenbus_reset_frontend(char *fe, char *be, int be_state)
 	be_watch.callback = xenbus_reset_backend_state_changed;
 	backend_state = XenbusStateUnknown;
 
-	pr_info("triggering reconnect on %s\n", be);
+	printk(KERN_INFO "XENBUS: triggering reconnect on %s\n", be);
 	register_xenbus_watch(&be_watch);
 
 	/* fall through to forward backend to state XenbusStateInitialising */
@@ -390,7 +344,7 @@ static void xenbus_reset_frontend(char *fe, char *be, int be_state)
 	}
 
 	unregister_xenbus_watch(&be_watch);
-	pr_info("reconnect done on %s\n", be);
+	printk(KERN_INFO "XENBUS: reconnect done on %s\n", be);
 	kfree(be_watch.node);
 }
 
@@ -486,7 +440,7 @@ subsys_initcall(xenbus_probe_frontend_init);
 #ifndef MODULE
 static int __init boot_wait_for_devices(void)
 {
-	if (!xen_has_pv_devices())
+	if (xen_hvm_domain() && !xen_platform_pci_unplug)
 		return -ENODEV;
 
 	ready_to_wait_for_devices = 1;

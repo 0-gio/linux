@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /* MN10300 GDB stub
  *
  * Originally written by Glenn Engel, Lake Stevens Instrument Division
@@ -131,6 +130,7 @@
 #include <linux/bug.h>
 
 #include <asm/pgtable.h>
+#include <asm/system.h>
 #include <asm/gdb-stub.h>
 #include <asm/exceptions.h>
 #include <asm/debugger.h>

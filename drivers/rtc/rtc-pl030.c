@@ -106,23 +106,16 @@ static int pl030_probe(struct amba_device *dev, const struct amba_id *id)
 	if (ret)
 		goto err_req;
 
-	rtc = devm_kzalloc(&dev->dev, sizeof(*rtc), GFP_KERNEL);
+	rtc = kmalloc(sizeof(*rtc), GFP_KERNEL);
 	if (!rtc) {
 		ret = -ENOMEM;
 		goto err_rtc;
 	}
 
-	rtc->rtc = devm_rtc_allocate_device(&dev->dev);
-	if (IS_ERR(rtc->rtc)) {
-		ret = PTR_ERR(rtc->rtc);
-		goto err_rtc;
-	}
-
-	rtc->rtc->ops = &pl030_ops;
 	rtc->base = ioremap(dev->res.start, resource_size(&dev->res));
 	if (!rtc->base) {
 		ret = -ENOMEM;
-		goto err_rtc;
+		goto err_map;
 	}
 
 	__raw_writel(0, rtc->base + RTC_CR);
@@ -130,14 +123,17 @@ static int pl030_probe(struct amba_device *dev, const struct amba_id *id)
 
 	amba_set_drvdata(dev, rtc);
 
-	ret = request_irq(dev->irq[0], pl030_interrupt, 0,
+	ret = request_irq(dev->irq[0], pl030_interrupt, IRQF_DISABLED,
 			  "rtc-pl030", rtc);
 	if (ret)
 		goto err_irq;
 
-	ret = rtc_register_device(rtc->rtc);
-	if (ret)
+	rtc->rtc = rtc_device_register("pl030", &dev->dev, &pl030_ops,
+				       THIS_MODULE);
+	if (IS_ERR(rtc->rtc)) {
+		ret = PTR_ERR(rtc->rtc);
 		goto err_reg;
+	}
 
 	return 0;
 
@@ -145,6 +141,8 @@ static int pl030_probe(struct amba_device *dev, const struct amba_id *id)
 	free_irq(dev->irq[0], rtc);
  err_irq:
 	iounmap(rtc->base);
+ err_map:
+	kfree(rtc);
  err_rtc:
 	amba_release_regions(dev);
  err_req:
@@ -155,10 +153,14 @@ static int pl030_remove(struct amba_device *dev)
 {
 	struct pl030_rtc *rtc = amba_get_drvdata(dev);
 
+	amba_set_drvdata(dev, NULL);
+
 	writel(0, rtc->base + RTC_CR);
 
 	free_irq(dev->irq[0], rtc);
+	rtc_device_unregister(rtc->rtc);
 	iounmap(rtc->base);
+	kfree(rtc);
 	amba_release_regions(dev);
 
 	return 0;
@@ -183,7 +185,18 @@ static struct amba_driver pl030_driver = {
 	.id_table	= pl030_ids,
 };
 
-module_amba_driver(pl030_driver);
+static int __init pl030_init(void)
+{
+	return amba_driver_register(&pl030_driver);
+}
+
+static void __exit pl030_exit(void)
+{
+	amba_driver_unregister(&pl030_driver);
+}
+
+module_init(pl030_init);
+module_exit(pl030_exit);
 
 MODULE_AUTHOR("Russell King <rmk@arm.linux.org.uk>");
 MODULE_DESCRIPTION("ARM AMBA PL030 RTC Driver");
