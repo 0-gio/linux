@@ -10,12 +10,10 @@
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
 #include <linux/smp.h>
-#include <linux/irq.h>
 
 #include <asm/smtc_ipi.h>
 #include <asm/time.h>
 #include <asm/cevt-r4k.h>
-#include <asm/gic.h>
 
 /*
  * The SMTC Kernel for the 34K, 1004K, et. al. replaces several
@@ -23,8 +21,9 @@
  */
 
 #ifndef CONFIG_MIPS_MT_SMTC
+
 static int mips_next_event(unsigned long delta,
-			   struct clock_event_device *evt)
+                           struct clock_event_device *evt)
 {
 	unsigned int cnt;
 	int res;
@@ -32,7 +31,7 @@ static int mips_next_event(unsigned long delta,
 	cnt = read_c0_count();
 	cnt += delta;
 	write_c0_compare(cnt);
-	res = ((int)(read_c0_count() - cnt) >= 0) ? -ETIME : 0;
+	res = ((int)(read_c0_count() - cnt) > 0) ? -ETIME : 0;
 	return res;
 }
 
@@ -48,18 +47,6 @@ DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
 int cp0_timer_irq_installed;
 
 #ifndef CONFIG_MIPS_MT_SMTC
-
-#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
-void ra_percpu_event_handler(void)
-{
-	struct clock_event_device *cd;
-	int cpu = smp_processor_id();
-
-	cd = &per_cpu(mips_clockevent_device, cpu);
-	cd->event_handler(cd);
-}
-#endif
-
 
 irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 {
@@ -77,7 +64,7 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 		goto out;
 
 	/*
-	 * The same applies to performance counter interrupts.	But with the
+	 * The same applies to performance counter interrupts.  But with the
 	 * above we now know that the reason we got here must be a timer
 	 * interrupt.  Being the paranoiacs we are we check anyway.
 	 */
@@ -85,9 +72,6 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 		/* Clear Count/Compare Interrupt */
 		write_c0_compare(read_c0_compare());
 		cd = &per_cpu(mips_clockevent_device, cpu);
-#ifdef CONFIG_CEVT_GIC
-		if (!gic_present)
-#endif
 		cd->event_handler(cd);
 	}
 
@@ -99,7 +83,7 @@ out:
 
 struct irqaction c0_compare_irqaction = {
 	.handler = c0_compare_interrupt,
-	.flags = IRQF_PERCPU | IRQF_TIMER,
+	.flags = IRQF_DISABLED | IRQF_PERCPU | IRQF_TIMER,
 	.name = "timer",
 };
 
@@ -113,39 +97,36 @@ void mips_event_handler(struct clock_event_device *dev)
  */
 static int c0_compare_int_pending(void)
 {
-#ifdef CONFIG_IRQ_GIC
-	if (cpu_has_veic)
-		return gic_get_timer_pending();
-#endif
-	return (read_c0_cause() >> cp0_compare_irq_shift) & (1ul << CAUSEB_IP);
+	return (read_c0_cause() >> cp0_compare_irq) & 0x100;
 }
 
 /*
  * Compare interrupt can be routed and latched outside the core,
- * so wait up to worst case number of cycle counter ticks for timer interrupt
- * changes to propagate to the cause register.
+ * so a single execution hazard barrier may not be enough to give
+ * it time to clear as seen in the Cause register.  4 time the
+ * pipeline depth seems reasonably conservative, and empirically
+ * works better in configurations with high CPU/bus clock ratios.
  */
-#define COMPARE_INT_SEEN_TICKS 50
+
+#define compare_change_hazard() \
+	do { \
+		irq_disable_hazard(); \
+		irq_disable_hazard(); \
+		irq_disable_hazard(); \
+		irq_disable_hazard(); \
+	} while (0)
 
 int c0_compare_int_usable(void)
 {
 	unsigned int delta;
 	unsigned int cnt;
 
-#ifdef CONFIG_KVM_GUEST
-    return 1;
-#endif
-
 	/*
-	 * IP7 already pending?	 Try to clear it by acking the timer.
+	 * IP7 already pending?  Try to clear it by acking the timer.
 	 */
 	if (c0_compare_int_pending()) {
-		cnt = read_c0_count();
-		write_c0_compare(cnt);
-		back_to_back_c0_hazard();
-		while (read_c0_count() < (cnt  + COMPARE_INT_SEEN_TICKS))
-			if (!c0_compare_int_pending())
-				break;
+		write_c0_compare(read_c0_count());
+		compare_change_hazard();
 		if (c0_compare_int_pending())
 			return 0;
 	}
@@ -154,7 +135,7 @@ int c0_compare_int_usable(void)
 		cnt = read_c0_count();
 		cnt += delta;
 		write_c0_compare(cnt);
-		back_to_back_c0_hazard();
+		compare_change_hazard();
 		if ((int)(read_c0_count() - cnt) < 0)
 		    break;
 		/* increase delta if the timer was already expired */
@@ -163,17 +144,12 @@ int c0_compare_int_usable(void)
 	while ((int)(read_c0_count() - cnt) <= 0)
 		;	/* Wait for expiry  */
 
-	while (read_c0_count() < (cnt + COMPARE_INT_SEEN_TICKS))
-		if (c0_compare_int_pending())
-			break;
+	compare_change_hazard();
 	if (!c0_compare_int_pending())
 		return 0;
-	cnt = read_c0_count();
-	write_c0_compare(cnt);
-	back_to_back_c0_hazard();
-	while (read_c0_count() < (cnt + COMPARE_INT_SEEN_TICKS))
-		if (!c0_compare_int_pending())
-			break;
+
+	write_c0_compare(read_c0_count());
+	compare_change_hazard();
 	if (c0_compare_int_pending())
 		return 0;
 
@@ -185,12 +161,9 @@ int c0_compare_int_usable(void)
 
 #ifndef CONFIG_MIPS_MT_SMTC
 
-#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
-extern void ra_systick_event_broadcast(const struct cpumask *mask);
-#endif
-
 int __cpuinit r4k_clockevent_init(void)
 {
+	uint64_t mips_freq = mips_hpt_frequency;
 	unsigned int cpu = smp_processor_id();
 	struct clock_event_device *cd;
 	unsigned int irq;
@@ -215,14 +188,9 @@ int __cpuinit r4k_clockevent_init(void)
 	cd->name		= "MIPS";
 	cd->features		= CLOCK_EVT_FEAT_ONESHOT;
 
-#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
-	cd->features		= cd->features | CLOCK_EVT_FEAT_DUMMY;
-	cd->broadcast		= ra_systick_event_broadcast;
-#endif
-
-	clockevent_set_clock(cd, mips_hpt_frequency);
-
 	/* Calculate the min / max delta */
+	cd->mult	= div_sc((unsigned long) mips_freq, NSEC_PER_SEC, 32);
+	cd->shift		= 32;
 	cd->max_delta_ns	= clockevent_delta2ns(0x7fffffff, cd);
 	cd->min_delta_ns	= clockevent_delta2ns(0x300, cd);
 
@@ -233,9 +201,6 @@ int __cpuinit r4k_clockevent_init(void)
 	cd->set_mode		= mips_set_clock_mode;
 	cd->event_handler	= mips_event_handler;
 
-#ifdef CONFIG_CEVT_GIC
-	if (!gic_present)
-#endif
 	clockevents_register_device(cd);
 
 	if (cp0_timer_irq_installed)

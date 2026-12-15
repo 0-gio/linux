@@ -32,16 +32,12 @@ probe_likely_condition(struct ftrace_branch_data *f, int val, int expect)
 {
 	struct ftrace_event_call *call = &event_branch;
 	struct trace_array *tr = branch_tracer;
-	struct trace_array_cpu *data;
 	struct ring_buffer_event *event;
 	struct trace_branch *entry;
 	struct ring_buffer *buffer;
 	unsigned long flags;
-	int pc;
+	int cpu, pc;
 	const char *p;
-
-	if (current->trace_recursion & TRACE_BRANCH_BIT)
-		return;
 
 	/*
 	 * I would love to save just the ftrace_likely_data pointer, but
@@ -53,14 +49,13 @@ probe_likely_condition(struct ftrace_branch_data *f, int val, int expect)
 	if (unlikely(!tr))
 		return;
 
-	raw_local_irq_save(flags);
-	current->trace_recursion |= TRACE_BRANCH_BIT;
-	data = this_cpu_ptr(tr->trace_buffer.data);
-	if (atomic_read(&data->disabled))
+	local_irq_save(flags);
+	cpu = raw_smp_processor_id();
+	if (atomic_inc_return(&tr->data[cpu]->disabled) != 1)
 		goto out;
 
 	pc = preempt_count();
-	buffer = tr->trace_buffer.buffer;
+	buffer = tr->buffer;
 	event = trace_buffer_lock_reserve(buffer, TRACE_BRANCH,
 					  sizeof(*entry), flags, pc);
 	if (!event)
@@ -82,11 +77,11 @@ probe_likely_condition(struct ftrace_branch_data *f, int val, int expect)
 	entry->correct = val == expect;
 
 	if (!filter_check_discard(call, entry, buffer, event))
-		__buffer_unlock_commit(buffer, event);
+		ring_buffer_unlock_commit(buffer, event);
 
  out:
-	current->trace_recursion &= ~TRACE_BRANCH_BIT;
-	raw_local_irq_restore(flags);
+	atomic_dec(&tr->data[cpu]->disabled);
+	local_irq_restore(flags);
 }
 
 static inline
@@ -148,7 +143,7 @@ static void branch_trace_reset(struct trace_array *tr)
 }
 
 static enum print_line_t trace_branch_print(struct trace_iterator *iter,
-					    int flags, struct trace_event *event)
+					    int flags)
 {
 	struct trace_branch *field;
 
@@ -172,13 +167,9 @@ static void branch_print_header(struct seq_file *s)
 		"    |\n");
 }
 
-static struct trace_event_functions trace_branch_funcs = {
-	.trace		= trace_branch_print,
-};
-
 static struct trace_event trace_branch_event = {
 	.type		= TRACE_BRANCH,
-	.funcs		= &trace_branch_funcs,
+	.trace		= trace_branch_print,
 };
 
 static struct tracer branch_trace __read_mostly =
@@ -204,7 +195,7 @@ __init static int init_branch_tracer(void)
 	}
 	return register_tracer(&branch_trace);
 }
-core_initcall(init_branch_tracer);
+device_initcall(init_branch_tracer);
 
 #else
 static inline
@@ -316,23 +307,8 @@ static int annotated_branch_stat_cmp(void *p1, void *p2)
 		return -1;
 	if (percent_a > percent_b)
 		return 1;
-
-	if (a->incorrect < b->incorrect)
-		return -1;
-	if (a->incorrect > b->incorrect)
-		return 1;
-
-	/*
-	 * Since the above shows worse (incorrect) cases
-	 * first, we continue that by showing best (correct)
-	 * cases last.
-	 */
-	if (a->correct > b->correct)
-		return -1;
-	if (a->correct < b->correct)
-		return 1;
-
-	return 0;
+	else
+		return 0;
 }
 
 static struct tracer_stat annotated_branch_stats = {

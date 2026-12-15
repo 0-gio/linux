@@ -3,7 +3,6 @@
 /* (C) 1999-2001 Paul `Rusty' Russell
  * (C) 2002-2004 Netfilter Core Team <coreteam@netfilter.org>
  * (C) 2003,2004 USAGI/WIDE Project <http://www.linux-ipv6.org>
- * (C) 2006-2012 Patrick McHardy <kaber@trash.net>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -14,7 +13,6 @@
 #include <linux/moduleparam.h>
 #include <linux/netfilter.h>
 #include <linux/ip.h>
-#include <linux/slab.h>
 #include <linux/ipv6.h>
 #include <linux/ctype.h>
 #include <linux/inet.h>
@@ -33,6 +31,16 @@ MODULE_DESCRIPTION("ftp connection tracking helper");
 MODULE_ALIAS("ip_conntrack_ftp");
 MODULE_ALIAS_NFCT_HELPER("ftp");
 
+#ifdef CONFIG_LTQ_ALG_QOS  // chandrav
+#include <net/netfilter/nf_conntrack_core.h>
+#if 0
+#define DEBUGP printk
+#else
+#define DEBUGP(format, args...)
+#endif
+#endif
+
+
 /* This is slow, but it's simple. --RR */
 static char *ftp_buffer;
 
@@ -43,13 +51,12 @@ static u_int16_t ports[MAX_PORTS];
 static unsigned int ports_c;
 module_param_array(ports, ushort, &ports_c, 0400);
 
-static bool loose;
+static int loose;
 module_param(loose, bool, 0600);
 
 unsigned int (*nf_nat_ftp_hook)(struct sk_buff *skb,
 				enum ip_conntrack_info ctinfo,
 				enum nf_ct_ftp_type type,
-				unsigned int protoff,
 				unsigned int matchoff,
 				unsigned int matchlen,
 				struct nf_conntrack_expect *exp);
@@ -246,8 +253,8 @@ static int try_epsv_response(const char *data, size_t dlen,
 	/* Three delimiters. */
 	if (dlen <= 3) return 0;
 	delim = data[0];
-	if (isdigit(delim) || delim < 33 || delim > 126 ||
-	    data[1] != delim || data[2] != delim)
+	if (isdigit(delim) || delim < 33 || delim > 126
+	    || data[1] != delim || data[2] != delim)
 		return 0;
 
 	return get_port(data, 3, dlen, delim, &cmd->u.tcp.port);
@@ -310,6 +317,25 @@ static int find_pattern(const char *data, size_t dlen,
 	return 1;
 }
 
+
+#ifdef CONFIG_LTQ_ALG_QOS
+        /*
+         * The expect function for FTP ALG
+         * This will mark the ALG protocol family for the FTP data/control traffic.
+         */
+static void  ftp_expectfn(struct nf_conn *ct,struct nf_conntrack_expect *exp)
+{
+        spin_lock_bh(&nf_ftp_lock);
+       DEBUGP("\nMaster conntracker ifx_alg_qos_mark is : %x \n",ct->ifx_alg_qos_mark );
+        ct->ifx_alg_qos_mark = IFX_ALG_APP_FTP | IFX_ALG_PROTO_DATA;
+       DEBUGP("\n Marked the Child conntrackeri with value: %x !!! \n",ct->ifx_alg_qos_mark );
+
+         spin_unlock_bh(&nf_ftp_lock);
+        //return NF_ACCEPT; /* unused */
+}
+#endif  /* __CONFIG_LTQ_ALG_QOS__ */
+
+
 /* Look up to see if we're just after a \n. */
 static int find_nl_seq(u32 seq, const struct nf_ct_ftp_master *info, int dir)
 {
@@ -360,7 +386,7 @@ static int help(struct sk_buff *skb,
 	u32 seq;
 	int dir = CTINFO2DIR(ctinfo);
 	unsigned int uninitialized_var(matchlen), uninitialized_var(matchoff);
-	struct nf_ct_ftp_master *ct_ftp_info = nfct_help_data(ct);
+	struct nf_ct_ftp_master *ct_ftp_info = &nfct_help(ct)->help.ct_ftp_info;
 	struct nf_conntrack_expect *exp;
 	union nf_inet_addr *daddr;
 	struct nf_conntrack_man cmd = {};
@@ -369,8 +395,8 @@ static int help(struct sk_buff *skb,
 	typeof(nf_nat_ftp_hook) nf_nat_ftp;
 
 	/* Until there's been traffic both ways, don't look in packets. */
-	if (ctinfo != IP_CT_ESTABLISHED &&
-	    ctinfo != IP_CT_ESTABLISHED_REPLY) {
+	if (ctinfo != IP_CT_ESTABLISHED
+	    && ctinfo != IP_CT_ESTABLISHED+IP_CT_IS_REPLY) {
 		pr_debug("ftp: Conntrackinfo = %u\n", ctinfo);
 		return NF_ACCEPT;
 	}
@@ -397,12 +423,6 @@ static int help(struct sk_buff *skb,
 
 	/* Look up to see if we're just after a \n. */
 	if (!find_nl_seq(ntohl(th->seq), ct_ftp_info, dir)) {
-		/* We're picking up this, clear flags and let it continue */
-		if (unlikely(ct_ftp_info->flags[dir] & NF_CT_FTP_SEQ_PICKUP)) {
-			ct_ftp_info->flags[dir] ^= NF_CT_FTP_SEQ_PICKUP;
-			goto skip_nl_seq;
-		}
-
 		/* Now if this ends in \n, update ftp info. */
 		pr_debug("nf_conntrack_ftp: wrong seq pos %s(%u) or %s(%u)\n",
 			 ct_ftp_info->seq_aft_nl_num[dir] > 0 ? "" : "(UNSET)",
@@ -413,7 +433,6 @@ static int help(struct sk_buff *skb,
 		goto out_update_nl;
 	}
 
-skip_nl_seq:
 	/* Initialize IP/IPv6 addr to expected address (it's not mentioned
 	   in EPSV responses) */
 	cmd.l3num = nf_ct_l3num(ct);
@@ -436,8 +455,8 @@ skip_nl_seq:
 		   connection tracking, not packet filtering.
 		   However, it is necessary for accurate tracking in
 		   this case. */
-		nf_ct_helper_log(skb, ct, "partial matching of `%s'",
-			         search[dir][i].pattern);
+		pr_debug("conntrack_ftp: partial %s %u+%u\n",
+			 search[dir][i].pattern,  ntohl(th->seq), datalen);
 		ret = NF_DROP;
 		goto out;
 	} else if (found == 0) { /* No match */
@@ -445,13 +464,18 @@ skip_nl_seq:
 		goto out_update_nl;
 	}
 
+#if defined(CONFIG_IP_NF_MATCH_LTQATTACK) || defined(CONFIG_IP_NF_MATCH_LTQATTACK_MODULE)
+	if (search[dir][i].ftptype == NF_CT_FTP_PORT) {
+		pr_debug("Found FTP port command with port %d\n", cmd.u.tcp.port);
+		ct_ftp_info->active_ftp_port =  cmd.u.tcp.port;
+	}
+#endif
 	pr_debug("conntrack_ftp: match `%.*s' (%u bytes at %u)\n",
 		 matchlen, fb_ptr + matchoff,
 		 matchlen, ntohl(th->seq) + matchoff);
 
 	exp = nf_ct_expect_alloc(ct);
 	if (exp == NULL) {
-		nf_ct_helper_log(skb, ct, "cannot alloc expectation");
 		ret = NF_DROP;
 		goto out;
 	}
@@ -494,18 +518,37 @@ skip_nl_seq:
 			  &ct->tuplehash[!dir].tuple.src.u3, daddr,
 			  IPPROTO_TCP, NULL, &cmd.u.tcp.port);
 
+#ifdef CONFIG_FTP_ALG_FIX
+//exp->mask.src.l3num = 0xFFFF;
+exp->mask.src.u.tcp.port  = 0;
+//exp->mask.dst.protonum = 0xFF;
+//exp->mask.dst.u.tcp.port = __constant_htons(0xFFFF);
+#endif
+#ifdef CONFIG_LTQ_ALG_QOS
+      /*  this is used to differentiate protocols in nf_nat_follow_master  */
+      exp->master->rtcp_expect_registered = 1;
+			   
+       DEBUGP("SRC PORT %d",exp->tuple.src.u.tcp.port);
+       DEBUGP("DST PORT %d",exp->tuple.dst.u.tcp.port);
+       /*
+        * Set the Expect Function for FTP ALG
+       */
+       exp->expectfn = ftp_expectfn;
+#else
+       exp->expectfn = NULL;
+#endif   /* __CONFIG_IFX_ALG_QOS__ */ 
+
 	/* Now, NAT might want to mangle the packet, and register the
 	 * (possibly changed) expectation itself. */
 	nf_nat_ftp = rcu_dereference(nf_nat_ftp_hook);
 	if (nf_nat_ftp && ct->status & IPS_NAT_MASK)
 		ret = nf_nat_ftp(skb, ctinfo, search[dir][i].ftptype,
-				 protoff, matchoff, matchlen, exp);
+				 matchoff, matchlen, exp);
 	else {
 		/* Can't expect this?  Best to drop packet now. */
-		if (nf_ct_expect_related(exp) != 0) {
-			nf_ct_helper_log(skb, ct, "cannot add expectation");
+		if (nf_ct_expect_related(exp) != 0)
 			ret = NF_DROP;
-		} else
+		else
 			ret = NF_ACCEPT;
 	}
 
@@ -522,20 +565,8 @@ out_update_nl:
 	return ret;
 }
 
-static int nf_ct_ftp_from_nlattr(struct nlattr *attr, struct nf_conn *ct)
-{
-	struct nf_ct_ftp_master *ftp = nfct_help_data(ct);
-
-	/* This conntrack has been injected from user-space, always pick up
-	 * sequence tracking. Otherwise, the first FTP command after the
-	 * failover breaks.
-	 */
-	ftp->flags[IP_CT_DIR_ORIGINAL] |= NF_CT_FTP_SEQ_PICKUP;
-	ftp->flags[IP_CT_DIR_REPLY] |= NF_CT_FTP_SEQ_PICKUP;
-	return 0;
-}
-
 static struct nf_conntrack_helper ftp[MAX_PORTS][2] __read_mostly;
+static char ftp_names[MAX_PORTS][2][sizeof("ftp-65535")] __read_mostly;
 
 static const struct nf_conntrack_expect_policy ftp_exp_policy = {
 	.max_expected	= 1,
@@ -564,8 +595,13 @@ static void nf_conntrack_ftp_fini(void)
 static int __init nf_conntrack_ftp_init(void)
 {
 	int i, j = -1, ret = 0;
+	char *tmpname;
 
+#ifdef CONFIG_LTQ_OPTIMIZATION
+	ftp_buffer = kmalloc(32768, GFP_KERNEL);
+#else
 	ftp_buffer = kmalloc(65536, GFP_KERNEL);
+#endif
 	if (!ftp_buffer)
 		return -ENOMEM;
 
@@ -578,25 +614,25 @@ static int __init nf_conntrack_ftp_init(void)
 		ftp[i][0].tuple.src.l3num = PF_INET;
 		ftp[i][1].tuple.src.l3num = PF_INET6;
 		for (j = 0; j < 2; j++) {
-			ftp[i][j].data_len = sizeof(struct nf_ct_ftp_master);
 			ftp[i][j].tuple.src.u.tcp.port = htons(ports[i]);
 			ftp[i][j].tuple.dst.protonum = IPPROTO_TCP;
 			ftp[i][j].expect_policy = &ftp_exp_policy;
 			ftp[i][j].me = THIS_MODULE;
 			ftp[i][j].help = help;
-			ftp[i][j].from_nlattr = nf_ct_ftp_from_nlattr;
+			tmpname = &ftp_names[i][j][0];
 			if (ports[i] == FTP_PORT)
-				sprintf(ftp[i][j].name, "ftp");
+				sprintf(tmpname, "ftp");
 			else
-				sprintf(ftp[i][j].name, "ftp-%d", ports[i]);
+				sprintf(tmpname, "ftp-%d", ports[i]);
+			ftp[i][j].name = tmpname;
 
 			pr_debug("nf_ct_ftp: registering helper for pf: %d "
 				 "port: %d\n",
 				 ftp[i][j].tuple.src.l3num, ports[i]);
 			ret = nf_conntrack_helper_register(&ftp[i][j]);
 			if (ret) {
-				printk(KERN_ERR "nf_ct_ftp: failed to register"
-				       " helper for pf: %d port: %d\n",
+				printk("nf_ct_ftp: failed to register helper "
+				       " for pf: %d port: %d\n",
 					ftp[i][j].tuple.src.l3num, ports[i]);
 				nf_conntrack_ftp_fini();
 				return ret;

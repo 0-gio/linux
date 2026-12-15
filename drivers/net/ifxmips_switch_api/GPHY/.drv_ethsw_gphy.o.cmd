@@ -1,0 +1,1 @@
+cmd_drivers/net/ifxmips_switch_api/GPHY/drv_ethsw_gphy.o := mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/net/ifxmips_switch_api/GPHY/drv_ethsw_gphy.o drivers/net/ifxmips_switch_api/GPHY/ltqmips_xrx_gphy.o 

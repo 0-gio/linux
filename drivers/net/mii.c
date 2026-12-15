@@ -31,24 +31,36 @@
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/ethtool.h>
-#include <linux/mii.h>
+#include <linux/mdio.h>
 
 static u32 mii_get_an(struct mii_if_info *mii, u16 addr)
 {
+	u32 result = 0;
 	int advert;
 
 	advert = mii->mdio_read(mii->dev, mii->phy_id, addr);
+	if (advert & LPA_LPACK)
+		result |= ADVERTISED_Autoneg;
+	if (advert & ADVERTISE_10HALF)
+		result |= ADVERTISED_10baseT_Half;
+	if (advert & ADVERTISE_10FULL)
+		result |= ADVERTISED_10baseT_Full;
+	if (advert & ADVERTISE_100HALF)
+		result |= ADVERTISED_100baseT_Half;
+	if (advert & ADVERTISE_100FULL)
+		result |= ADVERTISED_100baseT_Full;
+	if (advert & ADVERTISE_PAUSE_CAP)
+		result |= ADVERTISED_Pause;
+	if (advert & ADVERTISE_PAUSE_ASYM)
+		result |= ADVERTISED_Asym_Pause;
 
-	return mii_lpa_to_ethtool_lpa_t(advert);
+	return result;
 }
 
 /**
  * mii_ethtool_gset - get settings that are specified in @ecmd
  * @mii: MII interface
  * @ecmd: requested ethtool_cmd
- *
- * The @ecmd parameter is expected to have been cleared before calling
- * mii_ethtool_gset().
  *
  * Returns 0 for success, negative on error.
  */
@@ -74,7 +86,7 @@ int mii_ethtool_gset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 
 	/* this isn't fully supported at higher layers */
 	ecmd->phy_address = mii->phy_id;
-	ecmd->mdio_support = ETH_MDIO_SUPPORTS_C22;
+	ecmd->mdio_support = MDIO_SUPPORTS_C22;
 
 	ecmd->advertising = ADVERTISED_TP | ADVERTISED_MII;
 
@@ -89,14 +101,19 @@ int mii_ethtool_gset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 		ecmd->autoneg = AUTONEG_ENABLE;
 
 		ecmd->advertising |= mii_get_an(mii, MII_ADVERTISE);
-		if (mii->supports_gmii)
-			ecmd->advertising |=
-					mii_ctrl1000_to_ethtool_adv_t(ctrl1000);
+		if (ctrl1000 & ADVERTISE_1000HALF)
+			ecmd->advertising |= ADVERTISED_1000baseT_Half;
+		if (ctrl1000 & ADVERTISE_1000FULL)
+			ecmd->advertising |= ADVERTISED_1000baseT_Full;
 
 		if (bmsr & BMSR_ANEGCOMPLETE) {
 			ecmd->lp_advertising = mii_get_an(mii, MII_LPA);
-			ecmd->lp_advertising |=
-					mii_stat1000_to_ethtool_lpa_t(stat1000);
+			if (stat1000 & LPA_1000HALF)
+				ecmd->lp_advertising |=
+					ADVERTISED_1000baseT_Half;
+			if (stat1000 & LPA_1000FULL)
+				ecmd->lp_advertising |=
+					ADVERTISED_1000baseT_Full;
 		} else {
 			ecmd->lp_advertising = 0;
 		}
@@ -105,25 +122,22 @@ int mii_ethtool_gset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 
 		if (nego & (ADVERTISED_1000baseT_Full |
 			    ADVERTISED_1000baseT_Half)) {
-			ethtool_cmd_speed_set(ecmd, SPEED_1000);
+			ecmd->speed = SPEED_1000;
 			ecmd->duplex = !!(nego & ADVERTISED_1000baseT_Full);
 		} else if (nego & (ADVERTISED_100baseT_Full |
 				   ADVERTISED_100baseT_Half)) {
-			ethtool_cmd_speed_set(ecmd, SPEED_100);
+			ecmd->speed = SPEED_100;
 			ecmd->duplex = !!(nego & ADVERTISED_100baseT_Full);
 		} else {
-			ethtool_cmd_speed_set(ecmd, SPEED_10);
+			ecmd->speed = SPEED_10;
 			ecmd->duplex = !!(nego & ADVERTISED_10baseT_Full);
 		}
 	} else {
 		ecmd->autoneg = AUTONEG_DISABLE;
 
-		ethtool_cmd_speed_set(ecmd,
-				      ((bmcr & BMCR_SPEED1000 &&
-					(bmcr & BMCR_SPEED100) == 0) ?
-				       SPEED_1000 :
-				       ((bmcr & BMCR_SPEED100) ?
-					SPEED_100 : SPEED_10)));
+		ecmd->speed = ((bmcr & BMCR_SPEED1000 &&
+				(bmcr & BMCR_SPEED100) == 0) ? SPEED_1000 :
+			       (bmcr & BMCR_SPEED100) ? SPEED_100 : SPEED_10);
 		ecmd->duplex = (bmcr & BMCR_FULLDPLX) ? DUPLEX_FULL : DUPLEX_HALF;
 	}
 
@@ -144,11 +158,10 @@ int mii_ethtool_gset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 int mii_ethtool_sset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 {
 	struct net_device *dev = mii->dev;
-	u32 speed = ethtool_cmd_speed(ecmd);
 
-	if (speed != SPEED_10 &&
-	    speed != SPEED_100 &&
-	    speed != SPEED_1000)
+	if (ecmd->speed != SPEED_10 &&
+	    ecmd->speed != SPEED_100 &&
+	    ecmd->speed != SPEED_1000)
 		return -EINVAL;
 	if (ecmd->duplex != DUPLEX_HALF && ecmd->duplex != DUPLEX_FULL)
 		return -EINVAL;
@@ -160,7 +173,7 @@ int mii_ethtool_sset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 		return -EINVAL;
 	if (ecmd->autoneg != AUTONEG_DISABLE && ecmd->autoneg != AUTONEG_ENABLE)
 		return -EINVAL;
-	if ((speed == SPEED_1000) && (!mii->supports_gmii))
+	if ((ecmd->speed == SPEED_1000) && (!mii->supports_gmii))
 		return -EINVAL;
 
 	/* ignore supported, maxtxpkt, maxrxpkt */
@@ -184,11 +197,20 @@ int mii_ethtool_sset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 			advert2 = mii->mdio_read(dev, mii->phy_id, MII_CTRL1000);
 			tmp2 = advert2 & ~(ADVERTISE_1000HALF | ADVERTISE_1000FULL);
 		}
-		tmp |= ethtool_adv_to_mii_adv_t(ecmd->advertising);
-
-		if (mii->supports_gmii)
-			tmp2 |=
-			      ethtool_adv_to_mii_ctrl1000_t(ecmd->advertising);
+		if (ecmd->advertising & ADVERTISED_10baseT_Half)
+			tmp |= ADVERTISE_10HALF;
+		if (ecmd->advertising & ADVERTISED_10baseT_Full)
+			tmp |= ADVERTISE_10FULL;
+		if (ecmd->advertising & ADVERTISED_100baseT_Half)
+			tmp |= ADVERTISE_100HALF;
+		if (ecmd->advertising & ADVERTISED_100baseT_Full)
+			tmp |= ADVERTISE_100FULL;
+		if (mii->supports_gmii) {
+			if (ecmd->advertising & ADVERTISED_1000baseT_Half)
+				tmp2 |= ADVERTISE_1000HALF;
+			if (ecmd->advertising & ADVERTISED_1000baseT_Full)
+				tmp2 |= ADVERTISE_1000FULL;
+		}
 		if (advert != tmp) {
 			mii->mdio_write(dev, mii->phy_id, MII_ADVERTISE, tmp);
 			mii->advertising = tmp;
@@ -209,9 +231,9 @@ int mii_ethtool_sset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 		bmcr = mii->mdio_read(dev, mii->phy_id, MII_BMCR);
 		tmp = bmcr & ~(BMCR_ANENABLE | BMCR_SPEED100 |
 			       BMCR_SPEED1000 | BMCR_FULLDPLX);
-		if (speed == SPEED_1000)
+		if (ecmd->speed == SPEED_1000)
 			tmp |= BMCR_SPEED1000;
-		else if (speed == SPEED_100)
+		else if (ecmd->speed == SPEED_100)
 			tmp |= BMCR_SPEED100;
 		if (ecmd->duplex == DUPLEX_FULL) {
 			tmp |= BMCR_FULLDPLX;
@@ -336,7 +358,7 @@ unsigned int mii_check_media (struct mii_if_info *mii,
 	if (!new_carrier) {
 		netif_carrier_off(mii->dev);
 		if (ok_to_print)
-			netdev_info(mii->dev, "link down\n");
+			printk(KERN_INFO "%s: link down\n", mii->dev->name);
 		return 0; /* duplex did not change */
 	}
 
@@ -363,12 +385,12 @@ unsigned int mii_check_media (struct mii_if_info *mii,
 		duplex = 1;
 
 	if (ok_to_print)
-		netdev_info(mii->dev, "link up, %uMbps, %s-duplex, lpa 0x%04X\n",
-			    lpa2 & (LPA_1000FULL | LPA_1000HALF) ? 1000 :
-			    media & (ADVERTISE_100FULL | ADVERTISE_100HALF) ?
-			    100 : 10,
-			    duplex ? "full" : "half",
-			    lpa);
+		printk(KERN_INFO "%s: link up, %sMbps, %s-duplex, lpa 0x%04X\n",
+		       mii->dev->name,
+		       lpa2 & (LPA_1000FULL | LPA_1000HALF) ? "1000" :
+		       media & (ADVERTISE_100FULL | ADVERTISE_100HALF) ? "100" : "10",
+		       duplex ? "full" : "half",
+		       lpa);
 
 	if ((init_media) || (mii->full_duplex != duplex)) {
 		mii->full_duplex = duplex;
@@ -457,6 +479,159 @@ int generic_mii_ioctl(struct mii_if_info *mii_if,
 	return rc;
 }
 
+unsigned int mii_check_media_ex(
+    struct mii_if_info *mii,
+    unsigned int ok_to_print,
+    unsigned int init_media,
+    int *has_speed_changed,
+    int *has_gigabit_changed,
+    int *has_pause_changed,
+    void (*link_state_change_callback)(int link_state, void* arg),
+    void *link_state_change_arg)
+{
+    unsigned int old_carrier, new_carrier;
+    int advertise, lpa;
+    unsigned int negotiated_10_100;
+    int advertise2 = 0, lpa2 = 0;
+    unsigned int negotiated_1000;
+    int duplex = 0;
+    int using_10 = 0;
+    int using_100 = 0;
+    int using_1000 = 0;
+    int using_pause = 0;
+    int duplex_changed = 0;
+    int changed_10 = 0;
+    int changed_100 = 0;
+    int changed_1000 = 0;
+    int changed_pause = 0;
+    int supports_gmii = mii->mdio_read(mii->dev, mii->phy_id, MII_BMSR) & BMSR_ESTATEN;
+
+    // Initialise user's locations for returned gigabit and pause changed values
+    // to no-change
+    *has_gigabit_changed = 0;
+    *has_pause_changed = 0;
+
+    /* if forced media, go no further */
+    if (mii->force_media)
+        return 0; /* duplex did not change */
+
+
+    /* check current and old link status */
+    old_carrier = netif_carrier_ok(mii->dev) ? 1 : 0;
+    new_carrier = (unsigned int) mii_link_ok(mii);
+
+    /* if carrier state did not change, this is a "bounce",
+     * just exit as everything is already set correctly
+     */
+    if ((!init_media) && (old_carrier == new_carrier))
+        return 0; /* duplex did not change */
+
+    /* no carrier, nothing much to do */
+    if (!new_carrier) {
+        netif_carrier_off(mii->dev);
+        if (ok_to_print) {
+            printk(KERN_INFO "%s: link down\n", mii->dev->name);
+        }
+        link_state_change_callback(0, link_state_change_arg);
+        return 0; /* duplex did not change */
+    }
+
+    /*
+     * we have carrier, see who's on the other end
+     */
+    netif_carrier_on(mii->dev);
+
+    /* Get our advertise values */
+    if ((!init_media) && (mii->advertising))
+        advertise = mii->advertising;
+    else {
+        advertise = mii->mdio_read(mii->dev, mii->phy_id, MII_ADVERTISE);
+        mii->advertising = advertise;
+    }
+//printk("mii_check_media_ex() MII_ADVERTISE read as 0x%08x\n", advertise);
+    if (supports_gmii) {
+        advertise2 = mii->mdio_read(mii->dev, mii->phy_id, MII_CTRL1000);
+//printk("mii_check_media_ex() MII_CTRL1000 read as 0x%08x\n", advertise2);
+    }
+
+    /* Get link partner advertise values */
+ 
+    lpa = mii->mdio_read(mii->dev, mii->phy_id, MII_LPA);
+//printk("mii_check_media_ex() MII_LPA read as 0x%08x\n", lpa);
+    if (supports_gmii) {
+        lpa2 = mii->mdio_read(mii->dev, mii->phy_id, MII_STAT1000);
+//printk("mii_check_media_ex() MII_STAT1000 read as 0x%08x\n", lpa2);
+    }
+
+//printk("Us pause = %d, async pause = %d\n", advertise & ADVERTISE_PAUSE_CAP, advertise & ADVERTISE_PAUSE_ASYM);
+//printk("Link partner pause = %d, async pause = %d\n", lpa & LPA_PAUSE_CAP, lpa & LPA_PAUSE_ASYM);
+
+    /* Determine negotiated mode/duplex from our and link partner's advertise values */
+    negotiated_10_100 = mii_nway_result(lpa & advertise);
+   
+    negotiated_1000   = mii_nway_result_1000(lpa2, advertise2);
+
+    /* Determine the rate we're operating at */
+    if (negotiated_1000 & (LPA_1000FULL | LPA_1000HALF)) {
+        using_1000 = 1;
+        duplex = (negotiated_1000 & LPA_1000FULL) ? 1 : 0;
+    } else {
+        if (negotiated_10_100 & (LPA_100FULL | LPA_100HALF)) 
+            using_100 = 1;
+        else 
+            using_10 = 1;
+        duplex = (negotiated_10_100 & ADVERTISE_FULL) ? 1 : 0;
+    }
+
+    /* Does link partner advertise that we can send pause frames to it? */
+    using_pause = (lpa & LPA_PAUSE_CAP) ? 1 : 0;
+
+    if (ok_to_print)
+        printk(KERN_INFO "%s: link up, %sMbps, %s-duplex, %s pause, lpa 0x%04X\n",
+               mii->dev->name,
+               using_1000 ? "1000" :
+               using_100 ? "100" : "10",
+               duplex ? "full" : "half",
+               using_pause ? "using" : "not using",
+               lpa);
+
+    link_state_change_callback(1, link_state_change_arg);
+
+    if (mii->full_duplex != duplex) {
+        duplex_changed = 1;
+    }
+    if (mii->using_10 != using_10) {
+        changed_10 = 1;
+        *has_speed_changed = 1;
+    }
+    if (mii->using_100 != using_100) {
+        changed_100 = 1;
+    }
+    if (mii->using_1000 != using_1000) {
+        changed_1000 = 1;
+    }
+    if (mii->using_pause != using_pause) {
+        changed_pause = 1;
+    }
+
+    if (init_media || changed_10 || changed_100 || changed_1000 || changed_pause || duplex_changed) {
+        mii->full_duplex = duplex;
+        mii->using_10   = using_10;
+        mii->using_100   = using_100;
+        mii->using_1000  = using_1000;
+        mii->using_pause = using_pause;
+        if (init_media || changed_1000) {
+            *has_gigabit_changed = 1;
+        }
+        if (init_media || changed_pause) {
+            *has_pause_changed = 1;
+        }
+        return init_media || duplex_changed;
+    }
+
+    return 0; /* duplex did not change */
+}
+
 MODULE_AUTHOR ("Jeff Garzik <jgarzik@pobox.com>");
 MODULE_DESCRIPTION ("MII hardware support library");
 MODULE_LICENSE("GPL");
@@ -467,6 +642,7 @@ EXPORT_SYMBOL(mii_ethtool_gset);
 EXPORT_SYMBOL(mii_ethtool_sset);
 EXPORT_SYMBOL(mii_check_link);
 EXPORT_SYMBOL(mii_check_media);
+EXPORT_SYMBOL(mii_check_media_ex);
 EXPORT_SYMBOL(mii_check_gmii_support);
 EXPORT_SYMBOL(generic_mii_ioctl);
 

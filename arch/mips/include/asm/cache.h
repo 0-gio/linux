@@ -17,6 +17,8 @@
 #define SMP_CACHE_SHIFT		L1_CACHE_SHIFT
 #define SMP_CACHE_BYTES		L1_CACHE_BYTES
 
+#ifdef CONFIG_DEBUG_KMEMLEAK
 #define __read_mostly __attribute__((__section__(".data..read_mostly")))
+#endif
 
 #endif /* _ASM_CACHE_H */

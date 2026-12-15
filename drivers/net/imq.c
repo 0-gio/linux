@@ -47,7 +47,7 @@
  *             I didn't forget anybody). I apologize again for my lack of time.
  *
  *
- *             2008/06/17 - 2.6.25 - Changed imq.c to use qdisc_run() instead
+ *             2008/06/17 - 2.6.25 - Changed imq.c to use qdisc_run() instead 
  *             of qdisc_restart() and moved qdisc_run() to tasklet to avoid
  *             recursive locking. New initialization routines to fix 'rmmod' not
  *             working anymore. Used code from ifb.c. (Jussi Kivilinna)
@@ -79,62 +79,6 @@
  *              - Add check for skb->nf_queue_entry==NULL in imq_dev_xmit()
  *              - Also add better error checking for skb->nf_queue_entry usage
  *
- *             2010/02/25 - (Jussi Kivilinna)
- *              - Port to 2.6.33
- *
- *             2010/08/15 - (Jussi Kivilinna)
- *              - Port to 2.6.35
- *              - Simplify hook registration by using nf_register_hooks.
- *              - nf_reinject doesn't need spinlock around it, therefore remove
- *                imq_nf_reinject function. Other nf_reinject users protect
- *                their own data with spinlock. With IMQ however all data is
- *                needed is stored per skbuff, so no locking is needed.
- *              - Changed IMQ to use 'separate' NF_IMQ_QUEUE instead of
- *                NF_QUEUE, this allows working coexistance of IMQ and other
- *                NF_QUEUE users.
- *              - Make IMQ multi-queue. Number of IMQ device queues can be
- *                increased with 'numqueues' module parameters. Default number
- *                of queues is 1, in other words by default IMQ works as
- *                single-queue device. Multi-queue selection is based on
- *                IFB multi-queue patch by Changli Gao <xiaosuo@gmail.com>.
- *
- *             2011/03/18 - (Jussi Kivilinna)
- *              - Port to 2.6.38
- *
- *             2011/07/12 - (syoder89@gmail.com)
- *              - Crash fix that happens when the receiving interface has more
- *                than one queue (add missing skb_set_queue_mapping in
- *                imq_select_queue).
- *
- *             2011/07/26 - (Jussi Kivilinna)
- *              - Add queue mapping checks for packets exiting IMQ.
- *              - Port to 3.0
- *
- *             2011/08/16 - (Jussi Kivilinna)
- *              - Clear IFF_TX_SKB_SHARING flag that was added for linux 3.0.2
- *
- *             2011/11/03 - Germano Michel <germanomichel@gmail.com>
- *              - Fix IMQ for net namespaces
- *
- *             2011/11/04 - Jussi Kivilinna <jussi.kivilinna@mbnet.fi>
- *              - Port to 3.1
- *              - Clean-up, move 'get imq device pointer by imqX name' to
- *                separate function from imq_nf_queue().
- *
- *             2012/01/05 - Jussi Kivilinna <jussi.kivilinna@mbnet.fi>
- *              - Port to 3.2
- *
- *             2012/03/19 - Jussi Kivilinna <jussi.kivilinna@mbnet.fi>
- *              - Port to 3.3
- *
- *             2012/12/12 - Jussi Kivilinna <jussi.kivilinna@mbnet.fi>
- *              - Port to 3.7
- *              - Fix checkpatch.pl warnings
- *
- *             2013/09/10 - Jussi Kivilinna <jussi.kivilinna@iki.fi>
- *              - Fixed GSO handling for 3.10, see imq_nf_queue() for comments.
- *              - Don't copy skb->cb_next when copying or cloning skbuffs.
- *
  *	       Also, many thanks to pablo Sebastian Greco for making the initial
  *	       patch and to those who helped the testing.
  *
@@ -158,249 +102,73 @@
 #include <linux/imq.h>
 #include <net/pkt_sched.h>
 #include <net/netfilter/nf_queue.h>
-#include <net/sock.h>
-#include <linux/ip.h>
-#include <linux/ipv6.h>
-#include <linux/if_vlan.h>
-#include <linux/if_pppox.h>
-#include <net/ip.h>
-#include <net/ipv6.h>
-
-static int imq_nf_queue(struct nf_queue_entry *entry, unsigned queue_num);
-
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+    #include <net/ifx_ppa_api.h>
+    #include <net/ifx_ppa_hook.h>
+    #include <net/ifx_ppa_api_directpath.h>
+#endif
 static nf_hookfn imq_nf_hook;
 
-static struct nf_hook_ops imq_ops[] = {
-	{
-	/* imq_ingress_ipv4 */
-		.hook		= imq_nf_hook,
-		.owner		= THIS_MODULE,
-		.pf		= PF_INET,
-		.hooknum	= NF_INET_PRE_ROUTING,
+static struct nf_hook_ops imq_ingress_ipv4 = {
+	.hook		= imq_nf_hook,
+	.owner		= THIS_MODULE,
+	.pf		= PF_INET,
+	.hooknum	= NF_INET_PRE_ROUTING,
 #if defined(CONFIG_IMQ_BEHAVIOR_BA) || defined(CONFIG_IMQ_BEHAVIOR_BB)
-		.priority	= NF_IP_PRI_MANGLE + 1,
+	.priority	= NF_IP_PRI_MANGLE + 1
 #else
-		.priority	= NF_IP_PRI_NAT_DST + 1,
-#endif
-	},
-	{
-	/* imq_egress_ipv4 */
-		.hook		= imq_nf_hook,
-		.owner		= THIS_MODULE,
-		.pf		= PF_INET,
-		.hooknum	= NF_INET_POST_ROUTING,
-#if defined(CONFIG_IMQ_BEHAVIOR_AA) || defined(CONFIG_IMQ_BEHAVIOR_BA)
-		.priority	= NF_IP_PRI_LAST,
-#else
-		.priority	= NF_IP_PRI_NAT_SRC - 1,
-#endif
-	},
-#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
-	{
-	/* imq_ingress_ipv6 */
-		.hook		= imq_nf_hook,
-		.owner		= THIS_MODULE,
-		.pf		= PF_INET6,
-		.hooknum	= NF_INET_PRE_ROUTING,
-#if defined(CONFIG_IMQ_BEHAVIOR_BA) || defined(CONFIG_IMQ_BEHAVIOR_BB)
-		.priority	= NF_IP6_PRI_MANGLE + 1,
-#else
-		.priority	= NF_IP6_PRI_NAT_DST + 1,
-#endif
-	},
-	{
-	/* imq_egress_ipv6 */
-		.hook		= imq_nf_hook,
-		.owner		= THIS_MODULE,
-		.pf		= PF_INET6,
-		.hooknum	= NF_INET_POST_ROUTING,
-#if defined(CONFIG_IMQ_BEHAVIOR_AA) || defined(CONFIG_IMQ_BEHAVIOR_BA)
-		.priority	= NF_IP6_PRI_LAST,
-#else
-		.priority	= NF_IP6_PRI_NAT_SRC - 1,
-#endif
-	},
+	.priority	= NF_IP_PRI_NAT_DST + 1
 #endif
 };
 
-#if defined(CONFIG_IMQ_NUM_DEVS)
-static int numdevs = CONFIG_IMQ_NUM_DEVS;
+static struct nf_hook_ops imq_egress_ipv4 = {
+	.hook		= imq_nf_hook,
+	.owner		= THIS_MODULE,
+	.pf		= PF_INET,
+	.hooknum	= NF_INET_POST_ROUTING,
+#if defined(CONFIG_IMQ_BEHAVIOR_AA) || defined(CONFIG_IMQ_BEHAVIOR_BA)
+	.priority	= NF_IP_PRI_LAST
 #else
-static int numdevs = IMQ_MAX_DEVS;
+	.priority	= NF_IP_PRI_NAT_SRC - 1
 #endif
+};
+
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+static struct nf_hook_ops imq_ingress_ipv6 = {
+	.hook		= imq_nf_hook,
+	.owner		= THIS_MODULE,
+	.pf		= PF_INET6,
+	.hooknum	= NF_INET_PRE_ROUTING,
+#if defined(CONFIG_IMQ_BEHAVIOR_BA) || defined(CONFIG_IMQ_BEHAVIOR_BB)
+	.priority	= NF_IP6_PRI_MANGLE + 1
+#else
+	.priority	= NF_IP6_PRI_NAT_DST + 1
+#endif
+};
+
+static struct nf_hook_ops imq_egress_ipv6 = {
+	.hook		= imq_nf_hook,
+	.owner		= THIS_MODULE,
+	.pf		= PF_INET6,
+	.hooknum	= NF_INET_POST_ROUTING,
+#if defined(CONFIG_IMQ_BEHAVIOR_AA) || defined(CONFIG_IMQ_BEHAVIOR_BA)
+	.priority	= NF_IP6_PRI_LAST
+#else
+	.priority	= NF_IP6_PRI_NAT_SRC - 1
+#endif
+};
+#endif
+
+#if defined(CONFIG_IMQ_NUM_DEVS)
+static unsigned int numdevs = CONFIG_IMQ_NUM_DEVS;
+#else
+static unsigned int numdevs = IMQ_MAX_DEVS;
+#endif
+
+static DEFINE_SPINLOCK(imq_nf_queue_lock);
 
 static struct net_device *imq_devs_cache[IMQ_MAX_DEVS];
 
-#define IMQ_MAX_QUEUES 32
-static int numqueues = 1;
-static u32 imq_hashrnd;
-
-static inline __be16 pppoe_proto(const struct sk_buff *skb)
-{
-	return *((__be16 *)(skb_mac_header(skb) + ETH_HLEN +
-			sizeof(struct pppoe_hdr)));
-}
-
-static u16 imq_hash(struct net_device *dev, struct sk_buff *skb)
-{
-	unsigned int pull_len;
-	u16 protocol = skb->protocol;
-	u32 addr1, addr2;
-	u32 hash, ihl = 0;
-	union {
-		u16 in16[2];
-		u32 in32;
-	} ports;
-	u8 ip_proto;
-
-	pull_len = 0;
-
-recheck:
-	switch (protocol) {
-	case htons(ETH_P_8021Q): {
-		if (unlikely(skb_pull(skb, VLAN_HLEN) == NULL))
-			goto other;
-
-		pull_len += VLAN_HLEN;
-		skb->network_header += VLAN_HLEN;
-
-		protocol = vlan_eth_hdr(skb)->h_vlan_encapsulated_proto;
-		goto recheck;
-	}
-
-	case htons(ETH_P_PPP_SES): {
-		if (unlikely(skb_pull(skb, PPPOE_SES_HLEN) == NULL))
-			goto other;
-
-		pull_len += PPPOE_SES_HLEN;
-		skb->network_header += PPPOE_SES_HLEN;
-
-		protocol = pppoe_proto(skb);
-		goto recheck;
-	}
-
-	case htons(ETH_P_IP): {
-		const struct iphdr *iph = ip_hdr(skb);
-
-		if (unlikely(!pskb_may_pull(skb, sizeof(struct iphdr))))
-			goto other;
-
-		addr1 = iph->daddr;
-		addr2 = iph->saddr;
-
-		ip_proto = !(ip_hdr(skb)->frag_off & htons(IP_MF | IP_OFFSET)) ?
-				 iph->protocol : 0;
-		ihl = ip_hdrlen(skb);
-
-		break;
-	}
-#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
-	case htons(ETH_P_IPV6): {
-		const struct ipv6hdr *iph = ipv6_hdr(skb);
-		__be16 fo = 0;
-
-		if (unlikely(!pskb_may_pull(skb, sizeof(struct ipv6hdr))))
-			goto other;
-
-		addr1 = iph->daddr.s6_addr32[3];
-		addr2 = iph->saddr.s6_addr32[3];
-		ihl = ipv6_skip_exthdr(skb, sizeof(struct ipv6hdr), &ip_proto,
-				       &fo);
-		if (unlikely(ihl < 0))
-			goto other;
-
-		break;
-	}
-#endif
-	default:
-other:
-		if (pull_len != 0) {
-			skb_push(skb, pull_len);
-			skb->network_header -= pull_len;
-		}
-
-		return (u16)(ntohs(protocol) % dev->real_num_tx_queues);
-	}
-
-	if (addr1 > addr2)
-		swap(addr1, addr2);
-
-	switch (ip_proto) {
-	case IPPROTO_TCP:
-	case IPPROTO_UDP:
-	case IPPROTO_DCCP:
-	case IPPROTO_ESP:
-	case IPPROTO_AH:
-	case IPPROTO_SCTP:
-	case IPPROTO_UDPLITE: {
-		if (likely(skb_copy_bits(skb, ihl, &ports.in32, 4) >= 0)) {
-			if (ports.in16[0] > ports.in16[1])
-				swap(ports.in16[0], ports.in16[1]);
-			break;
-		}
-		/* fall-through */
-	}
-	default:
-		ports.in32 = 0;
-		break;
-	}
-
-	if (pull_len != 0) {
-		skb_push(skb, pull_len);
-		skb->network_header -= pull_len;
-	}
-
-	hash = jhash_3words(addr1, addr2, ports.in32, imq_hashrnd ^ ip_proto);
-
-	return (u16)(((u64)hash * dev->real_num_tx_queues) >> 32);
-}
-
-static inline bool sk_tx_queue_recorded(struct sock *sk)
-{
-	return (sk_tx_queue_get(sk) >= 0);
-}
-
-static struct netdev_queue *imq_select_queue(struct net_device *dev,
-						struct sk_buff *skb)
-{
-	u16 queue_index = 0;
-	u32 hash;
-
-	if (likely(dev->real_num_tx_queues == 1))
-		goto out;
-
-	/* IMQ can be receiving ingress or engress packets. */
-
-	/* Check first for if rx_queue is set */
-	if (skb_rx_queue_recorded(skb)) {
-		queue_index = skb_get_rx_queue(skb);
-		goto out;
-	}
-
-	/* Check if socket has tx_queue set */
-	if (sk_tx_queue_recorded(skb->sk)) {
-		queue_index = sk_tx_queue_get(skb->sk);
-		goto out;
-	}
-
-	/* Try use socket hash */
-	if (skb->sk && skb->sk->sk_hash) {
-		hash = skb->sk->sk_hash;
-		queue_index =
-			(u16)(((u64)hash * dev->real_num_tx_queues) >> 32);
-		goto out;
-	}
-
-	/* Generate hash from packet data */
-	queue_index = imq_hash(dev, skb);
-
-out:
-	if (unlikely(queue_index >= dev->real_num_tx_queues))
-		queue_index = (u16)((u32)queue_index % dev->real_num_tx_queues);
-
-	skb_set_queue_mapping(skb, queue_index);
-	return netdev_get_tx_queue(dev, queue_index);
-}
 
 static struct net_device_stats *imq_get_stats(struct net_device *dev)
 {
@@ -422,25 +190,47 @@ static void imq_skb_destructor(struct sk_buff *skb)
 	skb_restore_cb(skb); /* kfree backup */
 }
 
-static void imq_done_check_queue_mapping(struct sk_buff *skb,
-					 struct net_device *dev)
+/* locking not needed when called from imq_nf_queue */
+static void imq_nf_reinject_lockless(struct nf_queue_entry *entry,
+						unsigned int verdict)
 {
-	unsigned int queue_index;
+	int status;
 
-	/* Don't let queue_mapping be left too large after exiting IMQ */
-	if (likely(skb->dev != dev && skb->dev != NULL)) {
-		queue_index = skb_get_queue_mapping(skb);
-		if (unlikely(queue_index >= skb->dev->real_num_tx_queues)) {
-			queue_index = (u16)((u32)queue_index %
-						skb->dev->real_num_tx_queues);
-			skb_set_queue_mapping(skb, queue_index);
-		}
-	} else {
-		/* skb->dev was IMQ device itself or NULL, be on safe side and
-		 * just clear queue mapping.
-		 */
-		skb_set_queue_mapping(skb, 0);
+	if (!entry->next_outfn) {
+		nf_reinject(entry, verdict);
+		return;
 	}
+
+	status = entry->next_outfn(entry, entry->next_queuenum);
+	if (status < 0) {
+		nf_queue_entry_release_refs(entry);
+		kfree_skb(entry->skb);
+		kfree(entry);
+	}
+}
+
+static void imq_nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
+{
+	int status;
+
+	if (!entry->next_outfn) {
+		spin_lock_bh(&imq_nf_queue_lock);
+		nf_reinject(entry, verdict);
+		spin_unlock_bh(&imq_nf_queue_lock);
+		return;
+	}
+
+	rcu_read_lock();
+	local_bh_disable();
+	status = entry->next_outfn(entry, entry->next_queuenum);
+	local_bh_enable();
+	if (status < 0) {
+		nf_queue_entry_release_refs(entry);
+		kfree_skb(entry->skb);
+		kfree(entry);
+	}
+
+	rcu_read_unlock();
 }
 
 static netdev_tx_t imq_dev_xmit(struct sk_buff *skb, struct net_device *dev)
@@ -453,7 +243,35 @@ static netdev_tx_t imq_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	dev->stats.tx_bytes += skb->len;
 	dev->stats.tx_packets++;
 
-	if (unlikely(entry == NULL)) {
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+	if (skb->imq_flags == IMQ_F_PPA_DIRECTPATH) {
+           int32_t (*tmp_reinject_to_directpath_fn)(int32_t rx_if_id, PPA_BUF *buf, int32_t len, uint32_t flags) = ppa_hook_directpath_reinject_from_imq_fn;
+	    if( tmp_reinject_to_directpath_fn )  {   
+                  /*printk("send back to directpath\n");*/
+                  skb->imq_flags = 0;
+		    skb->destructor = NULL;
+		    tmp_reinject_to_directpath_fn(skb->mark, skb, skb->len, 0);
+           }
+           else  {
+               printk("ppa_hook_directpath_reinject_from_imq_fn is NULL\n");
+               dev->stats.tx_dropped++;
+		 dev_kfree_skb(skb);
+           }
+	    return 0;
+	}     
+#endif
+
+	if (entry == NULL) {
+
+		#ifdef CONFIG_BRIDGE_EBT_IMQ
+		if (skb->imq_flags == IMQ_F_EBT) {
+			skb->imq_flags = 0;
+			skb->destructor = NULL;
+			dev_hard_start_xmit(skb,skb->dev,NULL);
+			return 0;
+		}
+		#endif
+
 		/* We don't know what is going on here.. packet is queued for
 		 * imq device, but (probably) not by us.
 		 *
@@ -482,211 +300,123 @@ static netdev_tx_t imq_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	skb->imq_flags = 0;
 	skb->destructor = NULL;
 
-	imq_done_check_queue_mapping(skb, dev);
-
-	nf_reinject(entry, NF_ACCEPT);
+	imq_nf_reinject(entry, NF_ACCEPT);
 
 	return NETDEV_TX_OK;
 }
 
-static struct net_device *get_imq_device_by_index(int index)
+static int __ebt_optimized imq_ebt_queue(struct sk_buff *skb, unsigned queue_num)
 {
-	struct net_device *dev = NULL;
-	struct net *net;
-	char buf[8];
-
-	/* get device by name and cache result */
-	snprintf(buf, sizeof(buf), "imq%d", index);
-
-	/* Search device from all namespaces. */
-	for_each_net(net) {
-		dev = dev_get_by_name(net, buf);
-		if (dev)
-			break;
-	}
-
-	if (WARN_ON_ONCE(dev == NULL)) {
-		/* IMQ device not found. Exotic config? */
-		return ERR_PTR(-ENODEV);
-	}
-
-	imq_devs_cache[index] = dev;
-	dev_put(dev);
-
-	return dev;
-}
-
-static struct nf_queue_entry *nf_queue_entry_dup(struct nf_queue_entry *e)
-{
-	struct nf_queue_entry *entry = kmemdup(e, e->size, GFP_ATOMIC);
-	if (entry) {
-		if (nf_queue_entry_get_refs(entry))
-			return entry;
-		kfree(entry);
-	}
-	return NULL;
-}
-
-#ifdef CONFIG_BRIDGE_NETFILTER
-/* When called from bridge netfilter, skb->data must point to MAC header
- * before calling skb_gso_segment(). Else, original MAC header is lost
- * and segmented skbs will be sent to wrong destination.
- */
-static void nf_bridge_adjust_skb_data(struct sk_buff *skb)
-{
-	if (skb->nf_bridge)
-		__skb_push(skb, skb->network_header - skb->mac_header);
-}
-
-static void nf_bridge_adjust_segmented_data(struct sk_buff *skb)
-{
-	if (skb->nf_bridge)
-		__skb_pull(skb, skb->network_header - skb->mac_header);
-}
-#else
-#define nf_bridge_adjust_skb_data(s) do {} while (0)
-#define nf_bridge_adjust_segmented_data(s) do {} while (0)
-#endif
-
-static void free_entry(struct nf_queue_entry *entry)
-{
-	nf_queue_entry_release_refs(entry);
-	kfree(entry);
-}
-
-static int __imq_nf_queue(struct nf_queue_entry *entry, struct net_device *dev);
-
-static int __imq_nf_queue_gso(struct nf_queue_entry *entry,
-			      struct net_device *dev, struct sk_buff *skb)
-{
-	int ret = -ENOMEM;
-	struct nf_queue_entry *entry_seg;
-
-	nf_bridge_adjust_segmented_data(skb);
-
-	if (skb->next == NULL) { /* last packet, no need to copy entry */
-		struct sk_buff *gso_skb = entry->skb;
-		entry->skb = skb;
-		ret = __imq_nf_queue(entry, dev);
-		if (ret)
-			entry->skb = gso_skb;
-		return ret;
-	}
-
-	skb->next = NULL;
-
-	entry_seg = nf_queue_entry_dup(entry);
-	if (entry_seg) {
-		entry_seg->skb = skb;
-		ret = __imq_nf_queue(entry_seg, dev);
-		if (ret)
-			free_entry(entry_seg);
-	}
-	return ret;
-}
-
-static int imq_nf_queue(struct nf_queue_entry *entry, unsigned queue_num)
-{
-	struct sk_buff *skb, *segs;
 	struct net_device *dev;
-	unsigned int queued;
-	int index, retval, err;
+	struct Qdisc *q;
+	struct netdev_queue *txq;
+	int    index;
+	int retval = -EINVAL;
 
-	index = entry->skb->imq_flags & IMQ_F_IFMASK;
+	index = skb->imq_flags & IMQ_F_IFMASK;
 	if (unlikely(index > numdevs - 1)) {
 		if (net_ratelimit())
-			pr_warn("IMQ: invalid device specified, highest is %u\n",
-				numdevs - 1);
+			printk(KERN_WARNING
+			       "IMQ: invalid device specified, highest is %u\n",
+			       numdevs - 1);
 		retval = -EINVAL;
-		goto out_no_dev;
+		goto out;
 	}
 
 	/* check for imq device by index from cache */
 	dev = imq_devs_cache[index];
 	if (unlikely(!dev)) {
-		dev = get_imq_device_by_index(index);
-		if (IS_ERR(dev)) {
-			retval = PTR_ERR(dev);
-			goto out_no_dev;
+		char buf[8];
+
+		/* get device by name and cache result */
+		snprintf(buf, sizeof(buf), "imq%d", index);
+		dev = dev_get_by_name(&init_net, buf);
+		if (!dev) {
+			/* not found ?!*/
+			BUG();
+			retval = -ENODEV;
+			goto out;
 		}
+
+		imq_devs_cache[index] = dev;
+		dev_put(dev);
+	}
+
+	if (unlikely(!(dev->flags & IFF_UP))) {
+		skb->imq_flags = 0;
+		retval = -1;
+		goto out;
+	}
+	dev->last_rx = jiffies;
+
+
+	dev->stats.rx_bytes += skb->len;
+	dev->stats.rx_packets++;
+
+	txq = dev_pick_tx(dev, skb);
+
+	q = rcu_dereference(txq->qdisc);
+
+	spin_lock_bh(qdisc_lock(q));
+
+	qdisc_enqueue_root(skb, q); /* might kfree_skb */
+	skb->imq_flags = IMQ_F_EBT;
+
+	spin_unlock_bh(qdisc_lock(q));
+
+	/* schedule qdisc dequeue */
+	__netif_schedule(q);
+
+	retval = 0;
+
+out:
+	return retval;
+}
+
+static int imq_nf_queue(struct nf_queue_entry *entry, unsigned queue_num)
+{
+	struct net_device *dev;
+	struct sk_buff *skb_orig, *skb, *skb_shared;
+	struct Qdisc *q;
+	struct netdev_queue *txq;
+	int users, index;
+	int retval = -EINVAL;
+
+	index = entry->skb->imq_flags & IMQ_F_IFMASK;
+	if (unlikely(index > numdevs - 1)) {
+		if (net_ratelimit())
+			printk(KERN_WARNING
+			       "IMQ: invalid device specified, highest is %u\n",
+			       numdevs - 1);
+		retval = -EINVAL;
+		goto out;
+	}
+
+	/* check for imq device by index from cache */
+	dev = imq_devs_cache[index];
+	if (unlikely(!dev)) {
+		char buf[8];
+
+		/* get device by name and cache result */
+		snprintf(buf, sizeof(buf), "imq%d", index);
+		dev = dev_get_by_name(&init_net, buf);
+		if (!dev) {
+			/* not found ?!*/
+			BUG();
+			retval = -ENODEV;
+			goto out;
+		}
+
+		imq_devs_cache[index] = dev;
+		dev_put(dev);
 	}
 
 	if (unlikely(!(dev->flags & IFF_UP))) {
 		entry->skb->imq_flags = 0;
-		retval = -ECANCELED;
-		goto out_no_dev;
+		imq_nf_reinject_lockless(entry, NF_ACCEPT);
+		retval = 0;
+		goto out;
 	}
-
-	if (!skb_is_gso(entry->skb))
-		return __imq_nf_queue(entry, dev);
-
-	/* Since 3.10.x, GSO handling moved here as result of upstream commit
-	 * a5fedd43d5f6c94c71053a66e4c3d2e35f1731a2 (netfilter: move
-	 * skb_gso_segment into nfnetlink_queue module).
-	 *
-	 * Following code replicates the gso handling from
-	 * 'net/netfilter/nfnetlink_queue_core.c':nfqnl_enqueue_packet().
-	 */
-
-	skb = entry->skb;
-
-	switch (entry->pf) {
-	case NFPROTO_IPV4:
-		skb->protocol = htons(ETH_P_IP);
-		break;
-	case NFPROTO_IPV6:
-		skb->protocol = htons(ETH_P_IPV6);
-		break;
-	}
-
-	nf_bridge_adjust_skb_data(skb);
-	segs = skb_gso_segment(skb, 0);
-	/* Does not use PTR_ERR to limit the number of error codes that can be
-	 * returned by nf_queue.  For instance, callers rely on -ECANCELED to
-	 * mean 'ignore this hook'.
-	 */
-	err = -ENOBUFS;
-	if (IS_ERR(segs))
-		goto out_err;
-	queued = 0;
-	err = 0;
-	do {
-		struct sk_buff *nskb = segs->next;
-		if (nskb && nskb->next)
-			nskb->cb_next = NULL;
-		if (err == 0)
-			err = __imq_nf_queue_gso(entry, dev, segs);
-		if (err == 0)
-			queued++;
-		else
-			kfree_skb(segs);
-		segs = nskb;
-	} while (segs);
-
-	if (queued) {
-		if (err) /* some segments are already queued */
-			free_entry(entry);
-		kfree_skb(skb);
-		return 0;
-	}
-
-out_err:
-	nf_bridge_adjust_segmented_data(skb);
-	retval = err;
-out_no_dev:
-	return retval;
-}
-
-static int __imq_nf_queue(struct nf_queue_entry *entry, struct net_device *dev)
-{
-	struct sk_buff *skb_orig, *skb, *skb_shared;
-	struct Qdisc *q;
-	struct netdev_queue *txq;
-	spinlock_t *root_lock;
-	int users;
-	int retval = -EINVAL;
-	unsigned int orig_queue_index;
-
 	dev->last_rx = jiffies;
 
 	skb = entry->skb;
@@ -696,11 +426,10 @@ static int __imq_nf_queue(struct nf_queue_entry *entry, struct net_device *dev)
 	if (unlikely(skb->destructor)) {
 		skb_orig = skb;
 		skb = skb_clone(skb, GFP_ATOMIC);
-		if (unlikely(!skb)) {
+		if (!skb) {
 			retval = -ENOMEM;
 			goto out;
 		}
-		skb->cb_next = NULL;
 		entry->skb = skb;
 	}
 
@@ -709,37 +438,19 @@ static int __imq_nf_queue(struct nf_queue_entry *entry, struct net_device *dev)
 	dev->stats.rx_bytes += skb->len;
 	dev->stats.rx_packets++;
 
-	if (!skb->dev) {
-		/* skb->dev == NULL causes problems, try the find cause. */
-		if (net_ratelimit()) {
-			dev_warn(&dev->dev,
-				 "received packet with skb->dev == NULL\n");
-			dump_stack();
-		}
-
-		skb->dev = dev;
-	}
-
-	/* Disables softirqs for lock below */
-	rcu_read_lock_bh();
-
-	/* Multi-queue selection */
-	orig_queue_index = skb_get_queue_mapping(skb);
-	txq = imq_select_queue(dev, skb);
+	txq = dev_pick_tx(dev, skb);
 
 	q = rcu_dereference(txq->qdisc);
 	if (unlikely(!q->enqueue))
 		goto packet_not_eaten_by_imq_dev;
 
-	root_lock = qdisc_lock(q);
-	spin_lock(root_lock);
+	spin_lock_bh(qdisc_lock(q));
 
 	users = atomic_read(&skb->users);
 
 	skb_shared = skb_get(skb); /* increase reference count by one */
-
-	/* backup skb->cb, as qdisc layer will overwrite it */
-	skb_save_cb(skb_shared);
+	skb_save_cb(skb_shared); /* backup skb->cb, as qdisc layer will
+					overwrite it */
 	qdisc_enqueue_root(skb_shared, q); /* might kfree_skb */
 
 	if (likely(atomic_read(&skb_shared->users) == users + 1)) {
@@ -748,11 +459,10 @@ static int __imq_nf_queue(struct nf_queue_entry *entry, struct net_device *dev)
 		skb->destructor = &imq_skb_destructor;
 
 		/* cloned? */
-		if (unlikely(skb_orig))
+		if (skb_orig)
 			kfree_skb(skb_orig); /* free original */
 
-		spin_unlock(root_lock);
-		rcu_read_unlock_bh();
+		spin_unlock_bh(qdisc_lock(q));
 
 		/* schedule qdisc dequeue */
 		__netif_schedule(q);
@@ -762,21 +472,16 @@ static int __imq_nf_queue(struct nf_queue_entry *entry, struct net_device *dev)
 	} else {
 		skb_restore_cb(skb_shared); /* restore skb->cb */
 		skb->nf_queue_entry = NULL;
-		/*
-		 * qdisc dropped packet and decreased skb reference count of
+		/* qdisc dropped packet and decreased skb reference count of
 		 * skb, so we don't really want to and try refree as that would
-		 * actually destroy the skb.
-		 */
-		spin_unlock(root_lock);
+		 * actually destroy the skb. */
+		spin_unlock_bh(qdisc_lock(q));
 		goto packet_not_eaten_by_imq_dev;
 	}
 
 packet_not_eaten_by_imq_dev:
-	skb_set_queue_mapping(skb, orig_queue_index);
-	rcu_read_unlock_bh();
-
 	/* cloned? restore original */
-	if (unlikely(skb_orig)) {
+	if (skb_orig) {
 		kfree_skb(skb);
 		entry->skb = skb_orig;
 	}
@@ -785,12 +490,96 @@ out:
 	return retval;
 }
 
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+int imq_ppa_enqueue(struct sk_buff *skb, unsigned int portid)
+{  /*mainly copy the code from API imq_ebt_queue(...) */
+	struct net_device *dev;
+	struct Qdisc *q;
+	struct netdev_queue *txq;
+       int index;
+	int retval = -EINVAL;
+
+       //index = skb->imq_flags & IMQ_F_IFMASK;
+       index = IMQ_F_PPA_DIRECTPATH & IMQ_F_IFMASK;
+	if (unlikely(index > numdevs - 1)) {
+		if (net_ratelimit())
+			printk(KERN_WARNING
+			       "IMQ: invalid device specified, highest is %u for PPA Directpath Rateshaping\n",
+			       numdevs - 1);
+		retval = -EINVAL;
+		goto out;
+	}
+
+	/* check for imq device by index from cache */
+	dev = imq_devs_cache[index];
+	if (unlikely(!dev)) {
+		char buf[8];
+
+		/* get device by name and cache result */
+		snprintf(buf, sizeof(buf), "imq%d", index);
+		dev = dev_get_by_name(&init_net, buf);
+		if (!dev) {
+			/* not found ?!*/
+			BUG();
+			retval = -ENODEV;
+			goto out;
+		}
+
+		imq_devs_cache[index] = dev;
+		dev_put(dev);
+	}
+
+	if (unlikely(!(dev->flags & IFF_UP))) {
+		skb->imq_flags = 0;
+		retval = -1;
+		goto out;
+	}
+	dev->last_rx = jiffies;
+
+
+	dev->stats.rx_bytes += skb->len;
+	dev->stats.rx_packets++;
+
+	txq = dev_pick_tx(dev, skb);
+
+	q = rcu_dereference(txq->qdisc);
+
+	spin_lock_bh(qdisc_lock(q));
+	qdisc_enqueue_root(skb, q); /* might kfree_skb */
+
+       //sepcial for PPA
+	skb->imq_flags = IMQ_F_PPA_DIRECTPATH;
+       skb->mark = portid;
+       
+	spin_unlock_bh(qdisc_lock(q));
+
+	/* schedule qdisc dequeue */
+	__netif_schedule(q);
+       
+	retval = 0;
+
+out:
+	return retval;
+}
+#endif
+
+static struct nf_queue_handler nfqh = {
+	.name  = "imq",
+	.outfn = imq_nf_queue,
+#ifdef CONFIG_BRIDGE_EBT_IMQ
+	.ebt_imq = imq_ebt_queue,
+#endif
+};
+
 static unsigned int imq_nf_hook(unsigned int hook, struct sk_buff *pskb,
 				const struct net_device *indev,
 				const struct net_device *outdev,
 				int (*okfn)(struct sk_buff *))
 {
-	return (pskb->imq_flags & IMQ_F_ENQUEUE) ? NF_IMQ_QUEUE : NF_ACCEPT;
+	if (pskb->imq_flags & IMQ_F_ENQUEUE)
+		return NF_QUEUE;
+
+	return NF_ACCEPT;
 }
 
 static int imq_close(struct net_device *dev)
@@ -815,15 +604,14 @@ static const struct net_device_ops imq_netdev_ops = {
 static void imq_setup(struct net_device *dev)
 {
 	dev->netdev_ops		= &imq_netdev_ops;
-	dev->type		= ARPHRD_VOID;
-	dev->mtu		= 16000; /* too small? */
-	dev->tx_queue_len	= 11000; /* too big? */
-	dev->flags		= IFF_NOARP;
-	dev->features		= NETIF_F_SG | NETIF_F_FRAGLIST |
+	dev->type               = ARPHRD_VOID;
+	dev->mtu                = 16000;
+	dev->tx_queue_len       = 11000;
+	dev->flags              = IFF_NOARP;
+	dev->features           = NETIF_F_SG | NETIF_F_FRAGLIST |
 				  NETIF_F_GSO | NETIF_F_HW_CSUM |
 				  NETIF_F_HIGHDMA;
-	dev->priv_flags		&= ~(IFF_XMIT_DST_RELEASE |
-				     IFF_TX_SKB_SHARING);
+	dev->priv_flags		&= ~IFF_XMIT_DST_RELEASE;
 }
 
 static int imq_validate(struct nlattr *tb[], struct nlattr *data[])
@@ -842,7 +630,7 @@ static int imq_validate(struct nlattr *tb[], struct nlattr *data[])
 	}
 	return 0;
 end:
-	pr_warn("IMQ: imq_validate failed (%d)\n", ret);
+	printk(KERN_WARNING "IMQ: imq_validate failed (%d)\n", ret);
 	return ret;
 }
 
@@ -853,21 +641,43 @@ static struct rtnl_link_ops imq_link_ops __read_mostly = {
 	.validate	= imq_validate,
 };
 
-static const struct nf_queue_handler imq_nfqh = {
-	.outfn = imq_nf_queue,
-};
-
 static int __init imq_init_hooks(void)
 {
-	int ret;
+	int err;
 
-	nf_register_queue_imq_handler(&imq_nfqh);
+	nf_register_queue_imq_handler(&nfqh);
 
-	ret = nf_register_hooks(imq_ops, ARRAY_SIZE(imq_ops));
-	if (ret < 0)
-		nf_unregister_queue_imq_handler();
+	err = nf_register_hook(&imq_ingress_ipv4);
+	if (err)
+		goto err1;
 
-	return ret;
+	err = nf_register_hook(&imq_egress_ipv4);
+	if (err)
+		goto err2;
+
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+	err = nf_register_hook(&imq_ingress_ipv6);
+	if (err)
+		goto err3;
+
+	err = nf_register_hook(&imq_egress_ipv6);
+	if (err)
+		goto err4;
+#endif
+
+	return 0;
+
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+err4:
+	nf_unregister_hook(&imq_ingress_ipv6);
+err3:
+	nf_unregister_hook(&imq_egress_ipv4);
+#endif
+err2:
+	nf_unregister_hook(&imq_ingress_ipv4);
+err1:
+	nf_unregister_queue_imq_handler();
+	return err;
 }
 
 static int __init imq_init_one(int index)
@@ -875,7 +685,7 @@ static int __init imq_init_one(int index)
 	struct net_device *dev;
 	int ret;
 
-	dev = alloc_netdev_mq(0, "imq%d", imq_setup, numqueues);
+	dev = alloc_netdev(0, "imq%d", imq_setup);
 	if (!dev)
 		return -ENOMEM;
 
@@ -899,18 +709,10 @@ static int __init imq_init_devs(void)
 	int err, i;
 
 	if (numdevs < 1 || numdevs > IMQ_MAX_DEVS) {
-		pr_err("IMQ: numdevs has to be betweed 1 and %u\n",
+		printk(KERN_ERR "IMQ: numdevs has to be betweed 1 and %u\n",
 		       IMQ_MAX_DEVS);
 		return -EINVAL;
 	}
-
-	if (numqueues < 1 || numqueues > IMQ_MAX_QUEUES) {
-		pr_err("IMQ: numqueues has to be betweed 1 and %u\n",
-		       IMQ_MAX_QUEUES);
-		return -EINVAL;
-	}
-
-	get_random_bytes(&imq_hashrnd, sizeof(imq_hashrnd));
 
 	rtnl_lock();
 	err = __rtnl_link_register(&imq_link_ops);
@@ -939,38 +741,46 @@ static int __init imq_init_module(void)
 
 	err = imq_init_devs();
 	if (err) {
-		pr_err("IMQ: Error trying imq_init_devs(net)\n");
+		printk(KERN_ERR "IMQ: Error trying imq_init_devs(net)\n");
 		return err;
 	}
 
 	err = imq_init_hooks();
 	if (err) {
-		pr_err(KERN_ERR "IMQ: Error trying imq_init_hooks()\n");
+		printk(KERN_ERR "IMQ: Error trying imq_init_hooks()\n");
 		rtnl_link_unregister(&imq_link_ops);
 		memset(imq_devs_cache, 0, sizeof(imq_devs_cache));
 		return err;
 	}
 
-	pr_info("IMQ driver loaded successfully. (numdevs = %d, numqueues = %d)\n",
-		numdevs, numqueues);
+	printk(KERN_INFO "IMQ driver loaded successfully.\n");
 
 #if defined(CONFIG_IMQ_BEHAVIOR_BA) || defined(CONFIG_IMQ_BEHAVIOR_BB)
-	pr_info("\tHooking IMQ before NAT on PREROUTING.\n");
+	printk(KERN_INFO "\tHooking IMQ before NAT on PREROUTING.\n");
 #else
-	pr_info("\tHooking IMQ after NAT on PREROUTING.\n");
+	printk(KERN_INFO "\tHooking IMQ after NAT on PREROUTING.\n");
 #endif
 #if defined(CONFIG_IMQ_BEHAVIOR_AB) || defined(CONFIG_IMQ_BEHAVIOR_BB)
-	pr_info("\tHooking IMQ before NAT on POSTROUTING.\n");
+	printk(KERN_INFO "\tHooking IMQ before NAT on POSTROUTING.\n");
 #else
-	pr_info("\tHooking IMQ after NAT on POSTROUTING.\n");
+	printk(KERN_INFO "\tHooking IMQ after NAT on POSTROUTING.\n");
 #endif
 
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+    ppa_hook_directpath_enqueue_to_imq_fn = imq_ppa_enqueue;
+#endif	
 	return 0;
 }
 
 static void __exit imq_unhook(void)
 {
-	nf_unregister_hooks(imq_ops, ARRAY_SIZE(imq_ops));
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+	nf_unregister_hook(&imq_ingress_ipv6);
+	nf_unregister_hook(&imq_egress_ipv6);
+#endif
+	nf_unregister_hook(&imq_ingress_ipv4);
+	nf_unregister_hook(&imq_egress_ipv4);
+
 	nf_unregister_queue_imq_handler();
 }
 
@@ -984,17 +794,18 @@ static void __exit imq_exit_module(void)
 {
 	imq_unhook();
 	imq_cleanup_devs();
-	pr_info("IMQ driver unloaded successfully.\n");
+	printk(KERN_INFO "IMQ driver unloaded successfully.\n");
 }
 
 module_init(imq_init_module);
 module_exit(imq_exit_module);
 
 module_param(numdevs, int, 0);
-module_param(numqueues, int, 0);
-MODULE_PARM_DESC(numdevs, "number of IMQ devices (how many imq* devices will be created)");
-MODULE_PARM_DESC(numqueues, "number of queues per IMQ device");
+MODULE_PARM_DESC(numdevs, "number of IMQ devices (how many imq* devices will "
+			"be created)");
 MODULE_AUTHOR("http://www.linuximq.net");
-MODULE_DESCRIPTION("Pseudo-driver for the intermediate queue device. See http://www.linuximq.net/ for more information.");
+MODULE_DESCRIPTION("Pseudo-driver for the intermediate queue device. See "
+			"http://www.linuximq.net/ for more information.");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS_RTNL_LINK("imq");
+

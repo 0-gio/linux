@@ -23,12 +23,6 @@ menuconfig NET
 
 if NET
 
-config WPORTAL_FLAG
-	bool "wportal_flag in nf_conn"
-	help
-	  This is the wportal part in kernel. If the device don't have wportal
-	  module, disable it.
-
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -38,7 +32,7 @@ config WANT_COMPAT_NETLINK_MESSAGES
 config COMPAT_NETLINK_MESSAGES
 	def_bool y
 	depends on COMPAT
-	depends on WEXT_CORE || WANT_COMPAT_NETLINK_MESSAGES
+	depends on WIRELESS_EXT || WANT_COMPAT_NETLINK_MESSAGES
 	help
 	  This option makes it possible to send different netlink messages
 	  to tasks depending on whether the task is a compat task or not. To
@@ -58,8 +52,6 @@ source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
-	select CRYPTO
-	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -80,10 +72,59 @@ config INET
 
 	  Short answer: say Y.
 
+config IFX_IPQOS
+        tristate "IPQOS support"
+        help
+                Infineon IPQOS support
+
+config LTQ_IPQOS_MARK_SKBPRIO
+	bool "Will derive skb prio from nfmark(0-31) bits 6-9"
+	depends on IFX_IPQOS
+	help
+	Select this to to derive skb priority from nfmark.
+
+	If unsure, say N.
+
+config LTQ_IPQOS_CLASS_ACCELERATION_DISABLE
+	bool "IPQOS Accelration Disable Support"
+	depends on IFX_IPQOS
+	help
+	  Enables Enables check for 13th bit in NF-MARK and disables ppa add hook if this bit is set
+	  if unsure  say N
+
+
+config LTQ_ADDON
+       bool "LTQ Networking enhancements "
+       depends on LTQ && INET
+       help
+         Enables all network related config options and features added by LTQ.
+
+config LTQ_UDP_REDIRECT
+        bool "LTQ Kernel Packet Interface for UDP re-direction"
+        depends on LTQ_ADDON
+        help
+          You can say Y here if you want to use hooks from kernel for
+          UDP re-direction
+
+config LTQ_HANDLE_TORRENTS
+       bool "Restrict low priority torrents"
+       depends on LTQ && INET
+       help
+         This patch is to handle large quantity of low priority sessions like torrents
+         and restrict them to configured max threshold. Beyond this threshold,only
+         high priority sessions are admitted.
+
+config LTQ_ALG_QOS
+        bool "FTP connection tracking support"
+        help
+                FTP ALG support
+
+
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
+source "net/Kconfig.ifx"
 
 endif # if INET
 
@@ -92,15 +133,6 @@ config NETWORK_SECMARK
 	help
 	  This enables security marking of network packets, similar
 	  to nfmark, but designated for security purposes.
-	  If you are unsure how to answer this question, answer N.
-
-config NETWORK_PHY_TIMESTAMPING
-	bool "Timestamping in PHY devices"
-	help
-	  This allows timestamping of network packets by PHYs with
-	  hardware timestamping capabilities. This option adds some
-	  overhead in the transmit and receive paths.
-
 	  If you are unsure how to answer this question, answer N.
 
 menuconfig NETFILTER
@@ -173,14 +205,23 @@ config NETFILTER_ADVANCED
 	  If you say Y here you can select between all the netfilter modules.
 	  If you say N the more unusual ones will not be shown and the
 	  basic ones needed by most people will default to 'M'.
-
+	
 	  If unsure, say Y.
+
+config LTQ_NETFILTER_PROCFS
+       bool"LTQ netfilter procfs configurability"
+       depends on NETFILTER_ADVANCED && LTQ_ADDON && SYSCTL
+       help
+         If chosen, several hooks will be added to procfs for
+         selecting / deselecting netfilter chains at runtime.
+         It is recommended to be always on.
+
 
 config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default n
+	default y
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -189,6 +230,28 @@ config BRIDGE_NETFILTER
 	  ebtables.
 
 	  If unsure, say N.
+
+config VLAN_8021Q
+        tristate "802.1Q VLAN Support"
+
+config VLAN_8021Q_UNTAG
+	bool "Will untag ingress vlans of routed traffics"
+	depends on VLAN_8021Q
+	help
+	Select this to accept unknown vlan as well as null vlan.
+
+	If unsure, say N.
+
+config VLAN_8021Q_GVRP
+	bool "GVRP (GARP VLAN Registration Protocol) support"
+	depends on VLAN_8021Q
+	select GARP
+	help
+	Select this to enable GVRP end-system support. GVRP is used for
+	automatic propagation of registered VLANs to switches.
+
+          If unsure, say N.
+
 
 source "net/netfilter/Kconfig"
 source "net/ipv4/netfilter/Kconfig"
@@ -203,7 +266,6 @@ source "net/sctp/Kconfig"
 source "net/rds/Kconfig"
 source "net/tipc/Kconfig"
 source "net/atm/Kconfig"
-source "net/l2tp/Kconfig"
 source "net/802/Kconfig"
 source "net/bridge/Kconfig"
 source "net/dsa/Kconfig"
@@ -214,61 +276,12 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
+source "net/econet/Kconfig"
+source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
 source "net/ieee802154/Kconfig"
-source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
-source "net/dns_resolver/Kconfig"
-source "net/batman-adv/Kconfig"
-source "net/openvswitch/Kconfig"
-source "net/vmw_vsock/Kconfig"
-source "net/netlink/Kconfig"
-
-config RPS
-	boolean
-	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
-	default y
-
-config RFS_ACCEL
-	boolean
-	depends on RPS && GENERIC_HARDIRQS
-	select CPU_RMAP
-	default y
-
-config XPS
-	boolean
-	depends on SMP && USE_GENERIC_SMP_HELPERS
-	default y
-
-config NETPRIO_CGROUP
-	tristate "Network priority cgroup"
-	depends on CGROUPS
-	---help---
-	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis
-
-config BQL
-	boolean
-	depends on SYSFS
-	select DQL
-	default y
-
-config BPF_JIT
-	bool "enable BPF Just In Time compiler"
-	depends on HAVE_BPF_JIT
-	depends on MODULES
-	---help---
-	  Berkeley Packet Filter filtering capabilities are normally handled
-	  by an interpreter. This option allows kernel to generate a native
-	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
-	  this feature changing /proc/sys/net/core/bpf_jit_enable
-
-config SPLICE_NET_SUPPORT
-	bool "NET SPLICE"
-	default n
-
 
 menu "Network testing"
 
@@ -289,7 +302,7 @@ config NET_PKTGEN
 
 config NET_TCPPROBE
 	tristate "TCP connection probing"
-	depends on INET && PROC_FS && KPROBES
+	depends on INET && EXPERIMENTAL && PROC_FS && KPROBES
 	---help---
 	This module allows for capturing the changes to TCP connection
 	state in response to incoming packets. It is used for debugging
@@ -297,16 +310,14 @@ config NET_TCPPROBE
 	what was just said, you don't need it: say N.
 
 	Documentation on how to use TCP connection probing can be found
-	at:
-	
-	  http://www.linuxfoundation.org/collaborate/workgroups/networking/tcpprobe
+	at http://linux-net.osdl.org/index.php/TcpProbe
 
 	To compile this code as a module, choose M here: the
 	module will be called tcp_probe.
 
 config NET_DROP_MONITOR
-	tristate "Network packet drop alerting service"
-	depends on INET && TRACEPOINTS
+	boolean "Network packet drop alerting service"
+	depends on INET && EXPERIMENTAL && TRACEPOINTS
 	---help---
 	This feature provides an alerting service to userspace in the
 	event that packets are discarded in the network stack.  Alerts
@@ -344,13 +355,5 @@ source "net/wimax/Kconfig"
 
 source "net/rfkill/Kconfig"
 source "net/9p/Kconfig"
-source "net/caif/Kconfig"
-source "net/ceph/Kconfig"
-source "net/nfc/Kconfig"
-
 
 endif   # if NET
-
-# Used by archs to tell that they support BPF_JIT
-config HAVE_BPF_JIT
-	bool

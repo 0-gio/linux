@@ -6,7 +6,6 @@ config BRIDGE
 	tristate "802.1d Ethernet Bridging"
 	select LLC
 	select STP
-	depends on IPV6 || IPV6=n
 	---help---
 	  If you say Y here, then your Linux box will be able to act as an
 	  Ethernet bridge, which means that the different Ethernet segments it
@@ -33,44 +32,31 @@ config BRIDGE
 
 	  If unsure, say N.
 
-config BRIDGE_IGMP_SNOOPING
-	bool "IGMP/MLD snooping"
+config LTQ_BR_OPT
+       bool "LTQ Bridge Optimizations"
+       depends on  BRIDGE && LTQ_ADDON
+       help
+         If selected, LTQ enhancements to the bridging code would be enabled.
+         This significantly enhances the bridging performance over that of vanilla kernel.
+         It is recommended to be alwyas on.
+
+config LTQ_HN_MAC_SNOOPING
+	boolean "LTQ bridge snooping support for HN special MAC"
 	depends on BRIDGE
-	depends on INET
-	default y
 	---help---
-	  If you say Y here, then the Ethernet bridge will be able selectively
-	  forward multicast traffic based on IGMP/MLD traffic received from
-	  each port.
+	  If you say Y here, then bridge snooping for HN special MAC will be enabled.
 
-	  Say N to exclude this support and reduce the binary size.
+config LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
+   	bool "Lantiq Route and bridge an interface simultaneously"
+    	depends on BRIDGE && LTQ_ADDON 
+   	default y
+    	help
+      	  Lantiq support for assigning MAC and IP addr to a bridge
+      	  member interface/port. So, eth0 can be part of br0, and
+ 	  also be visible to upper layer protocols like routing
+	  stack or PPPoE layer
 
-	  If unsure, say Y.
-
-config BRIDGE_VLAN_FILTERING
-	bool "VLAN filtering"
-	depends on BRIDGE
-	depends on VLAN_8021Q
-	default n
-	---help---
-	  If you say Y here, then the Ethernet bridge will be able selectively
-	  receive and forward traffic based on VLAN information in the packet
-	  any VLAN information configured on the bridge port or bridge device.
-
-	  Say N to exclude this support and reduce the binary size.
-
-	  If unsure, say Y.
-
-config BRIDGE_VLAN_TP
-	bool "TP-Link Bridge VLAN"
-	depends on BRIDGE
-	depends on VLAN_8021Q
-	default Y
-	---help---
-	  If you say Y here, then the Ethernet bridge will be able selectively
-	  receive and forward traffic based on VLAN information in the packet
-	  any VLAN information configured on the bridge port or bridge device.
-
-	  Say N to exclude this support and reduce the binary size.
-
-	  If unsure, say Y.
+config TP_IGMP_SNOOPING
+		bool "TP-LINK IGMP Snooping Support"
+		help
+			Say Y here if you want to have IGMP snooping support. Otherwise say N.

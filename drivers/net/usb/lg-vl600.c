@@ -29,6 +29,12 @@
 #include <linux/inetdevice.h>
 #include <linux/module.h>
 
+/*added by LY for LTE, 2014.05.04*/
+#if 1
+#define netif_err(priv, type, dev, fmt, args...)
+#endif
+/*end added by LY*/
+
 /*
  * The device has a CDC ACM port for modem control (it claims to be
  * CDC ACM anyway) and a CDC Ethernet port for actual network data.
@@ -344,10 +350,22 @@ static struct usb_driver lg_vl600_driver = {
 	.disconnect	= usbnet_disconnect,
 	.suspend	= usbnet_suspend,
 	.resume		= usbnet_resume,
+/*
 	.disable_hub_initiated_lpm = 1,
+*/
 };
 
-module_usb_driver(lg_vl600_driver);
+static int __init vl600_init(void)
+{
+	return usb_register(&lg_vl600_driver);
+}
+module_init(vl600_init);
+
+static void __exit vl600_exit(void)
+{
+	usb_deregister(&lg_vl600_driver);
+}
+module_exit(vl600_exit);
 
 MODULE_AUTHOR("Anrzej Zaborowski");
 MODULE_DESCRIPTION("LG-VL600 modem's ethernet link");

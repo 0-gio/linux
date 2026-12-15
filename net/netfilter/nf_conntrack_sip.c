@@ -8,6 +8,9 @@
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
+ *
+ * history 	\arg	2012-6 modified by tp-link hanjiayan.
+ *
  */
 
 #include <linux/module.h>
@@ -16,14 +19,12 @@
 #include <linux/inet.h>
 #include <linux/in.h>
 #include <linux/udp.h>
-#include <linux/tcp.h>
 #include <linux/netfilter.h>
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_expect.h>
 #include <net/netfilter/nf_conntrack_helper.h>
-#include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_conntrack_sip.h>
 
 MODULE_LICENSE("GPL");
@@ -52,18 +53,12 @@ module_param(sip_direct_media, int, 0600);
 MODULE_PARM_DESC(sip_direct_media, "Expect Media streams between signalling "
 				   "endpoints only (default 1)");
 
-unsigned int (*nf_nat_sip_hook)(struct sk_buff *skb, unsigned int protoff,
-				unsigned int dataoff, const char **dptr,
+unsigned int (*nf_nat_sip_hook)(struct sk_buff *skb,
+				const char **dptr,
 				unsigned int *datalen) __read_mostly;
 EXPORT_SYMBOL_GPL(nf_nat_sip_hook);
 
-void (*nf_nat_sip_seq_adjust_hook)(struct sk_buff *skb, unsigned int protoff,
-				   s16 off) __read_mostly;
-EXPORT_SYMBOL_GPL(nf_nat_sip_seq_adjust_hook);
-
 unsigned int (*nf_nat_sip_expect_hook)(struct sk_buff *skb,
-				       unsigned int protoff,
-				       unsigned int dataoff,
 				       const char **dptr,
 				       unsigned int *datalen,
 				       struct nf_conntrack_expect *exp,
@@ -71,19 +66,17 @@ unsigned int (*nf_nat_sip_expect_hook)(struct sk_buff *skb,
 				       unsigned int matchlen) __read_mostly;
 EXPORT_SYMBOL_GPL(nf_nat_sip_expect_hook);
 
-unsigned int (*nf_nat_sdp_addr_hook)(struct sk_buff *skb, unsigned int protoff,
-				     unsigned int dataoff,
+unsigned int (*nf_nat_sdp_addr_hook)(struct sk_buff *skb,
 				     const char **dptr,
+				     unsigned int dataoff,
 				     unsigned int *datalen,
-				     unsigned int sdpoff,
 				     enum sdp_header_types type,
 				     enum sdp_header_types term,
 				     const union nf_inet_addr *addr)
 				     __read_mostly;
 EXPORT_SYMBOL_GPL(nf_nat_sdp_addr_hook);
 
-unsigned int (*nf_nat_sdp_port_hook)(struct sk_buff *skb, unsigned int protoff,
-				     unsigned int dataoff,
+unsigned int (*nf_nat_sdp_port_hook)(struct sk_buff *skb,
 				     const char **dptr,
 				     unsigned int *datalen,
 				     unsigned int matchoff,
@@ -92,17 +85,14 @@ unsigned int (*nf_nat_sdp_port_hook)(struct sk_buff *skb, unsigned int protoff,
 EXPORT_SYMBOL_GPL(nf_nat_sdp_port_hook);
 
 unsigned int (*nf_nat_sdp_session_hook)(struct sk_buff *skb,
-					unsigned int protoff,
-					unsigned int dataoff,
 					const char **dptr,
+					unsigned int dataoff,
 					unsigned int *datalen,
-					unsigned int sdpoff,
 					const union nf_inet_addr *addr)
 					__read_mostly;
 EXPORT_SYMBOL_GPL(nf_nat_sdp_session_hook);
 
-unsigned int (*nf_nat_sdp_media_hook)(struct sk_buff *skb, unsigned int protoff,
-				      unsigned int dataoff,
+unsigned int (*nf_nat_sdp_media_hook)(struct sk_buff *skb,
 				      const char **dptr,
 				      unsigned int *datalen,
 				      struct nf_conntrack_expect *rtp_exp,
@@ -112,6 +102,13 @@ unsigned int (*nf_nat_sdp_media_hook)(struct sk_buff *skb, unsigned int protoff,
 				      union nf_inet_addr *rtp_addr)
 				      __read_mostly;
 EXPORT_SYMBOL_GPL(nf_nat_sdp_media_hook);
+
+unsigned int (*nf_nat_sip_response_expect_hook)(struct sk_buff *skb,
+				      const char **dptr,
+				      unsigned int *datalen,
+				      struct nf_conntrack_expect *exp)
+				      __read_mostly;
+EXPORT_SYMBOL_GPL(nf_nat_sip_response_expect_hook);
 
 static int string_len(const struct nf_conn *ct, const char *dptr,
 		      const char *limit, int *shift)
@@ -136,44 +133,6 @@ static int digits_len(const struct nf_conn *ct, const char *dptr,
 	return len;
 }
 
-static int iswordc(const char c)
-{
-	if (isalnum(c) || c == '!' || c == '"' || c == '%' ||
-	    (c >= '(' && c <= '/') || c == ':' || c == '<' || c == '>' ||
-	    c == '?' || (c >= '[' && c <= ']') || c == '_' || c == '`' ||
-	    c == '{' || c == '}' || c == '~')
-		return 1;
-	return 0;
-}
-
-static int word_len(const char *dptr, const char *limit)
-{
-	int len = 0;
-	while (dptr < limit && iswordc(*dptr)) {
-		dptr++;
-		len++;
-	}
-	return len;
-}
-
-static int callid_len(const struct nf_conn *ct, const char *dptr,
-		      const char *limit, int *shift)
-{
-	int len, domain_len;
-
-	len = word_len(dptr, limit);
-	dptr += len;
-	if (!len || dptr == limit || *dptr != '@')
-		return len;
-	dptr++;
-	len++;
-
-	domain_len = word_len(dptr, limit);
-	if (!domain_len)
-		return 0;
-	return len + domain_len;
-}
-
 /* get media type + port length */
 static int media_len(const struct nf_conn *ct, const char *dptr,
 		     const char *limit, int *shift)
@@ -189,42 +148,27 @@ static int media_len(const struct nf_conn *ct, const char *dptr,
 	return len + digits_len(ct, dptr, limit, shift);
 }
 
-static int sip_parse_addr(const struct nf_conn *ct, const char *cp,
-			  const char **endp, union nf_inet_addr *addr,
-			  const char *limit, bool delim)
+static int parse_addr(const struct nf_conn *ct, const char *cp,
+                      const char **endp, union nf_inet_addr *addr,
+                      const char *limit)
 {
 	const char *end;
-	int ret;
-
-	if (!ct)
-		return 0;
+	int ret = 0;
 
 	memset(addr, 0, sizeof(*addr));
 	switch (nf_ct_l3num(ct)) {
 	case AF_INET:
 		ret = in4_pton(cp, limit - cp, (u8 *)&addr->ip, -1, &end);
-		if (ret == 0)
-			return 0;
 		break;
 	case AF_INET6:
-		if (cp < limit && *cp == '[')
-			cp++;
-		else if (delim)
-			return 0;
-
 		ret = in6_pton(cp, limit - cp, (u8 *)&addr->ip6, -1, &end);
-		if (ret == 0)
-			return 0;
-
-		if (end < limit && *end == ']')
-			end++;
-		else if (delim)
-			return 0;
 		break;
 	default:
 		BUG();
 	}
 
+	if (ret == 0 || end == cp)
+		return 0;
 	if (endp)
 		*endp = end;
 	return 1;
@@ -237,7 +181,7 @@ static int epaddr_len(const struct nf_conn *ct, const char *dptr,
 	union nf_inet_addr addr;
 	const char *aux = dptr;
 
-	if (!sip_parse_addr(ct, dptr, &dptr, &addr, limit, true)) {
+	if (!parse_addr(ct, dptr, &dptr, &addr, limit)) {
 		pr_debug("ip: %s parse failed.!\n", dptr);
 		return 0;
 	}
@@ -302,19 +246,18 @@ int ct_sip_parse_request(const struct nf_conn *ct,
 		return 0;
 
 	/* Find SIP URI */
-	for (; dptr < limit - strlen("sip:"); dptr++) {
+	limit -= strlen("sip:");
+	for (; dptr < limit; dptr++) {
 		if (*dptr == '\r' || *dptr == '\n')
 			return -1;
-		if (strnicmp(dptr, "sip:", strlen("sip:")) == 0) {
-			dptr += strlen("sip:");
+		if (strnicmp(dptr, "sip:", strlen("sip:")) == 0)
 			break;
-		}
 	}
 	if (!skp_epaddr_len(ct, dptr, limit, &shift))
 		return 0;
 	dptr += shift;
 
-	if (!sip_parse_addr(ct, dptr, &end, addr, limit, true))
+	if (!parse_addr(ct, dptr, &end, addr, limit))
 		return -1;
 	if (end < limit && *end == ':') {
 		end++;
@@ -343,7 +286,7 @@ EXPORT_SYMBOL_GPL(ct_sip_parse_request);
  * tabs, spaces and continuation lines, which are treated as a single whitespace
  * character.
  *
- * Some headers may appear multiple times. A comma separated list of values is
+ * Some headers may appear multiple times. A comma seperated list of values is
  * equivalent to multiple headers.
  */
 static const struct sip_header ct_sip_hdrs[] = {
@@ -351,11 +294,9 @@ static const struct sip_header ct_sip_hdrs[] = {
 	[SIP_HDR_FROM]			= SIP_HDR("From", "f", "sip:", skp_epaddr_len),
 	[SIP_HDR_TO]			= SIP_HDR("To", "t", "sip:", skp_epaddr_len),
 	[SIP_HDR_CONTACT]		= SIP_HDR("Contact", "m", "sip:", skp_epaddr_len),
-	[SIP_HDR_VIA_UDP]		= SIP_HDR("Via", "v", "UDP ", epaddr_len),
-	[SIP_HDR_VIA_TCP]		= SIP_HDR("Via", "v", "TCP ", epaddr_len),
+	[SIP_HDR_VIA]			= SIP_HDR("Via", "v", "UDP ", epaddr_len),
 	[SIP_HDR_EXPIRES]		= SIP_HDR("Expires", NULL, NULL, digits_len),
 	[SIP_HDR_CONTENT_LENGTH]	= SIP_HDR("Content-Length", "l", NULL, digits_len),
-	[SIP_HDR_CALL_ID]		= SIP_HDR("Call-Id", "i", NULL, callid_len),
 };
 
 static const char *sip_follow_continuation(const char *dptr, const char *limit)
@@ -445,7 +386,7 @@ int ct_sip_get_header(const struct nf_conn *ct, const char *dptr,
 			dptr += hdr->len;
 		else if (hdr->cname && limit - dptr >= hdr->clen + 1 &&
 			 strnicmp(dptr, hdr->cname, hdr->clen) == 0 &&
-			 !isalpha(*(dptr + hdr->clen)))
+			 !isalpha(*(dptr + hdr->clen + 1)))
 			dptr += hdr->clen;
 		else
 			continue;
@@ -481,7 +422,7 @@ int ct_sip_get_header(const struct nf_conn *ct, const char *dptr,
 }
 EXPORT_SYMBOL_GPL(ct_sip_get_header);
 
-/* Get next header field in a list of comma separated values */
+/* Get next header field in a list of comma seperated values */
 static int ct_sip_next_header(const struct nf_conn *ct, const char *dptr,
 			      unsigned int dataoff, unsigned int datalen,
 			      enum sip_header_types type,
@@ -568,7 +509,7 @@ int ct_sip_parse_header_uri(const struct nf_conn *ct, const char *dptr,
 	if (ret == 0)
 		return ret;
 
-	if (!sip_parse_addr(ct, dptr + *matchoff, &c, addr, limit, true))
+	if (!parse_addr(ct, dptr + *matchoff, &c, addr, limit))
 		return -1;
 	if (*c == ':') {
 		c++;
@@ -585,39 +526,12 @@ int ct_sip_parse_header_uri(const struct nf_conn *ct, const char *dptr,
 }
 EXPORT_SYMBOL_GPL(ct_sip_parse_header_uri);
 
-static int ct_sip_parse_param(const struct nf_conn *ct, const char *dptr,
-			      unsigned int dataoff, unsigned int datalen,
-			      const char *name,
-			      unsigned int *matchoff, unsigned int *matchlen)
-{
-	const char *limit = dptr + datalen;
-	const char *start;
-	const char *end;
-
-	limit = ct_sip_header_search(dptr + dataoff, limit, ",", strlen(","));
-	if (!limit)
-		limit = dptr + datalen;
-
-	start = ct_sip_header_search(dptr + dataoff, limit, name, strlen(name));
-	if (!start)
-		return 0;
-	start += strlen(name);
-
-	end = ct_sip_header_search(start, limit, ";", strlen(";"));
-	if (!end)
-		end = limit;
-
-	*matchoff = start - dptr;
-	*matchlen = end - start;
-	return 1;
-}
-
 /* Parse address from header parameter and return address, offset and length */
 int ct_sip_parse_address_param(const struct nf_conn *ct, const char *dptr,
 			       unsigned int dataoff, unsigned int datalen,
 			       const char *name,
 			       unsigned int *matchoff, unsigned int *matchlen,
-			       union nf_inet_addr *addr, bool delim)
+			       union nf_inet_addr *addr)
 {
 	const char *limit = dptr + datalen;
 	const char *start, *end;
@@ -631,7 +545,7 @@ int ct_sip_parse_address_param(const struct nf_conn *ct, const char *dptr,
 		return 0;
 
 	start += strlen(name);
-	if (!sip_parse_addr(ct, start, &end, addr, limit, delim))
+	if (!parse_addr(ct, start, &end, addr, limit))
 		return 0;
 	*matchoff = start - dptr;
 	*matchlen = end - start;
@@ -670,70 +584,6 @@ int ct_sip_parse_numerical_param(const struct nf_conn *ct, const char *dptr,
 }
 EXPORT_SYMBOL_GPL(ct_sip_parse_numerical_param);
 
-static int ct_sip_parse_transport(struct nf_conn *ct, const char *dptr,
-				  unsigned int dataoff, unsigned int datalen,
-				  u8 *proto)
-{
-	unsigned int matchoff, matchlen;
-
-	if (ct_sip_parse_param(ct, dptr, dataoff, datalen, "transport=",
-			       &matchoff, &matchlen)) {
-		if (!strnicmp(dptr + matchoff, "TCP", strlen("TCP")))
-			*proto = IPPROTO_TCP;
-		else if (!strnicmp(dptr + matchoff, "UDP", strlen("UDP")))
-			*proto = IPPROTO_UDP;
-		else
-			return 0;
-
-		if (*proto != nf_ct_protonum(ct))
-			return 0;
-	} else
-		*proto = nf_ct_protonum(ct);
-
-	return 1;
-}
-
-static int sdp_parse_addr(const struct nf_conn *ct, const char *cp,
-			  const char **endp, union nf_inet_addr *addr,
-			  const char *limit)
-{
-	const char *end;
-	int ret;
-
-	memset(addr, 0, sizeof(*addr));
-	switch (nf_ct_l3num(ct)) {
-	case AF_INET:
-		ret = in4_pton(cp, limit - cp, (u8 *)&addr->ip, -1, &end);
-		break;
-	case AF_INET6:
-		ret = in6_pton(cp, limit - cp, (u8 *)&addr->ip6, -1, &end);
-		break;
-	default:
-		BUG();
-	}
-
-	if (ret == 0)
-		return 0;
-	if (endp)
-		*endp = end;
-	return 1;
-}
-
-/* skip ip address. returns its length. */
-static int sdp_addr_len(const struct nf_conn *ct, const char *dptr,
-			const char *limit, int *shift)
-{
-	union nf_inet_addr addr;
-	const char *aux = dptr;
-
-	if (!sdp_parse_addr(ct, dptr, &dptr, &addr, limit)) {
-		pr_debug("ip: %s parse failed.!\n", dptr);
-		return 0;
-	}
-
-	return dptr - aux;
-}
-
 /* SDP header parsing: a SDP session description contains an ordered set of
  * headers, starting with a section containing general session parameters,
  * optionally followed by multiple media descriptions.
@@ -743,18 +593,13 @@ static int sdp_addr_len(const struct nf_conn *ct, const char *dptr,
  * be tolerant and also accept records terminated with a single newline
  * character". We handle both cases.
  */
-static const struct sip_header ct_sdp_hdrs_v4[] = {
-	[SDP_HDR_VERSION]	= SDP_HDR("v=", NULL, digits_len),
-	[SDP_HDR_OWNER]		= SDP_HDR("o=", "IN IP4 ", sdp_addr_len),
-	[SDP_HDR_CONNECTION]	= SDP_HDR("c=", "IN IP4 ", sdp_addr_len),
-	[SDP_HDR_MEDIA]		= SDP_HDR("m=", NULL, media_len),
-};
-
-static const struct sip_header ct_sdp_hdrs_v6[] = {
-	[SDP_HDR_VERSION]	= SDP_HDR("v=", NULL, digits_len),
-	[SDP_HDR_OWNER]		= SDP_HDR("o=", "IN IP6 ", sdp_addr_len),
-	[SDP_HDR_CONNECTION]	= SDP_HDR("c=", "IN IP6 ", sdp_addr_len),
-	[SDP_HDR_MEDIA]		= SDP_HDR("m=", NULL, media_len),
+static const struct sip_header ct_sdp_hdrs[] = {
+	[SDP_HDR_VERSION]		= SDP_HDR("v=", NULL, digits_len),
+	[SDP_HDR_OWNER_IP4]		= SDP_HDR("o=", "IN IP4 ", epaddr_len),
+	[SDP_HDR_CONNECTION_IP4]	= SDP_HDR("c=", "IN IP4 ", epaddr_len),
+	[SDP_HDR_OWNER_IP6]		= SDP_HDR("o=", "IN IP6 ", epaddr_len),
+	[SDP_HDR_CONNECTION_IP6]	= SDP_HDR("c=", "IN IP6 ", epaddr_len),
+	[SDP_HDR_MEDIA]			= SDP_HDR("m=", NULL, media_len),
 };
 
 /* Linear string search within SDP header values */
@@ -771,7 +616,7 @@ static const char *ct_sdp_header_search(const char *dptr, const char *limit,
 }
 
 /* Locate a SDP header (optionally a substring within the header value),
- * optionally stopping at the first occurrence of the term header, parse
+ * optionally stopping at the first occurence of the term header, parse
  * it and return the offset and length of the data we're interested in.
  */
 int ct_sip_get_sdp_header(const struct nf_conn *ct, const char *dptr,
@@ -780,13 +625,10 @@ int ct_sip_get_sdp_header(const struct nf_conn *ct, const char *dptr,
 			  enum sdp_header_types term,
 			  unsigned int *matchoff, unsigned int *matchlen)
 {
-	const struct sip_header *hdrs, *hdr, *thdr;
+	const struct sip_header *hdr = &ct_sdp_hdrs[type];
+	const struct sip_header *thdr = &ct_sdp_hdrs[term];
 	const char *start = dptr, *limit = dptr + datalen;
 	int shift = 0;
-
-	hdrs = nf_ct_l3num(ct) == NFPROTO_IPV4 ? ct_sdp_hdrs_v4 : ct_sdp_hdrs_v6;
-	hdr = &hdrs[type];
-	thdr = &hdrs[term];
 
 	for (dptr += dataoff; dptr < limit; dptr++) {
 		/* Find beginning of line */
@@ -842,87 +684,310 @@ static int ct_sip_parse_sdp_addr(const struct nf_conn *ct, const char *dptr,
 	if (ret <= 0)
 		return ret;
 
-	if (!sdp_parse_addr(ct, dptr + *matchoff, NULL, addr,
-			    dptr + *matchoff + *matchlen))
+	if (!parse_addr(ct, dptr + *matchoff, NULL, addr,
+			dptr + *matchoff + *matchlen))
 		return -1;
 	return 1;
 }
 
-static int refresh_signalling_expectation(struct nf_conn *ct,
-					  union nf_inet_addr *addr,
-					  u8 proto, __be16 port,
-					  unsigned int expires)
+//Debug functions
+#if SIP_ALG_DEBUG_MODE
+//Dump conntrack infomation
+static void dump_conntrack(struct nf_conn *ct, enum ip_conntrack_info ctinfo)
+{
+	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+	printk("----------------------------------------\n");
+	printk("Conntrack Info: Dir = %d\n", dir);
+	
+	printk("\t--------\t Dir 0,src %u.%u.%u.%u:%u, dst %u.%u.%u.%u:%u\n",
+		NIPQUAD(ct->tuplehash[0].tuple.src.u3.ip), 
+		ct->tuplehash[0].tuple.src.u.udp.port,
+		NIPQUAD(ct->tuplehash[0].tuple.dst.u3.ip), 
+		ct->tuplehash[0].tuple.dst.u.udp.port);
+	printk("\t--------\t Dir 1,src %u.%u.%u.%u:%u, dst %u.%u.%u.%u:%u\n",
+		NIPQUAD(ct->tuplehash[1].tuple.src.u3.ip), 
+		ct->tuplehash[1].tuple.src.u.udp.port,
+		NIPQUAD(ct->tuplehash[1].tuple.dst.u3.ip), 
+		ct->tuplehash[1].tuple.dst.u.udp.port);
+	
+	printk("----------------------------------------\n\n");
+}
+//Dump expect list
+static void dump_expect_list(struct nf_conn *ct)
 {
 	struct nf_conn_help *help = nfct_help(ct);
+	struct net *net = nf_ct_net(ct);
 	struct nf_conntrack_expect *exp;
-	struct hlist_node *next;
+	struct hlist_node *n, *next;
+	int i = 0;
+	
+	printk("----------------------------------------\n");
+	printk("Dump expext start:\n");
+	spin_lock_bh(&nf_conntrack_lock);
+
+	if (!net->ct.expect_count)
+	{
+		printk("\t----\tExpect list empty!\n");
+		goto out;
+	}
+
+	printk("\tnf_conntrack_expect  count: %d, max 4096\n\n", 
+		net->ct.expect_count);
+
+#if 0
+	/*Dump sip expect information*/
+	printk("\tSIP_EXPECT_SIGNALLING count: %d, max %d, timeout %d\n", 
+		help->expecting[SIP_EXPECT_SIGNALLING], 
+		help->helper->expect_policy[SIP_EXPECT_SIGNALLING].max_expected,
+		help->helper->expect_policy[SIP_EXPECT_SIGNALLING].timeout);
+
+	printk("\tSIP_EXPECT_AUDIO      count: %d, max %d, timeout %d\n\n", 
+		help->expecting[SIP_EXPECT_AUDIO], 
+		help->helper->expect_policy[SIP_EXPECT_AUDIO].max_expected,
+		help->helper->expect_policy[SIP_EXPECT_AUDIO].timeout);
+
+	/*Dump sip ct expect */
+	printk("\t----CT expectation----\n");
+	hlist_for_each_entry_safe(exp, n, next, &help->expectations, lnode)
+	{
+		i++;
+		printk("\t----\t%d: %s timer %ld, src=%u.%u.%u.%u:%u, dst=%u.%u.%u.%u:%u"
+			", local=%u.%u.%u.%u:%u\n",
+			i, (exp->class ? "SIP_EXPECT_AUDIO" : "SIP_EXPECT_SIGNALLING"),
+			(long)(exp->timeout.expires - jiffies)/HZ, 
+			NIPQUAD(exp->tuple.src.u3.ip), exp->tuple.src.u.udp.port,
+			NIPQUAD(exp->tuple.dst.u3.ip), exp->tuple.dst.u.udp.port,
+			NIPQUAD(exp->saved_ip), exp->saved_proto.udp.port);
+	}
+	printk("\t----CT expectation----\n\n");
+
+#if 0 
+	printk("\n\t>>>>>>>>>>Expectation list<<<<<<<<<<\n");
+
+	/*Dump expect list*/
+	i = 0;
+	h = nf_ct_expect_dst_hash(&ct->tuplehash[1].tuple);
+	hlist_for_each_entry_rcu(exp, n, &net->ct.expect_hash[h], hnode)
+	{ 
+		i++;
+		printk("\t----\t%d:  timer %ld src=%u.%u.%u.%u:%u, dst=%u.%u.%u.%u:%u"
+			", local=%u.%u.%u.%u:%u\n",
+			i, 
+			(long)(exp->timeout.expires - jiffies)/HZ, 
+			NIPQUAD(exp->tuple.src.u3.ip), exp->tuple.src.u.udp.port,
+			NIPQUAD(exp->tuple.dst.u3.ip), exp->tuple.dst.u.udp.port,
+			NIPQUAD(exp->saved_ip), exp->saved_proto.udp.port);
+	}
+	printk("\t>>>>>>>>>>Expectation list<<<<<<<<<<\n");
+#endif
+#endif	
+out:
+	spin_unlock_bh(&nf_conntrack_lock);
+	printk("Dump expext end:\n");
+	printk("----------------------------------------\n\n");
+
+}
+#endif /* SIP_ALG_DEBUG_MODE */
+
+static int refresh_signalling_expectation(struct nf_conn *ct,
+					  union nf_inet_addr *addr,
+					  __be16 port,
+					  unsigned int expires)
+{
+	struct net *net = nf_ct_net(ct);
+	struct nf_conntrack_expect *exp;
+	struct nf_conntrack_tuple tuple;
 	int found = 0;
 
+	SIP_ALG_DBG("Looking for expectation src=0.0.0.0:0 dst=%u.%u.%u.%u:%u",
+		NIPQUAD(addr->ip), port);
+
+	memset(&tuple, 0, sizeof(tuple));
+	tuple.src.l3num = nf_ct_l3num(ct);
+	tuple.dst.protonum	= IPPROTO_UDP;
+	tuple.dst.u3 = *addr;
+	tuple.dst.u.udp.port = port;
+
 	spin_lock_bh(&nf_conntrack_lock);
-	hlist_for_each_entry_safe(exp, next, &help->expectations, lnode) {
-		if (exp->class != SIP_EXPECT_SIGNALLING ||
-		    !nf_inet_addr_cmp(&exp->tuple.dst.u3, addr) ||
-		    exp->tuple.dst.protonum != proto ||
-		    exp->tuple.dst.u.udp.port != port)
-			continue;
-		if (!del_timer(&exp->timeout))
-			continue;
-		exp->flags &= ~NF_CT_EXPECT_INACTIVE;
-		exp->timeout.expires = jiffies + expires * HZ;
+	exp = __nf_ct_expect_find(net, &tuple);
+	if(NULL == exp)
+	{
+		SIP_ALG_DBG("SIGNALLING expectation not find, add time error!");
+		goto out;
+	}
+
+	if(del_timer(&exp->timeout))
+	{
+		exp->timeout.expires = jiffies + (expires + SIP_EXPECT_SIGNALLING_TIMEOUT)* HZ;
 		add_timer(&exp->timeout);
 		found = 1;
-		break;
+
+		SIP_ALG_DBG("SIGNALLING expectation add time (%d) ok!", 
+			(expires + SIP_EXPECT_SIGNALLING_TIMEOUT));
+		SIP_ALG_DBG("----Timer %ld, src=%u.%u.%u.%u:%u, dst=%u.%u.%u.%u:%u"
+			", local=%u.%u.%u.%u:%u\n",
+			(long)(exp->timeout.expires - jiffies)/HZ, 
+			NIPQUAD(exp->tuple.src.u3.ip), exp->tuple.src.u.udp.port,
+			NIPQUAD(exp->tuple.dst.u3.ip), exp->tuple.dst.u.udp.port,
+			NIPQUAD(exp->saved_ip), exp->saved_proto.udp.port);
 	}
+	else
+	{
+		SIP_ALG_DBG("SIGNALLING expectation delete timer error! add time (%d) error!!", expires);
+	}
+
+out:
 	spin_unlock_bh(&nf_conntrack_lock);
 	return found;
 }
 
-static void flush_expectations(struct nf_conn *ct, bool media)
+static void flush_expectations(struct nf_conn *ct, 
+	 				union nf_inet_addr *addr,
+					 __be16 port)
 {
-	struct nf_conn_help *help = nfct_help(ct);
+	struct net *net = nf_ct_net(ct);
 	struct nf_conntrack_expect *exp;
-	struct hlist_node *next;
+	struct nf_conntrack_tuple tuple;
+
+	SIP_ALG_DBG("Looking for expectation src=0.0.0.0:0 dst=%u.%u.%u.%u:%u",
+		NIPQUAD(addr->ip), port);
+
+	memset(&tuple, 0, sizeof(tuple));
+	tuple.src.l3num = nf_ct_l3num(ct);
+	tuple.dst.protonum	= IPPROTO_UDP;
+	tuple.dst.u3 = *addr;
+	tuple.dst.u.udp.port = port;
 
 	spin_lock_bh(&nf_conntrack_lock);
-	hlist_for_each_entry_safe(exp, next, &help->expectations, lnode) {
-		if ((exp->class != SIP_EXPECT_SIGNALLING) ^ media)
-			continue;
-		if (!del_timer(&exp->timeout))
-			continue;
+	exp = __nf_ct_expect_find(net, &tuple);
+	if(NULL == exp)
+	{
+		SIP_ALG_DBG("SIGNALLING expectation not find, delete time error!");
+		goto out;
+	}
+
+	SIP_ALG_DBG("Find exp: (%s)----Timer %ld, src=%u.%u.%u.%u:%u, dst=%u.%u.%u.%u:%u"
+			", local=%u.%u.%u.%u:%u\n",
+			(exp->class ? "SIP_EXPECT_AUDIO" : "SIP_EXPECT_SIGNALLING"),
+			(long)(exp->timeout.expires - jiffies)/HZ, 
+			NIPQUAD(exp->tuple.src.u3.ip), exp->tuple.src.u.udp.port,
+			NIPQUAD(exp->tuple.dst.u3.ip), exp->tuple.dst.u.udp.port,
+			NIPQUAD(exp->saved_ip), exp->saved_proto.udp.port);
+	
+	if (del_timer(&exp->timeout))
+	{
 		nf_ct_unlink_expect(exp);
 		nf_ct_expect_put(exp);
-		if (!media)
-			break;
+		SIP_ALG_DBG("SIGNALLING flush expectation ok!");
 	}
+	else
+	{
+		SIP_ALG_DBG("SIGNALLING flush expectation, delete timer error!");
+	}
+out:
 	spin_unlock_bh(&nf_conntrack_lock);
+	
 }
 
-static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
-				 unsigned int dataoff,
+/* 
+ * brief	hanjiayan@5Sep2012, Add For local directly Response.
+ */
+static int set_expected_invite_response(struct sk_buff *skb,
+		       const char **dptr, unsigned int *datalen,
+		       unsigned int cseq)
+{
+	enum ip_conntrack_info ctinfo;
+	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
+	struct nf_conn_help *help = nfct_help(ct);
+	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+	struct nf_conntrack_expect * exp;
+	unsigned int matchoff = 0;
+	unsigned int matchlen = 0;
+	union nf_inet_addr daddr;
+	__be16 port;
+	int ret;
+	typeof(nf_nat_sip_response_expect_hook) nf_nat_sip_response_expect;
+
+	SIP_ALG_DBG("Build SIP response expectation");
+
+	if (ct->tuplehash[dir].tuple.src.u3.ip != ct->tuplehash[!dir].tuple.dst.u3.ip)
+	{
+		SIP_ALG_DBG("Local out package, don't build invite response expectation!");
+		return NF_ACCEPT;
+	}
+	else
+	{
+		SIP_ALG_DBG("Remote in package, build invite response expectation!");
+	}
+	
+	ret = ct_sip_parse_header_uri(ct, *dptr, NULL, *datalen,
+			      SIP_HDR_CONTACT, NULL,
+			      &matchoff, &matchlen, &daddr, &port);
+	if(!matchlen)
+	{
+		return 0;
+	}
+
+	/*For inter call*/
+	if(daddr.ip == ct->tuplehash[dir].tuple.dst.u3.ip)
+	{	
+		SIP_ALG_DBG("Inter call, Don't build invite response expectation!");
+		return 0;
+	}
+
+	exp = nf_ct_expect_alloc(ct);
+	if (exp == NULL)
+	{
+		return 0;
+	}
+	
+	nf_ct_expect_init(exp, SIP_EXPECT_SIGNALLING, nf_ct_l3num(ct), NULL, &daddr,
+			  IPPROTO_UDP, NULL, &port);
+
+	exp->timeout.expires = sip_timeout * HZ;
+	exp->helper = nfct_help(ct)->helper;
+
+	SIP_ALG_DBG("Build SIP response expectation :src=%u.%u.%u.%u:%u,"
+			" dst=%u.%u.%u.%u:%u",		
+			NIPQUAD(exp->tuple.src.u3.ip), ntohs(exp->tuple.src.u.udp.port), 	
+			NIPQUAD(exp->tuple.dst.u3.ip), ntohs(exp->tuple.dst.u.udp.port));
+	
+	nf_nat_sip_response_expect = rcu_dereference(nf_nat_sip_response_expect_hook);
+	if (nf_nat_sip_response_expect && ct->status & IPS_NAT_MASK)
+	{
+		ret = nf_nat_sip_response_expect(skb, dptr, datalen, exp);
+	}
+	else 
+	{
+		if (nf_ct_expect_related(exp) != 0)
+		{
+			ret = 0;
+		}
+		else
+		{
+			ret = 1;
+		}
+	}
+	nf_ct_expect_put(exp);
+
+	return ret;
+
+}
+
+static int set_expected_rtp_rtcp(struct sk_buff *skb,
 				 const char **dptr, unsigned int *datalen,
 				 union nf_inet_addr *daddr, __be16 port,
 				 enum sip_expectation_classes class,
 				 unsigned int mediaoff, unsigned int medialen)
 {
-	struct nf_conntrack_expect *exp, *rtp_exp, *rtcp_exp;
+	struct nf_conntrack_expect  *rtp_exp, *rtcp_exp;
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct net *net = nf_ct_net(ct);
 	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
 	union nf_inet_addr *saddr;
-	struct nf_conntrack_tuple tuple;
-	int direct_rtp = 0, skip_expect = 0, ret = NF_DROP;
-	u_int16_t base_port;
+	int direct_rtp = 0, ret = NF_DROP;
 	__be16 rtp_port, rtcp_port;
-	typeof(nf_nat_sdp_port_hook) nf_nat_sdp_port;
 	typeof(nf_nat_sdp_media_hook) nf_nat_sdp_media;
-
-	saddr = NULL;
-	if (sip_direct_media) {
-		if (!nf_inet_addr_cmp(daddr, &ct->tuplehash[dir].tuple.src.u3))
-			return NF_ACCEPT;
-		saddr = &ct->tuplehash[!dir].tuple.src.u3;
-	}
 
 	/* We need to check whether the registration exists before attempting
 	 * to register it since we can see the same media description multiple
@@ -937,75 +1002,114 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 	 * outside, and additionally need to expect the direct RTP stream
 	 * in case it passes through us even without NAT.
 	 */
+	 
+	 /*只对本地出去的RTP 包做期待链接*/
+	if (ct->tuplehash[dir].tuple.src.u3.ip == ct->tuplehash[!dir].tuple.dst.u3.ip)
+	{
+		SIP_ALG_DBG("Not local out SDP, don't build RTP expectation!");
+		return NF_ACCEPT;
+	}
+	else
+	{
+		SIP_ALG_DBG("Local out SDP, build RTP expectation!");
+	}
+	
+#if 0	
 	memset(&tuple, 0, sizeof(tuple));
-	if (saddr)
-		tuple.src.u3 = *saddr;
 	tuple.src.l3num		= nf_ct_l3num(ct);
 	tuple.dst.protonum	= IPPROTO_UDP;
 	tuple.dst.u3		= *daddr;
 	tuple.dst.u.udp.port	= port;
 
 	rcu_read_lock();
-	do {
-		exp = __nf_ct_expect_find(net, nf_ct_zone(ct), &tuple);
+	do 
+	{
+		SIP_ALG_DUMP_TPL(&tuple);
+		exp = __nf_ct_expect_find(net, &tuple);
 
 		if (!exp || exp->master == ct ||
 		    nfct_help(exp->master)->helper != nfct_help(ct)->helper ||
 		    exp->class != class)
+		{
 			break;
+		}
 #ifdef CONFIG_NF_NAT_NEEDED
-		if (!direct_rtp &&
-		    (!nf_inet_addr_cmp(&exp->saved_addr, &exp->tuple.dst.u3) ||
+		if (exp->tuple.src.l3num == AF_INET && !direct_rtp &&
+		    (exp->saved_ip != exp->tuple.dst.u3.ip ||
 		     exp->saved_proto.udp.port != exp->tuple.dst.u.udp.port) &&
-		    ct->status & IPS_NAT_MASK) {
-			*daddr			= exp->saved_addr;
-			tuple.dst.u3		= exp->saved_addr;
-			tuple.dst.u.udp.port	= exp->saved_proto.udp.port;
+		    ct->status & IPS_NAT_MASK) 
+		{
+			daddr->ip = exp->saved_ip;
+			tuple.dst.u3.ip = exp->saved_ip;
+			tuple.dst.u.udp.port = exp->saved_proto.udp.port;
 			direct_rtp = 1;
-		} else
+		} 
+		else
 #endif
 			skip_expect = 1;
-	} while (!skip_expect);
+	} 
+	while (!skip_expect);
 	rcu_read_unlock();
 
 	base_port = ntohs(tuple.dst.u.udp.port) & ~1;
 	rtp_port = htons(base_port);
 	rtcp_port = htons(base_port + 1);
 
-	if (direct_rtp) {
+	if (direct_rtp) 
+	{
 		nf_nat_sdp_port = rcu_dereference(nf_nat_sdp_port_hook);
 		if (nf_nat_sdp_port &&
-		    !nf_nat_sdp_port(skb, protoff, dataoff, dptr, datalen,
+		    !nf_nat_sdp_port(skb, dptr, datalen,
 				     mediaoff, medialen, ntohs(rtp_port)))
+		{
 			goto err1;
+		}
 	}
 
 	if (skip_expect)
+	{
 		return NF_ACCEPT;
-
+	}
+#endif
+	saddr = NULL;
+	direct_rtp = 0;
+	rtp_port = htons(port);
+	rtcp_port = htons(port + 1);
+	
 	rtp_exp = nf_ct_expect_alloc(ct);
 	if (rtp_exp == NULL)
+	{
 		goto err1;
+	}
 	nf_ct_expect_init(rtp_exp, class, nf_ct_l3num(ct), saddr, daddr,
 			  IPPROTO_UDP, NULL, &rtp_port);
 
 	rtcp_exp = nf_ct_expect_alloc(ct);
 	if (rtcp_exp == NULL)
+	{
 		goto err2;
+	}
 	nf_ct_expect_init(rtcp_exp, class, nf_ct_l3num(ct), saddr, daddr,
 			  IPPROTO_UDP, NULL, &rtcp_port);
 
 	nf_nat_sdp_media = rcu_dereference(nf_nat_sdp_media_hook);
 	if (nf_nat_sdp_media && ct->status & IPS_NAT_MASK && !direct_rtp)
-		ret = nf_nat_sdp_media(skb, protoff, dataoff, dptr, datalen,
-				       rtp_exp, rtcp_exp,
+	{
+		ret = nf_nat_sdp_media(skb, dptr, datalen, rtp_exp, rtcp_exp,
 				       mediaoff, medialen, daddr);
-	else {
-		if (nf_ct_expect_related(rtp_exp) == 0) {
+	}
+	else
+	{
+		if (nf_ct_expect_related(rtp_exp) == 0) 
+		{
 			if (nf_ct_expect_related(rtcp_exp) != 0)
+			{
 				nf_ct_unexpect_related(rtp_exp);
+			}
 			else
+			{
 				ret = NF_ACCEPT;
+			}
 		}
 	}
 	nf_ct_expect_put(rtcp_exp);
@@ -1017,8 +1121,6 @@ err1:
 
 static const struct sdp_media_type sdp_media_types[] = {
 	SDP_MEDIA_TYPE("audio ", SIP_EXPECT_AUDIO),
-	SDP_MEDIA_TYPE("video ", SIP_EXPECT_VIDEO),
-	SDP_MEDIA_TYPE("image ", SIP_EXPECT_IMAGE),
 };
 
 static const struct sdp_media_type *sdp_media_type(const char *dptr,
@@ -1038,13 +1140,13 @@ static const struct sdp_media_type *sdp_media_type(const char *dptr,
 	return NULL;
 }
 
-static int process_sdp(struct sk_buff *skb, unsigned int protoff,
-		       unsigned int dataoff,
+static int process_sdp(struct sk_buff *skb,
 		       const char **dptr, unsigned int *datalen,
 		       unsigned int cseq)
 {
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
+	struct nf_conn_help *help = nfct_help(ct);
 	unsigned int matchoff, matchlen;
 	unsigned int mediaoff, medialen;
 	unsigned int sdpoff;
@@ -1052,12 +1154,15 @@ static int process_sdp(struct sk_buff *skb, unsigned int protoff,
 	unsigned int i;
 	union nf_inet_addr caddr, maddr, rtp_addr;
 	unsigned int port;
+	enum sdp_header_types c_hdr;
 	const struct sdp_media_type *t;
 	int ret = NF_ACCEPT;
 	typeof(nf_nat_sdp_addr_hook) nf_nat_sdp_addr;
 	typeof(nf_nat_sdp_session_hook) nf_nat_sdp_session;
 
 	nf_nat_sdp_addr = rcu_dereference(nf_nat_sdp_addr_hook);
+	c_hdr = nf_ct_l3num(ct) == AF_INET ? SDP_HDR_CONNECTION_IP4 :
+					     SDP_HDR_CONNECTION_IP6;
 
 	/* Find beginning of session description */
 	if (ct_sip_get_sdp_header(ct, *dptr, 0, *datalen,
@@ -1071,21 +1176,24 @@ static int process_sdp(struct sk_buff *skb, unsigned int protoff,
 	 * the end of the session description. */
 	caddr_len = 0;
 	if (ct_sip_parse_sdp_addr(ct, *dptr, sdpoff, *datalen,
-				  SDP_HDR_CONNECTION, SDP_HDR_MEDIA,
+				  c_hdr, SDP_HDR_MEDIA,
 				  &matchoff, &matchlen, &caddr) > 0)
 		caddr_len = matchlen;
 
 	mediaoff = sdpoff;
-	for (i = 0; i < ARRAY_SIZE(sdp_media_types); ) {
+	for (i = 0; i < ARRAY_SIZE(sdp_media_types); ) 
+	{
 		if (ct_sip_get_sdp_header(ct, *dptr, mediaoff, *datalen,
 					  SDP_HDR_MEDIA, SDP_HDR_UNSPEC,
 					  &mediaoff, &medialen) <= 0)
+		{
 			break;
-
+		}
 		/* Get media type and port number. A media port value of zero
 		 * indicates an inactive stream. */
 		t = sdp_media_type(*dptr, mediaoff, medialen);
-		if (!t) {
+		if (!t) 
+		{
 			mediaoff += medialen;
 			continue;
 		}
@@ -1094,46 +1202,46 @@ static int process_sdp(struct sk_buff *skb, unsigned int protoff,
 
 		port = simple_strtoul(*dptr + mediaoff, NULL, 10);
 		if (port == 0)
+		{
 			continue;
-		if (port < 1024 || port > 65535) {
-			nf_ct_helper_log(skb, ct, "wrong port %u", port);
+		}
+		if (port < 1024 || port > 65535)
+		{
 			return NF_DROP;
 		}
-
 		/* The media description overrides the session description. */
 		maddr_len = 0;
 		if (ct_sip_parse_sdp_addr(ct, *dptr, mediaoff, *datalen,
-					  SDP_HDR_CONNECTION, SDP_HDR_MEDIA,
-					  &matchoff, &matchlen, &maddr) > 0) {
+					  c_hdr, SDP_HDR_MEDIA,
+					  &matchoff, &matchlen, &maddr) > 0) 
+		{
 			maddr_len = matchlen;
 			memcpy(&rtp_addr, &maddr, sizeof(rtp_addr));
-		} else if (caddr_len)
+		} 
+		else if (caddr_len)
+		{
 			memcpy(&rtp_addr, &caddr, sizeof(rtp_addr));
-		else {
-			nf_ct_helper_log(skb, ct, "cannot parse SDP message");
+		}
+		else
+		{
 			return NF_DROP;
 		}
-
-		ret = set_expected_rtp_rtcp(skb, protoff, dataoff,
-					    dptr, datalen,
+		ret = set_expected_rtp_rtcp(skb, dptr, datalen,
 					    &rtp_addr, htons(port), t->class,
 					    mediaoff, medialen);
-		if (ret != NF_ACCEPT) {
-			nf_ct_helper_log(skb, ct,
-					 "cannot add expectation for voice");
+		if (ret != NF_ACCEPT)
+		{
 			return ret;
 		}
-
 		/* Update media connection address if present */
-		if (maddr_len && nf_nat_sdp_addr && ct->status & IPS_NAT_MASK) {
-			ret = nf_nat_sdp_addr(skb, protoff, dataoff,
-					      dptr, datalen, mediaoff,
-					      SDP_HDR_CONNECTION, SDP_HDR_MEDIA,
-					      &rtp_addr);
-			if (ret != NF_ACCEPT) {
-				nf_ct_helper_log(skb, ct, "cannot mangle SDP");
-				return ret;
-			}
+		if (maddr_len && nf_nat_sdp_addr && ct->status & IPS_NAT_MASK) 
+		{
+			ret = nf_nat_sdp_addr(skb, dptr, mediaoff, datalen,
+					      c_hdr, SDP_HDR_MEDIA, &rtp_addr);
+		}
+		if (ret != NF_ACCEPT)
+		{
+			return ret;
 		}
 		i++;
 	}
@@ -1141,88 +1249,75 @@ static int process_sdp(struct sk_buff *skb, unsigned int protoff,
 	/* Update session connection and owner addresses */
 	nf_nat_sdp_session = rcu_dereference(nf_nat_sdp_session_hook);
 	if (nf_nat_sdp_session && ct->status & IPS_NAT_MASK)
-		ret = nf_nat_sdp_session(skb, protoff, dataoff,
-					 dptr, datalen, sdpoff, &rtp_addr);
-
+	{
+		ret = nf_nat_sdp_session(skb, dptr, sdpoff, datalen, &rtp_addr);
+	}
+	
+	if (ret == NF_ACCEPT && i > 0)
+	{
+		help->help.ct_sip_info.invite_cseq = cseq;
+	}
 	return ret;
 }
-static int process_invite_response(struct sk_buff *skb, unsigned int protoff,
-				   unsigned int dataoff,
+static int process_invite_response(struct sk_buff *skb,
 				   const char **dptr, unsigned int *datalen,
 				   unsigned int cseq, unsigned int code)
 {
-	enum ip_conntrack_info ctinfo;
-	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct nf_ct_sip_master *ct_sip_info = nfct_help_data(ct);
-
 	if ((code >= 100 && code <= 199) ||
-	    (code >= 200 && code <= 299))
-		return process_sdp(skb, protoff, dataoff, dptr, datalen, cseq);
-	else if (ct_sip_info->invite_cseq == cseq)
-		flush_expectations(ct, true);
+		(code >= 200 && code <= 299))	
+	{
+		/*Start of hanjiayan@5Sep2012, Add For local directly Response.*/
+		set_expected_invite_response(skb, dptr, datalen, cseq);
+		/*End of hanjiayan@5Sep2012, Add For local directly Response.*/
+		
+		return process_sdp(skb, dptr, datalen, cseq);
+	}
 	return NF_ACCEPT;
 }
 
-static int process_update_response(struct sk_buff *skb, unsigned int protoff,
-				   unsigned int dataoff,
+static int process_update_response(struct sk_buff *skb,
 				   const char **dptr, unsigned int *datalen,
 				   unsigned int cseq, unsigned int code)
 {
-	enum ip_conntrack_info ctinfo;
-	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct nf_ct_sip_master *ct_sip_info = nfct_help_data(ct);
+	if ((code >= 100 && code <= 199) ||	  
+		(code >= 200 && code <= 299))	
+	{
+		/*Start of hanjiayan@5Sep2012, Add For local directly Response.*/
+		set_expected_invite_response(skb, dptr, datalen, cseq);
+		/*End of hanjiayan@5Sep2012, Add For local directly Response.*/
 
-	if ((code >= 100 && code <= 199) ||
-	    (code >= 200 && code <= 299))
-		return process_sdp(skb, protoff, dataoff, dptr, datalen, cseq);
-	else if (ct_sip_info->invite_cseq == cseq)
-		flush_expectations(ct, true);
+		return process_sdp(skb, dptr, datalen, cseq);	
+	}	
 	return NF_ACCEPT;
 }
 
-static int process_prack_response(struct sk_buff *skb, unsigned int protoff,
-				  unsigned int dataoff,
+static int process_prack_response(struct sk_buff *skb,
 				  const char **dptr, unsigned int *datalen,
 				  unsigned int cseq, unsigned int code)
 {
-	enum ip_conntrack_info ctinfo;
-	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct nf_ct_sip_master *ct_sip_info = nfct_help_data(ct);
+	if ((code >= 100 && code <= 199) ||	
+		(code >= 200 && code <= 299))	
+	{
+		/*Start of hanjiayan@5Sep2012, Add For local directly Response.*/
+		set_expected_invite_response(skb, dptr, datalen, cseq);
+		/*End of hanjiayan@5Sep2012, Add For local directly Response.*/
 
-	if ((code >= 100 && code <= 199) ||
-	    (code >= 200 && code <= 299))
-		return process_sdp(skb, protoff, dataoff, dptr, datalen, cseq);
-	else if (ct_sip_info->invite_cseq == cseq)
-		flush_expectations(ct, true);
+		return process_sdp(skb, dptr, datalen, cseq);
+	}	
 	return NF_ACCEPT;
 }
 
-static int process_invite_request(struct sk_buff *skb, unsigned int protoff,
-				  unsigned int dataoff,
-				  const char **dptr, unsigned int *datalen,
-				  unsigned int cseq)
-{
-	enum ip_conntrack_info ctinfo;
-	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct nf_ct_sip_master *ct_sip_info = nfct_help_data(ct);
-	unsigned int ret;
-
-	flush_expectations(ct, true);
-	ret = process_sdp(skb, protoff, dataoff, dptr, datalen, cseq);
-	if (ret == NF_ACCEPT)
-		ct_sip_info->invite_cseq = cseq;
-	return ret;
-}
-
-static int process_bye_request(struct sk_buff *skb, unsigned int protoff,
-			       unsigned int dataoff,
+static int process_bye_request(struct sk_buff *skb,
 			       const char **dptr, unsigned int *datalen,
 			       unsigned int cseq)
 {
-	enum ip_conntrack_info ctinfo;
-	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
+	return NF_ACCEPT;
+}
 
-	flush_expectations(ct, true);
+static int process_cancel_request(struct sk_buff *skb,
+			       const char **dptr, unsigned int *datalen,
+			       unsigned int cseq)
+{	
 	return NF_ACCEPT;
 }
 
@@ -1230,28 +1325,30 @@ static int process_bye_request(struct sk_buff *skb, unsigned int protoff,
  * signalling connections. The expectation is marked inactive and is activated
  * when receiving a response indicating success from the registrar.
  */
-static int process_register_request(struct sk_buff *skb, unsigned int protoff,
-				    unsigned int dataoff,
+static int process_register_request(struct sk_buff *skb,
 				    const char **dptr, unsigned int *datalen,
 				    unsigned int cseq)
 {
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct nf_ct_sip_master *ct_sip_info = nfct_help_data(ct);
+	struct nf_conn_help *help = nfct_help(ct);
 	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
 	unsigned int matchoff, matchlen;
 	struct nf_conntrack_expect *exp;
+	struct hlist_node *n, *next;
+	int found = 0;
+
 	union nf_inet_addr *saddr, daddr;
 	__be16 port;
-	u8 proto;
 	unsigned int expires = 0;
 	int ret;
 	typeof(nf_nat_sip_expect_hook) nf_nat_sip_expect;
 
 	/* Expected connections can not register again. */
 	if (ct->status & IPS_EXPECTED)
+	{
 		return NF_ACCEPT;
-
+	}
 	/* We must check the expiration time: a value of zero signals the
 	 * registrar to release the binding. We'll remove our expectation
 	 * when receiving the new bindings in the response, but we don't
@@ -1262,85 +1359,145 @@ static int process_register_request(struct sk_buff *skb, unsigned int protoff,
 	 */
 	if (ct_sip_get_header(ct, *dptr, 0, *datalen, SIP_HDR_EXPIRES,
 			      &matchoff, &matchlen) > 0)
+	{
 		expires = simple_strtoul(*dptr + matchoff, NULL, 10);
+	}
 
 	ret = ct_sip_parse_header_uri(ct, *dptr, NULL, *datalen,
 				      SIP_HDR_CONTACT, NULL,
 				      &matchoff, &matchlen, &daddr, &port);
-	if (ret < 0) {
-		nf_ct_helper_log(skb, ct, "cannot parse contact");
+	if (ret < 0)
+	{
 		return NF_DROP;
-	} else if (ret == 0)
+	}
+	else if (ret == 0)
+	{
 		return NF_ACCEPT;
+	}
+
+	SIP_ALG_DBG("Register contact : %u.%u.%u.%u:%u", NIPQUAD(daddr.ip), port);
 
 	/* We don't support third-party registrations */
 	if (!nf_inet_addr_cmp(&ct->tuplehash[dir].tuple.src.u3, &daddr))
+	{
+		SIP_ALG_DBG("We don't support third-party registrations : (src=%u.%u.%u.%u:%u)",
+				NIPQUAD(ct->tuplehash[dir].tuple.src.u3.ip), port);
 		return NF_ACCEPT;
-
-	if (ct_sip_parse_transport(ct, *dptr, matchoff + matchlen, *datalen,
-				   &proto) == 0)
-		return NF_ACCEPT;
+	}
 
 	if (ct_sip_parse_numerical_param(ct, *dptr,
 					 matchoff + matchlen, *datalen,
-					 "expires=", NULL, NULL, &expires) < 0) {
-		nf_ct_helper_log(skb, ct, "cannot parse expires");
+					 "expires=", NULL, NULL, &expires) < 0)
+	{
 		return NF_DROP;
 	}
-
-	if (expires == 0) {
+	
+	if (expires == 0)
+	{
+		SIP_ALG_DBG("SIP unregister request!");
 		ret = NF_ACCEPT;
-		goto store_cseq;
+		return ret;
 	}
 
-	exp = nf_ct_expect_alloc(ct);
-	if (!exp) {
-		nf_ct_helper_log(skb, ct, "cannot alloc expectation");
-		return NF_DROP;
+	/*If register is direct signalling, Don't need expectation*/
+	if(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip == 
+		ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u3.ip &&
+		ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u3.ip == 
+		ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u3.ip)
+	{
+		SIP_ALG_DBG("Direct signalling, Don't need expectation!");
+		return NF_ACCEPT;
 	}
 
-	saddr = NULL;
-	if (sip_direct_signalling)
-		saddr = &ct->tuplehash[!dir].tuple.src.u3;
+	/*Try to find the signalling expectation*/
+	spin_lock_bh(&nf_conntrack_lock);
+	hlist_for_each_entry_safe(exp, n, next, &help->expectations, lnode) 
+	{	
+		if (exp->class != SIP_EXPECT_SIGNALLING ||
+		    (exp->saved_ip != daddr.ip) ||
+		    (exp->saved_proto.udp.port != port))
+		{
+			continue;
+		}
+		
+		found = 1;
 
-	nf_ct_expect_init(exp, SIP_EXPECT_SIGNALLING, nf_ct_l3num(ct),
-			  saddr, &daddr, proto, NULL, &port);
-	exp->timeout.expires = sip_timeout * HZ;
-	exp->helper = nfct_help(ct)->helper;
-	exp->flags = NF_CT_EXPECT_PERMANENT | NF_CT_EXPECT_INACTIVE;
+		/*Dump expectation*/
+		SIP_ALG_DBG("Looking for signalling expectation :src=%u.%u.%u.%u:%u,"
+			" dst=%u.%u.%u.%u:%u",		
+			NIPQUAD(exp->tuple.src.u3.ip), ntohs(exp->tuple.src.u.udp.port), 	
+			NIPQUAD(exp->tuple.dst.u3.ip), ntohs(exp->tuple.dst.u.udp.port));
+		
+		if(((long)(exp->timeout.expires- jiffies)/HZ - 
+			(long)SIP_EXPECT_SIGNALLING_TIMEOUT) >= 0)
+		{
+			SIP_ALG_DBG("SIGNALLING expectation request, Expires (%ld), Don't need refresh!",
+				(long)(exp->timeout.expires - jiffies) /HZ);
+			break;
+		}
 
-	nf_nat_sip_expect = rcu_dereference(nf_nat_sip_expect_hook);
-	if (nf_nat_sip_expect && ct->status & IPS_NAT_MASK)
-		ret = nf_nat_sip_expect(skb, protoff, dataoff, dptr, datalen,
-					exp, matchoff, matchlen);
-	else {
-		if (nf_ct_expect_related(exp) != 0) {
-			nf_ct_helper_log(skb, ct, "cannot add expectation");
-			ret = NF_DROP;
-		} else
-			ret = NF_ACCEPT;
+		if (del_timer(&exp->timeout))
+		{
+			SIP_ALG_DBG("SIGNALLING expectation request, Expires (%ld), Refresh timer (%d)", 
+				(long)(exp->timeout.expires - jiffies) /HZ,
+				SIP_EXPECT_SIGNALLING_TIMEOUT);
+			exp->timeout.expires = jiffies + SIP_EXPECT_SIGNALLING_TIMEOUT * HZ;
+			add_timer(&exp->timeout);
+			break;
+		}
 	}
-	nf_ct_expect_put(exp);
+	spin_unlock_bh(&nf_conntrack_lock);
 
-store_cseq:
-	if (ret == NF_ACCEPT)
-		ct_sip_info->register_cseq = cseq;
+	if(!found)
+	{
+		SIP_ALG_DBG("SIGNALLING expectation not find, build it!");
+
+		exp = nf_ct_expect_alloc(ct);
+		if (!exp)
+		{
+			return NF_DROP;
+		}
+
+		saddr = NULL;
+		nf_ct_expect_init(exp, SIP_EXPECT_SIGNALLING, nf_ct_l3num(ct),
+				  saddr, &daddr, IPPROTO_UDP, NULL, &port);
+		exp->timeout.expires = sip_timeout * HZ;
+		exp->helper = nfct_help(ct)->helper;
+		exp->flags = NF_CT_EXPECT_PERMANENT;
+
+		nf_nat_sip_expect = rcu_dereference(nf_nat_sip_expect_hook);
+		if (nf_nat_sip_expect && ct->status & IPS_NAT_MASK)
+		{
+			ret = nf_nat_sip_expect(skb, dptr, datalen, exp,
+						matchoff, matchlen);
+		}
+		else 
+		{
+			if (nf_ct_expect_related(exp) != 0)
+			{
+				ret = NF_DROP;
+			}
+			else
+			{
+				ret = NF_ACCEPT;
+			}
+		}
+		nf_ct_expect_put(exp);
+	}
+
 	return ret;
 }
 
-static int process_register_response(struct sk_buff *skb, unsigned int protoff,
-				     unsigned int dataoff,
+static int process_register_response(struct sk_buff *skb,
 				     const char **dptr, unsigned int *datalen,
 				     unsigned int cseq, unsigned int code)
 {
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct nf_ct_sip_master *ct_sip_info = nfct_help_data(ct);
 	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
 	union nf_inet_addr addr;
 	__be16 port;
-	u8 proto;
-	unsigned int matchoff, matchlen, coff = 0;
+	unsigned int matchoff, matchlen, dataoff = 0;
 	unsigned int expires = 0;
 	int in_contact = 0, ret;
 
@@ -1352,318 +1509,244 @@ static int process_register_response(struct sk_buff *skb, unsigned int protoff,
 	 * responses, so we store the sequence number of the last valid
 	 * request and compare it here.
 	 */
-	if (ct_sip_info->register_cseq != cseq)
-		return NF_ACCEPT;
 
 	if (code >= 100 && code <= 199)
+	{
 		return NF_ACCEPT;
+	}
 	if (code < 200 || code > 299)
-		goto flush;
-
+	{
+		return NF_ACCEPT;
+	}
 	if (ct_sip_get_header(ct, *dptr, 0, *datalen, SIP_HDR_EXPIRES,
 			      &matchoff, &matchlen) > 0)
+	{
 		expires = simple_strtoul(*dptr + matchoff, NULL, 10);
-
-	while (1) {
+	}
+	
+	while (1) 
+	{
 		unsigned int c_expires = expires;
 
-		ret = ct_sip_parse_header_uri(ct, *dptr, &coff, *datalen,
+		ret = ct_sip_parse_header_uri(ct, *dptr, &dataoff, *datalen,
 					      SIP_HDR_CONTACT, &in_contact,
 					      &matchoff, &matchlen,
 					      &addr, &port);
-		if (ret < 0) {
-			nf_ct_helper_log(skb, ct, "cannot parse contact");
+		if (ret < 0)
+		{
 			return NF_DROP;
-		} else if (ret == 0)
+		}
+		else if (ret == 0)
+		{
 			break;
-
+		}
 		/* We don't support third-party registrations */
 		if (!nf_inet_addr_cmp(&ct->tuplehash[dir].tuple.dst.u3, &addr))
+		{
 			continue;
-
-		if (ct_sip_parse_transport(ct, *dptr, matchoff + matchlen,
-					   *datalen, &proto) == 0)
-			continue;
-
+		}
 		ret = ct_sip_parse_numerical_param(ct, *dptr,
 						   matchoff + matchlen,
 						   *datalen, "expires=",
 						   NULL, NULL, &c_expires);
-		if (ret < 0) {
-			nf_ct_helper_log(skb, ct, "cannot parse expires");
+		if (ret < 0)
+		{
 			return NF_DROP;
 		}
 		if (c_expires == 0)
+		{
 			break;
-		if (refresh_signalling_expectation(ct, &addr, proto, port,
-						   c_expires))
+		}
+		if (refresh_signalling_expectation(ct, &addr, port, c_expires))
+		{
 			return NF_ACCEPT;
+		}
 	}
 
-flush:
-	flush_expectations(ct, false);
+	flush_expectations(ct, &addr, port);
 	return NF_ACCEPT;
 }
 
 static const struct sip_handler sip_handlers[] = {
-	SIP_HANDLER("INVITE", process_invite_request, process_invite_response),
+	SIP_HANDLER("INVITE", process_sdp, process_invite_response),
 	SIP_HANDLER("UPDATE", process_sdp, process_update_response),
 	SIP_HANDLER("ACK", process_sdp, NULL),
 	SIP_HANDLER("PRACK", process_sdp, process_prack_response),
 	SIP_HANDLER("BYE", process_bye_request, NULL),
+	SIP_HANDLER("CANCEL", process_cancel_request, NULL),
 	SIP_HANDLER("REGISTER", process_register_request, process_register_response),
 };
 
-static int process_sip_response(struct sk_buff *skb, unsigned int protoff,
-				unsigned int dataoff,
+static int process_sip_response(struct sk_buff *skb,
 				const char **dptr, unsigned int *datalen)
 {
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	unsigned int matchoff, matchlen, matchend;
-	unsigned int code, cseq, i;
+	unsigned int matchoff, matchlen;
+	unsigned int code, cseq, dataoff, i;
 
 	if (*datalen < strlen("SIP/2.0 200"))
+	{
 		return NF_ACCEPT;
+	}
+	
 	code = simple_strtoul(*dptr + strlen("SIP/2.0 "), NULL, 10);
-	if (!code) {
-		nf_ct_helper_log(skb, ct, "cannot get code");
+	if (!code)
+	{
 		return NF_DROP;
 	}
-
+	
 	if (ct_sip_get_header(ct, *dptr, 0, *datalen, SIP_HDR_CSEQ,
-			      &matchoff, &matchlen) <= 0) {
-		nf_ct_helper_log(skb, ct, "cannot parse cseq");
+			      &matchoff, &matchlen) <= 0)
+	{
 		return NF_DROP;
 	}
 	cseq = simple_strtoul(*dptr + matchoff, NULL, 10);
-	if (!cseq) {
-		nf_ct_helper_log(skb, ct, "cannot get cseq");
+	if (!cseq)
+	{
 		return NF_DROP;
 	}
-	matchend = matchoff + matchlen + 1;
+	dataoff = matchoff + matchlen + 1;
 
-	for (i = 0; i < ARRAY_SIZE(sip_handlers); i++) {
+	for (i = 0; i < ARRAY_SIZE(sip_handlers); i++)
+	{
 		const struct sip_handler *handler;
 
 		handler = &sip_handlers[i];
 		if (handler->response == NULL)
+		{
 			continue;
-		if (*datalen < matchend + handler->len ||
-		    strnicmp(*dptr + matchend, handler->method, handler->len))
+		}
+		if (*datalen < dataoff + handler->len ||
+		    strnicmp(*dptr + dataoff, handler->method, handler->len))
+		{
 			continue;
-		return handler->response(skb, protoff, dataoff, dptr, datalen,
-					 cseq, code);
+		}
+		
+		SIP_ALG_DBG("Code %d", code);
+
+		return handler->response(skb, dptr, datalen, cseq, code);
 	}
 	return NF_ACCEPT;
 }
 
-static int process_sip_request(struct sk_buff *skb, unsigned int protoff,
-			       unsigned int dataoff,
+static int process_sip_request(struct sk_buff *skb,
 			       const char **dptr, unsigned int *datalen)
 {
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-	struct nf_ct_sip_master *ct_sip_info = nfct_help_data(ct);
-	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
 	unsigned int matchoff, matchlen;
 	unsigned int cseq, i;
-	union nf_inet_addr addr;
-	__be16 port;
+#if SIP_ALG_DEBUG_MODE
+	char str[10] = {0};
+#endif/* SIP_ALG_DEBUG_MODE*/
 
-	/* Many Cisco IP phones use a high source port for SIP requests, but
-	 * listen for the response on port 5060.  If we are the local
-	 * router for one of these phones, save the port number from the
-	 * Via: header so that nf_nat_sip can redirect the responses to
-	 * the correct port.
-	 */
-	if (ct_sip_parse_header_uri(ct, *dptr, NULL, *datalen,
-				    SIP_HDR_VIA_UDP, NULL, &matchoff,
-				    &matchlen, &addr, &port) > 0 &&
-	    port != ct->tuplehash[dir].tuple.src.u.udp.port &&
-	    nf_inet_addr_cmp(&addr, &ct->tuplehash[dir].tuple.src.u3))
-		ct_sip_info->forced_dport = port;
-
-	for (i = 0; i < ARRAY_SIZE(sip_handlers); i++) {
+	for (i = 0; i < ARRAY_SIZE(sip_handlers); i++) 
+	{
 		const struct sip_handler *handler;
 
 		handler = &sip_handlers[i];
 		if (handler->request == NULL)
+		{
 			continue;
+		}
 		if (*datalen < handler->len ||
 		    strnicmp(*dptr, handler->method, handler->len))
+		{
 			continue;
+		}
+#if SIP_ALG_DEBUG_MODE
+		memcpy(str, *dptr, handler->len);
+		SIP_ALG_DBG("%s", str);
+#endif/* SIP_ALG_DEBUG_MODE*/
 
 		if (ct_sip_get_header(ct, *dptr, 0, *datalen, SIP_HDR_CSEQ,
-				      &matchoff, &matchlen) <= 0) {
-			nf_ct_helper_log(skb, ct, "cannot parse cseq");
+				      &matchoff, &matchlen) <= 0)
+		{
 			return NF_DROP;
 		}
 		cseq = simple_strtoul(*dptr + matchoff, NULL, 10);
-		if (!cseq) {
-			nf_ct_helper_log(skb, ct, "cannot get cseq");
+		if (!cseq)
+		{
 			return NF_DROP;
 		}
-
-		return handler->request(skb, protoff, dataoff, dptr, datalen,
-					cseq);
+		return handler->request(skb, dptr, datalen, cseq);
 	}
 	return NF_ACCEPT;
 }
 
-static int process_sip_msg(struct sk_buff *skb, struct nf_conn *ct,
-			   unsigned int protoff, unsigned int dataoff,
-			   const char **dptr, unsigned int *datalen)
-{
-	typeof(nf_nat_sip_hook) nf_nat_sip;
-	int ret;
-
-	if (strnicmp(*dptr, "SIP/2.0 ", strlen("SIP/2.0 ")) != 0)
-		ret = process_sip_request(skb, protoff, dataoff, dptr, datalen);
-	else
-		ret = process_sip_response(skb, protoff, dataoff, dptr, datalen);
-
-	if (ret == NF_ACCEPT && ct->status & IPS_NAT_MASK) {
-		nf_nat_sip = rcu_dereference(nf_nat_sip_hook);
-		if (nf_nat_sip && !nf_nat_sip(skb, protoff, dataoff,
-					      dptr, datalen)) {
-			nf_ct_helper_log(skb, ct, "cannot NAT SIP message");
-			ret = NF_DROP;
-		}
-	}
-
-	return ret;
-}
-
-static int sip_help_tcp(struct sk_buff *skb, unsigned int protoff,
-			struct nf_conn *ct, enum ip_conntrack_info ctinfo)
-{
-	struct tcphdr *th, _tcph;
-	unsigned int dataoff, datalen;
-	unsigned int matchoff, matchlen, clen;
-	unsigned int msglen, origlen;
-	const char *dptr, *end;
-	s16 diff, tdiff = 0;
-	int ret = NF_ACCEPT;
-	bool term;
-	typeof(nf_nat_sip_seq_adjust_hook) nf_nat_sip_seq_adjust;
-
-	if (ctinfo != IP_CT_ESTABLISHED &&
-	    ctinfo != IP_CT_ESTABLISHED_REPLY)
-		return NF_ACCEPT;
-
-	/* No Data ? */
-	th = skb_header_pointer(skb, protoff, sizeof(_tcph), &_tcph);
-	if (th == NULL)
-		return NF_ACCEPT;
-	dataoff = protoff + th->doff * 4;
-	if (dataoff >= skb->len)
-		return NF_ACCEPT;
-
-	nf_ct_refresh(ct, skb, sip_timeout * HZ);
-
-	if (unlikely(skb_linearize(skb)))
-		return NF_DROP;
-
-	dptr = skb->data + dataoff;
-	datalen = skb->len - dataoff;
-	if (datalen < strlen("SIP/2.0 200"))
-		return NF_ACCEPT;
-
-	while (1) {
-		if (ct_sip_get_header(ct, dptr, 0, datalen,
-				      SIP_HDR_CONTENT_LENGTH,
-				      &matchoff, &matchlen) <= 0)
-			break;
-
-		clen = simple_strtoul(dptr + matchoff, (char **)&end, 10);
-		if (dptr + matchoff == end)
-			break;
-
-		term = false;
-		for (; end + strlen("\r\n\r\n") <= dptr + datalen; end++) {
-			if (end[0] == '\r' && end[1] == '\n' &&
-			    end[2] == '\r' && end[3] == '\n') {
-				term = true;
-				break;
-			}
-		}
-		if (!term)
-			break;
-		end += strlen("\r\n\r\n") + clen;
-
-		msglen = origlen = end - dptr;
-		if (msglen > datalen)
-			return NF_ACCEPT;
-
-		ret = process_sip_msg(skb, ct, protoff, dataoff,
-				      &dptr, &msglen);
-		/* process_sip_* functions report why this packet is dropped */
-		if (ret != NF_ACCEPT)
-			break;
-		diff     = msglen - origlen;
-		tdiff   += diff;
-
-		dataoff += msglen;
-		dptr    += msglen;
-		datalen  = datalen + diff - msglen;
-	}
-
-	if (ret == NF_ACCEPT && ct->status & IPS_NAT_MASK) {
-		nf_nat_sip_seq_adjust = rcu_dereference(nf_nat_sip_seq_adjust_hook);
-		if (nf_nat_sip_seq_adjust)
-			nf_nat_sip_seq_adjust(skb, protoff, tdiff);
-	}
-
-	return ret;
-}
-
-static int sip_help_udp(struct sk_buff *skb, unsigned int protoff,
-			struct nf_conn *ct, enum ip_conntrack_info ctinfo)
+static int sip_help(struct sk_buff *skb,
+		    unsigned int protoff,
+		    struct nf_conn *ct,
+		    enum ip_conntrack_info ctinfo)
 {
 	unsigned int dataoff, datalen;
 	const char *dptr;
+	int ret;
+	typeof(nf_nat_sip_hook) nf_nat_sip;
+
+#if SIP_ALG_DEBUG_MODE
+	dump_conntrack(ct, ctinfo);
+#endif /*SIP_ALG_DEBUG_MODE*/
 
 	/* No Data ? */
 	dataoff = protoff + sizeof(struct udphdr);
 	if (dataoff >= skb->len)
+	{
 		return NF_ACCEPT;
-
+	}
 	nf_ct_refresh(ct, skb, sip_timeout * HZ);
 
-	if (unlikely(skb_linearize(skb)))
-		return NF_DROP;
+	if (!skb_is_nonlinear(skb))
+	{
+		dptr = skb->data + dataoff;
+	}
+	else
+	{
+		pr_debug("Copy of skbuff not supported yet.\n");
+		return NF_ACCEPT;
+	}
 
-	dptr = skb->data + dataoff;
 	datalen = skb->len - dataoff;
 	if (datalen < strlen("SIP/2.0 200"))
+	{
 		return NF_ACCEPT;
+	}
+	if (strnicmp(dptr, "SIP/2.0 ", strlen("SIP/2.0 ")) != 0)
+	{
+		ret = process_sip_request(skb, &dptr, &datalen);
+	}
+	else
+	{
+		ret = process_sip_response(skb, &dptr, &datalen);
+	}
+	if (ret == NF_ACCEPT && ct->status & IPS_NAT_MASK) 
+	{
+		nf_nat_sip = rcu_dereference(nf_nat_sip_hook);
+		if (nf_nat_sip && !nf_nat_sip(skb, &dptr, &datalen))
+		{
+			ret = NF_DROP;
+		}
+	}
 
-	return process_sip_msg(skb, ct, protoff, dataoff, &dptr, &datalen);
+#if SIP_ALG_DEBUG_MODE
+	dump_expect_list(ct);
+#endif /*SIP_ALG_DEBUG_MODE*/
+
+	return ret;
 }
 
-static struct nf_conntrack_helper sip[MAX_PORTS][4] __read_mostly;
+static struct nf_conntrack_helper sip[MAX_PORTS][2] __read_mostly;
+static char sip_names[MAX_PORTS][2][sizeof("sip-65535")] __read_mostly;
 
 static const struct nf_conntrack_expect_policy sip_exp_policy[SIP_EXPECT_MAX + 1] = {
 	[SIP_EXPECT_SIGNALLING] = {
-		.name		= "signalling",
 		.max_expected	= 1,
-		.timeout	= 3 * 60,
+		.timeout	= SIP_EXPECT_SIGNALLING_TIMEOUT,
 	},
 	[SIP_EXPECT_AUDIO] = {
-		.name		= "audio",
 		.max_expected	= 2 * IP_CT_DIR_MAX,
-		.timeout	= 3 * 60,
-	},
-	[SIP_EXPECT_VIDEO] = {
-		.name		= "video",
-		.max_expected	= 2 * IP_CT_DIR_MAX,
-		.timeout	= 3 * 60,
-	},
-	[SIP_EXPECT_IMAGE] = {
-		.name		= "image",
-		.max_expected	= IP_CT_DIR_MAX,
-		.timeout	= 3 * 60,
+		.timeout	= SIP_EXPECT_MEIDA_TIMEOUT,
 	},
 };
 
@@ -1672,7 +1755,7 @@ static void nf_conntrack_sip_fini(void)
 	int i, j;
 
 	for (i = 0; i < ports_c; i++) {
-		for (j = 0; j < ARRAY_SIZE(sip[i]); j++) {
+		for (j = 0; j < 2; j++) {
 			if (sip[i][j].me == NULL)
 				continue;
 			nf_conntrack_helper_unregister(&sip[i][j]);
@@ -1683,6 +1766,7 @@ static void nf_conntrack_sip_fini(void)
 static int __init nf_conntrack_sip_init(void)
 {
 	int i, j, ret;
+	char *tmpname;
 
 	if (ports_c == 0)
 		ports[ports_c++] = SIP_PORT;
@@ -1691,37 +1775,28 @@ static int __init nf_conntrack_sip_init(void)
 		memset(&sip[i], 0, sizeof(sip[i]));
 
 		sip[i][0].tuple.src.l3num = AF_INET;
-		sip[i][0].tuple.dst.protonum = IPPROTO_UDP;
-		sip[i][0].help = sip_help_udp;
-		sip[i][1].tuple.src.l3num = AF_INET;
-		sip[i][1].tuple.dst.protonum = IPPROTO_TCP;
-		sip[i][1].help = sip_help_tcp;
-
-		sip[i][2].tuple.src.l3num = AF_INET6;
-		sip[i][2].tuple.dst.protonum = IPPROTO_UDP;
-		sip[i][2].help = sip_help_udp;
-		sip[i][3].tuple.src.l3num = AF_INET6;
-		sip[i][3].tuple.dst.protonum = IPPROTO_TCP;
-		sip[i][3].help = sip_help_tcp;
-
-		for (j = 0; j < ARRAY_SIZE(sip[i]); j++) {
-			sip[i][j].data_len = sizeof(struct nf_ct_sip_master);
+		sip[i][1].tuple.src.l3num = AF_INET6;
+		for (j = 0; j < 2; j++) {
+			sip[i][j].tuple.dst.protonum = IPPROTO_UDP;
 			sip[i][j].tuple.src.u.udp.port = htons(ports[i]);
 			sip[i][j].expect_policy = sip_exp_policy;
 			sip[i][j].expect_class_max = SIP_EXPECT_MAX;
 			sip[i][j].me = THIS_MODULE;
+			sip[i][j].help = sip_help;
 
+			tmpname = &sip_names[i][j][0];
 			if (ports[i] == SIP_PORT)
-				sprintf(sip[i][j].name, "sip");
+				sprintf(tmpname, "sip");
 			else
-				sprintf(sip[i][j].name, "sip-%u", i);
+				sprintf(tmpname, "sip-%u", i);
+			sip[i][j].name = tmpname;
 
 			pr_debug("port #%u: %u\n", i, ports[i]);
 
 			ret = nf_conntrack_helper_register(&sip[i][j]);
 			if (ret) {
-				printk(KERN_ERR "nf_ct_sip: failed to register"
-				       " helper for pf: %u port: %u\n",
+				printk("nf_ct_sip: failed to register helper "
+				       "for pf: %u port: %u\n",
 				       sip[i][j].tuple.src.l3num, ports[i]);
 				nf_conntrack_sip_fini();
 				return ret;

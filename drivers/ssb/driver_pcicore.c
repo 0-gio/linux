@@ -3,24 +3,18 @@
  * Broadcom PCI-core driver
  *
  * Copyright 2005, Broadcom Corporation
- * Copyright 2006, 2007, Michael Buesch <m@bues.ch>
+ * Copyright 2006, 2007, Michael Buesch <mb@bu3sch.de>
  *
  * Licensed under the GNU/GPL. See COPYING for details.
  */
 
 #include <linux/ssb/ssb.h>
 #include <linux/pci.h>
-#include <linux/export.h>
 #include <linux/delay.h>
 #include <linux/ssb/ssb_embedded.h>
 
 #include "ssb_private.h"
 
-static u32 ssb_pcie_read(struct ssb_pcicore *pc, u32 address);
-static void ssb_pcie_write(struct ssb_pcicore *pc, u32 address, u32 data);
-static u16 ssb_pcie_mdio_read(struct ssb_pcicore *pc, u8 device, u8 address);
-static void ssb_pcie_mdio_write(struct ssb_pcicore *pc, u8 device,
-				u8 address, u16 data);
 
 static inline
 u32 pcicore_read32(struct ssb_pcicore *pc, u16 offset)
@@ -75,7 +69,7 @@ static u32 get_cfgspace_addr(struct ssb_pcicore *pc,
 	u32 tmp;
 
 	/* We do only have one cardbus device behind the bridge. */
-	if (pc->cardbusmode && (dev > 1))
+	if (pc->cardbusmode && (dev >= 1))
 		goto out;
 
 	if (bus == 0) {
@@ -263,7 +257,8 @@ int ssb_pcicore_plat_dev_init(struct pci_dev *d)
 		return -ENODEV;
 	}
 
-	ssb_info("PCI: Fixing up device %s\n", pci_name(d));
+	ssb_printk(KERN_INFO "PCI: Fixing up device %s\n",
+		   pci_name(d));
 
 	/* Fix up interrupt lines */
 	d->irq = ssb_mips_irq(extpci_core->dev) + 2;
@@ -284,12 +279,12 @@ static void ssb_pcicore_fixup_pcibridge(struct pci_dev *dev)
 	if (dev->bus->number != 0 || PCI_SLOT(dev->devfn) != 0)
 		return;
 
-	ssb_info("PCI: Fixing up bridge %s\n", pci_name(dev));
+	ssb_printk(KERN_INFO "PCI: Fixing up bridge %s\n", pci_name(dev));
 
 	/* Enable PCI bridge bus mastering and memory space */
 	pci_set_master(dev);
 	if (pcibios_enable_device(dev, ~0) < 0) {
-		ssb_err("PCI: SSB bridge enable failed\n");
+		ssb_printk(KERN_ERR "PCI: SSB bridge enable failed\n");
 		return;
 	}
 
@@ -298,8 +293,8 @@ static void ssb_pcicore_fixup_pcibridge(struct pci_dev *dev)
 
 	/* Make sure our latency is high enough to handle the devices behind us */
 	lat = 168;
-	ssb_info("PCI: Fixing latency timer of device %s to %u\n",
-		 pci_name(dev), lat);
+	ssb_printk(KERN_INFO "PCI: Fixing latency timer of device %s to %u\n",
+		   pci_name(dev), lat);
 	pci_write_config_byte(dev, PCI_LATENCY_TIMER, lat);
 }
 DECLARE_PCI_FIXUP_EARLY(PCI_ANY_ID, PCI_ANY_ID, ssb_pcicore_fixup_pcibridge);
@@ -322,7 +317,7 @@ static void ssb_pcicore_init_hostmode(struct ssb_pcicore *pc)
 		return;
 	extpci_core = pc;
 
-	ssb_dbg("PCIcore in host mode found\n");
+	ssb_dprintk(KERN_INFO PFX "PCIcore in host mode found\n");
 	/* Reset devices on the external PCI bus */
 	val = SSB_PCICORE_CTL_RST_OE;
 	val |= SSB_PCICORE_CTL_CLK_OE;
@@ -337,7 +332,7 @@ static void ssb_pcicore_init_hostmode(struct ssb_pcicore *pc)
 	udelay(1); /* Assertion time demanded by the PCI standard */
 
 	if (pc->dev->bus->has_cardbus_slot) {
-		ssb_dbg("CardBus slot detected\n");
+		ssb_dprintk(KERN_INFO PFX "CardBus slot detected\n");
 		pc->cardbusmode = 1;
 		/* GPIO 1 resets the bridge */
 		ssb_gpio_out(pc->dev->bus, 1, 1);
@@ -375,7 +370,7 @@ static void ssb_pcicore_init_hostmode(struct ssb_pcicore *pc)
 	set_io_port_base(ssb_pcicore_controller.io_map_base);
 	/* Give some time to the PCI controller to configure itself with the new
 	 * values. Not waiting at this point causes crashes of the machine. */
-	mdelay(10);
+	mdelay(300);
 	register_pci_controller(&ssb_pcicore_controller);
 }
 
@@ -408,107 +403,6 @@ static int pcicore_is_in_hostmode(struct ssb_pcicore *pc)
 }
 #endif /* CONFIG_SSB_PCICORE_HOSTMODE */
 
-/**************************************************
- * Workarounds.
- **************************************************/
-
-static void ssb_pcicore_fix_sprom_core_index(struct ssb_pcicore *pc)
-{
-	u16 tmp = pcicore_read16(pc, SSB_PCICORE_SPROM(0));
-	if (((tmp & 0xF000) >> 12) != pc->dev->core_index) {
-		tmp &= ~0xF000;
-		tmp |= (pc->dev->core_index << 12);
-		pcicore_write16(pc, SSB_PCICORE_SPROM(0), tmp);
-	}
-}
-
-static u8 ssb_pcicore_polarity_workaround(struct ssb_pcicore *pc)
-{
-	return (ssb_pcie_read(pc, 0x204) & 0x10) ? 0xC0 : 0x80;
-}
-
-static void ssb_pcicore_serdes_workaround(struct ssb_pcicore *pc)
-{
-	const u8 serdes_pll_device = 0x1D;
-	const u8 serdes_rx_device = 0x1F;
-	u16 tmp;
-
-	ssb_pcie_mdio_write(pc, serdes_rx_device, 1 /* Control */,
-			    ssb_pcicore_polarity_workaround(pc));
-	tmp = ssb_pcie_mdio_read(pc, serdes_pll_device, 1 /* Control */);
-	if (tmp & 0x4000)
-		ssb_pcie_mdio_write(pc, serdes_pll_device, 1, tmp & ~0x4000);
-}
-
-static void ssb_pcicore_pci_setup_workarounds(struct ssb_pcicore *pc)
-{
-	struct ssb_device *pdev = pc->dev;
-	struct ssb_bus *bus = pdev->bus;
-	u32 tmp;
-
-	tmp = pcicore_read32(pc, SSB_PCICORE_SBTOPCI2);
-	tmp |= SSB_PCICORE_SBTOPCI_PREF;
-	tmp |= SSB_PCICORE_SBTOPCI_BURST;
-	pcicore_write32(pc, SSB_PCICORE_SBTOPCI2, tmp);
-
-	if (pdev->id.revision < 5) {
-		tmp = ssb_read32(pdev, SSB_IMCFGLO);
-		tmp &= ~SSB_IMCFGLO_SERTO;
-		tmp |= 2;
-		tmp &= ~SSB_IMCFGLO_REQTO;
-		tmp |= 3 << SSB_IMCFGLO_REQTO_SHIFT;
-		ssb_write32(pdev, SSB_IMCFGLO, tmp);
-		ssb_commit_settings(bus);
-	} else if (pdev->id.revision >= 11) {
-		tmp = pcicore_read32(pc, SSB_PCICORE_SBTOPCI2);
-		tmp |= SSB_PCICORE_SBTOPCI_MRM;
-		pcicore_write32(pc, SSB_PCICORE_SBTOPCI2, tmp);
-	}
-}
-
-static void ssb_pcicore_pcie_setup_workarounds(struct ssb_pcicore *pc)
-{
-	u32 tmp;
-	u8 rev = pc->dev->id.revision;
-
-	if (rev == 0 || rev == 1) {
-		/* TLP Workaround register. */
-		tmp = ssb_pcie_read(pc, 0x4);
-		tmp |= 0x8;
-		ssb_pcie_write(pc, 0x4, tmp);
-	}
-	if (rev == 1) {
-		/* DLLP Link Control register. */
-		tmp = ssb_pcie_read(pc, 0x100);
-		tmp |= 0x40;
-		ssb_pcie_write(pc, 0x100, tmp);
-	}
-
-	if (rev == 0) {
-		const u8 serdes_rx_device = 0x1F;
-
-		ssb_pcie_mdio_write(pc, serdes_rx_device,
-					2 /* Timer */, 0x8128);
-		ssb_pcie_mdio_write(pc, serdes_rx_device,
-					6 /* CDR */, 0x0100);
-		ssb_pcie_mdio_write(pc, serdes_rx_device,
-					7 /* CDR BW */, 0x1466);
-	} else if (rev == 3 || rev == 4 || rev == 5) {
-		/* TODO: DLLP Power Management Threshold */
-		ssb_pcicore_serdes_workaround(pc);
-		/* TODO: ASPM */
-	} else if (rev == 7) {
-		/* TODO: No PLL down */
-	}
-
-	if (rev >= 6) {
-		/* Miscellaneous Configuration Fixup */
-		tmp = pcicore_read16(pc, SSB_PCICORE_SPROM(5));
-		if (!(tmp & 0x8000))
-			pcicore_write16(pc, SSB_PCICORE_SPROM(5),
-					tmp | 0x8000);
-	}
-}
 
 /**************************************************
  * Generic and Clientmode operation code.
@@ -516,29 +410,18 @@ static void ssb_pcicore_pcie_setup_workarounds(struct ssb_pcicore *pc)
 
 static void ssb_pcicore_init_clientmode(struct ssb_pcicore *pc)
 {
-	struct ssb_device *pdev = pc->dev;
-	struct ssb_bus *bus = pdev->bus;
-
-	if (bus->bustype == SSB_BUSTYPE_PCI)
-		ssb_pcicore_fix_sprom_core_index(pc);
-
 	/* Disable PCI interrupts. */
-	ssb_write32(pdev, SSB_INTVEC, 0);
-
-	/* Additional PCIe always once-executed workarounds */
-	if (pc->dev->id.coreid == SSB_DEV_PCIE) {
-		ssb_pcicore_serdes_workaround(pc);
-		/* TODO: ASPM */
-		/* TODO: Clock Request Update */
-	}
+	ssb_write32(pc->dev, SSB_INTVEC, 0);
 }
 
 void ssb_pcicore_init(struct ssb_pcicore *pc)
 {
 	struct ssb_device *dev = pc->dev;
+	struct ssb_bus *bus;
 
 	if (!dev)
 		return;
+	bus = dev->bus;
 	if (!ssb_device_is_enabled(dev))
 		ssb_device_enable(dev, 0);
 
@@ -563,75 +446,11 @@ static void ssb_pcie_write(struct ssb_pcicore *pc, u32 address, u32 data)
 	pcicore_write32(pc, 0x134, data);
 }
 
-static void ssb_pcie_mdio_set_phy(struct ssb_pcicore *pc, u8 phy)
-{
-	const u16 mdio_control = 0x128;
-	const u16 mdio_data = 0x12C;
-	u32 v;
-	int i;
-
-	v = (1 << 30); /* Start of Transaction */
-	v |= (1 << 28); /* Write Transaction */
-	v |= (1 << 17); /* Turnaround */
-	v |= (0x1F << 18);
-	v |= (phy << 4);
-	pcicore_write32(pc, mdio_data, v);
-
-	udelay(10);
-	for (i = 0; i < 200; i++) {
-		v = pcicore_read32(pc, mdio_control);
-		if (v & 0x100 /* Trans complete */)
-			break;
-		msleep(1);
-	}
-}
-
-static u16 ssb_pcie_mdio_read(struct ssb_pcicore *pc, u8 device, u8 address)
-{
-	const u16 mdio_control = 0x128;
-	const u16 mdio_data = 0x12C;
-	int max_retries = 10;
-	u16 ret = 0;
-	u32 v;
-	int i;
-
-	v = 0x80; /* Enable Preamble Sequence */
-	v |= 0x2; /* MDIO Clock Divisor */
-	pcicore_write32(pc, mdio_control, v);
-
-	if (pc->dev->id.revision >= 10) {
-		max_retries = 200;
-		ssb_pcie_mdio_set_phy(pc, device);
-	}
-
-	v = (1 << 30); /* Start of Transaction */
-	v |= (1 << 29); /* Read Transaction */
-	v |= (1 << 17); /* Turnaround */
-	if (pc->dev->id.revision < 10)
-		v |= (u32)device << 22;
-	v |= (u32)address << 18;
-	pcicore_write32(pc, mdio_data, v);
-	/* Wait for the device to complete the transaction */
-	udelay(10);
-	for (i = 0; i < max_retries; i++) {
-		v = pcicore_read32(pc, mdio_control);
-		if (v & 0x100 /* Trans complete */) {
-			udelay(10);
-			ret = pcicore_read32(pc, mdio_data);
-			break;
-		}
-		msleep(1);
-	}
-	pcicore_write32(pc, mdio_control, 0);
-	return ret;
-}
-
 static void ssb_pcie_mdio_write(struct ssb_pcicore *pc, u8 device,
 				u8 address, u16 data)
 {
 	const u16 mdio_control = 0x128;
 	const u16 mdio_data = 0x12C;
-	int max_retries = 10;
 	u32 v;
 	int i;
 
@@ -639,22 +458,16 @@ static void ssb_pcie_mdio_write(struct ssb_pcicore *pc, u8 device,
 	v |= 0x2; /* MDIO Clock Divisor */
 	pcicore_write32(pc, mdio_control, v);
 
-	if (pc->dev->id.revision >= 10) {
-		max_retries = 200;
-		ssb_pcie_mdio_set_phy(pc, device);
-	}
-
 	v = (1 << 30); /* Start of Transaction */
 	v |= (1 << 28); /* Write Transaction */
 	v |= (1 << 17); /* Turnaround */
-	if (pc->dev->id.revision < 10)
-		v |= (u32)device << 22;
+	v |= (u32)device << 22;
 	v |= (u32)address << 18;
 	v |= data;
 	pcicore_write32(pc, mdio_data, v);
 	/* Wait for the device to complete the transaction */
 	udelay(10);
-	for (i = 0; i < max_retries; i++) {
+	for (i = 0; i < 10; i++) {
 		v = pcicore_read32(pc, mdio_control);
 		if (v & 0x100 /* Trans complete */)
 			break;
@@ -713,10 +526,48 @@ int ssb_pcicore_dev_irqvecs_enable(struct ssb_pcicore *pc,
 	if (pc->setup_done)
 		goto out;
 	if (pdev->id.coreid == SSB_DEV_PCI) {
-		ssb_pcicore_pci_setup_workarounds(pc);
+		tmp = pcicore_read32(pc, SSB_PCICORE_SBTOPCI2);
+		tmp |= SSB_PCICORE_SBTOPCI_PREF;
+		tmp |= SSB_PCICORE_SBTOPCI_BURST;
+		pcicore_write32(pc, SSB_PCICORE_SBTOPCI2, tmp);
+
+		if (pdev->id.revision < 5) {
+			tmp = ssb_read32(pdev, SSB_IMCFGLO);
+			tmp &= ~SSB_IMCFGLO_SERTO;
+			tmp |= 2;
+			tmp &= ~SSB_IMCFGLO_REQTO;
+			tmp |= 3 << SSB_IMCFGLO_REQTO_SHIFT;
+			ssb_write32(pdev, SSB_IMCFGLO, tmp);
+			ssb_commit_settings(bus);
+		} else if (pdev->id.revision >= 11) {
+			tmp = pcicore_read32(pc, SSB_PCICORE_SBTOPCI2);
+			tmp |= SSB_PCICORE_SBTOPCI_MRM;
+			pcicore_write32(pc, SSB_PCICORE_SBTOPCI2, tmp);
+		}
 	} else {
 		WARN_ON(pdev->id.coreid != SSB_DEV_PCIE);
-		ssb_pcicore_pcie_setup_workarounds(pc);
+		//TODO: Better make defines for all these magic PCIE values.
+		if ((pdev->id.revision == 0) || (pdev->id.revision == 1)) {
+			/* TLP Workaround register. */
+			tmp = ssb_pcie_read(pc, 0x4);
+			tmp |= 0x8;
+			ssb_pcie_write(pc, 0x4, tmp);
+		}
+		if (pdev->id.revision == 0) {
+			const u8 serdes_rx_device = 0x1F;
+
+			ssb_pcie_mdio_write(pc, serdes_rx_device,
+					    2 /* Timer */, 0x8128);
+			ssb_pcie_mdio_write(pc, serdes_rx_device,
+					    6 /* CDR */, 0x0100);
+			ssb_pcie_mdio_write(pc, serdes_rx_device,
+					    7 /* CDR BW */, 0x1466);
+		} else if (pdev->id.revision == 1) {
+			/* DLLP Link Control register. */
+			tmp = ssb_pcie_read(pc, 0x100);
+			tmp |= 0x40;
+			ssb_pcie_write(pc, 0x100, tmp);
+		}
 	}
 	pc->setup_done = 1;
 out:

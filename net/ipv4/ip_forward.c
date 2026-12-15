@@ -25,7 +25,6 @@
 #include <linux/ip.h>
 #include <linux/icmp.h>
 #include <linux/netdevice.h>
-#include <linux/slab.h>
 #include <net/sock.h>
 #include <net/ip.h>
 #include <net/tcp.h>
@@ -39,95 +38,26 @@
 #include <net/route.h>
 #include <net/xfrm.h>
 
-static bool ip_may_fragment(const struct sk_buff *skb)
+#ifdef CONFIG_LTQ_NETFILTER_PROCFS
+int sysctl_netfilter_forward_enable = 1; 
+#endif
+
+static int __ipt_optimized ip_forward_finish(struct sk_buff *skb)
 {
-	return unlikely((ip_hdr(skb)->frag_off & htons(IP_DF)) == 0) ||
-		skb->local_df;
-}
-
-static bool ip_exceeds_mtu(const struct sk_buff *skb, unsigned int mtu)
-{
-	if (skb->len <= mtu)
-		return false;
-
-	if (skb_is_gso(skb) && skb_gso_network_seglen(skb) <= mtu)
-		return false;
-
-	return true;
-}
-
-static bool ip_gso_exceeds_dst_mtu(const struct sk_buff *skb)
-{
-	unsigned int mtu;
-
-	if (skb->local_df || !skb_is_gso(skb))
-		return false;
-
-	mtu = dst_mtu(skb_dst(skb));
-
-	/* if seglen > mtu, do software segmentation for IP fragmentation on
-	 * output.  DF bit cannot be set since ip_forward would have sent
-	 * icmp error.
-	 */
-	return skb_gso_network_seglen(skb) > mtu;
-}
-
-/* called if GSO skb needs to be fragmented on forward */
-static int ip_forward_finish_gso(struct sk_buff *skb)
-{
-	struct dst_entry *dst = skb_dst(skb);
-	netdev_features_t features;
-	struct sk_buff *segs;
-	int ret = 0;
-
-	features = netif_skb_dev_features(skb, dst->dev);
-	segs = skb_gso_segment(skb, features & ~NETIF_F_GSO_MASK);
-	if (IS_ERR(segs)) {
-		kfree_skb(skb);
-		return -ENOMEM;
-	}
-
-	consume_skb(skb);
-
-	do {
-		struct sk_buff *nskb = segs->next;
-		int err;
-
-		segs->next = NULL;
-		err = dst_output(segs);
-
-		if (err && ret == 0)
-			ret = err;
-		segs = nskb;
-	} while (segs);
-
-	return ret;
-}
-
-static int ip_forward_finish(struct sk_buff *skb)
-{
-	struct ip_options *opt	= &(IPCB(skb)->opt);
+	struct ip_options * opt	= &(IPCB(skb)->opt);
 
 	IP_INC_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTFORWDATAGRAMS);
-	IP_ADD_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTOCTETS, skb->len);
 
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
 
-	if (ip_gso_exceeds_dst_mtu(skb))
-		return ip_forward_finish_gso(skb);
-
 	return dst_output(skb);
 }
-
-int ip_forward(struct sk_buff *skb)
+int __ipt_optimized ip_forward(struct sk_buff *skb)
 {
 	struct iphdr *iph;	/* Our header */
 	struct rtable *rt;	/* Route we use */
-	struct ip_options *opt	= &(IPCB(skb)->opt);
-
-	if (unlikely(skb->sk))
-		goto drop;
+	struct ip_options * opt	= &(IPCB(skb)->opt);
 
 	if (skb_warn_if_lro(skb))
 		goto drop;
@@ -148,40 +78,61 @@ int ip_forward(struct sk_buff *skb)
 	 *	that reaches zero, we must reply an ICMP control message telling
 	 *	that the packet's lifetime expired.
 	 */
+
+#if 0
+	if (ip_hdr(skb)->ttl <= 1)
+		goto too_many_hops;
+#endif
+
+	/* ZJin100409, do forward wan2lan pkts whos ttl <=1 */	
+
+	/* __dev_get_by_index(skb->iif)->name is eth2(physical), 
+	 * skb->dev->name is br0 or ppp0 etc. yangxv
+	 */
+#define RECOVER_TTL 	(64)
 	if (ip_hdr(skb)->ttl <= 1)
 	{
-		/* When skb with TTL <= 1 send to wan, forward to lan, we need to set TTL = 128 */
-		/* Add by Jason Guo, 20140818 */
-		if (strncmp(skb->dev->name, "br", 2))
-		{
-			ip_hdr(skb)->ttl = 128;	/* set ttl back to 128 */
 
-			ip_hdr(skb)->check = 0x0000;
-			ip_hdr(skb)->check = ip_fast_csum((u8 *)(ip_hdr(skb)), ip_hdr(skb)->ihl);
+		/*if (!strcmp(skb->input_dev->name, "eth1") 
+			|| !strcmp(skb->input_dev->name, "eth2") 
+			|| !strcmp(skb->input_dev->name, "ppp0"))*/
+		iph = ip_hdr(skb);
+
+		/* prefix match */
+		if (strncmp(skb->dev->name, "br", strlen("br")))
+		{
+
+			iph->ttl = RECOVER_TTL; /* set ttl back to 64 */
+
+			/* re calc csum. */
+			iph->check = 0;
+			iph->check = ip_fast_csum(skb_network_header(skb), iph->ihl);
 		}
 		else
 		{
-		goto too_many_hops;
+			goto too_many_hops;
 		}
 	}
+	/* end modify */
 
 	if (!xfrm4_route_forward(skb))
 		goto drop;
 
 	rt = skb_rtable(skb);
 
-	if (opt->is_strictroute && rt->rt_uses_gateway)
+	if (opt->is_strictroute && rt->rt_dst != rt->rt_gateway)
 		goto sr_failed;
 
-	if (!ip_may_fragment(skb) && ip_exceeds_mtu(skb, dst_mtu(&rt->dst))) {
-		IP_INC_STATS(dev_net(rt->dst.dev), IPSTATS_MIB_FRAGFAILS);
+	if (unlikely(skb->len > dst_mtu(&rt->u.dst) && !skb_is_gso(skb) &&
+		     (ip_hdr(skb)->frag_off & htons(IP_DF))) && !skb->local_df) {
+		IP_INC_STATS(dev_net(rt->u.dst.dev), IPSTATS_MIB_FRAGFAILS);
 		icmp_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
-			  htonl(dst_mtu(&rt->dst)));
+			  htonl(dst_mtu(&rt->u.dst)));
 		goto drop;
 	}
 
 	/* We are about to mangle packet. Copy it! */
-	if (skb_cow(skb, LL_RESERVED_SPACE(rt->dst.dev)+rt->dst.header_len))
+	if (skb_cow(skb, LL_RESERVED_SPACE(rt->u.dst.dev)+rt->u.dst.header_len))
 		goto drop;
 	iph = ip_hdr(skb);
 
@@ -192,14 +143,18 @@ int ip_forward(struct sk_buff *skb)
 	 *	We now generate an ICMP HOST REDIRECT giving the route
 	 *	we calculated.
 	 */
-	if (IPCB(skb)->flags & IPSKB_DOREDIRECT && !opt->srr &&
-	    !skb_sec_path(skb))
+	if (rt->rt_flags&RTCF_DOREDIRECT && !opt->srr && !skb_sec_path(skb))
 		ip_rt_send_redirect(skb);
-
+#ifndef CONFIG_IFX_IPQOS
 	skb->priority = rt_tos2priority(iph->tos);
+#endif
 
-	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD, skb, skb->dev,
-		       rt->dst.dev, ip_forward_finish);
+#ifdef CONFIG_LTQ_NETFILTER_PROCFS
+       if (!sysctl_netfilter_forward_enable)
+               return ip_forward_finish(skb);
+#endif
+	return NF_HOOK(PF_INET, NF_INET_FORWARD, skb, skb->dev, rt->u.dst.dev,
+		       ip_forward_finish);
 
 sr_failed:
 	/*

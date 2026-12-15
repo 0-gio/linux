@@ -1,0 +1,1 @@
+../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/atm/ifxmips_atm/ifx_atm.h
