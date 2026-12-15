@@ -148,17 +148,4 @@ struct tffs_srv_ctx {
 
 
 
-#if defined(CONFIG_X86_PUMA7) 
-#define TFFS_X86_PUMA7         
-#endif
-#if defined(CONFIG_ARCH_AVALANCHE) && defined(CONFIG_MACH_PUMA7)
-#define TFFS_ARM_PUMA7
-#endif
-#if defined(CONFIG_X86) && defined(CONFIG_MACH_PUMA6)   
-#define TFFS_X86_PUMA6
-#endif
-#if defined(CONFIG_ARM) && defined(CONFIG_MACH_PUMA6)
-#define TFFS_ARM_PUMA6
-#endif 
-
 #endif /* _TFFS_REMOTE_H_ */

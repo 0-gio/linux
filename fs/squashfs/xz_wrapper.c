@@ -2,7 +2,7 @@
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010
- * Phillip Lougher <phillip@squashfs.org.uk>
+ * Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -58,7 +58,7 @@ static void *squashfs_xz_init(struct squashfs_sb_info *msblk, void *buff,
 			goto failed;
 		}
 
-		dict_size = le32_to_cpu(comp_opts->dictionary_size);
+		dict_size = sqsh32_to_cpu(comp_opts->dictionary_size);
 
 		/* the dictionary size should be 2^n or 2^n+2^(n+1) */
 		n = ffs(dict_size) - 1;
@@ -134,7 +134,8 @@ static int squashfs_xz_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 			offset = 0;
 		}
 
-		if (stream->buf.out_pos == stream->buf.out_size && page < pages) {
+		if (stream->buf.out_pos == stream->buf.out_size
+							&& page < pages) {
 			stream->buf.out = buffer[page++];
 			stream->buf.out_pos = 0;
 			total += PAGE_CACHE_SIZE;
@@ -147,7 +148,7 @@ static int squashfs_xz_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 	} while (xz_err == XZ_OK);
 
 	if (xz_err != XZ_STREAM_END) {
-		ERROR("xz_dec_run error, data probably corrupt\n");
+		ERROR("xz_dec_run error, data probably corrupt (xz_err %d)\n", xz_err);
 		goto release_mutex;
 	}
 

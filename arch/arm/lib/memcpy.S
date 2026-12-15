@@ -56,8 +56,8 @@
 
 /* Prototype: void *memcpy(void *dest, const void *src, size_t n); */
 
-ENTRY(memcpy)
+ENTRY(internal_memcpy)
 
 #include "copy_template.S"
 
-ENDPROC(memcpy)
+ENDPROC(internal_memcpy)

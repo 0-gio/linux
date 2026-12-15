@@ -19,7 +19,6 @@
 //      2011-12-05 rev1.7     Change header comment and FW file name.
 //                            To respond to the 64bit kernel, change the variables type "long" to "int".
 //                            (variable of type long is different size 64bit kernel and 32bit kernel)
-//      2012-04-10 rev1.8     Add processing for Rev.3 or later.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -27,15 +26,12 @@
 #include <linux/firmware.h>
 
 #include "xhci.h"
-
-#ifdef XHCI_FWDOWNLOAD_72020x
+#include "xhci-fwdload.h"
 
 //@@---------------------- PCI informarion
 #define XHCI_FWFILENAME_720201ES12      "renesas/G1005020.mem"
 #define XHCI_FWFILENAME_720202ES12      "renesas/H1005020.mem"
-#define XHCI_FWFILENAME_720201_202ES20  "renesas/K2011070.mem"
-
-#define XHCI_FWFILENAME  "xhcifw.mem"
+#define XHCI_FWFILENAME_720201_202ES20  "renesas/K2018090.mem"
 
 #define XHCI_VENDOR_ID_720201           (0x1912)
 #define XHCI_DEVICE_ID_720201           (0x0014)
@@ -124,7 +120,7 @@ static inline XHCI_FWDOWNLOADER cfgprd (
 
     if(pci_read_config_dword(pDev, (int)nOffset, (u32*)pReaddata) == 0) {
 #ifdef XHCI_DEBUG_READ_ENABLE
-        	XHCI_DebugPrint("Read[%08x]->Data[%08x]", nOffset, *pReaddata);
+        XHCI_DebugPrint("Read[%08x]->Data[%08x]", nOffset, *pReaddata);
 #endif
         return XHCI_FWDOWNLOADER_SUCCESS;
     }
@@ -147,7 +143,7 @@ static inline XHCI_FWDOWNLOADER cfgpw (
 
     if(pci_write_config_dword(pDev, (int)nOffset, (u32)nWritedata) == 0) {
 #ifdef XHCI_DEBUG_WRITE_ENABLE
-        XHCI_DebugPrint("Write[%08x]<-Data[%08x]", nOffset, nWritedata);
+        XHCI_DebugPrint("Write[%08x]<-Data[%08x]", nOffset, *pReaddata);
 #endif
         return XHCI_FWDOWNLOADER_SUCCESS;
     }
@@ -410,15 +406,13 @@ typedef enum {
                 XHCI_FWDOWNLOADCONTROLBIT_DISABLE,
                 XHCI_CONTROL_TIMEOUT_1000MS
                 ) == XHCI_FWDOWNLOADER_ERROR) {
-            	// timeout waiting for Dat0 flag to become 0
-          		XHCI_DebugPrint("Confirm SET DATA0 is to be 0 is timeout(ERROR at writeto offset %04d)", offset);
+             // timeout waiting for Dat0 flag to become 0
+          XHCI_DebugPrint("Confirm SET DATA0 is to be 0 is timeout(ERROR at writeto offset %04d)", offset);
                 return XHCI_FWDOWNLOADER_ERROR;
             }
             //c: Write fw data to "Data0".
-            cfgpw (pDev, PCICNF0F8, cpu_to_le32(image_pointer[offset]));
-#ifdef XHCI_DEBUG_FLAG_ENABLE
-            XHCI_DebugPrint("Set data 0 : offset = %04x, data = %08x", offset, cpu_to_le32(image_pointer[offset]));
-#endif            
+            cfgpw (pDev, PCICNF0F8, image_pointer[offset]);
+            XHCI_DebugPrint("Set data 0 : offset = %04x, data = %08x", offset, image_pointer[offset]);
             //d: Set "Set Data0".
             if(XHCI_SetControl(
                 pDev,
@@ -441,15 +435,13 @@ typedef enum {
                 XHCI_CONTROL_TIMEOUT_1000MS
                 ) == XHCI_FWDOWNLOADER_ERROR) {
                 // timeout waiting for Dat0:1 flags to become 0
-          		XHCI_DebugPrint("Confirm SET DATA1 is to be 0 is timeout(ERROR at writeto offset %04d)", offset);
+          XHCI_DebugPrint("Confirm SET DATA1 is to be 0 is timeout(ERROR at writeto offset %04d)", offset);
                 return XHCI_FWDOWNLOADER_ERROR;
             }
 
             //f: Write fw data to "Data1".
-            cfgpw (pDev, PCICNF0FC, cpu_to_le32(image_pointer[offset]));
-#ifdef XHCI_DEBUG_FLAG_ENABLE
-            XHCI_DebugPrint("Set data 1 : offset = %04x, data = %08x", offset, cpu_to_le32(image_pointer[offset]));
-#endif            
+            cfgpw (pDev, PCICNF0FC, image_pointer[offset]);
+            XHCI_DebugPrint("Set data 1 : offset = %04x, data = %08x", offset, image_pointer[offset]);
             //g: Set "Set Data1".
             if(XHCI_SetControl(
                 pDev,
@@ -550,17 +542,18 @@ XHCI_FWDOWNLOADER XHCI_FWDownLoadCheck(
         if((pDev->vendor == XHCI_VENDOR_ID_720201)&&(pDev->device == XHCI_DEVICE_ID_720201)&&(pDev->revision == XHCI_DEVICE_REV_ES12)) {
             // In the case of 720201 ES1.2, G1005020.fw to download
             XHCI_DebugPrint("--Revision es1.2");
-            firmwarename = XHCI_FWFILENAME;
+            firmwarename = &XHCI_FWFILENAME_720201ES12;
         }
         else if((pDev->vendor == XHCI_VENDOR_ID_720202)&&(pDev->device == XHCI_DEVICE_ID_720202)&&(pDev->revision == XHCI_DEVICE_REV_ES12)) {
             // In the case of 720202 ES1.2, H1005020.fw to download
             XHCI_DebugPrint("--Revision es1.2");
-            firmwarename = XHCI_FWFILENAME;
+            firmwarename = &XHCI_FWFILENAME_720202ES12;
         }
         else if(pDev->revision == XHCI_DEVICE_REV_ES20) {
             // In the case of 720201/202 ES2.0/CS, K2003030.fw to download
             XHCI_DebugPrint("--Revision es2.0");
-            firmwarename = XHCI_FWFILENAME;
+            firmwarename = &XHCI_FWFILENAME_720201_202ES20;
+
         }
         else {
             // I don't know that revision is an error
@@ -641,9 +634,7 @@ XHCI_FWDOWNLOADER XHCI_FWUnLoad(
 ) {
 
     XHCI_FWDOWNLOADER result = XHCI_FWDOWNLOADER_ERROR;
-#ifdef CONFIG_PM
     struct xhci_hcd     *xhci = hcd_to_xhci(hcd);
-#endif
     struct pci_dev      *pDev = to_pci_dev(hcd->self.controller);
 
     DebugPrintFunctionName();
@@ -674,4 +665,3 @@ XHCI_FWDOWNLOADER XHCI_FWUnLoad(
     return result;
 }
 
-#endif//XHCI_FWDOWNLOAD_72020x

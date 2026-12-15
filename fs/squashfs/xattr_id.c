@@ -2,7 +2,7 @@
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2010
- * Phillip Lougher <phillip@squashfs.org.uk>
+ * Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -44,7 +44,7 @@ int squashfs_xattr_lookup(struct super_block *sb, unsigned int index,
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
 	int block = SQUASHFS_XATTR_BLOCK(index);
 	int offset = SQUASHFS_XATTR_BLOCK_OFFSET(index);
-	u64 start_block = squash_le64_to_cpu(msblk->xattr_id_table[block]);
+	u64 start_block = sqsh64_to_cpu(msblk->xattr_id_table[block]);
 	struct squashfs_xattr_id id;
 	int err;
 
@@ -53,9 +53,9 @@ int squashfs_xattr_lookup(struct super_block *sb, unsigned int index,
 	if (err < 0)
 		return err;
 
-	*xattr = squash_le64_to_cpu(id.xattr);
-	*size = squash_le32_to_cpu(id.size);
-	*count = squash_le32_to_cpu(id.count);
+	*xattr = sqsh64_to_cpu(id.xattr);
+	*size = sqsh32_to_cpu(id.size);
+	*count = sqsh32_to_cpu(id.count);
 	return 0;
 }
 
@@ -67,29 +67,34 @@ __le64 *squashfs_read_xattr_id_table(struct super_block *sb, u64 start,
 		u64 *xattr_table_start, int *xattr_ids)
 {
 	unsigned int len;
-	struct squashfs_xattr_id_table *id_table;
+	__le64 *xid_table;
+	struct squashfs_xattr_id_table id_table;
+	int err;
 
-	id_table = squashfs_read_table(sb, start, sizeof(*id_table));
-	if (IS_ERR(id_table))
-		return (__le64 *) id_table;
-
-	*xattr_table_start = squash_le64_to_cpu(id_table->xattr_table_start);
-	*xattr_ids = squash_le32_to_cpu(id_table->xattr_ids);
-	kfree(id_table);
-
-	/* Sanity check values */
-
-	/* there is always at least one xattr id */
-	if (*xattr_ids == 0)
-		return ERR_PTR(-EINVAL);
-
-	/* xattr_table should be less than start */
-	if (*xattr_table_start >= start)
-		return ERR_PTR(-EINVAL);
-
+	err = squashfs_read_table(sb, &id_table, start, sizeof(id_table));
+	if (err < 0) {
+		ERROR("unable to read xattr id table\n");
+		return ERR_PTR(err);
+	}
+	*xattr_table_start = sqsh64_to_cpu(id_table.xattr_table_start);
+	*xattr_ids = sqsh32_to_cpu(id_table.xattr_ids);
 	len = SQUASHFS_XATTR_BLOCK_BYTES(*xattr_ids);
 
 	TRACE("In read_xattr_index_table, length %d\n", len);
 
-	return squashfs_read_table(sb, start + sizeof(*id_table), len);
+	/* Allocate xattr id lookup table indexes */
+	xid_table = kmalloc(len, GFP_KERNEL);
+	if (xid_table == NULL) {
+		ERROR("Failed to allocate xattr id index table\n");
+		return ERR_PTR(-ENOMEM);
+	}
+
+	err = squashfs_read_table(sb, xid_table, start + sizeof(id_table), len);
+	if (err < 0) {
+		ERROR("unable to read xattr id index table\n");
+		kfree(xid_table);
+		return ERR_PTR(err);
+	}
+
+	return xid_table;
 }

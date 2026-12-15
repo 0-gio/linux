@@ -306,6 +306,7 @@ void avm_die_panic_handling(const char *str, struct pt_regs *regs)
 	(void)strlcpy(strbuf_str, str, (size_t)(sizeof(strbuf_str)));
 	_avm_die_panic_handling(strbuf_str, regs);
 }
+#endif /* CONFIG_AVM_FASTIRQ */
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -330,6 +331,7 @@ static int qcom_wdt_restart(struct notifier_block *nb __attribute__((unused)),
 	return NOTIFY_DONE;
 }
 
+#ifdef CONFIG_AVM_FASTIRQ
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 /*
@@ -794,6 +796,9 @@ void ar7wdt_hw_init(void)
 
 		np = of_find_compatible_node(NULL, NULL, "qcom,kpss-wdt-ipq40xx");
 		if (!np) {
+			np = of_find_compatible_node(NULL, NULL, "qcom,kpss-wdt-ipq807x");
+		}
+		if (!np) {
 			pr_err("[qcom:%s] ERROR dt-entry\n", __func__);
 			goto err_out;
 		}
@@ -930,6 +935,7 @@ err_out:
 /* MODULE INFRASTRUCTURE */
 static const struct of_device_id wdt_ipq40xx_match_table[] = {
 	{ .compatible = "qcom,kpss-wdt-ipq40xx" },
+	{ .compatible = "qcom,kpss-wdt-ipq807x" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, wdt_ipq40xx_match_table);

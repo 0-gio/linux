@@ -20,6 +20,11 @@ config TFFS_DEV_MTDNAND
 	default y
 	depends on TFFS
 
+config TFFS_NAND_V31
+	bool "Enable support for NAND entry format version 3.1"
+	default n
+	depends on TFFS_DEV_MTDNAND
+
 config TFFS_DEV_CACHE
 	bool "Enable support for full TFFS RAM caching module"
 	default y
@@ -80,7 +85,7 @@ config TFFS_ENV
 	default y
 
 config TFFS_VERIFY_WRITE
-	depends on TFFS_DEV_LEGACY
+	depends on TFFS_DEV_LEGACY || TFFS_NAND_V31
 	bool "Verify entry after write"
 	default n
 	

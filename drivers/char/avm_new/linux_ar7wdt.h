@@ -52,6 +52,7 @@ struct _ar7wdt_appl_data {
 	unsigned long pagefaults;
 	unsigned int  crashflag;
 	unsigned int  is_announce;
+	pid_t	      pid;
 };
 
 struct _ar7wdt_data {
