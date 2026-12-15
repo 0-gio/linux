@@ -16,7 +16,6 @@
 #include <linux/delay.h>
 #include <linux/uio.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
 #include <linux/dma-mapping.h>
 #include <linux/atm_zatm.h>
 #include <linux/capability.h>
@@ -27,7 +26,7 @@
 #include <asm/system.h>
 #include <asm/string.h>
 #include <asm/io.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/uaccess.h>
 
 #include "uPD98401.h"
@@ -1598,7 +1597,7 @@ static int __devinit zatm_init_one(struct pci_dev *pci_dev,
 		goto out;
 	}
 
-	dev = atm_dev_register(DEV_LABEL, &pci_dev->dev, &ops, -1, NULL);
+	dev = atm_dev_register(DEV_LABEL, &ops, -1, NULL);
 	if (!dev)
 		goto out_free;
 

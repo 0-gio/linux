@@ -145,6 +145,15 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 
+#ifdef CONFIG_EADOMAIN
+#include <linux/if_ether.h>
+#include <linux/ip.h>
+#include <linux/udp.h>
+#include <linux/tcp.h>
+
+extern unsigned int hij_flag;
+#endif
+
 /*
  *	Process Router Attention IP option (RFC 2113)
  */
@@ -165,7 +174,7 @@ int ip_call_ra_chain(struct sk_buff *skb)
 		    (!sk->sk_bound_dev_if ||
 		     sk->sk_bound_dev_if == dev->ifindex) &&
 		    net_eq(sock_net(sk), dev_net(dev))) {
-			if (ip_is_fragment(ip_hdr(skb))) {
+			if (ip_hdr(skb)->frag_off & htons(IP_MF | IP_OFFSET)) {
 				if (ip_defrag(skb, IP_DEFRAG_CALL_RA_CHAIN))
 					return 1;
 			}
@@ -256,7 +265,7 @@ int ip_local_deliver(struct sk_buff *skb)
 	 *	Reassemble IP fragments.
 	 */
 
-	if (ip_is_fragment(ip_hdr(skb))) {
+	if (ip_hdr(skb)->frag_off & htons(IP_MF | IP_OFFSET)) {
 		if (ip_defrag(skb, IP_DEFRAG_LOCAL_DELIVER))
 			return 0;
 	}
@@ -268,7 +277,7 @@ int ip_local_deliver(struct sk_buff *skb)
 static inline int ip_rcv_options(struct sk_buff *skb)
 {
 	struct ip_options *opt;
-	const struct iphdr *iph;
+	struct iphdr *iph;
 	struct net_device *dev = skb->dev;
 
 	/* It looks as overkill, because not all
@@ -340,7 +349,7 @@ static int ip_rcv_finish(struct sk_buff *skb)
 		}
 	}
 
-#ifdef CONFIG_IP_ROUTE_CLASSID
+#ifdef CONFIG_NET_CLS_ROUTE
 	if (unlikely(skb_dst(skb)->tclassid)) {
 		struct ip_rt_acct *st = this_cpu_ptr(ip_rt_acct);
 		u32 idx = skb_dst(skb)->tclassid;
@@ -374,8 +383,30 @@ drop:
  */
 int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device *orig_dev)
 {
-	const struct iphdr *iph;
+	struct iphdr *iph;
 	u32 len;
+#ifdef CONFIG_EADOMAIN
+	int dns_fin = 0;
+
+	if (hij_flag & HIJ_FLAG_ENABLE) {
+		struct udphdr *uh;
+		struct tcphdr *th;
+		u16 proto = ntohs(eth_hdr(skb)->h_proto);
+
+		if(proto == ETH_P_IP 
+				&& (iph = (struct iphdr *)skb->data) 
+				&& (iph->protocol == IPPROTO_UDP 
+					&& (uh = (struct udphdr*)(skb->data+(iph->ihl<<2))) 
+					&& ntohs(uh->dest) == 53))
+			dns_fin = 1;
+		else if (proto == ETH_P_IP 
+				&& (iph = (struct iphdr *)skb->data) 
+				&& (iph->protocol == IPPROTO_TCP 
+					&& (th = (struct tcphdr*)(skb->data+(iph->ihl<<2))) 
+					&& ntohs(th->dest) == 80))
+			dns_fin = 1;
+	}
+#endif
 
 	/* When the interface is in promisc. mode, drop all the crap
 	 * that it receives, do not try to analyse it.
@@ -415,7 +446,11 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 
 	iph = ip_hdr(skb);
 
+#ifdef CONFIG_EADOMAIN
+	if ((!dns_fin) && (unlikely(ip_fast_csum((u8 *)iph, iph->ihl))))
+#else
 	if (unlikely(ip_fast_csum((u8 *)iph, iph->ihl)))
+#endif
 		goto inhdr_error;
 
 	len = ntohs(iph->tot_len);

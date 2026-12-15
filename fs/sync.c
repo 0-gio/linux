@@ -7,13 +7,13 @@
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/module.h>
-#include <linux/namei.h>
 #include <linux/sched.h>
 #include <linux/writeback.h>
 #include <linux/syscalls.h>
 #include <linux/linkage.h>
 #include <linux/pagemap.h>
 #include <linux/quotaops.h>
+#include <linux/buffer_head.h>
 #include <linux/backing-dev.h>
 #include "internal.h"
 
@@ -33,6 +33,11 @@ static int __sync_filesystem(struct super_block *sb, int wait)
 	 * This should be safe, as we require bdi backing to actually
 	 * write out data in the first place
 	 */
+
+	/*	Ralink , 
+		from http://git.kernel.org/?p=linux/kernel/git/stable/linux-2.6.38.y.git;a=blobdiff;f=fs/super.c;h=0d89e93f654e1310572dfd714912e48f918c724e;hp=7e9dd4cc2c01170d0d7a38035a430e554c90cc57;hb=857754c982ffd7af7683cb5d39288db65c990bad;hpb=305c88ab06302e186aba8376a2b5c579a5c92291
+	*/
+	//if (!sb->s_bdi || sb->s_bdi == &noop_backing_dev_info)
 	if (sb->s_bdi == &noop_backing_dev_info)
 		return 0;
 
@@ -42,7 +47,7 @@ static int __sync_filesystem(struct super_block *sb, int wait)
 	if (wait)
 		sync_inodes_sb(sb);
 	else
-		writeback_inodes_sb(sb, WB_REASON_SYNC);
+		writeback_inodes_sb(sb);
 
 	if (sb->s_op->sync_fs)
 		sb->s_op->sync_fs(sb, wait);
@@ -79,6 +84,12 @@ EXPORT_SYMBOL_GPL(sync_filesystem);
 
 static void sync_one_sb(struct super_block *sb, void *arg)
 {
+
+	/*	Ralink , 
+		from http://git.kernel.org/?p=linux/kernel/git/stable/linux-2.6.38.y.git;a=blobdiff;f=fs/super.c;h=0d89e93f654e1310572dfd714912e48f918c724e;hp=7e9dd4cc2c01170d0d7a38035a430e554c90cc57;hb=857754c982ffd7af7683cb5d39288db65c990bad;hpb=305c88ab06302e186aba8376a2b5c579a5c92291
+	*/
+
+	//if (!(sb->s_flags & MS_RDONLY) && sb->s_bdi)
 	if (!(sb->s_flags & MS_RDONLY))
 		__sync_filesystem(sb, *(int *)arg);
 }
@@ -97,7 +108,7 @@ static void sync_filesystems(int wait)
  */
 SYSCALL_DEFINE0(sync)
 {
-	wakeup_flusher_threads(0, WB_REASON_SYNC);
+	wakeup_flusher_threads(0);
 	sync_filesystems(0);
 	sync_filesystems(1);
 	if (unlikely(laptop_mode))
@@ -128,29 +139,6 @@ void emergency_sync(void)
 	}
 }
 
-/*
- * sync a single super
- */
-SYSCALL_DEFINE1(syncfs, int, fd)
-{
-	struct file *file;
-	struct super_block *sb;
-	int ret;
-	int fput_needed;
-
-	file = fget_light(fd, &fput_needed);
-	if (!file)
-		return -EBADF;
-	sb = file->f_dentry->d_sb;
-
-	down_read(&sb->s_umount);
-	ret = sync_filesystem(sb);
-	up_read(&sb->s_umount);
-
-	fput_light(file, fput_needed);
-	return ret;
-}
-
 /**
  * vfs_fsync_range - helper to sync a range of data & metadata to disk
  * @file:		file to sync
@@ -164,9 +152,28 @@ SYSCALL_DEFINE1(syncfs, int, fd)
  */
 int vfs_fsync_range(struct file *file, loff_t start, loff_t end, int datasync)
 {
-	if (!file->f_op || !file->f_op->fsync)
-		return -EINVAL;
-	return file->f_op->fsync(file, start, end, datasync);
+	struct address_space *mapping = file->f_mapping;
+	int err, ret;
+
+	if (!file->f_op || !file->f_op->fsync) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	ret = filemap_write_and_wait_range(mapping, start, end);
+
+	/*
+	 * We need to protect against concurrent writers, which could cause
+	 * livelocks in fsync_buffers_list().
+	 */
+	mutex_lock(&mapping->host->i_mutex);
+	err = file->f_op->fsync(file, datasync);
+	if (!ret)
+		ret = err;
+	mutex_unlock(&mapping->host->i_mutex);
+
+out:
+	return ret;
 }
 EXPORT_SYMBOL(vfs_fsync_range);
 

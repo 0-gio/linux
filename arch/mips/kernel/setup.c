@@ -9,13 +9,11 @@
  * Copyright (C) 1996 Stoned Elipot
  * Copyright (C) 1999 Silicon Graphics, Inc.
  * Copyright (C) 2000, 2001, 2002, 2007  Maciej W. Rozycki
- * Copyright (c) 2013 The Linux Foundation. All rights reserved.
  */
 #include <linux/init.h>
 #include <linux/ioport.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/screen_info.h>
-#include <linux/memblock.h>
 #include <linux/bootmem.h>
 #include <linux/initrd.h>
 #include <linux/root_dev.h>
@@ -23,7 +21,6 @@
 #include <linux/console.h>
 #include <linux/pfn.h>
 #include <linux/debugfs.h>
-#include <linux/kexec.h>
 
 #include <asm/addrspace.h>
 #include <asm/bootinfo.h>
@@ -34,9 +31,6 @@
 #include <asm/setup.h>
 #include <asm/smp-ops.h>
 #include <asm/system.h>
-#include <asm/prom.h>
-
-#include <linux/of_fdt.h>
 
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
@@ -75,7 +69,7 @@ static char __initdata builtin_cmdline[COMMAND_LINE_SIZE] = CONFIG_CMDLINE;
  * mips_io_port_base is the begin of the address space to which x86 style
  * I/O ports are mapped.
  */
-const unsigned long mips_io_port_base = -1;
+const unsigned long mips_io_port_base __read_mostly = -1;
 EXPORT_SYMBOL(mips_io_port_base);
 
 static struct resource code_resource = { .name = "Kernel code", };
@@ -125,9 +119,6 @@ static void __init print_memory_map(void)
 		switch (boot_mem_map.map[i].type) {
 		case BOOT_MEM_RAM:
 			printk(KERN_CONT "(usable)\n");
-			break;
-		case BOOT_MEM_INIT_RAM:
-			printk(KERN_CONT "(usable after init)\n");
 			break;
 		case BOOT_MEM_ROM_DATA:
 			printk(KERN_CONT "(ROM data)\n");
@@ -360,7 +351,7 @@ static void __init bootmem_init(void)
 			continue;
 #endif
 
-		memblock_add_node(PFN_PHYS(start), PFN_PHYS(end - start), 0);
+		add_active_range(0, start, end);
 	}
 
 	/*
@@ -369,24 +360,15 @@ static void __init bootmem_init(void)
 	for (i = 0; i < boot_mem_map.nr_map; i++) {
 		unsigned long start, end, size;
 
-		start = PFN_UP(boot_mem_map.map[i].addr);
-		end   = PFN_DOWN(boot_mem_map.map[i].addr
-				    + boot_mem_map.map[i].size);
-
 		/*
 		 * Reserve usable memory.
 		 */
-		switch (boot_mem_map.map[i].type) {
-		case BOOT_MEM_RAM:
-			break;
-		case BOOT_MEM_INIT_RAM:
-			memory_present(0, start, end);
+		if (boot_mem_map.map[i].type != BOOT_MEM_RAM)
 			continue;
-		default:
-			/* Not usable memory */
-			continue;
-		}
 
+		start = PFN_UP(boot_mem_map.map[i].addr);
+		end   = PFN_DOWN(boot_mem_map.map[i].addr
+				    + boot_mem_map.map[i].size);
 		/*
 		 * We are rounding up the start address of usable memory
 		 * and at the end of the usable range downwards.
@@ -470,52 +452,12 @@ static int __init early_parse_mem(char *p)
 }
 early_param("mem", early_parse_mem);
 
-static int __init fdt_early(char *p)
-{
-	unsigned long fdtp = memparse(p, &p);
-	struct boot_param_header *devtree = (void *)fdtp;
-
-	printk("fdt addr: %p\n", devtree);
-
-	if (be32_to_cpu(devtree->magic) != OF_DT_HEADER) {
-		printk("not a devtree @ %p\n", devtree);
-		return 0;
-	}
-
-	initial_boot_params = (void *)devtree;
-
-	return 0;
-}
-early_param("fdt", fdt_early);
-
 static void __init arch_mem_init(char **cmdline_p)
 {
-	phys_t init_mem, init_end, init_size;
-
 	extern void plat_mem_setup(void);
 
 	/* call board setup routine */
 	plat_mem_setup();
-
-	init_mem = PFN_UP(__pa_symbol(&__init_begin)) << PAGE_SHIFT;
-	init_end = PFN_DOWN(__pa_symbol(&__init_end)) << PAGE_SHIFT;
-	init_size = init_end - init_mem;
-	if (init_size) {
-		/* Make sure it is in the boot_mem_map */
-		int i, found;
-		found = 0;
-		for (i = 0; i < boot_mem_map.nr_map; i++) {
-			if (init_mem >= boot_mem_map.map[i].addr &&
-			    init_mem < (boot_mem_map.map[i].addr +
-					boot_mem_map.map[i].size)) {
-				found = 1;
-				break;
-			}
-		}
-		if (!found)
-			add_memory_region(init_mem, init_size,
-					  BOOT_MEM_INIT_RAM);
-	}
 
 	pr_info("Determined physical RAM map:\n");
 	print_memory_map();
@@ -545,61 +487,15 @@ static void __init arch_mem_init(char **cmdline_p)
 	}
 
 	bootmem_init();
-#ifdef CONFIG_KEXEC
-	if (crashk_res.start != crashk_res.end)
-		reserve_bootmem(crashk_res.start,
-			crashk_res.end - crashk_res.start + 1,
-			BOOTMEM_DEFAULT);
+
+#if defined (CONFIG_RALINK_MT7621)
+#if defined (CONFIG_RT2880_DRAM_512M)
+	reserve_bootmem(0x1C000000, 64*1024*1024, BOOTMEM_DEFAULT);
 #endif
-	device_tree_init();
+#endif
 	sparse_init();
-	plat_swiotlb_setup();
 	paging_init();
 }
-
-#ifdef CONFIG_KEXEC
-static inline unsigned long long get_total_mem(void)
-{
-	unsigned long long total;
-	total = max_pfn - min_low_pfn;
-	return total << PAGE_SHIFT;
-}
-
-static void __init mips_parse_crashkernel(void)
-{
-	unsigned long long total_mem;
-	unsigned long long crash_size, crash_base;
-	int ret;
-
-	total_mem = get_total_mem();
-	ret = parse_crashkernel(boot_command_line, total_mem,
-			&crash_size, &crash_base);
-	if (ret != 0 || crash_size <= 0)
-		return;
-
-	crashk_res.start = crash_base;
-	crashk_res.end   = crash_base + crash_size - 1;
-}
-static void __init request_crashkernel(struct resource *res)
-{
-	int ret;
-
-	ret = request_resource(res, &crashk_res);
-	if (!ret)
-		printk(KERN_INFO "Reserving %ldMB of memory at %ldMB "
-			"for crashkernel\n",
-			(unsigned long)((crashk_res.end -
-				crashk_res.start + 1) >> 20),
-			(unsigned long)(crashk_res.start  >> 20));
-}
-#else
-static void __init mips_parse_crashkernel(void)
-{
-}
-static void __init request_crashkernel(struct resource *res)
-{
-}
-#endif
 
 static void __init resource_init(void)
 {
@@ -616,8 +512,6 @@ static void __init resource_init(void)
 	/*
 	 * Request address space for all standard RAM.
 	 */
-	mips_parse_crashkernel();
-
 	for (i = 0; i < boot_mem_map.nr_map; i++) {
 		struct resource *res;
 		unsigned long start, end;
@@ -632,7 +526,6 @@ static void __init resource_init(void)
 		res = alloc_bootmem(sizeof(struct resource));
 		switch (boot_mem_map.map[i].type) {
 		case BOOT_MEM_RAM:
-		case BOOT_MEM_INIT_RAM:
 		case BOOT_MEM_ROM_DATA:
 			res->name = "System RAM";
 			break;
@@ -654,7 +547,6 @@ static void __init resource_init(void)
 		 */
 		request_resource(res, &code_resource);
 		request_resource(res, &data_resource);
-		request_crashkernel(res);
 	}
 }
 

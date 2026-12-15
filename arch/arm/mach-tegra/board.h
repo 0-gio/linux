@@ -23,14 +23,10 @@
 
 #include <linux/types.h>
 
-void tegra_assert_system_reset(char mode, const char *cmd);
-
-void __init tegra20_init_early(void);
-void __init tegra30_init_early(void);
+void __init tegra_common_init(void);
 void __init tegra_map_common_io(void);
 void __init tegra_init_irq(void);
-void __init tegra_dt_init_irq(void);
-int __init tegra_pcie_init(bool init_port0, bool init_port1);
+void __init tegra_init_clock(void);
 
 extern struct sys_timer tegra_timer;
 #endif

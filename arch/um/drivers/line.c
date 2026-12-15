@@ -7,7 +7,7 @@
 #include "linux/kd.h"
 #include "linux/sched.h"
 #include "linux/slab.h"
-#include "chan.h"
+#include "chan_kern.h"
 #include "irq_kern.h"
 #include "irq_user.h"
 #include "kern_util.h"
@@ -176,9 +176,10 @@ void line_flush_buffer(struct tty_struct *tty)
 {
 	struct line *line = tty->driver_data;
 	unsigned long flags;
+	int err;
 
 	spin_lock_irqsave(&line->lock, flags);
-	flush_buffer(line);
+	err = flush_buffer(line);
 	spin_unlock_irqrestore(&line->lock, flags);
 }
 
@@ -254,8 +255,8 @@ static const struct {
 	{ KDSIGACCEPT, KERN_INFO,  "KDSIGACCEPT" },
 };
 
-int line_ioctl(struct tty_struct *tty, unsigned int cmd,
-				unsigned long arg)
+int line_ioctl(struct tty_struct *tty, struct file * file,
+	       unsigned int cmd, unsigned long arg)
 {
 	int ret;
 	int i;
@@ -371,7 +372,7 @@ static irqreturn_t line_write_interrupt(int irq, void *data)
 int line_setup_irq(int fd, int input, int output, struct line *line, void *data)
 {
 	const struct line_driver *driver = line->driver;
-	int err = 0, flags = IRQF_DISABLED | IRQF_SHARED;
+	int err = 0, flags = IRQF_DISABLED | IRQF_SHARED | IRQF_SAMPLE_RANDOM;
 
 	if (input)
 		err = um_request_irq(driver->read_irq, fd, IRQ_READ,
@@ -399,8 +400,8 @@ int line_setup_irq(int fd, int input, int output, struct line *line, void *data)
  * is done under a spinlock.  Checking whether the device is in use is
  * line->tty->count > 1, also under the spinlock.
  *
- * line->count serves to decide whether the device should be enabled or
- * disabled on the host.  If it's equal to 0, then we are doing the
+ * tty->count serves to decide whether the device should be enabled or
+ * disabled on the host.  If it's equal to 1, then we are doing the
  * first open or last close.  Otherwise, open and close just return.
  */
 
@@ -414,16 +415,16 @@ int line_open(struct line *lines, struct tty_struct *tty)
 		goto out_unlock;
 
 	err = 0;
-	if (line->count++)
+	if (tty->count > 1)
 		goto out_unlock;
 
-	BUG_ON(tty->driver_data);
+	spin_unlock(&line->count_lock);
+
 	tty->driver_data = line;
 	line->tty = tty;
 
-	spin_unlock(&line->count_lock);
 	err = enable_chan(line);
-	if (err) /* line_close() will be called by our caller */
+	if (err)
 		return err;
 
 	INIT_DELAYED_WORK(&line->task, line_timer_cb);
@@ -436,7 +437,7 @@ int line_open(struct line *lines, struct tty_struct *tty)
 	chan_window_size(&line->chan_list, &tty->winsize.ws_row,
 			 &tty->winsize.ws_col);
 
-	return 0;
+	return err;
 
 out_unlock:
 	spin_unlock(&line->count_lock);
@@ -460,15 +461,16 @@ void line_close(struct tty_struct *tty, struct file * filp)
 	flush_buffer(line);
 
 	spin_lock(&line->count_lock);
-	BUG_ON(!line->valid);
-
-	if (--line->count)
+	if (!line->valid)
 		goto out_unlock;
+
+	if (tty->count > 1)
+		goto out_unlock;
+
+	spin_unlock(&line->count_lock);
 
 	line->tty = NULL;
 	tty->driver_data = NULL;
-
-	spin_unlock(&line->count_lock);
 
 	if (line->sigio) {
 		unregister_winch(tty);
@@ -497,7 +499,7 @@ static int setup_one_line(struct line *lines, int n, char *init, int init_prio,
 
 	spin_lock(&line->count_lock);
 
-	if (line->count) {
+	if (line->tty != NULL) {
 		*error_out = "Device is already open";
 		goto out;
 	}
@@ -721,29 +723,21 @@ struct winch {
 	int pid;
 	struct tty_struct *tty;
 	unsigned long stack;
-	struct work_struct work;
 };
 
-static void __free_winch(struct work_struct *work)
+static void free_winch(struct winch *winch, int free_irq_ok)
 {
-	struct winch *winch = container_of(work, struct winch, work);
-	free_irq(WINCH_IRQ, winch);
+	list_del(&winch->list);
 
 	if (winch->pid != -1)
 		os_kill_process(winch->pid, 1);
+	if (winch->fd != -1)
+		os_close_file(winch->fd);
 	if (winch->stack != 0)
 		free_stack(winch->stack, 0);
+	if (free_irq_ok)
+		free_irq(WINCH_IRQ, winch);
 	kfree(winch);
-}
-
-static void free_winch(struct winch *winch)
-{
-	int fd = winch->fd;
-	winch->fd = -1;
-	if (fd != -1)
-		os_close_file(fd);
-	list_del(&winch->list);
-	__free_winch(&winch->work);
 }
 
 static irqreturn_t winch_interrupt(int irq, void *data)
@@ -751,23 +745,18 @@ static irqreturn_t winch_interrupt(int irq, void *data)
 	struct winch *winch = data;
 	struct tty_struct *tty;
 	struct line *line;
-	int fd = winch->fd;
 	int err;
 	char c;
 
-	if (fd != -1) {
-		err = generic_read(fd, &c, NULL);
+	if (winch->fd != -1) {
+		err = generic_read(winch->fd, &c, NULL);
 		if (err < 0) {
 			if (err != -EAGAIN) {
-				winch->fd = -1;
-				list_del(&winch->list);
-				os_close_file(fd);
 				printk(KERN_ERR "winch_interrupt : "
 				       "read failed, errno = %d\n", -err);
 				printk(KERN_ERR "fd %d is losing SIGWINCH "
 				       "support\n", winch->tty_fd);
-				INIT_WORK(&winch->work, __free_winch);
-				schedule_work(&winch->work);
+				free_winch(winch, 0);
 				return IRQ_HANDLED;
 			}
 			goto out;
@@ -807,7 +796,7 @@ void register_winch_irq(int fd, int tty_fd, int pid, struct tty_struct *tty,
 				   .stack	= stack });
 
 	if (um_request_irq(WINCH_IRQ, fd, IRQ_READ, winch_interrupt,
-			   IRQF_DISABLED | IRQF_SHARED,
+			   IRQF_DISABLED | IRQF_SHARED | IRQF_SAMPLE_RANDOM,
 			   "winch", winch) < 0) {
 		printk(KERN_ERR "register_winch_irq - failed to register "
 		       "IRQ\n");
@@ -831,15 +820,15 @@ void register_winch_irq(int fd, int tty_fd, int pid, struct tty_struct *tty,
 
 static void unregister_winch(struct tty_struct *tty)
 {
-	struct list_head *ele, *next;
+	struct list_head *ele;
 	struct winch *winch;
 
 	spin_lock(&winch_handler_lock);
 
-	list_for_each_safe(ele, next, &winch_handlers) {
+	list_for_each(ele, &winch_handlers) {
 		winch = list_entry(ele, struct winch, list);
 		if (winch->tty == tty) {
-			free_winch(winch);
+			free_winch(winch, 1);
 			break;
 		}
 	}
@@ -855,7 +844,7 @@ static void winch_cleanup(void)
 
 	list_for_each_safe(ele, next, &winch_handlers) {
 		winch = list_entry(ele, struct winch, list);
-		free_winch(winch);
+		free_winch(winch, 1);
 	}
 
 	spin_unlock(&winch_handler_lock);

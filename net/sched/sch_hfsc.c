@@ -1,5 +1,4 @@
 /*
- * Copyright (c) 2013 The Linux Foundation. All rights reserved.
  * Copyright (c) 2003 Patrick McHardy, <kaber@trash.net>
  *
  * This program is free software; you can redistribute it and/or
@@ -82,7 +81,8 @@
  *   that are expensive on 32-bit architectures.
  */
 
-struct internal_sc {
+struct internal_sc
+{
 	u64	sm1;	/* scaled slope of the 1st segment */
 	u64	ism1;	/* scaled inverse-slope of the 1st segment */
 	u64	dx;	/* the x-projection of the 1st segment */
@@ -92,7 +92,8 @@ struct internal_sc {
 };
 
 /* runtime service curve */
-struct runtime_sc {
+struct runtime_sc
+{
 	u64	x;	/* current starting position on x-axis */
 	u64	y;	/* current starting position on y-axis */
 	u64	sm1;	/* scaled slope of the 1st segment */
@@ -103,13 +104,15 @@ struct runtime_sc {
 	u64	ism2;	/* scaled inverse-slope of the 2nd segment */
 };
 
-enum hfsc_class_flags {
+enum hfsc_class_flags
+{
 	HFSC_RSC = 0x1,
 	HFSC_FSC = 0x2,
 	HFSC_USC = 0x4
 };
 
-struct hfsc_class {
+struct hfsc_class
+{
 	struct Qdisc_class_common cl_common;
 	unsigned int	refcnt;		/* usage count */
 
@@ -137,8 +140,8 @@ struct hfsc_class {
 	u64	cl_cumul;		/* cumulative work in bytes done by
 					   real-time criteria */
 
-	u64	cl_d;			/* deadline*/
-	u64	cl_e;			/* eligible time */
+	u64 	cl_d;			/* deadline*/
+	u64 	cl_e;			/* eligible time */
 	u64	cl_vt;			/* virtual time */
 	u64	cl_f;			/* time when this class will fit for
 					   link-sharing, max(myf, cfmin) */
@@ -173,7 +176,8 @@ struct hfsc_class {
 	unsigned long	cl_nactive;	/* number of active children */
 };
 
-struct hfsc_sched {
+struct hfsc_sched
+{
 	u16	defcls;				/* default class id */
 	struct hfsc_class root;			/* root class */
 	struct Qdisc_class_hash clhash;		/* class hash */
@@ -689,7 +693,7 @@ init_vf(struct hfsc_class *cl, unsigned int len)
 		if (go_active) {
 			n = rb_last(&cl->cl_parent->vt_tree);
 			if (n != NULL) {
-				max_cl = rb_entry(n, struct hfsc_class, vt_node);
+				max_cl = rb_entry(n, struct hfsc_class,vt_node);
 				/*
 				 * set vt to the average of the min and max
 				 * classes.  if the parent's period didn't
@@ -976,7 +980,6 @@ hfsc_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	struct nlattr *opt = tca[TCA_OPTIONS];
 	struct nlattr *tb[TCA_HFSC_MAX + 1];
 	struct tc_service_curve *rsc = NULL, *fsc = NULL, *usc = NULL;
-	bool prev_rsc = false, prev_fsc = false;
 	u64 cur_time;
 	int err;
 
@@ -987,14 +990,23 @@ hfsc_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	if (err < 0)
 		return err;
 
-	if (tb[TCA_HFSC_RSC])
+	if (tb[TCA_HFSC_RSC]) {
 		rsc = nla_data(tb[TCA_HFSC_RSC]);
+		if (rsc->m1 == 0 && rsc->m2 == 0)
+			rsc = NULL;
+	}
 
-	if (tb[TCA_HFSC_FSC])
+	if (tb[TCA_HFSC_FSC]) {
 		fsc = nla_data(tb[TCA_HFSC_FSC]);
+		if (fsc->m1 == 0 && fsc->m2 == 0)
+			fsc = NULL;
+	}
 
-	if (tb[TCA_HFSC_USC])
+	if (tb[TCA_HFSC_USC]) {
 		usc = nla_data(tb[TCA_HFSC_USC]);
+		if (usc->m1 == 0 && usc->m2 == 0)
+			usc = NULL;
+	}
 
 	if (cl != NULL) {
 		if (parentid) {
@@ -1015,69 +1027,23 @@ hfsc_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 		}
 
 		sch_tree_lock(sch);
-		/* Changed class: if any new curves are zero, and that curve
-		   exists for this class, remove the curve. */
-		prev_rsc = cl->cl_flags & HFSC_RSC;
-		if (rsc != NULL) {
-			if (rsc->m1 == 0 && rsc->m2 == 0) {
-				if (prev_rsc) {
-					cl->cl_flags &= ~HFSC_RSC;
-					if (cl->qdisc->q.qlen != 0)
-						eltree_remove(cl);
-				}
-			} else {
-				hfsc_change_rsc(cl, rsc, cur_time);
-			}
-		}
-
-		prev_fsc = cl->cl_flags & HFSC_FSC;
-		if (fsc != NULL) {
-			if (fsc->m1 == 0 && fsc->m2 == 0) {
-				if (prev_fsc) {
-					cl->cl_flags &= ~HFSC_FSC;
-					if (cl->qdisc->q.qlen != 0) {
-						vttree_remove(cl);
-						cftree_remove(cl);
-					}
-				}
-			} else
-				hfsc_change_fsc(cl, fsc);
-		}
-
-		if (usc != NULL) {
-			if (usc->m1 == 0 && usc->m2 == 0)
-				cl->cl_flags &= ~HFSC_USC;
-			else
-				hfsc_change_usc(cl, usc, cur_time);
-		}
+		if (rsc != NULL)
+			hfsc_change_rsc(cl, rsc, cur_time);
+		if (fsc != NULL)
+			hfsc_change_fsc(cl, fsc);
+		if (usc != NULL)
+			hfsc_change_usc(cl, usc, cur_time);
 
 		if (cl->qdisc->q.qlen != 0) {
-			unsigned int len = qdisc_peek_len(cl->qdisc);
-			if (cl->cl_flags & HFSC_RSC) {
-				if (prev_rsc)
-					update_ed(cl, len);
-				else
-					init_ed(cl, len);
-			}
-			if (cl->cl_flags & HFSC_FSC) {
-				if (prev_fsc)
-					update_vf(cl, 0, cur_time);
-				else
-					init_vf(cl, len);
-			}
+			if (cl->cl_flags & HFSC_RSC)
+				update_ed(cl, qdisc_peek_len(cl->qdisc));
+			if (cl->cl_flags & HFSC_FSC)
+				update_vf(cl, 0, cur_time);
 		}
 		sch_tree_unlock(sch);
 
 		return 0;
 	}
-
-	/* New class: if any curves are zero, do not create them */
-	if (rsc && (rsc->m1 == 0 && rsc->m2 == 0))
-		rsc = NULL;
-	if (fsc && (fsc->m1 == 0 && fsc->m2 == 0))
-		fsc = NULL;
-	if (usc && (usc->m1 == 0 && usc->m2 == 0))
-		usc = NULL;
 
 	if (parentid == TC_H_ROOT)
 		return -EEXIST;
@@ -1122,7 +1088,7 @@ hfsc_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	cl->refcnt    = 1;
 	cl->sched     = q;
 	cl->cl_parent = parent;
-	cl->qdisc = qdisc_create_dflt(sch->dev_queue,
+	cl->qdisc = qdisc_create_dflt(qdisc_dev(sch), sch->dev_queue,
 				      &pfifo_qdisc_ops, classid);
 	if (cl->qdisc == NULL)
 		cl->qdisc = &noop_qdisc;
@@ -1211,10 +1177,8 @@ hfsc_classify(struct sk_buff *skb, struct Qdisc *sch, int *qerr)
 			return NULL;
 		}
 #endif
-		cl = (struct hfsc_class *)res.class;
-		if (!cl) {
-			cl = hfsc_find_class(res.classid, sch);
-			if (!cl)
+		if ((cl = (struct hfsc_class *)res.class) == NULL) {
+			if ((cl = hfsc_find_class(res.classid, sch)) == NULL)
 				break; /* filter selected invalid classid */
 			if (cl->level >= head->level)
 				break; /* filter may only point downwards */
@@ -1245,7 +1209,8 @@ hfsc_graft_class(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 	if (cl->level > 0)
 		return -EINVAL;
 	if (new == NULL) {
-		new = qdisc_create_dflt(sch->dev_queue, &pfifo_qdisc_ops,
+		new = qdisc_create_dflt(qdisc_dev(sch), sch->dev_queue,
+					&pfifo_qdisc_ops,
 					cl->cl_common.classid);
 		if (new == NULL)
 			new = &noop_qdisc;
@@ -1352,7 +1317,7 @@ hfsc_dump_sc(struct sk_buff *skb, int attr, struct internal_sc *sc)
 	return -1;
 }
 
-static int
+static inline int
 hfsc_dump_curves(struct sk_buff *skb, struct hfsc_class *cl)
 {
 	if ((cl->cl_flags & HFSC_RSC) &&
@@ -1407,7 +1372,6 @@ hfsc_dump_class_stats(struct Qdisc *sch, unsigned long arg,
 	struct tc_hfsc_stats xstats;
 
 	cl->qstats.qlen = cl->qdisc->q.qlen;
-	cl->qstats.backlog = cl->qdisc->qstats.backlog;
 	xstats.level   = cl->level;
 	xstats.period  = cl->cl_vtperiod;
 	xstats.work    = cl->cl_total;
@@ -1457,8 +1421,7 @@ hfsc_schedule_watchdog(struct Qdisc *sch)
 	struct hfsc_class *cl;
 	u64 next_time = 0;
 
-	cl = eltree_get_minel(q);
-	if (cl)
+	if ((cl = eltree_get_minel(q)) != NULL)
 		next_time = cl->cl_e;
 	if (q->root.cl_cfmin != 0) {
 		if (next_time == 0 || next_time > q->root.cl_cfmin)
@@ -1489,7 +1452,8 @@ hfsc_init_qdisc(struct Qdisc *sch, struct nlattr *opt)
 	q->root.cl_common.classid = sch->handle;
 	q->root.refcnt  = 1;
 	q->root.sched   = q;
-	q->root.qdisc = qdisc_create_dflt(sch->dev_queue, &pfifo_qdisc_ops,
+	q->root.qdisc = qdisc_create_dflt(qdisc_dev(sch), sch->dev_queue,
+					  &pfifo_qdisc_ops,
 					  sch->handle);
 	if (q->root.qdisc == NULL)
 		q->root.qdisc = &noop_qdisc;
@@ -1601,15 +1565,6 @@ hfsc_dump_qdisc(struct Qdisc *sch, struct sk_buff *skb)
 	struct hfsc_sched *q = qdisc_priv(sch);
 	unsigned char *b = skb_tail_pointer(skb);
 	struct tc_hfsc_qopt qopt;
-	struct hfsc_class *cl;
-	struct hlist_node *n;
-	unsigned int i;
-
-	sch->qstats.backlog = 0;
-	for (i = 0; i < q->clhash.hashsize; i++) {
-		hlist_for_each_entry(cl, n, &q->clhash.hash[i], cl_common.hnode)
-			sch->qstats.backlog += cl->qdisc->qstats.backlog;
-	}
 
 	qopt.defcls = q->defcls;
 	NLA_PUT(skb, TCA_OPTIONS, sizeof(qopt), &qopt);
@@ -1646,7 +1601,10 @@ hfsc_enqueue(struct sk_buff *skb, struct Qdisc *sch)
 	if (cl->qdisc->q.qlen == 1)
 		set_active(cl, qdisc_pkt_len(skb));
 
-	bstats_update(&cl->bstats, skb);
+	cl->bstats.packets++;
+	cl->bstats.bytes += qdisc_pkt_len(skb);
+	sch->bstats.packets++;
+	sch->bstats.bytes += qdisc_pkt_len(skb);
 	sch->q.qlen++;
 
 	return NET_XMIT_SUCCESS;
@@ -1672,8 +1630,7 @@ hfsc_dequeue(struct Qdisc *sch)
 	 * find the class with the minimum deadline among
 	 * the eligible classes.
 	 */
-	cl = eltree_get_mindl(q, cur_time);
-	if (cl) {
+	if ((cl = eltree_get_mindl(q, cur_time)) != NULL) {
 		realtime = 1;
 	} else {
 		/*
@@ -1712,8 +1669,7 @@ hfsc_dequeue(struct Qdisc *sch)
 		set_passive(cl);
 	}
 
-	qdisc_unthrottled(sch);
-	qdisc_bstats_update(sch, skb);
+	sch->flags &= ~TCQ_F_THROTTLED;
 	sch->q.qlen--;
 
 	return skb;

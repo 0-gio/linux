@@ -8,13 +8,6 @@
  * Copyright (c) 2002 Jean-Francois Dive <jef@linuxbe.org>
  * Copyright (c) 2007 Nokia Siemens Networks
  *
- * Updated RFC4106 AES-GCM testing.
- *    Authors: Aidan O'Mahony (aidan.o.mahony@intel.com)
- *             Adrian Hoban <adrian.hoban@intel.com>
- *             Gabriele Paoloni <gabriele.paoloni@intel.com>
- *             Tadeusz Struk (tadeusz.struk@intel.com)
- *             Copyright (c) 2010, Intel Corporation.
- *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms of the GNU General Public License as published by the Free
  * Software Foundation; either version 2 of the License, or (at your option)
@@ -36,6 +29,9 @@
 #include "tcrypt.h"
 #include "internal.h"
 
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES) || defined (CONFIG_CRYPTO_DEV_MTK_AES_MODULE)
+#define CONFIG_CRYPTO_DEV_MTK_AES_DBG	1
+#endif
 /*
  * Need slab memory for testing (size in number of pages).
  */
@@ -50,11 +46,18 @@
 /*
  * Used by test_cipher_speed()
  */
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
+static unsigned int sec = 0;
+static char *alg = NULL;
+static u32 type = 0;
+static u32 mask = 0 ;
+#else
 static unsigned int sec;
-
 static char *alg = NULL;
 static u32 type;
 static u32 mask;
+#endif
+
 static int mode;
 static char *tvmem[TVMEMSIZE];
 
@@ -66,6 +69,50 @@ static char *check[] = {
 	"camellia", "seed", "salsa20", "rmd128", "rmd160", "rmd256", "rmd320",
 	"lzo", "cts", "zlib", NULL
 };
+/*
+* No traps on overflows for any of these...
+*/
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
+
+#define uint32 u32
+#define get_cycles read_c0_count
+IMPORT_SYMBOL(mips_cpu_feq);
+extern u32 mips_cpu_feq;
+
+static unsigned long GetDeltaTime(unsigned long cur_cyc, unsigned long prev_cyc)
+{
+	unsigned long delta;
+	
+#if defined(CONFIG_RALINK_EXTERNAL_TIMER)
+	if(prev_cyc <= cur_cyc)
+		delta = (cur_cyc - prev_cyc)*20;
+	else
+		delta = (0x010000 - (prev_cyc - cur_cyc))*20;
+#else
+	if(prev_cyc <= cur_cyc)
+		delta = (cur_cyc - prev_cyc)/((mips_cpu_feq>>1)/(1000));
+	else
+		delta = (0xFFFFFFFF - (prev_cyc - cur_cyc))/((mips_cpu_feq>>1)/(1000));
+#endif
+	return delta;	
+	
+}
+
+static unsigned long GetMicroDeltaTime(unsigned long cur_cyc, unsigned long prev_cyc)
+{
+	unsigned long delta;
+	
+#if defined(CONFIG_RALINK_EXTERNAL_TIMER)
+#else
+	if(prev_cyc <= cur_cyc)
+		delta = (cur_cyc - prev_cyc)/((mips_cpu_feq>>1)/(1000*1000));
+	else
+		delta = (0xFFFFFFFF - (prev_cyc - cur_cyc))/((mips_cpu_feq>>1)/(1000*1000));
+#endif
+	return delta;	
+	
+}
+#endif
 
 static int test_cipher_jiffies(struct blkcipher_desc *desc, int enc,
 			       struct scatterlist *sg, int blen, int sec)
@@ -96,6 +143,11 @@ static int test_cipher_cycles(struct blkcipher_desc *desc, int enc,
 	unsigned long cycles = 0;
 	int ret = 0;
 	int i;
+	int totallen = 0;
+	int j;
+
+	for (j = 0; j < TVMEMSIZE; j++)
+		totallen += (sg+j)->length;
 
 	local_bh_disable();
 	local_irq_disable();
@@ -124,8 +176,11 @@ static int test_cipher_cycles(struct blkcipher_desc *desc, int enc,
 
 		if (ret)
 			goto out;
-
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
+		cycles += GetMicroDeltaTime(end, start);
+#else
 		cycles += end - start;
+#endif		
 	}
 
 out:
@@ -133,9 +188,13 @@ out:
 	local_bh_enable();
 
 	if (ret == 0)
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
+		printk("1 operation in %lu usec (%d bytes)\n",
+		       (cycles + 4) / 8, totallen);
+#else		
 		printk("1 operation in %lu cycles (%d bytes)\n",
 		       (cycles + 4) / 8, blen);
-
+#endif
 	return ret;
 }
 
@@ -146,8 +205,7 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int sec,
 			      unsigned int tcount, u8 *keysize)
 {
 	unsigned int ret, i, j, iv_len;
-	const char *key;
-	char iv[128];
+	const char *key, iv[128];
 	struct crypto_blkcipher *tfm;
 	struct blkcipher_desc desc;
 	const char *e;
@@ -172,7 +230,9 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int sec,
 
 	i = 0;
 	do {
-
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
+		int totallen = 0;
+#endif		
 		b_size = block_sizes;
 		do {
 			struct scatterlist sg[TVMEMSIZE];
@@ -206,13 +266,23 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int sec,
 			}
 
 			sg_init_table(sg, TVMEMSIZE);
+			
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
+			//sg_set_buf(sg, tvmem[0] + *keysize,
+			//	    ((*b_size<PAGE_SIZE) ? *b_size : PAGE_SIZE) - *keysize);
+			for (j = 0; j < TVMEMSIZE; j++) {
+				sg_set_buf(sg + j, tvmem[j], (*b_size<PAGE_SIZE) ? *b_size : PAGE_SIZE);	
+				memset (tvmem[j], 0xff, (*b_size<PAGE_SIZE) ? *b_size : PAGE_SIZE);
+				totallen +=(*b_size<PAGE_SIZE) ? *b_size : PAGE_SIZE;
+			}
+#else
 			sg_set_buf(sg, tvmem[0] + *keysize,
 				   PAGE_SIZE - *keysize);
 			for (j = 1; j < TVMEMSIZE; j++) {
 				sg_set_buf(sg + j, tvmem[j], PAGE_SIZE);
 				memset (tvmem[j], 0xff, PAGE_SIZE);
 			}
-
+#endif
 			iv_len = crypto_blkcipher_ivsize(tfm);
 			if (iv_len) {
 				memset(&iv, 0xff, iv_len);
@@ -225,7 +295,6 @@ static void test_cipher_speed(const char *algo, int enc, unsigned int sec,
 			else
 				ret = test_cipher_cycles(&desc, enc, sg,
 							 *b_size);
-
 			if (ret) {
 				printk("%s() failed flags=%x\n", e, desc.flags);
 				break;
@@ -321,8 +390,11 @@ static int test_hash_cycles_digest(struct hash_desc *desc,
 			goto out;
 
 		end = get_cycles();
-
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)		
+		cycles+=GetMicroDeltaTime(end, start);
+#else		
 		cycles += end - start;
+#endif		
 	}
 
 out:
@@ -332,9 +404,12 @@ out:
 	if (ret)
 		return ret;
 
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
+	printk("1 operation in %lu usec (%d bytes)\n", (cycles)/8, blen);
+#else
 	printk("%6lu cycles/operation, %4lu cycles/byte\n",
 	       cycles / 8, cycles / (8 * blen));
-
+#endif
 	return 0;
 }
 
@@ -719,207 +794,6 @@ out:
 	crypto_free_ahash(tfm);
 }
 
-static inline int do_one_acipher_op(struct ablkcipher_request *req, int ret)
-{
-	if (ret == -EINPROGRESS || ret == -EBUSY) {
-		struct tcrypt_result *tr = req->base.data;
-
-		ret = wait_for_completion_interruptible(&tr->completion);
-		if (!ret)
-			ret = tr->err;
-		INIT_COMPLETION(tr->completion);
-	}
-
-	return ret;
-}
-
-static int test_acipher_jiffies(struct ablkcipher_request *req, int enc,
-				int blen, int sec)
-{
-	unsigned long start, end;
-	int bcount;
-	int ret;
-
-	for (start = jiffies, end = start + sec * HZ, bcount = 0;
-	     time_before(jiffies, end); bcount++) {
-		if (enc)
-			ret = do_one_acipher_op(req,
-						crypto_ablkcipher_encrypt(req));
-		else
-			ret = do_one_acipher_op(req,
-						crypto_ablkcipher_decrypt(req));
-
-		if (ret)
-			return ret;
-	}
-
-	pr_cont("%d operations in %d seconds (%ld bytes)\n",
-		bcount, sec, (long)bcount * blen);
-	return 0;
-}
-
-static int test_acipher_cycles(struct ablkcipher_request *req, int enc,
-			       int blen)
-{
-	unsigned long cycles = 0;
-	int ret = 0;
-	int i;
-
-	/* Warm-up run. */
-	for (i = 0; i < 4; i++) {
-		if (enc)
-			ret = do_one_acipher_op(req,
-						crypto_ablkcipher_encrypt(req));
-		else
-			ret = do_one_acipher_op(req,
-						crypto_ablkcipher_decrypt(req));
-
-		if (ret)
-			goto out;
-	}
-
-	/* The real thing. */
-	for (i = 0; i < 8; i++) {
-		cycles_t start, end;
-
-		start = get_cycles();
-		if (enc)
-			ret = do_one_acipher_op(req,
-						crypto_ablkcipher_encrypt(req));
-		else
-			ret = do_one_acipher_op(req,
-						crypto_ablkcipher_decrypt(req));
-		end = get_cycles();
-
-		if (ret)
-			goto out;
-
-		cycles += end - start;
-	}
-
-out:
-	if (ret == 0)
-		pr_cont("1 operation in %lu cycles (%d bytes)\n",
-			(cycles + 4) / 8, blen);
-
-	return ret;
-}
-
-static void test_acipher_speed(const char *algo, int enc, unsigned int sec,
-			       struct cipher_speed_template *template,
-			       unsigned int tcount, u8 *keysize)
-{
-	unsigned int ret, i, j, iv_len;
-	struct tcrypt_result tresult;
-	const char *key;
-	char iv[128];
-	struct ablkcipher_request *req;
-	struct crypto_ablkcipher *tfm;
-	const char *e;
-	u32 *b_size;
-
-	if (enc == ENCRYPT)
-		e = "encryption";
-	else
-		e = "decryption";
-
-	pr_info("\ntesting speed of async %s %s\n", algo, e);
-
-	init_completion(&tresult.completion);
-
-	tfm = crypto_alloc_ablkcipher(algo, 0, 0);
-
-	if (IS_ERR(tfm)) {
-		pr_err("failed to load transform for %s: %ld\n", algo,
-		       PTR_ERR(tfm));
-		return;
-	}
-
-	req = ablkcipher_request_alloc(tfm, GFP_KERNEL);
-	if (!req) {
-		pr_err("tcrypt: skcipher: Failed to allocate request for %s\n",
-		       algo);
-		goto out;
-	}
-
-	ablkcipher_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG,
-					tcrypt_complete, &tresult);
-
-	i = 0;
-	do {
-		b_size = block_sizes;
-
-		do {
-			struct scatterlist sg[TVMEMSIZE];
-
-			if ((*keysize + *b_size) > TVMEMSIZE * PAGE_SIZE) {
-				pr_err("template (%u) too big for "
-				       "tvmem (%lu)\n", *keysize + *b_size,
-				       TVMEMSIZE * PAGE_SIZE);
-				goto out_free_req;
-			}
-
-			pr_info("test %u (%d bit key, %d byte blocks): ", i,
-				*keysize * 8, *b_size);
-
-			memset(tvmem[0], 0xff, PAGE_SIZE);
-
-			/* set key, plain text and IV */
-			key = tvmem[0];
-			for (j = 0; j < tcount; j++) {
-				if (template[j].klen == *keysize) {
-					key = template[j].key;
-					break;
-				}
-			}
-
-			crypto_ablkcipher_clear_flags(tfm, ~0);
-
-			ret = crypto_ablkcipher_setkey(tfm, key, *keysize);
-			if (ret) {
-				pr_err("setkey() failed flags=%x\n",
-					crypto_ablkcipher_get_flags(tfm));
-				goto out_free_req;
-			}
-
-			sg_init_table(sg, TVMEMSIZE);
-			sg_set_buf(sg, tvmem[0] + *keysize,
-				   PAGE_SIZE - *keysize);
-			for (j = 1; j < TVMEMSIZE; j++) {
-				sg_set_buf(sg + j, tvmem[j], PAGE_SIZE);
-				memset(tvmem[j], 0xff, PAGE_SIZE);
-			}
-
-			iv_len = crypto_ablkcipher_ivsize(tfm);
-			if (iv_len)
-				memset(&iv, 0xff, iv_len);
-
-			ablkcipher_request_set_crypt(req, sg, sg, *b_size, iv);
-
-			if (sec)
-				ret = test_acipher_jiffies(req, enc,
-							   *b_size, sec);
-			else
-				ret = test_acipher_cycles(req, enc,
-							  *b_size);
-
-			if (ret) {
-				pr_err("%s() failed flags=%x\n", e,
-					crypto_ablkcipher_get_flags(tfm));
-				break;
-			}
-			b_size++;
-			i++;
-		} while (*b_size);
-		keysize++;
-	} while (*keysize);
-
-out_free_req:
-	ablkcipher_request_free(req);
-out:
-	crypto_free_ablkcipher(tfm);
-}
-
 static void test_available(void)
 {
 	char **name = check;
@@ -955,10 +829,10 @@ static int do_test(int m)
 		break;
 
 	case 1:
-		ret += tcrypt_test("md5");
+		ret += tcrypt_test("md5");	
 		break;
 
-	case 2:
+	case 2:						
 		ret += tcrypt_test("sha1");
 		break;
 
@@ -983,32 +857,26 @@ static int do_test(int m)
 	case 7:
 		ret += tcrypt_test("ecb(blowfish)");
 		ret += tcrypt_test("cbc(blowfish)");
-		ret += tcrypt_test("ctr(blowfish)");
 		break;
 
 	case 8:
 		ret += tcrypt_test("ecb(twofish)");
 		ret += tcrypt_test("cbc(twofish)");
-		ret += tcrypt_test("ctr(twofish)");
-		ret += tcrypt_test("lrw(twofish)");
-		ret += tcrypt_test("xts(twofish)");
 		break;
 
 	case 9:
 		ret += tcrypt_test("ecb(serpent)");
-		ret += tcrypt_test("cbc(serpent)");
-		ret += tcrypt_test("ctr(serpent)");
-		ret += tcrypt_test("lrw(serpent)");
-		ret += tcrypt_test("xts(serpent)");
 		break;
 
 	case 10:
 		ret += tcrypt_test("ecb(aes)");
 		ret += tcrypt_test("cbc(aes)");
+#if !defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)		
 		ret += tcrypt_test("lrw(aes)");
 		ret += tcrypt_test("xts(aes)");
 		ret += tcrypt_test("ctr(aes)");
 		ret += tcrypt_test("rfc3686(ctr(aes))");
+#endif		
 		break;
 
 	case 11:
@@ -1197,10 +1065,6 @@ static int do_test(int m)
 		ret += tcrypt_test("ansi_cprng");
 		break;
 
-	case 151:
-		ret += tcrypt_test("rfc4106(gcm(aes))");
-		break;
-
 	case 200:
 		test_cipher_speed("ecb(aes)", ENCRYPT, sec, NULL, 0,
 				speed_template_16_24_32);
@@ -1210,6 +1074,7 @@ static int do_test(int m)
 				speed_template_16_24_32);
 		test_cipher_speed("cbc(aes)", DECRYPT, sec, NULL, 0,
 				speed_template_16_24_32);
+#if !defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
 		test_cipher_speed("lrw(aes)", ENCRYPT, sec, NULL, 0,
 				speed_template_32_40_48);
 		test_cipher_speed("lrw(aes)", DECRYPT, sec, NULL, 0,
@@ -1218,10 +1083,7 @@ static int do_test(int m)
 				speed_template_32_48_64);
 		test_cipher_speed("xts(aes)", DECRYPT, sec, NULL, 0,
 				speed_template_32_48_64);
-		test_cipher_speed("ctr(aes)", ENCRYPT, sec, NULL, 0,
-				speed_template_16_24_32);
-		test_cipher_speed("ctr(aes)", DECRYPT, sec, NULL, 0,
-				speed_template_16_24_32);
+#endif
 		break;
 
 	case 201:
@@ -1248,18 +1110,6 @@ static int do_test(int m)
 				speed_template_16_24_32);
 		test_cipher_speed("cbc(twofish)", DECRYPT, sec, NULL, 0,
 				speed_template_16_24_32);
-		test_cipher_speed("ctr(twofish)", ENCRYPT, sec, NULL, 0,
-				speed_template_16_24_32);
-		test_cipher_speed("ctr(twofish)", DECRYPT, sec, NULL, 0,
-				speed_template_16_24_32);
-		test_cipher_speed("lrw(twofish)", ENCRYPT, sec, NULL, 0,
-				speed_template_32_40_48);
-		test_cipher_speed("lrw(twofish)", DECRYPT, sec, NULL, 0,
-				speed_template_32_40_48);
-		test_cipher_speed("xts(twofish)", ENCRYPT, sec, NULL, 0,
-				speed_template_32_48_64);
-		test_cipher_speed("xts(twofish)", DECRYPT, sec, NULL, 0,
-				speed_template_32_48_64);
 		break;
 
 	case 203:
@@ -1270,10 +1120,6 @@ static int do_test(int m)
 		test_cipher_speed("cbc(blowfish)", ENCRYPT, sec, NULL, 0,
 				  speed_template_8_32);
 		test_cipher_speed("cbc(blowfish)", DECRYPT, sec, NULL, 0,
-				  speed_template_8_32);
-		test_cipher_speed("ctr(blowfish)", ENCRYPT, sec, NULL, 0,
-				  speed_template_8_32);
-		test_cipher_speed("ctr(blowfish)", DECRYPT, sec, NULL, 0,
 				  speed_template_8_32);
 		break;
 
@@ -1302,29 +1148,6 @@ static int do_test(int m)
 	case 206:
 		test_cipher_speed("salsa20", ENCRYPT, sec, NULL, 0,
 				  speed_template_16_32);
-		break;
-
-	case 207:
-		test_cipher_speed("ecb(serpent)", ENCRYPT, sec, NULL, 0,
-				  speed_template_16_32);
-		test_cipher_speed("ecb(serpent)", DECRYPT, sec, NULL, 0,
-				  speed_template_16_32);
-		test_cipher_speed("cbc(serpent)", ENCRYPT, sec, NULL, 0,
-				  speed_template_16_32);
-		test_cipher_speed("cbc(serpent)", DECRYPT, sec, NULL, 0,
-				  speed_template_16_32);
-		test_cipher_speed("ctr(serpent)", ENCRYPT, sec, NULL, 0,
-				  speed_template_16_32);
-		test_cipher_speed("ctr(serpent)", DECRYPT, sec, NULL, 0,
-				  speed_template_16_32);
-		test_cipher_speed("lrw(serpent)", ENCRYPT, sec, NULL, 0,
-				  speed_template_32_48);
-		test_cipher_speed("lrw(serpent)", DECRYPT, sec, NULL, 0,
-				  speed_template_32_48);
-		test_cipher_speed("xts(serpent)", ENCRYPT, sec, NULL, 0,
-				  speed_template_32_64);
-		test_cipher_speed("xts(serpent)", DECRYPT, sec, NULL, 0,
-				  speed_template_32_64);
 		break;
 
 	case 300:
@@ -1479,78 +1302,6 @@ static int do_test(int m)
 	case 499:
 		break;
 
-	case 500:
-		test_acipher_speed("ecb(aes)", ENCRYPT, sec, NULL, 0,
-				   speed_template_16_24_32);
-		test_acipher_speed("ecb(aes)", DECRYPT, sec, NULL, 0,
-				   speed_template_16_24_32);
-		test_acipher_speed("cbc(aes)", ENCRYPT, sec, NULL, 0,
-				   speed_template_16_24_32);
-		test_acipher_speed("cbc(aes)", DECRYPT, sec, NULL, 0,
-				   speed_template_16_24_32);
-		test_acipher_speed("lrw(aes)", ENCRYPT, sec, NULL, 0,
-				   speed_template_32_40_48);
-		test_acipher_speed("lrw(aes)", DECRYPT, sec, NULL, 0,
-				   speed_template_32_40_48);
-		test_acipher_speed("xts(aes)", ENCRYPT, sec, NULL, 0,
-				   speed_template_32_48_64);
-		test_acipher_speed("xts(aes)", DECRYPT, sec, NULL, 0,
-				   speed_template_32_48_64);
-		test_acipher_speed("ctr(aes)", ENCRYPT, sec, NULL, 0,
-				   speed_template_16_24_32);
-		test_acipher_speed("ctr(aes)", DECRYPT, sec, NULL, 0,
-				   speed_template_16_24_32);
-		break;
-
-	case 501:
-		test_acipher_speed("ecb(des3_ede)", ENCRYPT, sec,
-				   des3_speed_template, DES3_SPEED_VECTORS,
-				   speed_template_24);
-		test_acipher_speed("ecb(des3_ede)", DECRYPT, sec,
-				   des3_speed_template, DES3_SPEED_VECTORS,
-				   speed_template_24);
-		test_acipher_speed("cbc(des3_ede)", ENCRYPT, sec,
-				   des3_speed_template, DES3_SPEED_VECTORS,
-				   speed_template_24);
-		test_acipher_speed("cbc(des3_ede)", DECRYPT, sec,
-				   des3_speed_template, DES3_SPEED_VECTORS,
-				   speed_template_24);
-		break;
-
-	case 502:
-		test_acipher_speed("ecb(des)", ENCRYPT, sec, NULL, 0,
-				   speed_template_8);
-		test_acipher_speed("ecb(des)", DECRYPT, sec, NULL, 0,
-				   speed_template_8);
-		test_acipher_speed("cbc(des)", ENCRYPT, sec, NULL, 0,
-				   speed_template_8);
-		test_acipher_speed("cbc(des)", DECRYPT, sec, NULL, 0,
-				   speed_template_8);
-		break;
-
-	case 503:
-		test_acipher_speed("ecb(serpent)", ENCRYPT, sec, NULL, 0,
-				   speed_template_16_32);
-		test_acipher_speed("ecb(serpent)", DECRYPT, sec, NULL, 0,
-				   speed_template_16_32);
-		test_acipher_speed("cbc(serpent)", ENCRYPT, sec, NULL, 0,
-				   speed_template_16_32);
-		test_acipher_speed("cbc(serpent)", DECRYPT, sec, NULL, 0,
-				   speed_template_16_32);
-		test_acipher_speed("ctr(serpent)", ENCRYPT, sec, NULL, 0,
-				   speed_template_16_32);
-		test_acipher_speed("ctr(serpent)", DECRYPT, sec, NULL, 0,
-				   speed_template_16_32);
-		test_acipher_speed("lrw(serpent)", ENCRYPT, sec, NULL, 0,
-				   speed_template_32_48);
-		test_acipher_speed("lrw(serpent)", DECRYPT, sec, NULL, 0,
-				   speed_template_32_48);
-		test_acipher_speed("xts(serpent)", ENCRYPT, sec, NULL, 0,
-				   speed_template_32_64);
-		test_acipher_speed("xts(serpent)", DECRYPT, sec, NULL, 0,
-				   speed_template_32_64);
-		break;
-
 	case 1000:
 		test_available();
 		break;
@@ -1585,7 +1336,10 @@ static int __init tcrypt_mod_init(void)
 		printk(KERN_ERR "tcrypt: one or more tests failed!\n");
 		goto err_free_tv;
 	}
-
+#if defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)	
+	else
+		printk("tcrypt: test passed!\n");
+#endif	
 	/* We intentionaly return -EAGAIN to prevent keeping the module,
 	 * unless we're running in fips mode. It does all its work from
 	 * init() and doesn't offer any runtime functionality, but in
@@ -1593,8 +1347,10 @@ static int __init tcrypt_mod_init(void)
 	 * => we don't need it in the memory, do we?
 	 *                                        -- mludvig
 	 */
+#if !defined (CONFIG_CRYPTO_DEV_MTK_AES_DBG)
 	if (!fips_enabled)
 		err = -EAGAIN;
+#endif
 
 err_free_tv:
 	for (i = 0; i < TVMEMSIZE && tvmem[i]; i++)

@@ -13,7 +13,7 @@
 
 #include <linux/cdev.h>
 #include <linux/slab.h>
-#include <linux/module.h>
+#include <linux/smp_lock.h>
 
 #include <asm/uaccess.h>
 #include <asm/cio.h>
@@ -64,17 +64,14 @@ static int ur_set_offline(struct ccw_device *cdev);
 static int ur_pm_suspend(struct ccw_device *cdev);
 
 static struct ccw_driver ur_driver = {
-	.driver = {
-		.name	= "vmur",
-		.owner	= THIS_MODULE,
-	},
+	.name		= "vmur",
+	.owner		= THIS_MODULE,
 	.ids		= ur_ids,
 	.probe		= ur_probe,
 	.remove		= ur_remove,
 	.set_online	= ur_set_online,
 	.set_offline	= ur_set_offline,
 	.freeze		= ur_pm_suspend,
-	.int_class	= IOINT_VMR,
 };
 
 static DEFINE_MUTEX(vmur_mutex);

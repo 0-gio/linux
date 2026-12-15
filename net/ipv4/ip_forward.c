@@ -77,27 +77,14 @@ int ip_forward(struct sk_buff *skb)
 	 *	that the packet's lifetime expired.
 	 */
 	if (ip_hdr(skb)->ttl <= 1)
-    {
-        /* When skb with TTL <= 1 send to wan, forward to lan, we need to set TTL = 128 */
-        if (strncmp(skb->dev->name, "br", 2))
-		{
-			ip_hdr(skb)->ttl = 128;	/* set ttl back to 128 */
-
-			ip_hdr(skb)->check = 0x0000;
-			ip_hdr(skb)->check = ip_fast_csum((u8 *)(ip_hdr(skb)), ip_hdr(skb)->ihl);
-		}
-		else
-		{
-		    goto too_many_hops;
-		}
-    }
+		goto too_many_hops;
 
 	if (!xfrm4_route_forward(skb))
 		goto drop;
 
 	rt = skb_rtable(skb);
 
-	if (opt->is_strictroute && opt->nexthop != rt->rt_gateway)
+	if (opt->is_strictroute && rt->rt_dst != rt->rt_gateway)
 		goto sr_failed;
 
 	if (unlikely(skb->len > dst_mtu(&rt->dst) && !skb_is_gso(skb) &&
@@ -123,7 +110,16 @@ int ip_forward(struct sk_buff *skb)
 	if (rt->rt_flags&RTCF_DOREDIRECT && !opt->srr && !skb_sec_path(skb))
 		ip_rt_send_redirect(skb);
 
-	skb->priority = rt_tos2priority(iph->tos);
+	/*
+         * 1.In general case, we use DSCP to stand for different priority not tos.
+         * 2.To make sure vlan priority is the same in rx/tx packet
+         * FIXME - Steven
+         */
+#if !defined (CONFIG_RA_NAT_HW)
+        if(iph->tos != 0) {
+            skb->priority = rt_tos2priority(iph->tos);
+        }
+#endif
 
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD, skb, skb->dev,
 		       rt->dst.dev, ip_forward_finish);

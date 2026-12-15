@@ -24,10 +24,10 @@
 
 #include <linux/device.h>
 #include <linux/slab.h>
-#include <linux/export.h>
 #include <linux/usb.h>
 #include <linux/usb/quirks.h>
 #include <linux/usb/hcd.h>
+#include <linux/pm_runtime.h>
 
 #include "usb.h"
 
@@ -45,12 +45,10 @@ ssize_t usb_store_new_id(struct usb_dynids *dynids,
 	struct usb_dynid *dynid;
 	u32 idVendor = 0;
 	u32 idProduct = 0;
-	unsigned int bInterfaceClass = 0;
 	int fields = 0;
 	int retval = 0;
 
-	fields = sscanf(buf, "%x %x %x", &idVendor, &idProduct,
-					&bInterfaceClass);
+	fields = sscanf(buf, "%x %x", &idVendor, &idProduct);
 	if (fields < 2)
 		return -EINVAL;
 
@@ -62,10 +60,6 @@ ssize_t usb_store_new_id(struct usb_dynids *dynids,
 	dynid->id.idVendor = idVendor;
 	dynid->id.idProduct = idProduct;
 	dynid->id.match_flags = USB_DEVICE_ID_MATCH_DEVICE;
-	if (fields == 3) {
-		dynid->id.bInterfaceClass = (u8)bInterfaceClass;
-		dynid->id.match_flags |= USB_DEVICE_ID_MATCH_INT_CLASS;
-	}
 
 	spin_lock(&dynids->lock);
 	list_add_tail(&dynid->node, &dynids->list);
@@ -294,15 +288,11 @@ static int usb_probe_interface(struct device *dev)
 		return error;
 	}
 
-	printk("start to travle driver's id table\n");
-
 	id = usb_match_id(intf, driver->id_table);
 	if (!id)
 		id = usb_match_dynamic_id(intf, driver);
 	if (!id)
 		return error;
-
-	printk(" usb_match_id returned, %x : %x  :%u\n", id->idVendor, id->idProduct, id->driver_info);
 
 	dev_dbg(dev, "%s - got id\n", __func__);
 
@@ -329,8 +319,6 @@ static int usb_probe_interface(struct device *dev)
 			goto err;
 		intf->needs_altsetting0 = 0;
 	}
-
-	printk("start to call driver's probe\n");
 
 	error = driver->probe(intf, id);
 	if (error)
@@ -388,7 +376,7 @@ static int usb_unbind_interface(struct device *dev)
 		 * Just re-enable it without affecting the endpoint toggles.
 		 */
 		usb_enable_interface(udev, intf, false);
-	} else if (!error && !intf->dev.power.is_prepared) {
+	} else if (!error && intf->dev.power.status == DPM_ON) {
 		r = usb_set_interface(udev, intf->altsetting[0].
 				desc.bInterfaceNumber, 0);
 		if (r < 0)
@@ -576,8 +564,7 @@ int usb_match_one_id(struct usb_interface *interface,
 			!(id->match_flags & USB_DEVICE_ID_MATCH_VENDOR) &&
 			(id->match_flags & (USB_DEVICE_ID_MATCH_INT_CLASS |
 				USB_DEVICE_ID_MATCH_INT_SUBCLASS |
-				USB_DEVICE_ID_MATCH_INT_PROTOCOL |
-				USB_DEVICE_ID_MATCH_INT_NUMBER)))
+				USB_DEVICE_ID_MATCH_INT_PROTOCOL)))
 		return 0;
 
 	if ((id->match_flags & USB_DEVICE_ID_MATCH_INT_CLASS) &&
@@ -590,10 +577,6 @@ int usb_match_one_id(struct usb_interface *interface,
 
 	if ((id->match_flags & USB_DEVICE_ID_MATCH_INT_PROTOCOL) &&
 	    (id->bInterfaceProtocol != intf->desc.bInterfaceProtocol))
-		return 0;
-
-	if ((id->match_flags & USB_DEVICE_ID_MATCH_INT_NUMBER) &&
-	    (id->bInterfaceNumber != intf->desc.bInterfaceNumber))
 		return 0;
 
 	return 1;
@@ -693,66 +676,6 @@ const struct usb_device_id *usb_match_id(struct usb_interface *interface,
 }
 EXPORT_SYMBOL_GPL(usb_match_id);
 
-
-#ifdef	CONFIG_USB_PRINTER_IDENTIFY
-static int usb_printer_match(struct usb_interface *intf, struct usb_driver *usb_drv)
-{
-#define NOT_PRINTER_LIST_LEN 0x40
-
-	static unsigned int not_printer_list[NOT_PRINTER_LIST_LEN] = {0};
-	
-	struct usb_device *usb_dev;
-	struct usb_host_config *config = NULL;
-	__u8 intf_class;
-	int i = 0, j = 0;
-	
-
-	if (intf->cur_altsetting && intf->cur_altsetting->desc.bInterfaceClass == USB_CLASS_PRINTER)
-	{
-		printk("Just Printer!\n");
-		return 1;
-	}
-
-	usb_dev = interface_to_usbdev(intf);
-	//printk("(intf.vendor, usb_drv.name) == (0x%x, %s)\n", usb_dev->descriptor.idVendor, usb_drv->name);
-
-	for (j = 0; not_printer_list[j] != 0 && j < NOT_PRINTER_LIST_LEN; j++)
-	{
-		if (not_printer_list[j] == usb_dev->descriptor.idVendor)
-		{
-			//printk("Not Printer in not_printer_list!\n");
-			return 0;
-		}
-	}
-
-	config = usb_dev->actconfig;
-	if (!config)
-		return 1;
-
-	for (i = 0; i < config->desc.bNumInterfaces; i++)
-	{
-		intf_class = config->interface[i]->cur_altsetting->desc.bInterfaceClass;
-		//printk("This_USB_Device %s contains intClass 0x%02x\n", usb_dev->devpath, intf_class);
-		
-		if (intf_class == USB_CLASS_MASS_STORAGE || intf_class == USB_CLASS_COMM
-			|| intf_class == USB_CLASS_CDC_DATA )
-		{
-			if (j < NOT_PRINTER_LIST_LEN - 0x01)
-			{
-				not_printer_list[j] = usb_dev->descriptor.idVendor;
-				not_printer_list[++j] = 0;
-			}
-			printk("Just Not Printer!\n");
-			return 0;
-		}
-	}
-
-	return 1;
-#undef NOT_PRINTER_LIST_LEN
-}
-#endif		/* CONFIG_USB_PRINTER_IDENTIFY */
-
-
 static int usb_device_match(struct device *dev, struct device_driver *drv)
 {
 	/* devices and interfaces are handled separately */
@@ -776,13 +699,6 @@ static int usb_device_match(struct device *dev, struct device_driver *drv)
 
 		intf = to_usb_interface(dev);
 		usb_drv = to_usb_driver(drv);
-	
-#ifdef	CONFIG_USB_PRINTER_IDENTIFY
-		if (strstr(usb_drv->name, "NetUSB") && !usb_printer_match(intf, usb_drv))
-		{
-			return 0;
-		}
-#endif	/* CONFIG_USB_PRINTER_IDENTIFY */
 
 		id = usb_match_id(intf, usb_drv->id_table);
 		if (id)
@@ -1045,7 +961,7 @@ void usb_rebind_intf(struct usb_interface *intf)
 	}
 
 	/* Try to rebind the interface */
-	if (!intf->dev.power.is_prepared) {
+	if (intf->dev.power.status == DPM_ON) {
 		intf->needs_binding = 0;
 		rc = device_attach(&intf->dev);
 		if (rc < 0)
@@ -1131,7 +1047,8 @@ static int usb_resume_device(struct usb_device *udev, pm_message_t msg)
 	/* Non-root devices on a full/low-speed bus must wait for their
 	 * companion high-speed root hub, in case a handoff is needed.
 	 */
-	if (!PMSG_IS_AUTO(msg) && udev->parent && udev->bus->hs_companion)
+	if (!(msg.event & PM_EVENT_AUTO) && udev->parent &&
+			udev->bus->hs_companion)
 		device_pm_wait_for_dev(&udev->dev,
 				&udev->bus->hs_companion->root_hub->dev);
 
@@ -1157,10 +1074,17 @@ static int usb_suspend_interface(struct usb_device *udev,
 		goto done;
 	driver = to_usb_driver(intf->dev.driver);
 
-	/* at this time we know the driver supports suspend */
-	status = driver->suspend(intf, msg);
-	if (status && !PMSG_IS_AUTO(msg))
-		dev_err(&intf->dev, "suspend error %d\n", status);
+	if (driver->suspend) {
+		status = driver->suspend(intf, msg);
+		if (status && !(msg.event & PM_EVENT_AUTO))
+			dev_err(&intf->dev, "%s error %d\n",
+					"suspend", status);
+	} else {
+		/* Later we will unbind the driver and reprobe */
+		intf->needs_binding = 1;
+		dev_warn(&intf->dev, "no %s for driver %s?\n",
+				"suspend", driver->name);
+	}
 
  done:
 	dev_vdbg(&intf->dev, "%s: status %d\n", __func__, status);
@@ -1184,7 +1108,8 @@ static int usb_resume_interface(struct usb_device *udev,
 	if (intf->condition == USB_INTERFACE_UNBOUND) {
 
 		/* Carry out a deferred switch to altsetting 0 */
-		if (intf->needs_altsetting0 && !intf->dev.power.is_prepared) {
+		if (intf->needs_altsetting0 &&
+				intf->dev.power.status == DPM_ON) {
 			usb_set_interface(udev, intf->altsetting[0].
 					desc.bInterfaceNumber, 0);
 			intf->needs_altsetting0 = 0;
@@ -1209,9 +1134,16 @@ static int usb_resume_interface(struct usb_device *udev,
 					"reset_resume", driver->name);
 		}
 	} else {
-		status = driver->resume(intf);
-		if (status)
-			dev_err(&intf->dev, "resume error %d\n", status);
+		if (driver->resume) {
+			status = driver->resume(intf);
+			if (status)
+				dev_err(&intf->dev, "%s error %d\n",
+						"resume", status);
+		} else {
+			intf->needs_binding = 1;
+			dev_warn(&intf->dev, "no %s for driver %s?\n",
+					"resume", driver->name);
+		}
 	}
 
 done:
@@ -1257,26 +1189,12 @@ static int usb_suspend_both(struct usb_device *udev, pm_message_t msg)
 		for (i = n - 1; i >= 0; --i) {
 			intf = udev->actconfig->interface[i];
 			status = usb_suspend_interface(udev, intf, msg);
-
-			/* Ignore errors during system sleep transitions */
-			if (!PMSG_IS_AUTO(msg))
-				status = 0;
 			if (status != 0)
 				break;
 		}
 	}
-	if (status == 0) {
+	if (status == 0)
 		status = usb_suspend_device(udev, msg);
-
-		/*
-		 * Ignore errors from non-root-hub devices during
-		 * system sleep transitions.  For the most part,
-		 * these devices should go to low power anyway when
-		 * the entire bus is suspended.
-		 */
-		if (udev->parent && !PMSG_IS_AUTO(msg))
-			status = 0;
-	}
 
 	/* If the suspend failed, resume interfaces that did get suspended */
 	if (status != 0) {
@@ -1344,7 +1262,6 @@ static int usb_resume_both(struct usb_device *udev, pm_message_t msg)
 					udev->reset_resume);
 		}
 	}
-	usb_mark_last_busy(udev);
 
  done:
 	dev_vdbg(&udev->dev, "%s: status %d\n", __func__, status);
@@ -1412,6 +1329,7 @@ int usb_resume(struct device *dev, pm_message_t msg)
 			pm_runtime_disable(dev);
 			pm_runtime_set_active(dev);
 			pm_runtime_enable(dev);
+			udev->last_busy = jiffies;
 			do_unbind_rebind(udev, DO_REBIND);
 		}
 	}
@@ -1419,7 +1337,7 @@ int usb_resume(struct device *dev, pm_message_t msg)
 	/* Avoid PM error messages for devices disconnected while suspended
 	 * as we'll display regular disconnect messages just a bit later.
 	 */
-	if (status == -ENODEV || status == -ESHUTDOWN)
+	if (status == -ENODEV)
 		status = 0;
 	return status;
 }
@@ -1479,8 +1397,33 @@ void usb_autosuspend_device(struct usb_device *udev)
 {
 	int	status;
 
-	usb_mark_last_busy(udev);
-	status = pm_runtime_put_sync_autosuspend(&udev->dev);
+	udev->last_busy = jiffies;
+	status = pm_runtime_put_sync(&udev->dev);
+	dev_vdbg(&udev->dev, "%s: cnt %d -> %d\n",
+			__func__, atomic_read(&udev->dev.power.usage_count),
+			status);
+}
+
+/**
+ * usb_try_autosuspend_device - attempt an autosuspend of a USB device and its interfaces
+ * @udev: the usb_device to autosuspend
+ *
+ * This routine should be called when a core subsystem thinks @udev may
+ * be ready to autosuspend.
+ *
+ * @udev's usage counter left unchanged.  If it is 0 and all the interfaces
+ * are inactive then an autosuspend will be attempted.  The attempt may
+ * fail or be delayed.
+ *
+ * The caller must hold @udev's device lock.
+ *
+ * This routine can run only in process context.
+ */
+void usb_try_autosuspend_device(struct usb_device *udev)
+{
+	int	status;
+
+	status = pm_runtime_idle(&udev->dev);
 	dev_vdbg(&udev->dev, "%s: cnt %d -> %d\n",
 			__func__, atomic_read(&udev->dev.power.usage_count),
 			status);
@@ -1539,7 +1482,7 @@ void usb_autopm_put_interface(struct usb_interface *intf)
 	struct usb_device	*udev = interface_to_usbdev(intf);
 	int			status;
 
-	usb_mark_last_busy(udev);
+	udev->last_busy = jiffies;
 	atomic_dec(&intf->pm_usage_cnt);
 	status = pm_runtime_put_sync(&intf->dev);
 	dev_vdbg(&intf->dev, "%s: cnt %d -> %d\n",
@@ -1566,11 +1509,32 @@ EXPORT_SYMBOL_GPL(usb_autopm_put_interface);
 void usb_autopm_put_interface_async(struct usb_interface *intf)
 {
 	struct usb_device	*udev = interface_to_usbdev(intf);
-	int			status;
+	unsigned long		last_busy;
+	int			status = 0;
 
-	usb_mark_last_busy(udev);
+	last_busy = udev->last_busy;
+	udev->last_busy = jiffies;
 	atomic_dec(&intf->pm_usage_cnt);
-	status = pm_runtime_put(&intf->dev);
+	pm_runtime_put_noidle(&intf->dev);
+
+	if (udev->dev.power.runtime_auto) {
+		/* Optimization: Don't schedule a delayed autosuspend if
+		 * the timer is already running and the expiration time
+		 * wouldn't change.
+		 *
+		 * We have to use the interface's timer.  Attempts to
+		 * schedule a suspend for the device would fail because
+		 * the interface is still active.
+		 */
+		if (intf->dev.power.timer_expires == 0 ||
+				round_jiffies_up(last_busy) !=
+				round_jiffies_up(jiffies)) {
+			status = pm_schedule_suspend(&intf->dev,
+					jiffies_to_msecs(
+					round_jiffies_up_relative(
+						udev->autosuspend_delay)));
+		}
+	}
 	dev_vdbg(&intf->dev, "%s: cnt %d -> %d\n",
 			__func__, atomic_read(&intf->dev.power.usage_count),
 			status);
@@ -1590,7 +1554,7 @@ void usb_autopm_put_interface_no_suspend(struct usb_interface *intf)
 {
 	struct usb_device	*udev = interface_to_usbdev(intf);
 
-	usb_mark_last_busy(udev);
+	udev->last_busy = jiffies;
 	atomic_dec(&intf->pm_usage_cnt);
 	pm_runtime_put_noidle(&intf->dev);
 }
@@ -1648,9 +1612,18 @@ EXPORT_SYMBOL_GPL(usb_autopm_get_interface);
  */
 int usb_autopm_get_interface_async(struct usb_interface *intf)
 {
-	int	status;
+	int		status = 0;
+	enum rpm_status	s;
 
-	status = pm_runtime_get(&intf->dev);
+	/* Don't request a resume unless the interface is already suspending
+	 * or suspended.  Doing so would force a running suspend timer to be
+	 * cancelled.
+	 */
+	pm_runtime_get_noresume(&intf->dev);
+	s = ACCESS_ONCE(intf->dev.power.runtime_status);
+	if (s == RPM_SUSPENDING || s == RPM_SUSPENDED)
+		status = pm_request_resume(&intf->dev);
+
 	if (status < 0 && status != -EINPROGRESS)
 		pm_runtime_put_noidle(&intf->dev);
 	else
@@ -1658,7 +1631,7 @@ int usb_autopm_get_interface_async(struct usb_interface *intf)
 	dev_vdbg(&intf->dev, "%s: cnt %d -> %d\n",
 			__func__, atomic_read(&intf->dev.power.usage_count),
 			status);
-	if (status > 0 || status == -EINPROGRESS)
+	if (status > 0)
 		status = 0;
 	return status;
 }
@@ -1677,7 +1650,7 @@ void usb_autopm_get_interface_no_resume(struct usb_interface *intf)
 {
 	struct usb_device	*udev = interface_to_usbdev(intf);
 
-	usb_mark_last_busy(udev);
+	udev->last_busy = jiffies;
 	atomic_inc(&intf->pm_usage_cnt);
 	pm_runtime_get_noresume(&intf->dev);
 }
@@ -1688,6 +1661,7 @@ static int autosuspend_check(struct usb_device *udev)
 {
 	int			w, i;
 	struct usb_interface	*intf;
+	unsigned long		suspend_time, j;
 
 	/* Fail if autosuspend is disabled, or any interfaces are in use, or
 	 * any interface drivers require remote wakeup but it isn't available.
@@ -1727,72 +1701,95 @@ static int autosuspend_check(struct usb_device *udev)
 		return -EOPNOTSUPP;
 	}
 	udev->do_remote_wakeup = w;
+
+	/* If everything is okay but the device hasn't been idle for long
+	 * enough, queue a delayed autosuspend request.
+	 */
+	j = ACCESS_ONCE(jiffies);
+	suspend_time = udev->last_busy + udev->autosuspend_delay;
+	if (time_before(j, suspend_time)) {
+		pm_schedule_suspend(&udev->dev, jiffies_to_msecs(
+				round_jiffies_up_relative(suspend_time - j)));
+		return -EAGAIN;
+	}
 	return 0;
 }
 
-int usb_runtime_suspend(struct device *dev)
+static int usb_runtime_suspend(struct device *dev)
 {
-	struct usb_device	*udev = to_usb_device(dev);
-	int			status;
+	int	status = 0;
 
 	/* A USB device can be suspended if it passes the various autosuspend
 	 * checks.  Runtime suspend for a USB device means suspending all the
 	 * interfaces and then the device itself.
 	 */
-	if (autosuspend_check(udev) != 0)
-		return -EAGAIN;
+	if (is_usb_device(dev)) {
+		struct usb_device	*udev = to_usb_device(dev);
 
-	status = usb_suspend_both(udev, PMSG_AUTO_SUSPEND);
+		if (autosuspend_check(udev) != 0)
+			return -EAGAIN;
 
-	/* Allow a retry if autosuspend failed temporarily */
-	if (status == -EAGAIN || status == -EBUSY)
-		usb_mark_last_busy(udev);
+		status = usb_suspend_both(udev, PMSG_AUTO_SUSPEND);
 
-	/* The PM core reacts badly unless the return code is 0,
-	 * -EAGAIN, or -EBUSY, so always return -EBUSY on an error.
-	 */
-	if (status != 0)
-		return -EBUSY;
+		/* If an interface fails the suspend, adjust the last_busy
+		 * time so that we don't get another suspend attempt right
+		 * away.
+		 */
+		if (status) {
+			udev->last_busy = jiffies +
+					(udev->autosuspend_delay == 0 ?
+						HZ/2 : 0);
+		}
+
+		/* Prevent the parent from suspending immediately after */
+		else if (udev->parent)
+			udev->parent->last_busy = jiffies;
+	}
+
+	/* Runtime suspend for a USB interface doesn't mean anything. */
 	return status;
 }
 
-int usb_runtime_resume(struct device *dev)
+static int usb_runtime_resume(struct device *dev)
 {
-	struct usb_device	*udev = to_usb_device(dev);
-	int			status;
-
 	/* Runtime resume for a USB device means resuming both the device
 	 * and all its interfaces.
 	 */
-	status = usb_resume_both(udev, PMSG_AUTO_RESUME);
-	return status;
-}
+	if (is_usb_device(dev)) {
+		struct usb_device	*udev = to_usb_device(dev);
+		int			status;
 
-int usb_runtime_idle(struct device *dev)
-{
-	struct usb_device	*udev = to_usb_device(dev);
+		status = usb_resume_both(udev, PMSG_AUTO_RESUME);
+		udev->last_busy = jiffies;
+		return status;
+	}
 
-	/* An idle USB device can be suspended if it passes the various
-	 * autosuspend checks.
-	 */
-	if (autosuspend_check(udev) == 0)
-		pm_runtime_autosuspend(dev);
+	/* Runtime resume for a USB interface doesn't mean anything. */
 	return 0;
 }
 
-int usb_set_usb2_hardware_lpm(struct usb_device *udev, int enable)
+static int usb_runtime_idle(struct device *dev)
 {
-	struct usb_hcd *hcd = bus_to_hcd(udev->bus);
-	int ret = -EPERM;
+	/* An idle USB device can be suspended if it passes the various
+	 * autosuspend checks.  An idle interface can be suspended at
+	 * any time.
+	 */
+	if (is_usb_device(dev)) {
+		struct usb_device	*udev = to_usb_device(dev);
 
-	if (hcd->driver->set_usb2_hw_lpm) {
-		ret = hcd->driver->set_usb2_hw_lpm(hcd, udev, enable);
-		if (!ret)
-			udev->usb2_hw_lpm_enabled = enable;
+		if (autosuspend_check(udev) != 0)
+			return 0;
 	}
 
-	return ret;
+	pm_runtime_suspend(dev);
+	return 0;
 }
+
+static const struct dev_pm_ops usb_bus_pm_ops = {
+	.runtime_suspend =	usb_runtime_suspend,
+	.runtime_resume =	usb_runtime_resume,
+	.runtime_idle =		usb_runtime_idle,
+};
 
 #endif /* CONFIG_USB_SUSPEND */
 
@@ -1800,4 +1797,7 @@ struct bus_type usb_bus_type = {
 	.name =		"usb",
 	.match =	usb_device_match,
 	.uevent =	usb_uevent,
+#ifdef CONFIG_USB_SUSPEND
+	.pm =		&usb_bus_pm_ops,
+#endif
 };

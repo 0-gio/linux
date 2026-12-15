@@ -14,37 +14,32 @@
 #include <net/protocol.h>
 #include <net/xfrm.h>
 
-static struct xfrm_tunnel __rcu *tunnel4_handlers __read_mostly;
-static struct xfrm_tunnel __rcu *tunnel64_handlers __read_mostly;
+static struct xfrm_tunnel *tunnel4_handlers;
+static struct xfrm_tunnel *tunnel64_handlers;
 static DEFINE_MUTEX(tunnel4_mutex);
 
-static inline struct xfrm_tunnel __rcu **fam_handlers(unsigned short family)
+static inline struct xfrm_tunnel **fam_handlers(unsigned short family)
 {
 	return (family == AF_INET) ? &tunnel4_handlers : &tunnel64_handlers;
 }
 
 int xfrm4_tunnel_register(struct xfrm_tunnel *handler, unsigned short family)
 {
-	struct xfrm_tunnel __rcu **pprev;
-	struct xfrm_tunnel *t;
-
+	struct xfrm_tunnel **pprev;
 	int ret = -EEXIST;
 	int priority = handler->priority;
 
 	mutex_lock(&tunnel4_mutex);
 
-	for (pprev = fam_handlers(family);
-	     (t = rcu_dereference_protected(*pprev,
-			lockdep_is_held(&tunnel4_mutex))) != NULL;
-	     pprev = &t->next) {
-		if (t->priority > priority)
+	for (pprev = fam_handlers(family); *pprev; pprev = &(*pprev)->next) {
+		if ((*pprev)->priority > priority)
 			break;
-		if (t->priority == priority)
+		if ((*pprev)->priority == priority)
 			goto err;
 	}
 
 	handler->next = *pprev;
-	rcu_assign_pointer(*pprev, handler);
+	*pprev = handler;
 
 	ret = 0;
 
@@ -57,17 +52,13 @@ EXPORT_SYMBOL(xfrm4_tunnel_register);
 
 int xfrm4_tunnel_deregister(struct xfrm_tunnel *handler, unsigned short family)
 {
-	struct xfrm_tunnel __rcu **pprev;
-	struct xfrm_tunnel *t;
+	struct xfrm_tunnel **pprev;
 	int ret = -ENOENT;
 
 	mutex_lock(&tunnel4_mutex);
 
-	for (pprev = fam_handlers(family);
-	     (t = rcu_dereference_protected(*pprev,
-			lockdep_is_held(&tunnel4_mutex))) != NULL;
-	     pprev = &t->next) {
-		if (t == handler) {
+	for (pprev = fam_handlers(family); *pprev; pprev = &(*pprev)->next) {
+		if (*pprev == handler) {
 			*pprev = handler->next;
 			ret = 0;
 			break;
@@ -82,11 +73,6 @@ int xfrm4_tunnel_deregister(struct xfrm_tunnel *handler, unsigned short family)
 }
 EXPORT_SYMBOL(xfrm4_tunnel_deregister);
 
-#define for_each_tunnel_rcu(head, handler)		\
-	for (handler = rcu_dereference(head);		\
-	     handler != NULL;				\
-	     handler = rcu_dereference(handler->next))	\
-	
 static int tunnel4_rcv(struct sk_buff *skb)
 {
 	struct xfrm_tunnel *handler;
@@ -94,7 +80,7 @@ static int tunnel4_rcv(struct sk_buff *skb)
 	if (!pskb_may_pull(skb, sizeof(struct iphdr)))
 		goto drop;
 
-	for_each_tunnel_rcu(tunnel4_handlers, handler)
+	for (handler = tunnel4_handlers; handler; handler = handler->next)
 		if (!handler->handler(skb))
 			return 0;
 
@@ -105,7 +91,7 @@ drop:
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 static int tunnel64_rcv(struct sk_buff *skb)
 {
 	struct xfrm_tunnel *handler;
@@ -113,7 +99,7 @@ static int tunnel64_rcv(struct sk_buff *skb)
 	if (!pskb_may_pull(skb, sizeof(struct ipv6hdr)))
 		goto drop;
 
-	for_each_tunnel_rcu(tunnel64_handlers, handler)
+	for (handler = tunnel64_handlers; handler; handler = handler->next)
 		if (!handler->handler(skb))
 			return 0;
 
@@ -129,17 +115,17 @@ static void tunnel4_err(struct sk_buff *skb, u32 info)
 {
 	struct xfrm_tunnel *handler;
 
-	for_each_tunnel_rcu(tunnel4_handlers, handler)
+	for (handler = tunnel4_handlers; handler; handler = handler->next)
 		if (!handler->err_handler(skb, info))
 			break;
 }
 
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 static void tunnel64_err(struct sk_buff *skb, u32 info)
 {
 	struct xfrm_tunnel *handler;
 
-	for_each_tunnel_rcu(tunnel64_handlers, handler)
+	for (handler = tunnel64_handlers; handler; handler = handler->next)
 		if (!handler->err_handler(skb, info))
 			break;
 }
@@ -152,7 +138,7 @@ static const struct net_protocol tunnel4_protocol = {
 	.netns_ok	=	1,
 };
 
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 static const struct net_protocol tunnel64_protocol = {
 	.handler	=	tunnel64_rcv,
 	.err_handler	=	tunnel64_err,
@@ -167,7 +153,7 @@ static int __init tunnel4_init(void)
 		printk(KERN_ERR "tunnel4 init: can't add protocol\n");
 		return -EAGAIN;
 	}
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	if (inet_add_protocol(&tunnel64_protocol, IPPROTO_IPV6)) {
 		printk(KERN_ERR "tunnel64 init: can't add protocol\n");
 		inet_del_protocol(&tunnel4_protocol, IPPROTO_IPIP);
@@ -179,7 +165,7 @@ static int __init tunnel4_init(void)
 
 static void __exit tunnel4_fini(void)
 {
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	if (inet_del_protocol(&tunnel64_protocol, IPPROTO_IPV6))
 		printk(KERN_ERR "tunnel64 close: can't remove protocol\n");
 #endif

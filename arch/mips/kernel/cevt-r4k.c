@@ -10,7 +10,6 @@
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
 #include <linux/smp.h>
-#include <linux/irq.h>
 
 #include <asm/smtc_ipi.h>
 #include <asm/time.h>
@@ -32,7 +31,8 @@ static int mips_next_event(unsigned long delta,
 	cnt = read_c0_count();
 	cnt += delta;
 	write_c0_compare(cnt);
-	res = ((int)(read_c0_count() - cnt) >= 0) ? -ETIME : 0;
+	res = ((int)(read_c0_count() - cnt) > 0) ? -ETIME : 0;
+
 	return res;
 }
 
@@ -48,6 +48,18 @@ DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
 int cp0_timer_irq_installed;
 
 #ifndef CONFIG_MIPS_MT_SMTC
+
+#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
+void ra_percpu_event_handler(void)
+{
+	struct clock_event_device *cd;
+	int cpu = smp_processor_id();
+
+	cd = &per_cpu(mips_clockevent_device, cpu);
+	cd->event_handler(cd);
+}
+#endif
+
 
 irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 {
@@ -69,13 +81,13 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 	 * above we now know that the reason we got here must be a timer
 	 * interrupt.  Being the paranoiacs we are we check anyway.
 	 */
+
 	if (!r2 || (read_c0_cause() & (1 << 30))) {
 		/* Clear Count/Compare Interrupt */
 		write_c0_compare(read_c0_compare());
 		cd = &per_cpu(mips_clockevent_device, cpu);
 		cd->event_handler(cd);
 	}
-
 out:
 	return IRQ_HANDLED;
 }
@@ -84,7 +96,7 @@ out:
 
 struct irqaction c0_compare_irqaction = {
 	.handler = c0_compare_interrupt,
-	.flags = IRQF_PERCPU | IRQF_TIMER,
+	.flags = IRQF_DISABLED | IRQF_PERCPU | IRQF_TIMER,
 	.name = "timer",
 };
 
@@ -103,10 +115,19 @@ static int c0_compare_int_pending(void)
 
 /*
  * Compare interrupt can be routed and latched outside the core,
- * so wait up to worst case number of cycle counter ticks for timer interrupt
- * changes to propagate to the cause register.
+ * so a single execution hazard barrier may not be enough to give
+ * it time to clear as seen in the Cause register.  4 time the
+ * pipeline depth seems reasonably conservative, and empirically
+ * works better in configurations with high CPU/bus clock ratios.
  */
-#define COMPARE_INT_SEEN_TICKS 50
+
+#define compare_change_hazard() \
+	do { \
+		irq_disable_hazard(); \
+		irq_disable_hazard(); \
+		irq_disable_hazard(); \
+		irq_disable_hazard(); \
+	} while (0)
 
 int c0_compare_int_usable(void)
 {
@@ -117,12 +138,8 @@ int c0_compare_int_usable(void)
 	 * IP7 already pending?  Try to clear it by acking the timer.
 	 */
 	if (c0_compare_int_pending()) {
-		cnt = read_c0_count();
-		write_c0_compare(cnt);
-		back_to_back_c0_hazard();
-		while (read_c0_count() < (cnt  + COMPARE_INT_SEEN_TICKS))
-			if (!c0_compare_int_pending())
-				break;
+		write_c0_compare(read_c0_count());
+		compare_change_hazard();
 		if (c0_compare_int_pending())
 			return 0;
 	}
@@ -131,7 +148,7 @@ int c0_compare_int_usable(void)
 		cnt = read_c0_count();
 		cnt += delta;
 		write_c0_compare(cnt);
-		back_to_back_c0_hazard();
+		compare_change_hazard();
 		if ((int)(read_c0_count() - cnt) < 0)
 		    break;
 		/* increase delta if the timer was already expired */
@@ -140,17 +157,12 @@ int c0_compare_int_usable(void)
 	while ((int)(read_c0_count() - cnt) <= 0)
 		;	/* Wait for expiry  */
 
-	while (read_c0_count() < (cnt + COMPARE_INT_SEEN_TICKS))
-		if (c0_compare_int_pending())
-			break;
+	compare_change_hazard();
 	if (!c0_compare_int_pending())
 		return 0;
-	cnt = read_c0_count();
-	write_c0_compare(cnt);
-	back_to_back_c0_hazard();
-	while (read_c0_count() < (cnt + COMPARE_INT_SEEN_TICKS))
-		if (!c0_compare_int_pending())
-			break;
+
+	write_c0_compare(read_c0_count());
+	compare_change_hazard();
 	if (c0_compare_int_pending())
 		return 0;
 
@@ -161,6 +173,8 @@ int c0_compare_int_usable(void)
 }
 
 #ifndef CONFIG_MIPS_MT_SMTC
+
+extern void ra_systick_event_broadcast(const struct cpumask *mask);
 
 int __cpuinit r4k_clockevent_init(void)
 {
@@ -185,21 +199,25 @@ int __cpuinit r4k_clockevent_init(void)
 
 	cd = &per_cpu(mips_clockevent_device, cpu);
 
-	cd->name		= "MIPS";
 	cd->features		= CLOCK_EVT_FEAT_ONESHOT;
 
-	clockevent_set_clock(cd, mips_hpt_frequency);
+#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
+	cd->features		= cd->features | CLOCK_EVT_FEAT_DUMMY;
+	cd->broadcast		= ra_systick_event_broadcast;
+#endif
 
 	/* Calculate the min / max delta */
+	cd->name		= "MIPS";
+	clockevent_set_clock(cd, mips_hpt_frequency);
 	cd->max_delta_ns	= clockevent_delta2ns(0x7fffffff, cd);
 	cd->min_delta_ns	= clockevent_delta2ns(0x300, cd);
-
 	cd->rating		= 300;
 	cd->irq			= irq;
 	cd->cpumask		= cpumask_of(cpu);
 	cd->set_next_event	= mips_next_event;
 	cd->set_mode		= mips_set_clock_mode;
 	cd->event_handler	= mips_event_handler;
+
 
 	clockevents_register_device(cd);
 

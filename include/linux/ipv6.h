@@ -9,9 +9,6 @@
 
 #define IPV6_MIN_MTU	1280
 
-#ifndef IPV6_EXPORT_NDISC_MOBIT
-#define IPV6_EXPORT_NDISC_MOBIT
-#endif
 /*
  *	Advanced API
  *	source interface/address selection, source routing, etc...
@@ -129,7 +126,7 @@ struct ipv6hdr {
 
 	struct	in6_addr	saddr;
 	struct	in6_addr	daddr;
-} __packed;
+};
 
 #ifdef __KERNEL__
 /*
@@ -175,14 +172,6 @@ struct ipv6_devconf {
 	__s32		disable_ipv6;
 	__s32		accept_dad;
 	__s32		force_tllao;
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	__s32		ndisc_mbit;
-	__s32		ndisc_obit;
-#endif
-#if 1/*  by Huangwenzhong, 03Apr14 */
-	__u8		slaac_addr[128];
-#endif
-	__u8		default_gateway[128];
 	void		*sysctl;
 };
 
@@ -224,12 +213,6 @@ enum {
 	DEVCONF_DISABLE_IPV6,
 	DEVCONF_ACCEPT_DAD,
 	DEVCONF_FORCE_TLLAO,
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	DEVCONF_NDISC_MBIT,
-	DEVCONF_NDISC_OBIT,
-#endif
-	DEVCONF_SLAAC_ADDR,
-	DEVCONF_DEFAULT_GATEWAY,
 	DEVCONF_MAX
 };
 
@@ -358,9 +341,7 @@ struct ipv6_pinfo {
 				odstopts:1,
                                 rxflow:1,
 				rxtclass:1,
-				rxpmtu:1,
-				rxorigdstaddr:1;
-				/* 2 bits hole */
+				rxpmtu:1;
 		} bits;
 		__u16		all;
 	} rxopt;
@@ -381,7 +362,7 @@ struct ipv6_pinfo {
 
 	__u32			dst_cookie;
 
-	struct ipv6_mc_socklist	__rcu *ipv6_mc_list;
+	struct ipv6_mc_socklist	*ipv6_mc_list;
 	struct ipv6_ac_socklist	*ipv6_ac_list;
 	struct ipv6_fl_socklist *ipv6_fl_list;
 
@@ -421,7 +402,7 @@ struct tcp6_sock {
 
 extern int inet6_sk_rebuild_header(struct sock *sk);
 
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 static inline struct ipv6_pinfo * inet6_sk(const struct sock *__sk)
 {
 	return inet_sk(__sk)->pinet6;
@@ -532,7 +513,7 @@ static inline struct raw6_sock *raw6_sk(const struct sock *sk)
 #define inet6_rcv_saddr(__sk)	NULL
 #define tcp_twsk_ipv6only(__sk)		0
 #define inet_v6_ipv6only(__sk)		0
-#endif /* IS_ENABLED(CONFIG_IPV6) */
+#endif /* defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE) */
 
 #define INET6_MATCH(__sk, __net, __hash, __saddr, __daddr, __ports, __dif)\
 	(((__sk)->sk_hash == (__hash)) && sock_net((__sk)) == (__net)	&& \

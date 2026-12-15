@@ -12,7 +12,6 @@
 #define _ASM_CHECKSUM_H
 
 #include <linux/in6.h>
-#include <linux/unaligned/packed_struct.h>
 
 #include <asm/uaccess.h>
 
@@ -105,30 +104,26 @@ static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 	const unsigned int *stop = word + ihl;
 	unsigned int csum;
 	int carry;
-	unsigned int w;
 
-	csum = __get_unaligned_cpu32(word++);
-
-	w = __get_unaligned_cpu32(word++);
-	csum += w;
-	carry = (csum < w);
+	csum = word[0];
+	csum += word[1];
+	carry = (csum < word[1]);
 	csum += carry;
 
-	w = __get_unaligned_cpu32(word++);
-	csum += w;
-	carry = (csum < w);
+	csum += word[2];
+	carry = (csum < word[2]);
 	csum += carry;
 
-	w = __get_unaligned_cpu32(word++);
-	csum += w;
-	carry = (csum < w);
+	csum += word[3];
+	carry = (csum < word[3]);
 	csum += carry;
 
+	word += 4;
 	do {
-		w = __get_unaligned_cpu32(word++);
-		csum += w;
-		carry = (csum < w);
+		csum += *word;
+		carry = (csum < *word);
 		csum += carry;
+		word++;
 	} while (word != stop);
 
 	return csum_fold(csum);

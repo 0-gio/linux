@@ -36,38 +36,23 @@
 #include <asm/irq.h>
 #include <asm/uaccess.h>
 
-#include "mdio-boardinfo.h"
-
 /**
- * mdiobus_alloc_size - allocate a mii_bus structure
- * @size: extra amount of memory to allocate for private storage.
- * If non-zero, then bus->priv is points to that memory.
+ * mdiobus_alloc - allocate a mii_bus structure
  *
  * Description: called by a bus driver to allocate an mii_bus
  * structure to fill in.
  */
-struct mii_bus *mdiobus_alloc_size(size_t size)
+struct mii_bus *mdiobus_alloc(void)
 {
 	struct mii_bus *bus;
-	size_t aligned_size = ALIGN(sizeof(*bus), NETDEV_ALIGN);
-	size_t alloc_size;
 
-	/* If we alloc extra space, it should be aligned */
-	if (size)
-		alloc_size = aligned_size + size;
-	else
-		alloc_size = sizeof(*bus);
-
-	bus = kzalloc(alloc_size, GFP_KERNEL);
-	if (bus) {
+	bus = kzalloc(sizeof(*bus), GFP_KERNEL);
+	if (bus != NULL)
 		bus->state = MDIOBUS_ALLOCATED;
-		if (size)
-			bus->priv = (void *)bus + aligned_size;
-	}
 
 	return bus;
 }
-EXPORT_SYMBOL(mdiobus_alloc_size);
+EXPORT_SYMBOL(mdiobus_alloc);
 
 /**
  * mdiobus_release - mii_bus device release callback
@@ -194,32 +179,14 @@ void mdiobus_free(struct mii_bus *bus)
 }
 EXPORT_SYMBOL(mdiobus_free);
 
-static void mdiobus_setup_phydev_from_boardinfo(struct mii_bus *bus,
-						struct phy_device *phydev,
-						struct mdio_board_info *bi)
-{
-	if (strcmp(bus->id, bi->bus_id) ||
-	    bi->phy_addr != phydev->addr)
-		return;
-
-	phydev->dev.platform_data = (void *) bi->platform_data;
-}
-
 struct phy_device *mdiobus_scan(struct mii_bus *bus, int addr)
 {
 	struct phy_device *phydev;
-	struct mdio_board_entry *be;
 	int err;
 
 	phydev = get_phy_device(bus, addr);
 	if (IS_ERR(phydev) || phydev == NULL)
 		return phydev;
-
-	mutex_lock(&__mdio_board_lock);
-	list_for_each_entry(be, &__mdio_board_list, list)
-		mdiobus_setup_phydev_from_boardinfo(bus, phydev,
-						    &be->board_info);
-	mutex_unlock(&__mdio_board_lock);
 
 	err = phy_device_register(phydev);
 	if (err) {

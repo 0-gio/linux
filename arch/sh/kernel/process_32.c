@@ -21,7 +21,6 @@
 #include <linux/fs.h>
 #include <linux/ftrace.h>
 #include <linux/hw_breakpoint.h>
-#include <linux/prefetch.h>
 #include <asm/uaccess.h>
 #include <asm/mmu_context.h>
 #include <asm/system.h>
@@ -70,7 +69,7 @@ void show_regs(struct pt_regs * regs)
 /*
  * Create a kernel thread
  */
-__noreturn void kernel_thread_helper(void *arg, int (*fn)(void *))
+ATTRIB_NORET void kernel_thread_helper(void *arg, int (*fn)(void *))
 {
 	do_exit(fn(arg));
 }
@@ -102,6 +101,8 @@ EXPORT_SYMBOL(kernel_thread);
 void start_thread(struct pt_regs *regs, unsigned long new_pc,
 		  unsigned long new_sp)
 {
+	set_fs(USER_DS);
+
 	regs->pr = 0;
 	regs->sr = SR_FD;
 	regs->pc = new_pc;

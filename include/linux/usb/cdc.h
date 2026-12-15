@@ -34,6 +34,7 @@
 #define USB_CDC_PROTO_EEM			7
 
 #define USB_CDC_NCM_PROTO_NTB			1
+#define USB_CDC_MBIM_PROTO_NTB			2
 
 /*-------------------------------------------------------------------------*/
 
@@ -91,7 +92,7 @@ struct usb_cdc_acm_descriptor {
 
 #define USB_CDC_COMM_FEATURE	0x01
 #define USB_CDC_CAP_LINE	0x02
-#define USB_CDC_CAP_BRK		0x04
+#define USB_CDC_CAP_BRK	0x04
 #define USB_CDC_CAP_NOTIFY	0x08
 
 /* "Union Functional Descriptor" from CDC spec 5.2.3.8 */
@@ -197,14 +198,12 @@ struct usb_cdc_mbim_desc {
 	__u8	bDescriptorSubType;
 
 	__le16	bcdMBIMVersion;
-	__le16  wMaxControlMessage;
-	__u8    bNumberFilters;
-	__u8    bMaxFilterSize;
-	__le16  wMaxSegmentSize;
-	__u8    bmNetworkCapabilities;
+	__le16	wMaxControlMessage;
+	__u8	bNumberFilters;
+	__u8	bMaxFilterSize;
+	__le16	wMaxSegmentSize;
+	__u8	bmNetworkCapabilities;
 } __attribute__ ((packed));
-
-
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -349,6 +348,11 @@ struct usb_cdc_ncm_nth32 {
 #define USB_CDC_NCM_NDP16_NOCRC_SIGN	0x304D434E /* NCM0 */
 #define USB_CDC_NCM_NDP32_CRC_SIGN	0x316D636E /* ncm1 */
 #define USB_CDC_NCM_NDP32_NOCRC_SIGN	0x306D636E /* ncm0 */
+
+#define USB_CDC_MBIM_NDP16_IPS_SIGN	0x00535049 /* IPS<sessionID> : IPS0 for now */
+#define USB_CDC_MBIM_NDP32_IPS_SIGN	0x00737069 /* ips<sessionID> : ips0 for now */
+#define USB_CDC_MBIM_NDP16_DSS_SIGN	0x00535344 /* DSS<sessionID> */
+#define USB_CDC_MBIM_NDP32_DSS_SIGN	0x00737364 /* dss<sessionID> */
 
 /* 16-bit NCM Datagram Pointer Entry */
 struct usb_cdc_ncm_dpe16 {

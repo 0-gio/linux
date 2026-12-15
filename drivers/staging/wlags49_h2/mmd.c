@@ -4,7 +4,7 @@
 *
 * FILE	  : mmd.c
 *
-* DATE    : $Date: 2004/07/23 11:57:45 $   $Revision: 1.4 $
+* DATE    : $Date: 2014/05/07 $   $Revision: #1 $
 * Original: 2004/05/28 14:05:35    Revision: 1.32      Tag: hcf7_t20040602_01
 * Original: 2004/05/13 15:31:45    Revision: 1.30      Tag: hcf7_t7_20040513_01
 * Original: 2004/04/15 09:24:42    Revision: 1.25      Tag: hcf7_t7_20040415_01
@@ -35,7 +35,7 @@
 * software indicates your acceptance of these terms and conditions.  If you do
 * not agree with these terms and conditions, do not use the software.
 *
-* COPYRIGHT Â© 2001 - 2004	by Agere Systems Inc.	All Rights Reserved
+* COPYRIGHT © 2001 - 2004	by Agere Systems Inc.	All Rights Reserved
 * All rights reserved.
 *
 * Redistribution and use in source or binary forms, with or without

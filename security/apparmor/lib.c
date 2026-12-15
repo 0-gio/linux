@@ -12,13 +12,11 @@
  * License.
  */
 
-#include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/vmalloc.h>
 
 #include "include/audit.h"
-#include "include/apparmor.h"
 
 
 /**

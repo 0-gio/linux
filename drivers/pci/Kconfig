@@ -40,23 +40,6 @@ config PCI_STUB
 
 	  When in doubt, say N.
 
-config XEN_PCIDEV_FRONTEND
-        tristate "Xen PCI Frontend"
-        depends on PCI && X86 && XEN
-        select HOTPLUG
-        select PCI_XEN
-	select XEN_XENBUS_FRONTEND
-        default y
-        help
-          The PCI device frontend driver allows the kernel to import arbitrary
-          PCI devices from a PCI backend to support PCI driver domains.
-
-config PCI_DISABLE_COMMON_QUIRKS
-	bool "PCI disable common quirks"
-	depends on PCI
-	help
-	  If you don't know what to do here, say N.
-
 config HT_IRQ
 	bool "Interrupts on hypertransport devices"
 	default y
@@ -66,13 +49,9 @@ config HT_IRQ
 
 	   If unsure say Y.
 
-config PCI_ATS
-	bool
-
 config PCI_IOV
 	bool "PCI IOV support"
 	depends on PCI
-	select PCI_ATS
 	help
 	  I/O Virtualization is a PCI feature supported by some devices
 	  which allows them to create virtual devices which share their
@@ -80,36 +59,9 @@ config PCI_IOV
 
 	  If unsure, say N.
 
-config PCI_PRI
-	bool "PCI PRI support"
-	depends on PCI
-	select PCI_ATS
-	help
-	  PRI is the PCI Page Request Interface. It allows PCI devices that are
-	  behind an IOMMU to recover from page faults.
-
-	  If unsure, say N.
-
-config PCI_PASID
-	bool "PCI PASID support"
-	depends on PCI
-	select PCI_ATS
-	help
-	  Process Address Space Identifiers (PASIDs) can be used by PCI devices
-	  to access more than one IO address space at the same time. To make
-	  use of this feature an IOMMU is required which also supports PASIDs.
-	  Select this option if you have such an IOMMU and want to compile the
-	  driver for it into your kernel.
-
-	  If unsure, say N.
-
 config PCI_IOAPIC
-	tristate "PCI IO-APIC hotplug support" if X86
+	bool
 	depends on PCI
 	depends on ACPI
 	depends on HOTPLUG
-	default !X86
-
-config PCI_LABEL
-	def_bool y if (DMI || ACPI)
-	select NLS
+	default y

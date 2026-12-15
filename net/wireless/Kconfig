@@ -1,5 +1,5 @@
 config WIRELESS_EXT
-	bool "Wireless extensions"
+	bool
 
 config WEXT_CORE
 	def_bool y
@@ -11,10 +11,10 @@ config WEXT_PROC
 	depends on WEXT_CORE
 
 config WEXT_SPY
-	bool "WEXT_SPY"
+	bool
 
 config WEXT_PRIV
-	bool "WEXT_PRIV"
+	bool
 
 config CFG80211
 	tristate "cfg80211 - wireless configuration API"
@@ -95,7 +95,7 @@ config CFG80211_DEBUGFS
 	  If unsure, say N.
 
 config CFG80211_INTERNAL_REGDB
-	bool "use statically compiled regulatory rules database" if EXPERT
+	bool "use statically compiled regulatory rules database" if EMBEDDED
 	default n
 	depends on CFG80211
 	---help---
@@ -121,16 +121,15 @@ config CFG80211_WEXT
 
 config WIRELESS_EXT_SYSFS
 	bool "Wireless extensions sysfs files"
+	default y
 	depends on WEXT_CORE && SYSFS
 	help
 	  This option enables the deprecated wireless statistics
 	  files in /sys/class/net/*/wireless/. The same information
 	  is available via the ioctls as well.
 
-	  Say N. If you know you have ancient tools requiring it,
-	  like very old versions of hal (prior to 0.5.12 release),
-	  say Y and update the tools as soon as possible as this
-	  option will be removed soon.
+	  Say Y if you have programs using it, like old versions of
+	  hal.
 
 config LIB80211
 	tristate "Common routines for IEEE802.11 drivers"
@@ -143,13 +142,13 @@ config LIB80211
 	  you want this built into your kernel.
 
 config LIB80211_CRYPT_WEP
-	tristate "LIB80211_CRYPT_WEP"
+	tristate
 
 config LIB80211_CRYPT_CCMP
-	tristate "LIB80211_CRYPT_CCMP"
+	tristate
 
 config LIB80211_CRYPT_TKIP
-	tristate "LIB80211_CRYPT_TKIP"
+	tristate
 
 config LIB80211_DEBUG
 	bool "lib80211 debugging messages"

@@ -10,9 +10,6 @@
 #ifndef __ASM_ARM_LOCALTIMER_H
 #define __ASM_ARM_LOCALTIMER_H
 
-#include <linux/errno.h>
-#include <linux/interrupt.h>
-
 struct clock_event_device;
 
 /*
@@ -20,38 +17,47 @@ struct clock_event_device;
  */
 void percpu_timer_setup(void);
 
+/*
+ * Called from assembly, this is the local timer IRQ handler
+ */
+asmlinkage void do_local_timer(struct pt_regs *);
+
+
 #ifdef CONFIG_LOCAL_TIMERS
 
 #ifdef CONFIG_HAVE_ARM_TWD
 
 #include "smp_twd.h"
 
-#define local_timer_stop(c)	twd_timer_stop((c))
+#define local_timer_ack()	twd_timer_ack()
+#define local_timer_stop()	twd_timer_stop()
 
 #else
 
 /*
- * Stop the local timer
+ * Platform provides this to acknowledge a local timer IRQ.
+ * Returns true if the local timer IRQ is to be processed.
  */
-void local_timer_stop(struct clock_event_device *);
+int local_timer_ack(void);
+
+/*
+ * Stop a local timer interrupt.
+ */
+void local_timer_stop(void);
 
 #endif
 
 /*
  * Setup a local timer interrupt for a CPU.
  */
-int local_timer_setup(struct clock_event_device *);
+void local_timer_setup(struct clock_event_device *);
 
 #else
 
-static inline int local_timer_setup(struct clock_event_device *evt)
+static inline void local_timer_stop(void)
 {
-	return -ENXIO;
 }
 
-static inline void local_timer_stop(struct clock_event_device *evt)
-{
-}
 #endif
 
 #endif

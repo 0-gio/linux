@@ -56,7 +56,7 @@
 /* do_probe module parameter Enable this code */
 /* Probe code is very useful for understanding how the hardware works */
 /* Use it with various combinations of TT_LEN, RX_LEN */
-/* Strongly recommended, disable if the probe fails on your machine */
+/* Strongly recomended, disable if the probe fails on your machine */
 /* and send me <james@fishsoup.dhs.org> the output of dmesg */
 #define USE_PROBE 1
 #undef  USE_PROBE
@@ -152,7 +152,6 @@
 #include <linux/delay.h>
 #include <linux/slab.h>
 #include <linux/init.h>
-#include <linux/interrupt.h>
 #include <linux/pci.h>
 #include <linux/rtnetlink.h>
 
@@ -197,7 +196,7 @@ static char *driver_name = DRIVER_NAME;
 
 static int max_baud = 4000000;
 #ifdef USE_PROBE
-static bool do_probe = false;
+static int do_probe = 0;
 #endif
 
 
@@ -218,7 +217,7 @@ toshoboe_checkfcs (unsigned char *buf, int len)
   for (i = 0; i < len; ++i)
     fcs.value = irda_fcs (fcs.value, *(buf++));
 
-  return fcs.value == GOOD_FCS;
+  return (fcs.value == GOOD_FCS);
 }
 
 /***********************************************************************/
@@ -760,7 +759,7 @@ toshoboe_maketestpacket (unsigned char *buf, int badcrc, int fir)
   if (fir)
     {
       memset (buf, 0, TT_LEN);
-      return TT_LEN;
+      return (TT_LEN);
     }
 
   fcs.value = INIT_FCS;
@@ -819,9 +818,9 @@ toshoboe_probe (struct toshoboe_cb *self)
 {
   int i, j, n;
 #ifdef USE_MIR
-  static const int bauds[] = { 9600, 115200, 4000000, 1152000 };
+  int bauds[] = { 9600, 115200, 4000000, 1152000 };
 #else
-  static const int bauds[] = { 9600, 115200, 4000000 };
+  int bauds[] = { 9600, 115200, 4000000 };
 #endif
   unsigned long flags;
 

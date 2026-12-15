@@ -27,12 +27,16 @@
 #define HUB_GET_TT_STATE	10
 #define HUB_STOP_TT		11
 
+#if defined(CONFIG_USB_MT7621_XHCI_HCD) || defined(CONFIG_USB_MT7621_XHCI_HCD_MODULE)
+#define HUB_SET_DEPTH		12
+
 /*
  * Hub class additional requests defined by USB 3.0 spec
  * See USB 3.0 spec Table 10-6
  */
 #define HUB_SET_DEPTH		12
 #define HUB_GET_PORT_ERR_COUNT	13
+#endif // CONFIG_USB_MT7621_XHCI_HCD
 
 /*
  * Hub Class feature numbers
@@ -61,6 +65,13 @@
 #define USB_PORT_FEAT_TEST              21
 #define USB_PORT_FEAT_INDICATOR         22
 #define USB_PORT_FEAT_C_PORT_L1         23
+#if defined(CONFIG_USB_MT7621_XHCI_HCD) || defined(CONFIG_USB_MT7621_XHCI_HCD_MODULE)
+#define USB_PORT_FEAT_C_PORT_LINK_STATE		25
+#define USB_PORT_FEAT_C_PORT_CONFIG_ERROR 	26
+#define USB_PORT_FEAT_PORT_REMOTE_WAKE_MASK 	27
+#define USB_PORT_FEAT_BH_PORT_RESET     	28
+#define USB_PORT_FEAT_C_BH_PORT_RESET   	29
+#define USB_PORT_FEAT_FORCE_LINKPM_ACCEPT 	30
 
 /*
  * Port feature selectors added by USB 3.0 spec.
@@ -69,12 +80,21 @@
 #define USB_PORT_FEAT_LINK_STATE		5
 #define USB_PORT_FEAT_U1_TIMEOUT		23
 #define USB_PORT_FEAT_U2_TIMEOUT		24
-#define USB_PORT_FEAT_C_PORT_LINK_STATE		25
-#define USB_PORT_FEAT_C_PORT_CONFIG_ERROR	26
+#define USB_PORT_FEAT_C_LINK_STATE		25
+#define USB_PORT_FEAT_C_CONFIG_ERR		26
 #define USB_PORT_FEAT_REMOTE_WAKE_MASK		27
 #define USB_PORT_FEAT_BH_PORT_RESET		28
 #define USB_PORT_FEAT_C_BH_PORT_RESET		29
 #define USB_PORT_FEAT_FORCE_LINKPM_ACCEPT	30
+
+#define USB_PORT_LPM_TIMEOUT(p)			(((p) & 0xff) << 8)
+
+/* USB 3.0 hub remote wake mask bits, see table 10-14 */
+#define USB_PORT_FEAT_REMOTE_WAKE_CONNECT	(1 << 8)
+#define USB_PORT_FEAT_REMOTE_WAKE_DISCONNECT	(1 << 9)
+#define USB_PORT_FEAT_REMOTE_WAKE_OVER_CURRENT	(1 << 10)
+
+#endif // CONFIG_USB_MT7621_XHCI_HCD
 
 /*
  * Hub Status and Hub Change results
@@ -103,6 +123,7 @@ struct usb_port_status {
 #define USB_PORT_STAT_INDICATOR         0x1000
 /* bits 13 to 15 are reserved */
 
+#if defined(CONFIG_USB_MT7621_XHCI_HCD) || defined(CONFIG_USB_MT7621_XHCI_HCD_MODULE)
 /*
  * Additions to wPortStatus bit field from USB 3.0
  * See USB 3.0 spec Table 10-10
@@ -140,12 +161,24 @@ struct usb_port_status {
  * See USB 2.0 spec Table 11-22 and USB 2.0 LPM ECN Table-4.10
  * Bits 0 to 5 shown, bits 6 to 15 are reserved
  */
+#else
+#define USB_PORT_STAT_SUPER_SPEED	0x8000	/* Linux-internal */
+
+/*
+ * wPortChange bit field
+ * See USB 2.0 spec Table 11-22
+ * Bits 0 to 4 shown, bits 5 to 15 are reserved
+ */
+#endif // CONFIG_USB_MT7621_XHCI_HCD
+
 #define USB_PORT_STAT_C_CONNECTION	0x0001
 #define USB_PORT_STAT_C_ENABLE		0x0002
 #define USB_PORT_STAT_C_SUSPEND		0x0004
 #define USB_PORT_STAT_C_OVERCURRENT	0x0008
 #define USB_PORT_STAT_C_RESET		0x0010
 #define USB_PORT_STAT_C_L1		0x0020
+
+#if defined(CONFIG_USB_MT7621_XHCI_HCD) || defined(CONFIG_USB_MT7621_XHCI_HCD_MODULE)
 /*
  * USB 3.0 wPortChange bit fields
  * See USB 3.0 spec Table 10-11
@@ -172,6 +205,17 @@ struct usb_port_status {
 
 #define HUB_CHAR_TTTT		0x0060 /* TT Think Time mask */
 #define HUB_CHAR_PORTIND	0x0080 /* per-port indicators (LEDs) */
+#else
+/*
+ * wHubCharacteristics (masks)
+ * See USB 2.0 spec Table 11-13, offset 3
+ */
+#define HUB_CHAR_LPSM		0x0003 /* D1 .. D0 */
+#define HUB_CHAR_COMPOUND	0x0004 /* D2       */
+#define HUB_CHAR_OCPM		0x0018 /* D4 .. D3 */
+#define HUB_CHAR_TTTT           0x0060 /* D6 .. D5 */
+#define HUB_CHAR_PORTIND        0x0080 /* D7       */
+#endif // CONFIG_USB_MT7621_XHCI_HCD
 
 struct usb_hub_status {
 	__le16 wHubStatus;
@@ -196,8 +240,9 @@ struct usb_hub_status {
  */
 
 #define USB_DT_HUB			(USB_TYPE_CLASS | 0x09)
-#define USB_DT_SS_HUB			(USB_TYPE_CLASS | 0x0a)
 #define USB_DT_HUB_NONVAR_SIZE		7
+#if defined(CONFIG_USB_MT7621_XHCI_HCD) || defined(CONFIG_USB_MT7621_XHCI_HCD_MODULE)
+#define USB_DT_SS_HUB			(USB_TYPE_CLASS | 0x0a)
 #define USB_DT_SS_HUB_SIZE              12
 
 /*
@@ -210,6 +255,7 @@ struct usb_hub_status {
 #define USB_HUB_PR_HS_SINGLE_TT	1 /* Hi-speed hub with single TT */
 #define USB_HUB_PR_HS_MULTI_TT	2 /* Hi-speed hub with multiple TT */
 #define USB_HUB_PR_SS		3 /* Super speed hub */
+#endif // CONFIG_USB_MT7621_XHCI_HCD
 
 struct usb_hub_descriptor {
 	__u8  bDescLength;
@@ -218,7 +264,7 @@ struct usb_hub_descriptor {
 	__le16 wHubCharacteristics;
 	__u8  bPwrOn2PwrGood;
 	__u8  bHubContrCurrent;
-
+#if defined(CONFIG_USB_MT7621_XHCI_HCD) || defined(CONFIG_USB_MT7621_XHCI_HCD_MODULE)
 	/* 2.0 and 3.0 hubs differ here */
 	union {
 		struct {
@@ -233,6 +279,11 @@ struct usb_hub_descriptor {
 			__u16 DeviceRemovable;
 		}  __attribute__ ((packed)) ss;
 	} u;
+#else
+		/* add 1 bit for hub status change; round to bytes */
+	__u8  DeviceRemovable[(USB_MAXCHILDREN + 1 + 7) / 8];
+	__u8  PortPwrCtrlMask[(USB_MAXCHILDREN + 1 + 7) / 8];
+#endif // CONFIG_USB_MT7621_XHCI_HCD
 } __attribute__ ((packed));
 
 /* port indicator status selectors, tables 11-7 and 11-25 */

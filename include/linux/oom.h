@@ -24,6 +24,9 @@
 #include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/nodemask.h>
+#if defined(CONFIG_SHRINK_PAGECACHE)
+#include <linux/fs.h>
+#endif
 
 struct zonelist;
 struct notifier_block;
@@ -40,10 +43,7 @@ enum oom_constraint {
 	CONSTRAINT_MEMCG,
 };
 
-extern void compare_swap_oom_score_adj(int old_val, int new_val);
-extern int test_set_oom_score_adj(int new_val);
-
-extern unsigned int oom_badness(struct task_struct *p, struct mem_cgroup *memcg,
+extern unsigned int oom_badness(struct task_struct *p, struct mem_cgroup *mem,
 			const nodemask_t *nodemask, unsigned long totalpages);
 extern int try_set_zonelist_oom(struct zonelist *zonelist, gfp_t gfp_flags);
 extern void clear_zonelist_oom(struct zonelist *zonelist, gfp_t gfp_flags);
@@ -65,11 +65,20 @@ static inline void oom_killer_enable(void)
 	oom_killer_disabled = false;
 }
 
+/* The badness from the OOM killer */
+extern unsigned long badness(struct task_struct *p, struct mem_cgroup *mem,
+		      const nodemask_t *nodemask, unsigned long uptime);
+
 extern struct task_struct *find_lock_task_mm(struct task_struct *p);
 
 /* sysctls */
 extern int sysctl_oom_dump_tasks;
 extern int sysctl_oom_kill_allocating_task;
 extern int sysctl_panic_on_oom;
+
+#if defined(CONFIG_SHRINK_PAGECACHE)
+extern void drop_pagecache_sb(struct super_block *sb, void *unused);
+extern void drop_slab(void);
+#endif
 #endif /* __KERNEL__*/
 #endif /* _INCLUDE_LINUX_OOM_H */

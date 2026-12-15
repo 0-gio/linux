@@ -28,7 +28,6 @@
 #include <linux/mm.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
-#include <linux/module.h>
 
 #include <plat/dma.h>
 
@@ -47,9 +46,9 @@ static unsigned int	def_rotate;
 static unsigned int	def_mirror;
 
 #ifdef CONFIG_FB_OMAP_MANUAL_UPDATE
-static bool		manual_update = 1;
+static int		manual_update = 1;
 #else
-static bool		manual_update;
+static int		manual_update;
 #endif
 
 static struct platform_device	*fbdev_pdev;
@@ -91,7 +90,7 @@ static void omapdss_release(struct device *dev)
 
 /* dummy device for clocks */
 static struct platform_device omapdss_device = {
-	.name		= "omapdss_dss",
+	.name		= "omapdss",
 	.id		= -1,
 	.dev            = {
 		.release = omapdss_release,

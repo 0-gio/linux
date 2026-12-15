@@ -28,28 +28,21 @@
 #include <linux/errno.h>
 #include <linux/err.h>
 #include <linux/device.h>
-#include <linux/syscore_ops.h>
+#include <linux/sysdev.h>
 #include <linux/interrupt.h>
 #include <linux/ioport.h>
 #include <linux/mutex.h>
-#include <linux/gpio.h>
 #include <linux/clk.h>
 #include <linux/io.h>
 
 #include <mach/hardware.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/irq.h>
 
 #include <mach/regs-clock.h>
 
 #include <plat/clock.h>
 #include <plat/cpu.h>
-#include <plat/s3c244x.h>
-#include <plat/pm.h>
-
-#include <plat/gpio-core.h>
-#include <plat/gpio-cfg.h>
-#include <plat/gpio-cfg-helpers.h>
 
 /* S3C2442 extended clock support */
 
@@ -122,7 +115,7 @@ static struct clk s3c2442_clk_cam_upll = {
 	},
 };
 
-static int s3c2442_clk_add(struct device *dev, struct subsys_interface *sif)
+static int s3c2442_clk_add(struct sys_device *sysdev)
 {
 	struct clk *clock_upll;
 	struct clk *clock_h;
@@ -148,41 +141,25 @@ static int s3c2442_clk_add(struct device *dev, struct subsys_interface *sif)
 	return 0;
 }
 
-static struct subsys_interface s3c2442_clk_interface = {
-	.name		= "s3c2442_clk",
-	.subsys		= &s3c2442_subsys,
-	.add_dev	= s3c2442_clk_add,
+static struct sysdev_driver s3c2442_clk_driver = {
+	.add	= s3c2442_clk_add,
 };
 
 static __init int s3c2442_clk_init(void)
 {
-	return subsys_interface_register(&s3c2442_clk_interface);
+	return sysdev_driver_register(&s3c2442_sysclass, &s3c2442_clk_driver);
 }
 
 arch_initcall(s3c2442_clk_init);
 
 
-static struct device s3c2442_dev = {
-	.bus		= &s3c2442_subsys,
+static struct sys_device s3c2442_sysdev = {
+	.cls		= &s3c2442_sysclass,
 };
 
 int __init s3c2442_init(void)
 {
 	printk("S3C2442: Initialising architecture\n");
 
-#ifdef CONFIG_PM
-	register_syscore_ops(&s3c2410_pm_syscore_ops);
-#endif
-	register_syscore_ops(&s3c244x_pm_syscore_ops);
-	register_syscore_ops(&s3c24xx_irq_syscore_ops);
-
-	return device_register(&s3c2442_dev);
-}
-
-void __init s3c2442_map_io(void)
-{
-	s3c244x_map_io();
-
-	s3c24xx_gpiocfg_default.set_pull = s3c24xx_gpio_setpull_1down;
-	s3c24xx_gpiocfg_default.get_pull = s3c24xx_gpio_getpull_1down;
+	return sysdev_register(&s3c2442_sysdev);
 }

@@ -5,7 +5,6 @@
 #include <linux/sched.h>
 #include <linux/ethtool.h>
 #include <linux/if_arp.h>
-#include <linux/module.h>
 #include <net/lib80211.h>
 
 #include "hostap_wlan.h"
@@ -1478,20 +1477,23 @@ static int prism2_txpower_hfa386x_to_dBm(u16 val)
 		val = 255;
 
 	tmp = val;
+	tmp >>= 2;
 
-	return tmp;
+	return -12 - tmp;
 }
 
 static u16 prism2_txpower_dBm_to_hfa386x(int val)
 {
 	signed char tmp;
 
-	if (val > 127)
-		return 127;
-	else if (val < -128)
+	if (val > 20)
 		return 128;
+	else if (val < -43)
+		return 127;
 
 	tmp = val;
+	tmp = -12 - tmp;
+	tmp <<= 2;
 
 	return (unsigned char) tmp;
 }
@@ -1694,7 +1696,7 @@ static int prism2_request_scan(struct net_device *dev)
 		hostap_set_word(dev, HFA384X_RID_CNFROAMINGMODE,
 				HFA384X_ROAMING_FIRMWARE);
 
-	return ret;
+	return 0;
 }
 
 #else /* !PRISM2_NO_STATION_MODES */
@@ -1943,7 +1945,7 @@ static char * __prism2_translate_scan(local_info_t *local,
 }
 
 
-/* Translate scan data returned from the card to a card independent
+/* Translate scan data returned from the card to a card independant
  * format that the Wireless Tools will understand - Jean II */
 static inline int prism2_translate_scan(local_info_t *local,
 					struct iw_request_info *info,
@@ -2041,7 +2043,7 @@ static inline int prism2_ioctl_giwscan_sta(struct net_device *dev,
 		 * until results are ready for various reasons.
 		 * First, managing wait queues is complex and racy
 		 * (there may be multiple simultaneous callers).
-		 * Second, we grab some rtnetlink lock before coming
+		 * Second, we grab some rtnetlink lock before comming
 		 * here (in dev_ioctl()).
 		 * Third, the caller can wait on the Wireless Event
 		 * - Jean II */
@@ -3869,8 +3871,8 @@ static void prism2_get_drvinfo(struct net_device *dev,
 	iface = netdev_priv(dev);
 	local = iface->local;
 
-	strlcpy(info->driver, "hostap", sizeof(info->driver));
-	snprintf(info->fw_version, sizeof(info->fw_version),
+	strncpy(info->driver, "hostap", sizeof(info->driver) - 1);
+	snprintf(info->fw_version, sizeof(info->fw_version) - 1,
 		 "%d.%d.%d", (local->sta_fw_ver >> 16) & 0xff,
 		 (local->sta_fw_ver >> 8) & 0xff,
 		 local->sta_fw_ver & 0xff);
@@ -4054,35 +4056,3 @@ int hostap_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 
 	return ret;
 }
-
-/* BUG FIX: Restore power setting value when lost due to F/W bug */
-
-int hostap_restore_power(struct net_device *dev)
-{
-        struct hostap_interface *iface = netdev_priv(dev);
-       local_info_t *local = iface->local;
-
-       u16 val;
-       int ret = 0;
-
-       if (local->txpower_type == PRISM2_TXPOWER_OFF) {
-                       val = 0xff; /* use all standby and sleep modes */
-                       ret = local->func->cmd(dev, HFA384X_CMDCODE_WRITEMIF,
-                                              HFA386X_CR_A_D_TEST_MODES2,
-                                              &val, NULL);
-       }
-
-#ifdef RAW_TXPOWER_SETTING
-       if (local->txpower_type == PRISM2_TXPOWER_FIXED) {
-               val = HFA384X_TEST_CFG_BIT_ALC;
-               local->func->cmd(dev, HFA384X_CMDCODE_TEST |
-                                (HFA384X_TEST_CFG_BITS << 8), 0, &val, NULL);
-               val = prism2_txpower_dBm_to_hfa386x(local->txpower);
-               ret = (local->func->cmd(dev, HFA384X_CMDCODE_WRITEMIF,
-                            HFA386X_CR_MANUAL_TX_POWER, &val, NULL));
-       }
-#endif /* RAW_TXPOWER_SETTING */
-       return (ret ? -EOPNOTSUPP : 0);
-}
-
-EXPORT_SYMBOL(hostap_restore_power);

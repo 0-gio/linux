@@ -16,26 +16,10 @@
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/netfilter_bridge.h>
-#include <linux/export.h>
 #include "br_private.h"
-#ifdef CONFIG_BRIDGE_VLAN
-#include "br_vlan.h"
-#endif
 
 /* Bridge group multicast address 802.1d (pg 51). */
 const u8 br_group_address[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
-
-/* Hook for brouter */
-br_should_route_hook_t __rcu *br_should_route_hook __read_mostly;
-EXPORT_SYMBOL(br_should_route_hook);
-
-/* Hook for external Multicast handler */
-br_multicast_handle_hook_t __rcu *br_multicast_handle_hook __read_mostly;
-EXPORT_SYMBOL_GPL(br_multicast_handle_hook);
-
-/* Hook for external forwarding logic */
-br_get_dst_hook_t __rcu *br_get_dst_hook __read_mostly;
-EXPORT_SYMBOL_GPL(br_get_dst_hook);
 
 static int br_pass_frame_up(struct sk_buff *skb)
 {
@@ -64,8 +48,6 @@ int br_handle_frame_finish(struct sk_buff *skb)
 	struct net_bridge_fdb_entry *dst;
 	struct net_bridge_mdb_entry *mdst;
 	struct sk_buff *skb2;
-	struct net_bridge_port *pdst = NULL;
-	br_get_dst_hook_t *get_dst_hook = rcu_dereference(br_get_dst_hook);
 
 	if (!p || p->state == BR_STATE_DISABLED)
 		goto drop;
@@ -74,11 +56,11 @@ int br_handle_frame_finish(struct sk_buff *skb)
 	br = p->br;
 	br_fdb_update(br, p, eth_hdr(skb)->h_source);
 
-	if (!is_broadcast_ether_addr(dest) && is_multicast_ether_addr(dest) &&
+	if (is_multicast_ether_addr(dest) &&
 	    br_multicast_rcv(br, p, skb))
 		goto drop;
 
-	if ((p->state == BR_STATE_LEARNING) && skb->protocol != htons(ETH_P_PAE))
+	if (p->state == BR_STATE_LEARNING)
 		goto drop;
 
 	BR_INPUT_SKB_CB(skb)->brdev = br->dev;
@@ -91,20 +73,10 @@ int br_handle_frame_finish(struct sk_buff *skb)
 
 	dst = NULL;
 
-	if (skb->protocol == htons(ETH_P_PAE)) {
-		skb2 = skb;
-		/* Do not forward 802.1x/EAP frames */
-		skb = NULL;
-	} else if (is_broadcast_ether_addr(dest))
-		skb2 = skb;
-	else if (is_multicast_ether_addr(dest)) {
-		br_multicast_handle_hook_t *multicast_handle_hook = rcu_dereference(br_multicast_handle_hook);
-		if (!__br_get(multicast_handle_hook, true, p, skb))
-			goto out;
-
+	if (is_multicast_ether_addr(dest)) {
 		mdst = br_mdb_get(br, skb);
 		if (mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb)) {
-			if ((mdst && mdst->mglist) ||
+			if ((mdst && !hlist_unhashed(&mdst->mglist)) ||
 			    br_multicast_is_router(br))
 				skb2 = skb;
 			br_multicast_forward(mdst, skb, skb2);
@@ -115,23 +87,15 @@ int br_handle_frame_finish(struct sk_buff *skb)
 			skb2 = skb;
 
 		br->dev->stats.multicast++;
-	} else if ((pdst = __br_get(get_dst_hook, NULL, p, &skb))) {
-		if (!skb) goto out;
-	} else if ((p->flags & BR_ISOLATE_MODE) ||
-		   ((dst = __br_fdb_get(br, dest)) && dst->is_local)) {
+	} else if ((dst = __br_fdb_get(br, dest)) && dst->is_local) {
 		skb2 = skb;
 		/* Do not forward the packet since it's local. */
 		skb = NULL;
 	}
 
 	if (skb) {
-		if (dst) {
-			dst->used = jiffies;
-			pdst = dst->dst;
-		}
-
-		if (pdst)
-			br_forward(pdst, skb, skb2);
+		if (dst)
+			br_forward(dst->dst, skb, skb2);
 		else
 			br_flood_forward(br, skb, skb2);
 	}
@@ -171,75 +135,47 @@ static inline int is_link_local(const unsigned char *dest)
  * Return NULL if skb is handled
  * note: already called with rcu_read_lock
  */
-rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
+struct sk_buff *br_handle_frame(struct sk_buff *skb)
 {
 	struct net_bridge_port *p;
-	struct sk_buff *skb = *pskb;
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
-	br_should_route_hook_t *rhook;
+	int (*rhook)(struct sk_buff *skb);
 
-	if (unlikely(skb->pkt_type == PACKET_LOOPBACK))
-		return RX_HANDLER_PASS;
+	if (skb->pkt_type == PACKET_LOOPBACK)
+		return skb;
 
 	if (!is_valid_ether_addr(eth_hdr(skb)->h_source))
 		goto drop;
 
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
-		return RX_HANDLER_CONSUMED;
+		return NULL;
 
 	p = br_port_get_rcu(skb->dev);
 
 	if (unlikely(is_link_local(dest))) {
-		/*
-		 * See IEEE 802.1D Table 7-10 Reserved addresses
-		 *
-		 * Assignment		 		Value
-		 * Bridge Group Address		01-80-C2-00-00-00
-		 * (MAC Control) 802.3		01-80-C2-00-00-01
-		 * (Link Aggregation) 802.3	01-80-C2-00-00-02
-		 * 802.1X PAE address		01-80-C2-00-00-03
-		 *
-		 * 802.1AB LLDP 		01-80-C2-00-00-0E
-		 *
-		 * Others reserved for future standardization
-		 */
-		switch (dest[5]) {
-		case 0x00:	/* Bridge Group Address */
-			/* If STP is turned off,
-			   then must forward to keep loop detection */
-			if (p->br->stp_enabled == BR_NO_STP)
-				goto forward;
-			break;
-
-		case 0x01:	/* IEEE MAC (Pause) */
+		/* Pause frames shouldn't be passed up by driver anyway */
+		if (skb->protocol == htons(ETH_P_PAUSE))
 			goto drop;
 
-		default:
-			/* Allow selective forwarding for most other protocols */
-			if (p->br->group_fwd_mask & (1u << dest[5]))
-				goto forward;
-		}
+		/* If STP is turned off, then forward */
+		if (p->br->stp_enabled == BR_NO_STP && dest[5] == 0)
+			goto forward;
 
-		/* Deliver packet to local host only */
 		if (NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_IN, skb, skb->dev,
-			    NULL, br_handle_local_finish)) {
-			return RX_HANDLER_CONSUMED; /* consumed by filter */
-		} else {
-			*pskb = skb;
-			return RX_HANDLER_PASS;	/* continue processing */
-		}
+			    NULL, br_handle_local_finish))
+			return NULL;	/* frame consumed by filter */
+		else
+			return skb;	/* continue processing */
 	}
 
 forward:
 	switch (p->state) {
 	case BR_STATE_FORWARDING:
 		rhook = rcu_dereference(br_should_route_hook);
-		if (rhook) {
-			if ((*rhook)(skb)) {
-				*pskb = skb;
-				return RX_HANDLER_PASS;
-			}
+		if (rhook != NULL) {
+			if (rhook(skb))
+				return skb;
 			dest = eth_hdr(skb)->h_dest;
 		}
 		/* fall through */
@@ -254,5 +190,5 @@ forward:
 drop:
 		kfree_skb(skb);
 	}
-	return RX_HANDLER_CONSUMED;
+	return NULL;
 }

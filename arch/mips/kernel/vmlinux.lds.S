@@ -42,6 +42,7 @@ SECTIONS
 	/* read-only */
 	_text = .;	/* Text and read-only data */
 	.text : {
+		. = . + 0x8000;
 		TEXT_TEXT
 		SCHED_TEXT
 		LOCK_TEXT
@@ -50,10 +51,6 @@ SECTIONS
 		*(.text.*)
 		*(.fixup)
 		*(.gnu.warning)
-		__start___kexec_relocate = .;
-		KEEP(*(.kexec.relocate))
-		KEEP(*(.__kexec.relocate))
-		__end___kexec_relocate = .;
 	} :text = 0
 	_etext = .;	/* End of text section */
 
@@ -69,7 +66,6 @@ SECTIONS
 	NOTES :text :note
 	.dummy : { *(.dummy) } :text
 
-	_sdata = .;			/* Start of data section */
 	RODATA
 
 	/* writeable */
@@ -79,7 +75,6 @@ SECTIONS
 		INIT_TASK_DATA(PAGE_SIZE)
 		NOSAVE_DATA
 		CACHELINE_ALIGNED_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
-		READ_MOSTLY_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
 		DATA_DATA
 		CONSTRUCTORS
 	}
@@ -104,13 +99,6 @@ SECTIONS
 	INIT_TEXT_SECTION(PAGE_SIZE)
 	INIT_DATA_SECTION(16)
 
-	. = ALIGN(4);
-	.mips.machines.init : AT(ADDR(.mips.machines.init) - LOAD_OFFSET) {
-		__mips_machines_start = .;
-		*(.mips.machines.init)
-		__mips_machines_end = .;
-	}
-
 	/* .exit.text is discarded at runtime, not link time, to deal with
 	 * references from .rodata
 	 */
@@ -121,7 +109,7 @@ SECTIONS
 		EXIT_DATA
 	}
 
-	PERCPU_SECTION(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
+	PERCPU(PAGE_SIZE)
 	. = ALIGN(PAGE_SIZE);
 	__init_end = .;
 	/* freed after init ends here */
