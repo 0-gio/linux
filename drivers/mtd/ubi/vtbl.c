@@ -51,12 +51,7 @@
 #include <asm/div64.h>
 #include "ubi.h"
 
-#ifdef CONFIG_MTD_UBI_DEBUG
 static void self_vtbl_check(const struct ubi_device *ubi);
-#else
-#define self_vtbl_check(ubi)
-#define ubi_dump_av(av)
-#endif
 
 /* Empty volume table record */
 static struct ubi_vtbl_record empty_vtbl_record;
@@ -787,7 +782,7 @@ static int check_attaching_info(const struct ubi_device *ubi,
  */
 int ubi_read_volume_table(struct ubi_device *ubi, struct ubi_attach_info *ai)
 {
-	int err;
+	int i, err;
 	struct ubi_ainf_volume *av;
 
 	empty_vtbl_record.crc = cpu_to_be32(0xf116c36b);
@@ -796,12 +791,6 @@ int ubi_read_volume_table(struct ubi_device *ubi, struct ubi_attach_info *ai)
 	 * The number of supported volumes is limited by the eraseblock size
 	 * and by the UBI_MAX_VOLUMES constant.
 	 */
-
-	if (ubi->leb_size < UBI_VTBL_RECORD_SIZE) {
-		ubi_err(ubi, "LEB size too small for a volume record");
-		return -EINVAL;
-	}
-
 	ubi->vtbl_slots = ubi->leb_size / UBI_VTBL_RECORD_SIZE;
 	if (ubi->vtbl_slots > UBI_MAX_VOLUMES)
 		ubi->vtbl_slots = UBI_MAX_VOLUMES;
@@ -862,11 +851,13 @@ int ubi_read_volume_table(struct ubi_device *ubi, struct ubi_attach_info *ai)
 
 out_free:
 	vfree(ubi->vtbl);
-	ubi_free_all_volumes(ubi);
+	for (i = 0; i < ubi->vtbl_slots + UBI_INT_VOL_COUNT; i++) {
+		ubi_fastmap_destroy_checkmap(ubi->volumes[i]);
+		kfree(ubi->volumes[i]);
+		ubi->volumes[i] = NULL;
+	}
 	return err;
 }
-
-#ifdef CONFIG_MTD_UBI_DEBUG
 
 /**
  * self_vtbl_check - check volume table.
@@ -882,5 +873,3 @@ static void self_vtbl_check(const struct ubi_device *ubi)
 		BUG();
 	}
 }
-
-#endif

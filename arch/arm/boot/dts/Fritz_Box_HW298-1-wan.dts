@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW298-wan.dts>
+#include "Fritz_Box_HW298-1.dtsi"
+
+/*
+ * As only the Realtek is wrongly switched on subrev 1 we don't
+ * need fixups in wan mode
+ */

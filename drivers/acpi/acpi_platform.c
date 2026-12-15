@@ -2,7 +2,7 @@
 /*
  * ACPI support for platform bus type.
  *
- * Copyright (C) 2012-2019, Intel Corporation
+ * Copyright (C) 2012, Intel Corporation
  * Authors: Mika Westerberg <mika.westerberg@linux.intel.com>
  *          Mathias Nyman <mathias.nyman@linux.intel.com>
  *          Rafael J. Wysocki <rafael.j.wysocki@intel.com>
@@ -18,6 +18,8 @@
 #include <linux/platform_device.h>
 
 #include "internal.h"
+
+ACPI_MODULE_NAME("platform");
 
 static const struct acpi_device_id forbidden_id_list[] = {
 	{"PNP0000",  0},	/* PIC */

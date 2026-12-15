@@ -97,10 +97,10 @@ static inline struct Scsi_Host *virtio_scsi_host(struct virtio_device *vdev)
 static void virtscsi_compute_resid(struct scsi_cmnd *sc, u32 resid)
 {
 	if (resid)
-		scsi_set_resid(sc, min(resid, scsi_bufflen(sc)));
+		scsi_set_resid(sc, resid);
 }
 
-/*
+/**
  * virtscsi_complete_cmd - finish a scsi_cmd and invoke scsi_done
  *
  * Called with vq_lock held.
@@ -148,7 +148,7 @@ static void virtscsi_complete_cmd(struct virtio_scsi *vscsi, void *buf)
 	default:
 		scmd_printk(KERN_WARNING, sc, "Unknown response %d",
 			    resp->response);
-		fallthrough;
+		/* fall through */
 	case VIRTIO_SCSI_S_FAILURE:
 		set_host_byte(sc, DID_ERROR);
 		break;
@@ -156,11 +156,13 @@ static void virtscsi_complete_cmd(struct virtio_scsi *vscsi, void *buf)
 
 	WARN_ON(virtio32_to_cpu(vscsi->vdev, resp->sense_len) >
 		VIRTIO_SCSI_SENSE_SIZE);
-	if (resp->sense_len) {
+	if (sc->sense_buffer) {
 		memcpy(sc->sense_buffer, resp->sense,
 		       min_t(u32,
 			     virtio32_to_cpu(vscsi->vdev, resp->sense_len),
 			     VIRTIO_SCSI_SENSE_SIZE));
+		if (resp->sense_len)
+			set_driver_byte(sc, DRIVER_SENSE);
 	}
 
 	sc->scsi_done(sc);
@@ -282,12 +284,7 @@ static void virtscsi_handle_transport_reset(struct virtio_scsi *vscsi,
 
 	switch (virtio32_to_cpu(vscsi->vdev, event->reason)) {
 	case VIRTIO_SCSI_EVT_RESET_RESCAN:
-		if (lun == 0) {
-			scsi_scan_target(&shost->shost_gendev, 0, target,
-					 SCAN_WILD_CARD, SCSI_SCAN_INITIAL);
-		} else {
-			scsi_add_device(shost, 0, target, lun);
-		}
+		scsi_add_device(shost, 0, target, lun);
 		break;
 	case VIRTIO_SCSI_EVT_RESET_REMOVED:
 		sdev = scsi_device_lookup(shost, 0, target, lun);
@@ -352,14 +349,6 @@ static void virtscsi_rescan_hotunplug(struct virtio_scsi *vscsi)
 
 		if (result == 0 && inq_result[0] >> 5) {
 			/* PQ indicates the LUN is not attached */
-			scsi_remove_device(sdev);
-		} else if (result > 0 && host_byte(result) == DID_BAD_TARGET) {
-			/*
-			 * If all LUNs of a virtio-scsi device are unplugged
-			 * it will respond with BAD TARGET on any INQUIRY
-			 * command.
-			 * Remove the device in this case as well.
-			 */
 			scsi_remove_device(sdev);
 		}
 	}
@@ -519,7 +508,7 @@ static void virtio_scsi_init_hdr_pi(struct virtio_device *vdev,
 				    struct virtio_scsi_cmd_req_pi *cmd_pi,
 				    struct scsi_cmnd *sc)
 {
-	struct request *rq = scsi_cmd_to_rq(sc);
+	struct request *rq = sc->request;
 	struct blk_integrity *bi;
 
 	virtio_scsi_init_hdr(vdev, (struct virtio_scsi_cmd_req *)cmd_pi, sc);
@@ -543,7 +532,7 @@ static void virtio_scsi_init_hdr_pi(struct virtio_device *vdev,
 static struct virtio_scsi_vq *virtscsi_pick_vq_mq(struct virtio_scsi *vscsi,
 						  struct scsi_cmnd *sc)
 {
-	u32 tag = blk_mq_unique_tag(scsi_cmd_to_rq(sc));
+	u32 tag = blk_mq_unique_tag(sc->request);
 	u16 hwq = blk_mq_unique_tag_to_hwq(tag);
 
 	return &vscsi->req_vqs[hwq];
@@ -753,18 +742,19 @@ static struct scsi_host_template virtscsi_host_template = {
 	.dma_boundary = UINT_MAX,
 	.map_queues = virtscsi_map_queues,
 	.track_queue_depth = 1,
+	.force_blk_mq = 1,
 };
 
 #define virtscsi_config_get(vdev, fld) \
 	({ \
-		__virtio_native_type(struct virtio_scsi_config, fld) __val; \
+		typeof(((struct virtio_scsi_config *)0)->fld) __val; \
 		virtio_cread(vdev, struct virtio_scsi_config, fld, &__val); \
 		__val; \
 	})
 
 #define virtscsi_config_set(vdev, fld, val) \
 	do { \
-		__virtio_native_type(struct virtio_scsi_config, fld) __val = (val); \
+		typeof(((struct virtio_scsi_config *)0)->fld) __val = (val); \
 		virtio_cwrite(vdev, struct virtio_scsi_config, fld, &__val); \
 	} while(0)
 
@@ -1013,10 +1003,14 @@ static int __init init(void)
 	return 0;
 
 error:
-	mempool_destroy(virtscsi_cmd_pool);
-	virtscsi_cmd_pool = NULL;
-	kmem_cache_destroy(virtscsi_cmd_cache);
-	virtscsi_cmd_cache = NULL;
+	if (virtscsi_cmd_pool) {
+		mempool_destroy(virtscsi_cmd_pool);
+		virtscsi_cmd_pool = NULL;
+	}
+	if (virtscsi_cmd_cache) {
+		kmem_cache_destroy(virtscsi_cmd_cache);
+		virtscsi_cmd_cache = NULL;
+	}
 	return ret;
 }
 

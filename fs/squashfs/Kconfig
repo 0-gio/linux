@@ -223,11 +223,3 @@ config SQUASHFS_FRAGMENT_CACHE_SIZE
 
 	  Note there must be at least one cached fragment.  Anything
 	  much more than three will probably not make much difference.
-
-config SQUASHFS_DISABLE_READAHEAD
-	bool "Disable readahead on SquashFS"
-	depends on SQUASHFS
-	default n
-	help
-	  The SquashFS performance could be improved in the some cases
-	  by disabling readahead functionality.

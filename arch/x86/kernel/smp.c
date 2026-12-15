@@ -27,13 +27,11 @@
 #include <asm/mmu_context.h>
 #include <asm/proto.h>
 #include <asm/apic.h>
-#include <asm/idtentry.h>
 #include <asm/nmi.h>
 #include <asm/mce.h>
 #include <asm/trace/irq_vectors.h>
 #include <asm/kexec.h>
-#include <asm/reboot.h>
-#include <avm/profile/profile.h>
+#include <asm/virtext.h>
 
 /*
  *	Some notes on x86 processor bugs affecting SMP operation:
@@ -68,7 +66,7 @@
  *	5AP.	symmetric IO mode (normal Linux operation) not affected.
  *		'noapic' mode has vector 0xf filled out properly.
  *	6AP.	'noapic' mode might be affected - fixed in later steppings
- *	7AP.	We do not assume writes to the LVT deasserting IRQs
+ *	7AP.	We do not assume writes to the LVT deassering IRQs
  *	8AP.	We do not enable low power mode (deep sleep) during MP bootup
  *	9AP.	We do not use mixed mode
  *
@@ -123,7 +121,7 @@ static int smp_stop_nmi_callback(unsigned int val, struct pt_regs *regs)
 	if (raw_smp_processor_id() == atomic_read(&stopping_cpu))
 		return NMI_HANDLED;
 
-	cpu_emergency_disable_virtualization();
+	cpu_emergency_vmxoff();
 	stop_this_cpu(NULL);
 
 	return NMI_HANDLED;
@@ -132,11 +130,13 @@ static int smp_stop_nmi_callback(unsigned int val, struct pt_regs *regs)
 /*
  * this function calls the 'stop' function on all other CPUs in the system.
  */
-DEFINE_IDTENTRY_SYSVEC(sysvec_reboot)
+
+asmlinkage __visible void smp_reboot_interrupt(void)
 {
-	ack_APIC_irq();
-	cpu_emergency_disable_virtualization();
+	ipi_entering_ack_irq();
+	cpu_emergency_vmxoff();
 	stop_this_cpu(NULL);
+	irq_exit();
 }
 
 static int register_stop_handler(void)
@@ -205,7 +205,7 @@ static void native_stop_other_cpus(int wait)
 		}
 		/*
 		 * Don't wait longer than 10 ms if the caller didn't
-		 * request it. If wait is true, the machine hangs here if
+		 * reqeust it. If wait is true, the machine hangs here if
 		 * one or more CPUs do not reach shutdown state.
 		 */
 		timeout = USEC_PER_MSEC * 10;
@@ -221,39 +221,47 @@ static void native_stop_other_cpus(int wait)
 
 /*
  * Reschedule call back. KVM uses this interrupt to force a cpu out of
- * guest mode.
+ * guest mode
  */
-DEFINE_IDTENTRY_SYSVEC_SIMPLE(sysvec_reschedule_ipi)
+__visible void __irq_entry smp_reschedule_interrupt(struct pt_regs *regs)
 {
 	ack_APIC_irq();
-	trace_reschedule_entry(RESCHEDULE_VECTOR);
 	inc_irq_stat(irq_resched_count);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_reschedule_ipi, 0x101);
+	kvm_set_cpu_l1tf_flush_l1d();
+
+	if (trace_resched_ipi_enabled()) {
+		/*
+		 * scheduler_ipi() might call irq_enter() as well, but
+		 * nested calls are fine.
+		 */
+		irq_enter();
+		trace_reschedule_entry(RESCHEDULE_VECTOR);
+		scheduler_ipi();
+		trace_reschedule_exit(RESCHEDULE_VECTOR);
+		irq_exit();
+		return;
+	}
 	scheduler_ipi();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_reschedule_ipi, 0x101);
-	trace_reschedule_exit(RESCHEDULE_VECTOR);
 }
 
-DEFINE_IDTENTRY_SYSVEC(sysvec_call_function)
+__visible void __irq_entry smp_call_function_interrupt(struct pt_regs *regs)
 {
-	ack_APIC_irq();
+	ipi_entering_ack_irq();
 	trace_call_function_entry(CALL_FUNCTION_VECTOR);
 	inc_irq_stat(irq_call_count);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_call_function, 0x102);
 	generic_smp_call_function_interrupt();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_call_function, 0x102);
 	trace_call_function_exit(CALL_FUNCTION_VECTOR);
+	exiting_irq();
 }
 
-DEFINE_IDTENTRY_SYSVEC(sysvec_call_function_single)
+__visible void __irq_entry smp_call_function_single_interrupt(struct pt_regs *r)
 {
-	ack_APIC_irq();
+	ipi_entering_ack_irq();
 	trace_call_function_single_entry(CALL_FUNCTION_SINGLE_VECTOR);
 	inc_irq_stat(irq_call_count);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_call_function_single, 0x103);
 	generic_smp_call_function_single_interrupt();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_call_function_single, 0x103);
 	trace_call_function_single_exit(CALL_FUNCTION_SINGLE_VECTOR);
+	exiting_irq();
 }
 
 static int __init nonmi_ipi_setup(char *str)

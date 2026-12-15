@@ -10,6 +10,7 @@
 #include "xfs_shared.h"
 #include "xfs_trans_resv.h"
 #include "xfs_bit.h"
+#include "xfs_sb.h"
 #include "xfs_mount.h"
 #include "xfs_defer.h"
 #include "xfs_btree.h"
@@ -23,7 +24,6 @@
 #include "xfs_trans.h"
 #include "xfs_buf_item.h"
 #include "xfs_log.h"
-#include "xfs_ag.h"
 #include "xfs_ag_resv.h"
 #include "xfs_bmap.h"
 
@@ -51,7 +51,7 @@ xfs_agfl_size(
 {
 	unsigned int		size = mp->m_sb.sb_sectsize;
 
-	if (xfs_has_crc(mp))
+	if (xfs_sb_version_hascrc(&mp->m_sb))
 		size -= sizeof(struct xfs_agfl);
 
 	return size / sizeof(xfs_agblock_t);
@@ -61,9 +61,9 @@ unsigned int
 xfs_refc_block(
 	struct xfs_mount	*mp)
 {
-	if (xfs_has_rmapbt(mp))
+	if (xfs_sb_version_hasrmapbt(&mp->m_sb))
 		return XFS_RMAP_BLOCK(mp) + 1;
-	if (xfs_has_finobt(mp))
+	if (xfs_sb_version_hasfinobt(&mp->m_sb))
 		return XFS_FIBT_BLOCK(mp) + 1;
 	return XFS_IBT_BLOCK(mp) + 1;
 }
@@ -72,11 +72,11 @@ xfs_extlen_t
 xfs_prealloc_blocks(
 	struct xfs_mount	*mp)
 {
-	if (xfs_has_reflink(mp))
+	if (xfs_sb_version_hasreflink(&mp->m_sb))
 		return xfs_refc_block(mp) + 1;
-	if (xfs_has_rmapbt(mp))
+	if (xfs_sb_version_hasrmapbt(&mp->m_sb))
 		return XFS_RMAP_BLOCK(mp) + 1;
-	if (xfs_has_finobt(mp))
+	if (xfs_sb_version_hasfinobt(&mp->m_sb))
 		return XFS_FIBT_BLOCK(mp) + 1;
 	return XFS_IBT_BLOCK(mp) + 1;
 }
@@ -126,11 +126,11 @@ xfs_alloc_ag_max_usable(
 	blocks = XFS_BB_TO_FSB(mp, XFS_FSS_TO_BB(mp, 4)); /* ag headers */
 	blocks += XFS_ALLOC_AGFL_RESERVE;
 	blocks += 3;			/* AGF, AGI btree root blocks */
-	if (xfs_has_finobt(mp))
+	if (xfs_sb_version_hasfinobt(&mp->m_sb))
 		blocks++;		/* finobt root block */
-	if (xfs_has_rmapbt(mp))
+	if (xfs_sb_version_hasrmapbt(&mp->m_sb))
 		blocks++; 		/* rmap root block */
-	if (xfs_has_reflink(mp))
+	if (xfs_sb_version_hasreflink(&mp->m_sb))
 		blocks++;		/* refcount root block */
 
 	return mp->m_sb.sb_agblocks - blocks;
@@ -146,13 +146,9 @@ xfs_alloc_lookup_eq(
 	xfs_extlen_t		len,	/* length of extent */
 	int			*stat)	/* success/failure */
 {
-	int			error;
-
 	cur->bc_rec.a.ar_startblock = bno;
 	cur->bc_rec.a.ar_blockcount = len;
-	error = xfs_btree_lookup(cur, XFS_LOOKUP_EQ, stat);
-	cur->bc_ag.abt.active = (*stat == 1);
-	return error;
+	return xfs_btree_lookup(cur, XFS_LOOKUP_EQ, stat);
 }
 
 /*
@@ -166,13 +162,9 @@ xfs_alloc_lookup_ge(
 	xfs_extlen_t		len,	/* length of extent */
 	int			*stat)	/* success/failure */
 {
-	int			error;
-
 	cur->bc_rec.a.ar_startblock = bno;
 	cur->bc_rec.a.ar_blockcount = len;
-	error = xfs_btree_lookup(cur, XFS_LOOKUP_GE, stat);
-	cur->bc_ag.abt.active = (*stat == 1);
-	return error;
+	return xfs_btree_lookup(cur, XFS_LOOKUP_GE, stat);
 }
 
 /*
@@ -186,19 +178,9 @@ xfs_alloc_lookup_le(
 	xfs_extlen_t		len,	/* length of extent */
 	int			*stat)	/* success/failure */
 {
-	int			error;
 	cur->bc_rec.a.ar_startblock = bno;
 	cur->bc_rec.a.ar_blockcount = len;
-	error = xfs_btree_lookup(cur, XFS_LOOKUP_LE, stat);
-	cur->bc_ag.abt.active = (*stat == 1);
-	return error;
-}
-
-static inline bool
-xfs_alloc_cur_active(
-	struct xfs_btree_cur	*cur)
-{
-	return cur && cur->bc_ag.abt.active;
+	return xfs_btree_lookup(cur, XFS_LOOKUP_LE, stat);
 }
 
 /*
@@ -230,7 +212,7 @@ xfs_alloc_get_rec(
 	int			*stat)	/* output: success/failure */
 {
 	struct xfs_mount	*mp = cur->bc_mp;
-	xfs_agnumber_t		agno = cur->bc_ag.pag->pag_agno;
+	xfs_agnumber_t		agno = cur->bc_private.a.agno;
 	union xfs_btree_rec	*rec;
 	int			error;
 
@@ -331,7 +313,7 @@ xfs_alloc_compute_diff(
 	xfs_extlen_t	newlen1=0;	/* length with newbno1 */
 	xfs_extlen_t	newlen2=0;	/* length with newbno2 */
 	xfs_agblock_t	wantend;	/* end of target extent */
-	bool		userdata = datatype & XFS_ALLOC_USERDATA;
+	bool		userdata = xfs_alloc_is_userdata(datatype);
 
 	ASSERT(freelen >= wantlen);
 	freeend = freebno + freelen;
@@ -451,17 +433,13 @@ xfs_alloc_fixup_trees(
 #ifdef DEBUG
 		if ((error = xfs_alloc_get_rec(cnt_cur, &nfbno1, &nflen1, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp,
-				   i != 1 ||
-				   nfbno1 != fbno ||
-				   nflen1 != flen))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp,
+			i == 1 && nfbno1 == fbno && nflen1 == flen);
 #endif
 	} else {
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, fbno, flen, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 1))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 1);
 	}
 	/*
 	 * Look up the record in the by-block tree if necessary.
@@ -470,17 +448,13 @@ xfs_alloc_fixup_trees(
 #ifdef DEBUG
 		if ((error = xfs_alloc_get_rec(bno_cur, &nfbno1, &nflen1, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp,
-				   i != 1 ||
-				   nfbno1 != fbno ||
-				   nflen1 != flen))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp,
+			i == 1 && nfbno1 == fbno && nflen1 == flen);
 #endif
 	} else {
 		if ((error = xfs_alloc_lookup_eq(bno_cur, fbno, flen, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 1))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 1);
 	}
 
 #ifdef DEBUG
@@ -491,10 +465,8 @@ xfs_alloc_fixup_trees(
 		bnoblock = XFS_BUF_TO_BLOCK(bno_cur->bc_bufs[0]);
 		cntblock = XFS_BUF_TO_BLOCK(cnt_cur->bc_bufs[0]);
 
-		if (XFS_IS_CORRUPT(mp,
-				   bnoblock->bb_numrecs !=
-				   cntblock->bb_numrecs))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp,
+			bnoblock->bb_numrecs == cntblock->bb_numrecs);
 	}
 #endif
 
@@ -524,30 +496,25 @@ xfs_alloc_fixup_trees(
 	 */
 	if ((error = xfs_btree_delete(cnt_cur, &i)))
 		return error;
-	if (XFS_IS_CORRUPT(mp, i != 1))
-		return -EFSCORRUPTED;
+	XFS_WANT_CORRUPTED_RETURN(mp, i == 1);
 	/*
 	 * Add new by-size btree entry(s).
 	 */
 	if (nfbno1 != NULLAGBLOCK) {
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, nfbno1, nflen1, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 0))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 0);
 		if ((error = xfs_btree_insert(cnt_cur, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 1))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 1);
 	}
 	if (nfbno2 != NULLAGBLOCK) {
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, nfbno2, nflen2, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 0))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 0);
 		if ((error = xfs_btree_insert(cnt_cur, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 1))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 1);
 	}
 	/*
 	 * Fix up the by-block btree entry(s).
@@ -558,8 +525,7 @@ xfs_alloc_fixup_trees(
 		 */
 		if ((error = xfs_btree_delete(bno_cur, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 1))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 1);
 	} else {
 		/*
 		 * Update the by-block entry to start later|be shorter.
@@ -573,12 +539,10 @@ xfs_alloc_fixup_trees(
 		 */
 		if ((error = xfs_alloc_lookup_eq(bno_cur, nfbno2, nflen2, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 0))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 0);
 		if ((error = xfs_btree_insert(bno_cur, &i)))
 			return error;
-		if (XFS_IS_CORRUPT(mp, i != 1))
-			return -EFSCORRUPTED;
+		XFS_WANT_CORRUPTED_RETURN(mp, i == 1);
 	}
 	return 0;
 }
@@ -589,7 +553,6 @@ xfs_agfl_verify(
 {
 	struct xfs_mount *mp = bp->b_mount;
 	struct xfs_agfl	*agfl = XFS_BUF_TO_AGFL(bp);
-	__be32		*agfl_bno = xfs_buf_to_agfl_bno(bp);
 	int		i;
 
 	/*
@@ -598,7 +561,7 @@ xfs_agfl_verify(
 	 * AGFL is what the AGF says is active. We can't get to the AGF, so we
 	 * can't verify just those entries are valid.
 	 */
-	if (!xfs_has_crc(mp))
+	if (!xfs_sb_version_hascrc(&mp->m_sb))
 		return NULL;
 
 	if (!xfs_verify_magic(bp, agfl->agfl_magicnum))
@@ -615,8 +578,8 @@ xfs_agfl_verify(
 		return __this_address;
 
 	for (i = 0; i < xfs_agfl_size(mp); i++) {
-		if (be32_to_cpu(agfl_bno[i]) != NULLAGBLOCK &&
-		    be32_to_cpu(agfl_bno[i]) >= mp->m_sb.sb_agblocks)
+		if (be32_to_cpu(agfl->agfl_bno[i]) != NULLAGBLOCK &&
+		    be32_to_cpu(agfl->agfl_bno[i]) >= mp->m_sb.sb_agblocks)
 			return __this_address;
 	}
 
@@ -638,7 +601,7 @@ xfs_agfl_read_verify(
 	 * AGFL is what the AGF says is active. We can't get to the AGF, so we
 	 * can't verify just those entries are valid.
 	 */
-	if (!xfs_has_crc(mp))
+	if (!xfs_sb_version_hascrc(&mp->m_sb))
 		return;
 
 	if (!xfs_buf_verify_cksum(bp, XFS_AGFL_CRC_OFF))
@@ -659,7 +622,7 @@ xfs_agfl_write_verify(
 	xfs_failaddr_t		fa;
 
 	/* no verification of non-crc AGFLs */
-	if (!xfs_has_crc(mp))
+	if (!xfs_sb_version_hascrc(&mp->m_sb))
 		return;
 
 	fa = xfs_agfl_verify(bp);
@@ -690,9 +653,9 @@ xfs_alloc_read_agfl(
 	xfs_mount_t	*mp,		/* mount point structure */
 	xfs_trans_t	*tp,		/* transaction pointer */
 	xfs_agnumber_t	agno,		/* allocation group number */
-	struct xfs_buf	**bpp)		/* buffer for the ag free block array */
+	xfs_buf_t	**bpp)		/* buffer for the ag free block array */
 {
-	struct xfs_buf	*bp;		/* return value */
+	xfs_buf_t	*bp;		/* return value */
 	int		error;
 
 	ASSERT(agno != NULLAGNUMBER);
@@ -710,307 +673,27 @@ xfs_alloc_read_agfl(
 STATIC int
 xfs_alloc_update_counters(
 	struct xfs_trans	*tp,
+	struct xfs_perag	*pag,
 	struct xfs_buf		*agbp,
 	long			len)
 {
-	struct xfs_agf		*agf = agbp->b_addr;
+	struct xfs_agf		*agf = XFS_BUF_TO_AGF(agbp);
 
-	agbp->b_pag->pagf_freeblks += len;
+	pag->pagf_freeblks += len;
 	be32_add_cpu(&agf->agf_freeblks, len);
 
+	xfs_trans_agblocks_delta(tp, len);
 	if (unlikely(be32_to_cpu(agf->agf_freeblks) >
-		     be32_to_cpu(agf->agf_length))) {
-		xfs_buf_mark_corrupt(agbp);
+		     be32_to_cpu(agf->agf_length)))
 		return -EFSCORRUPTED;
-	}
 
 	xfs_alloc_log_agf(tp, agbp, XFS_AGF_FREEBLKS);
 	return 0;
 }
 
 /*
- * Block allocation algorithm and data structures.
+ * Allocation group level functions.
  */
-struct xfs_alloc_cur {
-	struct xfs_btree_cur		*cnt;	/* btree cursors */
-	struct xfs_btree_cur		*bnolt;
-	struct xfs_btree_cur		*bnogt;
-	xfs_extlen_t			cur_len;/* current search length */
-	xfs_agblock_t			rec_bno;/* extent startblock */
-	xfs_extlen_t			rec_len;/* extent length */
-	xfs_agblock_t			bno;	/* alloc bno */
-	xfs_extlen_t			len;	/* alloc len */
-	xfs_extlen_t			diff;	/* diff from search bno */
-	unsigned int			busy_gen;/* busy state */
-	bool				busy;
-};
-
-/*
- * Set up cursors, etc. in the extent allocation cursor. This function can be
- * called multiple times to reset an initialized structure without having to
- * reallocate cursors.
- */
-static int
-xfs_alloc_cur_setup(
-	struct xfs_alloc_arg	*args,
-	struct xfs_alloc_cur	*acur)
-{
-	int			error;
-	int			i;
-
-	ASSERT(args->alignment == 1 || args->type != XFS_ALLOCTYPE_THIS_BNO);
-
-	acur->cur_len = args->maxlen;
-	acur->rec_bno = 0;
-	acur->rec_len = 0;
-	acur->bno = 0;
-	acur->len = 0;
-	acur->diff = -1;
-	acur->busy = false;
-	acur->busy_gen = 0;
-
-	/*
-	 * Perform an initial cntbt lookup to check for availability of maxlen
-	 * extents. If this fails, we'll return -ENOSPC to signal the caller to
-	 * attempt a small allocation.
-	 */
-	if (!acur->cnt)
-		acur->cnt = xfs_allocbt_init_cursor(args->mp, args->tp,
-					args->agbp, args->pag, XFS_BTNUM_CNT);
-	error = xfs_alloc_lookup_ge(acur->cnt, 0, args->maxlen, &i);
-	if (error)
-		return error;
-
-	/*
-	 * Allocate the bnobt left and right search cursors.
-	 */
-	if (!acur->bnolt)
-		acur->bnolt = xfs_allocbt_init_cursor(args->mp, args->tp,
-					args->agbp, args->pag, XFS_BTNUM_BNO);
-	if (!acur->bnogt)
-		acur->bnogt = xfs_allocbt_init_cursor(args->mp, args->tp,
-					args->agbp, args->pag, XFS_BTNUM_BNO);
-	return i == 1 ? 0 : -ENOSPC;
-}
-
-static void
-xfs_alloc_cur_close(
-	struct xfs_alloc_cur	*acur,
-	bool			error)
-{
-	int			cur_error = XFS_BTREE_NOERROR;
-
-	if (error)
-		cur_error = XFS_BTREE_ERROR;
-
-	if (acur->cnt)
-		xfs_btree_del_cursor(acur->cnt, cur_error);
-	if (acur->bnolt)
-		xfs_btree_del_cursor(acur->bnolt, cur_error);
-	if (acur->bnogt)
-		xfs_btree_del_cursor(acur->bnogt, cur_error);
-	acur->cnt = acur->bnolt = acur->bnogt = NULL;
-}
-
-/*
- * Check an extent for allocation and track the best available candidate in the
- * allocation structure. The cursor is deactivated if it has entered an out of
- * range state based on allocation arguments. Optionally return the extent
- * extent geometry and allocation status if requested by the caller.
- */
-static int
-xfs_alloc_cur_check(
-	struct xfs_alloc_arg	*args,
-	struct xfs_alloc_cur	*acur,
-	struct xfs_btree_cur	*cur,
-	int			*new)
-{
-	int			error, i;
-	xfs_agblock_t		bno, bnoa, bnew;
-	xfs_extlen_t		len, lena, diff = -1;
-	bool			busy;
-	unsigned		busy_gen = 0;
-	bool			deactivate = false;
-	bool			isbnobt = cur->bc_btnum == XFS_BTNUM_BNO;
-
-	*new = 0;
-
-	error = xfs_alloc_get_rec(cur, &bno, &len, &i);
-	if (error)
-		return error;
-	if (XFS_IS_CORRUPT(args->mp, i != 1))
-		return -EFSCORRUPTED;
-
-	/*
-	 * Check minlen and deactivate a cntbt cursor if out of acceptable size
-	 * range (i.e., walking backwards looking for a minlen extent).
-	 */
-	if (len < args->minlen) {
-		deactivate = !isbnobt;
-		goto out;
-	}
-
-	busy = xfs_alloc_compute_aligned(args, bno, len, &bnoa, &lena,
-					 &busy_gen);
-	acur->busy |= busy;
-	if (busy)
-		acur->busy_gen = busy_gen;
-	/* deactivate a bnobt cursor outside of locality range */
-	if (bnoa < args->min_agbno || bnoa > args->max_agbno) {
-		deactivate = isbnobt;
-		goto out;
-	}
-	if (lena < args->minlen)
-		goto out;
-
-	args->len = XFS_EXTLEN_MIN(lena, args->maxlen);
-	xfs_alloc_fix_len(args);
-	ASSERT(args->len >= args->minlen);
-	if (args->len < acur->len)
-		goto out;
-
-	/*
-	 * We have an aligned record that satisfies minlen and beats or matches
-	 * the candidate extent size. Compare locality for near allocation mode.
-	 */
-	ASSERT(args->type == XFS_ALLOCTYPE_NEAR_BNO);
-	diff = xfs_alloc_compute_diff(args->agbno, args->len,
-				      args->alignment, args->datatype,
-				      bnoa, lena, &bnew);
-	if (bnew == NULLAGBLOCK)
-		goto out;
-
-	/*
-	 * Deactivate a bnobt cursor with worse locality than the current best.
-	 */
-	if (diff > acur->diff) {
-		deactivate = isbnobt;
-		goto out;
-	}
-
-	ASSERT(args->len > acur->len ||
-	       (args->len == acur->len && diff <= acur->diff));
-	acur->rec_bno = bno;
-	acur->rec_len = len;
-	acur->bno = bnew;
-	acur->len = args->len;
-	acur->diff = diff;
-	*new = 1;
-
-	/*
-	 * We're done if we found a perfect allocation. This only deactivates
-	 * the current cursor, but this is just an optimization to terminate a
-	 * cntbt search that otherwise runs to the edge of the tree.
-	 */
-	if (acur->diff == 0 && acur->len == args->maxlen)
-		deactivate = true;
-out:
-	if (deactivate)
-		cur->bc_ag.abt.active = false;
-	trace_xfs_alloc_cur_check(args->mp, cur->bc_btnum, bno, len, diff,
-				  *new);
-	return 0;
-}
-
-/*
- * Complete an allocation of a candidate extent. Remove the extent from both
- * trees and update the args structure.
- */
-STATIC int
-xfs_alloc_cur_finish(
-	struct xfs_alloc_arg	*args,
-	struct xfs_alloc_cur	*acur)
-{
-	struct xfs_agf __maybe_unused *agf = args->agbp->b_addr;
-	int			error;
-
-	ASSERT(acur->cnt && acur->bnolt);
-	ASSERT(acur->bno >= acur->rec_bno);
-	ASSERT(acur->bno + acur->len <= acur->rec_bno + acur->rec_len);
-	ASSERT(acur->rec_bno + acur->rec_len <= be32_to_cpu(agf->agf_length));
-
-	error = xfs_alloc_fixup_trees(acur->cnt, acur->bnolt, acur->rec_bno,
-				      acur->rec_len, acur->bno, acur->len, 0);
-	if (error)
-		return error;
-
-	args->agbno = acur->bno;
-	args->len = acur->len;
-	args->wasfromfl = 0;
-
-	trace_xfs_alloc_cur(args);
-	return 0;
-}
-
-/*
- * Locality allocation lookup algorithm. This expects a cntbt cursor and uses
- * bno optimized lookup to search for extents with ideal size and locality.
- */
-STATIC int
-xfs_alloc_cntbt_iter(
-	struct xfs_alloc_arg		*args,
-	struct xfs_alloc_cur		*acur)
-{
-	struct xfs_btree_cur	*cur = acur->cnt;
-	xfs_agblock_t		bno;
-	xfs_extlen_t		len, cur_len;
-	int			error;
-	int			i;
-
-	if (!xfs_alloc_cur_active(cur))
-		return 0;
-
-	/* locality optimized lookup */
-	cur_len = acur->cur_len;
-	error = xfs_alloc_lookup_ge(cur, args->agbno, cur_len, &i);
-	if (error)
-		return error;
-	if (i == 0)
-		return 0;
-	error = xfs_alloc_get_rec(cur, &bno, &len, &i);
-	if (error)
-		return error;
-
-	/* check the current record and update search length from it */
-	error = xfs_alloc_cur_check(args, acur, cur, &i);
-	if (error)
-		return error;
-	ASSERT(len >= acur->cur_len);
-	acur->cur_len = len;
-
-	/*
-	 * We looked up the first record >= [agbno, len] above. The agbno is a
-	 * secondary key and so the current record may lie just before or after
-	 * agbno. If it is past agbno, check the previous record too so long as
-	 * the length matches as it may be closer. Don't check a smaller record
-	 * because that could deactivate our cursor.
-	 */
-	if (bno > args->agbno) {
-		error = xfs_btree_decrement(cur, 0, &i);
-		if (!error && i) {
-			error = xfs_alloc_get_rec(cur, &bno, &len, &i);
-			if (!error && i && len == acur->cur_len)
-				error = xfs_alloc_cur_check(args, acur, cur,
-							    &i);
-		}
-		if (error)
-			return error;
-	}
-
-	/*
-	 * Increment the search key until we find at least one allocation
-	 * candidate or if the extent we found was larger. Otherwise, double the
-	 * search key to optimize the search. Efficiency is more important here
-	 * than absolute best locality.
-	 */
-	cur_len <<= 1;
-	if (!acur->len || acur->cur_len >= cur_len)
-		acur->cur_len++;
-	else
-		acur->cur_len = cur_len;
-
-	return error;
-}
 
 /*
  * Deal with the case where only small freespaces remain. Either return the
@@ -1025,7 +708,6 @@ xfs_alloc_ag_vextent_small(
 	xfs_extlen_t		*flenp,	/* result length */
 	int			*stat)	/* status: 0-freelist, 1-normal/none */
 {
-	struct xfs_agf		*agf = args->agbp->b_addr;
 	int			error = 0;
 	xfs_agblock_t		fbno = NULLAGBLOCK;
 	xfs_extlen_t		flen = 0;
@@ -1045,16 +727,14 @@ xfs_alloc_ag_vextent_small(
 		error = xfs_alloc_get_rec(ccur, &fbno, &flen, &i);
 		if (error)
 			goto error;
-		if (XFS_IS_CORRUPT(args->mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error;
-		}
+		XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error);
 		goto out;
 	}
 
 	if (args->minlen != 1 || args->alignment != 1 ||
 	    args->resv == XFS_AG_RESV_AGFL ||
-	    be32_to_cpu(agf->agf_flcount) <= args->minleft)
+	    (be32_to_cpu(XFS_BUF_TO_AGF(args->agbp)->agf_flcount) <=
+	     args->minleft))
 		goto out;
 
 	error = xfs_alloc_get_freelist(args->tp, args->agbp, &fbno, 0);
@@ -1063,25 +743,24 @@ xfs_alloc_ag_vextent_small(
 	if (fbno == NULLAGBLOCK)
 		goto out;
 
-	xfs_extent_busy_reuse(args->mp, args->pag, fbno, 1,
-			      (args->datatype & XFS_ALLOC_NOBUSY));
+	xfs_extent_busy_reuse(args->mp, args->agno, fbno, 1,
+			      xfs_alloc_allow_busy_reuse(args->datatype));
 
-	if (args->datatype & XFS_ALLOC_USERDATA) {
+	if (xfs_alloc_is_userdata(args->datatype)) {
 		struct xfs_buf	*bp;
 
-		error = xfs_trans_get_buf(args->tp, args->mp->m_ddev_targp,
-				XFS_AGB_TO_DADDR(args->mp, args->agno, fbno),
-				args->mp->m_bsize, 0, &bp);
-		if (error)
+		bp = xfs_btree_get_bufs(args->mp, args->tp, args->agno, fbno);
+		if (!bp) {
+			error = -EFSCORRUPTED;
 			goto error;
+		}
 		xfs_trans_binval(args->tp, bp);
 	}
 	*fbnop = args->agbno = fbno;
 	*flenp = args->len = 1;
-	if (XFS_IS_CORRUPT(args->mp, fbno >= be32_to_cpu(agf->agf_length))) {
-		error = -EFSCORRUPTED;
-		goto error;
-	}
+	XFS_WANT_CORRUPTED_GOTO(args->mp,
+		fbno < be32_to_cpu(XFS_BUF_TO_AGF(args->agbp)->agf_length),
+		error);
 	args->wasfromfl = 1;
 	trace_xfs_alloc_small_freelist(args);
 
@@ -1089,7 +768,7 @@ xfs_alloc_ag_vextent_small(
 	 * If we're feeding an AGFL block to something that doesn't live in the
 	 * free space, we need to clear out the OWN_AG rmap.
 	 */
-	error = xfs_rmap_free(args->tp, args->agbp, args->pag, fbno, 1,
+	error = xfs_rmap_free(args->tp, args->agbp, args->agno, fbno, 1,
 			      &XFS_RMAP_OINFO_AG);
 	if (error)
 		goto error;
@@ -1166,19 +845,20 @@ xfs_alloc_ag_vextent(
 
 	/* if not file data, insert new block into the reverse map btree */
 	if (!xfs_rmap_should_skip_owner_update(&args->oinfo)) {
-		error = xfs_rmap_alloc(args->tp, args->agbp, args->pag,
+		error = xfs_rmap_alloc(args->tp, args->agbp, args->agno,
 				       args->agbno, args->len, &args->oinfo);
 		if (error)
 			return error;
 	}
 
 	if (!args->wasfromfl) {
-		error = xfs_alloc_update_counters(args->tp, args->agbp,
+		error = xfs_alloc_update_counters(args->tp, args->pag,
+						  args->agbp,
 						  -((long)(args->len)));
 		if (error)
 			return error;
 
-		ASSERT(!xfs_extent_busy_search(args->mp, args->pag,
+		ASSERT(!xfs_extent_busy_search(args->mp, args->agno,
 					      args->agbno, args->len));
 	}
 
@@ -1199,7 +879,6 @@ STATIC int			/* error */
 xfs_alloc_ag_vextent_exact(
 	xfs_alloc_arg_t	*args)	/* allocation argument structure */
 {
-	struct xfs_agf __maybe_unused *agf = args->agbp->b_addr;
 	xfs_btree_cur_t	*bno_cur;/* by block-number btree cursor */
 	xfs_btree_cur_t	*cnt_cur;/* by count btree cursor */
 	int		error;
@@ -1217,7 +896,7 @@ xfs_alloc_ag_vextent_exact(
 	 * Allocate/initialize a cursor for the by-number freespace btree.
 	 */
 	bno_cur = xfs_allocbt_init_cursor(args->mp, args->tp, args->agbp,
-					  args->pag, XFS_BTNUM_BNO);
+					  args->agno, XFS_BTNUM_BNO);
 
 	/*
 	 * Lookup bno and minlen in the btree (minlen is irrelevant, really).
@@ -1236,10 +915,7 @@ xfs_alloc_ag_vextent_exact(
 	error = xfs_alloc_get_rec(bno_cur, &fbno, &flen, &i);
 	if (error)
 		goto error0;
-	if (XFS_IS_CORRUPT(args->mp, i != 1)) {
-		error = -EFSCORRUPTED;
-		goto error0;
-	}
+	XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
 	ASSERT(fbno <= args->agbno);
 
 	/*
@@ -1277,8 +953,9 @@ xfs_alloc_ag_vextent_exact(
 	 * Allocate/initialize a cursor for the by-size btree.
 	 */
 	cnt_cur = xfs_allocbt_init_cursor(args->mp, args->tp, args->agbp,
-					args->pag, XFS_BTNUM_CNT);
-	ASSERT(args->agbno + args->len <= be32_to_cpu(agf->agf_length));
+		args->agno, XFS_BTNUM_CNT);
+	ASSERT(args->agbno + args->len <=
+		be32_to_cpu(XFS_BUF_TO_AGF(args->agbp)->agf_length));
 	error = xfs_alloc_fixup_trees(cnt_cur, bno_cur, fbno, flen, args->agbno,
 				      args->len, XFSA_FIXUP_BNO_OK);
 	if (error) {
@@ -1307,243 +984,98 @@ error0:
 }
 
 /*
- * Search a given number of btree records in a given direction. Check each
- * record against the good extent we've already found.
+ * Search the btree in a given direction via the search cursor and compare
+ * the records found against the good extent we've already found.
  */
 STATIC int
-xfs_alloc_walk_iter(
-	struct xfs_alloc_arg	*args,
-	struct xfs_alloc_cur	*acur,
-	struct xfs_btree_cur	*cur,
-	bool			increment,
-	bool			find_one, /* quit on first candidate */
-	int			count,    /* rec count (-1 for infinite) */
-	int			*stat)
+xfs_alloc_find_best_extent(
+	struct xfs_alloc_arg	*args,	/* allocation argument structure */
+	struct xfs_btree_cur	**gcur,	/* good cursor */
+	struct xfs_btree_cur	**scur,	/* searching cursor */
+	xfs_agblock_t		gdiff,	/* difference for search comparison */
+	xfs_agblock_t		*sbno,	/* extent found by search */
+	xfs_extlen_t		*slen,	/* extent length */
+	xfs_agblock_t		*sbnoa,	/* aligned extent found by search */
+	xfs_extlen_t		*slena,	/* aligned extent length */
+	int			dir)	/* 0 = search right, 1 = search left */
 {
+	xfs_agblock_t		new;
+	xfs_agblock_t		sdiff;
 	int			error;
 	int			i;
+	unsigned		busy_gen;
 
-	*stat = 0;
+	/* The good extent is perfect, no need to  search. */
+	if (!gdiff)
+		goto out_use_good;
 
 	/*
-	 * Search so long as the cursor is active or we find a better extent.
-	 * The cursor is deactivated if it extends beyond the range of the
-	 * current allocation candidate.
+	 * Look until we find a better one, run out of space or run off the end.
 	 */
-	while (xfs_alloc_cur_active(cur) && count) {
-		error = xfs_alloc_cur_check(args, acur, cur, &i);
+	do {
+		error = xfs_alloc_get_rec(*scur, sbno, slen, &i);
 		if (error)
-			return error;
-		if (i == 1) {
-			*stat = 1;
-			if (find_one)
-				break;
-		}
-		if (!xfs_alloc_cur_active(cur))
-			break;
+			goto error0;
+		XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
+		xfs_alloc_compute_aligned(args, *sbno, *slen,
+				sbnoa, slena, &busy_gen);
 
-		if (increment)
-			error = xfs_btree_increment(cur, 0, &i);
+		/*
+		 * The good extent is closer than this one.
+		 */
+		if (!dir) {
+			if (*sbnoa > args->max_agbno)
+				goto out_use_good;
+			if (*sbnoa >= args->agbno + gdiff)
+				goto out_use_good;
+		} else {
+			if (*sbnoa < args->min_agbno)
+				goto out_use_good;
+			if (*sbnoa <= args->agbno - gdiff)
+				goto out_use_good;
+		}
+
+		/*
+		 * Same distance, compare length and pick the best.
+		 */
+		if (*slena >= args->minlen) {
+			args->len = XFS_EXTLEN_MIN(*slena, args->maxlen);
+			xfs_alloc_fix_len(args);
+
+			sdiff = xfs_alloc_compute_diff(args->agbno, args->len,
+						       args->alignment,
+						       args->datatype, *sbnoa,
+						       *slena, &new);
+
+			/*
+			 * Choose closer size and invalidate other cursor.
+			 */
+			if (sdiff < gdiff)
+				goto out_use_search;
+			goto out_use_good;
+		}
+
+		if (!dir)
+			error = xfs_btree_increment(*scur, 0, &i);
 		else
-			error = xfs_btree_decrement(cur, 0, &i);
+			error = xfs_btree_decrement(*scur, 0, &i);
 		if (error)
-			return error;
-		if (i == 0)
-			cur->bc_ag.abt.active = false;
+			goto error0;
+	} while (i);
 
-		if (count > 0)
-			count--;
-	}
-
+out_use_good:
+	xfs_btree_del_cursor(*scur, XFS_BTREE_NOERROR);
+	*scur = NULL;
 	return 0;
-}
 
-/*
- * Search the by-bno and by-size btrees in parallel in search of an extent with
- * ideal locality based on the NEAR mode ->agbno locality hint.
- */
-STATIC int
-xfs_alloc_ag_vextent_locality(
-	struct xfs_alloc_arg	*args,
-	struct xfs_alloc_cur	*acur,
-	int			*stat)
-{
-	struct xfs_btree_cur	*fbcur = NULL;
-	int			error;
-	int			i;
-	bool			fbinc;
-
-	ASSERT(acur->len == 0);
-	ASSERT(args->type == XFS_ALLOCTYPE_NEAR_BNO);
-
-	*stat = 0;
-
-	error = xfs_alloc_lookup_ge(acur->cnt, args->agbno, acur->cur_len, &i);
-	if (error)
-		return error;
-	error = xfs_alloc_lookup_le(acur->bnolt, args->agbno, 0, &i);
-	if (error)
-		return error;
-	error = xfs_alloc_lookup_ge(acur->bnogt, args->agbno, 0, &i);
-	if (error)
-		return error;
-
-	/*
-	 * Search the bnobt and cntbt in parallel. Search the bnobt left and
-	 * right and lookup the closest extent to the locality hint for each
-	 * extent size key in the cntbt. The entire search terminates
-	 * immediately on a bnobt hit because that means we've found best case
-	 * locality. Otherwise the search continues until the cntbt cursor runs
-	 * off the end of the tree. If no allocation candidate is found at this
-	 * point, give up on locality, walk backwards from the end of the cntbt
-	 * and take the first available extent.
-	 *
-	 * The parallel tree searches balance each other out to provide fairly
-	 * consistent performance for various situations. The bnobt search can
-	 * have pathological behavior in the worst case scenario of larger
-	 * allocation requests and fragmented free space. On the other hand, the
-	 * bnobt is able to satisfy most smaller allocation requests much more
-	 * quickly than the cntbt. The cntbt search can sift through fragmented
-	 * free space and sets of free extents for larger allocation requests
-	 * more quickly than the bnobt. Since the locality hint is just a hint
-	 * and we don't want to scan the entire bnobt for perfect locality, the
-	 * cntbt search essentially bounds the bnobt search such that we can
-	 * find good enough locality at reasonable performance in most cases.
-	 */
-	while (xfs_alloc_cur_active(acur->bnolt) ||
-	       xfs_alloc_cur_active(acur->bnogt) ||
-	       xfs_alloc_cur_active(acur->cnt)) {
-
-		trace_xfs_alloc_cur_lookup(args);
-
-		/*
-		 * Search the bnobt left and right. In the case of a hit, finish
-		 * the search in the opposite direction and we're done.
-		 */
-		error = xfs_alloc_walk_iter(args, acur, acur->bnolt, false,
-					    true, 1, &i);
-		if (error)
-			return error;
-		if (i == 1) {
-			trace_xfs_alloc_cur_left(args);
-			fbcur = acur->bnogt;
-			fbinc = true;
-			break;
-		}
-		error = xfs_alloc_walk_iter(args, acur, acur->bnogt, true, true,
-					    1, &i);
-		if (error)
-			return error;
-		if (i == 1) {
-			trace_xfs_alloc_cur_right(args);
-			fbcur = acur->bnolt;
-			fbinc = false;
-			break;
-		}
-
-		/*
-		 * Check the extent with best locality based on the current
-		 * extent size search key and keep track of the best candidate.
-		 */
-		error = xfs_alloc_cntbt_iter(args, acur);
-		if (error)
-			return error;
-		if (!xfs_alloc_cur_active(acur->cnt)) {
-			trace_xfs_alloc_cur_lookup_done(args);
-			break;
-		}
-	}
-
-	/*
-	 * If we failed to find anything due to busy extents, return empty
-	 * handed so the caller can flush and retry. If no busy extents were
-	 * found, walk backwards from the end of the cntbt as a last resort.
-	 */
-	if (!xfs_alloc_cur_active(acur->cnt) && !acur->len && !acur->busy) {
-		error = xfs_btree_decrement(acur->cnt, 0, &i);
-		if (error)
-			return error;
-		if (i) {
-			acur->cnt->bc_ag.abt.active = true;
-			fbcur = acur->cnt;
-			fbinc = false;
-		}
-	}
-
-	/*
-	 * Search in the opposite direction for a better entry in the case of
-	 * a bnobt hit or walk backwards from the end of the cntbt.
-	 */
-	if (fbcur) {
-		error = xfs_alloc_walk_iter(args, acur, fbcur, fbinc, true, -1,
-					    &i);
-		if (error)
-			return error;
-	}
-
-	if (acur->len)
-		*stat = 1;
-
+out_use_search:
+	xfs_btree_del_cursor(*gcur, XFS_BTREE_NOERROR);
+	*gcur = NULL;
 	return 0;
-}
 
-/* Check the last block of the cnt btree for allocations. */
-static int
-xfs_alloc_ag_vextent_lastblock(
-	struct xfs_alloc_arg	*args,
-	struct xfs_alloc_cur	*acur,
-	xfs_agblock_t		*bno,
-	xfs_extlen_t		*len,
-	bool			*allocated)
-{
-	int			error;
-	int			i;
-
-#ifdef DEBUG
-	/* Randomly don't execute the first algorithm. */
-	if (prandom_u32() & 1)
-		return 0;
-#endif
-
-	/*
-	 * Start from the entry that lookup found, sequence through all larger
-	 * free blocks.  If we're actually pointing at a record smaller than
-	 * maxlen, go to the start of this block, and skip all those smaller
-	 * than minlen.
-	 */
-	if (*len || args->alignment > 1) {
-		acur->cnt->bc_ptrs[0] = 1;
-		do {
-			error = xfs_alloc_get_rec(acur->cnt, bno, len, &i);
-			if (error)
-				return error;
-			if (XFS_IS_CORRUPT(args->mp, i != 1))
-				return -EFSCORRUPTED;
-			if (*len >= args->minlen)
-				break;
-			error = xfs_btree_increment(acur->cnt, 0, &i);
-			if (error)
-				return error;
-		} while (i);
-		ASSERT(*len >= args->minlen);
-		if (!i)
-			return 0;
-	}
-
-	error = xfs_alloc_walk_iter(args, acur, acur->cnt, true, false, -1, &i);
-	if (error)
-		return error;
-
-	/*
-	 * It didn't work.  We COULD be in a case where there's a good record
-	 * somewhere, so try again.
-	 */
-	if (acur->len == 0)
-		return 0;
-
-	trace_xfs_alloc_near_first(args);
-	*allocated = true;
-	return 0;
+error0:
+	/* caller invalidates cursors */
+	return error;
 }
 
 /*
@@ -1552,17 +1084,41 @@ xfs_alloc_ag_vextent_lastblock(
  * and of the form k * prod + mod unless there's nothing that large.
  * Return the starting a.g. block, or NULLAGBLOCK if we can't do it.
  */
-STATIC int
+STATIC int				/* error */
 xfs_alloc_ag_vextent_near(
-	struct xfs_alloc_arg	*args)
+	xfs_alloc_arg_t	*args)		/* allocation argument structure */
 {
-	struct xfs_alloc_cur	acur = {};
-	int			error;		/* error code */
-	int			i;		/* result code, temporary */
-	xfs_agblock_t		bno;
-	xfs_extlen_t		len;
+	xfs_btree_cur_t	*bno_cur_gt;	/* cursor for bno btree, right side */
+	xfs_btree_cur_t	*bno_cur_lt;	/* cursor for bno btree, left side */
+	xfs_btree_cur_t	*cnt_cur;	/* cursor for count btree */
+	xfs_agblock_t	gtbno;		/* start bno of right side entry */
+	xfs_agblock_t	gtbnoa;		/* aligned ... */
+	xfs_extlen_t	gtdiff;		/* difference to right side entry */
+	xfs_extlen_t	gtlen;		/* length of right side entry */
+	xfs_extlen_t	gtlena;		/* aligned ... */
+	xfs_agblock_t	gtnew;		/* useful start bno of right side */
+	int		error;		/* error code */
+	int		i;		/* result code, temporary */
+	int		j;		/* result code, temporary */
+	xfs_agblock_t	ltbno;		/* start bno of left side entry */
+	xfs_agblock_t	ltbnoa;		/* aligned ... */
+	xfs_extlen_t	ltdiff;		/* difference to left side entry */
+	xfs_extlen_t	ltlen;		/* length of left side entry */
+	xfs_extlen_t	ltlena;		/* aligned ... */
+	xfs_agblock_t	ltnew;		/* useful start bno of left side */
+	xfs_extlen_t	rlen;		/* length of returned extent */
+	bool		busy;
+	unsigned	busy_gen;
+#ifdef DEBUG
+	/*
+	 * Randomly don't execute the first algorithm.
+	 */
+	int		dofirst;	/* set to do first algorithm */
 
-	/* handle uninitialized agbno range so caller doesn't have to */
+	dofirst = prandom_u32() & 1;
+#endif
+
+	/* handle unitialized agbno range so caller doesn't have to */
 	if (!args->min_agbno && !args->max_agbno)
 		args->max_agbno = args->mp->m_sb.sb_agblocks - 1;
 	ASSERT(args->min_agbno <= args->max_agbno);
@@ -1574,27 +1130,40 @@ xfs_alloc_ag_vextent_near(
 		args->agbno = args->max_agbno;
 
 restart:
-	len = 0;
+	bno_cur_lt = NULL;
+	bno_cur_gt = NULL;
+	ltlen = 0;
+	gtlena = 0;
+	ltlena = 0;
+	busy = false;
 
 	/*
-	 * Set up cursors and see if there are any free extents as big as
-	 * maxlen. If not, pick the last entry in the tree unless the tree is
-	 * empty.
+	 * Get a cursor for the by-size btree.
 	 */
-	error = xfs_alloc_cur_setup(args, &acur);
-	if (error == -ENOSPC) {
-		error = xfs_alloc_ag_vextent_small(args, acur.cnt, &bno,
-				&len, &i);
-		if (error)
-			goto out;
-		if (i == 0 || len == 0) {
+	cnt_cur = xfs_allocbt_init_cursor(args->mp, args->tp, args->agbp,
+		args->agno, XFS_BTNUM_CNT);
+
+	/*
+	 * See if there are any free extents as big as maxlen.
+	 */
+	if ((error = xfs_alloc_lookup_ge(cnt_cur, 0, args->maxlen, &i)))
+		goto error0;
+	/*
+	 * If none, then pick up the last entry in the tree unless the
+	 * tree is empty.
+	 */
+	if (!i) {
+		if ((error = xfs_alloc_ag_vextent_small(args, cnt_cur, &ltbno,
+				&ltlen, &i)))
+			goto error0;
+		if (i == 0 || ltlen == 0) {
+			xfs_btree_del_cursor(cnt_cur, XFS_BTREE_NOERROR);
 			trace_xfs_alloc_near_noentry(args);
-			goto out;
+			return 0;
 		}
 		ASSERT(i == 1);
-	} else if (error) {
-		goto out;
 	}
+	args->wasfromfl = 0;
 
 	/*
 	 * First algorithm.
@@ -1603,47 +1172,311 @@ restart:
 	 * near the right edge of the tree.  If it's in the last btree leaf
 	 * block, then we just examine all the entries in that block
 	 * that are big enough, and pick the best one.
+	 * This is written as a while loop so we can break out of it,
+	 * but we never loop back to the top.
 	 */
-	if (xfs_btree_islastblock(acur.cnt, 0)) {
-		bool		allocated = false;
+	while (xfs_btree_islastblock(cnt_cur, 0)) {
+		xfs_extlen_t	bdiff;
+		int		besti=0;
+		xfs_extlen_t	blen=0;
+		xfs_agblock_t	bnew=0;
 
-		error = xfs_alloc_ag_vextent_lastblock(args, &acur, &bno, &len,
-				&allocated);
-		if (error)
-			goto out;
-		if (allocated)
-			goto alloc_finish;
+#ifdef DEBUG
+		if (dofirst)
+			break;
+#endif
+		/*
+		 * Start from the entry that lookup found, sequence through
+		 * all larger free blocks.  If we're actually pointing at a
+		 * record smaller than maxlen, go to the start of this block,
+		 * and skip all those smaller than minlen.
+		 */
+		if (ltlen || args->alignment > 1) {
+			cnt_cur->bc_ptrs[0] = 1;
+			do {
+				if ((error = xfs_alloc_get_rec(cnt_cur, &ltbno,
+						&ltlen, &i)))
+					goto error0;
+				XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
+				if (ltlen >= args->minlen)
+					break;
+				if ((error = xfs_btree_increment(cnt_cur, 0, &i)))
+					goto error0;
+			} while (i);
+			ASSERT(ltlen >= args->minlen);
+			if (!i)
+				break;
+		}
+		i = cnt_cur->bc_ptrs[0];
+		for (j = 1, blen = 0, bdiff = 0;
+		     !error && j && (blen < args->maxlen || bdiff > 0);
+		     error = xfs_btree_increment(cnt_cur, 0, &j)) {
+			/*
+			 * For each entry, decide if it's better than
+			 * the previous best entry.
+			 */
+			if ((error = xfs_alloc_get_rec(cnt_cur, &ltbno, &ltlen, &i)))
+				goto error0;
+			XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
+			busy = xfs_alloc_compute_aligned(args, ltbno, ltlen,
+					&ltbnoa, &ltlena, &busy_gen);
+			if (ltlena < args->minlen)
+				continue;
+			if (ltbnoa < args->min_agbno || ltbnoa > args->max_agbno)
+				continue;
+			args->len = XFS_EXTLEN_MIN(ltlena, args->maxlen);
+			xfs_alloc_fix_len(args);
+			ASSERT(args->len >= args->minlen);
+			if (args->len < blen)
+				continue;
+			ltdiff = xfs_alloc_compute_diff(args->agbno, args->len,
+				args->alignment, args->datatype, ltbnoa,
+				ltlena, &ltnew);
+			if (ltnew != NULLAGBLOCK &&
+			    (args->len > blen || ltdiff < bdiff)) {
+				bdiff = ltdiff;
+				bnew = ltnew;
+				blen = args->len;
+				besti = cnt_cur->bc_ptrs[0];
+			}
+		}
+		/*
+		 * It didn't work.  We COULD be in a case where
+		 * there's a good record somewhere, so try again.
+		 */
+		if (blen == 0)
+			break;
+		/*
+		 * Point at the best entry, and retrieve it again.
+		 */
+		cnt_cur->bc_ptrs[0] = besti;
+		if ((error = xfs_alloc_get_rec(cnt_cur, &ltbno, &ltlen, &i)))
+			goto error0;
+		XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
+		ASSERT(ltbno + ltlen <= be32_to_cpu(XFS_BUF_TO_AGF(args->agbp)->agf_length));
+		args->len = blen;
+
+		/*
+		 * We are allocating starting at bnew for blen blocks.
+		 */
+		args->agbno = bnew;
+		ASSERT(bnew >= ltbno);
+		ASSERT(bnew + blen <= ltbno + ltlen);
+		/*
+		 * Set up a cursor for the by-bno tree.
+		 */
+		bno_cur_lt = xfs_allocbt_init_cursor(args->mp, args->tp,
+			args->agbp, args->agno, XFS_BTNUM_BNO);
+		/*
+		 * Fix up the btree entries.
+		 */
+		if ((error = xfs_alloc_fixup_trees(cnt_cur, bno_cur_lt, ltbno,
+				ltlen, bnew, blen, XFSA_FIXUP_CNT_OK)))
+			goto error0;
+		xfs_btree_del_cursor(cnt_cur, XFS_BTREE_NOERROR);
+		xfs_btree_del_cursor(bno_cur_lt, XFS_BTREE_NOERROR);
+
+		trace_xfs_alloc_near_first(args);
+		return 0;
 	}
+	/*
+	 * Second algorithm.
+	 * Search in the by-bno tree to the left and to the right
+	 * simultaneously, until in each case we find a space big enough,
+	 * or run into the edge of the tree.  When we run into the edge,
+	 * we deallocate that cursor.
+	 * If both searches succeed, we compare the two spaces and pick
+	 * the better one.
+	 * With alignment, it's possible for both to fail; the upper
+	 * level algorithm that picks allocation groups for allocations
+	 * is not supposed to do this.
+	 */
+	/*
+	 * Allocate and initialize the cursor for the leftward search.
+	 */
+	bno_cur_lt = xfs_allocbt_init_cursor(args->mp, args->tp, args->agbp,
+		args->agno, XFS_BTNUM_BNO);
+	/*
+	 * Lookup <= bno to find the leftward search's starting point.
+	 */
+	if ((error = xfs_alloc_lookup_le(bno_cur_lt, args->agbno, args->maxlen, &i)))
+		goto error0;
+	if (!i) {
+		/*
+		 * Didn't find anything; use this cursor for the rightward
+		 * search.
+		 */
+		bno_cur_gt = bno_cur_lt;
+		bno_cur_lt = NULL;
+	}
+	/*
+	 * Found something.  Duplicate the cursor for the rightward search.
+	 */
+	else if ((error = xfs_btree_dup_cursor(bno_cur_lt, &bno_cur_gt)))
+		goto error0;
+	/*
+	 * Increment the cursor, so we will point at the entry just right
+	 * of the leftward entry if any, or to the leftmost entry.
+	 */
+	if ((error = xfs_btree_increment(bno_cur_gt, 0, &i)))
+		goto error0;
+	if (!i) {
+		/*
+		 * It failed, there are no rightward entries.
+		 */
+		xfs_btree_del_cursor(bno_cur_gt, XFS_BTREE_NOERROR);
+		bno_cur_gt = NULL;
+	}
+	/*
+	 * Loop going left with the leftward cursor, right with the
+	 * rightward cursor, until either both directions give up or
+	 * we find an entry at least as big as minlen.
+	 */
+	do {
+		if (bno_cur_lt) {
+			if ((error = xfs_alloc_get_rec(bno_cur_lt, &ltbno, &ltlen, &i)))
+				goto error0;
+			XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
+			busy |= xfs_alloc_compute_aligned(args, ltbno, ltlen,
+					&ltbnoa, &ltlena, &busy_gen);
+			if (ltlena >= args->minlen && ltbnoa >= args->min_agbno)
+				break;
+			if ((error = xfs_btree_decrement(bno_cur_lt, 0, &i)))
+				goto error0;
+			if (!i || ltbnoa < args->min_agbno) {
+				xfs_btree_del_cursor(bno_cur_lt,
+						     XFS_BTREE_NOERROR);
+				bno_cur_lt = NULL;
+			}
+		}
+		if (bno_cur_gt) {
+			if ((error = xfs_alloc_get_rec(bno_cur_gt, &gtbno, &gtlen, &i)))
+				goto error0;
+			XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
+			busy |= xfs_alloc_compute_aligned(args, gtbno, gtlen,
+					&gtbnoa, &gtlena, &busy_gen);
+			if (gtlena >= args->minlen && gtbnoa <= args->max_agbno)
+				break;
+			if ((error = xfs_btree_increment(bno_cur_gt, 0, &i)))
+				goto error0;
+			if (!i || gtbnoa > args->max_agbno) {
+				xfs_btree_del_cursor(bno_cur_gt,
+						     XFS_BTREE_NOERROR);
+				bno_cur_gt = NULL;
+			}
+		}
+	} while (bno_cur_lt || bno_cur_gt);
 
 	/*
-	 * Second algorithm. Combined cntbt and bnobt search to find ideal
-	 * locality.
+	 * Got both cursors still active, need to find better entry.
 	 */
-	error = xfs_alloc_ag_vextent_locality(args, &acur, &i);
-	if (error)
-		goto out;
+	if (bno_cur_lt && bno_cur_gt) {
+		if (ltlena >= args->minlen) {
+			/*
+			 * Left side is good, look for a right side entry.
+			 */
+			args->len = XFS_EXTLEN_MIN(ltlena, args->maxlen);
+			xfs_alloc_fix_len(args);
+			ltdiff = xfs_alloc_compute_diff(args->agbno, args->len,
+				args->alignment, args->datatype, ltbnoa,
+				ltlena, &ltnew);
+
+			error = xfs_alloc_find_best_extent(args,
+						&bno_cur_lt, &bno_cur_gt,
+						ltdiff, &gtbno, &gtlen,
+						&gtbnoa, &gtlena,
+						0 /* search right */);
+		} else {
+			ASSERT(gtlena >= args->minlen);
+
+			/*
+			 * Right side is good, look for a left side entry.
+			 */
+			args->len = XFS_EXTLEN_MIN(gtlena, args->maxlen);
+			xfs_alloc_fix_len(args);
+			gtdiff = xfs_alloc_compute_diff(args->agbno, args->len,
+				args->alignment, args->datatype, gtbnoa,
+				gtlena, &gtnew);
+
+			error = xfs_alloc_find_best_extent(args,
+						&bno_cur_gt, &bno_cur_lt,
+						gtdiff, &ltbno, &ltlen,
+						&ltbnoa, &ltlena,
+						1 /* search left */);
+		}
+
+		if (error)
+			goto error0;
+	}
 
 	/*
 	 * If we couldn't get anything, give up.
 	 */
-	if (!acur.len) {
-		if (acur.busy) {
+	if (bno_cur_lt == NULL && bno_cur_gt == NULL) {
+		xfs_btree_del_cursor(cnt_cur, XFS_BTREE_NOERROR);
+
+		if (busy) {
 			trace_xfs_alloc_near_busy(args);
-			xfs_extent_busy_flush(args->mp, args->pag,
-					      acur.busy_gen);
+			xfs_extent_busy_flush(args->mp, args->pag, busy_gen);
 			goto restart;
 		}
 		trace_xfs_alloc_size_neither(args);
 		args->agbno = NULLAGBLOCK;
-		goto out;
+		return 0;
 	}
 
-alloc_finish:
-	/* fix up btrees on a successful allocation */
-	error = xfs_alloc_cur_finish(args, &acur);
+	/*
+	 * At this point we have selected a freespace entry, either to the
+	 * left or to the right.  If it's on the right, copy all the
+	 * useful variables to the "left" set so we only have one
+	 * copy of this code.
+	 */
+	if (bno_cur_gt) {
+		bno_cur_lt = bno_cur_gt;
+		bno_cur_gt = NULL;
+		ltbno = gtbno;
+		ltbnoa = gtbnoa;
+		ltlen = gtlen;
+		ltlena = gtlena;
+		j = 1;
+	} else
+		j = 0;
 
-out:
-	xfs_alloc_cur_close(&acur, error);
+	/*
+	 * Fix up the length and compute the useful address.
+	 */
+	args->len = XFS_EXTLEN_MIN(ltlena, args->maxlen);
+	xfs_alloc_fix_len(args);
+	rlen = args->len;
+	(void)xfs_alloc_compute_diff(args->agbno, rlen, args->alignment,
+				     args->datatype, ltbnoa, ltlena, &ltnew);
+	ASSERT(ltnew >= ltbno);
+	ASSERT(ltnew + rlen <= ltbnoa + ltlena);
+	ASSERT(ltnew + rlen <= be32_to_cpu(XFS_BUF_TO_AGF(args->agbp)->agf_length));
+	ASSERT(ltnew >= args->min_agbno && ltnew <= args->max_agbno);
+	args->agbno = ltnew;
+
+	if ((error = xfs_alloc_fixup_trees(cnt_cur, bno_cur_lt, ltbno, ltlen,
+			ltnew, rlen, XFSA_FIXUP_BNO_OK)))
+		goto error0;
+
+	if (j)
+		trace_xfs_alloc_near_greater(args);
+	else
+		trace_xfs_alloc_near_lesser(args);
+
+	xfs_btree_del_cursor(cnt_cur, XFS_BTREE_NOERROR);
+	xfs_btree_del_cursor(bno_cur_lt, XFS_BTREE_NOERROR);
+	return 0;
+
+ error0:
+	trace_xfs_alloc_near_error(args);
+	if (cnt_cur != NULL)
+		xfs_btree_del_cursor(cnt_cur, XFS_BTREE_ERROR);
+	if (bno_cur_lt != NULL)
+		xfs_btree_del_cursor(bno_cur_lt, XFS_BTREE_ERROR);
+	if (bno_cur_gt != NULL)
+		xfs_btree_del_cursor(bno_cur_gt, XFS_BTREE_ERROR);
 	return error;
 }
 
@@ -1657,7 +1490,6 @@ STATIC int				/* error */
 xfs_alloc_ag_vextent_size(
 	xfs_alloc_arg_t	*args)		/* allocation argument structure */
 {
-	struct xfs_agf	*agf = args->agbp->b_addr;
 	xfs_btree_cur_t	*bno_cur;	/* cursor for bno btree */
 	xfs_btree_cur_t	*cnt_cur;	/* cursor for cnt btree */
 	int		error;		/* error result */
@@ -1674,8 +1506,9 @@ restart:
 	 * Allocate and initialize a cursor for the by-size btree.
 	 */
 	cnt_cur = xfs_allocbt_init_cursor(args->mp, args->tp, args->agbp,
-					args->pag, XFS_BTNUM_CNT);
+		args->agno, XFS_BTNUM_CNT);
 	bno_cur = NULL;
+	busy = false;
 
 	/*
 	 * Look for an entry >= maxlen+alignment-1 blocks.
@@ -1712,10 +1545,7 @@ restart:
 			error = xfs_alloc_get_rec(cnt_cur, &fbno, &flen, &i);
 			if (error)
 				goto error0;
-			if (XFS_IS_CORRUPT(args->mp, i != 1)) {
-				error = -EFSCORRUPTED;
-				goto error0;
-			}
+			XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
 
 			busy = xfs_alloc_compute_aligned(args, fbno, flen,
 					&rbno, &rlen, &busy_gen);
@@ -1749,13 +1579,8 @@ restart:
 	 * This can't happen in the second case above.
 	 */
 	rlen = XFS_EXTLEN_MIN(args->maxlen, rlen);
-	if (XFS_IS_CORRUPT(args->mp,
-			   rlen != 0 &&
-			   (rlen > flen ||
-			    rbno + rlen > fbno + flen))) {
-		error = -EFSCORRUPTED;
-		goto error0;
-	}
+	XFS_WANT_CORRUPTED_GOTO(args->mp, rlen == 0 ||
+			(rlen <= flen && rbno + rlen <= fbno + flen), error0);
 	if (rlen < args->maxlen) {
 		xfs_agblock_t	bestfbno;
 		xfs_extlen_t	bestflen;
@@ -1774,22 +1599,15 @@ restart:
 			if ((error = xfs_alloc_get_rec(cnt_cur, &fbno, &flen,
 					&i)))
 				goto error0;
-			if (XFS_IS_CORRUPT(args->mp, i != 1)) {
-				error = -EFSCORRUPTED;
-				goto error0;
-			}
+			XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
 			if (flen < bestrlen)
 				break;
 			busy = xfs_alloc_compute_aligned(args, fbno, flen,
 					&rbno, &rlen, &busy_gen);
 			rlen = XFS_EXTLEN_MIN(args->maxlen, rlen);
-			if (XFS_IS_CORRUPT(args->mp,
-					   rlen != 0 &&
-					   (rlen > flen ||
-					    rbno + rlen > fbno + flen))) {
-				error = -EFSCORRUPTED;
-				goto error0;
-			}
+			XFS_WANT_CORRUPTED_GOTO(args->mp, rlen == 0 ||
+				(rlen <= flen && rbno + rlen <= fbno + flen),
+				error0);
 			if (rlen > bestrlen) {
 				bestrlen = rlen;
 				bestrbno = rbno;
@@ -1802,10 +1620,7 @@ restart:
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, bestfbno, bestflen,
 				&i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(args->mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(args->mp, i == 1, error0);
 		rlen = bestrlen;
 		rbno = bestrbno;
 		flen = bestflen;
@@ -1828,15 +1643,12 @@ restart:
 	xfs_alloc_fix_len(args);
 
 	rlen = args->len;
-	if (XFS_IS_CORRUPT(args->mp, rlen > flen)) {
-		error = -EFSCORRUPTED;
-		goto error0;
-	}
+	XFS_WANT_CORRUPTED_GOTO(args->mp, rlen <= flen, error0);
 	/*
 	 * Allocate and initialize a cursor for the by-block tree.
 	 */
 	bno_cur = xfs_allocbt_init_cursor(args->mp, args->tp, args->agbp,
-					args->pag, XFS_BTNUM_BNO);
+		args->agno, XFS_BTNUM_BNO);
 	if ((error = xfs_alloc_fixup_trees(cnt_cur, bno_cur, fbno, flen,
 			rbno, rlen, XFSA_FIXUP_CNT_OK)))
 		goto error0;
@@ -1845,12 +1657,10 @@ restart:
 	cnt_cur = bno_cur = NULL;
 	args->len = rlen;
 	args->agbno = rbno;
-	if (XFS_IS_CORRUPT(args->mp,
-			   args->agbno + args->len >
-			   be32_to_cpu(agf->agf_length))) {
-		error = -EFSCORRUPTED;
-		goto error0;
-	}
+	XFS_WANT_CORRUPTED_GOTO(args->mp,
+		args->agbno + args->len <=
+			be32_to_cpu(XFS_BUF_TO_AGF(args->agbp)->agf_length),
+		error0);
 	trace_xfs_alloc_size_done(args);
 	return 0;
 
@@ -1883,6 +1693,7 @@ xfs_free_ag_extent(
 	enum xfs_ag_resv_type		type)
 {
 	struct xfs_mount		*mp;
+	struct xfs_perag		*pag;
 	struct xfs_btree_cur		*bno_cur;
 	struct xfs_btree_cur		*cnt_cur;
 	xfs_agblock_t			gtbno; /* start of right neighbor */
@@ -1895,13 +1706,12 @@ xfs_free_ag_extent(
 	int				haveright; /* have a right neighbor */
 	int				i;
 	int				error;
-	struct xfs_perag		*pag = agbp->b_pag;
 
 	bno_cur = cnt_cur = NULL;
 	mp = tp->t_mountp;
 
 	if (!xfs_rmap_should_skip_owner_update(oinfo)) {
-		error = xfs_rmap_free(tp, agbp, pag, bno, len, oinfo);
+		error = xfs_rmap_free(tp, agbp, agno, bno, len, oinfo);
 		if (error)
 			goto error0;
 	}
@@ -1909,7 +1719,7 @@ xfs_free_ag_extent(
 	/*
 	 * Allocate and initialize a cursor for the by-block btree.
 	 */
-	bno_cur = xfs_allocbt_init_cursor(mp, tp, agbp, pag, XFS_BTNUM_BNO);
+	bno_cur = xfs_allocbt_init_cursor(mp, tp, agbp, agno, XFS_BTNUM_BNO);
 	/*
 	 * Look for a neighboring block on the left (lower block numbers)
 	 * that is contiguous with this space.
@@ -1922,10 +1732,7 @@ xfs_free_ag_extent(
 		 */
 		if ((error = xfs_alloc_get_rec(bno_cur, &ltbno, &ltlen, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		/*
 		 * It's not contiguous, though.
 		 */
@@ -1937,10 +1744,8 @@ xfs_free_ag_extent(
 			 * space was invalid, it's (partly) already free.
 			 * Very bad.
 			 */
-			if (XFS_IS_CORRUPT(mp, ltbno + ltlen > bno)) {
-				error = -EFSCORRUPTED;
-				goto error0;
-			}
+			XFS_WANT_CORRUPTED_GOTO(mp,
+						ltbno + ltlen <= bno, error0);
 		}
 	}
 	/*
@@ -1955,10 +1760,7 @@ xfs_free_ag_extent(
 		 */
 		if ((error = xfs_alloc_get_rec(bno_cur, &gtbno, &gtlen, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		/*
 		 * It's not contiguous, though.
 		 */
@@ -1970,16 +1772,13 @@ xfs_free_ag_extent(
 			 * space was invalid, it's (partly) already free.
 			 * Very bad.
 			 */
-			if (XFS_IS_CORRUPT(mp, bno + len > gtbno)) {
-				error = -EFSCORRUPTED;
-				goto error0;
-			}
+			XFS_WANT_CORRUPTED_GOTO(mp, gtbno >= bno + len, error0);
 		}
 	}
 	/*
 	 * Now allocate and initialize a cursor for the by-size tree.
 	 */
-	cnt_cur = xfs_allocbt_init_cursor(mp, tp, agbp, pag, XFS_BTNUM_CNT);
+	cnt_cur = xfs_allocbt_init_cursor(mp, tp, agbp, agno, XFS_BTNUM_CNT);
 	/*
 	 * Have both left and right contiguous neighbors.
 	 * Merge all three into a single free block.
@@ -1990,49 +1789,31 @@ xfs_free_ag_extent(
 		 */
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, ltbno, ltlen, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		if ((error = xfs_btree_delete(cnt_cur, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		/*
 		 * Delete the old by-size entry on the right.
 		 */
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, gtbno, gtlen, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		if ((error = xfs_btree_delete(cnt_cur, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		/*
 		 * Delete the old by-block entry for the right block.
 		 */
 		if ((error = xfs_btree_delete(bno_cur, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		/*
 		 * Move the by-block cursor back to the left neighbor.
 		 */
 		if ((error = xfs_btree_decrement(bno_cur, 0, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 #ifdef DEBUG
 		/*
 		 * Check that this is the right record: delete didn't
@@ -2045,13 +1826,9 @@ xfs_free_ag_extent(
 			if ((error = xfs_alloc_get_rec(bno_cur, &xxbno, &xxlen,
 					&i)))
 				goto error0;
-			if (XFS_IS_CORRUPT(mp,
-					   i != 1 ||
-					   xxbno != ltbno ||
-					   xxlen != ltlen)) {
-				error = -EFSCORRUPTED;
-				goto error0;
-			}
+			XFS_WANT_CORRUPTED_GOTO(mp,
+				i == 1 && xxbno == ltbno && xxlen == ltlen,
+				error0);
 		}
 #endif
 		/*
@@ -2072,26 +1849,17 @@ xfs_free_ag_extent(
 		 */
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, ltbno, ltlen, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		if ((error = xfs_btree_delete(cnt_cur, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		/*
 		 * Back up the by-block cursor to the left neighbor, and
 		 * update its length.
 		 */
 		if ((error = xfs_btree_decrement(bno_cur, 0, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		nbno = ltbno;
 		nlen = len + ltlen;
 		if ((error = xfs_alloc_update(bno_cur, nbno, nlen)))
@@ -2107,16 +1875,10 @@ xfs_free_ag_extent(
 		 */
 		if ((error = xfs_alloc_lookup_eq(cnt_cur, gtbno, gtlen, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		if ((error = xfs_btree_delete(cnt_cur, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 		/*
 		 * Update the starting block and length of the right
 		 * neighbor in the by-block tree.
@@ -2135,10 +1897,7 @@ xfs_free_ag_extent(
 		nlen = len;
 		if ((error = xfs_btree_insert(bno_cur, &i)))
 			goto error0;
-		if (XFS_IS_CORRUPT(mp, i != 1)) {
-			error = -EFSCORRUPTED;
-			goto error0;
-		}
+		XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 	}
 	xfs_btree_del_cursor(bno_cur, XFS_BTREE_NOERROR);
 	bno_cur = NULL;
@@ -2147,24 +1906,20 @@ xfs_free_ag_extent(
 	 */
 	if ((error = xfs_alloc_lookup_eq(cnt_cur, nbno, nlen, &i)))
 		goto error0;
-	if (XFS_IS_CORRUPT(mp, i != 0)) {
-		error = -EFSCORRUPTED;
-		goto error0;
-	}
+	XFS_WANT_CORRUPTED_GOTO(mp, i == 0, error0);
 	if ((error = xfs_btree_insert(cnt_cur, &i)))
 		goto error0;
-	if (XFS_IS_CORRUPT(mp, i != 1)) {
-		error = -EFSCORRUPTED;
-		goto error0;
-	}
+	XFS_WANT_CORRUPTED_GOTO(mp, i == 1, error0);
 	xfs_btree_del_cursor(cnt_cur, XFS_BTREE_NOERROR);
 	cnt_cur = NULL;
 
 	/*
 	 * Update the freespace totals in the ag and superblock.
 	 */
-	error = xfs_alloc_update_counters(tp, agbp, len);
-	xfs_ag_resv_free_extent(agbp->b_pag, type, tp, len);
+	pag = xfs_perag_get(mp, agno);
+	error = xfs_alloc_update_counters(tp, pag, agbp, len);
+	xfs_ag_resv_free_extent(pag, type, tp, len);
+	xfs_perag_put(pag);
 	if (error)
 		goto error0;
 
@@ -2234,39 +1989,30 @@ xfs_alloc_longest_free_extent(
 	 * reservations and AGFL rules in place, we can return this extent.
 	 */
 	if (pag->pagf_longest > delta)
-		return min_t(xfs_extlen_t, pag->pag_mount->m_ag_max_usable,
-				pag->pagf_longest - delta);
+		return pag->pagf_longest - delta;
 
 	/* Otherwise, let the caller try for 1 block if there's space. */
 	return pag->pagf_flcount > 0 || pag->pagf_longest > 0;
 }
 
-/*
- * Compute the minimum length of the AGFL in the given AG.  If @pag is NULL,
- * return the largest possible minimum length.
- */
 unsigned int
 xfs_alloc_min_freelist(
 	struct xfs_mount	*mp,
 	struct xfs_perag	*pag)
 {
-	/* AG btrees have at least 1 level. */
-	static const uint8_t	fake_levels[XFS_BTNUM_AGF] = {1, 1, 1};
-	const uint8_t		*levels = pag ? pag->pagf_levels : fake_levels;
 	unsigned int		min_free;
 
-	ASSERT(mp->m_ag_maxlevels > 0);
-
 	/* space needed by-bno freespace btree */
-	min_free = min_t(unsigned int, levels[XFS_BTNUM_BNOi] + 1,
+	min_free = min_t(unsigned int, pag->pagf_levels[XFS_BTNUM_BNOi] + 1,
 				       mp->m_ag_maxlevels);
 	/* space needed by-size freespace btree */
-	min_free += min_t(unsigned int, levels[XFS_BTNUM_CNTi] + 1,
+	min_free += min_t(unsigned int, pag->pagf_levels[XFS_BTNUM_CNTi] + 1,
 				       mp->m_ag_maxlevels);
 	/* space needed reverse mapping used space btree */
-	if (xfs_has_rmapbt(mp))
-		min_free += min_t(unsigned int, levels[XFS_BTNUM_RMAPi] + 1,
-						mp->m_rmap_maxlevels);
+	if (xfs_sb_version_hasrmapbt(&mp->m_sb))
+		min_free += min_t(unsigned int,
+				  pag->pagf_levels[XFS_BTNUM_RMAPi] + 1,
+				  mp->m_rmap_maxlevels);
 
 	return min_free;
 }
@@ -2340,11 +2086,9 @@ xfs_free_agfl_block(
 	if (error)
 		return error;
 
-	error = xfs_trans_get_buf(tp, tp->t_mountp->m_ddev_targp,
-			XFS_AGB_TO_DADDR(tp->t_mountp, agno, agbno),
-			tp->t_mountp->m_bsize, 0, &bp);
-	if (error)
-		return error;
+	bp = xfs_btree_get_bufs(tp->t_mountp, tp, agno, agbno);
+	if (!bp)
+		return -EFSCORRUPTED;
 	xfs_trans_binval(tp, bp);
 
 	return 0;
@@ -2373,7 +2117,7 @@ xfs_agfl_needs_reset(
 	int			active;
 
 	/* no agfl header on v4 supers */
-	if (!xfs_has_crc(mp))
+	if (!xfs_sb_version_hascrc(&mp->m_sb))
 		return false;
 
 	/*
@@ -2417,7 +2161,7 @@ xfs_agfl_reset(
 	struct xfs_perag	*pag)
 {
 	struct xfs_mount	*mp = tp->t_mountp;
-	struct xfs_agf		*agf = agbp->b_addr;
+	struct xfs_agf		*agf = XFS_BUF_TO_AGF(agbp);
 
 	ASSERT(pag->pagf_agflreset);
 	trace_xfs_agfl_reset(mp, agf, 0, _RET_IP_);
@@ -2461,8 +2205,7 @@ xfs_defer_agfl_block(
 	ASSERT(xfs_bmap_free_item_zone != NULL);
 	ASSERT(oinfo != NULL);
 
-	new = kmem_cache_alloc(xfs_bmap_free_item_zone,
-			       GFP_KERNEL | __GFP_NOFAIL);
+	new = kmem_zone_alloc(xfs_bmap_free_item_zone, 0);
 	new->xefi_startblock = XFS_AGB_TO_FSB(mp, agno, agbno);
 	new->xefi_blockcount = 1;
 	new->xefi_oinfo = *oinfo;
@@ -2472,47 +2215,6 @@ xfs_defer_agfl_block(
 
 	xfs_defer_add(tp, XFS_DEFER_OPS_TYPE_AGFL_FREE, &new->xefi_list);
 }
-
-#ifdef DEBUG
-/*
- * Check if an AGF has a free extent record whose length is equal to
- * args->minlen.
- */
-STATIC int
-xfs_exact_minlen_extent_available(
-	struct xfs_alloc_arg	*args,
-	struct xfs_buf		*agbp,
-	int			*stat)
-{
-	struct xfs_btree_cur	*cnt_cur;
-	xfs_agblock_t		fbno;
-	xfs_extlen_t		flen;
-	int			error = 0;
-
-	cnt_cur = xfs_allocbt_init_cursor(args->mp, args->tp, agbp,
-					args->pag, XFS_BTNUM_CNT);
-	error = xfs_alloc_lookup_ge(cnt_cur, 0, args->minlen, stat);
-	if (error)
-		goto out;
-
-	if (*stat == 0) {
-		error = -EFSCORRUPTED;
-		goto out;
-	}
-
-	error = xfs_alloc_get_rec(cnt_cur, &fbno, &flen, stat);
-	if (error)
-		goto out;
-
-	if (*stat == 1 && flen != args->minlen)
-		*stat = 0;
-
-out:
-	xfs_btree_del_cursor(cnt_cur, error);
-
-	return error;
-}
-#endif
 
 /*
  * Decide whether to use this allocation group for this allocation.
@@ -2538,11 +2240,12 @@ xfs_alloc_fix_freelist(
 
 	if (!pag->pagf_init) {
 		error = xfs_alloc_read_agf(mp, tp, args->agno, flags, &agbp);
-		if (error) {
-			/* Couldn't lock the AGF so skip this AG. */
-			if (error == -EAGAIN)
-				error = 0;
+		if (error)
 			goto out_no_agbp;
+		if (!pag->pagf_init) {
+			ASSERT(flags & XFS_ALLOC_FLAG_TRYLOCK);
+			ASSERT(!(flags & XFS_ALLOC_FLAG_FREEING));
+			goto out_agbp_relse;
 		}
 	}
 
@@ -2551,7 +2254,7 @@ xfs_alloc_fix_freelist(
 	 * somewhere else if we are not being asked to try harder at this
 	 * point
 	 */
-	if (pag->pagf_metadata && (args->datatype & XFS_ALLOC_USERDATA) &&
+	if (pag->pagf_metadata && xfs_alloc_is_userdata(args->datatype) &&
 	    (flags & XFS_ALLOC_FLAG_TRYLOCK)) {
 		ASSERT(!(flags & XFS_ALLOC_FLAG_FREEING));
 		goto out_agbp_relse;
@@ -2568,10 +2271,11 @@ xfs_alloc_fix_freelist(
 	 */
 	if (!agbp) {
 		error = xfs_alloc_read_agf(mp, tp, args->agno, flags, &agbp);
-		if (error) {
-			/* Couldn't lock the AGF so skip this AG. */
-			if (error == -EAGAIN)
-				error = 0;
+		if (error)
+			goto out_no_agbp;
+		if (!agbp) {
+			ASSERT(flags & XFS_ALLOC_FLAG_TRYLOCK);
+			ASSERT(!(flags & XFS_ALLOC_FLAG_FREEING));
 			goto out_no_agbp;
 		}
 	}
@@ -2585,15 +2289,6 @@ xfs_alloc_fix_freelist(
 	if (!xfs_alloc_space_available(args, need, flags))
 		goto out_agbp_relse;
 
-#ifdef DEBUG
-	if (args->alloc_minlen_only) {
-		int stat;
-
-		error = xfs_exact_minlen_extent_available(args, agbp, &stat);
-		if (error || !stat)
-			goto out_agbp_relse;
-	}
-#endif
 	/*
 	 * Make the freelist shorter if it's too long.
 	 *
@@ -2693,25 +2388,26 @@ out_no_agbp:
  * Get a block from the freelist.
  * Returns with the buffer for the block gotten.
  */
-int
+int				/* error */
 xfs_alloc_get_freelist(
-	struct xfs_trans	*tp,
-	struct xfs_buf		*agbp,
-	xfs_agblock_t		*bnop,
-	int			btreeblk)
+	xfs_trans_t	*tp,	/* transaction pointer */
+	xfs_buf_t	*agbp,	/* buffer containing the agf structure */
+	xfs_agblock_t	*bnop,	/* block address retrieved from freelist */
+	int		btreeblk) /* destination is a AGF btree */
 {
-	struct xfs_agf		*agf = agbp->b_addr;
-	struct xfs_buf		*agflbp;
-	xfs_agblock_t		bno;
-	__be32			*agfl_bno;
-	int			error;
-	int			logflags;
-	struct xfs_mount	*mp = tp->t_mountp;
-	struct xfs_perag	*pag;
+	xfs_agf_t	*agf;	/* a.g. freespace structure */
+	xfs_buf_t	*agflbp;/* buffer for a.g. freelist structure */
+	xfs_agblock_t	bno;	/* block number returned */
+	__be32		*agfl_bno;
+	int		error;
+	int		logflags;
+	xfs_mount_t	*mp = tp->t_mountp;
+	xfs_perag_t	*pag;	/* per allocation group data */
 
 	/*
 	 * Freelist is empty, give up.
 	 */
+	agf = XFS_BUF_TO_AGF(agbp);
 	if (!agf->agf_flcount) {
 		*bnop = NULLAGBLOCK;
 		return 0;
@@ -2728,16 +2424,17 @@ xfs_alloc_get_freelist(
 	/*
 	 * Get the block number and update the data structures.
 	 */
-	agfl_bno = xfs_buf_to_agfl_bno(agflbp);
+	agfl_bno = XFS_BUF_TO_AGFL_BNO(mp, agflbp);
 	bno = be32_to_cpu(agfl_bno[be32_to_cpu(agf->agf_flfirst)]);
 	be32_add_cpu(&agf->agf_flfirst, 1);
 	xfs_trans_brelse(tp, agflbp);
 	if (be32_to_cpu(agf->agf_flfirst) == xfs_agfl_size(mp))
 		agf->agf_flfirst = 0;
 
-	pag = agbp->b_pag;
+	pag = xfs_perag_get(mp, be32_to_cpu(agf->agf_seqno));
 	ASSERT(!pag->pagf_agflreset);
 	be32_add_cpu(&agf->agf_flcount, -1);
+	xfs_trans_agflist_delta(tp, -1);
 	pag->pagf_flcount--;
 
 	logflags = XFS_AGF_FLFIRST | XFS_AGF_FLCOUNT;
@@ -2746,6 +2443,7 @@ xfs_alloc_get_freelist(
 		pag->pagf_btreeblks++;
 		logflags |= XFS_AGF_BTREEBLKS;
 	}
+	xfs_perag_put(pag);
 
 	xfs_alloc_log_agf(tp, agbp, logflags);
 	*bnop = bno;
@@ -2759,7 +2457,7 @@ xfs_alloc_get_freelist(
 void
 xfs_alloc_log_agf(
 	xfs_trans_t	*tp,	/* transaction pointer */
-	struct xfs_buf	*bp,	/* buffer for a.g. freelist header */
+	xfs_buf_t	*bp,	/* buffer for a.g. freelist header */
 	int		fields)	/* mask of fields to be logged (XFS_AGF_...) */
 {
 	int	first;		/* first byte offset */
@@ -2787,7 +2485,7 @@ xfs_alloc_log_agf(
 		sizeof(xfs_agf_t)
 	};
 
-	trace_xfs_agf(tp->t_mountp, bp->b_addr, fields, _RET_IP_);
+	trace_xfs_agf(tp->t_mountp, XFS_BUF_TO_AGF(bp), fields, _RET_IP_);
 
 	xfs_trans_buf_set_type(tp, bp, XFS_BLFT_AGF_BUF);
 
@@ -2805,34 +2503,38 @@ xfs_alloc_pagf_init(
 	xfs_agnumber_t		agno,	/* allocation group number */
 	int			flags)	/* XFS_ALLOC_FLAGS_... */
 {
-	struct xfs_buf		*bp;
+	xfs_buf_t		*bp;
 	int			error;
 
-	error = xfs_alloc_read_agf(mp, tp, agno, flags, &bp);
-	if (!error)
+	if ((error = xfs_alloc_read_agf(mp, tp, agno, flags, &bp)))
+		return error;
+	if (bp)
 		xfs_trans_brelse(tp, bp);
-	return error;
+	return 0;
 }
 
 /*
  * Put the block on the freelist for the allocation group.
  */
-int
+int					/* error */
 xfs_alloc_put_freelist(
-	struct xfs_trans	*tp,
-	struct xfs_buf		*agbp,
-	struct xfs_buf		*agflbp,
-	xfs_agblock_t		bno,
-	int			btreeblk)
+	xfs_trans_t		*tp,	/* transaction pointer */
+	xfs_buf_t		*agbp,	/* buffer for a.g. freelist header */
+	xfs_buf_t		*agflbp,/* buffer for a.g. free block array */
+	xfs_agblock_t		bno,	/* block being freed */
+	int			btreeblk) /* block came from a AGF btree */
 {
-	struct xfs_mount	*mp = tp->t_mountp;
-	struct xfs_agf		*agf = agbp->b_addr;
-	struct xfs_perag	*pag;
-	__be32			*blockp;
+	xfs_agf_t		*agf;	/* a.g. freespace structure */
+	__be32			*blockp;/* pointer to array entry */
 	int			error;
 	int			logflags;
+	xfs_mount_t		*mp;	/* mount structure */
+	xfs_perag_t		*pag;	/* per allocation group data */
 	__be32			*agfl_bno;
 	int			startoff;
+
+	agf = XFS_BUF_TO_AGF(agbp);
+	mp = tp->t_mountp;
 
 	if (!agflbp && (error = xfs_alloc_read_agfl(mp, tp,
 			be32_to_cpu(agf->agf_seqno), &agflbp)))
@@ -2841,9 +2543,10 @@ xfs_alloc_put_freelist(
 	if (be32_to_cpu(agf->agf_fllast) == xfs_agfl_size(mp))
 		agf->agf_fllast = 0;
 
-	pag = agbp->b_pag;
+	pag = xfs_perag_get(mp, be32_to_cpu(agf->agf_seqno));
 	ASSERT(!pag->pagf_agflreset);
 	be32_add_cpu(&agf->agf_flcount, 1);
+	xfs_trans_agflist_delta(tp, 1);
 	pag->pagf_flcount++;
 
 	logflags = XFS_AGF_FLLAST | XFS_AGF_FLCOUNT;
@@ -2852,12 +2555,13 @@ xfs_alloc_put_freelist(
 		pag->pagf_btreeblks--;
 		logflags |= XFS_AGF_BTREEBLKS;
 	}
+	xfs_perag_put(pag);
 
 	xfs_alloc_log_agf(tp, agbp, logflags);
 
 	ASSERT(be32_to_cpu(agf->agf_flcount) <= xfs_agfl_size(mp));
 
-	agfl_bno = xfs_buf_to_agfl_bno(agflbp);
+	agfl_bno = XFS_BUF_TO_AGFL_BNO(mp, agflbp);
 	blockp = &agfl_bno[be32_to_cpu(agf->agf_fllast)];
 	*blockp = cpu_to_be32(bno);
 	startoff = (char *)blockp - (char *)agflbp->b_addr;
@@ -2875,12 +2579,13 @@ xfs_agf_verify(
 	struct xfs_buf		*bp)
 {
 	struct xfs_mount	*mp = bp->b_mount;
-	struct xfs_agf		*agf = bp->b_addr;
+	struct xfs_agf		*agf = XFS_BUF_TO_AGF(bp);
 
-	if (xfs_has_crc(mp)) {
+	if (xfs_sb_version_hascrc(&mp->m_sb)) {
 		if (!uuid_equal(&agf->agf_uuid, &mp->m_sb.sb_meta_uuid))
 			return __this_address;
-		if (!xfs_log_check_lsn(mp, be64_to_cpu(agf->agf_lsn)))
+		if (!xfs_log_check_lsn(mp,
+				be64_to_cpu(XFS_BUF_TO_AGF(bp)->agf_lsn)))
 			return __this_address;
 	}
 
@@ -2903,16 +2608,16 @@ xfs_agf_verify(
 
 	if (be32_to_cpu(agf->agf_levels[XFS_BTNUM_BNO]) < 1 ||
 	    be32_to_cpu(agf->agf_levels[XFS_BTNUM_CNT]) < 1 ||
-	    be32_to_cpu(agf->agf_levels[XFS_BTNUM_BNO]) > mp->m_ag_maxlevels ||
-	    be32_to_cpu(agf->agf_levels[XFS_BTNUM_CNT]) > mp->m_ag_maxlevels)
+	    be32_to_cpu(agf->agf_levels[XFS_BTNUM_BNO]) > XFS_BTREE_MAXLEVELS ||
+	    be32_to_cpu(agf->agf_levels[XFS_BTNUM_CNT]) > XFS_BTREE_MAXLEVELS)
 		return __this_address;
 
-	if (xfs_has_rmapbt(mp) &&
+	if (xfs_sb_version_hasrmapbt(&mp->m_sb) &&
 	    (be32_to_cpu(agf->agf_levels[XFS_BTNUM_RMAP]) < 1 ||
-	     be32_to_cpu(agf->agf_levels[XFS_BTNUM_RMAP]) > mp->m_rmap_maxlevels))
+	     be32_to_cpu(agf->agf_levels[XFS_BTNUM_RMAP]) > XFS_BTREE_MAXLEVELS))
 		return __this_address;
 
-	if (xfs_has_rmapbt(mp) &&
+	if (xfs_sb_version_hasrmapbt(&mp->m_sb) &&
 	    be32_to_cpu(agf->agf_rmap_blocks) > be32_to_cpu(agf->agf_length))
 		return __this_address;
 
@@ -2925,18 +2630,18 @@ xfs_agf_verify(
 	if (bp->b_pag && be32_to_cpu(agf->agf_seqno) != bp->b_pag->pag_agno)
 		return __this_address;
 
-	if (xfs_has_lazysbcount(mp) &&
+	if (xfs_sb_version_haslazysbcount(&mp->m_sb) &&
 	    be32_to_cpu(agf->agf_btreeblks) > be32_to_cpu(agf->agf_length))
 		return __this_address;
 
-	if (xfs_has_reflink(mp) &&
+	if (xfs_sb_version_hasreflink(&mp->m_sb) &&
 	    be32_to_cpu(agf->agf_refcount_blocks) >
 	    be32_to_cpu(agf->agf_length))
 		return __this_address;
 
-	if (xfs_has_reflink(mp) &&
+	if (xfs_sb_version_hasreflink(&mp->m_sb) &&
 	    (be32_to_cpu(agf->agf_refcount_level) < 1 ||
-	     be32_to_cpu(agf->agf_refcount_level) > mp->m_refc_maxlevels))
+	     be32_to_cpu(agf->agf_refcount_level) > XFS_BTREE_MAXLEVELS))
 		return __this_address;
 
 	return NULL;
@@ -2950,7 +2655,7 @@ xfs_agf_read_verify(
 	struct xfs_mount *mp = bp->b_mount;
 	xfs_failaddr_t	fa;
 
-	if (xfs_has_crc(mp) &&
+	if (xfs_sb_version_hascrc(&mp->m_sb) &&
 	    !xfs_buf_verify_cksum(bp, XFS_AGF_CRC_OFF))
 		xfs_verifier_error(bp, -EFSBADCRC, __this_address);
 	else {
@@ -2966,7 +2671,6 @@ xfs_agf_write_verify(
 {
 	struct xfs_mount	*mp = bp->b_mount;
 	struct xfs_buf_log_item	*bip = bp->b_log_item;
-	struct xfs_agf		*agf = bp->b_addr;
 	xfs_failaddr_t		fa;
 
 	fa = xfs_agf_verify(bp);
@@ -2975,11 +2679,11 @@ xfs_agf_write_verify(
 		return;
 	}
 
-	if (!xfs_has_crc(mp))
+	if (!xfs_sb_version_hascrc(&mp->m_sb))
 		return;
 
 	if (bip)
-		agf->agf_lsn = cpu_to_be64(bip->bli_item.li_lsn);
+		XFS_BUF_TO_AGF(bp)->agf_lsn = cpu_to_be64(bip->bli_item.li_lsn);
 
 	xfs_buf_update_cksum(bp, XFS_AGF_CRC_OFF);
 }
@@ -3008,11 +2712,14 @@ xfs_read_agf(
 	trace_xfs_read_agf(mp, agno);
 
 	ASSERT(agno != NULLAGNUMBER);
-	error = xfs_trans_read_buf(mp, tp, mp->m_ddev_targp,
+	error = xfs_trans_read_buf(
+			mp, tp, mp->m_ddev_targp,
 			XFS_AG_DADDR(mp, agno, XFS_AGF_DADDR(mp)),
 			XFS_FSS_TO_BB(mp, 1), flags, bpp, &xfs_agf_buf_ops);
 	if (error)
 		return error;
+	if (!*bpp)
+		return 0;
 
 	ASSERT(!(*bpp)->b_error);
 	xfs_buf_set_ref(*bpp, XFS_AGF_REF);
@@ -3033,23 +2740,21 @@ xfs_alloc_read_agf(
 	struct xfs_agf		*agf;		/* ag freelist header */
 	struct xfs_perag	*pag;		/* per allocation group data */
 	int			error;
-	int			allocbt_blks;
 
 	trace_xfs_alloc_read_agf(mp, agno);
 
-	/* We don't support trylock when freeing. */
-	ASSERT((flags & (XFS_ALLOC_FLAG_FREEING | XFS_ALLOC_FLAG_TRYLOCK)) !=
-			(XFS_ALLOC_FLAG_FREEING | XFS_ALLOC_FLAG_TRYLOCK));
 	ASSERT(agno != NULLAGNUMBER);
 	error = xfs_read_agf(mp, tp, agno,
 			(flags & XFS_ALLOC_FLAG_TRYLOCK) ? XBF_TRYLOCK : 0,
 			bpp);
 	if (error)
 		return error;
+	if (!*bpp)
+		return 0;
 	ASSERT(!(*bpp)->b_error);
 
-	agf = (*bpp)->b_addr;
-	pag = (*bpp)->b_pag;
+	agf = XFS_BUF_TO_AGF(*bpp);
+	pag = xfs_perag_get(mp, agno);
 	if (!pag->pagf_init) {
 		pag->pagf_freeblks = be32_to_cpu(agf->agf_freeblks);
 		pag->pagf_btreeblks = be32_to_cpu(agf->agf_btreeblks);
@@ -3064,22 +2769,9 @@ xfs_alloc_read_agf(
 		pag->pagf_refcount_level = be32_to_cpu(agf->agf_refcount_level);
 		pag->pagf_init = 1;
 		pag->pagf_agflreset = xfs_agfl_needs_reset(mp, agf);
-
-		/*
-		 * Update the in-core allocbt counter. Filter out the rmapbt
-		 * subset of the btreeblks counter because the rmapbt is managed
-		 * by perag reservation. Subtract one for the rmapbt root block
-		 * because the rmap counter includes it while the btreeblks
-		 * counter only tracks non-root blocks.
-		 */
-		allocbt_blks = pag->pagf_btreeblks;
-		if (xfs_has_rmapbt(mp))
-			allocbt_blks -= be32_to_cpu(agf->agf_rmap_blocks) - 1;
-		if (allocbt_blks > 0)
-			atomic64_add(allocbt_blks, &mp->m_allocbt_blks);
 	}
 #ifdef DEBUG
-	else if (!xfs_is_shutdown(mp)) {
+	else if (!XFS_FORCED_SHUTDOWN(mp)) {
 		ASSERT(pag->pagf_freeblks == be32_to_cpu(agf->agf_freeblks));
 		ASSERT(pag->pagf_btreeblks == be32_to_cpu(agf->agf_btreeblks));
 		ASSERT(pag->pagf_flcount == be32_to_cpu(agf->agf_flcount));
@@ -3090,6 +2782,7 @@ xfs_alloc_read_agf(
 		       be32_to_cpu(agf->agf_levels[XFS_BTNUM_CNTi]));
 	}
 #endif
+	xfs_perag_put(pag);
 	return 0;
 }
 
@@ -3166,7 +2859,7 @@ xfs_alloc_vextent(
 		 * the first a.g. fails.
 		 */
 		if ((args->datatype & XFS_ALLOC_INITIAL_USER_DATA) &&
-		    xfs_is_inode32(mp)) {
+		    (mp->m_flags & XFS_MOUNT_32BITINODES)) {
 			args->fsbno = XFS_AGB_TO_FSB(mp,
 					((mp->m_agfrotor / rotorstep) %
 					mp->m_sb.sb_agcount), 0);
@@ -3174,7 +2867,7 @@ xfs_alloc_vextent(
 		}
 		args->agbno = XFS_FSB_TO_AGBNO(mp, args->fsbno);
 		args->type = XFS_ALLOCTYPE_NEAR_BNO;
-		fallthrough;
+		/* FALLTHROUGH */
 	case XFS_ALLOCTYPE_FIRST_AG:
 		/*
 		 * Rotate through the allocation groups looking for a winner.
@@ -3280,6 +2973,13 @@ xfs_alloc_vextent(
 			args->len);
 #endif
 
+		/* Zero the extent if we were asked to do so */
+		if (args->datatype & XFS_ALLOC_USERDATA_ZERO) {
+			error = xfs_zero_extent(args->ip, args->fsbno, args->len);
+			if (error)
+				goto error0;
+		}
+
 	}
 	xfs_perag_put(args->pag);
 	return 0;
@@ -3292,7 +2992,7 @@ error0:
 int
 xfs_free_extent_fix_freelist(
 	struct xfs_trans	*tp,
-	struct xfs_perag	*pag,
+	xfs_agnumber_t		agno,
 	struct xfs_buf		**agbp)
 {
 	struct xfs_alloc_arg	args;
@@ -3301,8 +3001,7 @@ xfs_free_extent_fix_freelist(
 	memset(&args, 0, sizeof(struct xfs_alloc_arg));
 	args.tp = tp;
 	args.mp = tp->t_mountp;
-	args.agno = pag->pag_agno;
-	args.pag = pag;
+	args.agno = agno;
 
 	/*
 	 * validate that the block number is legal - the enables us to detect
@@ -3311,12 +3010,17 @@ xfs_free_extent_fix_freelist(
 	if (args.agno >= args.mp->m_sb.sb_agcount)
 		return -EFSCORRUPTED;
 
+	args.pag = xfs_perag_get(args.mp, args.agno);
+	ASSERT(args.pag);
+
 	error = xfs_alloc_fix_freelist(&args, XFS_ALLOC_FLAG_FREEING);
 	if (error)
-		return error;
+		goto out;
 
 	*agbp = args.agbp;
-	return 0;
+out:
+	xfs_perag_put(args.pag);
+	return error;
 }
 
 /*
@@ -3337,10 +3041,8 @@ __xfs_free_extent(
 	struct xfs_buf			*agbp;
 	xfs_agnumber_t			agno = XFS_FSB_TO_AGNO(mp, bno);
 	xfs_agblock_t			agbno = XFS_FSB_TO_AGBNO(mp, bno);
-	struct xfs_agf			*agf;
 	int				error;
 	unsigned int			busy_flags = 0;
-	struct xfs_perag		*pag;
 
 	ASSERT(len != 0);
 	ASSERT(type != XFS_AG_RESV_AGFL);
@@ -3349,37 +3051,28 @@ __xfs_free_extent(
 			XFS_ERRTAG_FREE_EXTENT))
 		return -EIO;
 
-	pag = xfs_perag_get(mp, agno);
-	error = xfs_free_extent_fix_freelist(tp, pag, &agbp);
+	error = xfs_free_extent_fix_freelist(tp, agno, &agbp);
 	if (error)
-		goto err;
-	agf = agbp->b_addr;
+		return error;
 
-	if (XFS_IS_CORRUPT(mp, agbno >= mp->m_sb.sb_agblocks)) {
-		error = -EFSCORRUPTED;
-		goto err_release;
-	}
+	XFS_WANT_CORRUPTED_GOTO(mp, agbno < mp->m_sb.sb_agblocks, err);
 
 	/* validate the extent size is legal now we have the agf locked */
-	if (XFS_IS_CORRUPT(mp, agbno + len > be32_to_cpu(agf->agf_length))) {
-		error = -EFSCORRUPTED;
-		goto err_release;
-	}
+	XFS_WANT_CORRUPTED_GOTO(mp,
+		agbno + len <= be32_to_cpu(XFS_BUF_TO_AGF(agbp)->agf_length),
+				err);
 
 	error = xfs_free_ag_extent(tp, agbp, agno, agbno, len, oinfo, type);
 	if (error)
-		goto err_release;
+		goto err;
 
 	if (skip_discard)
 		busy_flags |= XFS_EXTENT_BUSY_SKIP_DISCARD;
-	xfs_extent_busy_insert(tp, pag, agbno, len, busy_flags);
-	xfs_perag_put(pag);
+	xfs_extent_busy_insert(tp, agno, agbno, len, busy_flags);
 	return 0;
 
-err_release:
-	xfs_trans_brelse(tp, agbp);
 err:
-	xfs_perag_put(pag);
+	xfs_trans_brelse(tp, agbp);
 	return error;
 }
 
@@ -3392,7 +3085,7 @@ struct xfs_alloc_query_range_info {
 STATIC int
 xfs_alloc_query_range_helper(
 	struct xfs_btree_cur		*cur,
-	const union xfs_btree_rec	*rec,
+	union xfs_btree_rec		*rec,
 	void				*priv)
 {
 	struct xfs_alloc_query_range_info	*query = priv;
@@ -3407,8 +3100,8 @@ xfs_alloc_query_range_helper(
 int
 xfs_alloc_query_range(
 	struct xfs_btree_cur			*cur,
-	const struct xfs_alloc_rec_incore	*low_rec,
-	const struct xfs_alloc_rec_incore	*high_rec,
+	struct xfs_alloc_rec_incore		*low_rec,
+	struct xfs_alloc_rec_incore		*high_rec,
 	xfs_alloc_query_range_fn		fn,
 	void					*priv)
 {
@@ -3475,7 +3168,7 @@ xfs_agfl_walk(
 	unsigned int		i;
 	int			error;
 
-	agfl_bno = xfs_buf_to_agfl_bno(agflbp);
+	agfl_bno = XFS_BUF_TO_AGFL_BNO(mp, agflbp);
 	i = be32_to_cpu(agf->agf_flfirst);
 
 	/* Nothing to walk in an empty AGFL. */

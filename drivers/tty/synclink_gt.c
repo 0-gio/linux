@@ -565,7 +565,7 @@ static inline int sanity_check(struct slgt_info *info, char *devname, const char
 	return 0;
 }
 
-/*
+/**
  * line discipline callback wrappers
  *
  * The wrappers maintain line discipline references
@@ -617,6 +617,7 @@ static int open(struct tty_struct *tty, struct file *filp)
 	DBGINFO(("%s open, old ref count = %d\n", info->device_name, info->port.count));
 
 	mutex_lock(&info->port.mutex);
+	info->port.low_latency = (info->port.flags & ASYNC_LOW_LATENCY) ? 1 : 0;
 
 	spin_lock_irqsave(&info->netlock, flags);
 	if (info->netcount) {
@@ -768,7 +769,7 @@ static int write(struct tty_struct *tty,
 	if (!info->tx_buf || (count > info->max_frame_size))
 		return -EIO;
 
-	if (!count || tty->flow.stopped || tty->hw_stopped)
+	if (!count || tty->stopped || tty->hw_stopped)
 		return 0;
 
 	spin_lock_irqsave(&info->lock, flags);
@@ -868,15 +869,15 @@ exit:
 	DBGINFO(("%s wait_until_sent exit\n", info->device_name));
 }
 
-static unsigned int write_room(struct tty_struct *tty)
+static int write_room(struct tty_struct *tty)
 {
 	struct slgt_info *info = tty->driver_data;
-	unsigned int ret;
+	int ret;
 
 	if (sanity_check(info, tty->name, "write_room"))
 		return 0;
 	ret = (info->tx_active) ? 0 : HDLC_MAX_FRAME_SIZE;
-	DBGINFO(("%s write_room=%u\n", info->device_name, ret));
+	DBGINFO(("%s write_room=%d\n", info->device_name, ret));
 	return ret;
 }
 
@@ -889,7 +890,7 @@ static void flush_chars(struct tty_struct *tty)
 		return;
 	DBGINFO(("%s flush_chars entry tx_count=%d\n", info->device_name, info->tx_count));
 
-	if (info->tx_count <= 0 || tty->flow.stopped ||
+	if (info->tx_count <= 0 || tty->stopped ||
 	    tty->hw_stopped || !info->tx_buf)
 		return;
 
@@ -1254,14 +1255,14 @@ static int synclink_gt_proc_show(struct seq_file *m, void *v)
 /*
  * return count of bytes in transmit buffer
  */
-static unsigned int chars_in_buffer(struct tty_struct *tty)
+static int chars_in_buffer(struct tty_struct *tty)
 {
 	struct slgt_info *info = tty->driver_data;
-	unsigned int count;
+	int count;
 	if (sanity_check(info, tty->name, "chars_in_buffer"))
 		return 0;
 	count = tbuf_bytes(info);
-	DBGINFO(("%s chars_in_buffer()=%u\n", info->device_name, count));
+	DBGINFO(("%s chars_in_buffer()=%d\n", info->device_name, count));
 	return count;
 }
 
@@ -1339,14 +1340,14 @@ static int set_break(struct tty_struct *tty, int break_state)
 #if SYNCLINK_GENERIC_HDLC
 
 /**
- * hdlcdev_attach - called by generic HDLC layer when protocol selected (PPP, frame relay, etc.)
- * @dev:      pointer to network device structure
- * @encoding: serial encoding setting
- * @parity:   FCS setting
+ * called by generic HDLC layer when protocol selected (PPP, frame relay, etc.)
+ * set encoding and frame check sequence (FCS) options
  *
- * Set encoding and frame check sequence (FCS) options.
+ * dev       pointer to network device structure
+ * encoding  serial encoding setting
+ * parity    FCS setting
  *
- * Return: 0 if success, otherwise error code
+ * returns 0 if success, otherwise error code
  */
 static int hdlcdev_attach(struct net_device *dev, unsigned short encoding,
 			  unsigned short parity)
@@ -1390,9 +1391,10 @@ static int hdlcdev_attach(struct net_device *dev, unsigned short encoding,
 }
 
 /**
- * hdlcdev_xmit - called by generic HDLC layer to send a frame
- * @skb: socket buffer containing HDLC frame
- * @dev: pointer to network device structure
+ * called by generic HDLC layer to send frame
+ *
+ * skb  socket buffer containing HDLC frame
+ * dev  pointer to network device structure
  */
 static netdev_tx_t hdlcdev_xmit(struct sk_buff *skb,
 				      struct net_device *dev)
@@ -1426,12 +1428,12 @@ static netdev_tx_t hdlcdev_xmit(struct sk_buff *skb,
 }
 
 /**
- * hdlcdev_open - called by network layer when interface enabled
- * @dev: pointer to network device structure
+ * called by network layer when interface enabled
+ * claim resources and initialize hardware
  *
- * Claim resources and initialize hardware.
+ * dev  pointer to network device structure
  *
- * Return: 0 if success, otherwise error code
+ * returns 0 if success, otherwise error code
  */
 static int hdlcdev_open(struct net_device *dev)
 {
@@ -1487,12 +1489,12 @@ static int hdlcdev_open(struct net_device *dev)
 }
 
 /**
- * hdlcdev_close - called by network layer when interface is disabled
- * @dev:  pointer to network device structure
+ * called by network layer when interface is disabled
+ * shutdown hardware and release resources
  *
- * Shutdown hardware and release resources.
+ * dev  pointer to network device structure
  *
- * Return: 0 if success, otherwise error code
+ * returns 0 if success, otherwise error code
  */
 static int hdlcdev_close(struct net_device *dev)
 {
@@ -1517,18 +1519,19 @@ static int hdlcdev_close(struct net_device *dev)
 }
 
 /**
- * hdlcdev_ioctl - called by network layer to process IOCTL call to network device
- * @dev: pointer to network device structure
- * @ifr: pointer to network interface request structure
- * @cmd: IOCTL command code
+ * called by network layer to process IOCTL call to network device
  *
- * Return: 0 if success, otherwise error code
+ * dev  pointer to network device structure
+ * ifr  pointer to network interface request structure
+ * cmd  IOCTL command code
+ *
+ * returns 0 if success, otherwise error code
  */
-static int hdlcdev_ioctl(struct net_device *dev, struct if_settings *ifs)
+static int hdlcdev_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
 	const size_t size = sizeof(sync_serial_settings);
 	sync_serial_settings new_line;
-	sync_serial_settings __user *line = ifs->ifs_ifsu.sync;
+	sync_serial_settings __user *line = ifr->ifr_settings.ifs_ifsu.sync;
 	struct slgt_info *info = dev_to_port(dev);
 	unsigned int flags;
 
@@ -1538,14 +1541,17 @@ static int hdlcdev_ioctl(struct net_device *dev, struct if_settings *ifs)
 	if (info->port.count)
 		return -EBUSY;
 
+	if (cmd != SIOCWANDEV)
+		return hdlc_ioctl(dev, ifr, cmd);
+
 	memset(&new_line, 0, sizeof(new_line));
 
-	switch (ifs->type) {
+	switch(ifr->ifr_settings.type) {
 	case IF_GET_IFACE: /* return current sync_serial_settings */
 
-		ifs->type = IF_IFACE_SYNC_SERIAL;
-		if (ifs->size < size) {
-			ifs->size = size; /* data size wanted */
+		ifr->ifr_settings.type = IF_IFACE_SYNC_SERIAL;
+		if (ifr->ifr_settings.size < size) {
+			ifr->ifr_settings.size = size; /* data size wanted */
 			return -ENOBUFS;
 		}
 
@@ -1612,16 +1618,16 @@ static int hdlcdev_ioctl(struct net_device *dev, struct if_settings *ifs)
 		return 0;
 
 	default:
-		return hdlc_ioctl(dev, ifs);
+		return hdlc_ioctl(dev, ifr, cmd);
 	}
 }
 
 /**
- * hdlcdev_tx_timeout - called by network layer when transmit timeout is detected
- * @dev: pointer to network device structure
- * @txqueue: unused
+ * called by network layer when transmit timeout is detected
+ *
+ * dev  pointer to network device structure
  */
-static void hdlcdev_tx_timeout(struct net_device *dev, unsigned int txqueue)
+static void hdlcdev_tx_timeout(struct net_device *dev)
 {
 	struct slgt_info *info = dev_to_port(dev);
 	unsigned long flags;
@@ -1639,10 +1645,10 @@ static void hdlcdev_tx_timeout(struct net_device *dev, unsigned int txqueue)
 }
 
 /**
- * hdlcdev_tx_done - called by device driver when transmit completes
- * @info: pointer to device instance information
+ * called by device driver when transmit completes
+ * reenable network layer transmit if stopped
  *
- * Reenable network layer transmit if stopped.
+ * info  pointer to device instance information
  */
 static void hdlcdev_tx_done(struct slgt_info *info)
 {
@@ -1651,12 +1657,12 @@ static void hdlcdev_tx_done(struct slgt_info *info)
 }
 
 /**
- * hdlcdev_rx - called by device driver when frame received
- * @info: pointer to device instance information
- * @buf:  pointer to buffer contianing frame data
- * @size: count of data bytes in buf
+ * called by device driver when frame received
+ * pass frame to network layer
  *
- * Pass frame to network layer.
+ * info  pointer to device instance information
+ * buf   pointer to buffer contianing frame data
+ * size  count of data bytes in buf
  */
 static void hdlcdev_rx(struct slgt_info *info, char *buf, int size)
 {
@@ -1685,17 +1691,17 @@ static const struct net_device_ops hdlcdev_ops = {
 	.ndo_open       = hdlcdev_open,
 	.ndo_stop       = hdlcdev_close,
 	.ndo_start_xmit = hdlc_start_xmit,
-	.ndo_siocwandev = hdlcdev_ioctl,
+	.ndo_do_ioctl   = hdlcdev_ioctl,
 	.ndo_tx_timeout = hdlcdev_tx_timeout,
 };
 
 /**
- * hdlcdev_init - called by device driver when adding device instance
- * @info: pointer to device instance information
+ * called by device driver when adding device instance
+ * do generic HDLC initialization
  *
- * Do generic HDLC initialization.
+ * info  pointer to device instance information
  *
- * Return: 0 if success, otherwise error code
+ * returns 0 if success, otherwise error code
  */
 static int hdlcdev_init(struct slgt_info *info)
 {
@@ -1739,10 +1745,10 @@ static int hdlcdev_init(struct slgt_info *info)
 }
 
 /**
- * hdlcdev_exit - called by device driver when removing device instance
- * @info: pointer to device instance information
+ * called by device driver when removing device instance
+ * do generic HDLC cleanup
  *
- * Do generic HDLC cleanup.
+ * info  pointer to device instance information
  */
 static void hdlcdev_exit(struct slgt_info *info)
 {
@@ -2039,7 +2045,7 @@ static void isr_rxdata(struct slgt_info *info)
 		if (desc_complete(info->rbufs[i])) {
 			/* all buffers full */
 			rx_stop(info);
-			info->rx_restart = true;
+			info->rx_restart = 1;
 			continue;
 		}
 		info->rbufs[i].buf[count++] = (unsigned char)reg;
@@ -2240,7 +2246,7 @@ static void isr_txeom(struct slgt_info *info, unsigned short status)
 		else
 #endif
 		{
-			if (info->port.tty && (info->port.tty->flow.stopped || info->port.tty->hw_stopped)) {
+			if (info->port.tty && (info->port.tty->stopped || info->port.tty->hw_stopped)) {
 				tx_stop(info);
 				return;
 			}
@@ -2464,7 +2470,14 @@ static void change_params(struct slgt_info *info)
 
 	/* byte size and parity */
 
-	info->params.data_bits = tty_get_char_size(cflag);
+	switch (cflag & CSIZE) {
+	case CS5: info->params.data_bits = 5; break;
+	case CS6: info->params.data_bits = 6; break;
+	case CS7: info->params.data_bits = 7; break;
+	case CS8: info->params.data_bits = 8; break;
+	default:  info->params.data_bits = 7; break;
+	}
+
 	info->params.stop_bits = (cflag & CSTOPB) ? 2 : 1;
 
 	if (cflag & PARENB)
@@ -3275,8 +3288,8 @@ static int alloc_desc(struct slgt_info *info)
 	unsigned int pbufs;
 
 	/* allocate memory to hold descriptor lists */
-	info->bufs = dma_alloc_coherent(&info->pdev->dev, DESC_LIST_SIZE,
-					&info->bufs_dma_addr, GFP_KERNEL);
+	info->bufs = pci_zalloc_consistent(info->pdev, DESC_LIST_SIZE,
+					   &info->bufs_dma_addr);
 	if (info->bufs == NULL)
 		return -ENOMEM;
 
@@ -3318,8 +3331,7 @@ static int alloc_desc(struct slgt_info *info)
 static void free_desc(struct slgt_info *info)
 {
 	if (info->bufs != NULL) {
-		dma_free_coherent(&info->pdev->dev, DESC_LIST_SIZE,
-				  info->bufs, info->bufs_dma_addr);
+		pci_free_consistent(info->pdev, DESC_LIST_SIZE, info->bufs, info->bufs_dma_addr);
 		info->bufs  = NULL;
 		info->rbufs = NULL;
 		info->tbufs = NULL;
@@ -3330,9 +3342,7 @@ static int alloc_bufs(struct slgt_info *info, struct slgt_desc *bufs, int count)
 {
 	int i;
 	for (i=0; i < count; i++) {
-		bufs[i].buf = dma_alloc_coherent(&info->pdev->dev, DMABUFSIZE,
-						 &bufs[i].buf_dma_addr, GFP_KERNEL);
-		if (!bufs[i].buf)
+		if ((bufs[i].buf = pci_alloc_consistent(info->pdev, DMABUFSIZE, &bufs[i].buf_dma_addr)) == NULL)
 			return -ENOMEM;
 		bufs[i].pbuf  = cpu_to_le32((unsigned int)bufs[i].buf_dma_addr);
 	}
@@ -3345,8 +3355,7 @@ static void free_bufs(struct slgt_info *info, struct slgt_desc *bufs, int count)
 	for (i=0; i < count; i++) {
 		if (bufs[i].buf == NULL)
 			continue;
-		dma_free_coherent(&info->pdev->dev, DMABUFSIZE, bufs[i].buf,
-				  bufs[i].buf_dma_addr);
+		pci_free_consistent(info->pdev, DMABUFSIZE, bufs[i].buf, bufs[i].buf_dma_addr);
 		bufs[i].buf = NULL;
 	}
 }
@@ -3388,7 +3397,7 @@ static int claim_resources(struct slgt_info *info)
 	else
 		info->reg_addr_requested = true;
 
-	info->reg_addr = ioremap(info->phys_reg_addr, SLGT_REG_SIZE);
+	info->reg_addr = ioremap_nocache(info->phys_reg_addr, SLGT_REG_SIZE);
 	if (!info->reg_addr) {
 		DBGERR(("%s can't map device registers, addr=%08X\n",
 			info->device_name, info->phys_reg_addr));
@@ -3503,6 +3512,8 @@ static struct slgt_info *alloc_dev(int adapter_num, int port_num, struct pci_dev
 		info->max_frame_size = 4096;
 		info->base_clock = 14745600;
 		info->rbuf_fill_level = DMABUFSIZE;
+		info->port.close_delay = 5*HZ/10;
+		info->port.closing_wait = 30*HZ;
 		init_waitqueue_head(&info->status_event_wait_q);
 		init_waitqueue_head(&info->event_wait_q);
 		spin_lock_init(&info->netlock);
@@ -3640,6 +3651,7 @@ static const struct tty_operations ops = {
 
 static void slgt_cleanup(void)
 {
+	int rc;
 	struct slgt_info *info;
 	struct slgt_info *tmp;
 
@@ -3648,8 +3660,10 @@ static void slgt_cleanup(void)
 	if (serial_driver) {
 		for (info=slgt_device_list ; info != NULL ; info=info->next_device)
 			tty_unregister_device(serial_driver, info->line);
-		tty_unregister_driver(serial_driver);
-		tty_driver_kref_put(serial_driver);
+		rc = tty_unregister_driver(serial_driver);
+		if (rc)
+			DBGERR(("tty_unregister_driver error=%d\n", rc));
+		put_tty_driver(serial_driver);
 	}
 
 	/* reset devices */
@@ -3688,11 +3702,10 @@ static int __init slgt_init(void)
 
 	printk(KERN_INFO "%s\n", driver_name);
 
-	serial_driver = tty_alloc_driver(MAX_DEVICES, TTY_DRIVER_REAL_RAW |
-			TTY_DRIVER_DYNAMIC_DEV);
-	if (IS_ERR(serial_driver)) {
+	serial_driver = alloc_tty_driver(MAX_DEVICES);
+	if (!serial_driver) {
 		printk("%s can't allocate tty driver\n", driver_name);
-		return PTR_ERR(serial_driver);
+		return -ENOMEM;
 	}
 
 	/* Initialize the tty_driver structure */
@@ -3708,10 +3721,11 @@ static int __init slgt_init(void)
 		B9600 | CS8 | CREAD | HUPCL | CLOCAL;
 	serial_driver->init_termios.c_ispeed = 9600;
 	serial_driver->init_termios.c_ospeed = 9600;
+	serial_driver->flags = TTY_DRIVER_REAL_RAW | TTY_DRIVER_DYNAMIC_DEV;
 	tty_set_operations(serial_driver, &ops);
 	if ((rc = tty_register_driver(serial_driver)) < 0) {
 		DBGERR(("%s can't register serial driver\n", driver_name));
-		tty_driver_kref_put(serial_driver);
+		put_tty_driver(serial_driver);
 		serial_driver = NULL;
 		goto error;
 	}
@@ -4950,7 +4964,7 @@ static int loopback_test(struct slgt_info *info)
 #define TESTFRAMESIZE 20
 
 	unsigned long timeout;
-	u16 count;
+	u16 count = TESTFRAMESIZE;
 	unsigned char buf[TESTFRAMESIZE];
 	int rc = -ENODEV;
 	unsigned long flags;

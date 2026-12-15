@@ -16,11 +16,7 @@
 #include <linux/export.h>
 #include "ubi.h"
 
-#ifdef CONFIG_MTD_UBI_DEBUG
 static int self_check_volumes(struct ubi_device *ubi);
-#else
-#define self_check_volumes(ubi) 0
-#endif
 
 static ssize_t vol_attribute_show(struct device *dev,
 				  struct device_attribute *attr, char *buf);
@@ -468,7 +464,7 @@ int ubi_resize_volume(struct ubi_volume_desc *desc, int reserved_pebs)
 		for (i = 0; i < -pebs; i++) {
 			err = ubi_eba_unmap_leb(ubi, vol, reserved_pebs + i);
 			if (err)
-				goto out_free;
+				goto out_acc;
 		}
 		spin_lock(&ubi->volumes_lock);
 		ubi->rsvd_pebs += pebs;
@@ -516,10 +512,8 @@ out_acc:
 		ubi->avail_pebs += pebs;
 		spin_unlock(&ubi->volumes_lock);
 	}
-	return err;
-
 out_free:
-	ubi_eba_destroy_table(new_eba_tbl);
+	kfree(new_eba_tbl);
 	return err;
 }
 
@@ -586,7 +580,6 @@ int ubi_add_volume(struct ubi_device *ubi, struct ubi_volume *vol)
 	if (err) {
 		ubi_err(ubi, "cannot add character device for volume %d, error %d",
 			vol_id, err);
-		vol_release(&vol->dev);
 		return err;
 	}
 
@@ -597,13 +590,14 @@ int ubi_add_volume(struct ubi_device *ubi, struct ubi_volume *vol)
 	vol->dev.groups = volume_dev_groups;
 	dev_set_name(&vol->dev, "%s_%d", ubi->ubi_name, vol->vol_id);
 	err = device_register(&vol->dev);
-	if (err) {
-		cdev_del(&vol->cdev);
-		put_device(&vol->dev);
-		return err;
-	}
+	if (err)
+		goto out_cdev;
 
 	self_check_volumes(ubi);
+	return err;
+
+out_cdev:
+	cdev_del(&vol->cdev);
 	return err;
 }
 
@@ -778,8 +772,6 @@ fail:
 	return -EINVAL;
 }
 
-#ifdef CONFIG_MTD_UBI_DEBUG
-
 /**
  * self_check_volumes - check information about all volumes.
  * @ubi: UBI device description object
@@ -801,4 +793,3 @@ static int self_check_volumes(struct ubi_device *ubi)
 
 	return err;
 }
-#endif
