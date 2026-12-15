@@ -72,13 +72,13 @@
 #include <asm/uaccess.h>
 #include <net/ip6_tunnel.h>
 #include <net/ipv6.h>
-#include <avm/net/net.h>
+#include <linux/avmnet.h>
 
 /*
  *  Chip Specific Head File
  */
-#include <avm/net/ifx_ppa_api.h>
-#include <avm/net/ifx_ppa_ppe_hal.h>
+#include <net/ifx_ppa_api.h>
+#include <net/ifx_ppa_ppe_hal.h>
 #include "../common/ifx_ppa_datapath.h"
 #include "ifxmips_ppa_hal_vr9_e5.h"
 

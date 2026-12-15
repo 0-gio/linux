@@ -2,7 +2,7 @@
 #define __AVM_NET_PHY_SCRPN_TARGET_
 
 #include <avmnet_module.h>
-#include <avm/net/net.h>
+#include <linux_avmnet.h>
 
 int avmnet_phy_scrpn_tgt_init(avmnet_module_t *this);
 int avmnet_phy_scrpn_tgt_setup(avmnet_module_t *this);

@@ -4,8 +4,8 @@
 #include <linux/version.h>
 #include <linux/types.h>
 
-#include <avm/net/ifx_ppa_api.h>
-#include <avm/net/ifx_ppa_ppe_hal.h>
+#include <net/ifx_ppa_api.h>
+#include <net/ifx_ppa_ppe_hal.h>
 
 #define MAC_ARG(x) ((u8 *)(x))[0], ((u8 *)(x))[1], ((u8 *)(x))[2], ((u8 *)(x))[3], ((u8 *)(x))[4], ((u8 *)(x))[5]
 

@@ -2,6 +2,7 @@
 /* Copyright (c) 2014-2019 AVM GmbH <fritzbox_info@avm.de> */
 
 #if defined(__KERNEL__)
+#define pr_fmt(fmt) "[avm_event_node] " fmt
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -165,13 +166,13 @@ static struct _event_node_ctrl {
 
 static void event_node_trigger(struct _event_node_ctrl *pctrl);
 
-#define DBG_ERR(args...) pr_err("[avm_event_node]" args)
+#define DBG_ERR pr_err
 /*--- #define AVM_EVENT_NODE_DEBUG ---*/
 #if defined(AVM_EVENT_NODE_DEBUG)
-#define DBG_WARN(args...) pr_warn("[avm_event_node]" args)
-#define DBG_NOTE(args...) pr_notice("[avm_event_node]" args)
-#define DBG_INFO(args...) pr_info("[avm_event_node]" args)
-#define DBG_TRACE(args...) pr_info("[avm_event_node]" args)
+#define DBG_WARN pr_warn
+#define DBG_NOTE pr_notice
+#define DBG_INFO pr_info
+#define DBG_TRACE pr_info
 #else /*--- #if defined(AVM_EVENT_NODE_DEBUG) ---*/
 #define DBG_WARN(args...)
 #define DBG_NOTE(args...)
@@ -183,27 +184,19 @@ static void event_node_trigger(struct _event_node_ctrl *pctrl);
  */
 static void dump_msg(const char *prefix, struct avm_event_message *msg)
 {
-	unsigned int len = msg->length;
-	unsigned char *data = (unsigned char *)&msg->message;
+	pr_err("[%s] Message Dump:\n", prefix);
+	pr_err("[%s] Size:      0x%08x\n", prefix, msg->length);
+	pr_err("[%s] magic:     0x%08x\n", prefix, msg->magic);
+	pr_err("[%s] nonce:     0x%08x\n", prefix, msg->nonce);
+	pr_err("[%s] flags:     0x%08x\n", prefix, msg->flags);
+	pr_err("[%s] result:    0x%08x\n", prefix, msg->result);
+	pr_err("[%s] t_handle:  0x%08x\n", prefix, msg->transmitter_handle);
+	pr_err("[%s] r_handle:  0x%08x\n", prefix, msg->receiver_handle);
+	pr_err("[%s] type:      0x%08x\n", prefix, msg->type);
 
-	DBG_ERR("[%s] Message Dump:\n", prefix);
-	DBG_ERR("[%s] magic:    0x%08x\n", prefix, msg->magic);
-	DBG_ERR("[%s] nonce:    0x%08x\n", prefix, msg->nonce);
-	DBG_ERR("[%s] flags:    0x%08x\n", prefix, msg->flags);
-	DBG_ERR("[%s] result:   0x%08x\n", prefix, msg->result);
-	DBG_ERR("[%s] length:   0x%08x\n", prefix, msg->length);
-	if (len > sizeof(struct avm_event_message)) {
-		len = be32_to_cpu(len);
-		if (len > sizeof(struct avm_event_message)) {
-			DBG_ERR("[%s] error Msg-Len %x\n", prefix, len);
-			return;
-		}
-	}
-	DBG_ERR("[%s] Msg-Len %d:\n", prefix, len);
-	while (len--) {
-		DBG_ERR(KERN_CONT "%02x,", *data++);
-	}
-	DBG_ERR(KERN_ERR "\n");
+	pr_err("[%s] Msg-Len: %d\n", prefix, sizeof(msg->message));
+	print_hex_dump(KERN_ERR, "[avm_event_node] ", DUMP_PREFIX_NONE, 16, 4,
+			&msg->message, sizeof(msg->message), false);
 }
 
 #if defined(__KERNEL__)
@@ -521,31 +514,55 @@ static int receive_data(struct avm_event_message *msg,
 	return result;
 }
 
+#define CANARY_VALUE 0xcafe
+
 /**
  */
 static int send_msg(struct avm_event_message *msg,
 		    struct _event_node_ctrl *pctrl)
 {
-	struct avm_event_message tmp_buff;
-	int result;
+	static struct avm_event_message msg_notonstack;
+	static DEFINE_SPINLOCK(msg_notonstack_lock);
+	struct {
+		struct avm_event_message msg_xferred;
+		u32 canary;
+	} u = {0};
+	unsigned long flags;
 	int length;
 
 	msg->magic = 42;
 	msg->length = sizeof(struct avm_event_message);
-
 	/*--- dump_msg("pre_send_msg", msg); ---*/
+
+	/* Prepare stack check */
+	u.canary = CANARY_VALUE;
+
+	/* Backup msg so that we can dump it in case of corruption */
+	spin_lock_irqsave(&msg_notonstack_lock, flags);
+	memcpy(&msg_notonstack, msg, sizeof(*msg));
+
 	length = convert_fromMachine_toBigEndian(
 		sizeof(struct avm_event_message),
 		convert_message_struct_avm_event_message, (unsigned char *)msg,
-		(unsigned char *)&tmp_buff, 0);
+		(unsigned char *)&u.msg_xferred, 0);
 	/*--- dump_msg("post_send_msg", &tmp_buff); ---*/
-	if (length > 0) {
-		tmp_buff.length = cpu_to_be32(length);
-		result = send_data(&tmp_buff, pctrl);
-		return result;
+	if (length <= 0) {
+		pr_err("%s: failed %d\n", __func__, length);
+
+		if (u.canary != CANARY_VALUE)
+			pr_crit("%s: Stack corrupted!\n", __func__);
+
+		dump_msg("msg", &msg_notonstack);
+		dump_msg("msg_xferred", &u.msg_xferred);
+
+		spin_unlock_irqrestore(&msg_notonstack_lock, flags);
+		return -EINVAL;
 	}
-	DBG_ERR("%s: failed %d\n", __func__, length);
-	return -EINVAL;
+
+	spin_unlock_irqrestore(&msg_notonstack_lock, flags);
+	u.msg_xferred.length = cpu_to_be32(length);
+
+	return send_data(&u.msg_xferred, pctrl);
 }
 
 /**
