@@ -141,7 +141,11 @@ void ftrace_likely_update(struct ftrace_branch_data *f, int val, int expect);
 
 /* Optimization barrier */
 #ifndef barrier
+# ifdef CONFIG_MIPS
+# define barrier()   __sync_synchronize()
+# else
 # define barrier() __memory_barrier()
+# endif
 #endif
 
 #ifndef RELOC_HIDE

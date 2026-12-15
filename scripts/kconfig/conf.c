@@ -38,14 +38,14 @@ static int conf_cnt;
 static char line[128];
 static struct menu *rootEntry;
 
-static char nohelp_text[] = N_("Sorry, no help available for this option yet.\n");
-
-static const char *get_help(struct menu *menu)
+static void print_help(struct menu *menu)
 {
-	if (menu_has_help(menu))
-		return _(menu_get_help(menu));
-	else
-		return nohelp_text;
+	struct gstr help = str_new();
+
+	menu_get_ext_help(menu, &help);
+
+	printf("\n%s\n", str_get(&help));
+	str_free(&help);
 }
 
 static void strip(char *str)
@@ -101,9 +101,12 @@ static int conf_askvalue(struct symbol *sym, const char *def)
 		}
 		check_stdin();
 	case ask_all:
-		fflush(stdout);
-		fgets(line, 128, stdin);
-		return 1;
+        fflush(stdout);
+        // hbl: remove fgets(...) warn_unused_result
+        if(!fgets(line, 128, stdin)) {
+            line[0] = '\0';
+        }
+        return 1;
 	default:
 		break;
 	}
@@ -121,7 +124,7 @@ static int conf_askvalue(struct symbol *sym, const char *def)
 	return 1;
 }
 
-int conf_string(struct menu *menu)
+static int conf_string(struct menu *menu)
 {
 	struct symbol *sym = menu->sym;
 	const char *def;
@@ -140,7 +143,7 @@ int conf_string(struct menu *menu)
 		case '?':
 			/* print help */
 			if (line[1] == '\n') {
-				printf("\n%s\n", get_help(menu));
+				print_help(menu);
 				def = NULL;
 				break;
 			}
@@ -220,7 +223,7 @@ static int conf_sym(struct menu *menu)
 		if (sym_set_tristate_value(sym, newval))
 			return 0;
 help:
-		printf("\n%s\n", get_help(menu));
+		print_help(menu);
 	}
 }
 
@@ -303,21 +306,25 @@ static int conf_choice(struct menu *menu)
 			}
 			check_stdin();
 		case ask_all:
-			fflush(stdout);
-			fgets(line, 128, stdin);
-			strip(line);
-			if (line[0] == '?') {
-				printf("\n%s\n", get_help(menu));
-				continue;
-			}
-			if (!line[0])
-				cnt = def;
-			else if (isdigit(line[0]))
-				cnt = atoi(line);
-			else
-				continue;
-			break;
-		default:
+            fflush(stdout);
+            // hbl: remove fgets(...) warn_unused_result
+            if(!fgets(line, 128, stdin)) {
+                line[0] = '\0';
+            }
+
+            strip(line);
+            if (line[0] == '?') {
+                print_help(menu);
+                continue;
+            }
+            if (!line[0])
+                cnt = def;
+            else if (isdigit(line[0]))
+                cnt = atoi(line);
+            else
+                continue;
+            break;
+        default:
 			break;
 		}
 
@@ -330,8 +337,8 @@ static int conf_choice(struct menu *menu)
 		}
 		if (!child)
 			continue;
-		if (line[strlen(line) - 1] == '?') {
-			printf("\n%s\n", get_help(child));
+		if (line[0] && line[strlen(line) - 1] == '?') {
+			print_help(child);
 			continue;
 		}
 		sym_set_choice_value(sym, child->sym);

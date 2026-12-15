@@ -55,6 +55,15 @@ void output_ptreg_defines(void)
 	OFFSET(PT_R31, pt_regs, regs[31]);
 	OFFSET(PT_LO, pt_regs, lo);
 	OFFSET(PT_HI, pt_regs, hi);
+#if defined(__mips_dsp)
+	OFFSET(PT_AC1LO, pt_regs, ac1lo);
+	OFFSET(PT_AC1HI, pt_regs, ac1hi);
+	OFFSET(PT_AC2LO, pt_regs, ac2lo);
+	OFFSET(PT_AC2HI, pt_regs, ac2hi);
+	OFFSET(PT_AC3LO, pt_regs, ac3lo);
+	OFFSET(PT_AC3HI, pt_regs, ac3hi);
+	OFFSET(PT_DSPCTRL, pt_regs, dspctrl);
+#endif/*--- #if defined(__mips_dsp) ---*/
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 	OFFSET(PT_ACX, pt_regs, acx);
 #endif
@@ -182,9 +191,6 @@ void output_mm_defines(void)
 	OFFSET(MM_USERS, mm_struct, mm_users);
 	OFFSET(MM_PGD, mm_struct, pgd);
 	OFFSET(MM_CONTEXT, mm_struct, context);
-	BLANK();
-	DEFINE(_PAGE_SIZE, PAGE_SIZE);
-	DEFINE(_PAGE_SHIFT, PAGE_SHIFT);
 	BLANK();
 	DEFINE(_PGD_T_SIZE, sizeof(pgd_t));
 	DEFINE(_PMD_T_SIZE, sizeof(pmd_t));
