@@ -54,6 +54,8 @@
 #include <asm/resctrl.h>
 #include <asm/proto.h>
 
+#include <asm/stacktrace.h>
+
 #include "process.h"
 
 void __show_regs(struct pt_regs *regs, enum show_regs_mode mode,

@@ -3099,3 +3099,47 @@ const struct irq_domain_ops mp_ioapic_irqdomain_ops = {
 	.activate	= mp_irqdomain_activate,
 	.deactivate	= mp_irqdomain_deactivate,
 };
+
+#if IS_ENABLED(CONFIG_AVM_ENHANCED)
+int IO_APIC_enable_nmi_on(unsigned int cpu, int irq)
+{
+	struct mp_chip_data *data;
+	struct irq_pin_list *pin;
+	struct IO_APIC_route_entry entry;
+	unsigned long flags;
+	unsigned int dest;
+	int result;
+
+	result = 0;
+
+	if (!cpu_online(cpu)) {
+		result = -ENODEV;
+		goto err_out;
+	}
+
+	dest = apic->calc_dest_apicid(cpu);
+
+	data = irq_get_chip_data(irq);
+	if (!data) {
+		result = -EINVAL;
+		goto err_out;
+	}
+
+	raw_spin_lock_irqsave(&ioapic_lock, flags);
+
+	/* TODO: somehow save pin config(s) for restore on disable. */
+	for_each_irq_pin(pin, data->irq_2_pin) {
+		entry = __ioapic_read_entry(pin->apic, pin->pin);
+		entry.destid_0_7	= dest & 0xFF;
+		entry.virt_destid_8_14	= dest >> 8;
+		entry.delivery_mode	= APIC_MODE_NMI;
+		entry.dest_mode_logical	= true;
+		__ioapic_write_entry(pin->apic, pin->pin, entry);
+	}
+
+	raw_spin_unlock_irqrestore(&ioapic_lock, flags);
+
+err_out:
+	return result;
+}
+#endif /* IS_ENABLED(CONFIG_AVM_ENHANCED) */

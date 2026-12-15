@@ -7,10 +7,6 @@
  * information is available in Documentation/core-api/genericirq.rst
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 #include <linux/irq.h>
 #include <linux/slab.h>
 #include <linux/export.h>
@@ -20,12 +16,9 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/bitmap.h>
 #include <linux/irqdomain.h>
 #include <linux/sysfs.h>
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-#include <linux/sched.h>
-#include <linux/sched/rt.h>
-#endif
+
 #include "internals.h"
-#include <avm/profile/profile.h>
+
 /*
  * lockdep: we want to handle all irq_desc locks as a single lock-class:
  */
@@ -132,10 +125,6 @@ static void desc_set_defaults(unsigned int irq, struct irq_desc *desc, int node,
 	for_each_possible_cpu(cpu)
 		*per_cpu_ptr(desc->kstat_irqs, cpu) = 0;
 	desc_smp_init(desc, node, affinity);
-#ifdef CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY
-	desc->sched_priority = MAX_RT_PRIO/2;
-	desc->policy = SCHED_FIFO;
-#endif
 }
 
 int nr_irqs = NR_IRQS;
@@ -711,11 +700,6 @@ int handle_domain_irq(struct irq_domain *domain,
 	int ret = 0;
 
 	irq_enter();
-	if (IS_ENABLED(CONFIG_ARM)) {
-		avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
-		avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin,
-				(unsigned int)irq_to_desc(hwirq), hwirq);
-	}
 
 	/* The irqdomain code provides boundary checks */
 	desc = irq_resolve_mapping(domain, hwirq);
@@ -725,9 +709,6 @@ int handle_domain_irq(struct irq_domain *domain,
 		ret = -EINVAL;
 
 	irq_exit();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end,
-			(unsigned int)irq_to_desc(hwirq), hwirq);
-
 	set_irq_regs(old_regs);
 	return ret;
 }

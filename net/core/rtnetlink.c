@@ -13,6 +13,11 @@
  */
 
 #include <linux/bitops.h>
+/*
+  Includes MaxLinear's changes dated: 2021.
+  Changed portions - Copyright 2021, MaxLinear, Inc.
+*/
+
 #include <linux/errno.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -379,7 +384,7 @@ EXPORT_SYMBOL_GPL(__rtnl_unregister_many);
 
 static LIST_HEAD(link_ops);
 
-static const struct rtnl_link_ops *rtnl_link_ops_get(const char *kind)
+const struct rtnl_link_ops *rtnl_link_ops_get(const char *kind)
 {
 	const struct rtnl_link_ops *ops;
 
@@ -389,6 +394,7 @@ static const struct rtnl_link_ops *rtnl_link_ops_get(const char *kind)
 	}
 	return NULL;
 }
+EXPORT_SYMBOL_GPL(rtnl_link_ops_get);
 
 /**
  * __rtnl_link_register - Register rtnl_link_ops with rtnetlink.

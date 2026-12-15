@@ -14,6 +14,10 @@
  * This software may be used and distributed according to the terms
  * of the GNU General Public License, incorporated herein by reference.
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ */
 
 #include <linux/init.h>
 #include <linux/module.h>
@@ -55,6 +59,10 @@
 #include <linux/netfilter/nfnetlink_conntrack.h>
 
 #include "nf_internals.h"
+
+#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
+#include <linux/ti_hil.h>
+#endif /* CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL */
 
 MODULE_LICENSE("GPL");
 
@@ -1560,9 +1568,17 @@ static int ctnetlink_flush_conntrack(struct net *net,
 		if (IS_ERR(filter))
 			return PTR_ERR(filter);
 	}
-
+#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
+	/* For PP on ATOM, all active PP sessions to be deleted and disable PP to
+	 * avoid any new session creation when connection tracking entry is getting
+	 * flushed. This change is specific to PP on ATOM configuration only. */
+	ti_hil_pp_event (NETFILTER_CT_FLUSH_START, (void *)NULL);
+#endif
 	nf_ct_iterate_cleanup_net(net, ctnetlink_flush_iterate, filter,
 				  portid, report);
+#ifdef CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL
+	ti_hil_pp_event (NETFILTER_CT_FLUSH_END, (void *)NULL);
+#endif
 	kfree(filter);
 
 	return 0;

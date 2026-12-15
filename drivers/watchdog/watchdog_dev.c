@@ -255,22 +255,21 @@ static int watchdog_start(struct watchdog_device *wdd)
 	started_at = ktime_get();
 	if (watchdog_hw_running(wdd) && wdd->ops->ping) {
 		err = __watchdog_ping(wdd);
-		if (err == 0) {
-			set_bit(WDOG_ACTIVE, &wdd->status);
-			watchdog_hrtimer_pretimeout_start(wdd);
-		}
+		if (err)
+			return err;
 	} else {
 		err = wdd->ops->start(wdd);
-		if (err == 0) {
-			set_bit(WDOG_ACTIVE, &wdd->status);
-			wd_data->last_keepalive = started_at;
-			wd_data->last_hw_keepalive = started_at;
-			watchdog_update_worker(wdd);
-			watchdog_hrtimer_pretimeout_start(wdd);
-		}
+		if (err)
+			return err;
+		wd_data->last_keepalive = started_at;
+		wd_data->last_hw_keepalive = started_at;
 	}
 
-	return err;
+	set_bit(WDOG_ACTIVE, &wdd->status);
+	watchdog_update_worker(wdd);
+	watchdog_hrtimer_pretimeout_start(wdd);
+
+	return 0;
 }
 
 /*
@@ -369,6 +368,9 @@ static int watchdog_set_timeout(struct watchdog_device *wdd,
 
 	if (watchdog_timeout_invalid(wdd, timeout))
 		return -EINVAL;
+
+	WARN(wdd->ops->avm_hw_ping,
+			"watchdog: Setting timeout to %u seconds\n", timeout);
 
 	if (wdd->ops->set_timeout) {
 		err = wdd->ops->set_timeout(wdd, timeout);
@@ -970,8 +972,14 @@ static struct miscdevice watchdog_miscdev = {
 	.fops		= &watchdog_fops,
 };
 
+#if IS_ENABLED(CONFIG_AVM_WATCHDOG)
+#  define WATCHDOG_NAME "linux_watchdog"
+#else
+#  define WATCHDOG_NAME "watchdog"
+#endif
+
 static struct class watchdog_class = {
-	.name =		"watchdog",
+	.name =		WATCHDOG_NAME,
 	.owner =	THIS_MODULE,
 	.dev_groups =	wdt_groups,
 };
@@ -1017,6 +1025,12 @@ static int watchdog_cdev_register(struct watchdog_device *wdd)
 	wd_data->timer.function = watchdog_timer_expired;
 	watchdog_hrtimer_pretimeout_init(wdd);
 
+	if (wdd->id == 0 && IS_ENABLED(CONFIG_AVM_WATCHDOG)) {
+		pr_info("AVM driver enabled, not creating device file for %s\n",
+				wdd->info->identity);
+		goto skip_cdev;
+	}
+
 	if (wdd->id == 0) {
 		old_wd_data = wd_data;
 		watchdog_miscdev.parent = wdd->parent;
@@ -1050,6 +1064,7 @@ static int watchdog_cdev_register(struct watchdog_device *wdd)
 		return err;
 	}
 
+skip_cdev:
 	/* Record time of most recent heartbeat as 'just before now'. */
 	wd_data->last_hw_keepalive = ktime_sub(ktime_get(), 1);
 	watchdog_set_open_deadline(wd_data);
@@ -1084,12 +1099,16 @@ static void watchdog_cdev_unregister(struct watchdog_device *wdd)
 {
 	struct watchdog_core_data *wd_data = wdd->wd_data;
 
+	if (IS_ENABLED(CONFIG_AVM_WATCHDOG))
+		goto skip_cdev;
+
 	cdev_device_del(&wd_data->cdev, &wd_data->dev);
 	if (wdd->id == 0) {
 		misc_deregister(&watchdog_miscdev);
 		old_wd_data = NULL;
 	}
 
+skip_cdev:
 	if (watchdog_active(wdd) &&
 	    test_bit(WDOG_STOP_ON_UNREGISTER, &wdd->status)) {
 		watchdog_stop(wdd);
@@ -1179,6 +1198,32 @@ int watchdog_set_last_hw_keepalive(struct watchdog_device *wdd,
 }
 EXPORT_SYMBOL_GPL(watchdog_set_last_hw_keepalive);
 
+#ifdef CONFIG_AVM_WATCHDOG_SHIM_SUPPORT
+int avm_watchdog_start(struct watchdog_device *wdd)
+{
+	struct watchdog_core_data *wd_data = wdd->wd_data;
+	int ret;
+
+	mutex_lock(&wd_data->lock);
+	ret = watchdog_start(wdd);
+	mutex_unlock(&wd_data->lock);
+
+	return ret;
+}
+
+int avm_watchdog_stop(struct watchdog_device *wdd)
+{
+	struct watchdog_core_data *wd_data = wdd->wd_data;
+	int ret;
+
+	mutex_lock(&wd_data->lock);
+	ret = watchdog_stop(wdd);
+	mutex_unlock(&wd_data->lock);
+
+	return ret;
+}
+#endif
+
 /*
  *	watchdog_dev_init: init dev part of watchdog core
  *
@@ -1195,6 +1240,9 @@ int __init watchdog_dev_init(void)
 		return PTR_ERR(watchdog_kworker);
 	}
 	sched_set_fifo(watchdog_kworker->task);
+
+	if (IS_ENABLED(CONFIG_AVM_WATCHDOG))
+		return 0;
 
 	err = class_register(&watchdog_class);
 	if (err < 0) {
