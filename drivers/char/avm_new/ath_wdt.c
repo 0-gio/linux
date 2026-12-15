@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
+ *
  *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_AVM_WATCHDOG)
 /*-----------------------------------------------------------------------------------------------*\
@@ -55,25 +55,25 @@
 #define DBG_ERR(...)   printk(KERN_ERR __VA_ARGS__)
 #define DBG_INFO(...)  printk(KERN_INFO __VA_ARGS__)
 #else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
-#define DBG_ERR(...)  
-#define DBG_INFO(...)  
+#define DBG_ERR(...)  no_printk(KERN_ERR __VA_ARGS__)
+#define DBG_INFO(...)  no_printk(KERN_INFO __VA_ARGS__)
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
 #if defined(CONFIG_MACH_AR7240)
 extern uint32_t ar7240_ahb_freq;
 
 static uint32_t get_ath_wdt_freq(void) {
-    return ar7240_ahb_freq;
+	return ar7240_ahb_freq;
 }
 #elif LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 extern uint32_t ath_ahb_freq;
 
 static uint32_t get_ath_wdt_freq(void) {
-    return ath_ahb_freq;
+	return ath_ahb_freq;
 }
 #else
 static uint32_t get_ath_wdt_freq(void) {
-    return ath79_get_clock(avm_clock_id_wdt);
+	return ath79_get_clock(avm_clock_id_wdt);
 }
 #endif
 static atomic_t wdt_active;
@@ -88,6 +88,25 @@ static struct notifier_block nmi_nb[2] = {
 	{ .notifier_call = nmi_notify_last,  .priority     = 0		},
 };
 #define TIME_OUT_SECS   10
+
+#if defined(ATH_NO_NMI)
+/*--- wa wegen freezer ---*/
+static unsigned int ath_watchdog_mode = ATH_WD_ACT_RESET;
+#else
+/*--- default ---*/
+static unsigned int ath_watchdog_mode = ATH_WD_ACT_NMI;
+#endif
+/**--------------------------------------------------------------------------------**\
+\**--------------------------------------------------------------------------------**/
+int ath_nmi_mode(char *str) {
+	switch(*str) {
+		case '0': ath_watchdog_mode = ATH_WD_ACT_RESET; return 0;
+		case '1': ath_watchdog_mode = ATH_WD_ACT_NMI; return 0;
+	}
+	return 1;
+}
+__setup("nmi=", ath_nmi_mode);
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
@@ -95,23 +114,22 @@ void ar7wdt_hw_init(void) {
 	DBG_ERR( "[ath:watchdog] start ...\n");
 	atomic_set(&nmi_trigger_once, 0);
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-	if(nmi_workaround_func.cb_ath_workaround_watchdog) {
-	ath_workaround_watchdog(TIME_OUT_SECS);
-	} else 
+	if (nmi_workaround_func.cb_ath_workaround_watchdog) {
+		ath_workaround_watchdog(TIME_OUT_SECS);
+	} else
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-	{
-	ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * get_ath_wdt_freq()));
-/*--- #if defined(CONFIG_MACH_AR724x) || defined(CONFIG_ATH79_MACH_AVM_HW238) ---*/
-#if 1
-	/*--- kein NMI sondern Reboot ---*/
-	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET); 
-#else
-	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NMI);
-#endif
+		{
+		ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * get_ath_wdt_freq()));
+		wmb();
+		ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ath_watchdog_mode);
+		wmb();
+		if(ath_watchdog_mode == ATH_WD_ACT_NMI) {
+			pr_err("[ath:watchdog] activate nmi-mode\n");
+		}
 	}
-	DBG_ERR( "[ath:watchdog] action: %u (hardware reset) - ticks: %u (= %u seconds * %u hz)\n", 
-		ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL), 
-		TIME_OUT_SECS * get_ath_wdt_freq(), 
+	DBG_ERR("[ath:watchdog] action: %u (hardware reset) - ticks: %u (= %u seconds * %u Hz)\n",
+		ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL),
+		TIME_OUT_SECS * get_ath_wdt_freq(),
 		TIME_OUT_SECS, get_ath_wdt_freq());
 	for(i = 0; i < ARRAY_SIZE(nmi_nb); i++) {
 		register_nmi_notifier(&nmi_nb[i]);
@@ -122,7 +140,7 @@ void ar7wdt_hw_init(void) {
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 int ar7wdt_hw_is_wdt_running(void) {
-    return atomic_read(&wdt_active);
+	return atomic_read(&wdt_active);
 }
 /**--------------------------------------------------------------------------------**\
  * dummy
@@ -132,48 +150,50 @@ void ar7wdt_hw_secure_wdt_disable() {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
-    DBG_ERR( "[ath:watchdog] stop ...\n");
+	DBG_ERR( "[ath:watchdog] stop ...\n");
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    if(nmi_workaround_func.cb_ath_workaround_watchdog) {
-        ath_workaround_watchdog(0);
-    } else 
+	if(nmi_workaround_func.cb_ath_workaround_watchdog) {
+		ath_workaround_watchdog(0);
+	} else
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-    {
-        ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
-    }
-    atomic_set(&wdt_active, 0);
-    return;
+	{
+		ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
+		wmb();
+	}
+	atomic_set(&wdt_active, 0);
+	return;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_reboot(void) {
-    DBG_ERR("ar7wdt_hw_reboot!!\n");
-    panic("ar7wdt_hw_reboot: watchdog expired\n");
+	DBG_ERR("ar7wdt_hw_reboot!!\n");
+	panic("ar7wdt_hw_reboot: watchdog expired\n");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
 
-    if(!ar7wdt_hw_is_wdt_running()) {
-        return;
-    }
+	if (!ar7wdt_hw_is_wdt_running()) {
+		return;
+	}
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    if(nmi_workaround_func.cb_ath_workaround_watchdog) {
-        ath_workaround_watchdog(TIME_OUT_SECS);
-    } else  
+	if (nmi_workaround_func.cb_ath_workaround_watchdog) {
+		ath_workaround_watchdog(TIME_OUT_SECS);
+	} else
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-    {
+	{
 #ifdef AVM_WATCHDOG_DEBUG
-        unsigned int ticks_left = ath_reg_rd(ATH_WATCHDOG_TMR);
-        DBG_ERR( "[ath:watchdog] %x %x triggered %u.%u secs before reset\n", 
-                ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL), 
-                ath_reg_rd(ATH_WATCHDOG_TMR), 
-                ticks_left / get_ath_wdt_freq(), (((ticks_left%get_ath_wdt_freq())*10U) / get_ath_wdt_freq()) % 10);
+		unsigned int ticks_left = ath_reg_rd(ATH_WATCHDOG_TMR);
+		DBG_ERR( "[ath:watchdog] %x %x triggered %u.%u secs before reset\n",
+				ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL),
+				ath_reg_rd(ATH_WATCHDOG_TMR),
+				ticks_left / get_ath_wdt_freq(), (((ticks_left%get_ath_wdt_freq())*10U) / get_ath_wdt_freq()) % 10);
 #endif
-        ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * get_ath_wdt_freq()));
-    }
+		ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * get_ath_wdt_freq()));
+		wmb();
+	}
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 extern void set_reboot_status_to_NMI(void);
@@ -182,12 +202,12 @@ extern void set_reboot_status_to_NMI(void);
 Atheros: Exception 0xbfc00380 wird auch auf nmi_exception_handler gelegt
 	High-Prio!
  */
-static int nmi_notify_first(struct notifier_block *self __maybe_unused, 
+static int nmi_notify_first(struct notifier_block *self __maybe_unused,
 							unsigned long dummy __maybe_unused, void *param) {
-    struct pt_regs *regs = (struct pt_regs *)param;
-    u32 status;
+	struct pt_regs *regs = (struct pt_regs *)param;
+	u32 status;
 
-	if(regs) regs->cp0_epc = read_c0_errorepc(); /*--- damit backtrace vernuenftig funktioniert ---*/
+	if (regs) regs->cp0_epc = read_c0_errorepc(); /*--- damit backtrace vernuenftig funktioniert ---*/
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
 	wmb();
@@ -197,31 +217,31 @@ static int nmi_notify_first(struct notifier_block *self __maybe_unused,
 	wmb();
 	ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET);
 	wmb();
-    atomic_set(&wdt_active, 0);
-#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/ 
+	atomic_set(&wdt_active, 0);
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 	status = read_c0_status();
 	status &= ~(1 << 0);  /* disable all interrupts */
 	status &= ~(1 << 19); /* reset NMI status */
 	status &= ~(1 << 22); /* bootstrap bit BEV zurücksetzen */
-    /*--------------------------------------------------------------------------------*\
-     * mbahr:
-       Doku MIPS32 4KE Processor Cores Software User's Manual:
-        Operation:
-        // If StatusEXL is 1, all exceptions go through the general exception vector !!!
-        // and neither EPC nor CauseBD nor SRSCtl are modified
-            if StatusEXL = 1 then
-                vectorOffset ← 16#180
-            else
-                if InstructionInBranchDelaySlot then
-                EPC ← restartPC // PC of branch/jump
-                CauseBD ← 1
-            else
-                EPC ← restartPC //PC of instruction
-                CauseBD ← 0
-            endif
-            ....
-            -> NMI setzt EXL!!!!!!
-    \*--------------------------------------------------------------------------------*/
+	/*--------------------------------------------------------------------------------*\
+	 * mbahr:
+	   Doku MIPS32 4KE Processor Cores Software User's Manual:
+		Operation:
+		// If StatusEXL is 1, all exceptions go through the general exception vector !!!
+		// and neither EPC nor CauseBD nor SRSCtl are modified
+			if StatusEXL = 1 then
+				vectorOffset ← 16#180
+			else
+				if InstructionInBranchDelaySlot then
+				EPC ← restartPC // PC of branch/jump
+				CauseBD ← 1
+			else
+				EPC ← restartPC //PC of instruction
+				CauseBD ← 0
+			endif
+			....
+			-> NMI setzt EXL!!!!!!
+	\*--------------------------------------------------------------------------------*/
 	status &= ~(1 << 1);  /* Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend auch TLB-Exceptions (Zugriff auf virtuellen Speicher)*/
 	write_c0_status(status);
 	set_reboot_status_to_NMI();
@@ -239,11 +259,9 @@ static int nmi_notify_last(struct notifier_block *self __maybe_unused, unsigned 
 	console_verbose();
 	printk_avm_console_bend(0); /* force serial-output */
 
-	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pF", smp_processor_id(), regs ? (void *)regs->cp0_epc : 
-																			      (void *)read_c0_errorepc());
+	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pF", smp_processor_id(), regs ? (void *)regs->cp0_epc :
+				(void *)read_c0_errorepc());
 	die(str, regs);
 	return NOTIFY_STOP;
 }
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
-
-

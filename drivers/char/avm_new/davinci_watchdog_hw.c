@@ -48,28 +48,28 @@ static atomic_t wdt_active;
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
-    unsigned int reg;
+	unsigned int reg;
 
-    TIMER2->tcr.Register = 0;
-    TIMER2->tgcr.Register = 0;
+	TIMER2->tcr.Register = 0;
+	TIMER2->tgcr.Register = 0;
 
-    TIMER2->tgcr.Register = 8;  /* timer mode 64 Bit Watchdog */
-    TIMER2->tgcr.Register = 0xb;
+	TIMER2->tgcr.Register = 8;  /* timer mode 64 Bit Watchdog */
+	TIMER2->tgcr.Register = 0xb;
 
-    /* assume clock ist  27 MHz */
-    TIMER2->prd12         = 27000000 * 40;
-    TIMER2->prd34         = 0;
+	/* assume clock ist  27 MHz */
+	TIMER2->prd12         = 27000000 * 40;
+	TIMER2->prd34         = 0;
 
-    TIMER2->wdtcr.Register = 0x4000;
-    TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
+	TIMER2->wdtcr.Register = 0x4000;
+	TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
 
-    atomic_set(&wdt_active, 1);
-    return;
+	atomic_set(&wdt_active, 1);
+	return;
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 int ar7wdt_hw_is_wdt_running(void) {
-    return atomic_read(&wdt_active);
+	return atomic_read(&wdt_active);
 }
 /**--------------------------------------------------------------------------------**\
  * dummy
@@ -79,37 +79,37 @@ void ar7wdt_hw_secure_wdt_disable(void) {
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_deinit(void) {
-    TIMER2->prd12         = (unsigned int)-1;
-    TIMER2->prd34         = (unsigned int)-1;
-    atomic_set(&wdt_active, 0);
-    DBG("stopping WDT (wait for long)\n");
-    return;
+	TIMER2->prd12         = (unsigned int)-1;
+	TIMER2->prd34         = (unsigned int)-1;
+	atomic_set(&wdt_active, 0);
+	DBG("stopping WDT (wait for long)\n");
+	return;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void davinci_watchdog_reset(void) {
-    printk("reboot by watchdog hardware ...\n");
-    /* illegal if watchdog enable */
-    TIMER2->wdtcr.Register = 0x00004000; 
-    TIMER2->wdtcr.Register = 0xA5C64000;        /*--- watchdog to pre-activate state ---*/
-    TIMER2->wdtcr.Register = 0x00004000;
+	printk("reboot by watchdog hardware ...\n");
+	/* illegal if watchdog enable */
+	TIMER2->wdtcr.Register = 0x00004000; 
+	TIMER2->wdtcr.Register = 0xA5C64000;        /*--- watchdog to pre-activate state ---*/
+	TIMER2->wdtcr.Register = 0x00004000;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_reboot(void) {
-    panic("[ar7wdt_hw_reboot] soft reboot\n");
+	panic("[ar7wdt_hw_reboot] soft reboot\n");
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
-    if(!ar7wdt_hw_is_wdt_running()) {
-        return;
-    }
-    TIMER2->wdtcr.Register = 0xA5C64000;        /*--- watchdog to pre-activate state ---*/
-    TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
+	if(!ar7wdt_hw_is_wdt_running()) {
+		return;
+	}
+	TIMER2->wdtcr.Register = 0xA5C64000;        /*--- watchdog to pre-activate state ---*/
+	TIMER2->wdtcr.Register = 0xDA7E4000;        /*--- watchdog to activate state ---*/
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
 

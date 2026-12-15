@@ -2531,6 +2531,15 @@ _pa_do_send_egress(struct avm_pa_session *session, PKT *pkt, int bridged, int nf
    }
    pa_transmit(first, pkt, bridged, nfrags);
 }
+
+static inline int
+_pa_get_header_size(struct avm_pa_session *session, struct sk_buff *skb)
+{
+   (void) skb;
+   /* TODO: This is too naive if TCP options are added after session creation */
+   return session->ingress.full_hdrlen;
+}
+
 static inline int
 _pa_head_skb_has_data(struct sk_buff *skb)
 {
@@ -2540,25 +2549,6 @@ _pa_head_skb_has_data(struct sk_buff *skb)
    return 0;
 #endif
 }
-
-static inline int
-_pa_get_header_size(struct avm_pa_session *session, struct sk_buff *skb)
-{
-   if (_pa_head_skb_has_data(skb)) {
-      /* If the head skb has data we can't easily derive the header size from it,
-       * see comment in _pa_do_modify_and_send_single() about GRX. Therefore
-       * the header size is stored in the session, but this is fragile as later packets
-       * may add TCP options. */
-      return session->ingress.full_hdrlen;
-   }
-   else {
-      /* If the head skb has no data, but just headers, we can use that
-       * as an indication for the header size of fraglist skbs. In contrast to above,
-       * this is save as it doesn't rely data recorded at session creation. */
-      return skb_headlen(skb);
-   }
-}
-
 
 static inline void
 _pa_calc_gso_stats(struct avm_pa_session *session, struct sk_buff *skb,

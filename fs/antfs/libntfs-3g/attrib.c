@@ -1365,12 +1365,10 @@ static int ntfs_attr_fill_hole(struct ntfs_attr *na, s64 count, s64 *ofs,
 			goto err_out;
 		}
 		rlc = ntfs_cluster_alloc(vol, alloc_vcn, need,
-					 lcn_seek_from, DATA_ZONE,
-					 na->data_size);
+					 lcn_seek_from, DATA_ZONE);
 	} else
 		rlc = ntfs_cluster_alloc(vol, from_vcn, need,
-					 lcn_seek_from, DATA_ZONE,
-					 na->data_size);
+					 lcn_seek_from, DATA_ZONE);
 	if (IS_ERR_OR_NULL(rlc)) {
 		ret = -EIO;
 		goto err_out;
@@ -2663,7 +2661,7 @@ s64 ntfs_attr_mst_pread(struct ntfs_attr *na, const s64 pos, const s64 bk_cnt,
 {
 	s64 br;
 	u8 *end;
-	bool warn;
+	bool warn, did_lock = false;
 
 	antfs_log_enter("inode 0x%llx, attr type 0x%x, pos 0x%llx.",
 			(unsigned long long)na->ni->mft_no,
@@ -2672,10 +2670,14 @@ s64 ntfs_attr_mst_pread(struct ntfs_attr *na, const s64 pos, const s64 bk_cnt,
 		antfs_log_error("Wrong arguments");
 		return -EINVAL;
 	}
-	/* Just use this as a global lock for everything not user. */
-	br = (s64)ntfs_mftbmp_lock(na->ni->vol);
-	if (br)
-		goto out_nolock;
+	if (mutex_trylock(&na->ni->ni_lock)) {
+		if (na->ni->mft_no >= FILE_FIRST_USER)
+			antfs_log_error("Trying to read attr of unlocked USR "
+					"inode %lld (ni=%p); type: 0x%02x; ",
+					(long long)na->ni->mft_no,
+					na->ni, le32_to_cpu(na->type));
+		did_lock = true;
+	}
 
 	br = ntfs_attr_pread(na, pos, bk_cnt << bk_size_bits, dst);
 	if (br <= 0)
@@ -2688,17 +2690,12 @@ s64 ntfs_attr_mst_pread(struct ntfs_attr *na, const s64 pos, const s64 bk_cnt,
 	else
 		warn = false;
 
-	/* ntfs-3g warns about but otherwise IGNOREs mst errors here.
-	 * This is important to prevent endless error loops when allocating mft
-	 * records. We also ignore errors in this case, but not on other
-	 * occasions!
-	 */
 	for (end = (u8 *) dst + (br << bk_size_bits); (u8 *) dst < end;
 	     dst = (u8 *) dst + (1 << bk_size_bits)) {
 		int err = ntfs_mst_post_read_fixup_warn((struct NTFS_RECORD *)
 				dst, 1 << bk_size_bits, warn);
 
-		if (err && warn_ov) {
+		if (err) {
 			br = (s64)err;
 			goto out;
 		}
@@ -2706,8 +2703,8 @@ s64 ntfs_attr_mst_pread(struct ntfs_attr *na, const s64 pos, const s64 bk_cnt,
 
 	/* Finally, return the number of blocks read. */
 out:
-	ntfs_mftbmp_unlock(na->ni->vol);
-out_nolock:
+	if (did_lock)
+		mutex_unlock(&na->ni->ni_lock);
 	antfs_log_leave();
 	return br;
 }
@@ -2745,6 +2742,7 @@ s64 ntfs_attr_mst_pwrite(struct ntfs_attr *na, const s64 pos, s64 bk_cnt,
 			 const u8 bk_size_bits, void *src)
 {
 	s64 i, ret = 0;
+	bool did_lock = false;
 
 	/* Note na->ni->mft_no is 0 here when we come from
 	 * ntfs_mft_record_init. */
@@ -2756,14 +2754,19 @@ s64 ntfs_attr_mst_pwrite(struct ntfs_attr *na, const s64 pos, s64 bk_cnt,
 	if (bk_cnt < 0 || bk_size_bits < NTFS_BLOCK_SIZE_BITS || !src) {
 		antfs_log_error("EINVAL");
 		ret = -EINVAL;
-		goto out_nolock;
+		goto out;
 	}
 	if (!bk_cnt)
-		goto out_nolock;
-	/* Just use this as a global lock for everything not user. */
-	ret = (s64)ntfs_mftbmp_lock(na->ni->vol);
-	if (ret)
-		goto out_nolock;
+		goto out;
+	if (mutex_trylock(&na->ni->ni_lock)) {
+		if (na->ni->mft_no >= FILE_FIRST_USER)
+			antfs_log_error("Trying to write out attr of unlocked "
+					"USR inode %lld (ni=%p); "
+					"type: 0x%02x",
+					(long long)na->ni->mft_no,
+					na->ni, le32_to_cpu(na->type));
+		did_lock = true;
+	}
 
 	/* Prepare data for writing. */
 	for (i = 0; i < bk_cnt; ++i) {
@@ -2797,8 +2800,8 @@ s64 ntfs_attr_mst_pwrite(struct ntfs_attr *na, const s64 pos, s64 bk_cnt,
 	/* Finally, return the number of complete blocks written. */
 	ret >>= bk_size_bits;
 out:
-	ntfs_mftbmp_unlock(na->ni->vol);
-out_nolock:
+	if (did_lock)
+		mutex_unlock(&na->ni->ni_lock);
 	antfs_log_leave("written=%lld", (long long)ret);
 	return ret;
 }
@@ -5019,8 +5022,7 @@ int ntfs_attr_make_non_resident(struct ntfs_attr *na,
 		}
 		/* Start by allocating clusters to hold the attribute value. */
 		rl = ntfs_cluster_alloc(vol, 0, new_allocated_size >>
-					vol->cluster_size_bits, -1, DATA_ZONE,
-					0);
+					vol->cluster_size_bits, -1, DATA_ZONE);
 		if (IS_ERR_OR_NULL(rl)) {
 			err = PTR_ERR(rl);
 			goto out;
@@ -6348,8 +6350,7 @@ static int ntfs_non_resident_attr_expand_i(struct ntfs_attr *na,
 			rl = ntfs_cluster_alloc(vol, na->allocated_size >>
 						vol->cluster_size_bits,
 						count,
-						lcn_seek_from, DATA_ZONE,
-						na->data_size);
+						lcn_seek_from, DATA_ZONE);
 			if (IS_ERR(rl)) {
 				antfs_log_error("Cluster allocation failed "
 						"(%lld clusters, err=%d)",
@@ -6673,7 +6674,7 @@ int antfs_do_cluster_alloc(struct ntfs_inode *ni, struct ntfs_attr *na, VCN vcn,
 #endif
 
 	rl = ntfs_cluster_alloc(vol, vcn, count, rl_get_next_lcn(na->rl),
-				DATA_ZONE, na->data_size);
+				DATA_ZONE);
 	if (IS_ERR_OR_NULL(rl)) {
 		err = PTR_ERR(rl);
 		goto err_out;

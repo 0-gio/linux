@@ -145,7 +145,6 @@ static int ntfs_mft_load(struct ntfs_volume *vol)
 {
 	VCN next_vcn, last_vcn, highest_vcn;
 	s64 l;
-	struct inode *inode;
 	struct MFT_RECORD *mb = NULL;
 	struct ntfs_attr_search_ctx *ctx = NULL;
 	struct ATTR_RECORD *a;
@@ -166,13 +165,10 @@ static int ntfs_mft_load(struct ntfs_volume *vol)
 	}
 	vol->mft_ni->mft_no = 0;
 	vol->mft_ni->mrec = mb;
-	/* We don't actually "create" the MFT here, but if this inode_init
-	 * fails, we're in trouble.
-	 */
-	inode = ANTFS_I(vol->mft_ni);
-	err = antfs_inode_init(&inode, ANTFS_INODE_INIT_DISCARD);
+	err = antfs_inode_init(ANTFS_I(vol->mft_ni));
 	if (err) {
 		antfs_log_error("Failed to initialize the MFT!");
+		iget_failed(ANTFS_I(vol->mft_ni));
 		vol->mft_ni = NULL;
 		goto error_exit;
 	}

@@ -256,13 +256,6 @@ static int antfs_create_i(struct inode *dir, struct dentry *entry, int mode)
 
 	antfs_log_enter("%s", entry->d_name.name);
 
-	if (dir_ni->vol->free_clusters - 1 <
-	    antfs_reserved_clusters(dir_ni->vol)) {
-		err = -ENOSPC;
-		goto out;
-	}
-
-
 	/* - check if the file already exists or no creation allowed - */
 	if (entry->d_inode) {
 		err = -EEXIST;
@@ -301,10 +294,7 @@ static int antfs_create_i(struct inode *dir, struct dentry *entry, int mode)
 
 	/* - write dir back to disk - */
 
-	err = antfs_inode_init(&inode, ANTFS_INODE_INIT_DELETE);
-	/* inode_init does not discard collided inodes here so we can
-	 * unlink below.
-	 */
+	err = antfs_inode_init(inode);
 	if (err) {
 		antfs_log_error("Could not fetch VFS inode!");
 		/* - we have to rewind the allocated ni - */
@@ -332,7 +322,6 @@ static int antfs_create_i(struct inode *dir, struct dentry *entry, int mode)
 		 * pass that to the vfs inode's i_size
 		 */
 		i_size_write(dir, ANTFS_NA(dir_ni)->data_size);
-		dir->i_mtime = dir->i_ctime = CURRENT_TIME_SEC;
 		ntfs_inode_mark_dirty(ni);
 		ntfs_inode_mark_dirty(dir_ni);
 		mark_inode_dirty(inode);
@@ -506,7 +495,6 @@ static int antfs_unlink(struct inode *dir, struct dentry *entry)
 	 * pass that to the vfs inode's i_size
 	 */
 	i_size_write(dir, ANTFS_NA(dir_ni)->data_size);
-	dir->i_mtime = dir->i_ctime = CURRENT_TIME_SEC;
 	ntfs_inode_mark_dirty(dir_ni);
 	mark_inode_dirty(dir);
 	if (unlikely(ni->mrec->link_count))
@@ -597,7 +585,6 @@ static int antfs_rmdir(struct inode *dir, struct dentry *entry)
 	 * pass that to the vfs inode's i_size
 	 */
 	i_size_write(dir, ANTFS_NA(dir_ni)->data_size);
-	dir->i_mtime = dir->i_ctime = CURRENT_TIME_SEC;
 	ntfs_inode_mark_dirty(dir_ni);
 	mark_inode_dirty(dir);
 	if (unlikely(ni->mrec->link_count))
@@ -765,9 +752,6 @@ static int antfs_rename(struct inode *olddir, struct dentry *oldent,
 	 */
 	i_size_write(newdir, ANTFS_NA(dir_ni)->data_size);
 	i_size_write(olddir, ANTFS_NA(old_dir_ni)->data_size);
-	olddir->i_mtime = olddir->i_ctime = CURRENT_TIME_SEC;
-	newdir->i_mtime = newdir->i_ctime = CURRENT_TIME_SEC;
-	oldent->d_inode->i_ctime = CURRENT_TIME_SEC;
 	ntfs_inode_mark_dirty(ni);
 	ntfs_inode_mark_dirty(dir_ni);
 	if (dir_ni != old_dir_ni)

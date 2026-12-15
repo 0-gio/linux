@@ -180,12 +180,6 @@ enum ntfs_time_update_flags {
 #define NTFS_UPDATE_MCTIME  (NTFS_UPDATE_MTIME | NTFS_UPDATE_CTIME)
 #define NTFS_UPDATE_AMCTIME (NTFS_UPDATE_ATIME | NTFS_UPDATE_MCTIME)
 
-enum antfs_inode_init_mode {
-	ANTFS_INODE_INIT_DELETE = -1,
-	ANTFS_INODE_INIT_REPLACE = 0,
-	ANTFS_INODE_INIT_DISCARD = 1,
-};
-
 struct ntfs_inode *ntfs_inode_base(struct ntfs_inode *ni);
 
 struct ntfs_inode *ntfs_inode_allocate(struct ntfs_volume *vol);

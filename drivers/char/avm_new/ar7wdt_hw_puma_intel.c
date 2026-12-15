@@ -4,7 +4,7 @@
  * Description:
  *
  * an ar7 wrapper for the puma7 atom hw watchdog (iTCO_wdt)
- *   
+ *
  *   Copyright (C) 20018 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -19,7 +19,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
 #if defined(CONFIG_AVM_WATCHDOG)
@@ -32,12 +32,12 @@
 
 
 
-#define PUMA7_WATCHDOG_DEBUG 
+#define PUMA7_WATCHDOG_DEBUG
 
 #if defined(PUMA7_WATCHDOG_DEBUG)
 #define DBG(...)  printk(__VA_ARGS__)
 #else /*--- #if defined(PUMA7_WATCHDOG_DEBUG) ---*/
-#define DBG(...)  
+#define DBG(...)
 #endif /*--- #else ---*/ /*--- #if defined(PUMA7_WATCHDOG_DEBUG) ---*/
 
 #if defined CONFIG_ITCO_WDT
@@ -51,7 +51,7 @@ extern void iTCO_wdt_cleanup_module(void);
 
 void ar7wdt_hw_init(void)
 {
-    	iTCO_wdt_init_module();
+		iTCO_wdt_init_module();
 	//wdt will be started immediately in iTCO's probe function
 }
 
@@ -81,7 +81,7 @@ void ar7wdt_hw_deinit(void)
 
 void ar7wdt_hw_reboot(void) {
 
-    panic("[ar7wdt_hw_reboot] soft reboot\n");
+	panic("[ar7wdt_hw_reboot] soft reboot\n");
 }
 
 
@@ -90,10 +90,10 @@ void ar7wdt_hw_trigger(void)
 {
 
 	DBG("AR7 WatchDog Timer Driver ping !\n");
-    	if(!ar7wdt_hw_is_wdt_running()) {
+		if(!ar7wdt_hw_is_wdt_running()) {
 		DBG("waiting for iCTO watchdog ...\n");
 		return;
-    	}
+		}
 	_iTCO_wdt_ping();
 }
 #endif

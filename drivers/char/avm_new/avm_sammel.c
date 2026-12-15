@@ -86,55 +86,56 @@ EXPORT_SYMBOL(ar7wdt_no_reboot);
 \*------------------------------------------------------------------------------------------*/
 extern void avm_checkpoint_init(void);
 int __init avm_sammel_init(void) {
-    int ret __maybe_unused;
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
-    printk("[avm] configured: "
+	int ret __maybe_unused;
+	/*--------------------------------------------------------------------------------------*\
+	\*--------------------------------------------------------------------------------------*/
+	printk("[avm] configured: "
 #ifdef CONFIG_AVM_WATCHDOG
-            "watchdog "
+			"watchdog "
 #endif
 #ifdef CONFIG_AVM_WATCHDOG_MODULE
-            "watchdog (module) "
+			"watchdog (module) "
 #endif
 #ifdef CONFIG_AVM_EVENT
-            "event "
+			"event "
 #endif
 #ifdef CONFIG_AVM_DEBUG
-            "debug "
+			"debug "
 #endif
 #ifdef CONFIG_AVM_EVENT_MODULE
-            "event (module) "
+			"event (module) "
 #endif
-          );
-    printk("\n");
-    /*--------------------------------------------------------------------------------------*\
-    \*--------------------------------------------------------------------------------------*/
+		  );
+	printk("\n");
+	/*--------------------------------------------------------------------------------------*\
+	\*--------------------------------------------------------------------------------------*/
 
 #if defined(CONFIG_AVM_WATCHDOG) || defined(CONFIG_AVM_WATCHDOG_MODULE)
-    ret = ar7wdt_init();
-    if(ret) {
-        printk("[avm]: ar7wdt_init: failed\n");
-        return ret;
-    }
+	ret = ar7wdt_init();
+	if(ret) {
+		printk("[avm]: ar7wdt_init: failed\n");
+		return ret;
+	}
 #endif /*--- #if (CONFIG_AVM_WATCHDOG == 1) || (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)
-    ret = avm_event_init();
-    if(ret) {
-        printk("[avm]: avm_event_init: failed\n");
-        return ret;
-    }
+	ret = avm_event_init();
+	if(ret) {
+		printk("[avm]: avm_event_init: failed\n");
+		return ret;
+	}
+	avm_factory_reset_init();
 #endif /*--- #if (CONFIG_AVM_EVENT == 1) || (CONFIG_AVM_EVENT_MODULE == 1) ---*/
 #if defined(CONFIG_AVM_DEBUG) || defined(CONFIG_AVM_DEBUG_MODULE)
-    ret = avm_debug_init();
-    if(ret) {
-        printk("[avm]: avm_event_init: failed\n");
-        return ret;
-    }
+	ret = avm_debug_init();
+	if(ret) {
+		printk("[avm]: avm_event_init: failed\n");
+		return ret;
+	}
 #endif /*--- #if (CONFIG_AVM_DEBUG == 1) || (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
 #if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
-    avm_checkpoint_init();
+	avm_checkpoint_init();
 #endif /*--- defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
-    return 0;
+	return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -165,7 +166,7 @@ static void initialize_perfcounter(void *dummy __attribute__((unused))) {
 \*--------------------------------------------------------------------------------*/
 int __init avm_cycle_count_enable(void) {
 	on_each_cpu(initialize_perfcounter, NULL, 0);
-    return 0;
+	return 0;
 }
 arch_initcall(avm_cycle_count_enable);
 #endif/*--- #if defined(CONFIG_ARCH_IPQ806X_DT) ---*/
@@ -179,7 +180,7 @@ static int __init early_avm_proc_init(void)
 {
 	if (!proc_avm)
 		proc_avm = proc_mkdir("avm", NULL);
-    return 0;
+	return 0;
 }
 fs_initcall(early_avm_proc_init);
 
@@ -188,18 +189,18 @@ fs_initcall(early_avm_proc_init);
 #if defined(AVM_SAMMEL_MODULE)
 int avm_sammel_deinit(void) {
 #if (CONFIG_AVM_WATCHDOG_MODULE == 1)
-    ar7wdt_cleanup();
+	ar7wdt_cleanup();
 #endif /*--- #if (CONFIG_AVM_WATCHDOG_MODULE == 1) ---*/
 #if (CONFIG_AVM_EVENT_MODULE == 1)
-    avm_event_cleanup();
+	avm_event_cleanup();
 #endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/
 #if (CONFIG_AVM_EVENT_MODULE == 1)
-    avm_event_cleanup();
+	avm_event_cleanup();
 #endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/
 #if (CONFIG_AVM_DEBUG_MODULE == 1)
-    avm_debug_cleanup();
+	avm_debug_cleanup();
 #endif /*--- #if (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
-    return 0;
+	return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
