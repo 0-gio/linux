@@ -190,7 +190,7 @@ static irqreturn_t aep_intr_func(int irq, void *dev_id)
 {
 	irqreturn_t result;
 	aep_globals_t *aep_host = dev_id;
-	
+
 	/* Check if AEP has sent a message*/
 	if (readl(aep_globals.io_addr +
 				CONFIG_HOST_IPC_REGISTER_STATUS_OFFSET) == 0) {
@@ -245,7 +245,7 @@ aep_result_t aep_disable_ipc_interrupts(void)
 /* function to enable AEP IPC interrupts */
 aep_result_t aep_enable_ipc_interrupts(int irq_num)
 {
-	aep_result_t ret_val = AEP_SUCCESS;
+	aep_result_t ret_val;
 	unsigned int interrupt_enable;
 	int ret;
 	AEP_FUNC_ENTER();
@@ -271,7 +271,7 @@ aep_result_t aep_enable_ipc_interrupts(int irq_num)
 			aep_globals.io_addr + PV_TO_HOST_INTERRUPT_ENABLE);
 
 	AEP_FUNC_EXIT();
-	return ret_val;
+	return AEP_SUCCESS;
 }
 
 
@@ -312,13 +312,13 @@ aep_result_t aep_init_fw_comm(void)
 
 	if (AEP_SUCCESS != rc)
 		goto exit;
-	
+
 	rc = aep_enable_ipc_interrupts(aep_globals.irq);
 
 	if (rc != AEP_SUCCESS) {
 		LOG_ERROR("initializing AEP interrupts\n");
 		goto exit;
-	}	
+	}
 
 	rc = AEP_SUCCESS;
 
@@ -341,7 +341,7 @@ void aep_exit(void)
 
 
 static
-int __devinit intelce_aep_probe(
+int intelce_aep_probe(
 					struct pci_dev *pdev,
 					const struct pci_device_id *pci_id
 								)
@@ -573,11 +573,11 @@ static const struct dev_pm_ops intelce_aep_pm_ops = {
 
 
 
-static struct pci_device_id intelce_aep_pci_ids[] __devinitdata = {
+static DEFINE_PCI_DEVICE_TABLE(intelce_aep_pci_ids) = {
 	{ PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_INTELCE_AEP_DEVICE_ID) },
 	{ 0, },
 };
-
+MODULE_DEVICE_TABLE(pci, intelce_aep_pci_ids);
 
 static struct pci_driver intelce_aep_driver = {
 	.name = INTELCE_AEP_DRV_NAME,

@@ -42,7 +42,7 @@
 #include <linux/io.h>
 #include <linux/iosf_core.h>
 
-#define CUNIT_SPR             0xD0 
+#define CUNIT_SPR             0xD0
 #define CUNIT_SDR             0xD4
 #define CUNIT_SPRX            0xD8
 #define CUNIT_SPRX2           0xDC

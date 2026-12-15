@@ -4,7 +4,7 @@
 
 menuconfig BRIDGE_NF_EBTABLES
 	tristate "Ethernet Bridge tables (ebtables) support"
-	depends on BRIDGE && BRIDGE_NETFILTER
+	depends on BRIDGE && NETFILTER
 	select NETFILTER_XTABLES
 	help
 	  ebtables is a general, extensible frame/packet identification
@@ -167,6 +167,17 @@ config BRIDGE_EBT_REDIRECT
 	help
 	  This option adds the MAC redirect target, which allows altering the MAC
 	  destination address of a frame to that of the device it arrived on.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config BRIDGE_EBT_FORWARD
+	tristate "ebt: forward target support"
+	depends on X86_PUMA7
+	help
+	  This option adds the forward target, which allows bypassing the normal
+	  bridging logic and forcing an Ethernet frame to be forwarded to a specific
+	  device, as long as it is connected to the same bridge the frame
+	  arrived on.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 

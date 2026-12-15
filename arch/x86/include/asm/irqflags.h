@@ -4,6 +4,11 @@
 #include <asm/processor-flags.h>
 
 #ifndef __ASSEMBLY__
+
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+#include <linux/kernel.h>
+#include <linux/avm_profile.h>
+#endif
 /*
  * Interrupt control:
  */
@@ -60,24 +65,51 @@ static inline void native_halt(void)
 #include <asm/paravirt.h>
 #else
 #ifndef __ASSEMBLY__
+#include <linux/types.h>
 
-static inline unsigned long arch_local_save_flags(void)
+static inline notrace unsigned long arch_local_save_flags(void)
 {
 	return native_save_fl();
 }
 
-static inline void arch_local_irq_restore(unsigned long flags)
+static inline notrace void arch_local_irq_restore(unsigned long flags)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	avm_simple_profiling_irq_disabled((unsigned long)&&here, _RET_IP_,
+					  0x1,			   /* old-disable-status */
+					  !(flags & X86_EFLAGS_IF) /* new-disable-status */
+					  );
+here:
+#endif
 	native_restore_fl(flags);
 }
 
-static inline void arch_local_irq_disable(void)
+static inline notrace void arch_local_irq_disable(void)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	unsigned long flags = arch_local_save_flags();
+
 	native_irq_disable();
+	avm_simple_profiling_irq_disabled(_THIS_IP_, _RET_IP_,
+					  !(flags & X86_EFLAGS_IF),  /* old-disable-status */
+					  0x1			     /* new-disable-status */
+					  );
+#else
+	native_irq_disable();
+#endif
 }
 
-static inline void arch_local_irq_enable(void)
+static inline notrace void arch_local_irq_enable(void)
 {
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	unsigned long flags = arch_local_save_flags();
+
+	avm_simple_profiling_irq_disabled((unsigned long)&&here, _RET_IP_,
+					  !(flags & X86_EFLAGS_IF), /* old-disable-status */
+					  0x0			    /* new-disable-status */
+					  );
+here:
+#endif
 	native_irq_enable();
 }
 
@@ -102,10 +134,17 @@ static inline void halt(void)
 /*
  * For spinlocks, etc:
  */
-static inline unsigned long arch_local_irq_save(void)
+static inline notrace unsigned long arch_local_irq_save(void)
 {
 	unsigned long flags = arch_local_save_flags();
-	arch_local_irq_disable();
+
+	native_irq_disable();
+#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
+	avm_simple_profiling_irq_disabled(_THIS_IP_, _RET_IP_,
+					  !(flags & X86_EFLAGS_IF),  /* old-disable-status */
+					  0x1			     /* new-disable-status */
+					  );
+#endif
 	return flags;
 }
 #else
@@ -128,7 +167,7 @@ static inline unsigned long arch_local_irq_save(void)
 
 #define PARAVIRT_ADJUST_EXCEPTION_FRAME	/*  */
 
-#define INTERRUPT_RETURN	iretq
+#define INTERRUPT_RETURN	jmp native_iret
 #define USERGS_SYSRET64				\
 	swapgs;					\
 	sysretq;

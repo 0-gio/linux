@@ -4,7 +4,7 @@
 #include <linux/netdevice.h>
 
 /*There're two UDMA ports belong to APPCPU */
-#define UDMA_PORT_NUM_TOTAL 2 
+#define UDMA_PORT_NUM_TOTAL 2
 
 typedef enum {
 	UDMA_BURST_SZ_4_BYTES = 0,
@@ -39,7 +39,7 @@ typedef enum {
 		UDMA_INVALID_PARAM		, /* Invalid param */
 		UDMA_UNINITIALIZED		, /* UDMA uninitialized */
 		UDMA_NO_PERM			, /* UDMA is or going to be stopped that no permision for UDMA access */
-		UDMA_AGAIN				 /* Try again */		
+		UDMA_AGAIN				 /* Try again */
 } udma_result_t;
 
 typedef void (*rx_callback_t)(struct sk_buff *skb, struct net_device *netdev);
@@ -64,7 +64,7 @@ int udma_xmit_skb(unsigned char port, struct sk_buff *skb);
 /**  udma_send_packet - A buffer is used to send
  * @port - udma port number, could be 0 or 1
  * @buffer_desc - parameter to describe a coming buffer
- * 
+ *
  * return 0 on success, UDMA driver took care of the buffer
  * return others for failure
 */
@@ -116,7 +116,7 @@ int udma_set_gapval(uint8_t port, udma_gapval_t udma_to_l2_gapval,
  * be used for packet receive.
  * @port - udma port number, could be 0 or 1
  * @buffer_desc - parameter to describe a coming buffer
- * 
+ *
  * Note the upper layer should calls this functioin periodly to give enough
  * free buffers to UDMA driver.
  *
@@ -130,14 +130,14 @@ int udma_register_handler(unsigned char port, struct net_device *dev, rx_callbac
 
 /**  udma_flush - Flush the pending requests in a UDMA port and recycling all
  * of the buffers.
- * 
+ *
  * UDMA driver will flush all of the pending Tx/Rx packets, updating the buffer
  * status and return them to upper layer.
  * The buffers may be already handled or still in a initial status
  * The upper layer is expected to recycle the return buffers.
- * 
+ *
  * @port - udma port number, could be 0 or 1
- * 
+ *
  * This function is expected to be called by upper layer when exit
  *
  * return 0 on success, flush function succeed

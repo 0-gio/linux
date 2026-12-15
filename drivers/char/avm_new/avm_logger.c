@@ -1,21 +1,7 @@
-/*
- *   Copyright (C) 2017 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- */
+// SPDX-License-Identifier: GPL-2.0+
+/* Copyright (c) 2017-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#include<linux/module.h>
+#include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/spinlock.h>
 #include <linux/slab.h>
@@ -29,9 +15,9 @@
 #if defined(CONFIG_PROC_FS)
 
 struct _logger_tag {
-#define MARK_CR		(0x1 << 0)
-#define MARK_SD		(0x1 << 1)
-	unsigned long long ts_nsec;	/* time of first print */
+#define MARK_CR (0x1 << 0)
+#define MARK_SD (0x1 << 1)
+	unsigned long long ts_nsec; /* time of first print */
 	unsigned char marker;
 	unsigned char cpu;
 	unsigned short len;
@@ -73,14 +59,14 @@ static LIST_HEAD(avm_logger_list);
 /*--- #define DBG_LOG_TRC(args...) printk(KERN_INFO"[avm_logger]"args) ---*/
 
 #if KERNEL_VERSION(3, 6, 0) > LINUX_VERSION_CODE
-#define KERN_SOH_ASCII	('\001')
+#define KERN_SOH_ASCII ('\001')
 
 static inline int printk_get_level(const char *buffer)
 {
 	if (buffer[0] == KERN_SOH_ASCII && buffer[1]) {
 		switch (buffer[1]) {
 		case '0' ... '7':
-		case 'd':	/* KERN_DEFAULT */
+		case 'd': /* KERN_DEFAULT */
 			return buffer[1];
 		}
 	}
@@ -92,13 +78,13 @@ static inline const char *printk_skip_level(const char *buffer)
 	if (printk_get_level(buffer)) {
 		switch (buffer[1]) {
 		case '0' ... '7':
-		case 'd':	/* KERN_DEFAULT */
+		case 'd': /* KERN_DEFAULT */
 			return buffer + 2;
 		}
 	}
 	return buffer;
 }
-#endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
+#endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
 
 #define __get_logger_handle(p) atomic_inc(&(p)->ref_count)
 /**
@@ -110,17 +96,21 @@ static inline struct _logger_priv *get_logger_handle(void *handle)
 	unsigned long flags;
 
 	if (plogpriv == NULL) {
-		DBG_LOG_TRC("%s: invalid handle %p on %pS\n", __func__, plogpriv, (void *)_RET_IP_);
+		DBG_LOG_TRC("%s: invalid handle %p on %pS\n", __func__,
+			    plogpriv, (void *)_RET_IP_);
 		return NULL;
 	}
-	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave) (&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&avm_logger_lock, flags);
 	if (plogpriv->magic != LOGGER_MAGIC) {
-		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&avm_logger_lock, flags);
-		pr_err("[avm_logger]%s: invalid handle %p on %pS\n", __func__, plogpriv, (void *)_RET_IP_);
+		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&avm_logger_lock, flags);
+		pr_err("[avm_logger]%s: invalid handle %p on %pS\n", __func__,
+		       plogpriv, (void *)_RET_IP_);
 		return NULL;
 	}
 	__get_logger_handle(plogpriv);
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+	(&avm_logger_lock, flags);
 	return plogpriv;
 }
 
@@ -129,7 +119,7 @@ static inline struct _logger_priv *get_logger_handle(void *handle)
  */
 static void free_logger(struct _logger_priv *plogpriv)
 {
-	if (plogpriv == NULL) 
+	if (plogpriv == NULL)
 		return;
 	plogpriv->magic = 0;
 	if (*plogpriv->log_name)
@@ -146,7 +136,8 @@ static void free_logger(struct _logger_priv *plogpriv)
  */
 static void free_logger_wq(struct work_struct *workptr)
 {
-	struct _logger_priv *plogpriv = container_of(workptr, struct _logger_priv, workitem_free_logger);
+	struct _logger_priv *plogpriv = container_of(
+		workptr, struct _logger_priv, workitem_free_logger);
 
 	free_logger(plogpriv);
 }
@@ -159,30 +150,37 @@ static void put_logger_handle(struct _logger_priv *plogpriv)
 {
 	unsigned long flags;
 
-	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave) (&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&avm_logger_lock, flags);
 	if (plogpriv->magic != LOGGER_MAGIC) {
-		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&avm_logger_lock, flags);
-		pr_err("[avm_logger]%s: invalid handle %p\n", __func__, plogpriv);
+		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&avm_logger_lock, flags);
+		pr_err("[avm_logger]%s: invalid handle %p\n", __func__,
+		       plogpriv);
 		dump_stack();
 		return;
 	}
-	DBG_LOG_TRC("%s(%p) ref_count=%d - %pS\n", __func__, plogpriv, atomic_read(&plogpriv->ref_count), (void *)_RET_IP_);
+	DBG_LOG_TRC("%s(%p) ref_count=%d - %pS\n", __func__, plogpriv,
+		    atomic_read(&plogpriv->ref_count), (void *)_RET_IP_);
 	/*--- atomic_sub_and_test() returns true if the result is 0, or false for all other ---*/
 	if (atomic_sub_and_test(1, &plogpriv->ref_count) == false) {
-		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&avm_logger_lock, flags);
+		__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&avm_logger_lock, flags);
 		return;
 	}
 	DBG_LOG_TRC("%s(%p) - free all\n", __func__, plogpriv);
 	plogpriv->magic = 0;
 	list_del(&plogpriv->list);
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&avm_logger_lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+	(&avm_logger_lock, flags);
 	/*--- all free's only in kthread-context ---*/
-	__BUILD_AVM_CONTEXT_FUNC(schedule_work(&plogpriv->workitem_free_logger));
+	__BUILD_AVM_CONTEXT_FUNC(
+		schedule_work(&plogpriv->workitem_free_logger));
 }
 
 /**
  */
-static inline unsigned int norm_position(struct _logger_priv *plogpriv, unsigned int pos)
+static inline unsigned int norm_position(struct _logger_priv *plogpriv,
+					 unsigned int pos)
 {
 	if (pos >= plogpriv->logbuf_size) {
 		pos -= plogpriv->logbuf_size;
@@ -192,7 +190,8 @@ static inline unsigned int norm_position(struct _logger_priv *plogpriv, unsigned
 
 /**
  */
-static inline unsigned int tag_overlap(unsigned int start, unsigned int end, unsigned int pos)
+static inline unsigned int tag_overlap(unsigned int start, unsigned int end,
+				       unsigned int pos)
 {
 	if (start < end) {
 		return (pos >= start) && (pos < end);
@@ -207,7 +206,8 @@ static inline unsigned int tag_overlap(unsigned int start, unsigned int end, uns
 /**
  * @return new relative pos
  */
-static inline unsigned int fill_logtagstruct(struct _logger_priv *plogpriv, unsigned int pos,
+static inline unsigned int fill_logtagstruct(struct _logger_priv *plogpriv,
+					     unsigned int pos,
 					     struct _logger_tag *plogtag)
 {
 	unsigned char *buf = (unsigned char *)plogtag;
@@ -225,7 +225,9 @@ static inline unsigned int fill_logtagstruct(struct _logger_priv *plogpriv, unsi
 /**
  * @return new relative pos
  */
-static inline unsigned int set_logtag(struct _logger_priv *plogpriv, unsigned int pos, struct _logger_tag *plogtag)
+static inline unsigned int set_logtag(struct _logger_priv *plogpriv,
+				      unsigned int pos,
+				      struct _logger_tag *plogtag)
 {
 	unsigned char *dst = (unsigned char *)plogtag;
 	unsigned int i;
@@ -242,7 +244,8 @@ static inline unsigned int set_logtag(struct _logger_priv *plogpriv, unsigned in
 /**
  * @return new relative pos
  */
-static inline unsigned int copy_to_ringbuf(struct _logger_priv *plogpriv, unsigned int pos, const char *src,
+static inline unsigned int copy_to_ringbuf(struct _logger_priv *plogpriv,
+					   unsigned int pos, const char *src,
 					   unsigned int size)
 {
 	if ((pos + size) > plogpriv->logbuf_size) {
@@ -262,8 +265,10 @@ static inline unsigned int copy_to_ringbuf(struct _logger_priv *plogpriv, unsign
 /**
  * @return new relative pos
  */
-static inline unsigned int copy_from_ringbuf(struct _logger_priv *plogpriv, unsigned int pos, unsigned int logtag_len,
-					     char *dst, unsigned int max_dst_size)
+static inline unsigned int copy_from_ringbuf(struct _logger_priv *plogpriv,
+					     unsigned int pos,
+					     unsigned int logtag_len, char *dst,
+					     unsigned int max_dst_size)
 {
 	unsigned int size;
 
@@ -289,8 +294,9 @@ static inline unsigned int copy_from_ringbuf(struct _logger_priv *plogpriv, unsi
 
 /**
  */
-static void append_tag(struct _logger_priv *plogpriv, const char *text, unsigned int textlen,
-		       unsigned int cpu, unsigned long long ts_nsec)
+static void append_tag(struct _logger_priv *plogpriv, const char *text,
+		       unsigned int textlen, unsigned int cpu,
+		       unsigned long long ts_nsec)
 {
 	struct _logger_tag logtag;
 	unsigned int spos, epos;
@@ -300,19 +306,24 @@ static void append_tag(struct _logger_priv *plogpriv, const char *text, unsigned
 		return;
 	}
 	spos = norm_position(plogpriv, plogpriv->logbuf_write_pos);
-	epos = norm_position(plogpriv, spos + textlen + 2 * sizeof(struct _logger_tag));
+	epos = norm_position(plogpriv,
+			     spos + textlen + 2 * sizeof(struct _logger_tag));
 	/*--- new tag ovelaps old tag ?  - change first_valid_tag ---*/
-	DBG_TRC("%s: spos=%u epos=%u first_valid_tag=%u\n", __func__, spos, epos, plogpriv->first_valid_tag);
+	DBG_TRC("%s: spos=%u epos=%u first_valid_tag=%u\n", __func__, spos,
+		epos, plogpriv->first_valid_tag);
 	old_first = plogpriv->first_valid_tag;
 	while (tag_overlap(spos, epos, plogpriv->first_valid_tag)) {
 		fill_logtagstruct(plogpriv, plogpriv->first_valid_tag, &logtag);
 		if (unlikely(logtag.len == 0)) {
 			break;
 		}
-		plogpriv->first_valid_tag = norm_position(plogpriv, plogpriv->first_valid_tag + logtag.len);
+		plogpriv->first_valid_tag = norm_position(
+			plogpriv, plogpriv->first_valid_tag + logtag.len);
 		/*--- signalize to proc-interface, that tags overwritten ---*/
-		DBG_TRC("\t\t-> new first_valid_tag=%u\n", plogpriv->first_valid_tag);
-		if (tag_overlap(old_first, plogpriv->first_valid_tag, plogpriv->proc_read_pos)) {
+		DBG_TRC("\t\t-> new first_valid_tag=%u\n",
+			plogpriv->first_valid_tag);
+		if (tag_overlap(old_first, plogpriv->first_valid_tag,
+				plogpriv->proc_read_pos)) {
 			plogpriv->proc_read_pos = plogpriv->first_valid_tag;
 		}
 	}
@@ -321,27 +332,29 @@ static void append_tag(struct _logger_priv *plogpriv, const char *text, unsigned
 	logtag.cpu = cpu;
 	logtag.ts_nsec = ts_nsec;
 	spos = set_logtag(plogpriv, spos, &logtag);
-	plogpriv->logbuf_write_pos = copy_to_ringbuf(plogpriv, spos, text, textlen);
-	DBG_TRC("%s: textlen=%u+(%lu) ts_ns=%llu, wpos=%u\n", __func__, textlen, sizeof(struct _logger_tag),
-		logtag.ts_nsec, plogpriv->logbuf_write_pos);
-	logtag.len = 0;	 /*--- marks the end of buffer ---*/
+	plogpriv->logbuf_write_pos =
+		copy_to_ringbuf(plogpriv, spos, text, textlen);
+	DBG_TRC("%s: textlen=%u+(%lu) ts_ns=%llu, wpos=%u\n", __func__, textlen,
+		sizeof(struct _logger_tag), logtag.ts_nsec,
+		plogpriv->logbuf_write_pos);
+	logtag.len = 0; /*--- marks the end of buffer ---*/
 	set_logtag(plogpriv, plogpriv->logbuf_write_pos, &logtag);
-
 }
 
 /**
  */
 static unsigned int get_text(struct _logger_priv *plogpriv, unsigned int pos,
 			     char *text, unsigned int textlen,
-			     unsigned int *cpu, unsigned long long *ts_nsec, unsigned int marker)
+			     unsigned int *cpu, unsigned long long *ts_nsec,
+			     unsigned int marker)
 {
 	struct _logger_tag logtag;
 
 	text[0] = 0;
 	for (;;) {
 		fill_logtagstruct(plogpriv, pos, &logtag);
-		DBG_TRC("%s: pos=%u ts_ns=%llu marker=%x taglen=%u\n", __func__, pos, logtag.ts_nsec,
-			logtag.marker, logtag.len);
+		DBG_TRC("%s: pos=%u ts_ns=%llu marker=%x taglen=%u\n", __func__,
+			pos, logtag.ts_nsec, logtag.marker, logtag.len);
 		if (logtag.len == 0) {
 			/*--- empty log marks an eof ---*/
 			plogpriv->proc_read_eof = 1;
@@ -353,7 +366,9 @@ static unsigned int get_text(struct _logger_priv *plogpriv, unsigned int pos,
 		}
 		logtag.marker |= marker;
 		pos = set_logtag(plogpriv, pos, &logtag);
-		pos = copy_from_ringbuf(plogpriv, pos, logtag.len - sizeof(struct _logger_tag), text, textlen);
+		pos = copy_from_ringbuf(plogpriv, pos,
+					logtag.len - sizeof(struct _logger_tag),
+					text, textlen);
 		if (cpu)
 			*cpu = logtag.cpu;
 		if (ts_nsec)
@@ -381,7 +396,7 @@ static char *print_cpu(unsigned int cpu, char *buf)
 		sprintf(buf, "[F%x] ", cpu & 0xF);
 #elif defined(CONFIG_MIPS)
 		sprintf(buf, "[Y%x:%x] ", cpu & 0xF, (cpu >> 4) & 0x7);
-#endif/*--- #elif defined(CONFIG_MIPS) ---*/
+#endif /*--- #elif defined(CONFIG_MIPS) ---*/
 	} else {
 		sprintf(buf, "[%x] ", cpu);
 	}
@@ -394,7 +409,8 @@ static void *s_next(struct seq_file *m, void *p, loff_t *pos __maybe_unused)
 {
 	struct _logger_priv *plogpriv = (struct _logger_priv *)m->private;
 
-	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__, plogpriv->proc_read_pos, plogpriv->proc_read_eof);
+	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__,
+		    plogpriv->proc_read_pos, plogpriv->proc_read_eof);
 	if (plogpriv->proc_read_eof) {
 		return NULL;
 	}
@@ -407,7 +423,8 @@ static void *s_start(struct seq_file *m, loff_t *pos __maybe_unused)
 {
 	struct _logger_priv *plogpriv = (struct _logger_priv *)m->private;
 
-	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__, plogpriv->proc_read_pos, plogpriv->proc_read_eof);
+	DBG_LOG_TRC("%s: readpos=%u read_eof=%u\n", __func__,
+		    plogpriv->proc_read_pos, plogpriv->proc_read_eof);
 	if (plogpriv->proc_read_eof) {
 		return NULL;
 	}
@@ -416,7 +433,8 @@ static void *s_start(struct seq_file *m, loff_t *pos __maybe_unused)
 
 /**
  */
-static void s_stop(struct seq_file *m __attribute__ ((unused)), void *p __maybe_unused)
+static void s_stop(struct seq_file *m __attribute__((unused)),
+		   void *p __maybe_unused)
 {
 }
 
@@ -432,19 +450,24 @@ static int s_show(struct seq_file *m, void *p __maybe_unused)
 	unsigned int cpu = 0;
 	unsigned long long ts_nsec = 0;
 
-	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave) (&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&plogpriv->lock, flags);
 	if (plogpriv->proc_last_read_pos != plogpriv->proc_read_pos) {
 		lost = 1;
 	}
 	plogpriv->proc_read_pos = get_text(plogpriv, plogpriv->proc_read_pos,
-					   textbuf, sizeof(textbuf), &cpu, &ts_nsec, plogpriv->proc_marker);
+					   textbuf, sizeof(textbuf), &cpu,
+					   &ts_nsec, plogpriv->proc_marker);
 	plogpriv->proc_last_read_pos = plogpriv->proc_read_pos;
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&plogpriv->lock, flags);
 	if (lost) {
-		seq_puts(m, "logger: some lines lost here - logger-memory too small?");
+		seq_puts(
+			m,
+			"logger: some lines lost here - logger-memory too small?");
 	}
 	if (textbuf[0]) {
-		seq_printf(m, "%s%s%s", print_time(ts_nsec, txttime), print_cpu(cpu, txtcpu), textbuf);
+		seq_printf(m, "%s%s%s", print_time(ts_nsec, txttime),
+			   print_cpu(cpu, txtcpu), textbuf);
 	}
 	return 0;
 }
@@ -460,7 +483,8 @@ static const struct seq_operations avm_logger_op = {
 
 /**
  */
-static int proc_logger_open(struct inode *inode __attribute__ ((unused)), struct file *file)
+static int proc_logger_open(struct inode *inode __attribute__((unused)),
+			    struct file *file)
 {
 	int ret = 0, cr = 0, found = 0;
 	struct _logger_priv *plogpriv;
@@ -474,8 +498,10 @@ static int proc_logger_open(struct inode *inode __attribute__ ((unused)), struct
 			path = file->f_path.dentry->d_parent->d_name.name;
 		}
 	}
-	snprintf(fullpath, sizeof(fullpath), "%s%s/%s", PROC_AVM_PREFIX, path, proc_name);
-	DBG_LOG_TRC("%s: '%s' '%s' -> '%s'\n", __func__, path, proc_name, fullpath);
+	snprintf(fullpath, sizeof(fullpath), "%s%s/%s", PROC_AVM_PREFIX, path,
+		 proc_name);
+	DBG_LOG_TRC("%s: '%s' '%s' -> '%s'\n", __func__, path, proc_name,
+		    fullpath);
 	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&avm_logger_lock, flags));
 	list_for_each_entry(plogpriv, &avm_logger_list, list) {
 		if (strcmp(plogpriv->log_name, fullpath) == 0) {
@@ -494,7 +520,8 @@ static int proc_logger_open(struct inode *inode __attribute__ ((unused)), struct
 	if (found) {
 		__get_logger_handle(plogpriv);
 	}
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&avm_logger_lock, flags));
+	__BUILD_AVM_CONTEXT_FUNC(
+		spin_unlock_irqrestore(&avm_logger_lock, flags));
 	if (found == 0) {
 		return -ENODEV;
 	}
@@ -503,10 +530,11 @@ static int proc_logger_open(struct inode *inode __attribute__ ((unused)), struct
 	}
 	plogpriv->proc_marker = cr;
 	plogpriv->proc_read_eof = 0;
-	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave) (&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&plogpriv->lock, flags);
 	plogpriv->proc_read_pos = plogpriv->first_valid_tag;
 	plogpriv->proc_last_read_pos = plogpriv->proc_read_pos;
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+				(&plogpriv->lock, flags);
 	/*
 	 * We keep iterator in m->private, since normal case is to
 	 * s_start from where we left off, so we avoid doing
@@ -554,7 +582,8 @@ static const struct file_operations avm_logger_stat_fops = {
  *
  * @return handle - PTR or ERR_PTR
  */
-void *avm_logger_create(size_t ringbuf_size, const char *logger_name, enum _avm_logger_flag flag)
+void *avm_logger_create(size_t ringbuf_size, const char *logger_name,
+			enum _avm_logger_flag flag)
 {
 	unsigned long flags;
 	int name_len, result;
@@ -574,7 +603,9 @@ void *avm_logger_create(size_t ringbuf_size, const char *logger_name, enum _avm_
 	DBG_LOG_TRC("%s(%s size=%u)\n", __func__, logger_name, ringbuf_size);
 	name_len = strlen(logger_name) + 1;
 	plogpriv = kzalloc(sizeof(struct _logger_priv) + 3 * (name_len + 1) +
-			   sizeof(PROC_PREFIX_SD) + sizeof(PROC_PREFIX_CR) + sizeof(PROC_PREFIX_LOG),
+				   sizeof(PROC_PREFIX_SD) +
+				   sizeof(PROC_PREFIX_CR) +
+				   sizeof(PROC_PREFIX_LOG),
 			   GFP_KERNEL);
 	if (plogpriv == NULL) {
 		result = -ENOMEM;
@@ -586,26 +617,33 @@ void *avm_logger_create(size_t ringbuf_size, const char *logger_name, enum _avm_
 	logbuf		      = NULL;
 	plogpriv->logbuf_size = ringbuf_size;
 	plogpriv->log_name    = (char *)(plogpriv + 1);
-	plogpriv->log_cr_name = plogpriv->log_name + name_len + sizeof(PROC_PREFIX_LOG);
-	plogpriv->log_sd_name = plogpriv->log_cr_name + name_len + sizeof(PROC_PREFIX_CR);
+	plogpriv->log_cr_name =
+		plogpriv->log_name + name_len + sizeof(PROC_PREFIX_LOG);
+	plogpriv->log_sd_name =
+		plogpriv->log_cr_name + name_len + sizeof(PROC_PREFIX_CR);
 
 	sprintf(plogpriv->log_name, "%s/%s", PROC_PREFIX_LOG, logger_name);
-	if (!proc_create(plogpriv->log_name, 0440, NULL, &avm_logger_stat_fops)) {
+	if (!proc_create(plogpriv->log_name, 0440, NULL,
+			 &avm_logger_stat_fops)) {
 		plogpriv->log_name[0] = 0;
 		result = -ENODEV;
 		goto fail;
 	}
 	if (plogpriv->logger_flag & logger_log_cr_dir) {
-		sprintf(plogpriv->log_cr_name, "%s/%s", PROC_PREFIX_CR, logger_name);
-		if (!proc_create(plogpriv->log_cr_name, 0440, NULL, &avm_logger_stat_fops)) {
+		sprintf(plogpriv->log_cr_name, "%s/%s", PROC_PREFIX_CR,
+			logger_name);
+		if (!proc_create(plogpriv->log_cr_name, 0440, NULL,
+				 &avm_logger_stat_fops)) {
 			plogpriv->log_cr_name[0] = 0;
 			result = -ENODEV;
 			goto fail;
 		}
 	}
 	if (plogpriv->logger_flag & logger_log_sd_dir) {
-		sprintf(plogpriv->log_sd_name, "%s/%s", PROC_PREFIX_SD, logger_name);
-		if (!proc_create(plogpriv->log_sd_name, 0440, NULL, &avm_logger_stat_fops)) {
+		sprintf(plogpriv->log_sd_name, "%s/%s", PROC_PREFIX_SD,
+			logger_name);
+		if (!proc_create(plogpriv->log_sd_name, 0440, NULL,
+				 &avm_logger_stat_fops)) {
 			plogpriv->log_sd_name[0] = 0;
 			result = -ENODEV;
 			goto fail;
@@ -618,12 +656,14 @@ void *avm_logger_create(size_t ringbuf_size, const char *logger_name, enum _avm_
 
 	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&avm_logger_lock, flags));
 	list_add(&plogpriv->list, &avm_logger_list);
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&avm_logger_lock, flags));
+	__BUILD_AVM_CONTEXT_FUNC(
+		spin_unlock_irqrestore(&avm_logger_lock, flags));
 
 	DBG_LOG_TRC("%s handle=%p done\n", __func__, plogpriv);
 	return plogpriv;
 fail:
-	pr_err("[avm_logger]%s: failed error=%d: %pS\n", __func__, result, (void *)_RET_IP_);
+	pr_err("[avm_logger]%s: failed error=%d: %pS\n", __func__, result,
+	       (void *)_RET_IP_);
 	free_logger(plogpriv);
 	kfree(logbuf);
 	return ERR_PTR(result);
@@ -632,7 +672,8 @@ EXPORT_SYMBOL(avm_logger_create);
 
 /**
  */
-static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv, const char *fmt, va_list args)
+static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv,
+					const char *fmt, va_list args)
 {
 	unsigned long long ts_nsec;
 	unsigned long flags;
@@ -643,26 +684,28 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv, const cha
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
 	int nonlinux_context = is_yield_context();
 #elif defined(CONFIG_AVM_FASTIRQ)
-	int nonlinux_context = is_cpu_mode_fiq();
+	int nonlinux_context = firq_is_avm_rte();
 #else
 #define nonlinux_context 0
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
+#endif /*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 
 	ts_nsec = local_clock();
 	cpu = get_cpu();
 	if (nonlinux_context) {
 		cpu |= ((nonlinux_context - 1) << 4) | 0x80;
 	}
-	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave) (&plogpriv->lock, flags);
-	text_len = vscnprintf(plogpriv->textbuf, sizeof(plogpriv->textbuf), fmt, args);
+	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&plogpriv->lock, flags);
+	text_len = vscnprintf(plogpriv->textbuf, sizeof(plogpriv->textbuf), fmt,
+			      args);
 	if ((plogpriv->logger_flag & logger_no_printk_trace) == 0) {
-		printk("%s", plogpriv->textbuf);
+		pr_info("%s", plogpriv->textbuf);
 	}
 	text = printk_skip_level(plogpriv->textbuf);
 	text_len -= text - plogpriv->textbuf;
 
 	append_tag(plogpriv, text, text_len, cpu, ts_nsec);
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore) (&plogpriv->lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)
+		(&plogpriv->lock, flags);
 	put_cpu();
 	return text_len;
 }
@@ -679,7 +722,8 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv, const cha
  * 0 means callbacks will be suppressed.
  * 1 means go ahead and do it.
  */
-int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *func)
+int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs,
+			 const char *func)
 {
 	unsigned long flags;
 	int ret;
@@ -693,15 +737,24 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *f
 	 * in addition to the one that will be printed by
 	 * the entity that is holding the lock already:
 	 */
-	if (!__BUILD_AVM_CONTEXT_FUNC(raw_spin_trylock_irqsave) (&rs->lock, flags))
-		return 0;
 
+#if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
+	if (!__BUILD_AVM_CONTEXT_FUNC(spin_trylock_irqsave)(&rs->lock, flags))
+		return 0;
+#else
+	if (!__BUILD_AVM_CONTEXT_FUNC(raw_spin_trylock_irqsave)(&rs->lock,
+								flags))
+		return 0;
+#endif
 	if (!rs->begin)
 		rs->begin = jiffies;
 
 	if (time_is_before_jiffies(rs->begin + rs->interval)) {
 		if (rs->missed)
-			avm_logger_printk(handle, KERN_WARNING "%s: %d callbacks suppressed\n", func, rs->missed);
+			avm_logger_printk(handle,
+					  KERN_WARNING
+					  "%s: %d callbacks suppressed\n",
+					  func, rs->missed);
 		rs->begin = 0;
 		rs->printed = 0;
 		rs->missed = 0;
@@ -713,8 +766,11 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *f
 		rs->missed++;
 		ret = 0;
 	}
-	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore) (&rs->lock, flags);
-
+#if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&rs->lock, flags);
+#else
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore)(&rs->lock, flags);
+#endif
 	return ret;
 }
 EXPORT_SYMBOL(avm_logger_ratelimit);
@@ -763,4 +819,4 @@ static int __init avm_logger_init(void)
 }
 
 late_initcall(avm_logger_init);
-#endif/*--- #if defined(CONFIG_PROC_FS) ---*/
+#endif /*--- #if defined(CONFIG_PROC_FS) ---*/

@@ -1,19 +1,12 @@
 #ifndef LINUX_SPI_FLASH_H
 #define LINUX_SPI_FLASH_H
-/******************************************************************
-
- Includes Intel Corporation's changes/modifications dated: 12/2011.
- Changed/modified portions - Copyright(c) 2011, Intel Corporation.
-
-******************************************************************/
-
 
 struct mtd_partition;
 
 /* Device info for each chip select */
 struct flash_cs_info{
-	unsigned int cs0_size;		/* flash size in cs0 */
-	unsigned int cs1_size;		/* chip size in cs1   */
+        unsigned int cs0_size;          /* flash size in cs0 */
+        unsigned int cs1_size;          /* chip size in cs1   */
 };
 /**
  * struct flash_platform_data: board-specific flash data
@@ -34,7 +27,6 @@ struct flash_platform_data {
 	char		*name;
 	struct mtd_partition *parts;
 	unsigned int	nr_parts;
-	const char **probes;
 
 	char		*type;
 

@@ -70,9 +70,9 @@ EXPORT_SYMBOL(iosf_register);
 
 int iosf_unregister(struct iosf_host *iosf)
 {
-	if (atomic_read (&iosf->users) > 0) 
+	if (atomic_read (&iosf->users) > 0)
 		return -EBUSY;
-	
+
 	spin_lock(&host_list_lock);
 	list_del(&iosf->list);
 	spin_unlock(&host_list_lock);
@@ -108,10 +108,10 @@ EXPORT_SYMBOL(iosf_release);
 int  kiosf_reg_read32(struct iosf_host *iosf, uint8_t dest_port, uint32_t offset, uint32_t *value)
 {
 	if ((0 != current_euid()) && (gid != current_egid())) return -EPERM;
-	
-	if (!iosf->port_is_valid(iosf, dest_port)) 
+
+	if (!iosf->port_is_valid(iosf, dest_port))
 		return -EINVAL;
-	
+
 	return iosf->reg_read32(iosf, dest_port, offset, value);
 
 }
@@ -120,10 +120,10 @@ EXPORT_SYMBOL(kiosf_reg_read32);
 int  kiosf_reg_write32(struct iosf_host *iosf, uint8_t dest_port, uint32_t offset, uint32_t value)
 {
 	if ((0 != current_euid()) && (gid != current_egid())) return -EPERM;
-	
-	if (!iosf->port_is_valid(iosf, dest_port)) 
+
+	if (!iosf->port_is_valid(iosf, dest_port))
 		return -EINVAL;
-	
+
 	return iosf->reg_write32(iosf, dest_port, offset, value);
 
 }
@@ -132,36 +132,36 @@ EXPORT_SYMBOL(kiosf_reg_write32);
 int  kiosf_reg_modify(struct iosf_host *iosf, uint8_t dest_port, uint32_t offset, uint32_t mask,  uint32_t value)
 {
 	if ((0 != current_euid()) && (gid != current_egid())) return -EPERM;
-	
-	if (!iosf->port_is_valid(iosf, dest_port)) 
+
+	if (!iosf->port_is_valid(iosf, dest_port))
 		return -EINVAL;
-	
+
 	return iosf->reg_modify(iosf, dest_port, offset, mask, value);
-	
+
 }
 EXPORT_SYMBOL(kiosf_reg_modify);
 
 int kiosf_msg(struct iosf_host *iosf, uint8_t dest_port, uint8_t opcode)
 {
 	if ((0 != current_euid()) && (gid != current_egid())) return -EPERM;
-	
-	if (!iosf->port_is_valid(iosf, dest_port) || !iosf->msg_opcode_is_valid(iosf, opcode)) 
+
+	if (!iosf->port_is_valid(iosf, dest_port) || !iosf->msg_opcode_is_valid(iosf, opcode))
 		return -EINVAL;
-	
+
 	return iosf->msg(iosf, dest_port, opcode);
-	
+
 }
 EXPORT_SYMBOL(kiosf_msg);
 
 int kiosf_msg_data(struct iosf_host *iosf, uint8_t dest_port, uint8_t opcode, uint32_t data)
 {
 	if ((0 != current_euid()) && (gid != current_egid())) return -EPERM;
-	
-	if (!iosf->port_is_valid(iosf, dest_port) || !iosf->msg_data_opcode_is_valid(iosf, opcode)) 
+
+	if (!iosf->port_is_valid(iosf, dest_port) || !iosf->msg_data_opcode_is_valid(iosf, opcode))
 		return -EINVAL;
-	
+
 	return iosf->msg_data(iosf, dest_port, opcode, data);
-	
+
 }
 EXPORT_SYMBOL(kiosf_msg_data);
 

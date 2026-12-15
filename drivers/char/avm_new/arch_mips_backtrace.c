@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0+
+
 /**
  * Backtrace
  */
@@ -48,7 +50,8 @@ static inline int is_kernel(unsigned long addr)
 
 /**
  */
-extern const unsigned long kallsyms_num_syms __attribute__((weak, section(".rodata")));
+extern const unsigned long kallsyms_num_syms
+	__attribute__((weak, section(".rodata")));
 extern const unsigned long kallsyms_addresses[] __attribute__((weak));
 
 /**
@@ -78,7 +81,7 @@ static unsigned long get_symbol_pos(unsigned long addr)
 	 * Search for the first aliased symbol. Aliased
 	 * symbols are symbols with the same address.
 	 */
-	while (low && kallsyms_addresses[low-1] == kallsyms_addresses[low])
+	while (low && kallsyms_addresses[low - 1] == kallsyms_addresses[low])
 		--low;
 
 	symbol_start = kallsyms_addresses[low];
@@ -93,7 +96,8 @@ static unsigned long get_symbol_pos(unsigned long addr)
 
 	/* If we found no next symbol, we use the end of the section. */
 	if (!symbol_end) {
-		if (addr >= (unsigned long)_sinittext && addr <= (unsigned long)_einittext)
+		if (addr >= (unsigned long)_sinittext &&
+		    addr <= (unsigned long)_einittext)
 			symbol_end = (unsigned long)_einittext;
 		else
 			symbol_end = (unsigned long)_end;
@@ -101,7 +105,6 @@ static unsigned long get_symbol_pos(unsigned long addr)
 
 	//return the offset
 	return addr - symbol_start;
-
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 101)
@@ -129,8 +132,9 @@ static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
 		if (*symname(kallsyms, i) == '\0')
 			continue;
 
-		if (kallsyms->symtab[i].st_value <= addr
-			&& kallsyms->symtab[i].st_value > kallsyms->symtab[best].st_value)
+		if (kallsyms->symtab[i].st_value <= addr &&
+		    kallsyms->symtab[i].st_value >
+			    kallsyms->symtab[best].st_value)
 			best = i;
 #if 0
 		/* We ignore unnamed symbols: they're uninformative and inserted at a whim. */
@@ -158,10 +162,10 @@ static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
 			continue;
 
 		/* We ignore unnamed symbols: they're uninformative and inserted at a whim. */
-		if (mod->symtab[i].st_value <= addr
-			&& mod->symtab[i].st_value > mod->symtab[best].st_value
-			&& *(mod->strtab + mod->symtab[i].st_name) != '\0')
-		   // && !is_arm_mapping_symbol(mod->strtab + mod->symtab[i].st_name))
+		if (mod->symtab[i].st_value <= addr &&
+		    mod->symtab[i].st_value > mod->symtab[best].st_value &&
+		    *(mod->strtab + mod->symtab[i].st_name) != '\0')
+			// && !is_arm_mapping_symbol(mod->strtab + mod->symtab[i].st_name))
 			best = i;
 	}
 
@@ -175,7 +179,8 @@ static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
 /**
  * ORIGINAL: kallsyms_lookup_size_offset [kernel/kallsyms.c +274]
  */
-static inline int kallsyms_lookup_offset(unsigned long addr, unsigned long *offset)
+static inline int kallsyms_lookup_offset(unsigned long addr,
+					 unsigned long *offset)
 {
 	struct module *mod = NULL;
 
@@ -190,7 +195,6 @@ static inline int kallsyms_lookup_offset(unsigned long addr, unsigned long *offs
 		return 1;
 	}
 	return 0;
-
 }
 
 /**
@@ -200,8 +204,7 @@ static inline int is_ra_save_ins(union mips_instruction *ip)
 {
 	/* sw / sd $ra, offset($sp) */
 	return (ip->i_format.opcode == sw_op || ip->i_format.opcode == sd_op) &&
-		ip->i_format.rs == 29 &&
-		ip->i_format.rt == 31;
+	       ip->i_format.rs == 29 && ip->i_format.rt == 31;
 }
 
 /**
@@ -216,7 +219,6 @@ static inline int is_jump_ins(union mips_instruction *ip)
 	if (ip->r_format.opcode != spec_op)
 		return 0;
 	return ip->r_format.func == jalr_op || ip->r_format.func == jr_op;
-
 }
 
 /**
@@ -238,7 +240,8 @@ static inline int is_sp_move_ins(union mips_instruction *ip)
 static int get_frame_info(struct mips_frame_info *info)
 {
 	union mips_instruction *ip = info->func;
-	unsigned int max_insns = info->func_size / sizeof(union mips_instruction);
+	unsigned int max_insns =
+		info->func_size / sizeof(union mips_instruction);
 	unsigned int i;
 
 	info->pc_offset = -1;
@@ -248,11 +251,10 @@ static int get_frame_info(struct mips_frame_info *info)
 		goto err;
 
 	if (max_insns == 0)
-		max_insns = 128U;	/* unknown function size */
+		max_insns = 128U; /* unknown function size */
 	max_insns = min(128U, max_insns);
 
 	for (i = 0; i < max_insns; i++, ip++) {
-
 		if (is_jump_ins(ip))
 			break;
 		if (!info->frame_size) {
@@ -282,7 +284,8 @@ extern void ret_from_exception(void);
 /**
  * ORIGNIAL: unwind_stack_by_address [arch/mips/kernel/process.c +458]
  */
-unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, unsigned int pc, unsigned int *lr)
+unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp,
+				  unsigned int pc, unsigned int *lr)
 {
 	struct mips_frame_info info;
 	unsigned long ofs;
@@ -293,11 +296,11 @@ unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, un
 	 * return saved pc in pt_regs.
 	 */
 	if (pc == (unsigned long)ret_from_irq ||
-		pc == (unsigned long)ret_from_exception) {
+	    pc == (unsigned long)ret_from_exception) {
 		struct pt_regs *regs;
 
 		if (*sp >= stack_page &&
-			*sp + sizeof(*regs) <= stack_page + THREAD_SIZE - 32) {
+		    *sp + sizeof(*regs) <= stack_page + THREAD_SIZE - 32) {
 			regs = (struct pt_regs *)*sp;
 			pc = regs->cp0_epc;
 			if (__kernel_text_address(pc)) {
@@ -317,21 +320,20 @@ unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, un
 	 * Return ra if an exception occurred at the first instruction
 	 */
 	if (unlikely(ofs == 0)) {
-//		pc = *ra;
-//		*ra = 0;
-//		return pc;
+		//		pc = *ra;
+		//		*ra = 0;
+		//		return pc;
 		return 0;
 	}
 
 	info.func = (void *)(pc - ofs);
-	info.func_size = ofs;	/* analyze from start to ofs */
+	info.func_size = ofs; /* analyze from start to ofs */
 	leaf = get_frame_info(&info);
 	if (leaf < 0)
 		return 0;
 
-
 	if (*sp < stack_page ||
-		*sp + info.frame_size > stack_page + THREAD_SIZE - 32)
+	    *sp + info.frame_size > stack_page + THREAD_SIZE - 32)
 		return 0;
 	if (leaf)
 		/*
@@ -352,13 +354,14 @@ unsigned int _arch_mips_backtrace(unsigned long stack_page, unsigned int *sp, un
 
 /**
  */
-void arch_mips_backtrace(unsigned int sp, unsigned int pc, unsigned int lr, unsigned int *bt, int size_bt)
+void arch_mips_backtrace(unsigned int sp, unsigned int pc, unsigned int lr,
+			 unsigned int *bt, int size_bt)
 {
 	unsigned long stack_page;
 	unsigned int ra;
 	int i;
 	unsigned long first_ra = lr;
-	unsigned int  first_sp = sp;
+	unsigned int first_sp = sp;
 
 	stack_page = sp & ~THREAD_MASK;
 	if (!stack_page)
@@ -369,17 +372,17 @@ void arch_mips_backtrace(unsigned int sp, unsigned int pc, unsigned int lr, unsi
 		if (pc != 0) {
 			pc = _arch_mips_backtrace(stack_page, &sp, pc, &ra);
 			if ((first_ra) && (pc == 0)) {
-				pc       = first_ra;
-				sp       = first_sp;
-				pc = _arch_mips_backtrace(stack_page, &sp, pc, &ra);
+				pc = first_ra;
+				sp = first_sp;
+				pc = _arch_mips_backtrace(stack_page, &sp, pc,
+							  &ra);
 			}
 			first_ra = 0;
-			bt[i]    = pc;
+			bt[i] = pc;
 		} else {
 			return;
 		}
 	}
 	return;
-
 }
-#endif/*--- #if defined(CONFIG_KALLSYMS) ---*/
+#endif /*--- #if defined(CONFIG_KALLSYMS) ---*/

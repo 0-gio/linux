@@ -1,0 +1,13 @@
+obj-$(CONFIG_MRPC)                      += core/
+obj-$(CONFIG_MRPC_EXAMPLES)             += examples/
+obj-$(CONFIG_MRPC_MODPHY_CLIENT)        += modphy_client.o
+obj-$(CONFIG_MRPC_HANDSHAKE)	        += handshake_client.o handshake_server.o
+obj-$(CONFIG_MRPC_CPPI_SERVER)          += cppi_server.o
+obj-$(CONFIG_MRPC_CPPI_CLIENT)	        += cppi_client.o
+obj-$(CONFIG_MRPC_SGC_SERVER)           += sgc_server.o
+obj-$(CONFIG_MRPC_REMOTE_CONFIG_SERVER) += remote_config_server.o
+obj-$(CONFIG_MRPC_HIL_EVENTS_SERVER)    += hil_events_server.o
+obj-$(CONFIG_MRPC_GPIO_CLIENT)          += gpio_client.o
+obj-$(CONFIG_MRPC_PMU_CLIENT)           += pmu_client.o
+obj-$(CONFIG_MRPC_AVMCFG_SERVER)        += avmcfg_server.o
+obj-$(CONFIG_MRPC_AVMCFG_CLIENT)        += avmcfg_client.o

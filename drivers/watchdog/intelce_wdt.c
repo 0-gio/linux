@@ -1,7 +1,7 @@
 /*
  *  GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2012 Intel Corporation. All rights reserved.
+ *  Copyright(c) 2014 Intel Corporation. All rights reserved.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -205,8 +205,9 @@ static ssize_t intelce_wdt_write(struct file *file, const char __user *data,
 			}
 		}
 
-		/* someone wrote to us, we should reload the timer */
-		intelce_wdt_keepalive();
+		/* any write behavior excepte the magnic 'V' to this device will reload the timer */
+        if(intelce_wdt_expect_close != 42)
+		    intelce_wdt_keepalive();
 	}
 	return len;
 }
@@ -286,7 +287,7 @@ MODULE_DEVICE_TABLE(pci, intelce_wdt_pci_tbl);
  *      Init & exit routines
  */
 
-static unsigned char __devinit intelce_wdt_getdevice(struct pci_dev *pdev)
+static unsigned char intelce_wdt_getdevice(struct pci_dev *pdev)
 {
 	if (pci_enable_device(pdev)) {
 		printk(KERN_ERR PFX "failed to enable device\n");
@@ -317,7 +318,7 @@ err_devput:
 	return 0;
 }
 
-static void __devinit intelce_wdt_initdevice(void)
+static void intelce_wdt_initdevice(void)
 {
 	intelce_wdt_unlock_registers();
 	/* Set watchdog control register to default value,disable watchdog */
@@ -329,7 +330,7 @@ static void __devinit intelce_wdt_initdevice(void)
 	intelce_wdt_set_heartbeat(heartbeat);
 }
 
-static int __devinit intelce_wdt_probe(struct pci_dev *pdev,
+static int intelce_wdt_probe(struct pci_dev *pdev,
 		const struct pci_device_id *ent)
 {
 	int ret;
@@ -380,7 +381,7 @@ err_unmap:
 	return ret;
 }
 
-static void __devexit intelce_wdt_remove(struct pci_dev *pdev)
+static void intelce_wdt_remove(struct pci_dev *pdev)
 {
 	/* Stop the timer before we leave */
 	if (!nowayout)
@@ -412,7 +413,7 @@ static int intelce_wdt_suspend(struct pci_dev *pdev, pm_message_t state)
 
         /* Stop watchdog */
         intelce_wdt_stop();
-	
+
 	/*PCI device save*/
 	pci_save_state(pdev);
 	pci_disable_device(pdev);
@@ -451,7 +452,7 @@ static struct pci_driver intelce_wdt_driver = {
 	.name		= INTELCE_WDT_MODULE_NAME,
 	.id_table	= intelce_wdt_pci_tbl,
 	.probe          = intelce_wdt_probe,
-	.remove         = __devexit_p(intelce_wdt_remove),
+	.remove         = intelce_wdt_remove,
 	.shutdown       = intelce_wdt_shutdown,
 	.suspend = intelce_wdt_suspend,
 	.resume = intelce_wdt_resume,

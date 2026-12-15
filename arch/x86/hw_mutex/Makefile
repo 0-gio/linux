@@ -16,5 +16,4 @@
 #
 #
 
-
 obj-$(CONFIG_HW_MUTEXES) := hw_mutex_lld.o

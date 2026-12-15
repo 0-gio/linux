@@ -35,11 +35,11 @@ sub struct_erzeugen {
         if(not defined($S->{priority})) {
             print "WARNING: no priority defined on struct '" . $S->{name} . "'\n";
         }
-        $::defines{$S->{name}} = { 
-            "name" => $S->{name}, 
-            "pos" => 10000, 
-            "basetype" => "struct", 
-            "print" => "yes", 
+        $::defines{$S->{name}} = {
+            "name" => $S->{name},
+            "pos" => 10000,
+            "basetype" => "struct",
+            "print" => "yes",
             "depend_types" => []
         };
 #		print "Next(" . $S->{priority} . "): " . $s . "...\n";
@@ -72,7 +72,7 @@ sub struct_erzeugen {
                     if(defined($i->{pointer} )) {
                         if($i->{pointer} eq "yes") {
                             $one_entry = $one_entry . $i->{type} . " *" . $i->{name};
-                        } 
+                        }
                         if($i->{pointer} eq "double") {
                             $one_entry = $one_entry . $i->{type} . " **" . $i->{name};
                         }
@@ -118,7 +118,7 @@ sub struct_erzeugen {
                     $buffer = $buffer . "#endif\n";
                     @bit_field_stack = ();
                 }
-            } 
+            }
         }
         $buffer = $buffer . "} __attribute__((packed));\n";
         if(defined($S->{typedef})) {

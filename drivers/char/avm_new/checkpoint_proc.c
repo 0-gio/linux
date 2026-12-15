@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0+
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/version.h>
@@ -15,10 +17,9 @@
 LIST_HEAD(source_list);
 DEFINE_SEMAPHORE(source_sema);
 
-#define NODE_NAME_LEN   32
+#define NODE_NAME_LEN 32
 
-struct checkpoint_node
-{
+struct checkpoint_node {
 	struct list_head list;
 	uint32_t node_id;
 	uint64_t checkpoints;
@@ -31,7 +32,7 @@ struct node_name {
 };
 
 static struct node_name node_names[] = {
-	{ AVM_EVENT_CHKPNT_ID_ARM,  "NODE_ARM"  },
+	{ AVM_EVENT_CHKPNT_ID_ARM, "NODE_ARM" },
 	{ AVM_EVENT_CHKPNT_ID_ATOM, "NODE_ATOM" },
 	{ 0, NULL },
 };
@@ -41,34 +42,38 @@ static void *remote_event_source_handle;
 static void *remote_event_sink_handle;
 
 static void avm_event_remote_notify(void *context __attribute__((unused)),
-					enum _avm_event_id id __attribute__((unused)))
+				    enum _avm_event_id id
+				    __attribute__((unused)))
 {
-	return;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void avm_event_checkpoint_remote_sink(void *private __attribute__((unused)), unsigned char *buf,
-		unsigned int len)
+/**
+ */
+static void avm_event_checkpoint_remote_sink(void *private
+					     __attribute__((unused)),
+					     unsigned char *buf,
+					     unsigned int len)
 {
 	struct _avm_event_checkpoint event;
 	struct checkpoint_node *node;
 	struct node_name *name;
 
-	if(len < sizeof(event)){
-		printk(KERN_ERR"%s: incompatible event len=%u sizeof=%u\n", __func__, len, sizeof(event));
+	if (len < sizeof(event)) {
+		pr_err("%s: incompatible event len=%u sizeof=%u\n", __func__,
+		       len, sizeof(event));
 		return;
 	}
 
 	memcpy(&event, buf, min(len, sizeof(event)));
-	if(event.event_header.id != avm_event_id_checkpoint){
-		pr_err("[%s]: incompatible event (id=%u)\n", __func__, event.event_header.id);
+	if (event.event_header.id != avm_event_id_checkpoint) {
+		pr_err("[%s]: incompatible event (id=%u)\n", __func__,
+		       event.event_header.id);
 		return;
 	}
 
 	/* search list of known nodes for matching ID */
-	list_for_each_entry(node, &source_list, list){
-		if(node->node_id == event.node_id){
+	list_for_each_entry(node, &source_list, list) {
+		if (node->node_id == event.node_id) {
 			break;
 		}
 	}
@@ -79,21 +84,24 @@ static void avm_event_checkpoint_remote_sink(void *private __attribute__((unused
 	 *   a) new nodes will only be created from remote event calls
 	 *   b) remote events are delivered by a single kthread
 	 */
-	if(&node->list == &source_list){
+	if (&node->list == &source_list) {
 		node = kzalloc(sizeof(*node), GFP_KERNEL);
-		if(node != NULL){
+		if (node != NULL) {
 			INIT_LIST_HEAD(&node->list);
 			node->node_id = event.node_id;
 
 			name = &node_names[0];
-			while(name->name != NULL && name->node_id != event.node_id){
+			while (name->name != NULL &&
+			       name->node_id != event.node_id) {
 				++name;
 			}
 
-			if(name->name != NULL){
-				strlcpy(node->name, name->name, sizeof(node->name));
+			if (name->name != NULL) {
+				strlcpy(node->name, name->name,
+					sizeof(node->name));
 			} else {
-				scnprintf(node->name, sizeof(node->name), "NODE_%u", event.node_id);
+				scnprintf(node->name, sizeof(node->name),
+					  "NODE_%u", event.node_id);
 			}
 
 			list_add_tail_rcu(&node->list, &source_list);
@@ -101,7 +109,7 @@ static void avm_event_checkpoint_remote_sink(void *private __attribute__((unused
 	}
 
 	/* add new checkpoints to node */
-	if(node != NULL){
+	if (node != NULL) {
 		node->checkpoints |= event.checkpoints;
 		smp_wmb();
 	}
@@ -113,10 +121,11 @@ static void checkpoint_read(struct seq_file *seq, void *priv __maybe_unused)
 	unsigned int i;
 
 	rcu_read_lock();
-	list_for_each_entry_rcu(node, &source_list, list){
-		for(i = 0; i < (sizeof(node->checkpoints) * 8); ++i){
-			if(node->checkpoints & (0x1ULL << i)){
-				seq_printf(seq, "%s CHECKPOINT_%02d\n", node->name, i);
+	list_for_each_entry_rcu (node, &source_list, list) {
+		for (i = 0; i < (sizeof(node->checkpoints) * 8); ++i) {
+			if (node->checkpoints & (0x1ULL << i)) {
+				seq_printf(seq, "%s CHECKPOINT_%02d\n",
+					   node->name, i);
 			}
 		}
 	}
@@ -125,9 +134,9 @@ static void checkpoint_read(struct seq_file *seq, void *priv __maybe_unused)
 	return;
 }
 
-/*--------------------------------------------------------------------------------*\
+/**
  * set new checkpoint via procfs and propagate it to remote nodes
-\*--------------------------------------------------------------------------------*/
+ */
 static int checkpoint_write(char *buffer, void *priv __maybe_unused)
 {
 	struct _avm_event_checkpoint *event;
@@ -139,14 +148,14 @@ static int checkpoint_write(char *buffer, void *priv __maybe_unused)
 	strlcpy(parsbuf, buffer, sizeof(parsbuf));
 
 	result = sscanf(parsbuf, "CHECKPOINT_%d", &chkpnt);
-	if(result != 1 || chkpnt >= (sizeof(event->checkpoints) * 8)){
+	if (result != 1 || chkpnt >= (sizeof(event->checkpoints) * 8)) {
 		result = -EINVAL;
 		goto err_out;
 	}
 
 	/* update local node checkpoints */
 	result = down_interruptible(&source_sema);
-	if(result != 0){
+	if (result != 0) {
 		goto err_out;
 	}
 
@@ -158,18 +167,19 @@ static int checkpoint_write(char *buffer, void *priv __maybe_unused)
 
 	/* generate checkpoint event for remote nodes */
 	event = kzalloc(sizeof(*event), GFP_KERNEL);
-	if(event == NULL) {
+	if (event == NULL) {
 		pr_err("[%s] unable to alloc event\n", __func__);
 		result = -ENOMEM;
 		goto err_out;
 	}
 
-
 	event->event_header.id = avm_event_id_checkpoint;
 	event->node_id = local_node.node_id;
 	event->checkpoints = local_node.checkpoints;
-	result = avm_event_remote_source_trigger(remote_event_source_handle, avm_event_id_checkpoint, sizeof(*event), event);
-	if(result >= 0){
+	result = avm_event_remote_source_trigger(remote_event_source_handle,
+						 avm_event_id_checkpoint,
+						 sizeof(*event), event);
+	if (result >= 0) {
 		result = 0;
 	}
 
@@ -179,34 +189,33 @@ err_out:
 	return result;
 }
 
-/*--------------------------------------------------------------------------------*\
+/**
  * erst wenn Remote-Event-Node oben, Event-Schnittstellen anmelden
-\*--------------------------------------------------------------------------------*/
-
+ */
 static void checkpoint_node_established(void *private __attribute__((unused)),
-					unsigned int param1 __attribute__((unused)),
-					unsigned int param2 __attribute__((unused)))
+					unsigned int param1
+					__attribute__((unused)),
+					unsigned int param2
+					__attribute__((unused)))
 {
 	struct _avm_event_id_mask id_mask;
 
 	remote_event_source_handle = avm_event_source_register(
-							"avm_event_checkpoint",
-							avm_event_build_id_mask(&id_mask, 1, avm_event_id_checkpoint),
-							avm_event_remote_notify,
-							NULL);
+		"avm_event_checkpoint",
+		avm_event_build_id_mask(&id_mask, 1, avm_event_id_checkpoint),
+		avm_event_remote_notify, NULL);
 
-	if(remote_event_source_handle == NULL){
-		printk(KERN_ERR"%s not registered\n", __func__);
+	if (remote_event_source_handle == NULL) {
+		pr_err("%s not registered\n", __func__);
 		goto err_out;
 	}
 
-	remote_event_sink_handle = avm_event_sink_register("avm_event_checkpoint_sink",
-							avm_event_build_id_mask(&id_mask, 1, avm_event_id_checkpoint),
-							avm_event_checkpoint_remote_sink,
-							NULL
-							);
-	if(remote_event_sink_handle == NULL) {
-		printk(KERN_ERR"%s not registered\n", __func__);
+	remote_event_sink_handle = avm_event_sink_register(
+		"avm_event_checkpoint_sink",
+		avm_event_build_id_mask(&id_mask, 1, avm_event_id_checkpoint),
+		avm_event_checkpoint_remote_sink, NULL);
+	if (remote_event_sink_handle == NULL) {
+		pr_err("%s not registered\n", __func__);
 	}
 
 err_out:
@@ -233,8 +242,9 @@ void avm_checkpoint_init(void)
 	INIT_LIST_HEAD(&local_node.list);
 	list_add_tail(&local_node.list, &source_list);
 
-	result = add_simple_proc_file("avm/checkpoints", checkpoint_write, checkpoint_read, NULL);
-	if(result != 0){
+	result = add_simple_proc_file("avm/checkpoints", checkpoint_write,
+				      checkpoint_read, NULL);
+	if (result != 0) {
 		pr_err("[%s] add_simple_proc_file() failed\n", __func__);
 		goto err_out;
 	}
@@ -245,5 +255,4 @@ err_out:
 	return;
 }
 
-/* ----------------------------------------------------------------- */
 MODULE_LICENSE("GPL");

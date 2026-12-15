@@ -6,4 +6,4 @@
 
 int udma_register(uint8_t port, struct net_device *netdev,rx_callback_t rx_callback);
 
-#endif 
+#endif
