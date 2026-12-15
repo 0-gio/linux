@@ -37,7 +37,7 @@ static int port_cost(struct net_device *dev)
 {
 	struct ethtool_cmd ecmd;
 
-	if (!dev_ethtool_get_settings(dev, &ecmd)) {
+	if (!__ethtool_get_settings(dev, &ecmd)) {
 		switch (ethtool_cmd_speed(&ecmd)) {
 		case SPEED_10000:
 			return 2;
@@ -61,7 +61,7 @@ static int port_cost(struct net_device *dev)
 }
 
 
-/* Check for port carrier transitions. */
+/* Check for port carrier transistions. */
 void br_port_carrier_check(struct net_bridge_port *p)
 {
 	struct net_device *dev = p->dev;
@@ -150,17 +150,7 @@ static void del_nbp(struct net_bridge_port *p)
 
 	netdev_rx_handler_unregister(dev);
 
-#if 0
-	/* AVM: not present in 2.6.32, changed in 3.8, commits:
-	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
-	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
-	 *
-	 * commits before:
-	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
-	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
-	*/
 	netdev_upper_dev_unlink(dev, br->dev);
-#endif
 
 	br_multicast_del_port(p);
 
@@ -184,11 +174,10 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 
 	br_fdb_delete_by_port(br, NULL, 1);
 
-	br_vlan_flush(br);
 	del_timer_sync(&br->gc_timer);
 
 	br_sysfs_delbr(br->dev);
-	unregister_netdevice(br->dev);
+	unregister_netdevice_queue(br->dev, head);
 }
 
 /* find an available port number */
@@ -234,7 +223,7 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->path_cost = port_cost(dev);
 	p->priority = 0x8000 >> BR_PORT_BITS;
 	p->port_no = index;
-	p->flags = BR_LEARNING | BR_FLOOD;
+	p->flags = 0;
 	br_init_port(p);
 	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
@@ -255,14 +244,7 @@ int br_add_bridge(struct net *net, const char *name)
 		return -ENOMEM;
 
 	dev_net_set(dev, net);
-#if 0
-	/* AVM: not present in 2.6.32, added around 3.5
-	 *
-	 * commit:
-	 * 149ddd83a92b02c658d6c61f3276eb6500d585e8 bridge: Assign rtnl_link_ops to bridge devices created via ioctl (v2)
-	 */
 	dev->rtnl_link_ops = &br_link_ops;
-#endif
 
 	res = register_netdev(dev);
 	if (res)
@@ -319,15 +301,16 @@ int br_min_mtu(const struct net_bridge *br)
 /*
  * Recomputes features using slave's features
  */
-void br_features_recompute(struct net_bridge *br)
+netdev_features_t br_features_recompute(struct net_bridge *br,
+	netdev_features_t features)
 {
 	struct net_bridge_port *p;
-	unsigned long features, mask;
+	netdev_features_t mask;
 
-	features = mask = br->feature_mask;
 	if (list_empty(&br->port_list))
-		goto done;
+		return features;
 
+	mask = features;
 	features &= ~NETIF_F_ONE_FOR_ALL;
 
 	list_for_each_entry(p, &br->port_list, list) {
@@ -335,8 +318,7 @@ void br_features_recompute(struct net_bridge *br)
 						     p->dev->features, mask);
 	}
 
-done:
-	br->dev->features = netdev_fix_features(features, NULL);
+	return features;
 }
 
 /* called with RTNL */
@@ -360,25 +342,15 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (br_port_exists(dev))
 		return -EBUSY;
 
-#if 0
-	/* AVM: IFF_DONT_BRIDGE is not present in 2.6.32, added in 2.6.33, commit:
-	 * ad4bb6f8883a13bb0f65b194dae36c62a02ac779 cfg80211: disallow bridging managed/adhoc interfaces*/
 	/* No bridging devices that dislike that (e.g. wireless) */
 	if (dev->priv_flags & IFF_DONT_BRIDGE)
 		return -EOPNOTSUPP;
-#endif
 
 	p = new_nbp(br, dev);
 	if (IS_ERR(p))
 		return PTR_ERR(p);
 
-#if 0
-	/* AVM: NETDEV_JOIN not present in 2.6.32, added around 2.6.39, commits:
-	 * 8d8fc29d02a33e4bd5f4fa47823c1fd386346093 netpoll: disable netpoll when enslave a device
-	 * bb8ed6302b0613339c1a5f0a2cb0b3807c0af611 bridge: call NETDEV_JOIN notifiers when add a slave
-	 */
 	call_netdevice_notifiers(NETDEV_JOIN, dev);
-#endif
 
 	err = dev_set_promiscuity(dev, 1);
 	if (err)
@@ -393,23 +365,12 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (err)
 		goto err2;
 
-	err = br_netpoll_enable(p);
-	if (err)
+	if (br_netpoll_info(br) && ((err = br_netpoll_enable(p, GFP_KERNEL))))
 		goto err3;
 
-#if 0
-	/* AVM: not present in 2.6.32, changed in 3.8, commits:
-	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
-	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
-	 *
-	 * commits before:
-	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
-	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
-	*/
 	err = netdev_master_upper_dev_link(dev, br->dev);
 	if (err)
 		goto err4;
-#endif
 
 	err = netdev_rx_handler_register(dev, br_handle_frame, p);
 	if (err)
@@ -421,15 +382,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	list_add_rcu(&p->list, &br->port_list);
 
-	spin_lock_bh(&br->lock);
-	br_features_recompute(br);
-	spin_unlock_bh(&br->lock);
-
-	if (br->dev->needed_headroom < dev->needed_headroom)
-		br->dev->needed_headroom = dev->needed_headroom;
-
-	if (br_fdb_insert(br, p, dev->dev_addr, 0))
-		netdev_err(dev, "failed insert local address bridge forwarding table\n");
+	netdev_update_features(br->dev);
 
 	spin_lock_bh(&br->lock);
 	changed_addr = br_stp_recalculate_bridge_id(br);
@@ -446,23 +399,16 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	dev_set_mtu(br->dev, br_min_mtu(br));
 
+	if (br_fdb_insert(br, p, dev->dev_addr, 0))
+		netdev_err(dev, "failed insert local address bridge forwarding table\n");
+
 	kobject_uevent(&p->kobj, KOBJ_ADD);
 
 	return 0;
 
 err5:
-#if 0
-	/* AVM: not present in 2.6.32, changed in 3.8, commits:
-	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
-	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
-	 * 
-	 * commits before:
-	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
-	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
-	*/
 	netdev_upper_dev_unlink(dev, br->dev);
 err4:
-#endif
 	br_netpoll_disable(p);
 err3:
 	sysfs_remove_link(br->ifobj, p->dev->name);
@@ -500,9 +446,22 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	if (changed_addr)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
-	spin_lock_bh(&br->lock);
-	br_features_recompute(br);
-	spin_unlock_bh(&br->lock);
+	netdev_update_features(br->dev);
 
 	return 0;
+}
+
+void __net_exit br_net_exit(struct net *net)
+{
+	struct net_device *dev;
+	LIST_HEAD(list);
+
+	rtnl_lock();
+	for_each_netdev(net, dev)
+		if (dev->priv_flags & IFF_EBRIDGE)
+			br_dev_delete(dev, &list);
+
+	unregister_netdevice_many(&list);
+	rtnl_unlock();
+
 }
