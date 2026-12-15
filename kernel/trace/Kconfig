@@ -1,9 +1,4 @@
 #
-# Includes Intel Corporation's changes/modifications dated: 2017.
-# Changed/modified portions - Copyright (c) 2017, Intel Corporation.
-#
-
-#
 # Architectures that offer an FUNCTION_TRACER implementation should
 #  select HAVE_FUNCTION_TRACER:
 #

@@ -1,6 +1,5 @@
 menuconfig AVM_KERNEL
 	bool "AVM kernel enhancements"
-	select MODULES
 
 if AVM_KERNEL
 
@@ -9,44 +8,54 @@ config AVM_ENHANCED
 	select BUG_EXTRA_INFO if MIPS
 	select AVM_PROM_ENVIRONMENT
 	select AVM_RTNETLINK_ENHANCEMENT
+	select AVM_NET_SKB_INPUT_DEV
 	help
 	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
 	  list of other (smaller) AVM kernel enhancements.
 
-config AVM_PRINTK
-	bool "AVM printk basic bending support"
-	default y
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
+	select ZLIB_DEFLATE
 	help
-	  This controls enabling of basic AVM printk bending support in the
-	  main kernel required for AVM Sammeltreiber's /dev/debug
-	  implementation.
+	  Adds support to access AVM's EVA environment variables.
 
-config AVM_WORKAROUND_DATAPIPE_PROBLEM
-	bool "Workaround for Intel Datapipe Driver problems"
-	default y
+config OF_AVM_DT
+	bool "Support avm_hw_config table in device tree"
 	help
-	  When transfering local pakets from ATOM to ARM, packets with
-	  skb->sk != 0 (pushed to High Priority Queue) arrive on ARM,
-	  with cookie_desc->hw_nextBDPtr == 0. Also there are crashes
-	  on ATOM in "Invalidate Cache" because of illegal values in
-	  cookie_desc->hw_nextBDPtr (0x8.....).
+	  This option enables the generation of the avm_hw_config_table out of
+	  the device tree.
 
-	  Solution is the use of __GFP_ZERO in __alloc_skb_intel_cookie().
-
-config AVM_RDKB_MODEM_OSS_11_IFTABLE_DOT1DTPPORT_FIX
-	bool "OSS-11.31 ifTable.1/dot1dTpPort.1 RDKB fix"
-	depends on MRPC_HANDSHAKE
-	default y
+config OF_AVM_DT_ENV
+	bool "prom_getenv reads environment from the chosen node of the device tree"
+	default n
+	depends on AVM_PROM_ENVIRONMENT
 	help
-	   Return sum of counters of devices eth0-eth3 in the functions
-	   mrpc_sgc_GetIfCounters() and mrpc_sgc_GetTpPortCounters(),
-	   when asked for counters of devices 'mgmtif0'.
+	  This option enables the reading of the environment via prom_getenv from the
+	  device tree. This option may only be enabled if the environment is passed via
+	  the device tree. (e.g. 4080)
+
+config AVM_GPIO_SHIM
+	bool "AVM GPIO API"
+	help
+	  AVM API for accessing GPIOs and LEDs.
+
+config AVM_GPIO_SHIM_GPIOD
+	bool "Access to GPIOs"
+	depends on AVM_GPIO_SHIM && GPIOLIB
+	help
+	  Support accessing GPIOs via the AVM GPIO API.
+
+config AVM_GPIO_SHIM_LED
+	bool "Access to LEDs"
+	depends on AVM_GPIO_SHIM && LEDS_TRIGGERS
+	help
+	  Support accessing LEDs via the AVM GPIO API.
+
+source "kernel/rte/Kconfig"
 
 endif # AVM_KERNEL
 
 config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
 	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
 	range 0 3
-	default 1
-
-# vim: set ts=8 sw=8 ft=kconfig:
+	default 0

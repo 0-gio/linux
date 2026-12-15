@@ -294,6 +294,89 @@ static ssize_t ltm_capable_show(struct device *dev,
 	return sprintf(buf, "%s\n", "no");
 }
 static DEVICE_ATTR_RO(ltm_capable);
+/* == 20170209 AVM/VGJ - AVM USB Suspend Feature == */
+#if defined (CONFIG_AVM_USB_SUSPEND)
+
+static ssize_t
+show_avm_usb_suspend_status(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	int ret;
+	struct usb_device *udev = to_usb_device(dev);
+	ret = sprintf(buf, "%s\n", udev->port_is_suspended ? "suspended" : "active");
+	return ret;
+}
+
+static DEVICE_ATTR(avm_usb_suspend_status, S_IRUGO, show_avm_usb_suspend_status, NULL);
+
+static ssize_t
+show_avm_usb_suspend_enable(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev = to_usb_device(dev);
+	return sprintf(buf, "%u\n", udev->avm_usb_suspend_enable);
+}
+
+static ssize_t
+set_avm_usb_suspend_enable(struct device *dev, struct device_attribute *attr,
+		const char *buf, size_t count)
+{
+	struct usb_device *udev = to_usb_device(dev);
+	unsigned value;
+
+	if (sscanf(buf, "%u", &value) != 1)
+		return -EINVAL;
+
+	usb_lock_device(udev);
+	if (value) {
+		if (avm_usb_suspend_is_blacklisted(udev)) {
+			printk(KERN_INFO "USB device %04x:%04x:%04x is blacklisted for suspension\n",
+								le16_to_cpu(udev->descriptor.idVendor),
+								le16_to_cpu(udev->descriptor.idProduct),
+								le16_to_cpu(udev->descriptor.bcdDevice));
+		} else {
+			udev->avm_usb_suspend_enable = 1;
+			__avm_usb_suspend_start_timer(udev);
+		}
+	} else {
+		avm_usb_suspend_stop(udev);
+		__avm_usb_suspend_do_resume(udev);
+	}
+	usb_unlock_device(udev);
+	
+	return count;
+}
+
+static DEVICE_ATTR(avm_usb_suspend_enable, S_IRUGO | S_IWUSR, show_avm_usb_suspend_enable, set_avm_usb_suspend_enable);
+
+static ssize_t
+show_avm_usb_suspend_delay(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev = to_usb_device(dev);
+	return sprintf(buf, "%u\n", jiffies_to_msecs(udev->avm_usb_suspend_delay)/1000);
+}
+
+static ssize_t
+set_avm_usb_suspend_delay(struct device *dev, struct device_attribute *attr,
+		const char *buf, size_t count)
+{
+	struct usb_device *udev = to_usb_device(dev);
+	unsigned seconds;
+
+	if (sscanf(buf, "%u", &seconds) != 1) {
+		return -EINVAL;
+	}
+	
+	usb_lock_device(udev);
+	// Zero is accepted but it will prevent the device to suspend
+	udev->avm_usb_suspend_delay = (seconds == 0) ? 0 : msecs_to_jiffies(seconds*1000);
+	__avm_usb_suspend_start_timer(udev);
+	usb_unlock_device(udev);
+	
+	return count;
+}
+
+static DEVICE_ATTR(avm_usb_suspend_delay, S_IRUGO | S_IWUSR, show_avm_usb_suspend_delay, set_avm_usb_suspend_delay);
+
+#endif //CONFIG_AVM_USB_SUSPEND
 
 #ifdef	CONFIG_PM
 
@@ -398,13 +481,6 @@ static ssize_t autosuspend_store(struct device *dev,
 	if (sscanf(buf, "%d", &value) != 1 || value >= INT_MAX/1000 ||
 			value <= -INT_MAX/1000)
 		return -EINVAL;
-
-/* == 20171115 AVM/VGJ Prevent suspension of blacklisted devices == */
-#if defined (CONFIG_AVM_USB_PM)
-	if (avm_usb_pm_is_blacklisted(to_usb_device(dev))) {
-		value = -1;
-	}
-#endif
 
 	pm_runtime_set_autosuspend_delay(dev, value * 1000);
 	return count;
@@ -858,6 +934,11 @@ static struct attribute *dev_attrs[] = {
 	&dev_attr_remove.attr,
 	&dev_attr_removable.attr,
 	&dev_attr_ltm_capable.attr,
+#if defined (CONFIG_AVM_USB_SUSPEND)
+	&dev_attr_avm_usb_suspend_status.attr,
+	&dev_attr_avm_usb_suspend_enable.attr,
+	&dev_attr_avm_usb_suspend_delay.attr,
+#endif
 #if 1 /* == 20160222 AVM/VGJ - CHANGESET: noprobe Extension == */
 	&dev_attr_noprobe.attr,
 #endif
@@ -920,11 +1001,7 @@ read_descriptors(struct file *filp, struct kobject *kobj,
 	size_t srclen, n;
 	int cfgno;
 	void *src;
-	int retval;
 
-	retval = usb_lock_device_interruptible(udev);
-	if (retval < 0)
-		return -EINTR;
 	/* The binary attribute begins with the device descriptor.
 	 * Following that are the raw descriptor entries for all the
 	 * configurations (config plus subsidiary descriptors).
@@ -949,7 +1026,6 @@ read_descriptors(struct file *filp, struct kobject *kobj,
 			off -= srclen;
 		}
 	}
-	usb_unlock_device(udev);
 	return count - nleft;
 }
 
