@@ -10,10 +10,9 @@ config ASE_SWITCH_GPIO_ACCESS
 	Supported only ASE, Use GPIO to access swicth instead of MDC/MDIO
 
 config IFX_ETOP_ETHERNET
-    tristate "IFX Ethernet support"
-    depends on NET_ETHERNET && (AMAZON_SE || DANUBE) && IFX_PPA_DATAPATH != y
+    bool "IFX Ethernet support"
+    depends on NET_ETHERNET && (AMAZON_SE || DANUBE) && !IFX_PPA
     default y
-    select IFX_ETH_FRAMEWORK
     help
     Supported only Danube/ASE
 
@@ -39,10 +38,9 @@ config REV_MII_MAC_MODE
 endchoice
 
 config IFX_3PORT_SWITCH
-    tristate "AR9 Ethernet"
-    depends on AR9 && NET_ETHERNET && IFX_PPA_DATAPATH != y
+    bool "AR9 Ethernet"
+    depends on AR9 && NET_ETHERNET && !IFX_PPA
     default y
-#    select IFX_ETH_FRAMEWORK
     help
     Supported AR9 only
 
@@ -62,6 +60,10 @@ choice
 
 config MII0_RGMII_MODE
     bool "1000MB"
+
+config MII0_RGMII_MODE_100MB
+    bool "100MB"
+
 endchoice
 
 choice
@@ -79,12 +81,16 @@ config MII1_RGMII_MODE
     bool "1000MB"
 endchoice
 
+config NAPI_ENABLED
+	bool "NAPI (Network API) polling support"
+    depends on IFX_3PORT_SWITCH
+    default y
+
 #VR9 setup
 config IFX_7PORT_SWITCH
-    tristate "VR9 Ethernet"
-    depends on VR9 && NET_ETHERNET && IFX_PPA_DATAPATH != y
+    bool "VR9 Ethernet"
+    depends on VR9 && NET_ETHERNET && !IFX_PPA
     default y
-    select IFX_ETH_FRAMEWORK
     help
     Supported VR9 only
 
@@ -266,10 +272,3 @@ config MII5_RGMII_MODE
 config MII5_MII_MAC_MODE
     bool "MII MAC  "
 endchoice
-
-source "drivers/net/ifxmips_a2_se/Kconfig"
-
-config IFX_ETH_FRAMEWORK
-    bool
-    default n
-

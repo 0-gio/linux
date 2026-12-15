@@ -62,10 +62,7 @@
 #define	ModeShift	5
 
 #define MaxFault	50
-#include <linux/blkdev.h>
-#include <linux/raid/md_u.h>
-#include "md.h"
-#include <linux/seq_file.h>
+#include <linux/raid/md.h>
 
 
 static void faulty_fail(struct bio *bio, int error)
@@ -255,14 +252,14 @@ static void status(struct seq_file *seq, mddev_t *mddev)
 }
 
 
-static int reshape(mddev_t *mddev)
+static int reconfig(mddev_t *mddev, int layout, int chunk_size)
 {
-	int mode = mddev->new_layout & ModeMask;
-	int count = mddev->new_layout >> ModeShift;
+	int mode = layout & ModeMask;
+	int count = layout >> ModeShift;
 	conf_t *conf = mddev->private;
 
-	if (mddev->new_layout < 0)
-		return 0;
+	if (chunk_size != -1)
+		return -EINVAL;
 
 	/* new layout */
 	if (mode == ClearFaults)
@@ -279,32 +276,17 @@ static int reshape(mddev_t *mddev)
 		atomic_set(&conf->counters[mode], count);
 	} else
 		return -EINVAL;
-	mddev->new_layout = -1;
 	mddev->layout = -1; /* makes sure further changes come through */
 	return 0;
-}
-
-static sector_t faulty_size(mddev_t *mddev, sector_t sectors, int raid_disks)
-{
-	WARN_ONCE(raid_disks,
-		  "%s does not support generic reshape\n", __func__);
-
-	if (sectors == 0)
-		return mddev->dev_sectors;
-
-	return sectors;
 }
 
 static int run(mddev_t *mddev)
 {
 	mdk_rdev_t *rdev;
+	struct list_head *tmp;
 	int i;
-	conf_t *conf;
 
-	if (md_check_no_bitmap(mddev))
-		return -EINVAL;
-
-	conf = kmalloc(sizeof(*conf), GFP_KERNEL);
+	conf_t *conf = kmalloc(sizeof(*conf), GFP_KERNEL);
 	if (!conf)
 		return -ENOMEM;
 
@@ -314,13 +296,13 @@ static int run(mddev_t *mddev)
 	}
 	conf->nfaults = 0;
 
-	list_for_each_entry(rdev, &mddev->disks, same_set)
+	rdev_for_each(rdev, tmp, mddev)
 		conf->rdev = rdev;
 
-	md_set_array_sectors(mddev, faulty_size(mddev, 0, 0));
+	mddev->array_sectors = mddev->size * 2;
 	mddev->private = conf;
 
-	reshape(mddev);
+	reconfig(mddev, mddev->layout, -1);
 
 	return 0;
 }
@@ -343,8 +325,7 @@ static struct mdk_personality faulty_personality =
 	.run		= run,
 	.stop		= stop,
 	.status		= status,
-	.check_reshape	= reshape,
-	.size		= faulty_size,
+	.reconfig	= reconfig,
 };
 
 static int __init raid_init(void)

@@ -14,7 +14,6 @@
 #include <linux/mm.h>
 #include <linux/interrupt.h>
 #include <linux/kbuild.h>
-#include <linux/suspend.h>
 #include <asm/ptrace.h>
 #include <asm/processor.h>
 
@@ -55,15 +54,6 @@ void output_ptreg_defines(void)
 	OFFSET(PT_R31, pt_regs, regs[31]);
 	OFFSET(PT_LO, pt_regs, lo);
 	OFFSET(PT_HI, pt_regs, hi);
-#if defined(__mips_dsp)
-	OFFSET(PT_AC1LO, pt_regs, ac1lo);
-	OFFSET(PT_AC1HI, pt_regs, ac1hi);
-	OFFSET(PT_AC2LO, pt_regs, ac2lo);
-	OFFSET(PT_AC2HI, pt_regs, ac2hi);
-	OFFSET(PT_AC3LO, pt_regs, ac3lo);
-	OFFSET(PT_AC3HI, pt_regs, ac3hi);
-	OFFSET(PT_DSPCTRL, pt_regs, dspctrl);
-#endif/*--- #if defined(__mips_dsp) ---*/
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 	OFFSET(PT_ACX, pt_regs, acx);
 #endif
@@ -74,10 +64,6 @@ void output_ptreg_defines(void)
 #ifdef CONFIG_MIPS_MT_SMTC
 	OFFSET(PT_TCSTATUS, pt_regs, cp0_tcstatus);
 #endif /* CONFIG_MIPS_MT_SMTC */
-#ifdef CONFIG_CPU_CAVIUM_OCTEON
-	OFFSET(PT_MPL, pt_regs, mpl);
-	OFFSET(PT_MTP, pt_regs, mtp);
-#endif /* CONFIG_CPU_CAVIUM_OCTEON */
 	DEFINE(PT_SIZE, sizeof(struct pt_regs));
 	BLANK();
 }
@@ -191,6 +177,9 @@ void output_mm_defines(void)
 	OFFSET(MM_USERS, mm_struct, mm_users);
 	OFFSET(MM_PGD, mm_struct, pgd);
 	OFFSET(MM_CONTEXT, mm_struct, context);
+	BLANK();
+	DEFINE(_PAGE_SIZE, PAGE_SIZE);
+	DEFINE(_PAGE_SHIFT, PAGE_SHIFT);
 	BLANK();
 	DEFINE(_PGD_T_SIZE, sizeof(pgd_t));
 	DEFINE(_PMD_T_SIZE, sizeof(pmd_t));
@@ -306,42 +295,3 @@ void output_irq_cpustat_t_defines(void)
 	DEFINE(IC_IRQ_CPUSTAT_T, sizeof(irq_cpustat_t));
 	BLANK();
 }
-
-#ifdef CONFIG_CPU_CAVIUM_OCTEON
-void output_octeon_cop2_state_defines(void)
-{
-	COMMENT("Octeon specific octeon_cop2_state offsets.");
-	OFFSET(OCTEON_CP2_CRC_IV,	octeon_cop2_state, cop2_crc_iv);
-	OFFSET(OCTEON_CP2_CRC_LENGTH,	octeon_cop2_state, cop2_crc_length);
-	OFFSET(OCTEON_CP2_CRC_POLY,	octeon_cop2_state, cop2_crc_poly);
-	OFFSET(OCTEON_CP2_LLM_DAT,	octeon_cop2_state, cop2_llm_dat);
-	OFFSET(OCTEON_CP2_3DES_IV,	octeon_cop2_state, cop2_3des_iv);
-	OFFSET(OCTEON_CP2_3DES_KEY,	octeon_cop2_state, cop2_3des_key);
-	OFFSET(OCTEON_CP2_3DES_RESULT,	octeon_cop2_state, cop2_3des_result);
-	OFFSET(OCTEON_CP2_AES_INP0,	octeon_cop2_state, cop2_aes_inp0);
-	OFFSET(OCTEON_CP2_AES_IV,	octeon_cop2_state, cop2_aes_iv);
-	OFFSET(OCTEON_CP2_AES_KEY,	octeon_cop2_state, cop2_aes_key);
-	OFFSET(OCTEON_CP2_AES_KEYLEN,	octeon_cop2_state, cop2_aes_keylen);
-	OFFSET(OCTEON_CP2_AES_RESULT,	octeon_cop2_state, cop2_aes_result);
-	OFFSET(OCTEON_CP2_GFM_MULT,	octeon_cop2_state, cop2_gfm_mult);
-	OFFSET(OCTEON_CP2_GFM_POLY,	octeon_cop2_state, cop2_gfm_poly);
-	OFFSET(OCTEON_CP2_GFM_RESULT,	octeon_cop2_state, cop2_gfm_result);
-	OFFSET(OCTEON_CP2_HSH_DATW,	octeon_cop2_state, cop2_hsh_datw);
-	OFFSET(OCTEON_CP2_HSH_IVW,	octeon_cop2_state, cop2_hsh_ivw);
-	OFFSET(THREAD_CP2,	task_struct, thread.cp2);
-	OFFSET(THREAD_CVMSEG,	task_struct, thread.cvmseg.cvmseg);
-	BLANK();
-}
-#endif
-
-#ifdef CONFIG_HIBERNATION
-void output_pbe_defines(void)
-{
-	COMMENT(" Linux struct pbe offsets. ");
-	OFFSET(PBE_ADDRESS, pbe, address);
-	OFFSET(PBE_ORIG_ADDRESS, pbe, orig_address);
-	OFFSET(PBE_NEXT, pbe, next);
-	DEFINE(PBE_SIZE, sizeof(struct pbe));
-	BLANK();
-}
-#endif

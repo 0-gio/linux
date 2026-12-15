@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,14 +15,12 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 /****************************************************************************
 **      ADM6996L support
 *****************************************************************************/
 #ifndef _INC_ADM_REG
 #define _INC_ADM_REG
 
-#if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct adm_struct {
@@ -314,5 +312,4 @@ extern struct adm_struct adm_serial_register;
   #define ADM_OVERFLOW_ERRCNT_PORT4        (1 << 16)
   #define ADM_OVERFLOW_ERRCNT_PORT5        (1 << 17)
 
-#endif /*--- #if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN) ---*/
 #endif /*--- #define _INC_ADM_REG ---*/

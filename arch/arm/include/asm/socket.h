@@ -53,11 +53,6 @@
 #define SCM_TIMESTAMPNS		SO_TIMESTAMPNS
 
 #define SO_MARK			36
-
-#define SO_TIMESTAMPING		37
-#define SCM_TIMESTAMPING	SO_TIMESTAMPING
-
-#define SO_PROTOCOL		38
-#define SO_DOMAIN		39
+#define SO_MARKTASK     37  /* AVM calle */
 
 #endif /* _ASM_SOCKET_H */

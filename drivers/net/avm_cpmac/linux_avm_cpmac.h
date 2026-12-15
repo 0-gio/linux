@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 /*------------------------------------------------------------------------------------------*\
  * cpmac port management                                                                    *
@@ -125,8 +124,7 @@ enum avm_cpmac_switch_type_configurations {
     CPMAC_SWITCH_CONF_PROFIVOIP1   = 4,
     CPMAC_SWITCH_CONF_AR8216       = 5,
     CPMAC_SWITCH_CONF_MAGPIE       = 6,
-    CPMAC_SWITCH_CONF_ARX188       = 7,
-    CPMAC_SWITCH_CONF_MAX_PRODUCTS = 8
+    CPMAC_SWITCH_CONF_MAX_PRODUCTS = 7
 };
 
 struct avm_cpmac_config_struct {
@@ -145,8 +143,8 @@ struct avm_cpmac_config_struct {
  *                      switch ports to be used                                             *
 \*------------------------------------------------------------------------------------------*/
 typedef struct {
-  unsigned char name[AVM_CPMAC_MAX_DEVICE_NAME_LENGTH]; /* Name of device */
-  unsigned char target_mask; /* Mask for the ports that should receive tagged packets */
+  char               name[AVM_CPMAC_MAX_DEVICE_NAME_LENGTH]; /* Name of device */
+  unsigned char      target_mask; /* Mask for the ports that should receive tagged packets */
 } cpmac_device_struct;
 
 typedef struct {
@@ -210,6 +208,8 @@ typedef struct {
 #define AVM_CPMAC_IOCTL_CONFIG_PEEK                     0x14u
 #define AVM_CPMAC_IOCTL_CONFIG_POKE                     0x15u
 #define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16u
+#define AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT              0x17u
+#define AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD             0x18u
 
 
 struct avm_cpmac_ioctl_struct {
@@ -237,6 +237,13 @@ struct avm_cpmac_ioctl_struct {
             unsigned int  size;
             unsigned int  value;
         } peek;                                     /* PEEK, POKE */
+        struct {
+            unsigned char enable_ingress;
+            unsigned char enable_egress;
+            unsigned char mirror_from_port;
+            unsigned char mirror_to_port;
+        } mirror_port;                              /* MIRROR_PORT */
+        unsigned int igmp_fwd_portmap;              /* SET_IGMP_FWD */
     } u;
 };
 
@@ -257,13 +264,13 @@ void cpmacwan_set_wan_keep_tagging(struct net_device *dev, int enable);
 
 /* Callbacks for default VID changes of devices with the given name */
 /* A given VID of 0 means that there is no device with this name */
-typedef void (*cpmac_device_vlan_change_cb)(unsigned char *devicename, 
+typedef void (*cpmac_device_vlan_change_cb)(char *devicename, 
                                             unsigned short VID,
                                             void *context);
-unsigned int cpmac_register_device_vlan_change_cb(unsigned char *devicename, 
+unsigned int cpmac_register_device_vlan_change_cb(char *devicename, 
                                                   cpmac_device_vlan_change_cb cb,
                                                   void *context);
-unsigned int cpmac_unregister_device_vlan_change_cb(unsigned char *devicename, 
+unsigned int cpmac_unregister_device_vlan_change_cb(char *devicename, 
                                                     cpmac_device_vlan_change_cb cb,
                                                     void *context);
 
@@ -280,8 +287,13 @@ void cpmac_magpie_mdio_write(unsigned short regadr,
 unsigned int cpmac_magpie_mdio_read(unsigned short regadr,
                                     unsigned short phyadr);
 
-unsigned char *cpmac_device_name_get(unsigned int device_number);
-unsigned int cpmac_device_name_cmp(unsigned char *name, unsigned int device_number);
+void avm_cpmac_mirror_port(unsigned char enable_ingress,
+                           unsigned char enable_egress,
+                           unsigned char mirror_from_port,
+                           unsigned char mirror_to_port);
+
+char *cpmac_device_name_get(unsigned int device_number);
+unsigned int cpmac_device_name_cmp(char *name, unsigned int device_number);
 unsigned int cpmac_get_number_of_instances(void);
 
 #endif /*--- #if defined(__KERNEL__) ---*/

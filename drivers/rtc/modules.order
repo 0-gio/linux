@@ -1,0 +1,2 @@
+kernel/drivers/rtc/rtc-core.ko
+kernel/drivers/rtc/rtc-avm.ko

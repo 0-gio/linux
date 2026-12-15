@@ -22,12 +22,12 @@ config EXTERNAL_T3G
     bool "External TANTOSxG"
 endchoice
 
-config IFX_ETHSW_API_COC 
-    bool "Switch API CoC support"
-    depends on (IFX_ETHSW_API && (AR9 || DANUBE || AMAZON_SE))
-    default y
-    help
-    Supported AR9/DANUBE/AMAZON_SE platform
+#config IFX_ETHSW_API_COC 
+#    bool "Switch API CoC support"
+#    depends on (IFX_ETHSW_API && (AR9 || DANUBE || AMAZON_SE))
+#    default y
+#    help
+#    Supported AR9/DANUBE/AMAZON_SE platform
 
 config IFX_ETHSW_API_COC_PMCU
     bool "Switch API CoC PMCU module support"

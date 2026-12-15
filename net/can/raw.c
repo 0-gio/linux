@@ -62,7 +62,6 @@ static __initdata const char banner[] =
 MODULE_DESCRIPTION("PF_CAN raw protocol");
 MODULE_LICENSE("Dual BSD/GPL");
 MODULE_AUTHOR("Urs Thuermann <urs.thuermann@volkswagen.de>");
-MODULE_ALIAS("can-proto-1");
 
 #define MASK_ALL 0
 
@@ -100,14 +99,13 @@ static void raw_rcv(struct sk_buff *skb, void *data)
 	struct raw_sock *ro = raw_sk(sk);
 	struct sockaddr_can *addr;
 
-	/* check the received tx sock reference */
-	if (!ro->recv_own_msgs && skb->sk == sk)
-		return;
-
-	/* clone the given skb to be able to enqueue it into the rcv queue */
-	skb = skb_clone(skb, GFP_ATOMIC);
-	if (!skb)
-		return;
+	if (!ro->recv_own_msgs) {
+		/* check the received tx sock reference */
+		if (skb->sk == sk) {
+			kfree_skb(skb);
+			return;
+		}
+	}
 
 	/*
 	 *  Put the datagram to the queue so that raw_recvmsg() can
@@ -280,12 +278,7 @@ static int raw_init(struct sock *sk)
 static int raw_release(struct socket *sock)
 {
 	struct sock *sk = sock->sk;
-	struct raw_sock *ro;
-
-	if (!sk)
-		return 0;
-
-	ro = raw_sk(sk);
+	struct raw_sock *ro = raw_sk(sk);
 
 	unregister_netdevice_notifier(&ro->notifier);
 
@@ -311,9 +304,6 @@ static int raw_release(struct socket *sock)
 	ro->ifindex = 0;
 	ro->bound   = 0;
 	ro->count   = 0;
-
-	sock_orphan(sk);
-	sock->sk = NULL;
 
 	release_sock(sk);
 	sock_put(sk);
@@ -406,7 +396,6 @@ static int raw_getname(struct socket *sock, struct sockaddr *uaddr,
 	if (peer)
 		return -EOPNOTSUPP;
 
-	memset(addr, 0, sizeof(*addr));
 	addr->can_family  = AF_CAN;
 	addr->can_ifindex = ro->ifindex;
 
@@ -416,7 +405,7 @@ static int raw_getname(struct socket *sock, struct sockaddr *uaddr,
 }
 
 static int raw_setsockopt(struct socket *sock, int level, int optname,
-			  char __user *optval, unsigned int optlen)
+			  char __user *optval, int optlen)
 {
 	struct sock *sk = sock->sk;
 	struct raw_sock *ro = raw_sk(sk);
@@ -652,15 +641,17 @@ static int raw_sendmsg(struct kiocb *iocb, struct socket *sock,
 
 	skb = sock_alloc_send_skb(sk, size, msg->msg_flags & MSG_DONTWAIT,
 				  &err);
-	if (!skb)
-		goto put_dev;
+	if (!skb) {
+		dev_put(dev);
+		return err;
+	}
 
 	err = memcpy_fromiovec(skb_put(skb, size), msg->msg_iov, size);
-	if (err < 0)
-		goto free_skb;
-	err = sock_tx_timestamp(msg, sk, skb_tx(skb));
-	if (err < 0)
-		goto free_skb;
+	if (err < 0) {
+		kfree_skb(skb);
+		dev_put(dev);
+		return err;
+	}
 	skb->dev = dev;
 	skb->sk  = sk;
 
@@ -669,16 +660,9 @@ static int raw_sendmsg(struct kiocb *iocb, struct socket *sock,
 	dev_put(dev);
 
 	if (err)
-		goto send_failed;
+		return err;
 
 	return size;
-
-free_skb:
-	kfree_skb(skb);
-put_dev:
-	dev_put(dev);
-send_failed:
-	return err;
 }
 
 static int raw_recvmsg(struct kiocb *iocb, struct socket *sock,

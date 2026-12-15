@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -14,7 +14,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
-
 
 #ifndef _CPMAC_IF_H_
 #define _CPMAC_IF_H_
@@ -89,8 +88,13 @@ typedef struct {
     unsigned int intr;
     unsigned int inst;
     struct cpphy_cppi_struct *cppi;
+    struct {
+        int           handle;
+        unsigned char on;
+    } led[CPMAC_MAX_LED_HANDLES];
     int irq_pace_handle;
     char irq_pace_value;
+    struct net_device *owner;
     struct proc_dir_entry *procfs_dir;
 #   if defined(CONFIG_MIPS_UR8)
     struct cpgmac_f_regs *CPGMAC_F;
@@ -109,9 +113,7 @@ typedef struct {
     struct net_device_stats net_dev_stats;
     cpmac_capabilities_t capabilities;
     volatile unsigned int DoTick;
-#   if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
     cpphy_tcb_prio_queues_t *TxPrioQueues;
-#   endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 #   ifdef CPMAC_SIGNAL_CONGESTION
     volatile unsigned TxCount;
     volatile unsigned TxComplete;
@@ -186,22 +188,26 @@ typedef struct {
 \*-------------------------------------------------------------------------------------*/
 
 /*--- registration of a cpphy driver at the cpmac driver ---*/
-cpmac_err_t cpmac_if_register(cpmac_phy_handle_t phy_handle, cpmac_service_funcs_t *service_funcs);
+cpmac_err_t cpmac_if_register (cpmac_phy_handle_t phy_handle, cpmac_service_funcs_t *service_funcs);
 
 /*--- deregistration of a cpphy driver ---*/
-cpmac_err_t cpmac_if_release(cpmac_priv_t *cpmac_priv);
+cpmac_err_t cpmac_if_release (cpmac_priv_t *cpmac_priv);
 
 /*--- cpphy driver has received data and wants to transfer it to the kernel ---*/
-cpmac_err_t cpmac_if_data_from_phy(cpmac_priv_t *cpmac_priv, struct sk_buff *skb, unsigned int length);
+cpmac_err_t cpmac_if_data_from_phy (cpmac_priv_t *cpmac_priv, struct sk_buff *skb, unsigned int length);
 
 /*--- cpphy driver has sent data from kernel ---*/
-cpmac_err_t cpmac_if_data_to_phy_complete(cpmac_priv_t *cpmac_priv, struct sk_buff *skb, cpmac_err_t status);
+cpmac_err_t cpmac_if_data_to_phy_complete (cpmac_priv_t *cpmac_priv, struct sk_buff *skb, cpmac_err_t status);
 
 /*--- indications and responses to commands from cpmac (line status, etc.) ---*/
-cpmac_err_t cpmac_if_control_ind(cpmac_priv_t *cpmac_priv, cpmac_control_ind_t control, ...);
+cpmac_err_t cpmac_if_control_ind (cpmac_priv_t *cpmac_priv, cpmac_control_ind_t control, ...);
 
 /*--- cpphy driver informs about end of teardown ---*/
-cpmac_err_t cpmac_if_teardown_complete(cpmac_priv_t *cpmac_priv);
+cpmac_err_t cpmac_if_teardown_complete (cpmac_priv_t *cpmac_priv);
+
+#ifdef CONFIG_AVM_PA
+void cpmac_pa_dev_transmit(void *arg, struct sk_buff *skb);
 #endif
 
+#endif
 

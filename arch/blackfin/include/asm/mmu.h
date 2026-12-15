@@ -1,12 +1,7 @@
-/*
- * Copyright 2004-2009 Analog Devices Inc.
- *                2002 David McCullough <davidm@snapgear.com>
- *
- * Licensed under the GPL-2.
- */
-
 #ifndef __MMU_H
 #define __MMU_H
+
+/* Copyright (C) 2002, David McCullough <davidm@snapgear.com> */
 
 struct sram_list_struct {
 	struct sram_list_struct *next;
@@ -15,6 +10,7 @@ struct sram_list_struct {
 };
 
 typedef struct {
+	struct vm_list_struct *vmlist;
 	unsigned long end_brk;
 	unsigned long stack_start;
 

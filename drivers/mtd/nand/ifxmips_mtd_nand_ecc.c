@@ -2,9 +2,9 @@
  * This file contains an ECC algorithm that detects and corrects 1 bit
  * errors in a 256 byte block of data.
  *
- * drivers/mtd/nand/nand_ecc.c
+ * nand ECC in newer kernel that supports 512B ECC calculation
  *
- * Copyright ? 2008 Koninklijke Philips Electronics NV.
+ * Copyright © 2008 Koninklijke Philips Electronics NV.
  *                  Author: Frans Meulenbroeks
  *
  * Completely replaces the previous ECC implementation which was written by:
@@ -38,7 +38,6 @@
  * Instead a private definition of mtd_info is given to satisfy the compiler
  * (the code does not use mtd_info, so the code does not care)
  */
-
 #ifndef STANDALONE
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -51,6 +50,7 @@
 #include <stdint.h>
 struct mtd_info;
 #define EXPORT_SYMBOL(x)  /* x */
+
 #define MODULE_LICENSE(x)	/* x */
 #define MODULE_AUTHOR(x)	/* x */
 #define MODULE_DESCRIPTION(x)	/* x */
@@ -59,9 +59,6 @@ struct mtd_info;
 #define KERN_ERR		""
 #endif
 
-#include <linux/version.h>
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32))
 /*
  * invparity is a 256 byte table that contains the odd parity
  * for each byte. So if the number of bits in a byte is even,
@@ -520,5 +517,3 @@ EXPORT_SYMBOL(ifx_nand_correct_data);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Frans Meulenbroeks <fransmeulenbroeks@gmail.com>");
 MODULE_DESCRIPTION("Generic NAND ECC support");
-
-#endif // (LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32))

@@ -150,9 +150,10 @@ void avm_release_busmaster(char *name) {
     }
 
     if(bm) {
-        busmaster_key_t *prev;
+        busmaster_key_t *prev, *next;
 
         prev = bm->prev;
+        next = bm->next;
 
         if(prev == NULL) {
             prev = first_registered_busmaster;
