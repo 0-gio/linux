@@ -202,6 +202,8 @@ struct otp_info {
  * without OOB, e.g., NOR flash.
  */
 #define MEMWRITE		_IOWR('M', 24, struct mtd_write_req)
+/* Refresh mtd partitions (AVM extension) */
+#define MTDREFRESH		_IO('M', 25)
 
 /*
  * Obsolete legacy interface. Keep it in order not to break userspace

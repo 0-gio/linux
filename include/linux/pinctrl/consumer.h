@@ -173,28 +173,30 @@ extern int pin_config_group_set(const char *dev_name,
 
 #else
 
-static inline int pin_config_get(const char *dev_name, const char *name,
-				 unsigned long *config)
+static inline int pin_config_get(const char *dev_name __maybe_unused,
+				 const char *name __maybe_unused,
+				 unsigned long *config __maybe_unused)
 {
 	return 0;
 }
 
-static inline int pin_config_set(const char *dev_name, const char *name,
-				 unsigned long config)
+static inline int pin_config_set(const char *dev_name __maybe_unused,
+				 const char *name __maybe_unused,
+				 unsigned long config __maybe_unused)
 {
 	return 0;
 }
 
-static inline int pin_config_group_get(const char *dev_name,
-				       const char *pin_group,
-				       unsigned long *config)
+static inline int pin_config_group_get(const char *dev_name __maybe_unused,
+				       const char *pin_group __maybe_unused,
+				       unsigned long *config __maybe_unused)
 {
 	return 0;
 }
 
-static inline int pin_config_group_set(const char *dev_name,
-				       const char *pin_group,
-				       unsigned long config)
+static inline int pin_config_group_set(const char *dev_name __maybe_unused,
+				       const char *pin_group __maybe_unused,
+				       unsigned long config __maybe_unused)
 {
 	return 0;
 }
