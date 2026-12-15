@@ -17,8 +17,6 @@
 #include <linux/bootmem.h>
 #include <linux/err.h>
 #include <linux/clk.h>
-#include <linux/module.h>
-#include <linux/mtd/mtd.h>
 
 #include <asm/bootinfo.h>
 #include <asm/time.h>		/* for mips_hpt_frequency */
@@ -185,17 +183,23 @@ static void __init ath79_detect_sys_type(void)
 		chip = "956X";
 		rev = id & QCA956X_REV_ID_REVISION_MASK;
 		break;
+	case REV_ID_MAJOR_QCN5502:
+		ath79_soc = ATH79_SOC_QCN5502;
+		chip = "5502";
+		rev = id & QCN550X_REV_ID_REVISION_MASK;
+		break;
     default:
 		panic("ath79: unknown SoC, id:0x%08x", id);
 	}
 
 	ath79_soc_rev = rev;
 
-	if (soc_is_qca955x() || soc_is_qca953x() || soc_is_qca956x())
-		sprintf(ath79_sys_type, "Qualcomm Atheros QCA%s rev %u",
+	if (soc_is_qca955x() || soc_is_qca953x() || soc_is_qca956x() ||
+			soc_is_qcn550x())
+		scnprintf(ath79_sys_type, sizeof(ath79_sys_type), "Qualcomm Atheros QCA%s rev %u",
 			chip, rev);
 	else
-		sprintf(ath79_sys_type, "Atheros AR%s rev %u", chip, rev);
+		scnprintf(ath79_sys_type, sizeof(ath79_sys_type), "Atheros AR%s rev %u", chip, rev);
 	pr_info("SoC: %s\n", ath79_sys_type);
 }
 
@@ -264,29 +268,3 @@ MIPS_MACHINE(ATH79_MACH_GENERIC,
 	     "Generic",
 	     "Generic AR71XX/AR724X/AR913X based board",
 	     ath79_generic_init);
-		 
-#ifdef CONFIG_MTD
-/*
- * NAND Read API for Calibration data
- *
- */
-int
-ath_nand_local_read(u_char *cal_part,loff_t from, size_t len,
- size_t *retlen, u_char *buf)
-{
- int ret;
- struct mtd_info *mtd;
-
- if (!len || !retlen) return (0);
-
- mtd = get_mtd_device_nm(cal_part);
- if (mtd == ERR_PTR(-ENODEV)) {
- printk("MTD partition doesn't exist \n");
- ret = -EIO;
- return ret;
- }
- ret = mtd->read(mtd, from, len, retlen, buf);
- return ret;
-}
-EXPORT_SYMBOL(ath_nand_local_read);
-#endif

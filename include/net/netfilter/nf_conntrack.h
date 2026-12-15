@@ -97,11 +97,6 @@ struct nf_conn_help {
 	u8 expecting[NF_CT_MAX_EXPECT_CLASSES];
 };
 
-#ifdef CONFIG_WPORTAL_FLAG
-#define WPORTAL_FLAG_HANDLED	(1 << 0)
-#define WPORTAL_FLAG_CACHE_ALL  (1 << 1)
-#endif
-
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
@@ -140,11 +135,7 @@ struct nf_conn {
 #endif
 
 #ifdef CONFIG_ATHRS17_HNAT
-	u_int32_t in_hnat;
-#endif
-
-#ifdef CONFIG_WPORTAL_FLAG
-	u_int32_t wportal_flag;
+	int32_t in_hnat;
 #endif
 
 #if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || \
@@ -293,12 +284,6 @@ static inline bool nf_ct_kill(struct nf_conn *ct)
 }
 
 /* These are for NAT.  Icky. */
-/* Update TCP window tracking data when NAT mangles the packet */
-extern void nf_conntrack_tcp_update(const struct sk_buff *skb,
-				    unsigned int dataoff,
-				    struct nf_conn *ct, int dir,
-				    s16 offset);
-
 extern s16 (*nf_ct_nat_offset)(const struct nf_conn *ct,
 			       enum ip_conntrack_dir dir,
 			       u32 seq);

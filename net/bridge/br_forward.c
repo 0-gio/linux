@@ -20,8 +20,11 @@
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
-#ifdef CONFIG_BRIDGE_VLAN
-#include "br_vlan.h"
+
+#ifdef CONFIG_GUEST_SGMAC
+unsigned short master_vid __read_mostly = 0;
+EXPORT_SYMBOL_GPL(master_vid);
+extern unsigned short guest_vid;
 #endif
 
 static int deliver_clone(const struct net_bridge_port *prev,
@@ -33,12 +36,11 @@ static int deliver_clone(const struct net_bridge_port *prev,
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
-#ifdef CONFIG_BRIDGE_VLAN
-	if(!br_vlan_forward_hook(p, skb))
-		return 0;
+    return ((skb->dev != p->dev || (p->flags & BR_HAIRPIN_MODE)
+#ifdef CONFIG_GUEST_SGMAC
+        || (guest_vid && guest_vid == vlan_dev_vlan_id(skb->dev))
 #endif
-	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		p->state == BR_STATE_FORWARDING);
+        ) && p->state == BR_STATE_FORWARDING);
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)
@@ -62,7 +64,7 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 
 int br_forward_finish(struct sk_buff *skb)
 {
-	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
+	return BR_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
 		       br_dev_queue_push_xmit);
 
 }
@@ -81,7 +83,7 @@ static void __br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 		return;
 	}
 
-	NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
+	BR_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
 		br_forward_finish);
 }
 
@@ -98,7 +100,7 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 	skb->dev = to->dev;
 	skb_forward_csum(skb);
 
-	NF_HOOK(NFPROTO_BRIDGE, NF_BR_FORWARD, skb, indev, skb->dev,
+	BR_HOOK(NFPROTO_BRIDGE, NF_BR_FORWARD, skb, indev, skb->dev,
 		br_forward_finish);
 }
 

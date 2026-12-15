@@ -32,10 +32,13 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct br_cpu_netstats *brstats = this_cpu_ptr(br->stats);
 	struct net_bridge_port *pdst;
 	br_get_dst_hook_t *get_dst_hook;
+	struct hlist_node *rp;
 
+	rcu_read_lock();
 #ifdef CONFIG_BRIDGE_NETFILTER
 	if (skb->nf_bridge && (skb->nf_bridge->mask & BRNF_BRIDGED_DNAT)) {
 		br_nf_pre_routing_finish_bridge_slow(skb);
+		rcu_read_unlock();
 		return NETDEV_TX_OK;
 	}
 #endif
@@ -50,7 +53,6 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	skb_reset_mac_header(skb);
 	skb_pull(skb, ETH_HLEN);
 
-	rcu_read_lock();
 	get_dst_hook = rcu_dereference(br_get_dst_hook);
 	if (is_broadcast_ether_addr(dest))
 		br_flood_deliver(br, skb);
@@ -67,20 +69,33 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 			kfree_skb(skb);
 			goto out;
 		}
-
 		mdst = br_mdb_get(br, skb);
 		if (mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb))
-			br_multicast_deliver(mdst, skb);
+		{
+			rp = rcu_dereference(hlist_first_rcu(&br->router_list));
+			if(rp)
+				br_multicast_deliver(mdst, skb);
+			else
+				br_flood_deliver(br, skb);
+		}
 		else
 			br_flood_deliver(br, skb);
-	} else if ((pdst = __br_get(get_dst_hook, NULL, NULL, &skb))) {
-		if (!skb)
-			goto out;
-		br_deliver(pdst, skb);
-	} else if ((dst = __br_fdb_get(br, dest)) != NULL)
-		br_deliver(dst->dst, skb);
-	else
-		br_flood_deliver(br, skb);
+	} else {
+		pdst = __br_get(get_dst_hook, NULL, NULL, &skb);
+	    if (pdst) {
+			if (!skb)
+			   goto out;
+			br_deliver(pdst, skb);
+		}
+        else {
+           dst = __br_fdb_get(br, dest);
+			if (dst)
+				br_deliver(dst->dst, skb);
+			else
+                br_flood_deliver(br, skb);
+           }
+        }
+
 
 out:
 	rcu_read_unlock();

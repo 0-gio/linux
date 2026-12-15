@@ -17,10 +17,10 @@
 #include <linux/etherdevice.h>
 #include <linux/netfilter_bridge.h>
 #include <linux/export.h>
-#include "br_private.h"
-#ifdef CONFIG_BRIDGE_VLAN
-#include "br_vlan.h"
+#ifdef CONFIG_ATHRS17_HNAT
+#include <net/ip.h>
 #endif
+#include "br_private.h"
 
 /* Bridge group multicast address 802.1d (pg 51). */
 const u8 br_group_address[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
@@ -51,7 +51,7 @@ static int br_pass_frame_up(struct sk_buff *skb)
 	indev = skb->dev;
 	skb->dev = brdev;
 
-	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_IN, skb, indev, NULL,
+	return BR_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_IN, skb, indev, NULL,
 		       netif_receive_skb);
 }
 
@@ -72,10 +72,21 @@ int br_handle_frame_finish(struct sk_buff *skb)
 
 	/* insert into forwarding database after filtering to avoid spoofing */
 	br = p->br;
-	br_fdb_update(br, p, eth_hdr(skb)->h_source);
 
+#ifdef CONFIG_ATHRS17_HNAT_WIFI
+		if (!skb->is_wifi_redirect) {
+#endif
+			br_fdb_update(br, p, eth_hdr(skb)->h_source);
+#ifdef CONFIG_ATHRS17_HNAT_WIFI
+		}
+#endif
+#ifndef CONFIG_GUEST_SGMAC
 	if (!is_broadcast_ether_addr(dest) && is_multicast_ether_addr(dest) &&
-	    br_multicast_rcv(br, p, skb))
+	    (br_multicast_rcv(br, p, skb) ))
+#else
+	if (!is_broadcast_ether_addr(dest) && is_multicast_ether_addr(dest) &&
+	    (br_multicast_rcv(br, p, skb) || (p->flags & BR_ISOLATE_MODE)))
+#endif	    
 		goto drop;
 
 	if ((p->state == BR_STATE_LEARNING) && skb->protocol != htons(ETH_P_PAE))
@@ -91,13 +102,13 @@ int br_handle_frame_finish(struct sk_buff *skb)
 
 	dst = NULL;
 
-	if (skb->protocol == htons(ETH_P_PAE)) {
+	if (unlikely(skb->protocol == htons(ETH_P_PAE))) {
 		skb2 = skb;
 		/* Do not forward 802.1x/EAP frames */
 		skb = NULL;
-	} else if (is_broadcast_ether_addr(dest))
+	} else if (unlikely(is_broadcast_ether_addr(dest)))
 		skb2 = skb;
-	else if (is_multicast_ether_addr(dest)) {
+	else if (unlikely(is_multicast_ether_addr(dest))) {
 		br_multicast_handle_hook_t *multicast_handle_hook = rcu_dereference(br_multicast_handle_hook);
 		if (!__br_get(multicast_handle_hook, true, p, skb))
 			goto out;
@@ -167,6 +178,23 @@ static inline int is_link_local(const unsigned char *dest)
 	return ((a[0] ^ b[0]) | (a[1] ^ b[1]) | ((a[2] ^ b[2]) & m)) == 0;
 }
 
+#ifdef CONFIG_ATHRS17_HNAT
+void (*athrs_hnat_delete_frag_napt_entry)(struct sk_buff *skb);
+EXPORT_SYMBOL_GPL(athrs_hnat_delete_frag_napt_entry);
+#ifdef CONFIG_ATHRS17_HNAT_WIFI
+int (*athrs_hnat_wifi_redirect)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(athrs_hnat_wifi_redirect);
+
+int (*hnat_wifi_statistics)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(hnat_wifi_statistics);
+
+int (*pctl_drop_packets)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(pctl_drop_packets);
+#endif
+#endif
+
+
+
 /*
  * Return NULL if skb is handled
  * note: already called with rcu_read_lock
@@ -177,7 +205,19 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 	struct sk_buff *skb = *pskb;
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 	br_should_route_hook_t *rhook;
-
+#ifdef CONFIG_ATHRS17_HNAT
+	struct iphdr *iph;
+	void (*delete_frag_napt_entry)(struct sk_buff *skb);
+#ifdef CONFIG_ATHRS17_HNAT_WIFI
+	int32_t ret = 0;
+	struct net_bridge_port *tmp;
+	struct net_bridge_fdb_entry *dfdb;
+	int (*check_wifi_redirect)(struct sk_buff *skb);
+	int (*wifi_statistics)(struct sk_buff *skb);
+	int (*drop_packets)(struct sk_buff *skb);
+#endif
+#endif
+	
 	if (unlikely(skb->pkt_type == PACKET_LOOPBACK))
 		return RX_HANDLER_PASS;
 
@@ -222,7 +262,7 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 		}
 
 		/* Deliver packet to local host only */
-		if (NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_IN, skb, skb->dev,
+		if (BR_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_IN, skb, skb->dev,
 			    NULL, br_handle_local_finish)) {
 			return RX_HANDLER_CONSUMED; /* consumed by filter */
 		} else {
@@ -247,7 +287,69 @@ forward:
 		if (!compare_ether_addr(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
 
-		NF_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING, skb, skb->dev, NULL,
+#ifdef CONFIG_ATHRS17_HNAT
+		if (skb->is_hnat_frag && (skb->protocol == htons(ETH_P_IP)) && (skb->len > sizeof(struct iphdr))) {
+			iph = ip_hdr(skb);
+			if (iph->protocol == IPPROTO_UDP) {
+				delete_frag_napt_entry = rcu_dereference(athrs_hnat_delete_frag_napt_entry);
+                        	if (delete_frag_napt_entry) {
+                        		delete_frag_napt_entry(skb);
+                        	}
+			}
+		}
+	
+#ifdef CONFIG_ATHRS17_HNAT_WIFI
+
+		if (!skb->is_from_eth && !skb->is_hnat_frag && !skb->is_wifi_redirect && (p->state == BR_STATE_FORWARDING) && (skb->pkt_type == PACKET_HOST) 
+			&& (skb->protocol == htons(ETH_P_IP)) && (skb->len > sizeof(struct iphdr))) {
+			check_wifi_redirect = rcu_dereference(athrs_hnat_wifi_redirect);
+			if (check_wifi_redirect && ((ret = check_wifi_redirect(skb)) > 0)) {
+				br_fdb_update(p->br, p, eth_hdr(skb)->h_source);
+				BR_INPUT_SKB_CB(skb)->brdev = p->br->dev;
+				list_for_each_entry(tmp, &p->br->port_list, list) {
+					if (tmp->dev->priv_flags & IFF_HNAT_WIFI_REDIRECT_PORT) {
+
+						drop_packets = rcu_dereference(pctl_drop_packets);
+						if (drop_packets && 1 == drop_packets(skb))
+						{
+							goto drop;
+						}
+						wifi_statistics = rcu_dereference(hnat_wifi_statistics);
+						if(wifi_statistics) {
+							wifi_statistics(skb);
+						}
+						skb->dev = tmp->dev;
+						br_dev_queue_push_xmit(skb);
+						return RX_HANDLER_CONSUMED;	
+					}
+				}
+			}
+		}
+		if ((p->dev->priv_flags & IFF_HNAT_WIFI_REDIRECT_PORT) && !skb->is_hnat_frag && !skb->is_wifi_redirect && (p->state == BR_STATE_FORWARDING) && skb->is_from_eth && (skb->pkt_type == PACKET_OTHERHOST)
+			&& (skb->protocol == htons(ETH_P_IP))) {
+			if ((!compare_ether_addr(p->br->dev->dev_addr, eth_hdr(skb)->h_source)) 
+			    && (dfdb = __br_fdb_get(p->br, eth_hdr(skb)->h_dest)) && !dfdb->is_local) {
+				
+				drop_packets = rcu_dereference(pctl_drop_packets);
+				if (drop_packets && 1 == drop_packets(skb))
+				{
+					goto drop;
+				}
+
+				wifi_statistics = rcu_dereference(hnat_wifi_statistics);
+				if(wifi_statistics) {
+					wifi_statistics(skb);
+				}
+			    
+				dfdb->used = jiffies;
+				skb->dev = dfdb->dst->dev;
+				br_dev_queue_push_xmit(skb);
+				return RX_HANDLER_CONSUMED;
+			}
+		}
+#endif
+#endif
+		BR_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING, skb, skb->dev, NULL,
 			br_handle_frame_finish);
 		break;
 	default:

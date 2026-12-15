@@ -1426,10 +1426,10 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		if ((dev->driver_info->flags & FLAG_ETHER) != 0 &&
 		    ((dev->driver_info->flags & FLAG_POINTTOPOINT) == 0 ||
 		     (net->dev_addr [0] & 0x02) == 0))
-			strcpy (net->name, "usb%d");
+			strcpy (net->name, "eth%d");
 		/* WLAN devices should always be named "wlan%d" */
 		if ((dev->driver_info->flags & FLAG_WLAN) != 0)
-			strcpy(net->name, "usb%d");
+			strcpy(net->name, "wlan%d");
 		/* WWAN devices should always be named "wwan%d" */
 		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
 			strcpy(net->name, "wwan%d");
@@ -1576,118 +1576,8 @@ int usbnet_resume (struct usb_interface *intf)
 EXPORT_SYMBOL_GPL(usbnet_resume);
 
 
-/*
- * For devices that can do without special commands
- */
-int usbnet_manage_power(struct usbnet *dev, int on)
-{
-	dev->intf->needs_remote_wakeup = on;
-	return 0;
-}
-EXPORT_SYMBOL(usbnet_manage_power);
-
-void usbnet_link_change(struct usbnet *dev, bool link, bool need_reset)
-{
-	/* update link after link is reseted */
-	if (link && !need_reset)
-		netif_carrier_on(dev->net);
-	else
-		netif_carrier_off(dev->net);
-
-	if (need_reset && link)
-		usbnet_defer_kevent(dev, EVENT_LINK_RESET);
-	else
-		usbnet_defer_kevent(dev, EVENT_LINK_CHANGE);
-}
-EXPORT_SYMBOL(usbnet_link_change);
 /*-------------------------------------------------------------------------*/
-static int __usbnet_read_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
-			     u16 value, u16 index, void *data, u16 size)
-{
-	void *buf = NULL;
-	int err = -ENOMEM;
 
-	netdev_dbg(dev->net, "usbnet_read_cmd cmd=0x%02x reqtype=%02x"
-		   " value=0x%04x index=0x%04x size=%d\n",
-		   cmd, reqtype, value, index, size);
-
-	if (data) {
-		buf = kmalloc(size, GFP_KERNEL);
-		if (!buf)
-			goto out;
-	}
-
-	err = usb_control_msg(dev->udev, usb_rcvctrlpipe(dev->udev, 0),
-			      cmd, reqtype, value, index, buf, size,
-			      USB_CTRL_GET_TIMEOUT);
-	if (err > 0 && err <= size)
-		memcpy(data, buf, err);
-	kfree(buf);
-out:
-	return err;
-}
-
-static int __usbnet_write_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
-			      u16 value, u16 index, const void *data,
-			      u16 size)
-{
-	void *buf = NULL;
-	int err = -ENOMEM;
-
-	netdev_dbg(dev->net, "usbnet_write_cmd cmd=0x%02x reqtype=%02x"
-		   " value=0x%04x index=0x%04x size=%d\n",
-		   cmd, reqtype, value, index, size);
-
-	if (data) {
-		buf = kmemdup(data, size, GFP_KERNEL);
-		if (!buf)
-			goto out;
-	}
-
-	err = usb_control_msg(dev->udev, usb_sndctrlpipe(dev->udev, 0),
-			      cmd, reqtype, value, index, buf, size,
-			      USB_CTRL_SET_TIMEOUT);
-	kfree(buf);
-
-out:
-	return err;
-}
-
-/*
- * The function can't be called inside suspend/resume callback,
- * otherwise deadlock will be caused.
- */
-int usbnet_read_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
-		    u16 value, u16 index, void *data, u16 size)
-{
-	int ret;
-
-	if (usb_autopm_get_interface(dev->intf) < 0)
-		return -ENODEV;
-	ret = __usbnet_read_cmd(dev, cmd, reqtype, value, index,
-				data, size);
-	usb_autopm_put_interface(dev->intf);
-	return ret;
-}
-EXPORT_SYMBOL_GPL(usbnet_read_cmd);
-
-/*
- * The function can't be called inside suspend/resume callback,
- * otherwise deadlock will be caused.
- */
-int usbnet_write_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
-		     u16 value, u16 index, const void *data, u16 size)
-{
-	int ret;
-
-	if (usb_autopm_get_interface(dev->intf) < 0)
-		return -ENODEV;
-	ret = __usbnet_write_cmd(dev, cmd, reqtype, value, index,
-				 data, size);
-	usb_autopm_put_interface(dev->intf);
-	return ret;
-}
-EXPORT_SYMBOL_GPL(usbnet_write_cmd);
 static int __init usbnet_init(void)
 {
 	/* Compiler should optimize this out. */

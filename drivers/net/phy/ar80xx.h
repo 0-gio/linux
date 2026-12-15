@@ -19,14 +19,10 @@
 #define AR80XX_PHY_ID_MASK		0xffffffff
 #define AR80XX_PHY_ID_AR8033		0x004dd074
 #define ETH_SGMII_ADDRESS_OFFSET	0x48
-#define AR80XX_PHY_ADDR 			0x4
-
 
 #define AR80XX_REG_CHIP_CONFIG		0x1f
 #define AR80XX_BT_BX_REG_SEL		0x8000	/* bit 15, select copper page register */
 #define AR80XX_AUTO_NEGO		0x1000	/* bit 12, enable auto negotiation */
-#define AR80XX_REG_STATUS			0x11
-
 
 #define ETH_SGMII_GIGE_MSB		24
 #define ETH_SGMII_GIGE_LSB		24
@@ -51,8 +47,4 @@
 #define ETH_SGMII_PHASE1_COUNT_MASK	0x0000ff00
 #define ETH_SGMII_PHASE1_COUNT_GET(x)	(((x) & ETH_SGMII_PHASE1_COUNT_MASK) >> ETH_SGMII_PHASE1_COUNT_LSB)
 #define ETH_SGMII_PHASE1_COUNT_SET(x)	(((x) << ETH_SGMII_PHASE1_COUNT_LSB) & ETH_SGMII_PHASE1_COUNT_MASK)
-
-int
-ar8033_read_status(struct phy_device *pdev);
-
 #endif

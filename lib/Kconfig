@@ -126,9 +126,7 @@ config LZMA_DECOMPRESS
 
 config RLE_DECOMPRESS
 	tristate
-	
-config REG_PCRE
-	bool "kernel pcre library"
+
 #
 # These all provide a common interface (hence the apparent duplication with
 # ZLIB_INFLATE; DECOMPRESS_GZIP is just a wrapper.)

@@ -456,9 +456,16 @@ struct sk_buff {
 	__u8			l4_rxhash:1;
 	__u8			wifi_acked_valid:1;
 	__u8			wifi_acked:1;
-	/* bit for guestnetwork br-filter check by tp */
-	__u8			extra_flag:1;	
-	/* 10/12 bit hole (depending on ndisc_nodetype presence) */
+	__u8			fast_forwarded:1;
+#ifdef CONFIG_ATHRS17_HNAT
+	__u8			is_from_eth:1;
+	__u8			is_hnat_frag:1;
+#ifdef CONFIG_ATHRS17_HNAT_WIFI
+	__u8			is_wifi_redirect:1;
+#endif
+
+#endif
+	/* 9/11 bit hole (depending on ndisc_nodetype presence) */
 	kmemcheck_bitfield_end(flags2);
 
 #ifdef CONFIG_NET_DMA
@@ -473,8 +480,14 @@ struct sk_buff {
 		__u32		avail_size;
 	};
 
-	__u16			vlan_tci;
+	__u8                         port_num;
 
+	__u8                         filter_flag;
+
+	__u16                       forward_vid;
+
+	__u16			vlan_tci;
+    
 	sk_buff_data_t		transport_header;
 	sk_buff_data_t		network_header;
 	sk_buff_data_t		mac_header;
@@ -549,6 +562,8 @@ static inline struct rtable *skb_rtable(const struct sk_buff *skb)
 }
 
 extern void kfree_skb(struct sk_buff *skb);
+extern void kfree_skbmem(struct sk_buff *skb);
+extern void skb_release_data(struct sk_buff *skb);
 extern void consume_skb(struct sk_buff *skb);
 extern void	       __kfree_skb(struct sk_buff *skb);
 extern struct sk_buff *__alloc_skb(unsigned int size,
@@ -1663,6 +1678,10 @@ extern struct sk_buff *dev_alloc_skb(unsigned int length);
 extern struct sk_buff *__netdev_alloc_skb(struct net_device *dev,
 		unsigned int length, gfp_t gfp_mask);
 
+extern struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev,
+		unsigned int length, gfp_t gfp);
+
+
 /**
  *	netdev_alloc_skb - allocate an skbuff for rx on a specific device
  *	@dev: network device to receive on
@@ -1680,16 +1699,6 @@ static inline struct sk_buff *netdev_alloc_skb(struct net_device *dev,
 		unsigned int length)
 {
 	return __netdev_alloc_skb(dev, length, GFP_ATOMIC);
-}
-
-static inline struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev,
-		unsigned int length, gfp_t gfp)
-{
-	struct sk_buff *skb = __netdev_alloc_skb(dev, length + NET_IP_ALIGN, gfp);
-
-	if (NET_IP_ALIGN && skb)
-		skb_reserve(skb, NET_IP_ALIGN);
-	return skb;
 }
 
 static inline struct sk_buff *netdev_alloc_skb_ip_align(struct net_device *dev,

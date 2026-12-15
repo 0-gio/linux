@@ -46,11 +46,12 @@
 #define AP152_GPIO_LED_LAN3             14
 #define AP152_GPIO_LED_LAN4             11
 
-#define AP152_GPIO_LED_USB0		7
-#define AP152_GPIO_LED_USB1		8
+#define AP152_GPIO_LED_RED		1
+#define AP152_GPIO_LED_GREEN	7
+#define AP152_GPIO_LED_BLUE		9
 
 #define AP152_GPIO_BTN_RESET            2
-#define AP152_GPIO_BTN_WPS              1
+// #define AP152_GPIO_BTN_WPS              1
 #define AP152_KEYS_POLL_INTERVAL        20     /* msecs */
 #define AP152_KEYS_DEBOUNCE_INTERVAL    (3 * AP152_KEYS_POLL_INTERVAL)
 
@@ -63,26 +64,23 @@
 
 static struct gpio_led ap152_leds_gpio[] __initdata = {
 	{
-		.name		= "ap152:green:usb0",
-		.gpio		= AP152_GPIO_LED_USB0,
-		.active_low	= 1,
+		.name		= "ap152:red", 
+		.gpio		= AP152_GPIO_LED_RED,
+		.active_low	= 0,             // default on
 	},
 	{
-		.name		= "ap152:green:usb1",
-		.gpio		= AP152_GPIO_LED_USB1,
-		.active_low	= 1,
+		.name		= "ap152:green",
+		.gpio		= AP152_GPIO_LED_GREEN,
+		.active_low	= 0,
+	},
+	{
+		.name		= "ap152:blue",
+		.gpio		= AP152_GPIO_LED_BLUE,
+		.active_low	= 1,			// default off
 	},
 };
 
 static struct gpio_keys_button ap152_gpio_keys[] __initdata = {
-        {
-                .desc           = "WPS button",
-                .type           = EV_KEY,
-                .code           = KEY_WPS_BUTTON,
-                .debounce_interval = AP152_KEYS_DEBOUNCE_INTERVAL,
-                .gpio           = AP152_GPIO_BTN_WPS,
-                .active_low     = 1,
-        },
         {
                 .desc           = "Reset button",
                 .type           = EV_KEY,

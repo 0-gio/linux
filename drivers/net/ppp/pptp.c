@@ -42,6 +42,13 @@
 
 #include <linux/uaccess.h>
 
+/* add by wanghao  */
+#ifdef CONFIG_SFE_PPP_HEADER
+uint32_t sync_tx_sequence = 0;
+EXPORT_SYMBOL(sync_tx_sequence);
+#endif
+/* add end  */
+
 #define PPTP_DRIVER_VERSION "0.8.5"
 
 #define MAX_CALLID 65535
@@ -244,7 +251,15 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	hdr->call_id     = htons(opt->dst_addr.call_id);
 
 	hdr->flags      |= PPTP_GRE_FLAG_S;
+
+	/* add by wanghao  */
+#ifdef CONFIG_SFE_PPP_HEADER
+	hdr->seq    = htonl(++sync_tx_sequence);
+	opt->seq_sent = sync_tx_sequence;
+#else
 	hdr->seq         = htonl(++opt->seq_sent);
+#endif
+	/* add end  */
 	if (opt->ack_sent != seq_recv)	{
 		/* send ack with this message */
 		hdr->ver |= PPTP_GRE_FLAG_A;
@@ -587,6 +602,12 @@ static int pptp_create(struct net *net, struct socket *sock)
 
 	opt->seq_sent = 0; opt->seq_recv = 0xffffffff;
 	opt->ack_recv = 0; opt->ack_sent = 0xffffffff;
+
+	/* add by wanghao  */
+#ifdef CONFIG_SFE_PPP_HEADER
+	sync_tx_sequence = 0;
+#endif
+	/* add end  */
 
 	error = 0;
 out:

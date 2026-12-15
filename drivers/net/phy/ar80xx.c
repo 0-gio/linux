@@ -31,49 +31,8 @@
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/lockdep.h>
-#include <linux/mdcmdio.h>
 #include "ar80xx.h"
 #include <asm/mach-ath79/ar71xx_regs.h>
-#include <linux/athrs_mac_iomap.h>
-
-#define AR8033_PHY_PROC_NAME "ar8033_phy_status"
-
-static struct proc_dir_entry *ar8033_proc_entry = NULL;
-
-static uint32_t linkup = 0x0;
-
-static int ar8033_phy_proc_read(char *page, char **start, off_t off,
-                               int count, int *eof, void *data)
-{
-	struct phy_device pdev = {0};
-	ar8033_read_status(&pdev);
-
-    return sprintf (page, "%d\n", linkup);
-}
-
-static int ar8033_phy_proc_write(struct file *file, const char *buf,
-                                        unsigned long count, void *data)
-{
-    u_int32_t val = 0;
-
-    	
-
-    return 0;
-}
-
-static void __init ar8033_proc_setup(void)
-{
-	ar8033_proc_entry = create_proc_entry (AR8033_PHY_PROC_NAME, 0644, NULL);
-    if (!ar8033_proc_entry)
-    {
-        printk("Error: Can not create /proc/%s\n", AR8033_PHY_PROC_NAME);
-        return;
-    }
-
-    ar8033_proc_entry->write_proc = ar8033_phy_proc_write;
-    ar8033_proc_entry->read_proc = ar8033_phy_proc_read;    
-}
-
 
 static int
 ar8033_config_init(struct phy_device *pdev)
@@ -87,117 +46,24 @@ ar8033_config_init(struct phy_device *pdev)
 	return 0;
 }
 
-#if 0
-int
+static int
 ar8033_read_status(struct phy_device *pdev)
 {
 	void __iomem *base;
-    uint32_t phy_hw_status = 0x0;
-    uint32_t speed = 0x0;
-	uint32_t duplex = 0x0;
-	uint32_t regval = 0;
 
-
-	/*genphy_read_status(pdev);*/
-
-    smiRead(AR80XX_PHY_ADDR, 0x11, &phy_hw_status);
-
-    speed = (phy_hw_status & (3<<14)) >> 14;
-
-	//printk("phy_hw_status %08x\n", phy_hw_status);
-	switch (speed) {
-		 case 0:
-				 //printk("Checking Speed 10BaseT\n");
-				 pdev->speed = SPEED_10;
-				 break;
-		 case 1:
-				 //printk("Checking Speed 100BaseT\n");
-				 pdev->speed = SPEED_100;
-				 break;
-		 case 2:
-				 //printk("Checking Speed 1000BaseT\n");
-				 pdev->speed = SPEED_1000;
-				 break;
-		 default:
-				 //printk("Checking Speed Unknown\n");
-				 pdev->speed = SPEED_1000;
-				 break;
-	}
-
-	linkup = (phy_hw_status & (1<<10)) >> 10;
-	if (linkup)
-	{
-		//pdev->state = PHY_UP;
-		//pdev->link = linkup;
-	}
-	else
-	{
-		//pdev->state = PHY_DOWN;
-		//pdev->link = linkup;
-	}
-
-	duplex = (phy_hw_status & (1<<13)) >> 13;
-	if (duplex)
-	{
-		//pdev->duplex = DUPLEX_FULL;
-	}
-	else
-	{
-		//pdev->duplex = DUPLEX_HALF;
-	}
-		/*printk("[%s:%d]#linkup %d, pdev->state %d, pdev->link %d; duplex %d, pdev->duplex %d###\n", __FUNCTION__, __LINE__,
-		linkup, pdev->state, pdev->link,duplex,pdev->duplex );*/
-
-	base = ioremap(AR71XX_PLL_BASE, AR71XX_PLL_SIZE);
-
-	if (pdev->speed == SPEED_1000) {
-            ath_gmac_set_mac_if(0x19000000, 1);
-            ath_gmac_reg_rmw_set(0x19000000, ATH_MAC_FIFO_CFG_5, (1 << 19));		
-		__raw_writel( ETH_SGMII_GIGE_SET(1) | ETH_SGMII_CLK_SEL_SET(1),
-			base + ETH_SGMII_ADDRESS_OFFSET);
-	} else if (pdev->speed == SPEED_100) {
-            ath_gmac_set_mac_if(0x19000000, 0);
-            ath_gmac_set_mac_speed(0x19000000, 1);
-            ath_gmac_reg_rmw_clear(0x19000000, ATH_MAC_FIFO_CFG_5, (1 << 19));		
-		__raw_writel( ETH_SGMII_PHASE0_COUNT_SET(1) | ETH_SGMII_PHASE1_COUNT_SET(1),
-			base + ETH_SGMII_ADDRESS_OFFSET);
-	} else {
-            ath_gmac_set_mac_if(0x19000000, 0);
-            ath_gmac_set_mac_speed(0x19000000, 0);
-            ath_gmac_reg_rmw_clear(0x19000000, ATH_MAC_FIFO_CFG_5, (1 << 19));		
-		__raw_writel( ETH_SGMII_PHASE0_COUNT_SET(19) | ETH_SGMII_PHASE1_COUNT_SET(19),
-			base + ETH_SGMII_ADDRESS_OFFSET);
-	}
-	iounmap(base);
-
-	return 0;
-}
-EXPORT_SYMBOL(ar8033_read_status);
-#endif
-
-int
-ar8033_read_status(struct phy_device *pdev)
-{
-	void __iomem *base;
-	
 	genphy_read_status(pdev);
 
 	base = ioremap(AR71XX_PLL_BASE, AR71XX_PLL_SIZE);
 
-	if (pdev->speed == SPEED_1000) 
-	{
+	if (pdev->speed == SPEED_1000) {
 		__raw_writel( ETH_SGMII_GIGE_SET(1) | ETH_SGMII_CLK_SEL_SET(1),
-		base + ETH_SGMII_ADDRESS_OFFSET);
-	} 
-	else if (pdev->speed == SPEED_100) 
-	{	
+			base + ETH_SGMII_ADDRESS_OFFSET);
+	} else if (pdev->speed == SPEED_100) {
 		__raw_writel( ETH_SGMII_PHASE0_COUNT_SET(1) | ETH_SGMII_PHASE1_COUNT_SET(1),
-		base + ETH_SGMII_ADDRESS_OFFSET);
-	}
-	else
-	{
+			base + ETH_SGMII_ADDRESS_OFFSET);
+	} else {
 		__raw_writel( ETH_SGMII_PHASE0_COUNT_SET(19) | ETH_SGMII_PHASE1_COUNT_SET(19),
-		base + ETH_SGMII_ADDRESS_OFFSET);
+			base + ETH_SGMII_ADDRESS_OFFSET);
 	}
 	iounmap(base);
 
@@ -261,9 +127,6 @@ ar80xx_phy_init(void)
 			return ret;
 		}
 	}
-
-	/*ar8033_proc_setup();*/
-	
 	return 0;
 }
 

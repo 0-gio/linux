@@ -182,7 +182,8 @@ void ath79_init_mdio_pdata(unsigned int id, u32 phy_mask)
 	if (ath79_soc == ATH79_SOC_AR9341 ||
 	    ath79_soc == ATH79_SOC_AR9342 ||
 	    ath79_soc == ATH79_SOC_AR9344 ||
-	    ath79_soc == ATH79_SOC_QCA9558)
+	    ath79_soc == ATH79_SOC_QCA9558 ||
+	    ath79_soc == ATH79_SOC_QCN5502)
 		max_id = 1;
 	else
 		max_id = 0;
@@ -197,31 +198,16 @@ void ath79_init_mdio_pdata(unsigned int id, u32 phy_mask)
 	case ATH79_SOC_AR9330:
 	case ATH79_SOC_AR9331:
 	case ATH79_SOC_QCA9531:
-		mdio_dev = &ath79_mdio1_device;
-		mdio_data = &ath79_mdio1_data;
-		break;
 	case ATH79_SOC_QCA956X:
-#ifdef CONFIG_AR80XX_PHY
-		if (id == 0)
-		{
-			mdio_dev = &ath79_mdio0_device;
-			mdio_data = &ath79_mdio0_data;
-		}
-		else
-		{
-			mdio_dev = &ath79_mdio1_device;
-			mdio_data = &ath79_mdio1_data;		
-		}
-#else
 		mdio_dev = &ath79_mdio1_device;
 		mdio_data = &ath79_mdio1_data;
-#endif
 		break;
 
 	case ATH79_SOC_AR9341:
 	case ATH79_SOC_AR9342:
 	case ATH79_SOC_AR9344:
 	case ATH79_SOC_QCA9558:
+	case ATH79_SOC_QCN5502:
 		if (id == 0) {
 			mdio_dev = &ath79_mdio0_device;
 			mdio_data = &ath79_mdio0_data;
@@ -257,14 +243,12 @@ void ath79_init_mdio_pdata(unsigned int id, u32 phy_mask)
 		/* fall through */
 	case ATH79_SOC_AR9331:
 	case ATH79_SOC_QCA9531:
+	case ATH79_SOC_QCA956X:
 		mdio_data->builtin_switch = 1;
 		break;
-	case ATH79_SOC_QCA956X:
-#ifdef CONFIG_AR80XX_PHY		
-		mdio_data->builtin_switch = 0;
-#else
-		mdio_data->builtin_switch = 1;
-#endif
+	case ATH79_SOC_QCN5502:
+		if (id == 1)
+			mdio_data->builtin_switch = 1;
 		break;
 
 	case ATH79_SOC_AR9341:
@@ -378,17 +362,17 @@ static void ar934x_set_speed_ge0(int speed)
 {
 	void __iomem *base;
 	u32 val = ath79_get_eth_pll(0, speed);
-#ifdef CONFIG_AR80XX_PHY	
-	u32 t;
-#endif
 
 	base = ioremap_nocache(AR71XX_PLL_BASE, AR71XX_PLL_SIZE);
-#ifdef CONFIG_AR80XX_PHY
-	t =  __raw_readl(base + QCA956X_PLL_ETH_XMII_CONTROL_REG);
-	__raw_writel(val | t, base + QCA956X_PLL_ETH_XMII_CONTROL_REG);	// WJL : 9563 + 8033
-#else
-	__raw_writel(val, base + AR934X_PLL_ETH_XMII_CONTROL_REG);
-#endif
+	if (ATH79_SOC_QCA9558 == ath79_soc) {
+		/* enhance pll mii control setting */
+		__raw_writel(0, base + QCA955X_PLL_ETH_XMII_CONTROL_REG);
+		mdelay(1000);
+		val |= QCA955X_PLL_ETH_XMII_CONTROL_INVERT;
+		__raw_writel(val, base + QCA955X_PLL_ETH_XMII_CONTROL_REG);
+	} else {
+		__raw_writel(val, base + AR934X_PLL_ETH_XMII_CONTROL_REG);
+	}
 	iounmap(base);
 }
 
@@ -496,7 +480,7 @@ struct platform_device ath79_eth1_device = {
 	},
 };
 
-struct ag71xx_switch_platform_data ath79_switch_data;
+struct ag71xx_switch_platform_data ath79_switch_data = {0, 0, 0};
 
 #define AR71XX_PLL_VAL_1000	0x00110000
 #define AR71XX_PLL_VAL_100	0x00001099
@@ -580,6 +564,7 @@ static void __init ath79_init_eth_pll_data(unsigned int id)
 	case ATH79_SOC_QCA9531:
 	case ATH79_SOC_QCA9558:
 	case ATH79_SOC_QCA956X:
+	case ATH79_SOC_QCN5502:
 		pll_10 = AR934X_PLL_VAL_10;
 		pll_100 = AR934X_PLL_VAL_100;
 		pll_1000 = AR934X_PLL_VAL_1000;
@@ -659,15 +644,11 @@ static int __init ath79_setup_phy_if_mode(unsigned int id,
 		case ATH79_SOC_AR9330:
 		case ATH79_SOC_AR9331:
 		case ATH79_SOC_QCA9531:
-			pdata->phy_if_mode = PHY_INTERFACE_MODE_MII;
-			break;
 		case ATH79_SOC_QCA956X:
-#ifdef CONFIG_AR80XX_PHY			
-			pdata->phy_if_mode = PHY_INTERFACE_MODE_SGMII;	// WJL - 9563 SGMII
-#else
+		case ATH79_SOC_QCN5502:
 			pdata->phy_if_mode = PHY_INTERFACE_MODE_MII;
-#endif
 			break;
+
 		case ATH79_SOC_AR7242:
 			/* FIXME */
 
@@ -736,6 +717,7 @@ static int __init ath79_setup_phy_if_mode(unsigned int id,
 		case ATH79_SOC_AR9344:
 		case ATH79_SOC_QCA9531:
 		case ATH79_SOC_QCA956X:
+		case ATH79_SOC_QCN5502:
 			switch (pdata->phy_if_mode) {
 			case PHY_INTERFACE_MODE_MII:
 			case PHY_INTERFACE_MODE_GMII:
@@ -804,27 +786,6 @@ void __init ath79_setup_ar934x_eth_cfg(u32 mask)
 	__raw_writel(t, base + AR934X_GMAC_REG_ETH_CFG);
 	/* flush write */
 	__raw_readl(base + AR934X_GMAC_REG_ETH_CFG);
-
-	iounmap(base);
-}
-
-void __init ath79_setup_qca956x_eth_cfg(u32 mask)
-{
-	void __iomem *base;
-	u32 t;
-
-	base = ioremap(QCA956X_GMAC_BASE, QCA956X_GMAC_SIZE);
-
-	t = __raw_readl(base + QCA956X_GMAC_REG_ETH_CFG);
-
-	t &= ~(QCA956X_ETH_CFG_SW_ONLY_MODE |
-	       QCA956X_ETH_CFG_SW_PHY_SWAP);
-
-	t |= mask;
-
-	__raw_writel(t, base + QCA956X_GMAC_REG_ETH_CFG);
-	/* flush write */
-	__raw_readl(base + QCA956X_GMAC_REG_ETH_CFG);
 
 	iounmap(base);
 }
@@ -993,13 +954,14 @@ void ath79_init_eth_pdata(unsigned int id)
 		if (!pdata->fifo_cfg1)
 			pdata->fifo_cfg1 = 0x0010ffff;
 		if (!pdata->fifo_cfg2)
-			pdata->fifo_cfg2 = 0x027001aa;
+			pdata->fifo_cfg2 = 0x015500aa;
 		if (!pdata->fifo_cfg3)
 			pdata->fifo_cfg3 = 0x01f00140;
 		break;
 
 	case ATH79_SOC_QCA9531:
 	case ATH79_SOC_QCA956X:
+	case ATH79_SOC_QCN5502:
 		pdata->is_qca956x = 1;
 	case ATH79_SOC_AR9341:
 	case ATH79_SOC_AR9342:
@@ -1023,6 +985,14 @@ void ath79_init_eth_pdata(unsigned int id)
 		}
 
 		pdata->ddr_flush = ath79_ddr_no_flush;
+		if (id == 0 && ((ATH79_SOC_QCA956X == ath79_soc) ||
+				(ATH79_SOC_QCN5502 == ath79_soc))) {
+			pdata->ddr_flush = ath79_ddr_flush_ge0;
+		}
+		else if (id == 1 && ((ATH79_SOC_QCA956X == ath79_soc) ||
+				  (ATH79_SOC_QCN5502 == ath79_soc))) {
+			pdata->ddr_flush = ath79_ddr_flush_ge1;
+		}
 		pdata->has_gbit = 1;
 		pdata->is_ar724x = 1;
 
@@ -1036,6 +1006,20 @@ void ath79_init_eth_pdata(unsigned int id)
 
 	default:
 		BUG();
+	}
+
+	/*
+	 * since some of patchs are applied to this file
+	 * we couldnt use the above switch statement.
+	 * it can be cleaned up later
+	 */
+	if ((id == 0)  && ((ath79_soc == ATH79_SOC_QCA956X) ||
+			(ath79_soc == ATH79_SOC_QCN5502))) {
+		pdata->is_qca9561 = 1;
+	} else if (ath79_soc == ATH79_SOC_QCA9558) {
+		pdata->is_qca955x = 1;
+	} else {
+		pdata->is_qca9561 = 0;
 	}
 
 	switch (pdata->phy_if_mode) {
@@ -1064,6 +1048,7 @@ void ath79_init_eth_pdata(unsigned int id)
 		case ATH79_SOC_AR9342:
 		case ATH79_SOC_AR9344:
 		case ATH79_SOC_QCA9558:
+		case ATH79_SOC_QCN5502:
 			if (id == 0)
 				pdata->mii_bus_dev = &ath79_mdio0_device.dev;
 			else
@@ -1074,17 +1059,8 @@ void ath79_init_eth_pdata(unsigned int id)
 		case ATH79_SOC_AR9330:
 		case ATH79_SOC_AR9331:
 		case ATH79_SOC_QCA9531:
+	    case ATH79_SOC_QCA956X:
 			pdata->mii_bus_dev = &ath79_mdio1_device.dev;
-			break;
-		case ATH79_SOC_QCA956X:
-#ifdef CONFIG_AR80XX_PHY
-			if (id == 0)
-				pdata->mii_bus_dev = &ath79_mdio0_device.dev;
-			else
-				pdata->mii_bus_dev = &ath79_mdio1_device.dev;
-#else
-			pdata->mii_bus_dev = &ath79_mdio1_device.dev;
-#endif
 			break;
 
 		default:

@@ -102,7 +102,8 @@ void __init ath79_register_uart(void)
 	    soc_is_ar934x() ||
 	    soc_is_qca953x() ||
 	    soc_is_qca955x() ||
-        soc_is_qca956x()) {
+	    soc_is_qca956x() ||
+	    soc_is_qcn550x()) {
 		ath79_uart_data[0].uartclk = clk_get_rate(clk);
 		platform_device_register(&ath79_uart_device);
 	} else if (soc_is_ar933x()) {

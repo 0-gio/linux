@@ -172,6 +172,9 @@ extern int fib_table_dump(struct fib_table *table, struct sk_buff *skb,
 			  struct netlink_callback *cb);
 extern int fib_table_flush(struct fib_table *table);
 extern void fib_free_table(struct fib_table *tb);
+#ifdef CONFIG_ATHRS17_HNAT_TPLINK_STATIC_ROUTE_TABLE
+extern void fib_route_scan(struct net *net, uint32_t, uint32_t, void (*update_static_route)(uint32_t, uint32_t, uint32_t));
+#endif
 
 
 

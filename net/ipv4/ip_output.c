@@ -80,7 +80,6 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 #include <linux/tcp.h>
-#include <linux/l2tp.h>
 
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 EXPORT_SYMBOL(sysctl_ip_default_ttl);
@@ -409,21 +408,7 @@ packet_routed:
 			     (skb_shinfo(skb)->gso_segs ?: 1) - 1);
 
 	skb->priority = sk->sk_priority;
-//	skb->mark = sk->sk_mark;
-	/* Forwarding SKBs from PPP interface to ETH interface,(l2tp)
-	 * Lose their marks in this section, but htb's fw filter checks those marks.
-	 */
-	switch(sk->sk_protocol){
-	case IPPROTO_L2TP:
-		break;
-	case IPPROTO_UDP:
-		if(udp_sk(sk)->encap_type == UDP_ENCAP_L2TPINUDP)
-			break;
-	default:
-		skb->mark = sk->sk_mark;
-		break;
-	}
-	
+	skb->mark = sk->sk_mark;
 
 	res = ip_local_out(skb);
 	rcu_read_unlock();

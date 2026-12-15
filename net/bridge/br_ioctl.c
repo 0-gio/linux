@@ -20,9 +20,6 @@
 #include <net/net_namespace.h>
 #include <asm/uaccess.h>
 #include "br_private.h"
-#ifdef CONFIG_BRIDGE_VLAN
-#include "br_vlan.h"
-#endif
 
 /* called with RTNL */
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
@@ -106,31 +103,6 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 	return ret;
 }
 
-#ifdef CONFIG_BRIDGE_VLAN
-
-static int set_vlan_info(struct net_bridge *br, int ifindex, int value, int pos, int type)
-{
-	struct net_device *dev;
-	int ret;
-
-	if (!capable(CAP_NET_ADMIN))
-		return -EPERM;
-
-	dev = __dev_get_by_index(dev_net(br->dev), ifindex);
-	if (dev == NULL)
-		return -EINVAL;
-
-	BR_VLAN_PRINT("value:%d",value);
-
-	spin_lock_bh(&br->lock);
-	ret = br_set_if_vlan(br, dev, value);
-	spin_unlock_bh(&br->lock);
-
-	return ret;
-}
-
-#endif
-
 /*
  * Legacy ioctl's through SIOCDEVPRIVATE
  * This interface is deprecated because it was too difficult to
@@ -148,22 +120,6 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case BRCTL_ADD_IF:
 	case BRCTL_DEL_IF:
 		return add_del_if(br, args[1], args[0] == BRCTL_ADD_IF);
-
-#ifdef CONFIG_BRIDGE_VLAN
-	case BRCTL_SET_IF_VLAN:
-	case BRCTL_SET_IF_TAG:
-		BR_VLAN_PRINT("1:key:%ld br:%s if:%ld arg:%ld pos:%d\n", args[0], rq->ifr_name, args[1], args[2], args[3]);
-		int ret;
-		ret = set_vlan_info(br, args[1], args[2], args[3], args[0]);
-		BR_VLAN_PRINT("return:%d",ret);
-		return ret;
-
-    case BRCTL_SHOW_VLAN:
-        rcu_read_lock();
-		br_show_vlan_map(br);
-        rcu_read_unlock();
-		return 0;
-#endif
 
 	case BRCTL_GET_BRIDGE_INFO:
 	{
@@ -333,8 +289,34 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case BRCTL_GET_FDB_ENTRIES:
 		return get_fdb_entries(br, (void __user *)args[1],
 				       args[2], args[3]);
+
+    case BRCTL_GET_FDB_DST:
+    {
+        struct net_bridge_fdb_entry *fdb;
+        char ifname[IFNAMSIZ];
+        char macaddr[ETH_ALEN];
+        int ret;
+
+        if (copy_from_user(macaddr, (void __user *)args[1], ETH_ALEN))
+            return -EFAULT;
+
+        rcu_read_lock();
+        fdb = __br_fdb_get(br, macaddr);
+        if (fdb && fdb->dst && fdb->dst->dev)
+            strncpy(ifname, fdb->dst->dev->name, IFNAMSIZ);
+        else
+        {
+            rcu_read_unlock();
+            return -EINVAL;
+        }
+
+        rcu_read_unlock();
+        ret = copy_to_user(args[2], ifname, sizeof(ifname)) ? -EFAULT : 0;
+
+        return ret;
+    }
 	}
-	printk("%s %d args[0] %d EOPNOTSUPP\n", __func__, __LINE__, args[0]);
+
 	return -EOPNOTSUPP;
 }
 

@@ -83,7 +83,7 @@ static int __init ath79_use_image_cmdline(void)
 		p++;
 	}
 
-	if (*p == '\0')
+	if (*p == '\0' || !strstr(p, "mtdparts"))
 		return 0;
 
 	if (replace) {
@@ -181,6 +181,12 @@ void __init prom_init(void)
 		}
 	}
 
+#ifdef CONFIG_ATHMEM_USE_FROM_UBOOT
+	env = ath79_prom_find_env(envp, "mem");
+	if (env) {
+		ath79_prom_append_cmdline("mem", env);
+	}
+#endif
 	if (strstr(arcs_cmdline, "board=750Gr3") ||
 	    strstr(arcs_cmdline, "board=2011L"))
 		ath79_prom_append_cmdline("console", "ttyS0,115200");

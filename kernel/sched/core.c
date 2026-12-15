@@ -3145,12 +3145,178 @@ pick_next_task(struct rq *rq)
 /*
  * __schedule() is the main scheduler function.
  */
+
+/* add by wanghao  */
+#define CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+
+
+
+#define MAX_SCHED_HANDLE_TIME		msecs_to_jiffies(50)
+#define MAX_LOAD_RESERVED				15
+#define LOAD_STEP						5
+#define MAX_DECREASE_LOAD_COUNT		10
+#define LOAD_COUNT_INTERVAL			msecs_to_jiffies(2000)
+
+#define printErr(fmt, args...) //printk("\033[1m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+#define printWar(fmt, args...) //printk("\033[4m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+
+extern unsigned long loadReserved;
+
+static unsigned long schedTime = 0;
+
+//static unsigned long timesCount = 0;
+static unsigned long taskJiffies = 0;
+static unsigned long decreaseLoadCountJiffies = 0;
+static int decreaseLoadCount = 0;
+static unsigned int taskSchedCount = 0;
+
+typedef unsigned char uint8;
+struct taskTime
+{
+	struct task_struct *task;
+	unsigned long time;
+	unsigned int count;
+};
+
+struct taskInfo
+{
+	char *name;
+	unsigned long limitTime;
+};
+
+struct taskTime taskList[5] = {{NULL, 0}, {NULL, 0}, {NULL, 0}, {NULL, 0}, {NULL, 0}};
+struct taskInfo taskFilter[5] = {
+		{"pppd", 0},
+		{"uhttpd", 10},
+		{"dnsmasq", 2},
+		{NULL, 0}
+	};
+
+static uint8 doTaskFilter(struct taskTime *ptask)
+{
+	uint8 index = 0;
+
+	if (ptask == NULL || ptask->task == NULL)
+		return 0;
+
+	for (index = 0; taskFilter[index].name != NULL; index++)
+	{
+		if (strncmp(taskFilter[index].name, ptask->task->comm, strlen(taskFilter[index].name)) == 0 
+			&& ptask->time >= taskFilter[index].limitTime)
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+static void storeTaskTime(struct task_struct *task, unsigned long time)
+{
+	uint8 index = 0;
+	uint8 recoverIndex = 0;
+	if (task == NULL)
+		return;
+	/* ignore swapper  */
+	if (task->pid == 0)
+		return;
+
+	for (index = 0; index < 5; index++)
+	{
+		if (taskList[index].task == NULL)
+		{
+			taskList[index].task = task;
+			taskList[index].time = time;
+			taskList[index].count = 1;
+			break;
+		}
+		else if (taskList[index].task == task)
+		{
+			taskList[index].time += time;
+			taskList[index].count += 1;
+			break;
+		}
+	}
+
+	if (index == 5)
+	{
+		for (index = 1; index < 5; index++)
+		{
+			//if (taskList[index].count > taskList[index - 1].count)//if (taskList[index].time < taskList[index - 1].time)
+			if (taskList[index].count < taskList[recoverIndex].count)
+            {
+				recoverIndex = index;
+			}
+		}
+
+		taskList[recoverIndex].task = task;
+		taskList[recoverIndex].time = time;
+		//taskList[index].count = 1;
+        taskList[recoverIndex].count = 1;
+	}
+}
+
+static int getKeytaskIndex()
+{
+	int index = 0;
+	int returnIndex = -1;
+
+	for (index = 0; index < 5; index++)
+	{
+		if (doTaskFilter(&taskList[index]) > 0)
+		{
+			returnIndex = index;
+			break;
+		}
+
+		/* get the busiest task  */
+		/*if (returnIndex == -1 || taskList[index].time > taskList[returnIndex].time)
+		{
+			returnIndex = index;
+		}*/
+	}
+
+	return returnIndex;
+}
+
+static void cleantaskList()
+{
+	uint8 index = 0;
+
+	for (index = 0; index < 5; index++)
+	{
+		taskList[index].task = NULL;
+		taskList[index].time = 0;
+	}
+}
+#endif
+/* add end  */
+
+
 static void __sched __schedule(void)
 {
 	struct task_struct *prev, *next;
 	unsigned long *switch_count;
 	struct rq *rq;
 	int cpu;
+
+	/* add by wanghao  */
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+	if (schedTime == 0)
+	{
+		schedTime = jiffies + MAX_SCHED_HANDLE_TIME;
+	}
+	if (taskJiffies == 0)
+	{
+		taskJiffies = jiffies;
+	}
+	if (decreaseLoadCountJiffies == 0)
+	{
+		decreaseLoadCountJiffies = jiffies + LOAD_COUNT_INTERVAL;
+	}
+#endif
+	/* add end  */
 
 need_resched:
 	preempt_disable();
@@ -3204,6 +3370,76 @@ need_resched:
 		rq->nr_switches++;
 		rq->curr = next;
 		++*switch_count;
+
+		/* add by wanghao  */
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+		int index = -1;
+		storeTaskTime(prev, jiffies - taskJiffies);
+
+		if (time_after(jiffies, schedTime))
+		{
+			index = getKeytaskIndex();
+			if (index >= 0)
+			{
+				decreaseLoadCount = 0;
+				if (loadReserved + LOAD_STEP <= MAX_LOAD_RESERVED)
+				{
+					loadReserved += LOAD_STEP;
+					printErr("loadReserved increase to %d\n", loadReserved);
+				}
+				
+				//if (strcmp(taskList[index].task->comm, "pppd") == 0)
+					printErr("proc is %s pid is %d	time is %u\n", taskList[index].task->comm, taskList[index].task->pid, taskList[index].time);
+			}
+			else
+			{
+				if (time_after(jiffies, decreaseLoadCountJiffies))
+				{
+					decreaseLoadCount++;
+					if (decreaseLoadCount >= MAX_DECREASE_LOAD_COUNT)
+					{
+						decreaseLoadCount = 0;
+						if (loadReserved >= LOAD_STEP)
+						{
+							loadReserved -= LOAD_STEP;
+							printWar("loadReserved decrease to %d\n", loadReserved);
+						}
+					}
+					
+					decreaseLoadCountJiffies = jiffies + LOAD_COUNT_INTERVAL;
+				}
+			}
+
+			/*if (printk_ratelimit())
+			{
+				for (index = 0; index < 5; index++)
+				{
+					if (taskList[index].task != NULL && strcmp(taskList[index].task->comm, "pppd") == 0)
+					{
+						printk("@@@@@@@@task is %s	%d\n", taskList[index].task->comm, taskList[index].count);
+						break;
+					}
+				}
+
+				if (index == 5)
+				{
+					printk("pppd do not get CPU!\n");
+				}
+			}*/
+			
+			cleantaskList();
+			schedTime = jiffies + MAX_SCHED_HANDLE_TIME;
+		}
+		
+		/*if (strcmp(prev->comm, "pppd") == 0)
+		{
+			printk("@@@@@@@@task is %s	%u\n", prev->comm, jiffies - taskJiffies);
+			taskJiffies = jiffies;
+		}*/
+		
+		taskJiffies = jiffies;
+#endif
+		/* add end	*/
 
 		context_switch(rq, prev, next); /* unlocks the rq */
 		/*

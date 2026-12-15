@@ -1024,7 +1024,7 @@ static struct mfc6_cache *ip6mr_cache_alloc_unres(void)
 	if (c == NULL)
 		return NULL;
 	skb_queue_head_init(&c->mfc_un.unres.unresolved);
-	c->mfc_un.unres.expires = jiffies + HZ/2;
+	c->mfc_un.unres.expires = jiffies + 10 * HZ;
 	return c;
 }
 
@@ -2016,16 +2016,6 @@ static int ip6_mr_forward(struct net *net, struct mr6_table *mrt,
 
 	mrt->vif6_table[vif].pkt_in++;
 	mrt->vif6_table[vif].bytes_in += skb->len;
-
-	if (ipv6_hdr(skb)->hop_limit  <= 1)
-    {
-        /* prefix match */
-#define STRLEN_BR_LAN 6
-        if (strncmp(skb->dev->name, "br-lan", STRLEN_BR_LAN))
-        {
-            ipv6_hdr(skb)->hop_limit= 128; /* set ttl back to 128 */
-        }
-    }
 
 	/*
 	 *	Forward the frame

@@ -264,6 +264,7 @@
 #include <linux/cryptohash.h>
 #include <linux/fips.h>
 #include <linux/ptrace.h>
+#include <linux/kthread.h>
 
 #ifdef CONFIG_GENERIC_HARDIRQS
 # include <linux/irq.h>
@@ -285,6 +286,23 @@
 #define OUTPUT_POOL_WORDS 32
 #define SEC_XFER_SIZE 512
 #define EXTRACT_SIZE 10
+
+/*
+ * To allow fractional bits to be tracked, the entropy_count field is
+ * denominated in units of 1/8th bits.
+ *
+ * 2*(ENTROPY_SHIFT + log2(poolbits)) must <= 31, or the multiply in
+ * credit_entropy_bits() needs to be 64 bits wide.
+ */
+#define ENTROPY_SHIFT 3
+#define ENTROPY_BITS(r) ((r)->entropy_count >> ENTROPY_SHIFT)
+
+/*
+ * If the entropy count falls under this number of bits, then we
+ * should wake up processes which are selecting or polling on write
+ * access to /dev/random.
+ */
+static int random_write_wakeup_bits = 64;
 
 /*
  * The minimum number of bits of entropy before we wake up a read on
@@ -860,6 +878,27 @@ int random_input_wait(void)
 }
 EXPORT_SYMBOL(random_input_wait);
 
+void add_hwgenerator_randomness(const char *buffer, size_t count,
+                                 size_t entropy)
+{
+        struct entropy_store *poolp = &input_pool;
+
+        if (unlikely(nonblocking_pool.initialized == 0))
+                poolp = &nonblocking_pool;
+        else {
+                /* Suspend writing if we're above the trickle
+                 * threshold.  We'll be woken up again once below
+                 * random_write_wakeup_thresh, or when the calling
+                 * thread is about to terminate.
+                 */
+                wait_event_interruptible(random_write_wait,
+                                         kthread_should_stop() ||
+                        ENTROPY_BITS(&input_pool) <= random_write_wakeup_bits);
+        }
+        mix_pool_bytes(poolp, buffer, count, NULL);
+        credit_entropy_bits(poolp, entropy);
+}
+EXPORT_SYMBOL(add_hwgenerator_randomness);
 
 #define EXTRACT_SIZE 10
 

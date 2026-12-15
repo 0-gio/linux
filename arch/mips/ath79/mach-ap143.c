@@ -105,13 +105,7 @@ static void __init ap143_gpio_led_setup(void)
 
 static void __init ap143_setup(void)
 {
-    #if (CONFIG_ATH79_ART_FLASH_SIZE ==8)
-        u8 *art = (u8 *) KSEG1ADDR(0x1f7f0000); //8M Flash art date address
-    #elif (CONFIG_ATH79_ART_FLASH_SIZE == 4)
-        u8 *art = (u8 *) KSEG1ADDR(0x1f3f0000); //4M Flash art date address
-    #else 
-        u8 *art = (u8 *) KSEG1ADDR(0x1fff0000); //16M Flash art date address
-    #endif
+	u8 *art = (u8 *) KSEG1ADDR(0x1fff0000);
 
 	ath79_register_m25p80(NULL);
 

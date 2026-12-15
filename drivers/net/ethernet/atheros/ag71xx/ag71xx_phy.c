@@ -13,6 +13,8 @@
 
 #include "ag71xx.h"
 
+//#define QCA_FULLOFFLOAD
+
 static void ag71xx_phy_link_adjust(struct net_device *dev)
 {
 	struct ag71xx *ag = netdev_priv(dev);
@@ -53,13 +55,15 @@ static void ag71xx_phy_link_adjust(struct net_device *dev)
 void ag71xx_phy_start(struct ag71xx *ag)
 {
 	struct ag71xx_platform_data *pdata = ag71xx_get_pdata(ag);
+
 	if (ag->phy_dev) {
 		phy_start(ag->phy_dev);
 	} else if (pdata->switch_data) {
 		ag71xx_ar7240_start(ag);
 	} else {
 		ag->link = 1;
-		ag71xx_link_adjust(ag);
+		if (!pdata->is_qca9561)
+			ag71xx_link_adjust(ag);
 	}
 }
 
@@ -76,9 +80,13 @@ void ag71xx_phy_stop(struct ag71xx *ag)
 	spin_lock_irqsave(&ag->lock, flags);
 	if (ag->link) {
 		ag->link = 0;
-		ag71xx_link_adjust(ag);
+		if (pdata->is_qca9561)	{
+			if (ag->phy_dev)
+				ag->phy_dev->link=0;
+		} else {
+			ag71xx_link_adjust(ag);
+		}
 	}
-
 	spin_unlock_irqrestore(&ag->lock, flags);
 }
 
@@ -204,6 +212,12 @@ static struct mii_bus *dev_to_mii_bus(struct device *dev)
 int __devinit ag71xx_phy_connect(struct ag71xx *ag)
 {
 	struct ag71xx_platform_data *pdata = ag71xx_get_pdata(ag);
+
+#if defined(QCA_FULLOFFLOAD) || defined(CONFIG_AG71XX_FULLOFFLOAD_TARGET)
+	pdata->phy_mask = 0;
+	pdata->speed = SPEED_1000;
+	pdata->duplex = AG71XX_SGMII_FULL_DUPLEX;
+#endif
 
 	if (pdata->mii_bus_dev == NULL ||
 	    pdata->mii_bus_dev->bus == NULL )

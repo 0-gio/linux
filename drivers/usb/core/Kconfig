@@ -148,11 +148,3 @@ config USB_OTG_BLACKLIST_HUB
 	  and software costs by not supporting external hubs.  So
 	  are "Embedded Hosts" that don't offer OTG support.
 
-config USB_PRINTER_IDENTIFY
-	bool "Identify whether the USB device is a printer"
-	depends on USB
-	help
-	  If you say Y here, then USB core will identify whether 
-	  the USB device plugged is a printer. If not printer,
-	  does not match Kcodes NetUSB driver.
-	

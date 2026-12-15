@@ -497,14 +497,14 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 	po = get_item(pn, ph->sid, eth_hdr(skb)->h_source, dev->ifindex);
 	if (po) {
 		struct sock *sk = sk_pppox(po);
+
 		/* send PADT to pppd to alert server has down 
-		 * added by zhangwenkai, 2017.8.15
- 		 */
-		if (sk->sk_state & PPPOX_BOUND) {
+		 * added by zhangwenkai ,2017.8.15
+		 */
+		if (sk->sk_state & PPPOX_BOUND){
 			ppp_input(&po->chan, skb);
 			need_drop = 0;
 		}
-
 		bh_lock_sock(sk);
 
 		/* If the user has locked the socket, just ignore

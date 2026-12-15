@@ -26,6 +26,10 @@
 
 #include "br_private.h"
 
+/* Hook for external forwarding logic */
+br_port_dev_get_hook_t __rcu *br_port_dev_get_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_port_dev_get_hook);
+
 /*
  * Determine initial path cost based on speed.
  * using recommendations from 802.1d standard
@@ -223,9 +227,6 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->flags = 0;
 	br_init_port(p);
 	p->state = BR_STATE_DISABLED;
-#ifdef CONFIG_BRIDGE_VLAN
-	p->vlan_id = 0;
-#endif
 	br_stp_port_timer_init(p);
 	br_multicast_add_port(p);
 
@@ -466,38 +467,57 @@ void __net_exit br_net_exit(struct net *net)
  *
  * NOTE: Return NULL if given dev is not a bridge or the mac has no associated port
  */
-struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr)
+struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
+								   struct sk_buff *skb, unsigned int cookie)
 {
 	struct net_bridge_fdb_entry *fdbe;
 	struct net_bridge *br;
-	struct net_device *pdev;
+	struct net_device *netdev = NULL;
 
 	/*
 	 * Is this a bridge?
 	 */
-	if (!(dev->priv_flags & IFF_EBRIDGE)) {
+	if (!(dev->priv_flags & IFF_EBRIDGE))
 		return NULL;
-	}
 
-	/*
-	 * Lookup the fdb entry
-	 */
-	br = netdev_priv(dev);
 	rcu_read_lock();
-	fdbe = __br_fdb_get(br, addr);
-	if (!fdbe) {
-		rcu_read_unlock();
-		return NULL;
+
+	/*
+	 * If the hook exists and the skb isn't NULL, try and get the port
+	 */
+	if (skb) {
+		br_port_dev_get_hook_t *port_dev_get_hook;
+		port_dev_get_hook = rcu_dereference(br_port_dev_get_hook);
+		if (port_dev_get_hook) {
+			struct net_bridge_port *pdst =
+				__br_get(port_dev_get_hook, NULL, dev, skb,
+					 addr, cookie);
+			if (pdst) {
+				dev_hold(pdst->dev);
+				netdev = pdst->dev;
+				goto out;
+			}
+		}
 	}
 
 	/*
-	 * Get reference to the port dev
+	 * Either there is no hook, or can't
+	 * determine the port to use - fall back to using FDB
 	 */
-	pdev = fdbe->dst->dev;
-	dev_hold(pdev);
-	rcu_read_unlock();
 
-	return pdev;
+	br = netdev_priv(dev);
+
+	/*
+	 * Lookup the fdb entry and get reference to the port dev
+	 */
+	fdbe = __br_fdb_get(br, addr);
+	if (fdbe && fdbe->dst) {
+		netdev = fdbe->dst->dev; /* port device */
+		dev_hold(netdev);
+	}
+out:
+	rcu_read_unlock();
+	return netdev;
 }
 EXPORT_SYMBOL_GPL(br_port_dev_get);
 

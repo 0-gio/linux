@@ -197,10 +197,6 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	.ndisc_mbit = -1,
-	.ndisc_obit = -1,
-#endif
 	.default_gateway = "",
 };
 
@@ -236,11 +232,6 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
-
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	.ndisc_mbit = -1,
-	.ndisc_obit = -1,
-#endif
 	/*  by Huangwenzhong, 03Apr14 */
 #if 1
 	.slaac_addr = "",
@@ -3939,10 +3930,6 @@ static inline void ipv6_store_devconf(struct ipv6_devconf *cnf,
 	array[DEVCONF_DISABLE_IPV6] = cnf->disable_ipv6;
 	array[DEVCONF_ACCEPT_DAD] = cnf->accept_dad;
 	array[DEVCONF_FORCE_TLLAO] = cnf->force_tllao;
-#ifdef IPV6_EXPORT_NDISC_MOBIT	
-	array[DEVCONF_NDISC_MBIT] = cnf->ndisc_mbit;
-	array[DEVCONF_NDISC_OBIT] = cnf->ndisc_obit;
-#endif
 }
 
 static inline size_t inet6_ifla6_size(void)
@@ -4613,22 +4600,6 @@ static struct addrconf_sysctl_table
 			.mode           = 0644,
 			.proc_handler   = proc_dointvec
 		},
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-		{
-			.procname   =	"ndisc_mbit",
-			.data 		=	&ipv6_devconf.ndisc_mbit,
-			.maxlen 	=	sizeof(int),
-			.mode 		= 	0644,
-			.proc_handler 	= proc_dointvec
-		},
-		{
-			.procname   =	"ndisc_obit",
-			.data 		=	&ipv6_devconf.ndisc_obit,
-			.maxlen 	=	sizeof(int),
-			.mode 		= 	0644,
-			.proc_handler 	= proc_dointvec
-		},
-#endif	
 #if 1	/*  by Huangwenzhong, 03Apr14 */
 		{
 			//.ctl_name =	CTL_UNNUMBERED,

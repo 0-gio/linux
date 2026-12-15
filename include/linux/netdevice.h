@@ -1061,6 +1061,10 @@ struct net_device {
 	/* Interface index. Unique device identifier	*/
 	int			ifindex;
 	int			iflink;
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL    
+	int 		br_port_index;
+#endif
+	int 		br_port_group;
 
 	struct net_device_stats	stats;
 	atomic_long_t		rx_dropped; /* dropped packets by core network
@@ -1542,6 +1546,12 @@ struct packet_type {
 #define NETDEV_RELEASE		0x0012
 #define NETDEV_NOTIFY_PEERS	0x0013
 #define NETDEV_JOIN		0x0014
+#define NETDEV_CHANGEUPPER	0x0015
+#define NETDEV_RESEND_IGMP	0x0016
+#define NETDEV_PRECHANGEMTU	0x0017 /* notify before mtu change happened */
+#define NETDEV_BR_JOIN		0x0018
+#define NETDEV_BR_LEAVE		0x0019
+
 
 extern int register_netdevice_notifier(struct notifier_block *nb);
 extern int unregister_netdevice_notifier(struct notifier_block *nb);

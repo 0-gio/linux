@@ -150,7 +150,8 @@ int ath79_gpio_direction_select(unsigned gpio, bool oe)
 	bool ieq_1 = (soc_is_ar934x() ||
 			soc_is_qca953x() ||
 			soc_is_qca955x() ||
-			soc_is_qca956x());
+			soc_is_qca956x() ||
+			soc_is_qcn550x());
 
 	if (gpio >= ath79_gpio_count)
 		return -1;
@@ -187,7 +188,8 @@ static void __iomem *ath79_gpio_get_function_reg(void)
 	    soc_is_ar913x() ||
 	    soc_is_ar933x())
 		reg = AR71XX_GPIO_REG_FUNC;
-	else if (soc_is_ar934x() || soc_is_qca953x() || soc_is_qca956x())
+	else if (soc_is_ar934x() || soc_is_qca953x() || soc_is_qca956x() ||
+			soc_is_qcn550x())
 		reg = AR934X_GPIO_REG_FUNC;
 	else
 		BUG();
@@ -272,7 +274,8 @@ void __init ath79_gpio_output_select(unsigned gpio, u8 val)
 	unsigned int reg;
 	u32 t, s;
 
-	BUG_ON(!soc_is_ar934x() && !soc_is_qca953x() && !soc_is_qca956x());
+	BUG_ON(!soc_is_ar934x() && !soc_is_qca953x() && !soc_is_qca956x() &&
+			!soc_is_qcn550x());
 
 	if (gpio >= ath79_gpio_count)
 		return;
@@ -444,13 +447,15 @@ void __init ath79_gpio_init(void)
 		ath79_gpio_count = QCA955X_GPIO_COUNT;
 	else if (soc_is_qca956x())
 		ath79_gpio_count = QCA956X_GPIO_COUNT;
+	else if (soc_is_qcn550x())
+		ath79_gpio_count = QCN550X_GPIO_COUNT;
 	else
 		BUG();
 
 	ath79_gpio_base = ioremap_nocache(AR71XX_GPIO_BASE, AR71XX_GPIO_SIZE);
 	ath79_gpio_chip.ngpio = ath79_gpio_count;
 	if (soc_is_ar934x() || soc_is_qca953x() || soc_is_qca955x() ||
-	    soc_is_qca956x()) {
+	    soc_is_qca956x() || soc_is_qcn550x()) {
 		ath79_gpio_chip.direction_input = ar934x_gpio_direction_input;
 		ath79_gpio_chip.direction_output = ar934x_gpio_direction_output;
 	}

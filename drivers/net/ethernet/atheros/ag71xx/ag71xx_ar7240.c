@@ -38,7 +38,7 @@
 #define AR7240_FLOOD_MASK_UNICAST_TO_CPU	BIT(0)
 
 #define AR7240_REG_GLOBAL_CTRL		0x30
-#define AR7240_GLOBAL_CTRL_MTU_M	BITM(12)
+#define AR7240_GLOBAL_CTRL_MTU_M	BITM(14)
 
 #define AR7240_REG_VTU			0x0040
 #define   AR7240_VTU_OP			BITM(3)
@@ -112,11 +112,9 @@
 #define AR7240_PORT_STATUS_TXFLOW	BIT(4)
 #define AR7240_PORT_STATUS_RXFLOW	BIT(5)
 #define AR7240_PORT_STATUS_DUPLEX	BIT(6)
-#define AR7240_PORT_STATUS_TXH_FLOW_EN	BIT(7)
 #define AR7240_PORT_STATUS_LINK_UP	BIT(8)
 #define AR7240_PORT_STATUS_LINK_AUTO	BIT(9)
 #define AR7240_PORT_STATUS_LINK_PAUSE	BIT(10)
-#define AR7240_PORT_STATUS_FLOW_LINK_EN	BIT(12)
 
 #define AR7240_REG_PORT_CTRL(_port)	(AR7240_REG_PORT_BASE((_port)) + 0x04)
 #define AR7240_PORT_CTRL_STATE_M	BITM(3)
@@ -198,6 +196,9 @@
 
 #define AR7240_PHY_ID1		0x004d
 #define AR7240_PHY_ID2		0xd041
+
+#define AR7240_PHY_SYS_CTRL_MODE	0x5
+#define AR7240_PHY_CLASS_MODE		BIT(1)
 
 #define AR934X_PHY_ID1		0x004d
 #define AR934X_PHY_ID2		0xd042
@@ -639,6 +640,9 @@ static int ar7240sw_reset(struct ar7240sw *as)
 	struct mii_bus *mii = as->mii_bus;
 	int ret;
 	int i;
+	u8 mask;
+
+	mask = ~as->swdata->phy_poll_mask;
 
 	/* Set all ports to disabled state. */
 	for (i = 0; i < AR7240_NUM_PORTS; i++)
@@ -656,13 +660,26 @@ static int ar7240sw_reset(struct ar7240sw *as)
 
 	/* setup PHYs */
 	for (i = 0; i < AR7240_NUM_PHYS; i++) {
+		if (!(mask & BIT(i)))
+			continue;
 		ar7240sw_phy_write(mii, i, MII_ADVERTISE,
 				   ADVERTISE_ALL | ADVERTISE_PAUSE_CAP |
 				   ADVERTISE_PAUSE_ASYM);
 		ar7240sw_phy_write(mii, i, MII_BMCR,
-				   BMCR_PDOWN);
+				   BMCR_RESET | BMCR_ANENABLE);
 	}
 	msleep(1000);
+
+	/* set up class mode */
+        if (as->swdata->phy_classab_en) {
+                u16 val;
+                for (i = 0; i < AR7240_NUM_PHYS; i++) {
+                        ar7240sw_phy_write(mii, i, 0x1d, AR7240_PHY_SYS_CTRL_MODE);
+                        val = ar7240sw_phy_read(mii, i, 0x1e);
+                        val &= ~(AR7240_PHY_CLASS_MODE);
+                        ar7240sw_phy_write(mii, i, 0x1e, val);
+                }
+        }
 
 	ar7240sw_setup(as);
 	return ret;
@@ -687,10 +704,7 @@ static void ar7240sw_setup_port(struct ar7240sw *as, unsigned port, u8 portmask)
 				   AR7240_PORT_STATUS_DUPLEX);
 	} else {
 		ar7240sw_reg_write(mii, AR7240_REG_PORT_STATUS(port),
-				   AR7240_PORT_STATUS_LINK_AUTO |
-				   AR7240_PORT_STATUS_TXH_FLOW_EN |
-				   AR7240_PORT_STATUS_TXFLOW |
-				   AR7240_PORT_STATUS_RXFLOW);
+				   AR7240_PORT_STATUS_LINK_AUTO);
 	}
 
 	/* Set the default VID for this port */
@@ -1226,7 +1240,27 @@ err_free:
 	return NULL;
 }
 
-static void link_function(struct work_struct *work) {
+static u16 ar7240_phy_link[AR7240_NUM_PHYS] = {0};
+static u16 ar7240_phy_speed[AR7240_NUM_PHYS] = {0};
+static u16 ar7240_phy_duplex[AR7240_NUM_PHYS] = {0};
+static port_link_notify_func ar7240_port_link_callback;
+void ar7240_port_link_notify_register(port_link_notify_func func)
+{
+	u32 phy_id = 0;
+
+	ar7240_port_link_callback = func;
+	for (phy_id = 0; phy_id < AR7240_NUM_PHYS; phy_id++) {
+		if (ar7240_phy_link[phy_id])
+			(*func)(phy_id + 1,
+				ar7240_phy_link[phy_id],
+				ar7240_phy_speed[phy_id],
+				ar7240_phy_duplex[phy_id]);
+	}
+}
+EXPORT_SYMBOL(ar7240_port_link_notify_register);
+
+static void link_function(struct work_struct *work)
+{
 	struct ag71xx *ag = container_of(work, struct ag71xx, link_work.work);
 	struct ar7240sw *as = ag->phy_priv;
 	unsigned long flags;
@@ -1237,14 +1271,27 @@ static void link_function(struct work_struct *work) {
 	mask = ~as->swdata->phy_poll_mask;
 	for (i = 0; i < AR7240_NUM_PHYS; i++) {
 		int link;
-
+		u16 phy_status, speed, duplex;
 		if (!(mask & BIT(i)))
 			continue;
 
-		link = ar7240sw_phy_read(ag->mii_bus, i, MII_BMSR);
-		if (link & BMSR_LSTATUS) {
+		phy_status = ar7240sw_phy_read(ag->mii_bus,
+					       i, MII_PHY_SPEC_STATUS);
+		link = (phy_status & MII_PHY_LINK_STATUS) ? 1 : 0;
+		if (link) {
 			status = 1;
 			link_up_count++;
+		}
+		if (link != ar7240_phy_link[i]) {
+			speed = (phy_status >> 14) & 0x3;
+			duplex = (phy_status >> 13) & 0x1;
+			ar7240_phy_link[i] = link;
+			ar7240_phy_speed[i] = speed;
+			ar7240_phy_duplex[i] = duplex;
+			if (ar7240_port_link_callback)
+				(*ar7240_port_link_callback)(i + 1,
+							     link,
+							     speed, duplex);
 		}
 	}
 

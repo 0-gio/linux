@@ -27,6 +27,12 @@
 #include <linux/of_platform.h>
 #endif
 
+#include <linux/ath79_wlan.h>
+
+#ifdef ATH79_WLAN_FW_DUMP
+void *ath79_wlan_fw_dump_addr;
+#endif
+
 static u8 ath79_wmac_mac[ETH_ALEN];
 
 struct ath9k_platform_data ath79_wmac_data = {
@@ -52,6 +58,36 @@ static struct platform_device ath79_wmac_device = {
 		.platform_data = &ath79_wmac_data,
 	},
 };
+
+#ifdef ATH79_WLAN_FW_DUMP
+int ath79_get_wlan_fw_dump_buffer (void** dump_buff, u32 *buff_size)
+{
+	int ret=0;
+
+	if (ath79_wlan_fw_dump_addr) {
+		*dump_buff = ath79_wlan_fw_dump_addr;
+		*buff_size = ATH79_FW_DUMP_MEM_SIZE;
+	} else {
+		*dump_buff = NULL;
+		*buff_size = 0;
+		ret = -1;
+	}
+	return ret;
+}
+EXPORT_SYMBOL(ath79_get_wlan_fw_dump_buffer);
+EXPORT_SYMBOL(ath79_wlan_fw_dump_addr);
+
+static void ath79_init_wlan_fw_dump_buffer (void)
+{
+	ath79_wlan_fw_dump_addr = kmalloc(ATH79_FW_DUMP_MEM_SIZE, GFP_ATOMIC);
+	if (ath79_wlan_fw_dump_addr)
+		printk("\nWLAN firmware dump buffer allocation of %d bytes @ address 0x%p- SUCCESS !!!",
+		ATH79_FW_DUMP_MEM_SIZE, (void*)ath79_wlan_fw_dump_addr);
+	else
+		printk("\nWLAN firmware dump buffer allocation-FAILED!!!");
+
+}
+#endif
 
 static void __init ar913x_wmac_setup(void)
 {
@@ -193,6 +229,24 @@ static void qca956x_wmac_setup(void)
 
 	t = ath79_reset_rr(QCA956X_RESET_REG_BOOTSTRAP);
 	if (t & QCA956X_BOOTSTRAP_REF_CLK_40)
+		ath79_wmac_data.is_clk_25mhz = false;
+	else
+		ath79_wmac_data.is_clk_25mhz = true;
+}
+
+static void qcn550x_wmac_setup(void)
+{
+	u32 t;
+
+	ath79_wmac_device.name = "qcn550x_wmac";
+
+	ath79_wmac_resources[0].start = QCN550X_WMAC_BASE;
+	ath79_wmac_resources[0].end = QCN550X_WMAC_BASE + QCN550X_WMAC_SIZE - 1;
+	ath79_wmac_resources[1].start = ATH79_IP2_IRQ(1);
+	ath79_wmac_resources[1].end = ATH79_IP2_IRQ(1);
+
+	t = ath79_reset_rr(QCN550X_RESET_REG_BOOTSTRAP);
+	if (t & QCN550X_BOOTSTRAP_REF_CLK_40)
 		ath79_wmac_data.is_clk_25mhz = false;
 	else
 		ath79_wmac_data.is_clk_25mhz = true;
@@ -358,6 +412,8 @@ void ath79_init_wmac_pdata(u8 *cal_data, u8 *mac_addr)
 		qca955x_wmac_setup();
 	else if (soc_is_qca956x())
 		qca956x_wmac_setup();
+	else if (soc_is_qcn550x())
+		qcn550x_wmac_setup();
 	else
 		BUG();
 
@@ -386,4 +442,8 @@ void __init ath79_register_wmac(u8 *cal_data, u8 *mac_addr)
 {
 	ath79_init_wmac_pdata(cal_data, mac_addr);
 	platform_device_register(&ath79_wmac_device);
+#ifdef ATH79_WLAN_FW_DUMP
+	ath79_init_wlan_fw_dump_buffer();
+#endif
+
 }

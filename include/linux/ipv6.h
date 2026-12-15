@@ -9,9 +9,6 @@
 
 #define IPV6_MIN_MTU	1280
 
-#ifndef IPV6_EXPORT_NDISC_MOBIT
-#define IPV6_EXPORT_NDISC_MOBIT
-#endif
 /*
  *	Advanced API
  *	source interface/address selection, source routing, etc...
@@ -175,10 +172,6 @@ struct ipv6_devconf {
 	__s32		disable_ipv6;
 	__s32		accept_dad;
 	__s32		force_tllao;
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	__s32		ndisc_mbit;
-	__s32		ndisc_obit;
-#endif
 #if 1/*  by Huangwenzhong, 03Apr14 */
 	__u8		slaac_addr[128];
 #endif
@@ -224,10 +217,6 @@ enum {
 	DEVCONF_DISABLE_IPV6,
 	DEVCONF_ACCEPT_DAD,
 	DEVCONF_FORCE_TLLAO,
-#ifdef IPV6_EXPORT_NDISC_MOBIT
-	DEVCONF_NDISC_MBIT,
-	DEVCONF_NDISC_OBIT,
-#endif
 	DEVCONF_SLAAC_ADDR,
 	DEVCONF_DEFAULT_GATEWAY,
 	DEVCONF_MAX

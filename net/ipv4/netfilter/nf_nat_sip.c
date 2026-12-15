@@ -74,13 +74,12 @@ static int map_addr(struct sk_buff *skb, unsigned int dataoff,
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
 	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
-	struct nf_conn_help *help = nfct_help(ct);
 	char buffer[sizeof("nnn.nnn.nnn.nnn:nnnnn")];
 	unsigned int buflen;
 	__be32 newaddr;
 	__be16 newport;
 
-	if (ct->tuplehash[dir].tuple.src.u3.ip == addr->ip) {
+	/*if (ct->tuplehash[dir].tuple.src.u3.ip == addr->ip) {
 		newaddr = ct->tuplehash[!dir].tuple.dst.u3.ip;
 		if(ct->tuplehash[dir].tuple.src.u.udp.port == port)
 			newport = ct->tuplehash[!dir].tuple.dst.u.udp.port;
@@ -89,12 +88,26 @@ static int map_addr(struct sk_buff *skb, unsigned int dataoff,
 	} else if (ct->tuplehash[dir].tuple.dst.u3.ip == addr->ip ) {
 		newaddr = ct->tuplehash[!dir].tuple.src.u3.ip;
 		if(ct->tuplehash[dir].tuple.dst.u.udp.port == port)
-			newport = help->help.ct_sip_info.forced_dport ? :
-			  ct->tuplehash[!dir].tuple.src.u.udp.port;
+			newport = ct->tuplehash[!dir].tuple.src.u.udp.port;
 		else
 			newport = ct->tuplehash[dir].tuple.dst.u.udp.port;
 	} else
-		return 1;
+		return 1;*/
+
+        if (ct->tuplehash[dir].tuple.src.u3.ip == addr->ip) {
+                newaddr = ct->tuplehash[!dir].tuple.dst.u3.ip;
+                if(ct->tuplehash[dir].tuple.src.u.udp.port == port)
+                        newport = ct->tuplehash[!dir].tuple.dst.u.udp.port;
+                else
+                        newport = ct->tuplehash[dir].tuple.src.u.udp.port;
+        } else if (ct->tuplehash[dir].tuple.dst.u3.ip == addr->ip ) {
+                newaddr = ct->tuplehash[!dir].tuple.src.u3.ip;
+                if(ct->tuplehash[dir].tuple.dst.u.udp.port == port)
+                        newport = ct->tuplehash[!dir].tuple.src.u.udp.port;
+                else
+                        newport = ct->tuplehash[dir].tuple.dst.u.udp.port;
+        } else
+                return 1;
 
 	if (newaddr == addr->ip && newport == port)
 		return 1;
@@ -359,6 +372,56 @@ err:
 	return NF_DROP;
 }
 
+static void ip_nat_sip_response_expected(struct nf_conn *ct,
+                                struct nf_conntrack_expect *exp)
+{
+        struct nf_nat_ipv4_range range;
+
+        /* This must be a fresh one. */
+        BUG_ON(ct->status & IPS_NAT_DONE_MASK);
+
+        /* SNAT. */
+        range.flags = (NF_NAT_RANGE_MAP_IPS | NF_NAT_RANGE_PROTO_SPECIFIED);
+        range.min_ip = range.max_ip = exp->saved_ip;
+        range.min = range.max = exp->saved_proto;
+
+//      printk("%s()  SNAT %u.%u.%u.%u:%u\n", __FUNCTION__, NIPQUAD(range.min_ip), proto.udp.port);
+
+        nf_nat_setup_info(ct, &range, NF_NAT_MANIP_SRC);
+}
+
+static unsigned int ip_nat_sip_response_expect(struct sk_buff *skb,
+                                      const char **dptr, unsigned int *datalen,
+                                      struct nf_conntrack_expect *exp)
+{
+        enum ip_conntrack_info ctinfo;
+        struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
+        enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+        __be32 newip;
+        u_int16_t port;
+        int ret;
+
+        /* Connection will come from reply */
+        if (ct->tuplehash[dir].tuple.src.u3.ip == ct->tuplehash[!dir].tuple.dst.u3.ip)
+        {
+                newip = ct->tuplehash[dir].tuple.dst.u3.ip;
+                port = ct->tuplehash[dir].tuple.dst.u.udp.port;
+        }
+        else
+        {
+                newip = ct->tuplehash[!dir].tuple.dst.u3.ip;
+                port = ct->tuplehash[!dir].tuple.dst.u.udp.port;
+        }
+
+        exp->saved_ip = newip;
+        exp->saved_proto.udp.port = port;
+        exp->expectfn = ip_nat_sip_response_expected;
+
+        ret = nf_ct_expect_related(exp);
+
+        return ret;
+}
+
 static int mangle_content_len(struct sk_buff *skb, unsigned int dataoff,
 			      const char **dptr, unsigned int *datalen)
 {
@@ -564,6 +627,7 @@ static void __exit nf_nat_sip_fini(void)
 	RCU_INIT_POINTER(nf_nat_sdp_port_hook, NULL);
 	RCU_INIT_POINTER(nf_nat_sdp_session_hook, NULL);
 	RCU_INIT_POINTER(nf_nat_sdp_media_hook, NULL);
+        RCU_INIT_POINTER(nf_nat_sip_response_expect_hook, NULL);
 	synchronize_rcu();
 }
 
@@ -576,6 +640,7 @@ static int __init nf_nat_sip_init(void)
 	BUG_ON(nf_nat_sdp_port_hook != NULL);
 	BUG_ON(nf_nat_sdp_session_hook != NULL);
 	BUG_ON(nf_nat_sdp_media_hook != NULL);
+        BUG_ON(nf_nat_sip_response_expect_hook != NULL);
 	RCU_INIT_POINTER(nf_nat_sip_hook, ip_nat_sip);
 	RCU_INIT_POINTER(nf_nat_sip_seq_adjust_hook, ip_nat_sip_seq_adjust);
 	RCU_INIT_POINTER(nf_nat_sip_expect_hook, ip_nat_sip_expect);
@@ -583,6 +648,7 @@ static int __init nf_nat_sip_init(void)
 	RCU_INIT_POINTER(nf_nat_sdp_port_hook, ip_nat_sdp_port);
 	RCU_INIT_POINTER(nf_nat_sdp_session_hook, ip_nat_sdp_session);
 	RCU_INIT_POINTER(nf_nat_sdp_media_hook, ip_nat_sdp_media);
+        RCU_INIT_POINTER(nf_nat_sip_response_expect_hook, ip_nat_sip_response_expect);
 	return 0;
 }
 

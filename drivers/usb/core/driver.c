@@ -294,15 +294,11 @@ static int usb_probe_interface(struct device *dev)
 		return error;
 	}
 
-	printk("start to travle driver's id table\n");
-
 	id = usb_match_id(intf, driver->id_table);
 	if (!id)
 		id = usb_match_dynamic_id(intf, driver);
 	if (!id)
 		return error;
-
-	printk(" usb_match_id returned, %x : %x  :%u\n", id->idVendor, id->idProduct, id->driver_info);
 
 	dev_dbg(dev, "%s - got id\n", __func__);
 
@@ -329,8 +325,6 @@ static int usb_probe_interface(struct device *dev)
 			goto err;
 		intf->needs_altsetting0 = 0;
 	}
-
-	printk("start to call driver's probe\n");
 
 	error = driver->probe(intf, id);
 	if (error)
@@ -576,8 +570,7 @@ int usb_match_one_id(struct usb_interface *interface,
 			!(id->match_flags & USB_DEVICE_ID_MATCH_VENDOR) &&
 			(id->match_flags & (USB_DEVICE_ID_MATCH_INT_CLASS |
 				USB_DEVICE_ID_MATCH_INT_SUBCLASS |
-				USB_DEVICE_ID_MATCH_INT_PROTOCOL |
-				USB_DEVICE_ID_MATCH_INT_NUMBER)))
+				USB_DEVICE_ID_MATCH_INT_PROTOCOL)))
 		return 0;
 
 	if ((id->match_flags & USB_DEVICE_ID_MATCH_INT_CLASS) &&
@@ -590,10 +583,6 @@ int usb_match_one_id(struct usb_interface *interface,
 
 	if ((id->match_flags & USB_DEVICE_ID_MATCH_INT_PROTOCOL) &&
 	    (id->bInterfaceProtocol != intf->desc.bInterfaceProtocol))
-		return 0;
-
-	if ((id->match_flags & USB_DEVICE_ID_MATCH_INT_NUMBER) &&
-	    (id->bInterfaceNumber != intf->desc.bInterfaceNumber))
 		return 0;
 
 	return 1;
@@ -693,66 +682,6 @@ const struct usb_device_id *usb_match_id(struct usb_interface *interface,
 }
 EXPORT_SYMBOL_GPL(usb_match_id);
 
-
-#ifdef	CONFIG_USB_PRINTER_IDENTIFY
-static int usb_printer_match(struct usb_interface *intf, struct usb_driver *usb_drv)
-{
-#define NOT_PRINTER_LIST_LEN 0x40
-
-	static unsigned int not_printer_list[NOT_PRINTER_LIST_LEN] = {0};
-	
-	struct usb_device *usb_dev;
-	struct usb_host_config *config = NULL;
-	__u8 intf_class;
-	int i = 0, j = 0;
-	
-
-	if (intf->cur_altsetting && intf->cur_altsetting->desc.bInterfaceClass == USB_CLASS_PRINTER)
-	{
-		printk("Just Printer!\n");
-		return 1;
-	}
-
-	usb_dev = interface_to_usbdev(intf);
-	//printk("(intf.vendor, usb_drv.name) == (0x%x, %s)\n", usb_dev->descriptor.idVendor, usb_drv->name);
-
-	for (j = 0; not_printer_list[j] != 0 && j < NOT_PRINTER_LIST_LEN; j++)
-	{
-		if (not_printer_list[j] == usb_dev->descriptor.idVendor)
-		{
-			//printk("Not Printer in not_printer_list!\n");
-			return 0;
-		}
-	}
-
-	config = usb_dev->actconfig;
-	if (!config)
-		return 1;
-
-	for (i = 0; i < config->desc.bNumInterfaces; i++)
-	{
-		intf_class = config->interface[i]->cur_altsetting->desc.bInterfaceClass;
-		//printk("This_USB_Device %s contains intClass 0x%02x\n", usb_dev->devpath, intf_class);
-		
-		if (intf_class == USB_CLASS_MASS_STORAGE || intf_class == USB_CLASS_COMM
-			|| intf_class == USB_CLASS_CDC_DATA )
-		{
-			if (j < NOT_PRINTER_LIST_LEN - 0x01)
-			{
-				not_printer_list[j] = usb_dev->descriptor.idVendor;
-				not_printer_list[++j] = 0;
-			}
-			printk("Just Not Printer!\n");
-			return 0;
-		}
-	}
-
-	return 1;
-#undef NOT_PRINTER_LIST_LEN
-}
-#endif		/* CONFIG_USB_PRINTER_IDENTIFY */
-
-
 static int usb_device_match(struct device *dev, struct device_driver *drv)
 {
 	/* devices and interfaces are handled separately */
@@ -776,13 +705,6 @@ static int usb_device_match(struct device *dev, struct device_driver *drv)
 
 		intf = to_usb_interface(dev);
 		usb_drv = to_usb_driver(drv);
-	
-#ifdef	CONFIG_USB_PRINTER_IDENTIFY
-		if (strstr(usb_drv->name, "NetUSB") && !usb_printer_match(intf, usb_drv))
-		{
-			return 0;
-		}
-#endif	/* CONFIG_USB_PRINTER_IDENTIFY */
 
 		id = usb_match_id(intf, usb_drv->id_table);
 		if (id)

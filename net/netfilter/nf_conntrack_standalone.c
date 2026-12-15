@@ -269,6 +269,10 @@ static int ct_open(struct inode *inode, struct file *file)
 
 static int kill_all(struct nf_conn *i, void *data)
 {
+#ifdef CONFIG_ATHRS17_HNAT
+	if (i->in_hnat)
+		return 0;
+#endif
     return 1;
 }
 

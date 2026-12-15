@@ -285,6 +285,14 @@ static void __init qca956x_usb_setup(u32 id)
 	}
 }
 
+static void __init qcn550x_usb_setup(void)
+{
+		ath79_usb_init_resource(ath79_ehci0_resources,
+				QCN550X_EHCI_BASE, QCN550X_EHCI_SIZE,
+				ATH79_IP3_IRQ(0));
+		ath79_ehci0_device.dev.platform_data = &ath79_ehci0_pdata_v2;
+}
+
 void ath79_init_usb_pdata(void)
 {
 	if (soc_is_ar7241() || soc_is_ar7242())
@@ -303,7 +311,9 @@ void ath79_init_usb_pdata(void)
 	} else if (soc_is_qca956x()) {
 		qca956x_usb_setup(0);
 		qca956x_usb_setup(1);
-	} else
+	} else if (soc_is_qcn550x())
+		qcn550x_usb_setup();
+	else
 		BUG();
 }
 

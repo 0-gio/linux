@@ -76,12 +76,26 @@ config ATH79_MACH_AP135
 	select SOC_QCA955X
 	select ATH79_DEV_GPIO_BUTTONS
 	select ATH79_DEV_LEDS_GPIO
+	select ATH79_DEV_M25P80
+	select ATH79_DEV_SPI
+	select ATH79_DEV_USB
+	select ATH79_DEV_WMAC
+	select ATH79_DEV_ETH
+	help
+	  Say 'Y' here if you want your kernel to support the
+	  Atheros AP135 reference board.
+
+config ATH79_MACH_AP137
+	bool "Atheros AP137 reference board"
+	select SOC_QCA955X
+	select ATH79_DEV_GPIO_BUTTONS
+	select ATH79_DEV_LEDS_GPIO
 	select ATH79_DEV_SPI
 	select ATH79_DEV_USB
 	select ATH79_DEV_WMAC
 	help
 	  Say 'Y' here if you want your kernel to support the
-	  Atheros AP135 reference board.
+	  Atheros AP137 reference board.
 
 config ATH79_MACH_AP135_DUAL
 	bool "Atheros AP135 Dual reference board"
@@ -135,61 +149,7 @@ config ATH79_MACH_AP151
 	help
 	  Say 'Y' here if you want your kernel to support the
 	  Atheros AP151 reference board.
-	  
-config ATH79_MACH_TL_WR942HP
-	bool "TP-LINK TL-WR942HP support"
-	select SOC_QCA956X
-	select ATH79_DEV_GPIO_BUTTONS
-	select ATH79_DEV_LEDS_GPIO
-	select ATH79_DEV_SPI
-	select ATH79_DEV_USB
-	select ATH79_DEV_WMAC
-	select ATH79_DEV_ETH
-	select ATH79_DEV_M25P80
-	help
-	  Say 'Y' here if you want your kernel to support the
-	  Atheros AP151-942HP reference board.
 
-config ATH79_MACH_ARCHERC59V1
-	bool "TP-LINK ArcherC59v1 board support"
-	select SOC_QCA956X
-	select ATH79_DEV_GPIO_BUTTONS
-	select ATH79_DEV_LEDS_GPIO
-	select ATH79_DEV_SPI
-	select ATH79_DEV_USB
-	select ATH79_DEV_WMAC
-	select ATH79_DEV_ETH
-	select ATH79_DEV_M25P80
-	help
-	  Say 'Y' here if you want your kernel to support the
-	  TP-LINK ArcherC59v1 board.	  
-	
-config ATH79_MACH_ARCHERC60V1
-	bool "TP-LINK ArcherC60v1 board support"
-	select SOC_QCA956X
-	select ATH79_DEV_GPIO_BUTTONS
-	select ATH79_DEV_LEDS_GPIO
-	select ATH79_DEV_SPI
-	select ATH79_DEV_WMAC
-	select ATH79_DEV_ETH
-	select ATH79_DEV_M25P80
-	help
-	  Say 'Y' here if you want your kernel to support the
-	  TP-LINK ArcherC60v1 board.	 
-	  
-config ATH79_MACH_ARCHERC60V3
-	bool "TP-LINK ArcherC60v3 board support"
-	select SOC_QCA956X
-	select ATH79_DEV_GPIO_BUTTONS
-	select ATH79_DEV_LEDS_GPIO
-	select ATH79_DEV_SPI
-	select ATH79_DEV_WMAC
-	select ATH79_DEV_ETH
-	select ATH79_DEV_M25P80
-	help
-	  Say 'Y' here if you want your kernel to support the
-	  TP-LINK ArcherC60v3 board.
-	    
 config ATH79_MACH_AP147
 	bool "Atheros AP147 reference board"
 	select SOC_QCA953X
@@ -217,6 +177,20 @@ config ATH79_MACH_AP152
 	help
 	  Say 'Y' here if you want your kernel to support the
 	  Atheros AP152 reference board.
+
+config ATH79_MACH_APJET01
+	bool "Qualcomm Atheros AP JET01 reference board"
+	select SOC_QCN550X
+	select ATH79_DEV_GPIO_BUTTONS
+	select ATH79_DEV_LEDS_GPIO
+	select ATH79_DEV_SPI
+	select ATH79_DEV_USB
+	select ATH79_DEV_WMAC
+	select ATH79_DEV_ETH
+	select ATH79_DEV_M25P80
+	help
+	  Say 'Y' here if you want your kernel to support the
+	  Qualcomm Atheros APJET01 reference board.
 
 config ATH79_MACH_AP81
 	bool "Atheros AP81 reference board"
@@ -263,6 +237,49 @@ config ATH79_MACH_CUS227
 	help
 	  Say 'Y' here if you want your kernel to support the
 	  Qualcomm Atheros CUS227 board.
+
+config ATH79_MACH_CUS531
+	bool "Atheros CUS531 reference board"
+	select SOC_QCA953X
+	select ATH79_DEV_GPIO_BUTTONS
+	select ATH79_DEV_LEDS_GPIO
+	select ATH79_DEV_SPI
+	select ATH79_DEV_USB
+	select ATH79_DEV_WMAC
+	select ATH79_DEV_ETH
+	select ATH79_DEV_M25P80
+	help
+	  Say 'Y' here if you want your kernel to support the
+	  Qualcomm Atheros CUS531 reference board.
+
+config ATH79_MACH_CUS531_DUAL
+	bool "Atheros CUS531 dual reference board"
+	select SOC_QCA953X
+	select ATH79_DEV_GPIO_BUTTONS
+	select ATH79_DEV_LEDS_GPIO
+	select ATH79_DEV_SPI
+	select ATH79_DEV_USB
+	select ATH79_DEV_WMAC
+	select ATH79_DEV_ETH
+	select ATH79_DEV_M25P80
+	help
+	  Say 'Y' here if you want your kernel to support the
+	  Qualcomm Atheros CUS531 dual reference board.
+
+config ATH79_MACH_CUS531_NAND
+	bool "Atheros CUS531 nand reference board"
+	select SOC_QCA953X
+	select ATH79_DEV_GPIO_BUTTONS
+	select ATH79_DEV_LEDS_GPIO
+	select ATH79_DEV_SPI
+	select ATH79_DEV_NAND
+	select ATH79_DEV_USB
+	select ATH79_DEV_WMAC
+	select ATH79_DEV_ETH
+	select ATH79_DEV_M25P80
+	help
+	  Say 'Y' here if you want your kernel to support the
+	  Qualcomm Atheros CUS531 nand reference board.
 
 config ATH79_MACH_DB120
 	bool "Atheros DB120 reference board"
@@ -840,47 +857,6 @@ config ATH79_MACH_NBG460N
 	select ATH79_DEV_M25P80
 	select ATH79_DEV_WMAC
 
-config ATH79_MACH_WR1043NDV4
-	bool "TP-LINK TL-WR1043NDV4 support"
-	select SOC_QCA956X
-	select ATH79_DEV_GPIO_BUTTONS
-	select ATH79_DEV_LEDS_GPIO
-	select ATH79_DEV_SPI
-	select ATH79_DEV_USB
-	select ATH79_DEV_WMAC
-	select ATH79_DEV_ETH
-	select ATH79_DEV_M25P80
-	help
-	  Say 'Y' here if you want your kernel to support the
-	  TP-LINK TL-WR1043NDV4.
-
-config ATH79_MACH_AP200V1
-	bool "TP-LINK AP200V1 support"
-	select SOC_QCA956X
-	select ATH79_DEV_GPIO_BUTTONS
-	select ATH79_DEV_LEDS_GPIO
-	select ATH79_DEV_SPI
-	select ATH79_DEV_USB
-	select ATH79_DEV_WMAC
-	select ATH79_DEV_ETH
-	select ATH79_DEV_M25P80
-	help
-	  Say 'Y' here if you want your kernel to support the
-	  TP-LINK AP200V1.
-	    
-config ATH79_MACH_ARCHER_C28V1
-	bool "TP-LINK ARCHER_C28V1 support"
-	select SOC_QCA953X
-	select ATH79_DEV_GPIO_BUTTONS
-	select ATH79_DEV_LEDS_GPIO
-	select ATH79_DEV_SPI
-	select ATH79_DEV_WMAC
-	select ATH79_DEV_ETH
-	select ATH79_DEV_M25P80
-	help
-	  Say 'Y' here if you want your kernel to support the
-	  TP-LINK ARCHER_C28V1 reference board.
-	  
 endmenu
 
 config SOC_AR71XX
@@ -923,6 +899,12 @@ config SOC_QCA955X
 	def_bool n
 
 config SOC_QCA956X
+	select USB_ARCH_HAS_EHCI
+	select HW_HAS_PCI
+	select PCI_AR724X if PCI
+	def_bool n
+
+config SOC_QCN550X
 	select USB_ARCH_HAS_EHCI
 	select HW_HAS_PCI
 	select PCI_AR724X if PCI
@@ -975,7 +957,7 @@ config ATH79_DEV_USB
 	def_bool n
 
 config ATH79_DEV_WMAC
-	depends on (SOC_AR913X || SOC_AR933X || SOC_AR934X || SOC_QCA953X || SOC_QCA955X || SOC_QCA956X)
+	depends on (SOC_AR913X || SOC_AR933X || SOC_AR934X || SOC_QCA953X || SOC_QCA955X || SOC_QCA956X || SOC_QCN550X)
 	def_bool n
 
 config ATH79_NAND_CALDATA_FIXUP
@@ -993,36 +975,4 @@ config ATH79_ROUTERBOOT
 config PCI_AR724X
 	def_bool n
 
-config ATHR_PHY_SWAP
-	bool "Atheros switch phy swap support"
-
-choice
-	prompt "FLASH SIZE FOR ART"
-	default FLASH_8M
-
-	config FLASH_4M
-		bool "4 M"
-
-	config FLASH_8M
-		bool "8 M"
-
-	config FLASH_16M
-		bool "16 M"
-
-	config FLASH_32M
-		bool "32 M"
-
-endchoice
-
-
-config ATH79_ART_FLASH_SIZE
-	int
-	default "4"		if FLASH_4M
-	default "8"		if FLASH_8M
-	default "16"	if FLASH_16M
-	default "32"	if FLASH_32M
-	
-config NO_SERIAL_FOR_942RU
-	bool "No serial for TL-WR942RU"
-	
 endif

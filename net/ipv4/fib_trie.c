@@ -1966,6 +1966,52 @@ int fib_table_dump(struct fib_table *tb, struct sk_buff *skb,
 	return skb->len;
 }
 
+#ifdef CONFIG_ATHRS17_HNAT_TPLINK_STATIC_ROUTE_TABLE
+void fib_route_scan(struct net *net, uint32_t lan_ip, uint32_t lan_mask, void (*update_static_route)(uint32_t, uint32_t, uint32_t))
+{
+	uint32_t dip, mask, gateway;
+	struct trie *t;
+	struct leaf *l;
+	struct leaf_info *li;
+	struct hlist_node *node;
+	struct fib_alias *fa;
+	struct fib_table *tb;
+
+	tb = fib_get_table(net, RT_TABLE_MAIN);
+	if (!tb)
+		return;
+
+	t = (struct trie*)tb->tb_data;
+	rcu_read_lock();
+	l = trie_firstleaf(t);
+	while (l) {
+		dip = htonl(l->key);
+		mask = 0;
+		hlist_for_each_entry_rcu(li, node, &l->list, hlist) {
+			if (list_empty(&li->falh))
+				continue;
+			mask = inet_make_mask(li->plen);
+			gateway = 0;
+			list_for_each_entry_rcu(fa, &li->falh, fa_list) {
+				if (fa->fa_type == RTN_BROADCAST || fa->fa_type == RTN_MULTICAST)
+					continue;
+
+				if (fa->fa_info->fib_nh->nh_gw) {
+					gateway = htonl(fa->fa_info->fib_nh->nh_gw);
+					break;
+				}
+			}				
+			if (dip && ((dip & lan_mask) != (lan_ip & lan_mask))) {
+				update_static_route(dip, mask, gateway);
+			}	
+		}
+		l = trie_nextleaf(l);
+	}
+	rcu_read_unlock();
+}
+EXPORT_SYMBOL_GPL(fib_route_scan); 
+#endif
+
 void __init fib_trie_init(void)
 {
 	fn_alias_kmem = kmem_cache_create("ip_fib_alias",

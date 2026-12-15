@@ -1599,7 +1599,7 @@ ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
 	}
 
 	proto = PPP_PROTO(skb);
-	#define TP_PPP_PADT 0x11a7
+#define TP_PPP_PADT 0x11a7
 	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG || proto == TP_PPP_PADT) {
 		/* put it on the channel queue */
 		skb_queue_tail(&pch->file.rq, skb);
@@ -1684,10 +1684,9 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	{
 		skb = ppp_decompress_frame(ppp, skb);
 
-		/* add by wanghao  */
 		if (!skb)
 			goto err;
-		/* add end  */
+
 	}
 
 	if (ppp->flags & SC_MUST_COMP && ppp->rstate & SC_DC_FERROR)
@@ -1856,12 +1855,10 @@ ppp_decompress_frame(struct ppp *ppp, struct sk_buff *skb)
 				ppp->rstate |= SC_DC_FERROR;
 			kfree_skb(ns);
 
-			/* add by wanghao  */
 			if (len == DECOMP_DROP_PKT)
 			{
 				return NULL;
 			}
-			/* add end  */
 			
 			goto err;
 		}

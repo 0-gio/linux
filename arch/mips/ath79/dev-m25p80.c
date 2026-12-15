@@ -37,11 +37,20 @@ static struct spi_board_info ath79_spi_info[] = {
 		.controller_data = &ath79_spi0_cdata,
 	},
 	{
+#ifndef CONFIG_MTD_NAND_ATH79
 		.bus_num	= 0,
 		.chip_select	= 1,
 		.max_speed_hz   = 25000000,
 		.modalias	= "m25p80",
 		.controller_data = &ath79_spi1_cdata,
+#else
+		.bus_num	= 0,
+		.chip_select	= 1,
+		.max_speed_hz	= 50000000,
+		.modalias	= "ath79-spinand",
+		.controller_data	= &ath79_spi1_cdata,
+		.platform_data	= NULL,
+#endif
 	}
 };
 
@@ -50,7 +59,7 @@ struct ath79_spi_platform_data ath79_spi_data;
 void ath79_init_m25p80_pdata(struct flash_platform_data *pdata)
 {
 	ath79_spi_data.bus_num = 0;
-	ath79_spi_data.num_chipselect = 1;
+	ath79_spi_data.num_chipselect = 2;
 	ath79_spi0_cdata.is_flash = true;
 	ath79_spi_info[0].platform_data = pdata;
 }
@@ -58,7 +67,7 @@ void ath79_init_m25p80_pdata(struct flash_platform_data *pdata)
 void __init ath79_register_m25p80(struct flash_platform_data *pdata)
 {
 	ath79_init_m25p80_pdata(pdata);
-	ath79_register_spi(&ath79_spi_data, ath79_spi_info, 1);
+	ath79_register_spi(&ath79_spi_data, ath79_spi_info, 2);
 }
 
 static struct flash_platform_data *multi_pdata;

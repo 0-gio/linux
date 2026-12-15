@@ -532,6 +532,91 @@ static void __init qca956x_clocks_init(void)
 	ath79_uart_clk.rate = ath79_ref_clk.rate;
 }
 
+static void __init qcn550x_clocks_init(void)
+{
+	u32 pll, out_div, ref_div, nint, hfrac, lfrac, clk_ctrl, postdiv;
+	u32 cpu_pll, ddr_pll;
+	u32 bootstrap;
+
+	bootstrap = ath79_reset_rr(QCN550X_RESET_REG_BOOTSTRAP);
+	if (bootstrap &	QCN550X_BOOTSTRAP_REF_CLK_40)
+		ath79_ref_clk.rate = 40 * 1000 * 1000;
+	else
+		ath79_ref_clk.rate = 25 * 1000 * 1000;
+
+	pll = ath79_pll_rr(QCN550X_PLL_CPU_CONFIG_REG);
+	out_div = (pll >> QCN550X_PLL_CPU_CONFIG_OUTDIV_SHIFT) &
+		  QCN550X_PLL_CPU_CONFIG_OUTDIV_MASK;
+	ref_div = (pll >> QCN550X_PLL_CPU_CONFIG_REFDIV_SHIFT) &
+		  QCN550X_PLL_CPU_CONFIG_REFDIV_MASK;
+
+	pll = ath79_pll_rr(QCN550X_PLL_CPU_CONFIG1_REG);
+	nint = (pll >> QCN550X_PLL_CPU_CONFIG1_NINT_SHIFT) &
+	       QCN550X_PLL_CPU_CONFIG1_NINT_MASK;
+	hfrac = (pll >> QCN550X_PLL_CPU_CONFIG1_NFRAC_H_SHIFT) &
+	       QCN550X_PLL_CPU_CONFIG1_NFRAC_H_MASK;
+	lfrac = (pll >> QCN550X_PLL_CPU_CONFIG1_NFRAC_L_SHIFT) &
+	       QCN550X_PLL_CPU_CONFIG1_NFRAC_L_MASK;
+
+	cpu_pll = nint * ath79_ref_clk.rate / ref_div;
+	cpu_pll += (lfrac * ath79_ref_clk.rate) / ((ref_div * 25) << 13);
+	cpu_pll += (hfrac >> 13) * ath79_ref_clk.rate / ref_div;
+	cpu_pll /= (1 << out_div);
+
+	pll = ath79_pll_rr(QCN550X_PLL_DDR_CONFIG_REG);
+	out_div = (pll >> QCN550X_PLL_DDR_CONFIG_OUTDIV_SHIFT) &
+		  QCN550X_PLL_DDR_CONFIG_OUTDIV_MASK;
+	ref_div = (pll >> QCN550X_PLL_DDR_CONFIG_REFDIV_SHIFT) &
+		  QCN550X_PLL_DDR_CONFIG_REFDIV_MASK;
+	pll = ath79_pll_rr(QCN550X_PLL_DDR_CONFIG1_REG);
+	nint = (pll >> QCN550X_PLL_DDR_CONFIG1_NINT_SHIFT) &
+	       QCN550X_PLL_DDR_CONFIG1_NINT_MASK;
+	hfrac = (pll >> QCN550X_PLL_DDR_CONFIG1_NFRAC_H_SHIFT) &
+	       QCN550X_PLL_DDR_CONFIG1_NFRAC_H_MASK;
+	lfrac = (pll >> QCN550X_PLL_DDR_CONFIG1_NFRAC_L_SHIFT) &
+	       QCN550X_PLL_DDR_CONFIG1_NFRAC_L_MASK;
+
+	ddr_pll = nint * ath79_ref_clk.rate / ref_div;
+	ddr_pll += (lfrac * ath79_ref_clk.rate) / ((ref_div * 25) << 13);
+	ddr_pll += (hfrac >> 13) * ath79_ref_clk.rate / ref_div;
+	ddr_pll /= (1 << out_div);
+
+	clk_ctrl = ath79_pll_rr(QCN550X_PLL_CLK_CTRL_REG);
+
+	postdiv = (clk_ctrl >> QCN550X_PLL_CLK_CTRL_CPU_POST_DIV_SHIFT) &
+		  QCN550X_PLL_CLK_CTRL_CPU_POST_DIV_MASK;
+
+	if (clk_ctrl & QCN550X_PLL_CLK_CTRL_CPU_PLL_BYPASS)
+		ath79_cpu_clk.rate = ath79_ref_clk.rate;
+	else if (clk_ctrl & QCN550X_PLL_CLK_CTRL_CPU_DDRCLK_FROM_CPUPLL)
+		ath79_cpu_clk.rate = ddr_pll / (postdiv + 1);
+	else
+		ath79_cpu_clk.rate = cpu_pll / (postdiv + 1);
+
+	postdiv = (clk_ctrl >> QCN550X_PLL_CLK_CTRL_DDR_POST_DIV_SHIFT) &
+		  QCN550X_PLL_CLK_CTRL_DDR_POST_DIV_MASK;
+
+	if (clk_ctrl & QCN550X_PLL_CLK_CTRL_DDR_PLL_BYPASS)
+		ath79_ddr_clk.rate = ath79_ref_clk.rate;
+	else if (clk_ctrl & QCN550X_PLL_CLK_CTRL_CPU_DDRCLK_FROM_DDRPLL)
+		ath79_ddr_clk.rate = cpu_pll / (postdiv + 1);
+	else
+		ath79_ddr_clk.rate = ddr_pll / (postdiv + 1);
+
+	postdiv = (clk_ctrl >> QCN550X_PLL_CLK_CTRL_AHB_POST_DIV_SHIFT) &
+		  QCN550X_PLL_CLK_CTRL_AHB_POST_DIV_MASK;
+
+	if (clk_ctrl & QCN550X_PLL_CLK_CTRL_AHB_PLL_BYPASS)
+		ath79_ahb_clk.rate = ath79_ref_clk.rate;
+	else if (clk_ctrl & QCN550X_PLL_CLK_CTRL_AHBCLK_FROM_DDRPLL)
+		ath79_ahb_clk.rate = ddr_pll / (postdiv + 1);
+	else
+		ath79_ahb_clk.rate = cpu_pll / (postdiv + 1);
+
+	ath79_wdt_clk.rate = ath79_ref_clk.rate;
+	ath79_uart_clk.rate = ath79_ref_clk.rate;
+}
+
 void __init ath79_clocks_init(void)
 {
 	if (soc_is_ar71xx())
@@ -550,6 +635,8 @@ void __init ath79_clocks_init(void)
 		qca955x_clocks_init();
 	else if (soc_is_qca956x())
 		qca956x_clocks_init();
+	else if (soc_is_qcn550x())
+		qcn550x_clocks_init();
 	else
 		BUG();
 

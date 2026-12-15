@@ -151,7 +151,7 @@ void parse_proc_kallsyms(char *file, unsigned int size __unused)
 	char *line;
 	char *next = NULL;
 	char *addr_str;
-	char ch;
+	char *fmt;
 	int ret __used;
 	int i;
 
@@ -159,13 +159,19 @@ void parse_proc_kallsyms(char *file, unsigned int size __unused)
 	while (line) {
 		item = malloc_or_die(sizeof(*item));
 		item->mod = NULL;
-		ret = sscanf(line, "%as %c %as\t[%as",
-			     (float *)(void *)&addr_str, /* workaround gcc warning */
-			     &ch,
-			     (float *)(void *)&item->func,
-			     (float *)(void *)&item->mod);
-		item->addr = strtoull(addr_str, NULL, 16);
-		free(addr_str);
+		addr_str = strtok_r(line, " ", &fmt);
+
+		if (addr_str) {
+			item->addr = strtoull(addr_str, NULL, 16);
+		} else {
+			printf("%s:%d: strtok_r() failed.\n", __func__, __LINE__);
+			exit(1);
+		}
+
+		/* skip character */
+		strtok_r(NULL, " ", &fmt);
+		item->func = strtok_r(NULL, "\t", &fmt);
+		item->mod = strtok_r(NULL, "]", &fmt);
 
 		/* truncate the extra ']' */
 		if (item->mod)

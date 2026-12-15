@@ -28,16 +28,21 @@ enum ath79_mach_type {
 	ATH79_MACH_AP135,		/* Atheros AP135 reference board */
 	ATH79_MACH_AP135_DUAL,		/* Atheros AP135 Dual reference board */
 	ATH79_MACH_AP136,		/* Atheros AP136 reference board */
+	ATH79_MACH_AP137,		/* Atheros AP137 reference board */
 	ATH79_MACH_AP143,		/* Atheros AP143 reference board */
 	ATH79_MACH_AP147,		/* Atheros AP147 reference board */
 	ATH79_MACH_AP151,		/* Atheros AP151 reference board */
 	ATH79_MACH_AP152,		/* Atheros AP152 reference board */
+	ATH79_MACH_APJET01,		/* Qualcomm Atheros APJET01 reference board */
 	ATH79_MACH_AP81,		/* Atheros AP81 reference board */
 	ATH79_MACH_AP83,		/* Atheros AP83 */
 	ATH79_MACH_AP96,		/* Atheros AP96 */
 	ATH79_MACH_AW_NR580,		/* AzureWave AW-NR580 */
 	ATH79_MACH_CAP4200AG,		/* Senao CAP4200AG */
 	ATH79_MACH_CUS227,		/* Qualcomm Atheros CUS227 board */
+	ATH79_MACH_CUS531,		/* Qualcomm Atheros CUS531 board */
+	ATH79_MACH_CUS531_DUAL,		/* Qualcomm Atheros CUS531 dual board */
+	ATH79_MACH_CUS531_NAND,		/* Qualcomm Atheros CUS531 nand board */
 	ATH79_MACH_DB120,		/* Atheros DB120 reference board */
 	ATH79_MACH_DB120_TB388,		/* Atheros DB120/TB388 ref board */
 	ATH79_MACH_PB44,		/* Atheros PB44 reference board */
@@ -128,9 +133,6 @@ enum ath79_mach_type {
 	ATH79_MACH_WZR_HP_G450H,	/* Buffalo WZR-HP-G450H */
 	ATH79_MACH_ZCN_1523H_2,		/* Zcomax ZCN-1523H-2-xx */
 	ATH79_MACH_ZCN_1523H_5,		/* Zcomax ZCN-1523H-5-xx */
-	ATH79_MACH_TL_WR942HP,		/*TP-LINK WR942HP*/
-	ATH79_MACH_ARCHER_C28V1,		/*TP-LINK ARCHER C28V1*/
-	ATH79_MACH_ARCHERC60V3,			/*TP-LINK ARCHER C60V3*/
 };
 
 #endif /* _ATH79_MACHTYPE_H */

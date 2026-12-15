@@ -823,10 +823,7 @@ void phy_state_machine(struct work_struct *work)
 	mutex_lock(&phydev->lock);
 
 	if (phydev->adjust_state)
-	{
-		printk("[%s:%d]phydev->adjust_state\n", __FUNCTION__, __LINE__);
 		phydev->adjust_state(phydev->attached_dev);
-	}
 
 	switch(phydev->state) {
 		case PHY_DOWN:
@@ -932,6 +929,7 @@ void phy_state_machine(struct work_struct *work)
 			break;
 		case PHY_CHANGELINK:
 			err = phy_read_status(phydev);
+
 			if (err)
 				break;
 
@@ -957,8 +955,9 @@ void phy_state_machine(struct work_struct *work)
 			}
 			break;
 		case PHY_RESUMING:
-		
+
 			err = phy_clear_interrupt(phydev);
+
 			if (err)
 				break;
 
