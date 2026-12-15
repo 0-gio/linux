@@ -11,23 +11,18 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/kernel.h>
-#include <linux/kconfig.h>
 #include <linux/netdevice.h>
 #include <linux/netpoll.h>
 #include <linux/skbuff.h>
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+#include <net/ipv6.h>
+#endif
 #include "br_private.h"
-#include <linux/avm_pa.h>
 
 static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb,
@@ -38,28 +33,19 @@ static int deliver_clone(const struct net_bridge_port *prev,
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
-#ifdef CONFIG_MACH_FUSIV
-	if (skb->dev == p->dev || p->state != BR_STATE_FORWARDING)
-		return 0;
-	if (skb->dev && p->dev) {
-		if ((strncmp(skb->dev->name, "nas", 3) == 0) &&
-			(strncmp(p->dev->name, "nas", 3) == 0)) {
-			return 0;
-		}
-	}
-	return 1;
-#endif
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
 		br_allowed_egress(p->br, nbp_get_vlan_info(p), skb) &&
 		p->state == BR_STATE_FORWARDING;
 }
 
+ 
 #ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
 static inline int br_forward_as_unicast(struct sk_buff *skb)
 {
 	struct net_bridge_port            *port = br_port_get_rcu(skb->dev);
 	struct net_bridge_port_group      *pg = BR_INPUT_SKB_CB(skb)->pg;
 	struct net_bridge_group_recipient *p;
+	u16                                vid = 0;
 
 	/* Nothing to do? */
 	if (likely((port->flags & BR_MULTICAST_TO_UNICAST) == 0) || !pg)
@@ -76,40 +62,23 @@ static inline int br_forward_as_unicast(struct sk_buff *skb)
 	if (pg->num_recipients == 0 || pg->num_recipients > port->multicast_to_unicast_threshold)
 		return 0;
 
-	/* CPA/TMA 2016/04/27: skb is cloned if transmitted to more than one port or
-	 * if passed to the local system as well. If not cloned we try to re-use
-	 * the original skb.
-	 * We have to unclone skb here as the packet must not go through anyone
-	 * else, because we manipulate the actual data. skb_cow() does
-	 * exactly that but clone must not be shared (this is the case here because
-	 * we come from deliver_clone()).
-	 */
-	if (skb_cow(skb, 0) != 0 || !pskb_may_pull(skb, ETH_ALEN)) {
-		/* proceed as multicast if out-of-memory */
-		return 0;
-	}
+	br_vlan_get_tag(skb, &vid);
 
 	list_for_each_entry_rcu(p, &pg->recipients, list) {
 		struct net_bridge_fdb_entry *fdb = p->recipient;
 		struct sk_buff *ucast_skb;
 		struct ethhdr  *ucast_eth;
 
-		/* Re-use the original skb if possible. The skb must be copied
-		 * for every recipient except the last one where we can
-		 * use the (possibly uncloned) original skb */
+		/* Re-use the original skb if possible */
 		if (list_is_last(&p->list, &pg->recipients))
 			ucast_skb = skb;
-		else {
-			ucast_skb = pskb_copy(skb, GFP_ATOMIC);
-			if (unlikely(!ucast_skb)) {
-				/* Abort if out-of-memory. Here we prefer to drop
-				 * instead of giving recipients duplicated packets. */
-				kfree_skb(skb);
-				break;
-			}
-		}
+		else
+			ucast_skb = skb_copy (skb, GFP_ATOMIC);
 
-		/* modify and send */
+		/* if out of memory, proceed as multicast for remaining ports */
+		if (!ucast_skb)
+			return 0;
+
 		ucast_eth = eth_hdr(ucast_skb);
 		memcpy(ucast_eth->h_dest, &fdb->addr.addr, ETH_ALEN);
 		dev_queue_xmit(ucast_skb);
@@ -171,6 +140,7 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 
 int br_forward_finish(struct sk_buff *skb)
 {
+	skb_mark_priority(skb);
 	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
 		       br_dev_queue_push_xmit);
 
@@ -324,7 +294,6 @@ out:
 void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb, bool unicast)
 {
 #ifdef CONFIG_AVM_PA
-	/* FIXME: Try to accelerate */
 	avm_pa_do_not_accelerate(skb);
 #endif
 	br_flood(br, skb, NULL, __br_deliver, unicast);
@@ -335,11 +304,9 @@ void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
 		      struct sk_buff *skb2, bool unicast)
 {
 #ifdef CONFIG_AVM_PA
-	/* FIXME: Try to accelerate */
 	avm_pa_do_not_accelerate(skb);
 #endif
-	if (br_flood_rl(br, skb, skb->dev))
-		br_flood(br, skb, skb2, __br_forward, unicast);
+	br_flood(br, skb, skb2, __br_forward, unicast);
 }
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
@@ -359,13 +326,12 @@ static void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 	rp = rcu_dereference(hlist_first_rcu(&br->router_list));
 	p = mdst ? rcu_dereference(mdst->ports) : NULL;
 	BR_INPUT_SKB_CB(skb)->pg = NULL;
-
 	while (p || rp) {
 		struct net_bridge_port *port, *lport, *rport;
 
 		lport = p ? p->port : NULL;
-		rport = rp ? hlist_entry(rp, struct net_bridge_port, rlist) :
-			     NULL;
+        /*--- hlist_entry does not return 0, if rp is set ---*/
+		rport = rp ? hlist_entry(rp, struct net_bridge_port, rlist) : NULL;
 
 		port = (unsigned long)lport > (unsigned long)rport ?
 		       lport : rport;
@@ -409,6 +375,10 @@ out:
 void br_multicast_deliver(struct net_bridge_mdb_entry *mdst,
 			  struct sk_buff *skb)
 {
+#ifdef CONFIG_AVM_PA
+	/* Check if acceleration is possible here */
+	avm_pa_do_not_accelerate(skb);
+#endif
 	br_multicast_flood(mdst, skb, NULL, __br_deliver);
 }
 
@@ -416,15 +386,10 @@ void br_multicast_deliver(struct net_bridge_mdb_entry *mdst,
 void br_multicast_forward(struct net_bridge_mdb_entry *mdst,
 			  struct sk_buff *skb, struct sk_buff *skb2)
 {
+#ifdef CONFIG_AVM_PA
+	/* Check if acceleration is possible here */
+	avm_pa_do_not_accelerate(skb);
+#endif
 	br_multicast_flood(mdst, skb, skb2, __br_forward);
 }
 #endif
-
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_IGMP_SNOOP)
-EXPORT_SYMBOL(br_flood_forward);
-EXPORT_SYMBOL(br_forward_finish);
-#endif
-#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
-EXPORT_SYMBOL(br_forward);
-#endif
-

@@ -29,8 +29,3 @@ capi_oslib-objs		+= \
 						socket_if.o
 
 obj-$(CONFIG_CAPI_OSLIB) += capi_oslib.o
-
-ifeq ($(CONFIG_MACH_BCM963138),y)
-   # -Werror causes a lot of critical errors resulting from warnings when using standard macros, so switch it off
-   override BCM_KBUILD_CMDLINE_FLAGS := $(subst -Werror,,$(BCM_KBUILD_CMDLINE_FLAGS))
-endif

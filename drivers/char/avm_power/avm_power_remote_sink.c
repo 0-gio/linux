@@ -29,7 +29,6 @@
 static void *powermanagment_remote_event_sink_handle;
 /*--- #define DEBUG_AVM_POWER ---*/
 #if defined(DEBUG_AVM_POWER)
-#define DBG_TRC(args...)  printk(KERN_INFO args)
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void dump_data(const char *prefix, const unsigned char *data, unsigned int len) {
@@ -39,16 +38,14 @@ static void dump_data(const char *prefix, const unsigned char *data, unsigned in
     }
     printk(KERN_ERR"\n");
 }
-#else
-#define DBG_TRC(args...)
 #endif/*--- #if defined(DEBUG_AVM_POWER) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static void avm_event_powermanagment_remote_sink(void *private __attribute__((unused)), unsigned char *buf, unsigned int len __maybe_unused){
+static void avm_event_powermanagment_remote_sink(void *private __attribute__((unused)), unsigned char *buf, unsigned int len){
     struct _avm_event_powermanagment_remote *pevent = (struct _avm_event_powermanagment_remote *)buf;
 
 #if defined(DEBUG_AVM_POWER)
-    /*--- dump_data(__func__, buf, len); ---*/
+    dump_data(__func__, buf, len);
 	if(pevent->header.id != avm_event_id_powermanagment_remote) {
         printk(KERN_ERR"%s: incompatible event (id=%u)\n", __func__, pevent->header.id); 
         return;
@@ -56,11 +53,9 @@ static void avm_event_powermanagment_remote_sink(void *private __attribute__((un
 #endif/*--- #if defined(DEBUG_AVM_POWER) ---*/
     switch(pevent->remote_action) {
         case avm_event_powermanagment_ressourceinfo:
-            DBG_TRC("[%s]PowerManagmentRessourceInfo(%s, %x)\n", __func__, pm_name_device(pevent->param.ressourceinfo.device), pevent->param.ressourceinfo.power_rate);
             PowerManagmentRessourceInfo(pevent->param.ressourceinfo.device, pevent->param.ressourceinfo.power_rate);
             break;
         case avm_event_powermanagment_activatepowermode:
-            DBG_TRC("[%s]PowerManagmentActivatePowerMode(%s)\n", __func__, pevent->param.powermode);
             if(PowerManagmentActivatePowerMode(pevent->param.powermode)) {
                 printk(KERN_ERR"%s: PowerManagmentActivatePowerMode(%s) failed\n", __func__, pevent->param.powermode); 
             }

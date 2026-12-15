@@ -220,7 +220,7 @@ static ssize_t show_recipients(struct net_bridge_port *p, char *buf)
 		struct net_bridge_group_recipient *recp;
 		struct net_bridge_fdb_entry *fdb;
 
-		hlist_for_each_entry_rcu(mp, &mdb->mhash[i], hlist[mdb->ver]) {
+		hlist_for_each_entry_rcu_v3_15(mp, &mdb->mhash[i], hlist[mdb->ver]) {
 
 			for (pg = mlock_dereference(mp->ports, br);
 			     pg != NULL;
@@ -236,7 +236,7 @@ static ssize_t show_recipients(struct net_bridge_port *p, char *buf)
 							snprintf(line, sizeof(line),
 							         "%pI4: %pM\n", &mp->addr.u.ip4, &fdb->addr.addr);
 							break;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 						case htons(ETH_P_IPV6):
 							snprintf(line, sizeof(line),
 							         "%pI6: %pM\n", &mp->addr.u.ip6, &fdb->addr.addr);
@@ -262,13 +262,6 @@ out:
 
 static BRPORT_ATTR(avm_multicast_recipients, S_IRUGO, show_recipients, NULL);
 
-#endif
-#endif
-
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION
-static BRPORT_ATTR(avm_isolated, S_IRUGO | S_IWUSR, br_isol_show, br_isol_store);
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION_UPSTREAM
-static BRPORT_ATTR(avm_upstream, S_IRUGO | S_IWUSR, br_isol_us_show, br_isol_us_store);
 #endif
 #endif
 
@@ -302,12 +295,6 @@ static const struct brport_attribute *brport_attrs[] = {
 	&brport_attr_avm_multicast_recipients,
 #endif
 #endif
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION
-	&brport_attr_avm_isolated,
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION_UPSTREAM
-	&brport_attr_avm_upstream,
-#endif
-#endif
 	NULL
 };
 
@@ -333,7 +320,7 @@ static ssize_t brport_store(struct kobject *kobj,
 	char *endp;
 	unsigned long val;
 
-	if (!ns_capable(dev_net(p->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -352,7 +339,7 @@ static ssize_t brport_store(struct kobject *kobj,
 	return ret;
 }
 
-const struct sysfs_ops brport_sysfs_ops = {
+struct sysfs_ops brport_sysfs_ops = {
 	.show = brport_show,
 	.store = brport_store,
 };
@@ -383,6 +370,10 @@ int br_sysfs_addif(struct net_bridge_port *p)
 	return sysfs_create_link(br->ifobj, &p->kobj, p->sysfs_name);
 }
 
+
+#if 0
+	/* AVM: revert effect of commit 
+	 * e0f43752a942b7be1bc06b9fd74e20ae337c1cca bridge: update sysfs link names if port device names have changed */
 /* Rename bridge's brif symlink */
 int br_sysfs_renameif(struct net_bridge_port *p)
 {
@@ -405,3 +396,4 @@ int br_sysfs_renameif(struct net_bridge_port *p)
 
 	return err;
 }
+#endif

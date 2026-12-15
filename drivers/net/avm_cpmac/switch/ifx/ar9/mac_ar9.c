@@ -13,7 +13,7 @@ int avmnet_mac_ar9_init(avmnet_module_t *this)
     struct avmnet_mac_ar9_context *my_ctx;
     int i, result;
 
-    AVMNET_INFO("[%s] Init on module %s called.\n", __func__, this->name);
+    printk(KERN_ERR "{%s} Init on module %s called.\n", __func__, this->name);
 
     my_ctx = kzalloc(sizeof(struct avmnet_mac_ar9_context), GFP_KERNEL);
     if(my_ctx == NULL){
@@ -54,7 +54,7 @@ int avmnet_mac_ar9_setup(avmnet_module_t *this)
     mac_nr = this->initdata.mac.mac_nr;
     mode = this->initdata.mac.mac_mode;
 
-    if(this->lock(this)){
+    if(this->parent->lock(this->parent)){
         AVMNET_ERR("[%s] interrupted while trying to lock parent!\n", __func__);
         return -EFAULT;
     }
@@ -68,7 +68,7 @@ int avmnet_mac_ar9_setup(avmnet_module_t *this)
                     | PX_CTL_LD         // disable learning
                     | PX_CTL_DMDIO);    // turn off MDIO polling
     
-    AVMNET_DEBUG("[%s] IFX_AR9_ETH_CTL(%d): %#08x\n", __func__, mac_nr, eth_ctl);
+    AVMNET_ERR("[%s] IFX_AR9_ETH_CTL(%d): %#08x\n", __func__, mac_nr, eth_ctl);
 
     rgmii_ctl = IFX_REG_R32(IFX_AR9_ETH_RGMII_CTL);
     rgmii_ctl &= ~(RGMII_CTL_FCE(mac_nr)
@@ -87,7 +87,7 @@ int avmnet_mac_ar9_setup(avmnet_module_t *this)
     vlan_reg &= ~(PORT_VLAN_DFID_MASK | PORT_VLAN_DVPM_MASK);
     vlan_reg |= PORT_VLAN_DVPM(0x7); // ports 0, 1, 2
 
-    AVMNET_DEBUG("[%s] mac_nr: %d, vlan_reg: %#08x\n", __func__, mac_nr, vlan_reg);
+    AVMNET_ERR("[%s] mac_nr: %d, vlan_reg: %#08x\n", __func__, mac_nr, vlan_reg);
     IFX_REG_W32(vlan_reg, IFX_AR9_ETH_PORT_VLAN(mac_nr));
 
     valid = 1;
@@ -123,7 +123,7 @@ int avmnet_mac_ar9_setup(avmnet_module_t *this)
         IFX_REG_W32(rgmii_ctl, IFX_AR9_ETH_RGMII_CTL);
     }
 
-    this->unlock(this);
+    this->parent->unlock(this->parent);
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->setup(this->children[i]);
@@ -154,7 +154,7 @@ int avmnet_mac_ar9_exit(avmnet_module_t *this)
 {
     int i, result;
    
-    AVMNET_INFO("[%s] Init on module %s called.\n", __func__, this->name);
+    printk(KERN_ERR "{%s} Init on module %s called.\n", __func__, this->name);
     
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->exit(this->children[i]);
@@ -193,23 +193,22 @@ int avmnet_mac_ar9_reg_write(avmnet_module_t *this, unsigned int addr, unsigned 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_mac_ar9_lock(avmnet_module_t *this) 
+int avmnet_mac_ar9_lock(avmnet_module_t *this)
 {
-    return this->parent->lock(this->parent);
+    struct avmnet_mac_ar9_context *ctx;
+
+    ctx = (struct avmnet_mac_ar9_context *) this->priv;
+    return down_interruptible(&(ctx->mutex));
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avmnet_mac_ar9_unlock(avmnet_module_t *this) 
+void avmnet_mac_ar9_unlock(avmnet_module_t *this)
 {
-    this->parent->unlock(this->parent);
-}
+    struct avmnet_mac_ar9_context *ctx;
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int avmnet_mac_ar9_trylock(avmnet_module_t *this) 
-{
-    return this->parent->trylock(this->parent);
+    ctx = (struct avmnet_mac_ar9_context *) this->priv;
+    up(&(ctx->mutex));
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -257,8 +256,6 @@ int avmnet_mac_ar9_poll(avmnet_module_t *this __attribute__ ((unused)))
     return 0;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 int avmnet_mac_ar9_set_status(avmnet_module_t *this, avmnet_device_t *device_id,
                                 avmnet_linkstatus_t status)
 {
@@ -266,12 +263,14 @@ int avmnet_mac_ar9_set_status(avmnet_module_t *this, avmnet_device_t *device_id,
 
     ctx = (struct avmnet_mac_ar9_context *) this->priv;
 
-    if(this->lock(this)){
-        AVMNET_ERR("[%s] interrupted while trying to lock parent!\n", __func__);
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
         return -EINTR;
     }
 
-    if(ctx->last_known_state.Status != status.Status && (this->initdata.mac.mac_mode != MAC_MODE_AUTO)) {
+    if(ctx->last_known_state.Status != status.Status
+            && (this->initdata.mac.mac_mode != MAC_MODE_AUTO))
+    {
         setup_mac_speed(this, status);
     }
 
@@ -281,39 +280,36 @@ int avmnet_mac_ar9_set_status(avmnet_module_t *this, avmnet_device_t *device_id,
         status.Details.link = 0;
     }
 
-    this->unlock(this);
+    up(&(ctx->mutex));
+
     return this->parent->set_status(this->parent, device_id, status);
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 int avmnet_mac_ar9_powerdown(avmnet_module_t *this __attribute__ ((unused)))
 {
     return 0;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 int avmnet_mac_ar9_powerup(avmnet_module_t *this __attribute__ ((unused)))
 {
     return 0;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status)
 {
     int mac_nr;
     unsigned int rgmii_ctl, port_ctl;
-    struct avmnet_mac_ar9_context *ctx = (struct avmnet_mac_ar9_context *) this->priv;
+    struct avmnet_mac_ar9_context *ctx;
 
     AVMNET_INFO("[%s] mod: %s, status=%#x \n", __func__, this->name, status.Status);
 
+    ctx = (struct avmnet_mac_ar9_context *) this->priv;
+
     // warn on unsafe call
-    if( ! this->trylock(this)) {
+    if(!down_trylock(&(ctx->mutex))){
         AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
         dump_stack();
-        this->unlock(this);
+        up(&(ctx->mutex));
     }
 
     mac_nr = this->initdata.mac.mac_nr;
@@ -322,12 +318,19 @@ static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status)
      * FIXME: is it safe to lock the parent while holding our own lock?
      * What if parent tries to get our lock while holding his own?
      */
+    if(this->parent->lock(this->parent)){
+        AVMNET_ERR("[%s] interrupted while trying to lock parent!\n", __func__);
+        return;
+    }
+
     rgmii_ctl = IFX_REG_R32(IFX_AR9_ETH_RGMII_CTL);
 
     AVMNET_INFO("[%s] mac_nr: %d eth_ctl: 0x%08x rgmii_ctl: 0x%08x\n",
                       __func__, mac_nr, IFX_REG_R32(IFX_AR9_ETH_CTL(mac_nr)), rgmii_ctl);
 
-    rgmii_ctl &= ~(RGMII_CTL_FCE(mac_nr) | RGMII_CTL_DUP(mac_nr) | RGMII_CTL_SPD_MASK(mac_nr));
+    rgmii_ctl &= ~(RGMII_CTL_FCE(mac_nr)
+                    | RGMII_CTL_DUP(mac_nr)
+                    | RGMII_CTL_SPD_MASK(mac_nr));
 
     switch(status.Details.speed){
     case 2: // GBit
@@ -371,8 +374,8 @@ static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status)
     AVMNET_INFO("[%s] mac_nr: %d eth_ctl: 0x%08x rgmii_ctl: 0x%08x, flow_ctrl=%d\n",
                       __func__, mac_nr, IFX_REG_R32(IFX_AR9_ETH_CTL(mac_nr)), rgmii_ctl, (rgmii_ctl & RGMII_CTL_FCE(mac_nr)) );
 
+    this->parent->unlock(this->parent);
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_mac_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller __attribute__((unused))) {
@@ -382,10 +385,9 @@ int avmnet_mac_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller __attr
 
     ctx = (struct avmnet_mac_ar9_context *) this->priv;
 
-    if ( ! this->trylock(this)) {
-        AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
-        dump_stack();
-        this->unlock(this);
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
+        return -EINTR;
     }
 
     AVMNET_INFO("[%s] suspend called on module %s by module %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
@@ -400,25 +402,28 @@ int avmnet_mac_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller __attr
     }
 
     ctx->suspend_cnt++;
+
+    up(&(ctx->mutex));
+
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_mac_ar9_resume(avmnet_module_t *this, avmnet_module_t *caller) {
-    struct avmnet_mac_ar9_context *ctx = (struct avmnet_mac_ar9_context *) this->priv;
+    struct avmnet_mac_ar9_context *ctx;
 
-    if ( ! this->trylock(this)) {
-        AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
-        dump_stack();
-        this->unlock(this);
+    ctx = (struct avmnet_mac_ar9_context *) this->priv;
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
+        return -EINTR;
     }
 
     AVMNET_INFO("[%s] resume called on module %s by module %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
 
     if(ctx->suspend_cnt == 0){
         AVMNET_ERR("[%s] unbalanced call on %s by %s, suspend_cnt = 0.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
-        this->unlock(this);
+        up(&(ctx->mutex));
         return -EFAULT;
     }
 
@@ -431,6 +436,8 @@ int avmnet_mac_ar9_resume(avmnet_module_t *this, avmnet_module_t *caller) {
          */
         ctx->last_known_state.Details.link = 0;
     }
+
+    up(&(ctx->mutex));
 
     return 0;
 }

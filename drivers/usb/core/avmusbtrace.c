@@ -26,7 +26,8 @@
 #include <linux/skbuff.h>
 #include <linux/usb.h>
 
-#include <linux/usb/hcd.h>
+#include "avmusbtrace.h"
+#include "hcd.h"
 
 #if defined (AVM_USB_TRACE)
 /*--------------------------------------------------------*\
@@ -127,7 +128,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 		} else {
 			data = skb_put(skb, usb_hdr->len_cap);
 			usb_hdr->len_cap = 
-				sg_copy_to_buffer(urb->sg, urb->num_sgs, data, usb_hdr->len_cap);
+				sg_copy_to_buffer(urb->sg->sg, urb->num_sgs, data, usb_hdr->len_cap);
 			usb_hdr->flag_data = 0;
 		}
 	}
@@ -180,5 +181,5 @@ void avm_usb_deregister_trace_device (struct usb_hcd *hcd) {
 	}
 }
 
-#endif /* defined (AVM_USB_TRACE) */
+#endif /* (AVM_NET_TRACE_VERSION >= 2) && defined (AVM_USB_TRACE) */
 #endif /* CONFIG_AVM_NET_TRACE */

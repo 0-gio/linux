@@ -37,13 +37,6 @@ struct avmnet_gpio
     unsigned short  queue[AVMNET_GPIO_QUEUELEN];
 };
 
-struct avmnet_bbmdio
-{
-    unsigned int   clk;
-    unsigned int   data;
-    unsigned int   delay;
-};
-
 typedef struct avmnet_work_struct
 {
     struct workqueue_struct *workqueue;
@@ -52,10 +45,12 @@ typedef struct avmnet_work_struct
 
 struct athphy_context {
     avmnet_module_t         *this_module;
+    struct semaphore        mutex;
     spinlock_t              irq_lock;
     avmnet_work_t           link_work;
     avmnet_work_t           gpio_work;
     unsigned int            phyAddr;
+    int                     reset;
     int                     irq;
     unsigned int            irq_disabled;
     unsigned int            gbit;
@@ -71,7 +66,6 @@ struct athphy_context {
     unsigned int            powerdown;
     unsigned long           linkdown_delay;
     struct avmnet_gpio      gpio;
-    struct avmnet_bbmdio    bb_mdio;
 };
 
 int avmnet_ar803x_status_poll(avmnet_module_t *this_module);
@@ -85,20 +79,10 @@ unsigned int avmnet_ar803x_reg_read(avmnet_module_t *this, unsigned int addr, un
 int avmnet_ar803x_reg_write(avmnet_module_t *this, unsigned int addr, unsigned int reg, unsigned int val);
 int avmnet_ar803x_lock(avmnet_module_t *this);
 void avmnet_ar803x_unlock(avmnet_module_t *this);
-int avmnet_ar803x_trylock(avmnet_module_t *this);
 void avmnet_ar803x_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_ar803x_suspend(avmnet_module_t *this, avmnet_module_t *caller);
 int avmnet_ar803x_resume(avmnet_module_t *this, avmnet_module_t *caller);
 int avmnet_ar803x_reinit(avmnet_module_t *this);
-
-#if defined(CONFIG_ATHRS17_PHY)
-int avmnet_athrs17_setup_phy(avmnet_module_t *this);
-#endif
-int avmnet_4010_setup_phy(avmnet_module_t *this);
-
-#if defined(CONFIG_VR9)
-int avmnet_hw223_fiber_poll(avmnet_module_t *this_module);
-#endif
 
 int avmnet_ar803x_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd *cmd);
 int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd *cmd);
@@ -125,7 +109,6 @@ int avmnet_ar8033_gpio_set(avmnet_module_t *, unsigned int gpio, unsigned int on
     .reg_write          = avmnet_ar803x_reg_write,       \
     .lock               = avmnet_ar803x_lock,            \
     .unlock             = avmnet_ar803x_unlock,          \
-    .trylock            = avmnet_ar803x_trylock,         \
     .status_changed     = avmnet_ar803x_status_changed,  \
     .poll               = avmnet_ar803x_status_poll,     \
     .setup_irq          = avmnet_ar803x_setup_interrupt, \
@@ -148,7 +131,6 @@ unsigned int avmnet_ar8033_reg_read(avmnet_module_t *this, unsigned int addr, un
 int avmnet_ar8033_reg_write(avmnet_module_t *this, unsigned int addr, unsigned int reg, unsigned int val);
 int avmnet_ar8033_lock(avmnet_module_t *this);
 void avmnet_ar8033_unlock(avmnet_module_t *this);
-int avmnet_ar8033_trylock(avmnet_module_t *this);
 void avmnet_ar8033_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_ar8033_suspend(avmnet_module_t *this, avmnet_module_t *caller);
 int avmnet_ar8033_resume(avmnet_module_t *this, avmnet_module_t *caller);
@@ -177,7 +159,6 @@ int avmnet_ar8033_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_p
     .reg_write          = avmnet_ar8033_reg_write,       \
     .lock               = avmnet_ar8033_lock,            \
     .unlock             = avmnet_ar8033_unlock,          \
-    .trylock            = avmnet_ar8033_trylock,         \
     .status_changed     = avmnet_ar8033_status_changed,  \
     .poll               = avmnet_ar8033_status_poll,     \
     .setup_irq          = avmnet_ar8033_setup_interrupt, \
@@ -186,5 +167,6 @@ int avmnet_ar8033_ethtool_set_pauseparam(avmnet_module_t *this, struct ethtool_p
     .suspend            = avmnet_ar8033_suspend,         \
     .resume             = avmnet_ar8033_resume,          \
     .reinit             = avmnet_ar8033_reinit
+
 
 #endif

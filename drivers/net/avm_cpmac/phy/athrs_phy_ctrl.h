@@ -68,7 +68,7 @@
 #define     PHY_SPEC_STATUS_LINK_SHIFT        14
 #define     PHY_SPEC_STATUS_FULL_DUPLEX       (1 << 13)
 #define     PHY_SPEC_STATUS_LINK_PASS         (1 << 10)
-#define     PHY_SPEC_STATUS_RESOLVED          (1 << 11)
+#define     PHY_SPEC_STATUS_RESOVLED          (1 << 11)
 #define     PHY_SPEC_STATUS_LINK_10M		   0
 #define     PHY_SPEC_STATUS_LINK_100M		   1
 #define     PHY_SPEC_STATUS_LINK_1000M		   2

@@ -14,6 +14,7 @@
 #include <switch_api/ifx_ethsw_pce.h>
 #include <switch_api/ifx_ethsw_flow_ll.h>
 #include <switch_api/ifx_ethsw_core_platform.h>
+#include <switch_api/ifx_ethsw_api.h>
 #ifdef IFX_ETHSW_API_COC
 	#include <switch_api/ifx_ethsw_pm.h>
 #endif
@@ -1182,16 +1183,16 @@ void IFX_FLOW_SwitchCoreCleanUP(IFX_void_t )
 	IFX_uint8_t i;
 	IFX_FLOW_switchDev_t *pDev;
 	for ( i=0; i<IFX_FLOW_DEV_MAX; i++) {
-		pDev = pCoreDev[i];
+		pDev = (IFX_FLOW_switchDev_t*) pCoreDev[i];
+		if (pDev) {
+			IFXOS_BlockFree(pDev);
+			pDev = IFX_NULL;
+		}
 #ifdef IFX_ETHSW_API_COC
 		if (pDev->pPMCtx != IFX_NULL) {
 			IFX_ETHSW_PM_powerManegementCleanUp(pDev->pPMCtx);
 		}
 #endif
-		if (pDev) {
-			IFXOS_BlockFree(pDev);
-            pCoreDev[i] = IFX_NULL;
-		}
 	}
 }
 
@@ -4830,16 +4831,15 @@ IFX_return_t IFX_FLOW_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_
 	/* ---------------------------------------------------------------- */
 	if (pPar->bDuplexForce == IFX_TRUE) {
 		if( pPar->eDuplex == IFX_ETHSW_DUPLEX_FULL) {
-			/*--- data = DUPLEX_EN; ---*/
+			data = DUPLEX_EN;
 			duplex = DUPLEX_EN;
 		} else {
-			/*--- data = DUPLEX_DIS; ---*/
+			data = DUPLEX_DIS;
 			duplex = DUPLEX_DIS;
 		}
+	} else {
+		data = DUPLEX_AUTO;
 	}
-    /*--- else { ---*/
-		/*--- data = DUPLEX_AUTO; ---*/
-	/*--- } ---*/
 /*	ifx_ethsw_ll_DirectAccessWrite(pDevCtx, (VR9_PHY_ADDR_0_FDUP_OFFSET - (0x1 * portIdx) + IFX_ETHSW_FLOW_TOP_REG_OFFSET),	\
 		VR9_PHY_ADDR_0_FDUP_SHIFT, VR9_PHY_ADDR_0_FDUP_SIZE, data); */
 	/* ---------------------------------------------------------------- */
@@ -4956,12 +4956,12 @@ IFX_return_t IFX_FLOW_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_
 	mdio_data.nAddressReg = 0;
 	IFX_FLOW_MDIO_DataRead(pEthSWDevHandle, &mdio_data);
 	mdio_data.nData = 0x1200;
-	/*--- data = 0; ---*/
+	data = 0;
 	if(pPar->bLinkForce == IFX_TRUE ) {
 		if (pPar->eLink == IFX_ETHSW_PORT_LINK_UP ) {
-			/*--- data = 1; ---*/
+			data = 1;
 		} else {
-			/*--- data = 2; ---*/
+			data = 2;
 			mdio_data.nData =0x800;
 		}
 #ifdef IFX_ETHSW_API_COC

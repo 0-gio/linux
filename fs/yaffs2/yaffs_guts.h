@@ -735,8 +735,6 @@ struct yaffs_dev {
 	/* Dirty directory handling */
 	struct list_head dirty_dirs;	/* List of dirty directories */
 
-	unsigned char dirty_sb;
-
 	/* Statistcs */
 	u32 n_page_writes;
 	u32 n_page_reads;

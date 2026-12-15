@@ -45,14 +45,10 @@ void get_avenrun(unsigned long *loads, unsigned long offset, int shift) {
 #endif/*--- #else ---*//*--- #if defined(CONFIG_X86) ---*/
 atomic_t avm_page_faultlink[NR_CPUS];
 int avm_page_faultlink_max[NR_CPUS];
+unsigned int avm_page_faultlink_sum[NR_CPUS];
+unsigned int avm_page_faultlink_cnt[NR_CPUS];
 
 static unsigned long long gCycle_per_10sec = 250ULL * 1000ULL * 1000ULL * 10ULL;
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned long vmevents[NR_VM_EVENT_ITEMS];
-static unsigned long last_pgalloc_normal;
-static unsigned long last_pg_fault_cnt;
 
 /*--------------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------------*/
@@ -106,7 +102,7 @@ void avm_cpu_wait_start(void) {
     pcpuidle->last_value      = count;
     pcpuidle->last_value_done = 0;
     pcpuidle->run_summary     = 0;
-    if(unlikely(pcpuidle->fulldisp_jiffies == 0)) {
+    if(pcpuidle->fulldisp_jiffies == 0) {
         pcpuidle->fulldisp_jiffies = jiffies;
     }
 }
@@ -243,7 +239,7 @@ int avm_cpu_wait_end(void) {
 #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
     if(check_10second_without_idle(avm_get_cycles(), pcpuidle)) {
         register unsigned long j_diff;
-        unsigned long curr_percent = 0, max_percent = 0, sum_percent = 0, pg_fault_cnt, pg_fault_max; 
+        unsigned long curr_percent = 0, max_percent = 0, sum_percent = 0, pg_fault_cnt, pg_fault_avg, pg_fault_max; 
         pcpuidle->last_value       = avm_get_cycles();
         if(pcpuidle->fullrun == 0) {
             unsigned int i;
@@ -259,8 +255,7 @@ int avm_cpu_wait_end(void) {
         if(j_diff >= (10 * HZ)) {
             struct _accumulate_output ao;
             unsigned long avnrun[3];
-            unsigned long pgalloc_normal, pg_alloc_diff, sum_pages;
-
+            pcpuidle->fulldisp_jiffies = jiffies;
             accumulate_time(&ao);
             get_avenrun(avnrun, FIXED_1/200, 0);
             if(ao.sum_time) {
@@ -269,39 +264,18 @@ int avm_cpu_wait_end(void) {
                 max_percent  = (ao.maxrun_time * 100) / j_diff;
                 sum_percent  = (ao.sum_time * 100)    / j_diff;
             }
+            pg_fault_cnt = avm_page_faultlink_cnt[cpu];
             pg_fault_max = avm_page_faultlink_max[cpu];
-            avm_page_faultlink_max[cpu] = 0;
-#ifdef CONFIG_VM_EVENT_COUNTERS
-            __all_vm_events(vmevents);
-#endif/*--- #ifdef CONFIG_VM_EVENT_COUNTERS ---*/
-
-            pgalloc_normal = vmevents[PGALLOC_NORMAL];
-            pg_fault_cnt   = vmevents[PGFAULT];
-
-            pg_alloc_diff = (pgalloc_normal - last_pgalloc_normal);
-
-            sum_pages = global_page_state(NR_ACTIVE_ANON)+
-                        global_page_state(NR_INACTIVE_ANON)+
-                        global_page_state(NR_ACTIVE_FILE)+
-                        global_page_state(NR_INACTIVE_FILE)+
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-                        global_page_state(NR_ISOLATED_ANON)+
-                        global_page_state(NR_ISOLATED_FILE)+
-                        global_page_state(NR_SHMEM)+
-#endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32) ---*/
-                        global_page_state(NR_UNEVICTABLE)+
-                        global_page_state(NR_FILE_DIRTY)+
-                        global_page_state(NR_WRITEBACK)+
-                        global_page_state(NR_UNSTABLE_NFS)+
-                        global_page_state(NR_FREE_PAGES)+
-                        global_page_state(NR_SLAB_RECLAIMABLE)+
-                        global_page_state(NR_SLAB_UNRECLAIMABLE)+
-                        global_page_state(NR_FILE_MAPPED)+
-                        global_page_state(NR_PAGETABLE)+
-                        global_page_state(NR_BOUNCE);
-
-            printk(KERN_WARNING"system-load %d%s loadavg %lu.%lu %lu.%lu %lu.%lu - %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d) "
-                               "pgstat: sum=%lu free=%lu slab=%lu alloc=%lu/s fault=%lu/s (sleep %lu)"
+            if(pg_fault_cnt) {
+                pg_fault_avg       = (avm_page_faultlink_sum[cpu] * 10) / pg_fault_cnt;
+                avm_page_faultlink_sum[cpu] = 0;
+                avm_page_faultlink_cnt[cpu] = 0;
+                avm_page_faultlink_max[cpu] = 0;
+            } else {
+                pg_fault_avg = 0;
+            }
+            printk(KERN_WARNING"system-load %d %s loadavg %lu.%lu %lu.%lu %lu.%lu - %d tasks:%lu %% curr:%s(%lu %%) max:%s(%lu %%, pid:%d), readytorun: %ld"
+                    ", pgfault %lu/s (max %lu avg %lu.%lu)"
                     "\n", 
                     pcpuidle->fullrun >= 10 ? 100 : pcpuidle->fullrun,
                     pcpuidle->fullrun >= 10 ? "%" : "",
@@ -315,19 +289,12 @@ int avm_cpu_wait_end(void) {
                     ao.maxrun_task->comm,
                     max_percent,
                     ao.maxrun_task->pid,
-                    sum_pages,
-                    global_page_state(NR_FREE_PAGES),
-                    global_page_state(NR_SLAB_UNRECLAIMABLE) + global_page_state(NR_SLAB_UNRECLAIMABLE),
-                    pg_alloc_diff / (j_diff / HZ),
-                    (pg_fault_cnt - last_pg_fault_cnt) / (j_diff / HZ),
-                    pg_fault_max
+                    nr_running(),
+                    pg_fault_cnt / (j_diff / HZ),
+                    pg_fault_max,
+                    pg_fault_avg / 10, pg_fault_avg % 10
                     );
-
-            last_pgalloc_normal = pgalloc_normal;
-            last_pg_fault_cnt   = pg_fault_cnt;
-
             pcpuidle->fullrun = 0;
-            pcpuidle->fulldisp_jiffies = jiffies;
         }
         /*--- printk("<R>"); ---*/
     }

@@ -197,7 +197,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 #if defined(AVM_POWER_DEBUG)
     unsigned int org_write_length;
 #endif
-    const struct _power_managment_dest_entry *powermodetab __attribute__((unused)) = NULL; 
+    struct _power_managment_dest_entry *powermodetab __attribute__((unused)) = NULL; 
 #if defined(CONFIG_FUSIV_VX180)
     int Mask;
 #endif/*--- #if defined(CONFIG_FUSIV_VX180) ---*/
@@ -251,7 +251,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             return write_length;
         }
         SKIP_SPACES(p);
-        powermodetab = find_powermode(p, PM_ACCESS_APPL);
+        powermodetab = find_powermode(p, PM_ACESS_APPL);
 #if defined(CONFIG_FUSIV_VX180)
     } else if(!strncmp(WE_CMD_MODE, p, sizeof(WE_CMD_MODE) - 1)) {
         extern void Wyatt_Earp(int Mask);

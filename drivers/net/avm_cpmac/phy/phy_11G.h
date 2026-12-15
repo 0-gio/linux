@@ -20,7 +20,6 @@ int avmnet_phy_11G_reg_write(avmnet_module_t *this, unsigned int addr, unsigned 
 
 int avmnet_phy_11G_lock(avmnet_module_t *this);
 void avmnet_phy_11G_unlock(avmnet_module_t *this);
-int avmnet_phy_11G_trylock(avmnet_module_t *this);
 void avmnet_phy_11G_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_phy_11G_poll(avmnet_module_t *this);
 int avmnet_phy_11G_setup_irq(avmnet_module_t *this, unsigned int on);
@@ -92,7 +91,6 @@ struct avmnet_phy_11G_context
     .reg_write          = avmnet_phy_11G_reg_write,       \
     .lock               = avmnet_phy_11G_lock,            \
     .unlock             = avmnet_phy_11G_unlock,          \
-    .trylock            = avmnet_phy_11G_trylock,         \
     .status_changed     = avmnet_phy_11G_status_changed,  \
     .set_status         = avmnet_phy_11G_set_status,      \
     .poll               = avmnet_phy_11G_poll,            \

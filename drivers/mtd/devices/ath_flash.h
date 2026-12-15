@@ -1,33 +1,14 @@
 #ifndef _ATH_FLASH_H
 #define _ATH_FLASH_H
 
-#define ATH_SPI_D0_HIGH		    ATH_SPI_IOC_DO	 /* Pin spi_do */
-#define ATH_SPI_CLK_HIGH	    ATH_SPI_IOC_CLK	 /* Pin spi_clk */
-
-#if 0  // [GJu] do more general
-#define ATH_SPI_CS_ENABLE_0	    (AR71XX_SPI_IOC_CS1 | AR71XX_SPI_IOC_CS2)	/* Pin gpio/cs0 (active low) */
-#define ATH_SPI_CS_ENABLE_1	    (AR71XX_SPI_IOC_CS0 | AR71XX_SPI_IOC_CS2)	/* Pin gpio/cs1 (active low) */
-#define ATH_SPI_CS_ENABLE_2	    (AR71XX_SPI_IOC_CS0 | AR71XX_SPI_IOC_CS1)	/* Pin gpio/cs2 (active low) */
-#else
-#define ATH_SPI_CS_ENABLE_0	    ATH_SPI_IOC_CS_ENABLE(0)
-#define ATH_SPI_CS_ENABLE_1	    ATH_SPI_IOC_CS_ENABLE(1)
-#define ATH_SPI_CS_ENABLE_2	    ATH_SPI_IOC_CS_ENABLE(2)
-#endif
-#define ATH_SPI_CS_DIS		    ATH_SPI_IOC_CS_ALL
-
-#define ATH_SPI_CE_LOW		(ATH_SPI_CS_ENABLE_0)
-#define ATH_SPI_CE_HIGH		(ATH_SPI_CS_ENABLE_0 | ATH_SPI_CLK_HIGH)
+#define ATH_SPI_CE_LOW		0x60000
+#define ATH_SPI_CE_HIGH		0x60100
 #define ATH_SPI_SECTOR_SIZE	(1024*64)
 #define ATH_SPI_PAGE_SIZE	256
 
 #define ATH_FLASH_MAX_BANKS	1
 
-#define ATH_SPI_CMD_WRITE_SR		0x01
-#define ATH_SPI_CMD_WREN		    0x06
-#define ATH_SPI_CMD_RD_STATUS		0x05
-#define ATH_SPI_CMD_FAST_READ		0x0b
-#define ATH_SPI_CMD_PAGE_PROG		0x02
-#define ATH_SPI_CMD_SECTOR_ERASE	0xd8
+#define display(_x)	ath_reg_wr_nf(0x18040008, (_x))
 
 /*
  * primitives
@@ -38,8 +19,10 @@
 #define ath_spi_bit_banger(_byte)	do {				\
 	int _i;								\
 	for(_i = 0; _i < 8; _i++) {					\
-		ath_reg_wr_nf(ATH_SPI_WRITE, ATH_SPI_CE_LOW | ath_be_msb(_byte, _i));	\
-		ath_reg_wr_nf(ATH_SPI_WRITE, ATH_SPI_CE_HIGH | ath_be_msb(_byte, _i));	\
+		ath_reg_wr_nf(ATH_SPI_WRITE,				\
+			ATH_SPI_CE_LOW | ath_be_msb(_byte, _i));	\
+		ath_reg_wr_nf(ATH_SPI_WRITE,				\
+			ATH_SPI_CE_HIGH | ath_be_msb(_byte, _i));	\
 	}								\
 } while(0)
 
@@ -56,6 +39,6 @@
 } while(0);
 
 #define ath_spi_delay_8()	ath_spi_bit_banger(0)
-#define ath_spi_done()  { do ath_reg_wr(ATH_SPI_FS, 0); while(ath_reg_rd(ATH_SPI_FS) == 1); } /*--- mbahr: workaround: seems sometimes unreliable ---*/
+#define ath_spi_done()		ath_reg_wr(ATH_SPI_FS, 0)
 
 #endif /*_ATH_FLASH_H*/

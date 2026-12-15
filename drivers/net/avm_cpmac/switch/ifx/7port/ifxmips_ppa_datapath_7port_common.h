@@ -12,8 +12,6 @@
 #define DMA_TX_BURST_LEN                DMA_BURSTL_4DW
 #define DMA_RX_BURST_LEN                DMA_BURSTL_4DW
 #define ETH_MIN_TX_PACKET_LENGTH        ETH_ZLEN
-#define DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE  3
-#define DMA_CHAN_NR_DEFAULT_CPU_TX         2
 
 extern volatile int g_stop_datapath;
 extern unsigned int num_registered_eth_dev;
@@ -246,6 +244,4 @@ inline static int send_skb_scattered_successors(struct sk_buff *skb, struct dma_
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
-
 #endif /* --- IFXMIPS_PPA_DATAPATH_VR9_COMMON --- */

@@ -1,14 +1,6 @@
 #include <asm/asm-offsets.h>
+#include <asm/page.h>
 #include <asm/thread_info.h>
-
-#define PAGE_SIZE _PAGE_SIZE
-
-/*
- * Put .bss..swapper_pg_dir as the first thing in .bss. This will
- * ensure that it has .bss alignment (64K).
- */
-#define BSS_FIRST_SECTIONS *(.bss..swapper_pg_dir)
-
 #include <asm-generic/vmlinux.lds.h>
 
 #undef mips
@@ -22,12 +14,12 @@ PHDRS {
 
 #ifdef CONFIG_32BIT
 	#ifdef CONFIG_CPU_LITTLE_ENDIAN
-		jiffies	 = jiffies_64;
+		jiffies  = jiffies_64;
 	#else
-		jiffies	 = jiffies_64 + 4;
+		jiffies  = jiffies_64 + 4;
 	#endif
 #else
-	jiffies	 = jiffies_64;
+	jiffies  = jiffies_64;
 #endif
 
 SECTIONS
@@ -87,24 +79,22 @@ SECTIONS
 	NOTES :text :note
 	.dummy : { *(.dummy) } :text
 
-	_sdata = .;			/* Start of data section */
 	RODATA
 
 	/* writeable */
-	__data_start = .;
+    __data_start = .;
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */
 
 		INIT_TASK_DATA(THREAD_SIZE)
 		NOSAVE_DATA
 		CACHELINE_ALIGNED_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
-		READ_MOSTLY_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
 		DATA_DATA
 		CONSTRUCTORS
-		. = ALIGN(4 * 1024);
-		__avm_kernel_config_start = .;
-		. += 64 * 1024;
-		__avm_kernel_config_end = .;
+	    . = ALIGN(4 * 1024);		
+        __avm_kernel_config_start = .;
+        . += 4 * 1024;
+        __avm_kernel_config_end = .;
 	}
 	_gp = . + 0x8000;
 	.lit8 : {
@@ -127,13 +117,6 @@ SECTIONS
 	INIT_TEXT_SECTION(PAGE_SIZE)
 	INIT_DATA_SECTION(16)
 
-	. = ALIGN(4);
-	.mips.machines.init : AT(ADDR(.mips.machines.init) - LOAD_OFFSET) {
-		__mips_machines_start = .;
-		*(.mips.machines.init)
-		__mips_machines_end = .;
-	}
-
 	/* .exit.text is discarded at runtime, not link time, to deal with
 	 * references from .rodata
 	 */
@@ -144,22 +127,12 @@ SECTIONS
 		EXIT_DATA
 	}
 
-	PERCPU_SECTION(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
-	/*
-	 * Align to 64K in attempt to eliminate holes before the
-	 * .bss..swapper_pg_dir section at the start of .bss.  This
-	 * also satisfies PAGE_SIZE alignment as the largest page size
-	 * allowed is 64K.
-	 */
-	. = ALIGN(0x10000);
+	PERCPU(PAGE_SIZE)
+	. = ALIGN(PAGE_SIZE);
 	__init_end = .;
 	/* freed after init ends here */
 
-	/*
-	 * Force .bss to 64K alignment so that .bss..swapper_pg_dir
-	 * gets that alignment.	 .sbss should be empty, so there will be
-	 * no holes after __init_end. */
-	BSS_SECTION(0, 0x10000, 0)
+	BSS_SECTION(0, 0, 0)
 
 	_end = . ;
 

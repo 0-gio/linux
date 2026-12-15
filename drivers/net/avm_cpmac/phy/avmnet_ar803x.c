@@ -52,19 +52,6 @@
 #define AR803x_PHY_ID2 0xD072
 #define AR8326_PHY_ID2 0xD042
 
-/* Special mdio registers for 8033 in fiber mode */
-#define MDIO_FIBER_AUTONEG_ADV                 0x04u
-#  define MDIO_FIBER_AUTONEG_ADV_NEXT_PAGE     (1u << 15)
-#  define MDIO_FIBER_AUTONEG_ADV_ACK           (1u << 14)
-#  define MDIO_FIBER_AUTONEG_ADV_REMOTE_FAULT_SHIFT 12
-#  define MDIO_FIBER_AUTONEG_ADV_REMOTE_FAULT_MASK  (3u << MDIO_FIBER_AUTONEG_ADV_REMOTE_FAULT_SHIFT)
-#  define MDIO_FIBER_AUTONEG_ADV_REMOTE_FAULT(x)    (((x) & MDIO_FIBER_AUTONEG_ADV_REMOTE_FAULT_MASK) << MDIO_FIBER_AUTONEG_ADV_REMOTE_FAULT_SHIFT)
-#  define MDIO_FIBER_AUTONEG_ADV_RESERVED_2    (1u <<  9)
-#  define MDIO_FIBER_AUTONEG_ADV_PAUSE_ASYM    (1u <<  8)
-#  define MDIO_FIBER_AUTONEG_ADV_PAUSE_SYM     (1u <<  7)
-#  define MDIO_FIBER_AUTONEG_ADV_1000B_X_HD    (1u <<  6)
-#  define MDIO_FIBER_AUTONEG_ADV_1000B_X_FD    (1u <<  5)
-#  define MDIO_FIBER_AUTONEG_ADV_RESERVED      (1u <<  0)
 
 #define SUSPEND_PARENT(this) do{ \
                                  if(this->parent->suspend){ \
@@ -99,8 +86,7 @@ static const struct file_operations phy_reg_fops = {
         .read = seq_read,
         .write = phy_reg_write,
         .llseek = seq_lseek,
-        .release = single_release 
-};
+        .release = seq_release, };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -155,8 +141,6 @@ static irqreturn_t ar803x_link_intr(int irq __attribute__((unused)), void *dev)
                              (phy)->state == LINK_FAILED ?  "failed" : \
                              (phy)->state == LINK_PWRDOWN ? "pwrdown" : "invalid"
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static avmnet_linkstatus_t check_linkfail(avmnet_module_t *this,
                                           avmnet_linkstatus_t status,
                                           unsigned int phyStatus)
@@ -167,8 +151,8 @@ static avmnet_linkstatus_t check_linkfail(avmnet_module_t *this,
     /*
      * get and clear global link interrupt, register is clear-on-read
      */
-    IntStatus = avmnet_mdio_read(this, ATHR_PHY_INTR_STATUS);
-    phyHwStatus = avmnet_mdio_read(this, ATHR_PHY_SPEC_STATUS);
+    IntStatus = MDIO_READ(ATHR_PHY_INTR_STATUS);
+    phyHwStatus = MDIO_READ(ATHR_PHY_SPEC_STATUS);
 
     /*
      * are link status fix-ups configured?
@@ -382,22 +366,22 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
         return status;
     }
 
-    if (this->lock(this)) {
+    if(down_interruptible(&(phy->mutex))){
         return status;
     }
 
-    phyControl = avmnet_mdio_read(this, MDIO_CONTROL);
-    phyStatus = avmnet_mdio_read(this, MDIO_STATUS);
-    phyHwStatus = avmnet_mdio_read(this, ATHR_PHY_SPEC_STATUS);
 
-    AVMNET_TRC("{%s} %s Control 0x%x Status 0x%x HWStatus 0x%x\n", __func__, this->name, phyControl, phyStatus, phyHwStatus);
+    phyControl = MDIO_READ(MDIO_CONTROL);
+    phyStatus = MDIO_READ(MDIO_STATUS);
+    phyHwStatus = MDIO_READ(ATHR_PHY_SPEC_STATUS);
 
     // first check that  phy is not in power-down mode
     if(!(phyControl & MDIO_CONTROL_POWERDOWN)){
         status.Details.powerup = 1;
 
-        if( (phyHwStatus & PHY_SPEC_STATUS_LINK_PASS) && 
-           ((phy->config.autoneg == AUTONEG_DISABLE) || (phyHwStatus & PHY_SPEC_STATUS_RESOLVED)))
+        if((phyHwStatus & PHY_SPEC_STATUS_LINK_PASS)
+            && (phy->config.autoneg == AUTONEG_DISABLE
+                || (phyHwStatus & PHY_SPEC_STATUS_RESOVLED)))
         {
             status.Details.link = 1;
 
@@ -443,7 +427,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
         spin_unlock_irqrestore(&(phy->irq_lock), flags);
     }
 
-    this->unlock(this);
+    up(&(phy->mutex));
 
     return status;
 }
@@ -471,82 +455,11 @@ int avmnet_ar803x_status_poll(avmnet_module_t *this)
         }
     }
 
-#if 0
-    AVMNET_DEBUG("[%s] Status %s changed actual %s speed %d\n", 
-                __func__, this->name, status.Details.link ? "on":"off", status.Details.speed);
-#endif
 
     parent->set_status(parent, this->device_id, status);
 
     return 0;
 }
-
-/*------------------------------------------------------------------------------------------*\
- * there is no autoneg on the fibermodul, so we have to switch the speed by hand
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_VR9)
-int avmnet_hw223_fiber_poll(avmnet_module_t *this) {
-
-    avmnet_module_t *parent = this->parent;
-    struct athphy_context *phy = (struct athphy_context *) this->priv;
-    avmnet_linkstatus_t status;
-    int i, result;
-
-    status = get_status(this);
-
-    if(!(this->device_id->flags & AVMNET_DEVICE_FLAG_INITIALIZED)){
-        AVMNET_ERR("[%s] %s not initialized yet\n", __func__, this->device_id->device_name);
-        dump_stack();
-        return 0;
-    }
-
-    for(i = 0; i < this->num_children; ++i){
-        result = this->children[i]->poll(this->children[i]);
-        if(result < 0){
-            AVMNET_WARN("Module %s: poll() failed on child %s\n", this->name, this->children[i]->name);
-        }
-    }
-
-    parent->set_status(parent, this->device_id, status);
-
-    if (( ! status.Details.link) && (! phy->powerdown)) {
-        unsigned short fiberspeed;
-
-        if (this->lock(this)) {
-            AVMNET_ERR("[%s] lock failed for module %s\n", __func__, this->name);
-            return -EINTR;
-        }
-    
-        fiberspeed = avmnet_mdio_read(this, ATHR_PHY_CHIP_CONFIG);
-        /*--- AVMNET_ERR("{%s} Fiberspeed 0x%x\n", __func__, fiberspeed); ---*/
-
-        /* The speed parameter for non auto negotiated links is ignored and
-         * overwritten here, because the fibre module does not care anyway.
-         * This way we will have a working connection regardless of the
-         * configured speed. Otherwise the communication partner might show a
-         * link, but not the F!Box. */
-        switch (fiberspeed & 0xF) {
-            case PHY_CHIP_CONFIG_BX1000_RGMII_50:
-                if(phy->config.autoneg == AUTONEG_ENABLE) {
-                    /* No autonegotiation for 100BASE-FX */
-                    break;
-                }
-                avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_FX100_RGMII_50);
-                phy->config.speed = SPEED_100;
-                break;
-            case PHY_CHIP_CONFIG_FX100_RGMII_50:
-                avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BX1000_RGMII_50);
-                phy->config.speed = SPEED_1000;
-                break;
-            default:
-                AVMNET_ERR("{%s} unknown Mode_cfg 0x%x\n", __func__, fiberspeed);
-                avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BX1000_RGMII_50);
-        }
-        this->unlock(this);
-    }
-    return 0;
-}
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -557,17 +470,17 @@ static int setup_interrupt(avmnet_module_t *this, unsigned int on_off)
     AVMNET_DEBUG("[%s] %sable PHY-Interrupt on %s\n", __FUNCTION__, on_off ? "en":"dis", this->name);
 
     // warn on unsafe call
-    if ( ! this->trylock(this)) {
+    if(!down_trylock(&(phy->mutex))){
         AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
         dump_stack();
-        this->unlock(this);
+        up(&(phy->mutex));
     }
 
     if(this->initdata.phy.flags & (AVMNET_CONFIG_FLAG_IRQ | AVMNET_CONFIG_FLAG_INTERNAL)){
         if(on_off){
-            avmnet_mdio_write(this, ATHR_PHY_INTR_ENABLE, PHY_STATUS_INTS);
+            MDIO_WRITE(ATHR_PHY_INTR_ENABLE, PHY_STATUS_INTS);
         }else{
-            avmnet_mdio_write(this, ATHR_PHY_INTR_ENABLE, 0);
+            MDIO_WRITE(ATHR_PHY_INTR_ENABLE, 0);
         }
 
         phy->irq_on = on_off;
@@ -580,15 +493,17 @@ static int setup_interrupt(avmnet_module_t *this, unsigned int on_off)
 \*------------------------------------------------------------------------------------------*/
 int avmnet_ar803x_setup_interrupt(avmnet_module_t *this, unsigned int on_off)
 {
+    struct athphy_context *phy = (struct athphy_context *) this->priv;
     int result;
 
-    if (this->lock(this)) {
+    if(down_interruptible(&(phy->mutex))){
         return -EINTR;
     }
 
     result = setup_interrupt(this, on_off);
 
-    this->unlock(this);
+    up(&(phy->mutex));
+
     return result;
 }
 
@@ -601,6 +516,10 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
 
     AVMNET_INFO("[%s] Called for PHY %s\n", __func__, this->name);
 
+    if(down_interruptible(&(phy->mutex))){
+        return -EINTR;
+    }
+
     // default configuration
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_GBIT){
         phy->gbit = 1;
@@ -609,11 +528,13 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_PHY_MODE_CONF){
         phy->config.supported = this->initdata.phy.mode_conf;
 
-        if((phy->config.supported & ADVERTISED_1000baseT_Full) && phy->gbit == 0)
+        if((phy->config.supported & (ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half))
+           && phy->gbit == 0)
         {
             AVMNET_ERR("[%s] Config error for PHY %s: GBit modes configured on FE PHY.\n", __func__, this->name);
             phy->config.supported &= ~(ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half);
         }
+
     }else{
         phy->config.supported = ( ADVERTISED_TP
                                 | ADVERTISED_Autoneg
@@ -623,8 +544,9 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
                                 | ADVERTISED_100baseT_Full);
 
         if(phy->gbit){
-            phy->config.supported |= ADVERTISED_1000baseT_Full;
+            phy->config.supported |= (ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half);
         }
+
     }
 
     // setup default ethtool flocwcontrol, based on pyh initdata
@@ -661,7 +583,7 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
         phy->config.autoneg = AUTONEG_DISABLE;
     }
 
-    if(phy->config.supported & ADVERTISED_1000baseT_Full){
+    if(phy->config.supported & (ADVERTISED_1000baseT_Full | ADVERTISED_1000baseT_Half)){
         phy->config.speed = SPEED_1000;
     }else if(phy->config.supported & (ADVERTISED_100baseT_Full | ADVERTISED_100baseT_Half)){
         phy->config.speed = SPEED_100;
@@ -670,17 +592,8 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
     }
 
     phy->config.advertise = phy->config.supported;
-    if(phy->config.supported & ADVERTISED_FIBRE) {
-        phy->config.port = PORT_FIBRE;
-        phy->config.mdi = ETH_TP_MDI_INVALID;
-    } else {
-        phy->config.port = PORT_TP;
-#       if(LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0))
-        phy->config.mdi = ETH_TP_MDI;
-#       else
-        phy->config.mdi = ETH_TP_MDI_AUTO;
-#       endif
-    }
+    phy->config.port = PORT_TP;
+    phy->config.mdi = ETH_TP_MDI;
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_IRQ_ON){
         phy->irq_on = 1;
@@ -697,17 +610,11 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
 
     spin_lock_init(&(phy->irq_lock));
 
-    if (this->lock(this)) {
-        AVMNET_ERR("[%s] lock failed for module %s\n", __func__, this->name);
-        return -EINTR;
-    }
-
     result = setup_phy(this);
 
-    this->unlock(this);
+    up(&(phy->mutex));
 
     if(result != 0){
-        AVMNET_ERR("[%s] setup failed for module %s\n", __func__, this->name);
         return result;
     }
 
@@ -726,8 +633,7 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->setup(this->children[i]);
         if(result != 0){
-            AVMNET_ERR("Module %s: init() failed on child %s\n", this->name, this->children[i]->name);
-            return result;
+            // handle error
         }
     }
 
@@ -745,96 +651,10 @@ int avmnet_ar803x_setup(avmnet_module_t *this)
     }
 
     this->powerdown(this);
-    return 0;
-}
-
-/*------------------------------------------------------------------------------------------*\
- * special Setup für PHYs des AR8337 & AR8334 - wird bei 5490 verwendet
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_ATHRS17_PHY)
-int avmnet_athrs17_setup_phy(avmnet_module_t *this) {
-
-    if ( ! this->trylock(this)) {
-        AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
-        dump_stack();
-        this->unlock(this);
-    }
-
-    /* fine-tune PHY 0 and PHY 1*/
-    if ((this->initdata.phy.mdio_addr == 0) || (this->initdata.phy.mdio_addr == 1)) {
-        avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x3);
-        avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x8007);
-        avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x4003);
-        avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x8315);
-    }
-
-    /*--- Errata: 80-Y0619-15 Rev. B ---*/
-    /*--- set short & long cable control ---*/
-    avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x3);
-    avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x8008);
-    avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x4003);
-    avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x3045);
-
-    /*--- AZ debug set AZ_WAKE state ---*/
-    avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x3);
-    avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x800d);
-    avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x4003);
-    avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x4b3f);
-
-    avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3d);
-    avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_DATA, 0x6860);
-
-    /*--- do not advertise EEE ---*/
-    avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x7);
-    avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x3c);
-    avmnet_mdio_write(this,  MDIO_MMD_CTRL, 0x4007);
-    avmnet_mdio_write(this,  MDIO_MMD_ADDR, 0x0);
-
-    return 0;
-}
-#endif
-
-/*------------------------------------------------------------------------------------------*\
- * special Setup für internen Switch Dragonfly
-\*------------------------------------------------------------------------------------------*/
-int avmnet_4010_setup_phy(avmnet_module_t *this) {
-    u32 value;
-
-    AVMNET_TRC("{%s}\n", __func__);
-
-    if ( ! this->trylock(this)) {
-        AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
-        dump_stack();
-        this->unlock(this);
-    }
-
-    /* Enable MDIO Access if PHY is Powered-down */
-    avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3);
-    value = avmnet_mdio_read(this,  ATHR_PHY_DEBUG_PORT_DATA);
-    avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3);
-    avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_DATA, (value & 0xfffffeff));
-
-    /* extend the cable length */
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 0x14);
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, 0xf52);
-
-    /* Force Class A setting phys */
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 4);
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, 0xebbb);
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, 0x2c47);
-
-    /* fine-tune PHYs */
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3c);
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, 0x1c1);
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 0x37);
-    avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, 0xd600);
 
     return 0;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static int setup_phy(avmnet_module_t *this)
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
@@ -845,100 +665,89 @@ static int setup_phy(avmnet_module_t *this)
     AVMNET_INFO("[%s] called for PHY %s\n", __func__, this->name);
 
     // warn on unsafe call
-    if ( ! this->trylock(this)) {
+    if(!down_trylock(&(phy->mutex))){
         AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
         dump_stack();
-        this->unlock(this);
+        up(&(phy->mutex));
     }
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET){
 
-        /*------------------------------------------------------------------------------------------*\
-            externe PHYs
-        \*------------------------------------------------------------------------------------------*/
+        /*--- rx- & tx-Delay nur bei externen PHYs ---*/
         reset_phy(this, rst_pulse);
 
         i = 0;
-        while((avmnet_mdio_read(this, ATHR_PHY_ID1) == 0xFFFF) && (i < 10)){
+        while(MDIO_READ(MDIO_PHY_ID1) == 0xFFFF && i < 10){
             ++i;
-            AVMNET_ERR("[%s] PHY %s hanging, trying to reset it.\n", __func__, this->name);
+            AVMNET_WARN("[%s] PHY %s hanging, trying to reset it.\n", __func__, this->name);
             reset_phy(this, rst_pulse);
             mdelay(1000);
         }
 
-        if((i >= 10) || ( ! avmnet_mdio_read(this, ATHR_PHY_ID1))) {
+        if(i >= 10){
             AVMNET_ERR("[%s] Giving up on hanging PHY %s\n", __func__, this->name);
             return -EFAULT;
         }
 
-        avmnet_mdio_write(this, ATHR_PHY_CONTROL, PHY_CTRL_AUTONEGOTIATION_ENABLE | PHY_CTRL_SOFTWARE_RESET);
+        MDIO_WRITE(ATHR_PHY_CONTROL,
+                   PHY_CTRL_AUTONEGOTIATION_ENABLE | PHY_CTRL_SOFTWARE_RESET);
+
         mdelay(100);
 
     }else{
-        /*--------------------------------------------------------------------*\
-            der PHY ist "intern" im Switch verbaut, kein externer Reset-PIN
-        \*--------------------------------------------------------------------*/
 
         /*--- reset PHY ---*/
-        avmnet_mdio_write(this, ATHR_PHY_CONTROL, PHY_CTRL_AUTONEGOTIATION_ENABLE | PHY_CTRL_SOFTWARE_RESET);
+        MDIO_WRITE( MDIO_CONTROL, MDIO_CONTROL_AUTONEG_ENABLE | MDIO_CONTROL_RESET);
         mdelay(100);
 
         i = 0;
-        while((avmnet_mdio_read(this, MDIO_PHY_ID1) == 0xFFFF) && (i < 10)){
-            ++i;
+        while(MDIO_READ(MDIO_PHY_ID1) == 0xFFFF && i < 10){
             AVMNET_WARN("[%s] Waiting for PHY %s\n", __func__, this->name);
             mdelay(1000);
         }
 
-        if((i >= 10) || ( ! avmnet_mdio_read(this, ATHR_PHY_ID1))) {
+        if(i >= 10){
             AVMNET_ERR("[%s] Giving up on hanging PHY %s\n", __func__, this->name);
             return -EFAULT;
         }
 
-        if (this->setup_special_hw) {
-            this->setup_special_hw(this);
-        } else {
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
-            value = avmnet_mdio_read(this,  ATHR_PHY_DEBUG_PORT_DATA) & ((~2) & 0xffff);
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_DATA, value);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
+        value = MDIO_READ( ATHR_PHY_DEBUG_PORT_DATA) & ((~2) & 0xffff);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_DATA, value);
 
-            /* Enable MDIO Access if PHY is Powered-down */
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3);
-            value = avmnet_mdio_read(this,  ATHR_PHY_DEBUG_PORT_DATA);
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3);
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_DATA, (value & 0xfffffeff));
+        /* Enable MDIO Access if PHY is Powered-down */
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3);
+        value = MDIO_READ( ATHR_PHY_DEBUG_PORT_DATA);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_ADDRESS, 0x3);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_DATA, (value & 0xfffffeff));
 
-            /* fix IOT */
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 0x14);
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_DATA, 0x1352);
+        /* fix IOT */
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_ADDRESS, 0x14);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_DATA, 0x1352);
 
-            /* Force Class A setting phys */
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 4);
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_DATA, 0xebbb);
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
-            avmnet_mdio_write(this,  ATHR_PHY_DEBUG_PORT_DATA, 0x2c47);
-        }
+        /* Force Class A setting phys */
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_ADDRESS, 4);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_DATA, 0xebbb);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
+        MDIO_WRITE( ATHR_PHY_DEBUG_PORT_DATA, 0x2c47);
 
-        AVMNET_TRC("PHY_FUNC_CONTROL (%d): 0x%x\n", this->initdata.phy.mdio_addr, avmnet_mdio_read(this, ATHR_PHY_FUNC_CONTROL)); 
-        AVMNET_TRC("PHY_ID           (%d): 0x%x\n", this->initdata.phy.mdio_addr, avmnet_mdio_read(this, MDIO_PHY_ID1)); 
-        AVMNET_TRC("PHY_CTRL         (%d): 0x%x\n", this->initdata.phy.mdio_addr, avmnet_mdio_read(this, ATHR_PHY_SPEC_STATUS)); 
-        AVMNET_TRC("PHY_STATUS       (%d): 0x%x\n", this->initdata.phy.mdio_addr, avmnet_mdio_read(this, MDIO_STATUS));
+        AVMNET_TRC("PHY_FUNC_CONTROL (%d): 0x%x\n", this->initdata.phy.mdio_addr, MDIO_READ(ATHR_PHY_FUNC_CONTROL)); AVMNET_TRC("PHY_ID           (%d): 0x%x\n", this->initdata.phy.mdio_addr, MDIO_READ(MDIO_PHY_ID1)); AVMNET_TRC("PHY_CTRL         (%d): 0x%x\n", this->initdata.phy.mdio_addr, MDIO_READ(ATHR_PHY_SPEC_STATUS)); AVMNET_TRC("PHY_STATUS       (%d): 0x%x\n", this->initdata.phy.mdio_addr, MDIO_READ(MDIO_STATUS));
     }
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RX_DELAY){
-        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 0);
-        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.rx_delay);
+        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_ADDRESS, 0);
+        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.rx_delay);
     }
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_TX_DELAY){
-        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
-        avmnet_mdio_write(this, ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.tx_delay);
+        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_ADDRESS, 5);
+        MDIO_WRITE(ATHR_PHY_DEBUG_PORT_DATA, this->initdata.phy.tx_delay);
     }
 
     if(this->initdata.phy.flags & (AVMNET_CONFIG_FLAG_IRQ | AVMNET_CONFIG_FLAG_INTERNAL)){
         status |= setup_interrupt(this, phy->irq_on);
 
-        value = avmnet_mdio_read(this, ATHR_PHY_INTR_STATUS); /*--- den IRQ-Status löschen ---*/
-        avmnet_mdio_write(this, ATHR_PHY_INTR_STATUS, value);
+        value = MDIO_READ(ATHR_PHY_INTR_STATUS); /*--- den IRQ-Status löschen ---*/
+        MDIO_WRITE(ATHR_PHY_INTR_STATUS, value);
     }
 
     phy->state = LINK_DOWN;
@@ -974,21 +783,25 @@ int avmnet_ar803x_init(avmnet_module_t *this)
     this->priv = phy;
     phy->this_module = this;
 
+    /* locked initialisation to shut up reset_phy() */
+    sema_init(&(phy->mutex), 0);
+
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_MDIOADDR){
         phy->phyAddr = this->initdata.phy.mdio_addr;
     }else{
         AVMNET_ERR("[%s] No MDIO address for PHY %s.\n", __func__, this->name);
         BUG();
     }
-
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET){
+        phy->reset = this->initdata.phy.reset;
+
 #if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
-        if(this->initdata.phy.reset < 100){
+        if(phy->reset < 100){
             /*--- Hängt nicht am Shift-Register => GPIO Resourcen anmelden ---*/
-            ar803x_gpio.start = this->initdata.phy.reset;
-            ar803x_gpio.end = this->initdata.phy.reset;
+            ar803x_gpio.start = phy->reset;
+            ar803x_gpio.end = phy->reset;
             if(request_resource(&gpio_resource, &ar803x_gpio)){
-                AVMNET_ERR(KERN_ERR "[%s] ERROR request resource gpio %d\n", __FUNCTION__, this->initdata.phy.reset);
+                AVMNET_ERR(KERN_ERR "[%s] ERROR request resource gpio %d\n", __FUNCTION__, phy->reset);
                 kfree(phy);
                 return -EIO;
             }
@@ -1003,7 +816,7 @@ int avmnet_ar803x_init(avmnet_module_t *this)
         if(ifx_gpio_register(IFX_GPIO_MODULE_EXTPHY_RESET) != IFX_SUCCESS)
 #endif // defined(GPIO_REGISTER_BROKEN)
         {
-            AVMNET_ERR("[%s] ERROR request resource gpio %d\n", __FUNCTION__, this->initdata.phy.reset);
+            AVMNET_ERR("[%s] ERROR request resource gpio %d\n", __FUNCTION__, phy->reset);
             kfree(phy);
             return -EIO;
         }
@@ -1047,14 +860,7 @@ int avmnet_ar803x_init(avmnet_module_t *this)
         }
 
 #endif // defined(INFINEON_CPU)
-        if (this->lock(this)) {
-            AVMNET_ERR("[%s] ERROR lock\n", __func__);
-            kfree(phy);
-            return -EINTR;
-        }
-
         reset_phy(this, rst_on);
-        this->unlock(this);
     }
 
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_LINKFAIL_TIME){
@@ -1073,6 +879,8 @@ int avmnet_ar803x_init(avmnet_module_t *this)
     }
     INIT_DELAYED_WORK(&(phy->link_work.work), link_work_handler);
 
+    up(&(phy->mutex));
+
     if(this->initdata.phy.flags & AVMNET_CONFIG_FLAG_IRQ){
         phy->irq = this->initdata.phy.irq;
     }
@@ -1081,8 +889,6 @@ int avmnet_ar803x_init(avmnet_module_t *this)
         result = this->children[i]->init(this->children[i]);
         if(result != 0){
             // handle error
-            AVMNET_ERR("Module %s: init() failed on child %s\n", this->name, this->children[i]->name);
-            return result;
         }
     }
 
@@ -1132,14 +938,15 @@ int avmnet_ar803x_powerdown(avmnet_module_t *this)
         }
     }
 
-    if (this->lock(this)) {
+    if(down_interruptible(&(phy->mutex))){
         return -EINTR;
     }
 
-    avmnet_mdio_write(this, MDIO_CONTROL, (MDIO_CONTROL_POWERDOWN | MDIO_CONTROL_ISOLATE));
+    MDIO_WRITE(MDIO_CONTROL, (MDIO_CONTROL_POWERDOWN | MDIO_CONTROL_ISOLATE));
     phy->powerdown = 1;
 
-    this->unlock(this);
+    up(&(phy->mutex));
+
     return 0;
 }
 
@@ -1152,11 +959,11 @@ int avmnet_ar803x_powerup(avmnet_module_t *this)
 
     AVMNET_TRC("[%s] Called for module %s\n", __func__, this->name);
 
-    if (this->lock(this)) {
+    if(down_interruptible(&(phy->mutex))){
         return -EINTR;
     }
 
-    avmnet_mdio_write(this, MDIO_CONTROL, MDIO_CONTROL_RESET);
+    MDIO_WRITE(MDIO_CONTROL, MDIO_CONTROL_RESET);
     msleep(500);
 
     phy->powerdown = 0;
@@ -1176,7 +983,8 @@ int avmnet_ar803x_powerup(avmnet_module_t *this)
         phy->state = LINK_DOWN;
     }
 
-    this->unlock(this);
+
+    up(&(phy->mutex));
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->powerup(this->children[i]);
@@ -1199,20 +1007,15 @@ int avmnet_ar803x_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd
 
     status = get_status(this);
 
-    if (this->lock(this)) {
+    if(down_interruptible(&(phy->mutex))){
         return -EINTR;
     }
 
-    phyCtrl = avmnet_mdio_read(this, MDIO_CONTROL);
-    if(phy->config.port == PORT_FIBRE) {
-        phyAdv = avmnet_mdio_read(this, MDIO_FIBER_AUTONEG_ADV);
-        phyGCtrl = 0;
-    } else {
-        phyAdv = avmnet_mdio_read(this, MDIO_AUTONEG_ADV);
-        phyGCtrl = avmnet_mdio_read(this, MDIO_MASTER_SLAVE_CTRL);
-    }
+    phyCtrl = MDIO_READ(MDIO_CONTROL);
+    phyAdv = MDIO_READ(MDIO_AUTONEG_ADV);
+    phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
 
-    this->unlock(this);
+    up(&(phy->mutex));
 
     cmd->supported = phy->config.supported;
 
@@ -1220,120 +1023,92 @@ int avmnet_ar803x_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd
      * Due to unreliable register reads in power-down mode, we just return
      * the configuration that will be set on power-up for advertising and autoneg
      */
-    if(phy->powerdown) {
+    if(phy->powerdown){
         cmd->advertising = phy->config.advertise;
         cmd->autoneg = phy->config.autoneg;
-    } else {
+    }else{
         cmd->advertising = 0;
 
-        if(phy->config.port == PORT_FIBRE) {
-            if(phyCtrl & MDIO_CONTROL_AUTONEG_ENABLE) {
-                cmd->autoneg = AUTONEG_ENABLE;
+        if(phyCtrl & MDIO_CONTROL_AUTONEG_ENABLE){
+            cmd->autoneg = AUTONEG_ENABLE;
 
-                if(phyAdv & MDIO_FIBER_AUTONEG_ADV_1000B_X_HD) {
+            if(phyAdv & MDIO_AUTONEG_ADV_10BT_HDX){
+                cmd->advertising |= ADVERTISED_10baseT_Half;
+            }
+
+            if(phyAdv & MDIO_AUTONEG_ADV_10BT_FDX){
+                cmd->advertising |= ADVERTISED_10baseT_Full;
+            }
+
+            if(phyAdv & MDIO_AUTONEG_ADV_100BT_HDX){
+                cmd->advertising |= ADVERTISED_100baseT_Half;
+            }
+
+            if(phyAdv & MDIO_AUTONEG_ADV_100BT_FDX){
+                cmd->advertising |= ADVERTISED_100baseT_Full;
+            }
+
+            if(phyAdv & MDIO_AUTONEG_ADV_10BT_HDX){
+                cmd->advertising |= ADVERTISED_10baseT_Half;
+            }
+
+            if(phyAdv & MDIO_AUTONEG_ADV_PAUSE_ASYM){
+                cmd->advertising |= ADVERTISED_Asym_Pause;
+            }
+
+            if(phyAdv & MDIO_AUTONEG_ADV_PAUSE_SYM){
+                cmd->advertising |= ADVERTISED_Pause;
+            }
+
+            cmd->advertising |= ADVERTISED_TP | ADVERTISED_Autoneg;
+        }else{
+            cmd->autoneg = AUTONEG_DISABLE;
+        }
+
+        if(phy->gbit){
+            if(cmd->autoneg == AUTONEG_ENABLE){
+                if(phyGCtrl & MDIO_MASTER_SLAVE_CTRL_ADV_HD){
                     cmd->advertising |= ADVERTISED_1000baseT_Half;
-                    cmd->advertising |= ADVERTISED_100baseT_Half;
                 }
 
-                if(phyAdv & MDIO_FIBER_AUTONEG_ADV_1000B_X_FD) {
+                if(phyGCtrl & MDIO_MASTER_SLAVE_CTRL_ADV_FD){
                     cmd->advertising |= ADVERTISED_1000baseT_Full;
-                    cmd->advertising |= ADVERTISED_100baseT_Full;
-                }
-
-                if(phyAdv & MDIO_FIBER_AUTONEG_ADV_PAUSE_ASYM) {
-                    cmd->advertising |= ADVERTISED_Asym_Pause;
-                }
-
-                if(phyAdv & MDIO_FIBER_AUTONEG_ADV_PAUSE_SYM) {
-                    cmd->advertising |= ADVERTISED_Pause;
-                }
-
-                cmd->advertising |= ADVERTISED_FIBRE | ADVERTISED_Autoneg;
-            } else {
-                cmd->autoneg = AUTONEG_DISABLE;
-            }
-            cmd->port = PORT_FIBRE;
-        } else {
-            if(phyCtrl & MDIO_CONTROL_AUTONEG_ENABLE) {
-                cmd->autoneg = AUTONEG_ENABLE;
-
-                if(phyAdv & MDIO_AUTONEG_ADV_10BT_HDX) {
-                    cmd->advertising |= ADVERTISED_10baseT_Half;
-                }
-
-                if(phyAdv & MDIO_AUTONEG_ADV_10BT_FDX) {
-                    cmd->advertising |= ADVERTISED_10baseT_Full;
-                }
-
-                if(phyAdv & MDIO_AUTONEG_ADV_100BT_HDX) {
-                    cmd->advertising |= ADVERTISED_100baseT_Half;
-                }
-
-                if(phyAdv & MDIO_AUTONEG_ADV_100BT_FDX) {
-                    cmd->advertising |= ADVERTISED_100baseT_Full;
-                }
-
-                if(phyAdv & MDIO_AUTONEG_ADV_10BT_HDX) {
-                    cmd->advertising |= ADVERTISED_10baseT_Half;
-                }
-
-                if(phyAdv & MDIO_AUTONEG_ADV_PAUSE_ASYM) {
-                    cmd->advertising |= ADVERTISED_Asym_Pause;
-                }
-
-                if(phyAdv & MDIO_AUTONEG_ADV_PAUSE_SYM) {
-                    cmd->advertising |= ADVERTISED_Pause;
-                }
-                cmd->advertising |= ADVERTISED_TP | ADVERTISED_Autoneg;
-            }else{
-                cmd->autoneg = AUTONEG_DISABLE;
-            }
-
-            if(phy->gbit) {
-                if(cmd->autoneg == AUTONEG_ENABLE) {
-                    if(phyGCtrl & MDIO_MASTER_SLAVE_CTRL_ADV_HD) {
-                        cmd->advertising |= ADVERTISED_1000baseT_Half;
-                    }
-
-                    if(phyGCtrl & MDIO_MASTER_SLAVE_CTRL_ADV_FD) {
-                        cmd->advertising |= ADVERTISED_1000baseT_Full;
-                    }
                 }
             }
-            cmd->port = PORT_TP;
         }
     }
 
+    cmd->port = PORT_TP;
     cmd->phy_address = this->initdata.phy.mdio_addr;
 
-    if(status.Details.link) {
-        switch(status.Details.speed) {
-            case 0:
-                cmd->speed = SPEED_10;
-                break;
-            case 1:
-                cmd->speed = SPEED_100;
-                break;
-            case 2:
-                cmd->speed = SPEED_1000;
-                break;
-            default:
-                cmd->speed = -1;
-                break;
+    if(status.Details.link){
+        switch(status.Details.speed){
+        case 0:
+            cmd->speed = SPEED_10;
+            break;
+        case 1:
+            cmd->speed = SPEED_100;
+            break;
+        case 2:
+            cmd->speed = SPEED_1000;
+            break;
+        default:
+            cmd->speed = -1;
+            break;
         }
 
-        if(status.Details.fullduplex) {
+        if(status.Details.fullduplex){
             cmd->duplex = DUPLEX_FULL;
-        } else {
+        }else{
             cmd->duplex = DUPLEX_HALF;
         }
 
-        if(status.Details.mdix == AVMNET_LINKSTATUS_MDI_MDIX) {
+        if(status.Details.mdix == AVMNET_LINKSTATUS_MDI_MDIX){
             cmd->eth_tp_mdix = ETH_TP_MDI_X;
-        } else {
+        }else{
             cmd->eth_tp_mdix = ETH_TP_MDI;
         }
-    } else {
+    }else{
         cmd->speed = -1;
         cmd->duplex = -1;
         cmd->eth_tp_mdix = ETH_TP_MDI_INVALID;
@@ -1342,48 +1117,56 @@ int avmnet_ar803x_ethtool_get_settings(avmnet_module_t *this, struct ethtool_cmd
     return 0;
 }
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd *cmd)
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     int result;
-    __u32 dummy_adv;
+    unsigned int dummy_adv;
 
     AVMNET_DEBUG("[%s] Called for module %s\n", __func__, this->name);
 
-    if (this->lock(this)) {
+    if(down_interruptible(&(phy->mutex))){
         return -EINTR;
     }
 
-    if(cmd->autoneg == AUTONEG_DISABLE) {
+    if(cmd->autoneg == AUTONEG_DISABLE){
+
         switch(cmd->speed){
-            case SPEED_10:
-                dummy_adv = (cmd->duplex == DUPLEX_FULL) ? ADVERTISED_10baseT_Full 
-                                                         : ADVERTISED_10baseT_Half;
-                break;
-            case SPEED_100:
-                dummy_adv = (cmd->duplex == DUPLEX_FULL) ? ADVERTISED_100baseT_Full 
-                                                         : ADVERTISED_100baseT_Half;
-                break;
-            case SPEED_1000:
-                dummy_adv = (cmd->duplex == DUPLEX_FULL) ? ADVERTISED_1000baseT_Full 
-                                                         : ADVERTISED_1000baseT_Half;
-                break;
-            default:
-                AVMNET_ERR("[%s] PHY %s: unsupported speed given by ethtool_cmd.\n", __func__, this->name);
-                this->unlock(this);
-                return -EINVAL;
+        case SPEED_10:
+            if(cmd->duplex == DUPLEX_FULL){
+                dummy_adv = ADVERTISED_10baseT_Full;
+            }else{
+                dummy_adv = ADVERTISED_10baseT_Half;
+            }
+            break;
+        case SPEED_100:
+            if(cmd->duplex == DUPLEX_FULL){
+                dummy_adv = ADVERTISED_100baseT_Full;
+            }else{
+                dummy_adv = ADVERTISED_100baseT_Half;
+            }
+            break;
+        case SPEED_1000:
+            if(cmd->duplex == DUPLEX_FULL){
+                dummy_adv = ADVERTISED_1000baseT_Full;
+            }else{
+                dummy_adv = ADVERTISED_1000baseT_Half;
+            }
+            break;
+        default:
+            AVMNET_ERR("[%s] PHY %s: received bogus ethtool_cmd.\n", __func__, this->name);
+            up(&(phy->mutex));
+            return -EINVAL;
         }
     }else{
-        dummy_adv = cmd->advertising;
+        dummy_adv = cmd->autoneg;
     }
 
     if((phy->config.supported & dummy_adv) != dummy_adv){
-        AVMNET_ERR("[%s] PHY %s: requested mode(s) not supported. (supported %#x, requested %#x)\n", 
-                   __func__, this->name, phy->config.supported, dummy_adv);
-        this->unlock(this);
+        AVMNET_ERR("[%s] PHY %s: requested mode(s) not supported.\n", __func__, this->name);
+        up(&(phy->mutex));
         return -EINVAL;
     }
 
@@ -1409,7 +1192,8 @@ int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd
     if(cmd->autoneg == AUTONEG_ENABLE){
         // pause parameter advertising is controlled via ethtool_set_pauseparam()
         cmd->advertising &= ~(ADVERTISED_Pause | ADVERTISED_Asym_Pause);
-        cmd->advertising |= (phy->config.advertise & (ADVERTISED_Pause | ADVERTISED_Asym_Pause));
+        cmd->advertising |=
+                (phy->config.advertise & (ADVERTISED_Pause | ADVERTISED_Asym_Pause));
         phy->config.advertise = cmd->advertising;
         phy->config.autoneg = AUTONEG_ENABLE;
     }else{
@@ -1420,10 +1204,10 @@ int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd
 
     result = set_config(this);
 
-    this->unlock(this);
+    up(&(phy->mutex));
+
     return result;
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void avmnet_ar803x_ethtool_get_pauseparam(avmnet_module_t *this,
@@ -1463,9 +1247,7 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
         return -EINVAL;
     }
 
-    if (this->lock(this)) {
-        return -EINTR;
-    }
+    down(&(phy->mutex));
 
     orig_pause_setup = phy->config.pause_setup;
     new_adv = phy->config.advertise;
@@ -1501,7 +1283,7 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
             phy->config.pause_setup );
 
         if((phy->config.advertise == new_adv) && (orig_pause_setup == phy->config.pause_setup)){
-            this->unlock(this);
+            up(&(phy->mutex));
             return -EINVAL;
         }
 
@@ -1509,21 +1291,23 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
         set_config(this);
     }
 
-    this->unlock(this);
+    up(&(phy->mutex));
+
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int set_config(avmnet_module_t *this) {
+static int set_config(avmnet_module_t *this)
+{
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     unsigned int phyCtrl, phyAdv, phyGCtrl = 0;
     /*--- unsigned int dummy; ---*/
 
-    if(! this->trylock(this)) {
+    if(!down_trylock(&(phy->mutex))){
         AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
         dump_stack();
-        this->unlock(this);
+        up(&(phy->mutex));
     }
 
 #if 0
@@ -1554,81 +1338,59 @@ static int set_config(avmnet_module_t *this) {
 
     phyCtrl = 0;
 
-    if(phy->config.port == PORT_FIBRE) {
-        phyAdv = avmnet_mdio_read(this, MDIO_FIBER_AUTONEG_ADV);
-        phyAdv &= ~(  MDIO_FIBER_AUTONEG_ADV_1000B_X_HD
-                    | MDIO_FIBER_AUTONEG_ADV_1000B_X_FD
-                    | MDIO_FIBER_AUTONEG_ADV_PAUSE_ASYM
-                    | MDIO_FIBER_AUTONEG_ADV_PAUSE_SYM);
+    phyAdv = MDIO_READ(MDIO_AUTONEG_ADV);
+    phyAdv &= ~(MDIO_AUTONEG_ADV_SPEED_MASK | MDIO_AUTONEG_ADV_PAUSE_SYM
+            | MDIO_AUTONEG_ADV_PAUSE_ASYM);
 
-        if(phy->config.advertise & ADVERTISED_1000baseT_Full) {
-            phyAdv |= MDIO_FIBER_AUTONEG_ADV_1000B_X_FD;
-        }
-        if(phy->config.advertise & ADVERTISED_1000baseT_Half) {
-            phyAdv |= MDIO_FIBER_AUTONEG_ADV_1000B_X_HD;
-        }
-        if(phy->config.advertise & ADVERTISED_Asym_Pause) {
-            phyAdv |= MDIO_FIBER_AUTONEG_ADV_PAUSE_ASYM;
-        }
-        if(phy->config.advertise & ADVERTISED_Pause) {
-            phyAdv |= MDIO_FIBER_AUTONEG_ADV_PAUSE_SYM;
-        }
-    } else {
-        phyAdv = avmnet_mdio_read(this, MDIO_AUTONEG_ADV);
-        phyAdv &= ~(MDIO_AUTONEG_ADV_SPEED_MASK | MDIO_AUTONEG_ADV_PAUSE_SYM | MDIO_AUTONEG_ADV_PAUSE_ASYM);
-
-        if(phy->config.advertise & ADVERTISED_10baseT_Half){
-            phyAdv |= MDIO_AUTONEG_ADV_10BT_HDX;
-        }
-        if(phy->config.advertise & ADVERTISED_10baseT_Full){
-            phyAdv |= MDIO_AUTONEG_ADV_10BT_FDX;
-        }
-        if(phy->config.advertise & ADVERTISED_100baseT_Half){
-            phyAdv |= MDIO_AUTONEG_ADV_100BT_HDX;
-        }
-        if(phy->config.advertise & ADVERTISED_100baseT_Full){
-            phyAdv |= MDIO_AUTONEG_ADV_100BT_FDX;
-        }
-        if(phy->config.advertise & ADVERTISED_Asym_Pause){
-            phyAdv |= MDIO_AUTONEG_ADV_PAUSE_ASYM;
-        }
-        if(phy->config.advertise & ADVERTISED_Pause){
-            phyAdv |= MDIO_AUTONEG_ADV_PAUSE_SYM;
-        }
+    if(phy->config.advertise & ADVERTISED_10baseT_Half){
+        phyAdv |= MDIO_AUTONEG_ADV_10BT_HDX;
+    }
+    if(phy->config.advertise & ADVERTISED_10baseT_Full){
+        phyAdv |= MDIO_AUTONEG_ADV_10BT_FDX;
+    }
+    if(phy->config.advertise & ADVERTISED_100baseT_Half){
+        phyAdv |= MDIO_AUTONEG_ADV_100BT_HDX;
+    }
+    if(phy->config.advertise & ADVERTISED_100baseT_Full){
+        phyAdv |= MDIO_AUTONEG_ADV_100BT_FDX;
+    }
+    if(phy->config.advertise & ADVERTISED_Asym_Pause){
+        phyAdv |= MDIO_AUTONEG_ADV_PAUSE_ASYM;
+    }
+    if(phy->config.advertise & ADVERTISED_Pause){
+        phyAdv |= MDIO_AUTONEG_ADV_PAUSE_SYM;
     }
 
-    if(phy->config.autoneg == AUTONEG_ENABLE) {
+    if(phy->config.autoneg == AUTONEG_ENABLE){
         phyCtrl |= MDIO_CONTROL_AUTONEG_ENABLE;
     }
 
-    if(phy->config.port != PORT_FIBRE) {
-        phyGCtrl = avmnet_mdio_read(this, MDIO_MASTER_SLAVE_CTRL);
-        phyGCtrl &= ~(MDIO_MASTER_SLAVE_CTRL_ADV_FD | MDIO_MASTER_SLAVE_CTRL_ADV_HD);
+    phyGCtrl = MDIO_READ(MDIO_MASTER_SLAVE_CTRL);
+    phyGCtrl &= ~(MDIO_MASTER_SLAVE_CTRL_ADV_FD | MDIO_MASTER_SLAVE_CTRL_ADV_HD);
 
-        if(phy->gbit) {
-            if(phy->config.advertise & ADVERTISED_1000baseT_Full) {
-                phyGCtrl |= MDIO_MASTER_SLAVE_CTRL_ADV_FD;
-            }
+    if(phy->gbit){
+        if(phy->config.advertise & ADVERTISED_1000baseT_Full){
+            phyGCtrl |= MDIO_MASTER_SLAVE_CTRL_ADV_FD;
         }
     }
 
-    switch(phy->config.speed) {
-        case SPEED_10:
-            // bits already cleared
-            break;
-        case SPEED_100:
-            phyCtrl |= MDIO_CONTROL_SPEEDSEL_LSB;
-            break;
-        case SPEED_1000:
-            if(phy->gbit){
-                phyCtrl |= MDIO_CONTROL_SPEEDSEL_MSB;
-            }else{
-                AVMNET_ERR("[%s] PHY %s not supporting GBit speed\n", __func__, this->name);
-            }
-            break;
-        default:
-            // default to 10MBit?
-            break;
+    switch(phy->config.speed){
+    case SPEED_10:
+        // bits already cleared
+        break;
+    case SPEED_100:
+        phyCtrl |= MDIO_CONTROL_SPEEDSEL_LSB;
+        break;
+    case SPEED_1000:
+        if(phy->gbit){
+            phyCtrl |= MDIO_CONTROL_SPEEDSEL_MSB;
+        }else{
+            AVMNET_ERR("[%s] PHY %s not supporting GBit speed\n", __func__, this->name);
+        }
+        break;
+    default:
+        // default to 10MBit?
+        break;
     }
 
     if(phy->config.duplex){
@@ -1642,18 +1404,10 @@ static int set_config(avmnet_module_t *this) {
     AVMNET_TRC("[%s] module '%s' phyCtrl: 0x%04x phyAdv: 0x%04x phyGCtrl: 0x%04x\n",
             __func__, this->name, phyCtrl, phyAdv, phyGCtrl);
 
-    if(phy->config.port == PORT_FIBRE) {
-        if(phy->config.autoneg == AUTONEG_ENABLE) {
-            /* No autonegotiation for 100BASE-FX */
-            avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BX1000_RGMII_50);
-            phy->config.speed = SPEED_1000;
-        }
-        avmnet_mdio_write(this, MDIO_FIBER_AUTONEG_ADV, phyAdv);
-    } else {
-        avmnet_mdio_write(this, MDIO_AUTONEG_ADV, phyAdv);
-        avmnet_mdio_write(this, MDIO_MASTER_SLAVE_CTRL, phyGCtrl);   /*--- set or clear 1GBit Advertisement ---*/
-    }
-    avmnet_mdio_write(this, MDIO_CONTROL, phyCtrl);
+    MDIO_WRITE(MDIO_AUTONEG_ADV, phyAdv);
+    MDIO_WRITE(MDIO_CONTROL, phyCtrl);
+
+    MDIO_WRITE(MDIO_MASTER_SLAVE_CTRL, phyGCtrl);   /*--- set or clear 1GBit Advertisement ---*/
 
     return 0;
 }
@@ -1685,20 +1439,22 @@ int avmnet_ar803x_reg_write(avmnet_module_t *this, unsigned int addr,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_ar803x_lock(avmnet_module_t *this) {
-    return this->parent->lock(this->parent);
+int avmnet_ar803x_lock(avmnet_module_t *this)
+{
+    struct athphy_context *ctx;
+    ctx = (struct athphy_context *) this->priv;
+
+    return down_interruptible(&(ctx->mutex));
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avmnet_ar803x_unlock(avmnet_module_t *this) {
-    this->parent->unlock(this->parent);
-}
+void avmnet_ar803x_unlock(avmnet_module_t *this)
+{
+    struct athphy_context *ctx;
+    ctx = (struct athphy_context *) this->priv;
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int avmnet_ar803x_trylock(avmnet_module_t *this) {
-    return this->parent->trylock(this->parent);
+    up(&(ctx->mutex));
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1776,12 +1532,12 @@ static int phy_reg_show(struct seq_file *seq, void *data __attribute__ ((unused)
     seq_printf(seq, "dumping regs for phy %s [mdio:%#x]\n", this->name, mdio_addr);
 
     for(mdio_reg = 0; mdio_reg < 0x20; ++mdio_reg){
-        if (this->lock(this)) {
+        if(down_interruptible(&(phy->mutex))){
             AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
             result = -EINTR;
             break;
         }
-        reg_val = avmnet_mdio_read(this, mdio_reg);
+        reg_val = MDIO_READ(mdio_reg);
         /*
          * link state is latched low in status reg, so . Make sure we don't miss a lost link
          * indicator.
@@ -1790,7 +1546,7 @@ static int phy_reg_show(struct seq_file *seq, void *data __attribute__ ((unused)
             phy->state = LINK_LOST;
             phy->lost_time = jiffies;
         }
-        this->unlock(this);
+        up(&(phy->mutex));
 
         seq_printf(seq, "    reg[%#x]: %#x\n", mdio_reg, reg_val);
     }
@@ -1812,6 +1568,7 @@ static ssize_t phy_reg_write(struct file *filp, const char __user *buff, size_t 
         loff_t *offset __attribute__ ((unused)))
 {
     avmnet_module_t *this;
+    struct athphy_context *phy;
     struct seq_file *seq;
     char mybuff[128];
     unsigned int reg, value;
@@ -1822,18 +1579,19 @@ static ssize_t phy_reg_write(struct file *filp, const char __user *buff, size_t 
 
     seq = (struct seq_file *) filp->private_data;
     this = (avmnet_module_t *) seq->private;
+    phy = (struct athphy_context *) this->priv;
 
     copy_from_user(&mybuff[0], buff, len);
     mybuff[len] = 0;
 
     if(sscanf(mybuff, "%u %u", &reg, &value) == 2){
-        if (this->lock(this)) {
+        if(down_interruptible(&(phy->mutex))){
             AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
             return -EINTR;
         }
 
-        avmnet_mdio_write(this, reg, value);
-        this->unlock(this);
+        MDIO_WRITE(reg, value);
+        up(&(phy->mutex));
     }
 
     return len;
@@ -1842,15 +1600,17 @@ static ssize_t phy_reg_write(struct file *filp, const char __user *buff, size_t 
 #ifdef INFINEON_CPU
 static void reset_phy(avmnet_module_t *this, enum rst_type type)
 {
+    struct athphy_context *phy = (struct athphy_context *) this->priv;
+
     if((this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET) == 0){
         AVMNET_ERR("[%s] Reset not configured for module %s\n", __func__, this->name);
         return;
     }
 
-    if ( ! this->trylock(this)) {
+    if(!down_trylock(&(phy->mutex))){
         AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
         dump_stack();
-        this->unlock(this);
+        up(&(phy->mutex));
     }
 
     if(type == rst_on || type == rst_pulse){
@@ -1868,30 +1628,27 @@ static void reset_phy(avmnet_module_t *this, enum rst_type type)
 #elif defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 static void reset_phy(avmnet_module_t *this, enum rst_type type)
 {
+    struct athphy_context *phy = (struct athphy_context *) this->priv;
+
     if((this->initdata.phy.flags & AVMNET_CONFIG_FLAG_RESET) == 0){
         AVMNET_ERR("[%s] Reset not configured for module %s\n", __func__, this->name);
         return;
     }
 
-    if ( ! this->trylock(this)) {
+    if(!down_trylock(&(phy->mutex))){
         AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
         dump_stack();
-        this->unlock(this);
+        up(&(phy->mutex));
     }
 
     if(type == rst_on || type == rst_pulse){
-        ath_avm_gpio_out_bit(this->initdata.phy.reset, 0);
+        ath_avm_gpio_out_bit(phy->reset, 0);
         mdelay(100);
     }
 
     if(type == rst_off || type == rst_pulse){
-        ath_avm_gpio_out_bit(this->initdata.phy.reset, 1);
+        ath_avm_gpio_out_bit(phy->reset, 1);
         mdelay(100);
     }
-}
-#else
-static void reset_phy(avmnet_module_t *this, enum rst_type type __maybe_unused)
-{
-    AVMNET_ERR("[%s] not implemented yet for module %s!\n", __func__, this->name);
 }
 #endif // INFINEON_CPU

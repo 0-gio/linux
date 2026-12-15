@@ -102,7 +102,7 @@
  */
 static int ts_open(struct inode *, struct file *);
 static int ts_release(struct inode *, struct file *);
-static long ts_ioctl(struct file *, unsigned int, unsigned long);
+static int ts_ioctl(struct inode *, struct file *, unsigned int, unsigned long);
 
 /*
  *  Interrupt Handler
@@ -114,7 +114,6 @@ static irqreturn_t ts_irq_handler(int, void *);
  */
 static INLINE void proc_file_create(void);
 static INLINE void proc_file_delete(void);
-#ifdef TODO
 static int proc_read_version(char *, char **, off_t, int, int *, void *);
 static int proc_read_temp(char *, char **, off_t, int, int *, void *);
 
@@ -122,7 +121,6 @@ static int proc_read_temp(char *, char **, off_t, int, int *, void *);
  *  Init Help Functions
  */
 static INLINE int ifx_ts_version(char *);
-#endif /* TODO */
 static INLINE int print_temp(char *);
 
 
@@ -140,7 +138,7 @@ static struct file_operations g_ts_fops = {
     .owner      = THIS_MODULE,
     .open       = ts_open,
     .release    = ts_release,
-    .compat_ioctl = ts_ioctl,
+    .ioctl      = ts_ioctl,
 };
 
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
@@ -158,22 +156,22 @@ static struct proc_dir_entry* g_proc_dir = NULL;
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int ts_open(struct inode *inode, struct file *filep)
-{ /* TODO: remove? */
+{
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int ts_release(struct inode *inode, struct file *filep)
-{ /* TODO: remove? */
+{
     return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static long ts_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static int ts_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
 {
-    long retval = 0;
+    int retval = 0;
 
     printk(KERN_ERR "IOCTL: Undefined IOCTL call!\n");
     retval = -EACCES;
@@ -198,7 +196,6 @@ static INLINE void proc_file_create(void)
 {
     g_proc_dir = proc_mkdir("driver/ifx_ts", NULL);
 
-#ifdef TODO
     create_proc_read_entry("version",
                             0,
                             g_proc_dir,
@@ -210,7 +207,6 @@ static INLINE void proc_file_create(void)
                             g_proc_dir,
                             proc_read_temp,
                             NULL);
-#endif /* TODO */
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -224,7 +220,6 @@ static INLINE void proc_file_delete(void)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#ifdef TODO
 static int proc_read_version(char *buf, char **start, off_t off, int count, int *eof, void *data)
 {
     int len = 0;
@@ -255,7 +250,6 @@ static INLINE int ifx_ts_version(char *buf)
 {
     return ifx_drv_ver(buf, "Thermal Sensor", VER_MAJOR, VER_MID, VER_MINOR);
 }
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -331,7 +325,7 @@ EXPORT_SYMBOL(ifx_ts_get_temp);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int ifx_ts_config(void)
+static int ifx_ts_config(void) 
 {
     // Temperatur-Sensor aus dem Reset holen und Power up:
     IFX_REG_W32_MASK(1 << 12, 0, IFX_RCU_RST_REQ2);
@@ -352,22 +346,34 @@ static int ifx_ts_config(void)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int __init ts_init(void)
+static unsigned int temperature_irq = 0;
+static int __devinit ts_init(void)
 {
     int ret;
+    ifx_chipid_t chipid = {0};
 
     err("%s\n", __FUNCTION__);
 
-#ifndef CONFIG_AR10
-    ifx_chipid_t chipid = {0};
     ifx_get_chipid(&chipid);
-    if ( chipid.family_id != IFX_FAMILY_xRX200
-        || chipid.family_ver != IFX_FAMILY_xRX200_A2x ) {
-        err("Only xRX200 A2x chip is supported, family_id = %d, family_ver = %d\n",
-            chipid.family_id, chipid.family_ver);
+    switch (chipid.family_id) {
+        case IFX_FAMILY_xRX390:
+            temperature_irq = INT_NUM_IM4_IRL7;
+            break;
+        case IFX_FAMILY_xRX300:
+            temperature_irq = INT_NUM_IM0_IRL19;
+            break;
+        case IFX_FAMILY_xRX200:
+            if (chipid.family_ver == IFX_FAMILY_xRX200_A2x)
+                temperature_irq = INT_NUM_IM3_IRL19;
+            break;
+        default:
+            break;
+    }
+
+    if ( ! temperature_irq) {
+        err("chipversion is not supported, family_id = %d, family_ver = %d\n", chipid.family_id, chipid.family_ver);
         return -EIO;
     }
-#endif
 
     ret = register_chrdev(IFX_TS_MAJOR, "ifx_ts", &g_ts_fops);
 #if IFX_TS_MAJOR == 0
@@ -386,7 +392,7 @@ static int __init ts_init(void)
     IFX_REG_W32_MASK(0, 0x00080000, IFX_TS_REG);    //  turn on Thermal Sensor
 #endif
 
-    ret = request_irq(IFX_TS_INT, ts_irq_handler, IRQF_DISABLED, "ts_isr", NULL);
+    ret = request_irq(temperature_irq, ts_irq_handler, IRQF_DISABLED, "ts_isr", NULL);
     if ( ret ) {
         err("Can not get IRQ - %d", ret);
         unregister_chrdev(g_ts_major, "ifx_ts");
@@ -405,7 +411,7 @@ static void __exit ts_exit(void)
 {
     proc_file_delete();
 
-    free_irq(IFX_TS_INT, NULL);
+    free_irq(temperature_irq, NULL);
 
     /*--- IFX_REG_W32_MASK(0x00080000, 0, IFX_TS_REG);    //  turn off Thermal Sensor ---*/
 

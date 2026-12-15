@@ -14,8 +14,6 @@
  *
  */
 
-#define pr_fmt(fmt) "timed_output: " fmt
-
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/device.h>
@@ -43,9 +41,7 @@ static ssize_t enable_store(
 	struct timed_output_dev *tdev = dev_get_drvdata(dev);
 	int value;
 
-	if (sscanf(buf, "%d", &value) != 1)
-		return -EINVAL;
-
+	sscanf(buf, "%d", &value);
 	tdev->enable(tdev, value);
 
 	return size;
@@ -92,7 +88,7 @@ int timed_output_dev_register(struct timed_output_dev *tdev)
 
 err_create_file:
 	device_destroy(timed_output_class, MKDEV(0, tdev->index));
-	pr_err("failed to register driver %s\n",
+	printk(KERN_ERR "timed_output: Failed to register driver %s\n",
 			tdev->name);
 
 	return ret;
@@ -101,7 +97,6 @@ EXPORT_SYMBOL_GPL(timed_output_dev_register);
 
 void timed_output_dev_unregister(struct timed_output_dev *tdev)
 {
-	tdev->enable(tdev, 0);
 	device_remove_file(tdev->dev, &dev_attr_enable);
 	device_destroy(timed_output_class, MKDEV(0, tdev->index));
 	dev_set_drvdata(tdev->dev, NULL);

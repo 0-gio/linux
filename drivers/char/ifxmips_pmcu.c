@@ -9,14 +9,22 @@
 
 ******************************************************************************/
 
-#include <linux/kconfig.h>
+#define LINUX_2_6
+#ifdef LINUX_2_6
+	#include <linux/version.h>
+	#ifndef UTS_RELEASE
+		#include <linux/utsrelease.h>
+	#endif /* UTC_RELEASE */
+#endif /* LINUX_2_6 */
+
+#ifndef AUTOCONF_INCLUDED
+	#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
+
 #include <linux/module.h>
 #include <linux/moduleparam.h>
-#include <linux/vermagic.h>
-#include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 #include <linux/ioctl.h>
 #include <linux/poll.h>
 #include <linux/interrupt.h>
@@ -439,11 +447,11 @@ static DEFINE_SPINLOCK(ifx_pmcu_lock);
 //static spinlock_t ifx_pmcu_lock = SPIN_LOCK_UNLOCKED;
 
 /** \ingroup LQ_PMCU
-	\brief  The ifx_pmcu_map_sema is used to protect all data structures accessed from several threads
+	\brief  The ifx_pmcu_map_mutex is used to protect all data structures accessed from several threads
 			except interrupt context. All data structures accessed from several threads AND from Interrupt-Context
 			must use both locks (spinlock and mutex) for protection.
 */
-DEFINE_SEMAPHORE(ifx_pmcu_map_sema);
+DECLARE_MUTEX(ifx_pmcu_map_mutex);
 
 
 /* TODO: not used upto now */
@@ -596,10 +604,15 @@ static IFX_uint8_t ifx_pmcu_ModMem[IFX_PMCU_MODULE_ID_MAX][MAX_PMCU_SUB_MODULE];
 /*=============================================================================*/
 static ssize_t ifx_pmcu_read( struct file *filp, IFX_char_t *buf, size_t count, loff_t *ppos );
 static ssize_t ifx_pmcu_write( struct file *filp, const IFX_char_t *buf, size_t count, loff_t *ppos );
-static long ifx_pmcu_ioctl(struct file *, IFX_uint_t cmd, unsigned long arg);
+static IFX_int_t ifx_pmcu_ioctl(struct inode *inode, struct file *file, IFX_uint_t cmd, unsigned long arg);
 static IFX_int_t ifx_pmcu_open(struct inode * inode, struct file * file);
 static IFX_int_t ifx_pmcu_release(struct inode *inode, struct file *file);
 static IFX_uint_t ifx_pmcu_poll(struct file *filp, poll_table *wait);
+#ifdef CONFIG_PROC_FS
+static IFX_int_t ifx_pmcu_proc_device_list(IFX_char_t *page, IFX_char_t **start, off_t offset, IFX_int_t count, IFX_int_t *eof, IFX_void_t *data);
+static IFX_int_t ifx_pmcu_proc_version(IFX_char_t *buf, IFX_char_t **start, off_t offset, IFX_int_t count, IFX_int_t *eof, IFX_void_t *data);
+static IFX_int_t ifx_pmcu_proc_get_internal_map(IFX_char_t *buf, IFX_char_t **start, off_t offset, IFX_int_t count, IFX_int_t *eof, IFX_void_t *data);
+#endif
 
 
 /*=============================================================================*/
@@ -813,7 +826,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_register (IFX_PMCU_REGISTER_t* pmcuRegister)
 	size_t depSize;
 	IFX_ulong_t iflags;
 
-	down(&ifx_pmcu_map_sema);
+	down(&ifx_pmcu_map_mutex);
 	spin_lock_irqsave(&ifx_pmcu_lock, iflags);
 
 	PMCU_FUNC(PMCU, "%s is called for module %s\n",__FUNCTION__,ifx_pmcu_mod[pmcuRegister->pmcuModule]);
@@ -836,7 +849,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_register (IFX_PMCU_REGISTER_t* pmcuRegister)
 				entry->pmcuNewState[pmcuRegister->pmcuModuleNr] = IFX_PMCU_STATE_D0;
 				entry->pmcuOldState[pmcuRegister->pmcuModuleNr] = IFX_PMCU_STATE_D0;
 				spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
-				up(&ifx_pmcu_map_sema);
+				up(&ifx_pmcu_map_mutex);
 				return IFX_PMCU_RETURN_SUCCESS;
 			}
 			/* copy dependency list into PMCU structure because only a pointer is provided by the module
@@ -867,7 +880,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_register (IFX_PMCU_REGISTER_t* pmcuRegister)
 				entry->pmcuRegister[pmcuRegister->pmcuModuleNr].pmcuModuleDep = NULL;
 				PMCU_ERR(PMCU, "PMCU/%s memory allocation for dependency list failed\n",entry->pmcuModuleName);
 				spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
-				up(&ifx_pmcu_map_sema);
+				up(&ifx_pmcu_map_mutex);
 				return IFX_PMCU_RETURN_ERROR;
 			}
 			//PMCU_DEBUG(PMCU, "PMCU/%s kmalloc for dependency list was successful during registration\n",ifx_pmcu_mod[pmcuRegister->pmcuModule]);
@@ -885,7 +898,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_register (IFX_PMCU_REGISTER_t* pmcuRegister)
 		} else {
 			PMCU_ERR(PMCU, "PMCU/%s registry error: pre/post callback not defined\n",entry->pmcuModuleName);
 			spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
-			up(&ifx_pmcu_map_sema);
+			up(&ifx_pmcu_map_mutex);
 			return IFX_PMCU_RETURN_ERROR;
 		}
 
@@ -894,7 +907,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_register (IFX_PMCU_REGISTER_t* pmcuRegister)
 	}
 
 	spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
-	up(&ifx_pmcu_map_sema);
+	up(&ifx_pmcu_map_mutex);
 	return retVal;
 }
 
@@ -914,7 +927,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_unregister (IFX_PMCU_REGISTER_t* pmcuUnregister)
 	IFX_PMCU_MAP_t *entry = NULL;
 	IFX_ulong_t iflags;
 
-	down(&ifx_pmcu_map_sema);
+	down(&ifx_pmcu_map_mutex);
 	spin_lock_irqsave(&ifx_pmcu_lock, iflags);
 	PMCU_FUNC(PMCU, "%s is called for module %s\n",__FUNCTION__,ifx_pmcu_mod[pmcuUnregister->pmcuModule]);
 	entry = &(ifx_pmcu_map[pmcuUnregister->pmcuModule]);
@@ -930,7 +943,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_unregister (IFX_PMCU_REGISTER_t* pmcuUnregister)
 		memset(&entry->pmcuRegister[pmcuUnregister->pmcuModuleNr], 0, sizeof(IFX_PMCU_REGISTER_t));
 	}
 	spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
-	up(&ifx_pmcu_map_sema);
+	up(&ifx_pmcu_map_mutex);
 	return IFX_PMCU_RETURN_SUCCESS;
 };
 
@@ -1348,8 +1361,7 @@ static unsigned int ifx_pmcu_poll(struct file *filp, poll_table *wait)
    - 0 and positive values - success
    - negative value - ioctl failed
 */
-static long ifx_pmcu_ioctl(struct file *file, unsigned int cmd,
-			   unsigned long arg)
+static int ifx_pmcu_ioctl(struct inode *inode, struct file *file, unsigned int cmd, unsigned long arg)
 {
 	int ret = IFX_ERROR;
 	int retValue;
@@ -1366,11 +1378,9 @@ static long ifx_pmcu_ioctl(struct file *file, unsigned int cmd,
                 if (usrModuleState.pmcuModule >= IFX_PMCU_MODULE_ID_MAX)
                     return IFX_ERROR;
 
-				if (down_interruptible(&ifx_pmcu_map_sema))
-					return -EINTR;
+				down(&ifx_pmcu_map_mutex);
 				retValue = ifx_pmcu_get_state (&usrModuleState);
-				up(&ifx_pmcu_map_sema);
-
+				up(&ifx_pmcu_map_mutex);
 				if (retValue != IFX_PMCU_RETURN_SUCCESS) {
 					return IFX_ERROR;
 				}
@@ -1412,13 +1422,11 @@ static long ifx_pmcu_ioctl(struct file *file, unsigned int cmd,
 			{
 				PMCU_FUNC(PMCU, "%s IFX_PMCU_PWR_FEATURE_SWITCH is called\n",__FUNCTION__);
 				copy_from_user(&pwrFeatureState, (IFX_PMCU_MODULE_PWR_FEATURE_STATE_t *)arg, sizeof(IFX_PMCU_MODULE_PWR_FEATURE_STATE_t));
+				down(&ifx_pmcu_map_mutex);
                 if (pwrFeatureState.pmcuModule > IFX_PMCU_MODULE_ID_MAX)
                     return IFX_ERROR;
-
-				if (down_interruptible(&ifx_pmcu_map_sema))
-					return -EINTR;
 				retValue = ifx_pmcu_pwr_feature_switch (pwrFeatureState);
-				up(&ifx_pmcu_map_sema);
+				up(&ifx_pmcu_map_mutex);
 				if (retValue == IFX_PMCU_RETURN_SUCCESS) {
 					ret = IFX_SUCCESS;
 				}
@@ -1434,305 +1442,188 @@ static long ifx_pmcu_ioctl(struct file *file, unsigned int cmd,
 
 static struct file_operations ifx_pmcu_fops = {
 #ifdef MODULE
-	.owner			= THIS_MODULE,
-#endif
-	.read			= ifx_pmcu_read,
-	.write			= ifx_pmcu_write,
-	.compat_ioctl	= ifx_pmcu_ioctl,
-	.open			= ifx_pmcu_open,
-	.release		= ifx_pmcu_release,
-	.poll			= ifx_pmcu_poll,
+	owner:
+	THIS_MODULE,
+#endif   /* MODULE */
+	read:
+	ifx_pmcu_read,
+	write:
+	ifx_pmcu_write,
+	ioctl:
+	ifx_pmcu_ioctl,
+	open:
+	ifx_pmcu_open,
+	release:
+	ifx_pmcu_release,
+	poll:
+	ifx_pmcu_poll,
 };
 
 
 #ifdef CONFIG_PROC_FS
-static int ifx_pmcu_proc_device_list_show(struct seq_file *m, void *v)
+static int ifx_pmcu_proc_device_list(char *page, char **start, off_t offset, int count, int *eof, void *data)
 {
+	int len = 0;
+	char *buf = page+offset;
 	int i = 0, j = 0;
 	IFX_uint32_t flags = 0;
 	IFX_PMCU_MODULE_STATE_t pmcuModState;
+//	PMCU_INFO(PMCU_1,"buf=%p, offset=%lu, count=%d, datap=%p, eof=%p, len=%d\n",buf,(unsigned long)offset,count,data,eof,len);
+	//PMCU_FUNC(PMCU, "%s is called\n",__FUNCTION__);
+    if(offset > 0) {/*the read function is called from the kernel until it returns 0.*/
+    	return 0;
+    }
+	len += sprintf(buf+len, "PMCU log_level = %d\n",log_level_g);
+	len += sprintf(buf+len, "PMCU Request Control = %s\n\n",((request_control_g == 1)?"Enabled":"Disabled"));
+	len += sprintf(buf+len, "Legend:\n");
+	len += sprintf(buf+len, "\tr\t:registered (-=not registered, 1=unregistered, 2=registered)\n");
+	len += sprintf(buf+len, "\tSub#\t:Submodule or module instance\n");
+	len += sprintf(buf+len, "\tps\t:power state (-1=invalid state, D0=on, D1=lp1, D2=lp2, D3=off n.d.=no pmcu_state_get() defined)\n");
+	len += sprintf(buf+len, "\tf\t:power-saving-feature disabled (0=enabled, 1=disabled)(bit0=sub0,bit1=sub1,...,bit5=sub5)\n\n");
+	len += sprintf(buf+len, "Modules\t\tSub0\tSub1\tSub2\tSub3\tSub4\tSub5\n");
+	len += sprintf(buf+len, "\t\tr/ps/f\tr/ps/f\tr/ps/f\tr/ps/f\tr/ps/f\tr/ps/f\n");
 
-	seq_printf(m, "PMCU log_level = %d\n", log_level_g);
-	seq_printf(m, "PMCU Request Control = %s\n\n",
-		   (request_control_g == 1) ? "Enabled" : "Disabled");
-	seq_puts(m, "Legend:\n"
-		    "\tr\t:registered (-=not registered, 1=unregistered, "
-			"2=registered)\n"
-		    "\tSub#\t:Submodule or module instance\n"
-		    "\tps\t:power state (-1=invalid state, D0=on, D1=lp1, "
-			"D2=lp2, D3=off n.d.=no pmcu_state_get() defined)\n"
-		    "\tf\t:power-saving-feature disabled (0=enabled, "
-			"1=disabled)(bit0=sub0,bit1=sub1,...,bit5=sub5)\n\n"
-		    "Modules\t\tSub0\tSub1\tSub2\tSub3\tSub4\tSub5\n"
-		    "\t\tr/ps/f\tr/ps/f\tr/ps/f\tr/ps/f\tr/ps/f\tr/ps/f\n");
-
-	if (down_interruptible(&ifx_pmcu_map_sema))
-		return -EINTR;
-
+	down(&ifx_pmcu_map_mutex);
 	for (i = 0; i < IFX_PMCU_MODULE_ID_MAX ; i++) {
 		if (strlen(ifx_pmcu_map[i].pmcuModuleName) < 8 ) {
-			seq_printf(m, "%s\t\t", ifx_pmcu_map[i].pmcuModuleName);
+			len += sprintf(buf + len, "%s\t\t", ifx_pmcu_map[i].pmcuModuleName);
 		} else {
-			seq_printf(m, "%s\t", ifx_pmcu_map[i].pmcuModuleName);
+			len += sprintf(buf + len, "%s\t", ifx_pmcu_map[i].pmcuModuleName);
 		}
-
 		for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
-			if ((ifx_pmcu_map[i].registryInfo[j] != IFX_PMCU_MODULE_REGISTERED) ||
-			    (ifx_pmcu_map[i].pmcuRegister[j].pmcuModule == IFX_PMCU_MODULE_PMCU)) {
-				seq_puts(m, "-\t");
+			if ( (ifx_pmcu_map[i].registryInfo[j] != IFX_PMCU_MODULE_REGISTERED) || (ifx_pmcu_map[i].pmcuRegister[j].pmcuModule == IFX_PMCU_MODULE_PMCU) ) {
+				len += sprintf(buf+len,"-\t");
 			} else {
-				seq_printf(m, "%d/",
-					   ifx_pmcu_map[i].registryInfo[j]);
-
-				pmcuModState.pmcuModule =
-					ifx_pmcu_map[i].pmcuRegister[j].pmcuModule;
+				len += sprintf(buf + len, "%d/", ifx_pmcu_map[i].registryInfo[j]);
+				pmcuModState.pmcuModule = ifx_pmcu_map[i].pmcuRegister[j].pmcuModule;
 				pmcuModState.pmcuModuleNr = j;
-
-				if (IFX_PMCU_RETURN_SUCCESS == ifx_pmcu_get_state(&pmcuModState)) {
-					seq_printf(m, "%s/",
-						   ifx_pmcu_ps[pmcuModState.pmcuState]);
-				} else {
-					seq_printf(m, "%s/",
-						   ifx_pmcu_ps[ifx_pmcu_map[i].pmcuOldState[j]]);
+				if(IFX_PMCU_RETURN_SUCCESS == ifx_pmcu_get_state(&pmcuModState)){
+					len += sprintf(buf+len,"%s/",ifx_pmcu_ps[pmcuModState.pmcuState]);
+				}else{
+					len += sprintf(buf+len,"%s/",ifx_pmcu_ps[ifx_pmcu_map[i].pmcuOldState[j]]);
 				}
-
-				flags = (ifx_pmcu_map[i].dbgFlag) & (1 << j);
+				flags = (ifx_pmcu_map[i].dbgFlag) & (1<<j);
 				if (flags) {
-					seq_printf(m, RED "%d\t" NORMAL,
-						   flags >> j);
+					len += sprintf(buf+len,RED "%d\t" NORMAL,flags>>j);
 				} else {
-					seq_printf(m, "%d\t", flags>>j);
+					len += sprintf(buf+len,"%d\t",flags>>j);
 				}
 			}
 		}
-		seq_puts(m, "\n");
+		len += sprintf(buf+len,"\n");
 	}
-	up(&ifx_pmcu_map_sema);
+	up(&ifx_pmcu_map_mutex);
 
-	return 0;
+//	PMCU_INFO(PMCU_2,"buf=%p, offset=%lu, count=%d, datap=%p, eof=%p, len=%d\n",buf,(unsigned long)offset,count,data,eof,len);
+	return len;
 }
 
-static int ifx_pmcu_proc_device_list_open(struct inode *inode,
-					  struct file *file)
+static int ifx_pmcu_proc_version(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	return single_open(file, ifx_pmcu_proc_device_list_show, NULL);
-}
-
-
-static int ifx_pmcu_proc_version_show(struct seq_file *m, void *v)
-{
-	seq_printf(m, "IFX_PMCU Version = %s\n", IFX_PMCU_DRV_VERSION);
-	seq_printf(m, "Compiled on %s, %s for Linux kernel %s\n",
-		   __DATE__, __TIME__, UTS_RELEASE);
-
-	return 0;
-}
-
-static int ifx_pmcu_proc_version_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, ifx_pmcu_proc_version_show, NULL);
-}
-
-
-static int ifx_pmcu_proc_internal_map_show(struct seq_file *m, void *_data)
-{
-	int data = (int)_data;
-	int j = 0;
-
+	int len = 0;
 	PMCU_FUNC(PMCU, "%s is called\n",__FUNCTION__);
-	seq_puts(m, "internal MAP-Table\n");
 
-	if (down_interruptible(&ifx_pmcu_map_sema))
-		return -EINTR;
+	len += sprintf(buf+len, "IFX_PMCU Version = %s\n",IFX_PMCU_DRV_VERSION);
+	len += sprintf(buf+len, "Compiled on %s, %s for Linux kernel %s\n",__DATE__, __TIME__, UTS_RELEASE);
 
-	seq_printf(m, "pmcu_map[%d]->ModuleName=%s\n",
-		   data, ifx_pmcu_map[data].pmcuModuleName);
-
-	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
-		seq_printf(m, "regInfo [%d]=%d\t",
-			   j, ifx_pmcu_map[data].registryInfo[j]);
-	}
-	seq_puts(m, "\n");
-
-	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
-		seq_printf(m, "OldState[%d]=%d\t",
-			   j, ifx_pmcu_map[data].pmcuOldState[j]);
-	}
-	seq_puts(m, "\n");
-
-	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
-		seq_printf(m, "NewState[%d]=%d\t",
-			   j, ifx_pmcu_map[data].pmcuNewState[j]);
-	}
-	seq_puts(m, "\n\n");
-
-	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
-		IFX_PMCU_REGISTER_t *reg = &ifx_pmcu_map[data].pmcuRegister[j];
-
-		seq_printf(m, "Reg[%d]->Module=%d\n",
-			   j, reg->pmcuModule);
-		seq_printf(m, "Reg[%d]->ModuleNr=%d\n",
-			   j, reg->pmcuModuleNr);
-		seq_printf(m, "Reg[%d]->ifx_pmcu_state_change=%p\n", j,
-			   reg->ifx_pmcu_state_change);
-		seq_printf(m, "Reg[%d]->ifx_pmcu_state_get=%p\n",
-			   j, reg->ifx_pmcu_state_get);
-		seq_printf(m, "Reg[%d]->ifx_pmcu_pwr_feature_switch=%p\n",
-			   j, reg->ifx_pmcu_pwr_feature_switch);
-		seq_printf(m, "Reg[%d]->pre=%p\n", j, reg->pre);
-		seq_printf(m, "Reg[%d]->post=%p\n", j, reg->post);
-		seq_printf(m, "Reg[%d]->ModuleDep=%p\n",
-			   j, reg->pmcuModuleDep);
-		if (reg->pmcuModuleDep != NULL) {
-			seq_printf(m, "Reg[%d]->ModuleDep->nDepth=%d\n",
-				   j, reg->pmcuModuleDep->nDepth);
-		}
-		seq_puts(m, "\n");
-	}
-
-	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
-		IFX_PMCU_REGISTER_t *reg = &ifx_pmcu_map[data].pmcuRegister[j];
-		int i;
-
-		if (!reg->pmcuModuleDep)
-			continue;
-
-		for (i = 0; i < reg->pmcuModuleDep->nDepth; i++) {
-			IFX_PMCU_STATES_DEP_t *mod_states =
-				&reg->pmcuModuleDep->moduleStates[i];
-			char *name =
-				ifx_pmcu_mod[mod_states->pmcuModule];
-
-			seq_printf(m, "Reg[%d]->Dep[%d]->Module   =%s\n",
-				   j, i, name);
-			seq_printf(m, "Reg[%d]->Dep[%d]->ModuleNr =%d\n",
-				   j, i, mod_states->pmcuModuleNr);
-			seq_printf(m, "Reg[%d]->Dep[%d]->onState  =%d\n",
-				   j, i, mod_states->onState);
-			seq_printf(m, "Reg[%d]->Dep[%d]->standBy  =%d\n",
-				   j, i, mod_states->standBy);
-			seq_printf(m, "Reg[%d]->Dep[%d]->lpStandBy=%d\n",
-				   j, i, mod_states->lpStandBy);
-			seq_printf(m, "Reg[%d]->Dep[%d]->offState =%d\n",
-				   j, i, mod_states->offState);
-			seq_puts(m, "\n");
-		}
-	}
-	up(&ifx_pmcu_map_sema);
-
-	seq_puts(m, "\n");
-	return 0;
+	return len;
 }
 
-
-struct proc_info {
-	const char *name;
-	umode_t mode;
-	const struct file_operations fops;
-};
-
-static struct proc_info proc_info_base[] = {
-	{
-		.name = "device_list",
-		.fops = {
-			.open = ifx_pmcu_proc_device_list_open,
-			.read = seq_read,
-			.llseek = seq_lseek,
-			.release = single_release,
-		},
-	},
-	{
-		.name = "version",
-		.fops = {
-			.open = ifx_pmcu_proc_version_open,
-			.read = seq_read,
-			.llseek = seq_lseek,
-			.release = single_release,
-		},
-	},
-	{ }
-};
-
-
-struct proc_info_simple {
-	const char *name;
-	void *data;
-};
-
-static struct proc_info_simple proc_info_debug[] = {
-	{ .name = "cpu",	.data = (void *)IFX_PMCU_MODULE_CPU, },
-	{ .name = "eth",	.data = (void *)IFX_PMCU_MODULE_ETH, },
-	{ .name = "usb",	.data = (void *)IFX_PMCU_MODULE_USB, },
-	{ .name = "dsl",	.data = (void *)IFX_PMCU_MODULE_DSL, },
-	{ .name = "wlan",	.data = (void *)IFX_PMCU_MODULE_WLAN, },
-	{ .name = "dect",	.data = (void *)IFX_PMCU_MODULE_DECT, },
-	{ .name = "fxs",	.data = (void *)IFX_PMCU_MODULE_FXS, },
-	{ .name = "fxo",	.data = (void *)IFX_PMCU_MODULE_FXO, },
-	{ .name = "ve",		.data = (void *)IFX_PMCU_MODULE_VE, },
-	{ .name = "ppe",	.data = (void *)IFX_PMCU_MODULE_PPE, },
-	{ .name = "switch",	.data = (void *)IFX_PMCU_MODULE_SWITCH, },
-	{ .name = "uart",	.data = (void *)IFX_PMCU_MODULE_UART, },
-	{ .name = "spi",	.data = (void *)IFX_PMCU_MODULE_SPI, },
-	{ .name = "sdio",	.data = (void *)IFX_PMCU_MODULE_SDIO, },
-	{ .name = "pci",	.data = (void *)IFX_PMCU_MODULE_PCI, },
-	{ .name = "vlynq",	.data = (void *)IFX_PMCU_MODULE_VLYNQ, },
-	{ .name = "deu",	.data = (void *)IFX_PMCU_MODULE_DEU, },
-	{ .name = "cpu_ps",	.data = (void *)IFX_PMCU_MODULE_CPU_PS, },
-	{ .name = "gptu",	.data = (void *)IFX_PMCU_MODULE_GPTC, },
-	{ .name = "usif_uart",	.data = (void *)IFX_PMCU_MODULE_USIF_UART, },
-	{ .name = "usif_spi",	.data = (void *)IFX_PMCU_MODULE_USIF_SPI, },
-	{ .name = "pcie",	.data = (void *)IFX_PMCU_MODULE_PCIE, },
-	{ }
-};
-
-static int ifx_pmcu_proc_internal_map_open(struct inode *inode,
-					   struct file *file)
+static int ifx_pmcu_proc_get_internal_map(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	return single_open(file, ifx_pmcu_proc_internal_map_show, NULL);
+	int len = 0;
+	int i=0, j = 0;
+	PMCU_FUNC(PMCU, "%s is called\n",__FUNCTION__);
+	len += sprintf(buf+len, "internal MAP-Table\n");
+//	PMCU_FUNC(PMCU_1,"buf=%p, offset=%lu, count=%d, datap=%p, eof=%p, len=%d\n",buf,(unsigned long)offset,count,data,eof,len);
+
+	down(&ifx_pmcu_map_mutex);
+	len += sprintf(buf + len, "pmcu_map[%d]->ModuleName=%s\n", (int)data, ifx_pmcu_map[(int)data].pmcuModuleName);
+	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
+		len += sprintf(buf + len, "regInfo [%d]=%d\t", j, ifx_pmcu_map[(int)data].registryInfo[j]);
+	}
+	len += sprintf(buf+len,"\n");
+	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
+		len += sprintf(buf + len, "OldState[%d]=%d\t", j, ifx_pmcu_map[(int)data].pmcuOldState[j]);
+	}
+	len += sprintf(buf+len,"\n");
+	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
+		len += sprintf(buf + len, "NewState[%d]=%d\t", j, ifx_pmcu_map[(int)data].pmcuNewState[j]);
+	}
+	len += sprintf(buf+len,"\n\n");
+	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
+		len += sprintf(buf + len, "Reg[%d]->Module=%d\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModule);
+		len += sprintf(buf + len, "Reg[%d]->ModuleNr=%d\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleNr);
+		len += sprintf(buf + len, "Reg[%d]->ifx_pmcu_state_change=%p\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].ifx_pmcu_state_change);
+		len += sprintf(buf + len, "Reg[%d]->ifx_pmcu_state_get=%p\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].ifx_pmcu_state_get);
+		len += sprintf(buf + len, "Reg[%d]->ifx_pmcu_pwr_feature_switch=%p\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].ifx_pmcu_pwr_feature_switch);
+		len += sprintf(buf + len, "Reg[%d]->pre=%p\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].pre);
+		len += sprintf(buf + len, "Reg[%d]->post=%p\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].post);
+		len += sprintf(buf + len, "Reg[%d]->ModuleDep=%p\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep);
+		if (ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep != NULL) {
+			len += sprintf(buf + len, "Reg[%d]->ModuleDep->nDepth=%d\n", j, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->nDepth);
+		}
+		len += sprintf(buf+len,"\n");
+	}
+	for (j = 0; j < MAX_PMCU_SUB_MODULE; j++) {
+		if (ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep != NULL) {
+			for (i=0;i<ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->nDepth;i++) {
+				len += sprintf(buf + len, "Reg[%d]->Dep[%d]->Module   =%s\n", j, i, ifx_pmcu_mod[ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->moduleStates[i].pmcuModule]);
+				len += sprintf(buf + len, "Reg[%d]->Dep[%d]->ModuleNr =%d\n", j, i, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->moduleStates[i].pmcuModuleNr);
+				len += sprintf(buf + len, "Reg[%d]->Dep[%d]->onState  =%d\n", j, i, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->moduleStates[i].onState);
+				len += sprintf(buf + len, "Reg[%d]->Dep[%d]->standBy  =%d\n", j, i, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->moduleStates[i].standBy);
+				len += sprintf(buf + len, "Reg[%d]->Dep[%d]->lpStandBy=%d\n", j, i, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->moduleStates[i].lpStandBy);
+				len += sprintf(buf + len, "Reg[%d]->Dep[%d]->offState =%d\n", j, i, ifx_pmcu_map[(int)data].pmcuRegister[j].pmcuModuleDep->moduleStates[i].offState);
+				len += sprintf(buf+len,"\n");
+			}
+		}
+	}
+	up(&ifx_pmcu_map_mutex);
+//	PMCU_FUNC(PMCU_2,"buf=%p, offset=%lu, count=%d, datap=%p, eof=%p, len=%d\n",buf,(unsigned long)offset,count,data,eof,len);
+
+	len += sprintf(buf+len,"\n");
+	return len;
 }
 
-static const struct file_operations proc_info_simple_fops = {
-	.open = ifx_pmcu_proc_internal_map_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
 
+/**
+   Initialize and install the proc entry
 
+   \return
+   -1 or 0 on success
+*/
 static int ifx_pmcu_proc_EntriesInstall(void)
 {
-	struct proc_info *pi;
-	struct proc_info_simple *pis;
-	int err = 0;
-
 	PMCU_FUNC(PMCU, "%s is called\n",__FUNCTION__);
 
 	/*create pmcu proc entry*/
 	g_ifx_pmcu_dir_pmcu = proc_mkdir("pmcu", NULL);
-
-	for (pi = proc_info_base; pi->name; pi++) {
-		struct proc_dir_entry *pde;
-
-		pde = proc_create(pi->name, pi->mode, g_ifx_pmcu_dir_pmcu,
-				  &pi->fops);
-		WARN(!pde, "%s:%d:%s: Unable to create proc dir entry %s\n",
-		     __FILE__, __LINE__, __func__, pi->name);
-		err++;
-	}
-
+	create_proc_read_entry("device_list", 0, g_ifx_pmcu_dir_pmcu, ifx_pmcu_proc_device_list, NULL);
+	create_proc_read_entry("version", 0, g_ifx_pmcu_dir_pmcu, ifx_pmcu_proc_version, NULL);
 	g_ifx_pmcu_dir_debug = proc_mkdir("pmcu/debug", NULL);
-
-	for (pis = proc_info_debug; pis->name; pis++) {
-		struct proc_dir_entry *pde;
-
-		pde = proc_create_data(pis->name, 0, g_ifx_pmcu_dir_debug,
-				       &proc_info_simple_fops, pis->data);
-		WARN(!pde, "%s:%d:%s: Unable to create proc dir entry %s\n",
-		     __FILE__, __LINE__, __func__, pi->name);
-		err++;
-	}
-
-	return err ? -1 : 0;
+	create_proc_read_entry("cpu", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_CPU);
+	create_proc_read_entry("eth", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_ETH);
+	create_proc_read_entry("usb", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_USB);
+	create_proc_read_entry("dsl", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_DSL);
+	create_proc_read_entry("wlan", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_WLAN);
+	create_proc_read_entry("dect", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_DECT);
+	create_proc_read_entry("fxs", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_FXS);
+	create_proc_read_entry("fxo", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_FXO);
+	create_proc_read_entry("ve", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_VE);
+	create_proc_read_entry("ppe", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_PPE);
+	create_proc_read_entry("switch", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_SWITCH);
+	create_proc_read_entry("uart", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_UART);
+	create_proc_read_entry("spi", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_SPI);
+	create_proc_read_entry("sdio", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_SDIO);
+	create_proc_read_entry("pci", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_PCI);
+	create_proc_read_entry("vlynq", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_VLYNQ);
+	create_proc_read_entry("deu", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_DEU);
+	create_proc_read_entry("cpu_ps", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_CPU_PS);
+	create_proc_read_entry("gptu", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_GPTC);
+	create_proc_read_entry("usif_uart", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_USIF_UART);
+	create_proc_read_entry("usif_spi", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_USIF_SPI);
+	create_proc_read_entry("pcie", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_PCIE);
+	return 0;
 }
 
 
@@ -1745,7 +1636,35 @@ static int ifx_pmcu_proc_EntriesInstall(void)
 static int ifx_pmcu_proc_EntriesRemove(void)
 {
 	PMCU_FUNC(PMCU, "%s is called\n",__FUNCTION__);
-	remove_proc_subtree("pmcu", g_ifx_pmcu_dir_pmcu);
+
+	remove_proc_entry("pcie", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("usif_spi", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("usif_uart", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("gptu", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("cpu_ps", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("deu", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("vlynq", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("pci", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("sdio", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("spi", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("uart", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("switch", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("ppe", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("ve", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("fxo", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("fxs", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("dect", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("wlan", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("dsl", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("usb", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("eth", g_ifx_pmcu_dir_debug);
+	remove_proc_entry("cpu", g_ifx_pmcu_dir_debug);
+	remove_proc_entry(g_ifx_pmcu_dir_debug->name, NULL);
+	g_ifx_pmcu_dir_debug = NULL;
+	remove_proc_entry("version", g_ifx_pmcu_dir_pmcu);
+	remove_proc_entry("device_list", g_ifx_pmcu_dir_pmcu);
+	remove_proc_entry(g_ifx_pmcu_dir_pmcu->name, NULL);
+	g_ifx_pmcu_dir_pmcu = NULL;
 	return 0;
 }
 #endif /* CONFIG_PROC_FS */
@@ -1781,7 +1700,7 @@ static int __init ifx_pmcu_init(void)
 #ifdef CONFIG_PROC_FS
 	ifx_pmcu_proc_EntriesInstall();
 #endif
-	down(&ifx_pmcu_map_sema);
+	down(&ifx_pmcu_map_mutex);
 	spin_lock_irqsave(&ifx_pmcu_lock, iflags);
 /* Init PMCU device map table: only module name; prerequisite->compiler initialise maptable to NULL!!
    Sequence of calling module_init by the kernel can not be influenced in a regulare way. Therefore it may happen that
@@ -1791,7 +1710,7 @@ static int __init ifx_pmcu_init(void)
 		ifx_pmcu_map[i].pmcuModuleName = ifx_pmcu_mod[i];
 	}
 	spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
-	up(&ifx_pmcu_map_sema);
+	up(&ifx_pmcu_map_mutex);
 
 	init_waitqueue_head(&ifx_pmcu_wait_q);
 
@@ -1807,7 +1726,7 @@ static void __exit ifx_pmcu_exit (void)
 	IFX_ulong_t iflags;
 
 	PMCU_FUNC(PMCU, "%s is called\n",__FUNCTION__);
-	down(&ifx_pmcu_map_sema);
+	down(&ifx_pmcu_map_mutex);
 	spin_lock_irqsave(&ifx_pmcu_lock, iflags);
 	/* clear PMCU device map table: first free allocated memory for dependency list's; than set entire map table to '0'*/
 	for (i = 0; i < IFX_PMCU_MODULE_ID_MAX; i++) {
@@ -1819,7 +1738,7 @@ static void __exit ifx_pmcu_exit (void)
 	}
 	memset(ifx_pmcu_map, 0, sizeof(IFX_PMCU_MAP_t));
 	spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
-	up(&ifx_pmcu_map_sema);
+	up(&ifx_pmcu_map_mutex);
 
 #ifdef CONFIG_PROC_FS
 	ifx_pmcu_proc_EntriesRemove();

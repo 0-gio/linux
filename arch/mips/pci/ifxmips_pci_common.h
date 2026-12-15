@@ -24,7 +24,7 @@
 #define IFXMIPS_PCI_COMMON_H
 #include <linux/version.h>
 /*!
- \defgroup IFX_PCI_COM  IFX PCI/PCIe common parts for OS integration
+ \defgroup IFX_PCI_COM  IFX PCI/PCIe common parts for OS integration  
  \brief  PCI/PCIe common parts
 */
 
@@ -44,15 +44,14 @@
 #define IFX_PCI_CONST const
 #endif
 #ifdef CONFIG_IFX_PCI
-extern int ifx_pci_bios_map_irq(IFX_PCI_CONST struct pci_dev *dev, u8 slot,
-				u8 pin);
+extern int ifx_pci_bios_map_irq(IFX_PCI_CONST struct pci_dev *dev, u8 slot, u8 pin);
 extern int ifx_pci_bios_plat_dev_init(struct pci_dev *dev);
 #endif /* COFNIG_IFX_PCI */
 
 #ifdef CONFIG_IFX_PCIE
-extern int ifx_pcie_bios_map_irq(IFX_PCI_CONST struct pci_dev *dev, u8 slot,
-				 u8 pin);
+extern int ifx_pcie_bios_map_irq(IFX_PCI_CONST struct pci_dev *dev, u8 slot, u8 pin);
 extern int ifx_pcie_bios_plat_dev_init(struct pci_dev *dev);
 #endif
 
 #endif /* IFXMIPS_PCI_COMMON_H */
+

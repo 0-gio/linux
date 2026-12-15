@@ -19,7 +19,6 @@ enum _init_power_type {
     pw_pminfo       = (0x1 << 7),
     pw_remotesink   = (0x1 << 8),
     pw_remotesource = (0x1 << 9),
-    pw_remote_temperature = (0x1 << 10),
     pw_end          = (0x0),
 };
                         
@@ -50,7 +49,6 @@ static const struct _initlist {
 #endif/*--- #if defined(CONFIG_AVM_POWER_REMOTE_SOURCE)  ---*/
 #if defined(CONFIG_AVM_POWER_REMOTE_SOURCE) 
     functiontabset(pw_remotesource, avm_power_remote_source_init,   avm_power_remote_source_exit    ),
-    functiontabset(pw_remote_temperature, avm_power_remote_source_temperature_init, avm_power_temperature_remote_source_exit ),
 #endif/*--- #if defined(CONFIG_AVM_POWER_REMOTE_SOURCE)  ---*/
 #if !defined(CONFIG_AVM_POWER_REMOTE_SOURCE) 
 #if defined(CONFIG_AVM_POWERMETER)
@@ -60,30 +58,14 @@ static const struct _initlist {
     functiontabset(pw_end,          NULL,                           NULL                            )
 };
 const unsigned int gInitFuncListMask =
-#if defined(CONFIG_DOCSIS_MODEM)
-/*--------------------------------------------------------------------------------*\
-    new model of F!OS on puma6
-\*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_AVM_POWER_REMOTE_SINK) 
-    /*--- x86 ---*/
-    pw_remotesink | pw_usb | pw_dsl | pw_wlan | pw_telefon | pw_pminfo | pw_cpuidle | pw_temperature
+#if defined(CONFIG_AVM_POWER_REMOTE_SINK)
+/*---  actualy only arm on puma6  ---*/
+ pw_remotesink | pw_usb | pw_dsl | pw_telefon | pw_pminfo | pw_cpuidle | pw_temperature
 #elif defined(CONFIG_AVM_POWER_REMOTE_SOURCE)
-    /*--- arm ---*/
-    pw_remotesource | pw_cpuidle
-#endif
-#elif defined(CONFIG_AVM_POWER_REMOTE_SINK) 
-/*--------------------------------------------------------------------------------*\
-    old model of F!OS on puma6
-\*--------------------------------------------------------------------------------*/
-    /*---  actualy only arm on puma6  ---*/
-     pw_remotesink | pw_usb | pw_dsl | pw_telefon | pw_pminfo | pw_cpuidle | pw_temperature
-#elif defined(CONFIG_AVM_POWER_REMOTE_SOURCE)
-/*---  actualy only atom on puma6  - temperature use PowerManagmentRessourceInfo(powerdevice_temperature,...) in remote-source-thread ---*/
-    pw_remotesource | pw_remote_temperature | pw_wlan | pw_usb
+/*---  actualy only atom on puma6  - temperature use PowerManagmentRessourceInfo(powerdevice_temperature,...) ---*/
+ pw_remotesource | pw_wlan | pw_usb 
 #else
-/*--------------------------------------------------------------------------------*\
-    all boxes without remote-cpus
-\*--------------------------------------------------------------------------------*/
+/*--- all boxes without remote-cpus ---*/
  pw_wlan | pw_usb | pw_dsl | pw_telefon | pw_speedstep | pw_temperature | pw_cpuidle | pw_pminfo
 #endif
 ;

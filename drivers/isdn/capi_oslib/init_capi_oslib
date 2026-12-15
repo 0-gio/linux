@@ -32,17 +32,16 @@ for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     cp -fv $source $dest
 done
 
-relative_header_source=../../$(pwd | sed -e "s|^.*\(\(/[^/]\+\)\{3\}\)$|\1|;s|^/||")
-ln -vfs "${relative_header_source}"/linux_capi_oslib.h ../../../include/linux/capi_oslib.h 
-ln -vfs "${relative_header_source}"/linux_new_capi.h ../../../include/linux/new_capi.h 
-ln -vfs "${relative_header_source}"/linux_zugriff.h ../../../include/linux/zugriff.h 
+ln -vfs `pwd`/linux_capi_oslib.h ../../../include/linux/capi_oslib.h 
+ln -vfs `pwd`/linux_new_capi.h ../../../include/linux/new_capi.h 
+ln -vfs `pwd`/linux_zugriff.h ../../../include/linux/zugriff.h 
 
-ln -vfs ../"${relative_header_source}"/linux_capi_oslib.h ../../../include/uapi/linux/capi_oslib.h 
-ln -vfs ../"${relative_header_source}"/linux_new_capi.h ../../../include/uapi/linux/new_capi.h 
-ln -vfs ../"${relative_header_source}"/linux_zugriff.h ../../../include/uapi/linux/zugriff.h 
-# ln -fs "${relative_header_source}"/linux_avm_led.h ../../../include/linux/avm_led.h 
-# ln -fs "${relative_header_source}"/linux_ar7wdt.h  ../../../include/linux/ar7wdt.h 
-# ln -fs "${relative_header_source}"/linux_avm_profile.h  ../../../include/linux/avm_profile.h 
+ln -vfs `pwd`/linux_capi_oslib.h ../../../include/uapi/linux/capi_oslib.h 
+ln -vfs `pwd`/linux_new_capi.h ../../../include/uapi/linux/new_capi.h 
+ln -vfs `pwd`/linux_zugriff.h ../../../include/uapi/linux/zugriff.h 
+# ln -fs `pwd`/linux_avm_led.h ../../../include/linux/avm_led.h 
+# ln -fs `pwd`/linux_ar7wdt.h  ../../../include/linux/ar7wdt.h 
+# ln -fs `pwd`/linux_avm_profile.h  ../../../include/linux/avm_profile.h 
 
 if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
      if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then

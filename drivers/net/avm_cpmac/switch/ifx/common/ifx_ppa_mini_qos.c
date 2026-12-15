@@ -44,36 +44,21 @@ static const struct file_operations ppe_setup_qos_fops=
 \*------------------------------------------------------------------------------------------*/
 
 static int ppe_setup_qos_show(struct seq_file *seq, void *data __attribute__((unused))){
-	PPA_QOS_STATUS qos_state = {0};
-	uint32_t res;
+    PPA_QOS_STATUS qos_state = {0};
+    uint32_t res;
 
-	res = ifx_ppa_drv_get_qos_status(&qos_state, 0);
-	if ( res != IFX_SUCCESS )
-		return 0;
+    res = ifx_ppa_drv_get_qos_status(&qos_state, 0);
+    if ( res != IFX_SUCCESS )
+        return 0;
 
-	seq_printf (seq, "port_id        = %u\n", qos_state.qos_queue_portid );
-	seq_printf (seq, "time_tick      = %u\n", qos_state.time_tick     );
-	seq_printf (seq, "overhd_bytes   = %u\n", qos_state.overhd_bytes  );
-	seq_printf (seq, "eth1_eg_qnum   = %u\n", qos_state.eth1_eg_qnum  );
-	seq_printf (seq, "eth1_burst_chk = %u\n", qos_state.eth1_burst_chk);
-	seq_printf (seq, "eth1_qss       = %u\n", qos_state.eth1_qss      );
-	seq_printf (seq, "shape_en       = %u\n", qos_state.shape_en      );
-	seq_printf (seq, "wfq_en         = %u\n", qos_state.wfq_en        );
-
-	if (qos_state.qos_queue_portid == 7){
-		u32 i;
-		for (i = 0; i < 4; i++){
-			PPE_QOS_RATE_SHAPING_CFG rate_cfg = {0};
-			rate_cfg.portid = 7;
-			rate_cfg.queueid = ~i;
-
-			if ( ifx_ppa_drv_get_qos_rate(&rate_cfg, 0) == IFX_SUCCESS)
-				seq_printf( seq, "ptm_port %d: rate(kbps)=%d\n", i,
-					    rate_cfg.rate_in_kbps);
-			else
-				seq_printf( seq, "ptm_port %d: failure\n", i);
-		}
-	}
+    seq_printf (seq, "port_id        = %u\n", qos_state.qos_queue_portid );
+    seq_printf (seq, "time_tick      = %u\n", qos_state.time_tick     );
+    seq_printf (seq, "overhd_bytes   = %u\n", qos_state.overhd_bytes  );
+    seq_printf (seq, "eth1_eg_qnum   = %u\n", qos_state.eth1_eg_qnum  );
+    seq_printf (seq, "eth1_burst_chk = %u\n", qos_state.eth1_burst_chk);
+    seq_printf (seq, "eth1_qss       = %u\n", qos_state.eth1_qss      );
+    seq_printf (seq, "shape_en       = %u\n", qos_state.shape_en      );
+    seq_printf (seq, "wfq_en         = %u\n", qos_state.wfq_en        );
 
 	return 0;
 }
@@ -87,7 +72,7 @@ static int ppe_setup_qos_open(struct inode *inode __attribute__((unused)), struc
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static ssize_t ppe_setup_qos_write(struct file *filp __maybe_unused, const char __user *buff,
+static ssize_t ppe_setup_qos_write(struct file *filp, const char __user *buff,
                                     size_t len, loff_t *offset __attribute__ ((unused)) ) {
     char mybuff[128], switchit[8];
     unsigned int port, overhd_bytes, qid, rate, weight;

@@ -57,128 +57,128 @@
 
 static inline int pcie_rc_fused(int rc_port)
 {
-	return (IFX_REG_R32(IFX_FUSE_ID_CFG) & 0x00000400) ? 1 : 0;
+    return (IFX_REG_R32(IFX_FUSE_ID_CFG) & 0x00000400)? 1 : 0;
 }
 
-static inline void pcie_ahb_pmu_setup(void)
+static inline void pcie_ahb_pmu_setup(void) 
 {
-	/* Enable AHB bus master/slave */
-	AHBM_PMU_SETUP(IFX_PMU_ENABLE);
-	AHBS_PMU_SETUP(IFX_PMU_ENABLE);
+    /* Enable AHB bus master/slave */
+    AHBM_PMU_SETUP(IFX_PMU_ENABLE);
+    AHBS_PMU_SETUP(IFX_PMU_ENABLE);
 }
 
 static inline void pcie_rcu_endian_setup(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
+    reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
 
-	/* Outbound configuration */
+    /* Outbound configuration*/
 #ifdef CONFIG_IFX_PCIE_HW_SWAP
-	reg |= IFX_RCU_AHB_BE_PCIE_S;
+    reg |= IFX_RCU_AHB_BE_PCIE_S;
 #else
-	reg &= ~IFX_RCU_AHB_BE_PCIE_S;
-#endif /* CONFIG_IFX_PCIE_HW_SWAP */
-	/* Shared with USIF, don't touch */
-	reg &= ~IFX_RCU_AHB_BE_XBAR_M;
+    reg &= ~IFX_RCU_AHB_BE_PCIE_S;
+#endif /* CONFIG_IFX_PCIE_HW_SWAP */    
+    /* Shared with USIF, don't touch */
+    reg &= ~IFX_RCU_AHB_BE_XBAR_M;
 
-	/* Inbound confiugration */
+    /* Inbound confiugration */
 #ifdef CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP
-	reg &= ~IFX_RCU_AHB_BE_PCIE_M;
+    reg &= ~IFX_RCU_AHB_BE_PCIE_M;
 #else
-	reg |= IFX_RCU_AHB_BE_PCIE_M;
+    reg |= IFX_RCU_AHB_BE_PCIE_M;
 #endif /* CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP */
-	/* Other bit shared with USB and DSL, don't touch */
-	IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
-	IFX_PCIE_PRINT(PCIE_MSG_REG, "%s IFX_RCU_AHB_ENDIAN: 0x%08x\n",
-		       __func__, IFX_REG_R32(IFX_RCU_AHB_ENDIAN));
+    /* Other bit shared with USB and DSL, don't touch */
+    IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s IFX_RCU_AHB_ENDIAN: 0x%08x\n", __func__, IFX_REG_R32(IFX_RCU_AHB_ENDIAN));
 }
 
 static inline void pcie_phy_pmu_enable(int rc_port)
 {
-	PCIE_PHY_PMU_SETUP(IFX_PMU_ENABLE);
+    PCIE_PHY_PMU_SETUP(IFX_PMU_ENABLE);
 }
 
 static inline void pcie_phy_pmu_disable(int rc_port)
 {
-	PCIE_PHY_PMU_SETUP(IFX_PMU_DISABLE);
+    PCIE_PHY_PMU_SETUP(IFX_PMU_DISABLE);
 }
 
 static inline void pcie_pdi_big_endian(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	/* SRAM2PDI endianness control. */
-	reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
-	/* Config AHB->PCIe and PDI endianness */
-	reg |= IFX_RCU_AHB_BE_PCIE_PDI;
-	IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
+    /* SRAM2PDI endianness control. */
+    reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
+    /* Config AHB->PCIe and PDI endianness */
+    reg |= IFX_RCU_AHB_BE_PCIE_PDI;
+    IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
 }
 
 static inline void pcie_pdi_pmu_enable(int rc_port)
 {
-	/* Enable PDI to access PCIe PHY register */
-	PDI_PMU_SETUP(IFX_PMU_ENABLE);
+    /* Enable PDI to access PCIe PHY register */
+    PDI_PMU_SETUP(IFX_PMU_ENABLE);
 }
 
 static inline void pcie_core_rst_assert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+    reg = IFX_REG_R32(IFX_RCU_RST_REQ);
 
-	/* Reset PCIe PHY & Core, bit 22, bit 26 may be affected if write it directly  */
-	reg |= 0x00400000;
-	IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    /* Reset PCIe PHY & Core, bit 22, bit 26 may be affected if write it directly  */
+    reg |= 0x00400000;
+    IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
 
 static inline void pcie_core_rst_deassert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	/* Make sure one micro-second delay */
-	udelay(1);
+    /* Make sure one micro-second delay */
+    udelay(1);
 
-	/* Reset PCIe PHY & Core, bit 22 */
-	reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-	reg &= ~0x00400000;
-	IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    /* Reset PCIe PHY & Core, bit 22 */
+    reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+    reg &= ~0x00400000;
+    IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
 
 static inline void pcie_phy_rst_assert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-	reg |= 0x00001000;	/* Bit 12 */
-	IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+    reg |= 0x00001000; /* Bit 12 */
+    IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
 
 static inline void pcie_phy_rst_deassert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	/* Make sure one micro-second delay */
-	udelay(1);
+    /* Make sure one micro-second delay */
+    udelay(1);
 
-	reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-	reg &= ~0x00001000;	/* Bit 12 */
-	IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+    reg &= ~0x00001000; /* Bit 12 */
+    IFX_REG_W32(reg, IFX_RCU_RST_REQ);
 }
 
 static inline void pcie_core_pmu_setup(int rc_port)
 {
-	/* PCIe Core controller enabled */
-	PCIE_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
+    /* PCIe Core controller enabled */
+    PCIE_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
 
-	/* Enable PCIe L0 Clock */
-	PCIE_L0_CLK_PMU_SETUP(IFX_PMU_ENABLE);
+    /* Enable PCIe L0 Clock */
+    PCIE_L0_CLK_PMU_SETUP(IFX_PMU_ENABLE);
 }
 
 static inline void pcie_msi_init(int pcie_port)
 {
-	MSI_PMU_SETUP(IFX_PMU_ENABLE);
-	pcie_msi_pic_init(pcie_port);
+    MSI_PMU_SETUP(IFX_PMU_ENABLE);
+    pcie_msi_pic_init(pcie_port);
 }
 
 #endif /* IFXMIPS_PCIE_VR9_H */
+

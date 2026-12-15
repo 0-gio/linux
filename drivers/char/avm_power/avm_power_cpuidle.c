@@ -9,8 +9,8 @@
 #include <asm/uaccess.h>
 #include "avm_power.h"
 
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
 static void *cpu_idle_eventhandle;
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
@@ -27,21 +27,21 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
         printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
         return;
     }
-	event = (struct _avm_event_cpu_idle *)kzalloc(sizeof(struct _avm_event_cpu_idle), GFP_ATOMIC);
+	event = (struct _avm_event_cpu_idle *)kmalloc(sizeof(struct _avm_event_cpu_idle), GFP_ATOMIC);
     if(event == NULL) {
         printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
         return;
     }
+    memset(event, 0, sizeof(struct _avm_event_cpu_idle));
 #if defined(CONFIG_AVM_EVENT_20)
-    event->cputype = (avm_power_cpu_mode() == cpu_mode_remote) ? remote_cpu : host_cpu;
+    if(avm_power_cpu_mode() == cpu_mode_remote) {
+        event->cputype = 1;
+    }
 #endif/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
 	event->event_header.id = id;
-	event->cpu_idle       = pm_info->deviceinfo[powerdevice_loadrate].power_rate > 100 ? 
-                                            0 : 100 - pm_info->deviceinfo[powerdevice_loadrate].power_rate;
-	event->dsl_dsp_idle   = pm_info->deviceinfo[powerdevice_dsp_loadrate].power_rate > 100 ?
-                                            0 : 100 - pm_info->deviceinfo[powerdevice_dsp_loadrate].power_rate;
-	event->voice_dsp_idle = pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate > 100 ? 
-                                            0 : 100 - pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate;
+	event->cpu_idle       = pm_info->deviceinfo[powerdevice_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_loadrate].power_rate;
+	event->dsl_dsp_idle   = pm_info->deviceinfo[powerdevice_dsp_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_dsp_loadrate].power_rate;
+	event->voice_dsp_idle = pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate;
 	free     = global_page_state(NR_FREE_PAGES);
     /*--- inactive = global_page_state(NR_INACTIVE_ANON) + global_page_state(NR_INACTIVE_FILE); ---*/
     active   = global_page_state(NR_ACTIVE_ANON) + global_page_state(NR_ACTIVE_FILE);
@@ -60,8 +60,7 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
 
     if(avm_power_disp_loadrate & 4) {
         printk(KERN_ERR"[avm_power_disp_loadrate] cpu-idle-event: MEM: %d %d %d %%, active=%ld free=%ld/%ld\n", 
-                        event->mem_strictlyused, event->mem_cacheused, event->mem_physfree,
-                        active, free, meminfo.freeram);
+                        event->mem_strictlyused, event->mem_cacheused, event->mem_physfree, active, free, meminfo.freeram);
     }
 	handled = avm_event_source_trigger(cpu_idle_eventhandle, id, sizeof(struct _avm_event_cpu_idle), event);
 
@@ -69,41 +68,6 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
         printk(KERN_WARNING "[%s]event: %d not handled\n", __func__, id);
     }
 }
-#if defined(CONFIG_AVM_EVENT_20)
-static void *cpu_run_eventhandle;
-/**--------------------------------------------------------------------------------**\
- * \brief: liefere auf Anforderung oder bei cpu_run-change den cpu-load fuer alle cpus
-\**--------------------------------------------------------------------------------**/
-void avmevent_cpu_run_notify(void *context, enum _avm_event_id id) {
-    struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
-    struct _avm_event_cpu_run *event;
-    unsigned int cpu;
-
-    if(cpu_run_eventhandle == NULL) {
-        return;
-    }
-	if(id != avm_event_id_cpu_run){
-        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
-        return;
-    }
-	event = (struct _avm_event_cpu_run *)kzalloc(sizeof(struct _avm_event_cpu_run), GFP_ATOMIC);
-    if(event == NULL) {
-        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
-        return;
-    }
-	event->event_header.id = id;
-    event->cputype = (avm_power_cpu_mode() == cpu_mode_remote) ? remote_cpu : host_cpu;
-    for(cpu = 0; cpu < ARRAY_SIZE(event->cpu_run); cpu++) {
-        if(cpu >= NR_CPUS) {
-            event->cpu_run[cpu] = 0xFF;
-        } else {
-            event->cpu_run[cpu] = pm_info->cpu_run[cpu];
-        }
-    }
-    /*--- printk("%s: cpu_run: %4ph\n", __func__, event->cpu_run); ---*/
-	avm_event_source_trigger(cpu_run_eventhandle, id, sizeof(struct _avm_event_cpu_run), event);
-}
-#endif/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -119,17 +83,6 @@ int avm_power_cpuidle_init(void){
         printk("[avm_power] %s register failed !\n", __func__);
         return -1;
 	}
-#if defined(CONFIG_AVM_EVENT_20)
-    cpu_run_eventhandle =  avm_event_source_register( "cpu_run",
-												   avm_event_build_id_mask(&id_mask, 1, avm_event_id_cpu_run),
-                                                   avmevent_cpu_run_notify,
-                                                   &pm_ressourceinfo
-                                                   );
-    if(cpu_run_eventhandle == NULL) {
-        printk("[avm_power] %s register failed !\n", __func__);
-        return -1;
-	}
-#endif/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     return 0;
 }
@@ -142,12 +95,6 @@ void avm_power_cpuidle_exit(void){
       avm_event_source_release(cpu_idle_eventhandle);
       cpu_idle_eventhandle = NULL;
     }
-#if defined(CONFIG_AVM_EVENT_20)
-    if(cpu_run_eventhandle) {
-      avm_event_source_release(cpu_run_eventhandle);
-      cpu_run_eventhandle = NULL;
-    }
-#endif/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 }
 #endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/

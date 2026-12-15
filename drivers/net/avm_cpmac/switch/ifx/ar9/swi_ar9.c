@@ -173,7 +173,7 @@ static const struct file_operations mac_table_fops =
    .open    = mac_table_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 static const struct file_operations read_flow_control_fops =
@@ -185,7 +185,7 @@ static const struct file_operations read_flow_control_fops =
    .read    = seq_read,
    .write   = write_flow_control,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 static const struct file_operations read_rmon_fops =
@@ -196,7 +196,7 @@ static const struct file_operations read_rmon_fops =
    .open    = read_rmon_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 //#define DUMP_PACKET
@@ -254,7 +254,7 @@ static const struct file_operations pa_sessions_fops =
    .open    = pa_sessions_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 #endif // CONFIG_AVM_PA
@@ -396,7 +396,7 @@ static int clear_mac_table(void)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void dump_eg_pkt_header( cpu_ingress_pkt_header_t * header __attribute__((unused))) {
+static void dump_eg_pkt_header( cpu_ingress_pkt_header_t * header ) {
 #if defined(CONFIG_AVMNET_DEBUG) 
 	if ( !(g_dbg_datapath & DBG_ENABLE_MASK_DUMP_EG_HEADER))
         return;
@@ -567,7 +567,7 @@ void avmnet_swi_ar9_disable_learning(avmnet_module_t *this __attribute__ ((unuse
         return;
     }
     reg_p0 = IFX_REG_R32(IFX_AR9_ETH_CTL(0));
-    reg_p1 = IFX_REG_R32(IFX_AR9_ETH_CTL(1));
+    reg_p0 = IFX_REG_R32(IFX_AR9_ETH_CTL(1));
 
     reg_p0 |= PX_CTL_LD;
     reg_p1 |= PX_CTL_LD;
@@ -863,9 +863,15 @@ unsigned int avmnet_swi_ar9_reg_read(avmnet_module_t *this __attribute__ ((unuse
     if(in_interrupt()){
         AVMNET_ERR("[%s] in_interrupt()! Abort.\n", __func__);
         dump_stack();
-    } 
+    } else {
+        if(down_interruptible(&(swi_ar9_mutex))){
+            AVMNET_ERR("[%s] interrupted while trying to lock mutex!\n", __FUNCTION__);
+        }else{
+            data = read_mdio_sched(addr, reg);
+            up(&(swi_ar9_mutex));
+        }
+    }
 
-    data = read_mdio_sched(addr, reg);
     return data;
 }
 
@@ -874,6 +880,7 @@ unsigned int avmnet_swi_ar9_reg_read(avmnet_module_t *this __attribute__ ((unuse
 int avmnet_swi_ar9_reg_write(avmnet_module_t *this __attribute__ ((unused)),
                                 unsigned int addr, unsigned int reg, unsigned int val)
 {
+    unsigned int result = 0;
 
     if(in_interrupt()){
         AVMNET_ERR("[%s] in_interrupt()! Abort.\n", __func__);
@@ -881,8 +888,15 @@ int avmnet_swi_ar9_reg_write(avmnet_module_t *this __attribute__ ((unused)),
         return -EFAULT;
     }
 
-    write_mdio_sched(addr, reg, val);
-    return 0;
+    if(down_interruptible(&(swi_ar9_mutex))){
+        AVMNET_ERR("[%s] interrupted while trying to lock mutex!\n", __FUNCTION__);
+        result = -EFAULT;
+    }else{
+        write_mdio_sched(addr, reg, val);
+        up(&(swi_ar9_mutex));
+    }
+
+    return result;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -903,11 +917,6 @@ int avmnet_swi_ar9_lock(avmnet_module_t *this __attribute__ ((unused)) )
 void avmnet_swi_ar9_unlock(avmnet_module_t *this __attribute__ ((unused)) )
 {
     up(&(swi_ar9_mutex));
-}
-
-int avmnet_swi_ar9_trylock(avmnet_module_t *this __attribute__ ((unused)) )
-{
-    return down_trylock(&(swi_ar9_mutex));
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1462,7 +1471,7 @@ void avmnet_swi_ar9_tx_timeout(struct net_device *dev)
 {
     struct dma_device_info* dma_dev = g_dma_device_ppe;
     avmnet_netdev_priv_t *eth_priv;
-    unsigned int i;
+    int i;
 
     AVMNET_ERR("[%s] Transmit timed out on device %s, disabling the dma channel irq\n", __func__, dev->name);
 
@@ -1508,17 +1517,8 @@ int avmnet_swi_ar9_start_xmit(struct sk_buff *skb, struct net_device *dev)
         return -EFAULT;
     }
 
-    if( g_stop_datapath )
-	    goto ETH_XMIT_DROP;
-
-    len = skb->len;
-    if (unlikely(skb->len < ETH_ZLEN )){
-	    if (skb_pad(skb, ETH_ZLEN - skb->len )){
-		    skb = NULL;
-		    goto ETH_PAD_DROP;
-	    }
-	    len = ETH_ZLEN;
-    }
+	if( g_stop_datapath )
+        goto ETH_XMIT_DROP;
 
     // get avm_device and find out the device's mac_nr
     eth_priv = (avmnet_netdev_priv_t *) netdev_priv(dev);
@@ -1534,6 +1534,7 @@ int avmnet_swi_ar9_start_xmit(struct sk_buff *skb, struct net_device *dev)
         BUG();
     }
 
+    len = skb->len < ETH_ZLEN ? ETH_ZLEN : skb->len;
 
 #ifdef DUMP_PACKET
     AVMNET_ERR("[%s] skb->len: %d\n", __func__, skb->len);
@@ -1603,7 +1604,6 @@ int avmnet_swi_ar9_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
 ETH_XMIT_DROP:
 	dev_kfree_skb_any(skb);
-ETH_PAD_DROP:
 	if (eth_priv){
 		eth_priv->avm_dev->device_stats.tx_dropped++;
 		eth_priv->avm_dev->device_stats.tx_errors++;
@@ -1627,7 +1627,7 @@ int sw_dma_intr_handler(struct dma_device_info* dma_dev, int status, int dma_cha
 {
     avmnet_device_t *avm_dev;
     unsigned long sys_flag;
-    unsigned int i;
+    int i;
 
     switch(status){
     case RCV_INT:
@@ -1765,7 +1765,7 @@ static void ifx_eth_rx(struct net_device *dev, int len, struct sk_buff* skb)
 static void enable_dma_channel(void)
 {
     struct dma_device_info* dma_dev = g_dma_device_ppe;
-    unsigned int i;
+    int i;
 
     for(i = 0; i < dma_dev->max_rx_chan_num; i++){
         if((dma_dev->rx_chan[i])->control == IFX_DMA_CH_ON){
@@ -1782,7 +1782,7 @@ static void enable_dma_channel(void)
 static void disable_dma_channel()
 {
     struct dma_device_info* dma_dev = g_dma_device_ppe;
-    unsigned int i;
+    int i;
 
     for(i = 0; i < dma_dev->max_rx_chan_num; i++){
         dma_dev->rx_chan[i]->close(dma_dev->rx_chan[i]);
@@ -1792,7 +1792,7 @@ static void disable_dma_channel()
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 /** This function scheduled from upper layer when the NAPI is enabled*/
-static int eth_poll(struct napi_struct *napi __attribute__((unused)), int budget __attribute__((unused)))
+static int eth_poll(struct napi_struct *napi __attribute__((unused)), int budget)
 {
     // kein NAPI-Poll mehr aus dem DMA-IRQ-Handler
     BUG();
@@ -1823,8 +1823,7 @@ EXPORT_SYMBOL(eth_inactivate_poll);
 /** Register with DMA device core driver */
 static int dma_setup_init(void)
 {
-    unsigned int i; 
-    int ret;
+    int i, ret;
 
     // even with multiple instances, we would all use the same DMA device
     // make sure it is only configured once
@@ -3121,6 +3120,7 @@ EXPORT_SYMBOL(avmnet_swi_ar9_reinit_macs);
 int dma_shutdown_gracefully_ar9(void) {
     unsigned long org_jiffies;
     unsigned int p2_ctrl;
+    int i;
 
     if(!g_dma_device_ppe) {
     	dbg( "[%s] g_dma_device_ppe not setup -> nothing to do\n", __FUNCTION__);
@@ -3158,6 +3158,7 @@ int dma_shutdown_gracefully_ar9(void) {
 	// dbg( "[%s] shutting down FDMA & SDMA\n", __FUNCTION__);
 	// disable_fdma_sdma(0, NUM_OF_PORTS_INCLUDE_CPU_PORT);
 
+
 	// (5) disable dma_channels
 	dbg(  "[%s] disable dma channels\n", __FUNCTION__);
 	disable_dma_channel();
@@ -3189,12 +3190,12 @@ int avmnet_swi_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller)
 
     ctx = (struct avmnet_swi_ar9_context *) this->priv;
 
-    if(this->lock(this)){
-        AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
         return -EINTR;
     }
 
-    AVMNET_INFO("[%s] Called on module %s by %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
+    AVMNET_ERR("[%s] Called on module %s by %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
 
     if(ctx->suspend_cnt == 0){
         for(i = 0; i < num_ar9_eth_devs; ++i){
@@ -3213,7 +3214,8 @@ int avmnet_swi_ar9_suspend(avmnet_module_t *this, avmnet_module_t *caller)
 
     ctx->suspend_cnt++;
 
-    this->unlock(this);
+    up(&(ctx->mutex));
+
     return 0;
 }
 
@@ -3226,12 +3228,12 @@ int avmnet_swi_ar9_resume(avmnet_module_t *this, avmnet_module_t *caller)
 
     ctx = (struct avmnet_swi_ar9_context *) this->priv;
 
-    if(this->lock(this)){
-        AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
+    AVMNET_ERR("[%s] Called on module %s by %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
+
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
         return -EINTR;
     }
-
-    AVMNET_INFO("[%s] Called on module %s by %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
 
     if(ctx->suspend_cnt == 0){
         AVMNET_ERR("[%s] unbalanced call on %s by %s, suspend_cnt = 0.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
@@ -3259,7 +3261,8 @@ int avmnet_swi_ar9_resume(avmnet_module_t *this, avmnet_module_t *caller)
         }
     }
 
-    this->unlock(this);
+    up(&(ctx->mutex));
+
     return 0;
 }
 

@@ -4,7 +4,6 @@
 #include <linux/new_capi.h>
 #include <linux/capi_oslib.h>
 #include <linux/jiffies.h>
-#include <linux/pcmlink_ul.h>
 #include "debug.h"
 #include "ca.h"
 
@@ -34,9 +33,9 @@ void CA_TIMER_DELETE (void) {
     unsigned long flags;
     DEB_INFO("[CA_TIMER_DELETE]\n");
 
-    pcmlink_ul_lock(&ca_timer_lock, &flags);
+    spin_lock_irqsave(&ca_timer_lock, flags);
     CA_TIMER_Anz = 0;
-    pcmlink_ul_unlock(&ca_timer_lock, &flags);
+    spin_unlock_irqrestore(&ca_timer_lock, flags);
     if (CA_TIMERS) {
         CA_FREE((void *)CA_TIMERS);
     }
@@ -46,16 +45,15 @@ EXPORT_SYMBOL(CA_TIMER_DELETE);
 
 
 /*-------------------------------------------------------------------------------------*\
- * Achtung wird auch aus Irq/Yield-Kontext getriggert
 \*-------------------------------------------------------------------------------------*/
 unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsigned int _Param, enum CA_RESTARTTIMER (*_Func)(unsigned int param)) {
     unsigned long flags;
     if (index >= CA_TIMER_Anz ) 
         return 1;
 
-    pcmlink_ul_lock(&ca_timer_lock, &flags);
+    spin_lock_irqsave(&ca_timer_lock, flags);
     CA_TIMERS[index].Func  = NULL;
-    pcmlink_ul_unlock(&ca_timer_lock, &flags);
+    spin_unlock_irqrestore(&ca_timer_lock, flags);
     CA_TIMERS[index].Start = CA_MSEC();
     CA_TIMERS[index].Tics  = TimeoutValue; 
     CA_TIMERS[index].Param = _Param;
@@ -65,15 +63,14 @@ unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsig
 EXPORT_SYMBOL(CA_TIMER_START);
 
 /*-------------------------------------------------------------------------------------*\
- * Achtung wird auch aus Irq/Yield-Kontext getriggert
 \*-------------------------------------------------------------------------------------*/
 int CA_TIMER_STOP (unsigned index) {
     unsigned long flags;
     if (index >= CA_TIMER_Anz ) 
         return 1;
-    pcmlink_ul_lock(&ca_timer_lock, &flags);
+    spin_lock_irqsave(&ca_timer_lock, flags);
     CA_TIMERS[index].Func = NULL;
-    pcmlink_ul_unlock(&ca_timer_lock, &flags);
+    spin_unlock_irqrestore(&ca_timer_lock, flags);
     return 0;
 }
 EXPORT_SYMBOL(CA_TIMER_STOP );
@@ -97,18 +94,18 @@ void CA_TIMER_POLL (void) {
     CA_MSEC64();  /* ab und zu muss das gepollt werden */
 
     for(i = 0 ; i < CA_TIMER_Anz ; i++, T++) {
-        pcmlink_ul_lock(&ca_timer_lock, &flags);
+        spin_lock_irqsave(&ca_timer_lock, flags);
         tfunc  = T->Func;
         tparam = T->Param;
         if((tfunc != NULL) && (TimerValue - T->Start > T->Tics)) {
-            pcmlink_ul_unlock(&ca_timer_lock, &flags);
+            spin_unlock_irqrestore(&ca_timer_lock, flags);
             if(tfunc(tparam) == CA_TIMER_RESTART) {
                 T->Start = TimerValue = CA_MSEC();
             } else {
                 T->Func = NULL;
             }
         } else {
-            pcmlink_ul_unlock(&ca_timer_lock, &flags);
+            spin_unlock_irqrestore(&ca_timer_lock, flags);
         }
     }
 }

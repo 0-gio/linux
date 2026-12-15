@@ -10,51 +10,56 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
-#include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <linux/gfp.h>
 #include <asm/addrspace.h>
 #include <asm/uaccess.h>
 #include <asm/delay.h>
-#if defined(CONFIG_ATH79)
+#if defined(CONFIG_MACH_ATHEROS)
 #include <atheros.h>
 #include <linux/interrupt.h>
 #include <linux/sched.h>
-#include <asm/mach_avm.h>
-#endif 
-#if defined(CONFIG_MACH_FUSIV)
-#include <asm/mach_avm.h>
-#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-#include <linux/avm_proc.h>
+#endif
+#if defined(CONFIG_MIPS_UR8)
+    #include <ur8_clk.h>
+#elif defined(CONFIG_MACH_AR724x) || defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
+    #include <atheros.h>
+    #include <asm/mach_avm.h>
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define BLOCK_ELEMENT_BYTE      64
 #define TOTAL_BLOCKS           (BLOCK_ELEMENT_BYTE * 1)            /*--- in KiB  ---*/
 
-#if defined(CONFIG_ATH79)
+#if defined(CONFIG_MACH_AR7240)
+    extern unsigned int ar7240_cpu_freq, ar7240_ahb_freq, ar7240_ddr_freq;
+    #define CPU_CLOCK           ar7240_cpu_freq
+    #define BUS_CLOCK           ar7240_ddr_freq
+    #define WORTBREITE          16
+#elif defined(CONFIG_MACH_AR724x) 
+    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
+    #define CPU_CLOCK           ath_cpu_freq
+    #define BUS_CLOCK           ath_ddr_freq
+    #define WORTBREITE          16
+#elif defined(CONFIG_MACH_AR934x)  || defined(CONFIG_MACH_QCA953x)
     #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
-#if defined(CONFIG_SOC_AR724X)
+    #define WORTBREITE          (is_ar9341() ? 16 : 32)
+#elif defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA956x)
+    #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
+    #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          16
-#elif defined(CONFIG_SOC_AR934X)  || defined(CONFIG_SOC_QCA953X)
-    #define WORTBREITE          (soc_is_ar9341() ? 16 : 32)
-#elif defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA956X)
+#elif defined(CONFIG_MIPS_UR8)
+    #define CPU_CLOCK           ur8_get_clock(avm_clock_id_cpu)
+    #define BUS_CLOCK           ur8_get_clock(avm_clock_id_vbus)
     #define WORTBREITE          16
-#else
-    #error "Unknown SOC!!!"
-#endif
 #elif defined(CONFIG_LANTIQ)
     extern u32 ifx_get_ddr_hz(void);
     extern unsigned int ifx_get_cpu_hz(void);
 
     #define CPU_CLOCK           ifx_get_cpu_hz()
     #define BUS_CLOCK           ifx_get_ddr_hz() * 2
-    #define WORTBREITE          16
-#elif defined(CONFIG_MACH_FUSIV)
-    #define CPU_CLOCK           avm_get_clock(avm_clock_id_cpu)
-    #define BUS_CLOCK           avm_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          16
 #else
     #error "Unknown Architecture!!!"
@@ -76,8 +81,7 @@
  *      -> 16 Lesezugriffe pro Schleifendurchlauf
  *  -4 Register werden abwechselnd als Ziel genutzt -> kein unnoetiges Pipeline-Leeren wg. doppelt genutzter Register
 \*------------------------------------------------------------------------------------------*/
-static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
-	unsigned long start_stall_cycles, start_instr_compl;
+static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
     int i;
     unsigned long flags;
     unsigned long kb = 0;
@@ -95,10 +99,7 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, un
             u32 tick_value_end;
 			register unsigned int p     = (unsigned int)mem;
             register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
-			/*--- ---- ---*/
 			tick_value = read_c0_count();
-            start_stall_cycles = read_c0_perfcntr0(); 
-            start_instr_compl  = read_c0_perfcntr1();
             
 			for( ; p < p_end; p += BLOCK_ELEMENT_BYTE ) { /*--- 64 Byte pro Durchlauf ---*/
 				register int dummy0 asm("v0") ;
@@ -128,10 +129,8 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, un
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
-			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
-			/*--- --- ---*/
 			time_in_double_cpu_clocks += (tick_value_end - tick_value);
+
 			kb += TOTAL_BLOCKS;
 		} while(time_in_double_cpu_clocks < MESS_LAENGE);
 		if(irqsave) { local_irq_restore(flags); }
@@ -150,8 +149,7 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops, un
  *      -> 16*4 Lesezugriffe pro Schleifendurchlauf
 \*------------------------------------------------------------------------------------------*/
 //static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int loops) {
-static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
-	unsigned long start_stall_cycles, start_instr_compl;
+static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops) {
     int i;
     int x;
     unsigned int *local_mem[4];
@@ -176,8 +174,6 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
             p_end  = (unsigned int)local_mem[1];
 
 			tick_value = read_c0_count();
-            start_stall_cycles = read_c0_perfcntr0(); 
-            start_instr_compl  = read_c0_perfcntr1();
 			for(; (unsigned int)local_mem[0] < p_end ; local_mem[0] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[1] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[2] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[3] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int)) {
 				register int dummy0 asm("v0");
 				register int dummy1 asm("v1");
@@ -272,9 +268,8 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
-			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
-            time_in_double_cpu_clocks += ( tick_value_end - tick_value );
+			time_in_double_cpu_clocks += ( tick_value_end - tick_value );
+
 			kb += TOTAL_BLOCKS;
 		} while(time_in_double_cpu_clocks < MESS_LAENGE);
 		if(irqsave) { local_irq_restore(flags); }
@@ -291,8 +286,7 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops,
  * -1x 4-Byte Lesen + 1x 4-Byte Schreiben
  *      -> 2 Zugriffe pro Schleifendurchlauf
 \*------------------------------------------------------------------------------------------*/
-static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
-	unsigned long start_stall_cycles, start_instr_compl;
+static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops) {
     int i;
     unsigned long flags;
     unsigned long kb = 0;
@@ -310,10 +304,7 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops,
             u32 tick_value_end;
             register unsigned int p     = (unsigned int)mem;
             register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
-
             tick_value = read_c0_count();
-            start_stall_cycles = read_c0_perfcntr0(); 
-            start_instr_compl  = read_c0_perfcntr1();
 
  			for(; p < p_end ; p += sizeof(unsigned int) * 4) {
                 register int dummy0 asm("v0") ;
@@ -331,8 +322,6 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops,
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
-			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
             time_in_double_cpu_clocks += (tick_value_end - tick_value);
 
             kb += TOTAL_BLOCKS;
@@ -352,8 +341,7 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops,
  * -1x 4-Byte Schreiben
  *      -> 1 Zugriff pro Schleifendurchlauf
 \*------------------------------------------------------------------------------------------*/
-static unsigned long do_measure__write(char *mem, int irqsave, int loops, unsigned long * stall_cycles, unsigned long * instr_compl) {
-	unsigned long start_stall_cycles, start_instr_compl;
+static unsigned long do_measure__write(char *mem, int irqsave, int loops) {
     int i;
     unsigned long flags;
     unsigned long kb = 0;
@@ -371,8 +359,6 @@ static unsigned long do_measure__write(char *mem, int irqsave, int loops, unsign
             u32 tick_value_end;
             register unsigned int p     = (unsigned int)mem;
             register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
-            start_stall_cycles = read_c0_perfcntr0(); 
-            start_instr_compl  = read_c0_perfcntr1();
             tick_value = read_c0_count();
 
             for(; p < p_end; p += BLOCK_ELEMENT_BYTE) {
@@ -399,8 +385,6 @@ static unsigned long do_measure__write(char *mem, int irqsave, int loops, unsign
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-			*stall_cycles += (read_c0_perfcntr0() - start_stall_cycles);
-			*instr_compl  += (read_c0_perfcntr1() - start_instr_compl);
             time_in_double_cpu_clocks += (tick_value_end - tick_value);
             kb += TOTAL_BLOCKS;
         } while(time_in_double_cpu_clocks < MESS_LAENGE);
@@ -804,253 +788,277 @@ int do_dettmer_bench(char *argv_read, char* argv_mb, char *argv_mhz)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void print_head(struct seq_file *s, int loops, int wortbreite)
-{
-	seq_puts(s, "\n\n");
+static void print_head(char *buf, off_t off, int *len, int loops, int wortbreite) {
 
-	seq_puts(s,	"AVM-RAM-Benchmark\n");
-	seq_puts(s,	"=============================================\n");
-	seq_puts(s,	"IRQs: off (alle Tests mit deaktivierten IRQs)\n");
-	seq_printf(s,	"CPU-Clock: %u\n", CPU_CLOCK);
-	seq_printf(s,	"RAM-Clock: %u (eff. Datentaktrate)\n", BUS_CLOCK);
-	seq_printf(s,	"BUS-Breite (Word=): %d Bit\n", wortbreite);
-	seq_printf(s,	"Measure-Time: %d * %d.%ds\n\n", loops, ZEIT_S, ZEIT_MS);
+    *len += sprintf(buf + off + *len, "\n");
+    *len += sprintf(buf + off + *len, "\n");
 
-	seq_puts(s,	" -- Results --\n");
-	seq_puts(s,	 "========================================================================================\n");
-	seq_printf(s," type             | total read | loops | DDR-Ticks | %2dBit     |        |  Stalls per  |\n", wortbreite);
-	seq_printf(s,"                  |    in kb   |       | /%2dBit    | Worte/s   | kB/s   |  Instruction |\n", wortbreite);
-	seq_puts(s,	 "========================================================================================\n");
+    *len += sprintf(buf + off + *len, "AVM-RAM-Benchmark\n");
+    *len += sprintf(buf + off + *len, "=============================================\n");
+    *len += sprintf(buf + off + *len, "IRQs: off (alle Tests mit deaktivierten IRQs)\n");
+    *len += sprintf(buf + off + *len, "CPU-Clock: %u\n", CPU_CLOCK);
+    *len += sprintf(buf + off + *len, "RAM-Clock: %u (eff. Datentaktrate)\n", BUS_CLOCK);
+    *len += sprintf(buf + off + *len, "BUS-Breite (Word=): %d Bit\n", wortbreite);
+    *len += sprintf(buf + off + *len, "Measure-Time: %d * %d.%ds\n\n", loops, ZEIT_S, ZEIT_MS);
 
+    *len += sprintf(buf + off + *len,     " -- Results --\n");
+    *len += sprintf(buf + off + *len,     "=============================================================================\n");
+    *len += sprintf(buf + off + *len,     " type             | total read | loops | DDR-Ticks | %2dBit     |\n", wortbreite);
+    *len += sprintf(buf + off + *len,     "                  |    in kb   |       | /%2dBit    | Worte/s   | kB/s\n", wortbreite);
+    *len += sprintf(buf + off + *len,     "=============================================================================\n");
 	udelay(100);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void print_read_pipe(struct seq_file *s, int loops, int wortbreite,
-			    char *kmem)
-{
-	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
+static void print_read_pipe(char *buf, off_t off, int *len, int loops, int wortbreite, char *kmem) {
+    unsigned long kb;
 
-	kb = do_measure__read_pipe(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
-
-	seq_printf(s, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
-		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
-		   WORTE_PRO_CLOCK_10(wortbreite), WORTE_PRO_SEC(wortbreite),
-		   KB_PRO_SEC, stalls_per_instr, stalls_per_instr_dot);
-	seq_puts(s, "Pipeline-friendly |            |       |           |           |        |              |\n");
-	seq_puts(s, "Lesen aus dem RAM mit optimaler Unterstuetzung der Pipline.    |        |              |\n");
-	seq_puts(s, "D.h. der Code ist gewaehlt, dass die Pipeline nicht geleert    |        |              |\n");
-	seq_puts(s, "werden muss und so keine Zeit verschwendet wird.               |        |              |\n");
-	seq_puts(s, "----------------------------------------------------------------------------------------\n");
+    kb = do_measure__read_pipe(kmem, 1, loops);
+    {
+        *len += sprintf(buf + off + *len, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+                                                                                                                      loops,
+                                                                                                                      WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
+                                                                                                                      WORTE_PRO_SEC(wortbreite),
+                                                                                                                      KB_PRO_SEC);
+        *len += sprintf(buf + off + *len, "Pipeline-friendly |            |       |           |           |\n");
+        *len += sprintf(buf + off + *len, "Lesen aus dem RAM mit optimaler Unterstuetzung der Pipline.    |\n");
+        *len += sprintf(buf + off + *len, "D.h. der Code ist gewaehlt, dass die Pipeline nicht geleert    |\n");
+        *len += sprintf(buf + off + *len, "werden muss und so keine Zeit verschwendet wird.               |\n");
+        *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void print_read_extreme(struct seq_file *s, int loops, int wortbreite,
-			       char *kmem)
-{
-	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
-	kb = do_measure__read_extreme(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
-	seq_printf(s, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
-		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
-		   WORTE_PRO_CLOCK_10(wortbreite), WORTE_PRO_SEC(wortbreite),
-		   KB_PRO_SEC, stalls_per_instr, stalls_per_instr_dot);
-	seq_puts(s, "extrema           |            |       |           |           |        |              |\n");
-	seq_puts(s, "Die gelesenen Werte stehen im Speicher nicht hintereinander.   |        |              |\n");
-	seq_puts(s, "D.h. die CPU kann den Cache nicht nutzen.                      |        |              |\n");
-	seq_puts(s, "----------------------------------------------------------------------------------------\n");
+static void print_read_extreme(char *buf, off_t off, int *len, int loops, int wortbreite, char *kmem) {
+    unsigned long kb;
+
+    //kb = do_measure__read_extreme(64*1024*1024, 1, loops);
+    kb = do_measure__read_extreme(kmem, 1, loops);
+    {
+        *len += sprintf(buf + off + *len, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+                                                                                                                      loops,
+                                                                                                                      WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
+                                                                                                                      WORTE_PRO_SEC(wortbreite),
+                                                                                                                      KB_PRO_SEC);
+        *len += sprintf(buf + off + *len, "extrema           |            |       |           |           |\n");
+        *len += sprintf(buf + off + *len, "Die gelesenen Werte stehen im Speicher nicht hintereinander.   |\n");
+        *len += sprintf(buf + off + *len, "D.h. die CPU kann den Cache nicht nutzen.                      |\n");
+        *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void print_readwrite(struct seq_file *s, int loops, int wortbreite,
-			    char *kmem)
-{
-	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
+static void print_readwrite(char *buf, off_t off, int *len, int loops, int wortbreite, char *kmem) {
+    unsigned long kb;
 
-	kb = do_measure__read_mixture(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
-
-	seq_printf(s, "read/write        | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
-		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
-		   WORTE_PRO_CLOCK_10(wortbreite), WORTE_PRO_SEC(wortbreite),
-		   KB_PRO_SEC, stalls_per_instr, stalls_per_instr_dot);
-	seq_puts(s, "                  |            |       |           |           |        |              |\n");
-	seq_puts(s, "Immer schoen im Wechsel 1x Lesen und 1x Schreiben.             |        |              |\n");
-	seq_puts(s, "----------------------------------------------------------------------------------------\n");
+    kb = do_measure__read_mixture(kmem, 1, loops);
+    {
+        *len += sprintf(buf + off + *len, "read/write        | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+                                                                                                                      loops,
+                                                                                                                      WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
+                                                                                                                      WORTE_PRO_SEC(wortbreite),
+                                                                                                                      KB_PRO_SEC);
+        *len += sprintf(buf + off + *len, "                  |            |       |           |           |\n");
+        *len += sprintf(buf + off + *len, "Immer schoen im Wechsel 1x Lesen und 1x Schreiben.             |\n");
+        *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void print_write(struct seq_file *s, int loops, int wortbreite,
-			char *kmem)
-{
-	unsigned long kb;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
-	kb = do_measure__write(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles  / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
-	seq_printf(s, "write             | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu | %4lu.%3lu     |\n",
-		   kb, loops, WORTE_PRO_CLOCK_1(wortbreite),
-		   WORTE_PRO_CLOCK_10(wortbreite), WORTE_PRO_SEC(wortbreite),
-		   KB_PRO_SEC, stalls_per_instr,stalls_per_instr_dot);
-	seq_puts(s, "                  |            |       |           |           |        |              |\n");
-	seq_puts(s, "Einfaches Schreiben.                                           |        |              |\n");
-	seq_puts(s, "----------------------------------------------------------------------------------------\n");
+static void print_write(char *buf, off_t off, int *len, int loops, int wortbreite, char *kmem) {
+    unsigned long kb;
+
+    kb = do_measure__write(kmem, 1, loops);
+    {
+        *len += sprintf(buf + off + *len, "write             | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+                                                                                                                      loops,
+                                                                                                                      WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
+                                                                                                                      WORTE_PRO_SEC(wortbreite),
+                                                                                                                      KB_PRO_SEC);
+        *len += sprintf(buf + off + *len, "                  |            |       |           |           |\n");
+        *len += sprintf(buf + off + *len, "Einfaches Schreiben.                                           |\n");
+        *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int avm_mb_proc_complete_membench(struct seq_file *s,
-					 void *data __maybe_unused)
-{
+static int do_complete_membench(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    int len = 0;
 	int loops = 1;
 	int wortbreite = WORTBREITE;
-	char *kmem;
-    unsigned int perf_ctrl0;
-    unsigned int perf_ctrl1;
-    unsigned int tc_id;
-	kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
-	if (!kmem) {
-		seq_puts(s, "No memory for test\n");
-		return 0;
-	}
-    tc_id = smp_processor_id() % 2;
-    //configure perfomance counter
-    perf_ctrl0 = read_c0_perfctrl0();
-    perf_ctrl1 = read_c0_perfctrl1();
-    //Stall Cycles with counter 0
-    write_c0_perfctrl0((18 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
-    //Instructions completed with counter 1
-    write_c0_perfctrl1((1 << 5) | (2 << 20) | (tc_id << 22) | 0xF);     
+    char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
-	print_head(s, loops, wortbreite);
+    if(kmem) {
+        print_head(buf, off, &len, loops, wortbreite);
 
-	print_read_pipe(s, loops, wortbreite, kmem);
-	print_read_extreme(s, loops, wortbreite, kmem);
-	print_readwrite(s, loops, wortbreite, kmem);
-	print_write(s, loops, wortbreite, kmem);
+        print_read_pipe(buf, off, &len, loops, wortbreite, kmem);
+        print_read_extreme(buf, off, &len, loops, wortbreite, kmem);
+        print_readwrite(buf, off, &len, loops, wortbreite, kmem);
+        print_write(buf, off, &len, loops, wortbreite, kmem);
 
-	seq_puts(s, "\n\n");
-    //restore performance cntr
-    write_c0_perfctrl0(perf_ctrl0);
-    write_c0_perfctrl1(perf_ctrl1);
-	kfree(kmem);
+        len += sprintf(buf + off + len, "\n");
+        len += sprintf(buf + off + len, "\n");
 
-	return 0;
+        kfree(kmem);
+    } else {
+        len += sprintf(buf + off + len, "No memory for test\n");
+    }
+
+    *eof = 1;
+    return len;
 }
 
-static int avm_mb_proc_help(struct seq_file *s, void *data)
-{
-	seq_printf(s, "CP0-Config0: 0x%08x\n", read_c0_config());
-	seq_puts(s, "\n");
-	seq_puts(s, "\n");
-	seq_puts(s, "AVM-RAM-Benchmark (HELP)\n");
-	seq_puts(s, "=============================================\n");
-	seq_puts(s, "cat /proc/avm/complete        -> Durchfuehrung aller Benchmarks\n");
-	seq_puts(s, "cat /proc/avm/help            -> Anzeige dieser Hilfe\n");
-	seq_puts(s, "\n");
-	seq_puts(s, "cat /proc/avm/do_read_extreme -> Read Bench\n");
-	seq_puts(s, "                                 Lese benchmark fuer nicht-lineares Lesen.\n");
-	seq_puts(s, "cat /proc/avm/do_read_pipe    -> Read Bench\n");
-	seq_puts(s, "                                 Pipeline orientierter Lese benchmark\n");
-	seq_puts(s, "cat /proc/avm/do_read_write   -> Read/Schreib Bench\n");
-	seq_puts(s, "cat /proc/avm/do_write        -> Schreib Bench\n");
-	seq_puts(s, "\n");
-	seq_puts(s, "cat /proc/avm/do_dettmer_read -> Lantiq Read Bench\n");
-	seq_puts(s, "cat /proc/avm/do_dettmer_write-> Lantiq Schreib Bench\n");
-	seq_puts(s, "\n");
-#ifdef CONFIG_MACH_AR934x
-	seq_puts(s, "cat /proc/avm/do_atheros_pctrace                    ->  performance counter log (on idle)\n");
-	seq_puts(s, "cat /proc/avm/do_atheros__hogging                   ->  ddr hogging test\n");
-#endif /* CONFIG_MACH_AR934x */
-	seq_puts(s, "\n");
+static int do_help(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    int len = 0;
 
-	return 0;
+    len += sprintf(buf + off + len, "CP0-Config0: 0x%08x\n", read_c0_config());
+    len += sprintf(buf + off + len, "\n");
+    len += sprintf(buf + off + len, "\n");
+    len += sprintf(buf + off + len, "AVM-RAM-Benchmark (HELP)\n");
+    len += sprintf(buf + off + len, "=============================================\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/complete        -> Durchfuehrung aller Benchmarks\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/help            -> Anzeige dieser Hilfe\n");
+    len += sprintf(buf + off + len, "\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_read_extreme -> Read Bench\n");
+    len += sprintf(buf + off + len, "                                           Lese benchmark fuer nicht-lineares Lesen.\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_read_pipe    -> Read Bench\n");
+    len += sprintf(buf + off + len, "                                           Pipeline orientierter Lese benchmark\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_read_write   -> Read/Schreib Bench\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_write        -> Schreib Bench\n");
+    len += sprintf(buf + off + len, "\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_dettmer_read -> Lantiq Read Bench\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_dettmer_write-> Lantiq Schreib Bench\n");
+    len += sprintf(buf + off + len, "\n");
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_atheros_pctrace  ->  performance counter log (on idle)\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_atheros__hogging ->  ddr hogging test\n");
+#endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
+    len += sprintf(buf + off + len, "\n");
+
+    *eof = 1;
+    return len;
 }
 
-static int avm_mb_proc_generic_membench(struct seq_file *s, void *data)
-{
+static int do_read_extreme(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    int len = 0;
 	int loops = 1;
-	int wortbreite = WORTBREITE;
-	char *kmem;
-	void (*membench_func)(struct seq_file *, int, int, char *);
+    int wortbreite = WORTBREITE;
 
-	kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
-	if (!kmem) {
-		seq_puts(s, "No memory for test\n");
-		return 0;
-	}
+    char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
-	membench_func = s->private;
-	BUG_ON(!membench_func);
-	
-	print_head(s, loops, wortbreite);
-	membench_func(s, loops, wortbreite, kmem);
-	kfree(kmem);
+    if(kmem) {
+        print_head(buf, off, &len, loops, wortbreite);
 
-	seq_puts(s, "\n\n");
+        print_read_extreme(buf, off, &len, loops, wortbreite, kmem);
 
-	return 0;
+        len += sprintf(buf + off + len, "\n");
+        len += sprintf(buf + off + len, "\n");
+
+        kfree(kmem);
+    } else {
+        len += sprintf(buf + off + len, "No memory for test\n");
+    }
+
+    *eof = 1;
+    return len;
 }
 
-static int print_dettmer_read_info(struct seq_file *s,
-				   void *data __maybe_unused)
-{
-	/* 1 .. read | 0x1 .. 500MB Test | 0x1 .. 196.6MHz */
-	do_dettmer_bench("1", "0x1", "0x1");
+static int do_read_pipe(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    int len = 0;
+	int loops = 1;
+    int wortbreite = WORTBREITE;
 
-	seq_puts(s, "Lantiq Read Benchmark. (Set LogLevel 0 to see the "
-		"results..)\n");
+    char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
-	return 0;
+    if(kmem) {
+        print_head(buf, off, &len, loops, wortbreite);
+
+        print_read_pipe(buf, off, &len, loops, wortbreite, kmem);
+
+        len += sprintf(buf + off + len, "\n");
+        len += sprintf(buf + off + len, "\n");
+
+        kfree(kmem);
+    } else {
+        len += sprintf(buf + off + len, "No memory for test\n");
+    }
+
+    *eof = 1;
+    return len;
 }
 
-static int print_dettmer_write_info(struct seq_file *s,
-				     void *data __maybe_unused)
-{
-	/* 0 .. write | 0x1 .. 500MB Test | 0x1 .. 196.6MHz */
-	do_dettmer_bench("0", "0x1", "0x1");
+static int do_read_write(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    int len = 0;
+	int loops = 1;
+    int wortbreite = WORTBREITE;
 
-	seq_puts(s, "Lantiq Write Benchmark. (Set LogLevel 0 to see the "
-		"results..)\n");
+    char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
 
-	return 0;
+    if(kmem) {
+        print_head(buf, off, &len, loops, wortbreite);
+
+        print_readwrite(buf, off, &len, loops, wortbreite, kmem);
+
+        len += sprintf(buf + off + len, "\n");
+        len += sprintf(buf + off + len, "\n");
+
+        kfree(kmem);
+    } else {
+        len += sprintf(buf + off + len, "No memory for test\n");
+    }
+
+    *eof = 1;
+    return len;
 }
+
+static int do_write(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    int len = 0;
+	int loops = 1;
+    int wortbreite = WORTBREITE;
+
+    char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
+
+    if(kmem) {
+        print_head(buf, off, &len, loops, wortbreite);
+
+        print_write(buf, off, &len, loops, wortbreite, kmem);
+
+        len += sprintf(buf + off + len, "\n");
+        len += sprintf(buf + off + len, "\n");
+
+        kfree(kmem);
+    } else {
+        len += sprintf(buf + off + len, "No memory for test\n");
+    }
+
+    *eof = 1;
+    return len;
+}
+
+static int do_dettmer_read(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    do_dettmer_bench("1", "0x1", "0x1"); // 1 .. read | 0x1 .. 500MB Test | 0x1 .. 196.6MHz
+
+    *eof = 1;
+    return sprintf(buf + off, "Lantiq Read Benchmark. (Set LogLevel 0 to see the results..)\n");
+}
+
+static int do_dettmer_write(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+    do_dettmer_bench("0", "0x1", "0x1"); // 0 .. write | 0x1 .. 500MB Test | 0x1 .. 196.6MHz
+
+    *eof = 1;
+    return sprintf(buf + off, "Lantiq Write Benchmark. (Set LogLevel 0 to see the results..)\n");
+}
+
 
 /*------------------------------------------------------------------------------------------*\
  * ATHEROS
 \*------------------------------------------------------------------------------------------*/
-#ifdef CONFIG_MACH_AR934x
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
 
 #define DDRMON_CTL_CLEAR_ALL_CNT            (1 << 0)
 #define DDRMON_CTL_CLEAR_MAX_LATENCY_CNT    (1 << 1)
@@ -1206,15 +1214,7 @@ static int do_atheros_pctrace_read(char *page, char **start, off_t off, int coun
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define PCTRACE_MAX_BUFFER 32
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-static int do_atheros_hogging(struct file *file, const char *buffer,
-			      size_t count, loff_t *_off __maybe_unused)
-#else
-static int do_atheros_hogging(struct file *file, const char *buffer,
-			      unsigned long count, void *_data __maybe_unused)
-#endif
-{
+static int do_atheros_hogging(struct file *file, const char *buffer, unsigned long count, void *data) {
     char local_buffer[PCTRACE_MAX_BUFFER];
     unsigned char *memarea;
     unsigned int len;
@@ -1311,228 +1311,109 @@ static int do_atheros_pctrace(struct file *file, const char *buffer, unsigned lo
 }
 #endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
 
-static inline __attribute__((pure))
-unsigned long _kb_value_per_sec(unsigned long x, unsigned loops)
-{
-	return ((x / loops) * 1000 / (ZEIT_S * 1000 + ZEIT_MS));
-}
 
-static int avm_mb_proc_performance_index(struct seq_file *s,
-					 void *data __maybe_unused)
-{
-	unsigned long kb_r_burst;
-	unsigned long kb_w_burst;
-	unsigned long kb_rw;
-	unsigned long kb_r;
-    unsigned int perf_ctrl0;
-    unsigned int perf_ctrl1;
-    unsigned int tc_id;
+static int performance_index(char *buf, char **start, off_t off, int count, int *eof, void *data) {
+#define KB_VALUE_PRO_SEC(x)          ((x / loops) * 1000/(ZEIT_S * 1000 + ZEIT_MS))
+    int len = 0;
 	int loops = 1;
-	char *kmem;
-    unsigned long stall_cycles = 0;
-    unsigned long instr_compl = 0;
-    unsigned long stalls_per_instr; 
-    unsigned long stalls_per_instr_dot; 
-	kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
-	if (!kmem) {
-		seq_puts(s, "No memory for test\n");
-		return 0;
-	}
-    tc_id = smp_processor_id() % 2; 
-    //configure perfomance counter
-    perf_ctrl0 = read_c0_perfctrl0();
-    perf_ctrl1 = read_c0_perfctrl1();
-    //Stall Cycles with counter 0
-    write_c0_perfctrl0((18 << 5) | (2 << 20) | (tc_id << 22) | 0xF);
-    //Instructions completed with counter 1
-    write_c0_perfctrl1((1 << 5) | (2 << 20) | (tc_id << 22) | 0xF);     
-	kb_r_burst = do_measure__read_pipe(kmem, 1, loops, &stall_cycles, &instr_compl);
-	kb_w_burst = do_measure__write(kmem, 1, loops, &stall_cycles, &instr_compl);
-    kb_rw = do_measure__read_mixture(kmem, 1, loops, &stall_cycles, &instr_compl);
-	kb_r = do_measure__read_extreme(kmem, 1, loops, &stall_cycles, &instr_compl);
-    instr_compl /= 1000;
-    stalls_per_instr = stall_cycles / instr_compl;
-    stalls_per_instr_dot = stalls_per_instr % 1000;
-    stalls_per_instr /= 1000;
-	kfree(kmem);
 
-	seq_printf(s, "Performance-Index: %lu\n",
-		   _kb_value_per_sec(kb_r_burst, loops)/1000*10
-		   + _kb_value_per_sec(kb_w_burst, loops)/1000*10
-		   + _kb_value_per_sec(kb_rw, loops)/1000*1
-		   + _kb_value_per_sec(kb_r, loops)/1000*1);
-	seq_printf(s, "CPU-Clock: %u MHz\n", CPU_CLOCK/(1000*1000));
-	seq_printf(s, "RAM-Clock: %u MHz\n", BUS_CLOCK/(1000*1000));
-    seq_printf(s, "Stalls per Instruction %lu.%03lu\n", stalls_per_instr, stalls_per_instr_dot);
-    //restore performance cntr
-    write_c0_perfctrl0(perf_ctrl0);
-    write_c0_perfctrl1(perf_ctrl1);
-	return 0;
+    char *kmem = kmalloc(TOTAL_BLOCKS * 1024, GFP_ATOMIC);
+
+    if(kmem) {
+        unsigned long kb_r_burst;
+        unsigned long kb_w_burst;
+        unsigned long kb_rw;
+        unsigned long kb_r;
+
+        kb_r_burst = do_measure__read_pipe(kmem, 1, loops);
+        kb_w_burst = do_measure__write(kmem, 1, loops);
+        kb_rw = do_measure__read_mixture(kmem, 1, loops);
+        kb_r = do_measure__read_extreme(kmem, 1, loops);
+
+        len += sprintf(buf + off + len, "Performance-Index: %lu\n",
+                         KB_VALUE_PRO_SEC(kb_r_burst)/1000*10
+                       + KB_VALUE_PRO_SEC(kb_w_burst)/1000*10
+                       + KB_VALUE_PRO_SEC(kb_rw)/1000*1
+                       + KB_VALUE_PRO_SEC(kb_r)/1000*1
+                       );
+        len += sprintf(buf + off + len, "CPU-Clock: %u MHz\n", CPU_CLOCK/(1000*1000));
+        len += sprintf(buf + off + len, "RAM-Clock: %u MHz\n", BUS_CLOCK/(1000*1000));
+
+        kfree(kmem);
+    } else {
+        len += sprintf(buf + off + len, "No memory for test\n");
+    }
+
+    *eof = 1;
+    return len;
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void early_membench(void)
-{
+void early_membench(void) {
 	static char buffer[1024];
-	struct seq_file sf = {
-		.buf = buffer,
-		.size = sizeof(buffer),
-	};
-
-	printk(KERN_ERR "%s: running membench\n", __func__);
-
-	avm_mb_proc_complete_membench(&sf, NULL);
-	BUG_ON(sf.count == sf.size);
-
-	printk(KERN_ERR "%s", buffer);
+	int eof;
+	int len;
+	printk( KERN_ERR "running membench\n");
+	len = do_complete_membench(buffer, NULL, 0, 0, &eof, NULL);
+	BUG_ON(len >= 1024);
+	buffer[len] = '\0';
+	printk( KERN_ERR "%s", buffer);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-struct proc_dir_entry *proc_avm __attribute__((weak));
+static struct proc_dir_entry *dir;
 
-#ifdef CONFIG_MACH_AR934x
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
 static struct proc_dir_entry *ath_pctrace;
 #endif
 
-struct avm_mb_seq_info {
-	const char *name;
-	int (*show)(struct seq_file *, void *);
-	struct file_operations *fops;
-	union {
-		void *data;
-		void (*mb_print_func)(struct seq_file *, int, int, char *);
-	};
-	struct proc_dir_entry *pde;
-};
+int __init avm_membench_init(void) {
 
-static int avm_mb_proc_seq_open(struct inode *inode, struct file *file)
-{
-	struct avm_mb_seq_info *si;
-
-	si = PDE_DATA(inode);
-	if (!si) {
-		return -ENOENT;
-    }
-	return single_open(file, si->show, si->data);
-}
-
-static struct file_operations avm_mb_proc_seq_fops = {
-	.open = avm_mb_proc_seq_open,
-	.llseek = seq_lseek,
-	.read = seq_read,
-	.release = single_release,
-};
-
-#ifdef CONFIG_MACH_AR934x
-static struct file_operations avm_mb_proc_atheros_hogging_fops = {
-	.write = do_atheros_hogging,
-};
-
-static struct file_operations avm_mb_proc_atheros_pctrace_fops = {
-	.open = avm_mb_proc_seq_open,
-	.llseek = seq_lseek,
-	.read = seq_read,
-	.release = single_release,
-	.write = do_atheros_pctrace,
-};
-#endif
-
-static struct avm_mb_seq_info avm_mb_seq_info[] = {
-	{
-		.name = "complete",
-		.show = avm_mb_proc_complete_membench,
-	},
-	{
-		.name = "help",
-		.show = avm_mb_proc_help,
-	},
-	{
-		.name = "do_read_extreme",
-		.show = avm_mb_proc_generic_membench,
-		.mb_print_func = print_read_extreme,
-	},
-	{
-		.name = "do_read_pipe",
-		.show = avm_mb_proc_generic_membench,
-		.mb_print_func = print_read_pipe,
-	},
-	{
-		.name = "do_read_write",
-		.show = avm_mb_proc_generic_membench,
-		.mb_print_func = print_readwrite,
-	},
-	{
-		.name = "do_write",
-		.show = avm_mb_proc_generic_membench,
-		.mb_print_func = print_write,
-	},
-	{
-		.name = "do_dettmer_read",
-		.show = print_dettmer_read_info,
-	},
-	{
-		.name = "do_dettmer_write",
-		.show = print_dettmer_write_info,
-	},
-	{
-		.name = "performance_index",
-		.show = avm_mb_proc_performance_index,
-	},
-#ifdef CONFIG_MACH_AR934x
-	{
-		.name = "do_atheros_hogging",
-		.fops = avm_mb_proc_atheros_hogging_fops,
-	},
-	{
-		.name = "do_atheros_pctrace",
-		.show = avm_mb_proc_atheros_pctrace_read,
-		.fops = avm_mb_proc_atheros_pctrace_fops,
-	},
-#endif
-	{
-		.name = NULL,
-	}
-};
-
-struct proc_dir_entry *proc_avm __attribute__((weak));
-
-static int __init avm_membench_init(void)
-{
-	struct avm_mb_seq_info *si;
-
-	if (!proc_avm)
-		proc_avm = proc_mkdir("avm", NULL);
+	dir = proc_mkdir("avm/benchmark", NULL);
 
 	printk("[%s]\n",__FUNCTION__);
 
-	for (si = &avm_mb_seq_info[0]; si->name; si++) {
-		umode_t mode = 0;
-
-		mode |= (si->show || (si->fops && si->fops->read)) ? 0444 : 0;
-		mode |= (si->fops && si->fops->write) ? 0222 : 0;
-
-		if (si->show && !si->fops)
-			si->fops = &avm_mb_proc_seq_fops;
-
-		si->pde = proc_create_data(si->name, mode, proc_avm,
-					   &avm_mb_proc_seq_fops,
-					   si->show ? si : si->data);
-	}
-
+    create_proc_read_entry("complete",         0, dir, do_complete_membench, NULL);
+    create_proc_read_entry("help",             0, dir, do_help, NULL);
+    create_proc_read_entry("do_read_extreme",  0, dir, do_read_extreme, NULL);
+    create_proc_read_entry("do_read_pipe",     0, dir, do_read_pipe, NULL);
+    create_proc_read_entry("do_read_write",    0, dir, do_read_write, NULL);
+    create_proc_read_entry("do_write",         0, dir, do_write, NULL);
+    create_proc_read_entry("do_dettmer_read",  0, dir, do_dettmer_read, NULL);
+    create_proc_read_entry("do_dettmer_write", 0, dir, do_dettmer_write, NULL);
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+    ath_pctrace = create_proc_entry("do_atheros_hogging", 0222, dir);
+    if (ath_pctrace) {
+        ath_pctrace->write_proc = do_atheros_hogging;
+    }
+    ath_pctrace = create_proc_entry("do_atheros_pctrace", 0644, dir);
+    if (ath_pctrace) {
+        ath_pctrace->read_proc = do_atheros_pctrace_read;
+        ath_pctrace->write_proc = do_atheros_pctrace;
+    }
+#endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
+    create_proc_read_entry("performance_index",0, dir, performance_index, NULL);
 	return 0;
 }
 
-static void avm_membench_exit(void)
-{
-	struct avm_mb_seq_info *si;
+void avm_membench_exit(void) {
+    remove_proc_entry("complete", dir);
+    remove_proc_entry("help", dir);
 
-	for (si = &avm_mb_seq_info[0]; si->name; si++) {
-		if (si->pde) {
-			remove_proc_entry(si->name, proc_avm);
-		}
-	}
+    remove_proc_entry("do_read_extreme",  dir);
+    remove_proc_entry("do_read_pipe",     dir);
+    remove_proc_entry("do_read_write",    dir);
+    remove_proc_entry("do_write",         dir);
+    remove_proc_entry("do_dettmer_read",  dir);
+    remove_proc_entry("do_dettmer_write", dir);
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+    remove_proc_entry("do_atheros_hogging", dir);
+    remove_proc_entry("do_atheros_pctrace", dir);
+#endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
+    remove_proc_entry("performance_index",dir);
+
+    remove_proc_entry("avm", NULL);
 }
 
 module_init(avm_membench_init);

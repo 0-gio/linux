@@ -65,10 +65,6 @@
 //#include <asm/uaccess.h>
 #include <asm/delay.h>
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0)
-#include <linux/slab.h>
-#endif
-
 /*
  *  Chip Specific Head File
  */
@@ -98,17 +94,15 @@
  */
 static int ifx_rcu_open(struct inode *inode, struct file *filep);
 static int ifx_rcu_release(struct inode *inode, struct file *filelp);
-static long ifx_rcu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
+static int ifx_rcu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg);
 
 /*
  *  Proc File Functions
  */
 static inline void proc_file_create(void);
 static inline void proc_file_delete(void);
-#ifdef TODO
 static int proc_read_version(char *, char **, off_t, int, int *, void *);
 static int proc_read_domain(char *, char **, off_t, int, int *, void *);
-#endif /* TODO */
 
 /*
  *  Proc Help Functions
@@ -143,7 +137,7 @@ static IFX_RCU_DECLARE_MODULE_NAME(g_rcu_module_name);
 static struct file_operations g_rcu_fops = {
     .open    = ifx_rcu_open,
     .release = ifx_rcu_release,
-    .compat_ioctl = ifx_rcu_ioctl,
+    .ioctl   = ifx_rcu_ioctl
 };
 
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
@@ -168,9 +162,9 @@ static int ifx_rcu_release(struct inode *inode, struct file *filelp)
     return IFX_SUCCESS;
 }
 
-static long ifx_rcu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static int ifx_rcu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
 {
-    long ret;
+    int ret;
 
     //  check magic number
     if ( _IOC_TYPE(cmd) != IFX_RCU_IOC_MAGIC )
@@ -218,7 +212,6 @@ static inline void proc_file_create(void)
 {
     g_rcu_dir = proc_mkdir("driver/ifx_rcu", NULL);
 
-#ifdef TODO
     create_proc_read_entry("version",
                             0,
                             g_rcu_dir,
@@ -230,21 +223,17 @@ static inline void proc_file_create(void)
                             g_rcu_dir,
                             proc_read_domain,
                             NULL);
-#endif /* TODO */
 }
 
 static inline void proc_file_delete(void)
 {
-#ifdef TODO
     remove_proc_entry("domain", g_rcu_dir);
 
     remove_proc_entry("version", g_rcu_dir);
-#endif /* TODO */
 
     remove_proc_entry("driver/ifx_rcu", NULL);
 }
 
-#ifdef TODO
 static int proc_read_version(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
     int len = 0;
@@ -275,7 +264,7 @@ static int proc_read_domain(char *page, char **start, off_t off, int count, int 
 
     pstr = *start = page;
 
-    for ( i = 0; i < NUM_ENTITY(g_rcu_domains); i++ ) {
+    for ( i = 0; i < NUM_ENTITY(g_rcu_domains) - 1; i++ ) {
         llen = print_reset_domain(proc_read_str, i);
         if ( len <= off && len + llen > off )
         {
@@ -316,7 +305,6 @@ static int proc_read_domain(char *page, char **start, off_t off, int count, int 
 PROC_READ_DOMAIN_OVERRUN_END:
     return len - llen - off;
 }
-#endif /* TODO */
 
 static inline int print_reset_domain(char *buf, int i)
 {
@@ -460,6 +448,52 @@ unsigned int ifx_rcu_rst_stat_read(void)
     return ret;
 }
 EXPORT_SYMBOL(ifx_rcu_rst_stat_read);
+#if defined(CONFIG_VR9)
+/*!
+  \fn       unsigned int ifx_rcu_slic_usb_rst_req_read(void)
+  \brief    Read register "IFX_RCU_SLIC_USB_RST_REQ" to get reset status.
+
+            This function provide direct access to register "IFX_RCU_SLIC_USB_RST_REQ" for
+            status query. Protection for multiple access is provided in this function.
+
+  \return   unsigned int - value of register "IFX_RCU_SLIC_USB_RST_REQ"
+  \ingroup  IFX_RCU_API
+ */
+unsigned int ifx_rcu_slic_usb_rst_req_read(void)
+{
+    unsigned long sys_flags;
+    unsigned int ret;
+
+    spin_lock_irqsave(&g_rcu_register_lock, sys_flags);
+    ret = IFX_REG_R32(IFX_RCU_SLIC_USB_RST_REQ);
+    spin_unlock_irqrestore(&g_rcu_register_lock, sys_flags);
+
+    return ret;
+}
+EXPORT_SYMBOL(ifx_rcu_slic_usb_rst_req_read);
+
+/*!
+  \fn       void ifx_rcu_slic_usb_rst_req_write(unsigned int value, unsigned int mask)
+  \brief    Write register "IFX_RCU_SLIC_USB_RST_REQ" to reset individual hardware module.
+
+            This function provide direct access to register "IFX_RCU_SLIC_USB_RST_REQ" for
+            reseting individual hardware module. Protection for multiple access
+            is provided in this function.
+
+  \param    value - unsigned int, each bit stands for one hardware module
+  \param    mask  - usnigned int, value AND mask before writing to register
+  \ingroup  IFX_RCU_API
+ */
+void ifx_rcu_slic_usb_rst_req_write(unsigned int value, unsigned int mask)
+{
+    unsigned long sys_flags;
+
+    spin_lock_irqsave(&g_rcu_register_lock, sys_flags);
+    IFX_REG_W32_MASK(mask, value & mask, IFX_RCU_SLIC_USB_RST_REQ);
+    spin_unlock_irqrestore(&g_rcu_register_lock, sys_flags);
+}
+EXPORT_SYMBOL(ifx_rcu_slic_usb_rst_req_write);
+#endif/*--- #if defined(CONFIG_VR9) ---*/
 
 /*!
   \fn       int ifx_rcu_request(unsigned int reset_domain_id, unsigned int module_id, ifx_rcu_callbackfn callbackfn, unsigned long arg)

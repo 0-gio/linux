@@ -59,13 +59,11 @@
  */
 #include <linux/version.h>
 #include <linux/kernel.h>
-#include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/ctype.h>
 #include <linux/errno.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
 #include <linux/init.h>
 #include <linux/ioctl.h>
 #include <linux/vmalloc.h>
@@ -157,13 +155,22 @@
  */
 static int ifx_gpio_open(struct inode *inode, struct file *filep);
 static int ifx_gpio_release(struct inode *inode, struct file *filelp);
-static long ifx_gpio_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
+static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg);
 
 /*
  *  Proc File Functions
  */
 static inline void proc_file_create(void);
 static inline void proc_file_delete(void);
+static int proc_read_version(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_read_dbg(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data);
+static int proc_read_setup(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_read_module(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_write_module(struct file *file, const char *buf, unsigned long count, void *data);
+static int proc_read_board(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_read_slewrate(char *buf, char **start, off_t offset, int count, int *eof, void *data);
+static int proc_write_slewrate(struct file *file, const char *buf, unsigned long count, void *data);
 
 /*
  *  Proc File help functions
@@ -171,13 +178,12 @@ static inline void proc_file_delete(void);
 static inline int stricmp(const char *, const char *);
 static inline int strincmp(const char *, const char *, int);
 static inline int get_token(char **, char **, int *, int *);
-static inline void print_board(struct seq_file *,
-			       struct ifx_gpio_ioctl_pin_config *);
+static inline int print_board(char *, struct ifx_gpio_ioctl_pin_config *);
 
 /*
  *  Init Help Functions
  */
-static inline int ifx_gpio_version(char *, size_t);
+static inline int ifx_gpio_version(char *);
 static inline void ifx_gpio_early_register(void);
 
 /*
@@ -204,7 +210,7 @@ static int g_max_pin_id = -1;   //  console driver may need GPIO driver before i
 static struct file_operations g_gpio_fops = {
     .open    = ifx_gpio_open,
     .release = ifx_gpio_release,
-    .compat_ioctl = ifx_gpio_ioctl,
+    .ioctl   = ifx_gpio_ioctl
 };
 
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
@@ -234,9 +240,9 @@ static int ifx_gpio_release(struct inode *inode, struct file *filelp)
     return IFX_SUCCESS;
 }
 
-static long ifx_gpio_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
 {
-    long ret;
+    int ret;
     struct ifx_gpio_ioctl_parm parm;
 
     //  check magic number
@@ -403,6 +409,65 @@ static long ifx_gpio_ioctl(struct file *filp, unsigned int cmd, unsigned long ar
     return ret;
 }
 
+static inline void proc_file_create(void)
+{
+    struct proc_dir_entry *res;
+    int i;
+
+    g_gpio_dir = proc_mkdir("driver/ifx_gpio", NULL);
+
+    create_proc_read_entry("version",
+                            0,
+                            g_gpio_dir,
+                            proc_read_version,
+                            NULL);
+
+    res = create_proc_entry("dbg",
+                            0,
+                            g_gpio_dir);
+    if ( res != NULL ) {
+        res->read_proc  = proc_read_dbg;
+        res->write_proc = proc_write_dbg;
+    }
+
+    create_proc_read_entry("setup",
+                            0,
+                            g_gpio_dir,
+                            proc_read_setup,
+                            NULL);
+
+    res = create_proc_entry("module",
+                            0,
+                            g_gpio_dir);
+    if ( res != NULL ) {
+        res->read_proc  = proc_read_module;
+        res->write_proc = proc_write_module;
+    }
+
+    create_proc_read_entry("board",
+                            0,
+                            g_gpio_dir,
+                            proc_read_board,
+                            NULL);
+#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
+    if ( NUM_ENTITY(g_gpio_slewrate) ) {
+        g_gpio_slewrate_dir = proc_mkdir("slewrate", g_gpio_dir);
+        if ( g_gpio_slewrate_dir != NULL ) {
+            for ( i = 0; i < NUM_ENTITY(g_gpio_slewrate); i++ ) {
+                res = create_proc_entry(g_gpio_slewrate[i].name,
+                                        0,
+                                        g_gpio_slewrate_dir);
+                if ( res != NULL ) {
+                    res->read_proc  = proc_read_slewrate;
+                    res->write_proc = proc_write_slewrate;
+                    res->data       = &g_gpio_slewrate[i];
+                }
+            }
+        }
+    }
+#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
+}
+
 static inline void proc_file_delete(void)
 {
     int i;
@@ -429,43 +494,45 @@ static inline void proc_file_delete(void)
     remove_proc_entry("driver/ifx_gpio", NULL);
 }
 
-static int proc_version_show(struct seq_file *m, void *data)
+static int proc_read_version(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	char version[128];
+    int len = 0;
 
-	ifx_gpio_version(version, sizeof(version));
+    len += ifx_gpio_version(buf + len);
 
-	seq_puts(m, version);
-
-	return 0;
+    if ( offset >= len ) {
+        *start = buf;
+        *eof = 1;
+        return 0;
+    }
+    *start = buf + offset;
+    if ( (len -= offset) > count )
+        return count;
+    *eof = 1;
+    return len;
 }
 
-static int proc_version_open(struct inode *inode, struct file *file)
+static int proc_read_dbg(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	return single_open(file, proc_version_show, NULL);
+    int len = 0;
+
+    len += sprintf(buf + len, "error print      - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_ERR)              ? "enabled" : "disabled");
+    len += sprintf(buf + len, "debug print      - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_DEBUG_PRINT)      ? "enabled" : "disabled");
+    len += sprintf(buf + len, "assert           - %s\n", (g_dbg_enable & DBG_ENABLE_MASK_ASSERT)           ? "enabled" : "disabled");
+
+    if ( offset >= len ) {
+        *start = buf;
+        *eof = 1;
+        return 0;
+    }
+    *start = buf + offset;
+    if ( (len -= offset) > count )
+        return count;
+    *eof = 1;
+    return len;
 }
 
-static int proc_dbg_show(struct seq_file *m, void *data)
-{
-	seq_printf(m, "error print      - %s\n",
-		   (g_dbg_enable & DBG_ENABLE_MASK_ERR) ?
-			"enabled" : "disabled");
-	seq_printf(m, "debug print      - %s\n",
-		   (g_dbg_enable & DBG_ENABLE_MASK_DEBUG_PRINT) ?
-			"enabled" : "disabled");
-	seq_printf(m, "assert           - %s\n",
-		   (g_dbg_enable & DBG_ENABLE_MASK_ASSERT) ?
-			"enabled" : "disabled");
-	return 0;
-}
-
-static int proc_dbg_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, proc_dbg_show, NULL);
-}
-
-static ssize_t proc_write_dbg(struct file *file, const char __user *buf,
-			      size_t count, loff_t *offset)
+static int proc_write_dbg(struct file *file, const char *buf, unsigned long count, void *data)
 {
     static const char *dbg_enable_mask_str[] = {
         " error print",
@@ -551,119 +618,147 @@ static ssize_t proc_write_dbg(struct file *file, const char __user *buf,
     return count;
 }
 
-static int proc_setup_show(struct seq_file *m, void *data)
+/*
+ *  proc_read_setup - Create proc file output
+ *  @buf:      Buffer to write the string to
+ *  @start:    not used (Linux internal)
+ *  @offset:   not used (Linux internal)
+ *  @count:    not used (Linux internal)
+ *  @eof:      Set to 1 when all data is stored in buffer
+ *  @data:     not used (Linux internal)
+ *
+ *  This function creates the output for the port proc file, by reading
+ *  all appropriate registers and displaying the content as a table.
+ *
+ *      Return Value:
+ *  @len = Lenght of data in buffer
+ */
+static int proc_read_setup(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	static char *gpio_suffix_str[] = {
-		"OUT",
-		"IN",
-		"DIR",
-		"ALTSEL0",
-		"ALTSEL1",
-		"OD",
-		"STOFF",
-		"PUDSEL",
-		"PUDEN",
-	};
+    static char *gpio_suffix_str[] = {
+        "OUT",
+        "IN",
+        "DIR",
+        "ALTSEL0",
+        "ALTSEL1",
+        "OD",
+        "STOFF",
+        "PUDSEL",
+        "PUDEN",
+    };
 
-	unsigned long reg_val;
-	int i, j, k;
+    int len = 0;
 
-	seq_puts(m, "\nIFX GPIO Pin Settings\n");
+    unsigned long reg_val;
+    int i, j, k;
 
-	for (i = 0; i < NUM_ENTITY(gpio_suffix_str); i++) {
-		if (i != 0)
-			seq_puts(m, "\n~~~~~~~~~~~~~~~~~~~~~~~~~\n\n");
+    len += sprintf(buf + len, "\nIFX GPIO Pin Settings\n");
+    for ( i = 0; i < NUM_ENTITY(gpio_suffix_str); i++ ) {
+        if ( i != 0 )
+            len += sprintf(buf + len, "\n~~~~~~~~~~~~~~~~~~~~~~~~~\n\n");
+        len += sprintf(buf + len, "%-7s: FEDCBA9876543210\n", gpio_suffix_str[i]);
+        len += sprintf(buf + len, "-------------------------\n");
+        for ( j = 0; j < NUM_ENTITY(g_gpio_port_priv); j++ ) {
+            //printk("addr = %08x, %08x\n", (unsigned int)(&g_gpio_port_priv[j].reg.gpio_out + i), (unsigned int)*(&g_gpio_port_priv[j].reg.gpio_out + i));
+            if ( *(&g_gpio_port_priv[j].reg.gpio_out + i) )
+                reg_val = **(&g_gpio_port_priv[j].reg.gpio_out + i);
+            else
+                reg_val = 0;
+            reg_val &= (1 << g_gpio_port_priv[j].pin_num) - 1;
+            len += sprintf(buf + len, "     P%d: ", j);
+            for ( k = 15; k >= 0; k-- )
+                len += sprintf(buf + len, (reg_val & (1 << k)) ? "X" : " ");
+            len += sprintf(buf + len, "\n");
+        }
+    }
 
-		seq_printf(m, "%-7s: FEDCBA9876543210\n", gpio_suffix_str[i]);
-		seq_puts(m, "-------------------------\n");
-
-		for (j = 0; j < NUM_ENTITY(g_gpio_port_priv); j++) {
-			if (*(&g_gpio_port_priv[j].reg.gpio_out + i))
-				reg_val = **(&g_gpio_port_priv[j].reg.gpio_out
-					     + i);
-			else
-				reg_val = 0;
-
-			reg_val &= (1 << g_gpio_port_priv[j].pin_num) - 1;
-			seq_printf(m, "     P%d: ", j);
-
-			for (k = 15; k >= 0; k--)
-				seq_puts(m, (reg_val & (1 << k)) ? "X" : " ");
-			seq_puts(m, "\n");
-		}
-	}
-
-	return 0;
+    if ( offset >= len ) {
+        *start = buf;
+        *eof = 1;
+        return 0;
+    }
+    *start = buf + offset;
+    if ( (len -= offset) > count )
+        return count;
+    *eof = 1;
+    return len;
 }
 
-static int proc_setup_open(struct inode *inode, struct file *file)
+/*
+ *  proc_read_module - Create proc file output
+ *  @buf:      Buffer to write the string to
+ *  @start:    not used (Linux internal)
+ *  @offset:   not used (Linux internal)
+ *  @count:    not used (Linux internal)
+ *  @eof:      Set to 1 when all data is stored in buffer
+ *  @data:     not used (Linux internal)
+ *
+ *  This function creates the output for GPIO module usage.
+ *
+ *      Return Value:
+ *  @len = Lenght of data in buffer
+ */
+static int proc_read_module(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	return single_open(file, proc_setup_show, NULL);
+    long len = 0;
+
+    int module_id;
+    int i, j;
+    char *p;
+
+    len += sprintf(buf + len,       "\nIFX GPIO Pin Usage\n");
+
+    /* The first part */
+    len += sprintf(buf + len,       "    0           1           2           3           4           5           6           7\n");
+    len += sprintf(buf + len,       "----------------------------------------------------------------------------------------------------\n");
+    for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
+        len += sprintf(buf + len,   "P%d  ", i);
+        for ( j = 0; j < 8; j++ ) {
+            if ( j < g_gpio_port_priv[i].pin_num ) {
+                module_id = g_gpio_port_priv[i].pin_status[j];
+                p = g_gpio_module_name[module_id & GPIO_PIN_STATUS_MODULE_ID_MASK];
+            }
+            else
+                p = "N/A";
+            len += sprintf(buf + len, "%-12s", p);
+        }
+        len += sprintf(buf + len, "\n");
+    }
+    len += sprintf(buf + len,       "\n");
+    len += sprintf(buf + len,       "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
+    len += sprintf(buf + len,       "\n");
+
+    /* The second part */
+    len += sprintf(buf + len,       "    8           9           10          11          12          13          14          15\n");
+    len += sprintf(buf + len,       "----------------------------------------------------------------------------------------------------\n");
+    for ( i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++ ) {
+        len += sprintf(buf + len,   "P%d  ", i);
+        for ( j = 8; j < 16; j++ ) {
+            if ( j < g_gpio_port_priv[i].pin_num ) {
+                module_id = g_gpio_port_priv[i].pin_status[j];
+                p = g_gpio_module_name[module_id & GPIO_PIN_STATUS_MODULE_ID_MASK];
+            }
+            else
+                p = "N/A";
+            len += sprintf(buf + len, "%-12s", p);
+        }
+        len += sprintf(buf + len, "\n");
+    }
+    len += sprintf (buf + len, "\n");
+
+    if ( offset >= len ) {
+        *start = buf;
+        *eof = 1;
+        return 0;
+    }
+    *start = buf + offset;
+    if ( (len -= offset) > count )
+        return count;
+    *eof = 1;
+    return len;
 }
 
-
-static int proc_module_show(struct seq_file *m, void *data)
-{
-	int module_id;
-	int i, j;
-	char *p;
-
-	seq_puts(m, "\nIFX GPIO Pin Usage\n");
-
-	/* The first part */
-	seq_puts(m, "    0           1           2           3           4           5           6           7\n");
-	seq_puts(m, "----------------------------------------------------------------------------------------------------\n");
-	for (i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++) {
-		seq_printf(m, "P%d  ", i);
-		for (j = 0; j < 8; j++) {
-			if (j < g_gpio_port_priv[i].pin_num) {
-				unsigned idx;
-				module_id = g_gpio_port_priv[i].pin_status[j];
-				idx = module_id &
-					GPIO_PIN_STATUS_MODULE_ID_MASK;
-				p = g_gpio_module_name[idx];
-			} else
-				p = "N/A";
-
-			seq_printf(m, "%-12s", p);
-		}
-		seq_puts(m, "\n");
-	}
-	seq_puts(m, "\n");
-	seq_puts(m, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	seq_puts(m, "\n");
-
-	/* The second part */
-	seq_puts(m, "    8           9           10          11          12          13          14          15\n");
-	seq_puts(m, "----------------------------------------------------------------------------------------------------\n");
-	for (i = 0; i < NUM_ENTITY(g_gpio_port_priv); i++) {
-		seq_printf(m, "P%d  ", i);
-		for (j = 8; j < 16; j++) {
-			if (j < g_gpio_port_priv[i].pin_num) {
-				unsigned idx;
-				module_id = g_gpio_port_priv[i].pin_status[j];
-				idx = module_id &
-					GPIO_PIN_STATUS_MODULE_ID_MASK;
-				p = g_gpio_module_name[idx];
-			} else
-				p = "N/A";
-
-			seq_printf(m, "%-12s", p);
-		}
-		seq_puts(m, "\n");
-	}
-	seq_puts(m, "\n");
-
-	return 0;
-}
-
-static int proc_module_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, proc_module_show, NULL);
-}
-
-static ssize_t proc_write_module(struct file *file, const char __user *buf,
-				 size_t count, loff_t *offset)
+static int proc_write_module(struct file *file, const char *buf, unsigned long count, void *data)
 {
     char *local_buf;
     int len;
@@ -767,133 +862,88 @@ PROC_WRITE_MODULE_CONTINUE_LOOP:
     return count;
 }
 
-static int proc_board_show(struct seq_file *m, void *data)
+static int proc_read_board(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	struct ifx_gpio_ioctl_pin_config *p;
-	int i;
+    int len = 0;
+    int len_max = offset + count;
+    char *pstr;
+    char *str;
+    int llen;
 
-	for (i = IFX_GPIO_MODULE_MIN + 1; i < IFX_GPIO_MODULE_MAX; i++) {
-		p = g_board_gpio_pin_map;
+    struct ifx_gpio_ioctl_pin_config *p;
+    int item_no;
+    int i;
 
-		while (p->module_id != IFX_GPIO_PIN_AVAILABLE) {
-			int id = p->module_id & GPIO_PIN_STATUS_MODULE_ID_MASK;
+    str = vmalloc(1024);
+    if(!str) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
+    }
 
-			if (id == i) {
-				seq_puts(m, g_gpio_module_name[i]);
-				seq_puts(m, "\n");
-				print_board(m, p);
-			}
+    pstr = *start = buf;
 
-			p++;
-		}
-	}
+    for ( i = IFX_GPIO_MODULE_MIN + 1; i < IFX_GPIO_MODULE_MAX; i++ ) {
+        p = g_board_gpio_pin_map;
+        item_no = 0;
+        while ( p->module_id != IFX_GPIO_PIN_AVAILABLE ) {
+            if ( (p->module_id & GPIO_PIN_STATUS_MODULE_ID_MASK) == i ) {
+                llen = item_no++ == 0 ? sprintf(str, "%s\n", g_gpio_module_name[i]) : 0;
+                llen += print_board(str + llen, p);
+                if ( len <= offset && len + llen > offset ) {
+                    memcpy(pstr, str + offset - len, len + llen - offset);
+                    pstr += len + llen - offset;
+                }
+                else if ( len > offset ) {
+                    memcpy(pstr, str, llen);
+                    pstr += llen;
+                }
+                len += llen;
+                if ( len >= len_max )
+                    goto PROC_READ_BOARD_OVERRUN_END;
+            }
 
-	return 0;
+            p++;
+        }
+    }
+
+    *eof = 1;
+
+    vfree(str);
+    return len - offset;
+
+PROC_READ_BOARD_OVERRUN_END:
+
+    vfree(str);
+    return len - llen - offset;
 }
 
-static int proc_board_open(struct inode *inode, struct file *file)
+static int proc_read_slewrate(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	return single_open(file, proc_board_show, NULL);
+    //  2nd way of return data
+
+    int len = 0;
+    ifx_gpio_slewrate_pin_t *pin = (ifx_gpio_slewrate_pin_t *)data;
+    unsigned int num = (1 << pin->bit_num) - 1;
+
+    *start = (char *)1;
+    if ( offset <= num )
+        len = sprintf(buf, ((*(pin->reg) >> pin->bit_base) & num) == offset ? "[%s] : %s\n" : " %s  : %s\n", pin->values[offset].name, pin->values[offset].desc);
+    else
+        *eof = 1;
+
+    return len;
 }
 
-struct slewrate_info {
-	ifx_gpio_slewrate_pin_t *pin;
-	unsigned int max_pos;
-	loff_t pos;
-};
-
-static void *proc_slewrate_start(struct seq_file *s, loff_t *pos)
+static int proc_write_slewrate(struct file *file, const char *buf, unsigned long count, void *data)
 {
-	struct slewrate_info *si =
-		kmalloc(sizeof(struct slewrate_info), GFP_KERNEL);
-
-	if (!si)
-		return NULL;
-
-	si->pin = s->private;
-	si->max_pos = (1 << si->pin->bit_num) - 1;
-	si->pos = *pos;
-
-	if ((si->pos < 0) || (si->pos > si->max_pos)) {
-		kfree(si);
-		return NULL;
-	}
-
-	return si;
-}
-
-static void *proc_slewrate_next(struct seq_file *s, void *_si, loff_t *pos)
-{
-	struct slewrate_info *si = _si;
-
-	if (si->pos >= si->max_pos)
-		return NULL;
-
-	*pos = ++si->pos;
-
-	return si;
-}
-
-static void proc_slewrate_stop(struct seq_file *s, void *si)
-{
-	kfree(si);
-}
-
-
-static int proc_slewrate_show(struct seq_file *m, void *_si)
-{
-	struct slewrate_info *si = _si;
-
-	seq_printf(m, ((*(si->pin->reg) >> si->pin->bit_base)
-		       & si->max_pos) == si->pos ?
-			   "[%s] : %s\n" : " %s  : %s\n",
-		   si->pin->values[si->pos].name,
-		   si->pin->values[si->pos].desc);
-
-	return 0;
-}
-
-static const struct seq_operations proc_slewrate_seq_ops = {
-	.start = proc_slewrate_start,
-	.next = proc_slewrate_next,
-	.stop = proc_slewrate_stop,
-	.show = proc_slewrate_show,
-};
-
-static int proc_slewrate_open(struct inode *inode, struct file *file)
-{
-	void *slewrate_data = PDE_DATA(inode);
-	struct seq_file *s;
-	int ret;
-
-	ret = seq_open(file, &proc_slewrate_seq_ops);
-	if (ret)
-		return ret;
-
-	s = file->private_data;
-	s->private = slewrate_data;
-
-	return 0;
-}
-
-static ssize_t proc_write_slewrate(struct file *file, const char __user *buf,
-				   size_t count, loff_t *offset)
-{
+    char local_buf[1024];
     int len;
     char *p1, *p2;
     int colon = 1;
-	ifx_gpio_slewrate_pin_t *pin =
-		(ifx_gpio_slewrate_pin_t *)file->private_data;
+
+    ifx_gpio_slewrate_pin_t *pin = (ifx_gpio_slewrate_pin_t *)data;
     unsigned int num = (1 << pin->bit_num) - 1;
     unsigned int i;
-
-	char *local_buf = kmalloc(1024, GFP_KERNEL);
-	if (!local_buf) {
-		pr_err("ifx_gpio: %s: Unable to get memory for buffering\n",
-		       __func__);
-		return -ENOMEM;
-	}
-
 
     len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count;
     len = len - copy_from_user(local_buf, buf, len);
@@ -910,7 +960,6 @@ static ssize_t proc_write_slewrate(struct file *file, const char __user *buf,
         if ( i <= num ) {
             dbg("IFX_REG_W32_MASK(0x%08x, 0x%08x, 0x%08x);", num << pin->bit_base, i << pin->bit_base, (unsigned int)pin->reg);
             IFX_REG_W32_MASK(num << pin->bit_base, i << pin->bit_base, pin->reg);
-			kfree(local_buf);
             return count;
         }
 
@@ -918,127 +967,7 @@ static ssize_t proc_write_slewrate(struct file *file, const char __user *buf,
         colon = 1;
     }
 
-	kfree(local_buf);
     return count;
-}
-
-struct proc_info {
-	const char *name;
-	umode_t mode;
-	const struct file_operations fops;
-	void *data;
-};
-
-static struct proc_info proc_info[] = {
-	{
-		.name = "version",
-		.fops = {
-			.open = proc_version_open,
-			.read = seq_read,
-			.llseek = seq_lseek,
-			.release = single_release,
-		},
-	},
-	{
-		.name = "dbg",
-		.fops = {
-			.open = proc_dbg_open,
-			.read = seq_read,
-			.write = proc_write_dbg,
-			.llseek = seq_lseek,
-			.release = single_release,
-		},
-	},
-	{
-		.name = "setup",
-		.fops = {
-			.open = proc_setup_open,
-			.read = seq_read,
-			.llseek = seq_lseek,
-			.release = single_release,
-		},
-	},
-	{
-		.name = "module",
-		.fops = {
-			.open = proc_module_open,
-			.read = seq_read,
-			.write = proc_write_module,
-			.llseek = seq_lseek,
-			.release = single_release,
-		},
-	},
-	{
-		.name = "board",
-		.fops = {
-			.open = proc_board_open,
-			.read = seq_read,
-			.llseek = seq_lseek,
-			.release = single_release,
-		},
-	},
-	{ },
-};
-
-static const struct file_operations proc_slewrate_fops = {
-	.open = proc_slewrate_open,
-	.read = seq_read,
-	.write = proc_write_slewrate,
-	.llseek = seq_lseek,
-	.release = seq_release,
-};
-
-static void proc_slewrate_create(struct proc_dir_entry *parent)
-{
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-	int i;
-
-	if (NUM_ENTITY(g_gpio_slewrate) == 0)
-		return;
-
-	g_gpio_slewrate_dir = proc_mkdir("slewrate", parent);
-	if (!g_gpio_slewrate_dir) {
-		pr_err("ifx_gpio: %s: slewrate: Unable to create proc dir\n",
-		       __FILE__);
-		return;
-	}
-
-	for (i = 0; i < NUM_ENTITY(g_gpio_slewrate); i++) {
-		struct proc_dir_entry *pde;
-
-		pde = proc_create_data(g_gpio_slewrate[i].name,
-				       S_IWUSR|S_IRUGO, g_gpio_slewrate_dir,
-				       &proc_slewrate_fops,
-				       &g_gpio_slewrate[i]);
-		if (!IS_ERR_OR_NULL(pde))
-			continue;
-
-		pr_err("ifx_gpio: %s: slewrate/%s: Unable to create proc "
-		       "entry\n", __FILE__, g_gpio_slewrate[i].name);
-	}
-#endif/*--- #if defined(CONFIG_VR9) || defined(CONFIG_AR10) ---*/
-}
-
-static inline void proc_file_create(void)
-{
-	struct proc_info *pi;
-
-	g_gpio_dir = proc_mkdir("driver/ifx_gpio", NULL);
-	BUG_ON(!g_gpio_dir);
-
-	for (pi = proc_info; pi->name; pi++) {
-		struct proc_dir_entry *pde;
-
-		pde = proc_create_data(pi->name, pi->mode, g_gpio_dir,
-				       &pi->fops, pi->data);
-		if (!IS_ERR_OR_NULL(pde))
-			continue;
-
-		pr_err("ifx_gpio: %s: %s: Unable to create proc entry\n",
-		       __FILE__, pi->name);
-	}
-
-	proc_slewrate_create(g_gpio_dir);
 }
 
 static inline int stricmp(const char *p1, const char *p2)
@@ -1120,8 +1049,7 @@ static inline int get_token(char **p1, char **p2, int *len, int *colon)
     return tlen;
 }
 
-static inline void print_board(struct seq_file *m,
-			       struct ifx_gpio_ioctl_pin_config *p)
+static inline int print_board(char *buf, struct ifx_gpio_ioctl_pin_config *p)
 {
     char *str_flag[] = {
         "OD(1)",        //  #define IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET        (1 << 0)
@@ -1141,22 +1069,22 @@ static inline void print_board(struct seq_file *m,
         "ALTSEL1(1)",   //  #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET   (1 << 14)
         "ALTSEL1(0)",   //  #define IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR (1 << 15)
     };
+    int len = 0;
     unsigned int config;
     int bit;
 
-	seq_printf(m, "  %d.%-2d -", IFX_GPIO_PIN_ID_TO_PORT(p->pin),
-		   IFX_GPIO_PIN_ID_TO_PIN(p->pin));
+    len += sprintf(buf + len, "  %d.%-2d -", IFX_GPIO_PIN_ID_TO_PORT(p->pin), IFX_GPIO_PIN_ID_TO_PIN(p->pin));
 
     for ( bit = clz(config = p->config); bit >= 0; bit = clz(config ^= 1 << bit) )
-		seq_printf(m, " %s", str_flag[bit]);
+        len += sprintf(buf + len, " %s", str_flag[bit]);
+    len += sprintf(buf + len, "\n");
 
-	seq_puts(m, "\n");
+    return len;
 }
 
-static inline int ifx_gpio_version(char *buf, size_t n)
+static inline int ifx_gpio_version(char *buf)
 {
-	return ifx_driver_version(buf, n, "GPIO", IFX_GPIO_VER_MAJOR,
-				  IFX_GPIO_VER_MID, IFX_GPIO_VER_MINOR);
+    return ifx_drv_ver(buf, "GPIO", IFX_GPIO_VER_MAJOR, IFX_GPIO_VER_MID, IFX_GPIO_VER_MINOR);
 }
 
 static inline void ifx_gpio_early_register(void)
@@ -1814,18 +1742,18 @@ EXPORT_SYMBOL(ifx_gpio_output_set);
  * take it only for special use in yield !
  * do not call with function outside yield without disabled irqs!
 \*--------------------------------------------------------------------------------*/
-void ifx_gpio_fastoutput_in_yield(int gpio, int val){
+void ifx_gpio_fastoutput_in_yield(int gpio, int val) {
     unsigned int pin, port;
 
     pin  = gpio & 0xF;
     port = gpio >> 4;
-    __raw_spin_lock(&g_gpio_lock.rlock);
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
     if(val) {
         IFX_REG_W32_MASK(0, 1 << pin, g_gpio_port_priv[port].reg.gpio_out);
     } else {
         IFX_REG_W32_MASK(1 << pin, 0, g_gpio_port_priv[port].reg.gpio_out);
     }
-    __raw_spin_unlock(&g_gpio_lock.rlock);
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
 }
 EXPORT_SYMBOL(ifx_gpio_fastoutput_in_yield);
 
@@ -1846,7 +1774,7 @@ unsigned int ifx_gpio_save_gpio_config(int gpio, int include_output) {
 
     pin  = gpio & 0xF;
     port = gpio >> 4;
-    __raw_spin_lock(&g_gpio_lock.rlock);
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
     if(include_output) {
         val |= 0x1;
         val |= READ_GPIO_VALUE(gpio_out,   pin, port, 1);
@@ -1859,7 +1787,7 @@ unsigned int ifx_gpio_save_gpio_config(int gpio, int include_output) {
     val |=  READ_GPIO_VALUE(gpio_od,       pin, port, 7);
     val |=  READ_GPIO_VALUE(gpio_stoff,    pin, port, 8);
     
-    __raw_spin_unlock(&g_gpio_lock.rlock);
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
     return val;
 }
 EXPORT_SYMBOL(ifx_gpio_save_gpio_config);
@@ -1872,7 +1800,7 @@ void ifx_gpio_restore_gpio_config(int gpio, unsigned int config) {
 
     pin  = gpio & 0xF;
     port = gpio >> 4;
-    __raw_spin_lock(&g_gpio_lock.rlock);
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
     if(config & 0x1) {
         WRITE_GPIO_VALUE(gpio_out,  pin, port, config, 1);
     }
@@ -1884,7 +1812,7 @@ void ifx_gpio_restore_gpio_config(int gpio, unsigned int config) {
     WRITE_GPIO_VALUE(gpio_od,       pin, port, config, 7);
     WRITE_GPIO_VALUE(gpio_stoff,    pin, port, config, 8);
 
-    __raw_spin_unlock(&g_gpio_lock.rlock);
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
 }
 EXPORT_SYMBOL(ifx_gpio_restore_gpio_config);
 /*!
@@ -2038,10 +1966,16 @@ EXPORT_SYMBOL(ifx_gpio_altsel1_clear);
 static int __init ifx_gpio_pre_init(void)
 {
     int max_port;
+    char ver_str[128] = {0};
 
     spin_lock_init(&g_gpio_lock);
     max_port = NUM_ENTITY(g_gpio_port_priv);
     g_max_pin_id = (max_port - 1) * IFX_GPIO_PIN_NUMBER_PER_PORT + g_gpio_port_priv[max_port - 1].pin_num - 1;
+
+    ifx_gpio_early_register();
+
+    ifx_gpio_version(ver_str);
+    printk(KERN_INFO "%s", ver_str);
 
     return 0;
 }
@@ -2058,7 +1992,6 @@ static int __init ifx_gpio_pre_init(void)
 static int __init ifx_gpio_init(void)
 {
     int ret;
-    char ver_str[128] = {0};
 
     /* register port device */
     ret = register_chrdev(IFX_GPIO_MAJOR, "ifx_gpio", &g_gpio_fops);
@@ -2068,11 +2001,6 @@ static int __init ifx_gpio_init(void)
     }
 
     proc_file_create();
-
-    ifx_gpio_early_register();
-
-	ifx_gpio_version(ver_str, sizeof(ver_str));
-	pr_info("%s\n", ver_str);
 
     return IFX_SUCCESS;
 }

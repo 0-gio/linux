@@ -61,8 +61,6 @@ EXPORT_SYMBOL(g_eth_net_dev);
 
 extern volatile int g_stop_datapath;
 extern unsigned int num_registered_eth_dev;
-static unsigned int add_session_mutex_failure = 0;
-static unsigned int report_session_mutex_failure = 0;
 
 static void write_mdio_sched(unsigned int phyAddr, unsigned int regAddr, unsigned int data);
 static unsigned short read_mdio_sched(unsigned int phyAddr, unsigned int regAddr);
@@ -92,7 +90,7 @@ static const struct file_operations mac_table_fops =
    .read    = seq_read,
    .write   = proc_mac_table_write,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 static const struct file_operations read_rmon_all_fops =
@@ -103,7 +101,7 @@ static const struct file_operations read_rmon_all_fops =
    .open    = read_rmon_all_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 static const struct file_operations proc_mirror_fops =
@@ -115,7 +113,7 @@ static const struct file_operations proc_mirror_fops =
    .read    = seq_read,
    .write   = proc_mirror_write,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 #ifdef CONFIG_AVM_PA
@@ -126,8 +124,6 @@ static int setup_pce(void);
 int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session);
 int avmnet_7port_pce_remove_session(struct avm_pa_session *avm_session);
 int avmnet_7port_pce_remove_session_entry(struct avmnet_7port_pce_session *session);
-int avmnet_7port_pce_session_stats(struct avm_pa_session *session,
-					                struct avm_pa_session_stats *stats);
 static int pa_sessions_open(struct inode *inode, struct file *file);
 static int pa_sessions_show(struct seq_file *seq, void *data __attribute__ ((unused)) );
 
@@ -152,7 +148,6 @@ static struct avm_hardware_pa_instance avmnet_pce_pa = {
    .features = HW_PA_CAPABILITY_BRIDGING | HW_PA_CAPABILITY_LAN2LAN,
    .add_session = avmnet_7port_pce_add_session,
    .remove_session = avmnet_7port_pce_remove_session,
-   .session_stats = avmnet_7port_pce_session_stats,
    .name = "avmnet_7port_pce",
 };
 
@@ -164,7 +159,7 @@ static const struct file_operations pa_sessions_fops =
    .open    = pa_sessions_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 #endif // CONFIG_AVM_PA
@@ -198,7 +193,7 @@ static char *rmon_names[RMON_COUNT_SIZE] = {
     "Transmit Good Byte Count (Low)         :",
     "Transmit Good Byte Count(High)         :",
     "Transmit Dropped Frame Count           :",
-    "Transmit Queue Discard frames          :",
+    "Receive Discard (Cong.) frame Count    :",
     "Receive size 64Bytes Frame Count       :",
     "Receive size 65-127Bytes Frame Count   :",
     "Receive size 128-255Bytes Frame Count  :",
@@ -344,6 +339,7 @@ int fix_phy_clock_config(void){
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+
 int avmnet_swi_7port_init(avmnet_module_t *this)
 {
     struct avmnet_swi_7port_context *my_ctx;
@@ -359,6 +355,7 @@ int avmnet_swi_7port_init(avmnet_module_t *this)
     }
 
     this->priv = my_ctx;
+    sema_init(&(my_ctx->mutex), 1);
 
 #if !defined(CONFIG_AR10) // erstmal nur bei VR9
     fix_phy_clock_config();
@@ -367,7 +364,7 @@ int avmnet_swi_7port_init(avmnet_module_t *this)
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->init(this->children[i]);
         if(result != 0){
-            AVMNET_ERR("Module %s: init() failed on child %s\n", this->name, this->children[i]->name);
+            AVMNET_WARN("Module %s: init() failed on child %s\n", this->name, this->children[i]->name);
             return result;
         }
     }
@@ -458,8 +455,6 @@ int avmnet_swi_7port_setup(avmnet_module_t *this)
         }
     }
 
-    init_avm_dev_lookup();
-
     avmnet_cfg_register_module(this);
     avmnet_cfg_add_seq_procentry(this, "rmon_all", &read_rmon_all_fops);
     avmnet_cfg_add_seq_procentry(this, "mac_table", &mac_table_fops);
@@ -519,7 +514,7 @@ int avmnet_swi_7port_suspend(avmnet_module_t *this, avmnet_module_t *caller)
 
     ctx = (struct avmnet_swi_7port_context *) this->priv;
 
-    if(this->lock(this)){
+    if(down_interruptible(&(ctx->mutex))){
         AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
         return -EINTR;
     }
@@ -552,7 +547,8 @@ int avmnet_swi_7port_suspend(avmnet_module_t *this, avmnet_module_t *caller)
 
     ctx->suspend_cnt++;
 
-    this->unlock(this);
+    up(&(ctx->mutex));
+
     return 0;
 }
 
@@ -567,14 +563,14 @@ int avmnet_swi_7port_resume(avmnet_module_t *this, avmnet_module_t *caller)
 
     AVMNET_INFO("[%s] Called on module %s by %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
 
-    if(this->lock(this)){
+    if(down_interruptible(&(ctx->mutex))){
         AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
         return -EINTR;
     }
 
     if(ctx->suspend_cnt == 0){
         AVMNET_ERR("[%s] unbalanced call on %s by %s, suspend_cnt = 0.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
-        this->unlock(this);
+        up(&(ctx->mutex));
         return -EFAULT;
     }
 
@@ -632,7 +628,8 @@ int avmnet_swi_7port_resume(avmnet_module_t *this, avmnet_module_t *caller)
         }
     }
 
-    this->unlock(this);
+    up(&(ctx->mutex));
+
     return 0;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -841,10 +838,13 @@ int avmnet_swi_7port_setup_irq(avmnet_module_t *this __attribute__ ((unused)),
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int avmnet_swi_7port_reg_read(avmnet_module_t *this  __maybe_unused,
+unsigned int avmnet_swi_7port_reg_read(avmnet_module_t *this,
                                      unsigned int addr, unsigned int reg)
 {
+    // struct avmnet_swi_7port_context *ctx __maybe_unused;
     unsigned int data = 0xFFFF;
+
+    // ctx = (struct avmnet_swi_7port_context *) this->priv;
 
     if(in_interrupt()){
         AVMNET_ERR("[%s] in_interrupt()! Abort.\n", __func__);
@@ -852,7 +852,12 @@ unsigned int avmnet_swi_7port_reg_read(avmnet_module_t *this  __maybe_unused,
         return data;
     }
 
-    data = read_mdio_sched(addr, reg);
+    if(down_interruptible(&swi_7port_mutex)){
+        AVMNET_WARN("[%s] interrupted while trying to lock mutex!\n", __FUNCTION__);
+    } else {
+        data = read_mdio_sched(addr, reg);
+        up(&swi_7port_mutex);
+    }
     AVMNET_DEBUG("[%s] addr %#x  reg %#x -> %#x\n", __FUNCTION__, addr, reg, data);
 
     return data;
@@ -860,10 +865,13 @@ unsigned int avmnet_swi_7port_reg_read(avmnet_module_t *this  __maybe_unused,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_swi_7port_reg_write(avmnet_module_t *this  __maybe_unused, unsigned int addr,
+int avmnet_swi_7port_reg_write(avmnet_module_t *this, unsigned int addr,
                                 unsigned int reg, unsigned int val)
 {
+    // struct avmnet_swi_7port_context *ctx __maybe_unused;
     unsigned int result = 0;
+
+    // ctx = (struct avmnet_swi_7port_context *) this->priv;
 
     if(in_interrupt()){
         AVMNET_ERR("[%s] in_interrupt()! Abort.\n", __func__);
@@ -871,7 +879,15 @@ int avmnet_swi_7port_reg_write(avmnet_module_t *this  __maybe_unused, unsigned i
         return -EFAULT;
     }
 
-    write_mdio_sched(addr, reg, val);
+
+    if(down_interruptible(&swi_7port_mutex)){
+        AVMNET_WARN("[%s] interrupted while trying to lock mutex!\n", __FUNCTION__);
+        result = -EFAULT;
+    } else {
+        write_mdio_sched(addr, reg, val);
+        up(&swi_7port_mutex);
+    }
+
     AVMNET_DEBUG("[%s] addr %#x  reg %#x  data %#x\n", __FUNCTION__, addr, reg, val);
 
     return result;
@@ -895,13 +911,6 @@ int avmnet_swi_7port_lock(avmnet_module_t *this __attribute__ ((unused)))
 void avmnet_swi_7port_unlock(avmnet_module_t *this __attribute__ ((unused)))
 {
     up(&swi_7port_mutex);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int avmnet_swi_7port_trylock(avmnet_module_t *this __attribute__ ((unused)))
-{
-    return down_trylock(&swi_7port_mutex);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -969,7 +978,7 @@ int avmnet_swi_7port_set_status(avmnet_module_t *this __attribute__ ((unused)),
                  * status report.
                  */
 
-                if( ! this->trylock(this)){
+                if(!down_trylock(&(ctx->mutex))){
                     if(  netif_queue_stopped(device_id->device)
                        && g_stop_datapath == 0
                        && ctx->suspend_cnt == 0
@@ -989,7 +998,7 @@ int avmnet_swi_7port_set_status(avmnet_module_t *this __attribute__ ((unused)),
                         AVMNET_DBG_TX_QUEUE_STATUS("  g_stop_datapath = %d",  g_stop_datapath);
                         AVMNET_DBG_TX_QUEUE_STATUS("  TX_QUEUE_FULL = %d",    device_id->flags & AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL );
                     }
-                    this->unlock(this);
+                    up(&(ctx->mutex));
                 } else {
                     AVMNET_DBG_TX_QUEUE_STATUS("cannot acquire lock for device %s",  device_id->device->name);
                 }
@@ -1012,7 +1021,7 @@ int avmnet_swi_7port_set_status(avmnet_module_t *this __attribute__ ((unused)),
         }
 
     }else{
-        AVMNET_ERR("[%s] received status update for invalid device\n", __func__);
+        AVMNET_ERR("[%s] received status update for invalid device id: %s\n", __func__, device_id->device_name);
         return -EINVAL;
     }
 
@@ -1339,7 +1348,7 @@ static int read_rmon_all_open(struct inode *inode, struct file *file)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static ssize_t proc_mac_table_write(struct file *filp __maybe_unused, const char __user *buff,
+static ssize_t proc_mac_table_write(struct file *filp, const char __user *buff,
                                     size_t len, loff_t *offset __attribute__ ((unused)) )
 {
     char mybuff[128];
@@ -1588,11 +1597,11 @@ static int create_pce_rules(struct avmnet_7port_pce_session *session)
 
 #if 0
         if (session->ingress.is_cpu_port){
-            // match ingress MAC for CPU Port Rules (eg. distinguish Guest from Trusted WLAN)
+        	// match ingress MAC for CPU Port Rules (eg. distinguish Guest from Trusted WLAN)
             AVMNET_INFO("[%s] match ingress MAC for CPU Port Rules (eg. distinguish Guest from Trusted WLAN)\n", __func__);
-            rule->pattern.bMAC_SrcEnable = 1;
-            rule->pattern.nMAC_SrcMask = 0;
-            memcpy(&(rule->pattern.nMAC_Src), &(session->ingress.header.h_source), ETH_ALEN);
+        	rule->pattern.bMAC_SrcEnable = 1;
+        	rule->pattern.nMAC_SrcMask = 0;
+        	memcpy(&(rule->pattern.nMAC_Src), &(session->ingress.header.h_source), ETH_ALEN);
         }
 #endif
 
@@ -1719,11 +1728,9 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
     struct avm_pa_pid_hwinfo *egress_hw;
     struct avmnet_7port_pce_session *new_session;
 
-    status = AVM_PA_TX_ERROR_SESSION;
-    new_session = NULL;
     if(avm_session->bsession == NULL){
         AVMNET_INFO("[%s] Refusing non-bridging PA session\n", __func__);
-        goto err_out;
+        return AVM_PA_TX_ERROR_SESSION;
     }
 #if 0
     indev = get_avm_dev_from_pid(avm_session->ingress_pid_handle);
@@ -1744,36 +1751,38 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
 
     if (!ingress_hw || !(ingress_hw->flags & ( AVMNET_DEVICE_IFXPPA_VIRT_RX | AVMNET_DEVICE_IFXPPA_ETH_LAN )) ){
         AVMNET_INFO("[%s] Unknown ingress_hw type\n", __func__);
-        goto err_out;
+        return AVM_PA_TX_ERROR_SESSION;
     }
 
     if ( (ingress_hw->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN ) && in_avm_ata_mode()) {
         AVMNET_INFO("[%s] no bridging acceleration for AVM ATA device [ingress]\n", __func__);
-        goto err_out;
+        return AVM_PA_TX_ERROR_SESSION;
+    }
+
+    if(down_trylock(&swi_pa_mutex)){
+        AVMNET_INFO("[%s] PA mutex taken, aborting.\n", __func__);
+        return AVM_PA_TX_ERROR_SESSION;
     }
 
     new_session = kzalloc(sizeof(struct avmnet_7port_pce_session), GFP_ATOMIC);
     if(new_session == NULL){
         AVMNET_WARN("[%s] Could not allocate memory for new session.\n", __func__);
-        goto err_out;
-    }
-
-    if(down_trylock(&swi_pa_mutex)){
-        AVMNET_INFO("[%s] PA mutex taken, aborting.\n", __func__);
-        ++add_session_mutex_failure;
-        goto err_out;
+        up(&swi_pa_mutex);
+        return AVM_PA_TX_ERROR_SESSION;
     }
 
     new_session->handle = avm_session->session_handle;
+
     new_session->ingress.mac_nr = ingress_hw->mac_nr;
 
     if ( ingress_hw->flags & AVMNET_DEVICE_IFXPPA_VIRT_RX ){
-        new_session->ingress.mac_nr = ingress_hw->virt_rx_dev->hw_dev_id + IFX_VIRT_DEV_EXTENDED_OFFSET;
-        new_session->ingress.is_cpu_port = 1;
+    	new_session->ingress.mac_nr = ingress_hw->virt_rx_dev->hw_dev_id + IFX_VIRT_DEV_EXTENDED_OFFSET;
+    	new_session->ingress.is_cpu_port = 1;
     }
 
     AVMNET_INFO("[%s] Adding new ingress device for pid handle %d on port %d\n",
-                 __func__, avm_session->ingress_pid_handle, new_session->ingress.mac_nr);
+                 __func__, avm_session->ingress_pid_handle,
+                 new_session->ingress.mac_nr);
 
     memcpy(&(new_session->ingress.header),
            &(avm_session->bsession->ethh),
@@ -1781,63 +1790,42 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
 
     negress = 0;
     for(i = 0; i < avm_session->negress; ++i){
-        egress_hw = avm_pa_pid_get_hwinfo( avm_session->egress[i].pid_handle );
+    	egress_hw = avm_pa_pid_get_hwinfo( avm_session->egress[i].pid_handle );
+        if( egress_hw && (egress_hw->flags & ( AVMNET_DEVICE_IFXPPA_VIRT_TX | AVMNET_DEVICE_IFXPPA_ETH_LAN ))){
 
-        if( egress_hw == NULL ||
-            !(egress_hw->flags & ( AVMNET_DEVICE_IFXPPA_VIRT_TX | AVMNET_DEVICE_IFXPPA_ETH_LAN )))
-        {
-            AVMNET_INFO("[%s] Ignoring unknown egress device for pid handle %d\n", __func__, avm_session->ingress_pid_handle);
-            continue;
-        }
-
-        if ( (egress_hw->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN ) && in_avm_ata_mode()) {
-            AVMNET_INFO("[%s] no hw bridging acceleration for AVM ATA device [egress]\n", __func__);
-            continue;
-        }
-
-        if ( egress_hw->flags & AVMNET_DEVICE_IFXPPA_VIRT_TX ) {
-            AVMNET_INFO("[%s] no hw bridging acceleration for virt_channel_tx devices\n", __func__);
-            continue;
-        }
-
-        mac_nr = egress_hw->mac_nr;
-
-        /* if both ingress and egress are LAN ports, refuse acceleration
-         * from fast to slow port */
-        if(((ingress_hw->flags & egress_hw->flags) & AVMNET_DEVICE_IFXPPA_ETH_LAN)
-           && speed_on_mac_nr(ingress_hw->mac_nr) > speed_on_mac_nr(egress_hw->mac_nr))
-        {
-            AVMNET_INFO( "[%s] no acc from high speed to low speed lan port (srcmac =%d, dstmac =%d) \n",
-                         __FUNCTION__ , ingress_hw->mac_nr, egress_hw->mac_nr);
-            continue;
-        }
-
-        if(ingress_hw->flags & AVMNET_DEVICE_IFXPPA_VIRT_RX){
-            if(speed_on_mac_nr(mac_nr) == 2){
-                AVMNET_INFO( "[%s] do acc VIRT_RX -> 1000mbit lan/ata (dstmac =%d) \n", __FUNCTION__ , mac_nr );
-            }else{
-                AVMNET_INFO( "[%s] no acc for VIRT_RX -> 100/10mbit lan/ata (dstmac =%d) \n", __FUNCTION__ , mac_nr );
-                continue;
+        	if ( (egress_hw->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN ) && in_avm_ata_mode()) {
+            	AVMNET_INFO("[%s] no hw bridging acceleration for AVM ATA device [egress]\n", __func__);
+            	continue;
             }
 
+        	if ( egress_hw->flags & AVMNET_DEVICE_IFXPPA_VIRT_TX ) {
+            	AVMNET_INFO("[%s] no hw bridging acceleration for virt_channel_tx devices\n", __func__);
+            	continue;
+            }
+
+            mac_nr = egress_hw->mac_nr;
+
+            AVMNET_INFO("[%s] Egress MAC: %d\n", __func__, mac_nr);
+            AVMNET_INFO("[%s] Adding new egress device for pid handle %d on port %d\n",
+                         __func__, avm_session->ingress_pid_handle, mac_nr);
+
+            new_session->egress[negress].mac_nr = mac_nr;
+            memcpy(&(new_session->egress[negress].header),
+                   &(avm_session->bsession->ethh),
+                   sizeof(struct ethhdr));
+
+            ++negress;
+        }else{
+            AVMNET_INFO("[%s] Ignoring unknown egress device for pid handle %d\n", __func__, avm_session->ingress_pid_handle);
         }
-
-        AVMNET_INFO("[%s] Egress MAC: %d\n", __func__, mac_nr);
-        AVMNET_INFO("[%s] Adding new egress device for pid handle %d on port %d\n",
-                __func__, avm_session->ingress_pid_handle, mac_nr);
-
-        new_session->egress[negress].mac_nr = mac_nr;
-        memcpy(&(new_session->egress[negress].header),
-               &(avm_session->bsession->ethh),
-               sizeof(struct ethhdr));
-
-        ++negress;
     }
     new_session->negress = negress;
 
     if(negress == 0){
         AVMNET_INFO("[%s] No egress ports for session found, aborting\n", __func__);
-        goto err_out_locked;
+        kfree(new_session);
+        up(&swi_pa_mutex);
+        return AVM_PA_TX_ERROR_SESSION;
     }
 
     create_pce_rules(new_session);
@@ -1848,15 +1836,11 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
     if(status == AVM_PA_TX_SESSION_ADDED){
         avm_session->hw_session = new_session;
         list_add_tail(&(new_session->list), &pce_sessions);
-    }
-
-err_out_locked:
-    up(&swi_pa_mutex);
-
-err_out:
-    if(new_session != NULL && status != AVM_PA_TX_SESSION_ADDED){
+    } else {
         kfree(new_session);
     }
+
+    up(&swi_pa_mutex);
 
     return status;
 }
@@ -1945,49 +1929,13 @@ int avmnet_7port_pce_remove_session_entry(struct avmnet_7port_pce_session *sessi
 }
 
 /*------------------------------------------------------------------------------------------*\
- * read an PA session count
- * Must be called with the swi_7port_mutex held!
-\*------------------------------------------------------------------------------------------*/
-static uint32_t read_rmon_pce_counter(struct avmnet_7port_pce_session *pce_session)
-{
-	unsigned int val0, val1;
-	uint32_t counter = 0;
-
-
-	if(pce_session->ingress.counter_id >= 0 &&
-	   pce_session->ingress.counter_id < PA_RMON_COUNTERS) {
-		while((SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & BM_RAM_CTRL_BAS))
-			;
-
-		SW_WRITE_REG32(pce_session->ingress.counter_id + PA_RMON_CNT_OFF, ETHSW_BM_RAM_ADDR_REG);
-		SW_WRITE_REG32((BM_RAM_CTRL_BAS | ((pce_session->ingress.mac_nr < 6)?(pce_session->ingress.mac_nr):6)), ETHSW_BM_RAM_CTRL_REG);
-
-		while((SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & BM_RAM_CTRL_BAS))
-			;
-
-		val0 = SW_READ_REG32(ETHSW_BM_RAM_VAL_0_REG);
-		val1 = SW_READ_REG32(ETHSW_BM_RAM_VAL_1_REG);
-		counter = (val1 << 16) | (val0);
-
-		// check for counter overflow
-		if(counter >= pce_session->ingress.counter_prev){
-			counter -= pce_session->ingress.counter_prev;
-		} else {
-			counter = ~(pce_session->ingress.counter_prev - counter);
-			++counter;
-		}
-	}
-	return counter;
-}
-
-/*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int pa_sessions_show(struct seq_file *seq, void *data __attribute__ ((unused)) )
 {
     struct avmnet_7port_pce_session *session;
     struct pce_7port_pa_port *port;
     avmnet_device_t *avmdev;
-    unsigned int i;
+    unsigned int i, val0, val1;
     uint32_t counter;
 
     if(in_interrupt()){
@@ -2012,24 +1960,36 @@ static int pa_sessions_show(struct seq_file *seq, void *data __attribute__ ((unu
         port = &(session->ingress);
         avmdev = mac_nr_to_avm_dev(port->mac_nr);
 
-        if(down_interruptible(&swi_7port_mutex)){
-            AVMNET_WARN("[%s] interrupted while waiting for semaphore\n", __func__);
-            return -1;
+        counter = 0;
+        if(session->ingress.counter_id >= 0 && session->ingress.counter_id < PA_RMON_COUNTERS){
+            while((SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & BM_RAM_CTRL_BAS))
+                ;
+
+            SW_WRITE_REG32(session->ingress.counter_id + PA_RMON_CNT_OFF, ETHSW_BM_RAM_ADDR_REG);
+            SW_WRITE_REG32((BM_RAM_CTRL_BAS | ((session->ingress.mac_nr < 6)?(session->ingress.mac_nr):6)), ETHSW_BM_RAM_CTRL_REG);
+
+            while((SW_READ_REG32(ETHSW_BM_RAM_CTRL_REG) & BM_RAM_CTRL_BAS))
+                ;
+
+            val0 = SW_READ_REG32(ETHSW_BM_RAM_VAL_0_REG);
+            val1 = SW_READ_REG32(ETHSW_BM_RAM_VAL_1_REG);
+            counter = (val1 << 16) | (val0);
+
+            // check for counter overflow
+            if(counter >= session->ingress.counter_prev){
+                counter -= session->ingress.counter_prev;
+            } else {
+                counter = ~(session->ingress.counter_prev - counter);
+                ++counter;
+            }
         }
-        counter = read_rmon_pce_counter(session);
-        up(&swi_7port_mutex);
 
-        if((add_session_mutex_failure > 0) || (report_session_mutex_failure > 0))
-            seq_printf(seq, "Mutex failcount: add_session=%u, report_session=%u \n",
-                       add_session_mutex_failure, report_session_mutex_failure);
-
-        seq_printf(seq, "Session handle: %d ; Counterid=%d; Accelerated Packets: %u\n",
-                   session->handle, session->ingress.counter_id, counter);
+        seq_printf(seq, "Session handle: %d ; Counterid=%d; Accelerated Packets: %u\n", session->handle, session->ingress.counter_id, counter);
 
         seq_printf(seq, "  Ingress MAC: %02x:%02x:%02x:%02x:%02x:%02x HW-Port: %d Dev: %s [mac_nr=%d]\n",
-                port->header.h_source[0], port->header.h_source[1], port->header.h_source[2],
-                port->header.h_source[3], port->header.h_source[4], port->header.h_source[5],
-                port->mac_nr, avmdev ? (avmdev->device->name) : "no_avmnet_dev", port->mac_nr);
+                    port->header.h_source[0], port->header.h_source[1], port->header.h_source[2],
+                    port->header.h_source[3], port->header.h_source[4], port->header.h_source[5],
+                    port->mac_nr, avmdev?(avmdev->device->name):"no_avmnet_dev", port->mac_nr);
 
         for(i = 0; i < session->negress; ++i){
             port = &(session->egress[i]);
@@ -2037,9 +1997,9 @@ static int pa_sessions_show(struct seq_file *seq, void *data __attribute__ ((unu
 
             seq_printf(seq, "\n");
             seq_printf(seq, "  Egress  MAC: %02x:%02x:%02x:%02x:%02x:%02x HW-Port: %d Dev: %s [mac_nr=%d]\n",
-                    port->header.h_dest[0], port->header.h_dest[1], port->header.h_dest[2],
-                    port->header.h_dest[3], port->header.h_dest[4], port->header.h_dest[5],
-                    port->mac_nr, avmdev ? (avmdev->device->name) : "no_avmnet_dev", port->mac_nr);
+                        port->header.h_dest[0], port->header.h_dest[1], port->header.h_dest[2],
+                        port->header.h_dest[3], port->header.h_dest[4], port->header.h_dest[5],
+                        port->mac_nr, avmdev?(avmdev->device->name):"no_avmnet_dev", port->mac_nr);
         }
 
     }
@@ -2056,42 +2016,6 @@ static int pa_sessions_open(struct inode *inode, struct file *file)
     this = (avmnet_module_t *) PDE_DATA(inode);
 
     return single_open(file, pa_sessions_show, this);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int avmnet_7port_pce_session_stats(struct avm_pa_session *session,
-				   struct avm_pa_session_stats *stats)
-{
-	uint32_t count;
-	uint32_t diff;
-	struct avmnet_7port_pce_session *pce_session = session->hw_session;
-
-	stats->validflags = 0;
-	stats->tx_bytes = 0;
-	stats->tx_pkts = 0;
-
-	if (!pce_session)
-		return -1;
-
-	if(down_trylock(&swi_7port_mutex)){
-		AVMNET_INFO("[%s] no statistics in this cycle (mutex in use)\n", __func__);
-		report_session_mutex_failure += 1;
-	        return -1;
-	}
-	count = read_rmon_pce_counter(pce_session);
-	up(&swi_7port_mutex);
-
-	diff = count - pce_session->last_report;
-	pce_session->last_report = count;
-
-	if (diff > 0){
-		stats->validflags |= AVM_PA_SESSION_STATS_VALID_HIT;
-		stats->validflags |= AVM_PA_SESSION_STATS_VALID_PKTS;
-		stats->tx_pkts = diff;
-	}
-
-	return 0;
 }
 
 #endif
@@ -2164,7 +2088,7 @@ static ssize_t proc_mirror_write(struct file *filp, const char __user *buff,
             goto err_out;
         }
 
-        if(this->lock(this)){
+        if(down_interruptible(&(ctx->mutex))){
             AVMNET_WARN("[%s] Interrupted while waiting for mutex, aborting\n", __func__);
 
             return -EFAULT;
@@ -2180,7 +2104,7 @@ static ssize_t proc_mirror_write(struct file *filp, const char __user *buff,
 
         SW_WRITE_REG32(pmap, PCE_PMAP_REG(1));
 
-        this->unlock(this);
+        up(&(ctx->mutex));
 
     } else if(sscanf(mybuff, "mirror %4s %u %6s", &action[0], &mac, &direction[0]) == 3){
         if(strncmp(&action[0], "add", 4) == 0){
@@ -2221,7 +2145,7 @@ static ssize_t proc_mirror_write(struct file *filp, const char __user *buff,
                 break;
         }
 
-        if(this->lock(this)){
+        if(down_interruptible(&(ctx->mutex))){
             AVMNET_WARN("[%s] Interrupted while waiting for mutex, aborting\n", __func__);
 
             return -EFAULT;
@@ -2237,7 +2161,8 @@ static ssize_t proc_mirror_write(struct file *filp, const char __user *buff,
 
         SW_WRITE_REG32(pctrl, PCE_PCTRL_REG(mac, 3));
 
-        this->unlock(this);
+        up(&(ctx->mutex));
+
     } else {
         status = -EINVAL;
     }

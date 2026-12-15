@@ -76,10 +76,6 @@ void avmnet_power_update_percentage(void) {
         }
     }
 
-    if(maxpower == 0){
-        maxpower = power_array[avm_event_ethernet_speed_1G];
-    }
-
     PowerManagmentRessourceInfo(powerdevice_ethernet, PM_ETHERNET_PARAM(portset, (100u * power) / maxpower));
 #   endif /*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
 }

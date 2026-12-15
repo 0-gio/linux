@@ -19,7 +19,6 @@
 #define LINUX_AVMNET_H
 
 #include <linux/atmdev.h>
-#include <linux/netdevice.h>
 
 // These Flags will enable the following features in kdsld:
 #if defined(CONFIG_IFX_PPA_QOS)
@@ -42,17 +41,6 @@ enum avm_cpmac_magpie_reset
     CPMAC_MAGPIE_RESET_OFF = 1,
     CPMAC_MAGPIE_RESET_PULSE = 2
 };
-
-struct avmnet_master_dev {
-    struct net_device *master_dev;
-    int (*mdio_write)(struct avmnet_master_dev *master, uint32_t addr, uint32_t reg, uint16_t data);
-    int (*mdio_read)(struct avmnet_master_dev *master, uint32_t addr, uint32_t reg, uint16_t *data);
-    void *priv;
-};
-
-extern int avmnet_register_master(struct avmnet_master_dev *master);
-extern int avmnet_unregister_master(struct avmnet_master_dev *master);
-extern struct avmnet_master_dev * avmnet_get_master(void);
 
 /*------------------------------------------------------------------------------------------*\
  * Steuern der GPIOs die an den Phys angeschlossen sind

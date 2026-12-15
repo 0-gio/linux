@@ -228,13 +228,14 @@ static long avm_net_device_ioctl(
 					len     = liste.buf_len; /* buffer length */
 					pos     = liste.u_buf;   /* pointer to buffer */
 
+					spin_lock_irqsave (&avm_net_trace_lock, flags);
 					for (i = MAX_AVM_NET_TRACE_DEVICES - 1; i >= 0; i--) {
 
 						if (len - entry_siz < 0) {
+							spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 							return -ENOMEM;
 						}
 
-						spin_lock_irqsave (&avm_net_trace_lock, flags);
 						if (avm_net_trace[i].ntd) {
 							struct ioctl_ant_device dev;
 
@@ -245,21 +246,19 @@ static long avm_net_device_ioctl(
 							dev.type  = avm_net_trace[i].ntd->type;
 							dev.is_open = avm_net_trace[i].is_open;
 
-							spin_unlock_irqrestore (&avm_net_trace_lock, flags);
-
 							/* copy in userspace */
 							if (copy_to_user(pos, &dev, entry_siz)) {
+								spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 								return -EFAULT;
 							} else {
 								len -= entry_siz;/* reduce len */
 								pos += entry_siz; 
 								total_siz += entry_siz; /* add to total size */
 							}
-						} else {
-							spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 						}
 					}
 					liste.buf_len = total_siz;
+					spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 					if (copy_to_user((void *)arg, &liste, sizeof(liste))) {
 						return -EFAULT;

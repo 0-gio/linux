@@ -20,7 +20,8 @@ avm_power-objs	:=   avm_power_loadcontrol.o \
 					 avm_power_wlan.o \
 					 avm_power_speedstep.o \
 					 avm_power_usb.o \
-					 avm_cpu_process.o
+					 avm_cpu_process.o \
+					 dectsync.o
 
 ifeq ($(CONFIG_AVM_POWER_REMOTE_SOURCE),y)
 avm_power-objs	+= avm_power_remote_source.o 
@@ -32,6 +33,16 @@ ifeq ($(CONFIG_AVM_POWER_REMOTE_SINK),y)
 avm_power-objs	+= avm_power_remote_sink.o 
 endif
 
+ifeq ($(CONFIG_MIPS_UR8),y)
+avm_power-objs	+=   \
+					 wyatt_earp.o \
+					 we_ethernet.o \
+					 we_xilinx.o \
+					 we_usb.o \
+					 we_isdn.o \
+					 we_led.o \
+					 we_wlan.o 
+endif
 ifeq ($(CONFIG_AR10),y)
 avm_power-objs	+=   \
 					 temperature_policy.o

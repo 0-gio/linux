@@ -1,7 +1,8 @@
 /*
+ *  drivers/s390/cio/cio.c
  *   S/390 common I/O routines -- low level i/o calls
  *
- *    Copyright IBM Corp. 1999, 2008
+ *    Copyright IBM Corp. 1999,2008
  *    Author(s): Ingo Adlung (adlung@de.ibm.com)
  *		 Cornelia Huck (cornelia.huck@de.ibm.com)
  *		 Arnd Bergmann (arndb@de.ibm.com)
@@ -83,14 +84,29 @@ out_unregister:
 
 arch_initcall (cio_debug_init);
 
-int cio_set_options(struct subchannel *sch, int flags)
+int
+cio_set_options (struct subchannel *sch, int flags)
 {
-	struct io_subchannel_private *priv = to_io_private(sch);
+       sch->options.suspend = (flags & DOIO_ALLOW_SUSPEND) != 0;
+       sch->options.prefetch = (flags & DOIO_DENY_PREFETCH) != 0;
+       sch->options.inter = (flags & DOIO_SUPPRESS_INTER) != 0;
+       return 0;
+}
 
-	priv->options.suspend = (flags & DOIO_ALLOW_SUSPEND) != 0;
-	priv->options.prefetch = (flags & DOIO_DENY_PREFETCH) != 0;
-	priv->options.inter = (flags & DOIO_SUPPRESS_INTER) != 0;
-	return 0;
+/* FIXME: who wants to use this? */
+int
+cio_get_options (struct subchannel *sch)
+{
+       int flags;
+
+       flags = 0;
+       if (sch->options.suspend)
+		flags |= DOIO_ALLOW_SUSPEND;
+       if (sch->options.prefetch)
+		flags |= DOIO_DENY_PREFETCH;
+       if (sch->options.inter)
+		flags |= DOIO_SUPPRESS_INTER;
+       return flags;
 }
 
 static int
@@ -123,21 +139,21 @@ cio_start_key (struct subchannel *sch,	/* subchannel structure */
 	       __u8 lpm,		/* logical path mask */
 	       __u8 key)                /* storage key */
 {
-	struct io_subchannel_private *priv = to_io_private(sch);
-	union orb *orb = &priv->orb;
 	int ccode;
+	union orb *orb;
 
 	CIO_TRACE_EVENT(5, "stIO");
 	CIO_TRACE_EVENT(5, dev_name(&sch->dev));
 
+	orb = &to_io_private(sch)->orb;
 	memset(orb, 0, sizeof(union orb));
 	/* sch is always under 2G. */
 	orb->cmd.intparm = (u32)(addr_t)sch;
 	orb->cmd.fmt = 1;
 
-	orb->cmd.pfch = priv->options.prefetch == 0;
-	orb->cmd.spnd = priv->options.suspend;
-	orb->cmd.ssic = priv->options.suspend && priv->options.inter;
+	orb->cmd.pfch = sch->options.prefetch == 0;
+	orb->cmd.spnd = sch->options.suspend;
+	orb->cmd.ssic = sch->options.suspend && sch->options.inter;
 	orb->cmd.lpm = (lpm != 0) ? lpm : sch->lpm;
 #ifdef CONFIG_64BIT
 	/*
@@ -345,7 +361,7 @@ int cio_commit_config(struct subchannel *sch)
 	struct schib schib;
 	int ccode, retry, ret = 0;
 
-	if (stsch_err(sch->schid, &schib) || !css_sch_is_valid(&schib))
+	if (stsch(sch->schid, &schib) || !css_sch_is_valid(&schib))
 		return -ENODEV;
 
 	for (retry = 0; retry < 5; retry++) {
@@ -356,7 +372,7 @@ int cio_commit_config(struct subchannel *sch)
 			return ccode;
 		switch (ccode) {
 		case 0: /* successful */
-			if (stsch_err(sch->schid, &schib) ||
+			if (stsch(sch->schid, &schib) ||
 			    !css_sch_is_valid(&schib))
 				return -ENODEV;
 			if (cio_check_config(sch, &schib)) {
@@ -388,7 +404,7 @@ int cio_update_schib(struct subchannel *sch)
 {
 	struct schib schib;
 
-	if (stsch_err(sch->schid, &schib) || !css_sch_is_valid(&schib))
+	if (stsch(sch->schid, &schib) || !css_sch_is_valid(&schib))
 		return -ENODEV;
 
 	memcpy(&sch->schib, &schib, sizeof(schib));
@@ -471,6 +487,15 @@ int cio_disable_subchannel(struct subchannel *sch)
 }
 EXPORT_SYMBOL_GPL(cio_disable_subchannel);
 
+int cio_create_sch_lock(struct subchannel *sch)
+{
+	sch->lock = kmalloc(sizeof(spinlock_t), GFP_KERNEL);
+	if (!sch->lock)
+		return -ENOMEM;
+	spin_lock_init(sch->lock);
+	return 0;
+}
+
 static int cio_check_devno_blacklisted(struct subchannel *sch)
 {
 	if (is_blacklisted(sch->schid.ssid, sch->schib.pmcw.dev)) {
@@ -527,19 +552,32 @@ int cio_validate_subchannel(struct subchannel *sch, struct subchannel_id schid)
 	sprintf(dbf_txt, "valsch%x", schid.sch_no);
 	CIO_TRACE_EVENT(4, dbf_txt);
 
+	/* Nuke all fields. */
+	memset(sch, 0, sizeof(struct subchannel));
+
+	sch->schid = schid;
+	if (cio_is_console(schid)) {
+		sch->lock = cio_get_console_lock();
+	} else {
+		err = cio_create_sch_lock(sch);
+		if (err)
+			goto out;
+	}
+	mutex_init(&sch->reg_mutex);
+
 	/*
 	 * The first subchannel that is not-operational (ccode==3)
-	 * indicates that there aren't any more devices available.
+	 *  indicates that there aren't any more devices available.
 	 * If stsch gets an exception, it means the current subchannel set
-	 * is not valid.
+	 *  is not valid.
 	 */
-	ccode = stsch_err(schid, &sch->schib);
+	ccode = stsch_err (schid, &sch->schib);
 	if (ccode) {
 		err = (ccode == 3) ? -ENXIO : ccode;
 		goto out;
 	}
+	/* Copy subchannel type from path management control word. */
 	sch->st = sch->schib.pmcw.st;
-	sch->schid = schid;
 
 	switch (sch->st) {
 	case SUBCHANNEL_TYPE_IO:
@@ -556,7 +594,11 @@ int cio_validate_subchannel(struct subchannel *sch, struct subchannel_id schid)
 
 	CIO_MSG_EVENT(4, "Subchannel 0.%x.%04x reports subchannel type %04X\n",
 		      sch->schid.ssid, sch->schid.sch_no, sch->st);
+	return 0;
 out:
+	if (!cio_is_console(schid))
+		kfree(sch->lock);
+	sch->lock = NULL;
 	return err;
 }
 
@@ -574,26 +616,30 @@ void __irq_entry do_IRQ(struct pt_regs *regs)
 	struct pt_regs *old_regs;
 
 	old_regs = set_irq_regs(regs);
+	s390_idle_check();
 	irq_enter();
-	__this_cpu_write(s390_idle.nohz_delay, 1);
+	__get_cpu_var(s390_idle).nohz_delay = 1;
 	if (S390_lowcore.int_clock >= S390_lowcore.clock_comparator)
 		/* Serve timer interrupts first. */
 		clock_comparator_work();
 	/*
 	 * Get interrupt information from lowcore
 	 */
-	tpi_info = (struct tpi_info *)&S390_lowcore.subchannel_id;
-	irb = (struct irb *)&S390_lowcore.irb;
+	tpi_info = (struct tpi_info *) __LC_SUBCHANNEL_ID;
+	irb = (struct irb *) __LC_IRB;
 	do {
-		kstat_incr_irqs_this_cpu(IO_INTERRUPT, NULL);
-		if (tpi_info->adapter_IO) {
+		kstat_cpu(smp_processor_id()).irqs[IO_INTERRUPT]++;
+		/*
+		 * Non I/O-subchannel thin interrupts are processed differently
+		 */
+		if (tpi_info->adapter_IO == 1 &&
+		    tpi_info->int_type == IO_INTERRUPT_TYPE) {
 			do_adapter_IO(tpi_info->isc);
 			continue;
 		}
 		sch = (struct subchannel *)(unsigned long)tpi_info->intparm;
 		if (!sch) {
 			/* Clear pending interrupt condition. */
-			inc_irq_stat(IRQIO_CIO);
 			tsch(tpi_info->schid, irb);
 			continue;
 		}
@@ -606,10 +652,7 @@ void __irq_entry do_IRQ(struct pt_regs *regs)
 			/* Call interrupt handler if there is one. */
 			if (sch->driver && sch->driver->irq)
 				sch->driver->irq(sch);
-			else
-				inc_irq_stat(IRQIO_CIO);
-		} else
-			inc_irq_stat(IRQIO_CIO);
+		}
 		spin_unlock(sch->lock);
 		/*
 		 * Are more interrupts pending?
@@ -618,130 +661,200 @@ void __irq_entry do_IRQ(struct pt_regs *regs)
 		 * We don't do this for VM because a tpi drops the cpu
 		 * out of the sie which costs more cycles than it saves.
 		 */
-	} while (MACHINE_IS_LPAR && tpi(NULL) != 0);
+	} while (!MACHINE_IS_VM && tpi (NULL) != 0);
 	irq_exit();
 	set_irq_regs(old_regs);
 }
 
 #ifdef CONFIG_CCW_CONSOLE
-static struct subchannel *console_sch;
+static struct subchannel console_subchannel;
+static struct io_subchannel_private console_priv;
+static int console_subchannel_in_use;
 
 /*
- * Use cio_tsch to update the subchannel status and call the interrupt handler
- * if status had been pending. Called with the subchannel's lock held.
+ * Use tpi to get a pending interrupt, call the interrupt handler and
+ * return a pointer to the subchannel structure.
  */
-void cio_tsch(struct subchannel *sch)
+static int cio_tpi(void)
 {
+	struct tpi_info *tpi_info;
+	struct subchannel *sch;
 	struct irb *irb;
 	int irq_context;
 
-	irb = (struct irb *)&S390_lowcore.irb;
+	tpi_info = (struct tpi_info *) __LC_SUBCHANNEL_ID;
+	if (tpi(NULL) != 1)
+		return 0;
+	irb = (struct irb *) __LC_IRB;
 	/* Store interrupt response block to lowcore. */
-	if (tsch(sch->schid, irb) != 0)
+	if (tsch(tpi_info->schid, irb) != 0)
 		/* Not status pending or not operational. */
-		return;
-	memcpy(&sch->schib.scsw, &irb->scsw, sizeof(union scsw));
-	/* Call interrupt handler with updated status. */
+		return 1;
+	sch = (struct subchannel *)(unsigned long)tpi_info->intparm;
+	if (!sch)
+		return 1;
 	irq_context = in_interrupt();
-	if (!irq_context) {
+	if (!irq_context)
 		local_bh_disable();
-		irq_enter();
-	}
-	kstat_incr_irqs_this_cpu(IO_INTERRUPT, NULL);
+	irq_enter();
+	spin_lock(sch->lock);
+	memcpy(&sch->schib.scsw, &irb->scsw, sizeof(union scsw));
 	if (sch->driver && sch->driver->irq)
 		sch->driver->irq(sch);
-	else
-		inc_irq_stat(IRQIO_CIO);
-	if (!irq_context) {
-		irq_exit();
+	spin_unlock(sch->lock);
+	irq_exit();
+	if (!irq_context)
 		_local_bh_enable();
-	}
+	return 1;
 }
 
-static int cio_test_for_console(struct subchannel_id schid, void *data)
+void *cio_get_console_priv(void)
 {
-	struct schib schib;
+	return &console_priv;
+}
 
-	if (stsch_err(schid, &schib) != 0)
+/*
+ * busy wait for the next interrupt on the console
+ */
+void wait_cons_dev(void)
+	__releases(console_subchannel.lock)
+	__acquires(console_subchannel.lock)
+{
+	unsigned long cr6      __attribute__ ((aligned (8)));
+	unsigned long save_cr6 __attribute__ ((aligned (8)));
+
+	/* 
+	 * before entering the spinlock we may already have
+	 * processed the interrupt on a different CPU...
+	 */
+	if (!console_subchannel_in_use)
+		return;
+
+	/* disable all but the console isc */
+	__ctl_store (save_cr6, 6, 6);
+	cr6 = 1UL << (31 - CONSOLE_ISC);
+	__ctl_load (cr6, 6, 6);
+
+	do {
+		spin_unlock(console_subchannel.lock);
+		if (!cio_tpi())
+			cpu_relax();
+		spin_lock(console_subchannel.lock);
+	} while (console_subchannel.schib.scsw.cmd.actl != 0);
+	/*
+	 * restore previous isc value
+	 */
+	__ctl_load (save_cr6, 6, 6);
+}
+
+static int
+cio_test_for_console(struct subchannel_id schid, void *data)
+{
+	if (stsch_err(schid, &console_subchannel.schib) != 0)
 		return -ENXIO;
-	if ((schib.pmcw.st == SUBCHANNEL_TYPE_IO) && schib.pmcw.dnv &&
-	    (schib.pmcw.dev == console_devno)) {
+	if ((console_subchannel.schib.pmcw.st == SUBCHANNEL_TYPE_IO) &&
+	    console_subchannel.schib.pmcw.dnv &&
+	    (console_subchannel.schib.pmcw.dev == console_devno)) {
 		console_irq = schid.sch_no;
 		return 1; /* found */
 	}
 	return 0;
 }
 
-static int cio_get_console_sch_no(void)
+
+static int
+cio_get_console_sch_no(void)
 {
 	struct subchannel_id schid;
-	struct schib schib;
-
+	
 	init_subchannel_id(&schid);
 	if (console_irq != -1) {
 		/* VM provided us with the irq number of the console. */
 		schid.sch_no = console_irq;
-		if (stsch_err(schid, &schib) != 0 ||
-		    (schib.pmcw.st != SUBCHANNEL_TYPE_IO) || !schib.pmcw.dnv)
+		if (stsch(schid, &console_subchannel.schib) != 0 ||
+		    (console_subchannel.schib.pmcw.st != SUBCHANNEL_TYPE_IO) ||
+		    !console_subchannel.schib.pmcw.dnv)
 			return -1;
-		console_devno = schib.pmcw.dev;
+		console_devno = console_subchannel.schib.pmcw.dev;
 	} else if (console_devno != -1) {
 		/* At least the console device number is known. */
 		for_each_subchannel(cio_test_for_console, NULL);
+		if (console_irq == -1)
+			return -1;
+	} else {
+		/* unlike in 2.4, we cannot autoprobe here, since
+		 * the channel subsystem is not fully initialized.
+		 * With some luck, the HWC console can take over */
+		return -1;
 	}
 	return console_irq;
 }
 
-struct subchannel *cio_probe_console(void)
+struct subchannel *
+cio_probe_console(void)
 {
-	struct subchannel_id schid;
-	struct subchannel *sch;
 	int sch_no, ret;
+	struct subchannel_id schid;
 
+	if (xchg(&console_subchannel_in_use, 1) != 0)
+		return ERR_PTR(-EBUSY);
 	sch_no = cio_get_console_sch_no();
 	if (sch_no == -1) {
+		console_subchannel_in_use = 0;
 		pr_warning("No CCW console was found\n");
 		return ERR_PTR(-ENODEV);
 	}
+	memset(&console_subchannel, 0, sizeof(struct subchannel));
 	init_subchannel_id(&schid);
 	schid.sch_no = sch_no;
-	sch = css_alloc_subchannel(schid);
-	if (IS_ERR(sch))
-		return sch;
+	ret = cio_validate_subchannel(&console_subchannel, schid);
+	if (ret) {
+		console_subchannel_in_use = 0;
+		return ERR_PTR(-ENODEV);
+	}
 
+	/*
+	 * enable console I/O-interrupt subclass
+	 */
 	isc_register(CONSOLE_ISC);
-	sch->config.isc = CONSOLE_ISC;
-	sch->config.intparm = (u32)(addr_t)sch;
-	ret = cio_commit_config(sch);
+	console_subchannel.config.isc = CONSOLE_ISC;
+	console_subchannel.config.intparm = (u32)(addr_t)&console_subchannel;
+	ret = cio_commit_config(&console_subchannel);
 	if (ret) {
 		isc_unregister(CONSOLE_ISC);
-		put_device(&sch->dev);
+		console_subchannel_in_use = 0;
 		return ERR_PTR(ret);
 	}
-	console_sch = sch;
-	return sch;
+	return &console_subchannel;
 }
 
-int cio_is_console(struct subchannel_id schid)
+void
+cio_release_console(void)
 {
-	if (!console_sch)
+	console_subchannel.config.intparm = 0;
+	cio_commit_config(&console_subchannel);
+	isc_unregister(CONSOLE_ISC);
+	console_subchannel_in_use = 0;
+}
+
+/* Bah... hack to catch console special sausages. */
+int
+cio_is_console(struct subchannel_id schid)
+{
+	if (!console_subchannel_in_use)
 		return 0;
-	return schid_equal(&schid, &console_sch->schid);
+	return schid_equal(&schid, &console_subchannel.schid);
 }
 
-void cio_register_early_subchannels(void)
+struct subchannel *
+cio_get_console_subchannel(void)
 {
-	int ret;
-
-	if (!console_sch)
-		return;
-
-	ret = css_register_subchannel(console_sch);
-	if (ret)
-		put_device(&console_sch->dev);
+	if (!console_subchannel_in_use)
+		return NULL;
+	return &console_subchannel;
 }
-#endif /* CONFIG_CCW_CONSOLE */
 
+#endif
 static int
 __disable_subchannel_easy(struct subchannel_id schid, struct schib *schib)
 {
@@ -750,10 +863,10 @@ __disable_subchannel_easy(struct subchannel_id schid, struct schib *schib)
 	cc = 0;
 	for (retry=0;retry<3;retry++) {
 		schib->pmcw.ena = 0;
-		cc = msch_err(schid, schib);
+		cc = msch(schid, schib);
 		if (cc)
 			return (cc==3?-ENODEV:-EBUSY);
-		if (stsch_err(schid, schib) || !css_sch_is_valid(schib))
+		if (stsch(schid, schib) || !css_sch_is_valid(schib))
 			return -ENODEV;
 		if (!schib->pmcw.ena)
 			return 0;
@@ -772,7 +885,7 @@ __clear_io_subchannel_easy(struct subchannel_id schid)
 		struct tpi_info ti;
 
 		if (tpi(&ti)) {
-			tsch(ti.schid, (struct irb *)&S390_lowcore.irb);
+			tsch(ti.schid, (struct irb *)__LC_IRB);
 			if (schid_equal(&ti.schid, &schid))
 				return 0;
 		}
@@ -800,7 +913,7 @@ static int stsch_reset(struct subchannel_id schid, struct schib *addr)
 
 	pgm_check_occured = 0;
 	s390_base_pgm_handler_fn = cio_reset_pgm_check_handler;
-	rc = stsch_err(schid, addr);
+	rc = stsch(schid, addr);
 	s390_base_pgm_handler_fn = NULL;
 
 	/* The program check handler could have changed pgm_check_occured. */
@@ -837,7 +950,7 @@ static int __shutdown_subchannel_easy(struct subchannel_id schid, void *data)
 			/* No default clear strategy */
 			break;
 		}
-		stsch_err(schid, &schib);
+		stsch(schid, &schib);
 		__disable_subchannel_easy(schid, &schib);
 	}
 out:
@@ -890,9 +1003,9 @@ static void css_reset(void)
 			atomic_inc(&chpid_reset_count);
 	}
 	/* Wait for machine check for all channel paths. */
-	timeout = get_tod_clock() + (RCHP_TIMEOUT << 12);
+	timeout = get_clock() + (RCHP_TIMEOUT << 12);
 	while (atomic_read(&chpid_reset_count) != 0) {
-		if (get_tod_clock() > timeout)
+		if (get_clock() > timeout)
 			break;
 		cpu_relax();
 	}
@@ -957,9 +1070,9 @@ extern void do_reipl_asm(__u32 schid);
 /* Make sure all subchannels are quiet before we re-ipl an lpar. */
 void reipl_ccw_dev(struct ccw_dev_id *devid)
 {
-	struct subchannel_id uninitialized_var(schid);
+	struct subchannel_id schid;
 
-	s390_reset_system(NULL, NULL);
+	s390_reset_system();
 	if (reipl_find_schid(devid, &schid) != 0)
 		panic("IPL Device not found\n");
 	do_reipl_asm(*((__u32*)&schid));
@@ -970,10 +1083,10 @@ int __init cio_get_iplinfo(struct cio_iplinfo *iplinfo)
 	struct subchannel_id schid;
 	struct schib schib;
 
-	schid = *(struct subchannel_id *)&S390_lowcore.subchannel_id;
+	schid = *(struct subchannel_id *)__LC_SUBCHANNEL_ID;
 	if (!schid.one)
 		return -ENODEV;
-	if (stsch_err(schid, &schib))
+	if (stsch(schid, &schib))
 		return -ENODEV;
 	if (schib.pmcw.st != SUBCHANNEL_TYPE_IO)
 		return -ENODEV;

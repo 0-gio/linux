@@ -39,9 +39,6 @@
 #error unknown platform 
 #endif
 #include <linux/ar7wdt.h>
-#include <linux/hardirq.h>
-#include <asm/mach_avm.h>
-#include <asm/traps.h>
 #include "avm_sammel.h"
 #include "ifxmips_wdt.h"
 
@@ -57,13 +54,6 @@
 #define DBG_INFO(...)  
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
-static int nmi_notify(struct notifier_block *self, unsigned long dummy, void *param);
-static atomic_t nmi_trigger_once;
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct notifier_block nmi_nb = {
-	.notifier_call = nmi_notify
-};
 
 /*------------------------------------------------------------------------------------------*\
  * Configure the prewarning level for WDT
@@ -181,7 +171,6 @@ static int wdt_enable(unsigned int timeout)
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
     DBG_ERR( "[ifx:watchdog] start ...\n");
-    atomic_set(&nmi_trigger_once, 0);
     /*--- Setting first Password part: ---*/
     DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
     wdt_set_clkdiv(3);       /*--- 750 Hz Watchdog Clock (bei 196MHz Systemclock) ---*/
@@ -193,8 +182,6 @@ void ar7wdt_hw_init(void) {
              /*--- |  IFX_WDT_CR_PWL_SET(value) | IFX_WDT_CR_CLKDIV_SET(value) | IFX_WDT_CR_RELOAD_SET(value); ---*/
     DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
     DBG_ERR( "[ifx:watchdog] status: 0x%x ...\n", *IFX_WDT_SR);
-
-    register_nmi_notifier(&nmi_nb);
     return;
 }
 
@@ -241,63 +228,7 @@ void ar7wdt_hw_trigger(void) {
             status & IFX_WDT_SR_EXP   ? "overflow"  : "" );
 
 }
-extern unsigned int avm_nmi_taken;
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int nmi_notify(struct notifier_block *self __maybe_unused, unsigned long dummy __maybe_unused, void *param) {
-    struct pt_regs *regs = (struct pt_regs *)param;
-	int status __attribute__ ((unused));
-    struct task_struct *curr __attribute__ ((unused));
-	char str[100];
-	nmi_enter();
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
-    {
-    unsigned long vpe_status = 0;
-	if (avm_nmi_taken != 0xdeadbabe)
-    	vpe_status = dvpe();
-#endif/*--- #ifdef CONFIG_SMP ---*/
 
-#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
-    *IFX_NMI_CR = (1<<31);    /*--- clear NMI-IrqStatus ---*/
-#endif /*--- #if defined(CONFIG_VR9) ---*/ 
-    status = read_c0_status();
-    status &= ~(1 << 0);  /* disable all interrupts */
-    status &= ~(1 << 19); /* reset NMI status */
-    status &= ~(1 << 22); /* bootstrap bit BEV zurücksetzen */
-    /*--------------------------------------------------------------------------------*\
-     * mbahr:
-       Doku MIPS32 4KE Processor Cores Software User's Manual:
-        Operation:
-        // If StatusEXL is 1, all exceptions go through the general exception vector !!!
-        // and neither EPC nor CauseBD nor SRSCtl are modified
-            if StatusEXL = 1 then
-                vectorOffset ← 16#180
-            else
-                if InstructionInBranchDelaySlot then
-                EPC ← restartPC // PC of branch/jump
-                CauseBD ← 1
-            else
-                EPC ← restartPC //PC of instruction
-                CauseBD ← 0
-            endif
-            ....
-            -> NMI setzt EXL!!!!!!
-    \*--------------------------------------------------------------------------------*/
-    status &= ~(1 << 1);  /* Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend auch TLB-Exceptions (Zugriff auf virtuellen Speicher)*/
-    write_c0_status(status);
-
-    bust_spinlocks(1);
-    console_verbose();
-    avm_set_reset_status(RS_NMIWATCHDOG);
-
-    printk_avm_console_bend(0); /* force serial-output */
-#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
-	evpe(vpe_status);
-    }
-#endif
-    if(regs) regs->cp0_epc = read_c0_errorepc(); /*--- damit backtrace vernuenftig funktioniert ---*/
-	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pF",smp_processor_id(), (void *)read_c0_errorepc());
-	die(str, regs);
-	nmi_exit();
-}
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+
+

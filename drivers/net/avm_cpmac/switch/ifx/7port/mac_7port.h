@@ -14,7 +14,6 @@ int avmnet_mac_vr9_reg_write(avmnet_module_t *this, unsigned int addr, unsigned 
                                 unsigned int val);
 int avmnet_mac_vr9_lock(avmnet_module_t *this);
 void avmnet_mac_vr9_unlock(avmnet_module_t *this);
-int avmnet_mac_vr9_trylock(avmnet_module_t *this);
 void avmnet_mac_vr9_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_mac_vr9_poll(avmnet_module_t *this);
 int avmnet_mac_vr9_setup_irq(avmnet_module_t *this, unsigned int on);
@@ -27,6 +26,12 @@ int avmnet_mac_vr9_resume(avmnet_module_t *this, avmnet_module_t *caller);
 int avmnet_mac_vr9_reinit(avmnet_module_t *this);
 void avmnet_mac_vr9_disable_all(void);
 
+#define MAC_MODE_AUTO       0
+#define MAC_MODE_MII        1
+#define MAC_MODE_RMII       2
+#define MAC_MODE_GMII       3
+#define MAC_MODE_RGMII_100  4
+#define MAC_MODE_RGMII_1000 5
 
 struct avmnet_mac_vr9_context
 {
@@ -45,7 +50,6 @@ struct avmnet_mac_vr9_context
     .reg_write          = avmnet_mac_vr9_reg_write,       \
     .lock               = avmnet_mac_vr9_lock,            \
     .unlock             = avmnet_mac_vr9_unlock,          \
-    .trylock            = avmnet_mac_vr9_trylock,         \
     .status_changed     = avmnet_mac_vr9_status_changed,  \
     .set_status         = avmnet_mac_vr9_set_status,      \
     .poll               = avmnet_mac_vr9_poll,            \

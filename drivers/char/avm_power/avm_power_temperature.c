@@ -16,6 +16,11 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
  *
+ *   Export-Funktionen (fuer Local)
+         PowerManagmentRessourceInfo
+         PowerManagmentActivatePowerMode
+         PowerManagmentRegister
+         PowerManagmentRelease
 \*------------------------------------------------------------------------------------------*/
 #include <linux/version.h>
 #include <linux/module.h>
@@ -86,18 +91,6 @@ static inline int arch_get_temperature(void) {
     }
     /*--- printk(KERN_INFO"[avm_power]temp %d\n", max_temperature + rest); ---*/
     return max_temperature + rest;
-}
-#elif defined(CONFIG_BCM963138)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline int arch_get_temperature(void) {
-    char buf[128];
-    int temperature;
-    if(avm_power_read_from_file("/sys/power/bpcm/select0", buf, sizeof(buf))) {
-        sscanf(buf, "%d", &temperature);
-        temperature /= 1000;
-    }
-    return temperature;
 }
 #else
 /*--------------------------------------------------------------------------------*\

@@ -11,11 +11,10 @@ for i in `find . -name Makefile.$KERNEL_CLASS` ; do
     dest=${i%.$KERNEL_CLASS}
     source="`pwd`/$i"
     rm -f $dest
-    ln -fvs ${source##*/} $dest
+    ln -fvs $source $dest
 done
 
-relative_header_source=../../$(pwd | sed -e "s|^.*\(\(/[^/]\+\)\{3\}\)$|\1|;s|^/||")
-ln -fs "${relative_header_source}/linux_avm_power.h" ../../../include/linux/avm_power.h 
+ln -fs `pwd`/linux_avm_power.h ../../../include/linux/avm_power.h 
 
 if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
     if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then

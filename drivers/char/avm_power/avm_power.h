@@ -62,15 +62,15 @@ struct _power_managment_dest_entry {
 };
 
 /*------------------------------------------------------------------------------------------*\
- * powermode fuehrt folgende Tabelle (d.h. CallBackPowerManagmentControl() aus)
+ * powermode führt folgende Tabelle (d.h. CallBackPowerManagmentControl() aus)
 \*------------------------------------------------------------------------------------------*/
 struct _power_managment {
-    const char *powermode;
-    const struct _power_managment_dest_entry *dests;
-#define PM_ACCESS_DRIVER    0x1
-#define PM_ACCESS_APPL      0x2
-#define PM_ACCESS_ALL       (PM_ACCESS_DRIVER | PM_ACCESS_APPL)
-    const unsigned int Access;   /*--- veroderbar ---*/
+    char *powermode;
+    struct _power_managment_dest_entry *dests;
+#define PM_ACESS_DRIVER    0x1
+#define PM_ACESS_APPL      0x2
+#define PM_ACESS_ALL       (PM_ACESS_DRIVER | PM_ACESS_APPL)
+    unsigned int Access;   /*--- veroderbar ---*/
 };
 
 /*-------------------------------------------------------------------------------------*\
@@ -137,10 +137,6 @@ struct _power_managment_ressource_info {
     unsigned char eth_status[AVMPOWER_MAX_ETHERNETPORTS];
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     volatile unsigned int loadcntrl; /*--- Kontext des Threads ---*/
-    /*--- fuer event avm_event_id_cpu_run ---*/
-    unsigned int  cpus_loadrate;
-    unsigned int  cpurun_trigger;
-    unsigned char cpu_run[NR_CPUS];
 };
 
 /*--- ueber die Console: ---*/
@@ -187,9 +183,9 @@ void avm_powermanager_load_control_setflags(unsigned int value, unsigned int mas
 /*--------------------------------------------------------------------------------*\
  * avm_power_if.c
 \*--------------------------------------------------------------------------------*/
-const struct _power_managment_dest_entry *find_powermode(char *powermode_name, unsigned int access);
+struct _power_managment_dest_entry *find_powermode(char *powermode_name, unsigned int access);
 struct _power_managment_clients *find_pwclient_by_name(char *client_name);
-int powermode_action(const struct _power_managment_dest_entry *powermodetab, unsigned int async_context);
+int powermode_action(struct _power_managment_dest_entry *powermodetab, unsigned int async_context);
 int powermode_action_nolist(char *client_name, int State);
 void avm_power_writeformaterror(char *text);
 
@@ -214,8 +210,7 @@ unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen);
 \*--------------------------------------------------------------------------------*/
 int pm_ressourceinfo_init(void);
 void pm_ressourceinfo_exit(void);
-int pm_ressourceinfo_limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, 
-                                   unsigned int force);
+int pm_ressourceinfo_limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, unsigned int force);
 void pm_ressourceinfo_parse(char *line);
 void pm_ressourceinfo_scriptparse(char *line);
 void display_pminfostat(char *prefix);
@@ -252,7 +247,6 @@ void avm_power_temperature_exit(void);
 \*--------------------------------------------------------------------------------*/
 int avm_power_cpuidle_init(void);
 void avm_power_cpuidle_exit(void);
-void avmevent_cpu_run_notify(void *context, enum _avm_event_id id);
 
 /*--------------------------------------------------------------------------------*\
  * notifier for avm_power_telefon.c
@@ -284,9 +278,6 @@ void avm_power_wlan_exit(void);
 \*--------------------------------------------------------------------------------*/
 int avm_power_remote_source_init(void);
 void avm_power_remote_source_exit(void);
-
-int avm_power_remote_source_temperature_init(void);
-void avm_power_temperature_remote_source_exit(void);
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/

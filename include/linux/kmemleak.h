@@ -26,15 +26,14 @@
 extern void kmemleak_init(void) __ref;
 extern void kmemleak_alloc(const void *ptr, size_t size, int min_count,
 			   gfp_t gfp) __ref;
-extern void kmemleak_alloc_percpu(const void __percpu *ptr, size_t size) __ref;
 extern void kmemleak_free(const void *ptr) __ref;
 extern void kmemleak_free_part(const void *ptr, size_t size) __ref;
-extern void kmemleak_free_percpu(const void __percpu *ptr) __ref;
 extern void kmemleak_padding(const void *ptr, unsigned long offset,
 			     size_t size) __ref;
 extern void kmemleak_not_leak(const void *ptr) __ref;
 extern void kmemleak_ignore(const void *ptr) __ref;
-extern void kmemleak_scan_area(const void *ptr, size_t size, gfp_t gfp) __ref;
+extern void kmemleak_scan_area(const void *ptr, unsigned long offset,
+			       size_t length, gfp_t gfp) __ref;
 extern void kmemleak_no_scan(const void *ptr) __ref;
 
 static inline void kmemleak_alloc_recursive(const void *ptr, size_t size,
@@ -61,54 +60,38 @@ static inline void kmemleak_erase(void **ptr)
 static inline void kmemleak_init(void)
 {
 }
-static inline void kmemleak_alloc(const void *ptr __maybe_unused,
-				  size_t size __maybe_unused,
-				  int min_count __maybe_unused,
-				  gfp_t gfp __maybe_unused)
+static inline void kmemleak_alloc(const void *ptr __attribute__((unused)), size_t size __attribute__((unused)), int min_count __attribute__((unused)),
+				  gfp_t gfp __attribute__((unused)))
 {
 }
-static inline void kmemleak_alloc_recursive(const void *ptr __maybe_unused,
-					    size_t size __maybe_unused,
-					    int min_count __maybe_unused,
-					    unsigned long flags __maybe_unused,
-					    gfp_t gfp __maybe_unused)
+static inline void kmemleak_alloc_recursive(const void *ptr __attribute__((unused)), size_t size __attribute__((unused)),
+					    int min_count __attribute__((unused)), unsigned long flags __attribute__((unused)),
+					    gfp_t gfp __attribute__((unused)))
 {
 }
-static inline void kmemleak_alloc_percpu(const void __percpu * ptr
-					 __maybe_unused,
-					 size_t size __maybe_unused)
+static inline void kmemleak_free(const void *ptr __attribute__((unused)))
 {
 }
-static inline void kmemleak_free(const void *ptr __maybe_unused)
+static inline void kmemleak_free_part(const void *ptr __attribute__((unused)), size_t size __attribute__((unused)))
 {
 }
-static inline void kmemleak_free_part(const void *ptr __maybe_unused,
-				      size_t size __maybe_unused)
+static inline void kmemleak_free_recursive(const void *ptr __attribute__((unused)), unsigned long flags __attribute__((unused)))
 {
 }
-static inline void kmemleak_free_recursive(const void *ptr __maybe_unused,
-					   unsigned long flags __maybe_unused)
+static inline void kmemleak_not_leak(const void *ptr __attribute__((unused)))
 {
 }
-static inline void kmemleak_free_percpu(const void __percpu * ptr
-					__maybe_unused)
+static inline void kmemleak_ignore(const void *ptr __attribute__((unused)))
 {
 }
-static inline void kmemleak_not_leak(const void *ptr __maybe_unused)
+static inline void kmemleak_scan_area(const void *ptr __attribute__((unused)), unsigned long offset __attribute__((unused)),
+				      size_t length __attribute__((unused)), gfp_t gfp __attribute__((unused)))
 {
 }
-static inline void kmemleak_ignore(const void *ptr __maybe_unused)
+static inline void kmemleak_erase(void **ptr __attribute__((unused)))
 {
 }
-static inline void kmemleak_scan_area(const void *ptr __maybe_unused,
-				      size_t size __maybe_unused,
-				      gfp_t gfp __maybe_unused)
-{
-}
-static inline void kmemleak_erase(void **ptr __maybe_unused)
-{
-}
-static inline void kmemleak_no_scan(const void *ptr __maybe_unused)
+static inline void kmemleak_no_scan(const void *ptr __attribute__((unused)))
 {
 }
 

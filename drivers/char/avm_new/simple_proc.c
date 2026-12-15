@@ -17,7 +17,6 @@ static void *PDE_DATA(const struct inode *inode)
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#ifndef CONFIG_MACH_BCM963138
 static int single_open_size(struct file *file, int (*show)(struct seq_file *, void *),
                 void *data, size_t size)
 {
@@ -34,7 +33,6 @@ static int single_open_size(struct file *file, int (*show)(struct seq_file *, vo
         ((struct seq_file *)file->private_data)->size = size;
         return 0;
 }
-#endif
 #endif
 /* ----------------------------------------------------------------- */
 
@@ -72,8 +70,6 @@ static int simple_proc_file_open(struct inode *inode, struct file *file) {
    return res;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 static ssize_t simple_proc_file_write(struct file *file, const char *buffer, size_t count, loff_t *offset __maybe_unused) {
     
     unsigned char *procfs_buffer;
@@ -123,8 +119,6 @@ static ssize_t simple_proc_file_write(struct file *file, const char *buffer, siz
     return res;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 int add_simple_proc_file(
 		const char* path, 
 		int (*kernel_input)(char *, void *),
@@ -141,11 +135,10 @@ int add_simple_proc_file(
     }
 
     /* alloc private data structure */
-    simple_proc_file_entry = kzalloc( sizeof(*simple_proc_file_entry) + path_len, GFP_KERNEL );
+    simple_proc_file_entry = kzalloc( sizeof(*simple_proc_file_entry), GFP_KERNEL );
     if (!simple_proc_file_entry){
         return -ENOMEM;
     }
-    simple_proc_file_entry->path = (char *)( simple_proc_file_entry + 1);
 
     /* setup fops */
     simple_proc_file_entry->fops.open = simple_proc_file_open;
@@ -156,33 +149,41 @@ int add_simple_proc_file(
     	simple_proc_file_entry->fops.write = simple_proc_file_write;
     }
 
+
     /*setup more */
     simple_proc_file_entry->priv_data = priv_data;
     simple_proc_file_entry->kernel_input = kernel_input;
     simple_proc_file_entry->kernel_output = kernel_output;
-    /* copy path */
-    memcpy(simple_proc_file_entry->path, path, path_len);
    
     /* create proc file */
     if (! proc_create_data( path, 0, NULL, &simple_proc_file_entry->fops, simple_proc_file_entry ) ) {
         kfree( simple_proc_file_entry );    
-        pr_err("%s: proc_create_data failed \n", __func__);
+        sp_debug_print("proc_crate_data failed \n");
         return -EFAULT;
     }
+
+    /* copy path */
+    simple_proc_file_entry->path = kzalloc( path_len, GFP_KERNEL);
+	if(simple_proc_file_entry->path == NULL) {
+        kfree( simple_proc_file_entry );    
+        sp_debug_print("proc_crate_data failed \n");
+        return -ENOMEM;
+	}
+    memcpy(simple_proc_file_entry->path, path, path_len);
+
     list_add(&simple_proc_file_entry->list, &simple_proc_file_list);
     sp_debug_print("register simple_proc_file_entry %p\n", simple_proc_file_entry);
     return 0;
 }
 
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 void remove_simple_proc_file(const char* path){
    struct simple_proc_file_internal *spf;
 
    list_for_each_entry(spf, &simple_proc_file_list, list) {
       if (strncmp(spf->path, path, SP_MAX_PATH_LEN) == 0) {
          list_del( &spf->list );
+         kfree(spf->path);
          // kfree(spf) is done in remove_proc_entry
          remove_proc_entry( path, NULL );
          sp_debug_print("remove entry %s\n", path);
@@ -191,8 +192,9 @@ void remove_simple_proc_file(const char* path){
    }
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
+/* ----------------------------------------------------------------- */
+
+
 int add_simple_proc_file_array( struct simple_proc_file *array ){
    int i;
    int res = 0;
@@ -210,8 +212,6 @@ int add_simple_proc_file_array( struct simple_proc_file *array ){
    return res;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 void remove_simple_proc_file_array( struct simple_proc_file *array ){
    int i;
    for(i = 0; array[i].path != NULL; i++){
@@ -220,8 +220,8 @@ void remove_simple_proc_file_array( struct simple_proc_file *array ){
    }
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
+/* ----------------------------------------------------------------- */
+
 void simple_proc_file_setup_expected_output_size( const char* path, size_t expected_output_size ){
    struct simple_proc_file_internal *spf;
 

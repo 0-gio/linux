@@ -9,9 +9,7 @@
 #define MAX_CONTROLLERS                     10
 /*--- #define NEED_PAGE_LOCK ---*/
 
-#if defined(CONFIG_EVA_1GB)
-#define CAPI_OSLIB_USE_LOCAL_BUFFERS        /* copy_from_user und copy_to_user fuer messages verwenden */
-#endif
+/*--- #define CAPI_OSLIB_USE_LOCAL_BUFFERS ---*/        /* copy_from_user und copy_to_user fuer messages verwenden */
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

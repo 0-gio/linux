@@ -49,7 +49,6 @@ static void avm_event_powermanagment_remote_notify(void *context __attribute__((
 }
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 #if defined(DEBUG_AVM_POWER)
-#define DBG_TRC(args...)  printk(KERN_INFO args)
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void dump_data(const char *prefix, const unsigned char *data, unsigned int len) {
@@ -59,8 +58,6 @@ static void dump_data(const char *prefix, const unsigned char *data, unsigned in
     }
     printk(KERN_ERR"\n");
 }
-#else
-#define DBG_TRC(args...)
 #endif/*--- #if defined(DEBUG_AVM_POWER) ---*/
 
 /*--------------------------------------------------------------------------------*\
@@ -90,8 +87,6 @@ static void remote_source_thread_trigger(void) {
 }
 #endif
 /*--------------------------------------------------------------------------------*\
- * old_model: von der x86-Seite cpuidle-, wlan- und usb-Status zum arm
- * new_model: von der arm-Seite cpuidle-Status (powerdevice_loadrate2) zum x86
 \*--------------------------------------------------------------------------------*/
 int avm_power_remote_source_init(void) {
 #if defined(CONFIG_AVM_EVENT)
@@ -100,6 +95,10 @@ int avm_power_remote_source_init(void) {
     if(pw_remote_source.remote_event_handle) {
         return ret;
     }
+    init_waitqueue_head(&pw_remote_source.wait_queue);
+	pw_remote_source.kthread = kthread_run(remote_source_thread, (void *) &pw_remote_source, "pm_remote");
+	BUG_ON((pw_remote_source.kthread == NULL) || IS_ERR((void *)pw_remote_source.kthread));
+
     pw_remote_source.remote_event_handle = avm_event_source_register( "powermanagment_remote", 
 																	avm_event_build_id_mask(&id_mask, 1, avm_event_id_powermanagment_remote),
 																	avm_event_powermanagment_remote_notify,
@@ -114,38 +113,16 @@ int avm_power_remote_source_init(void) {
     return -1;
 #endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_EVENT) ---*/
 }
-/*--------------------------------------------------------------------------------*\
- * old_model: x86: die Temperatur regelmaessig abfragen, da hier kein pm_info-Thread
- * new_model: nicht verwenden
-\*--------------------------------------------------------------------------------*/
-int avm_power_remote_source_temperature_init(void) {
-#if defined(CONFIG_AVM_EVENT)
-    int ret = 0;
-    if(pw_remote_source.kthread) {
-        return ret;
-    }
-    init_waitqueue_head(&pw_remote_source.wait_queue);
-	pw_remote_source.kthread = kthread_run(remote_source_thread, (void *) &pw_remote_source, "pm_remote");
-	BUG_ON((pw_remote_source.kthread == NULL) || IS_ERR((void *)pw_remote_source.kthread));
-    return ret;
-#else/*--- #if defined(CONFIG_AVM_EVENT) ---*/
-    return -1;
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_EVENT) ---*/
-}
 #ifdef CONFIG_AVM_POWER_MODULE
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void avm_power_remote_source_exit(void) {
+    if(pw_remote_source.kthread) {
+        kthread_stop((struct task_struct *)pw_remote_source.kthread);
+    }
     if(pw_remote_source.remote_event_handle) {
         avm_event_source_release(pw_remote_source.remote_event_handle);
         pw_remote_source.remote_event_handle = NULL;
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void avm_power_temperature_remote_source_exit(void) {
-    if(pw_remote_source.kthread) {
-        kthread_stop((struct task_struct *)pw_remote_source.kthread);
     }
 }
 #endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
@@ -175,9 +152,9 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
     event->param.ressourceinfo.device     = device;
     event->param.ressourceinfo.power_rate = power_rate;
 
-    DBG_TRC("%s(remote)(%s, 0x%x)\n", __func__, pm_name_device(device), power_rate);
 #if defined(DEBUG_AVM_POWER)
-    /*--- dump_data(__func__, event, sizeof(*event)); ---*/
+    printk(KERN_WARNING "%s (remote)(0x%x,0x%x)\n", __func__, device, power_rate);
+    dump_data(__func__, event, sizeof(*event));
 #endif/*--- #if defined(DEBUG_AVM_POWER) ---*/
     return avm_event_source_trigger(pw_remote_source.remote_event_handle, avm_event_id_powermanagment_remote, sizeof(struct _avm_event_powermanagment_remote), event);
 #else
@@ -203,8 +180,7 @@ int PowerManagmentActivatePowerMode(char *powermode_name){
     event->remote_action = avm_event_powermanagment_activatepowermode;
     strncpy(event->param.powermode, powermode_name, sizeof(event->param.powermode));
 
-    DBG_TRC("%s(remote)(%s)\n", __func__, powermode_name);
-    return avm_event_source_trigger(pw_remote_source.remote_event_handle, avm_event_id_powermanagment_remote, sizeof(struct _avm_event_powermanagment_remote), event);
+    return avm_event_source_trigger(pw_remote_source.remote_event_handle , avm_event_id_powermanagment_remote, sizeof(struct _avm_event_powermanagment_remote), event);
 #else
     return -1;
 #endif/*--- #if defined(CONFIG_AVM_EVENT) ---*/

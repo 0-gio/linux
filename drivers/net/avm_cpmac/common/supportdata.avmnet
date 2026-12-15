@@ -19,11 +19,6 @@ if [ -e /proc/eth/wanmib ] ; then  cat /proc/eth/wanmib ; fi
 
 if [ -e /proc/eth/mib ] ; then  cat /proc/eth/mib ; fi
 
-if [ -e /proc/eth/htu ] ; then  
-    echo "IFX HTU DUMP:"
-    cat /proc/eth/htu 
-fi
-
 if [ -e /proc/driver/avmnet/swi_*/ppe_sessions ] ; then  
     echo "IFX PPA HW Sessions:"
     cat /proc/driver/avmnet/swi_*/ppe_sessions

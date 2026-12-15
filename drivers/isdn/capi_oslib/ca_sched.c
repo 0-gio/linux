@@ -59,17 +59,17 @@ void display_generic_stat(char *prefix, struct _generic_stat *pgstat, unsigned i
     signed long cnt;
     unsigned long flags;
 
-    pcmlink_ul_lock(&stat_lock, &flags);
+    spin_lock_irqsave(&stat_lock, flags);
     cnt = pgstat->cnt;
     if(cnt == 0) {
-        pcmlink_ul_unlock(&stat_lock, &flags);
+        spin_unlock_irqrestore(&stat_lock, flags);
         return;
     }
     memcpy(&gstat, pgstat, sizeof(gstat));
     if(reset) {
         pgstat->cnt = 0;
     }
-    pcmlink_ul_unlock(&stat_lock, &flags);
+    spin_unlock_irqrestore(&stat_lock, flags);
     printk("%s[%ld] min=%ld max=%ld avg=%ld %s\n", prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" : 
                                                                                                                    mode == 2 ? "usec" : "");
 }
@@ -140,18 +140,18 @@ void capi_oslib_trigger_scheduler(void) {
 #if defined(USE_TASKLETS)
 /*--- DEB_INFO("%s %p\n", __func__, p_scheduler_tasklet); ---*/
         if(p_scheduler_tasklet)
-            pcmlink_ul_tasklet_hi_schedule(p_scheduler_tasklet);
+            tasklet_hi_schedule(p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
         if(p_scheduler_workqueue)
-            pcmlink_ul_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
+            queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
         {
         struct _capi_scheduler *pcapi_sched = &capi_sched;
         pcapi_sched->trigger++;
         /*--- DBG_TRC("<trigger: %d>", pcapi_sched->trigger); ---*/
-        pcmlink_ul_wake_up_interruptible(&pcapi_sched->wait_queue);
+        wake_up_interruptible(&pcapi_sched->wait_queue);
         }
 #endif/*--- #if defined(USE_THREAD) ---*/
 }
@@ -161,7 +161,7 @@ void capi_oslib_trigger_scheduler(void) {
 void os_trigger_scheduler(void) {
 #if defined(OSLIB_STAT)
     if(trigger_cycle == 0) {
-        trigger_cycle = avm_get_cycles();
+        trigger_cycle = get_cycles();
     }
 #endif/*--- #if defined(OSLIB_STAT) ---*/
     /*--- DEB_TRACE("os_trigger_scheduler\n"); ---*/
@@ -316,10 +316,10 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
     complete_and_exit(&pcapi_sched->on_exit, 0 );
 #else/*--- #if defined(USE_THREAD) ---*/
 #if defined(OSLIB_STAT)
-    unsigned int act_cycles = avm_get_cycles();
+    unsigned int act_cycles = get_cycles();
 
     if(trigger_cycle) {
-        unsigned int trigger_diff = avm_get_cycles() - trigger_cycle;
+        unsigned int trigger_diff = get_cycles() - trigger_cycle;
         trigger_cycle = 0;
         generic_stat(&sched_trigger_latency, CLK_TO_USEC(trigger_diff));
     }
@@ -330,7 +330,7 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
     (void)(*capi_oslib_stack->cm_schedule)();
 
 #if defined(OSLIB_STAT)
-    generic_stat(&sched_consumption, CLK_TO_USEC(avm_get_cycles() - act_cycles));
+    generic_stat(&sched_consumption, CLK_TO_USEC(get_cycles() - act_cycles));
     schedstart_cycle = act_cycles;
     {
         static int last;

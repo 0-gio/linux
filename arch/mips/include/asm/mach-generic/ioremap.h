@@ -15,20 +15,19 @@
  * Allow physical addresses to be fixed up to help peripherals located
  * outside the low 32-bit range -- generic pass-through version.
  */
-static inline phys_t fixup_bigphys_addr(phys_t phys_addr,
-					phys_t size __maybe_unused)
+static inline phys_t fixup_bigphys_addr(phys_t phys_addr, phys_t size __attribute__ ((unused)))
 {
 	return phys_addr;
 }
 
-static inline void __iomem *plat_ioremap(phys_t offset __maybe_unused,
-					 unsigned long size __maybe_unused,
-					 unsigned long flags __maybe_unused)
+static inline void __iomem *plat_ioremap(phys_t offset __attribute__ ((unused)),
+                                         unsigned long size __attribute__ ((unused)),
+                                         unsigned long flags __attribute__ ((unused)))
 {
 	return NULL;
 }
 
-static inline int plat_iounmap(const volatile void __iomem *addr __maybe_unused)
+static inline int plat_iounmap(const volatile void __iomem *addr __attribute__ ((unused)))
 {
 	return 0;
 }

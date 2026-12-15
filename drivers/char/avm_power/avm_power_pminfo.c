@@ -298,29 +298,21 @@ static int pm_ressourceinfo_thread( void *data ) {
     unsigned int policy;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     int device, mWatt, norm_p, rate, normmwatt, usbmwatt;
-    int activ_ethports, i;
+    int init = 1, activ_ethports, i;
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     /*--- DEB_ERR("[avm_power]pm_ressourceinfo_thread: start\n"); ---*/
-#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-    pm_info->LastMessureTimeStamp = jiffies;
-    pm_info->ActTimeEntry = 0;
-#endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 	while (!kthread_should_stop()) {
         if(wait_event_interruptible( pm_info->wait_queue, pm_info->Changes)){
             break;
         }
-        pm_info->Changes--;
-#if defined(CONFIG_AVM_EVENT_20)
-        if(pm_info->cpurun_trigger) {
-            pm_info->cpurun_trigger = 0;
-            avmevent_cpu_run_notify(pm_info, avm_event_id_cpu_run);
-            if(pm_info->Changes == 0) {
-                continue;
-            }
-        }
-#endif/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
         pm_info->Changes = 0;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
+        if(init) {
+            /*--- Startphase ignorieren ---*/
+            init = 0;
+            pm_info->LastMessureTimeStamp = jiffies;
+            pm_info->ActTimeEntry = 0;
+        }
         pm_info->stat.act_temperature    = (signed char)avm_power_temperature();
         /*--- auf Grundlage der letzten Werte kummulierte Werte ermitteln ---*/
         pm_process_cum(pm_info);
@@ -393,33 +385,20 @@ static int pm_ressourceinfo_thread( void *data ) {
         }
         pm_info->stat.rate_usbhostact    = (unsigned char) usbmwatt;
         pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
-        pm_info->stat.rate_dvbcact       = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dvbc].power_rate);                /*--- aktueller Verbrauch DVBC Prozent ---*/
-    
-        normmwatt = PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_lte]);
-        if(normmwatt) {
-            int ltemwatt  = PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_lte]);
-            rate = (ltemwatt * 100) / normmwatt; /*--- aktueller Verbrauch LTE in Prozent ---*/
-            if(rate > 100)  {
-                rate = 100;
-            }
-        } else {
-            rate = 0;               
-        }
-        pm_info->stat.rate_lteact = rate; /*--- aktueller Verbrauch LTE in Prozent ---*/
+        pm_info->stat.rate_lteact        = PM_GET_NORM_MWATT(&pm_info->deviceinfo[powerdevice_lte]);                 /*--- aktueller Verbrauch LTE Prozent ---*/
+        pm_info->stat.rate_dvbcact       = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dvbc].power_rate);                 /*--- aktueller Verbrauch LTE Prozent ---*/
         avm_power_speedstep_mode();
         if(avm_power_disp_loadrate & 0x20) {
-            printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x LTE:%d(%d) DVBC:%d(%d) TEMP(%d, %d min %d max %d) want:%d\n",
-                 pm_info->stat.rate_sumact,     pm_info->stat.rate_sumcum,
-                 pm_info->stat.rate_systemact,  pm_info->stat.rate_systemcum, pm_info->stat.system_status,
-                 pm_info->stat.rate_dspact,     pm_info->stat.rate_dspcum,
-                 pm_info->stat.rate_wlanact,    pm_info->stat.rate_wlancum, pm_info->stat.wlan_devices, pm_info->stat.wlan_status,
-                 pm_info->stat.rate_ethact,     pm_info->stat.rate_ethcum, pm_info->stat.eth_status,
+            printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x TEMP(%d, %d min %d max %d) want:%d\n",
+                 pm_info->stat.rate_sumact,    pm_info->stat.rate_sumcum,
+                 pm_info->stat.rate_systemact, pm_info->stat.rate_systemcum, pm_info->stat.system_status,
+                 pm_info->stat.rate_dspact,    pm_info->stat.rate_dspcum,
+                 pm_info->stat.rate_wlanact,   pm_info->stat.rate_wlancum, pm_info->stat.wlan_devices, pm_info->stat.wlan_status,
+                 pm_info->stat.rate_ethact,    pm_info->stat.rate_ethcum, pm_info->stat.eth_status,
                  pm_info->stat.isdn_status,
-                 pm_info->stat.rate_abact,      pm_info->stat.rate_abcum,
-                 pm_info->stat.rate_dectact,    pm_info->stat.rate_dectcum,
+                 pm_info->stat.rate_abact,     pm_info->stat.rate_abcum,
+                 pm_info->stat.rate_dectact,   pm_info->stat.rate_dectcum,
                  pm_info->stat.rate_usbhostact, pm_info->stat.rate_usbhostcum, pm_info->stat.usb_status,
-                 pm_info->stat.rate_lteact,     pm_info->stat.rate_ltecum,
-                 pm_info->stat.rate_dvbcact,    pm_info->stat.rate_dvbccum,
                  pm_info->stat.act_temperature, pm_info->stat.avg_temperature, pm_info->stat.min_temperature, pm_info->stat.max_temperature,
                  avm_event_source_check_id(pm_info->event_handle, avm_event_id_pm_ressourceinfo_status)
               );

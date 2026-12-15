@@ -3,7 +3,6 @@
 #include <linux/string.h>
 #include <linux/slab.h>
 #include <linux/capi_oslib.h>
-#include <linux/pcmlink_ul.h>
 #include <asm/atomic.h>
 #include "debug.h"
 
@@ -118,9 +117,6 @@ void alloc_ref_print( void )
 void *_CA_MALLOC(unsigned int size, char *File __attribute__((unused)), unsigned int Line __attribute__((unused))) {
     void *rtn;
 
-    if(pcmlink_ul_assert_on_yield_context()) {
-        return NULL;
-    }
 #if defined(CHECK_ALLOC)
     rtn = (void *)kmalloc(size + 5 * sizeof(unsigned int), GFP_ATOMIC);
     if(rtn) {
@@ -154,9 +150,6 @@ EXPORT_SYMBOL(_CA_MALLOC);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void _CA_FREE(void *p, char *File __attribute__((unused)), unsigned int Line __attribute__((unused))) {
-    if(pcmlink_ul_assert_on_yield_context()) {
-        return;
-    }
 #if defined(CHECK_ALLOC)
     unsigned int size  = 0;
 
@@ -201,9 +194,6 @@ EXPORT_SYMBOL(_CA_FREE);
 void *CA_MALLOC(unsigned int size) {
     void *rtn;
 
-    if(pcmlink_ul_assert_on_yield_context()) {
-        return NULL;
-    }
     if( NULL != ( rtn = (void *)kmalloc(size, GFP_ATOMIC)))
     {
         memset(rtn, 0, size);
@@ -216,10 +206,6 @@ EXPORT_SYMBOL(CA_MALLOC);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void CA_FREE(void *p ) {
-
-    if(pcmlink_ul_assert_on_yield_context()) {
-        return;
-    }
     if(p) {
         kfree(p);
     }

@@ -23,11 +23,9 @@
 #include <linux/workqueue.h>
 #include <linux/fs.h>
 #include <linux/syscalls.h>
-#include <linux/export.h>
 #include <linux/ctype.h>
-#include <linux/memblock.h>
+#include <linux/lmb.h>
 #include <linux/of.h>
-#include <linux/slab.h>
 
 #include <asm/prom.h>
 
@@ -280,13 +278,13 @@ static void os_area_set_property(struct device_node *node,
 
 	if (tmp) {
 		pr_debug("%s:%d found %s\n", __func__, __LINE__, prop->name);
-		of_remove_property(node, tmp);
+		prom_remove_property(node, tmp);
 	}
 
-	result = of_add_property(node, prop);
+	result = prom_add_property(node, prop);
 
 	if (result)
-		pr_debug("%s:%d of_set_property failed\n", __func__,
+		pr_debug("%s:%d prom_set_property failed\n", __func__,
 			__LINE__);
 }
 
@@ -724,7 +722,7 @@ static void os_area_queue_work(void)
  * flash to a high address in the boot memory region and then puts that RAM
  * address and the byte count into the repository for retrieval by the guest.
  * We copy the data we want into a static variable and allow the memory setup
- * by the HV to be claimed by the memblock manager.
+ * by the HV to be claimed by the lmb manager.
  *
  * The os area mirror will not be available to a second stage kernel, and
  * the header verify will fail.  In this case, the saved_params values will

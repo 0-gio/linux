@@ -567,7 +567,6 @@ void capi_capicodec_timestamp(unsigned char *datain, unsigned char *dataout, uns
 }
 EXPORT_SYMBOL(capi_capicodec_timestamp);
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
-#define CAPIMSG_SIZE (sizeof(struct __attribute__ ((packed)) _capi_message))
 /*------------------------------------------------------------------------------------------*\
  * CapiTrace
 \*------------------------------------------------------------------------------------------*/
@@ -576,42 +575,37 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
     unsigned char *data;
     /*--- unsigned int data_length; ---*/
     struct _capi_oslib_open_data *open_data = (struct _capi_oslib_open_data *)filp->private_data;
-    struct __attribute__ ((packed)) _capi_message_header *header;
-#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
-    unsigned int rest_len;
-#endif/*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+    struct __attribute__ ((packed)) _capi_message_header *header = (struct __attribute__ ((packed)) _capi_message_header *)write_buffer;
+
+    /*--- DEB_INFO("[write]: write_length = %u *write_pos = 0x%LX, (%s)\n", write_length, *write_pos, current->comm); ---*/
+
     if(open_data->ApplId == 0) {
-        DEB_ERR("[write]%s not registered\n", current->comm);
+        DEB_ERR("[write] not registered\n");
         open_data->last_error = ERR_IllegalApplId;
         return -EIO;
     }
-    /*--- DEB_INFO("[write]%s write_length = %u *write_pos = 0x%LX\n", , current->comm, write_length, *write_pos); ---*/
-#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
-    /*--- DEB_ERR("[write]%s start write_length=%u\n", current->comm, write_length); ---*/
-    data          = open_data->put_message_buffer;
-    write_length -= copy_from_user(data, write_buffer, min(write_length, CAPIMSG_SIZE));
-    rest_len      = (write_length >  CAPIMSG_SIZE) ? write_length - CAPIMSG_SIZE : 0;
-#else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
-    data = (unsigned char *)write_buffer;
-    if(data == NULL) {
-        DEB_ERR("[write]%s wrong message buffer\n", current->comm);
-        open_data->last_error = ERR_OS_Resource;
-        return -EIO;
-    }
-#endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
-    header = (struct __attribute__ ((packed)) _capi_message_header *)data;
 
-    /*--- DEB_ERR("[write]%s msg readed write_length=%u rest_len=%u header-length=%u\n", current->comm, write_length, rest_len, copy_word_from_le_aligned((unsigned char *)&header->Length)); ---*/
     if(write_length < sizeof(struct __attribute__ ((packed)) _capi_message_header)) {
-        DEB_ERR("[write]%s write_lengh < %u\n", current->comm, sizeof(struct __attribute__ ((packed)) _capi_message_header));
+        DEB_ERR("%s: capi_oslib_write: write_lengh < %u\n", "capi_oslib_write", sizeof(struct __attribute__ ((packed)) _capi_message_header));
         open_data->last_error = ERR_IllegalMessage;
         return -EIO;
     }
-    if(sizeof(*header) != 8) {
-        DEB_ERR("[write]%s capi header should be %d is %d\n", current->comm, 8, sizeof(*header));
+    if(sizeof(*header) != 8)
+        DEB_ERR("[header] capi header should be %d is %d\n", 8, sizeof(*header));
+
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
+    write_length -= copy_from_user(open_data->put_message_buffer, write_buffer, min(write_length, MAX_CAPI_MESSAGE_SIZE));
+    data = open_data->put_message_buffer;
+#else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+    data = (unsigned char *)write_buffer;
+#endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+    if(data == NULL) {
+        DEB_ERR("[write] wrong message buffer\n");
+        open_data->last_error = ERR_OS_Resource;
+        return -EIO;
     }
     if(down_interruptible(&capi_oslib_sema)) {
-        DEB_ERR("[write]%s down_interruptible() failed\n", current->comm);
+        DEB_ERR("%s down_interruptible() failed\n", "capi_oslib_write");
         open_data->last_error = ERR_OS_Resource;
         return -ERESTARTSYS;
     }
@@ -621,7 +615,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
     \*--------------------------------------------------------------------------------------*/
     copy_word_to_le_unaligned((unsigned char *)&(header->ApplId), open_data->ApplId);
 
-    /*--- DEB_INFO("[write]%s %s\n", current->comm, CAPI_MESSAGE_NAME(header->Command, header->SubCommand)); ---*/
+    /*--- DEB_INFO("[write] %s\n", CAPI_MESSAGE_NAME(header->Command, header->SubCommand)); ---*/
 
     if(open_data->mode == SOURCE_PTR_CAPI)
         capi_oslib_map_addr(open_data, (void *)data);
@@ -631,19 +625,24 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
             unsigned int b3datalen = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen);
             unsigned char *b3data = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(open_data->mode, open_data->ApplId, copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
             if(b3data == NULL) {
-                DEB_ERR("[write]%s  data b3 buffer overflow\n", current->comm);
+                DEB_ERR("[write] data b3 buffer overflow\n");
                 open_data->last_error = ERR_QueueFull;
                 up(&capi_oslib_sema);
                 return -EIO;
             }
-            if(b3datalen > open_data->AllocB3BlockSize) {
-                DEB_ERR("[write]%s data b3 buffer too small\n", current->comm);
+#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
+            if(b3datalen > sizeof(open_data->put_message_buffer) - copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length) )
+#else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+            if(b3datalen > open_data->AllocB3BlockSize)
+#endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
+            {
+                DEB_ERR("[write] data b3 buffer too small\n");
                 open_data->last_error = ERR_MessageLost;
                 up(&capi_oslib_sema);
                 return -EIO;
             }
-            if (copy_from_user(b3data, write_buffer + copy_word_from_le_aligned((unsigned char *)&header->Length), b3datalen)) {
-                DEB_ERR("[write]%s copy_from_user failed\n", current->comm);
+            if (copy_from_user(b3data, data + copy_word_from_le_aligned((unsigned char *)&header->Length), b3datalen)) {
+                DEB_ERR("[write] copy_from_user failed\n");
                 open_data->last_error = ERR_MessageLost;
                 up(&capi_oslib_sema);
                 return -EIO;
@@ -652,38 +651,17 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
             /*--- capi_generate_timestamp(0x20 + (open_data->ApplId & 0x1F), b3data, b3datalen); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
             copy_dword_to_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Data, (unsigned int)b3data);
-#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
-            rest_len = 0;
-#endif/*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
             /*--- DEB_INFO("[b3_req] len=%u h=0x%x\n", b3datalen, C->capi_message_part.data_b3_req.Handle); ---*/
         /*--- } else if(CA_IS_DATA_B3_RESP(data)) { ---*/
             /*--- DEB_INFO("[b3_resp] h=0x%x\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_resp.Handle)); ---*/
         }
     }
-#if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
-    if(rest_len) {
-        /*--- DEB_ERR("[write]%s restlen exist %u CAPIMSG_SIZE=%u\n", current->comm, rest_len, CAPIMSG_SIZE); ---*/
-        if(rest_len < sizeof(open_data->put_message_buffer) - CAPIMSG_SIZE) {
-            if (copy_from_user(data + CAPIMSG_SIZE, write_buffer + CAPIMSG_SIZE, rest_len)) {
-                DEB_ERR("[write]%s copy_from_user failed\n", current->comm);
-                open_data->last_error = ERR_MessageLost;
-                up(&capi_oslib_sema);
-                return -EIO;
-            }
-        } else {
-            DEB_ERR("[write]%s buffer to small %u\n", current->comm, rest_len);
-            open_data->last_error = ERR_MessageLost;
-            up(&capi_oslib_sema);
-            return -EIO;
-        }
-    }
-#endif/*--- #endif ---*//*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
     status = LOCAL_CAPI_PUT_MESSAGE(open_data->mode, open_data->ApplId, (unsigned char *)data);
 
     up(&capi_oslib_sema);
 
     if(status) {
-        DEB_ERR("[write]%s CAPI_PUT_MESSAGE failed error 0x%x\n", current->comm, status);
+        DEB_ERR("CAPI_PUT_MESSAGE failed error 0x%x\n", status);
         open_data->last_error = status;
         return -EIO;
     }
@@ -707,14 +685,14 @@ static ssize_t capi_oslib_read(struct file *filp, char *read_buffer, size_t max_
     /*--- DEB_INFO("capi_oslib_read: (%s)\n", current->comm); ---*/
 
     if(open_data->ApplId == 0) {
-        DEB_ERR("[read]%s not registered\n", current->comm);
-        return capi_oslib_dump_open_data(filp, rx_buffer, max_read_length, read_pos);
+        DEB_ERR("[read] not registered\n");
+        return capi_oslib_dump_open_data(filp, read_buffer, max_read_length, read_pos);
         /*--- return -EFAULT; ---*/
     }
 
 capi_oslib_read_retry:
     if(down_interruptible(&capi_oslib_sema)) {
-        DEB_ERR("[read]%s down_interruptible() failed\n", current->comm);
+        DEB_ERR("[read] down_interruptible() failed\n");
         return -ERESTARTSYS;
     }
     /*--------------------------------------------------------------------------------------*\
@@ -746,11 +724,10 @@ capi_oslib_read_retry:
                     if(rx_buffer_length + datalen <= max_read_length) 
 #endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
                     {
-                        /*--- DEB_ERR("[read]%s rx_buffer_length=%u datalen=%u max_read_length=%u\n", current->comm, rx_buffer_length, datalen, max_read_length); ---*/
                         memcpy(rx_buffer + rx_buffer_length, data, datalen);
                         rx_buffer_length += datalen;
                     } else {
-                        DEB_ERR("[read]%s buffer too short: rx_buffer_length=%u datalen=%u max_read_length=%u\n", current->comm, rx_buffer_length, datalen, max_read_length);
+                        DEB_ERR("[read] buffer too short\n");
                         open_data->last_error = ERR_MessageToSmall;
                         up(&capi_oslib_sema);
                         return -EIO;
@@ -775,11 +752,11 @@ capi_oslib_read_retry:
         /*--- DEB_INFO("[read] rx_buffer_length = %u *read_pos = %Lu\n", rx_buffer_length, *read_pos); ---*/
         copy_length = rx_buffer_length;
         if(copy_length > max_read_length) {
-            DEB_ERR("[read]%s read buffer too small\n", current->comm);
+            DEB_ERR("read_buffer to small\n");
             copy_length = max_read_length;
         }
     /*--------------------------------------------------------------------------------------*\
-     * sind wir blockierend, nein
+     * sind wir bloekierend, nein
     \*--------------------------------------------------------------------------------------*/
     } else if(filp->f_flags & O_NONBLOCK) {
         up(&capi_oslib_sema);
@@ -791,27 +768,27 @@ capi_oslib_read_retry:
     /*--- } ---*/
         return -EAGAIN;
     /*--------------------------------------------------------------------------------------*\
-     * sind wir blockierend, ja
+     * sind wir bloekierend, ja
     \*--------------------------------------------------------------------------------------*/
     } else {
         up(&capi_oslib_sema);
-        DEB_INFO("[read]%s sleep on\n", current->comm);
+        DEB_INFO("[read] sleep on\n");
         if(wait_event_interruptible(open_data->wait_queue, 
                     open_data->read_pipe->WritePos == open_data->read_pipe->ReadPos)) {
-            DEB_INFO("[read]%s handle released\n", current->comm);
+            DEB_INFO("[%s] handle released\n", "capi_oslib_read");
             return -ERESTARTSYS;
         }
 #if defined(CAPIOSLIB_CHECK_LATENCY)
         /*--- capi_check_latency(open_data->ApplId & 0x3F, (char *)__func__, 0); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
-        DEB_INFO("[read]%s wake up\n", current->comm);
+        DEB_INFO("[read] wake up\n");
         goto capi_oslib_read_retry;
     }
 
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
     if(copy_to_user(read_buffer, rx_buffer, copy_length)) {
         up(&capi_oslib_sema);
-        DEB_ERR("[read]%s copy_to_user failed\n", current->comm);
+        DEB_ERR("%s: capi_read: copy_to_user failed\n", "capi_oslib_read");
         return -EFAULT;
     }
 #endif /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
@@ -826,7 +803,7 @@ static int capi_oslib_capi_register(struct _capi_oslib_open_data *open_data, uns
     unsigned int status;
 
     if(open_data->ApplId) {
-        DEB_ERR("[register]%s already registered (ApplId=%u) !\n", current->comm, open_data->ApplId);
+        DEB_ERR("already registered (ApplId=%u) !\n", open_data->ApplId);
         return ERR_ResourceError;
     }
 reregister:

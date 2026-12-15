@@ -17,7 +17,6 @@ int avmnet_phy_plc_reg_write(avmnet_module_t *this, unsigned int addr, unsigned 
 
 int avmnet_phy_plc_lock(avmnet_module_t *this);
 void avmnet_phy_plc_unlock(avmnet_module_t *this);
-int avmnet_phy_plc_trylock(avmnet_module_t *this);
 void avmnet_phy_plc_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_phy_plc_poll(avmnet_module_t *this);
 int avmnet_phy_plc_setup_irq(avmnet_module_t *this, unsigned int on);

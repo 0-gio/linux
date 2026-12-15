@@ -40,6 +40,7 @@ int ifx_ppa_eth_stop(struct net_device *);
 int ifx_ppa_eth_hard_start_xmit(struct sk_buff *, struct net_device *);
 int ifx_ppa_eth_hard_start_xmit_e5(struct sk_buff *, struct net_device *);
 int ifx_ppa_eth_qos_hard_start_xmit(struct sk_buff *, struct net_device *);
+int ifx_ppa_eth_set_mac_address(struct net_device *, void *);
 int ifx_ppa_eth_ioctl(struct net_device *, struct ifreq *, int);
 void ifx_ppa_eth_tx_timeout(struct net_device *);
 void ifx_ppa_eth_tx_timeout_e5(struct net_device *dev);
@@ -50,10 +51,6 @@ int ifx_ppa_ptm_init(struct net_device *dev);
 
 int ppe_eth_init(void);
 void ifx_ppa_setup_priv(avmnet_device_t *);
-
-void ifx_ppa_eth_tx_timeout_HW223(struct net_device *);
-int ifx_ppa_eth_hard_start_xmit_HW223(struct sk_buff *, struct net_device *);
-void hw223_late_init(avmnet_device_t *avm_dev);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -82,7 +79,6 @@ int avmnet_swi_7port_reg_write(avmnet_module_t *this, unsigned int addr, unsigne
                                 unsigned int val);
 int avmnet_swi_7port_lock(avmnet_module_t *this);
 void avmnet_swi_7port_unlock(avmnet_module_t *this);
-int avmnet_swi_7port_trylock(avmnet_module_t *this);
 void avmnet_swi_7port_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_swi_7port_poll(avmnet_module_t *this);
 int avmnet_swi_7port_setup_irq(avmnet_module_t *this, unsigned int on);
@@ -97,6 +93,7 @@ struct net_device_stats *avmnet_swi_7port_get_net_device_stats(struct net_device
 
 struct avmnet_swi_7port_context
 {
+    struct semaphore mutex;
     int num_avm_devices;
     avmnet_device_t **avm_devices;
     int suspend_cnt;
@@ -121,7 +118,6 @@ struct avmnet_7port_pce_session
     struct pce_7port_pa_port egress[AVM_PA_MAX_EGRESS];
     IFX_FLOW_PCE_rule_t pce_rules[AVM_PA_MAX_EGRESS];
     unsigned int removed;
-    unsigned int last_report;
 };
 #endif
 

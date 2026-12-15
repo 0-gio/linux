@@ -104,18 +104,15 @@ int avmnet_mgmt_init(void) {
     AVMNET_INFO("[%s]\n", __FUNCTION__);
 
     if(0 != (ret = avmnet_mgmt_init_ports())) {
-        AVMNET_ERR("[%s] ERROR: avmnet_mgmt_init_ports failed\n", __func__);
         return ret;
     }
 
     if(0 != (ret = avmnet_links_event_init())) {
-        AVMNET_ERR("[%s] ERROR: avmnet_links_event_init failed\n", __func__);
         return ret;
     }
 
     ret = avmnet_power_init();
     if(ret) {
-        AVMNET_ERR("[%s] ERROR: avmnet_power_init failed\n", __func__);
         return ret;
     }
     return ret;

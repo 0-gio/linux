@@ -8,13 +8,17 @@
 #include <linux/if_vlan.h>
 #include <net/ip.h>
 #include <net/netlink.h>
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 #include <net/ipv6.h>
 #include <net/addrconf.h>
 #endif
 
 #include "br_private.h"
-
+/* +++
+ * AVM: this is only used for user space commnuication via netlink. No box running
+ * 2.6.32 will have corresponding user space so this is unused
+ */
+#ifdef AVM_MDB_ENABLE
 static int br_rports_fill_info(struct sk_buff *skb, struct netlink_callback *cb,
 			       struct net_device *dev)
 {
@@ -29,7 +33,7 @@ static int br_rports_fill_info(struct sk_buff *skb, struct netlink_callback *cb,
 	if (nest == NULL)
 		return -EMSGSIZE;
 
-	hlist_for_each_entry_rcu(p, &br->router_list, rlist) {
+	hlist_for_each_entry_rcu_v3_15(p, &br->router_list, rlist) {
 		if (p && nla_put_u32(skb, MDBA_ROUTER_PORT, p->dev->ifindex))
 			goto fail;
 	}
@@ -67,7 +71,7 @@ static int br_mdb_fill_info(struct sk_buff *skb, struct netlink_callback *cb,
 		struct net_bridge_port_group __rcu **pp;
 		struct net_bridge_port *port;
 
-		hlist_for_each_entry_rcu(mp, &mdb->mhash[i], hlist[mdb->ver]) {
+		hlist_for_each_entry_rcu_v3_15(mp, &mdb->mhash[i], hlist[mdb->ver]) {
 			if (idx < s_idx)
 				goto skip;
 
@@ -88,7 +92,7 @@ static int br_mdb_fill_info(struct sk_buff *skb, struct netlink_callback *cb,
 					e.state = p->state;
 					if (p->addr.proto == htons(ETH_P_IP))
 						e.addr.u.ip4 = p->addr.u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 					if (p->addr.proto == htons(ETH_P_IPV6))
 						e.addr.u.ip6 = p->addr.u.ip6;
 #endif
@@ -123,8 +127,10 @@ static int br_mdb_dump(struct sk_buff *skb, struct netlink_callback *cb)
 
 	rcu_read_lock();
 
+#if 0
 	/* In theory this could be wrapped to 0... */
 	cb->seq = net->dev_base_seq + br_mdb_rehash_seq;
+#endif
 
 	for_each_netdev_rcu(net, dev) {
 		if (dev->priv_flags & IFF_EBRIDGE) {
@@ -133,7 +139,16 @@ static int br_mdb_dump(struct sk_buff *skb, struct netlink_callback *cb)
 			if (idx < s_idx)
 				goto skip;
 
+#if 0
+/*
+ * AVM: pid was renamed to port id, around v3.6
+ *
+ * commit: 15e473046cb6e5d18a4d0057e61d76315230382b
+ */
 			nlh = nlmsg_put(skb, NETLINK_CB(cb->skb).portid,
+#else
+			nlh = nlmsg_put(skb, NETLINK_CB(cb->skb).pid,
+#endif
 					cb->nlh->nlmsg_seq, RTM_GETMDB,
 					sizeof(*bpm), NLM_F_MULTI);
 			if (nlh == NULL)
@@ -217,7 +232,16 @@ static void __br_mdb_notify(struct net_device *dev, struct br_mdb_entry *entry,
 	if (!skb)
 		goto errout;
 
+#if 0
+	/* AVM: NTF_SELF does not exist, but is not used by nlmsg_populate_mdb_fill() anyway
+	 *
+	 * NTF_SELF is introduced by 77162022ab26a1f99d3af30c03760a76f86e193d which is not
+	 * backported
+	 * */
 	err = nlmsg_populate_mdb_fill(skb, dev, entry, 0, 0, type, NTF_SELF);
+#else
+	err = nlmsg_populate_mdb_fill(skb, dev, entry, 0, 0, type, 0);
+#endif
 	if (err < 0) {
 		kfree_skb(skb);
 		goto errout;
@@ -238,7 +262,7 @@ void br_mdb_notify(struct net_device *dev, struct net_bridge_port *port,
 	entry.ifindex = port->dev->ifindex;
 	entry.addr.proto = group->proto;
 	entry.addr.u.ip4 = group->u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	entry.addr.u.ip6 = group->u.ip6;
 #endif
 	__br_mdb_notify(dev, &entry, type);
@@ -254,7 +278,7 @@ static bool is_valid_mdb_entry(struct br_mdb_entry *entry)
 			return false;
 		if (ipv4_is_local_multicast(entry->addr.u.ip4))
 			return false;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	} else if (entry->addr.proto == htons(ETH_P_IPV6)) {
 		if (ipv6_addr_is_ll_all_nodes(&entry->addr.u.ip6))
 			return false;
@@ -374,7 +398,7 @@ static int __br_mdb_add(struct net *net, struct net_bridge *br,
 	ip.proto = entry->addr.proto;
 	if (ip.proto == htons(ETH_P_IP))
 		ip.u.ip4 = entry->addr.u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	else
 		ip.u.ip6 = entry->addr.u.ip6;
 #endif
@@ -389,7 +413,7 @@ static int __br_mdb_add(struct net *net, struct net_bridge *br,
 	return ret;
 }
 
-static int br_mdb_add(struct sk_buff *skb, struct nlmsghdr *nlh)
+static int br_mdb_add(struct sk_buff *skb, struct nlmsghdr *nlh, void *arg)
 {
 	struct net *net = sock_net(skb->sk);
 	struct br_mdb_entry *entry;
@@ -428,13 +452,13 @@ static int __br_mdb_del(struct net *net, struct net_bridge *br, struct br_mdb_en
 
 	ip.proto = entry->addr.proto;
 	if (ip.proto == htons(ETH_P_IP)) {
-		if (timer_pending(&br->ip4_other_query.timer))
+		if (timer_pending(&br->ip4_querier.timer))
 			return -EBUSY;
 
 		ip.u.ip4 = entry->addr.u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	} else {
-		if (timer_pending(&br->ip6_other_query.timer))
+		if (timer_pending(&br->ip6_querier.timer))
 			return -EBUSY;
 
 		ip.u.ip6 = entry->addr.u.ip6;
@@ -476,7 +500,7 @@ unlock:
 	return err;
 }
 
-static int br_mdb_del(struct sk_buff *skb, struct nlmsghdr *nlh)
+static int br_mdb_del(struct sk_buff *skb, struct nlmsghdr *nlh, void *arg)
 {
 	struct net *net = sock_net(skb->sk);
 	struct net_device *dev;
@@ -498,9 +522,19 @@ static int br_mdb_del(struct sk_buff *skb, struct nlmsghdr *nlh)
 
 void br_mdb_init(void)
 {
+#if 0
+	/* AVM rtnl_calcit_func parameter not present in2 2.6.32, not used anyway
+	 *
+	 * Introduced by c7ac8679bec9397afe8918f788cbcef88c38da54, around v3.0
+	 */
 	rtnl_register(PF_BRIDGE, RTM_GETMDB, NULL, br_mdb_dump, NULL);
 	rtnl_register(PF_BRIDGE, RTM_NEWMDB, br_mdb_add, NULL, NULL);
 	rtnl_register(PF_BRIDGE, RTM_DELMDB, br_mdb_del, NULL, NULL);
+#else
+	rtnl_register(PF_BRIDGE, RTM_GETMDB, NULL, br_mdb_dump);
+	rtnl_register(PF_BRIDGE, RTM_NEWMDB, br_mdb_add, NULL);
+	rtnl_register(PF_BRIDGE, RTM_DELMDB, br_mdb_del, NULL);
+#endif
 }
 
 void br_mdb_uninit(void)
@@ -509,3 +543,5 @@ void br_mdb_uninit(void)
 	rtnl_unregister(PF_BRIDGE, RTM_NEWMDB);
 	rtnl_unregister(PF_BRIDGE, RTM_DELMDB);
 }
+
+#endif

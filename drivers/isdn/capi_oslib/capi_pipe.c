@@ -43,7 +43,6 @@ int Capi_Receive_From_Pipe(struct capi_pipe *P, unsigned char *RxBuffer, unsigne
     unsigned int ReadPos;
 
 
-    pcmlink_ul_assert_on_yield_context();
     *received = 0;
     if(P->delete_pending) {
         printk("%s: delete_pending\n", __func__);
@@ -145,8 +144,6 @@ Capi_Receive_From_Pipe_restart:
 \*------------------------------------------------------------------------------------------*/
 int Capi_Send_To_Pipe(struct capi_pipe *P, unsigned char *TxBuffer, unsigned int TxBufferLen, unsigned int Suspend) {
     unsigned int WritePos;
-
-    pcmlink_ul_assert_on_yield_context();
 
     if(P->delete_pending) {
         return CAPI_PIPE_DELETED;

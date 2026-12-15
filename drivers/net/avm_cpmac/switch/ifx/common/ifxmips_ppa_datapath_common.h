@@ -152,8 +152,6 @@ static void proc_powersaving_output(struct seq_file *m, void *private_data __may
 static void proc_dsl_rx_bytes_output(struct seq_file *m, void *private_data __maybe_unused);
 static void proc_dsl_tx_bytes_output(struct seq_file *m, void *private_data __maybe_unused);
 
-static void proc_dsl_rx_pdus_output(struct seq_file *m, void *private_data __maybe_unused);
-static void proc_dsl_tx_pdus_output(struct seq_file *m, void *private_data __maybe_unused);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -310,8 +308,6 @@ static struct simple_proc_file simple_proc_array[] = {
 
    { "eth/dsl_rx_bytes", NULL, proc_dsl_rx_bytes_output, NULL, ENABLE_THIS_PROC_FILE },
    { "eth/dsl_tx_bytes", NULL, proc_dsl_tx_bytes_output, NULL, ENABLE_THIS_PROC_FILE },
-   { "eth/dsl_rx_pdus", NULL, proc_dsl_rx_pdus_output, NULL, ENABLE_THIS_PROC_FILE },
-   { "eth/dsl_tx_pdus", NULL, proc_dsl_tx_pdus_output, NULL, ENABLE_THIS_PROC_FILE },
    {}
 };
 
@@ -4660,7 +4656,6 @@ static void proc_qos_output(struct seq_file *m, void *private_data __maybe_unuse
 
     volatile struct wtx_qos_q_desc_cfg qos_q_desc_cfg;
     unsigned int portid;
-    int global_shapers, gs;
 
     __sync();
 
@@ -4687,7 +4682,7 @@ static void proc_qos_output(struct seq_file *m, void *private_data __maybe_unuse
             else
                 portid = ~0;
 
-            seq_printf(m, "\n     Cfg:    T     R     S -->  Bit-rate(kbps)      Weight --> Level       Address       d/w      tick_cnt   b/S\n");
+            seq_printf(m, "\n  Cfg :    T     R     S -->  Bit-rate(kbps)      Weight --> Level       Address       d/w      tick_cnt   b/S\n");
             for ( i = 0; i < 8; i++ )
             {
 #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
@@ -4708,32 +4703,21 @@ static void proc_qos_output(struct seq_file *m, void *private_data __maybe_unuse
 #endif //  #ifdef CONFIG_IFX_PPA_QOS_WFQ
                 qos_cfg = *WTX_EG_Q_SHAPING_CFG(i);
 
-                seq_printf(m, "\n    Q %2u:  %03u  %05u  %05u   %07u            %08u   %03u        @0x%p   %08u    %03u     %05u\n", i, qos_cfg.t, qos_cfg.r, qos_cfg.s, rate_cfg.rate_in_kbps, qos_cfg.w, wfq_cfg.weight_level, WTX_EG_Q_SHAPING_CFG(i), qos_cfg.d, qos_cfg.tick_cnt, qos_cfg.b);
+                seq_printf(m, "\n      %2u:  %03u  %05u  %05u   %07u            %08u   %03u        @0x%p   %08u    %03u     %05u\n", i, qos_cfg.t, qos_cfg.r, qos_cfg.s, rate_cfg.rate_in_kbps, qos_cfg.w, wfq_cfg.weight_level, WTX_EG_Q_SHAPING_CFG(i), qos_cfg.d, qos_cfg.tick_cnt, qos_cfg.b);
             }
 
-            //  PTM WAN mode has 4 port based rate shaping, while ETH WAN mode has one.
-	    if (portid < 2)
-		    global_shapers = 1;
-	    else if (portid == 7)
-		    global_shapers = 4;
-	    else
-		    global_shapers = 0;
+            if ( portid < 2 )
+            {
 
-
-
-            for(gs = 0; gs < global_shapers; gs++) {
+               //  PTM WAN mode has 4 port based rate shaping, while ETH WAN mode has one.
   #ifdef CONFIG_IFX_PPA_QOS_RATE_SHAPING
                 rate_cfg.portid  = portid;
-                rate_cfg.queueid = (portid==7)?(~gs):i;
+                rate_cfg.queueid = i;
                 ifx_ppa_drv_hal_generic_hook(PPA_GENERIC_HAL_GET_QOS_RATE_SHAPING_CFG, &rate_cfg, 0);
   #endif
-                qos_cfg = *WTX_EG_Q_PORT_SHAPING_CFG(gs);
+                qos_cfg = *WTX_EG_Q_PORT_SHAPING_CFG(0);
 
-	    if (gs == 0)
-                seq_printf(m, "\n Global_Shapers:\n");
-
-                seq_printf(m, "\n    S %2u:  %03u  %05u  %05u   %07u                                  @0x%p   %08u    %03u     %05u\n", gs,
-			   qos_cfg.t, qos_cfg.r, qos_cfg.s, rate_cfg.rate_in_kbps, WTX_EG_Q_PORT_SHAPING_CFG(gs), qos_cfg.d, qos_cfg.tick_cnt, qos_cfg.b);
+                seq_printf(m, "\n    port:  %03u  %05u  %05u   %07u                                  @0x%p   %08u    %03u     %05u\n", qos_cfg.t, qos_cfg.r, qos_cfg.s, rate_cfg.rate_in_kbps, WTX_EG_Q_PORT_SHAPING_CFG(0), qos_cfg.d, qos_cfg.tick_cnt, qos_cfg.b);
             }
         }
 
@@ -5317,9 +5301,9 @@ static int proc_powersaving_input(char *line, void *data __maybe_unused) {
 \*------------------------------------------------------------------------------------------*/
 
 static void proc_dsl_rx_bytes_output(struct seq_file *m, void *private_data __maybe_unused){
-	unsigned int rx_bytes = 0;
+   unsigned int rx_bytes = 0;
 #if defined(PTM_DATAPATH)
-	rx_bytes = WAN_RX_MIB_TABLE(PTM_DEFAULT_DEV)->wrx_total_bytes;
+   rx_bytes = WAN_RX_MIB_TABLE(PTM_DEFAULT_DEV)->wrx_total_bytes;
 #elif defined(ATM_DATAPATH)
 	rx_bytes = DSL_WAN_MIB_TABLE->wrx_total_byte;
 #endif
@@ -5327,78 +5311,47 @@ static void proc_dsl_rx_bytes_output(struct seq_file *m, void *private_data __ma
 }
 
 static void proc_dsl_tx_bytes_output(struct seq_file *m, void *private_data __maybe_unused){
-	unsigned int sum_queues_tx_bytes = 0;
+   unsigned int sum_queues_tx_bytes = 0;
 #if defined(PTM_DATAPATH)
-	unsigned int i;
-	for ( i = 0; i < 8; i++ ) {
-		sum_queues_tx_bytes += (WAN_TX_MIB_TABLE(i)->wtx_total_bytes);
-	}
+   unsigned int i;
+   for ( i = 0; i < 8; i++ ) {
+      sum_queues_tx_bytes += (WAN_TX_MIB_TABLE(i)->wtx_total_bytes);
+   }
 #elif defined(ATM_DATAPATH)
 	sum_queues_tx_bytes = DSL_WAN_MIB_TABLE->wtx_total_byte;
 #endif
-	seq_printf(m, "%u\n", sum_queues_tx_bytes);
+   seq_printf(m, "%u\n", sum_queues_tx_bytes);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static void proc_dsl_rx_pdus_output(struct seq_file *m, void *private_data __maybe_unused){
-	unsigned int rx_pdu = 0;
-#if defined(PTM_DATAPATH)
-	int i= 0;
-	volatile unsigned int *wrx_total_pdu[4]         = {DREG_AR_AIIDLE_CNT0,  DREG_AR_HEC_CNT0,    DREG_AR_AIIDLE_CNT1, DREG_AR_HEC_CNT1};
-	for ( i = 0; i < 4; i++ ) {
-		rx_pdu += ( IFX_REG_R32(wrx_total_pdu[i]) - last_wrx_total_pdu[PPE_ID][i]);
-	}
-#elif defined(ATM_DATAPATH)
-	rx_pdu = DSL_WAN_MIB_TABLE->wrx_correct_pdu;
-#endif
-	seq_printf(m, "%u\n", rx_pdu);
-}
-
-static void proc_dsl_tx_pdus_output(struct seq_file *m, void *private_data __maybe_unused){
-	unsigned int sum_queues_tx_pdu = 0;
-#if defined(PTM_DATAPATH)
-	unsigned int i;
-	for ( i = 0; i < 8; i++ ) {
-		sum_queues_tx_pdu += (WAN_TX_MIB_TABLE(i)->wtx_total_pdu);
-	}
-#elif defined(ATM_DATAPATH)
-	sum_queues_tx_pdu = DSL_WAN_MIB_TABLE->wtx_total_pdu;
-#endif
-	seq_printf(m, "%u\n", sum_queues_tx_pdu);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 #ifdef PTM_DATAPATH
 
 static void proc_status_output(struct seq_file *m, void *private_data __maybe_unused){
 
-	char *dsl_bonding_str[] = {"non-bonding", "onchip bonding", "offchip bonding"};
-	unsigned int i;
+    char *dsl_bonding_str[] = {"non-bonding", "onchip bonding", "offchip bonding"};
+    unsigned int i;
 
-	seq_printf(m,  "DSL Bonding Capability: %s\n", dsl_bonding_str[g_dsl_bonding]);
-	if ( g_dsl_bonding)
-	{
-		seq_printf(m,  BOND_CONF->bond_mode == L1_PTM_TC_BOND_MODE ? "Bonding Mode: PTM TC\n" : "Bonding Mode: ETH Trunk\n");
-	}
-	seq_printf(m,  "Upstream Data Rate:  ");
-	for ( i = 0; i < NUM_ENTITY(g_datarate_us); i++ )
-		seq_printf(m,  "\t%d", g_datarate_us[i]);
-	seq_printf(m,  "\n");
-	seq_printf(m,  "Downstream Data Rate:");
-	for ( i = 0; i < NUM_ENTITY(g_datarate_ds); i++ )
-		seq_printf(m,  "\t%d", g_datarate_ds[i]);
-	seq_printf(m,  "\n");
-	seq_printf(m,  "User Specified Max_Delay:");
-	for ( i = 0; i < NUM_ENTITY(g_max_delay); i++ )
-		seq_printf(m,  "\t%u", g_max_delay[i]);
-	seq_printf(m,  "\n");
+    seq_printf(m,  "DSL Bonding Capability: %s\n", dsl_bonding_str[g_dsl_bonding]);
+    if ( g_dsl_bonding)
+    {
+        seq_printf(m,  BOND_CONF->bond_mode == L1_PTM_TC_BOND_MODE ? "Bonding Mode: PTM TC\n" : "Bonding Mode: ETH Trunk\n");
+    }
+    seq_printf(m,  "Upstream Data Rate:  ");
+    for ( i = 0; i < NUM_ENTITY(g_datarate_us); i++ )
+        seq_printf(m,  "\t%d", g_datarate_us[i]);
+    seq_printf(m,  "\n");
+    seq_printf(m,  "Downstream Data Rate:");
+    for ( i = 0; i < NUM_ENTITY(g_datarate_ds); i++ )
+        seq_printf(m,  "\t%d", g_datarate_ds[i]);
+    seq_printf(m,  "\n");
+    seq_printf(m,  "User Specified Max_Delay:");
+    for ( i = 0; i < NUM_ENTITY(g_max_delay); i++ )
+        seq_printf(m,  "\t%u", g_max_delay[i]);
+    seq_printf(m,  "\n");
 
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 
 static int proc_status_input(char *input_str, void *data __maybe_unused) {
     char *p1, *p2;
@@ -6167,245 +6120,10 @@ static INLINE void __free_skb_clear_dataptr(unsigned int dataptr, const char *fu
     return;
 }
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-#if defined(DATAPATH_7PORT)
-/*
- * dma u. directpath Routinen unterscheiden sich auf dem AR9 
- */
 
-static inline int dma_rx_int_handler(struct dma_device_info* dma_dev, int dma_chan_no)
-{
-    unsigned char* buf = NULL;
-    int len = 0;
-    struct sk_buff *skb = NULL;
-    struct softnet_data *queue;
-    unsigned long flags;
 
-    len = dma_device_read(dma_dev, &buf, (void**)&skb, dma_chan_no);
-
-    if(unlikely(skb == NULL)){
-        err( "%s[%d]: Can't restore the Packet !!!\n", __func__,__LINE__);
-        return 0;
-    }
-
-    dbg_dma( "[%s] dma_device_read len:%d, skb->len:%d\n",__func__,len, skb->len);
-
-    get_skb_from_dbg_pool(skb);
-
-    if(unlikely(g_stop_datapath)){
-        dbg("[%s]: datapath to be stopped, dropping skb.\n", __func__);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    if(unlikely((len > (skb->end - skb->data)) || (len < 64))){
-        err( "%s[%d]: Packet is too large/small (%d)!!!\n", __func__,__LINE__,len);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    /* do not remove CRC */
-    // len -= 4;
-    if(unlikely(len > (skb->end - skb->tail))){
-        err( "%s[%d]: len:%d end:%p tail:%p Err!!!\n", __func__, __LINE__, len, skb->end, skb->tail);
-        dev_kfree_skb_any(skb);
-        return 0;
-    }
-
-    skb_put(skb, len);
-
-    if(buf){
-        dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler", 0, dma_chan_no, 0, 0);
-    }
-
-    local_irq_save(flags);
-    queue = &__get_cpu_var(g_7port_eth_queue);
-
-    if(likely(queue->input_pkt_queue.qlen <= 1000)){
-        if(unlikely(queue->input_pkt_queue.qlen == 0)){
-            napi_schedule(&queue->backlog);
-        }
-
-        __skb_queue_tail(&queue->input_pkt_queue, skb);
-    } else {
-        dev_kfree_skb_any(skb);
-    }
-
-    local_irq_restore(flags);
-
-    return 0;
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-static int dma_int_handler(struct dma_device_info *dma_dev, int status, int chan_no) {
-	int ret = 0;
-	unsigned long sys_flag;
-
-	switch (status) {
-	case RCV_INT:
-		ret = dma_rx_int_handler(dma_dev, chan_no);
-		break;
-	case TX_BUF_FULL_INT:
-		if (chan_no == DMA_CHAN_NR_DEFAULT_CPU_TX) {
-			unsigned int dev_nr;
-			dbg("eth0/1 TX buffer full!");
-			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
-
-			for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
-				struct net_device *dev = g_eth_net_dev[dev_nr];
-				avmnet_netdev_priv_t *priv = netdev_priv(dev);
-				avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
-				avm_dev->flags |= AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
-				netif_stop_queue(dev);
-				AVMNET_DBG_TX_QUEUE_RATE("TX_BUF_FULL_INT stop device %s" ,dev->name);
-			}
-
-			if (g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]->control == IFX_DMA_CH_ON){
-				g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]
-					->enable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]);
-			}
-			spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
-
-		}
-#ifdef CONFIG_AVM_PA
-		else if (chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE) {
-			unsigned int i;
-			dbg("directpath TX (CPU->PPE) buffer full!");
-			// hier wird der Spinlock g_directpath_tx_spinlock bereits gehalten
-			//
-			// man kommt immer aus dem Kontext
-			// ppe_directpath_send->eth_xmit->dma_device_write 
-			if (!g_directpath_dma_full) {
-				g_directpath_dma_full = 1;
-				if (g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]->control == IFX_DMA_CH_ON){
-					g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]
-						->enable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]);
-				}
-				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
-					if ( ppa_virt_rx_devs[i] )
-						avm_pa_rx_channel_suspend( ppa_virt_rx_devs[i]->pid_handle );
-			}
-		}
-#endif /* CONFIG_AVM_PA */
-		else {
-			err( "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)", chan_no);
-		}
-		break;
-	case TRANSMIT_CPT_INT:
-		if (chan_no == DMA_CHAN_NR_DEFAULT_CPU_TX ) {
-			unsigned int dev_nr;
-			dbg("eth0/1 TX buffer released!");
-			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
-			g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]
-				->disable_irq(g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DEFAULT_CPU_TX]);
-
-			for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
-				struct net_device *dev = g_eth_net_dev[dev_nr];
-				avmnet_netdev_priv_t *priv = netdev_priv(dev);
-				avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
-				avm_dev->flags &= ~AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
-				netif_wake_queue( dev );
-				AVMNET_DBG_TX_QUEUE_RATE("TRANSMIT_CPT_INT wake device %s" ,dev->name);
-			}
-
-			spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
-		}
-#ifdef CONFIG_AVM_PA
-		else if (chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE) {
-			unsigned int i;
-			dbg("directpath TX (CPU->PPE) buffer released");
-			spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
-			if (g_directpath_dma_full) {
-				g_directpath_dma_full = 0;
-				g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]
-					->disable_irq( g_dma_device_ppe->tx_chan[DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE]);
-				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
-					if ( ppa_virt_rx_devs[i] )
-						avm_pa_rx_channel_resume( ppa_virt_rx_devs[i]->pid_handle );
-			}
-			spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-		}
-#endif /* CONFIG_AVM_PA */
-		else {
-			err(
-			    "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)",
-			    chan_no);
-		}
-		break;
-	default:
-		err("unkown DMA interrupt event - %d", status);
-	}
-
-	return ret;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-#ifdef CONFIG_AVM_PA
-static int ppe_directpath_send(uint32_t off, struct sk_buff *skb,
-		int32_t len __attribute__ ((unused)),
-		uint32_t flags __attribute__ ((unused))) {
-
-    unsigned long sys_flag;
-    uint32_t if_id = PPA_VDEV_ID(off);
-    int res = 0;
-
-    //  Careful, no any safety check here.
-    //  Parameters must be correct.
-
-    dbg_trace_ppa_data("directpath send if:%d", if_id);
-    if ( skb_headroom(skb) < sizeof(struct sw_eg_pkt_header) )
-    {
-        struct sk_buff *new_skb;
-
-        new_skb = alloc_skb_tx(skb->len + sizeof(struct sw_eg_pkt_header));
-        if ( !new_skb )
-        {
-            dev_kfree_skb_any(skb);
-            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
-            return -1;
-        }
-        else
-        {
-            skb_reserve(new_skb, sizeof(struct sw_eg_pkt_header));
-            skb_put(new_skb, skb->len);
-            memcpy(new_skb->data, skb->data, skb->len);
-            dev_kfree_skb_any(skb);
-            skb = new_skb;
-        }
-    }
-
-    spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
-    if (eth_xmit(skb, if_id /* dummy */, DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE, if_id /* spid */, 0 /* lowest priority */)) {
-        if ( ppa_virt_rx_devs[ off ] ){
-            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
-        }
-        res = -1;
-    } else {
-        res = 0;
-    }
-
-    spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
-    return res;
-}
-
-#else/* CONFIG_AVM_PA */
-
-static int ppe_directpath_send(uint32_t off __maybe_unused,
-			        struct sk_buff *skb __maybe_unused,
-				int32_t len __maybe_unused,
-				uint32_t flags __maybe_unused)
-{
-	BUG();
-	return 0;
-}
-#endif /* CONFIG_AVM_PA */
-
-#endif // defined(DATAPATH_7PORT)
 
 #endif // #ifndef _IFXMIPS_PPA_DATAPATH_COMMON

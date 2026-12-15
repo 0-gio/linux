@@ -115,7 +115,6 @@
 #include "ifxmips_ppa_datapath_fw_ar9_a5.h"
 
 #include <avmnet_config.h>
-#include "avmnet_debug.h"
 
 #include "../common/swi_ifx_common.h"
 #include "../common/ifx_ppa_datapath.h"
@@ -1552,7 +1551,7 @@ static int dma_alignment_eth_bad_count = 0;
  *  External Functions
  */
 extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
-#if defined(CONFIG_LTQ_OAM) || defined(CONFIG_LTQ_OAM_MODULE)
+#if defined(CONFIG_IFX_OAM) || defined(CONFIG_IFX_OAM_MODULE)
   extern void ifx_push_oam(unsigned char *);
 #else
   static inline void ifx_push_oam(unsigned char *dummy) {}
@@ -2680,21 +2679,8 @@ int ifx_ppa_eth_qos_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *d
     if ( g_stop_datapath != 0 )
         goto ETH_XMIT_DROP;
 
-    /*
-     * AVM/CBU: JZ-34572 Zero-padding for small packets
-     */
-    len = skb->len;
-    if (skb->len < ETH_MIN_TX_PACKET_LENGTH ){
-	    if ( skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH - skb->len )){
-		    skb = NULL;
-		    goto ETH_PAD_DROP;
-	    }
-	    len = ETH_MIN_TX_PACKET_LENGTH;
-	    skb->len = len;
-    }
-
     if ( skb->cb[13] == 0x5A )  //  magic number indicating directpath
-	    qid = skb->cb[15];
+        qid = skb->cb[15];
     else
     {
 		if ( skb->priority >= NUM_ENTITY(g_eth_prio_queue_map) )
@@ -2708,7 +2694,7 @@ int ifx_ppa_eth_qos_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *d
     pkth.qid    = g_wan_queue_class_map[qid];       //  0 is lowest priority, 3 is highest priority
     pkth.direct = g_egress_direct_forward_enable;   //  enable/disable direct forward according to flag, need re-consideration
 
-    BUG_ON(len < ETH_MIN_TX_PACKET_LENGTH); 
+    len = skb->len <= ETH_MIN_TX_PACKET_LENGTH ? ETH_MIN_TX_PACKET_LENGTH : skb->len;
 
     dump_skb(skb, DUMP_SKB_LEN, "eth_qos_hard_start_xmit", if_id, qid, 1, 0);
 
@@ -2741,7 +2727,7 @@ int ifx_ppa_eth_qos_hard_start_xmit_a5(struct sk_buff *skb, struct net_device *d
     }
     else
     {
-	dma_alignment_eth_good_count++;
+		dma_alignment_eth_good_count++;
 
         skb_push(skb, sizeof(pkth));
         byteoff -= sizeof(pkth);
@@ -2815,8 +2801,6 @@ NO_FREE_DESC:
 ALLOC_SKB_TX_FAIL:
 ETH_XMIT_DROP:
     dev_kfree_skb_any(skb);
-ETH_PAD_DROP:
-    if (avm_dev)
 	avm_dev->device_stats.tx_dropped++;
     return 0;
 }
@@ -2943,16 +2927,7 @@ static INLINE int eth_xmit(struct sk_buff *skb, unsigned int dpid, int ch,
     if ( g_stop_datapath != 0 )
         goto ETH_XMIT_DROP;
 
-    len = skb->len;
-    if (skb->len < ETH_MIN_TX_PACKET_LENGTH ){
-	    if ( skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH - skb->len)){
-		    skb = NULL;
-		    goto ETH_PAD_DROP;
-	    }
-	    len = ETH_MIN_TX_PACKET_LENGTH;
-	    skb->len = len;
-    }
-
+    len = skb->len <= ETH_MIN_TX_PACKET_LENGTH ? ETH_MIN_TX_PACKET_LENGTH : skb->len;
 #ifdef CONFIG_IFX_PORT_MIRROR
     if ( (g_wan_itf & (1 << port)) && ifx_get_mirror_netdev && ifx_get_mirror_netdev() != NULL )
         mirror_pkt_eth(skb, 0);
@@ -3011,11 +2986,9 @@ static INLINE int eth_xmit(struct sk_buff *skb, unsigned int dpid, int ch,
 ETH_XMIT_DROP:
     dbg("ETH_XMIT_DROP");
     dev_kfree_skb_any(skb);
-
-ETH_PAD_DROP:
-    if (priv && priv->avm_dev) {
-	    avm_dev->device_stats.tx_dropped++;
-    }
+	if (priv && priv->avm_dev) {
+		avm_dev->device_stats.tx_dropped++;
+	}
     return -1;
 }
 
@@ -4948,17 +4921,17 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							*(u16 *) skb->data = (u16) proto_type;
 							break;
 						case 3: //  IPoA oder RAW-Packet fuer kdsld-probe
-							if ( fheader->ip_outer_offset ) {
-								skb->data += fheader->ip_outer_offset ;
-								skb->len -= fheader->ip_outer_offset ;
+							if ( fheader->ip_inner_offset ) {
+								skb->data += fheader->ip_inner_offset ;
+								skb->len -= fheader->ip_inner_offset ;
 								//skb->tail -= ETH_CRC_LENGTH;
-								//skb->len  -= header->ip_outer_offset + ETH_CRC_LENGTH;
+								//skb->len  -= header->ip_inner_offset + ETH_CRC_LENGTH;
 							} else {
 								int default_raw_offset = 14;
 								skb->data += default_raw_offset;
 								skb->len -= default_raw_offset;
 								ASSERT( (skb->len == fheader->pkt_len - 4), "raw offset does not fit to packet length" );
-								dbg("seems to be raw packet, default_raw_offset=%d (current ip_inner_offset = %d, ip_outer_offset=%d)", default_raw_offset, fheader->ip_inner_offset, fheader->ip_outer_offset);
+								dbg("seems to be raw packet, default_raw_offset=%d (current_ip_inner_offset = %d)", default_raw_offset, fheader->ip_inner_offset);
 							}
 							break;
 						}
@@ -6865,14 +6838,9 @@ static int send_directpath_tx_queue(void)
 
             skb = skb_get(ppa_pushthrough_data[i].skb_list);
 
-	    len = skb->len;
-	    if (unlikely(skb->len < ETH_MIN_TX_PACKET_LENGTH + sizeof(struct sw_eg_pkt_header))){
-		    if (skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH + sizeof(struct sw_eg_pkt_header) - skb->len )){
-			    return -1;
-		    }
-		    len =  ETH_MIN_TX_PACKET_LENGTH + sizeof(struct sw_eg_pkt_header);
-		    skb->len = len;
-	    }
+            len = skb->len;
+            if ( len < ETH_MIN_TX_PACKET_LENGTH + sizeof(struct sw_eg_pkt_header) )
+                len = ETH_MIN_TX_PACKET_LENGTH + sizeof(struct sw_eg_pkt_header);
 
             put_skb_to_dbg_pool(skb);
             if ( dma_device_write(g_dma_device_ppe, skb->data, len, skb) == len )
@@ -7165,19 +7133,19 @@ int ppe_clk_change(unsigned int arg, unsigned int flags) {
 void avmnet_swi_ar9_a5_register_xmit (void) {
 	struct net_device *dev;
 	int i;
-    AVMNET_DEBUG("[%s] setup new xmit function for %d devices \n", __FUNCTION__ , num_ar9_eth_devs);
+    printk(KERN_ERR "[%s] setup new xmit function for %d devices \n", __FUNCTION__ , num_ar9_eth_devs);
 	for ( i = 0; i < num_ar9_eth_devs; i++) {
 		struct net_device_ops * ops;
 		dev = g_eth_net_dev[i];
 
-        AVMNET_DEBUG("[%s] dev=%p \n", __FUNCTION__, dev);
+		printk(KERN_ERR "[%s] dev=%p \n", __FUNCTION__, dev);
 		ops = dev->netdev_ops;
-        AVMNET_DEBUG("[%s] ops=%p \n", __FUNCTION__, ops);
+		printk(KERN_ERR "[%s] ops=%p \n", __FUNCTION__, ops);
 		ops->ndo_start_xmit = &ifx_ppa_eth_hard_start_xmit_a5;
 		ops->ndo_tx_timeout = &ifx_ppa_eth_tx_timeout_a5;
 		ops->ndo_do_ioctl = &ifx_ppa_eth_ioctl_a5;
 	}
-    AVMNET_DEBUG("[%s] done \n", __FUNCTION__);
+    printk(KERN_ERR "[%s] done \n", __FUNCTION__);
 }
 
 
@@ -7191,6 +7159,7 @@ int a5_in_avm_ata_mode(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+
 static int __init ppe_a5_init(void)
 {
     int ret;
@@ -7265,10 +7234,9 @@ static int __init ppe_a5_init(void)
 
     printk("[%s] reached line=%d\n", __FUNCTION__, __LINE__);
     ppa_hook_mpoa_setup = mpoa_setup;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = vcc_map_skb_prio_qos_queue_datapath;
     vcc_set_nr_qos_queues = vcc_set_nr_qos_queues_datapath;
-#endif
+
 
     for ( i = 0; i < ATM_PORT_NUMBER; i++ )
     {
@@ -7475,10 +7443,8 @@ ATM_DEV_REGISTER_FAIL:
     while ( i-- )
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
     ppa_hook_mpoa_setup = NULL;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
-#endif
 
     free_dma();
 ALLOC_DMA_FAIL:
@@ -7590,10 +7556,8 @@ static void __exit ppe_a5_exit(void)
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
 
     ppa_hook_mpoa_setup = NULL;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
-#endif
 
 
     free_dma();

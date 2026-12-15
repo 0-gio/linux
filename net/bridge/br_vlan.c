@@ -232,7 +232,7 @@ bool br_allowed_egress(struct net_bridge *br,
 		return true;
 
 	if (!v)
-		goto drop;
+		return false;
 
 	br_vlan_get_tag(skb, &vid);
 	if (test_bit(vid, v->vlan_bitmap))
@@ -265,8 +265,7 @@ bool br_should_learn(struct net_bridge_port *p, struct sk_buff *skb, u16 *vid)
 
 	if (test_bit(*vid, v->vlan_bitmap))
 		return true;
-drop:
-	kfree_skb(skb);
+
 	return false;
 }
 

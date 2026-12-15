@@ -4,7 +4,7 @@
  *	http://www.simtec.co.uk/products/SWLINUX/
  *	Ben Dooks <ben@simtec.co.uk>
  *
- * Generic platform device based RAM map
+ * Generic platfrom device based RAM map
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -38,12 +38,16 @@
 
 #include <asm/io.h>
 
+/*--- #define DEBUG_PLAT_RAM ---*/
+
 /* private structure for each mtd platform ram device created */
 
 struct platram_info {
 	struct device		*dev;
 	struct mtd_info		*mtd;
 	struct map_info		 map;
+	struct mtd_partition	*partitions;
+	bool			free_partitions;
 	struct resource		*area;
 	struct platdata_mtd_ram	*pdata;
 };
@@ -92,7 +96,14 @@ static int platram_remove(struct platform_device *pdev)
 		return 0;
 
 	if (info->mtd) {
-		mtd_device_unregister(info->mtd);
+#ifdef CONFIG_MTD_PARTITIONS
+		if (info->partitions) {
+			del_mtd_partitions(info->mtd);
+			if (info->free_partitions)
+				kfree(info->partitions);
+		}
+#endif
+		del_mtd_device(info->mtd);
 		map_destroy(info->mtd);
 	}
 
@@ -115,38 +126,35 @@ static int platram_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static void debug_print_memmaps(struct resource *root, int level)
-{
+/* platram_probe
+ *
+ * called from device drive system when a device matching our
+ * driver is found.
+*/
+void debug_print_memmaps(struct resource *root, int level){
 	int i;
 	char prefix[30]; 
 
 	for (i = 0; i < level * 3; i++) {
 		prefix[i] = ' ';
 	}
-
 	prefix[i] = 0;
 
-	printk("%s   [%d]-----------\n", prefix, level);
-	printk("%s   name=%s \n", prefix, root->name);
-	printk("%s   start=0x%08x \n", prefix, (unsigned int)root->start);
-	printk("%s   end=0x%08x \n", prefix, (unsigned int)root->end);
-	printk("%s   flags=%#lx \n", prefix, (long unsigned int)root->flags);
+	printk("%s   [%d]-----------\n",prefix, level);
+	printk("%s   name=%s \n",prefix, root->name );
+	printk("%s   start=0x%08x \n",prefix, (unsigned int)root->start );
+	printk("%s   end=0x%08x \n",prefix, (unsigned int)root->end );
+	printk("%s   flags=%#lx \n",prefix, (long unsigned int)root->flags );
 	printk("%s   ------------\n", prefix);
-
 	if (root->child) {
-		debug_print_memmaps(root->child, level + 1);
+		debug_print_memmaps(root->child, level + 1 );
 	}
-
 	if (root->sibling) {
 		debug_print_memmaps(root->sibling, level);
 	}
+	return; 
 }
 
-/* platram_probe
- *
- * called from device drive system when a device matching our
- * driver is found.
-*/
 
 static int platram_probe(struct platform_device *pdev)
 {
@@ -155,7 +163,7 @@ static int platram_probe(struct platform_device *pdev)
 	struct resource *res;
 	int err = 0;
 
-	printk("[%s] %d\n ", __func__, __LINE__);
+	printk("[%s] %d\n ", __FUNCTION__, __LINE__);
 	dev_dbg(&pdev->dev, "probe entered\n");
 
 	if (pdev->dev.platform_data == NULL) {
@@ -200,13 +208,16 @@ static int platram_probe(struct platform_device *pdev)
 	info->map.bankwidth = pdata->bankwidth;
 
 	/* register our usage of the memory area */
-
-	debug_print_memmaps(&iomem_resource, 0);
+#if defined(DEBUG_PLAT_RAM)
+	debug_print_memmaps( &iomem_resource, 0);
+#endif
 
 	info->area = request_mem_region(res->start, info->map.size, pdev->name);
 	if (info->area == NULL) {
 		dev_err(&pdev->dev, "failed to request memory region\n");
-		debug_print_memmaps(&iomem_resource, 0);
+#if defined(DEBUG_PLAT_RAM)
+		debug_print_memmaps( &iomem_resource, 0);
+#endif
 		err = -EIO;
 		goto exit_free;
 	}
@@ -214,9 +225,7 @@ static int platram_probe(struct platform_device *pdev)
 	/* remap the memory area */
 
 	info->map.virt = ioremap(res->start, info->map.size);
-	printk("[%s] ioremap start=%#x, virt=%#x \n",
-	       __func__, (unsigned int)res->start,
-	       (unsigned int)info->map.virt);
+	printk("[%s] ioremap start=%#x, virt=%#x \n", __FUNCTION__, (unsigned int)res->start, (unsigned int)info->map.virt);
 	dev_dbg(&pdev->dev, "virt %p, %lu bytes\n", info->map.virt, info->map.size);
 
 	if (info->map.virt == NULL) {
@@ -233,7 +242,7 @@ static int platram_probe(struct platform_device *pdev)
 	 * supplied by the platform_data struct */
 
 	if (pdata->map_probes) {
-		const char * const *map_probes = pdata->map_probes;
+		const char **map_probes = pdata->map_probes;
 
 		for ( ; !info->mtd && *map_probes; map_probes++)
 			info->mtd = do_map_probe(*map_probes , &info->map);
@@ -253,23 +262,34 @@ static int platram_probe(struct platform_device *pdev)
 
 	platram_setrw(info, PLATRAM_RW);
 
-	/* check to see if there are any available partitions, or whether
+	/* check to see if there are any available partitions, or wether
 	 * to add this device whole */
 
-	err = mtd_device_parse_register(info->mtd, pdata->probes, NULL,
-					pdata->partitions,
-					pdata->nr_partitions);
-	if (!err)
-		dev_info(&pdev->dev, "registered mtd device\n");
-
-	if (pdata->nr_partitions) {
-		/* add the whole device. */
-		err = mtd_device_register(info->mtd, NULL, 0);
-		if (err) {
-			dev_err(&pdev->dev,
-				"failed to register the entire device\n");
+#ifdef CONFIG_MTD_PARTITIONS
+	if (!pdata->nr_partitions) {
+		/* try to probe using the supplied probe type */
+		if (pdata->probes) {
+			err = parse_mtd_partitions(info->mtd, pdata->probes,
+					   &info->partitions, 0);
+			info->free_partitions = 1;
+			if (err > 0)
+				err = add_mtd_partitions(info->mtd,
+					info->partitions, err);
 		}
 	}
+	/* use the static mapping */
+	else
+		err = add_mtd_partitions(info->mtd, pdata->partitions,
+				pdata->nr_partitions);
+#endif /* CONFIG_MTD_PARTITIONS */
+
+	if (add_mtd_device(info->mtd)) {
+		dev_err(&pdev->dev, "add_mtd_device() failed\n");
+		err = -ENOMEM;
+	}
+
+	if (!err)
+		dev_info(&pdev->dev, "registered mtd device\n");
 
 	return err;
 

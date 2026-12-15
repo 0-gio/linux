@@ -152,6 +152,13 @@ union  _powermanagment_ethernet_state {
 int PowerManagmentActivatePowerMode(char *powermodename);
 
 #ifdef CONFIG_AVM_POWERMETER
+#if defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_AVM_DECT_SYNC)
+#if CONFIG_AVM_DECT_SYNC != -1
+#define DECTSYNC_PATCH 
+#endif/*--- #if CONFIG_AVM_DECT_SYNC != -1 ---*/
+#endif/*--- #if defined(CONFIG_AVM_DECT_SYNC) ---*/
+#endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 #if !defined(CONFIG_AVM_EVENT_20)
@@ -248,6 +255,8 @@ int avm_cpu_wait_end(void);
 
 extern atomic_t avm_page_faultlink[NR_CPUS];
 extern int avm_page_faultlink_max[NR_CPUS];
+extern unsigned int avm_page_faultlink_sum[NR_CPUS];
+extern unsigned int avm_page_faultlink_cnt[NR_CPUS];
 
 /*--------------------------------------------------------------------------------*\
  * call by start of mm-fault-handler
@@ -265,7 +274,9 @@ static inline void avm_page_statistic_fault_put(void) {
         if(unlikely(max > avm_page_faultlink_max[cpu])) {
             avm_page_faultlink_max[cpu] = max;
         }
+        avm_page_faultlink_sum[cpu] += max;
     }
+    avm_page_faultlink_cnt[cpu]++;
 }
 #endif /*--- #if defined(__KERNEL__) ---*/
 #endif/*--- #ifndef __linux_avm_power_h__ ---*/

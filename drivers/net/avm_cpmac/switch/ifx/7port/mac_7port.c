@@ -38,8 +38,6 @@
 static void proc_registers_output(struct seq_file *seq, void *data);
 static void proc_mac_control_output(struct seq_file *seq, void *data);
 static int proc_mac_control_input(char *input ,void *priv_data);
-
-static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_mac_vr9_init(avmnet_module_t *this)
@@ -55,12 +53,13 @@ int avmnet_mac_vr9_init(avmnet_module_t *this)
         return -ENOMEM;
     }
 
+    sema_init(&(my_ctx->mutex), 1);
     this->priv = my_ctx;
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->init(this->children[i]);
         if(result != 0){
-            AVMNET_ERR("Module %s: init() failed on child %s\n", this->name, this->children[i]->name);
+            AVMNET_WARN("Module %s: init() failed on child %s\n", this->name, this->children[i]->name);
             return result;
         }
     }
@@ -74,6 +73,9 @@ int avmnet_mac_vr9_setup(avmnet_module_t *this)
 {
     int i, result, mac_nr, mode;
     unsigned int cfg_reg, phy_reg, mac_ctrl_0, pcdu, valid;
+    struct avmnet_mac_vr9_context *ctx;
+
+    ctx = (struct avmnet_mac_vr9_context *) this->priv;
 
     AVMNET_INFO("[%s] Setup on module %s called.\n", __func__, this->name);
 
@@ -81,8 +83,8 @@ int avmnet_mac_vr9_setup(avmnet_module_t *this)
      * do cunning setup-stuff
      */
 
-    if (this->lock(this)) {
-        AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
         return -EINTR;
     }
 
@@ -297,36 +299,14 @@ int avmnet_mac_vr9_setup(avmnet_module_t *this)
     mac_ctrl_0 = SW_READ_REG32(MAC_CTRL(mac_nr, 0));
     AVMNET_INFO("[%s] MAC_CTRL(%#x) = %#x (nach setup)\n", __func__, (unsigned int) MAC_CTRL(mac_nr, 0), mac_ctrl_0);
 
-    this->unlock(this);
+    up(&(ctx->mutex));
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->setup(this->children[i]);
         if(result != 0){
-            AVMNET_ERR("Module %s: setup() failed on child %s\n", this->name, this->children[i]->name);
+            AVMNET_WARN("Module %s: setup() failed on child %s\n", this->name, this->children[i]->name);
             return result;
         }
-    }
-
-    if(this->initdata.mac.flags & AVMNET_CONFIG_FLAG_SWITCHPORT) {
-        avmnet_linkstatus_t status = { .Status = 0 }; 
-
-        if (this->lock(this)) {
-            AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
-            return -EINTR;
-        }
-
-        status.Details.link = 1;
-        status.Details.speed = 2;
-        status.Details.fullduplex = 1; 
-        status.Details.powerup = 1; 
-        status.Details.flowcontrol = 1; 
-                                       
-        AVMNET_INFO("[%s] AVMNET_CONFIG_FLAG_SWITCHPORT %s\n", __func__, this->name);
-
-        /*--- result = this->parent->set_status(this->parent, this->device_id, status); ---*/
-        setup_mac_speed(this, status);
-
-        this->unlock(this);
     }
 
     avmnet_cfg_register_module(this);
@@ -341,11 +321,6 @@ int avmnet_mac_vr9_setup(avmnet_module_t *this)
 static int proc_mac_control_input(char *input ,void *priv_data){
     avmnet_module_t *this = (avmnet_module_t *) priv_data;
 
-    if (this->lock(this)) {
-        AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
-        return -EINTR;
-    }
-
     if(!strncmp( "suspend", input, 7)){
         AVMNET_ERR("[%s] doing suspend\n", __func__);
         avmnet_mac_vr9_suspend(this, NULL);
@@ -354,7 +329,6 @@ static int proc_mac_control_input(char *input ,void *priv_data){
         avmnet_mac_vr9_resume(this, NULL);
         AVMNET_ERR("[%s] doing resume\n", __func__);
     }
-    this->unlock(this);
     return 0;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -362,16 +336,18 @@ static int proc_mac_control_input(char *input ,void *priv_data){
 
 int avmnet_mac_vr9_suspend(avmnet_module_t *this, avmnet_module_t *caller __attribute__((unused))) {
     uint32_t phy_reg;
+#if defined(DISABLE_MII_IN_SUSPEND)
+    uint32_t cfg_reg;
+#endif
     int i;
     int mac_nr = this->initdata.mac.mac_nr;
     struct avmnet_mac_vr9_context *ctx;
 
     ctx = (struct avmnet_mac_vr9_context *) this->priv;
 
-    if ( ! this->trylock(this)) {
-        AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
-        dump_stack();
-        this->unlock(this);
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
+        return -EINTR;
     }
 
     AVMNET_INFO("[%s] suspend called on (mac_nr %d) module %s by module %s.\n", __func__, mac_nr, this->name, caller != NULL ? caller->name:"unknown");
@@ -384,6 +360,14 @@ int avmnet_mac_vr9_suspend(avmnet_module_t *this, avmnet_module_t *caller __attr
         SW_WRITE_REG32(phy_reg, PHY_ADDR(mac_nr));
         AVMNET_INFO("[%s] PHY_ADDR(%#x) = %#x (nach shutdown mac link)\n", __func__, (unsigned int) PHY_ADDR(mac_nr), phy_reg);
 
+#if defined(DISABLE_MII_IN_SUSPEND)
+        cfg_reg = SW_READ_REG32(MII_CFG_REG(mac_nr));
+        AVMNET_ERR("[%s] Pre: MII_CFG(%#x) = %#x \n", __func__, mac_nr, cfg_reg);
+        cfg_reg &= ~MII_CFG_EN;
+        SW_WRITE_REG32(cfg_reg, MII_CFG_REG(mac_nr));
+        AVMNET_ERR("[%s] Post: MII_CFG(%#x) = %#x \n", __func__, mac_nr, SW_READ_REG32(MII_CFG_REG(mac_nr)));
+#endif
+
         if ( this->initdata.mac.flags & AVMNET_CONFIG_FLAG_PHY_PWDWN_ON_MAC_SUSPEND ){
             for(i = 0; i < this->num_children; i++){
                 if ((this->children[i]->type == avmnet_modtype_phy ) && ( this->children[i]->powerdown ) ){
@@ -395,6 +379,9 @@ int avmnet_mac_vr9_suspend(avmnet_module_t *this, avmnet_module_t *caller __attr
     }
 
     ctx->suspend_cnt++;
+
+    up(&(ctx->mutex));
+
     return 0;
 }
 
@@ -414,42 +401,62 @@ void avmnet_mac_vr9_disable_all(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_mac_vr9_resume(avmnet_module_t *this, avmnet_module_t *caller) {
-
+    uint32_t phy_reg;
+#if defined(DISABLE_MII_IN_SUSPEND)
+    uint32_t cfg_reg;
+#endif
     int i;
     int mac_nr = this->initdata.mac.mac_nr;
     struct avmnet_mac_vr9_context *ctx;
 
     ctx = (struct avmnet_mac_vr9_context *) this->priv;
-
-    if ( ! this->trylock(this)) {
-        AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
-        dump_stack();
-        this->unlock(this);
+    if(down_interruptible(&(ctx->mutex))){
+        AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
+        return -EINTR;
     }
 
     AVMNET_INFO("[%s] resume called on module %s by module %s.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
 
     if(ctx->suspend_cnt == 0){
         AVMNET_ERR("[%s] unbalanced call on %s by %s, suspend_cnt = 0.\n", __func__, this->name, caller != NULL ? caller->name:"unknown");
-        this->unlock(this);
+        up(&(ctx->mutex));
         return -EFAULT;
     }
 
     ctx->suspend_cnt--;
 
     if(ctx->suspend_cnt == 0){
-        AVMNET_INFO("[%s] PHY_ADDR(%#x) = %#x (vor shutdown mac link)\n", __func__, (unsigned int) PHY_ADDR(mac_nr), SW_READ_REG32(PHY_ADDR(mac_nr)));
+#if defined(DISABLE_MII_IN_SUSPEND)
+        cfg_reg = SW_READ_REG32(MII_CFG_REG(mac_nr));
+        AVMNET_ERR("[%s] Pre: MII_CFG(%#x) = %#x \n", __func__, mac_nr, cfg_reg);
+        cfg_reg |= MII_CFG_EN;
+        SW_WRITE_REG32(cfg_reg, MII_CFG_REG(mac_nr));
+        AVMNET_ERR("[%s] Post: MII_CFG(%#x) = %#x \n", __func__, mac_nr, SW_READ_REG32(MII_CFG_REG(mac_nr)));
+#endif
 
-        if(this->initdata.mac.flags & AVMNET_CONFIG_FLAG_SWITCHPORT) {
-            uint32_t phy_reg = SW_READ_REG32(PHY_ADDR(mac_nr));
+        phy_reg = SW_READ_REG32(PHY_ADDR(mac_nr));
+        AVMNET_INFO("[%s] PHY_ADDR(%#x) = %#x (vor shutdown mac link)\n", __func__, (unsigned int) PHY_ADDR(mac_nr), phy_reg);
+
+        /*
+         * if MAC is in AUTO mode, restore phy link state to auto. Otherwise pretend
+         * that the last known state was link down, so it will be restored by the next
+         * set_status coming through
+         */
+        if(this->initdata.mac.mac_mode == MAC_MODE_AUTO){
+#if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_ERROR
+            if (( phy_reg & PHY_ADDR_LINKST_MASK )  !=PHY_ADDR_LINKST_DOWN ) {
+                AVMNET_INFO("[%s] PHY_ADDR(%#x) = %#x has not been down!\n", __func__, (unsigned int) PHY_ADDR(mac_nr), phy_reg);
+            }
+#endif
+
             phy_reg &= ~(PHY_ADDR_LINKST_MASK);
-            phy_reg |= PHY_ADDR_LINKST_UP;
+            phy_reg |= PHY_ADDR_LINKST_AUTO;
             SW_WRITE_REG32(phy_reg, PHY_ADDR(mac_nr));
         } else {
             ctx->last_known_state.Details.link = 0;
         }
 
-        AVMNET_INFO("[%s] PHY_ADDR(%#x) = %#x (nach shutdown mac link)\n", __func__, (unsigned int) PHY_ADDR(mac_nr), SW_READ_REG32(PHY_ADDR(mac_nr)));
+        AVMNET_INFO("[%s] PHY_ADDR(%#x) = %#x (nach shutdown mac link)\n", __func__, (unsigned int) PHY_ADDR(mac_nr), phy_reg);
 
         if ( this->initdata.mac.flags & AVMNET_CONFIG_FLAG_PHY_PWDWN_ON_MAC_SUSPEND ){
             for(i = 0; i < this->num_children; i++){
@@ -460,6 +467,8 @@ int avmnet_mac_vr9_resume(avmnet_module_t *this, avmnet_module_t *caller) {
             }
         }
     }
+
+    up(&(ctx->mutex));
 
     return 0;
 }
@@ -520,20 +529,24 @@ int avmnet_mac_vr9_reg_write(avmnet_module_t *this, unsigned int addr, unsigned 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_mac_vr9_lock(avmnet_module_t *this) {
-    return this->parent->lock(this->parent);
+int avmnet_mac_vr9_lock(avmnet_module_t *this)
+{
+    struct avmnet_mac_vr9_context *ctx;
+
+    ctx = (struct avmnet_mac_vr9_context *) this->priv;
+
+    return down_interruptible(&(ctx->mutex));
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avmnet_mac_vr9_unlock(avmnet_module_t *this) {
-    this->parent->unlock(this->parent);
-}
+void avmnet_mac_vr9_unlock(avmnet_module_t *this)
+{
+    struct avmnet_mac_vr9_context *ctx;
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int avmnet_mac_vr9_trylock(avmnet_module_t *this) {
-    return this->parent->trylock(this->parent);
+    ctx = (struct avmnet_mac_vr9_context *) this->priv;
+
+    up(&(ctx->mutex));
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -574,18 +587,20 @@ void avmnet_mac_vr9_status_changed(avmnet_module_t *this, avmnet_module_t *calle
 static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status)
 {
     int mac_nr;
+    /*--- struct avmnet_mac_vr9_context *ctx; ---*/
     unsigned int cfg_reg, phy_reg, mac_ctrl_0;
     struct avmnet_mac_vr9_context *ctx;
 
     ctx = (struct avmnet_mac_vr9_context *) this->priv;
 
     // warn on unsafe call
-    if ( ! this->trylock(this)) {
+    if(!down_trylock(&(ctx->mutex))){
         AVMNET_ERR("[%s] Called without MUTEX held!\n", __func__);
         dump_stack();
-        this->trylock(this);
+        up(&(ctx->mutex));
     }
 
+    /*--- ctx = (struct avmnet_mac_vr9_context *) this->priv; ---*/
     AVMNET_INFO("[%s] mod: %s, status=%#x \n", __func__, this->name, status.Status);
 
     mac_nr = this->initdata.mac.mac_nr;
@@ -643,15 +658,15 @@ int avmnet_mac_vr9_set_status(avmnet_module_t *this, avmnet_device_t *device_id,
 
     ctx = (struct avmnet_mac_vr9_context *) this->priv;
 
-    if (this->lock(this)) {
+    if(down_interruptible(&(ctx->mutex))){
         AVMNET_INFO("[%s] Interrupted while waiting for lock.\n", __func__);
         return -EINTR;
     }
 
-    if ( ! (this->initdata.mac.flags & AVMNET_CONFIG_FLAG_SWITCHPORT)) {
-        if((ctx->last_known_state.Status != status.Status) && (this->initdata.mac.mac_mode != MAC_MODE_AUTO)) {
-            setup_mac_speed(this, status);
-        }
+    if(ctx->last_known_state.Status != status.Status
+       && (this->initdata.mac.mac_mode != MAC_MODE_AUTO))
+    {
+        setup_mac_speed(this, status);
     }
 
     ctx->last_known_state = status;
@@ -660,7 +675,8 @@ int avmnet_mac_vr9_set_status(avmnet_module_t *this, avmnet_device_t *device_id,
         status.Details.link = 0;
     }
 
-    this->unlock(this);
+    up(&(ctx->mutex));
+
     return this->parent->set_status(this->parent, device_id, status);
 }
 

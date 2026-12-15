@@ -16,6 +16,9 @@
  */
 
 #include <linux/module.h>
+#include <asm/uaccess.h>
+#include <asm/system.h>
+#include <asm/bitops.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -47,11 +50,11 @@
     proportionaly to there weights using "Deficit Round Robin".
 */
 
-/* global struct definitions in uapi/linux/pkt_sched.h */
+/* global struct definitions in linux/pkt_sched.h */
 
 /* -------------------------------------------------------------------- */
 #define LLQ_TRACE   0	/* trace output for most functions */
-#define LLQ_QTRACE	0   /* trace output for enqueue/dequeue/requeue/drop */
+#define LLQ_QTRACE	0   /* trace output for enqueue/dequeue/drop */
 #define LLQ_DEBUG   0   /* show class structure after change */
 /* -------------------------------------------------------------------- */
 
@@ -201,7 +204,7 @@ static __inline__ struct llq_class *llq_find(u32 handle, struct Qdisc *sch)
 static struct llq_class *llq_classify(struct sk_buff *skb, struct Qdisc *sch)
 {
     struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
-    struct llq_class *cl;
+    struct llq_class *cl = llq->classes;
     struct tcf_result res;
     u32 classid;
 
@@ -341,47 +344,6 @@ llq_enqueue(struct sk_buff *skb, struct Qdisc *sch)
    llq_qtrace("llq_enqueue: dropped (no class)"); 
    return NET_XMIT_DROP;
 }
-
-#if 0
-static int
-llq_requeue(struct sk_buff *skb, struct Qdisc *sch)
-{
-   //struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
-   struct llq_class *cl = llq_classify(skb, sch);
-   int err = NET_XMIT_CN;
-
-   llq_qtrace("llq_requeue: start"); 
-
-   if (cl) {
-	   struct llq_class_head *head = cl->head;
-	   cl->tbstats.packets--;
-	   cl->tbstats.bytes -= skb->len;
-	   if (head->nclasses > 1) {
-		  cl->deficit += skb->len;
-		  head->classes = cl;
-	   }
-	   if ((err = cl->q->ops->requeue(skb, cl->q)) == NET_XMIT_SUCCESS) {
-		  sch->qstats.requeues++;
-		  cl->qstats.requeues++;
-		  sch->q.qlen++;
-		  head = cl->head;
-		  if (head->qlen++ == 0)
-			 llq_activate_head(head);
-		  llq_qtrace("llq_requeue: done"); 
-		  return NET_XMIT_SUCCESS;
-	   }
-	   sch->qstats.drops++;
-	   cl->qstats.drops++;
-	   llq_qtrace("llq_requeue: requeue failed"); 
-	   return err;
-   }
-   sch->qstats.drops++;
-   cl->qstats.drops++;
-   kfree_skb(skb);
-   llq_qtrace("llq_requeue: drop, no class"); 
-   return NET_XMIT_DROP;
-}
-#endif
 
 static struct sk_buff *llq_dequeue(struct Qdisc *sch)
 {
@@ -622,8 +584,14 @@ static int llq_change(struct Qdisc *sch, struct nlattr *opt)
 static int llq_dump(struct Qdisc *sch, struct sk_buff *skb)
 {
     struct llq_sched_data *llq = (struct llq_sched_data*)qdisc_priv(sch);
-    nla_put(skb, TCA_OPTIONS, sizeof(llq->params), &llq->params);
+	unsigned char *b = skb_tail_pointer(skb);
+
+    NLA_PUT(skb, TCA_OPTIONS, sizeof(llq->params), &llq->params);
     return skb->len;
+
+nla_put_failure:
+	nlmsg_trim(skb, b);
+    return -1;
 }
 
 /* -------------------------------------------------------------------- */
@@ -635,6 +603,7 @@ llq_dump_class(struct Qdisc *sch, unsigned long arg,
     //struct llq_sched_data *llq = (struct llq_sched_data*)qdisc_priv(sch);
     struct llq_class *cl = (struct llq_class*)arg;
     struct tc_llq_cinfo cinfo;
+	unsigned char *b = skb_tail_pointer(skb);
 
     tcm->tcm_parent = sch->handle;
     tcm->tcm_handle = cl->classid;
@@ -644,8 +613,12 @@ llq_dump_class(struct Qdisc *sch, unsigned long arg,
 	cinfo.weight = cl->params.weight;
 	cinfo.deficit = cl->deficit;
 	cinfo.quantum = cl->quantum;
-    nla_put(skb, TCA_OPTIONS, sizeof(cinfo), &cinfo);
+    NLA_PUT(skb, TCA_OPTIONS, sizeof(cinfo), &cinfo);
     return skb->len;
+
+nla_put_failure:
+	nlmsg_trim(skb, b);
+    return -1;
 }
 
 static int
@@ -658,7 +631,7 @@ llq_dump_class_stats(struct Qdisc *sch, unsigned long arg,
     cl->qstats.qlen = cl->q->q.qlen;
 
     if (   gnet_stats_copy_basic(d, &cl->bstats) < 0
-	    || gnet_stats_copy_rate_est(d, &cl->bstats, &cl->rate_est) < 0
+	    || gnet_stats_copy_rate_est(d, &cl->rate_est) < 0
         || gnet_stats_copy_queue(d, &cl->qstats) < 0)
         return -1;
 	return gnet_stats_copy_app(d, &cl->tbstats, sizeof(cl->tbstats));
@@ -680,7 +653,7 @@ static int llq_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 				  (unsigned)cl->params.priority,
 				  (unsigned)cl->params.weight);
         if (new == NULL) {
-            if ((new = qdisc_create_dflt(sch->dev_queue,
+            if ((new = qdisc_create_dflt(qdisc_dev(sch), sch->dev_queue,
 			                             &pfifo_qdisc_ops, cl->classid)) == NULL)
                 return -ENOBUFS;
         } 
@@ -790,7 +763,7 @@ static void llq_put(struct Qdisc *sch, unsigned long arg)
 static void llq_recalc_siblings(struct Qdisc *sch, struct llq_class_head *head)
 {
    struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
-   struct llq_class *cl;
+   struct llq_class *cl = head->classes;
    unsigned char maxweight = 0;
    unsigned char t, ggt = 1;
 
@@ -923,7 +896,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
    struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
    struct llq_class *cl = (struct llq_class *)*arg;
    struct nlattr *opt = tca[TCA_OPTIONS];
-   struct nlattr *tb[TCA_LLQ_MAX+1];
+   struct nlattr *tb[TCA_LLQ_MAX + 1];
    struct tc_llq_copt *params;
    int err = -EINVAL;
 
@@ -941,11 +914,11 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 	  llq_trace("llq_change_class: new class (prio %u, weight %u)",
 	            (unsigned)params->priority, (unsigned)params->weight);
       err = -ENOMEM;
-	  if ((cl = kmalloc(sizeof(*cl), GFP_ATOMIC)) == 0)
+	  if ((cl = kmalloc(sizeof(*cl), GFP_KERNEL)) == 0)
 		  goto failure;
 	  memset(cl, 0, sizeof(*cl));
 	  cl->refcnt = 1;
-	  if (!(cl->q = qdisc_create_dflt(sch->dev_queue,
+	  if (!(cl->q = qdisc_create_dflt(qdisc_dev(sch), sch->dev_queue,
 	                                  &pfifo_qdisc_ops, classid))) {
 		  printk(KERN_ERR "llq: create pfifo qdisc failed, using noop\n");
 		  cl->q = &noop_qdisc;
@@ -1133,8 +1106,7 @@ struct Qdisc_ops llq_qdisc_ops =
     .priv_size  =   sizeof(struct llq_sched_data),
     .enqueue    =   llq_enqueue,
     .dequeue    =   llq_dequeue,
-	.peek		=	qdisc_peek_dequeued,
-    //.requeue    =   llq_requeue,
+	.peek       =   qdisc_peek_dequeued,
     .drop       =   llq_drop,
     .init       =   llq_init,
     .reset      =   llq_reset,

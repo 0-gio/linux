@@ -1,7 +1,7 @@
 if LANTIQ
 
-source "drivers/net/avm_cpmac/switch/ifx/7port/ifxmips_switch_api/Kconfig"
-source "drivers/net/avm_cpmac/switch/ifx/Kconfig.ppa"
+source "drivers/net/ethernet/avm/avm_cpmac/switch/ifx/7port/ifxmips_switch_api/Kconfig"
+source "drivers/net/ethernet/avm/avm_cpmac/switch/ifx/Kconfig.ppa"
 
 config ASE_SWITCH_GPIO_ACCESS
     bool "Switch Access per GPIO"

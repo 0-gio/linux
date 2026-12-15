@@ -18,7 +18,6 @@
 #include <linux/fb.h>
 #include <linux/io.h>
 #include <linux/mutex.h>
-#include <linux/slab.h>
 #include <video/edid.h>
 #include <video/uvesafb.h>
 #ifdef CONFIG_X86
@@ -36,26 +35,26 @@ static struct cb_id uvesafb_cn_id = {
 static char v86d_path[PATH_MAX] = "/sbin/v86d";
 static char v86d_started;	/* has v86d been started by uvesafb? */
 
-static struct fb_fix_screeninfo uvesafb_fix = {
+static struct fb_fix_screeninfo uvesafb_fix __devinitdata = {
 	.id	= "VESA VGA",
 	.type	= FB_TYPE_PACKED_PIXELS,
 	.accel	= FB_ACCEL_NONE,
 	.visual = FB_VISUAL_TRUECOLOR,
 };
 
-static int mtrr		= 3;	/* enable mtrr by default */
-static bool blank	= 1;	/* enable blanking by default */
-static int ypan		= 1;	/* 0: scroll, 1: ypan, 2: ywrap */
-static bool pmi_setpal	= true; /* use PMI for palette changes */
-static bool nocrtc;		/* ignore CRTC settings */
-static bool noedid;		/* don't try DDC transfers */
-static int vram_remap;		/* set amt. of memory to be used */
-static int vram_total;		/* set total amount of memory */
-static u16 maxclk;		/* maximum pixel clock */
-static u16 maxvf;		/* maximum vertical frequency */
-static u16 maxhf;		/* maximum horizontal frequency */
-static u16 vbemode;		/* force use of a specific VBE mode */
-static char *mode_option;
+static int mtrr		__devinitdata = 3; /* enable mtrr by default */
+static int blank	= 1;		   /* enable blanking by default */
+static int ypan		= 1; 		 /* 0: scroll, 1: ypan, 2: ywrap */
+static bool pmi_setpal	__devinitdata = true; /* use PMI for palette changes */
+static int nocrtc	__devinitdata; /* ignore CRTC settings */
+static int noedid	__devinitdata; /* don't try DDC transfers */
+static int vram_remap	__devinitdata; /* set amt. of memory to be used */
+static int vram_total	__devinitdata; /* set total amount of memory */
+static u16 maxclk	__devinitdata; /* maximum pixel clock */
+static u16 maxvf	__devinitdata; /* maximum vertical frequency */
+static u16 maxhf	__devinitdata; /* maximum horizontal frequency */
+static u16 vbemode	__devinitdata; /* force use of a specific VBE mode */
+static char *mode_option __devinitdata;
 static u8  dac_width	= 6;
 
 static struct uvesafb_ktask *uvfb_tasks[UVESAFB_TASKS_MAX];
@@ -73,7 +72,7 @@ static void uvesafb_cn_callback(struct cn_msg *msg, struct netlink_skb_parms *ns
 	struct uvesafb_task *utask;
 	struct uvesafb_ktask *task;
 
-	if (!capable(CAP_SYS_ADMIN))
+	if (!cap_raised(nsp->eff_cap, CAP_SYS_ADMIN))
 		return;
 
 	if (msg->seq >= UVESAFB_TASKS_MAX)
@@ -121,7 +120,7 @@ static int uvesafb_helper_start(void)
 		NULL,
 	};
 
-	return call_usermodehelper(v86d_path, argv, envp, UMH_WAIT_PROC);
+	return call_usermodehelper(v86d_path, argv, envp, 1);
 }
 
 /*
@@ -166,7 +165,7 @@ static int uvesafb_exec(struct uvesafb_ktask *task)
 	memcpy(&m->id, &uvesafb_cn_id, sizeof(m->id));
 	m->seq = seq;
 	m->len = len;
-	m->ack = prandom_u32();
+	m->ack = random32();
 
 	/* uvesafb_task structure */
 	memcpy(m + 1, &task->t, sizeof(task->t));
@@ -362,7 +361,7 @@ static u8 *uvesafb_vbe_state_save(struct uvesafb_par *par)
 
 	state = kmalloc(par->vbe_state_size, GFP_KERNEL);
 	if (!state)
-		return ERR_PTR(-ENOMEM);
+		return NULL;
 
 	task = uvesafb_prep();
 	if (!task) {
@@ -418,8 +417,8 @@ static void uvesafb_vbe_state_restore(struct uvesafb_par *par, u8 *state_buf)
 	uvesafb_free(task);
 }
 
-static int uvesafb_vbe_getinfo(struct uvesafb_ktask *task,
-			       struct uvesafb_par *par)
+static int __devinit uvesafb_vbe_getinfo(struct uvesafb_ktask *task,
+		struct uvesafb_par *par)
 {
 	int err;
 
@@ -477,8 +476,8 @@ static int uvesafb_vbe_getinfo(struct uvesafb_ktask *task,
 	return 0;
 }
 
-static int uvesafb_vbe_getmodes(struct uvesafb_ktask *task,
-				struct uvesafb_par *par)
+static int __devinit uvesafb_vbe_getmodes(struct uvesafb_ktask *task,
+		struct uvesafb_par *par)
 {
 	int off = 0, err;
 	u16 *mode;
@@ -556,8 +555,8 @@ static int uvesafb_vbe_getmodes(struct uvesafb_ktask *task,
  * x86 and not x86_64.
  */
 #ifdef CONFIG_X86_32
-static int uvesafb_vbe_getpmi(struct uvesafb_ktask *task,
-			      struct uvesafb_par *par)
+static int __devinit uvesafb_vbe_getpmi(struct uvesafb_ktask *task,
+		struct uvesafb_par *par)
 {
 	int i, err;
 
@@ -602,8 +601,8 @@ static int uvesafb_vbe_getpmi(struct uvesafb_ktask *task,
  * Check whether a video mode is supported by the Video BIOS and is
  * compatible with the monitor limits.
  */
-static int uvesafb_is_valid_mode(struct fb_videomode *mode,
-				 struct fb_info *info)
+static int __devinit uvesafb_is_valid_mode(struct fb_videomode *mode,
+		struct fb_info *info)
 {
 	if (info->monspecs.gtf) {
 		fb_videomode_to_var(&info->var, mode);
@@ -618,7 +617,8 @@ static int uvesafb_is_valid_mode(struct fb_videomode *mode,
 	return 1;
 }
 
-static int uvesafb_vbe_getedid(struct uvesafb_ktask *task, struct fb_info *info)
+static int __devinit uvesafb_vbe_getedid(struct uvesafb_ktask *task,
+		struct fb_info *info)
 {
 	struct uvesafb_par *par = info->par;
 	int err = 0;
@@ -658,8 +658,6 @@ static int uvesafb_vbe_getedid(struct uvesafb_ktask *task, struct fb_info *info)
 	task->t.flags = TF_BUF_RET | TF_BUF_ESDI;
 	task->t.buf_len = EDID_LENGTH;
 	task->buf = kzalloc(EDID_LENGTH, GFP_KERNEL);
-	if (!task->buf)
-		return -ENOMEM;
 
 	err = uvesafb_exec(task);
 
@@ -683,8 +681,8 @@ static int uvesafb_vbe_getedid(struct uvesafb_ktask *task, struct fb_info *info)
 	return err;
 }
 
-static void uvesafb_vbe_getmonspecs(struct uvesafb_ktask *task,
-				    struct fb_info *info)
+static void __devinit uvesafb_vbe_getmonspecs(struct uvesafb_ktask *task,
+		struct fb_info *info)
 {
 	struct uvesafb_par *par = info->par;
 	int i;
@@ -764,8 +762,8 @@ static void uvesafb_vbe_getmonspecs(struct uvesafb_ktask *task,
 	return;
 }
 
-static void uvesafb_vbe_getstatesize(struct uvesafb_ktask *task,
-				     struct uvesafb_par *par)
+static void __devinit uvesafb_vbe_getstatesize(struct uvesafb_ktask *task,
+		struct uvesafb_par *par)
 {
 	int err;
 
@@ -793,7 +791,7 @@ static void uvesafb_vbe_getstatesize(struct uvesafb_ktask *task,
 	par->vbe_state_size = 64 * (task->t.regs.ebx & 0xffff);
 }
 
-static int uvesafb_vbe_init(struct fb_info *info)
+static int __devinit uvesafb_vbe_init(struct fb_info *info)
 {
 	struct uvesafb_ktask *task = NULL;
 	struct uvesafb_par *par = info->par;
@@ -838,7 +836,7 @@ out:	uvesafb_free(task);
 	return err;
 }
 
-static int uvesafb_vbe_init_mode(struct fb_info *info)
+static int __devinit uvesafb_vbe_init_mode(struct fb_info *info)
 {
 	struct list_head *pos;
 	struct fb_modelist *modelist;
@@ -1180,17 +1178,9 @@ static int uvesafb_open(struct fb_info *info, int user)
 {
 	struct uvesafb_par *par = info->par;
 	int cnt = atomic_read(&par->ref_count);
-	u8 *buf = NULL;
 
-	if (!cnt && par->vbe_state_size) {
-		buf =  uvesafb_vbe_state_save(par);
-		if (IS_ERR(buf)) {
-			printk(KERN_WARNING "uvesafb: save hardware state"
-				"failed, error code is %ld!\n", PTR_ERR(buf));
-		} else {
-			par->vbe_state_orig = buf;
-		}
-	}
+	if (!cnt && par->vbe_state_size)
+		par->vbe_state_orig = uvesafb_vbe_state_save(par);
 
 	atomic_inc(&par->ref_count);
 	return 0;
@@ -1443,7 +1433,8 @@ static struct fb_ops uvesafb_ops = {
 	.fb_set_par	= uvesafb_set_par,
 };
 
-static void uvesafb_init_info(struct fb_info *info, struct vbe_mode_ib *mode)
+static void __devinit uvesafb_init_info(struct fb_info *info,
+		struct vbe_mode_ib *mode)
 {
 	unsigned int size_vmode;
 	unsigned int size_remap;
@@ -1538,7 +1529,7 @@ static void uvesafb_init_info(struct fb_info *info, struct vbe_mode_ib *mode)
 		info->fbops->fb_pan_display = NULL;
 }
 
-static void uvesafb_init_mtrr(struct fb_info *info)
+static void __devinit uvesafb_init_mtrr(struct fb_info *info)
 {
 #ifdef CONFIG_MTRR
 	if (mtrr && !(info->fix.smem_start & (PAGE_SIZE - 1))) {
@@ -1567,7 +1558,8 @@ static void uvesafb_init_mtrr(struct fb_info *info)
 			int rc;
 
 			/* Find the largest power-of-two */
-			temp_size = roundup_pow_of_two(temp_size);
+			while (temp_size & (temp_size - 1))
+				temp_size &= (temp_size - 1);
 
 			/* Try and find a power of two to add */
 			do {
@@ -1580,28 +1572,6 @@ static void uvesafb_init_mtrr(struct fb_info *info)
 #endif /* CONFIG_MTRR */
 }
 
-static void uvesafb_ioremap(struct fb_info *info)
-{
-#ifdef CONFIG_X86
-	switch (mtrr) {
-	case 1: /* uncachable */
-		info->screen_base = ioremap_nocache(info->fix.smem_start, info->fix.smem_len);
-		break;
-	case 2: /* write-back */
-		info->screen_base = ioremap_cache(info->fix.smem_start, info->fix.smem_len);
-		break;
-	case 3: /* write-combining */
-		info->screen_base = ioremap_wc(info->fix.smem_start, info->fix.smem_len);
-		break;
-	case 4: /* write-through */
-	default:
-		info->screen_base = ioremap(info->fix.smem_start, info->fix.smem_len);
-		break;
-	}
-#else
-	info->screen_base = ioremap(info->fix.smem_start, info->fix.smem_len);
-#endif /* CONFIG_X86 */
-}
 
 static ssize_t uvesafb_show_vbe_ver(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -1736,7 +1706,7 @@ static struct attribute_group uvesafb_dev_attgrp = {
 	.attrs = uvesafb_dev_attrs,
 };
 
-static int uvesafb_probe(struct platform_device *dev)
+static int __devinit uvesafb_probe(struct platform_device *dev)
 {
 	struct fb_info *info;
 	struct vbe_mode_ib *mode = NULL;
@@ -1772,22 +1742,15 @@ static int uvesafb_probe(struct platform_device *dev)
 
 	uvesafb_init_info(info, mode);
 
-	if (!request_region(0x3c0, 32, "uvesafb")) {
-		printk(KERN_ERR "uvesafb: request region 0x3c0-0x3e0 failed\n");
-		err = -EIO;
-		goto out_mode;
-	}
-
 	if (!request_mem_region(info->fix.smem_start, info->fix.smem_len,
 				"uvesafb")) {
 		printk(KERN_ERR "uvesafb: cannot reserve video memory at "
 				"0x%lx\n", info->fix.smem_start);
 		err = -EIO;
-		goto out_reg;
+		goto out_mode;
 	}
 
-	uvesafb_init_mtrr(info);
-	uvesafb_ioremap(info);
+	info->screen_base = ioremap(info->fix.smem_start, info->fix.smem_len);
 
 	if (!info->screen_base) {
 		printk(KERN_ERR
@@ -1798,13 +1761,20 @@ static int uvesafb_probe(struct platform_device *dev)
 		goto out_mem;
 	}
 
+	if (!request_region(0x3c0, 32, "uvesafb")) {
+		printk(KERN_ERR "uvesafb: request region 0x3c0-0x3e0 failed\n");
+		err = -EIO;
+		goto out_unmap;
+	}
+
+	uvesafb_init_mtrr(info);
 	platform_set_drvdata(dev, info);
 
 	if (register_framebuffer(info) < 0) {
 		printk(KERN_ERR
 			"uvesafb: failed to register framebuffer device\n");
 		err = -EINVAL;
-		goto out_unmap;
+		goto out_reg;
 	}
 
 	printk(KERN_INFO "uvesafb: framebuffer at 0x%lx, mapped to 0x%p, "
@@ -1821,12 +1791,12 @@ static int uvesafb_probe(struct platform_device *dev)
 
 	return 0;
 
+out_reg:
+	release_region(0x3c0, 32);
 out_unmap:
 	iounmap(info->screen_base);
 out_mem:
 	release_mem_region(info->fix.smem_start, info->fix.smem_len);
-out_reg:
-	release_region(0x3c0, 32);
 out_mode:
 	if (!list_empty(&info->modelist))
 		fb_destroy_modelist(&info->modelist);
@@ -1880,7 +1850,7 @@ static struct platform_driver uvesafb_driver = {
 static struct platform_device *uvesafb_device;
 
 #ifndef MODULE
-static int uvesafb_setup(char *options)
+static int __devinit uvesafb_setup(char *options)
 {
 	char *this_opt;
 
@@ -1948,7 +1918,7 @@ static ssize_t store_v86d(struct device_driver *dev, const char *buf,
 
 static DRIVER_ATTR(v86d, S_IRUGO | S_IWUSR, show_v86d, store_v86d);
 
-static int uvesafb_init(void)
+static int __devinit uvesafb_init(void)
 {
 	int err;
 
@@ -1973,8 +1943,7 @@ static int uvesafb_init(void)
 			err = -ENOMEM;
 
 		if (err) {
-			if (uvesafb_device)
-				platform_device_put(uvesafb_device);
+			platform_device_put(uvesafb_device);
 			platform_driver_unregister(&uvesafb_driver);
 			cn_del_callback(&uvesafb_cn_id);
 			return err;
@@ -1993,7 +1962,7 @@ static int uvesafb_init(void)
 
 module_init(uvesafb_init);
 
-static void uvesafb_exit(void)
+static void __devexit uvesafb_exit(void)
 {
 	struct uvesafb_ktask *task;
 
@@ -2014,7 +1983,8 @@ static void uvesafb_exit(void)
 
 module_exit(uvesafb_exit);
 
-static int param_set_scroll(const char *val, const struct kernel_param *kp)
+#define param_get_scroll NULL
+static int param_set_scroll(const char *val, struct kernel_param *kp)
 {
 	ypan = 0;
 
@@ -2029,9 +1999,7 @@ static int param_set_scroll(const char *val, const struct kernel_param *kp)
 
 	return 0;
 }
-static struct kernel_param_ops param_ops_scroll = {
-	.set = param_set_scroll,
-};
+
 #define param_check_scroll(name, p) __param_check(name, p, void)
 
 module_param_named(scroll, ypan, scroll, 0);

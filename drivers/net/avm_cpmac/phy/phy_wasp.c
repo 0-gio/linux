@@ -41,7 +41,7 @@ static const struct file_operations phy_reg_fops =
    .open    = phy_reg_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -200,20 +200,15 @@ int avmnet_phy_wasp_reg_write(avmnet_module_t *this __attribute__ ((unused)),
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int avmnet_phy_wasp_lock(avmnet_module_t *this) {
-    return this->parent->lock(this->parent);
+int avmnet_phy_wasp_lock(avmnet_module_t *this __attribute__ ((unused)))
+{
+    return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void avmnet_phy_wasp_unlock(avmnet_module_t *this) {
-    this->parent->unlock(this->parent);
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int avmnet_phy_wasp_trylock(avmnet_module_t *this) {
-    return this->parent->trylock(this->parent);
+void avmnet_phy_wasp_unlock(avmnet_module_t *this __attribute__ ((unused)))
+{
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -324,11 +319,7 @@ void cpmac_magpie_mdio_write(unsigned short regadr,
 {
     avmnet_module_t *this = wasp_module;
 
-    if (this->lock(this)) {
-        return;
-    }
-    avmnet_mdio_write(this, regadr, data);
-    this->unlock(this);
+    MDIO_WRITE(regadr, data);
 }
 EXPORT_SYMBOL(cpmac_magpie_mdio_write);
 
@@ -338,35 +329,24 @@ unsigned int cpmac_magpie_mdio_read(unsigned short regadr,
                                     unsigned short phyadr __attribute__ ((unused)))
 {
     avmnet_module_t *this = wasp_module;
-    unsigned int value;
 
-    if (this->lock(this))
-        return -EINTR;
-
-    value = avmnet_mdio_read(this, regadr);
-    this->unlock(this);
-    return value;
+    return MDIO_READ(regadr);
 }
 EXPORT_SYMBOL(cpmac_magpie_mdio_read);
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void (*cpmac_magpie_reset_cb_hook)(void);
-EXPORT_SYMBOL(cpmac_magpie_reset_cb_hook);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value)
 {
     avmnet_module_t *this = wasp_module;
+    struct avmnet_phy_wasp_context *ctx;
     static int gpio_reserved = 0;
     static int reset_pin = 0xffffffff;
     static enum _avm_hw_param pin_param = avm_hw_param_no_param;
     int result;
 
-    if (this->lock(this)) {
-        AVMNET_ERR("[%s] Interrupted while waiting for lock.\n", __func__);
-        return;
-    }
+    ctx = (struct avmnet_phy_wasp_context *) this->priv;
+    down(&(ctx->mutex));
 
     if(!gpio_reserved){
         result = avm_get_hw_config(AVM_HW_CONFIG_VERSION,
@@ -376,19 +356,17 @@ void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value)
 
         if(result < 0){
             AVMNET_ERR("[%s]: Could not read WASP reset pin data from avm_hw_config!\n", __func__);
-            this->unlock(this);
             return;
         }
 
-        if((pin_param != avm_hw_param_gpio_out_active_low) && (pin_param != avm_hw_param_gpio_out_active_high)) {
+        if(pin_param != avm_hw_param_gpio_out_active_low
+                && pin_param != avm_hw_param_gpio_out_active_high){
             AVMNET_ERR("[%s]: Received bogus GPIO pin parameter from avm_hw_config: %x\n", __func__, pin_param);
-            this->unlock(this);
             return;
         }
 
         if(ifx_gpio_register(IFX_GPIO_MODULE_WLAN_OFFLOAD_WASP_RESET)){
             AVMNET_ERR("[%s]: Could not register GPIO WLAN_OFFLOAD_WASP_RESET\n", __func__);
-            this->unlock(this);
             return;
         }
 
@@ -416,16 +394,12 @@ void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value)
         }else{
             ifx_gpio_output_clear(reset_pin, IFX_GPIO_MODULE_WLAN_OFFLOAD_WASP_RESET);
         }
-		if(cpmac_magpie_reset_cb_hook) {
-			msleep(10);
-			cpmac_magpie_reset_cb_hook();
-		} else {
-			msleep(500);
-		}
+
+        msleep(500);
         wasp_in_reset = 0;
     }
 
-    this->unlock(this);
+    up(&(ctx->mutex));
 
     this->poll(this);
 }
@@ -444,14 +418,11 @@ static int phy_reg_show(struct seq_file *seq, void *data __attribute__ ((unused)
     seq_printf(seq, "----------------------------------------\n");
     seq_printf(seq, "dumping regs for phy %s [mdio:%#x]\n", this->name, mdio_addr);
 
-    this->lock(this);
-
     for(mdio_reg = 0; mdio_reg < 0x20; mdio_reg++){
-        seq_printf(seq, "    reg[%#x]: %#x\n", mdio_reg, avmnet_mdio_read(this, mdio_reg));
+        seq_printf(seq, "    reg[%#x]: %#x\n", mdio_reg, MDIO_READ(mdio_reg));
     }
     seq_printf(seq, "----------------------------------------\n");
 
-    this->unlock(this);
     return 0;
 }
 

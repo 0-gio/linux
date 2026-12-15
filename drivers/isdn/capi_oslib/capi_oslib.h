@@ -32,7 +32,7 @@ struct _capi_oslib_open_data {
     struct fasync_struct *fasync;
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
     unsigned char put_message_buffer[MAX_CAPI_MESSAGE_SIZE];
-    unsigned char get_message_buffer[MAX_CAPI_MESSAGE_SIZE + (sizeof(struct __attribute__ ((packed)) _capi_message)) + 8];
+    unsigned char get_message_buffer[MAX_CAPI_MESSAGE_SIZE];
 #endif /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
     struct _adr_map *data_buffer;
     struct _adr_b3_ind_data *b3_data; /* max window size * max nccis */

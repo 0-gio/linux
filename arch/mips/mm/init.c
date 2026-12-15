@@ -28,8 +28,6 @@
 #include <linux/proc_fs.h>
 #include <linux/pfn.h>
 #include <linux/hardirq.h>
-#include <linux/gfp.h>
-#include <linux/kcore.h>
 
 #include <asm/asm-offsets.h>
 #include <asm/bootinfo.h>
@@ -45,7 +43,7 @@
 #include <asm/fixmap.h>
 
 /* Atomicity and interruptability */
-#ifdef CONFIG_MIPS_MT_SMTC
+#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
 
 #include <asm/mipsmtregs.h>
 
@@ -65,9 +63,11 @@
 
 #endif /* CONFIG_MIPS_MT_SMTC */
 
+DEFINE_PER_CPU(struct mmu_gather, mmu_gathers);
+
 /*
  * We have up to 8 empty zeroed pages so we can map one of the right colour
- * when needed.	 This is necessary only on R4000 / R4400 SC and MC versions
+ * when needed.  This is necessary only on R4000 / R4400 SC and MC versions
  * where we have to avoid VCED / VECI exceptions for good performance at
  * any price.  Since page is never written to after the initialization we
  * don't have to care about aliases on other CPUs.
@@ -78,9 +78,10 @@ EXPORT_SYMBOL_GPL(empty_zero_page);
 /*
  * Not static inline because used by IP27 special magic initialization code
  */
-void setup_zero_pages(void)
+unsigned long setup_zero_pages(void)
 {
-	unsigned int order, i;
+	unsigned int order;
+	unsigned long size;
 	struct page *page;
 
 	if (cpu_has_vce)
@@ -94,10 +95,15 @@ void setup_zero_pages(void)
 
 	page = virt_to_page((void *)empty_zero_page);
 	split_page(page, order);
-	for (i = 0; i < (1 << order); i++, page++)
-		mark_page_reserved(page);
+	while (page < virt_to_page((void *)(empty_zero_page + (PAGE_SIZE << order)))) {
+		SetPageReserved(page);
+		page++;
+	}
 
-	zero_page_mask = ((PAGE_SIZE << order) - 1) & PAGE_MASK;
+	size = PAGE_SIZE << order;
+	zero_page_mask = (size - 1) & PAGE_MASK;
+
+	return 1UL << order;
 }
 
 #ifdef CONFIG_MIPS_MT_SMTC
@@ -116,18 +122,14 @@ static inline void kmap_coherent_init(void) {}
 
 void *kmap_coherent(struct page *page, unsigned long addr)
 {
-#ifdef CONFIG_EVA
-	dump_stack();
-	panic("kmap_coherent");
-#else
-
 	enum fixed_addresses idx;
 	unsigned long vaddr, flags, entrylo;
 	unsigned long old_ctx;
 	pte_t pte;
 	int tlbidx;
 
-	/* BUG_ON(Page_dcache_dirty(page)); - removed for I-cache flush */
+	BUG_ON(Page_dcache_dirty(page));
+
 	inc_preempt_count();
 	idx = (addr >> PAGE_SHIFT) & (FIX_N_COLOURS - 1);
 #ifdef CONFIG_MIPS_MT_SMTC
@@ -141,7 +143,7 @@ void *kmap_coherent(struct page *page, unsigned long addr)
 #if defined(CONFIG_64BIT_PHYS_ADDR) && defined(CONFIG_CPU_MIPS32)
 	entrylo = pte.pte_high;
 #else
-	entrylo = pte_to_entrylo(pte_val(pte));
+	entrylo = pte_val(pte) >> 6;
 #endif
 
 	ENTER_CRITICAL(flags);
@@ -173,11 +175,9 @@ void *kmap_coherent(struct page *page, unsigned long addr)
 	EXIT_CRITICAL(flags);
 
 	return (void*) vaddr;
-#endif /* CONFIG_EVA */
 }
 
-#define UNIQUE_ENTRYHI(idx) (cpu_has_tlbinv ? ((CKSEG0 + ((idx) << (PAGE_SHIFT + 1))) | MIPS_EHINV) : \
-			     (CKSEG0 + ((idx) << (PAGE_SHIFT + 1))))
+#define UNIQUE_ENTRYHI(idx) (CKSEG0 + ((idx) << (PAGE_SHIFT + 1)))
 
 void kunmap_coherent(void)
 {
@@ -208,27 +208,21 @@ void copy_user_highpage(struct page *to, struct page *from,
 {
 	void *vfrom, *vto;
 
-	vto = kmap_atomic(to);
+	vto = kmap_atomic(to, KM_USER1);
 	if (cpu_has_dc_aliases &&
 	    page_mapped(from) && !Page_dcache_dirty(from)) {
 		vfrom = kmap_coherent(from, vaddr);
 		copy_page(vto, vfrom);
 		kunmap_coherent();
 	} else {
-		vfrom = kmap_atomic(from);
+		vfrom = kmap_atomic(from, KM_USER0);
 		copy_page(vto, vfrom);
-		kunmap_atomic(vfrom);
+		kunmap_atomic(vfrom, KM_USER0);
 	}
-	if (cpu_has_dc_aliases)
-		SetPageDcacheDirty(to);
-	if (((vma->vm_flags & VM_EXEC) && !cpu_has_ic_fills_f_dc) ||
-	    cpu_has_vtag_dcache || (cpu_has_dc_aliases &&
-	     pages_do_alias((unsigned long)vto, vaddr & PAGE_MASK))) {
+	if ((!cpu_has_ic_fills_f_dc) ||
+	    pages_do_alias((unsigned long)vto, vaddr & PAGE_MASK))
 		flush_data_cache_page((unsigned long)vto);
-		if (cpu_has_dc_aliases)
-			ClearPageDcacheDirty(to);
-	}
-	kunmap_atomic(vto);
+	kunmap_atomic(vto, KM_USER1);
 	/* Make sure this page is cleared on other CPU's too before using it */
 	smp_wmb();
 }
@@ -237,33 +231,18 @@ void copy_to_user_page(struct vm_area_struct *vma,
 	struct page *page, unsigned long vaddr, void *dst, const void *src,
 	unsigned long len)
 {
-	void *vto = NULL;
-
 	if (cpu_has_dc_aliases &&
 	    page_mapped(page) && !Page_dcache_dirty(page)) {
-		vto = kmap_coherent(page, vaddr) + (vaddr & ~PAGE_MASK);
+		void *vto = kmap_coherent(page, vaddr) + (vaddr & ~PAGE_MASK);
 		memcpy(vto, src, len);
+		kunmap_coherent();
 	} else {
 		memcpy(dst, src, len);
 		if (cpu_has_dc_aliases)
 			SetPageDcacheDirty(page);
 	}
-	if (((vma->vm_flags & VM_EXEC) && !cpu_has_ic_fills_f_dc) ||
-	    (Page_dcache_dirty(page) &&
-	     pages_do_alias((unsigned long)dst & PAGE_MASK,
-			    vaddr & PAGE_MASK))) {
-		if (vto)
-			mips_flush_data_cache_range(vma, page,
-						    (unsigned long)vto, len);
-		else
-			mips_flush_data_cache_range(vma, page,
-						    (unsigned long)dst, len);
-
-		if (cpu_has_dc_aliases)
-			ClearPageDcacheDirty(page);
-	}
-	if (vto)
-		kunmap_coherent();
+	if ((vma->vm_flags & VM_EXEC) && !cpu_has_ic_fills_f_dc)
+		flush_cache_page(vma, vaddr, page_to_pfn(page));
 }
 
 void copy_from_user_page(struct vm_area_struct *vma,
@@ -275,10 +254,12 @@ void copy_from_user_page(struct vm_area_struct *vma,
 		void *vfrom = kmap_coherent(page, vaddr) + (vaddr & ~PAGE_MASK);
 		memcpy(dst, vfrom, len);
 		kunmap_coherent();
-	} else
+	} else {
 		memcpy(dst, src, len);
+		if (cpu_has_dc_aliases)
+			SetPageDcacheDirty(page);
+	}
 }
-EXPORT_SYMBOL_GPL(copy_from_user_page);
 
 void __init fixrange_init(unsigned long start, unsigned long end,
 	pgd_t *pgd_base)
@@ -317,6 +298,7 @@ void __init fixrange_init(unsigned long start, unsigned long end,
 }
 
 #ifndef CONFIG_NEED_MULTIPLE_NODES
+/*--- static int __init page_is_ram(unsigned long pagenr) ---*/
 int page_is_ram(unsigned long pagenr)
 {
 	int i;
@@ -324,14 +306,9 @@ int page_is_ram(unsigned long pagenr)
 	for (i = 0; i < boot_mem_map.nr_map; i++) {
 		unsigned long addr, end;
 
-		switch (boot_mem_map.map[i].type) {
-		case BOOT_MEM_RAM:
-		case BOOT_MEM_INIT_RAM:
-			break;
-		default:
+		if (boot_mem_map.map[i].type != BOOT_MEM_RAM)
 			/* not usable memory */
 			continue;
-		}
 
 		addr = PFN_UP(boot_mem_map.map[i].addr);
 		end = PFN_DOWN(boot_mem_map.map[i].addr +
@@ -347,7 +324,7 @@ int page_is_ram(unsigned long pagenr)
 void __init paging_init(void)
 {
 	unsigned long max_zone_pfns[MAX_NR_ZONES];
-	unsigned long lastpfn;
+	unsigned long lastpfn __maybe_unused__;
 
 	pagetable_init();
 
@@ -367,6 +344,14 @@ void __init paging_init(void)
 #ifdef CONFIG_HIGHMEM
 	max_zone_pfns[ZONE_HIGHMEM] = highend_pfn;
 	lastpfn = highend_pfn;
+
+	if (cpu_has_dc_aliases && max_low_pfn != highend_pfn) {
+		printk(KERN_WARNING "This processor doesn't support highmem."
+		       " %ldk highmem ignored\n",
+		       (highend_pfn - max_low_pfn) << (PAGE_SHIFT - 10));
+		max_zone_pfns[ZONE_HIGHMEM] = max_low_pfn;
+		lastpfn = max_low_pfn;
+	}
 #endif
 
 	free_area_init_nodes(max_zone_pfns);
@@ -385,23 +370,28 @@ void __init mem_init(void)
 #ifdef CONFIG_DISCONTIGMEM
 #error "CONFIG_HIGHMEM and CONFIG_DISCONTIGMEM dont work together yet"
 #endif
-	max_mapnr = highend_pfn ? highend_pfn : max_low_pfn;
+	max_mapnr = highend_pfn;
 #else
 	max_mapnr = max_low_pfn;
 #endif
 	high_memory = (void *) __va(max_low_pfn << PAGE_SHIFT);
 
+    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 	totalram_pages += free_all_bootmem();
-	setup_zero_pages();	/* Setup zeroed pages.  */
+    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
+	totalram_pages -= setup_zero_pages();	/* Setup zeroed pages.  */
+    /*--- printk("[%s] totalram_pages = 0x%lx\n", __FUNCTION__, totalram_pages); ---*/
 
 	reservedpages = ram = 0;
 	for (tmp = 0; tmp < max_low_pfn; tmp++)
-		if (page_is_ram(tmp) && pfn_valid(tmp)) {
+		if (page_is_ram(tmp)) {
 			ram++;
 			if (PageReserved(pfn_to_page(tmp)))
 				reservedpages++;
 		}
 	num_physpages = ram;
+    /*--- printk("[%s] num_physpages = 0x%lx\n", __FUNCTION__, num_physpages); ---*/
+    /*--- printk("[%s] reservedpages= 0x%lx\n", __FUNCTION__, reservedpages); ---*/
 
 #ifdef CONFIG_HIGHMEM
 	for (tmp = highstart_pfn; tmp < highend_pfn; tmp++) {
@@ -411,8 +401,12 @@ void __init mem_init(void)
 			SetPageReserved(page);
 			continue;
 		}
-		free_highmem_page(page);
+		ClearPageReserved(page);
+		init_page_count(page);
+		__free_page(page);
+		totalhigh_pages++;
 	}
+	totalram_pages += totalhigh_pages;
 	num_physpages += totalhigh_pages;
 #endif
 
@@ -436,7 +430,7 @@ void __init mem_init(void)
 	       reservedpages << (PAGE_SHIFT-10),
 	       datasize >> 10,
 	       initsize >> 10,
-	       totalhigh_pages << (PAGE_SHIFT-10));
+	       (unsigned long) (totalhigh_pages << (PAGE_SHIFT-10)));
 }
 #endif /* !CONFIG_NEED_MULTIPLE_NODES */
 
@@ -444,12 +438,22 @@ void free_init_pages(const char *what, unsigned long begin, unsigned long end)
 {
 	unsigned long pfn;
 
+    /*--- printk(KERN_ERR "[%s] free 0x%lx - 0x%lx  '%s'\n", __FUNCTION__, begin, end, what); ---*/
+    /*--- printk(KERN_ERR "[%s] pfn 0x%lx - 0x%lx\n", __FUNCTION__, PFN_UP(begin), PFN_DOWN(end)); ---*/
+    /*--- printk(KERN_ERR "[%s] first page 0x%p\n", __FUNCTION__, pfn_to_page(PFN_UP(begin))); ---*/
+
 	for (pfn = PFN_UP(begin); pfn < PFN_DOWN(end); pfn++) {
 		struct page *page = pfn_to_page(pfn);
 		void *addr = phys_to_virt(PFN_PHYS(pfn));
 
+        if (!PageReserved(page)) {
+            panic("try to free a non reserved page\n");
+        }
+		ClearPageReserved(page);
+		init_page_count(page);
 		memset(addr, POISON_FREE_INITMEM, PAGE_SIZE);
-		free_reserved_page(page);
+		__free_page(page);
+		totalram_pages++;
 	}
 	printk(KERN_INFO "Freeing %s: %ldk freed\n", what, (end - begin) >> 10);
 }
@@ -457,38 +461,34 @@ void free_init_pages(const char *what, unsigned long begin, unsigned long end)
 #ifdef CONFIG_BLK_DEV_INITRD
 void free_initrd_mem(unsigned long start, unsigned long end)
 {
-	free_reserved_area(start, end, POISON_FREE_INITMEM, "initrd");
+	free_init_pages("initrd memory",
+			virt_to_phys((void *)start),
+			virt_to_phys((void *)end));
 }
 #endif
 
 void __init_refok free_initmem(void)
 {
 	prom_free_prom_memory();
-#ifdef CONFIG_EVA
-	free_init_pages("unused memory", __pa_symbol(&__init_begin),
-		__pa_symbol(&__init_end));
-#else
-	free_initmem_default(POISON_FREE_INITMEM);
-#endif
+	free_init_pages("unused kernel memory",
+			__pa_symbol(&__init_begin),
+			__pa_symbol(&__init_end));
 }
 
-#ifndef CONFIG_MIPS_PGD_C0_CONTEXT
 unsigned long pgd_current[NR_CPUS];
-#endif
+/*
+ * On 64-bit we've got three-level pagetables with a slightly
+ * different layout ...
+ */
+#define __page_aligned(order) __attribute__((__aligned__(PAGE_SIZE<<order)))
 
 /*
  * gcc 3.3 and older have trouble determining that PTRS_PER_PGD and PGD_ORDER
  * are constants.  So we use the variants from asm-offset.h until that gcc
  * will officially be retired.
- *
- * Align swapper_pg_dir in to 64K, allows its address to be loaded
- * with a single LUI instruction in the TLB handlers.  If we used
- * __aligned(64K), its size would get rounded up to the alignment
- * size, and waste space.  So we place it in its own section and align
- * it in the linker script.
  */
-pgd_t swapper_pg_dir[_PTRS_PER_PGD] __section(.bss..swapper_pg_dir);
-#ifndef __PAGETABLE_PMD_FOLDED
-pmd_t invalid_pmd_table[PTRS_PER_PMD] __page_aligned_bss;
+pgd_t swapper_pg_dir[_PTRS_PER_PGD] __page_aligned(_PGD_ORDER);
+#ifdef CONFIG_64BIT
+pmd_t invalid_pmd_table[PTRS_PER_PMD] __page_aligned(PMD_ORDER);
 #endif
-pte_t invalid_pte_table[PTRS_PER_PTE] __page_aligned_bss;
+pte_t invalid_pte_table[PTRS_PER_PTE] __page_aligned(PTE_ORDER);
