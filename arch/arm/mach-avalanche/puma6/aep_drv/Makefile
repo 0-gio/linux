@@ -5,10 +5,10 @@
 
 
 
-EXTRA_CFLAGS += -Iinclude/linux
-EXTRA_CFLAGS += -Iarch/arm/mach-avalanche/include/arch-avalanche/generic
-EXTRA_CFLAGS += -Iarch/arm/mach-avalanche/include/arch-avalanche/puma6
-EXTRA_CFLAGS += -Iarch/arm/mach-avalanche/include/arch-avalanche/puma6/aep_drv
+EXTRA_CFLAGS += -I$(srctree)/include/linux
+EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/generic
+EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/puma6
+EXTRA_CFLAGS += -I$(srctree)/include/asm-arm/arch-avalanche/puma6/aep_drv
 
 # for building object
 obj-y := aep_core.o aep_gpio.o aep_iosfsb.o

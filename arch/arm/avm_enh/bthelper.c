@@ -16,6 +16,7 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
+ *   backtrace-helper-functions for stackdump on smp etc.
 \*------------------------------------------------------------------------------------------*/
 
 
@@ -41,7 +42,8 @@
 #include <linux/simple_mempool.h>
 #include <linux/avm_debug.h>
 
-#define snprintf_add(ptxt, txtlen, args...) if(ptxt == NULL) printk(args); else { int local_add_len;\
+
+#define snprintf_add(ptxt, txtlen, args...) if(ptxt == NULL) printk(KERN_ERR args); else { int local_add_len;\
                                             if((local_add_len = snprintf(ptxt, txtlen, args)) > 0) { \
                                                 int tail = min((int)txtlen, local_add_len);          \
                                                 (ptxt) += tail, (txtlen) -= tail;          \
@@ -52,13 +54,14 @@
 #include <asm/traps.h>
 #include <asm/cacheflush.h>
 #include <asm/cp15.h>
-#include <asm/avm_enh/avm_fiq_os.h>
+#include <mach/avm_fiq_os.h>
 #include <asm/mach_avm.h>
-#include <asm/avm_enh/avm_gic.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
+#include <mach/avm_gic.h>
+#include <mach/avm_gic_fiq.h>
 #include <asm/irq_regs.h>
 #include <asm/unwind.h>
 
+#if 0 /* HACK: Disable code that requires a newer Sammeltreiber */
 enum _monitor_ipi_type {
     monitor_nop                = 0x0,
     monitor_bt                 = 0x1,
@@ -339,10 +342,12 @@ static irqreturn_t firq_monitor(int irq __attribute__((unused)), void *handle) {
 static noinline int trigger_firq_monitor(unsigned int cpu, enum _monitor_ipi_type type, void *buf, struct pt_regs *exception_regs) {
     int ret = 0, os_context;
     unsigned long flags = 0, retry = 1000;
-    struct _monitor_ipi *m_ipi = &IPI_Monitor[cpu];
-    if(cpu > ARRAY_SIZE(IPI_Monitor)) {
+    struct _monitor_ipi *m_ipi;
+
+    if(cpu >= ARRAY_SIZE(IPI_Monitor)) {
         return -EINVAL;
     }
+    m_ipi = &IPI_Monitor[cpu];
     if(m_ipi->init == 0) {
         return -EACCES;
     }
@@ -451,7 +456,7 @@ static void bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *p
 #ifdef CONFIG_CPU_CP15_MMU
 		snprintf(buf, sizeof(buf), "  Table: %08lx  DAC: %08lx", pbt->transbase, pbt->dac);
 #endif
-		printk("Control: %08lx%s\n", pbt->ctrl, buf);
+		printk(KERN_ERR"Control: %08lx%s\n", pbt->ctrl, buf);
 #endif
 	arch_show_register_memoryclassifier(regs);
     firq_local_irq_restore(flag);
@@ -505,10 +510,10 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 #if defined(show_stacktrace_memoryclassifier)
 			show_stacktrace_memoryclassifier(&bt.ptregs);
 #endif/*--- #if defined(show_stacktrace_memoryclassifier) ---*/
-		}
-	}
-	atomic_set(&backtrace_busy, 0);
-	return 1;
+        }
+    }
+    atomic_set(&backtrace_busy, 0);
+    return 1;
 }
 /*--------------------------------------------------------------------------------*\
  * installiere auf jeder CPU ein monitor-ipi-linux-firq
@@ -538,6 +543,7 @@ late_initcall(monitor_ipi_init);
 #else
 #define is_fiq_context()	0
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#endif /* HACK: disable code that requires a newer Sammeltreiber */
 
 #define UNALIGNED_MAX_SCORE_ENTRIES       8
 #if defined(UNALIGNED_MAX_SCORE_ENTRIES)
@@ -797,7 +803,6 @@ static char *print_vmflags(char *txt, unsigned int txtlen, unsigned long vm_flag
 	if (vm_flags & VM_ALLOC)   {snprintf_add(txt, txtlen, "vmalloc ")};
 	if (vm_flags & VM_MAP)	   {snprintf_add(txt, txtlen, "vmap ")};
 	if (vm_flags & VM_USERMAP) {snprintf_add(txt, txtlen, "user ")};
-	if (vm_flags & VM_VPAGES)  {snprintf_add(txt, txtlen, "vpages ")};
 	return txt_start;
 }
 /**
@@ -889,6 +894,7 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 		return txt_start;
 	}
 	if (PageSlab(page)) {
+#if 0 /* AVM slab stuff disabled when migrating to Linux v4.9 */
 		if((start = get_kmemalloc_area(addr, &caller, &name, &size, &freed))) {
 			if(caller) {
 				snprintf(sym, sizeof(sym), " %s by:%pS", freed ? "freed" : "allocated", (void *)caller);
@@ -899,9 +905,10 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 																	   addr - start, 
 																	   sym);
 		}
+#endif
 	} else if(PageReserved(page)) {
 		snprintf(txt, txtlen, "[page: type:reserved]");
-	} else if((atomic_read(&page->_count))) {
+	} else if(page_ref_count(page)) {
 		unsigned long current_pc = 0;
 #if defined(CONFIG_AVM_PAGE_TRACE)
 		current_pc = avm_get_page_current_pc(page);
@@ -942,9 +949,9 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 	unsigned long stackdata;
 	int fs;
 
-	if(pregs == NULL) {
+	if (pregs == NULL)
 		return;
-	}
+
 	if(user_mode(pregs)) {
 		return;
 	}
@@ -983,13 +990,15 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 static char *reg_name[] = {"r0 ","r1 ","r2 ","r3 ","r4 ","r5 ","r6 ","r7 ","r8 ", "r9 ", "r10", "ip ", "fp " };
 /**
  */
-void arch_show_register_memoryclassifier(const struct pt_regs *regs) {
+void arch_show_register_memoryclassifier(const struct pt_regs *regs)
+{
 	unsigned long reg[13];
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int i, start = 0;
-	if(regs == NULL) {
+
+	if (regs == NULL)
 		return;
-	}
+
 	if(user_mode(regs)) {
 		return;
 	}

@@ -119,17 +119,17 @@
 #include <asm/uaccess.h>
 #include <mach/semaphore.h>
 #if defined (CONFIG_ARM_AVALANCHE_COLORED_LED)
-#include <arch-avalanche/generic/led_manager.h>
+#include <asm-arm/arch-avalanche/generic/led_manager.h>
 #endif
 #include <linux/inet_lro.h>
-#include <arch-avalanche/generic/ti_linux_porting.h>
-#include <arch-avalanche/generic/if_port.h>
+#include <asm-arm/arch-avalanche/generic/ti_linux_porting.h>
+#include <asm-arm/arch-avalanche/generic/if_port.h>
 
 #ifdef CONFIG_PSP_TRACE
 #include <linux/psp_trace.h>
 #endif
 
-#include <arch-avalanche/generic/pal.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
 #include "cpgmac_f_NetLx.h"     /* This will include required DDC headers */
 #include "cpgmac_f_NetLxCfg.h"
 
@@ -349,9 +349,8 @@ PAL_Result DDA_cpmac_net_rx(CpmacNetDevice * hDDA, DDC_NetPktObj * pkt, Ptr rxAr
     }
 
     p_skb->dev->last_rx = jiffies;
-	skb_track_caller(p_skb);
 
-#ifdef CONFIG_INET_LRO 
+ #ifdef CONFIG_INET_LRO 
   if( p_skb->dev->features & NETIF_F_LRO ) {
         lro_receive_skb(&hDDA->lro_mgr, p_skb, (void *)hDDA);
     } else {
@@ -549,7 +548,6 @@ int cpmac_dev_tx(struct sk_buff *skb, struct net_device *p_dev)
         txBuf.bufToken = (DDC_NetDataToken)skb->pp_packet_info.ti_epi_header;
     else
 #endif		
-	skb_track_caller(skb);
     txBuf.bufToken = (DDC_NetDataToken) skb;
     txBuf.dataPtr = skb->data;
 

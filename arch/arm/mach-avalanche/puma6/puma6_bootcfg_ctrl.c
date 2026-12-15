@@ -38,10 +38,10 @@
  */
 
 
-#include <arch-avalanche/generic/pal.h>
-#include <arch-avalanche/puma6/puma6.h>
+#include <pal.h>
+#include <puma6.h>
 #include <linux/kernel.h>
-#include <arch-avalanche/puma6/puma6_bootcfg_ctrl.h>
+#include <puma6_bootcfg_ctrl.h>
 
 
 /** \enum PAL_SYS_DOSCIS_IO_BITS_tag
@@ -69,8 +69,7 @@ typedef enum PAL_SYS_DOSCIS_IO_BITS_tag
 }PAL_SYS_BOOTCFG_MODULE_T;
 
 
-/*--- static struct     semaphore BootCfg_sem; ---*/
-static spinlock_t BootCfg_lock;
+static struct     semaphore BootCfg_sem;
 
 /* Start address 0x000D_0000                */
 /* End address   0x000D_FFFF                */
@@ -80,6 +79,8 @@ static spinlock_t BootCfg_lock;
 #define UNLOCK_REGISTER1_BASE                   (BOOTCFG_MOD_BASE + 0x080)
 #define PUMA_BOOTCFG_KICK_0_VAL                 (0x20406080)
 #define PUMA_BOOTCFG_KICK_1_VAL                 (0x10305070)
+#define CTRL_DSP_PRIORITY_BASE                  (BOOTCFG_MOD_BASE + 0x044)
+#define PRIORITIZE_DSP_TO_BUNIT_VAL             (0x00000001)
 
 static bool  InitOK = false;
 
@@ -90,9 +91,9 @@ static bool  InitOK = false;
 /*                                                               1: enable the module IO's are selected for muxing out              */ 
 /*  1	       iic_enable	     RW	         0x0	             0 : disable, the module IO's are not selected for muxing out       */
 /*                                                               1: enable the module IO's are selected for muxing out              */
-/*  2	       scc0_enable	     RW	         0x0	             0 : disable, the module IO's are not selected for muxing out       */
+/*  2	       codec0_enable     RW	         0x0	             0 : disable, the module IO's are not selected for muxing out       */
 /*                                                               1: enable the module IO's are selected for muxing out              */
-/*  3	       scc1_enable	     RW	         0x0	             0 : disable, the module IO's are not selected for muxing out       */
+/*  3	       codec1_enable     RW	         0x0	             0 : disable, the module IO's are not selected for muxing out       */
 /*                                                               1: enable the module IO's are selected for muxing out              */
 /*  4	       tdm0_enable	     RW	         0x0	             0 : disable, the module IO's are not selected for muxing out       */
 /*                                                               1: enable the module IO's are selected for muxing out              */
@@ -114,7 +115,7 @@ static bool  InitOK = false;
 /*                                                               1: enable the module IO's are selected for muxing out              */
 /*  13	       tuner_pwm_enable RW	        0x0	                 0 : disable, the module IO's are not selected for muxing out       */
 /*                                                               1: enable the module IO's are selected for muxing out              */
-/*  14	       scc_reset_enable RW	        0x0	                 0 : disable, the module IO's are not selected for muxing out       */
+/*  14	       codec_reset_enable RW        0x0	                 0 : disable, the module IO's are not selected for muxing out       */
 /*                                                               1: enable the module IO's are selected for muxing out              */
 /*  15	       c55_emu0_enable  RW	        0x0	                 0 : disable, the module IO's are not selected for muxing out       */
 /*                                                               1: enable the module IO's are selected for muxing out              */
@@ -184,6 +185,37 @@ static void PAL_sysBootCfgCtrl_lockKickReg(void)
 
 
 /**************************************************************************/
+/*! \fn  void PAL_sysBootCfgCtrl_SetDspPriority(PAL_SYS_RESET_CTRL_T Op)
+ **************************************************************************
+ *  \brief This API is used to enable or disable the OOB output
+ *  \param[in]: PAL_SYS_ENABLE_CTRL_T Op - Enable/Disable set to prioritize DSP in the Bunit
+ *  \param[out] 
+ **************************************************************************/
+void PAL_sysBootCfgCtrl_SetDspPriority(PAL_SYS_ENABLE_CTRL_T Op)
+{
+    volatile UINT32 *dsp_ctrl = (UINT32 *)CTRL_DSP_PRIORITY_BASE;
+    UINT32 val = 0;
+
+    if (InitOK == false)
+    {
+        printk (KERN_WARNING "BootConfig init not called \n");
+        return;
+    }
+
+    if (Op == BOOTCFG_IO_ENABLE)
+    {
+        val = PRIORITIZE_DSP_TO_BUNIT_VAL;
+    }
+
+    down(&BootCfg_sem);
+    PAL_sysBootCfgCtrl_UnlockKickReg();
+    *dsp_ctrl = val;
+    PAL_sysBootCfgCtrl_lockKickReg();
+    up(&BootCfg_sem);
+}
+EXPORT_SYMBOL(PAL_sysBootCfgCtrl_SetDspPriority);
+
+/**************************************************************************/
 /*! \fn void PAL_sysBootCfgCtrl_DocsisIo_OOB(PAL_SYS_RESET_CTRL_T Op)
  **************************************************************************
  *  \brief This API is used to enable or disable the OOB output
@@ -192,20 +224,16 @@ static void PAL_sysBootCfgCtrl_lockKickReg(void)
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_OOB(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(OC_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_OOB);
 
@@ -219,21 +247,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_OOB);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_MPEG_out(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(SR_MPEG_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_MPEG_out);
 
@@ -247,21 +271,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_MPEG_out);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_BBU(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(BBU_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_BBU);
 
@@ -275,21 +295,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_BBU);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_IIC(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(IIC_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_IIC);
 
@@ -304,21 +320,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_IIC);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_CODEC0(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(CODEC0_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_CODEC0);
 
@@ -332,21 +344,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_CODEC0);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_CODEC1(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(CODEC1_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_CODEC1);
 
@@ -360,21 +368,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_CODEC1);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_TDM0(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(TDM0_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_TDM0);
 
@@ -388,21 +392,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_TDM0);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_TDM1(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(TDM1_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_TDM1);
 
@@ -416,21 +416,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_TDM1);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_UART0(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(UART0_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_UART0);
 
@@ -444,21 +440,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_UART0);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_UART1(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(UART1_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_UART1);
 
@@ -472,21 +464,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_UART1);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_UART2(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(UART2_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_UART2);
 
@@ -500,21 +488,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_UART2);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_ZDS(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(ZDS_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_ZDS);
 
@@ -528,21 +512,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_ZDS);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_US_AMP(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
 	{
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(US_AMP_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_US_AMP);
 
@@ -556,21 +536,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_US_AMP);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_C55_EMU1(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(C55_EMU1_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_C55_EMU1);
 
@@ -584,21 +560,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_C55_EMU1);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_TUNER_PWM(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(TUNER_PWM_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_TUNER_PWM);
 
@@ -612,21 +584,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_TUNER_PWM);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_C55_EMU0(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(C55_EMU0_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_C55_EMU0);
 
@@ -640,21 +608,17 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_C55_EMU0);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_DocsisIo_CODEC_RESET(PAL_SYS_ENABLE_CTRL_T Op)
 {
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
     PAL_sysBootCfgCtrl_ReadModifyWriteDocsisIo(CODEC_RESET_ENABLE, Op);
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_DocsisIo_CODEC_RESET);
 
@@ -687,23 +651,19 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_ReadReg);
 void PAL_sysBootCfgCtrl_WriteReg(UINT32 RegOffset, UINT32 RegVal)
 {
     volatile UINT32 *RegAddr = (UINT32 *)(BOOTCFG_MOD_BASE + RegOffset);
-    unsigned long flags;
-
     if (InitOK == false)
     {
         printk (KERN_WARNING "BootConfig init not called \n");
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
 
     *RegAddr = RegVal;
 
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_WriteReg);
 
@@ -721,7 +681,6 @@ void PAL_sysBootCfgCtrl_ReadModifyWriteReg(UINT32 RegOffset, UINT32 BitMask, UIN
 {
     volatile UINT32 *RegAddr = (UINT32 *)(BOOTCFG_MOD_BASE + RegOffset);
     UINT32 RegVal;
-    unsigned long flags;
 
     if (InitOK == false)
     {
@@ -729,8 +688,7 @@ void PAL_sysBootCfgCtrl_ReadModifyWriteReg(UINT32 RegOffset, UINT32 BitMask, UIN
         return;
     }
 
-//    down(&BootCfg_sem);
-    spin_lock_irqsave(&BootCfg_lock, flags);
+    down(&BootCfg_sem);
     PAL_sysBootCfgCtrl_UnlockKickReg();
 
     RegVal =  *RegAddr;
@@ -739,8 +697,7 @@ void PAL_sysBootCfgCtrl_ReadModifyWriteReg(UINT32 RegOffset, UINT32 BitMask, UIN
     *RegAddr = RegVal;
 
     PAL_sysBootCfgCtrl_lockKickReg();
-//    up(&BootCfg_sem);
-    spin_unlock_irqrestore(&BootCfg_lock, flags);
+    up(&BootCfg_sem);
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_ReadModifyWriteReg);
 
@@ -754,8 +711,7 @@ EXPORT_SYMBOL(PAL_sysBootCfgCtrl_ReadModifyWriteReg);
  **************************************************************************/
 void PAL_sysBootCfgCtrl_init(void)
 {
-    /*--- sema_init(&BootCfg_sem, 1); ---*/
-    spin_lock_init(&BootCfg_lock);
+    sema_init(&BootCfg_sem, 1);
     InitOK = true;
 }
 EXPORT_SYMBOL(PAL_sysBootCfgCtrl_init);

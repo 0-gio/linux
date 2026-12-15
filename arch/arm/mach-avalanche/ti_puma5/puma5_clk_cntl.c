@@ -21,7 +21,10 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 /** \file   puma5_clk_cntl.c
  *  \brief  Puma5 clock controller PAL API implementation
@@ -89,7 +92,7 @@ NOTE: 	Apart from clock control registers some system (soc level global) registe
 		Auxiliary, Backup, Observe clocks are not shown in the diagram
 ***************************************************************************************************************/
 
-#include <arch-avalanche/generic/pal.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
 
 /*********************************************************************************************************
  * HELPER MACROS
@@ -995,7 +998,6 @@ static int set_armclk_freq (int div)
     INT32 pll_id_arm9 = puma5_handles[PAL_SYS_CLKC_SYSCLK5].pll_id;
 
     volatile UINT32 *div_arm = 0, *div_fasts = 0, *div_slows = 0, *div_ddr = 0, *div_arm9 = 0;
-
     extern void serial8250_suspend_port(int);
     extern void serial8250_resume_port(int);
     extern unsigned int cpu_freq;
@@ -1022,7 +1024,7 @@ static int set_armclk_freq (int div)
     RETURN_ON_BUSY(pll_id);
 
     if (!ddr_only)
-	serial8250_suspend_port (0);
+		serial8250_suspend_port (0);
 
     /* Stop timer */
     PAL_sysTimer16Ctrl(AVALANCHE_TIMER0_BASE, TIMER16_CTRL_STOP);
@@ -1073,11 +1075,9 @@ static int set_armclk_freq (int div)
 
     /* Start timer */
     PAL_sysTimer16Ctrl(AVALANCHE_TIMER0_BASE, TIMER16_CTRL_START);
-
     if (!ddr_only) {
         serial8250_resume_port (0);
     }
-
     return 0;
 }
 #endif /* !CONFIG_HIGH_RES_TIMERS */

@@ -21,6 +21,10 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2014, 2018.
+ * Changed/modified portions - Copyright (c) 2014-2018, Intel Corporation.
+ */
 
 
 /*
@@ -39,7 +43,7 @@
 #include <linux/spinlock.h>
 #include <asm/irq.h>
 #include <asm/io.h>
-#include <arch-avalanche/generic/pal.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
 #include<linux/device.h>
 #include<linux/platform_device.h>
 #include <linux/spi/spi.h>
@@ -62,7 +66,7 @@
 #define SPI_BPW_TO_CMD(word_len)				((word_len & 0x1F) << 16)
 #define SPI_CMD_TO_BPW(cmd) 					((cmd >> 16) & 0x1F)
 
-#if (CONFIG_SPI_TI_CODEC_ZSI_MODE)
+#ifdef CONFIG_SPI_TI_CODEC_ZSI_MODE
 #define SPI_CMD_READ 							(0x01 << 23)
 #else
 #define SPI_CMD_READ 							(0x01 << 21)
@@ -71,9 +75,9 @@
 #define SPI_CMD_WRITE 							(0x01 << 22)
 #define SPI_INT_ENABLE 							(0x01 << 25)
 
-#if (CONFIG_SPI_TI_CODEC_ZSI_MODE)
+#ifdef CONFIG_SPI_TI_CODEC_ZSI_MODE
 #define SPI_DOUT_DIR							(0x00000000) // ZSI mode - meaning always 4 wire mode
-#elif (CONFIG_SPI_TI_CODEC_NO_ZSI_3_WIRE_MODE)
+#elif defined CONFIG_SPI_TI_CODEC_NO_ZSI_3_WIRE_MODE
 #define SPI_DOUT_DIR							(0x80000000) // No ZSI mode and 3 wire mode
 #else
 #define SPI_DOUT_DIR							(0x00000000) // No ZSI mode and 4 wire mode
@@ -388,7 +392,7 @@ static int ti_codec_spi_transfer(struct spi_device *spi,struct spi_transfer *t)
 				spi->chip_select, 
 				ti_codec_spi->slave[spi->chip_select].bytes_per_word,
 				t->len, conv);
-	INIT_COMPLETION(ti_codec_spi->done);
+    reinit_completion(&ti_codec_spi->done);
 	/* Determine the command to execute READ or WRITE */
 	if( t->tx_buf ){	
 		cmd_to_write = SPI_CMD_WRITE;
@@ -476,7 +480,7 @@ static int ti_codec_spi_transfer(struct spi_device *spi,struct spi_transfer *t)
 			if(time_after(jiffies, timeout))
     	        printk("[SPI] -> Word complete not set for a long time even after busy bit is cleared, status=%x\n", event);
 		}while(time_after(timeout, jiffies));
-		udelay(1);
+		udelay(3);
 		DEBUG_TI("SPI status_reg_val=%x\n", event);
 		/* do we have something to read from the slave device */
 		if (ti_codec_spi->rx)
@@ -503,7 +507,6 @@ static int ti_codec_spi_transfer(struct spi_device *spi,struct spi_transfer *t)
  * ti_codec_spi_irq - probe function for SPI Master Controller
  * @irq: IRQ number for this SPI Master
  * @context_data: structure for SPI Master controller ti_codec_spi
- * @ptregs: 
  *
  * ISR will determine that interrupt arrives either for READ or WRITE command.
  * According to command it will do the appropriate action. It will check 
@@ -511,8 +514,7 @@ static int ti_codec_spi_transfer(struct spi_device *spi,struct spi_transfer *t)
  * If transfer length is zero then it will indicate the COMPLETION so that
  * ti_codec_spi_transfer function can go ahead.
  */
-irqreturn_t ti_codec_spi_irq( s32 irq, void *context_data,
-							   struct pt_regs * ptregs)
+irqreturn_t ti_codec_spi_irq( s32 irq, void *context_data)
 {
 
 	struct ti_codec_spi *ti_codec_spi = context_data;
@@ -645,7 +647,7 @@ spi_tasklet_soft_schedule:
 		if(!(event & SPI_COMPLETE))
 		{
 			word_complete = 1;
-			break;
+			return;
 		}
 	}
 	/* rx */
@@ -655,7 +657,7 @@ spi_tasklet_soft_schedule:
 		if(event & SPI_COMPLETE)
 		{
 			word_complete = 1;
-			break;
+			return;
 		}
 	}
 
@@ -747,7 +749,7 @@ spi_tasklet_soft_schedule:
  * can register transfer method to work queue.
  */
 
-static int __init ti_codec_spi_probe(struct platform_device *pdev)
+static int ti_codec_spi_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct spi_master *master;
@@ -814,7 +816,7 @@ static int __init ti_codec_spi_probe(struct platform_device *pdev)
     }
 	/* Register for SPI Interrupt */
 	ret = request_irq(LNXINTNUM( ti_codec_spi->irq), ti_codec_spi_irq,
-								 SA_INTERRUPT , "ti_codec_spi", ti_codec_spi );
+								 0 , "ti_codec_spi", ti_codec_spi );
 	if( ret != 0 )
 	{
 		DEBUG_TI("request_irq fails\n");
@@ -833,8 +835,8 @@ static int __init ti_codec_spi_probe(struct platform_device *pdev)
 	ret = avalanche_spi_bitbang_start(&ti_codec_spi->bitbang);
 	if (ret != 0)
 		goto free_irq;
-	printk(KERN_INFO "%d: TI Codec SPI Controller driver at 0x%p \
-          (irq = %d)\n",pdata->bus_num, ti_codec_spi->base, ti_codec_spi->irq);
+	printk(KERN_INFO "%s: TI Codec SPI Controller driver at 0x%p \
+          (irq = %d)\n",dev_name(ti_codec_spi->bitbang.master->dev.parent), ti_codec_spi->base, ti_codec_spi->irq);
 	return ret;
 free_irq:
 #ifdef SPI_INTERRUPT_MODE
@@ -860,7 +862,7 @@ err:
  * It will also call spi_bitbang_stop to destroy the work queue which was
  * created by spi_bitbang_start.
  */
-static int __devexit ti_codec_spi_remove(struct platform_device *pdev)
+static int ti_codec_spi_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct ti_codec_spi *ti_codec_spi;
@@ -883,8 +885,8 @@ static struct platform_driver ti_codec_spi_driver = {
 		.bus   = &platform_bus_type,
 		.owner = THIS_MODULE,
 	},
-	.probe     = NULL,
-	.remove    = __devexit_p(ti_codec_spi_remove),
+	.probe     = ti_codec_spi_probe,
+	.remove    = ti_codec_spi_remove,
 	.shutdown  = NULL,
 	.suspend   = NULL,
 	.resume    = NULL,
@@ -894,7 +896,7 @@ static struct platform_driver ti_codec_spi_driver = {
 static int __init ti_codec_spi_init(void)
 {
 	ENTER
-	return platform_driver_probe(&ti_codec_spi_driver, ti_codec_spi_probe);
+	return platform_driver_register(&ti_codec_spi_driver);
 	EXIT
 }
 

@@ -19,7 +19,7 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
 
-#include <arch-avalanche/generic/pal.h>
+#include <pal.h>
 
 #undef KEYPAD_SW_TEST
 

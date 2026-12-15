@@ -18,6 +18,10 @@
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #include <linux/module.h>
 #include <linux/types.h>
@@ -129,7 +133,7 @@ static DRIVER_ATTR(version, S_IRUGO, show_driver_version_kpad, NULL);
 
 /* dummy function. Necessary while initializing the device_driver structure
  * for sysfs*/
-static int __devinit tikpad_probe_dev(struct device *dev)
+static int tikpad_probe_dev(struct device *dev)
 {
     return 0;    
 }

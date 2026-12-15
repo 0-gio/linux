@@ -26,7 +26,7 @@
 #include <linux/delay.h>
 
 #include "_tistdtypes.h"
-#include <arch-avalanche/generic/pal.h>
+#include <pal.h>
 #include "ddc_cpgmac_f_Drv.h"
 
 #define EXTERN_SWITCH_INFO

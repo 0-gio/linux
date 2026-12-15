@@ -2784,7 +2784,7 @@ static int parse_cmdline(int argc, char *argv[])
 }
 
 /**
- * gcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -I "include" -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -o profile_new
+ * gcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -o profile_stat
  * lantiq:
  * crossgcc -DCONFIG_PROC_FS avm_profile_stat.c -Wall -g -ggdb -DNR_CPUS=4 -DPAGE_SHIFT=12 -D__GFP_NORETRY=0 -DCONFIG_MIPS -DCONFIG_MIPS_MT_SMTC  -o profile_stat
  */

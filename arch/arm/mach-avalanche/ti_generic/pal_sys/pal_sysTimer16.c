@@ -22,6 +22,11 @@
  *
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2018.
+ * Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
+ */
+
 /******************************************************************************
  * FILE PURPOSE:    16 bit Timer Module Source
  ********************************************************************************
@@ -48,7 +53,7 @@
  * 
  *******************************************************************************/
 #include <linux/math64.h>
-#include <arch-avalanche/generic/pal.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
 
 #define TIMER16_CNTRL_PRESCALE_ENABLE       0x8000
 #define TIMER16_CNTRL_PRESCALE              0x003C
@@ -113,6 +118,11 @@ void PAL_sysTimer16GetFreqRange
  ****************************************************************************
  * Description: The routine is called to configure the timer mode and
  *              time period (in micro seconds).
+ *              Max time - 4M uSec
+ * param [in/out] err_nsec: timing error --> actual time tick - usec [nSec]
+ *                  in: >0 --> make err >=0, <0 --> make err <=0, 0 --> get as close as possible
+ *                  out: usec - actual time tick (in nSec)
+ *                  NULL: get as close as possible, no output
  ***************************************************************************/
 INT32 PAL_sysTimer16SetParams
 (
@@ -129,7 +139,7 @@ INT32 PAL_sysTimer16SetParams
 	u64 count64;
     UINT32    refclk_mhz = (refclk_freq / MHZ);
     INT32     in_err = err_nsec == NULL ? 0 : *err_nsec;
-    long long calc_err;
+    unsigned long long calc_err;
     UINT32    actual_clk;
 
     if( (base_address == 0) || (usec == 0) )
@@ -264,7 +274,7 @@ UINT32 PAL_sysTimer16GetNSecPerCount
 {
     volatile PAL_SYS_TIMER16_STRUCT_T *p_timer;
     UINT32 load;
-    UINT32 count_nsec;
+    uint64_t count_nsec;
 
     if (base_address == 0)
     {
@@ -279,9 +289,9 @@ UINT32 PAL_sysTimer16GetNSecPerCount
     /* Calc time of each tick
        count_nsec = load_time_nsec / num counts in load
     */
-    count_nsec = load_time_nsec;
+    count_nsec = (uint64_t)load_time_nsec;
     do_div(count_nsec, load);
 
-    return count_nsec;
+    return (UINT32)count_nsec; /* uint64_t */
 }
 

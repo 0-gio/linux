@@ -23,6 +23,10 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2014, 2018.
+ * Changed/modified portions - Copyright (c) 2014-2018, Intel Corporation.
+ */
 
 #include <linux/init.h>
 #include <linux/spinlock.h>
@@ -34,17 +38,18 @@
 #include <linux/spi/spi.h>
 #include <linux/spi/avalanche_spi.h>
 #include <linux/spi/avalanche_spi_bitbang.h>
+#include <linux/module.h>
 
 #define SLAB_KERNEL GFP_KERNEL
 
 #if defined(CONFIG_SPI_DEBUG)
-#define DEBUG(fmt,arg...)  printk(KERN_EMERG fmt , ##arg);
+#define SPI_DEBUG(fmt,arg...)  printk(KERN_EMERG fmt , ##arg);
 #else
-#define DEBUG(fmt,arg...)
+#define SPI_DEBUG(fmt,arg...)
 #endif
 
-#define ENTER DEBUG("[Ei %s-%d] \n", __FUNCTION__, __LINE__);
-#define EXIT  DEBUG("[Ex %s-%d] \n", __FUNCTION__, __LINE__);
+#define ENTER SPI_DEBUG("[Ei %s-%d] \n", __FUNCTION__, __LINE__);
+#define EXIT  SPI_DEBUG("[Ex %s-%d] \n", __FUNCTION__, __LINE__);
 
 #define AVALANCHE_SPI_MAX_FLEN 4096
 
@@ -237,12 +242,8 @@ int avalanche_spi_bitbang_setup(struct spi_device *spi)
 	 */
 
 	/* deselect chip (low or high) */
-	spin_lock(&bitbang->lock);
-	if (!bitbang->busy) {
-		bitbang->chipselect(spi, BITBANG_CS_INACTIVE);
-		ndelay(cs->nsecs);
-	}
-	spin_unlock(&bitbang->lock);
+	bitbang->chipselect(spi, BITBANG_CS_INACTIVE);
+	ndelay(cs->nsecs);
 
 	return 0;
 }
@@ -279,251 +280,239 @@ static int avalanche_spi_bitbang_bufs( struct spi_device *spi,
  * Drivers can provide word-at-a-time i/o primitives, or provide
  * transfer-at-a-time ones to leverage dma or fifo hardware.
  */
-static void avalanche_bitbang_work(struct spi_bitbang *bitbang)
+static int avalanche_spi_bitbang_transfer_one_message(struct spi_master *master,
+						       struct spi_message *m)
 {
-	unsigned long flags;
+	struct spi_bitbang	*bitbang = spi_master_get_devdata(master);
+	struct spi_message	*new_m = NULL;
+	struct spi_device	*spi = m->spi;
+	struct spi_transfer	*t = NULL;
+	struct spi_transfer	*new_t = NULL;
+	struct spi_transfer	*temp_t = NULL, *prev_t = NULL;
+	unsigned	major_flen, minor_flen;
+	u8		bits_per_word;
+	unsigned	len, cs_change;
+	int		status;
+	int (*setup_transfer)(struct spi_device *,struct spi_transfer *);
+	struct avalanche_sfi_dev_info_t *sfi =
+			(struct avalanche_sfi_dev_info_t*)(spi->controller_data);
 
-	spin_lock_irqsave(&bitbang->lock, flags);
-	bitbang->busy = 1;
+	cs_change = 1;
+	status = 0;
+	setup_transfer = NULL;
 
-	while (!list_empty(&bitbang->queue)) {
-		struct spi_message	*m, *new_m = NULL;
-		struct spi_device	*spi;
-		struct spi_transfer	*t = NULL;
-		struct spi_transfer	*new_t = NULL;
-		struct spi_transfer *temp_t = NULL, *prev_t = NULL;
-		unsigned major_flen, minor_flen;
-		u8 bits_per_word;
-		unsigned len, cs_change;
-		int	status;
-		int (*setup_transfer)(struct spi_device *,struct spi_transfer *);
-		struct avalanche_sfi_dev_info_t *sfi = NULL;
+	major_flen = 0;
 
-		m = container_of(bitbang->queue.next, struct spi_message,queue);
+	//list_entry((&m->transfers)->next, typeof(*t_start), transfer_list);
 
-		list_del_init(&m->queue);
-		spin_unlock_irqrestore(&bitbang->lock, flags);
+	// create a new message
+	new_m = kmalloc(sizeof(struct spi_message), GFP_KERNEL);
+	if(new_m == NULL) {
+		panic("[Avalanche SPI] Not Enough Memory\n");
+		return -ENOMEM;
+	}
 
-		spi = m->spi;
-		sfi = (struct avalanche_sfi_dev_info_t*)(spi->controller_data);
-		cs_change = 1;
-		status = 0;
-		setup_transfer = NULL;
+	spi_message_init(new_m);
 
-		major_flen = 0;
+	list_for_each_entry (new_t, &m->transfers, transfer_list) {
 
-		//list_entry((&m->transfers)->next, typeof(*t_start), transfer_list);
-
-		// create a new message
-		new_m = kmalloc(sizeof(struct spi_message), GFP_KERNEL);
-		if(new_m == NULL) {
-			panic("[Avalanche SPI] Not Enough Memory\n");
-			continue; 
+		if (bitbang->shutdown) {
+			status = -ESHUTDOWN;
+			break;
 		}
 
-		spi_message_init(new_m);
-		
-		list_for_each_entry (new_t, &m->transfers, transfer_list) {
-			
-			if (bitbang->shutdown) {
-				status = -ESHUTDOWN;
+		len = new_t->len;
+
+		/* calculate minor FLEN for this spi_transfer based on
+		*   bits_per_word
+		*/
+
+		bits_per_word = spi->bits_per_word;
+
+		if(new_t->bits_per_word) {
+			bits_per_word = new_t->bits_per_word;
+		}
+
+		if (bits_per_word <= 8 || bits_per_word > 32)
+			minor_flen = len;
+		else if(bits_per_word <= 16)
+			minor_flen = len/2;
+		else
+			minor_flen = len/4;
+
+		major_flen += minor_flen;
+
+
+		if((major_flen > AVALANCHE_SPI_MAX_FLEN)) {
+			if(sfi == NULL || sfi->mode != AVALANCHE_SFI_MODE) {
+				printk("SPI frame length supplied is more than supported \
+		    length\n");
 				break;
 			}
-				
-			len = new_t->len;			
-			
-			/* calculate minor FLEN for this spi_transfer based on 
-             *   bits_per_word 
-             */
+		}
 
-			bits_per_word = spi->bits_per_word;
+		/* add this spi_transfer to our spi_message my_m */
+		temp_t = NULL;
+		temp_t = kmalloc(sizeof(struct spi_transfer), GFP_KERNEL);
+		if(!temp_t) {
+			panic("[SPI Bitbang] Kmalloc failed");
+			return -ENOMEM;
+		}
 
-			if(new_t->bits_per_word) {
-				bits_per_word = new_t->bits_per_word;
-			}
+		memcpy(temp_t, new_t, sizeof(struct spi_transfer));
 
-			if (bits_per_word <= 8 || bits_per_word > 32)
-				minor_flen = len;
-	         	else if(bits_per_word <= 16)
-	                	minor_flen = len/2;
-        	 	else 
-                		minor_flen = len/4;
+		spi_message_add_tail(temp_t, new_m);
 
-			major_flen += minor_flen;
+		if(!new_t->cs_change &&
+		   (new_t->transfer_list.next != &m->transfers)) {
+			continue;
+		}
 
-				
-			if((major_flen > AVALANCHE_SPI_MAX_FLEN)) {
-				if(sfi == NULL || sfi->mode != AVALANCHE_SFI_MODE) {
-					printk("SPI frame length supplied is more than supported \
-                            length\n");
-					break;
-				}
-			}
-			
-			/* add this spi_transfer to our spi_message my_m */
-			temp_t = NULL;
-			temp_t = kmalloc(sizeof(struct spi_transfer), GFP_KERNEL);
-			if(!temp_t) {
-				panic("[SPI Bitbang] Kmalloc failed");
-			}
-			
-			memcpy(temp_t, new_t, sizeof(struct spi_transfer));
-			
-			spi_message_add_tail(temp_t, new_m);		 				
-			
-			if(!new_t->cs_change && 
-               (new_t->transfer_list.next != &m->transfers)) {
-				continue;
-			}
-			
-			/* program the major_flen in the command register with dummy 
-             * transfer command 
-             */
+		/* program the major_flen in the command register with dummy
+		 * transfer command
+		 */
 
-			if(bitbang->set_flen)
-				bitbang->set_flen(spi, major_flen);
-	
-			/* for first time cs has to be deactivated */
-			cs_change = 1;
-			
-			t = NULL;
-			
-			/* now trasfer the frame created by us */
-			list_for_each_entry (t, &(new_m->transfers), transfer_list) {
-				if(prev_t) {
-					spi_transfer_del(prev_t);
-					kfree(prev_t);
-					prev_t = NULL;
-				}	
+		if(bitbang->set_flen)
+			bitbang->set_flen(spi, major_flen);
 
-				/* override or restore speed and wordsize */
-				if (t->speed_hz || t->bits_per_word) {
-					setup_transfer = bitbang->setup_transfer;
-					if (!setup_transfer) {
-						status = -ENOPROTOOPT;
-						DEBUG("No setup transfer installed\n");
-						break;
-					}
-				}
-				if (setup_transfer) {
-					status = setup_transfer(spi, t);
-					if (status < 0){
-						DEBUG("Setup transfer failed \n");
-						break;
-					}
-				}
-	
-				/* set up default clock polarity, and activate chip;
-				 * this implicitly updates clock and spi modes as
-				 * previously recorded for this device via setup().
-				 * (and also deselects any other chip that might be
-				 * selected ...)
-				 */
-				if (cs_change) {
-					bitbang->chipselect(spi, BITBANG_CS_ACTIVE);
-				}
-				cs_change = t->cs_change;
-				if (!t->tx_buf && !t->rx_buf && t->len) {
-					status = -EINVAL;
-					DEBUG("is somebody playing with me?\n");
-					break;
-				}
-	
-				/* transfer data.  the lower level code handles any
-				 * new dma mappings it needs. our caller always gave
-				 * us dma-safe buffers.
-				 */
-				if (t->len) {
-					/* REVISIT dma API still needs a designated
-					 * DMA_ADDR_INVALID; ~0 might be better.
-					 */
-					if (!m->is_dma_mapped)
-						t->rx_dma = t->tx_dma = 0;
-					status = bitbang->txrx_bufs(spi, t);
-				}
-				if (status != t->len) {
-					if (status > 0)
-						status = -EMSGSIZE;
-					DEBUG("bufs not successful in transmitting data\n");
-					break;
-				}
-				m->actual_length += status;
-				status = 0;
-	
-				/* protocol tweaks before next transfer */
-				if (t->delay_usecs)
-					udelay(t->delay_usecs);
+		/* for first time cs has to be deactivated */
+		cs_change = 1;
 
-				prev_t = t;
-	
-				if (!cs_change) {
-					continue;
-				}
-					
+		t = NULL;
 
-				if (t->transfer_list.next == &new_m->transfers) {
-					break;
-				}
-	
-				/* sometimes a short mid-message deselect of the chip
-				 * may be needed to terminate a mode or command
-				 */
-				bitbang->chipselect(spi, BITBANG_CS_INACTIVE);
-				EXIT
-			}
-
+		/* now trasfer the frame created by us */
+		list_for_each_entry (t, &(new_m->transfers), transfer_list) {
 			if(prev_t) {
 				spi_transfer_del(prev_t);
 				kfree(prev_t);
 				prev_t = NULL;
 			}
-			else if(t) {
-				spi_transfer_del(t);
-                                kfree(t);
-                                t = NULL;
-			}			
 
-			// Re-initialize our spi_message
-			spi_message_init(new_m);
+			/* override or restore speed and wordsize */
+			if (t->speed_hz || t->bits_per_word) {
+				setup_transfer = bitbang->setup_transfer;
+				if (!setup_transfer) {
+					status = -ENOPROTOOPT;
+					SPI_DEBUG("No setup transfer installed\n");
+					break;
+				}
+			}
+			if (setup_transfer) {
+				status = setup_transfer(spi, t);
+				if (status < 0){
+					SPI_DEBUG("Setup transfer failed \n");
+					break;
+				}
+			}
 
-			if (new_t->transfer_list.next == &m->transfers)
-			{
+			/* set up default clock polarity, and activate chip;
+			 * this implicitly updates clock and spi modes as
+			 * previously recorded for this device via setup().
+			 * (and also deselects any other chip that might be
+			 * selected ...)
+			 */
+			if (cs_change) {
+				bitbang->chipselect(spi, BITBANG_CS_ACTIVE);
+			}
+			cs_change = t->cs_change;
+			if (!t->tx_buf && !t->rx_buf && t->len) {
+				status = -EINVAL;
+				SPI_DEBUG("is somebody playing with me?\n");
 				break;
 			}
-		}
 
-		
-		// free newly created message
-		spi_message_free(new_m);
+			/* transfer data.  the lower level code handles any
+			 * new dma mappings it needs. our caller always gave
+			 * us dma-safe buffers.
+			 */
+			if (t->len) {
+				/* REVISIT dma API still needs a designated
+				 * DMA_ADDR_INVALID; ~0 might be better.
+				 */
+				if (!m->is_dma_mapped)
+					t->rx_dma = t->tx_dma = 0;
+				status = bitbang->txrx_bufs(spi, t);
+			}
+			if (status != t->len) {
+				if (status > 0)
+					status = -EMSGSIZE;
+				SPI_DEBUG("bufs not successful in transmitting data\n");
+				break;
+			}
+			m->actual_length += status;
+			status = 0;
 
-		/* restore speed and wordsize */
-		if (setup_transfer)
-			setup_transfer(spi, NULL);
+			/* protocol tweaks before next transfer */
+			if (t->delay_usecs)
+				udelay(t->delay_usecs);
 
-		/* normally deactivate chipselect ... unless no error and
-		 * cs_change has hinted that the next message will probably
-		 * be for this chip too.
-		 */
-		if (!(status == 0 && cs_change)) {
+			prev_t = t;
+
+			if (!cs_change) {
+				continue;
+			}
+
+
+			if (t->transfer_list.next == &new_m->transfers) {
+				break;
+			}
+
+			/* sometimes a short mid-message deselect of the chip
+			 * may be needed to terminate a mode or command
+			 */
 			bitbang->chipselect(spi, BITBANG_CS_INACTIVE);
+			EXIT
 		}
 
-        m->status = status;
-        m->complete(m->context);
+		if(prev_t) {
+			spi_transfer_del(prev_t);
+			kfree(prev_t);
+			prev_t = NULL;
+		}
+		else if(t) {
+			spi_transfer_del(t);
+			kfree(t);
+			t = NULL;
+		}
 
-		spin_lock_irqsave(&bitbang->lock, flags);
+		// Re-initialize our spi_message
+		spi_message_init(new_m);
+
+		if (new_t->transfer_list.next == &m->transfers)
+		{
+			break;
+		}
 	}
 
 
-	bitbang->busy = 0;
-	spin_unlock_irqrestore(&bitbang->lock, flags);
+	// free newly created message
+	spi_message_free(new_m);
+
+	m->status = status;
+
+	/* restore speed and wordsize */
+	if (setup_transfer)
+		setup_transfer(spi, NULL);
+
+	/* normally deactivate chipselect ... unless no error and
+	 * cs_change has hinted that the next message will probably
+	 * be for this chip too.
+	 */
+	if (!(status == 0 && cs_change)) {
+		bitbang->chipselect(spi, BITBANG_CS_INACTIVE);
+	}
+
+	spi_finalize_current_message(master);
+
+	return 0;
 }
 
 
 /**
  * avalanche_spi_bitbang_transfer - default submit to transfer queue
  */
-int avalanche_spi_bitbang_transfer( struct spi_device *spi, 
+/*
+int avalanche_spi_bitbang_transfer( struct spi_device *spi,
                                     struct spi_message *m )
 {
 	struct spi_bitbang	*bitbang;
@@ -539,9 +528,9 @@ int avalanche_spi_bitbang_transfer( struct spi_device *spi,
 		return -ESHUTDOWN;
 
 	spin_lock_irqsave(&bitbang->lock, flags);
-	if (!spi->max_speed_hz) {
+	if (!spi->max_speed_hz)
 		status = -ENETDOWN;
-	} else {
+	else {
 		list_add_tail(&m->queue, &bitbang->queue);
 		wake_up_process(bitbang->task);
 	}
@@ -551,6 +540,7 @@ int avalanche_spi_bitbang_transfer( struct spi_device *spi,
 	return status;
 }
 EXPORT_SYMBOL_GPL(avalanche_spi_bitbang_transfer);
+*/
 
 /**                                                                                                
  * avalanche_spi_bitbang_thread                                                                    
@@ -560,7 +550,7 @@ EXPORT_SYMBOL_GPL(avalanche_spi_bitbang_transfer);
  * of SPI transfers, and goes back to sleep until a new transfer is queued,                        
  * or when requested to stop.                                                                      
  */                                                                                                
-static int avalanche_spi_bitbang_thread(void* data)                                                
+/*static int avalanche_spi_bitbang_thread(void* data)
 {                                                                                                  
 	   struct spi_bitbang *bitbang = (struct spi_bitbang*)data;                                    
 																								   
@@ -579,7 +569,7 @@ static int avalanche_spi_bitbang_thread(void* data)
 			   avalanche_bitbang_work(bitbang);                                                    
 	   }                                                                                           
 	   return 0;                                                                                   
-}                                                                                                  
+}*/
 																								   
 /*----------------------------------------------------------------------*/
 
@@ -607,16 +597,11 @@ static int avalanche_spi_bitbang_thread(void* data)
  */
 int avalanche_spi_bitbang_start(struct spi_bitbang *bitbang)
 {
-	int	status;
-
 	if (!bitbang->master || !bitbang->chipselect)
 		return -EINVAL;
 
-	spin_lock_init(&bitbang->lock);
-	INIT_LIST_HEAD(&bitbang->queue);
-
-	if (!bitbang->master->transfer)
-		bitbang->master->transfer = avalanche_spi_bitbang_transfer;
+	if (!bitbang->master->transfer_one_message)
+		bitbang->master->transfer_one_message = avalanche_spi_bitbang_transfer_one_message;
 	if (!bitbang->txrx_bufs) {
 		bitbang->use_dma = 0;
 		bitbang->txrx_bufs = avalanche_spi_bitbang_bufs;
@@ -631,40 +616,9 @@ int avalanche_spi_bitbang_start(struct spi_bitbang *bitbang)
 		return -EINVAL;
 
 	/* this task is the only thing to touch the SPI bits */
-	bitbang->busy = 0;
+	SPI_DEBUG("dev_name = %s\n", dev_name(bitbang->master->dev.parent));
 
-	DEBUG("bus_id = %s\n", bitbang->master->bus_num);
-
-	bitbang->task = kthread_create(avalanche_spi_bitbang_thread, (void*)bitbang, "kspi_bitbang_%d", bitbang->master->bus_num);
-	if (IS_ERR(bitbang->task))
-    {
-		status = PTR_ERR(bitbang->task);
-		bitbang->task = NULL;
-		goto err1;
-	}
-	else
-	{
-		struct sched_param param = { 95 };
-		sched_setscheduler(bitbang->task, SCHED_RR, &param);
-
-		kthread_bind(bitbang->task, 0);
-		wake_up_process(bitbang->task);
-	}
-
-	/* driver may get busy before register() returns, especially
-	 * if someone registered boardinfo for devices
-	 */
-	status = spi_register_master(bitbang->master);
-	if (status < 0)
-		goto err2;
-
-	return status;
-
-err2:
-	kthread_stop(bitbang->task);
-	bitbang->task = NULL;
-err1:
-	return status;
+	return spi_register_master(bitbang->master);
 }
 EXPORT_SYMBOL_GPL(avalanche_spi_bitbang_start);
 
@@ -673,30 +627,7 @@ EXPORT_SYMBOL_GPL(avalanche_spi_bitbang_start);
  */
 int avalanche_spi_bitbang_stop(struct spi_bitbang *bitbang)
 {
-	unsigned	limit = 500;
-
-	if (bitbang->task) {
-		kthread_stop(bitbang->task);
-		bitbang->task = NULL;
-	}
-
-	spin_lock_irq(&bitbang->lock);
 	bitbang->shutdown = 0;
-	while (!list_empty(&bitbang->queue) && limit--) {
-		spin_unlock_irq(&bitbang->lock);
-        dev_dbg(&bitbang->master->dev, "wait for queue\n");
-		msleep(10);
-
-		spin_lock_irq(&bitbang->lock);
-	}
-	spin_unlock_irq(&bitbang->lock);
-	if (!list_empty(&bitbang->queue)) {
-        dev_err(&bitbang->master->dev, "queue didn't empty\n");
-		return -EBUSY;
-	}
-
-	
-
 	spi_unregister_master(bitbang->master);
 
 	return 0;

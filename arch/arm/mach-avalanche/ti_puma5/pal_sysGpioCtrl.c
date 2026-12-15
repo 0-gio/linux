@@ -35,7 +35,7 @@
  *  (11-Jul-2007)	0.2     Mansoor Ahamed		For Avalanche3 architecture
  */
 
-#include <arch-avalanche/generic/pal.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
 
 /*! \fn void PAL_sysGpioInit(void)
     \brief This API returns Initializes the GPIO module

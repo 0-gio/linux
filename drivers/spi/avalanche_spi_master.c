@@ -5,20 +5,30 @@
  * spi controller master driver
  *
  *
- * Copyright (C) 2008, Texas Instruments, Incorporated
  *
- *  This program is free software; you can distribute it and/or modify it
- *  under the terms of the GNU General Public License (Version 2) as
+ *  GPL LICENSE SUMMARY
+ *
+ *  Copyright(c) 2008-2014 Intel Corporation. All rights reserved.
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of version 2 of the GNU General Public License as
  *  published by the Free Software Foundation.
  *
- *  This program is distributed in the hope it will be useful, but WITHOUT
- *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
- *  for more details.
+ *  This program is distributed in the hope that it will be useful, but
+ *  WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ *  General Public License for more details.
  *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
+ *  The full GNU General Public License is included in this distribution
+ *  in the file called LICENSE.GPL.
+ *
+ *  Contact Information:
+ *    Intel Corporation
+ *    2200 Mission College Blvd.
+ *    Santa Clara, CA  97052
  *
  */
 
@@ -39,9 +49,9 @@
 #include <linux/spinlock.h>
 #include <asm/irq.h>
 #include <asm/io.h>
-#include <arch-avalanche/generic/pal.h>
-#include <linux/device.h>
-#include <linux/platform_device.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
+#include<linux/device.h>
+#include<linux/platform_device.h>
 #include <linux/spi/spi.h>
 #include <linux/spi/avalanche_spi.h>
 #include <linux/spi/avalanche_spi_bitbang.h>
@@ -692,10 +702,12 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 	 * might have been for some other slave device and it would have operated
 	 * in a different frequency
 	 */
+#if (0)
 #ifndef CONFIG_MACH_PUMA5
 #ifndef CONFIG_MACH_PUMA6
 	avalanche_spi->base->clk_ctrl =
 		avalanche_spi->slave[spi->chip_select].clk_ctrl_to_write;
+#endif
 #endif
 #endif
 
@@ -704,7 +716,7 @@ static int avalanche_spi_bufs(struct spi_device *spi,struct spi_transfer *t)
 	spi->chip_select, avalanche_spi->slave[spi->chip_select].bytes_per_word,
 	t->len, conv);
 
-	INIT_COMPLETION(avalanche_spi->done);
+	reinit_completion(&avalanche_spi->done);
 
 	/* Determine the command to execute READ or WRITE */
 	if( t->tx_buf ){
@@ -1071,7 +1083,7 @@ spi_tasklet_soft_schedule:
  * can register transfer method to work queue.
  */
 
-static int avalanche_spi_probe(struct platform_device *pdev)
+static int __init avalanche_spi_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct spi_master *master;
@@ -1168,9 +1180,11 @@ static int avalanche_spi_probe(struct platform_device *pdev)
 	master->num_chipselect = pdata->max_chipselect;
 
 	/* SPI controller initializations */
+#if (0)
 #ifndef CONFIG_MACH_PUMA5
 #ifndef CONFIG_MACH_PUMA6
 	avalanche_spi->base->clk_ctrl 	= 0;
+#endif
 #endif
 #endif
 	avalanche_spi->base->dev_cfg 	= 0;
@@ -1181,8 +1195,8 @@ static int avalanche_spi_probe(struct platform_device *pdev)
 
 	if (ret != 0)
 		goto free_irq;
-	printk(KERN_INFO "%u: AVALANCHE SPI Controller driver at 0x%p \
-          (irq = %d)\n",pdata->bus_num, avalanche_spi->base, avalanche_spi->irq);
+	printk(KERN_INFO "%s: AVALANCHE SPI Controller driver at 0x%p \
+          (irq = %d)\n",dev_name(avalanche_spi->bitbang.master->dev.parent), avalanche_spi->base, avalanche_spi->irq);
 
 	return ret;
 
@@ -1222,7 +1236,7 @@ void avalanche_spi_unlock_flash_busy_state( struct spi_device *spi )
  * It will also call spi_bitbang_stop to destroy the work queue which was
  * created by spi_bitbang_start.
  */
-static int __devexit avalanche_spi_remove(struct platform_device *pdev)
+static int avalanche_spi_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct avalanche_spi *avalanche_spi;
@@ -1249,7 +1263,7 @@ static struct platform_driver avalanche_spi_driver = {
 		.owner = THIS_MODULE,
 	},
 	.probe     = avalanche_spi_probe,
-	.remove    = __devexit_p(avalanche_spi_remove),
+	.remove    = avalanche_spi_remove,
 	.shutdown  = NULL,
 	.suspend   = NULL,
 	.resume    = NULL,

@@ -1246,59 +1246,6 @@ static int events_open(struct inode *inode, struct file *file)
 	return single_open(file, events_show, NULL);
 }
 
-void dump_event_node_stats(struct seq_file *s)
-{
-	const struct event_node_stats *stats;
-	char *prefix = s ? "\t" : KERN_EMERG;
-	char *msg;
-
-	stats = event_node_get_stats();
-
-	if (!s && !stats)
-		return; /* During BUG() or panic() output, it makes no sense to
-			   show that there is nothing to show */
-
-	msg = stats ?
-		"%sRemote Queue: Len: %d  Min Free: %d    Local Queue:  Len: %d  Min Free: %d  Dropped: %d\n" :
-		"%sN/A\n";
-
-	if (s)
-		seq_printf(s, msg,
-			   prefix, stats->recv_len, stats->recv_min_free,
-			   stats->send_len, stats->send_min_free,
-			   stats->dropped);
-	else
-		/* pr_*() requires plain strings as format argument */
-		printk(msg,
-		       prefix, stats->recv_len, stats->recv_min_free,
-		       stats->send_len, stats->send_min_free, stats->dropped);
-}
-EXPORT_SYMBOL(dump_event_node_stats);
-
-/**
- */
-static int stats_show(struct seq_file *seq, void *data)
-{
-	seq_puts(seq, "Event Node Stats\n");
-	dump_event_node_stats(seq);
-
-	return 0;
-}
-
-/**
- */
-static int stats_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, stats_show, NULL);
-}
-
-static const struct file_operations stats_fops = {
-	.open = stats_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
 /**
  */
 static const struct file_operations source_fops = {
@@ -1338,7 +1285,6 @@ void avm_event_proc_init(void)
 	proc_create("source", 0, event_dir, &source_fops);
 	proc_create("sink", 0, event_dir, &sink_fops);
 	proc_create("events", 0, event_dir, &events_fops);
-	proc_create("node_stats", 0, event_dir, &stats_fops);
 }
 
 /**
@@ -1348,7 +1294,6 @@ void avm_event_proc_exit(void)
 	remove_proc_entry("source", event_dir);
 	remove_proc_entry("sink", event_dir);
 	remove_proc_entry("events", event_dir);
-	remove_proc_entry("node_stats", event_dir);
 	remove_proc_entry("event", NULL);
 }
 

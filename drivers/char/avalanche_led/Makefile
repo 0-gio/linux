@@ -23,10 +23,17 @@
 #*/
 
 
+#
+# Includes Intel Corporation's changes/modifications dated: 2018.
+# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+#
 # File: drivers/char/avalanche_led/Makefile
 #
 # Makefile for the Linux LED device driver.
 #
+
+ccflags-y += -Werror
+
 ifeq ("$(PATCHLEVEL)", "4")
 EXTRA_CFLAGS := -I$(srctree)/include/asm-arm/arch-avalanche/generic
 O_TARGET         := avalanche_led.o

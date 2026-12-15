@@ -1,7 +1,7 @@
 /*
   GPL LICENSE SUMMARY
 
-  Copyright(c) 2008-2012 Intel Corporation.
+  Copyright(c) 2008-2014 Intel Corporation.
 
   This program is free software; you can redistribute it and/or modify
   it under the terms of version 2 of the GNU General Public License as
@@ -33,7 +33,7 @@
  */
 
 #include <linux/init.h>
-#include <arch-avalanche/generic/pal.h>
+#include <pal.h>
 #include <led_manager.h>
 
 #define SOC_DOMAIN          0
@@ -84,7 +84,7 @@ static PUMA_LED_CFG_T puma5ModulesCfg [PUMA_LED_ID_NUM_LEDS] =
 #else
     {   .module_name =  "battery",      .led_id = PUMA_LED_ID_BATTERY,  .io_number = NO_LED_BIT,            },
 #endif
-    {   .module_name =  "moca",         .led_id = PUMA_LED_ID_BATTERY,  .io_number = NO_LED_BIT,            },
+    {   .module_name =  "moca",         .led_id = PUMA_LED_ID_MOCA,     .io_number = NO_LED_BIT,            },
 };
 
 typedef struct
@@ -135,9 +135,7 @@ static void puma5_soc_led_callback_install(void)
         led_funcs.off_val[ puma5ModulesCfg[led_mod_idx].io_number/32 ] =  HW_VALUE_LED_OFF << (puma5ModulesCfg[led_mod_idx].io_number%32);
 
         led_funcs.outVal     = PAL_sysGpioOutValue;
-
         led_manager_install_callbacks(&led_funcs);
-
         for (led_state_idx = 0; led_state_idx < LED_ARR_LEN(ledStateParamsCfg); led_state_idx++)
         {
             memset(&led_module_cfg, 0, sizeof(MOD_CFG_T));

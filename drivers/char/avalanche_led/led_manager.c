@@ -4,24 +4,23 @@
  * Description:
  * see below
  *
+ * Copyright (C) 2008 - 2019 Intel Corporation
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2, as published
+ * by the Free Software Foundation.
  *
- * Copyright (C) 2008, Texas Instruments, Incorporated
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <http://www.gnu.org/licenses/>.
+ *
  *
- *  This program is free software; you can distribute it and/or modify it
- *  under the terms of the GNU General Public License (Version 2) as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope it will be useful, but WITHOUT
- *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
- *  for more details.
- *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
- *
- */
-
+ *SPDX-License-Identifier: GPL-2.0-only
+*/
 
 /******************************************************************************
  * FILE PURPOSE:     - LED manager module Source
@@ -44,17 +43,16 @@
 #include <linux/sched.h>
 #include <linux/mm.h>
 #include <linux/version.h>
-#include <linux/proc_fs.h>
+#include <linux/proc_fs_macros.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
-#include <asm/system.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/spinlock.h> 
-#include <arch-avalanche/generic/avalanche_intc.h>
-#include <arch-avalanche/generic/led_hal.h>
-#include <arch-avalanche/generic/led_platform.h>
-#include <arch-avalanche/generic/led_manager.h>
+#include <asm-arm/arch-avalanche/generic/avalanche_intc.h>
+#include <asm-arm/arch-avalanche/generic/led_hal.h>
+#include <asm-arm/arch-avalanche/generic/led_platform.h>
+#include <asm-arm/arch-avalanche/generic/led_manager.h>
 
 /* End - Header Includes */                                                                                   
 #include <linux/moduleparam.h>
@@ -82,7 +80,7 @@ static DRIVER_ATTR(version, S_IRUGO, show_driver_version_led, NULL);
 
 /* dummy function. Necessary while initializing the device_driver structure
  * for sysfs*/
-static int __devinit led_probe_dev(struct device *dev)
+static int led_probe_dev(struct device *dev)
 {
     return 0;
 }
@@ -170,6 +168,8 @@ static long led_ioctl(struct file * file, unsigned int cmd, unsigned long arg )
         case LED_MANAGER_REGISTER:
         {
             struct led_manager_user_module user_mod;
+            char *data = NULL;
+            long data_len = 0;
 
             if (copy_from_user((char *)&user_mod, (char *)arg, sizeof(user_mod)))
             {
@@ -177,7 +177,37 @@ static long led_ioctl(struct file * file, unsigned int cmd, unsigned long arg )
                 break;
             }
 
-            user_mod.handle =  (unsigned int) led_manager_register_module(user_mod.name, user_mod.instance);
+            if (!user_mod.name)
+            {
+                ret = -EFAULT;
+                break;
+            }
+
+            data_len = strlen_user(user_mod.name);
+            if (0 == data_len)
+            {
+                ret =  -EFAULT;
+                break;
+            }
+
+            data = kmalloc(data_len, GFP_KERNEL);
+            if (NULL == data)
+            {
+                ret =  -EFAULT;
+                break;
+            }
+
+            if (copy_from_user((char *)data, user_mod.name, data_len))
+            {
+                kfree(data);
+                ret =  -EFAULT;
+                break;
+            }
+
+            user_mod.handle =  (unsigned int) led_manager_register_module(data, user_mod.instance);
+
+            kfree(data);
+
             if(!user_mod.handle)
             {
                 ret =  -EFAULT;
@@ -217,6 +247,12 @@ static long led_ioctl(struct file * file, unsigned int cmd, unsigned long arg )
                 break;
             }
 
+            if (user_act.state_id >= MAX_STATES_PER_MOD) {
+                printk("Error: failed to perform LED action(cmd=%d): invalid state_id=%d\n", cmd, user_act.state_id);
+                ret = -EINVAL;
+                break;
+            }
+
             led_manager_led_action((void *)user_act.handle,user_act.state_id);
         }
         break;
@@ -247,27 +283,24 @@ struct file_operations led_fops = {
 
 /* Proc function to display driver version */
 static int
-led_ver_info(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+led_ver_info(struct seq_file *m, void *v)
 {
-    int len=0;
+    seq_printf(m,"\nTI Linux LED Driver Version %s\n",TI_LED_VERSION);
 
-    len += sprintf(buf +len,"\nTI Linux LED Driver Version %s\n",TI_LED_VERSION);
-
-    return len;
+    return 0;
 }
 
 /* proc interface /proc/avalanche/led  */
-int led_cfg_info(char* buf, char **start, off_t offset, int count,
-                 int *eof, void *data)
+int led_cfg_info(struct seq_file *m, void *v)
 {
-    int len=0;
-    int limit = count - 80;
-
-    len = led_hal_dump_cfg_info(buf, limit);
-
-    return len;
+    return led_hal_dump_cfg_info(m);
 }
 
+DECLARE_PROCFS_READ_ENTRY(led_ver_info, led_ver_info)
+DECLARE_PROCFS_READ_ENTRY(led_cfg_info, led_cfg_info)
+
+static struct proc_dir_entry *ptr_dir_entry_cfg = NULL;
+static struct proc_dir_entry *ptr_dir_entry_ver = NULL;
 
 int __init led_drv_init(void)
 {
@@ -337,9 +370,8 @@ int __init led_drv_init(void)
     _led_manager_init();
 
     /* create proc entry */
-    create_proc_read_entry("avalanche/led_cfg", 0, NULL, led_cfg_info, NULL);
-    create_proc_read_entry("avalanche/led_ver", 0, NULL, led_ver_info, NULL);
-
+    ptr_dir_entry_cfg = proc_create("avalanche/led_cfg", 0, NULL, &led_cfg_info_proc_fops);
+    ptr_dir_entry_ver = proc_create("avalanche/led_ver", 0, NULL, &led_ver_info_proc_fops);
     printk("TI LED driver initialized [major=%d]\n", tiled_major_num);
     return 0;
 
@@ -382,8 +414,16 @@ void led_drv_exit(void)
     unregister_chrdev(MAJOR(tiled_dev_num),"led");
     driver_unregister(&tiled_driver);
 
-    remove_proc_entry("avalanche/led_cfg", NULL);
-    remove_proc_entry("avalanche/led_ver", NULL);
+    if (ptr_dir_entry_cfg)
+    {
+        proc_remove(ptr_dir_entry_cfg);
+    }
+
+    if (ptr_dir_entry_ver)
+    {
+        proc_remove(ptr_dir_entry_ver);
+    }
+
     led_hal_exit();
 }
 

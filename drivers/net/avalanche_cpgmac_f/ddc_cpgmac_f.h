@@ -52,13 +52,13 @@
 #define __DDC_CPGMAC_F_H__
 
 
-#include <arch-avalanche/generic/pal.h> /* PAL SYS/OS services required */               
+#include <asm-arm/arch-avalanche/generic/pal.h> /* PAL SYS/OS services required */               
 #include "ddc_netdev.h"         /* Inherit from Network device */
 #include "ddc_cpgmac_f_Cfg.h"   /* DDC Configuration file for ready reference to some HW cfg macros */
 #include "cslr_cpgmac_f.h"      /* CSL Header file */
 #include "ddc_cpgmac_f_ioctl.h" /* Data structures required by Ioctls */
 /* CPPI4 PAL interface header file */
-#include <arch-avalanche/generic/pal_cppi41.h>
+#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
 #include "ioctl_api.h"
 
 /**
@@ -261,7 +261,6 @@ typedef struct {
     Bool rxFlowEnable;                    /**< TX Flow Control enabled ? */
     Bool loopbackEnable;                  /**< Loopback mode enabled ? */
     Int portVlan;                         /**< configured port VLAN register */
-    unsigned char rxFifoFlowThreshhold;   /**< rx fifo flow control threshhold */
 } CpmacMacConfig;
 
 /**

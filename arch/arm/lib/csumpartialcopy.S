@@ -18,13 +18,11 @@
  */
 
 		.macro	save_regs
-		mov		r12, sp
-		stmfd	sp!, {r1, r4 - r8, fp, lr}
-		sub 	fp, r12, #4
+		stmfd	sp!, {r1, r4 - r8, lr}
 		.endm
 
 		.macro	load_regs
-		ldmfd	sp!, {r1, r4 - r8, fp, pc}
+		ldmfd	sp!, {r1, r4 - r8, pc}
 		.endm
 
 		.macro	load1b, reg1

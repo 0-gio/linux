@@ -14,12 +14,12 @@
 #ifndef _LINUX_NODE_H_
 #define _LINUX_NODE_H_
 
-#include <linux/sysdev.h>
+#include <linux/device.h>
 #include <linux/cpumask.h>
 #include <linux/workqueue.h>
 
 struct node {
-	struct sys_device	sysdev;
+	struct device	dev;
 
 #if defined(CONFIG_MEMORY_HOTPLUG_SPARSE) && defined(CONFIG_HUGETLBFS)
 	struct work_struct	node_work;
@@ -27,10 +27,9 @@ struct node {
 };
 
 struct memory_block;
-extern struct node node_devices[];
+extern struct node *node_devices[];
 typedef  void (*node_registration_func_t)(struct node *);
 
-extern int register_node(struct node *, int, struct node *);
 extern void unregister_node(struct node *node);
 #ifdef CONFIG_NUMA
 extern int register_one_node(int nid);
@@ -47,39 +46,39 @@ extern void register_hugetlbfs_with_node(node_registration_func_t doregister,
 					 node_registration_func_t unregister);
 #endif
 #else
-static inline int register_one_node(int nid __attribute__((unused)))
+static inline int register_one_node(int nid __maybe_unused)
 {
 	return 0;
 }
-static inline int unregister_one_node(int nid __attribute__((unused)))
+static inline int unregister_one_node(int nid __maybe_unused)
 {
 	return 0;
 }
-static inline int register_cpu_under_node(unsigned int cpu __attribute__((unused)), unsigned int nid __attribute__((unused)))
+static inline int register_cpu_under_node(unsigned int cpu __maybe_unused, unsigned int nid __maybe_unused)
 {
 	return 0;
 }
-static inline int unregister_cpu_under_node(unsigned int cpu __attribute__((unused)), unsigned int nid __attribute__((unused)))
+static inline int unregister_cpu_under_node(unsigned int cpu __maybe_unused, unsigned int nid __maybe_unused)
 {
 	return 0;
 }
-static inline int register_mem_sect_under_node(struct memory_block *mem_blk __attribute__((unused)),
-							int nid __attribute__((unused)))
+static inline int register_mem_sect_under_node(struct memory_block *mem_blk __maybe_unused,
+							int nid __maybe_unused)
 {
 	return 0;
 }
-static inline int unregister_mem_sect_under_nodes(struct memory_block *mem_blk __attribute__((unused)),
-						  unsigned long phys_index __attribute__((unused)))
+static inline int unregister_mem_sect_under_nodes(struct memory_block *mem_blk __maybe_unused,
+						  unsigned long phys_index __maybe_unused)
 {
 	return 0;
 }
 
-static inline void register_hugetlbfs_with_node(node_registration_func_t reg __attribute__((unused)),
-						node_registration_func_t unreg __attribute__((unused)))
+static inline void register_hugetlbfs_with_node(node_registration_func_t reg __maybe_unused,
+						node_registration_func_t unreg __maybe_unused)
 {
 }
 #endif
 
-#define to_node(sys_device) container_of(sys_device, struct node, sysdev)
+#define to_node(device) container_of(device, struct node, dev)
 
 #endif /* _LINUX_NODE_H_ */

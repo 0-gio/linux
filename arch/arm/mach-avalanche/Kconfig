@@ -3,6 +3,22 @@ menu "Avalanche SoC Common Options"
 #
 # Configuration options common to all avalanche series processors come here.
 #
+
+config CABLE_MPEG_VFE
+	bool "Digital Video Broadcasting - Cabel (DVBC) driver in polling mode"
+	depends on !CABLE_MPEG_VFE_INT_MODE
+        default n
+        help
+          This flag support Digital Video Broadcasting - Cabel (DVBC) driver 
+          in polling mode.
+
+config CABLE_MPEG_VFE_INT_MODE
+	bool "Digital Video Broadcasting - Cabel (DVBC) driver in interrupt mode"
+	default n
+        help
+          This flag support Digital Video Broadcasting - Cabel (DVBC) driver 
+          in interrupt mode.
+
 config ARCH_SUPPORTS_BIG_ENDIAN
         bool
         default y
@@ -23,128 +39,217 @@ config ARM_AVALANCHE_SOC
       If in doubt say Y.
 
 config CPU_FREQUENCY_AVALANCHE
-	depends on ARM_AVALANCHE_SOC
-	int "Avalanche SoC CPU frequency (MHz)"
-	default 400
-	help
+        depends on ARM_AVALANCHE_SOC
+        int "Avalanche SoC CPU frequency (MHz)"
+        default 400
+        help
       Choose the default value here. The correct value will be read from
       the bootloader environment variables.
 
 config ARM_AVALANCHE_TOP_MEM_RESERVED
-	depends on ARM_AVALANCHE_SOC
-	hex "Amount of memory to be reserved on the top of RAM" 
-	default 0x0
+        depends on ARM_AVALANCHE_SOC
+        hex "Amount of memory to be reserved on the top of RAM"
+        default 0x0
     range 0x0 0x800000
-	help
+        help
       Select the amount of RAM you would like to be kept of the control of linux.
       This memory is reserved from the top of RAM
 
-config AVM_SIMPLE_PROFILING
-    bool "Enable AVM Simple Profiling"
-    default n
-
-config ARM_PUMA_C55_MEMORY
-    hex "PUMA c55 Memory allocation in KBytes (0 disabled)"
-    depends on ARM_AVALANCHE_SOC
-    default 0
 
 config AVALANCHE_GENERIC_GPIO
-	depends on ARM_AVALANCHE_SOC
-	bool "Avalanche GPIO support"
-	default y
-	help
+        depends on ARM_AVALANCHE_SOC
+        bool "Avalanche GPIO support"
+        default y
+        help
       Choose Y here if you wish to use the Avalanche GPIO facility.
       If unsure, choose Y.
 
-config ARM_AVALANCHE_TIMER16 
-	depends on ARM_AVALANCHE_SOC
-	bool "Avalanche Timer 16 support"
-	default y
-	help
+config ARM_AVALANCHE_TIMER16
+        depends on ARM_AVALANCHE_SOC
+        bool "Avalanche Timer 16 support"
+        default y
+        help
       Choose Y here if you wish to use the Avalanche Timer 16
       facility. If unsure, choose Y.
 
+config INTEL_BOOT_MONITOR
+        bool "Intel Boot Monitor"
+        default y
+        help
+          Module that monitors different cm parameters during boot
+
+config INTEL_BOOT_MONITOR_TIME_CAPTURE
+        depends on INTEL_BOOT_MONITOR
+        bool "Enable boot time monitoring in Boot Monitor"
+        default n
+
+config AVAILABLE_MEM_MONITOR
+        depends on INTEL_BOOT_MONITOR
+        bool "Enable free available mem monitoring in Boot Monitor"
+        default n
+
+config AVAILABLE_MEM_MONITOR_RES_TIME_MSEC
+        depends on AVAILABLE_MEM_MONITOR
+        int "Available memory monitor resolution time in ms before AVAILABLE_MEM_MONITOR_BOOT_END event"
+        default 50
+        range 1 1000000000
+        help
+          Time in milliseconds between two measurements
+          before AVAILABLE_MEM_MONITOR_BOOT_END event.
+
+config AVAILABLE_MEM_MONITOR_BOOT_END
+        depends on AVAILABLE_MEM_MONITOR
+        int "Event that indicates end of boot"
+        default 6
+        range 0 12
+        help
+          On that event available memory monitor will switch
+          to the post boot monitoring mode.
+
+config AVAILABLE_MEM_MONITOR_POST_BOOT_RES_TIME_MSEC
+        depends on AVAILABLE_MEM_MONITOR
+        int "Available memory monitor resolution time in ms after  AVAILABLE_MEM_MONITOR_BOOT_END event"
+        default 200
+        range 1 1000000000
+        help
+          Time in milliseconds between two measurements
+           after AVAILABLE_MEM_MONITOR_BOOT_END event.
+
+
+config AVAILABLE_MEM_MONITOR_TIMEOUT_SEC
+        depends on AVAILABLE_MEM_MONITOR
+        int "Available memory monitor timeout in sec"
+        default 0
+        range 0 1000000000
+        help
+          Maximum work time in seconds for available memory monitor.
+          Set 0 if you want infinite time.
+
+config AVAILABLE_MEM_MONITOR_START_EVENT
+        depends on AVAILABLE_MEM_MONITOR
+        int "Available memory monitor start event"
+        default 100
+        range 0 100
+        help
+          Event on which available memory monitor start working.
+          Set to 100 if you want available memory monitor to start at driver init.
+
+config AVAILABLE_MEM_MONITOR_STOP_EVENT
+        depends on AVAILABLE_MEM_MONITOR
+        int "Available memory monitor stop event"
+        default 100
+        range 0 100
+        help
+          Event on which available memory monitor stop working.
+          Set to 100 if you dont want available memory monitor to
+          stop on any particular event.
+
+config AVAILABLE_MEM_MONITOR_EMERG_THRESHOLD_KB
+        depends on AVAILABLE_MEM_MONITOR
+        int "Emergency alarm threshold"
+        default 2000
+        range 0 1000000000
+        help
+          Amount of available memory in kB below which
+          available memory monitor will
+          print emergency alarm.
+
+config AVAILABLE_MEM_MONITOR_ALERT_THRESHOLD_KB
+        depends on AVAILABLE_MEM_MONITOR
+        int "Alert alarm threshold"
+        default 5000
+        range 0 1000000000
+        help
+          Amount of available memory in kB below which
+          available memory monitor will
+          print alert alarm.
+
+config AVAILABLE_MEM_MONITOR_WARN_THRESHOLD_KB
+        depends on AVAILABLE_MEM_MONITOR
+        int "Alert alarm threshold"
+        default 8000
+        range 0 1000000000
+        help
+          Amount of available memory in kB below which
+          available memory monitor will
+          print warning alarm.
+
+config HAVE_HW_MBOX
+	bool
+
 choice
-	prompt "Kernel compression method"
-	depends on ARM_AVALANCHE_SOC
-	help
+        prompt "Kernel compression method"
+        depends on ARM_AVALANCHE_SOC
+        help
       Select the compression algoritm for compressing your kernel.
 
 config KERNEL_COMPRESS_7ZIP
-	bool 'Use 7ZIP to compress the kernel image'
+        bool 'Use 7ZIP to compress the kernel image'
     help
       Compress the kernel using 7ZIP. Compressed kernel can be
       generated by make ram_zimage.
 
 config KERNEL_COMPRESS_GZIP
-	bool 'Use GZIP to compress the kernel image'
+        bool 'Use GZIP to compress the kernel image'
     help
       Choose Y to compress the kernel using GZIP. Compressed kernel can be
       generated by make ram_zimage.
 
 endchoice
 
-config AVALANCHE_SERIAL_AUTOFLOW 
-	depends on ARM_AVALANCHE_SOC
-	bool "Avalanche Serial autoflow"
-	default y
-	help
+config AVALANCHE_SERIAL_AUTOFLOW
+        depends on ARM_AVALANCHE_SOC
+        bool "Avalanche Serial autoflow"
+        default y
+        help
       Choose Y here if you want to enable Auto flow control on Avalanche
       serial device. If unsure choose Y.
 
-config ARM_AVALANCHE_INTC 
-	def_bool ARM_AVALANCHE_SOC
+config ARM_AVALANCHE_INTC
+        def_bool ARM_AVALANCHE_SOC
 
 config AVALANCHE_INTC_PACING
-	depends on ARM_AVALANCHE_INTC
-	bool "Avalanche Interrupt Pacing Enable"
-	default y
-	help
+        depends on ARM_AVALANCHE_INTC
+        bool "Avalanche Interrupt Pacing Enable"
+        default y
+        help
       Choose Y here if you wish to use the interrupt pacing feature of the
       Avalanche interrupt controller hardware. If unsure, choose Y.
 
 config AVALANCHE_INTC_LEGACY_SUPPORT
-	depends on ARM_AVALANCHE_INTC	
+        depends on ARM_AVALANCHE_INTC
     bool "Avalanche interrupt type and level setting"
-	default y
-	help
+        default y
+        help
       Choose Y here if you wish to have the ability to set the interrupt
-	  type (level or edge triggered) and Level active low or high in avalanche 
-	  interrupt controller hardware. If unsure, choose Y.
+          type (level or edge triggered) and Level active low or high in avalanche
+          interrupt controller hardware. If unsure, choose Y.
 
 config AVALANCHE_INTC_ALL_FAST_INTERRUPTS
-	depends on AVALANCHE_INTC_DISPATCH_ISR_USING_DO_IRQ = 'n'
-	bool "Assume all Avalanche interrupts as 'Fast'"
-	default n
-	help
-      This option ignores the SA_INTERRUPT flag provided with request_irq 
-      and locks out all the interrupts on the system whenever any 
-      interrupt is being serviced. This will decrease the time taken 
+        depends on AVALANCHE_INTC_DISPATCH_ISR_USING_DO_IRQ = 'n'
+        bool "Assume all Avalanche interrupts as 'Fast'"
+        default n
+        help
+      This option ignores the SA_INTERRUPT flag provided with request_irq
+      and locks out all the interrupts on the system whenever any
+      interrupt is being serviced. This will decrease the time taken
       for ISR to be invoked. Not recommended if any of the interrupts in your
       system is expected to take a long time to execute.
-      If unsure, say N. 
+      If unsure, say N.
 
-choice
-	prompt "Bootloader"
-	default AVALANCHE_ADAM2
-	help
-      Select bootloader used to boot Puma5.
-
-config AVALANCHE_ADAM2
-	bool "Bootloader is Adam2"
-
-config AVALANCHE_U_BOOT
-	bool "Bootloader is u-boot"
-
-endchoice
+config CACHE_TESTS
+	bool "Enable compilation of cache tests module"
+    default n
+    help
+      Enable compilation of cache tests module
 
 #
 # Get to know which specific SoC type the user wants to compile for.
 #
 choice
-	prompt "Intel BroadBand SOC Type (Avalanche Series)"
-	depends on ARM_AVALANCHE_SOC
-	help
+        prompt "Intel BroadBand SOC Type (Avalanche Series)"
+        depends on ARM_AVALANCHE_SOC
+        help
       Select the Intel BoardBand SoC Type that you want the kernel port for. If
       unsure, contact your software vendor.
 
@@ -153,7 +258,12 @@ config MACH_PUMA5
 
 config MACH_PUMA6
         bool "Puma6 SOC"
-        select AVM_PROM_CONFIG
+
+config MACH_PUMA7
+        bool "Puma7 SOC"
+        select MIGHT_HAVE_CACHE_L2X0
+	select HAVE_HW_MBOX
+	select AVM_TRACE_INIT_SIGNALS
 
 endchoice
 
@@ -163,6 +273,39 @@ config ARM_AVALANCHE_PDSP
 	help
 	    Add support for PDSP General Driver.
 
+
+config HW_MUTEXES
+        tristate "HW-MUTEX controller support for Puma platforms (puma6 and newer)"
+        depends on MACH_PUMA7 || MACH_PUMA6
+        default y
+         ---help---
+          This is the HW-MUTEX controller support for Intel Puma platforms (puma6 and newer).
+
+choice
+        depends on HW_MUTEXES
+        prompt "HW-MUTEX controller support for Intel Puma platforms (puma6 and newer)"
+        default MUTEX_FIFO
+        help
+        Allows the configuration of the HW-MUTEX controller working mode in Intel CE platform
+
+       config MUTEX_FIFO
+                bool "FIFO scheduler"
+       help
+        Mutex works in FIFO scheduler mode, which is the default behaviour
+
+       config  MUTEX_NULL
+                bool "Null scheduler"
+        help
+        Mutex works in Null scheduler mode
+
+       config MUTEX_POLLING
+                bool "Polling mode"
+       help
+         works in polling mode, interrupt is disabled
+
+endchoice
+
+
 if MACH_PUMA5 = 'y'
     source "arch/arm/mach-avalanche/ti_puma5/Kconfig"
 endif
@@ -171,11 +314,19 @@ if MACH_PUMA6 = 'y'
     source "arch/arm/mach-avalanche/puma6/Kconfig"
 endif
 
-config MLOCK_APPS
-       bool "mlock all started elf's text sections"
-       default y
-       help
-         Lock memory for application during elf_load. Lock memory in child process after fork.
+if MACH_PUMA7 = 'y'
+    source "arch/arm/mach-avalanche/puma7/Kconfig"
+
+#
+# PAL CPPI4.1 HW Mailbox support
+#
+config CPPI4_HW_MBOX_SUPPORT
+	bool "CPPI4.1 HW Mailbox support"
+	default y
+	---help---
+	  If accessing CPPI API's via mailbox is needed
+	  then select yes, otherwise select no.
+endif
 
 endmenu
 
@@ -184,11 +335,15 @@ endmenu
 #
 
 config  DMA_NONCOHERENT
-	bool
+        bool
 
 config SWAP_IO_SPACE
-	bool
+        bool
 
 config NONCOHERENT_IO
-	bool
+        bool
 
+config ARM_PUMA_C55_MEMORY
+    hex "PUMA c55 Memory allocation in KBytes (0 disabled)"
+    depends on ARM_AVALANCHE_SOC
+    default 0x40

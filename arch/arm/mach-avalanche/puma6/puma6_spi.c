@@ -87,7 +87,7 @@ int codec_spi_activate_cs( u8 cs, u8 pol, struct ti_ctlr_cs_sel_t *ctlr_cs_sel)
 {
     int ret_val = 0;
 
-	/* this is a system level register used to drive chip select to TIDs */
+    /* this is a system level register used to drive chip select to TIDs */
     if (cs)
     {
         PAL_sysBootCfgCtrl_ReadModifyWriteReg(BOOTCFG_GPCR ,0x40,0x40);
@@ -147,7 +147,7 @@ static struct spi_board_info puma6_spi_board_info[] = {
  	/* This name is very important becoz the protocol or slave driver will probe
      * only using this name for hooking the driver to the corresponding device
 	 */
-        .modalias        = "spansion_cs0",                 /* Name of chip driver that handle this chip device*/
+        .modalias        = "spansion",                 /* Name of chip driver that handle this chip device*/
         .platform_data   = (void*)NULL,                /* platform_data goes to spi_device.dev.platform_data*/
 		.controller_data = &flash0_info,               /* controller_data goes to spi_device.controller_data */ 
         .mode            = SPI_MODE_0,                 /* mode becomes spi_device.mode, */
@@ -160,7 +160,7 @@ static struct spi_board_info puma6_spi_board_info[] = {
  	/* This name is very important becoz the protocol or slave driver will probe
      * only using this name for hooking the driver to the corresponding device
 	 */
-        .modalias        = "spansion_cs1",               /* Name of chip driver that handle this chip device*/
+        .modalias        = "spansion1",               /* Name of chip driver that handle this chip device*/
         .platform_data   = (void*)NULL,               /* platform_data goes to spi_device.dev.platform_data*/
 		.controller_data = &flash1_info,              /* controller_data goes to spi_device.controller_data */
         .mode            = SPI_MODE_0,                /* mode becomes spi_device.mode, */
@@ -213,7 +213,7 @@ static struct platform_device *spi_controller_devices[] __initdata = {
 
 
 
-static int __init puma6_spi_init(void)
+static int puma6_spi_init(void)
 {
 
     /* Register the slave devices present in the board with SPI subsytem */

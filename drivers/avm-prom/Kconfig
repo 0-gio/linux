@@ -1,2 +1,29 @@
-config AVM_PROM_CONFIG
-	bool
+menuconfig AVM_PROM_ENVIRONMENT
+	bool "Enable AVM PROM environment support"
+	help
+	  Enable AVM functions to access calibration data for WLAN, DECT, etc.
+	  via get_wlan_dect_config(); and the prom_getenv() function to get
+	  read-only access to variables from urlader environment.
+
+choice AVM_PROM_IMPLEMENTATION
+	depends on AVM_PROM_ENVIRONMENT
+	prompt "AVM PROM environment implementation"
+
+	config AVM_PROM_MRPC
+		bool "PROM data via MRPC"
+	help
+	  This PROM access implementation uses MRPC.
+
+	  Initially, this was implemented for Puma 7 based F!Bs.
+endchoice
+
+menuconfig AVM_PROM_GETENV_VIA_TFFS
+	tristate "Virtual prom_getenv() implementation using TFFS"
+	depends on TFFS_ENV
+	default n
+	help
+	  This prom_getenv() implementation uses the TFFS function
+	  avm_urlader_env_get_value().
+
+	  NB: Use this implementation _only_ during board bring-up, as the
+	  provided prom_getenv() does not work before TFFS initialisation is complete.

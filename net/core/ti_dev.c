@@ -18,6 +18,10 @@
  *  with this program; if not, write to the Free Software Foundation, Inc.,
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2018.
+ * Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+ */
 
 #include <linux/bitops.h>
 #include <linux/cpu.h>
@@ -105,6 +109,7 @@ int ti_deregister_protocol_handler (struct net_device* dev)
     return 0;
 }
 
+
 EXPORT_SYMBOL(ti_register_protocol_handler); 
 EXPORT_SYMBOL(ti_deregister_protocol_handler);
 
@@ -123,7 +128,7 @@ EXPORT_SYMBOL(ti_deregister_protocol_handler);
  *  1  -   accept
  ***************************************************************************/
  
-int intel_ns_handler (struct net_device *dev,struct	in6_addr* dst_addr,unsigned char banned_flags)
+int intel_ns_handler (struct net_device *dev, const struct	in6_addr* dst_addr, unsigned char banned_flags)
 {
     if (dev->ns_handler == NULL)
         return 1;
@@ -143,7 +148,7 @@ int intel_ns_handler (struct net_device *dev,struct	in6_addr* dst_addr,unsigned 
  *  0   -   Success
  *  <0  -   Error
  ***************************************************************************/
-int intel_register_ns_handler (struct net_device* dev, int (*ns_handler)(struct net_device *dev,struct	in6_addr* dst_addr,unsigned char banned_flags))
+int intel_register_ns_handler (struct net_device* dev, int (*ns_handler)(struct net_device *dev, const struct in6_addr* dst_addr, unsigned char banned_flags))
 {
     if (dev->ns_handler != NULL)
     {
@@ -346,7 +351,6 @@ int ti_deregister_egress_hook_handler (struct net_device* dev)
 
 EXPORT_SYMBOL(ti_register_egress_hook_handler); 
 EXPORT_SYMBOL(ti_deregister_egress_hook_handler);
-EXPORT_SYMBOL(ti_egress_hook_handler);
 EXPORT_SYMBOL(ti_protocol_handler); 
 
 #endif /* CONFIG_TI_EGRESS_HOOK */

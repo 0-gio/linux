@@ -38,11 +38,20 @@
 #include <pal_cppi41pvt.h>
 #include <linux/netdevice.h>
 #include <linux/proc_fs.h>
+#include <linux/unistd.h>
+#include <linux/interrupt.h>
 #include <ti_ppd.h>
 #include <puma6_pp.h>
 #include <puma6_cppi.h>
 
+/* Enable only ONE of the following */
+//#define TX_COMPLETE_USE_TASKLET
+#define TX_COMPLETE_USE_WORKQ
 
+
+#if (defined(TX_COMPLETE_USE_TASKLET) + defined(TX_COMPLETE_USE_WORKQ) != 1)
+#   error "Only Enable ONE of the TX_COMPLETE_USE_ options!!!"
+#endif
 /*
  * PrefchCfg -
  * Description:
@@ -188,7 +197,19 @@ PAL_CPPI41_SR_BUFF_INFO_t ppBuffPoolInfo[PAL_CPPI41_BMGR_MAX_POOLS] =
 #define PAL_CPPI41_ACC_PACE_TICK_CNT                   40
 #define PAL_CPPI41_ACC_MAX_PAGE_COUNT                  2
 
+#if defined(TX_COMPLETE_USE_TASKLET)
 struct tasklet_struct   gTxCompleteTasklet;     /* Tx completion processing tasklet */
+#elif defined (TX_COMPLETE_USE_WORKQ)
+typedef struct
+{
+    struct work_struct work;
+} tx_work_t;
+
+struct workqueue_struct *tx_wq;
+tx_work_t         tx_work;
+
+#endif
+
 PAL_Cppi4AccChHnd       gTxCompleteAccChHnd[PAL_CPPI41_TX_COMPLETE_ACC_CH_COUNT];
 Ptr                     gTxCompleteAccListBase[PAL_CPPI41_TX_COMPLETE_ACC_CH_COUNT];
 Cppi4HostDescLinux**    gTxCompleteAccList[PAL_CPPI41_TX_COMPLETE_ACC_CH_COUNT];
@@ -348,12 +369,33 @@ static void __setup_Host2pp_Infra(PAL_Handle hnd, int infra_chan)
 }
 
 
-
+#if defined(TX_COMPLETE_USE_TASKLET)
 static void __do_tx_complete(unsigned long data)
+#elif defined(TX_COMPLETE_USE_WORKQ)
+static void __do_tx_complete(struct work_struct *work)
+#endif
 {
     Cppi4HostDescLinux* hostDesc;
     Uint32      packets_processed = 0;
     Int32       priority;
+
+#if defined(TX_COMPLETE_USE_WORKQ)
+    tx_work_t *curr_work = (tx_work_t *)work;
+#endif
+
+#if defined(TX_COMPLETE_USE_WORKQ)
+    static int first = 1;
+    struct task_struct *ctask = current;
+
+    if (first)
+    {
+        /* Set priority */
+        set_user_nice(current, -10);
+        first = 0;
+
+        printk("**** ---- >>>> tx_complete - name \"%s\", pid %d\n", ctask->comm, ctask->pid);
+    }
+#endif
 
     /* Start with high priority channel */
     for (priority = PAL_CPPI41_TX_COMPLETE_ACC_CH_COUNT - 1; priority >= 0; priority--)
@@ -399,7 +441,13 @@ static void __do_tx_complete(unsigned long data)
     {
         if (avalanche_intd_get_interrupt_count(0, PAL_CPPI41_TX_COMPLETE_ACC_CH_NUM(priority)))
         {
+#if defined(TX_COMPLETE_NETDEV_USE_TASKLET)
             tasklet_schedule(&gTxCompleteTasklet);
+#elif defined(TX_COMPLETE_USE_WORKQ)
+
+            /* Que work */
+            queue_work(tx_wq, &(tx_work.work));
+#endif            
             return;
         }
     }
@@ -449,8 +497,11 @@ irqreturn_t tx_complete_interrupt(int irq, void *dev)
 {
     /* Since the INTD interrupts are level, need to disable the IRQ in order to run the tasklet */
     disable_irq_nosync(MAP_INTD_TO_INTC(PAL_CPPI41_TX_COMPLETE_ACC_INTV_NUM));
-
+#if defined(TX_COMPLETE_USE_TASKLET)
     tasklet_schedule(&gTxCompleteTasklet);
+#elif defined(TX_COMPLETE_USE_WORKQ)
+    queue_work(tx_wq, &(tx_work.work));
+#endif
 
     return IRQ_RETVAL(1);
 }
@@ -495,7 +546,20 @@ static Int32 __setup_txcomplete(PAL_Handle palHnd)
         /* request the Tx Complete IRQs - one IRQ per all TX complete priorities */
         if (priority == PAL_CPPI4x_PRTY_LOW)
         {
+#if defined (TX_COMPLETE_USE_TASKLET)        
             tasklet_init(&gTxCompleteTasklet, __do_tx_complete, 0);
+#elif defined(TX_COMPLETE_USE_WORKQ)
+            tx_wq = create_workqueue("tx_wq"); 
+            printk("**** ---- >>>> __setup_txcomplete  - create_workqueue\n");
+	    
+            if (tx_wq == NULL)
+            {
+                printk("Failed to create l2sw_rx_wq\n");
+                return -ENOMEM;
+            }               
+            /* Init the work */
+            INIT_WORK(&(tx_work.work), __do_tx_complete);
+#endif
 
             if(request_irq(MAP_INTD_TO_INTC(PAL_CPPI41_TX_COMPLETE_ACC_INTV_NUM), tx_complete_interrupt, IRQF_DISABLED, "TX Complete", NULL))
             {
@@ -834,7 +898,7 @@ int avalanche_pp_cppi_init(void)
         for (i = 0; i < ppEmbBDCfg_g.numBlks; i++)
         {
             BDBlkInfo* BDBlk = &ppEmbBDCfg_g.BDBlk[i];
-            
+
             tmpQ.qMgr = ppEmbBDCfg_g.qMgr;
             tmpQ.qNum = BDBlk->qNum;
             tmpQHnd = PAL_cppi4QueueOpen (hnd, tmpQ);
@@ -971,6 +1035,9 @@ int avalanche_pp_cppi_init(void)
 }
 
 
+static const struct file_operations pp_test_proc_fops = {
+    .write = pp_test
+};
 
 int avalanche_pp_kernel_post_init (void)
 {
@@ -984,15 +1051,9 @@ int avalanche_pp_kernel_post_init (void)
     }
 
     {
-        struct proc_dir_entry *pp_test_proc = create_proc_entry("pp_test" ,0644, init_net.proc_net);
+        struct proc_dir_entry *pp_test_proc = proc_create("pp_test" ,0644, init_net.proc_net, &pp_test_proc_fops);
 
-        if(pp_test_proc)
-        {
-            pp_test_proc->data = NULL;
-            pp_test_proc->write_proc = pp_test;
-            pp_test_proc->read_proc  = NULL;
-        }
-        else
+        if(!pp_test_proc)
         {
             printk("%s(%d): Error - pp_test proc creation failed\n", __FUNCTION__, __LINE__);
             return -1;
