@@ -21,8 +21,6 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
-#include <linux/cpuidle.h>
-#include <linux/cpufreq.h>
 
 #include <linux/mm.h>
 
@@ -175,7 +173,7 @@ static void __init xen_percpu_init(void *unused)
 	put_cpu();
 }
 
-static void xen_restart(enum reboot_mode reboot_mode, const char *cmd)
+static void xen_restart(char str, const char *cmd)
 {
 	struct sched_shutdown r = { .reason = SHUTDOWN_reboot };
 	int rc;
@@ -268,13 +266,6 @@ static int __init xen_guest_init(void)
 	if (!xen_initial_domain())
 		xenbus_probe(NULL);
 
-	/*
-	 * Making sure board specific code will not set up ops for
-	 * cpu idle and cpu freq.
-	 */
-	disable_cpuidle();
-	disable_cpufreq();
-
 	return 0;
 }
 core_initcall(xen_guest_init);
@@ -326,5 +317,4 @@ EXPORT_SYMBOL_GPL(HYPERVISOR_hvm_op);
 EXPORT_SYMBOL_GPL(HYPERVISOR_memory_op);
 EXPORT_SYMBOL_GPL(HYPERVISOR_physdev_op);
 EXPORT_SYMBOL_GPL(HYPERVISOR_vcpu_op);
-EXPORT_SYMBOL_GPL(HYPERVISOR_tmem_op);
 EXPORT_SYMBOL_GPL(privcmd_call);

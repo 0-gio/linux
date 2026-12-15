@@ -26,7 +26,6 @@
 #include <linux/radix-tree.h>
 #include <linux/crc32c.h>
 #include <linux/vmalloc.h>
-#include <linux/string.h>
 
 #include "send.h"
 #include "backref.h"
@@ -55,8 +54,8 @@ struct fs_path {
 
 			char *buf;
 			int buf_len;
-			unsigned int reversed:1;
-			unsigned int virtual_mem:1;
+			int reversed:1;
+			int virtual_mem:1;
 			char inline_buf[];
 		};
 		char pad[PAGE_SIZE];
@@ -121,6 +120,7 @@ struct send_ctx {
 	struct list_head name_cache_list;
 	int name_cache_size;
 
+	struct file *cur_inode_filp;
 	char *read_buf;
 };
 
@@ -158,7 +158,7 @@ static void fs_path_reset(struct fs_path *p)
 	}
 }
 
-static struct fs_path *fs_path_alloc(void)
+static struct fs_path *fs_path_alloc(struct send_ctx *sctx)
 {
 	struct fs_path *p;
 
@@ -173,11 +173,11 @@ static struct fs_path *fs_path_alloc(void)
 	return p;
 }
 
-static struct fs_path *fs_path_alloc_reversed(void)
+static struct fs_path *fs_path_alloc_reversed(struct send_ctx *sctx)
 {
 	struct fs_path *p;
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return NULL;
 	p->reversed = 1;
@@ -185,7 +185,7 @@ static struct fs_path *fs_path_alloc_reversed(void)
 	return p;
 }
 
-static void fs_path_free(struct fs_path *p)
+static void fs_path_free(struct send_ctx *sctx, struct fs_path *p)
 {
 	if (!p)
 		return;
@@ -219,7 +219,7 @@ static int fs_path_ensure_buf(struct fs_path *p, int len)
 	len = PAGE_ALIGN(len);
 
 	if (p->buf == p->inline_buf) {
-		tmp_buf = kmalloc(len, GFP_NOFS | __GFP_NOWARN);
+		tmp_buf = kmalloc(len, GFP_NOFS);
 		if (!tmp_buf) {
 			tmp_buf = vmalloc(len);
 			if (!tmp_buf)
@@ -753,7 +753,8 @@ typedef int (*iterate_inode_ref_t)(int num, u64 dir, int index,
  *
  * path must point to the INODE_REF or INODE_EXTREF when called.
  */
-static int iterate_inode_ref(struct btrfs_root *root, struct btrfs_path *path,
+static int iterate_inode_ref(struct send_ctx *sctx,
+			     struct btrfs_root *root, struct btrfs_path *path,
 			     struct btrfs_key *found_key, int resolve,
 			     iterate_inode_ref_t iterate, void *ctx)
 {
@@ -776,13 +777,13 @@ static int iterate_inode_ref(struct btrfs_root *root, struct btrfs_path *path,
 	unsigned long elem_size;
 	unsigned long ptr;
 
-	p = fs_path_alloc_reversed();
+	p = fs_path_alloc_reversed(sctx);
 	if (!p)
 		return -ENOMEM;
 
 	tmp_path = alloc_path_for_send();
 	if (!tmp_path) {
-		fs_path_free(p);
+		fs_path_free(sctx, p);
 		return -ENOMEM;
 	}
 
@@ -857,7 +858,7 @@ static int iterate_inode_ref(struct btrfs_root *root, struct btrfs_path *path,
 
 out:
 	btrfs_free_path(tmp_path);
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -873,7 +874,8 @@ typedef int (*iterate_dir_item_t)(int num, struct btrfs_key *di_key,
  *
  * path must point to the dir item when called.
  */
-static int iterate_dir_item(struct btrfs_root *root, struct btrfs_path *path,
+static int iterate_dir_item(struct send_ctx *sctx,
+			    struct btrfs_root *root, struct btrfs_path *path,
 			    struct btrfs_key *found_key,
 			    iterate_dir_item_t iterate, void *ctx)
 {
@@ -988,7 +990,7 @@ static int __copy_first_ref(int num, u64 dir, int index,
  * Retrieve the first path of an inode. If an inode has more then one
  * ref/hardlink, this is ignored.
  */
-static int get_inode_path(struct btrfs_root *root,
+static int get_inode_path(struct send_ctx *sctx, struct btrfs_root *root,
 			  u64 ino, struct fs_path *path)
 {
 	int ret;
@@ -1020,8 +1022,8 @@ static int get_inode_path(struct btrfs_root *root,
 		goto out;
 	}
 
-	ret = iterate_inode_ref(root, p, &found_key, 1,
-				__copy_first_ref, path);
+	ret = iterate_inode_ref(sctx, root, p, &found_key, 1,
+			__copy_first_ref, path);
 	if (ret < 0)
 		goto out;
 	ret = 0;
@@ -1312,7 +1314,8 @@ out:
 	return ret;
 }
 
-static int read_symlink(struct btrfs_root *root,
+static int read_symlink(struct send_ctx *sctx,
+			struct btrfs_root *root,
 			u64 ino,
 			struct fs_path *dest)
 {
@@ -1577,7 +1580,8 @@ out:
  * Looks up the first btrfs_inode_ref of a given ino. It returns the parent dir,
  * generation of the parent dir and the name of the dir entry.
  */
-static int get_first_ref(struct btrfs_root *root, u64 ino,
+static int get_first_ref(struct send_ctx *sctx,
+			 struct btrfs_root *root, u64 ino,
 			 u64 *dir, u64 *dir_gen, struct fs_path *name)
 {
 	int ret;
@@ -1642,7 +1646,8 @@ out:
 	return ret;
 }
 
-static int is_first_ref(struct btrfs_root *root,
+static int is_first_ref(struct send_ctx *sctx,
+			struct btrfs_root *root,
 			u64 ino, u64 dir,
 			const char *name, int name_len)
 {
@@ -1651,11 +1656,11 @@ static int is_first_ref(struct btrfs_root *root,
 	u64 tmp_dir;
 	u64 tmp_dir_gen;
 
-	tmp_name = fs_path_alloc();
+	tmp_name = fs_path_alloc(sctx);
 	if (!tmp_name)
 		return -ENOMEM;
 
-	ret = get_first_ref(root, ino, &tmp_dir, &tmp_dir_gen, tmp_name);
+	ret = get_first_ref(sctx, root, ino, &tmp_dir, &tmp_dir_gen, tmp_name);
 	if (ret < 0)
 		goto out;
 
@@ -1667,7 +1672,7 @@ static int is_first_ref(struct btrfs_root *root,
 	ret = !memcmp(tmp_name->start, name, name_len);
 
 out:
-	fs_path_free(tmp_name);
+	fs_path_free(sctx, tmp_name);
 	return ret;
 }
 
@@ -1686,7 +1691,6 @@ static int will_overwrite_ref(struct send_ctx *sctx, u64 dir, u64 dir_gen,
 			      u64 *who_ino, u64 *who_gen)
 {
 	int ret = 0;
-	u64 gen;
 	u64 other_inode = 0;
 	u8 other_type = 0;
 
@@ -1696,24 +1700,6 @@ static int will_overwrite_ref(struct send_ctx *sctx, u64 dir, u64 dir_gen,
 	ret = is_inode_existent(sctx, dir, dir_gen);
 	if (ret <= 0)
 		goto out;
-
-	/*
-	 * If we have a parent root we need to verify that the parent dir was
-	 * not delted and then re-created, if it was then we have no overwrite
-	 * and we can just unlink this entry.
-	 */
-	if (sctx->parent_root) {
-		ret = get_inode_info(sctx->parent_root, dir, NULL, &gen, NULL,
-				     NULL, NULL, NULL);
-		if (ret < 0 && ret != -ENOENT)
-			goto out;
-		if (ret) {
-			ret = 0;
-			goto out;
-		}
-		if (gen != dir_gen)
-			goto out;
-	}
 
 	ret = lookup_dir_item_inode(sctx->parent_root, dir, name, name_len,
 			&other_inode, &other_type);
@@ -1815,11 +1801,11 @@ static int did_overwrite_first_ref(struct send_ctx *sctx, u64 ino, u64 gen)
 	if (!sctx->parent_root)
 		goto out;
 
-	name = fs_path_alloc();
+	name = fs_path_alloc(sctx);
 	if (!name)
 		return -ENOMEM;
 
-	ret = get_first_ref(sctx->parent_root, ino, &dir, &dir_gen, name);
+	ret = get_first_ref(sctx, sctx->parent_root, ino, &dir, &dir_gen, name);
 	if (ret < 0)
 		goto out;
 
@@ -1827,7 +1813,7 @@ static int did_overwrite_first_ref(struct send_ctx *sctx, u64 ino, u64 gen)
 			name->start, fs_path_len(name));
 
 out:
-	fs_path_free(name);
+	fs_path_free(sctx, name);
 	return ret;
 }
 
@@ -2011,11 +1997,11 @@ static int __get_cur_name_and_parent(struct send_ctx *sctx,
 	 * send_root or parent_root for ref lookup.
 	 */
 	if (ino < sctx->send_progress)
-		ret = get_first_ref(sctx->send_root, ino,
-				    parent_ino, parent_gen, dest);
+		ret = get_first_ref(sctx, sctx->send_root, ino,
+				parent_ino, parent_gen, dest);
 	else
-		ret = get_first_ref(sctx->parent_root, ino,
-				    parent_ino, parent_gen, dest);
+		ret = get_first_ref(sctx, sctx->parent_root, ino,
+				parent_ino, parent_gen, dest);
 	if (ret < 0)
 		goto out;
 
@@ -2102,7 +2088,7 @@ static int get_cur_path(struct send_ctx *sctx, u64 ino, u64 gen,
 	u64 parent_gen = 0;
 	int stop = 0;
 
-	name = fs_path_alloc();
+	name = fs_path_alloc(sctx);
 	if (!name) {
 		ret = -ENOMEM;
 		goto out;
@@ -2130,9 +2116,80 @@ static int get_cur_path(struct send_ctx *sctx, u64 ino, u64 gen,
 	}
 
 out:
-	fs_path_free(name);
+	fs_path_free(sctx, name);
 	if (!ret)
 		fs_path_unreverse(dest);
+	return ret;
+}
+
+/*
+ * Called for regular files when sending extents data. Opens a struct file
+ * to read from the file.
+ */
+static int open_cur_inode_file(struct send_ctx *sctx)
+{
+	int ret = 0;
+	struct btrfs_key key;
+	struct path path;
+	struct inode *inode;
+	struct dentry *dentry;
+	struct file *filp;
+	int new = 0;
+
+	if (sctx->cur_inode_filp)
+		goto out;
+
+	key.objectid = sctx->cur_ino;
+	key.type = BTRFS_INODE_ITEM_KEY;
+	key.offset = 0;
+
+	inode = btrfs_iget(sctx->send_root->fs_info->sb, &key, sctx->send_root,
+			&new);
+	if (IS_ERR(inode)) {
+		ret = PTR_ERR(inode);
+		goto out;
+	}
+
+	dentry = d_obtain_alias(inode);
+	inode = NULL;
+	if (IS_ERR(dentry)) {
+		ret = PTR_ERR(dentry);
+		goto out;
+	}
+
+	path.mnt = sctx->mnt;
+	path.dentry = dentry;
+	filp = dentry_open(&path, O_RDONLY | O_LARGEFILE, current_cred());
+	dput(dentry);
+	dentry = NULL;
+	if (IS_ERR(filp)) {
+		ret = PTR_ERR(filp);
+		goto out;
+	}
+	sctx->cur_inode_filp = filp;
+
+out:
+	/*
+	 * no xxxput required here as every vfs op
+	 * does it by itself on failure
+	 */
+	return ret;
+}
+
+/*
+ * Closes the struct file that was created in open_cur_inode_file
+ */
+static int close_cur_inode_file(struct send_ctx *sctx)
+{
+	int ret = 0;
+
+	if (!sctx->cur_inode_filp)
+		goto out;
+
+	ret = filp_close(sctx->cur_inode_filp, NULL);
+	sctx->cur_inode_filp = NULL;
+
+out:
 	return ret;
 }
 
@@ -2224,7 +2281,7 @@ static int send_truncate(struct send_ctx *sctx, u64 ino, u64 gen, u64 size)
 
 verbose_printk("btrfs: send_truncate %llu size=%llu\n", ino, size);
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -2242,7 +2299,7 @@ verbose_printk("btrfs: send_truncate %llu size=%llu\n", ino, size);
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -2253,7 +2310,7 @@ static int send_chmod(struct send_ctx *sctx, u64 ino, u64 gen, u64 mode)
 
 verbose_printk("btrfs: send_chmod %llu mode=%llu\n", ino, mode);
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -2271,7 +2328,7 @@ verbose_printk("btrfs: send_chmod %llu mode=%llu\n", ino, mode);
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -2282,7 +2339,7 @@ static int send_chown(struct send_ctx *sctx, u64 ino, u64 gen, u64 uid, u64 gid)
 
 verbose_printk("btrfs: send_chown %llu uid=%llu, gid=%llu\n", ino, uid, gid);
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -2301,7 +2358,7 @@ verbose_printk("btrfs: send_chown %llu uid=%llu, gid=%llu\n", ino, uid, gid);
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -2317,7 +2374,7 @@ static int send_utimes(struct send_ctx *sctx, u64 ino, u64 gen)
 
 verbose_printk("btrfs: send_utimes %llu\n", ino);
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -2358,7 +2415,7 @@ verbose_printk("btrfs: send_utimes %llu\n", ino);
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	btrfs_free_path(path);
 	return ret;
 }
@@ -2379,7 +2436,7 @@ static int send_create_inode(struct send_ctx *sctx, u64 ino)
 
 verbose_printk("btrfs: send_create_inode %llu\n", ino);
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -2420,7 +2477,7 @@ verbose_printk("btrfs: send_create_inode %llu\n", ino);
 
 	if (S_ISLNK(mode)) {
 		fs_path_reset(p);
-		ret = read_symlink(sctx->send_root, ino, p);
+		ret = read_symlink(sctx, sctx->send_root, ino, p);
 		if (ret < 0)
 			goto out;
 		TLV_PUT_PATH(sctx, BTRFS_SEND_A_PATH_LINK, p);
@@ -2437,7 +2494,7 @@ verbose_printk("btrfs: send_create_inode %llu\n", ino);
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -2548,6 +2605,7 @@ static int record_ref(struct list_head *head, u64 dir,
 		      u64 dir_gen, struct fs_path *path)
 {
 	struct recorded_ref *ref;
+	char *tmp;
 
 	ref = kmalloc(sizeof(*ref), GFP_NOFS);
 	if (!ref)
@@ -2557,42 +2615,32 @@ static int record_ref(struct list_head *head, u64 dir,
 	ref->dir_gen = dir_gen;
 	ref->full_path = path;
 
-	ref->name = (char *)kbasename(ref->full_path->start);
-	ref->name_len = ref->full_path->end - ref->name;
-	ref->dir_path = ref->full_path->start;
-	if (ref->name == ref->full_path->start)
+	tmp = strrchr(ref->full_path->start, '/');
+	if (!tmp) {
+		ref->name_len = ref->full_path->end - ref->full_path->start;
+		ref->name = ref->full_path->start;
 		ref->dir_path_len = 0;
-	else
+		ref->dir_path = ref->full_path->start;
+	} else {
+		tmp++;
+		ref->name_len = ref->full_path->end - tmp;
+		ref->name = tmp;
+		ref->dir_path = ref->full_path->start;
 		ref->dir_path_len = ref->full_path->end -
 				ref->full_path->start - 1 - ref->name_len;
+	}
 
 	list_add_tail(&ref->list, head);
 	return 0;
 }
 
-static int dup_ref(struct recorded_ref *ref, struct list_head *list)
-{
-	struct recorded_ref *new;
-
-	new = kmalloc(sizeof(*ref), GFP_NOFS);
-	if (!new)
-		return -ENOMEM;
-
-	new->dir = ref->dir;
-	new->dir_gen = ref->dir_gen;
-	new->full_path = NULL;
-	INIT_LIST_HEAD(&new->list);
-	list_add_tail(&new->list, list);
-	return 0;
-}
-
-static void __free_recorded_refs(struct list_head *head)
+static void __free_recorded_refs(struct send_ctx *sctx, struct list_head *head)
 {
 	struct recorded_ref *cur;
 
 	while (!list_empty(head)) {
 		cur = list_entry(head->next, struct recorded_ref, list);
-		fs_path_free(cur->full_path);
+		fs_path_free(sctx, cur->full_path);
 		list_del(&cur->list);
 		kfree(cur);
 	}
@@ -2600,8 +2648,8 @@ static void __free_recorded_refs(struct list_head *head)
 
 static void free_recorded_refs(struct send_ctx *sctx)
 {
-	__free_recorded_refs(&sctx->new_refs);
-	__free_recorded_refs(&sctx->deleted_refs);
+	__free_recorded_refs(sctx, &sctx->new_refs);
+	__free_recorded_refs(sctx, &sctx->deleted_refs);
 }
 
 /*
@@ -2615,7 +2663,7 @@ static int orphanize_inode(struct send_ctx *sctx, u64 ino, u64 gen,
 	int ret;
 	struct fs_path *orphan;
 
-	orphan = fs_path_alloc();
+	orphan = fs_path_alloc(sctx);
 	if (!orphan)
 		return -ENOMEM;
 
@@ -2626,7 +2674,7 @@ static int orphanize_inode(struct send_ctx *sctx, u64 ino, u64 gen,
 	ret = send_rename(sctx, path, orphan);
 
 out:
-	fs_path_free(orphan);
+	fs_path_free(sctx, orphan);
 	return ret;
 }
 
@@ -2700,7 +2748,9 @@ static int process_recorded_refs(struct send_ctx *sctx)
 	int ret = 0;
 	struct recorded_ref *cur;
 	struct recorded_ref *cur2;
-	struct list_head check_dirs;
+	struct ulist *check_dirs = NULL;
+	struct ulist_iterator uit;
+	struct ulist_node *un;
 	struct fs_path *valid_path = NULL;
 	u64 ow_inode = 0;
 	u64 ow_gen;
@@ -2714,10 +2764,15 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 	 * which is always '..'
 	 */
 	BUG_ON(sctx->cur_ino <= BTRFS_FIRST_FREE_OBJECTID);
-	INIT_LIST_HEAD(&check_dirs);
 
-	valid_path = fs_path_alloc();
+	valid_path = fs_path_alloc(sctx);
 	if (!valid_path) {
+		ret = -ENOMEM;
+		goto out;
+	}
+
+	check_dirs = ulist_alloc(GFP_NOFS);
+	if (!check_dirs) {
 		ret = -ENOMEM;
 		goto out;
 	}
@@ -2807,9 +2862,9 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 		if (ret < 0)
 			goto out;
 		if (ret) {
-			ret = is_first_ref(sctx->parent_root,
-					   ow_inode, cur->dir, cur->name,
-					   cur->name_len);
+			ret = is_first_ref(sctx, sctx->parent_root,
+					ow_inode, cur->dir, cur->name,
+					cur->name_len);
 			if (ret < 0)
 				goto out;
 			if (ret) {
@@ -2858,7 +2913,8 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 					goto out;
 			}
 		}
-		ret = dup_ref(cur, &check_dirs);
+		ret = ulist_add(check_dirs, cur->dir, cur->dir_gen,
+				GFP_NOFS);
 		if (ret < 0)
 			goto out;
 	}
@@ -2886,7 +2942,8 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 		}
 
 		list_for_each_entry(cur, &sctx->deleted_refs, list) {
-			ret = dup_ref(cur, &check_dirs);
+			ret = ulist_add(check_dirs, cur->dir, cur->dir_gen,
+					GFP_NOFS);
 			if (ret < 0)
 				goto out;
 		}
@@ -2897,7 +2954,8 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 		 */
 		cur = list_entry(sctx->deleted_refs.next, struct recorded_ref,
 				list);
-		ret = dup_ref(cur, &check_dirs);
+		ret = ulist_add(check_dirs, cur->dir, cur->dir_gen,
+				GFP_NOFS);
 		if (ret < 0)
 			goto out;
 	} else if (!S_ISDIR(sctx->cur_inode_mode)) {
@@ -2917,10 +2975,12 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 				if (ret < 0)
 					goto out;
 			}
-			ret = dup_ref(cur, &check_dirs);
+			ret = ulist_add(check_dirs, cur->dir, cur->dir_gen,
+					GFP_NOFS);
 			if (ret < 0)
 				goto out;
 		}
+
 		/*
 		 * If the inode is still orphan, unlink the orphan. This may
 		 * happen when a previous inode did overwrite the first ref
@@ -2942,32 +3002,33 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 	 * deletion and if it's finally possible to perform the rmdir now.
 	 * We also update the inode stats of the parent dirs here.
 	 */
-	list_for_each_entry(cur, &check_dirs, list) {
+	ULIST_ITER_INIT(&uit);
+	while ((un = ulist_next(check_dirs, &uit))) {
 		/*
 		 * In case we had refs into dirs that were not processed yet,
 		 * we don't need to do the utime and rmdir logic for these dirs.
 		 * The dir will be processed later.
 		 */
-		if (cur->dir > sctx->cur_ino)
+		if (un->val > sctx->cur_ino)
 			continue;
 
-		ret = get_cur_inode_state(sctx, cur->dir, cur->dir_gen);
+		ret = get_cur_inode_state(sctx, un->val, un->aux);
 		if (ret < 0)
 			goto out;
 
 		if (ret == inode_state_did_create ||
 		    ret == inode_state_no_change) {
 			/* TODO delayed utimes */
-			ret = send_utimes(sctx, cur->dir, cur->dir_gen);
+			ret = send_utimes(sctx, un->val, un->aux);
 			if (ret < 0)
 				goto out;
 		} else if (ret == inode_state_did_delete) {
-			ret = can_rmdir(sctx, cur->dir, sctx->cur_ino);
+			ret = can_rmdir(sctx, un->val, sctx->cur_ino);
 			if (ret < 0)
 				goto out;
 			if (ret) {
-				ret = get_cur_path(sctx, cur->dir,
-						   cur->dir_gen, valid_path);
+				ret = get_cur_path(sctx, un->val, un->aux,
+						valid_path);
 				if (ret < 0)
 					goto out;
 				ret = send_rmdir(sctx, valid_path);
@@ -2980,9 +3041,9 @@ verbose_printk("btrfs: process_recorded_refs %llu\n", sctx->cur_ino);
 	ret = 0;
 
 out:
-	__free_recorded_refs(&check_dirs);
 	free_recorded_refs(sctx);
-	fs_path_free(valid_path);
+	ulist_free(check_dirs);
+	fs_path_free(sctx, valid_path);
 	return ret;
 }
 
@@ -2995,7 +3056,7 @@ static int __record_new_ref(int num, u64 dir, int index,
 	struct fs_path *p;
 	u64 gen;
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -3015,7 +3076,7 @@ static int __record_new_ref(int num, u64 dir, int index,
 
 out:
 	if (ret)
-		fs_path_free(p);
+		fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -3028,7 +3089,7 @@ static int __record_deleted_ref(int num, u64 dir, int index,
 	struct fs_path *p;
 	u64 gen;
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -3048,7 +3109,7 @@ static int __record_deleted_ref(int num, u64 dir, int index,
 
 out:
 	if (ret)
-		fs_path_free(p);
+		fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -3056,8 +3117,8 @@ static int record_new_ref(struct send_ctx *sctx)
 {
 	int ret;
 
-	ret = iterate_inode_ref(sctx->send_root, sctx->left_path,
-				sctx->cmp_key, 0, __record_new_ref, sctx);
+	ret = iterate_inode_ref(sctx, sctx->send_root, sctx->left_path,
+			sctx->cmp_key, 0, __record_new_ref, sctx);
 	if (ret < 0)
 		goto out;
 	ret = 0;
@@ -3070,8 +3131,8 @@ static int record_deleted_ref(struct send_ctx *sctx)
 {
 	int ret;
 
-	ret = iterate_inode_ref(sctx->parent_root, sctx->right_path,
-				sctx->cmp_key, 0, __record_deleted_ref, sctx);
+	ret = iterate_inode_ref(sctx, sctx->parent_root, sctx->right_path,
+			sctx->cmp_key, 0, __record_deleted_ref, sctx);
 	if (ret < 0)
 		goto out;
 	ret = 0;
@@ -3082,8 +3143,6 @@ out:
 
 struct find_ref_ctx {
 	u64 dir;
-	u64 dir_gen;
-	struct btrfs_root *root;
 	struct fs_path *name;
 	int found_idx;
 };
@@ -3093,42 +3152,29 @@ static int __find_iref(int num, u64 dir, int index,
 		       void *ctx_)
 {
 	struct find_ref_ctx *ctx = ctx_;
-	u64 dir_gen;
-	int ret;
 
 	if (dir == ctx->dir && fs_path_len(name) == fs_path_len(ctx->name) &&
 	    strncmp(name->start, ctx->name->start, fs_path_len(name)) == 0) {
-		/*
-		 * To avoid doing extra lookups we'll only do this if everything
-		 * else matches.
-		 */
-		ret = get_inode_info(ctx->root, dir, NULL, &dir_gen, NULL,
-				     NULL, NULL, NULL);
-		if (ret)
-			return ret;
-		if (dir_gen != ctx->dir_gen)
-			return 0;
 		ctx->found_idx = num;
 		return 1;
 	}
 	return 0;
 }
 
-static int find_iref(struct btrfs_root *root,
+static int find_iref(struct send_ctx *sctx,
+		     struct btrfs_root *root,
 		     struct btrfs_path *path,
 		     struct btrfs_key *key,
-		     u64 dir, u64 dir_gen, struct fs_path *name)
+		     u64 dir, struct fs_path *name)
 {
 	int ret;
 	struct find_ref_ctx ctx;
 
 	ctx.dir = dir;
 	ctx.name = name;
-	ctx.dir_gen = dir_gen;
 	ctx.found_idx = -1;
-	ctx.root = root;
 
-	ret = iterate_inode_ref(root, path, key, 0, __find_iref, &ctx);
+	ret = iterate_inode_ref(sctx, root, path, key, 0, __find_iref, &ctx);
 	if (ret < 0)
 		return ret;
 
@@ -3142,17 +3188,11 @@ static int __record_changed_new_ref(int num, u64 dir, int index,
 				    struct fs_path *name,
 				    void *ctx)
 {
-	u64 dir_gen;
 	int ret;
 	struct send_ctx *sctx = ctx;
 
-	ret = get_inode_info(sctx->send_root, dir, NULL, &dir_gen, NULL,
-			     NULL, NULL, NULL);
-	if (ret)
-		return ret;
-
-	ret = find_iref(sctx->parent_root, sctx->right_path,
-			sctx->cmp_key, dir, dir_gen, name);
+	ret = find_iref(sctx, sctx->parent_root, sctx->right_path,
+			sctx->cmp_key, dir, name);
 	if (ret == -ENOENT)
 		ret = __record_new_ref(num, dir, index, name, sctx);
 	else if (ret > 0)
@@ -3165,17 +3205,11 @@ static int __record_changed_deleted_ref(int num, u64 dir, int index,
 					struct fs_path *name,
 					void *ctx)
 {
-	u64 dir_gen;
 	int ret;
 	struct send_ctx *sctx = ctx;
 
-	ret = get_inode_info(sctx->parent_root, dir, NULL, &dir_gen, NULL,
-			     NULL, NULL, NULL);
-	if (ret)
-		return ret;
-
-	ret = find_iref(sctx->send_root, sctx->left_path, sctx->cmp_key,
-			dir, dir_gen, name);
+	ret = find_iref(sctx, sctx->send_root, sctx->left_path, sctx->cmp_key,
+			dir, name);
 	if (ret == -ENOENT)
 		ret = __record_deleted_ref(num, dir, index, name, sctx);
 	else if (ret > 0)
@@ -3188,11 +3222,11 @@ static int record_changed_ref(struct send_ctx *sctx)
 {
 	int ret = 0;
 
-	ret = iterate_inode_ref(sctx->send_root, sctx->left_path,
+	ret = iterate_inode_ref(sctx, sctx->send_root, sctx->left_path,
 			sctx->cmp_key, 0, __record_changed_new_ref, sctx);
 	if (ret < 0)
 		goto out;
-	ret = iterate_inode_ref(sctx->parent_root, sctx->right_path,
+	ret = iterate_inode_ref(sctx, sctx->parent_root, sctx->right_path,
 			sctx->cmp_key, 0, __record_changed_deleted_ref, sctx);
 	if (ret < 0)
 		goto out;
@@ -3251,7 +3285,8 @@ static int process_all_refs(struct send_ctx *sctx,
 		     found_key.type != BTRFS_INODE_EXTREF_KEY))
 			break;
 
-		ret = iterate_inode_ref(root, path, &found_key, 0, cb, sctx);
+		ret = iterate_inode_ref(sctx, root, path, &found_key, 0, cb,
+				sctx);
 		btrfs_release_path(path);
 		if (ret < 0)
 			goto out;
@@ -3319,7 +3354,7 @@ static int __process_new_xattr(int num, struct btrfs_key *di_key,
 	struct fs_path *p;
 	posix_acl_xattr_header dummy_acl;
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -3346,7 +3381,7 @@ static int __process_new_xattr(int num, struct btrfs_key *di_key,
 	ret = send_set_xattr(sctx, p, name, name_len, data, data_len);
 
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -3359,7 +3394,7 @@ static int __process_deleted_xattr(int num, struct btrfs_key *di_key,
 	struct send_ctx *sctx = ctx;
 	struct fs_path *p;
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -3370,7 +3405,7 @@ static int __process_deleted_xattr(int num, struct btrfs_key *di_key,
 	ret = send_remove_xattr(sctx, p, name, name_len);
 
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -3378,8 +3413,8 @@ static int process_new_xattr(struct send_ctx *sctx)
 {
 	int ret = 0;
 
-	ret = iterate_dir_item(sctx->send_root, sctx->left_path,
-			       sctx->cmp_key, __process_new_xattr, sctx);
+	ret = iterate_dir_item(sctx, sctx->send_root, sctx->left_path,
+			sctx->cmp_key, __process_new_xattr, sctx);
 
 	return ret;
 }
@@ -3388,8 +3423,8 @@ static int process_deleted_xattr(struct send_ctx *sctx)
 {
 	int ret;
 
-	ret = iterate_dir_item(sctx->parent_root, sctx->right_path,
-			       sctx->cmp_key, __process_deleted_xattr, sctx);
+	ret = iterate_dir_item(sctx, sctx->parent_root, sctx->right_path,
+			sctx->cmp_key, __process_deleted_xattr, sctx);
 
 	return ret;
 }
@@ -3413,15 +3448,17 @@ static int __find_xattr(int num, struct btrfs_key *di_key,
 	    strncmp(name, ctx->name, name_len) == 0) {
 		ctx->found_idx = num;
 		ctx->found_data_len = data_len;
-		ctx->found_data = kmemdup(data, data_len, GFP_NOFS);
+		ctx->found_data = kmalloc(data_len, GFP_NOFS);
 		if (!ctx->found_data)
 			return -ENOMEM;
+		memcpy(ctx->found_data, data, data_len);
 		return 1;
 	}
 	return 0;
 }
 
-static int find_xattr(struct btrfs_root *root,
+static int find_xattr(struct send_ctx *sctx,
+		      struct btrfs_root *root,
 		      struct btrfs_path *path,
 		      struct btrfs_key *key,
 		      const char *name, int name_len,
@@ -3436,7 +3473,7 @@ static int find_xattr(struct btrfs_root *root,
 	ctx.found_data = NULL;
 	ctx.found_data_len = 0;
 
-	ret = iterate_dir_item(root, path, key, __find_xattr, &ctx);
+	ret = iterate_dir_item(sctx, root, path, key, __find_xattr, &ctx);
 	if (ret < 0)
 		return ret;
 
@@ -3462,9 +3499,9 @@ static int __process_changed_new_xattr(int num, struct btrfs_key *di_key,
 	char *found_data = NULL;
 	int found_data_len  = 0;
 
-	ret = find_xattr(sctx->parent_root, sctx->right_path,
-			 sctx->cmp_key, name, name_len, &found_data,
-			 &found_data_len);
+	ret = find_xattr(sctx, sctx->parent_root, sctx->right_path,
+			sctx->cmp_key, name, name_len, &found_data,
+			&found_data_len);
 	if (ret == -ENOENT) {
 		ret = __process_new_xattr(num, di_key, name, name_len, data,
 				data_len, type, ctx);
@@ -3490,8 +3527,8 @@ static int __process_changed_deleted_xattr(int num, struct btrfs_key *di_key,
 	int ret;
 	struct send_ctx *sctx = ctx;
 
-	ret = find_xattr(sctx->send_root, sctx->left_path, sctx->cmp_key,
-			 name, name_len, NULL, NULL);
+	ret = find_xattr(sctx, sctx->send_root, sctx->left_path, sctx->cmp_key,
+			name, name_len, NULL, NULL);
 	if (ret == -ENOENT)
 		ret = __process_deleted_xattr(num, di_key, name, name_len, data,
 				data_len, type, ctx);
@@ -3505,11 +3542,11 @@ static int process_changed_xattr(struct send_ctx *sctx)
 {
 	int ret = 0;
 
-	ret = iterate_dir_item(sctx->send_root, sctx->left_path,
+	ret = iterate_dir_item(sctx, sctx->send_root, sctx->left_path,
 			sctx->cmp_key, __process_changed_new_xattr, sctx);
 	if (ret < 0)
 		goto out;
-	ret = iterate_dir_item(sctx->parent_root, sctx->right_path,
+	ret = iterate_dir_item(sctx, sctx->parent_root, sctx->right_path,
 			sctx->cmp_key, __process_changed_deleted_xattr, sctx);
 
 out:
@@ -3554,8 +3591,8 @@ static int process_all_new_xattrs(struct send_ctx *sctx)
 			goto out;
 		}
 
-		ret = iterate_dir_item(root, path, &found_key,
-				       __process_new_xattr, sctx);
+		ret = iterate_dir_item(sctx, root, path, &found_key,
+				__process_new_xattr, sctx);
 		if (ret < 0)
 			goto out;
 
@@ -3568,72 +3605,6 @@ out:
 	return ret;
 }
 
-static ssize_t fill_read_buf(struct send_ctx *sctx, u64 offset, u32 len)
-{
-	struct btrfs_root *root = sctx->send_root;
-	struct btrfs_fs_info *fs_info = root->fs_info;
-	struct inode *inode;
-	struct page *page;
-	char *addr;
-	struct btrfs_key key;
-	pgoff_t index = offset >> PAGE_CACHE_SHIFT;
-	pgoff_t last_index;
-	unsigned pg_offset = offset & ~PAGE_CACHE_MASK;
-	ssize_t ret = 0;
-
-	key.objectid = sctx->cur_ino;
-	key.type = BTRFS_INODE_ITEM_KEY;
-	key.offset = 0;
-
-	inode = btrfs_iget(fs_info->sb, &key, root, NULL);
-	if (IS_ERR(inode))
-		return PTR_ERR(inode);
-
-	if (offset + len > i_size_read(inode)) {
-		if (offset > i_size_read(inode))
-			len = 0;
-		else
-			len = offset - i_size_read(inode);
-	}
-	if (len == 0)
-		goto out;
-
-	last_index = (offset + len - 1) >> PAGE_CACHE_SHIFT;
-	while (index <= last_index) {
-		unsigned cur_len = min_t(unsigned, len,
-					 PAGE_CACHE_SIZE - pg_offset);
-		page = find_or_create_page(inode->i_mapping, index, GFP_NOFS);
-		if (!page) {
-			ret = -ENOMEM;
-			break;
-		}
-
-		if (!PageUptodate(page)) {
-			btrfs_readpage(NULL, page);
-			lock_page(page);
-			if (!PageUptodate(page)) {
-				unlock_page(page);
-				page_cache_release(page);
-				ret = -EIO;
-				break;
-			}
-		}
-
-		addr = kmap(page);
-		memcpy(sctx->read_buf + ret, addr + pg_offset, cur_len);
-		kunmap(page);
-		unlock_page(page);
-		page_cache_release(page);
-		index++;
-		pg_offset = 0;
-		len -= cur_len;
-		ret += cur_len;
-	}
-out:
-	iput(inode);
-	return ret;
-}
-
 /*
  * Read some bytes from the current inode/file and send a write command to
  * user space.
@@ -3642,20 +3613,35 @@ static int send_write(struct send_ctx *sctx, u64 offset, u32 len)
 {
 	int ret = 0;
 	struct fs_path *p;
-	ssize_t num_read = 0;
+	loff_t pos = offset;
+	int num_read = 0;
+	mm_segment_t old_fs;
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
+	/*
+	 * vfs normally only accepts user space buffers for security reasons.
+	 * we only read from the file and also only provide the read_buf buffer
+	 * to vfs. As this buffer does not come from a user space call, it's
+	 * ok to temporary allow kernel space buffers.
+	 */
+	old_fs = get_fs();
+	set_fs(KERNEL_DS);
+
 verbose_printk("btrfs: send_write offset=%llu, len=%d\n", offset, len);
 
-	num_read = fill_read_buf(sctx, offset, len);
-	if (num_read <= 0) {
-		if (num_read < 0)
-			ret = num_read;
+	ret = open_cur_inode_file(sctx);
+	if (ret < 0)
 		goto out;
-	}
+
+	ret = vfs_read(sctx->cur_inode_filp, sctx->read_buf, len, &pos);
+	if (ret < 0)
+		goto out;
+	num_read = ret;
+	if (!num_read)
+		goto out;
 
 	ret = begin_cmd(sctx, BTRFS_SEND_C_WRITE);
 	if (ret < 0)
@@ -3673,7 +3659,8 @@ verbose_printk("btrfs: send_write offset=%llu, len=%d\n", offset, len);
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
+	set_fs(old_fs);
 	if (ret < 0)
 		return ret;
 	return num_read;
@@ -3695,7 +3682,7 @@ verbose_printk("btrfs: send_clone offset=%llu, len=%d, clone_root=%llu, "
 		clone_root->root->objectid, clone_root->ino,
 		clone_root->offset);
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -3718,7 +3705,8 @@ verbose_printk("btrfs: send_clone offset=%llu, len=%d, clone_root=%llu, "
 			goto out;
 		ret = get_cur_path(sctx, clone_root->ino, gen, p);
 	} else {
-		ret = get_inode_path(clone_root->root, clone_root->ino, p);
+		ret = get_inode_path(sctx, clone_root->root,
+				clone_root->ino, p);
 	}
 	if (ret < 0)
 		goto out;
@@ -3735,7 +3723,7 @@ verbose_printk("btrfs: send_clone offset=%llu, len=%d, clone_root=%llu, "
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -3748,7 +3736,7 @@ static int send_update_extent(struct send_ctx *sctx,
 	int ret = 0;
 	struct fs_path *p;
 
-	p = fs_path_alloc();
+	p = fs_path_alloc(sctx);
 	if (!p)
 		return -ENOMEM;
 
@@ -3768,7 +3756,7 @@ static int send_update_extent(struct send_ctx *sctx,
 
 tlv_put_failure:
 out:
-	fs_path_free(p);
+	fs_path_free(sctx, p);
 	return ret;
 }
 
@@ -3910,8 +3898,7 @@ static int is_extent_unchanged(struct send_ctx *sctx,
 	btrfs_item_key_to_cpu(eb, &found_key, slot);
 	if (found_key.objectid != key.objectid ||
 	    found_key.type != key.type) {
-		/* If we're a hole then just pretend nothing changed */
-		ret = (left_disknr) ? 0 : 1;
+		ret = 0;
 		goto out;
 	}
 
@@ -3937,8 +3924,7 @@ static int is_extent_unchanged(struct send_ctx *sctx,
 		 * This may only happen on the first iteration.
 		 */
 		if (found_key.offset + right_len <= ekey->offset) {
-			/* If we're a hole just pretend nothing changed */
-			ret = (left_disknr) ? 0 : 1;
+			ret = 0;
 			goto out;
 		}
 
@@ -4003,8 +3989,8 @@ static int process_extent(struct send_ctx *sctx,
 			  struct btrfs_path *path,
 			  struct btrfs_key *key)
 {
-	struct clone_root *found_clone = NULL;
 	int ret = 0;
+	struct clone_root *found_clone = NULL;
 
 	if (S_ISLNK(sctx->cur_inode_mode))
 		return 0;
@@ -4016,32 +4002,6 @@ static int process_extent(struct send_ctx *sctx,
 		if (ret) {
 			ret = 0;
 			goto out;
-		}
-	} else {
-		struct btrfs_file_extent_item *ei;
-		u8 type;
-
-		ei = btrfs_item_ptr(path->nodes[0], path->slots[0],
-				    struct btrfs_file_extent_item);
-		type = btrfs_file_extent_type(path->nodes[0], ei);
-		if (type == BTRFS_FILE_EXTENT_PREALLOC ||
-		    type == BTRFS_FILE_EXTENT_REG) {
-			/*
-			 * The send spec does not have a prealloc command yet,
-			 * so just leave a hole for prealloc'ed extents until
-			 * we have enough commands queued up to justify rev'ing
-			 * the send spec.
-			 */
-			if (type == BTRFS_FILE_EXTENT_PREALLOC) {
-				ret = 0;
-				goto out;
-			}
-
-			/* Have a hole, just skip it. */
-			if (btrfs_file_extent_disk_bytenr(path->nodes[0], ei) == 0) {
-				ret = 0;
-				goto out;
-			}
 		}
 	}
 
@@ -4217,6 +4177,10 @@ static int changed_inode(struct send_ctx *sctx,
 	struct btrfs_inode_item *right_ii = NULL;
 	u64 left_gen = 0;
 	u64 right_gen = 0;
+
+	ret = close_cur_inode_file(sctx);
+	if (ret < 0)
+		goto out;
 
 	sctx->cur_ino = key->objectid;
 	sctx->cur_inode_new_gen = 0;
@@ -4426,64 +4390,6 @@ static int changed_extent(struct send_ctx *sctx,
 	return ret;
 }
 
-static int dir_changed(struct send_ctx *sctx, u64 dir)
-{
-	u64 orig_gen, new_gen;
-	int ret;
-
-	ret = get_inode_info(sctx->send_root, dir, NULL, &new_gen, NULL, NULL,
-			     NULL, NULL);
-	if (ret)
-		return ret;
-
-	ret = get_inode_info(sctx->parent_root, dir, NULL, &orig_gen, NULL,
-			     NULL, NULL, NULL);
-	if (ret)
-		return ret;
-
-	return (orig_gen != new_gen) ? 1 : 0;
-}
-
-static int compare_refs(struct send_ctx *sctx, struct btrfs_path *path,
-			struct btrfs_key *key)
-{
-	struct btrfs_inode_extref *extref;
-	struct extent_buffer *leaf;
-	u64 dirid = 0, last_dirid = 0;
-	unsigned long ptr;
-	u32 item_size;
-	u32 cur_offset = 0;
-	int ref_name_len;
-	int ret = 0;
-
-	/* Easy case, just check this one dirid */
-	if (key->type == BTRFS_INODE_REF_KEY) {
-		dirid = key->offset;
-
-		ret = dir_changed(sctx, dirid);
-		goto out;
-	}
-
-	leaf = path->nodes[0];
-	item_size = btrfs_item_size_nr(leaf, path->slots[0]);
-	ptr = btrfs_item_ptr_offset(leaf, path->slots[0]);
-	while (cur_offset < item_size) {
-		extref = (struct btrfs_inode_extref *)(ptr +
-						       cur_offset);
-		dirid = btrfs_inode_extref_parent(leaf, extref);
-		ref_name_len = btrfs_inode_extref_name_len(leaf, extref);
-		cur_offset += ref_name_len + sizeof(*extref);
-		if (dirid == last_dirid)
-			continue;
-		ret = dir_changed(sctx, dirid);
-		if (ret)
-			break;
-		last_dirid = dirid;
-	}
-out:
-	return ret;
-}
-
 /*
  * Updates compare related fields in sctx and simply forwards to the actual
  * changed_xxx functions.
@@ -4498,19 +4404,6 @@ static int changed_cb(struct btrfs_root *left_root,
 {
 	int ret = 0;
 	struct send_ctx *sctx = ctx;
-
-	if (result == BTRFS_COMPARE_TREE_SAME) {
-		if (key->type != BTRFS_INODE_REF_KEY &&
-		    key->type != BTRFS_INODE_EXTREF_KEY)
-			return 0;
-		ret = compare_refs(sctx, left_path, key);
-		if (!ret)
-			return 0;
-		if (ret < 0)
-			return ret;
-		result = BTRFS_COMPARE_TREE_CHANGED;
-		ret = 0;
-	}
 
 	sctx->left_path = left_path;
 	sctx->right_path = right_path;
@@ -4678,6 +4571,11 @@ static int send_subvol(struct send_ctx *sctx)
 	}
 
 out:
+	if (!ret)
+		ret = close_cur_inode_file(sctx);
+	else
+		close_cur_inode_file(sctx);
+
 	free_recorded_refs(sctx);
 	return ret;
 }
@@ -4819,6 +4717,10 @@ long btrfs_ioctl_send(struct file *mnt_file, void __user *arg_)
 			key.type = BTRFS_ROOT_ITEM_KEY;
 			key.offset = (u64)-1;
 			clone_root = btrfs_read_fs_root_no_name(fs_info, &key);
+			if (!clone_root) {
+				ret = -EINVAL;
+				goto out;
+			}
 			if (IS_ERR(clone_root)) {
 				ret = PTR_ERR(clone_root);
 				goto out;
@@ -4834,8 +4736,8 @@ long btrfs_ioctl_send(struct file *mnt_file, void __user *arg_)
 		key.type = BTRFS_ROOT_ITEM_KEY;
 		key.offset = (u64)-1;
 		sctx->parent_root = btrfs_read_fs_root_no_name(fs_info, &key);
-		if (IS_ERR(sctx->parent_root)) {
-			ret = PTR_ERR(sctx->parent_root);
+		if (!sctx->parent_root) {
+			ret = -EINVAL;
 			goto out;
 		}
 	}

@@ -10,6 +10,12 @@
 #ifndef _LINUX_GENERIC_CT_H
 #define _LINUX_GENERIC_CT_H
 
+#include <linux/kconfig.h>
+#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+/* temporary compat define for old network source */
+#define CONFIG_GENERIC_CONNTRACK
+#endif
+
 enum generic_ct_dir {
 	GENERIC_CT_DIR_ORIGINAL = 0,
 	GENERIC_CT_DIR_REPLY = 1,

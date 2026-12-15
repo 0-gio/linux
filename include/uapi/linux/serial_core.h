@@ -54,7 +54,8 @@
 #define PORT_ALTR_16550_F32 26	/* Altera 16550 UART with 32 FIFOs */
 #define PORT_ALTR_16550_F64 27	/* Altera 16550 UART with 64 FIFOs */
 #define PORT_ALTR_16550_F128 28 /* Altera 16550 UART with 128 FIFOs */
-#define PORT_MAX_8250	28	/* max port ID */
+#define PORT_UR8	29
+#define PORT_MAX_8250	29	/* max port ID */
 
 /*
  * ARM specific type numbers.  These are not currently guaranteed
@@ -202,8 +203,8 @@
 /* MAX310X */
 #define PORT_MAX310X	94
 
-/* Intel High Speed UART */
-#define PORT_HSU	95
+/* High Speed UART for Medfield */
+#define PORT_MFD	95
 
 /* TI OMAP-UART */
 #define PORT_OMAP	96
@@ -226,16 +227,9 @@
 /* Rocketport EXPRESS/INFINITY */
 #define PORT_RP2	102
 
-/* Freescale lpuart */
-#define PORT_LPUART	103
+#define PORT_IFX_ASC	103
 
-/* SH-SCI */
-#define PORT_HSCIF	104
-
-/* ST ASC type numbers */
-#define PORT_ASC       105
-
-/* Tilera TILE-Gx UART */
-#define PORT_TILEGX	106
+/* Atheros High Speed UART */
+#define PORT_ATHEROS_HI	104
 
 #endif /* _UAPILINUX_SERIAL_CORE_H */

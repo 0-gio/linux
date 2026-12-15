@@ -597,9 +597,6 @@ static int vmbus_bus_init(int irq)
 	 */
 	hv_register_vmbus_handler(irq, vmbus_isr);
 
-	ret = hv_synic_alloc();
-	if (ret)
-		goto err_alloc;
 	/*
 	 * Initialize the per-cpu interrupt state and
 	 * connect to the host.
@@ -607,15 +604,14 @@ static int vmbus_bus_init(int irq)
 	on_each_cpu(hv_synic_init, NULL, 1);
 	ret = vmbus_connect();
 	if (ret)
-		goto err_alloc;
+		goto err_irq;
 
 	hv_cpu_hotplug_quirk(true);
 	vmbus_request_offers();
 
 	return 0;
 
-err_alloc:
-	hv_synic_free();
+err_irq:
 	free_irq(irq, hv_acpi_dev);
 
 err_unregister:
@@ -852,6 +848,7 @@ static void __exit vmbus_exit(void)
 
 
 MODULE_LICENSE("GPL");
+MODULE_VERSION(HV_DRV_VERSION);
 
 subsys_initcall(hv_acpi_init);
 module_exit(vmbus_exit);

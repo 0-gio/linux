@@ -90,12 +90,6 @@ int check_tsc_unstable(void)
 }
 EXPORT_SYMBOL_GPL(check_tsc_unstable);
 
-int check_tsc_disabled(void)
-{
-	return tsc_disabled;
-}
-EXPORT_SYMBOL_GPL(check_tsc_disabled);
-
 #ifdef CONFIG_X86_TSC
 int __init notsc_setup(char *str)
 {
@@ -230,39 +224,6 @@ static unsigned long pit_calibrate_tsc(u32 latch, unsigned long ms, int loopmin)
 	pitcnt = 0;
 	tscmax = 0;
 	tscmin = ULONG_MAX;
-#ifdef CONFIG_X86_PUMA6
-/*
- * The following code is for Intel Media SOC Gen3 B0 and B1 workaround.
-*/
-
-/*
- * The 8254 timer flop has an issue between the reset and set pin of a flop.
- * This causes a race condition to happen and the value can change based on
- * clock sku. The workaround for this silicon issue uses a polling method which
- * is not affected by race condition. If this workaround is not applied, then the
- * cpu MHz entry in /proc/cpuinfo may show the wrong information. This workaround
- * is for errata number 22 in Errata - A Step.
-*/
-
-	u8 count1;
-	u8 count2;
-	outb(0x80, 0x43);
-	count1 = inb(0x42);
-	count2 = inb(0x42);
-	while (count1 >= 0x20 || count2 != 0) {
-		t2 = get_cycles();
-		delta = t2 - tsc;
-		tsc = t2;
-		if ((unsigned long) delta < tscmin)
-			tscmin = (unsigned int) delta;
-		if ((unsigned long) delta > tscmax)
-			tscmax = (unsigned int) delta;
-		pitcnt++;
-		outb(0x80, 0x43);
-		count1 = inb(0x42);
-		count2 = inb(0x42);
-	}
-#else
 	while ((inb(0x61) & 0x20) == 0) {
 		t2 = get_cycles();
 		delta = t2 - tsc;
@@ -273,7 +234,6 @@ static unsigned long pit_calibrate_tsc(u32 latch, unsigned long ms, int loopmin)
 			tscmax = (unsigned int) delta;
 		pitcnt++;
 	}
-#endif
 
 	/*
 	 * Sanity checks:
@@ -867,7 +827,7 @@ static void __init check_system_tsc_reliable(void)
  * Make an educated guess if the TSC is trustworthy and synchronized
  * over all CPUs.
  */
-int unsynchronized_tsc(void)
+__cpuinit int unsynchronized_tsc(void)
 {
 	if (!cpu_has_tsc || tsc_unstable)
 		return 1;
@@ -1066,7 +1026,7 @@ void __init tsc_init(void)
  * been calibrated. This assumes that CONSTANT_TSC applies to all
  * cpus in the socket - this should be a safe assumption.
  */
-unsigned long calibrate_delay_is_known(void)
+unsigned long __cpuinit calibrate_delay_is_known(void)
 {
 	int i, cpu = smp_processor_id();
 

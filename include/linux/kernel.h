@@ -1,8 +1,3 @@
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #ifndef _LINUX_KERNEL_H
 #define _LINUX_KERNEL_H
 
@@ -181,8 +176,9 @@ extern int _cond_resched(void);
 # define might_sleep() \
 	do { __might_sleep(__FILE__, __LINE__, 0); might_resched(); } while (0)
 #else
-  static inline void __might_sleep(const char *file, int line,
-				   int preempt_offset) { }
+  static inline void __might_sleep(const char *file __maybe_unused,
+				   int line __maybe_unused,
+				   int preempt_offset __maybe_unused) { }
 # define might_sleep() do { might_resched(); } while (0)
 #endif
 
@@ -211,23 +207,20 @@ extern int _cond_resched(void);
 		(__x < 0) ? -__x : __x;		\
 	})
 
-#if defined(CONFIG_PROVE_LOCKING) || defined(CONFIG_DEBUG_ATOMIC_SLEEP)
+#ifdef CONFIG_PROVE_LOCKING
 void might_fault(void);
 #else
-static inline void might_fault(void) { }
+static inline void might_fault(void)
+{
+	might_sleep();
+}
 #endif
 
 extern struct atomic_notifier_head panic_notifier_list;
 extern long (*panic_blink)(int state);
-#ifdef CONFIG_FULL_PANIC
 __printf(1, 2)
 void panic(const char *fmt, ...)
 	__noreturn __cold;
-#else
-#define panic(fmt, ...) tiny_panic(0, ## __VA_ARGS__)
-void tiny_panic(int a, ...)
-	__noreturn;
-#endif
 extern void oops_enter(void);
 extern void oops_exit(void);
 void print_oops_end_marker(void);
@@ -463,17 +456,6 @@ static inline char *hex_byte_pack(char *buf, u8 byte)
 	return buf;
 }
 
-extern const char hex_asc_upper[];
-#define hex_asc_upper_lo(x)	hex_asc_upper[((x) & 0x0f)]
-#define hex_asc_upper_hi(x)	hex_asc_upper[((x) & 0xf0) >> 4]
-
-static inline char *hex_byte_pack_upper(char *buf, u8 byte)
-{
-	*buf++ = hex_asc_upper_hi(byte);
-	*buf++ = hex_asc_upper_lo(byte);
-	return buf;
-}
-
 static inline char * __deprecated pack_hex_byte(char *buf, u8 byte)
 {
 	return hex_byte_pack(buf, byte);
@@ -481,8 +463,6 @@ static inline char * __deprecated pack_hex_byte(char *buf, u8 byte)
 
 extern int hex_to_bin(char ch);
 extern int __must_check hex2bin(u8 *dst, const char *src, size_t count);
-
-int mac_pton(const char *s, u8 *mac);
 
 /*
  * General tracing related utility functions - trace_printk(),
@@ -596,6 +576,9 @@ int __trace_bprintk(unsigned long ip, const char *fmt, ...);
 extern __printf(2, 3)
 int __trace_printk(unsigned long ip, const char *fmt, ...);
 
+extern int __trace_bputs(unsigned long ip, const char *str);
+extern int __trace_puts(unsigned long ip, const char *str, int size);
+
 /**
  * trace_puts - write a string into the ftrace buffer
  * @str: the string to record
@@ -631,8 +614,6 @@ int __trace_printk(unsigned long ip, const char *fmt, ...);
 	else								\
 		__trace_puts(_THIS_IP_, str, strlen(str));		\
 })
-extern int __trace_bputs(unsigned long ip, const char *str);
-extern int __trace_puts(unsigned long ip, const char *str, int size);
 
 extern void trace_dump_stack(int skip);
 
@@ -664,7 +645,7 @@ extern void ftrace_dump(enum ftrace_dump_mode oops_dump_mode);
 static inline void tracing_start(void) { }
 static inline void tracing_stop(void) { }
 static inline void ftrace_off_permanent(void) { }
-static inline void trace_dump_stack(int skip) { }
+static inline void trace_dump_stack(void) { }
 
 static inline void tracing_on(void) { }
 static inline void tracing_off(void) { }
@@ -673,16 +654,19 @@ static inline void tracing_snapshot(void) { }
 static inline void tracing_snapshot_alloc(void) { }
 
 static inline __printf(1, 2)
-int trace_printk(const char *fmt, ...)
+int trace_printk(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }
 static inline int
-ftrace_vprintk(const char *fmt, va_list ap)
+ftrace_vprintk(const char *fmt __maybe_unused, va_list ap __maybe_unused)
 {
 	return 0;
 }
-static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode) { }
+static inline void ftrace_dump(
+			enum ftrace_dump_mode oops_dump_mode __maybe_unused)
+{
+}
 #endif /* CONFIG_TRACING */
 
 /*

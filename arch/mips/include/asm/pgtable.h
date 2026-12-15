@@ -188,7 +188,8 @@ static inline void set_pte(pte_t *ptep, pte_t pteval)
 }
 #define set_pte_at(mm, addr, ptep, pteval) set_pte(ptep, pteval)
 
-static inline void pte_clear(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
+static inline void pte_clear(struct mm_struct *mm __maybe_unused,
+			     unsigned long addr __maybe_unused, pte_t *ptep)
 {
 #if !defined(CONFIG_CPU_R3000) && !defined(CONFIG_CPU_TX39XX)
 	/* Preserve global status for the pair */
@@ -347,7 +348,7 @@ static inline pte_t pte_mkhuge(pte_t pte)
 }
 #endif /* _PAGE_HUGE */
 #endif
-static inline int pte_special(pte_t pte)	{ return 0; }
+static inline int pte_special(pte_t pte __maybe_unused)	{ return 0; }
 static inline pte_t pte_mkspecial(pte_t pte)	{ return pte; }
 
 /*
@@ -425,7 +426,9 @@ static inline int io_remap_pfn_range(struct vm_area_struct *vma,
 	phys_t phys_addr_high = fixup_bigphys_addr(pfn << PAGE_SHIFT, size);
 	return remap_pfn_range(vma, vaddr, phys_addr_high >> PAGE_SHIFT, size, prot);
 }
-#define io_remap_pfn_range io_remap_pfn_range
+#else
+#define io_remap_pfn_range(vma, vaddr, pfn, size, prot)		\
+		remap_pfn_range(vma, vaddr, pfn, size, prot)
 #endif
 
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE

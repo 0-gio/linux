@@ -240,6 +240,7 @@ static void pgd_mop_up_pmds(struct mm_struct *mm, pgd_t *pgdp)
 static void pgd_prepopulate_pmd(struct mm_struct *mm, pgd_t *pgd, pmd_t *pmds[])
 {
 	pud_t *pud;
+	unsigned long addr;
 	int i;
 
 	if (PREALLOCATED_PMDS == 0) /* Work around gcc-3.4.x bug */
@@ -247,7 +248,8 @@ static void pgd_prepopulate_pmd(struct mm_struct *mm, pgd_t *pgd, pmd_t *pmds[])
 
 	pud = pud_offset(pgd, 0);
 
-	for (i = 0; i < PREALLOCATED_PMDS; i++, pud++) {
+ 	for (addr = i = 0; i < PREALLOCATED_PMDS;
+	     i++, pud++, addr += PUD_SIZE) {
 		pmd_t *pmd = pmds[i];
 
 		if (i >= KERNEL_PGD_BOUNDARY)
@@ -386,20 +388,13 @@ int pmdp_test_and_clear_young(struct vm_area_struct *vma,
 int ptep_clear_flush_young(struct vm_area_struct *vma,
 			   unsigned long address, pte_t *ptep)
 {
-	/*
-	 * On x86 CPUs, clearing the accessed bit without a TLB flush
-	 * doesn't cause data corruption. [ It could cause incorrect
-	 * page aging and the (mistaken) reclaim of hot pages, but the
-	 * chance of that should be relatively low. ]
-	 *
-	 * So as a performance optimization don't flush the TLB when
-	 * clearing the accessed bit, it will eventually be flushed by
-	 * a context switch or a VM operation anyway. [ In the rare
-	 * event of it not getting flushed for a long time the delay
-	 * shouldn't really matter because there's no real memory
-	 * pressure for swapout to react to. ]
-	 */
-	return ptep_test_and_clear_young(vma, address, ptep);
+	int young;
+
+	young = ptep_test_and_clear_young(vma, address, ptep);
+	if (young)
+		flush_tlb_page(vma, address);
+
+	return young;
 }
 
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE

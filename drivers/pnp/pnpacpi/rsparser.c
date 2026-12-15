@@ -180,7 +180,7 @@ static acpi_status pnpacpi_allocated_resource(struct acpi_resource *res,
 	struct pnp_dev *dev = data;
 	struct acpi_resource_dma *dma;
 	struct acpi_resource_vendor_typed *vendor_typed;
-	struct resource r = {0};
+	struct resource r;
 	int i, flags;
 
 	if (acpi_dev_resource_address_space(res, &r)
@@ -249,12 +249,6 @@ static acpi_status pnpacpi_allocated_resource(struct acpi_resource *res,
 		break;
 
 	case ACPI_RESOURCE_TYPE_GENERIC_REGISTER:
-		break;
-
-	case ACPI_RESOURCE_TYPE_GPIO:
-		break;
-
-	case ACPI_RESOURCE_TYPE_SERIAL_BUS:
 		break;
 
 	default:

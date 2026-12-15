@@ -21,8 +21,6 @@
 
 #include <linux/list.h>
 #include <linux/io.h>
-#include <linux/of.h>
-
 
 /*
  * SSP Serial Port Registers
@@ -106,30 +104,6 @@
 #define SSCR1_TxTresh(x) (((x) - 1) << 6) /* level [1..4] */
 #define SSCR1_RFT	(0x00000c00)	/* Receive FIFO Threshold (mask) */
 #define SSCR1_RxTresh(x) (((x) - 1) << 10) /* level [1..4] */
-
-#ifdef CONFIG_X86_PUMA6
-/* CE5X00 SSCR0 bit definition */
-#define CE5X00_SSCR0_DSS	((1<<5)-1)	/* Data Size Select (mask) */
-#define CE5X00_SSCR0_DataSize(x)  ((x) - 1)	/* Data Size Select [4..32] */
-#define CE5X00_SSCR0_FRF	(((1<<2)-1) << 5)	/* FRame Format (mask) */
-#define CE5X00_SSCR0_Motorola	(0x0 << 5)	/* Motorola's Serial Peripheral Interface (SPI) */
-#define CE5X00_SSCR0_TI	(0x1 << 5)	/* Texas Instruments' Synchronous Serial Protocol (SSP) */
-#define CE5X00_SSCR0_National	(0x2 << 5)	/* National Microwire */
-
-#define RX_THRESH_CE5X00_DFLT	16
-#define TX_THRESH_CE5X00_DFLT	16
-
-#define CE5X00_SSSR_TFL_MASK	(0x1F << 8)	/* Transmit FIFO Level mask */
-#define CE5X00_SSSR_RFL_MASK	(0x1F << 13)	/* Receive FIFO Level mask */
-
-#define CE5X00_SSCR1_TFT	(((1<<5)-1) << 6)	/* Transmit FIFO Threshold (mask) */
-#define CE5X00_SSCR1_TxTresh(x) (((x) - 1) << 6) /* level [1..32] */
-#define CE5X00_SSCR1_RFT	(((1<<5)-1) << 11)	/* Receive FIFO Threshold (mask) */
-#define CE5X00_SSCR1_RxTresh(x) (((x) - 1) << 11) /* level [1..32] */
-#define CE5X00_SSCR1_STRF       (1 << 17)	/* Select FIFO or EFWR */
-#define CE5X00_SSCR1_EFWR	(1 << 16)	/* Enable FIFO Write/Read */
-#endif /* CONFIG_X86_PUMA6 */
-
 #endif
 
 /* extra bits in PXA255, PXA26x and PXA27x SSP ports */
@@ -185,11 +159,9 @@
 #define SSITF			0x44		/* TX FIFO trigger level */
 #define SSITF_TxLoThresh(x)	(((x) - 1) << 8)
 #define SSITF_TxHiThresh(x)	((x) - 1)
-#define SSITF_TFL_MASK		(0xff << 16)	/* Transmit FIFO Level mask */
 
 #define SSIRF			0x48		/* RX FIFO trigger level */
 #define SSIRF_RxThresh(x)	((x) - 1)
-#define SSIRF_RFL_MASK		(0xff << 8)	/* Receive FIFO Level mask */
 
 enum pxa_ssp_type {
 	SSP_UNDEFINED = 0,
@@ -201,7 +173,6 @@ enum pxa_ssp_type {
 	PXA910_SSP,
 	CE4100_SSP,
 	LPSS_SSP,
-	CE5X00_SSP,
 };
 
 struct ssp_device {
@@ -219,8 +190,6 @@ struct ssp_device {
 	int		irq;
 	int		drcmr_rx;
 	int		drcmr_tx;
-
-	struct device_node	*of_node;
 };
 
 /**
@@ -249,15 +218,8 @@ static inline u32 pxa_ssp_read_reg(struct ssp_device *dev, u32 reg)
 #ifdef CONFIG_ARCH_PXA
 struct ssp_device *pxa_ssp_request(int port, const char *label);
 void pxa_ssp_free(struct ssp_device *);
-struct ssp_device *pxa_ssp_request_of(const struct device_node *of_node,
-				      const char *label);
 #else
 static inline struct ssp_device *pxa_ssp_request(int port, const char *label)
-{
-	return NULL;
-}
-static inline struct ssp_device *pxa_ssp_request_of(const struct device_node *n,
-						    const char *name)
 {
 	return NULL;
 }

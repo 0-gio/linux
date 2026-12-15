@@ -31,6 +31,7 @@
 #include <linux/i2c-pxa.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
+#include <linux/of_i2c.h>
 #include <linux/platform_device.h>
 #include <linux/err.h>
 #include <linux/clk.h>
@@ -46,13 +47,6 @@ struct pxa_reg_layout {
 	u32 icr;
 	u32 isr;
 	u32 isar;
-#ifdef CONFIG_GEN3_I2C
-        u32 iwcr;
-        u32 ismscr;
-        u32 ismlcr;
-        u32 ifmscr;
-        u32 ifmlcr;
-#endif  
 };
 
 enum pxa_i2c_types {
@@ -84,14 +78,7 @@ static struct pxa_reg_layout pxa_reg_layout[] = {
 		.idbr =	0x0c,
 		.icr =	0x00,
 		.isr =	0x04,
-#ifdef CONFIG_GEN3_I2C
-                .iwcr = 0x18,
-                .ismscr = 0x1c,
-                .ismlcr = 0x20,
-                .ifmscr = 0x24,
-                .ifmlcr = 0x28,
-#endif
-                /* no isar register */
+		/* no isar register */
 	},
 };
 
@@ -123,8 +110,6 @@ MODULE_DEVICE_TABLE(platform, i2c_pxa_id_table);
 #define ICR_SADIE	(1 << 13)	   /* slave address detected int enable */
 #define ICR_UR		(1 << 14)	   /* unit reset */
 #define ICR_FM		(1 << 15)	   /* fast mode */
-#define ICR_HS		(1 << 16)	   /* High Speed mode */
-#define ICR_GPIOEN	(1 << 19)	   /* enable GPIO mode for SCL in HS */
 
 #define ISR_RWM		(1 << 0)	   /* read/write mode */
 #define ISR_ACKNAK	(1 << 1)	   /* ack/nak status */
@@ -163,27 +148,13 @@ struct pxa_i2c {
 	void __iomem		*reg_icr;
 	void __iomem		*reg_isr;
 	void __iomem		*reg_isar;
-#ifdef CONFIG_GEN3_I2C
-        void __iomem            *reg_iwcr;
-        void __iomem            *reg_ismscr;
-        void __iomem            *reg_ismlcr;
-        void __iomem            *reg_ifmscr;
-        void __iomem            *reg_ifmlcr;
-#endif
 
 	unsigned long		iobase;
 	unsigned long		iosize;
 
 	int			irq;
-#ifdef CONFIG_GEN3_I2C
-        unsigned int            set_iwcr_flag :1;
-#endif
 	unsigned int		use_pio :1;
 	unsigned int		fast_mode :1;
-	unsigned int		high_mode:1;
-	unsigned char		master_code;
-	unsigned long		rate;
-	bool			highmode_enter;
 };
 
 #define _IBMR(i2c)	((i2c)->reg_ibmr)
@@ -191,19 +162,6 @@ struct pxa_i2c {
 #define _ICR(i2c)	((i2c)->reg_icr)
 #define _ISR(i2c)	((i2c)->reg_isr)
 #define _ISAR(i2c)	((i2c)->reg_isar)
-
-#ifdef CONFIG_GEN3_I2C
-#define _IWCR(i2c)      ((i2c)->reg_iwcr)
-#define _ISMSCR(i2c)    ((i2c)->reg_ismscr)
-#define _ISMLCR(i2c)    ((i2c)->reg_ismlcr)
-#define _IFMSCR(i2c)    ((i2c)->reg_ifmscr)
-#define _IFMLCR(i2c)    ((i2c)->reg_ifmlcr)
-
-#define I2C_SCL_SM_S_VALUE    (0xA3)
-#define I2C_SCL_SM_L_VALUE    (0xA3)
-#define I2C_SCL_FM_S_VALUE    (0x16)
-#define I2C_SCL_FM_L_VALUE    (0x33)
-#endif
 
 /*
  * I2C Slave mode address
@@ -496,18 +454,11 @@ static void i2c_pxa_reset(struct pxa_i2c *i2c)
 	writel(I2C_ISR_INIT, _ISR(i2c));
 	writel(readl(_ICR(i2c)) & ~ICR_UR, _ICR(i2c));
 
-#ifdef CONFIG_GEN3_I2C 
-        /*set iwcr register to 0x12 on CE5300 platform other than CE5300 A0*/
-        if(i2c->set_iwcr_flag)
-                writel(0x12, _IWCR(i2c));
-#endif
-
 	if (i2c->reg_isar)
 		writel(i2c->slave_addr, _ISAR(i2c));
 
 	/* set control register values */
 	writel(I2C_ICR_INIT | (i2c->fast_mode ? ICR_FM : 0), _ICR(i2c));
-	writel(readl(_ICR(i2c)) | (i2c->high_mode ? ICR_HS : 0), _ICR(i2c));
 
 #ifdef CONFIG_I2C_PXA_SLAVE
 	dev_info(&i2c->adap.dev, "Enabling slave mode\n");
@@ -515,23 +466,10 @@ static void i2c_pxa_reset(struct pxa_i2c *i2c)
 #endif
 
 	i2c_pxa_set_slave(i2c, 0);
+
 	/* enable unit */
-#ifdef CONFIG_GEN3_I2C
-	writel(readl(_ICR(i2c)) | ICR_IUE | ICR_SCLE, _ICR(i2c));
-#else
 	writel(readl(_ICR(i2c)) | ICR_IUE, _ICR(i2c));
-#endif
 	udelay(100);
-#ifdef CONFIG_GEN3_I2C 
-        /*
-         * Set the SCL high phase/low phase timing value
-         * according to the hardware recommendation.
-         */
-        writel(I2C_SCL_SM_S_VALUE, _ISMSCR(i2c));
-        writel(I2C_SCL_SM_L_VALUE, _ISMLCR(i2c));
-        writel(I2C_SCL_FM_S_VALUE, _IFMSCR(i2c));
-        writel(I2C_SCL_FM_L_VALUE, _IFMLCR(i2c));
-#endif
 }
 
 
@@ -742,34 +680,6 @@ static int i2c_pxa_pio_set_master(struct pxa_i2c *i2c)
 	return 0;
 }
 
-/*
- * PXA I2C send master code
- * 1. Load master code to IDBR and send it.
- *    Note for HS mode, set ICR [GPIOEN].
- * 2. Wait until win arbitration.
- */
-static int i2c_pxa_send_mastercode(struct pxa_i2c *i2c)
-{
-	u32 icr;
-	long timeout;
-
-	spin_lock_irq(&i2c->lock);
-	i2c->highmode_enter = true;
-	writel(i2c->master_code, _IDBR(i2c));
-
-	icr = readl(_ICR(i2c)) & ~(ICR_STOP | ICR_ALDIE);
-	icr |= ICR_GPIOEN | ICR_START | ICR_TB | ICR_ITEIE;
-	writel(icr, _ICR(i2c));
-
-	spin_unlock_irq(&i2c->lock);
-	timeout = wait_event_timeout(i2c->wait,
-			i2c->highmode_enter == false, HZ * 1);
-
-	i2c->highmode_enter = false;
-
-	return (timeout == 0) ? I2C_RETRY : 0;
-}
-
 static int i2c_pxa_do_pio_xfer(struct pxa_i2c *i2c,
 			       struct i2c_msg *msg, int num)
 {
@@ -833,14 +743,6 @@ static int i2c_pxa_do_xfer(struct pxa_i2c *i2c, struct i2c_msg *msg, int num)
 		goto out;
 	}
 
-	if (i2c->high_mode) {
-		ret = i2c_pxa_send_mastercode(i2c);
-		if (ret) {
-			dev_err(&i2c->adap.dev, "i2c_pxa_send_mastercode timeout\n");
-			goto out;
-			}
-	}
-
 	spin_lock_irq(&i2c->lock);
 
 	i2c->msg = msg;
@@ -878,23 +780,13 @@ static int i2c_pxa_pio_xfer(struct i2c_adapter *adap,
 {
 	struct pxa_i2c *i2c = adap->algo_data;
 	int ret, i;
-#ifdef CONFIG_GEN3_I2C
-        unsigned int former_mode = i2c->fast_mode;
 
-        i2c->fast_mode = (adap->mode ? 1 : 0);
-        /* reset i2c controller if mode changed */
-        if((former_mode != i2c->fast_mode)||(!(readl(_ICR(i2c)) & ICR_IUE)))
-                i2c_pxa_reset(i2c);
-#endif
-
-#ifndef CONFIG_GEN3_I2C
 	/* If the I2C controller is disabled we need to reset it
 	  (probably due to a suspend/resume destroying state). We do
 	  this here as we can then avoid worrying about resuming the
 	  controller before its users. */
 	if (!(readl(_ICR(i2c)) & ICR_IUE))
 		i2c_pxa_reset(i2c);
-#endif
 
 	for (i = adap->retries; i >= 0; i--) {
 		ret = i2c_pxa_do_pio_xfer(i2c, msgs, num);
@@ -1098,14 +990,11 @@ static irqreturn_t i2c_pxa_handler(int this_irq, void *dev_id)
 			i2c_pxa_slave_txempty(i2c, isr);
 		if (isr & ISR_IRF)
 			i2c_pxa_slave_rxfull(i2c, isr);
-	} else if (i2c->msg && (!i2c->highmode_enter)) {
+	} else if (i2c->msg) {
 		if (isr & ISR_ITE)
 			i2c_pxa_irq_txempty(i2c, isr);
 		if (isr & ISR_IRF)
 			i2c_pxa_irq_rxfull(i2c, isr);
-	} else if ((isr & ISR_ITE) && i2c->highmode_enter) {
-		i2c->highmode_enter = false;
-		wake_up(&i2c->wait);
 	} else {
 		i2c_pxa_scream_blue_murder(i2c, "spurious irq");
 	}
@@ -1118,15 +1007,6 @@ static int i2c_pxa_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num
 {
 	struct pxa_i2c *i2c = adap->algo_data;
 	int ret, i;
-
-#ifdef CONFIG_GEN3_I2C
-        unsigned int former_mode = i2c->fast_mode;
-
-        i2c->fast_mode = (adap->mode ? 1 : 0);
-        /* reset i2c controller if mode changed */
-        if(former_mode != i2c->fast_mode)
-                i2c_pxa_reset(i2c);
-#endif
 
 	for (i = adap->retries; i >= 0; i--) {
 		ret = i2c_pxa_do_xfer(i2c, msgs, num);
@@ -1192,25 +1072,20 @@ static int i2c_pxa_probe_pdata(struct platform_device *pdev,
 			       struct pxa_i2c *i2c,
 			       enum pxa_i2c_types *i2c_types)
 {
-	struct i2c_pxa_platform_data *plat = dev_get_platdata(&pdev->dev);
+	struct i2c_pxa_platform_data *plat = pdev->dev.platform_data;
 	const struct platform_device_id *id = platform_get_device_id(pdev);
 
 	*i2c_types = id->driver_data;
 	if (plat) {
 		i2c->use_pio = plat->use_pio;
 		i2c->fast_mode = plat->fast_mode;
-		i2c->high_mode = plat->high_mode;
-		i2c->master_code = plat->master_code;
-		if (!i2c->master_code)
-			i2c->master_code = 0xe;
-		i2c->rate = plat->rate;
 	}
 	return 0;
 }
 
 static int i2c_pxa_probe(struct platform_device *dev)
 {
-	struct i2c_pxa_platform_data *plat = dev_get_platdata(&dev->dev);
+	struct i2c_pxa_platform_data *plat = dev->dev.platform_data;
 	enum pxa_i2c_types i2c_type;
 	struct pxa_i2c *i2c;
 	struct resource *res = NULL;
@@ -1269,13 +1144,6 @@ static int i2c_pxa_probe(struct platform_device *dev)
 	i2c->reg_isr = i2c->reg_base + pxa_reg_layout[i2c_type].isr;
 	if (i2c_type != REGS_CE4100)
 		i2c->reg_isar = i2c->reg_base + pxa_reg_layout[i2c_type].isar;
-#ifdef CONFIG_GEN3_I2C
-        i2c->reg_iwcr = i2c->reg_base + pxa_reg_layout[i2c_type].iwcr;
-        i2c->reg_ismscr = i2c->reg_base + pxa_reg_layout[i2c_type].ismscr;
-        i2c->reg_ismlcr = i2c->reg_base + pxa_reg_layout[i2c_type].ismlcr;
-        i2c->reg_ifmscr = i2c->reg_base + pxa_reg_layout[i2c_type].ifmscr;
-        i2c->reg_ifmlcr = i2c->reg_base + pxa_reg_layout[i2c_type].ifmlcr;
-#endif
 
 	i2c->iobase = res->start;
 	i2c->iosize = resource_size(res);
@@ -1283,7 +1151,6 @@ static int i2c_pxa_probe(struct platform_device *dev)
 	i2c->irq = irq;
 
 	i2c->slave_addr = I2C_PXA_SLAVE_ADDR;
-	i2c->highmode_enter = false;
 
 	if (plat) {
 #ifdef CONFIG_I2C_PXA_SLAVE
@@ -1291,24 +1158,9 @@ static int i2c_pxa_probe(struct platform_device *dev)
 		i2c->slave = plat->slave;
 #endif
 		i2c->adap.class = plat->class;
-#ifdef CONFIG_GEN3_I2C
-                i2c->adap.mode = plat->fast_mode;
-                i2c->set_iwcr_flag = plat->set_iwcr_flag;
-#endif
-
 	}
 
-	if (i2c->high_mode) {
-		if (i2c->rate) {
-			clk_set_rate(i2c->clk, i2c->rate);
-			pr_info("i2c: <%s> set rate to %ld\n",
-				i2c->adap.name, clk_get_rate(i2c->clk));
-		} else
-			pr_warn("i2c: <%s> clock rate not set\n",
-				i2c->adap.name);
-	}
-
-	clk_prepare_enable(i2c->clk);
+	clk_enable(i2c->clk);
 
 	if (i2c->use_pio) {
 		i2c->adap.algo = &i2c_pxa_pio_algorithm;
@@ -1325,17 +1177,15 @@ static int i2c_pxa_probe(struct platform_device *dev)
 	i2c->adap.algo_data = i2c;
 	i2c->adap.dev.parent = &dev->dev;
 #ifdef CONFIG_OF
-#ifndef CONFIG_GEN3_I2C
 	i2c->adap.dev.of_node = dev->dev.of_node;
 #endif
-#endif
-
 
 	ret = i2c_add_numbered_adapter(&i2c->adap);
 	if (ret < 0) {
 		printk(KERN_INFO "I2C: Failed to add bus\n");
 		goto eadapt;
 	}
+	of_i2c_register_devices(&i2c->adap);
 
 	platform_set_drvdata(dev, i2c);
 
@@ -1352,7 +1202,7 @@ eadapt:
 	if (!i2c->use_pio)
 		free_irq(irq, i2c);
 ereqirq:
-	clk_disable_unprepare(i2c->clk);
+	clk_disable(i2c->clk);
 	iounmap(i2c->reg_base);
 eremap:
 	clk_put(i2c->clk);
@@ -1371,7 +1221,7 @@ static int i2c_pxa_remove(struct platform_device *dev)
 	if (!i2c->use_pio)
 		free_irq(i2c->irq, i2c);
 
-	clk_disable_unprepare(i2c->clk);
+	clk_disable(i2c->clk);
 	clk_put(i2c->clk);
 
 	iounmap(i2c->reg_base);

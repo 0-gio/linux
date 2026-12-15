@@ -7,6 +7,12 @@
  * published by the Free Software Foundation.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications.
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */
+
 #include <linux/types.h>
 #include <linux/timer.h>
 #include <linux/module.h>
@@ -366,3 +372,6 @@ struct nf_conntrack_l4proto nf_conntrack_l4proto_udp6 __read_mostly =
 	.get_net_proto		= udp_get_net_proto,
 };
 EXPORT_SYMBOL_GPL(nf_conntrack_l4proto_udp6);
+#ifdef CONFIG_MACH_FUSIV
+EXPORT_SYMBOL(udp_timeouts);
+#endif

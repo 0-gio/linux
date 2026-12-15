@@ -104,7 +104,6 @@ struct chip_data {
 	u8 enable_dma;
 	u8 bits_per_word;
 	u32 speed_hz;
-	u8 chip_select;
 	union {
 		int gpio_cs;
 		unsigned int frm;
@@ -113,10 +112,6 @@ struct chip_data {
 	int (*write)(struct driver_data *drv_data);
 	int (*read)(struct driver_data *drv_data);
 	void (*cs_control)(u32 command);
-};
-
-struct pxa2xx_spi_acpi_desc {
-	unsigned int cs_num;
 };
 
 #define DEFINE_SSP_REG(reg, off) \
@@ -150,10 +145,6 @@ static inline int pxa25x_ssp_comp(struct driver_data *drv_data)
 		return 1;
 	if (drv_data->ssp_type == CE4100_SSP)
 		return 1;
-#ifdef CONFIG_GEN3_SPI
-         if (drv_data->ssp_type == CE5X00_SSP)
-		return 2;
-#endif
 	return 0;
 }
 
@@ -161,7 +152,7 @@ static inline void write_SSSR_CS(struct driver_data *drv_data, u32 val)
 {
 	void __iomem *reg = drv_data->ioaddr;
 
-	if (drv_data->ssp_type == CE4100_SSP  || drv_data->ssp_type == CE5X00_SSP ) 
+	if (drv_data->ssp_type == CE4100_SSP)
 		val |= read_SSSR(reg) & SSSR_ALT_FRM_MASK;
 
 	write_SSSR(val, reg);

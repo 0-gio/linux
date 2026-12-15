@@ -58,7 +58,7 @@ static unsigned int ipv6_defrag(unsigned int hooknum,
 				const struct net_device *out,
 				int (*okfn)(struct sk_buff *))
 {
-	int err;
+	struct sk_buff *reasm;
 
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 	/* Previously seen (loopback)?	*/
@@ -66,12 +66,22 @@ static unsigned int ipv6_defrag(unsigned int hooknum,
 		return NF_ACCEPT;
 #endif
 
-	err = nf_ct_frag6_gather(skb, nf_ct6_defrag_user(hooknum, skb));
+	reasm = nf_ct_frag6_gather(skb, nf_ct6_defrag_user(hooknum, skb));
 	/* queued */
-	if (err == -EINPROGRESS)
+	if (reasm == NULL)
 		return NF_STOLEN;
 
-	return NF_ACCEPT;
+	/* error occurred or not fragmented */
+	if (reasm == skb)
+		return NF_ACCEPT;
+
+	nf_ct_frag6_consume_orig(reasm);
+
+	NF_HOOK_THRESH(NFPROTO_IPV6, hooknum, reasm,
+		       (struct net_device *) in, (struct net_device *) out,
+		       okfn, NF_IP6_PRI_CONNTRACK_DEFRAG + 1);
+
+	return NF_STOLEN;
 }
 
 static struct nf_hook_ops ipv6_defrag_ops[] = {

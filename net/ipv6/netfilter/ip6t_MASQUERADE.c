@@ -71,12 +71,12 @@ static int device_cmp(struct nf_conn *ct, void *ifindex)
 static int masq_device_event(struct notifier_block *this,
 			     unsigned long event, void *ptr)
 {
-	const struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	const struct net_device *dev = ptr;
 	struct net *net = dev_net(dev);
 
 	if (event == NETDEV_DOWN)
 		nf_ct_iterate_cleanup(net, device_cmp,
-				      (void *)(long)dev->ifindex, 0, 0);
+				      (void *)(long)dev->ifindex);
 
 	return NOTIFY_DONE;
 }
@@ -88,19 +88,9 @@ static struct notifier_block masq_dev_notifier = {
 static int masq_inet_event(struct notifier_block *this,
 			   unsigned long event, void *ptr)
 {
-	struct inet6_dev *idev = ((struct inet6_ifaddr *)ptr)->idev;
-	struct netdev_notifier_info info;
+	struct inet6_ifaddr *ifa = ptr;
 
-	/* The masq_dev_notifier will catch the case of the device going
-	 * down.  So if the inetdev is dead and being destroyed we have
-	 * no work to do.  Otherwise this is an individual address removal
-	 * and we have to perform the flush.
-	 */
-	if (idev->dead)
-		return NOTIFY_DONE;
-
-	netdev_notifier_info_init(&info, idev->dev);
-	return masq_device_event(this, event, &info);
+	return masq_device_event(this, event, ifa->idev->dev);
 }
 
 static struct notifier_block masq_inet_notifier = {

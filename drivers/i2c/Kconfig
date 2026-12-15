@@ -23,13 +23,6 @@ menuconfig I2C
 
 if I2C
 
-config GEN3_I2C
-        bool "Intel Media SOC I2C support"
-        depends on X86_PUMA6
-        default y
-        help
-          This option enables Intel Media SOC I2C support.
-
 config I2C_BOARDINFO
 	boolean
 	default y
@@ -82,6 +75,7 @@ config I2C_HELPER_AUTO
 
 config I2C_SMBUS
 	tristate "SMBus-specific protocols" if !I2C_HELPER_AUTO
+	depends on GENERIC_HARDIRQS
 	help
 	  Say Y here if you want support for SMBus extensions to the I2C
 	  specification. At the moment, the only supported extension is

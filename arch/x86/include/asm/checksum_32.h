@@ -51,7 +51,7 @@ static inline __wsum csum_partial_copy_from_user(const void __user *src,
 {
 	__wsum ret;
 
-	might_fault();
+	might_sleep();
 	stac();
 	ret = csum_partial_copy_generic((__force void *)src, dst,
 					len, sum, err_ptr, NULL);

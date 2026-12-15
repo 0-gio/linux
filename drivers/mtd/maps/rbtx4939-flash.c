@@ -34,9 +34,10 @@ static int rbtx4939_flash_remove(struct platform_device *dev)
 	info = platform_get_drvdata(dev);
 	if (!info)
 		return 0;
+	platform_set_drvdata(dev, NULL);
 
 	if (info->mtd) {
-		struct rbtx4939_flash_data *pdata = dev_get_platdata(&dev->dev);
+		struct rbtx4939_flash_data *pdata = dev->dev.platform_data;
 
 		mtd_device_unregister(info->mtd);
 		map_destroy(info->mtd);
@@ -56,7 +57,7 @@ static int rbtx4939_flash_probe(struct platform_device *dev)
 	int err = 0;
 	unsigned long size;
 
-	pdata = dev_get_platdata(&dev->dev);
+	pdata = dev->dev.platform_data;
 	if (!pdata)
 		return -ENODEV;
 

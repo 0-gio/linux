@@ -765,6 +765,7 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 	uint16_t session_id;
 	struct avm_pa_pid_hwinfo *ingress_hw;
 	struct avm_pa_pid_hwinfo *egress_hw;
+	struct avm_pa_egress     *avm_egress = avm_pa_first_egress(avm_session);
 	unsigned int priority;
 	size_t in_ip_cnt = 0; /* ingress ip header count */
 	size_t eg_ip_cnt = 0; /* egress ip header count */
@@ -828,7 +829,7 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 	}
 
 	ingress_hw = avm_pa_pid_get_hwinfo( avm_session->ingress_pid_handle );
-	egress_hw  = avm_pa_pid_get_hwinfo( avm_session->egress[0].pid_handle );
+	egress_hw  = avm_pa_pid_get_hwinfo( avm_egress->pid_handle );
 
 	if (!ingress_hw || !egress_hw ) {
 		session_debug(DBG_ENABLE_MASK_ADD_SESSION, "hw_pointer not valid: ingress_hw=%p, egress_hw=%p \n", ingress_hw, egress_hw);
@@ -848,7 +849,7 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 	p_item->dest_port_map = 0;
 
 	// get outgoing priority from AVM_PA Session
-	priority = avm_session->egress[0].output.priority;
+	priority = avm_egress->output.priority;
 	priority = (priority & TC_H_MIN_MASK);
 	if (priority > MAX_QID) priority = MAX_QID;
 
@@ -947,7 +948,7 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 
 	session_debug(DBG_ENABLE_MASK_ADD_SESSION, "Try to add session with if: ( %d  -> %d)\n", ingress_hw->mac_nr, egress_hw->mac_nr);
 
-	p_item->mtu = avm_session->egress[0].mtu;
+	p_item->mtu = avm_egress->mtu;
 
 	/*--------------------*\
 	 * Ingress (pkt match)
@@ -1101,9 +1102,9 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 	/*--------------------*\
 	 * Egress
 	\*--------------------*/
-	for (n=0; n < avm_session->egress[0].match.nmatch; n++) {
-		struct avm_pa_match_info *p = avm_session->egress[0].match.match+n;
-		void *hdr = &avm_session->egress[0].match.hdrcopy[p->offset + avm_session->egress[0].match.hdroff ];
+	for (n=0; n < avm_egress->match.nmatch; n++) {
+		struct avm_pa_match_info *p = avm_egress->match.match+n;
+		void *hdr = &avm_egress->match.hdrcopy[p->offset + avm_egress->match.hdroff ];
 		int num_supported_egerss_vlan_tags = (egress_hw->flags & AVMNET_DEVICE_IFXPPA_ATM_WAN)? 1 : MAX_SUPPORTED_VLAN_TAGS;
 
 
@@ -1190,9 +1191,9 @@ int avm_pa_add_ifx_session( struct avm_pa_session *avm_session ) {
 			session_debug(DBG_ENABLE_MASK_ADD_SESSION_TRACE,"egress PPPOE\n" );
 			{
 				struct pppoe_hdr *ppph = (struct pppoe_hdr *)
-					(avm_session->egress[0].match.hdrcopy +
-					 avm_session->egress[0].match.hdroff +
-					 avm_session->egress[0].pppoe_offset);
+					(avm_egress->match.hdrcopy +
+					 avm_egress->match.hdroff +
+					 avm_egress->pppoe_offset);
 				u16 outgoing_pppoe_sid = ppph->sid;
 
 				aass |= AASS_EGRESS_PPPOE;
@@ -1481,8 +1482,8 @@ int avm_pa_remove_ifx_session ( struct avm_pa_session *avm_session ) {
 
 int avm_pa_change_ifx_session( struct avm_pa_session *avm_session ) {
 	struct session_list_item *p_item;
+	struct avm_pa_egress *avm_egress;
 	int res = AVM_PA_TX_ERROR_EGRESS;
-	unsigned int i;
 
 	if (!avm_session){
 		printk(KERN_ERR "[%s] avm_session is null!\n", __func__);
@@ -1500,18 +1501,18 @@ int avm_pa_change_ifx_session( struct avm_pa_session *avm_session ) {
 		goto remove_session;
 	}
 
-	for (i = 0; i < avm_session->negress; i++) {
+	avm_pa_for_each_egress(avm_egress, avm_session) {
 		int j;
 		struct avm_pa_pid_hwinfo *mcegress
-			= avm_pa_pid_get_hwinfo( avm_session->egress[i].pid_handle);
+			= avm_pa_pid_get_hwinfo( avm_egress->pid_handle);
 
         if ( mcegress == NULL) {
             res = AVM_PA_TX_ERROR_EGRESS;
             goto remove_session;
         }
 
-		for (j = 0; j < avm_session->egress[i].match.nmatch; j++) {
-			struct avm_pa_match_info *p = avm_session->egress[i].match.match+j;
+		for (j = 0; j < avm_egress->match.nmatch; j++) {
+			struct avm_pa_match_info *p = avm_egress->match.match+j;
 			if (p->type == AVM_PA_VLAN) {
 				session_debug(DBG_ENABLE_MASK_ADD_SESSION,
 				              "change session VLAN not supported delete "

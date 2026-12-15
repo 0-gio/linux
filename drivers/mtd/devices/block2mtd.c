@@ -6,18 +6,7 @@
  *
  * Licence: GPL
  */
-
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
-/*
- * When the first attempt at device initialization fails, we may need to
- * wait a little bit and retry. This timeout, by default 3 seconds, gives
- * device time to start up. Required on BCM2708 and a few other chipsets.
- */
-#define MTD_DEFAULT_TIMEOUT	3
-
 #include <linux/module.h>
-#include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/blkdev.h>
 #include <linux/bio.h>
@@ -28,8 +17,11 @@
 #include <linux/mutex.h>
 #include <linux/mount.h>
 #include <linux/slab.h>
-#include <linux/mmc/host.h>
-#include <linux/mmc/card.h>
+#include <linux/mtd/partitions.h>
+
+#define ERROR(fmt, args...) printk(KERN_ERR "block2mtd: " fmt "\n" , ## args)
+#define INFO(fmt, args...) printk(KERN_INFO "block2mtd: " fmt "\n" , ## args)
+
 
 /* Info for the block device */
 struct block2mtd_dev {
@@ -37,9 +29,8 @@ struct block2mtd_dev {
 	struct block_device *blkdev;
 	struct mtd_info mtd;
 	struct mutex write_mutex;
-#if defined(CONFIG_TFFS_PANIC_LOG)
-	bool in_panic;  // AVM: Set for synchronous access
-#endif
+	rwlock_t bdev_mutex;
+	char devname[0];
 };
 
 
@@ -84,12 +75,6 @@ static int _block2mtd_erase(struct block2mtd_dev *dev, loff_t to, size_t len)
 	}
 	return 0;
 }
-
-static sector_t to_sector(const struct block_device *bdev, loff_t off)
-{
-	return bdev->bd_part->start_sect + (off >> 9);
-}
-
 static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
 	struct block2mtd_dev *dev = mtd->priv;
@@ -97,69 +82,30 @@ static int block2mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 	size_t len = instr->len;
 	int err;
 
-#if defined(CONFIG_TFFS_PANIC_LOG)
-	if (dev->in_panic) {
-		struct block_device *bdev = dev->blkdev;
-		struct mmc_host *mmc;
-		u8 erasedblock[512];
-		sector_t sect;
-		size_t blocks;
-
-		mmc = mmc_blk_get_host(bdev->bd_disk);
-		if (IS_ERR_OR_NULL(mmc))
-			return -ENODEV;
-
-		memset(erasedblock, 0xFF, sizeof(erasedblock));
-		blocks = DIV_ROUND_UP(len, sizeof(erasedblock));
-		sect = to_sector(bdev, from);
-
-		while (blocks) {
-			err = mmc->ops->avm_sync_io_rw_blocks(mmc, sect,
-					sizeof(erasedblock), erasedblock, NULL);
-			if (err)
-				break;
-			--blocks;
-			++sect;
-		}
-		return err;
+	read_lock(&dev->bdev_mutex);
+	if (!dev->blkdev) {
+		err = -EINVAL;
+		goto done;
 	}
-#endif
+
 	instr->state = MTD_ERASING;
 	mutex_lock(&dev->write_mutex);
 	err = _block2mtd_erase(dev, from, len);
 	mutex_unlock(&dev->write_mutex);
 	if (err) {
-		pr_err("erase failed err = %d\n", err);
+		ERROR("erase failed err = %d", err);
 		instr->state = MTD_ERASE_FAILED;
 	} else
 		instr->state = MTD_ERASE_DONE;
 
 	mtd_erase_callback(instr);
+
+done:
+	read_unlock(&dev->bdev_mutex);
+
 	return err;
 }
 
-#ifdef CONFIG_TFFS_PANIC_LOG
-static int block2mtd_sync_io_blocks(struct block2mtd_dev *dev, loff_t off, size_t len,
-		size_t *retlen, u_char *in, const u_char *out)
-{
-	struct block_device *bdev = dev->blkdev;
-	struct mmc_host *mmc;
-	int ret;
-
-	if (!dev->in_panic)
-		return -EBUSY;
-
-	mmc = mmc_blk_get_host(bdev->bd_disk);
-	if (IS_ERR_OR_NULL(mmc))
-		return -ENODEV;
-
-	ret = mmc->ops->avm_sync_io_rw_blocks(mmc, to_sector(bdev, off),
-			len, in, out);
-	if (retlen)
-		*retlen = ret ? 0 : len;
-	return ret;
-}
-#endif
 
 static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 		size_t *retlen, u_char *buf)
@@ -169,12 +115,14 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 	int index = from >> PAGE_SHIFT;
 	int offset = from & (PAGE_SIZE-1);
 	int cpylen;
+	int err = 0;
 
-#if defined(CONFIG_TFFS_PANIC_LOG)
-	if (dev->in_panic)
-		return block2mtd_sync_io_blocks(dev, from, len, retlen,
-				buf, NULL);
-#endif
+	read_lock(&dev->bdev_mutex);
+	if (!dev->blkdev || (from > mtd->size)) {
+		err = -EINVAL;
+		goto done;
+	}
+
 	while (len) {
 		if ((offset + len) > PAGE_SIZE)
 			cpylen = PAGE_SIZE - offset;	// multiple pages
@@ -195,7 +143,10 @@ static int block2mtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 		offset = 0;
 		index++;
 	}
-	return 0;
+
+done:
+	read_unlock(&dev->bdev_mutex);
+	return err;
 }
 
 
@@ -244,18 +195,22 @@ static int block2mtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t *retlen, const u_char *buf)
 {
 	struct block2mtd_dev *dev = mtd->priv;
-	int err;
+	int err = 0;
 
-#if defined(CONFIG_TFFS_PANIC_LOG)
-	if (dev->in_panic)
-		return block2mtd_sync_io_blocks(dev, to, len, retlen,
-				NULL, buf);
-#endif
+	read_lock(&dev->bdev_mutex);
+	if (!dev->blkdev) {
+		err = -EINVAL;
+		goto done;
+	}
+
 	mutex_lock(&dev->write_mutex);
 	err = _block2mtd_write(dev, buf, to, len, retlen);
 	mutex_unlock(&dev->write_mutex);
 	if (err > 0)
 		err = 0;
+
+done:
+	read_unlock(&dev->bdev_mutex);
 	return err;
 }
 
@@ -264,53 +219,13 @@ static int block2mtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 static void block2mtd_sync(struct mtd_info *mtd)
 {
 	struct block2mtd_dev *dev = mtd->priv;
-
-#if defined(CONFIG_TFFS_PANIC_LOG)
-	/* We are always synced in panic. */
-	if (dev->in_panic)
-		return;
-#endif
+	read_lock(&dev->bdev_mutex);
 	sync_blockdev(dev->blkdev);
+	read_unlock(&dev->bdev_mutex);
 	return;
 }
 
-#if defined(CONFIG_TFFS_PANIC_LOG)
-/*
- * Call this to start using synchronous low level read/write functions in case
- * of panic.
- *
- * Note: This only works if the bdev attached to this block2mtd is a emmc
- *       flash with sdhci host.
- */
-static struct mtd_info *block2mtd_sync_io_init(struct mtd_info *mtd)
-{
-	struct block2mtd_dev *dev = mtd->priv;
-	struct gendisk *disk = dev->blkdev->bd_disk;
-	struct mmc_host *mmc;
-
-	mmc = mmc_blk_get_host(disk);
-	if (IS_ERR_OR_NULL(mmc))
-		return NULL;
-
-	if (!mmc->ops->avm_sync_io_init || !mmc->ops->avm_sync_io_rw_blocks ||
-			!mmc->ops->avm_sync_io_init) {
-		dev_err(disk_to_dev(disk),
-				"%s: disk driver does not support "
-					"synchronous panic I/O\n",
-				__func__);
-		return NULL;
-	}
-
-	/* If this fails we might as well crash... */
-	if (mmc->ops->avm_sync_io_init(mmc))
-		return NULL;
-
-	dev->in_panic = true;
-
-	return mtd;
-}
-#endif
-
+static void block2mtd_free_bdev(struct block2mtd_dev *dev);
 
 static void block2mtd_free_device(struct block2mtd_dev *dev)
 {
@@ -318,85 +233,118 @@ static void block2mtd_free_device(struct block2mtd_dev *dev)
 		return;
 
 	kfree(dev->mtd.name);
+	block2mtd_free_bdev(dev);
+	kfree(dev);
+}
 
+static void block2mtd_free_bdev(struct block2mtd_dev *dev)
+{
 	if (dev->blkdev) {
 		invalidate_mapping_pages(dev->blkdev->bd_inode->i_mapping,
 					0, -1);
 		blkdev_put(dev->blkdev, FMODE_READ|FMODE_WRITE|FMODE_EXCL);
+		dev->blkdev = NULL;
 	}
-
-	kfree(dev);
 }
+
+#ifdef TODO
+static int block2mtd_refresh(struct mtd_info *mtd)
+{
+	struct block2mtd_dev *dev = mtd->priv;
+	struct block_device *bdev;
+	dev_t devt;
+	int err = 0;
+
+	/* no other mtd function can run at this point */
+	write_lock(&dev->bdev_mutex);
+
+	/* get the device number for the whole disk */
+	devt = MKDEV(MAJOR(dev->blkdev->bd_dev), 0);
+
+	/* close the old block device */
+	block2mtd_free_bdev(dev);
+
+	/* open the whole disk, issue a partition rescan, then */
+	bdev = open_by_devnum(devt, FMODE_WRITE | FMODE_READ);
+	if (!bdev || !bdev->bd_disk)
+		err = -EINVAL;
+#ifndef CONFIG_MTD_BLOCK2MTD_MODULE
+	else
+		err = rescan_partitions(bdev->bd_disk, bdev);
+#endif
+	if (bdev)
+		close_bdev_exclusive(bdev, FMODE_READ|FMODE_WRITE);
+
+	/* try to open the partition block device again */
+	_open_bdev(dev);
+	write_unlock(&dev->bdev_mutex);
+
+	return err;
+}
+#endif /* TODO */
 
 
 /* FIXME: ensure that mtd->size % erase_size == 0 */
-static struct block2mtd_dev *add_device(char *devname, int erase_size,
-		int timeout)
+static struct block2mtd_dev *add_device(char *devname, int erase_size, char *mtdname)
 {
-#ifndef MODULE
-	int i;
-#endif
 	const fmode_t mode = FMODE_READ | FMODE_WRITE | FMODE_EXCL;
-	struct block_device *bdev = ERR_PTR(-ENODEV);
+	struct block_device *bdev;
 	struct block2mtd_dev *dev;
+	struct mtd_partition *part;
 	char *name;
 
 	if (!devname)
 		return NULL;
 
-	dev = kzalloc(sizeof(struct block2mtd_dev), GFP_KERNEL);
+	dev = kzalloc(sizeof(struct block2mtd_dev) + strlen(devname) + 1, GFP_KERNEL);
 	if (!dev)
 		return NULL;
 
+	strcpy(dev->devname, devname);
+
 	/* Get a handle on the device */
 	bdev = blkdev_get_by_path(devname, mode, dev);
-
 #ifndef MODULE
-	/*
-	 * We might not have the root device mounted at this point.
-	 * Try to resolve the device name by other means.
-	 */
-	for (i = 0; IS_ERR(bdev) && i <= timeout; i++) {
-		dev_t devt;
+	if (IS_ERR(bdev)) {
 
-		if (i)
-			/*
-			 * Calling wait_for_device_probe in the first loop
-			 * was not enough, sleep for a bit in subsequent
-			 * go-arounds.
-			 */
-			msleep(1000);
+		/* We might not have rootfs mounted at this point. Try
+		   to resolve the device name by other means. */
+
+		dev_t devt = name_to_dev_t(devname);
+
 		wait_for_device_probe();
 
-		devt = name_to_dev_t(devname);
-		if (!devt)
-			continue;
-		bdev = blkdev_get_by_dev(devt, mode, dev);
+		if (devt)
+			bdev = blkdev_get_by_dev(devt, mode, dev);
 	}
 #endif
 
 	if (IS_ERR(bdev)) {
-		pr_err("error: cannot open device %s\n", devname);
+		ERROR("error: cannot open device %s", devname);
 		goto devinit_err;
 	}
 	dev->blkdev = bdev;
 
 	if (MAJOR(bdev->bd_dev) == MTD_BLOCK_MAJOR) {
-		pr_err("attempting to use an MTD device as a block device\n");
+		ERROR("attempting to use an MTD device as a block device");
 		goto devinit_err;
 	}
 
 	mutex_init(&dev->write_mutex);
+	rwlock_init(&dev->bdev_mutex);
+
+	if (!mtdname)
+		mtdname = devname;
 
 	/* Setup the MTD structure */
 	/* make the name contain the block device in */
-	name = kasprintf(GFP_KERNEL, "block2mtd: %s", devname);
+	name = kasprintf(GFP_KERNEL, "block2mtd: %s", mtdname);
 	if (!name)
 		goto devinit_err;
 
 	dev->mtd.name = name;
 
-	dev->mtd.size = dev->blkdev->bd_inode->i_size & PAGE_MASK;
+	dev->mtd.size = dev->blkdev->bd_inode->i_size & PAGE_MASK & ~(erase_size - 1);
 	dev->mtd.erasesize = erase_size;
 	dev->mtd.writesize = 1;
 	dev->mtd.writebufsize = PAGE_SIZE;
@@ -408,26 +356,35 @@ static struct block2mtd_dev *add_device(char *devname, int erase_size,
 	dev->mtd._read = block2mtd_read;
 	dev->mtd.priv = dev;
 	dev->mtd.owner = THIS_MODULE;
-#ifdef CONFIG_TFFS_PANIC_LOG
-	dev->mtd.dev.parent = part_to_dev(bdev->bd_part);
-	dev->mtd.avm_sync_io_init = block2mtd_sync_io_init;
-#endif
 
-	if (mtd_device_register(&dev->mtd, NULL, 0)) {
+#ifdef TODO
+	dev->mtd.refresh_device = block2mtd_refresh;
+#endif /* TODO */
+
+	part = kzalloc(sizeof(struct mtd_partition), GFP_KERNEL);
+	BUG_ON(!part);
+	*part = (struct mtd_partition) {
+		.offset = 0,
+		.size = dev->mtd.size,
+	};
+	strcpy((char *)part->name, dev->mtd.name);
+
+	if (mtd_device_register(&dev->mtd, part, 1)) {
 		/* Device didn't get added, so free the entry */
 		goto devinit_err;
 	}
+
 	list_add(&dev->list, &blkmtd_device_list);
-	pr_info("mtd%d: [%s] erase_size = %dKiB [%d]\n",
-		dev->mtd.index,
-		dev->mtd.name + strlen("block2mtd: "),
-		dev->mtd.erasesize >> 10, dev->mtd.erasesize);
+	INFO("mtd%d: [%s] erase_size = %dKiB [%d]", dev->mtd.index,
+			dev->mtd.name + strlen("block2mtd: "),
+			dev->mtd.erasesize >> 10, dev->mtd.erasesize);
 	return dev;
 
 devinit_err:
 	block2mtd_free_device(dev);
 	return NULL;
 }
+
 
 /* This function works similar to reguler strtoul.  In addition, it
  * allows some suffixes for a more human-readable number format:
@@ -480,62 +437,59 @@ static inline void kill_final_newline(char *str)
 }
 
 
+#define parse_err(fmt, args...) do {	\
+	ERROR(fmt, ## args);		\
+	return 0;			\
+} while (0)
+
 #ifndef MODULE
 static int block2mtd_init_called = 0;
-/* 80 for device, 12 for erase size */
-static char block2mtd_paramline[80 + 12];
+static char block2mtd_paramline[80 + 12]; /* 80 for device, 12 for erase size */
 #endif
+
 
 static int block2mtd_setup2(const char *val)
 {
-	/* 80 for device, 12 for erase size, 80 for name, 8 for timeout */
-	char buf[80 + 12 + 80 + 8];
+	char buf[80 + 12 + 80]; /* 80 for device, 12 for erase size, 80 for name */
 	char *str = buf;
-	char *token[2];
+	char *token[3];
 	char *name;
 	size_t erase_size = PAGE_SIZE;
-	unsigned long timeout = MTD_DEFAULT_TIMEOUT;
 	int i, ret;
 
-	if (strnlen(val, sizeof(buf)) >= sizeof(buf)) {
-		pr_err("parameter too long\n");
-		return 0;
-	}
+	if (strnlen(val, sizeof(buf)) >= sizeof(buf))
+		parse_err("parameter too long");
 
 	strcpy(str, val);
 	kill_final_newline(str);
 
-	for (i = 0; i < 2; i++)
+	for (i = 0; i < 3; i++)
 		token[i] = strsep(&str, ",");
 
-	if (str) {
-		pr_err("too many arguments\n");
-		return 0;
-	}
+	if (str)
+		parse_err("too many arguments");
 
-	if (!token[0]) {
-		pr_err("no argument\n");
-		return 0;
-	}
+	if (!token[0])
+		parse_err("no argument");
 
 	name = token[0];
-	if (strlen(name) + 1 > 80) {
-		pr_err("device name too long\n");
-		return 0;
-	}
+	if (strlen(name) + 1 > 80)
+		parse_err("device name too long");
 
 	if (token[1]) {
 		ret = parse_num(&erase_size, token[1]);
 		if (ret) {
-			pr_err("illegal erase size\n");
-			return 0;
+			parse_err("illegal erase size");
 		}
 	}
+	if (token[2] && (strlen(token[2]) + 1 > 80))
+		parse_err("mtd device name too long");
 
-	add_device(name, erase_size, timeout);
+	add_device(name, erase_size, token[2]);
 
 	return 0;
 }
+
 
 static int block2mtd_setup(const char *val, struct kernel_param *kp)
 {
@@ -565,7 +519,7 @@ static int block2mtd_setup(const char *val, struct kernel_param *kp)
 
 
 module_param_call(block2mtd, block2mtd_setup, NULL, NULL, 0200);
-MODULE_PARM_DESC(block2mtd, "Device to use. \"block2mtd=<dev>[,<erasesize>]\"");
+MODULE_PARM_DESC(block2mtd, "Device to use. \"block2mtd=<dev>[,<erasesize>[,<name>]]\"");
 
 static int __init block2mtd_init(void)
 {
@@ -590,15 +544,15 @@ static void block2mtd_exit(void)
 		struct block2mtd_dev *dev = list_entry(pos, typeof(*dev), list);
 		block2mtd_sync(&dev->mtd);
 		mtd_device_unregister(&dev->mtd);
-		pr_info("mtd%d: [%s] removed\n",
-			dev->mtd.index,
-			dev->mtd.name + strlen("block2mtd: "));
+		INFO("mtd%d: [%s] removed", dev->mtd.index,
+				dev->mtd.name + strlen("block2mtd: "));
 		list_del(&dev->list);
 		block2mtd_free_device(dev);
 	}
 }
 
-late_initcall(block2mtd_init);
+
+module_init(block2mtd_init);
 module_exit(block2mtd_exit);
 
 MODULE_LICENSE("GPL");

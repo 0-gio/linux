@@ -90,28 +90,35 @@ bool kmemcheck_is_obj_initialized(unsigned long addr, size_t size);
 #define kmemcheck_enabled 0
 
 static inline void
-kmemcheck_alloc_shadow(struct page *page __maybe_unused, int order __maybe_unused, gfp_t flags __maybe_unused, int node __maybe_unused)
+kmemcheck_alloc_shadow(struct page *page __maybe_unused,
+		       int order __maybe_unused,
+		       gfp_t flags __maybe_unused,
+		       int node __maybe_unused)
 {
 }
 
 static inline void
-kmemcheck_free_shadow(struct page *page __maybe_unused, int order __maybe_unused)
+kmemcheck_free_shadow(struct page *page __maybe_unused,
+		      int order __maybe_unused)
 {
 }
 
 static inline void
-kmemcheck_slab_alloc(struct kmem_cache *s __maybe_unused, gfp_t gfpflags __maybe_unused, void *object __maybe_unused,
-		     size_t size __maybe_unused)
+kmemcheck_slab_alloc(struct kmem_cache *s __maybe_unused,
+		     gfp_t gfpflags __maybe_unused,
+		     void *object __maybe_unused, size_t size __maybe_unused)
 {
 }
 
-static inline void kmemcheck_slab_free(struct kmem_cache *s __maybe_unused, void *object __maybe_unused,
+static inline void kmemcheck_slab_free(struct kmem_cache *s __maybe_unused,
+				       void *object __maybe_unused,
 				       size_t size __maybe_unused)
 {
 }
 
 static inline void kmemcheck_pagealloc_alloc(struct page *p __maybe_unused,
-	unsigned int order __maybe_unused, gfp_t gfpflags __maybe_unused)
+					     unsigned int order __maybe_unused,
+					     gfp_t gfpflags __maybe_unused)
 {
 }
 
@@ -120,38 +127,50 @@ static inline bool kmemcheck_page_is_tracked(struct page *p __maybe_unused)
 	return false;
 }
 
-static inline void kmemcheck_mark_unallocated(void *address __maybe_unused, unsigned int n __maybe_unused)
+static inline void kmemcheck_mark_unallocated(void *address __maybe_unused,
+					      unsigned int n __maybe_unused)
 {
 }
 
-static inline void kmemcheck_mark_uninitialized(void *address __maybe_unused, unsigned int n __maybe_unused)
+static inline void kmemcheck_mark_uninitialized(void *address __maybe_unused,
+						unsigned int n __maybe_unused)
 {
 }
 
-static inline void kmemcheck_mark_initialized(void *address __maybe_unused, unsigned int n __maybe_unused)
+static inline void kmemcheck_mark_initialized(void *address __maybe_unused,
+					      unsigned int n __maybe_unused)
 {
 }
 
-static inline void kmemcheck_mark_freed(void *address __maybe_unused, unsigned int n __maybe_unused)
+static inline void kmemcheck_mark_freed(void *address __maybe_unused,
+					unsigned int n __maybe_unused)
 {
 }
 
-static inline void kmemcheck_mark_unallocated_pages(struct page *p __maybe_unused,
-						    unsigned int n __maybe_unused)
+static inline void kmemcheck_mark_unallocated_pages(struct page *p
+						    __maybe_unused,
+						    unsigned int n
+						    __maybe_unused)
 {
 }
 
-static inline void kmemcheck_mark_uninitialized_pages(struct page *p __maybe_unused,
-						      unsigned int n __maybe_unused)
+static inline void kmemcheck_mark_uninitialized_pages(struct page *p
+						      __maybe_unused,
+						      unsigned int n
+						      __maybe_unused)
 {
 }
 
-static inline void kmemcheck_mark_initialized_pages(struct page *p __maybe_unused,
-						    unsigned int n __maybe_unused)
+static inline void kmemcheck_mark_initialized_pages(struct page *p
+						    __maybe_unused,
+						    unsigned int n
+						    __maybe_unused)
 {
 }
 
-static inline bool kmemcheck_is_obj_initialized(unsigned long addr __maybe_unused, size_t size __maybe_unused)
+static inline bool kmemcheck_is_obj_initialized(unsigned long addr
+						__maybe_unused,
+						size_t size __maybe_unused)
 {
 	return true;
 }

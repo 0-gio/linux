@@ -48,10 +48,6 @@
  * - Should use an own CAP_* category instead of CAP_SYS_ADMIN
  *
  */
-/*
- * Includes Intel Corporation's changes dated: 2019.
- * Changed portions - Copyright 2019, Intel Corporation.
- */
 
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -67,6 +63,7 @@
 #include <linux/init.h>
 #include <linux/swap.h>
 #include <linux/slab.h>
+#include <linux/loop.h>
 #include <linux/compat.h>
 #include <linux/suspend.h>
 #include <linux/freezer.h>
@@ -79,7 +76,6 @@
 #include <linux/sysfs.h>
 #include <linux/miscdevice.h>
 #include <linux/falloc.h>
-#include "loop.h"
 
 #include <asm/uaccess.h>
 
@@ -1515,8 +1511,9 @@ out:
 	return err;
 }
 
-static void __lo_release(struct loop_device *lo)
+static void lo_release(struct gendisk *disk, fmode_t mode)
 {
+	struct loop_device *lo = disk->private_data;
 	int err;
 
 	mutex_lock(&lo->lo_ctl_mutex);
@@ -1542,13 +1539,6 @@ static void __lo_release(struct loop_device *lo)
 
 out:
 	mutex_unlock(&lo->lo_ctl_mutex);
-}
-
-static void lo_release(struct gendisk *disk, fmode_t mode)
-{
-	mutex_lock(&loop_index_mutex);
-	__lo_release(disk->private_data);
-	mutex_unlock(&loop_index_mutex);
 }
 
 static const struct block_device_operations lo_fops = {

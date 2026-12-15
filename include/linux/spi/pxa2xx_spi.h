@@ -23,25 +23,17 @@
 #define PXA2XX_CS_ASSERT (0x01)
 #define PXA2XX_CS_DEASSERT (0x02)
 
-struct dma_chan;
-
 /* device.platform_data for SSP controller devices */
 struct pxa2xx_spi_master {
 	u32 clock_enable;
 	u16 num_chipselect;
 	u8 enable_dma;
 
-#ifdef CONFIG_X86_PUMA7
-	bool (*dma_filter)(struct dma_chan *chan, void *param);
-	void *tx_param;
-	void *rx_param;
-#else
 	/* DMA engine specific config */
 	int rx_chan_id;
 	int tx_chan_id;
 	int rx_slave_id;
 	int tx_slave_id;
-#endif
 
 	/* For non-PXA arches */
 	struct ssp_device ssp;

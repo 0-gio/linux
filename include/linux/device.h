@@ -46,6 +46,13 @@ struct bus_attribute {
 	ssize_t (*store)(struct bus_type *bus, const char *buf, size_t count);
 };
 
+/* AVM: backported from 3.15
+ *
+ * commits:
+ * ced321bf9151535f85779b0004c93529f860b2a4 driver core: device.h: add RW and RO attribute macros
+ * 1130c55c757660ac83bd2de220f08580c56b6855 driver core: create write-only attribute macros for devices and drivers
+ */
+
 #define BUS_ATTR(_name, _mode, _show, _store)	\
 	struct bus_attribute bus_attr_##_name = __ATTR(_name, _mode, _show, _store)
 #define BUS_ATTR_RW(_name) \
@@ -66,9 +73,6 @@ extern void bus_remove_file(struct bus_type *, struct bus_attribute *);
  * @bus_attrs:	Default attributes of the bus.
  * @dev_attrs:	Default attributes of the devices on the bus.
  * @drv_attrs:	Default attributes of the device drivers on the bus.
- * @bus_groups:	Default attributes of the bus.
- * @dev_groups:	Default attributes of the devices on the bus.
- * @drv_groups: Default attributes of the device drivers on the bus.
  * @match:	Called, perhaps multiple times, whenever a new device or driver
  *		is added for this bus. It should return a nonzero value if the
  *		given device can be handled by the given driver.
@@ -78,10 +82,6 @@ extern void bus_remove_file(struct bus_type *, struct bus_attribute *);
  *		the specific driver's probe to initial the matched device.
  * @remove:	Called when a device removed from this bus.
  * @shutdown:	Called at shut-down time to quiesce the device.
- *
- * @online:	Called to put the device back online (after offlining it).
- * @offline:	Called to put the device offline for hot-removal. May fail.
- *
  * @suspend:	Called when a device on this bus wants to go to sleep mode.
  * @resume:	Called to bring a device on this bus out of sleep mode.
  * @pm:		Power management operations of this bus, callback the specific
@@ -91,7 +91,6 @@ extern void bus_remove_file(struct bus_type *, struct bus_attribute *);
  *              bus-specific setup
  * @p:		The private data of the driver core, only the driver core can
  *		touch this.
- * @lock_key:	Lock class key for use by the lock validator
  *
  * A bus is a channel between the processor and one or more devices. For the
  * purposes of the device model, all devices are connected via a bus, even if
@@ -106,21 +105,15 @@ struct bus_type {
 	const char		*name;
 	const char		*dev_name;
 	struct device		*dev_root;
-	struct bus_attribute	*bus_attrs;	/* use bus_groups instead */
-	struct device_attribute	*dev_attrs;	/* use dev_groups instead */
-	struct driver_attribute	*drv_attrs;	/* use drv_groups instead */
-	const struct attribute_group **bus_groups;
-	const struct attribute_group **dev_groups;
-	const struct attribute_group **drv_groups;
+	struct bus_attribute	*bus_attrs;
+	struct device_attribute	*dev_attrs;
+	struct driver_attribute	*drv_attrs;
 
 	int (*match)(struct device *dev, struct device_driver *drv);
 	int (*uevent)(struct device *dev, struct kobj_uevent_env *env);
 	int (*probe)(struct device *dev);
 	int (*remove)(struct device *dev);
 	void (*shutdown)(struct device *dev);
-
-	int (*online)(struct device *dev);
-	int (*offline)(struct device *dev);
 
 	int (*suspend)(struct device *dev, pm_message_t state);
 	int (*resume)(struct device *dev);
@@ -328,7 +321,6 @@ int subsys_virtual_register(struct bus_type *subsys,
  * @name:	Name of the class.
  * @owner:	The module owner.
  * @class_attrs: Default attributes of this class.
- * @dev_groups:	Default attributes of the devices that belong to the class.
  * @dev_attrs:	Default attributes of the devices belong to the class.
  * @dev_bin_attrs: Default binary attributes of the devices belong to the class.
  * @dev_kobj:	The kobject that represents this class and links it into the hierarchy.
@@ -358,8 +350,7 @@ struct class {
 	struct module		*owner;
 
 	struct class_attribute		*class_attrs;
-	struct device_attribute		*dev_attrs;	/* use dev_groups instead */
-	const struct attribute_group	**dev_groups;
+	struct device_attribute		*dev_attrs;
 	struct bin_attribute		*dev_bin_attrs;
 	struct kobject			*dev_kobj;
 
@@ -669,7 +660,6 @@ struct acpi_dev_node {
  * 		segment limitations.
  * @dma_pools:	Dma pools (if dma'ble device).
  * @dma_mem:	Internal for coherent mem override.
- * @cma_area:	Contiguous memory area for dma allocations
  * @archdata:	For arch-specific additions.
  * @of_node:	Associated device tree node.
  * @acpi_node:	Associated ACPI device node.
@@ -683,10 +673,6 @@ struct acpi_dev_node {
  * @release:	Callback to free the device after all references have
  * 		gone away. This should be set by the allocator of the
  * 		device (i.e. the bus driver that discovered the device).
- * @iommu_group: IOMMU group the device belongs to.
- *
- * @offline_disabled: If set, the device is permanently online.
- * @offline:	Set after successful invocation of bus type's .offline().
  *
  * At the lowest level, every device in a Linux system is represented by an
  * instance of struct device. The device structure contains the information
@@ -737,7 +723,7 @@ struct device {
 
 	struct dma_coherent_mem	*dma_mem; /* internal for coherent mem
 					     override */
-#ifdef CONFIG_DMA_CMA
+#ifdef CONFIG_CMA
 	struct cma *cma_area;		/* contiguous memory area for dma
 					   allocations */
 #endif
@@ -759,9 +745,6 @@ struct device {
 
 	void	(*release)(struct device *dev);
 	struct iommu_group	*iommu_group;
-
-	bool			offline_disabled:1;
-	bool			offline:1;
 };
 
 static inline struct device *kobj_to_dev(struct kobject *kobj)
@@ -806,7 +789,8 @@ static inline int dev_to_node(struct device *dev __maybe_unused)
 {
 	return -1;
 }
-static inline void set_dev_node(struct device *dev __maybe_unused, int node __maybe_unused)
+static inline void set_dev_node(struct device *dev __maybe_unused,
+				int node __maybe_unused)
 {
 }
 #endif
@@ -853,7 +837,8 @@ static inline void pm_suspend_ignore_children(struct device *dev, bool enable)
 	dev->power.ignore_children = enable;
 }
 
-static inline void dev_pm_syscore_device(struct device *dev, bool val)
+static inline void dev_pm_syscore_device(struct device *dev __maybe_unused,
+					 bool val __maybe_unused)
 {
 #ifdef CONFIG_PM_SLEEP
 	dev->power.syscore = val;
@@ -898,16 +883,6 @@ extern const char *device_get_devnode(struct device *dev,
 extern void *dev_get_drvdata(const struct device *dev);
 extern int dev_set_drvdata(struct device *dev, void *data);
 
-static inline bool device_supports_offline(struct device *dev)
-{
-	return dev->bus && dev->bus->offline && dev->bus->online;
-}
-
-extern void lock_device_hotplug(void);
-extern void unlock_device_hotplug(void);
-extern int lock_device_hotplug_sysfs(void);
-extern int device_offline(struct device *dev);
-extern int device_online(struct device *dev);
 /*
  * Root device objects for grouping under /sys/devices
  */
@@ -951,11 +926,6 @@ extern __printf(5, 6)
 struct device *device_create(struct class *cls, struct device *parent,
 			     dev_t devt, void *drvdata,
 			     const char *fmt, ...);
-extern __printf(6, 7)
-struct device *device_create_with_groups(struct class *cls,
-			     struct device *parent, dev_t devt, void *drvdata,
-			     const struct attribute_group **groups,
-			     const char *fmt, ...);
 extern void device_destroy(struct class *cls, dev_t devt);
 
 /*
@@ -981,9 +951,18 @@ extern int devtmpfs_create_node(struct device *dev);
 extern int devtmpfs_delete_node(struct device *dev);
 extern int devtmpfs_mount(const char *mntdir);
 #else
-static inline int devtmpfs_create_node(struct device *dev) { return 0; }
-static inline int devtmpfs_delete_node(struct device *dev) { return 0; }
-static inline int devtmpfs_mount(const char *mountpoint) { return 0; }
+static inline int devtmpfs_create_node(struct device *dev __maybe_unused)
+{
+	return 0;
+}
+static inline int devtmpfs_delete_node(struct device *dev __maybe_unused)
+{
+	return 0;
+}
+static inline int devtmpfs_mount(const char *mountpoint __maybe_unused)
+{
+	return 0;
+}
 #endif
 
 /* drivers/base/power/shutdown.c */
@@ -1022,41 +1001,54 @@ int _dev_info(const struct device *dev, const char *fmt, ...);
 #else
 
 static inline __printf(3, 0)
-int dev_vprintk_emit(int level, const struct device *dev,
-		     const char *fmt, va_list args)
+int dev_vprintk_emit(int level __maybe_unused,
+		     const struct device *dev __maybe_unused,
+		     const char *fmt __maybe_unused,
+		     va_list args __maybe_unused)
 { return 0; }
 static inline __printf(3, 4)
-int dev_printk_emit(int level, const struct device *dev, const char *fmt, ...)
+int dev_printk_emit(int level __maybe_unused,
+		    const struct device *dev __maybe_unused,
+		    const char *fmt __maybe_unused, ...)
 { return 0; }
 
-static inline int __dev_printk(const char *level, const struct device *dev,
-			       struct va_format *vaf)
+static inline int __dev_printk(const char *level __maybe_unused,
+			       const struct device *dev __maybe_unused,
+			       struct va_format *vaf __maybe_unused)
 { return 0; }
 static inline __printf(3, 4)
-int dev_printk(const char *level, const struct device *dev,
-	       const char *fmt, ...)
+int dev_printk(const char *level __maybe_unused,
+	       const struct device *dev __maybe_unused,
+	       const char *fmt __maybe_unused, ...)
 { return 0; }
 
 static inline __printf(2, 3)
-int dev_emerg(const struct device *dev, const char *fmt, ...)
+int dev_emerg(const struct device *dev __maybe_unused,
+	      const char *fmt __maybe_unused, ...)
 { return 0; }
 static inline __printf(2, 3)
-int dev_crit(const struct device *dev, const char *fmt, ...)
+int dev_crit(const struct device *dev __maybe_unused,
+	     const char *fmt __maybe_unused, ...)
 { return 0; }
 static inline __printf(2, 3)
-int dev_alert(const struct device *dev, const char *fmt, ...)
+int dev_alert(const struct device *dev __maybe_unused,
+	      const char *fmt __maybe_unused, ...)
 { return 0; }
 static inline __printf(2, 3)
-int dev_err(const struct device *dev, const char *fmt, ...)
+int dev_err(const struct device *dev __maybe_unused,
+	    const char *fmt __maybe_unused, ...)
 { return 0; }
 static inline __printf(2, 3)
-int dev_warn(const struct device *dev, const char *fmt, ...)
+int dev_warn(const struct device *dev __maybe_unused,
+	     const char *fmt __maybe_unused, ...)
 { return 0; }
 static inline __printf(2, 3)
-int dev_notice(const struct device *dev, const char *fmt, ...)
+int dev_notice(const struct device *dev __maybe_unused,
+	       const char *fmt __maybe_unused, ...)
 { return 0; }
 static inline __printf(2, 3)
-int _dev_info(const struct device *dev, const char *fmt, ...)
+int _dev_info(const struct device *dev __maybe_unused,
+	      const char *fmt __maybe_unused, ...)
 { return 0; }
 
 #endif
@@ -1110,8 +1102,7 @@ do {									\
 	dev_level_ratelimited(dev_notice, dev, fmt, ##__VA_ARGS__)
 #define dev_info_ratelimited(dev, fmt, ...)				\
 	dev_level_ratelimited(dev_info, dev, fmt, ##__VA_ARGS__)
-#if defined(CONFIG_DYNAMIC_DEBUG)
-/* descriptor check is first to prevent flooding with "callbacks suppressed" */
+#if defined(CONFIG_DYNAMIC_DEBUG) || defined(DEBUG)
 #define dev_dbg_ratelimited(dev, fmt, ...)				\
 do {									\
 	static DEFINE_RATELIMIT_STATE(_rs,				\
@@ -1120,17 +1111,8 @@ do {									\
 	DEFINE_DYNAMIC_DEBUG_METADATA(descriptor, fmt);			\
 	if (unlikely(descriptor.flags & _DPRINTK_FLAGS_PRINT) &&	\
 	    __ratelimit(&_rs))						\
-		__dynamic_dev_dbg(&descriptor, dev, fmt,		\
-				  ##__VA_ARGS__);			\
-} while (0)
-#elif defined(DEBUG)
-#define dev_dbg_ratelimited(dev, fmt, ...)				\
-do {									\
-	static DEFINE_RATELIMIT_STATE(_rs,				\
-				      DEFAULT_RATELIMIT_INTERVAL,	\
-				      DEFAULT_RATELIMIT_BURST);		\
-	if (__ratelimit(&_rs))						\
-		dev_printk(KERN_DEBUG, dev, fmt, ##__VA_ARGS__);	\
+		__dynamic_pr_debug(&descriptor, pr_fmt(fmt),		\
+				   ##__VA_ARGS__);			\
 } while (0)
 #else
 #define dev_dbg_ratelimited(dev, fmt, ...)			\

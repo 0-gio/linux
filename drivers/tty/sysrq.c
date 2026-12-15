@@ -44,8 +44,9 @@
 #include <linux/uaccess.h>
 #include <linux/moduleparam.h>
 #include <linux/jiffies.h>
-#include <linux/syscalls.h>
-#include <linux/of.h>
+#if defined(CONFIG_AVM_IPI_YIELD)
+#include <asm/yield_context.h>
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
@@ -53,6 +54,9 @@
 /* Whether we react on sysrq keys or just ignore them */
 static int __read_mostly sysrq_enabled = SYSRQ_DEFAULT_ENABLE;
 static bool __read_mostly sysrq_always_enabled;
+
+unsigned short platform_sysrq_reset_seq[] __weak = { KEY_RESERVED };
+int sysrq_reset_downtime_ms __weak;
 
 static bool sysrq_on(void)
 {
@@ -253,13 +257,31 @@ static struct sysrq_key_op sysrq_showallcpus_op = {
 	.enable_mask	= SYSRQ_ENABLE_DUMP,
 };
 #endif
-
-static void sysrq_handle_showregs(int key)
-{
+#if defined(CONFIG_AVM_IPI_YIELD)
+static void per_cpu_sysrq_handle_showregs(void *dummy __maybe_unused) {
 	struct pt_regs *regs = get_irq_regs();
 	if (regs)
 		show_regs(regs);
 	perf_event_print_debug();
+}
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
+
+static void sysrq_handle_showregs(int key) {
+	struct pt_regs *regs = get_irq_regs();
+	if (regs)
+		show_regs(regs);
+	perf_event_print_debug();
+
+#if defined(CONFIG_AVM_IPI_YIELD)
+    {
+        int cpu;
+        for_each_online_cpu(cpu) {
+            if(cpu != smp_processor_id()) {
+                yield_call(cpu, per_cpu_sysrq_handle_showregs, NULL);
+            }
+        }
+    }
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 }
 static struct sysrq_key_op sysrq_showregs_op = {
 	.handler	= sysrq_handle_showregs,
@@ -562,7 +584,6 @@ void handle_sysrq(int key)
 EXPORT_SYMBOL(handle_sysrq);
 
 #ifdef CONFIG_INPUT
-static int sysrq_reset_downtime_ms;
 
 /* Simple translation table for the SysRq keys */
 static const unsigned char sysrq_xlate[KEY_CNT] =
@@ -586,7 +607,6 @@ struct sysrq_state {
 
 	/* reset sequence handling */
 	bool reset_canceled;
-	bool reset_requested;
 	unsigned long reset_keybit[BITS_TO_LONGS(KEY_CNT)];
 	int reset_seq_len;
 	int reset_seq_cnt;
@@ -625,26 +645,18 @@ static void sysrq_parse_reset_sequence(struct sysrq_state *state)
 	state->reset_seq_version = sysrq_reset_seq_version;
 }
 
-static void sysrq_do_reset(unsigned long _state)
+static void sysrq_do_reset(unsigned long dummy)
 {
-	struct sysrq_state *state = (struct sysrq_state *) _state;
-
-	state->reset_requested = true;
-
-	sys_sync();
-	kernel_restart(NULL);
+	__handle_sysrq(sysrq_xlate[KEY_B], false);
 }
 
 static void sysrq_handle_reset_request(struct sysrq_state *state)
 {
-	if (state->reset_requested)
-		__handle_sysrq(sysrq_xlate[KEY_B], false);
-
 	if (sysrq_reset_downtime_ms)
 		mod_timer(&state->keyreset_timer,
 			jiffies + msecs_to_jiffies(sysrq_reset_downtime_ms));
 	else
-		sysrq_do_reset((unsigned long)state);
+		sysrq_do_reset(0);
 }
 
 static void sysrq_detect_reset_sequence(struct sysrq_state *state,
@@ -679,40 +691,6 @@ static void sysrq_detect_reset_sequence(struct sysrq_state *state,
 		}
 	}
 }
-
-#ifdef CONFIG_OF
-static void sysrq_of_get_keyreset_config(void)
-{
-	u32 key;
-	struct device_node *np;
-	struct property *prop;
-	const __be32 *p;
-
-	np = of_find_node_by_path("/chosen/linux,sysrq-reset-seq");
-	if (!np) {
-		pr_debug("No sysrq node found");
-		return;
-	}
-
-	/* Reset in case a __weak definition was present */
-	sysrq_reset_seq_len = 0;
-
-	of_property_for_each_u32(np, "keyset", prop, p, key) {
-		if (key == KEY_RESERVED || key > KEY_MAX ||
-		    sysrq_reset_seq_len == SYSRQ_KEY_RESET_MAX)
-			break;
-
-		sysrq_reset_seq[sysrq_reset_seq_len++] = (unsigned short)key;
-	}
-
-	/* Get reset timeout if any. */
-	of_property_read_u32(np, "timeout-ms", &sysrq_reset_downtime_ms);
-}
-#else
-static void sysrq_of_get_keyreset_config(void)
-{
-}
-#endif
 
 static void sysrq_reinject_alt_sysrq(struct work_struct *work)
 {
@@ -880,8 +858,7 @@ static int sysrq_connect(struct input_handler *handler,
 	sysrq->handle.handler = handler;
 	sysrq->handle.name = "sysrq";
 	sysrq->handle.private = sysrq;
-	setup_timer(&sysrq->keyreset_timer,
-		    sysrq_do_reset, (unsigned long)sysrq);
+	setup_timer(&sysrq->keyreset_timer, sysrq_do_reset, 0);
 
 	error = input_register_handle(&sysrq->handle);
 	if (error) {
@@ -943,9 +920,17 @@ static bool sysrq_handler_registered;
 
 static inline void sysrq_register_handler(void)
 {
+	unsigned short key;
 	int error;
+	int i;
 
-	sysrq_of_get_keyreset_config();
+	for (i = 0; i < ARRAY_SIZE(sysrq_reset_seq); i++) {
+		key = platform_sysrq_reset_seq[i];
+		if (key == KEY_RESERVED || key > KEY_MAX)
+			break;
+
+		sysrq_reset_seq[sysrq_reset_seq_len++] = key;
+	}
 
 	error = input_register_handler(&sysrq_handler);
 	if (error)
@@ -968,7 +953,7 @@ static int sysrq_reset_seq_param_set(const char *buffer,
 	unsigned long val;
 	int error;
 
-	error = kstrtoul(buffer, 0, &val);
+	error = strict_strtoul(buffer, 0, &val);
 	if (error < 0)
 		return error;
 

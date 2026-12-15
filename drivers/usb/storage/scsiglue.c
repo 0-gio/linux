@@ -505,7 +505,7 @@ US_DO_ALL_FLAGS
  ***********************************************************************/
 
 /* Output routine for the sysfs max_sectors file */
-static ssize_t max_sectors_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t show_max_sectors(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct scsi_device *sdev = to_scsi_device(dev);
 
@@ -513,7 +513,7 @@ static ssize_t max_sectors_show(struct device *dev, struct device_attribute *att
 }
 
 /* Input routine for the sysfs max_sectors file */
-static ssize_t max_sectors_store(struct device *dev, struct device_attribute *attr, const char *buf,
+static ssize_t store_max_sectors(struct device *dev, struct device_attribute *attr, const char *buf,
 		size_t count)
 {
 	struct scsi_device *sdev = to_scsi_device(dev);
@@ -523,13 +523,15 @@ static ssize_t max_sectors_store(struct device *dev, struct device_attribute *at
 		blk_queue_max_hw_sectors(sdev->request_queue, ms);
 		return count;
 	}
-	return -EINVAL;
+	return -EINVAL;	
 }
-static DEVICE_ATTR_RW(max_sectors);
 
-#if defined (CONFIG_AVM_USB_PM)
+static DEVICE_ATTR(max_sectors, S_IRUGO | S_IWUSR, show_max_sectors,
+		store_max_sectors);
+
+#if defined (CONFIG_AVM_USB_SUSPEND)
 /* Output routine for the sysfs max_spinup_ms file */
-static ssize_t max_spinup_ms_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t show_max_spinup_ms(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct us_data *us = host_to_us(dev_to_shost(dev));
 
@@ -537,7 +539,7 @@ static ssize_t max_spinup_ms_show(struct device *dev, struct device_attribute *a
 }
 
 /* Input routine for the sysfs max_sectors file */
-static ssize_t max_spinup_ms_store(struct device *dev, struct device_attribute *attr, const char *buf,
+static ssize_t store_max_spinup_ms(struct device *dev, struct device_attribute *attr, const char *buf,
 		size_t count)
 {
 	struct us_data *us = host_to_us(dev_to_shost(dev));
@@ -550,16 +552,16 @@ static ssize_t max_spinup_ms_store(struct device *dev, struct device_attribute *
 	return -EINVAL;
 }
 
-static DEVICE_ATTR_RW(max_spinup_ms);
+static DEVICE_ATTR(max_spinup_ms, S_IRUGO | S_IWUSR, show_max_spinup_ms, store_max_spinup_ms);
 #endif
 
 static struct device_attribute *sysfs_device_attr_list[] = {
-	&dev_attr_max_sectors,
-#if defined (CONFIG_AVM_USB_PM)
-	&dev_attr_max_spinup_ms,
+		&dev_attr_max_sectors,
+#if defined (CONFIG_AVM_USB_SUSPEND)
+		&dev_attr_max_spinup_ms,
 #endif
-	NULL,
-};
+		NULL,
+		};
 
 /*
  * this defines our host template, with which we'll allocate hosts
@@ -595,8 +597,14 @@ struct scsi_host_template usb_stor_host_template = {
 	/* lots of sg segments can be handled */
 	.sg_tablesize =			SCSI_MAX_SG_CHAIN_SEGMENTS,
 
+#if defined (CONFIG_AVM_KERNEL)
+	/* == AVM/VGJ 20160624 - Transfer speed optimization == */
+	/* limit the total size of a transfer to 128 KB */
+	.max_sectors =                  256,
+#else
 	/* limit the total size of a transfer to 120 KB */
 	.max_sectors =                  240,
+#endif
 
 	/* merge commands... this seems to help performance, but
 	 * periodically someone should test to see which setting is more

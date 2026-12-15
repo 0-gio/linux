@@ -40,6 +40,7 @@ static void proc_mac_control_output(struct seq_file *seq, void *data);
 static int proc_mac_control_input(char *input ,void *priv_data);
 
 static void setup_mac_speed(avmnet_module_t *this, avmnet_linkstatus_t status);
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_mac_vr9_init(avmnet_module_t *this)

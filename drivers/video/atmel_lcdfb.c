@@ -902,14 +902,14 @@ static int __init atmel_lcdfb_init_fbinfo(struct atmel_lcdfb_info *sinfo)
 
 static void atmel_lcdfb_start_clock(struct atmel_lcdfb_info *sinfo)
 {
-	clk_prepare_enable(sinfo->bus_clk);
-	clk_prepare_enable(sinfo->lcdc_clk);
+	clk_enable(sinfo->bus_clk);
+	clk_enable(sinfo->lcdc_clk);
 }
 
 static void atmel_lcdfb_stop_clock(struct atmel_lcdfb_info *sinfo)
 {
-	clk_disable_unprepare(sinfo->bus_clk);
-	clk_disable_unprepare(sinfo->lcdc_clk);
+	clk_disable(sinfo->bus_clk);
+	clk_disable(sinfo->lcdc_clk);
 }
 
 
@@ -1079,12 +1079,6 @@ static int __init atmel_lcdfb_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_warn(dev, "unable to set display parameters\n");
 		goto free_cmap;
-	}
-
-	ret = atmel_lcdfb_set_par(info);
-	if (ret < 0) {
-		dev_err(dev, "set par failed: %d\n", ret);
-		goto unregister_irqs;
 	}
 
 	dev_set_drvdata(dev, info);

@@ -39,10 +39,6 @@
 #include <net/route.h>
 #include <net/xfrm.h>
 
-#ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#endif
-
 static bool ip_may_fragment(const struct sk_buff *skb)
 {
 	return unlikely((ip_hdr(skb)->frag_off & htons(IP_DF)) == 0) ||

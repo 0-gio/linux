@@ -271,7 +271,7 @@ int genlmsg_multicast_allns(struct sk_buff *skb, u32 portid,
  */
 static inline int genlmsg_unicast(struct net *net, struct sk_buff *skb, u32 portid)
 {
-	return nlmsg_unicast(net->genl_sock, skb, portid, 0);
+	return nlmsg_unicast(net->genl_sock, skb, portid);
 }
 
 /**

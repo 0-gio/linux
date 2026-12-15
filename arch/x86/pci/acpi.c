@@ -22,16 +22,7 @@ struct pci_root_info {
 #endif
 };
 
-/*
- * The following code is for Intel Media SOC SMP support. Since kernel can not get a correct ACPI data from CEFDK,
- * thus by default we force to ignore host bridge windows from ACPI
- */
-#if defined(CONFIG_X86_PUMA6) & defined(CONFIG_SMP)
-static bool pci_use_crs = false;
-#else
 static bool pci_use_crs = true;
-#endif
-
 static bool pci_ignore_seg = false;
 
 static int __init set_use_crs(const struct dmi_system_id *id)
@@ -154,10 +145,8 @@ void __init pci_acpi_crs_quirks(void)
 {
 	int year;
 
-	if (dmi_get_date(DMI_BIOS_DATE, &year, NULL, NULL) && year < 2008) {
-		if (iomem_resource.end <= 0xffffffff)
-			pci_use_crs = false;
-	}
+	if (dmi_get_date(DMI_BIOS_DATE, &year, NULL, NULL) && year < 2008)
+		pci_use_crs = false;
 
 	dmi_check_system(pci_crs_quirks);
 
@@ -356,11 +345,14 @@ setup_resource(struct acpi_resource *acpi_res, void *data)
 	res->start = start;
 	res->end = end;
 	info->res_offset[info->res_num] = addr.translation_offset;
-	info->res_num++;
 
-	if (!pci_use_crs)
+	if (!pci_use_crs) {
 		dev_printk(KERN_DEBUG, &info->bridge->dev,
 			   "host bridge window %pR (ignored)\n", res);
+		return AE_OK;
+	}
+
+	info->res_num++;
 
 	return AE_OK;
 }
@@ -600,8 +592,13 @@ struct pci_bus *pci_acpi_scan_root(struct acpi_pci_root *root)
 	 */
 	if (bus) {
 		struct pci_bus *child;
-		list_for_each_entry(child, &bus->children, node)
-			pcie_bus_configure_settings(child);
+		list_for_each_entry(child, &bus->children, node) {
+			struct pci_dev *self = child->self;
+			if (!self)
+				continue;
+
+			pcie_bus_configure_settings(child, self->pcie_mpss);
+		}
 	}
 
 	if (bus && node != -1) {

@@ -212,10 +212,9 @@ reconnect_path(struct vfsmount *mnt, struct dentry *target_dir, char *nbuf)
 }
 
 struct getdents_callback {
-	struct dir_context ctx;
 	char *name;		/* name that was found. It already points to a
 				   buffer NAME_MAX+1 is size */
-	u64 ino;		/* the inum we are looking for */
+	unsigned long ino;	/* the inum we are looking for */
 	int found;		/* inode matched? */
 	int sequence;		/* sequence counter */
 };
@@ -231,7 +230,7 @@ static int filldir_one(void * __buf, const char * name, int len,
 	int result = 0;
 
 	buf->sequence++;
-	if (buf->ino == ino && len <= NAME_MAX) {
+	if (buf->ino == ino) {
 		memcpy(buf->name, name, len);
 		buf->name[len] = '\0';
 		buf->found = 1;
@@ -255,15 +254,7 @@ static int get_name(const struct path *path, char *name, struct dentry *child)
 	struct inode *dir = path->dentry->d_inode;
 	int error;
 	struct file *file;
-	struct kstat stat;
-	struct path child_path = {
-		.mnt = path->mnt,
-		.dentry = child,
-	};
-	struct getdents_callback buffer = {
-		.ctx.actor = filldir_one,
-		.name = name,
-	};
+	struct getdents_callback buffer;
 
 	error = -ENOTDIR;
 	if (!dir || !S_ISDIR(dir->i_mode))
@@ -271,16 +262,6 @@ static int get_name(const struct path *path, char *name, struct dentry *child)
 	error = -EINVAL;
 	if (!dir->i_fop)
 		goto out;
-	/*
-	 * inode->i_ino is unsigned long, kstat->ino is u64, so the
-	 * former would be insufficient on 32-bit hosts when the
-	 * filesystem supports 64-bit inode numbers.  So we need to
-	 * actually call ->getattr, not just read i_ino:
-	 */
-	error = vfs_getattr_nosec(&child_path, &stat);
-	if (error)
-		return error;
-	buffer.ino = stat.ino;
 	/*
 	 * Open the directory ...
 	 */
@@ -290,14 +271,17 @@ static int get_name(const struct path *path, char *name, struct dentry *child)
 		goto out;
 
 	error = -EINVAL;
-	if (!file->f_op->iterate)
+	if (!file->f_op->readdir)
 		goto out_close;
 
+	buffer.name = name;
+	buffer.ino = child->d_inode->i_ino;
+	buffer.found = 0;
 	buffer.sequence = 0;
 	while (1) {
 		int old_seq = buffer.sequence;
 
-		error = iterate_dir(file, &buffer.ctx);
+		error = vfs_readdir(file, filldir_one, &buffer);
 		if (buffer.found) {
 			error = 0;
 			break;

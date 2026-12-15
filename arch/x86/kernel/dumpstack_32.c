@@ -15,9 +15,6 @@
 #include <linux/nmi.h>
 
 #include <asm/stacktrace.h>
-#if defined(CONFIG_AVM_ENHANCED)
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 
 void dump_trace(struct task_struct *task, struct pt_regs *regs,
@@ -81,24 +78,16 @@ show_stack_log_lvl(struct task_struct *task, struct pt_regs *regs,
 		touch_nmi_watchdog();
 	}
 	pr_cont("\n");
-#if defined(CONFIG_AVM_ENHANCED)
-	show_stacktrace_memoryclassifier(regs);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	show_trace_log_lvl(task, regs, sp, bp, log_lvl);
 }
 
-void show_task_regs(struct task_struct *task, struct pt_regs *regs)
+
+void show_regs(struct pt_regs *regs)
 {
 	int i;
 
-	if (!task)
-		task = current;
-
-	show_regs_print_info(KERN_EMERG, task);
+	show_regs_print_info(KERN_EMERG);
 	__show_regs(regs, !user_mode_vm(regs));
-#if defined(CONFIG_AVM_ENHANCED)
-	show_register_memoryclassifier(regs);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	/*
 	 * When in-kernel, we also print out the stack and code at the
@@ -111,7 +100,7 @@ void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 		u8 *ip;
 
 		pr_emerg("Stack:\n");
-		show_stack_log_lvl(task, regs, &regs->sp, 0, KERN_EMERG);
+		show_stack_log_lvl(NULL, regs, &regs->sp, 0, KERN_EMERG);
 
 		pr_emerg("Code:");
 
@@ -134,11 +123,6 @@ void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 		}
 	}
 	pr_cont("\n");
-}
-
-void show_regs(struct pt_regs *regs)
-{
-	show_task_regs(NULL, regs);
 }
 
 int is_valid_bugaddr(unsigned long ip)

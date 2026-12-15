@@ -111,10 +111,6 @@
 #include <asm/alternative.h>
 #include <asm/prom.h>
 
-#ifdef CONFIG_X86_PUMA6
-extern int set_gmac_phy_mode(uint32_t phy_mode);
-#endif
-
 /*
  * max_low_pfn_mapped: highest direct mapped pfn under 4GB
  * max_pfn_mapped:     highest direct mapped pfn over 4GB
@@ -174,7 +170,7 @@ static struct resource bss_resource = {
 
 #ifdef CONFIG_X86_32
 /* cpu data as detected by the assembly code in head.S */
-struct cpuinfo_x86 new_cpu_data = {
+struct cpuinfo_x86 new_cpu_data __cpuinitdata = {
 	.wp_works_ok = -1,
 };
 /* common cpu data for all cpus */
@@ -210,9 +206,9 @@ EXPORT_SYMBOL(boot_cpu_data);
 
 
 #if !defined(CONFIG_X86_PAE) || defined(CONFIG_X86_64)
-__visible unsigned long mmu_cr4_features;
+unsigned long mmu_cr4_features;
 #else
-__visible unsigned long mmu_cr4_features = X86_CR4_PAE;
+unsigned long mmu_cr4_features = X86_CR4_PAE;
 #endif
 
 /* Boot loader ID and version as integers, for the benefit of proc_dointvec */
@@ -435,14 +431,13 @@ static void __init parse_setup_data(void)
 	pa_data = boot_params.hdr.setup_data;
 	while (pa_data) {
 		u32 data_len, map_len, data_type;
-                u32 data_at_addr;
+
 		map_len = max(PAGE_SIZE - (pa_data & ~PAGE_MASK),
 			      (u64)sizeof(struct setup_data));
 		data = early_memremap(pa_data, map_len);
 		data_len = data->len + sizeof(struct setup_data);
 		data_type = data->type;
 		pa_next = data->next;
-                data_at_addr = readl(data->data);
 		early_iounmap(data, map_len);
 
 		switch (data_type) {
@@ -452,22 +447,6 @@ static void __init parse_setup_data(void)
 		case SETUP_DTB:
 			add_dtb(pa_data);
 			break;
-#ifdef CONFIG_X86_PUMA6
-		case SETUP_BOARD_TYPE:
-			intelce_set_board_type(data_at_addr);
-			break;
-#ifdef CONFIG_E1000
-		case SETUP_GMAC_PHY_MODE:
-			set_gmac_phy_mode(data_at_addr);
-			break;
-#endif
-		case SETUP_BOARD_REV:
-			intelce_set_board_rev(data_at_addr);
-			break;
-        case SETUP_FLASH_LAYOUT_TABLE:
-            intelce_set_flash_layout_table(pa_data, data_len);
-            break;
-#endif
 		default:
 			break;
 		}
@@ -532,7 +511,7 @@ static void __init memblock_x86_reserve_range_setup_data(void)
 # define CRASH_KERNEL_ADDR_HIGH_MAX	MAXMEM
 #endif
 
-static int __init reserve_crashkernel_low(void)
+static void __init reserve_crashkernel_low(void)
 {
 #ifdef CONFIG_X86_64
 	const unsigned long long alignment = 16<<20;	/* 16M */
@@ -559,16 +538,17 @@ static int __init reserve_crashkernel_low(void)
 	} else {
 		/* passed with crashkernel=0,low ? */
 		if (!low_size)
-			return 0;
+			return;
 	}
 
 	low_base = memblock_find_in_range(low_size, (1ULL<<32),
 					low_size, alignment);
 
 	if (!low_base) {
-		pr_err("Cannot reserve %ldMB crashkernel low memory, please try smaller size.\n",
-		       (unsigned long)(low_size >> 20));
-		return -ENOMEM;
+		if (!auto_set)
+			pr_info("crashkernel low reservation failed - No suitable area found.\n");
+
+		return;
 	}
 
 	memblock_reserve(low_base, low_size);
@@ -580,7 +560,6 @@ static int __init reserve_crashkernel_low(void)
 	crashk_low_res.end   = low_base + low_size - 1;
 	insert_resource(&iomem_resource, &crashk_low_res);
 #endif
-	return 0;
 }
 
 static void __init reserve_crashkernel(void)
@@ -632,11 +611,6 @@ static void __init reserve_crashkernel(void)
 	}
 	memblock_reserve(crash_base, crash_size);
 
-	if (crash_base >= (1ULL << 32) && reserve_crashkernel_low()) {
-		memblock_free(crash_base, crash_size);
-		return;
-	}
-
 	printk(KERN_INFO "Reserving %ldMB of memory at %ldMB "
 			"for crashkernel (System RAM: %ldMB)\n",
 			(unsigned long)(crash_size >> 20),
@@ -646,6 +620,9 @@ static void __init reserve_crashkernel(void)
 	crashk_res.start = crash_base;
 	crashk_res.end   = crash_base + crash_size - 1;
 	insert_resource(&iomem_resource, &crashk_res);
+
+	if (crash_base >= (1ULL<<32))
+		reserve_crashkernel_low();
 }
 #else
 static void __init reserve_crashkernel(void)
@@ -1060,6 +1037,8 @@ void __init setup_arch(char **cmdline_p)
 	/* max_low_pfn get updated here */
 	find_low_pfn_range();
 #else
+	num_physpages = max_pfn;
+
 	check_x2apic();
 
 	/* How many end-of-memory variables you have, grandma! */
@@ -1090,7 +1069,7 @@ void __init setup_arch(char **cmdline_p)
 
 	cleanup_highmap();
 
-	memblock_set_current_limit(ISA_END_ADDRESS);
+	memblock.current_limit = ISA_END_ADDRESS;
 	memblock_x86_fill();
 
 	/*
@@ -1123,7 +1102,7 @@ void __init setup_arch(char **cmdline_p)
 
 	setup_real_mode();
 
-	memblock_set_current_limit(get_max_mapped());
+	memblock.current_limit = get_max_mapped();
 	dma_contiguous_reserve(0);
 
 	/*
@@ -1271,10 +1250,5 @@ void __init i386_reserve_resources(void)
 	request_resource(&iomem_resource, &video_ram_resource);
 	reserve_standard_io_resources();
 }
-
-/* Kernel-Schnittstelle für das AVM-LED-Modul */
-enum _led_event;
-int (*led_event_action)(int, enum _led_event, unsigned int) = NULL;
-EXPORT_SYMBOL(led_event_action);
 
 #endif /* CONFIG_X86_32 */

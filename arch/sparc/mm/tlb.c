@@ -135,7 +135,7 @@ no_cache_flush:
 
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 static void tlb_batch_pmd_scan(struct mm_struct *mm, unsigned long vaddr,
-			       pmd_t pmd)
+			       pmd_t pmd, bool exec)
 {
 	unsigned long end;
 	pte_t *pte;
@@ -143,11 +143,8 @@ static void tlb_batch_pmd_scan(struct mm_struct *mm, unsigned long vaddr,
 	pte = pte_offset_map(&pmd, vaddr);
 	end = vaddr + HPAGE_SIZE;
 	while (vaddr < end) {
-		if (pte_val(*pte) & _PAGE_VALID) {
-			bool exec = pte_exec(*pte);
-
+		if (pte_val(*pte) & _PAGE_VALID)
 			tlb_batch_add_one(mm, vaddr, exec);
-		}
 		pte++;
 		vaddr += PAGE_SIZE;
 	}
@@ -164,11 +161,11 @@ void set_pmd_at(struct mm_struct *mm, unsigned long addr,
 	if (mm == &init_mm)
 		return;
 
-	if ((pmd_val(pmd) ^ pmd_val(orig)) & _PAGE_PMD_HUGE) {
-		if (pmd_val(pmd) & _PAGE_PMD_HUGE)
-			mm->context.thp_pte_count++;
+	if ((pmd_val(pmd) ^ pmd_val(orig)) & PMD_ISHUGE) {
+		if (pmd_val(pmd) & PMD_ISHUGE)
+			mm->context.huge_pte_count++;
 		else
-			mm->context.thp_pte_count--;
+			mm->context.huge_pte_count--;
 
 		/* Do not try to allocate the TSB hash table if we
 		 * don't have one already.  We have various locks held
@@ -181,32 +178,17 @@ void set_pmd_at(struct mm_struct *mm, unsigned long addr,
 	}
 
 	if (!pmd_none(orig)) {
-		addr &= HPAGE_MASK;
-		if (pmd_trans_huge(orig)) {
-			pte_t orig_pte = __pte(pmd_val(orig));
-			bool exec = pte_exec(orig_pte);
+		bool exec = ((pmd_val(orig) & PMD_HUGE_EXEC) != 0);
 
+		addr &= HPAGE_MASK;
+		if (pmd_val(orig) & PMD_ISHUGE)
 			tlb_batch_add_one(mm, addr, exec);
-			tlb_batch_add_one(mm, addr + REAL_HPAGE_SIZE, exec);
-		} else {
-			tlb_batch_pmd_scan(mm, addr, orig);
-		}
+		else
+			tlb_batch_pmd_scan(mm, addr, orig, exec);
 	}
 }
 
-void pmdp_invalidate(struct vm_area_struct *vma, unsigned long address,
-		     pmd_t *pmdp)
-{
-	pmd_t entry = *pmdp;
-
-	pmd_val(entry) &= ~_PAGE_VALID;
-
-	set_pmd_at(vma->vm_mm, address, pmdp, entry);
-	flush_tlb_range(vma, address, address + HPAGE_PMD_SIZE);
-}
-
-void pgtable_trans_huge_deposit(struct mm_struct *mm, pmd_t *pmdp,
-				pgtable_t pgtable)
+void pgtable_trans_huge_deposit(struct mm_struct *mm, pgtable_t pgtable)
 {
 	struct list_head *lh = (struct list_head *) pgtable;
 
@@ -220,7 +202,7 @@ void pgtable_trans_huge_deposit(struct mm_struct *mm, pmd_t *pmdp,
 	mm->pmd_huge_pte = pgtable;
 }
 
-pgtable_t pgtable_trans_huge_withdraw(struct mm_struct *mm, pmd_t *pmdp)
+pgtable_t pgtable_trans_huge_withdraw(struct mm_struct *mm)
 {
 	struct list_head *lh;
 	pgtable_t pgtable;

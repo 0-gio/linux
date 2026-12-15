@@ -12,8 +12,9 @@ config SERIAL_8250
 	  here are those that are setting up dedicated Ethernet WWW/FTP
 	  servers, or users that have one of the various bus mice instead of a
 	  serial mouse and don't intend to use their machine's standard serial
-	  port for anything.  (Note that the Cyclades multi serial port driver
-	  does not need this driver built in for it to work.)
+	  port for anything.  (Note that the Cyclades and Stallion multi
+	  serial port drivers do not need this driver built in for them to
+	  work.)
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called 8250.
@@ -56,13 +57,6 @@ config SERIAL_8250_PNP
 	---help---
 	  This builds standard PNP serial support. You may be able to
 	  disable this feature if you only need legacy serial support.
-
-config GEN3_UART
-	bool "Intel Media SOC Gen3 UART support"
-	depends on SERIAL_8250 && X86_PUMA6
-	default y
-	help
-	  This option enables Intel Media SOC Gen3 UART support.
 
 config SERIAL_8250_CONSOLE
 	bool "Console on 8250/16550 and compatible serial port"
@@ -123,8 +117,6 @@ config SERIAL_8250_PCI
 	  This builds standard PCI serial support. You may be able to
 	  disable this feature if you only need legacy serial support.
 	  Saves about 9K.
-	  Note that serial ports on NetMos 9835 Multi-I/O cards are handled
-	  by the parport_serial driver, enabled with CONFIG_PARPORT_SERIAL.
 
 config SERIAL_8250_HP300
 	tristate

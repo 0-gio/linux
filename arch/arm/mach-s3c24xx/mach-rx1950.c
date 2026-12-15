@@ -530,7 +530,7 @@ static struct platform_pwm_backlight_data rx1950_backlight_data = {
 static struct platform_device rx1950_backlight = {
 	.name = "pwm-backlight",
 	.dev = {
-		.parent = &samsung_device_pwm.dev,
+		.parent = &s3c_device_timer[0].dev,
 		.platform_data = &rx1950_backlight_data,
 	},
 };
@@ -717,7 +717,8 @@ static struct platform_device *rx1950_devices[] __initdata = {
 	&s3c_device_sdi,
 	&s3c_device_adc,
 	&s3c_device_ts,
-	&samsung_device_pwm,
+	&s3c_device_timer[0],
+	&s3c_device_timer[1],
 	&rx1950_backlight,
 	&rx1950_device_gpiokeys,
 	&power_supply,

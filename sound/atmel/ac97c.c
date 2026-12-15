@@ -31,7 +31,7 @@
 #include <sound/atmel-ac97c.h>
 #include <sound/memalloc.h>
 
-#include <linux/platform_data/dma-dw.h>
+#include <linux/dw_dmac.h>
 
 #include <mach/cpu.h>
 #include <mach/gpio.h>

@@ -9,10 +9,6 @@
  *      as published by the Free Software Foundation; either version
  *      2 of the License, or (at your option) any later version.
  */
-  /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright 2018, Intel Corporation.
- */
 
 #ifndef _NET_IPV6_H
 #define _NET_IPV6_H
@@ -45,7 +41,6 @@
 #define NEXTHDR_ICMP		58	/* ICMP for IPv6. */
 #define NEXTHDR_NONE		59	/* No next header */
 #define NEXTHDR_DEST		60	/* Destination options header. */
-#define NEXTHDR_SCTP		132	/* SCTP message. */
 #define NEXTHDR_MOBILITY	135	/* Mobility header. */
 
 #define NEXTHDR_MAX		255
@@ -205,7 +200,6 @@ extern rwlock_t ip6_ra_lock;
  */
 
 struct ipv6_txoptions {
-	atomic_t		refcnt;
 	/* Length of this structure */
 	int			tot_len;
 
@@ -218,7 +212,7 @@ struct ipv6_txoptions {
 	struct ipv6_opt_hdr	*dst0opt;
 	struct ipv6_rt_hdr	*srcrt;	/* Routing Header */
 	struct ipv6_opt_hdr	*dst1opt;
-	struct rcu_head		rcu;
+
 	/* Option buffer, as read by IPV6_PKTOPTIONS, starts here. */
 };
 
@@ -249,24 +243,6 @@ struct ipv6_fl_socklist {
 	struct rcu_head			rcu;
 };
 
-static inline struct ipv6_txoptions *txopt_get(const struct ipv6_pinfo *np)
-{
-	struct ipv6_txoptions *opt;
-
-	rcu_read_lock();
-	opt = rcu_dereference(np->opt);
-	if (opt && !atomic_inc_not_zero(&opt->refcnt))
-		opt = NULL;
-	rcu_read_unlock();
-	return opt;
-}
-
-static inline void txopt_put(struct ipv6_txoptions *opt)
-{
-	if (opt && atomic_dec_and_test(&opt->refcnt))
-		kfree_rcu(opt, rcu);
-}
-
 extern struct ip6_flowlabel	*fl6_sock_lookup(struct sock *sk, __be32 label);
 extern struct ipv6_txoptions	*fl6_merge_options(struct ipv6_txoptions * opt_space,
 						   struct ip6_flowlabel * fl,
@@ -283,12 +259,6 @@ static inline void fl6_sock_release(struct ip6_flowlabel *fl)
 }
 
 extern void icmpv6_notify(struct sk_buff *skb, u8 type, u8 code, __be32 info);
-
-int icmpv6_push_pending_frames(struct sock *sk, struct flowi6 *fl6,
-			       struct icmp6hdr *thdr, int len);
-
-struct dst_entry *icmpv6_route_lookup(struct net *net, struct sk_buff *skb,
-				      struct sock *sk, struct flowi6 *fl6);
 
 extern int 			ip6_ra_control(struct sock *sk, int sel);
 
@@ -514,7 +484,7 @@ struct ip6_create_arg {
 
 void ip6_frag_init(struct inet_frag_queue *q, void *a);
 bool ip6_frag_match(struct inet_frag_queue *q, void *a);
-int ip6_fragment(struct sk_buff *skb, int (*output)(struct sk_buff *));
+
 /*
  *	Equivalent of ipv4 struct ip
  */
@@ -685,10 +655,6 @@ static inline int ipv6_addr_diff(const struct in6_addr *a1, const struct in6_add
 	return __ipv6_addr_diff(a1, a2, sizeof(struct in6_addr));
 }
 
-extern void ipv6_proxy_select_ident(struct sk_buff *skb);
-
-extern int ip6_dst_hoplimit(struct dst_entry *dst);
-
 /*
  *	Header manipulation
  */
@@ -746,23 +712,23 @@ extern int			ip6_push_pending_frames(struct sock *sk);
 
 extern void			ip6_flush_pending_frames(struct sock *sk);
 
-int ip6_send_skb(struct sk_buff *skb);
+extern int ip6_send_skb(struct sk_buff *skb);
 
-struct sk_buff *__ip6_make_skb(struct sock *sk, struct sk_buff_head *queue,
-			       struct inet_cork_full *cork,
-			       struct inet6_cork *v6_cork);
-struct sk_buff *ip6_make_skb(struct sock *sk,
-			     int getfrag(void *from, char *to, int offset,
-					 int len, int odd, struct sk_buff *skb),
-			     void *from, int length, int transhdrlen,
-			     int hlimit, int tclass, struct ipv6_txoptions *opt,
-			     struct flowi6 *fl6, struct rt6_info *rt,
-			     unsigned int flags, int dontfrag);
+extern struct sk_buff *__ip6_make_skb(struct sock *sk, struct sk_buff_head *queue,
+			struct inet_cork_full *cork,
+			struct inet6_cork *v6_cork);
+extern struct sk_buff *ip6_make_skb(struct sock *sk,
+			int getfrag(void *from, char *to, int offset,
+				int len, int odd, struct sk_buff *skb),
+			void *from, int length, int transhdrlen,
+			int hlimit, int tclass, struct ipv6_txoptions *opt,
+			struct flowi6 *fl6, struct rt6_info *rt,
+			unsigned int flags, int dontfrag);
 
 static inline struct sk_buff *ip6_finish_skb(struct sock *sk)
 {
 	return __ip6_make_skb(sk, &sk->sk_write_queue, &inet_sk(sk)->cork,
-			      &inet6_sk(sk)->cork);
+			&inet6_sk(sk)->cork);
 }
 
 extern int			ip6_dst_lookup(struct sock *sk,
@@ -786,7 +752,6 @@ extern struct dst_entry *	ip6_blackhole_route(struct net *net,
 extern int			ip6_output(struct sk_buff *skb);
 extern int			ip6_forward(struct sk_buff *skb);
 extern int			ip6_input(struct sk_buff *skb);
-extern int          ip6_input_finish(struct sk_buff *skb);
 extern int			ip6_mc_input(struct sk_buff *skb);
 
 extern int			__ip6_local_out(struct sk_buff *skb);
@@ -913,8 +878,8 @@ static inline int snmp6_unregister_dev(struct inet6_dev *idev) { return 0; }
 #endif
 
 #ifdef CONFIG_SYSCTL
-extern struct ctl_table ipv6_route_table_template[];
-extern struct ctl_table ipv6_icmp_table_template[];
+extern ctl_table ipv6_route_table_template[];
+extern ctl_table ipv6_icmp_table_template[];
 
 extern struct ctl_table *ipv6_icmp_sysctl_init(struct net *net);
 extern struct ctl_table *ipv6_route_sysctl_init(struct net *net);

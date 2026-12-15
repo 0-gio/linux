@@ -33,15 +33,6 @@
 #include <linux/bitops.h>
 #include <linux/if_vlan.h>
 
-#ifdef CONFIG_X86_PUMA6
-static const char *phy_mode_name[] = {
-    "Real Phy Mode",
-    "Internal Fake Phy Mode",
-    "External Fake Phy Mode",
-    "Invalid Phy Mode",
-};
-#endif
-
 char e1000_driver_name[] = "e1000";
 static char e1000_driver_string[] = "Intel(R) PRO/1000 Network Driver";
 #define DRV_VERSION "7.3.21-k8-NAPI"
@@ -508,20 +499,13 @@ static void e1000_down_and_stop(struct e1000_adapter *adapter)
 {
 	set_bit(__E1000_DOWN, &adapter->flags);
 
-	cancel_delayed_work_sync(&adapter->watchdog_task);
-
-	/*
-	 * Since the watchdog task can reschedule other tasks, we should cancel
-	 * it first, otherwise we can run into the situation when a work is
-	 * still running after the adapter has been turned down.
-	 */
-
-	cancel_delayed_work_sync(&adapter->phy_info_task);
-	cancel_delayed_work_sync(&adapter->fifo_stall_task);
-
 	/* Only kill reset task if adapter is not resetting */
 	if (!test_bit(__E1000_RESETTING, &adapter->flags))
 		cancel_work_sync(&adapter->reset_task);
+
+	cancel_delayed_work_sync(&adapter->watchdog_task);
+	cancel_delayed_work_sync(&adapter->phy_info_task);
+	cancel_delayed_work_sync(&adapter->fifo_stall_task);
 }
 
 void e1000_down(struct e1000_adapter *adapter)
@@ -753,20 +737,12 @@ static void e1000_dump_eeprom(struct e1000_adapter *adapter)
 	int i;
 	u16 csum_old, csum_new = 0;
 
-#ifdef CONFIG_X86_PUMA6
-	if (adapter->hw.mac_type == e1000_ce4100)
-		eeprom.len = EEPROM_CE4100_FAKE_LENGTH;
-	else
-#endif
-		eeprom.len = ops->get_eeprom_len(netdev);
-
+	eeprom.len = ops->get_eeprom_len(netdev);
 	eeprom.offset = 0;
 
 	data = kmalloc(eeprom.len, GFP_KERNEL);
-	if (!data) {
-		pr_err("Unable to allocate memory to dump EEPROM data\n");
+	if (!data)
 		return;
-	}
 
 	ops->get_eeprom(netdev, &eeprom, data);
 
@@ -892,57 +868,6 @@ static const struct net_device_ops e1000_netdev_ops = {
 	.ndo_set_features	= e1000_set_features,
 };
 
-#ifdef CONFIG_X86_PUMA6
-static enum phy_mode g_phy_mode = INVALID_PHY;
-
-int set_gmac_phy_mode(enum phy_mode mode)
-{
-	g_phy_mode = mode;
-	return 0;
-}
-
-static enum phy_mode  detect_phy_mode(void)
-{
-	u32 phy_base; /* L2 switch bar 0 */
-	u8 __iomem *virt_base;
-	u32 reg_val; /* slave config register */
-	struct pci_dev *pdev;
-	enum phy_mode ret = REAL_PHY;
-
-	pdev = pci_get_device(0x8086, 0x08BD, NULL);
-	if(!pdev)
-		return ret;
-
-	pci_read_config_dword(pdev, 0x10, &phy_base);
-	pci_dev_put(pdev);
-
-	virt_base = ioremap_nocache(phy_base, 256 * 1024);
-	if(!virt_base)
-		return ret;
-
-	reg_val = readl(virt_base + 0x3A004);
-	iounmap(virt_base);
-
-	reg_val = (reg_val & 0b1011);
-
-    switch (reg_val) {
-		case 0b0000:
-		case 0b1000:
-	        ret = FAKE_PHY_EXTERNAL;
-			printk("GMUX setting: GMAC0 is connected to external switch (RGMII0)\n");
-			break;
-	    case 0b1011:
-			ret = FAKE_PHY_INTERNAL;
-			printk("GMUX setting: GMAC0 is connected to internal switch (RGMII0)\n");
-			break;
-		case 0b1001:
-		case 0b1010:
-		default:
-			break;
-	}
-	return ret;
-}
-#endif
 /**
  * e1000_init_hw_struct - initialize members of hw struct
  * @adapter: board private struct
@@ -958,9 +883,6 @@ static int e1000_init_hw_struct(struct e1000_adapter *adapter,
 				struct e1000_hw *hw)
 {
 	struct pci_dev *pdev = adapter->pdev;
-#ifdef CONFIG_X86_PUMA6
-	uint32_t socid;
-#endif
 
 	/* PCI config space info */
 	hw->vendor_id = pdev->vendor;
@@ -968,19 +890,6 @@ static int e1000_init_hw_struct(struct e1000_adapter *adapter,
 	hw->subsystem_vendor_id = pdev->subsystem_vendor;
 	hw->subsystem_id = pdev->subsystem_device;
 	hw->revision_id = pdev->revision;
-#ifdef CONFIG_X86_PUMA6
-	if (INVALID_PHY == g_phy_mode) {
-		intelce_get_soc_info(&socid, NULL);
-		if (CE2600_SOC_DEVICE_ID == socid) {
-			hw->phy_mode = detect_phy_mode();
-		} else {
-			hw->phy_mode = REAL_PHY;
-		}
-	} else {
-		hw->phy_mode = g_phy_mode;
-	}
-	printk("GBE working in %s\n", phy_mode_name[hw->phy_mode & 0x3]);
-#endif
 
 	pci_read_config_word(pdev, PCI_COMMAND, &hw->pci_cmd_word);
 
@@ -1541,10 +1450,6 @@ static int e1000_close(struct net_device *netdev)
 {
 	struct e1000_adapter *adapter = netdev_priv(netdev);
 	struct e1000_hw *hw = &adapter->hw;
-	int count = E1000_CHECK_RESET_COUNT;
-
-	while (test_bit(__E1000_RESETTING, &adapter->flags) && count--)
-		usleep_range(10000, 20000);
 
 	WARN_ON(test_bit(__E1000_RESETTING, &adapter->flags));
 	e1000_down(adapter);
@@ -1810,8 +1715,6 @@ static int e1000_setup_rx_resources(struct e1000_adapter *adapter,
 	rxdr->desc = dma_alloc_coherent(&pdev->dev, rxdr->size, &rxdr->dma,
 					GFP_KERNEL);
 	if (!rxdr->desc) {
-		e_err(probe, "Unable to allocate memory for the Rx descriptor "
-		      "ring\n");
 setup_rx_desc_die:
 		vfree(rxdr->buffer_info);
 		return -ENOMEM;
@@ -1830,8 +1733,6 @@ setup_rx_desc_die:
 		if (!rxdr->desc) {
 			dma_free_coherent(&pdev->dev, rxdr->size, olddesc,
 					  olddma);
-			e_err(probe, "Unable to allocate memory for the Rx "
-			      "descriptor ring\n");
 			goto setup_rx_desc_die;
 		}
 
@@ -2531,47 +2432,13 @@ static void e1000_watchdog(struct work_struct *work)
 	struct e1000_tx_ring *txdr = adapter->tx_ring;
 	u32 link, tctl;
 
-#ifdef CONFIG_X86_PUMA6
-	u16 link_up;
-	s32 ret_val;
-#endif
-
 	if (test_bit(__E1000_DOWN, &adapter->flags))
 		return;
-
-#ifdef CONFIG_X86_PUMA6
-	/*
-	 * Test the PHY for link status on Intel CE SoC MAC.
-	 * If the link status is different than the last link status stored
-	 * in the adapter->hw structure, then set hw->get_link_status = 1
-	 */
-	ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
-	ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
-	if (ret_val)
-		pr_info("Link status detection from PHY failed!\n");
-
-	link_up = ((link_up & MII_SR_LINK_STATUS) != 0);
-	if(link_up != adapter->hw.cegbe_is_link_up)
-		adapter->hw.get_link_status = true;
-	else
-		adapter->hw.get_link_status = false;
-#endif
 
 	mutex_lock(&adapter->mutex);
 	link = e1000_has_link(adapter);
 	if ((netif_carrier_ok(netdev)) && link)
 		goto link_up;
-
-#ifdef CONFIG_X86_PUMA6
-	if (hw->mac_type == e1000_ce4100) {
-        //FIXME - why are there two calls here?`
-		ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
-		ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
-		if (ret_val)
-			pr_info("Link status detection from PHY failed!\n");
-		link = ((link_up & MII_SR_LINK_STATUS) != 0);
-	}
-#endif
 
 	if (link) {
 		if (!netif_carrier_ok(netdev)) {
@@ -4058,7 +3925,8 @@ static bool e1000_clean_tx_irq(struct e1000_adapter *adapter,
 			      "  next_to_watch        <%x>\n"
 			      "  jiffies              <%lx>\n"
 			      "  next_to_watch.status <%x>\n",
-				(unsigned long)(tx_ring - adapter->tx_ring),
+				(unsigned long)((tx_ring - adapter->tx_ring) /
+					sizeof(struct e1000_tx_ring)),
 				readl(hw->hw_addr + tx_ring->tdh),
 				readl(hw->hw_addr + tx_ring->tdt),
 				tx_ring->next_to_use,
@@ -5109,11 +4977,6 @@ static int __e1000_shutdown(struct pci_dev *pdev, bool *enable_wake)
 	netif_device_detach(netdev);
 
 	if (netif_running(netdev)) {
-		int count = E1000_CHECK_RESET_COUNT;
-
-		while (test_bit(__E1000_RESETTING, &adapter->flags) && count--)
-			usleep_range(10000, 20000);
-
 		WARN_ON(test_bit(__E1000_RESETTING, &adapter->flags));
 		e1000_down(adapter);
 	}

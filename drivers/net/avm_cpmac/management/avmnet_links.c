@@ -255,7 +255,9 @@ void avmnet_links_port_update(avmnet_device_t *device_id) {
         }
 #       endif /*--- #if(LED_EVENT_VERSION > 2) || (LED_EVENT_SUBVERSION >= 12)) ---*/
 
+        if( ! (device_id->flags & AVMNET_CONFIG_FLAG_USE_GPON)) {
         (*led_event_action)(LEDCTL_VERSION, event_code, 1);
+        }
     }
 
     avmnet_mgmt.event_data.port[port].link = link;

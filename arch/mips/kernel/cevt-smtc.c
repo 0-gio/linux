@@ -44,7 +44,7 @@
  * is always going to be overkill, but always going to be enough.
  */
 
-unsigned long smtc_nexttime[NR_CPUS][NR_CPUS];
+static unsigned long smtc_nexttime[NR_CPUS][NR_CPUS];
 static int smtc_nextinvpe[NR_CPUS];
 
 /*
@@ -248,7 +248,7 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 }
 
 
-int smtc_clockevent_init(void)
+int __cpuinit smtc_clockevent_init(void)
 {
 	uint64_t mips_freq = mips_hpt_frequency;
 	unsigned int cpu = smp_processor_id();

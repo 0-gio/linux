@@ -367,7 +367,6 @@ static int rcar_thermal_probe(struct platform_device *pdev)
 	int i;
 	int ret = -ENODEV;
 	int idle = IDLE_INTERVAL;
-	u32 enr_bits = 0;
 
 	common = devm_kzalloc(dev, sizeof(*common), GFP_KERNEL);
 	if (!common) {
@@ -390,6 +389,11 @@ static int rcar_thermal_probe(struct platform_device *pdev)
 		 * platform has IRQ support.
 		 * Then, drier use common register
 		 */
+		res = platform_get_resource(pdev, IORESOURCE_MEM, mres++);
+		if (!res) {
+			dev_err(dev, "Could not get platform resource\n");
+			return -ENODEV;
+		}
 
 		ret = devm_request_irq(dev, irq->start, rcar_thermal_irq, 0,
 				       dev_name(dev), common);
@@ -401,10 +405,12 @@ static int rcar_thermal_probe(struct platform_device *pdev)
 		/*
 		 * rcar_has_irq_support() will be enabled
 		 */
-		res = platform_get_resource(pdev, IORESOURCE_MEM, mres++);
 		common->base = devm_ioremap_resource(dev, res);
 		if (IS_ERR(common->base))
 			return PTR_ERR(common->base);
+
+		/* enable temperature comparation */
+		rcar_thermal_common_write(common, ENR, 0x00030303);
 
 		idle = 0; /* polling delaye is not needed */
 	}
@@ -448,18 +454,11 @@ static int rcar_thermal_probe(struct platform_device *pdev)
 			rcar_thermal_irq_enable(priv);
 
 		list_move_tail(&priv->list, &common->head);
-
-		/* update ENR bits */
-		enr_bits |= 3 << (i * 8);
 	}
-
-	/* enable temperature comparation */
-	if (irq)
-		rcar_thermal_common_write(common, ENR, enr_bits);
 
 	platform_set_drvdata(pdev, common);
 
-	dev_info(dev, "%d sensor probed\n", i);
+	dev_info(dev, "%d sensor proved\n", i);
 
 	return 0;
 
@@ -487,6 +486,8 @@ static int rcar_thermal_remove(struct platform_device *pdev)
 		if (rcar_has_irq_support(priv))
 			rcar_thermal_irq_disable(priv);
 	}
+
+	platform_set_drvdata(pdev, NULL);
 
 	pm_runtime_put_sync(dev);
 	pm_runtime_disable(dev);

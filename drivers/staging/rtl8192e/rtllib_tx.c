@@ -25,7 +25,7 @@
 ******************************************************************************
 
   Few modifications for Realtek's Wi-Fi drivers by
-  Andrea Merello <andrea.merello@gmail.com>
+  Andrea Merello <andreamrl@tiscali.it>
 
   A special thanks goes to Realtek for their support !
 

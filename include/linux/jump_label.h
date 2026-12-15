@@ -48,6 +48,7 @@
 
 #include <linux/types.h>
 #include <linux/compiler.h>
+#include <linux/workqueue.h>
 
 #if defined(CC_HAVE_ASM_GOTO) && defined(CONFIG_JUMP_LABEL)
 
@@ -60,12 +61,14 @@ struct static_key {
 #endif
 };
 
+struct static_key_deferred {
+	struct static_key key;
+	unsigned long timeout;
+	struct delayed_work work;
+};
+
 # include <asm/jump_label.h>
 # define HAVE_JUMP_LABEL
-#else
-struct static_key {
-	atomic_t enabled;
-};
 #endif	/* CC_HAVE_ASM_GOTO && CONFIG_JUMP_LABEL */
 
 enum jump_label_type {
@@ -74,13 +77,6 @@ enum jump_label_type {
 };
 
 struct module;
-
-#include <linux/atomic.h>
-
-static inline int static_key_count(struct static_key *key)
-{
-	return atomic_read(&key->enabled);
-}
 
 #ifdef HAVE_JUMP_LABEL
 
@@ -123,7 +119,10 @@ extern void arch_jump_label_transform_static(struct jump_entry *entry,
 extern int jump_label_text_reserved(void *start, void *end);
 extern void static_key_slow_inc(struct static_key *key);
 extern void static_key_slow_dec(struct static_key *key);
+extern void static_key_slow_dec_deferred(struct static_key_deferred *key);
 extern void jump_label_apply_nops(struct module *mod);
+extern void
+jump_label_rate_limit(struct static_key_deferred *key, unsigned long rl);
 
 #define STATIC_KEY_INIT_TRUE ((struct static_key) \
 	{ .enabled = ATOMIC_INIT(1), .entries = (void *)1 })
@@ -132,20 +131,30 @@ extern void jump_label_apply_nops(struct module *mod);
 
 #else  /* !HAVE_JUMP_LABEL */
 
+#include <linux/atomic.h>
+
+struct static_key {
+	atomic_t enabled;
+};
+
 static __always_inline void jump_label_init(void)
 {
 }
 
+struct static_key_deferred {
+	struct static_key  key;
+};
+
 static __always_inline bool static_key_false(struct static_key *key)
 {
-	if (unlikely(static_key_count(key) > 0))
+	if (unlikely(atomic_read(&key->enabled)) > 0)
 		return true;
 	return false;
 }
 
 static __always_inline bool static_key_true(struct static_key *key)
 {
-	if (likely(static_key_count(key) > 0))
+	if (likely(atomic_read(&key->enabled)) > 0)
 		return true;
 	return false;
 }
@@ -160,7 +169,13 @@ static inline void static_key_slow_dec(struct static_key *key)
 	atomic_dec(&key->enabled);
 }
 
-static inline int jump_label_text_reserved(void *start, void *end)
+static inline void static_key_slow_dec_deferred(struct static_key_deferred *key)
+{
+	static_key_slow_dec(&key->key);
+}
+
+static inline int jump_label_text_reserved(void *start __maybe_unused,
+					   void *end __maybe_unused)
 {
 	return 0;
 }
@@ -168,9 +183,15 @@ static inline int jump_label_text_reserved(void *start, void *end)
 static inline void jump_label_lock(void) {}
 static inline void jump_label_unlock(void) {}
 
-static inline int jump_label_apply_nops(struct module *mod)
+static inline int jump_label_apply_nops(struct module *mod __maybe_unused)
 {
 	return 0;
+}
+
+static inline void
+jump_label_rate_limit(struct static_key_deferred *key __maybe_unused,
+		      unsigned long rl __maybe_unused)
+{
 }
 
 #define STATIC_KEY_INIT_TRUE ((struct static_key) \
@@ -185,12 +206,12 @@ static inline int jump_label_apply_nops(struct module *mod)
 
 static inline bool static_key_enabled(struct static_key *key)
 {
-	return static_key_count(key) > 0;
+	return (atomic_read(&key->enabled) > 0);
 }
 
 static inline void static_key_enable(struct static_key *key)
 {
-	int count = static_key_count(key);
+	int count = atomic_read(&key->enabled);
 
 	if (!count)
 		static_key_slow_inc(key);
@@ -198,7 +219,7 @@ static inline void static_key_enable(struct static_key *key)
 
 static inline void static_key_disable(struct static_key *key)
 {
-	int count = static_key_count(key);
+	int count = atomic_read(&key->enabled);
 
 	if (count)
 		static_key_slow_dec(key);

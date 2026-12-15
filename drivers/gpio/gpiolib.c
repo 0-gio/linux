@@ -60,6 +60,7 @@ struct gpio_desc {
 #define FLAG_ACTIVE_LOW	6	/* sysfs value has active low */
 #define FLAG_OPEN_DRAIN	7	/* Gpio is open drain type */
 #define FLAG_OPEN_SOURCE 8	/* Gpio is open source type */
+#define FLAG_USED_AS_IRQ 9	/* GPIO is connected to an IRQ */
 
 #define ID_SHIFT	16	/* add new flags before this one */
 
@@ -102,6 +103,56 @@ static int gpiod_export_link(struct device *dev, const char *name,
 static int gpiod_sysfs_set_active_low(struct gpio_desc *desc, int value);
 static void gpiod_unexport(struct gpio_desc *desc);
 
+/* With descriptor prefix */
+
+#ifdef CONFIG_DEBUG_FS
+#define gpiod_emerg(desc, fmt, ...)					       \
+	pr_emerg("gpio-%d (%s): " fmt, desc_to_gpio(desc), desc->label ? : "?",\
+                 ##__VA_ARGS__)
+#define gpiod_crit(desc, fmt, ...)					       \
+	pr_crit("gpio-%d (%s): " fmt, desc_to_gpio(desc), desc->label ? : "?", \
+                 ##__VA_ARGS__)
+#define gpiod_err(desc, fmt, ...)					       \
+	pr_err("gpio-%d (%s): " fmt, desc_to_gpio(desc), desc->label ? : "?",  \
+                 ##__VA_ARGS__)
+#define gpiod_warn(desc, fmt, ...)					       \
+	pr_warn("gpio-%d (%s): " fmt, desc_to_gpio(desc), desc->label ? : "?", \
+                 ##__VA_ARGS__)
+#define gpiod_info(desc, fmt, ...)					       \
+	pr_info("gpio-%d (%s): " fmt, desc_to_gpio(desc), desc->label ? : "?", \
+                ##__VA_ARGS__)
+#define gpiod_dbg(desc, fmt, ...)					       \
+	pr_debug("gpio-%d (%s): " fmt, desc_to_gpio(desc), desc->label ? : "?",\
+                 ##__VA_ARGS__)
+#else
+#define gpiod_emerg(desc, fmt, ...)					\
+	pr_emerg("gpio-%d: " fmt, desc_to_gpio(desc), ##__VA_ARGS__)
+#define gpiod_crit(desc, fmt, ...)					\
+	pr_crit("gpio-%d: " fmt, desc_to_gpio(desc), ##__VA_ARGS__)
+#define gpiod_err(desc, fmt, ...)					\
+	pr_err("gpio-%d: " fmt, desc_to_gpio(desc), ##__VA_ARGS__)
+#define gpiod_warn(desc, fmt, ...)					\
+	pr_warn("gpio-%d: " fmt, desc_to_gpio(desc), ##__VA_ARGS__)
+#define gpiod_info(desc, fmt, ...)					\
+	pr_info("gpio-%d: " fmt, desc_to_gpio(desc), ##__VA_ARGS__)
+#define gpiod_dbg(desc, fmt, ...)					\
+	pr_debug("gpio-%d: " fmt, desc_to_gpio(desc), ##__VA_ARGS__)
+#endif
+
+/* With chip prefix */
+
+#define chip_emerg(chip, fmt, ...)					\
+	pr_emerg("GPIO chip %s: " fmt, chip->label, ##__VA_ARGS__)
+#define chip_crit(chip, fmt, ...)					\
+	pr_crit("GPIO chip %s: " fmt, chip->label, ##__VA_ARGS__)
+#define chip_err(chip, fmt, ...)					\
+	pr_err("GPIO chip %s: " fmt, chip->label, ##__VA_ARGS__)
+#define chip_warn(chip, fmt, ...)					\
+	pr_warn("GPIO chip %s: " fmt, chip->label, ##__VA_ARGS__)
+#define chip_info(chip, fmt, ...)					\
+	pr_info("GPIO chip %s: " fmt, chip->label, ##__VA_ARGS__)
+#define chip_dbg(chip, fmt, ...)					\
+	pr_debug("GPIO chip %s: " fmt, chip->label, ##__VA_ARGS__)
 
 static inline void desc_set_label(struct gpio_desc *d, const char *label)
 {
@@ -130,13 +181,25 @@ static struct gpio_desc *gpio_to_desc(unsigned gpio)
 }
 
 /**
+ * Convert an offset on a certain chip to a corresponding descriptor
+ */
+static struct gpio_desc *gpiochip_offset_to_desc(struct gpio_chip *chip,
+						 unsigned int offset)
+{
+	if (offset >= chip->ngpio)
+		return ERR_PTR(-EINVAL);
+
+	return &chip->desc[offset];
+}
+
+/**
  * Convert a GPIO descriptor to the integer namespace.
  * This should disappear in the future but is needed since we still
  * use GPIO numbers for error messages and sysfs nodes
  */
 static int desc_to_gpio(const struct gpio_desc *desc)
 {
-	return desc - &gpio_desc[0];
+	return desc->chip->base + gpio_chip_hwgpio(desc);
 }
 
 
@@ -349,7 +412,7 @@ static ssize_t gpio_value_store(struct device *dev,
 	else {
 		long		value;
 
-		status = kstrtol(buf, 0, &value);
+		status = strict_strtol(buf, 0, &value);
 		if (status == 0) {
 			if (test_bit(FLAG_ACTIVE_LOW, &desc->flags))
 				value = !value;
@@ -512,56 +575,6 @@ found:
 }
 
 static DEVICE_ATTR(edge, 0644, gpio_edge_show, gpio_edge_store);
-#ifdef CONFIG_X86_PUMA6
-static ssize_t gpio_multi_show(struct device *dev,
-                struct device_attribute *attr, char *buf)
-{
-        const struct gpio_desc  *desc = dev_get_drvdata(dev);
-        unsigned                gpio = desc - gpio_desc;
-        ssize_t                 status;
-
-        mutex_lock(&sysfs_lock);
-
-        if (!test_bit(FLAG_EXPORT, &desc->flags)) {
-                status = -EIO;
-        } else {
-                int value;
-
-                value = gpio_get_multi_function(gpio);
-                status = sprintf(buf, "%d\n", value);
-        }
-
-        mutex_unlock(&sysfs_lock);
-        return status;
-}
-
-static ssize_t gpio_multi_store(struct device *dev,
-                struct device_attribute *attr, const char *buf, size_t size)
-{
-        const struct gpio_desc  *desc = dev_get_drvdata(dev);
-        unsigned                gpio = desc - gpio_desc;
-        ssize_t                 status;
-
-        mutex_lock(&sysfs_lock);
-
-        if (!test_bit(FLAG_EXPORT, &desc->flags))
-                status = -EIO;
-        else {
-                long            value;
-
-                status = strict_strtol(buf, 0, &value);
-                if (status == 0) {
-                        gpio_set_multi_function(gpio, value);
-                        status = size;
-                }
-        }
-
-        mutex_unlock(&sysfs_lock);
-        return status;
-}
-
-static const DEVICE_ATTR(multi, 0644, gpio_multi_show, gpio_multi_store);
-#endif
 
 static int sysfs_set_active_low(struct gpio_desc *desc, struct device *dev,
 				int value)
@@ -620,7 +633,7 @@ static ssize_t gpio_active_low_store(struct device *dev,
 	} else {
 		long		value;
 
-		status = kstrtol(buf, 0, &value);
+		status = strict_strtol(buf, 0, &value);
 		if (status == 0)
 			status = sysfs_set_active_low(desc, dev, value != 0);
 	}
@@ -639,7 +652,9 @@ static struct attribute *gpio_attrs[] = {
 	NULL,
 };
 
-ATTRIBUTE_GROUPS(gpio);
+static const struct attribute_group gpio_attr_group = {
+	.attrs = gpio_attrs,
+};
 
 /*
  * /sys/class/gpio/gpiochipN/
@@ -681,7 +696,10 @@ static struct attribute *gpiochip_attrs[] = {
 	&dev_attr_ngpio.attr,
 	NULL,
 };
-ATTRIBUTE_GROUPS(gpiochip);
+
+static const struct attribute_group gpiochip_attr_group = {
+	.attrs = gpiochip_attrs,
+};
 
 /*
  * /sys/class/gpio/export ... write-only
@@ -697,7 +715,7 @@ static ssize_t export_store(struct class *class,
 	struct gpio_desc	*desc;
 	int			status;
 
-	status = kstrtol(buf, 0, &gpio);
+	status = strict_strtol(buf, 0, &gpio);
 	if (status < 0)
 		goto done;
 
@@ -739,7 +757,7 @@ static ssize_t unexport_store(struct class *class,
 	struct gpio_desc	*desc;
 	int			status;
 
-	status = kstrtol(buf, 0, &gpio);
+	status = strict_strtol(buf, 0, &gpio);
 	if (status < 0)
 		goto done;
 
@@ -845,19 +863,22 @@ static int gpiod_export(struct gpio_desc *desc, bool direction_may_change)
 	if (desc->chip->names && desc->chip->names[offset])
 		ioname = desc->chip->names[offset];
 
-	dev = device_create_with_groups(&gpio_class, desc->chip->dev,
-					MKDEV(0, 0), desc, gpio_groups,
-					ioname ? ioname : "gpio%u",
-					desc_to_gpio(desc));
+	dev = device_create(&gpio_class, desc->chip->dev, MKDEV(0, 0),
+			    desc, ioname ? ioname : "gpio%u",
+			    desc_to_gpio(desc));
 	if (IS_ERR(dev)) {
 		status = PTR_ERR(dev);
 		goto fail_unlock;
 	}
 
+	status = sysfs_create_group(&dev->kobj, &gpio_attr_group);
+	if (status)
+		goto fail_unregister_device;
+
 	if (direction_may_change) {
 		status = device_create_file(dev, &dev_attr_direction);
 		if (status)
-			goto fail_unregister_device;
+			goto fail_remove_attr_group;
 	}
 
 	if (gpiod_to_irq(desc) >= 0 && (direction_may_change ||
@@ -866,13 +887,6 @@ static int gpiod_export(struct gpio_desc *desc, bool direction_may_change)
 		if (status)
 			goto fail_remove_attr_direction;
 	}
-#ifdef CONFIG_X86_PUMA6                 
-	if (!status && (gpio_get_multi_function(desc_to_gpio(desc)) >= 0)) {
-		status = device_create_file(dev, &dev_attr_multi);
-                if (status)
-                        goto fail_unregister_device;
-	}
-#endif
 
 	set_bit(FLAG_EXPORT, &desc->flags);
 	mutex_unlock(&sysfs_lock);
@@ -880,6 +894,8 @@ static int gpiod_export(struct gpio_desc *desc, bool direction_may_change)
 
 fail_remove_attr_direction:
 	device_remove_file(dev, &dev_attr_direction);
+fail_remove_attr_group:
+	sysfs_remove_group(&dev->kobj, &gpio_attr_group);
 fail_unregister_device:
 	device_unregister(dev);
 fail_unlock:
@@ -1034,6 +1050,7 @@ static void gpiod_unexport(struct gpio_desc *desc)
 	if (dev) {
 		device_remove_file(dev, &dev_attr_edge);
 		device_remove_file(dev, &dev_attr_direction);
+		sysfs_remove_group(&dev->kobj, &gpio_attr_group);
 		device_unregister(dev);
 		put_device(dev);
 	}
@@ -1064,13 +1081,13 @@ static int gpiochip_export(struct gpio_chip *chip)
 
 	/* use chip->base for the ID; it's already known to be unique */
 	mutex_lock(&sysfs_lock);
-	dev = device_create_with_groups(&gpio_class, chip->dev, MKDEV(0, 0),
-					chip, gpiochip_groups,
-					"gpiochip%d", chip->base);
-	if (IS_ERR(dev))
+	dev = device_create(&gpio_class, chip->dev, MKDEV(0, 0), chip,
+				"gpiochip%d", chip->base);
+	if (!IS_ERR(dev)) {
+		status = sysfs_create_group(&dev->kobj,
+				&gpiochip_attr_group);
+	} else
 		status = PTR_ERR(dev);
-	else
-		status = 0;
 	chip->exported = (status == 0);
 	mutex_unlock(&sysfs_lock);
 
@@ -1101,6 +1118,7 @@ static void gpiochip_unexport(struct gpio_chip *chip)
 	mutex_lock(&sysfs_lock);
 	dev = class_find_device(&gpio_class, NULL, chip, match_export);
 	if (dev) {
+		sysfs_remove_group(&dev->kobj, &gpiochip_attr_group);
 		put_device(dev);
 		device_unregister(dev);
 		/* prevent further gpiod exports */
@@ -1251,7 +1269,6 @@ int gpiochip_add(struct gpio_chip *chip)
 	if ((!gpio_is_valid(base) || !gpio_is_valid(base + chip->ngpio - 1))
 			&& base >= 0) {
 		status = -EINVAL;
-	    printk("gpio base valid %d  max pin valid %d", gpio_is_valid(base), gpio_is_valid(base + chip->ngpio - 1));
 		goto fail;
 	}
 
@@ -1288,31 +1305,27 @@ int gpiochip_add(struct gpio_chip *chip)
 		}
 	}
 
-	spin_unlock_irqrestore(&gpio_lock, flags);
-
-	if (status)
-		goto fail;
-
 #ifdef CONFIG_PINCTRL
 	INIT_LIST_HEAD(&chip->pin_ranges);
 #endif
 
 	of_gpiochip_add(chip);
 
-	status = gpiochip_export(chip);
-	if (status) {
-		of_gpiochip_remove(chip);
+unlock:
+	spin_unlock_irqrestore(&gpio_lock, flags);
+
+	if (status)
 		goto fail;
-	}
+
+	status = gpiochip_export(chip);
+	if (status)
+		goto fail;
 
 	pr_debug("gpiochip_add: registered GPIOs %d to %d on device: %s\n",
 		chip->base, chip->base + chip->ngpio - 1,
 		chip->label ? : "generic");
 
 	return 0;
-
-unlock:
-	spin_unlock_irqrestore(&gpio_lock, flags);
 fail:
 	/* failures here can mean systems won't boot... */
 	pr_err("gpiochip_add: gpios %d..%d (%s) failed to register\n",
@@ -1705,20 +1718,16 @@ static int gpiod_direction_input(struct gpio_desc *desc)
 	int			status = -EINVAL;
 	int			offset;
 
-	if (!desc || !desc->chip) {
+	if (!desc) {
 		pr_warn("%s: invalid GPIO\n", __func__);
 		return -EINVAL;
 	}
 
-	chip = desc->chip;
-	if (!chip->get || !chip->direction_input) {
-		pr_warn("%s: missing get() or direction_input() operations\n",
-			__func__);
-		return -EIO;
-	}
-
 	spin_lock_irqsave(&gpio_lock, flags);
 
+	chip = desc->chip;
+	if (!chip || !chip->get || !chip->direction_input)
+		goto fail;
 	status = gpio_ensure_requested(desc);
 	if (status < 0)
 		goto fail;
@@ -1770,7 +1779,7 @@ static int gpiod_direction_output(struct gpio_desc *desc, int value)
 	int			status = -EINVAL;
 	int offset;
 
-	if (!desc || !desc->chip) {
+	if (!desc) {
 		pr_warn("%s: invalid GPIO\n", __func__);
 		return -EINVAL;
 	}
@@ -1783,15 +1792,11 @@ static int gpiod_direction_output(struct gpio_desc *desc, int value)
 	if (!value && test_bit(FLAG_OPEN_SOURCE,  &desc->flags))
 		return gpiod_direction_input(desc);
 
-	chip = desc->chip;
-	if (!chip->set || !chip->direction_output) {
-		pr_warn("%s: missing set() or direction_output() operations\n",
-			__func__);
-		return -EIO;
-	}
-
 	spin_lock_irqsave(&gpio_lock, flags);
 
+	chip = desc->chip;
+	if (!chip || !chip->set || !chip->direction_output)
+		goto fail;
 	status = gpio_ensure_requested(desc);
 	if (status < 0)
 		goto fail;
@@ -1840,9 +1845,6 @@ EXPORT_SYMBOL_GPL(gpio_direction_output);
  * gpio_set_debounce - sets @debounce time for a @gpio
  * @gpio: the gpio to set debounce time
  * @debounce: debounce time is microseconds
- *
- * returns -ENOTSUPP if the controller does not support setting
- * debounce.
  */
 static int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce)
 {
@@ -1851,19 +1853,16 @@ static int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce)
 	int			status = -EINVAL;
 	int			offset;
 
-	if (!desc || !desc->chip) {
+	if (!desc) {
 		pr_warn("%s: invalid GPIO\n", __func__);
 		return -EINVAL;
 	}
 
-	chip = desc->chip;
-	if (!chip->set || !chip->set_debounce) {
-		pr_debug("%s: missing set() or set_debounce() operations\n",
-			__func__);
-		return -ENOTSUPP;
-	}
-
 	spin_lock_irqsave(&gpio_lock, flags);
+
+	chip = desc->chip;
+	if (!chip || !chip->set || !chip->set_debounce)
+		goto fail;
 
 	status = gpio_ensure_requested(desc);
 	if (status < 0)
@@ -2083,6 +2082,61 @@ int __gpio_to_irq(unsigned gpio)
 }
 EXPORT_SYMBOL_GPL(__gpio_to_irq);
 
+/**
+ * gpiod_lock_as_irq() - lock a GPIO to be used as IRQ
+ * @gpio: the GPIO line to lock as used for IRQ
+ *
+ * This is used directly by GPIO drivers that want to lock down
+ * a certain GPIO line to be used as IRQs, for example in the
+ * .to_irq() callback of their gpio_chip, or in the .irq_enable()
+ * of its irq_chip implementation if the GPIO is known from that
+ * code.
+ */
+int gpiod_lock_as_irq(struct gpio_desc *desc)
+{
+	if (!desc)
+		return -EINVAL;
+
+	if (test_bit(FLAG_IS_OUT, &desc->flags)) {
+		gpiod_err(desc,
+			  "%s: tried to flag a GPIO set as output for IRQ\n",
+			  __func__);
+		return -EIO;
+	}
+
+	set_bit(FLAG_USED_AS_IRQ, &desc->flags);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(gpiod_lock_as_irq);
+
+int gpio_lock_as_irq(struct gpio_chip *chip, unsigned int offset)
+{
+	return gpiod_lock_as_irq(gpiochip_offset_to_desc(chip, offset));
+}
+EXPORT_SYMBOL_GPL(gpio_lock_as_irq);
+
+/**
+ * gpiod_unlock_as_irq() - unlock a GPIO used as IRQ
+ * @gpio: the GPIO line to unlock from IRQ usage
+ *
+ * This is used directly by GPIO drivers that want to indicate
+ * that a certain GPIO is no longer used exclusively for IRQ.
+ */
+void gpiod_unlock_as_irq(struct gpio_desc *desc)
+{
+	if (!desc)
+		return;
+
+	clear_bit(FLAG_USED_AS_IRQ, &desc->flags);
+}
+EXPORT_SYMBOL_GPL(gpiod_unlock_as_irq);
+
+void gpio_unlock_as_irq(struct gpio_chip *chip, unsigned int offset)
+{
+	return gpiod_unlock_as_irq(gpiochip_offset_to_desc(chip, offset));
+}
+EXPORT_SYMBOL_GPL(gpio_unlock_as_irq);
+
 
 /* There's no value in making it easy to inline GPIO calls that may sleep.
  * Common examples include ones connected to I2C or SPI chips.
@@ -2132,78 +2186,6 @@ void gpio_set_value_cansleep(unsigned gpio, int value)
 	return gpiod_set_value_cansleep(gpio_to_desc(gpio), value);
 }
 EXPORT_SYMBOL_GPL(gpio_set_value_cansleep);
-
-#ifdef CONFIG_X86_PUMA6
-/*  Some gpio pin supports multi function usage, the following two functions are used to configure 
- *  GPIO mux register.
- */
-
-int gpio_get_multi_function(unsigned gpio)
-{
-        struct gpio_chip        *chip;
-
-        chip = gpio_to_chip(0);
-        return chip->get_multi_function ? chip->get_multi_function(chip, gpio) : -1;
-}
-EXPORT_SYMBOL_GPL(gpio_get_multi_function);
-
-int gpio_set_multi_function(unsigned gpio, int value)
-{
-        struct gpio_chip        *chip;
-
-        chip = gpio_to_chip(0);
-        return chip->set_multi_function ? chip->set_multi_function(chip, gpio, value) : -1;
-}
-EXPORT_SYMBOL_GPL(gpio_set_multi_function);
-
-struct gpio_irq_internal{
-  unsigned int gpio;
-  unsigned int irq;
-  void (*handler)(void *data);
-  void *data;
- };
-
-static irqreturn_t gpio_shim_irq_handler(int irq, void *data)
-{
-        struct gpio_irq_internal *internal = (struct gpio_irq_internal *)data;
-        internal->handler(internal->data);
-        return IRQ_HANDLED;
-}
-
-gpio_irq_handle  gpio_request_irq(unsigned gpio, void (*func)(void *data), unsigned long flags, const char *name, void *data)
-{
-        unsigned int irq;
-        struct gpio_irq_internal *internal;
-
-        internal = kzalloc(sizeof(*internal), GFP_KERNEL);
-        if (NULL == internal)
-                return NULL;
-        irq = gpio_to_irq(gpio);
-        internal->gpio = gpio;
-        internal->irq = irq;
-        internal->handler = func;
-        internal->data = data;
-
-        if (request_irq(irq, gpio_shim_irq_handler, flags, name, internal)) {
-                memset(internal, 0, sizeof(*internal));
-                kfree(internal);
-                return NULL;
-        }
-        return (gpio_irq_handle)internal;
-}
-EXPORT_SYMBOL_GPL(gpio_request_irq);
-
-int gpio_free_irq(gpio_irq_handle handle, void *data)
-{
-        struct gpio_irq_internal *internal = (struct gpio_irq_internal *)handle;
-
-        free_irq(internal->irq, internal);
-        memset(internal, 0, sizeof(*internal));
-        kfree(internal);
-        return 0;
-}
-EXPORT_SYMBOL_GPL(gpio_free_irq);
-#endif
 
 #ifdef CONFIG_DEBUG_FS
 

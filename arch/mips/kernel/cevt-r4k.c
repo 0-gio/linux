@@ -45,7 +45,7 @@ void mips_set_clock_mode(enum clock_event_mode mode,
 }
 
 DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
-int cp0_timer_irq_installed;
+DEFINE_PER_CPU(int, cp0_timer_irq_installed);
 
 #ifndef CONFIG_MIPS_MT_SMTC
 irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
@@ -171,7 +171,7 @@ int c0_compare_int_usable(void)
 }
 
 #ifndef CONFIG_MIPS_MT_SMTC
-int r4k_clockevent_init(void)
+int __cpuinit r4k_clockevent_init(void)
 {
 	unsigned int cpu = smp_processor_id();
 	struct clock_event_device *cd;
@@ -195,8 +195,8 @@ int r4k_clockevent_init(void)
 	cd = &per_cpu(mips_clockevent_device, cpu);
 
 	cd->name		= "MIPS";
-	cd->features		= CLOCK_EVT_FEAT_ONESHOT;
-
+    cd->features		= CLOCK_EVT_FEAT_ONESHOT;
+				  
 	clockevent_set_clock(cd, mips_hpt_frequency);
 
 	/* Calculate the min / max delta */
@@ -215,10 +215,10 @@ int r4k_clockevent_init(void)
 #endif
 	clockevents_register_device(cd);
 
-	if (cp0_timer_irq_installed)
+	if (per_cpu(cp0_timer_irq_installed, cpu))
 		return 0;
 
-	cp0_timer_irq_installed = 1;
+	per_cpu(cp0_timer_irq_installed,cpu) = 1;
 
 	setup_irq(irq, &c0_compare_irqaction);
 

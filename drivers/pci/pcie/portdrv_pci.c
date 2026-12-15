@@ -67,11 +67,7 @@ void pcie_clear_root_pme_status(struct pci_dev *dev)
 	pcie_capability_set_dword(dev, PCI_EXP_RTSTA, PCI_EXP_RTSTA_PME);
 }
 
-#ifdef CONFIG_X86_PUMA6
-int pcie_portdrv_restore_config(struct pci_dev *dev)
-#else
 static int pcie_portdrv_restore_config(struct pci_dev *dev)
-#endif
 {
 	int retval;
 
@@ -158,13 +154,8 @@ static int pcie_port_runtime_idle(struct device *dev)
 	 */
 	pci_walk_bus(pdev->subordinate, pci_dev_pme_poll, &pme_poll);
 	/* Delay for a short while to prevent too frequent suspend/resume */
-	if (atomic_read(&dev->power.usage_count) > 0) {
-		if (!pme_poll)
-			pm_schedule_suspend(dev, 10);
-	}
-	else{
+	if (!pme_poll)
 		pm_schedule_suspend(dev, 10);
-	}
 	return -EBUSY;
 }
 #else
@@ -225,14 +216,12 @@ static int pcie_portdrv_probe(struct pci_dev *dev,
 	 * D3cold may not work properly on some PCIe port, so disable
 	 * it by default.
 	 */
-	dev->d3cold_allowed = true;
-	pm_runtime_put_noidle(&dev->dev);
+	dev->d3cold_allowed = false;
 	return 0;
 }
 
 static void pcie_portdrv_remove(struct pci_dev *dev)
 {
-	pm_runtime_get_noresume(&dev->dev);
 	pcie_port_device_remove(dev);
 }
 

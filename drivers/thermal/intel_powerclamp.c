@@ -426,6 +426,7 @@ static int clamp_thread(void *arg)
 		 * allowed. thus jiffies are updated properly.
 		 */
 		preempt_disable();
+		tick_nohz_idle_enter();
 		/* mwait until target jiffies is reached */
 		while (time_before(jiffies, target_jiffies)) {
 			unsigned long ecx = 1;
@@ -437,16 +438,13 @@ static int clamp_thread(void *arg)
 			 */
 			local_touch_nmi();
 			stop_critical_timings();
-#ifdef CONFIG_X86_PUMA6
 			__monitor((void *)&current_thread_info()->flags, 0, 0);
 			cpu_relax(); /* allow HT sibling to run */
 			__mwait(eax, ecx);
-#else
-			mwait_idle_with_hints(eax, ecx);
-#endif
 			start_critical_timings();
 			atomic_inc(&idle_wakeup_counter);
 		}
+		tick_nohz_idle_exit();
 		preempt_enable_no_resched();
 	}
 	del_timer_sync(&wakeup_timer);

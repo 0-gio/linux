@@ -109,9 +109,6 @@ static int sch_gpio_core_direction_out(struct gpio_chip *gc,
 		outb(curr_dirs & ~(1 << bit), gpio_ba + offset);
 
 	spin_unlock(&gpio_lock);
-#ifdef CONFIG_X86_PUMA6
-        sch_gpio_core_set(gc, gpio_num, val);
-#endif
 	return 0;
 }
 
@@ -209,7 +206,6 @@ static int sch_gpio_probe(struct platform_device *pdev)
 {
 	struct resource *res;
 	int err, id;
-	int gpio_base = 0;
 
 	id = pdev->id;
 	if (!id)
@@ -223,15 +219,12 @@ static int sch_gpio_probe(struct platform_device *pdev)
 		return -EBUSY;
 
 	gpio_ba = res->start;
-#ifdef CONFIG_X86_PUMA6
-        res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-        gpio_base = res->start;
-#endif
+
 	switch (id) {
 	case PCI_DEVICE_ID_INTEL_SCH_LPC:
-		sch_gpio_core.base = gpio_base;
+		sch_gpio_core.base = 0;
 		sch_gpio_core.ngpio = 10;
-		sch_gpio_resume.base = gpio_base + 10;
+		sch_gpio_resume.base = 10;
 		sch_gpio_resume.ngpio = 4;
 		/*
 		 * GPIO[6:0] enabled by default

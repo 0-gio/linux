@@ -425,8 +425,7 @@ static ssize_t pwm_enable_store(struct device *dev,
 	struct compal_data *data = dev_get_drvdata(dev);
 	long val;
 	int err;
-
-	err = kstrtol(buf, 10, &val);
+	err = strict_strtol(buf, 10, &val);
 	if (err)
 		return err;
 	if (val < 0)
@@ -464,8 +463,7 @@ static ssize_t pwm_store(struct device *dev, struct device_attribute *attr,
 	struct compal_data *data = dev_get_drvdata(dev);
 	long val;
 	int err;
-
-	err = kstrtol(buf, 10, &val);
+	err = strict_strtol(buf, 10, &val);
 	if (err)
 		return err;
 	if (val < 0 || val > 255)
@@ -1049,13 +1047,7 @@ static int compal_probe(struct platform_device *pdev)
 
 	/* Power supply */
 	initialize_power_supply_data(data);
-	err = power_supply_register(&compal_device->dev, &data->psy);
-	if (err < 0) {
-		hwmon_device_unregister(data->hwmon_dev);
-		sysfs_remove_group(&pdev->dev.kobj, &compal_attribute_group);
-		kfree(data);
-		return err;
-	}
+	power_supply_register(&compal_device->dev, &data->psy);
 
 	platform_set_drvdata(pdev, data);
 
@@ -1089,6 +1081,7 @@ static int compal_remove(struct platform_device *pdev)
 	hwmon_device_unregister(data->hwmon_dev);
 	power_supply_unregister(&data->psy);
 
+	platform_set_drvdata(pdev, NULL);
 	kfree(data);
 
 	sysfs_remove_group(&pdev->dev.kobj, &compal_attribute_group);

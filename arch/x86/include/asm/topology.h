@@ -106,7 +106,7 @@ static inline int numa_node_id(void)
  */
 #define numa_node_id numa_node_id
 
-static inline int early_cpu_to_node(int cpu __maybe_unused)
+static inline int early_cpu_to_node(int cpu)
 {
 	return 0;
 }
@@ -125,9 +125,12 @@ extern const struct cpumask *cpu_coregroup_mask(int cpu);
 #ifdef ENABLE_TOPO_DEFINES
 #define topology_core_cpumask(cpu)		(per_cpu(cpu_core_map, cpu))
 #define topology_thread_cpumask(cpu)		(per_cpu(cpu_sibling_map, cpu))
+
+/* indicates that pointers to the topology cpumask_t maps are valid */
+#define arch_provides_topology_pointers		yes
 #endif
 
-static inline void arch_fix_phys_package_id(int num __maybe_unused, u32 slot __maybe_unused)
+static inline void arch_fix_phys_package_id(int num, u32 slot)
 {
 }
 
@@ -144,11 +147,11 @@ void x86_pci_root_bus_resources(int bus, struct list_head *resources);
 extern int get_mp_bus_to_node(int busnum);
 extern void set_mp_bus_to_node(int busnum, int node);
 #else
-static inline int get_mp_bus_to_node(int busnum __maybe_unused)
+static inline int get_mp_bus_to_node(int busnum)
 {
 	return 0;
 }
-static inline void set_mp_bus_to_node(int busnum __maybe_unused, int node __maybe_unused)
+static inline void set_mp_bus_to_node(int busnum, int node)
 {
 }
 #endif

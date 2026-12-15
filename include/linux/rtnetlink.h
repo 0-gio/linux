@@ -4,7 +4,6 @@
 
 #include <linux/mutex.h>
 #include <linux/netdevice.h>
-#include <linux/wait.h>
 #include <uapi/linux/rtnetlink.h>
 
 extern int rtnetlink_send(struct sk_buff *skb, struct net *net, u32 pid, u32 group, int echo);
@@ -18,15 +17,20 @@ extern int rtnl_put_cacheinfo(struct sk_buff *skb, struct dst_entry *dst,
 
 extern void rtmsg_ifinfo(int type, struct net_device *dev, unsigned change);
 
+#if IS_ENABLED(CONFIG_AVM_RTNETLINK_ENHANCEMENT)
+extern void rtnl_offload_read_lock(void);
+extern void rtnl_offload_read_unlock(void);
+extern void rtnl_offload_write_lock(void);
+extern void rtnl_offload_write_unlock(void);
+extern void wait_for_link_to_offload_cpu(void);
+extern void (*wait_for_link_to_offload_cpu_hook)(void);
+#endif
+
 /* RTNL is used as a global lock for all changes to network configuration  */
 extern void rtnl_lock(void);
 extern void rtnl_unlock(void);
 extern int rtnl_trylock(void);
 extern int rtnl_is_locked(void);
-
-extern wait_queue_head_t netdev_unregistering_wq;
-extern struct mutex net_mutex;
-
 #ifdef CONFIG_PROVE_LOCKING
 extern int lockdep_rtnl_is_held(void);
 #endif /* #ifdef CONFIG_PROVE_LOCKING */

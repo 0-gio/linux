@@ -134,7 +134,6 @@ struct regulation_constraints {
 	unsigned always_on:1;	/* regulator never off when system is on */
 	unsigned boot_on:1;	/* bootloader/firmware enabled regulator */
 	unsigned apply_uV:1;	/* apply uV constraint if min == max */
-	unsigned ramp_disable:1; /* disable ramp delay */
 };
 
 /**
@@ -194,6 +193,7 @@ int regulator_suspend_finish(void);
 #ifdef CONFIG_REGULATOR
 void regulator_has_full_constraints(void);
 void regulator_use_dummy_regulator(void);
+void regulator_suppress_info_printing(void);
 #else
 static inline void regulator_has_full_constraints(void)
 {
@@ -201,6 +201,10 @@ static inline void regulator_has_full_constraints(void)
 
 static inline void regulator_use_dummy_regulator(void)
 {
+}
+
+static inline void regulator_suppress_info_printing(void)
+{              
 }
 #endif
 

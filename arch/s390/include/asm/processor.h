@@ -94,15 +94,7 @@ struct thread_struct {
 #endif
 };
 
-/* Flag to disable transactions. */
-#define PER_FLAG_NO_TE			1UL
-/* Flag to enable random transaction aborts. */
-#define PER_FLAG_TE_ABORT_RAND		2UL
-/* Flag to specify random transaction abort mode:
- * - abort each transaction at a random instruction before TEND if set.
- * - abort random transactions at a random instruction if cleared.
- */
-#define PER_FLAG_TE_ABORT_RAND_TEND	4UL
+#define PER_FLAG_NO_TE		1UL	/* Flag to disable transactions. */
 
 typedef struct thread_struct thread_struct;
 
@@ -198,8 +190,6 @@ static inline void cpu_relax(void)
 		asm volatile("diag 0,0,68");
 	barrier();
 }
-
-#define arch_mutex_cpu_relax()  barrier()
 
 static inline void psw_set_key(unsigned int key)
 {

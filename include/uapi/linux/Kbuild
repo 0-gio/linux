@@ -62,7 +62,6 @@ header-y += auxvec.h
 header-y += ax25.h
 header-y += b1lli.h
 header-y += baycom.h
-header-y += bcm933xx_hcs.h
 header-y += bfs_fs.h
 header-y += binfmts.h
 header-y += blkpg.h
@@ -227,7 +226,6 @@ header-y += kvm_para.h
 endif
 
 header-y += l2tp.h
-header-y += libc-compat.h
 header-y += limits.h
 header-y += llc.h
 header-y += loop.h
@@ -284,7 +282,6 @@ header-y += nfs_mount.h
 header-y += nfsacl.h
 header-y += nl80211.h
 header-y += nubus.h
-header-y += nvme.h
 header-y += nvram.h
 header-y += omap3isp.h
 header-y += omapfb.h
@@ -425,24 +422,44 @@ header-y += xattr.h
 header-y += xfrm.h
 header-y += hw_breakpoint.h
 
-avm_labile_headers += avm_dect_api.h
-avm_labile_headers += avm_event.h
-avm_labile_headers += avm_kernel_config.h
-avm_labile_headers += avm_led_event.h
-avm_labile_headers += avm_net_trace_ioctl.h
-avm_labile_headers += avm_power.h
-avm_labile_headers += capi_oslib.h
-avm_labile_headers += capidef.h
-avm_labile_headers += codec_dsp.h
-avm_labile_headers += dio_fpapi.h
-avm_labile_headers += import_rtp.h
-avm_labile_headers += new_capi.h
-avm_labile_headers += primitiv.h
-avm_labile_headers += rprot_nettty.h
-avm_labile_headers += tffs.h
-avm_labile_headers += ulpcmlink.h
-avm_labile_headers += zugriff.h
+header-y += ar7wdt.h
+header-y += autoconf.h
+header-y += avm_debug.h
+header-y += avm_event.h
+header-y += avm_hw_config.h
+header-y += avm_kernel_config.h
+header-y += avm_led_event.h
+header-y += avm_net_trace.h
+header-y += avm_net_trace_ioctl.h
+header-y += avm_pa.h
+header-y += avm_pa_hw.h
+header-y += avm_pa_ifx_multiplexer.h
+header-y += avm_power.h
+header-y += avm_proc.h
+header-y += avm_profile.h
+header-y += avmnet.h
+header-y += capi_codec.h
+header-y += capi_oslib.h
+header-y += capidef.h
+header-y += codec_dsp.h
+header-y += import_rtp.h
+header-y += kconfig.h
+header-y += new_capi.h
+header-y += pcmlink_audio.h
+header-y += pcmlink_ul.h
+header-y += pcmroute.h
+header-y += rtp_fastpath.h
+header-y += simple_proc.h
+header-y += tffs.h
+header-y += zugriff.h
 
+# avm_labile_headers contains header files that might not exist
+avm_labile_headers += rprot_nettty.h
+avm_labile_headers += ulpcmlink.h
+avm_labile_headers += avm_dect_api.h
+avm_labile_headers += avm_pa_intern.h
+avm_labile_headers += dio_fpapi.h
+avm_labile_headers += primitiv.h
 
 # Check existence of avm_labile_headers ('wildcard' functions requires complete
 # path, 'header-y' forbids absolute path names).
@@ -451,4 +468,3 @@ header-y += $(patsubst $(srctree)/include/uapi/linux/%,%,\
    $(addprefix $(srctree)/include/uapi/linux/,\
     $(avm_labile_headers))))
 
--include $(srctree)/avm/make/generated/uapi-compat-headers.make

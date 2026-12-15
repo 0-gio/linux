@@ -134,7 +134,7 @@ static void mtd_blktrans_work(struct work_struct *work)
 	int background_done = 0;
 
 	spin_lock_irq(rq->queue_lock);
-        /** FIXME: may be a potential issue **/
+
 	while (1) {
 		int res;
 
@@ -425,7 +425,6 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 	}
 
 	gd->queue = new->rq;
-        sema_init(&new->thread_sem, 1);
 
 	/* Create processing workqueue */
 	new->wq = alloc_workqueue("%s%d", 0, 0,

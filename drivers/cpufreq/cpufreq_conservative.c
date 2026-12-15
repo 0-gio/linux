@@ -22,6 +22,7 @@
 #define MAX_SAMPLING_DOWN_FACTOR		(10)
 
 static DEFINE_PER_CPU(struct cs_cpu_dbs_info_s, cs_cpu_dbs_info);
+static DEFINE_PER_CPU(unsigned int, cpufreq_stat_stepdown);
 
 static inline unsigned int get_freq_target(struct cs_dbs_tuners *cs_tuners,
 					   struct cpufreq_policy *policy)
@@ -50,6 +51,23 @@ static void cs_check_cpu(int cpu, unsigned int load)
 	struct cpufreq_policy *policy = dbs_info->cdbs.cur_policy;
 	struct dbs_data *dbs_data = policy->governor_data;
 	struct cs_dbs_tuners *cs_tuners = dbs_data->tuners;
+	
+	
+	//notify of no change so cpufreq stats can continuously measure
+	//statistics even when frequency does not change
+    struct cpufreq_freqs freqs;
+    freqs.cpu=cpu;
+    freqs.old=policy->cur;
+    freqs.new=policy->cur;
+    
+    //however only do this every tenth time
+    if( per_cpu(cpufreq_stat_stepdown, cpu) < 9 ) {
+        per_cpu(cpufreq_stat_stepdown, cpu)++;
+    } else {
+        per_cpu(cpufreq_stat_stepdown, cpu)=0;
+        cpufreq_notify_transition(policy, &freqs, CPUFREQ_NOCHANGE);
+    }
+    
 
 	/*
 	 * break out if we 'cannot' reduce the speed as the user might
@@ -68,6 +86,9 @@ static void cs_check_cpu(int cpu, unsigned int load)
 
 		dbs_info->requested_freq += get_freq_target(cs_tuners, policy);
 
+		if (dbs_info->requested_freq > policy->max)
+			dbs_info->requested_freq = policy->max;
+
 		__cpufreq_driver_target(policy, dbs_info->requested_freq,
 			CPUFREQ_RELATION_H);
 		return;
@@ -80,13 +101,18 @@ static void cs_check_cpu(int cpu, unsigned int load)
 
 	/* Check for frequency decrease */
 	if (load < cs_tuners->down_threshold) {
+		unsigned int freq_target;
 		/*
 		 * if we cannot reduce the frequency anymore, break out early
 		 */
 		if (policy->cur == policy->min)
 			return;
 
-		dbs_info->requested_freq -= get_freq_target(cs_tuners, policy);
+		freq_target = get_freq_target(cs_tuners, policy);
+		if (dbs_info->requested_freq > freq_target)
+			dbs_info->requested_freq -= freq_target;
+		else
+			dbs_info->requested_freq = policy->min;
 
 		__cpufreq_driver_target(policy, dbs_info->requested_freq,
 				CPUFREQ_RELATION_L);
@@ -378,6 +404,11 @@ struct cpufreq_governor cpufreq_gov_conservative = {
 
 static int __init cpufreq_gov_dbs_init(void)
 {
+
+	unsigned int cpu;
+	for_each_online_cpu(cpu) {
+	    per_cpu(cpufreq_stat_stepdown, cpu) = 0;
+	}
 	return cpufreq_register_governor(&cpufreq_gov_conservative);
 }
 

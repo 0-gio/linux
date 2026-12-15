@@ -1,6 +1,7 @@
 #if !defined(__AVM_NET_CFG_ATHEROS_HW219)
 #define __AVM_NET_CFG_ATHEROS_HW219
 
+#include <linux/kernel.h>
 #include <avmnet_module.h>
 #include <avmnet_config.h>
 #include "../switch/atheros/atheros_mac.h"
@@ -40,6 +41,11 @@ avmnet_device_t avmnet_hw219_avm_device_0 ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_CONFIG_FLAG_SWITCH_WAN | AVMNET_DEVICE_FLAG_NO_MCFW,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_athr_rmon_cnt,
+                        },
 };
 
 avmnet_device_t avmnet_hw219_avm_device_1 ____cacheline_aligned =
@@ -56,11 +62,16 @@ avmnet_device_t avmnet_hw219_avm_device_1 ____cacheline_aligned =
                           .ndo_start_xmit       = athr_gmac_hard_start
                         },
    .mac_module        = &hw219_gmac1,
-   .vlanID            = 2, // GMAC1, SW MAC 1
+   .vlanID            = 2, // GMAC1, SW MAC 2
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_ar8326_rmon_cnt,
+                        },
 };
 
 avmnet_device_t avmnet_hw219_avm_device_2 ____cacheline_aligned =
@@ -82,6 +93,11 @@ avmnet_device_t avmnet_hw219_avm_device_2 ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_ar8326_rmon_cnt,
+                        },
 };
 
 avmnet_device_t avmnet_hw219_avm_device_3 ____cacheline_aligned =
@@ -103,6 +119,11 @@ avmnet_device_t avmnet_hw219_avm_device_3 ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_ar8326_rmon_cnt,
+                        },
 };
 
     /*------------------------------------------------------------------------------*\
@@ -130,6 +151,11 @@ avmnet_device_t avmnet_hw219_avm_device_4 ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .etht_stat         = {
+                            DEFAULT_HW_STATS,
+                            DEFAULT_NETDEV_STATS,
+                            .gather_hw_stats = create_ar8326_rmon_cnt,
+                        },
 };
 
 

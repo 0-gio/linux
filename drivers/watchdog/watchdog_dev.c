@@ -44,20 +44,10 @@
 
 #include "watchdog_core.h"
 
-#if !IS_ENABLED(CONFIG_AVM_WATCHDOG)
 /* the dev_t structure to store the dynamically allocated watchdog devices */
 static dev_t watchdog_devt;
-#endif
 /* the watchdog device behind /dev/watchdog */
 static struct watchdog_device *old_wdd;
-
-#if IS_ENABLED(CONFIG_AVM_WATCHDOG_SHIM_SUPPORT)
-#  define WATCHDOG_SHIM_API
-#  define EXPORT_WATCHDOG_SHIM_SYMBOL(symbol) EXPORT_SYMBOL(symbol)
-#else
-#  define WATCHDOG_SHIM_API static
-#  define EXPORT_WATCHDOG_SHIM_SYMBOL(symbol)
-#endif
 
 /*
  *	watchdog_ping: ping the watchdog.
@@ -69,8 +59,7 @@ static struct watchdog_device *old_wdd;
  *	We only ping when the watchdog device is running.
  */
 
-static
-int watchdog_ping(struct watchdog_device *wddev)
+static int watchdog_ping(struct watchdog_device *wddev)
 {
 	int err = 0;
 
@@ -103,8 +92,7 @@ out_ping:
  *	failure.
  */
 
-WATCHDOG_SHIM_API
-int watchdog_start(struct watchdog_device *wddev)
+static int watchdog_start(struct watchdog_device *wddev)
 {
 	int err = 0;
 
@@ -126,7 +114,6 @@ out_start:
 	mutex_unlock(&wddev->lock);
 	return err;
 }
-EXPORT_WATCHDOG_SHIM_SYMBOL(watchdog_start);
 
 /*
  *	watchdog_stop: wrapper to stop the watchdog.
@@ -138,8 +125,7 @@ EXPORT_WATCHDOG_SHIM_SYMBOL(watchdog_start);
  *	If the 'nowayout' feature was set, the watchdog cannot be stopped.
  */
 
-WATCHDOG_SHIM_API
-int watchdog_stop(struct watchdog_device *wddev)
+static int watchdog_stop(struct watchdog_device *wddev)
 {
 	int err = 0;
 
@@ -167,7 +153,6 @@ out_stop:
 	mutex_unlock(&wddev->lock);
 	return err;
 }
-EXPORT_WATCHDOG_SHIM_SYMBOL(watchdog_stop);
 
 /*
  *	watchdog_get_status: wrapper to get the watchdog status
@@ -224,9 +209,6 @@ static int watchdog_set_timeout(struct watchdog_device *wddev,
 		err = -ENODEV;
 		goto out_timeout;
 	}
-
-	WARN(wddev->ops->avm_hw_ping,
-			"watchdog: Setting timeout to %u seconds\n", timeout);
 
 	err = wddev->ops->set_timeout(wddev, timeout);
 
@@ -487,10 +469,8 @@ static int watchdog_release(struct inode *inode, struct file *file)
 	 * or if WDIOF_MAGICCLOSE is not set. If nowayout was set then
 	 * watchdog_stop will fail.
 	 */
-	if (!test_bit(WDOG_ACTIVE, &wdd->status))
-		err = 0;
-	else if (test_and_clear_bit(WDOG_ALLOW_RELEASE, &wdd->status) ||
-		 !(wdd->info->options & WDIOF_MAGICCLOSE))
+	if (test_and_clear_bit(WDOG_ALLOW_RELEASE, &wdd->status) ||
+	    !(wdd->info->options & WDIOF_MAGICCLOSE))
 		err = watchdog_stop(wdd);
 
 	/* If the watchdog was not stopped, send a keepalive ping */
@@ -523,7 +503,6 @@ static const struct file_operations watchdog_fops = {
 	.release	= watchdog_release,
 };
 
-#if !IS_ENABLED(CONFIG_AVM_WATCHDOG)
 static struct miscdevice watchdog_miscdev = {
 	.minor		= WATCHDOG_MINOR,
 	.name		= "watchdog",
@@ -621,27 +600,3 @@ void __exit watchdog_dev_exit(void)
 {
 	unregister_chrdev_region(watchdog_devt, MAX_DOGS);
 }
-
-#else /* if CONFIG_AVM_WATCHDOG */
-
-int watchdog_dev_register(struct watchdog_device *watchdog)
-{
-	pr_info("AVM driver enabled, not creating device file for %s\n",
-			watchdog->info->identity);
-
-	return 0;
-}
-
-int watchdog_dev_unregister(struct watchdog_device *watchdog)
-{
-	return 0;
-}
-
-int __init watchdog_dev_init(void)
-{
-	return 0;
-}
-
-void __exit watchdog_dev_exit(void)
-{ }
-#endif

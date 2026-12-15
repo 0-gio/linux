@@ -16,11 +16,6 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 */
-/*
- * Includes Intel Corporation's changes dated: 2019.
- * Changed portions - Copyright 2019, Intel Corporation.
- */
-
 #include <linux/export.h>
 #include <linux/moduleloader.h>
 #include <linux/ftrace_event.h>
@@ -68,6 +63,12 @@
 #include <linux/fips.h>
 #include <uapi/linux/module.h>
 #include "module-internal.h"
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_LANTIQ)
+#include <asm/yield_context.h>        /*--- nur Lantiq ! ---*/
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/ 
+#if defined(CONFIG_BUG_EXTRA_INFO)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/module.h>
@@ -141,7 +142,6 @@ static int param_set_bool_enable_only(const char *val,
 }
 
 static const struct kernel_param_ops param_ops_bool_enable_only = {
-	.flags = KERNEL_PARAM_FL_NOARG,
 	.set = param_set_bool_enable_only,
 	.get = param_get_bool,
 };
@@ -464,7 +464,7 @@ const struct kernel_symbol *find_symbol(const char *name,
 EXPORT_SYMBOL_GPL(find_symbol);
 
 /* Search for module by name: must hold module_mutex. */
-static struct module *find_module_all(const char *name, size_t len,
+static struct module *find_module_all(const char *name,
 				      bool even_unformed)
 {
 	struct module *mod;
@@ -472,7 +472,7 @@ static struct module *find_module_all(const char *name, size_t len,
 	list_for_each_entry(mod, &modules, list) {
 		if (!even_unformed && mod->state == MODULE_STATE_UNFORMED)
 			continue;
-		if (strlen(mod->name) == len && !memcmp(mod->name, name, len))
+		if (strcmp(mod->name, name) == 0)
 			return mod;
 	}
 	return NULL;
@@ -480,7 +480,7 @@ static struct module *find_module_all(const char *name, size_t len,
 
 struct module *find_module(const char *name)
 {
-	return find_module_all(name, strlen(name), false);
+	return find_module_all(name, false);
 }
 EXPORT_SYMBOL_GPL(find_module);
 
@@ -491,28 +491,23 @@ static inline void __percpu *mod_percpu(struct module *mod)
 	return mod->percpu;
 }
 
-static int percpu_modalloc(struct module *mod, struct load_info *info)
+static int percpu_modalloc(struct module *mod,
+			   unsigned long size, unsigned long align)
 {
-	Elf_Shdr *pcpusec = &info->sechdrs[info->index.pcpu];
-	unsigned long align = pcpusec->sh_addralign;
-
-	if (!pcpusec->sh_size)
-		return 0;
-
 	if (align > PAGE_SIZE) {
 		printk(KERN_WARNING "%s: per-cpu alignment %li > %li\n",
 		       mod->name, align, PAGE_SIZE);
 		align = PAGE_SIZE;
 	}
 
-	mod->percpu = __alloc_reserved_percpu(pcpusec->sh_size, align);
+	mod->percpu = __alloc_reserved_percpu(size, align);
 	if (!mod->percpu) {
 		printk(KERN_WARNING
 		       "%s: Could not allocate %lu bytes percpu data\n",
-		       mod->name, (unsigned long)pcpusec->sh_size);
+		       mod->name, size);
 		return -ENOMEM;
 	}
-	mod->percpu_size = pcpusec->sh_size;
+	mod->percpu_size = size;
 	return 0;
 }
 
@@ -577,12 +572,10 @@ static inline void __percpu *mod_percpu(struct module *mod)
 {
 	return NULL;
 }
-static int percpu_modalloc(struct module *mod, struct load_info *info)
+static inline int percpu_modalloc(struct module *mod,
+				  unsigned long size, unsigned long align)
 {
-	/* UP modules shouldn't have this section: ENOMEM isn't quite right */
-	if (info->sechdrs[info->index.pcpu].sh_size != 0)
-		return -ENOMEM;
-	return 0;
+	return -ENOMEM;
 }
 static inline void percpu_modfree(struct module *mod)
 {
@@ -612,7 +605,7 @@ static void setup_modinfo_##field(struct module *mod, const char *s)  \
 static ssize_t show_modinfo_##field(struct module_attribute *mattr,   \
 			struct module_kobject *mk, char *buffer)      \
 {                                                                     \
-	return scnprintf(buffer, PAGE_SIZE, "%s\n", mk->mod->field);  \
+	return sprintf(buffer, "%s\n", mk->mod->field);               \
 }                                                                     \
 static int modinfo_##field##_exists(struct module *mod)               \
 {                                                                     \
@@ -635,6 +628,12 @@ MODINFO_ATTR(version);
 MODINFO_ATTR(srcversion);
 
 static char last_unloaded_module[MODULE_NAME_LEN+1];
+#if defined(CONFIG_AVM_ENHANCED)
+static unsigned long last_unloaded_module_jiffies;
+/*--- Berechnung bei ARCH_DMA_MINALIGN = 32 Byte korrekt, solange size <= 128 Byte ---*/
+#define MY_ALIGN_BIT  (ffs(ARCH_DMA_MINALIGN) - 1)
+#define SLAB_ORG_SIZE(size) (((((size-1) >> MY_ALIGN_BIT)  + 1) << MY_ALIGN_BIT)) 
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #ifdef CONFIG_MODULE_UNLOAD
 
@@ -841,7 +840,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 {
 	struct module *mod;
 	char name[MODULE_NAME_LEN];
-	int ret, forced = 0;
+	int ret, forced = 0, status;
 
 	if (!capable(CAP_SYS_MODULE) || modules_disabled)
 		return -EPERM;
@@ -900,13 +899,19 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	/* Final destruction now no one is using it. */
 	if (mod->exit != NULL)
 		mod->exit();
-	blocking_notifier_call_chain(&module_notify_list,
-				     MODULE_STATE_GOING, mod);
+	status = blocking_notifier_call_chain(&module_notify_list, MODULE_STATE_GOING, mod);
+#if defined(CONFIG_AVM_ENHANCED)
+	if(status == NOTIFY_BAD) {
+		return -EBUSY;
+	}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	async_synchronize_full();
 
 	/* Store the name of the last unloaded module for diagnostic purposes */
 	strlcpy(last_unloaded_module, mod->name, sizeof(last_unloaded_module));
-
+#if defined(CONFIG_AVM_ENHANCED)
+    last_unloaded_module_jiffies = jiffies;
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	free_module(mod);
 	return 0;
 out:
@@ -1350,6 +1355,11 @@ struct module_sect_attrs
 {
 	struct attribute_group grp;
 	unsigned int nsections;
+#if defined(CONFIG_AVM_ENHANCED)
+    unsigned char *names_ptr;
+    unsigned int   names_size;
+    unsigned int   slab_names_size;
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	struct module_sect_attr attrs[0];
 };
 
@@ -1361,10 +1371,24 @@ static ssize_t module_sect_show(struct module_attribute *mattr,
 	return sprintf(buf, "0x%pK\n", (void *)sattr->address);
 }
 
+#if defined(CONFIG_AVM_ENHANCED)
+static unsigned int global_modulesymbol_namesize;
+static unsigned int global_modulesymbol_entries;
+static unsigned int global_modulesymbol_slabsize;
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 static void free_sect_attrs(struct module_sect_attrs *sect_attrs)
 {
 	unsigned int section;
 
+#if defined(CONFIG_AVM_ENHANCED)
+    if(sect_attrs->names_ptr) {
+        global_modulesymbol_namesize -= sect_attrs->names_size;
+        global_modulesymbol_entries  -= sect_attrs->nsections;
+        global_modulesymbol_slabsize -= sect_attrs->slab_names_size;
+        free_pages_exact(sect_attrs->names_ptr, sect_attrs->names_size);
+    } else
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	for (section = 0; section < sect_attrs->nsections; section++)
 		kfree(sect_attrs->attrs[section].name);
 	kfree(sect_attrs);
@@ -1376,11 +1400,25 @@ static void add_sect_attrs(struct module *mod, const struct load_info *info)
 	struct module_sect_attrs *sect_attrs;
 	struct module_sect_attr *sattr;
 	struct attribute **gattr;
-
+#if defined(CONFIG_AVM_ENHANCED)
+    unsigned int needed_size, sum_slab_names_size = 0, sum_names_size  = 0, name_size;
+    unsigned char *names_ptr = NULL;
+	/* Count loaded sections and allocate structures */
+	for (i = 0; i < info->hdr->e_shnum; i++) {
+		Elf_Shdr *sec = &info->sechdrs[i];
+		if (sect_empty(sec))
+			continue;
+        nloaded++;
+        name_size            = strlen(info->secstrings + sec->sh_name) + 1;
+        sum_names_size      += name_size;
+        sum_slab_names_size += SLAB_ORG_SIZE(name_size);
+    }
+#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	/* Count loaded sections and allocate structures */
 	for (i = 0; i < info->hdr->e_shnum; i++)
 		if (!sect_empty(&info->sechdrs[i]))
 			nloaded++;
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	size[0] = ALIGN(sizeof(*sect_attrs)
 			+ nloaded * sizeof(sect_attrs->attrs[0]),
 			sizeof(sect_attrs->grp.attrs[0]));
@@ -1392,6 +1430,21 @@ static void add_sect_attrs(struct module *mod, const struct load_info *info)
 	/* Setup section attributes. */
 	sect_attrs->grp.name = "sections";
 	sect_attrs->grp.attrs = (void *)sect_attrs + size[0];
+#if defined(CONFIG_AVM_ENHANCED)
+    needed_size = (sum_names_size + PAGE_SIZE - 1) & PAGE_MASK;
+    if(needed_size < sum_slab_names_size) {
+        names_ptr = alloc_pages_exact(needed_size, GFP_KERNEL | __GFP_ZERO);
+        if(names_ptr) {
+            sect_attrs->names_ptr         = names_ptr;
+            sect_attrs->names_size        = needed_size;
+            sect_attrs->slab_names_size   = sum_slab_names_size;
+            global_modulesymbol_namesize += needed_size;
+            global_modulesymbol_entries  += nloaded;
+            global_modulesymbol_slabsize += sum_slab_names_size;
+            /*--- printk(KERN_INFO"%s: symbols=%u size=%u(%u) saved-memory=%u byte\n", __func__, nloaded, needed_size, sum_names_size, sum_slab_names_size - needed_size); ---*/
+        }
+    }
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	sect_attrs->nsections = 0;
 	sattr = &sect_attrs->attrs[0];
@@ -1401,7 +1454,13 @@ static void add_sect_attrs(struct module *mod, const struct load_info *info)
 		if (sect_empty(sec))
 			continue;
 		sattr->address = sec->sh_addr;
-		sattr->name = kstrdup(info->secstrings + sec->sh_name,
+#if defined(CONFIG_AVM_ENHANCED)
+        if(names_ptr) {
+            sattr->name = names_ptr;
+            names_ptr += sprintf(names_ptr, "%s", info->secstrings + sec->sh_name) + 1;
+        } else 
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+            sattr->name = kstrdup(info->secstrings + sec->sh_name,
 					GFP_KERNEL);
 		if (sattr->name == NULL)
 			goto out;
@@ -1624,14 +1683,6 @@ static void module_remove_modinfo_attrs(struct module *mod)
 	kfree(mod->modinfo_attrs);
 }
 
-static void mod_kobject_put(struct module *mod)
-{
-	DECLARE_COMPLETION_ONSTACK(c);
-	mod->mkobj.kobj_completion = &c;
-	kobject_put(&mod->mkobj.kobj);
-	wait_for_completion(&c);
-}
-
 static int mod_sysfs_init(struct module *mod)
 {
 	int err;
@@ -1659,7 +1710,7 @@ static int mod_sysfs_init(struct module *mod)
 	err = kobject_init_and_add(&mod->mkobj.kobj, &module_ktype, NULL,
 				   "%s", mod->name);
 	if (err)
-		mod_kobject_put(mod);
+		kobject_put(&mod->mkobj.kobj);
 
 	/* delay uevent until full sysfs population */
 out:
@@ -1703,7 +1754,7 @@ out_unreg_param:
 out_unreg_holders:
 	kobject_put(mod->holders_dir);
 out_unreg:
-	mod_kobject_put(mod);
+	kobject_put(&mod->mkobj.kobj);
 out:
 	return err;
 }
@@ -1712,7 +1763,7 @@ static void mod_sysfs_fini(struct module *mod)
 {
 	remove_notes_attrs(mod);
 	remove_sect_attrs(mod);
-	mod_kobject_put(mod);
+	kobject_put(&mod->mkobj.kobj);
 }
 
 #else /* !CONFIG_SYSFS */
@@ -1876,10 +1927,13 @@ static void unset_module_core_ro_nx(struct module *mod) { }
 static void unset_module_init_ro_nx(struct module *mod) { }
 #endif
 
+#if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS)
+/*--- mbahr@avm.de: special case distingtion (kseg0/kseg1 vs virtual) free for mips ---*/
 void __weak module_free(struct module *mod, void *module_region)
 {
 	vfree(module_region);
 }
+#endif /*--- #if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS) ---*/
 
 void __weak module_arch_cleanup(struct module *mod)
 {
@@ -1924,9 +1978,9 @@ static void free_module(struct module *mod)
 	/* Free lock-classes: */
 	lockdep_free_key_range(mod->module_core, mod->core_size);
 
-#ifdef CONFIG_INTEL_DEBUG_MODULES
-	printk("unload module: %s\n", mod->name);
-#endif
+#if defined(CONFIG_BUG_EXTRA_INFO)
+    release_bug_debug_table(mod->name);
+#endif/*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 
 	/* Finally, free the core (containing the module structure) */
 	unset_module_core_ro_nx(mod);
@@ -2451,14 +2505,24 @@ static void dynamic_debug_remove(struct _ddebug *debug)
 		ddebug_remove_module(debug->modname);
 }
 
+#if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS)
 void * __weak module_alloc(unsigned long size)
 {
 	return vmalloc_exec(size);
 }
+#endif/*--- #if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS) ---*/
 
-static void *module_alloc_update_bounds(unsigned long size)
-{
-	void *ret = module_alloc(size);
+static void *module_alloc_update_bounds(unsigned long size, char *name 
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
+        , enum _module_alloc_type_ type
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+        ) {
+    void *ret;
+	ret = module_alloc(size 
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
+                       , name , type
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+            );
 
 	if (ret) {
 		mutex_lock(&module_mutex);
@@ -2471,6 +2535,10 @@ static void *module_alloc_update_bounds(unsigned long size)
 	}
 	return ret;
 }
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
+/*--- mbahr@avm.de: if we use KSEG0 it produce a kmemleak-warning: unknown object ???? ---*/
+#undef CONFIG_DEBUG_KMEMLEAK
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS) ---*/
 
 #ifdef CONFIG_DEBUG_KMEMLEAK
 static void kmemleak_load_module(const struct module *mod,
@@ -2480,7 +2548,6 @@ static void kmemleak_load_module(const struct module *mod,
 
 	/* only scan the sections containing data */
 	kmemleak_scan_area(mod, sizeof(struct module), GFP_KERNEL);
-
 	for (i = 1; i < info->hdr->e_shnum; i++) {
 		/* Scan all writable sections that's not executable */
 		if (!(info->sechdrs[i].sh_flags & SHF_ALLOC) ||
@@ -2589,20 +2656,21 @@ static int copy_module_from_user(const void __user *umod, unsigned long len,
 /* Sets info->hdr and info->len. */
 static int copy_module_from_fd(int fd, struct load_info *info)
 {
-	struct fd f = fdget(fd);
+	struct file *file;
 	int err;
 	struct kstat stat;
 	loff_t pos;
 	ssize_t bytes = 0;
 
-	if (!f.file)
+	file = fget(fd);
+	if (!file)
 		return -ENOEXEC;
 
-	err = security_kernel_module_from_file(f.file);
+	err = security_kernel_module_from_file(file);
 	if (err)
 		goto out;
 
-	err = vfs_getattr(&f.file->f_path, &stat);
+	err = vfs_getattr(&file->f_path, &stat);
 	if (err)
 		goto out;
 
@@ -2625,7 +2693,7 @@ static int copy_module_from_fd(int fd, struct load_info *info)
 
 	pos = 0;
 	while (pos < stat.size) {
-		bytes = kernel_read(f.file, pos, (char *)(info->hdr) + pos,
+		bytes = kernel_read(file, pos, (char *)(info->hdr) + pos,
 				    stat.size - pos);
 		if (bytes < 0) {
 			vfree(info->hdr);
@@ -2639,7 +2707,7 @@ static int copy_module_from_fd(int fd, struct load_info *info)
 	info->len = pos;
 
 out:
-	fdput(f);
+	fput(file);
 	return err;
 }
 
@@ -2854,13 +2922,19 @@ static int move_module(struct module *mod, struct load_info *info)
 	void *ptr;
 
 	/* Do the allocs. */
-	ptr = module_alloc_update_bounds(mod->core_size);
+	ptr = module_alloc_update_bounds(mod->core_size, mod->name 
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
+            , module_alloc_type_core
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS) ---*/
+            );
 	/*
 	 * The pointer to this block is stored in the module structure
 	 * which is inside the block. Just mark it as not being a
 	 * leak.
 	 */
+#ifdef CONFIG_DEBUG_KMEMLEAK
 	kmemleak_not_leak(ptr);
+#endif/*--- #ifdef CONFIG_DEBUG_KMEMLEAK ---*/
 	if (!ptr)
 		return -ENOMEM;
 
@@ -2868,14 +2942,20 @@ static int move_module(struct module *mod, struct load_info *info)
 	mod->module_core = ptr;
 
 	if (mod->init_size) {
-		ptr = module_alloc_update_bounds(mod->init_size);
+		ptr = module_alloc_update_bounds(mod->init_size, mod->name
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
+                , module_alloc_type_init
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS) ---*/
+                );
 		/*
 		 * The pointer to this block is stored in the module structure
 		 * which is inside the block. This block doesn't need to be
 		 * scanned as it contains data and code that will be freed
 		 * after the module is initialized.
 		 */
+#ifdef CONFIG_DEBUG_KMEMLEAK
 		kmemleak_ignore(ptr);
+#endif/*--- #ifdef CONFIG_DEBUG_KMEMLEAK ---*/
 		if (!ptr) {
 			module_free(mod, mod->module_core);
 			return -ENOMEM;
@@ -3018,6 +3098,16 @@ static struct module *layout_and_allocate(struct load_info *info, int flags)
 	return mod;
 }
 
+static int alloc_module_percpu(struct module *mod, struct load_info *info)
+{
+	Elf_Shdr *pcpusec = &info->sechdrs[info->index.pcpu];
+	if (!pcpusec->sh_size)
+		return 0;
+
+	/* We have a special allocation for this section. */
+	return percpu_modalloc(mod, pcpusec->sh_size, pcpusec->sh_addralign);
+}
+
 /* mod is no longer valid after this! */
 static void module_deallocate(struct module *mod, struct load_info *info)
 {
@@ -3056,7 +3146,7 @@ static bool finished_loading(const char *name)
 	bool ret;
 
 	mutex_lock(&module_mutex);
-	mod = find_module_all(name, strlen(name), true);
+	mod = find_module_all(name, true);
 	ret = !mod || mod->state == MODULE_STATE_LIVE
 		|| mod->state == MODULE_STATE_GOING;
 	mutex_unlock(&module_mutex);
@@ -3075,8 +3165,13 @@ static void do_mod_ctors(struct module *mod)
 #endif
 }
 
-/* This is where the real work happens */
-static int do_init_module(struct module *mod)
+/*
+ * This is where the real work happens.
+ *
+ * Keep it uninlined to provide a reliable breakpoint target, e.g. for the gdb
+ * helper command 'lx-symbols'.
+ */
+static noinline int do_init_module(struct module *mod)
 {
 	int ret = 0;
 
@@ -3085,6 +3180,21 @@ static int do_init_module(struct module *mod)
 	 * PF_USED_ASYNC.  async_schedule*() will set it.
 	 */
 	current->flags &= ~PF_USED_ASYNC;
+
+	blocking_notifier_call_chain(&module_notify_list,
+			MODULE_STATE_COMING, mod);
+
+	/* Set RO and NX regions for core */
+	set_section_ro_nx(mod->module_core,
+				mod->core_text_size,
+				mod->core_ro_size,
+				mod->core_size);
+
+	/* Set RO and NX regions for init */
+	set_section_ro_nx(mod->module_init,
+				mod->init_text_size,
+				mod->init_ro_size,
+				mod->init_size);
 
 	do_mod_ctors(mod);
 	/* Start the module */
@@ -3153,10 +3263,6 @@ static int do_init_module(struct module *mod)
 	mutex_unlock(&module_mutex);
 	wake_up_all(&module_wq);
 
-#ifdef CONFIG_INTEL_DEBUG_MODULES
-	printk("loaded module: %s 0x%p-0x%p\n", mod->name, mod->module_core, mod->module_core + mod->core_size);
-#endif
-
 	return 0;
 }
 
@@ -3182,8 +3288,7 @@ static int add_unformed_module(struct module *mod)
 
 again:
 	mutex_lock(&module_mutex);
-	old = find_module_all(mod->name, strlen(mod->name), true);
-	if (old != NULL) {
+	if ((old = find_module_all(mod->name, true)) != NULL) {
 		if (old->state == MODULE_STATE_COMING
 		    || old->state == MODULE_STATE_UNFORMED) {
 			/* Wait in case it fails to load. */
@@ -3220,42 +3325,29 @@ static int complete_formation(struct module *mod, struct load_info *info)
 	/* This relies on module_mutex for list integrity. */
 	module_bug_finalize(info->hdr, info->sechdrs, mod);
 
-	/* Set RO and NX regions for core */
-	set_section_ro_nx(mod->module_core,
-				mod->core_text_size,
-				mod->core_ro_size,
-				mod->core_size);
-
-	/* Set RO and NX regions for init */
-	set_section_ro_nx(mod->module_init,
-				mod->init_text_size,
-				mod->init_ro_size,
-				mod->init_size);
-
 	/* Mark state as coming so strong_try_module_get() ignores us,
 	 * but kallsyms etc. can see us. */
 	mod->state = MODULE_STATE_COMING;
-	mutex_unlock(&module_mutex);
-
-	blocking_notifier_call_chain(&module_notify_list,
-				     MODULE_STATE_COMING, mod);
-	return 0;
 
 out:
 	mutex_unlock(&module_mutex);
 	return err;
 }
+#if defined(CONFIG_BUG_EXTRA_INFO)
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void __register_module_bugtable(struct module *mod, struct load_info *info) {
+    struct bug_debug_table_entry *bug_info;
+    unsigned int num_bug_info;
+	bug_info = section_objs(info, "__bug_debug_table", 
+                                 sizeof(struct bug_debug_table_entry), &num_bug_info);
 
-static int unknown_module_param_cb(char *param, char *val, const char *modname)
-{
-	/* Check for magic 'dyndbg' arg */ 
-	int ret = ddebug_dyndbg_module_param_cb(param, val, modname);
-	if (ret != 0) {
-		printk(KERN_WARNING "%s: unknown parameter '%s' ignored\n",
-		       modname, param);
-	}
-	return 0;
+    /*--- printk(KERN_INFO"%s: %s: bug_info_start: %p num=%u\n", __func__, mod->name, bug_info, num_bug_info); ---*/
+    if(num_bug_info && bug_info) {
+        register_bug_debug_table(mod->name, (unsigned long)bug_info, (unsigned long)&bug_info[num_bug_info]);
+    }
 }
+#endif/*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 
 /* Allocate and load the module: note that size of section 0 is always
    zero, and we rely on this for optional sections. */
@@ -3297,7 +3389,7 @@ static int load_module(struct load_info *info, const char __user *uargs,
 #endif
 
 	/* To avoid stressing percpu allocator, do this once we're unique. */
-	err = percpu_modalloc(mod, info);
+	err = alloc_module_percpu(mod, info);
 	if (err)
 		goto unlink_mod;
 
@@ -3351,7 +3443,7 @@ static int load_module(struct load_info *info, const char __user *uargs,
 
 	/* Module is ready to execute: parsing args may do that. */
 	err = parse_args(mod->name, mod->args, mod->kp, mod->num_kp,
-			 -32768, 32767, unknown_module_param_cb);
+			 -32768, 32767, &ddebug_dyndbg_module_param_cb);
 	if (err < 0)
 		goto bug_cleanup;
 
@@ -3360,6 +3452,9 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	if (err < 0)
 		goto bug_cleanup;
 
+#if defined(CONFIG_BUG_EXTRA_INFO)
+    __register_module_bugtable(mod, info);
+#endif/*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
 	/* Get rid of temporary copy. */
 	free_copy(info);
 
@@ -3373,14 +3468,6 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	mutex_lock(&module_mutex);
 	module_bug_cleanup(mod);
 	mutex_unlock(&module_mutex);
-
-	blocking_notifier_call_chain(&module_notify_list,
-				     MODULE_STATE_GOING, mod);
-
-	/* we can't deallocate the module until we clear memory protection */
-	unset_module_init_ro_nx(mod);
-	unset_module_core_ro_nx(mod);
-
  ddebug_cleanup:
 	dynamic_debug_remove(info->debug);
 	synchronize_sched();
@@ -3522,7 +3609,6 @@ const char *module_address_lookup(unsigned long addr,
 {
 	struct module *mod;
 	const char *ret = NULL;
-
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
 		if (mod->state == MODULE_STATE_UNFORMED)
@@ -3647,8 +3733,10 @@ unsigned long module_kallsyms_lookup_name(const char *name)
 	/* Don't lock: we're in enough trouble already. */
 	preempt_disable();
 	if ((colon = strchr(name, ':')) != NULL) {
-		if ((mod = find_module_all(name, colon - name, false)) != NULL)
+		*colon = '\0';
+		if ((mod = find_module(name)) != NULL)
 			ret = mod_find_symname(mod, colon+1);
+		*colon = ':';
 	} else {
 		list_for_each_entry_rcu(mod, &modules, list) {
 			if (mod->state == MODULE_STATE_UNFORMED)
@@ -3724,6 +3812,11 @@ static void *m_next(struct seq_file *m, void *p, loff_t *pos)
 
 static void m_stop(struct seq_file *m, void *p)
 {
+#if defined(CONFIG_AVM_ENHANCED)
+    if(strcmp(current->comm, "cat") == 0) {
+        seq_printf(m, "sum of module-symbols: %u (%u KiB) saved-memory %u KiB\n", global_modulesymbol_entries, global_modulesymbol_namesize / 1000, (global_modulesymbol_slabsize - global_modulesymbol_namesize) / 1000);
+    }
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	mutex_unlock(&module_mutex);
 }
 
@@ -3909,13 +4002,17 @@ void print_modules(void)
 		if (mod->state == MODULE_STATE_UNFORMED)
 			continue;
 		printk(" %s%s", mod->name, module_flags(mod, buf));
-#ifdef CONFIG_INTEL_DEBUG_MODULES
-		printk(" 0x%p-0x%p,", mod->module_core, mod->module_core + mod->init_size + mod->core_size);
-#endif
 	}
 	preempt_enable();
-	if (last_unloaded_module[0])
+	if (last_unloaded_module[0]) {
+#if defined(CONFIG_AVM_ENHANCED)
+        struct timespec sincetime;
+        jiffies_to_timespec(jiffies - last_unloaded_module_jiffies, &sincetime);
+		printk(" [last unloaded: %s before %lu.%03lu s]", last_unloaded_module, sincetime.tv_sec, sincetime.tv_nsec / (1000* 1000));
+#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 		printk(" [last unloaded: %s]", last_unloaded_module);
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+    }
 	printk("\n");
 }
 

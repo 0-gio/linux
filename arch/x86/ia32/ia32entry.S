@@ -469,7 +469,7 @@ ia32_badsys:
 
 	CFI_ENDPROC
 	
-	.macro PTREGSCALL label, func
+	.macro PTREGSCALL label, func, arg
 	ALIGN
 GLOBAL(\label)
 	leaq \func(%rip),%rax

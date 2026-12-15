@@ -7,6 +7,12 @@
  * This file is licenced under the GPL.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 /*
  * __hc32 and __hc16 are "Host Controller" types, they may be equivalent to
  * __leXX (normally) or __beXX (given OHCI_BIG_ENDIAN), depending on the
@@ -423,9 +429,6 @@ struct ohci_hcd {
 	struct dentry		*debug_periodic;
 	struct dentry		*debug_registers;
 #endif
-	/* platform-specific data -- must come last */
-	unsigned long           priv[0] __aligned(sizeof(s64));
-
 };
 
 #ifdef CONFIG_PCI
@@ -652,7 +655,7 @@ static inline u32 hc32_to_cpup (const struct ohci_hcd *ohci, const __hc32 *x)
  * some big-endian SOC implementations.  Same thing happens with PSW access.
  */
 
-#ifdef CONFIG_PPC_MPC52xx
+#if defined(CONFIG_PPC_MPC52xx) || defined(CONFIG_FUSIV_VX185)
 #define big_endian_frame_no_quirk(ohci)	(ohci->flags & OHCI_QUIRK_FRAME_NO)
 #else
 #define big_endian_frame_no_quirk(ohci)	0
@@ -723,20 +726,3 @@ static inline u32 roothub_status (struct ohci_hcd *hc)
 	{ return ohci_readl (hc, &hc->regs->roothub.status); }
 static inline u32 roothub_portstatus (struct ohci_hcd *hc, int i)
 	{ return read_roothub (hc, portstatus [i], 0xffe0fce0); }
-
-/* Declarations of things exported for use by ohci platform drivers */
-
-struct ohci_driver_overrides {
-	const char	*product_desc;
-	size_t		extra_priv_size;
-	int		(*reset)(struct usb_hcd *hcd);
-};
-
-extern void	ohci_init_driver(struct hc_driver *drv,
-				const struct ohci_driver_overrides *over);
-extern int	ohci_restart(struct ohci_hcd *ohci);
-extern int	ohci_setup(struct usb_hcd *hcd);
-#ifdef CONFIG_PM
-extern int	ohci_suspend(struct usb_hcd *hcd, bool do_wakeup);
-extern int	ohci_resume(struct usb_hcd *hcd, bool hibernated);
-#endif

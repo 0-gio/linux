@@ -8,11 +8,4 @@ config SRCARCH
 	string
 	option env="SRCARCH"
 
-config MRPC_HANDSHAKE
-    tristate "handshake mrpc client"
-    depends on MRPC
-    default n
-    help
-       handshake mrpc client
-
 source "arch/$SRCARCH/Kconfig"

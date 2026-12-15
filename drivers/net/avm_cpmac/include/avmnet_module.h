@@ -66,6 +66,7 @@ typedef struct _avmnet_module avmnet_module_t;
 #define AVMNET_CONFIG_FLAG_SWITCH_LAN               (1 << 24)
 #define AVMNET_CONFIG_FLAG_SGMII_ENABLE             (1 << 25) // [flg:m]             on Atheros, enabled SGMII-Link
 #define AVMNET_CONFIG_FLAG_USE_VLAN                 (1 << 26) // [var:s]             VLAN-Config Value
+#define AVMNET_CONFIG_FLAG_USE_GPON                 (1 << 27) // [var:s]             VLAN-Config Value
 
 #define NETDEV_NAME_LEN                 32
 
@@ -163,19 +164,11 @@ struct avmnet_initdata_phy
     int irq;
 };
 
-struct avmnet_initdata_dev
-{
-    const char *orig_name;
-    const char *new_name;
-    uint16_t mdio_bus;
-};
-
 union avmnet_module_initdata
 {
     struct avmnet_initdata_swi swi;
     struct avmnet_initdata_mac mac;
     struct avmnet_initdata_phy phy;
-    struct avmnet_initdata_dev dev;
 };
 
 enum rst_type {
@@ -191,7 +184,6 @@ typedef enum _avmnet_modtype
     avmnet_modtype_mac,       //
     avmnet_modtype_switch,    //
     avmnet_modtype_pa,        // packet accelerator
-    avmnet_modtype_dev,       // netdev
 } avmnet_modtype_t;
 
 enum avmnet_pause_setup {
@@ -294,6 +286,40 @@ typedef struct _avmnet_ethtool_table
     avmnet_module_t *flash_device;
 } avmnet_ethtool_table_t;
 
+enum avmnet_etht_stat_type {
+    AVMNET_RMON_STATS,
+    LINUX_NETDEV_STATS,
+    LINUX_NETDEV_STATS_64,
+    AVMNET_NETDEV_STATS
+};
+
+struct avmnet_etht_stat_entry {
+    char stat_string[ETH_GSTRING_LEN];
+    enum avmnet_etht_stat_type type;
+    int sizeof_stat;
+    int stat_offset;
+};
+
+struct avmnet_hw_rmon_counter {
+    u64 rx_pkts_good;
+    u64 tx_pkts_good;
+    u64 rx_bytes_good;
+    u64 tx_bytes_good;
+    u64 rx_pkts_pause;
+    u64 tx_pkts_pause;
+    u64 rx_pkts_dropped;
+    u64 tx_pkts_dropped;
+    u64 rx_bytes_error;
+};
+
+struct avmnet_etht_stat {
+    size_t hw_cnt;
+    size_t sw_cnt;
+    struct avmnet_etht_stat_entry *hw_entries;
+    struct avmnet_etht_stat_entry *sw_entries;
+    struct avmnet_hw_rmon_counter *(*gather_hw_stats)(avmnet_device_t *);
+};
+
 typedef struct _avmnet_device
 {
     avmnet_linkstatus_t status;
@@ -312,8 +338,10 @@ typedef struct _avmnet_device
     unsigned int vlanID;
     unsigned int vlanCFG;
     int sizeof_priv;
-    avmnet_ethtool_table_t ethtool_table;
+    avmnet_ethtool_table_t ethtool_module_table;
     volatile unsigned int flags;
+    
+    struct avmnet_etht_stat etht_stat;
 
     void (*device_setup)(struct net_device *);    /* wird waehrend netdev_alloc ausgefuehrt */
     void (*device_setup_priv)(avmnet_device_t *); /* wird nach netdev_alloc ausgefuehrt, Treiber kann
@@ -322,6 +350,55 @@ typedef struct _avmnet_device
         /* wird nach netdev_alloc() und register_netdev() ausgeführt,
          * net_device und net_device->dev sind ordentlich initialisiert */
 } avmnet_device_t;
+
+
+#define DEFAULT_HW_STAT_CNT 9
+#define DEFAULT_NETDEV_STAT_CNT 8
+#define DEFAULT_NETDEV_STAT_64_CNT 8
+#define DEFAULT_AVMNET_STAT_CNT 8
+
+#define DEFAULT_HW_STATS .hw_cnt = ARRAY_SIZE(default_hw_stats),\
+                         .hw_entries = default_hw_stats
+
+#define DEFAULT_NETDEV_STATS_64 .sw_cnt = ARRAY_SIZE(default_netdev_stats_64),\
+                                .sw_entries = default_netdev_stats_64
+
+#define DEFAULT_NETDEV_STATS .sw_cnt = ARRAY_SIZE(default_netdev_stats),\
+                             .sw_entries = default_netdev_stats
+
+#define DEFAULT_AVMNET_STATS .sw_cnt = ARRAY_SIZE(default_avmnet_stats),\
+                             .sw_entries = default_avmnet_stats
+
+extern struct avmnet_etht_stat_entry default_hw_stats[DEFAULT_HW_STAT_CNT];
+extern struct avmnet_etht_stat_entry default_netdev_stats[DEFAULT_NETDEV_STAT_CNT];
+extern struct avmnet_etht_stat_entry default_netdev_stats_64[DEFAULT_NETDEV_STAT_64_CNT];
+extern struct avmnet_etht_stat_entry default_avmnet_stats[DEFAULT_AVMNET_STAT_CNT];
+
+#define AVMNET_RMON_STAT(str, m) { \
+    .stat_string = str, \
+    .type = AVMNET_RMON_STATS, \
+    .sizeof_stat = sizeof(((struct avmnet_hw_rmon_counter*)0)->m), \
+    .stat_offset = offsetof(struct avmnet_hw_rmon_counter, m) }
+
+#define LINUX_NETDEV_STAT(str, m) { \
+    .stat_string = str, \
+    .type = LINUX_NETDEV_STATS, \
+    .sizeof_stat = sizeof(((struct net_device *)0)->stats.m), \
+    .stat_offset = offsetof(struct net_device, stats.m) }
+
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,34)
+#define LINUX_NETDEV_STAT_64(str, m) { \
+    .stat_string = str, \
+    .type = LINUX_NETDEV_STATS_64, \
+    .sizeof_stat = sizeof(((struct rtnl_link_stats64 *)0)->m), \
+    .stat_offset = offsetof(struct rtnl_link_stats64, m) }
+#endif
+
+#define AVMNET_NETDEV_STAT(str, m) { \
+    .stat_string = str, \
+    .type = AVMNET_NETDEV_STATS, \
+    .sizeof_stat = sizeof(((avmnet_device_t *)0)->device_stats.m), \
+    .stat_offset = offsetof(avmnet_device_t, device_stats.m) }
 
 typedef struct avmnet_netdev_priv {
     avmnet_device_t       *avm_dev;

@@ -29,7 +29,8 @@
 #include <asm/firmware.h>
 #include <asm/lppaca.h>
 #include <asm/debug.h>
-#include <asm/plpar_wrappers.h>
+
+#include "plpar_wrappers.h"
 
 struct dtl {
 	struct dtl_entry	*buf;
@@ -86,7 +87,7 @@ static void consume_dtle(struct dtl_entry *dtle, u64 index)
 	barrier();
 
 	/* check for hypervisor ring buffer overflow, ignore this entry if so */
-	if (index + N_DISPATCH_LOG < be64_to_cpu(vpa->dtl_idx))
+	if (index + N_DISPATCH_LOG < vpa->dtl_idx)
 		return;
 
 	++wp;

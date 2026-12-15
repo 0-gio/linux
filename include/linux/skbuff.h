@@ -10,12 +10,12 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
- /*
-         Includes Intel Corporation's changes/modifications dated: Oct.2011.
-         Changed/modified portions - Copyright © 2015 Intel Corporation
-         1. TI Meta Data Extensions for packet processor.
-         
- */
+
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
 
 #ifndef _LINUX_SKBUFF_H
 #define _LINUX_SKBUFF_H
@@ -39,13 +39,13 @@
 #include <linux/dma-mapping.h>
 #include <linux/netdev_features.h>
 #include <net/flow_keys.h>
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+#ifdef CONFIG_AVM_GENERIC_CONNTRACK
 #include <linux/generic-ct.h>
 #endif
 
-#ifndef CONFIG_ARM_AVALANCHE_SOC
-#include <linux/avalanche/puma7/puma7_defs.h>
-#endif
 /* Don't change this without changing skb_csum_unnecessary! */
 #define CHECKSUM_NONE 0
 #define CHECKSUM_UNNECESSARY 1
@@ -65,6 +65,18 @@
 #define SKB_TRUESIZE(X) ((X) +						\
 			 SKB_DATA_ALIGN(sizeof(struct sk_buff)) +	\
 			 SKB_DATA_ALIGN(sizeof(struct skb_shared_info)))
+
+#if defined(CONFIG_FUSIV_ENABLE_AP_MBUF) || defined(CONFIG_FUSIV_ENABLE_MBUF_AP)
+// This value indicates that cluster was not allocated for this skb
+#define SKB_APBUF_UNALLOCATED		((unsigned char *)0x00)
+
+// This value indicates that cluster was allocated to this skb but now the cluster
+// ownership has been given to the AP and host should not free the cluster
+#define	SKB_APBUF_STEAL				((unsigned char *)0x01)
+
+// This macro indicates that whether skb->apAllocAddr contains a valid cluster address or not
+#define	SKB_APBUF_ALLOCATED(skb)	((skb)->apAllocAddr > (unsigned char *)0x01)
+#endif
 
 /* A. Checksumming of received packets by device.
  *
@@ -121,10 +133,225 @@
 struct net_device;
 struct scatterlist;
 struct pipe_inode_info;
+/* Structure Definition for QoS */
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+typedef struct
+{
+  /* Action */
+  unsigned char  qos_map;              /* QoS Mapping Information   */
+  unsigned char  qos_mark;             /* QoS Marking Information   */
+
+  /* Information */
+  unsigned char  qos_done;              /* used to indicate whether ipqos mapping/marking done for the packet */
+  unsigned char  qos_cos;              /* QoS VLAN-COS value        */
+  unsigned char  qos_priority;         /* QoS Traffic Priority      */
+  unsigned char  qos_marking_priority; /* QoS Marking Info          */
+  unsigned char  qos_cos_marking_priority; /* QoS COS Marking Info  */
+
+}QoSFlowInfo_t;
+#endif
+
+#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
+enum bwmonDirectionInfo
+{
+    BWMON_NOT_MONITORED=0, /* not marked by bw monitoring target ; is the 
+                              default value*/
+    BWMON_LAN,             /*Traffic received on non WAN interface */
+    BWMON_WAN,             /*Traffic received on WAN interface */ 
+    BWMON_LAN_WAN,         /*direction of traffic is from LAN to WAN */
+    BWMON_WAN_LAN,         /*direction of traffic is from WAN to LAN */
+} ;
+
+
+typedef struct
+{
+    /* Bandwidth monitoring structure Information */
+#define ETH_ALEN 6
+    unsigned char  ucDevMacAddr[ETH_ALEN] ; /*source mac address LAN Rx driver*/
+    unsigned char  ucFlowDirection ; /* used for LAN,WAN classification*/
+    unsigned char  ucDevID; /* Bwmon Dev Marking Info          */
+    /*updated from pFrame on receive
+    * in Rx of WAN updated to Host Rx bytes
+    * of corresponding Device ID.
+    */
+    unsigned short usReceivedLength ;
+}bwmonFlowInfo_t;
+#endif
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+
+// Added for AP_FRAGMENTATION ....Start.......
+
+# define RESERVED_SPACE_FOR_FRAGMENT     20
+
+// Module Types
+
+# define MODULE_TYPE_ADSL       1
+# define MODULE_TYPE_WLAN       2
+
+// Packet Types for ADSL
+
+# define PKT_TYPE_PPPOE         0
+# define PKT_TYPE_VLAN          1
+
+// Packet Types for WLAN
+
+# define PKT_TYPE_ATHEROS_ETH_HDR_CONVERT      2
+# define PKT_TYPE_ATHEROS_NO_ETH_HDR_CONVERT   3
+# define PKT_TYPE_RALINK_11N                   4
+# define PKT_TYPE_RALINK_11G                   5
+
+// Information required for Fragmentation
+struct fragmentInfo {
+        unsigned int   mtuSize;
+        unsigned short l2HeaderLen;
+        unsigned short totalLength;
+        unsigned char  moduleType;
+        unsigned char  pktType;
+        int (*fragment_xmit_ptr)(struct sk_buff *skb, struct net_device *dev);
+};
+
+// Added for AP_FRAGMENTATION ....End.......
+
+/* This file is modified with new ADI ap-ap frame work */
+/* apEntryInfo structure is defined here */
+
+struct apEntryInfo {
+        void           *RftPtrs[3];
+        unsigned short hashValue[3];
+        unsigned char  apId[3];
+        unsigned long  adi_nfmark;
+        unsigned long  pktCount[3];
+#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
+        void           *pDevIdStruct; /* pointer to Bwmon Device structure*/
+#endif
+};
+
+struct apFlowInfo {
+        unsigned char rxApId;
+        unsigned char txApId;
+
+        struct net_device *rxDev;
+        struct net_device *txDev;
+
+        struct nf_conntrack     *nfct;
+#if defined(CONFIG_IPV6_SIT) || defined(CONFIG_IPV6_SIT_MODULE) || defined(CONFIG_IPV6_TUNNEL) || \
+    defined(CONFIG_IPV6_TUNNEL_MODULE) || defined(CONFIG_L2TP_AP_SUPPORT)
+#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+
+        struct nf_conntrack     *org_nfct; //connection track information of Original packet IPv4/IPV6
+        __u8                    org_nfctinfo:3,
+                                encap_protocol:4;
+#define PROCESS_PLAIN          0
+#define PROCESS_ENCAP          1
+#define PROCESS_DECAP          2
+#define PROCESS_ESP_ENCAP      3
+#define PROCESS_ESP_DECAP      4
+#define PROCESS_ESP_PASSTHRU   5
+#define PROCESS_ESP_NAT_T      6
+#define PROCESS_ESP_SLOW_PATH  7
+#define PROCESS_L2TP_ENCAP     8
+#define PROCESS_L2TP_DECAP     9
+#define PROCESS_L2TP_SLOW_PATH 10
+#define AP_FLAG1_IS_IPSEC_DECRYPTED_BIT 7       // bit set in info flag, when ESP packet is decrypted by SecAP
+#else
+        struct nf_conntrack     *pretunnel_nfct;
+        int                     *pretunnel_dir;
+#endif
+#endif
+
+
+        unsigned short hash;
+
+        unsigned short flags1;
+        unsigned short flags2;
+        unsigned short flags3;
+
+        // For ADSL modules like PPPoE, PPPoA, IPoA
+        int sessionId;
+        int connId;
+        char encap;
+
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+                    QoSFlowInfo_t qosInfo; /* For IPQOS  */
+#endif
+#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
+        bwmonFlowInfo_t bwmonInfo; /* For BandWidthMonitoringFeature  */
+#endif
+
+        struct net_device *postRtDev;
+
+/* Following macros represent bits of the control flag  */
+#define CONTROL_FLOW            0x1  // Represents the control connection.
+#define ESTABLISHED_FLOW        0x2  // Represents the established connection.
+#define VLAN_FLOW               0x4  // Represents the VLAN flow.
+#define AP2APROUTE_FLOW         0x8  // Represents the Route flow
+                                     // (to add into Route FlowTable).
+#define AP2APBRIDGE_FLOW        0x10 // Represents the bridge flow.
+//#define DIFFSERV_MARK         0x20 // Represents that the flow is marked with diffserv code point.
+#define  TCP_ACK_PACKET         0x20
+#define  AP2AP_MCAST_ROUTE_FLOW 0x40 // Represents multicast route flow
+#define  IPQOS_HOQ_PACKET       0x80
+
+        unsigned char controlFlags;
+#if IS_ENABLED(CONFIG_BRIDGE)
+        struct net_bridge_fdb_entry *smac_entry;
+        struct net_bridge_fdb_entry *dmac_entry;
+#endif
+
+        unsigned int txHandle;
+        unsigned int rxHandle;
+        void* neigh;
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_PERI_AP)
+        void *wlanNode;
+        unsigned char wlanFlags;
+                unsigned char srcwlanFlags;
+                unsigned char dstwlanFlags;
+        unsigned char secHdrLen;
+                unsigned char srcsecHdrLen;
+                unsigned char dstsecHdrLen;
+        void *secKey;
+#endif
+
+#if defined(CONFIG_NF_CT_PROTO_ESP) || defined(CONFIG_NF_CT_PROTO_ESP_MODULE)
+        unsigned int spi;
+#endif
+#ifdef CONFIG_IPSEC_AP_SUPPORT
+/*        unsigned int enc_tx_spi;
+        unsigned int enc_rx_spi;
+        unsigned int tx_seqNo;
+        unsigned int rx_seqNo;
+        unsigned char authAlg;
+        unsigned int authKeyLen;
+        unsigned char authKey[32];
+        unsigned int encKeyLen;
+        unsigned char encAlg;
+        unsigned char encKey[32];
+        unsigned int saddr;
+        unsigned int daddr; */
+#endif
+
+#if defined(CONFIG_IPSEC_AP_SUPPORT) || defined(CONFIG_L2TP_AP_SUPPORT)
+	 void *pSA;
+#ifndef ETH_ALEN
+#define ETH_ALEN 6
+#endif
+        unsigned char srcMAC[ETH_ALEN];
+        unsigned char dstMAC[ETH_ALEN];
+#endif
+#ifdef CONFIG_L2TP_AP_SUPPORT
+        void *pApOps;
+#endif
+        unsigned int mcastSPDPkt;       //flag to identify multicast slowpath pkt
+};
+#endif
 
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 struct nf_conntrack {
 	atomic_t use;
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        struct apEntryInfo apEntryData;
+#endif
 };
 #endif
 
@@ -161,7 +388,6 @@ struct sk_buff;
 #else
 #define MAX_SKB_FRAGS (65536/PAGE_SIZE + 1)
 #endif
-extern int sysctl_max_skb_frags;
 
 typedef struct skb_frag_struct skb_frag_t;
 
@@ -253,91 +479,6 @@ enum {
 	SKBTX_SHARED_FRAG = 1 << 5,
 };
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    
-    #include <linux/ti_hil.h>
-
-    #ifdef CONFIG_ARM_AVALANCHE_PPD
-        #include <linux/ti_ppm.h>
-    #endif
-
-    #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-		#include <linux/avalanche/puma7/ppsgc_defs.h>
-    #endif
-
-    #include <linux/avalanche/generic/avalanche_pp_api.h>
-
-    /* Egress queue definitions... */
-    #define TI_PPM_EGRESS_QUEUE_INVALID     (-1)
-
-    /* The structure contains information that needs to be stored on a per packet basis
-     * for the TI Packet Processor to operate. */
-    typedef struct 
-    {
-    #ifdef CONFIG_ARM_AVALANCHE_PPD
-        TI_PP_SESSION                   ti_session;
-    #endif
-
-        AVALANCHE_PP_SESSION_INFO_t     pp_session;
-
-        unsigned int                    flags;
-        int                             input_device_index;
-
-    /* The length of the EPI header is 8 bytes. */
-        char                            ti_epi_header[ 8 ];
-        int                             egress_queue;
-
-    #ifdef CONFIG_TI_PACKET_PROCESSOR_STATS
-		struct PpsgcAssignedGroupCounters assignedGroupCounters;
-    #endif
-
-    }PP_PACKET_INFO_t;
-
-#	ifdef CONFIG_AVM_PA
-#		include <linux/avm_pa.h>
-#	endif
-
-#ifdef CONFIG_INTEL_KERNEL_SKB_COOKIE
-    typedef union
-    {
-        unsigned int  raw[ 0 ];
-        struct
-        {
-            PP_PACKET_INFO_t    pp_packet_info;
-            void                *nfct;
-            /* Add the additinal info below ... */  
-#define AVM_PKT_INFO_MAX	256
-		union {
-			/* Reserve space for avm_pa_pkt_info. The data needs to be maintained
-			 * when packets travel through the ARM and come back from it (i.e.
-			 * packets destined to the CPE). Then the AVM_PA can recognize
-			 * such packets even though the skb itself has changed.
-			 *
-			 * !! If you change the buffer size, the ARM must be updated too !!
-			 *
-			 * Reserve unconditionally, so that ARM doesn't need to be recompiled
-			 * if avm_pa is disabled
-			 */
-			__u8                    buf[AVM_PKT_INFO_MAX];
-#ifdef CONFIG_AVM_PA
-			struct avm_pa_pkt_info  pktinfo;
-#define AVM_PKT_INFO(skb)	(&SKB_GET_COOKIE_P(skb)->s.avm_pa.pktinfo)
-#endif
-		} avm_pa;
-        }s;
-    }
-    SKB_INTEL_COOKIE;
-#else
-    #define SKB_INTEL_COOKIE    PP_PACKET_INFO_t
-#endif
-
-#else  /* CONFIG_TI_PACKET_PROCESSOR */
-#	ifdef CONFIG_AVM_PA
-#		include <linux/avm_pa.h>
-#	endif
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-
-
 /*
  * The callback notifies userspace to release buffers when skb DMA is done in
  * lower device, the skb last reference should be 0 when calling this.
@@ -366,11 +507,6 @@ struct skb_shared_info {
 	struct skb_shared_hwtstamps hwtstamps;
 	__be32          ip6_frag_id;
 
-#ifdef CONFIG_PUMA_LITEPATH
-	__u8 pid:6,
-	     dir:1,
-	pool_skb:1;
-#endif
 	/*
 	 * Warning : all fields before dataref are cleared in __alloc_skb()
 	 */
@@ -422,8 +558,6 @@ enum {
 	SKB_GSO_GRE = 1 << 6,
 
 	SKB_GSO_UDP_TUNNEL = 1 << 7,
-
-	SKB_GSO_MPLS = 1 << 8,
 };
 
 #if BITS_PER_LONG > 32
@@ -483,13 +617,11 @@ typedef unsigned char *sk_buff_data_t;
  *	@no_fcs:  Request NIC to treat last 4 bytes as Ethernet FCS
  *	@dma_cookie: a cookie to one of several possible DMA operations
  *		done by skb DMA functions
-  *	@napi_id: id of the NAPI struct this skb came from
  *	@secmark: security marking
  *	@mark: Generic packet mark
  *	@dropcount: total number of sk_receive_queue overflows
  *	@vlan_proto: vlan encapsulation protocol
  *	@vlan_tci: vlan tag control information
- *	@inner_protocol: Protocol (encapsulation)
  *	@inner_transport_header: Inner transport layer header (encapsulation)
  *	@inner_network_header: Network layer header (encapsulation)
  *	@inner_mac_header: Link layer header (encapsulation)
@@ -509,9 +641,6 @@ struct sk_buff {
 	struct sk_buff		*next;
 	struct sk_buff		*prev;
 
-	/* used by directconnect peripherals to store session info */
-	__u32 DW0, DW1, DW2, DW3;
-
 	ktime_t			tstamp;
 
 	struct sock		*sk;
@@ -527,6 +656,20 @@ struct sk_buff {
 	 * first. This is owned by whoever has the skb queued ATM.
 	 */
 	char			cb[48] __aligned(8);
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+       struct                  apFlowInfo apFlowData; /* ADI Structure for
+                                                        * AP-AP fast path */
+#else
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+  QoSFlowInfo_t  qosInfo; /* QoS Info structure when AP is disabled */
+#endif
+#endif
+
+#if defined(CONFIG_FUSIV_ENABLE_AP_MBUF) || defined(CONFIG_FUSIV_ENABLE_MBUF_AP)
+        /* Specific to FUSIV, used to map AP cluster to SK BUF and Vice
+           versa. */
+        unsigned char*          apAllocAddr;
+#endif
 
 	unsigned long		_skb_refdst;
 #ifdef CONFIG_XFRM
@@ -558,19 +701,20 @@ struct sk_buff {
 	kmemcheck_bitfield_end(flags1);
 	__be16			protocol;
 
+#ifdef CONFIG_AVM_ENHANCED
+	/* uniq_id: Attention! This field does not exist in the 2.6.32 kernel
+	 * anymore. We just use it to pass port and queue information between
+	 * avm_cpmac and multid/dsld in the upper eight bits. */
+	unsigned long		uniq_id;
+#define AVM_HAVE_SKB_UNIQ_ID
+#endif
+
 	void			(*destructor)(struct sk_buff *skb);
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct nf_conntrack	*nfct;
 #endif
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
-	struct generic_ct *generic_ct;
-#endif
-
 #ifdef CONFIG_BRIDGE_NETFILTER
 	struct nf_bridge_info	*nf_bridge;
-#ifdef CONFIG_BRIDGE_EBT_FORWARD
-	struct net_bridge_port	*bridge_forward_port;
-#endif
 #endif
 
 	int			skb_iif;
@@ -605,94 +749,54 @@ struct sk_buff {
 	 * headers if needed
 	 */
 	__u8			encapsulation:1;
-	/* 6/8 bit hole (depending on ndisc_nodetype presence) */
+	/* 7/9 bit hole (depending on ndisc_nodetype presence) */
 	kmemcheck_bitfield_end(flags2);
 
-#if defined CONFIG_NET_DMA || defined CONFIG_NET_RX_BUSY_POLL
-	union {
-		unsigned int	napi_id;
-		dma_cookie_t	dma_cookie;
-	};
+#ifdef CONFIG_NET_DMA
+	dma_cookie_t		dma_cookie;
 #endif
 #ifdef CONFIG_NETWORK_SECMARK
 	__u32			secmark;
 #endif
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_pkt_info	pktinfo;
+		__u8                    buf[256];
+	} avm_pa;
+#define AVM_PKT_INFO(skb)	(&(skb)->avm_pa.pktinfo)
+#endif
+#ifdef CONFIG_AVM_GENERIC_CONNTRACK
+	struct generic_ct *generic_ct;
+#endif
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
+    void *last_user;
+#endif
+
 	union {
 		__u32		mark;
 		__u32		dropcount;
 		__u32		reserved_tailroom;
 	};
 
-    __be16          inner_protocol;
-    __u16           inner_transport_header;
-    __u16           inner_network_header;
-    __u16           inner_mac_header;
-    __u16           transport_header;
-    __u16           network_header;
-    __u16           mac_header;
-
-#ifdef CONFIG_TI_META_DATA
-    unsigned int    ti_meta_info;
-    unsigned int    ti_meta_info2;
-    unsigned int    ti_ds_traffic_prio;
-#endif /* CONFIG_TI_META_DATA */
-#ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
-    __u32    ti_gw_meta;
-#endif /* INTEL_NF_GWMETA_SUPPORT */
-
-#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
-    struct net_device   *ti_docsis_input_dev;
-#endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
-#ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
-    int         docsis_icmp_iif;
-#endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-    unsigned long long   ti_selective_fwd_dev_info;
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    #if PUMA7_OR_NEWER_SOC_TYPE
-        #ifdef CONFIG_INTEL_KERNEL_SKB_COOKIE
-
-            SKB_INTEL_COOKIE *              	intel_cookie;
-            #define SKB_GET_PP_INFO_P(skb)      (&(skb)->intel_cookie->s.pp_packet_info)
-            #ifdef CONFIG_NETFILTER
-                #define SKB_GET_COOKIE_NFCT_P(skb)  ((skb)->intel_cookie->s.nfct)
-            #endif
-            #define SKB_GET_COOKIE_P(skb)       ((skb)->intel_cookie)
-
-        #else
-
-            PP_PACKET_INFO_t *              	pp_packet_info;
-            #define SKB_GET_PP_INFO_P(skb)      ((skb)->pp_packet_info)
-            #define SKB_GET_COOKIE_P(skb)       ((skb)->pp_packet_info)
-
-        #endif
-
-    #else
-            PP_PACKET_INFO_t                	pp_packet_info;
-            #define SKB_GET_PP_INFO_P(skb)      (&(skb)->pp_packet_info)
-    #endif
-    __u16               vpid_vlan_tci;
-#endif  /* CONFIG_TI_PACKET_PROCESSOR */
-
-    /* These elements must be at the end, see alloc_skb() for details.  */
-    sk_buff_data_t      tail;
-    sk_buff_data_t      end;
-    unsigned char       *head,
-                *data;
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
-	void 			*last_user;
-#endif
-    unsigned int        truesize;
-    atomic_t        users;
+	sk_buff_data_t		inner_transport_header;
+	sk_buff_data_t		inner_network_header;
+	sk_buff_data_t		inner_mac_header;
+	sk_buff_data_t		transport_header;
+	sk_buff_data_t		network_header;
+	sk_buff_data_t		mac_header;
+	/* These elements must be at the end, see alloc_skb() for details.  */
+	sk_buff_data_t		tail;
+	sk_buff_data_t		end;
+	unsigned char		*head,
+				*data;
+	unsigned int		truesize;
+	atomic_t		users;
 };
 
 #ifdef __KERNEL__
 
 #ifdef CONFIG_AVM_PA
-
-void _avm_pa_add_local_session(PKT *pkt, struct sock *sk);
-
 static inline void avm_pa_add_local_session(PKT *pkt, struct sock *sk)
 {
 	struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
@@ -701,11 +805,12 @@ static inline void avm_pa_add_local_session(PKT *pkt, struct sock *sk)
 }
 #endif	/* CONFIG_AVM_PA */
 
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
 #define skb_track_caller(skb) do { if (skb) (skb)->last_user = (void *)_RET_IP_; } while (0)
 #define skb_track_func(skb) do { if (skb) (skb)->last_user = (void *)_THIS_IP_; } while (0)
 #define skb_track_funccall(skb, func) do { if (skb) (skb)->last_user = (void *)func; } while (0)
 #endif
+
 
 /*
  *	Handling routines are only of interest to the kernel
@@ -819,14 +924,8 @@ extern void kfree_skb_partial(struct sk_buff *skb, bool head_stolen);
 extern bool skb_try_coalesce(struct sk_buff *to, struct sk_buff *from,
 			     bool *fragstolen, int *delta_truesize);
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR  
-extern void* __alloc_skb_intel_cookie(void);
-extern void kfree_skb_intel_cookie(void *cookie_ptr);
-#endif
-
 extern struct sk_buff *__alloc_skb(unsigned int size,
 				   gfp_t priority, int flags, int node);
-struct sk_buff *__build_skb(void *data, unsigned int frag_size);
 extern struct sk_buff *build_skb(void *data, unsigned int frag_size);
 static inline struct sk_buff *alloc_skb(unsigned int size,
 					gfp_t priority)
@@ -1280,7 +1379,7 @@ static inline void __skb_insert(struct sk_buff *newsk,
 				struct sk_buff *prev, struct sk_buff *next,
 				struct sk_buff_head *list)
 {
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
 	skb_track_caller(newsk);
 #endif
 	newsk->next = next;
@@ -1437,7 +1536,7 @@ static inline void __skb_unlink(struct sk_buff *skb, struct sk_buff_head *list)
 {
 	struct sk_buff *next, *prev;
 
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
 	skb_track_caller(skb);
 #endif
 	list->qlen--;
@@ -1500,6 +1599,11 @@ static inline int skb_pagelen(const struct sk_buff *skb)
 	for (i = (int)skb_shinfo(skb)->nr_frags - 1; i >= 0; i--)
 		len += skb_frag_size(&skb_shinfo(skb)->frags[i]);
 	return len + skb_headlen(skb);
+}
+
+static inline bool skb_has_frags(const struct sk_buff *skb)
+{
+	return skb_shinfo(skb)->nr_frags;
 }
 
 /**
@@ -1582,7 +1686,6 @@ static inline void skb_set_tail_pointer(struct sk_buff *skb, const int offset)
 	skb_reset_tail_pointer(skb);
 	skb->tail += offset;
 }
-
 #else /* NET_SKBUFF_DATA_USES_OFFSET */
 static inline unsigned char *skb_tail_pointer(const struct sk_buff *skb)
 {
@@ -1707,35 +1810,11 @@ static inline int skb_availroom(const struct sk_buff *skb)
  */
 static inline void skb_reserve(struct sk_buff *skb, int len)
 {
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
 	skb_track_caller(skb);
 #endif
 	skb->data += len;
 	skb->tail += len;
-}
-
-/**
- *	skb_tailroom_reserve - adjust reserved_tailroom
- *	@skb: buffer to alter
- *	@mtu: maximum amount of headlen permitted
- *	@needed_tailroom: minimum amount of reserved_tailroom
- *
- *	Set reserved_tailroom so that headlen can be as large as possible but
- *	not larger than mtu and tailroom cannot be smaller than
- *	needed_tailroom.
- *	The required headroom should already have been reserved before using
- *	this function.
- */
-static inline void skb_tailroom_reserve(struct sk_buff *skb, unsigned int mtu,
-					unsigned int needed_tailroom)
-{
-	SKB_LINEAR_ASSERT(skb);
-	if (mtu < skb_tailroom(skb) - needed_tailroom)
-		/* use at most mtu */
-		skb->reserved_tailroom = skb_tailroom(skb) - mtu;
-	else
-		/* use up to all available space */
-		skb->reserved_tailroom = needed_tailroom;
 }
 
 static inline void skb_reset_inner_headers(struct sk_buff *skb)
@@ -1750,6 +1829,7 @@ static inline void skb_reset_mac_len(struct sk_buff *skb)
 	skb->mac_len = skb->network_header - skb->mac_header;
 }
 
+#ifdef NET_SKBUFF_DATA_USES_OFFSET
 static inline unsigned char *skb_inner_transport_header(const struct sk_buff
 							*skb)
 {
@@ -1803,7 +1883,7 @@ static inline void skb_set_inner_mac_header(struct sk_buff *skb,
 }
 static inline bool skb_transport_header_was_set(const struct sk_buff *skb)
 {
-	return skb->transport_header != (typeof(skb->transport_header))~0U;
+	return skb->transport_header != ~0U;
 }
 
 static inline unsigned char *skb_transport_header(const struct sk_buff *skb)
@@ -1846,7 +1926,7 @@ static inline unsigned char *skb_mac_header(const struct sk_buff *skb)
 
 static inline int skb_mac_header_was_set(const struct sk_buff *skb)
 {
-	return skb->mac_header != (typeof(skb->mac_header))~0U;
+	return skb->mac_header != ~0U;
 }
 
 static inline void skb_reset_mac_header(struct sk_buff *skb)
@@ -1859,6 +1939,112 @@ static inline void skb_set_mac_header(struct sk_buff *skb, const int offset)
 	skb_reset_mac_header(skb);
 	skb->mac_header += offset;
 }
+
+#else /* NET_SKBUFF_DATA_USES_OFFSET */
+static inline unsigned char *skb_inner_transport_header(const struct sk_buff
+							*skb)
+{
+	return skb->inner_transport_header;
+}
+
+static inline void skb_reset_inner_transport_header(struct sk_buff *skb)
+{
+	skb->inner_transport_header = skb->data;
+}
+
+static inline void skb_set_inner_transport_header(struct sk_buff *skb,
+						   const int offset)
+{
+	skb->inner_transport_header = skb->data + offset;
+}
+
+static inline unsigned char *skb_inner_network_header(const struct sk_buff *skb)
+{
+	return skb->inner_network_header;
+}
+
+static inline void skb_reset_inner_network_header(struct sk_buff *skb)
+{
+	skb->inner_network_header = skb->data;
+}
+
+static inline void skb_set_inner_network_header(struct sk_buff *skb,
+						const int offset)
+{
+	skb->inner_network_header = skb->data + offset;
+}
+
+static inline unsigned char *skb_inner_mac_header(const struct sk_buff *skb)
+{
+	return skb->inner_mac_header;
+}
+
+static inline void skb_reset_inner_mac_header(struct sk_buff *skb)
+{
+	skb->inner_mac_header = skb->data;
+}
+
+static inline void skb_set_inner_mac_header(struct sk_buff *skb,
+						const int offset)
+{
+	skb->inner_mac_header = skb->data + offset;
+}
+static inline bool skb_transport_header_was_set(const struct sk_buff *skb)
+{
+	return skb->transport_header != NULL;
+}
+
+static inline unsigned char *skb_transport_header(const struct sk_buff *skb)
+{
+	return skb->transport_header;
+}
+
+static inline void skb_reset_transport_header(struct sk_buff *skb)
+{
+	skb->transport_header = skb->data;
+}
+
+static inline void skb_set_transport_header(struct sk_buff *skb,
+					    const int offset)
+{
+	skb->transport_header = skb->data + offset;
+}
+
+static inline unsigned char *skb_network_header(const struct sk_buff *skb)
+{
+	return skb->network_header;
+}
+
+static inline void skb_reset_network_header(struct sk_buff *skb)
+{
+	skb->network_header = skb->data;
+}
+
+static inline void skb_set_network_header(struct sk_buff *skb, const int offset)
+{
+	skb->network_header = skb->data + offset;
+}
+
+static inline unsigned char *skb_mac_header(const struct sk_buff *skb)
+{
+	return skb->mac_header;
+}
+
+static inline int skb_mac_header_was_set(const struct sk_buff *skb)
+{
+	return skb->mac_header != NULL;
+}
+
+static inline void skb_reset_mac_header(struct sk_buff *skb)
+{
+	skb->mac_header = skb->data;
+}
+
+static inline void skb_set_mac_header(struct sk_buff *skb, const int offset)
+{
+	skb->mac_header = skb->data + offset;
+}
+#endif /* NET_SKBUFF_DATA_USES_OFFSET */
 
 static inline void skb_pop_mac_header(struct sk_buff *skb)
 {
@@ -1968,7 +2154,9 @@ static inline int pskb_network_may_pull(struct sk_buff *skb, unsigned int len)
  * NET_IP_ALIGN(2) + ethernet_header(14) + IP_header(20/40) + ports(8)
  */
 #ifndef NET_SKB_PAD
-#define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
+// AVM/TKL: MERGE Ikanos increased padding
+//#define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
+#define NET_SKB_PAD	max(64, L1_CACHE_BYTES)
 #endif
 
 extern int ___pskb_trim(struct sk_buff *skb, unsigned int len);
@@ -1998,6 +2186,12 @@ static inline int pskb_trim(struct sk_buff *skb, unsigned int len)
 	return (len < skb->len) ? __pskb_trim(skb, len) : 0;
 }
 
+// AVM/TKL: MERGE added unconditionally by Ikanos
+#if defined(CONFIG_MACH_FUSIV)
+extern struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev,
+		unsigned int length, gfp_t gfp);
+#endif
+
 /**
  *	pskb_trim_unique - remove end from a paged unique (not cloned) buffer
  *	@skb: buffer to alter
@@ -2013,6 +2207,27 @@ static inline void pskb_trim_unique(struct sk_buff *skb, unsigned int len)
 	BUG_ON(err);
 }
 
+// AVM/TKL: MERGE added unconditionally by Ikanos
+#if defined(CONFIG_MACH_FUSIV)
+/*
+ * Caller wants to reduce memory needs before queueing skb
+ * The (expensive) copy should not be be done in fast path.
+ */
+static inline struct sk_buff *skb_reduce_truesize(struct sk_buff *skb)
+{
+	if (skb->truesize > 2 * SKB_TRUESIZE(skb->len)) {
+		struct sk_buff *nskb;
+		nskb = skb_copy_expand(skb, skb_headroom(skb), 0,
+			GFP_ATOMIC | __GFP_NOWARN);
+		if (nskb) {
+			__kfree_skb(skb);
+			skb = nskb;
+		}
+	}
+	return skb;
+}
+#endif
+
 /**
  *	skb_orphan - orphan a buffer
  *	@skb: buffer to orphan
@@ -2023,16 +2238,13 @@ static inline void pskb_trim_unique(struct sk_buff *skb, unsigned int len)
  */
 static inline void skb_orphan(struct sk_buff *skb)
 {
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
 	skb_track_caller(skb);
 #endif
-	if (skb->destructor) {
+	if (skb->destructor)
 		skb->destructor(skb);
-		skb->destructor = NULL;
-		skb->sk		= NULL;
-	} else {
-		BUG_ON(skb->sk);
-	}
+	skb->destructor = NULL;
+	skb->sk		= NULL;
 }
 
 /**
@@ -2109,7 +2321,8 @@ static inline struct sk_buff *dev_alloc_skb(unsigned int length)
 	return netdev_alloc_skb(NULL, length);
 }
 
-
+// AVM/TKL: MERGE removed unconditionally by Ikanos
+#if !defined(CONFIG_MACH_FUSIV)
 static inline struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev,
 		unsigned int length, gfp_t gfp)
 {
@@ -2119,6 +2332,7 @@ static inline struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev
 		skb_reserve(skb, NET_IP_ALIGN);
 	return skb;
 }
+#endif
 
 static inline struct sk_buff *netdev_alloc_skb_ip_align(struct net_device *dev,
 		unsigned int length)
@@ -2126,8 +2340,8 @@ static inline struct sk_buff *netdev_alloc_skb_ip_align(struct net_device *dev,
 	return __netdev_alloc_skb_ip_align(dev, length, GFP_ATOMIC);
 }
 
-/**
- *	__skb_alloc_pages - allocate pages for ps-rx on a skb and preserve pfmemalloc data
+/*
+ *	__skb_alloc_page - allocate pages for ps-rx on a skb and preserve pfmemalloc data
  *	@gfp_mask: alloc_pages_node mask. Set __GFP_NOMEMALLOC if not for network packet RX
  *	@skb: skb to set pfmemalloc on if __GFP_MEMALLOC is used
  *	@order: size of the allocation
@@ -2424,7 +2638,7 @@ static inline bool skb_can_coalesce(struct sk_buff *skb, int i,
 		const struct skb_frag_struct *frag = &skb_shinfo(skb)->frags[i - 1];
 
 		return page == skb_frag_page(frag) &&
-		       off == frag->page_offset + skb_frag_size(frag);
+		       off == (int)(frag->page_offset + skb_frag_size(frag));
 	}
 	return false;
 }
@@ -2577,17 +2791,12 @@ extern int	       skb_copy_datagram_iovec(const struct sk_buff *from,
 					       int size);
 extern int	       skb_copy_and_csum_datagram_iovec(struct sk_buff *skb,
 							int hlen,
-							struct iovec *iov,
-							int len);
+							struct iovec *iov);
 extern int	       skb_copy_datagram_from_iovec(struct sk_buff *skb,
 						    int offset,
 						    const struct iovec *from,
 						    int from_offset,
 						    int len);
-extern int	       zerocopy_sg_from_iovec(struct sk_buff *skb,
-					      const struct iovec *frm,
-					      int offset,
-					      size_t count);
 extern int	       skb_copy_datagram_const_iovec(const struct sk_buff *from,
 						     int offset,
 						     const struct iovec *to,
@@ -2617,13 +2826,14 @@ extern void	       skb_split(struct sk_buff *skb,
 				 struct sk_buff *skb1, const u32 len);
 extern int	       skb_shift(struct sk_buff *tgt, struct sk_buff *skb,
 				 int shiftlen);
-extern void	       skb_scrub_packet(struct sk_buff *skb, bool xnet);
 
 extern struct sk_buff *skb_segment(struct sk_buff *skb,
 				   netdev_features_t features);
 
+// AVM/TKL: MERGE added by Ikanos
 unsigned int skb_gso_transport_seglen(const struct sk_buff *skb);
-struct sk_buff *skb_vlan_untag(struct sk_buff *skb);
+
+unsigned int skb_gso_transport_seglen(const struct sk_buff *skb);
 
 static inline void *skb_header_pointer(const struct sk_buff *skb, int offset,
 				       int len, void *buffer)
@@ -2699,7 +2909,7 @@ static inline void skb_get_timestampns(const struct sk_buff *skb,
 static inline void __net_timestamp(struct sk_buff *skb)
 {
 	skb->tstamp = ktime_get_real();
-#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
 	skb_track_caller(skb);
 #endif
 }
@@ -2823,21 +3033,7 @@ static inline __sum16 skb_checksum_complete(struct sk_buff *skb)
 	       0 : __skb_checksum_complete(skb);
 }
 
-#if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
-extern void nf_conntrack_destroy(struct nf_conntrack *nfct);
-static inline void nf_conntrack_put(struct nf_conntrack *nfct)
-{
-	if (nfct && atomic_dec_and_test(&nfct->use))
-		nf_conntrack_destroy(nfct);
-}
-static inline void nf_conntrack_get(struct nf_conntrack *nfct)
-{
-	if (nfct)
-		atomic_inc(&nfct->use);
-}
-#endif
-
-#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
+#ifdef CONFIG_AVM_GENERIC_CONNTRACK
 static inline enum generic_ct_dir skb_get_ct_dir(struct sk_buff *skb)
 {
 	return skb->nfctinfo ? GENERIC_CT_DIR_REPLY : GENERIC_CT_DIR_ORIGINAL;
@@ -2868,6 +3064,20 @@ static inline void generic_ct_copy(struct sk_buff *dst, const struct sk_buff *sr
 }
 #endif
 
+
+#if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
+extern void nf_conntrack_destroy(struct nf_conntrack *nfct);
+static inline void nf_conntrack_put(struct nf_conntrack *nfct)
+{
+	if (nfct && atomic_dec_and_test(&nfct->use))
+		nf_conntrack_destroy(nfct);
+}
+static inline void nf_conntrack_get(struct nf_conntrack *nfct)
+{
+	if (nfct)
+		atomic_inc(&nfct->use);
+}
+#endif
 #ifdef CONFIG_BRIDGE_NETFILTER
 static inline void nf_bridge_put(struct nf_bridge_info *nf_bridge)
 {
@@ -2892,7 +3102,7 @@ static inline void nf_reset_no_generic_ct(struct sk_buff *skb __maybe_unused)
 #endif
 }
 
-static inline void nf_reset(struct sk_buff *skb)
+static inline void nf_reset(struct sk_buff *skb __maybe_unused)
 {
 	nf_reset_no_generic_ct(skb);
 #ifdef CONFIG_AVM_GENERIC_CONNTRACK
@@ -2922,7 +3132,8 @@ static inline void __nf_copy_no_generic_ct(struct sk_buff *dst __maybe_unused,
 }
 
 /* Note: This doesn't put any conntrack and bridge info in dst. */
-static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src)
+static inline void __nf_copy(struct sk_buff *dst __maybe_unused,
+			     const struct sk_buff *src __maybe_unused)
 {
 	__nf_copy_no_generic_ct(dst, src);
 #ifdef CONFIG_AVM_GENERIC_CONNTRACK
@@ -2960,10 +3171,11 @@ static inline void skb_init_secmark(struct sk_buff *skb)
 	skb->secmark = 0;
 }
 #else
-static inline void skb_copy_secmark(struct sk_buff *to, const struct sk_buff *from)
+static inline void skb_copy_secmark(struct sk_buff *to __maybe_unused,
+				    const struct sk_buff *from __maybe_unused)
 { }
 
-static inline void skb_init_secmark(struct sk_buff *skb)
+static inline void skb_init_secmark(struct sk_buff *skb __maybe_unused)
 { }
 #endif
 
@@ -3007,7 +3219,7 @@ static inline struct sec_path *skb_sec_path(struct sk_buff *skb)
 	return skb->sp;
 }
 #else
-static inline struct sec_path *skb_sec_path(struct sk_buff *skb)
+static inline struct sec_path *skb_sec_path(struct sk_buff *skb __maybe_unused)
 {
 	return NULL;
 }
@@ -3084,7 +3296,8 @@ static inline void skb_forward_csum(struct sk_buff *skb)
  * Instead of forcing ip_summed to CHECKSUM_NONE, we can
  * use this helper, to document places where we make this assertion.
  */
-static inline void skb_checksum_none_assert(const struct sk_buff *skb __maybe_unused)
+static inline void skb_checksum_none_assert(const struct sk_buff *skb
+					    __maybe_unused)
 {
 #ifdef DEBUG
 	BUG_ON(skb->ip_summed != CHECKSUM_NONE);
@@ -3109,6 +3322,7 @@ static inline bool skb_head_is_locked(const struct sk_buff *skb)
 	return !skb->head_frag || skb_cloned(skb);
 }
 
+// AVM/TKL: MERGE Ikanos
 /**
  * skb_gso_network_seglen - Return length of individual segments of a gso packet
  *
@@ -3126,16 +3340,20 @@ static inline unsigned int skb_gso_network_seglen(const struct sk_buff *skb)
 	return hdr_len + skb_gso_transport_seglen(skb);
 }
 
-#ifdef CONFIG_PUMA_LITEPATH
-struct skb_buf_manager_cb {
-	bool (*is_bm_skb)(struct sk_buff *skb);
-	int  (*bm_free_skb)(struct sk_buff *skb);
-	void  (*bm_clear_skb)(struct sk_buff *skb);
-};
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+struct kmem_cache *skb_cache_create_per_swirq(const char *tasklet_name);
+/*--- in softirq.c ---*/
+extern struct kmem_cache *skb_swirq_context(void);
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 
-int skb_register_buf_manager(struct skb_buf_manager_cb *cb);
-int skb_unregister_buf_manager(void);
-#endif
-
+static inline struct kmem_cache *avm_skb_get_cachep(void) {
+	struct kmem_cache *c;
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+	c = skb_swirq_context();
+	if(c == NULL) 
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
+		c = skbuff_head_cache;
+	return c;
+}
 #endif	/* __KERNEL__ */
 #endif	/* _LINUX_SKBUFF_H */

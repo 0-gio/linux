@@ -189,12 +189,7 @@ static int twl4030_charger_enable_usb(struct twl4030_bci *bci, bool enable)
 
 		/* Need to keep regulator on */
 		if (!bci->usb_enabled) {
-			ret = regulator_enable(bci->usb_reg);
-			if (ret) {
-				dev_err(bci->dev,
-					"Failed to enable regulator\n");
-				return ret;
-			}
+			regulator_enable(bci->usb_reg);
 			bci->usb_enabled = 1;
 		}
 
@@ -599,6 +594,7 @@ fail_chg_irq:
 fail_register_usb:
 	power_supply_unregister(&bci->ac);
 fail_register_ac:
+	platform_set_drvdata(pdev, NULL);
 	kfree(bci);
 
 	return ret;
@@ -626,6 +622,7 @@ static int __exit twl4030_bci_remove(struct platform_device *pdev)
 	free_irq(bci->irq_chg, bci);
 	power_supply_unregister(&bci->usb);
 	power_supply_unregister(&bci->ac);
+	platform_set_drvdata(pdev, NULL);
 	kfree(bci);
 
 	return 0;

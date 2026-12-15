@@ -112,7 +112,7 @@ static void ri_tasklet(unsigned long dev)
 			skb_pull(skb, skb->mac_len);
 #if IS_ENABLED(CONFIG_AVM_PA)
 			AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
-			if (avm_pa_dev_pid_receive(AVM_PA_DEVINFO(txp->dev), skb) != AVM_PA_RX_STOLEN)
+			if (avm_pa_dev_pid_receive(AVM_PA_DEVINFO(_dev), skb) != AVM_PA_RX_STOLEN)
 #endif
 				netif_receive_skb(skb);
 		} else
@@ -276,21 +276,12 @@ static void ifb_dev_transmit(void *arg, struct sk_buff *skb)
 {
 	int rc;
 	struct net_device *dev_ifb = (struct net_device *) arg;
-	struct net_device *orig_dev;
 
-	orig_dev = __dev_get_by_index(dev_net(dev_ifb), skb->skb_iif);
-	if (unlikely(!orig_dev)) {
-		printk(KERN_ERR "ifb_dev_transmit(%s) orig_dev not found\n",
-				 ((struct net_device *)arg)->name);
-		kfree_skb(skb);
-		return;
-	}
 	/* Clear pkt_info so that avm_pa can create one more session after
 	 * going through ifb_xmit() */
 	skb->dev = dev_ifb;
 	/* avm_pa already performs a push for certain ingress framing types */
-	if (skb_mac_header(skb) != skb->data)
-		skb_push(skb, orig_dev->hard_header_len);
+	skb_push(skb, skb->data - skb_mac_header(skb));
 	skb->pkt_type = PACKET_HOST;
 	rc = dev_queue_xmit(skb);
 	if (rc != 0 && net_ratelimit()) {

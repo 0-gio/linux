@@ -83,7 +83,6 @@ obj-$(CONFIG_RTC_DRV_NUC900)	+= rtc-nuc900.o
 obj-$(CONFIG_RTC_DRV_OMAP)	+= rtc-omap.o
 obj-$(CONFIG_RTC_DRV_PALMAS)	+= rtc-palmas.o
 obj-$(CONFIG_RTC_DRV_PCAP)	+= rtc-pcap.o
-obj-$(CONFIG_RTC_DRV_PCF2127)	+= rtc-pcf2127.o
 obj-$(CONFIG_RTC_DRV_PCF8523)	+= rtc-pcf8523.o
 obj-$(CONFIG_RTC_DRV_PCF8563)	+= rtc-pcf8563.o
 obj-$(CONFIG_RTC_DRV_PCF8583)	+= rtc-pcf8583.o
@@ -129,5 +128,35 @@ obj-$(CONFIG_RTC_DRV_VT8500)	+= rtc-vt8500.o
 obj-$(CONFIG_RTC_DRV_WM831X)	+= rtc-wm831x.o
 obj-$(CONFIG_RTC_DRV_WM8350)	+= rtc-wm8350.o
 obj-$(CONFIG_RTC_DRV_X1205)	+= rtc-x1205.o
-obj-$(CONFIG_RTC_DRV_SIRFSOC)	+= rtc-sirfsoc.o
-obj-$(CONFIG_RTC_DRV_MOXART)	+= rtc-moxart.o
+obj-$(CONFIG_RTC_DRV_AVM_REF_CLOCK)	+= rtc-avm.o
+
+ifeq ($(CONFIG_RTC_DRV_AVM_REF_CLOCK),m)
+CFLAGS_rtc-avm.o += -DRTC_AVM_DEVICE_COUNT=1 # -DRTC_AVM_DEBUG=1
+
+extra-y			 += install-S09-rtc
+
+$(obj)/S09-rtc: FORCE
+	$(Q)echo "  GEN     $@" >&2
+	$(Q)echo "#!/bin/sh" >$@
+	$(Q)echo "/sbin/modprobe rtc-avm" >>$@
+	$(Q)echo 'rtc_major=`grep rtc /proc/devices`' >>$@
+	$(Q)echo 'rtc_major=$${rtc_major%% rtc}' >>$@
+	$(Q)echo 'mknod /dev/rtc0 c $${rtc_major} 0' >>$@
+#	$(Q)echo 'mknod /dev/rtc1 c $${rtc_major} 1' >>$@
+
+ifeq ($(INSTALL_MOD_PATH),)
+export INSTALL_MOD_PATH = $(realpath $(srctree)/../../filesystem)
+$(info avmnet/common: Guessing INSTALL_MOD_PATH: $(INSTALL_MOD_PATH))
+endif
+
+$(INSTALL_MOD_PATH)/etc/init.d/S09-rtc: $(obj)/S09-rtc
+	$(Q)mkdir -p $(dir $@)
+	$(Q)if ! test -s $@ || ! cmp -s $< $@ ; then \
+		echo "  INSTALL $@ <- $<" >&2 ; \
+		cp $< $@ ; \
+	fi
+
+PHONY += install-S09-rtc
+$(obj)/install-S09-rtc: $(INSTALL_MOD_PATH)/etc/init.d/S09-rtc
+
+endif

@@ -97,6 +97,7 @@ config AVM_BRIDGE_MULTICAST_TO_UNICAST_DEFAULT_THRESHOLD
 	  the threshold can be configured on a per port basis on sysfs. The threshold
 	  is multicast group specific.
 
+
 config BRIDGE_VLAN_FILTERING
 	bool "VLAN filtering"
 	depends on BRIDGE
@@ -110,12 +111,6 @@ config BRIDGE_VLAN_FILTERING
 	  Say N to exclude this support and reduce the binary size.
 
 	  If unsure, say Y.
-
-config LTQ_MCAST_SNOOPING
-        bool "MCAST Snooping support"
-        default n
-        help
-          Lantiq Multicast Snooping support
 
 config AVM_BRIDGE_ISOLATION
 	bool "Isolate bridge ports from each other"

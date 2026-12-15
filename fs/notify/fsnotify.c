@@ -177,8 +177,7 @@ EXPORT_SYMBOL_GPL(__fsnotify_parent);
  * @param name the name of the last component
  * @return a kmalloc'd string representing the path
  */
-static char *alloc_relative_path(struct dentry *first_parent,
-				 struct dentry *top, const char *name)
+static char *alloc_relative_path(struct dentry *first_parent, struct dentry *top, const char *name)
 {
 	struct dentry *parent;
 	char *path;
@@ -285,10 +284,8 @@ int __fsnotify_parent_recursive(struct path *path, struct dentry *dentry, struct
 		if (parent->d_inode && fsnotify_inode_watches_children_recursivly(parent->d_inode)) {
 			p_inode = parent->d_inode;
 
-			if (parent != first_parent &&
-			    (p_inode->i_fsnotify_mask & mask)) {
-				char *rel_path = alloc_relative_path(
-					first_parent, parent, name);
+			if (parent != first_parent && (p_inode->i_fsnotify_mask & mask)) {
+				char *rel_path = alloc_relative_path(first_parent, parent, name);
 
 				/*
 				 * Could not create a relative path, silently skip it.

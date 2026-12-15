@@ -30,9 +30,6 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
-/* Added definition for netlink socket to notify about defensive states switching. */
-#define NETLINK_DDH_NOTIFICATIONS 22
-
 #define MAX_LINKS 32		
 
 struct sockaddr_nl {
@@ -109,10 +106,8 @@ struct nlmsgerr {
 #define NETLINK_PKTINFO		3
 #define NETLINK_BROADCAST_ERROR	4
 #define NETLINK_NO_ENOBUFS	5
-#ifndef __KERNEL__
 #define NETLINK_RX_RING		6
 #define NETLINK_TX_RING		7
-#endif
 
 struct nl_pktinfo {
 	__u32	group;
@@ -135,7 +130,6 @@ struct nl_mmap_hdr {
 	__u32		nm_gid;
 };
 
-#ifndef __KERNEL__
 enum nl_mmap_status {
 	NL_MMAP_STATUS_UNUSED,
 	NL_MMAP_STATUS_RESERVED,
@@ -147,7 +141,6 @@ enum nl_mmap_status {
 #define NL_MMAP_MSG_ALIGNMENT		NLMSG_ALIGNTO
 #define NL_MMAP_MSG_ALIGN(sz)		__ALIGN_KERNEL(sz, NL_MMAP_MSG_ALIGNMENT)
 #define NL_MMAP_HDRLEN			NL_MMAP_MSG_ALIGN(sizeof(struct nl_mmap_hdr))
-#endif
 
 #define NET_MAJOR 36		/* Major 36 is reserved for networking 						*/
 

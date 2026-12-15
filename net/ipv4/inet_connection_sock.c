@@ -12,10 +12,7 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or(at your option) any later version.
  */
-/*
- * Includes Intel Corporation's changes dated: 2019.
- * Changed portions - Copyright 2019, Intel Corporation.
- */
+
 #include <linux/module.h>
 #include <linux/jhash.h>
 

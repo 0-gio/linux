@@ -20,15 +20,15 @@ $enum{_avm_event_id} = {
         { "name" => "avm_event_id_wlan_client_status", "value" => "0" },
         { "name" => "avm_event_id_wlan_event", "value" => "1" },
         { "name" => "avm_event_id_wlan_power", "value" => "2" },
-        { "name" => "avm_event_id_autoprov", "value" => "7" },
+        { "name" => "avm_event_id_autoprov", "value" => "7" },  
         { "name" => "avm_event_id_usb_status", "value" => "8" },
-        { "name" => "avm_event_id_dsl_get_arch_kernel", "value" => "11" },
-        { "name" => "avm_event_id_dsl_set_arch", "value" => "12" },
-        { "name" => "avm_event_id_dsl_get_arch", "value" => "13" },
-        { "name" => "avm_event_id_dsl_set", "value" => "14" },
-        { "name" => "avm_event_id_dsl_get", "value" => "15" },
-        { "name" => "avm_event_id_dsl_status", "value" => "16" },
-        { "name" => "avm_event_id_dsl_connect_status", "value" => "17" },
+        { "name" => "avm_event_id_dsl_get_arch_kernel", "value" => "11" }, 
+        { "name" => "avm_event_id_dsl_set_arch", "value" => "12" }, 
+        { "name" => "avm_event_id_dsl_get_arch", "value" => "13" }, 
+        { "name" => "avm_event_id_dsl_set", "value" => "14" }, 
+        { "name" => "avm_event_id_dsl_get", "value" => "15" }, 
+        { "name" => "avm_event_id_dsl_status", "value" => "16" }, 
+        { "name" => "avm_event_id_dsl_connect_status", "value" => "17" }, 
         { "name" => "avm_event_id_push_button", "value" => "19" },
         { "name" => "avm_event_id_telefon_wlan_command", "value" => "20" },
         { "name" => "avm_event_id_capiotcp_startstop", "value" => "21" },
@@ -170,11 +170,8 @@ $enum{_avm_event_ethernet_speed} = {
         { "name" => "avm_event_ethernet_speed_10M", "value" => "1" },
         { "name" => "avm_event_ethernet_speed_100M", "value" => "2" },
         { "name" => "avm_event_ethernet_speed_1G", "value" => "3" },
-        { "name" => "avm_event_ethernet_speed_2_5G", "value" => "4" },
-        { "name" => "avm_event_ethernet_speed_5G", "value" => "5" },
-        { "name" => "avm_event_ethernet_speed_10G", "value" => "6" },
-        { "name" => "avm_event_ethernet_speed_error", "value" => "7" },
-        { "name" => "avm_event_ethernet_speed_items", "value" => "8" },
+        { "name" => "avm_event_ethernet_speed_error", "value" => "4" },
+        { "name" => "avm_event_ethernet_speed_items", "value" => "5" },
      ],
 };
 
@@ -215,20 +212,20 @@ $enum{_powermanagment_device} = {
         { "name" => "powerdevice_wlan", "value" => "4", "comment" => " power_rate in % Maximal-Last " },
         { "name" => "powerdevice_isdnnt", "value" => "5", "comment" => " power_rate 0 oder 100 % (Ebene 1 aktiv)  " },
         { "name" => "powerdevice_isdnte", "value" => "6", "comment" => " power_rate 0 oder 100 % (Ebene 1 aktiv)  " },
-        { "name" => "powerdevice_analog", "value" => "7", "comment" => " power_rate 100 % pro abgehobenen Telefon " },
+        { "name" => "powerdevice_analog", "value" => "7", "comment" => " power_rate 100 % pro abgehobenen Telefon " },    
         { "name" => "powerdevice_dect", "value" => "8", "comment" => " power_rate in % Maximal-Last " },
         { "name" => "powerdevice_ethernet", "value" => "9", "comment" => " power_rate 100 % pro aktiven Port " },
         { "name" => "powerdevice_dsl", "value" => "10", "comment" => " power_rate in % Maximal-Last (????) " },
-        { "name" => "powerdevice_usb_host", "value" => "11", "comment" => " power_rate in Milli-Ampere " },
-        { "name" => "powerdevice_usb_client", "value" => "12", "comment" => " power_rate 100 % der Maximal-Last " },
+        { "name" => "powerdevice_usb_host", "value" => "11", "comment" => " power_rate in Milli-Ampere " }, 
+        { "name" => "powerdevice_usb_client", "value" => "12", "comment" => " power_rate 100 % der Maximal-Last " },   
         { "name" => "powerdevice_charge", "value" => "13", "comment" => " power_rate in Milli-Watt " },
         { "name" => "powerdevice_loadrate", "value" => "14", "comment" => " power_rate in % (100 - % Idle-Wert) falls SMP: je 8 Bit eine CPU " },
-        { "name" => "powerdevice_temperature", "value" => "15", "comment" => " power_rate in Grad Celcius " },
-        { "name" => "powerdevice_dectsync", "value" => "16", "comment" => " power_rate clks_per_jiffies" },
-        { "name" => "powerdevice_usb_host2", "value" => "17", "comment" => " power_rate in Milli-Ampere " },
-        { "name" => "powerdevice_usb_host3", "value" => "18", "comment" => " power_rate in Milli-Ampere " },
-        { "name" => "powerdevice_dsp_loadrate", "value" => "19", "comment" => " (ADSL/VDSL-)DSP power_rate in % (100 - % Idle-Wert) " },
-        { "name" => "powerdevice_vdsp_loadrate", "value" => "20", "comment" => " Voice-DSP power_rate in % (100 - % Idle-Wert) " },
+        { "name" => "powerdevice_temperature", "value" => "15", "comment" => " power_rate in Grad Celcius " },    
+        { "name" => "powerdevice_dectsync", "value" => "16", "comment" => " power_rate clks_per_jiffies" },    
+        { "name" => "powerdevice_usb_host2", "value" => "17", "comment" => " power_rate in Milli-Ampere " }, 
+        { "name" => "powerdevice_usb_host3", "value" => "18", "comment" => " power_rate in Milli-Ampere " }, 
+        { "name" => "powerdevice_dsp_loadrate", "value" => "19", "comment" => " (ADSL/VDSL-)DSP power_rate in % (100 - % Idle-Wert) " },    
+        { "name" => "powerdevice_vdsp_loadrate", "value" => "20", "comment" => " Voice-DSP power_rate in % (100 - % Idle-Wert) " },    
         { "name" => "powerdevice_lte", "value" => "21", "comment" => " power_rate in Milliwatt " },
         { "name" => "powerdevice_loadrate2", "value" => "22", "comment" => " Remote CPU power_rate in % falls SMP: je 8 Bit eine CPU" },
         { "name" => "powerdevice_dvbc", "value" => "23", "comment" => " power_rate in % (100 - % Idle-Wert)" },
@@ -516,7 +513,7 @@ $enum{fax_storage_dest} = {
     "name" => "fax_storage_dest",
     "enum" => [
         { "name" => "FAX_STORAGE_INTERNAL", "value" => "0", "comment" => "z. B. interner Speicher" },
-        { "name" => "FAX_STORAGE_EXTERNAL", "value" => "1", "comment" => "z. B. USB" },
+        { "name" => "FAX_STORAGE_EXTERNAL", "value" => "1", "comment" => "z. B. USB" },   
     ]
 };
 
@@ -541,7 +538,7 @@ $enum{fax_file_event_type} = {
 ##########################################################################################
 ##########################################################################################
 sub input_enum_init {
-    my $count = 0;
+    my $count = 0; 
     foreach my $i ( sort %enum ) {
         $count++;
     }

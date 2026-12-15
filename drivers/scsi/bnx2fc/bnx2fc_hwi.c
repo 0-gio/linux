@@ -1421,7 +1421,8 @@ int bnx2fc_map_doorbell(struct bnx2fc_rport *tgt)
 
 	reg_base = pci_resource_start(hba->pcidev,
 					BNX2X_DOORBELL_PCI_BAR);
-	reg_off = (1 << BNX2X_DB_SHIFT) * (context_id & 0x1FFFF);
+	reg_off = BNX2FC_5771X_DB_PAGE_SIZE *
+			(context_id & 0x1FFFF) + DPM_TRIGER_TYPE;
 	tgt->ctx_base = ioremap_nocache(reg_base + reg_off, 4);
 	if (!tgt->ctx_base)
 		return -ENOMEM;
@@ -2023,7 +2024,7 @@ static int bnx2fc_allocate_hash_table(struct bnx2fc_hba *hba)
 	dma_segment_array = kzalloc(dma_segment_array_size, GFP_KERNEL);
 	if (!dma_segment_array) {
 		printk(KERN_ERR PFX "hash table pointers (dma) alloc failed\n");
-		goto cleanup_ht;
+		return -ENOMEM;
 	}
 
 	for (i = 0; i < segment_count; ++i) {
@@ -2034,7 +2035,15 @@ static int bnx2fc_allocate_hash_table(struct bnx2fc_hba *hba)
 					   GFP_KERNEL);
 		if (!hba->hash_tbl_segments[i]) {
 			printk(KERN_ERR PFX "hash segment alloc failed\n");
-			goto cleanup_dma;
+			while (--i >= 0) {
+				dma_free_coherent(&hba->pcidev->dev,
+						    BNX2FC_HASH_TBL_CHUNK_SIZE,
+						    hba->hash_tbl_segments[i],
+						    dma_segment_array[i]);
+				hba->hash_tbl_segments[i] = NULL;
+			}
+			kfree(dma_segment_array);
+			return -ENOMEM;
 		}
 		memset(hba->hash_tbl_segments[i], 0,
 		       BNX2FC_HASH_TBL_CHUNK_SIZE);
@@ -2046,7 +2055,8 @@ static int bnx2fc_allocate_hash_table(struct bnx2fc_hba *hba)
 					       GFP_KERNEL);
 	if (!hba->hash_tbl_pbl) {
 		printk(KERN_ERR PFX "hash table pbl alloc failed\n");
-		goto cleanup_dma;
+		kfree(dma_segment_array);
+		return -ENOMEM;
 	}
 	memset(hba->hash_tbl_pbl, 0, PAGE_SIZE);
 
@@ -2071,22 +2081,6 @@ static int bnx2fc_allocate_hash_table(struct bnx2fc_hba *hba)
 	}
 	kfree(dma_segment_array);
 	return 0;
-
-cleanup_dma:
-	for (i = 0; i < segment_count; ++i) {
-		if (hba->hash_tbl_segments[i])
-			dma_free_coherent(&hba->pcidev->dev,
-					    BNX2FC_HASH_TBL_CHUNK_SIZE,
-					    hba->hash_tbl_segments[i],
-					    dma_segment_array[i]);
-	}
-
-	kfree(dma_segment_array);
-
-cleanup_ht:
-	kfree(hba->hash_tbl_segments);
-	hba->hash_tbl_segments = NULL;
-	return -ENOMEM;
 }
 
 /**

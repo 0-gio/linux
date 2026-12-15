@@ -25,9 +25,6 @@ menuconfig NETDEVICES
 # that for each of the symbols.
 if NETDEVICES
 
-config MII
-	tristate
-
 config NET_CORE
 	default y
 	bool "Network core driver support"
@@ -102,6 +99,13 @@ config NET_FC
 	  adaptor card in your computer; say Y here and to the driver for your
 	  adaptor below. You also should have said Y to "SCSI support" and
 	  "SCSI generic support".
+
+config MII
+	tristate "Generic Media Independent Interface device support"
+	help
+	  Most ethernet controllers have MII transceiver either as an external
+	  or internal device.  It is safe to say Y or M here even if your
+	  ethernet card lacks MII.
 
 config IFB
 	tristate "Intermediate Functional Block support"
@@ -242,15 +246,11 @@ config VIRTIO_NET
 	  This is the virtual network driver for virtio.  It can be used with
 	  lguest or QEMU based VMMs (like KVM or Xen).  Say Y or M.
 
-config NLMON
-	tristate "Virtual netlink monitoring device"
-	---help---
-	  This option enables a monitoring net device for netlink skbs. The
-	  purpose of this is to analyze netlink messages with packet sockets.
-	  Thus applications like tcpdump will be able to see local netlink
-	  messages if they tap into the netlink device, record pcaps for further
-	  diagnostics, etc. This is mostly intended for developers or support
-	  to debug netlink issues. If unsure, say N.
+config AVM_SCATTER_GATHER
+    bool "Scatter Gather DMA-TX Support for AVMNET"
+    depends on AVM_CPMAC && LANTIQ
+    default n
+
 
 endif # NET_CORE
 
@@ -270,6 +270,8 @@ source "drivers/net/ethernet/Kconfig"
 source "drivers/net/fddi/Kconfig"
 
 source "drivers/net/hippi/Kconfig"
+
+source "drivers/net/nlaudio/Kconfig"
 
 config NET_SB1000
 	tristate "General Instruments Surfboard 1000"
@@ -294,33 +296,6 @@ config NET_SB1000
 	  <http://linuxpower.cx/~cable/>
 
 	  If you don't have this card, of course say N.
-
-menuconfig UDMA
-	tristate "Intel(R) UDMA Driver support"
-	depends on X86_PUMA6
-	default y
-	---help---
-	  For general information and support, go to the Intel support
-	  website at:
-
-	  <http://support.intel.com>
-
-	  To compile this driver as a module, choose M here. The module
-	  will be called udma.ko
-
-if UDMA
-config UDMA_RATE_LIMITATION
-	bool "UDMA rate limitation support"
-	default n
-	help
-	  Add UDMA rate limitation support
-
-config  UDMA_DEBUG
-	bool "udma debug tool support"
-	default y
-	help
-	  Add UDMA debug tool support
-endif
 
 source "drivers/net/phy/Kconfig"
 
@@ -389,27 +364,6 @@ config VMXNET3
 	  To compile this driver as a module, choose M here: the
 	  module will be called vmxnet3.
 
-config LTQ_PPA_API_DIRECTPATH
-	bool "Enables Litepath API"
-	depends on PUMA_LITEPATH
-	default n
-	help
-	  Configures API support for partial offload. This symbol
-	  enables the WiFi Access Point driver to make use of
-	  the Directpath API exposed by LitePath for Partial
-	  Offload.
-
-config LTQ_PPA_API_DIRECTPATH_HAS_NEW_API
-	bool "Enables Litepath Extended API"
-	depends on PUMA_LITEPATH
-	default n
-	help
-	  Configures new API support for partial offload. This
-	  symbol enables the WiFi Access Point driver to make use
-	  of the Directpath extended API that make use of PUMA7
-	  Partial Offload feature.
-
 source "drivers/net/hyperv/Kconfig"
-source "drivers/net/nlaudio/Kconfig"
 
 endif # NETDEVICES

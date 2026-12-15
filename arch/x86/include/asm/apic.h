@@ -12,7 +12,6 @@
 #include <asm/fixmap.h>
 #include <asm/mpspec.h>
 #include <asm/msr.h>
-#include <asm/idle.h>
 
 #define ARCH_APICTIMER_STOPS_ON_C3	1
 
@@ -570,7 +569,7 @@ extern struct apic apic_noop;
 
 #ifdef CONFIG_X86_32
 
-static inline int noop_x86_32_early_logical_apicid(int cpu __maybe_unused)
+static inline int noop_x86_32_early_logical_apicid(int cpu)
 {
 	return BAD_APICID;
 }
@@ -620,8 +619,8 @@ default_cpu_mask_to_apicid_and(const struct cpumask *cpumask,
 			       unsigned int *apicid);
 
 static inline void
-flat_vector_allocation_domain(int cpu __maybe_unused, struct cpumask *retmask,
-			      const struct cpumask *mask __maybe_unused)
+flat_vector_allocation_domain(int cpu, struct cpumask *retmask,
+			      const struct cpumask *mask)
 {
 	/* Careful. Some cpus do not strictly honor the set of cpus
 	 * specified in the interrupt destination when using lowest
@@ -637,7 +636,7 @@ flat_vector_allocation_domain(int cpu __maybe_unused, struct cpumask *retmask,
 
 static inline void
 default_vector_allocation_domain(int cpu, struct cpumask *retmask,
-				 const struct cpumask *mask __maybe_unused)
+				 const struct cpumask *mask)
 {
 	cpumask_copy(retmask, cpumask_of(cpu));
 }
@@ -688,32 +687,5 @@ extern int default_check_phys_apicid_present(int phys_apicid);
 #endif
 
 #endif /* CONFIG_X86_LOCAL_APIC */
-extern void irq_enter(void);
-extern void irq_exit(void);
-
-static inline void entering_irq(void)
-{
-	irq_enter();
-	exit_idle();
-}
-
-static inline void entering_ack_irq(void)
-{
-	entering_irq();
-	ack_APIC_irq();
-}
-
-static inline void exiting_irq(void)
-{
-	irq_exit();
-}
-
-static inline void exiting_ack_irq(void)
-{
-	ack_APIC_irq();
-	irq_exit();
-}
-
-extern void ioapic_zap_locks(void);
 
 #endif /* _ASM_X86_APIC_H */

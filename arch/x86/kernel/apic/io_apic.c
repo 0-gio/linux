@@ -1534,11 +1534,6 @@ void intel_ir_io_apic_print_entries(unsigned int apic,
 	}
 }
 
-void ioapic_zap_locks(void)
-{
-	raw_spin_lock_init(&ioapic_lock);
-}
-
 __apicdebuginit(void) print_IO_APIC(int ioapic_idx)
 {
 	union IO_APIC_reg_00 reg_00;
@@ -3137,235 +3132,11 @@ int setup_msi_irq(struct pci_dev *dev, struct msi_desc *msidesc,
 	return 0;
 }
 
-#ifdef CONFIG_INTEL_PCI_MULTI_MSI
-static int
-__assign_irq_vector_block(int irq, unsigned count, const struct cpumask *mask)
-{
-	static int current_vector = FIRST_EXTERNAL_VECTOR;
-	unsigned int old_vector;
-	unsigned i, cpu;
-	int err;
-	struct irq_cfg *cfg;
-	cpumask_var_t tmp_mask;
-
-	BUG_ON(irq + count > NR_IRQS);
-	BUG_ON(count & (count - 1));
-
-	for (i = 0; i < count; i++) {
-		cfg = irq_cfg(irq + i);
-
-		if (cfg->move_in_progress)
-			return -EBUSY;
-	}
-
-	if (!alloc_cpumask_var(&tmp_mask, GFP_ATOMIC)) {
-		return -ENOMEM;
-	}
-
-	cfg = irq_cfg(irq);
-	old_vector = cfg->vector;
-
-	cpumask_clear(cfg->old_domain);
-	cpu = cpumask_first_and(mask, cpu_online_mask);
-
-	/* Only try and allocate irqs on cpus that are present */
-	err = -ENOSPC;
-	for_each_cpu_and(cpu, mask, cpu_online_mask) {
-		int new_cpu;
-		int vector;
-
-		apic->vector_allocation_domain(cpu, tmp_mask, mask);
-
-		vector = current_vector & ~(count - 1);
-next:
-		vector += count;
-		if (vector + count >= first_system_vector) {
-			vector = FIRST_EXTERNAL_VECTOR & ~(count - 1);
-			if (vector < FIRST_EXTERNAL_VECTOR)
-				vector += count;
-		}
-
-		if (unlikely((current_vector & ~(count - 1)) == vector))
-			continue;
-
-		for (i = 0; i < count; i++)
-		if (test_bit(vector + i, used_vectors))
-			goto next;
-
-		for_each_cpu_and(new_cpu, tmp_mask, cpu_online_mask) {
-			for (i = 0; i < count; i++) {
-				if (per_cpu(vector_irq, new_cpu)[vector + i] != -1)
-					goto next;
-			}
-		}
-
-		/* Found one! */
-		current_vector = vector + count - 1;
-
-		pr_debug("Found one! vector = %d", vector);
-
-		for (i = 0; i < count; i++) {
-			cfg = irq_cfg(irq + i);
-			if (old_vector) {
-				cfg->move_in_progress = 1;
-				cpumask_copy(cfg->old_domain, cfg->domain);
-			}
-			for_each_cpu_and(new_cpu, tmp_mask, cpu_online_mask)
-			per_cpu(vector_irq, new_cpu)[vector + i] = irq + i;
-			cfg->vector = vector + i;
-			cpumask_copy(cfg->domain, tmp_mask);
-		}
-		err = 0;
-		break;
-	}
-out:
-	free_cpumask_var(tmp_mask);
-	return err;
-}
-
-
-int assign_irq_vector_block(int irq, unsigned int count, struct irq_cfg *cfg, const struct cpumask *mask)
-{
-	int err;
-	unsigned long flags;
-
-	raw_spin_lock_irqsave(&vector_lock, flags);
-	err = __assign_irq_vector_block(irq, count, mask);
-	raw_spin_unlock_irqrestore(&vector_lock, flags);
-	return err;
-}
-
-
-static int msi_compose_msg_mmsi(struct pci_dev *pdev, unsigned int irq,
-			   struct msi_msg *msg, unsigned int count, u8 hpet_id)
-{
-	struct irq_cfg *cfg;
-	int err;
-	unsigned dest;
-
-	if (disable_apic)
-		return -ENXIO;
-
-	cfg = irq_cfg(irq);
-
-	if (count == 1)
-		err = assign_irq_vector(irq, cfg, apic->target_cpus());
-	else
-		err = assign_irq_vector_block(irq, count, cfg, apic->target_cpus());
-
-	if (err) {
-		pr_err("assign_irq_vector%s() returned %d\n", count!=1?"_block":"", err);
-		return err;
-	}
-
-	err = apic->cpu_mask_to_apicid_and(cfg->domain, apic->target_cpus(), &dest);
-	if (err)
-		return err;
-
-	x86_msi.compose_msi_msg(pdev, irq, dest, msg, hpet_id);
-
-	return 0;
-}
-
-
-int setup_msi_irq_mmsi(struct pci_dev *dev, struct msi_desc *msidesc,
-		  unsigned int irq_base, unsigned int count, unsigned int irq_offset)
-{
-	struct irq_chip *chip = &msi_chip;
-	struct msi_msg msg;
-	unsigned int irq = irq_base + irq_offset;
-	int ret;
-	int i;
-
-	msidesc->msi_attrib.multiple = order_base_2(count);
-
-	ret = msi_compose_msg_mmsi(dev, irq, &msg, count, -1);
-	if (ret < 0) {
-		pr_err("msi_compose_msg() returned %d!\n", ret);
-		return ret;
-	}
-
-	for (i = 0; i < count; i++) {
-		irq_set_msi_desc_off(irq_base, irq_offset + i, msidesc);
-
-		/* only for zero IRQ */
-		if (!(irq_offset + i)) {
-			pr_debug("msg: %08x %08x %08x", msg.address_lo, msg.address_hi, msg.data);
-			write_msi_msg(irq, &msg);
-		}
-
-		irq_set_chip_and_handler_name(irq + i, chip, handle_edge_irq, "edge");
-
-		ret = setup_remapped_irq(irq + i, irq_get_chip_data(irq), chip);
-
-		dev_info(&dev->dev, "IRQ %d for MSI\n", irq + i);
-	}
-
-	return 0;
-}
-
-
-int native_setup_msi_irqs_mmsi(struct pci_dev *dev, int nvec, int type)
-{
-	unsigned int irq, irq_want;
-	struct msi_desc *msidesc;
-	int node, ret;
-	int i;
-
-	nvec = roundup_pow_of_two(nvec);
-
-	pr_debug("Multi MSI support nvec = %d for PCI device, vendor_id = 0x%x, device_id = 0x%x", nvec, dev->vendor, dev->device);
-
-	node = dev_to_node(&dev->dev);
-	irq_want = nr_irqs_gsi;
-	list_for_each_entry(msidesc, &dev->msi_list, list) {
-		irq = __create_irqs(irq_want, nvec, node);
-		if (irq == 0)
-			return -ENOSPC;
-
-		irq_want = irq + 1;
-
-		ret = setup_msi_irq_mmsi(dev, msidesc, irq, nvec, 0);
-		if (ret < 0)
-			goto error;
-	}
-	return 0;
-error:
-	pr_err("setup_msi_irq_mmsi() returned %d\n", ret);
-	for (i = 0; i < nvec; i++)
-		destroy_irq(irq + i);
-	return ret;
-
-}
-
-void native_teardown_msi_irqs(struct pci_dev *dev)
-{
-	struct msi_desc *desc;
-	unsigned i;
-
-	list_for_each_entry(desc, &dev->msi_list, list) {
-		if (desc->irq == 0)
-			continue;
-
-		for (i = 0; i < (1 << desc->msi_attrib.multiple); i++) {
-			pr_debug("destroy_irq(%d)\n", desc->irq + i);
-			destroy_irq(desc->irq + i);
-		}
-	}
-}
-
-#endif
-
 int native_setup_msi_irqs(struct pci_dev *dev, int nvec, int type)
 {
 	unsigned int irq, irq_want;
 	struct msi_desc *msidesc;
 	int node, ret;
-
-#ifdef CONFIG_INTEL_PCI_MULTI_MSI
-	if (dev->mmsi_support)
-		return native_setup_msi_irqs_mmsi(dev, nvec, type);
-#endif
 
 	/* Multiple MSI vectors only supported with interrupt remapping */
 	if (type == PCI_CAP_ID_MSI && nvec > 1)
@@ -3604,15 +3375,12 @@ int io_apic_setup_irq_pin_once(unsigned int irq, int node,
 {
 	unsigned int ioapic_idx = attr->ioapic, pin = attr->ioapic_pin;
 	int ret;
-	struct IO_APIC_route_entry orig_entry;
 
 	/* Avoid redundant programming */
 	if (test_bit(pin, ioapics[ioapic_idx].pin_programmed)) {
-		pr_debug("Pin %d-%d already programmed\n", mpc_ioapic_id(ioapic_idx), pin);
-		orig_entry = ioapic_read_entry(attr->ioapic, pin);
-		if (attr->trigger == orig_entry.trigger && attr->polarity == orig_entry.polarity)
-			return 0;
-		return -EBUSY;
+		pr_debug("Pin %d-%d already programmed\n",
+			 mpc_ioapic_id(ioapic_idx), pin);
+		return 0;
 	}
 	ret = io_apic_setup_irq_pin(irq, node, attr);
 	if (!ret)

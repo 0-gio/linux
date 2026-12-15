@@ -70,6 +70,10 @@ SECTIONS
 		ARM_EXIT_DISCARD(EXIT_TEXT)
 		ARM_EXIT_DISCARD(EXIT_DATA)
 		EXIT_CALL
+#ifndef CONFIG_HOTPLUG
+		*(.ARM.exidx.devexit.text)
+		*(.ARM.extab.devexit.text)
+#endif
 #ifndef CONFIG_MMU
 		*(.fixup)
 		*(__ex_table)
@@ -252,6 +256,12 @@ SECTIONS
 		 */
 		DATA_DATA
 		CONSTRUCTORS
+#ifdef CONFIG_AVM_KERNEL
+		. = ALIGN(4 * 1024);
+		__avm_kernel_config_start = .;
+		. += 64 * 1024;
+		__avm_kernel_config_end = .;
+#endif
 
 		_edata = .;
 	}

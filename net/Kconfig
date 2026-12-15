@@ -5,7 +5,6 @@
 menuconfig NET
 	bool "Networking support"
 	select NLATTR
-	select GENERIC_NET_UTILS
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -23,6 +22,20 @@ menuconfig NET
 	  <http://www.tldp.org/docs.html#howto>.
 
 if NET
+
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+    default n
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
+
+config ETHERNET_PACKET_MANGLE
+	bool
+	help
+	  This option can be selected by phy drivers that need to mangle
+	  packets going in or out of an ethernet device.
 
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
@@ -46,38 +59,27 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
+source "net/avm_pa/Kconfig"
+
 config AVM_NET_SKB_INPUT_DEV
 	bool "Store input device in skb"
-	depends on AVM_ENHANCED
 	default y
-	---help---
-	  AVM extension
+	help
+		AVM extension
 
-	  Stores the lowest-level input device in skb, because iif gets overwritten as
-	  the skb travels through the networking stack
+		Stores the lowest-level input device in skb, because iif gets overwritten as
+		the skb travels through the networking stack
 
-source "net/avm_pa/Kconfig"
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		Track last user of the SKBs, by looking into /proc/skbuff_last_user
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-source "net/lantiq/Kconfig"
-
-config AVM_RECV_HOOKS
-	bool "Module hooks in for received packets (AVM)"
-	depends on AVM_ENHANCED
-	default y
-	help
-	  This option enables the receive and early receive hooks for incoming
-	  packets (in netif_receive_skb()). These are required for kdsldsmod to
-	  do anything useful.
-
-config AVM_NET_DEBUG_SKBUFF_LEAK
-	bool "SKB leak debugging (AVM)"
-	depends on AVM_ENHANCED
-	default n
-	help
-	  Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 config INET
 	bool "TCP/IP networking"
@@ -110,6 +112,14 @@ source "net/netlabel/Kconfig"
 
 endif # if INET
 
+config AVM_GENERIC_CONNTRACK
+    bool "Generic connection tracking interface (AVM)"
+    help
+      This allows the use of a connection tracking with
+      a generic interface to access the connection tracking
+      entries. Do not use together with NETFILTER connection
+      tracking.
+
 config NETWORK_SECMARK
 	bool "Security Marking"
 	help
@@ -125,17 +135,6 @@ config NETWORK_PHY_TIMESTAMPING
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
-
-config AVM_GENERIC_CONNTRACK
-	bool "Generic connection tracking interface (AVM)"
-	depends on AVM_ENHANCED
-	default y
-	help
-	  This allows the use of a connection tracking with
-	  a generic interface to access the connection tracking
-	  entries. Do not use together with NETFILTER connection
-	  tracking.
-
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -258,7 +257,6 @@ source "net/batman-adv/Kconfig"
 source "net/openvswitch/Kconfig"
 source "net/vmw_vsock/Kconfig"
 source "net/netlink/Kconfig"
-source "net/mpls/Kconfig"
 
 config RPS
 	boolean
@@ -267,7 +265,7 @@ config RPS
 
 config RFS_ACCEL
 	boolean
-	depends on RPS
+	depends on RPS && GENERIC_HARDIRQS
 	select CPU_RMAP
 	default y
 
@@ -282,10 +280,6 @@ config NETPRIO_CGROUP
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
 	  a per-interface basis
-
-config NET_RX_BUSY_POLL
-	boolean
-	default y
 
 config BQL
 	boolean
@@ -304,23 +298,11 @@ config BPF_JIT
 	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
-config NET_FLOW_LIMIT
-	boolean
-	depends on RPS
-	default y
-	---help---
-	  The network stack has to drop packets when a receive processing CPU's
-	  backlog reaches netdev_max_backlog. If a few out of many active flows
-	  generate the vast majority of load, drop their traffic earlier to
-	  maintain capacity for the other flows. This feature provides servers
-	  with many clients some protection against DoS by a single (spoofed)
-	  flow that greatly exceeds average workload.
-
 menu "Network testing"
 
 config NET_PKTGEN
 	tristate "Packet Generator (USE WITH CAUTION)"
-	depends on INET && PROC_FS
+	depends on PROC_FS
 	---help---
 	  This module will inject preconfigured packets, at a configurable
 	  rate, out of a given interface.  It is used for network interface
@@ -365,28 +347,9 @@ endmenu
 
 endmenu
 
-config APPCPU_GW_PP_HANDLE
-	bool "Enable packet processor handling for GW on ATOM"
-	depends on TI_PACKET_PROCESSOR
-	default n
-
-config INTEL_NF_GWMETA_SUPPORT
-        bool "Intel Gateway Packet Meta Data"
-        default y
-        help
-        This feature allows to label skb data of ip packets (GWMETA module of iptables/Netfilter )
-
-config INTEL_NF_TRIGGER_SUPPORT
-        bool "Intel Netfilter Port Trigger"
-    default y
-        help
-        This feature allows to use Port Trigger module of iptables/Netfilter
-
-config INTEL_NF_WEBSTR_SUPPORT
-        bool "WEBSTR match support"
-        default y
-        help
-        This option allows to match string in http web header
+config AVM_NET_LINK_AUDIO
+        tristate "The AVM netlink-audio driver"
+        default n
 
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
@@ -397,8 +360,6 @@ source "net/rxrpc/Kconfig"
 config FIB_RULES
 	bool
 
-# TI Specific Networking Extensions
-source "net/ti.Kconfig"
 menuconfig WIRELESS
 	bool "Wireless"
 	depends on !S390
@@ -419,6 +380,15 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
+config AVM_SKB_CACHE_SPLIT
+	bool "dedicated skbuff_head_cache for every softirq."
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	  AVM extension
+
+	  softirqs use their own, dedicated skbuff_head_cache (e.g. skbuff_hc_<tasklet_func>). 
+	  This can help to track down "use after free" issues.
 
 config AVM_SK_TC_INDEX
 	bool "Store tc_index in struct sock"

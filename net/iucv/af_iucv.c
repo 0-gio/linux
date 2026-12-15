@@ -697,9 +697,6 @@ static int iucv_sock_bind(struct socket *sock, struct sockaddr *addr,
 	if (!addr || addr->sa_family != AF_IUCV)
 		return -EINVAL;
 
-	if (addr_len < sizeof(struct sockaddr_iucv))
-		return -EINVAL;
-
 	lock_sock(sk);
 	if (sk->sk_state != IUCV_OPEN) {
 		err = -EBADFD;
@@ -2294,7 +2291,7 @@ out_unlock:
 static int afiucv_netdev_event(struct notifier_block *this,
 			       unsigned long event, void *ptr)
 {
-	struct net_device *event_dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *event_dev = (struct net_device *)ptr;
 	struct sock *sk;
 	struct iucv_sock *iucv;
 

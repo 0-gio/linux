@@ -137,9 +137,22 @@ struct resource {
 /* PC/ISA/whatever - the normal PC address spaces: IO and memory */
 extern struct resource ioport_resource;
 extern struct resource iomem_resource;
-#if defined(CONFIG_AVM_ENHANCED)
+
+#ifdef CONFIG_AVM_ENHANCED
+extern struct resource sflash_resource;
+extern struct resource nand_flash_resource;
 extern struct resource gpio_resource;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
+#ifdef CONFIG_MIPS_UR8
+extern struct resource nwss_tx_queue_resource;
+extern struct resource nwss_tx_completion_queue_resource;
+extern struct resource nwss_rx_queue_resource;
+extern struct resource nwss_free_buffer_queue_resource;
+extern struct resource nwss_free_packet_queue_resource;
+extern struct resource gpio_resource;
+extern struct resource timer_resource;
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
+#endif
 
 extern struct resource *request_resource_conflict(struct resource *root, struct resource *new);
 extern int request_resource(struct resource *root, struct resource *new);

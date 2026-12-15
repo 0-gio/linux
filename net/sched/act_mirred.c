@@ -196,6 +196,9 @@ static int tcf_mirred(struct sk_buff *skb, const struct tc_action *a,
 
 	skb2->skb_iif = skb->dev->ifindex;
 	skb2->dev = dev;
+#if IS_ENABLED(CONFIG_AVM_PA)
+	avm_pa_do_not_accelerate(skb2);
+#endif
 	err = dev_queue_xmit(skb2);
 
 out:
@@ -243,7 +246,7 @@ nla_put_failure:
 static int mirred_device_event(struct notifier_block *unused,
 			       unsigned long event, void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = ptr;
 	struct tcf_mirred *m;
 
 	if (event == NETDEV_UNREGISTER)

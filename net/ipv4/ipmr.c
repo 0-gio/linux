@@ -26,6 +26,12 @@
  *
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #include <asm/uaccess.h>
 #include <linux/types.h>
 #include <linux/capability.h>
@@ -127,9 +133,9 @@ static struct kmem_cache *mrt_cachep __read_mostly;
 static struct mr_table *ipmr_new_table(struct net *net, u32 id);
 static void ipmr_free_table(struct mr_table *mrt);
 
-static void ip_mr_forward(struct net *net, struct mr_table *mrt,
-			  struct sk_buff *skb, struct mfc_cache *cache,
-			  int local);
+static int ip_mr_forward(struct net *net, struct mr_table *mrt,
+			 struct sk_buff *skb, struct mfc_cache *cache,
+			 int local);
 static int ipmr_cache_report(struct mr_table *mrt,
 			     struct sk_buff *pkt, vifi_t vifi, int assert);
 static int __ipmr_fill_mroute(struct mr_table *mrt, struct sk_buff *skb,
@@ -138,11 +144,6 @@ static void mroute_netlink_event(struct mr_table *mrt, struct mfc_cache *mfc,
 				 int cmd);
 static void mroute_clean_tables(struct mr_table *mrt, bool all);
 static void ipmr_expire_process(unsigned long arg);
-
-#if IS_ENABLED(CONFIG_LANTIQ_MCAST_HELPER)
-void (*five_tuple_info_ptr)(struct sk_buff *skb, char iface_name[20]) = NULL;
-EXPORT_SYMBOL(five_tuple_info_ptr);
-#endif
 
 #ifdef CONFIG_IP_MROUTE_MULTIPLE_TABLES
 #define ipmr_for_each_table(mrt, net) \
@@ -317,6 +318,9 @@ static void __net_exit ipmr_rules_exit(struct net *net)
 }
 #endif
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+int (*ap2apMcastRtPortForwarded_ptr)(struct sk_buff* , struct vif_device *vif_dev) = NULL;
+#endif
 static struct mr_table *ipmr_new_table(struct net *net, u32 id)
 {
 	struct mr_table *mrt;
@@ -988,16 +992,9 @@ static int ipmr_cache_report(struct mr_table *mrt,
 #endif
 	{
 
-#if IS_ENABLED(CONFIG_LANTIQ_MCAST_HELPER)
-	/* Send five tuple info to mcast helper */
-	if(ip_hdr(pkt)->protocol == 17)
-		if(five_tuple_info_ptr != NULL)
-			five_tuple_info_ptr(pkt, mrt->vif_table[vifi].dev->name);
-#endif
-	
 	/* Copy the IP header */
 
-	skb_set_network_header(skb, skb->len);
+	skb->network_header = skb->tail;
 	skb_put(skb, ihl);
 	skb_copy_to_linear_data(skb, pkt->data, ihl);
 	ip_hdr(skb)->protocol = 0;	/* Flag to the kernel this is a route add */
@@ -1028,6 +1025,7 @@ static int ipmr_cache_report(struct mr_table *mrt,
 	ret = sock_queue_rcv_skb(mroute_sk, skb);
 	rcu_read_unlock();
 	if (ret < 0) {
+		net_warn_ratelimited("mroute: pending queue full, dropping entries\n");
 		kfree_skb(skb);
 	}
 
@@ -1116,7 +1114,21 @@ static int ipmr_mfc_delete(struct mr_table *mrt, struct mfcctl *mfc, int parent)
 {
 	int line;
 	struct mfc_cache *c, *next;
-
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+	/* IKANOS IGMPRT temp patch starts */
+        if (mfc->mfcc_origin.s_addr == 0) {
+		for (line = 0; line < MFC_LINES; line ++) {
+			list_for_each_entry_safe(c, next, &mrt->mfc_cache_array[line], list) {
+				if (c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr) {			
+					list_del_rcu(&c->list);
+					ipmr_cache_free(c);
+                    			return 0;
+				}	
+                	}
+        	} 
+		return 0;
+	}/* IKANOS IGMPRT temp patch ends */
+#endif
 	line = MFC_HASH(mfc->mfcc_mcastgrp.s_addr, mfc->mfcc_origin.s_addr);
 
 	list_for_each_entry_safe(c, next, &mrt->mfc_cache_array[line], list) {
@@ -1141,7 +1153,26 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
 
 	if (mfc->mfcc_parent >= MAXVIFS)
 		return -ENFILE;
-
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+	//IKANOS IGMPRT temp patch starts 
+	if (mfc->mfcc_origin.s_addr == 0) {
+		for (line = 0; line < MFC_LINES; line ++) {
+			list_for_each_entry(c, &mrt->mfc_cache_array[line], list) {
+				if (c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr) {
+                    			write_lock_bh(&mrt_lock);
+                    			c->mfc_parent = mfc->mfcc_parent;
+					ipmr_update_thresholds(mrt, c, mfc->mfcc_ttls);
+                    			if (!mrtsock)
+                        			c->mfc_flags |= MFC_STATIC;
+                    			write_unlock_bh(&mrt_lock);
+                        		//break;
+				}
+			}
+		}
+		return 0;
+	}
+	//IKANOS IGMPRT temp patch ends
+#endif
 	line = MFC_HASH(mfc->mfcc_mcastgrp.s_addr, mfc->mfcc_origin.s_addr);
 
 	list_for_each_entry(c, &mrt->mfc_cache_array[line], list) {
@@ -1180,6 +1211,7 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
 		c->mfc_flags |= MFC_STATIC;
 
 	list_add_rcu(&c->list, &mrt->mfc_cache_array[line]);
+
 	/*
 	 *	Check to see if we resolved a queued list. If so we
 	 *	need to send on the frames and tidy up.
@@ -1625,7 +1657,7 @@ int ipmr_compat_ioctl(struct sock *sk, unsigned int cmd, void __user *arg)
 
 static int ipmr_device_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net_device *dev = ptr;
 	struct net *net = dev_net(dev);
 	struct mr_table *mrt;
 	struct vif_device *v;
@@ -1811,9 +1843,9 @@ static int ipmr_find_vif(struct mr_table *mrt, struct net_device *dev)
 
 /* "local" means that we should preserve one skb (for local delivery) */
 
-static void ip_mr_forward(struct net *net, struct mr_table *mrt,
-			  struct sk_buff *skb, struct mfc_cache *cache,
-			  int local)
+static int ip_mr_forward(struct net *net, struct mr_table *mrt,
+			 struct sk_buff *skb, struct mfc_cache *cache,
+			 int local)
 {
 	int psend = -1;
 	int vif, ct;
@@ -1900,12 +1932,28 @@ forward:
 		if ((cache->mfc_origin != htonl(INADDR_ANY) ||
 		     ct != true_vifi) &&
 		    ip_hdr(skb)->ttl > cache->mfc_un.res.ttls[ct]) {
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+                   if (ap2apMcastRtPortForwarded_ptr)
+                   {
+                     if (ap2apMcastRtPortForwarded_ptr(skb , &(mrt->vif_table[ct])) == 0)
+                       continue;
+                   }
+#endif
 			if (psend != -1) {
 				struct sk_buff *skb2 = skb_clone(skb, GFP_ATOMIC);
 
-				if (skb2)
+				if (skb2) {
+#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
+                    /* SKB received on WAN is getting duplicated, since all 
+                       clones will also pass through bandwidth monitoring
+                       module we reset length in them so that only received
+                       length is updated only once i.e.from original SKB. 
+                     */
+                    skb2->apFlowData.bwmonInfo.usReceivedLength = 0 ;
+#endif
 					ipmr_queue_xmit(net, mrt, skb2, cache,
 							psend);
+				}
 			}
 			psend = ct;
 		}
@@ -1919,13 +1967,14 @@ last_forward:
 				ipmr_queue_xmit(net, mrt, skb2, cache, psend);
 		} else {
 			ipmr_queue_xmit(net, mrt, skb, cache, psend);
-			return;
+			return 0;
 		}
 	}
 
 dont_forward:
 	if (!local)
 		kfree_skb(skb);
+	return 0;
 }
 
 static struct mr_table *ipmr_rt_fib_lookup(struct net *net, struct sk_buff *skb)
@@ -2083,8 +2132,9 @@ static int __pim_rcv(struct mr_table *mrt, struct sk_buff *skb,
 	skb_reset_network_header(skb);
 	skb->protocol = htons(ETH_P_IP);
 	skb->ip_summed = CHECKSUM_NONE;
+	skb->pkt_type = PACKET_HOST;
 
-	skb_tunnel_rx(skb, reg_dev, dev_net(reg_dev));
+	skb_tunnel_rx(skb, reg_dev);
 
 	netif_rx(skb);
 
@@ -2791,3 +2841,20 @@ reg_pernet_fail:
 	kmem_cache_destroy(mrt_cachep);
 	return err;
 }
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+struct mfc_cache *ap_ipmr_cache_find(struct net *net,
+					 __be32 origin,
+					 __be32 mcastgrp,
+					 struct vif_device **vif_table)
+{
+	struct mr_table *mrt;
+	mrt = ipmr_get_table(net, RT_TABLE_DEFAULT);
+	if (mrt == NULL)
+		return NULL;
+	*vif_table = mrt->vif_table;
+	return ipmr_cache_find(mrt,origin,mcastgrp);
+}
+EXPORT_SYMBOL(ap_ipmr_cache_find);
+EXPORT_SYMBOL(ap2apMcastRtPortForwarded_ptr);
+EXPORT_SYMBOL(mrt_lock);
+#endif

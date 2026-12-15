@@ -20,9 +20,6 @@ char *get_enum__avm_event_ethernet_speed_name (enum _avm_event_ethernet_speed va
 		case avm_event_ethernet_speed_10M: return("avm_event_ethernet_speed_10M");
 		case avm_event_ethernet_speed_100M: return("avm_event_ethernet_speed_100M");
 		case avm_event_ethernet_speed_1G: return("avm_event_ethernet_speed_1G");
-		case avm_event_ethernet_speed_2_5G: return("avm_event_ethernet_speed_2_5G");
-		case avm_event_ethernet_speed_5G: return("avm_event_ethernet_speed_5G");
-		case avm_event_ethernet_speed_10G: return("avm_event_ethernet_speed_10G");
 		case avm_event_ethernet_speed_error: return("avm_event_ethernet_speed_error");
 		case avm_event_ethernet_speed_items: return("avm_event_ethernet_speed_items");
 	}

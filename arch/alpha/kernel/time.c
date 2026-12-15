@@ -105,7 +105,9 @@ void arch_irq_work_raise(void)
 
 static inline __u32 rpcc(void)
 {
-	return __builtin_alpha_rpcc();
+    __u32 result;
+    asm volatile ("rpcc %0" : "=r"(result));
+    return result;
 }
 
 int update_persistent_clock(struct timespec now)

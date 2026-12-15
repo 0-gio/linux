@@ -834,7 +834,7 @@ sunsu_change_speed(struct uart_port *port, unsigned int cflag,
 	up->port.read_status_mask = UART_LSR_OE | UART_LSR_THRE | UART_LSR_DR;
 	if (iflag & INPCK)
 		up->port.read_status_mask |= UART_LSR_FE | UART_LSR_PE;
-	if (iflag & (IGNBRK | BRKINT | PARMRK))
+	if (iflag & (BRKINT | PARMRK))
 		up->port.read_status_mask |= UART_LSR_BI;
 
 	/*
@@ -1454,7 +1454,7 @@ static int su_probe(struct platform_device *op)
 			kfree(up);
 			return err;
 		}
-		platform_set_drvdata(op, up);
+		dev_set_drvdata(&op->dev, up);
 
 		nr_inst++;
 
@@ -1483,7 +1483,7 @@ static int su_probe(struct platform_device *op)
 	if (err)
 		goto out_unmap;
 
-	platform_set_drvdata(op, up);
+	dev_set_drvdata(&op->dev, up);
 
 	nr_inst++;
 
@@ -1496,7 +1496,7 @@ out_unmap:
 
 static int su_remove(struct platform_device *op)
 {
-	struct uart_sunsu_port *up = platform_get_drvdata(op);
+	struct uart_sunsu_port *up = dev_get_drvdata(&op->dev);
 	bool kbdms = false;
 
 	if (up->su_type == SU_PORT_MS ||
@@ -1515,6 +1515,8 @@ static int su_remove(struct platform_device *op)
 
 	if (kbdms)
 		kfree(up);
+
+	dev_set_drvdata(&op->dev, NULL);
 
 	return 0;
 }

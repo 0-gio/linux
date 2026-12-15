@@ -51,6 +51,25 @@
 		LONG_S	v1, PT_ACX(sp)
 #else
 		mfhi	v1
+		LONG_S	v1, PT_HI(sp)
+		mflo	v1
+		LONG_S	v1, PT_LO(sp)
+#ifdef __mips_dsp
+		rddsp   v1
+		LONG_S	v1, PT_DSPCTRL(sp)
+		mfhi	v1, $ac1
+		LONG_S	v1, PT_AC1HI(sp)
+		mflo	v1, $ac1
+		LONG_S	v1, PT_AC1LO(sp)
+		mfhi	v1, $ac2
+		LONG_S	v1, PT_AC2HI(sp)
+		mflo	v1, $ac2
+		LONG_S	v1, PT_AC2LO(sp)
+		mfhi	v1, $ac3
+		LONG_S	v1, PT_AC3HI(sp)
+		mflo	v1, $ac3
+		LONG_S	v1, PT_AC3LO(sp)
+#endif /* __mips_dsp */
 #endif
 #ifdef CONFIG_32BIT
 		LONG_S	$8, PT_R8(sp)
@@ -59,25 +78,10 @@
 		LONG_S	$10, PT_R10(sp)
 		LONG_S	$11, PT_R11(sp)
 		LONG_S	$12, PT_R12(sp)
-#ifndef CONFIG_CPU_HAS_SMARTMIPS
-		LONG_S	v1, PT_HI(sp)
-		mflo	v1
-#endif
 		LONG_S	$13, PT_R13(sp)
 		LONG_S	$14, PT_R14(sp)
 		LONG_S	$15, PT_R15(sp)
 		LONG_S	$24, PT_R24(sp)
-#ifndef CONFIG_CPU_HAS_SMARTMIPS
-		LONG_S	v1, PT_LO(sp)
-#endif
-#ifdef CONFIG_CPU_CAVIUM_OCTEON
-		/*
-		 * The Octeon multiplier state is affected by general
-		 * multiply instructions. It must be saved before and
-		 * kernel code might corrupt it
-		 */
-		jal     octeon_mult_save
-#endif
 		.endm
 
 		.macro	SAVE_STATIC
@@ -203,9 +207,9 @@
 		 * Ideally, these instructions would be shuffled in
 		 * to cover the pipeline delay.
 		 */
-		.set	mips32
+/*		.set	mips32 CPUs die SMTC können benötigen das hier nicht */
 		mfc0	k0, CP0_TCSTATUS
-		.set	mips0
+/*		.set	mips0 */
 		LONG_S	k0, PT_TCSTATUS(sp)
 #endif /* CONFIG_MIPS_MT_SMTC */
 		LONG_S	$4, PT_R4(sp)
@@ -226,8 +230,17 @@
 		ori	$28, sp, _THREAD_MASK
 		xori	$28, _THREAD_MASK
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
-		.set    mips64
-		pref    0, 0($28)       /* Prefetch the current pointer */
+		.set	mips64
+		pref	0, 0($28)	/* Prefetch the current pointer */
+		pref	0, PT_R31(sp)	/* Prefetch the $31(ra) */
+		/* The Octeon multiplier state is affected by general multiply
+		    instructions. It must be saved before and kernel code might
+		    corrupt it */
+		jal	octeon_mult_save
+		LONG_L	v1, 0($28)  /* Load the current pointer */
+			 /* Restore $31(ra) that was changed by the jal */
+		LONG_L	ra, PT_R31(sp)
+		pref	0, 0(v1)    /* Prefetch the current thread */
 #endif
 		.set	pop
 		.endm
@@ -247,10 +260,6 @@
 		.endm
 
 		.macro	RESTORE_TEMP
-#ifdef CONFIG_CPU_CAVIUM_OCTEON
-		/* Restore the Octeon multiplier state */
-		jal	octeon_mult_restore
-#endif
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 		LONG_L	$24, PT_ACX(sp)
 		mtlhx	$24
@@ -263,6 +272,22 @@
 		mtlo	$24
 		LONG_L	$24, PT_HI(sp)
 		mthi	$24
+#ifdef __mips_dsp
+		LONG_L	$24, PT_DSPCTRL(sp)
+		wrdsp   $24
+		LONG_L	$24, PT_AC1LO(sp)
+		mtlo	$24, $ac1
+		LONG_L	$24, PT_AC1HI(sp)
+		mthi	$24, $ac1
+		LONG_L	$24, PT_AC2LO(sp)
+		mtlo	$24, $ac2
+		LONG_L	$24, PT_AC2HI(sp)
+		mthi	$24, $ac2
+		LONG_L	$24, PT_AC3LO(sp)
+		mtlo	$24, $ac3
+		LONG_L	$24, PT_AC3HI(sp)
+		mthi	$24, $ac3
+#endif /* __mips_dsp */
 #endif
 #ifdef CONFIG_32BIT
 		LONG_L	$8, PT_R8(sp)
@@ -363,6 +388,10 @@
 		DVPE	5				# dvpe a1
 		jal	mips_ihb
 #endif /* CONFIG_MIPS_MT_SMTC */
+#ifdef CONFIG_CPU_CAVIUM_OCTEON
+		/* Restore the Octeon multiplier state */
+		jal	octeon_mult_restore
+#endif
 		mfc0	a0, CP0_STATUS
 		ori	a0, STATMASK
 		xori	a0, STATMASK
@@ -447,7 +476,7 @@
 
 		.macro	RESTORE_SP_AND_RET
 		LONG_L	sp, PT_R29(sp)
-		.set	mips3
+		.set	mips32r2
 		eret
 		.set	mips0
 		.endm

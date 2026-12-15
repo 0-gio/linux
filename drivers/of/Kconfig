@@ -2,7 +2,7 @@ config DTC
 	bool
 
 config OF
-	bool
+	bool 
 
 menu "Device Tree and Open Firmware support"
 	depends on OF
@@ -23,6 +23,12 @@ config OF_SELFTEST
 	  console.
 
 	  If unsure, say N here, but this option is safe to enable.
+
+config OF_AVM_DT
+   bool "AVM Device Tree support (avm_hw_config table conversion and dtb build)"
+   help
+     This option enables the generation of the avm_hw_config_table out of
+     the device tree and generation of AVM device tree blobs.
 
 config OF_FLATTREE
 	bool
@@ -47,6 +53,15 @@ config OF_ADDRESS
 config OF_IRQ
 	def_bool y
 	depends on !SPARC
+
+config OF_DEVICE
+	def_bool y
+
+config OF_I2C
+	def_tristate I2C
+	depends on I2C
+	help
+	  OpenFirmware I2C accessors
 
 config OF_NET
 	depends on NETDEVICES
@@ -73,5 +88,11 @@ config OF_PCI_IRQ
 config OF_MTD
 	depends on MTD
 	def_bool y
+
+config OF_RESERVED_MEM
+	depends on OF_EARLY_FLATTREE
+	bool
+	help
+	  Helpers to allow for reservation of memory regions
 
 endmenu # OF

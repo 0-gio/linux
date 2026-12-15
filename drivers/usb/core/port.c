@@ -23,8 +23,8 @@
 
 static const struct attribute_group *port_dev_group[];
 
-static ssize_t connect_type_show(struct device *dev,
-				 struct device_attribute *attr, char *buf)
+static ssize_t show_port_connect_type(struct device *dev,
+	struct device_attribute *attr, char *buf)
 {
 	struct usb_port *port_dev = to_usb_port(dev);
 	char *result;
@@ -46,7 +46,8 @@ static ssize_t connect_type_show(struct device *dev,
 
 	return sprintf(buf, "%s\n", result);
 }
-static DEVICE_ATTR_RO(connect_type);
+static DEVICE_ATTR(connect_type, S_IRUGO, show_port_connect_type,
+		NULL);
 
 static struct attribute *port_dev_attrs[] = {
 	&dev_attr_connect_type.attr,
@@ -66,7 +67,6 @@ static void usb_port_device_release(struct device *dev)
 {
 	struct usb_port *port_dev = to_usb_port(dev);
 
-	kfree(port_dev->req);
 	kfree(port_dev);
 }
 
@@ -86,7 +86,7 @@ static int usb_port_runtime_resume(struct device *dev)
 	usb_autopm_get_interface(intf);
 	set_bit(port1, hub->busy_bits);
 
-	retval = usb_hub_set_port_power(hdev, hub, port1, true);
+	retval = usb_hub_set_port_power(hdev, port1, true);
 	if (port_dev->child && !retval) {
 		/*
 		 * Attempt to wait for usb hub port to be reconnected in order
@@ -125,7 +125,7 @@ static int usb_port_runtime_suspend(struct device *dev)
 
 	usb_autopm_get_interface(intf);
 	set_bit(port1, hub->busy_bits);
-	retval = usb_hub_set_port_power(hdev, hub, port1, false);
+	retval = usb_hub_set_port_power(hdev, port1, false);
 	usb_clear_port_feature(hdev, port1, USB_PORT_FEAT_C_CONNECTION);
 	usb_clear_port_feature(hdev, port1,	USB_PORT_FEAT_C_ENABLE);
 	clear_bit(port1, hub->busy_bits);
@@ -138,6 +138,7 @@ static const struct dev_pm_ops usb_port_pm_ops = {
 #ifdef CONFIG_PM_RUNTIME
 	.runtime_suspend =	usb_port_runtime_suspend,
 	.runtime_resume =	usb_port_runtime_resume,
+	.runtime_idle =		pm_generic_runtime_idle,
 #endif
 };
 
@@ -153,13 +154,9 @@ int usb_hub_create_port_device(struct usb_hub *hub, int port1)
 	int retval;
 
 	port_dev = kzalloc(sizeof(*port_dev), GFP_KERNEL);
-	if (!port_dev)
-		return -ENOMEM;
-
-	port_dev->req = kzalloc(sizeof(*(port_dev->req)), GFP_KERNEL);
-	if (!port_dev->req) {
-		kfree(port_dev);
-		return -ENOMEM;
+	if (!port_dev) {
+		retval = -ENOMEM;
+		goto exit;
 	}
 
 	hub->ports[port1 - 1] = port_dev;
@@ -171,51 +168,26 @@ int usb_hub_create_port_device(struct usb_hub *hub, int port1)
 	dev_set_name(&port_dev->dev, "port%d", port1);
 
 	retval = device_register(&port_dev->dev);
-	if (retval) {
-		put_device(&port_dev->dev);
-		return retval;
-	}
+	if (retval)
+		goto error_register;
 
-	/* Set default policy of port-poweroff disabled. */
-	retval = dev_pm_qos_add_request(&port_dev->dev, port_dev->req,
-			DEV_PM_QOS_FLAGS, PM_QOS_FLAG_NO_POWER_OFF);
-	if (retval < 0) {
-		device_unregister(&port_dev->dev);
-		return retval;
-	}
-
-	/*
-	 * Enable runtime pm and hold a refernce that hub_configure()
-	 * will drop once the PM_QOS_NO_POWER_OFF flag state has been set
-	 * and the hub has been fully registered (hdev->maxchild set).
-	 */
 	pm_runtime_set_active(&port_dev->dev);
-	pm_runtime_get_noresume(&port_dev->dev);
-	pm_runtime_enable(&port_dev->dev);
-	device_enable_async_suspend(&port_dev->dev);
 
-	/*
-	 * Keep hidden the ability to enable port-poweroff if the hub
-	 * does not support power switching.
+	/* It would be dangerous if user space couldn't
+	 * prevent usb device from being powered off. So don't
+	 * enable port runtime pm if failed to expose port's pm qos.
 	 */
-	if (!hub_is_port_power_switchable(hub))
-		return 0;
+	if (!dev_pm_qos_expose_flags(&port_dev->dev,
+			PM_QOS_FLAG_NO_POWER_OFF))
+		pm_runtime_enable(&port_dev->dev);
 
-	/* Attempt to let userspace take over the policy. */
-	retval = dev_pm_qos_expose_flags(&port_dev->dev,
-			PM_QOS_FLAG_NO_POWER_OFF);
-	if (retval < 0) {
-		dev_warn(&port_dev->dev, "failed to expose pm_qos_no_poweroff\n");
-		return 0;
-	}
-
-	/* Userspace owns the policy, drop the kernel 'no_poweroff' request. */
-	retval = dev_pm_qos_remove_request(port_dev->req);
-	if (retval >= 0) {
-		kfree(port_dev->req);
-		port_dev->req = NULL;
-	}
+	device_enable_async_suspend(&port_dev->dev);
 	return 0;
+
+error_register:
+	put_device(&port_dev->dev);
+exit:
+	return retval;
 }
 
 void usb_hub_remove_port_device(struct usb_hub *hub,
