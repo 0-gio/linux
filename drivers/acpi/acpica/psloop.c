@@ -3,7 +3,7 @@
  *
  * Module Name: psloop - Main AML parse loop
  *
- * Copyright (C) 2000 - 2021, Intel Corp.
+ * Copyright (C) 2000 - 2018, Intel Corp.
  *
  *****************************************************************************/
 
@@ -32,11 +32,9 @@ static acpi_status
 acpi_ps_get_arguments(struct acpi_walk_state *walk_state,
 		      u8 * aml_op_start, union acpi_parse_object *op);
 
-#ifdef CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
 static void
 acpi_ps_link_module_code(union acpi_parse_object *parent_op,
 			 u8 *aml_start, u32 aml_length, acpi_owner_id owner_id);
-#endif
 
 /*******************************************************************************
  *
@@ -58,9 +56,7 @@ acpi_ps_get_arguments(struct acpi_walk_state *walk_state,
 {
 	acpi_status status = AE_OK;
 	union acpi_parse_object *arg = NULL;
-#ifdef CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
 	const struct acpi_opcode_info *op_info;
-#endif
 
 	ACPI_FUNCTION_TRACE_PTR(ps_get_arguments, walk_state);
 
@@ -140,7 +136,6 @@ acpi_ps_get_arguments(struct acpi_walk_state *walk_state,
 				  walk_state->arg_count,
 				  walk_state->pass_number));
 
-#ifdef CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
 		/*
 		 * This case handles the legacy option that groups all module-level
 		 * code blocks together and defers execution until all of the tables
@@ -152,7 +147,8 @@ acpi_ps_get_arguments(struct acpi_walk_state *walk_state,
 		 * future. Use of this option can cause problems with AML code that
 		 * depends upon in-order immediate execution of module-level code.
 		 */
-		if ((walk_state->pass_number <= ACPI_IMODE_LOAD_PASS2) &&
+		if (acpi_gbl_group_module_level_code &&
+		    (walk_state->pass_number <= ACPI_IMODE_LOAD_PASS2) &&
 		    ((walk_state->parse_flags & ACPI_PARSE_DISASSEMBLE) == 0)) {
 			/*
 			 * We want to skip If/Else/While constructs during Pass1 because we
@@ -229,7 +225,6 @@ acpi_ps_get_arguments(struct acpi_walk_state *walk_state,
 				break;
 			}
 		}
-#endif // CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
 
 		/* Special processing for certain opcodes */
 
@@ -305,7 +300,6 @@ acpi_ps_get_arguments(struct acpi_walk_state *walk_state,
 	return_ACPI_STATUS(AE_OK);
 }
 
-#ifdef CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
 /*******************************************************************************
  *
  * FUNCTION:    acpi_ps_link_module_code
@@ -403,7 +397,6 @@ acpi_ps_link_module_code(union acpi_parse_object *parent_op,
 
 	return_VOID;
 }
-#endif //CONFIG_ACPI_MXL_LEGACY_BIOS_SUPPORT
 
 /*******************************************************************************
  *
@@ -435,7 +428,7 @@ acpi_status acpi_ps_parse_loop(struct acpi_walk_state *walk_state)
 	parser_state = &walk_state->parser_state;
 	walk_state->arg_types = 0;
 
-#ifndef ACPI_CONSTANT_EVAL_ONLY
+#if (!defined (ACPI_NO_METHOD_EXECUTION) && !defined (ACPI_CONSTANT_EVAL_ONLY))
 
 	if (walk_state->walk_type & ACPI_WALK_METHOD_RESTART) {
 
@@ -464,7 +457,8 @@ acpi_status acpi_ps_parse_loop(struct acpi_walk_state *walk_state)
 								ACPI_TO_POINTER
 								(TRUE));
 				if (ACPI_FAILURE(status)
-				    && !ACPI_CNTL_EXCEPTION(status)) {
+				    && ((status & AE_CODE_MASK) !=
+					AE_CODE_CONTROL)) {
 					if (status == AE_AML_NO_RETURN_VALUE) {
 						ACPI_EXCEPTION((AE_INFO, status,
 								"Invoked method did not return a value"));
@@ -514,8 +508,7 @@ acpi_status acpi_ps_parse_loop(struct acpi_walk_state *walk_state)
 				 */
 				if ((walk_state->
 				     parse_flags & ACPI_PARSE_MODULE_LEVEL)
-				    && ((status == AE_ALREADY_EXISTS)
-					|| (status == AE_NOT_FOUND))) {
+				    && status == AE_ALREADY_EXISTS) {
 					status = AE_OK;
 				}
 				if (status == AE_CTRL_PARSE_CONTINUE) {
@@ -544,7 +537,10 @@ acpi_status acpi_ps_parse_loop(struct acpi_walk_state *walk_state)
 					 * the scope op because the parse failure indicates that
 					 * the device may not exist.
 					 */
-					ACPI_INFO(("Skipping parse of AML opcode: %s (0x%4.4X)", acpi_ps_get_opcode_name(walk_state->opcode), walk_state->opcode));
+					ACPI_ERROR((AE_INFO,
+						    "Skip parsing opcode %s",
+						    acpi_ps_get_opcode_name
+						    (walk_state->opcode)));
 
 					/*
 					 * Determine the opcode length before skipping the opcode.

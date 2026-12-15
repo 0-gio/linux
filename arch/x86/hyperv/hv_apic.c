@@ -20,6 +20,7 @@
  */
 
 #include <linux/types.h>
+#include <linux/version.h>
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
 #include <linux/clockchips.h>
@@ -60,11 +61,9 @@ static u32 hv_apic_read(u32 reg)
 	switch (reg) {
 	case APIC_EOI:
 		rdmsr(HV_X64_MSR_EOI, reg_val, hi);
-		(void)hi;
 		return reg_val;
 	case APIC_TASKPRI:
 		rdmsr(HV_X64_MSR_TPR, reg_val, hi);
-		(void)hi;
 		return reg_val;
 
 	default:
@@ -88,25 +87,19 @@ static void hv_apic_write(u32 reg, u32 val)
 
 static void hv_apic_eoi_write(u32 reg, u32 val)
 {
-	struct hv_vp_assist_page *hvp = hv_vp_assist_page[smp_processor_id()];
-
-	if (hvp && (xchg(&hvp->apic_assist, 0) & 0x1))
-		return;
-
 	wrmsr(HV_X64_MSR_EOI, val, 0);
 }
 
 /*
  * IPI implementation on Hyper-V.
  */
-static bool __send_ipi_mask_ex(const struct cpumask *mask, int vector,
-		bool exclude_self)
+static bool __send_ipi_mask_ex(const struct cpumask *mask, int vector)
 {
 	struct hv_send_ipi_ex **arg;
 	struct hv_send_ipi_ex *ipi_arg;
 	unsigned long flags;
 	int nr_bank = 0;
-	u64 status = HV_STATUS_INVALID_PARAMETER;
+	int ret = 1;
 
 	if (!(ms_hyperv.hints & HV_X64_EX_PROCESSOR_MASKS_RECOMMENDED))
 		return false;
@@ -122,55 +115,32 @@ static bool __send_ipi_mask_ex(const struct cpumask *mask, int vector,
 	ipi_arg->reserved = 0;
 	ipi_arg->vp_set.valid_bank_mask = 0;
 
-	/*
-	 * Use HV_GENERIC_SET_ALL and avoid converting cpumask to VP_SET
-	 * when the IPI is sent to all currently present CPUs.
-	 */
-	if (!cpumask_equal(mask, cpu_present_mask) || exclude_self) {
+	if (!cpumask_equal(mask, cpu_present_mask)) {
 		ipi_arg->vp_set.format = HV_GENERIC_SET_SPARSE_4K;
-		if (exclude_self)
-			nr_bank = cpumask_to_vpset_noself(&(ipi_arg->vp_set), mask);
-		else
-			nr_bank = cpumask_to_vpset(&(ipi_arg->vp_set), mask);
-
-		/*
-		 * 'nr_bank <= 0' means some CPUs in cpumask can't be
-		 * represented in VP_SET. Return an error and fall back to
-		 * native (architectural) method of sending IPIs.
-		 */
-		if (nr_bank <= 0)
-			goto ipi_mask_ex_done;
-	} else {
-		ipi_arg->vp_set.format = HV_GENERIC_SET_ALL;
+		nr_bank = cpumask_to_vpset(&(ipi_arg->vp_set), mask);
 	}
+	if (nr_bank < 0)
+		goto ipi_mask_ex_done;
+	if (!nr_bank)
+		ipi_arg->vp_set.format = HV_GENERIC_SET_ALL;
 
-	status = hv_do_rep_hypercall(HVCALL_SEND_IPI_EX, 0, nr_bank,
+	ret = hv_do_rep_hypercall(HVCALL_SEND_IPI_EX, 0, nr_bank,
 			      ipi_arg, NULL);
 
 ipi_mask_ex_done:
 	local_irq_restore(flags);
-	return hv_result_success(status);
+	return ((ret == 0) ? true : false);
 }
 
-static bool __send_ipi_mask(const struct cpumask *mask, int vector,
-		bool exclude_self)
+static bool __send_ipi_mask(const struct cpumask *mask, int vector)
 {
-	int cur_cpu, vcpu, this_cpu = smp_processor_id();
+	int cur_cpu, vcpu;
 	struct hv_send_ipi ipi_arg;
-	u64 status;
-	unsigned int weight;
+	int ret = 1;
 
 	trace_hyperv_send_ipi_mask(mask, vector);
 
-	weight = cpumask_weight(mask);
-
-	/*
-	 * Do nothing if
-	 *   1. the mask is empty
-	 *   2. the mask only contains self when exclude_self is true
-	 */
-	if (weight == 0 ||
-	    (exclude_self && weight == 1 && cpumask_test_cpu(this_cpu, mask)))
+	if (cpumask_empty(mask))
 		return true;
 
 	if (!hv_hypercall_pg)
@@ -196,8 +166,6 @@ static bool __send_ipi_mask(const struct cpumask *mask, int vector,
 	ipi_arg.cpu_mask = 0;
 
 	for_each_cpu(cur_cpu, mask) {
-		if (exclude_self && cur_cpu == this_cpu)
-			continue;
 		vcpu = hv_cpu_number_to_vp_number(cur_cpu);
 		if (vcpu == VP_INVAL)
 			return false;
@@ -212,32 +180,20 @@ static bool __send_ipi_mask(const struct cpumask *mask, int vector,
 		__set_bit(vcpu, (unsigned long *)&ipi_arg.cpu_mask);
 	}
 
-	status = hv_do_fast_hypercall16(HVCALL_SEND_IPI, ipi_arg.vector,
+	ret = hv_do_fast_hypercall16(HVCALL_SEND_IPI, ipi_arg.vector,
 				     ipi_arg.cpu_mask);
-	return hv_result_success(status);
+	return ((ret == 0) ? true : false);
 
 do_ex_hypercall:
-	return __send_ipi_mask_ex(mask, vector, exclude_self);
+	return __send_ipi_mask_ex(mask, vector);
 }
 
 static bool __send_ipi_one(int cpu, int vector)
 {
-	int vp = hv_cpu_number_to_vp_number(cpu);
-	u64 status;
+	struct cpumask mask = CPU_MASK_NONE;
 
-	trace_hyperv_send_ipi_one(cpu, vector);
-
-	if (!hv_hypercall_pg || (vp == VP_INVAL))
-		return false;
-
-	if ((vector < HV_IPI_LOW_VECTOR) || (vector > HV_IPI_HIGH_VECTOR))
-		return false;
-
-	if (vp >= 64)
-		return __send_ipi_mask_ex(cpumask_of(cpu), vector, false);
-
-	status = hv_do_fast_hypercall16(HVCALL_SEND_IPI, vector, BIT_ULL(vp));
-	return hv_result_success(status);
+	cpumask_set_cpu(cpu, &mask);
+	return __send_ipi_mask(&mask, vector);
 }
 
 static void hv_send_ipi(int cpu, int vector)
@@ -248,13 +204,20 @@ static void hv_send_ipi(int cpu, int vector)
 
 static void hv_send_ipi_mask(const struct cpumask *mask, int vector)
 {
-	if (!__send_ipi_mask(mask, vector, false))
+	if (!__send_ipi_mask(mask, vector))
 		orig_apic.send_IPI_mask(mask, vector);
 }
 
 static void hv_send_ipi_mask_allbutself(const struct cpumask *mask, int vector)
 {
-	if (!__send_ipi_mask(mask, vector, true))
+	unsigned int this_cpu = smp_processor_id();
+	struct cpumask new_mask;
+	const struct cpumask *local_mask;
+
+	cpumask_copy(&new_mask, mask);
+	cpumask_clear_cpu(this_cpu, &new_mask);
+	local_mask = &new_mask;
+	if (!__send_ipi_mask(local_mask, vector))
 		orig_apic.send_IPI_mask_allbutself(mask, vector);
 }
 
@@ -265,7 +228,7 @@ static void hv_send_ipi_allbutself(int vector)
 
 static void hv_send_ipi_all(int vector)
 {
-	if (!__send_ipi_mask(cpu_online_mask, vector, false))
+	if (!__send_ipi_mask(cpu_online_mask, vector))
 		orig_apic.send_IPI_all(vector);
 }
 
@@ -293,25 +256,11 @@ void __init hv_apic_init(void)
 	}
 
 	if (ms_hyperv.hints & HV_X64_APIC_ACCESS_RECOMMENDED) {
-		pr_info("Hyper-V: Using enlightened APIC (%s mode)",
-			x2apic_enabled() ? "x2apic" : "xapic");
-		/*
-		 * When in x2apic mode, don't use the Hyper-V specific APIC
-		 * accessors since the field layout in the ICR register is
-		 * different in x2apic mode. Furthermore, the architectural
-		 * x2apic MSRs function just as well as the Hyper-V
-		 * synthetic APIC MSRs, so there's no benefit in having
-		 * separate Hyper-V accessors for x2apic mode. The only
-		 * exception is hv_apic_eoi_write, because it benefits from
-		 * lazy EOI when available, but the same accessor works for
-		 * both xapic and x2apic because the field layout is the same.
-		 */
+		pr_info("Hyper-V: Using MSR based APIC access\n");
 		apic_set_eoi_write(hv_apic_eoi_write);
-		if (!x2apic_enabled()) {
-			apic->read      = hv_apic_read;
-			apic->write     = hv_apic_write;
-			apic->icr_write = hv_apic_icr_write;
-			apic->icr_read  = hv_apic_icr_read;
-		}
+		apic->read      = hv_apic_read;
+		apic->write     = hv_apic_write;
+		apic->icr_write = hv_apic_icr_write;
+		apic->icr_read  = hv_apic_icr_read;
 	}
 }

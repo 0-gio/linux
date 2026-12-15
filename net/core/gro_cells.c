@@ -3,7 +3,6 @@
 #include <linux/slab.h>
 #include <linux/netdevice.h>
 #include <net/gro_cells.h>
-#include <avm/pa/avm_pa.h>
 
 struct gro_cell {
 	struct sk_buff_head	napi_skbs;
@@ -20,15 +19,14 @@ int gro_cells_receive(struct gro_cells *gcells, struct sk_buff *skb)
 	if (unlikely(!(dev->flags & IFF_UP)))
 		goto drop;
 
-	if (!gcells->cells || skb_cloned(skb) || netif_elide_gro(dev) ||
-	    avm_pa_dev_elide_gro(AVM_PA_DEVINFO(dev), skb)) {
+	if (!gcells->cells || skb_cloned(skb) || netif_elide_gro(dev)) {
 		res = netif_rx(skb);
 		goto unlock;
 	}
 
 	cell = this_cpu_ptr(gcells->cells);
 
-	if (skb_queue_len(&cell->napi_skbs) > READ_ONCE(netdev_max_backlog)) {
+	if (skb_queue_len(&cell->napi_skbs) > netdev_max_backlog) {
 drop:
 		atomic_long_inc(&dev->rx_dropped);
 		kfree_skb(skb);
@@ -101,14 +99,9 @@ void gro_cells_destroy(struct gro_cells *gcells)
 		struct gro_cell *cell = per_cpu_ptr(gcells->cells, i);
 
 		napi_disable(&cell->napi);
-		__netif_napi_del(&cell->napi);
+		netif_napi_del(&cell->napi);
 		__skb_queue_purge(&cell->napi_skbs);
 	}
-	/* This barrier is needed because netpoll could access dev->napi_list
-	 * under rcu protection.
-	 */
-	synchronize_net();
-
 	free_percpu(gcells->cells);
 	gcells->cells = NULL;
 }

@@ -17,6 +17,13 @@
 
 #define	PORT_WAKE_BITS	(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E)
 
+#if defined(CONFIG_AVM_USB_SUSPEND) && defined(CONFIG_BCM963178)
+#define AVM_BCM_SUSPEND_WA
+// AVM/WKR: defines for BCM WA
+#define PORT_SUSPEND_BITS (PORT_POWER|PORT_SUSPEND|PORT_PE|PORT_CONNECT)
+#define PORT_IS_SE0(value) (((value) & (3 << 10)) == 0)
+#endif
+
 #ifdef	CONFIG_PM
 
 static void unlink_empty_async_suspended(struct ehci_hcd *ehci);
@@ -587,6 +594,15 @@ static int check_reset_complete (
 			return port_status;
 		}
 
+#ifdef AVM_BCM_SUSPEND_WA
+		if (PORT_IS_SE0(port_status)) {
+			ehci_dbg(ehci, "port %d trigger disconnect\n",
+				index + 1);
+			port_status |= PORT_CSC;
+			port_status &= ~PORT_CONNECT;
+			return port_status;
+		}
+#endif
 		ehci_dbg (ehci, "port %d full speed --> companion\n",
 			index + 1);
 
@@ -643,7 +659,7 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 	 * always set, seem to clear PORT_OCC and PORT_CSC when writing to
 	 * PORT_POWER; that's surprising, but maybe within-spec.
 	 */
-	if (!ignore_oc && !ehci->spurious_oc)
+	if (!ignore_oc)
 		mask = PORT_CSC | PORT_PEC | PORT_OCC;
 	else
 		mask = PORT_CSC | PORT_PEC;
@@ -673,9 +689,12 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 		 */
 
 		if ((temp & mask) != 0 || test_bit(i, &ehci->port_c_suspend)
+#ifdef AVM_BCM_SUSPEND_WA
+				// AVM/WKR: query port for disconnect in SUSPEND mode
+				|| test_bit(i, &ehci->suspended_ports)
+#endif
 				|| (ehci->reset_done[i] && time_after_eq(
-					jiffies, ehci->reset_done[i]))
-				|| ehci_has_ci_pec_bug(ehci, temp)) {
+					jiffies, ehci->reset_done[i]))) {
 			if (i < 7)
 			    buf [0] |= 1 << (i + 1);
 			else
@@ -727,6 +746,145 @@ ehci_hub_descriptor (
 	desc->wHubCharacteristics = cpu_to_le16(temp);
 }
 
+/*-------------------------------------------------------------------------*/
+#ifdef CONFIG_USB_HCD_TEST_MODE
+
+#define EHSET_TEST_SINGLE_STEP_SET_FEATURE 0x06
+
+static void usb_ehset_completion(struct urb *urb)
+{
+	struct completion  *done = urb->context;
+
+	complete(done);
+}
+static int submit_single_step_set_feature(
+	struct usb_hcd	*hcd,
+	struct urb	*urb,
+	int		is_setup
+);
+
+/*
+ * Allocate and initialize a control URB. This request will be used by the
+ * EHSET SINGLE_STEP_SET_FEATURE test in which the DATA and STATUS stages
+ * of the GetDescriptor request are sent 15 seconds after the SETUP stage.
+ * Return NULL if failed.
+ */
+static struct urb *request_single_step_set_feature_urb(
+	struct usb_device	*udev,
+	void			*dr,
+	void			*buf,
+	struct completion	*done
+) {
+	struct urb *urb;
+	struct usb_hcd *hcd = bus_to_hcd(udev->bus);
+	struct usb_host_endpoint *ep;
+
+	urb = usb_alloc_urb(0, GFP_KERNEL);
+	if (!urb)
+		return NULL;
+
+	urb->pipe = usb_rcvctrlpipe(udev, 0);
+	ep = (usb_pipein(urb->pipe) ? udev->ep_in : udev->ep_out)
+				[usb_pipeendpoint(urb->pipe)];
+	if (!ep) {
+		usb_free_urb(urb);
+		return NULL;
+	}
+
+	urb->ep = ep;
+	urb->dev = udev;
+	urb->setup_packet = (void *)dr;
+	urb->transfer_buffer = buf;
+	urb->transfer_buffer_length = USB_DT_DEVICE_SIZE;
+	urb->complete = usb_ehset_completion;
+	urb->status = -EINPROGRESS;
+	urb->actual_length = 0;
+	urb->transfer_flags = URB_DIR_IN;
+	usb_get_urb(urb);
+	atomic_inc(&urb->use_count);
+	atomic_inc(&urb->dev->urbnum);
+	urb->setup_dma = dma_map_single(
+			hcd->self.sysdev,
+			urb->setup_packet,
+			sizeof(struct usb_ctrlrequest),
+			DMA_TO_DEVICE);
+	urb->transfer_dma = dma_map_single(
+			hcd->self.sysdev,
+			urb->transfer_buffer,
+			urb->transfer_buffer_length,
+			DMA_FROM_DEVICE);
+	urb->context = done;
+	return urb;
+}
+
+static int ehset_single_step_set_feature(struct usb_hcd *hcd, int port)
+{
+	int retval = -ENOMEM;
+	struct usb_ctrlrequest *dr;
+	struct urb *urb;
+	struct usb_device *udev;
+	struct ehci_hcd *ehci = hcd_to_ehci(hcd);
+	struct usb_device_descriptor *buf;
+	DECLARE_COMPLETION_ONSTACK(done);
+
+	/* Obtain udev of the rhub's child port */
+	udev = usb_hub_find_child(hcd->self.root_hub, port);
+	if (!udev) {
+		ehci_err(ehci, "No device attached to the RootHub\n");
+		return -ENODEV;
+	}
+	buf = kmalloc(USB_DT_DEVICE_SIZE, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+
+	dr = kmalloc(sizeof(struct usb_ctrlrequest), GFP_KERNEL);
+	if (!dr) {
+		kfree(buf);
+		return -ENOMEM;
+	}
+
+	/* Fill Setup packet for GetDescriptor */
+	dr->bRequestType = USB_DIR_IN;
+	dr->bRequest = USB_REQ_GET_DESCRIPTOR;
+	dr->wValue = cpu_to_le16(USB_DT_DEVICE << 8);
+	dr->wIndex = 0;
+	dr->wLength = cpu_to_le16(USB_DT_DEVICE_SIZE);
+	urb = request_single_step_set_feature_urb(udev, dr, buf, &done);
+	if (!urb)
+		goto cleanup;
+
+	/* Submit just the SETUP stage */
+	retval = submit_single_step_set_feature(hcd, urb, 1);
+	if (retval)
+		goto out1;
+	if (!wait_for_completion_timeout(&done, msecs_to_jiffies(2000))) {
+		usb_kill_urb(urb);
+		retval = -ETIMEDOUT;
+		ehci_err(ehci, "%s SETUP stage timed out on ep0\n", __func__);
+		goto out1;
+	}
+	msleep(15 * 1000);
+
+	/* Complete remaining DATA and STATUS stages using the same URB */
+	urb->status = -EINPROGRESS;
+	usb_get_urb(urb);
+	atomic_inc(&urb->use_count);
+	atomic_inc(&urb->dev->urbnum);
+	retval = submit_single_step_set_feature(hcd, urb, 0);
+	if (!retval && !wait_for_completion_timeout(&done,
+						msecs_to_jiffies(2000))) {
+		usb_kill_urb(urb);
+		retval = -ETIMEDOUT;
+		ehci_err(ehci, "%s IN stage timed out on ep0\n", __func__);
+	}
+out1:
+	usb_free_urb(urb);
+cleanup:
+	kfree(dr);
+	kfree(buf);
+	return retval;
+}
+#endif /* CONFIG_USB_HCD_TEST_MODE */
 /*-------------------------------------------------------------------------*/
 
 int ehci_hub_control(
@@ -822,8 +980,15 @@ int ehci_hub_control(
 				spin_lock_irqsave(&ehci->lock, flags);
 			}
 			/* resume signaling for 20 msec */
+#ifdef AVM_BCM_SUSPEND_WA
+			// AVM/WKR trigger PORT_POWER instead of RESUME
+			dbg_port(ehci, "CL-SUSP-pre", wIndex + 1, temp);
+			ehci_writel(ehci, 0, status_reg);          // deactivate port
+			ehci_writel(ehci, PORT_POWER, status_reg); //recover BCM port
+#else
 			temp &= ~PORT_WAKE_BITS;
 			ehci_writel(ehci, temp | PORT_RESUME, status_reg);
+#endif
 			ehci->reset_done[wIndex] = jiffies
 					+ msecs_to_jiffies(USB_RESUME_TIMEOUT);
 			set_bit(wIndex, &ehci->resuming_ports);
@@ -868,6 +1033,24 @@ int ehci_hub_control(
 		wIndex--;
 		status = 0;
 		temp = ehci_readl(ehci, status_reg);
+#ifdef AVM_BCM_SUSPEND_WA
+		// AVM/WKR: detect disconnect in SUSPEND mode WA for BCM SoC
+		if ((temp & PORT_SUSPEND_BITS) == PORT_SUSPEND_BITS) {
+			if ((PORT_IS_SE0(temp)) || (temp & PORT_CSC)) {
+				//se0 or CSC -> recover port and trigger disconnect
+				dbg_port(ehci, "GET-SUSP-disc", wIndex + 1, temp);
+				ehci_writel(ehci, 0, status_reg);          // deactivate port
+				ehci_writel(ehci, PORT_POWER, status_reg); // recover port
+				temp = ehci_readl(ehci, status_reg);
+				temp |= (PORT_CSC|PORT_PEC);
+				temp &= ~PORT_CONNECT; // trigger disconnect
+			} else if (test_bit(wIndex, &ehci->suspended_ports)) {
+				// still suspended -> schedule next check
+				dbg_port(ehci, "GET-SUSP-timer", wIndex + 1, temp);
+				mod_timer(&hcd->rh_timer, jiffies + msecs_to_jiffies(1000));
+			}
+		}
+#endif
 
 		// wPortChange bits
 		if (temp & PORT_CSC)
@@ -875,14 +1058,7 @@ int ehci_hub_control(
 		if (temp & PORT_PEC)
 			status |= USB_PORT_STAT_C_ENABLE << 16;
 
-		if (ehci_has_ci_pec_bug(ehci, temp)) {
-			status |= USB_PORT_STAT_C_ENABLE << 16;
-			ehci_info(ehci,
-				"PE is cleared by HW port:%d PORTSC:%08x\n",
-				wIndex + 1, temp);
-		}
-
-		if ((temp & PORT_OCC) && (!ignore_oc && !ehci->spurious_oc)){
+		if ((temp & PORT_OCC) && !ignore_oc){
 			status |= USB_PORT_STAT_C_OVERCURRENT << 16;
 
 			/*
@@ -1081,6 +1257,11 @@ int ehci_hub_control(
 				spin_lock_irqsave(&ehci->lock, flags);
 			}
 			set_bit(wIndex, &ehci->suspended_ports);
+#ifdef AVM_BCM_SUSPEND_WA
+			// trigger timer for BCM-Workaround
+			mod_timer(&hcd->rh_timer, jiffies + msecs_to_jiffies(1000));
+			temp = ehci_readl(ehci, status_reg);
+#endif
 			break;
 		case USB_PORT_FEAT_POWER:
 			if (HCS_PPC(ehci->hcs_params)) {

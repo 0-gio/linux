@@ -74,6 +74,18 @@ extern void hpet_disable(void);
 extern unsigned int hpet_readl(unsigned int a);
 extern void force_hpet_resume(void);
 
+struct irq_data;
+struct hpet_dev;
+struct irq_domain;
+
+extern void hpet_msi_unmask(struct irq_data *data);
+extern void hpet_msi_mask(struct irq_data *data);
+extern void hpet_msi_write(struct hpet_dev *hdev, struct msi_msg *msg);
+extern void hpet_msi_read(struct hpet_dev *hdev, struct msi_msg *msg);
+extern struct irq_domain *hpet_create_irq_domain(int hpet_id);
+extern int hpet_assign_irq(struct irq_domain *domain,
+			   struct hpet_dev *dev, int dev_num);
+
 #ifdef CONFIG_HPET_EMULATE_RTC
 
 #include <linux/interrupt.h>
@@ -100,11 +112,4 @@ static inline int is_hpet_enabled(void) { return 0; }
 #define default_setup_hpet_msi	NULL
 
 #endif
-
-#if IS_ENABLED(CONFIG_HPET_NMI_TIMER)
-extern int avm_nmi_timer_start(unsigned int cpu, int seconds);
-extern void avm_nmi_timer_stop(void);
-extern void avm_nmi_timer_update(void);
-extern bool avm_nmi_timer_expired(void);
-#endif /* CONFIG_HPET_NMI_TIMER */
 #endif /* _ASM_X86_HPET_H */

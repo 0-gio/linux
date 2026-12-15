@@ -1,10 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Handle incoming frames
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
  */
 
 #include <linux/slab.h>
@@ -12,23 +16,20 @@
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/netfilter_bridge.h>
-#ifdef CONFIG_NETFILTER_FAMILY_BRIDGE
-#include <net/netfilter/nf_queue.h>
-#endif
 #include <linux/neighbour.h>
 #include <net/arp.h>
-#include <net/dsa.h>
 #include <linux/export.h>
 #include <linux/rculist.h>
 #include "br_private.h"
 #include "br_private_tunnel.h"
 
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-extern int ti_selective_packet_handler (struct sk_buff *skb);
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-#ifdef CONFIG_INTEL_L2VPN_L2CP_FORWARD
-extern int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate);
-#endif /* CONFIG_INTEL_L2VPN_L2CP_FORWARD */
+#if defined(CONFIG_BCM_KF_BR_HOOKS) 
+#include <linux/bcm_br_fdb.h>
+#endif
+
+/* Hook for brouter */
+br_should_route_hook_t __rcu *br_should_route_hook __read_mostly;
+EXPORT_SYMBOL(br_should_route_hook);
 
 static int
 br_netif_receive_skb(struct net *net, struct sock *sk, struct sk_buff *skb)
@@ -37,24 +38,21 @@ br_netif_receive_skb(struct net *net, struct sock *sk, struct sk_buff *skb)
 	return netif_receive_skb(skb);
 }
 
-static int br_pass_frame_up(struct sk_buff *skb, bool promisc)
+static int br_pass_frame_up(struct sk_buff *skb)
 {
 	struct net_device *indev, *brdev = BR_INPUT_SKB_CB(skb)->brdev;
 	struct net_bridge *br = netdev_priv(brdev);
 	struct net_bridge_vlan_group *vg;
+	struct pcpu_sw_netstats *brstats = this_cpu_ptr(br->stats);
 
-	dev_sw_netstats_rx_add(brdev, skb->len);
+	u64_stats_update_begin(&brstats->syncp);
+	brstats->rx_packets++;
+	brstats->rx_bytes += skb->len;
+	u64_stats_update_end(&brstats->syncp);
 
 	vg = br_vlan_group_rcu(br);
-
-	/* Reset the offload_fwd_mark because there could be a stacked
-	 * bridge above, and it should not think this bridge it doing
-	 * that bridge's work forwarding out its ports.
-	 */
-	br_switchdev_frame_unmark(skb);
-
 	/* Bridge is just like any other port.  Make sure the
-	 * packet is allowed except in promisc mode when someone
+	 * packet is allowed except in promisc modue when someone
 	 * may be running packet capture.
 	 */
 	if (!(brdev->flags & IFF_PROMISC) &&
@@ -72,8 +70,6 @@ static int br_pass_frame_up(struct sk_buff *skb, bool promisc)
 	br_multicast_count(br, NULL, skb, br_multicast_igmp_type(skb),
 			   BR_MCAST_DIR_TX);
 
-	BR_INPUT_SKB_CB(skb)->promisc = promisc;
-
 	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_IN,
 		       dev_net(indev), NULL, skb, indev, NULL,
 		       br_netif_receive_skb);
@@ -85,75 +81,45 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 	struct net_bridge_port *p = br_port_get_rcu(skb->dev);
 	enum br_pkt_type pkt_type = BR_PKT_UNICAST;
 	struct net_bridge_fdb_entry *dst = NULL;
-	struct net_bridge_mcast_port *pmctx;
 	struct net_bridge_mdb_entry *mdst;
 	bool local_rcv, mcast_hit = false;
-	struct net_bridge_mcast *brmctx;
-	struct net_bridge_vlan *vlan;
 	struct net_bridge *br;
-	bool promisc;
 	u16 vid = 0;
-	u8 state;
 
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+	if (!p || (p->state == BR_STATE_DISABLED && !bcm_hook_br_handle_frame_finish(skb, BR_STATE_DISABLED)))
+#else
 	if (!p || p->state == BR_STATE_DISABLED)
+#endif
 		goto drop;
 
-	brmctx = &p->br->multicast_ctx;
-	pmctx = &p->multicast_ctx;
-	state = p->state;
-	if (!br_allowed_ingress(p->br, nbp_vlan_group_rcu(p), skb, &vid,
-				&state, &vlan))
+	if (!br_allowed_ingress(p->br, nbp_vlan_group_rcu(p), skb, &vid))
 		goto out;
 
 	nbp_switchdev_frame_mark(p, skb);
 
-	br = p->br;
-
-#ifdef CONFIG_BRIDGE_NETFILTER
-#ifdef CONFIG_BRIDGE_EBT_FORWARD
-	/* Check for predetermined forwarding ebtables rule */
-	if (skb->bridge_forward_port) {
-		BR_INPUT_SKB_CB(skb)->brdev = br->dev;
-
-		local_rcv = !!(br->dev->flags & IFF_PROMISC);
-		br_forward(skb->bridge_forward_port, skb, local_rcv, false);
-
-		if(local_rcv) {
-			if(skb)
-				return br_pass_frame_up(skb);
-		}
-		else {
-			goto out;
-		}
-	}
-#endif
-#endif
-
 	/* insert into forwarding database after filtering to avoid spoofing */
+	br = p->br;
 	if (p->flags & BR_LEARNING)
-		br_fdb_update(br, p, eth_hdr(skb)->h_source, vid, 0);
+		br_fdb_update(br, p, eth_hdr(skb)->h_source, vid, false);
 
-	promisc = !!(br->dev->flags & IFF_PROMISC);
-	local_rcv = promisc;
-
+	local_rcv = !!(br->dev->flags & IFF_PROMISC);
 	if (is_multicast_ether_addr(eth_hdr(skb)->h_dest)) {
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-		if (ti_selective_packet_handler(skb) != 0) {
-			goto out;
-		}
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
 		/* by definition the broadcast is also a multicast address */
 		if (is_broadcast_ether_addr(eth_hdr(skb)->h_dest)) {
 			pkt_type = BR_PKT_BROADCAST;
 			local_rcv = true;
 		} else {
 			pkt_type = BR_PKT_MULTICAST;
-			if (br_multicast_rcv(&brmctx, &pmctx, vlan, skb, vid))
+			if (br_multicast_rcv(br, p, skb, vid))
 				goto drop;
 		}
 	}
 
-	if (state == BR_STATE_LEARNING)
+	if (p->state == BR_STATE_LEARNING)
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+        if (!bcm_hook_br_handle_frame_finish(skb, BR_STATE_LEARNING))
+#endif
 		goto drop;
 
 	BR_INPUT_SKB_CB(skb)->brdev = br->dev;
@@ -165,7 +131,7 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 		br_do_proxy_suppress_arp(skb, br, vid, p);
 	} else if (IS_ENABLED(CONFIG_IPV6) &&
 		   skb->protocol == htons(ETH_P_IPV6) &&
-		   br_opt_get(br, BROPT_NEIGH_SUPPRESS_ENABLED) &&
+		   br->neigh_suppress_enabled &&
 		   pskb_may_pull(skb, sizeof(struct ipv6hdr) +
 				 sizeof(struct nd_msg)) &&
 		   ipv6_hdr(skb)->nexthdr == IPPROTO_ICMPV6) {
@@ -178,23 +144,22 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 
 	switch (pkt_type) {
 	case BR_PKT_MULTICAST:
-		mdst = br_mdb_get(brmctx, skb, vid);
+		mdst = br_mdb_get(br, skb, vid);
 		if ((mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb)) &&
-		    br_multicast_querier_exists(brmctx, eth_hdr(skb), mdst)) {
+		    br_multicast_querier_exists(br, eth_hdr(skb))) {
 			if ((mdst && mdst->host_joined) ||
-			    br_multicast_is_router(brmctx, skb)) {
+			    br_multicast_is_router(br)) {
 				local_rcv = true;
-				DEV_STATS_INC(br->dev, multicast);
+				br->dev->stats.multicast++;
 			}
 			mcast_hit = true;
 		} else {
 			local_rcv = true;
-			DEV_STATS_INC(br->dev, multicast);
+			br->dev->stats.multicast++;
 		}
 		break;
 	case BR_PKT_UNICAST:
 		dst = br_fdb_find_rcu(br, eth_hdr(skb)->h_dest, vid);
-		break;
 	default:
 		break;
 	}
@@ -202,29 +167,21 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 	if (dst) {
 		unsigned long now = jiffies;
 
-		if (test_bit(BR_FDB_LOCAL, &dst->flags))
-			return br_pass_frame_up(skb, false);
+		if (dst->is_local)
+			return br_pass_frame_up(skb);
 
 		if (now != dst->used)
 			dst->used = now;
 		br_forward(dst->dst, skb, local_rcv, false);
 	} else {
-#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
-		if (ti_selective_packet_handler(skb) != 0)
-			goto out;
-#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-		if (!mcast_hit) {
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-			ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
+		if (!mcast_hit)
 			br_flood(br, skb, pkt_type, local_rcv, false);
-		}
 		else
-			br_multicast_flood(mdst, skb, brmctx, local_rcv, false);
+			br_multicast_flood(mdst, skb, local_rcv, false);
 	}
 
 	if (local_rcv)
-		return br_pass_frame_up(skb, promisc);
+		return br_pass_frame_up(skb);
 
 out:
 	return 0;
@@ -240,146 +197,60 @@ static void __br_handle_local_finish(struct sk_buff *skb)
 	u16 vid = 0;
 
 	/* check if vlan is allowed, to avoid spoofing */
-	if ((p->flags & BR_LEARNING) &&
-	    nbp_state_should_learn(p) &&
-	    !br_opt_get(p->br, BROPT_NO_LL_LEARN) &&
-	    br_should_learn(p, skb, &vid))
-		br_fdb_update(p->br, p, eth_hdr(skb)->h_source, vid, 0);
+	if (p->flags & BR_LEARNING && br_should_learn(p, skb, &vid))
+		br_fdb_update(p->br, p, eth_hdr(skb)->h_source, vid, false);
 }
 
 /* note: already called with rcu_read_lock */
 static int br_handle_local_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
-	struct net_bridge_port *p = br_port_get_rcu(skb->dev);
-
-	if (p->state != BR_STATE_DISABLED)
-		__br_handle_local_finish(skb);
+	__br_handle_local_finish(skb);
 
 	/* return 1 to signal the okfn() was called so it's ok to use the skb */
 	return 1;
-}
-
-static int nf_hook_bridge_pre(struct sk_buff *skb, struct sk_buff **pskb)
-{
-#ifdef CONFIG_NETFILTER_FAMILY_BRIDGE
-	struct nf_hook_entries *e = NULL;
-	struct nf_hook_state state;
-	unsigned int verdict, i;
-	struct net *net;
-	int ret;
-
-	net = dev_net(skb->dev);
-#ifdef HAVE_JUMP_LABEL
-	if (!static_key_false(&nf_hooks_needed[NFPROTO_BRIDGE][NF_BR_PRE_ROUTING]))
-		goto frame_finish;
-#endif
-
-	e = rcu_dereference(net->nf.hooks_bridge[NF_BR_PRE_ROUTING]);
-	if (!e)
-		goto frame_finish;
-
-	nf_hook_state_init(&state, NF_BR_PRE_ROUTING,
-			   NFPROTO_BRIDGE, skb->dev, NULL, NULL,
-			   net, br_handle_frame_finish);
-
-	for (i = 0; i < e->num_hook_entries; i++) {
-		verdict = nf_hook_entry_hookfn(&e->hooks[i], skb, &state);
-		switch (verdict & NF_VERDICT_MASK) {
-		case NF_ACCEPT:
-			if (BR_INPUT_SKB_CB(skb)->br_netfilter_broute) {
-				*pskb = skb;
-				return RX_HANDLER_PASS;
-			}
-			break;
-		case NF_DROP:
-			kfree_skb(skb);
-			return RX_HANDLER_CONSUMED;
-		case NF_QUEUE:
-			ret = nf_queue(skb, &state, i, verdict);
-			if (ret == 1)
-				continue;
-			return RX_HANDLER_CONSUMED;
-		default: /* STOLEN */
-			return RX_HANDLER_CONSUMED;
-		}
-	}
-frame_finish:
-	net = dev_net(skb->dev);
-	br_handle_frame_finish(net, NULL, skb);
-#else
-	br_handle_frame_finish(dev_net(skb->dev), NULL, skb);
-#endif
-	return RX_HANDLER_CONSUMED;
-}
-
-/* Return 0 if the frame was not processed otherwise 1
- * note: already called with rcu_read_lock
- */
-static int br_process_frame_type(struct net_bridge_port *p,
-				 struct sk_buff *skb)
-{
-	struct br_frame_type *tmp;
-
-	hlist_for_each_entry_rcu(tmp, &p->br->frame_type_list, list)
-		if (unlikely(tmp->type == skb->protocol))
-			return tmp->frame_handler(p, skb);
-
-	return 0;
 }
 
 /*
  * Return NULL if skb is handled
  * note: already called with rcu_read_lock
  */
-static rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
+rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 {
 	struct net_bridge_port *p;
 	struct sk_buff *skb = *pskb;
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
+	br_should_route_hook_t *rhook;
 
-#ifdef CONFIG_INTEL_L2VPN_L2CP_FORWARD
-        int l2vpnRelated = 0;
-#endif /* CONFIG_INTEL_L2VPN_L2CP_FORWARD */
 	if (unlikely(skb->pkt_type == PACKET_LOOPBACK))
 		return RX_HANDLER_PASS;
 
 	if (!is_valid_ether_addr(eth_hdr(skb)->h_source))
 		goto drop;
-
+#if defined(CONFIG_BCM_KF_BR_HOOKS)    
+	if (bcm_br_fdb_mac_limit(skb))
+		goto drop;
+#endif
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		return RX_HANDLER_CONSUMED;
 
-	memset(skb->cb, 0, sizeof(struct br_input_skb_cb));
-
-#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
-	if(!skb->ti_docsis_input_dev) {
-		skb->ti_docsis_input_dev = skb->dev;
-	}
-#endif
-
 	p = br_port_get_rcu(skb->dev);
-	if (p->flags & BR_VLAN_TUNNEL)
-		br_handle_ingress_vlan_tunnel(skb, p, nbp_vlan_group_rcu(p));
-
-	if (WARN(p == NULL, "%s - %d: br_port_get_rcu(skb->dev) returned NULL, dropping packet (dev == %s)", \
-		__func__, __LINE__, skb->dev ? skb->dev->name : "NULL"))
-	{
-		goto drop;
+#if defined(CONFIG_BCM_KF_KERN_BUG_FIX)
+//6/15/16 CL#119413 [JIRA SWBCACPE-23220] G.FAST: CPE may crash or freeze when dsl line is repeatedly disconnected under bi-dir non accelerated traffic (CSP#1035299)
+        if (!p)
+        {
+            kfree_skb(skb);
+            return RX_HANDLER_CONSUMED;
+        }
+#endif
+	if (p->flags & BR_VLAN_TUNNEL) {
+		if (br_handle_ingress_vlan_tunnel(skb, p,
+						  nbp_vlan_group_rcu(p)))
+			goto drop;
 	}
 
 	if (unlikely(is_link_local_ether_addr(dest))) {
 		u16 fwd_mask = p->br->group_fwd_mask_required;
-
-#ifdef CONFIG_INTEL_L2VPN_L2CP_FORWARD
-		if (!intel_l2vpn_packet_handler(skb, &l2vpnRelated)) 
-		{
-			if (l2vpnRelated)
-			{
-				goto forward;
-			}
-		}
-#endif /* CONFIG_INTEL_L2VPN_L2CP_FORWARD */
 
 		/*
 		 * See IEEE 802.1D Table 7-10 Reserved addresses
@@ -424,8 +295,6 @@ static rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 				goto forward;
 		}
 
-		BR_INPUT_SKB_CB(skb)->promisc = false;
-
 		/* The else clause should be hit when nf_hook():
 		 *   - returns < 0 (drop/error)
 		 *   - returns = 0 (stolen/nf_queue)
@@ -440,74 +309,39 @@ static rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 		}
 	}
 
-	if (unlikely(br_process_frame_type(p, skb)))
-		return RX_HANDLER_PASS;
-
 forward:
-	switch (p->state) {
-	case BR_STATE_DISABLED:
-		if (skb->protocol == htons(ETH_P_PAE)) {
-			if (ether_addr_equal(p->br->dev->dev_addr, dest))
-				skb->pkt_type = PACKET_HOST;
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+    if (bcm_hook_br_handle_frame_finish(skb, p->state)) {
+		/* force to forward brcm_type event packet */
+		NF_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING,
+			dev_net(skb->dev), NULL, skb, skb->dev, NULL,
+			br_handle_frame_finish);
+		return RX_HANDLER_CONSUMED;
+    }
+#endif
 
-			if (NF_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING,
-				    dev_net(skb->dev), NULL, skb, skb->dev, NULL,
-				    br_handle_local_finish) == 1) {
+	switch (p->state) {
+	case BR_STATE_FORWARDING:
+		rhook = rcu_dereference(br_should_route_hook);
+		if (rhook) {
+			if ((*rhook)(skb)) {
+				*pskb = skb;
 				return RX_HANDLER_PASS;
 			}
+			dest = eth_hdr(skb)->h_dest;
 		}
-		goto drop;
-
-	case BR_STATE_FORWARDING:
+		/* fall through */
 	case BR_STATE_LEARNING:
 		if (ether_addr_equal(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
-#ifdef CONFIG_BRIDGE_NETFILTER
-#ifdef CONFIG_BRIDGE_EBT_FORWARD
-		/* Initialize bridge bridge_forward_port so prerouting rule can populate it */
-		skb->bridge_forward_port = NULL;
-#endif
-#endif
-		return nf_hook_bridge_pre(skb, pskb);
+
+		NF_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING,
+			dev_net(skb->dev), NULL, skb, skb->dev, NULL,
+			br_handle_frame_finish);
+		break;
 	default:
 drop:
 		kfree_skb(skb);
 	}
 	return RX_HANDLER_CONSUMED;
-}
-
-/* This function has no purpose other than to appease the br_port_get_rcu/rtnl
- * helpers which identify bridged ports according to the rx_handler installed
- * on them (so there _needs_ to be a bridge rx_handler even if we don't need it
- * to do anything useful). This bridge won't support traffic to/from the stack,
- * but only hardware bridging. So return RX_HANDLER_PASS so we don't steal
- * frames from the ETH_P_XDSA packet_type handler.
- */
-static rx_handler_result_t br_handle_frame_dummy(struct sk_buff **pskb)
-{
-	return RX_HANDLER_PASS;
-}
-
-rx_handler_func_t *br_get_rx_handler(const struct net_device *dev)
-{
-	if (netdev_uses_dsa(dev))
-		return br_handle_frame_dummy;
-
-	return br_handle_frame;
-}
-
-void br_add_frame(struct net_bridge *br, struct br_frame_type *ft)
-{
-	hlist_add_head_rcu(&ft->list, &br->frame_type_list);
-}
-
-void br_del_frame(struct net_bridge *br, struct br_frame_type *ft)
-{
-	struct br_frame_type *tmp;
-
-	hlist_for_each_entry(tmp, &br->frame_type_list, list)
-		if (ft == tmp) {
-			hlist_del_rcu(&ft->list);
-			return;
-		}
 }

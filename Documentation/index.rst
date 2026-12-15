@@ -1,6 +1,3 @@
-.. SPDX-License-Identifier: GPL-2.0
-
-
 .. The Linux Kernel documentation master file, created by
    sphinx-quickstart on Fri Feb 12 13:51:46 2016.
    You can adapt this file completely to your liking, but it should at least
@@ -25,7 +22,10 @@ The following describes the license of the Linux kernel source code
 (GPLv2), how to properly mark the license of individual files in the source
 tree, as well as links to the full license text.
 
-* :ref:`kernel_licensing`
+.. toctree::
+   :maxdepth: 2
+
+   process/license-rules.rst
 
 User-oriented documentation
 ---------------------------
@@ -37,18 +37,6 @@ trying to get it to work optimally on a given system.
    :maxdepth: 2
 
    admin-guide/index
-   kbuild/index
-
-Firmware-related documentation
-------------------------------
-The following holds information on the kernel's expectations regarding the
-platform firmwares.
-
-.. toctree::
-   :maxdepth: 2
-
-   firmware-guide/index
-   devicetree/index
 
 Application-developer documentation
 -----------------------------------
@@ -80,9 +68,6 @@ merged much easier.
    kernel-hacking/index
    trace/index
    maintainer/index
-   fault-injection/index
-   livepatch/index
-
 
 Kernel API documentation
 ------------------------
@@ -98,32 +83,9 @@ needed).
 
    driver-api/index
    core-api/index
-   locking/index
-   accounting/index
-   block/index
-   cdrom/index
-   cpu-freq/index
-   ide/index
-   fb/index
-   fpga/index
-   hid/index
-   i2c/index
-   iio/index
-   isdn/index
-   infiniband/index
-   leds/index
-   netlabel/index
+   media/index
    networking/index
-   pcmcia/index
-   power/index
-   target/index
-   timers/index
-   spi/index
-   w1/index
-   watchdog/index
-   virt/index
    input/index
-   hwmon/index
    gpu/index
    security/index
    sound/index
@@ -131,43 +93,29 @@ needed).
    filesystems/index
    vm/index
    bpf/index
-   usb/index
-   PCI/index
-   scsi/index
-   misc-devices/index
-   scheduler/index
-   mhi/index
-
-Architecture-agnostic documentation
------------------------------------
-
-.. toctree::
-   :maxdepth: 2
-
-   asm-annotations
 
 Architecture-specific documentation
 -----------------------------------
 
-.. toctree::
-   :maxdepth: 2
-
-   arch
-
-
-Other documentation
--------------------
-
-There are several unsorted documents that don't seem to fit on other parts
-of the documentation body, or may require some adjustments and/or conversion
-to ReStructured Text format, or are simply too old.
+These books provide programming details about architecture-specific
+implementation.
 
 .. toctree::
    :maxdepth: 2
 
-   staging/index
-   watch_queue
+   sh/index
+   x86/index
 
+Filesystem Documentation
+------------------------
+
+The documentation in this section are provided by specific filesystem
+subprojects.
+
+.. toctree::
+   :maxdepth: 2
+
+   filesystems/ext4/index
 
 Translations
 ------------

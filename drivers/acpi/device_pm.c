@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * drivers/acpi/device_pm.c - ACPI device power management routines.
  *
@@ -7,10 +6,17 @@
  *
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 2 as published
+ *  by the Free Software Foundation.
+ *
+ *  This program is distributed in the hope that it will be useful, but
+ *  WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ *  General Public License for more details.
+ *
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  */
-
-#define pr_fmt(fmt) "ACPI: PM: " fmt
 
 #include <linux/acpi.h>
 #include <linux/export.h>
@@ -20,8 +26,10 @@
 #include <linux/pm_runtime.h>
 #include <linux/suspend.h>
 
-#include "fan.h"
 #include "internal.h"
+
+#define _COMPONENT	ACPI_POWER_COMPONENT
+ACPI_MODULE_NAME("device_pm");
 
 /**
  * acpi_power_state_string - String representation of ACPI device power state.
@@ -45,19 +53,6 @@ const char *acpi_power_state_string(int state)
 	}
 }
 
-static int acpi_dev_pm_explicit_get(struct acpi_device *device, int *state)
-{
-	unsigned long long psc;
-	acpi_status status;
-
-	status = acpi_evaluate_integer(device->handle, "_PSC", NULL, &psc);
-	if (ACPI_FAILURE(status))
-		return -ENODEV;
-
-	*state = psc;
-	return 0;
-}
-
 /**
  * acpi_device_get_power - Get power state of an ACPI device.
  * @device: Device to get the power state of.
@@ -66,16 +61,10 @@ static int acpi_dev_pm_explicit_get(struct acpi_device *device, int *state)
  * This function does not update the device's power.state field, but it may
  * update its parent's power.state field (when the parent's power state is
  * unknown and the device's power state turns out to be D0).
- *
- * Also, it does not update power resource reference counters to ensure that
- * the power state returned by it will be persistent and it may return a power
- * state shallower than previously set by acpi_device_set_power() for @device
- * (if that power state depends on any power resources).
  */
 int acpi_device_get_power(struct acpi_device *device, int *state)
 {
 	int result = ACPI_STATE_UNKNOWN;
-	int error;
 
 	if (!device || !state)
 		return -EINVAL;
@@ -92,16 +81,18 @@ int acpi_device_get_power(struct acpi_device *device, int *state)
 	 * if available.
 	 */
 	if (device->power.flags.power_resources) {
-		error = acpi_power_get_inferred_state(device, &result);
+		int error = acpi_power_get_inferred_state(device, &result);
 		if (error)
 			return error;
 	}
 	if (device->power.flags.explicit_get) {
-		int psc;
+		acpi_handle handle = device->handle;
+		unsigned long long psc;
+		acpi_status status;
 
-		error = acpi_dev_pm_explicit_get(device, &psc);
-		if (error)
-			return error;
+		status = acpi_evaluate_integer(handle, "_PSC", NULL, &psc);
+		if (ACPI_FAILURE(status))
+			return -ENODEV;
 
 		/*
 		 * The power resources settings may indicate a power state
@@ -130,8 +121,8 @@ int acpi_device_get_power(struct acpi_device *device, int *state)
 	*state = result;
 
  out:
-	dev_dbg(&device->dev, "Device power state is %s\n",
-		acpi_power_state_string(*state));
+	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] power state is %s\n",
+			  device->pnp.bus_id, acpi_power_state_string(*state)));
 
 	return 0;
 }
@@ -166,16 +157,12 @@ int acpi_device_set_power(struct acpi_device *device, int state)
 	    || (state < ACPI_STATE_D0) || (state > ACPI_STATE_D3_COLD))
 		return -EINVAL;
 
-	acpi_handle_debug(device->handle, "Power state change: %s -> %s\n",
-			  acpi_power_state_string(device->power.state),
-			  acpi_power_state_string(state));
-
 	/* Make sure this is a valid target state */
 
-	/* There is a special case for D0 addressed below. */
-	if (state > ACPI_STATE_D0 && state == device->power.state) {
-		dev_dbg(&device->dev, "Device already in %s\n",
-			acpi_power_state_string(state));
+	if (state == device->power.state) {
+		ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] already in %s\n",
+				  device->pnp.bus_id,
+				  acpi_power_state_string(state)));
 		return 0;
 	}
 
@@ -222,50 +209,18 @@ int acpi_device_set_power(struct acpi_device *device, int state)
 			return -ENODEV;
 		}
 
-		/*
-		 * If the device goes from D3hot to D3cold, _PS3 has been
-		 * evaluated for it already, so skip it in that case.
-		 */
-		if (device->power.state < ACPI_STATE_D3_HOT) {
-			result = acpi_dev_pm_explicit_set(device, state);
-			if (result)
-				goto end;
-		}
+		result = acpi_dev_pm_explicit_set(device, state);
+		if (result)
+			goto end;
 
 		if (device->power.flags.power_resources)
 			result = acpi_power_transition(device, target_state);
 	} else {
-		int cur_state = device->power.state;
-
 		if (device->power.flags.power_resources) {
 			result = acpi_power_transition(device, ACPI_STATE_D0);
 			if (result)
 				goto end;
 		}
-
-		if (cur_state == ACPI_STATE_D0) {
-			int psc;
-
-			/* Nothing to do here if _PSC is not present. */
-			if (!device->power.flags.explicit_get)
-				return 0;
-
-			/*
-			 * The power state of the device was set to D0 last
-			 * time, but that might have happened before a
-			 * system-wide transition involving the platform
-			 * firmware, so it may be necessary to evaluate _PS0
-			 * for the device here.  However, use extra care here
-			 * and evaluate _PSC to check the device's current power
-			 * state, and only invoke _PS0 if the evaluation of _PSC
-			 * is successful and it returns a power state different
-			 * from D0.
-			 */
-			result = acpi_dev_pm_explicit_get(device, &psc);
-			if (result || psc == ACPI_STATE_D0)
-				return 0;
-		}
-
 		result = acpi_dev_pm_explicit_set(device, ACPI_STATE_D0);
 	}
 
@@ -275,8 +230,10 @@ int acpi_device_set_power(struct acpi_device *device, int state)
 			 acpi_power_state_string(target_state));
 	} else {
 		device->power.state = target_state;
-		dev_dbg(&device->dev, "Power state changed to %s\n",
-			acpi_power_state_string(target_state));
+		ACPI_DEBUG_PRINT((ACPI_DB_INFO,
+				  "Device [%s] transitioned to %s\n",
+				  device->pnp.bus_id,
+				  acpi_power_state_string(target_state)));
 	}
 
 	return result;
@@ -456,7 +413,7 @@ static void acpi_pm_notify_handler(acpi_handle handle, u32 val, void *not_used)
 	if (adev->wakeup.flags.notifier_present) {
 		pm_wakeup_ws_event(adev->wakeup.ws, 0, acpi_s2idle_wakeup());
 		if (adev->wakeup.context.func) {
-			acpi_handle_debug(handle, "Running %pS for %s\n",
+			acpi_handle_debug(handle, "Running %pF for %s\n",
 					  adev->wakeup.context.func,
 					  dev_name(adev->wakeup.context.dev));
 			adev->wakeup.context.func(&adev->wakeup.context);
@@ -498,8 +455,7 @@ acpi_status acpi_add_pm_notifier(struct acpi_device *adev, struct device *dev,
 		goto out;
 
 	mutex_lock(&acpi_pm_notifier_lock);
-	adev->wakeup.ws = wakeup_source_register(&adev->dev,
-						 dev_name(&adev->dev));
+	adev->wakeup.ws = wakeup_source_register(dev_name(&adev->dev));
 	adev->wakeup.context.dev = dev;
 	adev->wakeup.context.func = func;
 	adev->wakeup.flags.notifier_present = true;
@@ -754,26 +710,16 @@ static int __acpi_device_wakeup_enable(struct acpi_device *adev,
 
 	mutex_lock(&acpi_wakeup_lock);
 
-	/*
-	 * If the device wakeup power is already enabled, disable it and enable
-	 * it again in case it depends on the configuration of subordinate
-	 * devices and the conditions have changed since it was enabled last
-	 * time.
-	 */
-	if (wakeup->enable_count > 0)
-		acpi_disable_wakeup_device_power(adev);
-
-	error = acpi_enable_wakeup_device_power(adev, target_state);
-	if (error) {
-		if (wakeup->enable_count > 0) {
-			acpi_disable_gpe(wakeup->gpe_device, wakeup->gpe_number);
-			wakeup->enable_count = 0;
-		}
+	if (wakeup->enable_count >= INT_MAX) {
+		acpi_handle_info(adev->handle, "Wakeup enable count out of bounds!\n");
 		goto out;
 	}
-
 	if (wakeup->enable_count > 0)
 		goto inc;
+
+	error = acpi_enable_wakeup_device_power(adev, target_state);
+	if (error)
+		goto out;
 
 	status = acpi_enable_gpe(wakeup->gpe_device, wakeup->gpe_number);
 	if (ACPI_FAILURE(status)) {
@@ -782,14 +728,8 @@ static int __acpi_device_wakeup_enable(struct acpi_device *adev,
 		goto out;
 	}
 
-	acpi_handle_debug(adev->handle, "GPE%2X enabled for wakeup\n",
-			  (unsigned int)wakeup->gpe_number);
-
 inc:
-	if (wakeup->enable_count < INT_MAX)
-		wakeup->enable_count++;
-	else
-		acpi_handle_info(adev->handle, "Wakeup enable count out of bounds!\n");
+	wakeup->enable_count++;
 
 out:
 	mutex_unlock(&acpi_wakeup_lock);
@@ -967,7 +907,6 @@ EXPORT_SYMBOL_GPL(acpi_dev_resume);
 int acpi_subsys_runtime_suspend(struct device *dev)
 {
 	int ret = pm_generic_runtime_suspend(dev);
-
 	return ret ? ret : acpi_dev_suspend(dev, true);
 }
 EXPORT_SYMBOL_GPL(acpi_subsys_runtime_suspend);
@@ -982,7 +921,6 @@ EXPORT_SYMBOL_GPL(acpi_subsys_runtime_suspend);
 int acpi_subsys_runtime_resume(struct device *dev)
 {
 	int ret = acpi_dev_resume(dev);
-
 	return ret ? ret : pm_generic_runtime_resume(dev);
 }
 EXPORT_SYMBOL_GPL(acpi_subsys_runtime_resume);
@@ -1079,7 +1017,7 @@ int acpi_subsys_suspend_late(struct device *dev)
 {
 	int ret;
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	ret = pm_generic_suspend_late(dev);
@@ -1095,8 +1033,10 @@ int acpi_subsys_suspend_noirq(struct device *dev)
 {
 	int ret;
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev)) {
+		dev->power.may_skip_resume = true;
 		return 0;
+	}
 
 	ret = pm_generic_suspend_noirq(dev);
 	if (ret)
@@ -1109,8 +1049,8 @@ int acpi_subsys_suspend_noirq(struct device *dev)
 	 * acpi_subsys_complete() to take care of fixing up the device's state
 	 * anyway, if need be.
 	 */
-	if (device_can_wakeup(dev) && !device_may_wakeup(dev))
-		dev->power.may_skip_resume = false;
+	dev->power.may_skip_resume = device_may_wakeup(dev) ||
+					!device_can_wakeup(dev);
 
 	return 0;
 }
@@ -1122,8 +1062,16 @@ EXPORT_SYMBOL_GPL(acpi_subsys_suspend_noirq);
  */
 static int acpi_subsys_resume_noirq(struct device *dev)
 {
-	if (dev_pm_skip_resume(dev))
+	if (dev_pm_may_skip_resume(dev))
 		return 0;
+
+	/*
+	 * Devices with DPM_FLAG_SMART_SUSPEND may be left in runtime suspend
+	 * during system suspend, so update their runtime PM status to "active"
+	 * as they will be put into D0 going forward.
+	 */
+	if (dev_pm_smart_suspend_and_suspended(dev))
+		pm_runtime_set_active(dev);
 
 	return pm_generic_resume_noirq(dev);
 }
@@ -1134,46 +1082,12 @@ static int acpi_subsys_resume_noirq(struct device *dev)
  *
  * Use ACPI to put the given device into the full-power state and carry out the
  * generic early resume procedure for it during system transition into the
- * working state, but only do that if device either defines early resume
- * handler, or does not define power operations at all. Otherwise powering up
- * of the device is postponed to the normal resume phase.
+ * working state.
  */
 static int acpi_subsys_resume_early(struct device *dev)
 {
-	const struct dev_pm_ops *pm = dev->driver ? dev->driver->pm : NULL;
-	int ret;
-
-	if (dev_pm_skip_resume(dev))
-		return 0;
-
-	if (pm && !pm->resume_early) {
-		dev_dbg(dev, "postponing D0 transition to normal resume stage\n");
-		return 0;
-	}
-
-	ret = acpi_dev_resume(dev);
+	int ret = acpi_dev_resume(dev);
 	return ret ? ret : pm_generic_resume_early(dev);
-}
-
-/**
- * acpi_subsys_resume - Resume device using ACPI.
- * @dev: Device to Resume.
- *
- * Use ACPI to put the given device into the full-power state if it has not been
- * powered up during early resume phase, and carry out the generic resume
- * procedure for it during system transition into the working state.
- */
-static int acpi_subsys_resume(struct device *dev)
-{
-	const struct dev_pm_ops *pm = dev->driver ? dev->driver->pm : NULL;
-	int ret = 0;
-
-	if (!dev_pm_skip_resume(dev) && pm && !pm->resume_early) {
-		dev_dbg(dev, "executing postponed D0 transition\n");
-		ret = acpi_dev_resume(dev);
-	}
-
-	return ret ? ret : pm_generic_resume(dev);
 }
 
 /**
@@ -1203,7 +1117,6 @@ EXPORT_SYMBOL_GPL(acpi_subsys_freeze);
 int acpi_subsys_restore_early(struct device *dev)
 {
 	int ret = acpi_dev_resume(dev);
-
 	return ret ? ret : pm_generic_restore_early(dev);
 }
 EXPORT_SYMBOL_GPL(acpi_subsys_restore_early);
@@ -1238,7 +1151,7 @@ static int acpi_subsys_poweroff_late(struct device *dev)
 {
 	int ret;
 
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	ret = pm_generic_poweroff_late(dev);
@@ -1254,7 +1167,7 @@ static int acpi_subsys_poweroff_late(struct device *dev)
  */
 static int acpi_subsys_poweroff_noirq(struct device *dev)
 {
-	if (dev_pm_skip_suspend(dev))
+	if (dev_pm_smart_suspend_and_suspended(dev))
 		return 0;
 
 	return pm_generic_poweroff_noirq(dev);
@@ -1269,7 +1182,6 @@ static struct dev_pm_domain acpi_general_pm_domain = {
 		.prepare = acpi_subsys_prepare,
 		.complete = acpi_subsys_complete,
 		.suspend = acpi_subsys_suspend,
-		.resume = acpi_subsys_resume,
 		.suspend_late = acpi_subsys_suspend_late,
 		.suspend_noirq = acpi_subsys_suspend_noirq,
 		.resume_noirq = acpi_subsys_resume_noirq,
@@ -1341,7 +1253,8 @@ int acpi_dev_pm_attach(struct device *dev, bool power_on)
 	 * with the generic ACPI PM domain.
 	 */
 	static const struct acpi_device_id special_pm_ids[] = {
-		ACPI_FAN_DEVICE_IDS,
+		{"PNP0C0B", }, /* Generic ACPI fan */
+		{"INT3404", }, /* Fan */
 		{}
 	};
 	struct acpi_device *adev = ACPI_COMPANION(dev);
@@ -1368,36 +1281,4 @@ int acpi_dev_pm_attach(struct device *dev, bool power_on)
 	return 1;
 }
 EXPORT_SYMBOL_GPL(acpi_dev_pm_attach);
-
-/**
- * acpi_storage_d3 - Check if D3 should be used in the suspend path
- * @dev: Device to check
- *
- * Return %true if the platform firmware wants @dev to be programmed
- * into D3hot or D3cold (if supported) in the suspend path, or %false
- * when there is no specific preference. On some platforms, if this
- * hint is ignored, @dev may remain unresponsive after suspending the
- * platform as a whole.
- *
- * Although the property has storage in the name it actually is
- * applied to the PCIe slot and plugging in a non-storage device the
- * same platform restrictions will likely apply.
- */
-bool acpi_storage_d3(struct device *dev)
-{
-	struct acpi_device *adev = ACPI_COMPANION(dev);
-	u8 val;
-
-	if (force_storage_d3())
-		return true;
-
-	if (!adev)
-		return false;
-	if (fwnode_property_read_u8(acpi_fwnode_handle(adev), "StorageD3Enable",
-			&val))
-		return false;
-	return val == 1;
-}
-EXPORT_SYMBOL_GPL(acpi_storage_d3);
-
 #endif /* CONFIG_PM */

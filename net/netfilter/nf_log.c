@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/module.h>
@@ -151,6 +150,13 @@ void nf_log_unbind_pf(struct net *net, u_int8_t pf)
 }
 EXPORT_SYMBOL(nf_log_unbind_pf);
 
+void nf_logger_request_module(int pf, enum nf_log_type type)
+{
+	if (loggers[pf][type] == NULL)
+		request_module("nf-logger-%u-%u", pf, type);
+}
+EXPORT_SYMBOL_GPL(nf_logger_request_module);
+
 int nf_logger_find_get(int pf, enum nf_log_type type)
 {
 	struct nf_logger *logger;
@@ -169,6 +175,9 @@ int nf_logger_find_get(int pf, enum nf_log_type type)
 
 		return 0;
 	}
+
+	if (rcu_access_pointer(loggers[pf][type]) == NULL)
+		request_module("nf-logger-%u-%u", pf, type);
 
 	rcu_read_lock();
 	logger = rcu_dereference(loggers[pf][type]);
@@ -193,12 +202,11 @@ void nf_logger_put(int pf, enum nf_log_type type)
 		return;
 	}
 
+	BUG_ON(loggers[pf][type] == NULL);
+
 	rcu_read_lock();
 	logger = rcu_dereference(loggers[pf][type]);
-	if (!logger)
-		WARN_ON_ONCE(1);
-	else
-		module_put(logger->me);
+	module_put(logger->me);
 	rcu_read_unlock();
 }
 EXPORT_SYMBOL_GPL(nf_logger_put);
@@ -365,7 +373,7 @@ static int seq_show(struct seq_file *s, void *v)
 			continue;
 
 		logger = nft_log_dereference(loggers[*pos][i]);
-		seq_puts(s, logger->name);
+		seq_printf(s, "%s", logger->name);
 		if (i == 0 && loggers[*pos][i + 1] != NULL)
 			seq_puts(s, ",");
 
@@ -405,7 +413,7 @@ static struct ctl_table nf_log_sysctl_ftable[] = {
 };
 
 static int nf_log_proc_dostring(struct ctl_table *table, int write,
-			 void *buffer, size_t *lenp, loff_t *ppos)
+			 void __user *buffer, size_t *lenp, loff_t *ppos)
 {
 	const struct nf_logger *logger;
 	char buf[NFLOGGER_NAME_LEN];

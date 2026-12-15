@@ -1,8 +1,6 @@
-// SPDX-License-Identifier: GPL-2.0
-
 /* Glue code to lib/swiotlb-xen.c */
 
-#include <linux/dma-map-ops.h>
+#include <linux/dma-mapping.h>
 #include <linux/pci.h>
 #include <xen/swiotlb-xen.h>
 
@@ -18,7 +16,7 @@
 #endif
 #include <linux/export.h>
 
-static int xen_swiotlb __read_mostly;
+int xen_swiotlb __read_mostly;
 
 /*
  * pci_xen_swiotlb_detect - set xen_swiotlb to 1 if necessary
@@ -56,10 +54,10 @@ int __init pci_xen_swiotlb_detect(void)
 	return xen_swiotlb;
 }
 
-static void __init pci_xen_swiotlb_init(void)
+void __init pci_xen_swiotlb_init(void)
 {
 	if (xen_swiotlb) {
-		xen_swiotlb_init_early();
+		xen_swiotlb_init(1, true /* early */);
 		dma_ops = &xen_swiotlb_dma_ops;
 
 #ifdef CONFIG_PCI
@@ -76,7 +74,7 @@ int pci_xen_swiotlb_init_late(void)
 	if (xen_swiotlb)
 		return 0;
 
-	rc = xen_swiotlb_init();
+	rc = xen_swiotlb_init(1, false /* late */);
 	if (rc)
 		return rc;
 

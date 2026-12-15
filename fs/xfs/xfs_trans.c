@@ -11,19 +11,15 @@
 #include "xfs_log_format.h"
 #include "xfs_trans_resv.h"
 #include "xfs_mount.h"
+#include "xfs_inode.h"
 #include "xfs_extent_busy.h"
 #include "xfs_quota.h"
 #include "xfs_trans.h"
 #include "xfs_trans_priv.h"
 #include "xfs_log.h"
-#include "xfs_log_priv.h"
 #include "xfs_trace.h"
 #include "xfs_error.h"
 #include "xfs_defer.h"
-#include "xfs_inode.h"
-#include "xfs_dquot_item.h"
-#include "xfs_dquot.h"
-#include "xfs_icache.h"
 
 kmem_zone_t	*xfs_trans_zone;
 
@@ -72,11 +68,11 @@ xfs_trans_free(
 	xfs_extent_busy_clear(tp->t_mountp, &tp->t_busy, false);
 
 	trace_xfs_trans_free(tp, _RET_IP_);
-	xfs_trans_clear_context(tp);
+	atomic_dec(&tp->t_mountp->m_active_trans);
 	if (!(tp->t_flags & XFS_TRANS_NO_WRITECOUNT))
 		sb_end_intwrite(tp->t_mountp->m_super);
 	xfs_trans_free_dqinfo(tp);
-	kmem_cache_free(xfs_trans_zone, tp);
+	kmem_zone_free(xfs_trans_zone, tp);
 }
 
 /*
@@ -95,7 +91,7 @@ xfs_trans_dup(
 
 	trace_xfs_trans_dup(tp, _RET_IP_);
 
-	ntp = kmem_cache_zalloc(xfs_trans_zone, GFP_KERNEL | __GFP_NOFAIL);
+	ntp = kmem_zone_zalloc(xfs_trans_zone, KM_SLEEP);
 
 	/*
 	 * Initialize the new transaction structure.
@@ -112,8 +108,7 @@ xfs_trans_dup(
 
 	ntp->t_flags = XFS_TRANS_PERM_LOG_RES |
 		       (tp->t_flags & XFS_TRANS_RESERVE) |
-		       (tp->t_flags & XFS_TRANS_NO_WRITECOUNT) |
-		       (tp->t_flags & XFS_TRANS_RES_FDBLKS);
+		       (tp->t_flags & XFS_TRANS_NO_WRITECOUNT);
 	/* We gave our writer reference to the new transaction */
 	tp->t_flags |= XFS_TRANS_NO_WRITECOUNT;
 	ntp->t_ticket = xfs_log_ticket_get(tp->t_ticket);
@@ -124,13 +119,14 @@ xfs_trans_dup(
 
 	ntp->t_rtx_res = tp->t_rtx_res - tp->t_rtx_res_used;
 	tp->t_rtx_res = tp->t_rtx_res_used;
-
-	xfs_trans_switch_context(tp, ntp);
+	ntp->t_pflags = tp->t_pflags;
 
 	/* move deferred ops over to the new tp */
 	xfs_defer_move(ntp, tp);
 
 	xfs_trans_dup_dqinfo(tp, ntp);
+
+	atomic_inc(&tp->t_mountp->m_active_trans);
 	return ntp;
 }
 
@@ -155,9 +151,11 @@ xfs_trans_reserve(
 	uint			blocks,
 	uint			rtextents)
 {
-	struct xfs_mount	*mp = tp->t_mountp;
-	int			error = 0;
-	bool			rsvd = (tp->t_flags & XFS_TRANS_RESERVE) != 0;
+	int		error = 0;
+	bool		rsvd = (tp->t_flags & XFS_TRANS_RESERVE) != 0;
+
+	/* Mark this thread as being in a transaction */
+	current_set_flags_nested(&tp->t_pflags, PF_MEMALLOC_NOFS);
 
 	/*
 	 * Attempt to reserve the needed disk blocks by decrementing
@@ -165,9 +163,11 @@ xfs_trans_reserve(
 	 * fail if the count would go below zero.
 	 */
 	if (blocks > 0) {
-		error = xfs_mod_fdblocks(mp, -((int64_t)blocks), rsvd);
-		if (error != 0)
+		error = xfs_mod_fdblocks(tp->t_mountp, -((int64_t)blocks), rsvd);
+		if (error != 0) {
+			current_restore_flags_nested(&tp->t_pflags, PF_MEMALLOC_NOFS);
 			return -ENOSPC;
+		}
 		tp->t_blk_res += blocks;
 	}
 
@@ -192,9 +192,9 @@ xfs_trans_reserve(
 
 		if (tp->t_ticket != NULL) {
 			ASSERT(resp->tr_logflags & XFS_TRANS_PERM_LOG_RES);
-			error = xfs_log_regrant(mp, tp->t_ticket);
+			error = xfs_log_regrant(tp->t_mountp, tp->t_ticket);
 		} else {
-			error = xfs_log_reserve(mp,
+			error = xfs_log_reserve(tp->t_mountp,
 						resp->tr_logres,
 						resp->tr_logcount,
 						&tp->t_ticket, XFS_TRANSACTION,
@@ -214,7 +214,7 @@ xfs_trans_reserve(
 	 * fail if the count would go below zero.
 	 */
 	if (rtextents > 0) {
-		error = xfs_mod_frextents(mp, -((int64_t)rtextents));
+		error = xfs_mod_frextents(tp->t_mountp, -((int64_t)rtextents));
 		if (error) {
 			error = -ENOSPC;
 			goto undo_log;
@@ -230,7 +230,7 @@ xfs_trans_reserve(
 	 */
 undo_log:
 	if (resp->tr_logres > 0) {
-		xfs_log_ticket_ungrant(mp->m_log, tp->t_ticket);
+		xfs_log_done(tp->t_mountp, tp->t_ticket, NULL, false);
 		tp->t_ticket = NULL;
 		tp->t_log_res = 0;
 		tp->t_flags &= ~XFS_TRANS_PERM_LOG_RES;
@@ -238,9 +238,12 @@ undo_log:
 
 undo_blocks:
 	if (blocks > 0) {
-		xfs_mod_fdblocks(mp, (int64_t)blocks, rsvd);
+		xfs_mod_fdblocks(tp->t_mountp, (int64_t)blocks, rsvd);
 		tp->t_blk_res = 0;
 	}
+
+	current_restore_flags_nested(&tp->t_pflags, PF_MEMALLOC_NOFS);
+
 	return error;
 }
 
@@ -254,7 +257,6 @@ xfs_trans_alloc(
 	struct xfs_trans	**tpp)
 {
 	struct xfs_trans	*tp;
-	bool			want_retry = true;
 	int			error;
 
 	/*
@@ -262,11 +264,11 @@ xfs_trans_alloc(
 	 * GFP_NOFS allocation context so that we avoid lockdep false positives
 	 * by doing GFP_KERNEL allocations inside sb_start_intwrite().
 	 */
-retry:
-	tp = kmem_cache_zalloc(xfs_trans_zone, GFP_KERNEL | __GFP_NOFAIL);
+	tp = kmem_zone_zalloc(xfs_trans_zone,
+		(flags & XFS_TRANS_NOFS) ? KM_NOFS : KM_SLEEP);
+
 	if (!(flags & XFS_TRANS_NO_WRITECOUNT))
 		sb_start_intwrite(mp->m_super);
-	xfs_trans_set_context(tp);
 
 	/*
 	 * Zero-reservation ("empty") transactions can't modify anything, so
@@ -274,8 +276,7 @@ retry:
 	 */
 	WARN_ON(resp->tr_logres > 0 &&
 		mp->m_super->s_writers.frozen == SB_FREEZE_COMPLETE);
-	ASSERT(!(flags & XFS_TRANS_RES_FDBLKS) ||
-	       xfs_has_lazysbcount(mp));
+	atomic_inc(&mp->m_active_trans);
 
 	tp->t_magic = XFS_TRANS_HEADER_MAGIC;
 	tp->t_flags = flags;
@@ -286,19 +287,6 @@ retry:
 	tp->t_firstblock = NULLFSBLOCK;
 
 	error = xfs_trans_reserve(tp, resp, blocks, rtextents);
-	if (error == -ENOSPC && want_retry) {
-		xfs_trans_cancel(tp);
-
-		/*
-		 * We weren't able to reserve enough space for the transaction.
-		 * Flush the other speculative space allocations to free space.
-		 * Do not perform a synchronous scan because callers can hold
-		 * other locks.
-		 */
-		xfs_blockgc_flush_all(mp);
-		want_retry = false;
-		goto retry;
-	}
 	if (error) {
 		xfs_trans_cancel(tp);
 		return error;
@@ -312,19 +300,15 @@ retry:
 
 /*
  * Create an empty transaction with no reservation.  This is a defensive
- * mechanism for routines that query metadata without actually modifying them --
- * if the metadata being queried is somehow cross-linked (think a btree block
- * pointer that points higher in the tree), we risk deadlock.  However, blocks
- * grabbed as part of a transaction can be re-grabbed.  The verifiers will
- * notice the corrupt block and the operation will fail back to userspace
- * without deadlocking.
+ * mechanism for routines that query metadata without actually modifying
+ * them -- if the metadata being queried is somehow cross-linked (think a
+ * btree block pointer that points higher in the tree), we risk deadlock.
+ * However, blocks grabbed as part of a transaction can be re-grabbed.
+ * The verifiers will notice the corrupt block and the operation will fail
+ * back to userspace without deadlocking.
  *
- * Note the zero-length reservation; this transaction MUST be cancelled without
- * any dirty data.
- *
- * Callers should obtain freeze protection to avoid a conflict with fs freezing
- * where we can be grabbing buffers at the same time that freeze is trying to
- * drain the buffer LRU list.
+ * Note the zero-length reservation; this transaction MUST be cancelled
+ * without any dirty data.
  */
 int
 xfs_trans_alloc_empty(
@@ -364,12 +348,12 @@ xfs_trans_mod_sb(
 	switch (field) {
 	case XFS_TRANS_SB_ICOUNT:
 		tp->t_icount_delta += delta;
-		if (xfs_has_lazysbcount(mp))
+		if (xfs_sb_version_haslazysbcount(&mp->m_sb))
 			flags &= ~XFS_TRANS_SB_DIRTY;
 		break;
 	case XFS_TRANS_SB_IFREE:
 		tp->t_ifree_delta += delta;
-		if (xfs_has_lazysbcount(mp))
+		if (xfs_sb_version_haslazysbcount(&mp->m_sb))
 			flags &= ~XFS_TRANS_SB_DIRTY;
 		break;
 	case XFS_TRANS_SB_FDBLOCKS:
@@ -382,23 +366,9 @@ xfs_trans_mod_sb(
 			tp->t_blk_res_used += (uint)-delta;
 			if (tp->t_blk_res_used > tp->t_blk_res)
 				xfs_force_shutdown(mp, SHUTDOWN_CORRUPT_INCORE);
-		} else if (delta > 0 && (tp->t_flags & XFS_TRANS_RES_FDBLKS)) {
-			int64_t	blkres_delta;
-
-			/*
-			 * Return freed blocks directly to the reservation
-			 * instead of the global pool, being careful not to
-			 * overflow the trans counter. This is used to preserve
-			 * reservation across chains of transaction rolls that
-			 * repeatedly free and allocate blocks.
-			 */
-			blkres_delta = min_t(int64_t, delta,
-					     UINT_MAX - tp->t_blk_res);
-			tp->t_blk_res += blkres_delta;
-			delta -= blkres_delta;
 		}
 		tp->t_fdblocks_delta += delta;
-		if (xfs_has_lazysbcount(mp))
+		if (xfs_sb_version_haslazysbcount(&mp->m_sb))
 			flags &= ~XFS_TRANS_SB_DIRTY;
 		break;
 	case XFS_TRANS_SB_RES_FDBLOCKS:
@@ -408,7 +378,7 @@ xfs_trans_mod_sb(
 		 * be applied to the on-disk superblock.
 		 */
 		tp->t_res_fdblocks_delta += delta;
-		if (xfs_has_lazysbcount(mp))
+		if (xfs_sb_version_haslazysbcount(&mp->m_sb))
 			flags &= ~XFS_TRANS_SB_DIRTY;
 		break;
 	case XFS_TRANS_SB_FREXTENTS:
@@ -433,6 +403,7 @@ xfs_trans_mod_sb(
 		tp->t_res_frextents_delta += delta;
 		break;
 	case XFS_TRANS_SB_DBLOCKS:
+		ASSERT(delta > 0);
 		tp->t_dblocks_delta += delta;
 		break;
 	case XFS_TRANS_SB_AGCOUNT:
@@ -478,16 +449,23 @@ xfs_trans_apply_sb_deltas(
 	xfs_trans_t	*tp)
 {
 	xfs_dsb_t	*sbp;
-	struct xfs_buf	*bp;
+	xfs_buf_t	*bp;
 	int		whole = 0;
 
-	bp = xfs_trans_getsb(tp);
-	sbp = bp->b_addr;
+	bp = xfs_trans_getsb(tp, tp->t_mountp, 0);
+	sbp = XFS_BUF_TO_SBP(bp);
+
+	/*
+	 * Check that superblock mods match the mods made to AGF counters.
+	 */
+	ASSERT((tp->t_fdblocks_delta + tp->t_res_fdblocks_delta) ==
+	       (tp->t_ag_freeblks_delta + tp->t_ag_flist_delta +
+		tp->t_ag_btree_delta));
 
 	/*
 	 * Only update the superblock counters if we are logging them
 	 */
-	if (!xfs_has_lazysbcount((tp->t_mountp))) {
+	if (!xfs_sb_version_haslazysbcount(&(tp->t_mountp->m_sb))) {
 		if (tp->t_icount_delta)
 			be64_add_cpu(&sbp->sb_icount, tp->t_icount_delta);
 		if (tp->t_ifree_delta)
@@ -552,9 +530,57 @@ xfs_trans_apply_sb_deltas(
 				  sizeof(sbp->sb_frextents) - 1);
 }
 
+STATIC int
+xfs_sb_mod8(
+	uint8_t			*field,
+	int8_t			delta)
+{
+	int8_t			counter = *field;
+
+	counter += delta;
+	if (counter < 0) {
+		ASSERT(0);
+		return -EINVAL;
+	}
+	*field = counter;
+	return 0;
+}
+
+STATIC int
+xfs_sb_mod32(
+	uint32_t		*field,
+	int32_t			delta)
+{
+	int32_t			counter = *field;
+
+	counter += delta;
+	if (counter < 0) {
+		ASSERT(0);
+		return -EINVAL;
+	}
+	*field = counter;
+	return 0;
+}
+
+STATIC int
+xfs_sb_mod64(
+	uint64_t		*field,
+	int64_t			delta)
+{
+	int64_t			counter = *field;
+
+	counter += delta;
+	if (counter < 0) {
+		ASSERT(0);
+		return -EINVAL;
+	}
+	*field = counter;
+	return 0;
+}
+
 /*
- * xfs_trans_unreserve_and_mod_sb() is called to release unused reservations and
- * apply superblock counter changes to the in-core superblock.  The
+ * xfs_trans_unreserve_and_mod_sb() is called to release unused reservations
+ * and apply superblock counter changes to the in-core superblock.  The
  * t_res_fdblocks_delta and t_res_frextents_delta fields are explicitly NOT
  * applied to the in-core superblock.  The idea is that that has already been
  * done.
@@ -563,12 +589,7 @@ xfs_trans_apply_sb_deltas(
  * used block counts are not updated in the on disk superblock. In this case,
  * XFS_TRANS_SB_DIRTY will not be set when the transaction is updated but we
  * still need to update the incore superblock with the changes.
- *
- * Deltas for the inode count are +/-64, hence we use a large batch size of 128
- * so we don't need to take the counter lock on every update.
  */
-#define XFS_ICOUNT_BATCH	128
-
 void
 xfs_trans_unreserve_and_mod_sb(
 	struct xfs_trans	*tp)
@@ -585,7 +606,7 @@ xfs_trans_unreserve_and_mod_sb(
 	if (tp->t_blk_res > 0)
 		blkdelta = tp->t_blk_res;
 	if ((tp->t_fdblocks_delta != 0) &&
-	    (xfs_has_lazysbcount(mp) ||
+	    (xfs_sb_version_haslazysbcount(&mp->m_sb) ||
 	     (tp->t_flags & XFS_TRANS_SB_DIRTY)))
 	        blkdelta += tp->t_fdblocks_delta;
 
@@ -595,7 +616,7 @@ xfs_trans_unreserve_and_mod_sb(
 	    (tp->t_flags & XFS_TRANS_SB_DIRTY))
 		rtxdelta += tp->t_frextents_delta;
 
-	if (xfs_has_lazysbcount(mp) ||
+	if (xfs_sb_version_haslazysbcount(&mp->m_sb) ||
 	     (tp->t_flags & XFS_TRANS_SB_DIRTY)) {
 		idelta = tp->t_icount_delta;
 		ifreedelta = tp->t_ifree_delta;
@@ -604,41 +625,116 @@ xfs_trans_unreserve_and_mod_sb(
 	/* apply the per-cpu counters */
 	if (blkdelta) {
 		error = xfs_mod_fdblocks(mp, blkdelta, rsvd);
-		ASSERT(!error);
+		if (error)
+			goto out;
 	}
 
-	if (idelta)
-		percpu_counter_add_batch(&mp->m_icount, idelta,
-					 XFS_ICOUNT_BATCH);
+	if (idelta) {
+		error = xfs_mod_icount(mp, idelta);
+		if (error)
+			goto out_undo_fdblocks;
+	}
 
-	if (ifreedelta)
-		percpu_counter_add(&mp->m_ifree, ifreedelta);
+	if (ifreedelta) {
+		error = xfs_mod_ifree(mp, ifreedelta);
+		if (error)
+			goto out_undo_icount;
+	}
 
 	if (rtxdelta == 0 && !(tp->t_flags & XFS_TRANS_SB_DIRTY))
 		return;
 
 	/* apply remaining deltas */
 	spin_lock(&mp->m_sb_lock);
-	mp->m_sb.sb_fdblocks += tp->t_fdblocks_delta + tp->t_res_fdblocks_delta;
-	mp->m_sb.sb_icount += idelta;
-	mp->m_sb.sb_ifree += ifreedelta;
-	mp->m_sb.sb_frextents += rtxdelta;
-	mp->m_sb.sb_dblocks += tp->t_dblocks_delta;
-	mp->m_sb.sb_agcount += tp->t_agcount_delta;
-	mp->m_sb.sb_imax_pct += tp->t_imaxpct_delta;
-	mp->m_sb.sb_rextsize += tp->t_rextsize_delta;
-	mp->m_sb.sb_rbmblocks += tp->t_rbmblocks_delta;
-	mp->m_sb.sb_rblocks += tp->t_rblocks_delta;
-	mp->m_sb.sb_rextents += tp->t_rextents_delta;
-	mp->m_sb.sb_rextslog += tp->t_rextslog_delta;
-	spin_unlock(&mp->m_sb_lock);
+	if (rtxdelta) {
+		error = xfs_sb_mod64(&mp->m_sb.sb_frextents, rtxdelta);
+		if (error)
+			goto out_undo_ifree;
+	}
 
-	/*
-	 * Debug checks outside of the spinlock so they don't lock up the
-	 * machine if they fail.
-	 */
-	ASSERT(mp->m_sb.sb_imax_pct >= 0);
-	ASSERT(mp->m_sb.sb_rextslog >= 0);
+	if (tp->t_dblocks_delta != 0) {
+		error = xfs_sb_mod64(&mp->m_sb.sb_dblocks, tp->t_dblocks_delta);
+		if (error)
+			goto out_undo_frextents;
+	}
+	if (tp->t_agcount_delta != 0) {
+		error = xfs_sb_mod32(&mp->m_sb.sb_agcount, tp->t_agcount_delta);
+		if (error)
+			goto out_undo_dblocks;
+	}
+	if (tp->t_imaxpct_delta != 0) {
+		error = xfs_sb_mod8(&mp->m_sb.sb_imax_pct, tp->t_imaxpct_delta);
+		if (error)
+			goto out_undo_agcount;
+	}
+	if (tp->t_rextsize_delta != 0) {
+		error = xfs_sb_mod32(&mp->m_sb.sb_rextsize,
+				     tp->t_rextsize_delta);
+		if (error)
+			goto out_undo_imaxpct;
+	}
+	if (tp->t_rbmblocks_delta != 0) {
+		error = xfs_sb_mod32(&mp->m_sb.sb_rbmblocks,
+				     tp->t_rbmblocks_delta);
+		if (error)
+			goto out_undo_rextsize;
+	}
+	if (tp->t_rblocks_delta != 0) {
+		error = xfs_sb_mod64(&mp->m_sb.sb_rblocks, tp->t_rblocks_delta);
+		if (error)
+			goto out_undo_rbmblocks;
+	}
+	if (tp->t_rextents_delta != 0) {
+		error = xfs_sb_mod64(&mp->m_sb.sb_rextents,
+				     tp->t_rextents_delta);
+		if (error)
+			goto out_undo_rblocks;
+	}
+	if (tp->t_rextslog_delta != 0) {
+		error = xfs_sb_mod8(&mp->m_sb.sb_rextslog,
+				     tp->t_rextslog_delta);
+		if (error)
+			goto out_undo_rextents;
+	}
+	spin_unlock(&mp->m_sb_lock);
+	return;
+
+out_undo_rextents:
+	if (tp->t_rextents_delta)
+		xfs_sb_mod64(&mp->m_sb.sb_rextents, -tp->t_rextents_delta);
+out_undo_rblocks:
+	if (tp->t_rblocks_delta)
+		xfs_sb_mod64(&mp->m_sb.sb_rblocks, -tp->t_rblocks_delta);
+out_undo_rbmblocks:
+	if (tp->t_rbmblocks_delta)
+		xfs_sb_mod32(&mp->m_sb.sb_rbmblocks, -tp->t_rbmblocks_delta);
+out_undo_rextsize:
+	if (tp->t_rextsize_delta)
+		xfs_sb_mod32(&mp->m_sb.sb_rextsize, -tp->t_rextsize_delta);
+out_undo_imaxpct:
+	if (tp->t_rextsize_delta)
+		xfs_sb_mod8(&mp->m_sb.sb_imax_pct, -tp->t_imaxpct_delta);
+out_undo_agcount:
+	if (tp->t_agcount_delta)
+		xfs_sb_mod32(&mp->m_sb.sb_agcount, -tp->t_agcount_delta);
+out_undo_dblocks:
+	if (tp->t_dblocks_delta)
+		xfs_sb_mod64(&mp->m_sb.sb_dblocks, -tp->t_dblocks_delta);
+out_undo_frextents:
+	if (rtxdelta)
+		xfs_sb_mod64(&mp->m_sb.sb_frextents, -rtxdelta);
+out_undo_ifree:
+	spin_unlock(&mp->m_sb_lock);
+	if (ifreedelta)
+		xfs_mod_ifree(mp, -ifreedelta);
+out_undo_icount:
+	if (idelta)
+		xfs_mod_icount(mp, -idelta);
+out_undo_fdblocks:
+	if (blkdelta)
+		xfs_mod_fdblocks(mp, -blkdelta, rsvd);
+out:
+	ASSERT(error == 0);
 	return;
 }
 
@@ -671,9 +767,10 @@ xfs_trans_del_item(
 }
 
 /* Detach and unlock all of the items in a transaction */
-static void
+void
 xfs_trans_free_items(
 	struct xfs_trans	*tp,
+	xfs_lsn_t		commit_lsn,
 	bool			abort)
 {
 	struct xfs_log_item	*lip, *next;
@@ -682,10 +779,11 @@ xfs_trans_free_items(
 
 	list_for_each_entry_safe(lip, next, &tp->t_items, li_trans) {
 		xfs_trans_del_item(lip);
+		if (commit_lsn != NULLCOMMITLSN)
+			lip->li_ops->iop_committing(lip, commit_lsn);
 		if (abort)
 			set_bit(XFS_LI_ABORTED, &lip->li_flags);
-		if (lip->li_ops->iop_release)
-			lip->li_ops->iop_release(lip);
+		lip->li_ops->iop_unlock(lip);
 	}
 }
 
@@ -706,8 +804,7 @@ xfs_log_item_batch_insert(
 	for (i = 0; i < nr_items; i++) {
 		struct xfs_log_item *lip = log_items[i];
 
-		if (lip->li_ops->iop_unpin)
-			lip->li_ops->iop_unpin(lip, 0);
+		lip->li_ops->iop_unpin(lip, 0);
 	}
 }
 
@@ -718,7 +815,7 @@ xfs_log_item_batch_insert(
  *
  * If we are called with the aborted flag set, it is because a log write during
  * a CIL checkpoint commit has failed. In this case, all the items in the
- * checkpoint have already gone through iop_committed and iop_committing, which
+ * checkpoint have already gone through iop_commited and iop_unlock, which
  * means that checkpoint commit abort handling is treated exactly the same
  * as an iclog write error even though we haven't started any IO yet. Hence in
  * this case all we need to do is iop_committed processing, followed by an
@@ -736,7 +833,7 @@ xfs_trans_committed_bulk(
 	struct xfs_ail		*ailp,
 	struct xfs_log_vec	*log_vector,
 	xfs_lsn_t		commit_lsn,
-	bool			aborted)
+	int			aborted)
 {
 #define LOG_ITEM_BATCH_SIZE	32
 	struct xfs_log_item	*log_items[LOG_ITEM_BATCH_SIZE];
@@ -755,16 +852,7 @@ xfs_trans_committed_bulk(
 
 		if (aborted)
 			set_bit(XFS_LI_ABORTED, &lip->li_flags);
-
-		if (lip->li_ops->flags & XFS_ITEM_RELEASE_WHEN_COMMITTED) {
-			lip->li_ops->iop_release(lip);
-			continue;
-		}
-
-		if (lip->li_ops->iop_committed)
-			item_lsn = lip->li_ops->iop_committed(lip, commit_lsn);
-		else
-			item_lsn = commit_lsn;
+		item_lsn = lip->li_ops->iop_committed(lip, commit_lsn);
 
 		/* item_lsn of -1 means the item needs no further processing */
 		if (XFS_LSN_CMP(item_lsn, (xfs_lsn_t)-1) == 0)
@@ -775,9 +863,8 @@ xfs_trans_committed_bulk(
 		 * object into the AIL as we are in a shutdown situation.
 		 */
 		if (aborted) {
-			ASSERT(xfs_is_shutdown(ailp->ail_mount));
-			if (lip->li_ops->iop_unpin)
-				lip->li_ops->iop_unpin(lip, 1);
+			ASSERT(XFS_FORCED_SHUTDOWN(ailp->ail_mount));
+			lip->li_ops->iop_unpin(lip, 1);
 			continue;
 		}
 
@@ -795,8 +882,7 @@ xfs_trans_committed_bulk(
 				xfs_trans_ail_update(ailp, lip, item_lsn);
 			else
 				spin_unlock(&ailp->ail_lock);
-			if (lip->li_ops->iop_unpin)
-				lip->li_ops->iop_unpin(lip, 0);
+			lip->li_ops->iop_unpin(lip, 0);
 			continue;
 		}
 
@@ -836,7 +922,7 @@ __xfs_trans_commit(
 	bool			regrant)
 {
 	struct xfs_mount	*mp = tp->t_mountp;
-	xfs_csn_t		commit_seq = 0;
+	xfs_lsn_t		commit_lsn = -1;
 	int			error = 0;
 	int			sync = tp->t_flags & XFS_TRANS_SYNC;
 
@@ -864,7 +950,7 @@ __xfs_trans_commit(
 	if (!(tp->t_flags & XFS_TRANS_DIRTY))
 		goto out_unreserve;
 
-	if (xfs_is_shutdown(mp)) {
+	if (XFS_FORCED_SHUTDOWN(mp)) {
 		error = -EIO;
 		goto out_unreserve;
 	}
@@ -878,8 +964,9 @@ __xfs_trans_commit(
 		xfs_trans_apply_sb_deltas(tp);
 	xfs_trans_apply_dquot_deltas(tp);
 
-	xlog_cil_commit(mp->m_log, tp, &commit_seq, regrant);
+	xfs_log_commit_cil(mp, tp, &commit_lsn, regrant);
 
+	current_restore_flags_nested(&tp->t_pflags, PF_MEMALLOC_NOFS);
 	xfs_trans_free(tp);
 
 	/*
@@ -887,7 +974,7 @@ __xfs_trans_commit(
 	 * log out now and wait for it.
 	 */
 	if (sync) {
-		error = xfs_log_force_seq(mp, commit_seq, XFS_LOG_SYNC, NULL);
+		error = xfs_log_force_lsn(mp, commit_lsn, XFS_LOG_SYNC, NULL);
 		XFS_STATS_INC(mp, xs_trans_sync);
 	} else {
 		XFS_STATS_INC(mp, xs_trans_async);
@@ -905,13 +992,13 @@ out_unreserve:
 	 */
 	xfs_trans_unreserve_and_mod_dquots(tp);
 	if (tp->t_ticket) {
-		if (regrant && !xlog_is_shutdown(mp->m_log))
-			xfs_log_ticket_regrant(mp->m_log, tp->t_ticket);
-		else
-			xfs_log_ticket_ungrant(mp->m_log, tp->t_ticket);
+		commit_lsn = xfs_log_done(mp, tp->t_ticket, NULL, regrant);
+		if (commit_lsn == -1 && !error)
+			error = -EIO;
 		tp->t_ticket = NULL;
 	}
-	xfs_trans_free_items(tp, !!error);
+	current_restore_flags_nested(&tp->t_pflags, PF_MEMALLOC_NOFS);
+	xfs_trans_free_items(tp, NULLCOMMITLSN, !!error);
 	xfs_trans_free(tp);
 
 	XFS_STATS_INC(mp, xs_trans_empty);
@@ -950,27 +1037,30 @@ xfs_trans_cancel(
 	 * filesystem.  This happens in paths where we detect
 	 * corruption and decide to give up.
 	 */
-	if (dirty && !xfs_is_shutdown(mp)) {
+	if (dirty && !XFS_FORCED_SHUTDOWN(mp)) {
 		XFS_ERROR_REPORT("xfs_trans_cancel", XFS_ERRLEVEL_LOW, mp);
 		xfs_force_shutdown(mp, SHUTDOWN_CORRUPT_INCORE);
 	}
 #ifdef DEBUG
-	if (!dirty && !xfs_is_shutdown(mp)) {
+	if (!dirty && !XFS_FORCED_SHUTDOWN(mp)) {
 		struct xfs_log_item *lip;
 
 		list_for_each_entry(lip, &tp->t_items, li_trans)
-			ASSERT(!xlog_item_is_intent_done(lip));
+			ASSERT(!(lip->li_type == XFS_LI_EFD));
 	}
 #endif
 	xfs_trans_unreserve_and_mod_sb(tp);
 	xfs_trans_unreserve_and_mod_dquots(tp);
 
 	if (tp->t_ticket) {
-		xfs_log_ticket_ungrant(mp->m_log, tp->t_ticket);
+		xfs_log_done(mp, tp->t_ticket, NULL, false);
 		tp->t_ticket = NULL;
 	}
 
-	xfs_trans_free_items(tp, dirty);
+	/* mark this thread as no longer being in a transaction */
+	current_restore_flags_nested(&tp->t_pflags, PF_MEMALLOC_NOFS);
+
+	xfs_trans_free_items(tp, NULLCOMMITLSN, dirty);
 	xfs_trans_free(tp);
 }
 
@@ -1020,270 +1110,4 @@ xfs_trans_roll(
 	 */
 	tres.tr_logflags = XFS_TRANS_PERM_LOG_RES;
 	return xfs_trans_reserve(*tpp, &tres, 0, 0);
-}
-
-/*
- * Allocate an transaction, lock and join the inode to it, and reserve quota.
- *
- * The caller must ensure that the on-disk dquots attached to this inode have
- * already been allocated and initialized.  The caller is responsible for
- * releasing ILOCK_EXCL if a new transaction is returned.
- */
-int
-xfs_trans_alloc_inode(
-	struct xfs_inode	*ip,
-	struct xfs_trans_res	*resv,
-	unsigned int		dblocks,
-	unsigned int		rblocks,
-	bool			force,
-	struct xfs_trans	**tpp)
-{
-	struct xfs_trans	*tp;
-	struct xfs_mount	*mp = ip->i_mount;
-	bool			retried = false;
-	int			error;
-
-retry:
-	error = xfs_trans_alloc(mp, resv, dblocks,
-			rblocks / mp->m_sb.sb_rextsize,
-			force ? XFS_TRANS_RESERVE : 0, &tp);
-	if (error)
-		return error;
-
-	xfs_ilock(ip, XFS_ILOCK_EXCL);
-	xfs_trans_ijoin(tp, ip, 0);
-
-	error = xfs_qm_dqattach_locked(ip, false);
-	if (error) {
-		/* Caller should have allocated the dquots! */
-		ASSERT(error != -ENOENT);
-		goto out_cancel;
-	}
-
-	error = xfs_trans_reserve_quota_nblks(tp, ip, dblocks, rblocks, force);
-	if ((error == -EDQUOT || error == -ENOSPC) && !retried) {
-		xfs_trans_cancel(tp);
-		xfs_iunlock(ip, XFS_ILOCK_EXCL);
-		xfs_blockgc_free_quota(ip, 0);
-		retried = true;
-		goto retry;
-	}
-	if (error)
-		goto out_cancel;
-
-	*tpp = tp;
-	return 0;
-
-out_cancel:
-	xfs_trans_cancel(tp);
-	xfs_iunlock(ip, XFS_ILOCK_EXCL);
-	return error;
-}
-
-/*
- * Allocate an transaction in preparation for inode creation by reserving quota
- * against the given dquots.  Callers are not required to hold any inode locks.
- */
-int
-xfs_trans_alloc_icreate(
-	struct xfs_mount	*mp,
-	struct xfs_trans_res	*resv,
-	struct xfs_dquot	*udqp,
-	struct xfs_dquot	*gdqp,
-	struct xfs_dquot	*pdqp,
-	unsigned int		dblocks,
-	struct xfs_trans	**tpp)
-{
-	struct xfs_trans	*tp;
-	bool			retried = false;
-	int			error;
-
-retry:
-	error = xfs_trans_alloc(mp, resv, dblocks, 0, 0, &tp);
-	if (error)
-		return error;
-
-	error = xfs_trans_reserve_quota_icreate(tp, udqp, gdqp, pdqp, dblocks);
-	if ((error == -EDQUOT || error == -ENOSPC) && !retried) {
-		xfs_trans_cancel(tp);
-		xfs_blockgc_free_dquots(mp, udqp, gdqp, pdqp, 0);
-		retried = true;
-		goto retry;
-	}
-	if (error) {
-		xfs_trans_cancel(tp);
-		return error;
-	}
-
-	*tpp = tp;
-	return 0;
-}
-
-/*
- * Allocate an transaction, lock and join the inode to it, and reserve quota
- * in preparation for inode attribute changes that include uid, gid, or prid
- * changes.
- *
- * The caller must ensure that the on-disk dquots attached to this inode have
- * already been allocated and initialized.  The ILOCK will be dropped when the
- * transaction is committed or cancelled.
- */
-int
-xfs_trans_alloc_ichange(
-	struct xfs_inode	*ip,
-	struct xfs_dquot	*new_udqp,
-	struct xfs_dquot	*new_gdqp,
-	struct xfs_dquot	*new_pdqp,
-	bool			force,
-	struct xfs_trans	**tpp)
-{
-	struct xfs_trans	*tp;
-	struct xfs_mount	*mp = ip->i_mount;
-	struct xfs_dquot	*udqp;
-	struct xfs_dquot	*gdqp;
-	struct xfs_dquot	*pdqp;
-	bool			retried = false;
-	int			error;
-
-retry:
-	error = xfs_trans_alloc(mp, &M_RES(mp)->tr_ichange, 0, 0, 0, &tp);
-	if (error)
-		return error;
-
-	xfs_ilock(ip, XFS_ILOCK_EXCL);
-	xfs_trans_ijoin(tp, ip, XFS_ILOCK_EXCL);
-
-	error = xfs_qm_dqattach_locked(ip, false);
-	if (error) {
-		/* Caller should have allocated the dquots! */
-		ASSERT(error != -ENOENT);
-		goto out_cancel;
-	}
-
-	/*
-	 * For each quota type, skip quota reservations if the inode's dquots
-	 * now match the ones that came from the caller, or the caller didn't
-	 * pass one in.  The inode's dquots can change if we drop the ILOCK to
-	 * perform a blockgc scan, so we must preserve the caller's arguments.
-	 */
-	udqp = (new_udqp != ip->i_udquot) ? new_udqp : NULL;
-	gdqp = (new_gdqp != ip->i_gdquot) ? new_gdqp : NULL;
-	pdqp = (new_pdqp != ip->i_pdquot) ? new_pdqp : NULL;
-	if (udqp || gdqp || pdqp) {
-		unsigned int	qflags = XFS_QMOPT_RES_REGBLKS;
-
-		if (force)
-			qflags |= XFS_QMOPT_FORCE_RES;
-
-		/*
-		 * Reserve enough quota to handle blocks on disk and reserved
-		 * for a delayed allocation.  We'll actually transfer the
-		 * delalloc reservation between dquots at chown time, even
-		 * though that part is only semi-transactional.
-		 */
-		error = xfs_trans_reserve_quota_bydquots(tp, mp, udqp, gdqp,
-				pdqp, ip->i_nblocks + ip->i_delayed_blks,
-				1, qflags);
-		if ((error == -EDQUOT || error == -ENOSPC) && !retried) {
-			xfs_trans_cancel(tp);
-			xfs_blockgc_free_dquots(mp, udqp, gdqp, pdqp, 0);
-			retried = true;
-			goto retry;
-		}
-		if (error)
-			goto out_cancel;
-	}
-
-	*tpp = tp;
-	return 0;
-
-out_cancel:
-	xfs_trans_cancel(tp);
-	return error;
-}
-
-/*
- * Allocate an transaction, lock and join the directory and child inodes to it,
- * and reserve quota for a directory update.  If there isn't sufficient space,
- * @dblocks will be set to zero for a reservationless directory update and
- * @nospace_error will be set to a negative errno describing the space
- * constraint we hit.
- *
- * The caller must ensure that the on-disk dquots attached to this inode have
- * already been allocated and initialized.  The ILOCKs will be dropped when the
- * transaction is committed or cancelled.
- */
-int
-xfs_trans_alloc_dir(
-	struct xfs_inode	*dp,
-	struct xfs_trans_res	*resv,
-	struct xfs_inode	*ip,
-	unsigned int		*dblocks,
-	struct xfs_trans	**tpp,
-	int			*nospace_error)
-{
-	struct xfs_trans	*tp;
-	struct xfs_mount	*mp = ip->i_mount;
-	unsigned int		resblks;
-	bool			retried = false;
-	int			error;
-
-retry:
-	*nospace_error = 0;
-	resblks = *dblocks;
-	error = xfs_trans_alloc(mp, resv, resblks, 0, 0, &tp);
-	if (error == -ENOSPC) {
-		*nospace_error = error;
-		resblks = 0;
-		error = xfs_trans_alloc(mp, resv, resblks, 0, 0, &tp);
-	}
-	if (error)
-		return error;
-
-	xfs_lock_two_inodes(dp, XFS_ILOCK_EXCL, ip, XFS_ILOCK_EXCL);
-
-	xfs_trans_ijoin(tp, dp, XFS_ILOCK_EXCL);
-	xfs_trans_ijoin(tp, ip, XFS_ILOCK_EXCL);
-
-	error = xfs_qm_dqattach_locked(dp, false);
-	if (error) {
-		/* Caller should have allocated the dquots! */
-		ASSERT(error != -ENOENT);
-		goto out_cancel;
-	}
-
-	error = xfs_qm_dqattach_locked(ip, false);
-	if (error) {
-		/* Caller should have allocated the dquots! */
-		ASSERT(error != -ENOENT);
-		goto out_cancel;
-	}
-
-	if (resblks == 0)
-		goto done;
-
-	error = xfs_trans_reserve_quota_nblks(tp, dp, resblks, 0, false);
-	if (error == -EDQUOT || error == -ENOSPC) {
-		if (!retried) {
-			xfs_trans_cancel(tp);
-			xfs_blockgc_free_quota(dp, 0);
-			retried = true;
-			goto retry;
-		}
-
-		*nospace_error = error;
-		resblks = 0;
-		error = 0;
-	}
-	if (error)
-		goto out_cancel;
-
-done:
-	*tpp = tp;
-	*dblocks = resblks;
-	return 0;
-
-out_cancel:
-	xfs_trans_cancel(tp);
-	return error;
 }

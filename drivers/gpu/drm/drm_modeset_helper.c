@@ -21,12 +21,10 @@
  */
 
 #include <drm/drm_atomic_helper.h>
+#include <drm/drm_crtc_helper.h>
 #include <drm/drm_fb_helper.h>
-#include <drm/drm_fourcc.h>
 #include <drm/drm_modeset_helper.h>
 #include <drm/drm_plane_helper.h>
-#include <drm/drm_print.h>
-#include <drm/drm_probe_helper.h>
 
 /**
  * DOC: aux kms helpers
@@ -148,21 +146,6 @@ static struct drm_plane *create_primary_plane(struct drm_device *dev)
  * Initialize a CRTC object with a default helper-provided primary plane and no
  * cursor plane.
  *
- * Note that we make some assumptions about hardware limitations that may not be
- * true for all hardware:
- *
- * 1. Primary plane cannot be repositioned.
- * 2. Primary plane cannot be scaled.
- * 3. Primary plane must cover the entire CRTC.
- * 4. Subpixel positioning is not supported.
- * 5. The primary plane must always be on if the CRTC is enabled.
- *
- * This is purely a backwards compatibility helper for old drivers. Drivers
- * should instead implement their own primary plane. Atomic drivers must do so.
- * Drivers with the above hardware restriction can look into using &struct
- * drm_simple_display_pipe, which encapsulates the above limitations into a nice
- * interface.
- *
  * Returns:
  * Zero on success, error code on failure.
  */
@@ -198,22 +181,13 @@ int drm_mode_config_helper_suspend(struct drm_device *dev)
 
 	if (!dev)
 		return 0;
-	/*
-	 * Don't disable polling if it was never initialized
-	 */
-	if (dev->mode_config.poll_enabled)
-		drm_kms_helper_poll_disable(dev);
 
+	drm_kms_helper_poll_disable(dev);
 	drm_fb_helper_set_suspend_unlocked(dev->fb_helper, 1);
 	state = drm_atomic_helper_suspend(dev);
 	if (IS_ERR(state)) {
 		drm_fb_helper_set_suspend_unlocked(dev->fb_helper, 0);
-		/*
-		 * Don't enable polling if it was never initialized
-		 */
-		if (dev->mode_config.poll_enabled)
-			drm_kms_helper_poll_enable(dev);
-
+		drm_kms_helper_poll_enable(dev);
 		return PTR_ERR(state);
 	}
 
@@ -253,11 +227,7 @@ int drm_mode_config_helper_resume(struct drm_device *dev)
 	dev->mode_config.suspend_state = NULL;
 
 	drm_fb_helper_set_suspend_unlocked(dev->fb_helper, 0);
-	/*
-	 * Don't enable polling if it is not initialized
-	 */
-	if (dev->mode_config.poll_enabled)
-		drm_kms_helper_poll_enable(dev);
+	drm_kms_helper_poll_enable(dev);
 
 	return ret;
 }

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Intel & MS High Precision Event Timer Implementation.
  *
@@ -6,6 +5,10 @@
  *	Venki Pallipadi
  * (c) Copyright 2004 Hewlett-Packard Development Company, L.P.
  *	Bob Picco <robert.picco@hp.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/interrupt.h>
@@ -110,7 +113,7 @@ struct hpets {
 	unsigned long hp_delta;
 	unsigned int hp_ntimer;
 	unsigned int hp_which;
-	struct hpet_dev hp_dev[];
+	struct hpet_dev hp_dev[1];
 };
 
 static struct hpets *hpets;
@@ -156,12 +159,12 @@ static irqreturn_t hpet_interrupt(int irq, void *data)
 	 * This has the effect of treating non-periodic like periodic.
 	 */
 	if ((devp->hd_flags & (HPET_IE | HPET_PERIODIC)) == HPET_IE) {
-		unsigned long t, mc, base, k;
+		unsigned long m, t, mc, base, k;
 		struct hpet __iomem *hpet = devp->hd_hpet;
 		struct hpets *hpetp = devp->hd_hpets;
 
 		t = devp->hd_ireqfreq;
-		read_counter(&devp->hd_timer->hpet_compare);
+		m = read_counter(&devp->hd_timer->hpet_compare);
 		mc = read_counter(&hpet->hpet_mc);
 		/* The time for the next interrupt would logically be t + m,
 		 * however, if we are very unlucky and the interrupt is delayed
@@ -276,13 +279,8 @@ static int hpet_open(struct inode *inode, struct file *file)
 			}
 
 	if (!devp) {
-		char comm[TASK_COMM_LEN];
-
 		spin_unlock_irq(&hpet_lock);
 		mutex_unlock(&hpet_mutex);
-		pr_warn("hpet: No free device for process %d (comm=%s)\n",
-				task_pid_nr(current),
-				get_task_comm(comm, current));
 		return -EBUSY;
 	}
 
@@ -309,13 +307,8 @@ hpet_read(struct file *file, char __user *buf, size_t count, loff_t * ppos)
 	if (!devp->hd_ireqfreq)
 		return -EIO;
 
-	if (in_compat_syscall()) {
-		if (count < sizeof(compat_ulong_t))
-			return -EINVAL;
-	} else {
-		if (count < sizeof(unsigned long))
-			return -EINVAL;
-	}
+	if (count < sizeof(unsigned long))
+		return -EINVAL;
 
 	add_wait_queue(&devp->hd_waitqueue, &wait);
 
@@ -339,16 +332,9 @@ hpet_read(struct file *file, char __user *buf, size_t count, loff_t * ppos)
 		schedule();
 	}
 
-	if (in_compat_syscall()) {
-		retval = put_user(data, (compat_ulong_t __user *)buf);
-		if (!retval)
-			retval = sizeof(compat_ulong_t);
-	} else {
-		retval = put_user(data, (unsigned long __user *)buf);
-		if (!retval)
-			retval = sizeof(unsigned long);
-	}
-
+	retval = put_user(data, (unsigned long __user *)buf);
+	if (!retval)
+		retval = sizeof(unsigned long);
 out:
 	__set_current_state(TASK_RUNNING);
 	remove_wait_queue(&devp->hd_waitqueue, &wait);
@@ -703,23 +689,11 @@ struct compat_hpet_info {
 	unsigned short hi_timer;
 };
 
-/* 32-bit types would lead to different command codes which should be
- * translated into 64-bit ones before passed to hpet_ioctl_common
- */
-#define COMPAT_HPET_INFO       _IOR('h', 0x03, struct compat_hpet_info)
-#define COMPAT_HPET_IRQFREQ    _IOW('h', 0x6, compat_ulong_t)
-
 static long
 hpet_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct hpet_info info;
 	int err;
-
-	if (cmd == COMPAT_HPET_INFO)
-		cmd = HPET_INFO;
-
-	if (cmd == COMPAT_HPET_IRQFREQ)
-		cmd = HPET_IRQFREQ;
 
 	mutex_lock(&hpet_mutex);
 	err = hpet_ioctl_common(file->private_data, cmd, arg, &info);
@@ -867,6 +841,7 @@ int hpet_alloc(struct hpet_data *hdp)
 	struct hpet_dev *devp;
 	u32 i, ntimer;
 	struct hpets *hpetp;
+	size_t siz;
 	struct hpet __iomem *hpet;
 	static struct hpets *last;
 	unsigned long period;
@@ -884,8 +859,10 @@ int hpet_alloc(struct hpet_data *hdp)
 		return 0;
 	}
 
-	hpetp = kzalloc(struct_size(hpetp, hp_dev, hdp->hd_nirqs),
-			GFP_KERNEL);
+	siz = sizeof(struct hpets) + ((hdp->hd_nirqs - 1) *
+				      sizeof(struct hpet_dev));
+
+	hpetp = kzalloc(siz, GFP_KERNEL);
 
 	if (!hpetp)
 		return -ENOMEM;
@@ -998,8 +975,6 @@ static acpi_status hpet_resources(struct acpi_resource *res, void *data)
 	if (ACPI_SUCCESS(status)) {
 		hdp->hd_phys_address = addr.address.minimum;
 		hdp->hd_address = ioremap(addr.address.minimum, addr.address.address_length);
-		if (!hdp->hd_address)
-			return AE_ERROR;
 
 		if (hpet_is_known(hdp)) {
 			iounmap(hdp->hd_address);
@@ -1013,8 +988,6 @@ static acpi_status hpet_resources(struct acpi_resource *res, void *data)
 		hdp->hd_phys_address = fixmem32->address;
 		hdp->hd_address = ioremap(fixmem32->address,
 						HPET_RANGE_SIZE);
-		if (!hdp->hd_address)
-			return AE_ERROR;
 
 		if (hpet_is_known(hdp)) {
 			iounmap(hdp->hd_address);

@@ -9041,6 +9041,7 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          if (dev) {
             avm_pa_dev_unregister(AVM_PA_DEVINFO(dev), &done);
             ret = wait_for_completion_interruptible(&done);
+            dev_put(dev);
             if (ret != 0)
                 return ret;
          } else {

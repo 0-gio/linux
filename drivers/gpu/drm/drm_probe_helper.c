@@ -32,16 +32,14 @@
 #include <linux/export.h>
 #include <linux/moduleparam.h>
 
-#include <drm/drm_bridge.h>
+#include <drm/drmP.h>
 #include <drm/drm_client.h>
 #include <drm/drm_crtc.h>
-#include <drm/drm_edid.h>
-#include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
+#include <drm/drm_crtc_helper.h>
+#include <drm/drm_fb_helper.h>
+#include <drm/drm_edid.h>
 #include <drm/drm_modeset_helper_vtables.h>
-#include <drm/drm_print.h>
-#include <drm/drm_probe_helper.h>
-#include <drm/drm_sysfs.h>
 
 #include "drm_crtc_helper_internal.h"
 
@@ -86,28 +84,26 @@ drm_mode_validate_flag(const struct drm_display_mode *mode,
 	return MODE_OK;
 }
 
-static int
+static enum drm_mode_status
 drm_mode_validate_pipeline(struct drm_display_mode *mode,
-			   struct drm_connector *connector,
-			   struct drm_modeset_acquire_ctx *ctx,
-			   enum drm_mode_status *status)
+			    struct drm_connector *connector)
 {
 	struct drm_device *dev = connector->dev;
+	enum drm_mode_status ret = MODE_OK;
 	struct drm_encoder *encoder;
-	int ret;
+	int i;
 
 	/* Step 1: Validate against connector */
-	ret = drm_connector_mode_valid(connector, mode, ctx, status);
-	if (ret || *status != MODE_OK)
+	ret = drm_connector_mode_valid(connector, mode);
+	if (ret != MODE_OK)
 		return ret;
 
 	/* Step 2: Validate against encoders and crtcs */
-	drm_connector_for_each_possible_encoder(connector, encoder) {
-		struct drm_bridge *bridge;
+	drm_connector_for_each_possible_encoder(connector, encoder, i) {
 		struct drm_crtc *crtc;
 
-		*status = drm_encoder_mode_valid(encoder, mode);
-		if (*status != MODE_OK) {
+		ret = drm_encoder_mode_valid(encoder, mode);
+		if (ret != MODE_OK) {
 			/* No point in continuing for crtc check as this encoder
 			 * will not accept the mode anyway. If all encoders
 			 * reject the mode then, at exit, ret will not be
@@ -115,11 +111,8 @@ drm_mode_validate_pipeline(struct drm_display_mode *mode,
 			continue;
 		}
 
-		bridge = drm_bridge_chain_get_first_bridge(encoder);
-		*status = drm_bridge_chain_mode_valid(bridge,
-						      &connector->display_info,
-						      mode);
-		if (*status != MODE_OK) {
+		ret = drm_bridge_mode_valid(encoder->bridge, mode);
+		if (ret != MODE_OK) {
 			/* There is also no point in continuing for crtc check
 			 * here. */
 			continue;
@@ -129,17 +122,17 @@ drm_mode_validate_pipeline(struct drm_display_mode *mode,
 			if (!drm_encoder_crtc_ok(encoder, crtc))
 				continue;
 
-			*status = drm_crtc_mode_valid(crtc, mode);
-			if (*status == MODE_OK) {
+			ret = drm_crtc_mode_valid(crtc, mode);
+			if (ret == MODE_OK) {
 				/* If we get to this point there is at least
 				 * one combination of encoder+crtc that works
 				 * for this mode. Lets return now. */
-				return 0;
+				return ret;
 			}
 		}
 	}
 
-	return 0;
+	return ret;
 }
 
 static int drm_helper_probe_add_cmdline_mode(struct drm_connector *connector)
@@ -163,8 +156,6 @@ static int drm_helper_probe_add_cmdline_mode(struct drm_connector *connector)
 				continue;
 		}
 
-		/* Mark the matching mode as being preferred by the user */
-		mode->type |= DRM_MODE_TYPE_USERDEF;
 		return 0;
 	}
 
@@ -200,27 +191,16 @@ enum drm_mode_status drm_encoder_mode_valid(struct drm_encoder *encoder,
 	return encoder_funcs->mode_valid(encoder, mode);
 }
 
-int
-drm_connector_mode_valid(struct drm_connector *connector,
-			 struct drm_display_mode *mode,
-			 struct drm_modeset_acquire_ctx *ctx,
-			 enum drm_mode_status *status)
+enum drm_mode_status drm_connector_mode_valid(struct drm_connector *connector,
+					      struct drm_display_mode *mode)
 {
 	const struct drm_connector_helper_funcs *connector_funcs =
 		connector->helper_private;
-	int ret = 0;
 
-	if (!connector_funcs)
-		*status = MODE_OK;
-	else if (connector_funcs->mode_valid_ctx)
-		ret = connector_funcs->mode_valid_ctx(connector, mode, ctx,
-						      status);
-	else if (connector_funcs->mode_valid)
-		*status = connector_funcs->mode_valid(connector, mode);
-	else
-		*status = MODE_OK;
+	if (!connector_funcs || !connector_funcs->mode_valid)
+		return MODE_OK;
 
-	return ret;
+	return connector_funcs->mode_valid(connector, mode);
 }
 
 #define DRM_OUTPUT_POLL_PERIOD (10*HZ)
@@ -235,9 +215,6 @@ drm_connector_mode_valid(struct drm_connector *connector,
  * Drivers can call this helper from their device resume implementation. It is
  * not an error to call this even when output polling isn't enabled.
  *
- * If device polling was never initialized before, this call will trigger a
- * warning and return.
- *
  * Note that calls to enable and disable polling must be strictly ordered, which
  * is automatically the case when they're only call from suspend/resume
  * callbacks.
@@ -249,8 +226,7 @@ void drm_kms_helper_poll_enable(struct drm_device *dev)
 	struct drm_connector_list_iter conn_iter;
 	unsigned long delay = DRM_OUTPUT_POLL_PERIOD;
 
-	if (drm_WARN_ON_ONCE(dev, !dev->mode_config.poll_enabled) ||
-	    !drm_kms_helper_poll || dev->mode_config.poll_running)
+	if (!dev->mode_config.poll_enabled || !drm_kms_helper_poll)
 		return;
 
 	drm_connector_list_iter_begin(dev, &conn_iter);
@@ -309,9 +285,6 @@ retry:
 	if (WARN_ON(ret < 0))
 		ret = connector_status_unknown;
 
-	if (ret != connector->status)
-		connector->epoch_counter += 1;
-
 	drm_modeset_drop_locks(&ctx);
 	drm_modeset_acquire_fini(&ctx);
 
@@ -345,16 +318,11 @@ drm_helper_probe_detect(struct drm_connector *connector,
 		return ret;
 
 	if (funcs->detect_ctx)
-		ret = funcs->detect_ctx(connector, ctx, force);
+		return funcs->detect_ctx(connector, ctx, force);
 	else if (connector->funcs->detect)
-		ret = connector->funcs->detect(connector, force);
+		return connector->funcs->detect(connector, force);
 	else
-		ret = connector_status_connected;
-
-	if (ret != connector->status)
-		connector->epoch_counter += 1;
-
-	return ret;
+		return connector_status_connected;
 }
 EXPORT_SYMBOL(drm_helper_probe_detect);
 
@@ -402,9 +370,8 @@ EXPORT_SYMBOL(drm_helper_probe_detect);
  *      (if specified)
  *    - drm_mode_validate_flag() checks the modes against basic connector
  *      capabilities (interlace_allowed,doublescan_allowed,stereo_allowed)
- *    - the optional &drm_connector_helper_funcs.mode_valid or
- *      &drm_connector_helper_funcs.mode_valid_ctx helpers can perform driver
- *      and/or sink specific checks
+ *    - the optional &drm_connector_helper_funcs.mode_valid helper can perform
+ *      driver and/or sink specific checks
  *    - the optional &drm_crtc_helper_funcs.mode_valid,
  *      &drm_bridge_funcs.mode_valid and &drm_encoder_helper_funcs.mode_valid
  *      helpers can perform driver and/or source specific checks which are also
@@ -492,14 +459,12 @@ retry:
 		 */
 		dev->mode_config.delayed_event = true;
 		if (dev->mode_config.poll_enabled)
-			mod_delayed_work(system_wq,
-					 &dev->mode_config.output_poll_work,
-					 0);
+			schedule_delayed_work(&dev->mode_config.output_poll_work,
+					      0);
 	}
 
 	/* Re-enable polling in case the global poll config changed. */
-	if (dev->mode_config.poll_enabled &&
-	    (drm_kms_helper_poll != dev->mode_config.poll_running))
+	if (drm_kms_helper_poll != dev->mode_config.poll_running)
 		drm_kms_helper_poll_enable(dev);
 
 	dev->mode_config.poll_running = drm_kms_helper_poll;
@@ -521,8 +486,7 @@ retry:
 	if (count == 0 && connector->status == connector_status_connected)
 		count = drm_add_override_edid_modes(connector);
 
-	if (count == 0 && (connector->status == connector_status_connected ||
-			   connector->status == connector_status_unknown))
+	if (count == 0 && connector->status == connector_status_connected)
 		count = drm_add_modes_noedid(connector, 1024, 768);
 	count += drm_helper_probe_add_cmdline_mode(connector);
 	if (count == 0)
@@ -538,39 +502,22 @@ retry:
 		mode_flags |= DRM_MODE_FLAG_3D_MASK;
 
 	list_for_each_entry(mode, &connector->modes, head) {
-		if (mode->status != MODE_OK)
-			continue;
+		if (mode->status == MODE_OK)
+			mode->status = drm_mode_validate_driver(dev, mode);
 
-		mode->status = drm_mode_validate_driver(dev, mode);
-		if (mode->status != MODE_OK)
-			continue;
+		if (mode->status == MODE_OK)
+			mode->status = drm_mode_validate_size(mode, maxX, maxY);
 
-		mode->status = drm_mode_validate_size(mode, maxX, maxY);
-		if (mode->status != MODE_OK)
-			continue;
+		if (mode->status == MODE_OK)
+			mode->status = drm_mode_validate_flag(mode, mode_flags);
 
-		mode->status = drm_mode_validate_flag(mode, mode_flags);
-		if (mode->status != MODE_OK)
-			continue;
+		if (mode->status == MODE_OK)
+			mode->status = drm_mode_validate_pipeline(mode,
+								  connector);
 
-		ret = drm_mode_validate_pipeline(mode, connector, &ctx,
-						 &mode->status);
-		if (ret) {
-			drm_dbg_kms(dev,
-				    "drm_mode_validate_pipeline failed: %d\n",
-				    ret);
-
-			if (drm_WARN_ON_ONCE(dev, ret != -EDEADLK)) {
-				mode->status = MODE_ERROR;
-			} else {
-				drm_modeset_backoff(&ctx);
-				goto retry;
-			}
-		}
-
-		if (mode->status != MODE_OK)
-			continue;
-		mode->status = drm_mode_validate_ycbcr420(mode, connector);
+		if (mode->status == MODE_OK)
+			mode->status = drm_mode_validate_ycbcr420(mode,
+								  connector);
 	}
 
 prune:
@@ -581,6 +528,9 @@ prune:
 
 	if (list_empty(&connector->modes))
 		return 0;
+
+	list_for_each_entry(mode, &connector->modes, head)
+		mode->vrefresh = drm_mode_vrefresh(mode);
 
 	drm_mode_sort(&connector->modes);
 
@@ -630,7 +580,6 @@ static void output_poll_execute(struct work_struct *work)
 	struct drm_connector_list_iter conn_iter;
 	enum drm_connector_status old_status;
 	bool repoll = false, changed;
-	u64 old_epoch_counter;
 
 	if (!dev->mode_config.poll_enabled)
 		return;
@@ -667,9 +616,8 @@ static void output_poll_execute(struct work_struct *work)
 
 		repoll = true;
 
-		old_epoch_counter = connector->epoch_counter;
 		connector->status = drm_helper_probe_detect(connector, NULL, false);
-		if (old_epoch_counter != connector->epoch_counter) {
+		if (old_status != connector->status) {
 			const char *old, *new;
 
 			/*
@@ -698,9 +646,6 @@ static void output_poll_execute(struct work_struct *work)
 				      connector->base.id,
 				      connector->name,
 				      old, new);
-			DRM_DEBUG_KMS("[CONNECTOR:%d:%s] epoch counter %llu -> %llu\n",
-				      connector->base.id, connector->name,
-				      old_epoch_counter, connector->epoch_counter);
 
 			changed = true;
 		}
@@ -747,18 +692,14 @@ EXPORT_SYMBOL(drm_kms_helper_is_poll_worker);
  * not an error to call this even when output polling isn't enabled or already
  * disabled. Polling is re-enabled by calling drm_kms_helper_poll_enable().
  *
- * If however, the polling was never initialized, this call will trigger a
- * warning and return
- *
  * Note that calls to enable and disable polling must be strictly ordered, which
  * is automatically the case when they're only call from suspend/resume
  * callbacks.
  */
 void drm_kms_helper_poll_disable(struct drm_device *dev)
 {
-	if (drm_WARN_ON(dev, !dev->mode_config.poll_enabled))
+	if (!dev->mode_config.poll_enabled)
 		return;
-
 	cancel_delayed_work_sync(&dev->mode_config.output_poll_work);
 }
 EXPORT_SYMBOL(drm_kms_helper_poll_disable);
@@ -767,7 +708,7 @@ EXPORT_SYMBOL(drm_kms_helper_poll_disable);
  * drm_kms_helper_poll_init - initialize and enable output polling
  * @dev: drm_device
  *
- * This function initializes and then also enables output polling support for
+ * This function intializes and then also enables output polling support for
  * @dev. Drivers which do not have reliable hotplug support in hardware can use
  * this helper infrastructure to regularly poll such connectors for changes in
  * their connection state.
@@ -805,86 +746,6 @@ void drm_kms_helper_poll_fini(struct drm_device *dev)
 }
 EXPORT_SYMBOL(drm_kms_helper_poll_fini);
 
-static bool check_connector_changed(struct drm_connector *connector)
-{
-	struct drm_device *dev = connector->dev;
-	enum drm_connector_status old_status;
-	u64 old_epoch_counter;
-
-	/* Only handle HPD capable connectors. */
-	drm_WARN_ON(dev, !(connector->polled & DRM_CONNECTOR_POLL_HPD));
-
-	drm_WARN_ON(dev, !mutex_is_locked(&dev->mode_config.mutex));
-
-	old_status = connector->status;
-	old_epoch_counter = connector->epoch_counter;
-	connector->status = drm_helper_probe_detect(connector, NULL, false);
-
-	if (old_epoch_counter == connector->epoch_counter) {
-		drm_dbg_kms(dev, "[CONNECTOR:%d:%s] Same epoch counter %llu\n",
-			    connector->base.id,
-			    connector->name,
-			    connector->epoch_counter);
-
-		return false;
-	}
-
-	drm_dbg_kms(dev, "[CONNECTOR:%d:%s] status updated from %s to %s\n",
-		    connector->base.id,
-		    connector->name,
-		    drm_get_connector_status_name(old_status),
-		    drm_get_connector_status_name(connector->status));
-
-	drm_dbg_kms(dev, "[CONNECTOR:%d:%s] Changed epoch counter %llu => %llu\n",
-		    connector->base.id,
-		    connector->name,
-		    old_epoch_counter,
-		    connector->epoch_counter);
-
-	return true;
-}
-
-/**
- * drm_connector_helper_hpd_irq_event - hotplug processing
- * @connector: drm_connector
- *
- * Drivers can use this helper function to run a detect cycle on a connector
- * which has the DRM_CONNECTOR_POLL_HPD flag set in its &polled member.
- *
- * This helper function is useful for drivers which can track hotplug
- * interrupts for a single connector. Drivers that want to send a
- * hotplug event for all connectors or can't track hotplug interrupts
- * per connector need to use drm_helper_hpd_irq_event().
- *
- * This function must be called from process context with no mode
- * setting locks held.
- *
- * Note that a connector can be both polled and probed from the hotplug
- * handler, in case the hotplug interrupt is known to be unreliable.
- *
- * Returns:
- * A boolean indicating whether the connector status changed or not
- */
-bool drm_connector_helper_hpd_irq_event(struct drm_connector *connector)
-{
-	struct drm_device *dev = connector->dev;
-	bool changed;
-
-	mutex_lock(&dev->mode_config.mutex);
-	changed = check_connector_changed(connector);
-	mutex_unlock(&dev->mode_config.mutex);
-
-	if (changed) {
-		drm_kms_helper_hotplug_event(dev);
-		drm_dbg_kms(dev, "[CONNECTOR:%d:%s] Sent hotplug event\n",
-			    connector->base.id,
-			    connector->name);
-	}
-
-	return changed;
-}
-EXPORT_SYMBOL(drm_connector_helper_hpd_irq_event);
-
 /**
  * drm_helper_hpd_irq_event - hotplug processing
  * @dev: drm_device
@@ -898,10 +759,9 @@ EXPORT_SYMBOL(drm_connector_helper_hpd_irq_event);
  * interrupts for each connector.
  *
  * Drivers which support hotplug interrupts for each connector individually and
- * which have a more fine-grained detect logic can use
- * drm_connector_helper_hpd_irq_event(). Alternatively, they should bypass this
- * code and directly call drm_kms_helper_hotplug_event() in case the connector
- * state changed.
+ * which have a more fine-grained detect logic should bypass this code and
+ * directly call drm_kms_helper_hotplug_event() in case the connector state
+ * changed.
  *
  * This function must be called from process context with no mode
  * setting locks held.
@@ -913,6 +773,7 @@ bool drm_helper_hpd_irq_event(struct drm_device *dev)
 {
 	struct drm_connector *connector;
 	struct drm_connector_list_iter conn_iter;
+	enum drm_connector_status old_status;
 	bool changed = false;
 
 	if (!dev->mode_config.poll_enabled)
@@ -925,16 +786,22 @@ bool drm_helper_hpd_irq_event(struct drm_device *dev)
 		if (!(connector->polled & DRM_CONNECTOR_POLL_HPD))
 			continue;
 
-		if (check_connector_changed(connector))
+		old_status = connector->status;
+
+		connector->status = drm_helper_probe_detect(connector, NULL, false);
+		DRM_DEBUG_KMS("[CONNECTOR:%d:%s] status updated from %s to %s\n",
+			      connector->base.id,
+			      connector->name,
+			      drm_get_connector_status_name(old_status),
+			      drm_get_connector_status_name(connector->status));
+		if (old_status != connector->status)
 			changed = true;
 	}
 	drm_connector_list_iter_end(&conn_iter);
 	mutex_unlock(&dev->mode_config.mutex);
 
-	if (changed) {
+	if (changed)
 		drm_kms_helper_hotplug_event(dev);
-		DRM_DEBUG_KMS("Sent hotplug event\n");
-	}
 
 	return changed;
 }

@@ -65,6 +65,8 @@
 #include <linux/reciprocal_div.h>
 #include <net/netlink.h>
 #include <linux/if_vlan.h>
+#include <linux/if_pppox.h>
+#include <linux/ppp_defs.h>
 #include <net/pkt_sched.h>
 #include <net/pkt_cls.h>
 #include <net/tcp.h>
@@ -73,6 +75,8 @@
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 #include <net/netfilter/nf_conntrack_core.h>
 #endif
+
+#include <avm/pa/avm_pa.h>
 
 #define CAKE_SET_WAYS (8)
 #define CAKE_MAX_TINS (8)
@@ -133,13 +137,22 @@ struct cake_flow {
 	u16		  srchost; /* index into cake_host table */
 	u16		  dsthost;
 	u8		  set;
+	struct avm_flow {
+		u8	  tcp_packets;
+		u8	  tcp_acks;
+#define CAKE_AVM_ACK_FLOW	1
+#define CAKE_AVM_EVAL_DONE	2
+#define CAKE_AVM_HASH_COLL	4
+#define CAKE_AVM_EVAL_FLUSH	8
+		u8	  flags;
+	} avm;
 }; /* please try to keep this structure <= 64 bytes */
 
 struct cake_host {
 	u32 srchost_tag;
 	u32 dsthost_tag;
-	u16 srchost_bulk_flow_count;
-	u16 dsthost_bulk_flow_count;
+	u16 srchost_refcnt;
+	u16 dsthost_refcnt;
 };
 
 struct cake_heap_entry {
@@ -173,7 +186,8 @@ struct cake_tin_data {
 	u64	tin_rate_bps;
 	u16	tin_rate_shft;
 
-	u16	tin_quantum;
+	u16	tin_quantum_prio;
+	u16	tin_quantum_band;
 	s32	tin_deficit;
 	u32	tin_backlog;
 	u32	tin_dropped;
@@ -210,8 +224,13 @@ struct cake_sched_data {
 	u8		ack_filter;
 	u8		atm_mode;
 
-	u32		fwmark_mask;
-	u16		fwmark_shft;
+	u8		ack_clfy;
+	u8		ack_thresh;
+	u8		ack_clfy_pkts;
+#define CAKE_PRIO_CLASSIFY_IDX  0
+#define CAKE_PRIO_ACK_IDX       1
+#define CAKE_PRIO_DEFAULT_IDX   2
+	u8		ack_priomap[3];
 
 	/* time_next = time_this + ((len * rate_ns) >> rate_shft) */
 	u16		rate_shft;
@@ -272,6 +291,9 @@ enum {
 struct cobalt_skb_cb {
 	ktime_t enqueue_time;
 	u32     adjusted_len;
+#define COBALT_PURE_ACK 1
+#define COBALT_HASH_COLL 2
+	u8		flags;
 };
 
 static u64 us_to_ns(u64 us)
@@ -296,6 +318,32 @@ static void cobalt_set_enqueue_time(struct sk_buff *skb,
 	get_cobalt_cb(skb)->enqueue_time = now;
 }
 
+static u8 cobalt_get_pure_ack_info(const struct sk_buff *skb)
+{
+	return get_cobalt_cb(skb)->flags & COBALT_PURE_ACK;
+}
+
+static void cobalt_set_pure_ack_info(struct sk_buff *skb, u8 is_ack)
+{
+	if (is_ack)
+		get_cobalt_cb(skb)->flags |= COBALT_PURE_ACK;
+	else
+		get_cobalt_cb(skb)->flags &= ~COBALT_PURE_ACK;
+}
+
+static u8 cobalt_get_hash_collision(const struct sk_buff *skb)
+{
+	return get_cobalt_cb(skb)->flags & COBALT_HASH_COLL;
+}
+
+static void cobalt_set_hash_collision(struct sk_buff *skb, u8 collision)
+{
+	if (collision)
+		get_cobalt_cb(skb)->flags |= COBALT_HASH_COLL;
+	else
+		get_cobalt_cb(skb)->flags &= ~COBALT_HASH_COLL;
+}
+
 static u16 quantum_div[CAKE_QUEUES + 1] = {0};
 
 /* Diffserv lookup tables */
@@ -312,8 +360,8 @@ static const u8 precedence[] = {
 };
 
 static const u8 diffserv8[] = {
-	2, 0, 1, 2, 4, 2, 2, 2,
-	1, 2, 1, 2, 1, 2, 1, 2,
+	2, 5, 1, 2, 4, 2, 2, 2,
+	0, 2, 1, 2, 1, 2, 1, 2,
 	5, 2, 4, 2, 4, 2, 4, 2,
 	3, 2, 3, 2, 3, 2, 3, 2,
 	6, 2, 3, 2, 3, 2, 3, 2,
@@ -323,7 +371,7 @@ static const u8 diffserv8[] = {
 };
 
 static const u8 diffserv4[] = {
-	0, 1, 0, 0, 2, 0, 0, 0,
+	0, 2, 0, 0, 2, 0, 0, 0,
 	1, 0, 0, 0, 0, 0, 0, 0,
 	2, 0, 2, 0, 2, 0, 2, 0,
 	2, 0, 2, 0, 2, 0, 2, 0,
@@ -334,7 +382,7 @@ static const u8 diffserv4[] = {
 };
 
 static const u8 diffserv3[] = {
-	0, 1, 0, 0, 2, 0, 0, 0,
+	0, 0, 0, 0, 2, 0, 0, 0,
 	1, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0,
@@ -584,48 +632,26 @@ static bool cobalt_should_drop(struct cobalt_vars *vars,
 	return drop;
 }
 
-static bool cake_update_flowkeys(struct flow_keys *keys,
+static void cake_update_flowkeys(struct flow_keys *keys,
 				 const struct sk_buff *skb)
 {
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 	struct nf_conntrack_tuple tuple = {};
-	bool rev = !skb->_nfct, upd = false;
-	__be32 ip;
+	bool rev = !skb->_nfct;
 
 	if (skb_protocol(skb, true) != htons(ETH_P_IP))
-		return false;
+		return;
 
 	if (!nf_ct_get_tuple_skb(&tuple, skb))
-		return false;
+		return;
 
-	ip = rev ? tuple.dst.u3.ip : tuple.src.u3.ip;
-	if (ip != keys->addrs.v4addrs.src) {
-		keys->addrs.v4addrs.src = ip;
-		upd = true;
-	}
-	ip = rev ? tuple.src.u3.ip : tuple.dst.u3.ip;
-	if (ip != keys->addrs.v4addrs.dst) {
-		keys->addrs.v4addrs.dst = ip;
-		upd = true;
-	}
+	keys->addrs.v4addrs.src = rev ? tuple.dst.u3.ip : tuple.src.u3.ip;
+	keys->addrs.v4addrs.dst = rev ? tuple.src.u3.ip : tuple.dst.u3.ip;
 
 	if (keys->ports.ports) {
-		__be16 port;
-
-		port = rev ? tuple.dst.u.all : tuple.src.u.all;
-		if (port != keys->ports.src) {
-			keys->ports.src = port;
-			upd = true;
-		}
-		port = rev ? tuple.src.u.all : tuple.dst.u.all;
-		if (port != keys->ports.dst) {
-			port = keys->ports.dst;
-			upd = true;
-		}
+		keys->ports.src = rev ? tuple.dst.u.all : tuple.src.u.all;
+		keys->ports.dst = rev ? tuple.src.u.all : tuple.dst.u.all;
 	}
-	return upd;
-#else
-	return false;
 #endif
 }
 
@@ -643,96 +669,26 @@ static bool cake_ddst(int flow_mode)
 	return (flow_mode & CAKE_FLOW_DUAL_DST) == CAKE_FLOW_DUAL_DST;
 }
 
-static void cake_dec_srchost_bulk_flow_count(struct cake_tin_data *q,
-					     struct cake_flow *flow,
-					     int flow_mode)
-{
-	if (likely(cake_dsrc(flow_mode) &&
-		   q->hosts[flow->srchost].srchost_bulk_flow_count))
-		q->hosts[flow->srchost].srchost_bulk_flow_count--;
-}
-
-static void cake_inc_srchost_bulk_flow_count(struct cake_tin_data *q,
-					     struct cake_flow *flow,
-					     int flow_mode)
-{
-	if (likely(cake_dsrc(flow_mode) &&
-		   q->hosts[flow->srchost].srchost_bulk_flow_count < CAKE_QUEUES))
-		q->hosts[flow->srchost].srchost_bulk_flow_count++;
-}
-
-static void cake_dec_dsthost_bulk_flow_count(struct cake_tin_data *q,
-					     struct cake_flow *flow,
-					     int flow_mode)
-{
-	if (likely(cake_ddst(flow_mode) &&
-		   q->hosts[flow->dsthost].dsthost_bulk_flow_count))
-		q->hosts[flow->dsthost].dsthost_bulk_flow_count--;
-}
-
-static void cake_inc_dsthost_bulk_flow_count(struct cake_tin_data *q,
-					     struct cake_flow *flow,
-					     int flow_mode)
-{
-	if (likely(cake_ddst(flow_mode) &&
-		   q->hosts[flow->dsthost].dsthost_bulk_flow_count < CAKE_QUEUES))
-		q->hosts[flow->dsthost].dsthost_bulk_flow_count++;
-}
-
-static u16 cake_get_flow_quantum(struct cake_tin_data *q,
-				 struct cake_flow *flow,
-				 int flow_mode)
-{
-	u16 host_load = 1;
-
-	if (cake_dsrc(flow_mode))
-		host_load = max(host_load,
-				q->hosts[flow->srchost].srchost_bulk_flow_count);
-
-	if (cake_ddst(flow_mode))
-		host_load = max(host_load,
-				q->hosts[flow->dsthost].dsthost_bulk_flow_count);
-
-	/* The shifted prandom_u32() is a way to apply dithering to avoid
-	 * accumulating roundoff errors
-	 */
-	return (q->flow_quantum * quantum_div[host_load] +
-		(prandom_u32() >> 16)) >> 16;
-}
-
-static u32 cake_hash(struct cake_tin_data *q, const struct sk_buff *skb,
+static u32 cake_hash(struct cake_tin_data *q, struct sk_buff *skb,
 		     int flow_mode, u16 flow_override, u16 host_override)
 {
-	bool hash_flows = (!flow_override && !!(flow_mode & CAKE_FLOW_FLOWS));
-	bool hash_hosts = (!host_override && !!(flow_mode & CAKE_FLOW_HOSTS));
-	bool nat_enabled = !!(flow_mode & CAKE_FLOW_NAT_FLAG);
 	u32 flow_hash = 0, srchost_hash = 0, dsthost_hash = 0;
 	u16 reduced_hash, srchost_idx, dsthost_idx;
 	struct flow_keys keys, host_keys;
-	bool use_skbhash = skb->l4_hash;
 
 	if (unlikely(flow_mode == CAKE_FLOW_NONE))
 		return 0;
 
-	/* If both overrides are set, or we can use the SKB hash and nat mode is
-	 * disabled, we can skip packet dissection entirely. If nat mode is
-	 * enabled there's another check below after doing the conntrack lookup.
-	 */
-	if ((!hash_flows || (use_skbhash && !nat_enabled)) && !hash_hosts)
+	/* If both overrides are set we can skip packet dissection entirely */
+	if ((flow_override || !(flow_mode & CAKE_FLOW_FLOWS)) &&
+	    (host_override || !(flow_mode & CAKE_FLOW_HOSTS)))
 		goto skip_hash;
 
 	skb_flow_dissect_flow_keys(skb, &keys,
 				   FLOW_DISSECTOR_F_STOP_AT_FLOW_LABEL);
 
-	/* Don't use the SKB hash if we change the lookup keys from conntrack */
-	if (nat_enabled && cake_update_flowkeys(&keys, skb))
-		use_skbhash = false;
-
-	/* If we can still use the SKB hash and don't need the host hash, we can
-	 * skip the rest of the hashing procedure
-	 */
-	if (use_skbhash && !hash_hosts)
-		goto skip_hash;
+	if (flow_mode & CAKE_FLOW_NAT_FLAG)
+		cake_update_flowkeys(&keys, skb);
 
 	/* flow_hash_from_keys() sorts the addresses by value, so we have
 	 * to preserve their order in a separate data structure to treat
@@ -771,14 +727,12 @@ static u32 cake_hash(struct cake_tin_data *q, const struct sk_buff *skb,
 	/* This *must* be after the above switch, since as a
 	 * side-effect it sorts the src and dst addresses.
 	 */
-	if (hash_flows && !use_skbhash)
+	if (flow_mode & CAKE_FLOW_FLOWS)
 		flow_hash = flow_hash_from_keys(&keys);
 
 skip_hash:
 	if (flow_override)
 		flow_hash = flow_override - 1;
-	else if (use_skbhash && (flow_mode & CAKE_FLOW_FLOWS))
-		flow_hash = skb->hash;
 	if (host_override) {
 		dsthost_hash = host_override - 1;
 		srchost_hash = host_override - 1;
@@ -842,13 +796,11 @@ skip_hash:
 		 * queue, accept the collision, update the host tags.
 		 */
 		q->way_collisions++;
+		cobalt_set_hash_collision(skb, 1);
+		q->hosts[q->flows[reduced_hash].srchost].srchost_refcnt--;
+		q->hosts[q->flows[reduced_hash].dsthost].dsthost_refcnt--;
 		allocate_src = cake_dsrc(flow_mode);
 		allocate_dst = cake_ddst(flow_mode);
-
-		if (q->flows[outer_hash + k].set == CAKE_SET_BULK) {
-			cake_dec_srchost_bulk_flow_count(q, &q->flows[outer_hash + k], flow_mode);
-			cake_dec_dsthost_bulk_flow_count(q, &q->flows[outer_hash + k], flow_mode);
-		}
 found:
 		/* reserve queue for future packets in same flow */
 		reduced_hash = outer_hash + k;
@@ -866,16 +818,14 @@ found:
 			}
 			for (i = 0; i < CAKE_SET_WAYS;
 				i++, k = (k + 1) % CAKE_SET_WAYS) {
-				if (!q->hosts[outer_hash + k].srchost_bulk_flow_count)
+				if (!q->hosts[outer_hash + k].srchost_refcnt)
 					break;
 			}
 			q->hosts[outer_hash + k].srchost_tag = srchost_hash;
 found_src:
 			srchost_idx = outer_hash + k;
+			q->hosts[srchost_idx].srchost_refcnt++;
 			q->flows[reduced_hash].srchost = srchost_idx;
-
-			if (q->flows[reduced_hash].set == CAKE_SET_BULK)
-				cake_inc_srchost_bulk_flow_count(q, &q->flows[reduced_hash], flow_mode);
 		}
 
 		if (allocate_dst) {
@@ -890,16 +840,14 @@ found_src:
 			}
 			for (i = 0; i < CAKE_SET_WAYS;
 			     i++, k = (k + 1) % CAKE_SET_WAYS) {
-				if (!q->hosts[outer_hash + k].dsthost_bulk_flow_count)
+				if (!q->hosts[outer_hash + k].dsthost_refcnt)
 					break;
 			}
 			q->hosts[outer_hash + k].dsthost_tag = dsthost_hash;
 found_dst:
 			dsthost_idx = outer_hash + k;
+			q->hosts[dsthost_idx].dsthost_refcnt++;
 			q->flows[reduced_hash].dsthost = dsthost_idx;
-
-			if (q->flows[reduced_hash].set == CAKE_SET_BULK)
-				cake_inc_dsthost_bulk_flow_count(q, &q->flows[reduced_hash], flow_mode);
 		}
 	}
 
@@ -915,7 +863,7 @@ static struct sk_buff *dequeue_head(struct cake_flow *flow)
 
 	if (skb) {
 		flow->head = skb->next;
-		skb_mark_not_on_list(skb);
+		skb->next = NULL;
 	}
 
 	return skb;
@@ -933,13 +881,64 @@ static void flow_queue_add(struct cake_flow *flow, struct sk_buff *skb)
 	skb->next = NULL;
 }
 
+/* get IP Header of a skb, mainly copied/referenced from __skb_flow_dissect()
+ * returns a struct ipv6hdr*
+ */
+static struct ipv6hdr *_cake_get_iphdr(const struct sk_buff *skb,
+				       struct ipv6hdr *buf, unsigned int *offset)
+{
+	__be16 proto;
+
+	proto = skb->protocol;
+
+again:
+	switch (proto) {
+	case htons(ETH_P_8021AD):
+	case htons(ETH_P_8021Q): {
+		/* skb->protocol is normally set to a vlan protocol in validate_xmit()
+		 * after passing the qdisc
+		 */
+		const struct vlan_hdr *vlan;
+		struct vlan_hdr _vlan;
+
+		vlan = skb_header_pointer(skb, *offset, sizeof(struct vlan_hdr), &_vlan);
+		if (!vlan)
+			return NULL;
+		*offset += sizeof(struct vlan_hdr);
+		proto = vlan->h_vlan_encapsulated_proto;
+		goto again;
+	}
+	case htons(ETH_P_PPP_SES): {
+		struct {
+			struct pppoe_hdr hdr;
+			__be16 proto;
+		} *hdr, _hdr;
+		hdr = skb_header_pointer(skb, *offset, sizeof(_hdr), &_hdr);
+		if (!hdr)
+			return NULL;
+		*offset += PPPOE_SES_HLEN;
+		if (hdr->proto == htons(PPP_IP) || hdr->proto == htons(PPP_IPV6))
+			return skb_header_pointer(skb, *offset, sizeof(struct ipv6hdr), buf);
+		return NULL;
+	}
+	case htons(ETH_P_IP):
+		return skb_header_pointer(skb, *offset, sizeof(struct iphdr), buf);
+	case htons(ETH_P_IPV6):
+		return skb_header_pointer(skb, *offset, sizeof(struct ipv6hdr), buf);
+	default:
+		return NULL;
+	}
+}
+
 static struct iphdr *cake_get_iphdr(const struct sk_buff *skb,
 				    struct ipv6hdr *buf)
 {
 	unsigned int offset = skb_network_offset(skb);
 	struct iphdr *iph;
+	struct ipv6hdr *ipv6h;
 
-	iph = skb_header_pointer(skb, offset, sizeof(struct iphdr), buf);
+	ipv6h = _cake_get_iphdr(skb, buf, &offset);
+	iph =  (struct iphdr *)ipv6h;
 
 	if (!iph)
 		return NULL;
@@ -951,9 +950,11 @@ static struct iphdr *cake_get_iphdr(const struct sk_buff *skb,
 	else if (iph->version == 4)
 		return iph;
 
-	else if (iph->version == 6)
-		return skb_header_pointer(skb, offset, sizeof(struct ipv6hdr),
-					  buf);
+	else if (ipv6h->version == 6 && ipv6h->nexthdr == IPPROTO_IPIP)
+		return skb_header_pointer(skb, offset + sizeof(struct ipv6hdr),
+					  sizeof(struct iphdr), buf);
+	else if (ipv6h->version == 6)
+		return (struct iphdr *)ipv6h;
 
 	return NULL;
 }
@@ -965,10 +966,11 @@ static struct tcphdr *cake_get_tcphdr(const struct sk_buff *skb,
 	const struct ipv6hdr *ipv6h;
 	const struct tcphdr *tcph;
 	const struct iphdr *iph;
+	struct iphdr *_iph;
 	struct ipv6hdr _ipv6h;
 	struct tcphdr _tcph;
 
-	ipv6h = skb_header_pointer(skb, offset, sizeof(_ipv6h), &_ipv6h);
+	ipv6h = _cake_get_iphdr(skb, buf, &offset);
 
 	if (!ipv6h)
 		return NULL;
@@ -994,8 +996,17 @@ static struct tcphdr *cake_get_tcphdr(const struct sk_buff *skb,
 		}
 
 	} else if (ipv6h->version == 6) {
-		if (ipv6h->nexthdr != IPPROTO_TCP)
+		if (ipv6h->nexthdr == IPPROTO_IPIP) {
+			iph = skb_header_pointer(skb, offset + sizeof(struct ipv6hdr),
+						 sizeof(_iph), &_iph);
+			if (!iph || iph->protocol != IPPROTO_TCP)
+				return NULL;
+
+			offset += iph->ihl * 4;
+
+		} else if (ipv6h->nexthdr != IPPROTO_TCP) {
 			return NULL;
+		}
 
 		offset += sizeof(struct ipv6hdr);
 	} else {
@@ -1003,7 +1014,7 @@ static struct tcphdr *cake_get_tcphdr(const struct sk_buff *skb,
 	}
 
 	tcph = skb_header_pointer(skb, offset, sizeof(_tcph), &_tcph);
-	if (!tcph || tcph->doff < 5)
+	if (!tcph)
 		return NULL;
 
 	return skb_header_pointer(skb, offset,
@@ -1027,8 +1038,6 @@ static const void *cake_get_tcpopt(const struct tcphdr *tcph,
 			length--;
 			continue;
 		}
-		if (length < 2)
-			break;
 		opsize = *ptr++;
 		if (opsize < 2 || opsize > length)
 			break;
@@ -1166,8 +1175,6 @@ static bool cake_tcph_may_drop(const struct tcphdr *tcph,
 			length--;
 			continue;
 		}
-		if (length < 2)
-			break;
 		opsize = *ptr++;
 		if (opsize < 2 || opsize > length)
 			break;
@@ -1208,40 +1215,122 @@ static bool cake_tcph_may_drop(const struct tcphdr *tcph,
 	return true;
 }
 
-static struct sk_buff *cake_ack_filter(struct cake_sched_data *q,
+static unsigned int cake_is_ack_flow(struct cake_flow *flow, struct cake_sched_data *q)
+{
+	return ((flow->avm.tcp_acks * 100) / flow->avm.tcp_packets) > q->ack_thresh;
+}
+
+static int cake_ack_clfy(struct Qdisc *sch, struct sk_buff *skb,
+			 const struct iphdr *iph, const struct tcphdr *tcph,
+			 struct cake_flow *flow)
+{
+	struct cake_sched_data *q = qdisc_priv(sch);
+	struct ipv6hdr *ipv6h;
+	int seglen = 0;
+
+	if (!iph || !tcph)
+		return 0;
+
+	if (iph->version == 4) {
+		seglen = ntohs(iph->tot_len) -
+			       (4 * iph->ihl);
+	} else if (iph->version == 6) {
+		ipv6h = (struct ipv6hdr *)iph;
+		seglen = ntohs(ipv6h->payload_len);
+	}
+
+	if (seglen - __tcp_hdrlen(tcph)) {
+		if (!cobalt_get_hash_collision(skb))
+			flow->avm.tcp_packets++;
+		cobalt_set_pure_ack_info(skb, 0);
+	} else {
+		if (!cobalt_get_hash_collision(skb)) {
+			flow->avm.tcp_packets++;
+			flow->avm.tcp_acks++;
+		}
+		cobalt_set_pure_ack_info(skb, 1);
+	}
+
+	if (TC_H_MAJ(skb->priority) != sch->handle ||
+	    TC_H_MIN(skb->priority) != q->ack_priomap[CAKE_PRIO_CLASSIFY_IDX]) {
+		return 0;
+	}
+
+	/* Hash Collision
+	 * In this case we cannot evaluate this connection.
+	 * Do not restart ACK classification for the new connection
+	 * which caused the collision since the "old" connection could
+	 * come back and do the same and so on.
+	 * Offload both so we do not get stuck in the classification
+	 * Actions: flush existing avm_pa session, do not set no_hw flag
+	 */
+	if (cobalt_get_hash_collision(skb) || flow->avm.flags & CAKE_AVM_HASH_COLL) {
+		skb->priority = TC_H_MAKE(skb->priority, q->ack_priomap[CAKE_PRIO_DEFAULT_IDX]);
+		avm_pa_cake_flush_session(skb);
+		/* The next packet may not know about the hash collision  save info in flow */
+		flow->avm.flags |= CAKE_AVM_HASH_COLL;
+		return 0;
+	}
+
+	if (flow->avm.flags & CAKE_AVM_EVAL_DONE) {
+		/* JZ-141865 only flush if session exists */
+		if (flow->avm.flags & CAKE_AVM_EVAL_FLUSH && AVM_PKT_INFO(skb)->session_handle) {
+			avm_pa_cake_flush_session(skb);
+			flow->avm.flags &= ~CAKE_AVM_EVAL_FLUSH;
+		}
+		skb->priority = TC_H_MAKE(skb->priority,
+					  q->ack_priomap[flow->avm.flags & CAKE_AVM_ACK_FLOW ?
+								 CAKE_PRIO_ACK_IDX :
+								 CAKE_PRIO_DEFAULT_IDX]);
+	} else if (flow->avm.tcp_packets >= q->ack_clfy_pkts) {
+		flow->avm.flags |= CAKE_AVM_EVAL_DONE | CAKE_AVM_EVAL_FLUSH;
+		if (cake_is_ack_flow(flow, q))
+			flow->avm.flags |= CAKE_AVM_ACK_FLOW;
+	} else {
+		/* cake may not be bypassed during evaluation */
+		AVM_PKT_INFO(skb)->no_hw = 1;
+	}
+
+	return 0;
+}
+
+static struct sk_buff *cake_ack_filter(struct Qdisc *sch, struct sk_buff *skb,
+				       const struct iphdr *iph,
+				       const struct tcphdr *tcph,
 				       struct cake_flow *flow)
 {
+	struct cake_sched_data *q = qdisc_priv(sch);
 	bool aggressive = q->ack_filter == CAKE_ACK_AGGRESSIVE;
 	struct sk_buff *elig_ack = NULL, *elig_ack_prev = NULL;
 	struct sk_buff *skb_check, *skb_prev = NULL;
 	const struct ipv6hdr *ipv6h, *ipv6h_check;
-	unsigned char _tcph[64], _tcph_check[64];
-	const struct tcphdr *tcph, *tcph_check;
-	const struct iphdr *iph, *iph_check;
-	struct ipv6hdr _iph, _iph_check;
-	const struct sk_buff *skb;
+	unsigned char _tcph_check[64];
+	const struct tcphdr *tcph_check;
+	const struct iphdr *iph_check;
+	struct ipv6hdr _iph_check;
 	int seglen, num_found = 0;
 	u32 tstamp = 0, tsecr = 0;
 	__be32 elig_flags = 0;
 	int sack_comp;
 
-	/* no other possible ACKs to filter */
-	if (flow->head == flow->tail)
-		return NULL;
-
-	skb = flow->tail;
-	tcph = cake_get_tcphdr(skb, _tcph, sizeof(_tcph));
-	iph = cake_get_iphdr(skb, &_iph);
 	if (!tcph)
 		return NULL;
 
 	cake_tcph_get_tstamp(tcph, &tstamp, &tsecr);
+
+	/* no other possible ACKs to filter */
+	if (flow->head == flow->tail)
+		return NULL;
 
 	/* the 'triggering' packet need only have the ACK flag set.
 	 * also check that SYN is not set, as there won't be any previous ACKs.
 	 */
 	if ((tcp_flag_word(tcph) &
 	     (TCP_FLAG_ACK | TCP_FLAG_SYN)) != TCP_FLAG_ACK)
+		return NULL;
+
+	/* without activated ack filter we only want to prioritise acks as default */
+	if (!q->ack_filter)
 		return NULL;
 
 	/* the 'triggering' ACK is at the tail of the queue, we have already
@@ -1252,6 +1341,8 @@ static struct sk_buff *cake_ack_filter(struct cake_sched_data *q,
 	for (skb_check = flow->head;
 	     skb_check && skb_check != skb;
 	     skb_prev = skb_check, skb_check = skb_check->next) {
+		if (!cobalt_get_pure_ack_info(skb_check))
+			continue;
 		iph_check = cake_get_iphdr(skb_check, &_iph_check);
 		tcph_check = cake_get_tcphdr(skb_check, &_tcph_check,
 					     sizeof(_tcph_check));
@@ -1359,7 +1450,7 @@ found:
 	else
 		flow->head = elig_ack->next;
 
-	skb_mark_not_on_list(elig_ack);
+	elig_ack->next = NULL;
 
 	return elig_ack;
 }
@@ -1413,6 +1504,13 @@ static u32 cake_overhead(struct cake_sched_data *q, const struct sk_buff *skb)
 	u32 off = skb_network_offset(skb);
 	u32 len = qdisc_pkt_len(skb);
 	u16 segs = 1;
+
+	/* NOTE we assume that this is always false for ingress
+	 * the vlan tag may or may not be already pushed into skb->data;
+	 * we need to account for it due to raw overhead calculation
+	 */
+	if (skb_vlan_tag_present(skb))
+		len += VLAN_HLEN;
 
 	q->avg_netoff = cake_ewma(q->avg_netoff, off << 16, 8);
 
@@ -1598,6 +1696,7 @@ static unsigned int cake_drop(struct Qdisc *sch, struct sk_buff **to_free)
 	b->backlogs[idx]    -= len;
 	b->tin_backlog      -= len;
 	sch->qstats.backlog -= len;
+	qdisc_tree_reduce_backlog(sch, 1, len);
 
 	flow->dropped++;
 	b->tin_dropped++;
@@ -1608,7 +1707,6 @@ static unsigned int cake_drop(struct Qdisc *sch, struct sk_buff **to_free)
 
 	__qdisc_drop(skb, to_free);
 	sch->q.qlen--;
-	qdisc_tree_reduce_backlog(sch, 1, len);
 
 	cake_heapify(q, 0);
 
@@ -1675,7 +1773,7 @@ static struct cake_tin_data *cake_select_tin(struct Qdisc *sch,
 					     struct sk_buff *skb)
 {
 	struct cake_sched_data *q = qdisc_priv(sch);
-	u32 tin, mark;
+	u32 tin;
 	bool wash;
 	u8 dscp;
 
@@ -1683,16 +1781,12 @@ static struct cake_tin_data *cake_select_tin(struct Qdisc *sch,
 	 * using firewall marks or skb->priority. Call DSCP parsing early if
 	 * wash is enabled, otherwise defer to below to skip unneeded parsing.
 	 */
-	mark = (skb->mark & q->fwmark_mask) >> q->fwmark_shft;
 	wash = !!(q->rate_flags & CAKE_FLAG_WASH);
 	if (wash)
 		dscp = cake_handle_diffserv(skb, wash);
 
 	if (q->tin_mode == CAKE_DIFFSERV_BESTEFFORT)
 		tin = 0;
-
-	else if (mark && mark <= q->tin_cnt)
-		tin = q->tin_order[mark - 1];
 
 	else if (TC_H_MAJ(skb->priority) == sch->handle &&
 		 TC_H_MIN(skb->priority) > 0 &&
@@ -1725,7 +1819,7 @@ static u32 cake_classify(struct Qdisc *sch, struct cake_tin_data **t,
 		goto hash;
 
 	*qerr = NET_XMIT_SUCCESS | __NET_XMIT_BYPASS;
-	result = tcf_classify(skb, NULL, filter, &res, false);
+	result = tcf_classify(skb, filter, &res, false);
 
 	if (result >= 0) {
 #ifdef CONFIG_NET_CLS_ACT
@@ -1734,7 +1828,7 @@ static u32 cake_classify(struct Qdisc *sch, struct cake_tin_data **t,
 		case TC_ACT_QUEUED:
 		case TC_ACT_TRAP:
 			*qerr = NET_XMIT_SUCCESS | __NET_XMIT_STOLEN;
-			fallthrough;
+			/* fall through */
 		case TC_ACT_SHOT:
 			return 0;
 		}
@@ -1745,6 +1839,7 @@ static u32 cake_classify(struct Qdisc *sch, struct cake_tin_data **t,
 			host = TC_H_MAJ(res.classid) >> 16;
 	}
 hash:
+	cobalt_set_hash_collision(skb, 0);
 	*t = cake_select_tin(sch, skb);
 	return cake_hash(*t, skb, flow_mode, flow, host) + 1;
 }
@@ -1756,7 +1851,7 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 {
 	struct cake_sched_data *q = qdisc_priv(sch);
 	int len = qdisc_pkt_len(skb);
-	int ret;
+	int uninitialized_var(ret);
 	struct sk_buff *ack = NULL;
 	ktime_t now = ktime_get();
 	struct cake_tin_data *b;
@@ -1807,8 +1902,9 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 		if (IS_ERR_OR_NULL(segs))
 			return qdisc_drop(skb, sch, to_free);
 
-		skb_list_walk_safe(segs, segs, nskb) {
-			skb_mark_not_on_list(segs);
+		while (segs) {
+			nskb = segs->next;
+			segs->next = NULL;
 			qdisc_skb_cb(segs)->pkt_len = segs->len;
 			cobalt_set_enqueue_time(segs, now);
 			get_cobalt_cb(segs)->adjusted_len = cake_overhead(q,
@@ -1820,6 +1916,7 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 			slen += segs->len;
 			q->buffer_used += segs->truesize;
 			b->packets++;
+			segs = nskb;
 		}
 
 		/* stats */
@@ -1837,8 +1934,22 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 		get_cobalt_cb(skb)->adjusted_len = cake_overhead(q, skb);
 		flow_queue_add(flow, skb);
 
-		if (q->ack_filter)
-			ack = cake_ack_filter(q, flow);
+		if (q->ack_filter || q->ack_clfy) {
+			const struct tcphdr *tcph;
+			const struct iphdr *iph;
+			unsigned char _tcph[64];
+			struct ipv6hdr _iph;
+
+			tcph = cake_get_tcphdr(skb, _tcph, sizeof(_tcph));
+			iph = cake_get_iphdr(skb, &_iph);
+			if (q->ack_clfy)
+				cake_ack_clfy(sch, skb, iph, tcph, flow);
+			if (q->ack_filter) {
+				/* ack filter has no effect if traffic bypasses cake */
+				AVM_PKT_INFO(skb)->no_hw = 1;
+				ack = cake_ack_filter(sch, skb, iph, tcph, flow);
+			}
+		}
 
 		if (ack) {
 			b->ack_drops++;
@@ -1912,6 +2023,10 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 
 	/* flowchain */
 	if (!flow->set || flow->set == CAKE_SET_DECAYING) {
+		struct cake_host *srchost = &b->hosts[flow->srchost];
+		struct cake_host *dsthost = &b->hosts[flow->dsthost];
+		u16 host_load = 1;
+
 		if (!flow->set) {
 			list_add_tail(&flow->flowchain, &b->new_flows);
 		} else {
@@ -1921,7 +2036,14 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 		flow->set = CAKE_SET_SPARSE;
 		b->sparse_flow_count++;
 
-		flow->deficit = cake_get_flow_quantum(b, flow, q->flow_mode);
+		if (cake_dsrc(q->flow_mode))
+			host_load = max(host_load, srchost->srchost_refcnt);
+
+		if (cake_ddst(q->flow_mode))
+			host_load = max(host_load, dsthost->dsthost_refcnt);
+
+		flow->deficit = (b->flow_quantum *
+				 quantum_div[host_load]) >> 16;
 	} else if (flow->set == CAKE_SET_SPARSE_WAIT) {
 		/* this flow was empty, accounted as a sparse flow, but actually
 		 * in the bulk rotation.
@@ -1929,9 +2051,6 @@ static s32 cake_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 		flow->set = CAKE_SET_BULK;
 		b->sparse_flow_count--;
 		b->bulk_flow_count++;
-
-		cake_inc_srchost_bulk_flow_count(b, flow, q->flow_mode);
-		cake_inc_dsthost_bulk_flow_count(b, flow, q->flow_mode);
 	}
 
 	if (q->buffer_used > q->buffer_max_used)
@@ -1988,11 +2107,13 @@ static struct sk_buff *cake_dequeue(struct Qdisc *sch)
 {
 	struct cake_sched_data *q = qdisc_priv(sch);
 	struct cake_tin_data *b = &q->tins[q->cur_tin];
+	struct cake_host *srchost, *dsthost;
 	ktime_t now = ktime_get();
 	struct cake_flow *flow;
 	struct list_head *head;
 	bool first_flow = true;
 	struct sk_buff *skb;
+	u16 host_load;
 	u64 delay;
 	u32 len;
 
@@ -2021,7 +2142,7 @@ begin:
 		while (b->tin_deficit < 0 ||
 		       !(b->sparse_flow_count + b->bulk_flow_count)) {
 			if (b->tin_deficit <= 0)
-				b->tin_deficit += b->tin_quantum;
+				b->tin_deficit += b->tin_quantum_band;
 			if (b->sparse_flow_count + b->bulk_flow_count)
 				empty = false;
 
@@ -2092,8 +2213,28 @@ retry:
 	q->cur_flow = flow - b->flows;
 	first_flow = false;
 
+	/* triple isolation (modified DRR++) */
+	srchost = &b->hosts[flow->srchost];
+	dsthost = &b->hosts[flow->dsthost];
+	host_load = 1;
+
+	if (cake_dsrc(q->flow_mode))
+		host_load = max(host_load, srchost->srchost_refcnt);
+
+	if (cake_ddst(q->flow_mode))
+		host_load = max(host_load, dsthost->dsthost_refcnt);
+
+	WARN_ON(host_load > CAKE_QUEUES);
+
 	/* flow isolation (DRR++) */
 	if (flow->deficit <= 0) {
+		/* The shifted prandom_u32() is a way to apply dithering to
+		 * avoid accumulating roundoff errors
+		 */
+		flow->deficit += (b->flow_quantum * quantum_div[host_load] +
+				  (prandom_u32() >> 16)) >> 16;
+		list_move_tail(&flow->flowchain, &b->old_flows);
+
 		/* Keep all flows with deficits out of the sparse and decaying
 		 * rotations.  No non-empty flow can go into the decaying
 		 * rotation, so they can't get deficits
@@ -2102,10 +2243,6 @@ retry:
 			if (flow->head) {
 				b->sparse_flow_count--;
 				b->bulk_flow_count++;
-
-				cake_inc_srchost_bulk_flow_count(b, flow, q->flow_mode);
-				cake_inc_dsthost_bulk_flow_count(b, flow, q->flow_mode);
-
 				flow->set = CAKE_SET_BULK;
 			} else {
 				/* we've moved it to the bulk rotation for
@@ -2115,10 +2252,6 @@ retry:
 				flow->set = CAKE_SET_SPARSE_WAIT;
 			}
 		}
-
-		flow->deficit += cake_get_flow_quantum(b, flow, q->flow_mode);
-		list_move_tail(&flow->flowchain, &b->old_flows);
-
 		goto retry;
 	}
 
@@ -2139,10 +2272,6 @@ retry:
 					       &b->decaying_flows);
 				if (flow->set == CAKE_SET_BULK) {
 					b->bulk_flow_count--;
-
-					cake_dec_srchost_bulk_flow_count(b, flow, q->flow_mode);
-					cake_dec_dsthost_bulk_flow_count(b, flow, q->flow_mode);
-
 					b->decaying_flow_count++;
 				} else if (flow->set == CAKE_SET_SPARSE ||
 					   flow->set == CAKE_SET_SPARSE_WAIT) {
@@ -2156,15 +2285,15 @@ retry:
 				if (flow->set == CAKE_SET_SPARSE ||
 				    flow->set == CAKE_SET_SPARSE_WAIT)
 					b->sparse_flow_count--;
-				else if (flow->set == CAKE_SET_BULK) {
+				else if (flow->set == CAKE_SET_BULK)
 					b->bulk_flow_count--;
-
-					cake_dec_srchost_bulk_flow_count(b, flow, q->flow_mode);
-					cake_dec_dsthost_bulk_flow_count(b, flow, q->flow_mode);
-				} else
+				else
 					b->decaying_flow_count--;
 
 				flow->set = CAKE_SET_NONE;
+				srchost->srchost_refcnt--;
+				dsthost->dsthost_refcnt--;
+				memset(&flow->avm, 0, sizeof(flow->avm));
 			}
 			goto begin;
 		}
@@ -2237,11 +2366,7 @@ retry:
 
 static void cake_reset(struct Qdisc *sch)
 {
-	struct cake_sched_data *q = qdisc_priv(sch);
 	u32 c;
-
-	if (!q->tins)
-		return;
 
 	for (c = 0; c < CAKE_MAX_TINS; c++)
 		cake_clear_tin(sch, c);
@@ -2263,8 +2388,7 @@ static const struct nla_policy cake_policy[TCA_CAKE_MAX + 1] = {
 	[TCA_CAKE_MPU]		 = { .type = NLA_U32 },
 	[TCA_CAKE_INGRESS]	 = { .type = NLA_U32 },
 	[TCA_CAKE_ACK_FILTER]	 = { .type = NLA_U32 },
-	[TCA_CAKE_SPLIT_GSO]	 = { .type = NLA_U32 },
-	[TCA_CAKE_FWMARK]	 = { .type = NLA_U32 },
+	[TCA_CAKE_ACK_CLFY_PARAMS] = {.len = sizeof(struct tc_cake_qopt)},
 };
 
 static void cake_set_rate(struct cake_tin_data *b, u64 rate, u32 mtu,
@@ -2320,7 +2444,8 @@ static int cake_config_besteffort(struct Qdisc *sch)
 
 	cake_set_rate(b, rate, mtu,
 		      us_to_ns(q->target), us_to_ns(q->interval));
-	b->tin_quantum = 65535;
+	b->tin_quantum_band = 65535;
+	b->tin_quantum_prio = 65535;
 
 	return 0;
 }
@@ -2331,7 +2456,8 @@ static int cake_config_precedence(struct Qdisc *sch)
 	struct cake_sched_data *q = qdisc_priv(sch);
 	u32 mtu = psched_mtu(qdisc_dev(sch));
 	u64 rate = q->rate_bps;
-	u32 quantum = 256;
+	u32 quantum1 = 256;
+	u32 quantum2 = 256;
 	u32 i;
 
 	q->tin_cnt = 8;
@@ -2344,14 +2470,18 @@ static int cake_config_precedence(struct Qdisc *sch)
 		cake_set_rate(b, rate, mtu, us_to_ns(q->target),
 			      us_to_ns(q->interval));
 
-		b->tin_quantum = max_t(u16, 1U, quantum);
+		b->tin_quantum_prio = max_t(u16, 1U, quantum1);
+		b->tin_quantum_band = max_t(u16, 1U, quantum2);
 
 		/* calculate next class's parameters */
 		rate  *= 7;
 		rate >>= 3;
 
-		quantum  *= 7;
-		quantum >>= 3;
+		quantum1  *= 3;
+		quantum1 >>= 1;
+
+		quantum2  *= 7;
+		quantum2 >>= 3;
 	}
 
 	return 0;
@@ -2359,7 +2489,7 @@ static int cake_config_precedence(struct Qdisc *sch)
 
 /*	List of known Diffserv codepoints:
  *
- *	Least Effort (CS1, LE)
+ *	Least Effort (CS1)
  *	Best Effort (CS0)
  *	Max Reliability & LLT "Lo" (TOS1)
  *	Max Throughput (TOS2)
@@ -2381,7 +2511,7 @@ static int cake_config_precedence(struct Qdisc *sch)
  *	Total 25 codepoints.
  */
 
-/*	List of traffic classes in RFC 4594, updated by RFC 8622:
+/*	List of traffic classes in RFC 4594:
  *		(roughly descending order of contended priority)
  *		(roughly ascending order of uncontended throughput)
  *
@@ -2396,7 +2526,7 @@ static int cake_config_precedence(struct Qdisc *sch)
  *	Ops, Admin, Management (CS2,TOS1) - eg. ssh
  *	Standard Service (CS0 & unrecognised codepoints)
  *	High Throughput Data (AF1x,TOS2)  - eg. web traffic
- *	Low Priority Data (CS1,LE)        - eg. BitTorrent
+ *	Low Priority Data (CS1)           - eg. BitTorrent
 
  *	Total 12 traffic classes.
  */
@@ -2412,7 +2542,7 @@ static int cake_config_diffserv8(struct Qdisc *sch)
  *		Video Streaming          (AF4x, AF3x, CS3)
  *		Bog Standard             (CS0 etc.)
  *		High Throughput          (AF1x, TOS2)
- *		Background Traffic       (CS1, LE)
+ *		Background Traffic       (CS1)
  *
  *		Total 8 traffic classes.
  */
@@ -2420,7 +2550,8 @@ static int cake_config_diffserv8(struct Qdisc *sch)
 	struct cake_sched_data *q = qdisc_priv(sch);
 	u32 mtu = psched_mtu(qdisc_dev(sch));
 	u64 rate = q->rate_bps;
-	u32 quantum = 256;
+	u32 quantum1 = 256;
+	u32 quantum2 = 256;
 	u32 i;
 
 	q->tin_cnt = 8;
@@ -2436,14 +2567,18 @@ static int cake_config_diffserv8(struct Qdisc *sch)
 		cake_set_rate(b, rate, mtu, us_to_ns(q->target),
 			      us_to_ns(q->interval));
 
-		b->tin_quantum = max_t(u16, 1U, quantum);
+		b->tin_quantum_prio = max_t(u16, 1U, quantum1);
+		b->tin_quantum_band = max_t(u16, 1U, quantum2);
 
 		/* calculate next class's parameters */
 		rate  *= 7;
 		rate >>= 3;
 
-		quantum  *= 7;
-		quantum >>= 3;
+		quantum1  *= 3;
+		quantum1 >>= 1;
+
+		quantum2  *= 7;
+		quantum2 >>= 3;
 	}
 
 	return 0;
@@ -2456,7 +2591,7 @@ static int cake_config_diffserv4(struct Qdisc *sch)
  *	    Latency Sensitive  (CS7, CS6, EF, VA, CS5, CS4)
  *	    Streaming Media    (AF4x, AF3x, CS3, AF2x, TOS4, CS2, TOS1)
  *	    Best Effort        (CS0, AF1x, TOS2, and those not specified)
- *	    Background Traffic (CS1, LE)
+ *	    Background Traffic (CS1)
  *
  *		Total 4 traffic classes.
  */
@@ -2482,11 +2617,17 @@ static int cake_config_diffserv4(struct Qdisc *sch)
 	cake_set_rate(&q->tins[3], rate >> 2, mtu,
 		      us_to_ns(q->target), us_to_ns(q->interval));
 
+	/* priority weights */
+	q->tins[0].tin_quantum_prio = quantum;
+	q->tins[1].tin_quantum_prio = quantum >> 4;
+	q->tins[2].tin_quantum_prio = quantum << 2;
+	q->tins[3].tin_quantum_prio = quantum << 4;
+
 	/* bandwidth-sharing weights */
-	q->tins[0].tin_quantum = quantum;
-	q->tins[1].tin_quantum = quantum >> 4;
-	q->tins[2].tin_quantum = quantum >> 1;
-	q->tins[3].tin_quantum = quantum >> 2;
+	q->tins[0].tin_quantum_band = quantum;
+	q->tins[1].tin_quantum_band = quantum >> 4;
+	q->tins[2].tin_quantum_band = quantum >> 1;
+	q->tins[3].tin_quantum_band = quantum >> 2;
 
 	return 0;
 }
@@ -2494,7 +2635,7 @@ static int cake_config_diffserv4(struct Qdisc *sch)
 static int cake_config_diffserv3(struct Qdisc *sch)
 {
 /*  Simplified Diffserv structure with 3 tins.
- *		Low Priority		(CS1, LE)
+ *		Low Priority		(CS1)
  *		Best Effort
  *		Latency Sensitive	(TOS4, VA, EF, CS6, CS7)
  */
@@ -2517,10 +2658,15 @@ static int cake_config_diffserv3(struct Qdisc *sch)
 	cake_set_rate(&q->tins[2], rate >> 2, mtu,
 		      us_to_ns(q->target), us_to_ns(q->interval));
 
+	/* priority weights */
+	q->tins[0].tin_quantum_prio = quantum;
+	q->tins[1].tin_quantum_prio = quantum >> 4;
+	q->tins[2].tin_quantum_prio = quantum << 4;
+
 	/* bandwidth-sharing weights */
-	q->tins[0].tin_quantum = quantum;
-	q->tins[1].tin_quantum = quantum >> 4;
-	q->tins[2].tin_quantum = quantum >> 2;
+	q->tins[0].tin_quantum_band = quantum;
+	q->tins[1].tin_quantum_band = quantum >> 4;
+	q->tins[2].tin_quantum_band = quantum >> 2;
 
 	return 0;
 }
@@ -2585,12 +2731,12 @@ static int cake_change(struct Qdisc *sch, struct nlattr *opt,
 	struct cake_sched_data *q = qdisc_priv(sch);
 	struct nlattr *tb[TCA_CAKE_MAX + 1];
 	int err;
+	struct tc_cake_qopt *qopt;
 
 	if (!opt)
 		return -EINVAL;
 
-	err = nla_parse_nested_deprecated(tb, TCA_CAKE_MAX, opt, cake_policy,
-					  extack);
+	err = nla_parse_nested(tb, TCA_CAKE_MAX, opt, cake_policy, extack);
 	if (err < 0)
 		return err;
 
@@ -2680,6 +2826,20 @@ static int cake_change(struct Qdisc *sch, struct nlattr *opt,
 	if (tb[TCA_CAKE_ACK_FILTER])
 		q->ack_filter = nla_get_u32(tb[TCA_CAKE_ACK_FILTER]);
 
+	if (tb[TCA_CAKE_ACK_CLFY_PARAMS]) {
+		qopt = nla_data(tb[TCA_CAKE_ACK_CLFY_PARAMS]);
+		if (qopt->ack_clfy > 0) {
+			q->ack_clfy = 1;
+			q->ack_thresh = qopt->ack_thresh;
+			q->ack_clfy_pkts = qopt->ack_clfy_pkts;
+			memcpy(&q->ack_priomap, qopt->priomap, sizeof(qopt->priomap));
+		} else {
+			q->ack_clfy = 0;
+			q->ack_thresh = 0;
+			q->ack_clfy_pkts = 0;
+		}
+	}
+
 	if (tb[TCA_CAKE_MEMORY])
 		q->buffer_config_limit = nla_get_u32(tb[TCA_CAKE_MEMORY]);
 
@@ -2688,11 +2848,6 @@ static int cake_change(struct Qdisc *sch, struct nlattr *opt,
 			q->rate_flags |= CAKE_FLAG_SPLIT_GSO;
 		else
 			q->rate_flags &= ~CAKE_FLAG_SPLIT_GSO;
-	}
-
-	if (tb[TCA_CAKE_FWMARK]) {
-		q->fwmark_mask = nla_get_u32(tb[TCA_CAKE_FWMARK]);
-		q->fwmark_shft = q->fwmark_mask ? __ffs(q->fwmark_mask) : 0;
 	}
 
 	if (q->tins) {
@@ -2753,7 +2908,7 @@ static int cake_init(struct Qdisc *sch, struct nlattr *opt,
 	q->tins = kvcalloc(CAKE_MAX_TINS, sizeof(struct cake_tin_data),
 			   GFP_KERNEL);
 	if (!q->tins)
-		return -ENOMEM;
+		goto nomem;
 
 	for (i = 0; i < CAKE_MAX_TINS; i++) {
 		struct cake_tin_data *b = q->tins + i;
@@ -2783,14 +2938,23 @@ static int cake_init(struct Qdisc *sch, struct nlattr *opt,
 	q->min_netlen = ~0;
 	q->min_adjlen = ~0;
 	return 0;
+
+nomem:
+	cake_destroy(sch);
+	return -ENOMEM;
 }
 
 static int cake_dump(struct Qdisc *sch, struct sk_buff *skb)
 {
 	struct cake_sched_data *q = qdisc_priv(sch);
 	struct nlattr *opts;
+	struct tc_cake_qopt qopt = { .ack_clfy      = q->ack_clfy,
+				     .ack_thresh    = q->ack_thresh,
+				     .ack_clfy_pkts = q->ack_clfy_pkts };
 
-	opts = nla_nest_start_noflag(skb, TCA_OPTIONS);
+	memcpy(&qopt.priomap, q->ack_priomap, sizeof(qopt.priomap));
+
+	opts = nla_nest_start(skb, TCA_OPTIONS);
 	if (!opts)
 		goto nla_put_failure;
 
@@ -2822,6 +2986,9 @@ static int cake_dump(struct Qdisc *sch, struct sk_buff *skb)
 	if (nla_put_u32(skb, TCA_CAKE_ACK_FILTER, q->ack_filter))
 		goto nla_put_failure;
 
+	if (nla_put(skb, TCA_CAKE_ACK_CLFY_PARAMS, sizeof(struct tc_cake_qopt), &qopt))
+		goto nla_put_failure;
+
 	if (nla_put_u32(skb, TCA_CAKE_NAT,
 			!!(q->flow_mode & CAKE_FLOW_NAT_FLAG)))
 		goto nla_put_failure;
@@ -2850,9 +3017,6 @@ static int cake_dump(struct Qdisc *sch, struct sk_buff *skb)
 			!!(q->rate_flags & CAKE_FLAG_SPLIT_GSO)))
 		goto nla_put_failure;
 
-	if (nla_put_u32(skb, TCA_CAKE_FWMARK, q->fwmark_mask))
-		goto nla_put_failure;
-
 	return nla_nest_end(skb, opts);
 
 nla_put_failure:
@@ -2861,7 +3025,7 @@ nla_put_failure:
 
 static int cake_dump_stats(struct Qdisc *sch, struct gnet_dump *d)
 {
-	struct nlattr *stats = nla_nest_start_noflag(d->skb, TCA_STATS_APP);
+	struct nlattr *stats = nla_nest_start(d->skb, TCA_STATS_APP);
 	struct cake_sched_data *q = qdisc_priv(sch);
 	struct nlattr *tstats, *ts;
 	int i;
@@ -2891,7 +3055,7 @@ static int cake_dump_stats(struct Qdisc *sch, struct gnet_dump *d)
 #undef PUT_STAT_U32
 #undef PUT_STAT_U64
 
-	tstats = nla_nest_start_noflag(d->skb, TCA_CAKE_STATS_TIN_STATS);
+	tstats = nla_nest_start(d->skb, TCA_CAKE_STATS_TIN_STATS);
 	if (!tstats)
 		goto nla_put_failure;
 
@@ -2908,7 +3072,7 @@ static int cake_dump_stats(struct Qdisc *sch, struct gnet_dump *d)
 	for (i = 0; i < q->tin_cnt; i++) {
 		struct cake_tin_data *b = &q->tins[q->tin_order[i]];
 
-		ts = nla_nest_start_noflag(d->skb, i + 1);
+		ts = nla_nest_start(d->skb, i + 1);
 		if (!ts)
 			goto nla_put_failure;
 
@@ -3028,7 +3192,7 @@ static int cake_dump_class_stats(struct Qdisc *sch, unsigned long cl,
 	if (flow) {
 		ktime_t now = ktime_get();
 
-		stats = nla_nest_start_noflag(d->skb, TCA_STATS_APP);
+		stats = nla_nest_start(d->skb, TCA_STATS_APP);
 		if (!stats)
 			return -1;
 

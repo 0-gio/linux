@@ -18,12 +18,8 @@
 #include <net/protocol.h>
 #include <net/netfilter/nf_queue.h>
 #include <net/dst.h>
-#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
-#include <linux/ti_hil.h>
-#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR*/
-#include "nf_internals.h"
 
-static const struct nf_queue_handler __rcu *nf_queue_handler;
+#include "nf_internals.h"
 
 /*
  * Hook for nfnetlink_queue to register its queue handler.
@@ -33,86 +29,72 @@ static const struct nf_queue_handler __rcu *nf_queue_handler;
  * receives, no matter what.
  */
 
-void nf_register_queue_handler(const struct nf_queue_handler *qh)
+/* return EBUSY when somebody else is registered, return EEXIST if the
+ * same handler is registered, return 0 in case of success. */
+void nf_register_queue_handler(struct net *net, const struct nf_queue_handler *qh)
 {
 	/* should never happen, we only have one queueing backend in kernel */
-	WARN_ON(rcu_access_pointer(nf_queue_handler));
-	rcu_assign_pointer(nf_queue_handler, qh);
+	WARN_ON(rcu_access_pointer(net->nf.queue_handler));
+	rcu_assign_pointer(net->nf.queue_handler, qh);
 }
 EXPORT_SYMBOL(nf_register_queue_handler);
 
 /* The caller must flush their queue before this */
-void nf_unregister_queue_handler(void)
+void nf_unregister_queue_handler(struct net *net)
 {
-	RCU_INIT_POINTER(nf_queue_handler, NULL);
+	RCU_INIT_POINTER(net->nf.queue_handler, NULL);
 }
 EXPORT_SYMBOL(nf_unregister_queue_handler);
 
-static void nf_queue_sock_put(struct sock *sk)
-{
-#ifdef CONFIG_INET
-	sock_gen_put(sk);
-#else
-	sock_put(sk);
-#endif
-}
-
-static void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
+void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 {
 	struct nf_hook_state *state = &entry->state;
 
 	/* Release those devices we held, or Alexey will kill me. */
-	dev_put(state->in);
-	dev_put(state->out);
+	if (state->in)
+		dev_put(state->in);
+	if (state->out)
+		dev_put(state->out);
 	if (state->sk)
-		nf_queue_sock_put(state->sk);
-
+		sock_put(state->sk);
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
-	dev_put(entry->physin);
-	dev_put(entry->physout);
-#endif
-}
+	if (entry->skb->nf_bridge) {
+		struct net_device *physdev;
 
-void nf_queue_entry_free(struct nf_queue_entry *entry)
-{
-	nf_queue_entry_release_refs(entry);
-	kfree(entry);
-}
-EXPORT_SYMBOL_GPL(nf_queue_entry_free);
-
-static void __nf_queue_entry_init_physdevs(struct nf_queue_entry *entry)
-{
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
-	const struct sk_buff *skb = entry->skb;
-	struct nf_bridge_info *nf_bridge;
-
-	nf_bridge = nf_bridge_info_get(skb);
-	if (nf_bridge) {
-		entry->physin = nf_bridge_get_physindev(skb);
-		entry->physout = nf_bridge_get_physoutdev(skb);
-	} else {
-		entry->physin = NULL;
-		entry->physout = NULL;
+		physdev = nf_bridge_get_physindev(entry->skb);
+		if (physdev)
+			dev_put(physdev);
+		physdev = nf_bridge_get_physoutdev(entry->skb);
+		if (physdev)
+			dev_put(physdev);
 	}
 #endif
 }
+EXPORT_SYMBOL_GPL(nf_queue_entry_release_refs);
 
 /* Bump dev refs so they don't vanish while packet is out */
-bool nf_queue_entry_get_refs(struct nf_queue_entry *entry)
+void nf_queue_entry_get_refs(struct nf_queue_entry *entry)
 {
 	struct nf_hook_state *state = &entry->state;
 
-	if (state->sk && !refcount_inc_not_zero(&state->sk->sk_refcnt))
-		return false;
-
-	dev_hold(state->in);
-	dev_hold(state->out);
-
+	if (state->in)
+		dev_hold(state->in);
+	if (state->out)
+		dev_hold(state->out);
+	if (state->sk)
+		sock_hold(state->sk);
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
-	dev_hold(entry->physin);
-	dev_hold(entry->physout);
+	if (entry->skb->nf_bridge) {
+		struct net_device *physdev;
+
+		physdev = nf_bridge_get_physindev(entry->skb);
+		if (physdev)
+			dev_hold(physdev);
+		physdev = nf_bridge_get_physoutdev(entry->skb);
+		if (physdev)
+			dev_hold(physdev);
+	}
 #endif
-	return true;
 }
 EXPORT_SYMBOL_GPL(nf_queue_entry_get_refs);
 
@@ -121,7 +103,7 @@ void nf_queue_nf_hook_drop(struct net *net)
 	const struct nf_queue_handler *qh;
 
 	rcu_read_lock();
-	qh = rcu_dereference(nf_queue_handler);
+	qh = rcu_dereference(net->nf.queue_handler);
 	if (qh)
 		qh->nf_hook_drop(net);
 	rcu_read_unlock();
@@ -158,17 +140,27 @@ static void nf_ip6_saveroute(const struct sk_buff *skb,
 }
 
 static int __nf_queue(struct sk_buff *skb, const struct nf_hook_state *state,
+		      const struct nf_hook_entries *entries,
 		      unsigned int index, unsigned int queuenum)
 {
+	int status = -ENOENT;
 	struct nf_queue_entry *entry = NULL;
 	const struct nf_queue_handler *qh;
+	struct net *net = state->net;
 	unsigned int route_key_size;
-	int status;
+
+#if defined(CONFIG_BCM_KF_SGS) && defined(CONFIG_BCM_SGS)
+	/* Return if packet is already queued by SGS */
+	if (skbuff_bcm_ext_q_entry_get(skb))
+		return 0;
+#endif
 
 	/* QUEUE == DROP if no one is waiting, to be safe. */
-	qh = rcu_dereference(nf_queue_handler);
-	if (!qh)
-		return -ESRCH;
+	qh = rcu_dereference(net->nf.queue_handler);
+	if (!qh) {
+		status = -ESRCH;
+		goto err;
+	}
 
 	switch (state->pf) {
 	case AF_INET:
@@ -182,25 +174,15 @@ static int __nf_queue(struct sk_buff *skb, const struct nf_hook_state *state,
 		break;
 	}
 
-	if (skb_sk_is_prefetched(skb)) {
-		struct sock *sk = skb->sk;
-
-		if (!sk_is_refcounted(sk)) {
-			if (!refcount_inc_not_zero(&sk->sk_refcnt))
-				return -ENOTCONN;
-
-			/* drop refcount on skb_orphan */
-			skb->destructor = sock_edemux;
-		}
+	entry = kmalloc(sizeof(*entry) + route_key_size, GFP_ATOMIC);
+	if (!entry) {
+		status = -ENOMEM;
+		goto err;
 	}
 
-	entry = kmalloc(sizeof(*entry) + route_key_size, GFP_ATOMIC);
-	if (!entry)
-		return -ENOMEM;
-
 	if (skb_dst(skb) && !skb_dst_force(skb)) {
-		kfree(entry);
-		return -ENETDOWN;
+		status = -ENETDOWN;
+		goto err;
 	}
 
 	*entry = (struct nf_queue_entry) {
@@ -210,12 +192,7 @@ static int __nf_queue(struct sk_buff *skb, const struct nf_hook_state *state,
 		.size	= sizeof(*entry) + route_key_size,
 	};
 
-	__nf_queue_entry_init_physdevs(entry);
-
-	if (!nf_queue_entry_get_refs(entry)) {
-		kfree(entry);
-		return -ENOTCONN;
-	}
+	nf_queue_entry_get_refs(entry);
 
 	switch (entry->state.pf) {
 	case AF_INET:
@@ -227,21 +204,27 @@ static int __nf_queue(struct sk_buff *skb, const struct nf_hook_state *state,
 	}
 
 	status = qh->outfn(entry, queuenum);
+
 	if (status < 0) {
-		nf_queue_entry_free(entry);
-		return status;
+		nf_queue_entry_release_refs(entry);
+		goto err;
 	}
 
 	return 0;
+
+err:
+	kfree(entry);
+	return status;
 }
 
 /* Packets leaving via this function must come back through nf_reinject(). */
 int nf_queue(struct sk_buff *skb, struct nf_hook_state *state,
-	     unsigned int index, unsigned int verdict)
+	     const struct nf_hook_entries *entries, unsigned int index,
+	     unsigned int verdict)
 {
 	int ret;
 
-	ret = __nf_queue(skb, state, index, verdict >> NF_VERDICT_QBITS);
+	ret = __nf_queue(skb, state, entries, index, verdict >> NF_VERDICT_QBITS);
 	if (ret < 0) {
 		if (ret == -ESRCH &&
 		    (verdict & NF_VERDICT_FLAG_QUEUE_BYPASS))
@@ -251,7 +234,6 @@ int nf_queue(struct sk_buff *skb, struct nf_hook_state *state,
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(nf_queue);
 
 static unsigned int nf_iterate(struct sk_buff *skb,
 			       struct nf_hook_state *state,
@@ -313,10 +295,12 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 
 	hooks = nf_hook_entries_head(net, pf, entry->state.hook);
 
+	nf_queue_entry_release_refs(entry);
+
 	i = entry->hook_index;
 	if (WARN_ON_ONCE(!hooks || i >= hooks->num_hook_entries)) {
 		kfree_skb(skb);
-		nf_queue_entry_free(entry);
+		kfree(entry);
 		return;
 	}
 
@@ -345,48 +329,16 @@ next_hook:
 		local_bh_enable();
 		break;
 	case NF_QUEUE:
-		err = nf_queue(skb, &entry->state, i, verdict);
+		err = nf_queue(skb, &entry->state, hooks, i, verdict);
 		if (err == 1)
 			goto next_hook;
 		break;
 	case NF_STOLEN:
 		break;
 	default:
-#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
-                {
-			int skip_pp_discard=0;
-			struct ethhdr* ptr_ethhdr = NULL;
-
-#define MAC_ISMULTICAST( pa, hw )    ( ((pa)->hw[0] & 0x01)  )
-#define MAC_ISBROADCAST( pa, hw ) ( ~0xFF ==( (~(pa)->hw[0]) | \
-                                              (~(pa)->hw[1]) | \
-                                              (~(pa)->hw[2]) | \
-                                              (~(pa)->hw[3]) | \
-                                              (~(pa)->hw[4]) | \
-                                              (~(pa)->hw[5]) ))
-
-			ptr_ethhdr = eth_hdr(skb);
-
-			if (  ptr_ethhdr)
-			{
-				/* Check if the package is the multicast type, but not a broadcast */
-				if (  ( ! (MAC_ISBROADCAST (ptr_ethhdr, h_dest)) )  &&
-					  (   MAC_ISMULTICAST (ptr_ethhdr, h_dest))  )
-				{
-					skip_pp_discard=1;
-					printk(KERN_DEBUG "NF_DROP :Multicast pkg, Do not create PP drop session\n" );
-				}
-			}
-
-			if ( ! skip_pp_discard )
-			{
-				ti_hil_pp_event (TI_CT_NETFILTER_DISCARD_PKT, (void *)skb);
-			}
-		}
-#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR*/
 		kfree_skb(skb);
 	}
 
-	nf_queue_entry_free(entry);
+	kfree(entry);
 }
 EXPORT_SYMBOL(nf_reinject);

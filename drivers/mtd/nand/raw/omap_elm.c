@@ -1,8 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Error Location Module
  *
- * Copyright (C) 2012 Texas Instruments Incorporated - https://www.ti.com/
+ * Copyright (C) 2012 Texas Instruments Incorporated - http://www.ti.com/
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
  */
 
 #define DRIVER_NAME	"omap-elm"
@@ -96,9 +106,6 @@ static u32 elm_read_reg(struct elm_info *info, int offset)
  * elm_config - Configure ELM module
  * @dev:	ELM device
  * @bch_type:	Type of BCH ecc
- * @ecc_steps:	ECC steps to assign to config
- * @ecc_step_size:	ECC step size to assign to config
- * @ecc_syndrome_size:	ECC syndrome size to assign to config
  */
 int elm_config(struct device *dev, enum bch_ecc bch_type,
 	int ecc_steps, int ecc_step_size, int ecc_syndrome_size)
@@ -116,7 +123,7 @@ int elm_config(struct device *dev, enum bch_ecc bch_type,
 		return -EINVAL;
 	}
 	/* ELM support 8 error syndrome process */
-	if (ecc_steps > ERROR_VECTOR_MAX && ecc_steps % ERROR_VECTOR_MAX) {
+	if (ecc_steps > ERROR_VECTOR_MAX) {
 		dev_err(dev, "unsupported config ecc-step=%d\n", ecc_steps);
 		return -EINVAL;
 	}
@@ -177,17 +184,17 @@ static void elm_load_syndrome(struct elm_info *info,
 			switch (info->bch_type) {
 			case BCH8_ECC:
 				/* syndrome fragment 0 = ecc[9-12B] */
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[9]);
+				val = cpu_to_be32(*(u32 *) &ecc[9]);
 				elm_write_reg(info, offset, val);
 
 				/* syndrome fragment 1 = ecc[5-8B] */
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[5]);
+				val = cpu_to_be32(*(u32 *) &ecc[5]);
 				elm_write_reg(info, offset, val);
 
 				/* syndrome fragment 2 = ecc[1-4B] */
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[1]);
+				val = cpu_to_be32(*(u32 *) &ecc[1]);
 				elm_write_reg(info, offset, val);
 
 				/* syndrome fragment 3 = ecc[0B] */
@@ -197,35 +204,35 @@ static void elm_load_syndrome(struct elm_info *info,
 				break;
 			case BCH4_ECC:
 				/* syndrome fragment 0 = ecc[20-52b] bits */
-				val = ((__force u32)cpu_to_be32(*(u32 *)&ecc[3]) >> 4) |
+				val = (cpu_to_be32(*(u32 *) &ecc[3]) >> 4) |
 					((ecc[2] & 0xf) << 28);
 				elm_write_reg(info, offset, val);
 
 				/* syndrome fragment 1 = ecc[0-20b] bits */
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[0]) >> 12;
+				val = cpu_to_be32(*(u32 *) &ecc[0]) >> 12;
 				elm_write_reg(info, offset, val);
 				break;
 			case BCH16_ECC:
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[22]);
+				val = cpu_to_be32(*(u32 *) &ecc[22]);
 				elm_write_reg(info, offset, val);
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[18]);
+				val = cpu_to_be32(*(u32 *) &ecc[18]);
 				elm_write_reg(info, offset, val);
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[14]);
+				val = cpu_to_be32(*(u32 *) &ecc[14]);
 				elm_write_reg(info, offset, val);
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[10]);
+				val = cpu_to_be32(*(u32 *) &ecc[10]);
 				elm_write_reg(info, offset, val);
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[6]);
+				val = cpu_to_be32(*(u32 *) &ecc[6]);
 				elm_write_reg(info, offset, val);
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[2]);
+				val = cpu_to_be32(*(u32 *) &ecc[2]);
 				elm_write_reg(info, offset, val);
 				offset += 4;
-				val = (__force u32)cpu_to_be32(*(u32 *)&ecc[0]) >> 16;
+				val = cpu_to_be32(*(u32 *) &ecc[0]) >> 16;
 				elm_write_reg(info, offset, val);
 				break;
 			default:
@@ -435,7 +442,7 @@ static int elm_remove(struct platform_device *pdev)
 }
 
 #ifdef CONFIG_PM_SLEEP
-/*
+/**
  * elm_context_save
  * saves ELM configurations to preserve them across Hardware powered-down
  */
@@ -459,13 +466,11 @@ static int elm_context_save(struct elm_info *info)
 					ELM_SYNDROME_FRAGMENT_5 + offset);
 			regs->elm_syndrome_fragment_4[i] = elm_read_reg(info,
 					ELM_SYNDROME_FRAGMENT_4 + offset);
-			fallthrough;
 		case BCH8_ECC:
 			regs->elm_syndrome_fragment_3[i] = elm_read_reg(info,
 					ELM_SYNDROME_FRAGMENT_3 + offset);
 			regs->elm_syndrome_fragment_2[i] = elm_read_reg(info,
 					ELM_SYNDROME_FRAGMENT_2 + offset);
-			fallthrough;
 		case BCH4_ECC:
 			regs->elm_syndrome_fragment_1[i] = elm_read_reg(info,
 					ELM_SYNDROME_FRAGMENT_1 + offset);
@@ -483,7 +488,7 @@ static int elm_context_save(struct elm_info *info)
 	return 0;
 }
 
-/*
+/**
  * elm_context_restore
  * writes configurations saved duing power-down back into ELM registers
  */
@@ -507,13 +512,11 @@ static int elm_context_restore(struct elm_info *info)
 					regs->elm_syndrome_fragment_5[i]);
 			elm_write_reg(info, ELM_SYNDROME_FRAGMENT_4 + offset,
 					regs->elm_syndrome_fragment_4[i]);
-			fallthrough;
 		case BCH8_ECC:
 			elm_write_reg(info, ELM_SYNDROME_FRAGMENT_3 + offset,
 					regs->elm_syndrome_fragment_3[i]);
 			elm_write_reg(info, ELM_SYNDROME_FRAGMENT_2 + offset,
 					regs->elm_syndrome_fragment_2[i]);
-			fallthrough;
 		case BCH4_ECC:
 			elm_write_reg(info, ELM_SYNDROME_FRAGMENT_1 + offset,
 					regs->elm_syndrome_fragment_1[i]);
