@@ -31,7 +31,6 @@
 #include <linux/ucs2_string.h>
 #include <linux/memblock.h>
 #include <linux/security.h>
-#include <linux/env.h> /* AVM prom env */
 
 #include <asm/early_ioremap.h>
 
@@ -419,8 +418,6 @@ static int __init efisubsys_init(void)
 
 	if (efi_enabled(EFI_DBG) && efi_enabled(EFI_PRESERVE_BS_REGIONS))
 		efi_debugfs_init();
-
-	avm_prom_env_init();
 
 	return 0;
 

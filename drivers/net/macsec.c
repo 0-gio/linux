@@ -28,7 +28,16 @@
 #include <linux/if_arp.h>
 
 #include <uapi/linux/if_macsec.h>
-#include <net/macsec.h>
+
+#define pn_same_half(pn1, pn2) (!(((pn1) >> 31) ^ ((pn2) >> 31)))
+
+struct gcm_iv_xpn {
+	union {
+		u8 short_secure_channel_id[4];
+		ssci_t ssci;
+	};
+	__be64 pn;
+} __packed;
 
 static struct macsec_rxh_data *macsec_data_rcu(const struct net_device *dev)
 {
@@ -995,13 +1004,14 @@ static enum rx_handler_result handle_not_macsec(struct sk_buff *skb)
 #ifdef CONFIG_MACSEC_HW_OFFLOAD
 		if (macsec->hw_offload == false) {
 #endif
+
 			u64_stats_update_begin(&secy_stats->syncp);
 			secy_stats->stats.InPktsUntagged++;
 			u64_stats_update_end(&secy_stats->syncp);
+		}
 #ifdef CONFIG_MACSEC_HW_OFFLOAD
 		}
 #endif
-		}
 	}
 
 out:
@@ -1032,21 +1042,6 @@ static rx_handler_result_t macsec_handle_frame(struct sk_buff **pskb)
 		goto drop_direct;
 
 	hdr = macsec_ethhdr(skb);
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	if (macsec_priv(dev)->hw_offload) {
-		if (hdr->eth.h_proto != htons(ETH_P_PAE)) {
-			handle_not_macsec(skb);
-
-			kfree_skb(skb);
-			*pskb = NULL;
-			return RX_HANDLER_CONSUMED;
-		}
-
-		/* Deliver to the uncontrolled port the authentication packets */
-		return RX_HANDLER_PASS;
-	}
-#endif
-
 	if (hdr->eth.h_proto != htons(ETH_P_MACSEC))
 		return handle_not_macsec(skb);
 
@@ -1062,6 +1057,21 @@ static rx_handler_result_t macsec_handle_frame(struct sk_buff **pskb)
 	}
 
 	hdr = macsec_ethhdr(skb);
+
+#ifdef CONFIG_MACSEC_HW_OFFLOAD
+	if (macsec_priv(dev)->hw_offload) {
+		if (hdr->eth.h_proto != htons(ETH_P_PAE)) {
+			handle_not_macsec(skb);
+
+			kfree_skb(skb);
+			*pskb = NULL;
+			return RX_HANDLER_CONSUMED;
+		}
+
+		/* Deliver to the uncontrolled port the authentication packets */
+		return RX_HANDLER_PASS;
+	}
+#endif
 
 	/* Frames with a SecTAG that has the TCI E bit set but the C
 	 * bit clear are discarded, as this reserved encoding is used
@@ -1718,16 +1728,6 @@ static int macsec_add_rxsa(struct sk_buff *skb, struct genl_info *info)
 		return -EINVAL;
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->add_rxsa) {
-		if (macsec_hw_drv->add_rxsa(dev, secy, tb_rxsc, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
-
 	pn_len = secy->xpn ? MACSEC_XPN_PN_LEN : MACSEC_DEFAULT_PN_LEN;
 	if (tb_sa[MACSEC_SA_ATTR_PN] &&
 	    nla_len(tb_sa[MACSEC_SA_ATTR_PN]) != pn_len) {
@@ -1751,6 +1751,16 @@ static int macsec_add_rxsa(struct sk_buff *skb, struct genl_info *info)
 			return -EINVAL;
 		}
 	}
+
+#ifdef CONFIG_MACSEC_HW_OFFLOAD
+	/* HW driver notification */
+	if (macsec_hw_drv && macsec_hw_drv->add_rxsa) {
+		if (macsec_hw_drv->add_rxsa(dev, secy, tb_rxsc, tb_sa)) {
+			rtnl_unlock();
+			return -EIO;
+		}
+	}
+#endif
 
 	rx_sa = rtnl_dereference(rx_sc->sa[assoc_num]);
 	if (rx_sa) {
@@ -1843,6 +1853,9 @@ static int macsec_add_rxsc(struct sk_buff *skb, struct genl_info *info)
 	struct net_device *dev;
 	sci_t sci = MACSEC_UNDEF_SCI;
 	struct nlattr **attrs = info->attrs;
+//#ifdef CONFIG_MACSEC_HW_OFFLOAD
+//	struct macsec_secy *secy;
+//#endif
 	struct macsec_rx_sc *rx_sc;
 	struct nlattr *tb_rxsc[MACSEC_RXSC_ATTR_MAX + 1];
 	struct macsec_secy *secy;
@@ -1865,8 +1878,9 @@ static int macsec_add_rxsc(struct sk_buff *skb, struct genl_info *info)
 		return PTR_ERR(dev);
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
 	secy = &macsec_priv(dev)->secy;
+
+#ifdef CONFIG_MACSEC_HW_OFFLOAD
 	/* HW driver notification */
 	if (macsec_hw_drv && macsec_hw_drv->add_rxsc) {
 		if (macsec_hw_drv->add_rxsc(dev, secy, tb_rxsc)) {
@@ -1982,16 +1996,6 @@ static int macsec_add_txsa(struct sk_buff *skb, struct genl_info *info)
 		return -EINVAL;
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->add_txsa) {
-		if (macsec_hw_drv->add_txsa(dev, secy, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
-
 	pn_len = secy->xpn ? MACSEC_XPN_PN_LEN : MACSEC_DEFAULT_PN_LEN;
 	if (nla_len(tb_sa[MACSEC_SA_ATTR_PN]) != pn_len) {
 		pr_notice("macsec: nl: add_txsa: bad pn length: %d != %d\n",
@@ -2014,6 +2018,16 @@ static int macsec_add_txsa(struct sk_buff *skb, struct genl_info *info)
 			return -EINVAL;
 		}
 	}
+
+#ifdef CONFIG_MACSEC_HW_OFFLOAD
+	/* HW driver notification */
+	if (macsec_hw_drv && macsec_hw_drv->add_txsa) {
+		if (macsec_hw_drv->add_txsa(dev, secy, tb_sa)) {
+			rtnl_unlock();
+			return -EIO;
+		}
+	}
+#endif
 
 	tx_sa = rtnl_dereference(tx_sc->sa[assoc_num]);
 	if (tx_sa) {
@@ -2299,6 +2313,7 @@ static int macsec_del_txsa(struct sk_buff *skb, struct genl_info *info)
 		}
 	}
 #endif
+
 	rtnl_unlock();
 
 	return 0;
@@ -2418,6 +2433,7 @@ static int macsec_upd_txsa(struct sk_buff *skb, struct genl_info *info)
 		}
 	}
 #endif
+
 	rtnl_unlock();
 
 	return 0;
@@ -2521,6 +2537,7 @@ static int macsec_upd_rxsa(struct sk_buff *skb, struct genl_info *info)
 		}
 	}
 #endif
+
 	rtnl_unlock();
 
 	return 0;
@@ -2602,6 +2619,7 @@ static int macsec_upd_rxsc(struct sk_buff *skb, struct genl_info *info)
 		}
 	}
 #endif
+
 	rtnl_unlock();
 
 	return 0;
@@ -4427,12 +4445,6 @@ static struct notifier_block macsec_notifier = {
 };
 
 #ifdef CONFIG_MACSEC_HW_OFFLOAD
-struct macsec_dev *macsec_priv(const struct net_device *dev)
-{
-	return (struct macsec_dev *)netdev_priv(dev);
-}
-EXPORT_SYMBOL(macsec_priv);
-
 int macsec_register_hw_driver(struct macsec_hw_driver * hw_driver)
 {
 	if (!hw_driver) {

@@ -527,15 +527,12 @@ static inline int arch_make_page_accessible(struct page *page)
 }
 #endif
 
-
-struct page *__alloc_pages_trace(gfp_t gfp, unsigned int order, int preferred_nid,
-		nodemask_t *nodemask, unsigned long pc);
-
-static inline struct page *__alloc_pages(gfp_t gfp, unsigned int order,
-		int preferred_nid, nodemask_t *nodemask)
-{
-	return __alloc_pages_trace(gfp, order, preferred_nid, nodemask, _RET_IP_);
-}
+struct page *__alloc_pages(gfp_t gfp, unsigned int order, int preferred_nid,
+		nodemask_t *nodemask
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		, unsigned long pc
+#endif /*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+		);
 
 unsigned long __alloc_pages_bulk(gfp_t gfp, int preferred_nid,
 				nodemask_t *nodemask, int nr_pages,
@@ -574,7 +571,11 @@ __alloc_pages_node(int nid, gfp_t gfp_mask, unsigned int order)
 	VM_BUG_ON(nid < 0 || nid >= MAX_NUMNODES);
 	VM_WARN_ON((gfp_mask & __GFP_THISNODE) && !node_online(nid));
 
-	return __alloc_pages(gfp_mask, order, nid, NULL);
+	return __alloc_pages(gfp_mask, order, nid, NULL
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		, 0
+#endif /*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+		);
 }
 
 /*

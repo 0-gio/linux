@@ -35,9 +35,9 @@ const char *stack_type_name(enum stack_type type)
 	return NULL;
 }
 
-static bool in_hardirq_stack(int cpu, unsigned long *stack, struct stack_info *info)
+static bool in_hardirq_stack(unsigned long *stack, struct stack_info *info)
 {
-	unsigned long *begin = (unsigned long *)per_cpu(hardirq_stack_ptr, cpu);
+	unsigned long *begin = (unsigned long *)this_cpu_read(hardirq_stack_ptr);
 	unsigned long *end   = begin + (THREAD_SIZE / sizeof(long));
 
 	/*
@@ -60,9 +60,9 @@ static bool in_hardirq_stack(int cpu, unsigned long *stack, struct stack_info *i
 	return true;
 }
 
-static bool in_softirq_stack(int cpu, unsigned long *stack, struct stack_info *info)
+static bool in_softirq_stack(unsigned long *stack, struct stack_info *info)
 {
-	unsigned long *begin = (unsigned long *)per_cpu(softirq_stack_ptr, cpu);
+	unsigned long *begin = (unsigned long *)this_cpu_read(softirq_stack_ptr);
 	unsigned long *end   = begin + (THREAD_SIZE / sizeof(long));
 
 	/*
@@ -108,27 +108,24 @@ static bool in_doublefault_stack(unsigned long *stack, struct stack_info *info)
 int get_stack_info(unsigned long *stack, struct task_struct *task,
 		   struct stack_info *info, unsigned long *visit_mask)
 {
-	int cpu;
-
 	if (!stack)
 		goto unknown;
 
 	task = task ? : current;
-	cpu = task_cpu(task);
 
 	if (in_task_stack(stack, task, info))
 		goto recursion_check;
 
-	if (cpu == smp_processor_id() && task != current)
+	if (task != current)
 		goto unknown;
 
 	if (in_entry_stack(stack, info))
 		goto recursion_check;
 
-	if (in_hardirq_stack(cpu, stack, info))
+	if (in_hardirq_stack(stack, info))
 		goto recursion_check;
 
-	if (in_softirq_stack(cpu, stack, info))
+	if (in_softirq_stack(stack, info))
 		goto recursion_check;
 
 	if (in_doublefault_stack(stack, info))
@@ -156,4 +153,3 @@ unknown:
 	info->type = STACK_TYPE_UNKNOWN;
 	return -EINVAL;
 }
-

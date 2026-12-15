@@ -3,6 +3,11 @@
  *  Copyright (C) 2003 Russell King, All Rights Reserved.
  *  Copyright 2006-2007 Pierre Ossman
  */
+/******************************************************************
+ 
+ Includes Intel Corporation's changes/modifications dated: 07/2011.
+ Changed/modified portions - Copyright(c) 2011-2014, Intel Corporation. 
+******************************************************************/
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/blkdev.h>
@@ -14,6 +19,9 @@
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
 
+#ifdef CONFIG_ARCH_GEN3
+#include <linux/mmc/bp.h>
+#endif
 #include "queue.h"
 #include "block.h"
 #include "core.h"
@@ -327,9 +335,8 @@ static blk_status_t mmc_mq_queue_rq(struct blk_mq_hw_ctx *hctx,
 			put_card = true;
 		mq->busy = false;
 		spin_unlock_irq(&mq->lock);
-		if (put_card) {
+		if (put_card)
 			mmc_put_card(card, &mq->ctx);
-		}
 	} else {
 		WRITE_ONCE(mq->busy, false);
 	}
@@ -462,8 +469,24 @@ struct gendisk *mmc_init_queue(struct mmc_queue *mq, struct mmc_card *card)
 		blk_queue_flag_set(QUEUE_FLAG_STABLE_WRITES, mq->queue);
 	blk_queue_rq_timeout(mq->queue, 60 * HZ);
 
+#ifdef CONFIG_ARCH_GEN3
+	mq->bp_sg = mmc_alloc_sg(host->max_segs, GFP_KERNEL);
+	if (!mq->bp_sg) {
+		ret = -ENOMEM;
+		goto free_tag_set;
+	}
+#endif
+
 	mmc_setup_queue(mq, card);
 	return disk;
+
+free_tag_set:
+#ifdef CONFIG_ARCH_GEN3
+	kfree(mq->bp_sg);
+	mq->bp_sg = NULL;
+#endif
+	blk_mq_free_tag_set(&mq->tag_set);
+	return ERR_PTR(ret);
 }
 
 void mmc_queue_suspend(struct mmc_queue *mq)
@@ -497,6 +520,10 @@ void mmc_cleanup_queue(struct mmc_queue *mq)
 	blk_cleanup_queue(q);
 	blk_mq_free_tag_set(&mq->tag_set);
 
+#ifdef CONFIG_ARCH_GEN3
+	kfree(mq->bp_sg);
+	mq->bp_sg = NULL;
+#endif
 	/*
 	 * A request can be completed before the next request, potentially
 	 * leaving a complete_work with nothing to do. Such a work item might

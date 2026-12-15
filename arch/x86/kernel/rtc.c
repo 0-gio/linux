@@ -2,12 +2,6 @@
 /*
  * RTC related functions
  */
-
- /*
- * Includes Intel Corporation's changes dated: 2020.
- * Changed portions - Copyright 2020, Intel Corporation.
- */
-
 #include <linux/platform_device.h>
 #include <linux/mc146818rtc.h>
 #include <linux/acpi.h>
@@ -68,8 +62,7 @@ int mach_set_rtc_mmss(const struct timespec64 *now)
 
 void mach_get_cmos_time(struct timespec64 *now)
 {
-	unsigned int year, mon, day, hour, min, sec, century = 0;
-	unsigned char status;
+	unsigned int status, year, mon, day, hour, min, sec, century = 0;
 	unsigned long flags;
 
 	/*
@@ -91,16 +84,6 @@ void mach_get_cmos_time(struct timespec64 *now)
 	 */
 	while ((CMOS_READ(RTC_FREQ_SELECT) & RTC_UIP))
 		cpu_relax();
-
-#ifdef CONFIG_INTEL_FORCE_RTC_BCD_ENCODING
-	if (RTC_ALWAYS_BCD) {
-		status = CMOS_READ(RTC_CONTROL);
-		if (status & RTC_DM_BINARY) {
-			CMOS_WRITE((status ^ RTC_DM_BINARY), RTC_CONTROL);
-			pr_info("BCD encoding mode was forced for RTC\n");
-		}
-	}
-#endif
 
 	sec = CMOS_READ(RTC_SECONDS);
 	min = CMOS_READ(RTC_MINUTES);

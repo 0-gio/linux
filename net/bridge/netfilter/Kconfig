@@ -209,7 +209,6 @@ config BRIDGE_EBT_REDIRECT
 
 config BRIDGE_EBT_FORWARD
 	tristate "ebt: forward target support"
-	depends on X86_PUMA7
 	help
 	  This option adds the forward target, which allows bypassing the normal
 	  bridging logic and forcing an Ethernet frame to be forwarded to a specific

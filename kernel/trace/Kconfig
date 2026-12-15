@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# Includes Intel Corporation's changes/modifications dated: 2017.
-# Changed/modified portions - Copyright (c) 2017, Intel Corporation.
-#
-
-#
 # Architectures that offer an FUNCTION_TRACER implementation should
 #  select HAVE_FUNCTION_TRACER:
 #
@@ -1041,13 +1036,5 @@ config HIST_TRIGGERS_DEBUG
           running histograms.
 
           If unsure, say N.
-
-config TRACE_FSNOTIFY_EVENTS
-	bool "Trace fsnotify events"
-	depends on FSNOTIFY
-	select GENERIC_TRACER
-	default n
-	help
-	  Enable tracing fsnotify events
 
 endif # FTRACE
