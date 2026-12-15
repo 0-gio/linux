@@ -28,12 +28,10 @@
 #include <linux/fs.h>
 #include <linux/string.h>
 #include <linux/kernel.h>
-#include <linux/module.h>
-#include <linux/zugriff.h>
 #include <linux/spinlock.h>
-#include <asm/pgtable.h>	/* MODULE_START */
+#include <linux/jump_label.h>
 
-#define CONFIG_INSMOD_KSEG0 1
+#include <asm/pgtable.h>	/* MODULE_START */
 
 struct mips_hi16 {
 	struct mips_hi16 *next;
@@ -41,198 +39,35 @@ struct mips_hi16 {
 	Elf_Addr value;
 };
 
-static struct mips_hi16 *mips_hi16_list;
-
 static LIST_HEAD(dbe_list);
 static DEFINE_SPINLOCK(dbe_lock);
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _module_alloc_size_list {
-    unsigned long size;
-    unsigned int alloc;
-    unsigned long addr;
-    char name[64];
-    enum _module_alloc_type_ type;
-} module_alloc_size_list[50];
-
-unsigned long module_alloc_size_list_base;
-unsigned int module_alloc_size_list_size;
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void module_alloc_size_list_free(unsigned long addr) {
-    unsigned int i;
-    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
-        if(module_alloc_size_list[i].addr == addr) {
-            if(module_alloc_size_list[i].alloc == 1) {
-                module_alloc_size_list[i].alloc = 0;
-                return;
-            }
-        }
-    }
-    /*--- printk(KERN_ERR "[module-alloc-by-name] pointer 0x%lx isn't in kseg0-module-list\n", addr); ---*/
-    return;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *module_load_black_list[] = { 
-    /*--- "pcmlink", "isdn_fbox_fon5", "capi_codec", "usbcore", "ifxusb_host", NULL ---*/
-    NULL
-};
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum _module_alloc_type_ type) {
-    unsigned int i;
-    char **p;
-
-    /*--- printk(KERN_ERR "[module-alloc-by-name] module '%s' size 0x%lx type %s\n", name, size, type == module_alloc_type_core ? "core" : "init"); ---*/
-    p = module_load_black_list;
-    while(*p) {
-        if(!strcmp(*p, name)) {
-            printk(KERN_ERR "[module-alloc-by-name] module '%s' on black list, use normal alloc\n", name);
-            return 0UL;
-        }
-        p++;
-    }
-
-    /*--- printk(KERN_ERR "[module-alloc-by-name] next base is 0x%lx, rest size is 0x%x\n", module_alloc_size_list_base, module_alloc_size_list_size); ---*/
-
-    size +=  ((1 << PAGE_SHIFT) - 1);
-    size &= ~((1 << PAGE_SHIFT) - 1);
-
-    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
-        if(!strcmp(module_alloc_size_list[i].name, name)) { /*--- name gefunden ---*/
-            if(module_alloc_size_list[i].type == type) {
-                /*--- printk(KERN_ERR "[module-alloc-by-name] module '%s' found\n", name); ---*/
-                break;
-            }
-        }
-        if(module_alloc_size_list[i].name[0] == '\0') {
-            strcpy(module_alloc_size_list[i].name, name);
-            module_alloc_size_list[i].type = type;
-            /*--- printk(KERN_ERR "[module-alloc-by-name] new module '%s' will use entry %d\n", name, i); ---*/
-            break;
-        }
-    }
-    if(i == sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0])) {
-        printk(KERN_ERR "[module-alloc-by-name] module alloc table full\n");
-        return 0UL;
-    }
-
-    if(module_alloc_size_list[i].alloc != 0) {
-        printk(KERN_ERR "[module-alloc-by-name] segment for %s is %s\n", name,
-            module_alloc_size_list[i].alloc == 1 ? "already allocated" :
-            module_alloc_size_list[i].alloc == 2 ? "locked, because of size" : "unknown locked");
-        return 0UL;
-    }
-
-    /*--- wenn noch keine addresse, dann festlegen ---*/
-    if(module_alloc_size_list[i].addr == 0) {
-        module_alloc_size_list[i].size = size;
-        if(size > module_alloc_size_list_size) {
-            printk(KERN_ERR "[module-alloc-by-name] no kseg0-space for module '%s' (0x%lx bytes) -> use ksseg\n", name, size);
-            module_alloc_size_list[i].alloc = 2;
-            return 0UL;
-        }
-        module_alloc_size_list[i].addr = module_alloc_size_list_base;
-        printk(KERN_ERR "[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s'\n", 
-            module_alloc_size_list[i].size, module_alloc_size_list[i].addr, module_alloc_size_list[i].name);
-
-        module_alloc_size_list_size -= size;
-        module_alloc_size_list_base += size;
-        module_alloc_size_list[i].alloc = 1;
-    }
-
-    /*--- segment groesse überprüfen ---*/
-    if(module_alloc_size_list[i].size != size) {
-        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes != 0x%lx bytes (module '%s')\n", 
-            module_alloc_size_list[i].size, size, module_alloc_size_list[i].name);
-
-        if(module_alloc_size_list[i].size < size) {
-            module_alloc_size_list[i].size = size;
-        }
-        module_alloc_size_list[i].alloc = 2;
-        return 0UL;
-    }
-    return module_alloc_size_list[i].addr;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void *module_alloc(unsigned long size, char *name __attribute__ ((unused)), enum _module_alloc_type_ type __attribute__ ((unused))) {
-    void *ptr;
-    switch(type) {
-        case module_alloc_type_init:
-            ptr = vmalloc(size);
-            break;
-        case module_alloc_type_core:
-            ptr = (void *)module_alloc_size_list_alloc(size, name, type);
-            if(ptr == NULL)
-                ptr = vmalloc(size);
-            break;
-        default:
-        case module_alloc_type_page:
-            ptr = vmalloc(size);
-            break;
-    }
-    /*--- do_memory_check(); ---*/
-    return ptr;
-}
-
-/* Free memory returned from module_alloc */
-void module_free(struct module *mod, void *module_region) {
-    if((((unsigned long)module_region) & 0xE0000000) == 0xC0000000) {
-        vfree(module_region);
-        return;
-    }
-    module_alloc_size_list_free((unsigned long)module_region);
-    return;
-}
-
-
-
-int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
-			      char *secstrings, struct module *mod)
+#ifdef MODULE_START
+void *module_alloc(unsigned long size)
 {
-	return 0;
+	return __vmalloc_node_range(size, 1, MODULE_START, MODULE_END,
+				GFP_KERNEL, PAGE_KERNEL, -1,
+				__builtin_return_address(0));
 }
+#endif
 
-static int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
+int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 {
 	return 0;
 }
 
 static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-    if((u32)location & 0x3) {
-        /*--- supress unaligned trap-handling ---*/
-        u32 tmp = extract_unaligned_dword(location);
-        set_unaligned_dword(location, tmp + v);
-    } else {
-        *location += v;
-    }
-	return 0;
-}
+	*location += v;
 
-static int apply_r_mips_32_rela(struct module *me, u32 *location, Elf_Addr v)
-{
-    if((u32)location & 0x3) {
-        /*--- supress unaligned trap-handling ---*/
-        set_unaligned_dword(location, v);
-    } else {
-        *location = v;
-    }
 	return 0;
 }
 
 static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 {
 	if (v % 4) {
-		printk(KERN_ERR "module %s: dangerous relocation\n", me->name);
+		pr_err("module %s: dangerous R_MIPS_26 REL relocation\n",
+		       me->name);
 		return -ENOEXEC;
 	}
 
@@ -244,26 +79,7 @@ static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 	}
 
 	*location = (*location & ~0x03ffffff) |
-	            ((*location + (v >> 2)) & 0x03ffffff);
-
-	return 0;
-}
-
-static int apply_r_mips_26_rela(struct module *me, u32 *location, Elf_Addr v)
-{
-	if (v % 4) {
-		printk(KERN_ERR "module %s: dangerous relocation\n", me->name);
-		return -ENOEXEC;
-	}
-
-	if ((v & 0xf0000000) != (((unsigned long)location + 4) & 0xf0000000)) {
-		printk(KERN_ERR
-		       "module %s: relocation overflow\n",
-		       me->name);
-		return -ENOEXEC;
-	}
-
-	*location = (*location & ~0x03ffffff) | ((v >> 2) & 0x03ffffff);
+		    ((*location + (v >> 2)) & 0x03ffffff);
 
 	return 0;
 }
@@ -283,32 +99,34 @@ static int apply_r_mips_hi16_rel(struct module *me, u32 *location, Elf_Addr v)
 
 	n->addr = (Elf_Addr *)location;
 	n->value = v;
-	n->next = mips_hi16_list;
-	mips_hi16_list = n;
+	n->next = me->arch.r_mips_hi16_list;
+	me->arch.r_mips_hi16_list = n;
 
 	return 0;
 }
 
-static int apply_r_mips_hi16_rela(struct module *me, u32 *location, Elf_Addr v)
+static void free_relocation_chain(struct mips_hi16 *l)
 {
-	*location = (*location & 0xffff0000) |
-	            ((((long long) v + 0x8000LL) >> 16) & 0xffff);
+	struct mips_hi16 *next;
 
-	return 0;
+	while (l) {
+		next = l->next;
+		kfree(l);
+		l = next;
+	}
 }
 
 static int apply_r_mips_lo16_rel(struct module *me, u32 *location, Elf_Addr v)
 {
 	unsigned long insnlo = *location;
+	struct mips_hi16 *l;
 	Elf_Addr val, vallo;
 
-	/* Sign extend the addend we extract from the lo insn.  */
+	/* Sign extend the addend we extract from the lo insn.	*/
 	vallo = ((insnlo & 0xffff) ^ 0x8000) - 0x8000;
 
-	if (mips_hi16_list != NULL) {
-		struct mips_hi16 *l;
-
-		l = mips_hi16_list;
+	if (me->arch.r_mips_hi16_list != NULL) {
+		l = me->arch.r_mips_hi16_list;
 		while (l != NULL) {
 			struct mips_hi16 *next;
 			unsigned long insn;
@@ -343,11 +161,11 @@ static int apply_r_mips_lo16_rel(struct module *me, u32 *location, Elf_Addr v)
 			l = next;
 		}
 
-		mips_hi16_list = NULL;
+		me->arch.r_mips_hi16_list = NULL;
 	}
 
 	/*
-	 * Ok, we're done with the HI16 relocs.  Now deal with the LO16.
+	 * Ok, we're done with the HI16 relocs.	 Now deal with the LO16.
 	 */
 	val = v + vallo;
 	insnlo = (insnlo & ~0xffff) | (val & 0xffff);
@@ -356,41 +174,12 @@ static int apply_r_mips_lo16_rel(struct module *me, u32 *location, Elf_Addr v)
 	return 0;
 
 out_danger:
-	printk(KERN_ERR "module %s: dangerous " "relocation\n", me->name);
+	free_relocation_chain(l);
+	me->arch.r_mips_hi16_list = NULL;
+
+	pr_err("module %s: dangerous R_MIPS_LO16 REL relocation\n", me->name);
 
 	return -ENOEXEC;
-}
-
-static int apply_r_mips_lo16_rela(struct module *me, u32 *location, Elf_Addr v)
-{
-	*location = (*location & 0xffff0000) | (v & 0xffff);
-
-	return 0;
-}
-
-static int apply_r_mips_64_rela(struct module *me, u32 *location, Elf_Addr v)
-{
-	*(Elf_Addr *)location = v;
-
-	return 0;
-}
-
-static int apply_r_mips_higher_rela(struct module *me, u32 *location,
-				    Elf_Addr v)
-{
-	*location = (*location & 0xffff0000) |
-	            ((((long long) v + 0x80008000LL) >> 32) & 0xffff);
-
-	return 0;
-}
-
-static int apply_r_mips_highest_rela(struct module *me, u32 *location,
-				     Elf_Addr v)
-{
-	*location = (*location & 0xffff0000) |
-	            ((((long long) v + 0x800080008000LL) >> 48) & 0xffff);
-
-	return 0;
 }
 
 static int (*reloc_handlers_rel[]) (struct module *me, u32 *location,
@@ -400,18 +189,6 @@ static int (*reloc_handlers_rel[]) (struct module *me, u32 *location,
 	[R_MIPS_26]		= apply_r_mips_26_rel,
 	[R_MIPS_HI16]		= apply_r_mips_hi16_rel,
 	[R_MIPS_LO16]		= apply_r_mips_lo16_rel
-};
-
-static int (*reloc_handlers_rela[]) (struct module *me, u32 *location,
-				Elf_Addr v) = {
-	[R_MIPS_NONE]		= apply_r_mips_none,
-	[R_MIPS_32]		= apply_r_mips_32_rela,
-	[R_MIPS_26]		= apply_r_mips_26_rela,
-	[R_MIPS_HI16]		= apply_r_mips_hi16_rela,
-	[R_MIPS_LO16]		= apply_r_mips_lo16_rela,
-	[R_MIPS_64]		= apply_r_mips_64_rela,
-	[R_MIPS_HIGHER]		= apply_r_mips_higher_rela,
-	[R_MIPS_HIGHEST]	= apply_r_mips_highest_rela
 };
 
 int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
@@ -428,6 +205,7 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 	pr_debug("Applying relocate section %u to %u\n", relsec,
 	       sechdrs[relsec].sh_info);
 
+	me->arch.r_mips_hi16_list = NULL;
 	for (i = 0; i < sechdrs[relsec].sh_size / sizeof(*rel); i++) {
 		/* This is where to make the change */
 		location = (void *)sechdrs[sechdrs[relsec].sh_info].sh_addr
@@ -435,7 +213,7 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		/* This is the symbol it is referring to */
 		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
 			+ ELF_MIPS_R_SYM(rel[i]);
-		if (!sym->st_value) {
+		if (IS_ERR_VALUE(sym->st_value)) {
 			/* Ignore unresolved weak symbol */
 			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
 				continue;
@@ -451,44 +229,17 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 			return res;
 	}
 
-	return 0;
-}
+	/*
+	 * Normally the hi16 list should be deallocated at this point.	A
+	 * malformed binary however could contain a series of R_MIPS_HI16
+	 * relocations not followed by a R_MIPS_LO16 relocation.  In that
+	 * case, free up the list and return an error.
+	 */
+	if (me->arch.r_mips_hi16_list) {
+		free_relocation_chain(me->arch.r_mips_hi16_list);
+		me->arch.r_mips_hi16_list = NULL;
 
-int apply_relocate_add(Elf_Shdr *sechdrs, const char *strtab,
-		       unsigned int symindex, unsigned int relsec,
-		       struct module *me)
-{
-	Elf_Mips_Rela *rel = (void *) sechdrs[relsec].sh_addr;
-	Elf_Sym *sym;
-	u32 *location;
-	unsigned int i;
-	Elf_Addr v;
-	int res;
-
-	pr_debug("Applying relocate section %u to %u\n", relsec,
-	       sechdrs[relsec].sh_info);
-
-	for (i = 0; i < sechdrs[relsec].sh_size / sizeof(*rel); i++) {
-		/* This is where to make the change */
-		location = (void *)sechdrs[sechdrs[relsec].sh_info].sh_addr
-			+ rel[i].r_offset;
-		/* This is the symbol it is referring to */
-		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
-			+ ELF_MIPS_R_SYM(rel[i]);
-		if (!sym->st_value) {
-			/* Ignore unresolved weak symbol */
-			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
-				continue;
-			printk(KERN_WARNING "%s: Unknown symbol %s\n",
-			       me->name, strtab + sym->st_name);
-			return -ENOENT;
-		}
-
-		v = sym->st_value + rel[i].r_addend;
-
-		res = reloc_handlers_rela[ELF_MIPS_R_TYPE(rel[i])](me, location, v);
-		if (res)
-			return res;
+		return -ENOEXEC;
 	}
 
 	return 0;
@@ -510,7 +261,7 @@ const struct exception_table_entry *search_module_dbetables(unsigned long addr)
 	spin_unlock_irqrestore(&dbe_lock, flags);
 
 	/* Now, if we found one, we are running inside it now, hence
-           we cannot unload the module, hence no refcnt needed. */
+	   we cannot unload the module, hence no refcnt needed. */
 	return e;
 }
 
@@ -521,6 +272,9 @@ int module_finalize(const Elf_Ehdr *hdr,
 {
 	const Elf_Shdr *s;
 	char *secstrings = (void *)hdr + sechdrs[hdr->e_shstrndx].sh_offset;
+
+	/* Make jump label nops. */
+	jump_label_apply_nops(me);
 
 	INIT_LIST_HEAD(&me->arch.dbe_list);
 	for (s = sechdrs; s < sechdrs + hdr->e_shnum; s++) {
