@@ -27,10 +27,10 @@
  *
  * it's best to have buff aligned on a 32-bit boundary
  */
-__wsum csum_partial(const void *buff, int len, __wsum sum);
+__wsum csum_partial(const void *buff, int len, __wsum sum) __attribute__ ((hot));
 
 __wsum __csum_partial_copy_user(const void *src, void *dst,
-				int len, __wsum sum, int *err_ptr);
+				int len, __wsum sum, int *err_ptr) __attribute__ ((hot));
 
 /*
  * this is a new version of the above that records errors it finds in *errp,
@@ -40,7 +40,7 @@ static inline
 __wsum csum_partial_copy_from_user(const void __user *src, void *dst, int len,
 				   __wsum sum, int *err_ptr)
 {
-	might_fault();
+	might_sleep();
 	return __csum_partial_copy_user((__force void *)src, dst,
 					len, sum, err_ptr);
 }
@@ -53,7 +53,7 @@ static inline
 __wsum csum_and_copy_to_user(const void *src, void __user *dst, int len,
 			     __wsum sum, int *err_ptr)
 {
-	might_fault();
+	might_sleep();
 	if (access_ok(VERIFY_WRITE, dst, len))
 		return __csum_partial_copy_user(src, (__force void *)dst,
 						len, sum, err_ptr);
@@ -68,11 +68,12 @@ __wsum csum_and_copy_to_user(const void *src, void __user *dst, int len,
  * we have just one address space, so this is identical to the above)
  */
 __wsum csum_partial_copy_nocheck(const void *src, void *dst,
-				       int len, __wsum sum);
+				       int len, __wsum sum) __attribute__ ((hot));
 
 /*
  *	Fold a partial checksum without adding pseudo headers
  */
+static inline __sum16 csum_fold(__wsum sum) __attribute__ ((hot));
 static inline __sum16 csum_fold(__wsum sum)
 {
 	__asm__(
@@ -98,6 +99,7 @@ static inline __sum16 csum_fold(__wsum sum)
  *	By Jorge Cwik <jorge@laser.satlink.net>, adapted for linux by
  *	Arnt Gulbrandsen.
  */
+static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl) __attribute__ ((hot));
 static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 {
 	const unsigned int *word = iph;
