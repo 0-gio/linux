@@ -1,118 +1,108 @@
+/* SPDX-License-Identifier: GPL-2.0+ */
+/* Copyright (c) 2017-2019 AVM GmbH <fritzbox_info@avm.de> */
+
 #ifndef __arch_avm_reboot_status_puma7x_h__
 #define __arch_avm_reboot_status_puma7x_h__
 
-#include <linux/slab.h>
-#include <linux/efi.h>
+#include <linux/string.h>
+#include <linux/env.h>
+#include <asm/avm_enh/avm_enh.h>
 
-#define _repeat3concat(a,b) a a a b
+#define _repeat3concat(a, b) a a a b
 
-#define UPDATE_REBOOT_STATUS_TEXT \
+#define UPDATE_REBOOT_STATUS_TEXT                                              \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Firmware-Update", "")
-#define NMI_REBOOT_STATUS_TEXT \
-		_repeat3concat("(c) AVM 2017, Reboot Status is: NMI-Watchdog", "")
-#define SOFTWATCHDOG_REBOOT_STATUS_TEXT \
+#define NMI_REBOOT_STATUS_TEXT                                                 \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: NMI-Watchdog", "")
+#define SOFTWATCHDOG_REBOOT_STATUS_TEXT                                        \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Watchdog", "")
-#define POWERON_REBOOT_STATUS_TEXT \
+#define POWERON_REBOOT_STATUS_TEXT                                             \
 	_repeat3concat("(c) AVM 2017, Reboot Status is: Power-On-Reboot", "")
-#define TEMP_REBOOT_STATUS_TEXT \
-		_repeat3concat("(c) AVM 2017, Reboot Status is: Temperature-Reboot", "")
-#define SOFT_REBOOT_STATUS_TEXT_PANIC \
-	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-			   "\0(PANIC)")
-#define SOFT_REBOOT_STATUS_TEXT_OOM \
-	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-			   "\0(OOM)")
-#define SOFT_REBOOT_STATUS_TEXT_OOPS \
-	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-			   "\0(OOPS)")
-#define SOFT_REBOOT_STATUS_TEXT_UPDATE \
-	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", \
-			   "\0(RESET-FOR-UPDATE)")
+#define TEMP_REBOOT_STATUS_TEXT                                                \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Temperature-Reboot", "")
+#define SOFT_REBOOT_STATUS_TEXT_PANIC                                          \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(PANIC)")
+#define SOFT_REBOOT_STATUS_TEXT_OOM                                            \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(OOM)")
+#define SOFT_REBOOT_STATUS_TEXT_OOPS                                           \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(OOPS)")
+#define SOFT_REBOOT_STATUS_TEXT_UPDATE                                         \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(RESET-FOR-UPDATE)")
 
 /*--- Achtung! Untermenge von obigen Einträgen: ---*/
-#define SOFT_REBOOT_STATUS_TEXT \
-		_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", "")
+#define SOFT_REBOOT_STATUS_TEXT                                                \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", "")
 
 
-#define EFI_TFFS_TOKENSPACE \
-	EFI_GUID( 0x692cccd4, 0xd3b9, 0x5e94, 0xba, 0x7e, 0x50, 0xaa, 0xac, 0xd8, 0xa3, 0x8d )
-/*#define EFFI_REBOOT_TABLE_GUID \
-	EFI_GUID( 0x508f93b0, 0xa6ed, 0x5267, 0xaa, 0x17, 0xa7, 0x13, 0x90, 0x84, 0x75, 0x9b)*/
-#define VARIABLE_NAME "reboot_status"
+#define EFIVAR_REBOOTSTATUS "reboot_status"
 
-
-
-struct efivar_entry *efi_var=NULL;
-
-
-static void ascii2utf(char *ascii, efi_char16_t *utf, size_t len)
-{
-	while(*ascii != '\0' && len > 1){
-		*utf++ = *ascii++;
-		--len;
-	}
-	
-	*utf = '\0';
-}
-
-static void init_efi_struct(void)
-{
-	char *name = VARIABLE_NAME;
-
-	efi_var=kzalloc(sizeof(*efi_var),GFP_KERNEL);
-	ascii2utf(name, efi_var->var.VariableName, ARRAY_SIZE(efi_var->var.VariableName));
-	
-	efi_var->var.VendorGuid = EFI_TFFS_TOKENSPACE;
-	efi_var->var.DataSize = sizeof(efi_var->var.Data);
-}
 
 static char *arch_get_mailbox(void)
 {
-	char* mailbox;
-	int result;
-	if(efi_var==NULL)
-		init_efi_struct();
-	
-	result = efivar_entry_get(      efi_var,
-					&(efi_var->var.Attributes),
-					&(efi_var->var.DataSize),
-					&(efi_var->var.Data[0]));
+	static u8 mb[MAILBOX_SIZE];
 
-	if(result != 0 && result != -ENOENT){
-		pr_err("[%s] Error reading EFI variable %s\n", __func__, VARIABLE_NAME);
-		return NULL;
-	}
-	mailbox=(char*) &(efi_var->var.Data[0]);
-		
-	return mailbox;
+	return (char *)mb;
 }
 
-static int arch_set_mailbox_msg(const char *val)
+#define arch_read_mailbox puma7_read_mailbox
+static int puma7_read_mailbox(char *mbox, size_t size)
 {
-	int result;
+	char *static_mbox;
+	int mblen;
 
-	if(efi_var==NULL)
-		init_efi_struct();
+	if (size > MAILBOX_SIZE)
+		size = MAILBOX_SIZE;
 
-	result = efivar_entry_set_safe( efi_var->var.VariableName,
-					EFI_TFFS_TOKENSPACE,
-					(EFI_VARIABLE_NON_VOLATILE
-					| EFI_VARIABLE_RUNTIME_ACCESS
-					| EFI_VARIABLE_BOOTSERVICE_ACCESS),
-									true,
-					strlen(val) + 1,
-					(void*)val);
-	if(result != 0){
-		pr_err("Error setting value for %s\n", VARIABLE_NAME);
-	}
+	mblen = avm_efivar_get_one(EFIVAR_REBOOTSTATUS, mbox, size);
+	if (mblen > size)
+		return -ERANGE;
+	if (mblen < 0)
+		return mblen;
 
-	return result;
+	static_mbox = arch_get_mailbox();
+	memcpy(static_mbox, mbox, mblen);
+
+	return 0;
 }
 
-static inline void arch_flush_mailbox(char *mbox __maybe_unused,
-				      unsigned int len __maybe_unused)
-{ }
+static int arch_flush_mailbox(char *mbox, size_t len)
+{
+	int ret;
 
+	ret = avm_efivar_set_one_atomic(EFIVAR_REBOOTSTATUS,
+					(uint8_t *)mbox,
+					len);
+	if (ret != 0)
+		pr_err("Error setting value for %s: %d\n",
+		       EFIVAR_REBOOTSTATUS, ret);
+
+	return ret;
+}
+
+static int arch_x86_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd __maybe_unused,
+								 void *ptr __maybe_unused)
+{
+	struct die_args *args = (struct die_args *)ptr;
+	struct pt_regs *regs = args->regs;
+
+	oops_enter();
+
+	console_verbose();
+	bust_spinlocks(1);
+
+	show_regs(regs);
+	add_taint(TAINT_DIE, LOCKDEP_NOW_UNRELIABLE);
+	avm_oom_show_memstat(0x1);
+	/*--- oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log ---*/
+	oops_exit();
+	panic("Fatal exception %s", in_interrupt() ? "in interrupt" : "");
+	return NOTIFY_OK;
+}
+#define arch_die_notifier arch_x86_die_notifier
 #endif
 
 /* vim: set ts=8 sw=8 noet cino=>8\:0l1(0: */

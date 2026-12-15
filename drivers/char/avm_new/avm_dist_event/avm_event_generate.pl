@@ -168,7 +168,7 @@ sub create_doc_entry {
 	if(defined($doc->{return})) {
 		$buffer = $buffer . $indent . "RETURN:\n" . $indent . $doc->{return} . "\n";
 	}
-	
+
 	if($type eq "h-file") {
 		$buffer = $buffer .
 			"/*------------------------------------------------------------------------------------------*\\\n";

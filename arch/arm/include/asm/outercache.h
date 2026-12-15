@@ -16,12 +16,20 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ * 
+ * Includes Intel Corporation's changes/modifications dated: Sep.2015.
+ * Changed/modified portions - Copyright © 2015, Intel Corporation
+ * Port back following changes from kernel 4.0
+ *  1. add l2x0_regs variable
+ *  2. add configure and write_sec function pointers to outer_cache_fns struct
  */
 
 #ifndef __ASM_OUTERCACHE_H
 #define __ASM_OUTERCACHE_H
 
 #include <linux/types.h>
+
+struct l2x0_regs;
 
 struct outer_cache_fns {
 	void (*inv_range)(unsigned long, unsigned long);
@@ -34,11 +42,16 @@ struct outer_cache_fns {
 	void (*sync)(void);
 #endif
 	void (*set_debug)(unsigned long);
+	void (*resume)(void);
+
+	/* This is an ARM L2C thing */
+	void (*write_sec)(unsigned long, unsigned);
+	void (*configure)(const struct l2x0_regs *);
 };
 
-#ifdef CONFIG_OUTER_CACHE
-
 extern struct outer_cache_fns outer_cache;
+
+#ifdef CONFIG_OUTER_CACHE
 
 static inline void outer_inv_range(phys_addr_t start, phys_addr_t end)
 {
@@ -74,17 +87,24 @@ static inline void outer_disable(void)
 		outer_cache.disable();
 }
 
+static inline void outer_resume(void)
+{
+	if (outer_cache.resume)
+		outer_cache.resume();
+}
+
 #else
 
-static inline void outer_inv_range(phys_addr_t start __attribute__((unused)), phys_addr_t end __attribute__((unused)))
+static inline void outer_inv_range(phys_addr_t start __maybe_unused, phys_addr_t end __maybe_unused)
 { }
-static inline void outer_clean_range(phys_addr_t start __attribute__((unused)), phys_addr_t end __attribute__((unused)))
+static inline void outer_clean_range(phys_addr_t start __maybe_unused, phys_addr_t end __maybe_unused)
 { }
-static inline void outer_flush_range(phys_addr_t start __attribute__((unused)), phys_addr_t end __attribute__((unused)))
+static inline void outer_flush_range(phys_addr_t start __maybe_unused, phys_addr_t end __maybe_unused)
 { }
 static inline void outer_flush_all(void) { }
 static inline void outer_inv_all(void) { }
 static inline void outer_disable(void) { }
+static inline void outer_resume(void) { }
 
 #endif
 

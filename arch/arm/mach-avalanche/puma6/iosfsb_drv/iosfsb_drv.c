@@ -6,7 +6,7 @@
  *
  *  GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2011 Intel Corporation. All rights reserved.
+ *  Copyright(c) 2011-2014 Intel Corporation. All rights reserved.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -57,9 +57,13 @@
 #include <linux/semaphore.h>
 #include <linux/ioctl.h>
 
-#include <arch-avalanche/puma6/puma6.h>
-#include <arch-avalanche/puma6/puma6_aep_iosfsb.h>
-#include <arch-avalanche/puma6/iosfsb_drv/iosfsb_api.h>
+#include <mach/puma.h>
+
+#ifdef CONFIG_MACH_PUMA6 /* For Puma-6 SoC */
+#include "aep_iosfsb.h"
+#endif
+
+#include "iosfsb_api.h"
 
 
 
@@ -253,6 +257,7 @@ static int unlocked_iosfsb_write_direct ( unsigned char iosfsb_port,unsigned int
    return IOSFSB_FAIL;
 }
 
+#ifdef CONFIG_MACH_PUMA6 /* For Puma-6 SoC */
 /**************************************************************************/
 /*! \fn  static int unlocked_iosfsb_write_aep ( unsigned char iosfsb_port,unsigned int iosfsb_addr, unsigned int iosfsb_data, unsigned int iosfsb_write_opcode);
  **************************************************************************
@@ -274,6 +279,7 @@ static int unlocked_iosfsb_write_aep ( unsigned char iosfsb_port,unsigned int io
 
     return IOSFSB_OK;
 }
+#endif
 
 /**************************************************************************/
 /*! \fn  int iosfsb_unprotected_write ( unsigned char iosfsb_port,unsigned int iosfsb_addr, unsigned int iosfsb_data, unsigned int iosfsb_write_opcode);
@@ -418,6 +424,7 @@ static int unlocked_iosfsb_read_direct (unsigned char iosfsb_port,unsigned int i
    return IOSFSB_OK;
 }
 
+#ifdef CONFIG_MACH_PUMA6 /* For Puma-6 SoC */
 /**************************************************************************/
 /*! \fn  static int unlocked_iosfsb_read_aep ( unsigned char iosfsb_port,unsigned int iosfsb_addr, unsigned int iosfsb_data,unsigned int iosfsb_read_opcode);
  **************************************************************************
@@ -441,6 +448,7 @@ static int unlocked_iosfsb_read_aep (unsigned char iosfsb_port,unsigned int iosf
 
     return IOSFSB_OK;
 }
+#endif
 
 /**************************************************************************/
 /*! \fn  int iosfsb_unprotected_read ( unsigned char iosfsb_port,unsigned int iosfsb_addr, unsigned int *iosfsb_data,unsigned int iosfsb_read_opcode);
@@ -779,6 +787,10 @@ struct file_operations iosfsb_drv_fops = {
  **************************************************************************/
 static int __init iosfsb_drv_init(void)
 {
+    #ifdef CONFIG_MACH_PUMA7_FPGA /*Puma7 FPGA doesnt include IOSF*/
+    return(0);
+    #endif
+
     printk(KERN_INFO "IOSF-SB: Intel(R) IOSF-SB driver built on %s @ %s\n", __DATE__, __TIME__);
 
     if (alloc_chrdev_region(&iosfsb_dev_t, 0, count, DEV_NAME) < 0)
@@ -810,6 +822,7 @@ static int __init iosfsb_drv_init(void)
     /* creates 3 file: dev, uevent, subsystem*/
     device_create(iosfsb_udev_class, NULL, iosfsb_dev_t, NULL, "%s", "docsis_iosfsb_drv");
 
+#ifdef CONFIG_MACH_PUMA6 /* For Puma-6 SoC */
     if (aep_ipc_iosfsb_is_active() != 0)
     {
         /* AEP is Active */
@@ -818,6 +831,7 @@ static int __init iosfsb_drv_init(void)
         printk(KERN_INFO "IOSF-SB: AEP mode.\n");
     }
     else
+#endif
     {
         /* AEP is NOT Active */
         unlocked_iosfsb_write_cb = unlocked_iosfsb_write_direct;

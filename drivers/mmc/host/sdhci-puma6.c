@@ -3,7 +3,7 @@
  *
  *  GPL LICENSE SUMMARY
  *
- *  Copyright(c) 2012 Intel Corporation. All rights reserved.
+ *  Copyright(c) 2012-2014 Intel Corporation. All rights reserved.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of version 2 of the GNU General Public License as
@@ -35,6 +35,8 @@
  */
 
 #include <asm/io.h>
+#include <linux/mmc/host.h>
+#include <linux/module.h>
 #include "sdhci.h"
 #include "sdhci-pltfm.h"
 
@@ -140,3 +142,28 @@ struct sdhci_pltfm_data sdhci_puma6_pdata = {
 };
 
 
+static int sdhci_puma6_probe(struct platform_device *pdev)
+{
+    return sdhci_pltfm_register(pdev, &sdhci_puma6_pdata, 0);
+}
+
+static int sdhci_puma6_remove(struct platform_device *pdev)
+{
+    return sdhci_pltfm_unregister(pdev);
+}
+
+static struct platform_driver sdhci_puma6_driver = {
+	.driver		= {
+		.name	= "sdhci-puma6",
+		.owner	= THIS_MODULE,
+		.pm	= SDHCI_PLTFM_PMOPS,
+	},
+	.probe		= sdhci_puma6_probe,
+	.remove		= sdhci_puma6_remove,
+};
+
+module_platform_driver(sdhci_puma6_driver);
+
+MODULE_DESCRIPTION("SDHCI driver for Puma6");
+MODULE_AUTHOR("Intel Corporation");
+MODULE_LICENSE("GPL v2");

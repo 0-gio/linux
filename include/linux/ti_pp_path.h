@@ -38,7 +38,7 @@
 /*      INCLUDES                                                          */
 /**************************************************************************/
 
-#include <arch-avalanche/generic/_tistdtypes.h>
+#include <asm-arm/arch-avalanche/generic/_tistdtypes.h>
 
 /**************************************************************************/
 /*      INTERFACE  Defines and Structs                                    */

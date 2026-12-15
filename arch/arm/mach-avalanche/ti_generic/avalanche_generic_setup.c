@@ -4,23 +4,34 @@
  * Description:
  * avalanche generic initialization
  *
+ *  GPL LICENSE SUMMARY
  *
- * Copyright (C) 2008, Texas Instruments, Incorporated
+ *  Copyright(c) 2008-2014 Intel Corporation. All rights reserved.
  *
- *  This program is free software; you can distribute it and/or modify it
- *  under the terms of the GNU General Public License (Version 2) as
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of version 2 of the GNU General Public License as
  *  published by the Free Software Foundation.
  *
- *  This program is distributed in the hope it will be useful, but WITHOUT
- *  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- *  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
- *  for more details.
+ *  This program is distributed in the hope that it will be useful, but
+ *  WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ *  General Public License for more details.
  *
- *  You should have received a copy of the GNU General Public License along
- *  with this program; if not, write to the Free Software Foundation, Inc.,
- *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
+ *  The full GNU General Public License is included in this distribution
+ *  in the file called LICENSE.GPL.
  *
+ *  Contact Information:
+ *    Intel Corporation
+ *    2200 Mission College Blvd.
+ *    Santa Clara, CA  97052
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 #include <linux/platform_device.h>
 #include <asm/arch/update_tag.h>
 #include <linux/init.h>
@@ -33,12 +44,13 @@
 #include <asm/serial.h>
 #include <asm/mach-types.h>
 
-#include <linux/proc_fs.h>
+#include <linux/proc_fs_macros.h>
 
 #include <asm/uaccess.h>
 
-#include <arch-avalanche/generic/pal.h>
-#include <arch-avalanche/generic/release.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <asm/arch/puma.h>
+#include <asm-arm/arch-avalanche/generic/release.h>
 
 #ifdef CONFIG_SERIAL_8250
 #include <linux/tty.h>
@@ -67,7 +79,7 @@ extern UINT32 sc_count_nsec;
 /* For VeryPrecise clock */
 extern unsigned long long sc_calibrate_jf;
 
-#define DEFAULT_SC sched_clock_org
+#define DEFAULT_SC  sched_clock_org
 static unsigned long long (*selected_sc)(void) = DEFAULT_SC;
 static unsigned long long (*selected_sc_ctr)(void) = DEFAULT_SC;
 
@@ -77,11 +89,14 @@ static unsigned long long (*sched_clock_variant[])(void) = { sched_clock_org, sc
 static const char *sc_desc[] = { "ORG", "PRECISE", "VERY_PRECISE", "COUNTER" };
 
 static unsigned n_sc;
+static unsigned long long prev_ns;
 
 static int clock_p_resolution_mod = 0;
 static int clock_p_resolution_bits = 0;
 
-#ifndef CONFIG_HIGH_RES_TIMERS
+/* Loop cnt for delaying for 1us */
+static unsigned user_udelay_loop_cnt = 0;
+
 /* Start with 2.5 mSec */
 static unsigned long long timer_01_required_phase = 2500000;
 
@@ -116,10 +131,7 @@ void avalanche_start_timer1_sync(unsigned int loadNs)
            timer1_phase, timer0_phase, timer0_phase - timer1_phase, timer_01_required_phase);
 }
 EXPORT_SYMBOL(avalanche_start_timer1_sync);
-#endif
 
-
-#ifndef CONFIG_HIGH_RES_TIMERS
 /**************************************************************************/
 /*! \fn static unsigned long long notrace sched_clock_p(void)
  **************************************************************************
@@ -167,10 +179,14 @@ unsigned long long notrace avalanche_clock_p(void)
 
     ns = (unsigned long long) (jiffies - INITIAL_JIFFIES) * (NSEC_PER_SEC / HZ) +  add_ns; 
 
+    if (ns < prev_ns)
+        ns = (unsigned long long)(jiffies + 1 - INITIAL_JIFFIES) * (NSEC_PER_SEC / HZ);
+    
+    prev_ns = ns;
+
     return ns;  
 }
 EXPORT_SYMBOL(avalanche_clock_p);
-#endif
 
 /**************************************************************************/
 /*! \fn static unsigned long long notrace sched_clock_org(void)
@@ -246,24 +262,21 @@ static const char* sc_curr_desc(void)
     return desc;
 }
 
-#ifndef CONFIG_HIGH_RES_TIMERS
 /**************************************************************************/
-/*! \fn static int avalanche_p_sched_clock_test_get(char* buf, char **start, off_t offset, int count, int *eof, void *data)
+/*! \fn static int avalanche_p_sched_clock_test_get(const struct seq_file *m, void *v)
  **************************************************************************
  *  \brief Read proc of sched_clock_test
  *  \param[in,out] Read proc params
  *  \return len
  **************************************************************************/
-static int avalanche_p_sched_clock_test_get(char *buf, char **start, off_t offset, int count, int *eof, void *data) 
+static int avalanche_p_sched_clock_test_get(struct seq_file *m, void *v)
 {
-    int len=0;
     unsigned long long jf = (unsigned long long)(jiffies - INITIAL_JIFFIES) * (NSEC_PER_SEC / HZ);
     unsigned long long sc = sched_clock();
 
-    len += sprintf(buf+len, "jiffies %ld, jif_ns %lld, sched_clock %lld, (sc-jf) %lld\n", jiffies, jf, sc, sc - jf);
+    seq_printf(m, "jiffies %ld, jif_ns %lld, sched_clock %lld, (sc-jf) %lld\n", jiffies, jf, sc, sc - jf);
 
-    *eof = 1;
-    return len;
+    return 0;
 }
 
 /**************************************************************************/
@@ -297,13 +310,13 @@ static void avalanche_p_sched_clock_test_usage(void)
 }
 
 /**************************************************************************/
-/*! \fn static int avalanche_p_sched_clock_test(struct file *fp, const char * buf, unsigned long count, void * data)
+/*! \fn static int avalanche_p_sched_clock_test(struct file *fp, const char __user * buf, size_t count, loff_t * f_pos)
  **************************************************************************
  *  \brief Write proc of sched_clock_test
  *  \param[in,out] Write proc params
  *  \return count
  **************************************************************************/
-static int avalanche_p_sched_clock_test(struct file *fp, const char * buf, unsigned long count, void * data)
+static ssize_t avalanche_p_sched_clock_test(struct file *fp, const char __user * buf, size_t count, loff_t * f_pos)
 {
     unsigned long flags;
     char inp[22];
@@ -312,7 +325,7 @@ static int avalanche_p_sched_clock_test(struct file *fp, const char * buf, unsig
 
     if (count > sizeof(inp))
     {
-        printk("%s: ERR - too much input - %lu of %d\n", __func__, count, sizeof(inp));
+        printk("%s: ERR - too much input - %tu of %tu\n", __func__, count, sizeof(inp));
         avalanche_p_sched_clock_test_usage();
         return -EFAULT;
     }
@@ -484,22 +497,20 @@ static int avalanche_p_sched_clock_test(struct file *fp, const char * buf, unsig
 }
 
 /**************************************************************************/
-/*! \fn static int avalanche_p_sched_clock_calibrate_get(char* buf, char **start, off_t offset, int count, int *eof, void *data)
+/*! \fn static int avalanche_p_sched_clock_calibrate_get(struct seq_file *m, void *v)
  **************************************************************************
  *  \brief Read proc of sched_clock_calibrate
  *  \param[in,out] Read proc params
  *  \return len
  **************************************************************************/
-static int avalanche_p_sched_clock_calibrate_get(char* buf, char **start, off_t offset, int count, int *eof, void *data)
+static int avalanche_p_sched_clock_calibrate_get(struct seq_file *m, void *v)
 {
-    int len=0;
     unsigned long long jf = (unsigned long long)(jiffies - INITIAL_JIFFIES) * (NSEC_PER_SEC / HZ);
     unsigned long long sc = sched_clock();
 
-    len += sprintf(buf+len, "cal %llu, jiffies %ld, jif_ns %lld, sched_clock %lld, (sc-jf) %lld\n", sc_calibrate_jf, jiffies, jf, sc, sc - jf);
+    seq_printf(m, "cal %llu, jiffies %ld, jif_ns %lld, sched_clock %lld, (sc-jf) %lld\n", sc_calibrate_jf, jiffies, jf, sc, sc - jf);
 
-    *eof = 1;
-    return len;
+    return 0;
 }
 
 /**************************************************************************/
@@ -523,13 +534,13 @@ static void avalanche_p_sched_clock_calibrate_usage(void)
 }
 
 /**************************************************************************/
-/*! \fn static int avalanche_p_sched_clock_calibrate(struct file *fp, const char * buf, unsigned long count, void * data)
+/*! \fn static int avalanche_p_sched_clock_calibrate(struct file *fp, const char __user * buf, size_t count, loff_t * f_pos)
  **************************************************************************
  *  \brief Write proc of sched_clock_calibrate
  *  \param[in,out] Write proc params
  *  \return count
  **************************************************************************/
-static int avalanche_p_sched_clock_calibrate(struct file *fp, const char * buf, unsigned long count, void * data)
+static ssize_t avalanche_p_sched_clock_calibrate(struct file *fp, const char __user * buf, size_t count, loff_t * f_pos)
 {
     unsigned long long jf_ns;
     unsigned long long sc;
@@ -543,7 +554,7 @@ static int avalanche_p_sched_clock_calibrate(struct file *fp, const char * buf, 
 
     if (count > sizeof(inp))
     {
-        printk("%s: ERR - too much input - %lu of %d\n", __func__, count, sizeof(inp));
+        printk("%s: ERR - too much input - %tu of %tu\n", __func__, count, sizeof(inp));
         avalanche_p_sched_clock_calibrate_usage();
         return -EFAULT;
     }
@@ -614,14 +625,10 @@ static int avalanche_p_sched_clock_calibrate(struct file *fp, const char * buf, 
 
     return count;
 }
-#endif
 
 
-static int avalanche_p_read_base_psp_version(char* buf, char **start, off_t offset, 
-                                             int count, int *eof, void *data)
+static int avalanche_p_read_base_psp_version(struct seq_file *m, void *v)
 {
-    int len   = 0;
-    int limit = count - 80;
     char *cache_mode[4] = {"cached, write through", \
                            "cached, write back", \
                            "uncached"};
@@ -641,22 +648,318 @@ static int avalanche_p_read_base_psp_version(char* buf, char **start, off_t offs
 
  
 
-    if(len<=limit)
-        len+= sprintf(buf+len, "\nLinux OS version %s\n"\
+	seq_printf(m, "\nLinux OS version %s\n"\
 			       "Avalanche SOC Version: 0x%x operating in %s mode\n"\
-			       "Cpu Frequency: %u MHZ\nSystem Bus frequency: %u MHZ\n\n", 
-					PSP_RELEASE_TYPE, 
+			       "Cpu Frequency: %u MHZ\nSystem Bus frequency: %u MHZ\n\n",
+					PSP_RELEASE_TYPE,
 					avalanche_get_chip_version_info(), cache_mode[cache_index],
-					cpu_freq/1000000, 
+					cpu_freq/1000000,
 #if defined (CONFIG_MACH_PUMA5)
                     2*avalanche_get_vbus_freq()/1000000);
-#else    /* CONFIG_MACH_PUMA6  For Puma-6 SoC */
+#else    /* For Puma-6 and Puma-7 SoC */
                     PAL_sysClkcGetFreq(PAL_SYS_CLKC_SSX)/1000000);
 #endif
 
     
-    return (len);
+    return 0;
 }
+
+
+//
+// Read the Secure Use and Non-secure Access Validation
+// Control Register and return its value.
+//
+static inline unsigned long
+armv11_sunsav_read(void)
+{
+#if defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
+	u32 val;
+	asm volatile("mrc   p15, 0, %0, c15, c9, 0" : "=r"(val));
+	return val;
+#else
+	#error armv11_sunsav_read is not implemented for the target CPU
+#endif
+}
+
+//
+// Write the Secure Use and Non-secure Access Validation
+// Control Register
+//
+static inline void
+armv11_sunsav_write(unsigned long val)
+{
+#if defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
+	asm volatile("mcr   p15, 0, %0, c15, c9, 0" : : "r"(val));
+#else
+	#error armv11_sunsav_write is not implemented for the target CPU
+#endif
+}
+
+static inline void uspace_udelay(u32 loop_cnt)
+{
+	volatile register int i;
+
+	i = 0;
+	while (i != loop_cnt)
+	{
+		i++;
+	}
+}
+
+static inline void
+armv11_pmcr_write(unsigned int val)
+{
+#if defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
+	asm volatile("mcr   p15, 0, %0, c15, c12, 0" : : "r"(val));
+#else
+	#error armv11_pmcr_write is not implemented for the target CPU
+#endif
+}
+
+static inline unsigned int
+armv11_ccnt_read(void)
+{
+#if defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
+	unsigned int val;
+	asm volatile("mrc   p15, 0, %0, c15, c12, 1" : "=r"(val));
+	return val;
+#else
+	#error armv11_ccnt_read is not implemented for the target CPU
+#endif
+}
+
+static u32 udelay_take_measurement(u32 loop_cnt)
+{
+#if defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
+	register u32 start asm ("r3");
+	register u32 end asm ("r4");
+	register u32 cache_guard asm ("r5");
+	register u32 reg_loop_cnt asm ("r6");
+
+	/* this code should be in cache and no pipeline stall */
+
+	/* reset and enable cycle counter */
+	armv11_pmcr_write(0x5);
+
+	cache_guard = 1;
+	reg_loop_cnt = loop_cnt;
+ensure_in_cache:
+	asm volatile("mrc   p15, 0, %0, c15, c12, 1" : "=r"(start));
+	uspace_udelay(reg_loop_cnt);
+	asm volatile("mrc   p15, 0, %0, c15, c12, 1" : "=r"(end));
+	if (cache_guard)
+	{
+		cache_guard = 0;
+		goto ensure_in_cache;
+	}
+	/* At least 1 clock for the end counter read */
+	return (end - start - 1);
+#else
+	#error udelay_take_measurement is not implemented for the target CPU
+#endif
+}
+
+#ifdef DEBUG
+#define CALIB_DBG(fmt, args...) printk(KERN_ERR "%s: " fmt "\n", __FUNCTION__, ##args)
+#else
+#define CALIB_DBG(fmt, args...) do { } while(0);
+#endif
+static inline void calibrate_uspace_udelay_loop_cnt(void)
+{
+	#define CYCLES_IN_US (AVALANCHE_ARM_FREQ_DEFAULT / 1000000)
+	#define CALIB_RETRIES 10
+
+	unsigned long flags;
+	u32 cycles_in_loop;
+	u32 prev_cycles_in_loop;
+	u32 loop_cnt;
+	u32 prev_loop_cnt;
+	u32 linear_change;
+	u32 retry_cnt = 0;
+
+	/* disable interrupts */
+	local_irq_save(flags);
+
+start_cal:
+	loop_cnt = 1;
+	prev_loop_cnt = 0;
+	prev_cycles_in_loop = 0;
+
+	/* start with exponential increase */
+	linear_change = 0;
+	while(1)
+	{
+		cycles_in_loop = udelay_take_measurement(loop_cnt);
+
+		/* ensure monotonic */
+		if (unlikely(((loop_cnt > prev_loop_cnt) && (cycles_in_loop <= prev_cycles_in_loop)) ||
+				((loop_cnt < prev_loop_cnt) && (cycles_in_loop >= prev_cycles_in_loop))))
+		{
+			/* Should not happen, discard measurement */
+			CALIB_DBG("Monotonity broken, loop_cnt=%d, cycles_in_loop=%d, prev_loop_cnt=%d, prev_cycles_in_loop=%d\n", loop_cnt, cycles_in_loop, prev_loop_cnt, prev_cycles_in_loop);
+			goto change_loop_cnt;
+		}
+
+		/* good measurement */
+		CALIB_DBG("loop_cnt=%d, cycles_in_loop=%d, prev_loop_cnt=%d, prev_cycles_in_loop=%d\n", loop_cnt, cycles_in_loop, prev_loop_cnt, prev_cycles_in_loop);
+		if (abs(CYCLES_IN_US - cycles_in_loop) > abs(CYCLES_IN_US - prev_cycles_in_loop))
+		{
+			/* Previous delta was closer, possible completion */
+			loop_cnt = prev_loop_cnt;
+
+			CALIB_DBG("Best delta found, linear_change=%d, loop_cnt=%d, prev_loop_cnt=%d, cycles_in_loop=%d, prev_cycles_in_loop=%d\n", linear_change, loop_cnt, prev_loop_cnt, cycles_in_loop, prev_cycles_in_loop);
+			if (linear_change)
+			{
+				/* Complete */
+				CALIB_DBG("Calibration complete!\n");
+				break;
+			}
+			else
+			{
+				/* Start linear search from the previous result */
+				linear_change = 1;
+				prev_loop_cnt = 0;
+				prev_cycles_in_loop = 0;
+			}
+		}
+		else
+		{
+
+			/* good measurement, save values */
+			prev_loop_cnt = loop_cnt;
+			prev_cycles_in_loop = cycles_in_loop;
+		}
+
+change_loop_cnt:
+		if (!linear_change)
+		{
+			/* expo. increase */
+			loop_cnt <<= 1;
+		}
+		else
+		{
+			/* linear increase or decrease */
+			if (cycles_in_loop >= CYCLES_IN_US)
+			{
+				loop_cnt--;
+			}
+			else
+			{
+				loop_cnt++;
+			}
+		}
+
+		/* validate state */
+		if (unlikely(!loop_cnt || (cycles_in_loop > CYCLES_IN_US * 100)))
+		{
+			printk(KERN_ERR "!!!BUG DETECTED IN CALIBRATION!!! loop_cnt=%d, cycles_in_loop=%d\n", loop_cnt, cycles_in_loop);
+			goto default_loop_cnt;
+		}
+	}
+
+	/* validate calibration result, allow 3% deviation because of cache misses and other voodoo */
+	cycles_in_loop = udelay_take_measurement(loop_cnt);
+
+	if (unlikely(abs(CYCLES_IN_US - cycles_in_loop) > (CYCLES_IN_US / 30)))
+	{
+		if (retry_cnt++ <= CALIB_RETRIES)
+		{
+			CALIB_DBG("uspace_delay calibration is restarting due to inprecise results: loop_cnt=%d, cycles_in_loop=%d, cycles_in_us=%d\n",
+					loop_cnt, cycles_in_loop, CYCLES_IN_US);
+			goto start_cal;
+		}
+
+default_loop_cnt:
+		/* On any architecture/cpu at least 2 cycles in loop */
+		loop_cnt = CYCLES_IN_US / 2;
+		cycles_in_loop = udelay_take_measurement(loop_cnt);
+
+		printk(KERN_ERR "!!!USPACE_DELAY DELAY CALIBRATION FAILED, FALLING BACK TO SAFE VALUE!!! loop_cnt=%d, cycles_spent=%d, cycles_in_us=%d\n",
+				loop_cnt, cycles_in_loop, CYCLES_IN_US);
+	}
+	else
+	{
+		printk(KERN_ERR "uspace_delay calibration complete: loop_cnt=%d, cycles_spent=%d, cycles_in_us=%d\n",
+				loop_cnt, cycles_in_loop, CYCLES_IN_US);
+
+	}
+	armv11_pmcr_write(0);
+	local_irq_restore(flags);
+
+	user_udelay_loop_cnt = loop_cnt;
+}
+
+/**************************************************************************/
+/*! \fn static int avalanche_p_udelay_get(struct seq_file *m, void *v)
+ **************************************************************************
+ *  \brief Read udelay loop counter for 1us
+ *  \param[in,out] Read proc params
+ *  \return len
+ **************************************************************************/
+static int avalanche_p_udelay_get(struct seq_file *m, void *v)
+{
+    return seq_printf(m, "%u\n", user_udelay_loop_cnt);
+}
+
+/**************************************************************************/
+/*! \fn static int avalanche_p_unsec_PMU_access_get(struct seq_file *m, void *v)
+ **************************************************************************
+ *  \brief Read unsecure access to PMU enable/disable
+ *  \param[in,out] Read proc params
+ *  \return len
+ **************************************************************************/
+static int avalanche_p_unsec_PMU_access_get(struct seq_file *m, void *v)
+{
+    return seq_printf(m, "%d\n", (int)(armv11_sunsav_read() & 0x1));
+}
+
+/**************************************************************************/
+/*! \fn static int avalanche_p_unsec_PMU_access_set(struct seq_file *m, void *v)
+ **************************************************************************
+ *  \brief Enable/disable unsecure access to PMU
+ *  \param[in,out] "0" disable, "1" enable
+ *  \return len
+ **************************************************************************/
+static ssize_t avalanche_p_unsec_PMU_access_set(struct file *fp, const char __user * buf, size_t count, loff_t * f_pos)
+{
+    char inp[2];
+    unsigned long flags;
+
+    if (count > sizeof(inp))
+    {
+        printk(KERN_ERR "%s: invalid input count=%d, write \"0\" to disable, \"1\" to enable\n", __func__, count);
+        return -EFAULT;
+    }
+
+    if (copy_from_user(inp, buf, count))
+        return -EFAULT;
+
+	local_irq_save(flags);
+    if (inp[0] == '0')
+    {
+    	/* disable */
+    	armv11_sunsav_write(armv11_sunsav_read() & ~1);
+    }
+    else if(inp[0] == '1')
+    {
+    	/* enable */
+    	armv11_sunsav_write(armv11_sunsav_read() | 1);
+    }
+    else
+    {
+        printk(KERN_ERR "%s: invalid input \"%c\", write \"0\" to disable, \"1\" to enable\n", __func__, inp[0]);
+        count = -EFAULT;
+    }
+	local_irq_restore(flags);
+
+    return count;
+}
+
+DECLARE_PROCFS_ENTRY(base_psp_version, avalanche_p_read_base_psp_version, NULL)
+DECLARE_PROCFS_ENTRY(sched_clock_calibrate, avalanche_p_sched_clock_calibrate_get, avalanche_p_sched_clock_calibrate)
+DECLARE_PROCFS_ENTRY(sched_clock_test, avalanche_p_sched_clock_test_get, avalanche_p_sched_clock_test)
+DECLARE_PROCFS_ENTRY(udelay_cal, avalanche_p_udelay_get, NULL)
+DECLARE_PROCFS_ENTRY(unsec_PMU_access, avalanche_p_unsec_PMU_access_get, avalanche_p_unsec_PMU_access_set)
 
 int avalanche_proc_init(void)
 {
@@ -666,30 +969,22 @@ int avalanche_proc_init(void)
     if(!avalanche_proc_root)
         return -ENOMEM;
 
-    create_proc_read_entry("avalanche/base_psp_version", 0, NULL, avalanche_p_read_base_psp_version, NULL);
+    proc_create("avalanche/base_psp_version", 0, NULL, &base_psp_version_proc_fops);
 
-#ifndef CONFIG_HIGH_RES_TIMERS
     /* For VeryPrecise clock */
     {
         struct proc_dir_entry *av_timer_proc = NULL;
-        av_timer_proc = create_proc_entry("sched_clock_calibrate", 0644, avalanche_proc_root);
-        if (av_timer_proc)
-        {
-            av_timer_proc->read_proc  = avalanche_p_sched_clock_calibrate_get;
-            av_timer_proc->write_proc = avalanche_p_sched_clock_calibrate;
-        }
+        av_timer_proc = proc_create("sched_clock_calibrate", 0644, avalanche_proc_root, &sched_clock_calibrate_proc_fops);
     }
     /* For all sched clocks */
     {
         struct proc_dir_entry *av_timer_proc = NULL;
-        av_timer_proc = create_proc_entry("sched_clock_test", 0644, avalanche_proc_root);
-        if (av_timer_proc)
-        {
-            av_timer_proc->read_proc  = avalanche_p_sched_clock_test_get;
-            av_timer_proc->write_proc = avalanche_p_sched_clock_test;
-        }
+        av_timer_proc = proc_create("sched_clock", 0644, avalanche_proc_root, &sched_clock_test_proc_fops);
     }
-#endif
+
+    /* For user space uDelay loop calibration */
+    proc_create("udelay_loop_cnt_1us", 0644, avalanche_proc_root, &udelay_cal_proc_fops);
+    proc_create("unsecure_PMU_access", 0644, avalanche_proc_root, &unsec_PMU_access_proc_fops);
 
 	/* Create other proc entries - implemented in avalanche_intc.c */
 	avalanche_proc_entries();
@@ -704,15 +999,15 @@ fs_initcall(avalanche_proc_init);
 
 const char *get_system_type(void)
 {
-	return "Texas Instruments Cable SoC";
+	return "Intel Corporation Cable SoC";
 }
 
 /* This structure is a subset of old_serial_port in 8250.h. Redefined here
- * because old_serial_port happens to be a private structure of 8250 and 
- * his structure here has got nothing to do with the 8250 concept of 
+ * because old_serial_port happens to be a private structure of 8250 and
+ * his structure here has got nothing to do with the 8250 concept of
  * old_serial_port.
  */
-struct serial_port_dfns 
+struct serial_port_dfns
 {
     unsigned int irq;
     unsigned int iomem_base;
@@ -732,14 +1027,10 @@ struct serial_port_dfns
 #endif
 #define STD_COM_FLAGS UPF_BOOT_AUTOCONF
 
-#ifdef CONFIG_SERIAL_AVM_8250
-	#define AVALANCHE_SERIAL_OFFSET 0
+#ifdef CONFIG_CPU_BIG_ENDIAN
+#define AVALANCHE_SERIAL_OFFSET 3
 #else
-	#if defined(CONFIG_CPU_BIG_ENDIAN) 
-		#define AVALANCHE_SERIAL_OFFSET 3
-	#else
-		#define AVALANCHE_SERIAL_OFFSET 0
-	#endif
+#define AVALANCHE_SERIAL_OFFSET 0
 #endif
 
 static struct serial_port_dfns serial_port_dfns[] = {
@@ -752,39 +1043,17 @@ static struct serial_port_dfns serial_port_dfns[] = {
 #endif
 };
 
-#ifdef CONFIG_SERIAL_AVM_8250
 
-struct uart_port uart_avm_port[CONFIG_AVALANCHE_NUM_SER_PORTS];
-
-int uart_avm_setup_ports(void){
-	int i;
-	static int init_once = 0;
-	extern int avm_console_uart;
-
-	if ( !init_once ){
-		avm_console_uart = 0;
-		for (i = 0; i < CONFIG_AVALANCHE_NUM_SER_PORTS; i++) {
-			memset(&uart_avm_port[i], 0, sizeof(uart_avm_port[i]));
-			uart_avm_port[i].line         = i;
-			uart_avm_port[i].mapbase 	  = IO_VIRT2PHY(serial_port_dfns[i].iomem_base);
-			uart_avm_port[i].membase  	  = (char*)serial_port_dfns[i].iomem_base;
-			uart_avm_port[i].iotype       = SERIAL_IO_MEM;
-			uart_avm_port[i].irq          = LNXINTNUM(serial_port_dfns[i].irq);
-			uart_avm_port[i].uartclk      = avalanche_get_vbus_freq();
-			uart_avm_port[i].fifosize     = 16;
-			uart_avm_port[i].private_data = NULL;
-			init_once ++;
-		}
-	}
-	return CONFIG_AVALANCHE_NUM_SER_PORTS;
-}
-#endif /*--- #ifdef CONFIG_SERIAL_AVM_8250 ---*/
-
-int  ti_avalanche_setup(void) {
-#ifdef CONFIG_SERIAL_8250
+/* Boot sequance:
+    1. start_kernel()@/src/init/main.c calling to ->
+    2. setup_arch()@/src/arch/arm/kernel/setup.c calling to ->
+    3. init_early (a callback, which is initialize to this function,
+       by MACHINE_START macro at src\arch\arm\mach-avalanche\puma7\puma7_core.c or puma6/puma5)
+*/
+void __init puma_avalanche_setup(void)
+{
     int i, j;
     struct uart_port av_serial[CONFIG_AVALANCHE_NUM_SER_PORTS];
-#endif
 
 	/* Initialize the platform first up */
     avalanche_soc_platform_init();
@@ -793,21 +1062,18 @@ int  ti_avalanche_setup(void) {
 
 	memset(&av_serial, 0, sizeof(av_serial));
 
-    /*--- for ( i = 1, j = 0; j < CONFIG_AVALANCHE_NUM_SER_PORTS; j++, i++) ---*/
-
-    for ( j = 0; j < CONFIG_AVALANCHE_NUM_SER_PORTS; j++)
+    for ( i = 1, j = 0; j < CONFIG_AVALANCHE_NUM_SER_PORTS; j++)
     {
-        /*--- if(j == CONFIG_AVALANCHE_CONSOLE_PORT){ ---*/        
-	        /*--- av_serial[j].line		= 0; ---*/
-        /*--- } else { ---*/
-	        /*--- av_serial[j].line		= i; ---*/
-        /*--- } ---*/
-        av_serial[j].line		= j;
+        if(j == CONFIG_AVALANCHE_CONSOLE_PORT){        
+	        av_serial[j].line		= 0;
+        } else {
+	        av_serial[j].line		= i++;
+        }
 	    av_serial[j].irq		= LNXINTNUM(serial_port_dfns[j].irq);
 	    av_serial[j].flags		= STD_COM_FLAGS;
 #ifdef CONFIG_MACH_PUMA5 /* For Puma-5 SoC */
         av_serial[j].uartclk	= avalanche_get_vbus_freq();
-#else /* CONFIG_MACH_PUMA6  For Puma-6 SoC */
+#else /* For Puma-6 and Puma-7 SoC */
         av_serial[j].uartclk	= PAL_sysClkcGetFreq(PAL_SYS_CLKC_UART0); /* UART0-2 use the same Clkc 1x */
 #endif
 	    av_serial[j].iotype	    = UPIO_MEM;
@@ -825,7 +1091,7 @@ int  ti_avalanche_setup(void) {
 	        printk(KERN_ERR "early_serial_setup on port %d failed.\n", i);		
 #endif
 
-	return 0;
+    calibrate_uspace_udelay_loop_cnt();
 }
 
 

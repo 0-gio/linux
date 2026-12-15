@@ -21,8 +21,8 @@
  */
 
 
-#include <arch-avalanche/generic/pal_cppi41.h>
-#include <arch-avalanche/generic/ti_ppd.h>
+#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
+#include <asm-arm/arch-avalanche/generic/ti_ppd.h>
 #include "ppd_pvt.h"
 #include "ppd_os.h"
 
@@ -86,7 +86,7 @@ static Int32 ppd_dump_ipv6_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
     return len;
 }
 
-Int32 ppd_dump_l2_hdr (Uint32* ptr, Uint8* dump_buff_p, Int32 cnt)
+static Int32 ppd_dump_l2_hdr (Uint32* ptr, Uint8* dump_buff_p, Int32 cnt)
 {
     Int32 len = 0, i;
 
@@ -112,7 +112,7 @@ Int32 ppd_dump_l2_hdr (Uint32* ptr, Uint8* dump_buff_p, Int32 cnt)
     return len;
 }
 
-Int32 ppd_dump_ses_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
+static Int32 ppd_dump_ses_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
 {
     Int32 len;
     len = sprintf(dump_buff_p,
@@ -127,7 +127,7 @@ Int32 ppd_dump_ses_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
     return len;
 }
 
-Int32 ppd_dump_ef_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
+static Int32 ppd_dump_ef_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
 {
     Int32 len;
     len = sprintf(dump_buff_p, WSTR_W0(0, *ptr, "Next EFR"));
@@ -144,7 +144,7 @@ Int32 ppd_dump_ef_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
     return len;
 }
 
-Int32 ppd_dump_mod_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
+static Int32 ppd_dump_mod_rec (Uint32* ptr, Uint8* dump_buff_p, Int32 buff_len)
 {
     Int32 len;
     len = sprintf(dump_buff_p, WSTR_B1_0_S0(0, *ptr, "byte1", "TOS", "Flags"));

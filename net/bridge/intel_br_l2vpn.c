@@ -58,23 +58,26 @@ int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate)
 	struct net_bridge       *br;
 	struct net_bridge_port  *p;
  
+    int                 ret = 0;
 	/* Get bridge port. */ 
     if ((p = br_port_get_rcu(skb->dev)) == NULL) 
     {       
-        return 0;
+        return -1;
     }
     
     /* Get  bridge is valid. */ 
     if ((br = p->br) == NULL) 
     {        
-        return 0;
+        return -1;
     }
     if (br->l2vpn_packet_handler  == NULL)
     {
-        return 0;
+        return -1;
 
     }
-    return br->l2vpn_packet_handler(skb, l2vpnRelate); 
+    ret = br->l2vpn_packet_handler(skb, l2vpnRelate); 
+    
+    return ret;
 }
 
 /**************************************************************************
@@ -87,8 +90,7 @@ int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate)
  *  0   -   Success
  *  <0  -   Error
  ***************************************************************************/
-int intel_register_l2vpn_packet_handler (char *br_name,
-		 int (*packet_handler)(struct sk_buff *skb, int *l2vpnRelate))
+int intel_register_l2vpn_packet_handler (char *br_name, int (*packet_handler)(struct sk_buff *skb, int *sfIndex))
 {
     struct net_bridge       *br;
 	struct net_device       *dev;

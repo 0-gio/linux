@@ -1,29 +1,29 @@
 /* 
-  GPL LICENSE SUMMARY
+ GPL LICENSE SUMMARY
 
-  Copyright(c) 2016 Intel Corporation.
+ Copyright(c) 2014 Intel Corporation.
 
-  This program is free software; you can redistribute it and/or modify
-  it under the terms of version 2 of the GNU General Public License as
-  published by the Free Software Foundation.
+ This program is free software; you can redistribute it and/or modify 
+ it under the terms of version 2 of the GNU General Public License as
+ published by the Free Software Foundation.
 
-  This program is distributed in the hope that it will be useful, but
-  WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-  General Public License for more details.
+ This program is distributed in the hope that it will be useful, but 
+ WITHOUT ANY WARRANTY; without even the implied warranty of 
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU 
+ General Public License for more details.
 
-  You should have received a copy of the GNU General Public License
-  along with this program; if not, write to the Free Software
-  Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
-  The full GNU General Public License is included in this distribution
-  in the file called LICENSE.GPL.
+ You should have received a copy of the GNU General Public License 
+ along with this program; if not, write to the Free Software 
+ Foundation, Inc., 51 Franklin St - Fifth Floor, Boston, MA 02110-1301 USA.
+ The full GNU General Public License is included in this distribution 
+ in the file called LICENSE.GPL.
 
-  Contact Information:
+ Contact Information:
     Intel Corporation
     2200 Mission College Blvd.
     Santa Clara, CA  97052
 */
-/* 
+/*
  *
  * puma6_cppi.c
  * Description:
@@ -38,7 +38,8 @@
 #include <pal.h>
 #include <puma6_cppi.h>
 #include <linux/proc_fs.h>
-#include <arch-avalanche/puma6/sram_api.h>
+#include <asm-arm/arch-avalanche/generic/sram_api.h>
+#include <linux/seq_file.h>
 
 /* FIXME : uncomment line below to enable debug prints */
 //#define DEBUG_PAL(fmt,arg...)  printk(KERN_EMERG fmt , ##arg);
@@ -94,7 +95,6 @@ static Cppi4InitCfg cppi4InitCfg_g =
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[0].szDesc   = PAL_CPPI41_SR_DOCSIS_TX_MONOLITHIC_DESC_SIZE,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[0].numDesc  = 64,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[0].isOnChip = 1,
-
 
     /* DOCSIS TX Internal Memory, used for DOCSIS TX CoP Monolithic */
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[1].base     = (Ptr) IO_VIRT2PHY( AVALANCHE_DOCSIS_SS_US_PACKET_RAM_BASE ),
@@ -222,7 +222,7 @@ static Cppi4InitCfg cppi4InitCfg_g =
     .dmaBlock[PAL_CPPI41_DMA_BLOCK0].schedTable.entry =
     {
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_SR_DOCSIS_DS_CoP_MGMT_DMA01_RX_CH_NUM  ),
-        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_SR_DOCSIS_DS_CoP_COE_DMA01_RX_CH_NUM  ),
+        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_SR_DOCSIS_DS_CoP_COE_DMA01_RX_CH_NUM   ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_SR_DOCSIS_DS_CoP_LOW_256B_NONMC_EVEN_DMA01_RX_CH_NUM  ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_SR_DOCSIS_DS_CoP_LOW_256B_NONMC_ODD_DMA01_RX_CH_NUM  ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_SR_DOCSIS_DS_CoP_LOW_512B_NONMC_DMA01_RX_CH_NUM  ),
@@ -330,69 +330,53 @@ FDqueue_t gFDqueues[] =
 
 
 
-#define PUMA6_PROC_FS_BUFF_SZ   (512*128)
-static char puma6_proc_fs_buffer[ PUMA6_PROC_FS_BUFF_SZ ];
-
-int puma6_cppi_sr_dump_all_stats(char* buf, char **start, off_t offset, int count, int *eof, void *data)
+int puma6_cppi_sr_dump_all_stats(struct seq_file *m, void *v)
 {
     int queue = 0;
-    int len = 0;
     int i;
     unsigned int pktCount;
     unsigned int expectedCount;
     Cppi4Queue  cppiQueue;
-    static   int buff_size;
 
-    if (0 == offset)
+    for (queue = 0; queue < PAL_CPPI41_SR_QMGR_TOTAL_Q_COUNT; queue++)
     {
-        for (queue = 0; queue < PAL_CPPI41_SR_QMGR_TOTAL_Q_COUNT; queue++)
+        cppiQueue.qMgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
+        cppiQueue.qNum = queue ;
+
+        PAL_cppi4Control(puma6palHnd, PAL_CPPI41_IOCTL_GET_QUEUE_ENTRY_COUNT,   &cppiQueue, &pktCount);
+
+        expectedCount = 0;
+
+        for (i=0; i<ARRAY_SIZE(gFDqueues); i++)
         {
-            cppiQueue.qMgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;
-            cppiQueue.qNum = queue ;
-
-            PAL_cppi4Control(puma6palHnd, PAL_CPPI41_IOCTL_GET_QUEUE_ENTRY_COUNT,   &cppiQueue, &pktCount);
-
-            expectedCount = 0;
-
-            for (i=0; i<ARRAY_SIZE(gFDqueues); i++)
+            if (gFDqueues[i].id == queue)
             {
-                if (gFDqueues[i].id == queue)
-                {
-                    expectedCount = gFDqueues[i].amount;
-                    break;
-                }
-            }
-
-            if (pktCount != expectedCount)
-            {
-                // TBD: need to revert change of shorter output
-                len += sprintf (&puma6_proc_fs_buffer[len], "%4d %-65s : %4d [%d]\n", queue, PAL_CPPI41_GET_QNAME(queue), pktCount, expectedCount);
-            }
-
-            if (len + 128 > PUMA6_PROC_FS_BUFF_SZ)
-            {
-                sprintf(&puma6_proc_fs_buffer[len - 6],"\n...\n");
-                break ;
+                expectedCount = gFDqueues[i].amount;
+                break;
             }
         }
 
-        buff_size = len;
-    }
-    else
-    {
-        len = buff_size - offset;
-    }
-
-    if (len > count)
-    {
-        len = count;
+        if (pktCount != expectedCount)
+        {
+            // TBD: need to revert change of shorter output
+            seq_printf (m, "%4d %-65s : %4d [%d]\n", queue, PAL_CPPI41_GET_QNAME(queue), pktCount, expectedCount);
+        }
     }
 
-    memcpy(buf, &puma6_proc_fs_buffer[offset], len);
-
-    return len;
+    return 0;
 }
 
+static int puma6_cppi_sr_all_stats_open(struct inode *inode, struct file *file)
+{
+    return single_open(file, puma6_cppi_sr_dump_all_stats, NULL); 
+}
+
+static const struct file_operations puma6_cppi_sr_all_stats_fops = {
+    .open           = puma6_cppi_sr_all_stats_open,
+    .read           = seq_read,
+    .llseek         = seq_lseek,
+    .release        = single_release,
+};
 
 static PAL_Result puma6_cppi_proc_init (Ptr hnd, Ptr param)
 {
@@ -402,7 +386,7 @@ static PAL_Result puma6_cppi_proc_init (Ptr hnd, Ptr param)
 
     if (NULL == (dir_1 = proc_mkdir("sr",       dir_1))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
     if (NULL == (dir_1 = proc_mkdir("stats",    dir_1))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
-    if (NULL == (create_proc_read_entry( "all" , 0, dir_1, puma6_cppi_sr_dump_all_stats, NULL ))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
+    if (NULL == (proc_create( "all" , 0, dir_1, &puma6_cppi_sr_all_stats_fops))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
 
     return (0);
 }

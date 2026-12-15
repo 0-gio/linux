@@ -1,6 +1,6 @@
 /*
  *
- * avalanche_misc.c 
+ * avalanche_misc.c
  * Description:
  * miscellaneous APIs (like clk helpers) implementation
  *
@@ -21,11 +21,11 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-#include <arch-avalanche/generic/pal.h>
+#include <asm-arm/arch-avalanche/generic/pal.h>
 #include <linux/module.h>
 #include <linux/spinlock.h>
 
-#if defined (CONFIG_MACH_PUMA5)
+#if PUMA5_SOC_TYPE
 unsigned int avalanche_vbus_freq;
 
 void avalanche_set_vbus_freq(unsigned int new_vbus_freq)
@@ -38,17 +38,19 @@ unsigned int avalanche_get_vbus_freq(void)
     return(avalanche_vbus_freq);
 }
 
+
 int avalanche_is_cpmac_on_vbus(void)
 {
     if(0x00b != (*((volatile unsigned int*)AVALANCHE_CVR) & 0xffff))
         return (1); /* The SoC which does not have cpmac on Vbus is Apex */
-    else 
+    else
         return (0);
 }
 #endif
 
-unsigned int avalanche_get_chip_version_info(void) {
-#if defined (CONFIG_MACH_PUMA5)
+unsigned int avalanche_get_chip_version_info(void)
+{
+#if PUMA5_SOC_TYPE
     return(*(volatile unsigned int*)AVALANCHE_CVR);
 #else
     return (PAL_sysBootCfgCtrl_ReadReg(BOOTCFG_DOCSIS_IP_REV)); /* In Puma6 it is via BootCfg ! */
@@ -64,7 +66,7 @@ unsigned int avalanche_get_chip_version_info(void) {
 /* Reset API */
 EXPORT_SYMBOL(PAL_sysResetCtrl);
 EXPORT_SYMBOL(PAL_sysGetResetStatus);
-EXPORT_SYMBOL(PAL_sysSystemReset);
+
 
 /* Clock API */
 EXPORT_SYMBOL(PAL_sysClkcSetFreq);
@@ -80,11 +82,19 @@ EXPORT_SYMBOL(PAL_sysCacheFlushAndInvalidate);
 
 /* cppi4.1 initialization */
 extern int avalanche_cppi_init(void);
-arch_initcall(avalanche_cppi_init);
+arch_initcall_sync(avalanche_cppi_init);
 
 /* cppi4.1 APIs */
 EXPORT_SYMBOL(PAL_cppi4Init);
+#if PUMA7_OR_NEWER_SOC_TYPE
+EXPORT_SYMBOL(PAL_cppi4IsDescRegionAllocated);
+EXPORT_SYMBOL(PAL_cppi4AllocDescRegion);
+EXPORT_SYMBOL(PAL_cppi4GetDescRegionMemInfo);
+EXPORT_SYMBOL(PAL_cppi4GetOffChipAddr);
+EXPORT_SYMBOL(PAL_cppi4GetOffChipBpoolAddr);
+#else
 EXPORT_SYMBOL(PAL_cppi4AllocDesc);
+#endif
 EXPORT_SYMBOL(PAL_cppi4DeallocDesc);
 EXPORT_SYMBOL(PAL_cppi4BufPoolInit);
 EXPORT_SYMBOL(PAL_cppi4BufPoolDirectInit);
@@ -106,47 +116,33 @@ EXPORT_SYMBOL(PAL_cppi4RxChClose);
 EXPORT_SYMBOL(PAL_cppi4DisableTxChannel);
 EXPORT_SYMBOL(PAL_cppi4DisableRxChannel);
 EXPORT_SYMBOL(PAL_cppi4QueueOpen);
+EXPORT_SYMBOL(PAL_cppi4QueueOpenNoReset);
 EXPORT_SYMBOL(PAL_cppi4QueueClose);
 EXPORT_SYMBOL(PAL_cppi4QueuePush);
 EXPORT_SYMBOL(PAL_cppi4QueuePop);
+EXPORT_SYMBOL(PAL_cppi4QueueGetEntryCount);
 EXPORT_SYMBOL(PAL_cppi4GetTdInfo);
 EXPORT_SYMBOL(PAL_cppi4RxChDestroy);
 EXPORT_SYMBOL(PAL_cppi4TxChDestroy);
 EXPORT_SYMBOL(PAL_cppi4AccChGetNextList);
 EXPORT_SYMBOL(PAL_cppi4AccChOpen);
+EXPORT_SYMBOL(PAL_cppi4AccChEnRateLimit);
+#if PUMA7_OR_NEWER_SOC_TYPE
+EXPORT_SYMBOL(PAL_cppi4AccChOpenAppCpu);
+#endif
 EXPORT_SYMBOL(PAL_cppi4AccChClose);
 EXPORT_SYMBOL(PAL_cppi4EmbDescRecycle);
 
+EXPORT_SYMBOL(PAL_cppi4dbgCfg_fops);
+EXPORT_SYMBOL(PAL_cppi4dbg_fops);
 
+EXPORT_SYMBOL(PAL_cppi4PM_fops);
 
-#if defined (CONFIG_MACH_PUMA5)
-/* Power & Sleep Controlller APIs */
-EXPORT_SYMBOL(PAL_sysGetDomainInfo);
-EXPORT_SYMBOL(PAL_sysPscGetModuleInfo);
-EXPORT_SYMBOL(PAL_sysPscSetDomainState);
-EXPORT_SYMBOL(PAL_sysPscSetModuleState);
-EXPORT_SYMBOL(PAL_sysPscClearRegister);
-EXPORT_SYMBOL(PAL_sysPscSetMdctl);
-
-/* avalanche I/O power control */
-EXPORT_SYMBOL(avalanche_setIOPowerMode);
-EXPORT_SYMBOL(avalanche_getIOPowerMode);
-
-/* Power API */
-EXPORT_SYMBOL(PAL_sysPowerCtrl);
-EXPORT_SYMBOL(PAL_sysGetPowerStatus);
-EXPORT_SYMBOL(PAL_sysSetGlobalPowerMode);
-EXPORT_SYMBOL(PAL_sysGetGlobalPowerMode);
-
-#endif/*--- #if defined (CONFIG_MACH_PUMA5) ---*/
-
-
-#if defined(CONFIG_MACH_PUMA5EVM)
-EXPORT_SYMBOL(PAL_sysWdtimerInit);      
+/* WD */
+EXPORT_SYMBOL(PAL_sysWdtimerInit);
 EXPORT_SYMBOL(PAL_sysWdtimerSetPeriod);
-EXPORT_SYMBOL(PAL_sysWdtimerCtrl);      
-EXPORT_SYMBOL(PAL_sysWdtimerKick);      
-#endif 
+EXPORT_SYMBOL(PAL_sysWdtimerCtrl);
+EXPORT_SYMBOL(PAL_sysWdtimerKick);
 
 
 /* Interrupt Distributor */
@@ -161,27 +157,19 @@ EXPORT_SYMBOL(avalanche_intd_write_eoi);
 EXPORT_SYMBOL(avalanche_intd_get_interrupt_count);
 EXPORT_SYMBOL(avalanche_intd_set_interrupt_count);
 
-#if defined (CONFIG_AVALANCHE_GENERIC_GPIO) && ! defined(CONFIG_MACH_PUMA6)
-EXPORT_SYMBOL(PAL_sysGpioInit);
-EXPORT_SYMBOL(PAL_sysGpioCtrl);
-EXPORT_SYMBOL(PAL_sysGpioOutBit);
-EXPORT_SYMBOL(PAL_sysGpioInBit);
-EXPORT_SYMBOL(PAL_sysGpioOutValue);
-EXPORT_SYMBOL(PAL_sysGpioInValue);
-#endif
 #if defined(CONFIG_ARM_AVALANCHE_TIMER16)
-EXPORT_SYMBOL(PAL_sysTimer16SetParams);    
+EXPORT_SYMBOL(PAL_sysTimer16SetParams);
 EXPORT_SYMBOL(PAL_sysTimer16GetFreqRange);
 EXPORT_SYMBOL(PAL_sysTimer16Ctrl);
-#endif 
+#endif
 
-#if defined (CONFIG_MACH_PUMA5)
+#if PUMA5_SOC_TYPE
 /*************************************************************************************/
 /*                                 PUMA-5                                            */
 /*                          EXPORT_SYMBOL section                                    */
 /*                                                                                   */
 /*************************************************************************************/
- 
+
 /* Misc API */
 EXPORT_SYMBOL(PAL_sysGetChipVersionInfo);
 EXPORT_SYMBOL(avalanche_get_cpu_type);
@@ -194,6 +182,14 @@ EXPORT_SYMBOL(avalanche_set_vbus_freq);
 EXPORT_SYMBOL(avalanche_get_vbus_freq);
 EXPORT_SYMBOL(avalanche_is_cpmac_on_vbus);
 
-EXPORT_SYMBOL(PAL_sysGetSysLastResetStatus);
-#endif /* CONFIG_MACH_PUMA5 */
+/* avalanche I/O power control */
+EXPORT_SYMBOL(avalanche_setIOPowerMode);
+EXPORT_SYMBOL(avalanche_getIOPowerMode);
+
+/* Power API */
+EXPORT_SYMBOL(PAL_sysPowerCtrl);
+EXPORT_SYMBOL(PAL_sysPscSetModuleState);
+EXPORT_SYMBOL(PAL_sysSystemReset);
+
+#endif /* PUMA5_SOC_TYPE */
 

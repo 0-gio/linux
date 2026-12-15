@@ -19,10 +19,6 @@
 
 #ifndef _AVM_FIQ_H_
 #define _AVM_FIQ_H_
-
-#define FIQ_EDGE    (0x1 << 0)
-#define FIQ_CPUMASK (0x1 << 1)
-
 #include <linux/irqreturn.h>
 #include <linux/threads.h>
 #include <linux/percpu.h>
@@ -32,6 +28,36 @@
  * Zaehler fuer spurious interrupts, pro CPU ...
  */
 DECLARE_PER_CPU(unsigned int, spurious_count);
+
+/**
+ * Mode-Umschaltung
+ */
+#define AVM_CHANGE_MODE(_mode)						\
+	do {								\
+	asm volatile( 							\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"mrs	r0, cpsr			\n"	\
+			"bic	r0, r0, #31			\n"	\
+			"orr	r0, r0, %[mode]			\n"	\
+			"msr	cpsr_c, r0			\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			"nop					\n"	\
+			:						\
+			: [mode] "n"(_mode)				\
+			: "memory", "cc", "r0"				\
+			);						\
+	} while (0)
 
 /*--------------------------------------------------------------------------------*\
  * \brief: Sind wir im FIQ?
@@ -177,7 +203,7 @@ unsigned long get_svc_sp(void);
     \param: exception_context falls Ausgabe aus Exception passiert
             (sonst i.d.R. ueberfluessiger Backtrace des Exceptionhandlers)        
 \**--------------------------------------------------------------------------------**/
-bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs);
+bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cpu_mask);
 
 /*
  * Per-cpu current frame pointer - the location of the last exception frame on

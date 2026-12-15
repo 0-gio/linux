@@ -23,6 +23,10 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #ifndef	__AVALANCHE_SPI_BITBANG_H
 #define	__AVALANCHE_SPI_BITBANG_H
@@ -45,13 +49,10 @@
  *	and custom setup()/cleanup() methods.
  */
 struct spi_bitbang {
-	struct task_struct	*task;
-	spinlock_t		lock;
-	struct list_head	queue;
-	u8			busy;
+	/* struct task_struct	*task; */
 	u8			shutdown;
 	u8			use_dma;
-        u8			flags;		/* extra spi->mode support */
+	u8			flags;		/* extra spi->mode support */
 	struct spi_master	*master;
 	/* setup_transfer() changes clock and/or wordsize to match settings
 	 * for this transfer; zeroes restore defaults from spi_device.

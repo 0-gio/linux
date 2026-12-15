@@ -32,6 +32,7 @@
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include <linux/zlib.h>
 #include <linux/tffs.h>
+#include <linux/env.h>
 #include "tffs_local.h"
 
 #ifdef CONFIG_SYSCTL
@@ -124,8 +125,6 @@ static int avm_urlader_getenv_proc(struct ctl_table     *ctl,
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || defined(CONFIG_MACH_PUMA7)
-extern int test_wlan_dect_config(char *buffer, size_t *bufferlen);
-extern int copy_wlan_dect_config2user(char *buffer, size_t bufferlen);
 static int avm_urlader_get_config(struct ctl_table  *ctl,
                                    int              write,
                                    void             *buffer,
@@ -296,7 +295,6 @@ static int avm_urlader_setenv_sysctl(struct ctl_table   *ctl,
 err_out:
     return result;
 }
-#if !defined(CONFIG_MACH_PUMA7) || defined(CONFIG_PUMA7_REBOOT_STATUS)   //Bei Puma7 abhängig von kernel-feature-branch reboot_status, kann nach Merge weg
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int avm_urlader_reset_status_proc(struct ctl_table   *ctl,
@@ -397,7 +395,6 @@ static int avm_urlader_reset_status_proc(struct ctl_table   *ctl,
 err_out:
     return result;
 }
-#endif
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct ctl_table avm_urlader_env_table3[] = {
@@ -426,7 +423,6 @@ struct ctl_table avm_urlader_env_table3[] = {
         .child          = NULL, 
         .proc_handler   = &avm_urlader_getenv_proc
     },
-#if !defined(CONFIG_MACH_PUMA7) || defined(CONFIG_PUMA7_REBOOT_STATUS)  //Bei Puma7 abhängig von kernel-feature-branch reboot_status, kann nach Merge weg
     {
         .procname       = "reboot_status",            
         .data           = NULL, 
@@ -435,7 +431,6 @@ struct ctl_table avm_urlader_env_table3[] = {
         .child          = NULL, 
         .proc_handler   = &avm_urlader_reset_status_proc
     },
-#endif
 #if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || defined(CONFIG_MACH_PUMA7)
     {
         .procname       = "config",

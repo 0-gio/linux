@@ -226,6 +226,12 @@ enum _tffs_id {
     FLASH_FS_ID_AHANETCFG           = 0xE5,   /* /var/flash/ahanet.cfg, Konfig fuer Vernetzung auf AHA-Ebene -Basis- */
     FLASH_FS_ID_AHAGLOBALCFG        = 0xE6,   /* /var/flash/ahaglobal.cfg, Konfig/Speicher fuer globale Daten auf AHA-Ebene -Basis- */
     FLASH_FS_ID_AHAPUSHMAILCFG      = 0xE7,   /* /var/flash/ahapushmail.cfg, Konfiguration fuer Pushmail auf AHA-Ebene -Basis- */
+
+    /*-------------------------------------------------------------------------------------*\
+     * Asec
+    \*-------------------------------------------------------------------------------------*/
+    FLASH_FS_ID_ASEC                = 0xF0, /* /var/flash/asec Aktive Asec Datenbank */
+    FLASH_FS_ID_ASEC_IMPORT_TMP     = 0xF1, /* /var/flash/import_asec.tmp Wird beim Downgrade vom config-importer als temporärer Speicher verwendet */
     
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/

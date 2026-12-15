@@ -1,8 +1,11 @@
+# Includes Intel Corporation's changes/modifications dated: 2014.
+# Changed/modified portions - Copyright © 2014, Intel Corporation.
 #
 # I2C algorithm drivers configuration
 #
 
 menu "I2C Algorithms"
+	depends on !I2C_HELPER_AUTO
 
 config I2C_ALGOAVALANCHE
 	tristate "I2C TI-Avalanche interfaces"
@@ -13,7 +16,6 @@ config I2C_ALGOAVALANCHE
 
 	  This support is also available as a module.  If so, the module 
 	  will be called avalanche-i2c-algo.
-
 
 config I2C_ALGOBIT
 	tristate "I2C bit-banging interfaces"
