@@ -1,0 +1,31 @@
+From bedd564bb734cf340924cbc70054655ceb0c59da Mon Sep 17 00:00:00 2001
+From: OpenEmbedded <oe.patch@oe>
+Date: Thu, 6 Aug 2026 09:52:43 +0300
+Subject: [PATCH] Resolve RUTOS1-37186 "Rutc 70 new target embedded yocto"
+
+---
+ drivers/net/phy/sfp.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/phy/sfp.c b/drivers/net/phy/sfp.c
+index fc798196e..66f11b860 100644
+--- a/drivers/net/phy/sfp.c
++++ b/drivers/net/phy/sfp.c
+@@ -2289,7 +2289,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
+ 	/* Validate the checksum over the base structure */
+ 	check = sfp_check(&id.base, sizeof(id.base) - 1);
+ 	if (check != id.base.cc_base) {
+-		if (cotsworks) {
++		if (true) {
+ 			dev_warn(sfp->dev,
+ 				 "EEPROM base structure checksum failure (0x%02x != 0x%02x)\n",
+ 				 check, id.base.cc_base);
+@@ -2318,7 +2318,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
+ 
+ 	check = sfp_check(&id.ext, sizeof(id.ext) - 1);
+ 	if (check != id.ext.cc_ext) {
+-		if (cotsworks) {
++		if (true) {
+ 			dev_warn(sfp->dev,
+ 				 "EEPROM extended structure checksum failure (0x%02x != 0x%02x)\n",
+ 				 check, id.ext.cc_ext);

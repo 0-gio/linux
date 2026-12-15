@@ -17,7 +17,7 @@
 	#include <stdlib.h>
 	#include <stdio.h>
 	#include <unistd.h>
-	#include <string.h>
+	#include <linux/string.h>
 	#include <asm/types.h>
 	#include <errno.h>
 	#include <linux/jffs2.h>
@@ -45,18 +45,18 @@
 
 static void *p_lzma_malloc(void *p, size_t size)
 {
-        if (size == 0)
-                return NULL;
+	if (size == 0)
+		return NULL;
 
-        return LZMA_MALLOC(size);
+	return LZMA_MALLOC(size);
 }
 
 static void p_lzma_free(void *p, void *address)
 {
-        if (address != NULL)
-                LZMA_FREE(address);
+	if (address != NULL)
+		LZMA_FREE(address);
 }
 
-static ISzAlloc lzma_alloc = {p_lzma_malloc, p_lzma_free};
+static ISzAlloc lzma_alloc = { .Alloc = p_lzma_malloc, .Free = p_lzma_free };
 
 #endif

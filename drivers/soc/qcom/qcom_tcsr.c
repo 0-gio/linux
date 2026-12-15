@@ -31,13 +31,11 @@
 
 static int tcsr_probe(struct platform_device *pdev)
 {
-	struct resource *res;
 	const struct device_node *node = pdev->dev.of_node;
 	void __iomem *base;
 	u32 val;
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	base = devm_ioremap_resource(&pdev->dev, res);
+	base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(base))
 		return PTR_ERR(base);
 
@@ -85,7 +83,6 @@ MODULE_DEVICE_TABLE(of, tcsr_dt_match);
 static struct platform_driver tcsr_driver = {
 	.driver = {
 		.name		= "tcsr",
-		.owner		= THIS_MODULE,
 		.of_match_table	= tcsr_dt_match,
 	},
 	.probe = tcsr_probe,

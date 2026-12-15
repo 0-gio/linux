@@ -1,14 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2013, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
  */
 
 #include <linux/delay.h>
@@ -20,51 +11,39 @@
 #include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/reboot.h>
-
-#include <asm/system_misc.h>
+#include <linux/pm.h>
 
 static void __iomem *msm_ps_hold;
-
-static void do_msm_restart(enum reboot_mode reboot_mode, const char *cmd)
+static int deassert_pshold(struct notifier_block *nb, unsigned long action,
+			   void *data)
 {
 	writel(0, msm_ps_hold);
 	mdelay(10000);
-}
 
-static void do_msm_poweroff(void)
-{
-	/* TODO: Add poweroff capability */
-	do_msm_restart(REBOOT_HARD, NULL);
-}
-
-static int do_msm_reboot_notifier(struct notifier_block *nb,
-				unsigned long action, void *data)
-{
-	/* Normal Reboot Enable PS HOLD reset sequence */
-	arm_pm_restart = do_msm_restart;
 	return NOTIFY_DONE;
 }
 
-static struct notifier_block reboot_nb = {
-	.notifier_call = do_msm_reboot_notifier,
+static struct notifier_block restart_nb = {
+	.notifier_call = deassert_pshold,
+	.priority = 128,
 };
+
+static void do_msm_poweroff(void)
+{
+	deassert_pshold(&restart_nb, 0, NULL);
+}
 
 static int msm_restart_probe(struct platform_device *pdev)
 {
-	struct device *dev = &pdev->dev;
-	struct resource *mem;
-	int ret;
-
-	mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	msm_ps_hold = devm_ioremap_resource(dev, mem);
+	msm_ps_hold = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(msm_ps_hold))
 		return PTR_ERR(msm_ps_hold);
 
+	register_restart_handler(&restart_nb);
+
 	pm_power_off = do_msm_poweroff;
 
-	ret = register_reboot_notifier(&reboot_nb);
-
-	return ret;
+	return 0;
 }
 
 static const struct of_device_id of_msm_restart_match[] = {

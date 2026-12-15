@@ -1,0 +1,25 @@
+From: Giedrius Ramanauskas <giedrius.ramanauskas@teltonika.lt>
+Subject: fs: jffs2: iput the whiteout inode after RENAME_WHITEOUT creation
+
+__jffs2_mknod()'s whiteout branch calls unlock_new_inode() but no
+d_instantiate, leaking the i_count=1 from new_inode(). Each RENAME_WHITEOUT
+orphans one inode on sb->s_inodes -> "VFS: Busy inodes after unmount of
+jffs2" at umount. The on-disk dirent keeps the file alive; iput here
+matches ubifs/ext4/f2fs/btrfs.
+
+Signed-off-by: Giedrius Ramanauskas <giedrius.ramanauskas@teltonika.lt>
+
+--- a/fs/jffs2/dir.c
++++ b/fs/jffs2/dir.c
+@@ -760,8 +760,10 @@ static int __jffs2_mknod (struct mnt_idm
+ 
+ 	if (!whiteout)
+ 		d_instantiate_new(dentry, inode);
+-	else
++	else {
+ 		unlock_new_inode(inode);
++		iput(inode);
++	}
+ 
+ 	return 0;
+ 

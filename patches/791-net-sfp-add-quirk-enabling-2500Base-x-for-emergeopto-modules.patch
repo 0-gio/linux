@@ -1,0 +1,23 @@
+From d7b3e05f6a39aac3807e66358e831d85d368addb Mon Sep 17 00:00:00 2001
+From: OpenEmbedded <oe.patch@oe>
+Date: Thu, 6 Aug 2026 09:52:43 +0300
+Subject: [PATCH] Resolve RUTOS1-37186 "Rutc 70 new target embedded yocto"
+
+---
+ drivers/net/phy/sfp.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/net/phy/sfp.c b/drivers/net/phy/sfp.c
+index 94f89445b..fc798196e 100644
+--- a/drivers/net/phy/sfp.c
++++ b/drivers/net/phy/sfp.c
+@@ -544,6 +544,9 @@ static const struct sfp_quirk sfp_quirks[] = {
+ 	SFP_QUIRK_F("OEM", "RTSFP-10G", sfp_fixup_rollball_cc),
+ 	SFP_QUIRK_F("Turris", "RTSFP-10", sfp_fixup_rollball),
+ 	SFP_QUIRK_F("Turris", "RTSFP-10G", sfp_fixup_rollball),
++
++	SFP_QUIRK_M("EmergeOpto", "EMSFP212H-ELE2", sfp_quirk_2500basex),
++	SFP_QUIRK_M("EmergeOpto", "EMSFP235H-ELE2", sfp_quirk_2500basex),
+ };
+ 
+ static size_t sfp_strlen(const char *str, size_t maxlen)
