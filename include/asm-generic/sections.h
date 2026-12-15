@@ -3,6 +3,8 @@
 
 /* References to section boundaries */
 
+#include <linux/compiler.h>
+
 extern char _text[], _stext[], _etext[];
 extern char _data[], _sdata[], _edata[];
 extern char __bss_start[], __bss_stop[];
@@ -18,6 +20,8 @@ extern char __start_rodata[], __end_rodata[];
 /* Start and end of .ctors section - used for constructor calls. */
 extern char __ctors_start[], __ctors_end[];
 
+extern __visible const void __nosave_begin, __nosave_end;
+
 /* function descriptor handling (if any).  Override
  * in asm/sections.h */
 #ifndef dereference_function_descriptor
@@ -27,14 +31,14 @@ extern char __ctors_start[], __ctors_end[];
 /* random extra sections (if any).  Override
  * in asm/sections.h */
 #ifndef arch_is_kernel_text
-static inline int arch_is_kernel_text(unsigned long addr __attribute__((unused)))
+static inline int arch_is_kernel_text(unsigned long addr)
 {
 	return 0;
 }
 #endif
 
 #ifndef arch_is_kernel_data
-static inline int arch_is_kernel_data(unsigned long addr __attribute__((unused)))
+static inline int arch_is_kernel_data(unsigned long addr)
 {
 	return 0;
 }
