@@ -1,4 +1,13 @@
-#include <linux/pm.h>
+/* 20160715 AVM/VGJ variables used for KPI calculation */ 
+#if defined (CONFIG_AVM_ENHANCED)
+
+#define AVM_RECONNECT_ERROR_MS_THRESHOLD 2500
+
+extern unsigned long disconnect_time[2];
+extern unsigned int disconnect_device_id[2];
+extern int reconnect_count;
+
+#endif
 
 /* Functions local to drivers/usb/core/ */
 
@@ -6,10 +15,10 @@ extern int usb_create_sysfs_dev_files(struct usb_device *dev);
 extern void usb_remove_sysfs_dev_files(struct usb_device *dev);
 extern int usb_create_sysfs_intf_files(struct usb_interface *intf);
 extern void usb_remove_sysfs_intf_files(struct usb_interface *intf);
-extern int usb_create_ep_devs(struct device *parent,
+extern int usb_create_ep_files(struct device *parent,
 				struct usb_host_endpoint *endpoint,
 				struct usb_device *udev);
-extern void usb_remove_ep_devs(struct usb_host_endpoint *endpoint);
+extern void usb_remove_ep_files(struct usb_host_endpoint *endpoint);
 
 extern void usb_enable_endpoint(struct usb_device *dev,
 		struct usb_host_endpoint *ep, bool reset_toggle);
@@ -41,20 +50,20 @@ extern int  usb_hub_init(void);
 extern void usb_hub_cleanup(void);
 extern int usb_major_init(void);
 extern void usb_major_cleanup(void);
+extern int usb_host_init(void);
+extern void usb_host_cleanup(void);
 
 #ifdef	CONFIG_PM
 
 extern int usb_suspend(struct device *dev, pm_message_t msg);
-extern int usb_resume(struct device *dev, pm_message_t msg);
+extern int usb_resume(struct device *dev);
 
 extern void usb_autosuspend_work(struct work_struct *work);
-extern void usb_autoresume_work(struct work_struct *work);
-extern int usb_port_suspend(struct usb_device *dev, pm_message_t msg);
-extern int usb_port_resume(struct usb_device *dev, pm_message_t msg);
+extern int usb_port_suspend(struct usb_device *dev);
+extern int usb_port_resume(struct usb_device *dev);
 extern int usb_external_suspend_device(struct usb_device *udev,
 		pm_message_t msg);
-extern int usb_external_resume_device(struct usb_device *udev,
-		pm_message_t msg);
+extern int usb_external_resume_device(struct usb_device *udev);
 
 static inline void usb_pm_lock(struct usb_device *udev)
 {
@@ -68,12 +77,12 @@ static inline void usb_pm_unlock(struct usb_device *udev)
 
 #else
 
-static inline int usb_port_suspend(struct usb_device *udev, pm_message_t msg)
+static inline int usb_port_suspend(struct usb_device *udev)
 {
 	return 0;
 }
 
-static inline int usb_port_resume(struct usb_device *udev, pm_message_t msg)
+static inline int usb_port_resume(struct usb_device *udev)
 {
 	return 0;
 }
@@ -104,22 +113,11 @@ extern struct workqueue_struct *ksuspend_usb_wq;
 extern struct bus_type usb_bus_type;
 extern struct device_type usb_device_type;
 extern struct device_type usb_if_device_type;
-extern struct device_type usb_ep_device_type;
 extern struct usb_device_driver usb_generic_driver;
 
 static inline int is_usb_device(const struct device *dev)
 {
 	return dev->type == &usb_device_type;
-}
-
-static inline int is_usb_interface(const struct device *dev)
-{
-	return dev->type == &usb_if_device_type;
-}
-
-static inline int is_usb_endpoint(const struct device *dev)
-{
-	return dev->type == &usb_ep_device_type;
 }
 
 /* Do the same for device drivers and interface drivers. */

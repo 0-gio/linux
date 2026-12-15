@@ -1,8 +1,8 @@
 VERSION = 2
 PATCHLEVEL = 6
-SUBLEVEL = 31
-EXTRAVERSION =
-NAME = Man-Eating Seals of Antiquity
+SUBLEVEL = 28
+EXTRAVERSION = .10
+NAME = Erotic Pickled Herring
 
 # *DOCUMENTATION*
 # To see a list of typical targets execute "make help"
@@ -14,7 +14,8 @@ NAME = Man-Eating Seals of Antiquity
 # o  use make's built-in rules and variables
 #    (this increases performance and avoids hard-to-debug behaviour);
 # o  print "Entering directory ...";
-MAKEFLAGS += -rR --no-print-directory
+# MAKEFLAGS += -rR --no-print-directory
+MAKEFLAGS := -rR --no-print-directory
 
 # We are using a recursive build, so we need to do a little thinking
 # to get the ordering right.
@@ -35,8 +36,10 @@ MAKEFLAGS += -rR --no-print-directory
 # To put more focus on warnings, be less verbose as default
 # Use 'make V=1' to see the full commands
 
-ifeq ("$(origin V)", "command line")
-  KBUILD_VERBOSE = $(V)
+ifdef V
+  ifeq ("$(origin V)", "command line")
+    KBUILD_VERBOSE = $(V)
+  endif
 endif
 ifndef KBUILD_VERBOSE
   KBUILD_VERBOSE = 0
@@ -52,8 +55,10 @@ endif
 # See the file "Documentation/sparse.txt" for more details, including
 # where to get the "sparse" utility.
 
-ifeq ("$(origin C)", "command line")
-  KBUILD_CHECKSRC = $(C)
+ifdef C
+  ifeq ("$(origin C)", "command line")
+    KBUILD_CHECKSRC = $(C)
+  endif
 endif
 ifndef KBUILD_CHECKSRC
   KBUILD_CHECKSRC = 0
@@ -65,10 +70,12 @@ endif
 ifdef SUBDIRS
   KBUILD_EXTMOD ?= $(SUBDIRS)
 endif
-
-ifeq ("$(origin M)", "command line")
-  KBUILD_EXTMOD := $(M)
+ifdef M
+  ifeq ("$(origin M)", "command line")
+    KBUILD_EXTMOD := $(M)
+  endif
 endif
+
 
 # kbuild supports saving output files in a separate directory.
 # To locate output files in a separate directory two syntaxes are supported.
@@ -92,8 +99,10 @@ ifeq ($(KBUILD_SRC),)
 
 # OK, Make called in directory where kernel src resides
 # Do we want to locate output files in a separate directory?
-ifeq ("$(origin O)", "command line")
-  KBUILD_OUTPUT := $(O)
+ifdef O
+  ifeq ("$(origin O)", "command line")
+    KBUILD_OUTPUT := $(O)
+  endif
 endif
 
 # That's our default target when none is given on the command line
@@ -140,13 +149,37 @@ _all: modules
 endif
 
 srctree		:= $(if $(KBUILD_SRC),$(KBUILD_SRC),$(CURDIR))
+TOPDIR		:= $(srctree)
+
+ifeq ($(KERNEL_LAYOUT),iks)
+BUILD_FUSIV = yes
+endif
+
+ifeq ($(KERNEL_LAYOUT),iks34)
+BUILD_FUSIV = yes
+FUSIV_BONDING = yes
+endif
+
+HPATH           = $(TOPDIR)/include
+
+ifeq ($(BUILD_FUSIV),yes)
+FUSIV_TOPDIR    := fusiv_src
+FUSIV_APCODEPATH       = $(TOPDIR)/fusiv_src/kernel/ap_code
+FUSIV_APINCPATH        = $(TOPDIR)/fusiv_src/kernel/ap_code/inc
+FUSIV_DRIVERS_INCPATH  = $(TOPDIR)/fusiv_src/kernel/drivers/inc
+FUSIV_ATM_INCPATH      = $(TOPDIR)/fusiv_src/kernel/drivers/adsl
+FUSIV_SWITCH_INCPATH   = $(TOPDIR)/fusiv_src/kernel/drivers/switch
+FUSIV_PWRMGMT_INCPATH  = $(TOPDIR)/fusiv_src/kernel/drivers/powermgmt
+endif
+
+# FIXME - TOPDIR is obsolete, use srctree/objtree
 objtree		:= $(CURDIR)
 src		:= $(srctree)
 obj		:= $(objtree)
 
 VPATH		:= $(srctree)$(if $(KBUILD_EXTMOD),:$(KBUILD_EXTMOD))
 
-export srctree objtree VPATH
+export srctree objtree VPATH TOPDIR
 
 
 # SUBARCH tells the usermode build what the underlying arch is.  That is set
@@ -159,7 +192,7 @@ SUBARCH := $(shell uname -m | sed -e s/i.86/i386/ -e s/sun4u/sparc64/ \
 				  -e s/arm.*/arm/ -e s/sa110/arm/ \
 				  -e s/s390x/s390/ -e s/parisc64/parisc/ \
 				  -e s/ppc.*/powerpc/ -e s/mips.*/mips/ \
-				  -e s/sh[234].*/sh/ )
+				  -e s/sh.*/sh/ )
 
 # Cross compiling and selecting different set of gcc/bin-utils
 # ---------------------------------------------------------------------------
@@ -183,6 +216,9 @@ export KBUILD_BUILDHOST := $(SUBARCH)
 ARCH		?= $(SUBARCH)
 CROSS_COMPILE	?=
 
+-include $(obj)/.kernelvariables
+$(warning use: CROSS_COMPILE=$(CROSS_COMPILE))
+
 # Architecture as present in compile.h
 UTS_MACHINE 	:= $(ARCH)
 SRCARCH 	:= $(ARCH)
@@ -195,21 +231,11 @@ ifeq ($(ARCH),x86_64)
         SRCARCH := x86
 endif
 
-# Additional ARCH settings for sparc
-ifeq ($(ARCH),sparc64)
-       SRCARCH := sparc
-endif
-
-# Additional ARCH settings for sh
-ifeq ($(ARCH),sh64)
-       SRCARCH := sh
-endif
-
 # Where to locate arch specific headers
-hdr-arch  := $(SRCARCH)
-
-ifeq ($(ARCH),m68knommu)
-       hdr-arch  := m68k
+ifeq ($(ARCH),sparc64)
+       hdr-arch  := sparc
+else
+       hdr-arch  := $(SRCARCH)
 endif
 
 KCONFIG_CONFIG	?= .config
@@ -320,31 +346,51 @@ KALLSYMS	= scripts/kallsyms
 PERL		= perl
 CHECK		= sparse
 
-CHECKFLAGS     := -D__linux__ -Dlinux -D__STDC__ -Dunix -D__unix__ \
-		  -Wbitwise -Wno-return-void $(CF)
+CHECKFLAGS     := -D__linux__ -Dlinux -D__STDC__ -Dunix -D__unix__ -Wbitwise $(CF)
 MODFLAGS	= -DMODULE
+ifeq ($(FUSIV_BONDING),yes)
+MODFLAGS	+= -DVX185_BONDING
+endif
+
 CFLAGS_MODULE   = $(MODFLAGS)
 AFLAGS_MODULE   = $(MODFLAGS)
 LDFLAGS_MODULE  =
-CFLAGS_KERNEL	=
+CFLAGS_KERNEL	= # -save-temps # -v -Wl,--verbose 
 AFLAGS_KERNEL	=
-CFLAGS_GCOV	= -fprofile-arcs -ftest-coverage
 
+# Get GCC Version (using call to Preprocessor)
+KERNEL_GCC_VERSION  :=   $(shell echo $$((`/bin/echo -e "(__GNUC__ * 10000) + (__GNUC_MINOR__ * 100) + __GNUC_PATCHLEVEL__" | $(CROSS_COMPILE)gcc -E -P -`)))
+# Test for GCC >= 4.6.0
+KBUILD_CFLAGS_GCC40600_ALLOWED := $(shell [ "$(KERNEL_GCC_VERSION)" -ge "40600" ] && echo 1)
+ifeq ($(KBUILD_CFLAGS_GCC40600_ALLOWED),1)
+# Additional Flags for GCC >= 4.6.0
+KBUILD_CFLAGS_GCC40600 += -Wno-error=unused-but-set-variable
+endif
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
 # Needed to be compatible with the O= option
 LINUXINCLUDE    := -Iinclude \
                    $(if $(KBUILD_SRC),-Iinclude2 -I$(srctree)/include) \
                    -I$(srctree)/arch/$(hdr-arch)/include               \
-                   -include include/linux/autoconf.h
+                   -include include/linux/autoconf.h \
+                   -include $(srctree)/include/linux/kconfig.h \
+				   $(EXTRALINUXINCLUDE)
 
-KBUILD_CPPFLAGS := -D__KERNEL__
+ifeq ($(BUILD_FUSIV),yes)
+KBUILD_CPPFLAGS := -D__KERNEL__ $(LINUXINCLUDE) -DNEW_CONFIG -I$(HPATH) -I$(FUSIV_APCODEPATH) -I$(FUSIV_APINCPATH) -I$(FUSIV_DRIVERS_INCPATH) -I$(FUSIV_ATM_INCPATH) -I$(FUSIV_SWITCH_INCPATH) -I$(FUSIV_PWRMGMT_INCPATH)
+else 
+KBUILD_CPPFLAGS := -D__KERNEL__ $(LINUXINCLUDE) -DNEW_CONFIG -I$(HPATH)
+endif
 
 KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
-		   -fno-strict-aliasing -fno-common \
-		   -Werror-implicit-function-declaration \
-		   -Wno-format-security \
-		   -fno-delete-null-pointer-checks
+		   		   -fno-strict-aliasing -fno-common \
+	           	   -Werror-implicit-function-declaration \
+		           $(KBUILD_CFLAGS_GCC40600)
+
+ifeq ($(FUSIV_BONDING),yes)
+KBUILD_CFLAGS	+= -DVX185_BONDING
+endif
+
 KBUILD_AFLAGS   := -D__ASSEMBLY__
 
 # Read KERNELRELEASE from include/config/kernel.release (if it exists)
@@ -357,7 +403,7 @@ export CPP AR NM STRIP OBJCOPY OBJDUMP MAKE AWK GENKSYMS PERL UTS_MACHINE
 export HOSTCXX HOSTCXXFLAGS LDFLAGS_MODULE CHECK CHECKFLAGS
 
 export KBUILD_CPPFLAGS NOSTDINC_FLAGS LINUXINCLUDE OBJCOPYFLAGS LDFLAGS
-export KBUILD_CFLAGS CFLAGS_KERNEL CFLAGS_MODULE CFLAGS_GCOV
+export KBUILD_CFLAGS CFLAGS_KERNEL CFLAGS_MODULE
 export KBUILD_AFLAGS AFLAGS_KERNEL AFLAGS_MODULE
 
 # When compiling out-of-tree modules, put MODVERDIR in the module
@@ -387,7 +433,6 @@ PHONY += outputmakefile
 # output directory.
 outputmakefile:
 ifneq ($(KBUILD_SRC),)
-	$(Q)ln -fsn $(srctree) source
 	$(Q)$(CONFIG_SHELL) $(srctree)/scripts/mkmakefile \
 	    $(srctree) $(objtree) $(VERSION) $(PATCHLEVEL)
 endif
@@ -471,6 +516,9 @@ drivers-y	:= drivers/ sound/ firmware/
 net-y		:= net/
 libs-y		:= lib/
 core-y		:= usr/
+ifeq ($(BUILD_FUSIV),yes)
+fusiv_src-y	:= fusiv_src/
+endif
 endif # KBUILD_EXTMOD
 
 ifeq ($(dot-config),1)
@@ -526,14 +574,13 @@ endif
 
 include $(srctree)/arch/$(SRCARCH)/Makefile
 
-ifneq ($(CONFIG_FRAME_WARN),0)
+ifneq (CONFIG_FRAME_WARN,0)
 KBUILD_CFLAGS += $(call cc-option,-Wframe-larger-than=${CONFIG_FRAME_WARN})
 endif
 
 # Force gcc to behave correct even for buggy distributions
-ifndef CONFIG_CC_STACKPROTECTOR
+# Arch Makefiles may override this setting
 KBUILD_CFLAGS += $(call cc-option, -fno-stack-protector)
-endif
 
 ifdef CONFIG_FRAME_POINTER
 KBUILD_CFLAGS	+= -fno-omit-frame-pointer -fno-optimize-sibling-calls
@@ -565,11 +612,8 @@ KBUILD_CFLAGS += $(call cc-option,-Wdeclaration-after-statement,)
 # disable pointer signed / unsigned warnings in gcc 4.0
 KBUILD_CFLAGS += $(call cc-option,-Wno-pointer-sign,)
 
-# disable invalid "can't wrap" optimizations for signed / pointers
-KBUILD_CFLAGS	+= $(call cc-option,-fno-strict-overflow)
-
-# revert to pre-gcc-4.4 behaviour of .eh_frame
-KBUILD_CFLAGS	+= $(call cc-option,-fno-dwarf2-cfi-asm)
+# disable invalid "can't wrap" optimzations for signed / pointers
+KBUILD_CFLAGS	+= $(call cc-option,-fwrapv)
 
 # Add user supplied CPPFLAGS, AFLAGS and CFLAGS as the last assignments
 # But warn user when we do so
@@ -595,10 +639,6 @@ LDFLAGS_BUILD_ID = $(patsubst -Wl$(comma)%,%,\
 LDFLAGS_MODULE += $(LDFLAGS_BUILD_ID)
 LDFLAGS_vmlinux += $(LDFLAGS_BUILD_ID)
 
-ifeq ($(CONFIG_STRIP_ASM_SYMS),y)
-LDFLAGS_vmlinux	+= -X
-endif
-
 # Default kernel image to build when no specific target is given.
 # KBUILD_IMAGE may be overruled on the command line or
 # set in the environment
@@ -616,9 +656,11 @@ export	INSTALL_PATH ?= /boot
 # relocations required by build roots.  This is not defined in the
 # makefile but the argument can be passed to make if needed.
 #
-
+#BUILDROOT_SRCDIR := ../buildroot-2009.01
+#INSTALL_MOD_PATH := $(BUILDROOT_SRCDIR)/project_build_mips/uclibc/root/
+UTIL_PATH       := $(INSTALL_MOD_PATH)/sbin
 MODLIB	= $(INSTALL_MOD_PATH)/lib/modules/$(KERNELRELEASE)
-export MODLIB
+export MODLIB UTIL_PATH
 
 #
 #  INSTALL_MOD_STRIP, if defined, will cause modules to be
@@ -643,17 +685,20 @@ core-y		+= kernel/ mm/ fs/ ipc/ security/ crypto/ block/
 
 vmlinux-dirs	:= $(patsubst %/,%,$(filter %/, $(init-y) $(init-m) \
 		     $(core-y) $(core-m) $(drivers-y) $(drivers-m) \
-		     $(net-y) $(net-m) $(libs-y) $(libs-m)))
+		     $(net-y) $(fusiv_src-y) $(net-m) $(libs-y) $(libs-m)))
 
 vmlinux-alldirs	:= $(sort $(vmlinux-dirs) $(patsubst %/,%,$(filter %/, \
 		     $(init-n) $(init-) \
 		     $(core-n) $(core-) $(drivers-n) $(drivers-) \
-		     $(net-n)  $(net-)  $(libs-n)    $(libs-))))
+		     $(net-n)  $(net-)  $(fusiv_src-y) $(libs-n)    $(libs-))))
 
 init-y		:= $(patsubst %/, %/built-in.o, $(init-y))
 core-y		:= $(patsubst %/, %/built-in.o, $(core-y))
 drivers-y	:= $(patsubst %/, %/built-in.o, $(drivers-y))
 net-y		:= $(patsubst %/, %/built-in.o, $(net-y))
+ifeq ($(BUILD_FUSIV),yes)
+fusiv_src-y	:= $(patsubst %/, %/built-in.o, $(fusiv_src-y))
+endif
 libs-y1		:= $(patsubst %/, %/lib.a, $(libs-y))
 libs-y2		:= $(patsubst %/, %/built-in.o, $(libs-y))
 libs-y		:= $(libs-y1) $(libs-y2)
@@ -686,7 +731,7 @@ libs-y		:= $(libs-y1) $(libs-y2)
 # System.map is generated to document addresses of all kernel symbols
 
 vmlinux-init := $(head-y) $(init-y)
-vmlinux-main := $(core-y) $(libs-y) $(drivers-y) $(net-y)
+vmlinux-main := $(core-y) $(libs-y) $(drivers-y) $(net-y) $(fusiv_src-y)
 vmlinux-all  := $(vmlinux-init) $(vmlinux-main)
 vmlinux-lds  := arch/$(SRCARCH)/kernel/vmlinux.lds
 export KBUILD_VMLINUX_OBJS := $(vmlinux-all)
@@ -913,18 +958,12 @@ localver = $(subst $(space),, $(string) \
 # and if the SCM is know a tag from the SCM is appended.
 # The appended tag is determined by the SCM used.
 #
-# .scmversion is used when generating rpm packages so we do not loose
-# the version information from the SCM when we do the build of the kernel
-# from the copied source
+# Currently, only git is supported.
+# Other SCMs can edit scripts/setlocalversion and add the appropriate
+# checks as needed.
 ifdef CONFIG_LOCALVERSION_AUTO
-
-ifeq ($(wildcard .scmversion),)
-        _localver-auto = $(shell $(CONFIG_SHELL) \
-                         $(srctree)/scripts/setlocalversion $(srctree))
-else
-        _localver-auto = $(shell cat .scmversion 2> /dev/null)
-endif
-
+	_localver-auto = $(shell $(CONFIG_SHELL) \
+	                  $(srctree)/scripts/setlocalversion $(srctree))
 	localver-auto  = $(LOCALVERSION)$(_localver-auto)
 endif
 
@@ -952,7 +991,7 @@ PHONY += prepare archprepare prepare0 prepare1 prepare2 prepare3
 # 2) Create the include2 directory, used for the second asm symlink
 prepare3: include/config/kernel.release
 ifneq ($(KBUILD_SRC),)
-	@$(kecho) '  Using $(srctree) as source for kernel'
+	@echo '  Using $(srctree) as source for kernel'
 	$(Q)if [ -f $(srctree)/.config -o -d $(srctree)/include/config ]; then \
 		echo "  $(srctree) is not clean, please run 'make mrproper'";\
 		echo "  in the '$(srctree)' directory.";\
@@ -1005,11 +1044,11 @@ define check-symlink
 endef
 
 # We create the target directory of the symlink if it does
-# not exist so the test in check-symlink works and we have a
+# not exist so the test in chack-symlink works and we have a
 # directory for generated filesas used by some architectures.
 define create-symlink
 	if [ ! -L include/asm ]; then                                      \
-			$(kecho) '  SYMLINK $@ -> include/asm-$(SRCARCH)'; \
+			echo '  SYMLINK $@ -> include/asm-$(SRCARCH)';     \
 			if [ ! -d include/asm-$(SRCARCH) ]; then           \
 				mkdir -p include/asm-$(SRCARCH);           \
 			fi;                                                \
@@ -1048,9 +1087,153 @@ include/linux/version.h: $(srctree)/Makefile FORCE
 include/linux/utsrelease.h: include/config/kernel.release FORCE
 	$(call filechk,utsrelease.h)
 
-PHONY += headerdep
-headerdep:
-	$(Q)find include/ -name '*.h' | xargs --max-args 1 scripts/headerdep.pl
+#Atheros 11g  WLAN driver Install
+atheros_wlan_install:
+	if [ -f ../fusiv_src/vendors/atheros_11n/wlan.ko ]; then \
+		mkdir -p $(MODLIB)/atheros_11n; \
+		cp -rfp ../fusiv_src/vendors/atheros_11n/*.ko $(MODLIB)/atheros_11n/; \
+		chmod 644 $(MODLIB)/atheros_11n/*.ko; \
+		cp -fp ../fusiv_src/vendors/atheros_11n/hostapd $(UTIL_PATH)/.; \
+		cp -fp ../fusiv_src/vendors/atheros_11n/wlanconfig $(UTIL_PATH)/.; \
+	fi
+
+#Atheros 11n WLAN driver Install
+atheros_11n_wlan_install:
+	if [ -f ../fusiv_src/vendors/atheros_11n/lib/wlan.ko ]; then \
+		rm -rf $(MODLIB)/atheros/* ; \
+		rm -rf ../fusiv_src/vendors/atheros/* ; \
+		mkdir -p $(MODLIB)/atheros_11n; \
+		cp -rfp ../fusiv_src/vendors/atheros_11n/lib/*.ko $(MODLIB)/atheros_11n/; \
+		chmod 644 $(MODLIB)/atheros_11n/*.ko; \
+		cp -fp ../fusiv_src/vendors/atheros_11n/sbin/* $(UTIL_PATH)/.; \
+		cp -rfp ../fusiv_src/vendors/atheros_11n/etc/* $(INSTALL_MOD_PATH)/etc/.; \
+	fi
+
+#Atheros AQU WLAN driver Install
+atheros_aqu_wlan_install:
+	if [ -f ../fusiv_src/vendors/atheros_aqu/lib/modules/$(KERNELRELEASE)/net/ath_hal.ko ]; then \
+                rm -rf $(MODLIB)/atheros/* ; \
+                rm -rf ../fusiv_src/vendors/atheros/* ; \
+		rm -rf $(MODLIB)/atheros_11n/* ; \
+                rm -rf ../fusiv_src/vendors/atheros_11n/* ; \
+                cp -fp ../fusiv_src/vendors/atheros_aqu/lib/* $(INSTALL_MOD_PATH)/lib/; \
+		mkdir -p $(MODLIB)/net; \
+		cp -fp ../fusiv_src/vendors/atheros_aqu/lib/modules/$(KERNELRELEASE)/net/*.ko $(MODLIB)/net/; \
+		chmod 644 $(MODLIB)/net/*.ko; \
+                cp -fp ../fusiv_src/vendors/atheros_aqu/sbin/* $(UTIL_PATH)/.; \
+                cp -rfp ../fusiv_src/vendors/atheros_aqu/etc/* $(INSTALL_MOD_PATH)/etc/.; \
+        fi
+
+tr69:
+	if [ -f ../fusiv_src/vendors/TR69/cwmpc ]; then \
+		cp -pf ../fusiv_src/vendors/TR69/cwmpc $(INSTALL_MOD_PATH)/bin/; \
+		cp -pf ../fusiv_src/vendors/TR69/cpestate.xml $(INSTALL_MOD_PATH);\
+	fi
+
+#Ralink 11g WLAN driver Install
+RT_11g_wlan_install:
+	if [ -f ../fusiv_src/vendors/Ralink/ra11g/rt61ap.ko ]; then \
+		mkdir -p $(MODLIB)/ra11g; \
+		cp ../fusiv_src/vendors/Ralink/ra11g/*.ko $(MODLIB)/ra11g/; \
+		chmod 644 $(MODLIB)/ra11g/*.ko; \
+		mkdir -p $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11g/RT61AP.dat $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11g/RT2561.bin $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11g/RT2561S.bin $(INSTALL_MOD_PATH)/etc/Wireless/RT61AP; \
+	fi
+#Ralink 11n WLAN driver Install
+RT_11n_wlan_install:
+	if [ -f ../fusiv_src/vendors/Ralink/ra11n/rt3562ap.ko ]; then \
+		mkdir -p $(MODLIB)/ra11n; \
+		cp ../fusiv_src/vendors/Ralink/ra11n/*.ko $(MODLIB)/ra11n/; \
+		chmod 644 $(MODLIB)/ra11n/*.ko; \
+		mkdir -p $(INSTALL_MOD_PATH)/etc/Wireless/RT2860AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11n/RT2860AP.dat $(INSTALL_MOD_PATH)/etc/Wireless/RT2860AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11n/RT2860APCard.dat $(INSTALL_MOD_PATH)/etc/Wireless/RT2860AP; \
+		cp -f ../fusiv_src/vendors/Ralink/ra11n/rt2860apd $(INSTALL_MOD_PATH)/bin/; \
+		mkdir -p $(INSTALL_MOD_PATH)/etc/xml; \
+		cp ../fusiv_src/vendors/Ralink/ra11n/*.xml $(INSTALL_MOD_PATH)/etc/xml; \
+		cp ../fusiv_src/vendors/Ralink/ra11n/wscd $(INSTALL_MOD_PATH)/bin/; \
+	fi
+
+#IKANOS Vindhya WLAN Install  
+#vindhya_wlan_install:
+#	if [ -f ../adiwlan/adiwlan_ap.ko ]; then\
+#	mkdir -p $(MODLIB)/adiwlan;\
+#	cp ../adiwlan/adiwlan_ap.ko $(MODLIB)/adiwlan;\
+#	fi
+
+#IKANOS DSP Firmware Install
+dsp_V2_firmware_install:
+	if [ -f ../fusiv_src/kernel/drivers/voice/ipvoice/dspvoice.ko ]; then \
+		rm -rf $(INSTALL_MOD_PATH)/dsp ; \
+		mkdir -p $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_dsp*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_dsp*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/ipvoice/dsplib/pcmfiles/4.pcm $(INSTALL_MOD_PATH)/dsp; \
+		#cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_6ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		#cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_6ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+	fi
+
+#IKANOS DSP Firmware Install
+dsp_V1_firmware_install:
+	if [ -f ../fusiv_src/kernel/drivers/voice/ipvoice/dspvoice.ko ]; then \
+		rm -rf $(INSTALL_MOD_PATH)/dsp ; \
+		mkdir -p $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_1ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/ipvoice/dsplib/pcmfiles/4.pcm $(INSTALL_MOD_PATH)/dsp; \
+	fi
+
+#IKANOS DSP Firmware Install
+dsp_V1_FXO_TO_VOIP_firmware_install:
+	if [ -f ../fusiv_src/kernel/drivers/voice/ipvoice/dspvoice.ko ]; then \
+		rm -rf $(INSTALL_MOD_PATH)/dsp ; \
+		mkdir -p $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/dspimages/dsp218x_2ch_*.dsp $(INSTALL_MOD_PATH)/dsp; \
+		cp ../fusiv_src/kernel/drivers/voice/ipvoice/dsplib/pcmfiles/4.pcm $(INSTALL_MOD_PATH)/dsp; \
+	fi
+
+#IKANOS SPI Driver Install
+spidrv_install:
+	if [ -f ../fusiv_src/kernel/drivers/spi/spi_driver_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/spi; \
+		cp ../fusiv_src/kernel/drivers/spi/spi_driver_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/spi; \
+	fi
+
+#IKANOS APCNTRL Install
+apcntrl_install:
+	if [ -f ../fusiv_src/kernel/drivers/apcntrl/apcntrl_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/apcntrl; \
+		cp ../fusiv_src/kernel/drivers/apcntrl/apcntrl_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/apcntrl; \
+	fi
+
+#IKANOS POWERMGMT Install
+pwrmgmt_install:
+	if [ -f ../fusiv_src/kernel/drivers/powermgmt/pwrmgmtdrv_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/powermgmt; \
+		cp ../fusiv_src/kernel/drivers/powermgmt/pwrmgmtdrv_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/powermgmt; \
+	fi
+
+#IKANOS IPQOS Install
+ipqos_install:
+	if [ -f ../fusiv_src/kernel/drivers/ipqos/ipqos_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/ipqos; \
+		cp ../fusiv_src/kernel/drivers/ipqos/ipqos_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/ipqos; \
+	fi
+
+#IKANOS IGMP_SNOOP Install
+igmpsnoop_install:
+	if [ -f ../fusiv_src/kernel/drivers/igmpsnoop/igmpsnoop_lkm.ko ]; then \
+		mkdir -p $(MODLIB)/fusiv_src/kernel/drivers/igmpsnoop; \
+		cp ../fusiv_src/kernel/drivers/igmpsnoop/igmpsnoop_lkm.ko $(MODLIB)/fusiv_src/kernel/drivers/igmpsnoop; \
+	fi
+
+#IKANOS GPON Install
+gpon_install:
+	if [ -f ../fusiv_src/kernel/drivers/gpon/gpon_lkm.ko ]; then \
+		mkdir -p $(INSTALL_MOD_PATH)/gpon; \
+		cp ../fusiv_src/kernel/drivers/gpon/gpon_lkm.ko  $(INSTALL_MOD_PATH)/gpon; \
+	fi
 
 # ---------------------------------------------------------------------------
 
@@ -1115,7 +1298,67 @@ ifdef CONFIG_MODULES
 
 # By default, build modules as well
 
-all: modules
+# By default, build modules as well
+ifdef CONFIG_FUSIV_DSP_BASED_VOICE_V2_ARCH
+ADDITIONAL_MOD = dsp_V2_firmware_install
+endif
+
+ifdef CONFIG_FUSIV_DSP_BASED_VOICE_V1_ARCH
+ifdef CONFIG_FUSIV_DSP_BASED_VOICE_V1_FXO_TO_VOIP
+  ADDITIONAL_MOD = dsp_V1_FXO_TO_VOIP_firmware_install
+else
+  ADDITIONAL_MOD = dsp_V1_firmware_install
+endif
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_ATH_11G
+ADDITIONAL_MOD += atheros_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_ATH_11N
+ADDITIONAL_MOD += atheros_11n_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_ATH_AQU
+ADDITIONAL_MOD += atheros_aqu_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_RT_11G
+ADDITIONAL_MOD += RT_11g_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_WLAN_RT_11N
+ADDITIONAL_MOD += RT_11n_wlan_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_HOST_IPQOS
+	ADDITIONAL_MOD += ipqos_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_APCONTROL
+	ADDITIONAL_MOD += apcntrl_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_POWERMGMT
+	ADDITIONAL_MOD += pwrmgmt_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_IGMP_SNOOP
+	ADDITIONAL_MOD += igmpsnoop_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_GPON
+	ADDITIONAL_MOD += gpon_install
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_TR69
+ADDITIONAL_MOD += tr69
+endif
+
+ifdef CONFIG_FUSIV_KERNEL_SPI
+	ADDITIONAL_MOD += spidrv_install
+endif
+all: modules $(ADDITIONAL_MOD)
 
 #	Build modules
 #
@@ -1126,7 +1369,7 @@ all: modules
 PHONY += modules
 modules: $(vmlinux-dirs) $(if $(KBUILD_BUILTIN),vmlinux)
 	$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=$(objtree)/%/modules.order) > $(objtree)/modules.order
-	@$(kecho) '  Building modules, stage 2.';
+	@echo '  Building modules, stage 2.';
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modpost
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.fwinst obj=firmware __fw_modbuild
 
@@ -1180,6 +1423,10 @@ modules modules_install: FORCE
 
 endif # CONFIG_MODULES
 
+ifdef CONFIG_MACH_FUSIV
+all: adiimage
+endif
+
 ###
 # Cleaning is done on three levels.
 # make clean     Delete most generated files
@@ -1193,12 +1440,13 @@ CLEAN_FILES +=	vmlinux System.map \
                 .tmp_kallsyms* .tmp_version .tmp_vmlinux* .tmp_System.map
 
 # Directories & files removed with 'make mrproper'
-MRPROPER_DIRS  += include/config include2 usr/include include/generated
+MRPROPER_DIRS  += include/config include2 usr/include
 MRPROPER_FILES += .config .config.old include/asm .version .old_version \
                   include/linux/autoconf.h include/linux/version.h      \
                   include/linux/utsrelease.h                            \
                   include/linux/bounds.h include/asm*/asm-offsets.h     \
 		  Module.symvers Module.markers tags TAGS cscope*
+MRPROPER_FILES += $(patsubst %,% %.old,.kernelvariables .kernelshell .kernelshellrc)
 
 # clean - Delete most, but leave enough to build external modules
 #
@@ -1214,11 +1462,19 @@ clean: archclean $(clean-dirs)
 	$(call cmd,rmdirs)
 	$(call cmd,rmfiles)
 	@find . $(RCS_FIND_IGNORE) \
-		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
+		\( -name '*.[oas]' -o -name '*.ko' -o -name '*.xko' -o -name '.*.cmd' \
 		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
 		-o -name '*.symtypes' -o -name 'modules.order' \
-		-o -name 'Module.markers' -o -name '.tmp_*.o.*' \
-		-o -name '*.gcno' \) -type f -print | xargs rm -f
+		-o -name 'Module.markers' -o -name '.tmp_*.o.*' \) \
+		-type f -print | xargs rm -f
+ifeq ($(BUILD_FUSIV),yes)
+	@find . $(FUSIV_TOPDIR) \
+		\( -name '*.[oas]' -o -name '*.ko' -o -name '*.xko' -o -name '.*.cmd' \
+		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
+		-o -name '*.symtypes' -o -name 'modules.order' \
+		-o -name 'Module.markers' -o -name '.tmp_*.o.*' \) \
+		-type f -print | xargs rm -f
+endif
 
 # mrproper - Delete all generated files, including .config
 #
@@ -1286,7 +1542,7 @@ help:
 	@echo  '  dir/            - Build all files in dir and below'
 	@echo  '  dir/file.[ois]  - Build specified target only'
 	@echo  '  dir/file.ko     - Build module including final link'
-	@echo  '  modules_prepare - Set up for building external modules'
+	@echo  '  prepare         - Set up for building external modules'
 	@echo  '  tags/TAGS	  - Generate tags file for editors'
 	@echo  '  cscope	  - Generate cscope index'
 	@echo  '  kernelrelease	  - Output the release version string'
@@ -1300,8 +1556,7 @@ help:
 	@echo  '  versioncheck    - Sanity check on version.h usage'
 	@echo  '  includecheck    - Check for duplicate included header files'
 	@echo  '  export_report   - List the usages of all exported symbols'
-	@echo  '  headers_check   - Sanity check on exported headers'
-	@echo  '  headerdep       - Detect inclusion cycles in headers'; \
+	@echo  '  headers_check   - Sanity check on exported headers'; \
 	 echo  ''
 	@echo  'Kernel packaging:'
 	@$(MAKE) $(build)=$(package-dir) help
@@ -1391,7 +1646,7 @@ $(module-dirs): crmodverdir $(objtree)/Module.symvers
 	$(Q)$(MAKE) $(build)=$(patsubst _module_%,%,$@)
 
 modules: $(module-dirs)
-	@$(kecho) '  Building modules, stage 2.';
+	@echo '  Building modules, stage 2.';
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modpost
 
 PHONY += modules_install
@@ -1414,16 +1669,14 @@ $(clean-dirs):
 	$(Q)$(MAKE) $(clean)=$(patsubst _clean_%,%,$@)
 
 clean:	rm-dirs := $(MODVERDIR)
-clean: rm-files := $(KBUILD_EXTMOD)/Module.symvers \
-                   $(KBUILD_EXTMOD)/Module.markers \
-                   $(KBUILD_EXTMOD)/modules.order
+clean: rm-files := $(KBUILD_EXTMOD)/Module.symvers
 clean: $(clean-dirs)
 	$(call cmd,rmdirs)
 	$(call cmd,rmfiles)
 	@find $(KBUILD_EXTMOD) $(RCS_FIND_IGNORE) \
-		\( -name '*.[oas]' -o -name '*.ko' -o -name '.*.cmd' \
-		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
-		-o -name '*.gcno' \) -type f -print | xargs rm -f
+		\( -name '*.[oas]' -o -name '*.ko' -o -name '*.xko' -o -name '.*.cmd' \
+		-o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \) \
+		-type f -print | xargs rm -f
 
 help:
 	@echo  '  Building external modules.'
@@ -1442,11 +1695,122 @@ endif # KBUILD_EXTMOD
 
 # Generate tags for editors
 # ---------------------------------------------------------------------------
-quiet_cmd_tags = GEN     $@
-      cmd_tags = $(CONFIG_SHELL) $(srctree)/scripts/tags.sh $@
 
-tags TAGS cscope: FORCE
+#We want __srctree to totally vanish out when KBUILD_OUTPUT is not set
+#(which is the most common case IMHO) to avoid unneeded clutter in the big tags file.
+#Adding $(srctree) adds about 20M on i386 to the size of the output file!
+
+ifeq ($(src),$(obj))
+__srctree =
+else
+__srctree = $(srctree)/
+endif
+
+ifeq ($(ALLSOURCE_ARCHS),)
+ifeq ($(ARCH),um)
+ALLINCLUDE_ARCHS := $(ARCH) $(SUBARCH)
+else
+ALLINCLUDE_ARCHS := $(SRCARCH)
+endif
+else
+#Allow user to specify only ALLSOURCE_PATHS on the command line, keeping existing behaviour.
+ALLINCLUDE_ARCHS := $(ALLSOURCE_ARCHS)
+endif
+
+ALLSOURCE_ARCHS := $(SRCARCH)
+
+define find-sources
+        ( for arch in $(ALLSOURCE_ARCHS) ; do \
+	       find $(__srctree)arch/$${arch} $(RCS_FIND_IGNORE) \
+		    -wholename $(__srctree)arch/$${arch}/include/asm -type d -prune \
+	            -o -name $1 -print; \
+	  done ; \
+	  find $(__srctree)security/selinux/include $(RCS_FIND_IGNORE) \
+	       -name $1 -print; \
+	  find $(__srctree)include $(RCS_FIND_IGNORE) \
+	       \( -name config -o -name 'asm-*' \) -prune \
+	       -o -name $1 -print; \
+	  for arch in $(ALLINCLUDE_ARCHS) ; do \
+	       test -e $(__srctree)include/asm-$${arch} && \
+                 find $(__srctree)include/asm-$${arch} $(RCS_FIND_IGNORE) \
+	            -name $1 -print; \
+	       test -e $(__srctree)arch/$${arch}/include/asm && \
+	         find $(__srctree)arch/$${arch}/include/asm $(RCS_FIND_IGNORE) \
+	            -name $1 -print; \
+	  done ; \
+	  find $(__srctree)include/asm-generic $(RCS_FIND_IGNORE) \
+	       -name $1 -print; \
+	  find $(__srctree) $(RCS_FIND_IGNORE) \
+	       \( -name include -o -name arch -o -name '.tmp_*' \) -prune -o \
+	       -name $1 -print; \
+	  )
+endef
+
+define all-sources
+	$(call find-sources,'*.[chS]')
+endef
+define all-kconfigs
+	$(call find-sources,'Kconfig*')
+endef
+define all-defconfigs
+	$(call find-sources,'defconfig')
+endef
+
+define xtags
+	if $1 --version 2>&1 | grep -iq exuberant; then \
+	    $(all-sources) | xargs $1 -a \
+		-I __initdata,__exitdata,__acquires,__releases \
+		-I __read_mostly,____cacheline_aligned,____cacheline_aligned_in_smp,____cacheline_internodealigned_in_smp \
+		-I EXPORT_SYMBOL,EXPORT_SYMBOL_GPL \
+		--extra=+f --c-kinds=+px \
+		--regex-asm='/^ENTRY\(([^)]*)\).*/\1/'; \
+	    $(all-kconfigs) | xargs $1 -a \
+		--langdef=kconfig \
+		--language-force=kconfig \
+		--regex-kconfig='/^[[:blank:]]*(menu|)config[[:blank:]]+([[:alnum:]_]+)/\2/'; \
+	    $(all-defconfigs) | xargs -r $1 -a \
+		--langdef=dotconfig \
+		--language-force=dotconfig \
+		--regex-dotconfig='/^#?[[:blank:]]*(CONFIG_[[:alnum:]_]+)/\1/'; \
+	elif $1 --version 2>&1 | grep -iq emacs; then \
+	    $(all-sources) | xargs $1 -a; \
+	    $(all-kconfigs) | xargs $1 -a \
+		--regex='/^[ \t]*\(\(menu\)*config\)[ \t]+\([a-zA-Z0-9_]+\)/\3/'; \
+	    $(all-defconfigs) | xargs -r $1 -a \
+		--regex='/^#?[ \t]?\(CONFIG_[a-zA-Z0-9_]+\)/\1/'; \
+	else \
+	    $(all-sources) | xargs $1 -a; \
+	fi
+endef
+
+quiet_cmd_cscope-file = FILELST cscope.files
+      cmd_cscope-file = (echo \-k; echo \-q; $(all-sources)) > cscope.files
+
+quiet_cmd_cscope = MAKE    cscope.out
+      cmd_cscope = cscope -b -f cscope.out
+
+cscope: FORCE
+	$(call cmd,cscope-file)
+	$(call cmd,cscope)
+
+quiet_cmd_TAGS = MAKE   $@
+define cmd_TAGS
+	rm -f $@; \
+	$(call xtags,etags)
+endef
+
+TAGS: FORCE
+	$(call cmd,TAGS)
+
+quiet_cmd_tags = MAKE   $@
+define cmd_tags
+	rm -f $@; \
+	$(call xtags,ctags)
+endef
+
+tags: FORCE
 	$(call cmd,tags)
+
 
 # Scripts to check various things for consistency
 # ---------------------------------------------------------------------------
@@ -1554,7 +1918,7 @@ quiet_cmd_depmod = DEPMOD  $(KERNELRELEASE)
       cmd_depmod = \
 	if [ -r System.map -a -x $(DEPMOD) ]; then                              \
 		$(DEPMOD) -ae -F System.map                                     \
-		$(if $(strip $(INSTALL_MOD_PATH)), -b $(INSTALL_MOD_PATH) )     \
+		$(if $(strip $(INSTALL_MOD_PATH)), -b $(INSTALL_MOD_PATH) -r)   \
 		$(KERNELRELEASE);                                               \
 	fi
 
@@ -1564,7 +1928,7 @@ cmd_crmodverdir = $(Q)mkdir -p $(MODVERDIR) \
                   $(if $(KBUILD_MODULES),; rm -f $(MODVERDIR)/*)
 
 a_flags = -Wp,-MD,$(depfile) $(KBUILD_AFLAGS) $(AFLAGS_KERNEL) \
-	  $(NOSTDINC_FLAGS) $(LINUXINCLUDE) $(KBUILD_CPPFLAGS) \
+	  $(NOSTDINC_FLAGS) $(KBUILD_CPPFLAGS) \
 	  $(modkern_aflags) $(EXTRA_AFLAGS) $(AFLAGS_$(basetarget).o)
 
 quiet_cmd_as_o_S = AS      $@
@@ -1591,5 +1955,5 @@ PHONY += FORCE
 FORCE:
 
 # Declare the contents of the .PHONY variable as phony.  We keep that
-# information in a variable so we can use it in if_changed and friends.
+# information in a variable se we can use it in if_changed and friends.
 .PHONY: $(PHONY)

@@ -114,7 +114,8 @@ static ssize_t pp_read (struct file * file, char __user * buf, size_t count,
 
 	if (!(pp->flags & PP_CLAIMED)) {
 		/* Don't have the port claimed */
-		pr_debug(CHRDEV "%x: claim the port first\n", minor);
+		printk (KERN_DEBUG CHRDEV "%x: claim the port first\n",
+			minor);
 		return -EINVAL;
 	}
 
@@ -197,7 +198,8 @@ static ssize_t pp_write (struct file * file, const char __user * buf,
 
 	if (!(pp->flags & PP_CLAIMED)) {
 		/* Don't have the port claimed */
-		pr_debug(CHRDEV "%x: claim the port first\n", minor);
+		printk (KERN_DEBUG CHRDEV "%x: claim the port first\n",
+			minor);
 		return -EINVAL;
 	}
 
@@ -311,7 +313,7 @@ static int register_device (int minor, struct pp_struct *pp)
 	}
 
 	pp->pdev = pdev;
-	pr_debug("%s: registered pardevice\n", name);
+	printk (KERN_DEBUG "%s: registered pardevice\n", name);
 	return 0;
 }
 
@@ -341,7 +343,8 @@ static int pp_do_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		int ret;
 
 		if (pp->flags & PP_CLAIMED) {
-			pr_debug(CHRDEV "%x: you've already got it!\n", minor);
+			printk (KERN_DEBUG CHRDEV
+				"%x: you've already got it!\n", minor);
 			return -EINVAL;
 		}
 
@@ -376,7 +379,7 @@ static int pp_do_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	    }
 	case PPEXCL:
 		if (pp->pdev) {
-			pr_debug(CHRDEV "%x: too late for PPEXCL; "
+			printk (KERN_DEBUG CHRDEV "%x: too late for PPEXCL; "
 				"already registered\n", minor);
 			if (pp->flags & PP_EXCL)
 				/* But it's not really an error. */
@@ -488,7 +491,8 @@ static int pp_do_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	/* Everything else requires the port to be claimed, so check
 	 * that now. */
 	if ((pp->flags & PP_CLAIMED) == 0) {
-		pr_debug(CHRDEV "%x: claim the port first\n", minor);
+		printk (KERN_DEBUG CHRDEV "%x: claim the port first\n",
+			minor);
 		return -EINVAL;
 	}
 
@@ -620,7 +624,8 @@ static int pp_do_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		return 0;
 
 	default:
-		pr_debug(CHRDEV "%x: What? (cmd=0x%x)\n", minor, cmd);
+		printk (KERN_DEBUG CHRDEV "%x: What? (cmd=0x%x)\n", minor,
+			cmd);
 		return -EINVAL;
 	}
 
@@ -693,8 +698,9 @@ static int pp_release (struct inode * inode, struct file * file)
 	}
 	if (compat_negot) {
 		parport_negotiate (pp->pdev->port, IEEE1284_MODE_COMPAT);
-		pr_debug(CHRDEV "%x: negotiated back to compatibility "
-			"mode because user-space forgot\n", minor);
+		printk (KERN_DEBUG CHRDEV
+			"%x: negotiated back to compatibility mode because "
+			"user-space forgot\n", minor);
 	}
 
 	if (pp->flags & PP_CLAIMED) {
@@ -707,7 +713,7 @@ static int pp_release (struct inode * inode, struct file * file)
 		info->phase = pp->saved_state.phase;
 		parport_release (pp->pdev);
 		if (compat_negot != 1) {
-			pr_debug(CHRDEV "%x: released pardevice "
+			printk (KERN_DEBUG CHRDEV "%x: released pardevice "
 				"because user-space forgot\n", minor);
 		}
 	}
@@ -717,7 +723,8 @@ static int pp_release (struct inode * inode, struct file * file)
 		parport_unregister_device (pp->pdev);
 		kfree (name);
 		pp->pdev = NULL;
-		pr_debug(CHRDEV "%x: unregistered pardevice\n", minor);
+		printk (KERN_DEBUG CHRDEV "%x: unregistered pardevice\n",
+			minor);
 	}
 
 	kfree (pp);

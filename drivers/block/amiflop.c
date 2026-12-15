@@ -112,6 +112,8 @@ module_param(fd_def_df0, ulong, 0);
 MODULE_LICENSE("GPL");
 
 static struct request_queue *floppy_queue;
+#define QUEUE (floppy_queue)
+#define CURRENT elv_next_request(floppy_queue)
 
 /*
  *  Macros
@@ -154,7 +156,7 @@ static volatile int fdc_busy = -1;
 static volatile int fdc_nested;
 static DECLARE_WAIT_QUEUE_HEAD(fdc_wait);
  
-static DECLARE_COMPLETION(motor_on_completion);
+static DECLARE_WAIT_QUEUE_HEAD(motor_wait);
 
 static volatile int selected = -1;	/* currently selected drive */
 
@@ -182,7 +184,8 @@ static unsigned char mfmencode[16]={
 static unsigned char mfmdecode[128];
 
 /* floppy internal millisecond timer stuff */
-static DECLARE_COMPLETION(ms_wait_completion);
+static volatile int ms_busy = -1;
+static DECLARE_WAIT_QUEUE_HEAD(ms_wait);
 #define MS_TICKS ((amiga_eclock+50)/1000)
 
 /*
@@ -208,7 +211,8 @@ static int fd_device[4] = { 0, 0, 0, 0 };
 
 static irqreturn_t ms_isr(int irq, void *dummy)
 {
-	complete(&ms_wait_completion);
+	ms_busy = -1;
+	wake_up(&ms_wait);
 	return IRQ_HANDLED;
 }
 
@@ -216,17 +220,19 @@ static irqreturn_t ms_isr(int irq, void *dummy)
    A more generic routine would do a schedule a la timer.device */
 static void ms_delay(int ms)
 {
+	unsigned long flags;
 	int ticks;
-	static DEFINE_MUTEX(mutex);
-
 	if (ms > 0) {
-		mutex_lock(&mutex);
+		local_irq_save(flags);
+		while (ms_busy == 0)
+			sleep_on(&ms_wait);
+		ms_busy = 0;
+		local_irq_restore(flags);
 		ticks = MS_TICKS*ms-1;
 		ciaa.tblo=ticks%256;
 		ciaa.tbhi=ticks/256;
 		ciaa.crb=0x19; /*count eclock, force load, one-shoot, start */
-		wait_for_completion(&ms_wait_completion);
-		mutex_unlock(&mutex);
+		sleep_on(&ms_wait);
 	}
 }
 
@@ -248,7 +254,8 @@ static void get_fdc(int drive)
 	printk("get_fdc: drive %d  fdc_busy %d  fdc_nested %d\n",drive,fdc_busy,fdc_nested);
 #endif
 	local_irq_save(flags);
-	wait_event(fdc_wait, try_fdc(drive));
+	while (!try_fdc(drive))
+		sleep_on(&fdc_wait);
 	fdc_busy = drive;
 	fdc_nested++;
 	local_irq_restore(flags);
@@ -323,7 +330,7 @@ static void fd_deselect (int drive)
 static void motor_on_callback(unsigned long nr)
 {
 	if (!(ciaa.pra & DSKRDY) || --on_attempts == 0) {
-		complete_all(&motor_on_completion);
+		wake_up (&motor_wait);
 	} else {
 		motor_on_timer.expires = jiffies + HZ/10;
 		add_timer(&motor_on_timer);
@@ -340,12 +347,11 @@ static int fd_motor_on(int nr)
 		unit[nr].motor = 1;
 		fd_select(nr);
 
-		INIT_COMPLETION(motor_on_completion);
 		motor_on_timer.data = nr;
 		mod_timer(&motor_on_timer, jiffies + HZ/2);
 
 		on_attempts = 10;
-		wait_for_completion(&motor_on_completion);
+		sleep_on (&motor_wait);
 		fd_deselect(nr);
 	}
 
@@ -576,7 +582,8 @@ static void raw_read(int drive)
 {
 	drive&=3;
 	get_fdc(drive);
-	wait_event(wait_fd_block, !block_flag);
+	while (block_flag)
+		sleep_on(&wait_fd_block);
 	fd_select(drive);
 	/* setup adkcon bits correctly */
 	custom.adkcon = ADK_MSBSYNC;
@@ -591,7 +598,8 @@ static void raw_read(int drive)
 
 	block_flag = 1;
 
-	wait_event(wait_fd_block, !block_flag);
+	while (block_flag)
+		sleep_on (&wait_fd_block);
 
 	custom.dsklen = 0;
 	fd_deselect(drive);
@@ -608,7 +616,8 @@ static int raw_write(int drive)
 		rel_fdc();
 		return 0;
 	}
-	wait_event(wait_fd_block, !block_flag);
+	while (block_flag)
+		sleep_on(&wait_fd_block);
 	fd_select(drive);
 	/* clear adkcon bits */
 	custom.adkcon = ADK_PRECOMP1|ADK_PRECOMP0|ADK_WORDSYNC|ADK_MSBSYNC;
@@ -1285,7 +1294,8 @@ static int non_int_flush_track (unsigned long nr)
 			writepending = 0;
 			return 0;
 		}
-		wait_event(wait_fd_block, block_flag != 2);
+		while (block_flag == 2)
+			sleep_on (&wait_fd_block);
 	}
 	else {
 		local_irq_restore(flags);
@@ -1333,60 +1343,64 @@ static int get_track(int drive, int track)
 
 static void redo_fd_request(void)
 {
-	struct request *rq;
 	unsigned int cnt, block, track, sector;
 	int drive;
 	struct amiga_floppy_struct *floppy;
 	char *data;
 	unsigned long flags;
-	int err;
 
-next_req:
-	rq = blk_fetch_request(floppy_queue);
-	if (!rq) {
+ repeat:
+	if (!CURRENT) {
 		/* Nothing left to do */
 		return;
 	}
 
-	floppy = rq->rq_disk->private_data;
+	floppy = CURRENT->rq_disk->private_data;
 	drive = floppy - unit;
 
-next_segment:
 	/* Here someone could investigate to be more efficient */
-	for (cnt = 0, err = 0; cnt < blk_rq_cur_sectors(rq); cnt++) {
+	for (cnt = 0; cnt < CURRENT->current_nr_sectors; cnt++) { 
 #ifdef DEBUG
 		printk("fd: sector %ld + %d requested for %s\n",
-		       blk_rq_pos(rq), cnt,
-		       (rq_data_dir(rq) == READ) ? "read" : "write");
+		       CURRENT->sector,cnt,
+		       (rq_data_dir(CURRENT) == READ) ? "read" : "write");
 #endif
-		block = blk_rq_pos(rq) + cnt;
+		block = CURRENT->sector + cnt;
 		if ((int)block > floppy->blocks) {
-			err = -EIO;
-			break;
+			end_request(CURRENT, 0);
+			goto repeat;
 		}
 
 		track = block / (floppy->dtype->sects * floppy->type->sect_mult);
 		sector = block % (floppy->dtype->sects * floppy->type->sect_mult);
-		data = rq->buffer + 512 * cnt;
+		data = CURRENT->buffer + 512 * cnt;
 #ifdef DEBUG
 		printk("access to track %d, sector %d, with buffer at "
 		       "0x%08lx\n", track, sector, data);
 #endif
 
+		if ((rq_data_dir(CURRENT) != READ) && (rq_data_dir(CURRENT) != WRITE)) {
+			printk(KERN_WARNING "do_fd_request: unknown command\n");
+			end_request(CURRENT, 0);
+			goto repeat;
+		}
 		if (get_track(drive, track) == -1) {
-			err = -EIO;
-			break;
+			end_request(CURRENT, 0);
+			goto repeat;
 		}
 
-		if (rq_data_dir(rq) == READ) {
+		switch (rq_data_dir(CURRENT)) {
+		case READ:
 			memcpy(data, floppy->trackbuf + sector * 512, 512);
-		} else {
+			break;
+
+		case WRITE:
 			memcpy(floppy->trackbuf + sector * 512, data, 512);
 
 			/* keep the drive spinning while writes are scheduled */
 			if (!fd_motor_on(drive)) {
-				err = -EIO;
-				break;
+				end_request(CURRENT, 0);
+				goto repeat;
 			}
 			/*
 			 * setup a callback to write the track buffer
@@ -1398,12 +1412,14 @@ next_segment:
 		        /* reset the timer */
 			mod_timer (flush_track_timer + drive, jiffies + 1);
 			local_irq_restore(flags);
+			break;
 		}
 	}
+	CURRENT->nr_sectors -= CURRENT->current_nr_sectors;
+	CURRENT->sector += CURRENT->current_nr_sectors;
 
-	if (__blk_end_request_cur(rq, err))
-		goto next_segment;
-	goto next_req;
+	end_request(CURRENT, 1);
+	goto repeat;
 }
 
 static void do_fd_request(struct request_queue * q)
@@ -1645,7 +1661,7 @@ static int __init fd_probe_drives(void)
 {
 	int drive,drives,nomem;
 
-	printk(KERN_INFO "FD: probing units\nfound ");
+	printk(KERN_INFO "FD: probing units\n" KERN_INFO "found ");
 	drives=0;
 	nomem=0;
 	for(drive=0;drive<FD_MAX_UNITS;drive++) {

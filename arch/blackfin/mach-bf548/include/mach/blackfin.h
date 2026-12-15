@@ -32,7 +32,10 @@
 #ifndef _MACH_BLACKFIN_H_
 #define _MACH_BLACKFIN_H_
 
+#define BF548_FAMILY
+
 #include "bf548.h"
+#include "mem_map.h"
 #include "anomaly.h"
 
 #ifdef CONFIG_BF542
@@ -108,7 +111,7 @@
 
 /* UART 0*/
 
-/* DMA Channel */
+/* DMA Channnel */
 #define bfin_read_CH_UART_RX()		bfin_read_CH_UART1_RX()
 #define bfin_write_CH_UART_RX(val)	bfin_write_CH_UART1_RX(val)
 #define bfin_read_CH_UART_TX()		bfin_read_CH_UART1_TX()

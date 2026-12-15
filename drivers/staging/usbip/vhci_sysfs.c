@@ -31,7 +31,8 @@ static ssize_t show_status(struct device *dev, struct device_attribute *attr,
 	char *s = out;
 	int i = 0;
 
-	BUG_ON(!the_controller || !out);
+	if (!the_controller || !out)
+		BUG();
 
 	spin_lock(&the_controller->lock);
 
@@ -59,7 +60,7 @@ static ssize_t show_status(struct device *dev, struct device_attribute *attr,
 			out += sprintf(out, "%03u %08x ",
 					vdev->speed, vdev->devid);
 			out += sprintf(out, "%16p ", vdev->ud.tcp_socket);
-			out += sprintf(out, "%s", dev_name(&vdev->udev->dev));
+			out += sprintf(out, "%s", vdev->udev->dev.bus_id);
 
 		} else
 			out += sprintf(out, "000 000 000 0000000000000000 0-0");

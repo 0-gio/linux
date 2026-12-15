@@ -15,6 +15,38 @@ menuconfig BLK_DEV
 
 if BLK_DEV
 
+config COMPCACHE
+    tristate "Support for compressed swap into ram"
+    depends on SWAP
+    select LZO_DECOMPRESS
+    select LZO_COMPRESS
+    default n
+
+config BLK_DEV_VIRTUAL_FAT
+	tristate "Virtual FAT Blockdevice driver"
+	select RTC_LIB
+    help
+        a virtual reverse Filesystem driver wich emulates a Blockdevice containing a VFAT Filesystem
+
+config BLK_DEV_VIRTUAL_FAT_COUNT
+	int "Number of Virtual FAT Blockdevice devices"
+    depends on BLK_DEV_VIRTUAL_FAT
+    default 4
+
+config BLK_DEV_VIRTUAL_FAT_BLOCKSIZE
+	int "Virtual FAT Blocksize"
+    depends on BLK_DEV_VIRTUAL_FAT
+    default 1024
+    help
+        default size is 1 KByte
+
+config BLK_DEV_VIRTUAL_FAT_SIZE
+	int "Virtual FAT device size"
+    depends on BLK_DEV_VIRTUAL_FAT
+    default 1048576
+    help
+        default size is 1 GByte
+
 config BLK_DEV_FD
 	tristate "Normal floppy disk support"
 	depends on ARCH_MAY_HAVE_PC_FDC
@@ -44,13 +76,6 @@ config MAC_FLOPPY
 	help
 	  If you have a SWIM-3 (Super Woz Integrated Machine 3; from Apple)
 	  floppy controller, say Y here. Most commonly found in PowerMacs.
-
-config BLK_DEV_SWIM
-	tristate "Support for SWIM Macintosh floppy"
-	depends on M68K && MAC
-	help
-	  You should select this option if you want floppy support
-	  and you don't have a II, IIfx, Q900, Q950 or AV series.
 
 config AMIGA_Z2RAM
 	tristate "Amiga Zorro II ramdisk support"
@@ -112,7 +137,7 @@ config GDROM
 	  with up to 1 GB of data. This drive will also read standard CD ROM
 	  disks. Select this option to access any disks in your GD ROM drive.
 	  Most users will want to say "Y" here.
-	  You can also build this as a module which will be called gdrom.
+	  You can also build this as a module which will be called gdrom.ko
 
 source "drivers/block/paride/Kconfig"
 
@@ -298,22 +323,6 @@ config BLK_DEV_NBD
 
 	  If unsure, say N.
 
-config BLK_DEV_OSD
-	tristate "OSD object-as-blkdev support"
-	depends on SCSI_OSD_ULD
-	---help---
-	  Saying Y or M here will allow the exporting of a single SCSI
-	  OSD (object-based storage) object as a Linux block device.
-
-	  For example, if you create a 2G object on an OSD device,
-	  you can then use this module to present that 2G object as
-	  a Linux block device.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called osdblk.
-
-	  If unsure, say N.
-
 config BLK_DEV_SX8
 	tristate "Promise SATA SX8 support"
 	depends on PCI
@@ -426,23 +435,6 @@ config ATA_OVER_ETH
 	This driver provides Support for ATA over Ethernet block
 	devices like the Coraid EtherDrive (R) Storage Blade.
 
-config MG_DISK
-	tristate "mGine mflash, gflash support"
-	depends on ARM && GPIOLIB
-	help
-	  mGine mFlash(gFlash) block device driver
-
-config MG_DISK_RES
-	int "Size of reserved area before MBR"
-	depends on MG_DISK
-	default 0
-	help
-	  Define size of reserved area that usually used for boot. Unit is KB.
-	  All of the block device operation will be taken this value as start
-	  offset
-	  Examples:
-			1024 => 1 MB
-
 config SUNVDC
 	tristate "Sun Virtual Disk Client support"
 	depends on SUN_LDOMS
@@ -454,7 +446,7 @@ source "drivers/s390/block/Kconfig"
 
 config XILINX_SYSACE
 	tristate "Xilinx SystemACE support"
-	depends on 4xx || MICROBLAZE
+	depends on 4xx
 	help
 	  Include support for the Xilinx SystemACE CompactFlash interface
 

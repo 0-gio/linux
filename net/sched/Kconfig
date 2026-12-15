@@ -194,16 +194,17 @@ config NET_SCH_NETEM
 
 	  If unsure, say N.
 
-config NET_SCH_DRR
-	tristate "Deficit Round Robin scheduler (DRR)"
+config NET_SCH_LLQ
+	tristate "LLQ Queue (CBWFQ with strict priorities)"
+	depends on NET_SCHED 
 	help
-	  Say Y here if you want to use the Deficit Round Robin (DRR) packet
-	  scheduling algorithm.
+	  If you say Y here, you will be able to schedule packets
+	  with strict priorities and weight.
+	  (Class-Bases Weighted Fair Queuing with strict priorities)
+	  If unsure, say Y.
 
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_drr.
-
-	  If unsure, say N.
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_llq.
 
 config NET_SCH_INGRESS
 	tristate "Ingress Qdisc"
@@ -326,14 +327,6 @@ config NET_CLS_FLOW
 
 	  To compile this code as a module, choose M here: the
 	  module will be called cls_flow.
-
-config NET_CLS_CGROUP
-	bool "Control Group Classifier"
-	select NET_CLS
-	depends on CGROUPS
-	---help---
-	  Say Y here if you want to classify packets based on the control
-	  cgroup of their process.
 
 config NET_EMATCH
 	bool "Extended Matches"
@@ -525,5 +518,23 @@ config NET_CLS_IND
 
 endif # NET_SCHED
 
+config IFX_ALG_QOS
+	bool "IFX QOS Enhancements"
+	depends on IFX_ADDON && IFX
+	---help---
+	  This option is used to select the QOS enhacements to control the
+	  traffic .This uses a 32 bit key which we set in different ALG's
+	  and this 32 bit key is compared and decision is taken whether to
+	  control/limit the traffic or not . Here we have more flexibility
+	  to control the traffic for control and data session seperately.  
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/sched/Kconfig.ifx"
+endif
+
 config NET_SCH_FIFO
 	bool
+
+

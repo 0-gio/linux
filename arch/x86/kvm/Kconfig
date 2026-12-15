@@ -4,10 +4,6 @@
 config HAVE_KVM
        bool
 
-config HAVE_KVM_IRQCHIP
-       bool
-       default y
-
 menuconfig VIRTUALIZATION
 	bool "Virtualization"
 	depends on HAVE_KVM || X86
@@ -50,9 +46,6 @@ config KVM_INTEL
 	  Provides support for KVM on Intel processors equipped with the VT
 	  extensions.
 
-	  To compile this as a module, choose M here: the module
-	  will be called kvm-intel.
-
 config KVM_AMD
 	tristate "KVM for AMD processors support"
 	depends on KVM
@@ -60,13 +53,9 @@ config KVM_AMD
 	  Provides support for KVM on AMD processors equipped with the AMD-V
 	  (SVM) extensions.
 
-	  To compile this as a module, choose M here: the module
-	  will be called kvm-amd.
-
 config KVM_TRACE
 	bool "KVM trace support"
-	depends on KVM && SYSFS
-	select MARKERS
+	depends on KVM && MARKERS && SYSFS
 	select RELAY
 	select DEBUG_FS
 	default n

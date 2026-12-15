@@ -36,6 +36,7 @@ SECTIONS
 		SCHED_TEXT
 		LOCK_TEXT
 		KPROBES_TEXT
+		*(.text.hot)
 		*(.text.*)
 		*(.fixup)
 		*(.gnu.warning)
@@ -57,12 +58,20 @@ SECTIONS
 		__stop___dbe_table = .;
 	}
 
+	/* Bug table for data bus errors */
+	__bug_debug_table : {
+		__start___bug_debug_table = .;
+		*(__bug_debug_table )
+		__stop___bug_debug_table = .;
+	}
+
 	NOTES :text :note
 	.dummy : { *(.dummy) } :text
 
 	RODATA
 
 	/* writeable */
+	__data_start = .;
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */
 		/*

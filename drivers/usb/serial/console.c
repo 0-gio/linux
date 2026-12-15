@@ -169,11 +169,7 @@ static int usb_console_setup(struct console *co, char *options)
 			kfree(tty);
 		}
 	}
-	/* Now that any required fake tty operations are completed restore
-	 * the tty port count */
-	--port->port.count;
-	/* The console is special in terms of closing the device so
-	 * indicate this port is now acting as a system console. */
+
 	port->console = 1;
 	retval = 0;
 
@@ -186,7 +182,7 @@ free_tty:
 	kfree(tty);
 reset_open_count:
 	port->port.count = 0;
-	goto out;
+goto out;
 }
 
 static void usb_console_write(struct console *co,
@@ -206,7 +202,7 @@ static void usb_console_write(struct console *co,
 
 	dbg("%s - port %d, %d byte(s)", __func__, port->number, count);
 
-	if (!port->console) {
+	if (!port->port.count) {
 		dbg("%s - port not opened", __func__);
 		return;
 	}
@@ -245,25 +241,12 @@ static void usb_console_write(struct console *co,
 	}
 }
 
-static struct tty_driver *usb_console_device(struct console *co, int *index)
-{
-	struct tty_driver **p = (struct tty_driver **)co->data;
-
-	if (!*p)
-		return NULL;
-
-	*index = co->index;
-	return *p;
-}
-
 static struct console usbcons = {
 	.name =		"ttyUSB",
 	.write =	usb_console_write,
-	.device =	usb_console_device,
 	.setup =	usb_console_setup,
 	.flags =	CON_PRINTBUFFER,
 	.index =	-1,
-	.data = 	&usb_serial_tty_driver,
 };
 
 void usb_serial_console_disconnect(struct usb_serial *serial)
@@ -302,7 +285,8 @@ void usb_serial_console_exit(void)
 {
 	if (usbcons_info.port) {
 		unregister_console(&usbcons);
-		usbcons_info.port->console = 0;
+		if (usbcons_info.port->port.count)
+			usbcons_info.port->port.count--;
 		usbcons_info.port = NULL;
 	}
 }

@@ -287,7 +287,17 @@ static int stringify_nodemap(unsigned long *nodemap, int maxnodes,
 static int dump_mle(struct dlm_master_list_entry *mle, char *buf, int len)
 {
 	int out = 0;
+	unsigned int namelen;
+	const char *name;
 	char *mle_type;
+
+	if (mle->type != DLM_MLE_MASTER) {
+		namelen = mle->u.name.len;
+		name = mle->u.name.name;
+	} else {
+		namelen = mle->u.res->lockname.len;
+		name = mle->u.res->lockname.name;
+	}
 
 	if (mle->type == DLM_MLE_BLOCK)
 		mle_type = "BLK";
@@ -296,7 +306,7 @@ static int dump_mle(struct dlm_master_list_entry *mle, char *buf, int len)
 	else
 		mle_type = "MIG";
 
-	out += stringify_lockname(mle->mname, mle->mnamelen, buf + out, len - out);
+	out += stringify_lockname(name, namelen, buf + out, len - out);
 	out += snprintf(buf + out, len - out,
 			"\t%3s\tmas=%3u\tnew=%3u\tevt=%1d\tuse=%1d\tref=%3d\n",
 			mle_type, mle->master, mle->new_master,
@@ -491,33 +501,23 @@ static struct file_operations debug_purgelist_fops = {
 static int debug_mle_print(struct dlm_ctxt *dlm, struct debug_buffer *db)
 {
 	struct dlm_master_list_entry *mle;
-	struct hlist_head *bucket;
-	struct hlist_node *list;
-	int i, out = 0;
-	unsigned long total = 0, longest = 0, bktcnt;
+	int out = 0;
+	unsigned long total = 0;
 
 	out += snprintf(db->buf + out, db->len - out,
 			"Dumping MLEs for Domain: %s\n", dlm->name);
 
 	spin_lock(&dlm->master_lock);
-	for (i = 0; i < DLM_HASH_BUCKETS; i++) {
-		bucket = dlm_master_hash(dlm, i);
-		hlist_for_each(list, bucket) {
-			mle = hlist_entry(list, struct dlm_master_list_entry,
-					  master_hash_node);
-			++total;
-			++bktcnt;
-			if (db->len - out < 200)
-				continue;
-			out += dump_mle(mle, db->buf + out, db->len - out);
-		}
-		longest = max(longest, bktcnt);
-		bktcnt = 0;
+	list_for_each_entry(mle, &dlm->master_list, list) {
+		++total;
+		if (db->len - out < 200)
+			continue;
+		out += dump_mle(mle, db->buf + out, db->len - out);
 	}
 	spin_unlock(&dlm->master_lock);
 
 	out += snprintf(db->buf + out, db->len - out,
-			"Total: %ld, Longest: %ld\n", total, longest);
+			"Total on list: %ld\n", total);
 	return out;
 }
 
@@ -630,38 +630,43 @@ static void *lockres_seq_start(struct seq_file *m, loff_t *pos)
 {
 	struct debug_lockres *dl = m->private;
 	struct dlm_ctxt *dlm = dl->dl_ctxt;
-	struct dlm_lock_resource *oldres = dl->dl_res;
 	struct dlm_lock_resource *res = NULL;
-	struct list_head *track_list;
 
-	spin_lock(&dlm->track_lock);
-	if (oldres)
-		track_list = &oldres->tracking;
-	else
-		track_list = &dlm->tracking_list;
+	spin_lock(&dlm->spinlock);
 
-	list_for_each_entry(res, track_list, tracking) {
-		if (&res->tracking == &dlm->tracking_list)
-			res = NULL;
-		else
+	if (dl->dl_res) {
+		list_for_each_entry(res, &dl->dl_res->tracking, tracking) {
+			if (dl->dl_res) {
+				dlm_lockres_put(dl->dl_res);
+				dl->dl_res = NULL;
+			}
+			if (&res->tracking == &dlm->tracking_list) {
+				mlog(0, "End of list found, %p\n", res);
+				dl = NULL;
+				break;
+			}
 			dlm_lockres_get(res);
-		break;
+			dl->dl_res = res;
+			break;
+		}
+	} else {
+		if (!list_empty(&dlm->tracking_list)) {
+			list_for_each_entry(res, &dlm->tracking_list, tracking)
+				break;
+			dlm_lockres_get(res);
+			dl->dl_res = res;
+		} else
+			dl = NULL;
 	}
-	spin_unlock(&dlm->track_lock);
 
-	if (oldres)
-		dlm_lockres_put(oldres);
+	if (dl) {
+		spin_lock(&dl->dl_res->spinlock);
+		dump_lockres(dl->dl_res, dl->dl_buf, dl->dl_len - 1);
+		spin_unlock(&dl->dl_res->spinlock);
+	}
 
-	dl->dl_res = res;
+	spin_unlock(&dlm->spinlock);
 
-	if (res) {
-		spin_lock(&res->spinlock);
-		dump_lockres(res, dl->dl_buf, dl->dl_len - 1);
-		spin_unlock(&res->spinlock);
-	} else
-		dl = NULL;
-
-	/* passed to seq_show */
 	return dl;
 }
 
@@ -756,8 +761,12 @@ static int debug_state_print(struct dlm_ctxt *dlm, struct debug_buffer *db)
 	int out = 0;
 	struct dlm_reco_node_data *node;
 	char *state;
-	int cur_mles = 0, tot_mles = 0;
-	int i;
+	int lres, rres, ures, tres;
+
+	lres = atomic_read(&dlm->local_resources);
+	rres = atomic_read(&dlm->remote_resources);
+	ures = atomic_read(&dlm->unknown_resources);
+	tres = lres + rres + ures;
 
 	spin_lock(&dlm->spinlock);
 
@@ -800,48 +809,21 @@ static int debug_state_print(struct dlm_ctxt *dlm, struct debug_buffer *db)
 				 db->buf + out, db->len - out);
 	out += snprintf(db->buf + out, db->len - out, "\n");
 
-	/* Lock Resources: xxx (xxx) */
+	/* Mastered Resources Total: xxx  Locally: xxx  Remotely: ... */
 	out += snprintf(db->buf + out, db->len - out,
-			"Lock Resources: %d (%d)\n",
-			atomic_read(&dlm->res_cur_count),
-			atomic_read(&dlm->res_tot_count));
-
-	for (i = 0; i < DLM_MLE_NUM_TYPES; ++i)
-		tot_mles += atomic_read(&dlm->mle_tot_count[i]);
-
-	for (i = 0; i < DLM_MLE_NUM_TYPES; ++i)
-		cur_mles += atomic_read(&dlm->mle_cur_count[i]);
-
-	/* MLEs: xxx (xxx) */
-	out += snprintf(db->buf + out, db->len - out,
-			"MLEs: %d (%d)\n", cur_mles, tot_mles);
-
-	/*  Blocking: xxx (xxx) */
-	out += snprintf(db->buf + out, db->len - out,
-			"  Blocking: %d (%d)\n",
-			atomic_read(&dlm->mle_cur_count[DLM_MLE_BLOCK]),
-			atomic_read(&dlm->mle_tot_count[DLM_MLE_BLOCK]));
-
-	/*  Mastery: xxx (xxx) */
-	out += snprintf(db->buf + out, db->len - out,
-			"  Mastery: %d (%d)\n",
-			atomic_read(&dlm->mle_cur_count[DLM_MLE_MASTER]),
-			atomic_read(&dlm->mle_tot_count[DLM_MLE_MASTER]));
-
-	/*  Migration: xxx (xxx) */
-	out += snprintf(db->buf + out, db->len - out,
-			"  Migration: %d (%d)\n",
-			atomic_read(&dlm->mle_cur_count[DLM_MLE_MIGRATION]),
-			atomic_read(&dlm->mle_tot_count[DLM_MLE_MIGRATION]));
+			"Mastered Resources Total: %d  Locally: %d  "
+			"Remotely: %d  Unknown: %d\n",
+			tres, lres, rres, ures);
 
 	/* Lists: Dirty=Empty  Purge=InUse  PendingASTs=Empty  ... */
 	out += snprintf(db->buf + out, db->len - out,
 			"Lists: Dirty=%s  Purge=%s  PendingASTs=%s  "
-			"PendingBASTs=%s\n",
+			"PendingBASTs=%s  Master=%s\n",
 			(list_empty(&dlm->dirty_list) ? "Empty" : "InUse"),
 			(list_empty(&dlm->purge_list) ? "Empty" : "InUse"),
 			(list_empty(&dlm->pending_asts) ? "Empty" : "InUse"),
-			(list_empty(&dlm->pending_basts) ? "Empty" : "InUse"));
+			(list_empty(&dlm->pending_basts) ? "Empty" : "InUse"),
+			(list_empty(&dlm->master_list) ? "Empty" : "InUse"));
 
 	/* Purge Count: xxx  Refs: xxx */
 	out += snprintf(db->buf + out, db->len - out,

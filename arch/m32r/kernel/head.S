@@ -23,7 +23,7 @@ __INITDATA
 /*
  * References to members of the boot_cpu_data structure.
  */
-__HEAD
+.section .text.head, "ax"
 	.global	start_kernel
 	.global __bss_start
 	.global _end
