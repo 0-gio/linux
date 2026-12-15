@@ -132,6 +132,7 @@ Include Files
 
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/init.h>
 #include <linux/ptrace.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -153,6 +154,7 @@ Include Files
 
 #include <asm/uaccess.h>
 #include <asm/io.h>
+#include <asm/system.h>
 
 /* ----------------------------------------------------------------------------
 Defines
@@ -1102,7 +1104,7 @@ static int mace_rx(struct net_device *dev, unsigned char RxCnt)
       pr_debug("    receiving packet size 0x%X rx_status"
 	    " 0x%X.\n", pkt_len, rx_status);
 
-      skb = netdev_alloc_skb(dev, pkt_len + 2);
+      skb = dev_alloc_skb(pkt_len+2);
 
       if (skb != NULL) {
 	skb_reserve(skb, 2);
@@ -1507,4 +1509,16 @@ static struct pcmcia_driver nmclan_cs_driver = {
 	.suspend	= nmclan_suspend,
 	.resume		= nmclan_resume,
 };
-module_pcmcia_driver(nmclan_cs_driver);
+
+static int __init init_nmclan_cs(void)
+{
+	return pcmcia_register_driver(&nmclan_cs_driver);
+}
+
+static void __exit exit_nmclan_cs(void)
+{
+	pcmcia_unregister_driver(&nmclan_cs_driver);
+}
+
+module_init(init_nmclan_cs);
+module_exit(exit_nmclan_cs);

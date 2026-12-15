@@ -44,7 +44,6 @@ enum filter_op_ids
 	OP_LE,
 	OP_GT,
 	OP_GE,
-	OP_BAND,
 	OP_NONE,
 	OP_OPEN_PAREN,
 };
@@ -55,7 +54,6 @@ struct filter_op {
 	int precedence;
 };
 
-/* Order must be the same as enum filter_op_ids above */
 static struct filter_op filter_ops[] = {
 	{ OP_OR,	"||",		1 },
 	{ OP_AND,	"&&",		2 },
@@ -66,7 +64,6 @@ static struct filter_op filter_ops[] = {
 	{ OP_LE,	"<=",		5 },
 	{ OP_GT,	">",		5 },
 	{ OP_GE,	">=",		5 },
-	{ OP_BAND,	"&",		6 },
 	{ OP_NONE,	"OP_NONE",	0 },
 	{ OP_OPEN_PAREN, "(",		0 },
 };
@@ -84,7 +81,6 @@ enum {
 	FILT_ERR_TOO_MANY_PREDS,
 	FILT_ERR_MISSING_FIELD,
 	FILT_ERR_INVALID_FILTER,
-	FILT_ERR_IP_FIELD_ONLY,
 };
 
 static char *err_text[] = {
@@ -100,7 +96,6 @@ static char *err_text[] = {
 	"Too many terms in predicate expression",
 	"Missing field name and/or value",
 	"Meaningless filter expression",
-	"Only 'ip' field is supported for function trace",
 };
 
 struct opstack_op {
@@ -158,9 +153,6 @@ static int filter_pred_##type(struct filter_pred *pred, void *event)	\
 		break;							\
 	case OP_GE:							\
 		match = (*addr >= val);					\
-		break;							\
-	case OP_BAND:							\
-		match = (*addr & val);					\
 		break;							\
 	default:							\
 		break;							\
@@ -637,23 +629,17 @@ static void append_filter_err(struct filter_parse_state *ps,
 	free_page((unsigned long) buf);
 }
 
-static inline struct event_filter *event_filter(struct ftrace_event_file *file)
+void print_event_filter(struct ftrace_event_call *call, struct trace_seq *s)
 {
-	if (file->event_call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		return file->event_call->filter;
-	else
-		return file->filter;
-}
+	struct event_filter *filter;
 
-/* caller must hold event_mutex */
-void print_event_filter(struct ftrace_event_file *file, struct trace_seq *s)
-{
-	struct event_filter *filter = event_filter(file);
-
+	mutex_lock(&event_mutex);
+	filter = call->filter;
 	if (filter && filter->filter_string)
 		trace_seq_printf(s, "%s\n", filter->filter_string);
 	else
-		trace_seq_puts(s, "none\n");
+		trace_seq_printf(s, "none\n");
+	mutex_unlock(&event_mutex);
 }
 
 void print_subsystem_event_filter(struct event_subsystem *system,
@@ -666,13 +652,40 @@ void print_subsystem_event_filter(struct event_subsystem *system,
 	if (filter && filter->filter_string)
 		trace_seq_printf(s, "%s\n", filter->filter_string);
 	else
-		trace_seq_puts(s, DEFAULT_SYS_FILTER_MESSAGE "\n");
+		trace_seq_printf(s, DEFAULT_SYS_FILTER_MESSAGE "\n");
 	mutex_unlock(&event_mutex);
+}
+
+static struct ftrace_event_field *
+__find_event_field(struct list_head *head, char *name)
+{
+	struct ftrace_event_field *field;
+
+	list_for_each_entry(field, head, link) {
+		if (!strcmp(field->name, name))
+			return field;
+	}
+
+	return NULL;
+}
+
+static struct ftrace_event_field *
+find_event_field(struct ftrace_event_call *call, char *name)
+{
+	struct ftrace_event_field *field;
+	struct list_head *head;
+
+	field = __find_event_field(&ftrace_common_fields, name);
+	if (field)
+		return field;
+
+	head = trace_get_fields(call);
+	return __find_event_field(head, name);
 }
 
 static int __alloc_pred_stack(struct pred_stack *stack, int n_preds)
 {
-	stack->preds = kcalloc(n_preds + 1, sizeof(*stack->preds), GFP_KERNEL);
+	stack->preds = kzalloc(sizeof(*stack->preds)*(n_preds + 1), GFP_KERNEL);
 	if (!stack->preds)
 		return -ENOMEM;
 	stack->index = n_preds;
@@ -762,11 +775,7 @@ static int filter_set_pred(struct event_filter *filter,
 
 static void __free_preds(struct event_filter *filter)
 {
-	int i;
-
 	if (filter->preds) {
-		for (i = 0; i < filter->n_preds; i++)
-			kfree(filter->preds[i].ops);
 		kfree(filter->preds);
 		filter->preds = NULL;
 	}
@@ -774,19 +783,9 @@ static void __free_preds(struct event_filter *filter)
 	filter->n_preds = 0;
 }
 
-static void call_filter_disable(struct ftrace_event_call *call)
+static void filter_disable(struct ftrace_event_call *call)
 {
 	call->flags &= ~TRACE_EVENT_FL_FILTERED;
-}
-
-static void filter_disable(struct ftrace_event_file *file)
-{
-	struct ftrace_event_call *call = file->event_call;
-
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		call_filter_disable(call);
-	else
-		file->flags &= ~FTRACE_EVENT_FL_FILTERED;
 }
 
 static void __free_filter(struct event_filter *filter)
@@ -799,35 +798,16 @@ static void __free_filter(struct event_filter *filter)
 	kfree(filter);
 }
 
-void free_event_filter(struct event_filter *filter)
-{
-	__free_filter(filter);
-}
-
-void destroy_call_preds(struct ftrace_event_call *call)
+/*
+ * Called when destroying the ftrace_event_call.
+ * The call is being freed, so we do not need to worry about
+ * the call being currently used. This is for module code removing
+ * the tracepoints from within it.
+ */
+void destroy_preds(struct ftrace_event_call *call)
 {
 	__free_filter(call->filter);
 	call->filter = NULL;
-}
-
-static void destroy_file_preds(struct ftrace_event_file *file)
-{
-	__free_filter(file->filter);
-	file->filter = NULL;
-}
-
-/*
- * Called when destroying the ftrace_event_file.
- * The file is being freed, so we do not need to worry about
- * the file being currently used. This is for module code removing
- * the tracepoints from within it.
- */
-void destroy_preds(struct ftrace_event_file *file)
-{
-	if (file->event_call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		destroy_call_preds(file->event_call);
-	else
-		destroy_file_preds(file);
 }
 
 static struct event_filter *__alloc_filter(void)
@@ -846,7 +826,8 @@ static int __alloc_preds(struct event_filter *filter, int n_preds)
 	if (filter->preds)
 		__free_preds(filter);
 
-	filter->preds = kcalloc(n_preds, sizeof(*filter->preds), GFP_KERNEL);
+	filter->preds =
+		kzalloc(sizeof(*filter->preds) * n_preds, GFP_KERNEL);
 
 	if (!filter->preds)
 		return -ENOMEM;
@@ -862,56 +843,28 @@ static int __alloc_preds(struct event_filter *filter, int n_preds)
 	return 0;
 }
 
-static inline void __remove_filter(struct ftrace_event_file *file)
+static void filter_free_subsystem_preds(struct event_subsystem *system)
 {
-	struct ftrace_event_call *call = file->event_call;
-
-	filter_disable(file);
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		remove_filter_string(call->filter);
-	else
-		remove_filter_string(file->filter);
-}
-
-static void filter_free_subsystem_preds(struct event_subsystem *system,
-					struct trace_array *tr)
-{
-	struct ftrace_event_file *file;
 	struct ftrace_event_call *call;
 
-	list_for_each_entry(file, &tr->events, list) {
-		call = file->event_call;
+	list_for_each_entry(call, &ftrace_events, list) {
 		if (strcmp(call->class->system, system->name) != 0)
 			continue;
 
-		__remove_filter(file);
+		filter_disable(call);
+		remove_filter_string(call->filter);
 	}
 }
 
-static inline void __free_subsystem_filter(struct ftrace_event_file *file)
+static void filter_free_subsystem_filters(struct event_subsystem *system)
 {
-	struct ftrace_event_call *call = file->event_call;
+	struct ftrace_event_call *call;
 
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER) {
+	list_for_each_entry(call, &ftrace_events, list) {
+		if (strcmp(call->class->system, system->name) != 0)
+			continue;
 		__free_filter(call->filter);
 		call->filter = NULL;
-	} else {
-		__free_filter(file->filter);
-		file->filter = NULL;
-	}
-}
-
-static void filter_free_subsystem_filters(struct event_subsystem *system,
-					  struct trace_array *tr)
-{
-	struct ftrace_event_file *file;
-	struct ftrace_event_call *call;
-
-	list_for_each_entry(file, &tr->events, list) {
-		call = file->event_call;
-		if (strcmp(call->class->system, system->name) != 0)
-			continue;
-		__free_subsystem_filter(file);
 	}
 }
 
@@ -945,11 +898,6 @@ int filter_assign_type(const char *type)
 		return FILTER_STATIC_STRING;
 
 	return FILTER_OTHER;
-}
-
-static bool is_function_field(struct ftrace_event_field *field)
-{
-	return field->filter_type == FILTER_TRACE_FN;
 }
 
 static bool is_string_field(struct ftrace_event_field *field)
@@ -1039,16 +987,11 @@ static int init_pred(struct filter_parse_state *ps,
 			fn = filter_pred_strloc;
 		else
 			fn = filter_pred_pchar;
-	} else if (is_function_field(field)) {
-		if (strcmp(field->name, "ip")) {
-			parse_error(ps, FILT_ERR_IP_FIELD_ONLY, 0);
-			return -EINVAL;
-		}
 	} else {
 		if (field->is_signed)
-			ret = kstrtoll(pred->regex.pattern, 0, &val);
+			ret = strict_strtoll(pred->regex.pattern, 0, &val);
 		else
-			ret = kstrtoull(pred->regex.pattern, 0, &val);
+			ret = strict_strtoull(pred->regex.pattern, 0, &val);
 		if (ret) {
 			parse_error(ps, FILT_ERR_ILLEGAL_INTVAL, 0);
 			return -EINVAL;
@@ -1086,9 +1029,6 @@ static void parse_init(struct filter_parse_state *ps,
 
 static char infix_next(struct filter_parse_state *ps)
 {
-	if (!ps->infix.cnt)
-		return 0;
-
 	ps->infix.cnt--;
 
 	return ps->infix.string[ps->infix.tail++];
@@ -1104,9 +1044,6 @@ static char infix_peek(struct filter_parse_state *ps)
 
 static void infix_advance(struct filter_parse_state *ps)
 {
-	if (!ps->infix.cnt)
-		return;
-
 	ps->infix.cnt--;
 	ps->infix.tail++;
 }
@@ -1389,7 +1326,7 @@ static struct filter_pred *create_pred(struct filter_parse_state *ps,
 		return NULL;
 	}
 
-	field = trace_find_event_field(call, operand1);
+	field = find_event_field(call, operand1);
 	if (!field) {
 		parse_error(ps, FILT_ERR_FIELD_NOT_FOUND, 0);
 		return NULL;
@@ -1397,7 +1334,10 @@ static struct filter_pred *create_pred(struct filter_parse_state *ps,
 
 	strcpy(pred.regex.pattern, operand2);
 	pred.regex.len = strlen(pred.regex.pattern);
+
+#ifdef CONFIG_FTRACE_STARTUP_TEST
 	pred.field = field;
+#endif
 	return init_pred(ps, field, &pred) ? NULL : &pred;
 }
 
@@ -1405,26 +1345,19 @@ static int check_preds(struct filter_parse_state *ps)
 {
 	int n_normal_preds = 0, n_logical_preds = 0;
 	struct postfix_elt *elt;
-	int cnt = 0;
 
 	list_for_each_entry(elt, &ps->postfix, list) {
-		if (elt->op == OP_NONE) {
-			cnt++;
+		if (elt->op == OP_NONE)
 			continue;
-		}
 
-		cnt--;
 		if (elt->op == OP_AND || elt->op == OP_OR) {
 			n_logical_preds++;
 			continue;
 		}
 		n_normal_preds++;
-		/* all ops should have operands */
-		if (cnt < 0)
-			break;
 	}
 
-	if (cnt != 1 || !n_normal_preds || n_logical_preds >= n_normal_preds) {
+	if (!n_normal_preds || n_logical_preds >= n_normal_preds) {
 		parse_error(ps, FILT_ERR_INVALID_FILTER, 0);
 		return -EINVAL;
 	}
@@ -1553,7 +1486,7 @@ static int fold_pred(struct filter_pred *preds, struct filter_pred *root)
 	children = count_leafs(preds, &preds[root->left]);
 	children += count_leafs(preds, &preds[root->right]);
 
-	root->ops = kcalloc(children, sizeof(*root->ops), GFP_KERNEL);
+	root->ops = kzalloc(sizeof(*root->ops) * children, GFP_KERNEL);
 	if (!root->ops)
 		return -ENOMEM;
 
@@ -1695,85 +1628,15 @@ fail:
 	return err;
 }
 
-static inline void event_set_filtered_flag(struct ftrace_event_file *file)
-{
-	struct ftrace_event_call *call = file->event_call;
-
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		call->flags |= TRACE_EVENT_FL_FILTERED;
-	else
-		file->flags |= FTRACE_EVENT_FL_FILTERED;
-}
-
-static inline void event_set_filter(struct ftrace_event_file *file,
-				    struct event_filter *filter)
-{
-	struct ftrace_event_call *call = file->event_call;
-
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		rcu_assign_pointer(call->filter, filter);
-	else
-		rcu_assign_pointer(file->filter, filter);
-}
-
-static inline void event_clear_filter(struct ftrace_event_file *file)
-{
-	struct ftrace_event_call *call = file->event_call;
-
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		RCU_INIT_POINTER(call->filter, NULL);
-	else
-		RCU_INIT_POINTER(file->filter, NULL);
-}
-
-static inline void
-event_set_no_set_filter_flag(struct ftrace_event_file *file)
-{
-	struct ftrace_event_call *call = file->event_call;
-
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		call->flags |= TRACE_EVENT_FL_NO_SET_FILTER;
-	else
-		file->flags |= FTRACE_EVENT_FL_NO_SET_FILTER;
-}
-
-static inline void
-event_clear_no_set_filter_flag(struct ftrace_event_file *file)
-{
-	struct ftrace_event_call *call = file->event_call;
-
-	if (call->flags & TRACE_EVENT_FL_USE_CALL_FILTER)
-		call->flags &= ~TRACE_EVENT_FL_NO_SET_FILTER;
-	else
-		file->flags &= ~FTRACE_EVENT_FL_NO_SET_FILTER;
-}
-
-static inline bool
-event_no_set_filter_flag(struct ftrace_event_file *file)
-{
-	struct ftrace_event_call *call = file->event_call;
-
-	if (file->flags & FTRACE_EVENT_FL_NO_SET_FILTER)
-		return true;
-
-	if ((call->flags & TRACE_EVENT_FL_USE_CALL_FILTER) &&
-	    (call->flags & TRACE_EVENT_FL_NO_SET_FILTER))
-		return true;
-
-	return false;
-}
-
 struct filter_list {
 	struct list_head	list;
 	struct event_filter	*filter;
 };
 
 static int replace_system_preds(struct event_subsystem *system,
-				struct trace_array *tr,
 				struct filter_parse_state *ps,
 				char *filter_string)
 {
-	struct ftrace_event_file *file;
 	struct ftrace_event_call *call;
 	struct filter_list *filter_item;
 	struct filter_list *tmp;
@@ -1781,8 +1644,8 @@ static int replace_system_preds(struct event_subsystem *system,
 	bool fail = true;
 	int err;
 
-	list_for_each_entry(file, &tr->events, list) {
-		call = file->event_call;
+	list_for_each_entry(call, &ftrace_events, list) {
+
 		if (strcmp(call->class->system, system->name) != 0)
 			continue;
 
@@ -1792,20 +1655,18 @@ static int replace_system_preds(struct event_subsystem *system,
 		 */
 		err = replace_preds(call, NULL, ps, filter_string, true);
 		if (err)
-			event_set_no_set_filter_flag(file);
+			call->flags |= TRACE_EVENT_FL_NO_SET_FILTER;
 		else
-			event_clear_no_set_filter_flag(file);
+			call->flags &= ~TRACE_EVENT_FL_NO_SET_FILTER;
 	}
 
-	list_for_each_entry(file, &tr->events, list) {
+	list_for_each_entry(call, &ftrace_events, list) {
 		struct event_filter *filter;
-
-		call = file->event_call;
 
 		if (strcmp(call->class->system, system->name) != 0)
 			continue;
 
-		if (event_no_set_filter_flag(file))
+		if (call->flags & TRACE_EVENT_FL_NO_SET_FILTER)
 			continue;
 
 		filter_item = kzalloc(sizeof(*filter_item), GFP_KERNEL);
@@ -1826,17 +1687,17 @@ static int replace_system_preds(struct event_subsystem *system,
 
 		err = replace_preds(call, filter, ps, filter_string, false);
 		if (err) {
-			filter_disable(file);
+			filter_disable(call);
 			parse_error(ps, FILT_ERR_BAD_SUBSYS_FILTER, 0);
 			append_filter_err(ps, filter);
 		} else
-			event_set_filtered_flag(file);
+			call->flags |= TRACE_EVENT_FL_FILTERED;
 		/*
 		 * Regardless of if this returned an error, we still
 		 * replace the filter for the call.
 		 */
-		filter = event_filter(file);
-		event_set_filter(file, filter_item->filter);
+		filter = call->filter;
+		rcu_assign_pointer(call->filter, filter_item->filter);
 		filter_item->filter = filter;
 
 		fail = false;
@@ -1956,13 +1817,6 @@ static int create_filter(struct ftrace_event_call *call,
 	return err;
 }
 
-int create_event_filter(struct ftrace_event_call *call,
-			char *filter_str, bool set_str,
-			struct event_filter **filterp)
-{
-	return create_filter(call, filter_str, set_str, filterp);
-}
-
 /**
  * create_system_filter - create a filter for an event_subsystem
  * @system: event_subsystem to create a filter for
@@ -1973,7 +1827,6 @@ int create_event_filter(struct ftrace_event_call *call,
  * and always remembers @filter_str.
  */
 static int create_system_filter(struct event_subsystem *system,
-				struct trace_array *tr,
 				char *filter_str, struct event_filter **filterp)
 {
 	struct event_filter *filter = NULL;
@@ -1982,7 +1835,7 @@ static int create_system_filter(struct event_subsystem *system,
 
 	err = create_filter_start(filter_str, true, &ps, &filter);
 	if (!err) {
-		err = replace_system_preds(system, tr, ps, filter_str);
+		err = replace_system_preds(system, ps, filter_str);
 		if (!err) {
 			/* System filters just show a default message */
 			kfree(filter->filter_string);
@@ -1997,27 +1850,23 @@ static int create_system_filter(struct event_subsystem *system,
 	return err;
 }
 
-/* caller must hold event_mutex */
-int apply_event_filter(struct ftrace_event_file *file, char *filter_string)
+int apply_event_filter(struct ftrace_event_call *call, char *filter_string)
 {
-	struct ftrace_event_call *call = file->event_call;
 	struct event_filter *filter;
-	int err;
+	int err = 0;
+
+	mutex_lock(&event_mutex);
 
 	if (!strcmp(strstrip(filter_string), "0")) {
-		filter_disable(file);
-		filter = event_filter(file);
-
+		filter_disable(call);
+		filter = call->filter;
 		if (!filter)
-			return 0;
-
-		event_clear_filter(file);
-
+			goto out_unlock;
+		RCU_INIT_POINTER(call->filter, NULL);
 		/* Make sure the filter is not being used */
 		synchronize_sched();
 		__free_filter(filter);
-
-		return 0;
+		goto out_unlock;
 	}
 
 	err = create_filter(call, filter_string, true, &filter);
@@ -2029,15 +1878,14 @@ int apply_event_filter(struct ftrace_event_file *file, char *filter_string)
 	 * string
 	 */
 	if (filter) {
-		struct event_filter *tmp;
+		struct event_filter *tmp = call->filter;
 
-		tmp = event_filter(file);
 		if (!err)
-			event_set_filtered_flag(file);
+			call->flags |= TRACE_EVENT_FL_FILTERED;
 		else
-			filter_disable(file);
+			filter_disable(call);
 
-		event_set_filter(file, filter);
+		rcu_assign_pointer(call->filter, filter);
 
 		if (tmp) {
 			/* Make sure the call is done with the filter */
@@ -2045,39 +1893,39 @@ int apply_event_filter(struct ftrace_event_file *file, char *filter_string)
 			__free_filter(tmp);
 		}
 	}
+out_unlock:
+	mutex_unlock(&event_mutex);
 
 	return err;
 }
 
-int apply_subsystem_event_filter(struct ftrace_subsystem_dir *dir,
+int apply_subsystem_event_filter(struct event_subsystem *system,
 				 char *filter_string)
 {
-	struct event_subsystem *system = dir->subsystem;
-	struct trace_array *tr = dir->tr;
 	struct event_filter *filter;
 	int err = 0;
 
 	mutex_lock(&event_mutex);
 
 	/* Make sure the system still has events */
-	if (!dir->nr_events) {
+	if (!system->nr_events) {
 		err = -ENODEV;
 		goto out_unlock;
 	}
 
 	if (!strcmp(strstrip(filter_string), "0")) {
-		filter_free_subsystem_preds(system, tr);
+		filter_free_subsystem_preds(system);
 		remove_filter_string(system->filter);
 		filter = system->filter;
 		system->filter = NULL;
 		/* Ensure all filters are no longer used */
 		synchronize_sched();
-		filter_free_subsystem_filters(system, tr);
+		filter_free_subsystem_filters(system);
 		__free_filter(filter);
 		goto out_unlock;
 	}
 
-	err = create_system_filter(system, tr, filter_string, &filter);
+	err = create_system_filter(system, filter_string, &filter);
 	if (filter) {
 		/*
 		 * No event actually uses the system filter
@@ -2102,148 +1950,6 @@ void ftrace_profile_free_filter(struct perf_event *event)
 	__free_filter(filter);
 }
 
-struct function_filter_data {
-	struct ftrace_ops *ops;
-	int first_filter;
-	int first_notrace;
-};
-
-#ifdef CONFIG_FUNCTION_TRACER
-static char **
-ftrace_function_filter_re(char *buf, int len, int *count)
-{
-	char *str, *sep, **re;
-
-	str = kstrndup(buf, len, GFP_KERNEL);
-	if (!str)
-		return NULL;
-
-	/*
-	 * The argv_split function takes white space
-	 * as a separator, so convert ',' into spaces.
-	 */
-	while ((sep = strchr(str, ',')))
-		*sep = ' ';
-
-	re = argv_split(GFP_KERNEL, str, count);
-	kfree(str);
-	return re;
-}
-
-static int ftrace_function_set_regexp(struct ftrace_ops *ops, int filter,
-				      int reset, char *re, int len)
-{
-	int ret;
-
-	if (filter)
-		ret = ftrace_set_filter(ops, re, len, reset);
-	else
-		ret = ftrace_set_notrace(ops, re, len, reset);
-
-	return ret;
-}
-
-static int __ftrace_function_set_filter(int filter, char *buf, int len,
-					struct function_filter_data *data)
-{
-	int i, re_cnt, ret = -EINVAL;
-	int *reset;
-	char **re;
-
-	reset = filter ? &data->first_filter : &data->first_notrace;
-
-	/*
-	 * The 'ip' field could have multiple filters set, separated
-	 * either by space or comma. We first cut the filter and apply
-	 * all pieces separatelly.
-	 */
-	re = ftrace_function_filter_re(buf, len, &re_cnt);
-	if (!re)
-		return -EINVAL;
-
-	for (i = 0; i < re_cnt; i++) {
-		ret = ftrace_function_set_regexp(data->ops, filter, *reset,
-						 re[i], strlen(re[i]));
-		if (ret)
-			break;
-
-		if (*reset)
-			*reset = 0;
-	}
-
-	argv_free(re);
-	return ret;
-}
-
-static int ftrace_function_check_pred(struct filter_pred *pred, int leaf)
-{
-	struct ftrace_event_field *field = pred->field;
-
-	if (leaf) {
-		/*
-		 * Check the leaf predicate for function trace, verify:
-		 *  - only '==' and '!=' is used
-		 *  - the 'ip' field is used
-		 */
-		if ((pred->op != OP_EQ) && (pred->op != OP_NE))
-			return -EINVAL;
-
-		if (strcmp(field->name, "ip"))
-			return -EINVAL;
-	} else {
-		/*
-		 * Check the non leaf predicate for function trace, verify:
-		 *  - only '||' is used
-		*/
-		if (pred->op != OP_OR)
-			return -EINVAL;
-	}
-
-	return 0;
-}
-
-static int ftrace_function_set_filter_cb(enum move_type move,
-					 struct filter_pred *pred,
-					 int *err, void *data)
-{
-	/* Checking the node is valid for function trace. */
-	if ((move != MOVE_DOWN) ||
-	    (pred->left != FILTER_PRED_INVALID)) {
-		*err = ftrace_function_check_pred(pred, 0);
-	} else {
-		*err = ftrace_function_check_pred(pred, 1);
-		if (*err)
-			return WALK_PRED_ABORT;
-
-		*err = __ftrace_function_set_filter(pred->op == OP_EQ,
-						    pred->regex.pattern,
-						    pred->regex.len,
-						    data);
-	}
-
-	return (*err) ? WALK_PRED_ABORT : WALK_PRED_DEFAULT;
-}
-
-static int ftrace_function_set_filter(struct perf_event *event,
-				      struct event_filter *filter)
-{
-	struct function_filter_data data = {
-		.first_filter  = 1,
-		.first_notrace = 1,
-		.ops           = &event->ftrace_ops,
-	};
-
-	return walk_pred_tree(filter->preds, filter->root,
-			      ftrace_function_set_filter_cb, &data);
-}
-#else
-static int ftrace_function_set_filter(struct perf_event *event,
-				      struct event_filter *filter)
-{
-	return -ENODEV;
-}
-#endif /* CONFIG_FUNCTION_TRACER */
-
 int ftrace_profile_set_filter(struct perf_event *event, int event_id,
 			      char *filter_str)
 {
@@ -2264,16 +1970,9 @@ int ftrace_profile_set_filter(struct perf_event *event, int event_id,
 		goto out_unlock;
 
 	err = create_filter(call, filter_str, false, &filter);
-	if (err)
-		goto free_filter;
-
-	if (ftrace_event_is_function(call))
-		err = ftrace_function_set_filter(event, filter);
-	else
+	if (!err)
 		event->filter = filter;
-
-free_filter:
-	if (err || ftrace_event_is_function(call))
+	else
 		__free_filter(filter);
 
 out_unlock:

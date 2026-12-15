@@ -29,9 +29,9 @@
  */
 
 #include "vmwgfx_drv.h"
-#include <drm/ttm/ttm_module.h>
-#include <drm/ttm/ttm_bo_driver.h>
-#include <drm/ttm/ttm_placement.h>
+#include "ttm/ttm_module.h"
+#include "ttm/ttm_bo_driver.h"
+#include "ttm/ttm_placement.h"
 #include <linux/idr.h>
 #include <linux/spinlock.h>
 #include <linux/kernel.h>
@@ -125,21 +125,10 @@ static int vmw_gmrid_man_init(struct ttm_mem_type_manager *man,
 		return -ENOMEM;
 
 	spin_lock_init(&gman->lock);
+	gman->max_gmr_pages = dev_priv->max_gmr_pages;
 	gman->used_gmr_pages = 0;
 	ida_init(&gman->gmr_ida);
-
-	switch (p_size) {
-	case VMW_PL_GMR:
-		gman->max_gmr_ids = dev_priv->max_gmr_ids;
-		gman->max_gmr_pages = dev_priv->max_gmr_pages;
-		break;
-	case VMW_PL_MOB:
-		gman->max_gmr_ids = VMWGFX_NUM_MOB;
-		gman->max_gmr_pages = dev_priv->max_mob_pages;
-		break;
-	default:
-		BUG();
-	}
+	gman->max_gmr_ids = p_size;
 	man->priv = (void *) gman;
 	return 0;
 }

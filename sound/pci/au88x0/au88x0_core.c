@@ -1442,8 +1442,9 @@ static int vortex_wtdma_bufshift(vortex_t * vortex, int wtdma)
 	int page, p, pp, delta, i;
 
 	page =
-	    (hwread(vortex->mmio, VORTEX_WTDMA_STAT + (wtdma << 2))
-	     >> WT_SUBBUF_SHIFT) & WT_SUBBUF_MASK;
+	    (hwread(vortex->mmio, VORTEX_WTDMA_STAT + (wtdma << 2)) &
+	     WT_SUBBUF_MASK)
+	    >> WT_SUBBUF_SHIFT;
 	if (dma->nr_periods >= 4)
 		delta = (page - dma->period_real) & 3;
 	else {
@@ -2049,6 +2050,8 @@ vortex_adb_checkinout(vortex_t * vortex, int resmap[], int out, int restype)
 }
 
 /* Default Connections  */
+static int
+vortex_adb_allocroute(vortex_t * vortex, int dma, int nr_ch, int dir, int type);
 
 static void vortex_connect_default(vortex_t * vortex, int en)
 {
@@ -2108,13 +2111,15 @@ static void vortex_connect_default(vortex_t * vortex, int en)
   Return: Return allocated DMA or same DMA passed as "dma" when dma >= 0.
 */
 static int
-vortex_adb_allocroute(vortex_t *vortex, int dma, int nr_ch, int dir,
-			int type, int subdev)
+vortex_adb_allocroute(vortex_t * vortex, int dma, int nr_ch, int dir, int type)
 {
 	stream_t *stream;
 	int i, en;
-	struct pcm_vol *p;
 	
+	if ((nr_ch == 3)
+	    || ((dir == SNDRV_PCM_STREAM_CAPTURE) && (nr_ch > 2)))
+		return -EBUSY;
+
 	if (dma >= 0) {
 		en = 0;
 		vortex_adb_checkinout(vortex,
@@ -2244,14 +2249,6 @@ vortex_adb_allocroute(vortex_t *vortex, int dma, int nr_ch, int dir,
 							      mix[i % nr_ch],
 							      MIX_DEFIGAIN);
 #endif
-			}
-			if (stream->type == VORTEX_PCM_ADB && en) {
-				p = &vortex->pcm_vol[subdev];
-				p->dma = dma;
-				for (i = 0; i < nr_ch; i++)
-					p->mixin[i] = mix[i];
-				for (i = 0; i < ch_top; i++)
-					p->vol[i] = 0;
 			}
 		}
 #ifndef CHIP_AU8820
@@ -2460,12 +2457,7 @@ static irqreturn_t vortex_interrupt(int irq, void *dev_id)
 #ifndef CHIP_AU8810
 		for (i = 0; i < NR_WT; i++) {
 			if (vortex->dma_wt[i].fifo_status == FIFO_START) {
-				/* FIXME: we ignore the return value from
-				 * vortex_wtdma_bufshift() below as the delta
-				 * calculation seems not working for wavetable
-				 * by some reason
-				 */
-				vortex_wtdma_bufshift(vortex, i);
+				if (vortex_wtdma_bufshift(vortex, i)) ;
 				spin_unlock(&vortex->lock);
 				snd_pcm_period_elapsed(vortex->dma_wt[i].
 						       substream);
@@ -2481,7 +2473,7 @@ static irqreturn_t vortex_interrupt(int irq, void *dev_id)
 		hwread(vortex->mmio, VORTEX_IRQ_STAT);
 		handled = 1;
 	}
-	if ((source & IRQ_MIDI) && vortex->rmidi) {
+	if (source & IRQ_MIDI) {
 		snd_mpu401_uart_interrupt(vortex->irq,
 					  vortex->rmidi->private_data);
 		handled = 1;
@@ -2679,7 +2671,7 @@ static void vortex_spdif_init(vortex_t * vortex, int spdif_sr, int spdif_mode)
 
 /* Initialization */
 
-static int vortex_core_init(vortex_t *vortex)
+static int __devinit vortex_core_init(vortex_t * vortex)
 {
 
 	printk(KERN_INFO "Vortex: init.... ");

@@ -1,5 +1,5 @@
 /*
- * drivers/net/ethernet/ibm/emac/debug.c
+ * drivers/net/ibm_newemac/debug.c
  *
  * Driver for PowerPC 4xx on-chip ethernet controller, debug print routines.
  *
@@ -245,7 +245,7 @@ static void emac_sysrq_handler(int key)
 
 static struct sysrq_key_op emac_sysrq_op = {
 	.handler = emac_sysrq_handler,
-	.help_msg = "emac(c)",
+	.help_msg = "emaC",
 	.action_msg = "Show EMAC(s) status",
 };
 

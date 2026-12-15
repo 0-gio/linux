@@ -115,10 +115,6 @@ struct icmp6hdr {
 #define ICMPV6_NOT_NEIGHBOUR		2
 #define ICMPV6_ADDR_UNREACH		3
 #define ICMPV6_PORT_UNREACH		4
-#define ICMPV6_POLICY_FAIL		5
-#define ICMPV6_REJECT_ROUTE		6
-
-#define ICMPV6_FAILED_POLICY		ICMPV6_POLICY_FAIL
 
 /*
  *	Codes for Time Exceeded
@@ -165,4 +161,4 @@ struct icmp6_filter {
 #define MLD2_ALL_MCR_INIT { { { 0xff,0x02,0,0,0,0,0,0,0,0,0,0,0,0,0,0x16 } } }
 
 
-#endif /* _LINUX_ICMPV6_H */
+#endif

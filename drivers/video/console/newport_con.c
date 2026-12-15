@@ -22,6 +22,7 @@
 
 #include <asm/io.h>
 #include <asm/uaccess.h>
+#include <asm/system.h>
 #include <asm/page.h>
 #include <asm/pgtable.h>
 #include <asm/gio_device.h>
@@ -297,7 +298,7 @@ static void newport_exit(void)
 		newport_set_def_font(i, NULL);
 }
 
-/* Can't be __init, do_take_over_console may call it later */
+/* Can't be __init, take_over_console may call it later */
 static const char *newport_startup(void)
 {
 	int i;
@@ -327,16 +328,9 @@ out_unmap:
 
 static void newport_init(struct vc_data *vc, int init)
 {
-	int cols, rows;
-
-	cols = newport_xsize / 8;
-	rows = newport_ysize / 16;
+	vc->vc_cols = newport_xsize / 8;
+	vc->vc_rows = newport_ysize / 16;
 	vc->vc_can_do_color = 1;
-	if (init) {
-		vc->vc_cols = cols;
-		vc->vc_rows = rows;
-	} else
-		vc_resize(vc, cols, rows);
 }
 
 static void newport_deinit(struct vc_data *c)
@@ -746,7 +740,6 @@ static int newport_probe(struct gio_device *dev,
 			 const struct gio_device_id *id)
 {
 	unsigned long newport_addr;
-	int err;
 
 	if (!dev->resource.start)
 		return -EINVAL;
@@ -760,10 +753,8 @@ static int newport_probe(struct gio_device *dev,
 
 	npregs = (struct newport_regs *)/* ioremap cannot fail */
 		ioremap(newport_addr, sizeof(struct newport_regs));
-	console_lock();
-	err = do_take_over_console(&newport_con, 0, MAX_NR_CONSOLES - 1, 1);
-	console_unlock();
-	return err;
+
+	return take_over_console(&newport_con, 0, MAX_NR_CONSOLES - 1, 1);
 }
 
 static void newport_remove(struct gio_device *dev)

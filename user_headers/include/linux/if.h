@@ -80,17 +80,7 @@
 					 * skbs on transmit */
 #define IFF_UNICAST_FLT	0x20000		/* Supports unicast filtering	*/
 #define IFF_TEAM_PORT	0x40000		/* device used as team port */
-#define IFF_SUPP_NOFCS	0x80000		/* device supports sending custom FCS */
-#define IFF_LIVE_ADDR_CHANGE 0x100000	/* device supports hardware address
-					 * change when it's running */
-#define IFF_MACVLAN 0x200000		/* Macvlan device */
-#define IFF_NO_IP_ALIGN	0x200000	/* do not ip-align allocated rx pkts */
-#define IFF_TUN_TAP 0x10000000		/* virtual tunnel device */
-
-/* add by wanghao for WAN detection */
-#define IFF_WAN_DEV	0x400000
-#define IFF_WAN_BRIDGE_PORT 0x800000
-/* add end  */
+#define IFF_NO_IP_ALIGN	0x80000		/* do not ip-align allocated rx pkts */
 
 #define IF_GET_IFACE	0x0001		/* for querying only */
 #define IF_GET_PROTO	0x0002

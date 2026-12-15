@@ -10,7 +10,7 @@
 #if !(defined(__APPLE__) || defined(__CYGWIN__))
 #include <elf.h>
 #else
-#include "elf.h"
+#include "../../../../../tools/sstrip/include/elf.h"
 #endif
 
 #include "elfconfig.h"

@@ -27,21 +27,16 @@
 #ifndef __NOUVEAU_ENCODER_H__
 #define __NOUVEAU_ENCODER_H__
 
-#include <subdev/bios/dcb.h>
-
-#include <drm/drm_encoder_slave.h>
-#include "dispnv04/disp.h"
+#include "drm_encoder_slave.h"
+#include "nouveau_drv.h"
 
 #define NV_DPMS_CLEARED 0x80
-
-struct nouveau_i2c_port;
 
 struct nouveau_encoder {
 	struct drm_encoder_slave base;
 
-	struct dcb_output *dcb;
+	struct dcb_entry *dcb;
 	int or;
-	struct nouveau_i2c_port *i2c;
 
 	/* different to drm_encoder.crtc, this reflects what's
 	 * actually programmed on the hw, not the proposed crtc */
@@ -83,12 +78,9 @@ get_slave_funcs(struct drm_encoder *enc)
 	return to_encoder_slave(enc)->slave_funcs;
 }
 
-/* nouveau_dp.c */
-bool nouveau_dp_detect(struct drm_encoder *);
-void nouveau_dp_dpms(struct drm_encoder *, int mode, u32 datarate,
-		     struct nouveau_object *);
-
 struct nouveau_connector *
 nouveau_encoder_connector_get(struct nouveau_encoder *encoder);
+int nv50_sor_create(struct drm_connector *, struct dcb_entry *);
+int nv50_dac_create(struct drm_connector *, struct dcb_entry *);
 
 #endif /* __NOUVEAU_ENCODER_H__ */

@@ -5,16 +5,21 @@
 #include <linux/bootmem.h>
 #include <linux/crash_dump.h>
 #include <linux/delay.h>
+#include <linux/init.h>
 #include <linux/irq.h>
 #include <linux/types.h>
 #include <linux/sched.h>
 
+#ifdef CONFIG_CRASH_DUMP
+unsigned long long elfcorehdr_addr = ELFCORE_ADDR_MAX;
+#endif
+
 /* This keeps a track of which one is crashing cpu. */
-static int crashing_cpu = -1;
+int crashing_cpu = -1;
 static cpumask_t cpus_in_crash = CPU_MASK_NONE;
 
 #ifdef CONFIG_SMP
-static void crash_shutdown_secondary(void *ignore)
+void crash_shutdown_secondary(void *ignore)
 {
 	struct pt_regs *regs;
 	int cpu = smp_processor_id();
@@ -48,7 +53,7 @@ static void crash_kexec_prepare_cpus(void)
 	 * The crash CPU sends an IPI and wait for other CPUs to
 	 * respond. Delay of at least 10 seconds.
 	 */
-	pr_emerg("Sending IPI to other cpus...\n");
+	printk(KERN_EMERG "Sending IPI to other cpus...\n");
 	msecs = 10000;
 	while ((cpus_weight(cpus_in_crash) < ncpus) && (--msecs > 0)) {
 		cpu_relax();
@@ -56,9 +61,9 @@ static void crash_kexec_prepare_cpus(void)
 	}
 }
 
-#else /* !defined(CONFIG_SMP)  */
+#else
 static void crash_kexec_prepare_cpus(void) {}
-#endif /* !defined(CONFIG_SMP)	*/
+#endif
 
 void default_machine_crash_shutdown(struct pt_regs *regs)
 {

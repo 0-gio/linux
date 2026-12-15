@@ -33,8 +33,15 @@
 #define TCA_ACT_CONNMARK	20
 
 #define CONNMARK_TAB_MASK     3
+static struct tcf_common *tcf_connmark_ht[CONNMARK_TAB_MASK + 1];
+static u32 connmark_idx_gen;
+static DEFINE_RWLOCK(connmark_lock);
 
-static struct tcf_hashinfo connmark_hash_info;
+static struct tcf_hashinfo connmark_hash_info = {
+	.htab	=	tcf_connmark_ht,
+	.hmask	=	CONNMARK_TAB_MASK,
+	.lock	=	&connmark_lock,
+};
 
 static int tcf_connmark(struct sk_buff *skb, const struct tc_action *a,
 		       struct tcf_result *res)
@@ -71,29 +78,19 @@ out:
 	return TC_ACT_PIPE;
 }
 
-static int tcf_connmark_init(struct net *net, struct nlattr *nla,
-			     struct nlattr *est, struct tc_action *a,
-			     int ovr, int bind)
+static int tcf_connmark_init(struct nlattr *nla, struct nlattr *est,
+			 struct tc_action *a, int ovr, int bind)
 {
 	struct tcf_common *pc;
-	int ret = 0;
 
-	pc = tcf_hash_check(0, a, bind);
-	if (!pc) {
-		pc = tcf_hash_create(0, est, a, sizeof(*pc), bind);
-		if (IS_ERR(pc))
-		    return PTR_ERR(pc);
+	pc = tcf_hash_create(0, est, a, sizeof(*pc), bind,
+			     &connmark_idx_gen, &connmark_hash_info);
+	if (IS_ERR(pc))
+	    return PTR_ERR(pc);
 
-		tcf_hash_insert(pc, &connmark_hash_info);
-		ret = ACT_P_CREATED;
-	} else {
-		if (!ovr) {
-			tcf_hash_release(pc, bind, &connmark_hash_info);
-			return -EEXIST;
-		}
-	}
+	tcf_hash_insert(pc, &connmark_hash_info);
 
-	return ret;
+	return ACT_P_CREATED;
 }
 
 static inline int tcf_connmark_cleanup(struct tc_action *a, int bind)
@@ -113,11 +110,13 @@ static struct tc_action_ops act_connmark_ops = {
 	.kind		=	"connmark",
 	.hinfo		=	&connmark_hash_info,
 	.type		=	TCA_ACT_CONNMARK,
+	.capab		=	TCA_CAP_NONE,
 	.owner		=	THIS_MODULE,
 	.act		=	tcf_connmark,
 	.dump		=	tcf_connmark_dump,
 	.cleanup	=	tcf_connmark_cleanup,
 	.init		=	tcf_connmark_init,
+	.walk		=	tcf_generic_walker,
 };
 
 MODULE_AUTHOR("Felix Fietkau <nbd@openwrt.org>");
@@ -126,12 +125,6 @@ MODULE_LICENSE("GPL");
 
 static int __init connmark_init_module(void)
 {
-	int ret;
-
-	ret = tcf_hashinfo_init(&connmark_hash_info, CONNMARK_TAB_MASK);
-	if (ret)
-		return ret;
-
 	return tcf_register_action(&act_connmark_ops);
 }
 

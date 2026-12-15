@@ -26,36 +26,43 @@
  *
  */
 
-#include <drm/drmP.h>
-#include <drm/i915_drm.h>
-
+#include "drmP.h"
+#include "drm.h"
 #include "i915_drv.h"
-#include "intel_drv.h"
+#include "i915_drm.h"
 #include "i915_trace.h"
 
 static bool
-mark_free(struct i915_vma *vma, struct list_head *unwind)
+mark_free(struct drm_i915_gem_object *obj, struct list_head *unwind)
 {
-	if (vma->obj->pin_count)
-		return false;
-
-	if (WARN_ON(!list_empty(&vma->exec_list)))
-		return false;
-
-	list_add(&vma->exec_list, unwind);
-	return drm_mm_scan_add_block(&vma->node);
+	list_add(&obj->exec_list, unwind);
+	drm_gem_object_reference(&obj->base);
+	return drm_mm_scan_add_block(obj->gtt_space);
 }
 
 int
-i915_gem_evict_something(struct drm_device *dev, struct i915_address_space *vm,
-			 int min_size, unsigned alignment, unsigned cache_level,
-			 bool mappable, bool nonblocking)
+i915_gem_evict_something(struct drm_device *dev, int min_size,
+			 unsigned alignment, bool mappable)
 {
 	drm_i915_private_t *dev_priv = dev->dev_private;
 	struct list_head eviction_list, unwind_list;
-	struct i915_vma *vma;
+	struct drm_i915_gem_object *obj;
 	int ret = 0;
-	int pass = 0;
+
+	i915_gem_retire_requests(dev);
+
+	/* Re-check for free space after retiring requests */
+	if (mappable) {
+		if (drm_mm_search_free_in_range(&dev_priv->mm.gtt_space,
+						min_size, alignment, 0,
+						dev_priv->mm.gtt_mappable_end,
+						0))
+			return 0;
+	} else {
+		if (drm_mm_search_free(&dev_priv->mm.gtt_space,
+				       min_size, alignment, 0))
+			return 0;
+	}
 
 	trace_i915_gem_evict(dev, min_size, alignment, mappable);
 
@@ -83,63 +90,62 @@ i915_gem_evict_something(struct drm_device *dev, struct i915_address_space *vm,
 	 */
 
 	INIT_LIST_HEAD(&unwind_list);
-	if (mappable) {
-		BUG_ON(!i915_is_ggtt(vm));
-		drm_mm_init_scan_with_range(&vm->mm, min_size,
-					    alignment, cache_level, 0,
-					    dev_priv->gtt.mappable_end);
-	} else
-		drm_mm_init_scan(&vm->mm, min_size, alignment, cache_level);
+	if (mappable)
+		drm_mm_init_scan_with_range(&dev_priv->mm.gtt_space, min_size,
+					    alignment, 0,
+					    dev_priv->mm.gtt_mappable_end);
+	else
+		drm_mm_init_scan(&dev_priv->mm.gtt_space, min_size, alignment);
 
-search_again:
 	/* First see if there is a large enough contiguous idle region... */
-	list_for_each_entry(vma, &vm->inactive_list, mm_list) {
-		if (mark_free(vma, &unwind_list))
+	list_for_each_entry(obj, &dev_priv->mm.inactive_list, mm_list) {
+		if (mark_free(obj, &unwind_list))
 			goto found;
 	}
-
-	if (nonblocking)
-		goto none;
 
 	/* Now merge in the soon-to-be-expired objects... */
-	list_for_each_entry(vma, &vm->active_list, mm_list) {
-		if (mark_free(vma, &unwind_list))
+	list_for_each_entry(obj, &dev_priv->mm.active_list, mm_list) {
+		/* Does the object require an outstanding flush? */
+		if (obj->base.write_domain || obj->pin_count)
+			continue;
+
+		if (mark_free(obj, &unwind_list))
 			goto found;
 	}
 
-none:
+	/* Finally add anything with a pending flush (in order of retirement) */
+	list_for_each_entry(obj, &dev_priv->mm.flushing_list, mm_list) {
+		if (obj->pin_count)
+			continue;
+
+		if (mark_free(obj, &unwind_list))
+			goto found;
+	}
+	list_for_each_entry(obj, &dev_priv->mm.active_list, mm_list) {
+		if (!obj->base.write_domain || obj->pin_count)
+			continue;
+
+		if (mark_free(obj, &unwind_list))
+			goto found;
+	}
+
 	/* Nothing found, clean up and bail out! */
 	while (!list_empty(&unwind_list)) {
-		vma = list_first_entry(&unwind_list,
-				       struct i915_vma,
+		obj = list_first_entry(&unwind_list,
+				       struct drm_i915_gem_object,
 				       exec_list);
-		ret = drm_mm_scan_remove_block(&vma->node);
+
+		ret = drm_mm_scan_remove_block(obj->gtt_space);
 		BUG_ON(ret);
 
-		list_del_init(&vma->exec_list);
+		list_del_init(&obj->exec_list);
+		drm_gem_object_unreference(&obj->base);
 	}
 
-	/* Can we unpin some objects such as idle hw contents,
-	 * or pending flips?
+	/* We expect the caller to unpin, evict all and try again, or give up.
+	 * So calling i915_gem_evict_everything() is unnecessary.
 	 */
-	if (nonblocking)
-		return -ENOSPC;
-
-	/* Only idle the GPU and repeat the search once */
-	if (pass++ == 0) {
-		ret = i915_gpu_idle(dev);
-		if (ret)
-			return ret;
-
-		i915_gem_retire_requests(dev);
-		goto search_again;
-	}
-
-	/* If we still have pending pageflip completions, drop
-	 * back to userspace to give our workqueues time to
-	 * acquire our locks and unpin the old scanouts.
-	 */
-	return intel_has_pending_fb_unpin(dev) ? -EAGAIN : -ENOSPC;
+	return -ENOSPC;
 
 found:
 	/* drm_mm doesn't allow any other other operations while
@@ -147,105 +153,72 @@ found:
 	 * temporary list. */
 	INIT_LIST_HEAD(&eviction_list);
 	while (!list_empty(&unwind_list)) {
-		vma = list_first_entry(&unwind_list,
-				       struct i915_vma,
+		obj = list_first_entry(&unwind_list,
+				       struct drm_i915_gem_object,
 				       exec_list);
-		if (drm_mm_scan_remove_block(&vma->node)) {
-			list_move(&vma->exec_list, &eviction_list);
-			drm_gem_object_reference(&vma->obj->base);
+		if (drm_mm_scan_remove_block(obj->gtt_space)) {
+			list_move(&obj->exec_list, &eviction_list);
 			continue;
 		}
-		list_del_init(&vma->exec_list);
+		list_del_init(&obj->exec_list);
+		drm_gem_object_unreference(&obj->base);
 	}
 
 	/* Unbinding will emit any required flushes */
 	while (!list_empty(&eviction_list)) {
-		struct drm_gem_object *obj;
-		vma = list_first_entry(&eviction_list,
-				       struct i915_vma,
+		obj = list_first_entry(&eviction_list,
+				       struct drm_i915_gem_object,
 				       exec_list);
-
-		obj =  &vma->obj->base;
-		list_del_init(&vma->exec_list);
 		if (ret == 0)
-			ret = i915_vma_unbind(vma);
+			ret = i915_gem_object_unbind(obj);
 
-		drm_gem_object_unreference(obj);
+		list_del_init(&obj->exec_list);
+		drm_gem_object_unreference(&obj->base);
 	}
 
 	return ret;
 }
 
-/**
- * i915_gem_evict_vm - Try to free up VM space
- *
- * @vm: Address space to evict from
- * @do_idle: Boolean directing whether to idle first.
- *
- * VM eviction is about freeing up virtual address space. If one wants fine
- * grained eviction, they should see evict something for more details. In terms
- * of freeing up actual system memory, this function may not accomplish the
- * desired result. An object may be shared in multiple address space, and this
- * function will not assert those objects be freed.
- *
- * Using do_idle will result in a more complete eviction because it retires, and
- * inactivates current BOs.
- */
-int i915_gem_evict_vm(struct i915_address_space *vm, bool do_idle)
-{
-	struct i915_vma *vma, *next;
-	int ret;
-
-	trace_i915_gem_evict_vm(vm);
-
-	if (do_idle) {
-		ret = i915_gpu_idle(vm->dev);
-		if (ret)
-			return ret;
-
-		i915_gem_retire_requests(vm->dev);
-	}
-
-	list_for_each_entry_safe(vma, next, &vm->inactive_list, mm_list)
-		if (vma->obj->pin_count == 0)
-			WARN_ON(i915_vma_unbind(vma));
-
-	return 0;
-}
-
 int
-i915_gem_evict_everything(struct drm_device *dev)
+i915_gem_evict_everything(struct drm_device *dev, bool purgeable_only)
 {
 	drm_i915_private_t *dev_priv = dev->dev_private;
-	struct i915_address_space *vm;
-	bool lists_empty = true;
 	int ret;
+	bool lists_empty;
 
-	list_for_each_entry(vm, &dev_priv->vm_list, global_link) {
-		lists_empty = (list_empty(&vm->inactive_list) &&
-			       list_empty(&vm->active_list));
-		if (!lists_empty)
-			lists_empty = false;
-	}
-
+	lists_empty = (list_empty(&dev_priv->mm.inactive_list) &&
+		       list_empty(&dev_priv->mm.flushing_list) &&
+		       list_empty(&dev_priv->mm.active_list));
 	if (lists_empty)
 		return -ENOSPC;
 
-	trace_i915_gem_evict_everything(dev);
+	trace_i915_gem_evict_everything(dev, purgeable_only);
 
-	/* The gpu_idle will flush everything in the write domain to the
-	 * active list. Then we must move everything off the active list
-	 * with retire requests.
-	 */
+	/* Flush everything (on to the inactive lists) and evict */
 	ret = i915_gpu_idle(dev);
 	if (ret)
 		return ret;
 
-	i915_gem_retire_requests(dev);
+	BUG_ON(!list_empty(&dev_priv->mm.flushing_list));
 
-	/* Having flushed everything, unbind() should never raise an error */
-	list_for_each_entry(vm, &dev_priv->vm_list, global_link)
-		WARN_ON(i915_gem_evict_vm(vm, false));
+	return i915_gem_evict_inactive(dev, purgeable_only);
+}
+
+/** Unbinds all inactive objects. */
+int
+i915_gem_evict_inactive(struct drm_device *dev, bool purgeable_only)
+{
+	drm_i915_private_t *dev_priv = dev->dev_private;
+	struct drm_i915_gem_object *obj, *next;
+
+	list_for_each_entry_safe(obj, next,
+				 &dev_priv->mm.inactive_list, mm_list) {
+		if (!purgeable_only || obj->madv != I915_MADV_WILLNEED) {
+			int ret = i915_gem_object_unbind(obj);
+			if (ret)
+				return ret;
+		}
+	}
 
 	return 0;
 }

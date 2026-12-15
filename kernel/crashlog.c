@@ -120,19 +120,22 @@ static void crashlog_printf(const char *fmt, ...)
 		return;
 
 	va_start(args, fmt);
-	crashlog_buf->len += vscnprintf(
+	crashlog_buf->len += vsnprintf(
 		&crashlog_buf->data[crashlog_buf->len],
 		len, fmt, args);
 	va_end(args);
 }
 
 static void crashlog_do_dump(struct kmsg_dumper *dumper,
-		enum kmsg_dump_reason reason)
+		enum kmsg_dump_reason reason, const char *s1, unsigned long l1,
+		const char *s2, unsigned long l2)
 {
+	unsigned long s1_start, s2_start;
+	unsigned long l1_cpy, l2_cpy;
 	struct timeval tv;
 	struct module *m;
 	char *buf;
-	size_t len;
+	int len;
 
 	if (!first)
 		crashlog_printf("\n===================================\n");
@@ -153,10 +156,17 @@ static void crashlog_do_dump(struct kmsg_dumper *dumper,
 	}
 
 	buf = (char *)&crashlog_buf->data[crashlog_buf->len];
+	len = get_maxlen();
 
-	kmsg_dump_get_buffer(dumper, true, buf, get_maxlen(), &len);
+	l2_cpy = min(l2, (unsigned long)len);
+	l1_cpy = min(l1, (unsigned long)len - l2_cpy);
 
-	crashlog_buf->len += len;
+	s2_start = l2 - l2_cpy;
+	s1_start = l1 - l1_cpy;
+
+	memcpy(buf, s1 + s1_start, l1_cpy);
+	memcpy(buf + l1_cpy, s2 + s2_start, l2_cpy);
+	crashlog_buf->len += l1_cpy + l2_cpy;
 }
 
 
@@ -172,7 +182,6 @@ int __init crashlog_init_fs(void)
 	crashlog_buf->magic = CRASHLOG_MAGIC;
 	crashlog_buf->len = 0;
 
-	dump.max_reason = KMSG_DUMP_OOPS;
 	dump.dump = crashlog_do_dump;
 	kmsg_dump_register(&dump);
 

@@ -22,8 +22,6 @@
 #ifndef _MTD_DOCG3_H
 #define _MTD_DOCG3_H
 
-#include <linux/mtd/mtd.h>
-
 /*
  * Flash memory areas :
  *   - 0x0000 .. 0x07ff : IPL
@@ -269,23 +267,9 @@
 #define DOC_LAYOUT_DPS_KEY_LENGTH	8
 
 /**
- * struct docg3_cascade - Cascade of 1 to 4 docg3 chips
- * @floors: floors (ie. one physical docg3 chip is one floor)
- * @base: IO space to access all chips in the cascade
- * @bch: the BCH correcting control structure
- * @lock: lock to protect docg3 IO space from concurrent accesses
- */
-struct docg3_cascade {
-	struct mtd_info *floors[DOC_MAX_NBFLOORS];
-	void __iomem *base;
-	struct bch_control *bch;
-	struct mutex lock;
-};
-
-/**
  * struct docg3 - DiskOnChip driver private data
  * @dev: the device currently under control
- * @cascade: the cascade this device belongs to
+ * @base: mapped IO space
  * @device_id: number of the cascaded DoCG3 device (0, 1, 2 or 3)
  * @if_cfg: if true, reads are on 16bits, else reads are on 8bits
 
@@ -303,7 +287,7 @@ struct docg3_cascade {
  */
 struct docg3 {
 	struct device *dev;
-	struct docg3_cascade *cascade;
+	void __iomem *base;
 	unsigned int device_id:4;
 	unsigned int if_cfg:1;
 	unsigned int reliable:2;

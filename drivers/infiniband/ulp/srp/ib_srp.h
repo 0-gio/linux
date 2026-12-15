@@ -57,11 +57,14 @@ enum {
 	SRP_MAX_LUN		= 512,
 	SRP_DEF_SG_TABLESIZE	= 12,
 
-	SRP_DEFAULT_QUEUE_SIZE	= 1 << 6,
+	SRP_RQ_SHIFT    	= 6,
+	SRP_RQ_SIZE		= 1 << SRP_RQ_SHIFT,
+
+	SRP_SQ_SIZE		= SRP_RQ_SIZE,
 	SRP_RSP_SQ_SIZE		= 1,
+	SRP_REQ_SQ_SIZE		= SRP_SQ_SIZE - SRP_RSP_SQ_SIZE,
 	SRP_TSK_MGMT_SQ_SIZE	= 1,
-	SRP_DEFAULT_CMD_SQ_SIZE = SRP_DEFAULT_QUEUE_SIZE - SRP_RSP_SQ_SIZE -
-				  SRP_TSK_MGMT_SQ_SIZE,
+	SRP_CMD_SQ_SIZE		= SRP_REQ_SQ_SIZE - SRP_TSK_MGMT_SQ_SIZE,
 
 	SRP_TAG_NO_REQ		= ~0U,
 	SRP_TAG_TSK_MGMT	= 1U << 31,
@@ -77,7 +80,9 @@ enum {
 
 enum srp_target_state {
 	SRP_TARGET_LIVE,
-	SRP_TARGET_REMOVED,
+	SRP_TARGET_CONNECTING,
+	SRP_TARGET_DEAD,
+	SRP_TARGET_REMOVED
 };
 
 enum srp_iu_type {
@@ -149,22 +154,14 @@ struct srp_target_port {
 	u16			io_class;
 	struct srp_host	       *srp_host;
 	struct Scsi_Host       *scsi_host;
-	struct srp_rport       *rport;
 	char			target_name[32];
 	unsigned int		scsi_id;
 	unsigned int		sg_tablesize;
-	int			queue_size;
-	int			req_ring_size;
-	int			comp_vector;
-	int			tl_retry_count;
 
 	struct ib_sa_path_rec	path;
 	__be16			orig_dgid[8];
 	struct ib_sa_query     *path_query;
 	int			path_query_id;
-
-	u32			rq_tmo_jiffies;
-	bool			connected;
 
 	struct ib_cm_id	       *cm_id;
 
@@ -172,17 +169,16 @@ struct srp_target_port {
 
 	int			zero_req_lim;
 
-	struct srp_iu	       **tx_ring;
-	struct srp_iu	       **rx_ring;
-	struct srp_request	*req_ring;
+	struct srp_iu	       *tx_ring[SRP_SQ_SIZE];
+	struct srp_iu	       *rx_ring[SRP_RQ_SIZE];
+	struct srp_request	req_ring[SRP_CMD_SQ_SIZE];
 
-	struct work_struct	tl_err_work;
-	struct work_struct	remove_work;
+	struct work_struct	work;
 
 	struct list_head	list;
 	struct completion	done;
 	int			status;
-	bool			qp_in_error;
+	int			qp_in_error;
 
 	struct completion	tsk_mgmt_done;
 	u8			tsk_mgmt_status;

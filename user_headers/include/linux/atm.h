@@ -241,4 +241,4 @@ struct atmif_sioc {
 
 
 typedef unsigned short atm_backend_t;
-#endif /* _LINUX_ATM_H */
+#endif

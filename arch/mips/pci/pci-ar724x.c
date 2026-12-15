@@ -322,8 +322,8 @@ static struct irq_chip ar724x_pci_irq_chip = {
 	.irq_mask_ack	= ar724x_pci_irq_mask,
 };
 
-static void ar724x_pci_irq_init(struct ar724x_pci_controller *apc,
-				int id)
+static void __devinit ar724x_pci_irq_init(struct ar724x_pci_controller *apc,
+					  int id)
 {
 	void __iomem *base;
 	int i;
@@ -346,7 +346,7 @@ static void ar724x_pci_irq_init(struct ar724x_pci_controller *apc,
 	irq_set_chained_handler(apc->irq, ar724x_pci_irq_handler);
 }
 
-static int ar724x_pci_probe(struct platform_device *pdev)
+static int __devinit ar724x_pci_probe(struct platform_device *pdev)
 {
 	struct ar724x_pci_controller *apc;
 	struct resource *res;
@@ -362,19 +362,28 @@ static int ar724x_pci_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ctrl_base");
-	apc->ctrl_base = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(apc->ctrl_base))
-		return PTR_ERR(apc->ctrl_base);
+	if (!res)
+		return -EINVAL;
+
+	apc->ctrl_base = devm_request_and_ioremap(&pdev->dev, res);
+	if (apc->ctrl_base == NULL)
+		return -EBUSY;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cfg_base");
-	apc->devcfg_base = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(apc->devcfg_base))
-		return PTR_ERR(apc->devcfg_base);
+	if (!res)
+		return -EINVAL;
+
+	apc->devcfg_base = devm_request_and_ioremap(&pdev->dev, res);
+	if (!apc->devcfg_base)
+		return -EBUSY;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "crp_base");
-	apc->crp_base = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(apc->crp_base))
-		return PTR_ERR(apc->crp_base);
+	if (!res)
+		return -EINVAL;
+
+	apc->crp_base = devm_request_and_ioremap(&pdev->dev, res);
+	if (apc->crp_base == NULL)
+		return -EBUSY;
 
 	apc->irq = platform_get_irq(pdev, 0);
 	if (apc->irq < 0)

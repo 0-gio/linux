@@ -20,6 +20,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/init.h>
 #include <linux/blkdev.h>
 #include <linux/ata.h>
 #include <linux/libata.h>
@@ -31,7 +32,7 @@
 #include <scsi/scsi_host.h>
 
 #include <mach/pxa2xx-regs.h>
-#include <linux/platform_data/ata-pxa.h>
+#include <mach/pata_pxa.h>
 #include <mach/dma.h>
 
 #define DRV_NAME	"pata_pxa"
@@ -228,7 +229,7 @@ static void pxa_ata_dma_irq(int dma, void *port)
 		complete(&pd->dma_done);
 }
 
-static int pxa_ata_probe(struct platform_device *pdev)
+static int __devinit pxa_ata_probe(struct platform_device *pdev)
 {
 	struct ata_host *host;
 	struct ata_port *ap;
@@ -237,7 +238,7 @@ static int pxa_ata_probe(struct platform_device *pdev)
 	struct resource *ctl_res;
 	struct resource *dma_res;
 	struct resource *irq_res;
-	struct pata_pxa_pdata *pdata = dev_get_platdata(&pdev->dev);
+	struct pata_pxa_pdata *pdata = pdev->dev.platform_data;
 	int ret = 0;
 
 	/*
@@ -368,9 +369,9 @@ static int pxa_ata_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int pxa_ata_remove(struct platform_device *pdev)
+static int __devexit pxa_ata_remove(struct platform_device *pdev)
 {
-	struct ata_host *host = platform_get_drvdata(pdev);
+	struct ata_host *host = dev_get_drvdata(&pdev->dev);
 	struct pata_pxa_data *data = host->ports[0]->private_data;
 
 	pxa_free_dma(data->dma_channel);
@@ -382,7 +383,7 @@ static int pxa_ata_remove(struct platform_device *pdev)
 
 static struct platform_driver pxa_ata_driver = {
 	.probe		= pxa_ata_probe,
-	.remove		= pxa_ata_remove,
+	.remove		= __devexit_p(pxa_ata_remove),
 	.driver		= {
 		.name		= DRV_NAME,
 		.owner		= THIS_MODULE,

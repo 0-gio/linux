@@ -1,3 +1,6 @@
+#ifndef _SERIO_H
+#define _SERIO_H
+
 /*
  * Copyright (C) 1999-2002 Vojtech Pavlik
 *
@@ -5,9 +8,6 @@
  * under the terms of the GNU General Public License version 2 as published by
  * the Free Software Foundation.
  */
-#ifndef _SERIO_H
-#define _SERIO_H
-
 
 #include <linux/ioctl.h>
 
@@ -77,4 +77,4 @@
 #define SERIO_PS2MULT	0x3c
 #define SERIO_TSC40	0x3d
 
-#endif /* _SERIO_H */
+#endif

@@ -25,6 +25,8 @@ enum sh_mipi_dsi_data_fmt {
 	MIPI_YUV420,
 };
 
+struct sh_mobile_lcdc_chan_cfg;
+
 #define SH_MIPI_DSI_HSABM	(1 << 0)
 #define SH_MIPI_DSI_HBPBM	(1 << 1)
 #define SH_MIPI_DSI_HFPBM	(1 << 2)
@@ -45,11 +47,10 @@ enum sh_mipi_dsi_data_fmt {
 
 struct sh_mipi_dsi_info {
 	enum sh_mipi_dsi_data_fmt	data_format;
-	int				channel;
+	struct sh_mobile_lcdc_chan_cfg	*lcd_chan;
 	int				lane;
 	unsigned long			flags;
 	u32				clksrc;
-	u32				phyctrl; /* for extra setting */
 	unsigned int			vsynw_offset;
 	int	(*set_dot_clock)(struct platform_device *pdev,
 				 void __iomem *base,

@@ -56,6 +56,21 @@ struct qmi_wwan_state {
 /* default ethernet address used by the modem */
 static const u8 default_modem_addr[ETH_ALEN] = {0x02, 0x50, 0xf3};
 
+static inline bool ether_addr_equal(const u8 *addr1, const u8 *addr2)
+{
+	const u16 *a = (const u16 *)addr1;
+	const u16 *b = (const u16 *)addr2;
+
+	return ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2])) == 0;
+}
+
+static inline void eth_hw_addr_random(struct net_device *dev)
+{
+	get_random_bytes(dev->dev_addr, ETH_ALEN);
+	dev->dev_addr[0] &= 0xfe;
+	dev->dev_addr[0] |= 0x02;
+}
+
 /* Make up an ethernet header if the packet doesn't have one.
  *
  * A firmware bug common among several devices cause them to send raw
@@ -124,12 +139,14 @@ static int qmi_wwan_mac_addr(struct net_device *dev, void *p)
 	int ret;
 	struct sockaddr *addr = p;
 
-	ret = eth_prepare_mac_addr_change(dev, p);
+	//ret = eth_prepare_mac_addr_change(dev, p);
 	if (ret < 0)
 		return ret;
 	if (possibly_iphdr(addr->sa_data))
 		return -EADDRNOTAVAIL;
-	eth_commit_mac_addr_change(dev, p);
+	//eth_commit_mac_addr_change(dev, p);
+	eth_mac_addr(dev, p);
+
 	return 0;
 }
 
@@ -422,7 +439,7 @@ err:
 	return ret;
 }
 
-static const struct driver_info	qmi_wwan_info = {
+static struct driver_info	qmi_wwan_info __attribute__ ((aligned(4))) = {
 	.description	= "WWAN/QMI device",
 	.flags		= FLAG_WWAN,
 	.bind		= qmi_wwan_bind,
@@ -737,7 +754,6 @@ static const struct usb_device_id products[] = {
 	{QMI_FIXED_INTF(0x19d2, 0x1426, 2)},	/* ZTE MF91 */
 	{QMI_FIXED_INTF(0x19d2, 0x1428, 2)},	/* Telewell TW-LTE 4G v2 */
 	{QMI_FIXED_INTF(0x19d2, 0x2002, 4)},	/* ZTE (Vodafone) K3765-Z */
-	{QMI_FIXED_INTF(0x2001, 0x7e19, 4)},	/* D-Link DWM-221 B1 */
 	{QMI_FIXED_INTF(0x0f3d, 0x68a2, 8)},    /* Sierra Wireless MC7700 */
 	{QMI_FIXED_INTF(0x114f, 0x68a2, 8)},    /* Sierra Wireless MC7750 */
 	{QMI_FIXED_INTF(0x1199, 0x68a2, 8)},	/* Sierra Wireless MC7710 in QMI mode */
@@ -756,7 +772,6 @@ static const struct usb_device_id products[] = {
 	{QMI_FIXED_INTF(0x2357, 0x9000, 4)},	/* TP-LINK MA260 */
 	{QMI_FIXED_INTF(0x1bc7, 0x1200, 5)},	/* Telit LE920 */
 	{QMI_FIXED_INTF(0x1bc7, 0x1201, 2)},	/* Telit LE920 */
-	{QMI_FIXED_INTF(0x1c9e, 0x9b01, 3)},	/* XS Stick W100-2 from 4G Systems */
 	{QMI_FIXED_INTF(0x0b3c, 0xc000, 4)},	/* Olivetti Olicard 100 */
 	{QMI_FIXED_INTF(0x0b3c, 0xc001, 4)},	/* Olivetti Olicard 120 */
 	{QMI_FIXED_INTF(0x0b3c, 0xc002, 4)},	/* Olivetti Olicard 140 */
@@ -838,6 +853,19 @@ static int qmi_wwan_probe(struct usb_interface *intf,
 {
 	struct usb_device_id *id = (struct usb_device_id *)prod;
 
+	unsigned short iv, ip;
+	unsigned int   addr;
+
+	iv = id->idVendor;
+	ip = id->idProduct;
+	addr = (unsigned int)(id->driver_info);
+
+	printk("***********************************************\n");
+	printk("111111111111111111111111111111111111111111111111\n");
+
+	printk("qmi_wwan_info's addr is %u\n", (unsigned int)(&qmi_wwan_info));
+	printk("%u : %u : %u\n", (unsigned int)iv , (unsigned int)ip, addr);
+
 	/* Workaround to enable dynamic IDs.  This disables usbnet
 	 * blacklisting functionality.  Which, if required, can be
 	 * reimplemented here by using a magic "blacklist" value
@@ -847,6 +875,9 @@ static int qmi_wwan_probe(struct usb_interface *intf,
 		dev_dbg(&intf->dev, "setting defaults for dynamic device id\n");
 		id->driver_info = (unsigned long)&qmi_wwan_info;
 	}
+	printk("222222222222222222222222222222222222222222222222\n");
+
+	//id->driver_info = (unsigned long)&qmi_wwan_info;
 
 	return usbnet_probe(intf, id);
 }
@@ -860,7 +891,7 @@ static struct usb_driver qmi_wwan_driver = {
 	.resume		      =	qmi_wwan_resume,
 	.reset_resume         = qmi_wwan_resume,
 	.supports_autosuspend = 1,
-	.disable_hub_initiated_lpm = 1,
+	//.disable_hub_initiated_lpm = 1,
 };
 
 module_usb_driver(qmi_wwan_driver);

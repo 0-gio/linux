@@ -13,10 +13,12 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program; if not, see <http://www.gnu.org/licenses/>.
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
 #include <linux/module.h>
+#include <linux/init.h>
 #include <linux/interrupt.h>
 #include <asm/io.h>
 
@@ -476,7 +478,7 @@ static void softing_card_shutdown(struct softing *card)
 	mutex_unlock(&card->fw.lock);
 }
 
-static int softing_card_boot(struct softing *card)
+static __devinit int softing_card_boot(struct softing *card)
 {
 	int ret, j;
 	static const uint8_t stream[] = {
@@ -592,7 +594,7 @@ static ssize_t store_output(struct device *dev, struct device_attribute *attr,
 	unsigned long val;
 	int ret;
 
-	ret = kstrtoul(buf, 0, &val);
+	ret = strict_strtoul(buf, 0, &val);
 	if (ret < 0)
 		return ret;
 	val &= 0xFF;
@@ -643,8 +645,8 @@ static const struct can_bittiming_const softing_btr_const = {
 };
 
 
-static struct net_device *softing_netdev_create(struct softing *card,
-						uint16_t chip_id)
+static __devinit struct net_device *softing_netdev_create(struct softing *card,
+		uint16_t chip_id)
 {
 	struct net_device *netdev;
 	struct softing_priv *priv;
@@ -674,7 +676,7 @@ static struct net_device *softing_netdev_create(struct softing *card,
 	return netdev;
 }
 
-static int softing_netdev_register(struct net_device *netdev)
+static __devinit int softing_netdev_register(struct net_device *netdev)
 {
 	int ret;
 
@@ -743,7 +745,7 @@ static const struct attribute_group softing_pdev_group = {
 /*
  * platform driver
  */
-static int softing_pdev_remove(struct platform_device *pdev)
+static __devexit int softing_pdev_remove(struct platform_device *pdev)
 {
 	struct softing *card = platform_get_drvdata(pdev);
 	int j;
@@ -764,9 +766,9 @@ static int softing_pdev_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static int softing_pdev_probe(struct platform_device *pdev)
+static __devinit int softing_pdev_probe(struct platform_device *pdev)
 {
-	const struct softing_platform_data *pdat = dev_get_platdata(&pdev->dev);
+	const struct softing_platform_data *pdat = pdev->dev.platform_data;
 	struct softing *card;
 	struct net_device *netdev;
 	struct softing_priv *priv;
@@ -824,12 +826,12 @@ static int softing_pdev_probe(struct platform_device *pdev)
 		goto sysfs_failed;
 	}
 
+	ret = -ENOMEM;
 	for (j = 0; j < ARRAY_SIZE(card->net); ++j) {
 		card->net[j] = netdev =
 			softing_netdev_create(card, card->id.chip[j]);
 		if (!netdev) {
 			dev_alert(&pdev->dev, "failed to make can[%i]", j);
-			ret = -ENOMEM;
 			goto netdev_failed;
 		}
 		priv = netdev_priv(card->net[j]);
@@ -869,7 +871,7 @@ static struct platform_driver softing_driver = {
 		.owner = THIS_MODULE,
 	},
 	.probe = softing_pdev_probe,
-	.remove = softing_pdev_remove,
+	.remove = __devexit_p(softing_pdev_remove),
 };
 
 module_platform_driver(softing_driver);
