@@ -1,5 +1,5 @@
 /*
- *  Copyright (C) 2008-2009 Gabor Juhos <juhosg@openwrt.org>
+ *  Copyright (C) 2008-2010 Gabor Juhos <juhosg@openwrt.org>
  *
  *  This program is free software; you can redistribute it and/or modify it
  *  under the terms of the GNU General Public License version 2 as published
@@ -11,37 +11,40 @@
 #define __ASM_MIPS_MACHINE_H
 
 #include <linux/init.h>
-#include <linux/list.h>
+#include <linux/stddef.h>
+
+#include <asm/bootinfo.h>
 
 struct mips_machine {
 	unsigned long		mach_type;
+	const char		*mach_id;
+	const char		*mach_name;
 	void			(*mach_setup)(void);
-	char			*mach_name;
-	struct list_head	list;
 };
 
-void mips_machine_register(struct mips_machine *) __init;
-void mips_machine_setup(unsigned long machtype) __init;
-void mips_machine_set_name(char *name) __init;
-
-extern char *mips_machine_name;
-
-#define MIPS_MACHINE(_type, _name, _setup) 			\
-static char machine_name_##_type[] __initdata = _name;		\
-static struct mips_machine machine_##_type __initdata =		\
+#define MIPS_MACHINE(_type, _id, _name, _setup)			\
+static const char machine_name_##_type[] __initconst		\
+			__aligned(1) = _name;			\
+static const char machine_id_##_type[] __initconst		\
+			__aligned(1) = _id;			\
+static struct mips_machine machine_##_type			\
+		__used __section(.mips.machines.init) =		\
 {								\
 	.mach_type	= _type,				\
+	.mach_id	= machine_id_##_type,			\
 	.mach_name	= machine_name_##_type,			\
 	.mach_setup	= _setup,				\
-};								\
-								\
-static int __init register_machine_##_type(void)		\
-{								\
-	mips_machine_register(&machine_##_type);		\
-	return 0;						\
-}								\
-								\
-pure_initcall(register_machine_##_type)
+};
+
+extern long __mips_machines_start;
+extern long __mips_machines_end;
+
+#ifdef CONFIG_MIPS_MACHINE
+int  mips_machtype_setup(char *id) __init;
+void mips_machine_setup(void) __init;
+#else
+static inline int mips_machtype_setup(char *id) { return 1; }
+static inline void mips_machine_setup(void) { }
+#endif /* CONFIG_MIPS_MACHINE */
 
 #endif /* __ASM_MIPS_MACHINE_H */
-
