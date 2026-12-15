@@ -1,6 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2013-2014, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
  */
 /*
  * QCOM BAM DMA engine driver
@@ -37,14 +46,9 @@
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/of_dma.h>
-#include <linux/circ_buf.h>
 #include <linux/clk.h>
 #include <linux/dmaengine.h>
 #include <linux/pm_runtime.h>
-
-#if defined(CONFIG_ARCH_IPQ9574)
-#include <asm/avm_enh/avm_tz.h>
-#endif /* CONFIG_ARCH_IPQ9574 */
 
 #include "../dmaengine.h"
 #include "../virt-dma.h"
@@ -56,16 +60,11 @@ struct bam_desc_hw {
 };
 
 #define BAM_DMA_AUTOSUSPEND_DELAY 100
-#define PIPE_TRUST_REG_MASK 0xFFFFFFF8
-#define BAM_TRUST_LOCK_EE_CTRL BIT(13)
 
 #define DESC_FLAG_INT BIT(15)
 #define DESC_FLAG_EOT BIT(14)
 #define DESC_FLAG_EOB BIT(13)
 #define DESC_FLAG_NWD BIT(12)
-#define DESC_FLAG_CMD BIT(11)
-#define DESC_FLAG_LOCK BIT(10)
-#define DESC_FLAG_UNLOCK BIT(9)
 
 struct bam_async_desc {
 	struct virt_dma_desc vd;
@@ -78,8 +77,6 @@ struct bam_async_desc {
 
 	struct bam_desc_hw *curr_desc;
 
-	/* list node for the desc in the bam_chan list of descriptors */
-	struct list_head desc_node;
 	enum dma_transfer_direction dir;
 	size_t length;
 	struct bam_desc_hw desc[0];
@@ -112,8 +109,6 @@ enum bam_reg {
 	BAM_P_DESC_FIFO_ADDR,
 	BAM_P_EVNT_GEN_TRSHLD,
 	BAM_P_FIFO_SIZES,
-	BAM_TRUST_REG,
-	BAM_P_TRUST_REG,
 };
 
 struct reg_offset_data {
@@ -148,7 +143,6 @@ static const struct reg_offset_data bam_v1_3_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x101C, 0x00, 0x40, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x1028, 0x00, 0x40, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x1020, 0x00, 0x40, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x1030, 0x1000, 0x00, 0x00 },
 };
 
 static const struct reg_offset_data bam_v1_4_reg_info[] = {
@@ -178,7 +172,6 @@ static const struct reg_offset_data bam_v1_4_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x181C, 0x00, 0x1000, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x1828, 0x00, 0x1000, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x1820, 0x00, 0x1000, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x1030, 0x1000, 0x00, 0x00 },
 };
 
 static const struct reg_offset_data bam_v1_7_reg_info[] = {
@@ -208,8 +201,6 @@ static const struct reg_offset_data bam_v1_7_reg_info[] = {
 	[BAM_P_DESC_FIFO_ADDR]	= { 0x1381C, 0x00, 0x1000, 0x00 },
 	[BAM_P_EVNT_GEN_TRSHLD]	= { 0x13828, 0x00, 0x1000, 0x00 },
 	[BAM_P_FIFO_SIZES]	= { 0x13820, 0x00, 0x1000, 0x00 },
-	[BAM_TRUST_REG]		= { 0x02000, 0x04, 0x00, 0x00 },
-	[BAM_P_TRUST_REG]	= { 0x02020, 0x04, 0x00, 0x00 },
 };
 
 /* BAM CTRL */
@@ -355,8 +346,6 @@ static const struct reg_offset_data bam_v1_7_reg_info[] = {
 #define BAM_DESC_FIFO_SIZE	SZ_32K
 #define MAX_DESCRIPTORS (BAM_DESC_FIFO_SIZE / sizeof(struct bam_desc_hw) - 1)
 #define BAM_FIFO_SIZE	(SZ_32K - 8)
-#define IS_BUSY(chan)	(CIRC_SPACE(bchan->tail, bchan->head,\
-			 MAX_DESCRIPTORS + 1) == 0)
 
 struct bam_chan {
 	struct virt_dma_chan vc;
@@ -365,6 +354,8 @@ struct bam_chan {
 
 	/* configuration from device tree */
 	u32 id;
+
+	struct bam_async_desc *curr_txd;	/* current running dma */
 
 	/* runtime configuration */
 	struct dma_slave_config slave;
@@ -380,8 +371,6 @@ struct bam_chan {
 	unsigned int initialized;	/* is the channel hw initialized? */
 	unsigned int paused;		/* is the channel paused? */
 	unsigned int reconfigure;	/* new slave config? */
-	/* list of descriptors currently processed */
-	struct list_head desc_list;
 
 	struct list_head node;
 };
@@ -402,12 +391,10 @@ struct bam_device {
 
 	/* execution environment ID, from DT */
 	u32 ee;
-	u32 controlled_remotely;
-	u32 config_pipe_trust_reg;
+	bool controlled_remotely;
 
 	const struct reg_offset_data *layout;
 
-	struct clk *iface_clk;
 	struct clk *bamclk;
 	int irq;
 
@@ -458,7 +445,6 @@ static void bam_reset_channel(struct bam_chan *bchan)
 /**
  * bam_chan_init_hw - Initialize channel hardware
  * @bchan: bam channel
- * @dir: DMA transfer direction
  *
  * This function resets and initializes the BAM channel
  */
@@ -488,16 +474,6 @@ static void bam_chan_init_hw(struct bam_chan *bchan,
 	val = readl_relaxed(bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
 	val |= BIT(bchan->id);
 	writel_relaxed(val, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
-
-	/* BAM Trusted configurations: set the configuration of the
-	 * pipe interrupt to the EE configured in the dts
-	 */
-	if ((bdev->config_pipe_trust_reg == 1) && !bdev->controlled_remotely) {
-		val = readl_relaxed(bam_addr(bdev, bchan->id, BAM_P_TRUST_REG));
-		val &= PIPE_TRUST_REG_MASK;
-		val |= bdev->ee;
-		writel_relaxed(val, bam_addr(bdev, bchan->id, BAM_P_TRUST_REG));
-	}
 
 	/* don't allow cpu to reorder the channel enable done below */
 	wmb();
@@ -542,14 +518,6 @@ static int bam_alloc_chan(struct dma_chan *chan)
 	return 0;
 }
 
-static int bam_pm_runtime_get_sync(struct device *dev)
-{
-	if (pm_runtime_enabled(dev))
-		return pm_runtime_get_sync(dev);
-
-	return 0;
-}
-
 /**
  * bam_free_chan - Frees dma resources associated with specific channel
  * @chan: specified channel
@@ -565,13 +533,13 @@ static void bam_free_chan(struct dma_chan *chan)
 	unsigned long flags;
 	int ret;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return;
 
 	vchan_free_chan_resources(to_virt_chan(chan));
 
-	if (!list_empty(&bchan->desc_list)) {
+	if (bchan->curr_txd) {
 		dev_err(bchan->bdev->dev, "Cannot free busy channel\n");
 		goto err;
 	}
@@ -653,8 +621,8 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 		num_alloc += DIV_ROUND_UP(sg_dma_len(sg), BAM_FIFO_SIZE);
 
 	/* allocate enough room to accomodate the number of entries */
-	async_desc = kzalloc(struct_size(async_desc, desc, num_alloc),
-			     GFP_ATOMIC);
+	async_desc = kzalloc(sizeof(*async_desc) +
+			(num_alloc * sizeof(struct bam_desc_hw)), GFP_NOWAIT);
 
 	if (!async_desc)
 		goto err_out;
@@ -664,6 +632,8 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 
 	if (flags & DMA_PREP_INTERRUPT)
 		async_desc->flags |= DESC_FLAG_EOT;
+	else
+		async_desc->flags |= DESC_FLAG_INT;
 
 	async_desc->num_desc = num_alloc;
 	async_desc->curr_desc = async_desc->desc;
@@ -671,21 +641,11 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 
 	/* fill in temporary descriptors */
 	desc = async_desc->desc;
-	if (flags & DMA_PREP_CMD) {
-		if (flags & DMA_PREP_LOCK)
-			desc->flags |= cpu_to_le16(DESC_FLAG_LOCK);
-		if (flags & DMA_PREP_UNLOCK)
-			desc->flags |= cpu_to_le16(DESC_FLAG_UNLOCK);
-	}
-
 	for_each_sg(sgl, sg, sg_len, i) {
 		unsigned int remainder = sg_dma_len(sg);
 		unsigned int curr_offset = 0;
 
 		do {
-			if (flags & DMA_PREP_CMD)
-				desc->flags |= cpu_to_le16(DESC_FLAG_CMD);
-
 			desc->addr = cpu_to_le32(sg_dma_address(sg) +
 						 curr_offset);
 
@@ -698,7 +658,7 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 				remainder = 0;
 			}
 
-			async_desc->length += le16_to_cpu(desc->size);
+			async_desc->length += desc->size;
 			desc++;
 		} while (remainder > 0);
 	}
@@ -712,7 +672,7 @@ err_out:
 
 /**
  * bam_dma_terminate_all - terminate all transactions on a channel
- * @chan: bam dma channel
+ * @bchan: bam dma channel
  *
  * Dequeues and frees all transactions
  * No callbacks are done
@@ -721,7 +681,6 @@ err_out:
 static int bam_dma_terminate_all(struct dma_chan *chan)
 {
 	struct bam_chan *bchan = to_bam_chan(chan);
-	struct bam_async_desc *async_desc, *tmp;
 	unsigned long flag;
 	LIST_HEAD(head);
 
@@ -740,16 +699,10 @@ static int bam_dma_terminate_all(struct dma_chan *chan)
 	 * this first so that the BAM hardware doesn't cause memory corruption
 	 * by accessing freed resources.
 	 */
-	if (!list_empty(&bchan->desc_list)) {
-		async_desc = list_first_entry(&bchan->desc_list,
-					      struct bam_async_desc, desc_node);
-		bam_chan_init_hw(bchan, async_desc->dir);
-	}
-
-	list_for_each_entry_safe(async_desc, tmp,
-				 &bchan->desc_list, desc_node) {
-		list_add(&async_desc->vd.node, &bchan->vc.desc_issued);
-		list_del(&async_desc->desc_node);
+	if (bchan->curr_txd) {
+		bam_chan_init_hw(bchan, bchan->curr_txd->dir);
+		list_add(&bchan->curr_txd->vd.node, &bchan->vc.desc_issued);
+		bchan->curr_txd = NULL;
 	}
 
 	vchan_get_all_descriptors(&bchan->vc, &head);
@@ -772,7 +725,7 @@ static int bam_pause(struct dma_chan *chan)
 	unsigned long flag;
 	int ret;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return ret;
 
@@ -798,7 +751,7 @@ static int bam_resume(struct dma_chan *chan)
 	unsigned long flag;
 	int ret;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return ret;
 
@@ -821,9 +774,9 @@ static int bam_resume(struct dma_chan *chan)
  */
 static u32 process_channel_irqs(struct bam_device *bdev)
 {
-	u32 i, srcs, pipe_stts, offset, avail;
+	u32 i, srcs, pipe_stts;
 	unsigned long flags;
-	struct bam_async_desc *async_desc, *tmp;
+	struct bam_async_desc *async_desc;
 
 	srcs = readl_relaxed(bam_addr(bdev, 0, BAM_IRQ_SRCS_EE));
 
@@ -843,43 +796,27 @@ static u32 process_channel_irqs(struct bam_device *bdev)
 		writel_relaxed(pipe_stts, bam_addr(bdev, i, BAM_P_IRQ_CLR));
 
 		spin_lock_irqsave(&bchan->vc.lock, flags);
+		async_desc = bchan->curr_txd;
 
-		offset = readl_relaxed(bam_addr(bdev, i, BAM_P_SW_OFSTS)) &
-				       P_SW_OFSTS_MASK;
-		offset /= sizeof(struct bam_desc_hw);
-
-		/* Number of bytes available to read */
-		avail = CIRC_CNT(offset, bchan->head, MAX_DESCRIPTORS + 1);
-
-		if (offset < bchan->head)
-			avail--;
-
-		list_for_each_entry_safe(async_desc, tmp,
-					 &bchan->desc_list, desc_node) {
-			/* Not enough data to read */
-			if (avail < async_desc->xfer_len)
-				break;
+		if (async_desc) {
+			async_desc->num_desc -= async_desc->xfer_len;
+			async_desc->curr_desc += async_desc->xfer_len;
+			bchan->curr_txd = NULL;
 
 			/* manage FIFO */
 			bchan->head += async_desc->xfer_len;
 			bchan->head %= MAX_DESCRIPTORS;
 
-			async_desc->num_desc -= async_desc->xfer_len;
-			async_desc->curr_desc += async_desc->xfer_len;
-			avail -= async_desc->xfer_len;
-
 			/*
-			 * if complete, process cookie. Otherwise
+			 * if complete, process cookie.  Otherwise
 			 * push back to front of desc_issued so that
 			 * it gets restarted by the tasklet
 			 */
-			if (!async_desc->num_desc) {
+			if (!async_desc->num_desc)
 				vchan_cookie_complete(&async_desc->vd);
-			} else {
+			else
 				list_add(&async_desc->vd.node,
-					 &bchan->vc.desc_issued);
-			}
-			list_del(&async_desc->desc_node);
+					&bchan->vc.desc_issued);
 		}
 
 		spin_unlock_irqrestore(&bchan->vc.lock, flags);
@@ -907,7 +844,7 @@ static irqreturn_t bam_dma_irq(int irq, void *data)
 	if (srcs & P_IRQ)
 		tasklet_schedule(&bdev->task);
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return ret;
 
@@ -941,7 +878,6 @@ static enum dma_status bam_tx_status(struct dma_chan *chan, dma_cookie_t cookie,
 		struct dma_tx_state *txstate)
 {
 	struct bam_chan *bchan = to_bam_chan(chan);
-	struct bam_async_desc *async_desc;
 	struct virt_dma_desc *vd;
 	int ret;
 	size_t residue = 0;
@@ -957,18 +893,11 @@ static enum dma_status bam_tx_status(struct dma_chan *chan, dma_cookie_t cookie,
 
 	spin_lock_irqsave(&bchan->vc.lock, flags);
 	vd = vchan_find_desc(&bchan->vc, cookie);
-	if (vd) {
+	if (vd)
 		residue = container_of(vd, struct bam_async_desc, vd)->length;
-	} else {
-		list_for_each_entry(async_desc, &bchan->desc_list, desc_node) {
-			if (async_desc->vd.tx.cookie != cookie)
-				continue;
-
-			for (i = 0; i < async_desc->num_desc; i++)
-				residue += le16_to_cpu(
-						async_desc->curr_desc[i].size);
-		}
-	}
+	else if (bchan->curr_txd && bchan->curr_txd->vd.tx.cookie == cookie)
+		for (i = 0; i < bchan->curr_txd->num_desc; i++)
+			residue += bchan->curr_txd->curr_desc[i].size;
 
 	spin_unlock_irqrestore(&bchan->vc.lock, flags);
 
@@ -991,107 +920,81 @@ static void bam_apply_new_config(struct bam_chan *bchan,
 	struct bam_device *bdev = bchan->bdev;
 	u32 maxburst;
 
-	if (!bdev->controlled_remotely) {
-		if (dir == DMA_DEV_TO_MEM)
-			maxburst = bchan->slave.src_maxburst;
-		else
-			maxburst = bchan->slave.dst_maxburst;
+	if (dir == DMA_DEV_TO_MEM)
+		maxburst = bchan->slave.src_maxburst;
+	else
+		maxburst = bchan->slave.dst_maxburst;
 
-		writel_relaxed(maxburst,
-			       bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
-	}
+	writel_relaxed(maxburst, bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
 
 	bchan->reconfigure = 0;
 }
 
 /**
  * bam_start_dma - start next transaction
- * @bchan: bam dma channel
+ * @bchan - bam dma channel
  */
 static void bam_start_dma(struct bam_chan *bchan)
 {
 	struct virt_dma_desc *vd = vchan_next_desc(&bchan->vc);
 	struct bam_device *bdev = bchan->bdev;
-	struct bam_async_desc *async_desc = NULL;
+	struct bam_async_desc *async_desc;
 	struct bam_desc_hw *desc;
 	struct bam_desc_hw *fifo = PTR_ALIGN(bchan->fifo_virt,
 					sizeof(struct bam_desc_hw));
 	int ret;
-	unsigned int avail;
-	struct dmaengine_desc_callback cb;
 
 	lockdep_assert_held(&bchan->vc.lock);
 
 	if (!vd)
 		return;
 
-	ret = bam_pm_runtime_get_sync(bdev->dev);
+	list_del(&vd->node);
+
+	async_desc = container_of(vd, struct bam_async_desc, vd);
+	bchan->curr_txd = async_desc;
+
+	ret = pm_runtime_get_sync(bdev->dev);
 	if (ret < 0)
 		return;
 
-	while (vd && !IS_BUSY(bchan)) {
-		list_del(&vd->node);
+	/* on first use, initialize the channel hardware */
+	if (!bchan->initialized)
+		bam_chan_init_hw(bchan, async_desc->dir);
 
-		async_desc = container_of(vd, struct bam_async_desc, vd);
+	/* apply new slave config changes, if necessary */
+	if (bchan->reconfigure)
+		bam_apply_new_config(bchan, async_desc->dir);
 
-		/* on first use, initialize the channel hardware */
-		if (!bchan->initialized)
-			bam_chan_init_hw(bchan, async_desc->dir);
+	desc = bchan->curr_txd->curr_desc;
 
-		/* apply new slave config changes, if necessary */
-		if (bchan->reconfigure)
-			bam_apply_new_config(bchan, async_desc->dir);
+	if (async_desc->num_desc > MAX_DESCRIPTORS)
+		async_desc->xfer_len = MAX_DESCRIPTORS;
+	else
+		async_desc->xfer_len = async_desc->num_desc;
 
-		desc = async_desc->curr_desc;
-		avail = CIRC_SPACE(bchan->tail, bchan->head,
-				   MAX_DESCRIPTORS + 1);
+	/* set any special flags on the last descriptor */
+	if (async_desc->num_desc == async_desc->xfer_len)
+		desc[async_desc->xfer_len - 1].flags =
+					cpu_to_le16(async_desc->flags);
+	else
+		desc[async_desc->xfer_len - 1].flags |=
+					cpu_to_le16(DESC_FLAG_INT);
 
-		if (async_desc->num_desc > avail)
-			async_desc->xfer_len = avail;
-		else
-			async_desc->xfer_len = async_desc->num_desc;
+	if (bchan->tail + async_desc->xfer_len > MAX_DESCRIPTORS) {
+		u32 partial = MAX_DESCRIPTORS - bchan->tail;
 
-		/* set any special flags on the last descriptor */
-		if (async_desc->num_desc == async_desc->xfer_len)
-			desc[async_desc->xfer_len - 1].flags |=
-						cpu_to_le16(async_desc->flags);
-
-		vd = vchan_next_desc(&bchan->vc);
-
-		dmaengine_desc_get_callback(&async_desc->vd.tx, &cb);
-
-		/*
-		 * An interrupt is generated at this desc, if
-		 *  - FIFO is FULL.
-		 *  - No more descriptors to add.
-		 *  - If a callback completion was requested for this DESC,
-		 *     In this case, BAM will deliver the completion callback
-		 *     for this desc and continue processing the next desc.
-		 */
-		if (((avail <= async_desc->xfer_len) || !vd ||
-		     dmaengine_desc_callback_valid(&cb)) &&
-		    !(async_desc->flags & DESC_FLAG_EOT))
-			desc[async_desc->xfer_len - 1].flags |=
-				cpu_to_le16(DESC_FLAG_INT);
-
-		if (bchan->tail + async_desc->xfer_len > MAX_DESCRIPTORS) {
-			u32 partial = MAX_DESCRIPTORS - bchan->tail;
-
-			memcpy(&fifo[bchan->tail], desc,
-			       partial * sizeof(struct bam_desc_hw));
-			memcpy(fifo, &desc[partial],
-			       (async_desc->xfer_len - partial) *
+		memcpy(&fifo[bchan->tail], desc,
+				partial * sizeof(struct bam_desc_hw));
+		memcpy(fifo, &desc[partial], (async_desc->xfer_len - partial) *
 				sizeof(struct bam_desc_hw));
-		} else {
-			memcpy(&fifo[bchan->tail], desc,
-			       async_desc->xfer_len *
-			       sizeof(struct bam_desc_hw));
-		}
-
-		bchan->tail += async_desc->xfer_len;
-		bchan->tail %= MAX_DESCRIPTORS;
-		list_add_tail(&async_desc->desc_node, &bchan->desc_list);
+	} else {
+		memcpy(&fifo[bchan->tail], desc,
+			async_desc->xfer_len * sizeof(struct bam_desc_hw));
 	}
+
+	bchan->tail += async_desc->xfer_len;
+	bchan->tail %= MAX_DESCRIPTORS;
 
 	/* ensure descriptor writes and dma start not reordered */
 	wmb();
@@ -1120,7 +1023,7 @@ static void dma_tasklet(unsigned long data)
 		bchan = &bdev->channels[i];
 		spin_lock_irqsave(&bchan->vc.lock, flags);
 
-		if (!list_empty(&bchan->vc.desc_issued) && !IS_BUSY(bchan))
+		if (!list_empty(&bchan->vc.desc_issued) && !bchan->curr_txd)
 			bam_start_dma(bchan);
 		spin_unlock_irqrestore(&bchan->vc.lock, flags);
 	}
@@ -1141,7 +1044,7 @@ static void bam_issue_pending(struct dma_chan *chan)
 	spin_lock_irqsave(&bchan->vc.lock, flags);
 
 	/* if work pending and idle, start a transaction */
-	if (vchan_issue_pending(&bchan->vc) && !IS_BUSY(bchan))
+	if (vchan_issue_pending(&bchan->vc) && !bchan->curr_txd)
 		bam_start_dma(bchan);
 
 	spin_unlock_irqrestore(&bchan->vc.lock, flags);
@@ -1185,7 +1088,7 @@ static struct dma_chan *bam_dma_xlate(struct of_phandle_args *dma_spec,
  */
 static int bam_init(struct bam_device *bdev)
 {
-	u32 val, i, ee;
+	u32 val;
 
 	/* read revision and configuration information */
 	if (!bdev->num_ees) {
@@ -1234,27 +1137,6 @@ static int bam_init(struct bam_device *bdev)
 	/* unmask global bam interrupt */
 	writel_relaxed(BAM_IRQ_MSK, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
 
-	if (bdev->config_pipe_trust_reg == 2) {
-		ee = bdev->ee;
-		val = readl_relaxed(bam_addr(bdev, 0, BAM_TRUST_REG));
-		val |= BAM_TRUST_LOCK_EE_CTRL;
-		writel_relaxed(val, bam_addr(bdev, 0, BAM_TRUST_REG));
-
-		for (i = 2; i < 8; i+=2) {
-			val = readl_relaxed(bam_addr(bdev, i, BAM_P_TRUST_REG));
-			val &= PIPE_TRUST_REG_MASK;
-			val |= ee;
-			writel_relaxed(val,
-					bam_addr(bdev, i, BAM_P_TRUST_REG));
-
-			val = readl_relaxed(bam_addr(bdev, i+1, BAM_P_TRUST_REG));
-			val &= PIPE_TRUST_REG_MASK;
-			val |= ee;
-			writel_relaxed(val,
-					bam_addr(bdev, i+1, BAM_P_TRUST_REG));
-			++ee;
-		}
-	}
 	return 0;
 }
 
@@ -1266,7 +1148,6 @@ static void bam_channel_init(struct bam_device *bdev, struct bam_chan *bchan,
 
 	vchan_init(&bchan->vc, &bdev->common);
 	bchan->vc.desc_free = bam_dma_free_desc;
-	INIT_LIST_HEAD(&bchan->desc_list);
 }
 
 static const struct of_device_id bam_of_match[] = {
@@ -1314,11 +1195,8 @@ static int bam_dma_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	ret = of_property_read_u32(pdev->dev.of_node,
-				   "qcom,controlled-remotely",
-				   &bdev->controlled_remotely);
-	if (ret)
-		dev_err(bdev->dev, "qcom,controlled-remotely unspecified\n");
+	bdev->controlled_remotely = of_property_read_bool(pdev->dev.of_node,
+						"qcom,controlled-remotely");
 
 	if (bdev->controlled_remotely) {
 		ret = of_property_read_u32(pdev->dev.of_node, "num-channels",
@@ -1332,52 +1210,14 @@ static int bam_dma_probe(struct platform_device *pdev)
 			dev_err(bdev->dev, "num-ees unspecified in dt\n");
 	}
 
-	bdev->iface_clk = devm_clk_get_optional(bdev->dev, "iface_clk");
-	if (IS_ERR(bdev->iface_clk)) {
-		if (!bdev->controlled_remotely)
-			return PTR_ERR(bdev->iface_clk);
-
-		bdev->iface_clk = NULL;
-	}
-
-	ret = clk_prepare_enable(bdev->iface_clk);
-	if (ret) {
-		dev_err(bdev->dev, "failed to prepare/enable iface clock\n");
-		return ret;
-	}
-
-	ret = of_property_read_u32(pdev->dev.of_node,
-				   "qti,config-pipe-trust-reg",
-				   &bdev->config_pipe_trust_reg);
-
-#if defined(CONFIG_ARCH_IPQ9574)
-	if (bdev->config_pipe_trust_reg == 2 &&
-		!(avm_tz_supported_features() & AVM_TZ_FEAT_IPSEC_XPU_ENABLED)) {
-		bdev->config_pipe_trust_reg = 0;
-		bdev->controlled_remotely = 1;
-
-		/* Print configuration which was finally configured to make
-		 * directly visible if we configured correctly
-		 */
-		dev_info(bdev->dev,
-			 "Fallback to no IPSec HW Support\n");
-	}
-#endif /* CONFIG_ARCH_IPQ9574 */
-
-	bdev->bamclk = devm_clk_get_optional(bdev->dev, "bam_clk");
-	if (IS_ERR(bdev->bamclk)) {
-		if (!bdev->controlled_remotely) {
-			ret = PTR_ERR(bdev->bamclk);
-			goto err_disable_iface_clk;
-		}
-
-		bdev->bamclk = NULL;
-	}
+	bdev->bamclk = devm_clk_get(bdev->dev, "bam_clk");
+	if (IS_ERR(bdev->bamclk))
+		return PTR_ERR(bdev->bamclk);
 
 	ret = clk_prepare_enable(bdev->bamclk);
 	if (ret) {
 		dev_err(bdev->dev, "failed to prepare/enable clock\n");
-		goto err_disable_iface_clk;
+		return ret;
 	}
 
 	ret = bam_init(bdev);
@@ -1447,11 +1287,6 @@ static int bam_dma_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_unregister_dma;
 
-	if (bdev->controlled_remotely) {
-		pm_runtime_disable(&pdev->dev);
-		return 0;
-	}
-
 	pm_runtime_irq_safe(&pdev->dev);
 	pm_runtime_set_autosuspend_delay(&pdev->dev, BAM_DMA_AUTOSUSPEND_DELAY);
 	pm_runtime_use_autosuspend(&pdev->dev);
@@ -1470,8 +1305,6 @@ err_tasklet_kill:
 	tasklet_kill(&bdev->task);
 err_disable_clk:
 	clk_disable_unprepare(bdev->bamclk);
-err_disable_iface_clk:
-	clk_disable_unprepare(bdev->iface_clk);
 
 	return ret;
 }
@@ -1506,7 +1339,6 @@ static int bam_dma_remove(struct platform_device *pdev)
 	tasklet_kill(&bdev->task);
 
 	clk_disable_unprepare(bdev->bamclk);
-	clk_disable_unprepare(bdev->iface_clk);
 
 	return 0;
 }
@@ -1516,7 +1348,6 @@ static int __maybe_unused bam_dma_runtime_suspend(struct device *dev)
 	struct bam_device *bdev = dev_get_drvdata(dev);
 
 	clk_disable(bdev->bamclk);
-	clk_disable(bdev->iface_clk);
 
 	return 0;
 }
@@ -1526,15 +1357,8 @@ static int __maybe_unused bam_dma_runtime_resume(struct device *dev)
 	struct bam_device *bdev = dev_get_drvdata(dev);
 	int ret;
 
-	ret = clk_enable(bdev->iface_clk);
-	if (ret < 0) {
-		dev_err(dev, "iface clk_enable failed: %d\n", ret);
-		return ret;
-	}
-
 	ret = clk_enable(bdev->bamclk);
 	if (ret < 0) {
-		clk_disable(bdev->iface_clk);
 		dev_err(dev, "clk_enable failed: %d\n", ret);
 		return ret;
 	}
@@ -1546,11 +1370,9 @@ static int __maybe_unused bam_dma_suspend(struct device *dev)
 {
 	struct bam_device *bdev = dev_get_drvdata(dev);
 
-	if (!bdev->controlled_remotely)
-		pm_runtime_force_suspend(dev);
+	pm_runtime_force_suspend(dev);
 
 	clk_unprepare(bdev->bamclk);
-	clk_unprepare(bdev->iface_clk);
 
 	return 0;
 }
@@ -1560,18 +1382,11 @@ static int __maybe_unused bam_dma_resume(struct device *dev)
 	struct bam_device *bdev = dev_get_drvdata(dev);
 	int ret;
 
-	ret = clk_prepare(bdev->iface_clk);
+	ret = clk_prepare(bdev->bamclk);
 	if (ret)
 		return ret;
 
-	ret = clk_prepare(bdev->bamclk);
-	if (ret) {
-		clk_unprepare(bdev->iface_clk);
-		return ret;
-	}
-
-	if (!bdev->controlled_remotely)
-		pm_runtime_force_resume(dev);
+	pm_runtime_force_resume(dev);
 
 	return 0;
 }

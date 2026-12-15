@@ -1,27 +1,31 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2009 Felix Fietkau <nbd@nbd.name>
  * Copyright (C) 2011-2012 Gabor Juhos <juhosg@openwrt.org>
- * Copyright (c) 2015, 2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015, The Linux Foundation. All rights reserved.
  * Copyright (c) 2016 John Crispin <john@phrozen.org>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/module.h>
 #include <linux/phy.h>
 #include <linux/netdevice.h>
 #include <net/dsa.h>
+#include <net/switchdev.h>
 #include <linux/of_net.h>
 #include <linux/of_platform.h>
 #include <linux/if_bridge.h>
 #include <linux/mdio.h>
-#include <linux/gpio/consumer.h>
 #include <linux/etherdevice.h>
 
 #include "qca8k.h"
-
-bool tx_hdr_offload = false;
-module_param(tx_hdr_offload, bool, S_IRUGO);
-MODULE_PARM_DESC(tx_hdr_offload, "Offload ath hdr process in Tx direction");
 
 #define MIB_DESC(_s, _o, _n)	\
 	{			\
@@ -78,21 +82,6 @@ static const struct qca8k_mib_desc ar8327_mib[] = {
  */
 static u16 qca8k_current_page = 0xffff;
 
-static u32
-qca8k_port_to_phy(int port)
-{
-	/* From Andrew Lunn:
-	 * Port 0 has no internal phy.
-	 * Port 1 has an internal PHY at MDIO address 0.
-	 * Port 2 has an internal PHY at MDIO address 1.
-	 * ...
-	 * Port 5 has an internal PHY at MDIO address 4.
-	 * Port 6 has no internal PHY.
-	 */
-
-	return port - 1;
-}
-
 static void
 qca8k_split_addr(u32 regaddr, u16 *r1, u16 *r2, u16 *page)
 {
@@ -104,22 +93,6 @@ qca8k_split_addr(u32 regaddr, u16 *r1, u16 *r2, u16 *page)
 
 	regaddr >>= 3;
 	*page = regaddr & 0x3ff;
-}
-
-static void
-mht_split_addr(uint32_t regaddr, uint16_t *r1, uint16_t *r2, uint16_t *page,
-		uint16_t *switch_phy_id)
-{
-	*r1 = regaddr & 0x1c;
-
-	regaddr >>= 5;
-	*r2 = regaddr & 0x7;
-
-	regaddr >>= 3;
-	*page = regaddr & 0xffff;
-
-	regaddr >>= 16;
-	*switch_phy_id = regaddr & 0xff;
 }
 
 static u32
@@ -161,36 +134,6 @@ qca8k_mii_write32(struct mii_bus *bus, int phy_id, u32 regnum, u32 val)
 				    "failed to write qca8k 32bit register\n");
 }
 
-static u16
-qca8k_phy_external_mdio_read(struct qca8k_priv *priv, int port, int regnum)
-{
-	u16 phy, val;
-
-	phy = qca8k_port_to_phy(port) % PHY_MAX_ADDR;
-
-	mutex_lock_nested(&priv->bus->mdio_lock, MDIO_MUTEX_NESTED);
-
-	val = priv->bus->read(priv->bus, phy, regnum);
-
-	mutex_unlock(&priv->bus->mdio_lock);
-
-	return val;
-}
-
-static void
-qca8k_phy_external_mdio_write(struct qca8k_priv *priv, int port, int regnum, u16 data)
-{
-	u16 phy, val;
-
-	phy = qca8k_port_to_phy(port) % PHY_MAX_ADDR;
-
-	mutex_lock_nested(&priv->bus->mdio_lock, MDIO_MUTEX_NESTED);
-
-	val = priv->bus->write(priv->bus, phy, regnum, data);
-
-	mutex_unlock(&priv->bus->mdio_lock);
-}
-
 static void
 qca8k_set_page(struct mii_bus *bus, u16 page)
 {
@@ -209,30 +152,12 @@ qca8k_read(struct qca8k_priv *priv, u32 reg)
 	u16 r1, r2, page;
 	u32 val;
 
-	if (priv->chip_id == QCA8K_ID_QCA8386) {
-		u16 switch_phy_id, lo, hi;
-		struct mii_bus *bus = priv->bus;
-		mht_split_addr(reg, &r1, &r2, &page, &switch_phy_id);
-
-		mutex_lock_nested(&bus->mdio_lock, MDIO_MUTEX_NESTED);
-		bus->write(bus, 0x18 | (switch_phy_id >> 5), switch_phy_id & 0x1f, page);
-		udelay(100);
-		lo = bus->read(bus, 0x10 | r2, r1);
-		hi = bus->read(bus, 0x10 | r2, r1 + 2);
-		mutex_unlock(&bus->mdio_lock);
-
-		return (hi << 16) | lo;
-	}
-
 	qca8k_split_addr(reg, &r1, &r2, &page);
 
 	mutex_lock_nested(&priv->bus->mdio_lock, MDIO_MUTEX_NESTED);
 
-	/* mdio access seq */
-	priv->bus->write(priv->bus, 0x18, 0, page);
-	udelay(100);
+	qca8k_set_page(priv->bus, page);
 	val = qca8k_mii_read32(priv->bus, 0x10 | r2, r1);
-	priv->bus->write(priv->bus, 0x18, 0, HIGH_ADDR_DFLT);
 
 	mutex_unlock(&priv->bus->mdio_lock);
 
@@ -244,32 +169,12 @@ qca8k_write(struct qca8k_priv *priv, u32 reg, u32 val)
 {
 	u16 r1, r2, page;
 
-	if (priv->chip_id == QCA8K_ID_QCA8386) {
-		u16 switch_phy_id, lo, hi;
-		struct mii_bus *bus = priv->bus;
-		mht_split_addr(reg, &r1, &r2, &page, &switch_phy_id);
-		lo = val & 0xffff;
-		hi = (u16) (val >> 16);
-
-		mutex_lock_nested(&bus->mdio_lock, MDIO_MUTEX_NESTED);
-		bus->write(bus, 0x18 | (switch_phy_id >> 5), switch_phy_id & 0x1f, page);
-		udelay(100);
-		bus->write(bus, 0x10 | r2, r1, lo);
-		bus->write(bus, 0x10 | r2, r1 + 2, hi);
-		mutex_unlock(&bus->mdio_lock);
-
-		return;
-	}
-
 	qca8k_split_addr(reg, &r1, &r2, &page);
 
 	mutex_lock_nested(&priv->bus->mdio_lock, MDIO_MUTEX_NESTED);
 
-	/* mdio access seq */
-	priv->bus->write(priv->bus, 0x18, 0, page);
-	udelay(100);
+	qca8k_set_page(priv->bus, page);
 	qca8k_mii_write32(priv->bus, 0x10 | r2, r1, val);
-	priv->bus->write(priv->bus, 0x18, 0, HIGH_ADDR_DFLT);
 
 	mutex_unlock(&priv->bus->mdio_lock);
 }
@@ -280,45 +185,15 @@ qca8k_rmw(struct qca8k_priv *priv, u32 reg, u32 mask, u32 val)
 	u16 r1, r2, page;
 	u32 ret;
 
-	if (priv->chip_id == QCA8K_ID_QCA8386) {
-		u16 switch_phy_id, lo, hi;
-		struct mii_bus *bus = priv->bus;
-		mht_split_addr(reg, &r1, &r2, &page, &switch_phy_id);
-
-		mutex_lock_nested(&bus->mdio_lock, MDIO_MUTEX_NESTED);
-		bus->write(bus, 0x18 | (switch_phy_id >> 5), switch_phy_id & 0x1f, page);
-		udelay(100);
-		lo = bus->read(bus, 0x10 | r2, r1);
-		hi = bus->read(bus, 0x10 | r2, r1 + 2);
-		ret = (hi << 16) | lo;
-
-		ret &= ~mask;
-		ret |= val;
-
-		lo = ret & 0xffff;
-		hi = (u16) (ret >> 16);
-
-		bus->write(bus, 0x18 | (switch_phy_id >> 5), switch_phy_id & 0x1f, page);
-		udelay(100);
-		bus->write(bus, 0x10 | r2, r1, lo);
-		bus->write(bus, 0x10 | r2, r1 + 2, hi);
-		mutex_unlock(&bus->mdio_lock);
-
-		return 0;
-	}
-
 	qca8k_split_addr(reg, &r1, &r2, &page);
 
 	mutex_lock_nested(&priv->bus->mdio_lock, MDIO_MUTEX_NESTED);
 
-	/* mdio access seq */
-	priv->bus->write(priv->bus, 0x18, 0, page);
-	udelay(100);
+	qca8k_set_page(priv->bus, page);
 	ret = qca8k_mii_read32(priv->bus, 0x10 | r2, r1);
 	ret &= ~mask;
 	ret |= val;
 	qca8k_mii_write32(priv->bus, 0x10 | r2, r1, ret);
-	priv->bus->write(priv->bus, 0x18, 0, HIGH_ADDR_DFLT);
 
 	mutex_unlock(&priv->bus->mdio_lock);
 
@@ -376,7 +251,7 @@ static const struct regmap_range qca8k_readable_ranges[] = {
 
 };
 
-static const struct regmap_access_table qca8k_readable_table = {
+static struct regmap_access_table qca8k_readable_table = {
 	.yes_ranges = qca8k_readable_ranges,
 	.n_yes_ranges = ARRAY_SIZE(qca8k_readable_ranges),
 };
@@ -554,7 +429,7 @@ qca8k_mib_init(struct qca8k_priv *priv)
 static int
 qca8k_set_pad_ctrl(struct qca8k_priv *priv, int port, int mode)
 {
-	u32 reg, val;
+	u32 reg;
 
 	switch (port) {
 	case 0:
@@ -573,9 +448,17 @@ qca8k_set_pad_ctrl(struct qca8k_priv *priv, int port, int mode)
 	 */
 	switch (mode) {
 	case PHY_INTERFACE_MODE_RGMII:
-		/* RGMII mode means no delay so don't enable the delay */
-		val = QCA8K_PORT_PAD_RGMII_EN;
-		qca8k_write(priv, reg, val);
+		qca8k_write(priv, reg,
+			    QCA8K_PORT_PAD_RGMII_EN |
+			    QCA8K_PORT_PAD_RGMII_TX_DELAY(3) |
+			    QCA8K_PORT_PAD_RGMII_RX_DELAY(3));
+
+		/* According to the datasheet, RGMII delay is enabled through
+		 * PORT5_PAD_CTRL for all ports, rather than individual port
+		 * registers
+		 */
+		qca8k_write(priv, QCA8K_REG_PORT5_PAD_CTRL,
+			    QCA8K_PORT_PAD_RGMII_RX_DELAY_EN);
 		break;
 	case PHY_INTERFACE_MODE_RGMII_ID:
 		/* RGMII_ID needs internal delay. This is enabled through
@@ -606,7 +489,7 @@ qca8k_port_set_status(struct qca8k_priv *priv, int port, int enable)
 	u32 mask = QCA8K_PORT_STATUS_TXMAC | QCA8K_PORT_STATUS_RXMAC;
 
 	/* Port 0 and 6 have no internal PHY */
-	if (port > 0 && port < 6)
+	if ((port > 0) && (port < 6))
 		mask |= QCA8K_PORT_STATUS_LINK_AUTO;
 
 	if (enable)
@@ -616,171 +499,19 @@ qca8k_port_set_status(struct qca8k_priv *priv, int port, int enable)
 }
 
 static int
-qca8k_mdio_write(struct qca8k_priv *priv, int port, u32 regnum, u16 data)
-{
-	u32 phy, val;
-
-	if (regnum >= QCA8K_MDIO_MASTER_MAX_REG)
-		return -EINVAL;
-
-	/* callee is responsible for not passing bad ports,
-	 * but we still would like to make spills impossible.
-	 */
-	phy = qca8k_port_to_phy(port) % PHY_MAX_ADDR;
-	val = QCA8K_MDIO_MASTER_BUSY | QCA8K_MDIO_MASTER_EN |
-	      QCA8K_MDIO_MASTER_WRITE | QCA8K_MDIO_MASTER_PHY_ADDR(phy) |
-	      QCA8K_MDIO_MASTER_REG_ADDR(regnum) |
-	      QCA8K_MDIO_MASTER_DATA(data);
-
-	qca8k_write(priv, QCA8K_MDIO_MASTER_CTRL, val);
-
-	return qca8k_busy_wait(priv, QCA8K_MDIO_MASTER_CTRL,
-		QCA8K_MDIO_MASTER_BUSY);
-}
-
-static int
-qca8k_mdio_read(struct qca8k_priv *priv, int port, u32 regnum)
-{
-	u32 phy, val;
-
-	if (regnum >= QCA8K_MDIO_MASTER_MAX_REG)
-		return -EINVAL;
-
-	/* callee is responsible for not passing bad ports,
-	 * but we still would like to make spills impossible.
-	 */
-	phy = qca8k_port_to_phy(port) % PHY_MAX_ADDR;
-	val = QCA8K_MDIO_MASTER_BUSY | QCA8K_MDIO_MASTER_EN |
-	      QCA8K_MDIO_MASTER_READ | QCA8K_MDIO_MASTER_PHY_ADDR(phy) |
-	      QCA8K_MDIO_MASTER_REG_ADDR(regnum);
-
-	qca8k_write(priv, QCA8K_MDIO_MASTER_CTRL, val);
-
-	if (qca8k_busy_wait(priv, QCA8K_MDIO_MASTER_CTRL,
-			    QCA8K_MDIO_MASTER_BUSY))
-		return -ETIMEDOUT;
-
-	val = (qca8k_read(priv, QCA8K_MDIO_MASTER_CTRL) &
-		QCA8K_MDIO_MASTER_DATA_MASK);
-
-	return val;
-}
-
-static int
-qca8k_phy_write(struct dsa_switch *ds, int port, int regnum, u16 data)
-{
-	struct qca8k_priv *priv = ds->priv;
-
-	return qca8k_mdio_write(priv, port, regnum, data);
-}
-
-static int
-qca8k_phy_read(struct dsa_switch *ds, int port, int regnum)
-{
-	struct qca8k_priv *priv = ds->priv;
-	int ret;
-
-	ret = qca8k_mdio_read(priv, port, regnum);
-
-	if (ret < 0)
-		return 0xffff;
-
-	return ret;
-}
-
-static int
-qca8k_setup_mdio_bus(struct qca8k_priv *priv)
-{
-	u32 internal_mdio_mask = 0, external_mdio_mask = 0, reg;
-	struct device_node *ports, *port;
-	int err;
-
-	ports = of_get_child_by_name(priv->dev->of_node, "ports");
-	if (!ports)
-		return -EINVAL;
-
-	for_each_available_child_of_node(ports, port) {
-		err = of_property_read_u32(port, "reg", &reg);
-		if (err) {
-			of_node_put(port);
-			of_node_put(ports);
-			return err;
-		}
-
-		if (!dsa_is_user_port(priv->ds, reg))
-			continue;
-
-		if (of_property_read_bool(port, "phy-handle"))
-			external_mdio_mask |= BIT(reg);
-		else
-			internal_mdio_mask |= BIT(reg);
-	}
-
-	of_node_put(ports);
-	if (!external_mdio_mask && !internal_mdio_mask) {
-		dev_err(priv->dev, "no PHYs are defined.\n");
-		return -EINVAL;
-	}
-
-	/* The QCA8K_MDIO_MASTER_EN Bit, which grants access to PHYs through
-	 * the MDIO_MASTER register also _disconnects_ the external MDC
-	 * passthrough to the internal PHYs. It's not possible to use both
-	 * configurations at the same time!
-	 *
-	 * Because this came up during the review process:
-	 * If the external mdio-bus driver is capable magically disabling
-	 * the QCA8K_MDIO_MASTER_EN and mutex/spin-locking out the qca8k's
-	 * accessors for the time being, it would be possible to pull this
-	 * off.
-	 */
-	if (!!external_mdio_mask && !!internal_mdio_mask) {
-		dev_err(priv->dev, "either internal or external mdio bus configuration is supported.\n");
-		return -EINVAL;
-	}
-
-	if (external_mdio_mask) {
-		/* Make sure to disable the internal mdio bus in cases
-		 * a dt-overlay and driver reload changed the configuration
-		 */
-
-		qca8k_reg_clear(priv, QCA8K_MDIO_MASTER_CTRL,
-				QCA8K_MDIO_MASTER_EN);
-		return 0;
-	}
-
-	priv->ops.phy_read = qca8k_phy_read;
-	priv->ops.phy_write = qca8k_phy_write;
-	return 0;
-}
-
-static int qca8k_find_cpu_port(struct dsa_switch *ds)
-{
-	struct qca8k_priv *priv = ds->priv;
-
-	/* Find the connected cpu port. Valid port are 0 or 6 */
-	if (dsa_is_cpu_port(ds, 0))
-		return 0;
-
-	dev_dbg(priv->dev, "port 0 is not the CPU port. Checking port 6");
-
-	if (dsa_is_cpu_port(ds, 6))
-		return 6;
-
-	return -EINVAL;
-}
-
-static int
 qca8k_setup(struct dsa_switch *ds)
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 	int ret, i, phy_mode = -1;
 	u32 mask;
 
-	priv->cpu_port = qca8k_find_cpu_port(ds);
-	if (priv->cpu_port < 0) {
-		dev_err(priv->dev, "No cpu port configured in both cpu port0 and port6");
-		return priv->cpu_port;
+	/* Make sure that port 0 is the cpu port */
+	if (!dsa_is_cpu_port(ds, 0)) {
+		pr_err("port 0 is not the CPU port\n");
+		return -EINVAL;
 	}
+
+	mutex_init(&priv->reg_mutex);
 
 	/* Start by setting up the register mapping */
 	priv->regmap = devm_regmap_init(ds->dev, NULL, priv,
@@ -788,34 +519,30 @@ qca8k_setup(struct dsa_switch *ds)
 	if (IS_ERR(priv->regmap))
 		pr_warn("regmap initialization failed");
 
-	ret = qca8k_setup_mdio_bus(priv);
-	if (ret)
-		return ret;
-
 	/* Initialize CPU port pad mode (xMII type, delays...) */
-	phy_mode = of_get_phy_mode(ds->ports[priv->cpu_port].dn);
+	phy_mode = of_get_phy_mode(ds->ports[ds->dst->cpu_port].dn);
 	if (phy_mode < 0) {
 		pr_err("Can't find phy-mode for master device\n");
 		return phy_mode;
 	}
-	ret = qca8k_set_pad_ctrl(priv, priv->cpu_port, phy_mode);
+	ret = qca8k_set_pad_ctrl(priv, QCA8K_CPU_PORT, phy_mode);
 	if (ret < 0)
 		return ret;
 
 	/* Enable CPU Port, force it to maximum bandwidth and full-duplex */
 	mask = QCA8K_PORT_STATUS_SPEED_1000 | QCA8K_PORT_STATUS_TXFLOW |
 	       QCA8K_PORT_STATUS_RXFLOW | QCA8K_PORT_STATUS_DUPLEX;
-	qca8k_write(priv, QCA8K_REG_PORT_STATUS(priv->cpu_port), mask);
+	qca8k_write(priv, QCA8K_REG_PORT_STATUS(QCA8K_CPU_PORT), mask);
 	qca8k_reg_set(priv, QCA8K_REG_GLOBAL_FW_CTRL0,
 		      QCA8K_GLOBAL_FW_CTRL0_CPU_PORT_EN);
-	qca8k_port_set_status(priv, priv->cpu_port, 1);
-	priv->port_sts[priv->cpu_port].enabled = 1;
+	qca8k_port_set_status(priv, QCA8K_CPU_PORT, 1);
+	priv->port_sts[QCA8K_CPU_PORT].enabled = 1;
 
 	/* Enable MIB counters */
 	qca8k_mib_init(priv);
 
 	/* Enable QCA header mode on the cpu port */
-	qca8k_write(priv, QCA8K_REG_PORT_HDR_CTRL(priv->cpu_port),
+	qca8k_write(priv, QCA8K_REG_PORT_HDR_CTRL(QCA8K_CPU_PORT),
 		    QCA8K_PORT_HDR_CTRL_ALL << QCA8K_PORT_HDR_CTRL_TX_S |
 		    QCA8K_PORT_HDR_CTRL_ALL << QCA8K_PORT_HDR_CTRL_RX_S);
 
@@ -826,33 +553,34 @@ qca8k_setup(struct dsa_switch *ds)
 
 	/* Disable MAC by default on all user ports */
 	for (i = 1; i < QCA8K_NUM_PORTS; i++)
-		if (dsa_is_user_port(ds, i))
+		if (ds->enabled_port_mask & BIT(i))
 			qca8k_port_set_status(priv, i, 0);
 
-	/* unknown frames to CPU and all switch ports(merged with portvlan member) */
+	/* Forward all unknown frames to CPU port for Linux processing */
 	qca8k_write(priv, QCA8K_REG_GLOBAL_FW_CTRL1,
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_IGMP_DP_S |
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_BC_DP_S |
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_MC_DP_S |
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_UC_DP_S);
+		    BIT(0) << QCA8K_GLOBAL_FW_CTRL1_IGMP_DP_S |
+		    BIT(0) << QCA8K_GLOBAL_FW_CTRL1_BC_DP_S |
+		    BIT(0) << QCA8K_GLOBAL_FW_CTRL1_MC_DP_S |
+		    BIT(0) << QCA8K_GLOBAL_FW_CTRL1_UC_DP_S);
 
 	/* Setup connection between CPU port & user ports */
-	for (i = 0; i < QCA8K_NUM_PORTS; i++) {
+	for (i = 0; i < DSA_MAX_PORTS; i++) {
 		/* CPU port gets connected to all user ports of the switch */
 		if (dsa_is_cpu_port(ds, i)) {
-			qca8k_rmw(priv, QCA8K_PORT_LOOKUP_CTRL(priv->cpu_port),
-				  QCA8K_PORT_LOOKUP_MEMBER, dsa_user_ports(ds));
+			qca8k_rmw(priv, QCA8K_PORT_LOOKUP_CTRL(QCA8K_CPU_PORT),
+				  QCA8K_PORT_LOOKUP_MEMBER,
+				  ds->enabled_port_mask);
 		}
 
 		/* Invividual user ports get connected to CPU port only */
-		if (dsa_is_user_port(ds, i)) {
+		if (ds->enabled_port_mask & BIT(i)) {
 			int shift = 16 * (i % 2);
 
 			qca8k_rmw(priv, QCA8K_PORT_LOOKUP_CTRL(i),
 				  QCA8K_PORT_LOOKUP_MEMBER,
-				  BIT(priv->cpu_port));
+				  BIT(QCA8K_CPU_PORT));
 
-			/* enable ARP Auto-learning by default */
+			/* Enable ARP Auto-learning by default */
 			qca8k_reg_set(priv, QCA8K_PORT_LOOKUP_CTRL(i),
 				      QCA8K_PORT_LOOKUP_LEARN);
 
@@ -860,126 +588,17 @@ qca8k_setup(struct dsa_switch *ds)
 			 * default egress vid
 			 */
 			qca8k_rmw(priv, QCA8K_EGRESS_VLAN(i),
-				  0xffff << shift, QCA8K_PORT_VID_DEF << shift);
+				  0xffff << shift, 1 << shift);
 			qca8k_write(priv, QCA8K_REG_PORT_VLAN_CTRL0(i),
-				    QCA8K_PORT_VLAN_CVID(QCA8K_PORT_VID_DEF) |
-				    QCA8K_PORT_VLAN_SVID(QCA8K_PORT_VID_DEF));
+				    QCA8K_PORT_VLAN_CVID(1) |
+				    QCA8K_PORT_VLAN_SVID(1));
 		}
-
-		/* For port based vlans to work we need to set the
-		 * default egress vlan mode as untouched
-		 */
-		qca8k_rmw(priv, QCA8K_REG_PORT_VLAN_CTRL1(i),
-			QCA8K_PORT_VLAN_EGMODE_MASK, QCA8K_PORT_VLAN_EGMODE(0x3));
-		qca8k_rmw(priv, QCA8K_ROUTE_EGRESS_VLAN,
-			QCA8K_ROUTE_EGRESS_VLAN_MASK(i),
-			QCA8K_ROUTE_EGRESS_VLAN_VAL(i, 0x3));
-	}
-
-	if (priv->chip_id == QCA8K_ID_QCA8386) {
-		/* using 4 bytes ath header */
-		qca8k_write(priv, QCA8K_HEADER_CTL,
-			QCA8K_HEADER_LENGTH_SEL_VAL(1) | QCA8K_HEADER_TYPE_VAL_VAL(QCA_HDR_TYPE_VALUE));
-
-		/* recover mht rx mode */
-		qca8k_rmw(priv, QCA8K_REG_PORT_HDR_CTRL(priv->cpu_port), QCA8K_PORT_HDR_CTRL_RX_MASK,
-			QCA8K_PORT_HDR_CTRL_MGMT << QCA8K_PORT_HDR_CTRL_RX_S);
-
-		/* tx_hdr_offload control for MHT holb */
-		if (tx_hdr_offload)
-			qca8k_reg_clear(priv, QCA8K_PORT_LOOKUP_CTRL(priv->cpu_port),
-				      QCA8K_PORT_LOOKUP_LEARN);
-
-		ds->tx_hdr_offload = tx_hdr_offload;
 	}
 
 	/* Flush the FDB table */
 	qca8k_fdb_flush(priv);
 
 	return 0;
-}
-
-static void
-qca8k_teardown(struct dsa_switch *ds)
-{
-	struct qca8k_priv *priv = ds->priv;
-	int i = 0;
-
-	for (i = 0; i < QCA8K_NUM_PORTS; i++) {
-		/* resume stp status */
-		qca8k_rmw(priv, QCA8K_PORT_LOOKUP_CTRL(i),
-	  		QCA8K_PORT_LOOKUP_STATE_MASK, QCA8K_PORT_LOOKUP_STATE_FORWARD);
-
-		/* resume port status */
-		qca8k_port_set_status(priv, i, 1);
-
-		if (dsa_is_cpu_port(ds, i)) {
-			/* resume cpu port flowctrl */
-			qca8k_rmw(priv, QCA8K_REG_PORT_STATUS(priv->cpu_port),
-				QCA8K_PORT_STATUS_TXFLOW, 0);
-			qca8k_rmw(priv, QCA8K_REG_PORT_STATUS(priv->cpu_port),
-				QCA8K_PORT_STATUS_RXFLOW, 0);
-
-			/* resume cpu portvlan member */
-			qca8k_rmw(priv, QCA8K_PORT_LOOKUP_CTRL(i),
-				  QCA8K_PORT_LOOKUP_MEMBER, dsa_user_ports(ds));
-		}
-
-		if (dsa_is_user_port(ds, i)) {
-			int shift, port_mask = 0;
-			u16 reg = 0;
-
-			/* resume slave portvlan member */
-			port_mask = dsa_user_ports(ds);
-			port_mask &= ~BIT(i);
-			port_mask |= BIT(priv->cpu_port);
-			qca8k_rmw(priv, QCA8K_PORT_LOOKUP_CTRL(i),
-				  QCA8K_PORT_LOOKUP_MEMBER, port_mask);
-
-			/* enable ARP Auto-learning */
-			qca8k_reg_set(priv, QCA8K_PORT_LOOKUP_CTRL(i),
-				      QCA8K_PORT_LOOKUP_LEARN);
-
-			/* resume slave portvlan default vid */
-			shift = 16 * (i % 2);
-			qca8k_rmw(priv, QCA8K_EGRESS_VLAN(i),
-				  0xffff << shift, 0 << shift);
-			qca8k_write(priv, QCA8K_REG_PORT_VLAN_CTRL0(i),
-				    QCA8K_PORT_VLAN_CVID(0) |
-				    QCA8K_PORT_VLAN_SVID(0));
-
-			/* resume phy status by external mdio */
-			reg = qca8k_phy_external_mdio_read(priv, i, MII_BMCR);
-			reg &= ~BMCR_PDOWN;
-			qca8k_phy_external_mdio_write(priv, i, MII_BMCR, reg);
-		}
-	}
-
-	/* dsiable QCA header mode on the cpu port */
-	qca8k_write(priv, QCA8K_REG_PORT_HDR_CTRL(priv->cpu_port),
-		    QCA8K_PORT_HDR_CTRL_NONE << QCA8K_PORT_HDR_CTRL_TX_S |
-		    QCA8K_PORT_HDR_CTRL_NONE << QCA8K_PORT_HDR_CTRL_RX_S);
-
-	/* Recover unknown frames forwarding config */
-	qca8k_write(priv, QCA8K_REG_GLOBAL_FW_CTRL1,
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_IGMP_DP_S |
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_BC_DP_S |
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_MC_DP_S |
-		    (BIT(priv->cpu_port) | dsa_user_ports(ds)) << QCA8K_GLOBAL_FW_CTRL1_UC_DP_S);
-
-	if (priv->chip_id == QCA8K_ID_QCA8386) {
-		/* recover mht rx mode */
-		qca8k_rmw(priv, QCA8K_REG_PORT_HDR_CTRL(priv->cpu_port), QCA8K_PORT_HDR_CTRL_RX_MASK,
-			QCA8K_PORT_HDR_CTRL_MGMT << QCA8K_PORT_HDR_CTRL_RX_S);
-
-		/* tx_hdr_offload control for MHT holb */
-		if (tx_hdr_offload)
-			qca8k_reg_set(priv, QCA8K_PORT_LOOKUP_CTRL(priv->cpu_port),
-					  QCA8K_PORT_LOOKUP_LEARN);
-	}
-
-	/* Flush the FDB table */
-	qca8k_fdb_flush(priv);
 }
 
 static void
@@ -1024,12 +643,9 @@ qca8k_adjust_link(struct dsa_switch *ds, int port, struct phy_device *phy)
 }
 
 static void
-qca8k_get_strings(struct dsa_switch *ds, int port, u32 stringset, uint8_t *data)
+qca8k_get_strings(struct dsa_switch *ds, int port, uint8_t *data)
 {
 	int i;
-
-	if (stringset != ETH_SS_STATS)
-		return;
 
 	for (i = 0; i < ARRAY_SIZE(ar8327_mib); i++)
 		strncpy(data + i * ETH_GSTRING_LEN, ar8327_mib[i].name,
@@ -1058,16 +674,13 @@ qca8k_get_ethtool_stats(struct dsa_switch *ds, int port,
 }
 
 static int
-qca8k_get_sset_count(struct dsa_switch *ds, int port, int sset)
+qca8k_get_sset_count(struct dsa_switch *ds)
 {
-	if (sset != ETH_SS_STATS)
-		return 0;
-
 	return ARRAY_SIZE(ar8327_mib);
 }
 
-static int
-qca8k_set_mac_eee(struct dsa_switch *ds, int port, struct ethtool_eee *eee)
+static void
+qca8k_eee_enable_set(struct dsa_switch *ds, int port, bool enable)
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 	u32 lpi_en = QCA8K_REG_EEE_CTRL_LPI_EN(port);
@@ -1075,21 +688,73 @@ qca8k_set_mac_eee(struct dsa_switch *ds, int port, struct ethtool_eee *eee)
 
 	mutex_lock(&priv->reg_mutex);
 	reg = qca8k_read(priv, QCA8K_REG_EEE_CTRL);
-	if (eee->eee_enabled)
+	if (enable)
 		reg |= lpi_en;
 	else
 		reg &= ~lpi_en;
 	qca8k_write(priv, QCA8K_REG_EEE_CTRL, reg);
 	mutex_unlock(&priv->reg_mutex);
+}
+
+static int
+qca8k_eee_init(struct dsa_switch *ds, int port,
+	       struct phy_device *phy)
+{
+	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
+	struct ethtool_eee *p = &priv->port_sts[port].eee;
+	int ret;
+
+	p->supported = (SUPPORTED_1000baseT_Full | SUPPORTED_100baseT_Full);
+
+	ret = phy_init_eee(phy, 0);
+	if (ret)
+		return ret;
+
+	qca8k_eee_enable_set(ds, port, true);
 
 	return 0;
 }
 
 static int
-qca8k_get_mac_eee(struct dsa_switch *ds, int port, struct ethtool_eee *e)
+qca8k_set_eee(struct dsa_switch *ds, int port,
+	      struct phy_device *phydev,
+	      struct ethtool_eee *e)
 {
-	/* Nothing to do on the port's MAC */
-	return 0;
+	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
+	struct ethtool_eee *p = &priv->port_sts[port].eee;
+	int ret = 0;
+
+	p->eee_enabled = e->eee_enabled;
+
+	if (e->eee_enabled) {
+		p->eee_enabled = qca8k_eee_init(ds, port, phydev);
+		if (!p->eee_enabled)
+			ret = -EOPNOTSUPP;
+	}
+	qca8k_eee_enable_set(ds, port, p->eee_enabled);
+
+	return ret;
+}
+
+static int
+qca8k_get_eee(struct dsa_switch *ds, int port,
+	      struct ethtool_eee *e)
+{
+	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
+	struct ethtool_eee *p = &priv->port_sts[port].eee;
+	struct net_device *netdev = ds->ports[port].netdev;
+	int ret;
+
+	ret = phy_ethtool_get_eee(netdev->phydev, p);
+	if (!ret)
+		e->eee_active =
+			!!(p->supported & p->advertised & p->lp_advertised);
+	else
+		e->eee_active = 0;
+
+	e->eee_enabled = p->eee_enabled;
+
+	return ret;
 }
 
 static void
@@ -1122,14 +787,17 @@ qca8k_port_stp_state_set(struct dsa_switch *ds, int port, u8 state)
 }
 
 static int
-qca8k_port_bridge_join(struct dsa_switch *ds, int port, struct net_device *br)
+qca8k_port_bridge_join(struct dsa_switch *ds, int port,
+		       struct net_device *bridge)
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
-	int port_mask = BIT(priv->cpu_port);
+	int port_mask = BIT(QCA8K_CPU_PORT);
 	int i;
 
+	priv->port_sts[port].bridge_dev = bridge;
+
 	for (i = 1; i < QCA8K_NUM_PORTS; i++) {
-		if (dsa_to_port(ds, i)->bridge_dev != br)
+		if (priv->port_sts[i].bridge_dev != bridge)
 			continue;
 		/* Add this port to the portvlan mask of the other ports
 		 * in the bridge
@@ -1148,13 +816,14 @@ qca8k_port_bridge_join(struct dsa_switch *ds, int port, struct net_device *br)
 }
 
 static void
-qca8k_port_bridge_leave(struct dsa_switch *ds, int port, struct net_device *br)
+qca8k_port_bridge_leave(struct dsa_switch *ds, int port)
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 	int i;
 
 	for (i = 1; i < QCA8K_NUM_PORTS; i++) {
-		if (dsa_to_port(ds, i)->bridge_dev != br)
+		if (priv->port_sts[i].bridge_dev !=
+		    priv->port_sts[port].bridge_dev)
 			continue;
 		/* Remove this port to the portvlan mask of the other ports
 		 * in the bridge
@@ -1163,12 +832,12 @@ qca8k_port_bridge_leave(struct dsa_switch *ds, int port, struct net_device *br)
 				QCA8K_PORT_LOOKUP_CTRL(i),
 				BIT(port));
 	}
-
+	priv->port_sts[port].bridge_dev = NULL;
 	/* Set the cpu port to be the only one in the portvlan mask of
 	 * this port
 	 */
 	qca8k_rmw(priv, QCA8K_PORT_LOOKUP_CTRL(port),
-		  QCA8K_PORT_LOOKUP_MEMBER, BIT(priv->cpu_port));
+		  QCA8K_PORT_LOOKUP_MEMBER, BIT(QCA8K_CPU_PORT));
 }
 
 static int
@@ -1177,19 +846,15 @@ qca8k_port_enable(struct dsa_switch *ds, int port,
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 
-	if (!dsa_is_user_port(ds, port))
-		return 0;
-
 	qca8k_port_set_status(priv, port, 1);
 	priv->port_sts[port].enabled = 1;
-
-	phy_support_asym_pause(phy);
 
 	return 0;
 }
 
 static void
-qca8k_port_disable(struct dsa_switch *ds, int port)
+qca8k_port_disable(struct dsa_switch *ds, int port,
+		   struct phy_device *phy)
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 
@@ -1210,44 +875,69 @@ qca8k_port_fdb_insert(struct qca8k_priv *priv, const u8 *addr,
 }
 
 static int
+qca8k_port_fdb_prepare(struct dsa_switch *ds, int port,
+		       const struct switchdev_obj_port_fdb *fdb,
+		       struct switchdev_trans *trans)
+{
+	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
+
+	/* The FDB table for static and auto learned entries is the same. We
+	 * need to reserve an entry with no port_mask set to make sure that
+	 * when port_fdb_add is called an entry is still available. Otherwise
+	 * the last free entry might have been used up by auto learning
+	 */
+	return qca8k_port_fdb_insert(priv, fdb->addr, 0, fdb->vid);
+}
+
+static void
 qca8k_port_fdb_add(struct dsa_switch *ds, int port,
-		   const unsigned char *addr, u16 vid)
+		   const struct switchdev_obj_port_fdb *fdb,
+		   struct switchdev_trans *trans)
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 	u16 port_mask = BIT(port);
 
-	return qca8k_port_fdb_insert(priv, addr, port_mask, vid);
+	/* Update the FDB entry adding the port_mask */
+	qca8k_port_fdb_insert(priv, fdb->addr, port_mask, fdb->vid);
 }
 
 static int
 qca8k_port_fdb_del(struct dsa_switch *ds, int port,
-		   const unsigned char *addr, u16 vid)
+		   const struct switchdev_obj_port_fdb *fdb)
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 	u16 port_mask = BIT(port);
+	u16 vid = fdb->vid;
 
 	if (!vid)
 		vid = 1;
 
-	return qca8k_fdb_del(priv, addr, port_mask, vid);
+	return qca8k_fdb_del(priv, fdb->addr, port_mask, vid);
 }
 
 static int
 qca8k_port_fdb_dump(struct dsa_switch *ds, int port,
-		    dsa_fdb_dump_cb_t *cb, void *data)
+		    struct switchdev_obj_port_fdb *fdb,
+		    int (*cb)(struct switchdev_obj *obj))
 {
 	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
 	struct qca8k_fdb _fdb = { 0 };
 	int cnt = QCA8K_NUM_FDB_RECORDS;
-	bool is_static;
 	int ret = 0;
 
 	mutex_lock(&priv->reg_mutex);
 	while (cnt-- && !qca8k_fdb_next(priv, &_fdb, port)) {
 		if (!_fdb.aging)
 			break;
-		is_static = (_fdb.aging == QCA8K_ATU_STATUS_STATIC);
-		ret = cb(_fdb.mac, _fdb.vid, is_static, data);
+
+		ether_addr_copy(fdb->addr, _fdb.mac);
+		fdb->vid = _fdb.vid;
+		if (_fdb.aging == QCA8K_ATU_STATUS_STATIC)
+			fdb->ndm_state = NUD_NOARP;
+		else
+			fdb->ndm_state = NUD_REACHABLE;
+
+		ret = cb(&fdb->obj);
 		if (ret)
 			break;
 	}
@@ -1257,29 +947,26 @@ qca8k_port_fdb_dump(struct dsa_switch *ds, int port,
 }
 
 static enum dsa_tag_protocol
-qca8k_get_tag_protocol(struct dsa_switch *ds, int port)
+qca8k_get_tag_protocol(struct dsa_switch *ds)
 {
-	struct qca8k_priv *priv = (struct qca8k_priv *)ds->priv;
-
-	return (priv->chip_id == QCA8K_ID_QCA8386) ? DSA_TAG_PROTO_QCA_4B :
-		DSA_TAG_PROTO_QCA;
+	return DSA_TAG_PROTO_QCA;
 }
 
-static const struct dsa_switch_ops qca8k_switch_ops = {
+static struct dsa_switch_ops qca8k_switch_ops = {
 	.get_tag_protocol	= qca8k_get_tag_protocol,
 	.setup			= qca8k_setup,
-	.teardown		= qca8k_teardown,
 	.adjust_link            = qca8k_adjust_link,
 	.get_strings		= qca8k_get_strings,
 	.get_ethtool_stats	= qca8k_get_ethtool_stats,
 	.get_sset_count		= qca8k_get_sset_count,
-	.get_mac_eee		= qca8k_get_mac_eee,
-	.set_mac_eee		= qca8k_set_mac_eee,
+	.get_eee		= qca8k_get_eee,
+	.set_eee		= qca8k_set_eee,
 	.port_enable		= qca8k_port_enable,
 	.port_disable		= qca8k_port_disable,
 	.port_stp_state_set	= qca8k_port_stp_state_set,
 	.port_bridge_join	= qca8k_port_bridge_join,
 	.port_bridge_leave	= qca8k_port_bridge_leave,
+	.port_fdb_prepare	= qca8k_port_fdb_prepare,
 	.port_fdb_add		= qca8k_port_fdb_add,
 	.port_fdb_del		= qca8k_port_fdb_del,
 	.port_fdb_dump		= qca8k_port_fdb_dump,
@@ -1289,7 +976,7 @@ static int
 qca8k_sw_probe(struct mdio_device *mdiodev)
 {
 	struct qca8k_priv *priv;
-	u32 id = 0;
+	u32 id;
 
 	/* allocate the private data struct so that we can probe the switches
 	 * ID register
@@ -1301,40 +988,24 @@ qca8k_sw_probe(struct mdio_device *mdiodev)
 	priv->bus = mdiodev->bus;
 	priv->dev = &mdiodev->dev;
 
-	priv->reset_gpio = devm_gpiod_get_optional(priv->dev, "reset",
-						   GPIOD_ASIS);
-	if (IS_ERR(priv->reset_gpio))
-		return PTR_ERR(priv->reset_gpio);
-
-	if (priv->reset_gpio) {
-		gpiod_set_value_cansleep(priv->reset_gpio, 1);
-		/* The active low duration must be greater than 10 ms
-		 * and checkpatch.pl wants 20 ms.
-		 */
-		msleep(20);
-		gpiod_set_value_cansleep(priv->reset_gpio, 0);
-	}
-
 	/* read the switches ID register */
 	id = qca8k_read(priv, QCA8K_REG_MASK_CTRL);
 	id >>= QCA8K_MASK_CTRL_ID_S;
 	id &= QCA8K_MASK_CTRL_ID_M;
-	if (id != QCA8K_ID_QCA8337 && id != QCA8K_ID_QCA8386)
+	if (id != QCA8K_ID_QCA8337)
 		return -ENODEV;
 
-	priv->chip_id = id;
-
-	priv->ds = dsa_switch_alloc(&mdiodev->dev, QCA8K_NUM_PORTS);
+	priv->ds = devm_kzalloc(&mdiodev->dev, sizeof(*priv->ds), GFP_KERNEL);
 	if (!priv->ds)
 		return -ENOMEM;
 
 	priv->ds->priv = priv;
-	priv->ops = qca8k_switch_ops;
-	priv->ds->ops = &priv->ops;
+	priv->ds->dev = &mdiodev->dev;
+	priv->ds->ops = &qca8k_switch_ops;
 	mutex_init(&priv->reg_mutex);
 	dev_set_drvdata(&mdiodev->dev, priv);
 
-	return dsa_register_switch(priv->ds);
+	return dsa_register_switch(priv->ds, priv->ds->dev->of_node);
 }
 
 static void
@@ -1365,7 +1036,8 @@ qca8k_set_pm(struct qca8k_priv *priv, int enable)
 
 static int qca8k_suspend(struct device *dev)
 {
-	struct qca8k_priv *priv = dev_get_drvdata(dev);
+	struct platform_device *pdev = to_platform_device(dev);
+	struct qca8k_priv *priv = platform_get_drvdata(pdev);
 
 	qca8k_set_pm(priv, 0);
 
@@ -1374,7 +1046,8 @@ static int qca8k_suspend(struct device *dev)
 
 static int qca8k_resume(struct device *dev)
 {
-	struct qca8k_priv *priv = dev_get_drvdata(dev);
+	struct platform_device *pdev = to_platform_device(dev);
+	struct qca8k_priv *priv = platform_get_drvdata(pdev);
 
 	qca8k_set_pm(priv, 1);
 
@@ -1388,7 +1061,6 @@ static SIMPLE_DEV_PM_OPS(qca8k_pm_ops,
 static const struct of_device_id qca8k_of_match[] = {
 	{ .compatible = "qca,qca8334" },
 	{ .compatible = "qca,qca8337" },
-	{ .compatible = "qca,qca8386" },
 	{ /* sentinel */ },
 };
 

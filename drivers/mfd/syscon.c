@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * System Control Driver
  *
@@ -6,13 +5,16 @@
  * Copyright (C) 2012 Linaro Ltd.
  *
  * Author: Dong Aisheng <dong.aisheng@linaro.org>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  */
 
-#include <linux/clk.h>
 #include <linux/err.h>
-#include <linux/hwspinlock.h>
 #include <linux/io.h>
-#include <linux/init.h>
+#include <linux/module.h>
 #include <linux/list.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -28,6 +30,12 @@ static struct platform_driver syscon_driver;
 static DEFINE_SPINLOCK(syscon_list_slock);
 static LIST_HEAD(syscon_list);
 
+enum {
+	REGMAP_ICC_BUS,
+	REGMAP_MMIO_BUS,
+	REGMAP_MAX_BUS
+};
+
 struct syscon {
 	struct device_node *np;
 	struct regmap *regmap;
@@ -40,16 +48,47 @@ static const struct regmap_config syscon_regmap_config = {
 	.reg_stride = 4,
 };
 
-static struct syscon *of_syscon_register(struct device_node *np, bool check_clk)
+static const struct platform_device_id syscon_ids[] = {
+	{
+		"syscon-icc",
+	},
+	{
+		"syscon",
+	},
+	{
+		"",
+	}
+};
+
+static int syscon_bus_lookup_by_compatible(struct device_node *np)
 {
-	struct clk *clk;
+	size_t count, i;
+
+	i = 0;
+	count = sizeof(syscon_ids) / sizeof(struct platform_device_id) - 1;
+
+	while (i < count) {
+		if (of_device_is_compatible(np, syscon_ids[i].name))
+			return i;
+		i++;
+	}
+
+	return REGMAP_MAX_BUS;
+}
+
+static struct syscon *of_syscon_register(struct device_node *np)
+{
 	struct syscon *syscon;
 	struct regmap *regmap;
 	void __iomem *base;
 	u32 reg_io_width;
-	int ret;
+	int ret, bus;
 	struct regmap_config syscon_config = syscon_regmap_config;
 	struct resource res;
+
+	bus = syscon_bus_lookup_by_compatible(np);
+	if (bus >= REGMAP_MAX_BUS)
+		return ERR_PTR(-EINVAL);
 
 	syscon = kzalloc(sizeof(*syscon), GFP_KERNEL);
 	if (!syscon)
@@ -83,49 +122,32 @@ static struct syscon *of_syscon_register(struct device_node *np, bool check_clk)
 	if (ret)
 		reg_io_width = 4;
 
-	ret = of_hwspin_lock_get_id(np, 0);
-	if (ret > 0 || (IS_ENABLED(CONFIG_HWSPINLOCK) && ret == 0)) {
-		syscon_config.use_hwlock = true;
-		syscon_config.hwlock_id = ret;
-		syscon_config.hwlock_mode = HWLOCK_IRQSTATE;
-	} else if (ret < 0) {
-		switch (ret) {
-		case -ENOENT:
-			/* Ignore missing hwlock, it's optional. */
-			break;
-		default:
-			pr_err("Failed to retrieve valid hwlock: %d\n", ret);
-			/* fall-through */
-		case -EPROBE_DEFER:
-			goto err_regmap;
-		}
-	}
-
 	syscon_config.name = of_node_full_name(np);
 	syscon_config.reg_stride = reg_io_width;
 	syscon_config.val_bits = reg_io_width * 8;
 	syscon_config.max_register = resource_size(&res) - reg_io_width;
-	syscon_config.name = of_node_full_name(np);
 
-	regmap = regmap_init_mmio(NULL, base, &syscon_config);
+	switch (bus) {
+	case REGMAP_MMIO_BUS:
+		regmap = regmap_init_mmio(NULL, base, &syscon_config);
+		break;
+
+	case REGMAP_ICC_BUS:
+#if IS_ENABLED(CONFIG_REGMAP_ICC) && IS_ENABLED(CONFIG_SOC_GRX500)
+		regmap = regmap_init_icc(NULL, base,
+					 res.start, &syscon_config);
+#else
+		regmap = regmap_init_mmio(NULL, base, &syscon_config);
+#endif
+		break;
+
+	default:
+		goto err_regmap;
+	}
 	if (IS_ERR(regmap)) {
 		pr_err("regmap init failed\n");
 		ret = PTR_ERR(regmap);
 		goto err_regmap;
-	}
-
-	if (check_clk) {
-		clk = of_clk_get(np, 0);
-		if (IS_ERR(clk)) {
-			ret = PTR_ERR(clk);
-			/* clock is optional */
-			if (ret != -ENOENT)
-				goto err_clk;
-		} else {
-			ret = regmap_mmio_attach_clk(regmap, clk);
-			if (ret)
-				goto err_attach;
-		}
 	}
 
 	syscon->regmap = regmap;
@@ -137,11 +159,6 @@ static struct syscon *of_syscon_register(struct device_node *np, bool check_clk)
 
 	return syscon;
 
-err_attach:
-	if (!IS_ERR(clk))
-		clk_put(clk);
-err_clk:
-	regmap_exit(regmap);
 err_regmap:
 	iounmap(base);
 err_map:
@@ -149,8 +166,7 @@ err_map:
 	return ERR_PTR(ret);
 }
 
-static struct regmap *device_node_get_regmap(struct device_node *np,
-					     bool check_clk)
+struct regmap *syscon_node_to_regmap(struct device_node *np)
 {
 	struct syscon *entry, *syscon = NULL;
 
@@ -165,26 +181,12 @@ static struct regmap *device_node_get_regmap(struct device_node *np,
 	spin_unlock(&syscon_list_slock);
 
 	if (!syscon)
-		syscon = of_syscon_register(np, check_clk);
+		syscon = of_syscon_register(np);
 
 	if (IS_ERR(syscon))
 		return ERR_CAST(syscon);
 
 	return syscon->regmap;
-}
-
-struct regmap *device_node_to_regmap(struct device_node *np)
-{
-	return device_node_get_regmap(np, false);
-}
-EXPORT_SYMBOL_GPL(device_node_to_regmap);
-
-struct regmap *syscon_node_to_regmap(struct device_node *np)
-{
-	if (!of_device_is_compatible(np, "syscon"))
-		return ERR_PTR(-EINVAL);
-
-	return device_node_get_regmap(np, true);
 }
 EXPORT_SYMBOL_GPL(syscon_node_to_regmap);
 
@@ -204,8 +206,29 @@ struct regmap *syscon_regmap_lookup_by_compatible(const char *s)
 }
 EXPORT_SYMBOL_GPL(syscon_regmap_lookup_by_compatible);
 
+static int syscon_match_pdevname(struct device *dev, void *data)
+{
+	return !strcmp(dev_name(dev), (const char *)data);
+}
+
+struct regmap *syscon_regmap_lookup_by_pdevname(const char *s)
+{
+	struct device *dev;
+	struct syscon *syscon;
+
+	dev = driver_find_device(&syscon_driver.driver, NULL, (void *)s,
+				 syscon_match_pdevname);
+	if (!dev)
+		return ERR_PTR(-EPROBE_DEFER);
+
+	syscon = dev_get_drvdata(dev);
+
+	return syscon->regmap;
+}
+EXPORT_SYMBOL_GPL(syscon_regmap_lookup_by_pdevname);
+
 struct regmap *syscon_regmap_lookup_by_phandle(struct device_node *np,
-					const char *property)
+					       const char *property)
 {
 	struct device_node *syscon_np;
 	struct regmap *regmap;
@@ -233,6 +256,7 @@ static int syscon_probe(struct platform_device *pdev)
 	struct regmap_config syscon_config = syscon_regmap_config;
 	struct resource *res;
 	void __iomem *base;
+	int bus;
 
 	syscon = devm_kzalloc(dev, sizeof(*syscon), GFP_KERNEL);
 	if (!syscon)
@@ -249,7 +273,31 @@ static int syscon_probe(struct platform_device *pdev)
 	syscon_config.max_register = res->end - res->start - 3;
 	if (pdata)
 		syscon_config.name = pdata->label;
-	syscon->regmap = devm_regmap_init_mmio(dev, base, &syscon_config);
+
+	bus = syscon_bus_lookup_by_compatible(dev->of_node);
+	if (bus >= REGMAP_MAX_BUS)
+		return -EINVAL;
+
+	switch (bus) {
+	case REGMAP_MMIO_BUS:
+		syscon->regmap = regmap_init_mmio(dev, base,
+						  &syscon_config);
+		break;
+
+	case REGMAP_ICC_BUS:
+
+#if IS_ENABLED(CONFIG_REGMAP_ICC) && IS_ENABLED(CONFIG_SOC_GRX500)
+		syscon->regmap = regmap_init_icc(dev, base, res->start,
+						 &syscon_config);
+#else
+		syscon->regmap = regmap_init_mmio(dev, base,
+						  &syscon_config);
+#endif
+		break;
+
+	default:
+		return -ENOMEM;
+	}
 	if (IS_ERR(syscon->regmap)) {
 		dev_err(dev, "regmap init failed\n");
 		return PTR_ERR(syscon->regmap);
@@ -261,11 +309,6 @@ static int syscon_probe(struct platform_device *pdev)
 
 	return 0;
 }
-
-static const struct platform_device_id syscon_ids[] = {
-	{ "syscon", },
-	{ }
-};
 
 static struct platform_driver syscon_driver = {
 	.driver = {
@@ -280,3 +323,13 @@ static int __init syscon_init(void)
 	return platform_driver_register(&syscon_driver);
 }
 postcore_initcall(syscon_init);
+
+static void __exit syscon_exit(void)
+{
+	platform_driver_unregister(&syscon_driver);
+}
+module_exit(syscon_exit);
+
+MODULE_AUTHOR("Dong Aisheng <dong.aisheng@linaro.org>");
+MODULE_DESCRIPTION("System Control driver");
+MODULE_LICENSE("GPL v2");

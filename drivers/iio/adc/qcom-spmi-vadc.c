@@ -1,6 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2012-2016, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2014, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/bitops.h>
@@ -14,123 +22,120 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
-#include <linux/of_device.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/log2.h>
-#include <linux/thermal.h>
 
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 
-#include "qcom-vadc-common.h"
-
 /* VADC register and bit definitions */
+#define VADC_REVISION2				0x1
 #define VADC_REVISION2_SUPPORTED_VADC		1
+
+#define VADC_PERPH_TYPE				0x4
 #define VADC_PERPH_TYPE_ADC			8
+
+#define VADC_PERPH_SUBTYPE			0x5
 #define VADC_PERPH_SUBTYPE_VADC			1
+
+#define VADC_STATUS1				0x8
 #define VADC_STATUS1_OP_MODE			4
 #define VADC_STATUS1_REQ_STS			BIT(1)
 #define VADC_STATUS1_EOC			BIT(0)
 #define VADC_STATUS1_REQ_STS_EOC_MASK		0x3
+
+#define VADC_MODE_CTL				0x40
 #define VADC_OP_MODE_SHIFT			3
 #define VADC_OP_MODE_NORMAL			0
 #define VADC_AMUX_TRIM_EN			BIT(1)
 #define VADC_ADC_TRIM_EN			BIT(0)
+
+#define VADC_EN_CTL1				0x46
 #define VADC_EN_CTL1_SET			BIT(7)
+
+#define VADC_ADC_CH_SEL_CTL			0x48
+
+#define VADC_ADC_DIG_PARAM			0x50
 #define VADC_ADC_DIG_DEC_RATIO_SEL_SHIFT	2
+
+#define VADC_HW_SETTLE_DELAY			0x51
+
+#define VADC_CONV_REQ				0x52
 #define VADC_CONV_REQ_SET			BIT(7)
+
+#define VADC_FAST_AVG_CTL			0x5a
+#define VADC_FAST_AVG_EN			0x5b
 #define VADC_FAST_AVG_EN_SET			BIT(7)
+
+#define VADC_ACCESS				0xd0
+#define VADC_ACCESS_DATA			0xa5
+
+#define VADC_PERH_RESET_CTL3			0xda
 #define VADC_FOLLOW_WARM_RB			BIT(2)
 
-#define PMP8074_DIE_TEMP_SLOPE_NUM		10
-#define PMP8074_DIE_TEMP_SLOPE_DEN		171
-#define PMP8074_DIE_TEMP_OFFSET			286
+#define VADC_DATA				0x60	/* 16 bits */
 
-#define PMP8074_PA_THERM_SLOPE			2397
-#define PMP8074_PA_THERM_BASE			506
-#define PMP8074_PA_THERM_FACTOR			100
+#define VADC_CONV_TIME_MIN_US			2000
+#define VADC_CONV_TIME_MAX_US			2100
 
+/* Min ADC code represents 0V */
+#define VADC_MIN_ADC_CODE			0x6000
+/* Max ADC code represents full-scale range of 1.8V */
+#define VADC_MAX_ADC_CODE			0xa800
 
-enum vadc_reg {
-	VADC_REVISION2,
-	VADC_PERPH_TYPE,
-	VADC_PERPH_SUBTYPE,
-	VADC_STATUS1,
-	VADC_MODE_CTL,
-	VADC_EN_CTL1,
-	VADC_ADC_DIG_PARAM,
-	VADC_FAST_AVG_CTL,
-	VADC_FAST_AVG_EN,
-	VADC_ADC_CH_SEL_CTL,
-	VADC_HW_SETTLE_DELAY,
-	VADC_CONV_REQ,
-	VADC_DATA,
-	VADC_ACCESS,
-	VADC_ACCESS_DATA,
-	VADC_PERH_RESET_CTL3,
-	VADC_REG_MAX
+#define VADC_ABSOLUTE_RANGE_UV			625000
+#define VADC_RATIOMETRIC_RANGE_UV		1800000
+
+#define VADC_DEF_PRESCALING			0 /* 1:1 */
+#define VADC_DEF_DECIMATION			0 /* 512 */
+#define VADC_DEF_HW_SETTLE_TIME			0 /* 0 us */
+#define VADC_DEF_AVG_SAMPLES			0 /* 1 sample */
+#define VADC_DEF_CALIB_TYPE			VADC_CALIB_ABSOLUTE
+
+#define VADC_DECIMATION_MIN			512
+#define VADC_DECIMATION_MAX			4096
+
+#define VADC_HW_SETTLE_DELAY_MAX		10000
+#define VADC_AVG_SAMPLES_MAX			512
+
+#define KELVINMIL_CELSIUSMIL			273150
+
+#define VADC_CHAN_MIN			VADC_USBIN
+#define VADC_CHAN_MAX			VADC_LR_MUX3_BUF_PU1_PU2_XO_THERM
+
+/*
+ * VADC_CALIB_ABSOLUTE: uses the 625mV and 1.25V as reference channels.
+ * VADC_CALIB_RATIOMETRIC: uses the reference voltage (1.8V) and GND for
+ * calibration.
+ */
+enum vadc_calibration {
+	VADC_CALIB_ABSOLUTE = 0,
+	VADC_CALIB_RATIOMETRIC
 };
 
-static u32 reg_offset_default[] = {
-	[VADC_REVISION2] = 0x1,
-	[VADC_PERPH_TYPE] = 0x4,
-	[VADC_PERPH_SUBTYPE] = 0x5,
-	[VADC_STATUS1] = 0x8,
-	[VADC_MODE_CTL] = 0x40,
-	[VADC_EN_CTL1] = 0x46,
-	[VADC_ADC_DIG_PARAM] = 0x50,
-	[VADC_FAST_AVG_CTL] = 0x5a,
-	[VADC_FAST_AVG_EN] = 0x5b,
-	[VADC_ADC_CH_SEL_CTL] = 0x48,
-	[VADC_HW_SETTLE_DELAY] = 0x51,
-	[VADC_CONV_REQ] = 0x52,
-	[VADC_DATA] = 0x60,
-	[VADC_ACCESS] = 0xd0,
-	[VADC_ACCESS_DATA] = 0xa5,
-	[VADC_PERH_RESET_CTL3] = 0xda
+/**
+ * struct vadc_linear_graph - Represent ADC characteristics.
+ * @dy: numerator slope to calculate the gain.
+ * @dx: denominator slope to calculate the gain.
+ * @gnd: A/D word of the ground reference used for the channel.
+ *
+ * Each ADC device has different offset and gain parameters which are
+ * computed to calibrate the device.
+ */
+struct vadc_linear_graph {
+	s32 dy;
+	s32 dx;
+	s32 gnd;
 };
 
-static u32 reg_offset_pmp8074[] = {
-	[VADC_REVISION2] = 0x1,
-	[VADC_PERPH_TYPE] = 0x4,
-	[VADC_PERPH_SUBTYPE] = 0x5,
-	[VADC_STATUS1] = 0x8,
-	[VADC_EN_CTL1] = 0x46,
-	[VADC_ADC_DIG_PARAM] = 0x42,
-	[VADC_FAST_AVG_CTL] = 0x43,
-	[VADC_FAST_AVG_EN] = 0x43,
-	[VADC_ADC_CH_SEL_CTL] = 0x44,
-	[VADC_HW_SETTLE_DELAY] = 0x45,
-	[VADC_CONV_REQ] = 0x47,
-	[VADC_DATA] = 0x50,
-	[VADC_ACCESS] = 0xd0,
-	[VADC_ACCESS_DATA] = 0xa5,
-	[VADC_PERH_RESET_CTL3] = 0xda
-};
-
-struct vadc_priv;
-
-struct device_data {
-	struct vadc_channels *vadc_chans;
-	u32 *reg;
-	bool mode_ctl;
-	bool dynamic_calib;
-	bool force_decimation;
-	u16 ch_min;
-	u16 ch_max;
-	u32 decimation_mask;
-	u32 adc_min;
-	u32 adc_max;
-	u32 uV_max;
-	u32 (*adc_to_uV)(struct vadc_priv *, u16);
-	int (*adc_to_degc)(struct vadc_priv *, u16);
-	struct thermal_zone_device_ops *thermal_ops;
-};
-
-struct vadc_thermal_data {
-	int thermal_chan;
-	struct thermal_zone_device *tz_dev;
-	struct vadc_priv *vadc_dev;
+/**
+ * struct vadc_prescale_ratio - Represent scaling ratio for ADC input.
+ * @num: the inverse numerator of the gain applied to the input channel.
+ * @den: the inverse denominator of the gain applied to the input channel.
+ */
+struct vadc_prescale_ratio {
+	u32 num;
+	u32 den;
 };
 
 /**
@@ -143,8 +148,6 @@ struct vadc_thermal_data {
  *	start of conversion.
  * @avg_samples: ability to provide single result from the ADC
  *	that is an average of multiple measurements.
- * @scale_fn_type: Represents the scaling function to convert voltage
- *	physical units desired by the client for the channel.
  */
 struct vadc_channel_prop {
 	unsigned int channel;
@@ -153,7 +156,6 @@ struct vadc_channel_prop {
 	unsigned int prescale;
 	unsigned int hw_settle_time;
 	unsigned int avg_samples;
-	enum vadc_scale_fn_type scale_fn_type;
 };
 
 /**
@@ -182,8 +184,6 @@ struct vadc_priv {
 	struct completion	 complete;
 	struct vadc_linear_graph graph[2];
 	struct mutex		 lock;
-	struct device_data	 *dev_data;
-	struct vadc_thermal_data *vadc_therm_chan;
 };
 
 static const struct vadc_prescale_ratio vadc_prescale_ratios[] = {
@@ -197,16 +197,14 @@ static const struct vadc_prescale_ratio vadc_prescale_ratios[] = {
 	{.num =  1, .den = 10}
 };
 
-static int vadc_read(struct vadc_priv *vadc, enum vadc_reg reg, u8 *data)
+static int vadc_read(struct vadc_priv *vadc, u16 offset, u8 *data)
 {
-	u32 reg_offset = vadc->dev_data->reg[reg];
-	return regmap_bulk_read(vadc->regmap, vadc->base + reg_offset, data, 1);
+	return regmap_bulk_read(vadc->regmap, vadc->base + offset, data, 1);
 }
 
-static int vadc_write(struct vadc_priv *vadc, enum vadc_reg reg, u8 data)
+static int vadc_write(struct vadc_priv *vadc, u16 offset, u8 data)
 {
-	u32 reg_offset = vadc->dev_data->reg[reg];
-	return regmap_write(vadc->regmap, vadc->base + reg_offset, data);
+	return regmap_write(vadc->regmap, vadc->base + offset, data);
 }
 
 static int vadc_reset(struct vadc_priv *vadc)
@@ -238,14 +236,12 @@ static int vadc_set_state(struct vadc_priv *vadc, bool state)
 
 static void vadc_show_status(struct vadc_priv *vadc)
 {
-	u8 mode = 0, sta1, chan, dig, en, req;
+	u8 mode, sta1, chan, dig, en, req;
 	int ret;
 
-	if (vadc->dev_data->mode_ctl) {
-		ret = vadc_read(vadc, VADC_MODE_CTL, &mode);
-		if (ret)
-			return;
-	}
+	ret = vadc_read(vadc, VADC_MODE_CTL, &mode);
+	if (ret)
+		return;
 
 	ret = vadc_read(vadc, VADC_ADC_DIG_PARAM, &dig);
 	if (ret)
@@ -275,17 +271,15 @@ static void vadc_show_status(struct vadc_priv *vadc)
 static int vadc_configure(struct vadc_priv *vadc,
 			  struct vadc_channel_prop *prop)
 {
-	u8 decimation, mode_ctrl, val;
+	u8 decimation, mode_ctrl;
 	int ret;
 
-	if (vadc->dev_data->mode_ctl) {
-		/* Mode selection */
-		mode_ctrl = (VADC_OP_MODE_NORMAL << VADC_OP_MODE_SHIFT) |
-			     VADC_ADC_TRIM_EN | VADC_AMUX_TRIM_EN;
-		ret = vadc_write(vadc, VADC_MODE_CTL, mode_ctrl);
-		if (ret)
-			return ret;
-	}
+	/* Mode selection */
+	mode_ctrl = (VADC_OP_MODE_NORMAL << VADC_OP_MODE_SHIFT) |
+		     VADC_ADC_TRIM_EN | VADC_AMUX_TRIM_EN;
+	ret = vadc_write(vadc, VADC_MODE_CTL, mode_ctrl);
+	if (ret)
+		return ret;
 
 	/* Channel selection */
 	ret = vadc_write(vadc, VADC_ADC_CH_SEL_CTL, prop->channel);
@@ -294,13 +288,6 @@ static int vadc_configure(struct vadc_priv *vadc,
 
 	/* Digital parameter setup */
 	decimation = prop->decimation << VADC_ADC_DIG_DEC_RATIO_SEL_SHIFT;
-	if (!vadc->dev_data->force_decimation) {
-		ret = vadc_read(vadc, VADC_ADC_DIG_PARAM, &val);
-		if (ret)
-			return ret;
-		val &= (~vadc->dev_data->decimation_mask);
-		decimation |= val;
-	}
 	ret = vadc_write(vadc, VADC_ADC_DIG_PARAM, decimation);
 	if (ret)
 		return ret;
@@ -351,54 +338,13 @@ static int vadc_read_result(struct vadc_priv *vadc, u16 *data)
 {
 	int ret;
 
-	ret = regmap_bulk_read(vadc->regmap, vadc->base
-			+ vadc->dev_data->reg[VADC_DATA], data, 2);
+	ret = regmap_bulk_read(vadc->regmap, vadc->base + VADC_DATA, data, 2);
 	if (ret)
 		return ret;
 
-	*data = clamp_t(u16, *data,
-			vadc->dev_data->adc_min, vadc->dev_data->adc_max);
+	*data = clamp_t(u16, *data, VADC_MIN_ADC_CODE, VADC_MAX_ADC_CODE);
 
 	return 0;
-}
-
-/*
- * Convert ADC to voltage using the formula
- * voltage = (adc_code * max uV)/Max ADC
- *
- */
-static u32 pmp8074_adc_to_uV(struct vadc_priv *vadc, u16 adc_code)
-{
-	u32 voltage, quot, reminder;
-
-	pr_info("Raw ADC: %d\n", adc_code);
-
-	quot = (adc_code * (vadc->dev_data->uV_max/1000))
-				/vadc->dev_data->adc_max;
-	reminder = (adc_code * (vadc->dev_data->uV_max/1000))
-				%vadc->dev_data->adc_max;
-
-	/* Convert into mV to uV without losing granuality */
-	reminder = (reminder * 1000)/vadc->dev_data->adc_max;
-	voltage = (quot * 1000) + reminder;
-
-	return voltage;
-}
-
-/*
- * Convert ADC to temperature in deg.C
- * PMIC_CaseTemp(deg.C) = (10/171) * (RawADCval) - 286
- *
- */
-static int pmp8074_adc_to_degc(struct vadc_priv *vadc, u16 adc_code)
-{
-	int degc;
-
-	pr_info("Raw ADC: %d\n", adc_code);
-	degc = ((PMP8074_DIE_TEMP_SLOPE_NUM * adc_code)
-		/PMP8074_DIE_TEMP_SLOPE_DEN) - PMP8074_DIE_TEMP_OFFSET;
-
-	return degc;
 }
 
 static struct vadc_channel_prop *vadc_get_channel(struct vadc_priv *vadc,
@@ -472,14 +418,10 @@ static int vadc_measure_ref_points(struct vadc_priv *vadc)
 	u16 read_1, read_2;
 	int ret;
 
-	vadc->graph[VADC_CALIB_RATIOMETRIC].dx = VADC_RATIOMETRIC_RANGE;
+	vadc->graph[VADC_CALIB_RATIOMETRIC].dx = VADC_RATIOMETRIC_RANGE_UV;
 	vadc->graph[VADC_CALIB_ABSOLUTE].dx = VADC_ABSOLUTE_RANGE_UV;
 
 	prop = vadc_get_channel(vadc, VADC_REF_1250MV);
-	if (!prop) {
-		ret = -EINVAL;
-		goto err;
-	}
 	ret = vadc_do_conversion(vadc, prop, &read_1);
 	if (ret)
 		goto err;
@@ -489,10 +431,6 @@ static int vadc_measure_ref_points(struct vadc_priv *vadc)
 	if (!prop)
 		prop = vadc_get_channel(vadc, VADC_REF_625MV);
 
-	if (!prop) {
-		ret = -EINVAL;
-		goto err;
-	}
 	ret = vadc_do_conversion(vadc, prop, &read_2);
 	if (ret)
 		goto err;
@@ -507,19 +445,11 @@ static int vadc_measure_ref_points(struct vadc_priv *vadc)
 
 	/* Ratiometric calibration */
 	prop = vadc_get_channel(vadc, VADC_VDD_VADC);
-	if (!prop) {
-		ret = -EINVAL;
-		goto err;
-	}
 	ret = vadc_do_conversion(vadc, prop, &read_1);
 	if (ret)
 		goto err;
 
 	prop = vadc_get_channel(vadc, VADC_GND_REF);
-	if (!prop) {
-		ret = -EINVAL;
-		goto err;
-	}
 	ret = vadc_do_conversion(vadc, prop, &read_2);
 	if (ret)
 		goto err;
@@ -536,6 +466,38 @@ err:
 		dev_err(vadc->dev, "measure reference points failed\n");
 
 	return ret;
+}
+
+static s32 vadc_calibrate(struct vadc_priv *vadc,
+			  const struct vadc_channel_prop *prop, u16 adc_code)
+{
+	const struct vadc_prescale_ratio *prescale;
+	s64 voltage;
+
+	voltage = adc_code - vadc->graph[prop->calibration].gnd;
+	voltage *= vadc->graph[prop->calibration].dx;
+	voltage = div64_s64(voltage, vadc->graph[prop->calibration].dy);
+
+	if (prop->calibration == VADC_CALIB_ABSOLUTE)
+		voltage += vadc->graph[prop->calibration].dx;
+
+	if (voltage < 0)
+		voltage = 0;
+
+	prescale = &vadc_prescale_ratios[prop->prescale];
+
+	voltage = voltage * prescale->den;
+
+	return div64_s64(voltage, prescale->num);
+}
+
+static int vadc_decimation_from_dt(u32 value)
+{
+	if (!is_power_of_2(value) || value < VADC_DECIMATION_MIN ||
+	    value > VADC_DECIMATION_MAX)
+		return -EINVAL;
+
+	return __ffs64(value / VADC_DECIMATION_MIN);
 }
 
 static int vadc_prescaling_from_dt(u32 num, u32 den)
@@ -590,22 +552,11 @@ static int vadc_read_raw(struct iio_dev *indio_dev,
 		if (ret)
 			break;
 
-		if (!vadc->dev_data->dynamic_calib) {
-			if (vadc->dev_data->adc_to_degc)
-				*val = vadc->dev_data->adc_to_degc(vadc,
-								adc_code);
-			else
-				ret = -EINVAL;
-		} else {
-			ret = qcom_vadc_scale(prop->scale_fn_type,
-					&vadc->graph[prop->calibration],
-					&vadc_prescale_ratios[prop->prescale],
-					(prop->calibration == VADC_CALIB_ABSOLUTE),
-					adc_code, val);
-		}
-		if (ret)
-			break;
+		*val = vadc_calibrate(vadc, prop, adc_code);
 
+		/* 2mV/K, return milli Celsius */
+		*val /= 2;
+		*val -= KELVINMIL_CELSIUSMIL;
 		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_RAW:
 		prop = &vadc->chan_props[chan->address];
@@ -613,16 +564,12 @@ static int vadc_read_raw(struct iio_dev *indio_dev,
 		if (ret)
 			break;
 
-		if (!vadc->dev_data->dynamic_calib) {
-			if (vadc->dev_data->adc_to_uV)
-				*val = vadc->dev_data->adc_to_uV(vadc,
-								adc_code);
-			else
-				ret = -EINVAL;
-		} else
-			*val = (int)adc_code;
-
+		*val = vadc_calibrate(vadc, prop, adc_code);
 		return IIO_VAL_INT;
+	case IIO_CHAN_INFO_SCALE:
+		*val = 0;
+		*val2 = 1000;
+		return IIO_VAL_INT_PLUS_MICRO;
 	default:
 		ret = -EINVAL;
 		break;
@@ -647,6 +594,7 @@ static int vadc_of_xlate(struct iio_dev *indio_dev,
 static const struct iio_info vadc_info = {
 	.read_raw = vadc_read_raw,
 	.of_xlate = vadc_of_xlate,
+	.driver_module = THIS_MODULE,
 };
 
 struct vadc_channels {
@@ -654,39 +602,22 @@ struct vadc_channels {
 	unsigned int prescale_index;
 	enum iio_chan_type type;
 	long info_mask;
-	enum vadc_scale_fn_type scale_fn_type;
 };
 
-#define VADC_CHAN(_dname, _type, _mask, _pre, _scale)			\
-	[VADC_##_dname] = {						\
-		.datasheet_name = __stringify(_dname),			\
-		.prescale_index = _pre,					\
-		.type = _type,						\
-		.info_mask = _mask,					\
-		.scale_fn_type = _scale					\
-	},								\
-
-#define VADC_NO_CHAN(_dname, _type, _mask, _pre)			\
+#define VADC_CHAN(_dname, _type, _mask, _pre)				\
 	[VADC_##_dname] = {						\
 		.datasheet_name = __stringify(_dname),			\
 		.prescale_index = _pre,					\
 		.type = _type,						\
 		.info_mask = _mask					\
-	},
+	},								\
 
-#define VADC_CHAN_TEMP(_dname, _pre, _scale)				\
-	VADC_CHAN(_dname, IIO_TEMP,					\
-		BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_PROCESSED),	\
-		_pre, _scale)						\
+#define VADC_CHAN_TEMP(_dname, _pre)					\
+	VADC_CHAN(_dname, IIO_TEMP, BIT(IIO_CHAN_INFO_PROCESSED), _pre)	\
 
-#define VADC_CHAN_VOLT(_dname, _pre, _scale)				\
+#define VADC_CHAN_VOLT(_dname, _pre)					\
 	VADC_CHAN(_dname, IIO_VOLTAGE,					\
-		  BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_PROCESSED),\
-		  _pre, _scale)						\
-
-#define VADC_CHAN_NO_SCALE(_dname, _pre)				\
-	VADC_NO_CHAN(_dname, IIO_VOLTAGE,				\
-		  BIT(IIO_CHAN_INFO_RAW),				\
+		  BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_SCALE),	\
 		  _pre)							\
 
 /*
@@ -694,133 +625,112 @@ struct vadc_channels {
  * Every index in the array is equal to the channel number per datasheet. The
  * gaps in the array should be treated as reserved channels.
  */
-static struct vadc_channels default_vadc_chans[] = {
-	VADC_CHAN_VOLT(USBIN, 4, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(DCIN, 4, SCALE_DEFAULT)
-	VADC_CHAN_NO_SCALE(VCHG_SNS, 3)
-	VADC_CHAN_NO_SCALE(SPARE1_03, 1)
-	VADC_CHAN_NO_SCALE(USB_ID_MV, 1)
-	VADC_CHAN_VOLT(VCOIN, 1, SCALE_DEFAULT)
-	VADC_CHAN_NO_SCALE(VBAT_SNS, 1)
-	VADC_CHAN_VOLT(VSYS, 1, SCALE_DEFAULT)
-	VADC_CHAN_TEMP(DIE_TEMP, 0, SCALE_PMIC_THERM)
-	VADC_CHAN_VOLT(REF_625MV, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(REF_1250MV, 0, SCALE_DEFAULT)
-	VADC_CHAN_NO_SCALE(CHG_TEMP, 0)
-	VADC_CHAN_NO_SCALE(SPARE1, 0)
-	VADC_CHAN_TEMP(SPARE2, 0, SCALE_PMI_CHG_TEMP)
-	VADC_CHAN_VOLT(GND_REF, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(VDD_VADC, 0, SCALE_DEFAULT)
+static const struct vadc_channels vadc_chans[] = {
+	VADC_CHAN_VOLT(USBIN, 4)
+	VADC_CHAN_VOLT(DCIN, 4)
+	VADC_CHAN_VOLT(VCHG_SNS, 3)
+	VADC_CHAN_VOLT(SPARE1_03, 1)
+	VADC_CHAN_VOLT(USB_ID_MV, 1)
+	VADC_CHAN_VOLT(VCOIN, 1)
+	VADC_CHAN_VOLT(VBAT_SNS, 1)
+	VADC_CHAN_VOLT(VSYS, 1)
+	VADC_CHAN_TEMP(DIE_TEMP, 0)
+	VADC_CHAN_VOLT(REF_625MV, 0)
+	VADC_CHAN_VOLT(REF_1250MV, 0)
+	VADC_CHAN_VOLT(CHG_TEMP, 0)
+	VADC_CHAN_VOLT(SPARE1, 0)
+	VADC_CHAN_VOLT(SPARE2, 0)
+	VADC_CHAN_VOLT(GND_REF, 0)
+	VADC_CHAN_VOLT(VDD_VADC, 0)
 
-	VADC_CHAN_NO_SCALE(P_MUX1_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX2_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX3_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX4_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX5_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX6_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX7_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX8_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX9_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX10_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX11_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX12_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX13_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX14_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX15_1_1, 0)
-	VADC_CHAN_NO_SCALE(P_MUX16_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX1_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX2_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX3_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX4_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX5_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX6_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX7_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX8_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX9_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX10_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX11_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX12_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX13_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX14_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX15_1_1, 0)
+	VADC_CHAN_VOLT(P_MUX16_1_1, 0)
 
-	VADC_CHAN_NO_SCALE(P_MUX1_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX2_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX3_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX4_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX5_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX6_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX7_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX8_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX9_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX10_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX11_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX12_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX13_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX14_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX15_1_3, 1)
-	VADC_CHAN_NO_SCALE(P_MUX16_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX1_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX2_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX3_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX4_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX5_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX6_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX7_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX8_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX9_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX10_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX11_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX12_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX13_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX14_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX15_1_3, 1)
+	VADC_CHAN_VOLT(P_MUX16_1_3, 1)
 
-	VADC_CHAN_NO_SCALE(LR_MUX1_BAT_THERM, 0)
-	VADC_CHAN_VOLT(LR_MUX2_BAT_ID, 0, SCALE_DEFAULT)
-	VADC_CHAN_NO_SCALE(LR_MUX3_XO_THERM, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX4_AMUX_THM1, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX5_AMUX_THM2, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX6_AMUX_THM3, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX7_HW_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX8_AMUX_THM4, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX9_AMUX_THM5, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX10_USB_ID, 0)
-	VADC_CHAN_NO_SCALE(AMUX_PU1, 0)
-	VADC_CHAN_NO_SCALE(AMUX_PU2, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX3_BUF_XO_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX1_BAT_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX2_BAT_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX3_XO_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX4_AMUX_THM1, 0)
+	VADC_CHAN_VOLT(LR_MUX5_AMUX_THM2, 0)
+	VADC_CHAN_VOLT(LR_MUX6_AMUX_THM3, 0)
+	VADC_CHAN_VOLT(LR_MUX7_HW_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX8_AMUX_THM4, 0)
+	VADC_CHAN_VOLT(LR_MUX9_AMUX_THM5, 0)
+	VADC_CHAN_VOLT(LR_MUX10_USB_ID, 0)
+	VADC_CHAN_VOLT(AMUX_PU1, 0)
+	VADC_CHAN_VOLT(AMUX_PU2, 0)
+	VADC_CHAN_VOLT(LR_MUX3_BUF_XO_THERM, 0)
 
-	VADC_CHAN_NO_SCALE(LR_MUX1_PU1_BAT_THERM, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX2_PU1_BAT_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX3_PU1_XO_THERM, 0)
-	VADC_CHAN_TEMP(LR_MUX4_PU1_AMUX_THM1, 0, SCALE_THERM_100K_PULLUP)
-	VADC_CHAN_TEMP(LR_MUX5_PU1_AMUX_THM2, 0, SCALE_THERM_100K_PULLUP)
-	VADC_CHAN_TEMP(LR_MUX6_PU1_AMUX_THM3, 0, SCALE_THERM_100K_PULLUP)
-	VADC_CHAN_NO_SCALE(LR_MUX7_PU1_AMUX_HW_ID, 0)
-	VADC_CHAN_TEMP(LR_MUX8_PU1_AMUX_THM4, 0, SCALE_THERM_100K_PULLUP)
-	VADC_CHAN_TEMP(LR_MUX9_PU1_AMUX_THM5, 0, SCALE_THERM_100K_PULLUP)
-	VADC_CHAN_NO_SCALE(LR_MUX10_PU1_AMUX_USB_ID, 0)
-	VADC_CHAN_TEMP(LR_MUX3_BUF_PU1_XO_THERM, 0, SCALE_XOTHERM)
+	VADC_CHAN_VOLT(LR_MUX1_PU1_BAT_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX2_PU1_BAT_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX3_PU1_XO_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX4_PU1_AMUX_THM1, 0)
+	VADC_CHAN_VOLT(LR_MUX5_PU1_AMUX_THM2, 0)
+	VADC_CHAN_VOLT(LR_MUX6_PU1_AMUX_THM3, 0)
+	VADC_CHAN_VOLT(LR_MUX7_PU1_AMUX_HW_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX8_PU1_AMUX_THM4, 0)
+	VADC_CHAN_VOLT(LR_MUX9_PU1_AMUX_THM5, 0)
+	VADC_CHAN_VOLT(LR_MUX10_PU1_AMUX_USB_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX3_BUF_PU1_XO_THERM, 0)
 
-	VADC_CHAN_NO_SCALE(LR_MUX1_PU2_BAT_THERM, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX2_PU2_BAT_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX3_PU2_XO_THERM, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX4_PU2_AMUX_THM1, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX5_PU2_AMUX_THM2, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX6_PU2_AMUX_THM3, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX7_PU2_AMUX_HW_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX8_PU2_AMUX_THM4, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX9_PU2_AMUX_THM5, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX10_PU2_AMUX_USB_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX3_BUF_PU2_XO_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX1_PU2_BAT_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX2_PU2_BAT_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX3_PU2_XO_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX4_PU2_AMUX_THM1, 0)
+	VADC_CHAN_VOLT(LR_MUX5_PU2_AMUX_THM2, 0)
+	VADC_CHAN_VOLT(LR_MUX6_PU2_AMUX_THM3, 0)
+	VADC_CHAN_VOLT(LR_MUX7_PU2_AMUX_HW_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX8_PU2_AMUX_THM4, 0)
+	VADC_CHAN_VOLT(LR_MUX9_PU2_AMUX_THM5, 0)
+	VADC_CHAN_VOLT(LR_MUX10_PU2_AMUX_USB_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX3_BUF_PU2_XO_THERM, 0)
 
-	VADC_CHAN_NO_SCALE(LR_MUX1_PU1_PU2_BAT_THERM, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX2_PU1_PU2_BAT_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX3_PU1_PU2_XO_THERM, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX4_PU1_PU2_AMUX_THM1, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX5_PU1_PU2_AMUX_THM2, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX6_PU1_PU2_AMUX_THM3, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX7_PU1_PU2_AMUX_HW_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX8_PU1_PU2_AMUX_THM4, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX9_PU1_PU2_AMUX_THM5, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX10_PU1_PU2_AMUX_USB_ID, 0)
-	VADC_CHAN_NO_SCALE(LR_MUX3_BUF_PU1_PU2_XO_THERM, 0)
-};
-
-static struct vadc_channels pmp8074_vadc_chans[] = {
-	VADC_CHAN_VOLT(PMP8074_GND_REF, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_REF_1250MV, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_VDD_VADC, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_RESERVED1, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_RESERVED2, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_RESERVED3, 0, SCALE_DEFAULT)
-	VADC_CHAN_TEMP(PMP8074_DIE_TEMP, 0, SCALE_PMIC_THERM)
-	VADC_CHAN_TEMP(PMP8074_CHG_TEMP, 0, SCALE_PMI_CHG_TEMP)
-	VADC_CHAN_VOLT(PMP8074_USBIN, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_IREG_FB, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_BAT_THERM, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_BAT_ID, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_XOTHERM, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_AMUX_THM1, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_AMUX_THM2, 0, SCALE_DEFAULT)
-	VADC_CHAN_VOLT(PMP8074_AMUX_THM3, 0, SCALE_DEFAULT)
+	VADC_CHAN_VOLT(LR_MUX1_PU1_PU2_BAT_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX2_PU1_PU2_BAT_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX3_PU1_PU2_XO_THERM, 0)
+	VADC_CHAN_VOLT(LR_MUX4_PU1_PU2_AMUX_THM1, 0)
+	VADC_CHAN_VOLT(LR_MUX5_PU1_PU2_AMUX_THM2, 0)
+	VADC_CHAN_VOLT(LR_MUX6_PU1_PU2_AMUX_THM3, 0)
+	VADC_CHAN_VOLT(LR_MUX7_PU1_PU2_AMUX_HW_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX8_PU1_PU2_AMUX_THM4, 0)
+	VADC_CHAN_VOLT(LR_MUX9_PU1_PU2_AMUX_THM5, 0)
+	VADC_CHAN_VOLT(LR_MUX10_PU1_PU2_AMUX_USB_ID, 0)
+	VADC_CHAN_VOLT(LR_MUX3_BUF_PU1_PU2_XO_THERM, 0)
 };
 
 static int vadc_get_dt_channel_data(struct device *dev,
 				    struct vadc_channel_prop *prop,
-				    struct device_node *node,
-				    struct vadc_channels *vadc_chans,
-				    int ch_min, int ch_max)
+				    struct device_node *node)
 {
 	const char *name = node->name;
 	u32 chan, value, varr[2];
@@ -832,12 +742,7 @@ static int vadc_get_dt_channel_data(struct device *dev,
 		return ret;
 	}
 
-	if (!vadc_chans) {
-		dev_err(dev, "%s No channels specified.\n", name);
-		return -EINVAL;
-	}
-
-	if (chan < ch_min || chan > ch_max) {
+	if (chan > VADC_CHAN_MAX || chan < VADC_CHAN_MIN) {
 		dev_err(dev, "%s invalid channel number %d\n", name, chan);
 		return -EINVAL;
 	}
@@ -847,7 +752,7 @@ static int vadc_get_dt_channel_data(struct device *dev,
 
 	ret = of_property_read_u32(node, "qcom,decimation", &value);
 	if (!ret) {
-		ret = qcom_vadc_decimation_from_dt(value);
+		ret = vadc_decimation_from_dt(value);
 		if (ret < 0) {
 			dev_err(dev, "%02x invalid decimation %d\n",
 				chan, value);
@@ -909,11 +814,10 @@ static int vadc_get_dt_channel_data(struct device *dev,
 
 static int vadc_get_dt_data(struct vadc_priv *vadc, struct device_node *node)
 {
-	struct vadc_channels *vadc_chan;
+	const struct vadc_channels *vadc_chan;
 	struct iio_chan_spec *iio_chan;
 	struct vadc_channel_prop prop;
 	struct device_node *child;
-	struct vadc_channels *vadc_chans;
 	unsigned int index = 0;
 	int ret;
 
@@ -933,20 +837,13 @@ static int vadc_get_dt_data(struct vadc_priv *vadc, struct device_node *node)
 
 	iio_chan = vadc->iio_chans;
 
-	vadc_chans = vadc->dev_data->vadc_chans;
-	if (!vadc_chans)
-		return -EINVAL;
-
 	for_each_available_child_of_node(node, child) {
-		ret = vadc_get_dt_channel_data(vadc->dev, &prop, child,
-					vadc_chans, vadc->dev_data->ch_min,
-						vadc->dev_data->ch_max);
+		ret = vadc_get_dt_channel_data(vadc->dev, &prop, child);
 		if (ret) {
 			of_node_put(child);
 			return ret;
 		}
 
-		prop.scale_fn_type = vadc_chans[prop.channel].scale_fn_type;
 		vadc->chan_props[index] = prop;
 
 		vadc_chan = &vadc_chans[prop.channel];
@@ -961,27 +858,25 @@ static int vadc_get_dt_data(struct vadc_priv *vadc, struct device_node *node)
 		iio_chan++;
 	}
 
-	if (vadc->dev_data->dynamic_calib) {
-		/* These channels are mandatory, they are used as reference points */
-		if (!vadc_get_channel(vadc, VADC_REF_1250MV)) {
-			dev_err(vadc->dev, "Please define 1.25V channel\n");
-			return -ENODEV;
-		}
+	/* These channels are mandatory, they are used as reference points */
+	if (!vadc_get_channel(vadc, VADC_REF_1250MV)) {
+		dev_err(vadc->dev, "Please define 1.25V channel\n");
+		return -ENODEV;
+	}
 
-		if (!vadc_get_channel(vadc, VADC_REF_625MV)) {
-			dev_err(vadc->dev, "Please define 0.625V channel\n");
-			return -ENODEV;
-		}
+	if (!vadc_get_channel(vadc, VADC_REF_625MV)) {
+		dev_err(vadc->dev, "Please define 0.625V channel\n");
+		return -ENODEV;
+	}
 
-		if (!vadc_get_channel(vadc, VADC_VDD_VADC)) {
-			dev_err(vadc->dev, "Please define VDD channel\n");
-			return -ENODEV;
-		}
+	if (!vadc_get_channel(vadc, VADC_VDD_VADC)) {
+		dev_err(vadc->dev, "Please define VDD channel\n");
+		return -ENODEV;
+	}
 
-		if (!vadc_get_channel(vadc, VADC_GND_REF)) {
-			dev_err(vadc->dev, "Please define GND channel\n");
-			return -ENODEV;
-		}
+	if (!vadc_get_channel(vadc, VADC_GND_REF)) {
+		dev_err(vadc->dev, "Please define GND channel\n");
+		return -ENODEV;
 	}
 
 	return 0;
@@ -1031,147 +926,15 @@ static int vadc_check_revision(struct vadc_priv *vadc)
 	return 0;
 }
 
-static int pmp8074_get_temp(struct thermal_zone_device *thermal,
-			     int *temp)
-{
-	struct vadc_thermal_data *vadc_therm = thermal->devdata;
-	struct vadc_priv *vadc;
-	struct vadc_channel_prop *prop;
-	u16 adc_code;
-	int rc = 0;
-
-	if (!vadc_therm)
-		return -EINVAL;
-
-	vadc = vadc_therm->vadc_dev;
-	if (!vadc)
-		return -EINVAL;
-
-	prop = &(vadc->chan_props[vadc_therm->thermal_chan]);
-	if (!prop)
-		return -EINVAL;
-
-	rc = vadc_do_conversion(vadc, prop, &adc_code);
-	if (rc) {
-		pr_err("VADC read error with %d\n", rc);
-		return rc;
-	}
-
-	/*
-	 * Temperature = 506 – (ADC_Counts * 100 /2397)
-	 */
-	*temp = PMP8074_PA_THERM_BASE
-	- ((adc_code * PMP8074_PA_THERM_FACTOR) / PMP8074_PA_THERM_SLOPE);
-
-	return rc;
-}
-
-static struct thermal_zone_device_ops pmp8074_thermal_ops = {
-	.get_temp = pmp8074_get_temp,
-};
-
-#define THERMALNODE_NAME_LENGTH	25
-static int32_t vadc_init_thermal(struct vadc_priv *vadc,
-					struct platform_device *pdev)
-{
-	struct device_node *child;
-	struct device_node *node = pdev->dev.of_node;
-	int i = 0;
-	bool thermal_node = false;
-
-	if (node == NULL)
-		goto thermal_err_sens;
-
-	if (!vadc->dev_data->thermal_ops) {
-		pr_info("No thermal ops to initialize.\n");
-		return 0;
-	}
-
-	for_each_child_of_node(node, child) {
-		char name[THERMALNODE_NAME_LENGTH];
-
-		vadc->vadc_therm_chan[i].thermal_chan = i;
-		thermal_node = of_property_read_bool(child,
-					"qcom,vadc-thermal-node");
-		if (thermal_node) {
-			/* Register with the thermal zone */
-			snprintf(name, sizeof(name), "%s", child->name);
-			vadc->vadc_therm_chan[i].vadc_dev = vadc;
-			vadc->vadc_therm_chan[i].tz_dev =
-				thermal_zone_device_register(name,
-				0, 0, &vadc->vadc_therm_chan[i],
-				vadc->dev_data->thermal_ops, NULL, 0, 0);
-			if (IS_ERR(vadc->vadc_therm_chan[i].tz_dev)) {
-				pr_err("vadc thermal device register failed.\n");
-				goto thermal_err_sens;
-			}
-		}
-		i++;
-		thermal_node = false;
-	}
-	return 0;
-thermal_err_sens:
-	pr_err("VADC thermal init failed.\n");
-	return -EINVAL;
-}
-
-static struct device_data default_data  = {
-	.vadc_chans = default_vadc_chans,
-	.reg = reg_offset_default,
-	.mode_ctl = true,
-	.dynamic_calib = true,
-	.force_decimation = true,
-	.decimation_mask = 0,
-	.ch_min = VADC_USBIN,
-	.ch_max = VADC_LR_MUX3_BUF_PU1_PU2_XO_THERM,
-	.adc_min = 0x6000,
-	.adc_max = 0xa800,
-	.uV_max = 1800000,
-	.adc_to_uV = NULL,
-	.adc_to_degc = NULL,
-	.thermal_ops = NULL,
-};
-
-static struct device_data pmp8064_data = {
-	.vadc_chans = pmp8074_vadc_chans,
-	.reg = reg_offset_pmp8074,
-	.mode_ctl = false,
-	.dynamic_calib = false,
-	.force_decimation = false,
-	.decimation_mask = 0xc,
-	.ch_min = VADC_PMP8074_GND_REF,
-	.ch_max = VADC_PMP8074_AMUX_THM3,
-	.adc_min = 0x0,
-	.adc_max = 0x4000,
-	.uV_max = 1875000,
-	.adc_to_uV = pmp8074_adc_to_uV,
-	.adc_to_degc = pmp8074_adc_to_degc,
-	.thermal_ops = &pmp8074_thermal_ops,
-};
-
-static const struct of_device_id vadc_match_table[] = {
-	{ .compatible = "qcom,spmi-vadc", .data = (void*)&default_data },
-	{ .compatible = "qcom,pmp8074-spmi-vadc", .data = (void*)&pmp8064_data },
-	{ }
-};
-MODULE_DEVICE_TABLE(of, vadc_match_table);
-
 static int vadc_probe(struct platform_device *pdev)
 {
-	const struct of_device_id *id;
 	struct device_node *node = pdev->dev.of_node;
-	struct device_node *child;
 	struct device *dev = &pdev->dev;
 	struct iio_dev *indio_dev;
 	struct vadc_priv *vadc;
 	struct regmap *regmap;
-	struct vadc_thermal_data *adc_thermal;
-	int ret, irq_eoc, count_adc_channel_list = 0;
+	int ret, irq_eoc;
 	u32 reg;
-
-	id = of_match_device(vadc_match_table, &pdev->dev);
-        if (!id || !id->data)
-                return -ENODEV;
 
 	regmap = dev_get_regmap(dev->parent, NULL);
 	if (!regmap)
@@ -1181,30 +944,11 @@ static int vadc_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return ret;
 
-	for_each_child_of_node(node, child)
-		count_adc_channel_list++;
-
-	if (!count_adc_channel_list) {
-		pr_err("No channel listing\n");
-		return -EINVAL;
-	}
-
 	indio_dev = devm_iio_device_alloc(dev, sizeof(*vadc));
 	if (!indio_dev)
 		return -ENOMEM;
 
 	vadc = iio_priv(indio_dev);
-
-	adc_thermal = devm_kzalloc(dev, (sizeof(struct vadc_thermal_data) *
-					count_adc_channel_list), GFP_KERNEL);
-	if (!adc_thermal)
-		return -ENOMEM;
-
-	vadc->vadc_therm_chan = adc_thermal;
-
-	vadc->dev_data = (struct device_data*)id->data;
-	pr_info("SPMI VADC - Min ch: %d Max ch: %d\n",
-			vadc->dev_data->ch_min, vadc->dev_data->ch_max);
 	vadc->regmap = regmap;
 	vadc->dev = dev;
 	vadc->base = reg;
@@ -1238,11 +982,9 @@ static int vadc_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	if ( vadc->dev_data->dynamic_calib) {
-		ret = vadc_measure_ref_points(vadc);
-		if (ret)
-			return ret;
-	}
+	ret = vadc_measure_ref_points(vadc);
+	if (ret)
+		return ret;
 
 	indio_dev->dev.parent = dev;
 	indio_dev->dev.of_node = node;
@@ -1252,20 +994,14 @@ static int vadc_probe(struct platform_device *pdev)
 	indio_dev->channels = vadc->iio_chans;
 	indio_dev->num_channels = vadc->nchannels;
 
-	ret = devm_iio_device_register(dev, indio_dev);
-	if (ret) {
-		dev_err(dev, "failed to register iio device - %d\n", ret);
-		return ret;
-	}
-
-	ret = vadc_init_thermal(vadc, pdev);
-	if (ret) {
-		dev_err(dev, "failed to initialize thermal adc\n");
-		return ret;
-	}
-
-	return 0;
+	return devm_iio_device_register(dev, indio_dev);
 }
+
+static const struct of_device_id vadc_match_table[] = {
+	{ .compatible = "qcom,spmi-vadc" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, vadc_match_table);
 
 static struct platform_driver vadc_driver = {
 	.driver = {
