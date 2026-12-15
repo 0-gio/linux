@@ -451,6 +451,8 @@ char *get_enum_fax_file_event_type_name (enum fax_file_event_type value) {
 		default: return("fax_file_event_type_unknown");
 		case FAX_FILE_EVENT_NEW_FILE: return("FAX_FILE_EVENT_NEW_FILE");
 		case FAX_FILE_EVENT_REMOVED_FILE: return("FAX_FILE_EVENT_REMOVED_FILE");
+		case FAX_FILE_EVENT_READ: return("FAX_FILE_EVENT_READ");
+		case FAX_FILE_EVENT_UNREAD: return("FAX_FILE_EVENT_UNREAD");
 	}
 }
 
@@ -507,6 +509,7 @@ char *get_enum_wlan_info_special_name (enum wlan_info_special value) {
 		case STATUS_WPS_START: return("STATUS_WPS_START");
 		case STATUS_WPS_DISCOVERY: return("STATUS_WPS_DISCOVERY");
 		case STATUS_WPS_OVERLAP: return("STATUS_WPS_OVERLAP");
+		case STATUS_WPS_STOP: return("STATUS_WPS_STOP");
 	}
 }
 

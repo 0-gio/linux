@@ -58,10 +58,18 @@ config AVM_WATCHDOG
 config AVM_WATCHDOG_SHIM
 	bool "Watchdog driver shim for standard watchdog drivers"
 	depends on AVM_WATCHDOG && AVM_WATCHDOG_SHIM_SUPPORT
+	depends on HPET_TIMER || !X86
+	select AVM_NMI_WATCHDOG if X86
 	help
 	  This watchdog sub-driver adds support for attaching the AVM ar7
 	  watchdog driver to any standard watchdog device driver supported by
 	  the watchdog core.
+
+config AVM_NMI_WATCHDOG
+	bool "HPET based NMI watchdog"
+	depends on AVM_WATCHDOG && HPET_TIMER
+	help
+	  Run a watchdog routine in an NMI triggered periodically by the HPET.
 
 config AVM_DEBUG
 	bool "support for AVM Debug"
@@ -75,6 +83,14 @@ config AVM_DEBUG_BUF_SHIFT
     depends on AVM_DEBUG
     help
       Selects the debug buffer size
+
+config AVM_DEBUG_CONSOLE
+	bool "support for AVM Debug console"
+	depends on AVM_DEBUG
+	default n
+	help
+	  Implements the console bending via a console driver and
+	  CON_MUTED (avm-only) support.
 
 config AVM_LED_EVENTS
 	bool "support for AVM Led event based version"
@@ -187,5 +203,13 @@ config AVM_MODULE_MEM
 
 	    Secondly on platforms employing RTE modules are prohibited from generating tlb-misses
 	    and must therefore reside in physical memory and can not be vmapped.
+
+config AVM_PROMCONFIG_FORCE_WORDALIGNED_ACCESS
+	bool "Word-align all prom config flash access"
+	depends on AVM_SAMMEL
+	default y
+	help
+	    Force word-alignment for all reads of the prom-config flash area.
+	    You should not need this on new F!Boxen.
 
 endmenu

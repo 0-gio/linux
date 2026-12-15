@@ -68,6 +68,14 @@ struct pa_sg_group {
 
 static DEFINE_SPINLOCK(avm_pa_sg_lock);
 
+#ifdef AVM_PA_SESSIONGROUPS_WITH_PACKET_PROCESSOR
+#define AVM_PA_SG_LOCK(flags) spin_lock_irqsave(&avm_pa_sg_lock, flags)
+#define AVM_PA_SG_UNLOCK(flags) spin_unlock_irqrestore(&avm_pa_sg_lock, flags)
+#else
+#define AVM_PA_SG_LOCK(flags) spin_lock_bh(&avm_pa_sg_lock)
+#define AVM_PA_SG_UNLOCK(flags) spin_unlock_bh(&avm_pa_sg_lock)
+#endif
+
 /* ------------------------------------------------------------------------ */
 
 static struct avm_pa_sg_global {
@@ -368,6 +376,7 @@ pa_sg_session_remove_groups(struct avm_pa_session *session)
 void avm_pa_sg_session_link(struct avm_pa_session *session,
 			    struct sk_buff *skb)
 {
+	unsigned long flags __maybe_unused;
 	unsigned short groupid;
 	unsigned int i;
 
@@ -376,7 +385,7 @@ void avm_pa_sg_session_link(struct avm_pa_session *session,
 	 * think about handling of out of memory or other error conditions
 	 */
 
-	spin_lock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_LOCK(flags);
 	{
 #ifdef AVM_PA_SESSIONGROUPS_WITH_PACKET_PROCESSOR
 		struct PpsgcAssignedGroupCounters *gc;
@@ -405,14 +414,16 @@ void avm_pa_sg_session_link(struct avm_pa_session *session,
 		}
 #endif
 	}
-	spin_unlock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_UNLOCK(flags);
 }
 
 void avm_pa_sg_session_unlink(struct avm_pa_session *session)
 {
-	spin_lock_bh(&avm_pa_sg_lock);
+	unsigned long flags __maybe_unused;
+
+	AVM_PA_SG_LOCK(flags);
 	pa_sg_session_remove_groups(session);
-	spin_unlock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_UNLOCK(flags);
 }
 
 void avm_pa_sg_show_session(struct avm_pa_session *session,
@@ -446,19 +457,20 @@ int avm_pa_session_belongs_to_sg(struct avm_pa_session *session,
 int avm_pa_sg_alloc_by_groupid(unsigned short groupid)
 {
 	struct avm_pa_sg_global *ctx = &pa_sg_glob;
+	unsigned long flags __maybe_unused;
 	struct pa_sg_group *group;
 	int ret = -1;
 
 	BUG_ON(groupid == 0 || groupid >= AVM_PA_MAX_SESSIONGROUP);
 
-	spin_lock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_LOCK(flags);
 	group = &ctx->groups[groupid];
 	if (group->groupid != groupid) {
 		memset(&group->closed, 0, sizeof(group->closed));
 		group->groupid = groupid;
 		ret = 0;
 	}
-	spin_unlock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_UNLOCK(flags);
 	return ret;
 }
 EXPORT_SYMBOL(avm_pa_sg_alloc_by_groupid);
@@ -466,11 +478,11 @@ EXPORT_SYMBOL(avm_pa_sg_alloc_by_groupid);
 unsigned short avm_pa_sg_alloc(void)
 {
 	struct avm_pa_sg_global *ctx = &pa_sg_glob;
+	unsigned long flags __maybe_unused;
 	struct pa_sg_group *group;
 	unsigned short groupid;
 
-	spin_lock_bh(&avm_pa_sg_lock);
-
+	AVM_PA_SG_LOCK(flags);
 	for (groupid = AVM_PA_MAX_SESSIONGROUP-1; groupid > 0; groupid--) {
 		group = &ctx->groups[groupid];
 		if (group->groupid != groupid) {
@@ -479,7 +491,7 @@ unsigned short avm_pa_sg_alloc(void)
 			break;
 		}
 	}
-	spin_unlock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_UNLOCK(flags);
 
 	return groupid;
 }
@@ -487,38 +499,40 @@ EXPORT_SYMBOL(avm_pa_sg_alloc);
 
 int avm_pa_sg_free(unsigned short groupid)
 {
+	unsigned long flags __maybe_unused;
 	struct pa_sg_group *group;
 	int ret = -1;
 
 	BUG_ON(groupid == 0 || groupid >= AVM_PA_MAX_SESSIONGROUP);
 
-	spin_lock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_LOCK(flags);
 	group = pa_sg_group_get(groupid);
 	if (group) {
 		pa_sg_group_remove_sessions(group);
 		group->groupid = AVM_PA_MAX_SESSIONGROUP;
 		ret = 0;
 	}
-	spin_unlock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_UNLOCK(flags);
 	return ret;
 }
 EXPORT_SYMBOL(avm_pa_sg_free);
 
 int avm_pa_sg_restart(unsigned short groupid)
 {
+	unsigned long flags __maybe_unused;
 	struct pa_sg_group *group;
 	int ret = -1;
 
 	BUG_ON(groupid == 0 || groupid >= AVM_PA_MAX_SESSIONGROUP);
 
-	spin_lock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_LOCK(flags);
 	group = pa_sg_group_get(groupid);
 	if (group) {
 		pa_sg_group_remove_sessions(group);
 		memset(&group->closed, 0, sizeof(group->closed));
 		ret = 0;
 	}
-	spin_unlock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_UNLOCK(flags);
 	return ret;
 }
 EXPORT_SYMBOL(avm_pa_sg_restart);
@@ -526,6 +540,7 @@ EXPORT_SYMBOL(avm_pa_sg_restart);
 int avm_pa_sg_get_stats(unsigned short groupid,
 				struct avm_pa_sg_stats *counter)
 {
+	unsigned long flags __maybe_unused;
 	struct avm_pa_session *session;
 	struct pa_sg_group *group;
 	struct pa_sg_id *p;
@@ -536,13 +551,13 @@ int avm_pa_sg_get_stats(unsigned short groupid,
 
 	*counter = group->closed;
 
-	spin_lock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_LOCK(flags);
 	hlist_for_each_entry(p, &group->sessions, id_list) {
 		session = pa_sg_session_get(p->u.sessionid);
 		if (session)
 			pa_sg_add_session_stats(session, counter);
 	}
-	spin_unlock_bh(&avm_pa_sg_lock);
+	AVM_PA_SG_UNLOCK(flags);
 
 	return 0;
 }

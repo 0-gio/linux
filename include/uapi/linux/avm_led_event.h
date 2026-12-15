@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.32 ***/
+/*** LED-Events Version 2.33 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 32
+#define LED_EVENT_SUBVERSION 33
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -336,7 +336,9 @@ enum _led_event {
 	event_button_connect_wlan_repeater_long_start = 469,
 	event_button_connect_wlan_repeater_long_timeout = 470,
 	event_button_connect_wlan_repeater_long_done = 471,
-	LastEvent = 472
+	event_afb_aktiv = 472,
+	event_afb_inaktiv = 473,
+	LastEvent = 474
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 
@@ -395,7 +397,7 @@ void __led_release_external(enum _led_groups group_id) __attribute__ ((weak));
  * Die Action-Funktion muss im Interrupt-Kontext aufrufbar sein und sollte größere Aktionen
  * asynchron ausführen. 
  * Parameter der Action Funktion sind:
- *   - ĺed_id        => 0..99
+ *   - led_id        => 0..99
  *   - action        => led_ext_enable/led_ext_disable ermöglichen eine De/Initialisierung der 
  *                      LED-Ansteuerung; led_ext_error braucht hier nicht behandelt werden
  *   - callback_func => falls die Aktion asychron ausgeführt wird, soll callback_func()

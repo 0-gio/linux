@@ -357,18 +357,12 @@ static inline int rand(void)
 #define PKT_PUSH(pkt, len) skb_push(pkt, len)
 #define PKT_FREE(pkt)  dev_kfree_skb_any(pkt)
 #define PKT_COPY(pkt)  skb_copy(pkt, GFP_ATOMIC)
-#define PKT_TRIM(pkt, len)  pa_skb_trim(pkt, len)
+#define PKT_TRIM(pkt, len) pskb_trim(pkt, len)
 #ifdef AVM_PA_SKBUFF_HAS_VLAN_PROTO
 #define PA_VLAN_PROTO(pkt) (pkt)->vlan_proto
 #else
 #define PA_VLAN_PROTO(pkt) (constant_htons(ETH_P_8021Q))
 #endif
-
-static inline void pa_skb_trim(struct sk_buff *skb, unsigned int len)
-{
-   if (skb->len > len)
-      __skb_trim(skb, len);
-}
 
 static int pa_printk(void *type, const char *format, ...)
 #ifdef __GNUC__
@@ -598,7 +592,7 @@ struct avm_pa_global {
    .dbgprioacktrace = 0,
    .dbgstats = 0,
    .bsession_allowed = 1,
-   .tcp_timeout_secs = 30,
+   .tcp_timeout_secs = 10,
    .udp_timeout_secs = 10,
    .echo_timeout_secs = 3,
    .bridge_timeout_secs = 30,
@@ -814,6 +808,9 @@ static const char *pkttype2str(u16 pkttype, char *buf, size_t size)
          case IPPROTO_L2TP:
             snprintf(p, end-p, "+L2TPv3");
             break;
+         case IPPROTO_ESP:
+            snprintf(p, end-p, "+ESP");
+            break;
          default:
             snprintf(p, end-p, "+P%u", AVM_PA_PKTTYPE_IPPROTO(pkttype));
             break;
@@ -906,8 +903,21 @@ pa_l2tp_session_get_local(__be32 session_id)
    if (in_irq())
       return NULL;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0) || defined(AVM_L2TP_BACKPORT_4_15)
+   return l2tp_session_get(&init_net, NULL, ntohl(session_id));
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)
+   return l2tp_session_get(&init_net, NULL, ntohl(session_id), true);
+#else
    return l2tp_session_find(&init_net, NULL, ntohl(session_id));
+#endif
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)
+#define pa_l2tp_session_put_local(s) l2tp_session_dec_refcount(s)
+#else
+/* no-op since this kernel uses l2tp_session_find() w/o refcounting */
+#define pa_l2tp_session_put_local(s)
+#endif
 #endif
 
 static struct avm_pa_l2tp *
@@ -936,6 +946,7 @@ pa_l2tp_session_alloc(__be32 session_id)
          }
       }
       spin_unlock(&avm_pa_lock);
+      pa_l2tp_session_put_local(local_sess);
    }
 #endif
 
@@ -1275,7 +1286,6 @@ static int set_pkt_match(enum avm_pa_framing framing,
                   p += 2 * sizeof(__be16);
                   RETURN(AVM_PA_RX_OK);
                case IPPROTO_UDP:
-                  info->pkttype |= ipproto;
                   if (p + sizeof(struct udphdr) > end)
                      RETURN(AVM_PA_RX_ERROR_LEN);
                   if (pa_add_match(info, offset, AVM_PA_PORTS) < 0)
@@ -1285,6 +1295,7 @@ static int set_pkt_match(enum avm_pa_framing framing,
                      state = AVM_PA_LISP;
                      continue;
                   }
+                  info->pkttype |= ipproto;
                   full_hdrlen = (p - data) + sizeof(struct udphdr);
                   /* Only ports are stored */
                   p += 2 * sizeof(__be16);
@@ -1384,6 +1395,16 @@ static int set_pkt_match(enum avm_pa_framing framing,
                         continue;
                   }
                   break;
+               case IPPROTO_ESP:
+                  if (p + sizeof(struct ip_esp_hdr) > end)
+                     RETURN(AVM_PA_RX_ERROR_LEN);
+                  p += sizeof(struct ip_esp_hdr);
+                  if (pa_add_match(info, offset, AVM_PA_ESP) < 0)
+                     RETURN(AVM_PA_RX_ERROR_MATCH);
+                  /* Only supporting pass-through... */
+                  info->pkttype |= ipproto;
+                  /* Encrypted payload follows, terminate parsing. */
+                  RETURN(AVM_PA_RX_OK);
             }
             RETURN(AVM_PA_RX_BYPASS);
 
@@ -1505,6 +1526,9 @@ pa_match_postprocess(struct avm_pa_pkt_match *info)
          case AVM_PA_ICMPV6:
             info->hash ^= hdr->ports[0]; /* type + code */
             info->hash ^= hdr->ports[2]; /* id */
+            break;
+         case AVM_PA_ESP:
+            info->hash ^= hdr->esph.spi;
             break;
       }
    }
@@ -1628,6 +1652,10 @@ pa_match_cmp(struct avm_pa_pkt_match *a1, int a1_skip,
             break;
          case AVM_PA_GRE:
             rc = (int)h1->greh.protocol - (int)h2->greh.protocol;
+            if (rc) goto out;
+            break;
+         case AVM_PA_ESP:
+            rc = (int)h1->esph.spi - (int)h2->esph.spi;
             if (rc) goto out;
             break;
       }
@@ -1816,6 +1844,9 @@ static void pa_show_pkt_match(struct avm_pa_pkt_match *match,
             break;
          case AVM_PA_GRE:
             (*fprintffunc)(arg, "GRE Proto      : %04X\n", ntohs(hdr->greh.protocol));
+            break;
+         case AVM_PA_ESP:
+            (*fprintffunc)(arg, "ESP SPI        : 0x%08X\n", ntohl(hdr->esph.spi));
             break;
       }
    }
@@ -3063,7 +3094,7 @@ static void pa_show_macaddr(struct avm_pa_macaddr *macaddr,
                       macaddr->refcount, macaddr->pid_handle, pid->cfg.name);
 }
 
-static inline u32 macaddr_hash(unsigned char mac[ETH_ALEN])
+static inline u32 macaddr_hash(const unsigned char mac[ETH_ALEN])
 {
    u32 h = 0;
    int i;
@@ -3232,6 +3263,18 @@ pa_hw_pa_put(void)
    struct avm_pa_global *ctx = &pa_glob;
    return kref_put(&ctx->hw_pa_ref, _pa_hw_pa_release);
 }
+
+static int
+pa_hw_pa_valid(struct avm_hardware_pa *hwpa)
+{
+   /* exactly one of add_session or add_session_skb must be set */
+   if (hwpa->add_session && !hwpa->add_session_skb)
+      return 1;
+   if (!hwpa->add_session && hwpa->add_session_skb)
+      return 1;
+   return 0;
+}
+
 
 static void inline
 pa_pid_init(avm_pid_handle pid_handle, struct avm_pa_pid_cfg *cfg)
@@ -3748,6 +3791,7 @@ static struct avm_pa_session *pa_session_alloc(struct avm_pa_pkt_match *match)
             session->timeout = ctx->tcp_timeout_secs*HZ;
             break;
          case IPPROTO_UDP:
+         case IPPROTO_ESP:
             session->timeout = ctx->udp_timeout_secs*HZ;
             break;
          case IPPROTO_ICMPV6:
@@ -3869,7 +3913,7 @@ static void pa_show_session(struct avm_pa_session *session,
                      PA_VPID(ctx, session->ingress_vpid_handle)->cfg.name);
    }
 
-   if (ctx->hardware_pa.add_session) {
+   if (pa_hw_pa_valid(&ctx->hardware_pa)) {
       if ((session->in_hw || avm_pa_get_hw_session(session)) && ctx->hardware_pa.session_state)
          (*fprintffunc)(arg, "In HW          : %s\n", (*ctx->hardware_pa.session_state)(session));
       else
@@ -3889,6 +3933,10 @@ static void pa_show_session(struct avm_pa_session *session,
    }
 
    (*fprintffunc)(arg, "Realtime       : %s\n", session->realtime ? "yes" : "no");
+#ifdef CONFIG_AVM_PA_RPS
+   if (session->rps_cpu)
+      (*fprintffunc)(arg, "RPS cpu        : %d\n", session->rps_cpu - 1);
+#endif
 
    pa_show_pkt_match(&session->ingress,
                      session->bsession != 0, session->mod.pkttype,
@@ -4096,8 +4144,8 @@ pa_session_kill_rcu(struct rcu_head *head)
    struct avm_pa_session *session = container_of(head, struct avm_pa_session, kill_rcu);
 
    if (session->in_hw && ctx->hardware_pa.remove_session) {
-      (*ctx->hardware_pa.remove_session)(session);
       session->in_hw = 0;
+      (*ctx->hardware_pa.remove_session)(session);
       pa_hw_pa_put();
    }
 
@@ -4200,6 +4248,7 @@ static void pa_session_prioack_check(struct avm_pa_session *session)
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_egress *egress = avm_pa_first_egress(session);
    unsigned int oldprio = egress->output.priority;
+   int (*add_session)(struct avm_pa_session *avm_session);
 
    if (egress->tx_pkts > ctx->prioack_thresh_packets) {
       /*
@@ -4222,9 +4271,12 @@ static void pa_session_prioack_check(struct avm_pa_session *session)
          egress->output.priority = egress->output.orig_priority;
       }
 
-      if (ctx->hardware_pa.add_session && !ctx->hw_ppa_disabled) {
-         if ((*ctx->hardware_pa.add_session)(session) == AVM_PA_TX_SESSION_ADDED)
+      add_session = rcu_dereference(ctx->hardware_pa.add_session);
+      if (add_session && !ctx->hw_ppa_disabled && pa_hw_pa_get()) {
+         if (add_session(session) == AVM_PA_TX_SESSION_ADDED)
             session->in_hw = 1;
+         else
+            pa_hw_pa_put();
       }
 
       if (ctx->dbgprioack) {
@@ -4493,11 +4545,15 @@ pa_tick_session_gc_nolock(int force)
 
 #ifdef CONFIG_L2TP
    for (i = 0; i < ARRAY_SIZE(pd->l2tp_cache); i++) {
+      struct l2tp_session *local_sess;
       l2tp = &pd->l2tp_cache[i];
       /* We only clear the cache entry for now.
        * TODO: Maybe clear out corresponding sessions to truly stop forwarding */
-      if (pa_l2tp_session_get_local(l2tp->session_id) == NULL)
+      local_sess = pa_l2tp_session_get_local(l2tp->session_id);
+      if (local_sess == NULL)
          l2tp->session_id = 0;
+      else
+         pa_l2tp_session_put_local(local_sess);
    }
 #endif
 }
@@ -4971,6 +5027,7 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
 
    info->ingress_pid_handle = pid_handle;
    info->ingress_vpid_handle = 0;
+   info->egress_pid_handle = 0;
    info->egress_vpid_handle = 0;
    info->vpid_counted_slow = 0;
    info->is_accelerated = 0;
@@ -4987,11 +5044,9 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
    if ((ethh = pa_get_ethhdr(pid->ingress_framing, pkt)) != 0) {
       if ((session = pa_bsession_search(pid, ethh_hash(ethh), ethh)) != 0)
          goto accelerate;
-      if ((ethh->h_dest[0] & 1) == 0) {
-         if ((pid->ecfg.flags & AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK) == 0) {
-            u16 vlan_tci = pa_get_vlan_tag(pid->ingress_framing, pkt);
-            pa_check_and_handle_ingress_pid_change(ethh->h_source, pid_handle, vlan_tci);
-         }
+      if ((pid->ecfg.flags & AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK) == 0) {
+         u16 vlan_tci = pa_get_vlan_tag(pid->ingress_framing, pkt);
+         pa_check_and_handle_ingress_pid_change(ethh->h_source, pid_handle, vlan_tci);
       }
    }
 
@@ -5216,18 +5271,25 @@ int avm_pa_dev_pid_receive(struct avm_pa_dev_info *devinfo, PKT *pkt)
 
    if (devinfo->pid_handle) {
       struct avm_hardware_pa *hwpa = &ctx->hardware_pa;
-      if (!ctx->hw_ppa_disabled && hwpa && hwpa->try_to_accelerate) {
+      /* We must be careful here since try_to_accelerate might be module code
+       * that could be unloaded our the back. Therefore we must get an explicit
+       * ref on the hardware_pa since we aren't tied to a session yet.
+       */
+      if (hwpa->try_to_accelerate && !ctx->hw_ppa_disabled && pa_hw_pa_get()) {
          struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
          if (pid->rx_channel_activated) {
             if (pid->rx_channel_stopped == 0) {
-               if ((*hwpa->try_to_accelerate)(devinfo->pid_handle, pkt) <= 0)
-                  return AVM_PA_RX_STOLEN;
+               if (hwpa->try_to_accelerate(devinfo->pid_handle, pkt) <= 0)
+                  rc = AVM_PA_RX_STOLEN;
             } else {
                ctx->stats.rx_channel_stopped++;
             }
          }
+         pa_hw_pa_put();
       }
-      rc = avm_pa_pid_receive(devinfo->pid_handle, pkt);
+      if (rc != AVM_PA_RX_STOLEN) {
+         rc = avm_pa_pid_receive(devinfo->pid_handle, pkt);
+      }
    }
    return rc;
 }
@@ -5264,6 +5326,25 @@ void avm_pa_mark_shaped(PKT *pkt)
 #endif
 }
 EXPORT_SYMBOL(avm_pa_mark_shaped);
+
+void avm_pa_skb_set_rps(struct sk_buff *skb,
+                        const struct cpumask *allow,
+                        const struct cpumask *fallback)
+{
+#ifdef CONFIG_AVM_PA_RPS
+   AVM_PKT_INFO(skb)->rps_override = 1;
+   AVM_PKT_INFO(skb)->rps_allowed_mask = *allow;
+   AVM_PKT_INFO(skb)->rps_fallback_mask = *fallback;
+#if AVM_PA_TRACE
+   if (pa_glob.dbgtrace)
+      pa_printk(KERN_DEBUG, "avm_pa: %lu - %s (ingress %d)\n",
+                            pkt_uniq_id(skb),
+                            __func__,
+                            AVM_PKT_INFO(skb)->ingress_pid_handle);
+#endif
+#endif
+}
+EXPORT_SYMBOL(avm_pa_skb_set_rps);
 
 void avm_pa_use_protocol_specific_session(PKT *pkt)
 {
@@ -5353,7 +5434,8 @@ static inline unsigned int pa_calc_start_priority(struct avm_pa_pkt_info *info,
 }
 
 static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
-                                            PKT *pkt, struct sock *sk)
+                                            PKT *pkt,
+                                            enum avm_pa_egresstype etype, void *edata)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_data   *pd  = &pa_data;
@@ -5367,6 +5449,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    int headroom;
    char buf[64];
    int ret;
+   struct sock *sk = NULL;
 
 #if AVM_PA_TRACE
    if (ctx->dbgtrace) {
@@ -5379,89 +5462,84 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    if (ctx->disabled)
       return AVM_PA_TX_OK;
 
+   if (info->is_accelerated) {
+      ctx->stats.tx_accelerated++;
+      return AVM_PA_TX_OK;
+   }
+
    rcu_read_lock();
 
    epid = PA_PID(ctx, pid_handle);
 
-   if (!info->is_accelerated) {
+   /* Update vpid statistics also for packets that took the slow path. This enables using
+    * only the vpid counters for the online monitor (provided the avm_pa is enabled). */
+   if (!info->vpid_counted_slow
+         && (info->ingress_vpid_handle || info->egress_vpid_handle)) {
+      PKT *npkt;
+      u32 bytes = 0, len = PKT_LEN(pkt);
+      int nfrags = 0;
+      int casttype = info->match.casttype;
+      unsigned int prio, priority;
       unsigned long flags;
-      /* Update vpid statistics also for packets that took the slow path. This enables using
-       * only the vpid counters for the online monitor (provided the avm_pa is enabled). */
-      if (!info->vpid_counted_slow
-            && (info->ingress_vpid_handle || info->egress_vpid_handle)) {
-         PKT *npkt;
-         u32 bytes = 0, len = PKT_LEN(pkt);
-         int nfrags = 0;
-         int casttype = info->match.casttype;
-         unsigned int prio, priority;
 
-         skb_walk_frags(pkt, npkt) {
-            bytes += PKT_LEN(npkt) + len;
-            nfrags++;
-         }
-         if (!bytes)
-            bytes = len;
-         if (!nfrags)
-            nfrags = 1;
-
-         if (info->ingress_vpid_handle) {
-            ivpid = PA_VPID(ctx, info->ingress_vpid_handle);
-            write_lock_irqsave(&ivpid->slow_stats_lock, flags);
-            (&ivpid->slow_stats.rx_bytes)[casttype] += bytes;
-            (&ivpid->slow_stats.rx_unicast_pkt)[casttype] += nfrags;
-            /* update prio stats */
-            priority = pa_get_ingress_priority_from_pkt_mark(pkt->mark);
-            prio = pa_get_priority(priority);
-            ivpid->ingress_slow_sw_stats[prio].pkts += nfrags;
-            ivpid->ingress_slow_sw_stats[prio].bytes += bytes;
-            write_unlock_irqrestore(&ivpid->slow_stats_lock, flags);
-         }
-         if (info->egress_vpid_handle) {
-            evpid = PA_VPID(ctx, info->egress_vpid_handle);
-            write_lock_irqsave(&evpid->slow_stats_lock, flags);
-            evpid->slow_stats.tx_bytes += bytes;
-            (&evpid->slow_stats.tx_unicast_pkt)[casttype] += nfrags;
-            /* update prio stats */
-            if (info->match.ack_only)
-               priority = pa_calc_tack_priority(info, epid, pkt->priority);
-            else
-               priority = pkt->priority;
-            prio = pa_get_priority(priority);
-            evpid->slow_sw_stats[prio].pkts += nfrags;
-            evpid->slow_sw_stats[prio].bytes += bytes;
-            write_unlock_irqrestore(&evpid->slow_stats_lock, flags);
-         }
-         /* vpids must be accounted exactly once, in case of multple
-          * avm_pa_pid_snoop_transmit() calls */
-         info->vpid_counted_slow = 1;
+      skb_walk_frags(pkt, npkt) {
+         bytes += PKT_LEN(npkt) + len;
+         nfrags++;
       }
+      if (!bytes)
+         bytes = len;
+      if (!nfrags)
+         nfrags = 1;
+
+      if (info->ingress_vpid_handle) {
+         ivpid = PA_VPID(ctx, info->ingress_vpid_handle);
+         write_lock_irqsave(&ivpid->slow_stats_lock, flags);
+         (&ivpid->slow_stats.rx_bytes)[casttype] += bytes;
+         (&ivpid->slow_stats.rx_unicast_pkt)[casttype] += nfrags;
+         /* update prio stats */
+         priority = pa_get_ingress_priority_from_pkt_mark(pkt->mark);
+         prio = pa_get_priority(priority);
+         ivpid->ingress_slow_sw_stats[prio].pkts += nfrags;
+         ivpid->ingress_slow_sw_stats[prio].bytes += bytes;
+         write_unlock_irqrestore(&ivpid->slow_stats_lock, flags);
+      }
+      if (info->egress_vpid_handle) {
+         evpid = PA_VPID(ctx, info->egress_vpid_handle);
+         write_lock_irqsave(&evpid->slow_stats_lock, flags);
+         evpid->slow_stats.tx_bytes += bytes;
+         (&evpid->slow_stats.tx_unicast_pkt)[casttype] += nfrags;
+         /* update prio stats */
+         if (info->match.ack_only)
+            priority = pa_calc_tack_priority(info, epid, pkt->priority);
+         else
+            priority = pkt->priority;
+         prio = pa_get_priority(priority);
+         evpid->slow_sw_stats[prio].pkts += nfrags;
+         evpid->slow_sw_stats[prio].bytes += bytes;
+         write_unlock_irqrestore(&evpid->slow_stats_lock, flags);
+      }
+      /* vpids must be accounted exactly once, in case of multple
+       * avm_pa_pid_snoop_transmit() calls */
+      info->vpid_counted_slow = 1;
    }
 
    if (info->do_not_accelerate) {
       ctx->stats.tx_bypass++;
       if (ctx->dbgnosession) {
-         pa_printk(KERN_DEBUG, "Bypass          : do not accelerate\n");
+         pa_printk(KERN_DEBUG, "Bypass         : do not accelerate\n");
          data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
-         pa_printk(KERN_DEBUG, "Data            : %s\n", buf);
+         pa_printk(KERN_DEBUG, "Data           : %s\n", buf);
+         pa_printk(KERN_DEBUG, "---------------\n");
       }
       goto tx_bypass;
    }
 
-   if (sk) { /* input to local system */
+   if (info->ingress_pid_handle == 0) {
+      ctx->stats.tx_local++;
+      goto tx_bypass;
+   }
 
-      ipid = PA_PID(ctx, info->ingress_pid_handle);
-      ethh = 0;
-
-   } else { /* forwarded or bridged */
-
-      if (info->is_accelerated) {
-         ctx->stats.tx_accelerated++;
-         goto tx_bypass;
-      }
-      if (info->ingress_pid_handle == 0) {
-         ctx->stats.tx_local++;
-         goto tx_bypass;
-      }
+   if (etype == avm_pa_egresstype_output) { /* forwarded or bridged */
       if (info->session_handle != 0) {
          BUG_ON(info->egress_pid_handle == 0);
          if (info->shaped == 0 && info->egress_pid_handle != pid_handle) {
@@ -5488,10 +5566,12 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
             goto tx_bypass;
          }
       }
-
-      ipid = PA_PID(ctx, info->ingress_pid_handle);
-      ethh = pa_get_ethhdr(epid->egress_framing, pkt);
+   } else if (etype == avm_pa_egresstype_local) {
+      sk = edata;
    }
+
+   ipid = PA_PID(ctx, info->ingress_pid_handle);
+   ethh = pa_get_ethhdr(epid->egress_framing, pkt);
 
    if (info->match.syn || info->match.fin) {
       ctx->stats.tx_bypass++;
@@ -5499,7 +5579,9 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          pa_printk(KERN_DEBUG, "Bypass         : %s\n", info->match.syn ? "Syn" : "Fin");
          data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
          pa_printk(KERN_DEBUG, "Data           : %s\n", buf);
+         pa_printk(KERN_DEBUG, "<- pkt_info  ->\n");
          pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
+         pa_printk(KERN_DEBUG, "---------------\n");
       }
       goto tx_bypass;
    }
@@ -5508,11 +5590,14 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    if (ret != AVM_PA_RX_OK) {
       ctx->stats.tx_bypass++;
       if (ctx->dbgnosession) {
-         pa_printk(KERN_DEBUG, "Bypass          : precheck failed (%d)\n", ret);
+         pa_printk(KERN_DEBUG, "Bypass         : precheck failed (%d)\n", ret);
          data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
-         pa_printk(KERN_DEBUG, "Data            : %s\n", buf);
+         pa_printk(KERN_DEBUG, "Data           : %s\n", buf);
+         pa_printk(KERN_DEBUG, "<- pkt_info  ->\n");
          pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
+         pa_printk(KERN_DEBUG, "<- pkt_match ->\n");
          pa_show_pkt_match(&match, 0, 0, pa_printk, KERN_DEBUG);
+         pa_printk(KERN_DEBUG, "---------------\n");
       }
       goto tx_bypass;
    }
@@ -5522,6 +5607,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
     */
    if ((session = pa_session_search(ipid, &info->match)) == 0) {
       int (*add_session)(struct avm_pa_session *avm_session);
+      int (*add_session_skb)(struct avm_pa_session *avm_session, struct sk_buff *skb);
       int hw_ok;
       /* Grab temporary references for use during CREATE state.
        * If the session fails to reach ACTIVE state, then pa_session_kill() will take
@@ -5558,19 +5644,13 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       egress->pid_handle = egress_pid_handle;
       egress->vpid_handle = info->egress_vpid_handle;
       egress->match = match;
-      if (sk) {
-         if (avm_pa_sock_is_realtime(sk))
+      if (etype == avm_pa_egresstype_local) {
+         if (sk && avm_pa_sock_is_realtime(sk))
             session->realtime = 1;
          egress->type = avm_pa_egresstype_local;
          egress->local.dev = pkt->dev;
          egress->local.dst = dst_clone(skb_dst(pkt));
          egress->local.skb_iif = SKB_IFF(pkt);
-#ifdef CONFIG_AVM_PA_RPS
-         /* For local sessions we try to keep it on the same CPU as the receiving
-          * process. For now we assume the kernel has already selected the best cpu
-          * and follow its decision. */
-         session->rps_cpu = smp_processor_id() + 1;
-#endif
       } else {
          egress->type = avm_pa_egresstype_output;
          egress->output.dst = skb_dst(pkt) ? dst_clone(skb_dst(pkt)) : NULL;
@@ -5600,6 +5680,34 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          u16 vlan_tag = pa_get_vlan_tag(epid->egress_framing, pkt);
          egress->destmac = pa_macaddr_link(ethh->h_dest, pid_handle, vlan_tag);
       }
+#ifdef CONFIG_AVM_PA_RPS
+      /* For local sessions we try to keep it on the same CPU as the receiving
+       * process. For now we assume the kernel has already selected the best cpu
+       * and follow its decision. If RPS was configured explicitly via
+       * avm_pa_skb_set_rps() then we commit to that CPU at session creation.
+       *
+       * Otherwise, CPU selection (via hash based on the flow) is deferred
+       * to the fast path because there may be multiple flows within a single
+       * bridge session.
+       */
+      if (info->rps_override || etype == avm_pa_egresstype_local) {
+         int cpu = info->match.hash & (CONFIG_AVM_PA_RPS_QUEUES-1);
+         if (etype == avm_pa_egresstype_local)
+            cpu = smp_processor_id();
+
+         if (info->rps_override) {
+            if (!cpumask_test_cpu(cpu, &info->rps_allowed_mask)) {
+               cpu = cpumask_any_but(&info->rps_fallback_mask, cpu);
+               if (cpu >= nr_cpu_ids) {
+                  cpu = cpumask_first(&info->rps_fallback_mask);
+                  if (cpu >= nr_cpu_ids)
+                     cpu = smp_processor_id(); /* RPS disabled */
+               }
+            }
+         }
+         session->rps_cpu = cpu + 1;
+      }
+#endif
 
       /* Bridged session are more efficient, but subject to a few restrictions:
        * - ethernet header must match, and nothing else
@@ -5733,25 +5841,27 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
        * d) HW-PA is not disabled
        */
       add_session = rcu_dereference(ctx->hardware_pa.add_session);
-      hw_ok =  !session->prioack_check         // b
-            &&  add_session                    // c
-            && !ctx->hw_ppa_disabled;          // d
+      add_session_skb = rcu_dereference(ctx->hardware_pa.add_session_skb);
+      hw_ok =  !session->prioack_check           // b
+            &&  (add_session || add_session_skb) // c
+            && !ctx->hw_ppa_disabled;            // d
 #ifdef CONFIG_VR9
-      if (sk) hw_ok = 0;                    // a
+      if (etype == avm_pa_egresstype_local) hw_ok = 0; // a
 #endif
       /* Must get a ref on the hardware pa before adding the session
        * to ensure that avm_pa_unregister_hardware_pa() doesn't do
        * complete(done) prematurely.
        */
       if (hw_ok && pa_hw_pa_get()) {
-         if (add_session(session) == AVM_PA_TX_SESSION_ADDED) {
+         int added = add_session_skb ? add_session_skb(session, pkt) : add_session(session);
+         if (added == AVM_PA_TX_SESSION_ADDED) {
             session->in_hw = 1;
          } else {
             pa_hw_pa_put();
          }
       }
       avm_pa_set_associated_session_handle(session);
-      if (sk)
+      if (etype == avm_pa_egresstype_local)
          ctx->stats.local_sess_ok++;
       else
          ctx->stats.tx_sess_ok++;
@@ -5772,7 +5882,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       if (   egress->pid_handle == pid_handle
           && egress->vpid_handle == info->egress_vpid_handle
           && pa_match_eq(&egress->match, &match)) {
-         if (sk) {
+         if (etype == avm_pa_egresstype_local) {
             ctx->stats.local_sess_exists++;
          } else {
             ctx->stats.tx_sess_exists++;
@@ -5796,8 +5906,8 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       }
       egress->vpid_handle = info->egress_vpid_handle;
       egress->match = match;
-      if (sk) {
-         if (avm_pa_sock_is_realtime(sk))
+      if (etype == avm_pa_egresstype_local) {
+         if (sk && avm_pa_sock_is_realtime(sk))
             session->realtime = 1;
          egress->type = avm_pa_egresstype_local;
          egress->local.dev = pkt->dev;
@@ -5912,12 +6022,10 @@ tx_bypass:
     * set TACK priority for TCP control and ack only packets
     *  2016-10-14 calle
     */
-   if (!info->is_accelerated) {
-      if (!sk && avm_pa_pid_tack_enabled(epid) ) {
-         if (info->match.syn || info->match.fin || info->match.ack_only) {
-            pkt->priority = pa_calc_tack_priority(info, epid, pkt->priority);
-            epid->prioack_acks++;
-         }
+   if (avm_pa_pid_tack_enabled(epid)) {
+      if (info->match.syn || info->match.fin || info->match.ack_only) {
+         pkt->priority = pa_calc_tack_priority(info, epid, pkt->priority);
+         epid->prioack_acks++;
       }
    }
    ret = AVM_PA_TX_BYPASS;
@@ -5931,7 +6039,7 @@ int avm_pa_dev_snoop_transmit(struct avm_pa_dev_info *devinfo, PKT *pkt)
    if (devinfo->vpid_handle)
       avm_pa_vpid_snoop_transmit(devinfo->vpid_handle, pkt);
    if (devinfo->pid_handle)
-      return avm_pa_pid_snoop_transmit(devinfo->pid_handle, pkt, 0);
+      return avm_pa_pid_snoop_transmit(devinfo->pid_handle, pkt, avm_pa_egresstype_output, 0);
    return AVM_PA_TX_OK;
 }
 EXPORT_SYMBOL(avm_pa_dev_snoop_transmit);
@@ -5945,7 +6053,7 @@ EXPORT_SYMBOL(avm_pa_dev_vpid_snoop_transmit);
 
 void _avm_pa_add_local_session(PKT *pkt, struct sock *sk)
 {
-   (void)avm_pa_pid_snoop_transmit(AVM_PKT_INFO(pkt)->ptype_pid_handle, pkt, sk);
+   (void)avm_pa_pid_snoop_transmit(AVM_PKT_INFO(pkt)->ptype_pid_handle, pkt, avm_pa_egresstype_local, sk);
 }
 EXPORT_SYMBOL(_avm_pa_add_local_session);
 
@@ -6360,44 +6468,50 @@ EXPORT_SYMBOL(avm_pa_dev_unregister);
 
 int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
 {
-   DECLARE_COMPLETION_ONSTACK(done);
    int ret;
    int my_pid_handle = devinfo->pid_handle;
+   struct avm_pa_global *ctx = &pa_glob;
+   struct avm_pa_pid *pid = PA_PID(ctx, my_pid_handle);
+   DECLARE_COMPLETION_ONSTACK(done);
 
    might_sleep();
    ret = avm_pa_dev_unregister(devinfo, &done);
+   if (ret != 0)
+      return ret;
+
    /* Normally there is no way to block indefinitely, but mark killable
     * in case of a bug somewhere.
     */
-   if (ret == 0 && (ret = wait_for_completion_killable_timeout(&done, HZ * 10)) <= 0) {
-      if (ret == 0) {
-         /* Timeout. This is fatal. Maybe some session hangs? */
-         int i;
-         struct avm_pa_global *ctx = &pa_glob;
-         struct avm_pa_pid *pid = PA_PID(ctx, my_pid_handle);
-         pr_crit("FATAL in %s!\n  PID %s is not removed. Refcount: %d.\n  Done: %p vs %p",
-                 __func__,
-                 pid->cfg.name,
-                 atomic_read(&pid->ref.refcount),
-                 &done, pid->release_completion /* should be NULL */);
-         for (i = 0; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
-            struct avm_pa_session *s = PA_SESSION(&pa_data, i);
-            if (s->on_list != AVM_PA_LIST_FREE) {
-               pa_show_session(s, pa_printk, KERN_CRIT);
-               pr_crit("hw_session     : %p\n\n", avm_pa_get_hw_session(s));
-            }
+   ret = wait_for_completion_killable_timeout(&done, HZ * 10);
+   if (ret == 0) {
+      /* Timeout. This is fatal. Maybe some session hangs? */
+      int i;
+      pr_crit("FATAL in %s!\n  PID %s is not removed. Refcount: %d.\n  Done: %p vs %p",
+              __func__,
+              pid->cfg.name,
+              atomic_read(&pid->ref.refcount),
+              &done, pid->release_completion /* should be NULL */);
+      for (i = 0; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
+         struct avm_pa_session *s = PA_SESSION(&pa_data, i);
+         if (s->on_list != AVM_PA_LIST_FREE) {
+            pa_show_session(s, pa_printk, KERN_CRIT);
+            pr_crit("hw_session     : %p\n\n", avm_pa_get_hw_session(s));
          }
-         pr_crit("last tick     : %ld\n", (long)(jiffies - last_tick));
-         pr_crit("next tick     : %ld\n", (long)(pa_glob.tick_timer.expires - jiffies));
-         BUG();
-      } else if (ret < 0) {
-         pr_err("avm_pa: %s: interrupted prematurely\n", __func__);
-      } else {
-         ret = 0; /* success */
       }
+      pr_crit("last tick     : %ld\n", (long)(jiffies - last_tick));
+      pr_crit("next tick     : %ld\n", (long)(pa_glob.tick_timer.expires - jiffies));
+      BUG();
+   } else if (ret < 0) {
+      /* Apparently we can get here during reboot. We continue without completing.
+       * The PID is not fully unregistered yet but we have an additional
+       * safe guard at registration to prevent double registration.
+       */
+      pr_err("avm_pa: %s: interrupted prematurely\n", __func__);
+      pid->release_completion = NULL;
+      return ret;
+   } else {
+      return 0; /* completed! */
    }
-
-   return ret;
 }
 EXPORT_SYMBOL(avm_pa_dev_unregister_sync);
 
@@ -6409,29 +6523,42 @@ int
 avm_pa_pid_set_hwinfo(avm_pid_handle pid_handle,
                       struct avm_pa_pid_hwinfo *hw)
 {
+   return avm_pa_pid_set_hwinfo2(pid_handle, hw, sizeof(*hw), GFP_ATOMIC);
+}
+EXPORT_SYMBOL(avm_pa_pid_set_hwinfo);
+
+int
+avm_pa_pid_set_hwinfo2(avm_pid_handle pid_handle,
+                       struct avm_pa_pid_hwinfo *hw,
+                       size_t sizeof_hwinfo,
+                       gfp_t gfp)
+{
    struct avm_pa_pid *pid = pa_pid_get_pid(pid_handle);
+
+   /* Perhaps the module calling this must be recompiled */
+   BUG_ON(hw && sizeof_hwinfo < sizeof(struct avm_pa_pid_hwinfo));
+   BUG_ON(hw == NULL && sizeof_hwinfo != 0);
 
    if (!pid) {
       pr_err("avm_pa_pid_set_hwinfo: pid %u not registered\n",
              pid_handle);
-      return -1;
+      return -ENODEV;
    }
-
    kfree(pid->hw);
    pid->hw = NULL;
 
    if (hw) {
-      pid->hw = kmemdup(hw, sizeof(*hw), GFP_ATOMIC);
+      pid->hw = kmemdup(hw, sizeof_hwinfo, gfp);
       if (!pid->hw) {
          pr_err("avm_pa_pid_set_hwinfo: kmalloc failed\n");
          pa_pid_put(pid_handle);
-         return -1;
+         return -ENOMEM;
       }
    }
    pa_pid_put(pid_handle);
    return 0;
 }
-EXPORT_SYMBOL(avm_pa_pid_set_hwinfo);
+EXPORT_SYMBOL(avm_pa_pid_set_hwinfo2);
 
 struct avm_pa_pid_hwinfo *
 avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle)
@@ -6467,12 +6594,12 @@ int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle)
    hwpa = &ctx->hardware_pa;
    if (   pid->rx_channel_activated == 0
        && pid->ingress_framing == avm_pa_framing_ether
-       && pid->ecfg.rx_slow
        && hwpa->alloc_rx_channel) {
       if ((*hwpa->alloc_rx_channel)(pid_handle) < 0) {
          pr_err("avm_pa: can't activate rx channel, pid %u (%s)\n",
                 pid_handle, pid->cfg.name);
       } else {
+         pid->rx_channel_stopped = 0;
          pid->rx_channel_activated = 1;
          pr_info("avm_pa: rx channel activated, pid %u (%s)\n",
                  pid_handle, pid->cfg.name);
@@ -6592,17 +6719,27 @@ int avm_pa_register_hardware_pa(struct avm_hardware_pa *pa_functions)
 {
    struct avm_pa_global *ctx = &pa_glob;
 
-   if (!pa_functions || !pa_functions->add_session)
+   if (!pa_functions || pa_functions->flags)
       return -EINVAL;
 
-   if (ctx->hardware_pa.add_session) {
-      pr_err("avm_pa: hardware_pa already registered");
+   if (!pa_hw_pa_valid(pa_functions))
+      return -EINVAL;
+
+   if (pa_hw_pa_valid(&ctx->hardware_pa)) {
+      pr_err("avm_pa: hardware_pa already registered\n");
       return -EADDRINUSE;
    }
 
-   BUG_ON(pa_hw_pa_get());
-   kref_init(&ctx->hw_pa_ref);
+   if (pa_hw_pa_get()) {
+      /* We can only get here if an avm_pa_unregister_hardware_pa() call
+       * didn't complete yet.
+       */
+      pr_err("avm_pa: deregistration pending\n");
+      pa_hw_pa_put();
+      return -EAGAIN;
+   }
 
+   kref_init(&ctx->hw_pa_ref);
    ctx->hardware_pa = *pa_functions;
    if (pa_functions->alloc_tx_channel || pa_functions->alloc_rx_channel) {
       avm_pid_handle n;
@@ -6621,24 +6758,48 @@ EXPORT_SYMBOL(avm_pa_register_hardware_pa);
 int avm_pa_unregister_hardware_pa(struct avm_hardware_pa *pa_functions, struct completion *done)
 {
    struct avm_pa_global *ctx = &pa_glob;
-   if (pa_functions) {
-      BUG_ON(ctx->hardware_pa.add_session != pa_functions->add_session);
+   struct avm_hardware_pa *hwpa = &ctx->hardware_pa;
+   int n;
 
-      /* Stop adding hw sessions. the read side might still have a cached pointer
-       * and add sessions but this is OK since they hold a ref on the hw_pa
-       * and we're not doing the complete(done) here.
-       */
-      rcu_assign_pointer(ctx->hardware_pa.add_session, NULL);
-      ctx->hw_pa_flush_completion = done;
-      if (!pa_hw_pa_put()) {
-         /* kill all sessions in hw pa if necessary. pa_hw_pa_put returns 0
-          * if any session is in_hw (has a reference).
-          */
-         avm_pa_flush_hw_sessions();
+   if (!pa_functions)
+      return -ENODEV;
+
+   BUG_ON(hwpa->add_session != pa_functions->add_session);
+   BUG_ON(hwpa->add_session_skb != pa_functions->add_session_skb);
+
+   /* Stop adding hw sessions. the read side might still have a cached pointer
+    * and add sessions but this is OK since they hold a ref on the hw_pa
+    * and we're not doing the complete(done) here.
+    */
+   rcu_assign_pointer(hwpa->add_session, NULL);
+   rcu_assign_pointer(hwpa->add_session_skb, NULL);
+
+   for (n=1; n < CONFIG_AVM_PA_MAX_PID; n++) {
+      struct avm_pa_pid *pid = pa_pid_get_pid(n);
+      if (pid) {
+         pid->rx_channel_stopped = 1;
+         if (pid->tx_channel_activated) {
+            pid->tx_channel_activated = 0;
+            if (hwpa->free_tx_channel)
+               hwpa->free_tx_channel(n);
+         }
+         if (pid->rx_channel_activated) {
+            pid->rx_channel_activated = 0;
+            if (hwpa->free_rx_channel)
+               hwpa->free_rx_channel(n);
+         }
+         avm_pa_pid_put(n);
       }
-      return 0;
    }
-   return -ENODEV;
+
+   ctx->hw_pa_flush_completion = done;
+   if (!pa_hw_pa_put()) {
+      /* kill all sessions in hw pa if necessary. pa_hw_pa_put returns 0
+       * if any session is in_hw (has a reference).
+       */
+      avm_pa_flush_hw_sessions();
+   }
+   return 0;
 }
 EXPORT_SYMBOL(avm_pa_unregister_hardware_pa);
 
@@ -6646,6 +6807,7 @@ int avm_pa_unregister_hardware_pa_sync(struct avm_hardware_pa *pa_functions)
 {
    DECLARE_COMPLETION_ONSTACK(done);
    int ret;
+   struct avm_pa_global *ctx = &pa_glob;
 
    might_sleep();
    ret = avm_pa_unregister_hardware_pa(pa_functions, &done);
@@ -6653,8 +6815,14 @@ int avm_pa_unregister_hardware_pa_sync(struct avm_hardware_pa *pa_functions)
    /* Normally there is no way to block indefinitely, but mark killable
     * in case of a bug somewhere.
     */
-   if (ret == 0 && wait_for_completion_killable(&done))
+   if (ret == 0 && wait_for_completion_killable(&done)) {
       pr_err("avm_pa: %s: interrupted prematurely\n", __func__);
+      /* If we get here we must continue before completing.
+       * The hardware_pa is not fully unregistered yet but there are additional
+       * safe guards at registration to prevent double registration.
+       */
+      ctx->hw_pa_flush_completion = NULL;
+   }
 
    return ret;
 }
@@ -6678,7 +6846,7 @@ static void pa_show_brief_status_header(pa_fprintf fprintffunc, void *arg)
       mode = "enabled";
    (*fprintffunc)(arg, "State          : %s\n", mode);
 
-   if (ctx->hardware_pa.add_session) {
+   if (pa_hw_pa_valid(&ctx->hardware_pa)) {
       mode = ctx->hw_ppa_disabled ? "disabled" : "enable";
       (*fprintffunc)(arg, "HW State       : %s\n", mode);
    }
@@ -7477,6 +7645,24 @@ avm_pa_flush_sessions_with_destmac(struct avm_pa_macaddr *destmac)
    }
    pa_flush_sessions_selective(fn, "destmac", destmac);
 }
+
+void
+avm_pa_flush_sessions_for_mac(const unsigned char mac[ETH_ALEN])
+{
+   struct avm_pa_global *ctx = &pa_glob;
+   u32 hash = macaddr_hash(mac);
+   struct avm_pa_macaddr *p;
+
+   rcu_read_lock();
+   for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
+      if (memcmp(mac, &p->mac, ETH_ALEN) == 0) {
+         avm_pa_flush_sessions_with_destmac(p);
+         break;
+      }
+   }
+   rcu_read_unlock();
+}
+EXPORT_SYMBOL(avm_pa_flush_sessions_for_mac);
 
 
 static void avm_pa_sip_is_active(int state)
@@ -9214,6 +9400,25 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          } else {
             pr_err("avm_pa: %s: not enough parameters\n", argv[0]);
          }
+      } else if (!strcmp(argv[0], "timeout")) {
+         unsigned int val;
+
+         if (!argv[1] || !argv[2])
+            return -EINVAL;
+
+         val = simple_strtoul(argv[2], 0, 0);
+         if (!strcmp(argv[1], "tcp"))
+            ctx->tcp_timeout_secs = val;
+         else if (!strcmp(argv[1], "udp"))
+            ctx->udp_timeout_secs = val;
+         else if (!strcmp(argv[1], "echo"))
+            ctx->echo_timeout_secs = val;
+         else if (!strcmp(argv[1], "bridge"))
+            ctx->bridge_timeout_secs = val;
+         else
+            return -EINVAL;
+
+         pr_info("avm_pa: setting timeout for %s to %u seconds\n", argv[1], val);
       } else if (!strcmp(argv[0], "debug")) {
          if (argv[1] && !strcmp(argv[1], "unreg-hw-pa")) {
             int ret;

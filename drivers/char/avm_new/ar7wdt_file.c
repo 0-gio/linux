@@ -27,11 +27,6 @@ typedef int INT32;
 #if defined(CONFIG_MIPS)
 #include <asm/prom.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
-#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
-#include <asm/mach-ohio/wdtimer.h>
-#elif defined(CONFIG_MIPS_UR8)
-#include <asm/mach-ur8/wdtimer.h>
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include <linux/kdev_t.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>

@@ -123,6 +123,7 @@ endif
 
 $(KCONFIG_CONFIG): $(wildcard $(AVM_KCONFIG_CONFIG))
 	$(if $<,@echo "UPD $< -> $@")
+	$(if $<,@mkdir -p $(@D))
 	$(if $<,@cat </dev/null $< >$@)
 
 _kernelrelease = $(shell cat include/config/kernel.release 2> /dev/null)

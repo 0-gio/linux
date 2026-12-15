@@ -469,6 +469,7 @@ $enum{wlan_info_special} = {
 		{ "name" => "STATUS_WPS_START", "value" => "4" },
 		{ "name" => "STATUS_WPS_DISCOVERY", "value" => "5" },
 		{ "name" => "STATUS_WPS_OVERLAP", "value" => "6" },
+		{ "name" => "STATUS_WPS_STOP", "value" => "7" },
         ]
 };
 $enum{wlan_sm_states} = {
@@ -538,6 +539,8 @@ $enum{fax_file_event_type} = {
     "enum" => [
         { "name" => "FAX_FILE_EVENT_NEW_FILE", "value" => "0" },
         { "name" => "FAX_FILE_EVENT_REMOVED_FILE", "value" => "1" },
+        { "name" => "FAX_FILE_EVENT_READ", "value" => "2" },
+        { "name" => "FAX_FILE_EVENT_UNREAD", "value" => "3" },
     ]
 };
 

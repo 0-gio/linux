@@ -1,0 +1,25 @@
+# avm/conf/linux-4.9.atomp7.changes-252x
+#
+# This file contains product specific config changes for F!B6666/HW252x.
+# Changes will be merged with settings from avm/conf/linux-4.9.atomp7 and
+# written to avm/conf/linux-4.9.atomp7.Fritz_Box_HW252x.
+# Cp. avm/make/atomp7.make for implementation details.
+#
+# TODO:
+#   * Implement this ^^
+
+# Disable F!B6591 specific wifi acceleration (litepath/directpath)
+# CONFIG_CONNECT_ADP_WIFI_MUX is not set
+# CONFIG_LTQ_PPA_API_DIRECTPATH is not set
+# CONFIG_LTQ_PPA_API_DIRECTPATH_HAS_NEW_API is not set
+# CONFIG_WIFI_MUX is not set
+
+# Enable F!B6660 specific wifi acceleration (directoconnect)
+CONFIG_PUMA_LITEPATH=n
+CONFIG_DIRECTCONNECT_DP_API=y
+CONFIG_DIRECTCONNECT_DP_DBG=y
+CONFIG_DIRECTCONNECT_DP_LITEPATH=y
+CONFIG_DIRECTCONNECT_DP_XRX750=y
+CONFIG_LTQ_DATAPATH=y
+CONFIG_LTQ_DATAPATH_DBG=y
+CONFIG_LTQ_DATAPATH_GRX750=y

@@ -498,6 +498,8 @@ uint32_t avm_event_check_enum_range_fax_file_event_type(enum fax_file_event_type
 	switch(E) {
 		case FAX_FILE_EVENT_NEW_FILE:
 		case FAX_FILE_EVENT_REMOVED_FILE:
+		case FAX_FILE_EVENT_READ:
+		case FAX_FILE_EVENT_UNREAD:
 			return 0;
 		default:
 			return 1;
@@ -566,6 +568,7 @@ uint32_t avm_event_check_enum_range_wlan_info_special(enum wlan_info_special E) 
 		case STATUS_WPS_START:
 		case STATUS_WPS_DISCOVERY:
 		case STATUS_WPS_OVERLAP:
+		case STATUS_WPS_STOP:
 			return 0;
 		default:
 			return 1;

@@ -44,10 +44,15 @@ else
 avm-compat-headers :=
 endif
 
+# For some rules it is crucial that filename paths are _not_ prefixed with
+# './', which occurs during in-tree builds.  $(non_local_srctree_slash) does
+# the correct filtering: "" (empty) or "$(srctree)/" (w/ trailing slash).
+non_local_srctree_slash = $(if $(filter-out .,$(srctree)),$(srctree)/)
+
 avm-compat-headers-uapi := $(filter include/generated/uapi/%,$(avm-compat-headers))
 avm-compat-headers-lisi:= $(filter include/generated/lisi/%,$(avm-compat-headers))
 # Collect UAPI folders that need to be installed
-avm-uapi-header-dirs := $(dir $(wildcard $(srctree)/$(src)/include/uapi/avm/*/))
+avm-uapi-header-dirs := $(dir $(wildcard $(non_local_srctree_slash)$(src)/include/uapi/avm/*/))
 __avm_uapi_install_targets := $(addprefix __uapi_install/,$(avm-uapi-header-dirs))
 
 gen-headers: $(avm-autogen-headers-y) $(avm-compat-headers)
@@ -83,7 +88,7 @@ endef
 # To avoid expensive reevaluation of all compatibility header files, the
 # dependencies are explicitly specified.  The generated headers only depend on
 # this makefile and the header file definition of the subproject.
-$(avm-compat-headers): $(srctree)/avm/make/generated/genhdr-stub.make
+$(avm-compat-headers): $(non_local_srctree_slash)avm/make/generated/genhdr-stub.make
 $(avm-compat-headers-uapi): include/generated/uapi/%: $(avm-compat-headers-file)
 	$(call gen_compat_header,$(@:include/generated/%=%))
 $(avm-compat-headers-lisi): include/generated/lisi/%: $(avm-compat-headers-file)
@@ -107,12 +112,19 @@ $(__avm_uapi_install_targets): __uapi_install/%/: % %/Kbuild FORCE
 		gen=$(<:$(srctree)/$(src)/include/%=include/generated/%)
 
 $(srctree)/$(src)/include/uapi/avm/%/Kbuild:
-	$(Q)echo 'header-y += $(notdir $(wildcard $(dir $@)/*.h))' > $@
-	$(Q)$(foreach hdr,\
-		$(filter $(@:$(srctree)/$(src)/%/Kbuild=%)/%,$(avm-autogen-headers-y:include/generated/%=include/%)),\
-		echo 'genhdr-y += $(notdir $(hdr))' >> $@\
-	)
-.INTERMEDIATE: $(addsuffix /Kbuild,$(avm-uapi-header-dirs))
+	$(Q)set -e; \
+	mkdir -p $(dir $@);			\
+	trap "rm -f $@" EXIT;			\
+	$(kecho) '  GEN     $@';		\
+	{ \
+	  echo 'header-y += $(notdir $(wildcard $(dir $@)/*.h))'; \
+	  for hdr in \
+	    $(filter $(@:$(non_local_srctree_slash)$(src)/%/Kbuild=%)/%,$(avm-autogen-headers-y:include/generated/%=include/%)); \
+	  do echo "genhdr-y += $${hdr##*/}"; done \
+	} >$@; \
+	trap - EXIT
+
+.INTERMEDIATE: $(addsuffix Kbuild,$(avm-uapi-header-dirs))
 
 .PHONY: FORCE gen-headers install-headers
 FORCE:

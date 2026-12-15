@@ -21,13 +21,42 @@
 #include <linux/mtd/partitions.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
-#include <linux/of_mtd.h>
 #include <linux/delay.h>
-#include <linux/dma/qcom_bam_dma.h>
 
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-#include <avm/tffs/tffs.h>
-#endif
+/* NANDc reg offsets */
+#define	NAND_FLASH_CMD			0x00
+#define	NAND_ADDR0			0x04
+#define	NAND_ADDR1			0x08
+#define	NAND_FLASH_CHIP_SELECT		0x0c
+#define	NAND_EXEC_CMD			0x10
+#define	NAND_FLASH_STATUS		0x14
+#define	NAND_BUFFER_STATUS		0x18
+#define	NAND_DEV0_CFG0			0x20
+#define	NAND_DEV0_CFG1			0x24
+#define	NAND_DEV0_ECC_CFG		0x28
+#define	NAND_DEV1_ECC_CFG		0x2c
+#define	NAND_DEV1_CFG0			0x30
+#define	NAND_DEV1_CFG1			0x34
+#define	NAND_READ_ID			0x40
+#define	NAND_READ_STATUS		0x44
+#define	NAND_DEV_CMD0			0xa0
+#define	NAND_DEV_CMD1			0xa4
+#define	NAND_DEV_CMD2			0xa8
+#define	NAND_DEV_CMD_VLD		0xac
+#define	SFLASHC_BURST_CFG		0xe0
+#define	NAND_ERASED_CW_DETECT_CFG	0xe8
+#define	NAND_ERASED_CW_DETECT_STATUS	0xec
+#define	NAND_EBI2_ECC_BUF_CFG		0xf0
+#define	FLASH_BUF_ACC			0x100
+
+#define	NAND_CTRL			0xf00
+#define	NAND_VERSION			0xf08
+#define	NAND_READ_LOCATION_0		0xf20
+#define	NAND_READ_LOCATION_1		0xf24
+
+/* dummy register offsets, used by write_reg_dma */
+#define	NAND_DEV_CMD1_RESTORE		0xdead
+#define	NAND_DEV_CMD_VLD_RESTORE	0xbeef
 
 /* NAND_FLASH_CMD bits */
 #define	PAGE_ACC			BIT(4)
@@ -80,7 +109,11 @@
 #define	READ_ADDR			0
 
 /* NAND_DEV_CMD_VLD bits */
-#define	READ_START_VLD			0
+#define	READ_START_VLD			BIT(0)
+#define	READ_STOP_VLD			BIT(1)
+#define	WRITE_START_VLD			BIT(2)
+#define	ERASE_START_VLD			BIT(3)
+#define	SEQ_READ_START_VLD		BIT(4)
 
 /* NAND_EBI2_ECC_BUF_CFG bits */
 #define	NUM_STEPS			0
@@ -102,11 +135,6 @@
 #define	ERASED_PAGE			(PAGE_ALL_ERASED | PAGE_ERASED)
 #define	ERASED_CW			(CODEWORD_ALL_ERASED | CODEWORD_ERASED)
 
-/* NAND_READ_LOCATION_n bits */
-#define READ_LOCATION_OFFSET		0
-#define READ_LOCATION_SIZE		16
-#define READ_LOCATION_LAST		31
-
 /* Version Mask */
 #define	NAND_VERSION_MAJOR_MASK		0xf0000000
 #define	NAND_VERSION_MAJOR_SHIFT	28
@@ -114,25 +142,19 @@
 #define	NAND_VERSION_MINOR_SHIFT	16
 
 /* NAND OP_CMDs */
-#define	PAGE_READ			0x2
-#define	PAGE_READ_WITH_ECC		0x3
-#define	PAGE_READ_WITH_ECC_SPARE	0x4
-#define	PROGRAM_PAGE			0x6
-#define	PAGE_PROGRAM_WITH_ECC		0x7
-#define	PROGRAM_PAGE_SPARE		0x9
-#define	BLOCK_ERASE			0xa
-#define	FETCH_ID			0xb
-#define	RESET_DEVICE			0xd
+#define	OP_PAGE_READ			0x2
+#define	OP_PAGE_READ_WITH_ECC		0x3
+#define	OP_PAGE_READ_WITH_ECC_SPARE	0x4
+#define	OP_PROGRAM_PAGE			0x6
+#define	OP_PAGE_PROGRAM_WITH_ECC	0x7
+#define	OP_PROGRAM_PAGE_SPARE		0x9
+#define	OP_BLOCK_ERASE			0xa
+#define	OP_FETCH_ID			0xb
+#define	OP_RESET_DEVICE			0xd
 
-/* NAND_CTRL bits */
-#define	BAM_MODE_EN			BIT(0)
-
-/* Value for NAND_DEV_CMD_VLD */
-#define NAND_DEV_CMD_VLD_VAL		(0x1D)
-
-#define UD_SIZE_BYTES_MASK	(0x3ff << UD_SIZE_BYTES)
-#define SPARE_SIZE_BYTES_MASK	(0xf << SPARE_SIZE_BYTES)
-#define ECC_NUM_DATA_BYTES_MASK	(0x3ff << ECC_NUM_DATA_BYTES)
+/* Default Value for NAND_DEV_CMD_VLD */
+#define NAND_DEV_CMD_VLD_VAL		(READ_START_VLD | WRITE_START_VLD | \
+					 ERASE_START_VLD | SEQ_READ_START_VLD)
 
 /*
  * the NAND controller performs reads/writes with ECC in 516 byte chunks.
@@ -155,125 +177,12 @@
 #define	ECC_BCH_4BIT	BIT(2)
 #define	ECC_BCH_8BIT	BIT(3)
 
-/* Flags used for BAM DMA desc preparation*/
-/* Don't set the EOT in current tx sgl */
-#define DMA_DESC_FLAG_NO_EOT		(0x0001)
-/* Set the NWD flag in current sgl */
-#define DMA_DESC_FLAG_BAM_NWD		(0x0002)
-/* Close current sgl and start writing in another sgl */
-#define DMA_DESC_FLAG_BAM_NEXT_SGL	(0x0004)
-/*
- * Erased codeword status is being used two times in single transfer so this
- * flag will determine the current value of erased codeword status register
- */
-#define DMA_DESC_ERASED_CW_SET		(0x0008)
-
-/* Returns the dma address for reg read buffer */
-#define REG_BUF_DMA_ADDR(chip, vaddr) \
-	((chip)->reg_read_buf_phys + \
-	((uint8_t *)(vaddr) - (uint8_t *)(chip)->reg_read_buf))
-
-/* Returns the nand register physical address */
-#define NAND_REG_PHYS_ADDRESS(chip, addr) \
-	((chip)->base_dma + (addr))
-
-/* command element array size in bam transaction */
-#define BAM_CMD_ELEMENT_SIZE	(256)
-/* command sgl size in bam transaction */
-#define BAM_CMD_SGL_SIZE	(256)
-/* data sgl size in bam transaction */
-#define BAM_DATA_SGL_SIZE	(128)
-
-#define QPIC_NAND_COMPLETION_TIMEOUT	msecs_to_jiffies(1000)
-
-/* NANDc reg offsets enumeration */
-enum {
-	NAND_FLASH_CMD,
-	NAND_ADDR0,
-	NAND_ADDR1,
-	NAND_FLASH_CHIP_SELECT,
-	NAND_EXEC_CMD,
-	NAND_FLASH_STATUS,
-	NAND_BUFFER_STATUS,
-	NAND_DEV0_CFG0,
-	NAND_DEV0_CFG1,
-	NAND_DEV0_ECC_CFG,
-	NAND_DEV1_ECC_CFG,
-	NAND_DEV1_CFG0,
-	NAND_DEV1_CFG1,
-	NAND_READ_ID,
-	NAND_READ_STATUS,
-	NAND_DEV_CMD0,
-	NAND_DEV_CMD1,
-	NAND_DEV_CMD2,
-	NAND_DEV_CMD_VLD,
-	SFLASHC_BURST_CFG,
-	NAND_ERASED_CW_DETECT_CFG,
-	NAND_ERASED_CW_DETECT_STATUS,
-	NAND_EBI2_ECC_BUF_CFG,
-	FLASH_BUF_ACC,
-	NAND_CTRL,
-	NAND_VERSION,
-	NAND_READ_LOCATION_0,
-	NAND_READ_LOCATION_1,
-	NAND_READ_LOCATION_2,
-	NAND_READ_LOCATION_3,
-
-	/* dummy register offsets, used by write_reg_dma */
-	NAND_DEV_CMD1_RESTORE,
-	NAND_DEV_CMD_VLD_RESTORE,
-};
-
-/*
- * This data type corresponds to the BAM transaction which will be used for any
- * nand request.
- * @bam_ce - the array of bam command elements
- * @cmd_sgl - sgl for nand bam command pipe
- * @tx_sgl - sgl for nand bam consumer pipe
- * @rx_sgl - sgl for nand bam producer pipe
- * @bam_ce_index - the index in bam_ce which is available for next sgl request
- * @pre_bam_ce_index - the index in bam_ce which marks the start position ce
- *                     for current sgl. It will be used for size calculation
- *                     for current sgl
- * @cmd_sgl_cnt - no of entries in command sgl.
- * @tx_sgl_cnt - no of entries in tx sgl.
- * @rx_sgl_cnt - no of entries in rx sgl.
- * @chans_cnt - no of QPIC BAM channels in which the descriptors have been
- *		submitted for this transaction.
- * @completed_chans - no of QPIC BAM channels in which all the descriptors have
- *		      been processed and completion callback has been triggered.
- * @txn_done - the completion used for complete QPIC NAND transfer.
- */
-struct bam_transaction {
-	struct bam_cmd_element bam_ce[BAM_CMD_ELEMENT_SIZE];
-	struct qcom_bam_sgl cmd_sgl[BAM_CMD_SGL_SIZE];
-	struct qcom_bam_sgl tx_sgl[BAM_DATA_SGL_SIZE];
-	struct qcom_bam_sgl rx_sgl[BAM_DATA_SGL_SIZE];
-	uint32_t bam_ce_index;
-	uint32_t pre_bam_ce_index;
-	uint32_t cmd_sgl_cnt;
-	uint32_t tx_sgl_cnt;
-	uint32_t rx_sgl_cnt;
-	uint32_t chans_cnt;
-	uint32_t completed_chans;
-	struct completion txn_done;
-};
-
-/**
- * This data type corresponds to the nand dma descriptor
- * @list - list for desc_info
- * @dir - DMA transfer direction
- * @sgl - sgl which will be used for single sgl dma descriptor
- * @dma_desc - low level dma engine descriptor
- * @bam_desc_data - used for bam desc mappings
- */
 struct desc_info {
 	struct list_head node;
 
 	enum dma_data_direction dir;
 	struct scatterlist sgl;
 	struct dma_async_tx_descriptor *dma_desc;
-	struct qcom_bam_custom_data bam_desc_data;
 };
 
 /*
@@ -301,13 +210,6 @@ struct nandc_regs {
 	__le32 orig_vld;
 
 	__le32 ecc_buf_cfg;
-	__le32 read_location0;
-	__le32 read_location1;
-	__le32 read_location2;
-	__le32 read_location3;
-
-	__le32 erased_cw_detect_cfg_clr;
-	__le32 erased_cw_detect_cfg_set;
 };
 
 /*
@@ -323,7 +225,6 @@ struct nandc_regs {
  * @aon_clk:			another controller clock
  *
  * @chan:			dma channel
- * @bam_txn:			contains the bam transaction address
  * @cmd_crci:			ADM DMA CRCI for command flow control
  * @data_crci:			ADM DMA CRCI for data flow control
  * @desc_list:			DMA descriptor list (list of desc_infos)
@@ -333,7 +234,6 @@ struct nandc_regs {
  *				by upper layers directly
  * @buf_size/count/start:	markers for chip->read_buf/write_buf functions
  * @reg_read_buf:		local buffer for reading back registers via DMA
- * @reg_read_buf_phys:		contains dma address for register read buffer
  * @reg_read_pos:		marker for data read in reg_read_buf
  *
  * @regs:			a contiguous chunk of memory for DMA register
@@ -342,14 +242,6 @@ struct nandc_regs {
  * @cmd1/vld:			some fixed controller register values
  * @ecc_modes:			supported ECC modes by the current controller,
  *				initialized via DT match data
- * @bch_enabled:		flag to tell whether BCH or RS ECC mode is used
- * @dma_bam_enabled:		flag to tell whether nand controller is using
- *				bam dma
- * @create_sys_boot_layout:	create sysfs entry for boot_layout
- * @boot_layout:		flag to tell whether current layout is boot
- *				layout
- * @regs_offsets:		register offset mapping array
- * @panic:                      set if panic_reinit was called for this device
  */
 struct qcom_nand_controller {
 	struct nand_hw_control controller;
@@ -363,47 +255,23 @@ struct qcom_nand_controller {
 	struct clk *core_clk;
 	struct clk *aon_clk;
 
-	union {
-		struct {
-			struct dma_chan *tx_chan;
-			struct dma_chan *rx_chan;
-			struct dma_chan *cmd_chan;
-		};
-		struct {
-			struct dma_chan *chan;
-			unsigned int cmd_crci;
-			unsigned int data_crci;
-		};
-	};
-
+	struct dma_chan *chan;
+	unsigned int cmd_crci;
+	unsigned int data_crci;
 	struct list_head desc_list;
-	struct bam_transaction *bam_txn;
 
 	u8		*data_buffer;
-	bool		dma_bam_enabled;
-	bool		create_sys_boot_layout;
-	bool		boot_layout;
 	int		buf_size;
 	int		buf_count;
 	int		buf_start;
 
 	__le32 *reg_read_buf;
-	dma_addr_t reg_read_buf_phys;
 	int reg_read_pos;
 
 	struct nandc_regs *regs;
 
 	u32 cmd1, vld;
 	u32 ecc_modes;
-	u32 *regs_offsets;
-
-/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	bool panic;
-#define DESC_CACHE_PANIC_SIZE 32
-	DECLARE_BITMAP(desc_cache_panic_used, DESC_CACHE_PANIC_SIZE);
-	struct desc_info desc_cache_panic[DESC_CACHE_PANIC_SIZE];
-#endif
 };
 
 /*
@@ -456,196 +324,6 @@ struct qcom_nand_host {
 	u32 clrreadstatus;
 };
 
-/*
- * This data type corresponds to the nand driver data which will be used at
- * driver probe time
- * @ecc_modes - ecc mode for nand
- * @regs_offsets - contains the register offsets array pointer.
- * @dma_bam_enabled - whether this driver is using bam
- * @create_sys_boot_layout - create sysfs entry for boot layout
- */
-struct qcom_nand_driver_data {
-	u32 ecc_modes;
-	u32 *regs_offsets;
-	bool dma_bam_enabled;
-	bool create_sys_boot_layout;
-};
-
-/* Mapping tables which contains the actual register offsets */
-/* NAND controller Version 1.4.0 mapping table */
-u32 regs_offsets_v1_4_0[] = {
-	[NAND_FLASH_CMD] = 0x00,
-	[NAND_ADDR0] = 0x04,
-	[NAND_ADDR1] = 0x08,
-	[NAND_FLASH_CHIP_SELECT] = 0x0c,
-	[NAND_EXEC_CMD] = 0x10,
-	[NAND_FLASH_STATUS] = 0x14,
-	[NAND_BUFFER_STATUS] = 0x18,
-	[NAND_DEV0_CFG0] = 0x20,
-	[NAND_DEV0_CFG1] = 0x24,
-	[NAND_DEV0_ECC_CFG] = 0x28,
-	[NAND_DEV1_ECC_CFG] = 0x2c,
-	[NAND_DEV1_CFG0] = 0x30,
-	[NAND_DEV1_CFG1] = 0x34,
-	[NAND_READ_ID] = 0x40,
-	[NAND_READ_STATUS] = 0x44,
-	[NAND_DEV_CMD0] = 0xa0,
-	[NAND_DEV_CMD1] = 0xa4,
-	[NAND_DEV_CMD2] = 0xa8,
-	[NAND_DEV_CMD_VLD] = 0xac,
-	[SFLASHC_BURST_CFG] = 0xe0,
-	[NAND_ERASED_CW_DETECT_CFG] = 0xe8,
-	[NAND_ERASED_CW_DETECT_STATUS] = 0xec,
-	[NAND_EBI2_ECC_BUF_CFG] = 0xf0,
-	[FLASH_BUF_ACC] = 0x100,
-	[NAND_CTRL] = 0xf00,
-	[NAND_VERSION] = 0xf08,
-	[NAND_READ_LOCATION_0] = 0xf20,
-	[NAND_READ_LOCATION_1] = 0xf24,
-	[NAND_READ_LOCATION_2] = 0xf28,
-	[NAND_READ_LOCATION_3] = 0xf2c,
-	[NAND_DEV_CMD1_RESTORE] = 0xdead,
-	[NAND_DEV_CMD_VLD_RESTORE] = 0xbeef,
-};
-
-/* NAND controller Version 1.5.0 mapping table */
-u32 regs_offsets_v1_5_0[] = {
-	[NAND_FLASH_CMD] = 0x00,
-	[NAND_ADDR0] = 0x04,
-	[NAND_ADDR1] = 0x08,
-	[NAND_FLASH_CHIP_SELECT] = 0x0c,
-	[NAND_EXEC_CMD] = 0x10,
-	[NAND_FLASH_STATUS] = 0x14,
-	[NAND_BUFFER_STATUS] = 0x18,
-	[NAND_DEV0_CFG0] = 0x20,
-	[NAND_DEV0_CFG1] = 0x24,
-	[NAND_DEV0_ECC_CFG] = 0x28,
-	[NAND_DEV1_ECC_CFG] = 0x2c,
-	[NAND_DEV1_CFG0] = 0x30,
-	[NAND_DEV1_CFG1] = 0x34,
-	[NAND_READ_ID] = 0x40,
-	[NAND_READ_STATUS] = 0x44,
-	[NAND_DEV_CMD0] = 0x70a0,
-	[NAND_DEV_CMD1] = 0x70a4,
-	[NAND_DEV_CMD2] = 0x70a8,
-	[NAND_DEV_CMD_VLD] = 0x70ac,
-	[SFLASHC_BURST_CFG] = 0xe0,
-	[NAND_ERASED_CW_DETECT_CFG] = 0xe8,
-	[NAND_ERASED_CW_DETECT_STATUS] = 0xec,
-	[NAND_EBI2_ECC_BUF_CFG] = 0xf0,
-	[FLASH_BUF_ACC] = 0x100,
-	[NAND_CTRL] = 0xf00,
-	[NAND_VERSION] = 0x4f08,
-	[NAND_READ_LOCATION_0] = 0xf20,
-	[NAND_READ_LOCATION_1] = 0xf24,
-	[NAND_READ_LOCATION_2] = 0xf28,
-	[NAND_READ_LOCATION_3] = 0xf2c,
-	[NAND_DEV_CMD1_RESTORE] = 0xdead,
-	[NAND_DEV_CMD_VLD_RESTORE] = 0xbeef,
-};
-
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-static struct desc_info *desc_cache_panic_alloc(
-		struct qcom_nand_controller *nandc)
-{
-	unsigned int slot;
-
-	if (likely(!nandc->panic))
-		return kzalloc(sizeof(nandc->desc_cache_panic[0]), GFP_KERNEL);
-
-	do {
-		slot = find_next_zero_bit(nandc->desc_cache_panic_used,
-				DESC_CACHE_PANIC_SIZE, 0);
-		if (slot >= DESC_CACHE_PANIC_SIZE) {
-			dev_err(nandc->dev,
-					"Out of space in desc panic cache.\n");
-			return NULL;
-		}
-	} while(test_and_set_bit(slot, nandc->desc_cache_panic_used));
-
-	memset(&nandc->desc_cache_panic[slot], 0,
-			sizeof(nandc->desc_cache_panic[0]));
-
-	return &nandc->desc_cache_panic[slot];
-}
-
-static void desc_cache_panic_free(struct qcom_nand_controller *nandc,
-		struct desc_info *desc)
-{
-	unsigned int slot;
-
-	slot = (desc - nandc->desc_cache_panic) / sizeof(*desc);
-	if (slot > DESC_CACHE_PANIC_SIZE) {
-		if (unlikely(nandc->panic)) {
-			dev_err(nandc->dev, "[%s] %u is out of cache range.\n",
-					__func__, slot);
-		}
-		kfree(desc);
-		return;
-	}
-	clear_bit(slot,	nandc->desc_cache_panic_used);
-
-	return;
-}
-#endif
-
-/* Allocates and Initializes the BAM transaction */
-struct bam_transaction *alloc_bam_transaction(
-	struct qcom_nand_controller *nandc)
-{
-	struct bam_transaction *bam_txn;
-
-	bam_txn = devm_kzalloc(nandc->dev, sizeof(*bam_txn), GFP_KERNEL);
-
-	if (!bam_txn)
-		return NULL;
-
-	qcom_bam_sg_init_table(bam_txn->cmd_sgl, BAM_CMD_SGL_SIZE);
-	qcom_bam_sg_init_table(bam_txn->tx_sgl, BAM_DATA_SGL_SIZE);
-	qcom_bam_sg_init_table(bam_txn->rx_sgl, BAM_DATA_SGL_SIZE);
-
-	/* command channel will be always used so initialize with 1 */
-	bam_txn->chans_cnt = 1;
-	init_completion(&bam_txn->txn_done);
-
-	return bam_txn;
-}
-
-/* Clears the BAM transaction index */
-void clear_bam_transaction(struct qcom_nand_controller *nandc)
-{
-	struct bam_transaction *bam_txn = nandc->bam_txn;
-
-	if (!nandc->dma_bam_enabled)
-		return;
-
-	bam_txn->bam_ce_index = 0;
-	bam_txn->pre_bam_ce_index = 0;
-	bam_txn->cmd_sgl_cnt = 0;
-	bam_txn->tx_sgl_cnt = 0;
-	bam_txn->rx_sgl_cnt = 0;
-	/* command channel will be always used so initialize with 1 */
-	bam_txn->chans_cnt = 1;
-	bam_txn->completed_chans = 0;
-
-	reinit_completion(&bam_txn->txn_done);
-}
-
-/* Callback for DMA descriptor completion */
-static void qpic_bam_dma_done(void *data)
-{
-	struct bam_transaction *bam_txn = data;
-
-	bam_txn->completed_chans++;
-	/*
-	 * All the QPIC BAM channels will generate the callback upon completion
-	 * of last descriptor. Schedule the complete when all the QPIC BAM
-	 * channels have processed its descriptors.
-	 */
-	if (bam_txn->completed_chans == bam_txn->chans_cnt)
-		complete(&bam_txn->txn_done);
-}
-
 static inline struct qcom_nand_host *to_qcom_nand_host(struct nand_chip *chip)
 {
 	return container_of(chip, struct qcom_nand_host, chip);
@@ -660,13 +338,13 @@ get_qcom_nand_controller(struct nand_chip *chip)
 
 static inline u32 nandc_read(struct qcom_nand_controller *nandc, int offset)
 {
-	return ioread32(nandc->base + nandc->regs_offsets[offset]);
+	return ioread32(nandc->base + offset);
 }
 
 static inline void nandc_write(struct qcom_nand_controller *nandc, int offset,
 			       u32 val)
 {
-	iowrite32(val, nandc->base + nandc->regs_offsets[offset]);
+	iowrite32(val, nandc->base + offset);
 }
 
 static __le32 *offset_to_nandc_reg(struct nandc_regs *regs, int offset)
@@ -702,16 +380,6 @@ static __le32 *offset_to_nandc_reg(struct nandc_regs *regs, int offset)
 		return &regs->orig_vld;
 	case NAND_EBI2_ECC_BUF_CFG:
 		return &regs->ecc_buf_cfg;
-	case NAND_BUFFER_STATUS:
-		return &regs->clrreadstatus;
-	case NAND_READ_LOCATION_0:
-		return &regs->read_location0;
-	case NAND_READ_LOCATION_1:
-		return &regs->read_location1;
-	case NAND_READ_LOCATION_2:
-		return &regs->read_location2;
-	case NAND_READ_LOCATION_3:
-		return &regs->read_location3;
 	default:
 		return NULL;
 	}
@@ -753,15 +421,15 @@ static void update_rw_regs(struct qcom_nand_host *host, int num_cw, bool read)
 {
 	struct nand_chip *chip = &host->chip;
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
-	u32 cmd, cfg0, cfg1, ecc_bch_cfg, read_location0;
+	u32 cmd, cfg0, cfg1, ecc_bch_cfg;
 
 	if (read) {
 		if (host->use_ecc)
-			cmd = PAGE_READ_WITH_ECC | PAGE_ACC | LAST_PAGE;
+			cmd = OP_PAGE_READ_WITH_ECC | PAGE_ACC | LAST_PAGE;
 		else
-			cmd = PAGE_READ | PAGE_ACC | LAST_PAGE;
+			cmd = OP_PAGE_READ | PAGE_ACC | LAST_PAGE;
 	} else {
-			cmd = PROGRAM_PAGE | PAGE_ACC | LAST_PAGE;
+		cmd = OP_PROGRAM_PAGE | PAGE_ACC | LAST_PAGE;
 	}
 
 	if (host->use_ecc) {
@@ -770,20 +438,12 @@ static void update_rw_regs(struct qcom_nand_host *host, int num_cw, bool read)
 
 		cfg1 = host->cfg1;
 		ecc_bch_cfg = host->ecc_bch_cfg;
-		if (read)
-			read_location0 = (0 << READ_LOCATION_OFFSET) |
-				(host->cw_data << READ_LOCATION_SIZE) |
-				(1 << READ_LOCATION_LAST);
 	} else {
 		cfg0 = (host->cfg0_raw & ~(7U << CW_PER_PAGE)) |
 				(num_cw - 1) << CW_PER_PAGE;
 
 		cfg1 = host->cfg1_raw;
 		ecc_bch_cfg = 1 << ECC_CFG_ECC_DISABLE;
-		if (read)
-			read_location0 = (0 << READ_LOCATION_OFFSET) |
-				(host->cw_size << READ_LOCATION_SIZE) |
-				(1 << READ_LOCATION_LAST);
 	}
 
 	nandc_set_reg(nandc, NAND_FLASH_CMD, cmd);
@@ -794,104 +454,8 @@ static void update_rw_regs(struct qcom_nand_host *host, int num_cw, bool read)
 	nandc_set_reg(nandc, NAND_FLASH_STATUS, host->clrflashstatus);
 	nandc_set_reg(nandc, NAND_READ_STATUS, host->clrreadstatus);
 	nandc_set_reg(nandc, NAND_EXEC_CMD, 1);
-
-	if (read)
-		nandc_set_reg(nandc, NAND_READ_LOCATION_0, read_location0);
 }
 
-/*
- * Prepares the command descriptor for BAM DMA which will be used for NAND
- * register read and write. The command descriptor requires the command
- * to be formed in command element type so this function uses the command
- * element from bam transaction ce array and fills the same with required
- * data. A single SGL can contain multiple command elements so
- * DMA_DESC_FLAG_BAM_NEXT_SGL will be used for starting the separate SGL
- * after the current command element.
- */
-static int prep_dma_desc_command(struct qcom_nand_controller *nandc, bool read,
-					int reg_off, const void *vaddr,
-					int size, unsigned int flags)
-{
-	int bam_ce_size;
-	int i;
-	struct bam_cmd_element *bam_ce_buffer;
-	struct bam_transaction *bam_txn = nandc->bam_txn;
-
-	bam_ce_buffer = &bam_txn->bam_ce[bam_txn->bam_ce_index];
-
-	/* fill the command desc */
-	for (i = 0; i < size; i++) {
-		if (read) {
-			qcom_prep_bam_ce(&bam_ce_buffer[i],
-				NAND_REG_PHYS_ADDRESS(nandc, reg_off + 4 * i),
-				BAM_READ_COMMAND,
-				REG_BUF_DMA_ADDR(nandc,
-					(unsigned int *)vaddr + i));
-		} else {
-			qcom_prep_bam_ce(&bam_ce_buffer[i],
-				NAND_REG_PHYS_ADDRESS(nandc, reg_off + 4 * i),
-				BAM_WRITE_COMMAND,
-				*((unsigned int *)vaddr + i));
-		}
-	}
-
-	/* use the separate sgl after this command */
-	if (flags & DMA_DESC_FLAG_BAM_NEXT_SGL) {
-		bam_ce_buffer = &bam_txn->bam_ce[bam_txn->pre_bam_ce_index];
-		bam_txn->bam_ce_index += size;
-		bam_ce_size = (bam_txn->bam_ce_index -
-				bam_txn->pre_bam_ce_index) *
-				sizeof(struct bam_cmd_element);
-		sg_set_buf(&bam_txn->cmd_sgl[bam_txn->cmd_sgl_cnt].sgl,
-				bam_ce_buffer,
-				bam_ce_size);
-		if (flags & DMA_DESC_FLAG_BAM_NWD)
-			bam_txn->cmd_sgl[bam_txn->cmd_sgl_cnt].dma_flags =
-				DESC_FLAG_NWD | DESC_FLAG_CMD;
-		else
-			bam_txn->cmd_sgl[bam_txn->cmd_sgl_cnt].dma_flags =
-				DESC_FLAG_CMD;
-
-		bam_txn->cmd_sgl_cnt++;
-		bam_txn->pre_bam_ce_index = bam_txn->bam_ce_index;
-	} else {
-		bam_txn->bam_ce_index += size;
-	}
-
-	return 0;
-}
-
-/*
- * Prepares the data descriptor for BAM DMA which will be used for NAND
- * data read and write.
- */
-static int prep_dma_desc_data_bam(struct qcom_nand_controller *nandc, bool read,
-					int reg_off, const void *vaddr,
-					int size, unsigned int flags)
-{
-	struct bam_transaction *bam_txn = nandc->bam_txn;
-
-	if (read) {
-		sg_set_buf(&bam_txn->rx_sgl[bam_txn->rx_sgl_cnt].sgl,
-				vaddr, size);
-		bam_txn->rx_sgl[bam_txn->rx_sgl_cnt].dma_flags = 0;
-		bam_txn->rx_sgl_cnt++;
-	} else {
-		sg_set_buf(&bam_txn->tx_sgl[bam_txn->tx_sgl_cnt].sgl,
-				vaddr, size);
-		if (flags & DMA_DESC_FLAG_NO_EOT)
-			bam_txn->tx_sgl[bam_txn->tx_sgl_cnt].dma_flags = 0;
-		else
-			bam_txn->tx_sgl[bam_txn->tx_sgl_cnt].dma_flags =
-				DESC_FLAG_EOT;
-
-		bam_txn->tx_sgl_cnt++;
-	}
-
-	return 0;
-}
-
-/* Prepares the dma desciptor for adm dma engine */
 static int prep_dma_desc(struct qcom_nand_controller *nandc, bool read,
 			 int reg_off, const void *vaddr, int size,
 			 bool flow_control)
@@ -903,12 +467,7 @@ static int prep_dma_desc(struct qcom_nand_controller *nandc, bool read,
 	enum dma_transfer_direction dir_eng;
 	int ret;
 
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	desc = desc_cache_panic_alloc(nandc);
-#else
 	desc = kzalloc(sizeof(*desc), GFP_KERNEL);
-#endif
 	if (!desc)
 		return -ENOMEM;
 
@@ -962,12 +521,7 @@ static int prep_dma_desc(struct qcom_nand_controller *nandc, bool read,
 
 	return 0;
 err:
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	desc_cache_panic_free(nandc, desc);
-#else
 	kfree(desc);
-#endif
 
 	return ret;
 }
@@ -980,7 +534,7 @@ err:
  * @num_regs:		number of registers to read
  */
 static int read_reg_dma(struct qcom_nand_controller *nandc, int first,
-			int num_regs, unsigned int flags)
+			int num_regs)
 {
 	bool flow_control = false;
 	void *vaddr;
@@ -989,21 +543,11 @@ static int read_reg_dma(struct qcom_nand_controller *nandc, int first,
 	if (first == NAND_READ_ID || first == NAND_FLASH_STATUS)
 		flow_control = true;
 
+	size = num_regs * sizeof(u32);
 	vaddr = nandc->reg_read_buf + nandc->reg_read_pos;
 	nandc->reg_read_pos += num_regs;
 
-	if (nandc->dma_bam_enabled) {
-		size = num_regs;
-
-		return prep_dma_desc_command(nandc, true,
-				nandc->regs_offsets[first], vaddr, size,
-				flags);
-	}
-
-	size = num_regs * sizeof(u32);
-
-	return prep_dma_desc(nandc, true, nandc->regs_offsets[first], vaddr,
-			size, flow_control);
+	return prep_dma_desc(nandc, true, first, vaddr, size, flow_control);
 }
 
 /*
@@ -1014,7 +558,7 @@ static int read_reg_dma(struct qcom_nand_controller *nandc, int first,
  * @num_regs:		number of registers to write
  */
 static int write_reg_dma(struct qcom_nand_controller *nandc, int first,
-			 int num_regs, unsigned int flags)
+			 int num_regs)
 {
 	bool flow_control = false;
 	struct nandc_regs *regs = nandc->regs;
@@ -1026,34 +570,15 @@ static int write_reg_dma(struct qcom_nand_controller *nandc, int first,
 	if (first == NAND_FLASH_CMD)
 		flow_control = true;
 
-	if (first == NAND_ERASED_CW_DETECT_CFG) {
-		if (flags & DMA_DESC_ERASED_CW_SET)
-			vaddr = &regs->erased_cw_detect_cfg_set;
-		else
-			vaddr = &regs->erased_cw_detect_cfg_clr;
-	}
-
-	if (first == NAND_EXEC_CMD)
-		flags |= DMA_DESC_FLAG_BAM_NWD;
-
 	if (first == NAND_DEV_CMD1_RESTORE)
 		first = NAND_DEV_CMD1;
 
 	if (first == NAND_DEV_CMD_VLD_RESTORE)
 		first = NAND_DEV_CMD_VLD;
 
-	if (nandc->dma_bam_enabled) {
-		size = num_regs;
-
-		return prep_dma_desc_command(nandc, false,
-				nandc->regs_offsets[first], vaddr, size,
-				flags);
-	}
-
 	size = num_regs * sizeof(u32);
 
-	return prep_dma_desc(nandc, false, nandc->regs_offsets[first], vaddr,
-			size, flow_control);
+	return prep_dma_desc(nandc, false, first, vaddr, size, flow_control);
 }
 
 /*
@@ -1065,16 +590,9 @@ static int write_reg_dma(struct qcom_nand_controller *nandc, int first,
  * @size:		DMA transaction size in bytes
  */
 static int read_data_dma(struct qcom_nand_controller *nandc, int reg_off,
-			 const u8 *vaddr, int size, unsigned int flags)
+			 const u8 *vaddr, int size)
 {
-	if (nandc->dma_bam_enabled)
-		return prep_dma_desc_data_bam(nandc, true,
-			nandc->regs_offsets[FLASH_BUF_ACC] + reg_off -
-			FLASH_BUF_ACC, vaddr, size, flags);
-
-	return prep_dma_desc(nandc, true,
-		nandc->regs_offsets[FLASH_BUF_ACC] + reg_off - FLASH_BUF_ACC,
-		vaddr, size, false);
+	return prep_dma_desc(nandc, true, reg_off, vaddr, size, false);
 }
 
 /*
@@ -1086,84 +604,25 @@ static int read_data_dma(struct qcom_nand_controller *nandc, int reg_off,
  * @size:		DMA transaction size in bytes
  */
 static int write_data_dma(struct qcom_nand_controller *nandc, int reg_off,
-			  const u8 *vaddr, int size, unsigned int flags)
+			  const u8 *vaddr, int size)
 {
-	if (nandc->dma_bam_enabled)
-		return prep_dma_desc_data_bam(nandc, false,
-			nandc->regs_offsets[FLASH_BUF_ACC] + reg_off -
-			FLASH_BUF_ACC, vaddr, size, flags);
-
-	return prep_dma_desc(nandc, false,
-		nandc->regs_offsets[FLASH_BUF_ACC] + reg_off - FLASH_BUF_ACC,
-		vaddr, size, false);
+	return prep_dma_desc(nandc, false, reg_off, vaddr, size, false);
 }
 
 /*
  * helper to prepare dma descriptors to configure registers needed for reading a
  * codeword/step in a page
  */
-static void config_cw_read(struct qcom_nand_controller *nandc, bool use_ecc)
+static void config_cw_read(struct qcom_nand_controller *nandc)
 {
-	write_reg_dma(nandc, NAND_FLASH_CMD, 3, 0);
-	write_reg_dma(nandc, NAND_DEV0_CFG0, 3, 0);
-	write_reg_dma(nandc, NAND_EBI2_ECC_BUF_CFG, 1, 0);
+	write_reg_dma(nandc, NAND_FLASH_CMD, 3);
+	write_reg_dma(nandc, NAND_DEV0_CFG0, 3);
+	write_reg_dma(nandc, NAND_EBI2_ECC_BUF_CFG, 1);
 
-	write_reg_dma(nandc, NAND_ERASED_CW_DETECT_CFG, 1, 0);
-	write_reg_dma(nandc, NAND_ERASED_CW_DETECT_CFG, 1,
-				DMA_DESC_ERASED_CW_SET);
-	if (nandc->dma_bam_enabled)
-		write_reg_dma(nandc, NAND_READ_LOCATION_0, 1,
-				DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_EXEC_CMD, 1);
 
-
-	write_reg_dma(nandc, NAND_EXEC_CMD, 1, DMA_DESC_FLAG_BAM_NWD |
-				DMA_DESC_FLAG_BAM_NEXT_SGL);
-
-	if (use_ecc) {
-		read_reg_dma(nandc, NAND_FLASH_STATUS, 2, 0);
-		read_reg_dma(nandc, NAND_ERASED_CW_DETECT_STATUS, 1,
-			     DMA_DESC_FLAG_BAM_NEXT_SGL);
-	} else {
-		read_reg_dma(nandc, NAND_FLASH_STATUS, 1,
-			     DMA_DESC_FLAG_BAM_NEXT_SGL);
-	}
-}
-
-/*
- * Helpers to prepare DMA descriptors for configuring registers
- * before reading a NAND page with BAM.
- */
-static void config_bam_page_read(struct qcom_nand_controller *nandc)
-{
-	write_reg_dma(nandc, NAND_FLASH_CMD, 3, 0);
-	write_reg_dma(nandc, NAND_DEV0_CFG0, 3, 0);
-	write_reg_dma(nandc, NAND_EBI2_ECC_BUF_CFG, 1, 0);
-	write_reg_dma(nandc, NAND_ERASED_CW_DETECT_CFG, 1, 0);
-	write_reg_dma(nandc, NAND_ERASED_CW_DETECT_CFG, 1,
-				DMA_DESC_ERASED_CW_SET |
-				DMA_DESC_FLAG_BAM_NEXT_SGL);
-}
-
-/*
- * Helpers to prepare DMA descriptors for configuring registers
- * before reading each codeword in NAND page with BAM.
- */
-static void config_bam_cw_read(struct qcom_nand_controller *nandc, bool use_ecc)
-{
-	if (nandc->dma_bam_enabled)
-		write_reg_dma(nandc, NAND_READ_LOCATION_0, 4, 0);
-
-	write_reg_dma(nandc, NAND_FLASH_CMD, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
-	write_reg_dma(nandc, NAND_EXEC_CMD, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
-
-	if (use_ecc) {
-		read_reg_dma(nandc, NAND_FLASH_STATUS, 2, 0);
-		read_reg_dma(nandc, NAND_ERASED_CW_DETECT_STATUS, 1,
-			     DMA_DESC_FLAG_BAM_NEXT_SGL);
-	} else {
-		read_reg_dma(nandc, NAND_FLASH_STATUS, 1,
-			     DMA_DESC_FLAG_BAM_NEXT_SGL);
-	}
+	read_reg_dma(nandc, NAND_FLASH_STATUS, 2);
+	read_reg_dma(nandc, NAND_ERASED_CW_DETECT_STATUS, 1);
 }
 
 /*
@@ -1172,20 +631,19 @@ static void config_bam_cw_read(struct qcom_nand_controller *nandc, bool use_ecc)
  */
 static void config_cw_write_pre(struct qcom_nand_controller *nandc)
 {
-	write_reg_dma(nandc, NAND_FLASH_CMD, 3, 0);
-	write_reg_dma(nandc, NAND_DEV0_CFG0, 3, 0);
-	write_reg_dma(nandc, NAND_EBI2_ECC_BUF_CFG, 1,
-				DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_FLASH_CMD, 3);
+	write_reg_dma(nandc, NAND_DEV0_CFG0, 3);
+	write_reg_dma(nandc, NAND_EBI2_ECC_BUF_CFG, 1);
 }
 
 static void config_cw_write_post(struct qcom_nand_controller *nandc)
 {
-	write_reg_dma(nandc, NAND_EXEC_CMD, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_EXEC_CMD, 1);
 
-	read_reg_dma(nandc, NAND_FLASH_STATUS, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	read_reg_dma(nandc, NAND_FLASH_STATUS, 1);
 
-	write_reg_dma(nandc, NAND_FLASH_STATUS, 1, 0);
-	write_reg_dma(nandc, NAND_READ_STATUS, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_FLASH_STATUS, 1);
+	write_reg_dma(nandc, NAND_READ_STATUS, 1);
 }
 
 /*
@@ -1199,14 +657,12 @@ static int nandc_param(struct qcom_nand_host *host)
 	struct nand_chip *chip = &host->chip;
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 
-	clear_bam_transaction(nandc);
-
 	/*
 	 * NAND_CMD_PARAM is called before we know much about the FLASH chip
 	 * in use. we configure the controller to perform a raw read of 512
 	 * bytes to read onfi params
 	 */
-	nandc_set_reg(nandc, NAND_FLASH_CMD, PAGE_READ | PAGE_ACC | LAST_PAGE);
+	nandc_set_reg(nandc, NAND_FLASH_CMD, OP_PAGE_READ | PAGE_ACC | LAST_PAGE);
 	nandc_set_reg(nandc, NAND_ADDR0, 0);
 	nandc_set_reg(nandc, NAND_ADDR1, 0);
 	nandc_set_reg(nandc, NAND_DEV0_CFG0, 0 << CW_PER_PAGE
@@ -1224,8 +680,7 @@ static int nandc_param(struct qcom_nand_host *host)
 
 	/* configure CMD1 and VLD for ONFI param probing */
 	nandc_set_reg(nandc, NAND_DEV_CMD_VLD,
-		      (nandc->vld & ~(1 << READ_START_VLD))
-		      | 0 << READ_START_VLD);
+		      (nandc->vld & ~READ_START_VLD));
 	nandc_set_reg(nandc, NAND_DEV_CMD1,
 		      (nandc->cmd1 & ~(0xFF << READ_ADDR))
 		      | NAND_CMD_PARAM << READ_ADDR);
@@ -1234,26 +689,21 @@ static int nandc_param(struct qcom_nand_host *host)
 
 	nandc_set_reg(nandc, NAND_DEV_CMD1_RESTORE, nandc->cmd1);
 	nandc_set_reg(nandc, NAND_DEV_CMD_VLD_RESTORE, nandc->vld);
-	nandc_set_reg(nandc, NAND_READ_LOCATION_0,
-				(0 << READ_LOCATION_OFFSET) |
-				(512 << READ_LOCATION_SIZE) |
-				(1 << READ_LOCATION_LAST));
 
-	write_reg_dma(nandc, NAND_DEV_CMD_VLD, 1, 0);
-	write_reg_dma(nandc, NAND_DEV_CMD1, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_DEV_CMD_VLD, 1);
+	write_reg_dma(nandc, NAND_DEV_CMD1, 1);
 
 	nandc->buf_count = 512;
 	memset(nandc->data_buffer, 0xff, nandc->buf_count);
 
-	config_cw_read(nandc, false);
+	config_cw_read(nandc);
 
 	read_data_dma(nandc, FLASH_BUF_ACC, nandc->data_buffer,
-		      nandc->buf_count, 0);
+		      nandc->buf_count);
 
 	/* restore CMD1 and VLD regs */
-	write_reg_dma(nandc, NAND_DEV_CMD1_RESTORE, 1, 0);
-	write_reg_dma(nandc, NAND_DEV_CMD_VLD_RESTORE, 1,
-				DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_DEV_CMD1_RESTORE, 1);
+	write_reg_dma(nandc, NAND_DEV_CMD_VLD_RESTORE, 1);
 
 	return 0;
 }
@@ -1264,10 +714,8 @@ static int erase_block(struct qcom_nand_host *host, int page_addr)
 	struct nand_chip *chip = &host->chip;
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 
-	clear_bam_transaction(nandc);
-
 	nandc_set_reg(nandc, NAND_FLASH_CMD,
-		      BLOCK_ERASE | PAGE_ACC | LAST_PAGE);
+		      OP_BLOCK_ERASE | PAGE_ACC | LAST_PAGE);
 	nandc_set_reg(nandc, NAND_ADDR0, page_addr);
 	nandc_set_reg(nandc, NAND_ADDR1, 0);
 	nandc_set_reg(nandc, NAND_DEV0_CFG0,
@@ -1277,14 +725,14 @@ static int erase_block(struct qcom_nand_host *host, int page_addr)
 	nandc_set_reg(nandc, NAND_FLASH_STATUS, host->clrflashstatus);
 	nandc_set_reg(nandc, NAND_READ_STATUS, host->clrreadstatus);
 
-	write_reg_dma(nandc, NAND_FLASH_CMD, 3, DMA_DESC_FLAG_BAM_NEXT_SGL);
-	write_reg_dma(nandc, NAND_DEV0_CFG0, 2, DMA_DESC_FLAG_BAM_NEXT_SGL);
-	write_reg_dma(nandc, NAND_EXEC_CMD, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_FLASH_CMD, 3);
+	write_reg_dma(nandc, NAND_DEV0_CFG0, 2);
+	write_reg_dma(nandc, NAND_EXEC_CMD, 1);
 
-	read_reg_dma(nandc, NAND_FLASH_STATUS, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	read_reg_dma(nandc, NAND_FLASH_STATUS, 1);
 
-	write_reg_dma(nandc, NAND_FLASH_STATUS, 1, 0);
-	write_reg_dma(nandc, NAND_READ_STATUS, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_FLASH_STATUS, 1);
+	write_reg_dma(nandc, NAND_READ_STATUS, 1);
 
 	return 0;
 }
@@ -1298,19 +746,16 @@ static int read_id(struct qcom_nand_host *host, int column)
 	if (column == -1)
 		return 0;
 
-	clear_bam_transaction(nandc);
-
-	nandc_set_reg(nandc, NAND_FLASH_CMD, FETCH_ID);
+	nandc_set_reg(nandc, NAND_FLASH_CMD, OP_FETCH_ID);
 	nandc_set_reg(nandc, NAND_ADDR0, column);
 	nandc_set_reg(nandc, NAND_ADDR1, 0);
-	nandc_set_reg(nandc, NAND_FLASH_CHIP_SELECT,
-			nandc->dma_bam_enabled ? 0 : DM_EN);
+	nandc_set_reg(nandc, NAND_FLASH_CHIP_SELECT, DM_EN);
 	nandc_set_reg(nandc, NAND_EXEC_CMD, 1);
 
-	write_reg_dma(nandc, NAND_FLASH_CMD, 4, DMA_DESC_FLAG_BAM_NEXT_SGL);
-	write_reg_dma(nandc, NAND_EXEC_CMD, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_FLASH_CMD, 4);
+	write_reg_dma(nandc, NAND_EXEC_CMD, 1);
 
-	read_reg_dma(nandc, NAND_READ_ID, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	read_reg_dma(nandc, NAND_READ_ID, 1);
 
 	return 0;
 }
@@ -1321,73 +766,15 @@ static int reset(struct qcom_nand_host *host)
 	struct nand_chip *chip = &host->chip;
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 
-	clear_bam_transaction(nandc);
-
-	nandc_set_reg(nandc, NAND_FLASH_CMD, RESET_DEVICE);
+	nandc_set_reg(nandc, NAND_FLASH_CMD, OP_RESET_DEVICE);
 	nandc_set_reg(nandc, NAND_EXEC_CMD, 1);
 
-	write_reg_dma(nandc, NAND_FLASH_CMD, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
-	write_reg_dma(nandc, NAND_EXEC_CMD, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
+	write_reg_dma(nandc, NAND_FLASH_CMD, 1);
+	write_reg_dma(nandc, NAND_EXEC_CMD, 1);
 
-	read_reg_dma(nandc, NAND_FLASH_STATUS, 1, DMA_DESC_FLAG_BAM_NEXT_SGL);
-
-	return 0;
-}
-
-static int prepare_bam_async_desc(struct qcom_nand_controller *nandc,
-				struct dma_chan *chan,
-				struct qcom_bam_sgl *bam_sgl,
-				int sgl_cnt,
-				enum dma_transfer_direction direction)
-{
-	struct desc_info *desc;
-	struct dma_async_tx_descriptor *dma_desc;
-
-	if (!qcom_bam_map_sg(nandc->dev, bam_sgl, sgl_cnt, direction)) {
-		dev_err(nandc->dev, "failure in mapping sgl\n");
-		return -ENOMEM;
-	}
-
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	desc = desc_cache_panic_alloc(nandc);
-#else
-	desc = kzalloc(sizeof(*desc), GFP_KERNEL);
-#endif
-	if (!desc) {
-		qcom_bam_unmap_sg(nandc->dev, bam_sgl, sgl_cnt, direction);
-		return -ENOMEM;
-	}
-
-
-	desc->bam_desc_data.dir = direction;
-	desc->bam_desc_data.sgl_cnt = sgl_cnt;
-	desc->bam_desc_data.bam_sgl = bam_sgl;
-
-	dma_desc = dmaengine_prep_dma_custom_mapping(chan,
-			&desc->bam_desc_data,
-			0);
-
-	if (!dma_desc) {
-		dev_err(nandc->dev, "failure in cmd prep desc\n");
-		qcom_bam_unmap_sg(nandc->dev, bam_sgl, sgl_cnt, direction);
-		/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-		desc_cache_panic_free(nandc, desc);
-#else
-		kfree(desc);
-#endif
-		return -EINVAL;
-	}
-
-	desc->dma_desc = dma_desc;
-	dma_desc->callback = qpic_bam_dma_done;
-	dma_desc->callback_param = nandc->bam_txn;
-
-	list_add_tail(&desc->node, &nandc->desc_list);
+	read_reg_dma(nandc, NAND_FLASH_STATUS, 1);
 
 	return 0;
-
 }
 
 /* helpers to submit/free our list of dma descriptors */
@@ -1395,75 +782,12 @@ static int submit_descs(struct qcom_nand_controller *nandc)
 {
 	struct desc_info *desc;
 	dma_cookie_t cookie = 0;
-	struct bam_transaction *bam_txn = nandc->bam_txn;
-	int r;
-
-	if (nandc->dma_bam_enabled) {
-		if (bam_txn->rx_sgl_cnt) {
-			r = prepare_bam_async_desc(nandc, nandc->rx_chan,
-				bam_txn->rx_sgl, bam_txn->rx_sgl_cnt,
-				DMA_DEV_TO_MEM);
-			if (r)
-				return r;
-
-			bam_txn->chans_cnt++;
-		}
-
-		if (bam_txn->tx_sgl_cnt) {
-			r = prepare_bam_async_desc(nandc, nandc->tx_chan,
-				bam_txn->tx_sgl, bam_txn->tx_sgl_cnt,
-				DMA_MEM_TO_DEV);
-			if (r)
-				return r;
-
-			bam_txn->chans_cnt++;
-		}
-
-		r = prepare_bam_async_desc(nandc, nandc->cmd_chan,
-			bam_txn->cmd_sgl, bam_txn->cmd_sgl_cnt,
-			DMA_MEM_TO_DEV);
-		if (r)
-			return r;
-	}
 
 	list_for_each_entry(desc, &nandc->desc_list, node)
 		cookie = dmaengine_submit(desc->dma_desc);
 
-	if (nandc->dma_bam_enabled) {
-		dma_async_issue_pending(nandc->tx_chan);
-		dma_async_issue_pending(nandc->rx_chan);
-		dma_async_issue_pending(nandc->cmd_chan);
-
-		/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-		if (unlikely(nandc->panic)) {
-			void bam_dma_irq_panic(struct dma_chan *chan);
-			enum dma_status status_cmd, status_rx, status_tx;
-
-			do {
-				/* Any channel is fine for this "IRQ" handler */
-				bam_dma_irq_panic(nandc->cmd_chan);
-				status_cmd = dma_async_is_tx_complete(
-						nandc->cmd_chan,
-						cookie, NULL, NULL);
-				status_rx = dma_async_is_tx_complete(
-						nandc->rx_chan,
-						cookie, NULL, NULL);
-				status_tx = dma_async_is_tx_complete(
-						nandc->tx_chan,
-						cookie, NULL, NULL);
-				
-			} while (status_cmd == DMA_IN_PROGRESS ||
-					status_rx == DMA_IN_PROGRESS ||
-					status_tx == DMA_IN_PROGRESS);
-		} else
-#endif
-		if (!wait_for_completion_timeout(&bam_txn->txn_done, QPIC_NAND_COMPLETION_TIMEOUT))
-			return -ETIMEDOUT;
-	} else {
-		if (dma_sync_wait(nandc->chan, cookie) != DMA_COMPLETE)
-			return -ETIMEDOUT;
-	}
+	if (dma_sync_wait(nandc->chan, cookie) != DMA_COMPLETE)
+		return -ETIMEDOUT;
 
 	return 0;
 }
@@ -1474,22 +798,8 @@ static void free_descs(struct qcom_nand_controller *nandc)
 
 	list_for_each_entry_safe(desc, n, &nandc->desc_list, node) {
 		list_del(&desc->node);
-
-		if (nandc->dma_bam_enabled)
-			qcom_bam_unmap_sg(nandc->dev,
-				desc->bam_desc_data.bam_sgl,
-				desc->bam_desc_data.sgl_cnt,
-				desc->bam_desc_data.dir);
-		else
-			dma_unmap_sg(nandc->dev, &desc->sgl, 1,
-				desc->dir);
-
-		/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-		desc_cache_panic_free(nandc, desc);
-#else
+		dma_unmap_sg(nandc->dev, &desc->sgl, 1, desc->dir);
 		kfree(desc);
-#endif
 	}
 }
 
@@ -1696,251 +1006,24 @@ struct read_stats {
 	__le32 erased_cw;
 };
 
-/* reads back FLASH_STATUS register set by the controller */
-static int check_flash_errors(struct qcom_nand_host *host, int cw_cnt)
-{
-	struct nand_chip *chip = &host->chip;
-	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
-	int i;
-
-	for (i = 0; i < cw_cnt; i++) {
-		u32 flash = le32_to_cpu(nandc->reg_read_buf[i]);
-
-		if (flash & (FS_OP_ERR | FS_MPU_ERR))
-			return -EIO;
-	}
-
-	return 0;
-}
-
-/*
- * Helper to perform the page raw read operation. The read_cw_mask will be
- * used to specify the codewords for which the data should be read. The
- * single page contains multiple CW. Sometime, only few CW data is required
- * in complete page. Also, the starting start address will be determined with
- * this CW mask to skip unnecessary data copy from NAND flash device. Then,
- * actual data copy from NAND controller to data buffer will be done only
- * for the CWs which have the mask set.
- */
-static int
-nandc_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
-		    uint8_t *data_buf, uint8_t *oob_buf,
-		    int page, unsigned long read_cw_mask)
-{
-	struct qcom_nand_host *host = to_qcom_nand_host(chip);
-	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
-	struct nand_ecc_ctrl *ecc = &chip->ecc;
-	int i, ret;
-	int read_location, start_step, last_step;
-
-	host->use_ecc = false;
-	start_step = ffs(read_cw_mask) - 1;
-	last_step = fls(read_cw_mask);
-
-	clear_bam_transaction(nandc);
-	set_address(host, host->cw_size * start_step, page);
-	update_rw_regs(host, last_step - start_step, true);
-
-	if (nandc->dma_bam_enabled)
-		config_bam_page_read(nandc);
-
-	for (i = start_step; i < last_step; i++) {
-		int data_size1, data_size2, oob_size1, oob_size2;
-		int reg_off = FLASH_BUF_ACC;
-
-		data_size1 = mtd->writesize - host->cw_size * (ecc->steps - 1);
-		oob_size1 = host->bbm_size;
-
-		if ((i == (ecc->steps - 1)) &&  !nandc->boot_layout) {
-			data_size2 = ecc->size - data_size1 -
-				     ((ecc->steps - 1) << 2);
-			oob_size2 = (ecc->steps << 2) + host->ecc_bytes_hw +
-				    host->spare_bytes;
-		} else {
-			data_size2 = host->cw_data - data_size1;
-			oob_size2 = host->ecc_bytes_hw + host->spare_bytes;
-		}
-
-		if (!(read_cw_mask & BIT(i))) {
-			if (nandc->dma_bam_enabled) {
-				nandc_set_reg(nandc, NAND_READ_LOCATION_0,
-					(0 << READ_LOCATION_OFFSET) |
-					(0 << READ_LOCATION_SIZE) |
-					(1 << READ_LOCATION_LAST));
-				config_bam_cw_read(nandc, false);
-			} else {
-				config_cw_read(nandc, false);
-			}
-
-			data_buf += data_size1 + data_size2;
-			oob_buf += oob_size1 + oob_size2;
-
-			continue;
-		}
-
-		if (nandc->dma_bam_enabled) {
-			read_location = 0;
-			nandc_set_reg(nandc, NAND_READ_LOCATION_0,
-				(read_location << READ_LOCATION_OFFSET) |
-				(data_size1 << READ_LOCATION_SIZE) |
-				(0 << READ_LOCATION_LAST));
-				read_location += data_size1;
-
-			nandc_set_reg(nandc, NAND_READ_LOCATION_1,
-				(read_location << READ_LOCATION_OFFSET) |
-				(oob_size1 << READ_LOCATION_SIZE) |
-				(0 << READ_LOCATION_LAST));
-			read_location += oob_size1;
-
-			nandc_set_reg(nandc, NAND_READ_LOCATION_2,
-				(read_location << READ_LOCATION_OFFSET) |
-				(data_size2 << READ_LOCATION_SIZE) |
-				(0 << READ_LOCATION_LAST));
-			read_location += data_size2;
-
-			nandc_set_reg(nandc, NAND_READ_LOCATION_3,
-				(read_location << READ_LOCATION_OFFSET) |
-				(oob_size2 << READ_LOCATION_SIZE) |
-				(1 << READ_LOCATION_LAST));
-
-			config_bam_cw_read(nandc, false);
-		} else {
-			config_cw_read(nandc, false);
-		}
-
-		read_data_dma(nandc, reg_off, data_buf, data_size1, 0);
-		reg_off += data_size1;
-		data_buf += data_size1;
-
-		read_data_dma(nandc, reg_off, oob_buf, oob_size1, 0);
-		reg_off += oob_size1;
-		oob_buf += oob_size1;
-
-		read_data_dma(nandc, reg_off, data_buf, data_size2, 0);
-		reg_off += data_size2;
-		data_buf += data_size2;
-
-		read_data_dma(nandc, reg_off, oob_buf, oob_size2, 0);
-		oob_buf += oob_size2;
-	}
-
-	ret = submit_descs(nandc);
-	if (ret)
-		dev_err(nandc->dev, "failure to read raw page\n");
-
-	free_descs(nandc);
-
-	if (!ret)
-		ret = check_flash_errors(host, last_step - start_step);
-
-	return 0;
-}
-
-/*
- * Bitflips can happened in erased codewords also so this function counts the
- * number of 0 in each CW for which ECC engine returns the uncorrectable
- * error. The page will be assumed as erased if this count is less than or
- * equal to the ecc->strength for each CW.
- *
- * 1. Both DATA and OOB need to be checked for number of 0. The
- *    top-level API can be called with only data buf or oob buf so use
- *    chip->buffers->databuf if data buf is null and chip->oob_poi if oob buf
- *    is null for copying the raw bytes.
- * 2. Perform raw read for all the CW which has uncorrectable errors.
- * 3. For each CW, check the number of 0 in cw_data and usable oob bytes.
- *    The bbm and spare bytes bit flip won’t affect the ECC so don’t check
- *    the number of bitflips in this area.
- */
-static int
-check_for_erased_page(struct qcom_nand_host *host, u8 *data_buf,
-		      u8 *oob_buf, unsigned long uncorrectable_err_cws,
-		      int page, unsigned int max_bitflips, bool last_cw)
-{
-	struct nand_chip *chip = &host->chip;
-	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
-	struct mtd_info *mtd = nand_to_mtd(chip);
-	struct nand_ecc_ctrl *ecc = &chip->ecc;
-	int i, start_step, last_step, ret = 0;
-
-	start_step = ffs(uncorrectable_err_cws) - 1;
-	last_step = fls(uncorrectable_err_cws);
-
-	if (!last_cw) {
-		if (!data_buf)
-			data_buf = chip->buffers->databuf;
-		if (!oob_buf)
-			oob_buf = chip->oob_poi;
-		data_buf += start_step * host->cw_data;
-		oob_buf += start_step * ecc->bytes;
-	}
-
-	clear_read_regs(nandc);
-	nandc_read_page_raw(mtd, chip, data_buf, oob_buf, page,
-			    uncorrectable_err_cws);
-
-	for (i = start_step; i < last_step; i++) {
-		int data_size, oob_size;
-
-		if ((i == (ecc->steps - 1)) && !nandc->boot_layout) {
-			data_size = ecc->size - ((ecc->steps - 1) << 2);
-			oob_size = (ecc->steps << 2) + host->ecc_bytes_hw;
-		} else {
-			data_size = host->cw_data;
-			oob_size = host->ecc_bytes_hw;
-		}
-
-		if (uncorrectable_err_cws & BIT(i)) {
-			/*
-			 * make sure it isn't an erased page reported
-			 * as not-erased by HW because of a few bitflips
-			 */
-			ret = nand_check_erased_ecc_chunk(data_buf,
-				data_size, oob_buf + host->bbm_size,
-				oob_size, NULL,
-				0, ecc->strength);
-			if (ret < 0) {
-				mtd->ecc_stats.failed++;
-			} else {
-				mtd->ecc_stats.corrected += ret;
-				max_bitflips =
-					max_t(unsigned int, max_bitflips, ret);
-			}
-		}
-
-		data_buf += data_size;
-		oob_buf += ecc->bytes;
-	}
-
-	return max_bitflips;
-}
-
 /*
  * reads back status registers set by the controller to notify page read
  * errors. this is equivalent to what 'ecc->correct()' would do.
  */
 static int parse_read_errors(struct qcom_nand_host *host, u8 *data_buf,
-			     u8 *oob_buf, bool last_cw, int page)
+			     u8 *oob_buf)
 {
 	struct nand_chip *chip = &host->chip;
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 	struct mtd_info *mtd = nand_to_mtd(chip);
 	struct nand_ecc_ctrl *ecc = &chip->ecc;
-	unsigned int max_bitflips = 0, uncorrectable_err_cws = 0;
+	unsigned int max_bitflips = 0;
 	struct read_stats *buf;
-	bool flash_op_err = false;
-	u8 *data_buf_start = data_buf, *oob_buf_start = oob_buf;
-	int i, cw_cnt, start_cw;
+	int i;
 
 	buf = (struct read_stats *)nandc->reg_read_buf;
-	if (last_cw) {
-		start_cw = ecc->steps - 1;
-		cw_cnt = 1;
-	} else {
-		start_cw = 0;
-		cw_cnt = ecc->steps;
-	}
 
-	for (i = start_cw; i < start_cw + cw_cnt; i++, buf++) {
+	for (i = 0; i < ecc->steps; i++, buf++) {
 		u32 flash, buffer, erased_cw;
 		int data_len, oob_len;
 
@@ -1956,24 +1039,48 @@ static int parse_read_errors(struct qcom_nand_host *host, u8 *data_buf,
 		buffer = le32_to_cpu(buf->buffer);
 		erased_cw = le32_to_cpu(buf->erased_cw);
 
-		if ((flash & FS_OP_ERR) && (buffer & BS_UNCORRECTABLE_BIT)) {
+		if (flash & (FS_OP_ERR | FS_MPU_ERR)) {
 			bool erased;
 
 			/* ignore erased codeword errors */
 			if (host->bch_enabled) {
 				erased = (erased_cw & ERASED_CW) == ERASED_CW ?
 					 true : false;
-			} else if (data_buf) {
+			} else {
 				erased = erased_chunk_check_and_fixup(data_buf,
 								      data_len);
-			} else {
-				erased = false;
 			}
 
-			if (!erased)
-				uncorrectable_err_cws |= BIT(i);
-		} else if (flash & (FS_OP_ERR | FS_MPU_ERR)) {
-			flash_op_err = true;
+			if (erased) {
+				data_buf += data_len;
+				if (oob_buf)
+					oob_buf += oob_len + ecc->bytes;
+				continue;
+			}
+
+			if (buffer & BS_UNCORRECTABLE_BIT) {
+				int ret, ecclen, extraooblen;
+				void *eccbuf;
+
+				eccbuf = oob_buf ? oob_buf + oob_len : NULL;
+				ecclen = oob_buf ? host->ecc_bytes_hw : 0;
+				extraooblen = oob_buf ? oob_len : 0;
+
+				/*
+				 * make sure it isn't an erased page reported
+				 * as not-erased by HW because of a few bitflips
+				 */
+				ret = nand_check_erased_ecc_chunk(data_buf,
+					data_len, eccbuf, ecclen, oob_buf,
+					extraooblen, ecc->strength);
+				if (ret < 0) {
+					mtd->ecc_stats.failed++;
+				} else {
+					mtd->ecc_stats.corrected += ret;
+					max_bitflips =
+						max_t(unsigned int, max_bitflips, ret);
+				}
+			}
 		} else {
 			unsigned int stat;
 
@@ -1982,21 +1089,12 @@ static int parse_read_errors(struct qcom_nand_host *host, u8 *data_buf,
 			max_bitflips = max(max_bitflips, stat);
 		}
 
-		if (data_buf)
-			data_buf += data_len;
+		data_buf += data_len;
 		if (oob_buf)
 			oob_buf += oob_len + ecc->bytes;
 	}
 
-	if (flash_op_err)
-		return -EIO;
-
-	if (!uncorrectable_err_cws)
-		return max_bitflips;
-
-	return check_for_erased_page(host, data_buf_start, oob_buf_start,
-				     uncorrectable_err_cws, page,
-				     max_bitflips, last_cw);
+	return max_bitflips;
 }
 
 /*
@@ -2004,22 +1102,18 @@ static int parse_read_errors(struct qcom_nand_host *host, u8 *data_buf,
  * ecc->read_oob()
  */
 static int read_page_ecc(struct qcom_nand_host *host, u8 *data_buf,
-			 u8 *oob_buf, int page)
+			 u8 *oob_buf)
 {
 	struct nand_chip *chip = &host->chip;
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 	struct nand_ecc_ctrl *ecc = &chip->ecc;
-	u8 *data_buf_start = data_buf, *oob_buf_start = oob_buf;
 	int i, ret;
-
-	if (nandc->dma_bam_enabled)
-		config_bam_page_read(nandc);
 
 	/* queue cmd descs for each codeword */
 	for (i = 0; i < ecc->steps; i++) {
 		int data_size, oob_size;
 
-		if ((i == (ecc->steps - 1)) && !nandc->boot_layout) {
+		if (i == (ecc->steps - 1)) {
 			data_size = ecc->size - ((ecc->steps - 1) << 2);
 			oob_size = (ecc->steps << 2) + host->ecc_bytes_hw +
 				   host->spare_bytes;
@@ -2028,36 +1122,11 @@ static int read_page_ecc(struct qcom_nand_host *host, u8 *data_buf,
 			oob_size = host->ecc_bytes_hw + host->spare_bytes;
 		}
 
-		if (nandc->dma_bam_enabled) {
-			if (data_buf && oob_buf) {
-				nandc_set_reg(nandc, NAND_READ_LOCATION_0,
-					(0 << READ_LOCATION_OFFSET) |
-					(data_size << READ_LOCATION_SIZE) |
-					(0 << READ_LOCATION_LAST));
-				nandc_set_reg(nandc, NAND_READ_LOCATION_1,
-					(data_size << READ_LOCATION_OFFSET) |
-					(oob_size << READ_LOCATION_SIZE) |
-					(1 << READ_LOCATION_LAST));
-			} else if (data_buf) {
-				nandc_set_reg(nandc, NAND_READ_LOCATION_0,
-					(0 << READ_LOCATION_OFFSET) |
-					(data_size << READ_LOCATION_SIZE) |
-					(1 << READ_LOCATION_LAST));
-			} else {
-				nandc_set_reg(nandc, NAND_READ_LOCATION_0,
-					(data_size << READ_LOCATION_OFFSET) |
-					(oob_size << READ_LOCATION_SIZE) |
-					(1 << READ_LOCATION_LAST));
-			}
-
-			config_bam_cw_read(nandc, true);
-		} else {
-			config_cw_read(nandc, true);
-		}
+		config_cw_read(nandc);
 
 		if (data_buf)
 			read_data_dma(nandc, FLASH_BUF_ACC, data_buf,
-				      data_size, 0);
+				      data_size);
 
 		/*
 		 * when ecc is enabled, the controller doesn't read the real
@@ -2073,7 +1142,7 @@ static int read_page_ecc(struct qcom_nand_host *host, u8 *data_buf,
 				*oob_buf++ = 0xff;
 
 			read_data_dma(nandc, FLASH_BUF_ACC + data_size,
-				      oob_buf, oob_size, 0);
+				      oob_buf, oob_size);
 		}
 
 		if (data_buf)
@@ -2087,10 +1156,6 @@ static int read_page_ecc(struct qcom_nand_host *host, u8 *data_buf,
 		dev_err(nandc->dev, "failure to read page/oob\n");
 
 	free_descs(nandc);
-
-	if (!ret)
-		ret = parse_read_errors(host, data_buf_start, oob_buf_start,
-					false, page);
 
 	return ret;
 }
@@ -2116,29 +1181,16 @@ static int copy_last_cw(struct qcom_nand_host *host, int page)
 
 	set_address(host, host->cw_size * (ecc->steps - 1), page);
 	update_rw_regs(host, 1, true);
-	nandc_set_reg(nandc, NAND_READ_LOCATION_0,
-			(0 << READ_LOCATION_OFFSET) |
-			(size << READ_LOCATION_SIZE) |
-			(1 << READ_LOCATION_LAST));
 
-	config_cw_read(nandc, host->use_ecc);
+	config_cw_read(nandc);
 
-	read_data_dma(nandc, FLASH_BUF_ACC, nandc->data_buffer, size, 0);
+	read_data_dma(nandc, FLASH_BUF_ACC, nandc->data_buffer, size);
 
 	ret = submit_descs(nandc);
 	if (ret)
 		dev_err(nandc->dev, "failed to copy last codeword\n");
 
 	free_descs(nandc);
-
-	if (!ret) {
-		if (host->use_ecc)
-			ret = parse_read_errors(host, nandc->data_buffer,
-						nandc->data_buffer + size,
-						true, page);
-		else
-			ret = check_flash_errors(host, 1);
-	}
 
 	return ret;
 }
@@ -2150,13 +1202,18 @@ static int qcom_nandc_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 	struct qcom_nand_host *host = to_qcom_nand_host(chip);
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 	u8 *data_buf, *oob_buf = NULL;
+	int ret;
 
 	data_buf = buf;
 	oob_buf = oob_required ? chip->oob_poi : NULL;
 
-	clear_bam_transaction(nandc);
+	ret = read_page_ecc(host, data_buf, oob_buf);
+	if (ret) {
+		dev_err(nandc->dev, "failure to read page\n");
+		return ret;
+	}
 
-	return read_page_ecc(host, data_buf, oob_buf, page);
+	return parse_read_errors(host, data_buf, oob_buf);
 }
 
 /* implements ecc->read_page_raw() */
@@ -2164,8 +1221,60 @@ static int qcom_nandc_read_page_raw(struct mtd_info *mtd,
 				    struct nand_chip *chip, uint8_t *buf,
 				    int oob_required, int page)
 {
-	return nandc_read_page_raw(mtd, chip, buf, chip->oob_poi, page,
-				   BIT(chip->ecc.steps) - 1);
+	struct qcom_nand_host *host = to_qcom_nand_host(chip);
+	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
+	u8 *data_buf, *oob_buf;
+	struct nand_ecc_ctrl *ecc = &chip->ecc;
+	int i, ret;
+
+	data_buf = buf;
+	oob_buf = chip->oob_poi;
+
+	host->use_ecc = false;
+	update_rw_regs(host, ecc->steps, true);
+
+	for (i = 0; i < ecc->steps; i++) {
+		int data_size1, data_size2, oob_size1, oob_size2;
+		int reg_off = FLASH_BUF_ACC;
+
+		data_size1 = mtd->writesize - host->cw_size * (ecc->steps - 1);
+		oob_size1 = host->bbm_size;
+
+		if (i == (ecc->steps - 1)) {
+			data_size2 = ecc->size - data_size1 -
+				     ((ecc->steps - 1) << 2);
+			oob_size2 = (ecc->steps << 2) + host->ecc_bytes_hw +
+				    host->spare_bytes;
+		} else {
+			data_size2 = host->cw_data - data_size1;
+			oob_size2 = host->ecc_bytes_hw + host->spare_bytes;
+		}
+
+		config_cw_read(nandc);
+
+		read_data_dma(nandc, reg_off, data_buf, data_size1);
+		reg_off += data_size1;
+		data_buf += data_size1;
+
+		read_data_dma(nandc, reg_off, oob_buf, oob_size1);
+		reg_off += oob_size1;
+		oob_buf += oob_size1;
+
+		read_data_dma(nandc, reg_off, data_buf, data_size2);
+		reg_off += data_size2;
+		data_buf += data_size2;
+
+		read_data_dma(nandc, reg_off, oob_buf, oob_size2);
+		oob_buf += oob_size2;
+	}
+
+	ret = submit_descs(nandc);
+	if (ret)
+		dev_err(nandc->dev, "failure to read raw page\n");
+
+	free_descs(nandc);
+
+	return 0;
 }
 
 /* implements ecc->read_oob() */
@@ -2175,15 +1284,19 @@ static int qcom_nandc_read_oob(struct mtd_info *mtd, struct nand_chip *chip,
 	struct qcom_nand_host *host = to_qcom_nand_host(chip);
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 	struct nand_ecc_ctrl *ecc = &chip->ecc;
+	int ret;
 
 	clear_read_regs(nandc);
-	clear_bam_transaction(nandc);
 
 	host->use_ecc = true;
 	set_address(host, 0, page);
 	update_rw_regs(host, ecc->steps, true);
 
-	return read_page_ecc(host, NULL, chip->oob_poi, page);
+	ret = read_page_ecc(host, NULL, chip->oob_poi);
+	if (ret)
+		dev_err(nandc->dev, "failure to read oob\n");
+
+	return ret;
 }
 
 /* implements ecc->write_page() */
@@ -2197,7 +1310,6 @@ static int qcom_nandc_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 	int i, ret;
 
 	clear_read_regs(nandc);
-	clear_bam_transaction(nandc);
 
 	data_buf = (u8 *)buf;
 	oob_buf = chip->oob_poi;
@@ -2208,7 +1320,7 @@ static int qcom_nandc_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 	for (i = 0; i < ecc->steps; i++) {
 		int data_size, oob_size;
 
-		if ((i == (ecc->steps - 1)) && !nandc->boot_layout) {
+		if (i == (ecc->steps - 1)) {
 			data_size = ecc->size - ((ecc->steps - 1) << 2);
 			oob_size = (ecc->steps << 2) + host->ecc_bytes_hw +
 				   host->spare_bytes;
@@ -2219,8 +1331,7 @@ static int qcom_nandc_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 
 		config_cw_write_pre(nandc);
 
-		write_data_dma(nandc, FLASH_BUF_ACC, data_buf, data_size,
-			i == (ecc->steps - 1) ? DMA_DESC_FLAG_NO_EOT : 0);
+		write_data_dma(nandc, FLASH_BUF_ACC, data_buf, data_size);
 
 		/*
 		 * when ECC is enabled, we don't really need to write anything
@@ -2233,7 +1344,7 @@ static int qcom_nandc_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 			oob_buf += host->bbm_size;
 
 			write_data_dma(nandc, FLASH_BUF_ACC + data_size,
-				       oob_buf, oob_size, 0);
+				       oob_buf, oob_size);
 		}
 
 		config_cw_write_post(nandc);
@@ -2263,7 +1374,6 @@ static int qcom_nandc_write_page_raw(struct mtd_info *mtd,
 	int i, ret;
 
 	clear_read_regs(nandc);
-	clear_bam_transaction(nandc);
 
 	data_buf = (u8 *)buf;
 	oob_buf = chip->oob_poi;
@@ -2278,7 +1388,7 @@ static int qcom_nandc_write_page_raw(struct mtd_info *mtd,
 		data_size1 = mtd->writesize - host->cw_size * (ecc->steps - 1);
 		oob_size1 = host->bbm_size;
 
-		if ((i == (ecc->steps - 1)) && !nandc->boot_layout) {
+		if (i == (ecc->steps - 1)) {
 			data_size2 = ecc->size - data_size1 -
 				     ((ecc->steps - 1) << 2);
 			oob_size2 = (ecc->steps << 2) + host->ecc_bytes_hw +
@@ -2290,22 +1400,19 @@ static int qcom_nandc_write_page_raw(struct mtd_info *mtd,
 
 		config_cw_write_pre(nandc);
 
-		write_data_dma(nandc, reg_off, data_buf, data_size1,
-					DMA_DESC_FLAG_NO_EOT);
+		write_data_dma(nandc, reg_off, data_buf, data_size1);
 		reg_off += data_size1;
 		data_buf += data_size1;
 
-		write_data_dma(nandc, reg_off, oob_buf, oob_size1,
-					DMA_DESC_FLAG_NO_EOT);
+		write_data_dma(nandc, reg_off, oob_buf, oob_size1);
 		reg_off += oob_size1;
 		oob_buf += oob_size1;
 
-		write_data_dma(nandc, reg_off, data_buf, data_size2,
-					DMA_DESC_FLAG_NO_EOT);
+		write_data_dma(nandc, reg_off, data_buf, data_size2);
 		reg_off += data_size2;
 		data_buf += data_size2;
 
-		write_data_dma(nandc, reg_off, oob_buf, oob_size2, 0);
+		write_data_dma(nandc, reg_off, oob_buf, oob_size2);
 		oob_buf += oob_size2;
 
 		config_cw_write_post(nandc);
@@ -2336,35 +1443,31 @@ static int qcom_nandc_write_oob(struct mtd_info *mtd, struct nand_chip *chip,
 	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 	struct nand_ecc_ctrl *ecc = &chip->ecc;
 	u8 *oob = chip->oob_poi;
-	int free_boff;
 	int data_size, oob_size;
 	int ret, status = 0;
 
 	host->use_ecc = true;
 
-	clear_bam_transaction(nandc);
 	ret = copy_last_cw(host, page);
 	if (ret)
 		return ret;
 
 	clear_read_regs(nandc);
-	clear_bam_transaction(nandc);
 
 	/* calculate the data and oob size for the last codeword/step */
 	data_size = ecc->size - ((ecc->steps - 1) << 2);
-	oob_size = ecc->steps << 2;
-
-	free_boff = ecc->layout->oobfree[0].offset;
+	oob_size = mtd->oobavail;
 
 	/* override new oob content to last codeword */
-	memcpy(nandc->data_buffer + data_size, oob + free_boff, oob_size);
+	mtd_ooblayout_get_databytes(mtd, nandc->data_buffer + data_size, oob,
+				    0, mtd->oobavail);
 
 	set_address(host, host->cw_size * (ecc->steps - 1), page);
 	update_rw_regs(host, 1, false);
 
 	config_cw_write_pre(nandc);
 	write_data_dma(nandc, FLASH_BUF_ACC, nandc->data_buffer,
-		       data_size + oob_size, 0);
+		       data_size + oob_size);
 	config_cw_write_post(nandc);
 
 	ret = submit_descs(nandc);
@@ -2402,7 +1505,6 @@ static int qcom_nandc_block_bad(struct mtd_info *mtd, loff_t ofs)
 	 */
 	host->use_ecc = false;
 
-	clear_bam_transaction(nandc);
 	ret = copy_last_cw(host, page);
 	if (ret)
 		goto err;
@@ -2433,7 +1535,6 @@ static int qcom_nandc_block_markbad(struct mtd_info *mtd, loff_t ofs)
 	int page, ret, status = 0;
 
 	clear_read_regs(nandc);
-	clear_bam_transaction(nandc);
 
 	/*
 	 * to mark the BBM as bad, we flash the entire last codeword with 0s.
@@ -2450,8 +1551,7 @@ static int qcom_nandc_block_markbad(struct mtd_info *mtd, loff_t ofs)
 	update_rw_regs(host, 1, false);
 
 	config_cw_write_pre(nandc);
-	write_data_dma(nandc, FLASH_BUF_ACC, nandc->data_buffer,
-				host->cw_size, 0);
+	write_data_dma(nandc, FLASH_BUF_ACC, nandc->data_buffer, host->cw_size);
 	config_cw_write_post(nandc);
 
 	ret = submit_descs(nandc);
@@ -2614,72 +1714,51 @@ static void qcom_nandc_select_chip(struct mtd_info *mtd, int chipnr)
  * This layout is read as is when ECC is disabled. When ECC is enabled, the
  * inaccessible Bad Block byte(s) are ignored when we write to a page/oob,
  * and assumed as 0xffs when we read a page/oob. The ECC, unused and
- * dummy/real bad block bytes are grouped as ecc bytes in nand_ecclayout (i.e,
- * ecc->bytes is the sum of the three).
+ * dummy/real bad block bytes are grouped as ecc bytes (i.e, ecc->bytes is
+ * the sum of the three).
  */
-
-static struct nand_ecclayout *
-qcom_nand_create_layout(struct qcom_nand_host *host)
+static int qcom_nand_ooblayout_ecc(struct mtd_info *mtd, int section,
+				   struct mtd_oob_region *oobregion)
 {
-	struct nand_chip *chip = &host->chip;
-	struct mtd_info *mtd = nand_to_mtd(chip);
-	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
+	struct nand_chip *chip = mtd_to_nand(mtd);
+	struct qcom_nand_host *host = to_qcom_nand_host(chip);
 	struct nand_ecc_ctrl *ecc = &chip->ecc;
-	struct nand_ecclayout *layout;
-	int i, j, steps, pos = 0, shift = 0;
 
-	layout = devm_kzalloc(nandc->dev, sizeof(*layout), GFP_KERNEL);
-	if (!layout)
-		return NULL;
+	if (section > 1)
+		return -ERANGE;
 
-	steps = mtd->writesize / ecc->size;
-	layout->eccbytes = steps * ecc->bytes;
-
-	layout->oobfree[0].offset = (steps - 1) * ecc->bytes + host->bbm_size;
-	layout->oobfree[0].length = steps << 2;
-
-	/*
-	 * the oob bytes in the first n - 1 codewords are all grouped together
-	 * in the format:
-	 * DUMMY_BBM + UNUSED + ECC
-	 */
-	for (i = 0; i < steps - 1; i++) {
-		for (j = 0; j < ecc->bytes; j++)
-			layout->eccpos[pos++] = i * ecc->bytes + j;
+	if (!section) {
+		oobregion->length = (ecc->bytes * (ecc->steps - 1)) +
+				    host->bbm_size;
+		oobregion->offset = 0;
+	} else {
+		oobregion->length = host->ecc_bytes_hw + host->spare_bytes;
+		oobregion->offset = mtd->oobsize - oobregion->length;
 	}
 
-	/*
-	 * the oob bytes in the last codeword are grouped in the format:
-	 * BBM + FREE OOB + UNUSED + ECC
-	 */
-
-	/* fill up the bbm positions */
-	for (j = 0; j < host->bbm_size; j++)
-		layout->eccpos[pos++] = i * ecc->bytes + j;
-
-	/*
-	 * fill up the ecc and reserved positions, their indices are offseted
-	 * by the free oob region
-	 */
-	shift = layout->oobfree[0].length + host->bbm_size;
-
-	for (j = 0; j < (host->ecc_bytes_hw + host->spare_bytes); j++)
-		layout->eccpos[pos++] = i * ecc->bytes + shift + j;
-
-	return layout;
+	return 0;
 }
 
-/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-
-static bool qcom_nandc_get_tffs_panic_state(struct mtd_info *mtd)
+static int qcom_nand_ooblayout_free(struct mtd_info *mtd, int section,
+				     struct mtd_oob_region *oobregion)
 {
-	struct device *dev = mtd->dev.parent;
-	struct qcom_nand_controller *nandc = dev_get_drvdata(dev);
+	struct nand_chip *chip = mtd_to_nand(mtd);
+	struct qcom_nand_host *host = to_qcom_nand_host(chip);
+	struct nand_ecc_ctrl *ecc = &chip->ecc;
 
-	return nandc->panic;
+	if (section)
+		return -ERANGE;
+
+	oobregion->length = ecc->steps * 4;
+	oobregion->offset = ((ecc->steps - 1) * ecc->bytes) + host->bbm_size;
+
+	return 0;
 }
-#endif
+
+static const struct mtd_ooblayout_ops qcom_nand_ooblayout_ops = {
+	.ecc = qcom_nand_ooblayout_ecc,
+	.free = qcom_nand_ooblayout_free,
+};
 
 static int qcom_nand_host_setup(struct qcom_nand_host *host)
 {
@@ -2699,13 +1778,6 @@ static int qcom_nand_host_setup(struct qcom_nand_host *host)
 		dev_err(nandc->dev, "invalid ecc size\n");
 		return -EINVAL;
 	}
-
-	/*
-	 * Read the required ecc strength from NAND device and overwrite the
-	 * device tree ecc strength
-	 */
-	if (chip->ecc_strength_ds >= 8)
-		ecc->strength = 8;
 
 	wide_bus = chip->options & NAND_BUSWIDTH_16 ? true : false;
 
@@ -2771,16 +1843,10 @@ static int qcom_nand_host_setup(struct qcom_nand_host *host)
 	ecc->write_page		= qcom_nandc_write_page;
 	ecc->write_page_raw	= qcom_nandc_write_page_raw;
 	ecc->write_oob		= qcom_nandc_write_oob;
-/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	ecc->get_tffs_panic_state = qcom_nandc_get_tffs_panic_state;
-#endif
 
 	ecc->mode = NAND_ECC_HW;
 
-	ecc->layout = qcom_nand_create_layout(host);
-	if (!ecc->layout)
-		return -ENOMEM;
+	mtd_set_ooblayout(mtd, &qcom_nand_ooblayout_ops);
 
 	cwperpage = mtd->writesize / ecc->size;
 
@@ -2845,8 +1911,6 @@ static int qcom_nand_host_setup(struct qcom_nand_host *host)
 
 	host->clrflashstatus = FS_READY_BSY_N;
 	host->clrreadstatus = 0xc0;
-	nandc->regs->erased_cw_detect_cfg_clr = CLR_ERASED_PAGE_DET;
-	nandc->regs->erased_cw_detect_cfg_set = SET_ERASED_PAGE_DET;
 
 	dev_dbg(nandc->dev,
 		"cfg0 %x cfg1 %x ecc_buf_cfg %x ecc_bch cfg %x cw_size %d cw_data %d strength %d parity_bytes %d steps %d\n",
@@ -2885,134 +1949,47 @@ static int qcom_nandc_alloc(struct qcom_nand_controller *nandc)
 	if (!nandc->regs)
 		return -ENOMEM;
 
+	nandc->reg_read_buf = devm_kzalloc(nandc->dev,
+				MAX_REG_RD * sizeof(*nandc->reg_read_buf),
+				GFP_KERNEL);
+	if (!nandc->reg_read_buf)
+		return -ENOMEM;
 
-	if (!nandc->dma_bam_enabled) {
-		nandc->reg_read_buf = devm_kzalloc(nandc->dev,
-					MAX_REG_RD *
-					sizeof(*nandc->reg_read_buf),
-					GFP_KERNEL);
-
-		if (!nandc->reg_read_buf)
-			return -ENOMEM;
-
-		nandc->chan = dma_request_slave_channel(nandc->dev, "rxtx");
-		if (!nandc->chan) {
-			dev_err(nandc->dev, "failed to request slave channel\n");
-			return -ENODEV;
-		}
-	} else {
-		nandc->reg_read_buf = dmam_alloc_coherent(nandc->dev,
-					MAX_REG_RD *
-					sizeof(*nandc->reg_read_buf),
-					&nandc->reg_read_buf_phys, GFP_KERNEL);
-
-		if (!nandc->reg_read_buf)
-			return -ENOMEM;
-
-		nandc->tx_chan = dma_request_slave_channel(nandc->dev, "tx");
-		if (!nandc->tx_chan) {
-			dev_err(nandc->dev, "failed to request tx channel\n");
-			return -ENODEV;
-		}
-
-		nandc->rx_chan = dma_request_slave_channel(nandc->dev, "rx");
-		if (!nandc->rx_chan) {
-			dev_err(nandc->dev, "failed to request rx channel\n");
-			return -ENODEV;
-		}
-
-		nandc->cmd_chan = dma_request_slave_channel(nandc->dev, "cmd");
-		if (!nandc->cmd_chan) {
-			dev_err(nandc->dev, "failed to request cmd channel\n");
-			return -ENODEV;
-		}
-
-		nandc->bam_txn = alloc_bam_transaction(nandc);
-		if (!nandc->bam_txn) {
-			dev_err(nandc->dev, "failed to allocate bam transaction\n");
-			return -ENOMEM;
-		}
+	nandc->chan = dma_request_slave_channel(nandc->dev, "rxtx");
+	if (!nandc->chan) {
+		dev_err(nandc->dev, "failed to request slave channel\n");
+		return -ENODEV;
 	}
 
 	INIT_LIST_HEAD(&nandc->desc_list);
 	INIT_LIST_HEAD(&nandc->host_list);
 
-	spin_lock_init(&nandc->controller.lock);
-	init_waitqueue_head(&nandc->controller.wq);
+	nand_hw_control_init(&nandc->controller);
 
 	return 0;
 }
 
 static void qcom_nandc_unalloc(struct qcom_nand_controller *nandc)
 {
-	if (nandc->dma_bam_enabled) {
-		if (nandc->tx_chan)
-			dma_release_channel(nandc->tx_chan);
-
-		if (nandc->rx_chan)
-			dma_release_channel(nandc->rx_chan);
-
-		if (nandc->cmd_chan)
-			dma_release_channel(nandc->cmd_chan);
-
-		if (nandc->reg_read_buf)
-			dmam_free_coherent(nandc->dev, MAX_REG_RD *
-				sizeof(*nandc->reg_read_buf),
-				nandc->reg_read_buf,
-				nandc->reg_read_buf_phys);
-	} else {
-		if (nandc->chan)
-			dma_release_channel(nandc->chan);
-
-	}
+	dma_release_channel(nandc->chan);
 }
 
 /* one time setup of a few nand controller registers */
 static int qcom_nandc_setup(struct qcom_nand_controller *nandc)
 {
-	u32 nand_ctrl;
-
+	/* kill onenand */
+	nandc_write(nandc, SFLASHC_BURST_CFG, 0);
 	nandc_write(nandc, NAND_DEV_CMD_VLD, NAND_DEV_CMD_VLD_VAL);
 
-	/* enable ADM or BAM DMA */
-	if (!nandc->dma_bam_enabled) {
-		nandc_write(nandc, NAND_FLASH_CHIP_SELECT, DM_EN);
-	} else {
-		nand_ctrl = nandc_read(nandc, NAND_CTRL);
-		/*
-		 * Once BAM_MODE_EN bit is set then QPIC_NAND_CTRL register
-		 * should be written with BAM instead of writel.
-		 * Check if BAM_MODE_EN is already set by bootloader and write
-		 * only if this bit is not set.
-		 */
-		if (!(nand_ctrl & BAM_MODE_EN))
-			nandc_write(nandc, NAND_CTRL, nand_ctrl | BAM_MODE_EN);
-	}
+	/* enable ADM DMA */
+	nandc_write(nandc, NAND_FLASH_CHIP_SELECT, DM_EN);
 
 	/* save the original values of these registers */
 	nandc->cmd1 = nandc_read(nandc, NAND_DEV_CMD1);
-	nandc->vld = nandc_read(nandc, NAND_DEV_CMD_VLD);
+	nandc->vld = NAND_DEV_CMD_VLD_VAL;
 
 	return 0;
 }
-
-/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-/* This is in dma/qcom/bam_dma.c */
-extern void bam_set_panic(struct dma_chan *chan);
-
-static struct mtd_info *qcom_nand_panic_reinit(struct mtd_info *mtd)
-{
-	struct device *dev = mtd->dev.parent;
-	struct qcom_nand_controller *nandc = dev_get_drvdata(dev);
-	struct dma_chan *chan = nandc->dma_bam_enabled ?
-		nandc->cmd_chan : nandc->chan;
-
-	nandc->panic = true;
-	bam_set_panic(chan);
-	return mtd;
-}
-#endif
 
 static int qcom_nand_host_init(struct qcom_nand_controller *nandc,
 			       struct qcom_nand_host *host,
@@ -3021,7 +1998,6 @@ static int qcom_nand_host_init(struct qcom_nand_controller *nandc,
 	struct nand_chip *chip = &host->chip;
 	struct mtd_info *mtd = nand_to_mtd(chip);
 	struct device *dev = nandc->dev;
-	struct mtd_part_parser_data ppdata = { .of_node = dn };
 	int ret;
 
 	ret = of_property_read_u32(dn, "reg", &host->cs);
@@ -3032,10 +2008,11 @@ static int qcom_nand_host_init(struct qcom_nand_controller *nandc,
 
 	nand_set_flash_node(chip, dn);
 	mtd->name = devm_kasprintf(dev, GFP_KERNEL, "qcom_nand.%d", host->cs);
+	if (!mtd->name)
+		return -ENOMEM;
+
 	mtd->owner = THIS_MODULE;
 	mtd->dev.parent = dev;
-	mtd->priv = chip;
-	chip->priv = nandc;
 
 	chip->cmdfunc		= qcom_nandc_command;
 	chip->select_chip	= qcom_nandc_select_chip;
@@ -3072,12 +2049,8 @@ static int qcom_nand_host_init(struct qcom_nand_controller *nandc,
 	ret = nand_scan_tail(mtd);
 	if (ret)
 		return ret;
-	/* AVM */
-#if IS_ENABLED(CONFIG_TFFS_PANIC_LOG)
-	TFFS3_Register_Panic_CB(mtd, qcom_nand_panic_reinit);
-#endif
 
-	return mtd_device_parse_register(mtd, NULL, &ppdata, NULL, 0);
+	return mtd_device_register(mtd, NULL, 0);
 }
 
 /* parse custom DT properties here */
@@ -3087,68 +2060,20 @@ static int qcom_nandc_parse_dt(struct platform_device *pdev)
 	struct device_node *np = nandc->dev->of_node;
 	int ret;
 
-	if (!nandc->dma_bam_enabled) {
-		ret = of_property_read_u32(np, "qcom,cmd-crci",
-				&nandc->cmd_crci);
-		if (ret) {
-			dev_err(nandc->dev, "command CRCI unspecified\n");
-			return ret;
-		}
+	ret = of_property_read_u32(np, "qcom,cmd-crci", &nandc->cmd_crci);
+	if (ret) {
+		dev_err(nandc->dev, "command CRCI unspecified\n");
+		return ret;
+	}
 
-		ret = of_property_read_u32(np, "qcom,data-crci",
-				&nandc->data_crci);
-		if (ret) {
-			dev_err(nandc->dev, "data CRCI unspecified\n");
-			return ret;
-		}
+	ret = of_property_read_u32(np, "qcom,data-crci", &nandc->data_crci);
+	if (ret) {
+		dev_err(nandc->dev, "data CRCI unspecified\n");
+		return ret;
 	}
 
 	return 0;
 }
-
-static ssize_t boot_layout_show(struct device *dev,
-				struct device_attribute *attr,
-				char *buf)
-{
-	struct qcom_nand_controller *nandc = dev_get_drvdata(dev);
-
-	return snprintf(buf, PAGE_SIZE, "%u\n", nandc->boot_layout);
-}
-
-static ssize_t boot_layout_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t n)
-{
-	struct qcom_nand_controller *nandc = dev_get_drvdata(dev);
-	struct qcom_nand_host *host;
-	int ret;
-
-	ret = kstrtobool(buf, &nandc->boot_layout);
-	if (ret) {
-		dev_err(dev, "invalid boot_layout\n");
-		return ret;
-	}
-
-	list_for_each_entry(host, &nandc->host_list, node) {
-		host->cw_data = nandc->boot_layout ? 512 : 516;
-		host->spare_bytes = host->cw_size - host->ecc_bytes_hw -
-				    host->bbm_size - host->cw_data;
-
-		host->cfg0 &= ~(SPARE_SIZE_BYTES_MASK | UD_SIZE_BYTES_MASK);
-		host->cfg0 |= host->spare_bytes << SPARE_SIZE_BYTES |
-			      host->cw_data << UD_SIZE_BYTES;
-
-		host->ecc_bch_cfg &= ~ECC_NUM_DATA_BYTES_MASK;
-		host->ecc_bch_cfg |= host->cw_data << ECC_NUM_DATA_BYTES;
-		host->ecc_buf_cfg = (nandc->boot_layout ? 0x1ff : 0x203) <<
-				     NUM_STEPS;
-	}
-
-	return n;
-}
-
-static const DEVICE_ATTR(boot_layout, 0644, boot_layout_show,
-			 boot_layout_store);
 
 static int qcom_nandc_probe(struct platform_device *pdev)
 {
@@ -3159,7 +2084,6 @@ static int qcom_nandc_probe(struct platform_device *pdev)
 	struct device_node *dn = dev->of_node, *child;
 	struct resource *res;
 	int ret;
-	struct qcom_nand_driver_data *driver_data;
 
 	nandc = devm_kzalloc(&pdev->dev, sizeof(*nandc), GFP_KERNEL);
 	if (!nandc)
@@ -3174,12 +2098,7 @@ static int qcom_nandc_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	driver_data = (struct qcom_nand_driver_data *)dev_data;
-
-	nandc->ecc_modes = driver_data->ecc_modes;
-	nandc->dma_bam_enabled = driver_data->dma_bam_enabled;
-	nandc->regs_offsets = driver_data->regs_offsets;
-	nandc->create_sys_boot_layout = driver_data->create_sys_boot_layout;
+	nandc->ecc_modes = (unsigned long)dev_data;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	nandc->base = devm_ioremap_resource(dev, res);
@@ -3202,7 +2121,7 @@ static int qcom_nandc_probe(struct platform_device *pdev)
 
 	ret = qcom_nandc_alloc(nandc);
 	if (ret)
-		goto err_core_clk;
+		return ret;
 
 	ret = clk_prepare_enable(nandc->core_clk);
 	if (ret)
@@ -3240,13 +2159,6 @@ static int qcom_nandc_probe(struct platform_device *pdev)
 		goto err_cs_init;
 	}
 
-	if (nandc->create_sys_boot_layout) {
-		ret = sysfs_create_file(&pdev->dev.kobj,
-					&dev_attr_boot_layout.attr);
-		if (ret)
-			goto err_cs_init;
-	}
-
 	return 0;
 
 err_cs_init:
@@ -3270,9 +2182,6 @@ static int qcom_nandc_remove(struct platform_device *pdev)
 	list_for_each_entry(host, &nandc->host_list, node)
 		nand_release(nand_to_mtd(&host->chip));
 
-	if (nandc->create_sys_boot_layout)
-		sysfs_remove_file(&pdev->dev.kobj, &dev_attr_boot_layout.attr);
-
 	qcom_nandc_unalloc(nandc);
 
 	clk_disable_unprepare(nandc->aon_clk);
@@ -3281,24 +2190,7 @@ static int qcom_nandc_remove(struct platform_device *pdev)
 	return 0;
 }
 
-struct qcom_nand_driver_data ebi2_nandc_bam_data = {
-	.ecc_modes = (ECC_BCH_4BIT | ECC_BCH_8BIT),
-	.dma_bam_enabled = true,
-	.regs_offsets = regs_offsets_v1_4_0,
-};
-
-struct qcom_nand_driver_data ebi2_nandc_data = {
-	.ecc_modes = (ECC_RS_4BIT | ECC_BCH_8BIT),
-	.dma_bam_enabled = false,
-	.create_sys_boot_layout = true,
-	.regs_offsets = regs_offsets_v1_4_0,
-};
-
-struct qcom_nand_driver_data ebi2_nandc_bam_v1_5_0_data = {
-	.ecc_modes = (ECC_BCH_4BIT | ECC_BCH_8BIT),
-	.dma_bam_enabled = true,
-	.regs_offsets = regs_offsets_v1_5_0,
-};
+#define EBI2_NANDC_ECC_MODES	(ECC_RS_4BIT | ECC_BCH_8BIT)
 
 /*
  * data will hold a struct pointer containing more differences once we support
@@ -3306,13 +2198,7 @@ struct qcom_nand_driver_data ebi2_nandc_bam_v1_5_0_data = {
  */
 static const struct of_device_id qcom_nandc_of_match[] = {
 	{	.compatible = "qcom,ipq806x-nand",
-		.data = (void *) &ebi2_nandc_data,
-	},
-	{	.compatible = "qcom,ebi2-nandc-bam",
-		.data = (void *) &ebi2_nandc_bam_data,
-	},
-	{	.compatible = "qcom,ebi2-nandc-bam-v1.5.0",
-		.data = (void *) &ebi2_nandc_bam_v1_5_0_data,
+		.data = (void *)EBI2_NANDC_ECC_MODES,
 	},
 	{}
 };

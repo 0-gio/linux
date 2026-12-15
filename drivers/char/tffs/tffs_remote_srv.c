@@ -42,7 +42,7 @@
 #include <linux/slab.h>
 #include <linux/kthread.h>
 #include <linux/crc32.h>
-#include <linux/avm_reboot_status.h>
+#include <avm/enh/reboot_status.h>
 #include "tffs_local.h"
 #include "tffs_remote.h"
 

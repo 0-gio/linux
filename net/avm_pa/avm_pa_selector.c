@@ -565,6 +565,22 @@ static DEFINE_SELECTOR_OPS_SINGLE(udp);
 
 
 static int
+icmp_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
+{
+	return get_session_proto(sess) == IPPROTO_ICMP;
+}
+static DEFINE_SELECTOR_OPS_SINGLE(icmp);
+
+
+static int
+esp_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
+{
+	return get_session_proto(sess) == IPPROTO_ESP;
+}
+static DEFINE_SELECTOR_OPS_SINGLE(esp);
+
+
+static int
 pid_selector_setup(struct pa_selector_entry *sel,
 		   int argc, const char **argv,
 		   const char *prefix)
@@ -852,9 +868,11 @@ static struct pa_selector all_selectors[] = {
 	{ "",          "ip6",            0, &ip6_ops },
 	{ "",          "tcp",            0, &tcp_ops },
 	{ "",          "udp",            0, &udp_ops },
+	{ "",          "icmp",           0, &icmp_ops },
+	{ "",          "esp",            0, &esp_ops },
 	{ "",          "dslite",         0, &dslite_ops },
 	{ "",          "gre",            0, &gre_ops },
-	{ "",          "lt2p",           0, &l2tp_ops },
+	{ "",          "l2tp",           0, &l2tp_ops },
 	{ "",          "lisp",           0, &lisp_ops },
 	{ "src",       "port",           1, &port_ops },
 	{ "dst",       "port",           1, &port_ops },

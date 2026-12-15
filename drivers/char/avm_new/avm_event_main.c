@@ -142,7 +142,8 @@ void avm_event_source_notify(enum _avm_event_id id);
  */
 static unsigned int id_multi_source_white_list[] = {
 	avm_event_id_wlan_client_status,
-	avm_event_id_wlan_event
+	avm_event_id_wlan_event,
+	avm_event_id_fax_file
 };
 
 static int avm_event_source_mask_ignore(struct _avm_event_id_mask *id_mask)
@@ -483,12 +484,8 @@ void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
 	}
 	memset(&data, 0, sizeof(data));
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
 	open_data->pwq_sink_handle =
 		alloc_workqueue("eventsink_wq", WQ_MEM_RECLAIM, 1);
-#else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39) ---*/
-	open_data->pwq_sink_handle = create_workqueue("eventsink_wq");
-#endif
 	if (open_data->pwq_sink_handle == NULL) {
 		DBG_ERR("%s: create_workqueue failed\n", __func__);
 		kfree(open_data);
@@ -517,13 +514,14 @@ void avm_event_sink_release(void *handle)
 		DBG_ERR("%s: invalid handle\n", __func__);
 		return;
 	}
+
+	avm_event_release(open_data, NULL);
+
 	pwq_sh = (struct workqueue_struct *)open_data->pwq_sink_handle;
-	open_data->pwq_sink_handle = NULL;
 
 	if (pwq_sh) {
 		destroy_workqueue(pwq_sh);
 	}
-	avm_event_release(open_data, NULL);
 	kfree(open_data);
 }
 EXPORT_SYMBOL(avm_event_sink_release);
@@ -673,7 +671,6 @@ void avm_event_source_notify(enum _avm_event_id id)
 					  id)) {
 			(*avm_event_source[i]->notify)(
 				avm_event_source[i]->Context, id);
-			break; /*--- eine id kann nur von einem geliefert werden ---*/
 		}
 	}
 }
@@ -1024,8 +1021,6 @@ EXPORT_SYMBOL(avm_event_source_check_id);
 /**
  */
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
-
 #if defined(CONFIG_PROC_FS)
 /**
  */
@@ -1254,9 +1249,6 @@ static int events_open(struct inode *inode, struct file *file)
 /**
  */
 static const struct file_operations source_fops = {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
-	.owner = THIS_MODULE,
-#endif
 	.open = source_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -1264,9 +1256,6 @@ static const struct file_operations source_fops = {
 };
 
 static const struct file_operations sink_fops = {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
-	.owner = THIS_MODULE,
-#endif
 	.open = sink_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -1274,9 +1263,6 @@ static const struct file_operations sink_fops = {
 };
 
 static const struct file_operations events_fops = {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
-	.owner = THIS_MODULE,
-#endif
 	.open = events_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
@@ -1312,4 +1298,3 @@ void avm_event_proc_exit(void)
 }
 
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
-#endif /*--- #if LINUX_VERSION_CODE => KERNEL_VERSION(2, 6, 32) ---*/

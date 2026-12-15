@@ -570,6 +570,8 @@ static int log_proc_release(struct inode *inode, struct file *file)
 
 #define CRASHLOG_BUFSIZE        (1 << CONFIG_LOG_BUF_SHIFT)
 struct _crashlog_write_priv {
+	char crashenv[128];
+	unsigned int do_write_crashenv;
 	unsigned int id;
 	unsigned int buf_size;
 	unsigned int index;
@@ -583,7 +585,6 @@ static int crashlog_open_write(struct inode *inode __attribute__ ((unused)), str
 	struct _crashlog_write_priv *pclog_w;
 	struct tffs_core_handle *handle = NULL;
 	struct _time_checksum saved_checksum[MAX_LOG_IDS];
-	char crashenv[128];
 	int result = 0, len;
 	unsigned int map_idx;
 
@@ -603,6 +604,7 @@ static int crashlog_open_write(struct inode *inode __attribute__ ((unused)), str
 	pclog_w->index = 0;
 	pclog_w->buf_size = CRASHLOG_BUFSIZE;
 	pclog_w->id = _FLASH_FS_ID_CRASH_LOG;
+	pclog_w->do_write_crashenv = 0;
 
 	map_idx = map_log_id_to_index(pclog_w->id);
 	if (map_idx > MAX_LOG_IDS) {
@@ -610,19 +612,19 @@ static int crashlog_open_write(struct inode *inode __attribute__ ((unused)), str
 		goto err_out;
 	}
 	memset(saved_checksum, 0, sizeof(saved_checksum));
-	len = sizeof(crashenv);
-	crashenv[0] = 0;
+	len = sizeof(pclog_w->crashenv);
+	pclog_w->crashenv[0] = 0;
 	handle = TFFS3_Open(FLASH_FS_CRASH, tffs3_mode_read);
 	if (IS_ERR_OR_NULL(handle)) {
 		result = -ENODEV;
 		goto err_out;
 	}
-	result = TFFS3_Read(handle, crashenv, &len);
+	result = TFFS3_Read(handle, pclog_w->crashenv, &len);
 	TFFS3_Close(handle);
 	if (result == 0) {
-		parse_crash_env(crashenv, &saved_checksum[0]);
+		parse_crash_env(pclog_w->crashenv, &saved_checksum[0]);
 	}
-	/*--- pr_info("%s: crash crashenv='%s' map_idx=%u readmask=%x\n", __func__, crashenv, map_idx, saved_checksum[map_idx].readmask); ---*/
+	/*--- pr_info("%s: crash crashenv='%s' map_idx=%u readmask=%x\n", __func__, pclog_w->crashenv, map_idx, saved_checksum[map_idx].readmask); ---*/
 	if ((saved_checksum[map_idx].readmask & READ_BY_CR) == 0) {
 		/*--- pr_info("%s: readmask=%x - append\n", __func__, saved_checksum[map_idx].readmask); ---*/
 		len = tffs_panic_log_read(pclog_w->buf, pclog_w->buf_size, pclog_w->id);
@@ -633,16 +635,10 @@ static int crashlog_open_write(struct inode *inode __attribute__ ((unused)), str
 		saved_checksum[map_idx].ts = 0;
 		saved_checksum[map_idx].cs = 0;
 		saved_checksum[map_idx].readmask = 0;
-		set_crash_env(crashenv, sizeof(crashenv), saved_checksum);
+		set_crash_env(pclog_w->crashenv, sizeof(pclog_w->crashenv), saved_checksum);
 		/*--- pr_info("%s: new crashenv '%s'\n", __func__, crashenv); ---*/
-
-		handle = TFFS3_Open(FLASH_FS_CRASH, tffs3_mode_write);
-		if (IS_ERR_OR_NULL(handle)) {
-			result = -ENODEV;
-			goto err_out;
-		}
-		TFFS3_Write(handle, crashenv, strlen(crashenv) + 1, 1);
-		TFFS3_Close(handle);
+		/* write crash-variable when written finished: crashlog_close_write() */
+		pclog_w->do_write_crashenv = 1;
 		len = 0;
 	}
 	pclog_w->index = len;
@@ -709,6 +705,7 @@ static ssize_t crashlog_write(struct file *file, const char *buffer, size_t coun
  */
 static int crashlog_close_write(struct inode *inode, struct file *file)
 {
+	int result = 0;
 	size_t written;
 	loff_t off __attribute__ ((unused));
 	struct _crashlog_write_priv *pclog_w = (struct _crashlog_write_priv *)file->private_data;
@@ -723,9 +720,28 @@ static int crashlog_close_write(struct inode *inode, struct file *file)
 	}
 	written = tffs_write_kern(handle, pclog_w->buf, pclog_w->index, &off);
 	if (written != pclog_w->index) {
-		/*--- pr_err("[%s] tffs_release_kern() failed %d\n", __func__, written); ---*/
+		pr_err("[%s] tffs_release_kern() failed %d\n", __func__, written);
 	}
 	tffs_release_kern(handle);
+
+	if ((written == pclog_w->index) && pclog_w->do_write_crashenv) {
+		void *cr_handle;
+
+		cr_handle = TFFS3_Open(FLASH_FS_CRASH, tffs3_mode_write);
+		if (!IS_ERR_OR_NULL(cr_handle)) {
+			result = TFFS3_Write(cr_handle, pclog_w->crashenv, strlen(pclog_w->crashenv) + 1, 1);
+			TFFS3_Close(cr_handle);
+			if (result < 0) {
+				pr_err("%s: FLASH_FS_CRASH: TFFS3_Write() -> result=%d\n",
+				       __func__, result);
+			} else {
+				pr_info("%s: crash-variable set to '%s'\n",
+					__func__, pclog_w->crashenv);
+			}
+		} else
+			pr_err("[%s] can't write crash-variable result=%d '%s'\n",
+			        __func__, (int)cr_handle, pclog_w->crashenv);
+	}
 	vfree(pclog_w);
 	return 0;
 }
@@ -843,7 +859,7 @@ static int tffs_read_dummy_log(char *buf, int buf_len, unsigned int id)
 
 /**
  */
-static void get_firmware_info(char **fw_version, char **hw_version,
+static void get_firmware_info(char const **fw_version, char **hw_version,
 				     char **hw_subversion, char **bootloaderVersion)
 {
 	*fw_version = avm_fw_version();
@@ -879,7 +895,7 @@ static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper)
 		char time_stamp_buf[sizeof(HEADER_FORMAT) + 10 + sizeof(huptime) + sizeof(htime) + sizeof(reboot_txt) + 4 + 2 + 30 + 8];
 		static char panic_log_buf[1 << CONFIG_LOG_BUF_SHIFT];
 		unsigned long time_stamp_buf_len;
-		char *fw_version;
+		const char *fw_version;
 		char *hw_version;
 		char *hw_subversion;
 		char *bootloaderVersion;
@@ -934,7 +950,7 @@ static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper)
 
 /**
  */
-static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason)
+static __attribute__((unused)) void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason)
 {
 	static bool panicking;
 	static DEFINE_SPINLOCK(lock);
@@ -977,7 +993,7 @@ static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason)
 void TFFS3_panic_dummy_log(const char *txt)
 {
 	char reboot_txt[128], *reboot_post_txt;
-	char *fw_version;
+	const char *fw_version;
 	char *hw_version;
 	char *hw_subversion;
 	char *bootloaderVersion;
@@ -1110,6 +1126,8 @@ static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason,
 	spin_unlock_irqrestore(&lock, flags);
 }
 #endif // LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+
+#if !defined(CONFIG_PSTORE_RAM)
 /**
  */
 static struct kmsg_dumper panic_log_dumper = {
@@ -1118,7 +1136,6 @@ static struct kmsg_dumper panic_log_dumper = {
 
 /**
  */
-#if !defined(CONFIG_PSTORE_RAM)
 static int __init install_panic_log_dumper(void)
 {
 	/*--- pr_info("%s\n", __func__); ---*/

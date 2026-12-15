@@ -218,35 +218,6 @@ static inline void avm_simple_profiling_enter_idle(unsigned long addr)
 	}
 }
 
-/**
- * Idee ist, dass man die Hooks immer im Code behalten kann. Will man sie aktivieren
- * definiert man CONFIG_ENABLE_SKB_PROFILING_HOOKS vor dem #include des avm_profile.h
- *
- * Der Parameter dient dazu Zusammengehörigkeiten zu definieren. Üblicherweise sollte
- * dieser 0x00 sein. Wenn ein skb in einem Buffer abgelegt wird und dessen Pointer
- * weiter getraced wird, sollte beim Übergang (also an der Stelle an der der pointer
- * im Buffer abgelegt wird, der Wert des Parameters mit der Adresse des Buffer gefüllt
- * werden.
- *
- * Alternativ kann in diesem Feld die TCP-Sequence Nummer abgelegt werden. Die
- * Auswertung entscheidet wie dieses Feld dem SKB zuzuordnen ist.
- */
-#ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS
-#define avm_simple_profiling_skb(param, skb)                                   \
-	({                                                                     \
-		if (avm_simple_profiling_is_enabled()) {                       \
-			__avm_simple_profiling_skb(_RET_IP_, param, skb);      \
-		}                                                              \
-	})
-
-extern void __avm_simple_profiling_skb(unsigned long addr, unsigned long param,
-				       struct sk_buff *skb);
-#else /* #ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS */
-static inline void avm_simple_profiling_skb(unsigned long param,
-					    struct sk_buff *skb)
-{};
-#endif /* #else #ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS */
-
 enum _simple_profile_enable_mode {
 	sp_enable_off = 0,
 	sp_enable_on = 1,
@@ -271,13 +242,49 @@ unsigned int avm_get_load(unsigned int cpu, unsigned int cpufreq);
 #endif /*--- #if defined(CONFIG_SOC_GRX500) ---*/
 
 #else /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#define avm_simple_profiling_sched()
 #define avm_simple_profiling_enter_irqcontext(epc) 0
 #define avm_simple_profiling_enter_irq_context(epc, lr) 0
+#define avm_simple_profiling_enter_irq(irq)
+#define avm_simple_profiling_leave_irq(irq)
+#define avm_simple_profiling_enter_idle(addr)
 #define avm_simple_profiling_log(type, addr, id)
 #define avm_simple_profiling(regs)
 #define avm_simple_profiling_enable(on, enable_perfcnt, mask, count, timediff, \
 				    setbusy)
 #define avm_simple_profiling_is_enabled() 0
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
+/**
+ * Idee ist, dass man die Hooks immer im Code behalten kann. Will man sie
+ * aktivieren definiert man CONFIG_ENABLE_SKB_PROFILING_HOOKS vor dem #include
+ * des avm_profile.h
+ *
+ * Der Parameter dient dazu Zusammengehörigkeiten zu definieren. Üblicherweise
+ * sollte dieser 0x00 sein. Wenn ein skb in einem Buffer abgelegt wird und
+ * dessen Pointer weiter getraced wird, sollte beim Übergang (also an der Stelle
+ * an der der Pointer im Buffer abgelegt wird, der Wert des Parameters mit der
+ * Adresse des Buffer gefüllt werden.
+ *
+ * Alternativ kann in diesem Feld die TCP-Sequence Nummer abgelegt werden. Die
+ * Auswertung entscheidet wie dieses Feld dem SKB zuzuordnen ist.
+ */
+struct sk_buff;
+#ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS
+#define avm_simple_profiling_skb(param, skb)                                   \
+	({                                                                     \
+		if (avm_simple_profiling_is_enabled()) {                       \
+			__avm_simple_profiling_skb(_RET_IP_, param, skb);      \
+		}                                                              \
+	})
+
+extern void __avm_simple_profiling_skb(unsigned long addr, unsigned long param,
+				       struct sk_buff *skb);
+#else /* #ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS */
+static inline void avm_simple_profiling_skb(unsigned long param,
+					    struct sk_buff *skb)
+{};
+#endif /* #else #ifdef CONFIG_ENABLE_SKB_PROFILING_HOOKS */
+
 
 #endif /*--- #ifndef _avm_profile_h_ ---*/

@@ -146,6 +146,7 @@ union hdrunion {
    struct llc_snap_hdr llcsnap;
    struct l2tp_datahdr l2tp;
    struct tlb_grehdr   greh;
+   struct ip_esp_hdr   esph;
 };
 
 typedef union hdrunion hdrunion_t;

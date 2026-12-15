@@ -76,7 +76,7 @@ struct avm_pa_virt_tx_dev {
 };
 
 struct avm_hardware_pa {
-   unsigned long features;
+   unsigned long flags; /* must be 0 currently */
    int (*add_session)( struct avm_pa_session *avm_session );
    int (*change_session)( struct avm_pa_session *avm_session );
    int (*remove_session)( struct avm_pa_session *avm_session );
@@ -96,6 +96,8 @@ struct avm_hardware_pa {
 #define AVM_PA_HARDWARE_PA_HAS_SESSION_STATS
    int  (*session_stats)(struct avm_pa_session *avm_session,
                          struct avm_pa_session_stats *ingress);
+#define AVM_PA_HARDWARE_PA_HAS_ADD_SESSION_SKB
+   int  (*add_session_skb)(struct avm_pa_session *avm_session, struct sk_buff *skb);
 };
 
 /**

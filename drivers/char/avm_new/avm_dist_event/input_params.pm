@@ -47,8 +47,9 @@ our $prefix = "avm_event_";
 # 0x10018: Erweiterung avm_event_wlan_client_status_u3  (JZ-63020)
 # 0x10019: Erweiterung _avm_event_pm_info_stat,_powermanagment_device - powerline (JZ-66994)
 # 0x1001A: Erweiterung avm_event_id_fiber_set_arch, avm_event_id_fiber_get_arch (JZ-67871)
+# 0x1001B: Erweiterung enum wlan_info_special: STATUS_WPS_STOP (JZ-75951)
 ##########################################################################################
-our $version = 0x0001001A;
+our $version = 0x0001001B;
 
 ##########################################################################################
 # includes

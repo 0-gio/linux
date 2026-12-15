@@ -285,6 +285,7 @@ enum avm_pa_match_type {
    AVM_PA_LISP,
    AVM_PA_L2TP,
    AVM_PA_GRE,
+   AVM_PA_ESP,
 
    AVM_PA_NUM_MATCH_TYPES,
 
@@ -385,16 +386,19 @@ struct avm_pa_pkt_info {
    avm_session_handle          session_handle;
    struct avm_pa_egress       *forced_egress; /* valid if already_modified == 1 */
    u8                          routed;
-#ifdef CONFIG_AVM_PA_RPS
-   u8                          rps_done;
-#endif
    u8                          do_not_accelerate;
    u8                          is_accelerated;
    u8                          already_modified;
    u8                          vpid_counted_slow;
    /* Use bits field for less used fields to save space */
    u8                          shaped : 1,
-                               use_protocol_specific : 1;
+                               use_protocol_specific : 1,
+                               rps_override : 1;
+#ifdef CONFIG_AVM_PA_RPS
+   u8                          rps_done;
+   struct cpumask              rps_allowed_mask;
+   struct cpumask              rps_fallback_mask;
+#endif
    struct avm_pa_pkt_match     match;
    u32                         session_uniq_id;
    unsigned int                hstart;
@@ -827,14 +831,19 @@ struct avm_pa_pid_hwinfo {
       bool local_stack;
    } ppa;
 #endif
-#ifdef CONFIG_MACH_FUSIV
-   unsigned char apId;
-#endif
 #ifdef CONFIG_ARCH_IPQ40XX
    int port_bmp;
    int flags;
    struct net_device *netdev;
 #endif
+   /* All the above is semi-deprecated. The below fields support driver-managed
+    * hwinfo without requiring changes to avm_pa itself.
+    *
+    * Call avm_pa_pid_set_hwinfo2() request extra data to be allocated.
+    */
+   uintptr_t priv; /*!< Reserved for internal use */
+   uintptr_t hw;   /*!< Available for hwpa */
+   char extra[];   /*!< For hwpa as well if hw is not sufficient */
 };
 
 #ifdef CONFIG_IFX_PPA
@@ -847,6 +856,28 @@ void avm_pa_enable_atm_hw_tx_acl(void);
  */
 int avm_pa_pid_set_hwinfo(avm_pid_handle pid_handle,
                           struct avm_pa_pid_hwinfo *hw);
+/**
+ * Set hwinfo for a pid
+ *
+ * A copy of @c hw is stored with the pid. Extra data can
+ * be requested, by passing @a sizeof_hwinfo > sizeof(struct avm_pa_pid_hwinfo).
+ *
+ * That extra data follows after the struct and can be accessed through the
+ * @c extra array member, probably after casting to an appropriate type.
+ *
+ * @param pid_handle The pid to operate on
+ * @param hw The hwinfo to be copied
+ * @param sizeof_hwinfo size to allocate, at least sizeof(struct avm_pa_pid_hwinfo)
+ * @param gfp Allocation flags
+ *
+ * @return 0 on success, <0 on error.
+ *
+ */
+int avm_pa_pid_set_hwinfo2(avm_pid_handle pid_handle,
+                           struct avm_pa_pid_hwinfo *hw,
+                           size_t sizeof_hwinfo,
+                           gfp_t gfp);
+#define AVM_PA_PID_SET_HWINFO2 1
 struct avm_pa_pid_hwinfo *avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle);
 
 /*
@@ -1083,6 +1114,18 @@ void avm_pa_flush_sessions_for_pid(avm_pid_handle pid_handle);
  */
 void avm_pa_flush_sessions_for_sg(unsigned short groupid);
 
+
+/**
+ * flush sessions for a destination mac address
+ *
+ * VLAN will not be considered, i.e. any VLAN will match.
+ * Also, only the destination MAC address will be considered.
+ *
+ * @param mac MAC address to flush sessions for
+ */
+void avm_pa_flush_sessions_for_mac(const unsigned char mac[ETH_ALEN]);
+#define AVM_PA_FLUSH_SESSIONS_FOR_MAC 1
+
 #define AVM_PA_RX_BROADCAST         5  /* is broadcast */
 #define AVM_PA_RX_TTL               4  /* ttl/hoplimit is 1 */
 #define AVM_PA_RX_FRAGMENT          3  /* is fragment, cannot be accelerated */
@@ -1143,6 +1186,27 @@ void avm_pa_mark_routed(PKT *pkt);
  */
 void avm_pa_mark_shaped(PKT *pkt);
 #define AVM_PA_MARK_SHAPED
+
+/**
+ * Set the RPS configuration that sessions created from the packet will follow.
+ *
+ * This will override automatic RPS based on the session hash. Typically you
+ * want automatic RPS but there may be use cases where a set of cores shouldn't be
+ * considered for RPS because they run other workloads (e.g. crypto for ipsec traffic).
+ *
+ * If @a allow and @a fallback are empty masks, RPS is disabled entirely. If @a is a
+ * full mask, automatic RPS is effectively restored.
+ *
+ * @note is a no-op if CONFIG_AVM_PA_RPS is not enabled.
+ *
+ * @param skb the packet to mark
+ * @param allow mask of allowed cpus
+ * @param fallback mask of fallback cpus
+ */
+void avm_pa_skb_set_rps(struct sk_buff *skb,
+                        const struct cpumask *allow,
+                        const struct cpumask *fallback);
+#define AVM_PA_SKB_SET_RPS 1
 
 /*
  * avm_pa_use_protocol_specific_session()
