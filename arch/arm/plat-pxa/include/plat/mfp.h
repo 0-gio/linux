@@ -316,13 +316,6 @@ enum {
 	MFP_PIN_PMIC_INT,
 	MFP_PIN_RDY,
 
-	/* additional pins on MMP2 */
-	MFP_PIN_TWSI1_SCL,
-	MFP_PIN_TWSI1_SDA,
-	MFP_PIN_TWSI4_SCL,
-	MFP_PIN_TWSI4_SDA,
-	MFP_PIN_CLK_REQ,
-
 	MFP_PIN_MAX,
 };
 
@@ -434,7 +427,7 @@ typedef unsigned long mfp_cfg_t;
  *
  * mfp_init_addr() - accepts a table of "mfp_addr_map" structure, which
  * represents a range of MFP pins from "start" to "end", with the offset
- * beginning at "offset", to define a single pin, let "end" = -1.
+ * begining at "offset", to define a single pin, let "end" = -1.
  *
  * use
  *
@@ -456,7 +449,7 @@ struct mfp_addr_map {
 
 #define MFP_ADDR_END	{ MFP_PIN_INVALID, 0 }
 
-void __init mfp_init_base(void __iomem *mfpr_base);
+void __init mfp_init_base(unsigned long mfpr_base);
 void __init mfp_init_addr(struct mfp_addr_map *map);
 
 /*

@@ -14,7 +14,7 @@
 #define current_text_addr() ({ __label__ _l; _l: &&_l;})
 
 #include <asm/ptrace.h>
-#include <mach/blackfin.h>
+#include <asm/blackfin.h>
 
 static inline unsigned long rdusp(void)
 {
@@ -75,6 +75,10 @@ static inline void release_thread(struct task_struct *dead_task)
 {
 }
 
+#define prepare_to_copy(tsk)	do { } while (0)
+
+extern int kernel_thread(int (*fn) (void *), void *arg, unsigned long flags);
+
 /*
  * Free current thread data structures etc..
  */
@@ -129,8 +133,6 @@ static inline uint32_t __pure bfin_dspid(void)
 {
 	return bfin_read_DSPID();
 }
-
-#define blackfin_core_id() (bfin_dspid() & 0xff)
 
 static inline uint32_t __pure bfin_compiled_revid(void)
 {

@@ -1,54 +1,70 @@
 /*
- *  arch/mips/include/asm/prom.h
- *
- *  Copyright (C) 2010 Cisco Systems Inc. <dediao@cisco.com>
+ * Copyright (C) 2006, 2007 Florian Fainelli <florian@openwrt.org>
  *
  * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
-#ifndef __ASM_PROM_H
-#define __ASM_PROM_H
 
-#ifdef CONFIG_OF
-#include <linux/bug.h>
-#include <linux/io.h>
-#include <linux/types.h>
-#include <asm/bootinfo.h>
+#ifndef __PROM_H__
+#define __PROM_H__
 
-extern int early_init_dt_scan_memory_arch(unsigned long node,
-	const char *uname, int depth, void *data);
+extern char *prom_getcmdline(void);
+extern char *prom_getenv(char *name);
+extern void prom_init_cmdline(void);
+extern void prom_meminit(void);
+extern void prom_fixup_mem_map(unsigned long start_mem, unsigned long end_mem);
+extern void mips_display_message(const char *str);
+extern void mips_display_word(unsigned int num);
+extern void mips_scroll_message(void);
+extern int get_ethernet_addr(char *ethernet_addr);
 
-extern void device_tree_init(void);
+/* Memory descriptor management. */
+#define PROM_MAX_PMEMBLOCKS    32
+struct prom_pmemblock {
+        unsigned long base; /* Within KSEG0. */
+        unsigned int size;  /* In bytes. */
+        unsigned int type;  /* free or prom memory */
+};
+/*------------------------------------------------------------------------------------------*\
+ * Header WLAN - DECT - Config
+\*------------------------------------------------------------------------------------------*/
+#define UR8_MAX_CONFIG_ENTRIES  4
+#define IKANOS_MAX_CONFIG_ENTRIES  8
+#define XR9_MAX_CONFIG_ENTRIES  8
 
-static inline unsigned long pci_address_to_pio(phys_addr_t address)
-{
-	/*
-	 * The ioport address can be directly used by inX() / outX()
-	 */
-	BUG_ON(address > IO_SPACE_LIMIT);
+enum wlan_dect_type {
+    WLAN,           /*--- 0 ---*/
+    DECT,           /*--- 1 ---*/
+    WLAN2,          /*--- 2 ---*/
+    ZERTIFIKATE,    /*--- 3 ---*/
+    DOCSIS,         /*--- 4 ---*/
+    DSL,            /*--- 5 ---*/
+    PROLIFIC,       /*--- 6 ---*/
+    WLAN_ZIP,       /*--- 7 ---*/
+    WLAN2_ZIP,      /*--- 8 ---*/
+    MAX_TYPE        /*--- 9 ---*/
+};
 
-	return (unsigned long) address;
-}
-#define pci_address_to_pio pci_address_to_pio
+struct __attribute__ ((packed)) wlan_dect_config {
+    unsigned char           Version;        /*--- z.Z. 1 ---*/
+    enum  wlan_dect_type    Type :8;        /*--- 0 - WLAN; 1 - DECT ---*/
+    unsigned short          Len;            /*--- 384 - WLAN, 128 - DECT ---*/
+};
 
-struct boot_param_header;
+/*--- extern void set_wlan_dect_config_address(unsigned int *pConfig); ---*/
+extern int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned short len);
 
-extern void __dt_setup_arch(struct boot_param_header *bph);
+#include <asm/prealloc_memory.h>
+#endif /* __PROM_H__ */
 
-#define dt_setup_arch(sym)						\
-({									\
-	extern struct boot_param_header __dtb_##sym##_begin;		\
-									\
-	__dt_setup_arch(&__dtb_##sym##_begin);				\
-})
-
-#else /* CONFIG_OF */
-static inline void device_tree_init(void) { }
-#endif /* CONFIG_OF */
-
-extern char *mips_get_machine_name(void);
-extern void mips_set_machine_name(const char *name);
-
-#endif /* __ASM_PROM_H */
