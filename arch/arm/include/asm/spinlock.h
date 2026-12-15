@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __ASM_SPINLOCK_H
 #define __ASM_SPINLOCK_H
 
@@ -6,9 +5,42 @@
 #error SMP not supported on pre-ARMv6 CPUs
 #endif
 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_ENABLE_SPINLOCK_PROFILING_HOOKS)
+extern int avm_simple_profiling_is_enabled_func(void);
+extern unsigned int avm_get_cycles_func(void);
+
+#define avm_simple_profiling_spin_lock(lock) ({ \
+    if(avm_simple_profiling_is_enabled_func()) { \
+        unsigned int avm_simple_profiling_spinlock_endtime = avm_get_cycles_func(); \
+        __avm_simple_profiling_spinlock(_RET_IP_, (unsigned int)lock, avm_simple_profiling_spinlock_endtime - avm_simple_profiling_spinlock_starttime, 0); \
+    } \
+})
+
+#define avm_simple_profiling_spin_trylock(lock, success) ({ \
+    if(avm_simple_profiling_is_enabled_func()) { \
+        __avm_simple_profiling_spinlock(_RET_IP_, (unsigned int)lock, 0, success ? 1 : 2); \
+    } \
+})
+
+#define avm_simple_profiling_spin_unlock(lock) ({ \
+    if(avm_simple_profiling_is_enabled_func()) { \
+        __avm_simple_profiling_spinlock(_RET_IP_, (unsigned int)lock, 0, 3); \
+    } \
+})
+
+#define avm_simple_profiling_spin_gettime() unsigned int avm_simple_profiling_spinlock_starttime = avm_get_cycles_func()
+
+extern void __avm_simple_profiling_spinlock(unsigned int addr, unsigned int lock, unsigned int time, unsigned int id);
+
+#else
+static inline void avm_simple_profiling_spin_lock(void *lock __attribute__ ((unused))) { };
+static inline void avm_simple_profiling_spin_trylock(void *lock __attribute__ ((unused)), unsigned int success __attribute__ ((unused))) { };
+static inline void avm_simple_profiling_spin_unlock(void *lock __attribute__ ((unused))) { };
+static inline unsigned int avm_simple_profiling_spin_gettime(void) { return 0; }
+#endif
 #include <linux/prefetch.h>
-#include <asm/barrier.h>
-#include <asm/processor.h>
 
 /*
  * sev and wfe are ARMv6K extensions.  Uniprocessor ARMv6 may not have the K
@@ -53,12 +85,18 @@ static inline void dsb_sev(void)
  * memory.
  */
 
+#define arch_spin_unlock_wait(lock) \
+	do { while (arch_spin_is_locked(lock)) cpu_relax(); } while (0)
+
+#define arch_spin_lock_flags(lock, flags) arch_spin_lock(lock)
+
 static inline void arch_spin_lock(arch_spinlock_t *lock)
 {
 	unsigned long tmp;
 	u32 newval;
 	arch_spinlock_t lockval;
 
+    avm_simple_profiling_spin_gettime();
 	prefetchw(&lock->slock);
 	__asm__ __volatile__(
 "1:	ldrex	%0, [%3]\n"
@@ -72,10 +110,11 @@ static inline void arch_spin_lock(arch_spinlock_t *lock)
 
 	while (lockval.tickets.next != lockval.tickets.owner) {
 		wfe();
-		lockval.tickets.owner = READ_ONCE(lock->tickets.owner);
+		lockval.tickets.owner = ACCESS_ONCE(lock->tickets.owner);
 	}
 
 	smp_mb();
+	avm_simple_profiling_spin_lock(lock);
 }
 
 static inline int arch_spin_trylock(arch_spinlock_t *lock)
@@ -95,7 +134,7 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 		: "r" (&lock->slock), "I" (1 << TICKET_SHIFT)
 		: "cc");
 	} while (res);
-
+	avm_simple_profiling_spin_trylock(lock, contended);
 	if (!contended) {
 		smp_mb();
 		return 1;
@@ -107,6 +146,8 @@ static inline int arch_spin_trylock(arch_spinlock_t *lock)
 static inline void arch_spin_unlock(arch_spinlock_t *lock)
 {
 	smp_mb();
+    
+    avm_simple_profiling_spin_unlock(lock);
 	lock->tickets.owner++;
 	dsb_sev();
 }
@@ -192,6 +233,9 @@ static inline void arch_write_unlock(arch_rwlock_t *rw)
 	dsb_sev();
 }
 
+/* write_can_lock - would write_trylock() succeed? */
+#define arch_write_can_lock(x)		(ACCESS_ONCE((x)->lock) == 0)
+
 /*
  * Read locks are a bit more hairy:
  *  - Exclusively load the lock value.
@@ -210,12 +254,11 @@ static inline void arch_read_lock(arch_rwlock_t *rw)
 
 	prefetchw(&rw->lock);
 	__asm__ __volatile__(
-"	.syntax unified\n"
 "1:	ldrex	%0, [%2]\n"
 "	adds	%0, %0, #1\n"
 "	strexpl	%1, %0, [%2]\n"
 	WFE("mi")
-"	rsbspl	%0, %1, #0\n"
+"	rsbpls	%0, %1, #0\n"
 "	bmi	1b"
 	: "=&r" (tmp), "=&r" (tmp2)
 	: "r" (&rw->lock)
@@ -269,5 +312,15 @@ static inline int arch_read_trylock(arch_rwlock_t *rw)
 		return 0;
 	}
 }
+
+/* read_can_lock - would read_trylock() succeed? */
+#define arch_read_can_lock(x)		(ACCESS_ONCE((x)->lock) < 0x80000000)
+
+#define arch_read_lock_flags(lock, flags) arch_read_lock(lock)
+#define arch_write_lock_flags(lock, flags) arch_write_lock(lock)
+
+#define arch_spin_relax(lock)	cpu_relax()
+#define arch_read_relax(lock)	cpu_relax()
+#define arch_write_relax(lock)	cpu_relax()
 
 #endif /* __ASM_SPINLOCK_H */

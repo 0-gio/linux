@@ -1,1 +1,0 @@
-../../../../../include/avm/dt-bindings/mac_address_hardcoded.h

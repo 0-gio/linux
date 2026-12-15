@@ -38,7 +38,6 @@
 #include <linux/decompress/mm.h>
 
 #define	MIN(a, b) (((a) < (b)) ? (a) : (b))
-#define INIT
 
 static long long INIT read_int(unsigned char *ptr, int size)
 {

@@ -24,33 +24,33 @@
 #include "b53_priv.h"
 
 /* command and status register of the SRAB */
-#define B53_SRAB_CMDSTAT 0x2c
-#define B53_SRAB_CMDSTAT_RST BIT(2)
-#define B53_SRAB_CMDSTAT_WRITE BIT(1)
-#define B53_SRAB_CMDSTAT_GORDYN BIT(0)
-#define B53_SRAB_CMDSTAT_PAGE 24
-#define B53_SRAB_CMDSTAT_REG 16
+#define B53_SRAB_CMDSTAT		0x2c
+#define  B53_SRAB_CMDSTAT_RST		BIT(2)
+#define  B53_SRAB_CMDSTAT_WRITE		BIT(1)
+#define  B53_SRAB_CMDSTAT_GORDYN	BIT(0)
+#define  B53_SRAB_CMDSTAT_PAGE		24
+#define  B53_SRAB_CMDSTAT_REG		16
 
 /* high order word of write data to switch registe */
-#define B53_SRAB_WD_H 0x30
+#define B53_SRAB_WD_H			0x30
 
 /* low order word of write data to switch registe */
-#define B53_SRAB_WD_L 0x34
+#define B53_SRAB_WD_L			0x34
 
 /* high order word of read data from switch register */
-#define B53_SRAB_RD_H 0x38
+#define B53_SRAB_RD_H			0x38
 
 /* low order word of read data from switch register */
-#define B53_SRAB_RD_L 0x3c
+#define B53_SRAB_RD_L			0x3c
 
 /* command and status register of the SRAB */
-#define B53_SRAB_CTRLS 0x40
-#define B53_SRAB_CTRLS_RCAREQ BIT(3)
-#define B53_SRAB_CTRLS_RCAGNT BIT(4)
-#define B53_SRAB_CTRLS_SW_INIT_DONE BIT(6)
+#define B53_SRAB_CTRLS			0x40
+#define  B53_SRAB_CTRLS_RCAREQ		BIT(3)
+#define  B53_SRAB_CTRLS_RCAGNT		BIT(4)
+#define  B53_SRAB_CTRLS_SW_INIT_DONE	BIT(6)
 
 /* the register captures interrupt pulses from the switch */
-#define B53_SRAB_INTR 0x44
+#define B53_SRAB_INTR			0x44
 
 static int b53_srab_request_grant(struct b53_device *dev)
 {
@@ -238,7 +238,7 @@ err:
 }
 
 static int b53_srab_write16(struct b53_device *dev, u8 page, u8 reg,
-			    u16 value)
+			     u16 value)
 {
 	u8 __iomem *regs = dev->priv;
 	int ret = 0;
@@ -258,7 +258,7 @@ err:
 }
 
 static int b53_srab_write32(struct b53_device *dev, u8 page, u8 reg,
-			    u32 value)
+				    u32 value)
 {
 	u8 __iomem *regs = dev->priv;
 	int ret = 0;
@@ -275,10 +275,11 @@ err:
 	b53_srab_release_grant(dev);
 
 	return ret;
+
 }
 
 static int b53_srab_write48(struct b53_device *dev, u8 page, u8 reg,
-			    u64 value)
+				    u64 value)
 {
 	u8 __iomem *regs = dev->priv;
 	int ret = 0;
@@ -296,10 +297,11 @@ err:
 	b53_srab_release_grant(dev);
 
 	return ret;
+
 }
 
 static int b53_srab_write64(struct b53_device *dev, u8 page, u8 reg,
-			    u64 value)
+			     u64 value)
 {
 	u8 __iomem *regs = dev->priv;
 	int ret = 0;

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Remote Processor Framework
  *
@@ -12,6 +11,15 @@
  * Suman Anna <s-anna@ti.com>
  * Robert Tivy <rtivy@ti.com>
  * Armando Uribe De Leon <x0095078@ti.com>
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #define pr_fmt(fmt)    "%s: " fmt, __func__
@@ -31,15 +39,11 @@
 #include <linux/idr.h>
 #include <linux/elf.h>
 #include <linux/crc32.h>
-#include <linux/of_reserved_mem.h>
 #include <linux/virtio_ids.h>
 #include <linux/virtio_ring.h>
 #include <asm/byteorder.h>
-#include <linux/platform_device.h>
 
 #include "remoteproc_internal.h"
-
-#define HIGH_BITS_MASK 0xFFFFFFFF00000000ULL
 
 static DEFINE_MUTEX(rproc_list_mutex);
 static LIST_HEAD(rproc_list);
@@ -141,7 +145,7 @@ static void rproc_disable_iommu(struct rproc *rproc)
 	iommu_domain_free(domain);
 }
 
-phys_addr_t rproc_va_to_pa(void *cpu_addr)
+static phys_addr_t rproc_va_to_pa(void *cpu_addr)
 {
 	/*
 	 * Return physical address according to virtual address location
@@ -156,7 +160,6 @@ phys_addr_t rproc_va_to_pa(void *cpu_addr)
 	WARN_ON(!virt_addr_valid(cpu_addr));
 	return virt_to_phys(cpu_addr);
 }
-EXPORT_SYMBOL(rproc_va_to_pa);
 
 /**
  * rproc_da_to_va() - lookup the kernel virtual address for a remoteproc address
@@ -200,10 +203,6 @@ void *rproc_da_to_va(struct rproc *rproc, u64 da, int len)
 
 	list_for_each_entry(carveout, &rproc->carveouts, node) {
 		int offset = da - carveout->da;
-
-		/*  Verify that carveout is allocated */
-		if (!carveout->va)
-			continue;
 
 		/* try next carveout if da is too small */
 		if (offset < 0)
@@ -273,27 +272,25 @@ rproc_find_carveout_by_name(struct rproc *rproc, const char *name, ...)
  * @len: associated area size
  *
  * This function is a helper function to verify requested device area (couple
- * da, len) is part of specified carveout.
- * If da is not set (defined as FW_RSC_ADDR_ANY), only requested length is
- * checked.
+ * da, len) is part of specified carevout.
  *
- * Return: 0 if carveout matches request else error
+ * Return: 0 if carveout match request else -ENOMEM
  */
-static int rproc_check_carveout_da(struct rproc *rproc,
-				   struct rproc_mem_entry *mem, u32 da, u32 len)
+int rproc_check_carveout_da(struct rproc *rproc, struct rproc_mem_entry *mem,
+			    u32 da, u32 len)
 {
 	struct device *dev = &rproc->dev;
-	int delta;
+	int delta = 0;
 
 	/* Check requested resource length */
 	if (len > mem->len) {
 		dev_err(dev, "Registered carveout doesn't fit len request\n");
-		return -EINVAL;
+		return -ENOMEM;
 	}
 
 	if (da != FW_RSC_ADDR_ANY && mem->da == FW_RSC_ADDR_ANY) {
-		/* Address doesn't match registered carveout configuration */
-		return -EINVAL;
+		/* Update existing carveout da */
+		mem->da = da;
 	} else if (da != FW_RSC_ADDR_ANY && mem->da != FW_RSC_ADDR_ANY) {
 		delta = da - mem->da;
 
@@ -301,13 +298,13 @@ static int rproc_check_carveout_da(struct rproc *rproc,
 		if (delta < 0) {
 			dev_err(dev,
 				"Registered carveout doesn't fit da request\n");
-			return -EINVAL;
+			return -ENOMEM;
 		}
 
 		if (delta + len > mem->len) {
 			dev_err(dev,
 				"Registered carveout doesn't fit len request\n");
-			return -EINVAL;
+			return -ENOMEM;
 		}
 	}
 
@@ -421,25 +418,8 @@ static int rproc_vdev_do_start(struct rproc_subdev *subdev)
 static void rproc_vdev_do_stop(struct rproc_subdev *subdev, bool crashed)
 {
 	struct rproc_vdev *rvdev = container_of(subdev, struct rproc_vdev, subdev);
-	int ret;
 
-	ret = device_for_each_child(&rvdev->dev, NULL, rproc_remove_virtio_dev);
-	if (ret)
-		dev_warn(&rvdev->dev, "can't remove vdev child device: %d\n", ret);
-}
-
-/**
- * rproc_rvdev_release() - release the existence of a rvdev
- *
- * @dev: the subdevice's dev
- */
-static void rproc_rvdev_release(struct device *dev)
-{
-	struct rproc_vdev *rvdev = container_of(dev, struct rproc_vdev, dev);
-
-	of_reserved_mem_device_release(dev);
-
-	kfree(rvdev);
+	rproc_remove_virtio_dev(rvdev);
 }
 
 /**
@@ -475,7 +455,6 @@ static int rproc_handle_vdev(struct rproc *rproc, struct fw_rsc_vdev *rsc,
 	struct device *dev = &rproc->dev;
 	struct rproc_vdev *rvdev;
 	int i, ret;
-	char name[16];
 
 	/* make sure resource isn't truncated */
 	if (sizeof(*rsc) + rsc->num_of_vrings * sizeof(struct fw_rsc_vdev_vring)
@@ -509,30 +488,6 @@ static int rproc_handle_vdev(struct rproc *rproc, struct fw_rsc_vdev *rsc,
 	rvdev->rproc = rproc;
 	rvdev->index = rproc->nb_vdev++;
 
-	/* Initialise vdev subdevice */
-	snprintf(name, sizeof(name), "vdev%dbuffer", rvdev->index);
-	rvdev->dev.parent = &rproc->dev;
-	rvdev->dev.dma_pfn_offset = rproc->dev.parent->dma_pfn_offset;
-	rvdev->dev.release = rproc_rvdev_release;
-	dev_set_name(&rvdev->dev, "%s#%s", dev_name(rvdev->dev.parent), name);
-	dev_set_drvdata(&rvdev->dev, rvdev);
-
-	ret = device_register(&rvdev->dev);
-	if (ret) {
-		put_device(&rvdev->dev);
-		return ret;
-	}
-	/* Make device dma capable by inheriting from parent's capabilities */
-	set_dma_ops(&rvdev->dev, get_dma_ops(rproc->dev.parent));
-
-	ret = dma_coerce_mask_and_coherent(&rvdev->dev,
-					   dma_get_mask(rproc->dev.parent));
-	if (ret) {
-		dev_warn(dev,
-			 "Failed to set DMA mask %llx. Trying to continue... %x\n",
-			 dma_get_mask(rproc->dev.parent), ret);
-	}
-
 	/* parse the vrings */
 	for (i = 0; i < rsc->num_of_vrings; i++) {
 		ret = rproc_parse_vring(rvdev, rsc, i);
@@ -563,7 +518,7 @@ unwind_vring_allocations:
 	for (i--; i >= 0; i--)
 		rproc_free_vring(&rvdev->vring[i]);
 free_rvdev:
-	device_unregister(&rvdev->dev);
+	kfree(rvdev);
 	return ret;
 }
 
@@ -581,7 +536,7 @@ void rproc_vdev_release(struct kref *ref)
 
 	rproc_remove_subdev(rproc, &rvdev->subdev);
 	list_del(&rvdev->node);
-	device_unregister(&rvdev->dev);
+	kfree(rvdev);
 }
 
 /**
@@ -603,8 +558,9 @@ void rproc_vdev_release(struct kref *ref)
 static int rproc_handle_trace(struct rproc *rproc, struct fw_rsc_trace *rsc,
 			      int offset, int avail)
 {
-	struct rproc_debug_trace *trace;
+	struct rproc_mem_entry *trace;
 	struct device *dev = &rproc->dev;
+	void *ptr;
 	char name[15];
 
 	if (sizeof(*rsc) > avail) {
@@ -618,23 +574,28 @@ static int rproc_handle_trace(struct rproc *rproc, struct fw_rsc_trace *rsc,
 		return -EINVAL;
 	}
 
+	/* what's the kernel address of this resource ? */
+	ptr = rproc_da_to_va(rproc, rsc->da, rsc->len);
+	if (!ptr) {
+		dev_err(dev, "erroneous trace resource entry\n");
+		return -EINVAL;
+	}
+
 	trace = kzalloc(sizeof(*trace), GFP_KERNEL);
 	if (!trace)
 		return -ENOMEM;
 
 	/* set the trace buffer dma properties */
-	trace->trace_mem.len = rsc->len;
-	trace->trace_mem.da = rsc->da;
-
-	/* set pointer on rproc device */
-	trace->rproc = rproc;
+	trace->len = rsc->len;
+	trace->va = ptr;
 
 	/* make sure snprintf always null terminates, even if truncating */
 	snprintf(name, sizeof(name), "trace%d", rproc->num_traces);
 
 	/* create the debugfs entry */
-	trace->tfile = rproc_create_trace_file(name, rproc, trace);
-	if (!trace->tfile) {
+	trace->priv = rproc_create_trace_file(name, rproc, trace);
+	if (!trace->priv) {
+		trace->va = NULL;
 		kfree(trace);
 		return -EINVAL;
 	}
@@ -643,8 +604,8 @@ static int rproc_handle_trace(struct rproc *rproc, struct fw_rsc_trace *rsc,
 
 	rproc->num_traces++;
 
-	dev_dbg(dev, "%s added: da 0x%x, len 0x%x\n",
-		name, rsc->da, rsc->len);
+	dev_dbg(dev, "%s added: va %pK, da 0x%x, len 0x%x\n",
+		name, ptr, rsc->da, rsc->len);
 
 	return 0;
 }
@@ -754,18 +715,6 @@ static int rproc_alloc_carveout(struct rproc *rproc,
 	dev_dbg(dev, "carveout va %pK, dma %pad, len 0x%x\n",
 		va, &dma, mem->len);
 
-	if (mem->da != FW_RSC_ADDR_ANY && !rproc->domain) {
-		/*
-		 * Check requested da is equal to dma address
-		 * and print a warn message in case of missalignment.
-		 * Don't stop rproc_start sequence as coprocessor may
-		 * build pa to da translation on its side.
-		 */
-		if (mem->da != (u32)dma)
-			dev_warn(dev->parent,
-				 "Allocated carveout doesn't fit device address request\n");
-	}
-
 	/*
 	 * Ok, this is non-standard.
 	 *
@@ -783,7 +732,15 @@ static int rproc_alloc_carveout(struct rproc *rproc,
 	 * to use the iommu-based DMA API: we expect 'dma' to contain the
 	 * physical address in this case.
 	 */
-	if (mem->da != FW_RSC_ADDR_ANY && rproc->domain) {
+
+	if (mem->da != FW_RSC_ADDR_ANY) {
+		if (!rproc->domain) {
+			dev_err(dev->parent,
+				"Bad carveout rsc configuration\n");
+			ret = -ENOMEM;
+			goto dma_free;
+		}
+
 		mapping = kzalloc(sizeof(*mapping), GFP_KERNEL);
 		if (!mapping) {
 			ret = -ENOMEM;
@@ -810,17 +767,11 @@ static int rproc_alloc_carveout(struct rproc *rproc,
 
 		dev_dbg(dev, "carveout mapped 0x%x to %pad\n",
 			mem->da, &dma);
-	}
-
-	if (mem->da == FW_RSC_ADDR_ANY) {
-		/* Update device address as undefined by requester */
-		if ((u64)dma & HIGH_BITS_MASK)
-			dev_warn(dev, "DMA address cast in 32bit to fit resource table format\n");
-
+	} else {
 		mem->da = (u32)dma;
 	}
 
-	mem->dma = dma;
+	mem->dma = (u32)dma;
 	mem->va = va;
 
 	return 0;
@@ -949,8 +900,7 @@ EXPORT_SYMBOL(rproc_add_carveout);
  * @dma: dma address
  * @len: memory carveout length
  * @da: device address
- * @alloc: memory carveout allocation function
- * @release: memory carveout release function
+ * @release: memory carveout function
  * @name: carveout name
  *
  * This function allocates a rproc_mem_entry struct and fill it with parameters
@@ -1059,20 +1009,6 @@ static int rproc_handle_resources(struct rproc *rproc,
 
 		dev_dbg(dev, "rsc: type %d\n", hdr->type);
 
-		if (hdr->type >= RSC_VENDOR_START &&
-		    hdr->type <= RSC_VENDOR_END) {
-			ret = rproc_handle_rsc(rproc, hdr->type, rsc,
-					       offset + sizeof(*hdr), avail);
-			if (ret == RSC_HANDLED)
-				continue;
-			else if (ret < 0)
-				break;
-
-			dev_warn(dev, "unsupported vendor resource %d\n",
-				 hdr->type);
-			continue;
-		}
-
 		if (hdr->type >= RSC_LAST) {
 			dev_warn(dev, "unsupported resource %d\n", hdr->type);
 			continue;
@@ -1114,7 +1050,7 @@ unroll_preparation:
 	return ret;
 }
 
-static int rproc_start_subdevices(struct rproc *rproc)
+int rproc_start_subdevices(struct rproc *rproc)
 {
 	struct rproc_subdev *subdev;
 	int ret;
@@ -1137,8 +1073,9 @@ unroll_registration:
 
 	return ret;
 }
+EXPORT_SYMBOL(rproc_start_subdevices);
 
-static void rproc_stop_subdevices(struct rproc *rproc, bool crashed)
+void rproc_stop_subdevices(struct rproc *rproc, bool crashed)
 {
 	struct rproc_subdev *subdev;
 
@@ -1147,6 +1084,7 @@ static void rproc_stop_subdevices(struct rproc *rproc, bool crashed)
 			subdev->stop(subdev, crashed);
 	}
 }
+EXPORT_SYMBOL(rproc_stop_subdevices);
 
 static void rproc_unprepare_subdevices(struct rproc *rproc)
 {
@@ -1174,7 +1112,6 @@ static int rproc_alloc_registered_carveouts(struct rproc *rproc)
 	struct rproc_mem_entry *entry, *tmp;
 	struct fw_rsc_carveout *rsc;
 	struct device *dev = &rproc->dev;
-	u64 pa;
 	int ret;
 
 	list_for_each_entry_safe(entry, tmp, &rproc->carveouts, node) {
@@ -1211,15 +1148,10 @@ static int rproc_alloc_registered_carveouts(struct rproc *rproc)
 
 			/* Use va if defined else dma to generate pa */
 			if (entry->va)
-				pa = (u64)rproc_va_to_pa(entry->va);
+				rsc->pa = (u32)rproc_va_to_pa(entry->va);
 			else
-				pa = (u64)entry->dma;
+				rsc->pa = (u32)entry->dma;
 
-			if (((u64)pa) & HIGH_BITS_MASK)
-				dev_warn(dev,
-					 "Physical address cast in 32bit to fit resource table format\n");
-
-			rsc->pa = (u32)pa;
 			rsc->da = entry->da;
 			rsc->len = entry->len;
 		}
@@ -1252,16 +1184,15 @@ static void rproc_coredump_cleanup(struct rproc *rproc)
 static void rproc_resource_cleanup(struct rproc *rproc)
 {
 	struct rproc_mem_entry *entry, *tmp;
-	struct rproc_debug_trace *trace, *ttmp;
 	struct rproc_vdev *rvdev, *rvtmp;
 	struct device *dev = &rproc->dev;
 
 	/* clean up debugfs trace entries */
-	list_for_each_entry_safe(trace, ttmp, &rproc->traces, node) {
-		rproc_remove_trace_file(trace->tfile);
+	list_for_each_entry_safe(entry, tmp, &rproc->traces, node) {
+		rproc_remove_trace_file(entry->priv);
 		rproc->num_traces--;
-		list_del(&trace->node);
-		kfree(trace);
+		list_del(&entry->node);
+		kfree(entry);
 	}
 
 	/* clean up iommu mapping entries */
@@ -1372,7 +1303,9 @@ static int rproc_fw_boot(struct rproc *rproc, const struct firmware *fw)
 	if (ret)
 		return ret;
 
-	dev_info(dev, "Booting fw image %s, size %zd\n", name, fw->size);
+	if (fw)
+		dev_info(dev, "Booting fw image %s, size %zd\n", name,
+								fw->size);
 
 	/*
 	 * if enabling an IOMMU isn't relevant for this rproc, this is
@@ -1650,7 +1583,7 @@ static void rproc_coredump(struct rproc *rproc)
  */
 int rproc_trigger_recovery(struct rproc *rproc)
 {
-	const struct firmware *firmware_p;
+	const struct firmware *firmware_p = NULL;
 	struct device *dev = &rproc->dev;
 	int ret;
 
@@ -1668,10 +1601,12 @@ int rproc_trigger_recovery(struct rproc *rproc)
 	rproc_coredump(rproc);
 
 	/* load firmware */
-	ret = request_firmware(&firmware_p, rproc->firmware, dev);
-	if (ret < 0) {
-		dev_err(dev, "request_firmware failed: %d\n", ret);
-		goto unlock_mutex;
+	if (rproc->firmware != NULL) {
+		ret = request_firmware(&firmware_p, rproc->firmware, dev);
+		if (ret < 0) {
+			dev_err(dev, "request_firmware failed: %d\n", ret);
+			goto unlock_mutex;
+		}
 	}
 
 	/* boot the remote processor up again */
@@ -1684,6 +1619,61 @@ unlock_mutex:
 	return ret;
 }
 
+static void update_child_crash_status(struct rproc *rproc)
+{
+	struct rproc_child *rp_child;
+
+	/*Update crash status of active child's, if recovery is enabled*/
+	list_for_each_entry(rp_child, &rproc->child, node) {
+		struct rproc *c_rproc = (struct rproc *)rp_child->handle;
+
+		if (c_rproc->state == RPROC_RUNNING) {
+			if (c_rproc->recovery_disabled) {
+				mutex_unlock(&rproc->lock);
+				panic("remoteproc %s: Resetting the SoC - %s crashed",
+					dev_name(&c_rproc->dev), c_rproc->name);
+			}
+			c_rproc->state = RPROC_CRASHED;
+		}
+	}
+}
+
+static void suspend_active_child(struct rproc *rproc)
+{
+	struct rproc_child *rp_child;
+
+	list_for_each_entry(rp_child, &rproc->child, node) {
+		struct rproc *c_rproc = (struct rproc *)rp_child->handle;
+		int ret;
+
+		if (c_rproc->state != RPROC_CRASHED)
+			continue;
+		ret = rproc_stop(c_rproc, true);
+		if (ret)
+			dev_err(&c_rproc->dev, "fail to suspend %s\n",
+					c_rproc->name);
+		c_rproc->state = RPROC_SUSPENDED;
+	}
+}
+
+static void resume_child(struct rproc *rproc)
+{
+	struct rproc_child *rp_child;
+
+	list_for_each_entry(rp_child, &rproc->child, node) {
+		struct rproc *c_rproc = (struct rproc *)rp_child->handle;
+		int ret;
+
+		if (c_rproc->state != RPROC_SUSPENDED)
+			continue;
+		/* boot the remote processor up again */
+		ret = rproc_start(c_rproc, NULL);
+		if (ret)
+			dev_err(&c_rproc->dev, "fail to resume %s\n",
+					c_rproc->name);
+	}
+}
+
 /**
  * rproc_crash_handler_work() - handle a crash
  *
@@ -1694,6 +1684,7 @@ static void rproc_crash_handler_work(struct work_struct *work)
 {
 	struct rproc *rproc = container_of(work, struct rproc, crash_handler);
 	struct device *dev = &rproc->dev;
+	struct rproc_child *rp_child;
 
 	dev_dbg(dev, "enter %s\n", __func__);
 
@@ -1709,10 +1700,23 @@ static void rproc_crash_handler_work(struct work_struct *work)
 	dev_err(dev, "handling crash #%u in %s\n", ++rproc->crash_cnt,
 		rproc->name);
 
+	list_for_each_entry(rp_child, &rproc->child, node) {
+		update_child_crash_status(rproc);
+		suspend_active_child(rproc);
+	}
+
 	mutex_unlock(&rproc->lock);
 
 	if (!rproc->recovery_disabled)
 		rproc_trigger_recovery(rproc);
+	else
+		panic("remoteproc %s: Resetting the SoC - %s crashed",
+				dev_name(&rproc->dev), rproc->name);
+
+	mutex_lock(&rproc->lock);
+	list_for_each_entry(rp_child, &rproc->child, node)
+		resume_child(rproc);
+	mutex_unlock(&rproc->lock);
 }
 
 /**
@@ -1728,13 +1732,21 @@ static void rproc_crash_handler_work(struct work_struct *work)
  */
 int rproc_boot(struct rproc *rproc)
 {
-	const struct firmware *firmware_p;
+	const struct firmware *firmware_p = NULL;
 	struct device *dev;
 	int ret;
 
 	if (!rproc) {
 		pr_err("invalid rproc handle\n");
 		return -EINVAL;
+	}
+
+	if (rproc->parent && rproc->is_parent_dependent) {
+		ret = rproc_boot(rproc->parent);
+		if (ret) {
+			pr_err("Couldn't boot %s rproc\n", rproc->parent->name);
+			return ret;
+		}
 	}
 
 	dev = &rproc->dev;
@@ -1760,10 +1772,12 @@ int rproc_boot(struct rproc *rproc)
 	dev_info(dev, "powering up %s\n", rproc->name);
 
 	/* load firmware */
-	ret = request_firmware(&firmware_p, rproc->firmware, dev);
-	if (ret < 0) {
-		dev_err(dev, "request_firmware failed: %d\n", ret);
-		goto downref_rproc;
+	if (rproc->firmware != NULL) {
+		ret = request_firmware(&firmware_p, rproc->firmware, dev);
+		if (ret < 0) {
+			dev_err(dev, "request_firmware failed: %d\n", ret);
+			goto downref_rproc;
+		}
 	}
 
 	ret = rproc_fw_boot(rproc, firmware_p);
@@ -1828,6 +1842,9 @@ void rproc_shutdown(struct rproc *rproc)
 	kfree(rproc->cached_table);
 	rproc->cached_table = NULL;
 	rproc->table_ptr = NULL;
+
+	if (rproc->parent && rproc->is_parent_dependent)
+		rproc_shutdown(rproc->parent);
 out:
 	mutex_unlock(&rproc->lock);
 }
@@ -1882,6 +1899,59 @@ struct rproc *rproc_get_by_phandle(phandle phandle)
 }
 #endif
 EXPORT_SYMBOL(rproc_get_by_phandle);
+
+#ifdef CONFIG_OF
+struct rproc *rproc_get_by_name(const char *rproc_name)
+{
+	struct rproc *temp, *rproc = NULL;
+
+	mutex_lock(&rproc_list_mutex);
+	list_for_each_entry(temp, &rproc_list, node) {
+		if (!strcmp(temp->name, rproc_name)) {
+			rproc = temp;
+			get_device(&rproc->dev);
+			break;
+		}
+	}
+	mutex_unlock(&rproc_list_mutex);
+	return rproc;
+}
+#else
+struct rproc *rproc_get_by_name(const char *rproc_name)
+{
+	return NULL;
+}
+#endif
+EXPORT_SYMBOL(rproc_get_by_name);
+
+#ifdef CONFIG_OF
+int rproc_get_child_cnt(const char *rproc_parent_name)
+{
+	struct rproc *rproc = NULL, *temp;
+	int cnt = 0;
+	struct rproc_child *rp_child;
+
+	mutex_lock(&rproc_list_mutex);
+	list_for_each_entry(temp, &rproc_list, node) {
+		if (!strcmp(temp->name, rproc_parent_name)) {
+			rproc = temp;
+			break;
+		}
+	}
+	mutex_unlock(&rproc_list_mutex);
+	if (!rproc)
+		return cnt;
+	list_for_each_entry(rp_child, &rproc->child, node)
+		cnt += 1;
+	return cnt;
+}
+#else
+int rproc_get_child_cnt(void)
+{
+	return NULL;
+}
+#endif
+EXPORT_SYMBOL(rproc_get_child_cnt);
 
 /**
  * rproc_add() - register a remote processor
@@ -2036,7 +2106,6 @@ struct rproc *rproc_alloc(struct device *dev, const char *name,
 	rproc->dev.type = &rproc_type;
 	rproc->dev.class = &rproc_class;
 	rproc->dev.driver_data = rproc;
-	idr_init(&rproc->notifyids);
 
 	/* Assign a unique device index and name */
 	rproc->index = ida_simple_get(&rproc_dev_index, 0, 0, GFP_KERNEL);
@@ -2061,12 +2130,15 @@ struct rproc *rproc_alloc(struct device *dev, const char *name,
 
 	mutex_init(&rproc->lock);
 
+	idr_init(&rproc->notifyids);
+
 	INIT_LIST_HEAD(&rproc->carveouts);
 	INIT_LIST_HEAD(&rproc->mappings);
 	INIT_LIST_HEAD(&rproc->traces);
 	INIT_LIST_HEAD(&rproc->rvdevs);
 	INIT_LIST_HEAD(&rproc->subdevs);
 	INIT_LIST_HEAD(&rproc->dump_segments);
+	INIT_LIST_HEAD(&rproc->child);
 
 	INIT_WORK(&rproc->crash_handler, rproc_crash_handler_work);
 
@@ -2148,6 +2220,19 @@ int rproc_del(struct rproc *rproc)
 	return 0;
 }
 EXPORT_SYMBOL(rproc_del);
+
+void rproc_add_child(struct rproc *rproc_p, struct rproc_child *child)
+{
+	list_add(&child->node, &rproc_p->child);
+}
+EXPORT_SYMBOL(rproc_add_child);
+
+void rproc_remove_child(struct rproc *rproc_p, struct rproc_child *child)
+{
+	list_del(&child->node);
+}
+EXPORT_SYMBOL(rproc_remove_child);
+
 
 /**
  * rproc_add_subdev() - add a subdevice to a remoteproc

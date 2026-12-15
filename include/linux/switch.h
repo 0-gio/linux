@@ -1,7 +1,7 @@
 /*
  * switch.h: Switch configuration API
  *
- * Copyright (C) 2008 Felix Fietkau <nbd@nbd.name>
+ * Copyright (C) 2008 Felix Fietkau <nbd@openwrt.org>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -45,6 +45,9 @@ enum switch_port_speed {
 	SWITCH_PORT_SPEED_10 = 10,
 	SWITCH_PORT_SPEED_100 = 100,
 	SWITCH_PORT_SPEED_1000 = 1000,
+	SWITCH_PORT_SPEED_2500 = 2500,
+	SWITCH_PORT_SPEED_5000 = 5000,
+	SWITCH_PORT_SPEED_10000 = 10000
 };
 
 struct switch_port_link {
@@ -59,8 +62,8 @@ struct switch_port_link {
 };
 
 struct switch_port_stats {
-	unsigned long long tx_bytes;
-	unsigned long long rx_bytes;
+	unsigned long tx_bytes;
+	unsigned long rx_bytes;
 };
 
 /**
@@ -83,6 +86,10 @@ struct switch_port_stats {
  */
 struct switch_dev_ops {
 	struct switch_attrlist attr_global, attr_port, attr_vlan;
+	struct switch_attrlist attr_reg;
+
+	int (*get_reg_val)(struct switch_dev *dev, int reg, int *val);
+	int (*set_reg_val)(struct switch_dev *dev, int reg, int val);
 
 	int (*get_vlan_ports)(struct switch_dev *dev, struct switch_val *val);
 	int (*set_vlan_ports)(struct switch_dev *dev, struct switch_val *val);
@@ -95,13 +102,8 @@ struct switch_dev_ops {
 
 	int (*get_port_link)(struct switch_dev *dev, int port,
 			     struct switch_port_link *link);
-	int (*set_port_link)(struct switch_dev *dev, int port,
-			     struct switch_port_link *link);
 	int (*get_port_stats)(struct switch_dev *dev, int port,
 			      struct switch_port_stats *stats);
-
-	int (*phy_read16)(struct switch_dev *dev, int addr, u8 reg, u16 *value);
-	int (*phy_write16)(struct switch_dev *dev, int addr, u8 reg, u16 value);
 };
 
 struct switch_dev {
@@ -115,14 +117,15 @@ struct switch_dev {
 	const char *alias;
 	struct net_device *netdev;
 
-	unsigned int ports;
-	unsigned int vlans;
-	unsigned int cpu_port;
+	int ports;
+	int vlans;
+	int cpu_port;
 
 	/* the following fields are internal for swconfig */
-	unsigned int id;
+	int id;
 	struct list_head dev_list;
 	unsigned long def_global, def_port, def_vlan;
+	unsigned long def_reg;
 
 	struct mutex sw_mutex;
 	struct switch_port *portbuf;
@@ -146,15 +149,22 @@ struct switch_portmap {
 	const char *s;
 };
 
+struct switch_ext {
+	const char *option_name;
+	const char *option_value;
+	struct switch_ext *next;
+};
+
 struct switch_val {
 	const struct switch_attr *attr;
-	unsigned int port_vlan;
-	unsigned int len;
+	int port_vlan;
+	int len;
 	union {
 		const char *s;
 		u32 i;
 		struct switch_port *ports;
 		struct switch_port_link *link;
+		struct switch_ext *ext_val;
 	} value;
 };
 
@@ -172,8 +182,5 @@ struct switch_attr {
 	int ofs;
 	int max;
 };
-
-int switch_generic_set_link(struct switch_dev *dev, int port,
-			    struct switch_port_link *link);
 
 #endif /* _LINUX_SWITCH_H */

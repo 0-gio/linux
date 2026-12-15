@@ -3,7 +3,7 @@
  *
  * swconfig interface based on ar8216.c
  *
- * Copyright (c) 2008 Felix Fietkau <nbd@nbd.name>
+ * Copyright (c) 2008 Felix Fietkau <nbd@openwrt.org>
  * VLAN support Copyright (c) 2010, 2011 Peter Lebbing <peter@digitalbrains.com>
  * Copyright (c) 2013 Hauke Mehrtens <hauke@hauke-m.de>
  * Copyright (c) 2014 Matti Laakso <malaakso@elisanet.fi>
@@ -37,7 +37,6 @@
 #include <linux/ethtool.h>
 #include <linux/phy.h>
 #include <linux/switch.h>
-#include <linux/version.h>
 
 #include <asm/io.h>
 #include <asm/irq.h>
@@ -48,7 +47,8 @@ MODULE_DESCRIPTION("Infineon ADM6996 Switch");
 MODULE_AUTHOR("Felix Fietkau, Peter Lebbing <peter@digitalbrains.com>");
 MODULE_LICENSE("GPL");
 
-static const char *const adm6996_model_name[] = {
+static const char * const adm6996_model_name[] =
+{
 	NULL,
 	"ADM6996FC",
 	"ADM6996M",
@@ -67,23 +67,24 @@ struct adm6996_priv {
 	u8 eecs;
 	u8 eesk;
 	u8 eedi;
+	u8 eerc;
 
 	enum adm6996_model model;
 
 	bool enable_vlan;
-	bool vlan_enabled; /* Current hardware state */
+	bool vlan_enabled;	/* Current hardware state */
 
 #ifdef DEBUG
-	u16 addr; /* Debugging: register address to operate on */
+	u16 addr;		/* Debugging: register address to operate on */
 #endif
 
-	u16 pvid[ADM_NUM_PORTS]; /* Primary VLAN ID */
+	u16 pvid[ADM_NUM_PORTS];	/* Primary VLAN ID */
 	u8 tagged_ports;
 
 	u16 vlan_id[ADM_NUM_VLANS];
-	u8 vlan_table[ADM_NUM_VLANS]; /* bitmap, 1 = port is member */
-	u8 vlan_tagged[ADM_NUM_VLANS]; /* bitmap, 1 = tagged member */
-
+	u8 vlan_table[ADM_NUM_VLANS];	/* bitmap, 1 = port is member */
+	u8 vlan_tagged[ADM_NUM_VLANS];	/* bitmap, 1 = tagged member */
+	
 	struct mutex mib_lock;
 	char buf[2048];
 
@@ -95,12 +96,12 @@ struct adm6996_priv {
 };
 
 #define to_adm(_dev) container_of(_dev, struct adm6996_priv, dev)
-#define phy_to_adm(_phy) ((struct adm6996_priv *)(_phy)->priv)
+#define phy_to_adm(_phy) ((struct adm6996_priv *) (_phy)->priv)
 
-#define MIB_DESC(_o, _n)        \
-	{                       \
-		.offset = (_o), \
-		.name = (_n),   \
+#define MIB_DESC(_o, _n)	\
+	{			\
+		.offset = (_o),	\
+		.name = (_n),	\
 	}
 
 static const struct adm6996_mib_desc adm6996_mibs[] = {
@@ -111,9 +112,6 @@ static const struct adm6996_mib_desc adm6996_mibs[] = {
 	MIB_DESC(ADM_CL24, "Collision"),
 	MIB_DESC(ADM_CL30, "Error"),
 };
-
-#define ADM6996_MIB_RXB_ID 1
-#define ADM6996_MIB_TXB_ID 3
 
 static inline u16
 r16(struct adm6996_priv *priv, enum admreg reg)
@@ -128,9 +126,9 @@ w16(struct adm6996_priv *priv, enum admreg reg, u16 val)
 }
 
 /* Minimum timing constants */
-#define EECK_EDGE_TIME 3 /* 3us - max(adm 2.5us, 93c 1us) */
-#define EEDI_SETUP_TIME 1 /* 1us - max(adm 10ns, 93c 400ns) */
-#define EECS_SETUP_TIME 1 /* 1us - max(adm no, 93c 200ns) */
+#define EECK_EDGE_TIME  3   /* 3us - max(adm 2.5us, 93c 1us) */
+#define EEDI_SETUP_TIME 1   /* 1us - max(adm 10ns, 93c 400ns) */
+#define EECS_SETUP_TIME 1   /* 1us - max(adm no, 93c 200ns) */
 
 static void adm6996_gpio_write(struct adm6996_priv *priv, int cs, char *buf, unsigned int bits)
 {
@@ -143,7 +141,7 @@ static void adm6996_gpio_write(struct adm6996_priv *priv, int cs, char *buf, uns
 	/* Byte assemble from MSB to LSB */
 	for (i = 0; i < len; i++) {
 		/* Bit bang from MSB to LSB */
-		for (mask = 0x80; mask && bits > 0; mask >>= 1, bits--) {
+		for (mask = 0x80; mask && bits > 0; mask >>= 1, bits --) {
 			/* Clock low */
 			gpio_set_value(priv->eesk, 0);
 			udelay(EECK_EDGE_TIME);
@@ -179,7 +177,7 @@ static void adm6996_gpio_read(struct adm6996_priv *priv, int cs, char *buf, unsi
 		u8 byte;
 
 		/* Bit bang from MSB to LSB */
-		for (mask = 0x80, byte = 0; mask && bits > 0; mask >>= 1, bits--) {
+		for (mask = 0x80, byte = 0; mask && bits > 0; mask >>= 1, bits --) {
 			u8 gp;
 
 			/* Clock low */
@@ -228,8 +226,8 @@ adm6996_read_gpio_reg(struct adm6996_priv *priv, enum admreg reg)
 	/* cmd: 01 10 T DD R RRRRRR */
 	u8 bits[6] = {
 		0xFF, 0xFF, 0xFF, 0xFF,
-		(0x06 << 4) | ((0 & 0x01) << 3 | (reg & 64) >> 6),
-		((reg & 63) << 2)
+		(0x06 << 4) | ((0 & 0x01) << 3 | (reg&64)>>6),
+		((reg&63)<<2)
 	};
 
 	u8 rbits[4];
@@ -251,8 +249,8 @@ adm6996_read_gpio_reg(struct adm6996_priv *priv, enum admreg reg)
 	gpio_direction_input(priv->eecs);
 	gpio_direction_input(priv->eesk);
 
-	/* EEPROM has 16-bit registers, but pumps out two registers in one request */
-	return (reg & 0x01 ? (rbits[0] << 8) | rbits[1] : (rbits[2] << 8) | (rbits[3]));
+	 /* EEPROM has 16-bit registers, but pumps out two registers in one request */
+	return (reg & 0x01 ?  (rbits[0]<<8) | rbits[1] : (rbits[2]<<8) | (rbits[3]));
 }
 
 /* Write chip configuration register */
@@ -289,7 +287,7 @@ static u16
 adm6996_read_mii_reg(struct adm6996_priv *priv, enum admreg reg)
 {
 	struct phy_device *phydev = priv->priv;
-	struct mii_bus *bus = phydev->mdio.bus;
+	struct mii_bus *bus = phydev->bus;
 
 	return bus->read(bus, PHYADDR(reg));
 }
@@ -298,7 +296,7 @@ static void
 adm6996_write_mii_reg(struct adm6996_priv *priv, enum admreg reg, u16 val)
 {
 	struct phy_device *phydev = priv->priv;
-	struct mii_bus *bus = phydev->mdio.bus;
+	struct mii_bus *bus = phydev->bus;
 
 	bus->write(bus, PHYADDR(reg), val);
 }
@@ -484,8 +482,8 @@ adm6996_set_ports(struct switch_dev *dev, struct switch_val *val)
 
 #ifdef DEBUG
 		pr_cont(" %d%s", p->id,
-			((p->flags & (1 << SWITCH_PORT_FLAG_TAGGED)) ? "T" :
-								       ""));
+		       ((p->flags & (1 << SWITCH_PORT_FLAG_TAGGED)) ? "T" :
+			""));
 #endif
 
 		if (p->flags & (1 << SWITCH_PORT_FLAG_TAGGED)) {
@@ -740,13 +738,14 @@ out:
  * Precondition: reg_mutex must be held
  */
 static void
-adm6996_perform_reset(struct adm6996_priv *priv)
+adm6996_perform_reset (struct adm6996_priv *priv)
 {
 	int i;
 
 	/* initialize port and vlan settings */
 	for (i = 0; i < ADM_NUM_PORTS - 1; i++) {
-		w16(priv, adm_portcfg[i], ADM_PORTCFG_INIT | ADM_PORTCFG_PVID(0));
+		w16(priv, adm_portcfg[i], ADM_PORTCFG_INIT |
+			ADM_PORTCFG_PVID(0));
 	}
 	w16(priv, adm_portcfg[5], ADM_PORTCFG_CPU);
 
@@ -772,13 +771,13 @@ adm6996_perform_reset(struct adm6996_priv *priv)
 
 	if (priv->model == ADM6996M) {
 		/* Clear VLAN priority map so prio's are unused */
-		w16(priv, ADM_VLAN_PRIOMAP, 0);
+		w16 (priv, ADM_VLAN_PRIOMAP, 0);
 
 		adm6996_disable_vlan(priv);
 		adm6996_apply_port_pvids(priv);
 	} else if (priv->model == ADM6996L) {
 		/* Clear VLAN priority map so prio's are unused */
-		w16(priv, ADM_VLAN_PRIOMAP, 0);
+		w16 (priv, ADM_VLAN_PRIOMAP, 0);
 
 		adm6996_disable_vlan_6996l(priv);
 		adm6996_apply_port_pvids(priv);
@@ -793,22 +792,22 @@ adm6996_reset_switch(struct switch_dev *dev)
 	pr_devel("reset\n");
 
 	mutex_lock(&priv->reg_mutex);
-	adm6996_perform_reset(priv);
+	adm6996_perform_reset (priv);
 	mutex_unlock(&priv->reg_mutex);
 	return 0;
 }
 
 static int
 adm6996_get_port_link(struct switch_dev *dev, int port,
-		      struct switch_port_link *link)
+		struct switch_port_link *link)
 {
 	struct adm6996_priv *priv = to_adm(dev);
-
+	
 	u16 reg = 0;
-
+	
 	if (port >= ADM_NUM_PORTS)
 		return -EINVAL;
-
+	
 	switch (port) {
 	case 0:
 		reg = r16(priv, ADM_PS0);
@@ -836,7 +835,7 @@ adm6996_get_port_link(struct switch_dev *dev, int port,
 	default:
 		return -EINVAL;
 	}
-
+	
 	link->link = reg & ADM_PS_LS;
 	if (!link->link)
 		return 0;
@@ -854,8 +853,8 @@ adm6996_get_port_link(struct switch_dev *dev, int port,
 
 static int
 adm6996_sw_get_port_mib(struct switch_dev *dev,
-			const struct switch_attr *attr,
-			struct switch_val *val)
+		       const struct switch_attr *attr,
+		       struct switch_val *val)
 {
 	struct adm6996_priv *priv = to_adm(dev);
 	int port;
@@ -890,95 +889,67 @@ adm6996_sw_get_port_mib(struct switch_dev *dev,
 	return 0;
 }
 
-static int
-adm6996_get_port_stats(struct switch_dev *dev, int port,
-		       struct switch_port_stats *stats)
-{
-	struct adm6996_priv *priv = to_adm(dev);
-	int id;
-	u32 reg = 0;
-
-	if (port >= ADM_NUM_PORTS)
-		return -EINVAL;
-
-	mutex_lock(&priv->mib_lock);
-
-	id = ADM6996_MIB_TXB_ID;
-	reg = r16(priv, adm6996_mibs[id].offset + ADM_OFFSET_PORT(port));
-	reg += r16(priv, adm6996_mibs[id].offset + ADM_OFFSET_PORT(port) + 1) << 16;
-	stats->tx_bytes = reg;
-
-	id = ADM6996_MIB_RXB_ID;
-	reg = r16(priv, adm6996_mibs[id].offset + ADM_OFFSET_PORT(port));
-	reg += r16(priv, adm6996_mibs[id].offset + ADM_OFFSET_PORT(port) + 1) << 16;
-	stats->rx_bytes = reg;
-
-	mutex_unlock(&priv->mib_lock);
-
-	return 0;
-}
-
 static struct switch_attr adm6996_globals[] = {
 	{
-		.type = SWITCH_TYPE_INT,
-		.name = "enable_vlan",
-		.description = "Enable VLANs",
-		.set = adm6996_set_enable_vlan,
-		.get = adm6996_get_enable_vlan,
+	 .type = SWITCH_TYPE_INT,
+	 .name = "enable_vlan",
+	 .description = "Enable VLANs",
+	 .set = adm6996_set_enable_vlan,
+	 .get = adm6996_get_enable_vlan,
 	},
 #ifdef DEBUG
 	{
-		.type = SWITCH_TYPE_INT,
-		.name = "addr",
-		.description =
-			"Direct register access: set register address (0 - 1023)",
-		.set = adm6996_set_addr,
-		.get = adm6996_get_addr,
-	},
+	 .type = SWITCH_TYPE_INT,
+	 .name = "addr",
+	 .description =
+	 "Direct register access: set register address (0 - 1023)",
+	 .set = adm6996_set_addr,
+	 .get = adm6996_get_addr,
+	 },
 	{
-		.type = SWITCH_TYPE_INT,
-		.name = "data",
-		.description =
-			"Direct register access: read/write to register (0 - 65535)",
-		.set = adm6996_set_data,
-		.get = adm6996_get_data,
-	},
+	 .type = SWITCH_TYPE_INT,
+	 .name = "data",
+	 .description =
+	 "Direct register access: read/write to register (0 - 65535)",
+	 .set = adm6996_set_data,
+	 .get = adm6996_get_data,
+	 },
 #endif /* def DEBUG */
 };
 
 static struct switch_attr adm6996_port[] = {
 	{
-		.type = SWITCH_TYPE_STRING,
-		.name = "mib",
-		.description = "Get port's MIB counters",
-		.set = NULL,
-		.get = adm6996_sw_get_port_mib,
+	 .type = SWITCH_TYPE_STRING,
+	 .name = "mib",
+	 .description = "Get port's MIB counters",
+	 .set = NULL,
+	 .get = adm6996_sw_get_port_mib,
 	},
 };
 
 static struct switch_attr adm6996_vlan[] = {
 	{
-		.type = SWITCH_TYPE_INT,
-		.name = "vid",
-		.description = "VLAN ID",
-		.set = adm6996_set_vid,
-		.get = adm6996_get_vid,
-	},
+	 .type = SWITCH_TYPE_INT,
+	 .name = "vid",
+	 .description = "VLAN ID",
+	 .set = adm6996_set_vid,
+	 .get = adm6996_get_vid,
+	 },
 };
 
 static struct switch_dev_ops adm6996_ops = {
 	.attr_global = {
-		.attr = adm6996_globals,
-		.n_attr = ARRAY_SIZE(adm6996_globals),
-	},
+			.attr = adm6996_globals,
+			.n_attr = ARRAY_SIZE(adm6996_globals),
+			},
 	.attr_port = {
-		.attr = adm6996_port,
-		.n_attr = ARRAY_SIZE(adm6996_port),
-	},
+		      .attr = adm6996_port,
+		      .n_attr = ARRAY_SIZE(adm6996_port),
+		      },
 	.attr_vlan = {
-		.attr = adm6996_vlan,
-		.n_attr = ARRAY_SIZE(adm6996_vlan),
-	},
+		      .attr = adm6996_vlan,
+		      .n_attr = ARRAY_SIZE(adm6996_vlan),
+		      },
 	.get_port_pvid = adm6996_get_pvid,
 	.set_port_pvid = adm6996_set_pvid,
 	.get_vlan_ports = adm6996_get_ports,
@@ -986,7 +957,6 @@ static struct switch_dev_ops adm6996_ops = {
 	.apply_config = adm6996_hw_apply,
 	.reset_switch = adm6996_reset_switch,
 	.get_port_link = adm6996_get_port_link,
-	.get_port_stats = adm6996_get_port_stats,
 };
 
 static int adm6996_switch_init(struct adm6996_priv *priv, const char *alias, struct net_device *netdev)
@@ -1001,9 +971,9 @@ static int adm6996_switch_init(struct adm6996_priv *priv, const char *alias, str
 		w16(priv, ADM_VID_CHECK, test);
 		test ^= r16(priv, ADM_VID_CHECK);
 		if (test & (1 << 12)) {
-			/*
-			 * Bit 12 of this register is read-only.
-			 * This is the FC model.
+			/* 
+			 * Bit 12 of this register is read-only. 
+			 * This is the FC model. 
 			 */
 			priv->model = ADM6996FC;
 		} else {
@@ -1028,10 +998,10 @@ static int adm6996_switch_init(struct adm6996_priv *priv, const char *alias, str
 		adm6996_ops.get_port_link = NULL;
 	}
 
-	pr_info("%s: %s model PHY found.\n", alias, swdev->name);
+	pr_info ("%s: %s model PHY found.\n", alias, swdev->name);
 
 	mutex_lock(&priv->reg_mutex);
-	adm6996_perform_reset(priv);
+	adm6996_perform_reset (priv);
 	mutex_unlock(&priv->reg_mutex);
 
 	if (priv->model == ADM6996M || priv->model == ADM6996L) {
@@ -1046,16 +1016,16 @@ static int adm6996_config_init(struct phy_device *pdev)
 	struct adm6996_priv *priv;
 	int ret;
 
-	linkmode_zero(pdev->supported);
-	linkmode_set_bit(ETHTOOL_LINK_MODE_100baseT_Full_BIT, pdev->supported);
-	linkmode_copy(pdev->advertising, pdev->supported);
+	pdev->supported = ADVERTISED_100baseT_Full;
+	pdev->advertising = ADVERTISED_100baseT_Full;
 
-	if (pdev->mdio.addr != 0) {
-		pr_info("%s: PHY overlaps ADM6996, providing fixed PHY 0x%x.\n", pdev->attached_dev->name, pdev->mdio.addr);
+	if (pdev->addr != 0) {
+		pr_info ("%s: PHY overlaps ADM6996, providing fixed PHY 0x%x.\n"
+				, pdev->attached_dev->name, pdev->addr);
 		return 0;
 	}
 
-	priv = devm_kzalloc(&pdev->mdio.dev, sizeof(struct adm6996_priv), GFP_KERNEL);
+	priv = devm_kzalloc(&pdev->dev, sizeof(struct adm6996_priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
 
@@ -1075,23 +1045,18 @@ static int adm6996_config_init(struct phy_device *pdev)
 }
 
 /*
- * Warning: phydev->priv is NULL if phydev->mdio.addr != 0
+ * Warning: phydev->priv is NULL if phydev->addr != 0
  */
 static int adm6996_read_status(struct phy_device *phydev)
 {
 	phydev->speed = SPEED_100;
 	phydev->duplex = DUPLEX_FULL;
 	phydev->link = 1;
-
-	phydev->state = PHY_RUNNING;
-	netif_carrier_on(phydev->attached_dev);
-	phydev->adjust_link(phydev->attached_dev);
-
 	return 0;
 }
 
 /*
- * Warning: phydev->priv is NULL if phydev->mdio.addr != 0
+ * Warning: phydev->priv is NULL if phydev->addr != 0
  */
 static int adm6996_config_aneg(struct phy_device *phydev)
 {
@@ -1100,11 +1065,11 @@ static int adm6996_config_aneg(struct phy_device *phydev)
 
 static int adm6996_fixup(struct phy_device *dev)
 {
-	struct mii_bus *bus = dev->mdio.bus;
+	struct mii_bus *bus = dev->bus;
 	u16 reg;
 
 	/* Our custom registers are at PHY addresses 0-10. Claim those. */
-	if (dev->mdio.addr > 10)
+	if (dev->addr > 10)
 		return 0;
 
 	/* look for the switch on the bus */
@@ -1141,16 +1106,17 @@ static int adm6996_soft_reset(struct phy_device *phydev)
 }
 
 static struct phy_driver adm6996_phy_driver = {
-	.name = "Infineon ADM6996",
-	.phy_id = (ADM_SIG0_VAL << 16) | ADM_SIG1_VAL,
-	.phy_id_mask = 0xffffffff,
-	.features = PHY_BASIC_FEATURES,
-	.probe = adm6996_probe,
-	.remove = adm6996_remove,
-	.config_init = &adm6996_config_init,
-	.config_aneg = &adm6996_config_aneg,
-	.read_status = &adm6996_read_status,
-	.soft_reset = adm6996_soft_reset,
+	.name		= "Infineon ADM6996",
+	.phy_id		= (ADM_SIG0_VAL << 16) | ADM_SIG1_VAL,
+	.phy_id_mask	= 0xffffffff,
+	.features	= PHY_BASIC_FEATURES,
+	.probe		= adm6996_probe,
+	.remove		= adm6996_remove,
+	.config_init	= &adm6996_config_init,
+	.config_aneg	= &adm6996_config_aneg,
+	.read_status	= &adm6996_read_status,
+	.soft_reset	= adm6996_soft_reset,
+	.driver		= { .owner = THIS_MODULE,},
 };
 
 static int adm6996_gpio_probe(struct platform_device *pdev)
@@ -1161,7 +1127,7 @@ static int adm6996_gpio_probe(struct platform_device *pdev)
 
 	if (!pdata)
 		return -EINVAL;
-
+				  
 	priv = devm_kzalloc(&pdev->dev, sizeof(struct adm6996_priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
@@ -1171,6 +1137,7 @@ static int adm6996_gpio_probe(struct platform_device *pdev)
 
 	priv->eecs = pdata->eecs;
 	priv->eedi = pdata->eedi;
+	priv->eerc = pdata->eerc;
 	priv->eesk = pdata->eesk;
 
 	priv->model = pdata->model;
@@ -1181,6 +1148,9 @@ static int adm6996_gpio_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	ret = devm_gpio_request(&pdev->dev, priv->eedi, "adm_eedi");
+	if (ret)
+		return ret;
+	ret = devm_gpio_request(&pdev->dev, priv->eerc, "adm_eerc");
 	if (ret)
 		return ret;
 	ret = devm_gpio_request(&pdev->dev, priv->eesk, "adm_eesk");
@@ -1219,7 +1189,7 @@ static int __init adm6996_init(void)
 	int err;
 
 	phy_register_fixup_for_id(PHY_ANY_ID, adm6996_fixup);
-	err = phy_driver_register(&adm6996_phy_driver, THIS_MODULE);
+	err =  phy_driver_register(&adm6996_phy_driver);
 	if (err)
 		return err;
 

@@ -100,9 +100,7 @@ struct fw_rsc_hdr {
  *		    the remote processor will be writing logs.
  * @RSC_VDEV:       declare support for a virtio device, and serve as its
  *		    virtio header.
- * @RSC_LAST:       just keep this one at the end of standard resources
- * @RSC_VENDOR_START:	start of the vendor specific resource types range
- * @RSC_VENDOR_END:	end of the vendor specific resource types range
+ * @RSC_LAST:       just keep this one at the end
  *
  * For more details regarding a specific resource type, please see its
  * dedicated structure below.
@@ -113,13 +111,11 @@ struct fw_rsc_hdr {
  * please update it as needed.
  */
 enum fw_resource_type {
-	RSC_CARVEOUT		= 0,
-	RSC_DEVMEM		= 1,
-	RSC_TRACE		= 2,
-	RSC_VDEV		= 3,
-	RSC_LAST		= 4,
-	RSC_VENDOR_START	= 128,
-	RSC_VENDOR_END		= 512,
+	RSC_CARVEOUT	= 0,
+	RSC_DEVMEM	= 1,
+	RSC_TRACE	= 2,
+	RSC_VDEV	= 3,
+	RSC_LAST	= 4,
 };
 
 #define FW_RSC_ADDR_ANY (-1)
@@ -344,28 +340,14 @@ struct rproc_mem_entry {
 struct firmware;
 
 /**
- * enum rsc_handling_status - return status of rproc_ops handle_rsc hook
- * @RSC_HANDLED:	resource was handled
- * @RSC_IGNORED:	resource was ignored
- */
-enum rsc_handling_status {
-	RSC_HANDLED	= 0,
-	RSC_IGNORED	= 1,
-};
-
-/**
  * struct rproc_ops - platform-specific device handlers
  * @start:	power on the device and boot it
  * @stop:	power off the device
  * @kick:	kick a virtqueue (virtqueue id given as a parameter)
  * @da_to_va:	optional platform hook to perform address translations
- * @parse_fw:	parse firmware to extract information (e.g. resource table)
- * @handle_rsc:	optional platform hook to handle vendor resources. Should return
- * RSC_HANDLED if resource was handled, RSC_IGNORED if not handled and a
- * negative value on error
  * @load_rsc_table:	load resource table from firmware image
  * @find_loaded_rsc_table: find the loaded resouce table
- * @load:		load firmware to memory, where the remote processor
+ * @load:		load firmeware to memory, where the remote processor
  *			expects to find it
  * @sanity_check:	sanity check the fw image
  * @get_boot_addr:	get boot address to entry point specified in firmware
@@ -376,8 +358,6 @@ struct rproc_ops {
 	void (*kick)(struct rproc *rproc, int vqid);
 	void * (*da_to_va)(struct rproc *rproc, u64 da, int len);
 	int (*parse_fw)(struct rproc *rproc, const struct firmware *fw);
-	int (*handle_rsc)(struct rproc *rproc, u32 rsc_type, void *rsc,
-			  int offset, int avail);
 	struct resource_table *(*find_loaded_rsc_table)(
 				struct rproc *rproc, const struct firmware *fw);
 	int (*load)(struct rproc *rproc, const struct firmware *fw);
@@ -455,6 +435,7 @@ struct rproc_dump_segment {
  * @name: human readable name of the rproc
  * @firmware: name of firmware file to be loaded
  * @priv: private data which belongs to the platform-specific rproc module
+ * @parent : parent of this remote processor
  * @ops: platform-specific start/stop rproc handlers
  * @dev: virtual device for refcounting and common remoteproc behavior
  * @power: refcount of users who need this rproc powered up
@@ -488,6 +469,8 @@ struct rproc {
 	const char *name;
 	char *firmware;
 	void *priv;
+	struct rproc *parent;
+	bool is_parent_dependent;
 	struct rproc_ops *ops;
 	struct device dev;
 	atomic_t power;
@@ -514,6 +497,12 @@ struct rproc {
 	bool auto_boot;
 	struct list_head dump_segments;
 	int nb_vdev;
+	struct list_head child;
+};
+
+struct rproc_child {
+	struct list_head node;
+	void *handle;
 };
 
 /**
@@ -574,11 +563,11 @@ struct rproc_vdev {
 	struct kref refcount;
 
 	struct rproc_subdev subdev;
-	struct device dev;
 
 	unsigned int id;
 	struct list_head node;
 	struct rproc *rproc;
+	struct virtio_device vdev;
 	struct rproc_vring vring[RVDEV_NUM_VRINGS];
 	u32 rsc_offset;
 	u32 index;
@@ -621,7 +610,7 @@ int rproc_coredump_add_custom_segment(struct rproc *rproc,
 
 static inline struct rproc_vdev *vdev_to_rvdev(struct virtio_device *vdev)
 {
-	return container_of(vdev->dev.parent, struct rproc_vdev, dev);
+	return container_of(vdev, struct rproc_vdev, vdev);
 }
 
 static inline struct rproc *vdev_to_rproc(struct virtio_device *vdev)
@@ -634,5 +623,17 @@ static inline struct rproc *vdev_to_rproc(struct virtio_device *vdev)
 void rproc_add_subdev(struct rproc *rproc, struct rproc_subdev *subdev);
 
 void rproc_remove_subdev(struct rproc *rproc, struct rproc_subdev *subdev);
+
+int rproc_start_subdevices(struct rproc *rproc);
+
+void rproc_stop_subdevices(struct rproc *rproc, bool crashed);
+
+struct rproc *rproc_get_by_name(const char *rproc_name);
+
+int rproc_get_child_cnt(const char *rproc_parent_name);
+
+void rproc_add_child(struct rproc *rproc_p, struct rproc_child *child);
+
+void rproc_remove_child(struct rproc *rproc_p, struct rproc_child *child);
 
 #endif /* REMOTEPROC_H */

@@ -20,7 +20,7 @@
 #ifndef _LINUX_ATH5K_PLATFORM_H
 #define _LINUX_ATH5K_PLATFORM_H
 
-#define ATH5K_PLAT_EEP_MAX_WORDS 2048
+#define ATH5K_PLAT_EEP_MAX_WORDS	2048
 
 struct ath5k_platform_data {
 	u16 *eeprom_data;

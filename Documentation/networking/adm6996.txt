@@ -1,4 +1,4 @@
--------
+------- 
 
 ADM6996FC / ADM6996M switch chip driver
 
@@ -7,26 +7,26 @@ ADM6996FC / ADM6996M switch chip driver
 
   This driver supports the FC and M models only. The ADM6996F and L are
   completely different chips.
-
+  
   Support for the FC model is extremely limited at the moment. There is no VLAN
   support as of yet. The driver will not offer an swconfig interface for the FC
   chip.
-
+ 
 1.1 VLAN IDs
 
   It is possible to define 16 different VLANs. Every VLAN has an identifier, its
   VLAN ID. It is easiest if you use at most VLAN IDs 0-15. In that case, the
   swconfig based configuration is very straightforward. To define two VLANs with
   IDs 4 and 5, you can invoke, for example:
-
-      # swconfig dev ethX vlan 4 set ports '0 1t 2 5t'
+  
+      # swconfig dev ethX vlan 4 set ports '0 1t 2 5t' 
       # swconfig dev ethX vlan 5 set ports '0t 1t 5t'
-
+  
   The swconfig framework will automatically invoke 'port Y set pvid Z' for every
   port that is an untagged member of VLAN Y, setting its Primary VLAN ID. In
   this example, ports 0 and 2 would get "pvid 4". The Primary VLAN ID of a port
   is the VLAN ID associated with untagged packets coming in on that port.
-
+  
   But if you wish to use VLAN IDs outside the range 0-15, this automatic
   behaviour of the swconfig framework becomes a problem. The 16 VLANs that
   swconfig can configure on the ADM6996 also have a "vid" setting. By default,
@@ -35,10 +35,10 @@ ADM6996FC / ADM6996M switch chip driver
   (presumably because you are in a network where such VLAN IDs are already in
   use), you can change the "vid" setting of the VLAN to anything in the range
   0-1023. But suppose you did the following:
-
-      # swconfig dev ethX vlan 0 set vid 998
+  
+      # swconfig dev ethX vlan 0 set vid 998 
       # swconfig dev ethX vlan 0 set ports '0 2 5t'
-
+ 
   Now the swconfig framework will issue 'port 0 set pvid 0' and 'port 2 set pvid
   0'. But the "pvid" should be set to 998, so you are responsible for manually
   fixing this!

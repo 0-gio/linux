@@ -22,19 +22,19 @@
 
 #include "b53_priv.h"
 
-#define B53_PSEUDO_PHY 0x1e /* Register Access Pseudo PHY */
+#define B53_PSEUDO_PHY	0x1e /* Register Access Pseudo PHY */
 
 /* MII registers */
-#define REG_MII_PAGE 0x10 /* MII Page register */
-#define REG_MII_ADDR 0x11 /* MII Address register */
-#define REG_MII_DATA0 0x18 /* MII Data register 0 */
-#define REG_MII_DATA1 0x19 /* MII Data register 1 */
-#define REG_MII_DATA2 0x1a /* MII Data register 2 */
-#define REG_MII_DATA3 0x1b /* MII Data register 3 */
+#define REG_MII_PAGE    0x10    /* MII Page register */
+#define REG_MII_ADDR    0x11    /* MII Address register */
+#define REG_MII_DATA0   0x18    /* MII Data register 0 */
+#define REG_MII_DATA1   0x19    /* MII Data register 1 */
+#define REG_MII_DATA2   0x1a    /* MII Data register 2 */
+#define REG_MII_DATA3   0x1b    /* MII Data register 3 */
 
-#define REG_MII_PAGE_ENABLE BIT(0)
-#define REG_MII_ADDR_WRITE BIT(0)
-#define REG_MII_ADDR_READ BIT(1)
+#define REG_MII_PAGE_ENABLE     BIT(0)
+#define REG_MII_ADDR_WRITE      BIT(0)
+#define REG_MII_ADDR_READ       BIT(1)
 
 static int b53_mdio_op(struct b53_device *dev, u8 page, u8 reg, u16 op)
 {
@@ -170,7 +170,7 @@ static int b53_mdio_write8(struct b53_device *dev, u8 page, u8 reg, u8 value)
 }
 
 static int b53_mdio_write16(struct b53_device *dev, u8 page, u8 reg,
-			    u16 value)
+			     u16 value)
 {
 	struct mii_bus *bus = dev->priv;
 	int ret;
@@ -183,7 +183,7 @@ static int b53_mdio_write16(struct b53_device *dev, u8 page, u8 reg,
 }
 
 static int b53_mdio_write32(struct b53_device *dev, u8 page, u8 reg,
-			    u32 value)
+				    u32 value)
 {
 	struct mii_bus *bus = dev->priv;
 	unsigned int i;
@@ -191,17 +191,18 @@ static int b53_mdio_write32(struct b53_device *dev, u8 page, u8 reg,
 
 	for (i = 0; i < 2; i++) {
 		int ret = mdiobus_write(bus, B53_PSEUDO_PHY, REG_MII_DATA0 + i,
-					temp & 0xffff);
+				    temp & 0xffff);
 		if (ret)
 			return ret;
 		temp >>= 16;
 	}
 
 	return b53_mdio_op(dev, page, reg, REG_MII_ADDR_WRITE);
+
 }
 
 static int b53_mdio_write48(struct b53_device *dev, u8 page, u8 reg,
-			    u64 value)
+				    u64 value)
 {
 	struct mii_bus *bus = dev->priv;
 	unsigned i;
@@ -209,17 +210,18 @@ static int b53_mdio_write48(struct b53_device *dev, u8 page, u8 reg,
 
 	for (i = 0; i < 3; i++) {
 		int ret = mdiobus_write(bus, B53_PSEUDO_PHY, REG_MII_DATA0 + i,
-					temp & 0xffff);
+				    temp & 0xffff);
 		if (ret)
 			return ret;
 		temp >>= 16;
 	}
 
 	return b53_mdio_op(dev, page, reg, REG_MII_ADDR_WRITE);
+
 }
 
 static int b53_mdio_write64(struct b53_device *dev, u8 page, u8 reg,
-			    u64 value)
+			     u64 value)
 {
 	struct mii_bus *bus = dev->priv;
 	unsigned i;
@@ -227,31 +229,13 @@ static int b53_mdio_write64(struct b53_device *dev, u8 page, u8 reg,
 
 	for (i = 0; i < 4; i++) {
 		int ret = mdiobus_write(bus, B53_PSEUDO_PHY, REG_MII_DATA0 + i,
-					temp & 0xffff);
+				    temp & 0xffff);
 		if (ret)
 			return ret;
 		temp >>= 16;
 	}
 
 	return b53_mdio_op(dev, page, reg, REG_MII_ADDR_WRITE);
-}
-
-static int b53_mdio_phy_read16(struct b53_device *dev, int addr, u8 reg,
-			       u16 *value)
-{
-	struct mii_bus *bus = dev->priv;
-
-	*value = mdiobus_read(bus, addr, reg);
-
-	return 0;
-}
-
-static int b53_mdio_phy_write16(struct b53_device *dev, int addr, u8 reg,
-				u16 value)
-{
-	struct mii_bus *bus = dev->priv;
-
-	return mdiobus_write(bus, addr, reg, value);
 }
 
 static struct b53_io_ops b53_mdio_ops = {
@@ -265,40 +249,50 @@ static struct b53_io_ops b53_mdio_ops = {
 	.write32 = b53_mdio_write32,
 	.write48 = b53_mdio_write48,
 	.write64 = b53_mdio_write64,
-	.phy_read16 = b53_mdio_phy_read16,
-	.phy_write16 = b53_mdio_phy_write16,
 };
 
 static int b53_phy_probe(struct phy_device *phydev)
 {
-	struct b53_device *dev;
+	struct b53_device dev;
 	int ret;
 
 	/* allow the generic phy driver to take over */
-	if (phydev->mdio.addr != B53_PSEUDO_PHY && phydev->mdio.addr != 0)
+	if (phydev->addr != B53_PSEUDO_PHY && phydev->addr != 0)
 		return -ENODEV;
 
-	dev = b53_switch_alloc(&phydev->mdio.dev, &b53_mdio_ops, phydev->mdio.bus);
-	if (!dev)
-		return -ENOMEM;
+	dev.current_page = 0xff;
+	dev.priv = phydev->bus;
+	dev.ops = &b53_mdio_ops;
+	dev.pdata = NULL;
+	mutex_init(&dev.reg_mutex);
 
-	dev->current_page = 0xff;
-	dev->priv = phydev->mdio.bus;
-	dev->ops = &b53_mdio_ops;
-	dev->pdata = NULL;
-	mutex_init(&dev->reg_mutex);
-
-	ret = b53_switch_detect(dev);
+	ret = b53_switch_detect(&dev);
 	if (ret)
 		return ret;
 
-	linkmode_zero(phydev->supported);
-	if (is5325(dev) || is5365(dev))
-		linkmode_set_bit(ETHTOOL_LINK_MODE_100baseT_Full_BIT, phydev->supported);
+	if (is5325(&dev) || is5365(&dev))
+		phydev->supported = SUPPORTED_100baseT_Full;
 	else
-		linkmode_set_bit(ETHTOOL_LINK_MODE_1000baseT_Full_BIT, phydev->supported);
+		phydev->supported = SUPPORTED_1000baseT_Full;
 
-	linkmode_copy(phydev->advertising, phydev->supported);
+	phydev->advertising = phydev->supported;
+
+	return 0;
+}
+
+static int b53_phy_config_init(struct phy_device *phydev)
+{
+	struct b53_device *dev;
+	int ret;
+
+	dev = b53_switch_alloc(&phydev->dev, &b53_mdio_ops, phydev->bus);
+	if (!dev)
+		return -ENOMEM;
+
+	/* we don't use page 0xff, so force a page set */
+	dev->current_page = 0xff;
+	/* force the ethX as alias */
+	dev->sw_dev.alias = phydev->attached_dev->name;
 
 	ret = b53_switch_register(dev);
 	if (ret) {
@@ -307,18 +301,6 @@ static int b53_phy_probe(struct phy_device *phydev)
 	}
 
 	phydev->priv = dev;
-
-	return 0;
-}
-
-static int b53_phy_config_init(struct phy_device *phydev)
-{
-	struct b53_device *dev = phydev->priv;
-
-	/* we don't use page 0xff, so force a page set */
-	dev->current_page = 0xff;
-	/* force the ethX as alias */
-	dev->sw_dev.alias = phydev->attached_dev->name;
 
 	return 0;
 }
@@ -359,74 +341,51 @@ static int b53_phy_read_status(struct phy_device *phydev)
 	return 0;
 }
 
-static const struct of_device_id b53_of_match_1[] = {
-	{ .compatible = "brcm,bcm5325" },
-	{ .compatible = "brcm,bcm5395" },
-	{ .compatible = "brcm,bcm5397" },
-	{ .compatible = "brcm,bcm5398" },
-	{ /* sentinel */ },
-};
-
-static const struct of_device_id b53_of_match_2[] = {
-	{ .compatible = "brcm,bcm53115" },
-	{ .compatible = "brcm,bcm53125" },
-	{ .compatible = "brcm,bcm53128" },
-	{ /* sentinel */ },
-};
-
-static const struct of_device_id b53_of_match_3[] = {
-	{ .compatible = "brcm,bcm5365" },
-	{ /* sentinel */ },
-};
-
 /* BCM5325, BCM539x */
 static struct phy_driver b53_phy_driver_id1 = {
-	.phy_id = 0x0143bc00,
-	.name = "Broadcom B53 (1)",
-	.phy_id_mask = 0x1ffffc00,
-	.features = 0,
-	.probe = b53_phy_probe,
-	.remove = b53_phy_remove,
-	.config_aneg = b53_phy_config_aneg,
-	.config_init = b53_phy_config_init,
-	.read_status = b53_phy_read_status,
-	.mdiodrv.driver = {
-		.name = "bcm539x",
-		.of_match_table = b53_of_match_1,
+	.phy_id		= 0x0143bc00,
+	.name		= "Broadcom B53 (1)",
+	.phy_id_mask	= 0x1ffffc00,
+	.features	= 0,
+	.probe		= b53_phy_probe,
+	.remove		= b53_phy_remove,
+	.config_aneg	= b53_phy_config_aneg,
+	.config_init	= b53_phy_config_init,
+	.read_status	= b53_phy_read_status,
+	.driver = {
+		.owner = THIS_MODULE,
 	},
 };
 
 /* BCM53125, BCM53128 */
 static struct phy_driver b53_phy_driver_id2 = {
-	.phy_id = 0x03625c00,
-	.name = "Broadcom B53 (2)",
-	.phy_id_mask = 0x1ffffc00,
-	.features = 0,
-	.probe = b53_phy_probe,
-	.remove = b53_phy_remove,
-	.config_aneg = b53_phy_config_aneg,
-	.config_init = b53_phy_config_init,
-	.read_status = b53_phy_read_status,
-	.mdiodrv.driver = {
-		.name = "bcm531xx",
-		.of_match_table = b53_of_match_2,
+	.phy_id		= 0x03625c00,
+	.name		= "Broadcom B53 (2)",
+	.phy_id_mask	= 0x1ffffc00,
+	.features	= 0,
+	.probe		= b53_phy_probe,
+	.remove		= b53_phy_remove,
+	.config_aneg	= b53_phy_config_aneg,
+	.config_init	= b53_phy_config_init,
+	.read_status	= b53_phy_read_status,
+	.driver = {
+		.owner = THIS_MODULE,
 	},
 };
 
 /* BCM5365 */
 static struct phy_driver b53_phy_driver_id3 = {
-	.phy_id = 0x00406300,
-	.name = "Broadcom B53 (3)",
-	.phy_id_mask = 0x1fffff00,
-	.features = 0,
-	.probe = b53_phy_probe,
-	.remove = b53_phy_remove,
-	.config_aneg = b53_phy_config_aneg,
-	.config_init = b53_phy_config_init,
-	.read_status = b53_phy_read_status,
-	.mdiodrv.driver = {
-		.name = "bcm5365",
-		.of_match_table = b53_of_match_3,
+	.phy_id		= 0x00406000,
+	.name		= "Broadcom B53 (3)",
+	.phy_id_mask	= 0x1ffffc00,
+	.features	= 0,
+	.probe		= b53_phy_probe,
+	.remove		= b53_phy_remove,
+	.config_aneg	= b53_phy_config_aneg,
+	.config_init	= b53_phy_config_init,
+	.read_status	= b53_phy_read_status,
+	.driver = {
+		.owner = THIS_MODULE,
 	},
 };
 
@@ -434,15 +393,15 @@ int __init b53_phy_driver_register(void)
 {
 	int ret;
 
-	ret = phy_driver_register(&b53_phy_driver_id1, THIS_MODULE);
+	ret = phy_driver_register(&b53_phy_driver_id1);
 	if (ret)
 		return ret;
 
-	ret = phy_driver_register(&b53_phy_driver_id2, THIS_MODULE);
+	ret = phy_driver_register(&b53_phy_driver_id2);
 	if (ret)
 		goto err1;
 
-	ret = phy_driver_register(&b53_phy_driver_id3, THIS_MODULE);
+	ret = phy_driver_register(&b53_phy_driver_id3);
 	if (!ret)
 		return 0;
 

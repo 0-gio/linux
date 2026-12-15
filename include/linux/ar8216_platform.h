@@ -57,11 +57,11 @@ enum ar8327_port_speed {
 };
 
 struct ar8327_port_cfg {
-	int force_link : 1;
+	int force_link:1;
 	enum ar8327_port_speed speed;
-	int txpause : 1;
-	int rxpause : 1;
-	int duplex : 1;
+	int txpause:1;
+	int rxpause:1;
+	int duplex:1;
 };
 
 struct ar8327_sgmii_cfg {
@@ -108,10 +108,10 @@ struct ar8327_led_info {
 	enum ar8327_led_mode mode;
 };
 
-#define AR8327_LED_INFO(_led, _mode, _name) { \
-	.name = (_name),                      \
-	.led_num = AR8327_LED_##_led,         \
-	.mode = AR8327_LED_MODE_##_mode       \
+#define AR8327_LED_INFO(_led, _mode, _name) {	\
+	.name = (_name), 	   		\
+	.led_num = AR8327_LED_ ## _led,		\
+	.mode = AR8327_LED_MODE_ ## _mode 	\
 }
 
 struct ar8327_platform_data {
@@ -130,3 +130,4 @@ struct ar8327_platform_data {
 };
 
 #endif /* AR8216_PLATFORM_H */
+
