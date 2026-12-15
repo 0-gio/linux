@@ -13,73 +13,40 @@
 #include <linux/fs.h>
 #include <linux/magic.h>
 
-#include <xen/xen.h>
-
 #include "xenfs.h"
-#include "../privcmd.h"
-#include "../xenbus/xenbus_comms.h"
 
 #include <asm/xen/hypervisor.h>
 
 MODULE_DESCRIPTION("Xen filesystem");
 MODULE_LICENSE("GPL");
 
-static ssize_t capabilities_read(struct file *file, char __user *buf,
-				 size_t size, loff_t *off)
-{
-	char *tmp = "";
-
-	if (xen_initial_domain())
-		tmp = "control_d\n";
-
-	return simple_read_from_buffer(buf, size, off, tmp, strlen(tmp));
-}
-
-static const struct file_operations capabilities_file_ops = {
-	.read = capabilities_read,
-	.llseek = default_llseek,
-};
-
 static int xenfs_fill_super(struct super_block *sb, void *data, int silent)
 {
 	static struct tree_descr xenfs_files[] = {
-		[2] = { "xenbus", &xen_xenbus_fops, S_IRUSR|S_IWUSR },
-		{ "capabilities", &capabilities_file_ops, S_IRUGO },
-		{ "privcmd", &xen_privcmd_fops, S_IRUSR|S_IWUSR },
+		[2] = {"xenbus", &xenbus_file_ops, S_IRUSR|S_IWUSR},
 		{""},
 	};
 
-	static struct tree_descr xenfs_init_files[] = {
-		[2] = { "xenbus", &xen_xenbus_fops, S_IRUSR|S_IWUSR },
-		{ "capabilities", &capabilities_file_ops, S_IRUGO },
-		{ "privcmd", &xen_privcmd_fops, S_IRUSR|S_IWUSR },
-		{ "xsd_kva", &xsd_kva_file_ops, S_IRUSR|S_IWUSR},
-		{ "xsd_port", &xsd_port_file_ops, S_IRUSR|S_IWUSR},
-		{""},
-	};
-
-	return simple_fill_super(sb, XENFS_SUPER_MAGIC,
-			xen_initial_domain() ? xenfs_init_files : xenfs_files);
+	return simple_fill_super(sb, XENFS_SUPER_MAGIC, xenfs_files);
 }
 
-static struct dentry *xenfs_mount(struct file_system_type *fs_type,
-				  int flags, const char *dev_name,
-				  void *data)
+static int xenfs_get_sb(struct file_system_type *fs_type,
+			int flags, const char *dev_name,
+			void *data, struct vfsmount *mnt)
 {
-	return mount_single(fs_type, flags, data, xenfs_fill_super);
+	return get_sb_single(fs_type, flags, data, xenfs_fill_super, mnt);
 }
 
 static struct file_system_type xenfs_type = {
 	.owner =	THIS_MODULE,
 	.name =		"xenfs",
-	.mount =	xenfs_mount,
+	.get_sb =	xenfs_get_sb,
 	.kill_sb =	kill_litter_super,
 };
-MODULE_ALIAS_FS("xenfs");
 
 static int __init xenfs_init(void)
 {
-	if (xen_domain())
+	if (xen_pv_domain())
 		return register_filesystem(&xenfs_type);
 
 	printk(KERN_INFO "XENFS: not registering filesystem on non-xen platform\n");
@@ -88,7 +55,7 @@ static int __init xenfs_init(void)
 
 static void __exit xenfs_exit(void)
 {
-	if (xen_domain())
+	if (xen_pv_domain())
 		unregister_filesystem(&xenfs_type);
 }
 

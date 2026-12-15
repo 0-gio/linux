@@ -1,6 +1,7 @@
 /*
  *	xt_time
  *	Copyright © CC Computer Consultants GmbH, 2007
+ *	Contact: <jengelh@computergmbh.de>
  *
  *	based on ipt_time by Fabrice MARIE <fabrice@netfilter.org>
  *	This is a module which is used for time matching
@@ -42,7 +43,6 @@ static const u_int16_t days_since_leapyear[] = {
  */
 enum {
 	DSE_FIRST = 2039,
-	SECONDS_PER_DAY = 86400,
 };
 static const u_int16_t days_since_epoch[] = {
 	/* 2039 - 2030 */
@@ -79,7 +79,7 @@ static inline unsigned int localtime_1(struct xtm *r, time_t time)
 	unsigned int v, w;
 
 	/* Each day has 86400s, so finding the hour/minute is actually easy. */
-	v         = time % SECONDS_PER_DAY;
+	v         = time % 86400;
 	r->second = v % 60;
 	w         = v / 60;
 	r->minute = w % 60;
@@ -149,10 +149,11 @@ static void localtime_3(struct xtm *r, time_t time)
 	}
 
 	r->month    = i + 1;
+	return;
 }
 
 static bool
-time_mt(const struct sk_buff *skb, struct xt_action_param *par)
+time_mt(const struct sk_buff *skb, const struct xt_match_param *par)
 {
 	const struct xt_time_info *info = par->matchinfo;
 	unsigned int packet_time;
@@ -200,18 +201,6 @@ time_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		if (packet_time < info->daytime_start &&
 		    packet_time > info->daytime_stop)
 			return false;
-
-		/** if user asked to ignore 'next day', then e.g.
-		 *  '1 PM Wed, August 1st' should be treated
-		 *  like 'Tue 1 PM July 31st'.
-		 *
-		 * This also causes
-		 * 'Monday, "23:00 to 01:00", to match for 2 hours, starting
-		 * Monday 23:00 to Tuesday 01:00.
-		 */
-		if ((info->flags & XT_TIME_CONTIGUOUS) &&
-		     packet_time <= info->daytime_stop)
-			stamp -= SECONDS_PER_DAY;
 	}
 
 	localtime_2(&current_time, stamp);
@@ -229,27 +218,18 @@ time_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	return true;
 }
 
-static int time_mt_check(const struct xt_mtchk_param *par)
+static bool time_mt_check(const struct xt_mtchk_param *par)
 {
 	const struct xt_time_info *info = par->matchinfo;
 
 	if (info->daytime_start > XT_TIME_MAX_DAYTIME ||
 	    info->daytime_stop > XT_TIME_MAX_DAYTIME) {
-		pr_info("invalid argument - start or "
-			"stop time greater than 23:59:59\n");
-		return -EDOM;
+		printk(KERN_WARNING "xt_time: invalid argument - start or "
+		       "stop time greater than 23:59:59\n");
+		return false;
 	}
 
-	if (info->flags & ~XT_TIME_ALL_FLAGS) {
-		pr_info("unknown flags 0x%x\n", info->flags & ~XT_TIME_ALL_FLAGS);
-		return -EINVAL;
-	}
-
-	if ((info->flags & XT_TIME_CONTIGUOUS) &&
-	     info->daytime_start < info->daytime_stop)
-		return -EINVAL;
-
-	return 0;
+	return true;
 }
 
 static struct xt_match xt_time_mt_reg __read_mostly = {
@@ -284,7 +264,7 @@ static void __exit time_mt_exit(void)
 
 module_init(time_mt_init);
 module_exit(time_mt_exit);
-MODULE_AUTHOR("Jan Engelhardt <jengelh@medozas.de>");
+MODULE_AUTHOR("Jan Engelhardt <jengelh@computergmbh.de>");
 MODULE_DESCRIPTION("Xtables: time-based matching");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("ipt_time");

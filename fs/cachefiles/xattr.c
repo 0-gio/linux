@@ -16,7 +16,6 @@
 #include <linux/fsnotify.h>
 #include <linux/quotaops.h>
 #include <linux/xattr.h>
-#include <linux/slab.h>
 #include "internal.h"
 
 static const char cachefiles_xattr_cache[] =
@@ -174,7 +173,7 @@ int cachefiles_check_object_xattr(struct cachefiles_object *object,
 	ASSERT(dentry);
 	ASSERT(dentry->d_inode);
 
-	auxbuf = kmalloc(sizeof(struct cachefiles_xattr) + 512, cachefiles_gfp);
+	auxbuf = kmalloc(sizeof(struct cachefiles_xattr) + 512, GFP_KERNEL);
 	if (!auxbuf) {
 		_leave(" = -ENOMEM");
 		return -ENOMEM;
