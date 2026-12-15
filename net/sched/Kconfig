@@ -239,7 +239,7 @@ config NET_SCH_CHOKE
 	help
 	  Say Y here if you want to use the CHOKe packet scheduler (CHOose
 	  and Keep for responsive flows, CHOose and Kill for unresponsive
-	  flows). This is a variation of RED which tries to penalize flows
+	  flows). This is a variation of RED which trys to penalize flows
 	  that monopolize the queue.
 
 	  To compile this code as a module, choose M here: the
@@ -266,19 +266,6 @@ config NET_SCH_CODEL
 	  will be called sch_codel.
 
 	  If unsure, say N.
-
-config NET_SCH_LLQ
-	tristate "LLQ Queue (CBWFQ with strict priorities)"
-	depends on NET_SCHED
-	depends on AVM_ENHANCED
-	help
-	  If you say Y here, you will be able to schedule packets
-	  with strict priorities and weight.
-	  (Class-Bases Weighted Fair Queuing with strict priorities)
-	  If unsure, say Y.
-
-	  To compile this code as a module, choose M here: the
-	  module will be called sch_llq.
 
 config NET_SCH_FQ_CODEL
 	tristate "Fair Queue Controlled Delay AQM (FQ_CODEL)"

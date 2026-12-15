@@ -79,6 +79,7 @@ static int __init acpi_hed_driver_init(void)
 }
 subsys_initcall(acpi_hed_driver_init);
 
+ACPI_MODULE_NAME("hed");
 MODULE_AUTHOR("Huang Ying");
 MODULE_DESCRIPTION("ACPI Hardware Error Device Driver");
 MODULE_LICENSE("GPL");

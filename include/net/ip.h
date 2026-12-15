@@ -15,10 +15,6 @@
  * Changes:
  *		Mike McLagan    :       Routing by source
  */
- /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright 2018, Intel Corporation.
- */
 #ifndef _IP_H
 #define _IP_H
 
@@ -79,9 +75,6 @@ struct ipcm_cookie {
 	struct sockcm_cookie	sockc;
 	__be32			addr;
 	int			oif;
-#ifdef CONFIG_TI_META_DATA
-    unsigned int        ti_meta_info;
-#endif /* CONFIG_TI_META_DATA */
 	struct ip_options_rcu	*opt;
 	__u8			protocol;
 	__u8			ttl;
@@ -111,7 +104,7 @@ static inline void ipcm_init_sk(struct ipcm_cookie *ipcm,
 #define PKTINFO_SKB_CB(skb) ((struct in_pktinfo *)((skb)->cb))
 
 /* return enslaved device index if relevant */
-static inline int inet_sdif(const struct sk_buff *skb)
+static inline int inet_sdif(struct sk_buff *skb)
 {
 #if IS_ENABLED(CONFIG_NET_L3_MASTER_DEV)
 	if (skb && ipv4_l3mdev_skb(IPCB(skb)->flags))
@@ -170,7 +163,6 @@ void ip_list_rcv(struct list_head *head, struct packet_type *pt,
 		 struct net_device *orig_dev);
 int ip_local_deliver(struct sk_buff *skb);
 void ip_protocol_deliver_rcu(struct net *net, struct sk_buff *skb, int proto);
-int ip_local_deliver_finish(struct net *net, struct sock *sk, struct sk_buff *skb);
 int ip_mr_input(struct sk_buff *skb);
 int ip_output(struct net *net, struct sock *sk, struct sk_buff *skb);
 int ip_mc_output(struct net *net, struct sock *sk, struct sk_buff *skb);
@@ -221,7 +213,6 @@ int ip_local_out(struct net *net, struct sock *sk, struct sk_buff *skb);
 int __ip_queue_xmit(struct sock *sk, struct sk_buff *skb, struct flowi *fl,
 		    __u8 tos);
 void ip_init(void);
-void ip_input_init(void);
 int ip_append_data(struct sock *sk, struct flowi4 *fl4,
 		   int getfrag(void *from, char *to, int offset, int len,
 			       int odd, struct sk_buff *skb),

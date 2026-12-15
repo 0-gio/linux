@@ -2,6 +2,7 @@
 /*
  * Copyright (C) 2015 Microchip Technology
  */
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
@@ -46,19 +47,6 @@
 
 #define MAX_RX_FIFO_SIZE		(12 * 1024)
 #define MAX_TX_FIFO_SIZE		(12 * 1024)
-
-#define FLOW_THRESHOLD(n)		((((n) + 511) / 512) & 0x7F)
-#define FLOW_CTRL_THRESHOLD(on, off)	((FLOW_THRESHOLD(on)  << 0) | \
-					 (FLOW_THRESHOLD(off) << 8))
-
-/* Flow control turned on when Rx FIFO level rises above this level (bytes) */
-#define FLOW_ON_SS			9216
-#define FLOW_ON_HS			8704
-
-/* Flow control turned off when Rx FIFO level falls below this level (bytes) */
-#define FLOW_OFF_SS			4096
-#define FLOW_OFF_HS			1024
-
 #define DEFAULT_BURST_CAP_SIZE		(MAX_TX_FIFO_SIZE)
 #define DEFAULT_BULK_IN_DELAY		(0x0800)
 #define MAX_SINGLE_PACKET_SIZE		(9000)
@@ -319,7 +307,7 @@ struct lan78xx_net;
 struct lan78xx_priv {
 	struct lan78xx_net *dev;
 	u32 rfe_ctl;
-	u32 mchash_table[DP_SEL_VHF_HASH_LEN]; /* multicast hash table */
+	u32 mchash_table[DP_SEL_VHF_HASH_LEN]; /* multicat hash table */
 	u32 pfilter_table[NUM_OF_MAF][2]; /* perfect filter table */
 	u32 vlan_table[DP_SEL_VHF_VLAN_LEN];
 	struct mutex dataport_mutex; /* for dataport access */
@@ -415,6 +403,7 @@ struct lan78xx_net {
 	unsigned char		suspend_count;
 
 	unsigned int		maxpacket;
+	struct timer_list	delay;
 	struct timer_list	stat_monitor;
 
 	unsigned long		data[5];
@@ -464,7 +453,7 @@ static int lan78xx_read_reg(struct lan78xx_net *dev, u32 index, u32 *data)
 	if (likely(ret >= 0)) {
 		le32_to_cpus(buf);
 		*data = *buf;
-	} else if (net_ratelimit()) {
+	} else {
 		netdev_warn(dev->net,
 			    "Failed to read register index 0x%08x. ret = %d",
 			    index, ret);
@@ -494,8 +483,7 @@ static int lan78xx_write_reg(struct lan78xx_net *dev, u32 index, u32 data)
 			      USB_VENDOR_REQUEST_WRITE_REGISTER,
 			      USB_DIR_OUT | USB_TYPE_VENDOR | USB_RECIP_DEVICE,
 			      0, index, buf, 4, USB_CTRL_SET_TIMEOUT);
-	if (unlikely(ret < 0) &&
-	    net_ratelimit()) {
+	if (unlikely(ret < 0)) {
 		netdev_warn(dev->net,
 			    "Failed to write register index 0x%08x. ret = %d",
 			    index, ret);
@@ -1199,9 +1187,9 @@ static int lan78xx_update_flowcontrol(struct lan78xx_net *dev, u8 duplex,
 		flow |= FLOW_CR_RX_FCEN_;
 
 	if (dev->udev->speed == USB_SPEED_SUPER)
-		fct_flow = FLOW_CTRL_THRESHOLD(FLOW_ON_SS, FLOW_OFF_SS);
+		fct_flow = 0x817;
 	else if (dev->udev->speed == USB_SPEED_HIGH)
-		fct_flow = FLOW_CTRL_THRESHOLD(FLOW_ON_HS, FLOW_OFF_HS);
+		fct_flow = 0x211;
 
 	netif_dbg(dev, link, dev->net, "rx pause %s, tx pause %s",
 		  (cap & FLOW_CTRL_RX ? "enabled" : "disabled"),
@@ -1213,52 +1201,6 @@ static int lan78xx_update_flowcontrol(struct lan78xx_net *dev, u8 duplex,
 	lan78xx_write_reg(dev, FLOW, flow);
 
 	return 0;
-}
-
-static int lan78xx_mac_reset(struct lan78xx_net *dev)
-{
-	unsigned long start_time = jiffies;
-	u32 val;
-	int ret;
-
-	mutex_lock(&dev->phy_mutex);
-
-	/* Resetting the device while there is activity on the MDIO
-	 * bus can result in the MAC interface locking up and not
-	 * completing register access transactions.
-	 */
-	ret = lan78xx_phy_wait_not_busy(dev);
-	if (ret < 0)
-		goto done;
-
-	ret = lan78xx_read_reg(dev, MAC_CR, &val);
-	if (ret < 0)
-		goto done;
-
-	val |= MAC_CR_RST_;
-	ret = lan78xx_write_reg(dev, MAC_CR, val);
-	if (ret < 0)
-		goto done;
-
-	/* Wait for the reset to complete before allowing any further
-	 * MAC register accesses otherwise the MAC may lock up.
-	 */
-	do {
-		ret = lan78xx_read_reg(dev, MAC_CR, &val);
-		if (ret < 0)
-			goto done;
-
-		if (!(val & MAC_CR_RST_)) {
-			ret = 0;
-			goto done;
-		}
-	} while (!time_after(jiffies, start_time + HZ));
-
-	ret = -ETIMEDOUT;
-done:
-	mutex_unlock(&dev->phy_mutex);
-
-	return ret;
 }
 
 static int lan78xx_link_reset(struct lan78xx_net *dev)
@@ -1282,8 +1224,12 @@ static int lan78xx_link_reset(struct lan78xx_net *dev)
 		dev->link_on = false;
 
 		/* reset MAC */
-		ret = lan78xx_mac_reset(dev);
-		if (ret < 0)
+		ret = lan78xx_read_reg(dev, MAC_CR, &buf);
+		if (unlikely(ret < 0))
+			return ret;
+		buf |= MAC_CR_RST_;
+		ret = lan78xx_write_reg(dev, MAC_CR, buf);
+		if (unlikely(ret < 0))
 			return ret;
 
 		del_timer(&dev->stat_monitor);
@@ -1775,7 +1721,6 @@ static const struct ethtool_ops lan78xx_ethtool_ops = {
 	.get_strings	= lan78xx_get_strings,
 	.get_wol	= lan78xx_get_wol,
 	.set_wol	= lan78xx_set_wol,
-	.get_ts_info	= ethtool_op_get_ts_info,
 	.get_eee	= lan78xx_get_eee,
 	.set_eee	= lan78xx_set_eee,
 	.get_pauseparam	= lan78xx_get_pause,
@@ -3771,9 +3716,9 @@ static void lan78xx_rx_bh(struct lan78xx_net *dev)
 		netif_wake_queue(dev->net);
 }
 
-static void lan78xx_bh(struct tasklet_struct *t)
+static void lan78xx_bh(unsigned long param)
 {
-	struct lan78xx_net *dev = from_tasklet(dev, t, bh);
+	struct lan78xx_net *dev = (struct lan78xx_net *)param;
 	struct sk_buff *skb;
 	struct skb_data *entry;
 
@@ -3809,7 +3754,8 @@ static void lan78xx_bh(struct tasklet_struct *t)
 		if (!skb_queue_empty(&dev->txq_pend))
 			lan78xx_tx_bh(dev);
 
-		if (!test_bit(EVENT_RX_HALT, &dev->flags))
+		if (!timer_pending(&dev->delay) &&
+		    !test_bit(EVENT_RX_HALT, &dev->flags))
 			lan78xx_rx_bh(dev);
 	}
 }
@@ -4013,7 +3959,7 @@ static const struct net_device_ops lan78xx_netdev_ops = {
 	.ndo_change_mtu		= lan78xx_change_mtu,
 	.ndo_set_mac_address	= lan78xx_set_mac_addr,
 	.ndo_validate_addr	= eth_validate_addr,
-	.ndo_eth_ioctl		= phy_do_ioctl_running,
+	.ndo_do_ioctl		= phy_do_ioctl_running,
 	.ndo_set_rx_mode	= lan78xx_set_multicast,
 	.ndo_set_features	= lan78xx_set_features,
 	.ndo_vlan_rx_add_vid	= lan78xx_vlan_rx_add_vid,
@@ -4067,7 +4013,7 @@ static int lan78xx_probe(struct usb_interface *intf,
 	mutex_init(&dev->phy_mutex);
 	mutex_init(&dev->dev_mutex);
 
-	tasklet_setup(&dev->bh, lan78xx_bh);
+	tasklet_init(&dev->bh, lan78xx_bh, (unsigned long)dev);
 	INIT_DELAYED_WORK(&dev->wq, lan78xx_delayedwork);
 	init_usb_anchor(&dev->deferred);
 

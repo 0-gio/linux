@@ -7,7 +7,7 @@
  * Copyright 2011 Intel Corporation; author Matt Fleming
  */
 
-#include <linux/stdarg.h>
+#include <stdarg.h>
 
 #include <linux/ctype.h>
 #include <linux/efi.h>
@@ -439,16 +439,17 @@ efi_status_t efi_exit_boot_services(void *handle,
 {
 	efi_status_t status;
 
-	if (efi_disable_pci_dma)
-		efi_pci_disable_bridge_busmaster();
-
 	status = efi_get_memory_map(map);
+
 	if (status != EFI_SUCCESS)
 		goto fail;
 
 	status = priv_func(map, priv);
 	if (status != EFI_SUCCESS)
 		goto free_map;
+
+	if (efi_disable_pci_dma)
+		efi_pci_disable_bridge_busmaster();
 
 	status = efi_bs_call(exit_boot_services, handle, *map->key_ptr);
 
@@ -629,8 +630,8 @@ efi_status_t efi_load_initrd_cmdline(efi_loaded_image_t *image,
  * @image:	EFI loaded image protocol
  * @load_addr:	pointer to loaded initrd
  * @load_size:	size of loaded initrd
- * @soft_limit:	preferred address for loading the initrd
- * @hard_limit:	upper limit address for loading the initrd
+ * @soft_limit:	preferred size of allocated memory for loading the initrd
+ * @hard_limit:	minimum size of allocated memory
  *
  * Return:	status code
  */
@@ -699,40 +700,5 @@ efi_status_t efi_wait_for_key(unsigned long usec, efi_input_key_t *key)
 
 	efi_bs_call(close_event, timer);
 
-	return status;
-}
-
-efi_status_t avm_for_each_protocol_call(efi_guid_t *protocol_guid,
-					efi_status_t (*callback)(void *iface, void *arg),
-					void *arg)
-{
-	unsigned long nhandles, i;
-	efi_handle_t *handles;
-	efi_status_t status;
-
-	status = efi_bs_call(locate_handle_buffer, EFI_LOCATE_BY_PROTOCOL,
-			     protocol_guid, NULL, &nhandles, &handles);
-	if (status != EFI_SUCCESS) {
-		efi_err("[%s] locate_handle_buffer failed:(%lu)\n", __func__, status);
-		return status;
-	}
-
-	for (i = 0; i < nhandles; ++i) {
-		efi_handle_t handle;
-		void *iface;
-
-		handle = efi_get_handle_at(handles, i);
-		status = efi_bs_call(handle_protocol, handle, protocol_guid, &iface);
-		if (status != EFI_SUCCESS) {
-			efi_err("[%s] Failed to handle PCI protocol: %lu\n", __func__, status);
-			continue;
-		}
-
-		status = callback(iface, arg);
-		if (status == EFI_AVM_LOOP_STOP)
-			break;
-	}
-
-	efi_bs_call(free_pool, handles);
 	return status;
 }

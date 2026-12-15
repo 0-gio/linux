@@ -176,7 +176,11 @@ out:
 
 static u64 nfs_fetch_iversion(struct inode *inode)
 {
-	nfs_revalidate_inode(inode, NFS_INO_INVALID_CHANGE);
+	struct nfs_server *server = NFS_SERVER(inode);
+
+	if (nfs_check_cache_invalid(inode, NFS_INO_INVALID_CHANGE |
+						   NFS_INO_REVAL_PAGECACHE))
+		__nfs_revalidate_inode(server, inode);
 	return inode_peek_iversion_raw(inode);
 }
 

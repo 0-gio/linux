@@ -79,7 +79,7 @@ static inline int is_vcpu_stopped(struct kvm_vcpu *vcpu)
 
 static inline int is_vcpu_idle(struct kvm_vcpu *vcpu)
 {
-	return test_bit(vcpu->vcpu_idx, vcpu->kvm->arch.idle_mask);
+	return test_bit(kvm_vcpu_get_idx(vcpu), vcpu->kvm->arch.idle_mask);
 }
 
 static inline int kvm_is_ucontrol(struct kvm *kvm)
@@ -117,21 +117,6 @@ static inline u64 kvm_s390_get_base_disp_s(struct kvm_vcpu *vcpu, u8 *ar)
 		*ar = base2;
 
 	return (base2 ? vcpu->run->s.regs.gprs[base2] : 0) + disp2;
-}
-
-static inline u64 kvm_s390_get_base_disp_siy(struct kvm_vcpu *vcpu, u8 *ar)
-{
-	u32 base1 = vcpu->arch.sie_block->ipb >> 28;
-	s64 disp1;
-
-	/* The displacement is a 20bit _SIGNED_ value */
-	disp1 = sign_extend64(((vcpu->arch.sie_block->ipb & 0x0fff0000) >> 16) +
-			      ((vcpu->arch.sie_block->ipb & 0xff00) << 4), 19);
-
-	if (ar)
-		*ar = base1;
-
-	return (base1 ? vcpu->run->s.regs.gprs[base1] : 0) + disp1;
 }
 
 static inline void kvm_s390_get_base_disp_sse(struct kvm_vcpu *vcpu,
@@ -486,12 +471,4 @@ void kvm_s390_reinject_machine_check(struct kvm_vcpu *vcpu,
  * @kvm: the KVM guest
  */
 void kvm_s390_vcpu_crypto_reset_all(struct kvm *kvm);
-
-/**
- * diag9c_forwarding_hz
- *
- * Set the maximum number of diag9c forwarding per second
- */
-extern unsigned int diag9c_forwarding_hz;
-
 #endif

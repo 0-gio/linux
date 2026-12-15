@@ -14,5 +14,4 @@ Description:
 
 		Currently this is only supported by USB (which infers the
 		information from a combination of hub descriptor bits and
-		platform-specific data such as ACPI) and PCI (which gets this
-		from ACPI / device tree).
+		platform-specific data such as ACPI).

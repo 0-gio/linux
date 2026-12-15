@@ -284,7 +284,7 @@ int sunxi_sram_release(struct device *dev)
 EXPORT_SYMBOL(sunxi_sram_release);
 
 struct sunxi_sramc_variant {
-	int num_emac_clocks;
+	bool has_emac_clock;
 };
 
 static const struct sunxi_sramc_variant sun4i_a10_sramc_variant = {
@@ -292,31 +292,20 @@ static const struct sunxi_sramc_variant sun4i_a10_sramc_variant = {
 };
 
 static const struct sunxi_sramc_variant sun8i_h3_sramc_variant = {
-	.num_emac_clocks = 1,
+	.has_emac_clock = true,
 };
 
 static const struct sunxi_sramc_variant sun50i_a64_sramc_variant = {
-	.num_emac_clocks = 1,
-};
-
-static const struct sunxi_sramc_variant sun50i_h616_sramc_variant = {
-	.num_emac_clocks = 2,
+	.has_emac_clock = true,
 };
 
 #define SUNXI_SRAM_EMAC_CLOCK_REG	0x30
 static bool sunxi_sram_regmap_accessible_reg(struct device *dev,
 					     unsigned int reg)
 {
-	const struct sunxi_sramc_variant *variant;
-
-	variant = of_device_get_match_data(dev);
-
-	if (reg < SUNXI_SRAM_EMAC_CLOCK_REG)
-		return false;
-	if (reg > SUNXI_SRAM_EMAC_CLOCK_REG + variant->num_emac_clocks * 4)
-		return false;
-
-	return true;
+	if (reg == SUNXI_SRAM_EMAC_CLOCK_REG)
+		return true;
+	return false;
 }
 
 static struct regmap_config sunxi_sram_emac_clock_regmap = {
@@ -324,7 +313,7 @@ static struct regmap_config sunxi_sram_emac_clock_regmap = {
 	.val_bits       = 32,
 	.reg_stride     = 4,
 	/* last defined register */
-	.max_register   = SUNXI_SRAM_EMAC_CLOCK_REG + 4,
+	.max_register   = SUNXI_SRAM_EMAC_CLOCK_REG,
 	/* other devices have no business accessing other registers */
 	.readable_reg	= sunxi_sram_regmap_accessible_reg,
 	.writeable_reg	= sunxi_sram_regmap_accessible_reg,
@@ -346,7 +335,7 @@ static int __init sunxi_sram_probe(struct platform_device *pdev)
 	if (IS_ERR(base))
 		return PTR_ERR(base);
 
-	if (variant->num_emac_clocks > 0) {
+	if (variant->has_emac_clock) {
 		emac_clock = devm_regmap_init_mmio(&pdev->dev, base,
 						   &sunxi_sram_emac_clock_regmap);
 
@@ -393,10 +382,6 @@ static const struct of_device_id sunxi_sram_dt_match[] = {
 	{
 		.compatible = "allwinner,sun50i-h5-system-control",
 		.data = &sun50i_a64_sramc_variant,
-	},
-	{
-		.compatible = "allwinner,sun50i-h616-system-control",
-		.data = &sun50i_h616_sramc_variant,
 	},
 	{ },
 };

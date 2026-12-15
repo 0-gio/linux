@@ -20,6 +20,7 @@
 #include <linux/slab.h>
 #include <linux/scatterlist.h>
 #include <linux/sizes.h>
+#include <linux/swiotlb.h>
 #include <linux/regulator/consumer.h>
 #include <linux/pm_runtime.h>
 #include <linux/of.h>
@@ -31,10 +32,7 @@
 #include <linux/mmc/card.h>
 #include <linux/mmc/sdio.h>
 #include <linux/mmc/slot-gpio.h>
-#include <linux/debugfs.h>
-#ifdef CONFIG_HW_MUTEXES
-#include <linux/hw_mutex.h>
-#endif
+
 #include "sdhci.h"
 
 #define DRIVER_NAME "sdhci"
@@ -54,98 +52,10 @@ static void sdhci_enable_preset_value(struct sdhci_host *host, bool enable);
 
 static bool sdhci_send_command(struct sdhci_host *host, struct mmc_command *cmd);
 
-static const char __maybe_unused *sdhci_error_str[] = {
-	/* Error Interrupt Status Register bits */
-	[15] = "vendor3",
-	[14] = "vendor2",
-	[13] = "vendor1",
-	[12] = "vendor0",
-	[11] = "response_error",
-	[10] = "tuning_error",
-	 [9] = "adma_error",
-	 [8] = "auto_cmd_error",
-	 [7] = "current_limit_error",
-	 [6] = "data_end_bit_error",
-	 [5] = "data_crc_error",
-	 [4] = "data_timeout_error",
-	 [3] = "command_index_error",
-	 [2] = "command_endbit_error",
-	 [1] = "command_crc_error",
-	 [0] = "command_timeout_error",
-};
-
-static int sdhci_errcnt_show(void *data, u64 *val)
-{
-	atomic_t *errcnt = data;
-
-	*val = atomic_read(errcnt);
-
-	return 0;
-}
-DEFINE_SIMPLE_ATTRIBUTE(sdhci_errcnt_fops, sdhci_errcnt_show, NULL, "%llu\n");
-
-#ifdef CONFIG_AVM_MMC_SDHCI_ERRORSTATS
-static void sdhci_zero_error_statistics(struct sdhci_host *host)
-{
-	size_t i;
-
-	for (i = 0; i < ARRAY_SIZE(host->errcnt); ++i)
-		atomic_set(&host->errcnt[i], 0);
-
-}
-
-static void sdhci_add_debugfs(struct sdhci_host *host)
-{
-	struct mmc_host *mmc = host->mmc;
-	struct dentry *sdhci_root, *attr;
-	size_t i;
-
-	if (!mmc->debugfs_root)
-		return;
-
-	BUILD_BUG_ON(ARRAY_SIZE(host->errcnt) != ARRAY_SIZE(sdhci_error_str));
-
-	sdhci_root = debugfs_create_dir("sdhci_errors", mmc->debugfs_root);
-	if (IS_ERR(sdhci_root)) /* No debugfs */
-		return;
-	if (!sdhci_root)
-		goto err_root;
-
-	for (i = 0; i < ARRAY_SIZE(sdhci_error_str); ++i) {
-		BUG_ON(!sdhci_error_str[i]);
-		attr = debugfs_create_file(sdhci_error_str[i],
-				0400,
-				sdhci_root,
-				&host->errcnt[i],
-				&sdhci_errcnt_fops);
-		if (!attr)
-			goto err_attr;
-	}
-
-	return;
-
-err_attr:
-	debugfs_remove_recursive(sdhci_root);
-err_root:
-	pr_err("%s: Error creating sdhci debugfs\n", mmc_hostname(mmc));
-}
-#else
-static void sdhci_zero_error_statistics(struct sdhci_host *host) { }
-
-static void sdhci_add_debugfs(struct sdhci_host *host) { }
-#endif
-
-#ifdef CONFIG_TFFS_PANIC_LOG
-static int avm_sdhci_sync_io_init(struct mmc_host *mmc);
-static int avm_sdhci_sync_io_blocks(struct mmc_host *mmc, sector_t blk,
-		size_t len, u8 *in, const u8 *out);
-#endif
-
 void sdhci_dumpregs(struct sdhci_host *host)
 {
 	SDHCI_DUMP("============ SDHCI REGISTER DUMP ===========\n");
 
-	SDHCI_DUMP("Host flags: 0x%08x\n", host->flags);
 	SDHCI_DUMP("Sys addr:  0x%08x | Version:  0x%08x\n",
 		   sdhci_readl(host, SDHCI_DMA_ADDRESS),
 		   sdhci_readw(host, SDHCI_HOST_VERSION));
@@ -200,22 +110,6 @@ void sdhci_dumpregs(struct sdhci_host *host)
 				   sdhci_readl(host, SDHCI_ADMA_ADDRESS));
 		}
 	}
-
-#ifdef CONFIG_HW_MUTEXES
-	SDHCI_DUMP("==== HWMUTEX AND SDHCI ADDITIONAL STATE ====\n");
-	if (SDHCI_HOST_SUPPORTS_HW_MUTEX(host)) {
-		SDHCI_DUMP("HWMUTEX is locked: %s\n", (hw_mutex_is_locked(HW_MUTEX_EMMC) ? "Yes" : "No"));
-		SDHCI_DUMP("SDHCI host IRQ counter: %d\n", host->irq_enable_count);
-	} else {
-		SDHCI_DUMP("Host doesn't support HWMUTEX\n");
-	}
-#endif
-	/*
-	 * When checking for a claimer, we shouldn't deref the claimer
-	 * pointer, since we don't hold a reference to the task.
-	 */
-	SDHCI_DUMP("Host is %sclaimed by a task\n",
-			host->mmc->claimer ? "" : "not ");
 
 	if (host->ops->dump_vendor_regs)
 		host->ops->dump_vendor_regs(host);
@@ -277,8 +171,7 @@ static void sdhci_set_card_detection(struct sdhci_host *host, bool enable)
 	}
 
 	sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
-	if (!(host->flags & SDHCI_PANIC_SYNC))
-		sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
+	sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
 }
 
 static void sdhci_enable_card_detection(struct sdhci_host *host)
@@ -296,7 +189,7 @@ static void sdhci_runtime_pm_bus_on(struct sdhci_host *host)
 	if (host->bus_on)
 		return;
 	host->bus_on = true;
-	pm_runtime_get_noresume(mmc_dev(host->mmc));
+	pm_runtime_get_noresume(host->mmc->parent);
 }
 
 static void sdhci_runtime_pm_bus_off(struct sdhci_host *host)
@@ -304,7 +197,7 @@ static void sdhci_runtime_pm_bus_off(struct sdhci_host *host)
 	if (!host->bus_on)
 		return;
 	host->bus_on = false;
-	pm_runtime_put_noidle(mmc_dev(host->mmc));
+	pm_runtime_put_noidle(host->mmc->parent);
 }
 
 void sdhci_reset(struct sdhci_host *host, u8 mask)
@@ -375,8 +268,6 @@ static void sdhci_set_default_irqs(struct sdhci_host *host)
 		host->ier |= SDHCI_INT_RETUNE;
 
 	sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
-	if (host->flags & SDHCI_PANIC_SYNC)
-		return;
 	sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
 }
 
@@ -439,16 +330,6 @@ static void sdhci_init(struct sdhci_host *host, int soft)
 	if (host->v4_mode)
 		sdhci_do_enable_v4_mode(host);
 
-	if (host->flags & SDHCI_PANIC_SYNC) {
-		/*
-		 * In this case, avm_sdhci_sync_io_init has tried hard to
-		 * acquire the host lock, and disabled interrupts.
-		 */
-		sdhci_set_default_irqs(host);
-		host->cqe_on = false;
-		return;
-	}
-
 	spin_lock_irqsave(&host->lock, flags);
 	sdhci_set_default_irqs(host);
 	spin_unlock_irqrestore(&host->lock, flags);
@@ -463,11 +344,11 @@ static void sdhci_init(struct sdhci_host *host, int soft)
 	}
 }
 
-static void sdhci_reinit(struct sdhci_host *host, int soft)
+static void sdhci_reinit(struct sdhci_host *host)
 {
 	u32 cd = host->ier & (SDHCI_INT_CARD_REMOVE | SDHCI_INT_CARD_INSERT);
 
-	sdhci_init(host, soft);
+	sdhci_init(host, 0);
 	sdhci_enable_card_detection(host);
 
 	/*
@@ -769,7 +650,7 @@ static int sdhci_pre_dma_transfer(struct sdhci_host *host,
 			}
 		}
 		/* Switch ownership to the DMA */
-		dma_sync_single_for_device(mmc_dev(host->mmc),
+		dma_sync_single_for_device(host->mmc->parent,
 					   host->bounce_addr,
 					   host->bounce_buffer_size,
 					   mmc_get_dma_dir(data));
@@ -1040,7 +921,7 @@ static void sdhci_calc_sw_timeout(struct sdhci_host *host,
 
 	if (data) {
 		blksz = data->blksz;
-		freq = mmc->actual_clock ? : host->clock;
+		freq = host->mmc->actual_clock ? : host->clock;
 		transfer_time = (u64)blksz * NSEC_PER_SEC * (8 / bus_width);
 		do_div(transfer_time, freq);
 		/* multiply by '2' to account for any unknowns */
@@ -1067,21 +948,21 @@ static u8 sdhci_calc_timeout(struct sdhci_host *host, struct mmc_command *cmd,
 
 	/*
 	 * If the host controller provides us with an incorrect timeout
-	 * value, just skip the check and use the maximum. The hardware may take
+	 * value, just skip the check and use 0xE.  The hardware may take
 	 * longer to time out, but that's much better than having a too-short
 	 * timeout value.
 	 */
 	if (host->quirks & SDHCI_QUIRK_BROKEN_TIMEOUT_VAL)
-		return host->max_timeout_count;
+		return 0xE;
 
 	/* Unspecified command, asume max */
 	if (cmd == NULL)
-		return host->max_timeout_count;
+		return 0xE;
 
 	data = cmd->data;
 	/* Unspecified timeout, assume max */
 	if (!data && !cmd->busy_timeout)
-		return host->max_timeout_count;
+		return 0xE;
 
 	/* timeout in us */
 	target_timeout = sdhci_target_timeout(host, cmd, data);
@@ -1101,15 +982,15 @@ static u8 sdhci_calc_timeout(struct sdhci_host *host, struct mmc_command *cmd,
 	while (current_timeout < target_timeout) {
 		count++;
 		current_timeout <<= 1;
-		if (count > host->max_timeout_count)
+		if (count >= 0xF)
 			break;
 	}
 
-	if (count > host->max_timeout_count) {
+	if (count >= 0xF) {
 		if (!(host->quirks2 & SDHCI_QUIRK2_DISABLE_HW_TIMEOUT))
 			DBG("Too large timeout 0x%x requested for CMD%d!\n",
 			    count, cmd->opcode);
-		count = host->max_timeout_count;
+		count = 0xE;
 	} else {
 		*too_big = false;
 	}
@@ -1133,8 +1014,6 @@ static void sdhci_set_transfer_irqs(struct sdhci_host *host)
 		host->ier &= ~SDHCI_INT_AUTO_CMD_ERR;
 
 	sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
-	if (host->flags & SDHCI_PANIC_SYNC)
-		return;
 	sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
 }
 
@@ -1311,7 +1190,7 @@ static int sdhci_external_dma_init(struct sdhci_host *host)
 	int ret = 0;
 	struct mmc_host *mmc = host->mmc;
 
-	host->tx_chan = dma_request_chan(mmc_dev(mmc), "tx");
+	host->tx_chan = dma_request_chan(mmc->parent, "tx");
 	if (IS_ERR(host->tx_chan)) {
 		ret = PTR_ERR(host->tx_chan);
 		if (ret != -EPROBE_DEFER)
@@ -1320,7 +1199,7 @@ static int sdhci_external_dma_init(struct sdhci_host *host)
 		return ret;
 	}
 
-	host->rx_chan = dma_request_chan(mmc_dev(mmc), "rx");
+	host->rx_chan = dma_request_chan(mmc->parent, "rx");
 	if (IS_ERR(host->rx_chan)) {
 		if (host->tx_chan) {
 			dma_release_channel(host->tx_chan);
@@ -1981,25 +1860,6 @@ static u16 sdhci_get_preset_value(struct sdhci_host *host)
 	return preset;
 }
 
-void sdhci_clock_gating(struct sdhci_host *host, bool enable)
-{
-	u16 clk;
-
-	clk = sdhci_readw(host, SDHCI_CLOCK_CONTROL);
-	/* Check if bit 2 already has requested value */
-	if ((clk & SDHCI_CLOCK_CARD_EN) != enable)
-	{
-		if (enable) {
-			clk |= SDHCI_CLOCK_CARD_EN;
-		}
-		else {
-			clk &= ~SDHCI_CLOCK_CARD_EN;
-		}
-		dev_dbg(mmc_dev(host->mmc), "Clock gating clk=0x%x, enable=%d\n", clk, enable);
-		sdhci_writew(host, clk, SDHCI_CLOCK_CONTROL);
-	}
-}
-
 u16 sdhci_calc_clk(struct sdhci_host *host, unsigned int clock,
 		   unsigned int *actual_clock)
 {
@@ -2165,8 +2025,7 @@ static void sdhci_set_power_reg(struct sdhci_host *host, unsigned char mode,
 {
 	struct mmc_host *mmc = host->mmc;
 
-	if (!(host->flags & SDHCI_PANIC_SYNC))
-		mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, vdd);
+	mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, vdd);
 
 	if (mode != MMC_POWER_OFF)
 		sdhci_writeb(host, SDHCI_POWER_ON, SDHCI_POWER_CONTROL);
@@ -2445,8 +2304,7 @@ void sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 
 	if (host->flags & SDHCI_DEVICE_DEAD) {
 		if (!IS_ERR(mmc->supply.vmmc) &&
-		    ios->power_mode == MMC_POWER_OFF &&
-		    !(host->flags & SDHCI_PANIC_SYNC))
+		    ios->power_mode == MMC_POWER_OFF)
 			mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, 0);
 		return;
 	}
@@ -2457,7 +2315,7 @@ void sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	 */
 	if (ios->power_mode == MMC_POWER_OFF) {
 		sdhci_writel(host, 0, SDHCI_SIGNAL_ENABLE);
-		sdhci_reinit(host, 0);
+		sdhci_reinit(host);
 	}
 
 	if (host->version >= SDHCI_SPEC_300 &&
@@ -2473,14 +2331,14 @@ void sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 
 		if (host->quirks & SDHCI_QUIRK_DATA_TIMEOUT_USES_SDCLK &&
 		    host->clock) {
-			host->timeout_clk = mmc->actual_clock ?
-						mmc->actual_clock / 1000 :
+			host->timeout_clk = host->mmc->actual_clock ?
+						host->mmc->actual_clock / 1000 :
 						host->clock / 1000;
-			mmc->max_busy_timeout =
+			host->mmc->max_busy_timeout =
 				host->ops->get_max_timeout_count ?
 				host->ops->get_max_timeout_count(host) :
 				1 << 27;
-			mmc->max_busy_timeout /= host->timeout_clk;
+			host->mmc->max_busy_timeout /= host->timeout_clk;
 		}
 	}
 
@@ -2601,41 +2459,16 @@ void sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 }
 EXPORT_SYMBOL_GPL(sdhci_set_ios);
 
-int sdhci_is_card_stable(struct sdhci_host *host)
-{
-	return !!(sdhci_readl(host, SDHCI_PRESENT_STATE) & SDHCI_CARD_IS_STABLE);
-}
-
-void sdhci_wait_for_card_stable(struct sdhci_host *host)
-{
-    int cnt = 0;
-
-    while(!sdhci_is_card_stable(host) && cnt < 12)
-    {
-        mdelay(100);
-        cnt++;
-    }
-
-    if(!sdhci_is_card_stable(host))
-    {
-        pr_err("%s: Card Present signal not stable\n", mmc_hostname(host->mmc));
-    }
-}
-
 static int sdhci_get_cd(struct mmc_host *mmc)
 {
 	struct sdhci_host *host = mmc_priv(mmc);
-	int gpio_cd;
-
-	sdhci_wait_for_card_stable(host);
-
-	gpio_cd = mmc_gpio_get_cd(mmc);
+	int gpio_cd = mmc_gpio_get_cd(mmc);
 
 	if (host->flags & SDHCI_DEVICE_DEAD)
 		return 0;
 
 	/* If nonremovable, assume that the card is always present. */
-	if (!mmc_card_is_removable(mmc))
+	if (!mmc_card_is_removable(host->mmc))
 		return 1;
 
 	/*
@@ -2718,8 +2551,7 @@ static void sdhci_enable_sdio_irq_nolock(struct sdhci_host *host, int enable)
 			host->ier &= ~SDHCI_INT_CARD_INT;
 
 		sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
-		if (!(host->flags & SDHCI_PANIC_SYNC))
-			sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
+		sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
 	}
 }
 
@@ -2729,14 +2561,14 @@ void sdhci_enable_sdio_irq(struct mmc_host *mmc, int enable)
 	unsigned long flags;
 
 	if (enable)
-		pm_runtime_get_noresume(mmc_dev(mmc));
+		pm_runtime_get_noresume(host->mmc->parent);
 
 	spin_lock_irqsave(&host->lock, flags);
 	sdhci_enable_sdio_irq_nolock(host, enable);
 	spin_unlock_irqrestore(&host->lock, flags);
 
 	if (!enable)
-		pm_runtime_put_noidle(mmc_dev(mmc));
+		pm_runtime_put_noidle(host->mmc->parent);
 }
 EXPORT_SYMBOL_GPL(sdhci_enable_sdio_irq);
 
@@ -2920,7 +2752,7 @@ void sdhci_abort_tuning(struct sdhci_host *host, u32 opcode)
 
 	sdhci_end_tuning(host);
 
-	mmc_send_abort_tuning(host->mmc, opcode);
+	mmc_abort_tuning(host->mmc, opcode);
 }
 EXPORT_SYMBOL_GPL(sdhci_abort_tuning);
 
@@ -3077,7 +2909,7 @@ int sdhci_execute_tuning(struct mmc_host *mmc, u32 opcode)
 		goto out;
 	}
 
-	mmc->retune_period = tuning_count;
+	host->mmc->retune_period = tuning_count;
 
 	if (host->tuning_delay < 0)
 		host->tuning_delay = opcode == MMC_SEND_TUNING_BLOCK;
@@ -3126,10 +2958,11 @@ static void sdhci_enable_preset_value(struct sdhci_host *host, bool enable)
 static void sdhci_post_req(struct mmc_host *mmc, struct mmc_request *mrq,
 				int err)
 {
+	struct sdhci_host *host = mmc_priv(mmc);
 	struct mmc_data *data = mrq->data;
 
 	if (data->host_cookie != COOKIE_UNMAPPED)
-		dma_unmap_sg(mmc_dev(mmc), data->sg, data->sg_len,
+		dma_unmap_sg(mmc_dev(host->mmc), data->sg, data->sg_len,
 			     mmc_get_dma_dir(data));
 
 	data->host_cookie = COOKIE_UNMAPPED;
@@ -3180,9 +3013,9 @@ static void sdhci_card_event(struct mmc_host *mmc)
 	/* Check sdhci_has_requests() first in case we are runtime suspended */
 	if (sdhci_has_requests(host) && !present) {
 		pr_err("%s: Card removed during transfer!\n",
-			mmc_hostname(mmc));
+			mmc_hostname(host->mmc));
 		pr_err("%s: Resetting controller.\n",
-			mmc_hostname(mmc));
+			mmc_hostname(host->mmc));
 
 		sdhci_do_reset(host, SDHCI_RESET_CMD);
 		sdhci_do_reset(host, SDHCI_RESET_DATA);
@@ -3208,10 +3041,6 @@ static const struct mmc_host_ops sdhci_ops = {
 	.execute_tuning			= sdhci_execute_tuning,
 	.card_event			= sdhci_card_event,
 	.card_busy	= sdhci_card_busy,
-#ifdef CONFIG_TFFS_PANIC_LOG
-	.avm_sync_io_init	= avm_sdhci_sync_io_init,
-	.avm_sync_io_rw_blocks	= avm_sdhci_sync_io_blocks,
-#endif
 };
 
 /*****************************************************************************\
@@ -3307,7 +3136,7 @@ static bool sdhci_request_done(struct sdhci_host *host)
 						length = host->bounce_buffer_size;
 					}
 					dma_sync_single_for_cpu(
-						mmc_dev(host->mmc),
+						host->mmc->parent,
 						host->bounce_addr,
 						host->bounce_buffer_size,
 						DMA_FROM_DEVICE);
@@ -3318,7 +3147,7 @@ static bool sdhci_request_done(struct sdhci_host *host)
 				} else {
 					/* No copying, just switch ownership */
 					dma_sync_single_for_cpu(
-						mmc_dev(host->mmc),
+						host->mmc->parent,
 						host->bounce_addr,
 						host->bounce_buffer_size,
 						mmc_get_dma_dir(data));
@@ -3350,7 +3179,7 @@ static void sdhci_complete_work(struct work_struct *work)
 	struct sdhci_host *host = container_of(work, struct sdhci_host,
 					       complete_work);
 
-	while (!(host->flags & SDHCI_PANIC_SYNC) && !sdhci_request_done(host))
+	while (!sdhci_request_done(host))
 		;
 }
 
@@ -3362,11 +3191,6 @@ static void sdhci_timeout_timer(struct timer_list *t)
 	host = from_timer(host, t, timer);
 
 	spin_lock_irqsave(&host->lock, flags);
-
-	if (host->flags & SDHCI_PANIC_SYNC) {
-		spin_unlock_irqrestore(&host->lock, flags);
-		return;
-	}
 
 	if (host->cmd && !sdhci_data_line_cmd(host->cmd)) {
 		pr_err("%s: Timeout waiting for hardware cmd interrupt.\n",
@@ -3523,14 +3347,8 @@ static void sdhci_data_irq(struct sdhci_host *host, u32 intmask)
 {
 	u32 command;
 
-	/*
-	 * CMD19 generates _only_ Buffer Read Ready interrupt if
-	 * use sdhci_send_tuning.
-	 * Need to exclude this case: PIO mode and use mmc_send_tuning,
-	 * If not, sdhci_transfer_pio will never be called, make the
-	 * SDHCI_INT_DATA_AVAIL always there, stuck in irq storm.
-	 */
-	if (intmask & SDHCI_INT_DATA_AVAIL && !host->data) {
+	/* CMD19 generates _only_ Buffer Read Ready interrupt */
+	if (intmask & SDHCI_INT_DATA_AVAIL) {
 		command = SDHCI_GET_CMD(sdhci_readw(host, SDHCI_COMMAND));
 		if (command == MMC_SEND_TUNING_BLOCK ||
 		    command == MMC_SEND_TUNING_BLOCK_HS200) {
@@ -3659,32 +3477,6 @@ static inline bool sdhci_defer_done(struct sdhci_host *host,
 		data->host_cookie == COOKIE_MAPPED);
 }
 
-#ifdef CONFIG_AVM_MMC_SDHCI_ERRORSTATS
-static void sdhci_update_error_statistics(struct sdhci_host *host, u32 intmask)
-{
-	struct mmc_host *mmc = host->mmc;
-	unsigned long err;
-	unsigned int n;
-
-	/* Ignore global error bit SDHCI_INT_ERROR and all non-error, lower
-	 * bits; SDHCI_INT_ERROR bit signals only that more interesting error
-	 * bits are set in the high word.
-	 */
-	err = intmask >> 16;
-	if (!err)
-		return;
-
-	pr_debug_ratelimited("%s: sdhci error, int status = 0x%08x\n",
-			mmc_hostname(mmc), intmask);
-	BUILD_BUG_ON(ARRAY_SIZE(host->errcnt) != 16);
-	for_each_set_bit(n, &err, 16)
-		atomic_inc(&host->errcnt[n]);
-}
-#else
-static void sdhci_update_error_statistics(struct sdhci_host *host, u32 intmask)
-{ }
-#endif
-
 static irqreturn_t sdhci_irq(int irq, void *dev_id)
 {
 	struct mmc_request *mrqs_done[SDHCI_MAX_MRQS] = {0};
@@ -3694,32 +3486,11 @@ static irqreturn_t sdhci_irq(int irq, void *dev_id)
 	int max_loops = 16;
 	int i;
 
-#ifdef CONFIG_HW_MUTEXES
-	/* eMMC card interrupt can be classified as:
-	 * 1: Insert/Remove interrupt
-	 * 2: Data/Command interrupt
-	 * 3: Unexpected error interrupt
-	 * It is assumed that interrupts happen only when a task owns the 
-	 * HW Mutex
-	 */
-	
-    if (MMC_HOST_SUPPORTS_HW_MUTEX(host->mmc)) {
-	  if (!EMMC_HW_MUTEX_IS_LOCKED()) {
-	      return IRQ_NONE;
-	  }
-	}
-#endif
-
 	spin_lock(&host->lock);
 
 	if (host->runtime_suspended) {
 		spin_unlock(&host->lock);
 		return IRQ_NONE;
-	}
-
-	if (host->flags & SDHCI_PANIC_SYNC) {
-		result = IRQ_HANDLED;
-		goto out;
 	}
 
 	intmask = sdhci_readl(host, SDHCI_INT_STATUS);
@@ -3730,8 +3501,6 @@ static irqreturn_t sdhci_irq(int irq, void *dev_id)
 
 	do {
 		DBG("IRQ status 0x%08x\n", intmask);
-
-		sdhci_update_error_statistics(host, intmask);
 
 		if (host->ops->irq) {
 			intmask = host->ops->irq(host, intmask);
@@ -3980,7 +3749,7 @@ int sdhci_resume_host(struct sdhci_host *host)
 			host->ops->enable_dma(host);
 	}
 
-	if ((mmc->pm_flags & MMC_PM_KEEP_POWER) &&
+	if ((host->mmc->pm_flags & MMC_PM_KEEP_POWER) &&
 	    (host->quirks2 & SDHCI_QUIRK2_HOST_OFF_CARD_ON)) {
 		/* Card keeps power but host controller does not */
 		sdhci_init(host, 0);
@@ -3990,7 +3759,7 @@ int sdhci_resume_host(struct sdhci_host *host)
 		mmc->ops->start_signal_voltage_switch(mmc, &mmc->ios);
 		mmc->ops->set_ios(mmc, &mmc->ios);
 	} else {
-		sdhci_init(host, (mmc->pm_flags & MMC_PM_KEEP_POWER));
+		sdhci_init(host, (host->mmc->pm_flags & MMC_PM_KEEP_POWER));
 	}
 
 	if (host->irq_wake_enabled) {
@@ -3998,7 +3767,7 @@ int sdhci_resume_host(struct sdhci_host *host)
 	} else {
 		ret = request_threaded_irq(host->irq, sdhci_irq,
 					   sdhci_thread_irq, IRQF_SHARED,
-					   mmc_hostname(mmc), host);
+					   mmc_hostname(host->mmc), host);
 		if (ret)
 			return ret;
 	}
@@ -4016,27 +3785,13 @@ int sdhci_runtime_suspend_host(struct sdhci_host *host)
 
 	mmc_retune_timer_stop(host->mmc);
 
-    if (MMC_HOST_SUPPORTS_HW_MUTEX(host->mmc))
-    {
-        /*
-         * This host controller is shared with another processor. Instead of
-         * masking interrupts at the host controller level, do it at the OS
-         * level. Danger: this irq must not be shared, or it will obviously
-         * affect other devices sharing the irq.
-         */
-        disable_irq(host->irq);
-    }
-    else
-    {
-		spin_lock_irqsave(&host->lock, flags);
-		host->ier &= SDHCI_INT_CARD_INT;
-		sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
-		if (!(host->flags & SDHCI_PANIC_SYNC))
-			sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
-		spin_unlock_irqrestore(&host->lock, flags);
+	spin_lock_irqsave(&host->lock, flags);
+	host->ier &= SDHCI_INT_CARD_INT;
+	sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
+	sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
+	spin_unlock_irqrestore(&host->lock, flags);
 
-		synchronize_hardirq(host->irq);
-    }
+	synchronize_hardirq(host->irq);
 
 	spin_lock_irqsave(&host->lock, flags);
 	host->runtime_suspended = true;
@@ -4051,15 +3806,6 @@ int sdhci_runtime_resume_host(struct sdhci_host *host, int soft_reset)
 	struct mmc_host *mmc = host->mmc;
 	unsigned long flags;
 	int host_flags = host->flags;
-
-    if (MMC_HOST_SUPPORTS_HW_MUTEX(host->mmc))
-    {
-        /*
-         * Unmask the interrupt at the OS level. Corresponds to disable_irq()
-         * call in sdhci_runtime_suspend_host().
-         */
-        enable_irq(host->irq);
-    }
 
 	if (host_flags & (SDHCI_USE_SDMA | SDHCI_USE_ADMA)) {
 		if (host->ops->enable_dma)
@@ -4267,14 +4013,6 @@ struct sdhci_host *sdhci_alloc_host(struct device *dev,
 	host->adma_table_cnt = SDHCI_MAX_SEGS * 2 + 1;
 	host->max_adma = 65536;
 
-	host->max_timeout_count = 0xE;
-
-#ifdef CONFIG_HW_MUTEXES
-	host->irq_enable_count = 0;
-#endif
-
-	sdhci_zero_error_statistics(host);
-
 	return host;
 }
 
@@ -4333,10 +4071,10 @@ void __sdhci_read_caps(struct sdhci_host *host, const u16 *ver,
 	if (host->v4_mode)
 		sdhci_do_enable_v4_mode(host);
 
-	device_property_read_u64(mmc_dev(host->mmc),
-				 "sdhci-caps-mask", &dt_caps_mask);
-	device_property_read_u64(mmc_dev(host->mmc),
-				 "sdhci-caps", &dt_caps);
+	device_property_read_u64_array(mmc_dev(host->mmc),
+				       "sdhci-caps-mask", &dt_caps_mask, 1);
+	device_property_read_u64_array(mmc_dev(host->mmc),
+				       "sdhci-caps", &dt_caps, 1);
 
 	v = ver ? *ver : sdhci_readw(host, SDHCI_HOST_VERSION);
 	host->version = (v & SDHCI_SPEC_VER_MASK) >> SDHCI_SPEC_VER_SHIFT;
@@ -4392,7 +4130,7 @@ static void sdhci_allocate_bounce_buffer(struct sdhci_host *host)
 	 * speedups by the help of a bounce buffer to group scattered
 	 * reads/writes together.
 	 */
-	host->bounce_buffer = devm_kmalloc(mmc_dev(mmc),
+	host->bounce_buffer = devm_kmalloc(mmc->parent,
 					   bounce_size,
 					   GFP_KERNEL);
 	if (!host->bounce_buffer) {
@@ -4406,18 +4144,14 @@ static void sdhci_allocate_bounce_buffer(struct sdhci_host *host)
 		return;
 	}
 
-	host->bounce_addr = dma_map_single(mmc_dev(mmc),
+	host->bounce_addr = dma_map_single(mmc->parent,
 					   host->bounce_buffer,
 					   bounce_size,
 					   DMA_BIDIRECTIONAL);
-	ret = dma_mapping_error(mmc_dev(mmc), host->bounce_addr);
-	if (ret) {
-		devm_kfree(mmc_dev(mmc), host->bounce_buffer);
-		host->bounce_buffer = NULL;
+	ret = dma_mapping_error(mmc->parent, host->bounce_addr);
+	if (ret)
 		/* Again fall back to max_segs == 1 */
 		return;
-	}
-
 	host->bounce_buffer_size = bounce_size;
 
 	/* Lie about this since we're bouncing */
@@ -4729,7 +4463,7 @@ int sdhci_setup_host(struct sdhci_host *host)
 
 	if ((host->quirks & SDHCI_QUIRK_BROKEN_CARD_DETECTION) &&
 	    mmc_card_is_removable(mmc) &&
-	    mmc_gpio_get_cd(mmc) < 0)
+	    mmc_gpio_get_cd(host->mmc) < 0)
 		mmc->caps |= MMC_CAP_NEEDS_POLL;
 
 	if (!IS_ERR(mmc->supply.vqmmc)) {
@@ -4932,8 +4666,12 @@ int sdhci_setup_host(struct sdhci_host *host)
 		mmc->max_segs = SDHCI_MAX_SEGS;
 	} else if (host->flags & SDHCI_USE_SDMA) {
 		mmc->max_segs = 1;
-		mmc->max_req_size = min_t(size_t, mmc->max_req_size,
-					  dma_max_mapping_size(mmc_dev(mmc)));
+		if (swiotlb_max_segment()) {
+			unsigned int max_req_size = (1 << IO_TLB_SHIFT) *
+						IO_TLB_SEGSIZE;
+			mmc->max_req_size = min(mmc->max_req_size,
+						max_req_size);
+		}
 	} else { /* PIO */
 		mmc->max_segs = SDHCI_MAX_SEGS;
 	}
@@ -5062,9 +4800,6 @@ int __sdhci_add_host(struct sdhci_host *host)
 	if (ret)
 		goto unled;
 
-	sdhci_zero_error_statistics(host);
-	sdhci_add_debugfs(host);
-
 	pr_info("%s: SDHCI controller on %s [%s] using %s\n",
 		mmc_hostname(mmc), host->hw_name, dev_name(mmc_dev(mmc)),
 		host->use_external_dma ? "External DMA" :
@@ -5171,352 +4906,6 @@ void sdhci_free_host(struct sdhci_host *host)
 }
 
 EXPORT_SYMBOL_GPL(sdhci_free_host);
-
-
-/*****************************************************************************\
- *                                                                           *
- * Synchronous read/write functions for AVM                                  *
- *                                                                           *
-\*****************************************************************************/
-
-#ifdef CONFIG_TFFS_PANIC_LOG
-static int sdhci_poll_reg32_for_mask(struct sdhci_host *host, int reg, u32 mask,
-		bool negate, u32 *value)
-{
-	/* Be generous: Wait max 50 ms. */
-	int timeout = 50;
-	int ret = 0;
-	u32 val;
-
-	for (;;) {
-		val = sdhci_readl(host, reg);
-		if (!(val & mask) != !negate)
-			break;
-		if (timeout-- == 0) {
-			ret = -ETIMEDOUT;
-			break;
-		}
-		mdelay(1);
-	}
-
-	if (value)
-		*value = val;
-
-	if (ret) {
-		pr_err("%s: Error polling reg 0x%02x (0x%08x) for %smask 0x%08x: %d\n",
-				mmc_hostname(host->mmc), reg, val, negate ? "!" : "",
-				mask, ret);
-		sdhci_dumpregs(host);
-	}
-
-	return ret;
-}
-
-
-#define avm_force_spin_lock_irqsave(lock, flags, waitms) ({ \
-	unsigned w = (waitms); \
-	bool locked; \
-	for (;;) { \
-		locked = spin_trylock_irqsave(lock, flags); \
-		if (locked || --w == 0) \
-			break; \
-		mdelay(1); \
-	} \
-	if (!locked) { \
-		pr_warn("%s: mmc host is locked, busting lock\n", __func__); \
-		preempt_disable(); \
-		local_irq_save(flags); \
-		mmiowb_spin_lock(); \
-	} \
-	locked; \
-})
-#define avm_force_spin_unlock_irqrestore(lock, flags, locked) do { \
-	if (locked) { \
-		spin_unlock_irqrestore(lock, flags); \
-	} else { \
-		mmiowb_spin_unlock(); \
-		local_irq_restore(flags); \
-		preempt_enable(); \
-	} \
-} while (0)
-
-static int avm_sdhci_sync_io_init(struct mmc_host *mmc)
-{
-	struct sdhci_host *host = mmc_priv(mmc);
-	unsigned long flags;
-	bool havelock;
-
-	if (!host)
-		return -ENODEV;
-
-	pr_debug("%s: Initializing synchronous I/O for panic log\n",
-			mmc_hostname(mmc));
-
-	hw_mutex_jam_lock(HW_MUTEX_EMMC);
-
-	disable_irq_nosync(host->irq);
-	havelock = avm_force_spin_lock_irqsave(&host->lock, flags, 200);
-
-	sdhci_dumpregs(host);
-
-	host->flags |= SDHCI_PANIC_SYNC;
-
-	/*
-	 * Clean up complicated stuff we cannot use in this context anyways:
-	 * We use neither DMA, IRQs nor timers.
-	 */
-
-	host->flags &= ~(SDHCI_USE_SDMA | SDHCI_USE_ADMA | SDHCI_REQ_USE_DMA |
-			 SDHCI_DEVICE_DEAD);
-	if (host->version >= SDHCI_SPEC_300)
-		host->flags |= SDHCI_AUTO_CMD23;
-
-	sdhci_reinit(host, 1);
-
-	/*
-	 * There is no safe way to disable the mmc tuning timer.
-	 * We just ignore it and hope the best.
-	 */
-
-	sdhci_enable_sdio_irq_nolock(host, false);
-	del_timer(&host->timer);
-
-	avm_force_spin_unlock_irqrestore(&host->lock, flags, havelock);
-
-	return 0;
-}
-
-/* Debug */
-#define sdhci_poll_reg32_for_mask(...) ({ \
-	int __ret = sdhci_poll_reg32_for_mask(__VA_ARGS__); \
-	if (__ret) \
-		pr_err("%s:%d: sdhci_poll_reg32_for_mask() -> %d\n", \
-				__func__, __LINE__, __ret); \
-	__ret; \
-})
-
-static bool sdhci_card_cmd23(struct mmc_card *card)
-{
-	return (card->host->caps & MMC_CAP_CMD23) &&
-		(mmc_card_mmc(card) ||
-		(mmc_card_sd(card) && (card->scr.cmds & SD_SCR_CMD23_SUPPORT)));
-}
-
-static int avm_sdhci_sync_io_blocks(struct mmc_host *mmc, sector_t blk,
-		size_t len, u8 *bufto, const u8 *buffrom)
-{
-	u16 xfermode, opcode, bufready, bufreadynow;
-	struct sdhci_host *host = mmc_priv(mmc);
-	struct mmc_card *card = mmc->card;
-	struct mmc_command cmd = {0};
-	struct mmc_data data = {0};
-	const size_t blksz = 512;
-	unsigned long flags;
-	unsigned blkcnt;
-	unsigned timeout;
-	size_t xferred;
-	u32 cardstatus;
-	bool havelock;
-	u32 intmask;
-	u8 hostctrl;
-	int ret;
-	int i;
-
-	/* Partial block reads are emulated, writes are not */
-	if (!host || (buffrom && (len % blksz)) || !bufto == !buffrom) {
-		WARN_ON(1);
-		return !host ? -ENODEV : -EINVAL;
-	}
-	if (!len)
-		return 0;
-
-	blkcnt = DIV_ROUND_UP(len, blksz);
-
-	pr_debug("%s: Sync %s, %zu bytes at block %llu\n",
-			mmc_hostname(host->mmc),
-			bufto ? "read" : "write",
-			len, (unsigned long long)blk);
-
-	havelock = avm_force_spin_lock_irqsave(&host->lock, flags, 100);
-
-	ret = sdhci_poll_reg32_for_mask(host, SDHCI_PRESENT_STATE,
-			SDHCI_STATE_BUSY_MASK, true, NULL);
-	if (ret)
-		goto out;
-
-	/* Disable DMA selection */
-	if (host->version >= SDHCI_SPEC_200) {
-		hostctrl = sdhci_readb(host, SDHCI_HOST_CONTROL);
-		hostctrl &= ~SDHCI_CTRL_DMA_MASK;
-		sdhci_writeb(host, hostctrl, SDHCI_HOST_CONTROL);
-	}
-
-	sdhci_clock_gating(host, true);
-	sdhci_set_transfer_irqs(host);
-
-	xfermode = SDHCI_TRNS_BLK_CNT_EN | SDHCI_TRNS_MULTI;
-	if ((host->flags & SDHCI_AUTO_CMD23) && sdhci_card_cmd23(card)) {
-		pr_debug("%s: Enabling Auto-CMD23 for transfer\n",
-				mmc_hostname(host->mmc));
-		xfermode |= SDHCI_TRNS_AUTO_CMD23;
-	} else {
-		xfermode |= SDHCI_TRNS_AUTO_CMD12;
-	}
-
-	if (bufto) {
-		/* Reading from device */
-		xfermode |= SDHCI_TRNS_READ;
-		opcode = MMC_READ_MULTIPLE_BLOCK;
-		bufreadynow = SDHCI_INT_DATA_AVAIL;
-		bufready = SDHCI_DATA_AVAILABLE;
-	} else {
-		/* Writing to device */
-		opcode = MMC_WRITE_MULTIPLE_BLOCK;
-		bufreadynow = SDHCI_INT_SPACE_AVAIL;
-		bufready = SDHCI_SPACE_AVAILABLE;
-	}
-
-	/*
-	 * Setup the minimum data so that we can leverage the existing
-	 * functions to calculate the timeout
-	 */
-	data.flags = bufto ? MMC_DATA_WRITE : MMC_DATA_READ;
-	mmc_set_data_timeout(&data, card);
-
-	timeout = data.timeout_ns / 1000;
-	if (host->clock)
-		timeout += data.timeout_clks / host->clock;
-	pr_debug("%s: mmc card timeout: %ums\n", mmc_hostname(host->mmc),
-			timeout / 1000);
-
-	/* Translate timeout and write to timeout control register */
-	cmd.data = &data;
-	cmd.opcode = opcode;
-	__sdhci_set_timeout(host, &cmd);
-
-	sdhci_writew(host, SDHCI_MAKE_BLKSZ(SDHCI_DEFAULT_BOUNDARY_ARG,
-		blksz), SDHCI_BLOCK_SIZE);
-	sdhci_writew(host, len / blksz, SDHCI_BLOCK_COUNT);
-
-	sdhci_writel(host, mmc_card_is_blockaddr(card) ? blk : blk << 9,
-			SDHCI_ARGUMENT);
-
-	if (xfermode & SDHCI_TRNS_AUTO_CMD23)
-		sdhci_writel(host, blkcnt, SDHCI_ARGUMENT2);
-	sdhci_writew(host, xfermode, SDHCI_TRANSFER_MODE);
-	sdhci_writew(host,
-			SDHCI_MAKE_CMD(opcode,
-				(SDHCI_CMD_RESP_SHORT | SDHCI_CMD_CRC |
-				SDHCI_CMD_INDEX | SDHCI_CMD_DATA)),
-			SDHCI_COMMAND);
-
-	ret = sdhci_poll_reg32_for_mask(host, SDHCI_INT_STATUS,
-			SDHCI_INT_CMD_MASK, false, &intmask);
-	if (intmask & SDHCI_INT_ERROR_MASK) {
-		pr_err("Error issuing command to %s, status = 0x%08x\n",
-				mmc_hostname(host->mmc), intmask);
-		ret = -EIO;
-		goto out;
-	}
-	if (ret)
-		goto out;
-	sdhci_writel(host, intmask & SDHCI_INT_CMD_MASK,
-			SDHCI_INT_STATUS);
-
-	cardstatus = sdhci_readl(host, SDHCI_RESPONSE);
-	if (R1_STATUS(cardstatus)) {
-		pr_err("Error response to command sent to %s, card status 0x%08x\n",
-				mmc_hostname(host->mmc), cardstatus);
-		ret = -EIO;
-		goto out;
-	}
-
-	sdhci_writel(host, SDHCI_INT_DATA_MASK, SDHCI_INT_STATUS);
-
-	for (xferred = 0; xferred < len;) {
-		if (!(sdhci_readl(host, SDHCI_PRESENT_STATE) & bufready)) {
-			ret = sdhci_poll_reg32_for_mask(host, SDHCI_INT_STATUS,
-					SDHCI_INT_DATA_MASK, false, &intmask);
-			if ((intmask & SDHCI_INT_ERROR_MASK) ||
-					!(intmask & bufreadynow)) {
-				pr_err("%s: %s error, intstatus = 0x%08x\n",
-						mmc_hostname(host->mmc),
-						bufto ? "read" : "write",
-						intmask);
-				ret = -EIO;
-				goto out;
-			}
-			if (ret)
-				goto out;
-			sdhci_writel(host, intmask & SDHCI_INT_DATA_MASK,
-					SDHCI_INT_STATUS);
-		}
-
-		if (host->quirks & SDHCI_QUIRK_PIO_NEEDS_DELAY)
-			udelay(100);
-
-		/* Read/write one block */
-		for (i = blksz/4; i; --i) {
-			u32 scratch;
-			int j;
-
-			if (bufto) {
-				scratch = sdhci_readl(host, SDHCI_BUFFER);
-
-				/* Discard excess bytes on partial block read */
-				if (xferred == len)
-					continue;
-
-				for (j = 0; j < 4; ++j) {
-					*bufto++ = scratch & 0xff;
-					scratch >>= 8;
-					if (++xferred == len)
-						break;
-				}
-			} else {
-				scratch = 0;
-				for (j = 0; j < 4; ++j)
-					scratch |= (u32)(*buffrom++) << j*8;
-				sdhci_writel(host, scratch, SDHCI_BUFFER);
-				xferred += 4;
-			}
-		}
-	}
-
-	ret = sdhci_poll_reg32_for_mask(host, SDHCI_INT_STATUS,
-			SDHCI_INT_DATA_END | SDHCI_INT_ERROR_MASK, false, &intmask);
-	if (ret)
-		goto out;
-	if (intmask & SDHCI_INT_ERROR_MASK) {
-		pr_err("%s: %s error, intstatus = 0x%08x\n",
-				mmc_hostname(host->mmc),
-				bufto ? "read" : "write",
-				intmask);
-		ret = -EIO;
-		goto out;
-	}
-	sdhci_writel(host, intmask & SDHCI_INT_DATA_MASK, SDHCI_INT_STATUS);
-
-	ret = 0;
-out:
-	cardstatus = sdhci_readl(host, SDHCI_RESPONSE);
-	if (R1_STATUS(cardstatus)) {
-		pr_err("%s: Got error response, card status 0x%08x\n",
-				mmc_hostname(host->mmc), cardstatus);
-		if (!ret)
-			ret = -EIO;
-	}
-
-	if (host->quirks & SDHCI_QUIRK_RESET_AFTER_REQUEST) {
-		sdhci_reset(host, SDHCI_RESET_CMD);
-		sdhci_reset(host, SDHCI_RESET_DATA);
-	}
-
-	avm_force_spin_unlock_irqrestore(&host->lock, flags, havelock);
-
-	return ret;
-}
-#endif
 
 /*****************************************************************************\
  *                                                                           *

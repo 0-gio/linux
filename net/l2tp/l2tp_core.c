@@ -13,10 +13,6 @@
  *		Arnaldo Carvalho de Melo <acme@xconectiva.com.br>
  *		David S. Miller (davem@redhat.com)
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: [10/03/2016].
- * Changed/modified portions - Copyright © [2016], Intel Corporation.
- */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -69,10 +65,6 @@
 
 #define CREATE_TRACE_POINTS
 #include "trace.h"
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 
 #define L2TP_DRV_VERSION	"V2.0"
 
@@ -399,10 +391,6 @@ int l2tp_session_register(struct l2tp_session *session,
 	write_unlock_bh(&tunnel->hlist_lock);
 
 	trace_register_session(session);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	if ((tunnel->version == L2TP_HDR_VER_3) && (!session->send_seq))
-		ti_hil_pp_event (TI_L2TP_ENTRY_CREATED, (void *)session);
-#endif// CONFIG_TI_PACKET_PROCESSOR
 
 	return 0;
 
@@ -740,10 +728,8 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 		}
 	}
 
-	/* Session data offset is handled differently for L2TPv2 and
-	 * L2TPv3. For L2TPv2, there is an optional 16-bit value in
-	 * the header. For L2TPv3, the offset is negotiated using AVPs
-	 * in the session setup control protocol.
+	/* Session data offset is defined only for L2TPv2 and is
+	 * indicated by an optional 16-bit value in the header.
 	 */
 	if (tunnel->version == L2TP_HDR_VER_2) {
 		/* If offset bit set, skip it. */
@@ -751,8 +737,7 @@ void l2tp_recv_common(struct l2tp_session *session, struct sk_buff *skb,
 			offset = ntohs(*(__be16 *)ptr);
 			ptr += 2 + offset;
 		}
-	} else
-		ptr += session->offset;
+	}
 
 	offset = ptr - optr;
 	if (!pskb_may_pull(skb, offset))
@@ -820,7 +805,7 @@ static int l2tp_udp_recv_core(struct l2tp_tunnel *tunnel, struct sk_buff *skb)
 	u16 version;
 	int length;
 
-	/* UDP has verified checksum */
+	/* UDP has verifed checksum */
 
 	/* UDP always verifies the packet length. */
 	__skb_pull(skb, sizeof(struct udphdr));
@@ -1008,8 +993,6 @@ static int l2tp_build_l2tpv3_header(struct l2tp_session *session, void *buf)
 		*((__be32 *)bufp) = htonl(l2h);
 		bufp += 4;
 	}
-	if (session->offset)
-		bufp += session->offset;
 
 	return bufp - optr;
 }
@@ -1061,7 +1044,7 @@ static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb, uns
 	/* Reset skb netfilter state */
 	memset(&(IPCB(skb)->opt), 0, sizeof(IPCB(skb)->opt));
 	IPCB(skb)->flags &= ~(IPSKB_XFRM_TUNNEL_SIZE | IPSKB_XFRM_TRANSFORMED | IPSKB_REROUTED);
-	nf_reset_no_generic_ct(skb);
+	nf_reset_ct(skb);
 
 	/* L2TP uses its own lockdep subclass to avoid lockdep splats caused by
 	 * nested socket calls on the same lockdep socket class. This can
@@ -1586,11 +1569,6 @@ void l2tp_session_delete(struct l2tp_session *session)
 		return;
 
 	trace_delete_session(session);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	/* For L2TPv3 - Generate the HIL Event indicating that the L2TPv3 session has been deleted. */
-	if (session->tunnel->version == L2TP_HDR_VER_3)
-		ti_hil_pp_event (TI_L2TP_ENTRY_DELETED, (void *)session);
-#endif// CONFIG_TI_PACKET_PROCESSOR
 	l2tp_session_unhash(session);
 	l2tp_session_queue_purge(session);
 	if (session->session_close)
@@ -1610,7 +1588,7 @@ void l2tp_session_set_header_len(struct l2tp_session *session, int version)
 		if (session->send_seq)
 			session->hdr_len += 4;
 	} else {
-		session->hdr_len = 4 + session->cookie_len + session->offset;
+		session->hdr_len = 4 + session->cookie_len;
 		session->hdr_len += l2tp_get_l2specific_len(session);
 		if (session->tunnel->encap == L2TP_ENCAPTYPE_UDP)
 			session->hdr_len += 4;
@@ -1655,7 +1633,6 @@ struct l2tp_session *l2tp_session_create(int priv_size, struct l2tp_tunnel *tunn
 			session->recv_seq = cfg->recv_seq;
 			session->lns_mode = cfg->lns_mode;
 			session->reorder_timeout = cfg->reorder_timeout;
-			session->offset = cfg->offset;
 			session->l2specific_type = cfg->l2specific_type;
 			session->cookie_len = cfg->cookie_len;
 			memcpy(&session->cookie[0], &cfg->cookie[0], cfg->cookie_len);

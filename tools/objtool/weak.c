@@ -7,7 +7,7 @@
 
 #include <stdbool.h>
 #include <errno.h>
-#include <objtool/objtool.h>
+#include "objtool.h"
 
 #define UNSUPPORTED(name)						\
 ({									\

@@ -56,27 +56,22 @@ static int fanotify_max_queued_events __read_mostly;
 
 #include <linux/sysctl.h>
 
-static long ft_zero = 0;
-static long ft_int_max = INT_MAX;
-
 struct ctl_table fanotify_table[] = {
 	{
 		.procname	= "max_user_groups",
 		.data	= &init_user_ns.ucount_max[UCOUNT_FANOTIFY_GROUPS],
-		.maxlen		= sizeof(long),
+		.maxlen		= sizeof(int),
 		.mode		= 0644,
-		.proc_handler	= proc_doulongvec_minmax,
-		.extra1		= &ft_zero,
-		.extra2		= &ft_int_max,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
 	},
 	{
 		.procname	= "max_user_marks",
 		.data	= &init_user_ns.ucount_max[UCOUNT_FANOTIFY_MARKS],
-		.maxlen		= sizeof(long),
+		.maxlen		= sizeof(int),
 		.mode		= 0644,
-		.proc_handler	= proc_doulongvec_minmax,
-		.extra1		= &ft_zero,
-		.extra2		= &ft_int_max,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
 	},
 	{
 		.procname	= "max_queued_events",
@@ -151,7 +146,6 @@ static size_t fanotify_event_len(unsigned int info_mode,
 				 struct fanotify_event *event)
 {
 	size_t event_len = FAN_EVENT_METADATA_LEN;
-	struct fanotify_info *info;
 	int fh_len;
 	int dot_len = 0;
 
@@ -160,8 +154,6 @@ static size_t fanotify_event_len(unsigned int info_mode,
 
 	if (fanotify_is_error_event(event->mask))
 		event_len += FANOTIFY_ERROR_INFO_LEN;
-
-	info = fanotify_event_info(event);
 
 	if (fanotify_event_has_any_dir_fh(event)) {
 		event_len += fanotify_dir_name_info_len(event);
@@ -1534,14 +1526,15 @@ static int fanotify_test_fsid(struct dentry *dentry, __kernel_fsid_t *fsid)
 /* Check if filesystem can encode a unique fid */
 static int fanotify_test_fid(struct dentry *dentry)
 {
-	const struct export_operations *nop = dentry->d_sb->s_export_op;
-
 	/*
-	 * We need to make sure that the filesystem supports encoding of
-	 * file handles so user can use name_to_handle_at() to compare fids
-	 * reported with events to the file handle of watched objects.
+	 * We need to make sure that the file system supports at least
+	 * encoding a file handle so user can use name_to_handle_at() to
+	 * compare fid returned with event to the file handle of watched
+	 * objects. However, name_to_handle_at() requires that the
+	 * filesystem also supports decoding file handles.
 	 */
-	if (!exportfs_can_encode_fid(nop))
+	if (!dentry->d_sb->s_export_op ||
+	    !dentry->d_sb->s_export_op->fh_to_dentry)
 		return -EOPNOTSUPP;
 
 	return 0;

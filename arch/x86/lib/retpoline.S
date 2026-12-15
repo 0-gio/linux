@@ -106,6 +106,7 @@ __EXPORT_THUNK(srso_alias_untrain_ret)
 /* dummy definition for alternatives */
 SYM_START(srso_alias_untrain_ret, SYM_L_GLOBAL, SYM_A_NONE)
 	ANNOTATE_UNRET_SAFE
+	ANNOTATE_NOENDBR
 	ret
 	int3
 SYM_FUNC_END(srso_alias_untrain_ret)
@@ -190,7 +191,7 @@ HANDLE_INTR_SAFERET_FN __handle_intr_saferet	   srso_safe_ret
 HANDLE_INTR_SAFERET_FN __handle_intr_saferet_alias srso_alias_safe_ret
 
 	.popsection
-#endif /* CONFIG_CPU_SRSO */
+#endif
 
 	.section .text..__x86.return_thunk
 

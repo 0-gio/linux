@@ -17,11 +17,13 @@ config NFT_BRIDGE_META
 
 config NFT_BRIDGE_REJECT
 	tristate "Netfilter nf_tables bridge reject support"
-	depends on NFT_REJECT
-	depends on NF_REJECT_IPV4
-	depends on NF_REJECT_IPV6
+	depends on NFT_REJECT && NFT_REJECT_IPV4 && NFT_REJECT_IPV6
 	help
 	  Add support to reject packets.
+
+config NF_LOG_BRIDGE
+	tristate "Bridge packet logging"
+	select NF_LOG_COMMON
 
 endif # NF_TABLES_BRIDGE
 
@@ -204,17 +206,6 @@ config BRIDGE_EBT_REDIRECT
 	help
 	  This option adds the MAC redirect target, which allows altering the MAC
 	  destination address of a frame to that of the device it arrived on.
-
-	  To compile it as a module, choose M here.  If unsure, say N.
-
-config BRIDGE_EBT_FORWARD
-	tristate "ebt: forward target support"
-	depends on X86_PUMA7
-	help
-	  This option adds the forward target, which allows bypassing the normal
-	  bridging logic and forcing an Ethernet frame to be forwarded to a specific
-	  device, as long as it is connected to the same bridge the frame
-	  arrived on.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 

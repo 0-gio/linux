@@ -36,8 +36,6 @@ static const struct nla_policy peer_policy[WGPEER_A_MAX + 1] = {
 	[WGPEER_A_FLAGS]				= { .type = NLA_U32 },
 	[WGPEER_A_ENDPOINT]				= NLA_POLICY_MIN_LEN(sizeof(struct sockaddr)),
 	[WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL]	= { .type = NLA_U16 },
-	[WGPEER_A_REKEY_AFTER_TIME_INTERVAL]		= { .type = NLA_U16 },
-	[WGPEER_A_REJECT_AFTER_TIME_INTERVAL]		= { .type = NLA_U16 },
 	[WGPEER_A_LAST_HANDSHAKE_TIME]			= NLA_POLICY_EXACT_LEN(sizeof(struct __kernel_timespec)),
 	[WGPEER_A_RX_BYTES]				= { .type = NLA_U64 },
 	[WGPEER_A_TX_BYTES]				= { .type = NLA_U64 },
@@ -140,10 +138,6 @@ get_peer(struct wg_peer *peer, struct sk_buff *skb, struct dump_ctx *ctx)
 			    sizeof(last_handshake), &last_handshake) ||
 		    nla_put_u16(skb, WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL,
 				peer->persistent_keepalive_interval) ||
-		    nla_put_u16(skb, WGPEER_A_REKEY_AFTER_TIME_INTERVAL,
-				peer->rekey_after_time_interval) ||
-		    nla_put_u16(skb, WGPEER_A_REJECT_AFTER_TIME_INTERVAL,
-				peer->reject_after_time_interval) ||
 		    nla_put_u64_64bit(skb, WGPEER_A_TX_BYTES, peer->tx_bytes,
 				      WGPEER_A_UNSPEC) ||
 		    nla_put_u64_64bit(skb, WGPEER_A_RX_BYTES, peer->rx_bytes,
@@ -483,24 +477,6 @@ static int set_peer(struct wg_device *wg, struct nlattr **attrs)
 		peer->persistent_keepalive_interval = persistent_keepalive_interval;
 		if (send_keepalive)
 			wg_packet_send_keepalive(peer);
-	}
-
-	if (attrs[WGPEER_A_REKEY_AFTER_TIME_INTERVAL]) {
-		u16 rekey = nla_get_u16(attrs[WGPEER_A_REKEY_AFTER_TIME_INTERVAL]);
-
-		if (rekey > REKEY_AFTER_TIME)
-			peer->rekey_after_time_interval = rekey;
-		else
-			peer->rekey_after_time_interval = REKEY_AFTER_TIME;
-	}
-
-	if (attrs[WGPEER_A_REJECT_AFTER_TIME_INTERVAL]) {
-		u16 reject = nla_get_u16(attrs[WGPEER_A_REJECT_AFTER_TIME_INTERVAL]);
-
-		if (reject > REJECT_AFTER_TIME)
-			peer->reject_after_time_interval = reject;
-		else
-			peer->reject_after_time_interval = REJECT_AFTER_TIME;
 	}
 
 	if (netif_running(wg->dev))

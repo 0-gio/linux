@@ -26,10 +26,6 @@
 #include <net/netfilter/nf_queue.h>
 #include <net/sock.h>
 
-#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
-#include <linux/ti_hil.h>
-#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR */
-
 #include "nf_internals.h"
 
 const struct nf_ipv6_ops __rcu *nf_ipv6_ops __read_mostly;
@@ -583,8 +579,6 @@ int nf_hook_slow(struct sk_buff *skb, struct nf_hook_state *state,
 {
 	unsigned int verdict;
 	int ret;
-	int skip_pp_discard;
-	struct ethhdr* ptr_ethhdr;
 
 	for (; s < e->num_hook_entries; s++) {
 		verdict = nf_hook_entry_hookfn(&e->hooks[s], skb, state);
@@ -592,35 +586,7 @@ int nf_hook_slow(struct sk_buff *skb, struct nf_hook_state *state,
 		case NF_ACCEPT:
 			break;
 		case NF_DROP:
-#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
-#define MAC_ISMULTICAST( pa, hw )    ( ((pa)->hw[0] & 0x01)  )
-#define MAC_ISBROADCAST( pa, hw ) ( ~0xFF ==( (~(pa)->hw[0]) | \
-			(~(pa)->hw[1]) | \
-			(~(pa)->hw[2]) | \
-			(~(pa)->hw[3]) | \
-			(~(pa)->hw[4]) | \
-			(~(pa)->hw[5]) ))
-
-			skip_pp_discard=0;
-			ptr_ethhdr = eth_hdr(skb);
-
-			if (  ptr_ethhdr)
-			{
-				/* Check if the package is the multicast type, but not a broadcast */
-				if (  ( ! (MAC_ISBROADCAST (ptr_ethhdr, h_dest)) )  &&
-						(   MAC_ISMULTICAST (ptr_ethhdr, h_dest))  )
-				{
-					skip_pp_discard=1;
-				}
-			}
-
-			if ( likely( ! skip_pp_discard ) )
-			{
-				ti_hil_pp_event (TI_CT_NETFILTER_DISCARD_PKT, (void *)skb);
-			}
-#endif /* CONFIG_APPCPU_GW_PP_HANDLE || CONFIG_TI_PACKET_PROCESSOR */
-			kfree_skb_reason(skb,
-					 SKB_DROP_REASON_NETFILTER_DROP);
+			kfree_skb(skb);
 			ret = NF_DROP_GETERR(verdict);
 			if (ret == 0)
 				ret = -EPERM;
@@ -665,29 +631,32 @@ EXPORT_SYMBOL(nf_hook_slow_list);
 /* This needs to be compiled in any case to avoid dependencies between the
  * nfnetlink_queue code and nf_conntrack.
  */
-const struct nfnl_ct_hook __rcu *nfnl_ct_hook __read_mostly;
+struct nfnl_ct_hook __rcu *nfnl_ct_hook __read_mostly;
 EXPORT_SYMBOL_GPL(nfnl_ct_hook);
 
-const struct nf_ct_hook __rcu *nf_ct_hook __read_mostly;
+struct nf_ct_hook __rcu *nf_ct_hook __read_mostly;
 EXPORT_SYMBOL_GPL(nf_ct_hook);
 
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
-const struct nf_nat_hook __rcu *nf_nat_hook __read_mostly;
+/* This does not belong here, but locally generated errors need it if connection
+   tracking in use: without this, connection may not be in hash table, and hence
+   manufactured ICMP or RST packets will not be associated with it. */
+void (*ip_ct_attach)(struct sk_buff *, const struct sk_buff *)
+		__rcu __read_mostly;
+EXPORT_SYMBOL(ip_ct_attach);
+
+struct nf_nat_hook __rcu *nf_nat_hook __read_mostly;
 EXPORT_SYMBOL_GPL(nf_nat_hook);
 
-/* This does not belong here, but locally generated errors need it if connection
- * tracking in use: without this, connection may not be in hash table, and hence
- * manufactured ICMP or RST packets will not be associated with it.
- */
 void nf_ct_attach(struct sk_buff *new, const struct sk_buff *skb)
 {
-	const struct nf_ct_hook *ct_hook;
+	void (*attach)(struct sk_buff *, const struct sk_buff *);
 
 	if (skb->_nfct) {
 		rcu_read_lock();
-		ct_hook = rcu_dereference(nf_ct_hook);
-		if (ct_hook)
-			ct_hook->attach(new, skb);
+		attach = rcu_dereference(ip_ct_attach);
+		if (attach)
+			attach(new, skb);
 		rcu_read_unlock();
 	}
 }
@@ -695,7 +664,7 @@ EXPORT_SYMBOL(nf_ct_attach);
 
 void nf_conntrack_destroy(struct nf_conntrack *nfct)
 {
-	const struct nf_ct_hook *ct_hook;
+	struct nf_ct_hook *ct_hook;
 
 	rcu_read_lock();
 	ct_hook = rcu_dereference(nf_ct_hook);
@@ -707,26 +676,10 @@ void nf_conntrack_destroy(struct nf_conntrack *nfct)
 }
 EXPORT_SYMBOL(nf_conntrack_destroy);
 
-void nf_ct_set_closing(struct nf_conntrack *nfct)
-{
-	const struct nf_ct_hook *ct_hook;
-
-	if (!nfct)
-		return;
-
-	rcu_read_lock();
-	ct_hook = rcu_dereference(nf_ct_hook);
-	if (ct_hook)
-		ct_hook->set_closing(nfct);
-
-	rcu_read_unlock();
-}
-EXPORT_SYMBOL_GPL(nf_ct_set_closing);
-
 bool nf_ct_get_tuple_skb(struct nf_conntrack_tuple *dst_tuple,
 			 const struct sk_buff *skb)
 {
-	const struct nf_ct_hook *ct_hook;
+	struct nf_ct_hook *ct_hook;
 	bool ret = false;
 
 	rcu_read_lock();

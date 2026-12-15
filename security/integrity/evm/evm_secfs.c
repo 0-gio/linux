@@ -128,8 +128,8 @@ static ssize_t evm_read_xattrs(struct file *filp, char __user *buf,
 			       size_t count, loff_t *ppos)
 {
 	char *temp;
-	size_t offset = 0, size = 0;
-	ssize_t rc;
+	int offset = 0;
+	ssize_t rc, size = 0;
 	struct xattr_list *xattr;
 
 	if (*ppos != 0)
@@ -139,12 +139,8 @@ static ssize_t evm_read_xattrs(struct file *filp, char __user *buf,
 	if (rc)
 		return -ERESTARTSYS;
 
-	list_for_each_entry(xattr, &evm_config_xattrnames, list) {
-		if (!xattr->enabled)
-			continue;
-
+	list_for_each_entry(xattr, &evm_config_xattrnames, list)
 		size += strlen(xattr->name) + 1;
-	}
 
 	temp = kmalloc(size + 1, GFP_KERNEL);
 	if (!temp) {
@@ -152,22 +148,13 @@ static ssize_t evm_read_xattrs(struct file *filp, char __user *buf,
 		return -ENOMEM;
 	}
 
-	temp[size] = '\0';
-
-	/*
-	 * No truncation possible: size is computed over the same enabled
-	 * xattrs under xattr_list_mutex, so offset never exceeds size.
-	 */
 	list_for_each_entry(xattr, &evm_config_xattrnames, list) {
-		if (!xattr->enabled)
-			continue;
-
-		offset += snprintf(temp + offset, size + 1 - offset, "%s\n",
-				   xattr->name);
+		sprintf(temp + offset, "%s\n", xattr->name);
+		offset += strlen(xattr->name) + 1;
 	}
 
 	mutex_unlock(&xattr_list_mutex);
-	rc = simple_read_from_buffer(buf, count, ppos, temp, offset);
+	rc = simple_read_from_buffer(buf, count, ppos, temp, strlen(temp));
 
 	kfree(temp);
 
@@ -203,7 +190,7 @@ static ssize_t evm_write_xattrs(struct file *file, const char __user *buf,
 
 	ab = audit_log_start(audit_context(), GFP_KERNEL,
 			     AUDIT_INTEGRITY_EVM_XATTR);
-	if (!ab && IS_ENABLED(CONFIG_AUDIT))
+	if (!ab)
 		return -ENOMEM;
 
 	xattr = kmalloc(sizeof(struct xattr_list), GFP_KERNEL);
@@ -212,7 +199,6 @@ static ssize_t evm_write_xattrs(struct file *file, const char __user *buf,
 		goto out;
 	}
 
-	xattr->enabled = true;
 	xattr->name = memdup_user_nul(buf, count);
 	if (IS_ERR(xattr->name)) {
 		err = PTR_ERR(xattr->name);
@@ -234,7 +220,7 @@ static ssize_t evm_write_xattrs(struct file *file, const char __user *buf,
 		newattrs.ia_valid = ATTR_MODE;
 		inode = evm_xattrs->d_inode;
 		inode_lock(inode);
-		err = simple_setattr(&init_user_ns, evm_xattrs, &newattrs);
+		err = simple_setattr(evm_xattrs, &newattrs);
 		inode_unlock(inode);
 		if (!err)
 			err = count;
@@ -259,10 +245,6 @@ static ssize_t evm_write_xattrs(struct file *file, const char __user *buf,
 	list_for_each_entry(tmp, &evm_config_xattrnames, list) {
 		if (strcmp(xattr->name, tmp->name) == 0) {
 			err = -EEXIST;
-			if (!tmp->enabled) {
-				tmp->enabled = true;
-				err = count;
-			}
 			mutex_unlock(&xattr_list_mutex);
 			goto out;
 		}
@@ -274,7 +256,7 @@ static ssize_t evm_write_xattrs(struct file *file, const char __user *buf,
 	audit_log_end(ab);
 	return count;
 out:
-	audit_log_format(ab, " res=%d", (err < 0) ? err : 0);
+	audit_log_format(ab, " res=%d", err);
 	audit_log_end(ab);
 	if (xattr) {
 		kfree(xattr->name);

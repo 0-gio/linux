@@ -1004,7 +1004,7 @@ static int nft_ct_helper_obj_init(const struct nft_ctx *ctx,
 	if (!priv->l4proto)
 		return -ENOENT;
 
-	nla_strscpy(name, tb[NFTA_CT_HELPER_NAME], sizeof(name));
+	nla_strlcpy(name, tb[NFTA_CT_HELPER_NAME], sizeof(name));
 
 	if (tb[NFTA_CT_HELPER_L3PROTO])
 		family = ntohs(nla_get_be16(tb[NFTA_CT_HELPER_L3PROTO]));
@@ -1049,9 +1049,6 @@ static int nft_ct_helper_obj_init(const struct nft_ctx *ctx,
 	err = nf_ct_netns_get(ctx->net, ctx->family);
 	if (err < 0)
 		goto err_put_helper;
-
-	/* Avoid the bogus warning, helper will be assigned after CT init */
-	nf_ct_set_auto_assign_helper_warned(ctx->net);
 
 	return 0;
 

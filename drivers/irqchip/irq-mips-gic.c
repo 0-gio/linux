@@ -16,7 +16,6 @@
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/irqchip.h>
-#include <linux/irqdomain.h>
 #include <linux/of_address.h>
 #include <linux/percpu.h>
 #include <linux/sched.h>
@@ -150,7 +149,7 @@ int gic_get_c0_fdc_int(void)
 
 static void gic_handle_shared_int(bool chained)
 {
-	unsigned int intr;
+	unsigned int intr, virq;
 	unsigned long *pcpu_mask;
 	DECLARE_BITMAP(pending, GIC_MAX_INTRS);
 
@@ -167,12 +166,12 @@ static void gic_handle_shared_int(bool chained)
 	bitmap_and(pending, pending, pcpu_mask, gic_shared_intrs);
 
 	for_each_set_bit(intr, pending, gic_shared_intrs) {
+		virq = irq_linear_revmap(gic_irq_domain,
+					 GIC_SHARED_TO_HWIRQ(intr));
 		if (chained)
-			generic_handle_domain_irq(gic_irq_domain,
-						  GIC_SHARED_TO_HWIRQ(intr));
+			generic_handle_irq(virq);
 		else
-			do_domain_IRQ(gic_irq_domain,
-				      GIC_SHARED_TO_HWIRQ(intr));
+			do_IRQ(virq);
 	}
 }
 
@@ -310,7 +309,7 @@ static struct irq_chip gic_edge_irq_controller = {
 static void gic_handle_local_int(bool chained)
 {
 	unsigned long pending, masked;
-	unsigned int intr;
+	unsigned int intr, virq;
 
 	pending = read_gic_vl_pend();
 	masked = read_gic_vl_mask();
@@ -318,12 +317,12 @@ static void gic_handle_local_int(bool chained)
 	bitmap_and(&pending, &pending, &masked, GIC_NUM_LOCAL_INTRS);
 
 	for_each_set_bit(intr, &pending, GIC_NUM_LOCAL_INTRS) {
+		virq = irq_linear_revmap(gic_irq_domain,
+					 GIC_LOCAL_TO_HWIRQ(intr));
 		if (chained)
-			generic_handle_domain_irq(gic_irq_domain,
-						  GIC_LOCAL_TO_HWIRQ(intr));
+			generic_handle_irq(virq);
 		else
-			do_domain_IRQ(gic_irq_domain,
-				      GIC_LOCAL_TO_HWIRQ(intr));
+			do_IRQ(virq);
 	}
 }
 

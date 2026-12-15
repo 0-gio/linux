@@ -11,8 +11,6 @@
  *   Copyright (C) IBM Corporation, 2002, 2004
  */
 
-#define pr_fmt(fmt) "kprobes: " fmt
-
 #include <linux/kprobes.h>
 #include <linux/preempt.h>
 #include <linux/uaccess.h>
@@ -82,7 +80,8 @@ int __kprobes arch_prepare_kprobe(struct kprobe *p)
 	insn = p->addr[0];
 
 	if (insn_has_ll_or_sc(insn)) {
-		pr_notice("Kprobes for ll and sc instructions are not supported\n");
+		pr_notice("Kprobes for ll and sc instructions are not"
+			  "supported\n");
 		ret = -EINVAL;
 		goto out;
 	}
@@ -175,7 +174,11 @@ static void set_current_kprobe(struct kprobe *p, struct pt_regs *regs,
 			       struct kprobe_ctlblk *kcb)
 {
 	__this_cpu_write(current_kprobe, p);
+#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX3900) || defined(CONFIG_CPU_RLX)
+	kcb->kprobe_saved_SR = kcb->kprobe_old_SR = (regs->cp0_status & ST0_IEC);
+#else
 	kcb->kprobe_saved_SR = kcb->kprobe_old_SR = (regs->cp0_status & ST0_IE);
+#endif
 	kcb->kprobe_saved_epc = regs->cp0_epc;
 }
 
@@ -220,7 +223,7 @@ static int evaluate_branch_instruction(struct kprobe *p, struct pt_regs *regs,
 	return 0;
 
 unaligned:
-	pr_notice("Failed to emulate branch instruction because of unaligned epc - sending SIGBUS to %s.\n", current->comm);
+	pr_notice("%s: unaligned epc - sending SIGBUS.\n", current->comm);
 	force_sig(SIGBUS);
 	return -EFAULT;
 
@@ -231,7 +234,11 @@ static void prepare_singlestep(struct kprobe *p, struct pt_regs *regs,
 {
 	int ret = 0;
 
+#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX3900) || defined(CONFIG_CPU_RLX)
+	regs->cp0_status &= ~ST0_IEC;
+#else
 	regs->cp0_status &= ~ST0_IE;
+#endif
 
 	/* single step inline if the instruction is a break */
 	if (p->opcode.word == breakpoint_insn.word ||
@@ -239,8 +246,10 @@ static void prepare_singlestep(struct kprobe *p, struct pt_regs *regs,
 		regs->cp0_epc = (unsigned long)p->addr;
 	else if (insn_has_delayslot(p->opcode)) {
 		ret = evaluate_branch_instruction(p, regs, kcb);
-		if (ret < 0)
+		if (ret < 0) {
+			pr_notice("Kprobes: Error in evaluating branch\n");
 			return;
+		}
 	}
 	regs->cp0_epc = (unsigned long)&p->ainsn.insn[0];
 }
@@ -291,7 +300,11 @@ static int __kprobes kprobe_handler(struct pt_regs *regs)
 		if (p) {
 			if (kcb->kprobe_status == KPROBE_HIT_SS &&
 			    p->ainsn.insn->word == breakpoint_insn.word) {
+#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX3900) || defined(CONFIG_CPU_RLX)
+				regs->cp0_status &= ~ST0_IEC;
+#else
 				regs->cp0_status &= ~ST0_IE;
+#endif
 				regs->cp0_status |= kcb->kprobe_saved_SR;
 				goto no_kprobe;
 			}
@@ -401,6 +414,9 @@ int kprobe_fault_handler(struct pt_regs *regs, int trapnr)
 {
 	struct kprobe *cur = kprobe_running();
 	struct kprobe_ctlblk *kcb = get_kprobe_ctlblk();
+
+	if (cur->fault_handler && cur->fault_handler(cur, regs, trapnr))
+		return 1;
 
 	if (kcb->kprobe_status & KPROBE_HIT_SS) {
 		resume_execution(cur, regs, kcb);

@@ -17,7 +17,7 @@ config QCOM_AOSS_QMP
 	  Subsystem (AOSS) using Qualcomm Messaging Protocol (QMP).
 
 config QCOM_COMMAND_DB
-	tristate "Qualcomm Command DB"
+	bool "Qualcomm Command DB"
 	depends on ARCH_QCOM || COMPILE_TEST
 	depends on OF_RESERVED_MEM
 	help
@@ -109,9 +109,8 @@ config QCOM_RMTFS_MEM
 	  Say y here if you intend to boot the modem remoteproc.
 
 config QCOM_RPMH
-	tristate "Qualcomm RPM-Hardened (RPMH) Communication"
+	bool "Qualcomm RPM-Hardened (RPMH) Communication"
 	depends on ARCH_QCOM || COMPILE_TEST
-	depends on (QCOM_COMMAND_DB || !QCOM_COMMAND_DB)
 	help
 	  Support for communication with the hardened-RPM blocks in
 	  Qualcomm Technologies Inc (QTI) SoCs. RPMH communication uses an
@@ -211,14 +210,4 @@ config QCOM_APR
 	  application processor and QDSP6. APR is
 	  used by audio driver to configure QDSP6
 	  ASM, ADM and AFE modules.
-
-config QCOM_EXTERNAL_CNSS
-	bool "Dependencies for Qualcomm CNSS module for 11ax and 11be chipsets"
-	select QCOM_QMI_HELPERS
-	select MHI_BUS
-	depends on REMOTEPROC
-	help
-	  The CNSS module is shipped and compiled as an external module,
-	  but relies on certain kernel features. This configuration
-	  option activates all the necessary features.
 endmenu

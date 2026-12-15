@@ -21,7 +21,7 @@
  *		Alan Cox	:	Added BSD route gw semantics
  *		Alan Cox	:	Super /proc >4K
  *		Alan Cox	:	MTU in route table
- *		Alan Cox	:	MSS actually. Also added the window
+ *		Alan Cox	: 	MSS actually. Also added the window
  *					clamper.
  *		Sam Lantinga	:	Fixed route matching in rt_del()
  *		Alan Cox	:	Routing cache support.
@@ -41,7 +41,7 @@
  *		Olaf Erb	:	irtt wasn't being copied right.
  *		Bjorn Ekwall	:	Kerneld route support.
  *		Alan Cox	:	Multicast fixed (I hope)
- *		Pavel Krauz	:	Limited broadcast fixed
+ * 		Pavel Krauz	:	Limited broadcast fixed
  *		Mike McLagan	:	Routing by source
  *	Alexey Kuznetsov	:	End of old history. Split to fib.c and
  *					route.c and rewritten from scratch.
@@ -54,12 +54,8 @@
  *	Robert Olsson		:	Added rt_cache statistics
  *	Arnaldo C. Melo		:	Convert proc stuff to seq_file
  *	Eric Dumazet		:	hashed spinlocks and rt_check_expire() fixes.
- *	Ilia Sotnikov		:	Ignore TOS on PMTUD and Redirect
- *	Ilia Sotnikov		:	Removed TOS from hash calculations
- */
- /*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright 2018, Intel Corporation.
+ * 	Ilia Sotnikov		:	Ignore TOS on PMTUD and Redirect
+ * 	Ilia Sotnikov		:	Removed TOS from hash calculations
  */
 
 #define pr_fmt(fmt) "IPv4: " fmt
@@ -114,9 +110,6 @@
 #include <net/secure_seq.h>
 #include <net/ip_tunnels.h>
 #include <net/l3mdev.h>
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 
 #include "fib_lookup.h"
 
@@ -125,15 +118,14 @@
 
 #define RT_GC_TIMEOUT (300*HZ)
 
-#define DEFAULT_MIN_PMTU (512 + 20 + 20)
-#define DEFAULT_MTU_EXPIRES (10 * 60 * HZ)
-
 static int ip_rt_max_size;
 static int ip_rt_redirect_number __read_mostly	= 9;
 static int ip_rt_redirect_load __read_mostly	= HZ / 50;
 static int ip_rt_redirect_silence __read_mostly	= ((HZ / 50) << (9 + 1));
 static int ip_rt_error_cost __read_mostly	= HZ;
 static int ip_rt_error_burst __read_mostly	= 5 * HZ;
+static int ip_rt_mtu_expires __read_mostly	= 10 * 60 * HZ;
+static u32 ip_rt_min_pmtu __read_mostly		= 512 + 20 + 20;
 static int ip_rt_min_advmss __read_mostly	= 256;
 
 static int ip_rt_gc_timeout __read_mostly	= RT_GC_TIMEOUT;
@@ -142,11 +134,9 @@ static int ip_rt_gc_timeout __read_mostly	= RT_GC_TIMEOUT;
  *	Interface to generic destination cache.
  */
 
-INDIRECT_CALLABLE_SCOPE
-struct dst_entry	*ipv4_dst_check(struct dst_entry *dst, u32 cookie);
+static struct dst_entry *ipv4_dst_check(struct dst_entry *dst, u32 cookie);
 static unsigned int	 ipv4_default_advmss(const struct dst_entry *dst);
-INDIRECT_CALLABLE_SCOPE
-unsigned int		ipv4_mtu(const struct dst_entry *dst);
+static unsigned int	 ipv4_mtu(const struct dst_entry *dst);
 static void		ipv4_negative_advice(struct sock *sk,
 					     struct dst_entry *dst);
 static void		 ipv4_link_failure(struct sk_buff *skb);
@@ -248,6 +238,19 @@ static const struct seq_operations rt_cache_seq_ops = {
 	.show   = rt_cache_seq_show,
 };
 
+static int rt_cache_seq_open(struct inode *inode, struct file *file)
+{
+	return seq_open(file, &rt_cache_seq_ops);
+}
+
+static const struct proc_ops rt_cache_proc_ops = {
+	.proc_open	= rt_cache_seq_open,
+	.proc_read	= seq_read,
+	.proc_lseek	= seq_lseek,
+	.proc_release	= seq_release,
+};
+
+
 static void *rt_cpu_seq_start(struct seq_file *seq, loff_t *pos)
 {
 	int cpu;
@@ -289,13 +292,12 @@ static int rt_cpu_seq_show(struct seq_file *seq, void *v)
 	struct rt_cache_stat *st = v;
 
 	if (v == SEQ_START_TOKEN) {
-		seq_puts(seq, "entries  in_hit   in_slow_tot in_slow_mc in_no_route in_brd   in_martian_dst in_martian_src out_hit  out_slow_tot out_slow_mc gc_total gc_ignored gc_goal_miss gc_dst_overflow in_hlist_search out_hlist_search\n");
+		seq_printf(seq, "entries  in_hit in_slow_tot in_slow_mc in_no_route in_brd in_martian_dst in_martian_src  out_hit out_slow_tot out_slow_mc  gc_total gc_ignored gc_goal_miss gc_dst_overflow in_hlist_search out_hlist_search\n");
 		return 0;
 	}
 
-	seq_printf(seq, "%08x %08x %08x    %08x   %08x    %08x %08x       "
-			"%08x       %08x %08x     %08x    %08x %08x   "
-			"%08x     %08x        %08x        %08x\n",
+	seq_printf(seq,"%08x  %08x %08x %08x %08x %08x %08x %08x "
+		   " %08x %08x %08x %08x %08x %08x %08x %08x %08x \n",
 		   dst_entries_get_slow(&ipv4_dst_ops),
 		   0, /* st->in_hit */
 		   st->in_slow_tot,
@@ -324,6 +326,19 @@ static const struct seq_operations rt_cpu_seq_ops = {
 	.next   = rt_cpu_seq_next,
 	.stop   = rt_cpu_seq_stop,
 	.show   = rt_cpu_seq_show,
+};
+
+
+static int rt_cpu_seq_open(struct inode *inode, struct file *file)
+{
+	return seq_open(file, &rt_cpu_seq_ops);
+}
+
+static const struct proc_ops rt_cpu_proc_ops = {
+	.proc_open	= rt_cpu_seq_open,
+	.proc_read	= seq_read,
+	.proc_lseek	= seq_lseek,
+	.proc_release	= seq_release,
 };
 
 #ifdef CONFIG_IP_ROUTE_CLASSID
@@ -356,13 +371,13 @@ static int __net_init ip_rt_do_proc_init(struct net *net)
 {
 	struct proc_dir_entry *pde;
 
-	pde = proc_create_seq("rt_cache", 0444, net->proc_net,
-			      &rt_cache_seq_ops);
+	pde = proc_create("rt_cache", 0444, net->proc_net,
+			  &rt_cache_proc_ops);
 	if (!pde)
 		goto err1;
 
-	pde = proc_create_seq("rt_cache", 0444, net->proc_net_stat,
-			      &rt_cpu_seq_ops);
+	pde = proc_create("rt_cache", 0444,
+			  net->proc_net_stat, &rt_cpu_proc_ops);
 	if (!pde)
 		goto err2;
 
@@ -751,7 +766,6 @@ static void update_or_create_fnhe(struct fib_nh_common *nhc, __be32 daddr,
 
 		for_each_possible_cpu(i) {
 			struct rtable __rcu **prt;
-
 			prt = per_cpu_ptr(nhc->nhc_pcpu_rth_output, i);
 			rt = rcu_dereference(*prt);
 			if (rt)
@@ -1039,9 +1053,9 @@ out:	kfree_skb(skb);
 static void __ip_rt_update_pmtu(struct rtable *rt, struct flowi4 *fl4, u32 mtu)
 {
 	struct dst_entry *dst = &rt->dst;
+	struct net *net = dev_net(dst->dev);
 	struct fib_result res;
 	bool lock = false;
-	struct net *net;
 	u32 old_mtu;
 
 	if (ip_mtu_locked(dst))
@@ -1051,38 +1065,24 @@ static void __ip_rt_update_pmtu(struct rtable *rt, struct flowi4 *fl4, u32 mtu)
 	if (old_mtu < mtu)
 		return;
 
-	rcu_read_lock();
-	net = dev_net_rcu(dst->dev);
-	if (mtu < net->ipv4.ip_rt_min_pmtu) {
+	if (mtu < ip_rt_min_pmtu) {
 		lock = true;
-		mtu = min(old_mtu, net->ipv4.ip_rt_min_pmtu);
+		mtu = min(old_mtu, ip_rt_min_pmtu);
 	}
 
 	if (rt->rt_pmtu == mtu && !lock &&
-	    time_before(jiffies, dst->expires - net->ipv4.ip_rt_mtu_expires / 2))
-		goto out;
+	    time_before(jiffies, dst->expires - ip_rt_mtu_expires / 2))
+		return;
 
+	rcu_read_lock();
 	if (fib_lookup(net, fl4, &res, 0) == 0) {
 		struct fib_nh_common *nhc;
 
 		fib_select_path(net, &res, fl4, NULL);
-#ifdef CONFIG_IP_ROUTE_MULTIPATH
-		if (fib_info_num_path(res.fi) > 1) {
-			int nhsel;
-
-			for (nhsel = 0; nhsel < fib_info_num_path(res.fi); nhsel++) {
-				nhc = fib_info_nhc(res.fi, nhsel);
-				update_or_create_fnhe(nhc, fl4->daddr, 0, mtu, lock,
-						      jiffies + net->ipv4.ip_rt_mtu_expires);
-			}
-			goto out;
-		}
-#endif /* CONFIG_IP_ROUTE_MULTIPATH */
 		nhc = FIB_RES_NHC(res);
 		update_or_create_fnhe(nhc, fl4->daddr, 0, mtu, lock,
-				      jiffies + net->ipv4.ip_rt_mtu_expires);
+				      jiffies + ip_rt_mtu_expires);
 	}
-out:
 	rcu_read_unlock();
 }
 
@@ -1228,8 +1228,7 @@ void ipv4_sk_redirect(struct sk_buff *skb, struct sock *sk)
 }
 EXPORT_SYMBOL_GPL(ipv4_sk_redirect);
 
-INDIRECT_CALLABLE_SCOPE struct dst_entry *ipv4_dst_check(struct dst_entry *dst,
-							 u32 cookie)
+static struct dst_entry *ipv4_dst_check(struct dst_entry *dst, u32 cookie)
 {
 	struct rtable *rt = (struct rtable *) dst;
 
@@ -1245,7 +1244,6 @@ INDIRECT_CALLABLE_SCOPE struct dst_entry *ipv4_dst_check(struct dst_entry *dst,
 		return NULL;
 	return dst;
 }
-EXPORT_INDIRECT_CALLABLE(ipv4_dst_check);
 
 static void ipv4_send_dest_unreach(struct sk_buff *skb)
 {
@@ -1299,12 +1297,12 @@ static int ip_rt_bug(struct net *net, struct sock *sk, struct sk_buff *skb)
 }
 
 /*
- * We do not cache source address of outgoing interface,
- * because it is used only by IP RR, TS and SRR options,
- * so that it out of fast path.
- *
- * BTW remember: "addr" is allowed to be not aligned
- * in IP options!
+   We do not cache source address of outgoing interface,
+   because it is used only by IP RR, TS and SRR options,
+   so that it out of fast path.
+
+   BTW remember: "addr" is allowed to be not aligned
+   in IP options!
  */
 
 void ip_rt_get_source(u8 *addr, struct sk_buff *skb, struct rtable *rt)
@@ -1356,7 +1354,7 @@ static unsigned int ipv4_default_advmss(const struct dst_entry *dst)
 	return min(advmss, IPV4_MAX_PMTU - header_size);
 }
 
-INDIRECT_CALLABLE_SCOPE unsigned int ipv4_mtu(const struct dst_entry *dst)
+static unsigned int ipv4_mtu(const struct dst_entry *dst)
 {
 	const struct rtable *rt = (const struct rtable *)dst;
 	unsigned int mtu = rt->rt_pmtu;
@@ -1379,7 +1377,6 @@ out:
 
 	return mtu - lwtunnel_headroom(dst->lwtstate, mtu);
 }
-EXPORT_INDIRECT_CALLABLE(ipv4_mtu);
 
 static void ip_del_fnhe(struct fib_nh_common *nhc, __be32 daddr)
 {
@@ -1822,10 +1819,6 @@ static void ip_handle_martian_source(struct net_device *dev,
 				     __be32 saddr)
 {
 	RT_CACHE_STAT_INC(in_martian_src);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Create a NULL PP device to drop all dropped martian packets before they reach the host */
-    ti_hil_pp_event (IP_DISCARD_MARTIAN_PKT_IPV4, (void *)skb);
-#endif //CONFIG_TI_PACKET_PROCESSOR
 #ifdef CONFIG_IP_ROUTE_VERBOSE
 	if (IN_DEV_LOG_MARTIANS(in_dev) && net_ratelimit()) {
 		/*
@@ -1979,130 +1972,15 @@ out:
 	hash_keys->addrs.v4addrs.dst = key_iph->daddr;
 }
 
-static u32 fib_multipath_custom_hash_outer(const struct net *net,
-					   const struct sk_buff *skb,
-					   bool *p_has_inner)
-{
-	u32 hash_fields = READ_ONCE(net->ipv4.sysctl_fib_multipath_hash_fields);
-	struct flow_keys keys, hash_keys;
-
-	if (!(hash_fields & FIB_MULTIPATH_HASH_FIELD_OUTER_MASK))
-		return 0;
-
-	memset(&hash_keys, 0, sizeof(hash_keys));
-	skb_flow_dissect_flow_keys(skb, &keys, FLOW_DISSECTOR_F_STOP_AT_ENCAP);
-
-	hash_keys.control.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_SRC_IP)
-		hash_keys.addrs.v4addrs.src = keys.addrs.v4addrs.src;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_DST_IP)
-		hash_keys.addrs.v4addrs.dst = keys.addrs.v4addrs.dst;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_IP_PROTO)
-		hash_keys.basic.ip_proto = keys.basic.ip_proto;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_SRC_PORT)
-		hash_keys.ports.src = keys.ports.src;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_DST_PORT)
-		hash_keys.ports.dst = keys.ports.dst;
-
-	*p_has_inner = !!(keys.control.flags & FLOW_DIS_ENCAPSULATION);
-	return flow_hash_from_keys(&hash_keys);
-}
-
-static u32 fib_multipath_custom_hash_inner(const struct net *net,
-					   const struct sk_buff *skb,
-					   bool has_inner)
-{
-	u32 hash_fields = READ_ONCE(net->ipv4.sysctl_fib_multipath_hash_fields);
-	struct flow_keys keys, hash_keys;
-
-	/* We assume the packet carries an encapsulation, but if none was
-	 * encountered during dissection of the outer flow, then there is no
-	 * point in calling the flow dissector again.
-	 */
-	if (!has_inner)
-		return 0;
-
-	if (!(hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_MASK))
-		return 0;
-
-	memset(&hash_keys, 0, sizeof(hash_keys));
-	skb_flow_dissect_flow_keys(skb, &keys, 0);
-
-	if (!(keys.control.flags & FLOW_DIS_ENCAPSULATION))
-		return 0;
-
-	if (keys.control.addr_type == FLOW_DISSECTOR_KEY_IPV4_ADDRS) {
-		hash_keys.control.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
-		if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_SRC_IP)
-			hash_keys.addrs.v4addrs.src = keys.addrs.v4addrs.src;
-		if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_DST_IP)
-			hash_keys.addrs.v4addrs.dst = keys.addrs.v4addrs.dst;
-	} else if (keys.control.addr_type == FLOW_DISSECTOR_KEY_IPV6_ADDRS) {
-		hash_keys.control.addr_type = FLOW_DISSECTOR_KEY_IPV6_ADDRS;
-		if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_SRC_IP)
-			hash_keys.addrs.v6addrs.src = keys.addrs.v6addrs.src;
-		if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_DST_IP)
-			hash_keys.addrs.v6addrs.dst = keys.addrs.v6addrs.dst;
-		if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_FLOWLABEL)
-			hash_keys.tags.flow_label = keys.tags.flow_label;
-	}
-
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_IP_PROTO)
-		hash_keys.basic.ip_proto = keys.basic.ip_proto;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_SRC_PORT)
-		hash_keys.ports.src = keys.ports.src;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_INNER_DST_PORT)
-		hash_keys.ports.dst = keys.ports.dst;
-
-	return flow_hash_from_keys(&hash_keys);
-}
-
-static u32 fib_multipath_custom_hash_skb(const struct net *net,
-					 const struct sk_buff *skb)
-{
-	u32 mhash, mhash_inner;
-	bool has_inner = true;
-
-	mhash = fib_multipath_custom_hash_outer(net, skb, &has_inner);
-	mhash_inner = fib_multipath_custom_hash_inner(net, skb, has_inner);
-
-	return jhash_2words(mhash, mhash_inner, 0);
-}
-
-static u32 fib_multipath_custom_hash_fl4(const struct net *net,
-					 const struct flowi4 *fl4)
-{
-	u32 hash_fields = READ_ONCE(net->ipv4.sysctl_fib_multipath_hash_fields);
-	struct flow_keys hash_keys;
-
-	if (!(hash_fields & FIB_MULTIPATH_HASH_FIELD_OUTER_MASK))
-		return 0;
-
-	memset(&hash_keys, 0, sizeof(hash_keys));
-	hash_keys.control.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_SRC_IP)
-		hash_keys.addrs.v4addrs.src = fl4->saddr;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_DST_IP)
-		hash_keys.addrs.v4addrs.dst = fl4->daddr;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_IP_PROTO)
-		hash_keys.basic.ip_proto = fl4->flowi4_proto;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_SRC_PORT)
-		hash_keys.ports.src = fl4->fl4_sport;
-	if (hash_fields & FIB_MULTIPATH_HASH_FIELD_DST_PORT)
-		hash_keys.ports.dst = fl4->fl4_dport;
-
-	return flow_hash_from_keys(&hash_keys);
-}
-
 /* if skb is set it will be used and fl4 can be NULL */
 int fib_multipath_hash(const struct net *net, const struct flowi4 *fl4,
 		       const struct sk_buff *skb, struct flow_keys *flkeys)
 {
 	u32 multipath_hash = fl4 ? fl4->flowi4_multipath_hash : 0;
 	struct flow_keys hash_keys;
-	u32 mhash = 0;
+	u32 mhash;
 
-	switch (READ_ONCE(net->ipv4.sysctl_fib_multipath_hash_policy)) {
+	switch (net->ipv4.sysctl_fib_multipath_hash_policy) {
 	case 0:
 		memset(&hash_keys, 0, sizeof(hash_keys));
 		hash_keys.control.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
@@ -2112,7 +1990,6 @@ int fib_multipath_hash(const struct net *net, const struct flowi4 *fl4,
 			hash_keys.addrs.v4addrs.src = fl4->saddr;
 			hash_keys.addrs.v4addrs.dst = fl4->daddr;
 		}
-		mhash = flow_hash_from_keys(&hash_keys);
 		break;
 	case 1:
 		/* skb is currently provided only when forwarding */
@@ -2146,7 +2023,6 @@ int fib_multipath_hash(const struct net *net, const struct flowi4 *fl4,
 			hash_keys.ports.dst = fl4->fl4_dport;
 			hash_keys.basic.ip_proto = fl4->flowi4_proto;
 		}
-		mhash = flow_hash_from_keys(&hash_keys);
 		break;
 	case 2:
 		memset(&hash_keys, 0, sizeof(hash_keys));
@@ -2177,15 +2053,9 @@ int fib_multipath_hash(const struct net *net, const struct flowi4 *fl4,
 			hash_keys.addrs.v4addrs.src = fl4->saddr;
 			hash_keys.addrs.v4addrs.dst = fl4->daddr;
 		}
-		mhash = flow_hash_from_keys(&hash_keys);
-		break;
-	case 3:
-		if (skb)
-			mhash = fib_multipath_custom_hash_skb(net, skb);
-		else
-			mhash = fib_multipath_custom_hash_fl4(net, fl4);
 		break;
 	}
+	mhash = flow_hash_from_keys(&hash_keys);
 
 	if (multipath_hash)
 		mhash = jhash_2words(mhash, multipath_hash, 0);
@@ -2304,7 +2174,7 @@ static int ip_route_input_slow(struct sk_buff *skb, __be32 daddr, __be32 saddr,
 		goto out;
 
 	/* Check for the most weird martians, which can be not detected
-	 * by fib_lookup.
+	   by fib_lookup.
 	 */
 
 	tun_info = skb_tunnel_info(skb);
@@ -2447,7 +2317,7 @@ local_input:
 	if (res->type == RTN_UNREACHABLE) {
 		rth->dst.input= ip_error;
 		rth->dst.error= -err;
-		rth->rt_flags	&= ~RTCF_LOCAL;
+		rth->rt_flags 	&= ~RTCF_LOCAL;
 	}
 
 	if (do_cache) {
@@ -2479,10 +2349,6 @@ no_route:
 	 */
 martian_destination:
 	RT_CACHE_STAT_INC(in_martian_dst);
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* Create a NULL PP device, to drop all dropped martian dst packets before they reach the host */
-    ti_hil_pp_event (IP_DISCARD_MARTIAN_PKT_IPV4, (void *)skb);
-#endif //CONFIG_TI_PACKET_PROCESSOR
 #ifdef CONFIG_IP_ROUTE_VERBOSE
 	if (IN_DEV_LOG_MARTIANS(in_dev))
 		net_warn_ratelimited("martian destination %pI4 from %pI4, dev %s\n",
@@ -2522,15 +2388,15 @@ int ip_route_input_rcu(struct sk_buff *skb, __be32 daddr, __be32 saddr,
 		       u8 tos, struct net_device *dev, struct fib_result *res)
 {
 	/* Multicast recognition logic is moved from route cache to here.
-	 * The problem was that too many Ethernet cards have broken/missing
-	 * hardware multicast filters :-( As result the host on multicasting
-	 * network acquires a lot of useless route cache entries, sort of
-	 * SDR messages from all the world. Now we try to get rid of them.
-	 * Really, provided software IP multicast filter is organized
-	 * reasonably (at least, hashed), it does not result in a slowdown
-	 * comparing with route cache reject entries.
-	 * Note, that multicast routers are not affected, because
-	 * route cache entry is created eventually.
+	   The problem was that too many Ethernet cards have broken/missing
+	   hardware multicast filters :-( As result the host on multicasting
+	   network acquires a lot of useless route cache entries, sort of
+	   SDR messages from all the world. Now we try to get rid of them.
+	   Really, provided software IP multicast filter is organized
+	   reasonably (at least, hashed), it does not result in a slowdown
+	   comparing with route cache reject entries.
+	   Note, that multicast routers are not affected, because
+	   route cache entry is created eventually.
 	 */
 	if (ipv4_is_multicast(daddr)) {
 		struct in_device *in_dev = __in_dev_get_rcu(dev);
@@ -2742,11 +2608,11 @@ struct rtable *ip_route_output_key_hash_rcu(struct net *net, struct flowi4 *fl4,
 		rth = ERR_PTR(-ENETUNREACH);
 
 		/* I removed check for oif == dev_out->oif here.
-		 * It was wrong for two reasons:
-		 * 1. ip_dev_find(net, saddr) can return wrong iface, if saddr
-		 *    is assigned to multiple interfaces.
-		 * 2. Moreover, we are allowed to send packets with saddr
-		 *    of another iface. --ANK
+		   It was wrong for two reasons:
+		   1. ip_dev_find(net, saddr) can return wrong iface, if saddr
+		      is assigned to multiple interfaces.
+		   2. Moreover, we are allowed to send packets with saddr
+		      of another iface. --ANK
 		 */
 
 		if (fl4->flowi4_oif == 0 &&
@@ -2758,18 +2624,18 @@ struct rtable *ip_route_output_key_hash_rcu(struct net *net, struct flowi4 *fl4,
 				goto out;
 
 			/* Special hack: user can direct multicasts
-			 * and limited broadcast via necessary interface
-			 * without fiddling with IP_MULTICAST_IF or IP_PKTINFO.
-			 * This hack is not just for fun, it allows
-			 * vic,vat and friends to work.
-			 * They bind socket to loopback, set ttl to zero
-			 * and expect that it will work.
-			 * From the viewpoint of routing cache they are broken,
-			 * because we are not allowed to build multicast path
-			 * with loopback source addr (look, routing cache
-			 * cannot know, that ttl is zero, so that packet
-			 * will not leave this host and route is valid).
-			 * Luckily, this hack is good workaround.
+			   and limited broadcast via necessary interface
+			   without fiddling with IP_MULTICAST_IF or IP_PKTINFO.
+			   This hack is not just for fun, it allows
+			   vic,vat and friends to work.
+			   They bind socket to loopback, set ttl to zero
+			   and expect that it will work.
+			   From the viewpoint of routing cache they are broken,
+			   because we are not allowed to build multicast path
+			   with loopback source addr (look, routing cache
+			   cannot know, that ttl is zero, so that packet
+			   will not leave this host and route is valid).
+			   Luckily, this hack is good workaround.
 			 */
 
 			fl4->flowi4_oif = dev_out->ifindex;
@@ -2831,21 +2697,21 @@ struct rtable *ip_route_output_key_hash_rcu(struct net *net, struct flowi4 *fl4,
 		if (fl4->flowi4_oif &&
 		    (ipv4_is_multicast(fl4->daddr) || !fl4->flowi4_l3mdev)) {
 			/* Apparently, routing tables are wrong. Assume,
-			 * that the destination is on link.
-			 *
-			 * WHY? DW.
-			 * Because we are allowed to send to iface
-			 * even if it has NO routes and NO assigned
-			 * addresses. When oif is specified, routing
-			 * tables are looked up with only one purpose:
-			 * to catch if destination is gatewayed, rather than
-			 * direct. Moreover, if MSG_DONTROUTE is set,
-			 * we send packet, ignoring both routing tables
-			 * and ifaddr state. --ANK
-			 *
-			 *
-			 * We could make it even if oif is unknown,
-			 * likely IPv6, but we do not.
+			   that the destination is on link.
+
+			   WHY? DW.
+			   Because we are allowed to send to iface
+			   even if it has NO routes and NO assigned
+			   addresses. When oif is specified, routing
+			   tables are looked up with only one purpose:
+			   to catch if destination is gatewayed, rather than
+			   direct. Moreover, if MSG_DONTROUTE is set,
+			   we send packet, ignoring both routing tables
+			   and ifaddr state. --ANK
+
+
+			   We could make it even if oif is unknown,
+			   likely IPv6, but we do not.
 			 */
 
 			if (fl4->saddr == 0)
@@ -3002,9 +2868,6 @@ static int rt_fill_info(struct net *net, __be32 dst, __be32 src,
 	}
 	if (rt->dst.dev &&
 	    nla_put_u32(skb, RTA_OIF, rt->dst.dev->ifindex))
-		goto nla_put_failure;
-	if (rt->dst.lwtstate &&
-	    lwtunnel_fill_encap(skb, rt->dst.lwtstate, RTA_ENCAP, RTA_ENCAP_TYPE) < 0)
 		goto nla_put_failure;
 #ifdef CONFIG_IP_ROUTE_CLASSID
 	if (rt->dst.tclassid &&
@@ -3430,7 +3293,6 @@ static int inet_rtm_getroute(struct sk_buff *in_skb, struct nlmsghdr *nlh,
 		fri.type = rt->rt_type;
 		fri.offload = 0;
 		fri.trap = 0;
-		fri.offload_failed = 0;
 		if (res.fa_head) {
 			struct fib_alias *fa;
 
@@ -3442,10 +3304,8 @@ static int inet_rtm_getroute(struct sk_buff *in_skb, struct nlmsghdr *nlh,
 				    fa->fa_tos == fri.tos &&
 				    fa->fa_info == res.fi &&
 				    fa->fa_type == fri.type) {
-					fri.offload = READ_ONCE(fa->offload);
-					fri.trap = READ_ONCE(fa->trap);
-					fri.offload_failed =
-						READ_ONCE(fa->offload_failed);
+					fri.offload = fa->offload;
+					fri.trap = fa->trap;
 					break;
 				}
 			}
@@ -3585,6 +3445,21 @@ static struct ctl_table ipv4_route_table[] = {
 		.proc_handler	= proc_dointvec,
 	},
 	{
+		.procname	= "mtu_expires",
+		.data		= &ip_rt_mtu_expires,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_jiffies,
+	},
+	{
+		.procname	= "min_pmtu",
+		.data		= &ip_rt_min_pmtu,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= &ip_min_valid_pmtu,
+	},
+	{
 		.procname	= "min_adv_mss",
 		.data		= &ip_rt_min_advmss,
 		.maxlen		= sizeof(int),
@@ -3596,27 +3471,12 @@ static struct ctl_table ipv4_route_table[] = {
 
 static const char ipv4_route_flush_procname[] = "flush";
 
-static struct ctl_table ipv4_route_netns_table[] = {
+static struct ctl_table ipv4_route_flush_table[] = {
 	{
 		.procname	= ipv4_route_flush_procname,
 		.maxlen		= sizeof(int),
 		.mode		= 0200,
 		.proc_handler	= ipv4_sysctl_rtcache_flush,
-	},
-	{
-		.procname       = "min_pmtu",
-		.data           = &init_net.ipv4.ip_rt_min_pmtu,
-		.maxlen         = sizeof(int),
-		.mode           = 0644,
-		.proc_handler   = proc_dointvec_minmax,
-		.extra1         = &ip_min_valid_pmtu,
-	},
-	{
-		.procname       = "mtu_expires",
-		.data           = &init_net.ipv4.ip_rt_mtu_expires,
-		.maxlen         = sizeof(int),
-		.mode           = 0644,
-		.proc_handler   = proc_dointvec_jiffies,
 	},
 	{ },
 };
@@ -3625,11 +3485,9 @@ static __net_init int sysctl_route_net_init(struct net *net)
 {
 	struct ctl_table *tbl;
 
-	tbl = ipv4_route_netns_table;
+	tbl = ipv4_route_flush_table;
 	if (!net_eq(net, &init_net)) {
-		int i;
-
-		tbl = kmemdup(tbl, sizeof(ipv4_route_netns_table), GFP_KERNEL);
+		tbl = kmemdup(tbl, sizeof(ipv4_route_flush_table), GFP_KERNEL);
 		if (!tbl)
 			goto err_dup;
 
@@ -3638,12 +3496,6 @@ static __net_init int sysctl_route_net_init(struct net *net)
 			if (tbl[0].procname != ipv4_route_flush_procname)
 				tbl[0].procname = NULL;
 		}
-
-		/* Update the variables to point into the current struct net
-		 * except for the first element flush
-		 */
-		for (i = 1; i < ARRAY_SIZE(ipv4_route_netns_table) - 1; i++)
-			tbl[i].data += (void *)net - (void *)&init_net;
 	}
 	tbl[0].extra1 = net;
 
@@ -3653,7 +3505,7 @@ static __net_init int sysctl_route_net_init(struct net *net)
 	return 0;
 
 err_reg:
-	if (tbl != ipv4_route_netns_table)
+	if (tbl != ipv4_route_flush_table)
 		kfree(tbl);
 err_dup:
 	return -ENOMEM;
@@ -3665,7 +3517,7 @@ static __net_exit void sysctl_route_net_exit(struct net *net)
 
 	tbl = net->ipv4.route_hdr->ctl_table_arg;
 	unregister_net_sysctl_table(net->ipv4.route_hdr);
-	BUG_ON(tbl == ipv4_route_netns_table);
+	BUG_ON(tbl == ipv4_route_flush_table);
 	kfree(tbl);
 }
 
@@ -3674,18 +3526,6 @@ static __net_initdata struct pernet_operations sysctl_route_ops = {
 	.exit = sysctl_route_net_exit,
 };
 #endif
-
-static __net_init int netns_ip_rt_init(struct net *net)
-{
-	/* Set default value for namespaceified sysctls */
-	net->ipv4.ip_rt_min_pmtu = DEFAULT_MIN_PMTU;
-	net->ipv4.ip_rt_mtu_expires = DEFAULT_MTU_EXPIRES;
-	return 0;
-}
-
-static struct pernet_operations __net_initdata ip_rt_ops = {
-	.init = netns_ip_rt_init,
-};
 
 static __net_init int rt_genid_init(struct net *net)
 {
@@ -3792,7 +3632,6 @@ int __init ip_rt_init(void)
 #ifdef CONFIG_SYSCTL
 	register_pernet_subsys(&sysctl_route_ops);
 #endif
-	register_pernet_subsys(&ip_rt_ops);
 	register_pernet_subsys(&rt_genid_ops);
 	register_pernet_subsys(&ipv4_inetpeer_ops);
 	return 0;

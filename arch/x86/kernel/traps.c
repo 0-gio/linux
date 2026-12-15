@@ -60,7 +60,6 @@
 #include <asm/umip.h>
 #include <asm/insn.h>
 #include <asm/insn-eval.h>
-#include <asm/vdso.h>
 
 #ifdef CONFIG_X86_64
 #include <asm/x86_init.h>
@@ -87,7 +86,7 @@ static inline void cond_local_irq_disable(struct pt_regs *regs)
 
 __always_inline int is_valid_bugaddr(unsigned long addr)
 {
-	if (!__kernel_text_address(addr))
+	if (addr < TASK_SIZE_MAX)
 		return 0;
 
 	/*
@@ -118,9 +117,6 @@ do_trap_no_signal(struct task_struct *tsk, int trapnr, const char *str,
 		tsk->thread.error_code = error_code;
 		tsk->thread.trap_nr = trapnr;
 		die(str, regs, error_code);
-	} else {
-		if (fixup_vdso_exception(regs, trapnr, error_code, 0))
-			return 0;
 	}
 
 	/*
@@ -313,19 +309,17 @@ out:
 }
 
 #ifdef CONFIG_VMAP_STACK
-__visible void __noreturn handle_stack_overflow(struct pt_regs *regs,
-						unsigned long fault_address,
-						struct stack_info *info)
+__visible void __noreturn handle_stack_overflow(const char *message,
+						struct pt_regs *regs,
+						unsigned long fault_address)
 {
-	const char *name = stack_type_name(info->type);
-
-	printk(KERN_EMERG "BUG: %s stack guard page was hit at %p (stack is %p..%p)\n",
-	       name, (void *)fault_address, info->begin, info->end);
-
-	die("stack guard page", regs, 0);
+	printk(KERN_EMERG "BUG: stack guard page was hit at %p (stack is %p..%p)\n",
+		 (void *)fault_address, current->stack,
+		 (char *)current->stack + THREAD_SIZE - 1);
+	die(message, regs, 0);
 
 	/* Be absolutely certain we don't return. */
-	panic("%s stack guard hit", name);
+	panic("%s", message);
 }
 #endif
 
@@ -355,7 +349,6 @@ DEFINE_IDTENTRY_DF(exc_double_fault)
 
 #ifdef CONFIG_VMAP_STACK
 	unsigned long address = read_cr2();
-	struct stack_info info;
 #endif
 
 #ifdef CONFIG_X86_ESPFIX64
@@ -398,7 +391,7 @@ DEFINE_IDTENTRY_DF(exc_double_fault)
 		/*
 		 * Adjust our frame so that we return straight to the #GP
 		 * vector with the expected RSP value.  This is safe because
-		 * we won't enable interrupts or schedule before we invoke
+		 * we won't enable interupts or schedule before we invoke
 		 * general_protection, so nothing will clobber the stack
 		 * frame we just set up.
 		 *
@@ -458,8 +451,10 @@ DEFINE_IDTENTRY_DF(exc_double_fault)
 	 * stack even if the actual trigger for the double fault was
 	 * something else.
 	 */
-	if (get_stack_guard_info((void *)address, &info))
-		handle_stack_overflow(regs, address, &info);
+	if ((unsigned long)task_stack_page(tsk) - 1 - address < PAGE_SIZE) {
+		handle_stack_overflow("kernel stack overflow (double-fault)",
+				      regs, address);
+	}
 #endif
 
 	pr_emerg("PANIC: double fault, error_code: 0x%lx\n", error_code);
@@ -499,15 +494,14 @@ static enum kernel_gp_hint get_kernel_gp_address(struct pt_regs *regs,
 {
 	u8 insn_buf[MAX_INSN_SIZE];
 	struct insn insn;
-	int ret;
 
 	if (copy_from_kernel_nofault(insn_buf, (void *)regs->ip,
 			MAX_INSN_SIZE))
 		return GP_NO_HINT;
 
-	ret = insn_decode_kernel(&insn, insn_buf);
-	if (ret < 0)
-		return GP_NO_HINT;
+	kernel_insn_init(&insn, insn_buf, MAX_INSN_SIZE);
+	insn_get_modrm(&insn);
+	insn_get_sib(&insn);
 
 	*addr = (unsigned long)insn_get_addr_ref(&insn, regs);
 	if (*addr == -1UL)
@@ -538,7 +532,8 @@ static bool fixup_iopl_exception(struct pt_regs *regs)
 	if (!IS_ENABLED(CONFIG_X86_IOPL_IOPERM) || t->iopl_emul != 3)
 		return false;
 
-	if (insn_get_effective_ip(regs, &ip))
+	ip = insn_get_effective_ip(regs);
+	if (!ip)
 		return false;
 
 	if (get_user(byte, (const char __user *)ip))
@@ -589,9 +584,6 @@ DEFINE_IDTENTRY_ERRORCODE(exc_general_protection)
 
 		tsk->thread.error_code = error_code;
 		tsk->thread.trap_nr = X86_TRAP_GP;
-
-		if (fixup_vdso_exception(regs, X86_TRAP_GP, error_code, 0))
-			goto exit;
 
 		show_signal(tsk, SIGSEGV, "", desc, regs, error_code);
 		force_sig(SIGSEGV);
@@ -762,10 +754,14 @@ sync:
 }
 #endif
 
-asmlinkage __visible noinstr struct pt_regs *fixup_bad_iret(struct pt_regs *bad_regs)
-{
-	struct pt_regs tmp, *new_stack;
+struct bad_iret_stack {
+	void *error_entry_ret;
+	struct pt_regs regs;
+};
 
+asmlinkage __visible noinstr
+struct bad_iret_stack *fixup_bad_iret(struct bad_iret_stack *s)
+{
 	/*
 	 * This is called from entry_64.S early in handling a fault
 	 * caused by a bad iret to user mode.  To handle the fault
@@ -774,18 +770,19 @@ asmlinkage __visible noinstr struct pt_regs *fixup_bad_iret(struct pt_regs *bad_
 	 * just below the IRET frame) and we want to pretend that the
 	 * exception came from the IRET target.
 	 */
-	new_stack = (struct pt_regs *)__this_cpu_read(cpu_tss_rw.x86_tss.sp0) - 1;
+	struct bad_iret_stack tmp, *new_stack =
+		(struct bad_iret_stack *)__this_cpu_read(cpu_tss_rw.x86_tss.sp0) - 1;
 
 	/* Copy the IRET target to the temporary storage. */
-	__memcpy(&tmp.ip, (void *)bad_regs->sp, 5*8);
+	__memcpy(&tmp.regs.ip, (void *)s->regs.sp, 5*8);
 
 	/* Copy the remainder of the stack from the current stack. */
-	__memcpy(&tmp, bad_regs, offsetof(struct pt_regs, ip));
+	__memcpy(&tmp, s, offsetof(struct bad_iret_stack, regs.ip));
 
 	/* Update the entry stack */
 	__memcpy(new_stack, &tmp, sizeof(tmp));
 
-	BUG_ON(!user_mode(new_stack));
+	BUG_ON(!user_mode(&new_stack->regs));
 	return new_stack;
 }
 #endif
@@ -1006,10 +1003,6 @@ static __always_inline void exc_debug_user(struct pt_regs *regs,
 		goto out_irq;
 	}
 
-	/* #DB for bus lock can only be triggered from userspace. */
-	if (dr6 & DR_BUS_LOCK)
-		handle_bus_lock(regs);
-
 	/* Add the virtual_dr6 bits for signals. */
 	dr6 |= current->thread.virtual_dr6;
 	if (dr6 & (DR_STEP | DR_TRAP_BITS) || icebp)
@@ -1076,10 +1069,9 @@ static void math_error(struct pt_regs *regs, int trapnr)
 	}
 
 	/*
-	 * Synchronize the FPU register state to the memory register state
-	 * if necessary. This allows the exception handler to inspect it.
+	 * Save the info for the exception handler and clear the error.
 	 */
-	fpu_sync_fpstate(fpu);
+	fpu__save(fpu);
 
 	task->thread.trap_nr	= trapnr;
 	task->thread.error_code = 0;
@@ -1087,9 +1079,6 @@ static void math_error(struct pt_regs *regs, int trapnr)
 	si_code = fpu__exception_code(fpu, trapnr);
 	/* Retry when we get spurious exceptions: */
 	if (!si_code)
-		goto exit;
-
-	if (fixup_vdso_exception(regs, trapnr, 0, 0))
 		goto exit;
 
 	force_sig_fault(SIGFPE, si_code,
@@ -1191,9 +1180,10 @@ void __init trap_init(void)
 	/* Init GHCB memory pages when running as an SEV-ES guest */
 	sev_es_init_vc_handling();
 
-	/* Initialize TSS before setting up traps so ISTs work */
-	cpu_init_exception_handling();
-	/* Setup traps as cpu_init() might #GP */
 	idt_setup_traps();
+
+	cpu_init_exception_handling();
 	cpu_init();
+
+	idt_setup_ist_traps();
 }

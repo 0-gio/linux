@@ -236,7 +236,7 @@ static void llc_shdlc_rcv_i_frame(struct llc_shdlc *shdlc,
 		goto exit;
 	}
 
-	if (!shdlc->t1_active) {
+	if (shdlc->t1_active == false) {
 		shdlc->t1_active = true;
 		mod_timer(&shdlc->t1_timer, jiffies +
 			  msecs_to_jiffies(SHDLC_T1_VALUE_MS(shdlc->w)));
@@ -406,7 +406,7 @@ static void llc_shdlc_rcv_u_frame(struct llc_shdlc *shdlc,
 		case SHDLC_NEGOTIATING:
 		case SHDLC_CONNECTING:
 			/*
-			 * We sent RSET, but chip wants to negotiate or we
+			 * We sent RSET, but chip wants to negociate or we
 			 * got RSET before we managed to send out our.
 			 */
 			if (skb->len > 0)
@@ -779,14 +779,6 @@ static void llc_shdlc_deinit(struct nfc_llc *llc)
 {
 	struct llc_shdlc *shdlc = nfc_llc_get_data(llc);
 
-	timer_shutdown_sync(&shdlc->connect_timer);
-	timer_shutdown_sync(&shdlc->t1_timer);
-	timer_shutdown_sync(&shdlc->t2_timer);
-	shdlc->t1_active = false;
-	shdlc->t2_active = false;
-
-	cancel_work_sync(&shdlc->sm_work);
-
 	skb_queue_purge(&shdlc->rcv_q);
 	skb_queue_purge(&shdlc->send_q);
 	skb_queue_purge(&shdlc->ack_pending_q);
@@ -828,7 +820,7 @@ static int llc_shdlc_xmit_from_hci(struct nfc_llc *llc, struct sk_buff *skb)
 	return 0;
 }
 
-static const struct nfc_llc_ops llc_shdlc_ops = {
+static struct nfc_llc_ops llc_shdlc_ops = {
 	.init = llc_shdlc_init,
 	.deinit = llc_shdlc_deinit,
 	.start = llc_shdlc_start,

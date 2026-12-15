@@ -9,12 +9,24 @@
 #define _NFSD_TRACE_H
 
 #include <linux/tracepoint.h>
-#include <linux/sunrpc/xprt.h>
-#include <trace/misc/nfs.h>
-
 #include "export.h"
 #include "nfsfh.h"
-#include "xdr4.h"
+
+#define NFSD_TRACE_PROC_ARG_FIELDS \
+		__field(unsigned int, netns_ino) \
+		__field(u32, xid) \
+		__array(unsigned char, server, sizeof(struct sockaddr_in6)) \
+		__array(unsigned char, client, sizeof(struct sockaddr_in6))
+
+#define NFSD_TRACE_PROC_ARG_ASSIGNMENTS \
+		do { \
+			__entry->netns_ino = SVC_NET(rqstp)->ns.inum; \
+			__entry->xid = be32_to_cpu(rqstp->rq_xid); \
+			memcpy(__entry->server, &rqstp->rq_xprt->xpt_local, \
+			       rqstp->rq_xprt->xpt_locallen); \
+			memcpy(__entry->client, &rqstp->rq_xprt->xpt_remote, \
+			       rqstp->rq_xprt->xpt_remotelen); \
+		} while (0);
 
 #define NFSD_TRACE_PROC_RES_FIELDS \
 		__field(unsigned int, netns_ino) \
@@ -40,22 +52,16 @@ DECLARE_EVENT_CLASS(nfsd_xdr_err_class,
 	),
 	TP_ARGS(rqstp),
 	TP_STRUCT__entry(
-		__field(unsigned int, netns_ino)
-		__field(u32, xid)
+		NFSD_TRACE_PROC_ARG_FIELDS
+
 		__field(u32, vers)
 		__field(u32, proc)
-		__sockaddr(server, rqstp->rq_xprt->xpt_locallen)
-		__sockaddr(client, rqstp->rq_xprt->xpt_remotelen)
 	),
 	TP_fast_assign(
-		const struct svc_xprt *xprt = rqstp->rq_xprt;
+		NFSD_TRACE_PROC_ARG_ASSIGNMENTS
 
-		__entry->netns_ino = xprt->xpt_net->ns.inum;
-		__entry->xid = be32_to_cpu(rqstp->rq_xid);
 		__entry->vers = rqstp->rq_vers;
 		__entry->proc = rqstp->rq_proc;
-		__assign_sockaddr(server, &xprt->xpt_local, xprt->xpt_locallen);
-		__assign_sockaddr(client, &xprt->xpt_remote, xprt->xpt_remotelen);
 	),
 	TP_printk("xid=0x%08x vers=%u proc=%u",
 		__entry->xid, __entry->vers, __entry->proc
@@ -87,26 +93,19 @@ DEFINE_NFSD_XDR_ERR_EVENT(cant_encode);
 		{ NFSD_MAY_64BIT_COOKIE,	"64BIT_COOKIE" })
 
 TRACE_EVENT(nfsd_compound,
-	TP_PROTO(
-		const struct svc_rqst *rqst,
-		const char *tag,
-		u32 taglen,
-		u32 opcnt
-	),
-	TP_ARGS(rqst, tag, taglen, opcnt),
+	TP_PROTO(const struct svc_rqst *rqst,
+		 u32 args_opcnt),
+	TP_ARGS(rqst, args_opcnt),
 	TP_STRUCT__entry(
 		__field(u32, xid)
-		__field(u32, opcnt)
-		__string_len(tag, tag, taglen)
+		__field(u32, args_opcnt)
 	),
 	TP_fast_assign(
 		__entry->xid = be32_to_cpu(rqst->rq_xid);
-		__entry->opcnt = opcnt;
-		__assign_str_len(tag, tag, taglen);
+		__entry->args_opcnt = args_opcnt;
 	),
-	TP_printk("xid=0x%08x opcnt=%u tag=%s",
-		__entry->xid, __entry->opcnt, __get_str(tag)
-	)
+	TP_printk("xid=0x%08x opcnt=%u",
+		__entry->xid, __entry->args_opcnt)
 )
 
 TRACE_EVENT(nfsd_compound_status,
@@ -181,97 +180,6 @@ TRACE_EVENT(nfsd_compound_encode_err,
 		__entry->opnum, __entry->status)
 );
 
-#define show_fs_file_type(x) \
-	__print_symbolic(x, \
-		{ S_IFLNK,		"LNK" }, \
-		{ S_IFREG,		"REG" }, \
-		{ S_IFDIR,		"DIR" }, \
-		{ S_IFCHR,		"CHR" }, \
-		{ S_IFBLK,		"BLK" }, \
-		{ S_IFIFO,		"FIFO" }, \
-		{ S_IFSOCK,		"SOCK" })
-
-TRACE_EVENT(nfsd_fh_verify,
-	TP_PROTO(
-		const struct svc_rqst *rqstp,
-		const struct svc_fh *fhp,
-		umode_t type,
-		int access
-	),
-	TP_ARGS(rqstp, fhp, type, access),
-	TP_STRUCT__entry(
-		__field(unsigned int, netns_ino)
-		__sockaddr(server, rqstp->rq_xprt->xpt_remotelen)
-		__sockaddr(client, rqstp->rq_xprt->xpt_remotelen)
-		__field(u32, xid)
-		__field(u32, fh_hash)
-		__field(const void *, inode)
-		__field(unsigned long, type)
-		__field(unsigned long, access)
-	),
-	TP_fast_assign(
-		__entry->netns_ino = SVC_NET(rqstp)->ns.inum;
-		__assign_sockaddr(server, &rqstp->rq_xprt->xpt_local,
-		       rqstp->rq_xprt->xpt_locallen);
-		__assign_sockaddr(client, &rqstp->rq_xprt->xpt_remote,
-				  rqstp->rq_xprt->xpt_remotelen);
-		__entry->xid = be32_to_cpu(rqstp->rq_xid);
-		__entry->fh_hash = knfsd_fh_hash(&fhp->fh_handle);
-		__entry->inode = d_inode(fhp->fh_dentry);
-		__entry->type = type;
-		__entry->access = access;
-	),
-	TP_printk("xid=0x%08x fh_hash=0x%08x type=%s access=%s",
-		__entry->xid, __entry->fh_hash,
-		show_fs_file_type(__entry->type),
-		show_nfsd_may_flags(__entry->access)
-	)
-);
-
-TRACE_EVENT_CONDITION(nfsd_fh_verify_err,
-	TP_PROTO(
-		const struct svc_rqst *rqstp,
-		const struct svc_fh *fhp,
-		umode_t type,
-		int access,
-		__be32 error
-	),
-	TP_ARGS(rqstp, fhp, type, access, error),
-	TP_CONDITION(error),
-	TP_STRUCT__entry(
-		__field(unsigned int, netns_ino)
-		__sockaddr(server, rqstp->rq_xprt->xpt_remotelen)
-		__sockaddr(client, rqstp->rq_xprt->xpt_remotelen)
-		__field(u32, xid)
-		__field(u32, fh_hash)
-		__field(const void *, inode)
-		__field(unsigned long, type)
-		__field(unsigned long, access)
-		__field(int, error)
-	),
-	TP_fast_assign(
-		__entry->netns_ino = SVC_NET(rqstp)->ns.inum;
-		__assign_sockaddr(server, &rqstp->rq_xprt->xpt_local,
-		       rqstp->rq_xprt->xpt_locallen);
-		__assign_sockaddr(client, &rqstp->rq_xprt->xpt_remote,
-				  rqstp->rq_xprt->xpt_remotelen);
-		__entry->xid = be32_to_cpu(rqstp->rq_xid);
-		__entry->fh_hash = knfsd_fh_hash(&fhp->fh_handle);
-		if (fhp->fh_dentry)
-			__entry->inode = d_inode(fhp->fh_dentry);
-		else
-			__entry->inode = NULL;
-		__entry->type = type;
-		__entry->access = access;
-		__entry->error = be32_to_cpu(error);
-	),
-	TP_printk("xid=0x%08x fh_hash=0x%08x type=%s access=%s error=%d",
-		__entry->xid, __entry->fh_hash,
-		show_fs_file_type(__entry->type),
-		show_nfsd_may_flags(__entry->access),
-		__entry->error
-	)
-);
 
 DECLARE_EVENT_CLASS(nfsd_fh_err_class,
 	TP_PROTO(struct svc_rqst *rqstp,
@@ -478,16 +386,18 @@ TRACE_EVENT(nfsd_dirent,
 	TP_STRUCT__entry(
 		__field(u32, fh_hash)
 		__field(u64, ino)
-		__string_len(name, name, namlen)
+		__field(int, len)
+		__dynamic_array(unsigned char, name, namlen)
 	),
 	TP_fast_assign(
 		__entry->fh_hash = fhp ? knfsd_fh_hash(&fhp->fh_handle) : 0;
 		__entry->ino = ino;
-		__assign_str_len(name, name, namlen)
+		__entry->len = namlen;
+		memcpy(__get_str(name), name, namlen);
 	),
-	TP_printk("fh_hash=0x%08x ino=%llu name=%s",
-		__entry->fh_hash, __entry->ino, __get_str(name)
-	)
+	TP_printk("fh_hash=0x%08x ino=%llu name=%.*s",
+		__entry->fh_hash, __entry->ino,
+		__entry->len, __get_str(name))
 )
 
 DECLARE_EVENT_CLASS(nfsd_copy_err_class,
@@ -841,7 +751,7 @@ DECLARE_EVENT_CLASS(nfsd_clid_class,
 		__array(unsigned char, addr, sizeof(struct sockaddr_in6))
 		__field(unsigned long, flavor)
 		__array(unsigned char, verifier, NFS4_VERIFIER_SIZE)
-		__string_len(name, clp->cl_name.data, clp->cl_name.len)
+		__dynamic_array(char, name, clp->cl_name.len + 1)
 	),
 	TP_fast_assign(
 		__entry->cl_boot = clp->cl_clientid.cl_boot;
@@ -851,7 +761,8 @@ DECLARE_EVENT_CLASS(nfsd_clid_class,
 		__entry->flavor = clp->cl_cred.cr_flavor;
 		memcpy(__entry->verifier, (void *)&clp->cl_verifier,
 		       NFS4_VERIFIER_SIZE);
-		__assign_str_len(name, clp->cl_name.data, clp->cl_name.len);
+		memcpy(__get_str(name), clp->cl_name.data, clp->cl_name.len);
+		__get_str(name)[clp->cl_name.len] = '\0';
 	),
 	TP_printk("addr=%pISpc name='%s' verifier=0x%s flavor=%s client=%08x:%08x",
 		__entry->addr, __get_str(name),
@@ -1518,32 +1429,6 @@ TRACE_EVENT(nfsd_cb_offload,
 		__entry->fh_hash, __entry->count, __entry->status)
 );
 
-TRACE_EVENT(nfsd_cb_recall_any,
-	TP_PROTO(
-		const struct nfsd4_cb_recall_any *ra
-	),
-	TP_ARGS(ra),
-	TP_STRUCT__entry(
-		__field(u32, cl_boot)
-		__field(u32, cl_id)
-		__field(u32, keep)
-		__field(unsigned long, bmval0)
-		__sockaddr(addr, ra->ra_cb.cb_clp->cl_cb_conn.cb_addrlen)
-	),
-	TP_fast_assign(
-		__entry->cl_boot = ra->ra_cb.cb_clp->cl_clientid.cl_boot;
-		__entry->cl_id = ra->ra_cb.cb_clp->cl_clientid.cl_id;
-		__entry->keep = ra->ra_keep;
-		__entry->bmval0 = ra->ra_bmval[0];
-		__assign_sockaddr(addr, &ra->ra_cb.cb_clp->cl_addr,
-				  ra->ra_cb.cb_clp->cl_cb_conn.cb_addrlen);
-	),
-	TP_printk("addr=%pISpc client %08x:%08x keep=%u bmval0=%s",
-		__get_sockaddr(addr), __entry->cl_boot, __entry->cl_id,
-		__entry->keep, show_rca_mask(__entry->bmval0)
-	)
-);
-
 DECLARE_EVENT_CLASS(nfsd_cb_done_class,
 	TP_PROTO(
 		const stateid_t *stp,
@@ -1582,27 +1467,6 @@ DEFINE_NFSD_CB_DONE_EVENT(nfsd_cb_recall_done);
 DEFINE_NFSD_CB_DONE_EVENT(nfsd_cb_notify_lock_done);
 DEFINE_NFSD_CB_DONE_EVENT(nfsd_cb_layout_done);
 DEFINE_NFSD_CB_DONE_EVENT(nfsd_cb_offload_done);
-
-TRACE_EVENT(nfsd_cb_recall_any_done,
-	TP_PROTO(
-		const struct nfsd4_callback *cb,
-		const struct rpc_task *task
-	),
-	TP_ARGS(cb, task),
-	TP_STRUCT__entry(
-		__field(u32, cl_boot)
-		__field(u32, cl_id)
-		__field(int, status)
-	),
-	TP_fast_assign(
-		__entry->status = task->tk_status;
-		__entry->cl_boot = cb->cb_clp->cl_clientid.cl_boot;
-		__entry->cl_id = cb->cb_clp->cl_clientid.cl_id;
-	),
-	TP_printk("client %08x:%08x status=%d",
-		__entry->cl_boot, __entry->cl_id, __entry->status
-	)
-);
 
 #endif /* _NFSD_TRACE_H */
 

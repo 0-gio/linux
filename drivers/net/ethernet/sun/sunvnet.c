@@ -513,7 +513,7 @@ err_out_put_mdesc:
 	return err;
 }
 
-static void vnet_port_remove(struct vio_dev *vdev)
+static int vnet_port_remove(struct vio_dev *vdev)
 {
 	struct vnet_port *port = dev_get_drvdata(&vdev->dev);
 
@@ -536,6 +536,7 @@ static void vnet_port_remove(struct vio_dev *vdev)
 
 		kfree(port);
 	}
+	return 0;
 }
 
 static const struct vio_device_id vnet_port_match[] = {

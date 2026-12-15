@@ -3,16 +3,6 @@
  * Copyright (c) 2007-2017 Nicira, Inc.
  */
 
-/*
- * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
- * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
- */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023.
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
-
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include "flow.h"
@@ -72,11 +62,8 @@ static bool actions_may_change_flow(const struct nlattr *actions)
 		case OVS_ACTION_ATTR_RECIRC:
 		case OVS_ACTION_ATTR_TRUNC:
 		case OVS_ACTION_ATTR_USERSPACE:
-		case OVS_ACTION_ATTR_SET_OF_MARK1:
-		case OVS_ACTION_ATTR_SET_OF_MARK2:
-		case OVS_ACTION_ATTR_SKIP_ACC:
 			break;
-		case OVS_ACTION_ATTR_MULTICAST_OUTPUT:
+
 		case OVS_ACTION_ATTR_CT:
 		case OVS_ACTION_ATTR_CT_CLEAR:
 		case OVS_ACTION_ATTR_HASH:
@@ -2249,11 +2236,15 @@ int ovs_nla_put_mask(const struct sw_flow *flow, struct sk_buff *skb)
 				OVS_FLOW_ATTR_MASK, true, skb);
 }
 
+#define MAX_ACTIONS_BUFSIZE	(32 * 1024)
+
 static struct sw_flow_actions *nla_alloc_flow_actions(int size)
 {
 	struct sw_flow_actions *sfa;
 
-	sfa = kmalloc(kmalloc_size_roundup(sizeof(*sfa) + size), GFP_KERNEL);
+	WARN_ON_ONCE(size > MAX_ACTIONS_BUFSIZE);
+
+	sfa = kmalloc(sizeof(*sfa) + size, GFP_KERNEL);
 	if (!sfa)
 		return ERR_PTR(-ENOMEM);
 
@@ -2338,7 +2329,7 @@ static void ovs_nla_free_nested_actions(const struct nlattr *actions, int len)
 	/* Whenever new actions are added, the need to update this
 	 * function should be considered.
 	 */
-	BUILD_BUG_ON(OVS_ACTION_ATTR_MAX != 27);
+	BUILD_BUG_ON(OVS_ACTION_ATTR_MAX != 23);
 
 	if (!actions)
 		return;
@@ -2408,6 +2399,15 @@ static struct nlattr *reserve_sfa_size(struct sw_flow_actions **sfa,
 
 	new_acts_size = max(next_offset + req_size, ksize(*sfa) * 2);
 
+	if (new_acts_size > MAX_ACTIONS_BUFSIZE) {
+		if ((next_offset + req_size) > MAX_ACTIONS_BUFSIZE) {
+			OVS_NLERR(log, "Flow action size exceeds max %u",
+				  MAX_ACTIONS_BUFSIZE);
+			return ERR_PTR(-EMSGSIZE);
+		}
+		new_acts_size = MAX_ACTIONS_BUFSIZE;
+	}
+
 	acts = nla_alloc_flow_actions(new_acts_size);
 	if (IS_ERR(acts))
 		return (void *)acts;
@@ -2465,56 +2465,13 @@ static inline int add_nested_action_start(struct sw_flow_actions **sfa,
 	return used;
 }
 
-static inline int add_nested_action_end(struct sw_flow_actions *sfa,
-					int st_offset)
+static inline void add_nested_action_end(struct sw_flow_actions *sfa,
+					 int st_offset)
 {
-	struct nlattr *a;
-	u32 attr_len;
+	struct nlattr *a = (struct nlattr *) ((unsigned char *)sfa->actions +
+							       st_offset);
 
-	if (WARN_ON_ONCE(st_offset < 0 ||
-			 (u32)st_offset > sfa->actions_len))
-		return -EINVAL;
-
-	attr_len = sfa->actions_len - (u32)st_offset;
-	if (WARN_ON_ONCE(attr_len < NLA_HDRLEN))
-		return -EINVAL;
-
-	if (attr_len > U16_MAX)
-		return -EMSGSIZE;
-
-	a = (struct nlattr *)((u8 *)sfa->actions + st_offset);
-	a->nla_len = attr_len;
-	return 0;
-}
-
-/* Free the generated action-list tail at @start and truncate it.
- * If @nested, @start points to its containing nlattr header.
- */
-static void ovs_nla_trim(struct sw_flow_actions *sfa, int start, bool nested)
-{
-	const struct nlattr *actions;
-	u32 len;
-
-	if (start < 0)
-		return;
-
-	if (WARN_ON_ONCE((u32)start > sfa->actions_len))
-		return;
-
-	actions = (const struct nlattr *)((u8 *)sfa->actions + start);
-	len = sfa->actions_len - (u32)start;
-
-	if (nested) {
-		if (len < NLA_HDRLEN)
-			goto out;
-
-		actions = (const struct nlattr *)((u8 *)actions + NLA_HDRLEN);
-		len -= NLA_HDRLEN;
-	}
-
-	ovs_nla_free_nested_actions(actions, len);
-out:
-	sfa->actions_len = start;
+	a->nla_len = sfa->actions_len - st_offset;
 }
 
 static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
@@ -2534,7 +2491,6 @@ static int validate_and_copy_sample(struct net *net, const struct nlattr *attr,
 	const struct nlattr *attrs[OVS_SAMPLE_ATTR_MAX + 1];
 	const struct nlattr *probability, *actions;
 	const struct nlattr *a;
-	int actions_start;
 	int rem, start, err;
 	struct sample_arg arg;
 
@@ -2578,27 +2534,18 @@ static int validate_and_copy_sample(struct net *net, const struct nlattr *attr,
 	err = ovs_nla_add_action(sfa, OVS_SAMPLE_ATTR_ARG, &arg, sizeof(arg),
 				 log);
 	if (err)
-		goto err;
+		return err;
 
-	actions_start = (*sfa)->actions_len;
 	err = __ovs_nla_copy_actions(net, actions, key, sfa,
 				     eth_type, vlan_tci, mpls_label_count, log,
 				     depth + 1);
 
 	if (err)
-		goto err_free;
+		return err;
 
-	err = add_nested_action_end(*sfa, start);
-	if (err)
-		goto err_free;
+	add_nested_action_end(*sfa, start);
 
 	return 0;
-
-err_free:
-	ovs_nla_trim(*sfa, actions_start, false);
-err:
-	(*sfa)->actions_len = start;
-	return err;
 }
 
 static int validate_and_copy_dec_ttl(struct net *net,
@@ -2621,56 +2568,33 @@ static int validate_and_copy_dec_ttl(struct net *net,
 		if (type > OVS_DEC_TTL_ATTR_MAX)
 			continue;
 
-		if (!type || attrs[type]) {
-			OVS_NLERR(log, "Duplicate or invalid key (type %d).",
-				  type);
+		if (!type || attrs[type])
 			return -EINVAL;
-		}
 
 		attrs[type] = a;
 	}
 
-	if (rem) {
-		OVS_NLERR(log, "Message has %d unknown bytes.", rem);
-		return -EINVAL;
-	}
-
 	actions = attrs[OVS_DEC_TTL_ATTR_ACTION];
-	if (!actions || (nla_len(actions) && nla_len(actions) < NLA_HDRLEN)) {
-		OVS_NLERR(log, "Missing valid actions attribute.");
+	if (rem || !actions || (nla_len(actions) && nla_len(actions) < NLA_HDRLEN))
 		return -EINVAL;
-	}
 
 	start = add_nested_action_start(sfa, OVS_ACTION_ATTR_DEC_TTL, log);
 	if (start < 0)
 		return start;
 
 	action_start = add_nested_action_start(sfa, OVS_DEC_TTL_ATTR_ACTION, log);
-	if (action_start < 0) {
-		err = action_start;
-		goto err;
-	}
+	if (action_start < 0)
+		return action_start;
 
 	err = __ovs_nla_copy_actions(net, actions, key, sfa, eth_type,
 				     vlan_tci, mpls_label_count, log,
 				     depth + 1);
 	if (err)
-		goto err_free;
+		return err;
 
-	err = add_nested_action_end(*sfa, action_start);
-	if (err)
-		goto err_free;
-
-	err = add_nested_action_end(*sfa, start);
-	if (err)
-		goto err_free;
+	add_nested_action_end(*sfa, action_start);
+	add_nested_action_end(*sfa, start);
 	return 0;
-
-err_free:
-	ovs_nla_trim(*sfa, action_start, true);
-err:
-	(*sfa)->actions_len = start;
-	return err;
 }
 
 static int validate_and_copy_clone(struct net *net,
@@ -2681,7 +2605,6 @@ static int validate_and_copy_clone(struct net *net,
 				   u32 mpls_label_count, bool log, bool last,
 				   u32 depth)
 {
-	int actions_start;
 	int start, err;
 	u32 exec;
 
@@ -2697,26 +2620,17 @@ static int validate_and_copy_clone(struct net *net,
 	err = ovs_nla_add_action(sfa, OVS_CLONE_ATTR_EXEC, &exec,
 				 sizeof(exec), log);
 	if (err)
-		goto err;
+		return err;
 
-	actions_start = (*sfa)->actions_len;
 	err = __ovs_nla_copy_actions(net, attr, key, sfa,
 				     eth_type, vlan_tci, mpls_label_count, log,
 				     depth + 1);
 	if (err)
-		goto err_free;
+		return err;
 
-	err = add_nested_action_end(*sfa, start);
-	if (err)
-		goto err_free;
+	add_nested_action_end(*sfa, start);
 
 	return 0;
-
-err_free:
-	ovs_nla_trim(*sfa, actions_start, false);
-err:
-	(*sfa)->actions_len = start;
-	return err;
 }
 
 void ovs_match_init(struct sw_flow_match *match,
@@ -2807,20 +2721,20 @@ static int validate_and_copy_set_tun(const struct nlattr *attr,
 	tun_dst = metadata_dst_alloc(key.tun_opts_len, METADATA_IP_TUNNEL,
 				     GFP_KERNEL);
 
-	if (!tun_dst) {
-		err = -ENOMEM;
-		goto err;
-	}
+	if (!tun_dst)
+		return -ENOMEM;
 
 	err = dst_cache_init(&tun_dst->u.tun_info.dst_cache, GFP_KERNEL);
-	if (err)
-		goto err_free_tun_dst;
+	if (err) {
+		dst_release((struct dst_entry *)tun_dst);
+		return err;
+	}
 
 	a = __add_action(sfa, OVS_KEY_ATTR_TUNNEL_INFO, NULL,
 			 sizeof(*ovs_tun), log);
 	if (IS_ERR(a)) {
-		err = PTR_ERR(a);
-		goto err_free_tun_dst;
+		dst_release((struct dst_entry *)tun_dst);
+		return PTR_ERR(a);
 	}
 
 	ovs_tun = nla_data(a);
@@ -2841,16 +2755,8 @@ static int validate_and_copy_set_tun(const struct nlattr *attr,
 	ip_tunnel_info_opts_set(tun_info,
 				TUN_METADATA_OPTS(&key, key.tun_opts_len),
 				key.tun_opts_len, dst_opt_type);
-	err = add_nested_action_end(*sfa, start);
-	if (WARN_ON_ONCE(err))
-		goto err_free_tun_dst;
+	add_nested_action_end(*sfa, start);
 
-	return 0;
-
-err_free_tun_dst:
-	dst_release((struct dst_entry *)tun_dst);
-err:
-	(*sfa)->actions_len = start;
 	return err;
 }
 
@@ -3023,7 +2929,7 @@ static int validate_set(const struct nlattr *a,
 
 	/* Convert non-masked non-tunnel set actions to masked set actions. */
 	if (!masked && key_type != OVS_KEY_ATTR_TUNNEL) {
-		int err, start, len = key_len * 2;
+		int start, len = key_len * 2;
 		struct nlattr *at;
 
 		*skip_copy = true;
@@ -3035,11 +2941,8 @@ static int validate_set(const struct nlattr *a,
 			return start;
 
 		at = __add_action(sfa, key_type, NULL, len, log);
-		if (IS_ERR(at)) {
-			err = PTR_ERR(at);
-			(*sfa)->actions_len = start;
-			return err;
-		}
+		if (IS_ERR(at))
+			return PTR_ERR(at);
 
 		memcpy(nla_data(at), nla_data(ovs_key), key_len); /* Key. */
 		memset(nla_data(at) + key_len, 0xff, key_len);    /* Mask. */
@@ -3049,11 +2952,7 @@ static int validate_set(const struct nlattr *a,
 
 			mask->ipv6_label &= htonl(0x000FFFFF);
 		}
-		err = add_nested_action_end(*sfa, start);
-		if (WARN_ON_ONCE(err)) {
-			(*sfa)->actions_len = start;
-			return err;
-		}
+		add_nested_action_end(*sfa, start);
 	}
 
 	return 0;
@@ -3098,8 +2997,7 @@ static int validate_and_copy_check_pkt_len(struct net *net,
 	const struct nlattr *acts_if_greater, *acts_if_lesser_eq;
 	struct nlattr *a[OVS_CHECK_PKT_LEN_ATTR_MAX + 1];
 	struct check_pkt_len_arg arg;
-	int greater_acts_start = -1;
-	int lesser_acts_start = -1;
+	int nested_acts_start;
 	int start, err;
 
 	err = nla_parse_deprecated_strict(a, OVS_CHECK_PKT_LEN_ATTR_MAX,
@@ -3134,58 +3032,37 @@ static int validate_and_copy_check_pkt_len(struct net *net,
 	err = ovs_nla_add_action(sfa, OVS_CHECK_PKT_LEN_ATTR_ARG, &arg,
 				 sizeof(arg), log);
 	if (err)
-		goto err_free;
+		return err;
 
-	lesser_acts_start =
-		add_nested_action_start(sfa,
-					OVS_CHECK_PKT_LEN_ATTR_ACTIONS_IF_LESS_EQUAL,
-					log);
-	if (lesser_acts_start < 0) {
-		err = lesser_acts_start;
-		goto err_free;
-	}
+	nested_acts_start = add_nested_action_start(sfa,
+		OVS_CHECK_PKT_LEN_ATTR_ACTIONS_IF_LESS_EQUAL, log);
+	if (nested_acts_start < 0)
+		return nested_acts_start;
 
 	err = __ovs_nla_copy_actions(net, acts_if_lesser_eq, key, sfa,
 				     eth_type, vlan_tci, mpls_label_count, log,
 				     depth + 1);
 
 	if (err)
-		goto err_free;
+		return err;
 
-	err = add_nested_action_end(*sfa, lesser_acts_start);
-	if (err)
-		goto err_free;
+	add_nested_action_end(*sfa, nested_acts_start);
 
-	greater_acts_start =
-		add_nested_action_start(sfa,
-					OVS_CHECK_PKT_LEN_ATTR_ACTIONS_IF_GREATER,
-					log);
-	if (greater_acts_start < 0) {
-		err = greater_acts_start;
-		goto err_free;
-	}
+	nested_acts_start = add_nested_action_start(sfa,
+		OVS_CHECK_PKT_LEN_ATTR_ACTIONS_IF_GREATER, log);
+	if (nested_acts_start < 0)
+		return nested_acts_start;
 
 	err = __ovs_nla_copy_actions(net, acts_if_greater, key, sfa,
 				     eth_type, vlan_tci, mpls_label_count, log,
 				     depth + 1);
 
 	if (err)
-		goto err_free;
+		return err;
 
-	err = add_nested_action_end(*sfa, greater_acts_start);
-	if (err)
-		goto err_free;
-
-	err = add_nested_action_end(*sfa, start);
-	if (err)
-		goto err_free;
+	add_nested_action_end(*sfa, nested_acts_start);
+	add_nested_action_end(*sfa, start);
 	return 0;
-
-err_free:
-	ovs_nla_trim(*sfa, greater_acts_start, true);
-	ovs_nla_trim(*sfa, lesser_acts_start, true);
-	ovs_nla_trim(*sfa, start, false);
-	return err;
 }
 
 static int copy_action(const struct nlattr *from,
@@ -3220,7 +3097,6 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 		/* Expected argument lengths, (u32)-1 for variable length. */
 		static const u32 action_lens[OVS_ACTION_ATTR_MAX + 1] = {
 			[OVS_ACTION_ATTR_OUTPUT] = sizeof(u32),
-			[OVS_ACTION_ATTR_MULTICAST_OUTPUT] = sizeof(struct ovs_action_mcast_output),
 			[OVS_ACTION_ATTR_RECIRC] = sizeof(u32),
 			[OVS_ACTION_ATTR_USERSPACE] = (u32)-1,
 			[OVS_ACTION_ATTR_PUSH_MPLS] = sizeof(struct ovs_action_push_mpls),
@@ -3241,9 +3117,6 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 			[OVS_ACTION_ATTR_METER] = sizeof(u32),
 			[OVS_ACTION_ATTR_CLONE] = (u32)-1,
 			[OVS_ACTION_ATTR_CHECK_PKT_LEN] = (u32)-1,
-			[OVS_ACTION_ATTR_SET_OF_MARK1] = sizeof(struct ovs_action_set_of_mark),
-			[OVS_ACTION_ATTR_SET_OF_MARK2] = sizeof(struct ovs_action_set_of_mark),
-			[OVS_ACTION_ATTR_SKIP_ACC] = sizeof(struct ovs_action_skip_acc),
 			[OVS_ACTION_ATTR_ADD_MPLS] = sizeof(struct ovs_action_add_mpls),
 			[OVS_ACTION_ATTR_DEC_TTL] = (u32)-1,
 		};
@@ -3261,11 +3134,6 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 		case OVS_ACTION_ATTR_UNSPEC:
 			return -EINVAL;
 
-		case OVS_ACTION_ATTR_SET_OF_MARK1:
-		case OVS_ACTION_ATTR_SET_OF_MARK2:
-		case OVS_ACTION_ATTR_SKIP_ACC:
-			break;
-
 		case OVS_ACTION_ATTR_USERSPACE:
 			err = validate_userspace(a);
 			if (err)
@@ -3277,13 +3145,6 @@ static int __ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 				return -EINVAL;
 			break;
 
-		case OVS_ACTION_ATTR_MULTICAST_OUTPUT: {
-			struct ovs_action_mcast_output *mcast_output = nla_data(a);
-			if (mcast_output->out_port >= DP_MAX_PORTS)
-				return -EINVAL;
-
-			break;
-		}
 		case OVS_ACTION_ATTR_TRUNC: {
 			const struct ovs_action_trunc *trunc = nla_data(a);
 
@@ -3554,7 +3415,7 @@ int ovs_nla_copy_actions(struct net *net, const struct nlattr *attr,
 	int err;
 	u32 mpls_label_count = 0;
 
-	*sfa = nla_alloc_flow_actions(nla_len(attr));
+	*sfa = nla_alloc_flow_actions(min(nla_len(attr), MAX_ACTIONS_BUFSIZE));
 	if (IS_ERR(*sfa))
 		return PTR_ERR(*sfa);
 

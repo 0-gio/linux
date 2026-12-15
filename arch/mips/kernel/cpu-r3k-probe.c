@@ -21,7 +21,6 @@
 #include <asm/fpu.h>
 #include <asm/mipsregs.h>
 #include <asm/elf.h>
-#include <asm/traps.h>
 
 #include "fpu-probe.h"
 
@@ -161,8 +160,6 @@ void cpu_probe(void)
 		cpu_set_nofpu_opts(c);
 
 	c->vmbits = 31;
-
-	reserve_exception_space(0, 0x400);
 }
 
 void cpu_report(void)

@@ -631,39 +631,15 @@ static inline ktime_t hrtimer_update_base(struct hrtimer_cpu_base *base)
 /*
  * Is the high resolution mode active ?
  */
-static inline int hrtimer_hres_active(struct hrtimer_cpu_base *cpu_base)
+static inline int __hrtimer_hres_active(struct hrtimer_cpu_base *cpu_base)
 {
 	return IS_ENABLED(CONFIG_HIGH_RES_TIMERS) ?
 		cpu_base->hres_active : 0;
 }
 
-static void __hrtimer_reprogram(struct hrtimer_cpu_base *cpu_base,
-				struct hrtimer *next_timer,
-				ktime_t expires_next)
+static inline int hrtimer_hres_active(void)
 {
-	cpu_base->expires_next = expires_next;
-
-	/*
-	 * If hres is not active, hardware does not have to be
-	 * reprogrammed yet.
-	 *
-	 * If a hang was detected in the last timer interrupt then we
-	 * leave the hang delay active in the hardware. We want the
-	 * system to make progress. That also prevents the following
-	 * scenario:
-	 * T1 expires 50ms from now
-	 * T2 expires 5s from now
-	 *
-	 * T1 is removed, so this code is called and would reprogram
-	 * the hardware to 5s from now. Any hrtimer_start after that
-	 * will not reprogram the hardware due to hang_detected being
-	 * set. So we'd effectively block all timers until the T2 event
-	 * fires.
-	 */
-	if (!hrtimer_hres_active(cpu_base) || cpu_base->hang_detected)
-		return;
-
-	tick_program_event(expires_next, 1);
+	return __hrtimer_hres_active(this_cpu_ptr(&hrtimer_bases));
 }
 
 /*
@@ -681,7 +657,29 @@ hrtimer_force_reprogram(struct hrtimer_cpu_base *cpu_base, int skip_equal)
 	if (skip_equal && expires_next == cpu_base->expires_next)
 		return;
 
-	__hrtimer_reprogram(cpu_base, cpu_base->next_timer, expires_next);
+	cpu_base->expires_next = expires_next;
+
+	/*
+	 * If hres is not active, hardware does not have to be
+	 * reprogrammed yet.
+	 *
+	 * If a hang was detected in the last timer interrupt then we
+	 * leave the hang delay active in the hardware. We want the
+	 * system to make progress. That also prevents the following
+	 * scenario:
+	 * T1 expires 50ms from now
+	 * T2 expires 5s from now
+	 *
+	 * T1 is removed, so this code is called and would reprogram
+	 * the hardware to 5s from now. Any hrtimer_start after that
+	 * will not reprogram the hardware due to hang_detected being
+	 * set. So we'd effectivly block all timers until the T2 event
+	 * fires.
+	 */
+	if (!__hrtimer_hres_active(cpu_base) || cpu_base->hang_detected)
+		return;
+
+	tick_program_event(cpu_base->expires_next, 1);
 }
 
 /* High resolution timer related functions */
@@ -712,7 +710,23 @@ static inline int hrtimer_is_hres_enabled(void)
 	return hrtimer_hres_enabled;
 }
 
-static void retrigger_next_event(void *arg);
+/*
+ * Retrigger next event is called after clock was set
+ *
+ * Called with interrupts disabled via on_each_cpu()
+ */
+static void retrigger_next_event(void *arg)
+{
+	struct hrtimer_cpu_base *base = this_cpu_ptr(&hrtimer_bases);
+
+	if (!__hrtimer_hres_active(base))
+		return;
+
+	raw_spin_lock(&base->lock);
+	hrtimer_update_base(base);
+	hrtimer_force_reprogram(base, 0);
+	raw_spin_unlock(&base->lock);
+}
 
 /*
  * Switch to high resolution mode
@@ -738,50 +752,9 @@ static void hrtimer_switch_to_hres(void)
 
 static inline int hrtimer_is_hres_enabled(void) { return 0; }
 static inline void hrtimer_switch_to_hres(void) { }
+static inline void retrigger_next_event(void *arg) { }
 
 #endif /* CONFIG_HIGH_RES_TIMERS */
-/*
- * Retrigger next event is called after clock was set with interrupts
- * disabled through an SMP function call or directly from low level
- * resume code.
- *
- * This is only invoked when:
- *	- CONFIG_HIGH_RES_TIMERS is enabled.
- *	- CONFIG_NOHZ_COMMON is enabled
- *
- * For the other cases this function is empty and because the call sites
- * are optimized out it vanishes as well, i.e. no need for lots of
- * #ifdeffery.
- */
-static void retrigger_next_event(void *arg)
-{
-	struct hrtimer_cpu_base *base = this_cpu_ptr(&hrtimer_bases);
-
-	/*
-	 * When high resolution mode or nohz is active, then the offsets of
-	 * CLOCK_REALTIME/TAI/BOOTTIME have to be updated. Otherwise the
-	 * next tick will take care of that.
-	 *
-	 * If high resolution mode is active then the next expiring timer
-	 * must be reevaluated and the clock event device reprogrammed if
-	 * necessary.
-	 *
-	 * In the NOHZ case the update of the offset and the reevaluation
-	 * of the next expiring timer is enough. The return from the SMP
-	 * function call will take care of the reprogramming in case the
-	 * CPU was in a NOHZ idle sleep.
-	 *
-	 * In periodic low resolution mode, the next softirq expiration
-	 * must also be updated.
-	 */
-	raw_spin_lock(&base->lock);
-	hrtimer_update_base(base);
-	if (hrtimer_hres_active(base))
-		hrtimer_force_reprogram(base, 0);
-	else
-		hrtimer_update_next_event(base);
-	raw_spin_unlock(&base->lock);
-}
 
 /*
  * When a timer is enqueued and expires earlier than the already enqueued
@@ -836,145 +809,72 @@ static void hrtimer_reprogram(struct hrtimer *timer, bool reprogram)
 	if (base->cpu_base != cpu_base)
 		return;
 
+	/*
+	 * If the hrtimer interrupt is running, then it will
+	 * reevaluate the clock bases and reprogram the clock event
+	 * device. The callbacks are always executed in hard interrupt
+	 * context so we don't need an extra check for a running
+	 * callback.
+	 */
+	if (cpu_base->in_hrtirq)
+		return;
+
 	if (expires >= cpu_base->expires_next)
 		return;
 
+	/* Update the pointer to the next expiring timer */
+	cpu_base->next_timer = timer;
+	cpu_base->expires_next = expires;
+
 	/*
-	 * If the hrtimer interrupt is running, then it will reevaluate the
-	 * clock bases and reprogram the clock event device.
+	 * If hres is not active, hardware does not have to be
+	 * programmed yet.
+	 *
+	 * If a hang was detected in the last timer interrupt then we
+	 * do not schedule a timer which is earlier than the expiry
+	 * which we enforced in the hang detection. We want the system
+	 * to make progress.
 	 */
-	if (cpu_base->in_hrtirq)
+	if (!__hrtimer_hres_active(cpu_base) || cpu_base->hang_detected)
 		return;
 
-	cpu_base->next_timer = timer;
-
-	__hrtimer_reprogram(cpu_base, timer, expires);
-}
-
-static bool update_needs_ipi(struct hrtimer_cpu_base *cpu_base,
-			     unsigned int active)
-{
-	struct hrtimer_clock_base *base;
-	unsigned int seq;
-	ktime_t expires;
-
 	/*
-	 * Update the base offsets unconditionally so the following
-	 * checks whether the SMP function call is required works.
-	 *
-	 * The update is safe even when the remote CPU is in the hrtimer
-	 * interrupt or the hrtimer soft interrupt and expiring affected
-	 * bases. Either it will see the update before handling a base or
-	 * it will see it when it finishes the processing and reevaluates
-	 * the next expiring timer.
+	 * Program the timer hardware. We enforce the expiry for
+	 * events which are already in the past.
 	 */
-	seq = cpu_base->clock_was_set_seq;
-	hrtimer_update_base(cpu_base);
-
-	/*
-	 * If the sequence did not change over the update then the
-	 * remote CPU already handled it.
-	 */
-	if (seq == cpu_base->clock_was_set_seq)
-		return false;
-
-	/*
-	 * If the remote CPU is currently handling an hrtimer interrupt, it
-	 * will reevaluate the first expiring timer of all clock bases
-	 * before reprogramming. Nothing to do here.
-	 */
-	if (cpu_base->in_hrtirq)
-		return false;
-
-	/*
-	 * Walk the affected clock bases and check whether the first expiring
-	 * timer in a clock base is moving ahead of the first expiring timer of
-	 * @cpu_base. If so, the IPI must be invoked because per CPU clock
-	 * event devices cannot be remotely reprogrammed.
-	 */
-	active &= cpu_base->active_bases;
-
-	for_each_active_base(base, cpu_base, active) {
-		struct timerqueue_node *next;
-
-		next = timerqueue_getnext(&base->active);
-		expires = ktime_sub(next->expires, base->offset);
-		if (expires < cpu_base->expires_next)
-			return true;
-
-		/* Extra check for softirq clock bases */
-		if (base->index < HRTIMER_BASE_MONOTONIC_SOFT)
-			continue;
-		if (cpu_base->softirq_activated)
-			continue;
-		if (expires < cpu_base->softirq_expires_next)
-			return true;
-	}
-	return false;
+	tick_program_event(expires, 1);
 }
 
 /*
- * Clock was set. This might affect CLOCK_REALTIME, CLOCK_TAI and
- * CLOCK_BOOTTIME (for late sleep time injection).
+ * Clock realtime was set
  *
- * This requires to update the offsets for these clocks
- * vs. CLOCK_MONOTONIC. When high resolution timers are enabled, then this
- * also requires to eventually reprogram the per CPU clock event devices
- * when the change moves an affected timer ahead of the first expiring
- * timer on that CPU. Obviously remote per CPU clock event devices cannot
- * be reprogrammed. The other reason why an IPI has to be sent is when the
- * system is in !HIGH_RES and NOHZ mode. The NOHZ mode updates the offsets
- * in the tick, which obviously might be stopped, so this has to bring out
- * the remote CPU which might sleep in idle to get this sorted.
+ * Change the offset of the realtime clock vs. the monotonic
+ * clock.
+ *
+ * We might have to reprogram the high resolution timer interrupt. On
+ * SMP we call the architecture specific code to retrigger _all_ high
+ * resolution timer interrupts. On UP we just disable interrupts and
+ * call the high resolution interrupt code.
  */
-void clock_was_set(unsigned int bases)
+void clock_was_set(void)
 {
-	struct hrtimer_cpu_base *cpu_base = raw_cpu_ptr(&hrtimer_bases);
-	cpumask_var_t mask;
-	int cpu;
-
-	if (!hrtimer_hres_active(cpu_base) && !tick_nohz_active)
-		goto out_timerfd;
-
-	if (!zalloc_cpumask_var(&mask, GFP_KERNEL)) {
-		on_each_cpu(retrigger_next_event, NULL, 1);
-		goto out_timerfd;
-	}
-
-	/* Avoid interrupting CPUs if possible */
-	cpus_read_lock();
-	for_each_online_cpu(cpu) {
-		unsigned long flags;
-
-		cpu_base = &per_cpu(hrtimer_bases, cpu);
-		raw_spin_lock_irqsave(&cpu_base->lock, flags);
-
-		if (update_needs_ipi(cpu_base, bases))
-			cpumask_set_cpu(cpu, mask);
-
-		raw_spin_unlock_irqrestore(&cpu_base->lock, flags);
-	}
-
-	preempt_disable();
-	smp_call_function_many(mask, retrigger_next_event, NULL, 1);
-	preempt_enable();
-	cpus_read_unlock();
-	free_cpumask_var(mask);
-
-out_timerfd:
+#ifdef CONFIG_HIGH_RES_TIMERS
+	/* Retrigger the CPU local events everywhere */
+	on_each_cpu(retrigger_next_event, NULL, 1);
+#endif
 	timerfd_clock_was_set();
 }
 
 static void clock_was_set_work(struct work_struct *work)
 {
-	clock_was_set(CLOCK_SET_WALL);
+	clock_was_set();
 }
 
 static DECLARE_WORK(hrtimer_work, clock_was_set_work);
 
 /*
- * Called from timekeeping code to reprogram the hrtimer interrupt device
- * on all cpus and to notify timerfd.
+ * Called from timekeeping and resume code to reprogram the hrtimer
+ * interrupt device on all cpus and to notify timerfd.
  */
 void clock_was_set_delayed(void)
 {
@@ -982,15 +882,18 @@ void clock_was_set_delayed(void)
 }
 
 /*
- * Called during resume either directly from via timekeeping_resume()
- * or in the case of s2idle from tick_unfreeze() to ensure that the
- * hrtimers are up to date.
+ * During resume we might have to reprogram the high resolution timer
+ * interrupt on all online CPUs.  However, all other CPUs will be
+ * stopped with IRQs interrupts disabled so the clock_was_set() call
+ * must be deferred.
  */
-void hrtimers_resume_local(void)
+void hrtimers_resume(void)
 {
 	lockdep_assert_irqs_disabled();
 	/* Retrigger on the local CPU */
 	retrigger_next_event(NULL);
+	/* And schedule a retrigger for all others */
+	clock_was_set_delayed();
 }
 
 /*
@@ -1107,7 +1010,7 @@ static void __remove_hrtimer(struct hrtimer *timer,
 	 * cpu_base->next_timer. This happens when we remove the first
 	 * timer on a remote cpu. No harm as we never dereference
 	 * cpu_base->next_timer. So the worst thing what can happen is
-	 * an superfluous call to hrtimer_force_reprogram() on the
+	 * an superflous call to hrtimer_force_reprogram() on the
 	 * remote cpu later on if the same timer gets enqueued again.
 	 */
 	if (reprogram && timer == cpu_base->next_timer)
@@ -1348,7 +1251,7 @@ static void hrtimer_cpu_base_unlock_expiry(struct hrtimer_cpu_base *base)
  * The counterpart to hrtimer_cancel_wait_running().
  *
  * If there is a waiter for cpu_base->expiry_lock, then it was waiting for
- * the timer callback to finish. Drop expiry_lock and reacquire it. That
+ * the timer callback to finish. Drop expiry_lock and reaquire it. That
  * allows the waiter to acquire the lock and make progress.
  */
 static void hrtimer_sync_wait_running(struct hrtimer_cpu_base *cpu_base,
@@ -1450,7 +1353,7 @@ int hrtimer_cancel(struct hrtimer *timer)
 EXPORT_SYMBOL_GPL(hrtimer_cancel);
 
 /**
- * __hrtimer_get_remaining - get remaining time for the timer
+ * hrtimer_get_remaining - get remaining time for the timer
  * @timer:	the timer to read
  * @adjust:	adjust relative timers when CONFIG_TIME_LOW_RES=y
  */
@@ -1484,7 +1387,7 @@ u64 hrtimer_get_next_event(void)
 
 	raw_spin_lock_irqsave(&cpu_base->lock, flags);
 
-	if (!hrtimer_hres_active(cpu_base))
+	if (!__hrtimer_hres_active(cpu_base))
 		expires = __hrtimer_get_next_event(cpu_base, HRTIMER_ACTIVE_ALL);
 
 	raw_spin_unlock_irqrestore(&cpu_base->lock, flags);
@@ -1507,7 +1410,7 @@ u64 hrtimer_next_event_without(const struct hrtimer *exclude)
 
 	raw_spin_lock_irqsave(&cpu_base->lock, flags);
 
-	if (hrtimer_hres_active(cpu_base)) {
+	if (__hrtimer_hres_active(cpu_base)) {
 		unsigned int active;
 
 		if (!cpu_base->softirq_activated) {
@@ -1546,7 +1449,7 @@ static void __hrtimer_init(struct hrtimer *timer, clockid_t clock_id,
 	int base;
 
 	/*
-	 * On PREEMPT_RT enabled kernels hrtimers which are not explicitly
+	 * On PREEMPT_RT enabled kernels hrtimers which are not explicitely
 	 * marked for hard interrupt expiry mode are moved into soft
 	 * interrupt context for latency reasons and because the callbacks
 	 * can invoke functions which might sleep on RT, e.g. spin_lock().
@@ -1578,7 +1481,7 @@ static void __hrtimer_init(struct hrtimer *timer, clockid_t clock_id,
  * hrtimer_init - initialize a timer to the given clock
  * @timer:	the timer to be initialized
  * @clock_id:	the clock to be used
- * @mode:       The modes which are relevant for initialization:
+ * @mode:       The modes which are relevant for intitialization:
  *              HRTIMER_MODE_ABS, HRTIMER_MODE_REL, HRTIMER_MODE_ABS_SOFT,
  *              HRTIMER_MODE_REL_SOFT
  *
@@ -1635,7 +1538,7 @@ EXPORT_SYMBOL_GPL(hrtimer_active);
  * insufficient for that.
  *
  * The sequence numbers are required because otherwise we could still observe
- * a false negative if the read side got smeared over multiple consecutive
+ * a false negative if the read side got smeared over multiple consequtive
  * __run_hrtimer() invocations.
  */
 
@@ -1736,7 +1639,7 @@ static void __hrtimer_run_queues(struct hrtimer_cpu_base *cpu_base, ktime_t now,
 			 * minimizing wakeups, not running timers at the
 			 * earliest interrupt after their soft expiration.
 			 * This allows us to avoid using a Priority Search
-			 * Tree, which can answer a stabbing query for
+			 * Tree, which can answer a stabbing querry for
 			 * overlapping intervals and instead use the simple
 			 * BST we already have.
 			 * We don't add extra wakeups by delaying timers that
@@ -1868,7 +1771,25 @@ retry:
 	tick_program_event(expires_next, 1);
 	pr_warn_once("hrtimer: interrupt took %llu ns\n", ktime_to_ns(delta));
 }
-#endif /* !CONFIG_HIGH_RES_TIMERS */
+
+/* called with interrupts disabled */
+static inline void __hrtimer_peek_ahead_timers(void)
+{
+	struct tick_device *td;
+
+	if (!hrtimer_hres_active())
+		return;
+
+	td = this_cpu_ptr(&tick_cpu_device);
+	if (td && td->evtdev)
+		hrtimer_interrupt(td->evtdev);
+}
+
+#else /* CONFIG_HIGH_RES_TIMERS */
+
+static inline void __hrtimer_peek_ahead_timers(void) { }
+
+#endif	/* !CONFIG_HIGH_RES_TIMERS */
 
 /*
  * Called from run_local_timers in hardirq context every jiffy
@@ -1879,7 +1800,7 @@ void hrtimer_run_queues(void)
 	unsigned long flags;
 	ktime_t now;
 
-	if (hrtimer_hres_active(cpu_base))
+	if (__hrtimer_hres_active(cpu_base))
 		return;
 
 	/*
@@ -1952,7 +1873,7 @@ static void __hrtimer_init_sleeper(struct hrtimer_sleeper *sl,
 				   clockid_t clock_id, enum hrtimer_mode mode)
 {
 	/*
-	 * On PREEMPT_RT enabled kernels hrtimers which are not explicitly
+	 * On PREEMPT_RT enabled kernels hrtimers which are not explicitely
 	 * marked for hard interrupt expiry mode are moved into soft
 	 * interrupt context either for latency reasons or because the
 	 * hrtimer callback takes regular spinlocks or invokes other
@@ -1965,7 +1886,7 @@ static void __hrtimer_init_sleeper(struct hrtimer_sleeper *sl,
 	 * the same CPU. That causes a latency spike due to the wakeup of
 	 * a gazillion threads.
 	 *
-	 * OTOH, privileged real-time user space applications rely on the
+	 * OTOH, priviledged real-time user space applications rely on the
 	 * low latency of hard interrupt wakeups. If the current task is in
 	 * a real-time scheduling class, mark the mode for hard interrupt
 	 * expiry.
@@ -2229,6 +2150,11 @@ int hrtimers_cpu_dying(unsigned int dying_cpu)
 				     &new_base->clock_base[i]);
 	}
 
+	/*
+	 * The migration might have changed the first expiring softirq
+	 * timer on this CPU. Update it.
+	 */
+	__hrtimer_get_next_event(new_base, HRTIMER_ACTIVE_SOFT);
 	/* Tell the other CPU to retrigger the next event */
 	smp_call_function_single(ncpu, retrigger_next_event, NULL, 0);
 

@@ -1,2 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0
-dtb-y	+= cisco_sg220-26.dtb
+dtb-$(CONFIG_RTL8686) += rtl8686_engboard.dtb
+
+obj-$(CONFIG_BUILTIN_DTB)       += $(addsuffix .o, $(dtb-y))

@@ -215,12 +215,7 @@ static void cfg_connect_result(enum conn_event conn_disconn_evt, u8 mac_status,
 				reason = 1;
 		}
 
-#ifndef CFG80211_PROP_MULTI_LINK_SUPPORT
 		cfg80211_disconnected(dev, reason, NULL, 0, false, GFP_KERNEL);
-#else /* CFG80211_PROP_MULTI_LINK_SUPPORT */
-		cfg80211_disconnected(dev, reason, NULL, 0, false,
-				      NL80211_MLO_INVALID_LINK_ID, GFP_KERNEL);
-#endif /* CFG80211_PROP_MULTI_LINK_SUPPORT */
 	}
 }
 
@@ -471,12 +466,7 @@ static int disconnect(struct wiphy *wiphy, struct net_device *dev,
 
 	if (wilc->close) {
 		/* already disconnected done */
-#ifndef CFG80211_PROP_MULTI_LINK_SUPPORT
 		cfg80211_disconnected(dev, 0, NULL, 0, true, GFP_KERNEL);
-#else /* CFG80211_PROP_MULTI_LINK_SUPPORT */
-		cfg80211_disconnected(dev, 0, NULL, 0, true,
-				      NL80211_MLO_INVALID_LINK_ID, GFP_KERNEL);
-#endif /* CFG80211_PROP_MULTI_LINK_SUPPORT */
 		return 0;
 	}
 
@@ -1406,12 +1396,7 @@ static int change_beacon(struct wiphy *wiphy, struct net_device *dev,
 	return wilc_add_beacon(vif, 0, 0, beacon);
 }
 
-#ifndef CFG80211_PROP_MULTI_LINK_SUPPORT
 static int stop_ap(struct wiphy *wiphy, struct net_device *dev)
-#else /* CFG80211_PROP_MULTI_LINK_SUPPORT */
-static int stop_ap(struct wiphy *wiphy, struct net_device *dev,
-		   struct cfg80211_ap_settings *settings)
-#endif /* CFG80211_PROP_MULTI_LINK_SUPPORT */
 {
 	int ret;
 	struct wilc_vif *vif = netdev_priv(dev);
@@ -1574,7 +1559,7 @@ static int del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 		wilc_wfi_deinit_mon_interface(wl, true);
 	vif = netdev_priv(wdev->netdev);
 	cfg80211_stop_iface(wiphy, wdev, GFP_KERNEL);
-	cfg80211_unregister_netdevice(vif->ndev);
+	unregister_netdevice(vif->ndev);
 	vif->monitor_flag = 0;
 
 	mutex_lock(&wl->vif_mutex);
@@ -1744,7 +1729,7 @@ int wilc_cfg80211_init(struct wilc **wilc, struct device *dev, int io_type,
 {
 	struct wilc *wl;
 	struct wilc_vif *vif;
-	int ret, i;
+	int ret;
 
 	wl = wilc_create_wiphy(dev);
 	if (!wl)
@@ -1760,10 +1745,7 @@ int wilc_cfg80211_init(struct wilc **wilc, struct device *dev, int io_type,
 	wl->io_type = io_type;
 	wl->hif_func = ops;
 	wl->chip_ps_state = WILC_CHIP_WAKEDUP;
-
-	for (i = 0; i < NQUEUES; i++)
-		INIT_LIST_HEAD(&wl->txq[i].txq_head.list);
-
+	INIT_LIST_HEAD(&wl->txq_head.list);
 	INIT_LIST_HEAD(&wl->rxq_head.list);
 	INIT_LIST_HEAD(&wl->vif_list);
 

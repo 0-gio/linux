@@ -99,8 +99,8 @@ int raw_hash_sk(struct sock *sk)
 
 	write_lock_bh(&h->lock);
 	sk_add_node(sk, head);
-	write_unlock_bh(&h->lock);
 	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+	write_unlock_bh(&h->lock);
 
 	return 0;
 }
@@ -280,7 +280,7 @@ static void raw_err(struct sock *sk, struct sk_buff *skb, u32 info)
 
 	if (inet->recverr || harderr) {
 		sk->sk_err = err;
-		sk_error_report(sk);
+		sk->sk_error_report(sk);
 	}
 }
 
@@ -563,9 +563,6 @@ static int raw_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 	if (hdrincl)
 		ipc.protocol = IPPROTO_RAW;
 
-#ifdef CONFIG_TI_META_DATA
-    ipc.ti_meta_info = 0;
-#endif
 	if (msg->msg_controllen) {
 		err = ip_cmsg_send(sk, msg, &ipc, false);
 		if (unlikely(err)) {
@@ -941,7 +938,7 @@ int raw_abort(struct sock *sk, int err)
 	lock_sock(sk);
 
 	sk->sk_err = err;
-	sk_error_report(sk);
+	sk->sk_error_report(sk);
 	__udp_disconnect(sk, 0);
 
 	release_sock(sk);

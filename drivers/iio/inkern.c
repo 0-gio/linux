@@ -10,7 +10,6 @@
 #include <linux/of.h>
 
 #include <linux/iio/iio.h>
-#include <linux/iio/iio-opaque.h>
 #include "iio_core.h"
 #include <linux/iio/machine.h>
 #include <linux/iio/driver.h>
@@ -24,21 +23,6 @@ struct iio_map_internal {
 
 static LIST_HEAD(iio_map_list);
 static DEFINE_MUTEX(iio_map_list_lock);
-
-static int iio_map_array_unregister_locked(struct iio_dev *indio_dev)
-{
-	int ret = -ENODEV;
-	struct iio_map_internal *mapi, *next;
-
-	list_for_each_entry_safe(mapi, next, &iio_map_list, l) {
-		if (indio_dev == mapi->indio_dev) {
-			list_del(&mapi->l);
-			kfree(mapi);
-			ret = 0;
-		}
-	}
-	return ret;
-}
 
 int iio_map_array_register(struct iio_dev *indio_dev, struct iio_map *maps)
 {
@@ -61,8 +45,6 @@ int iio_map_array_register(struct iio_dev *indio_dev, struct iio_map *maps)
 		i++;
 	}
 error_ret:
-	if (ret)
-		iio_map_array_unregister_locked(indio_dev);
 	mutex_unlock(&iio_map_list_lock);
 
 	return ret;
@@ -75,12 +57,18 @@ EXPORT_SYMBOL_GPL(iio_map_array_register);
  */
 int iio_map_array_unregister(struct iio_dev *indio_dev)
 {
-	int ret;
+	int ret = -ENODEV;
+	struct iio_map_internal *mapi, *next;
 
 	mutex_lock(&iio_map_list_lock);
-	ret = iio_map_array_unregister_locked(indio_dev);
+	list_for_each_entry_safe(mapi, next, &iio_map_list, l) {
+		if (indio_dev == mapi->indio_dev) {
+			list_del(&mapi->l);
+			kfree(mapi);
+			ret = 0;
+		}
+	}
 	mutex_unlock(&iio_map_list_lock);
-
 	return ret;
 }
 EXPORT_SYMBOL_GPL(iio_map_array_unregister);
@@ -194,8 +182,8 @@ err_free_channel:
 	return ERR_PTR(err);
 }
 
-struct iio_channel *of_iio_channel_get_by_name(struct device_node *np,
-					       const char *name)
+static struct iio_channel *of_iio_channel_get_by_name(struct device_node *np,
+						      const char *name)
 {
 	struct iio_channel *chan = NULL;
 
@@ -233,7 +221,6 @@ struct iio_channel *of_iio_channel_get_by_name(struct device_node *np,
 
 	return chan;
 }
-EXPORT_SYMBOL_GPL(of_iio_channel_get_by_name);
 
 static struct iio_channel *of_iio_channel_get_all(struct device *dev)
 {
@@ -275,6 +262,12 @@ error_free_chans:
 }
 
 #else /* CONFIG_OF */
+
+static inline struct iio_channel *
+of_iio_channel_get_by_name(struct device_node *np, const char *name)
+{
+	return NULL;
+}
 
 static inline struct iio_channel *of_iio_channel_get_all(struct device *dev)
 {
@@ -362,49 +355,34 @@ void iio_channel_release(struct iio_channel *channel)
 }
 EXPORT_SYMBOL_GPL(iio_channel_release);
 
-static void devm_iio_channel_free(void *iio_channel)
+static void devm_iio_channel_free(struct device *dev, void *res)
 {
-	iio_channel_release(iio_channel);
+	struct iio_channel *channel = *(struct iio_channel **)res;
+
+	iio_channel_release(channel);
 }
 
 struct iio_channel *devm_iio_channel_get(struct device *dev,
 					 const char *channel_name)
 {
-	struct iio_channel *channel;
-	int ret;
+	struct iio_channel **ptr, *channel;
+
+	ptr = devres_alloc(devm_iio_channel_free, sizeof(*ptr), GFP_KERNEL);
+	if (!ptr)
+		return ERR_PTR(-ENOMEM);
 
 	channel = iio_channel_get(dev, channel_name);
-	if (IS_ERR(channel))
+	if (IS_ERR(channel)) {
+		devres_free(ptr);
 		return channel;
+	}
 
-	ret = devm_add_action_or_reset(dev, devm_iio_channel_free, channel);
-	if (ret)
-		return ERR_PTR(ret);
+	*ptr = channel;
+	devres_add(dev, ptr);
 
 	return channel;
 }
 EXPORT_SYMBOL_GPL(devm_iio_channel_get);
-
-struct iio_channel *devm_of_iio_channel_get_by_name(struct device *dev,
-						    struct device_node *np,
-						    const char *channel_name)
-{
-	struct iio_channel *channel;
-	int ret;
-
-	channel = of_iio_channel_get_by_name(np, channel_name);
-	if (IS_ERR(channel))
-		return channel;
-	if (!channel)
-		return ERR_PTR(-ENODEV);
-
-	ret = devm_add_action_or_reset(dev, devm_iio_channel_free, channel);
-	if (ret)
-		return ERR_PTR(ret);
-
-	return channel;
-}
-EXPORT_SYMBOL_GPL(devm_of_iio_channel_get_by_name);
 
 struct iio_channel *iio_channel_get_all(struct device *dev)
 {
@@ -491,24 +469,29 @@ void iio_channel_release_all(struct iio_channel *channels)
 }
 EXPORT_SYMBOL_GPL(iio_channel_release_all);
 
-static void devm_iio_channel_free_all(void *iio_channels)
+static void devm_iio_channel_free_all(struct device *dev, void *res)
 {
-	iio_channel_release_all(iio_channels);
+	struct iio_channel *channels = *(struct iio_channel **)res;
+
+	iio_channel_release_all(channels);
 }
 
 struct iio_channel *devm_iio_channel_get_all(struct device *dev)
 {
-	struct iio_channel *channels;
-	int ret;
+	struct iio_channel **ptr, *channels;
+
+	ptr = devres_alloc(devm_iio_channel_free_all, sizeof(*ptr), GFP_KERNEL);
+	if (!ptr)
+		return ERR_PTR(-ENOMEM);
 
 	channels = iio_channel_get_all(dev);
-	if (IS_ERR(channels))
+	if (IS_ERR(channels)) {
+		devres_free(ptr);
 		return channels;
+	}
 
-	ret = devm_add_action_or_reset(dev, devm_iio_channel_free_all,
-				       channels);
-	if (ret)
-		return ERR_PTR(ret);
+	*ptr = channels;
+	devres_add(dev, ptr);
 
 	return channels;
 }
@@ -517,7 +500,6 @@ EXPORT_SYMBOL_GPL(devm_iio_channel_get_all);
 static int iio_channel_read(struct iio_channel *chan, int *val, int *val2,
 	enum iio_chan_info_enum info)
 {
-	const struct iio_info *iio_info = chan->indio_dev->info;
 	int unused;
 	int vals[INDIO_MAX_RAW_ELEMENTS];
 	int ret;
@@ -529,29 +511,24 @@ static int iio_channel_read(struct iio_channel *chan, int *val, int *val2,
 	if (!iio_channel_has_info(chan->channel, info))
 		return -EINVAL;
 
-	if (iio_info->read_raw_multi) {
-		ret = iio_info->read_raw_multi(chan->indio_dev,
-					       chan->channel,
-					       INDIO_MAX_RAW_ELEMENTS,
-					       vals, &val_len, info);
+	if (chan->indio_dev->info->read_raw_multi) {
+		ret = chan->indio_dev->info->read_raw_multi(chan->indio_dev,
+					chan->channel, INDIO_MAX_RAW_ELEMENTS,
+					vals, &val_len, info);
 		*val = vals[0];
 		*val2 = vals[1];
-	} else if (iio_info->read_raw) {
-		ret = iio_info->read_raw(chan->indio_dev,
-					 chan->channel, val, val2, info);
-	} else {
-		return -EINVAL;
-	}
+	} else
+		ret = chan->indio_dev->info->read_raw(chan->indio_dev,
+					chan->channel, val, val2, info);
 
 	return ret;
 }
 
 int iio_read_channel_raw(struct iio_channel *chan, int *val)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (chan->indio_dev->info == NULL) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -559,7 +536,7 @@ int iio_read_channel_raw(struct iio_channel *chan, int *val)
 
 	ret = iio_channel_read(chan, val, NULL, IIO_CHAN_INFO_RAW);
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }
@@ -567,10 +544,9 @@ EXPORT_SYMBOL_GPL(iio_read_channel_raw);
 
 int iio_read_channel_average_raw(struct iio_channel *chan, int *val)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (chan->indio_dev->info == NULL) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -578,7 +554,7 @@ int iio_read_channel_average_raw(struct iio_channel *chan, int *val)
 
 	ret = iio_channel_read(chan, val, NULL, IIO_CHAN_INFO_AVERAGE_RAW);
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }
@@ -665,10 +641,9 @@ static int iio_convert_raw_to_processed_unlocked(struct iio_channel *chan,
 int iio_convert_raw_to_processed(struct iio_channel *chan, int raw,
 	int *processed, unsigned int scale)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (chan->indio_dev->info == NULL) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -677,7 +652,7 @@ int iio_convert_raw_to_processed(struct iio_channel *chan, int raw,
 	ret = iio_convert_raw_to_processed_unlocked(chan, raw, processed,
 							scale);
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }
@@ -686,10 +661,9 @@ EXPORT_SYMBOL_GPL(iio_convert_raw_to_processed);
 int iio_read_channel_attribute(struct iio_channel *chan, int *val, int *val2,
 			       enum iio_chan_info_enum attribute)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (chan->indio_dev->info == NULL) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -697,7 +671,7 @@ int iio_read_channel_attribute(struct iio_channel *chan, int *val, int *val2,
 
 	ret = iio_channel_read(chan, val, val2, attribute);
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }
@@ -709,13 +683,11 @@ int iio_read_channel_offset(struct iio_channel *chan, int *val, int *val2)
 }
 EXPORT_SYMBOL_GPL(iio_read_channel_offset);
 
-int iio_read_channel_processed_scale(struct iio_channel *chan, int *val,
-				     unsigned int scale)
+int iio_read_channel_processed(struct iio_channel *chan, int *val)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (chan->indio_dev->info == NULL) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -724,28 +696,17 @@ int iio_read_channel_processed_scale(struct iio_channel *chan, int *val,
 	if (iio_channel_has_info(chan->channel, IIO_CHAN_INFO_PROCESSED)) {
 		ret = iio_channel_read(chan, val, NULL,
 				       IIO_CHAN_INFO_PROCESSED);
-		if (ret < 0)
-			goto err_unlock;
-		*val *= scale;
 	} else {
 		ret = iio_channel_read(chan, val, NULL, IIO_CHAN_INFO_RAW);
 		if (ret < 0)
 			goto err_unlock;
-		ret = iio_convert_raw_to_processed_unlocked(chan, *val, val,
-							    scale);
+		ret = iio_convert_raw_to_processed_unlocked(chan, *val, val, 1);
 	}
 
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
-}
-EXPORT_SYMBOL_GPL(iio_read_channel_processed_scale);
-
-int iio_read_channel_processed(struct iio_channel *chan, int *val)
-{
-	/* This is just a special case with scale factor 1 */
-	return iio_read_channel_processed_scale(chan, val, 1);
 }
 EXPORT_SYMBOL_GPL(iio_read_channel_processed);
 
@@ -759,25 +720,20 @@ static int iio_channel_read_avail(struct iio_channel *chan,
 				  const int **vals, int *type, int *length,
 				  enum iio_chan_info_enum info)
 {
-	const struct iio_info *iio_info = chan->indio_dev->info;
-
 	if (!iio_channel_has_available(chan->channel, info))
 		return -EINVAL;
 
-	if (iio_info->read_avail)
-		return iio_info->read_avail(chan->indio_dev, chan->channel,
-					    vals, type, length, info);
-	return -EINVAL;
+	return chan->indio_dev->info->read_avail(chan->indio_dev, chan->channel,
+						 vals, type, length, info);
 }
 
 int iio_read_avail_channel_attribute(struct iio_channel *chan,
 				     const int **vals, int *type, int *length,
 				     enum iio_chan_info_enum attribute)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (!chan->indio_dev->info) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -785,7 +741,7 @@ int iio_read_avail_channel_attribute(struct iio_channel *chan,
 
 	ret = iio_channel_read_avail(chan, vals, type, length, attribute);
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }
@@ -857,11 +813,10 @@ static int iio_channel_read_max(struct iio_channel *chan,
 
 int iio_read_max_channel_raw(struct iio_channel *chan, int *val)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 	int type;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (!chan->indio_dev->info) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -869,7 +824,7 @@ int iio_read_max_channel_raw(struct iio_channel *chan, int *val)
 
 	ret = iio_channel_read_max(chan, val, NULL, &type, IIO_CHAN_INFO_RAW);
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }
@@ -877,11 +832,10 @@ EXPORT_SYMBOL_GPL(iio_read_max_channel_raw);
 
 int iio_get_channel_type(struct iio_channel *chan, enum iio_chan_type *type)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret = 0;
 	/* Need to verify underlying driver has not gone away */
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (chan->indio_dev->info == NULL) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -889,7 +843,7 @@ int iio_get_channel_type(struct iio_channel *chan, enum iio_chan_type *type)
 
 	*type = chan->channel->type;
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }
@@ -898,21 +852,16 @@ EXPORT_SYMBOL_GPL(iio_get_channel_type);
 static int iio_channel_write(struct iio_channel *chan, int val, int val2,
 			     enum iio_chan_info_enum info)
 {
-	const struct iio_info *iio_info = chan->indio_dev->info;
-
-	if (iio_info->write_raw)
-		return iio_info->write_raw(chan->indio_dev,
-					   chan->channel, val, val2, info);
-	return -EINVAL;
+	return chan->indio_dev->info->write_raw(chan->indio_dev,
+						chan->channel, val, val2, info);
 }
 
 int iio_write_channel_attribute(struct iio_channel *chan, int val, int val2,
 				enum iio_chan_info_enum attribute)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(chan->indio_dev);
 	int ret;
 
-	mutex_lock(&iio_dev_opaque->info_exist_lock);
+	mutex_lock(&chan->indio_dev->info_exist_lock);
 	if (chan->indio_dev->info == NULL) {
 		ret = -ENODEV;
 		goto err_unlock;
@@ -920,7 +869,7 @@ int iio_write_channel_attribute(struct iio_channel *chan, int val, int val2,
 
 	ret = iio_channel_write(chan, val, val2, attribute);
 err_unlock:
-	mutex_unlock(&iio_dev_opaque->info_exist_lock);
+	mutex_unlock(&chan->indio_dev->info_exist_lock);
 
 	return ret;
 }

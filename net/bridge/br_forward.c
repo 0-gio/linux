@@ -7,11 +7,6 @@
  *	Lennert Buytenhek		<buytenh@gnu.org>
  */
 
-/*
- *  Includes MaxLinear's changes dated: 2021, 2022, 2023.
- *  Changed portions - Copyright 2021-2023, MaxLinear, Inc.
-*/
-
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/kernel.h>
@@ -20,50 +15,7 @@
 #include <linux/skbuff.h>
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
-#include <linux/ti_hil.h>
 #include "br_private.h"
-
-#include <avm/pa/avm_pa.h>
-
-struct net_bridge_port *(*ovs_port_get_rcu)(const struct net_device *dev) = NULL;
-EXPORT_SYMBOL(ovs_port_get_rcu);
-
-#if IS_ENABLED(CONFIG_MCAST_HELPER) && IS_ENABLED(CONFIG_BRIDGE_IGMP_SNOOPING)
-void (*mcast_helper_br_learning_hook)(struct sk_buff *skb,
-				      struct net_device *mem_dev,
-				      unsigned long flags, u8 *mac) = NULL;
-EXPORT_SYMBOL(mcast_helper_br_learning_hook);
-
-/* Helper learning - called only from bridge flood path */
-void mcast_helper_learning(struct sk_buff *skb,
-				  struct net_device *mem_dev, u8 *host_mac)
-{
-	struct net_bridge_port *iif_port;
-	unsigned long port_flag = 0;
-
-	if (!mcast_helper_br_learning_hook)
-		return;
-
-	/* XXX: broadcast MAC indicates mdb not added from JOIN */
-	if (!mem_dev || !host_mac || is_broadcast_ether_addr(host_mac))
-		return;
-
-	if (netif_is_any_bridge_port(skb->dev)) {
-		iif_port = br_port_get_rcu(skb->dev);
-		if (iif_port)
-			port_flag = iif_port->flags;
-	}
-
-	/* Send five tuple & host info to mcast helper for learning */
-	if ((skb->protocol == htons(ETH_P_IP) &&
-	    (ip_hdr(skb)->protocol == IPPROTO_UDP)) ||
-	    ((skb->protocol == htons(ETH_P_IPV6)) &&
-	    (ipv6_hdr(skb)->nexthdr == IPPROTO_UDP))) {
-		mcast_helper_br_learning_hook(skb, mem_dev, port_flag, host_mac);
-	}
-}
-EXPORT_SYMBOL(mcast_helper_learning);
-#endif
 
 /* Don't forward packets to originating port or forwarding disabled */
 static inline int should_deliver(const struct net_bridge_port *p,
@@ -87,7 +39,8 @@ int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb
 	br_drop_fake_rtable(skb);
 
 	if (skb->ip_summed == CHECKSUM_PARTIAL &&
-	    eth_type_vlan(skb->protocol)) {
+	    (skb->protocol == htons(ETH_P_8021Q) ||
+	     skb->protocol == htons(ETH_P_8021AD))) {
 		int depth;
 
 		if (!vlan_get_protocol_and_depth(skb, skb->protocol, &depth))
@@ -95,8 +48,6 @@ int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb
 
 		skb_set_network_header(skb, depth);
 	}
-
-	br_switchdev_frame_set_offload_fwd_mark(skb);
 
 	dev_queue_xmit(skb);
 
@@ -125,11 +76,6 @@ static void __br_forward(const struct net_bridge_port *to,
 	struct net_device *indev;
 	struct net *net;
 	int br_hook;
-
-	/* Mark the skb for forwarding offload early so that br_handle_vlan()
-	 * can know whether to pop the VLAN header on egress or keep it.
-	 */
-	nbp_switchdev_frame_mark_tx_fwd_offload(to, skb);
 
 	vg = nbp_vlan_group_rcu(to);
 	skb = br_handle_vlan(to->br, to, vg, skb);
@@ -230,8 +176,6 @@ static struct net_bridge_port *maybe_deliver(
 	if (!should_deliver(p, skb))
 		return prev;
 
-	nbp_switchdev_frame_mark_tx_fwd_to_hwdom(p, skb);
-
 	if (!prev)
 		goto out;
 
@@ -250,15 +194,6 @@ void br_flood(struct net_bridge *br, struct sk_buff *skb,
 {
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port *p;
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	ti_hil_pp_event (TI_BRIDGE_PACKET_FLOODED, (void*)skb);
-#endif// CONFIG_TI_PACKET_PROCESSOR
-
-	if (!local_orig && !br_flood_rl(br, skb, skb->dev))
-		goto out;
-
-	avm_pa_do_not_accelerate(skb);
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
 		/* Do not flood unicast traffic to ports that turn it off, nor
@@ -339,23 +274,19 @@ static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
 /* called with rcu_read_lock */
 void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 			struct sk_buff *skb,
-			struct net_bridge_mcast *brmctx,
 			bool local_rcv, bool local_orig)
 {
+	struct net_device *dev = BR_INPUT_SKB_CB(skb)->brdev;
+	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port_group *p;
 	bool allow_mode_include = true;
 	struct hlist_node *rp;
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-	u8 igmp_type = br_multicast_igmp_type(skb);
-	u8 *host_mac = NULL;
-#endif
 
-	rp = br_multicast_get_first_rport_node(brmctx, skb);
-
+	rp = rcu_dereference(hlist_first_rcu(&br->router_list));
 	if (mdst) {
 		p = rcu_dereference(mdst->ports);
-		if (br_multicast_should_handle_mode(brmctx, mdst->addr.proto) &&
+		if (br_multicast_should_handle_mode(br, mdst->addr.proto) &&
 		    br_multicast_is_star_g(&mdst->addr))
 			allow_mode_include = false;
 	} else {
@@ -366,7 +297,7 @@ void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 		struct net_bridge_port *port, *lport, *rport;
 
 		lport = p ? p->key.port : NULL;
-		rport = br_multicast_rport_from_node_skb(rp, skb);
+		rport = hlist_entry_safe(rp, struct net_bridge_port, rlist);
 
 		if ((unsigned long)lport > (unsigned long)rport) {
 			port = lport;
@@ -384,26 +315,9 @@ void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 			port = rport;
 		}
 
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-		/* For each host - learn and assign GID if deliverable */
-		if (!igmp_type && prev && host_mac)
-			mcast_helper_learning(skb, prev->dev, host_mac);
-#endif
-
 		prev = maybe_deliver(prev, port, skb, local_orig);
 		if (IS_ERR(prev))
 			goto out;
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-		/* If not delivered, prev != port. Same way multicast stats
-		 * not collected above. So, stop learning when not delivered.
-		 */
-		if (p && (prev == port) &&
-		    ((unsigned long)lport >= (unsigned long)rport))
-			host_mac = p->eth_addr;
-		else
-			host_mac = NULL;
-#endif
-
 delivered:
 		if ((unsigned long)lport >= (unsigned long)port)
 			p = rcu_dereference(p->next);
@@ -413,12 +327,6 @@ delivered:
 
 	if (!prev)
 		goto out;
-
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-	/* For each host - learn and assign GID before delivery */
-	if (!igmp_type && host_mac)
-		mcast_helper_learning(skb, prev->dev, host_mac);
-#endif
 
 	if (local_rcv)
 		deliver_clone(prev, skb, local_orig);

@@ -97,7 +97,7 @@ static unsigned int __maybe_unused aarch32_check_condition(u32 opcode, u32 psr)
 
 #define __user_swpX_asm(data, addr, res, temp, temp2, B)	\
 do {								\
-	uaccess_enable_privileged();				\
+	uaccess_enable();					\
 	__asm__ __volatile__(					\
 	"	mov		%w3, %w7\n"			\
 	"0:	ldxr"B"		%w2, [%4]\n"			\
@@ -122,7 +122,7 @@ do {								\
 	  "i" (-EFAULT),					\
 	  "i" (__SWP_LL_SC_LOOPS)				\
 	: "memory");						\
-	uaccess_disable_privileged();				\
+	uaccess_disable();					\
 } while (0)
 
 #define __user_swp_asm(data, addr, res, temp, temp2) \

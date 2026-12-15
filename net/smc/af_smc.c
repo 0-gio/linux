@@ -45,11 +45,9 @@
 #include "smc_ib.h"
 #include "smc_ism.h"
 #include "smc_pnet.h"
-#include "smc_netlink.h"
 #include "smc_tx.h"
 #include "smc_rx.h"
 #include "smc_close.h"
-#include "smc_stats.h"
 
 static DEFINE_MUTEX(smc_server_lgr_pending);	/* serialize link group
 						 * creation on server
@@ -71,56 +69,6 @@ static void smc_set_keepalive(struct sock *sk, int val)
 	smc->clcsock->sk->sk_prot->keepalive(smc->clcsock->sk, val);
 }
 
-static struct sock *smc_tcp_syn_recv_sock(const struct sock *sk,
-					  struct sk_buff *skb,
-					  struct request_sock *req,
-					  struct dst_entry *dst,
-					  struct request_sock *req_unhash,
-					  bool *own_req)
-{
-	struct smc_sock *smc;
-	struct sock *child;
-
-	rcu_read_lock();
-	smc = smc_clcsock_user_data_rcu(sk);
-	if (!smc || !refcount_inc_not_zero(&smc->sk.sk_refcnt)) {
-		rcu_read_unlock();
-		smc = NULL;
-		goto drop;
-	}
-	rcu_read_unlock();
-
-	if (READ_ONCE(sk->sk_ack_backlog) + atomic_read(&smc->queued_smc_hs) >
-				sk->sk_max_ack_backlog)
-		goto drop;
-
-	if (sk_acceptq_is_full(&smc->sk)) {
-		NET_INC_STATS(sock_net(sk), LINUX_MIB_LISTENOVERFLOWS);
-		goto drop;
-	}
-
-	/* passthrough to original syn recv sock fct */
-	child = smc->ori_af_ops->syn_recv_sock(sk, skb, req, dst, req_unhash,
-					       own_req);
-	/* child must not inherit smc or its ops */
-	if (child) {
-		rcu_assign_sk_user_data(child, NULL);
-
-		/* v4-mapped sockets don't inherit parent ops. Don't restore. */
-		if (inet_csk(child)->icsk_af_ops == inet_csk(sk)->icsk_af_ops)
-			inet_csk(child)->icsk_af_ops = smc->ori_af_ops;
-	}
-	sock_put(&smc->sk);
-	return child;
-
-drop:
-	dst_release(dst);
-	tcp_listendrop(sk);
-	if (smc)
-		sock_put(&smc->sk);
-	return NULL;
-}
-
 static struct smc_hashinfo smc_v4_hashinfo = {
 	.lock = __RW_LOCK_UNLOCKED(smc_v4_hashinfo.lock),
 	.ht = HLIST_HEAD_INIT,
@@ -140,8 +88,8 @@ int smc_hash_sk(struct sock *sk)
 
 	write_lock_bh(&h->lock);
 	sk_add_node(sk, head);
-	write_unlock_bh(&h->lock);
 	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+	write_unlock_bh(&h->lock);
 
 	return 0;
 }
@@ -182,27 +130,11 @@ struct proto smc_proto6 = {
 };
 EXPORT_SYMBOL_GPL(smc_proto6);
 
-static void smc_fback_restore_callbacks(struct smc_sock *smc)
-{
-	struct sock *clcsk = smc->clcsock->sk;
-
-	write_lock_bh(&clcsk->sk_callback_lock);
-	rcu_assign_sk_user_data(clcsk, NULL);
-
-	smc_clcsock_restore_cb(&clcsk->sk_state_change, &smc->clcsk_state_change);
-	smc_clcsock_restore_cb(&clcsk->sk_data_ready, &smc->clcsk_data_ready);
-	smc_clcsock_restore_cb(&clcsk->sk_write_space, &smc->clcsk_write_space);
-	smc_clcsock_restore_cb(&clcsk->sk_error_report, &smc->clcsk_error_report);
-
-	write_unlock_bh(&clcsk->sk_callback_lock);
-}
-
 static void smc_restore_fallback_changes(struct smc_sock *smc)
 {
 	if (smc->clcsock->file) { /* non-accepted sockets have no file yet */
 		smc->clcsock->file->private_data = smc->sk.sk_socket;
 		smc->clcsock->file = NULL;
-		smc_fback_restore_callbacks(smc);
 	}
 }
 
@@ -328,7 +260,6 @@ static struct sock *smc_sock_alloc(struct net *net, struct socket *sock,
 	sk->sk_prot->hash(sk);
 	sk_refcnt_debug_inc(sk);
 	mutex_init(&smc->clcsock_release_lock);
-	smc_init_saved_callbacks(smc);
 
 	return sk;
 }
@@ -594,207 +525,36 @@ static void smc_link_save_peer_info(struct smc_link *link,
 	link->peer_mtu = clc->r0.qp_mtu;
 }
 
-static void smc_stat_inc_fback_rsn_cnt(struct smc_sock *smc,
-				       struct smc_stats_fback *fback_arr)
+static void smc_switch_to_fallback(struct smc_sock *smc)
 {
-	int cnt;
-
-	for (cnt = 0; cnt < SMC_MAX_FBACK_RSN_CNT; cnt++) {
-		if (fback_arr[cnt].fback_code == smc->fallback_rsn) {
-			fback_arr[cnt].count++;
-			break;
-		}
-		if (!fback_arr[cnt].fback_code) {
-			fback_arr[cnt].fback_code = smc->fallback_rsn;
-			fback_arr[cnt].count++;
-			break;
-		}
-	}
-}
-
-static void smc_stat_fallback(struct smc_sock *smc)
-{
-	struct net *net = sock_net(&smc->sk);
-
-	mutex_lock(&net->smc.mutex_fback_rsn);
-	if (smc->listen_smc) {
-		smc_stat_inc_fback_rsn_cnt(smc, net->smc.fback_rsn->srv);
-		net->smc.fback_rsn->srv_fback_cnt++;
-	} else {
-		smc_stat_inc_fback_rsn_cnt(smc, net->smc.fback_rsn->clnt);
-		net->smc.fback_rsn->clnt_fback_cnt++;
-	}
-	mutex_unlock(&net->smc.mutex_fback_rsn);
-}
-
-/* must be called under rcu read lock */
-static void smc_fback_wakeup_waitqueue(struct smc_sock *smc, void *key)
-{
-	struct socket_wq *wq;
-	__poll_t flags;
-
-	wq = rcu_dereference(smc->sk.sk_wq);
-	if (!skwq_has_sleeper(wq))
-		return;
-
-	/* wake up smc sk->sk_wq */
-	if (!key) {
-		/* sk_state_change */
-		wake_up_interruptible_all(&wq->wait);
-	} else {
-		flags = key_to_poll(key);
-		if (flags & (EPOLLIN | EPOLLOUT))
-			/* sk_data_ready or sk_write_space */
-			wake_up_interruptible_sync_poll(&wq->wait, flags);
-		else if (flags & EPOLLERR)
-			/* sk_error_report */
-			wake_up_interruptible_poll(&wq->wait, flags);
-	}
-}
-
-static int smc_fback_mark_woken(wait_queue_entry_t *wait,
-				unsigned int mode, int sync, void *key)
-{
-	struct smc_mark_woken *mark =
-		container_of(wait, struct smc_mark_woken, wait_entry);
-
-	mark->woken = true;
-	mark->key = key;
-	return 0;
-}
-
-static void smc_fback_forward_wakeup(struct smc_sock *smc, struct sock *clcsk,
-				     void (*clcsock_callback)(struct sock *sk))
-{
-	struct smc_mark_woken mark = { .woken = false };
-	struct socket_wq *wq;
-
-	init_waitqueue_func_entry(&mark.wait_entry,
-				  smc_fback_mark_woken);
-	rcu_read_lock();
-	wq = rcu_dereference(clcsk->sk_wq);
-	if (!wq)
-		goto out;
-	add_wait_queue(sk_sleep(clcsk), &mark.wait_entry);
-	clcsock_callback(clcsk);
-	remove_wait_queue(sk_sleep(clcsk), &mark.wait_entry);
-
-	if (mark.woken)
-		smc_fback_wakeup_waitqueue(smc, mark.key);
-out:
-	rcu_read_unlock();
-}
-
-static void smc_fback_state_change(struct sock *clcsk)
-{
-	struct smc_sock *smc;
-
-	read_lock_bh(&clcsk->sk_callback_lock);
-	smc = smc_clcsock_user_data(clcsk);
-	if (smc)
-		smc_fback_forward_wakeup(smc, clcsk,
-					 smc->clcsk_state_change);
-	read_unlock_bh(&clcsk->sk_callback_lock);
-}
-
-static void smc_fback_data_ready(struct sock *clcsk)
-{
-	struct smc_sock *smc;
-
-	read_lock_bh(&clcsk->sk_callback_lock);
-	smc = smc_clcsock_user_data(clcsk);
-	if (smc)
-		smc_fback_forward_wakeup(smc, clcsk,
-					 smc->clcsk_data_ready);
-	read_unlock_bh(&clcsk->sk_callback_lock);
-}
-
-static void smc_fback_write_space(struct sock *clcsk)
-{
-	struct smc_sock *smc;
-
-	read_lock_bh(&clcsk->sk_callback_lock);
-	smc = smc_clcsock_user_data(clcsk);
-	if (smc)
-		smc_fback_forward_wakeup(smc, clcsk,
-					 smc->clcsk_write_space);
-	read_unlock_bh(&clcsk->sk_callback_lock);
-}
-
-static void smc_fback_error_report(struct sock *clcsk)
-{
-	struct smc_sock *smc;
-
-	read_lock_bh(&clcsk->sk_callback_lock);
-	smc = smc_clcsock_user_data(clcsk);
-	if (smc)
-		smc_fback_forward_wakeup(smc, clcsk,
-					 smc->clcsk_error_report);
-	read_unlock_bh(&clcsk->sk_callback_lock);
-}
-
-static void smc_fback_replace_callbacks(struct smc_sock *smc)
-{
-	struct sock *clcsk = smc->clcsock->sk;
-
-	write_lock_bh(&clcsk->sk_callback_lock);
-	__rcu_assign_sk_user_data_with_flags(clcsk, smc, SK_USER_DATA_NOCOPY);
-
-	smc_clcsock_replace_cb(&clcsk->sk_state_change, smc_fback_state_change,
-			       &smc->clcsk_state_change);
-	smc_clcsock_replace_cb(&clcsk->sk_data_ready, smc_fback_data_ready,
-			       &smc->clcsk_data_ready);
-	smc_clcsock_replace_cb(&clcsk->sk_write_space, smc_fback_write_space,
-			       &smc->clcsk_write_space);
-	smc_clcsock_replace_cb(&clcsk->sk_error_report, smc_fback_error_report,
-			       &smc->clcsk_error_report);
-
-	write_unlock_bh(&clcsk->sk_callback_lock);
-}
-
-static int smc_switch_to_fallback(struct smc_sock *smc, int reason_code)
-{
-	int rc = 0;
-
-	mutex_lock(&smc->clcsock_release_lock);
-	if (!smc->clcsock) {
-		rc = -EBADF;
-		goto out;
-	}
+	wait_queue_head_t *smc_wait = sk_sleep(&smc->sk);
+	wait_queue_head_t *clc_wait = sk_sleep(smc->clcsock->sk);
+	unsigned long flags;
 
 	smc->use_fallback = true;
-	smc->fallback_rsn = reason_code;
-	smc_stat_fallback(smc);
 	if (smc->sk.sk_socket && smc->sk.sk_socket->file) {
 		smc->clcsock->file = smc->sk.sk_socket->file;
 		smc->clcsock->file->private_data = smc->clcsock;
 		smc->clcsock->wq.fasync_list =
 			smc->sk.sk_socket->wq.fasync_list;
 
-		/* There might be some wait entries remaining
-		 * in smc sk->sk_wq and they should be woken up
-		 * as clcsock's wait queue is woken up.
+		/* There may be some entries remaining in
+		 * smc socket->wq, which should be removed
+		 * to clcsocket->wq during the fallback.
 		 */
-		smc_fback_replace_callbacks(smc);
+		spin_lock_irqsave(&smc_wait->lock, flags);
+		spin_lock_nested(&clc_wait->lock, SINGLE_DEPTH_NESTING);
+		list_splice_init(&smc_wait->head, &clc_wait->head);
+		spin_unlock(&clc_wait->lock);
+		spin_unlock_irqrestore(&smc_wait->lock, flags);
 	}
-out:
-	mutex_unlock(&smc->clcsock_release_lock);
-	return rc;
 }
 
 /* fall back during connect */
 static int smc_connect_fallback(struct smc_sock *smc, int reason_code)
 {
-	struct net *net = sock_net(&smc->sk);
-	int rc = 0;
-
-	rc = smc_switch_to_fallback(smc, reason_code);
-	if (rc) { /* fallback fails */
-		this_cpu_inc(net->smc.smc_stats->clnt_hshake_err_cnt);
-		if (smc->sk.sk_state == SMC_INIT)
-			sock_put(&smc->sk); /* passive closing */
-		return rc;
-	}
+	smc_switch_to_fallback(smc);
+	smc->fallback_rsn = reason_code;
 	smc_copy_sock_settings_to_clc(smc);
 	smc->connect_nonblock = 0;
 	if (smc->sk.sk_state == SMC_INIT)
@@ -806,11 +566,9 @@ static int smc_connect_fallback(struct smc_sock *smc, int reason_code)
 static int smc_connect_decline_fallback(struct smc_sock *smc, int reason_code,
 					u8 version)
 {
-	struct net *net = sock_net(&smc->sk);
 	int rc;
 
 	if (reason_code < 0) { /* error, fallback is not possible */
-		this_cpu_inc(net->smc.smc_stats->clnt_hshake_err_cnt);
 		if (smc->sk.sk_state == SMC_INIT)
 			sock_put(&smc->sk); /* passive closing */
 		return reason_code;
@@ -818,7 +576,6 @@ static int smc_connect_decline_fallback(struct smc_sock *smc, int reason_code,
 	if (reason_code != SMC_CLC_DECL_PEERDECL) {
 		rc = smc_clc_send_decline(smc, reason_code, version);
 		if (rc < 0) {
-			this_cpu_inc(net->smc.smc_stats->clnt_hshake_err_cnt);
 			if (smc->sk.sk_state == SMC_INIT)
 				sock_put(&smc->sk); /* passive closing */
 			return rc;
@@ -827,14 +584,13 @@ static int smc_connect_decline_fallback(struct smc_sock *smc, int reason_code,
 	return smc_connect_fallback(smc, reason_code);
 }
 
-static void smc_conn_abort(struct smc_sock *smc, int local_first)
+/* abort connecting */
+static void smc_connect_abort(struct smc_sock *smc, int local_first)
 {
-	struct smc_connection *conn = &smc->conn;
-	struct smc_link_group *lgr = conn->lgr;
-
-	smc_conn_free(conn);
 	if (local_first)
-		smc_lgr_cleanup_early(lgr);
+		smc_lgr_cleanup_early(&smc->conn);
+	else
+		smc_conn_free(&smc->conn);
 }
 
 /* check if there is a rdma device available for this connection. */
@@ -945,7 +701,7 @@ static int smc_find_proposal_devices(struct smc_sock *smc,
 				ini->smc_type_v1 = SMC_TYPE_N;
 		} /* else RDMA is supported for this connection */
 	}
-	if (smc_ism_is_v2_capable() && smc_find_ism_v2_device_clnt(smc, ini))
+	if (smc_ism_v2_capable && smc_find_ism_v2_device_clnt(smc, ini))
 		ini->smc_type_v2 = SMC_TYPE_N;
 
 	/* if neither ISM nor RDMA are supported, fallback */
@@ -1033,7 +789,7 @@ static int smc_connect_rdma(struct smc_sock *smc,
 			reason_code = SMC_CLC_DECL_NOSRVLINK;
 			goto connect_abort;
 		}
-		smc_switch_link_and_count(&smc->conn, link);
+		smc->conn.lnk = link;
 	}
 
 	/* create send buffer and rmb */
@@ -1090,7 +846,7 @@ static int smc_connect_rdma(struct smc_sock *smc,
 
 	return 0;
 connect_abort:
-	smc_conn_abort(smc, ini->first_contact_local);
+	smc_connect_abort(smc, ini->first_contact_local);
 	mutex_unlock(&smc_client_lgr_pending);
 	smc->connect_nonblock = 0;
 
@@ -1169,7 +925,7 @@ static int smc_connect_ism(struct smc_sock *smc,
 
 	return 0;
 connect_abort:
-	smc_conn_abort(smc, ini->first_contact_local);
+	smc_connect_abort(smc, ini->first_contact_local);
 	mutex_unlock(&smc_server_lgr_pending);
 	smc->connect_nonblock = 0;
 
@@ -1197,7 +953,7 @@ static int smc_connect_check_aclc(struct smc_init_info *ini,
 /* perform steps before actually connecting */
 static int __smc_connect(struct smc_sock *smc)
 {
-	u8 version = smc_ism_is_v2_capable() ? SMC_V2 : SMC_V1;
+	u8 version = smc_ism_v2_capable ? SMC_V2 : SMC_V1;
 	struct smc_clc_msg_accept_confirm_v2 *aclc2;
 	struct smc_clc_msg_accept_confirm *aclc;
 	struct smc_init_info *ini = NULL;
@@ -1222,9 +978,9 @@ static int __smc_connect(struct smc_sock *smc)
 						    version);
 
 	ini->smcd_version = SMC_V1;
-	ini->smcd_version |= smc_ism_is_v2_capable() ? SMC_V2 : 0;
+	ini->smcd_version |= smc_ism_v2_capable ? SMC_V2 : 0;
 	ini->smc_type_v1 = SMC_TYPE_B;
-	ini->smc_type_v2 = smc_ism_is_v2_capable() ? SMC_TYPE_D : SMC_TYPE_N;
+	ini->smc_type_v2 = smc_ism_v2_capable ? SMC_TYPE_D : SMC_TYPE_N;
 
 	/* get vlan id from IP device */
 	if (smc_vlan_by_tcpsk(smc->clcsock, ini)) {
@@ -1268,7 +1024,6 @@ static int __smc_connect(struct smc_sock *smc)
 	if (rc)
 		goto vlan_cleanup;
 
-	SMC_STAT_CLNT_SUCC_INC(sock_net(smc->clcsock->sk), aclc);
 	smc_connect_ism_vlan_cleanup(smc, ini);
 	kfree(buf);
 	kfree(ini);
@@ -1355,6 +1110,7 @@ static int smc_connect(struct socket *sock, struct sockaddr *addr,
 		rc = -EISCONN;
 		goto out;
 	case SMC_INIT:
+		rc = 0;
 		break;
 	}
 
@@ -1429,19 +1185,6 @@ static int smc_clcsock_accept(struct smc_sock *lsmc, struct smc_sock **new_smc)
 	 * function; switch it back to the original sk_data_ready function
 	 */
 	new_clcsock->sk->sk_data_ready = lsmc->clcsk_data_ready;
-
-	/* if new clcsock has also inherited the fallback-specific callback
-	 * functions, switch them back to the original ones.
-	 */
-	if (lsmc->use_fallback) {
-		if (lsmc->clcsk_state_change)
-			new_clcsock->sk->sk_state_change = lsmc->clcsk_state_change;
-		if (lsmc->clcsk_write_space)
-			new_clcsock->sk->sk_write_space = lsmc->clcsk_write_space;
-		if (lsmc->clcsk_error_report)
-			new_clcsock->sk->sk_error_report = lsmc->clcsk_error_report;
-	}
-
 	(*new_smc)->clcsock = new_clcsock;
 out:
 	return rc;
@@ -1570,10 +1313,6 @@ static void smc_listen_out(struct smc_sock *new_smc)
 	struct smc_sock *lsmc = new_smc->listen_smc;
 	struct sock *newsmcsk = &new_smc->sk;
 
-	if (tcp_sk(new_smc->clcsock->sk)->syn_smc)
-		atomic_dec(&lsmc->queued_smc_hs);
-
-	release_sock(newsmcsk); /* lock in smc_listen_work() */
 	if (lsmc->sk.sk_state == SMC_LISTEN) {
 		lock_sock_nested(&lsmc->sk, SINGLE_DEPTH_NESTING);
 		smc_accept_enqueue(&lsmc->sk, newsmcsk);
@@ -1602,9 +1341,7 @@ static void smc_listen_out_connected(struct smc_sock *new_smc)
 static void smc_listen_out_err(struct smc_sock *new_smc)
 {
 	struct sock *newsmcsk = &new_smc->sk;
-	struct net *net = sock_net(newsmcsk);
 
-	this_cpu_inc(net->smc.smc_stats->srv_hshake_err_cnt);
 	if (newsmcsk->sk_state == SMC_INIT)
 		sock_put(&new_smc->sk); /* passive closing */
 	newsmcsk->sk_state = SMC_CLOSED;
@@ -1617,13 +1354,16 @@ static void smc_listen_decline(struct smc_sock *new_smc, int reason_code,
 			       int local_first, u8 version)
 {
 	/* RDMA setup failed, switch back to TCP */
-	smc_conn_abort(new_smc, local_first);
-	if (reason_code < 0 ||
-	    smc_switch_to_fallback(new_smc, reason_code)) {
-		/* error, no fallback possible */
+	if (local_first)
+		smc_lgr_cleanup_early(&new_smc->conn);
+	else
+		smc_conn_free(&new_smc->conn);
+	if (reason_code < 0) { /* error, no fallback possible */
 		smc_listen_out_err(new_smc);
 		return;
 	}
+	smc_switch_to_fallback(new_smc);
+	new_smc->fallback_rsn = reason_code;
 	if (reason_code && reason_code != SMC_CLC_DECL_PEERDECL) {
 		if (smc_clc_send_decline(new_smc, reason_code, version) < 0) {
 			smc_listen_out_err(new_smc);
@@ -1640,7 +1380,6 @@ static int smc_listen_v2_check(struct smc_sock *new_smc,
 {
 	struct smc_clc_smcd_v2_extension *pclc_smcd_v2_ext;
 	struct smc_clc_v2_extension *pclc_v2_ext;
-	int rc = SMC_CLC_DECL_PEERNOSMC;
 
 	ini->smc_type_v1 = pclc->hdr.typev1;
 	ini->smc_type_v2 = pclc->hdr.typev2;
@@ -1648,30 +1387,29 @@ static int smc_listen_v2_check(struct smc_sock *new_smc,
 	if (pclc->hdr.version > SMC_V1)
 		ini->smcd_version |=
 				ini->smc_type_v2 != SMC_TYPE_N ? SMC_V2 : 0;
-	if (!(ini->smcd_version & SMC_V2)) {
-		rc = SMC_CLC_DECL_PEERNOSMC;
-		goto out;
-	}
-	if (!smc_ism_is_v2_capable()) {
+	if (!smc_ism_v2_capable) {
 		ini->smcd_version &= ~SMC_V2;
-		rc = SMC_CLC_DECL_NOISM2SUPP;
 		goto out;
 	}
 	pclc_v2_ext = smc_get_clc_v2_ext(pclc);
 	if (!pclc_v2_ext) {
 		ini->smcd_version &= ~SMC_V2;
-		rc = SMC_CLC_DECL_NOV2EXT;
 		goto out;
 	}
 	pclc_smcd_v2_ext = smc_get_clc_smcd_v2_ext(pclc_v2_ext);
-	if (!pclc_smcd_v2_ext) {
+	if (!pclc_smcd_v2_ext)
 		ini->smcd_version &= ~SMC_V2;
-		rc = SMC_CLC_DECL_NOV2DEXT;
-	}
 
 out:
-	if (!ini->smcd_version)
-		return rc;
+	if (!ini->smcd_version) {
+		if (pclc->hdr.typev1 == SMC_TYPE_B ||
+		    pclc->hdr.typev2 == SMC_TYPE_B)
+			return SMC_CLC_DECL_NOSMCDEV;
+		if (pclc->hdr.typev1 == SMC_TYPE_D ||
+		    pclc->hdr.typev2 == SMC_TYPE_D)
+			return SMC_CLC_DECL_NOSMCDDEV;
+		return SMC_CLC_DECL_NOSMCRDEV;
+	}
 
 	return 0;
 }
@@ -1725,7 +1463,10 @@ static int smc_listen_ism_init(struct smc_sock *new_smc,
 	/* Create send and receive buffers */
 	rc = smc_buf_create(new_smc, true);
 	if (rc) {
-		smc_conn_abort(new_smc, ini->first_contact_local);
+		if (ini->first_contact_local)
+			smc_lgr_cleanup_early(&new_smc->conn);
+		else
+			smc_conn_free(&new_smc->conn);
 		return (rc == -ENOSPC) ? SMC_CLC_DECL_MAX_DMB :
 					 SMC_CLC_DECL_MEM;
 	}
@@ -1768,12 +1509,6 @@ static void smc_check_ism_v2_match(struct smc_init_info *ini,
 	}
 }
 
-static void smc_find_ism_store_rc(u32 rc, struct smc_init_info *ini)
-{
-	if (!ini->rc)
-		ini->rc = rc;
-}
-
 static void smc_find_ism_v2_device_serv(struct smc_sock *new_smc,
 					struct smc_clc_msg_proposal *pclc,
 					struct smc_init_info *ini)
@@ -1784,7 +1519,7 @@ static void smc_find_ism_v2_device_serv(struct smc_sock *new_smc,
 	unsigned int matches = 0;
 	u8 smcd_version;
 	u8 *eid = NULL;
-	int i, rc;
+	int i;
 
 	if (!(ini->smcd_version & SMC_V2) || !smcd_indicated(ini->smc_type_v2))
 		goto not_found;
@@ -1793,10 +1528,8 @@ static void smc_find_ism_v2_device_serv(struct smc_sock *new_smc,
 	smc_v2_ext = smc_get_clc_v2_ext(pclc);
 	smcd_v2_ext = smc_get_clc_smcd_v2_ext(smc_v2_ext);
 	if (!smcd_v2_ext ||
-	    !smc_v2_ext->hdr.flag.seid) { /* no system EID support for SMCD */
-		smc_find_ism_store_rc(SMC_CLC_DECL_NOSEID, ini);
+	    !smc_v2_ext->hdr.flag.seid) /* no system EID support for SMCD */
 		goto not_found;
-	}
 
 	mutex_lock(&smcd_dev_list.mutex);
 	if (pclc_smcd->ism.chid)
@@ -1828,12 +1561,9 @@ static void smc_find_ism_v2_device_serv(struct smc_sock *new_smc,
 		ini->smcd_version = SMC_V2;
 		ini->is_smcd = true;
 		ini->ism_selected = i;
-		rc = smc_listen_ism_init(new_smc, ini);
-		if (rc) {
-			smc_find_ism_store_rc(rc, ini);
+		if (smc_listen_ism_init(new_smc, ini))
 			/* try next active ISM device */
 			continue;
-		}
 		return; /* matching and usable V2 ISM device found */
 	}
 	/* no V2 ISM device could be initialized */
@@ -1850,7 +1580,6 @@ static void smc_find_ism_v1_device_serv(struct smc_sock *new_smc,
 					struct smc_init_info *ini)
 {
 	struct smc_clc_msg_smcd *pclc_smcd = smc_get_clc_msg_smcd(pclc);
-	int rc = 0;
 
 	/* check if ISM V1 is available */
 	if (!(ini->smcd_version & SMC_V1) ||
@@ -1859,16 +1588,13 @@ static void smc_find_ism_v1_device_serv(struct smc_sock *new_smc,
 		goto not_found;
 	ini->is_smcd = true; /* prepare ISM check */
 	ini->ism_peer_gid[0] = ntohll(pclc_smcd->ism.gid);
-	rc = smc_find_ism_device(new_smc, ini);
-	if (rc)
+	if (smc_find_ism_device(new_smc, ini))
 		goto not_found;
 	ini->ism_selected = 0;
-	rc = smc_listen_ism_init(new_smc, ini);
-	if (!rc)
+	if (!smc_listen_ism_init(new_smc, ini))
 		return;		/* V1 ISM device found */
 
 not_found:
-	smc_find_ism_store_rc(rc, ini);
 	ini->ism_dev[0] = NULL;
 	ini->is_smcd = false;
 }
@@ -1925,16 +1651,16 @@ static int smc_listen_find_device(struct smc_sock *new_smc,
 		return 0;
 
 	if (!(ini->smcd_version & SMC_V1))
-		return ini->rc ?: SMC_CLC_DECL_NOSMCD2DEV;
+		return SMC_CLC_DECL_NOSMCDEV;
 
 	/* check for matching IP prefix and subnet length */
 	rc = smc_listen_prfx_check(new_smc, pclc);
 	if (rc)
-		return ini->rc ?: rc;
+		return rc;
 
 	/* get vlan id from IP device */
 	if (smc_vlan_by_tcpsk(new_smc->clcsock, ini))
-		return ini->rc ?: SMC_CLC_DECL_GETVLANERR;
+		return SMC_CLC_DECL_GETVLANERR;
 
 	/* check for ISM device matching V1 proposed device */
 	smc_find_ism_v1_device_serv(new_smc, pclc, ini);
@@ -1942,14 +1668,10 @@ static int smc_listen_find_device(struct smc_sock *new_smc,
 		return 0;
 
 	if (pclc->hdr.typev1 == SMC_TYPE_D)
-		/* skip RDMA and decline */
-		return ini->rc ?: SMC_CLC_DECL_NOSMCDDEV;
+		return SMC_CLC_DECL_NOSMCDDEV; /* skip RDMA and decline */
 
 	/* check if RDMA is available */
-	rc = smc_find_rdma_v1_device_serv(new_smc, pclc, ini);
-	smc_find_ism_store_rc(rc, ini);
-
-	return (!rc) ? 0 : ini->rc;
+	return smc_find_rdma_v1_device_serv(new_smc, pclc, ini);
 }
 
 /* listen worker: finish RDMA setup */
@@ -1982,7 +1704,7 @@ static void smc_listen_work(struct work_struct *work)
 {
 	struct smc_sock *new_smc = container_of(work, struct smc_sock,
 						smc_listen_work);
-	u8 version = smc_ism_is_v2_capable() ? SMC_V2 : SMC_V1;
+	u8 version = smc_ism_v2_capable ? SMC_V2 : SMC_V1;
 	struct socket *newclcsock = new_smc->clcsock;
 	struct smc_clc_msg_accept_confirm *cclc;
 	struct smc_clc_msg_proposal_area *buf;
@@ -1990,7 +1712,6 @@ static void smc_listen_work(struct work_struct *work)
 	struct smc_init_info *ini = NULL;
 	int rc = 0;
 
-	lock_sock(&new_smc->sk); /* release in smc_listen_out() */
 	if (new_smc->listen_smc->sk.sk_state != SMC_LISTEN)
 		return smc_listen_out_err(new_smc);
 
@@ -2001,11 +1722,9 @@ static void smc_listen_work(struct work_struct *work)
 
 	/* check if peer is smc capable */
 	if (!tcp_sk(newclcsock->sk)->syn_smc) {
-		rc = smc_switch_to_fallback(new_smc, SMC_CLC_DECL_PEERNOSMC);
-		if (rc)
-			smc_listen_out_err(new_smc);
-		else
-			smc_listen_out_connected(new_smc);
+		smc_switch_to_fallback(new_smc);
+		new_smc->fallback_rsn = SMC_CLC_DECL_PEERNOSMC;
+		smc_listen_out_connected(new_smc);
 		return;
 	}
 
@@ -2082,7 +1801,6 @@ static void smc_listen_work(struct work_struct *work)
 	}
 	smc_conn_save_peer_info(new_smc, cclc);
 	smc_listen_out_connected(new_smc);
-	SMC_STAT_SERV_SUCC_INC(sock_net(newclcsock->sk), ini);
 	goto out_free;
 
 out_unlock:
@@ -2111,9 +1829,6 @@ static void smc_tcp_listen_work(struct work_struct *work)
 		if (!new_smc)
 			continue;
 
-		if (tcp_sk(new_smc->clcsock->sk)->syn_smc)
-			atomic_inc(&lsmc->queued_smc_hs);
-
 		new_smc->listen_smc = lsmc;
 		new_smc->use_fallback = lsmc->use_fallback;
 		new_smc->fallback_rsn = lsmc->fallback_rsn;
@@ -2136,18 +1851,16 @@ static void smc_clcsock_data_ready(struct sock *listen_clcsock)
 {
 	struct smc_sock *lsmc;
 
-	read_lock_bh(&listen_clcsock->sk_callback_lock);
-	lsmc = smc_clcsock_user_data(listen_clcsock);
+	lsmc = (struct smc_sock *)
+	       ((uintptr_t)listen_clcsock->sk_user_data & ~SK_USER_DATA_NOCOPY);
 	if (!lsmc)
-		goto out;
+		return;
 	lsmc->clcsk_data_ready(listen_clcsock);
 	if (lsmc->sk.sk_state == SMC_LISTEN) {
 		sock_hold(&lsmc->sk); /* sock_put in smc_tcp_listen_work() */
 		if (!queue_work(smc_hs_wq, &lsmc->tcp_listen_work))
 			sock_put(&lsmc->sk);
 	}
-out:
-	read_unlock_bh(&listen_clcsock->sk_callback_lock);
 }
 
 static int smc_listen(struct socket *sock, int backlog)
@@ -2179,31 +1892,15 @@ static int smc_listen(struct socket *sock, int backlog)
 	/* save original sk_data_ready function and establish
 	 * smc-specific sk_data_ready function
 	 */
-	write_lock_bh(&smc->clcsock->sk->sk_callback_lock);
-	__rcu_assign_sk_user_data_with_flags(smc->clcsock->sk, smc,
-					     SK_USER_DATA_NOCOPY);
-	smc_clcsock_replace_cb(&smc->clcsock->sk->sk_data_ready,
-			       smc_clcsock_data_ready, &smc->clcsk_data_ready);
-	write_unlock_bh(&smc->clcsock->sk->sk_callback_lock);
-
-	/* save original ops */
-	smc->ori_af_ops = inet_csk(smc->clcsock->sk)->icsk_af_ops;
-
-	smc->af_ops = *smc->ori_af_ops;
-	smc->af_ops.syn_recv_sock = smc_tcp_syn_recv_sock;
-
-	inet_csk(smc->clcsock->sk)->icsk_af_ops = &smc->af_ops;
-
+	smc->clcsk_data_ready = smc->clcsock->sk->sk_data_ready;
+	smc->clcsock->sk->sk_data_ready = smc_clcsock_data_ready;
+	smc->clcsock->sk->sk_user_data =
+		(void *)((uintptr_t)smc | SK_USER_DATA_NOCOPY);
 	rc = kernel_listen(smc->clcsock, backlog);
 	if (rc) {
-		write_lock_bh(&smc->clcsock->sk->sk_callback_lock);
-		smc_clcsock_restore_cb(&smc->clcsock->sk->sk_data_ready,
-				       &smc->clcsk_data_ready);
-		rcu_assign_sk_user_data(smc->clcsock->sk, NULL);
-		write_unlock_bh(&smc->clcsock->sk->sk_callback_lock);
+		smc->clcsock->sk->sk_data_ready = smc->clcsk_data_ready;
 		goto out;
 	}
-	sock_set_flag(sk, SOCK_RCU_FREE);
 	sk->sk_max_ack_backlog = backlog;
 	sk->sk_ack_backlog = 0;
 	sk->sk_state = SMC_LISTEN;
@@ -2310,9 +2007,8 @@ static int smc_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	if (msg->msg_flags & MSG_FASTOPEN) {
 		/* not connected yet, fallback */
 		if (sk->sk_state == SMC_INIT && !smc->connect_nonblock) {
-			rc = smc_switch_to_fallback(smc, SMC_CLC_DECL_OPTUNSUPP);
-			if (rc)
-				goto out;
+			smc_switch_to_fallback(smc);
+			smc->fallback_rsn = SMC_CLC_DECL_OPTUNSUPP;
 		} else {
 			rc = -EINVAL;
 			goto out;
@@ -2324,12 +2020,10 @@ static int smc_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 		goto out;
 	}
 
-	if (smc->use_fallback) {
+	if (smc->use_fallback)
 		rc = smc->clcsock->ops->sendmsg(smc->clcsock, msg, len);
-	} else {
+	else
 		rc = smc_tx_sendmsg(smc, msg, len);
-		SMC_STAT_TX_PAYLOAD(smc, len, rc);
-	}
 out:
 	release_sock(sk);
 	return rc;
@@ -2364,7 +2058,6 @@ static int smc_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	} else {
 		msg->msg_namelen = 0;
 		rc = smc_rx_recvmsg(smc, msg, NULL, len, flags);
-		SMC_STAT_RX_PAYLOAD(smc, rc, rc);
 	}
 
 out:
@@ -2519,11 +2212,6 @@ static int smc_setsockopt(struct socket *sock, int level, int optname,
 	/* generic setsockopts reaching us here always apply to the
 	 * CLC socket
 	 */
-	mutex_lock(&smc->clcsock_release_lock);
-	if (!smc->clcsock) {
-		mutex_unlock(&smc->clcsock_release_lock);
-		return -EBADF;
-	}
 	if (unlikely(!smc->clcsock->ops->setsockopt))
 		rc = -EOPNOTSUPP;
 	else
@@ -2531,9 +2219,8 @@ static int smc_setsockopt(struct socket *sock, int level, int optname,
 						   optval, optlen);
 	if (smc->clcsock->sk->sk_err) {
 		sk->sk_err = smc->clcsock->sk->sk_err;
-		sk_error_report(sk);
+		sk->sk_error_report(sk);
 	}
-	mutex_unlock(&smc->clcsock_release_lock);
 
 	if (optlen < sizeof(int))
 		return -EINVAL;
@@ -2550,7 +2237,8 @@ static int smc_setsockopt(struct socket *sock, int level, int optname,
 	case TCP_FASTOPEN_NO_COOKIE:
 		/* option not supported by SMC */
 		if (sk->sk_state == SMC_INIT && !smc->connect_nonblock) {
-			rc = smc_switch_to_fallback(smc, SMC_CLC_DECL_OPTUNSUPP);
+			smc_switch_to_fallback(smc);
+			smc->fallback_rsn = SMC_CLC_DECL_OPTUNSUPP;
 		} else {
 			rc = -EINVAL;
 		}
@@ -2559,22 +2247,18 @@ static int smc_setsockopt(struct socket *sock, int level, int optname,
 		if (sk->sk_state != SMC_INIT &&
 		    sk->sk_state != SMC_LISTEN &&
 		    sk->sk_state != SMC_CLOSED) {
-			if (val) {
-				SMC_STAT_INC(smc, ndly_cnt);
-				smc_tx_pending(&smc->conn);
-				cancel_delayed_work(&smc->conn.tx_work);
-			}
+			if (val)
+				mod_delayed_work(smc->conn.lgr->tx_wq,
+						 &smc->conn.tx_work, 0);
 		}
 		break;
 	case TCP_CORK:
 		if (sk->sk_state != SMC_INIT &&
 		    sk->sk_state != SMC_LISTEN &&
 		    sk->sk_state != SMC_CLOSED) {
-			if (!val) {
-				SMC_STAT_INC(smc, cork_cnt);
-				smc_tx_pending(&smc->conn);
-				cancel_delayed_work(&smc->conn.tx_work);
-			}
+			if (!val)
+				mod_delayed_work(smc->conn.lgr->tx_wq,
+						 &smc->conn.tx_work, 0);
 		}
 		break;
 	case TCP_DEFER_ACCEPT:
@@ -2593,23 +2277,13 @@ static int smc_getsockopt(struct socket *sock, int level, int optname,
 			  char __user *optval, int __user *optlen)
 {
 	struct smc_sock *smc;
-	int rc;
 
 	smc = smc_sk(sock->sk);
-	mutex_lock(&smc->clcsock_release_lock);
-	if (!smc->clcsock) {
-		mutex_unlock(&smc->clcsock_release_lock);
-		return -EBADF;
-	}
 	/* socket options apply to the CLC socket */
-	if (unlikely(!smc->clcsock->ops->getsockopt)) {
-		mutex_unlock(&smc->clcsock_release_lock);
+	if (unlikely(!smc->clcsock->ops->getsockopt))
 		return -EOPNOTSUPP;
-	}
-	rc = smc->clcsock->ops->getsockopt(smc->clcsock, level, optname,
-					   optval, optlen);
-	mutex_unlock(&smc->clcsock_release_lock);
-	return rc;
+	return smc->clcsock->ops->getsockopt(smc->clcsock, level, optname,
+					     optval, optlen);
 }
 
 static int smc_ioctl(struct socket *sock, unsigned int cmd,
@@ -2707,13 +2381,11 @@ static ssize_t smc_sendpage(struct socket *sock, struct page *page,
 		goto out;
 	}
 	release_sock(sk);
-	if (smc->use_fallback) {
+	if (smc->use_fallback)
 		rc = kernel_sendpage(smc->clcsock, page, offset,
 				     size, flags);
-	} else {
-		SMC_STAT_INC(smc, sendpage_cnt);
+	else
 		rc = sock_no_sendpage(sock, page, offset, size, flags);
-	}
 
 out:
 	return rc;
@@ -2762,7 +2434,6 @@ static ssize_t smc_splice_read(struct socket *sock, loff_t *ppos,
 			flags = MSG_DONTWAIT;
 		else
 			flags = 0;
-		SMC_STAT_INC(smc, splice_cnt);
 		rc = smc_rx_recvmsg(smc, NULL, pipe, len, flags);
 	}
 out:
@@ -2851,26 +2522,11 @@ static void __net_exit smc_net_exit(struct net *net)
 	smc_pnet_net_exit(net);
 }
 
-static __net_init int smc_net_stat_init(struct net *net)
-{
-	return smc_stats_init(net);
-}
-
-static void __net_exit smc_net_stat_exit(struct net *net)
-{
-	smc_stats_exit(net);
-}
-
 static struct pernet_operations smc_net_ops = {
 	.init = smc_net_init,
 	.exit = smc_net_exit,
 	.id   = &smc_net_id,
 	.size = sizeof(struct smc_net),
-};
-
-static struct pernet_operations smc_net_stat_ops = {
-	.init = smc_net_stat_init,
-	.exit = smc_net_stat_exit,
 };
 
 static int __init smc_init(void)
@@ -2881,20 +2537,12 @@ static int __init smc_init(void)
 	if (rc)
 		return rc;
 
-	rc = register_pernet_subsys(&smc_net_stat_ops);
-	if (rc)
-		goto out_pernet_subsys;
-
 	smc_ism_init();
 	smc_clc_init();
 
-	rc = smc_nl_init();
-	if (rc)
-		goto out_pernet_subsys_stat;
-
 	rc = smc_pnet_init();
 	if (rc)
-		goto out_nl;
+		goto out_pernet_subsys;
 
 	rc = -ENOMEM;
 	smc_hs_wq = alloc_workqueue("smc_hs_wq", 0, 0);
@@ -2964,10 +2612,6 @@ out_alloc_hs_wq:
 	destroy_workqueue(smc_hs_wq);
 out_pnet:
 	smc_pnet_exit();
-out_nl:
-	smc_nl_exit();
-out_pernet_subsys_stat:
-	unregister_pernet_subsys(&smc_net_stat_ops);
 out_pernet_subsys:
 	unregister_pernet_subsys(&smc_net_ops);
 
@@ -2985,8 +2629,6 @@ static void __exit smc_exit(void)
 	proto_unregister(&smc_proto6);
 	proto_unregister(&smc_proto);
 	smc_pnet_exit();
-	smc_nl_exit();
-	unregister_pernet_subsys(&smc_net_stat_ops);
 	unregister_pernet_subsys(&smc_net_ops);
 	rcu_barrier();
 }

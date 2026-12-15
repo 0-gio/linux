@@ -56,8 +56,6 @@
 #include <linux/kfifo.h>
 #include <linux/ratelimit.h>
 #include <linux/page-isolation.h>
-#include <linux/pagewalk.h>
-#include <linux/shmem_fs.h>
 #include "internal.h"
 #include "ras/ras_event.h"
 
@@ -67,19 +65,6 @@ int sysctl_memory_failure_recovery __read_mostly = 1;
 
 atomic_long_t num_poisoned_pages __read_mostly = ATOMIC_LONG_INIT(0);
 
-static bool __page_handle_poison(struct page *page)
-{
-	int ret;
-
-	zone_pcp_disable(page_zone(page));
-	ret = dissolve_free_huge_page(page);
-	if (!ret)
-		ret = take_page_off_buddy(page);
-	zone_pcp_enable(page_zone(page));
-
-	return ret > 0;
-}
-
 static bool page_handle_poison(struct page *page, bool hugepage_or_freepage, bool release)
 {
 	if (hugepage_or_freepage) {
@@ -87,10 +72,10 @@ static bool page_handle_poison(struct page *page, bool hugepage_or_freepage, boo
 		 * Doing this check for free pages is also fine since dissolve_free_huge_page
 		 * returns 0 for non-hugetlb pages as well.
 		 */
-		if (!__page_handle_poison(page))
+		if (dissolve_free_huge_page(page) || !take_page_off_buddy(page))
 			/*
 			 * We could fail to take off the target page from buddy
-			 * for example due to racy page allocation, but that's
+			 * for example due to racy page allocaiton, but that's
 			 * acceptable because soft-offlined page is not broken
 			 * and if someone really want to use it, they should
 			 * take it.
@@ -258,13 +243,9 @@ static int kill_proc(struct to_kill *tk, unsigned long pfn, int flags)
 			pfn, t->comm, t->pid);
 
 	if (flags & MF_ACTION_REQUIRED) {
-		if (t == current)
-			ret = force_sig_mceerr(BUS_MCEERR_AR,
+		WARN_ON_ONCE(t != current);
+		ret = force_sig_mceerr(BUS_MCEERR_AR,
 					 (void __user *)tk->addr, addr_lsb);
-		else
-			/* Signal other processes sharing the page if they have PF_MCE_EARLY set. */
-			ret = send_sig_mceerr(BUS_MCEERR_AO, (void __user *)tk->addr,
-				addr_lsb, t);
 	} else {
 		/*
 		 * Don't use force here, it's convenient if the signal
@@ -282,24 +263,29 @@ static int kill_proc(struct to_kill *tk, unsigned long pfn, int flags)
 }
 
 /*
- * Unknown page type encountered. Try to check whether it can turn PageLRU by
- * lru_add_drain_all.
+ * When a unknown page type is encountered drain as many buffers as possible
+ * in the hope to turn the page into a LRU or free page, which we can handle.
  */
-void shake_page(struct page *p)
+void shake_page(struct page *p, int access)
 {
 	if (PageHuge(p))
 		return;
 
 	if (!PageSlab(p)) {
 		lru_add_drain_all();
+		if (PageLRU(p))
+			return;
+		drain_all_pages(page_zone(p));
 		if (PageLRU(p) || is_free_buddy_page(p))
 			return;
 	}
 
 	/*
-	 * TODO: Could shrink slab caches here if a lightweight range-based
-	 * shrinker will be available.
+	 * Only call shrink_node_slabs here (which would also shrink
+	 * other caches) if access is not potentially fatal.
 	 */
+	if (access)
+		drop_slab_node(page_to_nid(p));
 }
 EXPORT_SYMBOL_GPL(shake_page);
 
@@ -307,7 +293,6 @@ static unsigned long dev_pagemap_mapping_shift(struct page *page,
 		struct vm_area_struct *vma)
 {
 	unsigned long address = vma_address(page, vma);
-	unsigned long ret = 0;
 	pgd_t *pgd;
 	p4d_t *p4d;
 	pud_t *pud;
@@ -331,10 +316,11 @@ static unsigned long dev_pagemap_mapping_shift(struct page *page,
 	if (pmd_devmap(*pmd))
 		return PMD_SHIFT;
 	pte = pte_offset_map(pmd, address);
-	if (pte_present(*pte) && pte_devmap(*pte))
-		ret = PAGE_SHIFT;
-	pte_unmap(pte);
-	return ret;
+	if (!pte_present(*pte))
+		return 0;
+	if (pte_devmap(*pte))
+		return PAGE_SHIFT;
+	return 0;
 }
 
 /*
@@ -390,8 +376,8 @@ static void add_to_kill(struct task_struct *tsk, struct page *p,
 /*
  * Kill the processes that have been collected earlier.
  *
- * Only do anything when FORCEKILL is set, otherwise just free the
- * list (this is used for clean pages which do not need killing)
+ * Only do anything when DOIT is set, otherwise just free the list
+ * (this is used for clean pages which do not need killing)
  * Also when FAIL is set do a force kill because something went
  * wrong earlier.
  */
@@ -457,26 +443,26 @@ static struct task_struct *find_early_kill_thread(struct task_struct *tsk)
  * Determine whether a given process is "early kill" process which expects
  * to be signaled when some page under the process is hwpoisoned.
  * Return task_struct of the dedicated thread (main thread unless explicitly
- * specified) if the process is "early kill" and otherwise returns NULL.
+ * specified) if the process is "early kill," and otherwise returns NULL.
  *
- * Note that the above is true for Action Optional case. For Action Required
- * case, it's only meaningful to the current thread which need to be signaled
- * with SIGBUS, this error is Action Optional for other non current
- * processes sharing the same error page,if the process is "early kill", the
- * task_struct of the dedicated thread will also be returned.
+ * Note that the above is true for Action Optional case, but not for Action
+ * Required case where SIGBUS should sent only to the current thread.
  */
 static struct task_struct *task_early_kill(struct task_struct *tsk,
 					   int force_early)
 {
 	if (!tsk->mm)
 		return NULL;
-	/*
-	 * Comparing ->mm here because current task might represent
-	 * a subthread, while tsk always points to the main thread.
-	 */
-	if (force_early && tsk->mm == current->mm)
-		return current;
-
+	if (force_early) {
+		/*
+		 * Comparing ->mm here because current task might represent
+		 * a subthread, while tsk always points to the main thread.
+		 */
+		if (tsk->mm == current->mm)
+			return current;
+		else
+			return NULL;
+	}
 	return find_early_kill_thread(tsk);
 }
 
@@ -565,167 +551,6 @@ static void collect_procs(struct page *page, struct list_head *tokill,
 		collect_procs_anon(page, tokill, force_early);
 	else
 		collect_procs_file(page, tokill, force_early);
-}
-
-struct hwp_walk {
-	struct to_kill tk;
-	unsigned long pfn;
-	int flags;
-};
-
-static void set_to_kill(struct to_kill *tk, unsigned long addr, short shift)
-{
-	tk->addr = addr;
-	tk->size_shift = shift;
-}
-
-static int check_hwpoisoned_entry(pte_t pte, unsigned long addr, short shift,
-				unsigned long poisoned_pfn, struct to_kill *tk)
-{
-	unsigned long pfn = 0;
-
-	if (pte_present(pte)) {
-		pfn = pte_pfn(pte);
-	} else {
-		swp_entry_t swp = pte_to_swp_entry(pte);
-
-		if (is_hwpoison_entry(swp))
-			pfn = hwpoison_entry_to_pfn(swp);
-	}
-
-	if (!pfn || pfn != poisoned_pfn)
-		return 0;
-
-	set_to_kill(tk, addr, shift);
-	return 1;
-}
-
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
-static int check_hwpoisoned_pmd_entry(pmd_t *pmdp, unsigned long addr,
-				      struct hwp_walk *hwp)
-{
-	pmd_t pmd = *pmdp;
-	unsigned long pfn;
-	unsigned long hwpoison_vaddr;
-
-	if (!pmd_present(pmd))
-		return 0;
-	pfn = pmd_pfn(pmd);
-	if (pfn <= hwp->pfn && hwp->pfn < pfn + HPAGE_PMD_NR) {
-		hwpoison_vaddr = addr + ((hwp->pfn - pfn) << PAGE_SHIFT);
-		set_to_kill(&hwp->tk, hwpoison_vaddr, PAGE_SHIFT);
-		return 1;
-	}
-	return 0;
-}
-#else
-static int check_hwpoisoned_pmd_entry(pmd_t *pmdp, unsigned long addr,
-				      struct hwp_walk *hwp)
-{
-	return 0;
-}
-#endif
-
-static int hwpoison_pte_range(pmd_t *pmdp, unsigned long addr,
-			      unsigned long end, struct mm_walk *walk)
-{
-	struct hwp_walk *hwp = (struct hwp_walk *)walk->private;
-	int ret = 0;
-	pte_t *ptep, *mapped_pte;
-	spinlock_t *ptl;
-
-	ptl = pmd_trans_huge_lock(pmdp, walk->vma);
-	if (ptl) {
-		ret = check_hwpoisoned_pmd_entry(pmdp, addr, hwp);
-		spin_unlock(ptl);
-		goto out;
-	}
-
-	if (pmd_trans_unstable(pmdp))
-		goto out;
-
-	mapped_pte = ptep = pte_offset_map_lock(walk->vma->vm_mm, pmdp,
-						addr, &ptl);
-	for (; addr != end; ptep++, addr += PAGE_SIZE) {
-		ret = check_hwpoisoned_entry(*ptep, addr, PAGE_SHIFT,
-					     hwp->pfn, &hwp->tk);
-		if (ret == 1)
-			break;
-	}
-	pte_unmap_unlock(mapped_pte, ptl);
-out:
-	cond_resched();
-	return ret;
-}
-
-#ifdef CONFIG_HUGETLB_PAGE
-static int hwpoison_hugetlb_range(pte_t *ptep, unsigned long hmask,
-			    unsigned long addr, unsigned long end,
-			    struct mm_walk *walk)
-{
-	struct hwp_walk *hwp = (struct hwp_walk *)walk->private;
-	pte_t pte = huge_ptep_get(ptep);
-	struct hstate *h = hstate_vma(walk->vma);
-
-	return check_hwpoisoned_entry(pte, addr, huge_page_shift(h),
-				      hwp->pfn, &hwp->tk);
-}
-#else
-#define hwpoison_hugetlb_range	NULL
-#endif
-
-static int hwpoison_test_walk(unsigned long start, unsigned long end,
-			     struct mm_walk *walk)
-{
-	/* We also want to consider pages mapped into VM_PFNMAP. */
-	return 0;
-}
-
-static struct mm_walk_ops hwp_walk_ops = {
-	.pmd_entry = hwpoison_pte_range,
-	.hugetlb_entry = hwpoison_hugetlb_range,
-	.test_walk = hwpoison_test_walk,
-};
-
-/*
- * Sends SIGBUS to the current process with error info.
- *
- * This function is intended to handle "Action Required" MCEs on already
- * hardware poisoned pages. They could happen, for example, when
- * memory_failure() failed to unmap the error page at the first call, or
- * when multiple local machine checks happened on different CPUs.
- *
- * MCE handler currently has no easy access to the error virtual address,
- * so this function walks page table to find it. The returned virtual address
- * is proper in most cases, but it could be wrong when the application
- * process has multiple entries mapping the error page.
- */
-static int kill_accessing_process(struct task_struct *p, unsigned long pfn,
-				  int flags)
-{
-	int ret;
-	struct hwp_walk priv = {
-		.pfn = pfn,
-	};
-	priv.tk.tsk = p;
-
-	if (!p->mm)
-		return -EFAULT;
-
-	mmap_read_lock(p->mm);
-	ret = walk_page_range(p->mm, 0, TASK_SIZE, &hwp_walk_ops,
-			      (void *)&priv);
-	/*
-	 * ret = 1 when CMCI wins, regardless of whether try_to_unmap()
-	 * succeeds or fails, then kill the process with SIGBUS.
-	 * ret = 0 when poison page is a clean page and it's dropped, no
-	 * SIGBUS is needed.
-	 */
-	if (ret == 1 && priv.tk.addr)
-		kill_proc(&priv.tk, pfn, flags);
-	mmap_read_unlock(p->mm);
-
-	return ret > 0 ? -EHWPOISON : 0;
 }
 
 static const char *action_name[] = {
@@ -825,67 +650,31 @@ static int truncate_error_page(struct page *p, unsigned long pfn,
 	return ret;
 }
 
-struct page_state {
-	unsigned long mask;
-	unsigned long res;
-	enum mf_action_page_type type;
-
-	/* Callback ->action() has to unlock the relevant page inside it. */
-	int (*action)(struct page_state *ps, struct page *p);
-};
-
-/*
- * Return true if page is still referenced by others, otherwise return
- * false.
- *
- * The extra_pins is true when one extra refcount is expected.
- */
-static bool has_extra_refcount(struct page_state *ps, struct page *p,
-			       bool extra_pins)
-{
-	int count = page_count(p) - 1;
-
-	if (extra_pins)
-		count -= 1;
-
-	if (count > 0) {
-		pr_err("Memory failure: %#lx: %s still referenced by %d users\n",
-		       page_to_pfn(p), action_page_types[ps->type], count);
-		return true;
-	}
-
-	return false;
-}
-
 /*
  * Error hit kernel page.
  * Do nothing, try to be lucky and not touch this instead. For a few cases we
  * could be more sophisticated.
  */
-static int me_kernel(struct page_state *ps, struct page *p)
+static int me_kernel(struct page *p, unsigned long pfn)
 {
-	unlock_page(p);
 	return MF_IGNORED;
 }
 
 /*
  * Page in unknown state. Do nothing.
  */
-static int me_unknown(struct page_state *ps, struct page *p)
+static int me_unknown(struct page *p, unsigned long pfn)
 {
-	pr_err("Memory failure: %#lx: Unknown page state\n", page_to_pfn(p));
-	unlock_page(p);
+	pr_err("Memory failure: %#lx: Unknown page state\n", pfn);
 	return MF_FAILED;
 }
 
 /*
  * Clean (or cleaned) page cache page.
  */
-static int me_pagecache_clean(struct page_state *ps, struct page *p)
+static int me_pagecache_clean(struct page *p, unsigned long pfn)
 {
-	int ret;
 	struct address_space *mapping;
-	bool extra_pins;
 
 	delete_from_lru_cache(p);
 
@@ -893,10 +682,8 @@ static int me_pagecache_clean(struct page_state *ps, struct page *p)
 	 * For anonymous pages we're done the only reference left
 	 * should be the one m_f() holds.
 	 */
-	if (PageAnon(p)) {
-		ret = MF_RECOVERED;
-		goto out;
-	}
+	if (PageAnon(p))
+		return MF_RECOVERED;
 
 	/*
 	 * Now truncate the page in the page cache. This is really
@@ -910,29 +697,15 @@ static int me_pagecache_clean(struct page_state *ps, struct page *p)
 		/*
 		 * Page has been teared down in the meanwhile
 		 */
-		ret = MF_FAILED;
-		goto out;
+		return MF_FAILED;
 	}
-
-	/*
-	 * The shmem page is kept in page cache instead of truncating
-	 * so is expected to have an extra refcount after error-handling.
-	 */
-	extra_pins = shmem_mapping(mapping);
 
 	/*
 	 * Truncation is a bit tricky. Enable it per file system for now.
 	 *
-	 * Open: to take i_rwsem or not for this? Right now we don't.
+	 * Open: to take i_mutex or not for this? Right now we don't.
 	 */
-	ret = truncate_error_page(p, page_to_pfn(p), mapping);
-	if (has_extra_refcount(ps, p, extra_pins))
-		ret = MF_FAILED;
-
-out:
-	unlock_page(p);
-
-	return ret;
+	return truncate_error_page(p, pfn, mapping);
 }
 
 /*
@@ -940,7 +713,7 @@ out:
  * Issues: when the error hit a hole page the error is not properly
  * propagated.
  */
-static int me_pagecache_dirty(struct page_state *ps, struct page *p)
+static int me_pagecache_dirty(struct page *p, unsigned long pfn)
 {
 	struct address_space *mapping = page_mapping(p);
 
@@ -984,7 +757,7 @@ static int me_pagecache_dirty(struct page_state *ps, struct page *p)
 		mapping_set_error(mapping, -EIO);
 	}
 
-	return me_pagecache_clean(ps, p);
+	return me_pagecache_clean(p, pfn);
 }
 
 /*
@@ -1006,40 +779,26 @@ static int me_pagecache_dirty(struct page_state *ps, struct page *p)
  * Clean swap cache pages can be directly isolated. A later page fault will
  * bring in the known good data from disk.
  */
-static int me_swapcache_dirty(struct page_state *ps, struct page *p)
+static int me_swapcache_dirty(struct page *p, unsigned long pfn)
 {
-	int ret;
-	bool extra_pins = false;
-
 	ClearPageDirty(p);
 	/* Trigger EIO in shmem: */
 	ClearPageUptodate(p);
 
-	ret = delete_from_lru_cache(p) ? MF_FAILED : MF_DELAYED;
-	unlock_page(p);
-
-	if (ret == MF_DELAYED)
-		extra_pins = true;
-
-	if (has_extra_refcount(ps, p, extra_pins))
-		ret = MF_FAILED;
-
-	return ret;
+	if (!delete_from_lru_cache(p))
+		return MF_DELAYED;
+	else
+		return MF_FAILED;
 }
 
-static int me_swapcache_clean(struct page_state *ps, struct page *p)
+static int me_swapcache_clean(struct page *p, unsigned long pfn)
 {
-	int ret;
-
 	delete_from_swap_cache(p);
 
-	ret = delete_from_lru_cache(p) ? MF_FAILED : MF_RECOVERED;
-	unlock_page(p);
-
-	if (has_extra_refcount(ps, p, false))
-		ret = MF_FAILED;
-
-	return ret;
+	if (!delete_from_lru_cache(p))
+		return MF_RECOVERED;
+	else
+		return MF_FAILED;
 }
 
 /*
@@ -1048,24 +807,19 @@ static int me_swapcache_clean(struct page_state *ps, struct page *p)
  * - Error on hugepage is contained in hugepage unit (not in raw page unit.)
  *   To narrow down kill region to one page, we need to break up pmd.
  */
-static int me_huge_page(struct page_state *ps, struct page *p)
+static int me_huge_page(struct page *p, unsigned long pfn)
 {
-	int res;
+	int res = 0;
 	struct page *hpage = compound_head(p);
 	struct address_space *mapping;
-	bool extra_pins = false;
 
 	if (!PageHuge(hpage))
 		return MF_DELAYED;
 
 	mapping = page_mapping(hpage);
 	if (mapping) {
-		res = truncate_error_page(hpage, page_to_pfn(p), mapping);
-		/* The page is kept in page cache. */
-		extra_pins = true;
-		unlock_page(hpage);
+		res = truncate_error_page(hpage, pfn, mapping);
 	} else {
-		res = MF_FAILED;
 		unlock_page(hpage);
 		/*
 		 * migration entry prevents later access on error anonymous
@@ -1074,14 +828,10 @@ static int me_huge_page(struct page_state *ps, struct page *p)
 		 */
 		if (PageAnon(hpage))
 			put_page(hpage);
-		if (__page_handle_poison(p)) {
-			page_ref_inc(p);
-			res = MF_RECOVERED;
-		}
+		dissolve_free_huge_page(p);
+		res = MF_RECOVERED;
+		lock_page(hpage);
 	}
-
-	if (has_extra_refcount(ps, p, extra_pins))
-		res = MF_FAILED;
 
 	return res;
 }
@@ -1108,7 +858,12 @@ static int me_huge_page(struct page_state *ps, struct page *p)
 #define slab		(1UL << PG_slab)
 #define reserved	(1UL << PG_reserved)
 
-static struct page_state error_states[] = {
+static struct page_state {
+	unsigned long mask;
+	unsigned long res;
+	enum mf_action_page_type type;
+	int (*action)(struct page *p, unsigned long pfn);
+} error_states[] = {
 	{ reserved,	reserved,	MF_MSG_KERNEL,	me_kernel },
 	/*
 	 * free pages are specially detected outside this table:
@@ -1168,10 +923,18 @@ static int page_action(struct page_state *ps, struct page *p,
 			unsigned long pfn)
 {
 	int result;
+	int count;
 
-	/* page p should be unlocked after returning from ps->action().  */
-	result = ps->action(ps, p);
+	result = ps->action(p, pfn);
 
+	count = page_count(p) - 1;
+	if (ps->action == me_swapcache_dirty && result == MF_DELAYED)
+		count--;
+	if (count > 0) {
+		pr_err("Memory failure: %#lx: %s still referenced by %d users\n",
+		       pfn, action_page_types[ps->type], count);
+		result = MF_FAILED;
+	}
 	action_result(pfn, ps->type, result);
 
 	/* Could do more checks here if page looks ok */
@@ -1182,34 +945,30 @@ static int page_action(struct page_state *ps, struct page *p,
 	return (result == MF_RECOVERED || result == MF_DELAYED) ? 0 : -EBUSY;
 }
 
-/*
- * Return true if a page type of a given page is supported by hwpoison
- * mechanism (while handling could fail), otherwise false.  This function
- * does not return true for hugetlb or device memory pages, so it's assumed
- * to be called only in the context where we never have such pages.
+/**
+ * get_hwpoison_page() - Get refcount for memory error handling:
+ * @page:	raw error page (hit by memory error)
+ *
+ * Return: return 0 if failed to grab the refcount, otherwise true (some
+ * non-zero value.)
  */
-static inline bool HWPoisonHandlable(struct page *page)
-{
-	return PageLRU(page) || __PageMovable(page) || is_free_buddy_page(page);
-}
-
-static int __get_hwpoison_page(struct page *page)
+static int get_hwpoison_page(struct page *page)
 {
 	struct page *head = compound_head(page);
-	int ret = 0;
-	bool hugetlb = false;
 
-	ret = get_hwpoison_huge_page(head, &hugetlb);
-	if (hugetlb)
-		return ret;
-
-	/*
-	 * This check prevents from calling get_hwpoison_unless_zero()
-	 * for any unsupported type of page in order to reduce the risk of
-	 * unexpected races caused by taking a page refcount.
-	 */
-	if (!HWPoisonHandlable(head))
-		return -EBUSY;
+	if (!PageHuge(head) && PageTransHuge(head)) {
+		/*
+		 * Non anonymous thp exists only in allocation/free time. We
+		 * can't handle such a case correctly, so let's give it up.
+		 * This should be better than triggering BUG_ON when kernel
+		 * tries to touch the "partially handled" page.
+		 */
+		if (!PageAnon(head)) {
+			pr_err("Memory failure: %#lx: non anonymous thp\n",
+				page_to_pfn(page));
+			return 0;
+		}
+	}
 
 	if (get_page_unless_zero(head)) {
 		if (head == compound_head(page))
@@ -1223,112 +982,19 @@ static int __get_hwpoison_page(struct page *page)
 	return 0;
 }
 
-static int get_any_page(struct page *p, unsigned long flags)
-{
-	int ret = 0, pass = 0;
-	bool count_increased = false;
-
-	if (flags & MF_COUNT_INCREASED)
-		count_increased = true;
-
-try_again:
-	if (!count_increased) {
-		ret = __get_hwpoison_page(p);
-		if (!ret) {
-			if (page_count(p)) {
-				/* We raced with an allocation, retry. */
-				if (pass++ < 3)
-					goto try_again;
-				ret = -EBUSY;
-			} else if (!PageHuge(p) && !is_free_buddy_page(p)) {
-				/* We raced with put_page, retry. */
-				if (pass++ < 3)
-					goto try_again;
-				ret = -EIO;
-			}
-			goto out;
-		} else if (ret == -EBUSY) {
-			/*
-			 * We raced with (possibly temporary) unhandlable
-			 * page, retry.
-			 */
-			if (pass++ < 3) {
-				shake_page(p);
-				goto try_again;
-			}
-			ret = -EIO;
-			goto out;
-		}
-	}
-
-	if (PageHuge(p) || HWPoisonHandlable(p)) {
-		ret = 1;
-	} else {
-		/*
-		 * A page we cannot handle. Check whether we can turn
-		 * it into something we can handle.
-		 */
-		if (pass++ < 3) {
-			put_page(p);
-			shake_page(p);
-			count_increased = false;
-			goto try_again;
-		}
-		put_page(p);
-		ret = -EIO;
-	}
-out:
-	if (ret == -EIO)
-		pr_err("Memory failure: %#lx: unhandlable page.\n", page_to_pfn(p));
-
-	return ret;
-}
-
-/**
- * get_hwpoison_page() - Get refcount for memory error handling
- * @p:		Raw error page (hit by memory error)
- * @flags:	Flags controlling behavior of error handling
- *
- * get_hwpoison_page() takes a page refcount of an error page to handle memory
- * error on it, after checking that the error page is in a well-defined state
- * (defined as a page-type we can successfully handle the memor error on it,
- * such as LRU page and hugetlb page).
- *
- * Memory error handling could be triggered at any time on any type of page,
- * so it's prone to race with typical memory management lifecycle (like
- * allocation and free).  So to avoid such races, get_hwpoison_page() takes
- * extra care for the error page's state (as done in __get_hwpoison_page()),
- * and has some retry logic in get_any_page().
- *
- * Return: 0 on failure,
- *         1 on success for in-use pages in a well-defined state,
- *         -EIO for pages on which we can not handle memory errors,
- *         -EBUSY when get_hwpoison_page() has raced with page lifecycle
- *         operations like allocation and free.
- */
-static int get_hwpoison_page(struct page *p, unsigned long flags)
-{
-	int ret;
-
-	zone_pcp_disable(page_zone(p));
-	ret = get_any_page(p, flags);
-	zone_pcp_enable(page_zone(p));
-
-	return ret;
-}
-
 /*
  * Do all that is necessary to remove user space mappings. Unmap
  * the pages and send SIGBUS to the processes if the data was dirty.
  */
 static bool hwpoison_user_mappings(struct page *p, unsigned long pfn,
-				  int flags, struct page *hpage)
+				  int flags, struct page **hpagep)
 {
-	enum ttu_flags ttu = TTU_IGNORE_MLOCK | TTU_SYNC;
+	enum ttu_flags ttu = TTU_IGNORE_MLOCK;
 	struct address_space *mapping;
 	LIST_HEAD(tokill);
-	bool unmap_success;
+	bool unmap_success = true;
 	int kill = 1, forcekill;
+	struct page *hpage = *hpagep;
 	bool mlocked = PageMlocked(hpage);
 
 	/*
@@ -1389,7 +1055,7 @@ static bool hwpoison_user_mappings(struct page *p, unsigned long pfn,
 		collect_procs(hpage, &tokill, flags & MF_ACTION_REQUIRED);
 
 	if (!PageHuge(hpage)) {
-		try_to_unmap(hpage, ttu);
+		unmap_success = try_to_unmap(hpage, ttu);
 	} else {
 		if (!PageAnon(hpage)) {
 			/*
@@ -1397,20 +1063,21 @@ static bool hwpoison_user_mappings(struct page *p, unsigned long pfn,
 			 * could potentially call huge_pmd_unshare.  Because of
 			 * this, take semaphore in write mode here and set
 			 * TTU_RMAP_LOCKED to indicate we have taken the lock
-			 * at this higher level.
+			 * at this higer level.
 			 */
 			mapping = hugetlb_page_mapping_lock_write(hpage);
 			if (mapping) {
-				try_to_unmap(hpage, ttu|TTU_RMAP_LOCKED);
+				unmap_success = try_to_unmap(hpage,
+						     ttu|TTU_RMAP_LOCKED);
 				i_mmap_unlock_write(mapping);
-			} else
+			} else {
 				pr_info("Memory failure: %#lx: could not lock mapping for mapped huge page\n", pfn);
+				unmap_success = false;
+			}
 		} else {
-			try_to_unmap(hpage, ttu);
+			unmap_success = try_to_unmap(hpage, ttu);
 		}
 	}
-
-	unmap_success = !page_mapped(p);
 	if (!unmap_success)
 		pr_err("Memory failure: %#lx: failed to unmap page (mapcount=%d)\n",
 		       pfn, page_mapcount(p));
@@ -1420,7 +1087,7 @@ static bool hwpoison_user_mappings(struct page *p, unsigned long pfn,
 	 * shake_page() again to ensure that it's flushed.
 	 */
 	if (mlocked)
-		shake_page(hpage);
+		shake_page(hpage, 0);
 
 	/*
 	 * Now that the dirty bit has been propagated to the
@@ -1464,11 +1131,14 @@ static int identify_page_state(unsigned long pfn, struct page *p,
 static int try_to_split_thp_page(struct page *page, const char *msg)
 {
 	lock_page(page);
-	if (unlikely(split_huge_page(page))) {
+	if (!PageAnon(page) || unlikely(split_huge_page(page))) {
 		unsigned long pfn = page_to_pfn(page);
 
 		unlock_page(page);
-		pr_info("%s: %#lx: thp split failed\n", msg, pfn);
+		if (!PageAnon(page))
+			pr_info("%s: %#lx: non anonymous thp\n", msg, pfn);
+		else
+			pr_info("%s: %#lx: thp split failed\n", msg, pfn);
 		put_page(page);
 		return -EBUSY;
 	}
@@ -1477,114 +1147,50 @@ static int try_to_split_thp_page(struct page *page, const char *msg)
 	return 0;
 }
 
-/*
- * Called from hugetlb code with hugetlb_lock held.
- *
- * Return values:
- *   0             - free hugepage
- *   1             - in-use hugepage
- *   2             - not a hugepage
- *   -EBUSY        - the hugepage is busy (try to retry)
- *   -EHWPOISON    - the hugepage is already hwpoisoned
- */
-int __get_huge_page_for_hwpoison(unsigned long pfn, int flags)
+static int memory_failure_hugetlb(unsigned long pfn, int flags)
 {
-	struct page *page = pfn_to_page(pfn);
-	struct page *head = compound_head(page);
-	int ret = 2;	/* fallback to normal page handling */
-	bool count_increased = false;
-
-	if (!PageHeadHuge(head))
-		goto out;
-
-	if (flags & MF_COUNT_INCREASED) {
-		ret = 1;
-		count_increased = true;
-	} else if (HPageFreed(head) || HPageMigratable(head)) {
-		ret = get_page_unless_zero(head);
-		if (ret)
-			count_increased = true;
-	} else {
-		ret = -EBUSY;
-		goto out;
-	}
+	struct page *p = pfn_to_page(pfn);
+	struct page *head = compound_head(p);
+	int res;
+	unsigned long page_flags;
 
 	if (TestSetPageHWPoison(head)) {
-		ret = -EHWPOISON;
-		goto out;
-	}
-
-	return ret;
-out:
-	if (count_increased)
-		put_page(head);
-	return ret;
-}
-
-#ifdef CONFIG_HUGETLB_PAGE
-/*
- * Taking refcount of hugetlb pages needs extra care about race conditions
- * with basic operations like hugepage allocation/free/demotion.
- * So some of prechecks for hwpoison (pinning, and testing/setting
- * PageHWPoison) should be done in single hugetlb_lock range.
- */
-static int try_memory_failure_hugetlb(unsigned long pfn, int flags, int *hugetlb)
-{
-	int res;
-	struct page *p = pfn_to_page(pfn);
-	struct page *head;
-	unsigned long page_flags;
-	bool retry = true;
-
-	*hugetlb = 1;
-retry:
-	res = get_huge_page_for_hwpoison(pfn, flags);
-	if (res == 2) { /* fallback to normal page handling */
-		*hugetlb = 0;
+		pr_err("Memory failure: %#lx: already hardware poisoned\n",
+		       pfn);
 		return 0;
-	} else if (res == -EHWPOISON) {
-		pr_err("Memory failure: %#lx: already hardware poisoned\n", pfn);
-		if (flags & MF_ACTION_REQUIRED) {
-			head = compound_head(p);
-			res = kill_accessing_process(current, page_to_pfn(head), flags);
-		}
-		return res;
-	} else if (res == -EBUSY) {
-		if (retry) {
-			retry = false;
-			goto retry;
-		}
-		action_result(pfn, MF_MSG_UNKNOWN, MF_IGNORED);
-		return res;
-	}
-
-	head = compound_head(p);
-	lock_page(head);
-
-	if (hwpoison_filter(p)) {
-		ClearPageHWPoison(head);
-		res = -EOPNOTSUPP;
-		goto out;
 	}
 
 	num_poisoned_pages_inc();
 
-	/*
-	 * Handling free hugepage.  The possible race with hugepage allocation
-	 * or demotion can be prevented by PageHWPoison flag.
-	 */
-	if (res == 0) {
-		unlock_page(head);
-		res = MF_FAILED;
-		if (__page_handle_poison(p)) {
-			page_ref_inc(p);
-			res = MF_RECOVERED;
+	if (!(flags & MF_COUNT_INCREASED) && !get_hwpoison_page(p)) {
+		/*
+		 * Check "filter hit" and "race with other subpage."
+		 */
+		lock_page(head);
+		if (PageHWPoison(head)) {
+			if ((hwpoison_filter(p) && TestClearPageHWPoison(p))
+			    || (p != head && TestSetPageHWPoison(head))) {
+				num_poisoned_pages_dec();
+				unlock_page(head);
+				return 0;
+			}
 		}
-		action_result(pfn, MF_MSG_FREE_HUGE, res);
-		return res == MF_RECOVERED ? 0 : -EBUSY;
+		unlock_page(head);
+		dissolve_free_huge_page(p);
+		action_result(pfn, MF_MSG_FREE_HUGE, MF_DELAYED);
+		return 0;
 	}
 
+	lock_page(head);
 	page_flags = head->flags;
+
+	if (!PageHWPoison(head)) {
+		pr_err("Memory failure: %#lx: just unpoisoned\n", pfn);
+		num_poisoned_pages_dec();
+		unlock_page(head);
+		put_page(head);
+		return 0;
+	}
 
 	/*
 	 * TODO: hwpoison for pud-sized hugetlb doesn't work right now, so
@@ -1601,28 +1207,23 @@ retry:
 		goto out;
 	}
 
-	if (!hwpoison_user_mappings(p, pfn, flags, head)) {
+	if (!hwpoison_user_mappings(p, pfn, flags, &head)) {
 		action_result(pfn, MF_MSG_UNMAP_FAILED, MF_IGNORED);
 		res = -EBUSY;
 		goto out;
 	}
 
-	return identify_page_state(pfn, p, page_flags);
+	res = identify_page_state(pfn, p, page_flags);
 out:
 	unlock_page(head);
 	return res;
 }
-#else
-static inline int try_memory_failure_hugetlb(unsigned long pfn, int flags, int *hugetlb)
-{
-	return 0;
-}
-#endif
 
 static int memory_failure_dev_pagemap(unsigned long pfn, int flags,
 		struct dev_pagemap *pgmap)
 {
 	struct page *page = pfn_to_page(pfn);
+	const bool unmap_success = true;
 	unsigned long size = 0;
 	struct to_kill *tk;
 	LIST_HEAD(tokill);
@@ -1654,7 +1255,7 @@ static int memory_failure_dev_pagemap(unsigned long pfn, int flags,
 		goto out;
 
 	if (hwpoison_filter(page)) {
-		rc = -EOPNOTSUPP;
+		rc = 0;
 		goto unlock;
 	}
 
@@ -1694,7 +1295,7 @@ static int memory_failure_dev_pagemap(unsigned long pfn, int flags,
 		start = (page->index << PAGE_SHIFT) & ~(size - 1);
 		unmap_mapping_range(page->mapping, start, size, 0);
 	}
-	kill_procs(&tokill, flags & MF_MUST_KILL, false, pfn, flags);
+	kill_procs(&tokill, flags & MF_MUST_KILL, !unmap_success, pfn, flags);
 	rc = 0;
 unlock:
 	dax_unlock_page(page, cookie);
@@ -1704,8 +1305,6 @@ out:
 	action_result(pfn, MF_MSG_DAX, rc ? MF_FAILED : MF_RECOVERED);
 	return rc;
 }
-
-static DEFINE_MUTEX(mf_mutex);
 
 /**
  * memory_failure - Handle memory failure of a page.
@@ -1723,10 +1322,6 @@ static DEFINE_MUTEX(mf_mutex);
  *
  * Must run in process context (e.g. a work queue) with interrupts
  * enabled and no spinlocks hold.
- *
- * Return: 0 for successfully handled the memory error,
- *         -EOPNOTSUPP for memory_filter() filtered the error event,
- *         < 0(except -EOPNOTSUPP) on failure.
  */
 int memory_failure(unsigned long pfn, int flags)
 {
@@ -1734,10 +1329,8 @@ int memory_failure(unsigned long pfn, int flags)
 	struct page *hpage;
 	struct page *orig_head;
 	struct dev_pagemap *pgmap;
-	int res = 0;
+	int res;
 	unsigned long page_flags;
-	bool retry = true;
-	int hugetlb = 0;
 
 	if (!sysctl_memory_failure_recovery)
 		panic("Memory failure on page %lx", pfn);
@@ -1755,20 +1348,12 @@ int memory_failure(unsigned long pfn, int flags)
 		return -ENXIO;
 	}
 
-	mutex_lock(&mf_mutex);
-
-try_again:
-	res = try_memory_failure_hugetlb(pfn, flags, &hugetlb);
-	if (hugetlb)
-		goto unlock_mutex;
-
+	if (PageHuge(p))
+		return memory_failure_hugetlb(pfn, flags);
 	if (TestSetPageHWPoison(p)) {
 		pr_err("Memory failure: %#lx: already hardware poisoned\n",
 			pfn);
-		res = -EHWPOISON;
-		if (flags & MF_ACTION_REQUIRED)
-			res = kill_accessing_process(current, pfn, flags);
-		goto unlock_mutex;
+		return 0;
 	}
 
 	orig_head = hpage = compound_head(p);
@@ -1785,56 +1370,20 @@ try_again:
 	 * In fact it's dangerous to directly bump up page count from 0,
 	 * that may make page_ref_freeze()/page_ref_unfreeze() mismatch.
 	 */
-	if (!(flags & MF_COUNT_INCREASED)) {
-		res = get_hwpoison_page(p, flags);
-		if (!res) {
-			if (is_free_buddy_page(p)) {
-				if (take_page_off_buddy(p)) {
-					page_ref_inc(p);
-					res = MF_RECOVERED;
-				} else {
-					/* We lost the race, try again */
-					if (retry) {
-						ClearPageHWPoison(p);
-						num_poisoned_pages_dec();
-						retry = false;
-						goto try_again;
-					}
-					res = MF_FAILED;
-				}
-				action_result(pfn, MF_MSG_BUDDY, res);
-				res = res == MF_RECOVERED ? 0 : -EBUSY;
-			} else {
-				action_result(pfn, MF_MSG_KERNEL_HIGH_ORDER, MF_IGNORED);
-				res = -EBUSY;
-			}
-			goto unlock_mutex;
-		} else if (res < 0) {
-			action_result(pfn, MF_MSG_UNKNOWN, MF_IGNORED);
-			res = -EBUSY;
-			goto unlock_mutex;
+	if (!(flags & MF_COUNT_INCREASED) && !get_hwpoison_page(p)) {
+		if (is_free_buddy_page(p)) {
+			action_result(pfn, MF_MSG_BUDDY, MF_DELAYED);
+			return 0;
+		} else {
+			action_result(pfn, MF_MSG_KERNEL_HIGH_ORDER, MF_IGNORED);
+			return -EBUSY;
 		}
 	}
 
 	if (PageTransHuge(hpage)) {
-		/*
-		 * The flag must be set after the refcount is bumped
-		 * otherwise it may race with THP split.
-		 * And the flag can't be set in get_hwpoison_page() since
-		 * it is called by soft offline too and it is just called
-		 * for !MF_COUNT_INCREASE.  So here seems to be the best
-		 * place.
-		 *
-		 * Don't need care about the above error handling paths for
-		 * get_hwpoison_page() since they handle either free page
-		 * or unhandlable page.  The refcount is bumped iff the
-		 * page is a valid handlable page.
-		 */
-		SetPageHasHWPoisoned(hpage);
 		if (try_to_split_thp_page(p, "Memory Failure") < 0) {
 			action_result(pfn, MF_MSG_UNSPLIT_THP, MF_IGNORED);
-			res = -EBUSY;
-			goto unlock_mutex;
+			return -EBUSY;
 		}
 		VM_BUG_ON_PAGE(!page_count(p), p);
 	}
@@ -1847,7 +1396,15 @@ try_again:
 	 * The check (unnecessarily) ignores LRU pages being isolated and
 	 * walked by the page reclaim code, however that's not a big loss.
 	 */
-	shake_page(p);
+	shake_page(p, 0);
+	/* shake_page could have turned it free. */
+	if (!PageLRU(p) && is_free_buddy_page(p)) {
+		if (flags & MF_COUNT_INCREASED)
+			action_result(pfn, MF_MSG_BUDDY, MF_DELAYED);
+		else
+			action_result(pfn, MF_MSG_BUDDY_2ND, MF_DELAYED);
+		return 0;
+	}
 
 	lock_page(p);
 
@@ -1858,7 +1415,7 @@ try_again:
 	if (PageCompound(p) && compound_head(p) != orig_head) {
 		action_result(pfn, MF_MSG_DIFFERENT_COMPOUND, MF_IGNORED);
 		res = -EBUSY;
-		goto unlock_page;
+		goto out;
 	}
 
 	/*
@@ -1870,13 +1427,22 @@ try_again:
 	 */
 	page_flags = p->flags;
 
+	/*
+	 * unpoison always clear PG_hwpoison inside page lock
+	 */
+	if (!PageHWPoison(p)) {
+		pr_err("Memory failure: %#lx: just unpoisoned\n", pfn);
+		num_poisoned_pages_dec();
+		unlock_page(p);
+		put_page(p);
+		return 0;
+	}
 	if (hwpoison_filter(p)) {
 		if (TestClearPageHWPoison(p))
 			num_poisoned_pages_dec();
 		unlock_page(p);
 		put_page(p);
-		res = -EOPNOTSUPP;
-		goto unlock_mutex;
+		return 0;
 	}
 
 	/*
@@ -1897,10 +1463,10 @@ try_again:
 	 * Now take care of user space mappings.
 	 * Abort on fail: __delete_from_page_cache() assumes unmapped page.
 	 */
-	if (!hwpoison_user_mappings(p, pfn, flags, p)) {
+	if (!hwpoison_user_mappings(p, pfn, flags, &p)) {
 		action_result(pfn, MF_MSG_UNMAP_FAILED, MF_IGNORED);
 		res = -EBUSY;
-		goto unlock_page;
+		goto out;
 	}
 
 	/*
@@ -1909,17 +1475,13 @@ try_again:
 	if (PageLRU(p) && !PageSwapCache(p) && p->mapping == NULL) {
 		action_result(pfn, MF_MSG_TRUNCATED_LRU, MF_IGNORED);
 		res = -EBUSY;
-		goto unlock_page;
+		goto out;
 	}
 
 identify_page_state:
 	res = identify_page_state(pfn, p, page_flags);
-	mutex_unlock(&mf_mutex);
-	return res;
-unlock_page:
+out:
 	unlock_page(p);
-unlock_mutex:
-	mutex_unlock(&mf_mutex);
 	return res;
 }
 EXPORT_SYMBOL_GPL(memory_failure);
@@ -2051,8 +1613,6 @@ int unpoison_memory(unsigned long pfn)
 	struct page *page;
 	struct page *p;
 	int freeit = 0;
-	int ret = 0;
-	unsigned long flags = 0;
 	static DEFINE_RATELIMIT_STATE(unpoison_rs, DEFAULT_RATELIMIT_INTERVAL,
 					DEFAULT_RATELIMIT_BURST);
 
@@ -2061,63 +1621,121 @@ int unpoison_memory(unsigned long pfn)
 		return -EIO;
 	page = compound_head(p);
 
-	mutex_lock(&mf_mutex);
-
-	if (is_huge_zero_page(page)) {
-		unpoison_pr_info("Unpoison: huge zero page is not supported %#lx\n",
-				 pfn, &unpoison_rs);
-		ret = -EOPNOTSUPP;
-		goto unlock_mutex;
-	}
-
 	if (!PageHWPoison(p)) {
 		unpoison_pr_info("Unpoison: Page was already unpoisoned %#lx\n",
 				 pfn, &unpoison_rs);
-		goto unlock_mutex;
+		return 0;
 	}
 
 	if (page_count(page) > 1) {
 		unpoison_pr_info("Unpoison: Someone grabs the hwpoison page %#lx\n",
 				 pfn, &unpoison_rs);
-		goto unlock_mutex;
+		return 0;
 	}
 
 	if (page_mapped(page)) {
 		unpoison_pr_info("Unpoison: Someone maps the hwpoison page %#lx\n",
 				 pfn, &unpoison_rs);
-		goto unlock_mutex;
+		return 0;
 	}
 
 	if (page_mapping(page)) {
 		unpoison_pr_info("Unpoison: the hwpoison page has non-NULL mapping %#lx\n",
 				 pfn, &unpoison_rs);
-		goto unlock_mutex;
+		return 0;
 	}
 
-	if (!get_hwpoison_page(p, flags)) {
+	/*
+	 * unpoison_memory() can encounter thp only when the thp is being
+	 * worked by memory_failure() and the page lock is not held yet.
+	 * In such case, we yield to memory_failure() and make unpoison fail.
+	 */
+	if (!PageHuge(page) && PageTransHuge(page)) {
+		unpoison_pr_info("Unpoison: Memory failure is now running on %#lx\n",
+				 pfn, &unpoison_rs);
+		return 0;
+	}
+
+	if (!get_hwpoison_page(p)) {
 		if (TestClearPageHWPoison(p))
 			num_poisoned_pages_dec();
 		unpoison_pr_info("Unpoison: Software-unpoisoned free page %#lx\n",
 				 pfn, &unpoison_rs);
-		goto unlock_mutex;
+		return 0;
 	}
 
+	lock_page(page);
+	/*
+	 * This test is racy because PG_hwpoison is set outside of page lock.
+	 * That's acceptable because that won't trigger kernel panic. Instead,
+	 * the PG_hwpoison page will be caught and isolated on the entrance to
+	 * the free buddy page pool.
+	 */
 	if (TestClearPageHWPoison(page)) {
 		unpoison_pr_info("Unpoison: Software-unpoisoned page %#lx\n",
 				 pfn, &unpoison_rs);
 		num_poisoned_pages_dec();
 		freeit = 1;
 	}
+	unlock_page(page);
 
 	put_page(page);
 	if (freeit && !(pfn == my_zero_pfn(0) && page_count(p) == 1))
 		put_page(page);
 
-unlock_mutex:
-	mutex_unlock(&mf_mutex);
-	return ret;
+	return 0;
 }
 EXPORT_SYMBOL(unpoison_memory);
+
+/*
+ * Safely get reference count of an arbitrary page.
+ * Returns 0 for a free page, 1 for an in-use page, -EIO for a page-type we
+ * cannot handle and -EBUSY if we raced with an allocation.
+ * We only incremented refcount in case the page was already in-use and it is
+ * a known type we can handle.
+ */
+static int get_any_page(struct page *p, int flags)
+{
+	int ret = 0, pass = 0;
+	bool count_increased = false;
+
+	if (flags & MF_COUNT_INCREASED)
+		count_increased = true;
+
+try_again:
+	if (!count_increased && !get_hwpoison_page(p)) {
+		if (page_count(p)) {
+			/* We raced with an allocation, retry. */
+			if (pass++ < 3)
+				goto try_again;
+			ret = -EBUSY;
+		} else if (!PageHuge(p) && !is_free_buddy_page(p)) {
+			/* We raced with put_page, retry. */
+			if (pass++ < 3)
+				goto try_again;
+			ret = -EIO;
+		}
+	} else {
+		if (PageHuge(p) || PageLRU(p) || __PageMovable(p)) {
+			ret = 1;
+		} else {
+			/*
+			 * A page we cannot handle. Check whether we can turn
+			 * it into something we can handle.
+			 */
+			if (pass++ < 3) {
+				put_page(p);
+				shake_page(p, 1);
+				count_increased = false;
+				goto try_again;
+			}
+			put_page(p);
+			ret = -EIO;
+		}
+	}
+
+	return ret;
+}
 
 static bool isolate_page(struct page *page, struct list_head *pagelist)
 {
@@ -2205,7 +1823,7 @@ static int __soft_offline_page(struct page *page)
 
 	if (isolate_page(hpage, &pagelist)) {
 		ret = migrate_pages(&pagelist, alloc_migration_target, NULL,
-			(unsigned long)&mtc, MIGRATE_SYNC, MR_MEMORY_FAILURE, NULL);
+			(unsigned long)&mtc, MIGRATE_SYNC, MR_MEMORY_FAILURE);
 		if (!ret) {
 			bool release = !huge;
 
@@ -2286,18 +1904,15 @@ int soft_offline_page(unsigned long pfn, int flags)
 		return -EIO;
 	}
 
-	mutex_lock(&mf_mutex);
-
 	if (PageHWPoison(page)) {
 		pr_info("%s: %#lx page already poisoned\n", __func__, pfn);
 		put_ref_page(ref_page);
-		mutex_unlock(&mf_mutex);
 		return 0;
 	}
 
 retry:
 	get_online_mems();
-	ret = get_hwpoison_page(page, flags);
+	ret = get_any_page(page, flags);
 	put_online_mems();
 
 	if (ret > 0) {
@@ -2311,9 +1926,10 @@ retry:
 			}
 			ret = -EBUSY;
 		}
+	} else if (ret == -EIO) {
+		pr_info("%s: %#lx: unknown page type: %lx (%pGp)\n",
+			 __func__, pfn, page->flags, &page->flags);
 	}
-
-	mutex_unlock(&mf_mutex);
 
 	return ret;
 }

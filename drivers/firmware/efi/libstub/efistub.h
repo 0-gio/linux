@@ -271,9 +271,7 @@ union efi_boot_services {
 		void *close_protocol;
 		void *open_protocol_information;
 		void *protocols_per_handle;
-		efi_status_t (__efiapi *locate_handle_buffer)(int, efi_guid_t *,
-							      void *, unsigned long *,
-							      efi_handle_t **);
+		void *locate_handle_buffer;
 		efi_status_t (__efiapi *locate_protocol)(efi_guid_t *, void *,
 							 void **);
 		void *install_multiple_protocol_interfaces;
@@ -564,17 +562,9 @@ efi_status_t (__efiapi *efi_pci_io_protocol_cfg_t)(efi_pci_io_protocol_t *,
 						   unsigned long count,
 						   void *buffer);
 
-typedef
-efi_status_t (__efiapi *efi_pci_io_protocol_mem_t)(efi_pci_io_protocol_t *,
-						   EFI_PCI_IO_PROTOCOL_WIDTH,
-						   u8 bar_index,
-						   u64 offset,
-						   unsigned long count,
-						   void *buffer);
-
 typedef struct {
-	efi_pci_io_protocol_mem_t read;
-	efi_pci_io_protocol_mem_t write;
+	void *read;
+	void *write;
 } efi_pci_io_protocol_access_t;
 
 typedef struct {
@@ -682,7 +672,7 @@ typedef union efi_tcg2_protocol efi_tcg2_protocol_t;
 union efi_tcg2_protocol {
 	struct {
 		void *get_capability;
-		efi_status_t (__efiapi *get_event_log)(efi_tcg2_protocol_t *,
+		efi_status_t (__efiapi *get_event_log)(efi_handle_t,
 						       efi_tcg2_event_log_format,
 						       efi_physical_addr_t *,
 						       efi_physical_addr_t *,
@@ -747,29 +737,6 @@ typedef struct {
 	const void *optional_data;
 } efi_load_option_unpacked_t;
 
-typedef struct efi_puma7_spi_flash_protocol efi_puma7_spi_flash_protocol_t;
-struct efi_puma7_spi_flash_protocol {
-	void *read_id;
-	void *init;
-	void *lock;
-	efi_status_t (__efiapi *execute)(efi_puma7_spi_flash_protocol_t *,
-					 u8,
-					 u8,
-					 u8,
-					 u8,
-					 u8,
-					 unsigned long,
-					 u32,
-					 u8 *,
-					 unsigned long);
-} __packed;
-
-efi_status_t avm_load_dtb_overlay(struct boot_params *boot_params);
-
-efi_status_t avm_for_each_protocol_call(efi_guid_t *protocol_guid,
-					efi_status_t (*callback)(void *iface, void *arg),
-					void *arg);
-
 void efi_pci_disable_bridge_busmaster(void);
 
 typedef efi_status_t (*efi_exit_boot_map_processing)(
@@ -783,6 +750,7 @@ efi_status_t efi_exit_boot_services(void *handle,
 
 efi_status_t allocate_new_fdt_and_exit_boot(void *handle,
 					    unsigned long *new_fdt_addr,
+					    unsigned long max_addr,
 					    u64 initrd_addr, u64 initrd_size,
 					    char *cmdline_ptr,
 					    unsigned long fdt_addr,
@@ -850,8 +818,6 @@ efi_status_t handle_cmdline_files(efi_loaded_image_t *image,
 				  unsigned long *load_addr,
 				  unsigned long *load_size);
 
-efi_status_t avm_get_dtb_setup_data(efi_loaded_image_t *image,
-				    struct setup_data **dtb_setup_data);
 
 static inline efi_status_t efi_load_dtb(efi_loaded_image_t *image,
 					unsigned long *load_addr,
@@ -883,16 +849,5 @@ asmlinkage void __noreturn efi_enter_kernel(unsigned long entrypoint,
 					    unsigned long fdt_size);
 
 void efi_handle_post_ebs_state(void);
-
-enum efi_secureboot_mode efi_get_secureboot(void);
-
-#ifdef CONFIG_RESET_ATTACK_MITIGATION
-void efi_enable_reset_attack_mitigation(void);
-#else
-static inline void
-efi_enable_reset_attack_mitigation(void) { }
-#endif
-
-void efi_retrieve_tpm2_eventlog(void);
 
 #endif

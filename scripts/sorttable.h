@@ -120,12 +120,12 @@ static int orc_sort_cmp(const void *_a, const void *_b)
 	 * These terminator entries exist to handle any gaps created by
 	 * whitelisted .o files which didn't get objtool generation.
 	 */
-	orc_a = g_orc_table + (a - g_orc_ip_table);
+ 	orc_a = g_orc_table + (a - g_orc_ip_table);
 	orc_b = g_orc_table + (b - g_orc_ip_table);
 	if (orc_a->sp_reg == ORC_REG_UNDEFINED && !orc_a->end &&
 	    orc_b->sp_reg == ORC_REG_UNDEFINED && !orc_b->end)
 		return 0;
-	return orc_a->sp_reg == ORC_REG_UNDEFINED && !orc_a->end ? -1 : 1;
+ 	return orc_a->sp_reg == ORC_REG_UNDEFINED && !orc_a->end ? -1 : 1;
 }
 
 static void *sort_orctable(void *arg)

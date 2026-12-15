@@ -22,8 +22,8 @@ static int btrfs_encode_fh(struct inode *inode, u32 *fh, int *max_len,
 	int type;
 
 	if (parent && (len < BTRFS_FID_SIZE_CONNECTABLE)) {
-		if (btrfs_root_id(BTRFS_I(inode)->root) !=
-		    btrfs_root_id(BTRFS_I(parent)->root))
+		if (BTRFS_I(inode)->root->root_key.objectid !=
+		    BTRFS_I(parent)->root->root_key.objectid)
 			*max_len = BTRFS_FID_SIZE_CONNECTABLE_ROOT;
 		else
 			*max_len = BTRFS_FID_SIZE_CONNECTABLE;
@@ -235,6 +235,7 @@ static int btrfs_get_name(struct dentry *parent, char *name,
 	path = btrfs_alloc_path();
 	if (!path)
 		return -ENOMEM;
+	path->leave_spinning = 1;
 
 	if (ino == BTRFS_FIRST_FREE_OBJECTID) {
 		key.objectid = BTRFS_I(inode)->root->root_key.objectid;

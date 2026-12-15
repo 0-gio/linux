@@ -28,6 +28,11 @@ struct thread_info {
 	unsigned long		tp_value;	/* thread pointer */
 	__u32			cpu;		/* current CPU */
 	int			preempt_count;	/* 0 => preemptable, <0 => BUG */
+	mm_segment_t		addr_limit;	/*
+						 * thread address space limit:
+						 * 0x7fffffff for user-thead
+						 * 0xffffffff for kernel-thread
+						 */
 	struct pt_regs		*regs;
 	long			syscall;	/* syscall number */
 };
@@ -41,6 +46,7 @@ struct thread_info {
 	.flags		= _TIF_FIXADE,		\
 	.cpu		= 0,			\
 	.preempt_count	= INIT_PREEMPT_COUNT,	\
+	.addr_limit	= KERNEL_DS,		\
 }
 
 /*
@@ -72,6 +78,9 @@ static inline struct thread_info *current_thread_info(void)
 #endif /* !__ASSEMBLY__ */
 
 /* thread information allocation */
+#ifdef CONFIG_KERNEL_STACK_SIZE_ORDER
+#define THREAD_SIZE_ORDER (CONFIG_KERNEL_STACK_SIZE_ORDER)
+#else
 #if defined(CONFIG_PAGE_SIZE_4KB) && defined(CONFIG_32BIT)
 #define THREAD_SIZE_ORDER (1)
 #endif
@@ -90,6 +99,7 @@ static inline struct thread_info *current_thread_info(void)
 #ifdef CONFIG_PAGE_SIZE_64KB
 #define THREAD_SIZE_ORDER (0)
 #endif
+#endif /* CONFIG_KERNEL_STACK_SIZE_ORDER */
 
 #define THREAD_SIZE (PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_MASK (THREAD_SIZE - 1UL)
@@ -170,14 +180,18 @@ static inline struct thread_info *current_thread_info(void)
  * We stash processor id into a COP0 register to retrieve it fast
  * at kernel exception entry.
  */
-#if   defined(CONFIG_MIPS_PGD_C0_CONTEXT)
+#if defined(CONFIG_MIPS_PGD_C0_CONTEXT)
 #define SMP_CPUID_REG		20, 0	/* XCONTEXT */
 #define ASM_SMP_CPUID_REG	$20
 #define SMP_CPUID_PTRSHIFT	48
 #else
 #define SMP_CPUID_REG		4, 0	/* CONTEXT */
 #define ASM_SMP_CPUID_REG	$4
+#ifdef CONFIG_CPU_RLX
+#define SMP_CPUID_PTRSHIFT	21
+#else
 #define SMP_CPUID_PTRSHIFT	23
+#endif
 #endif
 
 #ifdef CONFIG_64BIT

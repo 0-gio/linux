@@ -114,7 +114,7 @@ symbol		=	value
 		.set	push;				\
 		.set	reorder;			\
 		PTR_LA	a0, 8f;				\
-		jal	_printk;			\
+		jal	printk;				\
 		.set	pop;				\
 		TEXT(string)
 #else
@@ -276,7 +276,7 @@ symbol		=	value
 
 #define PTR_SCALESHIFT	2
 
-#define PTR_WD		.word
+#define PTR		.word
 #define PTRSIZE		4
 #define PTRLOG		2
 #endif
@@ -301,7 +301,7 @@ symbol		=	value
 
 #define PTR_SCALESHIFT	3
 
-#define PTR_WD		.dword
+#define PTR		.dword
 #define PTRSIZE		8
 #define PTRLOG		3
 #endif

@@ -32,7 +32,6 @@
 #include <net/lwtunnel.h>
 #include <net/fib_notifier.h>
 
-#include <net/ip_fib.h>
 #include <net/ip6_fib.h>
 #include <net/ip6_route.h>
 
@@ -500,7 +499,7 @@ int fib6_tables_dump(struct net *net, struct notifier_block *nb,
 
 		hlist_for_each_entry_rcu(tb, head, tb6_hlist) {
 			err = fib6_table_dump(net, tb, w);
-			if (err)
+			if (err < 0)
 				goto out;
 		}
 	}
@@ -508,8 +507,7 @@ int fib6_tables_dump(struct net *net, struct notifier_block *nb,
 out:
 	kfree(w);
 
-	/* The tree traversal function should never return a positive value. */
-	return err > 0 ? -EINVAL : err;
+	return err;
 }
 
 static int fib6_dump_node(struct fib6_walker *w)
@@ -617,25 +615,23 @@ static int fib6_dump_table(struct fib6_table *table, struct sk_buff *skb,
 
 static int inet6_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
 {
-	struct rt6_rtnl_dump_arg arg = {
-		.filter.dump_exceptions = true,
-		.filter.dump_routes = true,
-		.filter.rtnl_held = false,
-	};
+	struct rt6_rtnl_dump_arg arg = { .filter.dump_exceptions = true,
+					 .filter.dump_routes = true };
 	const struct nlmsghdr *nlh = cb->nlh;
 	struct net *net = sock_net(skb->sk);
-	struct hlist_head *head;
+	unsigned int h, s_h;
+	unsigned int e = 0, s_e;
 	struct fib6_walker *w;
 	struct fib6_table *tb;
-	unsigned int h, s_h;
-	int err = 0;
-	u32 s_id;
+	struct hlist_head *head;
+	int res = 0;
 
-	rcu_read_lock();
 	if (cb->strict_check) {
+		int err;
+
 		err = ip_valid_fib_dump_req(net, nlh, &arg.filter, cb);
 		if (err < 0)
-			goto unlock;
+			return err;
 	} else if (nlmsg_len(nlh) >= sizeof(struct rtmsg)) {
 		struct rtmsg *rtm = nlmsg_data(nlh);
 
@@ -650,10 +646,8 @@ static int inet6_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
 		 * 1. allocate and initialize walker.
 		 */
 		w = kzalloc(sizeof(*w), GFP_ATOMIC);
-		if (!w) {
-			err = -ENOMEM;
-			goto unlock;
-		}
+		if (!w)
+			return -ENOMEM;
 		w->func = fib6_dump_node;
 		cb->args[2] = (long)w;
 
@@ -673,45 +667,46 @@ static int inet6_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
 		tb = fib6_get_table(net, arg.filter.table_id);
 		if (!tb) {
 			if (rtnl_msg_family(cb->nlh) != PF_INET6)
-				goto unlock;
+				goto out;
 
 			NL_SET_ERR_MSG_MOD(cb->extack, "FIB table does not exist");
-			err = -ENOENT;
-			goto unlock;
+			return -ENOENT;
 		}
 
 		if (!cb->args[0]) {
-			err = fib6_dump_table(tb, skb, cb);
-			if (!err)
+			res = fib6_dump_table(tb, skb, cb);
+			if (!res)
 				cb->args[0] = 1;
 		}
-		goto unlock;
+		goto out;
 	}
 
 	s_h = cb->args[0];
-	s_id = cb->args[1];
+	s_e = cb->args[1];
 
-	for (h = s_h; h < FIB6_TABLE_HASHSZ; h++, s_id = 0) {
+	rcu_read_lock();
+	for (h = s_h; h < FIB6_TABLE_HASHSZ; h++, s_e = 0) {
+		e = 0;
 		head = &net->ipv6.fib_table_hash[h];
 		hlist_for_each_entry_rcu(tb, head, tb6_hlist) {
-			if (s_id && tb->tb6_id != s_id)
-				continue;
-
-			s_id = 0;
-			cb->args[1] = tb->tb6_id;
-			err = fib6_dump_table(tb, skb, cb);
-			if (err != 0)
-				goto out;
+			if (e < s_e)
+				goto next;
+			res = fib6_dump_table(tb, skb, cb);
+			if (res != 0)
+				goto out_unlock;
+next:
+			e++;
 		}
 	}
-out:
-	cb->args[0] = h;
-
-unlock:
+out_unlock:
 	rcu_read_unlock();
-	if (err <= 0)
+	cb->args[1] = e;
+	cb->args[0] = h;
+out:
+	res = res < 0 ? res : skb->len;
+	if (res <= 0)
 		fib6_dump_end(cb);
-	return err;
+	return res;
 }
 
 void fib6_metric_set(struct fib6_info *f6i, int metric, u32 val)
@@ -1349,7 +1344,7 @@ static void __fib6_update_sernum_upto_root(struct fib6_info *rt,
 	struct fib6_node *fn = rcu_dereference_protected(rt->fib6_node,
 				lockdep_is_held(&rt->fib6_table->tb6_lock));
 
-	/* paired with smp_rmb() in fib6_get_cookie_safe() */
+	/* paired with smp_rmb() in rt6_get_cookie_safe() */
 	smp_wmb();
 	while (fn) {
 		WRITE_ONCE(fn->fn_sernum, sernum);
@@ -2362,10 +2357,6 @@ static int __net_init fib6_net_init(struct net *net)
 	if (err)
 		return err;
 
-	/* Default to 3-tuple */
-	net->ipv6.sysctl.multipath_hash_fields =
-		FIB_MULTIPATH_HASH_FIELD_DEFAULT_MASK;
-
 	spin_lock_init(&net->ipv6.fib6_gc_lock);
 	rwlock_init(&net->ipv6.fib6_walker_lock);
 	INIT_LIST_HEAD(&net->ipv6.fib6_walkers);
@@ -2373,7 +2364,7 @@ static int __net_init fib6_net_init(struct net *net)
 
 	net->ipv6.rt6_stats = kzalloc(sizeof(*net->ipv6.rt6_stats), GFP_KERNEL);
 	if (!net->ipv6.rt6_stats)
-		goto out_notifier;
+		goto out_timer;
 
 	/* Avoid false sharing : Use at least a full cache line */
 	size = max_t(size_t, size, L1_CACHE_BYTES);
@@ -2418,7 +2409,7 @@ out_fib_table_hash:
 	kfree(net->ipv6.fib_table_hash);
 out_rt6_stats:
 	kfree(net->ipv6.rt6_stats);
-out_notifier:
+out_timer:
 	fib6_notifier_exit(net);
 	return -ENOMEM;
 }
@@ -2455,8 +2446,8 @@ int __init fib6_init(void)
 	int ret = -ENOMEM;
 
 	fib6_node_kmem = kmem_cache_create("fib6_nodes",
-					   sizeof(struct fib6_node), 0,
-					   SLAB_HWCACHE_ALIGN | SLAB_ACCOUNT,
+					   sizeof(struct fib6_node),
+					   0, SLAB_HWCACHE_ALIGN,
 					   NULL);
 	if (!fib6_node_kmem)
 		goto out;
@@ -2466,7 +2457,7 @@ int __init fib6_init(void)
 		goto out_kmem_cache_create;
 
 	ret = rtnl_register_module(THIS_MODULE, PF_INET6, RTM_GETROUTE, NULL,
-				   inet6_dump_fib, RTNL_FLAG_DUMP_UNLOCKED);
+				   inet6_dump_fib, 0);
 	if (ret)
 		goto out_unregister_subsys;
 

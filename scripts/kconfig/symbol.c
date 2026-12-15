@@ -3,11 +3,11 @@
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  */
 
-#include <sys/types.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <regex.h>
+#include <sys/utsname.h>
 
 #include "lkc.h"
 
@@ -38,9 +38,9 @@ static struct symbol symbol_empty = {
 	.flags = SYMBOL_VALID,
 };
 
+struct symbol *sym_defconfig_list;
 struct symbol *modules_sym;
 static tristate modules_val;
-static int sym_warnings;
 
 enum symbol_type sym_get_type(struct symbol *sym)
 {
@@ -321,15 +321,6 @@ static void sym_warn_unmet_dep(struct symbol *sym)
 			       "  Selected by [m]:\n");
 
 	fputs(str_get(&gs), stderr);
-	str_free(&gs);
-	sym_warnings++;
-}
-
-bool sym_dep_errors(void)
-{
-	if (sym_warnings)
-		return getenv("KCONFIG_WERROR");
-	return false;
 }
 
 void sym_calc_value(struct symbol *sym)
@@ -483,7 +474,7 @@ void sym_clear_all_valid(void)
 
 	for_all_symbols(i, sym)
 		sym->flags &= ~SYMBOL_VALID;
-	conf_set_changed(true);
+	sym_add_change_count(1);
 	sym_calc_value(modules_sym);
 }
 

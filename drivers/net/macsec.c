@@ -5,11 +5,6 @@
  * Copyright (c) 2015 Sabrina Dubroca <sd@queasysnail.net>
  */
 
- /*
-* Includes Intel Corporation's changes dated: 2019.
-* Changed portions - Copyright 2019, Intel Corporation.
-*/
-
 #include <linux/types.h>
 #include <linux/skbuff.h>
 #include <linux/socket.h>
@@ -28,7 +23,107 @@
 #include <linux/if_arp.h>
 
 #include <uapi/linux/if_macsec.h>
-#include <net/macsec.h>
+
+#define MACSEC_SCI_LEN 8
+
+/* SecTAG length = macsec_eth_header without the optional SCI */
+#define MACSEC_TAG_LEN 6
+
+struct macsec_eth_header {
+	struct ethhdr eth;
+	/* SecTAG */
+	u8  tci_an;
+#if defined(__LITTLE_ENDIAN_BITFIELD)
+	u8  short_length:6,
+		  unused:2;
+#elif defined(__BIG_ENDIAN_BITFIELD)
+	u8        unused:2,
+	    short_length:6;
+#else
+#error	"Please fix <asm/byteorder.h>"
+#endif
+	__be32 packet_number;
+	u8 secure_channel_id[8]; /* optional */
+} __packed;
+
+#define MACSEC_TCI_VERSION 0x80
+#define MACSEC_TCI_ES      0x40 /* end station */
+#define MACSEC_TCI_SC      0x20 /* SCI present */
+#define MACSEC_TCI_SCB     0x10 /* epon */
+#define MACSEC_TCI_E       0x08 /* encryption */
+#define MACSEC_TCI_C       0x04 /* changed text */
+#define MACSEC_AN_MASK     0x03 /* association number */
+#define MACSEC_TCI_CONFID  (MACSEC_TCI_E | MACSEC_TCI_C)
+
+/* minimum secure data length deemed "not short", see IEEE 802.1AE-2006 9.7 */
+#define MIN_NON_SHORT_LEN 48
+
+#define GCM_AES_IV_LEN 12
+#define DEFAULT_ICV_LEN 16
+
+#define for_each_rxsc(secy, sc)				\
+	for (sc = rcu_dereference_bh(secy->rx_sc);	\
+	     sc;					\
+	     sc = rcu_dereference_bh(sc->next))
+#define for_each_rxsc_rtnl(secy, sc)			\
+	for (sc = rtnl_dereference(secy->rx_sc);	\
+	     sc;					\
+	     sc = rtnl_dereference(sc->next))
+
+#define pn_same_half(pn1, pn2) (!(((pn1) >> 31) ^ ((pn2) >> 31)))
+
+struct gcm_iv_xpn {
+	union {
+		u8 short_secure_channel_id[4];
+		ssci_t ssci;
+	};
+	__be64 pn;
+} __packed;
+
+struct gcm_iv {
+	union {
+		u8 secure_channel_id[8];
+		sci_t sci;
+	};
+	__be32 pn;
+};
+
+#define MACSEC_VALIDATE_DEFAULT MACSEC_VALIDATE_STRICT
+
+struct pcpu_secy_stats {
+	struct macsec_dev_stats stats;
+	struct u64_stats_sync syncp;
+};
+
+/**
+ * struct macsec_dev - private data
+ * @secy: SecY config
+ * @real_dev: pointer to underlying netdevice
+ * @stats: MACsec device stats
+ * @secys: linked list of SecY's on the underlying device
+ * @offload: status of offloading on the MACsec device
+ */
+struct macsec_dev {
+	struct macsec_secy secy;
+	struct net_device *real_dev;
+	struct pcpu_secy_stats __percpu *stats;
+	struct list_head secys;
+	struct gro_cells gro_cells;
+	enum macsec_offload offload;
+};
+
+/**
+ * struct macsec_rxh_data - rx_handler private argument
+ * @secys: linked list of SecY's on this underlying device
+ */
+struct macsec_rxh_data {
+	struct list_head secys;
+};
+
+static struct macsec_dev *macsec_priv(const struct net_device *dev)
+{
+	return (struct macsec_dev *)netdev_priv(dev);
+}
 
 static struct macsec_rxh_data *macsec_data_rcu(const struct net_device *dev)
 {
@@ -373,6 +468,11 @@ static void macsec_fill_iv(unsigned char *iv, sci_t sci, u32 pn)
 static struct macsec_eth_header *macsec_ethhdr(struct sk_buff *skb)
 {
 	return (struct macsec_eth_header *)skb_mac_header(skb);
+}
+
+static sci_t dev_to_sci(struct net_device *dev, __be16 port)
+{
+	return make_sci(dev->dev_addr, port);
 }
 
 static void __macsec_pn_wrapped(struct macsec_secy *secy,
@@ -983,12 +1083,7 @@ static enum rx_handler_result handle_not_macsec(struct sk_buff *skb)
 		 * Strict, frames without a SecTAG are received, counted, and
 		 * delivered to the Controlled Port
 		 */
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-		if ((macsec->hw_offload == false)
-		  && (macsec->secy.validate_frames == MACSEC_VALIDATE_STRICT)) {
-#else
 		if (macsec->secy.validate_frames == MACSEC_VALIDATE_STRICT) {
-#endif
 			u64_stats_update_begin(&secy_stats->syncp);
 			secy_stats->stats.InPktsNoTag++;
 			u64_stats_update_end(&secy_stats->syncp);
@@ -1004,15 +1099,9 @@ static enum rx_handler_result handle_not_macsec(struct sk_buff *skb)
 		nskb->dev = ndev;
 
 		if (netif_rx(nskb) == NET_RX_SUCCESS) {
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-		if (macsec->hw_offload == false) {
-#endif
 			u64_stats_update_begin(&secy_stats->syncp);
 			secy_stats->stats.InPktsUntagged++;
 			u64_stats_update_end(&secy_stats->syncp);
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-		}
-#endif
 		}
 	}
 
@@ -1044,21 +1133,6 @@ static rx_handler_result_t macsec_handle_frame(struct sk_buff **pskb)
 		goto drop_direct;
 
 	hdr = macsec_ethhdr(skb);
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	if (macsec_priv(dev)->hw_offload) {
-		if (hdr->eth.h_proto != htons(ETH_P_PAE)) {
-			handle_not_macsec(skb);
-
-			kfree_skb(skb);
-			*pskb = NULL;
-			return RX_HANDLER_CONSUMED;
-		}
-
-		/* Deliver to the uncontrolled port the authentication packets */
-		return RX_HANDLER_PASS;
-	}
-#endif
-
 	if (hdr->eth.h_proto != htons(ETH_P_MACSEC))
 		return handle_not_macsec(skb);
 
@@ -1432,9 +1506,6 @@ static void clear_tx_sa(struct macsec_tx_sa *tx_sa)
 }
 
 static struct genl_family macsec_fam;
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-static struct macsec_hw_driver *macsec_hw_drv = NULL;
-#endif
 
 static struct net_device *get_dev_from_nl(struct net *net,
 					  struct nlattr **attrs)
@@ -1729,16 +1800,6 @@ static int macsec_add_rxsa(struct sk_buff *skb, struct genl_info *info)
 		return -EINVAL;
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->add_rxsa) {
-		if (macsec_hw_drv->add_rxsa(dev, secy, tb_rxsc, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
-
 	pn_len = secy->xpn ? MACSEC_XPN_PN_LEN : MACSEC_DEFAULT_PN_LEN;
 	if (tb_sa[MACSEC_SA_ATTR_PN] &&
 	    nla_len(tb_sa[MACSEC_SA_ATTR_PN]) != pn_len) {
@@ -1876,17 +1937,7 @@ static int macsec_add_rxsc(struct sk_buff *skb, struct genl_info *info)
 		return PTR_ERR(dev);
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
 	secy = &macsec_priv(dev)->secy;
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->add_rxsc) {
-		if (macsec_hw_drv->add_rxsc(dev, secy, tb_rxsc)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
-
 	sci = nla_get_sci(tb_rxsc[MACSEC_RXSC_ATTR_SCI]);
 
 	if (tb_rxsc[MACSEC_RXSC_ATTR_ACTIVE])
@@ -1992,16 +2043,6 @@ static int macsec_add_txsa(struct sk_buff *skb, struct genl_info *info)
 		rtnl_unlock();
 		return -EINVAL;
 	}
-
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->add_txsa) {
-		if (macsec_hw_drv->add_txsa(dev, secy, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
 
 	pn_len = secy->xpn ? MACSEC_XPN_PN_LEN : MACSEC_DEFAULT_PN_LEN;
 	if (nla_len(tb_sa[MACSEC_SA_ATTR_PN]) != pn_len) {
@@ -2157,15 +2198,6 @@ static int macsec_del_rxsa(struct sk_buff *skb, struct genl_info *info)
 	RCU_INIT_POINTER(rx_sc->sa[assoc_num], NULL);
 	clear_rx_sa(rx_sa);
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->del_rxsa) {
-		if (macsec_hw_drv->del_rxsa(dev, secy, tb_rxsc, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
 	rtnl_unlock();
 
 	return 0;
@@ -2229,16 +2261,6 @@ static int macsec_del_rxsc(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	free_rx_sc(rx_sc);
-
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->del_rxsc) {
-		if (macsec_hw_drv->del_rxsc(dev, secy, tb_rxsc)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
 	rtnl_unlock();
 
 	return 0;
@@ -2301,15 +2323,6 @@ static int macsec_del_txsa(struct sk_buff *skb, struct genl_info *info)
 	RCU_INIT_POINTER(tx_sc->sa[assoc_num], NULL);
 	clear_tx_sa(tx_sa);
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->del_txsa) {
-		if (macsec_hw_drv->del_txsa(dev, secy, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
 	rtnl_unlock();
 
 	return 0;
@@ -2420,15 +2433,6 @@ static int macsec_upd_txsa(struct sk_buff *skb, struct genl_info *info)
 			goto cleanup;
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->upd_txsa) {
-		if (macsec_hw_drv->upd_txsa(dev, secy, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
 	rtnl_unlock();
 
 	return 0;
@@ -2523,17 +2527,7 @@ static int macsec_upd_rxsa(struct sk_buff *skb, struct genl_info *info)
 			goto cleanup;
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->upd_rxsa) {
-		if (macsec_hw_drv->upd_rxsa(dev, secy, tb_rxsc, tb_sa)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
 	rtnl_unlock();
-
 	return 0;
 
 cleanup:
@@ -2604,15 +2598,6 @@ static int macsec_upd_rxsc(struct sk_buff *skb, struct genl_info *info)
 			goto cleanup;
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	/* HW driver notification */
-	if (macsec_hw_drv && macsec_hw_drv->upd_rxsc) {
-		if (macsec_hw_drv->upd_rxsc(dev, secy, tb_rxsc)) {
-			rtnl_unlock();
-			return -EIO;
-		}
-	}
-#endif
 	rtnl_unlock();
 
 	return 0;
@@ -3349,14 +3334,6 @@ static int macsec_dump_txsc(struct sk_buff *skb, struct netlink_callback *cb)
 			goto next;
 
 		secy = &macsec_priv(dev)->secy;
-
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-		/* HW driver notification */
-		if (macsec_hw_drv && macsec_hw_drv->dump) {
-			if (macsec_hw_drv->dump(dev, secy))
-				goto done;
-		}
-#endif
 		if (dump_secy(secy, dev, skb, cb) < 0)
 			goto done;
 next:
@@ -3463,19 +3440,11 @@ static netdev_tx_t macsec_start_xmit(struct sk_buff *skb,
 	}
 
 	/* 10.5 */
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	if (!secy->protect_frames && !macsec->hw_offload) {
-#else
 	if (!secy->protect_frames) {
-#endif
 		secy_stats = this_cpu_ptr(macsec->stats);
 		u64_stats_update_begin(&secy_stats->syncp);
 		secy_stats->stats.OutPktsUntagged++;
 		u64_stats_update_end(&secy_stats->syncp);
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	}
-	if (!secy->protect_frames || macsec->hw_offload) {
-#endif
 		skb->dev = macsec->real_dev;
 		len = skb->len;
 		ret = dev_queue_xmit(skb);
@@ -3692,7 +3661,8 @@ static int macsec_set_mac_address(struct net_device *dev, void *p)
 	dev_uc_del(real_dev, dev->dev_addr);
 
 out:
-	eth_hw_addr_set(dev, addr->sa_data);
+	ether_addr_copy(dev->dev_addr, addr->sa_data);
+	macsec->secy.sci = dev_to_sci(dev, MACSEC_PORT_ES);
 
 	/* If h/w offloading is available, propagate to the device */
 	if (macsec_is_offloaded(macsec)) {
@@ -3920,14 +3890,6 @@ static int macsec_changelink(struct net_device *dev, struct nlattr *tb[],
 			goto cleanup;
 	}
 
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-		/* HW driver notification */
-		if (macsec_hw_drv && macsec_hw_drv->change_link) {
-			if (macsec_hw_drv->change_link(dev, &macsec_priv(dev)->secy))
-				return -EIO;
-		}
-#endif
-
 	return 0;
 
 cleanup:
@@ -4037,11 +3999,6 @@ static bool sci_exists(struct net_device *dev, sci_t sci)
 	return false;
 }
 
-static sci_t dev_to_sci(struct net_device *dev, __be16 port)
-{
-	return make_sci(dev->dev_addr, port);
-}
-
 static int macsec_add_dev(struct net_device *dev, sci_t sci, u8 icv_len)
 {
 	struct macsec_dev *macsec = macsec_priv(dev);
@@ -4104,9 +4061,6 @@ static int macsec_newlink(struct net *net, struct net_device *dev,
 	dev->priv_flags |= IFF_MACSEC;
 
 	macsec->real_dev = real_dev;
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-	macsec->hw_offload = false;
-#endif
 
 	if (data && data[IFLA_MACSEC_OFFLOAD])
 		macsec->offload = nla_get_offload(data[IFLA_MACSEC_OFFLOAD]);
@@ -4138,10 +4092,7 @@ static int macsec_newlink(struct net *net, struct net_device *dev,
 
 	rx_handler = rtnl_dereference(real_dev->rx_handler);
 	if (rx_handler && rx_handler != macsec_handle_frame)
-	{
-		pr_info("macsec: rx_handler already registered\n");
 		return -EBUSY;
-	}
 
 	err = register_netdevice(dev);
 	if (err < 0)
@@ -4372,11 +4323,10 @@ static struct rtnl_link_ops macsec_link_ops __read_mostly = {
 	.get_link_net	= macsec_get_link_net,
 };
 
-bool is_macsec_master(struct net_device *dev)
+static bool is_macsec_master(struct net_device *dev)
 {
 	return rcu_access_pointer(dev->rx_handler) == macsec_handle_frame;
 }
-EXPORT_SYMBOL(is_macsec_master);
 
 static int macsec_notify(struct notifier_block *this, unsigned long event,
 			 void *ptr)
@@ -4439,40 +4389,6 @@ static int macsec_notify(struct notifier_block *this, unsigned long event,
 static struct notifier_block macsec_notifier = {
 	.notifier_call = macsec_notify,
 };
-
-#ifdef CONFIG_MACSEC_HW_OFFLOAD
-struct macsec_dev *macsec_priv(const struct net_device *dev)
-{
-	return (struct macsec_dev *)netdev_priv(dev);
-}
-EXPORT_SYMBOL(macsec_priv);
-
-int macsec_register_hw_driver(struct macsec_hw_driver * hw_driver)
-{
-	if (!hw_driver) {
-		return -EINVAL;
-	}
-
-	rtnl_lock();
-	macsec_hw_drv = hw_driver;
-	rtnl_unlock();
-
-	pr_info("MACsec hw driver registered\n");
-
-	return 0;
-}
-EXPORT_SYMBOL(macsec_register_hw_driver);
-
-void macsec_unregister_hw_driver(void)
-{
-	rtnl_lock();
-	macsec_hw_drv = NULL;
-	rtnl_unlock();
-
-	pr_info("MACsec hw driver unregistered\n");
-}
-EXPORT_SYMBOL(macsec_unregister_hw_driver);
-#endif /* CONFIG_MACSEC_HW_OFFLOAD */
 
 static int __init macsec_init(void)
 {

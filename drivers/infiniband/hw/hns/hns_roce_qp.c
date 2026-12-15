@@ -39,6 +39,7 @@
 #include "hns_roce_common.h"
 #include "hns_roce_device.h"
 #include "hns_roce_hem.h"
+#include <rdma/hns-abi.h>
 
 static void flush_work_handle(struct work_struct *work)
 {
@@ -65,7 +66,7 @@ static void flush_work_handle(struct work_struct *work)
 	 * make sure we signal QP destroy leg that flush QP was completed
 	 * so that it can safely proceed ahead now and destroy QP
 	 */
-	if (refcount_dec_and_test(&hr_qp->refcount))
+	if (atomic_dec_and_test(&hr_qp->refcount))
 		complete(&hr_qp->free);
 }
 
@@ -75,23 +76,8 @@ void init_flush_work(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp)
 
 	flush_work->hr_dev = hr_dev;
 	INIT_WORK(&flush_work->work, flush_work_handle);
-	refcount_inc(&hr_qp->refcount);
+	atomic_inc(&hr_qp->refcount);
 	queue_work(hr_dev->irq_workq, &flush_work->work);
-}
-
-void flush_cqe(struct hns_roce_dev *dev, struct hns_roce_qp *qp)
-{
-	/*
-	 * Hip08 hardware cannot flush the WQEs in SQ/RQ if the QP state
-	 * gets into errored mode. Hence, as a workaround to this
-	 * hardware limitation, driver needs to assist in flushing. But
-	 * the flushing operation uses mailbox to convey the QP state to
-	 * the hardware and which can sleep due to the mutex protection
-	 * around the mailbox calls. Hence, use the deferred flush for
-	 * now.
-	 */
-	if (!test_and_set_bit(HNS_ROCE_FLUSH_FLAG, &qp->flush_flag))
-		init_flush_work(dev, qp);
 }
 
 void hns_roce_qp_event(struct hns_roce_dev *hr_dev, u32 qpn, int event_type)
@@ -102,7 +88,7 @@ void hns_roce_qp_event(struct hns_roce_dev *hr_dev, u32 qpn, int event_type)
 	xa_lock(&hr_dev->qp_table_xa);
 	qp = __hns_roce_qp_lookup(hr_dev, qpn);
 	if (qp)
-		refcount_inc(&qp->refcount);
+		atomic_inc(&qp->refcount);
 	xa_unlock(&hr_dev->qp_table_xa);
 
 	if (!qp) {
@@ -113,17 +99,15 @@ void hns_roce_qp_event(struct hns_roce_dev *hr_dev, u32 qpn, int event_type)
 	if (hr_dev->hw_rev != HNS_ROCE_HW_VER1 &&
 	    (event_type == HNS_ROCE_EVENT_TYPE_WQ_CATAS_ERROR ||
 	     event_type == HNS_ROCE_EVENT_TYPE_INV_REQ_LOCAL_WQ_ERROR ||
-	     event_type == HNS_ROCE_EVENT_TYPE_LOCAL_WQ_ACCESS_ERROR ||
-	     event_type == HNS_ROCE_EVENT_TYPE_XRCD_VIOLATION ||
-	     event_type == HNS_ROCE_EVENT_TYPE_INVALID_XRCETH)) {
+	     event_type == HNS_ROCE_EVENT_TYPE_LOCAL_WQ_ACCESS_ERROR)) {
 		qp->state = IB_QPS_ERR;
-
-		flush_cqe(hr_dev, qp);
+		if (!test_and_set_bit(HNS_ROCE_FLUSH_FLAG, &qp->flush_flag))
+			init_flush_work(hr_dev, qp);
 	}
 
 	qp->event(qp, (enum hns_roce_event)event_type);
 
-	if (refcount_dec_and_test(&qp->refcount))
+	if (atomic_dec_and_test(&qp->refcount))
 		complete(&qp->free);
 }
 
@@ -159,8 +143,6 @@ static void hns_roce_ib_qp_event(struct hns_roce_qp *hr_qp,
 			event.event = IB_EVENT_QP_REQ_ERR;
 			break;
 		case HNS_ROCE_EVENT_TYPE_LOCAL_WQ_ACCESS_ERROR:
-		case HNS_ROCE_EVENT_TYPE_XRCD_VIOLATION:
-		case HNS_ROCE_EVENT_TYPE_INVALID_XRCETH:
 			event.event = IB_EVENT_QP_ACCESS_ERR;
 			break;
 		default:
@@ -401,16 +383,11 @@ void hns_roce_qp_remove(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp)
 	unsigned long flags;
 
 	list_del(&hr_qp->node);
-
-	if (hr_qp->ibqp.qp_type != IB_QPT_XRC_TGT)
-		list_del(&hr_qp->sq_node);
-
-	if (hr_qp->ibqp.qp_type != IB_QPT_XRC_INI &&
-	    hr_qp->ibqp.qp_type != IB_QPT_XRC_TGT)
-		list_del(&hr_qp->rq_node);
+	list_del(&hr_qp->sq_node);
+	list_del(&hr_qp->rq_node);
 
 	xa_lock_irqsave(xa, flags);
-	__xa_erase(xa, hr_qp->qpn);
+	__xa_erase(xa, hr_qp->qpn & (hr_dev->caps.num_qps - 1));
 	xa_unlock_irqrestore(xa, flags);
 }
 
@@ -453,32 +430,9 @@ static void free_qpn(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp)
 	mutex_unlock(&hr_dev->qp_table.bank_mutex);
 }
 
-static u32 proc_rq_sge(struct hns_roce_dev *dev, struct hns_roce_qp *hr_qp,
-		       bool user)
-{
-	u32 max_sge = dev->caps.max_rq_sg;
-
-	if (dev->pci_dev->revision >= PCI_REVISION_ID_HIP09)
-		return max_sge;
-
-	/* Reserve SGEs only for HIP08 in kernel; The userspace driver will
-	 * calculate number of max_sge with reserved SGEs when allocating wqe
-	 * buf, so there is no need to do this again in kernel. But the number
-	 * may exceed the capacity of SGEs recorded in the firmware, so the
-	 * kernel driver should just adapt the value accordingly.
-	 */
-	if (user)
-		max_sge = roundup_pow_of_two(max_sge + 1);
-	else
-		hr_qp->rq.rsv_sge = 1;
-
-	return max_sge;
-}
-
 static int set_rq_size(struct hns_roce_dev *hr_dev, struct ib_qp_cap *cap,
-		       struct hns_roce_qp *hr_qp, int has_rq, bool user)
+		       struct hns_roce_qp *hr_qp, int has_rq)
 {
-	u32 max_sge = proc_rq_sge(hr_dev, hr_qp, user);
 	u32 cnt;
 
 	/* If srq exist, set zero for relative number of rq */
@@ -494,9 +448,8 @@ static int set_rq_size(struct hns_roce_dev *hr_dev, struct ib_qp_cap *cap,
 
 	/* Check the validity of QP support capacity */
 	if (!cap->max_recv_wr || cap->max_recv_wr > hr_dev->caps.max_wqes ||
-	    cap->max_recv_sge > max_sge) {
-		ibdev_err(&hr_dev->ib_dev,
-			  "RQ config error, depth = %u, sge = %u\n",
+	    cap->max_recv_sge > hr_dev->caps.max_rq_sg) {
+		ibdev_err(&hr_dev->ib_dev, "RQ config error, depth=%u, sge=%d\n",
 			  cap->max_recv_wr, cap->max_recv_sge);
 		return -EINVAL;
 	}
@@ -508,63 +461,59 @@ static int set_rq_size(struct hns_roce_dev *hr_dev, struct ib_qp_cap *cap,
 		return -EINVAL;
 	}
 
-	hr_qp->rq.max_gs = roundup_pow_of_two(max(1U, cap->max_recv_sge) +
-					      hr_qp->rq.rsv_sge);
+	hr_qp->rq.max_gs = roundup_pow_of_two(max(1U, cap->max_recv_sge));
 
 	hr_qp->rq.wqe_shift = ilog2(hr_dev->caps.max_rq_desc_sz *
 				    hr_qp->rq.max_gs);
 
 	hr_qp->rq.wqe_cnt = cnt;
-	if (hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_RQ_INLINE &&
-	    hr_qp->ibqp.qp_type != IB_QPT_UD &&
-	    hr_qp->ibqp.qp_type != IB_QPT_GSI)
+	if (hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_RQ_INLINE)
 		hr_qp->rq_inl_buf.wqe_cnt = cnt;
 	else
 		hr_qp->rq_inl_buf.wqe_cnt = 0;
 
 	cap->max_recv_wr = cnt;
-	cap->max_recv_sge = hr_qp->rq.max_gs - hr_qp->rq.rsv_sge;
+	cap->max_recv_sge = hr_qp->rq.max_gs;
 
 	return 0;
 }
 
-static u32 get_wqe_ext_sge_cnt(struct hns_roce_qp *qp)
+static int set_extend_sge_param(struct hns_roce_dev *hr_dev, u32 sq_wqe_cnt,
+				struct hns_roce_qp *hr_qp,
+				struct ib_qp_cap *cap)
 {
-	/* GSI/UD QP only has extended sge */
-	if (qp->ibqp.qp_type == IB_QPT_GSI || qp->ibqp.qp_type == IB_QPT_UD)
-		return qp->sq.max_gs;
+	u32 cnt;
 
-	if (qp->sq.max_gs > HNS_ROCE_SGE_IN_WQE)
-		return qp->sq.max_gs - HNS_ROCE_SGE_IN_WQE;
-
-	return 0;
-}
-
-static void set_ext_sge_param(struct hns_roce_dev *hr_dev, u32 sq_wqe_cnt,
-			      struct hns_roce_qp *hr_qp, struct ib_qp_cap *cap)
-{
-	u32 total_sge_cnt;
-	u32 wqe_sge_cnt;
-
-	hr_qp->sge.sge_shift = HNS_ROCE_SGE_SHIFT;
-
+	cnt = max(1U, cap->max_send_sge);
 	if (hr_dev->hw_rev == HNS_ROCE_HW_VER1) {
-		hr_qp->sq.max_gs = HNS_ROCE_SGE_IN_WQE;
-		return;
+		hr_qp->sq.max_gs = roundup_pow_of_two(cnt);
+		hr_qp->sge.sge_cnt = 0;
+
+		return 0;
 	}
 
-	hr_qp->sq.max_gs = max(1U, cap->max_send_sge);
+	hr_qp->sq.max_gs = cnt;
 
-	wqe_sge_cnt = get_wqe_ext_sge_cnt(hr_qp);
+	/* UD sqwqe's sge use extend sge */
+	if (hr_qp->ibqp.qp_type == IB_QPT_GSI ||
+	    hr_qp->ibqp.qp_type == IB_QPT_UD) {
+		cnt = roundup_pow_of_two(sq_wqe_cnt * hr_qp->sq.max_gs);
+	} else if (hr_qp->sq.max_gs > HNS_ROCE_SGE_IN_WQE) {
+		cnt = roundup_pow_of_two(sq_wqe_cnt *
+				     (hr_qp->sq.max_gs - HNS_ROCE_SGE_IN_WQE));
+	} else {
+		cnt = 0;
+	}
+
+	hr_qp->sge.sge_shift = HNS_ROCE_SGE_SHIFT;
 
 	/* If the number of extended sge is not zero, they MUST use the
 	 * space of HNS_HW_PAGE_SIZE at least.
 	 */
-	if (wqe_sge_cnt) {
-		total_sge_cnt = roundup_pow_of_two(sq_wqe_cnt * wqe_sge_cnt);
-		hr_qp->sge.sge_cnt = max(total_sge_cnt,
-				(u32)HNS_HW_PAGE_SIZE / HNS_ROCE_SGE_SIZE);
-	}
+	hr_qp->sge.sge_cnt = cnt ?
+			max(cnt, (u32)HNS_HW_PAGE_SIZE / HNS_ROCE_SGE_SIZE) : 0;
+
+	return 0;
 }
 
 static int check_sq_size_with_integrity(struct hns_roce_dev *hr_dev,
@@ -609,7 +558,9 @@ static int set_user_sq_size(struct hns_roce_dev *hr_dev,
 		return ret;
 	}
 
-	set_ext_sge_param(hr_dev, cnt, hr_qp, cap);
+	ret = set_extend_sge_param(hr_dev, cnt, hr_qp, cap);
+	if (ret)
+		return ret;
 
 	hr_qp->sq.wqe_shift = ucmd->log_sq_stride;
 	hr_qp->sq.wqe_cnt = cnt;
@@ -663,6 +614,7 @@ static int set_wqe_buf_attr(struct hns_roce_dev *hr_dev,
 		return -EINVAL;
 
 	buf_attr->page_shift = HNS_HW_PAGE_SHIFT + hr_dev->caps.mtt_buf_pg_sz;
+	buf_attr->fixed_page = true;
 	buf_attr->region_count = idx;
 
 	return 0;
@@ -673,10 +625,13 @@ static int set_kernel_sq_size(struct hns_roce_dev *hr_dev,
 {
 	struct ib_device *ibdev = &hr_dev->ib_dev;
 	u32 cnt;
+	int ret;
 
 	if (!cap->max_send_wr || cap->max_send_wr > hr_dev->caps.max_wqes ||
 	    cap->max_send_sge > hr_dev->caps.max_sq_sg) {
-		ibdev_err(ibdev, "failed to check SQ WR or SGE num.\n");
+		ibdev_err(ibdev,
+			  "failed to check SQ WR or SGE num, ret = %d.\n",
+			  -EINVAL);
 		return -EINVAL;
 	}
 
@@ -690,7 +645,9 @@ static int set_kernel_sq_size(struct hns_roce_dev *hr_dev,
 	hr_qp->sq.wqe_shift = ilog2(hr_dev->caps.max_sq_desc_sz);
 	hr_qp->sq.wqe_cnt = cnt;
 
-	set_ext_sge_param(hr_dev, cnt, hr_qp, cap);
+	ret = set_extend_sge_param(hr_dev, cnt, hr_qp, cap);
+	if (ret)
+		return ret;
 
 	/* sync the parameters of kernel QP to user's configuration */
 	cap->max_send_wr = cnt;
@@ -728,6 +685,7 @@ static int alloc_rq_inline_buf(struct hns_roce_qp *hr_qp,
 	/* allocate recv inline buf */
 	wqe_list = kcalloc(wqe_cnt, sizeof(struct hns_roce_rinl_wqe),
 			   GFP_KERNEL);
+
 	if (!wqe_list)
 		goto err;
 
@@ -786,7 +744,7 @@ static int alloc_qp_buf(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
 		goto err_inline;
 	}
 	ret = hns_roce_mtr_create(hr_dev, &hr_qp->mtr, &buf_attr,
-				  PAGE_SHIFT + hr_dev->caps.mtt_ba_pg_sz,
+				  HNS_HW_PAGE_SHIFT + hr_dev->caps.mtt_ba_pg_sz,
 				  udata, addr);
 	if (ret) {
 		ibdev_err(ibdev, "failed to create WQE mtr, ret = %d.\n", ret);
@@ -812,7 +770,7 @@ static inline bool user_qp_has_sdb(struct hns_roce_dev *hr_dev,
 				   struct hns_roce_ib_create_qp_resp *resp,
 				   struct hns_roce_ib_create_qp *ucmd)
 {
-	return ((hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_QP_RECORD_DB) &&
+	return ((hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_SQ_RECORD_DB) &&
 		udata->outlen >= offsetofend(typeof(*resp), cap_flags) &&
 		hns_roce_qp_has_sq(init_attr) &&
 		udata->inlen >= offsetofend(typeof(*ucmd), sdb_addr));
@@ -823,7 +781,7 @@ static inline bool user_qp_has_rdb(struct hns_roce_dev *hr_dev,
 				   struct ib_udata *udata,
 				   struct hns_roce_ib_create_qp_resp *resp)
 {
-	return ((hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_QP_RECORD_DB) &&
+	return ((hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_RECORD_DB) &&
 		udata->outlen >= offsetofend(typeof(*resp), cap_flags) &&
 		hns_roce_qp_has_rq(init_attr));
 }
@@ -831,85 +789,8 @@ static inline bool user_qp_has_rdb(struct hns_roce_dev *hr_dev,
 static inline bool kernel_qp_has_rdb(struct hns_roce_dev *hr_dev,
 				     struct ib_qp_init_attr *init_attr)
 {
-	return ((hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_QP_RECORD_DB) &&
+	return ((hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_RECORD_DB) &&
 		hns_roce_qp_has_rq(init_attr));
-}
-
-static int alloc_user_qp_db(struct hns_roce_dev *hr_dev,
-			    struct hns_roce_qp *hr_qp,
-			    struct ib_qp_init_attr *init_attr,
-			    struct ib_udata *udata,
-			    struct hns_roce_ib_create_qp *ucmd,
-			    struct hns_roce_ib_create_qp_resp *resp)
-{
-	bool has_sdb = user_qp_has_sdb(hr_dev, init_attr, udata, resp, ucmd);
-	struct hns_roce_ucontext *uctx = rdma_udata_to_drv_context(udata,
-		struct hns_roce_ucontext, ibucontext);
-	bool has_rdb = user_qp_has_rdb(hr_dev, init_attr, udata, resp);
-	struct ib_device *ibdev = &hr_dev->ib_dev;
-	int ret;
-
-	if (has_sdb) {
-		ret = hns_roce_db_map_user(uctx, ucmd->sdb_addr, &hr_qp->sdb);
-		if (ret) {
-			ibdev_err(ibdev,
-				  "failed to map user SQ doorbell, ret = %d.\n",
-				  ret);
-			goto err_out;
-		}
-		hr_qp->en_flags |= HNS_ROCE_QP_CAP_SQ_RECORD_DB;
-	}
-
-	if (has_rdb) {
-		ret = hns_roce_db_map_user(uctx, ucmd->db_addr, &hr_qp->rdb);
-		if (ret) {
-			ibdev_err(ibdev,
-				  "failed to map user RQ doorbell, ret = %d.\n",
-				  ret);
-			goto err_sdb;
-		}
-		hr_qp->en_flags |= HNS_ROCE_QP_CAP_RQ_RECORD_DB;
-	}
-
-	return 0;
-
-err_sdb:
-	if (has_sdb)
-		hns_roce_db_unmap_user(uctx, &hr_qp->sdb);
-err_out:
-	return ret;
-}
-
-static int alloc_kernel_qp_db(struct hns_roce_dev *hr_dev,
-			      struct hns_roce_qp *hr_qp,
-			      struct ib_qp_init_attr *init_attr)
-{
-	struct ib_device *ibdev = &hr_dev->ib_dev;
-	int ret;
-
-	if (hr_dev->pci_dev->revision >= PCI_REVISION_ID_HIP09)
-		hr_qp->sq.db_reg = hr_dev->mem_base +
-				   HNS_ROCE_DWQE_SIZE * hr_qp->qpn;
-	else
-		hr_qp->sq.db_reg = hr_dev->reg_base + hr_dev->sdb_offset +
-				   DB_REG_OFFSET * hr_dev->priv_uar.index;
-
-	hr_qp->rq.db_reg = hr_dev->reg_base + hr_dev->odb_offset +
-			   DB_REG_OFFSET * hr_dev->priv_uar.index;
-
-	if (kernel_qp_has_rdb(hr_dev, init_attr)) {
-		ret = hns_roce_alloc_db(hr_dev, &hr_qp->rdb, 0);
-		if (ret) {
-			ibdev_err(ibdev,
-				  "failed to alloc kernel RQ doorbell, ret = %d.\n",
-				  ret);
-			return ret;
-		}
-		*hr_qp->rdb.db_record = 0;
-		hr_qp->en_flags |= HNS_ROCE_QP_CAP_RQ_RECORD_DB;
-	}
-
-	return 0;
 }
 
 static int alloc_qp_db(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
@@ -918,23 +799,61 @@ static int alloc_qp_db(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
 		       struct hns_roce_ib_create_qp *ucmd,
 		       struct hns_roce_ib_create_qp_resp *resp)
 {
+	struct hns_roce_ucontext *uctx = rdma_udata_to_drv_context(
+		udata, struct hns_roce_ucontext, ibucontext);
+	struct ib_device *ibdev = &hr_dev->ib_dev;
 	int ret;
 
-	if (hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_SDI_MODE)
-		hr_qp->en_flags |= HNS_ROCE_QP_CAP_OWNER_DB;
-
 	if (udata) {
-		ret = alloc_user_qp_db(hr_dev, hr_qp, init_attr, udata, ucmd,
-				       resp);
-		if (ret)
-			return ret;
+		if (user_qp_has_sdb(hr_dev, init_attr, udata, resp, ucmd)) {
+			ret = hns_roce_db_map_user(uctx, udata, ucmd->sdb_addr,
+						   &hr_qp->sdb);
+			if (ret) {
+				ibdev_err(ibdev,
+					  "failed to map user SQ doorbell, ret = %d.\n",
+					  ret);
+				goto err_out;
+			}
+			hr_qp->en_flags |= HNS_ROCE_QP_CAP_SQ_RECORD_DB;
+		}
+
+		if (user_qp_has_rdb(hr_dev, init_attr, udata, resp)) {
+			ret = hns_roce_db_map_user(uctx, udata, ucmd->db_addr,
+						   &hr_qp->rdb);
+			if (ret) {
+				ibdev_err(ibdev,
+					  "failed to map user RQ doorbell, ret = %d.\n",
+					  ret);
+				goto err_sdb;
+			}
+			hr_qp->en_flags |= HNS_ROCE_QP_CAP_RQ_RECORD_DB;
+		}
 	} else {
-		ret = alloc_kernel_qp_db(hr_dev, hr_qp, init_attr);
-		if (ret)
-			return ret;
+		/* QP doorbell register address */
+		hr_qp->sq.db_reg_l = hr_dev->reg_base + hr_dev->sdb_offset +
+				     DB_REG_OFFSET * hr_dev->priv_uar.index;
+		hr_qp->rq.db_reg_l = hr_dev->reg_base + hr_dev->odb_offset +
+				     DB_REG_OFFSET * hr_dev->priv_uar.index;
+
+		if (kernel_qp_has_rdb(hr_dev, init_attr)) {
+			ret = hns_roce_alloc_db(hr_dev, &hr_qp->rdb, 0);
+			if (ret) {
+				ibdev_err(ibdev,
+					  "failed to alloc kernel RQ doorbell, ret = %d.\n",
+					  ret);
+				goto err_out;
+			}
+			*hr_qp->rdb.db_record = 0;
+			hr_qp->en_flags |= HNS_ROCE_QP_CAP_RQ_RECORD_DB;
+		}
 	}
 
 	return 0;
+err_sdb:
+	if (udata && hr_qp->en_flags & HNS_ROCE_QP_CAP_SQ_RECORD_DB)
+		hns_roce_db_unmap_user(uctx, &hr_qp->sdb);
+err_out:
+	return ret;
 }
 
 static void free_qp_db(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
@@ -1000,6 +919,8 @@ static int set_qp_param(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
 	struct ib_device *ibdev = &hr_dev->ib_dev;
 	int ret;
 
+	hr_qp->ibqp.qp_type = init_attr->qp_type;
+
 	if (init_attr->cap.max_inline_data > hr_dev->caps.max_sq_inline)
 		init_attr->cap.max_inline_data = hr_dev->caps.max_sq_inline;
 
@@ -1011,7 +932,7 @@ static int set_qp_param(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
 		hr_qp->sq_signal_bits = IB_SIGNAL_REQ_WR;
 
 	ret = set_rq_size(hr_dev, &init_attr->cap, hr_qp,
-			  hns_roce_qp_has_rq(init_attr), !!udata);
+			  hns_roce_qp_has_rq(init_attr));
 	if (ret) {
 		ibdev_err(ibdev, "failed to set user RQ size, ret = %d.\n",
 			  ret);
@@ -1033,6 +954,17 @@ static int set_qp_param(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
 				  "failed to set user SQ size, ret = %d.\n",
 				  ret);
 	} else {
+		if (init_attr->create_flags &
+		    IB_QP_CREATE_BLOCK_MULTICAST_LOOPBACK) {
+			ibdev_err(ibdev, "Failed to check multicast loopback\n");
+			return -EINVAL;
+		}
+
+		if (init_attr->create_flags & IB_QP_CREATE_IPOIB_UD_LSO) {
+			ibdev_err(ibdev, "Failed to check ipoib ud lso\n");
+			return -EINVAL;
+		}
+
 		ret = set_kernel_sq_size(hr_dev, &init_attr->cap, hr_qp);
 		if (ret)
 			ibdev_err(ibdev,
@@ -1052,7 +984,6 @@ static int hns_roce_create_qp_common(struct hns_roce_dev *hr_dev,
 	struct hns_roce_ib_create_qp_resp resp = {};
 	struct ib_device *ibdev = &hr_dev->ib_dev;
 	struct hns_roce_ib_create_qp ucmd = {};
-	unsigned long flags;
 	int ret;
 
 	mutex_init(&hr_qp->mutex);
@@ -1061,9 +992,6 @@ static int hns_roce_create_qp_common(struct hns_roce_dev *hr_dev,
 
 	hr_qp->state = IB_QPS_RESET;
 	hr_qp->flush_flag = 0;
-
-	if (init_attr->create_flags)
-		return -EOPNOTSUPP;
 
 	ret = set_qp_param(hr_dev, hr_qp, init_attr, udata, &ucmd);
 	if (ret) {
@@ -1080,36 +1008,36 @@ static int hns_roce_create_qp_common(struct hns_roce_dev *hr_dev,
 		}
 	}
 
+	ret = alloc_qp_db(hr_dev, hr_qp, init_attr, udata, &ucmd, &resp);
+	if (ret) {
+		ibdev_err(ibdev, "failed to alloc QP doorbell, ret = %d.\n",
+			  ret);
+		goto err_wrid;
+	}
+
 	ret = alloc_qp_buf(hr_dev, hr_qp, init_attr, udata, ucmd.buf_addr);
 	if (ret) {
 		ibdev_err(ibdev, "failed to alloc QP buffer, ret = %d.\n", ret);
-		goto err_buf;
+		goto err_db;
 	}
 
 	ret = alloc_qpn(hr_dev, hr_qp, init_attr);
 	if (ret) {
 		ibdev_err(ibdev, "failed to alloc QPN, ret = %d.\n", ret);
-		goto err_qpn;
-	}
-
-	ret = alloc_qp_db(hr_dev, hr_qp, init_attr, udata, &ucmd, &resp);
-	if (ret) {
-		ibdev_err(ibdev, "failed to alloc QP doorbell, ret = %d.\n",
-			  ret);
-		goto err_db;
+		goto err_buf;
 	}
 
 	ret = alloc_qpc(hr_dev, hr_qp);
 	if (ret) {
 		ibdev_err(ibdev, "failed to alloc QP context, ret = %d.\n",
 			  ret);
-		goto err_qpc;
+		goto err_qpn;
 	}
 
 	ret = hns_roce_qp_store(hr_dev, hr_qp, init_attr);
 	if (ret) {
 		ibdev_err(ibdev, "failed to store QP, ret = %d.\n", ret);
-		goto err_store;
+		goto err_qpc;
 	}
 
 	if (udata) {
@@ -1118,40 +1046,34 @@ static int hns_roce_create_qp_common(struct hns_roce_dev *hr_dev,
 				       min(udata->outlen, sizeof(resp)));
 		if (ret) {
 			ibdev_err(ibdev, "copy qp resp failed!\n");
-			goto err_flow_ctrl;
+			goto err_store;
 		}
 	}
 
 	if (hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_QP_FLOW_CTRL) {
 		ret = hr_dev->hw->qp_flow_control_init(hr_dev, hr_qp);
 		if (ret)
-			goto err_flow_ctrl;
+			goto err_store;
 	}
 
 	hr_qp->ibqp.qp_num = hr_qp->qpn;
 	hr_qp->event = hns_roce_ib_qp_event;
-	refcount_set(&hr_qp->refcount, 1);
+	atomic_set(&hr_qp->refcount, 1);
 	init_completion(&hr_qp->free);
 
 	return 0;
 
-err_flow_ctrl:
-	spin_lock_irqsave(&hr_dev->qp_list_lock, flags);
-	hns_roce_lock_cqs(init_attr->send_cq ? to_hr_cq(init_attr->send_cq) : NULL,
-			  init_attr->recv_cq ? to_hr_cq(init_attr->recv_cq) : NULL);
-	hns_roce_qp_remove(hr_dev, hr_qp);
-	hns_roce_unlock_cqs(init_attr->send_cq ? to_hr_cq(init_attr->send_cq) : NULL,
-			    init_attr->recv_cq ? to_hr_cq(init_attr->recv_cq) : NULL);
-	spin_unlock_irqrestore(&hr_dev->qp_list_lock, flags);
 err_store:
-	free_qpc(hr_dev, hr_qp);
+	hns_roce_qp_remove(hr_dev, hr_qp);
 err_qpc:
-	free_qp_db(hr_dev, hr_qp, udata);
-err_db:
-	free_qpn(hr_dev, hr_qp);
+	free_qpc(hr_dev, hr_qp);
 err_qpn:
-	free_qp_buf(hr_dev, hr_qp);
+	free_qpn(hr_dev, hr_qp);
 err_buf:
+	free_qp_buf(hr_dev, hr_qp);
+err_db:
+	free_qp_db(hr_dev, hr_qp, udata);
+err_wrid:
 	free_kernel_wrid(hr_qp);
 	return ret;
 }
@@ -1159,7 +1081,7 @@ err_buf:
 void hns_roce_qp_destroy(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
 			 struct ib_udata *udata)
 {
-	if (refcount_dec_and_test(&hr_qp->refcount))
+	if (atomic_dec_and_test(&hr_qp->refcount))
 		complete(&hr_qp->free);
 	wait_for_completion(&hr_qp->free);
 
@@ -1168,52 +1090,32 @@ void hns_roce_qp_destroy(struct hns_roce_dev *hr_dev, struct hns_roce_qp *hr_qp,
 	free_qp_buf(hr_dev, hr_qp);
 	free_kernel_wrid(hr_qp);
 	free_qp_db(hr_dev, hr_qp, udata);
+
+	kfree(hr_qp);
 }
 
-static int check_qp_type(struct hns_roce_dev *hr_dev, enum ib_qp_type type,
-			 bool is_user)
+struct ib_qp *hns_roce_create_qp(struct ib_pd *pd,
+				 struct ib_qp_init_attr *init_attr,
+				 struct ib_udata *udata)
 {
-	switch (type) {
-	case IB_QPT_XRC_INI:
-	case IB_QPT_XRC_TGT:
-		if (!(hr_dev->caps.flags & HNS_ROCE_CAP_FLAG_XRC))
-			goto out;
-		break;
-	case IB_QPT_UD:
-		if (hr_dev->pci_dev->revision <= PCI_REVISION_ID_HIP08 &&
-		    is_user)
-			goto out;
-		break;
+	struct hns_roce_dev *hr_dev = to_hr_dev(pd->device);
+	struct ib_device *ibdev = &hr_dev->ib_dev;
+	struct hns_roce_qp *hr_qp;
+	int ret;
+
+	switch (init_attr->qp_type) {
 	case IB_QPT_RC:
 	case IB_QPT_GSI:
 		break;
 	default:
-		goto out;
+		ibdev_err(ibdev, "not support QP type %d\n",
+			  init_attr->qp_type);
+		return ERR_PTR(-EOPNOTSUPP);
 	}
 
-	return 0;
-
-out:
-	ibdev_err(&hr_dev->ib_dev, "not support QP type %d\n", type);
-
-	return -EOPNOTSUPP;
-}
-
-int hns_roce_create_qp(struct ib_qp *qp, struct ib_qp_init_attr *init_attr,
-		       struct ib_udata *udata)
-{
-	struct ib_device *ibdev = qp->device;
-	struct hns_roce_dev *hr_dev = to_hr_dev(ibdev);
-	struct hns_roce_qp *hr_qp = to_hr_qp(qp);
-	struct ib_pd *pd = qp->pd;
-	int ret;
-
-	ret = check_qp_type(hr_dev, init_attr->qp_type, !!udata);
-	if (ret)
-		return ret;
-
-	if (init_attr->qp_type == IB_QPT_XRC_TGT)
-		hr_qp->xrcdn = to_hr_xrcd(init_attr->xrcd)->xrcdn;
+	hr_qp = kzalloc(sizeof(*hr_qp), GFP_KERNEL);
+	if (!hr_qp)
+		return ERR_PTR(-ENOMEM);
 
 	if (init_attr->qp_type == IB_QPT_GSI) {
 		hr_qp->port = init_attr->port_num - 1;
@@ -1221,27 +1123,32 @@ int hns_roce_create_qp(struct ib_qp *qp, struct ib_qp_init_attr *init_attr,
 	}
 
 	ret = hns_roce_create_qp_common(hr_dev, pd, init_attr, udata, hr_qp);
-	if (ret)
+	if (ret) {
 		ibdev_err(ibdev, "Create QP type 0x%x failed(%d)\n",
 			  init_attr->qp_type, ret);
-
-	return ret;
+		ibdev_err(ibdev, "Create GSI QP failed!\n");
+		kfree(hr_qp);
+		return ERR_PTR(ret);
+	}
+	return &hr_qp->ibqp;
 }
 
 int to_hr_qp_type(int qp_type)
 {
-	switch (qp_type) {
-	case IB_QPT_RC:
-		return SERV_TYPE_RC;
-	case IB_QPT_UD:
-	case IB_QPT_GSI:
-		return SERV_TYPE_UD;
-	case IB_QPT_XRC_INI:
-	case IB_QPT_XRC_TGT:
-		return SERV_TYPE_XRC;
-	default:
-		return -1;
-	}
+	int transport_type;
+
+	if (qp_type == IB_QPT_RC)
+		transport_type = SERV_TYPE_RC;
+	else if (qp_type == IB_QPT_UC)
+		transport_type = SERV_TYPE_UC;
+	else if (qp_type == IB_QPT_UD)
+		transport_type = SERV_TYPE_UD;
+	else if (qp_type == IB_QPT_GSI)
+		transport_type = SERV_TYPE_UD;
+	else
+		transport_type = -1;
+
+	return transport_type;
 }
 
 static int check_mtu_validate(struct hns_roce_dev *hr_dev,
@@ -1352,8 +1259,17 @@ int hns_roce_modify_qp(struct ib_qp *ibqp, struct ib_qp_attr *attr,
 	if (ret)
 		goto out;
 
-	if (cur_state == new_state && cur_state == IB_QPS_RESET)
+	if (cur_state == new_state && cur_state == IB_QPS_RESET) {
+		if (hr_dev->hw_rev == HNS_ROCE_HW_VER1) {
+			ret = -EPERM;
+			ibdev_err(&hr_dev->ib_dev,
+				  "RST2RST state is not supported\n");
+		} else {
+			ret = 0;
+		}
+
 		goto out;
+	}
 
 	ret = hr_dev->hw->modify_qp(ibqp, attr, attr_mask, cur_state,
 				    new_state);
@@ -1457,11 +1373,6 @@ int hns_roce_init_qp_table(struct hns_roce_dev *hr_dev)
 	unsigned int reserved_from_bot;
 	unsigned int i;
 
-	qp_table->idx_table.spare_idx = kcalloc(hr_dev->caps.num_qps,
-					sizeof(u32), GFP_KERNEL);
-	if (!qp_table->idx_table.spare_idx)
-		return -ENOMEM;
-
 	mutex_init(&qp_table->scc_mutex);
 	mutex_init(&qp_table->bank_mutex);
 	xa_init(&hr_dev->qp_table_xa);
@@ -1489,5 +1400,4 @@ void hns_roce_cleanup_qp_table(struct hns_roce_dev *hr_dev)
 
 	for (i = 0; i < HNS_ROCE_QP_BANK_NUM; i++)
 		ida_destroy(&hr_dev->qp_table.bank[i].ida);
-	kfree(hr_dev->qp_table.idx_table.spare_idx);
 }

@@ -473,6 +473,8 @@ static int ad9467_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
+	spi_set_drvdata(spi, st);
+
 	conv->chip_info = &info->axi_adc_info;
 
 	ret = ad9467_scale_fill(conv);

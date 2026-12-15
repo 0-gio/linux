@@ -217,7 +217,7 @@ int snd_soc_dai_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 EXPORT_SYMBOL_GPL(snd_soc_dai_set_fmt);
 
 /**
- * snd_soc_xlate_tdm_slot_mask - generate tx/rx slot mask.
+ * snd_soc_xlate_tdm_slot - generate tx/rx slot mask.
  * @slots: Number of slots in use.
  * @tx_mask: bitmask representing active TX slots.
  * @rx_mask: bitmask representing active RX slots.
@@ -394,36 +394,24 @@ int snd_soc_dai_hw_params(struct snd_soc_dai *dai,
 	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
 	int ret = 0;
 
+	/* perform any topology hw_params fixups before DAI  */
+	ret = snd_soc_link_be_hw_params_fixup(rtd, params);
+	if (ret < 0)
+		goto end;
+
 	if (dai->driver->ops &&
-	    dai->driver->ops->hw_params) {
-		/* perform any topology hw_params fixups before DAI  */
-		ret = snd_soc_link_be_hw_params_fixup(rtd, params);
-		if (ret < 0)
-			goto end;
-
+	    dai->driver->ops->hw_params)
 		ret = dai->driver->ops->hw_params(substream, params, dai);
-	}
-
-	/* mark substream if succeeded */
-	if (ret == 0)
-		soc_dai_mark_push(dai, substream, hw_params);
 end:
 	return soc_dai_ret(dai, ret);
 }
 
 void snd_soc_dai_hw_free(struct snd_soc_dai *dai,
-			 struct snd_pcm_substream *substream,
-			 int rollback)
+			 struct snd_pcm_substream *substream)
 {
-	if (rollback && !soc_dai_mark_match(dai, substream, hw_params))
-		return;
-
 	if (dai->driver->ops &&
 	    dai->driver->ops->hw_free)
 		dai->driver->ops->hw_free(substream, dai);
-
-	/* remove marked substream */
-	soc_dai_mark_pop(dai, substream, hw_params);
 }
 
 int snd_soc_dai_startup(struct snd_soc_dai *dai,
@@ -473,9 +461,8 @@ int snd_soc_dai_compress_new(struct snd_soc_dai *dai,
 			     struct snd_soc_pcm_runtime *rtd, int num)
 {
 	int ret = -ENOTSUPP;
-	if (dai->driver->ops &&
-	    dai->driver->ops->compress_new)
-		ret = dai->driver->ops->compress_new(rtd, num);
+	if (dai->driver->compress_new)
+		ret = dai->driver->compress_new(rtd, num);
 	return soc_dai_ret(dai, ret);
 }
 
@@ -497,16 +484,18 @@ bool snd_soc_dai_stream_valid(struct snd_soc_dai *dai, int dir)
  */
 void snd_soc_dai_link_set_capabilities(struct snd_soc_dai_link *dai_link)
 {
+	struct snd_soc_dai_link_component *cpu;
+	struct snd_soc_dai_link_component *codec;
+	struct snd_soc_dai *dai;
 	bool supported[SNDRV_PCM_STREAM_LAST + 1];
+	bool supported_cpu;
+	bool supported_codec;
 	int direction;
+	int i;
 
 	for_each_pcm_streams(direction) {
-		struct snd_soc_dai_link_component *cpu;
-		struct snd_soc_dai_link_component *codec;
-		struct snd_soc_dai *dai;
-		bool supported_cpu = false;
-		bool supported_codec = false;
-		int i;
+		supported_cpu = false;
+		supported_codec = false;
 
 		for_each_link_cpus(dai_link, i, cpu) {
 			dai = snd_soc_find_dai_with_mutex(cpu);
@@ -559,20 +548,19 @@ int snd_soc_pcm_dai_probe(struct snd_soc_pcm_runtime *rtd, int order)
 	int i;
 
 	for_each_rtd_dais(rtd, i, dai) {
+		if (dai->driver->probe_order != order)
+			continue;
+
 		if (dai->probed)
 			continue;
 
-		if (dai->driver->ops) {
-			if (dai->driver->ops->probe_order != order)
-				continue;
+		if (dai->driver->probe) {
+			int ret = dai->driver->probe(dai);
 
-			if (dai->driver->ops->probe) {
-				int ret = dai->driver->ops->probe(dai);
-
-				if (ret < 0)
-					return soc_dai_ret(dai, ret);
-			}
+			if (ret < 0)
+				return soc_dai_ret(dai, ret);
 		}
+
 		dai->probed = 1;
 	}
 
@@ -585,19 +573,16 @@ int snd_soc_pcm_dai_remove(struct snd_soc_pcm_runtime *rtd, int order)
 	int i, r, ret = 0;
 
 	for_each_rtd_dais(rtd, i, dai) {
-		if (!dai->probed)
+		if (dai->driver->remove_order != order)
 			continue;
 
-		if (dai->driver->ops) {
-			if (dai->driver->ops->remove_order != order)
-				continue;
-
-			if (dai->driver->ops->remove) {
-				r = dai->driver->ops->remove(dai);
-				if (r < 0)
-					ret = r; /* use last error */
-			}
+		if (dai->probed &&
+		    dai->driver->remove) {
+			r = dai->driver->remove(dai);
+			if (r < 0)
+				ret = r; /* use last error */
 		}
+
 		dai->probed = 0;
 	}
 
@@ -607,12 +592,11 @@ int snd_soc_pcm_dai_remove(struct snd_soc_pcm_runtime *rtd, int order)
 int snd_soc_pcm_dai_new(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_dai *dai;
-	int i;
+	int i, ret = 0;
 
 	for_each_rtd_dais(rtd, i, dai) {
-		if (dai->driver->ops &&
-		    dai->driver->ops->pcm_new) {
-			int ret = dai->driver->ops->pcm_new(rtd, dai);
+		if (dai->driver->pcm_new) {
+			ret = dai->driver->pcm_new(rtd, dai);
 			if (ret < 0)
 				return soc_dai_ret(dai, ret);
 		}
@@ -639,51 +623,23 @@ int snd_soc_pcm_dai_prepare(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-static int soc_dai_trigger(struct snd_soc_dai *dai,
-			   struct snd_pcm_substream *substream, int cmd)
-{
-	int ret = 0;
-
-	if (dai->driver->ops &&
-	    dai->driver->ops->trigger)
-		ret = dai->driver->ops->trigger(substream, cmd, dai);
-
-	return soc_dai_ret(dai, ret);
-}
-
 int snd_soc_pcm_dai_trigger(struct snd_pcm_substream *substream,
-			    int cmd, int rollback)
+			    int cmd)
 {
 	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
 	struct snd_soc_dai *dai;
-	int i, r, ret = 0;
+	int i, ret;
 
-	switch (cmd) {
-	case SNDRV_PCM_TRIGGER_START:
-	case SNDRV_PCM_TRIGGER_RESUME:
-	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
-		for_each_rtd_dais(rtd, i, dai) {
-			ret = soc_dai_trigger(dai, substream, cmd);
+	for_each_rtd_dais(rtd, i, dai) {
+		if (dai->driver->ops &&
+		    dai->driver->ops->trigger) {
+			ret = dai->driver->ops->trigger(substream, cmd, dai);
 			if (ret < 0)
-				break;
-			soc_dai_mark_push(dai, substream, trigger);
-		}
-		break;
-	case SNDRV_PCM_TRIGGER_STOP:
-	case SNDRV_PCM_TRIGGER_SUSPEND:
-	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
-		for_each_rtd_dais(rtd, i, dai) {
-			if (rollback && !soc_dai_mark_match(dai, substream, trigger))
-				continue;
-
-			r = soc_dai_trigger(dai, substream, cmd);
-			if (r < 0)
-				ret = r; /* use last ret */
-			soc_dai_mark_pop(dai, substream, trigger);
+				return soc_dai_ret(dai, ret);
 		}
 	}
 
-	return ret;
+	return 0;
 }
 
 int snd_soc_pcm_dai_bespoke_trigger(struct snd_pcm_substream *substream,
@@ -715,27 +671,16 @@ int snd_soc_dai_compr_startup(struct snd_soc_dai *dai,
 	    dai->driver->cops->startup)
 		ret = dai->driver->cops->startup(cstream, dai);
 
-	/* mark cstream if succeeded */
-	if (ret == 0)
-		soc_dai_mark_push(dai, cstream, compr_startup);
-
 	return soc_dai_ret(dai, ret);
 }
 EXPORT_SYMBOL_GPL(snd_soc_dai_compr_startup);
 
 void snd_soc_dai_compr_shutdown(struct snd_soc_dai *dai,
-				struct snd_compr_stream *cstream,
-				int rollback)
+				struct snd_compr_stream *cstream)
 {
-	if (rollback && !soc_dai_mark_match(dai, cstream, compr_startup))
-		return;
-
 	if (dai->driver->cops &&
 	    dai->driver->cops->shutdown)
 		dai->driver->cops->shutdown(cstream, dai);
-
-	/* remove marked cstream */
-	soc_dai_mark_pop(dai, cstream, compr_startup);
 }
 EXPORT_SYMBOL_GPL(snd_soc_dai_compr_shutdown);
 

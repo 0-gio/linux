@@ -11,10 +11,6 @@
 /* Provide __cpuidle; we can't safely include <linux/cpu.h> */
 #define __cpuidle __section(".cpuidle.text")
 
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-#include <linux/kernel.h>
-#include <avm/profile/profile.h>
-#endif
 /*
  * Interrupt control:
  */
@@ -37,6 +33,15 @@ extern __always_inline unsigned long native_save_fl(void)
 		     : "memory");
 
 	return flags;
+}
+
+extern inline void native_restore_fl(unsigned long flags);
+extern inline void native_restore_fl(unsigned long flags)
+{
+	asm volatile("push %0 ; popf"
+		     : /* no output */
+		     :"g" (flags)
+		     :"memory", "cc");
 }
 
 static __always_inline void native_irq_disable(void)
@@ -74,32 +79,18 @@ static __always_inline unsigned long arch_local_save_flags(void)
 	return native_save_fl();
 }
 
+static __always_inline void arch_local_irq_restore(unsigned long flags)
+{
+	native_restore_fl(flags);
+}
+
 static __always_inline void arch_local_irq_disable(void)
 {
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	unsigned long flags = arch_local_save_flags();
-
 	native_irq_disable();
-	avm_simple_profiling_irq_disabled(_THIS_IP_, _RET_IP_,
-					  !(flags & X86_EFLAGS_IF),  /* old-disable-status */
-					  0x1			     /* new-disable-status */
-					  );
-#else
-	native_irq_disable();
-#endif
 }
 
 static __always_inline void arch_local_irq_enable(void)
 {
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	unsigned long flags = arch_local_save_flags();
-
-	avm_simple_profiling_irq_disabled((unsigned long)&&here, _RET_IP_,
-					  !(flags & X86_EFLAGS_IF), /* old-disable-status */
-					  0x0			    /* new-disable-status */
-					  );
-here:
-#endif
 	native_irq_enable();
 }
 
@@ -127,25 +118,23 @@ static inline __cpuidle void halt(void)
 static __always_inline unsigned long arch_local_irq_save(void)
 {
 	unsigned long flags = arch_local_save_flags();
-
-	native_irq_disable();
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	avm_simple_profiling_irq_disabled(_THIS_IP_, _RET_IP_,
-					  !(flags & X86_EFLAGS_IF),  /* old-disable-status */
-					  0x1			     /* new-disable-status */
-					  );
-#endif
+	arch_local_irq_disable();
 	return flags;
 }
 #else
 
+#define ENABLE_INTERRUPTS(x)	sti
+#define DISABLE_INTERRUPTS(x)	cli
+
 #ifdef CONFIG_X86_64
 #ifdef CONFIG_DEBUG_ENTRY
-#define SAVE_FLAGS		pushfq; popq %rax
+#define SAVE_FLAGS(x)		pushfq; popq %rax
 #endif
 
 #define INTERRUPT_RETURN	jmp native_iret
 
+#else
+#define INTERRUPT_RETURN		iret
 #endif
 
 #endif /* __ASSEMBLY__ */
@@ -162,19 +151,6 @@ static __always_inline int arch_irqs_disabled(void)
 	unsigned long flags = arch_local_save_flags();
 
 	return arch_irqs_disabled_flags(flags);
-}
-
-static __always_inline void arch_local_irq_restore(unsigned long flags)
-{
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	avm_simple_profiling_irq_disabled((unsigned long)&&here, _RET_IP_,
-					  0x1,			   /* old-disable-status */
-					  !(flags & X86_EFLAGS_IF) /* new-disable-status */
-					  );
-here:
-#endif
-	if (!arch_irqs_disabled_flags(flags))
-		arch_local_irq_enable();
 }
 #else
 #ifdef CONFIG_X86_64

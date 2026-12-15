@@ -31,8 +31,6 @@
 
 #include <trace/events/sunrpc.h>
 
-#include "fail.h"
-
 #define RPCDBG_FACILITY	RPCDBG_SVCDSP
 
 static void svc_unregister(const struct svc_serv *serv, struct net *net);
@@ -583,7 +581,7 @@ EXPORT_SYMBOL_GPL(svc_destroy);
 
 /*
  * Allocate an RPC server's buffer space.
- * We allocate pages and place them in rq_pages.
+ * We allocate pages and place them in rq_argpages.
  */
 static int
 svc_init_buffer(struct svc_rqst *rqstp, unsigned int size, int node)
@@ -1496,12 +1494,6 @@ svc_process(struct svc_rqst *rqstp)
 	struct kvec		*resv = &rqstp->rq_res.head[0];
 	struct svc_serv		*serv = rqstp->rq_server;
 	u32			dir;
-
-#if IS_ENABLED(CONFIG_FAIL_SUNRPC)
-	if (!fail_sunrpc.ignore_server_disconnect &&
-	    should_fail(&fail_sunrpc.attr, 1))
-		svc_xprt_deferred_close(rqstp->rq_xprt);
-#endif
 
 	/*
 	 * Setup response xdr_buf.

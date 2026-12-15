@@ -5,7 +5,7 @@
  * Copyright 2006-2010		Johannes Berg <johannes@sipsolutions.net>
  * Copyright 2013-2014  Intel Mobile Communications GmbH
  * Copyright 2015-2017	Intel Deutschland GmbH
- * Copyright (C) 2018-2024 Intel Corporation
+ * Copyright (C) 2018-2021 Intel Corporation
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -216,15 +216,13 @@ static void cfg80211_rfkill_poll(struct rfkill *rfkill, void *data)
 {
 	struct cfg80211_registered_device *rdev = data;
 
-	wiphy_lock(&rdev->wiphy);
 	rdev_rfkill_poll(rdev);
-	wiphy_unlock(&rdev->wiphy);
 }
 
 void cfg80211_stop_p2p_device(struct cfg80211_registered_device *rdev,
 			      struct wireless_dev *wdev)
 {
-	lockdep_assert_held(&rdev->wiphy.mtx);
+	ASSERT_RTNL();
 
 	if (WARN_ON(wdev->iftype != NL80211_IFTYPE_P2P_DEVICE))
 		return;
@@ -249,7 +247,7 @@ void cfg80211_stop_p2p_device(struct cfg80211_registered_device *rdev,
 void cfg80211_stop_nan(struct cfg80211_registered_device *rdev,
 		       struct wireless_dev *wdev)
 {
-	lockdep_assert_held(&rdev->wiphy.mtx);
+	ASSERT_RTNL();
 
 	if (WARN_ON(wdev->iftype != NL80211_IFTYPE_NAN))
 		return;
@@ -275,11 +273,7 @@ void cfg80211_shutdown_all_interfaces(struct wiphy *wiphy)
 			dev_close(wdev->netdev);
 			continue;
 		}
-
 		/* otherwise, check iftype */
-
-		wiphy_lock(wiphy);
-
 		switch (wdev->iftype) {
 		case NL80211_IFTYPE_P2P_DEVICE:
 			cfg80211_stop_p2p_device(rdev, wdev);
@@ -290,8 +284,6 @@ void cfg80211_shutdown_all_interfaces(struct wiphy *wiphy)
 		default:
 			break;
 		}
-
-		wiphy_unlock(wiphy);
 	}
 }
 EXPORT_SYMBOL_GPL(cfg80211_shutdown_all_interfaces);
@@ -326,9 +318,9 @@ static void cfg80211_event_work(struct work_struct *work)
 	rdev = container_of(work, struct cfg80211_registered_device,
 			    event_work);
 
-	wiphy_lock(&rdev->wiphy);
+	rtnl_lock();
 	cfg80211_process_rdev_events(rdev);
-	wiphy_unlock(&rdev->wiphy);
+	rtnl_unlock();
 }
 
 void cfg80211_destroy_ifaces(struct cfg80211_registered_device *rdev)
@@ -338,15 +330,8 @@ void cfg80211_destroy_ifaces(struct cfg80211_registered_device *rdev)
 	ASSERT_RTNL();
 
 	list_for_each_entry_safe(wdev, tmp, &rdev->wiphy.wdev_list, list) {
-		if (wdev->nl_owner_dead) {
-			if (wdev->netdev)
-				dev_close(wdev->netdev);
-
-			wiphy_lock(&rdev->wiphy);
-			cfg80211_leave(rdev, wdev);
+		if (wdev->nl_owner_dead)
 			rdev_del_virtual_intf(rdev, wdev);
-			wiphy_unlock(&rdev->wiphy);
-		}
 	}
 }
 
@@ -370,12 +355,12 @@ static void cfg80211_sched_scan_stop_wk(struct work_struct *work)
 	rdev = container_of(work, struct cfg80211_registered_device,
 			   sched_scan_stop_wk);
 
-	wiphy_lock(&rdev->wiphy);
+	rtnl_lock();
 	list_for_each_entry_safe(req, tmp, &rdev->sched_scan_req_list, list) {
 		if (req->nl_owner_dead)
 			cfg80211_stop_sched_scan_req(rdev, req, false);
 	}
-	wiphy_unlock(&rdev->wiphy);
+	rtnl_unlock();
 }
 
 static void cfg80211_propagate_radar_detect_wk(struct work_struct *work)
@@ -408,34 +393,6 @@ static void cfg80211_propagate_cac_done_wk(struct work_struct *work)
 				       NL80211_RADAR_CAC_FINISHED);
 
 	rtnl_unlock();
-}
-
-static void cfg80211_wiphy_work(struct work_struct *work)
-{
-	struct cfg80211_registered_device *rdev;
-	struct wiphy_work *wk;
-
-	rdev = container_of(work, struct cfg80211_registered_device, wiphy_work);
-
-	wiphy_lock(&rdev->wiphy);
-	if (rdev->suspended)
-		goto out;
-
-	spin_lock_irq(&rdev->wiphy_work_lock);
-	wk = list_first_entry_or_null(&rdev->wiphy_work_list,
-				      struct wiphy_work, entry);
-	if (wk) {
-		list_del_init(&wk->entry);
-		if (!list_empty(&rdev->wiphy_work_list))
-			queue_work(system_unbound_wq, work);
-		spin_unlock_irq(&rdev->wiphy_work_lock);
-
-		wk->func(&rdev->wiphy, wk);
-	} else {
-		spin_unlock_irq(&rdev->wiphy_work_lock);
-	}
-out:
-	wiphy_unlock(&rdev->wiphy);
 }
 
 /* exported functions */
@@ -518,14 +475,13 @@ use_default_name:
 		}
 	}
 
-	mutex_init(&rdev->wiphy.mtx);
 	INIT_LIST_HEAD(&rdev->wiphy.wdev_list);
 	INIT_LIST_HEAD(&rdev->beacon_registrations);
 	spin_lock_init(&rdev->beacon_registrations_lock);
 	spin_lock_init(&rdev->bss_lock);
 	INIT_LIST_HEAD(&rdev->bss_list);
 	INIT_LIST_HEAD(&rdev->sched_scan_req_list);
-	wiphy_work_init(&rdev->scan_done_wk, __cfg80211_scan_done);
+	INIT_WORK(&rdev->scan_done_wk, __cfg80211_scan_done);
 	INIT_DELAYED_WORK(&rdev->dfs_update_channels_wk,
 			  cfg80211_dfs_channels_update_work);
 #ifdef CONFIG_CFG80211_WEXT
@@ -546,9 +502,6 @@ use_default_name:
 	INIT_WORK(&rdev->mgmt_registrations_update_wk,
 		  cfg80211_mgmt_registrations_update_wk);
 	spin_lock_init(&rdev->mgmt_registrations_lock);
-	INIT_WORK(&rdev->wiphy_work, cfg80211_wiphy_work);
-	INIT_LIST_HEAD(&rdev->wiphy_work_list);
-	spin_lock_init(&rdev->wiphy_work_lock);
 
 #ifdef CONFIG_CFG80211_DEFAULT_PS
 	rdev->wiphy.flags |= WIPHY_FLAG_PS_ON_BY_DEFAULT;
@@ -557,11 +510,11 @@ use_default_name:
 	wiphy_net_set(&rdev->wiphy, &init_net);
 
 	rdev->rfkill_ops.set_block = cfg80211_rfkill_set_block;
-	rdev->wiphy.rfkill = rfkill_alloc(dev_name(&rdev->wiphy.dev),
-					  &rdev->wiphy.dev, RFKILL_TYPE_WLAN,
-					  &rdev->rfkill_ops, rdev);
+	rdev->rfkill = rfkill_alloc(dev_name(&rdev->wiphy.dev),
+				   &rdev->wiphy.dev, RFKILL_TYPE_WLAN,
+				   &rdev->rfkill_ops, rdev);
 
-	if (!rdev->wiphy.rfkill) {
+	if (!rdev->rfkill) {
 		wiphy_free(&rdev->wiphy);
 		return NULL;
 	}
@@ -612,6 +565,14 @@ static int wiphy_verify_combinations(struct wiphy *wiphy)
 
 		/* Need at least one channel */
 		if (WARN_ON(!c->num_different_channels))
+			return -EINVAL;
+
+		/*
+		 * Put a sane limit on maximum number of different
+		 * channels to simplify channel accounting code.
+		 */
+		if (WARN_ON(c->num_different_channels >
+				CFG80211_MAX_NUM_DIFFERENT_CHANNELS))
 			return -EINVAL;
 
 		/* DFS only works on one channel. */
@@ -671,8 +632,10 @@ static int wiphy_verify_combinations(struct wiphy *wiphy)
 				return -EINVAL;
 		}
 
+#ifndef CONFIG_WIRELESS_WDS
 		if (WARN_ON(all_iftypes & BIT(NL80211_IFTYPE_WDS)))
 			return -EINVAL;
+#endif
 
 		/* You can't even choose that many! */
 		if (WARN_ON(cnt < c->max_interfaces))
@@ -713,8 +676,10 @@ int wiphy_register(struct wiphy *wiphy)
 		     !(wiphy->nan_supported_bands & BIT(NL80211_BAND_2GHZ)))))
 		return -EINVAL;
 
+#ifndef CONFIG_WIRELESS_WDS
 	if (WARN_ON(wiphy->interface_modes & BIT(NL80211_IFTYPE_WDS)))
 		return -EINVAL;
+#endif
 
 	if (WARN_ON(wiphy->pmsr_capa && !wiphy->pmsr_capa->ftm.supported))
 		return -EINVAL;
@@ -1010,10 +975,10 @@ int wiphy_register(struct wiphy *wiphy)
 	rdev->wiphy.registered = true;
 	rtnl_unlock();
 
-	res = rfkill_register(rdev->wiphy.rfkill);
+	res = rfkill_register(rdev->rfkill);
 	if (res) {
-		rfkill_destroy(rdev->wiphy.rfkill);
-		rdev->wiphy.rfkill = NULL;
+		rfkill_destroy(rdev->rfkill);
+		rdev->rfkill = NULL;
 		wiphy_unregister(&rdev->wiphy);
 		return res;
 	}
@@ -1029,34 +994,17 @@ void wiphy_rfkill_start_polling(struct wiphy *wiphy)
 	if (!rdev->ops->rfkill_poll)
 		return;
 	rdev->rfkill_ops.poll = cfg80211_rfkill_poll;
-	rfkill_resume_polling(wiphy->rfkill);
+	rfkill_resume_polling(rdev->rfkill);
 }
 EXPORT_SYMBOL(wiphy_rfkill_start_polling);
 
-void cfg80211_process_wiphy_works(struct cfg80211_registered_device *rdev)
+void wiphy_rfkill_stop_polling(struct wiphy *wiphy)
 {
-	unsigned int runaway_limit = 100;
-	unsigned long flags;
+	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
 
-	lockdep_assert_held(&rdev->wiphy.mtx);
-
-	spin_lock_irqsave(&rdev->wiphy_work_lock, flags);
-	while (!list_empty(&rdev->wiphy_work_list)) {
-		struct wiphy_work *wk;
-
-		wk = list_first_entry(&rdev->wiphy_work_list,
-				      struct wiphy_work, entry);
-		list_del_init(&wk->entry);
-		spin_unlock_irqrestore(&rdev->wiphy_work_lock, flags);
-
-		wk->func(&rdev->wiphy, wk);
-
-		spin_lock_irqsave(&rdev->wiphy_work_lock, flags);
-		if (WARN_ON(--runaway_limit == 0))
-			INIT_LIST_HEAD(&rdev->wiphy_work_list);
-	}
-	spin_unlock_irqrestore(&rdev->wiphy_work_lock, flags);
+	rfkill_pause_polling(rdev->rfkill);
 }
+EXPORT_SYMBOL(wiphy_rfkill_stop_polling);
 
 void wiphy_unregister(struct wiphy *wiphy)
 {
@@ -1064,16 +1012,15 @@ void wiphy_unregister(struct wiphy *wiphy)
 
 	wait_event(rdev->dev_wait, ({
 		int __count;
-		wiphy_lock(&rdev->wiphy);
+		rtnl_lock();
 		__count = rdev->opencount;
-		wiphy_unlock(&rdev->wiphy);
+		rtnl_unlock();
 		__count == 0; }));
 
-	if (rdev->wiphy.rfkill)
-		rfkill_unregister(rdev->wiphy.rfkill);
+	if (rdev->rfkill)
+		rfkill_unregister(rdev->rfkill);
 
 	rtnl_lock();
-	wiphy_lock(&rdev->wiphy);
 	nl80211_notify_wiphy(rdev, NL80211_CMD_DEL_WIPHY);
 	rdev->wiphy.registered = false;
 
@@ -1096,14 +1043,9 @@ void wiphy_unregister(struct wiphy *wiphy)
 	cfg80211_rdev_list_generation++;
 	device_del(&rdev->wiphy.dev);
 
-	/* surely nothing is reachable now, clean up work */
-	cfg80211_process_wiphy_works(rdev);
-	wiphy_unlock(&rdev->wiphy);
 	rtnl_unlock();
 
-	/* this has nothing to do now but make sure it's gone */
-	cancel_work_sync(&rdev->wiphy_work);
-
+	flush_work(&rdev->scan_done_wk);
 	cancel_work_sync(&rdev->rfkill_block);
 	cancel_work_sync(&rdev->conn_work);
 	flush_work(&rdev->event_work);
@@ -1127,31 +1069,13 @@ void cfg80211_dev_free(struct cfg80211_registered_device *rdev)
 {
 	struct cfg80211_internal_bss *scan, *tmp;
 	struct cfg80211_beacon_registration *reg, *treg;
-	unsigned long flags;
-
-	spin_lock_irqsave(&rdev->wiphy_work_lock, flags);
-	WARN_ON(!list_empty(&rdev->wiphy_work_list));
-	spin_unlock_irqrestore(&rdev->wiphy_work_lock, flags);
-	cancel_work_sync(&rdev->wiphy_work);
-
-	rfkill_destroy(rdev->wiphy.rfkill);
+	rfkill_destroy(rdev->rfkill);
 	list_for_each_entry_safe(reg, treg, &rdev->beacon_registrations, list) {
 		list_del(&reg->list);
 		kfree(reg);
 	}
 	list_for_each_entry_safe(scan, tmp, &rdev->bss_list, list)
 		cfg80211_put_bss(&rdev->wiphy, &scan->pub);
-	mutex_destroy(&rdev->wiphy.mtx);
-
-	/*
-	 * The 'regd' can only be non-NULL if we never finished
-	 * initializing the wiphy and thus never went through the
-	 * unregister path - e.g. in failure scenarios. Thus, it
-	 * cannot have been visible to anyone if non-NULL, so we
-	 * can just free it here.
-	 */
-	kfree(rcu_dereference_raw(rdev->wiphy.regd));
-
 	kfree(rdev);
 }
 
@@ -1161,15 +1085,14 @@ void wiphy_free(struct wiphy *wiphy)
 }
 EXPORT_SYMBOL(wiphy_free);
 
-void wiphy_rfkill_set_hw_state_reason(struct wiphy *wiphy, bool blocked,
-				      enum rfkill_hard_block_reasons reason)
+void wiphy_rfkill_set_hw_state(struct wiphy *wiphy, bool blocked)
 {
 	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
 
-	if (rfkill_set_hw_state_reason(wiphy->rfkill, blocked, reason))
+	if (rfkill_set_hw_state(rdev->rfkill, blocked))
 		schedule_work(&rdev->rfkill_block);
 }
-EXPORT_SYMBOL(wiphy_rfkill_set_hw_state_reason);
+EXPORT_SYMBOL(wiphy_rfkill_set_hw_state);
 
 void cfg80211_cqm_config_free(struct wireless_dev *wdev)
 {
@@ -1177,28 +1100,19 @@ void cfg80211_cqm_config_free(struct wireless_dev *wdev)
 	wdev->cqm_config = NULL;
 }
 
-static void _cfg80211_unregister_wdev(struct wireless_dev *wdev,
-				      bool unregister_netdev)
+static void __cfg80211_unregister_wdev(struct wireless_dev *wdev, bool sync)
 {
 	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wdev->wiphy);
 
 	ASSERT_RTNL();
-	lockdep_assert_held(&rdev->wiphy.mtx);
 
 	flush_work(&wdev->pmsr_free_wk);
 
 	nl80211_notify_iface(rdev, wdev, NL80211_CMD_DEL_INTERFACE);
 
-	wdev->registered = false;
-
-	if (wdev->netdev) {
-		sysfs_remove_link(&wdev->netdev->dev.kobj, "phy80211");
-		if (unregister_netdev)
-			unregister_netdevice(wdev->netdev);
-	}
-
 	list_del_rcu(&wdev->list);
-	synchronize_net();
+	if (sync)
+		synchronize_rcu();
 	rdev->devlist_generation++;
 
 	cfg80211_mlme_purge_registrations(wdev);
@@ -1223,23 +1137,14 @@ static void _cfg80211_unregister_wdev(struct wireless_dev *wdev,
 		flush_work(&wdev->disconnect_wk);
 
 	cfg80211_cqm_config_free(wdev);
-
-	/*
-	 * Ensure that all events have been processed and
-	 * freed.
-	 */
-	cfg80211_process_wdev_events(wdev);
-
-	if (WARN_ON(wdev->current_bss)) {
-		cfg80211_unhold_bss(wdev->current_bss);
-		cfg80211_put_bss(wdev->wiphy, &wdev->current_bss->pub);
-		wdev->current_bss = NULL;
-	}
 }
 
 void cfg80211_unregister_wdev(struct wireless_dev *wdev)
 {
-	_cfg80211_unregister_wdev(wdev, true);
+	if (WARN_ON(wdev->netdev))
+		return;
+
+	__cfg80211_unregister_wdev(wdev, true);
 }
 EXPORT_SYMBOL(cfg80211_unregister_wdev);
 
@@ -1250,7 +1155,7 @@ static const struct device_type wiphy_type = {
 void cfg80211_update_iface_num(struct cfg80211_registered_device *rdev,
 			       enum nl80211_iftype iftype, int num)
 {
-	lockdep_assert_held(&rdev->wiphy.mtx);
+	ASSERT_RTNL();
 
 	rdev->num_running_ifaces += num;
 	if (iftype == NL80211_IFTYPE_MONITOR)
@@ -1263,7 +1168,7 @@ void __cfg80211_leave(struct cfg80211_registered_device *rdev,
 	struct net_device *dev = wdev->netdev;
 	struct cfg80211_sched_scan_request *pos, *tmp;
 
-	lockdep_assert_held(&rdev->wiphy.mtx);
+	ASSERT_RTNL();
 	ASSERT_WDEV_LOCK(wdev);
 
 	cfg80211_pmsr_wdev_down(wdev);
@@ -1294,10 +1199,13 @@ void __cfg80211_leave(struct cfg80211_registered_device *rdev,
 		break;
 	case NL80211_IFTYPE_AP:
 	case NL80211_IFTYPE_P2P_GO:
-		__cfg80211_stop_ap(rdev, dev, true, NULL);
+		__cfg80211_stop_ap(rdev, dev, true);
 		break;
 	case NL80211_IFTYPE_OCB:
 		__cfg80211_leave_ocb(rdev, dev);
+		break;
+	case NL80211_IFTYPE_WDS:
+		/* must be handled by mac80211/driver, has no APIs */
 		break;
 	case NL80211_IFTYPE_P2P_DEVICE:
 	case NL80211_IFTYPE_NAN:
@@ -1308,7 +1216,6 @@ void __cfg80211_leave(struct cfg80211_registered_device *rdev,
 		/* nothing to do */
 		break;
 	case NL80211_IFTYPE_UNSPECIFIED:
-	case NL80211_IFTYPE_WDS:
 	case NUM_NL80211_IFTYPES:
 		/* invalid */
 		break;
@@ -1379,9 +1286,6 @@ void cfg80211_init_wdev(struct wireless_dev *wdev)
 void cfg80211_register_wdev(struct cfg80211_registered_device *rdev,
 			    struct wireless_dev *wdev)
 {
-	ASSERT_RTNL();
-	lockdep_assert_held(&rdev->wiphy.mtx);
-
 	/*
 	 * We get here also when the interface changes network namespaces,
 	 * as it's registered into the new one, but we don't want it to
@@ -1393,47 +1297,9 @@ void cfg80211_register_wdev(struct cfg80211_registered_device *rdev,
 		wdev->identifier = ++rdev->wdev_id;
 	list_add_rcu(&wdev->list, &rdev->wiphy.wdev_list);
 	rdev->devlist_generation++;
-	wdev->registered = true;
-
-	if (wdev->netdev &&
-	    sysfs_create_link(&wdev->netdev->dev.kobj, &rdev->wiphy.dev.kobj,
-			      "phy80211"))
-		pr_err("failed to add phy80211 symlink to netdev!\n");
 
 	nl80211_notify_iface(rdev, wdev, NL80211_CMD_NEW_INTERFACE);
 }
-
-int cfg80211_register_netdevice(struct net_device *dev)
-{
-	struct wireless_dev *wdev = dev->ieee80211_ptr;
-	struct cfg80211_registered_device *rdev;
-	int ret;
-
-	ASSERT_RTNL();
-
-	if (WARN_ON(!wdev))
-		return -EINVAL;
-
-	rdev = wiphy_to_rdev(wdev->wiphy);
-
-	lockdep_assert_held(&rdev->wiphy.mtx);
-
-	/* we'll take care of this */
-	wdev->registered = true;
-	wdev->registering = true;
-	ret = register_netdevice(dev);
-	if (ret)
-		goto out;
-
-	cfg80211_register_wdev(rdev, wdev);
-	ret = 0;
-out:
-	wdev->registering = false;
-	if (ret)
-		wdev->registered = false;
-	return ret;
-}
-EXPORT_SYMBOL(cfg80211_register_netdevice);
 
 static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 					 unsigned long state, void *ptr)
@@ -1460,30 +1326,22 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 		cfg80211_init_wdev(wdev);
 		break;
 	case NETDEV_REGISTER:
-		if (!wdev->registered) {
-			wiphy_lock(&rdev->wiphy);
-			cfg80211_register_wdev(rdev, wdev);
-			wiphy_unlock(&rdev->wiphy);
-		}
-		break;
-	case NETDEV_UNREGISTER:
 		/*
-		 * It is possible to get NETDEV_UNREGISTER multiple times,
-		 * so check wdev->registered.
+		 * NB: cannot take rdev->mtx here because this may be
+		 * called within code protected by it when interfaces
+		 * are added with nl80211.
 		 */
-		if (wdev->registered && !wdev->registering) {
-			wiphy_lock(&rdev->wiphy);
-			_cfg80211_unregister_wdev(wdev, false);
-			wiphy_unlock(&rdev->wiphy);
+		if (sysfs_create_link(&dev->dev.kobj, &rdev->wiphy.dev.kobj,
+				      "phy80211")) {
+			pr_err("failed to add phy80211 symlink to netdev!\n");
 		}
+
+		cfg80211_register_wdev(rdev, wdev);
 		break;
 	case NETDEV_GOING_DOWN:
-		wiphy_lock(&rdev->wiphy);
 		cfg80211_leave(rdev, wdev);
-		wiphy_unlock(&rdev->wiphy);
 		break;
 	case NETDEV_DOWN:
-		wiphy_lock(&rdev->wiphy);
 		cfg80211_update_iface_num(rdev, wdev->iftype, -1);
 		if (rdev->scan_req && rdev->scan_req->wdev == wdev) {
 			if (WARN_ON(!rdev->scan_req->notified &&
@@ -1500,11 +1358,9 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 		}
 
 		rdev->opencount--;
-		wiphy_unlock(&rdev->wiphy);
 		wake_up(&rdev->dev_wait);
 		break;
 	case NETDEV_UP:
-		wiphy_lock(&rdev->wiphy);
 		cfg80211_update_iface_num(rdev, wdev->iftype, 1);
 		wdev_lock(wdev);
 		switch (wdev->iftype) {
@@ -1551,14 +1407,45 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 			/* assume this means it's off */
 			wdev->ps = false;
 		}
-		wiphy_unlock(&rdev->wiphy);
+		break;
+	case NETDEV_UNREGISTER:
+		/*
+		 * It is possible to get NETDEV_UNREGISTER
+		 * multiple times. To detect that, check
+		 * that the interface is still on the list
+		 * of registered interfaces, and only then
+		 * remove and clean it up.
+		 */
+		if (!list_empty(&wdev->list)) {
+			__cfg80211_unregister_wdev(wdev, false);
+			sysfs_remove_link(&dev->dev.kobj, "phy80211");
+		}
+		/*
+		 * synchronise (so that we won't find this netdev
+		 * from other code any more) and then clear the list
+		 * head so that the above code can safely check for
+		 * !list_empty() to avoid double-cleanup.
+		 */
+		synchronize_rcu();
+		INIT_LIST_HEAD(&wdev->list);
+		/*
+		 * Ensure that all events have been processed and
+		 * freed.
+		 */
+		cfg80211_process_wdev_events(wdev);
+
+		if (WARN_ON(wdev->current_bss)) {
+			cfg80211_unhold_bss(wdev->current_bss);
+			cfg80211_put_bss(wdev->wiphy, &wdev->current_bss->pub);
+			wdev->current_bss = NULL;
+		}
 		break;
 	case NETDEV_PRE_UP:
 		if (!cfg80211_iftype_allowed(wdev->wiphy, wdev->iftype,
 					     wdev->use_4addr, 0))
 			return notifier_from_errno(-EOPNOTSUPP);
 
-		if (rfkill_blocked(rdev->wiphy.rfkill))
+		if (rfkill_blocked(rdev->rfkill))
 			return notifier_from_errno(-ERFKILL);
 		break;
 	default:
@@ -1589,67 +1476,6 @@ static void __net_exit cfg80211_pernet_exit(struct net *net)
 static struct pernet_operations cfg80211_pernet_ops = {
 	.exit = cfg80211_pernet_exit,
 };
-
-void wiphy_work_queue(struct wiphy *wiphy, struct wiphy_work *work)
-{
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-	unsigned long flags;
-
-	spin_lock_irqsave(&rdev->wiphy_work_lock, flags);
-	if (list_empty(&work->entry))
-		list_add_tail(&work->entry, &rdev->wiphy_work_list);
-	spin_unlock_irqrestore(&rdev->wiphy_work_lock, flags);
-
-	queue_work(system_unbound_wq, &rdev->wiphy_work);
-}
-EXPORT_SYMBOL_GPL(wiphy_work_queue);
-
-void wiphy_work_cancel(struct wiphy *wiphy, struct wiphy_work *work)
-{
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-	unsigned long flags;
-
-	lockdep_assert_held(&wiphy->mtx);
-
-	spin_lock_irqsave(&rdev->wiphy_work_lock, flags);
-	if (!list_empty(&work->entry))
-		list_del_init(&work->entry);
-	spin_unlock_irqrestore(&rdev->wiphy_work_lock, flags);
-}
-EXPORT_SYMBOL_GPL(wiphy_work_cancel);
-
-void wiphy_delayed_work_timer(struct timer_list *t)
-{
-	struct wiphy_delayed_work *dwork = from_timer(dwork, t, timer);
-
-	wiphy_work_queue(dwork->wiphy, &dwork->work);
-}
-EXPORT_SYMBOL(wiphy_delayed_work_timer);
-
-void wiphy_delayed_work_queue(struct wiphy *wiphy,
-			      struct wiphy_delayed_work *dwork,
-			      unsigned long delay)
-{
-	if (!delay) {
-		del_timer(&dwork->timer);
-		wiphy_work_queue(wiphy, &dwork->work);
-		return;
-	}
-
-	dwork->wiphy = wiphy;
-	mod_timer(&dwork->timer, jiffies + delay);
-}
-EXPORT_SYMBOL_GPL(wiphy_delayed_work_queue);
-
-void wiphy_delayed_work_cancel(struct wiphy *wiphy,
-			       struct wiphy_delayed_work *dwork)
-{
-	lockdep_assert_held(&wiphy->mtx);
-
-	del_timer_sync(&dwork->timer);
-	wiphy_work_cancel(wiphy, &dwork->work);
-}
-EXPORT_SYMBOL_GPL(wiphy_delayed_work_cancel);
 
 static int __init cfg80211_init(void)
 {

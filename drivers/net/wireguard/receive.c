@@ -16,8 +16,6 @@
 #include <linux/udp.h>
 #include <net/ip_tunnels.h>
 
-#include <avm/pa/avm_pa.h>
-
 /* Must be called with bh disabled. */
 static void update_rx_stats(struct wg_peer *peer, size_t len)
 {
@@ -228,7 +226,6 @@ void wg_packet_handshake_receive_worker(struct work_struct *work)
 
 static void keep_key_fresh(struct wg_peer *peer)
 {
-	u16 exp_secs = peer->reject_after_time_interval;
 	struct noise_keypair *keypair;
 	bool send;
 
@@ -237,10 +234,10 @@ static void keep_key_fresh(struct wg_peer *peer)
 
 	rcu_read_lock_bh();
 	keypair = rcu_dereference_bh(peer->keypairs.current_keypair);
-	exp_secs = exp_secs - KEEPALIVE_TIMEOUT - REKEY_TIMEOUT;
 	send = keypair && READ_ONCE(keypair->sending.is_valid) &&
 	       keypair->i_am_the_initiator &&
-	       wg_birthdate_has_expired(keypair->sending.birthdate, exp_secs);
+	       wg_birthdate_has_expired(keypair->sending.birthdate,
+			REJECT_AFTER_TIME - KEEPALIVE_TIMEOUT - REKEY_TIMEOUT);
 	rcu_read_unlock_bh();
 
 	if (unlikely(send)) {
@@ -253,22 +250,14 @@ static bool decrypt_packet(struct sk_buff *skb, struct noise_keypair *keypair)
 {
 	struct scatterlist sg[MAX_SKB_FRAGS + 8];
 	struct sk_buff *trailer;
-	u64 reject_after_time;
-	struct wg_peer *peer;
 	unsigned int offset;
 	int num_frags;
 
 	if (unlikely(!keypair))
 		return false;
 
-	peer = keypair->entry.peer;
-	if (peer && peer->reject_after_time_interval)
-		reject_after_time = peer->reject_after_time_interval;
-	else
-		reject_after_time = REJECT_AFTER_TIME;
-
 	if (unlikely(!READ_ONCE(keypair->receiving.is_valid) ||
-		  wg_birthdate_has_expired(keypair->receiving.birthdate, reject_after_time) ||
+		  wg_birthdate_has_expired(keypair->receiving.birthdate, REJECT_AFTER_TIME) ||
 		  READ_ONCE(keypair->receiving_counter.counter) >= REJECT_AFTER_MESSAGES)) {
 		WRITE_ONCE(keypair->receiving.is_valid, false);
 		return false;
@@ -381,13 +370,6 @@ static void wg_packet_consume_data_done(struct wg_peer *peer,
 	}
 
 	wg_timers_data_received(peer);
-
-	len = skb->len;
-	if (avm_pa_dev_pid_receive(&peer->device->pa_pid, skb) == AVM_PA_RX_ACCELERATED) {
-		update_rx_stats(peer, message_data_len(len));
-		wg_peer_put(routed_peer);
-		return;
-	}
 
 	if (unlikely(skb_network_header(skb) < skb->head))
 		goto dishonest_packet_size;
