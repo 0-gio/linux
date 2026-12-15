@@ -178,18 +178,14 @@ static inline void avm_logger_close(void *handle)
 
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_PROC_FS) ---*/
 
-struct avm_oom_info_data {
-	__printf(2, 3) int (*printf)(struct avm_oom_info_data *data,
-				     const char *fmt, ...);
-};
-
 /*
  * Allows to intject information into the avm_oom_show_memstat stream.
  *
  * This is called in an atomic context and possible during panic, so ensure
  * robust handling.
  *
- * Use data->printf to print the information.
+ * The provided data is a seq_file to output the data. Use sseq_* functions
+ * to ensure flushing the output.
  */
 int avm_oom_info_chain_register(struct notifier_block *nb);
 int avm_oom_info_chain_unregister(struct notifier_block *nb);

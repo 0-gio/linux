@@ -12,7 +12,6 @@
 #include <linux/cpumask.h>
 #include <linux/init.h>
 #include <linux/llist.h>
-#include <linux/preempt.h>
 
 typedef void (*smp_call_func_t)(void *info);
 struct call_single_data {
@@ -53,6 +52,7 @@ int smp_call_function_single_async(int cpu, struct call_single_data *csd);
 
 #ifdef CONFIG_SMP
 
+#include <linux/preempt.h>
 #include <linux/kernel.h>
 #include <linux/compiler.h>
 #include <linux/thread_info.h>
@@ -128,21 +128,21 @@ static inline void smp_send_stop(void) { }
  *	These macros fold the SMP functionality into a single CPU system
  */
 #define raw_smp_processor_id()			0
-static inline int up_smp_call_function(smp_call_func_t func, void *info)
+static inline int up_smp_call_function(smp_call_func_t func __maybe_unused, void *info __maybe_unused)
 {
 	return 0;
 }
 #define smp_call_function(func, info, wait) \
 			(up_smp_call_function(func, info))
 
-static inline void smp_send_reschedule(int cpu) { }
+static inline void smp_send_reschedule(int cpu __maybe_unused) { }
 #define smp_prepare_boot_cpu()			do {} while (0)
 #define smp_call_function_many(mask, func, info, wait) \
 			(up_smp_call_function(func, info))
 static inline void call_function_init(void) { }
 
 static inline int
-smp_call_function_any(const struct cpumask *mask, smp_call_func_t func,
+smp_call_function_any(const struct cpumask *mask __maybe_unused, smp_call_func_t func,
 		      void *info, int wait)
 {
 	return smp_call_function_single(0, func, info, wait);
@@ -195,5 +195,13 @@ extern void arch_enable_nonboot_cpus_begin(void);
 extern void arch_enable_nonboot_cpus_end(void);
 
 void smp_setup_processor_id(void);
+
+int smp_call_on_cpu(unsigned int cpu, int (*func)(void *), void *par,
+		    bool phys);
+
+/* SMP core functions */
+int smpcfd_prepare_cpu(unsigned int cpu);
+int smpcfd_dead_cpu(unsigned int cpu);
+int smpcfd_dying_cpu(unsigned int cpu);
 
 #endif /* __LINUX_SMP_H */
