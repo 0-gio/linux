@@ -1,3 +1,4 @@
+
 #
 # Network device configuration
 #
@@ -24,6 +25,15 @@ menuconfig NETDEVICES
 # All the following symbols are dependent on NETDEVICES - do not repeat
 # that for each of the symbols.
 if NETDEVICES
+
+config COMPAT_NET_DEV_OPS
+       default y
+       bool "Enable older network device API compatibility"
+       ---help---
+          This option enables kernel compatibility with older network devices
+          that do not use net_device_ops interface.
+
+	  If unsure, say Y.
 
 config IFB
 	tristate "Intermediate Functional Block support"
@@ -108,129 +118,6 @@ config EQUALIZER
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called eql.  If unsure, say N.
-
-config IMQ
-	tristate "IMQ (intermediate queueing device) support"
-	depends on NETDEVICES && NETFILTER
-	---help---
-	  The IMQ device(s) is used as placeholder for QoS queueing
-	  disciplines. Every packet entering/leaving the IP stack can be
-	  directed through the IMQ device where it's enqueued/dequeued to the
-	  attached qdisc. This allows you to treat network devices as classes
-	  and distribute bandwidth among them. Iptables is used to specify
-	  through which IMQ device, if any, packets travel.
-
-	  More information at: http://www.linuximq.net/
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called imq.  If unsure, say N.
-
-choice
-	prompt "IMQ behavior (PRE/POSTROUTING)"
-	depends on IMQ
-	default IMQ_BEHAVIOR_AB
-	help
-
-		This settings defines how IMQ behaves in respect to its
-		hooking in PREROUTING and POSTROUTING.
-
-		IMQ can work in any of the following ways:
-
-		    PREROUTING   |      POSTROUTING
-		-----------------|-------------------
-		#1  After NAT    |      After NAT
-		#2  After NAT    |      Before NAT
-		#3  Before NAT   |      After NAT
-		#4  Before NAT   |      Before NAT
-
-		The default behavior is to hook before NAT on PREROUTING
-		and after NAT on POSTROUTING (#3).
-
-		This settings are specially usefull when trying to use IMQ
-		to shape NATed clients.
-
-		More information can be found at: www.linuximq.net
-
-		If not sure leave the default settings alone.
-
-config IMQ_BEHAVIOR_AA
-	bool "IMQ AA"
-	help
-		This settings defines how IMQ behaves in respect to its
-		hooking in PREROUTING and POSTROUTING.
-
-		Choosing this option will make IMQ hook like this:
-
-		PREROUTING:   After NAT
-		POSTROUTING:  After NAT
-
-		More information can be found at: www.linuximq.net
-
-		If not sure leave the default settings alone.
-
-config IMQ_BEHAVIOR_AB
-	bool "IMQ AB"
-	help
-		This settings defines how IMQ behaves in respect to its
-		hooking in PREROUTING and POSTROUTING.
-
-		Choosing this option will make IMQ hook like this:
-
-		PREROUTING:   After NAT
-		POSTROUTING:  Before NAT
-
-		More information can be found at: www.linuximq.net
-
-		If not sure leave the default settings alone.
-
-config IMQ_BEHAVIOR_BA
-	bool "IMQ BA"
-	help
-		This settings defines how IMQ behaves in respect to its
-		hooking in PREROUTING and POSTROUTING.
-
-		Choosing this option will make IMQ hook like this:
-
-		PREROUTING:   Before NAT
-		POSTROUTING:  After NAT
-
-		More information can be found at: www.linuximq.net
-
-		If not sure leave the default settings alone.
-
-config IMQ_BEHAVIOR_BB
-	bool "IMQ BB"
-	help
-		This settings defines how IMQ behaves in respect to its
-		hooking in PREROUTING and POSTROUTING.
-
-		Choosing this option will make IMQ hook like this:
-
-		PREROUTING:   Before NAT
-		POSTROUTING:  Before NAT
-
-		More information can be found at: www.linuximq.net
-
-		If not sure leave the default settings alone.
-
-endchoice
-
-config IMQ_NUM_DEVS
-
-	int "Number of IMQ devices"
-	range 2 16
-	depends on IMQ
-	default "16"
-	help
-
-		This settings defines how many IMQ devices will be
-		created.
-
-		The default value is 16.
-
-		More information can be found at: www.linuximq.net
-
-		If not sure leave the default settings alone.
 
 config TUN
 	tristate "Universal TUN/TAP device driver support"
@@ -332,7 +219,7 @@ config MII
 
 config MACB
 	tristate "Atmel MACB support"
-	depends on AVR32 || ARCH_AT91SAM9260 || ARCH_AT91SAM9263 || ARCH_AT91SAM9G20 || ARCH_AT91SAM9G45 || ARCH_AT91CAP9
+	depends on AVR32 || ARCH_AT91SAM9260 || ARCH_AT91SAM9263 || ARCH_AT91SAM9G20 || ARCH_AT91CAP9
 	select PHYLIB
 	help
 	  The Atmel MACB ethernet interface is found on many AT32 and AT91
@@ -342,45 +229,6 @@ config MACB
 	  will be called macb.
 
 source "drivers/net/arm/Kconfig"
-
-config AVM_CPMAC
-	tristate "AVM CPMAC support"
-	depends on NET_ETHERNET
-	help
-	  This driver is developed for the FRITZ!Box network hardware.
-	  To compile this driver as a module, choose M here.
-	  The module will be called avm_cpmac.
-
-config AVM_CPMAC_NUM_RX_BUFFERS
-    int "Number of Rx-Buffers"
-    depends on AVM_CPMAC
-    default 256
-
-config AVM_CPMAC_SWITCH
-    bool "Support for switches (currently ADM6996 family)"
-    depends on AVM_CPMAC
-    default y
-    help
-      Code for the ADMtek switch family ADM6996 (L, LC, FC)
-
-config AVM_SCATTER_GATHER
-    bool "Scatter Gather DMA-TX Support for AVMNET"
-    depends on AVM_CPMAC && LANTIQ
-    default n
-
-config AVMNET_DEBUG
-    bool "AVMNET IFX Debug"
-    depends on AVM_CPMAC && LANTIQ
-    default n
-    help
-      Enable Debug-Proc-Interface /proc/eth/dbg for Lantiq CPUs"
-      
-config AVMNET_DEBUG_HAL
-    bool "AVMNET HAL Debug"
-    depends on AVM_CPMAC && LANTIQ
-    default n
-    help
-      Enable HAL Debug for Lantiq Datapath Drivers"
 
 config AX88796
 	tristate "ASIX AX88796 NE2000 clone support"
@@ -678,16 +526,15 @@ config STNIC
 config SH_ETH
 	tristate "Renesas SuperH Ethernet support"
 	depends on SUPERH && \
-		(CPU_SUBTYPE_SH7710 || CPU_SUBTYPE_SH7712 || \
-		 CPU_SUBTYPE_SH7763 || CPU_SUBTYPE_SH7619 || \
-		 CPU_SUBTYPE_SH7724)
+		(CPU_SUBTYPE_SH7710 || CPU_SUBTYPE_SH7712 || CPU_SUBTYPE_SH7763 || \
+		 CPU_SUBTYPE_SH7619)
 	select CRC32
 	select MII
 	select MDIO_BITBANG
 	select PHYLIB
 	help
 	  Renesas SuperH Ethernet device driver.
-	  This driver support SH7710, SH7712, SH7763, SH7619, and SH7724.
+	  This driver support SH7710, SH7712, SH7763 and SH7619.
 
 config SUNLANCE
 	tristate "Sun LANCE support"
@@ -1080,16 +927,6 @@ config NET_NETX
 	  To compile this driver as a module, choose M here. The module
 	  will be called netx-eth.
 
-config TI_DAVINCI_EMAC
-	tristate "TI DaVinci EMAC Support"
-	depends on ARM && ARCH_DAVINCI
-	select PHYLIB
-	help
-	  This driver supports TI's DaVinci Ethernet .
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called davinci_emac_driver.  This is recommended.
-
 config DM9000
 	tristate "DM9000 support"
 	depends on ARM || BLACKFIN || MIPS
@@ -1137,7 +974,7 @@ config ENC28J60_WRITEVERIFY
 
 config ETHOC
 	tristate "OpenCores 10/100 Mbps Ethernet MAC support"
-	depends on NET_ETHERNET && HAS_IOMEM && HAS_DMA
+	depends on NET_ETHERNET && HAS_IOMEM
 	select MII
 	select PHYLIB
 	select CRC32
@@ -1163,7 +1000,7 @@ config SMC911X
 
 config SMSC911X
 	tristate "SMSC LAN911x/LAN921x families embedded ethernet support"
-	depends on ARM || SUPERH || BLACKFIN
+	depends on ARM || SUPERH
 	select CRC32
 	select MII
 	select PHYLIB
@@ -1885,29 +1722,6 @@ config TLAN
 
 	  Please email feedback to <torben.mathiasen@compaq.com>.
 
-config KS8842
-	tristate "Micrel KSZ8842"
-	depends on HAS_IOMEM
-	help
-	  This platform driver is for Micrel KSZ8842 / KS8842
-	  2-port ethernet switch chip (managed, VLAN, QoS).
-
-config KS8851
-       tristate "Micrel KS8851 SPI"
-       depends on SPI
-       select MII
-	select CRC32
-       help
-         SPI driver for Micrel KS8851 SPI attached network chip.
-
-config KS8851_MLL
-	tristate "Micrel KS8851 MLL"
-	depends on HAS_IOMEM
-	select MII
-	help
-	  This platform driver is for Micrel KS8851 Address/data bus
-	  multiplexed network chip.
-
 config VIA_RHINE
 	tristate "VIA Rhine support"
 	depends on NET_PCI && PCI
@@ -1946,7 +1760,7 @@ config SC92031
 
 config CPMAC
 	tristate "TI AR7 CPMAC Ethernet support (EXPERIMENTAL)"
-	depends on NET_ETHERNET && EXPERIMENTAL && AR7
+	depends on NET_ETHERNET && EXPERIMENTAL && AR7 && BROKEN
 	select PHYLIB
 	help
 	  TI AR7 CPMAC Ethernet support
@@ -2044,8 +1858,8 @@ config 68360_ENET
 	  the Motorola 68360 processor.
 
 config FEC
-	bool "FEC ethernet controller (of ColdFire and some i.MX CPUs)"
-	depends on M523x || M527x || M5272 || M528x || M520x || M532x || MACH_MX27 || ARCH_MX35 || ARCH_MX25
+	bool "FEC ethernet controller (of ColdFire CPUs)"
+	depends on M523x || M527x || M5272 || M528x || M520x || M532x || MACH_MX27
 	help
 	  Say Y here if you want to use the built-in 10/100 Fast ethernet
 	  controller on some Motorola ColdFire and Freescale i.MX processors.
@@ -2066,7 +1880,7 @@ config FEC_MPC52xx
 	---help---
 	  This option enables support for the MPC5200's on-chip
 	  Fast Ethernet Controller
-	  If compiled as module, it will be called fec_mpc52xx.
+	  If compiled as module, it will be called 'fec_mpc52xx.ko'.
 
 config FEC_MPC52xx_MDIO
 	bool "MPC52xx FEC MDIO bus driver"
@@ -2078,7 +1892,7 @@ config FEC_MPC52xx_MDIO
 	  (Motorola? industry standard).
 	  If your board uses an external PHY connected to FEC, enable this.
 	  If not sure, enable.
-	  If compiled as module, it will be called fec_mpc52xx_phy.
+	  If compiled as module, it will be called 'fec_mpc52xx_phy.ko'.
 
 config NE_H8300
 	tristate "NE2000 compatible support for H8/300"
@@ -2097,21 +1911,6 @@ config ATL2
 
 	  To compile this driver as a module, choose M here.  The module
 	  will be called atl2.
-
-config XILINX_EMACLITE
-	tristate "Xilinx 10/100 Ethernet Lite support"
-	depends on PPC32 || MICROBLAZE
-	help
-	  This driver supports the 10/100 Ethernet Lite from Xilinx.
-
-config BCM63XX_ENET
-	tristate "Broadcom 63xx internal mac support"
-	depends on BCM63XX
-	select MII
-	select PHYLIB
-	help
-	  This driver supports the ethernet MACs in the Broadcom 63xx
-	  MIPS chipset family (BCM63XX).
 
 source "drivers/net/fs_enet/Kconfig"
 
@@ -2401,7 +2200,7 @@ config SKGE_DEBUG
        depends on SKGE && DEBUG_FS
        help
 	 This option adds the ability to dump driver state for debugging.
-	 The file /sys/kernel/debug/skge/ethX displays the state of the internal
+	 The file debugfs/skge/ethX displays the state of the internal
 	 transmit and receive rings.
 
 	 If unsure, say N.
@@ -2427,7 +2226,7 @@ config SKY2_DEBUG
        depends on SKY2 && DEBUG_FS
        help
 	 This option adds the ability to dump driver state for debugging.
-	 The file /sys/kernel/debug/sky2/ethX displays the state of the internal
+	 The file debugfs/sky2/ethX displays the state of the internal
 	 transmit and receive rings.
 
 	 If unsure, say N.
@@ -2464,18 +2263,6 @@ config BNX2
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called bnx2.  This is recommended.
-
-config CNIC
-	tristate "Broadcom CNIC support"
-	depends on PCI
-	select BNX2
-	select UIO
-	help
-	  This driver supports offload features of Broadcom NetXtremeII
-	  gigabit Ethernet cards.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called cnic.  This is recommended.
 
 config SPIDER_NET
 	tristate "Spider Gigabit Ethernet driver"
@@ -2564,7 +2351,7 @@ config UGETH_TX_ON_DEMAND
 
 config MV643XX_ETH
 	tristate "Marvell Discovery (643XX) and Orion ethernet support"
-	depends on MV64X60 || PPC32 || PLAT_ORION
+	depends on MV64360 || MV64X60 || (PPC_MULTIPLATFORM && PPC32) || PLAT_ORION
 	select INET_LRO
 	select PHYLIB
 	help
@@ -2574,14 +2361,6 @@ config MV643XX_ETH
 
 	  Some boards that use the Discovery chipset are the Momenco
 	  Ocelot C and Jaguar ATX and Pegasos II.
-
-config XILINX_LL_TEMAC
-	tristate "Xilinx LL TEMAC (LocalLink Tri-mode Ethernet MAC) driver"
-	select PHYLIB
-	depends on PPC_DCR_NATIVE
-	help
-	  This driver supports the Xilinx 10/100/1000 LocalLink TEMAC
-	  core used in Xilinx Spartan and Virtex FPGAs
 
 config QLA3XXX
 	tristate "QLogic QLA3XXX Network Driver Support"
@@ -2638,239 +2417,6 @@ config JME
 	  To compile this driver as a module, choose M here. The module
 	  will be called jme.
 
-config S6GMAC
-	tristate "S6105 GMAC ethernet support"
-	depends on XTENSA_VARIANT_S6000
-	select PHYLIB
-	help
-	  This driver supports the on chip ethernet device on the
-	  S6105 xtensa processor.
-
-	  To compile this driver as a module, choose M here. The module
-	  will be called s6gmac.
-
-source "drivers/net/stmmac/Kconfig"
-
-
-
-
-################################################################# 
-#
-# ATHEROS Netzwerk-Device support
-#
-#################################################################
-config AG7240
-	tristate "Atheros AR7240 GigE"
-	depends on MACH_AR7240 || MACH_HORNET || \
-		MACH_AR724x || MACH_AR933x || MACH_AR934x
-	help
-	  This enables the building of Atheros AR7240 gigE driver module.
-
-config AR7240_PLC_FILTER
-    bool "Support power line filter"
-    depends on AG7240
-
-config FLOWMAC
-    tristate "Atheros Flowcontrol For GigE and Wifi"
-    depends on MACH_AR7240 || MACH_HORNET
-    help
-        This enables the building of Flow control between AG7100 and Wifi.
-
-config AR7240_S26_VLAN_IGMP
-	bool "Support vlan and igmp functions in AR7240-S26 switch"
-	depends on AG7240
-
-config AR7240_S16_VLAN_IGMP
-	bool "Support vlan and igmp functions in AR7240-S16 switch"
-	depends on AG7240
-
-config ATHEROS_HEADER_EN
-	bool "Add two bytes atheros header before the ethernet packet."
-	depends on AG7240
-
-################################################################# 
-
-################################################################# 
-#
-# GMAC0 ist mit einem Phy verbunden ?
-#
-################################################################# 
-config AG7240_GE0_IS_CONNECTED
-	bool "port 0 is connected to a PHY"
-	depends on AG7240
-
-choice
-	prompt "port 0 interface"
-	depends on AG7240_GE0_IS_CONNECTED
-
-config AG7240_GE0_MII
-	bool "MII mode"
-
-config AG7240_GE0_GMII
-	bool "GMII mode"
-
-config AG7240_GE0_RGMII
-	bool "RGMII mode"
-
-endchoice
-
-config GE0_EXTERNAL_PHY
-	bool "GE0 is connected to different PHY"
-	depends on AG7240_GE0_IS_CONNECTED
-
-
-################################################################## 
-##
-## GMAC1 ist mit einem Phy verbunden ?
-##
-################################################################## 
-config AG7240_GE1_IS_CONNECTED
-	bool "port 1 is connected to a PHY"
-	depends on AG7240
-
-choice
-	prompt "port 1 interface"
-	depends on AG7240_GE1_IS_CONNECTED
-
-config AG7240_GE1_MII
-	bool "MII mode"
-
-config AG7240_GE1_GMII
-	bool "GMII mode"
-
-config AG7240_GE1_RGMII
-	bool "RGMII mode"
-endchoice
-
-config GE1_EXTERNAL_PHY
-	bool "GE1 is connected to different PHY"
-	depends on AG7240_GE1_IS_CONNECTED
-
-config ATHRF1_PHY
-	bool "Atheros F1 GigE Phy"
-
-config ATHRF2_PHY
-	bool "Atheros F2 Phy"
-
-config ATHRS16_PHY
-	bool "Atheros S16 external Phy"
-
-config ATHRS17_PHY
-	bool "Atheros S17 external Phy"
-
-config AR8021_PHY
-	bool "Atheros AR8021 Phy"
-
-config AR7240_S26_PHY
-	bool "Atheros 7240 S26 internal Phy"
-
-config ATHRS27_PHY
-	bool "Atheros S27 internal Phy"
-
-config LANTIQ_11G_PHY
-	bool "Lantiq 11G Phy"
-
-config WLAN_OFFLOAD_PHY
-    bool "WLAN Offload Phy"
-    depends on LANTIQ
-
-config ATH_PLC_PHY
-    bool "PLC Phy"
-    depends on MACH_ATHEROS
-
-######################################################################
-config ATHR_PHY_SWAP
-    bool "Atheros PHY Swap "
-    depends on MACH_AR934x
-
-######################################################################
-config AR7242_GPIO_RESET_PIN
-    int "ResetPin external Phy"
-    default 11
-    depends on AG7240_GE0_IS_CONNECTED && MACH_AR724x
-
-config AR7242_MDIOINT_PIN
-    int "MDIO-Int Pin external Phy"
-    default 7
-    depends on AG7240_GE0_IS_CONNECTED && MACH_AR724x
-
-######################################################################
-config AG7240_QOS
-	bool "Enable MAC 0 QOS "
-	depends on AG7240
-
-config ATHRS_HW_NAT
-	bool "Enable MAC 0 Egress and Ingress NAT engine "
-	depends on AG7240
-
-config ATHRS_HW_ACL
-	bool "Enable MAC 0 Egress and Ingress ACL engine "
-	depends on AG7240
-
-config AG7100_LEN_PER_TX_DS
-	int "Len per tx descriptor"
-	default "1536"
-	depends on (REALTEK_PHY || ADM6996FC_PHY || ICPLUS_PHY) && AG7100
-
-config AG7100_LEN_PER_TX_DS
-	int "Len per tx descriptor"
-	default "512"
-	depends on !(REALTEK_PHY || ADM6996FC_PHY || ICPLUS_PHY) && AG7100
-
-config AG7100_MAC_LOCATION
-	hex "Memory location of MAC addresses (in flash)"
-	default "0xbfff1000"
-	help
-	  This is the physical address in memory that contains
-	  the MAC addresses for the board Ethernet interfaces.  They
-	  are stored sequentially in 6 byte groups, for the total number
-	  of interfaces supported on the board.
-	depends on AG7100 && ATHR_MAC_LOCATION_FLASH
-
-config AG7240_LEN_PER_TX_DS
-	int "Len per tx descriptor"
-	default "1536"
-	depends on (REALTEK_PHY || ADM6996FC_PHY || ICPLUS_PHY) && AG7240
-
-config AG7240_LEN_PER_TX_DS
-	int "Len per tx descriptor"
-	default "512"
-	depends on !(REALTEK_PHY || ADM6996FC_PHY || ICPLUS_PHY) && AG7240
-
-config  AG7240_NUMBER_TX_PKTS
-        int "Number tx pkts for intf 0"
-        default "100"
-        depends on AG7240
-
-config  AG7240_NUMBER_RX_PKTS
-        int "Number rx pkts for intf 0"
-        default "252"
-        depends on AG7240
-
-config  AG7240_NUMBER_TX_PKTS_1
-        int "Number tx pkts for intf 1"
-        default "40"
-        depends on AG7240_GE1_IS_CONNECTED
-
-config  AG7240_NUMBER_RX_PKTS_1
-        int "Number rx pkts for intf 1"
-        default "252"
-        depends on AG7240_GE1_IS_CONNECTED
-
-config  ATHR_MAC_LOCATION_FLASH
-        bool "MAC addresses stored in flash"
-        depends on AG7240
-
-config  AG7240_MAC_LOCATION
-	hex "Memory location of MAC addresses (in flash)"
-	default "0xbfff0000"
-	help
-	  This is the physical address in memory that contains
-	  the MAC addresses for the board Ethernet interfaces. They
-	  are stored sequentially in 6 byte groups, for the total number
-	  of interfaces supported on the board.
-	depends on AG7240 && ATHR_MAC_LOCATION_FLASH
-
 endif # NETDEV_1000
 
 #
@@ -2889,14 +2435,10 @@ menuconfig NETDEV_10000
 
 if NETDEV_10000
 
-config MDIO
-	tristate
-
 config CHELSIO_T1
         tristate "Chelsio 10Gb Ethernet support"
         depends on PCI
 	select CRC32
-	select MDIO
         help
           This driver supports Chelsio gigabit and 10-gigabit
           Ethernet cards. More information about adapter features and
@@ -2929,7 +2471,6 @@ config CHELSIO_T3
 	tristate "Chelsio Communications T3 10Gb Ethernet support"
 	depends on CHELSIO_T3_DEPENDS
 	select FW_LOADER
-	select MDIO
 	help
 	  This driver supports Chelsio T3-based gigabit and 10Gb Ethernet
 	  adapters.
@@ -2965,7 +2506,6 @@ config ENIC
 config IXGBE
 	tristate "Intel(R) 10GbE PCI Express adapters support"
 	depends on PCI && INET
-	select MDIO
 	---help---
 	  This driver supports Intel(R) 10GbE PCI Express family of
 	  adapters.  For more information on how to identify your adapter, go
@@ -3128,10 +2668,8 @@ config TEHUTI
 config BNX2X
 	tristate "Broadcom NetXtremeII 10Gb support"
 	depends on PCI
-	select FW_LOADER
 	select ZLIB_INFLATE
 	select LIBCRC32C
-	select MDIO
 	help
 	  This driver supports Broadcom NetXtremeII 10 gigabit Ethernet cards.
 	  To compile this driver as a module, choose M here: the module
@@ -3166,8 +2704,6 @@ source "drivers/net/wan/Kconfig"
 
 source "drivers/atm/Kconfig"
 
-source "drivers/ieee802154/Kconfig"
-
 source "drivers/s390/net/Kconfig"
 
 config XEN_NETDEV_FRONTEND
@@ -3181,8 +2717,6 @@ config XEN_NETDEV_FRONTEND
 	  frontend driver is intended for unprivileged guest domains;
 	  if you are compiling a kernel for a Xen guest, you almost
 	  certainly want to enable this.
-
-source "drivers/net/Kconfig.ifx"
 
 config ISERIES_VETH
 	tristate "iSeries Virtual Ethernet driver support"
@@ -3620,17 +3154,5 @@ config VIRTIO_NET
 	---help---
 	  This is the virtual network driver for virtio.  It can be used with
           lguest or QEMU based VMMs (like KVM or Xen).  Say Y or M.
-
-config VMXNET3
-       tristate "VMware VMXNET3 ethernet driver"
-       depends on PCI && X86 && INET
-       help
-         This driver supports VMware's vmxnet3 virtual ethernet NIC.
-         To compile this driver as a module, choose M here: the
-         module will be called vmxnet3.
-
-config AVM_NET_LINK_AUDIO
-        tristate "The AVM netlink-audio driver"
-        default n
 
 endif # NETDEVICES
