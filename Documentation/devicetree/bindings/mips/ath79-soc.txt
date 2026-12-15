@@ -19,3 +19,17 @@ value must be one of the following values:
 - qca,ar9344
 - qca,qca9556
 - qca,qca9558
+- qca,ath79
+- qca,ap135
+- qca,ap136
+- qca,ap137
+- qca,ap143
+- qca,ap147
+- qca,ap151
+- qca,ap152
+- qca,ap152_dual
+- qca,ap147_v2
+- qca,ap151_v2
+- qca,db120
+- qca,apjet01
+- qca,apjet01_dual

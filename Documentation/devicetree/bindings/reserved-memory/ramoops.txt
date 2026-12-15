@@ -39,17 +39,10 @@ Optional properties:
 - ftrace-size: size in bytes of log buffer reserved for function tracing and
   profiling (defaults to 0: disabled)
 
-- pmsg-size: array of value that are used to size in bytes of log buffer
-  reserved for userspace messages.
-
-       pmsg-size = <0x10000 0x10000>;
-
+- pmsg-size: size in bytes of log buffer reserved for userspace messages
   (defaults to 0: disabled)
 
 - unbuffered: if present, use unbuffered mappings to map the reserved region
   (defaults to buffered mappings)
 
 - no-dump-oops: if present, only dump panics (defaults to panics and oops)
-
-- flags: if present, pass ramoops behavioral flags (defaults to 0,
-  see include/linux/pstore_ram.h RAMOOPS_FLAG_* for flag values).

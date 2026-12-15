@@ -1,5 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-
 /* LzmaDec.h -- LZMA Decoder
 2009-02-07 : Igor Pavlov : Public domain */
 

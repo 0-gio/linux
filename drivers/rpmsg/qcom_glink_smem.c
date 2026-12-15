@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2016, Linaro Ltd
- * Copyright (c) 2020, The Linux Foundation, All rights reserved.
+ * Copyright (c) 2019, The Linux Foundation, All rights reserved.
  */
 
 #include <linux/io.h>
@@ -34,26 +34,6 @@
 #define SMEM_GLINK_NATIVE_XPRT_FIFO_0		479
 #define SMEM_GLINK_NATIVE_XPRT_FIFO_1		480
 
-void smem_panic_handler(void)
-{
-	void *vptr;
-	size_t size;
-	u32 remote_pid = 1;
-
-	vptr = qcom_smem_get(remote_pid, SMEM_GLINK_NATIVE_XPRT_DESCRIPTOR,
-									&size);
-	if (IS_ERR_OR_NULL(vptr) || size != 32) {
-		pr_err("%s Unable to get smem descriptor\n", __func__);
-	} else {
-		pr_info("smem desc phys addr(0x%lx)\n",
-						(uintptr_t)qcom_smem_virt_to_phys(vptr));
-		pr_info("%s tx tail:%d tx head:%d rx tail:%d rx head:%d\n",
-				__func__, readl(vptr+0), readl(vptr+4),
-				readl(vptr+8), readl(vptr+12));
-	}
-}
-EXPORT_SYMBOL(smem_panic_handler);
-
 static size_t glink_smem_rx_avail(struct qcom_glink_pipe *np)
 {
 	struct glink_smem_pipe *pipe = to_smem_pipe(np);
@@ -75,8 +55,8 @@ static size_t glink_smem_rx_avail(struct qcom_glink_pipe *np)
 		pipe->native.length = len;
 	}
 
-	head = le32_to_cpu(readl(pipe->head));
-	tail = le32_to_cpu(readl(pipe->tail));
+	head = le32_to_cpu(*pipe->head);
+	tail = le32_to_cpu(*pipe->tail);
 
 	if (head < tail)
 		len = pipe->native.length - tail + head;
@@ -96,7 +76,7 @@ static void glink_smem_rx_peak(struct qcom_glink_pipe *np,
 	size_t len;
 	u32 tail;
 
-	tail = le32_to_cpu(readl(pipe->tail));
+	tail = le32_to_cpu(*pipe->tail);
 
 	if (WARN_ON_ONCE(tail > pipe->native.length))
 		return;
@@ -119,14 +99,14 @@ static void glink_smem_rx_advance(struct qcom_glink_pipe *np,
 	struct glink_smem_pipe *pipe = to_smem_pipe(np);
 	u32 tail;
 
-	tail = le32_to_cpu(readl(pipe->tail));
+	tail = le32_to_cpu(*pipe->tail);
 
 	tail += count;
 
 	if (tail >= pipe->native.length)
 		tail %= pipe->native.length;
 
-	writel(cpu_to_le32(tail), pipe->tail);
+	*pipe->tail = cpu_to_le32(tail);
 }
 
 static size_t glink_smem_tx_avail(struct qcom_glink_pipe *np)
@@ -136,8 +116,8 @@ static size_t glink_smem_tx_avail(struct qcom_glink_pipe *np)
 	u32 tail;
 	u32 avail;
 
-	head = le32_to_cpu(readl(pipe->head));
-	tail = le32_to_cpu(readl(pipe->tail));
+	head = le32_to_cpu(*pipe->head);
+	tail = le32_to_cpu(*pipe->tail);
 
 	if (tail <= head)
 		avail = pipe->native.length - head + tail;
@@ -185,7 +165,7 @@ static void glink_smem_tx_write(struct qcom_glink_pipe *glink_pipe,
 	struct glink_smem_pipe *pipe = to_smem_pipe(glink_pipe);
 	unsigned int head;
 
-	head = le32_to_cpu(readl(pipe->head));
+	head = le32_to_cpu(*pipe->head);
 
 	head = glink_smem_tx_write_one(pipe, head, hdr, hlen);
 	head = glink_smem_tx_write_one(pipe, head, data, dlen);
@@ -198,7 +178,7 @@ static void glink_smem_tx_write(struct qcom_glink_pipe *glink_pipe,
 	/* Ensure ordering of fifo and head update */
 	wmb();
 
-	writel(cpu_to_le32(head), pipe->head);
+	*pipe->head = cpu_to_le32(head);
 }
 
 static void qcom_glink_smem_release(struct device *dev)
@@ -225,7 +205,7 @@ struct qcom_glink *qcom_glink_smem_register(struct device *parent,
 	dev->parent = parent;
 	dev->of_node = node;
 	dev->release = qcom_glink_smem_release;
-	dev_set_name(dev, "%s:%pOFn", dev_name(parent->parent), node);
+	dev_set_name(dev, "%pOFn:%pOFn", node->parent, node);
 	ret = device_register(dev);
 	if (ret) {
 		pr_err("failed to register glink edge\n");

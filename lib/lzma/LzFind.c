@@ -1,12 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
-
 /* LzFind.c -- Match finder for LZ algorithms
 2009-04-22 : Igor Pavlov : Public domain */
 
-#include <linux/string.h>
+#include <string.h>
 
-#include <linux/lzma/LzFind.h>
-#include <linux/lzma/LzHash.h>
+#include "LzFind.h"
+#include "LzHash.h"
 
 #define kEmptyHashValue 0
 #define kMaxValForNormalize ((UInt32)0xFFFFFFFF)
